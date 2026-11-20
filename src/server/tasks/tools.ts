@@ -7,7 +7,7 @@ import {
   type ToolDefinition,
 } from '../../core/index.js';
 import type { MonitorDescription } from '../monitors/describe.js';
-import { monitorOf, type MonitorStatus } from '../monitors/engine.js';
+import { monitorOf, monitorUntil, type MonitorStatus } from '../monitors/engine.js';
 import {
   conditionText,
   modeText,
@@ -20,7 +20,7 @@ import {
 import { monitorInput, warningLines } from '../monitors/tools.js';
 import type { ServiceInfo } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
-import { describeSchedule, formatDue, formatShort, scheduleKinds } from './schedule.js';
+import { describeSchedule, formatDue, formatShort, scheduleKinds, untilText } from './schedule.js';
 import {
   maxActionChars,
   maxActiveTasks,
@@ -72,7 +72,7 @@ const createDescription = [
 
 /** 装上了服务时，建任务的说明在「每个会话最多……」那一行前面多这一行 */
 const createMonitorLine =
-  '- 当 kind 为 monitor 时，代表此任务为监听任务：引擎将定时按照你的描述执行对应的请求，当需要执行监听类任务，如监听某地天气变化，监听某个外部变量时，创建此类任务。监听任务无需填写时间，monitor 里写描述：先读 read_docs 的 monitor，用 try_monitor 测试通过再创建。';
+  '- 当 kind 为 monitor 时，代表此任务为监听任务：引擎将定时按照你的描述执行对应的请求，当需要执行监听类任务，如监听某地天气变化，监听某个外部变量时，创建此类任务。监听任务无需填写时间，仅可选填 until（YYYY-MM-DD，截止日期，含当天），过了截止日期任务自动结束、不另行通知；monitor 里写描述：先读 read_docs 的 monitor，用 try_monitor 测试通过再创建。';
 
 const kindText =
   '任务类型：once 一次性；daily 每天；weekdays 每个工作日；weekly 每周几；monthly 每月几号';
@@ -88,6 +88,9 @@ const timeFields = {
   day: z.number().int().optional().describe('仅 monthly 使用：1–31'),
   until: z.string().optional().describe('周期任务可选：截止日期（含当天），格式 YYYY-MM-DD'),
 };
+
+/** 装上了服务时 until 的说明：监听任务也能填（ADR-0015） */
+const monitorUntilText = '周期任务、监听任务可选：截止日期（含当天），格式 YYYY-MM-DD';
 
 const actionInput = z
   .string()
@@ -108,13 +111,14 @@ const createInput = z.object({
   requested_by: requestedByInput,
 });
 
-/** 装上了服务时建任务的参数：kind 多一种 monitor，多一个参数 monitor */
+/** 装上了服务时建任务的参数：kind 多一种 monitor，多一个参数 monitor；监听任务可以填 until */
 const createMonitorInput = z.object({
   action: actionInput,
   kind: z
     .enum([...scheduleKinds, 'monitor'])
-    .describe(`${kindText}；monitor 监听任务（填写 monitor，无需填写时间相关的参数）`),
+    .describe(`${kindText}；monitor 监听任务（填写 monitor，时间相关的参数仅可选填 until）`),
   ...timeFields,
+  until: z.string().optional().describe(monitorUntilText),
   monitor: monitorInput('task').optional(),
   requested_by: requestedByInput,
 });
@@ -165,7 +169,7 @@ function createTaskTool(
           ...noticeLines(result),
           ...headLines(`已创建监听任务 ${taskRef(task.id)}`, result),
           `任务内容：${task.action}`,
-          ...monitorFacts(monitor, titles),
+          ...monitorFacts(monitor, titles, monitorUntil(task)),
           ...existingLines(result),
         ].join('\n');
       }
@@ -269,7 +273,7 @@ const updateDescription = [
 
 /** 装上了服务时，改任务的说明在「任务内容和时间至少修改一项」那一行前面多这一行 */
 const updateMonitorLine =
-  '- 监听任务：monitor 里仅填写要修改的字段，与原描述合并后重新校验。params、where、show 一经填写即整体替换，须填写完整。修改 interval_minutes、where、title、show、mode 立即生效；修改 service、endpoint、params、items、key 时引擎会重新执行一次请求，成功后才生效。监听任务和定时任务不能互相转换，需要时取消后重新创建。';
+  '- 监听任务：monitor 里仅填写要修改的字段，与原描述合并后重新校验。params、where、show 一经填写即整体替换，须填写完整。修改 interval_minutes、where、title、show、mode 立即生效；修改 service、endpoint、params、items、key 时引擎会重新执行一次请求，成功后才生效。监听任务和定时任务不能互相转换，需要时取消后重新创建。监听任务的截止日期用 until 修改，填 null 为去掉。';
 
 const updateFields = {
   task: z.string().describe('要修改的任务 id，如 t7'),
@@ -288,9 +292,14 @@ const updateFields = {
 
 const updateInput = z.object(updateFields);
 
-/** 装上了服务时改任务的参数：多一个 monitor（只写要改的字段） */
+/** 装上了服务时改任务的参数：多一个 monitor（只写要改的字段）；until 能填 null（去掉监听任务的截止日期） */
 const updateMonitorInput = z.object({
   ...updateFields,
+  until: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(`${monitorUntilText}；监听任务填 null 为去掉截止日期`),
   monitor: monitorInput('update').optional(),
 });
 
@@ -347,7 +356,7 @@ function updateTaskTool(
           ...noticeLines(result),
           ...headLines(`已修改任务 ${taskRef(task.id)}`, result),
           `任务内容：${task.action}`,
-          ...monitorFacts(monitor, titles),
+          ...monitorFacts(monitor, titles, monitorUntil(task)),
           ...(result.existing === undefined ? [] : ['已更换数据来源：', ...existingLines(result)]),
         ].join('\n');
       }
@@ -361,7 +370,7 @@ function updateTaskTool(
   });
 }
 
-/** 列出任务时的一行；监听任务写出盯的是什么、多久查一次、只要哪些、处理方式、上次检查 */
+/** 列出任务时的一行；监听任务写出盯的是什么、多久查一次、只要哪些、处理方式、截止日期、上次检查 */
 function taskLine(
   task: Task,
   now: Date,
@@ -371,18 +380,24 @@ function taskLine(
   const who = `由${personOf(task.source.author)}创建`;
   const monitor = monitorOf(task);
   if (monitor) {
-    return `${taskRef(task.id)}：${task.action}（${monitorWords(monitor, titles, status)}，${who}）`;
+    const words = monitorWords(monitor, titles, status, monitorUntil(task), now);
+    return `${taskRef(task.id)}：${task.action}（${words}，${who}）`;
   }
   const next =
     task.nextDueAt === undefined ? '' : `，下次触发 ${formatDue(new Date(task.nextDueAt))}`;
   return `${taskRef(task.id)}：${task.action}（${describeSchedule(task.schedule, now)}${next}，${who}）`;
 }
 
-/** 监听任务写成一串：「监听 · 每 10 分钟执行一次 · 和风天气 · 天气预警 · 参数 … · 监听范围 … · 触发回复 · 上次执行 …」 */
+/**
+ * 监听任务写成一串：「监听 · 每 10 分钟执行一次 · 和风天气 · 天气预警 · 参数 … · 监听范围 … · 触发回复 ·
+ * 到 11-22 为止 · 上次执行 …」；没有截止日期时没有「到 … 为止」
+ */
 function monitorWords(
   monitor: MonitorDescription,
   titles: ServiceTitles,
   status: MonitorStatus | undefined,
+  until: string | undefined,
+  now: Date,
 ): string {
   const params = paramsText(monitor.params);
   return [
@@ -391,6 +406,7 @@ function monitorWords(
     ...(params ? [`参数 ${params}`] : []),
     monitor.where ? `监听范围 ${conditionText(monitor.where)}` : '监听范围不限',
     modeText(monitor.mode),
+    ...(until === undefined ? [] : [untilText(until, now)]),
     checkedText(status),
   ].join(' · ');
 }

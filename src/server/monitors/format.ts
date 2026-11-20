@@ -1,5 +1,5 @@
 import { isJsonNumber, stringifyJson, type JsonObject, type JsonValue } from '../services/json.js';
-import { everyText, formatShort } from '../tasks/schedule.js';
+import { everyText, formatShort, untilDay } from '../tasks/schedule.js';
 import type { Comparison, Condition, MonitorDescription, Scalar } from './describe.js';
 import { lookup } from './items.js';
 import { discardMarker, monitorLimits } from './rules.js';
@@ -136,13 +136,21 @@ export function serviceTitles(
   };
 }
 
-/** 建、改监听任务的结果里描述的那几行：盯的是什么、多久查一次、只要哪些、处理方式 */
-export function monitorFacts(monitor: MonitorDescription, titles: ServiceTitles): string[] {
+/**
+ * 建、改监听任务的结果里描述的那几行：盯的是什么、多久查一次、只要哪些、处理方式，有截止日期时
+ * 再加一行（until 是任务存着的截止时刻）
+ */
+export function monitorFacts(
+  monitor: MonitorDescription,
+  titles: ServiceTitles,
+  until?: string,
+): string[] {
   return [
     `监听对象：${targetText(monitor, titles)}`,
     `监听间隔：${intervalText(monitor)}`,
     `监听范围：${whereText(monitor)}`,
     `处理方式：${modeText(monitor.mode)}`,
+    ...untilFacts(until).map(({ label, text }) => `${label}：${text}`),
   ];
 }
 
@@ -150,10 +158,15 @@ export function monitorFacts(monitor: MonitorDescription, titles: ServiceTitles)
 export type MonitorFact = { label: string; text: string };
 
 /**
- * 给面板的那几行（任务展开以后看）：监听对象、参数（有参数时）、监听间隔、监听范围、事件内容、处理方式。
- * 说法同建、改的结果（monitorFacts），参数单独一项，多一项「事件内容」；每项最多 maxFactChars 个字
+ * 给面板的那几行（任务展开以后看）：监听对象、参数（有参数时）、监听间隔、监听范围、事件内容、处理方式、
+ * 截止日期（有时）。说法同建、改的结果（monitorFacts），参数单独一项，多一项「事件内容」；每项最多
+ * maxFactChars 个字
  */
-export function monitorFactList(monitor: MonitorDescription, titles: ServiceTitles): MonitorFact[] {
+export function monitorFactList(
+  monitor: MonitorDescription,
+  titles: ServiceTitles,
+  until?: string,
+): MonitorFact[] {
   const params = paramsText(monitor.params, maxFactChars);
   return [
     { label: '监听对象', text: serviceText(monitor, titles) },
@@ -165,7 +178,13 @@ export function monitorFactList(monitor: MonitorDescription, titles: ServiceTitl
       text: clip(`标题取 ${monitor.title}，列出 ${monitor.show.join('、')}`, maxFactChars),
     },
     { label: '处理方式', text: modeText(monitor.mode) },
+    ...untilFacts(until),
   ];
+}
+
+/** 截止日期那一项（建、改的结果和面板共用）：「2026-11-22（含当天）」；没有截止日期时没有 */
+function untilFacts(until: string | undefined): MonitorFact[] {
+  return until === undefined ? [] : [{ label: '截止日期', text: `${untilDay(until)}（含当天）` }];
 }
 
 /** 多久查一次：「每 10 分钟」 */

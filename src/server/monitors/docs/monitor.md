@@ -89,6 +89,7 @@ action 可以写「上海（31.23, 121.47）有新的天气预警时告诉小明
 
 ## 创建之后
 
+- 仅需监听一段时间时（「这三天帮我盯着」），创建时填 until（截止日期，含当天），过了截止日期任务自动结束、不另行通知；无需另建任务到时取消。
 - 修改用 update_task，monitor 里仅填写要修改的字段；params、where、show 一经填写即整体替换，须填写完整。修改 interval_minutes、where、title、show、mode、action 立即生效。修改 service、endpoint、params、items、key 时引擎会重新执行一次请求，成功后才生效；更换时已存在的条目不算新条目。
 - 修改 mode 时确认 action 是否仍然对应：原来写的是「说一声」、现在改为仅记录的，同时修改 action。
 - 取消用 cancel_task。查看有哪些任务、上次执行的情况，用 list_tasks。

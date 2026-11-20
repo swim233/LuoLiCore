@@ -683,7 +683,8 @@ export type TaskRow = TaskBrief & {
   /**
    * 什么时候到点（与核心存的相同）：once 带 at（ISO）；周期的带 time（HH:mm，服务器的时区），
    * weekly 带 weekday（1 是周一，7 是周日），monthly 带 day（1–31，那个月没有这一天时在最后一天），
-   * 可以带 until（截止的时刻，ISO，截止那天本地的 23:59:59.999）。一句人话见 scheduleText
+   * 可以带 until（截止的时刻，ISO，截止那天本地的 23:59:59.999）。监听任务是 monitor 带描述，
+   * 同样可以带 until（ADR-0015）。一句人话见 scheduleText
    */
   schedule: TaskSchedule;
   /** active 进行中；done 已完成（一次性的到点了或任务超时，周期的过了截止）；cancelled 已取消 */
@@ -711,7 +712,8 @@ export type TaskMonitor = {
   line: string;
   /**
    * 写成人话的几行（展开以后看），按这个次序：监听对象、参数（有参数时）、监听间隔、监听范围、事件内容、
-   * 处理方式。说法同 list_tasks 和建、改任务的结果，每项最多 2000 个字，超出的用「……」收尾
+   * 处理方式、截止日期（有截止日期时）。说法同 list_tasks 和建、改任务的结果，每项最多 2000 个字，超出的
+   * 用「……」收尾
    */
   facts: Array<{ label: string; text: string }>;
   /** 上次检查（成功、失败都算）；还没查过时没有 */

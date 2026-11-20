@@ -251,7 +251,8 @@ export type StoredConversation = ConversationInfo & { platform: string };
  * until 是截止的时刻（ISO，UTC），下一次到点晚于它就算完成，不给时不截止。
  * 新建时 at、until 换成 toISOString 的写法，其余原样。
  * monitor 是监听任务（ADR-0014）：没有约好的时刻（也就没有下次到点），带着洛璃写的一份描述
- * （monitor），核心只当它是数据，不解读里面的字段，校验和定时去查都在洛璃服务里
+ * （monitor），核心只当它是数据，不解读里面的字段，校验和定时去查都在洛璃服务里；可以带 until
+ * （截止的时刻，写法同周期的，ADR-0015），过了就结束，也由洛璃服务处理
  */
 export type TaskSchedule =
   | { kind: 'once'; at: string }
@@ -259,7 +260,7 @@ export type TaskSchedule =
   | { kind: 'weekdays'; time: string; until?: string }
   | { kind: 'weekly'; weekday: number; time: string; until?: string }
   | { kind: 'monthly'; day: number; time: string; until?: string }
-  | { kind: 'monitor'; monitor: Readonly<Record<string, unknown>> };
+  | { kind: 'monitor'; monitor: Readonly<Record<string, unknown>>; until?: string };
 
 /** active：进行中；done：已完成（一次性的到点了，周期的过了截止）；cancelled：已取消（不删） */
 export type TaskStatus = 'active' | 'done' | 'cancelled';

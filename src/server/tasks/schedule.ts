@@ -87,6 +87,35 @@ export function endOfLocalDay(text: string): Date | undefined {
   return new Date(year, month - 1, day, 23, 59, 59, 999);
 }
 
+/**
+ * 截止日期（YYYY-MM-DD，含当天）换成要存的截止时刻：那一天本地的 23:59:59.999（ISO）。格式不对、
+ * 日期不存在、已经过了时 error 说明哪里不对（给模型看）。周期任务、监听任务共用
+ */
+export function untilFrom(
+  text: string,
+  now: Date,
+): { ok: true; until: string } | { ok: false; error: string } {
+  const end = endOfLocalDay(text);
+  if (!end) {
+    return { ok: false, error: 'until 的格式有误：应写作 2026-12-31（含当天，日期须存在）' };
+  }
+  if (end.getTime() < now.getTime()) {
+    return { ok: false, error: `截止日期已过（当前时间 ${formatDue(now)}）` };
+  }
+  return { ok: true, until: end.toISOString() };
+}
+
+/** 存着的截止时刻是本地的哪一天：YYYY-MM-DD */
+export function untilDay(until: string): string {
+  return localDate(new Date(until));
+}
+
+/** 截止日期的一句人话：「到 12-31 为止」，和 now 不在同一年时写上年份。周期任务、监听任务共用 */
+export function untilText(until: string, now: Date): string {
+  const day = untilDay(until);
+  return `到 ${new Date(until).getFullYear() === now.getFullYear() ? day.slice(5) : day} 为止`;
+}
+
 /** ISO 的星期：1 是周一，7 是周日 */
 function isoWeekday(date: Date): number {
   return date.getDay() === 0 ? 7 : date.getDay();
@@ -176,9 +205,7 @@ export function describeSchedule(schedule: TaskSchedule, now: Date): string {
     }
   })();
   if (schedule.until === undefined) return base;
-  const until = new Date(schedule.until);
-  const date = localDate(until);
-  return `${base}，到 ${until.getFullYear() === now.getFullYear() ? date.slice(5) : date} 为止`;
+  return `${base}，${untilText(schedule.until, now)}`;
 }
 
 /**
@@ -219,10 +246,9 @@ export function scheduleFrom(
 
   let until: string | undefined;
   if (given(input.until)) {
-    const end = endOfLocalDay(input.until!);
-    if (!end) return fail('until 的格式有误：应写作 2026-12-31（含当天，日期须存在）');
-    if (end.getTime() < now.getTime()) return fail(`截止日期已过（${nowText}）`);
-    until = end.toISOString();
+    const parsed = untilFrom(input.until!, now);
+    if (!parsed.ok) return parsed;
+    until = parsed.until;
   }
   const limit = until === undefined ? {} : { until };
 

@@ -6,6 +6,7 @@ import {
   checkState,
   descriptionText,
   dueSentence,
+  endKind,
   failingCount,
   scheduleLine,
   tasksProblem,
@@ -177,6 +178,26 @@ describe('任务部件的胶囊', () => {
     expect(failingCount([ended])).toBe(0);
     put(ended, timed(2, '2026-11-17T01:00:00Z'));
     expect(tasksThumb(NOW)).toBe('当前有 1 个任务 · 下一个 11-17 01:00');
+  });
+});
+
+describe('任务怎么结束的', () => {
+  it('监听任务 done 一律是已完成（过了截止日期），一次都没触发过也不算超时', () => {
+    expect(endKind(row(1, { status: 'done', dueCount: 0 }))).toBe('done');
+    expect(
+      endKind(row(2, { status: 'done', dueCount: 3, lastDueAt: '2026-11-16T20:10:00Z' })),
+    ).toBe('done');
+  });
+
+  it('一次性任务：没触发过就结束的是超时，触发过的是已完成', () => {
+    const at = '2026-11-10T01:00:00Z';
+    expect(endKind({ ...timed(1, at), status: 'done', dueCount: 0 })).toBe('missed');
+    expect(endKind({ ...timed(2, at), status: 'done', dueCount: 1, lastDueAt: at })).toBe('done');
+  });
+
+  it('取消的就是已取消，进行中的没有结束的说法', () => {
+    expect(endKind(row(1, { status: 'cancelled' }))).toBe('cancelled');
+    expect(endKind(row(2))).toBeNull();
   });
 });
 

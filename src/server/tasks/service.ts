@@ -13,6 +13,7 @@ import { checkMonitor, type MonitorDescription } from '../monitors/describe.js';
 import {
   createMonitorEngine,
   monitorOf,
+  monitorUntil,
   sourceSpec,
   type MonitorStatus,
 } from '../monitors/engine.js';
@@ -28,6 +29,7 @@ import {
   formatShort,
   nextDue,
   scheduleFrom,
+  untilFrom,
   type ScheduleInput,
   type ScheduleKind,
 } from './schedule.js';
@@ -116,9 +118,11 @@ export type Created = { ok: true; task: Task; existing?: number; warnings?: stri
 
 /**
  * 改任务的参数：工具给的，加上会话。ref 是 t7 或 7；action 是新的「做什么」；时间的几项（kind、at、
- * time、weekday、day、until）给了任何一项就是整个时间换成新的。空的字符串当作没给
+ * time、weekday、day、until）给了任何一项就是整个时间换成新的。空的字符串当作没给。
+ * 监听任务只认 until（ADR-0015）：日期是设上或换掉，null 是去掉；定时任务的 until 是 null 时当作没给
  */
-export type UpdateTaskInput = Partial<Omit<ScheduleInput, 'kind'>> & {
+export type UpdateTaskInput = Partial<Omit<ScheduleInput, 'kind' | 'until'>> & {
+  until?: string | null;
   kind?: ScheduleKind | 'monitor';
   conversationId: string | undefined;
   ref: string;
@@ -220,6 +224,13 @@ export function createTaskService({
           await end(task, 'timer', 'not_accepted');
         },
         update: (task, changes) => storage.updateTask(task.id, changes),
+        // 过了截止日期（ADR-0015）：同周期任务过了截止，算已完成
+        finish: (task) =>
+          storage.updateTask(task.id, {
+            status: 'done',
+            nextDueAt: null,
+            endedAt: clock.now().toISOString(),
+          }),
       },
     });
 
@@ -594,7 +605,10 @@ export function createTaskService({
           if (input.kind === undefined) {
             return fail('修改时间须填写 kind：时间整体替换，kind 及其需要的参数都要填写');
           }
-          const timing = scheduleFrom({ ...input, kind: input.kind }, clock.now());
+          const timing = scheduleFrom(
+            { ...input, kind: input.kind, until: input.until ?? undefined },
+            clock.now(),
+          );
           if (!timing.ok) return timing;
           changes.schedule = timing.schedule;
           changes.nextDueAt = timing.next.toISOString();
@@ -663,7 +677,7 @@ export function createTaskService({
       return {
         description: task.schedule.monitor,
         line: monitorLine(monitor, titles),
-        facts: monitorFactList(monitor, titles),
+        facts: monitorFactList(monitor, titles, monitorUntil(task)),
         ...engine?.status(task.id),
       };
     },
@@ -806,12 +820,17 @@ export function createTaskService({
     if (!monitors || monitors.layer.services.length === 0) {
       return fail('当前没有已安装的服务，无法创建监听任务');
     }
-    const extra = scheduleKeys.filter((key) => key !== 'kind' && given(input[key]));
+    const extra = scheduleKeys.filter(
+      (key) => key !== 'kind' && key !== 'until' && given(input[key]),
+    );
     if (extra.length > 0) {
       return fail(
         `监听任务无需填写时间相关的参数（${extra.join('、')}）：监听间隔填在 monitor 的 interval_minutes 里`,
       );
     }
+    // 截止日期（ADR-0015）：写法、检查同周期任务的 until
+    const until = given(input.until) ? untilFrom(input.until!, clock.now()) : undefined;
+    if (until && !until.ok) return until;
     if (input.monitor === undefined) {
       return fail('kind 为 monitor 时须填写 monitor：监听任务的描述，写法见 read_docs 的 monitor');
     }
@@ -828,7 +847,11 @@ export function createTaskService({
       const task = await storage.createTask({
         conversationId,
         action: action.text,
-        schedule: { kind: 'monitor', monitor: checked.monitor },
+        schedule: {
+          kind: 'monitor',
+          monitor: checked.monitor,
+          ...(until === undefined ? {} : { until: until.until }),
+        },
         source: source.trigger,
         createdAt: clock.now().toISOString(),
       });
@@ -842,12 +865,15 @@ export function createTaskService({
    * 改监听任务：monitor 里只写要改的字段（null 是去掉），和原来的描述合起来再检查。改了 service、
    * endpoint、params、items、key 中的任何一个：照新的描述真的查一次，通过才生效，算换了来源，这次查到的
    * 只存不到点。只改别的、或只改 action：马上生效，不发请求。不能改成定时任务。
+   * 截止日期（until，ADR-0015）：日期是设上或换掉，null 是去掉，不发请求、马上生效；没给时不变
+   * （换来源也不变）。
    * 合并、检查都对着那一串里重新读到的任务做（同一步里两个修改不会互相盖掉）。要换来源时请求在外面发，
    * 外面照看到的样子先合一次；进了那一串重新合出来的来源和查过的不一样（期间别人改过来源）时不改
    */
   async function updateMonitor(input: UpdateTaskInput, peeked: Task): Promise<Created | Failure> {
     const timed = scheduleKeys.filter(
-      (key) => given(input[key]) && !(key === 'kind' && input.kind === 'monitor'),
+      (key) =>
+        key !== 'until' && given(input[key]) && !(key === 'kind' && input.kind === 'monitor'),
     );
     if (timed.length > 0) {
       return fail(
@@ -857,8 +883,16 @@ export function createTaskService({
     const action = input.action?.trim();
     const patch = input.monitor;
     const patched = patch !== undefined && Object.keys(patch).length > 0;
-    if (!action && !patched) {
-      return fail('至少修改一项：填写新的 action，或者在 monitor 里填写要修改的字段');
+    // 新的截止时刻：value 为 undefined 是去掉；没给时 until 为 undefined（不改）
+    let until: { value: string | undefined } | undefined;
+    if (input.until === null) until = { value: undefined };
+    else if (given(input.until)) {
+      const parsed = untilFrom(input.until!, clock.now());
+      if (!parsed.ok) return parsed;
+      until = { value: parsed.until };
+    }
+    if (!action && !patched && !until) {
+      return fail('至少修改一项：填写新的 action 或 until，或者在 monitor 里填写要修改的字段');
     }
     if (action && [...action].length > maxActionChars) {
       return fail(`action 最多 ${maxActionChars} 个字，请写成一句话`);
@@ -888,6 +922,7 @@ export function createTaskService({
       const changes: TaskChanges = {};
       if (action) changes.action = action;
       let moved = false;
+      let monitor = old;
       if (patched) {
         const checked = check(old);
         if (!checked.ok) return fail(`描述有问题，未修改：\n${problemLines(checked.problems)}`);
@@ -896,7 +931,16 @@ export function createTaskService({
         if (moved && fetched?.identity !== identity) {
           return fail('未修改：此任务刚被修改过，请重新修改一次');
         }
-        changes.schedule = { kind: 'monitor', monitor: checked.monitor };
+        monitor = checked.monitor;
+      }
+      if (patched || until) {
+        // 改描述、换来源时截止日期不变；改了 until 时换成新的（去掉时没有）
+        const end = until ? until.value : monitorUntil(current.task);
+        changes.schedule = {
+          kind: 'monitor',
+          monitor,
+          ...(end === undefined ? {} : { until: end }),
+        };
       }
       const updated = await storage.updateTask(current.task.id, changes);
       if (moved) engine?.watch(updated, fetched!);
@@ -922,9 +966,12 @@ function mergeMonitor(
   return merged;
 }
 
-/** 给了：不是 undefined，也不是空字符串（模型常给可选参数填空字符串） */
+/**
+ * 给了：不是 undefined、null，也不是空字符串（模型常给可选参数填空字符串）。监听任务的 until 是 null
+ * 时是去掉截止日期，另外认
+ */
 function given(value: unknown): boolean {
-  return value !== undefined && value !== '';
+  return value !== undefined && value !== null && value !== '';
 }
 
 /** 问题逐条列出 */

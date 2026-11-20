@@ -53,11 +53,15 @@ export function groupTasks(tasks: TaskRow[]): TaskGroup[] {
   return [...groups.values()].sort((a, b) => due(a.tasks[0]) - due(b.tasks[0]));
 }
 
-/** 怎么结束的：一次性任务正常到点、超时都是 done，到点次数为 0、没有上次到点的是超时结束的 */
+/** 怎么结束的：一次性任务正常到点、超时都是 done，到点次数为 0、没有上次到点的是超时结束的。
+    监听任务没有约好的时刻，不存在超时：它 done 就是过了截止日期，一次都没触发过也是「已完成」 */
 export type EndKind = 'done' | 'missed' | 'cancelled';
 export function endKind(t: TaskRow): EndKind | null {
   if (t.status === 'cancelled') return 'cancelled';
-  if (t.status === 'done') return t.dueCount === 0 && !t.lastDueAt ? 'missed' : 'done';
+  if (t.status === 'done') {
+    if (t.schedule.kind === 'monitor') return 'done';
+    return t.dueCount === 0 && !t.lastDueAt ? 'missed' : 'done';
+  }
   return null;
 }
 export const END_TEXT: Record<EndKind, string> = {

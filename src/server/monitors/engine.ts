@@ -30,7 +30,11 @@ import { matches } from './where.js';
 //   这次运行里以内存里记着的为准，不再为同一批条目写事件。
 // - 引擎自己出错（feeds.db 读写不了、改任务出错……）只记日志（monitor.check_failed），不让进程退出；
 //   这一次按查不到（internal）处理、照常拉长间隔，连这个也记不了时在内存里拦着，不马上再查。
-// 请求在外面发，处理结果、建、改、取消、对账都排进任务服务的那一串（host.run），不互相踩
+// - 截止日期（ADR-0015）：现在晚于任务的 until 就结束（已完成），不写事件、不触发、不问前端，不再盯它。
+//   定时器把每个任务的截止时刻也算进去（过了截止马上醒，平时最多等 waitMs），醒来先结束过了截止的，
+//   再看哪些来源该查；启动时在对账之前结束。过了截止的任务（结束还没做、或没写进去）一律不算在盯：
+//   不为它查、不为它到点，过了截止才回来的检查结果也不为它到点；没写进去的隔 waitMs 再试着结束
+// 请求在外面发，处理结果、建、改、取消、结束、对账都排进任务服务的那一串（host.run），不互相踩
 
 /** 连续查不到这么久，在会话里说一次 */
 export const failureReportMs = 6 * 3_600_000;
@@ -55,6 +59,8 @@ export type EngineHost = {
   cancel(task: Task): Promise<void>;
   /** 改任务（记上次到点、到点次数），返回改过的 */
   update(task: Task, changes: { lastDueAt: string; dueCount: number }): Promise<Task>;
+  /** 过了截止日期：任务改成已完成、记下结束的时间，返回改过的（引擎自己不再盯它） */
+  finish(task: Task): Promise<Task>;
 };
 
 /** 一个监听任务的检查状态（给 list_tasks、面板） */
@@ -72,6 +78,17 @@ export function monitorOf(task: Task): MonitorDescription | undefined {
   return task.schedule.kind === 'monitor'
     ? (task.schedule.monitor as unknown as MonitorDescription)
     : undefined;
+}
+
+/** 监听任务的截止时刻（ISO，截止那天本地的 23:59:59.999）；没有截止日期、不是监听任务时没有 */
+export function monitorUntil(task: Task): string | undefined {
+  return task.schedule.kind === 'monitor' ? task.schedule.until : undefined;
+}
+
+/** 过了截止日期：现在晚于截止的时刻 */
+function expired(task: Task, now: number): boolean {
+  const until = monitorUntil(task);
+  return until !== undefined && now > Date.parse(until);
 }
 
 /** 描述里认来源的那几项 */
@@ -132,10 +149,18 @@ export function createMonitorEngine({
   let started = false;
   let stopped = false;
 
+  /**
+   * 还在盯的任务：进行中，没过截止日期（过了的照理已经结束；结束没写进去时也不再为它查、为它到点）
+   */
+  function live(taskId: number): Task | undefined {
+    const task = known.get(taskId);
+    return task && !expired(task, clock.now().getTime()) ? task : undefined;
+  }
+
   /** 盯着这个来源的进行中的任务，连同它们的游标 */
   function watchersOf(sourceId: number): Array<{ watcher: Watcher; task: Task }> {
     return feeds.watchers().flatMap((watcher) => {
-      const task = known.get(watcher.taskId);
+      const task = live(watcher.taskId);
       return watcher.sourceId === sourceId && task ? [{ watcher, task }] : [];
     });
   }
@@ -146,10 +171,51 @@ export function createMonitorEngine({
       ...new Set(
         feeds
           .watchers()
-          .filter(({ taskId }) => known.has(taskId))
+          .filter(({ taskId }) => live(taskId))
           .map(({ sourceId }) => sourceId),
       ),
     ];
+  }
+
+  /**
+   * 结束过了截止日期的任务（在那一串里）：改成已完成，不再盯它（来源没有别的任务盯着时不再查），记一行
+   * monitor.expired。不写事件、不触发、不问前端。改任务出错只记日志，返回 false（下一次醒来再试）
+   */
+  async function expire(task: Task): Promise<boolean> {
+    try {
+      await host.finish(task);
+    } catch (error) {
+      logger.error(
+        { taskId: task.id, conversationId: task.conversationId, error: describeError(error) },
+        'monitor.expire_failed',
+      );
+      return false;
+    }
+    logger.info({ taskId: task.id, conversationId: task.conversationId }, 'monitor.expired');
+    release(task.id);
+    return true;
+  }
+
+  /** 结束全部过了截止日期的任务（在那一串里） */
+  async function expireDue(): Promise<void> {
+    const now = clock.now().getTime();
+    for (const task of [...known.values()]) {
+      if (expired(task, now)) await expire(task);
+    }
+  }
+
+  /** 不再盯这个任务：没有任务盯着的来源不再查。出错只记日志 */
+  function release(taskId: number): void {
+    known.delete(taskId);
+    written.delete(taskId);
+    try {
+      const watcher = feeds.watcher(taskId);
+      if (!watcher) return;
+      feeds.unwatch(taskId);
+      reschedule(watcher.sourceId, clock.now().getTime());
+    } catch (error) {
+      failed(undefined, 'unwatch', error);
+    }
   }
 
   /** 下一次隔多久：平时是间隔；查不到时拉长，认证、额度的问题直接等最长的 */
@@ -230,7 +296,7 @@ export function createMonitorEngine({
     timer = undefined;
   }
 
-  /** 重排定时器：等到最近的下次检查（最多 waitMs）；没有要查的来源时不等 */
+  /** 重排定时器：等到最近的下次检查或截止的时刻（最多 waitMs）；两样都没有时不等 */
   function rearm(): void {
     clearTimer();
     if (!started || stopped) return;
@@ -247,6 +313,13 @@ export function createMonitorEngine({
           return [now + waitMs];
         }
       });
+    // 截止的时刻：过了就醒来结束它；已经过了、还没结束的（结束没写进去），隔 waitMs 再试
+    for (const task of known.values()) {
+      const until = monitorUntil(task);
+      if (until === undefined) continue;
+      const end = Date.parse(until) + 1;
+      times.push(end > now ? end : now + waitMs);
+    }
     if (times.length === 0) return;
     const wait = Math.min(Math.max(0, Math.min(...times) - now), waitMs);
     timer = clock.setTimeout(fire, wait);
@@ -276,6 +349,9 @@ export function createMonitorEngine({
     timer = undefined;
     void host
       .run(async () => {
+        if (stopped) return;
+        // 先结束过了截止的，再看哪些来源该查
+        await expireDue();
         tickSafely();
         rearmSafely();
       })
@@ -664,8 +740,16 @@ export function createMonitorEngine({
     async start(tasks: readonly Task[]): Promise<void> {
       if (started || stopped) return;
       started = true;
+      // 服务停着时过了截止的，在对账、开始查之前直接结束（不写事件、不发请求）；结束没写进去的
+      // 照常对账（不为它查、不为它到点），醒来时再试
+      const now = clock.now().getTime();
+      const remaining: Task[] = [];
+      for (const task of tasks) {
+        if (monitorOf(task) && expired(task, now) && (await expire(task))) continue;
+        remaining.push(task);
+      }
       try {
-        await reconcile(tasks);
+        await reconcile(remaining);
       } catch (error) {
         failed(undefined, 'start', error);
       }
@@ -721,16 +805,7 @@ export function createMonitorEngine({
 
     /** 不再盯（取消了）：没有任务盯着的来源不再查。在那一串里调用；出错只记日志 */
     unwatch(taskId: number): void {
-      known.delete(taskId);
-      written.delete(taskId);
-      try {
-        const watcher = feeds.watcher(taskId);
-        if (!watcher) return;
-        feeds.unwatch(taskId);
-        reschedule(watcher.sourceId, clock.now().getTime());
-      } catch (error) {
-        failed(undefined, 'unwatch', error);
-      }
+      release(taskId);
       rearmSafely();
     },
 
