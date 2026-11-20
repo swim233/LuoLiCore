@@ -96,31 +96,72 @@ export function checkState(m: TaskMonitor): CheckState {
 export const failingCount = (list: TaskRow[]) =>
   list.filter((t) => t.status === 'active' && t.monitor?.failing).length;
 
-/** 行右边的一小格：「上次执行 21:38」（今天只写时刻，别的天带日期）、「尚未执行」、「执行失败」。hint 是悬停的说明 */
-export function checkBrief(
-  m: TaskMonitor,
-  tz = serverZone(),
-  now = Date.now(),
-): { kind: CheckState['kind']; text: string; hint: string } {
+/** 行右边的一小格：「上次执行 21:38」（今天只写时刻，别的天带日期）、「尚未执行」、「执行失败」，条件成立的任务当前成立时是「条件成立」。
+    hint 是悬停的说明：条件成立的任务写服务给的那句状态（执行失败时在前面加失败前的状态） */
+export type CheckBrief = {
+  kind: CheckState['kind'] | 'matching';
+  text: string;
+  hint: string;
+};
+export function checkBrief(m: TaskMonitor, tz = serverZone(), now = Date.now()): CheckBrief {
   const st = checkState(m);
-  if (st.kind === 'failing')
+  if (st.kind === 'failing') {
+    const failed = `自 ${fmtDateTime(st.since, tz, now)} 起执行失败：${st.reason}`;
     return {
       kind: 'failing',
       text: '执行失败',
-      hint: `自 ${fmtDateTime(st.since, tz, now)} 起执行失败：${st.reason}`,
+      hint: m.trigger === 'match' ? `${beforeFailure(m)} · ${failed}` : failed,
     };
-  if (st.kind === 'never') return { kind: 'never', text: '尚未执行', hint: '此任务尚未执行' };
+  }
+  if (m.match?.matching) return { kind: 'matching', text: '条件成立', hint: m.match.text };
+  if (st.kind === 'never')
+    return { kind: 'never', text: '尚未执行', hint: m.match?.text ?? '此任务尚未执行' };
   const when =
     daysFromToday(st.at, tz, now) === 0 ? fmtClockIn(st.at, tz) : fmtWhen(st.at, tz, now);
-  return { kind: 'ok', text: `上次执行 ${when}`, hint: '上次执行的时间' };
+  return { kind: 'ok', text: `上次执行 ${when}`, hint: m.match?.text ?? '上次执行的时间' };
 }
 
-/** 展开里检查情况那一句 */
-export function checkSentence(m: TaskMonitor, tz = serverZone(), now = Date.now()): string {
+/** 条件成立的任务正在执行失败时，失败前的状态：「执行失败前条件成立」；还没有状态时「条件状态待下次执行后确定」 */
+function beforeFailure(m: TaskMonitor): string {
+  if (!m.match) return '条件状态待下次执行后确定';
+  return m.match.matching ? '执行失败前条件成立' : '执行失败前条件不成立';
+}
+
+/** 展开里「上次执行」那一段的一行；failing 的那行标成出错的样子 */
+export type CheckLine = { text: string; failing?: true };
+
+/** 最近一次查通时 items 的路径不存在：不写「正常」，写明按 0 条处理 */
+const missingText = (at: string) => `${at}，items 的路径在返回数据中不存在，按 0 条处理`;
+
+/** 展开里「上次执行」那一段，一到两行。新条目的任务：执行失败、尚未执行、上次执行（正常，或路径不存在）；
+    条件成立的任务：当前的状态加上次执行取到几条、几条符合；执行失败时先写失败前的状态，再写失败的情况 */
+export function checkLines(m: TaskMonitor, tz = serverZone(), now = Date.now()): CheckLine[] {
   const st = checkState(m);
-  if (st.kind === 'failing') return `自 ${fmtDateTime(st.since, tz, now)} 起执行失败：${st.reason}`;
-  if (st.kind === 'never') return '尚未执行';
-  return `上次执行 ${fmtDateTime(st.at, tz, now)}，正常`;
+  const failed = (s: Extract<CheckState, { kind: 'failing' }>): CheckLine => ({
+    text: `自 ${fmtDateTime(s.since, tz, now)} 起执行失败：${s.reason}`,
+    failing: true,
+  });
+  if (m.trigger === 'match') {
+    if (st.kind === 'failing') return [{ text: beforeFailure(m) }, failed(st)];
+    if (!m.match) return [{ text: '条件状态待下次执行后确定' }];
+    const at = fmtDateTime(
+      Date.parse(m.lastCheckedAt ?? m.lastSuccessAt ?? m.match.since),
+      tz,
+      now,
+    );
+    return [
+      { text: m.match.text },
+      {
+        text: m.itemsMissing
+          ? `上次执行 ${missingText(at)}`
+          : `上次执行 ${at}，${m.match.total} 条中 ${m.match.matched} 条符合`,
+      },
+    ];
+  }
+  if (st.kind === 'failing') return [failed(st)];
+  if (st.kind === 'never') return [{ text: '尚未执行' }];
+  const at = fmtDateTime(st.at, tz, now);
+  return [{ text: `上次执行 ${m.itemsMissing ? missingText(at) : `${at}，正常`}` }];
 }
 
 /** 展开里到点次数那一句；一次都没到过点时没有 */

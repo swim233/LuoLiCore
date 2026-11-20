@@ -724,11 +724,8 @@ export type TaskMonitor = {
   failing?: { since: string; reason: string };
   /** 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理；路径在时没有 */
   itemsMissing?: true;
-  /**
-   * 触发规则（ADR-0015）：new 出现新条目时触发，match 条件成立时触发。服务总是给出；类型上可选，是为了
-   * 面板现有的模拟数据（第 6 步面板接上时改成必填）
-   */
-  trigger?: 'new' | 'match';
+  /** 触发规则（ADR-0015）：new 出现新条目时触发，match 条件成立时触发 */
+  trigger: 'new' | 'match';
   /** 条件成立的任务当前的状态；新条目的任务、状态还没定下来（对账补上、待下次执行）时没有 */
   match?: {
     /** 最近一次查通时条件成立没有 */

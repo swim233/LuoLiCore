@@ -5,7 +5,7 @@ import { getSource } from '../../model/source';
 import {
   END_TEXT,
   checkBrief,
-  checkSentence,
+  checkLines,
   descriptionText,
   dueSentence,
   endKind,
@@ -18,8 +18,9 @@ import type { TaskRow } from '../../model/types';
    取消在这一行里确认（「取消此任务？」「确认」「返回」），不用 confirm()；确认后调接口，成功了这一行移到「已结束」，
    失败时在这一行里写原因。有鼠标时「取消」悬停才出现，触屏和窄屏一直显示（样式表）。
    已结束的行变暗，写明已完成、已超时或已取消和结束的时间，不能操作。
-   监听任务（ADR-0014）没有下次到点：右边放检查的情况（「上次执行 21:38」「尚未执行」「执行失败」），旁边一个展开的小箭头（带 aria-expanded 的按钮），
-   展开后在行下面整行宽：服务写成人话的几行、检查的情况、到点的次数、描述原文（默认收着）。已结束的监听任务也能展开，没有检查的情况。
+   监听任务（ADR-0014）没有下次到点：右边放检查的情况（「上次执行 21:38」「尚未执行」「执行失败」；条件成立的任务当前成立时是蓝色的「条件成立」标签，
+   软底加强调色：比红色的「执行失败」安静、分得开，也不占金色），旁边一个展开的小箭头（带 aria-expanded 的按钮），
+   展开后在行下面整行宽：服务写成人话的几行、检查的情况（一到两行）、到点的次数、描述原文（默认收着）。已结束的监听任务也能展开，没有检查的情况。
    展开着的行，数据更新（每次检查之后服务会推）时不收起：展开的状态在这个组件里，组件按任务 id 一直在。
    任务部件和全屏会话头部的浮层用的是同一个。 */
 
@@ -130,6 +131,10 @@ export function TaskItem({
                   <Tag variant="soft" className="task-fail" title={brief.hint}>
                     {brief.text}
                   </Tag>
+                ) : brief.kind === 'matching' ? (
+                  <Tag variant="soft" tone="accent" className="task-match" title={brief.hint}>
+                    {brief.text}
+                  </Tag>
                 ) : (
                   <span className="ll-row-meta" title={brief.hint}>
                     {brief.text}
@@ -212,9 +217,13 @@ function MonitorDetail({
           ))}
         </dl>
         {live && (
-          <p className="task-check" data-kind={mon.failing ? 'failing' : undefined}>
-            {checkSentence(mon, tz, now)}
-          </p>
+          <div className="task-checks">
+            {checkLines(mon, tz, now).map((line, i) => (
+              <p key={i} className="task-check" data-kind={line.failing ? 'failing' : undefined}>
+                {line.text}
+              </p>
+            ))}
+          </div>
         )}
         {due && <p className="task-due">{due}</p>}
         <Fold

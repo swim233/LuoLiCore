@@ -10,7 +10,16 @@ import type {
 } from '../model/types';
 import { devUi, WEB_AUTHOR } from './demo-state';
 import type { Dataset } from './demo-state';
-import { FAIL_REASON, WATCHES, watchEventText, watchFailedText, watchView } from './mock-monitor';
+import {
+  FAIL_REASON,
+  WATCHES,
+  type WatchSpec,
+  matchView,
+  untilOf,
+  watchEventText,
+  watchFailedText,
+  watchView,
+} from './mock-monitor';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
 
 export const PEOPLE: Record<string, string> = {
@@ -207,6 +216,8 @@ const doneAt = (ms: number) => ({
   endedAt: isoOf(ms),
 });
 const missedAt = (ms: number) => ({ status: 'done' as const, dueCount: 0, endedAt: isoOf(ms) });
+/** 监听任务过了截止日期自动结束：已完成，一次都没触发过 */
+const expiredAt = missedAt;
 const cancelledAt = (ms: number) => ({
   status: 'cancelled' as const,
   dueCount: 0,
@@ -220,15 +231,24 @@ function addWatch(
   o: {
     by: { id?: string; name: string };
     createdAt: number;
-    check?: Pick<TaskMonitor, 'lastCheckedAt' | 'lastSuccessAt' | 'failing'>;
+    check?: Pick<
+      TaskMonitor,
+      'lastCheckedAt' | 'lastSuccessAt' | 'failing' | 'itemsMissing' | 'match'
+    >;
     state?: Parameters<typeof server.addTask>[0]['state'];
   },
 ) {
-  const monitor = { ...watchView(WATCHES[spec]), ...o.check };
+  const w: WatchSpec = WATCHES[spec];
+  const monitor = { ...watchView(w), ...o.check };
   return server.addTask({
     convId,
-    action: WATCHES[spec].action,
-    schedule: { kind: 'monitor', monitor: monitor.description },
+    action: w.action,
+    // 有截止日期的，和真的服务一样记在 schedule 上
+    schedule: {
+      kind: 'monitor',
+      monitor: monitor.description,
+      ...(w.untilDays === undefined ? {} : { until: untilOf(w.untilDays).iso }),
+    },
     by: o.by,
     createdAt: o.createdAt,
     monitor,
@@ -566,6 +586,39 @@ function seedNormal() {
     by: byPerson(2002),
     createdAt: now - 4 * DAY,
   });
+  // 条件成立的监听任务：当前成立（触发过）；当前不成立、在等重新待命（带截止日期）
+  addWatch(star, 'rainOn', {
+    by: byPerson(2001),
+    createdAt: now - 2 * DAY,
+    check: {
+      lastCheckedAt: isoOf(now - 3 * MIN),
+      lastSuccessAt: isoOf(now - 3 * MIN),
+      match: matchView(60, {
+        matching: true,
+        since: now - 35 * MIN,
+        armed: false,
+        total: 24,
+        matched: 6,
+      }),
+    },
+    state: { dueCount: 1, lastDueAt: isoOf(now - 35 * MIN) },
+  });
+  addWatch(star, 'rainWait', {
+    by: byPerson(2002),
+    createdAt: now - DAY,
+    check: {
+      lastCheckedAt: isoOf(now - 6 * MIN),
+      lastSuccessAt: isoOf(now - 6 * MIN),
+      match: matchView(60, {
+        matching: false,
+        since: now - 25 * MIN,
+        armed: false,
+        total: 24,
+        matched: 0,
+      }),
+    },
+    state: { dueCount: 2, lastDueAt: isoOf(now - 3 * HOUR) },
+  });
   const tTripod = server.addTask({
     convId: star,
     action: '提醒老周带三脚架',
@@ -612,6 +665,25 @@ function seedNormal() {
     id: 'c-ball',
   }).id;
   server.addSeg(ball, 'first', now - 6 * HOUR, null);
+  // 条件成立的监听任务：正在执行失败（失败前条件成立）；对账补上、还没有状态
+  addWatch(ball, 'rainFail', {
+    by: byPerson(3001),
+    createdAt: now - 3 * DAY,
+    check: {
+      lastCheckedAt: isoOf(now - 7 * MIN),
+      lastSuccessAt: isoOf(now - 80 * MIN),
+      failing: { since: isoOf(now - 75 * MIN), reason: FAIL_REASON },
+      match: matchView(undefined, {
+        matching: true,
+        since: now - 100 * MIN,
+        armed: false,
+        total: 24,
+        matched: 4,
+      }),
+    },
+    state: { dueCount: 3, lastDueAt: isoOf(now - 100 * MIN) },
+  });
+  addWatch(ball, 'rainNew', { by: byPerson(3001), createdAt: now - 2 * MIN });
   server.addTask({
     convId: ball,
     action: '提醒大家周六带球和打气筒',
@@ -722,6 +794,22 @@ function seedNormal() {
     state: { dueCount: 3, lastDueAt: isoOf(now - 5 * HOUR) },
   });
   server.addEvent(w1, wRec.id, 'monitor', now - 5 * HOUR, watchEventText(wRec.action, 1));
+  // 新条目的监听任务：最近一次执行时 items 的路径在返回里不存在，按 0 条处理
+  addWatch(w1, 'missing', {
+    by: { name: WEB_AUTHOR },
+    createdAt: now - DAY,
+    check: {
+      lastCheckedAt: isoOf(now - 8 * MIN),
+      lastSuccessAt: isoOf(now - 8 * MIN),
+      itemsMissing: true,
+    },
+  });
+  // 过了截止日期自动结束的监听任务：一次都没触发过，显示「已完成」
+  addWatch(w1, 'expired', {
+    by: { name: WEB_AUTHOR },
+    createdAt: now - 3 * DAY,
+    state: expiredAt(Date.parse(untilOf(-1, now).iso) + 1),
+  });
   const w2 = server.addConv({
     platform: 'web',
     kind: 'web',

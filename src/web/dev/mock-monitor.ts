@@ -1,3 +1,4 @@
+import { fmtDateTime } from '../lib/zone';
 import type { TaskMonitor, TaskRow } from '../model/types';
 import { stampOf } from './mock-server';
 
@@ -6,7 +7,7 @@ import { stampOf } from './mock-server';
    事件的正文：第一行「监听触发：做什么」，第二行说新条目共几条，然后每条是标题一行加 show 的每个字段一行「路径: 值」 */
 
 type Cond = Record<string, unknown>;
-interface WatchSpec {
+export interface WatchSpec {
   /** 做什么 */
   action: string;
   /** 纬度、经度 */
@@ -16,6 +17,43 @@ interface WatchSpec {
   /** 条件（描述里的 where）与它写成的人话；不写就是不限 */
   where?: { cond: Cond; text: string };
   mode: 'reply' | 'record' | 'decide';
+  /** 触发规则：不写是出现新条目时触发；写 match 是条件成立时触发（样本里这一种都用分钟级降水的接口，列表是 minutely） */
+  trigger?: 'match';
+  /** 条件成立的任务：连续不成立满多少分钟后重新待命（描述里的 rearm_minutes） */
+  rearm?: number;
+  /** 截止日期：距今几天（0 是今天，-1 是昨天），含当天 */
+  untilDays?: number;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+/** 截止日期：本地的日期「2026-11-22」，和那天本地的 23:59:59.999（任务的 schedule.until） */
+export function untilOf(days: number, now = Date.now()): { day: string; iso: string } {
+  const d = new Date(now);
+  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, 23, 59, 59, 999);
+  return {
+    day: `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`,
+    iso: end.toISOString(),
+  };
+}
+
+/** 条件成立的任务当前的状态：text 写法同服务（matchStateText）：「条件当前成立，自 11-20 10:10 起」，不成立、还在等重新待命时后面加「，连续不成立满 60 分钟后重新待命」 */
+export function matchView(
+  rearm: number | undefined,
+  s: { matching: boolean; since: number; armed: boolean; total: number; matched: number },
+): NonNullable<TaskMonitor['match']> {
+  const since = fmtDateTime(s.since);
+  const text = s.matching
+    ? `条件当前成立，自 ${since} 起`
+    : `条件当前不成立，自 ${since} 起${!s.armed && rearm !== undefined ? `，连续不成立满 ${rearm} 分钟后重新待命` : ''}`;
+  return {
+    matching: s.matching,
+    since: new Date(s.since).toISOString(),
+    armed: s.armed,
+    ...(rearm === undefined ? {} : { rearmMinutes: rearm }),
+    total: s.total,
+    matched: s.matched,
+    text,
+  };
 }
 
 /** 「自行决定」的回复里洛璃回的约定标记：不值得告知时只回它，这次回复不发出、不进历史（服务里是 rules.ts 的常量） */
@@ -31,28 +69,53 @@ export function watchView(w: WatchSpec): TaskMonitor {
       : w.every % 60 === 0
         ? `每 ${w.every / 60} 小时`
         : `每 ${w.every} 分钟`;
+  const match = w.trigger === 'match';
+  const params = match
+    ? { location: `${w.at[1]},${w.at[0]}` }
+    : { latitude: w.at[0], longitude: w.at[1], localTime: true };
   const description = {
     service: 'qweather',
-    endpoint: 'weather_alert',
-    params: { latitude: w.at[0], longitude: w.at[1], localTime: true },
+    endpoint: match ? 'weather_minutely' : 'weather_alert',
+    params,
     interval_minutes: w.every,
-    items: 'alerts',
-    key: 'id',
+    ...(match ? { trigger: 'match' } : {}),
+    items: match ? 'minutely' : 'alerts',
+    ...(match ? {} : { key: 'id' }),
     ...(w.where ? { where: w.where.cond } : {}),
-    title: 'headline',
-    show: ['description', 'senderName'],
+    ...(w.rearm === undefined ? {} : { rearm_minutes: w.rearm }),
+    title: match ? 'fxTime' : 'headline',
+    show: match ? ['precip', 'type'] : ['description', 'senderName'],
     mode: w.mode,
   };
+  const target = match ? '和风天气 · 分钟级降水' : '和风天气 · 天气预警';
+  const rule = match
+    ? `条件成立时触发${w.rearm === undefined ? '' : `；连续不成立满 ${w.rearm} 分钟后重新待命`}`
+    : '出现新条目时触发';
   return {
     description,
-    line: `${every}执行一次 · 和风天气 · 天气预警`,
+    line: `${every}执行一次 · ${target}`,
+    trigger: match ? 'match' : 'new',
     facts: [
-      { label: '监听对象', text: '和风天气 · 天气预警' },
-      { label: '参数', text: `latitude=${w.at[0]} longitude=${w.at[1]} localTime=true` },
+      { label: '监听对象', text: target },
+      {
+        label: '参数',
+        text: Object.entries(params)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(' '),
+      },
       { label: '监听间隔', text: every },
+      { label: '触发规则', text: rule },
       { label: '监听范围', text: w.where?.text ?? '不限' },
-      { label: '事件内容', text: '标题取 headline，列出 description、senderName' },
+      {
+        label: '事件内容',
+        text: match
+          ? '标题取 fxTime，列出 precip、type'
+          : '标题取 headline，列出 description、senderName',
+      },
       { label: '处理方式', text: MODE_TEXT[w.mode] },
+      ...(w.untilDays === undefined
+        ? []
+        : [{ label: '截止日期', text: `${untilOf(w.untilDays).day}（含当天）` }]),
     ],
   };
 }
@@ -72,7 +135,10 @@ const newAndNotBlue = {
   text: 'messageType.code 是「alert」、「update」之一 并且 color.code 不等于「blue」',
 };
 
-/** 种子数据用的几个监听任务：查得通的（带「并且」）、查不到的、只记录的、自行决定的、已经取消的 */
+/** 下雨提醒的条件：5 分钟的降水量大于 0 */
+const rainWhere = { cond: { field: 'precip', op: 'gt', value: 0 }, text: 'precip 大于 0' };
+
+/** 种子数据用的几个监听任务：新条目的（查得通的带「并且」、查不到的、只记录的、自行决定的、已经取消的、路径不存在的、过了截止日期结束的）和条件成立的（成立、不成立等重新待命、执行失败、还没有状态） */
 export const WATCHES = {
   ok: {
     action: '盯着上海的天气预警，有新的就告诉大家',
@@ -101,6 +167,61 @@ export const WATCHES = {
     mode: 'decide',
   },
   cancelled: { action: '盯着广州的天气预警', at: [23.13, 113.26], every: 60, mode: 'reply' },
+  /** 新条目的任务、items 的路径在返回里不存在（最近一次查通时）：按 0 条处理，展开里写明 */
+  missing: {
+    action: '留意成都发布的天气预警，有新的就告诉大家',
+    at: [30.66, 104.06],
+    every: 20,
+    mode: 'reply',
+  },
+  /** 过了截止日期自动结束的，一次都没触发过 */
+  expired: {
+    action: '这两天盯着杭州的天气预警，有新的就告诉我',
+    at: [30.27, 120.16],
+    every: 30,
+    mode: 'reply',
+    untilDays: -1,
+  },
+  /** 条件成立的任务：下雨提醒。当前成立（触发过） */
+  rainOn: {
+    action: '上海（经度 121.47，纬度 31.23）未来 2 小时内有降水时提醒大家：大约何时开始、雨势如何',
+    at: [31.23, 121.47],
+    every: 10,
+    trigger: 'match',
+    rearm: 60,
+    where: rainWhere,
+    mode: 'reply',
+  },
+  /** 当前不成立、在等重新待命；带截止日期 */
+  rainWait: {
+    action: '杭州（经度 120.16，纬度 30.27）未来 2 小时内有降水时提醒大家：今晚的观测取消',
+    at: [30.27, 120.16],
+    every: 10,
+    trigger: 'match',
+    rearm: 60,
+    where: rainWhere,
+    mode: 'reply',
+    untilDays: 2,
+  },
+  /** 正在执行失败（失败前条件成立） */
+  rainFail: {
+    action: '北京（经度 116.41，纬度 39.92）未来 2 小时内有降水时提醒大家带伞',
+    at: [39.92, 116.41],
+    every: 10,
+    trigger: 'match',
+    where: rainWhere,
+    mode: 'reply',
+  },
+  /** 还没有状态（对账补上的，待下次执行后确定） */
+  rainNew: {
+    action: '广州（经度 113.26，纬度 23.13）未来 2 小时内有降水时提醒大家',
+    at: [23.13, 113.26],
+    every: 15,
+    trigger: 'match',
+    rearm: 30,
+    where: rainWhere,
+    mode: 'record',
+  },
 } satisfies Record<string, WatchSpec>;
 
 /** 执行失败时最近一次的原因（服务层给的说明：状态码和服务说的原因） */

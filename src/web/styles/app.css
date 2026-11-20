@@ -2528,6 +2528,10 @@ body::before {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* 「上次执行」那一段是一到两行（每行一个 .task-check），行与行之间不留空 */
+.task-checks {
+  min-width: 0;
+}
 .task-check,
 .task-due {
   margin: 0;

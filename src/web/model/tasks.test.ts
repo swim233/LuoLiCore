@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from './db';
 import {
   checkBrief,
-  checkSentence,
+  checkLines,
   checkState,
   descriptionText,
   dueSentence,
@@ -22,9 +22,33 @@ function monitor(over: Partial<TaskMonitor> = {}): TaskMonitor {
   return {
     description: { service: 'qweather', endpoint: 'weather_alert', interval_minutes: 10 },
     line: '每 10 分钟查一次 · 和风天气 · 天气预警',
+    trigger: 'new',
     facts: [{ label: '盯的是', text: '和风天气 · 天气预警' }],
     ...over,
   };
+}
+/** 条件成立的任务；match 不写就是还没有状态 */
+function matchMonitor(
+  state?: Partial<NonNullable<TaskMonitor['match']>>,
+  over: Partial<TaskMonitor> = {},
+): TaskMonitor {
+  return monitor({
+    trigger: 'match',
+    ...(state
+      ? {
+          match: {
+            matching: true,
+            since: '2026-11-16T20:10:00Z',
+            armed: false,
+            total: 24,
+            matched: 3,
+            text: '条件当前成立，自 11-16 20:10 起',
+            ...state,
+          },
+        }
+      : {}),
+    ...over,
+  });
 }
 function row(id: number, over: Partial<TaskRow> = {}): TaskRow {
   return {
@@ -95,6 +119,42 @@ describe('监听任务：检查的情况', () => {
     });
   });
 
+  it('右边的小格（条件成立的任务）：当前成立是「条件成立」，悬停写服务给的状态', () => {
+    const on = matchMonitor({}, { lastCheckedAt: '2026-11-16T21:38:00Z' });
+    expect(checkBrief(on, TZ, NOW)).toEqual({
+      kind: 'matching',
+      text: '条件成立',
+      hint: '条件当前成立，自 11-16 20:10 起',
+    });
+  });
+
+  it('右边的小格（条件成立的任务）：当前不成立照旧写上次执行，悬停换成服务给的状态；还没有状态时照旧', () => {
+    const text = '条件当前不成立，自 11-16 21:00 起，连续不成立满 60 分钟后重新待命';
+    const off = matchMonitor({ matching: false, text }, { lastCheckedAt: '2026-11-16T21:38:00Z' });
+    expect(checkBrief(off, TZ, NOW)).toEqual({ kind: 'ok', text: '上次执行 21:38', hint: text });
+    expect(checkBrief(matchMonitor(), TZ, NOW)).toMatchObject({
+      kind: 'never',
+      text: '尚未执行',
+      hint: '此任务尚未执行',
+    });
+  });
+
+  it('右边的小格（条件成立的任务）：执行失败优先于成立，悬停里加失败前的状态', () => {
+    const failing = { since: '2026-11-16T15:02:00Z', reason: 'HTTP 403：额度用完' };
+    const tail = '自 11-16 15:02 起执行失败：HTTP 403：额度用完';
+    expect(checkBrief(matchMonitor({ matching: true }, { failing }), TZ, NOW)).toEqual({
+      kind: 'failing',
+      text: '执行失败',
+      hint: `执行失败前条件成立 · ${tail}`,
+    });
+    expect(checkBrief(matchMonitor({ matching: false }, { failing }), TZ, NOW).hint).toBe(
+      `执行失败前条件不成立 · ${tail}`,
+    );
+    expect(checkBrief(matchMonitor(undefined, { failing }), TZ, NOW).hint).toBe(
+      `条件状态待下次执行后确定 · ${tail}`,
+    );
+  });
+
   it('时间按服务器的时区算，不是浏览器的', () => {
     const m = monitor({ lastCheckedAt: '2026-11-16T21:38:00Z' });
     expect(checkBrief(m, 'Asia/Shanghai', Date.parse('2026-11-17T01:00:00Z')).text).toBe(
@@ -102,18 +162,69 @@ describe('监听任务：检查的情况', () => {
     );
   });
 
-  it('展开里的句子', () => {
-    expect(checkSentence(monitor({ lastCheckedAt: '2026-11-16T21:38:00Z' }), TZ, NOW)).toBe(
-      '上次执行 11-16 21:38，正常',
-    );
-    expect(checkSentence(monitor(), TZ, NOW)).toBe('尚未执行');
+  it('展开里「上次执行」那一段（新条目的任务）：正常、尚未执行、执行失败各一行', () => {
+    expect(checkLines(monitor({ lastCheckedAt: '2026-11-16T21:38:00Z' }), TZ, NOW)).toEqual([
+      { text: '上次执行 11-16 21:38，正常' },
+    ]);
+    expect(checkLines(monitor(), TZ, NOW)).toEqual([{ text: '尚未执行' }]);
     expect(
-      checkSentence(
+      checkLines(
         monitor({ failing: { since: '2026-11-16T15:02:00Z', reason: '连不上' } }),
         TZ,
         NOW,
       ),
-    ).toBe('自 11-16 15:02 起执行失败：连不上');
+    ).toEqual([{ text: '自 11-16 15:02 起执行失败：连不上', failing: true }]);
+  });
+
+  it('展开里「上次执行」那一段：最近一次查通时 items 的路径不存在，不写「正常」；正在执行失败时以失败为准', () => {
+    const missing = monitor({ lastCheckedAt: '2026-11-16T12:10:00Z', itemsMissing: true });
+    expect(checkLines(missing, TZ, NOW)).toEqual([
+      { text: '上次执行 11-16 12:10，items 的路径在返回数据中不存在，按 0 条处理' },
+    ]);
+    const failing = monitor({
+      itemsMissing: true,
+      failing: { since: '2026-11-16T15:02:00Z', reason: '连不上' },
+    });
+    expect(checkLines(failing, TZ, NOW)).toEqual([
+      { text: '自 11-16 15:02 起执行失败：连不上', failing: true },
+    ]);
+  });
+
+  it('展开里（条件成立的任务）：有状态时写服务给的那句话，加上次执行取到几条、几条符合', () => {
+    const m = matchMonitor({}, { lastCheckedAt: '2026-11-16T21:40:00Z' });
+    expect(checkLines(m, TZ, NOW)).toEqual([
+      { text: '条件当前成立，自 11-16 20:10 起' },
+      { text: '上次执行 11-16 21:40，24 条中 3 条符合' },
+    ]);
+    const missing = matchMonitor(
+      { matching: false, total: 0, matched: 0, text: '条件当前不成立，自 11-16 21:00 起' },
+      { lastCheckedAt: '2026-11-16T21:40:00Z', itemsMissing: true },
+    );
+    expect(checkLines(missing, TZ, NOW)).toEqual([
+      { text: '条件当前不成立，自 11-16 21:00 起' },
+      { text: '上次执行 11-16 21:40，items 的路径在返回数据中不存在，按 0 条处理' },
+    ]);
+  });
+
+  it('展开里（条件成立的任务）：执行失败时先写失败前的状态，再写失败的情况；没有状态时写待确定', () => {
+    const failing = { since: '2026-11-16T15:02:00Z', reason: '连不上' };
+    const fail = { text: '自 11-16 15:02 起执行失败：连不上', failing: true };
+    expect(checkLines(matchMonitor({ matching: true }, { failing }), TZ, NOW)).toEqual([
+      { text: '执行失败前条件成立' },
+      fail,
+    ]);
+    expect(checkLines(matchMonitor({ matching: false }, { failing }), TZ, NOW)).toEqual([
+      { text: '执行失败前条件不成立' },
+      fail,
+    ]);
+    expect(checkLines(matchMonitor(undefined, { failing }), TZ, NOW)).toEqual([
+      { text: '条件状态待下次执行后确定' },
+      fail,
+    ]);
+  });
+
+  it('展开里（条件成立的任务）：没有状态、没在执行失败时只有一行待确定', () => {
+    expect(checkLines(matchMonitor(), TZ, NOW)).toEqual([{ text: '条件状态待下次执行后确定' }]);
   });
 
   it('到点的次数：没到过点时没有这一句，到过的写次数和上次', () => {
