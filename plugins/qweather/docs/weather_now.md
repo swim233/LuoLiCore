@@ -27,3 +27,10 @@
   - `type` 类型：`rain` 雨、`snow` 雪、`ice` 冰粒或冻雨、`mixed` 混合、`none` 无降水、`unknown` 未知。
 - `pressure`：海平面气压（hPa）。`visibility`：能见度（m）。
 - `cloudCover`：云量，0 到 1。`uvIndex`：紫外线指数，0 到 15。
+
+## 用于监听
+
+- 此接口返回单个对象：触发规则用 match，`items` 填空字符串，where 的 field 直接填字段的路径，如 `temperature.value`、`humidity`。
+- 适用于「气温降到 10 度以下告诉我」「湿度超过 90% 提醒我」这类数值超过或低于某个值的需求，描述的示例见 read_docs 的 monitor。湿度、云量为 0 到 1 的小数，90% 写作 0.9。
+- 数据每 10 到 40 分钟更新一次，监听间隔 30 分钟即可。数值在门槛上下波动时填写 rearm_minutes。
+- 「快下雨的时候提醒我」不用此接口，用 `weather_minutely`。

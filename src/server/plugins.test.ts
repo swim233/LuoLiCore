@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, verify } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,13 +6,14 @@ import { z } from 'zod';
 import { plugins } from '../../plugins/index.js';
 import { defineTool } from '../core/index.js';
 import { createRequester } from '../net/index.js';
-import { closeAll, onClose } from '../net/test-server.js';
+import { closeAll, ok, onClose, onlyLoopback, serve } from '../net/test-server.js';
 import { definePlugin, ServiceConfigError, type Plugin } from '../plugin-api.js';
 import type { Env } from '../shared/config.js';
 import { openFeedsDb } from './feeds-db.js';
 import { createMonitorDoc, type MonitorDoc } from './monitors/docs.js';
 import { installPlugins, setupServiceTools } from './plugins.js';
-import { createServiceLayer } from './services/layer.js';
+import { installServices } from './services/install.js';
+import { createServiceLayer, ServiceError } from './services/layer.js';
 import { fakeDocs, fakeService, recording, tempDir } from './services/test-services.js';
 
 afterEach(closeAll);
@@ -392,5 +393,99 @@ describe('装配服务', () => {
     expect(limitOf({ LUOLI_TEST_LIMIT: '0' })).toBe(
       '服务 demo 的配置有误：LUOLI_TEST_LIMIT 要是正整数',
     );
+  });
+});
+
+describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气）', () => {
+  /** 清单里真的和风天气声明，地址换成本地服务；私钥现生成。返回服务层、本地服务、公钥 */
+  async function qweatherLayer() {
+    const qweather = plugins
+      .flatMap((plugin) => plugin.services)
+      .find((service) => service.name === 'qweather')!;
+    const server = await serve(
+      ok('{"code":"200","minutely":[]}', { 'content-type': 'application/json' }),
+    );
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const keyFile = join(tempDir(), 'qweather.pem');
+    writeFileSync(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    const env = {
+      QWEATHER_API_HOST: 'abc123.def.qweatherapi.com',
+      QWEATHER_DEVELOPER_ID: 'developer-id-1',
+      QWEATHER_PROJECT_ID: 'project-id-1',
+      QWEATHER_KEY_ID: 'key-id-0001',
+      QWEATHER_PRIVATE_KEY_FILE: keyFile,
+    };
+    const { logger, report } = recording();
+    const installed = installServices([{ ...qweather, baseUrl: server.origin }], env, {
+      logger,
+      report,
+    });
+    if (!installed.ok) throw new Error(installed.error);
+    const feeds = openFeedsDb(':memory:');
+    const requester = createRequester({ isBlocked: onlyLoopback });
+    onClose(async () => {
+      await requester.close();
+      feeds.close();
+    });
+    const layer = createServiceLayer({ services: installed.services, feeds, requester, logger });
+    return { layer, server, publicKey };
+  }
+
+  /** 拒绝时的错误（ServiceError） */
+  async function rejected(run: () => Promise<unknown>): Promise<ServiceError> {
+    try {
+      await run();
+    } catch (error) {
+      expect(error).toBeInstanceOf(ServiceError);
+      return error as ServiceError;
+    }
+    throw new Error('应当被拒绝');
+  }
+
+  it('分钟级降水：GET /v7/minutely/5m，经纬度是查询参数 location（逗号按查询串的规矩编码），带 JWT；lang 也收', async () => {
+    const { layer, server, publicKey } = await qweatherLayer();
+
+    const response = await layer.call('qweather', 'weather_minutely', {
+      location: '121.47,31.23',
+    });
+    expect(response.status).toBe(200);
+    expect(server.requests.map(({ path }) => path)).toEqual([
+      '/v7/minutely/5m?location=121.47%2C31.23',
+    ]);
+    const [request] = server.requests;
+    expect(new URL(request!.path, 'http://x').searchParams.get('location')).toBe('121.47,31.23');
+
+    const token = /^Bearer (.+)$/.exec(String(request!.headers.authorization))![1]!;
+    const [header, payload, signature] = token.split('.') as [string, string, string];
+    const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+    expect(decode(header)).toEqual({ alg: 'EdDSA', kid: 'key-id-0001' });
+    expect(decode(payload)).toMatchObject({ iss: 'developer-id-1', sub: 'project-id-1' });
+    expect(
+      verify(
+        null,
+        Buffer.from(`${header}.${payload}`),
+        publicKey,
+        Buffer.from(signature, 'base64url'),
+      ),
+    ).toBe(true);
+
+    await layer.call('qweather', 'weather_minutely', { location: '121.47,31.23', lang: 'zh' });
+    expect(server.requests[1]!.path).toBe('/v7/minutely/5m?location=121.47%2C31.23&lang=zh');
+  });
+
+  it('分钟级降水：不认识的参数（localTime、别的接口的路径参数 latitude、longitude）被服务层拒绝，不发请求；文档里有这一节', async () => {
+    const { layer, server } = await qweatherLayer();
+
+    for (const params of [
+      { location: '121.47,31.23', localTime: true },
+      { latitude: 31.23, longitude: 121.47 },
+    ]) {
+      const error = await rejected(() => layer.call('qweather', 'weather_minutely', params));
+      expect(error.kind).toBe('params');
+      expect(() => layer.check('qweather', 'weather_minutely', params)).toThrow(ServiceError);
+    }
+    expect(server.requests).toEqual([]);
+
+    expect((await layer.readDoc('qweather', 'weather_minutely')).trim()).not.toBe('');
   });
 });

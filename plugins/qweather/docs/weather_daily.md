@@ -26,3 +26,7 @@
   - `wind`（`direction`、`speed`、`scale`，同实时天气），`windGustMax` 最大阵风；
   - `precipitation`：`amount` 降水量（mm），`type` 类型（同实时天气），`probability` 降水概率（0 到 1）。
 - `astro`：日出 `sunrise`、日落 `sunset`、月出 `moonrise`、月落 `moonset`、月相 `moonPhase`（`new-moon` 新月、`waxing-crescent` 蛾眉月、`first-quarter` 上弦月、`waxing-gibbous` 盈凸月、`full-moon` 满月、`waning-gibbous` 亏凸月、`last-quarter` 下弦月、`waning-crescent` 残月），以及晨昏的几个时刻。
+
+## 用于监听
+
+预报的范围随日期向后移动：每一天在刚进入范围时即已出现，之后预报会不断修正。因此不要用 new（以日期作 key）监听此接口：每一天仅在首次出现时判断一次，之后预报的变化不会触发。确需监听时用 match，`days` 取够用的最小值。

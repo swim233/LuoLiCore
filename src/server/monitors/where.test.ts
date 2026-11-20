@@ -8,7 +8,7 @@ import { matches } from './where.js';
 const item = parseJson(
   '{"code":"alert","num":200,"numText":"200","big":9007199254740993,"price":1.10,"flag":true,"none":null,' +
     '"obj":{"a":1},"tags":["Red",3,true],"text":"Heavy Rain Warning","time":"2026-11-16T10:00+08:00",' +
-    '"temp":"12","neg":-5,"color":{"code":"orange"}}',
+    '"temp":"12","neg":-5,"color":{"code":"orange"},"dry":"0.00","wet":"0.35"}',
 ) as JsonObject;
 
 const is = (field: string, op: MonitorOp, value: Scalar | Scalar[]) =>
@@ -56,6 +56,11 @@ describe('条件的计算：比法', () => {
     expect(is('price', 'gt', 1.09)).toBe(true);
     expect(is('big', 'gt', '9007199254740992')).toBe(true);
     expect(is('big', 'lt', '9007199254740994')).toBe(true);
+    // 写成字符串的小数（如降水量）和数字比：按数字，"0.00" 不大于 0（按字典序会大于 "0"）
+    expect(is('dry', 'gt', 0)).toBe(false);
+    expect(is('dry', 'gte', 0)).toBe(true);
+    expect(is('wet', 'gt', 0)).toBe(true);
+    expect(is('wet', 'lt', 0.5)).toBe(true);
   });
 
   it('gt 那几个：不都是数字时，两边都是字符串按字典序比；别的情况不成立', () => {

@@ -30,4 +30,34 @@
 - `cancel` 的信息仅保留一小时。
 - 告知预警时说明：预警的类型和颜色、发布机构、有效期、要点。防御指南只说重点，不必全文转述。最后注明来源，如「上海中心气象台发布，数据来自和风天气」。
 - 预警按受影响的地理范围发布，不严格对应行政区划，相邻的区可能不同。
-- 有人要求持续关注某地的预警、有新预警就通知时，创建监听任务（写法见 read_docs 的 monitor，其中的示例用的就是此接口），监听间隔 10 分钟即可。
+
+## 用于监听
+
+「某地有新的预警就告诉我」用此接口，触发规则为 new：每条预警信息有自己的 `id`，更新、取消时会产生带新 `id` 的信息。下面的描述在新发布和更新时通知，取消时不通知：
+
+```
+{
+  "service": "qweather",
+  "endpoint": "weather_alert",
+  "params": { "latitude": 31.23, "longitude": 121.47, "localTime": true },
+  "interval_minutes": 10,
+  "items": "alerts",
+  "key": "id",
+  "where": { "field": "messageType.code", "op": "in", "value": ["alert", "update"] },
+  "title": "headline",
+  "show": ["description", "senderName", "severity", "expireTime", "instruction"],
+  "mode": "reply"
+}
+```
+
+- 经纬度换成对方的地点。action 写明地名和通知对象，如「上海（31.23, 121.47）有新的天气预警时告诉小明：是什么预警、谁发布的、到什么时候」。
+- 仅需橙色和红色预警时，把 where 改为：
+
+  ```
+  { "all": [
+    { "field": "messageType.code", "op": "in", "value": ["alert", "update"] },
+    { "field": "color.code", "op": "in", "value": ["orange", "red"] }
+  ] }
+  ```
+
+- 监听间隔 10 分钟即可。

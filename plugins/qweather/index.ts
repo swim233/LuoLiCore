@@ -7,7 +7,9 @@ import {
 import { qweatherAuth } from './jwt.js';
 
 // 和风天气（ADR-0014）：第一个服务。查天气和天气预警，都按经纬度查；地名先用城市查询换成经纬度。
-// 认证是 JWT（Ed25519 密钥对，私钥文件留在本机）；文档在 docs/，是发给模型的原文
+// 接口有城市查询、实时天气、分钟级降水（只覆盖中国；旧式路径，经纬度合成一个查询参数 location，
+// 经度在前，和别的接口相反）、逐小时预报、逐天预报、天气预警（ADR-0015 加了分钟级降水）。
+// 认证是 JWT（Ed25519 密钥对，私钥文件留在本机），各接口相同；文档在 docs/，是发给模型的原文
 
 /** 主机名：带了 https:// 也认，结尾的 / 去掉 */
 function baseUrl(env: ServiceEnv): string {
@@ -27,7 +29,7 @@ export const qweatherService = defineService({
   name: 'qweather',
   title: '和风天气',
   summary:
-    '查天气和天气预警，全球都能查。接口有城市查询（地名查成经纬度）、实时天气、逐小时预报、逐天预报、天气预警',
+    '查天气和天气预警，全球都能查。接口有城市查询（地名查成经纬度）、实时天气、分钟级降水（仅中国）、逐小时预报、逐天预报、天气预警',
   env: [
     'QWEATHER_API_HOST',
     'QWEATHER_DEVELOPER_ID',
@@ -49,6 +51,12 @@ export const qweatherService = defineService({
       title: '实时天气',
       path: '/weather/v1/current/{latitude}/{longitude}',
       query: ['localTime', 'lang'],
+    },
+    {
+      id: 'weather_minutely',
+      title: '分钟级降水',
+      path: '/v7/minutely/5m',
+      query: ['location', 'lang'],
     },
     {
       id: 'weather_hourly',

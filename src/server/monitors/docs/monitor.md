@@ -17,7 +17,7 @@
 
 ## 步骤
 
-1. 用 read_docs 读取该服务的文档，确定要监听的接口，了解它的参数和返回的字段。
+1. 用 read_docs 读取该服务的文档，确定要监听的接口，了解它的参数和返回的字段。接口的文档里有「用于监听」一节时，照其中的描述填写，再按对方的要求修改。
 2. 参数需要预先查询时（如把地名查成经纬度），先用 call_service 查好，填入描述。之后每次执行都使用这组参数。
 3. 不确定返回数据的结构时，先用 call_service 调用一次该接口，确认条目在哪一层、各字段的名字，再填写 items 和其他路径。
 4. 写好描述后用 try_monitor 测试。引擎会按描述实际执行一次请求，返回获取到的条目数、每个条目有哪些字段、哪些条目符合条件；trigger 为 match 时还会说明条件当前是否成立。结果的第一行提到警告时，先处理警告。有问题就修改后重新测试。
@@ -82,7 +82,9 @@ contains 按文本片段匹配，不区分是否为完整的词：匹配「AI」
 
 ## 示例
 
-监听上海的天气预警（来了一条新的，用 new），新发布的和更新的都通知，取消的不通知：
+服务的文档里有「用于监听」一节的接口，照那里的描述填写：其中的接口、字段、间隔都核对过。下面两个示例仅用于说明描述的样子。
+
+new：监听上海的天气预警，新发布的和更新的都通知，取消的不通知：
 
 ```
 {
@@ -94,44 +96,12 @@ contains 按文本片段匹配，不区分是否为完整的词：匹配「AI」
   "key": "id",
   "where": { "field": "messageType.code", "op": "in", "value": ["alert", "update"] },
   "title": "headline",
-  "show": ["headline", "description", "senderName", "severity", "expireTime", "instruction"],
+  "show": ["description", "senderName", "severity", "expireTime", "instruction"],
   "mode": "reply"
 }
 ```
 
-action 可以写「上海（31.23, 121.47）有新的天气预警时告诉小明：是什么预警、谁发布的、到什么时候」。通知对象按实际情况写：要求监听的人，或者群里的所有人。地名要写进 action，之后查看此任务的人才知道监听的是哪里。
-
-仅需橙色和红色预警时，把 where 改为：
-
-```
-{ "all": [
-  { "field": "messageType.code", "op": "in", "value": ["alert", "update"] },
-  { "field": "color.code", "op": "in", "value": ["orange", "red"] }
-] }
-```
-
-上海未来 2 小时内可能下雨时提醒（情况变成了这样，用 match）。只请求 2 小时的预报；雨停不足 60 分钟又下的不重复提醒：
-
-```
-{
-  "service": "qweather",
-  "endpoint": "weather_hourly",
-  "params": { "latitude": 31.23, "longitude": 121.47, "hours": 2, "localTime": true },
-  "interval_minutes": 30,
-  "trigger": "match",
-  "items": "hours",
-  "where": { "any": [
-    { "field": "precipitation.probability", "op": "gte", "value": 0.5 },
-    { "field": "condition.text", "op": "contains", "value": "雨" }
-  ] },
-  "rearm_minutes": 60,
-  "title": "forecastTime",
-  "show": ["forecastTime", "condition.text", "precipitation.probability", "temperature.value"],
-  "mode": "reply"
-}
-```
-
-上海的气温降到 10 度以下时提醒（接口返回单个对象，items 填空字符串）：
+match：上海的气温降到 10 度以下时提醒。接口返回单个对象，items 填空字符串；气温在 10 度上下波动时，回升不足 180 分钟又降下来的不重复提醒：
 
 ```
 {
@@ -144,10 +114,12 @@ action 可以写「上海（31.23, 121.47）有新的天气预警时告诉小明
   "where": { "field": "temperature.value", "op": "lt", "value": 10 },
   "rearm_minutes": 180,
   "title": "condition.text",
-  "show": ["validTime", "temperature.value", "condition.text"],
+  "show": ["validTime", "temperature.value"],
   "mode": "reply"
 }
 ```
+
+action 写成能单独看懂的一句话，如「上海（31.23, 121.47）有新的天气预警时告诉小明：是什么预警、谁发布的、到什么时候」。通知对象按实际情况写：要求监听的人，或者群里的所有人。地名要写进 action，之后查看此任务的人才知道监听的是哪里。
 
 示例中的服务不一定已安装，当前可用服务见 read_docs 的工具说明。
 
