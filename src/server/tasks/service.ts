@@ -18,9 +18,8 @@ import {
 } from '../monitors/engine.js';
 import { feedText, type FeedLimits } from '../monitors/feed.js';
 import { monitorFactList, monitorLine, serviceTitles } from '../monitors/format.js';
-import type { MonitorItem } from '../monitors/items.js';
 import type { TaskMonitor } from '../types.js';
-import { fetchFailureText, fetchItems } from '../monitors/trial.js';
+import { fetchFailureText, fetchItems, type Fetched } from '../monitors/trial.js';
 import { sourceIdentity } from '../feeds-db.js';
 import type { ServiceLayer } from '../services/layer.js';
 import {
@@ -785,7 +784,7 @@ export function createTaskService({
     monitor: MonitorDescription,
     signal: AbortSignal | undefined,
     doing: string,
-  ): Promise<{ ok: true; items: MonitorItem[]; warnings: string[] } | Failure> {
+  ): Promise<Fetched | Failure> {
     const fetched = await fetchItems(monitors!.layer, monitor, { signal });
     if (fetched.ok) return fetched;
     return fail(`${doing}：按描述实际执行了一次请求，未通过。${fetchFailureText(fetched)}`);
@@ -833,7 +832,7 @@ export function createTaskService({
         source: source.trigger,
         createdAt: clock.now().toISOString(),
       });
-      engine!.watch(task, fetched.items);
+      engine!.watch(task, fetched);
       logger.info({ taskId: task.id, conversationId, kind: 'monitor' }, 'task.created');
       return { ok: true, task, existing: fetched.items.length, warnings: fetched.warnings };
     });
@@ -870,7 +869,7 @@ export function createTaskService({
     const check = (base: MonitorDescription) =>
       checkMonitor(mergeMonitor(base, patch!), { services: monitors!.layer, purpose: 'task' });
     // 外面先照看到的样子合一次：换了来源时在这一串外面查
-    let fetched: { identity: string; items: MonitorItem[]; warnings: string[] } | undefined;
+    let fetched: (Fetched & { identity: string }) | undefined;
     if (patched) {
       const old = monitorOf(peeked)!;
       const draft = check(old);
@@ -878,7 +877,7 @@ export function createTaskService({
       if (draft.ok && identity !== sourceIdentity(sourceSpec(old))) {
         const result = await fetchFor(draft.monitor, input.signal, '未修改');
         if (!result.ok) return result;
-        fetched = { identity: identity!, items: result.items, warnings: result.warnings };
+        fetched = { ...result, identity: identity! };
       }
     }
     return exclusive(async () => {
@@ -900,7 +899,7 @@ export function createTaskService({
         changes.schedule = { kind: 'monitor', monitor: checked.monitor };
       }
       const updated = await storage.updateTask(current.task.id, changes);
-      if (moved) engine?.watch(updated, fetched!.items);
+      if (moved) engine?.watch(updated, fetched!);
       else engine?.changed(updated);
       logUpdated(updated, changes);
       return moved

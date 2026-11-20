@@ -17,7 +17,7 @@ import {
   serviceTitles,
   type ServiceTitles,
 } from '../monitors/format.js';
-import { monitorInput } from '../monitors/tools.js';
+import { monitorInput, warningLines } from '../monitors/tools.js';
 import type { ServiceInfo } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
 import { describeSchedule, formatDue, formatShort, scheduleKinds } from './schedule.js';
@@ -163,7 +163,7 @@ function createTaskTool(
       if (monitor) {
         return [
           ...noticeLines(result),
-          `已创建监听任务 ${taskRef(task.id)}。`,
+          ...headLines(`已创建监听任务 ${taskRef(task.id)}`, result),
           `任务内容：${task.action}`,
           ...monitorFacts(monitor, titles),
           ...existingLines(result),
@@ -178,19 +178,28 @@ function createTaskTool(
   });
 }
 
-/** 有提醒时（里面有服务返回的键名）结果开头照试跑的做法加一行：下面有服务返回的数据，只当数据看 */
+/** 有警告时（里面有服务返回的键名）结果开头照试跑的做法加一行：下面有服务返回的数据，只当数据看 */
 function noticeLines({ existing, warnings = [] }: Created): string[] {
   return existing !== undefined && warnings.length > 0 ? [resultNotice] : [];
 }
 
-/** 建、换来源时已有几条（不算新的；一条都没有时换一句说法），取条目时的提醒 */
-function existingLines({ existing, warnings = [] }: Created): string[] {
+/**
+ * 结果的第一行（「已创建监听任务 t8」「已修改任务 t4」）：建、换来源时取条目有警告的，照试跑的做法
+ * 写「…，但有 N 个警告：」，警告紧跟其后；没有时照旧以句号结尾
+ */
+function headLines(head: string, { existing, warnings = [] }: Created): string[] {
+  return existing !== undefined && warnings.length > 0
+    ? warningLines(head, warnings)
+    : [`${head}。`];
+}
+
+/** 建、换来源时已有几条（不算新的；一条都没有时换一句说法） */
+function existingLines({ existing }: Created): string[] {
   if (existing === undefined) return [];
   return [
     existing === 0
       ? '当前没有条目；之后出现新条目时触发。'
       : `当前已有 ${existing} 条，视为已存在，不会触发；之后出现新条目时才触发。`,
-    ...(warnings.length > 0 ? ['提醒：', ...warnings.map((warning) => `- ${warning}`)] : []),
   ];
 }
 
@@ -336,7 +345,7 @@ function updateTaskTool(
       if (monitor) {
         return [
           ...noticeLines(result),
-          `已修改任务 ${taskRef(task.id)}。`,
+          ...headLines(`已修改任务 ${taskRef(task.id)}`, result),
           `任务内容：${task.action}`,
           ...monitorFacts(monitor, titles),
           ...(result.existing === undefined ? [] : ['已更换数据来源：', ...existingLines(result)]),
@@ -386,12 +395,18 @@ function monitorWords(
   ].join(' · ');
 }
 
-/** 检查的情况：查不到（从什么时候起、原因）、上次检查正常、还没查过 */
+/**
+ * 检查的情况：查不到（从什么时候起、原因）、上次检查正常（查通了但 items 的路径不存在时写明）、
+ * 还没查过
+ */
 function checkedText(status: MonitorStatus | undefined): string {
   if (status?.failing) {
     return `自 ${formatShort(new Date(status.failing.since))} 起执行失败：${status.failing.reason}`;
   }
-  if (status?.lastCheckedAt) return `上次执行 ${formatShort(new Date(status.lastCheckedAt))}，正常`;
+  if (status?.lastCheckedAt) {
+    const outcome = status.itemsMissing ? 'items 的路径在返回数据中不存在，按 0 条处理' : '正常';
+    return `上次执行 ${formatShort(new Date(status.lastCheckedAt))}，${outcome}`;
+  }
   return '尚未执行';
 }
 

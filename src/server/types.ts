@@ -720,6 +720,8 @@ export type TaskMonitor = {
   lastSuccessAt?: string;
   /** 现在查不到：从什么时候起、最近一次的原因；查得通时没有 */
   failing?: { since: string; reason: string };
+  /** 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理；路径在时没有 */
+  itemsMissing?: true;
 };
 
 /** GET /api/tasks 的返回：按建立先后 */

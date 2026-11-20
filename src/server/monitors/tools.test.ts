@@ -4,7 +4,7 @@ import { silentLogger, ToolError, type ToolDefinition } from '../../core/index.j
 import { closeAll } from '../../net/test-server.js';
 import { localDay, type ServiceLayer } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
-import { monitorFields } from './rules.js';
+import { monitorFields, monitorLimits } from './rules.js';
 import { serving, servingWith } from './test-monitors.js';
 import { createTryMonitorTool } from './tools.js';
 
@@ -151,25 +151,90 @@ describe('试跑的工具', () => {
     ]);
   });
 
-  it('0 条：说没法核对字段；items 指到的地方没有时带提醒，列出那一层的键', async () => {
-    const { layer } = await serving('{"code":"200","warning":[]}');
+  it('0 条、没有警告（列表是空的）：说没法核对字段', async () => {
+    const { layer } = await serving('{"code":"200","alerts":[]}');
     const { run } = tryTool(layer);
 
     expect((await run(description)).split('\n').slice(1)).toEqual([
       '测试通过。获取到 0 条。',
       '当前没有条目，无法核对字段，以文档为准。',
-      '提醒：',
-      '- items 填的「alerts」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：code、warning。若路径有误，请修改 items',
       '可以用 create_task 创建此监听任务：kind 填 monitor，monitor 填这份描述（创建时还需填写 interval_minutes、mode）。',
     ]);
   });
 
-  it('有提醒的逐条写上（编号重复）', async () => {
-    const { layer } = await serving('{"alerts":[{"id":"a"},{"id":"a"}]}');
+  it('items 指到的地方没有：照旧算通过、0 条；第一行写警告的数量，警告紧跟其后，列出那一层的键和类型', async () => {
+    const hours = Array.from({ length: 16 }, (_, i) => `{"fxTime":"${i}","precip":"0.0"}`);
+    const { layer } = await serving(`{"metadata":{"tag":"x"},"hours":[${hours.join(',')}]}`);
     const { run } = tryTool(layer);
-    expect(await run({ ...description, where: undefined })).toContain(
-      '提醒：\n- 有 1 条的编号与前面的条目重复（如「a」），仅保留首次出现的那条。',
+
+    expect(
+      await run({ ...description, items: 'hourly', interval_minutes: 10, mode: 'reply' }),
+    ).toBe(
+      [
+        resultNotice,
+        '测试通过，但有 1 个警告：',
+        '- items 填的「hourly」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：metadata（对象）、hours（列表，16 条）。若路径有误，请修改 items',
+        '获取到 0 条。当前没有条目，无法核对字段，以文档为准。',
+        '可以用 create_task 创建此监听任务：kind 填 monitor，monitor 填这份描述。',
+      ].join('\n'),
     );
+  });
+
+  it('列出的键标出类型：对象、列表带条数、字符串、数字、布尔值、null', async () => {
+    const { layer } = await serving(
+      '{"metadata":{},"hours":[{"a":1},{"a":2}],"code":"200","total":12,"ok":true,"next":null}',
+    );
+    const { run } = tryTool(layer);
+
+    expect((await run(description)).split('\n')[2]).toBe(
+      '- items 填的「alerts」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：metadata（对象）、hours（列表，2 条）、code（字符串）、total（数字）、ok（布尔值）、next（null）。若路径有误，请修改 items',
+    );
+  });
+
+  it('有警告、取到了条目（编号重复）：第一行写数量，警告在「获取到 N 条」前面，后面各部分照旧', async () => {
+    const { layer } = await serving(
+      '{"alerts":[{"id":"a","headline":"甲"},{"id":"a","headline":"乙"},{"id":"b","headline":"丙"}]}',
+    );
+    const { run } = tryTool(layer);
+
+    expect(
+      await run({
+        ...description,
+        where: { field: 'headline', op: 'eq', value: '甲' },
+        show: ['id'],
+      }),
+    ).toBe(
+      [
+        resultNotice,
+        '测试通过，但有 1 个警告：',
+        '- 有 1 条的编号与前面的条目重复（如「a」），仅保留首次出现的那条。若 key 选择不当（并非每条都不同），请更换字段',
+        '获取到 2 条，其中 1 条符合 where。',
+        '条目的字段（取自第一条）：id、headline',
+        '---',
+        '第 1 条（符合）：\n甲\nid: a',
+        '',
+        '第 3 条（不符合）：\n丙\nid: b',
+        '---',
+        '可以用 create_task 创建此监听任务：kind 填 monitor，monitor 填这份描述（创建时还需填写 interval_minutes、mode）。',
+      ].join('\n'),
+    );
+  });
+
+  it(`几个警告（超过 ${monitorLimits.maxItems} 条、编号重复）：第一行写几个，逐条列出`, async () => {
+    const max = monitorLimits.maxItems;
+    const list = Array.from({ length: max + 2 }, (_, i) => ({
+      id: i === 1 ? 0 : i,
+      headline: `${i}`,
+    }));
+    const { layer } = await serving(JSON.stringify({ alerts: list }));
+    const { run } = tryTool(layer);
+
+    expect((await run({ ...description, where: undefined })).split('\n').slice(1, 5)).toEqual([
+      '测试通过，但有 2 个警告：',
+      `- 返回数据共 ${max + 2} 条，每次最多处理 ${max} 条，其后的 2 条已丢弃`,
+      '- 有 1 条的编号与前面的条目重复（如「0」），仅保留首次出现的那条。若 key 选择不当（并非每条都不同），请更换字段',
+      `获取到 ${max - 1} 条（未填写 where，全部符合）。`,
+    ]);
   });
 
   it('描述有问题：以错误结束，逐条列出，不发请求', async () => {
@@ -208,9 +273,9 @@ describe('试跑的工具', () => {
       '测试未通过：服务返回的正文不是 JSON（text/html）。监听任务仅支持返回 JSON 的接口',
     );
 
-    const object = await serving('{"alerts":{"id":"a"}}');
+    const object = await serving('{"alerts":{"id":"a","list":[{"id":"b"}]}}');
     expect(await toolError(tryTool(object.layer).run(description))).toBe(
-      '测试未通过：返回数据的结构与描述不符。items 指向的「alerts」不是列表，是对象（此层包含这些键：id）。items 须指向返回数据中的条目列表',
+      '测试未通过：返回数据的结构与描述不符。items 指向的「alerts」不是列表，是对象（此层包含这些键：id（字符串）、list（列表，1 条））。items 须指向返回数据中的条目列表',
     );
 
     const keyless = await serving('{"alerts":[{"headline":"x"}]}');

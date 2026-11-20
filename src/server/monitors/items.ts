@@ -38,12 +38,22 @@ export function kindOf(value: JsonValue | undefined): string {
   return '对象';
 }
 
-/** 键的清单，最多列 30 个 */
+/** 键后面标的类型：列表再标条数（给她看路径该往哪里走） */
+function typeOf(value: JsonValue): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return `列表，${value.length} 条`;
+  return kindOf(value);
+}
+
+/** 键的清单，每个键后面标出类型，最多列 30 个 */
 function keysOf(object: JsonObject): string {
-  const keys = Object.keys(object);
-  if (keys.length === 0) return '（无键）';
-  const shown = keys.slice(0, 30).join('、');
-  return keys.length > 30 ? `${shown} 等共 ${keys.length} 个` : shown;
+  const entries = Object.entries(object);
+  if (entries.length === 0) return '（无键）';
+  const shown = entries
+    .slice(0, 30)
+    .map(([key, value]) => `${key}（${typeOf(value)}）`)
+    .join('、');
+  return entries.length > 30 ? `${shown} 等共 ${entries.length} 个` : shown;
 }
 
 /** 截短给说明里引用的值 */
@@ -52,12 +62,17 @@ function quote(text: string, max = 50): string {
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : text;
 }
 
+/**
+ * 取条目的结果。通过时 itemsMissing 说 items 指到的那一段不存在（或是 null）：按 0 条处理，
+ * 引擎记下来，list_tasks 照它写明（不靠认警告的文字）
+ */
 export type ItemsResult =
-  { ok: true; items: MonitorItem[]; warnings: string[] } | { ok: false; error: string };
+  | { ok: true; items: MonitorItem[]; warnings: string[]; itemsMissing: boolean }
+  | { ok: false; error: string };
 
 /**
  * 从返回的数据里取出条目：
- * - items 指到的那一段不存在（或是 null）：0 条，带一句提醒，列出走到的最后一层有哪些键；
+ * - items 指到的那一段不存在（或是 null）：0 条，带一句提醒，列出走到的最后一层有哪些键（标出类型）；
  *   指到的不是列表：不通过；
  * - 一次最多处理 maxItems 条，多出来的不要（带提醒）；
  * - 每条要是对象，key 指到的值要是非空的字符串或数字，有一条不是就不通过，说出是第几条；
@@ -87,7 +102,7 @@ export function extractItems(
     warnings.push(
       `items 填的「${itemsPath}」在返回数据中不存在（或为 null），按 0 条处理。${where}。若路径有误，请修改 items`,
     );
-    return { ok: true, items: [], warnings };
+    return { ok: true, items: [], warnings, itemsMissing: true };
   }
   if (!Array.isArray(current)) {
     const keys = isJsonObject(current) ? `（此层包含这些键：${keysOf(current)}）` : '';
@@ -145,7 +160,7 @@ export function extractItems(
       `有 ${duplicates} 条的编号与前面的条目重复（如「${quote(firstDuplicate!)}」），仅保留首次出现的那条。若 key 选择不当（并非每条都不同），请更换字段`,
     );
   }
-  return { ok: true, items, warnings };
+  return { ok: true, items, warnings, itemsMissing: false };
 }
 
 /**

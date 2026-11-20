@@ -351,24 +351,78 @@ describe('建监听任务', () => {
     expect(output).not.toContain('当前已有');
   });
 
-  it('建、换来源时有提醒（里面有服务返回的键名）：结果开头加一行，下面是服务返回的数据、只当数据看', async () => {
+  it('建、换来源时取条目有警告：开头说明下面有服务返回的数据，第一行写警告的数量，警告紧跟其后，其余各行照旧', async () => {
     const s = await setup();
-    s.feed.lists.sh = [item('a')];
-    const { id, output } = await s.watch({ items: 'data', mode: 'record' });
-    const lines = output.split('\n');
-    expect(lines[0]).toBe(resultNotice);
-    expect(lines[1]).toBe('已创建监听任务 t1。');
-    expect(lines).toContain('提醒：');
+    const hours = Array.from({ length: 16 }, (_, i) => item(`h${i}`));
+    s.feed.raw = JSON.stringify({ metadata: { tag: 'x' }, hours });
+    const { id, output } = await s.watch({ items: 'hourly', mode: 'record' });
+    const warning =
+      '- items 填的「hourly」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：metadata（对象）、hours（列表，16 条）。若路径有误，请修改 items';
+    expect(output).toBe(
+      [
+        resultNotice,
+        '已创建监听任务 t1，但有 1 个警告：',
+        warning,
+        '任务内容：有新的就说一声',
+        '监听对象：示例服务 · 搜索（q=sh）',
+        '监听间隔：每 1 分钟',
+        '监听范围：不限',
+        '处理方式：仅记录',
+        '当前没有条目；之后出现新条目时触发。',
+      ].join('\n'),
+    );
 
-    const updated = (
-      await s.run('update_task', { task: 't1', monitor: { items: 'other' } }, id)
-    ).split('\n');
-    expect(updated[0]).toBe(resultNotice);
-    expect(updated[1]).toBe('已修改任务 t1。');
-    expect(updated).toContain('提醒：');
-    // 没有提醒时不加
-    const plain = await s.run('update_task', { task: 't1', monitor: { items: 'list' } }, id);
-    expect(plain.startsWith('已修改任务 t1。')).toBe(true);
+    // 换来源（items 换成另一个不存在的路径）：「已更换数据来源」那一段留在原处，里面不再有警告
+    const updated = await s.run('update_task', { task: 't1', monitor: { items: 'daily' } }, id);
+    expect(updated).toBe(
+      [
+        resultNotice,
+        '已修改任务 t1，但有 1 个警告：',
+        warning.replace('「hourly」', '「daily」'),
+        '任务内容：有新的就说一声',
+        '监听对象：示例服务 · 搜索（q=sh）',
+        '监听间隔：每 1 分钟',
+        '监听范围：不限',
+        '处理方式：仅记录',
+        '已更换数据来源：',
+        '当前没有条目；之后出现新条目时触发。',
+      ].join('\n'),
+    );
+
+    // 换到有条目、但编号重复的来源：同样写在前面
+    s.feed.raw = JSON.stringify({ list: [item('a'), item('a'), item('b')] });
+    const repeated = await s.run('update_task', { task: 't1', monitor: { items: 'list' } }, id);
+    expect(repeated.split('\n').slice(0, 4)).toEqual([
+      resultNotice,
+      '已修改任务 t1，但有 1 个警告：',
+      '- 有 1 条的编号与前面的条目重复（如「a」），仅保留首次出现的那条。若 key 选择不当（并非每条都不同），请更换字段',
+      '任务内容：有新的就说一声',
+    ]);
+    expect(repeated.split('\n').slice(-2)).toEqual([
+      '已更换数据来源：',
+      '当前已有 2 条，视为已存在，不会触发；之后出现新条目时才触发。',
+    ]);
+
+    // 没有警告时和以前一样：不加说明，第一行以句号结尾
+    s.feed.raw = undefined;
+    s.feed.lists.other = [item('c')];
+    const plain = await s.run(
+      'update_task',
+      { task: 't1', monitor: { params: { q: 'other' } } },
+      id,
+    );
+    expect(plain).toBe(
+      [
+        '已修改任务 t1。',
+        '任务内容：有新的就说一声',
+        '监听对象：示例服务 · 搜索（q=other）',
+        '监听间隔：每 1 分钟',
+        '监听范围：不限',
+        '处理方式：仅记录',
+        '已更换数据来源：',
+        '当前已有 1 条，视为已存在，不会触发；之后出现新条目时才触发。',
+      ].join('\n'),
+    );
   });
 
   it('描述不对、查不通：不建，说明哪一步；查不通时已经花了一次请求', async () => {
@@ -394,7 +448,7 @@ describe('建监听任务', () => {
 
     s.feed.raw = '{"list":{"id":"a"}}';
     expect(await create(description)).toBe(
-      '未创建：按描述实际执行了一次请求，未通过。返回数据的结构与描述不符。items 指向的「list」不是列表，是对象（此层包含这些键：id）。items 须指向返回数据中的条目列表',
+      '未创建：按描述实际执行了一次请求，未通过。返回数据的结构与描述不符。items 指向的「list」不是列表，是对象（此层包含这些键：id（字符串））。items 须指向返回数据中的条目列表',
     );
     s.feed.raw = undefined;
     s.feed.status = 503;
@@ -1163,7 +1217,7 @@ describe('查不到', () => {
       failing: {
         since: '2026-11-09T13:31:00.000Z',
         reason:
-          'items 指向的「list」不是列表，是对象（此层包含这些键：id）。items 须指向返回数据中的条目列表',
+          'items 指向的「list」不是列表，是对象（此层包含这些键：id（字符串））。items 须指向返回数据中的条目列表',
       },
     });
   });
@@ -1548,6 +1602,54 @@ describe('给面板的数据、列出任务、读文档', () => {
     expect(await s.run('list_tasks', {}, id)).toContain(
       '自 11-09 21:31 起执行失败：服务 demo 返回 HTTP 500：{"error":"不行"}，',
     );
+  });
+
+  it('list_tasks：最近一次查通时 items 的路径不存在（或为 null），「上次执行」写明；重启后还在；查不到时照旧写执行失败；路径有了变回「正常」', async () => {
+    const s = await setup();
+    s.feed.raw = '{"code":"200"}';
+    const { id } = await s.watch({ items: 'hours', mode: 'record' });
+    s.tasks.start();
+    await s.tasks.settled();
+    const missing = (time: string) =>
+      `上次执行 ${time}，items 的路径在返回数据中不存在，按 0 条处理，由Alice（uid u-alice）创建）`;
+    const monitorOfRow = async (r: Setup) => (await taskRows(r))[0]!.monitor!;
+
+    // 建的时候那一次就记下了
+    expect(await s.run('list_tasks', {}, id)).toContain(missing('11-09 21:30'));
+    expect(s.tasks.monitorStatus(1)).toEqual({
+      lastCheckedAt: '2026-11-09T13:30:00.000Z',
+      lastSuccessAt: '2026-11-09T13:30:00.000Z',
+      itemsMissing: true,
+    });
+    expect(await monitorOfRow(s)).toMatchObject({ itemsMissing: true });
+
+    // 重启以后照 feeds.db 里记的写
+    const again = await restart(s);
+    expect(await again.run('list_tasks', {}, id)).toContain(missing('11-09 21:30'));
+
+    // 查不到：照旧写执行失败；这一次不动路径的记录
+    again.feed.status = 500;
+    await again.advance(minute);
+    expect(await again.run('list_tasks', {}, id)).toContain(
+      '自 11-09 21:31 起执行失败：服务 demo 返回 HTTP 500：{"error":"不行"}，',
+    );
+    expect(again.tasks.monitorStatus(1)).toMatchObject({ itemsMissing: true });
+
+    // 返回里有了这个路径：下一次查通后变回「正常」（第 1 次失败后隔 2 个间隔）
+    again.feed.status = 200;
+    again.feed.raw = JSON.stringify({ code: '200', hours: [item('a')] });
+    await again.advance(minute);
+    await again.advance(minute);
+    expect(await again.run('list_tasks', {}, id)).toContain(
+      '上次执行 11-09 21:33，正常，由Alice（uid u-alice）创建）',
+    );
+    expect(again.tasks.monitorStatus(1)).not.toHaveProperty('itemsMissing');
+    expect(await monitorOfRow(again)).not.toHaveProperty('itemsMissing');
+
+    // 是 null 也算不存在
+    again.feed.raw = '{"code":"200","hours":null}';
+    await again.advance(minute);
+    expect(await again.run('list_tasks', {}, id)).toContain(missing('11-09 21:34'));
   });
 
   it(`条件、参数写得很长：建的结果、list_tasks 的那一行里这两段各截到 ${maxPhraseChars} 个字；给面板的描述不截`, async () => {

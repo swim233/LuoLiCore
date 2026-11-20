@@ -14,6 +14,7 @@ function keys(text: string, items: string, key = 'id') {
   return {
     keys: result.items.map(({ key, position }) => [key, position]),
     warnings: result.warnings,
+    itemsMissing: result.itemsMissing,
   };
 }
 
@@ -72,38 +73,68 @@ describe('取条目', () => {
     );
   });
 
-  it('空的列表：0 条，没有提醒', () => {
+  it('空的列表：0 条，没有提醒，路径存在', () => {
     expect(keys('{"alerts":[],"metadata":{"zeroResult":true}}', 'alerts')).toEqual({
       keys: [],
       warnings: [],
+      itemsMissing: false,
     });
   });
 
-  it('items 指到的那一段没有、是 null：0 条，提醒里列出走到的最后一层有哪些键', () => {
+  it('items 指到的那一段没有、是 null：0 条，标出路径不存在；提醒里列出走到的最后一层有哪些键，标出类型', () => {
     expect(keys('{"code":"200","warning":{"list":[]}}', 'alerts')).toEqual({
       keys: [],
       warnings: [
-        'items 填的「alerts」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：code、warning。若路径有误，请修改 items',
+        'items 填的「alerts」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：code（字符串）、warning（对象）。若路径有误，请修改 items',
       ],
+      itemsMissing: true,
     });
-    expect(keys('{"data":{"items":null,"total":0}}', 'data.items').warnings).toEqual([
-      'items 填的「data.items」在返回数据中不存在（或为 null），按 0 条处理。该层（data）包含这些键：items、total。若路径有误，请修改 items',
+    const nulled = keys('{"data":{"items":null,"total":0}}', 'data.items');
+    expect(nulled.warnings).toEqual([
+      'items 填的「data.items」在返回数据中不存在（或为 null），按 0 条处理。该层（data）包含这些键：items（null）、total（数字）。若路径有误，请修改 items',
     ]);
+    expect(nulled.itemsMissing).toBe(true);
     expect(keys('{"data":{"page":{}}}', 'data.page.list.x').warnings[0]).toContain(
       '该层（data.page）包含这些键：（无键）',
     );
-    expect(keys('"text"', 'alerts').warnings[0]).toContain('返回数据的最外层不是对象');
+    expect(keys('"text"', 'alerts')).toMatchObject({
+      warnings: [expect.stringContaining('返回数据的最外层不是对象')],
+      itemsMissing: true,
+    });
   });
 
-  it('items 指到的不是列表：不通过，说是什么；是对象时列出键', () => {
-    expect(failure('{"alerts":{"a":1,"b":2}}', 'alerts')).toBe(
-      'items 指向的「alerts」不是列表，是对象（此层包含这些键：a、b）。items 须指向返回数据中的条目列表',
+  it('列出的键标出类型：对象、列表（带条数，空列表是 0 条）、字符串、数字、布尔值、null', () => {
+    const data = JSON.stringify({
+      metadata: { tag: 'x' },
+      hours: Array.from({ length: 16 }, (_, i) => ({ id: i })),
+      empty: [],
+      code: '200',
+      total: 1.1,
+      ok: true,
+      next: null,
+    });
+    expect(keys(data, 'hourly').warnings[0]).toContain(
+      '返回数据的最外层包含这些键：metadata（对象）、hours（列表，16 条）、empty（列表，0 条）、code（字符串）、total（数字）、ok（布尔值）、next（null）。',
+    );
+  });
+
+  it('键超过 30 个：列前 30 个（各自标出类型），写明共几个', () => {
+    const data = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`k${i}`, i]));
+    const listed = Array.from({ length: 30 }, (_, i) => `k${i}（数字）`).join('、');
+    expect(keys(JSON.stringify(data), 'alerts').warnings[0]).toContain(
+      `返回数据的最外层包含这些键：${listed} 等共 32 个。`,
+    );
+  });
+
+  it('items 指到的不是列表：不通过，说是什么；是对象时列出键，标出类型', () => {
+    expect(failure('{"alerts":{"a":1,"b":[{"x":1},{"x":2}],"c":null}}', 'alerts')).toBe(
+      'items 指向的「alerts」不是列表，是对象（此层包含这些键：a（数字）、b（列表，2 条）、c（null））。items 须指向返回数据中的条目列表',
     );
     expect(failure('{"alerts":"none"}', 'alerts')).toBe(
       'items 指向的「alerts」不是列表，是字符串。items 须指向返回数据中的条目列表',
     );
     expect(failure('{"alerts":[]}', '')).toBe(
-      '返回数据本身不是列表，是对象（此层包含这些键：alerts）。items 须指向返回数据中的条目列表',
+      '返回数据本身不是列表，是对象（此层包含这些键：alerts（列表，0 条））。items 须指向返回数据中的条目列表',
     );
   });
 
@@ -133,6 +164,7 @@ describe('取条目', () => {
       warnings: [
         '有 2 条的编号与前面的条目重复（如「a」），仅保留首次出现的那条。若 key 选择不当（并非每条都不同），请更换字段',
       ],
+      itemsMissing: false,
     });
   });
 
@@ -145,6 +177,7 @@ describe('取条目', () => {
     expect(result.warnings).toEqual([
       `返回数据共 ${max + 3} 条，每次最多处理 ${max} 条，其后的 3 条已丢弃`,
     ]);
+    expect(result.itemsMissing).toBe(false);
   });
 });
 

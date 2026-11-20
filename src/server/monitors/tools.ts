@@ -115,7 +115,21 @@ export function problemList(problems: readonly string[]): string {
   return problems.map((line) => `- ${line}`).join('\n');
 }
 
-/** 试跑通过：取到几条、几条符合，字段，提醒，前几条的内容，最后告诉她可以建 */
+/**
+ * 有警告时结果开头的几行：第一行是「已经做成的事，但有 N 个警告：」，警告逐条紧跟其后（试跑、建、
+ * 换来源的结果都这样写，警告不排在最后）
+ */
+export function warningLines(head: string, warnings: readonly string[]): string[] {
+  return [
+    `${head}，但有 ${warnings.length} 个警告：`,
+    ...warnings.map((warning) => `- ${warning}`),
+  ];
+}
+
+/**
+ * 试跑通过：取到几条、几条符合，字段，前几条的内容，最后告诉她可以建。有警告时第一行写数量、警告紧跟
+ * 其后，再写取到几条（0 条时「当前没有条目……」接在同一行）
+ */
 export function trialText(result: Extract<TrialResult, { ok: true }>): string {
   const { monitor, items, matched, warnings } = result;
   const filtered = monitor.where !== undefined;
@@ -125,13 +139,14 @@ export function trialText(result: Extract<TrialResult, { ok: true }>): string {
       : filtered
         ? `获取到 ${items.length} 条，其中 ${matched.filter(Boolean).length} 条符合 where。`
         : `获取到 ${items.length} 条（未填写 where，全部符合）。`;
-  const lines = [resultNotice, `测试通过。${count}`];
-  if (items.length > 0) {
-    lines.push(`条目的字段（取自第一条）：${fieldPaths(items[0]!.data).join('、')}`);
-  } else {
-    lines.push('当前没有条目，无法核对字段，以文档为准。');
-  }
-  if (warnings.length > 0) lines.push('提醒：', ...warnings.map((warning) => `- ${warning}`));
+  const fields =
+    items.length > 0
+      ? `条目的字段（取自第一条）：${fieldPaths(items[0]!.data).join('、')}`
+      : '当前没有条目，无法核对字段，以文档为准。';
+  const lines = [resultNotice];
+  if (warnings.length === 0) lines.push(`测试通过。${count}`, fields);
+  else if (items.length > 0) lines.push(...warningLines('测试通过', warnings), count, fields);
+  else lines.push(...warningLines('测试通过', warnings), `${count}${fields}`);
   if (items.length > 0) {
     const mark = (index: number) => (filtered ? (matched[index] ? '（符合）' : '（不符合）') : '');
     lines.push('---');

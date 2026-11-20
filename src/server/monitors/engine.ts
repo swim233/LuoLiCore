@@ -63,6 +63,8 @@ export type MonitorStatus = {
   lastSuccessAt?: string;
   /** 正在查不到时有：从什么时候起、最近一次的原因 */
   failing?: { since: string; reason: string };
+  /** 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理 */
+  itemsMissing?: true;
 };
 
 /** 任务里的描述（建、改时检查过；核心只当它是数据） */
@@ -83,9 +85,10 @@ export function sourceSpec(monitor: MonitorDescription): SourceSpec {
   };
 }
 
-/** 一次检查的结果：取到的条目，或者失败的类别、状态码、说明 */
+/** 一次检查的结果：取到的条目（和 items 的路径是不是不存在），或者失败的类别、状态码、说明 */
 type CheckResult =
-  { ok: true; items: MonitorItem[] } | { ok: false; kind: string; status?: number; text: string };
+  | { ok: true; items: MonitorItem[]; itemsMissing: boolean }
+  | { ok: false; kind: string; status?: number; text: string };
 
 export type MonitorEngine = ReturnType<typeof createMonitorEngine>;
 
@@ -389,7 +392,7 @@ export function createMonitorEngine({
       return { ok: false, kind: 'unavailable', text: `服务 ${source.service} 未安装` };
     }
     const fetched: FetchResult = await fetchItems(layer, source, { signal: controller.signal });
-    if (fetched.ok) return { ok: true, items: fetched.items };
+    if (fetched.ok) return { ok: true, items: fetched.items, itemsMissing: fetched.itemsMissing };
     return {
       ok: false,
       kind: fetched.step === 'call' ? (fetched.kind ?? 'network') : 'shape',
@@ -426,7 +429,7 @@ export function createMonitorEngine({
       });
       await deliverNew(sourceId, ready, latest, now);
       // 到点做完才算成功：中间出错时按查不到记，失败的次数接着上一次的往上加
-      feeds.recordSuccess(sourceId, at);
+      feeds.recordSuccess(sourceId, at, { itemsMissing: result.itemsMissing });
     } else {
       feeds.recordFailure(sourceId, at, {
         kind: result.kind,
@@ -672,9 +675,12 @@ export function createMonitorEngine({
 
     /**
      * 开始盯一个任务（建监听任务；改了来源时也是它）：这次查到的条目存进动态、算已有的（不到点），
-     * 也算这个来源查过一次（成功）；游标指到最后一条。在那一串里调用
+     * 也算这个来源查过一次（成功，连同 items 的路径是不是不存在）；游标指到最后一条。在那一串里调用
      */
-    watch(task: Task, items: readonly MonitorItem[]): void {
+    watch(
+      task: Task,
+      { items, itemsMissing }: { items: readonly MonitorItem[]; itemsMissing: boolean },
+    ): void {
       const monitor = monitorOf(task);
       if (!monitor) return;
       known.set(task.id, task);
@@ -690,7 +696,7 @@ export function createMonitorEngine({
           items.map(({ key, data }) => ({ key, data: stringifyJson(data) })),
           at,
         );
-        feeds.recordSuccess(source.id, at);
+        feeds.recordSuccess(source.id, at, { itemsMissing });
         feeds.watch(task.id, source.id, feeds.lastItemId(source.id), at);
         reschedule(source.id, now.getTime());
         if (before && before.sourceId !== source.id) reschedule(before.sourceId, now.getTime());
@@ -740,6 +746,7 @@ export function createMonitorEngine({
           ...(source.failure
             ? { failing: { since: source.failure.since, reason: source.failure.text } }
             : {}),
+          ...(source.itemsMissing ? { itemsMissing: true as const } : {}),
         };
       } catch (error) {
         failed(undefined, 'status', error);

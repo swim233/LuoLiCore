@@ -56,6 +56,11 @@ CREATE INDEX watchers_source ON watchers(source_id);
 -- 按来源取动态（往前翻、往后看、最后一条）不用把整张表读一遍再排序：id 是 rowid，在索引里按先后排好
 CREATE INDEX feed_items_source ON feed_items(source_id);
 `,
+  `
+-- 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理：1 是，0 不是。
+-- 每次查通都写（建任务、换来源时那一次也算），查不到时不动；list_tasks 照它写明
+ALTER TABLE sources ADD COLUMN items_missing INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 /** 一条动态最多存多少字节 */
@@ -88,6 +93,8 @@ export type FeedSource = SourceSpec & {
   lastCheckedAt?: string;
   lastSuccessAt?: string;
   nextCheckAt?: string;
+  /** 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理 */
+  itemsMissing?: true;
   /** 正在连续失败时有 */
   failure?: {
     since: string;
@@ -150,8 +157,10 @@ export type FeedsDb = {
    * 查动态的工具分批往前翻用
    */
   itemsBefore(sourceId: number, before: number | undefined, limit: number): FeedItem[];
-  /** 查通了：记上次检查、上次成功的时间，清掉失败的记录 */
-  recordSuccess(sourceId: number, at: string): void;
+  /**
+   * 查通了：记上次检查、上次成功的时间和这次 items 的路径是不是不存在（没给时算存在），清掉失败的记录
+   */
+  recordSuccess(sourceId: number, at: string, result?: { itemsMissing?: boolean }): void;
   /**
    * 查不到：记上次检查的时间、连续失败（第一次失败时记下从什么时候起）、最近一次的类别与说明。
    * restart：这一轮从这一次重新算（从什么时候起是 at，次数从 1 起；说过没有不变）
@@ -221,9 +230,9 @@ export function openFeedsDb(path: string): FeedsDb {
   );
   const itemCount = db.prepare('SELECT COUNT(*) AS count FROM feed_items WHERE source_id = ?');
   const success = db.prepare(
-    `UPDATE sources SET last_checked_at = ?, last_success_at = ?, failing_since = NULL,
-       failures = 0, failure_kind = NULL, failure_status = NULL, failure_text = NULL,
-       failure_reported = 0
+    `UPDATE sources SET last_checked_at = ?, last_success_at = ?, items_missing = ?,
+       failing_since = NULL, failures = 0, failure_kind = NULL, failure_status = NULL,
+       failure_text = NULL, failure_reported = 0
      WHERE id = ?`,
   );
   const failure = db.prepare(
@@ -305,8 +314,8 @@ export function openFeedsDb(path: string): FeedsDb {
     itemCount: (sourceId) => Number(itemCount.get(sourceId)?.count ?? 0),
     itemsBefore: (sourceId, before, limit) =>
       itemsBefore.all(sourceId, before ?? Number.MAX_SAFE_INTEGER, limit).map(feedItem),
-    recordSuccess(sourceId, at) {
-      success.run(at, at, sourceId);
+    recordSuccess(sourceId, at, { itemsMissing = false } = {}) {
+      success.run(at, at, itemsMissing ? 1 : 0, sourceId);
     },
     recordFailure(sourceId, at, { kind, status, text, restart = false }) {
       (restart ? restartedFailure : failure).run({
@@ -364,6 +373,7 @@ function source(row: Row): FeedSource {
     key: String(row.item_key),
     createdAt: String(row.created_at),
     ...Object.fromEntries(Object.entries(times).filter(([, value]) => value !== undefined)),
+    ...(Number(row.items_missing) === 1 ? { itemsMissing: true as const } : {}),
     ...(since === undefined
       ? {}
       : {

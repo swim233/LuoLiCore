@@ -1,7 +1,7 @@
 import { parseJson, type JsonValue } from '../services/json.js';
 import { ServiceError, type ServiceErrorKind, type ServiceLayer } from '../services/layer.js';
 import { checkMonitor, type MonitorDescription, type MonitorPurpose } from './describe.js';
-import { extractItems, type MonitorItem } from './items.js';
+import { extractItems, type ItemsResult, type MonitorItem } from './items.js';
 import { matches } from './where.js';
 
 // 照描述真的查一次（ADR-0014）：经服务层调接口（算进当天的请求数）→ 正文解析成 JSON（数字不走样）→
@@ -9,10 +9,11 @@ import { matches } from './where.js';
 
 /**
  * 查一次的结果。不通过时 step 说是哪一步：call 调接口出错（kind、status 是服务层的类别与状态码，
- * 引擎据此决定多久以后再试）；parse 正文不是 JSON；items 返回的样子和描述对不上。error 是给她看的说明
+ * 引擎据此决定多久以后再试）；parse 正文不是 JSON；items 返回的样子和描述对不上。error 是给她看的说明。
+ * 通过时 itemsMissing：items 指到的那一段不存在（或是 null），按 0 条处理
  */
 export type FetchResult =
-  | { ok: true; items: MonitorItem[]; warnings: string[] }
+  | Fetched
   | {
       ok: false;
       step: 'call' | 'parse' | 'items';
@@ -20,6 +21,9 @@ export type FetchResult =
       kind?: ServiceErrorKind;
       status?: number;
     };
+
+/** 查通了：取到的条目、警告、items 的路径是不是不存在 */
+export type Fetched = Extract<ItemsResult, { ok: true }>;
 
 /** 照描述查一次，取出条目。服务层以外的错误（程序的毛病）照样抛出 */
 export async function fetchItems(

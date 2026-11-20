@@ -143,6 +143,25 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
       lastSuccessAt: '2026-11-16T20:10:00.000Z',
     });
     expect(feeds.source(id)).not.toHaveProperty('failure');
+    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
+    feeds.close();
+  });
+
+  it('items 的路径不存在：每次查通都记（是或不是），查不到时不动', () => {
+    const feeds = openFeedsDb(':memory:');
+    const { id } = feeds.ensureSource(spec, at);
+    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
+
+    feeds.recordSuccess(id, '2026-11-16T12:01:00.000Z', { itemsMissing: true });
+    expect(feeds.source(id)).toMatchObject({ itemsMissing: true });
+    feeds.recordFailure(id, '2026-11-16T12:02:00.000Z', { kind: 'network', text: '连不上' });
+    expect(feeds.source(id)).toMatchObject({ itemsMissing: true, failure: { count: 1 } });
+
+    feeds.recordSuccess(id, '2026-11-16T12:03:00.000Z', { itemsMissing: false });
+    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
+    feeds.recordSuccess(id, '2026-11-16T12:04:00.000Z', { itemsMissing: true });
+    feeds.recordSuccess(id, '2026-11-16T12:05:00.000Z');
+    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
     feeds.close();
   });
 
@@ -190,11 +209,11 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     expect(reopened.watcher(1)).toMatchObject({ sourceId: id });
     reopened.close();
     const check = new DatabaseSync(path, { readOnly: true });
-    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     check.close();
   });
 
-  it('版本 2 的库：打开时升到版本 3，每天的请求数、来源、动态、谁在盯都还在；按来源往前翻、往后看、最后一条照旧', () => {
+  it('版本 2 的库：打开时升到最新的版本，每天的请求数、来源、动态、谁在盯都还在；按来源往前翻、往后看、最后一条照旧', () => {
     const path = tempPath();
     // 版本 2 的样子：照版本 2 的表结构写好数据，不经过版本 3 的程序
     const old = new DatabaseSync(path);
@@ -283,7 +302,103 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     feeds.close();
 
     const check = new DatabaseSync(path, { readOnly: true });
-    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
+    check.close();
+  });
+
+  it('版本 3 的库：打开时升到版本 4，原有的数据都在，原有的来源记为路径存在；关掉再打开，路径不存在的标记还在', () => {
+    const path = tempPath();
+    // 版本 3 的样子：照版本 3 的表结构写好数据，不经过版本 4 的程序
+    const old = new DatabaseSync(path);
+    old.exec(`
+      CREATE TABLE service_requests (
+        service TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (service, day)
+      );
+      CREATE TABLE sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, identity TEXT NOT NULL UNIQUE,
+        service TEXT NOT NULL, endpoint TEXT NOT NULL, params TEXT NOT NULL, items TEXT NOT NULL,
+        item_key TEXT NOT NULL, created_at TEXT NOT NULL, last_checked_at TEXT, last_success_at TEXT,
+        next_check_at TEXT, failing_since TEXT, failures INTEGER NOT NULL DEFAULT 0, failure_kind TEXT,
+        failure_status INTEGER, failure_text TEXT, failure_reported INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE feed_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL REFERENCES sources(id),
+        item_key TEXT NOT NULL, first_seen_at TEXT NOT NULL, data TEXT NOT NULL,
+        truncated INTEGER NOT NULL DEFAULT 0, UNIQUE (source_id, item_key)
+      );
+      CREATE TABLE watchers (
+        task_id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id),
+        cursor INTEGER, created_at TEXT NOT NULL
+      );
+      CREATE INDEX watchers_source ON watchers(source_id);
+      CREATE INDEX feed_items_source ON feed_items(source_id);
+      PRAGMA user_version = 3;
+    `);
+    old
+      .prepare(
+        `INSERT INTO sources (identity, service, endpoint, params, items, item_key, created_at,
+           last_checked_at, last_success_at, next_check_at, failing_since, failures, failure_kind,
+           failure_status, failure_text, failure_reported)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        sourceIdentity(spec),
+        spec.service,
+        spec.endpoint,
+        JSON.stringify({ latitude: 31.23, localTime: true, longitude: 121.47 }),
+        spec.items,
+        spec.key,
+        at,
+        '2026-11-16T12:05:00.000Z',
+        at,
+        '2026-11-16T12:10:00.000Z',
+        '2026-11-16T12:05:00.000Z',
+        2,
+        'status',
+        500,
+        '坏了',
+        1,
+      );
+    old.exec(`INSERT INTO feed_items (source_id, item_key, first_seen_at, data)
+        VALUES (1, 'a', '${at}', '{"id":9007199254740993}');
+      INSERT INTO service_requests VALUES ('qweather', '2026-11-16', 12);
+      INSERT INTO watchers VALUES (7, 1, 1, '${at}');`);
+    old.close();
+
+    const feeds = openFeedsDb(path);
+    expect(feeds.requestsOn('qweather', '2026-11-16')).toBe(12);
+    expect(feeds.findSource(spec)).toEqual({
+      id: 1,
+      ...spec,
+      params: { latitude: 31.23, localTime: true, longitude: 121.47 },
+      createdAt: at,
+      lastCheckedAt: '2026-11-16T12:05:00.000Z',
+      lastSuccessAt: at,
+      nextCheckAt: '2026-11-16T12:10:00.000Z',
+      failure: {
+        since: '2026-11-16T12:05:00.000Z',
+        count: 2,
+        kind: 'status',
+        status: 500,
+        text: '坏了',
+        reported: true,
+      },
+    });
+    expect(feeds.items(1).map(({ key, data }) => [key, data])).toEqual([
+      ['a', '{"id":9007199254740993}'],
+    ]);
+    expect(feeds.watcher(7)).toEqual({ taskId: 7, sourceId: 1, cursor: 1, createdAt: at });
+    feeds.recordSuccess(1, '2026-11-16T12:10:00.000Z', { itemsMissing: true });
+    feeds.close();
+
+    const reopened = openFeedsDb(path);
+    expect(reopened.source(1)).toMatchObject({
+      lastSuccessAt: '2026-11-16T12:10:00.000Z',
+      itemsMissing: true,
+    });
+    reopened.close();
+    const check = new DatabaseSync(path, { readOnly: true });
+    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     check.close();
   });
 
@@ -291,14 +406,14 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     const path = tempPath();
     openFeedsDb(path).close();
     const created = new DatabaseSync(path, { readOnly: true });
-    expect(created.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(created.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
     created.close();
 
     const newer = tempPath();
     const raw = new DatabaseSync(newer);
     raw.exec('PRAGMA user_version = 99');
     raw.close();
-    expect(() => openFeedsDb(newer)).toThrow('feeds.db 的版本比程序新（文件为 99，程序支持 3）');
+    expect(() => openFeedsDb(newer)).toThrow('feeds.db 的版本比程序新（文件为 99，程序支持 4）');
     const after = new DatabaseSync(newer, { readOnly: true });
     expect(after.prepare('PRAGMA user_version').get()?.user_version).toBe(99);
     after.close();
