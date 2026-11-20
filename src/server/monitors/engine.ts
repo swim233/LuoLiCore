@@ -3,15 +3,16 @@ import {
   sourceIdentity,
   type FeedsDb,
   type FeedSource,
-  type SourceSpec,
+  type MatchState,
   type Watcher,
 } from '../feeds-db.js';
 import { isJsonObject, parseJson, stringifyJson, type JsonObject } from '../services/json.js';
 import type { ServiceLayer } from '../services/layer.js';
 import type { Clock, DueTask } from '../tasks/service.js';
-import type { MonitorDescription } from './describe.js';
+import { isMatchSource, sourceSpec, triggerOf, type MonitorDescription } from './describe.js';
 import { monitorEventText, monitorFailedText } from './format.js';
 import type { MonitorItem } from './items.js';
+import { advanceMatch, initialMatch } from './match.js';
 import { fetchItems, type FetchResult } from './trial.js';
 import { matches } from './where.js';
 
@@ -23,6 +24,9 @@ import { matches } from './where.js';
 // - 到点：先问会话所在平台的前端还收不收，不收的取消任务；收的写一条 monitor 事件，记上次到点、到点次数，
 //   reply、decide 的交给前端当作一次触发（同一个会话的几个合在一次；decide 的带上标志，由前端和会话管理
 //   决定这一轮是不是「自行决定」的回复），record 的只写事件。
+// - 条件成立（trigger 为 match，ADR-0015）：来源的「认新旧」是空的，不存动态。每次查通，每个盯着它的任务
+//   照自己的 where 算成立没有，照 match.ts 的规矩走状态（存在「谁在盯」那一行上），由不成立变为成立、
+//   待命着的到点一次；查不到时状态不动。先写事件、再存状态；状态写不进去时这次运行里以内存里的为准。
 // - 查不到：记下原因，拉长间隔再试；连续满 6 小时在会话里说一次（monitor-failed，触发回复）。6 小时只算
 //   一直在查的时候：比排好的时间晚了超过 lateMs 才开始的检查（中间服务停过、电脑睡过）又失败时，这一轮
 //   从这一次重新算（说过没有不变）。
@@ -71,6 +75,8 @@ export type MonitorStatus = {
   failing?: { since: string; reason: string };
   /** 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理 */
   itemsMissing?: true;
+  /** 条件成立的任务的状态（ADR-0015）；新条目的任务、还没定下来时没有 */
+  match?: MatchState;
 };
 
 /** 任务里的描述（建、改时检查过；核心只当它是数据） */
@@ -91,20 +97,11 @@ function expired(task: Task, now: number): boolean {
   return until !== undefined && now > Date.parse(until);
 }
 
-/** 描述里认来源的那几项 */
-export function sourceSpec(monitor: MonitorDescription): SourceSpec {
-  return {
-    service: monitor.service,
-    endpoint: monitor.endpoint,
-    params: monitor.params ?? {},
-    items: monitor.items,
-    key: monitor.key,
-  };
-}
-
-/** 一次检查的结果：取到的条目（和 items 的路径是不是不存在），或者失败的类别、状态码、说明 */
+/**
+ * 一次检查的结果：取到的条目（和 items 的路径是不是不存在、是不是单个对象），或者失败的类别、状态码、说明
+ */
 type CheckResult =
-  | { ok: true; items: MonitorItem[]; itemsMissing: boolean }
+  | { ok: true; items: MonitorItem[]; itemsMissing: boolean; single: boolean }
   | { ok: false; kind: string; status?: number; text: string };
 
 export type MonitorEngine = ReturnType<typeof createMonitorEngine>;
@@ -144,6 +141,11 @@ export function createMonitorEngine({
    * 事件。重启以后没了，照游标补（最多重一次）
    */
   const written = new Map<number, number>();
+  /**
+   * 条件成立的任务的状态（这次运行里算出来的）：写不进 feeds.db 时以它为准，同一轮不再写一遍事件。
+   * 重启以后没了，照 feeds.db 里的接着走（最多重一次）
+   */
+  const states = new Map<number, MatchState>();
   const controller = new AbortController();
   let timer: unknown;
   let started = false;
@@ -208,6 +210,7 @@ export function createMonitorEngine({
   function release(taskId: number): void {
     known.delete(taskId);
     written.delete(taskId);
+    states.delete(taskId);
     try {
       const watcher = feeds.watcher(taskId);
       if (!watcher) return;
@@ -468,7 +471,10 @@ export function createMonitorEngine({
       return { ok: false, kind: 'unavailable', text: `服务 ${source.service} 未安装` };
     }
     const fetched: FetchResult = await fetchItems(layer, source, { signal: controller.signal });
-    if (fetched.ok) return { ok: true, items: fetched.items, itemsMissing: fetched.itemsMissing };
+    if (fetched.ok) {
+      const { items, itemsMissing, single } = fetched;
+      return { ok: true, items, itemsMissing, single };
+    }
     return {
       ok: false,
       kind: fetched.step === 'call' ? (fetched.kind ?? 'network') : 'shape',
@@ -490,7 +496,11 @@ export function createMonitorEngine({
     const source = feeds.source(sourceId);
     if (!source) return;
     let fresh = 0;
-    if (result.ok) {
+    if (result.ok && isMatchSource(source)) {
+      // 条件成立的来源：不存动态，每个任务各自算成立没有
+      await deliverMatch(watchersOf(sourceId), result, now);
+      feeds.recordSuccess(sourceId, at, { itemsMissing: result.itemsMissing });
+    } else if (result.ok) {
       fresh = feeds.storeItems(
         sourceId,
         result.items.map(({ key, data }) => ({ key, data: stringifyJson(data) })),
@@ -631,6 +641,129 @@ export function createMonitorEngine({
   }
 
   /**
+   * 条件成立的来源查通了（ADR-0015）：盯着它的每个任务照自己的 where 算成立没有，照 match.ts 走状态；
+   * 由不成立变为成立、待命着的到点（同一个会话的合在一起问前端收不收、合在一次触发里）：不收的取消任务；
+   * 收的先写事件、再存状态。事件没写进去时状态照存，但留着待命：下一次查通仍成立就再到点。
+   * 状态先记在内存里，再写进 feeds.db；写不进去时接着做完（交给前端），最后抛出，这一次按查不到记
+   */
+  async function deliverMatch(
+    watching: Array<{ watcher: Watcher; task: Task }>,
+    { items, single }: { items: MonitorItem[]; single: boolean },
+    now: Date,
+  ): Promise<void> {
+    const at = now.toISOString();
+    let stateError: unknown;
+    const save = (taskId: number, state: MatchState) => {
+      states.set(taskId, state);
+      try {
+        feeds.setMatch(taskId, state);
+      } catch (error) {
+        stateError ??= error;
+      }
+    };
+    /** 状态变了（定下来、成立没有变了、待命变了、到点了）时记一行，不记条目的内容 */
+    const logChange = (
+      task: Task,
+      previous: MatchState | undefined,
+      state: MatchState,
+      triggered: boolean,
+    ) => {
+      if (
+        previous &&
+        !triggered &&
+        previous.matching === state.matching &&
+        previous.armed === state.armed
+      ) {
+        return;
+      }
+      logger.info(
+        {
+          taskId: task.id,
+          conversationId: task.conversationId,
+          matching: state.matching,
+          triggered,
+        },
+        'monitor.match',
+      );
+    };
+    const byConversation = new Map<
+      string,
+      Array<{
+        task: Task;
+        monitor: MonitorDescription;
+        matched: JsonObject[];
+        previous: MatchState | undefined;
+        state: MatchState;
+      }>
+    >();
+    for (const { watcher, task } of watching) {
+      const monitor = monitorOf(task);
+      if (!monitor || triggerOf(monitor) !== 'match') continue;
+      const matched = items.flatMap(({ data }) => (matches(data, monitor.where) ? [data] : []));
+      const previous = states.get(task.id) ?? watcher.match;
+      const { state, triggered } = advanceMatch(
+        previous,
+        { matching: matched.length > 0, total: items.length, matched: matched.length, at },
+        monitor.rearm_minutes,
+      );
+      if (!triggered) {
+        save(task.id, state);
+        logChange(task, previous, state, false);
+        continue;
+      }
+      const list = byConversation.get(task.conversationId) ?? [];
+      list.push({ task, monitor, matched, previous, state });
+      byConversation.set(task.conversationId, list);
+    }
+
+    for (const [conversationId, entries] of byConversation) {
+      if (!(await host.accepts(conversationId))) {
+        for (const { task } of entries) await host.cancel(task);
+        continue;
+      }
+      let fromSeq: number | undefined;
+      const replies: DueTask[] = [];
+      for (const { task, monitor, matched, previous, state } of entries) {
+        const event = await host.writeEvent(task, {
+          event: { type: 'monitor', taskId: task.id },
+          text: monitorEventText(task.action, `t${task.id}`, matched, monitor, {
+            total: items.length,
+            single,
+          }),
+        });
+        // 没写进去：留着待命，下一次查通仍成立就再到点
+        if (!event) {
+          const pending = { ...state, armed: true };
+          save(task.id, pending);
+          logChange(task, previous, pending, false);
+          continue;
+        }
+        fromSeq ??= event.seq;
+        save(task.id, state);
+        logChange(task, previous, state, true);
+        logger.info({ taskId: task.id, conversationId, items: matched.length }, 'monitor.due');
+        try {
+          const updated = await host.update(task, {
+            lastDueAt: now.toISOString(),
+            dueCount: task.dueCount + 1,
+          });
+          if (known.has(task.id)) known.set(task.id, updated);
+        } catch (error) {
+          logger.error(
+            { taskId: task.id, conversationId, error: describeError(error) },
+            'task.update_failed',
+          );
+        }
+        if (monitor.mode !== 'record') {
+          replies.push(dueTask(task, 'monitor', monitor.mode === 'decide'));
+        }
+      }
+      if (replies.length > 0) await host.deliver(conversationId, replies, fromSeq);
+    }
+    if (stateError !== undefined) throw stateError;
+  }
+
+  /**
    * 交给前端的一个任务：标出是监听任务的哪种事件（查到了新的、查不到）；decide：处理方式是自行决定、
    * 查到了新的
    */
@@ -687,8 +820,10 @@ export function createMonitorEngine({
 
   /**
    * 对账（启动时，在那一串里）：进行中的监听任务都要有「谁在盯」的记录，没有的补上（游标空着：
-   * 下一次查到的只存不到点）；盯的来源和描述对不上的换过去；任务已经不在进行中的去掉记录。
-   * 然后照游标补：游标后面还有符合条件的条目，照常到点一次
+   * 下一次查到的只存不到点；条件成立的任务没有状态：下一次查通时照起点定下来，不到点）；盯的来源和描述
+   * 对不上的换过去；任务已经不在进行中的去掉记录。
+   * 然后照游标补：游标后面还有符合条件的条目，照常到点一次。条件成立的来源不存动态，没有要补的；
+   * 有状态的照状态接着走（停着时变成成立了的，重启后第一次查通就到点）
    */
   async function reconcile(tasks: readonly Task[]): Promise<void> {
     const at = clock.now().toISOString();
@@ -720,6 +855,7 @@ export function createMonitorEngine({
         ) {
           feeds.setNextCheck(sourceId, now.toISOString());
         }
+        if (source && isMatchSource(source)) continue;
         const ready = watchersOf(sourceId).filter(({ watcher }) => watcher.cursor !== undefined);
         await deliverNew(sourceId, ready, new Map(), now);
       } catch (error) {
@@ -758,8 +894,10 @@ export function createMonitorEngine({
     },
 
     /**
-     * 开始盯一个任务（建监听任务；改了来源时也是它）：这次查到的条目存进动态、算已有的（不到点），
-     * 也算这个来源查过一次（成功，连同 items 的路径是不是不存在）；游标指到最后一条。在那一串里调用
+     * 开始盯一个任务（建监听任务；改了来源、触发规则时也是它，条件成立的任务改了条件时也是）：也算这个来源
+     * 查过一次（成功，连同 items 的路径是不是不存在）。新条目的任务：这次查到的条目存进动态、算已有的
+     * （不到点），游标指到最后一条。条件成立的任务：不存动态，照这次的结果定下状态的起点（不到点）。
+     * 在那一串里调用
      */
     watch(
       task: Task,
@@ -769,19 +907,32 @@ export function createMonitorEngine({
       if (!monitor) return;
       known.set(task.id, task);
       written.delete(task.id);
+      states.delete(task.id);
       // 任务已经存好了：这里出错只记日志（重启时对账补上「谁在盯」）
       try {
         const now = clock.now();
         const at = now.toISOString();
         const before = feeds.watcher(task.id);
         const source = feeds.ensureSource(sourceSpec(monitor), at);
-        feeds.storeItems(
-          source.id,
-          items.map(({ key, data }) => ({ key, data: stringifyJson(data) })),
-          at,
-        );
-        feeds.recordSuccess(source.id, at, { itemsMissing });
-        feeds.watch(task.id, source.id, feeds.lastItemId(source.id), at);
+        if (triggerOf(monitor) === 'match') {
+          const matched = items.filter(({ data }) => matches(data, monitor.where)).length;
+          feeds.recordSuccess(source.id, at, { itemsMissing });
+          feeds.watch(
+            task.id,
+            source.id,
+            undefined,
+            at,
+            initialMatch({ matching: matched > 0, total: items.length, matched, at }),
+          );
+        } else {
+          feeds.storeItems(
+            source.id,
+            items.map(({ key, data }) => ({ key, data: stringifyJson(data) })),
+            at,
+          );
+          feeds.recordSuccess(source.id, at, { itemsMissing });
+          feeds.watch(task.id, source.id, feeds.lastItemId(source.id), at);
+        }
         reschedule(source.id, now.getTime());
         if (before && before.sourceId !== source.id) reschedule(before.sourceId, now.getTime());
       } catch (error) {
@@ -815,6 +966,7 @@ export function createMonitorEngine({
         const watcher = feeds.watcher(taskId);
         const source = watcher && feeds.source(watcher.sourceId);
         if (!source) return undefined;
+        const match = states.get(taskId) ?? watcher.match;
         return {
           ...(source.lastCheckedAt ? { lastCheckedAt: source.lastCheckedAt } : {}),
           ...(source.lastSuccessAt ? { lastSuccessAt: source.lastSuccessAt } : {}),
@@ -822,6 +974,7 @@ export function createMonitorEngine({
             ? { failing: { since: source.failure.since, reason: source.failure.text } }
             : {}),
           ...(source.itemsMissing ? { itemsMissing: true as const } : {}),
+          ...(match ? { match } : {}),
         };
       } catch (error) {
         failed(undefined, 'status', error);

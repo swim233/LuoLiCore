@@ -9,16 +9,27 @@ import {
   type Trigger,
 } from '../../core/index.js';
 import type { FeedsDb } from '../feeds-db.js';
-import { checkMonitor, type MonitorDescription } from '../monitors/describe.js';
+import {
+  checkMonitor,
+  sourceSpec,
+  triggerOf,
+  type MonitorDescription,
+} from '../monitors/describe.js';
 import {
   createMonitorEngine,
   monitorOf,
   monitorUntil,
-  sourceSpec,
   type MonitorStatus,
 } from '../monitors/engine.js';
 import { feedText, type FeedLimits } from '../monitors/feed.js';
-import { monitorFactList, monitorLine, serviceTitles } from '../monitors/format.js';
+import {
+  matchStateText,
+  monitorFactList,
+  monitorLine,
+  serviceTitles,
+  type MatchSnapshot,
+} from '../monitors/format.js';
+import { matches } from '../monitors/where.js';
 import type { TaskMonitor } from '../types.js';
 import { fetchFailureText, fetchItems, type Fetched } from '../monitors/trial.js';
 import { sourceIdentity } from '../feeds-db.js';
@@ -113,8 +124,18 @@ export type CreateTaskInput = Omit<ScheduleInput, 'kind'> & {
   signal?: AbortSignal;
 };
 
-/** 建好的任务；监听任务还有建的时候查到了几条（算已有的）、取条目时的提醒 */
-export type Created = { ok: true; task: Task; existing?: number; warnings?: string[] };
+/**
+ * 建好、改好的任务。监听任务建的时候、换来源（条件成立的任务还有改条件）重新查过时还有这一次的结果：
+ * 新条目的任务查到了几条（existing，算已有的）；条件成立的任务取到几条、符合的条目（condition）；
+ * 取条目时的警告
+ */
+export type Created = {
+  ok: true;
+  task: Task;
+  existing?: number;
+  condition?: MatchSnapshot;
+  warnings?: string[];
+};
 
 /**
  * 改任务的参数：工具给的，加上会话。ref 是 t7 或 7；action 是新的「做什么」；时间的几项（kind、at、
@@ -674,11 +695,24 @@ export function createTaskService({
       const monitor = monitorOf(task);
       if (!monitor || task.schedule.kind !== 'monitor') return undefined;
       const titles = serviceTitles(monitors?.layer.services ?? []);
+      const { match, ...status } = engine?.status(task.id) ?? {};
+      const trigger = triggerOf(monitor);
+      const rearm = monitor.rearm_minutes;
       return {
         description: task.schedule.monitor,
         line: monitorLine(monitor, titles),
         facts: monitorFactList(monitor, titles, monitorUntil(task)),
-        ...engine?.status(task.id),
+        trigger,
+        ...status,
+        ...(match && trigger === 'match'
+          ? {
+              match: {
+                ...match,
+                ...(rearm === undefined ? {} : { rearmMinutes: rearm }),
+                text: matchStateText(match, rearm),
+              },
+            }
+          : {}),
       };
     },
 
@@ -799,7 +833,7 @@ export function createTaskService({
     signal: AbortSignal | undefined,
     doing: string,
   ): Promise<Fetched | Failure> {
-    const fetched = await fetchItems(monitors!.layer, monitor, { signal });
+    const fetched = await fetchItems(monitors!.layer, sourceSpec(monitor), { signal });
     if (fetched.ok) return fetched;
     return fail(`${doing}：按描述实际执行了一次请求，未通过。${fetchFailureText(fetched)}`);
   }
@@ -857,14 +891,20 @@ export function createTaskService({
       });
       engine!.watch(task, fetched);
       logger.info({ taskId: task.id, conversationId, kind: 'monitor' }, 'task.created');
-      return { ok: true, task, existing: fetched.items.length, warnings: fetched.warnings };
+      return {
+        ok: true,
+        task,
+        ...snapshotOf(fetched, checked.monitor),
+        warnings: fetched.warnings,
+      };
     });
   }
 
   /**
-   * 改监听任务：monitor 里只写要改的字段（null 是去掉），和原来的描述合起来再检查。改了 service、
-   * endpoint、params、items、key 中的任何一个：照新的描述真的查一次，通过才生效，算换了来源，这次查到的
-   * 只存不到点。只改别的、或只改 action：马上生效，不发请求。不能改成定时任务。
+   * 改监听任务：monitor 里只写要改的字段（null 是去掉），和原来的描述合起来再检查。换了来源（service、
+   * endpoint、params、items，新条目的还有 key）、改了触发规则、条件成立的任务改了 where：照新的描述真的查
+   * 一次，通过才生效；新条目的这次查到的只存不到点，条件成立的以这次的结果为起点、不到点（见
+   * refetchNeeded）。只改别的、或只改 action：马上生效，不发请求，条件成立的状态不动。不能改成定时任务。
    * 截止日期（until，ADR-0015）：日期是设上或换掉，null 是去掉，不发请求、马上生效；没给时不变
    * （换来源也不变）。
    * 合并、检查都对着那一串里重新读到的任务做（同一步里两个修改不会互相盖掉）。要换来源时请求在外面发，
@@ -902,16 +942,15 @@ export function createTaskService({
     }
     const check = (base: MonitorDescription) =>
       checkMonitor(mergeMonitor(base, patch!), { services: monitors!.layer, purpose: 'task' });
-    // 外面先照看到的样子合一次：换了来源时在这一串外面查
+    // 外面先照看到的样子合一次：要重新查时在这一串外面查
     let fetched: (Fetched & { identity: string }) | undefined;
     if (patched) {
       const old = monitorOf(peeked)!;
       const draft = check(old);
-      const identity = draft.ok ? sourceIdentity(sourceSpec(draft.monitor)) : undefined;
-      if (draft.ok && identity !== sourceIdentity(sourceSpec(old))) {
+      if (draft.ok && refetchNeeded(old, draft.monitor)) {
         const result = await fetchFor(draft.monitor, input.signal, '未修改');
         if (!result.ok) return result;
-        fetched = { ...result, identity: identity! };
+        fetched = { ...result, identity: sourceIdentity(sourceSpec(draft.monitor)) };
       }
     }
     return exclusive(async () => {
@@ -921,14 +960,13 @@ export function createTaskService({
       if (!old) return fail('任务不存在');
       const changes: TaskChanges = {};
       if (action) changes.action = action;
-      let moved = false;
+      let refetched = false;
       let monitor = old;
       if (patched) {
         const checked = check(old);
         if (!checked.ok) return fail(`描述有问题，未修改：\n${problemLines(checked.problems)}`);
-        const identity = sourceIdentity(sourceSpec(checked.monitor));
-        moved = identity !== sourceIdentity(sourceSpec(old));
-        if (moved && fetched?.identity !== identity) {
+        refetched = refetchNeeded(old, checked.monitor);
+        if (refetched && fetched?.identity !== sourceIdentity(sourceSpec(checked.monitor))) {
           return fail('未修改：此任务刚被修改过，请重新修改一次');
         }
         monitor = checked.monitor;
@@ -943,14 +981,47 @@ export function createTaskService({
         };
       }
       const updated = await storage.updateTask(current.task.id, changes);
-      if (moved) engine?.watch(updated, fetched!);
+      if (refetched) engine?.watch(updated, fetched!);
       else engine?.changed(updated);
       logUpdated(updated, changes);
-      return moved
-        ? { ok: true, task: updated, existing: fetched!.items.length, warnings: fetched!.warnings }
+      return refetched
+        ? {
+            ok: true,
+            task: updated,
+            ...snapshotOf(fetched!, monitor),
+            warnings: fetched!.warnings,
+          }
         : { ok: true, task: updated };
     });
   }
+}
+
+/**
+ * 改了描述以后要不要重新查一次（ADR-0015）：换了来源（service、endpoint、params、items，新条目的还有
+ * key）、改了触发规则，或者条件成立的任务改了 where。新条目的任务改 where 马上生效，不用查
+ */
+function refetchNeeded(before: MonitorDescription, after: MonitorDescription): boolean {
+  return (
+    sourceIdentity(sourceSpec(after)) !== sourceIdentity(sourceSpec(before)) ||
+    triggerOf(after) !== triggerOf(before) ||
+    (triggerOf(after) === 'match' && JSON.stringify(after.where) !== JSON.stringify(before.where))
+  );
+}
+
+/**
+ * 重新查的那一次给结果用的：新条目的任务查到了几条（算已有的）；条件成立的任务取到几条、符合的条目
+ */
+function snapshotOf(
+  fetched: Fetched,
+  monitor: MonitorDescription,
+): Pick<Created, 'existing' | 'condition'> {
+  if (triggerOf(monitor) === 'new') return { existing: fetched.items.length };
+  return {
+    condition: {
+      total: fetched.items.length,
+      matched: fetched.items.flatMap(({ data }) => (matches(data, monitor.where) ? [data] : [])),
+    },
+  };
 }
 
 /** 原来的描述加上修改：写了的字段换掉，null 的去掉 */

@@ -6,15 +6,18 @@ import {
   type Task,
   type ToolDefinition,
 } from '../../core/index.js';
-import type { MonitorDescription } from '../monitors/describe.js';
+import { triggerOf, type MonitorDescription } from '../monitors/describe.js';
 import { monitorOf, monitorUntil, type MonitorStatus } from '../monitors/engine.js';
 import {
+  conditionLines,
   conditionText,
+  matchStateText,
   modeText,
   monitorFacts,
   monitorLine,
   paramsText,
   serviceTitles,
+  triggerWords,
   type ServiceTitles,
 } from '../monitors/format.js';
 import { monitorInput, warningLines } from '../monitors/tools.js';
@@ -170,7 +173,7 @@ function createTaskTool(
           ...headLines(`已创建监听任务 ${taskRef(task.id)}`, result),
           `任务内容：${task.action}`,
           ...monitorFacts(monitor, titles, monitorUntil(task)),
-          ...existingLines(result),
+          ...fetchedLines(result, monitor),
         ].join('\n');
       }
       return [
@@ -182,23 +185,36 @@ function createTaskTool(
   });
 }
 
-/** 有警告时（里面有服务返回的键名）结果开头照试跑的做法加一行：下面有服务返回的数据，只当数据看 */
-function noticeLines({ existing, warnings = [] }: Created): string[] {
-  return existing !== undefined && warnings.length > 0 ? [resultNotice] : [];
+/** 这一次建、改的时候重新查过（建任务、换来源、改触发规则、条件成立的任务改了条件） */
+const fetchedNow = ({ existing, condition }: Created) =>
+  existing !== undefined || condition !== undefined;
+
+/**
+ * 结果里有服务返回的数据时（警告里的键名、已经成立时符合的条目），开头照试跑的做法加一行：下面有服务
+ * 返回的数据，只当数据看
+ */
+function noticeLines(result: Created): string[] {
+  const { warnings = [], condition } = result;
+  return fetchedNow(result) && (warnings.length > 0 || (condition?.matched.length ?? 0) > 0)
+    ? [resultNotice]
+    : [];
 }
 
 /**
- * 结果的第一行（「已创建监听任务 t8」「已修改任务 t4」）：建、换来源时取条目有警告的，照试跑的做法
+ * 结果的第一行（「已创建监听任务 t8」「已修改任务 t4」）：重新查过、取条目有警告的，照试跑的做法
  * 写「…，但有 N 个警告：」，警告紧跟其后；没有时照旧以句号结尾
  */
-function headLines(head: string, { existing, warnings = [] }: Created): string[] {
-  return existing !== undefined && warnings.length > 0
-    ? warningLines(head, warnings)
-    : [`${head}。`];
+function headLines(head: string, result: Created): string[] {
+  const { warnings = [] } = result;
+  return fetchedNow(result) && warnings.length > 0 ? warningLines(head, warnings) : [`${head}。`];
 }
 
-/** 建、换来源时已有几条（不算新的；一条都没有时换一句说法） */
-function existingLines({ existing }: Created): string[] {
+/**
+ * 重新查过时结果的最后几行：新条目的任务已有几条（不算新的；一条都没有时换一句说法）；条件成立的任务
+ * 当前成立没有（已经成立时连同符合的条目）
+ */
+function fetchedLines({ existing, condition }: Created, monitor: MonitorDescription): string[] {
+  if (condition) return conditionLines(condition, monitor);
   if (existing === undefined) return [];
   return [
     existing === 0
@@ -273,7 +289,7 @@ const updateDescription = [
 
 /** 装上了服务时，改任务的说明在「任务内容和时间至少修改一项」那一行前面多这一行 */
 const updateMonitorLine =
-  '- 监听任务：monitor 里仅填写要修改的字段，与原描述合并后重新校验。params、where、show 一经填写即整体替换，须填写完整。修改 interval_minutes、where、title、show、mode 立即生效；修改 service、endpoint、params、items、key 时引擎会重新执行一次请求，成功后才生效。监听任务和定时任务不能互相转换，需要时取消后重新创建。监听任务的截止日期用 until 修改，填 null 为去掉。';
+  '- 监听任务：monitor 里仅填写要修改的字段，与原描述合并后重新校验。params、where、show 一经填写即整体替换，须填写完整。修改 interval_minutes、title、show、mode、rearm_minutes 立即生效；修改 service、endpoint、params、items、key、trigger 时引擎会重新执行一次请求，成功后才生效。where 的修改：trigger 为 new 时立即生效；为 match 时引擎重新执行一次请求，以当时的结果为起点，此次不触发。trigger 由 new 改为 match 时把 key 填为 null；由 match 改为 new 时填写 key，并把 rearm_minutes 填为 null。监听任务和定时任务不能互相转换，需要时取消后重新创建。监听任务的截止日期用 until 修改，填 null 为去掉。';
 
 const updateFields = {
   task: z.string().describe('要修改的任务 id，如 t7'),
@@ -357,7 +373,12 @@ function updateTaskTool(
           ...headLines(`已修改任务 ${taskRef(task.id)}`, result),
           `任务内容：${task.action}`,
           ...monitorFacts(monitor, titles, monitorUntil(task)),
-          ...(result.existing === undefined ? [] : ['已更换数据来源：', ...existingLines(result)]),
+          ...(fetchedNow(result)
+            ? [
+                triggerOf(monitor) === 'match' ? '已重新判断条件：' : '已更换数据来源：',
+                ...fetchedLines(result, monitor),
+              ]
+            : []),
         ].join('\n');
       }
       return [
@@ -380,7 +401,7 @@ function taskLine(
   const who = `由${personOf(task.source.author)}创建`;
   const monitor = monitorOf(task);
   if (monitor) {
-    const words = monitorWords(monitor, titles, status, monitorUntil(task), now);
+    const words = monitorWords(monitor, titles, status, task, now);
     return `${taskRef(task.id)}：${task.action}（${words}，${who}）`;
   }
   const next =
@@ -389,26 +410,67 @@ function taskLine(
 }
 
 /**
- * 监听任务写成一串：「监听 · 每 10 分钟执行一次 · 和风天气 · 天气预警 · 参数 … · 监听范围 … · 触发回复 ·
- * 到 11-22 为止 · 上次执行 …」；没有截止日期时没有「到 … 为止」
+ * 监听任务写成一串：「监听 · 出现新条目时触发 · 每 10 分钟执行一次 · 和风天气 · 天气预警 · 参数 … ·
+ * 监听范围 … · 触发回复 · 到 11-22 为止 · 上次执行 …」；没有截止日期时没有「到 … 为止」。
+ * 条件成立的任务最后写状态（见 matchWords）
  */
 function monitorWords(
   monitor: MonitorDescription,
   titles: ServiceTitles,
   status: MonitorStatus | undefined,
-  until: string | undefined,
+  task: Task,
   now: Date,
 ): string {
   const params = paramsText(monitor.params);
+  const until = monitorUntil(task);
   return [
     '监听',
+    triggerWords(monitor),
     monitorLine(monitor, titles),
     ...(params ? [`参数 ${params}`] : []),
     monitor.where ? `监听范围 ${conditionText(monitor.where)}` : '监听范围不限',
     modeText(monitor.mode),
     ...(until === undefined ? [] : [untilText(until, now)]),
-    checkedText(status),
+    ...(triggerOf(monitor) === 'match'
+      ? matchWords(status, monitor.rearm_minutes, task.lastDueAt)
+      : [checkedText(status)]),
   ].join(' · ');
+}
+
+/**
+ * 条件成立的任务（ADR-0015）最后那几项：当前成立没有、从什么时候起（等重新待命时写明）、上次执行取到几条
+ * 几条符合（路径不存在时照第 2 步的写法）、上次触发；正在执行失败时写失败前成立没有和失败的情况；
+ * 还没有状态（对账补上的）时写待下次执行后确定
+ */
+function matchWords(
+  status: MonitorStatus | undefined,
+  rearmMinutes: number | undefined,
+  lastDueAt: string | undefined,
+): string[] {
+  const state = status?.match;
+  const parts: string[] = [];
+  if (status?.failing) {
+    parts.push(
+      !state
+        ? '条件状态待下次执行后确定'
+        : state.matching
+          ? '执行失败前条件成立'
+          : '执行失败前条件不成立',
+      `自 ${formatShort(new Date(status.failing.since))} 起执行失败：${status.failing.reason}`,
+    );
+  } else if (state) {
+    const at = formatShort(new Date(status?.lastCheckedAt ?? state.since));
+    parts.push(
+      matchStateText(state, rearmMinutes),
+      status?.itemsMissing
+        ? `上次执行 ${at}，items 的路径在返回数据中不存在，按 0 条处理`
+        : `上次执行 ${at}，${state.total} 条中 ${state.matched} 条符合`,
+    );
+  } else {
+    parts.push('条件状态待下次执行后确定');
+  }
+  parts.push(lastDueAt ? `上次触发 ${formatShort(new Date(lastDueAt))}` : '尚未触发');
+  return parts;
 }
 
 /**

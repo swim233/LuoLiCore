@@ -76,8 +76,10 @@ describe('描述的检查：字段', () => {
     ]);
   });
 
-  it('必填的字段缺了，每个都说出来，带上这个字段写什么', () => {
-    const required = monitorFields.filter(({ required }) => required === 'yes');
+  it('必填的字段缺了，每个都说出来，带上这个字段写什么（没写 trigger 时是 new，key 也必填）', () => {
+    const required = monitorFields.filter(
+      ({ required }) => required === 'yes' || required === 'newOnly',
+    );
     const found = problems({}, 'try');
     expect(found).toEqual(required.map(({ name, text }) => `缺少 ${name}：${text}`));
   });
@@ -184,6 +186,73 @@ describe('描述的检查：字段', () => {
       expect(check(changed({ mode }), 'try')).toMatchObject({ ok: true });
     }
     expect(problems(changed({ mode: 'Decide' }))).toEqual([
+      'mode 只能是 reply（触发回复）、record（仅记录）或 decide（自行决定）',
+    ]);
+  });
+});
+
+describe('描述的检查：触发规则（ADR-0015）', () => {
+  /** 条件成立的描述：去掉 key */
+  const match = (fields: Record<string, unknown> = {}) =>
+    changed({ trigger: 'match', key: undefined, ...fields });
+  const keyText = monitorFields.find(({ name }) => name === 'key')!.text;
+
+  it('match：不填 key、须填 where，可填 rearm_minutes；整理以后照字段表的先后，trigger 原样留着', () => {
+    const result = check(match({ rearm_minutes: 60 }));
+    expect(result).toMatchObject({ ok: true });
+    if (!result.ok) return;
+    expect(Object.keys(result.monitor)).toEqual(
+      monitorFields.map(({ name }) => name).filter((name) => name in match({ rearm_minutes: 60 })),
+    );
+    expect(result.monitor).toMatchObject({ trigger: 'match', rearm_minutes: 60 });
+    expect(result.monitor).not.toHaveProperty('key');
+    // 写明 new 也行，照原样存；没写的不补
+    expect(check(changed({ trigger: 'new' }))).toMatchObject({ monitor: { trigger: 'new' } });
+    const plain = check(valid);
+    expect(plain.ok && 'trigger' in plain.monitor).toBe(false);
+  });
+
+  it('trigger 写错：只说这一条，不按哪一种去要 key、where', () => {
+    expect(problems(changed({ trigger: 'matches', key: undefined, where: undefined }))).toEqual([
+      'trigger 只能是 new（出现新条目时触发）或 match（条件成立时触发）',
+    ]);
+    expect(problems(changed({ trigger: 3 }))).toEqual([
+      'trigger 只能是 new（出现新条目时触发）或 match（条件成立时触发）',
+    ]);
+  });
+
+  it('match 没填 where、填了 key；new（含没写 trigger）没填 key、填了 rearm_minutes', () => {
+    expect(problems(match({ where: undefined }))).toEqual([
+      'trigger 为 match 时须填写 where：用于判断条件是否成立',
+    ]);
+    expect(problems(match({ key: 'id' }))).toEqual([
+      'trigger 为 match 时无需填写 key：条件按整体判断，不区分条目（修改任务时把 key 填为 null）',
+    ]);
+    for (const trigger of [undefined, 'new']) {
+      expect(problems(changed({ trigger, key: undefined }))).toEqual([`缺少 key：${keyText}`]);
+      expect(problems(changed({ trigger, rearm_minutes: 30 }))).toEqual([
+        'rearm_minutes 仅用于 trigger 为 match（修改任务时把 rearm_minutes 填为 null）',
+      ]);
+    }
+    // new 的 where 照旧可以不写
+    expect(check(changed({ where: undefined }))).toMatchObject({ ok: true });
+  });
+
+  it(`rearm_minutes：1 到 ${monitorLimits.maxIntervalMinutes} 的整数`, () => {
+    const max = monitorLimits.maxIntervalMinutes;
+    expect(check(match({ rearm_minutes: 1 }))).toMatchObject({ ok: true });
+    expect(check(match({ rearm_minutes: max }))).toMatchObject({ ok: true });
+    for (const rearm_minutes of [0, -5, max + 1, 1.5, '60', null]) {
+      expect(problems(match({ rearm_minutes }))).toEqual([
+        `rearm_minutes 须为整数（分钟），最小 1，最长 ${max}（7 天）`,
+      ]);
+    }
+  });
+
+  it('问题一次列全：触发规则的问题和别的问题一起说', () => {
+    expect(problems(match({ key: 'id', where: undefined, mode: 'loud' }))).toEqual([
+      'trigger 为 match 时须填写 where：用于判断条件是否成立',
+      'trigger 为 match 时无需填写 key：条件按整体判断，不区分条目（修改任务时把 key 填为 null）',
       'mode 只能是 reply（触发回复）、record（仅记录）或 decide（自行决定）',
     ]);
   });

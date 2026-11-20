@@ -1,10 +1,14 @@
 import { isJsonNumber, isJsonObject, type JsonObject, type JsonValue } from '../services/json.js';
-import { monitorLimits } from './rules.js';
+import { monitorLimits, type MonitorTrigger } from './rules.js';
 
 // 取条目（ADR-0014）：服务返回的数据（parseJson 解析的，数字保住原文的写法）按描述的 items 找到那个列表，
-// 每条按 key 取出编号。路径一层一层用点连起来，只往对象里走
+// 每条按 key 取出编号。路径一层一层用点连起来，只往对象里走。条件成立的任务（ADR-0015）不认新旧、
+// 不取编号，items 指到单个对象时当作只有一条
 
-/** 一条：编号（key 的值；数字是它在原文里的写法）、这一条的数据、在列表里是第几条（从 1 数） */
+/**
+ * 一条：编号（key 的值；数字是它在原文里的写法；条件成立的任务没有编号，是空字符串）、这一条的数据、
+ * 在列表里是第几条（从 1 数）
+ */
 export type MonitorItem = { key: string; data: JsonObject; position: number };
 
 /** 路径分成一段一段；空字符串是整个值本身 */
@@ -64,23 +68,36 @@ function quote(text: string, max = 50): string {
 
 /**
  * 取条目的结果。通过时 itemsMissing 说 items 指到的那一段不存在（或是 null）：按 0 条处理，
- * 引擎记下来，list_tasks 照它写明（不靠认警告的文字）
+ * 引擎记下来，list_tasks 照它写明（不靠认警告的文字）；single 说 items 指到的是单个对象、当作只有
+ * 一条（只有条件成立的任务会这样）
  */
 export type ItemsResult =
-  | { ok: true; items: MonitorItem[]; warnings: string[]; itemsMissing: boolean }
+  | {
+      ok: true;
+      items: MonitorItem[];
+      warnings: string[];
+      itemsMissing: boolean;
+      single: boolean;
+    }
   | { ok: false; error: string };
 
 /**
  * 从返回的数据里取出条目：
  * - items 指到的那一段不存在（或是 null）：0 条，带一句提醒，列出走到的最后一层有哪些键（标出类型）；
- *   指到的不是列表：不通过；
+ * - 指到的不是列表：新条目的不通过（是对象时提一句可以改用条件成立）；条件成立（match）的指到对象时
+ *   当作只有一条，指到字符串、数字、布尔值时不通过；
  * - 一次最多处理 maxItems 条，多出来的不要（带提醒）；
- * - 每条要是对象，key 指到的值要是非空的字符串或数字，有一条不是就不通过，说出是第几条；
- * - 同一次返回里编号重复的只算第一条（带提醒）
+ * - 每条要是对象，有一条不是就不通过，说出是第几条；
+ * - 新条目的：key 指到的值要是非空的字符串或数字，不是就不通过；同一次返回里编号重复的只算第一条
+ *   （带提醒）。条件成立的不认新旧，不用 key，条目的 key 是空字符串
  */
 export function extractItems(
   data: JsonValue,
-  { items: itemsPath, key }: { items: string; key: string },
+  {
+    items: itemsPath,
+    key = '',
+    trigger = 'new',
+  }: { items: string; key?: string; trigger?: MonitorTrigger },
 ): ItemsResult {
   const warnings: string[] = [];
   // 一层一层走，记着走到的最后一个对象：路径写错时列出它的键
@@ -102,14 +119,32 @@ export function extractItems(
     warnings.push(
       `items 填的「${itemsPath}」在返回数据中不存在（或为 null），按 0 条处理。${where}。若路径有误，请修改 items`,
     );
-    return { ok: true, items: [], warnings, itemsMissing: true };
+    return { ok: true, items: [], warnings, itemsMissing: true, single: false };
   }
+  const match = trigger === 'match';
   if (!Array.isArray(current)) {
-    const keys = isJsonObject(current) ? `（此层包含这些键：${keysOf(current)}）` : '';
     const target = itemsPath === '' ? '返回数据本身' : `items 指向的「${itemsPath}」`;
+    if (match) {
+      // 条件成立：单个对象当作只有一条
+      if (isJsonObject(current)) {
+        return {
+          ok: true,
+          items: [{ key: '', data: current, position: 1 }],
+          warnings,
+          itemsMissing: false,
+          single: true,
+        };
+      }
+      return {
+        ok: false,
+        error: `${target}不是列表或对象，是${kindOf(current)}。trigger 为 match 时 items 须指向条目列表或单个对象`,
+      };
+    }
+    const keys = isJsonObject(current) ? `（此层包含这些键：${keysOf(current)}）` : '';
+    const single = isJsonObject(current) ? '。若要监听单个对象，把 trigger 改为 match' : '';
     return {
       ok: false,
-      error: `${target}不是列表，是${kindOf(current)}${keys}。items 须指向返回数据中的条目列表`,
+      error: `${target}不是列表，是${kindOf(current)}${keys}。items 须指向返回数据中的条目列表${single}`,
     };
   }
 
@@ -131,6 +166,10 @@ export function extractItems(
         ok: false,
         error: `第 ${position} 条不是对象，是${kindOf(entry)}。监听任务仅支持每个条目都是对象的列表`,
       };
+    }
+    if (match) {
+      items.push({ key: '', data: entry, position });
+      continue;
     }
     const value = lookup(entry, key);
     const text =
@@ -160,7 +199,7 @@ export function extractItems(
       `有 ${duplicates} 条的编号与前面的条目重复（如「${quote(firstDuplicate!)}」），仅保留首次出现的那条。若 key 选择不当（并非每条都不同），请更换字段`,
     );
   }
-  return { ok: true, items, warnings, itemsMissing: false };
+  return { ok: true, items, warnings, itemsMissing: false, single: false };
 }
 
 /**

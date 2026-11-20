@@ -711,8 +711,8 @@ export type TaskMonitor = {
   /** 写成人话的一行，如「每 10 分钟执行一次 · 和风天气 · 天气预警」（和 scheduleText 相同） */
   line: string;
   /**
-   * 写成人话的几行（展开以后看），按这个次序：监听对象、参数（有参数时）、监听间隔、监听范围、事件内容、
-   * 处理方式、截止日期（有截止日期时）。说法同 list_tasks 和建、改任务的结果，每项最多 2000 个字，超出的
+   * 写成人话的几行（展开以后看），按这个次序：监听对象、参数（有参数时）、监听间隔、触发规则、监听范围、
+   * 事件内容、处理方式、截止日期（有截止日期时）。说法同 list_tasks 和建、改任务的结果，每项最多 2000 个字，超出的
    * 用「……」收尾
    */
   facts: Array<{ label: string; text: string }>;
@@ -724,6 +724,30 @@ export type TaskMonitor = {
   failing?: { since: string; reason: string };
   /** 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理；路径在时没有 */
   itemsMissing?: true;
+  /**
+   * 触发规则（ADR-0015）：new 出现新条目时触发，match 条件成立时触发。服务总是给出；类型上可选，是为了
+   * 面板现有的模拟数据（第 6 步面板接上时改成必填）
+   */
+  trigger?: 'new' | 'match';
+  /** 条件成立的任务当前的状态；新条目的任务、状态还没定下来（对账补上、待下次执行）时没有 */
+  match?: {
+    /** 最近一次查通时条件成立没有 */
+    matching: boolean;
+    /** matching 上一次变化的时刻（ISO） */
+    since: string;
+    /** 待命：下一次成立时触发 */
+    armed: boolean;
+    /** 描述里的 rearm_minutes（填了时） */
+    rearmMinutes?: number;
+    /** 最近一次查通时取到几条、几条符合 where */
+    total: number;
+    matched: number;
+    /**
+     * 写成人话的状态，同 list_tasks 里的那一段：「条件当前成立，自 11-20 10:10 起」「条件当前不成立，
+     * 自 11-20 12:00 起，连续不成立满 60 分钟后重新待命」
+     */
+    text: string;
+  };
 };
 
 /** GET /api/tasks 的返回：按建立先后 */

@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 
 // 洛璃服务自己的 SQLite 文件（默认数据库所在目录下的 feeds.db，LUOLI_FEEDS_DB；ADR-0014），
-// 不进核心的表：服务每天发了多少次请求；监听的来源、查到的动态、谁在盯哪个来源。
+// 不进核心的表：服务每天发了多少次请求；监听的来源、查到的动态、谁在盯哪个来源（条件成立的任务连同它的
+// 状态，ADR-0015）。
 // 第 i 项把版本 i 的库升到 i + 1
 const migrations = [
   `
@@ -61,6 +62,16 @@ CREATE INDEX feed_items_source ON feed_items(source_id);
 -- 每次查通都写（建任务、换来源时那一次也算），查不到时不动；list_tasks 照它写明
 ALTER TABLE sources ADD COLUMN items_missing INTEGER NOT NULL DEFAULT 0;
 `,
+  `
+-- 条件成立（trigger 为 match）的任务的状态（ADR-0015），记在「谁在盯」这一行上：新条目的任务这几列是
+-- NULL；不再盯时随这一行删掉，再盯（换来源、改触发规则、改条件后重新判断）时整份换掉。
+-- 还没有状态（对账补上的）时也是 NULL，下一次查通时定下来
+ALTER TABLE watchers ADD COLUMN matching INTEGER;    -- 最近一次查通时条件成立没有：1 成立，0 不成立
+ALTER TABLE watchers ADD COLUMN match_since TEXT;    -- matching 上一次变化的时刻
+ALTER TABLE watchers ADD COLUMN armed INTEGER;       -- 待命：下一次成立时到点（1）还是不到点（0）
+ALTER TABLE watchers ADD COLUMN match_total INTEGER; -- 最近一次查通时取到几条
+ALTER TABLE watchers ADD COLUMN match_count INTEGER; -- 其中几条符合 where
+`,
 ];
 
 /** 一条动态最多存多少字节 */
@@ -117,8 +128,29 @@ export type FeedItem = {
   truncated: boolean;
 };
 
-/** 一个监听任务盯着哪个来源、看到了哪里 */
-export type Watcher = { taskId: number; sourceId: number; cursor?: number; createdAt: string };
+/**
+ * 条件成立的任务的状态（ADR-0015）：最近一次查通时成立没有、上一次变化的时刻、下一次成立时到不到点
+ * （待命）、最近一次查通时取到几条、几条符合
+ */
+export type MatchState = {
+  matching: boolean;
+  since: string;
+  armed: boolean;
+  total: number;
+  matched: number;
+};
+
+/**
+ * 一个监听任务盯着哪个来源、看到了哪里（游标，新条目的任务用）；条件成立的任务还有它的状态（还没定下来时
+ * 没有）
+ */
+export type Watcher = {
+  taskId: number;
+  sourceId: number;
+  cursor?: number;
+  createdAt: string;
+  match?: MatchState;
+};
 
 const schemaVersion = migrations.length;
 
@@ -173,12 +205,22 @@ export type FeedsDb = {
   /** 这一轮故障在会话里说过了 */
   markReported(sourceId: number): void;
   setNextCheck(sourceId: number, at: string | undefined): void;
-  /** 开始盯：一个任务只盯一个来源，再盯时换成新的 */
-  watch(taskId: number, sourceId: number, cursor: number | undefined, at: string): void;
+  /**
+   * 开始盯：一个任务只盯一个来源，再盯时换成新的（游标、条件成立的状态都换成给的，没给的清掉）
+   */
+  watch(
+    taskId: number,
+    sourceId: number,
+    cursor: number | undefined,
+    at: string,
+    match?: MatchState,
+  ): void;
   unwatch(taskId: number): void;
   watcher(taskId: number): Watcher | undefined;
   watchers(): Watcher[];
   setCursor(taskId: number, cursor: number): void;
+  /** 记下条件成立的任务的状态 */
+  setMatch(taskId: number, match: MatchState): void;
   close(): void;
 };
 
@@ -249,9 +291,18 @@ export function openFeedsDb(path: string): FeedsDb {
   const reported = db.prepare('UPDATE sources SET failure_reported = 1 WHERE id = ?');
   const nextCheck = db.prepare('UPDATE sources SET next_check_at = ? WHERE id = ?');
   const upsertWatcher = db.prepare(
-    `INSERT INTO watchers (task_id, source_id, cursor, created_at) VALUES (?, ?, ?, ?)
+    `INSERT INTO watchers (task_id, source_id, cursor, created_at, matching, match_since, armed,
+       match_total, match_count)
+     VALUES (:task, :source, :cursor, :at, :matching, :since, :armed, :total, :matched)
      ON CONFLICT (task_id) DO UPDATE SET source_id = excluded.source_id,
-       cursor = excluded.cursor, created_at = excluded.created_at`,
+       cursor = excluded.cursor, created_at = excluded.created_at, matching = excluded.matching,
+       match_since = excluded.match_since, armed = excluded.armed,
+       match_total = excluded.match_total, match_count = excluded.match_count`,
+  );
+  const matchOf = db.prepare(
+    `UPDATE watchers SET matching = :matching, match_since = :since, armed = :armed,
+       match_total = :total, match_count = :matched
+     WHERE task_id = :task`,
   );
   const deleteWatcher = db.prepare('DELETE FROM watchers WHERE task_id = ?');
   const watcherById = db.prepare('SELECT * FROM watchers WHERE task_id = ?');
@@ -332,8 +383,14 @@ export function openFeedsDb(path: string): FeedsDb {
     setNextCheck(sourceId, at) {
       nextCheck.run(at ?? null, sourceId);
     },
-    watch(taskId, sourceId, cursor, at) {
-      upsertWatcher.run(taskId, sourceId, cursor ?? null, at);
+    watch(taskId, sourceId, cursor, at, match) {
+      upsertWatcher.run({
+        task: taskId,
+        source: sourceId,
+        cursor: cursor ?? null,
+        at,
+        ...matchColumns(match),
+      });
     },
     unwatch(taskId) {
       deleteWatcher.run(taskId);
@@ -345,6 +402,9 @@ export function openFeedsDb(path: string): FeedsDb {
     watchers: () => allWatchers.all().map(watcher),
     setCursor(taskId, cursor) {
       cursorOf.run(cursor, taskId);
+    },
+    setMatch(taskId, match) {
+      matchOf.run({ task: taskId, ...matchColumns(match) });
     },
     close() {
       if (db.isOpen) db.close();
@@ -405,6 +465,28 @@ function watcher(row: Row): Watcher {
     sourceId: Number(row.source_id),
     ...(row.cursor === null ? {} : { cursor: Number(row.cursor) }),
     createdAt: String(row.created_at),
+    ...(row.matching === null || row.matching === undefined
+      ? {}
+      : {
+          match: {
+            matching: Number(row.matching) === 1,
+            since: String(row.match_since),
+            armed: Number(row.armed) === 1,
+            total: Number(row.match_total),
+            matched: Number(row.match_count),
+          },
+        }),
+  };
+}
+
+/** 条件成立的状态写成那几列的值；没有时都是 NULL */
+function matchColumns(match: MatchState | undefined) {
+  return {
+    matching: match ? (match.matching ? 1 : 0) : null,
+    since: match?.since ?? null,
+    armed: match ? (match.armed ? 1 : 0) : null,
+    total: match?.total ?? null,
+    matched: match?.matched ?? null,
   };
 }
 

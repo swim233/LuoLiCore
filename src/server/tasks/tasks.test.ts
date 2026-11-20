@@ -429,7 +429,7 @@ describe('任务工具', () => {
     expect(await s.run('list_tasks', {}, by)).toBe(
       [
         '此会话有 1 个进行中的任务：',
-        '- t1：有新的预警就说一声（监听 · 每 10 分钟执行一次 · qweather · weather_alert · 监听范围不限 · 触发回复 · 自 11-09 21:30 起执行失败：服务 qweather 未安装，由Alice（uid u-alice）创建）',
+        '- t1：有新的预警就说一声（监听 · 出现新条目时触发 · 每 10 分钟执行一次 · qweather · weather_alert · 监听范围不限 · 触发回复 · 自 11-09 21:30 起执行失败：服务 qweather 未安装，由Alice（uid u-alice）创建）',
       ].join('\n'),
     );
   });

@@ -2,8 +2,7 @@ import type { FeedItem, FeedsDb } from '../feeds-db.js';
 import { isJsonObject, parseJson, type JsonObject } from '../services/json.js';
 import { maxResultChars, resultNotice } from '../services/tools.js';
 import { formatLocal } from '../tasks/schedule.js';
-import type { MonitorDescription } from './describe.js';
-import { sourceSpec } from './engine.js';
+import { sourceSpec, triggerOf, type MonitorDescription } from './describe.js';
 import { itemText } from './format.js';
 import { matches } from './where.js';
 
@@ -52,6 +51,7 @@ const charsOf = (text: string) => [...text].length;
 /**
  * 查动态的结果（给模型看的文字）。ref 是任务的 id（如 t7），monitor 是任务现在的描述；limit 是要几条，
  * before 给了时只看序号（动态的 id）小于它的。
+ * - 条件成立的任务（ADR-0015）不存条目，只有一句说明。
  * - 来源按描述认，只找不建；来源不存在、一条都没存时只有一句。
  * - 由新到旧分批往前翻（一批 limits.batch 条），截掉的条目算符合；凑够 limit 条、翻到头、
  *   或者翻满 limits.maxScan 条时停下。
@@ -74,6 +74,9 @@ export function feedText(
     limits?: FeedLimits;
   },
 ): string {
+  if (triggerOf(monitor) === 'match') {
+    return `监听任务 ${ref} 的触发规则为条件成立，不保存条目。触发时的内容见会话中的事件；当前的数据用 call_service 获取。`;
+  }
   const source = feeds?.findSource(sourceSpec(monitor));
   const total = source ? feeds!.itemCount(source.id) : 0;
   if (!source || total === 0) return `监听任务 ${ref} 尚未保存任何条目。`;

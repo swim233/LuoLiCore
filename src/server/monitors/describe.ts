@@ -1,5 +1,13 @@
+import type { SourceSpec } from '../feeds-db.js';
 import { ServiceError, type ServiceLayer } from '../services/layer.js';
-import { monitorFields, monitorLimits, monitorOps, type MonitorOp } from './rules.js';
+import {
+  monitorFields,
+  monitorLimits,
+  monitorOps,
+  monitorTriggers,
+  type MonitorOp,
+  type MonitorTrigger,
+} from './rules.js';
 
 // 监听任务的描述（ADR-0014）：洛璃写的一份数据。这里是它的样子和「静态」的检查（不发请求）：
 // 字段齐不齐、服务装没装、接口有没有、参数过不过得了服务层的检查、间隔够不够长、路径和条件的写法。
@@ -17,19 +25,49 @@ export type Condition = Comparison | { all: Condition[] } | { any: Condition[] }
 /** 处理方式：reply 触发回复，record 只记录，decide 触发回复、由洛璃判断说不说（不说时回约定的标记） */
 export type MonitorMode = 'reply' | 'record' | 'decide';
 
-/** 一份检查过的描述，字段按 rules.ts 的先后，只有认得的字段 */
+/**
+ * 一份检查过的描述，字段按 rules.ts 的先后，只有认得的字段。trigger 没写时是 new（第八阶段建的任务都
+ * 没写，不补）；new 的有 key，match 的没有 key、有 where，rearm_minutes 只给 match
+ */
 export type MonitorDescription = {
   service: string;
   endpoint: string;
   params?: Record<string, Scalar>;
   interval_minutes?: number;
+  trigger?: MonitorTrigger;
   items: string;
-  key: string;
+  key?: string;
   where?: Condition;
+  rearm_minutes?: number;
   title: string;
   show: string[];
   mode?: MonitorMode;
 };
+
+/** 描述的触发规则；没写时是 new */
+export function triggerOf(monitor: Pick<MonitorDescription, 'trigger'>): MonitorTrigger {
+  return monitor.trigger ?? 'new';
+}
+
+/**
+ * 描述里认来源的那几项（ADR-0014）。条件成立（match）的任务「认新旧」那一项是空字符串（ADR-0015）：
+ * 它不会和新条目的任务共用来源（新条目的 key 不能是空的），几个 match 的任务服务、接口、参数、items
+ * 都相同时共用一个来源
+ */
+export function sourceSpec(monitor: MonitorDescription): SourceSpec {
+  return {
+    service: monitor.service,
+    endpoint: monitor.endpoint,
+    params: monitor.params ?? {},
+    items: monitor.items,
+    key: triggerOf(monitor) === 'match' ? '' : (monitor.key ?? ''),
+  };
+}
+
+/** 来源是条件成立的任务的（认新旧那一项是空的） */
+export function isMatchSource(spec: Pick<SourceSpec, 'key'>): boolean {
+  return spec.key === '';
+}
 
 /** 用途：试跑时 interval_minutes、mode 可以不写（写了照样检查）；建任务时必填 */
 export type MonitorPurpose = 'try' | 'task';
@@ -63,10 +101,25 @@ export function checkMonitor(
       problem(`monitor 不支持字段 ${name}（可用的字段：${fieldNames.join('、')}）`);
     }
   }
+  // 触发规则（ADR-0015）：key、where、rearm_minutes 要不要填随它定。写错时两种都不按，只说 trigger 错了
+  const trigger = input.trigger;
+  const knownTrigger =
+    trigger === undefined || (monitorTriggers as readonly unknown[]).includes(trigger);
+  if (!knownTrigger) {
+    problem('trigger 只能是 new（出现新条目时触发）或 match（条件成立时触发）');
+  }
+  const match = trigger === 'match';
+  const isNew = knownTrigger && !match;
   for (const { name, required, text } of monitorFields) {
-    const missing = input[name] === undefined;
-    if (missing && (required === 'yes' || (required === 'task' && purpose === 'task'))) {
+    if (input[name] !== undefined) continue;
+    if (
+      required === 'yes' ||
+      (required === 'task' && purpose === 'task') ||
+      (required === 'newOnly' && isNew)
+    ) {
       problem(`缺少 ${name}${required === 'task' ? '（创建任务时必填）' : ''}：${text}`);
+    } else if (required === 'matchRequired' && match) {
+      problem(`trigger 为 match 时须填写 ${name}：用于判断条件是否成立`);
     }
   }
 
@@ -110,9 +163,16 @@ export function checkMonitor(
       checkPath(items, 'items', problem);
     }
   }
-  for (const name of ['key', 'title'] as const) {
-    if (input[name] !== undefined) checkPath(input[name], name, problem);
+  if (input.key !== undefined) {
+    if (match) {
+      problem(
+        'trigger 为 match 时无需填写 key：条件按整体判断，不区分条目（修改任务时把 key 填为 null）',
+      );
+    } else {
+      checkPath(input.key, 'key', problem);
+    }
   }
+  if (input.title !== undefined) checkPath(input.title, 'title', problem);
 
   const show = input.show;
   if (show !== undefined) {
@@ -133,6 +193,20 @@ export function checkMonitor(
       problem(
         `where 中的比较过多：最多 ${limits.maxComparisons} 个，当前有 ${state.comparisons} 个`,
       );
+    }
+  }
+
+  const rearm = input.rearm_minutes;
+  if (rearm !== undefined) {
+    if (isNew) {
+      problem('rearm_minutes 仅用于 trigger 为 match（修改任务时把 rearm_minutes 填为 null）');
+    } else if (
+      typeof rearm !== 'number' ||
+      !Number.isInteger(rearm) ||
+      rearm < 1 ||
+      rearm > limits.maxIntervalMinutes
+    ) {
+      problem(`rearm_minutes 须为整数（分钟），最小 1，最长 ${limits.maxIntervalMinutes}（7 天）`);
     }
   }
 

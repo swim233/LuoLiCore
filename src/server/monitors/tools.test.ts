@@ -237,6 +237,96 @@ describe('试跑的工具', () => {
     ]);
   });
 
+  describe('条件成立（match，ADR-0015）', () => {
+    /** 条件成立的描述：没有 key */
+    const match = { ...description, trigger: 'match', key: undefined };
+
+    it('说明里写明会说条件当前是否成立', async () => {
+      const { layer } = await serving('[]');
+      expect(tryTool(layer).tool.description.split('\n')[0]).toBe(
+        '此工具用于测试监听任务的描述：按描述实际执行一次请求（计入此服务当天的请求次数），返回获取到的条目数、每个条目有哪些字段、哪些条目符合 where。trigger 为 match 时还会说明条件当前是否成立。',
+      );
+    });
+
+    it('列表：几条符合、条件当前成立没有；其余各行照旧', async () => {
+      const { layer } = await serving(alerts);
+      const { run } = tryTool(layer);
+
+      const output = await run(match);
+      expect(output.split('\n').slice(0, 4)).toEqual([
+        resultNotice,
+        '测试通过。获取到 7 条，其中 3 条符合 where，条件当前成立。',
+        '条目的字段（取自第一条）：id、headline、messageType.code、severity、level',
+        '---',
+      ]);
+      expect(output).toContain('第 1 条（符合）：\n预警 1\nseverity: moderate\nlevel: 1.10');
+      expect(output.split('\n').at(-1)).toBe(
+        '可以用 create_task 创建此监听任务：kind 填 monitor，monitor 填这份描述（创建时还需填写 interval_minutes、mode）。',
+      );
+
+      const none = await run({ ...match, where: { field: 'severity', op: 'eq', value: 'x' } });
+      expect(none.split('\n')[1]).toBe(
+        '测试通过。获取到 7 条，其中 0 条符合 where，条件当前不成立。',
+      );
+    });
+
+    it('单个对象（items 指到对象、items 为空字符串且返回是对象）：当作 1 条，标出是单个对象', async () => {
+      const { layer } = await serving('{"now":{"temp":"21","text":"小雨"}}');
+      const { run } = tryTool(layer);
+      const now = {
+        ...match,
+        items: 'now',
+        where: { field: 'text', op: 'contains', value: '雨' },
+        title: 'text',
+        show: ['temp'],
+        interval_minutes: 10,
+        mode: 'reply',
+      };
+
+      expect(await run(now)).toBe(
+        [
+          resultNotice,
+          '测试通过。获取到 1 条（单个对象），其中 1 条符合 where，条件当前成立。',
+          '条目的字段（取自第一条）：temp、text',
+          '---',
+          '第 1 条（符合）：\n小雨\ntemp: 21',
+          '---',
+          '可以用 create_task 创建此监听任务：kind 填 monitor，monitor 填这份描述。',
+        ].join('\n'),
+      );
+      const dry = await run({ ...now, where: { field: 'text', op: 'contains', value: '晴' } });
+      expect(dry.split('\n')[1]).toBe(
+        '测试通过。获取到 1 条（单个对象），其中 0 条符合 where，条件当前不成立。',
+      );
+
+      const whole = await serving('{"temp":"21","text":"小雨"}');
+      expect((await tryTool(whole.layer).run({ ...now, items: '' })).split('\n')[1]).toBe(
+        '测试通过。获取到 1 条（单个对象），其中 1 条符合 where，条件当前成立。',
+      );
+    });
+
+    it('0 条：条件当前不成立；路径不存在时警告在前，照第 2 步的写法', async () => {
+      const empty = await serving('{"alerts":[]}');
+      expect((await tryTool(empty.layer).run(match)).split('\n').slice(1, 3)).toEqual([
+        '测试通过。获取到 0 条，条件当前不成立。',
+        '当前没有条目，无法核对字段，以文档为准。',
+      ]);
+      const missing = await serving('{"code":"200"}');
+      expect((await tryTool(missing.layer).run(match)).split('\n').slice(1, 4)).toEqual([
+        '测试通过，但有 1 个警告：',
+        '- items 填的「alerts」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：code（字符串）。若路径有误，请修改 items',
+        '获取到 0 条，条件当前不成立。当前没有条目，无法核对字段，以文档为准。',
+      ]);
+    });
+
+    it('items 指到字符串：不通过，说清是哪一步', async () => {
+      const { layer } = await serving('{"alerts":"none"}');
+      expect(await toolError(tryTool(layer).run(match))).toBe(
+        '测试未通过：返回数据的结构与描述不符。items 指向的「alerts」不是列表或对象，是字符串。trigger 为 match 时 items 须指向条目列表或单个对象',
+      );
+    });
+  });
+
   it('描述有问题：以错误结束，逐条列出，不发请求', async () => {
     const { layer, server } = await serving('[]');
     const { run } = tryTool(layer);
@@ -275,7 +365,7 @@ describe('试跑的工具', () => {
 
     const object = await serving('{"alerts":{"id":"a","list":[{"id":"b"}]}}');
     expect(await toolError(tryTool(object.layer).run(description))).toBe(
-      '测试未通过：返回数据的结构与描述不符。items 指向的「alerts」不是列表，是对象（此层包含这些键：id（字符串）、list（列表，1 条））。items 须指向返回数据中的条目列表',
+      '测试未通过：返回数据的结构与描述不符。items 指向的「alerts」不是列表，是对象（此层包含这些键：id（字符串）、list（列表，1 条））。items 须指向返回数据中的条目列表。若要监听单个对象，把 trigger 改为 match',
     );
 
     const keyless = await serving('{"alerts":[{"headline":"x"}]}');

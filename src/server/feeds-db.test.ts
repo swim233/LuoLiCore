@@ -209,7 +209,7 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     expect(reopened.watcher(1)).toMatchObject({ sourceId: id });
     reopened.close();
     const check = new DatabaseSync(path, { readOnly: true });
-    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
+    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
     check.close();
   });
 
@@ -302,11 +302,11 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     feeds.close();
 
     const check = new DatabaseSync(path, { readOnly: true });
-    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
+    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
     check.close();
   });
 
-  it('版本 3 的库：打开时升到版本 4，原有的数据都在，原有的来源记为路径存在；关掉再打开，路径不存在的标记还在', () => {
+  it('版本 3 的库：打开时升到最新的版本，原有的数据都在，原有的来源记为路径存在；关掉再打开，路径不存在的标记还在', () => {
     const path = tempPath();
     // 版本 3 的样子：照版本 3 的表结构写好数据，不经过版本 4 的程序
     const old = new DatabaseSync(path);
@@ -398,22 +398,120 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     });
     reopened.close();
     const check = new DatabaseSync(path, { readOnly: true });
-    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
+    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
     check.close();
+  });
+
+  it('版本 4 的库：打开时升到版本 5，原有的来源、动态、谁在盯（游标）都不变，没有条件成立的状态', () => {
+    const path = tempPath();
+    // 版本 4 的样子：照版本 4 的表结构写好数据，不经过版本 5 的程序
+    const old = new DatabaseSync(path);
+    old.exec(`
+      CREATE TABLE service_requests (
+        service TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (service, day)
+      );
+      CREATE TABLE sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, identity TEXT NOT NULL UNIQUE,
+        service TEXT NOT NULL, endpoint TEXT NOT NULL, params TEXT NOT NULL, items TEXT NOT NULL,
+        item_key TEXT NOT NULL, created_at TEXT NOT NULL, last_checked_at TEXT, last_success_at TEXT,
+        next_check_at TEXT, failing_since TEXT, failures INTEGER NOT NULL DEFAULT 0, failure_kind TEXT,
+        failure_status INTEGER, failure_text TEXT, failure_reported INTEGER NOT NULL DEFAULT 0,
+        items_missing INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE feed_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL REFERENCES sources(id),
+        item_key TEXT NOT NULL, first_seen_at TEXT NOT NULL, data TEXT NOT NULL,
+        truncated INTEGER NOT NULL DEFAULT 0, UNIQUE (source_id, item_key)
+      );
+      CREATE TABLE watchers (
+        task_id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id),
+        cursor INTEGER, created_at TEXT NOT NULL
+      );
+      CREATE INDEX watchers_source ON watchers(source_id);
+      CREATE INDEX feed_items_source ON feed_items(source_id);
+      PRAGMA user_version = 4;
+    `);
+    old
+      .prepare(
+        `INSERT INTO sources (identity, service, endpoint, params, items, item_key, created_at,
+           last_checked_at, last_success_at, items_missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      )
+      .run(
+        sourceIdentity(spec),
+        spec.service,
+        spec.endpoint,
+        JSON.stringify({ latitude: 31.23, localTime: true, longitude: 121.47 }),
+        spec.items,
+        spec.key,
+        at,
+        at,
+        at,
+      );
+    old.exec(`INSERT INTO feed_items (source_id, item_key, first_seen_at, data)
+        VALUES (1, 'a', '${at}', '{"id":"a"}');
+      INSERT INTO service_requests VALUES ('qweather', '2026-11-16', 12);
+      INSERT INTO watchers VALUES (7, 1, 1, '${at}');
+      INSERT INTO watchers VALUES (8, 1, NULL, '${at}');`);
+    old.close();
+
+    const feeds = openFeedsDb(path);
+    expect(feeds.requestsOn('qweather', '2026-11-16')).toBe(12);
+    expect(feeds.findSource(spec)).toMatchObject({ id: 1, lastSuccessAt: at, itemsMissing: true });
+    expect(feeds.items(1).map(({ key }) => key)).toEqual(['a']);
+    expect(feeds.watchers()).toEqual([
+      { taskId: 7, sourceId: 1, cursor: 1, createdAt: at },
+      { taskId: 8, sourceId: 1, createdAt: at },
+    ]);
+    feeds.close();
+    const check = new DatabaseSync(path, { readOnly: true });
+    expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
+    check.close();
+  });
+
+  it('条件成立的状态：记在「谁在盯」那一行上，能改；再盯时换成给的（没给时清掉）；不再盯时一起删掉；关掉再打开还在', () => {
+    const path = tempPath();
+    const feeds = openFeedsDb(path);
+    const source = feeds.ensureSource({ ...spec, key: '' }, at).id;
+    const state = { matching: true, since: at, armed: false, total: 24, matched: 3 };
+    feeds.watch(9, source, undefined, at, state);
+    feeds.watch(10, source, undefined, at);
+
+    expect(feeds.watcher(9)).toEqual({ taskId: 9, sourceId: source, createdAt: at, match: state });
+    expect(feeds.watcher(10)).toEqual({ taskId: 10, sourceId: source, createdAt: at });
+    const later = {
+      ...state,
+      matching: false,
+      since: '2026-11-16T13:00:00.000Z',
+      total: 0,
+      matched: 0,
+    };
+    feeds.setMatch(9, later);
+    feeds.close();
+
+    const reopened = openFeedsDb(path);
+    expect(reopened.watcher(9)!.match).toEqual(later);
+    // 再盯（换成新条目的来源）：状态清掉
+    reopened.watch(9, reopened.ensureSource(spec, at).id, 0, at);
+    expect(reopened.watcher(9)).not.toHaveProperty('match');
+    reopened.setMatch(9, state);
+    reopened.unwatch(9);
+    reopened.watch(9, source, undefined, at);
+    expect(reopened.watcher(9)).not.toHaveProperty('match');
+    reopened.close();
   });
 
   it('新建的库直接是最新的版本；比程序新的库打不开，文件不动', () => {
     const path = tempPath();
     openFeedsDb(path).close();
     const created = new DatabaseSync(path, { readOnly: true });
-    expect(created.prepare('PRAGMA user_version').get()?.user_version).toBe(4);
+    expect(created.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
     created.close();
 
     const newer = tempPath();
     const raw = new DatabaseSync(newer);
     raw.exec('PRAGMA user_version = 99');
     raw.close();
-    expect(() => openFeedsDb(newer)).toThrow('feeds.db 的版本比程序新（文件为 99，程序支持 4）');
+    expect(() => openFeedsDb(newer)).toThrow('feeds.db 的版本比程序新（文件为 99，程序支持 5）');
     const after = new DatabaseSync(newer, { readOnly: true });
     expect(after.prepare('PRAGMA user_version').get()?.user_version).toBe(99);
     after.close();

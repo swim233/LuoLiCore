@@ -3,11 +3,11 @@ import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js'
 import type { ServiceLayer } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
 import { parseTaskRef, type TaskService } from '../tasks/service.js';
-import type { MonitorPurpose } from './describe.js';
+import { triggerOf, type MonitorPurpose } from './describe.js';
 import { defaultFeedItems, maxFeedItems, type FeedLimits } from './feed.js';
 import { itemText, titleOf } from './format.js';
 import { fieldPaths } from './items.js';
-import { monitorFields, type MonitorField } from './rules.js';
+import { monitorFields, requiredText, type MonitorField } from './rules.js';
 import { fetchFailureText, runTrial, type TrialResult } from './trial.js';
 
 // 监听的工具（ADR-0014）：试跑 try_monitor、查动态 read_feed。由洛璃服务提供，装上了服务时才有
@@ -19,38 +19,46 @@ const scalar = z.union([z.string(), z.number(), z.boolean()]);
 
 /**
  * 描述里每个字段在工具参数里的类型。where 是递归的结构，有的模型接口不认递归的参数结构，
- * 这里不展开，当成一个对象，由代码校验（describe.ts）。mode 写成字符串：写错的值也能进来，由代码说明能填哪几种
+ * 这里不展开，当成一个对象，由代码校验（describe.ts）。trigger、mode 写成字符串：写错的值也能进来，
+ * 由代码说明能填哪几种
  */
 const fieldTypes = {
   service: z.string(),
   endpoint: z.string(),
   params: z.record(z.string(), scalar),
   interval_minutes: z.number(),
+  trigger: z.string(),
   items: z.string(),
   key: z.string(),
   where: z.record(z.string(), z.unknown()),
+  rearm_minutes: z.number(),
   title: z.string(),
   show: z.array(z.string()),
   mode: z.string(),
 } satisfies Record<MonitorField, z.ZodType>;
 
+/** 随触发规则定要不要填的字段（key、where、rearm_minutes）：说明后面带上表里「必填」那一列 */
+const byTrigger: ReadonlySet<string> = new Set(['newOnly', 'matchRequired', 'matchOptional']);
+
 /**
  * 工具参数里的 monitor：字段的说明取自 rules.ts 的字段表。试跑时必填的是表里的「必填」，
- * 「建任务时必填」的可以不写；建任务时两样都必填；改任务（update）时都可以不写，只写要改的，
- * 可以不写的字段（params、where）写 null 是去掉
+ * 「建任务时必填」的可以不写；建任务时两样都必填；随触发规则定的（key、where、rearm_minutes）在结构上
+ * 都不必填，由代码校验，说明后面带上什么时候要填。改任务（update）时都可以不写，只写要改的，
+ * 不是「必填」「建任务时必填」的字段（params、trigger、key、where、rearm_minutes）写 null 是去掉
  */
 export function monitorInput(purpose: MonitorPurpose | 'update') {
   const shape = Object.fromEntries(
     monitorFields.map(({ name, required, text }) => {
-      const type = fieldTypes[name];
+      const type: z.ZodType = fieldTypes[name];
+      const rule = byTrigger.has(required) ? `（${requiredText[required]}）` : '';
       if (purpose === 'update') {
-        return required === 'no'
-          ? [name, type.nullable().optional().describe(`${text}。填 null 表示去掉此字段`)]
-          : [name, type.optional().describe(text)];
+        return required === 'yes' || required === 'task'
+          ? [name, type.optional().describe(text)]
+          : [name, type.nullable().optional().describe(`${text}${rule}。填 null 表示去掉此字段`)];
       }
       const needed = required === 'yes' || (required === 'task' && purpose === 'task');
       const note = required === 'task' && purpose === 'try' ? '（创建任务时必填，测试时可选）' : '';
-      return [name, (needed ? type : type.optional()).describe(`${text}${note}`)];
+      return [name, (needed ? type : type.optional()).describe(`${text}${note}${rule}`)];
     }),
   );
   return z
@@ -63,7 +71,7 @@ export function monitorInput(purpose: MonitorPurpose | 'update') {
 }
 
 const tryDescription = [
-  '此工具用于测试监听任务的描述：按描述实际执行一次请求（计入此服务当天的请求次数），返回获取到的条目数、每个条目有哪些字段、哪些条目符合 where。',
+  '此工具用于测试监听任务的描述：按描述实际执行一次请求（计入此服务当天的请求次数），返回获取到的条目数、每个条目有哪些字段、哪些条目符合 where。trigger 为 match 时还会说明条件当前是否成立。',
   '创建监听任务前先用此工具测试，有问题就修改后重新测试；测试通过后再用 create_task 创建（kind 填 monitor）。描述的写法见 read_docs 的 monitor。',
   'CLI 会话不能创建监听任务，无需测试。',
 ].join('\n');
@@ -102,6 +110,16 @@ export function createTryMonitorTool({
   });
 }
 
+/**
+ * 条件成立的任务试跑时「获取到…」那一句（ADR-0015）：取到几条（单个对象时标出）、几条符合、条件当前
+ * 成立没有
+ */
+function matchCountText(total: number, fit: number, single: boolean): string {
+  if (total === 0) return '获取到 0 条，条件当前不成立。';
+  const got = single ? '获取到 1 条（单个对象）' : `获取到 ${total} 条`;
+  return `${got}，其中 ${fit} 条符合 where，条件当前${fit > 0 ? '成立' : '不成立'}。`;
+}
+
 /** 试跑没通过：是哪一步、为什么 */
 function failureText(result: Extract<TrialResult, { ok: false }>): string {
   if (result.step === 'describe') {
@@ -131,14 +149,17 @@ export function warningLines(head: string, warnings: readonly string[]): string[
  * 其后，再写取到几条（0 条时「当前没有条目……」接在同一行）
  */
 export function trialText(result: Extract<TrialResult, { ok: true }>): string {
-  const { monitor, items, matched, warnings } = result;
+  const { monitor, items, matched, warnings, single } = result;
   const filtered = monitor.where !== undefined;
+  const fit = matched.filter(Boolean).length;
   const count =
-    items.length === 0
-      ? '获取到 0 条。'
-      : filtered
-        ? `获取到 ${items.length} 条，其中 ${matched.filter(Boolean).length} 条符合 where。`
-        : `获取到 ${items.length} 条（未填写 where，全部符合）。`;
+    triggerOf(monitor) === 'match'
+      ? matchCountText(items.length, fit, single)
+      : items.length === 0
+        ? '获取到 0 条。'
+        : filtered
+          ? `获取到 ${items.length} 条，其中 ${fit} 条符合 where。`
+          : `获取到 ${items.length} 条（未填写 where，全部符合）。`;
   const fields =
     items.length > 0
       ? `条目的字段（取自第一条）：${fieldPaths(items[0]!.data).join('、')}`

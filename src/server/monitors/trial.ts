@@ -1,6 +1,13 @@
+import type { SourceSpec } from '../feeds-db.js';
 import { parseJson, type JsonValue } from '../services/json.js';
 import { ServiceError, type ServiceErrorKind, type ServiceLayer } from '../services/layer.js';
-import { checkMonitor, type MonitorDescription, type MonitorPurpose } from './describe.js';
+import {
+  checkMonitor,
+  isMatchSource,
+  sourceSpec,
+  type MonitorDescription,
+  type MonitorPurpose,
+} from './describe.js';
 import { extractItems, type ItemsResult, type MonitorItem } from './items.js';
 import { matches } from './where.js';
 
@@ -25,17 +32,18 @@ export type FetchResult =
 /** 查通了：取到的条目、警告、items 的路径是不是不存在 */
 export type Fetched = Extract<ItemsResult, { ok: true }>;
 
-/** 照描述查一次，取出条目。服务层以外的错误（程序的毛病）照样抛出 */
+/**
+ * 照来源（sourceSpec 算出来的，或者引擎存着的来源）查一次，取出条目；认新旧那一项是空的来源是条件成立的
+ * 任务的，按整体取（ADR-0015）。服务层以外的错误（程序的毛病）照样抛出
+ */
 export async function fetchItems(
   layer: Pick<ServiceLayer, 'call'>,
-  monitor: Pick<MonitorDescription, 'service' | 'endpoint' | 'params' | 'items' | 'key'>,
+  spec: SourceSpec,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<FetchResult> {
   let response;
   try {
-    response = await layer.call(monitor.service, monitor.endpoint, monitor.params ?? {}, {
-      signal,
-    });
+    response = await layer.call(spec.service, spec.endpoint, spec.params, { signal });
   } catch (error) {
     if (!(error instanceof ServiceError)) throw error;
     return {
@@ -58,7 +66,11 @@ export async function fetchItems(
       error: `服务返回的正文不是 JSON（${type}${cut}）。监听任务仅支持返回 JSON 的接口`,
     };
   }
-  const extracted = extractItems(data, monitor);
+  const extracted = extractItems(data, {
+    items: spec.items,
+    key: spec.key,
+    trigger: isMatchSource(spec) ? 'match' : 'new',
+  });
   if (!extracted.ok) return { ok: false, step: 'items', error: extracted.error };
   return extracted;
 }
@@ -75,7 +87,7 @@ export function fetchFailureText(failure: Extract<FetchResult, { ok: false }>): 
   }
 }
 
-/** 试跑的结果：通过时有描述、条目、每条符不符合 where、提醒 */
+/** 试跑的结果：通过时有描述、条目、每条符不符合 where、提醒、是不是单个对象（只有条件成立的任务会是） */
 export type TrialResult =
   | {
       ok: true;
@@ -84,6 +96,7 @@ export type TrialResult =
       /** 和 items 一一对应：符不符合 where（没写 where 时都符合） */
       matched: boolean[];
       warnings: string[];
+      single: boolean;
     }
   | { ok: false; step: 'describe'; error: string }
   | (FetchFailure & { step: FetchFailure['step'] });
@@ -104,7 +117,7 @@ export async function runTrial(
     return { ok: false, step: 'describe', error: checked.problems.join('\n') };
   }
   const { monitor } = checked;
-  const fetched = await fetchItems(layer, monitor, { signal });
+  const fetched = await fetchItems(layer, sourceSpec(monitor), { signal });
   if (!fetched.ok) return fetched;
   return {
     ok: true,
@@ -112,5 +125,6 @@ export async function runTrial(
     items: fetched.items,
     matched: fetched.items.map((item) => matches(item.data, monitor.where)),
     warnings: fetched.warnings,
+    single: fetched.single,
   };
 }
