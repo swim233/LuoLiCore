@@ -1734,6 +1734,8 @@ async function withTelegram(
       staleMs: 60 * 60_000,
       rich: true,
       usage: true,
+      waitMs: wait.idleMs,
+      maxWaitMs: wait.maxMs,
     },
     sessions: s.sessions!,
     storage: s.observed,
@@ -1743,7 +1745,6 @@ async function withTelegram(
     events: s.events,
     tasks: s.tasks,
     pollTimeoutSeconds: 1,
-    wait,
   });
   cleanups.push(() => telegram.stop());
   await telegram.caughtUp;

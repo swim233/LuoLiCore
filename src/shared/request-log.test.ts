@@ -12,7 +12,7 @@ import {
   type Logger,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { parseCommonConfig } from './config.js';
+import { dataPaths } from './config.js';
 import { openRequestLogging } from './request-log.js';
 
 type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
@@ -55,19 +55,11 @@ const server = async () =>
 describe('打开请求记录', () => {
   it('LUOLI_REQUEST_LOG=off：不建数据库，fetch 为 undefined，日志记一条 enabled: false', async () => {
     const dir = await tempDir();
-    const parsed = parseCommonConfig(
-      {
-        LUOLI_BASE_URL: 'http://fake.test/v1',
-        LUOLI_DB: join(dir, 'luoli.db'),
-        LUOLI_REQUEST_LOG: 'off',
-      },
-      'm',
-    );
-    if (!parsed.ok) throw new Error(parsed.error);
     const { logger, entries } = recordingLogger();
 
+    // 关闭时洛璃服务的配置里没有 requestLog
     const logging = openRequestLogging({
-      config: parsed.config.requestLog,
+      config: undefined,
       fileStore: createMemoryFileStore(),
       logger,
       secrets: [],
@@ -81,14 +73,10 @@ describe('打开请求记录', () => {
 
   it('默认打开：数据库建在主库旁边', async () => {
     const dir = await tempDir();
-    const parsed = parseCommonConfig(
-      { LUOLI_BASE_URL: 'http://fake.test/v1', LUOLI_DB: join(dir, 'luoli.db') },
-      'm',
-    );
-    if (!parsed.ok) throw new Error(parsed.error);
+    const { requestsDbPath } = dataPaths({ LUOLI_DB: join(dir, 'luoli.db') });
 
     const logging = openRequestLogging({
-      config: parsed.config.requestLog,
+      config: { path: requestsDbPath, retentionDays: 30 },
       fileStore: createMemoryFileStore(),
       logger: recordingLogger().logger,
       secrets: [],

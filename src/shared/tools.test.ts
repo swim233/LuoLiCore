@@ -32,6 +32,10 @@ describe('启动时装配工具清单', () => {
     );
 
     expect(result.ok && result.tools.map((t) => t.definition.name)).toEqual(['dice']);
+    expect(result.ok && result.skipped).toEqual([
+      { name: 'search', missing: ['LUOLI_TEST_URL'] },
+      { name: 'mail', missing: ['LUOLI_TEST_MAIL'] },
+    ]);
     expect(lines).toEqual([
       '工具 search 未安装：缺少环境变量 LUOLI_TEST_URL',
       '工具 mail 未安装：缺少环境变量 LUOLI_TEST_MAIL',
@@ -57,7 +61,7 @@ describe('启动时装配工具清单', () => {
 
     const result = setupTools([], {}, { logger, report });
 
-    expect(result).toEqual({ ok: true, tools: [] });
+    expect(result).toEqual({ ok: true, tools: [], skipped: [] });
     expect(lines).toEqual([]);
     expect(entries).toEqual([{ level: 'info', msg: 'tools.installed', fields: { tools: [] } }]);
   });

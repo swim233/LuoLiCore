@@ -750,6 +750,113 @@ export type TaskMonitor = {
 /** GET /api/tasks 的返回：按建立先后 */
 export type TasksResponse = { tasks: TaskRow[] };
 
+// ─── 设置（ADR-0016）──────────────────────────────────────────────────────
+
+/** 设置的分组：通用、模型、回复、Telegram */
+export type SettingGroup = 'general' | 'model' | 'reply' | 'telegram';
+
+/**
+ * 设置的类型：text 文字；url 地址（http、https）；secret 密钥（不给值，只给有没有设置）；int 整数；
+ * switch 开关；ids 数字 id 的列表（白名单）；words 词的列表（唤醒词，已转小写）
+ */
+export type SettingKind = 'text' | 'url' | 'secret' | 'int' | 'switch' | 'ids' | 'words';
+
+/** 值的来历：设置文件（在面板中修改过）、环境变量、默认值 */
+export type SettingSource = 'file' | 'env' | 'default';
+
+/**
+ * 一项设置的值：int 是数字（环境变量的单位：秒、分钟，不换算），switch 是布尔，ids、words 是字符串数组，
+ * text、url 是字符串
+ */
+export type SettingValue = string | number | boolean | string[];
+
+type SettingItemCommon = {
+  /** 名字，就是环境变量名，如 LUOLI_MAX_STEPS */
+  name: string;
+  group: SettingGroup;
+  source: SettingSource;
+  /** 合并以后必须有值（LUOLI_BASE_URL、LUOLI_MODEL） */
+  required: boolean;
+};
+
+/**
+ * GET /api/settings 里的一项设置。密钥（secret）不给值，只给有没有设置；其余给当前的值。
+ * fallback 只在来历是 file 时有：从设置文件里拿掉（恢复）以后是什么
+ */
+export type SettingItem =
+  | (SettingItemCommon & {
+      kind: 'secret';
+      set: boolean;
+      fallback?: { source: 'env' | 'default'; set: boolean };
+    })
+  | (SettingItemCommon & {
+      kind: Exclude<SettingKind, 'secret'>;
+      /** 当前的值；没有值时（只会是必填的项，恢复以后）没有 */
+      value?: SettingValue;
+      /** 默认值；没有默认值的项没有。LUOLI_WEB_NAME 是实际的系统用户名 */
+      default?: SettingValue;
+      /** 整数项的下限、上限（有的才给） */
+      min?: number;
+      max?: number;
+      /** 恢复以后的来历和值（没有默认值、环境变量也没设时没有 value） */
+      fallback?: { source: 'env' | 'default'; value?: SettingValue };
+    });
+
+/**
+ * 只读的启动项（只来自环境变量，改了要重启）：名字加一个显示用的值，路径都是绝对路径。
+ * Bot token 不给值，只给有没有设置
+ */
+export type StartupItem =
+  { name: string; value: string } | { name: string; secret: true; set: boolean };
+
+/**
+ * 一个工具：装上的照发给模型的次序列出；缺环境变量没装上的插件工具也列出来（在插件的工具之间，照清单的先后）。
+ * 因为一个服务都没装上而没有的四个工具（read_docs、call_service、try_monitor、read_feed）不列
+ */
+export type SettingsTool = {
+  name: string;
+  /** 来自哪个插件；核心服务自己的工具没有 */
+  plugin?: string;
+  installed: boolean;
+  /** 没装上时：缺的环境变量名 */
+  missing?: string[];
+};
+
+/** 插件声明的一个服务（装上的、没装上的都列，照插件清单的先后） */
+export type SettingsService = {
+  name: string;
+  /** 给人看的名称，如「和风天气」 */
+  title: string;
+  /** 一句话的简介 */
+  summary: string;
+  /** 来自哪个插件 */
+  plugin: string;
+  installed: boolean;
+  /** 没装上时：缺的环境变量名 */
+  missing?: string[];
+  /** 接口数 */
+  endpoints: number;
+  /** 监听的最短间隔（秒） */
+  minIntervalSeconds: number;
+  /** 声明的必需环境变量，各自设没设（不给值） */
+  env: Array<{ name: string; set: boolean }>;
+  /** 装上的才有：每天最多发多少次请求 */
+  maxRequestsPerDay?: number;
+  /** 装上的才有：今天（服务器的时区）已经发了多少次 */
+  requestsToday?: number;
+};
+
+/**
+ * GET /api/settings 的返回：各项设置（27 项，照定义表的次序）、只读的启动项、工具、服务。
+ * 任何密钥、凭据的值都不在里面（API key、Bot token、服务的环境变量的值）
+ */
+export type SettingsResponse = {
+  items: SettingItem[];
+  startup: StartupItem[];
+  tools: SettingsTool[];
+  services: SettingsService[];
+};
+
 /** SSE 的 hello：服务此刻的状态，加上现场 */
 export type Hello = ServiceStatus & { live: LiveSnapshot };
 

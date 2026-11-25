@@ -27,6 +27,9 @@ export type InstalledService = {
   readonly secrets: readonly string[];
 };
 
+/** 缺环境变量没装上的一个服务：服务名与缺的变量名 */
+export type SkippedService = { readonly name: string; readonly missing: readonly string[] };
+
 /** 声明有误（名字不合规、重名、接口 id 重复、路径写法不对、缺文档……）。信息里列出每个服务与它的问题 */
 export class ServiceDefinitionError extends Error {
   constructor(readonly problems: Array<{ service: string; problems: string[] }>) {
@@ -163,13 +166,16 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
 /**
  * 装上服务：先检查声明（有误时返回错误信息，服务打到 stderr 后退出）；缺环境变量的不装，各提示一行、
  * 记一条 warn services.skipped（只有服务名与缺的变量名）；装上的再检查配置（地址、认证、每天的上限），
- * 有误时返回错误信息（说清哪个服务的哪一项，不带变量的值）；最后记一条 info services.installed
+ * 有误时返回错误信息（说清哪个服务的哪一项，不带变量的值）；最后记一条 info services.installed。
+ * 返回装上的服务，和缺环境变量没装上的（服务名与缺的变量名，按声明的先后）
  */
 export function installServices(
   definitions: readonly ServiceDefinition[],
   env: Env,
   { logger, report }: { logger: Logger; report: (line: string) => void },
-): { ok: true; services: InstalledService[] } | { ok: false; error: string } {
+):
+  | { ok: true; services: InstalledService[]; skipped: SkippedService[] }
+  | { ok: false; error: string } {
   try {
     checkServices(definitions);
   } catch (error) {
@@ -178,12 +184,14 @@ export function installServices(
   }
 
   const services: InstalledService[] = [];
+  const skipped: SkippedService[] = [];
   const problems: string[] = [];
   for (const definition of definitions) {
     const missing = definition.env.filter((name) => !env[name]);
     if (missing.length > 0) {
       report(`服务 ${definition.name} 未安装：缺少环境变量 ${missing.join('、')}`);
       logger.warn({ service: definition.name, missing }, 'services.skipped');
+      skipped.push({ name: definition.name, missing });
       continue;
     }
     const values = Object.fromEntries(definition.env.map((name) => [name, env[name]!]));
@@ -202,7 +210,7 @@ export function installServices(
     { services: services.map((service) => service.definition.name) },
     'services.installed',
   );
-  return { ok: true, services };
+  return { ok: true, services, skipped };
 }
 
 function configure(

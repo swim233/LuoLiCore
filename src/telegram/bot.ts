@@ -120,11 +120,6 @@ type Incoming =
  */
 export type RoundNotice = { type: 'wait' | 'again' | 'end'; conversationId: string };
 
-/** 等待合并：触发后这么久内没有新消息才开始生成 */
-export const waitMs = 2000;
-/** 等待合并：从第一条触发算起最多等这么久 */
-export const maxWaitMs = 8000;
-
 /**
  * 一轮回复：从被触发进入等待，到最后一次回复发出。一轮之内「正在输入」一直在发
  */
@@ -215,7 +210,7 @@ export function createTelegramBot({
   usage,
   now = () => performance.now(),
   typingIntervalMs = 4000,
-  wait = { idleMs: waitMs, maxMs: maxWaitMs },
+  wait,
   onRound,
 }: {
   storage: Storage;
@@ -243,8 +238,11 @@ export function createTelegramBot({
   now?: () => number;
   /** 等待与生成期间每隔多久重发「正在输入」 */
   typingIntervalMs?: number;
-  /** 等待合并的两个时长；测试里调小 */
-  wait?: { idleMs: number; maxMs: number };
+  /**
+   * 等待合并（毫秒）：触发后 idleMs 内没有新消息才开始生成，从第一条触发算起最多等 maxMs
+   * （LUOLI_TELEGRAM_WAIT_SECONDS、LUOLI_TELEGRAM_MAX_WAIT_SECONDS）
+   */
+  wait: { idleMs: number; maxMs: number };
   /** 一轮回复里的几件事（见 RoundNotice）；出错只记日志，不影响 Telegram */
   onRound?: (notice: RoundNotice) => void;
 }) {

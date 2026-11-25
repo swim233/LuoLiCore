@@ -1,0 +1,370 @@
+import { conversationDefaults, segmentDefaults } from '../../core/index.js';
+import type { SettingGroup } from '../types.js';
+
+// 设置的定义（ADR-0016）：每项设置的名字（就是环境变量名）、分组、类型、默认值、范围只写在这一张表里。
+// 启动时解析环境变量和设置文件、以后保存时校验面板送来的值、接口里列出各项，都用它。
+// 值的写法都是字符串（和 .env 里一样）：先去掉首尾空白，空的算「未设置」，用默认值。
+// 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值）；
+// int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号隔开的词（转小写）
+
+type Common = {
+  readonly name: string;
+  readonly group: SettingGroup;
+  /** 合并以后必须有值 */
+  readonly required?: true;
+  /** 值（去掉首尾空白后）最多多少个字符；没写时是 maxValueChars */
+  readonly maxChars?: number;
+};
+
+export type SettingDefinition =
+  | (Common & {
+      readonly kind: 'text';
+      readonly default?: string;
+      /** 默认值是系统用户名（运行时才知道） */
+      readonly systemUserDefault?: true;
+    })
+  | (Common & { readonly kind: 'url' | 'secret' })
+  | (Common & {
+      readonly kind: 'int';
+      readonly default: number;
+      readonly min: number;
+      /** 没有上限时，值乘上单位（换成毫秒）以后仍要是安全整数 */
+      readonly max?: number;
+      /** 单位：秒、分钟（环境变量的单位；交给代码时换成毫秒）；没有单位的不写 */
+      readonly unit?: 'seconds' | 'minutes';
+    })
+  | (Common & { readonly kind: 'switch'; readonly default: boolean })
+  | (Common & { readonly kind: 'ids' | 'words'; readonly default: readonly string[] });
+
+/** 一个值最多多少个字符（表里另写了的除外） */
+export const maxValueChars = 4000;
+
+/** 超时的上限（秒）：setTimeout 超过 2^31-1 毫秒会被当成 1 毫秒，立刻超时 */
+const maxTimeoutSeconds = Math.floor((2 ** 31 - 1) / 1000);
+
+/** 单位换成毫秒 */
+export const unitMs = { seconds: 1000, minutes: 60_000 } as const;
+
+/**
+ * 全部设置，照这个次序列出（接口、设置文件的键）。核心的默认值引用核心导出的常量，不另写一份
+ */
+export const settingDefinitions = [
+  // 通用
+  { name: 'LUOLI_NAME', group: 'general', kind: 'text', default: '洛璃', maxChars: 100 },
+  {
+    name: 'LUOLI_WEB_NAME',
+    group: 'general',
+    kind: 'text',
+    systemUserDefault: true,
+    maxChars: 100,
+  },
+  { name: 'LUOLI_REQUEST_LOG', group: 'general', kind: 'switch', default: true },
+  // 上限：清理时的截止时间要在 Date 的范围内，天数太大时算不出来。0 为永久保留
+  {
+    name: 'LUOLI_REQUEST_LOG_DAYS',
+    group: 'general',
+    kind: 'int',
+    default: 30,
+    min: 0,
+    max: 36_500,
+  },
+  // 模型
+  { name: 'LUOLI_BASE_URL', group: 'model', kind: 'url', required: true },
+  { name: 'LUOLI_API_KEY', group: 'model', kind: 'secret' },
+  { name: 'LUOLI_MODEL', group: 'model', kind: 'text', required: true },
+  {
+    name: 'LUOLI_MAX_RETRIES',
+    group: 'model',
+    kind: 'int',
+    default: conversationDefaults.maxRetries,
+    min: 0,
+  },
+  {
+    name: 'LUOLI_FIRST_CHUNK_TIMEOUT',
+    group: 'model',
+    kind: 'int',
+    unit: 'seconds',
+    default: conversationDefaults.firstChunkMs / unitMs.seconds,
+    min: 1,
+    max: maxTimeoutSeconds,
+  },
+  {
+    name: 'LUOLI_CHUNK_TIMEOUT',
+    group: 'model',
+    kind: 'int',
+    unit: 'seconds',
+    default: conversationDefaults.chunkMs / unitMs.seconds,
+    min: 1,
+    max: maxTimeoutSeconds,
+  },
+  // 回复。步数为 1 时第一步就是收尾步：模型一次工具都没调过，却被告知已到上限
+  {
+    name: 'LUOLI_MAX_STEPS',
+    group: 'reply',
+    kind: 'int',
+    default: conversationDefaults.maxSteps,
+    min: 2,
+  },
+  {
+    name: 'LUOLI_REPLY_TIMEOUT',
+    group: 'reply',
+    kind: 'int',
+    unit: 'seconds',
+    default: conversationDefaults.replyMs / unitMs.seconds,
+    min: 1,
+    max: maxTimeoutSeconds,
+  },
+  {
+    name: 'LUOLI_TOOL_TIMEOUT',
+    group: 'reply',
+    kind: 'int',
+    unit: 'seconds',
+    default: conversationDefaults.toolMs / unitMs.seconds,
+    min: 1,
+    max: maxTimeoutSeconds,
+  },
+  {
+    name: 'LUOLI_TOOL_HISTORY_CHARS',
+    group: 'reply',
+    kind: 'int',
+    default: conversationDefaults.toolHistoryChars,
+    min: 1,
+  },
+  {
+    name: 'LUOLI_IDLE_MINUTES',
+    group: 'reply',
+    kind: 'int',
+    unit: 'minutes',
+    default: segmentDefaults.idleMs / unitMs.minutes,
+    min: 1,
+  },
+  {
+    name: 'LUOLI_COMPRESS_TOKENS',
+    group: 'reply',
+    kind: 'int',
+    default: segmentDefaults.compressTokens,
+    min: 1,
+  },
+  {
+    name: 'LUOLI_KEEP_MESSAGES',
+    group: 'reply',
+    kind: 'int',
+    default: segmentDefaults.keepMessages,
+    min: 1,
+  },
+  {
+    name: 'LUOLI_SUMMARY_MAX_CHARS',
+    group: 'reply',
+    kind: 'int',
+    default: segmentDefaults.summaryMaxChars,
+    min: 1,
+  },
+  // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
+  { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },
+  { name: 'LUOLI_TELEGRAM_USERS', group: 'telegram', kind: 'ids', default: [] },
+  { name: 'LUOLI_WAKE_WORDS', group: 'telegram', kind: 'words', default: ['nori'] },
+  // 等待合并：触发后这么久内没有新消息才开始生成；最长等待：从第一条触发算起最多等这么久
+  {
+    name: 'LUOLI_TELEGRAM_WAIT_SECONDS',
+    group: 'telegram',
+    kind: 'int',
+    unit: 'seconds',
+    default: 2,
+    min: 1,
+    max: 60,
+  },
+  {
+    name: 'LUOLI_TELEGRAM_MAX_WAIT_SECONDS',
+    group: 'telegram',
+    kind: 'int',
+    unit: 'seconds',
+    default: 8,
+    min: 1,
+    max: 120,
+  },
+  {
+    name: 'LUOLI_TELEGRAM_STALE_MINUTES',
+    group: 'telegram',
+    kind: 'int',
+    unit: 'minutes',
+    default: 60,
+    min: 1,
+  },
+  { name: 'LUOLI_TELEGRAM_RICH', group: 'telegram', kind: 'switch', default: true },
+  { name: 'LUOLI_TELEGRAM_USAGE', group: 'telegram', kind: 'switch', default: true },
+  {
+    name: 'LUOLI_TELEGRAM_ERROR_TEXT',
+    group: 'telegram',
+    kind: 'text',
+    default: '（出了点问题，稍后再试）',
+    maxChars: 1000,
+  },
+] as const satisfies readonly SettingDefinition[];
+
+type Definitions = (typeof settingDefinitions)[number];
+
+/** 设置的名字（环境变量名） */
+export type SettingName = Definitions['name'];
+
+/** 一项解析好的值：整数是数字（环境变量的单位），开关是布尔，两种列表是字符串数组，其余是字符串 */
+type ValueOf<D> = D extends { kind: 'int' }
+  ? number
+  : D extends { kind: 'switch' }
+    ? boolean
+    : D extends { kind: 'ids' | 'words' }
+      ? readonly string[]
+      : D extends { default: string } | { systemUserDefault: true }
+        ? string
+        : string | undefined;
+
+/** 全部设置解析好的值。必填的两项合并以后一定有值；API key 未设置时是 undefined */
+export type SettingValues = { [D in Definitions as D['name']]: ValueOf<D> };
+
+const byName = new Map<string, SettingDefinition>(
+  settingDefinitions.map((definition) => [definition.name, definition]),
+);
+
+export function isSettingName(name: string): name is SettingName {
+  return byName.has(name);
+}
+
+export function definitionOf(name: SettingName): SettingDefinition {
+  return byName.get(name)!;
+}
+
+/**
+ * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
+ * required 和 wait-order 是合并以后才查的（两项之间的约束）
+ */
+export type SettingProblem =
+  | { code: 'required' }
+  | { code: 'url' }
+  | { code: 'url-scheme' }
+  | { code: 'int-range'; min: number; max: number }
+  | { code: 'int-min'; min: number }
+  | { code: 'switch' }
+  | { code: 'words' }
+  | { code: 'ids'; item: number }
+  | { code: 'too-long'; max: number }
+  | { code: 'control' }
+  | { code: 'wait-order' };
+
+/** 原因的说法（不带变量名；启动时前面接变量名和一个空格）。不回显值 */
+export function problemText(problem: SettingProblem): string {
+  switch (problem.code) {
+    case 'required':
+      return '须填写';
+    case 'url':
+      return '不是合法的 URL';
+    case 'url-scheme':
+      return '须以 http:// 或 https:// 开头';
+    case 'int-range':
+      return `须为 ${problem.min} 至 ${problem.max} 之间的整数`;
+    case 'int-min':
+      return `须为不小于 ${problem.min} 的整数`;
+    case 'switch':
+      return '仅可为 on 或 off';
+    case 'words':
+      return '须至少包含一个唤醒词';
+    case 'ids':
+      return `第 ${problem.item} 项不是数字 id`;
+    case 'too-long':
+      return `不可超过 ${problem.max} 个字符`;
+    case 'control':
+      return '不可包含换行等控制字符';
+    case 'wait-order':
+      return '不可大于 LUOLI_TELEGRAM_MAX_WAIT_SECONDS';
+  }
+}
+
+/** 原始值规整：去掉首尾空白；没有、空的算未设置（undefined） */
+export function normalizeRaw(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+// 控制字符（含换行、制表符）和 Unicode 的行、段分隔符
+const controlChars = /[\p{Cc}\u2028\u2029]/u;
+
+export type ParseResult<V> = { ok: true; value: V } | { ok: false; problem: SettingProblem };
+
+/**
+ * 解析一项已经规整过、不为空的原始值（见 normalizeRaw）：先查控制字符、长度，再按类型查。
+ * 合规时给出解析好的值
+ */
+export function parseSetting<N extends SettingName>(
+  name: N,
+  raw: string,
+): ParseResult<SettingValues[N]> {
+  return parseValue(definitionOf(name), raw) as ParseResult<SettingValues[N]>;
+}
+
+function parseValue(definition: SettingDefinition, raw: string): ParseResult<unknown> {
+  if (controlChars.test(raw)) return { ok: false, problem: { code: 'control' } };
+  const maxChars = definition.maxChars ?? maxValueChars;
+  if ([...raw].length > maxChars)
+    return { ok: false, problem: { code: 'too-long', max: maxChars } };
+  switch (definition.kind) {
+    case 'text':
+    case 'secret':
+      return { ok: true, value: raw };
+    case 'url': {
+      if (!URL.canParse(raw)) return { ok: false, problem: { code: 'url' } };
+      const { protocol } = new URL(raw);
+      if (protocol !== 'http:' && protocol !== 'https:') {
+        return { ok: false, problem: { code: 'url-scheme' } };
+      }
+      return { ok: true, value: raw };
+    }
+    case 'int': {
+      const { min, max, unit } = definition;
+      const value = Number(raw);
+      const scaled = value * (unit ? unitMs[unit] : 1);
+      const inRange =
+        /^\d+$/.test(raw) &&
+        value >= min &&
+        (max === undefined || value <= max) &&
+        Number.isSafeInteger(scaled);
+      if (inRange) return { ok: true, value };
+      return {
+        ok: false,
+        problem: max === undefined ? { code: 'int-min', min } : { code: 'int-range', min, max },
+      };
+    }
+    case 'switch':
+      if (raw === 'on') return { ok: true, value: true };
+      if (raw === 'off') return { ok: true, value: false };
+      return { ok: false, problem: { code: 'switch' } };
+    case 'ids': {
+      // 规范成与 String(chat.id) 相同的写法（去掉前导零、-0），去重；第几项按逗号隔开的位置数（空的也算）
+      const ids = new Set<string>();
+      for (const [index, item] of raw.split(',').entries()) {
+        const id = item.trim();
+        if (!id) continue;
+        if (!/^-?\d+$/.test(id)) return { ok: false, problem: { code: 'ids', item: index + 1 } };
+        ids.add(BigInt(id).toString());
+      }
+      return { ok: true, value: [...ids] };
+    }
+    case 'words': {
+      const words = raw
+        .split(',')
+        .map((word) => word.trim().toLowerCase())
+        .filter(Boolean);
+      if (words.length === 0) return { ok: false, problem: { code: 'words' } };
+      return { ok: true, value: words };
+    }
+  }
+}
+
+/** 一项的默认值；没有默认值的（必填的两项、API key）是 undefined */
+export function defaultOf<N extends SettingName>(
+  name: N,
+  systemUser: () => string,
+): SettingValues[N] {
+  const definition = definitionOf(name);
+  if (definition.kind === 'text' && definition.systemUserDefault) {
+    return systemUser() as SettingValues[N];
+  }
+  return ('default' in definition ? definition.default : undefined) as SettingValues[N];
+}

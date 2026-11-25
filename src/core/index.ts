@@ -1,4 +1,5 @@
 export {
+  conversationDefaults,
   createConversation,
   type AppendInput,
   type Conversation,
@@ -32,6 +33,7 @@ export { createModel, type ModelOptions } from './model.js';
 export { taskRef } from './prompt.js';
 export {
   createPromptFiles,
+  defaultPersonaPath,
   PromptFileError,
   type PromptSource,
   type PromptTexts,
@@ -57,6 +59,7 @@ export {
 export { startRequestLogCleanup } from './request-log/cleanup.js';
 export {
   ConversationBusyError,
+  segmentDefaults,
   type ClearOptions,
   type ClearResult,
   type CompactOptions,

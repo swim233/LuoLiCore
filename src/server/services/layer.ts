@@ -80,6 +80,8 @@ export type ServiceLayer = {
    * 每次都重新读文件；读不到时抛 ServiceError
    */
   readDoc(service: string, section?: string): Promise<string>;
+  /** 这个服务今天（服务器的时区）已经发了多少次请求；没装上的服务、今天还没发过的是 0 */
+  requestsToday(service: string): number;
 };
 
 /** 一次调用最长多久（毫秒），到读完正文为止 */
@@ -255,6 +257,10 @@ export function createServiceLayer({
         );
         throw new ServiceError('docs', `服务 ${name} 的文档读取失败：${file}`);
       }
+    },
+
+    requestsToday(name) {
+      return byName.has(name) ? feeds.requestsOn(name, localDay(now())) : 0;
     },
   };
 }

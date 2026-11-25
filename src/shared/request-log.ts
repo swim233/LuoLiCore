@@ -7,7 +7,6 @@ import {
   type FileStore,
   type Logger,
 } from '../core/index.js';
-import type { CommonConfig } from './config.js';
 
 export type RequestLogging = {
   /** 交给 createModel 的 fetch；关闭请求记录时为 undefined（provider 用全局的 fetch） */
@@ -28,7 +27,10 @@ export function openRequestLogging({
   secrets,
   fetch,
 }: {
-  config: CommonConfig['requestLog'];
+  /**
+   * 数据库的路径与保留天数（0 为永久保留）；关闭请求记录时为 undefined
+   */
+  config: { path: string; retentionDays: number } | undefined;
   /** 会话用的文件存储：请求里的图片对上它的就只存引用 */
   fileStore: FileStore;
   logger: Logger;

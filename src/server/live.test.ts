@@ -1004,6 +1004,8 @@ describe('Telegram：等待合并、再次触发与连接状态', () => {
         staleMs: 60 * 60_000,
         rich: true,
         usage: true,
+        waitMs: wait.idleMs,
+        maxWaitMs: wait.maxMs,
       },
       sessions: service.sessions,
       storage: service.observed,
@@ -1012,7 +1014,6 @@ describe('Telegram：等待合并、再次触发与连接状态', () => {
       status: service.status,
       events: service.events,
       pollTimeoutSeconds,
-      wait,
     });
     let stopped = false;
     const stop = async () => {

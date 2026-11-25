@@ -111,6 +111,17 @@ type Job = {
   abort(): void;
 };
 
+/**
+ * 分段的默认值：空闲切段（毫秒）、压缩阈值、压缩时保留的消息、摘要长度上限。
+ * 洛璃服务的设置表（ADR-0016）引用它们，默认值只写这一处
+ */
+export const segmentDefaults = {
+  idleMs: 240 * 60_000,
+  compressTokens: 300_000,
+  keepMessages: 20,
+  summaryMaxChars: 1500,
+} as const;
+
 // setTimeout 超过 2^31-1 毫秒会立刻触发；更久的等待分几次，每次到时再检查
 const maxDelayMs = 2 ** 31 - 1;
 
@@ -126,10 +137,10 @@ export function createSegmenter({
   logger,
   logFields,
   options: {
-    idleMs = 240 * 60_000,
-    compressTokens = 300_000,
-    keepMessages = 20,
-    summaryMaxChars = 1500,
+    idleMs = segmentDefaults.idleMs,
+    compressTokens = segmentDefaults.compressTokens,
+    keepMessages = segmentDefaults.keepMessages,
+    summaryMaxChars = segmentDefaults.summaryMaxChars,
   },
   summarize,
   isReplying,

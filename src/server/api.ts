@@ -18,6 +18,7 @@ import type {
   ConversationsResponse,
   ErrorResponse,
   MessagesResponse,
+  SettingsResponse,
   TasksResponse,
   TodaySummary,
 } from './types.js';
@@ -219,6 +220,14 @@ export function taskRoutes({ tasks, views }: { tasks: Pick<TaskService, 'cancel'
       ? c.json<CancelTaskResponse>(row)
       : c.json<ErrorResponse>({ error: '没有这个任务' }, 404);
   });
+}
+
+/**
+ * 设置的接口（挂在 /api 下，经过访问控制，ADR-0016）：
+ * - GET /settings  SettingsResponse（各项设置的值和来历、只读的启动项、工具、服务）
+ */
+export function settingsRoutes({ settings }: { settings: () => SettingsResponse }) {
+  return new Hono().get('/settings', (c) => c.json<SettingsResponse>(settings()));
 }
 
 /** 参数校验失败：400，说明哪一项不对（只有参数名与原因，不回显值） */

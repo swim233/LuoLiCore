@@ -16,17 +16,18 @@ import { openRequestLogging, type RequestLogging } from '../shared/request-log.j
 import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
 import { createChats, type Chats } from './chat.js';
-import { parseServerConfig } from './config.js';
+import { loadServerConfig } from './config.js';
 import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
-import { installPlugins, setupServiceTools } from './plugins.js';
+import { installPlugins, pluginEnvNames, setupServiceTools } from './plugins.js';
 import { relayChanges } from './relay.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
+import { describeServices, describeTools, settingsResponse } from './settings/view.js';
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
@@ -36,12 +37,14 @@ import { openWebState, type WebState } from './web-state.js';
 
 // 洛璃服务（ADR-0009）：一个进程里有核心的各个会话、Telegram 前端（设了 token 时）与网页服务
 
-const parsed = parseServerConfig(process.env);
+// 配置：设置（ADR-0016）由默认值、环境变量、设置文件三层合并，启动项只来自环境变量。有误时一次列全、
+// 不带任何值，退出
+const parsed = loadServerConfig(process.env, { startupNames: pluginEnvNames(plugins) });
 if (!parsed.ok) {
   console.error(parsed.error);
   process.exit(1);
 }
-const { config } = parsed;
+const { config, settings, startup } = parsed;
 const startedAt = new Date();
 // token 与 API key 写进日志前都会被抹掉；打到终端的错误同样先抹一遍
 const logger = createLogger(config.model, config.telegram ? [config.telegram.token] : []);
@@ -105,6 +108,19 @@ if (!installed.ok) {
   console.error(installed.error);
   process.exit(1);
 }
+
+// 设置的接口里只读地列出的工具和服务（装没装上、缺哪些环境变量），启动时定下来；今天的请求数现取
+const toolRows = describeTools({
+  plugins,
+  installed: installed.tools,
+  skipped: installed.skipped,
+});
+const serviceRows = describeServices({
+  plugins,
+  installed: services.layer.services,
+  skipped: pluginSetup.skippedServices,
+  env: process.env,
+});
 
 let storage: Storage;
 try {
@@ -292,6 +308,14 @@ if (config.web && events && views) {
     chats,
     tasks: taskService,
     fileStore,
+    settings: () =>
+      settingsResponse({
+        settings,
+        startup,
+        tools: toolRows,
+        services: serviceRows,
+        requestsToday: (name) => services.layer.requestsToday(name),
+      }),
   });
   try {
     web = { events, listener: await listen(app, port), port };

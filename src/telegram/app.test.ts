@@ -141,6 +141,8 @@ async function start(
       staleMs: 60 * 60_000,
       rich,
       usage,
+      waitMs: wait.idleMs,
+      maxWaitMs: wait.maxMs,
     },
     // 洛璃服务里由会话管理提供；这里直接建
     open: async (conversationId, { checkIdleOnCreate }) =>
@@ -158,7 +160,6 @@ async function start(
     logger,
     pollTimeoutSeconds: 1,
     state,
-    wait,
     now: () => clock.ms,
   });
   running.push(() => app.stop());
@@ -1326,6 +1327,31 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(api.calls.findIndex((call) => call.method === 'sendChatAction')).toBeLessThan(
       api.calls.indexOf(firstSend!),
     );
+  });
+
+  it('等待合并照配置里的时长：触发后 waitMs 内没有新消息才开始；一直有新消息时最多等 maxWaitMs', async () => {
+    const quiet = replying('好');
+    const first = await start(quiet, { wait: { idleMs: 400, maxMs: 3000 } });
+    const pushedAt = performance.now();
+    first.api.push({ chat: group, from: alice, text: 'nori 在吗' });
+    await waitUntil(() => quiet.doStreamCalls.length === 1);
+    expect(performance.now() - pushedAt).toBeGreaterThanOrEqual(400);
+
+    // 每 100 毫秒来一条：等待合并一直续上，到了最长等待就开始，不等这些消息停下
+    const busy = replying('好');
+    const second = await start(busy, { wait: { idleMs: 300, maxMs: 700 } });
+    const startedAt = performance.now();
+    second.api.push({ chat: group, from: alice, text: 'nori 在吗' });
+    let calledAt: number | undefined;
+    for (let i = 0; i < 20; i++) {
+      await sleep(100);
+      if (calledAt === undefined && busy.doStreamCalls.length > 0) calledAt = performance.now();
+      second.api.push({ chat: group, from: bob, text: `第 ${i} 条` });
+    }
+    await waitUntil(() => busy.doStreamCalls.length > 0);
+    calledAt ??= performance.now();
+    expect(calledAt - startedAt).toBeGreaterThanOrEqual(700);
+    expect(calledAt - startedAt).toBeLessThan(1800);
   });
 
   it('照片与静态贴纸下载后以图片交给模型；语音、动画贴纸、PDF 记成占位', async () => {

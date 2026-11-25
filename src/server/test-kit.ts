@@ -23,7 +23,7 @@ import { createStatus } from './status.js';
 import { createTaskService, type Clock, type TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
 import { toolSummaries } from './tool-summary.js';
-import type { LiveSnapshot, ServiceStatus } from './types.js';
+import type { LiveSnapshot, ServiceStatus, SettingsResponse } from './types.js';
 import { createViews } from './views.js';
 import { openWebState } from './web-state.js';
 
@@ -100,6 +100,7 @@ export async function testService({
   taskTools = false,
   clock,
   monitors,
+  settings,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -129,6 +130,8 @@ export async function testService({
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
   monitors?: { layer: ServiceLayer; feeds: FeedsDb };
+  /** 设置的接口的内容（ADR-0016）；不给时没有这个接口 */
+  settings?: () => SettingsResponse;
 } = {}) {
   const { logger, entries } = recordingLogger();
   const webState = await openWebState(':memory:', async () =>
@@ -257,6 +260,7 @@ export async function testService({
     chats,
     tasks,
     fileStore,
+    settings,
     chatHeartbeat: heartbeat,
   });
   const request = (path: string, init: RequestInit = {}) =>

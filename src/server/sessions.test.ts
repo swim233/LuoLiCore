@@ -453,12 +453,13 @@ describe('Telegram 前端从会话管理取会话', () => {
         staleMs: 60 * 60_000,
         rich: true,
         usage: true,
+        waitMs: 20,
+        maxWaitMs: 200,
       },
       open: (conversationId, options) => sessions.open(conversationId, options),
       storage,
       logger,
       pollTimeoutSeconds: 1,
-      wait: { idleMs: 20, maxMs: 200 },
     });
     let stopped = false;
     cleanups.push(async () => {

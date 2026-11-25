@@ -4,7 +4,7 @@ import type { Env } from '../shared/config.js';
 import { setupTools } from '../shared/tools.js';
 import { createMonitorDoc, monitorDocClash, type MonitorDoc } from './monitors/docs.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
-import { installServices, type InstalledService } from './services/install.js';
+import { installServices, type InstalledService, type SkippedService } from './services/install.js';
 import type { ServiceLayer } from './services/layer.js';
 import { createServiceTools } from './services/tools.js';
 import type { TaskService } from './tasks/service.js';
@@ -71,7 +71,13 @@ export function installPlugins({
   logger: Logger;
   report: (line: string) => void;
 }):
-  | { ok: true; tools: ToolDefinition[]; services: InstalledService[] }
+  | {
+      ok: true;
+      tools: ToolDefinition[];
+      services: InstalledService[];
+      /** 缺环境变量没装上的服务 */
+      skippedServices: SkippedService[];
+    }
   | { ok: false; error: string } {
   let tools: ToolDefinition[];
   try {
@@ -86,7 +92,22 @@ export function installPlugins({
     { logger, report },
   );
   if (!installed.ok) return installed;
-  return { ok: true, tools, services: installed.services };
+  return { ok: true, tools, services: installed.services, skippedServices: installed.skipped };
+}
+
+/**
+ * 插件声明的环境变量（服务的必需变量和改每天上限的变量、工具的变量）：它们是启动项，
+ * 写进设置文件时单独说一句
+ */
+export function pluginEnvNames(plugins: readonly Plugin[]): string[] {
+  const names = plugins.flatMap((plugin) => [
+    ...plugin.services.flatMap((service) => [
+      ...service.env,
+      ...(service.limits.maxRequestsPerDayEnv ? [service.limits.maxRequestsPerDayEnv] : []),
+    ]),
+    ...plugin.tools.flatMap((tool) => tool.env),
+  ]);
+  return [...new Set(names)];
 }
 
 /**
@@ -122,7 +143,9 @@ export function setupServiceTools({
   report: (line: string) => void;
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
-}): { ok: true; tools: InstalledTool[] } | { ok: false; error: string } {
+}):
+  | { ok: true; tools: InstalledTool[]; skipped: Array<{ name: string; missing: string[] }> }
+  | { ok: false; error: string } {
   const layer = services && services.services.length > 0 ? services : undefined;
   if (!layer) return setupTools([...tools, ...createTaskTools(tasks)], env, { logger, report });
   const problem = monitorDocClash(layer.services) ?? monitorDoc.check();

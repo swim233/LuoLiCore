@@ -54,6 +54,9 @@ export function fill(template: string, values: Record<string, string>): string {
 // 由代码所在位置推出仓库的 prompts/，不受启动目录影响
 const repoPrompts = fileURLToPath(new URL('../../prompts/', import.meta.url));
 
+/** 没给人设文件时用的那一份：仓库的 prompts/system.md（绝对路径） */
+export const defaultPersonaPath = join(repoPrompts, 'system.md');
+
 /**
  * 从文件读提示词：人设文件与内置提示文件，每次 load() 都重读并检查。
  * 一个来源由所有会话共用：某个文件的内容与上一次读到的不同时记一条 prompts.changed

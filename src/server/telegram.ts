@@ -13,7 +13,7 @@ import type { TaskService } from './tasks/service.js';
  * （这时已经拿到 bot 的用户名）。启动期间的连接变化不单独推，由启动好后的那一次带上。
  * 给了任务服务时，启动好之后登记 Telegram 的到点入口：交给 bot 当作一次触发，马上返回；
  * 「这个会话还收不收」由 bot 照白名单回答。
- * 其余参数原样交给 startTelegram（测试里调小轮询、等待的时长）
+ * 其余参数原样交给 startTelegram（测试里调小轮询的时长）
  */
 export async function startTelegramFrontend({
   config,
@@ -39,7 +39,7 @@ export async function startTelegramFrontend({
   tasks?: Pick<TaskService, 'setEntrance'>;
 } & Pick<
   Parameters<typeof startTelegram>[0],
-  'pollTimeoutSeconds' | 'typingIntervalMs' | 'wait' | 'state'
+  'pollTimeoutSeconds' | 'typingIntervalMs' | 'state'
 >) {
   let started = false;
   const announce = () => events?.broadcast('status', status.status());

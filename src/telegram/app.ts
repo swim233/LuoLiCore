@@ -40,7 +40,6 @@ export async function startTelegram({
   logger,
   pollTimeoutSeconds = 30,
   typingIntervalMs,
-  wait,
   now,
   state = createMemoryState(),
   onRound,
@@ -55,8 +54,6 @@ export async function startTelegram({
   /** getUpdates 的长轮询时长（秒）；测试里调小 */
   pollTimeoutSeconds?: number;
   typingIntervalMs?: number;
-  /** 等待合并的两个时长；测试里调小 */
-  wait?: { idleMs: number; maxMs: number };
   /** 量回复用时的时钟，见 createTelegramBot；测试里换成可控的 */
   now?: () => number;
   /** Chat SDK 的平台状态（去重、轮询进度等），默认放内存；测试里可以换成记录调用的 */
@@ -124,7 +121,7 @@ export async function startTelegram({
     usage: config.usage,
     now,
     typingIntervalMs,
-    wait,
+    wait: { idleMs: config.waitMs, maxMs: config.maxWaitMs },
     onRound,
   });
 

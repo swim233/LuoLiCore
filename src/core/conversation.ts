@@ -155,18 +155,32 @@ type ToolLoop = Pick<
   'tools' | 'toolChoice' | 'stopWhen' | 'prepareStep'
 >;
 
+/**
+ * 创建会话时没给的几项用的默认值：重试次数、四个超时（毫秒）、步数上限、工具结果在历史里的截短长度。
+ * 洛璃服务的设置表（ADR-0016）引用它们，默认值只写这一处
+ */
+export const conversationDefaults = {
+  maxRetries: 2,
+  firstChunkMs: 60_000,
+  chunkMs: 30_000,
+  replyMs: 600_000,
+  toolMs: 60_000,
+  maxSteps: 50,
+  toolHistoryChars: 2000,
+} as const;
+
 export function createConversation({
   model,
   prompts,
   store = createMemoryStore(),
   fileStore = createMemoryFileStore(),
   logger = silentLogger,
-  maxRetries = 2,
+  maxRetries = conversationDefaults.maxRetries,
   conversationId,
   timeouts = {},
   tools = [],
-  maxSteps = 50,
-  toolHistoryChars = 2000,
+  maxSteps = conversationDefaults.maxSteps,
+  toolHistoryChars = conversationDefaults.toolHistoryChars,
   segments = {},
   checkIdleOnCreate = true,
 }: {
@@ -216,7 +230,12 @@ export function createConversation({
    */
   checkIdleOnCreate?: boolean;
 }): Conversation {
-  const { firstChunkMs = 60_000, chunkMs = 30_000, replyMs = 600_000, toolMs = 60_000 } = timeouts;
+  const {
+    firstChunkMs = conversationDefaults.firstChunkMs,
+    chunkMs = conversationDefaults.chunkMs,
+    replyMs = conversationDefaults.replyMs,
+    toolMs = conversationDefaults.toolMs,
+  } = timeouts;
   let replying = false;
 
   /** 超时的说明：超时那次请求有没有输出过，区分首段超时与段间超时 */
