@@ -3,6 +3,7 @@ import { httpChatApi } from './chat-api';
 import { db } from './db';
 import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
 import { setLink } from './link';
+import { applySettingsEvent, loadSettings, saveSettings } from './settings';
 import type { DataSource } from './source';
 import {
   applyMessage,
@@ -27,6 +28,7 @@ import type {
   MessageEvent,
   ServerEvents,
   ServiceStatus,
+  SettingsEvent,
   TaskRow,
   TodaySummary,
 } from '../../server/types';
@@ -35,6 +37,7 @@ import type {
    - 连上 SSE（GET /api/events）；每次收到 hello（第一次连上、断线重连）就重新取会话列表、今日概况和任务（hello 里没有它们）：第一次整批放进去并发 data:reset，
      断线重连后合并（已经取到的消息和阅读位置留着，补取断线期间的新消息，见 sync.ts 的 applyResync）；
    - 之后的 conversation、message、today、task 事件增量放进 db，发部件在听的总线事件；
+   - 设置另外取：每次收到 hello 取一次 GET /api/settings（取不到只影响设置的分组，不算连不上，见 settings.ts），settings 事件整份换掉各项；
    - hello 里的现场、status 与 live 事件交给 live-feed.ts：「此刻」、徽记、顶栏、助手的名字都从那里来；
    - 连不上时（SSE 断了，或取数据失败）连接状态是 down，部件显示「与核心服务的连接中断」；EventSource 自己会重连，连上后自动恢复；
    - 今天的日期（服务器时区）变了就重新取今日概况。 */
@@ -119,6 +122,7 @@ export const liveSource: DataSource = {
       on(source, 'hello', (h: Hello) => {
         applyHello(h);
         void resync();
+        void loadSettings();
       });
       on(source, 'status', (st: ServiceStatus) => applyStatus(st));
       on(source, 'live', (ev: LiveEvent) => applyLive(ev));
@@ -126,6 +130,7 @@ export const liveSource: DataSource = {
       on(source, 'message', (ev: MessageEvent) => applyMessage(ev));
       on(source, 'today', (t: TodaySummary) => applyToday(t));
       on(source, 'task', (row: TaskRow) => applyTask(row));
+      on(source, 'settings', (ev: SettingsEvent) => applySettingsEvent(ev));
       source.addEventListener('error', () => {
         if (stopped || es !== source) return;
         // 断了：显示连不上。EventSource 会自己重连；被服务拒绝（状态码不对）时它不再重连，这里补一次
@@ -169,5 +174,7 @@ export const liveSource: DataSource = {
   loadOlder: (id, manual) => void loadOlder(id, manual),
   markRead,
   cancelTask,
+  loadSettings: () => void loadSettings(),
+  saveSettings,
   chat: httpChatApi,
 };

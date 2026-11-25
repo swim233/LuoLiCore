@@ -7,14 +7,17 @@ import { setGlass, useGlassMode } from '../lib/glass';
 import type { Glass } from '../lib/glass';
 import { chooseMotion, usePrefs } from '../lib/prefs';
 import type { Prefs } from '../lib/prefs';
+import { setLink, useLinkPhase } from '../model/link';
 import { useBusRev } from '../model/rev';
+import { settings } from '../model/settings';
+import { getSource } from '../model/source';
 import { setAutoNow, setCollapse, setFps, setHover } from '../state/appearance';
 import { hasDef, useDefsRev } from '../state/desk';
 import { BadgeLab } from './BadgeLab';
 import { mockStatus } from './mock-live';
 import { mockServer } from './mock-server';
 import { ACTIONS, setData } from './demo';
-import { toggleDemo, useDevUi } from './demo-state';
+import { devUi, toggleDemo, useDevUi } from './demo-state';
 import type { Dataset } from './demo-state';
 
 /* 右下角一个可以收起的小面板，用模拟事件检验自适应和动画。「外观」一节的几项和设置部件里的「外观」组是同一份状态（「气泡的毛玻璃」例外：它只在这里，
@@ -23,6 +26,9 @@ import type { Dataset } from './demo-state';
 export function DemoPanel() {
   const open = useDevUi((s) => s.open);
   const dataset = useDevUi((s) => s.dataset);
+  const settingsSave = useDevUi((s) => s.settingsSave);
+  const settingsRead = useDevUi((s) => s.settingsRead);
+  const phase = useLinkPhase();
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
   const glass = useGlassMode();
@@ -197,6 +203,64 @@ export function DemoPanel() {
                 title="取任务失败：404（服务版本旧）→ 500 → 恢复；只有任务部件、全屏会话头部的任务数、胶囊受影响"
               >
                 {`取任务失败：${mockServer.tasksFail ?? '正常'}（点一下切换）`}
+              </button>
+            </div>
+          </section>
+          <section>
+            <h4>设置</h4>
+            <div className="demo-row">
+              <span>保存的结果</span>
+              <Seg
+                id="demo-settings-save"
+                value={settingsSave}
+                items={[
+                  ['ok', '成功'],
+                  ['reject', '被拒', '核心服务回 400，原因是「值的类型有误」'],
+                  ['fail', '失败', '核心服务没响应'],
+                ]}
+                onPick={(v) => devUi.set({ settingsSave: v })}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>读取设置</span>
+              <Seg
+                id="demo-settings-read"
+                value={settingsRead}
+                items={[
+                  ['ok', '成功'],
+                  ['fail', '失败', '读取回 404（设置的分组里出「重试」，点它再取一次）'],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ settingsRead: v });
+                  // 像刚打开面板那样重新读一次（已经取到过的，重连后再取失败是照旧的，看不到失败的样子）
+                  settings.set({ load: 'loading', loadError: '', items: {} });
+                  getSource().loadSettings();
+                }}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>与核心服务的连接</span>
+              <Seg
+                id="demo-settings-link"
+                value={phase === 'down' ? 'down' : 'ok'}
+                items={[
+                  ['ok', '正常'],
+                  ['down', '中断', '各部件显示连接中断，设置的分组顶上出提示、控件不能改'],
+                ]}
+                onPick={(v) => {
+                  setLink(v === 'down' ? 'down' : 'ready');
+                  if (v === 'ok') getSource().loadSettings();
+                }}
+              />
+            </div>
+            <div className="demo-grid" style={{ marginTop: 8 }}>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="settings-external"
+                title="模拟别的标签页改了「最多步数」：推 settings 事件，正在输入的框不被盖掉"
+              >
+                另一页改了最多步数
               </button>
             </div>
           </section>

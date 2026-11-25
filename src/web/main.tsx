@@ -6,6 +6,7 @@ import '@luoli/ui/styles.css';
 import '@luoli/ui/chat.css';
 import '@luoli/ui/fx.css';
 import './styles/app.css';
+import './styles/settings.css';
 import './lib/debug';
 import { App } from './app';
 import { boot } from './boot';

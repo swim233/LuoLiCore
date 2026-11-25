@@ -1,0 +1,257 @@
+import { createStore, useStore } from '@luoli/ui/store';
+import type { SettingItem, SettingValue, SettingsEvent, StartupItem } from '../../server/types';
+import { ApiError } from './api';
+import { link } from './link';
+import {
+  checkValue,
+  cleanValue,
+  isValueItem,
+  rejectedProblem,
+  restoredValue,
+  sameValue,
+  undoValue,
+} from './settings-rules';
+import type { Problem } from './settings-rules';
+import { getSource } from './source';
+import { boundApi } from './sync';
+
+/* 设置的数据层（ADR-0016）：核心服务里各项设置的值，和面板上每一项的保存状态。
+   - 读：连上核心服务（含重连）后取一次（GET /api/settings，数据源调 loadSettings）；SSE 的 settings 事件整份换掉各项；
+   - 改一项存一项（commit）：先整理、自己查几条明显的，再送（PATCH /api/settings）；存的时候是「保存中」，存好是「已保存 · 撤销」（几秒后消失），
+     没存进去时控件里还显示着没存的值，加上原因，能重试、能放弃；一项正在存的时候又改了，等这一次回来再存后一次；
+   - 撤销：存之前这一项在设置文件里就送原来的值，不在就送 null（恢复）。原来的样子在存之前记下，不靠响应；
+   - 自己这一页存好以后随后到的 settings 事件只换值，不再闪一次「已保存」（已保存只由自己的保存产生）。
+   数据源是 source.ts 里的 saveSettings、loadSettings，正式构建连真的接口，开发模式在浏览器里模拟。 */
+
+export interface SettingsState {
+  /** 读的状态：loading（第一次的还没回来）、ready、error（第一次就没取到） */
+  load: 'loading' | 'ready' | 'error';
+  loadError: string;
+  /** 各项设置，按名字（环境变量名） */
+  items: Record<string, SettingItem>;
+  /** 只读的启动项（Bot token 设没设在这里） */
+  startup: StartupItem[];
+  /** 没存进去的值（校验没过、核心服务没收）：控件里还显示着它。送出去等回复时也在这里 */
+  pending: Record<string, SettingValue>;
+  /** 没存进去的原因 */
+  errors: Record<string, Problem>;
+  /** 正在存的项 */
+  busy: Record<string, true>;
+  /** 刚存好的项：几秒内能撤销。n 区分这一次和下一次；undo 是撤销时送的值 */
+  flash: Record<string, { n: number; undo: SettingValue | null }>;
+}
+
+export const settings = createStore<SettingsState>({
+  load: 'loading',
+  loadError: '',
+  items: {},
+  startup: [],
+  pending: {},
+  errors: {},
+  busy: {},
+  flash: {},
+});
+export const useSettings = () => useStore(settings, (s) => s);
+
+/** 「已保存 · 撤销」留多久（毫秒） */
+export const FLASH_MS = 6000;
+
+const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
+const byName = (items: readonly SettingItem[]) =>
+  Object.fromEntries(items.map((item) => [item.name, item]));
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 这一项此刻控件里该显示的值：没存进去的（或正在存的）优先，其余是存着的；没有这一项（核心服务太旧）为 undefined */
+export function valueOf(s: SettingsState, name: string): SettingValue | undefined {
+  if (name in s.pending) return s.pending[name];
+  const item = s.items[name];
+  return isValueItem(item) ? item.value : undefined;
+}
+
+/* ---------- 读 ---------- */
+
+let loadGen = 0;
+/** settings 事件到过几次：取设置期间有事件到了，事件的比取回来的新 */
+let eventN = 0;
+
+/** 取一次设置。第一次取不到时 load 成 error（设置的分组里写读取失败和「重试」）；已经取到过的，重连后再取失败就照旧，不换成失败 */
+export async function loadSettings(): Promise<void> {
+  const gen = ++loadGen;
+  const seen = eventN;
+  const had = settings.get().load === 'ready';
+  if (!had) settings.set({ load: 'loading', loadError: '' });
+  try {
+    const res = await boundApi().settings();
+    if (gen !== loadGen) return;
+    settings.set((s) => ({
+      load: 'ready',
+      loadError: '',
+      items: eventN === seen ? byName(res.items) : s.items,
+      startup: res.startup,
+    }));
+  } catch (e) {
+    if (gen !== loadGen || had) return;
+    settings.set({ load: 'error', loadError: messageOf(e) });
+  }
+}
+
+/** SSE 的 settings 事件（别处改了、自己改了）：各项整份换掉。已经在输入的不在这里管，控件自己不盖正在输入的框 */
+export function applySettingsEvent(ev: SettingsEvent) {
+  eventN++;
+  settings.set((s) => ({ items: { ...s.items, ...byName(ev.items) } }));
+}
+
+/** 改设置的接口（DataSource.saveSettings 用）：成功返回改完以后的各项，失败抛 ApiError */
+export async function saveSettings(
+  values: Record<string, SettingValue | null>,
+): Promise<SettingItem[]> {
+  return (await boundApi().patchSettings(values)).items;
+}
+
+/* ---------- 改 ---------- */
+
+let flashSeq = 0;
+/** 一项正在存时又改了：等这一次回来再存后一次（只记最后一次） */
+const queued = new Map<string, SettingValue>();
+
+function failureOf(e: unknown, name: string, retry: Problem['retry']): Problem {
+  if (e instanceof ApiError && e.status === 400) {
+    return { ...rejectedProblem(name, e.problems, e.message), retry };
+  }
+  // 连不上、500、503：核心服务没响应
+  return { code: 'failed', retry };
+}
+
+/** 送去存的方式：quiet 是不出行上的「已保存 · 撤销」（撤销本身、恢复、白名单的移除）；retry 是没存进去时「重试」怎么再来 */
+interface SendOptions {
+  quiet: boolean;
+  retry: 'commit' | { undo: SettingValue | null };
+}
+
+/** 把一个值送去存 */
+async function send(
+  name: string,
+  value: SettingValue | null,
+  { quiet, retry }: SendOptions,
+): Promise<boolean> {
+  const before = settings.get().items[name];
+  const undoTo = undoValue(before);
+  settings.set((s) => ({ busy: { ...s.busy, [name]: true }, flash: without(s.flash, name) }));
+  let saved: SettingItem[] | undefined;
+  let error: unknown;
+  try {
+    saved = await getSource().saveSettings({ [name]: value });
+  } catch (e) {
+    error = e;
+  }
+  const next = queued.get(name);
+  queued.delete(name);
+  const result = saved;
+  let n = 0;
+  settings.set((s) => {
+    const busy = without(s.busy, name);
+    if (!result) {
+      const problem = failureOf(error, name, retry);
+      return {
+        busy,
+        // 恢复没存进去时，控件里先显示恢复以后的样子
+        pending: { ...s.pending, [name]: value ?? restoredValue(s.items[name]) ?? '' },
+        errors: {
+          ...s.errors,
+          [name]: quiet && retry === 'commit' ? { ...problem, quiet: true } : problem,
+        },
+      };
+    }
+    // 只取响应里自己送的那一项：别的项的新样子由 settings 事件带来，先到的新事件不被这份响应盖掉
+    const mine = result.find((item) => item.name === name);
+    const flash =
+      quiet || next !== undefined
+        ? s.flash
+        : { ...s.flash, [name]: { n: (n = ++flashSeq), undo: undoTo } };
+    return {
+      busy,
+      items: mine ? { ...s.items, [name]: mine } : s.items,
+      pending: without(s.pending, name),
+      errors: without(s.errors, name),
+      flash,
+    };
+  });
+  const ok = result !== undefined;
+  if (ok && n) {
+    setTimeout(() => {
+      const cur = settings.get();
+      if (cur.flash[name]?.n === n) settings.set({ flash: without(cur.flash, name) });
+    }, FLASH_MS);
+  }
+  if (next !== undefined) void commit(name, next);
+  return ok;
+}
+
+/**
+ * 存一项：整理后和存着的值一样就什么都不做（只清掉没存进去的残留）；自己查几条明显的，不过就不送，原因留在控件里
+ * （这一项刚存好的「已保存 · 撤销」随即去掉：一行不能同时写已保存和没存进去）；正在存时记下来，这一次回来再存。
+ * 连不上核心服务时什么都不做。quiet：存好不出行上的「已保存 · 撤销」。返回这一次有没有存成（给「移出白名单」的提示用）
+ */
+export async function commit(
+  name: string,
+  raw: SettingValue,
+  { quiet = false }: { quiet?: boolean } = {},
+): Promise<boolean> {
+  const s = settings.get();
+  const item = s.items[name];
+  if (!isValueItem(item) || link.get().phase === 'down') return false;
+  const v = cleanValue(item, raw);
+  if (s.busy[name]) {
+    // 和正在存的是同一个值就不用再排一次
+    if (!sameValue(v, s.pending[name])) {
+      queued.set(name, v);
+      settings.set({ pending: { ...s.pending, [name]: v } });
+    }
+    return false;
+  }
+  if (sameValue(v, item.value)) {
+    if (name in s.pending || name in s.errors) {
+      settings.set({ pending: without(s.pending, name), errors: without(s.errors, name) });
+    }
+    return false;
+  }
+  const problem = checkValue(item, v, (other) => {
+    const o = s.items[other];
+    return isValueItem(o) ? o.value : undefined;
+  });
+  settings.set({
+    pending: { ...s.pending, [name]: v },
+    errors: problem ? { ...s.errors, [name]: problem } : without(s.errors, name),
+    flash: without(s.flash, name),
+  });
+  if (problem) return false;
+  return send(name, v, { quiet, retry: 'commit' });
+}
+
+/** 重试：没存进去的那一次再来一遍 */
+export function retry(name: string) {
+  const s = settings.get();
+  const problem = s.errors[name];
+  const how = problem?.retry;
+  if (s.busy[name] || !how) return;
+  if (how === 'commit') {
+    if (name in s.pending) void commit(name, s.pending[name], { quiet: problem.quiet });
+  } else {
+    void send(name, how.undo, { quiet: true, retry: how });
+  }
+}
+
+/** 放弃没存进去的那次修改，控件回到存着的值 */
+export function revert(name: string) {
+  queued.delete(name);
+  settings.set((s) => ({ pending: without(s.pending, name), errors: without(s.errors, name) }));
+}
+
+/** 撤销刚存好的那一次：改回存之前的样子 */
+export function undo(name: string) {
+  const s = settings.get();
+  const flash = s.flash[name];
+  if (!flash || s.busy[name] || link.get().phase === 'down') return;
+  void send(name, flash.undo, { quiet: true, retry: { undo: flash.undo } });
+}

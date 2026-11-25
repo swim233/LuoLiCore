@@ -1,5 +1,6 @@
 import type { DataSource } from '../model/source';
 import { applyHello } from '../model/live-feed';
+import { applySettingsEvent, loadSettings, saveSettings } from '../model/settings';
 import {
   applyMessage,
   applyRemoved,
@@ -34,6 +35,7 @@ export const mockSource: DataSource & { resync(): void } = {
       today: applyToday,
       task: applyTask,
       removed: applyRemoved,
+      settings: (items) => applySettingsEvent({ items }),
     };
     loadData('normal');
     mockLive.lastReply = server.lastAssistant();
@@ -49,11 +51,14 @@ export const mockSource: DataSource & { resync(): void } = {
     const err = server.tasksError();
     if (err) applyTasksError(err);
     else applyTasks(server.taskRows());
+    void loadSettings();
   },
   openConversation: (id) => void openConversation(id),
   loadOlder: (id, manual) => void loadOlder(id, manual),
   markRead,
   cancelTask,
+  loadSettings: () => void loadSettings(),
+  saveSettings,
   // 网页对话：在浏览器里模拟洛璃服务的对话接口（mock-chat.ts），和正式构建走同一份界面代码
   chat: mockChatApi,
 };

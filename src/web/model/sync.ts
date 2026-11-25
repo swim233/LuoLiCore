@@ -15,6 +15,11 @@ let api: Api | null = null;
 export function bindApi(a: Api) {
   api = a;
 }
+/** 绑定好的接口（设置的读、改用，见 settings.ts）；数据源还没启动时抛错 */
+export function boundApi(): Api {
+  if (!api) throw new Error('数据源还没有设置');
+  return api;
+}
 /** 每次整批重置加一：之前发出的请求回来时发现换了批次就丢掉 */
 let epoch = 0;
 let tokenSeq = 0;

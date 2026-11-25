@@ -17,7 +17,14 @@ import type {
   TaskRow,
   TodaySummary,
 } from '../model/types';
-import type { ConversationRow } from '../../server/types';
+import type {
+  ConversationRow,
+  SettingItem,
+  SettingValue,
+  SettingsPatchResponse,
+  SettingsResponse,
+} from '../../server/types';
+import { MockSettings } from './mock-settings';
 
 /* 模拟的洛璃服务：开发模式里「服务端」的数据都在这里，结构和接口返回的一样（ConversationRow、ApiMessage、ApiSegment、TodaySummary）。
    实现和真实的服务同一个 Api 接口，所以客户端取数据、翻页、标记已读走的是和正式构建同一份代码；
@@ -42,6 +49,7 @@ export interface MockHooks {
   today(t: TodaySummary): void;
   task(row: TaskRow): void;
   removed(id: string): void;
+  settings(items: SettingItem[]): void;
 }
 
 /** 模拟的网络延迟：能看到「加载中」 */
@@ -617,6 +625,19 @@ export class MockServer implements Api {
     delete row.nextDueAt;
     this.putTask(row);
     return row;
+  }
+
+  /* ---------- 设置（mock-settings.ts） ---------- */
+  readonly settingsMock = new MockSettings();
+  settings(): Promise<SettingsResponse> {
+    return this.settingsMock.read();
+  }
+  patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse> {
+    return this.settingsMock.patch(values, (items) => this.fire(() => this.hooks!.settings(items)));
+  }
+  /** 演示：另一个标签页改了一项设置 */
+  externalSettings() {
+    this.settingsMock.external((items) => this.fire(() => this.hooks!.settings(items)));
   }
 }
 

@@ -1,0 +1,305 @@
+/* 设置（第十阶段）的样式。不在层里：盖过组件库（层里）的规则，照面板 app.css 的做法。
+   颜色都用库的变量（--ll-*）；这里只写版面，和几样库里还没有的小东西（一行的状态）。
+   行的样子定的是「无框」：没有卡片，小节名下面一道线，行之间细线分隔；名称和说明在左，控件在右。 */
+
+/* 面板的全局焦点环不在层里，会画在库的输入框里面那个 <input> 上，和外壳自己的焦点样子叠成两圈：这里留一条，只要外壳的。
+   只管设置里的输入框（别处用到库的输入框时不动它们的焦点环） */
+.st-main .ll-input-el:focus-visible {
+  outline: none;
+}
+
+/* ---------- 全屏：右边的内容 ---------- */
+.st-main {
+  --st-w: 760px;
+  --ll-pane-sc-pb: 28px;
+  gap: 26px;
+}
+.st-main > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--st-w);
+}
+.st-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.st-head p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ll-fg-3);
+}
+.st-sec {
+  display: flex;
+  flex-direction: column;
+}
+/* 分组名：下面一道线 */
+.st-sec-h {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 0 4px 7px;
+  box-shadow: inset 0 -1px 0 var(--ll-line-hi);
+}
+.st-sec-h h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ll-fg-2);
+}
+.st-sec-h span {
+  font-size: 12px;
+  color: var(--ll-fg-dim);
+}
+.st-card {
+  display: flex;
+  flex-direction: column;
+}
+.st-card > * + * {
+  box-shadow: inset 0 1px 0 var(--ll-line);
+}
+/* 提示条：只写位置。.st-main 是纵向 flex，内容比窗口高时子项会被压扁，所以不让它收缩 */
+.st-notice {
+  flex: none;
+  width: auto;
+  align-self: flex-start;
+  justify-content: flex-start;
+}
+/* ---------- 一行设置：名称和说明在左，控件在右 ---------- */
+.st-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  column-gap: 24px;
+  align-items: start;
+  padding: 11px 4px;
+}
+.st-row[data-wide] {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 10px;
+}
+.st-row-l {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* 名称那一行和右边 32 高的控件对齐 */
+  padding-top: 6px;
+}
+.st-row[data-wide] .st-row-l {
+  padding-top: 0;
+}
+.st-label-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+.st-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ll-fg);
+}
+.st-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ll-fg-3);
+}
+.st-row-r {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.st-row[data-wide] .st-row-r {
+  align-items: stretch;
+}
+.st-ctl {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.st-row[data-wide] .st-ctl {
+  display: block;
+}
+.st-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.st-numwrap {
+  display: flex;
+}
+.st-num {
+  width: 168px;
+}
+.st-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.st-mono {
+  font-family: var(--ll-font-mono);
+  font-size: 12px;
+}
+.st-err {
+  align-self: stretch;
+  justify-content: flex-end;
+  text-align: right;
+}
+.st-row[data-wide] .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}
+/* 一行的状态：保存中、已保存（能撤销）、没存进去（能重试、放弃） */
+.st-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--ll-fg-dim);
+  white-space: nowrap;
+}
+.st-state svg {
+  width: 12px;
+  height: 12px;
+}
+.st-state[data-tone='ok'] {
+  color: var(--ll-ok);
+}
+.st-row[data-wide] .st-label-line > .st-state {
+  margin-left: auto;
+}
+
+/* ---------- 只读的密钥（Bot token） ---------- */
+.st-secret {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- 白名单 ---------- */
+.st-ids {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.st-ids-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-id {
+  display: grid;
+  grid-template-columns: minmax(0, 170px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 0 2px 0 12px;
+}
+.st-id code {
+  font: 12px var(--ll-font-mono);
+  color: var(--ll-fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-id-name {
+  font-size: 13px;
+  color: var(--ll-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-id-name[data-unknown] {
+  color: var(--ll-fg-dim);
+}
+.st-ids-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ll-fg-dim);
+}
+.st-id-add {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---------- 全屏：左边的分组 ---------- */
+.st-nav-cap {
+  padding: 14px 12px 4px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--ll-fg-dim);
+}
+.st-nav-cap:first-child {
+  padding-top: 4px;
+}
+
+/* ---------- 窄屏：分组横过来，行折成上下 ---------- */
+@media (max-width: 719px) {
+  .st-nav-cap {
+    display: none;
+  }
+  .st-notice {
+    border-radius: var(--ll-radius-lg);
+  }
+  .st-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .st-row-l {
+    padding-top: 0;
+  }
+  .st-row-r {
+    align-items: stretch;
+  }
+  .st-ctl {
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+  }
+  .st-num {
+    width: 100%;
+  }
+  .st-numwrap {
+    flex: 1 1 auto;
+  }
+  .st-secret {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .st-err {
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .st-id {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 5px;
+  }
+  .st-id code {
+    grid-column: 1;
+  }
+  .st-id-name {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .st-id .ll-icon-btn {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+}

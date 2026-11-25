@@ -279,6 +279,11 @@ export const ACTIONS: Record<string, () => void> = {
       mockSource.resync();
     }, 3000);
   },
+  /* 别的标签页改了一项设置：推 settings 事件 */
+  'settings-external'() {
+    server.externalSettings();
+    toast('另一页改了「最多步数」');
+  },
   widget() {
     if (hasDef('today')) removeWidget('today');
     else {
