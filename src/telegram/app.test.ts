@@ -13,6 +13,7 @@ import {
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { startTelegram } from './app.js';
+import type { TelegramSettings } from './config.js';
 import {
   fakeBot,
   imageBytes,
@@ -130,19 +131,29 @@ async function start(
   backlog?.(api);
   const { logger, entries } = recordingLogger();
   const fileStore = createMemoryFileStore();
+  // 运行中能改的设置：测试改 settings 的字段就是「改设置」，改完调 changed() 当作设置改了的通知
+  const settings: TelegramSettings = {
+    chats: new Set([String(group.id)]),
+    users: new Set([String(alice.id)]),
+    wakeWords: ['nori'],
+    errorText: '（出了点问题）',
+    staleMs: 60 * 60_000,
+    rich,
+    usage,
+    waitMs: wait.idleMs,
+    maxWaitMs: wait.maxMs,
+  };
+  const listeners = new Set<() => void>();
+  const changed = () => listeners.forEach((listener) => listener());
   const app = await startTelegram({
     config: {
       token,
       apiUrl: api.url,
-      chats: new Set([String(group.id)]),
-      users: new Set([String(alice.id)]),
-      wakeWords: ['nori'],
-      errorText: '（出了点问题）',
-      staleMs: 60 * 60_000,
-      rich,
-      usage,
-      waitMs: wait.idleMs,
-      maxWaitMs: wait.maxMs,
+      settings: () => settings,
+      watch: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
     },
     // 洛璃服务里由会话管理提供；这里直接建
     open: async (conversationId, { checkIdleOnCreate }) =>
@@ -163,7 +174,7 @@ async function start(
     now: () => clock.ms,
   });
   running.push(() => app.stop());
-  return { api, app, storage, entries };
+  return { api, app, storage, entries, settings, changed };
 }
 
 /** 经过真的适配器直接发一条富文本消息：假接口收下是 'ok'，拒收是「种类: 说明」 */
@@ -1951,5 +1962,232 @@ describe('指令（经过真的适配器）', () => {
     await waitUntil(() => sends(api).length === 1);
     await sleep(50);
     expect(api.calls.filter((call) => call.method === 'setMyCommands')).toHaveLength(1);
+  });
+});
+
+describe('设置在运行中改了（ADR-0016）：用到时现取', () => {
+  const ignored = (entries: LogEntry[]) => entries.filter((e) => e.msg === 'telegram.ignored');
+
+  it('白名单加进来：下一条消息起记录、能触发', async () => {
+    const { api, app, storage, entries, settings } = await start(replying('欢迎'));
+
+    api.push({ chat: otherGroup, from: alice, text: 'nori 加进来之前' });
+    await waitUntil(() => ignored(entries).length === 1);
+    settings.chats = new Set([String(group.id), String(otherGroup.id)]);
+    const [id] = api.push({ chat: otherGroup, from: alice, text: 'nori 加进来以后' });
+    await delivered(api);
+    await app.bot.idle();
+
+    expect(api.delivered).toMatchObject([{ chatId: String(otherGroup.id), replyTo: id }]);
+    expect((await historyOf(storage, otherGroup.id)).map((m) => m.text)).toEqual([
+      'nori 加进来以后',
+      '欢迎',
+    ]);
+  });
+
+  it('移出白名单：下一条消息起不记录、不回复，日志只记来源 id；私聊的用户也是', async () => {
+    const { api, app, storage, entries, settings } = await start(replying('第一句', '不该出现'));
+    api.push({ chat: group, from: alice, text: 'nori 移出之前' });
+    await delivered(api);
+    await app.bot.idle();
+
+    settings.chats = new Set();
+    settings.users = new Set();
+    api.push(
+      { chat: group, from: alice, text: 'nori 移出以后' },
+      { chat: privateWith(alice), from: alice, text: '私聊也不收了' },
+    );
+    await waitUntil(() => ignored(entries).length === 2);
+    await sleep(100);
+
+    expect(api.delivered).toHaveLength(1);
+    expect((await historyOf(storage, group.id)).map((m) => m.text)).toEqual([
+      'nori 移出之前',
+      '第一句',
+    ]);
+    expect(await storage.findConversation('telegram', String(alice.id))).toBeUndefined();
+    expect(ignored(entries).map((e) => e.fields)).toEqual([
+      { chatType: 'supergroup', chatId: String(group.id), userId: String(alice.id) },
+      { chatType: 'private', chatId: String(alice.id), userId: String(alice.id) },
+    ]);
+  });
+
+  it('移出白名单时已经触发的那一轮照常做完：等待合并中的、正在回复的都发出', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const model = replying({ text: '讲完了', gate });
+    const { api, app, settings } = await start(model, { wait: { idleMs: 300, maxMs: 3000 } });
+
+    // 等待合并中移出
+    const [id] = api.push({ chat: group, from: alice, text: 'nori 讲个故事' });
+    await waitUntil(() => api.calls.some((call) => call.method === 'sendChatAction'));
+    settings.chats = new Set();
+    // 回复中（模型还没输出）也照常
+    await waitUntil(() => model.doStreamCalls.length === 1);
+    release();
+    await delivered(api);
+    await app.bot.idle();
+
+    expect(shown(api)).toEqual([{ kind: 'rich', text: '讲完了', replyTo: id }]);
+  });
+
+  it('唤醒词换了：新词能触发，旧词不再触发（照样记录）', async () => {
+    const model = replying('新词叫到我了', '不该出现');
+    const { api, app, storage, settings } = await start(model);
+
+    settings.wakeWords = ['小璃'];
+    api.push({ chat: group, from: alice, text: 'nori 旧词' });
+    await waitUntil(async () => (await historyOf(storage, group.id)).length === 1);
+    const [id] = api.push({ chat: group, from: bob, text: '小璃 新词' });
+    await delivered(api);
+    await app.bot.idle();
+    await sleep(100);
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(shown(api)).toMatchObject([{ text: '新词叫到我了', replyTo: id }]);
+  });
+
+  it('过期时限改小：比新时限早的触发只记录、不回复', async () => {
+    const model = replying('照常回复', '不该出现');
+    const { api, app, entries, settings } = await start(model);
+    const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
+
+    const [first] = api.push({
+      chat: group,
+      from: alice,
+      text: 'nori 半小时前',
+      date: minutesAgo(30),
+    });
+    await delivered(api);
+    await app.bot.idle();
+    settings.staleMs = 10 * 60_000;
+    api.push({ chat: group, from: alice, text: 'nori 也是半小时前', date: minutesAgo(30) });
+    await waitUntil(() => entries.some((e) => e.msg === 'telegram.stale'));
+    await app.bot.idle();
+    await sleep(100);
+
+    expect(api.delivered.map((message) => message.replyTo)).toEqual([first]);
+    expect(model.doStreamCalls).toHaveLength(1);
+  });
+
+  it('出错提示：发的是出错那一刻的', async () => {
+    const { api, app, settings } = await start(replying(unauthorized()));
+
+    settings.errorText = '（稍后再试）';
+    api.push({ chat: group, from: alice, text: 'nori 在吗' });
+    await delivered(api);
+    await app.bot.idle();
+
+    expect(shown(api)).toMatchObject([{ kind: 'plain', text: '（稍后再试）' }]);
+  });
+
+  it('用量尾部：关了以后的回复没有尾部，再开又有', async () => {
+    const { api, app, settings } = await start(replying('一', '二', '三'));
+    const ask = async (count: number) => {
+      api.push({ chat: group, from: alice, text: 'nori 说' });
+      await delivered(api, count);
+      await app.bot.idle();
+    };
+
+    await ask(1);
+    settings.usage = false;
+    await ask(2);
+    settings.usage = true;
+    await ask(3);
+
+    expect(api.delivered.map((message) => message.footer)).toEqual([footer, undefined, footer]);
+  });
+
+  it('富文本：关了以后发普通消息，再开又发富文本消息', async () => {
+    const { api, app, settings } = await start(replying('一', '二', '三'));
+    const ask = async (count: number) => {
+      api.push({ chat: group, from: alice, text: 'nori 说' });
+      await delivered(api, count);
+      await app.bot.idle();
+    };
+
+    await ask(1);
+    settings.rich = false;
+    await ask(2);
+    settings.rich = true;
+    await ask(3);
+
+    expect(sends(api).map((call) => call.method)).toEqual([
+      'sendRichMessage',
+      'sendMessage',
+      'sendRichMessage',
+    ]);
+  });
+
+  it('服务端不认识富文本接口以后发普通消息；富文本关了再开，又试一次富文本接口', async () => {
+    const { api, app, entries, settings } = await start(replying('一', '二', '三', '四'));
+    const ask = async (count: number) => {
+      api.push({ chat: group, from: alice, text: 'nori 说' });
+      await delivered(api, count);
+      await app.bot.idle();
+    };
+    api.dropRichMessages();
+
+    await ask(1);
+    await ask(2);
+    settings.rich = false;
+    await ask(3);
+    settings.rich = true;
+    await ask(4);
+
+    expect(sends(api).map((call) => call.method)).toEqual([
+      'sendRichMessage',
+      'sendMessage',
+      'sendMessage',
+      'sendMessage',
+      // 关了再开：又试一次，服务端还是不认识，改发普通消息
+      'sendRichMessage',
+      'sendMessage',
+    ]);
+    expect(entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toHaveLength(2);
+  });
+
+  it('关了再开之间没有发过消息：设置改了的通知让它看到，照样再试一次富文本接口', async () => {
+    const { api, app, settings, changed } = await start(replying('一', '二'));
+    const ask = async (count: number) => {
+      api.push({ chat: group, from: alice, text: 'nori 说' });
+      await delivered(api, count);
+      await app.bot.idle();
+    };
+    api.dropRichMessages();
+
+    await ask(1);
+    settings.rich = false;
+    changed();
+    settings.rich = true;
+    changed();
+    await ask(2);
+
+    expect(sends(api).map((call) => call.method)).toEqual([
+      'sendRichMessage',
+      'sendMessage',
+      'sendRichMessage',
+      'sendMessage',
+    ]);
+  });
+
+  it('等待合并：改了以后的下一轮照新的等；改的时候已经在等的那一轮不受影响', async () => {
+    const model = replying('第一轮', '第二轮');
+    const { api, app, settings } = await start(model, { wait: { idleMs: 800, maxMs: 3000 } });
+
+    const firstAt = performance.now();
+    api.push({ chat: group, from: alice, text: 'nori 一' });
+    await waitUntil(() => api.calls.some((call) => call.method === 'sendChatAction'));
+    settings.waitMs = 20;
+    settings.maxWaitMs = 100;
+    await waitUntil(() => model.doStreamCalls.length === 1);
+    expect(performance.now() - firstAt).toBeGreaterThanOrEqual(750);
+    await delivered(api);
+    await app.bot.idle();
+
+    const secondAt = performance.now();
+    api.push({ chat: group, from: alice, text: 'nori 二' });
+    await waitUntil(() => model.doStreamCalls.length === 2);
+    expect(performance.now() - secondAt).toBeLessThan(600);
   });
 });

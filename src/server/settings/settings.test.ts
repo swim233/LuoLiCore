@@ -3,11 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Env } from '../../shared/config.js';
-import { problemText, type SettingName } from './definitions.js';
+import { problemText } from './definitions.js';
 import { readSettingsFile, writeSettingsFile } from './file.js';
 import {
   createSettings,
-  notLiveYet,
   resolveSettings,
   SettingsApplyError,
   SettingsWriteError,
@@ -33,16 +32,14 @@ function tempDir(): string {
 
 const baseEnv: Env = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
 
-/** 照启动时的做法建当前的设置；allLive 时 27 项都能改（测这一步还碰不到的那几条校验） */
+/** 照启动时的做法建当前的设置 */
 function settingsOf({
   env = {},
   file,
-  allLive = false,
   write,
 }: {
   env?: Env;
   file?: Record<string, string>;
-  allLive?: boolean;
   write?: typeof writeSettingsFile;
 } = {}) {
   const path = join(tempDir(), 'settings.json');
@@ -56,7 +53,6 @@ function settingsOf({
     env: fullEnv,
     file,
     startupNames: ['LUOLI_WEB_PORT', 'QWEATHER_KEY_ID'],
-    ...(allLive ? { notLive: new Set<SettingName>() } : {}),
     ...(write ? { write } : {}),
   });
   const changes: SettingsChange[] = [];
@@ -124,39 +120,25 @@ describe('修改：几项一起成败', () => {
     expect(changes).toEqual([]);
   });
 
-  it('不认识的、启动项（含插件声明的）、这一步还不收的 Telegram 九项都被拒绝', async () => {
+  it('不认识的、启动项（含插件声明的）都被拒绝', async () => {
     const { settings, fileContent } = settingsOf();
 
-    const notLive = Object.fromEntries([...notLiveYet].map((name) => [name, 'x']));
     const result = await settings.update({
       LUOLI_FOO: '1',
       LUOLI_WEB_PORT: '8080',
       QWEATHER_KEY_ID: 'x',
-      ...notLive,
     });
 
-    expect([...notLiveYet]).toEqual([
-      'LUOLI_TELEGRAM_CHATS',
-      'LUOLI_TELEGRAM_USERS',
-      'LUOLI_WAKE_WORDS',
-      'LUOLI_TELEGRAM_WAIT_SECONDS',
-      'LUOLI_TELEGRAM_MAX_WAIT_SECONDS',
-      'LUOLI_TELEGRAM_STALE_MINUTES',
-      'LUOLI_TELEGRAM_RICH',
-      'LUOLI_TELEGRAM_USAGE',
-      'LUOLI_TELEGRAM_ERROR_TEXT',
-    ]);
     expect(problemsOf(result)).toEqual([
       'LUOLI_FOO unknown：不认识的项',
       'LUOLI_WEB_PORT startup：是启动项，不可在运行中修改',
       'QWEATHER_KEY_ID startup：是启动项，不可在运行中修改',
-      ...[...notLiveYet].map((name) => `${name} not-live：尚不可在运行中修改`),
     ]);
     expect(fileContent()).toEqual({ ok: true });
   });
 
   it('值的写法：整数给数字、开关给布尔、列表给字符串数组、文字给字符串，不对时是 type；列表的项里有逗号是 comma', async () => {
-    const { settings } = settingsOf({ allLive: true });
+    const { settings } = settingsOf();
 
     const result = await settings.update({
       LUOLI_MAX_STEPS: '80',
@@ -182,7 +164,7 @@ describe('修改：几项一起成败', () => {
   });
 
   it('换成原始值的写法再走启动时那一套：开关写成 on/off，列表用逗号连起来、照样规范，整数写成十进制', async () => {
-    const { settings, fileContent } = settingsOf({ allLive: true });
+    const { settings, fileContent } = settingsOf();
 
     const result = await settings.update({
       LUOLI_TELEGRAM_RICH: false,
@@ -204,8 +186,9 @@ describe('修改：几项一起成败', () => {
       ok: true,
       content: {
         LUOLI_REQUEST_LOG: 'on',
-        LUOLI_TELEGRAM_CHATS: '-1001, -01001 ,,22',
-        LUOLI_WAKE_WORDS: 'Nori,小诺',
+        // 列表存规范的写法
+        LUOLI_TELEGRAM_CHATS: '-1001,22',
+        LUOLI_WAKE_WORDS: 'nori,小诺',
         LUOLI_TELEGRAM_RICH: 'off',
       },
     });
@@ -216,7 +199,7 @@ describe('修改：几项一起成败', () => {
   });
 
   it('改完以后两项之间的约束：必填的两项有值；等待合并不大于最长等待，问题记在这次改的那一项上', async () => {
-    const { settings } = settingsOf({ allLive: true });
+    const { settings } = settingsOf();
 
     expect(problemsOf(await settings.update({ LUOLI_MODEL: '' }))).toEqual([
       'LUOLI_MODEL required：须填写',

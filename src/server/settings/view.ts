@@ -1,4 +1,4 @@
-import type { InstalledTool } from '../../core/index.js';
+import type { InstalledTool, Logger, Storage } from '../../core/index.js';
 import type { Plugin } from '../../plugin-api.js';
 import type { Env } from '../../shared/config.js';
 import type { SkippedService } from '../services/install.js';
@@ -93,22 +93,53 @@ export function describeServices({
   );
 }
 
-/** 拼出 GET /api/settings 的返回：设置取当时的，服务今天的请求数现取 */
-export function settingsResponse({
+/**
+ * 白名单里 id 的名称：Telegram 平台的会话的平台 id → 标题（群名、私聊对方的显示名），没有标题的不列。
+ * 群的 id 和私聊用户的 id 在 Telegram 里不会重（群是负数），一张表就够。只经核心存储的读取接口；
+ * 读不出来时记一行 settings.names_failed，返回 undefined（接口照常，只是不带名称）
+ */
+export type TelegramNames = ReadonlyMap<string, string>;
+
+export async function telegramNames(
+  storage: Pick<Storage, 'listConversations'>,
+  logger: Logger,
+): Promise<TelegramNames | undefined> {
+  try {
+    const conversations = await storage.listConversations('telegram');
+    return new Map(
+      conversations.flatMap(({ platformConversationId: id, title }) =>
+        id && title ? [[id, title] as const] : [],
+      ),
+    );
+  } catch (error) {
+    logger.warn(
+      { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) },
+      'settings.names_failed',
+    );
+    return undefined;
+  }
+}
+
+/** 拼出 GET /api/settings 的返回：设置取当时的，白名单的名称、服务今天的请求数现取 */
+export async function settingsResponse({
   settings,
   startup,
   tools,
   services,
   requestsToday,
+  names,
 }: {
   settings: Settings;
   startup: readonly StartupItem[];
   tools: readonly SettingsTool[];
   services: ServiceRows;
   requestsToday: (service: string) => number;
-}): SettingsResponse {
+  /** 白名单里 id 的名称（见 telegramNames） */
+  names: () => Promise<TelegramNames | undefined>;
+}): Promise<SettingsResponse> {
+  const known = await names();
   return {
-    items: settingItems(settings),
+    items: settingItems(settings, known),
     startup: [...startup],
     tools: [...tools],
     services: services.map((service) =>
@@ -118,9 +149,13 @@ export function settingsResponse({
 }
 
 /**
- * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：密钥只给有没有设置
+ * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：密钥只给有没有设置。
+ * 给了 names 时两个白名单各带当前值里认得的 id 的名称；没给（读不出来）时不带
  */
-export function settingItems(settings: Pick<Settings, 'items' | 'defaultOf'>): SettingItem[] {
+export function settingItems(
+  settings: Pick<Settings, 'items' | 'defaultOf'>,
+  names?: TelegramNames,
+): SettingItem[] {
   return settings.items().map((state): SettingItem => {
     const definition = definitionOf(state.name);
     const { group, kind } = definition;
@@ -155,6 +190,9 @@ export function settingItems(settings: Pick<Settings, 'items' | 'defaultOf'>): S
             ...(definition.max !== undefined ? { max: definition.max } : {}),
           }
         : {}),
+      ...(definition.kind === 'ids' && names
+        ? { names: namesOf(state.value as readonly string[], names) }
+        : {}),
       ...(state.fallback
         ? {
             fallback: {
@@ -165,6 +203,11 @@ export function settingItems(settings: Pick<Settings, 'items' | 'defaultOf'>): S
         : {}),
     };
   });
+}
+
+/** 列表里认得的 id → 名称，照列表的次序 */
+function namesOf(ids: readonly string[], names: TelegramNames): Record<string, string> {
+  return Object.fromEntries(ids.flatMap((id) => (names.has(id) ? [[id, names.get(id)!]] : [])));
 }
 
 /** 解析好的值换成接口里的写法（列表复制一份）；没有值时是 undefined */

@@ -798,6 +798,12 @@ export type SettingItem =
       /** 整数项的下限、上限（有的才给） */
       min?: number;
       max?: number;
+      /**
+       * 两个白名单（LUOLI_TELEGRAM_CHATS、LUOLI_TELEGRAM_USERS）：当前值里核心服务认得的 id → 名称（Telegram
+       * 会话的标题：群是群名，私聊是对方的显示名）。没有会话、会话没有标题的 id 不列；读会话出错时没有这一样。
+       * 名称不是设置的一部分，不存、不参与校验
+       */
+      names?: Record<string, string>;
       /** 恢复以后的来历和值（没有默认值、环境变量也没设时没有 value） */
       fallback?: { source: 'env' | 'default'; value?: SettingValue };
     });
@@ -860,9 +866,11 @@ export type SettingsResponse = {
 /**
  * PATCH /api/settings 的请求体：要改的几项，名字 → 新的值，或 null（恢复：从设置文件里拿掉，退回环境变量
  * 里的值或默认值）。值的写法同 SettingItem 的 value：int 给数字（环境变量的单位），switch 给布尔，ids、words
- * 给字符串数组（项里不能有逗号），text、url、secret 给字符串。空字符串、空数组：设置文件里写成 ""，算未设置、
- * 用默认值，不退回环境变量。请求体最多 64 KB。
- * 几项一起成败：都过了才写设置文件、生效（下一次回复起）、推 settings 事件（名称变了另推 status），回 200 和
+ * 给字符串数组（项里不能有逗号；存进设置文件的是规范的写法：id 去掉前导零、去重，唤醒词转小写、去掉空的），
+ * text、url、secret 给字符串。空字符串、空数组：设置文件里写成 ""，算未设置、用默认值，不退回环境变量。
+ * 请求体最多 64 KB。
+ * 几项一起成败：都过了才写设置文件、生效（下一次回复起）、推 settings 事件（两个名称、启动了 Telegram 时的
+ * 唤醒词变了另推 status），回 200 和
  * SettingsPatchResponse；没有让任何一项变时同样回 200，什么都不做。有不过的回 400 和 SettingsPatchError
  * （带 problems），什么都不存。请求体不是 { values: { … } }、values 是空的：400，只有 error。写设置文件失败、
  * 要打开请求记录却打不开：500，什么都不存。核心服务正在退出：503
@@ -892,7 +900,7 @@ export type SettingsTestResponse =
 /**
  * 一项设置校验不过的原因的代号。面板认得的换成自己的说法，不认得的显示 text。
  * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
- * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、not-live（还不能在运行中改）、type（值的类型不对）、
+ * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
  * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接时出现：not-testable
  * （送了接口三项以外的名字）
  */
@@ -910,7 +918,6 @@ export type SettingProblemCode =
   | 'wait-order'
   | 'unknown'
   | 'startup'
-  | 'not-live'
   | 'not-testable'
   | 'type'
   | 'comma'

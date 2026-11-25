@@ -1,6 +1,7 @@
 import type { Env } from '../../shared/config.js';
 import type { SettingSource } from '../types.js';
 import {
+  canonicalRaw,
   defaultOf,
   isSettingName,
   normalizeRaw,
@@ -178,22 +179,6 @@ export function issueLine(issue: SettingIssue | FileKeyIssue): string {
   }
 }
 
-/**
- * 还不能在运行中改的项（ADR-0016）：改它们时回 not-live，不存。设计里没有「存了、重启后才生效」，
- * 能存的必须马上生效。第 5 步放开 Telegram，放开一组就从这里删掉一组
- */
-export const notLiveYet: ReadonlySet<SettingName> = new Set<SettingName>([
-  'LUOLI_TELEGRAM_CHATS',
-  'LUOLI_TELEGRAM_USERS',
-  'LUOLI_WAKE_WORDS',
-  'LUOLI_TELEGRAM_WAIT_SECONDS',
-  'LUOLI_TELEGRAM_MAX_WAIT_SECONDS',
-  'LUOLI_TELEGRAM_STALE_MINUTES',
-  'LUOLI_TELEGRAM_RICH',
-  'LUOLI_TELEGRAM_USAGE',
-  'LUOLI_TELEGRAM_ERROR_TEXT',
-]);
-
 /** 一次成功的修改：改了哪几项、恢复了哪几项（按请求里的次序），改之前和之后的值 */
 export type SettingsChange = {
   /** 设置文件里写了新值的项 */
@@ -271,7 +256,7 @@ export type Settings = {
    * 修改：values 是「名字 → 新的值」（写法同 GET 的 items，见 rawFromValue）或「名字 → null」（恢复：
    * 从设置文件里拿掉，退回环境变量里的值或默认值）。空字符串、空数组在设置文件里写成 ""，算未设置、
    * 用默认值，不退回环境变量。
-   * 先校验（不认识的、启动项、还不能改的、类型、和启动时同一套解析，改完以后两项之间的约束），问题一次
+   * 先校验（不认识的、启动项、类型、和启动时同一套解析，改完以后两项之间的约束），问题一次
    * 列全，有一项不过就都不动；都过了才准备副作用（见 addEffect）、写设置文件、换掉内存里的、让副作用
    * 生效、通知订阅的人。
    * 修改一个一个做：从校验到生效在同一串里，同时来的两次都落得下，后一次看得到前一次的结果。
@@ -305,7 +290,6 @@ export function createSettings({
   env = {},
   file = {},
   startupNames = [],
-  notLive = notLiveYet,
   write = writeSettingsFile,
 }: {
   path: string;
@@ -318,8 +302,6 @@ export function createSettings({
   file?: Readonly<Record<string, string>>;
   /** 启动项的名字（含插件声明的环境变量）：改它们时回 startup */
   startupNames?: readonly string[];
-  /** 还不能在运行中改的项，默认 notLiveYet；测试里可以全部放开 */
-  notLive?: ReadonlySet<SettingName>;
   /** 写设置文件；测试里可以换 */
   write?: typeof writeSettingsFile;
 }): Settings {
@@ -359,10 +341,6 @@ export function createSettings({
         });
         continue;
       }
-      if (notLive.has(key)) {
-        problems.push({ name: key, problem: { code: 'not-live' } });
-        continue;
-      }
       if (value === null) {
         next.delete(key);
         touched.push(key);
@@ -381,7 +359,8 @@ export function createSettings({
           continue;
         }
       }
-      next.set(key, raw ?? '');
+      // 存规范的写法（两种列表规范过、去了重）
+      next.set(key, canonicalRaw(key, raw) ?? '');
       touched.push(key);
     }
 
@@ -420,10 +399,10 @@ export function createSettings({
     if (!checked.ok) return checked;
     const { next, touched } = checked;
 
-    // 有没有变：和原来存的比（都按规整过的写法）
+    // 有没有变：和原来存的比（都按规范的写法；启动时文件里的可能是手写的）
     const same = (name: SettingName) =>
       saved.has(name) === next.has(name) &&
-      (normalizeRaw(saved.get(name)) ?? '') === (normalizeRaw(next.get(name)) ?? '');
+      (canonicalRaw(name, saved.get(name)) ?? '') === (canonicalRaw(name, next.get(name)) ?? '');
     const changed = touched.filter((name) => next.has(name) && !same(name));
     const restored = touched.filter((name) => !next.has(name) && saved.has(name));
     if (changed.length === 0 && restored.length === 0) return { ok: true };

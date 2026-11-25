@@ -35,7 +35,12 @@ import {
   modelCache,
   trackApiKeys,
 } from './settings/runtime.js';
-import { describeServices, describeTools, settingsResponse } from './settings/view.js';
+import {
+  describeServices,
+  describeTools,
+  settingsResponse,
+  telegramNames,
+} from './settings/view.js';
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
@@ -207,12 +212,12 @@ const live = createLive({
   summarize,
 });
 
-// 服务的状态：GET /api/health、SSE 的 hello 与 status 事件。两个名字运行中能改，每次取当时的
+// 服务的状态：GET /api/health、SSE 的 hello 与 status 事件。两个名字、唤醒词运行中能改，每次取当时的
 const status = createStatus({
   startedAt,
   name: () => settings.values().LUOLI_NAME,
   webAuthor: () => (config.web ? settings.values().LUOLI_WEB_NAME : ''),
-  telegram: config.telegram && { wakeWords: config.telegram.wakeWords },
+  telegram: config.telegram && { wakeWords: () => settings.values().LUOLI_WAKE_WORDS },
   lastReply: () => live.lastReply,
 });
 
@@ -221,8 +226,19 @@ const status = createStatus({
 const events = config.web
   ? createEvents({ hello: () => ({ ...status.status(), live: live.snapshot() }), logger })
   : undefined;
-// 设置改了（PATCH /api/settings）：推 settings 事件，名称变了另推 status
-if (events) announceSettings({ settings, events, status: status.status, logger });
+// 白名单里 id 的名称：Telegram 会话的标题，用到时现读
+const names = () => telegramNames(storage, logger);
+// 设置改了（PATCH /api/settings）：推 settings 事件，名称、唤醒词（启动了 Telegram 时）变了另推 status
+if (events) {
+  announceSettings({
+    settings,
+    events,
+    status: status.status,
+    names,
+    telegram: config.telegram !== undefined,
+    logger,
+  });
+}
 const views =
   webState &&
   createViews({
@@ -338,7 +354,9 @@ if (config.web && events && views) {
           tools: toolRows,
           services: serviceRows,
           requestsToday: (name) => services.layer.requestsToday(name),
+          names,
         }),
+      names,
       current: settings,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),

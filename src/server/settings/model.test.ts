@@ -148,23 +148,6 @@ describe('换模型：下一次回复用新的', () => {
     await send('一');
     expect(endpoints.calls.map(where)).toEqual([['a.test', 'model-a', `Bearer ${keyA}`]]);
   });
-
-  it('Telegram 的九项仍然不收', async () => {
-    const { patch } = await setup({ routes: {} });
-
-    const { status, body } = await patch({
-      LUOLI_TELEGRAM_CHATS: ['-1001'],
-      LUOLI_WAKE_WORDS: ['nori'],
-      LUOLI_TELEGRAM_RICH: false,
-    });
-
-    expect(status).toBe(400);
-    expect((body as SettingsPatchError).problems!.map((problem) => problem.code)).toEqual([
-      'not-live',
-      'not-live',
-      'not-live',
-    ]);
-  });
 });
 
 describe('抹密钥：新旧两把都抹', () => {

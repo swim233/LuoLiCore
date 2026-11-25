@@ -159,7 +159,7 @@ describe('洛璃服务的配置', () => {
     const result = parse({ LUOLI_TELEGRAM_TOKEN: token, LUOLI_TELEGRAM_CHATS: '-1001' });
 
     expect(result.ok && result.config.telegram?.token).toBe(token);
-    expect(result.ok && [...(result.config.telegram?.chats ?? [])]).toEqual(['-1001']);
+    expect(result.ok && [...(result.config.telegram?.settings().chats ?? [])]).toEqual(['-1001']);
     expect(envProblem({ LUOLI_TELEGRAM_TOKEN: 'not-a-token' })).toBe(
       'LUOLI_TELEGRAM_TOKEN 格式有误，应为「数字:字符串」',
     );
@@ -333,10 +333,13 @@ describe('请求记录', () => {
 });
 
 describe('Telegram 的配置', () => {
+  /** Telegram 的配置摊平：启动项（token、apiUrl）加上此刻的九样设置 */
   const telegramOf = (env: Env) => {
     const result = parse({ LUOLI_TELEGRAM_TOKEN: token, ...env });
     if (!result.ok) throw new Error(result.error);
-    return result.config.telegram!;
+    const { settings, watch, ...startup } = result.config.telegram!;
+    void watch;
+    return { ...startup, ...settings() };
   };
 
   it('默认值：白名单为空，唤醒词 nori，固定提示，官方 API 地址，发富文本消息，带用量，等待合并 2 秒、最长 8 秒', () => {
@@ -507,7 +510,7 @@ describe('设置文件叠在环境变量上面', () => {
     );
 
     expect(modelOf(result).apiKey).toBeUndefined();
-    expect(result.ok && [...result.config.telegram!.chats]).toEqual([]);
+    expect(result.ok && [...result.config.telegram!.settings().chats]).toEqual([]);
     expect(stateOf(result, 'LUOLI_API_KEY')).toEqual({
       name: 'LUOLI_API_KEY',
       source: 'file',

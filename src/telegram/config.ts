@@ -1,16 +1,30 @@
 /**
- * Telegram 前端自己的配置。由洛璃服务解析好交给它（src/server/config.ts）：Bot token、Bot API 地址是启动项，
- * 其余是设置（ADR-0016，定义在 src/server/settings/definitions.ts）
+ * Telegram 前端自己的配置。由洛璃服务交给它（src/server/config.ts）：Bot token、Bot API 地址是启动项，
+ * 启动时给定；其余九样是设置（ADR-0016，定义在 src/server/settings/definitions.ts），运行中能改，
+ * 由 settings 取当时的值，Telegram 前端用到时现取
  */
 export type TelegramConfig = {
   /** bot token，LUOLI_TELEGRAM_TOKEN。不得出现在任何输出与日志里 */
   token: string;
+  /** Bot API 地址，LUOLI_TELEGRAM_API_URL，默认官方地址；测试时指向本地假接口 */
+  apiUrl: string;
+  /** 此刻的设置：每次调用取当时的值 */
+  settings: () => TelegramSettings;
+  /**
+   * 设置改了时通知（可选）：Telegram 前端借此现取一次，富文本由关改成开时清掉「服务端不认识富文本接口」
+   * 的标记（关和开之间没有发过消息时也看得到）。返回取消的函数
+   */
+  watch?: (listener: () => void) => () => void;
+};
+
+/** Telegram 前端运行中能改的九样（ADR-0016） */
+export type TelegramSettings = {
   /** 允许工作的群 id，LUOLI_TELEGRAM_CHATS */
   chats: ReadonlySet<string>;
   /** 允许私聊的用户 id，LUOLI_TELEGRAM_USERS */
   users: ReadonlySet<string>;
   /** 唤醒词，已转成小写，LUOLI_WAKE_WORDS，默认 nori */
-  wakeWords: string[];
+  wakeWords: readonly string[];
   /** 回复失败时发的提示，LUOLI_TELEGRAM_ERROR_TEXT */
   errorText: string;
   /**
@@ -18,8 +32,6 @@ export type TelegramConfig = {
    * LUOLI_TELEGRAM_STALE_MINUTES，单位分钟，默认 60
    */
   staleMs: number;
-  /** Bot API 地址，LUOLI_TELEGRAM_API_URL，默认官方地址；测试时指向本地假接口 */
-  apiUrl: string;
   /**
    * 回复发富文本消息（sendRichMessage），LUOLI_TELEGRAM_RICH。默认打开；设成 off 时发普通消息，
    * 和以前一样

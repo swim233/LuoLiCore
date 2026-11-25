@@ -16,6 +16,7 @@ import {
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createTelegramBot, type ChatTarget, type RoundNotice } from './bot.js';
+import type { TelegramSettings } from './config.js';
 import { imageBytes, plainParts, richParts } from './fake-api.js';
 import type { MessageEntity } from './footer.js';
 import type { TelegramRaw } from './message.js';
@@ -164,6 +165,17 @@ function setup({
   onSend?: (call: number) => void | Promise<void>;
   onRound?: (notice: RoundNotice) => void;
 }) {
+  const settings: TelegramSettings = {
+    chats: new Set(chats.map((chat) => String(chat.id))),
+    users: new Set(users),
+    wakeWords: ['nori'],
+    errorText,
+    staleMs: 60 * 60_000,
+    rich,
+    usage,
+    waitMs: wait.idleMs,
+    maxWaitMs: wait.maxMs,
+  };
   const sent: Sent[] = [];
   // 两种发送各被调了几次（含失败的）
   const calls = { rich: 0, plain: 0 };
@@ -173,9 +185,12 @@ function setup({
     entries.push({ level, msg, fields: fields as Record<string, unknown> });
   const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const conversations: Conversation[] = [];
+  // 打开过的会话 id，按打开的先后
+  const opened: string[] = [];
   const bot = createTelegramBot({
     storage,
     open: async (id, { checkIdleOnCreate }) => {
+      opened.push(id);
       const conversation = createConversation({
         model,
         prompts: testPrompts('你是测试助手'),
@@ -221,20 +236,14 @@ function setup({
       albums.find((album) => album.some((item) => item.message_id === raw.message_id)) ?? [raw],
     logger,
     bot: () => ({ id: '999', username: 'nori_bot' }),
-    chats: new Set(chats.map((chat) => String(chat.id))),
-    users: new Set(users),
-    wakeWords: ['nori'],
-    errorText,
-    staleMs: 60 * 60_000,
-    rich,
-    usage,
+    // 运行中能改的设置：测试改 settings 的字段就是「改设置」
+    settings: () => settings,
     now: () => clock.ms,
     typingIntervalMs,
-    wait,
     onRound,
   });
   cleanups.push(() => bot.close(0));
-  return { bot, sent, calls, typing, entries, storage, conversations };
+  return { bot, sent, calls, typing, entries, storage, conversations, opened, settings };
 }
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -442,6 +451,25 @@ describe('Telegram 前端的会话逻辑', () => {
 
     expect(conversations).toHaveLength(1);
     expect(model.doStreamCalls).toHaveLength(1);
+  });
+
+  it('打开已知会话照打开那一刻的白名单（运行中改过的）', async () => {
+    const storage = createMemoryStorage();
+    const ids = new Map<string, string>();
+    for (const chatId of [String(group.id), '-1009', '11']) {
+      ids.set(
+        chatId,
+        await storage.createConversation({ platform: 'telegram', platformConversationId: chatId }),
+      );
+    }
+    const { bot, opened, settings } = setup({ model: replying(), storage });
+
+    // 启动以后改了白名单：群换成 -1009，私聊加上用户 11
+    settings.chats = new Set(['-1009']);
+    settings.users = new Set(['11']);
+    expect(await bot.openKnown()).toBe(2);
+
+    expect([...opened].sort()).toEqual([ids.get('-1009'), ids.get('11')].sort());
   });
 
   describe('退出与启动补做撞在一起', () => {

@@ -217,6 +217,8 @@ describe('GET /api/settings', () => {
       value: ['-1003'],
       default: [],
       fallback: { source: 'env', value: ['-1001', '-1002'] },
+      // 没有会话的 id 不列名称
+      names: {},
     });
     expect(itemOf(body, 'LUOLI_WAKE_WORDS')).toMatchObject({
       kind: 'words',

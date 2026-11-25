@@ -2,38 +2,52 @@ import type { Logger } from '../../core/index.js';
 import type { Events } from '../events.js';
 import type { ServiceStatus } from '../types.js';
 import type { Settings } from './settings.js';
-import { settingItems } from './view.js';
+import { settingItems, type TelegramNames } from './view.js';
 
 /**
- * 设置改了以后推给面板（ADR-0016）：每次成功的修改推一次 settings 事件（27 项整份）；助手名称、网页会话的
- * 发言人名称变了（值变了，不只是来历）另推一次 status。推的时候内存里的设置已经换好了。
+ * 设置改了以后推给面板（ADR-0016）：每次成功的修改推一次 settings 事件（27 项整份，两个白名单带名称）；
+ * 助手名称、网页会话的发言人名称变了（值变了，不只是来历），或者启动了 Telegram、唤醒词变了，另推一次
+ * status。各项取修改那一刻的；名称现读，读的时候不挡着修改。几次修改的事件照修改的先后推出。
  * 出错只记日志（settings.notify_failed），不影响修改本身。返回取消订阅的函数
  */
 export function announceSettings({
   settings,
   events,
   status,
+  names,
+  telegram,
   logger,
 }: {
   settings: Pick<Settings, 'subscribe' | 'items' | 'defaultOf'>;
   events: Pick<Events, 'broadcast'>;
   status: () => ServiceStatus;
+  /** 白名单里 id 的名称（见 telegramNames） */
+  names: () => Promise<TelegramNames | undefined>;
+  /** 启动了 Telegram：唤醒词在状态里，变了推 status */
+  telegram: boolean;
   logger: Logger;
 }): () => void {
+  // 推事件排成一串：读名称是异步的，前一次推完再推下一次
+  let queue: Promise<void> = Promise.resolve();
+  const failed = (error: unknown) =>
+    logger.error(
+      { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) },
+      'settings.notify_failed',
+    );
   return settings.subscribe(({ before, after }) => {
-    try {
-      events.broadcast('settings', { items: settingItems(settings) });
-      if (
-        before.LUOLI_NAME !== after.LUOLI_NAME ||
-        before.LUOLI_WEB_NAME !== after.LUOLI_WEB_NAME
-      ) {
-        events.broadcast('status', status());
-      }
-    } catch (error) {
-      logger.error(
-        { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) },
-        'settings.notify_failed',
-      );
-    }
+    // 修改那一刻的各项（之后再改的由下一次推）
+    const items = settings.items();
+    const state = { items: () => items, defaultOf: settings.defaultOf };
+    const statusChanged =
+      before.LUOLI_NAME !== after.LUOLI_NAME ||
+      before.LUOLI_WEB_NAME !== after.LUOLI_WEB_NAME ||
+      (telegram && before.LUOLI_WAKE_WORDS.join(',') !== after.LUOLI_WAKE_WORDS.join(','));
+    queue = queue
+      .then(async () => {
+        const known = await names();
+        events.broadcast('settings', { items: settingItems(state, known) });
+        if (statusChanged) events.broadcast('status', status());
+      })
+      .catch(failed);
   });
 }

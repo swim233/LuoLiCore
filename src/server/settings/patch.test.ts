@@ -18,7 +18,6 @@ import type {
   SettingsResponse,
 } from '../types.js';
 import { readSettingsFile } from './file.js';
-import { notLiveYet } from './settings.js';
 
 // PATCH /api/settings（ADR-0016）：经洛璃服务的接口改设置，settings 事件，名称变了推 status，
 // 回复类的设置下一次回复就生效
@@ -252,7 +251,7 @@ describe('PATCH /api/settings：校验', () => {
       LUOLI_FOO: 1,
       LUOLI_WEB_PORT: 8080,
       QWEATHER_KEY_ID: 'x',
-      LUOLI_TELEGRAM_RICH: false,
+      LUOLI_TELEGRAM_RICH: 'off',
       LUOLI_KEEP_MESSAGES: '5',
       LUOLI_FIRST_CHUNK_TIMEOUT: 0,
       LUOLI_COMPRESS_TOKENS: 0,
@@ -267,7 +266,7 @@ describe('PATCH /api/settings：校验', () => {
         { name: 'LUOLI_FOO', code: 'unknown', text: '不认识的项' },
         { name: 'LUOLI_WEB_PORT', code: 'startup', text: '是启动项，不可在运行中修改' },
         { name: 'QWEATHER_KEY_ID', code: 'startup', text: '是启动项，不可在运行中修改' },
-        { name: 'LUOLI_TELEGRAM_RICH', code: 'not-live', text: '尚不可在运行中修改' },
+        { name: 'LUOLI_TELEGRAM_RICH', code: 'type', text: '值的类型有误' },
         { name: 'LUOLI_KEEP_MESSAGES', code: 'type', text: '值的类型有误' },
         {
           name: 'LUOLI_FIRST_CHUNK_TIMEOUT',
@@ -288,29 +287,10 @@ describe('PATCH /api/settings：校验', () => {
     expect(logs('settings.changed')).toEqual([]);
   });
 
-  it('这一步不收的 Telegram 九项、启动项、不认识的名字都被拒绝，设置文件不变', async () => {
+  it('启动项、不认识的名字都被拒绝，设置文件不变', async () => {
     const { patch, path } = await setup({ file: { LUOLI_NAME: '原来的' } });
     const before = readFileSync(path, 'utf8');
 
-    const values: Record<string, unknown> = {
-      LUOLI_TELEGRAM_CHATS: ['-1001'],
-      LUOLI_TELEGRAM_USERS: ['11'],
-      LUOLI_WAKE_WORDS: ['nori'],
-      LUOLI_TELEGRAM_WAIT_SECONDS: 3,
-      LUOLI_TELEGRAM_MAX_WAIT_SECONDS: 9,
-      LUOLI_TELEGRAM_STALE_MINUTES: 30,
-      LUOLI_TELEGRAM_RICH: false,
-      LUOLI_TELEGRAM_USAGE: false,
-      LUOLI_TELEGRAM_ERROR_TEXT: '稍等',
-    };
-    expect(Object.keys(values).sort()).toEqual([...notLiveYet].sort());
-    for (const [name, value] of Object.entries(values)) {
-      const { status, body } = await patch({ [name]: value });
-      expect(status).toBe(400);
-      expect((body as SettingsPatchError).problems).toEqual([
-        { name, code: 'not-live', text: '尚不可在运行中修改' },
-      ]);
-    }
     for (const name of ['LUOLI_WEB', 'LUOLI_DB', 'LUOLI_TELEGRAM_TOKEN', 'LUOLI_SETTINGS_FILE']) {
       expect((await patch({ [name]: 'x' })).body).toMatchObject({
         problems: [{ name, code: 'startup' }],

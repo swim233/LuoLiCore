@@ -13,6 +13,7 @@ import {
   type Trigger,
 } from '../core/index.js';
 import { parseCommand, type TelegramCommand } from './command.js';
+import type { TelegramSettings } from './config.js';
 import { editedText, toAppendInput } from './content.js';
 import { plainWithFooter, usageFooter, type MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
@@ -201,16 +202,9 @@ export function createTelegramBot({
   albumOf = (raw) => [raw],
   logger,
   bot,
-  chats,
-  users,
-  wakeWords,
-  errorText,
-  staleMs,
-  rich,
-  usage,
+  settings,
   now = () => performance.now(),
   typingIntervalMs = 4000,
-  wait,
   onRound,
 }: {
   storage: Storage;
@@ -224,25 +218,15 @@ export function createTelegramBot({
   logger: Logger;
   /** 读 bot 当前的身份（启动后由 getMe 补上） */
   bot: () => BotIdentity;
-  chats: ReadonlySet<string>;
-  users: ReadonlySet<string>;
-  wakeWords: string[];
-  errorText: string;
-  /** 触发消息的发送时间早于这么久之前（毫秒）时只记录、不回复 */
-  staleMs: number;
-  /** 回复发富文本消息；false 时发普通消息，和以前一样 */
-  rich: boolean;
-  /** 回复的最后一条消息末尾带一行用量（尾部）；false 时不带 */
-  usage: boolean;
+  /**
+   * 此刻的设置（白名单、唤醒词、出错提示、过期时限、富文本、用量尾部、等待合并，见 TelegramSettings）：
+   * 运行中能改（ADR-0016），用到时现取
+   */
+  settings: () => TelegramSettings;
   /** 量回复用时的时钟（毫秒，只用差值）；测试里换成可控的 */
   now?: () => number;
   /** 等待与生成期间每隔多久重发「正在输入」 */
   typingIntervalMs?: number;
-  /**
-   * 等待合并（毫秒）：触发后 idleMs 内没有新消息才开始生成，从第一条触发算起最多等 maxMs
-   * （LUOLI_TELEGRAM_WAIT_SECONDS、LUOLI_TELEGRAM_MAX_WAIT_SECONDS）
-   */
-  wait: { idleMs: number; maxMs: number };
   /** 一轮回复里的几件事（见 RoundNotice）；出错只记日志，不影响 Telegram */
   onRound?: (notice: RoundNotice) => void;
 }) {
@@ -252,8 +236,23 @@ export function createTelegramBot({
   const stopping = new AbortController();
   // 一开始关闭就置位：之后不再打开会话、不再开始新的一轮
   let closing = false;
-  // 回复先试富文本消息：开着富文本，而且这次运行里还没发现服务端不认识这个接口
-  let richAvailable = rich;
+  // 发现服务端不认识富文本接口以后，这次运行里之后都发普通消息；富文本由关改成开时清掉，再试一次
+  let richUnsupported = false;
+  // 上一次取设置时富文本开没开：看出「由关改成开」
+  let richWasOn = settings().rich;
+
+  /** 此刻的设置。每次取都看一眼富文本：由关改成开时清掉「服务端不认识」的标记 */
+  function current(): TelegramSettings {
+    const value = settings();
+    if (value.rich && !richWasOn) richUnsupported = false;
+    richWasOn = value.rich;
+    return value;
+  }
+
+  /** 回复先试富文本消息：开着富文本，而且还没发现服务端不认识这个接口 */
+  function richAvailable(): boolean {
+    return current().rich && !richUnsupported;
+  }
 
   function notify(type: RoundNotice['type'], session: Session): void {
     if (!onRound) return;
@@ -403,10 +402,14 @@ export function createTelegramBot({
     }
   }
 
-  /** 等待计时：重置为 wait.idleMs，但不超过从第一条触发算起的 wait.maxMs */
+  /**
+   * 等待计时：重置为等待合并的时长，但不超过从第一条触发算起的最长等待。两个时长排的时候现取：
+   * 已经排好的不因为改了设置重排
+   */
   function schedule(session: Session, round: Round): void {
     clearTimeout(round.timer);
-    const delay = Math.min(wait.idleMs, round.startedAt + wait.maxMs - Date.now());
+    const { waitMs, maxWaitMs } = current();
+    const delay = Math.min(waitMs, round.startedAt + maxWaitMs - Date.now());
     round.timer = setTimeout(() => void replyRound(session, round), Math.max(0, delay));
   }
 
@@ -520,7 +523,7 @@ export function createTelegramBot({
         const text = held;
         held = undefined;
         if (chunk.type === 'finish') {
-          const footer = usage
+          const footer = current().usage
             ? usageFooter(chunk.messageMetadata?.usage, now() - startedAt)
             : undefined;
           await flush(text, footer);
@@ -560,7 +563,7 @@ export function createTelegramBot({
       else for (const { text, footer } of kept) await sendNow(text, footer);
     }
     // 错误详情由核心记进日志；群里只发固定提示
-    if (failed) await send(target, errorText, quote, fields);
+    if (failed) await send(target, current().errorText, quote, fields);
   }
 
   // 不属于哪个会话的后台任务（还没有会话的聊天里回的提示）：idle、close 等它们
@@ -615,7 +618,7 @@ export function createTelegramBot({
       receivedAt: Date.now(),
     };
     const ageMs = Date.now() - raw.date * 1000;
-    if (ageMs > staleMs) {
+    if (ageMs > current().staleMs) {
       logCommand(command, 'stale', { chatId, ageMinutes: Math.floor(ageMs / 60_000) });
       return;
     }
@@ -773,7 +776,7 @@ export function createTelegramBot({
    * - 富文本关着，或者已经知道服务端不认识这个接口：整段原文一条普通消息（发的时候满 4096 拆），和以前一样
    */
   function piecesOf(text: string): RichPiece[] {
-    if (!richAvailable) return [{ raw: text }];
+    if (!richAvailable()) return [{ raw: text }];
     const parts = markdownBlocks(text);
     return parts.length ? splitRich(parts) : [{ raw: text }];
   }
@@ -790,7 +793,7 @@ export function createTelegramBot({
     piece: RichPiece,
     { replyTo, footer, fields }: { replyTo?: number; footer?: string; fields: object },
   ): Promise<boolean> {
-    if (piece.rich && richAvailable) {
+    if (piece.rich && richAvailable()) {
       try {
         await sender.sendRich(target, richMessage(piece.rich, footer), replyTo);
         return true;
@@ -804,9 +807,9 @@ export function createTelegramBot({
             { ...fields, reason: 'rejected', error: describe(error.cause) },
             'telegram.rich_fallback',
           );
-        } else if (richAvailable) {
+        } else if (!richUnsupported) {
           // 几个会话同时在发时可能都碰上，只有第一个记
-          richAvailable = false;
+          richUnsupported = true;
           logger.warn({ ...fields, error: describe(error.cause) }, 'telegram.rich_unavailable');
         }
       }
@@ -879,7 +882,8 @@ export function createTelegramBot({
       try {
         // 相册先取回各条（白名单外的也要取走）；编辑只改那一条
         const raws = raw.media_group_id && raw.edit_date === undefined ? albumOf(raw) : [raw];
-        if (!isAllowed(raw, { chats, users })) {
+        // 白名单照这条消息进来时的
+        if (!isAllowed(raw, current())) {
           logger.info(
             {
               chatType: raw.chat.type,
@@ -928,6 +932,8 @@ export function createTelegramBot({
         }
         // 相册任一条触发即整条触发，回复引用相册的第一条
         const [first] = raws as [TelegramRaw, ...TelegramRaw[]];
+        // 唤醒词、过期时限照判断这一刻的
+        const { wakeWords, staleMs } = current();
         let trigger = raws.some((r) => isTriggered(r, { bot: bot(), wakeWords }))
           ? first
           : undefined;
@@ -973,7 +979,7 @@ export function createTelegramBot({
      */
     async accepts(conversationId: string): Promise<boolean> {
       const { chatId } = await chatOf(conversationId);
-      return chatId !== undefined && isAllowedChat(chatId, { chats, users });
+      return chatId !== undefined && isAllowedChat(chatId, current());
     },
 
     /**
@@ -999,7 +1005,7 @@ export function createTelegramBot({
         if (closing) return skip('closing');
         const { overview, chatId } = await chatOf(conversationId);
         if (chatId === undefined) return skip('no_chat', { platform: overview?.platform });
-        if (!isAllowedChat(chatId, { chats, users })) return skip('not_allowed');
+        if (!isAllowedChat(chatId, current())) return skip('not_allowed');
         const session = await sessionById(conversationId, chatId, overview?.title);
         if (!session || closing) return skip('closing');
         logger.info(fields, 'telegram.due');
@@ -1031,6 +1037,8 @@ export function createTelegramBot({
       // 读列表期间开始关闭了
       if (closing) return 0;
       let opened = 0;
+      // 照这时的白名单
+      const { chats, users } = current();
       for (const { id, platformConversationId, title } of known) {
         if (!platformConversationId || sessions.has(platformConversationId)) continue;
         // 已移出白名单的聊天收不到消息，不必为它补做摘要
@@ -1045,6 +1053,14 @@ export function createTelegramBot({
       }
       await Promise.all(sessions.values());
       return opened;
+    },
+
+    /**
+     * 设置改了（ADR-0016）：现取一次。各项本来就在用到时现取，这里只为看到富文本由关改成开（关和开之间
+     * 没有发过消息时也看得到），清掉「服务端不认识富文本接口」的标记
+     */
+    settingsChanged(): void {
+      current();
     },
 
     /** 等待中与回复中的、排着的指令都结束（测试用） */

@@ -4,6 +4,7 @@ import type {
   Secrets,
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
+import type { TelegramSettings } from '../../telegram/config.js';
 import { unitMs, type SettingValues } from './definitions.js';
 import { SettingsApplyError, type Settings } from './settings.js';
 
@@ -67,6 +68,34 @@ export function conversationSource(
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
       },
     };
+  };
+}
+
+/**
+ * 交给 Telegram 前端的设置（ADR-0016）：每次调用取当前设置里的九样（秒、分钟换成毫秒，列表换成集合）。
+ * 设置没变时（values() 还是同一份）给同一个对象，不为每条消息重建集合
+ */
+export function telegramSettings(settings: Pick<Settings, 'values'>): () => TelegramSettings {
+  let last: { values: SettingValues; settings: TelegramSettings } | undefined;
+  return () => {
+    const values = settings.values();
+    if (last?.values !== values) {
+      last = {
+        values,
+        settings: {
+          chats: new Set(values.LUOLI_TELEGRAM_CHATS),
+          users: new Set(values.LUOLI_TELEGRAM_USERS),
+          wakeWords: [...values.LUOLI_WAKE_WORDS],
+          errorText: values.LUOLI_TELEGRAM_ERROR_TEXT,
+          staleMs: values.LUOLI_TELEGRAM_STALE_MINUTES * unitMs.minutes,
+          rich: values.LUOLI_TELEGRAM_RICH,
+          usage: values.LUOLI_TELEGRAM_USAGE,
+          waitMs: values.LUOLI_TELEGRAM_WAIT_SECONDS * unitMs.seconds,
+          maxWaitMs: values.LUOLI_TELEGRAM_MAX_WAIT_SECONDS * unitMs.seconds,
+        },
+      };
+    }
+    return last.settings;
   };
 }
 

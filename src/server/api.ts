@@ -37,7 +37,7 @@ import {
   type UpdateProblem,
   type UpdateResult,
 } from './settings/settings.js';
-import { settingItems } from './settings/view.js';
+import { settingItems, type TelegramNames } from './settings/view.js';
 import { defaultMessages, maxMessages, type Views } from './views.js';
 
 /**
@@ -240,8 +240,10 @@ export function taskRoutes({ tasks, views }: { tasks: Pick<TaskService, 'cancel'
 
 /** 设置的接口要用的：读整份的内容、当前的设置（改它）、测试连接、核心服务是不是正在退出 */
 export type SettingsApi = {
-  /** GET 的内容（设置取当时的，服务今天的请求数现取） */
-  read: () => SettingsResponse;
+  /** GET 的内容（设置取当时的，白名单的名称、服务今天的请求数现取） */
+  read: () => Promise<SettingsResponse>;
+  /** 白名单里 id 的名称（PATCH 的返回带上；见 view.ts 的 telegramNames） */
+  names: () => Promise<TelegramNames | undefined>;
   /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推。测试连接只看不存 */
   current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf'>;
   /** 测试连接：拿这三样发一次最小的请求 */
@@ -281,7 +283,10 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  * - POST  /settings/test  SettingsTestRequest → SettingsTestResponse（测试连接），见 types.ts。
  *   记一行 settings.test：通没通、用了多久、状态码或错误的类别；不记地址、模型、值
  */
-export function settingsRoutes({ read, current, test, closing }: SettingsApi, logger: Logger) {
+export function settingsRoutes(
+  { read, names, current, test, closing }: SettingsApi,
+  logger: Logger,
+) {
   const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
   /** 读请求体里的 values；不是 { values: { … } } 时为 undefined */
@@ -300,7 +305,7 @@ export function settingsRoutes({ read, current, test, closing }: SettingsApi, lo
   );
   const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
   return new Hono()
-    .get('/settings', (c) => c.json<SettingsResponse>(read()))
+    .get('/settings', async (c) => c.json<SettingsResponse>(await read()))
     .patch('/settings', tooLarge, async (c) => {
       if (closing()) return leaving(c);
       const values = await valuesOf(c);
@@ -335,7 +340,7 @@ export function settingsRoutes({ read, current, test, closing }: SettingsApi, lo
         const { changed, restored } = result.change;
         logger.info({ changed, restored }, 'settings.changed');
       }
-      return c.json<SettingsPatchResponse>({ items: settingItems(current) });
+      return c.json<SettingsPatchResponse>({ items: settingItems(current, await names()) });
     })
     .post('/settings/test', tooLarge, async (c) => {
       if (closing()) return leaving(c);

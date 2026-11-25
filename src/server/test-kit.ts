@@ -36,7 +36,7 @@ import {
   type ModelOptions,
 } from './settings/runtime.js';
 import type { Settings } from './settings/settings.js';
-import { settingsResponse, type ServiceRows } from './settings/view.js';
+import { settingsResponse, telegramNames, type ServiceRows } from './settings/view.js';
 import type { LiveSnapshot, ServiceStatus, SettingsTool, StartupItem } from './types.js';
 import { createViews } from './views.js';
 import { openWebState } from './web-state.js';
@@ -126,7 +126,7 @@ export async function testService({
   status?: () => ServiceStatus;
   /** 助手的显示名 */
   name?: string;
-  /** 启动了 Telegram 时它的唤醒词；不给时当作没启动 */
+  /** 启动了 Telegram 时它的唤醒词（给了设置时以设置里的为准）；不给时当作没启动 */
   telegram?: { wakeWords: readonly string[] };
   /** 逐字片段攒多久 */
   delayMs?: number;
@@ -252,11 +252,15 @@ export async function testService({
   });
   // 网页会话的发言人：给了设置时取它当时的值
   const webAuthor = settings ? () => settings.current.values().LUOLI_WEB_NAME : () => author;
+  // 启动了 Telegram 时的唤醒词：给了设置时取它当时的值
+  const wakeWords = settings
+    ? () => settings.current.values().LUOLI_WAKE_WORDS
+    : () => telegram?.wakeWords ?? [];
   const service = createStatus({
     startedAt: new Date('2026-11-08T00:00:00.000Z'),
     name: settings ? () => settings.current.values().LUOLI_NAME : () => name,
     webAuthor,
-    telegram,
+    telegram: telegram && { wakeWords },
     lastReply: () => live.lastReply,
   });
   const statusOf = status ?? service.status;
@@ -317,8 +321,17 @@ export async function testService({
   }
   // 核心服务正在退出（PATCH /api/settings 回 503）：测试里用 closing() 拨
   let leaving = false;
+  // 白名单里 id 的名称：照服务的接法从（没包过的）存储里读
+  const names = () => telegramNames(storage, logger);
   if (settings) {
-    announceSettings({ settings: settings.current, events, status: statusOf, logger });
+    announceSettings({
+      settings: settings.current,
+      events,
+      status: statusOf,
+      names,
+      telegram: telegram !== undefined,
+      logger,
+    });
   }
   const app = createApp({
     port: testPort,
@@ -338,7 +351,9 @@ export async function testService({
           tools: settings.tools ?? [],
           services: settings.services ?? [],
           requestsToday: settings.requestsToday ?? (() => 0),
+          names,
         }),
+      names,
       current: settings.current,
       // 测试连接不经请求记录
       test: createConnectionTest({

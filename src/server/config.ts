@@ -4,13 +4,13 @@ import { defaultPersonaPath } from '../core/index.js';
 import { dataPaths, type Env } from '../shared/config.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import { hostname } from './listen.js';
-import { unitMs } from './settings/definitions.js';
 import {
   readSettingsFile,
   removeStaleTemps,
   settingsFilePath,
   type SettingsFileRead,
 } from './settings/file.js';
+import { telegramSettings } from './settings/runtime.js';
 import { createSettings, issueLine, resolveSettings, type Settings } from './settings/settings.js';
 import type { StartupItem } from './types.js';
 
@@ -23,8 +23,8 @@ const defaultTelegramApiUrl = 'https://api.telegram.org';
 /**
  * 洛璃服务的配置。设置（ADR-0016，见 settings/definitions.ts）由默认值、环境变量、设置文件三层合并而来；
  * 启动项（端口、各个路径、LUOLI_WEB、Bot token、Bot API 地址、人设文件）只来自环境变量。
- * 运行中能改的设置（模型、回复类、请求记录、两个名称）不在这里：用到它们的地方都在用到时从当前的设置
- * （settings）取。这里的设置是启动时的值，只给启动时就拿走、还不能在运行中改的那几样用（Telegram）
+ * 设置都能在运行中改，不在这里：用到它们的地方都在用到时从当前的设置（settings）取。Telegram 前端的
+ * 九样也是，经 telegram.settings 现取
  */
 export type ServerConfig = {
   /** 数据库文件，LUOLI_DB，默认 data/luoli.db */
@@ -43,7 +43,10 @@ export type ServerConfig = {
    * 只影响面板的显示（名字、消息里提到她时的高亮），不改人设，也不改发给模型的内容
    */
   name: string;
-  /** Telegram 前端；没设 LUOLI_TELEGRAM_TOKEN 时为 undefined，不启动 Telegram */
+  /**
+   * Telegram 前端；没设 LUOLI_TELEGRAM_TOKEN 时为 undefined，不启动 Telegram。token、apiUrl 是启动项；
+   * settings 取当前设置里的九样，watch 在设置改了时通知
+   */
   telegram?: TelegramConfig;
   /**
    * 网页服务；LUOLI_WEB=off 时为 undefined。
@@ -154,16 +157,9 @@ export function parseServerConfig(
   const telegram: TelegramConfig | undefined = token
     ? {
         token,
-        chats: new Set(values.LUOLI_TELEGRAM_CHATS),
-        users: new Set(values.LUOLI_TELEGRAM_USERS),
-        wakeWords: [...values.LUOLI_WAKE_WORDS],
-        errorText: values.LUOLI_TELEGRAM_ERROR_TEXT,
-        staleMs: values.LUOLI_TELEGRAM_STALE_MINUTES * unitMs.minutes,
         apiUrl,
-        rich: values.LUOLI_TELEGRAM_RICH,
-        usage: values.LUOLI_TELEGRAM_USAGE,
-        waitMs: values.LUOLI_TELEGRAM_WAIT_SECONDS * unitMs.seconds,
-        maxWaitMs: values.LUOLI_TELEGRAM_MAX_WAIT_SECONDS * unitMs.seconds,
+        settings: telegramSettings(settings),
+        watch: (listener) => settings.subscribe(() => listener()),
       }
     : undefined;
 

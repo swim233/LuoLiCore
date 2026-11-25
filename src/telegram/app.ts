@@ -112,16 +112,10 @@ export async function startTelegram({
     albumOf: (raw) => adapter.takeAlbum(raw),
     logger,
     bot: () => ({ id: adapter.botUserId, username: username() }),
-    chats: config.chats,
-    users: config.users,
-    wakeWords: config.wakeWords,
-    errorText: config.errorText,
-    staleMs: config.staleMs,
-    rich: config.rich,
-    usage: config.usage,
+    // 九样设置运行中能改（ADR-0016）：用到时现取
+    settings: config.settings,
     now,
     typingIntervalMs,
-    wait: { idleMs: config.waitMs, maxMs: config.maxWaitMs },
     onRound,
   });
 
@@ -136,12 +130,11 @@ export async function startTelegram({
   chat.onSlashCommand((event) => handle(event.raw));
 
   await chat.initialize();
+  // 设置改了时现取一次（看得到富文本由关改成开）；停下时取消
+  const unwatch = config.watch?.(() => bot.settingsChanged());
+  const { chats, users } = config.settings();
   logger.info(
-    {
-      botUserId: adapter.botUserId,
-      chats: config.chats.size,
-      users: config.users.size,
-    },
+    { botUserId: adapter.botUserId, chats: chats.size, users: users.size },
     'telegram.start',
   );
   // 登记指令菜单：每次启动一次，不拖住启动；失败（网络、token）只记日志，不重试
@@ -181,6 +174,7 @@ export async function startTelegram({
       };
     },
     async stop(): Promise<void> {
+      unwatch?.();
       await chat.shutdown();
       await bot.close();
       logger.info({}, 'telegram.stop');

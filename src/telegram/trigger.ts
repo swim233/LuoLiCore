@@ -11,7 +11,7 @@ export type BotIdentity = { id?: string; username?: string };
  */
 export function isTriggered(
   raw: TelegramRaw,
-  { bot, wakeWords }: { bot: BotIdentity; wakeWords: string[] },
+  { bot, wakeWords }: { bot: BotIdentity; wakeWords: readonly string[] },
 ): boolean {
   if (raw.chat.type === 'private') return true;
   const { text, mentions } = readable(raw);
@@ -53,7 +53,7 @@ function repliesToBot(raw: TelegramRaw, bot: BotIdentity): boolean {
   return !(raw.is_topic_message && replied.message_id === raw.message_thread_id);
 }
 
-function hasWakeWord(text: string | undefined, wakeWords: string[]): boolean {
+function hasWakeWord(text: string | undefined, wakeWords: readonly string[]): boolean {
   if (!text) return false;
   const lower = text.toLowerCase();
   return wakeWords.some((word) => lower.includes(word));

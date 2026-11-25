@@ -234,13 +234,12 @@ export function definitionOf(name: SettingName): SettingDefinition {
 
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
- * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、not-live、
- * type、comma 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时
+ * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、type、comma
+ * 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时
  */
 export type SettingProblem =
   | { code: 'unknown' }
   | { code: 'startup' }
-  | { code: 'not-live' }
   | { code: 'not-testable' }
   | { code: 'type' }
   | { code: 'comma' }
@@ -264,8 +263,6 @@ export function problemText(problem: SettingProblem): string {
       return '不认识的项';
     case 'startup':
       return '是启动项，不可在运行中修改';
-    case 'not-live':
-      return '尚不可在运行中修改';
     case 'not-testable':
       return '测试连接仅可指定接口地址、API key、模型';
     case 'type':
@@ -337,6 +334,20 @@ export function rawFromValue(
 export function normalizeRaw(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/**
+ * 规范的写法（写进设置文件、比较有没有变化时用）：先规整（见 normalizeRaw）；两种列表再换成解析以后的
+ * 样子（id 去掉前导零等、去重；唤醒词去掉首尾空白、转小写、去掉空的），用逗号连起来。
+ * 未设置（空的，含规范以后一项都没有的列表）是 undefined；不合规的照规整过的原样
+ */
+export function canonicalRaw(name: SettingName, raw: string | undefined): string | undefined {
+  const normalized = normalizeRaw(raw);
+  if (normalized === undefined) return undefined;
+  const { kind } = definitionOf(name);
+  if (kind !== 'ids' && kind !== 'words') return normalized;
+  const parsed = parseSetting(name, normalized);
+  return parsed.ok ? normalizeRaw((parsed.value as readonly string[]).join(',')) : normalized;
 }
 
 // 控制字符（含换行、制表符）和 Unicode 的行、段分隔符

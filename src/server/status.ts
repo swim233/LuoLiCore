@@ -3,7 +3,7 @@ import type { LastReply, ServiceStatus } from './types.js';
 
 /**
  * 洛璃服务的状态（ServiceStatus）：启动时间、Telegram 的连接、助手的名字与唤醒词、网页会话发言人的名字、上次回复。
- * Telegram 启动好之后用 attachTelegram 接上，之后每次都从它读此刻的连接。两个名字每次都取当时的
+ * Telegram 启动好之后用 attachTelegram 接上，之后每次都从它读此刻的连接。两个名字、唤醒词每次都取当时的
  * （运行中能改，ADR-0016）
  */
 export function createStatus({
@@ -19,8 +19,8 @@ export function createStatus({
   name: () => string;
   /** 网页会话里发言人此刻的名字（LUOLI_WEB_NAME）；没开网页服务时没有人读状态，给空串 */
   webAuthor: () => string;
-  /** 启动了 Telegram 时：它的唤醒词；没启动时不给 */
-  telegram?: { wakeWords: readonly string[] };
+  /** 启动了 Telegram 时：它此刻的唤醒词；没启动时不给（状态里的唤醒词是空的） */
+  telegram?: { wakeWords: () => readonly string[] };
   /** 上次回复（见 live.lastReply） */
   lastReply: () => LastReply | undefined;
   now?: () => Date;
@@ -41,7 +41,7 @@ export function createStatus({
         },
         assistant: {
           name: name(),
-          wakeWords: [...(telegram?.wakeWords ?? [])],
+          wakeWords: [...(telegram?.wakeWords() ?? [])],
           ...(current?.username ? { username: current.username } : {}),
         },
         web: { author: webAuthor() },

@@ -16,6 +16,7 @@ import {
 } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import { startFakeTelegram, type Delivered } from '../../telegram/fake-api.js';
+import type { TelegramSettings } from '../../telegram/config.js';
 import { layerFor, serving } from '../monitors/test-monitors.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testService } from '../test-kit.js';
@@ -1722,21 +1723,21 @@ async function withTelegram(
   const api = await startFakeTelegram();
   cleanups.push(() => api.close());
   const { logger, entries } = recordingLogger();
+  // 运行中能改的设置：测试改它的字段就是「改设置」
+  const settings: TelegramSettings = {
+    chats: new Set([String(group.id)]),
+    // 私聊只允许 Alice
+    users: new Set([String(aliceUser.id)]),
+    wakeWords: ['nori'],
+    errorText: '（出了点问题）',
+    staleMs: 60 * 60_000,
+    rich: true,
+    usage: true,
+    waitMs: wait.idleMs,
+    maxWaitMs: wait.maxMs,
+  };
   const telegram = await startTelegramFrontend({
-    config: {
-      token,
-      apiUrl: api.url,
-      chats: new Set([String(group.id)]),
-      // 私聊只允许 Alice
-      users: new Set([String(aliceUser.id)]),
-      wakeWords: ['nori'],
-      errorText: '（出了点问题）',
-      staleMs: 60 * 60_000,
-      rich: true,
-      usage: true,
-      waitMs: wait.idleMs,
-      maxWaitMs: wait.maxMs,
-    },
+    config: { token, apiUrl: api.url, settings: () => settings },
     sessions: s.sessions!,
     storage: s.observed,
     logger,
@@ -1763,6 +1764,7 @@ async function withTelegram(
     api,
     telegram,
     entries,
+    settings,
     /** 群对应的会话：群里有消息记下之后才有 */
     conversationOf: (chat: TelegramChat) =>
       poll(
@@ -2084,6 +2086,34 @@ describe('到点进 Telegram', () => {
     expect(t.api.calls.map((call) => call.method).filter(isSend)).toEqual([]);
     expect(t.api.calls.map((call) => call.method)).not.toContain('sendChatAction');
     expect(s.lives().filter((event) => event.type === 'wait')).toEqual([]);
+  });
+
+  it('运行中把群移出白名单（ADR-0016）：之后任务到点时取消，不写事件、不回复', async () => {
+    const model = scripted(answer('不该出现'));
+    const s = await setup(model);
+    const t = await withTelegram(s);
+    const id = await s.observed.createConversation({
+      platform: 'telegram',
+      platformConversationId: String(group.id),
+      title: '读书会',
+    });
+    await s.run(
+      'create_task',
+      { action: '提醒一下', kind: 'once', at: '2026-11-09 21:31' },
+      { conversationId: id, triggers: [trigger(bob, 'm-src')] },
+    );
+    s.tasks.start();
+    await s.tasks.settled();
+
+    // 建任务时在白名单里，到点之前被移出
+    t.settings.chats = new Set();
+    await s.advance(minute);
+    await sleep(150);
+
+    expect(await kinds(s, id)).toEqual([]);
+    expect((await s.storage.listTasks()).map((task) => task.status)).toEqual(['cancelled']);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(t.api.calls.map((call) => call.method).filter(isSend)).toEqual([]);
   });
 
   it('兜底：问过以后白名单才变（不收的会话直接交给 bot）：不回复，只记一行日志（会话、任务、原因）', async () => {
