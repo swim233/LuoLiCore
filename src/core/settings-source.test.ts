@@ -490,6 +490,27 @@ describe('摘要：开始时取一份设置', () => {
     expect(second.doStreamCalls).toHaveLength(1);
     expect((await store.calls()).map((row) => row.model)).toEqual(['model-a', 'model-b']);
   });
+
+  it('summary.* 日志里的模型 id 和这次摘要实际用的一致：切段器先读到旧的、摘要开始时已换成新的', async () => {
+    const first = fixedReply('model-a', '摘要甲');
+    const second = fixedReply('model-b', '摘要乙');
+    const { conversation, source, store, entries } = setup({ settings: settingsWith(first) });
+    await conversation.append({ author: alice, text: '一' });
+
+    // 从这里起只有第一次读到 model-a（切段器开始时取日志字段），之后都是 model-b（摘要开始时取设置）
+    const before = source.current;
+    const after = { ...before, model: second };
+    let reads = 0;
+    Object.defineProperty(source, 'current', { get: () => (reads++ === 0 ? before : after) });
+    expect(await conversation.compact({ by: { name: 'Alice' } })).toBe('compacted');
+
+    expect([first.doStreamCalls.length, second.doStreamCalls.length]).toEqual([0, 1]);
+    expect((await store.calls()).map((row) => row.model)).toEqual(['model-b']);
+    const summaryLogs = entries.filter((entry) => entry.msg.startsWith('summary.'));
+    expect(summaryLogs.map((entry) => [entry.msg, entry.fields.modelId])).toEqual([
+      ['summary.end', 'model-b'],
+    ]);
+  });
 });
 
 describe('分段的四项：用到时现取', () => {

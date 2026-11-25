@@ -1,0 +1,289 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { installTools, type ToolDefinition } from '../../core/index.js';
+import type { Env } from '../../shared/config.js';
+import { parseServerConfig } from '../config.js';
+import { testService } from '../test-kit.js';
+import type { SettingsResponse, SettingsTestResponse } from '../types.js';
+import { readSettingsFile } from './file.js';
+
+// 测试用：假的 openai-compatible 模型服务（按主机名分），和照服务的接法装好的一套（设置文件在临时目录里，
+// 模型对象按当前的接口三项建、发给假的服务）。模型、请求记录、测试连接的测试共用
+
+/** 假的服务收到的一次请求 */
+export type EndpointCall = {
+  host: string;
+  path: string;
+  /** Authorization 请求头（没有 key 时为 null） */
+  authorization: string | null;
+  /** 请求体里的 model */
+  model: string;
+  body: Record<string, unknown>;
+  signal?: AbortSignal;
+};
+
+/** 一个主机的回应 */
+export type Route = (call: EndpointCall) => Response | Promise<Response>;
+
+/** 假的模型服务：按地址的主机名找回应，记下每次请求；没有登记的主机当作连不上 */
+export function fakeEndpoints(routes: Record<string, Route>) {
+  const calls: EndpointCall[] = [];
+  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const call: EndpointCall = {
+      host: url.host,
+      path: url.pathname,
+      authorization: new Headers(init?.headers).get('authorization'),
+      model: String(body.model),
+      body,
+      signal: init?.signal ?? undefined,
+    };
+    calls.push(call);
+    const route = routes[url.host];
+    if (!route) {
+      throw new TypeError('fetch failed', { cause: new Error(`connect ECONNREFUSED ${url.host}`) });
+    }
+    return route(call);
+  };
+  return { fetch: fetch as typeof globalThis.fetch, calls, routes };
+}
+
+const sseHeaders = { 'content-type': 'text/event-stream' };
+
+const chunk = (model: string, delta: object, finishReason: string | null = null) => ({
+  id: 'x',
+  object: 'chat.completion.chunk',
+  created: 0,
+  model,
+  choices: [{ index: 0, delta, finish_reason: finishReason }],
+});
+
+function sse(events: object[]): Response {
+  const text =
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n';
+  return new Response(text, { headers: sseHeaders });
+}
+
+/** 回答一段文字；model 是服务端报的模型名（默认照请求里的） */
+export function answer(call: EndpointCall, text: string, model = call.model): Response {
+  return sse([
+    chunk(model, { role: 'assistant', content: text }),
+    chunk(model, {}, 'stop'),
+    {
+      id: 'x',
+      object: 'chat.completion.chunk',
+      created: 0,
+      model,
+      choices: [],
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    },
+  ]);
+}
+
+/** 调一次工具 */
+export function callTool(call: EndpointCall, name: string, id: string): Response {
+  return sse([
+    chunk(call.model, {
+      role: 'assistant',
+      tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: '{}' } }],
+    }),
+    chunk(call.model, {}, 'tool_calls'),
+  ]);
+}
+
+/** 先调一次工具 name，看到工具结果以后回答 text */
+export function toolThenAnswer(name: string, text: string): Route {
+  let calls = 0;
+  return (call) => {
+    const messages = call.body.messages as Array<{ role: string }>;
+    return messages.at(-1)?.role === 'tool'
+      ? answer(call, text)
+      : callTool(call, name, `call-${++calls}`);
+  };
+}
+
+/** HTTP 错误；retry-after-ms 为 0，SDK 重试时不等待 */
+export function httpError(status: number, body: string): Response {
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'application/json', 'retry-after-ms': '0' },
+  });
+}
+
+/** 一直挂着，直到请求被中止（中止时响应体以中止原因出错） */
+export function hanging(call: EndpointCall): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      call.signal?.addEventListener('abort', () => controller.error(call.signal?.reason), {
+        once: true,
+      });
+    },
+  });
+  return new Response(body, { headers: sseHeaders });
+}
+
+/** 一个开关：open() 之前 wait() 一直等着 */
+export function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, wait: () => opened };
+}
+
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('等待超时');
+    await sleep(5);
+  }
+}
+
+/**
+ * 装一套：临时目录 dir 下，设置文件在单独的子目录 settingsDir 里（能单独改成只读），请求记录（requestLog 时）
+ * 是 dir 下的 requests.db（requestLog 给了路径时用它）；环境变量里默认是 a.test、model-a、keyA、不重试。
+ * 模型对象和测试连接都发给假的服务（routes）。连着一个 SSE 的面板，收到的事件按顺序记下（raw 是原文）。
+ * cleanup 关掉面板、请求记录、删临时目录
+ */
+export async function modelService({
+  env = {},
+  routes,
+  requestLog = false,
+  tools = [],
+  connectionTimeoutMs,
+  keyA = 'sk-key-a-0123456789',
+}: {
+  env?: Env;
+  routes: Record<string, Route>;
+  requestLog?: boolean | string;
+  tools?: ToolDefinition[];
+  connectionTimeoutMs?: number;
+  keyA?: string;
+}) {
+  const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-model-'));
+  const settingsDir = join(dir, 'settings');
+  mkdirSync(settingsDir);
+  const path = join(settingsDir, 'settings.json');
+  const requestsPath = typeof requestLog === 'string' ? requestLog : join(dir, 'requests.db');
+  const parsed = parseServerConfig(
+    {
+      LUOLI_BASE_URL: 'http://a.test/v1',
+      LUOLI_MODEL: 'model-a',
+      LUOLI_API_KEY: keyA,
+      LUOLI_MAX_RETRIES: '0',
+      LUOLI_SETTINGS_FILE: path,
+      ...env,
+    },
+    { systemUser: () => 'alice', file: readSettingsFile(path) },
+  );
+  if (!parsed.ok) throw new Error(parsed.error);
+  const endpoints = fakeEndpoints(routes);
+  const service = await testService({
+    tools: installTools(tools, {}).tools,
+    settings: {
+      current: parsed.settings,
+      endpoint: endpoints.fetch,
+      ...(requestLog ? { requestLog: { path: requestsPath } } : {}),
+      connectionTimeoutMs,
+    },
+  });
+  const events = await panel(service.request);
+
+  const json = (method: string, url: string, body: unknown, init: RequestInit = {}) =>
+    service.request(url, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      ...init,
+    });
+  const patch = async (values: unknown) => {
+    const response = await json('PATCH', '/api/settings', { values });
+    const text = await response.text();
+    return { status: response.status, text, body: JSON.parse(text) as Record<string, unknown> };
+  };
+  const testConnection = async (values: unknown, init: RequestInit = {}) => {
+    const response = await json('POST', '/api/settings/test', { values }, init);
+    const text = await response.text();
+    return { status: response.status, text, body: JSON.parse(text) as SettingsTestResponse };
+  };
+  /** 发一条网页消息，把回复读完：会话 id 和流的原文 */
+  const send = async (text: string, conversationId?: string) => {
+    const response = await json('POST', '/api/chat', {
+      text,
+      ...(conversationId ? { conversationId } : {}),
+    });
+    const stream = await response.text();
+    return { conversationId: response.headers.get('x-conversation-id')!, stream, response };
+  };
+  const get = async () =>
+    (await (await service.request('/api/settings')).json()) as SettingsResponse;
+  const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
+  const fileContent = () => readSettingsFile(path);
+  const cleanup = async () => {
+    await events.close();
+    await service.requestLogging?.close();
+    chmodSync(settingsDir, 0o700);
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return {
+    service,
+    parsed,
+    endpoints,
+    dir,
+    settingsDir,
+    path,
+    fileContent,
+    requestsPath,
+    events,
+    patch,
+    testConnection,
+    send,
+    get,
+    logs,
+    cleanup,
+  };
+}
+
+/** 连上 SSE，在后台一直读，收到的事件按顺序记下 */
+async function panel(request: (path: string) => Response | Promise<Response>) {
+  const response = await request('/api/events');
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const received: Array<{ event: string; data: unknown; raw: string }> = [];
+  let buffer = '';
+  const reading = (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
+          const lines = buffer.slice(0, at).split('\n');
+          buffer = buffer.slice(at + 2);
+          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
+          const data = lines
+            .filter((line) => line.startsWith('data: '))
+            .map((line) => line.slice(6))
+            .join('\n');
+          if (event) received.push({ event, data: JSON.parse(data), raw: data });
+        }
+      }
+    } catch {
+      // 测试结束时取消
+    }
+  })();
+  await waitUntil(() => received.length > 0);
+  const of = (event: string) => received.filter((item) => item.event === event);
+  return {
+    received,
+    of,
+    close: async () => {
+      await reader.cancel().catch(() => {});
+      await reading;
+    },
+  };
+}

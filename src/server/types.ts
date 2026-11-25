@@ -864,8 +864,8 @@ export type SettingsResponse = {
  * 用默认值，不退回环境变量。请求体最多 64 KB。
  * 几项一起成败：都过了才写设置文件、生效（下一次回复起）、推 settings 事件（名称变了另推 status），回 200 和
  * SettingsPatchResponse；没有让任何一项变时同样回 200，什么都不做。有不过的回 400 和 SettingsPatchError
- * （带 problems），什么都不存。请求体不是 { values: { … } }、values 是空的：400，只有 error。写设置文件失败：
- * 500。核心服务正在退出：503
+ * （带 problems），什么都不存。请求体不是 { values: { … } }、values 是空的：400，只有 error。写设置文件失败、
+ * 要打开请求记录却打不开：500，什么都不存。核心服务正在退出：503
  */
 export type SettingsPatchRequest = { values: Record<string, SettingValue | null> };
 
@@ -873,10 +873,28 @@ export type SettingsPatchRequest = { values: Record<string, SettingValue | null>
 export type SettingsPatchResponse = { items: SettingItem[] };
 
 /**
+ * POST /api/settings/test 的请求体（测试连接）：写法同 PATCH，只收 LUOLI_BASE_URL、LUOLI_API_KEY、LUOLI_MODEL；
+ * 没送的项用当前的值，values 可以是空的（测当前的三项）。照 PATCH 的规矩校验（叠到当前的设置上看），不过的回
+ * 400 和 SettingsPatchError（带 problems；送了别的名字是 not-testable）。然后拿这三样发一次最小的请求（流式，
+ * 一条用户消息，没有 system、工具，不重试，最长 30 秒，客户端断开就中止），回 200 和 SettingsTestResponse。
+ * 不保存任何东西，不推事件。核心服务正在退出：503
+ */
+export type SettingsTestRequest = { values: Record<string, SettingValue | null> };
+
+/**
+ * 测试连接的结果：通了时 model 是服务端回的模型名（没回时是请求的那个）；不通时 error 是一句话（认出状态码时
+ * 带上它，服务说了原因时带上原因，密钥抹成 ***）。durationMs 是从发出到结束的毫秒数
+ */
+export type SettingsTestResponse =
+  | { ok: true; model: string; durationMs: number }
+  | { ok: false; durationMs: number; error: string };
+
+/**
  * 一项设置校验不过的原因的代号。面板认得的换成自己的说法，不认得的显示 text。
  * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、not-live（还不能在运行中改）、type（值的类型不对）、
- * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）
+ * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接时出现：not-testable
+ * （送了接口三项以外的名字）
  */
 export type SettingProblemCode =
   | 'required'
@@ -893,6 +911,7 @@ export type SettingProblemCode =
   | 'unknown'
   | 'startup'
   | 'not-live'
+  | 'not-testable'
   | 'type'
   | 'comma'
   | 'max-wait-order';

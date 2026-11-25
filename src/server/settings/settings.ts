@@ -179,15 +179,10 @@ export function issueLine(issue: SettingIssue | FileKeyIssue): string {
 }
 
 /**
- * 这一步还不能在运行中改的项（ADR-0016）：改它们时回 not-live，不存。设计里没有「存了、重启后才生效」，
- * 能存的必须马上生效。第 4 步放开模型和请求记录，第 5 步放开 Telegram，放开一组就从这里删掉一组
+ * 还不能在运行中改的项（ADR-0016）：改它们时回 not-live，不存。设计里没有「存了、重启后才生效」，
+ * 能存的必须马上生效。第 5 步放开 Telegram，放开一组就从这里删掉一组
  */
 export const notLiveYet: ReadonlySet<SettingName> = new Set<SettingName>([
-  'LUOLI_REQUEST_LOG',
-  'LUOLI_REQUEST_LOG_DAYS',
-  'LUOLI_BASE_URL',
-  'LUOLI_API_KEY',
-  'LUOLI_MODEL',
   'LUOLI_TELEGRAM_CHATS',
   'LUOLI_TELEGRAM_USERS',
   'LUOLI_WAKE_WORDS',
@@ -219,6 +214,10 @@ export type UpdateProblem = { name: string; problem: SettingProblem };
 export type UpdateResult =
   { ok: true; change?: SettingsChange } | { ok: false; problems: UpdateProblem[] };
 
+/** 只看不存（测试连接）的结果：ok 时 values 是把送来的叠到当前的设置上以后的值 */
+export type PreviewResult =
+  { ok: true; values: SettingValues } | { ok: false; problems: UpdateProblem[] };
+
 /** 写设置文件失败：内存里的设置没变。message 是系统给的原因（不带值） */
 export class SettingsWriteError extends Error {
   constructor(readonly cause: unknown) {
@@ -226,6 +225,34 @@ export class SettingsWriteError extends Error {
     this.name = 'SettingsWriteError';
   }
 }
+
+/**
+ * 生效之前要先做、可能失败的事没做成（如请求记录打不开）：什么都没存。reason 是给人看的一句
+ * （「请求记录打开失败」），message 是系统给的原因
+ */
+export class SettingsApplyError extends Error {
+  constructor(
+    readonly reason: string,
+    readonly cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'SettingsApplyError';
+  }
+}
+
+/**
+ * 一次修改带出来的副作用（打开、关闭请求记录，记下新的 API key……）：拿改完以后的值准备，返回生效、
+ * 放弃两个口子；和现在一样、没有要做的事时返回 undefined。准备失败抛 SettingsApplyError（别的错照原样
+ * 抛给 update 的调用方）
+ */
+export type SettingsEffect = (after: SettingValues) => PreparedEffect | undefined;
+
+/** 准备好的副作用：写好设置文件、换好内存以后生效；写文件失败、别的副作用准备失败时放弃 */
+export type PreparedEffect = {
+  /** 不抛错（出错由副作用自己记日志） */
+  commit(): Promise<void> | void;
+  abort(): void;
+};
 
 /**
  * 当前的设置：各项的原始值、解析好的值、来历。启动时定下来，运行中经 update 改（ADR-0016）；
@@ -245,16 +272,30 @@ export type Settings = {
    * 从设置文件里拿掉，退回环境变量里的值或默认值）。空字符串、空数组在设置文件里写成 ""，算未设置、
    * 用默认值，不退回环境变量。
    * 先校验（不认识的、启动项、还不能改的、类型、和启动时同一套解析，改完以后两项之间的约束），问题一次
-   * 列全，有一项不过就都不动；都过了才写设置文件、换掉内存里的、通知订阅的人。
-   * 修改一个一个做：校验、写文件、换内存在同一串里，同时来的两次都落得下，后一次看得到前一次的结果。
-   * 写文件失败时抛 SettingsWriteError，内存里的不变
+   * 列全，有一项不过就都不动；都过了才准备副作用（见 addEffect）、写设置文件、换掉内存里的、让副作用
+   * 生效、通知订阅的人。
+   * 修改一个一个做：从校验到生效在同一串里，同时来的两次都落得下，后一次看得到前一次的结果。
+   * 副作用准备失败时抛 SettingsApplyError，写文件失败时抛 SettingsWriteError；都是什么都没变
+   * （准备好的副作用已放弃）
    */
   update(values: Readonly<Record<string, unknown>>): Promise<UpdateResult>;
   /**
-   * 订阅成功的修改（内存已经换好之后，在修改的那一串里调用）。订阅者自己处理出错：它抛的错这里忽略，
-   * 不影响修改本身和别的订阅者。返回取消订阅的函数
+   * 只看不存：照 update 的规矩校验，把送来的叠到当前的设置上，给出叠好以后的值。only 是允许送的项，
+   * 别的名字（含不认识的）回 not-testable。不写文件、不换内存、不准备副作用、不通知
+   */
+  preview(values: Readonly<Record<string, unknown>>, only: readonly SettingName[]): PreviewResult;
+  /**
+   * 登记一个副作用：之后的每次修改都先用改完以后的值准备它（见 update）。按登记的先后准备、生效。
+   * 返回取消登记的函数
+   */
+  addEffect(effect: SettingsEffect): () => void;
+  /**
+   * 订阅成功的修改（内存已经换好、副作用生效以后，在修改的那一串里调用）。订阅者自己处理出错：
+   * 它抛的错这里忽略，不影响修改本身和别的订阅者。返回取消订阅的函数
    */
   subscribe(listener: (change: SettingsChange) => void): () => void;
+  /** 等已经排上的修改都做完（退出时，关请求记录之前） */
+  settled(): Promise<void>;
 };
 
 export function createSettings({
@@ -289,14 +330,28 @@ export function createSettings({
     Object.entries(file).flatMap(([key, value]) => (isSettingName(key) ? [[key, value]] : [])),
   );
   const listeners = new Set<(change: SettingsChange) => void>();
+  const effects: SettingsEffect[] = [];
   // 修改排成一串
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function apply(request: Readonly<Record<string, unknown>>): Promise<UpdateResult> {
+  /**
+   * 校验一次修改：逐项查（only 给了时别的名字回 not-testable），再看改完以后两项之间的约束。
+   * 过了时给出改完以后设置文件里的内容、合并好的各项、这次请求里动了哪几项
+   */
+  function check(
+    request: Readonly<Record<string, unknown>>,
+    only?: readonly SettingName[],
+  ):
+    | { ok: true; next: Map<SettingName, string>; items: SettingState[]; touched: SettingName[] }
+    | { ok: false; problems: UpdateProblem[] } {
     const problems: UpdateProblem[] = [];
     const next = new Map(saved);
     const touched: SettingName[] = [];
     for (const [key, value] of Object.entries(request)) {
+      if (only && !(isSettingName(key) && only.includes(key))) {
+        problems.push({ name: key, problem: { code: 'not-testable' } });
+        continue;
+      }
       if (!isSettingName(key)) {
         problems.push({
           name: key,
@@ -357,6 +412,13 @@ export function createSettings({
       }
     }
     if (problems.length > 0 || !resolved.ok) return { ok: false, problems };
+    return { ok: true, next, items: resolved.items, touched };
+  }
+
+  async function apply(request: Readonly<Record<string, unknown>>): Promise<UpdateResult> {
+    const checked = check(request);
+    if (!checked.ok) return checked;
+    const { next, touched } = checked;
 
     // 有没有变：和原来存的比（都按规整过的写法）
     const same = (name: SettingName) =>
@@ -366,15 +428,44 @@ export function createSettings({
     const restored = touched.filter((name) => !next.has(name) && saved.has(name));
     if (changed.length === 0 && restored.length === 0) return { ok: true };
 
+    // 先准备副作用（可能失败，如打开请求记录），再写文件，最后换内存、生效
+    const after = valuesOf(checked.items);
+    const prepared: PreparedEffect[] = [];
+    const abortAll = () => {
+      for (const effect of prepared.reverse()) {
+        try {
+          effect.abort();
+        } catch {
+          // 放弃时出错不影响别的（副作用自己记日志）
+        }
+      }
+    };
+    try {
+      for (const effect of effects) {
+        const ready = effect(after);
+        if (ready) prepared.push(ready);
+      }
+    } catch (error) {
+      abortAll();
+      throw error;
+    }
     try {
       await write(path, Object.fromEntries(next));
     } catch (error) {
+      abortAll();
       throw new SettingsWriteError(error);
     }
     const before = values;
     saved = next;
-    current = resolved.items;
-    values = valuesOf(current);
+    current = checked.items;
+    values = after;
+    for (const effect of prepared) {
+      try {
+        await effect.commit();
+      } catch {
+        // 生效不抛错（见 PreparedEffect）；万一抛了也不影响别的
+      }
+    }
     const change: SettingsChange = {
       changed: [...new Set(changed)],
       restored: [...new Set(restored)],
@@ -401,9 +492,27 @@ export function createSettings({
       queue = run.catch(() => {});
       return run;
     },
+    preview(request, only) {
+      const checked = check(request, only);
+      return checked.ok ? { ok: true, values: valuesOf(checked.items) } : checked;
+    },
+    addEffect(effect) {
+      effects.push(effect);
+      return () => {
+        const index = effects.indexOf(effect);
+        if (index >= 0) effects.splice(index, 1);
+      };
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    async settled() {
+      // 等的时候又排上了新的修改：接着等，直到排着的都做完
+      for (let tail = queue; ; tail = queue) {
+        await tail;
+        if (tail === queue) return;
+      }
     },
   };
 }

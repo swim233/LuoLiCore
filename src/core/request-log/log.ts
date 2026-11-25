@@ -86,6 +86,8 @@ export type RequestLog = {
    * 保留天数为 0 时什么也不删。只读时抛错。不碰文件存储
    */
   cleanup(options?: RequestCleanupOptions): Promise<RequestCleanup>;
+  /** 改保留天数（0 为永久），之后的清理按新的算；不清理，要清时另调 cleanup */
+  setRetentionDays(days: number): void;
   close(): void;
 };
 
@@ -144,10 +146,7 @@ const day = 24 * 60 * 60 * 1000;
 /** 打开请求记录的数据库（ADR-0008） */
 export function openRequestLog(options: RequestLogOptions): RequestLog {
   const { path, fileStore, readOnly = false } = options;
-  const retentionDays = options.retentionDays ?? 0;
-  if (!Number.isFinite(retentionDays) || retentionDays < 0) {
-    throw new RangeError(`保留天数须为不小于 0 的数：${retentionDays}`);
-  }
+  let retentionDays = checkRetentionDays(options.retentionDays ?? 0);
 
   const db = new DatabaseSync(path, { readOnly });
   try {
@@ -279,10 +278,21 @@ export function openRequestLog(options: RequestLogOptions): RequestLog {
       }
     },
 
+    setRetentionDays(days) {
+      retentionDays = checkRetentionDays(days);
+    },
+
     close() {
       if (db.isOpen) db.close();
     },
   };
+}
+
+function checkRetentionDays(days: number): number {
+  if (!Number.isFinite(days) || days < 0) {
+    throw new RangeError(`保留天数须为不小于 0 的数：${days}`);
+  }
+  return days;
 }
 
 function migrate(db: DatabaseSync): void {

@@ -6,6 +6,7 @@ import {
   createMemoryStore,
   createModel,
   createRequestRecorder,
+  createSecrets,
   defineTool,
   installTools,
   openRequestLog,
@@ -1047,5 +1048,98 @@ describe('记录器本身', () => {
     const [record] = await t.records();
 
     expect(record!.response).toEqual({ status: 200, text: '甲乙丙', finishReason: 'stop' });
+  });
+});
+
+describe('停止记录、会变的秘密', () => {
+  const context: RequestContext = {
+    conversationId: 'c1',
+    purpose: 'reply',
+    replyId: 'r1',
+    step: 1,
+    attempt: 1,
+    aborted: () => undefined,
+  };
+
+  function recorderWith(
+    handlers: Handler[],
+    secrets: Parameters<typeof createRequestRecorder>[0]['secrets'],
+  ) {
+    const { logger, entries } = recordingLogger();
+    const log = openRequestLog({
+      path: ':memory:',
+      fileStore: createMemoryFileStore(),
+      retentionDays: 0,
+    });
+    opened.push(log);
+    const server = fakeServer(...handlers);
+    const recorder = createRequestRecorder({ log, logger, secrets, fetch: server.fetch });
+    const send = () =>
+      withRequestContext(context, () =>
+        recorder.fetch('http://fake.test/v1/chat/completions', {
+          method: 'POST',
+          body: '{"model":"m","messages":[]}',
+        }),
+      );
+    return { recorder, send, log, server, entries };
+  }
+
+  it('stop 以后：新的请求照常发出、不记；停之前还没结束的请求结束时也不写；已经结束的写完', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const t = recorderWith(
+      [
+        answer('写完的'),
+        // 第二次：响应体等到 release 才读完
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                await held;
+                controller.enqueue(new TextEncoder().encode(sseText([chunk({}, 'stop')])));
+                controller.close();
+              },
+            }),
+            { headers: sseHeaders },
+          ),
+        answer('停了以后的'),
+      ],
+      [],
+    );
+
+    await (await t.send()).text();
+    const pending = await t.send();
+    await t.recorder.stop();
+    release();
+    await pending.text();
+    const later = await t.send();
+    await later.text();
+    await t.recorder.flush();
+
+    // 三次都发出去了，只有第一次记下了
+    expect(t.server.bodies).toHaveLength(3);
+    expect((await t.log.list()).map((item) => item.response.text)).toEqual(['写完的']);
+    expect(t.entries.filter((entry) => entry.msg === 'requests.write_failed')).toEqual([]);
+  });
+
+  it('给的是一份会变的秘密：后来记下的那一把也抹掉', async () => {
+    const secrets = createSecrets(['sk-old-0123456789']);
+    const echo = (key: string) =>
+      httpError(401, JSON.stringify({ error: { message: `bad key ${key}` } }));
+    const t = recorderWith([echo('sk-old-0123456789'), echo('sk-new-9876543210')], secrets);
+
+    await (await t.send()).text();
+    secrets.add('sk-new-9876543210');
+    await (await t.send()).text();
+    await t.recorder.flush();
+
+    const errors = (await t.log.list()).map((item) => item.response.error);
+    expect(errors).toHaveLength(2);
+    for (const error of errors) {
+      expect(error).toContain('bad key ***');
+      expect(error).not.toMatch(/sk-(old|new)/);
+    }
   });
 });

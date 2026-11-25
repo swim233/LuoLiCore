@@ -235,12 +235,13 @@ export function definitionOf(name: SettingName): SettingDefinition {
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
  * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、not-live、
- * type、comma 只出在运行中修改（PATCH /api/settings）时
+ * type、comma 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时
  */
 export type SettingProblem =
   | { code: 'unknown' }
   | { code: 'startup' }
   | { code: 'not-live' }
+  | { code: 'not-testable' }
   | { code: 'type' }
   | { code: 'comma' }
   | { code: 'max-wait-order' }
@@ -265,6 +266,8 @@ export function problemText(problem: SettingProblem): string {
       return '是启动项，不可在运行中修改';
     case 'not-live':
       return '尚不可在运行中修改';
+    case 'not-testable':
+      return '测试连接仅可指定接口地址、API key、模型';
     case 'type':
       return '值的类型有误';
     case 'comma':

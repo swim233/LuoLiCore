@@ -14,10 +14,43 @@ export function jsonEscapedForms(key: string): string[] {
 export function createRedactor(
   secrets: ReadonlyArray<string | undefined>,
 ): (text: string) => string {
-  const forms = secrets
-    .filter((secret): secret is string => Boolean(secret))
-    .flatMap(jsonEscapedForms)
-    // 长的在前：一个秘密是另一个的一部分时，先整段替换
-    .sort((a, b) => b.length - a.length);
-  return (text) => forms.reduce((result, form) => result.replaceAll(form, '***'), text);
+  const forms = formsOf(secrets);
+  return (text) => replaceForms(text, forms);
+}
+
+/**
+ * 一份只增不减的秘密：运行中换了 API key 以后，新旧两把都要抹（ADR-0016）。
+ * 用到它的地方每次都按此刻记着的全部来抹
+ */
+export type Secrets = {
+  /** 记下一个秘密；空的、记过的不管 */
+  add(secret: string | undefined): void;
+  /** 把文字里出现的、此刻记着的秘密（含 JSON 转义后的形式）都换成 `***` */
+  readonly redact: (text: string) => string;
+};
+
+export function createSecrets(initial: ReadonlyArray<string | undefined> = []): Secrets {
+  const known = new Set<string>();
+  let forms: string[] = [];
+  const add = (secret: string | undefined) => {
+    if (!secret || known.has(secret)) return;
+    known.add(secret);
+    forms = formsOf([...known]);
+  };
+  for (const secret of initial) add(secret);
+  return { add, redact: (text) => replaceForms(text, forms) };
+}
+
+function formsOf(secrets: ReadonlyArray<string | undefined>): string[] {
+  return (
+    secrets
+      .filter((secret): secret is string => Boolean(secret))
+      .flatMap(jsonEscapedForms)
+      // 长的在前：一个秘密是另一个的一部分时，先整段替换
+      .sort((a, b) => b.length - a.length)
+  );
+}
+
+function replaceForms(text: string, forms: readonly string[]): string {
+  return forms.reduce((result, form) => result.replaceAll(form, '***'), text);
 }

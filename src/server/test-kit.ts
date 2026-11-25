@@ -1,7 +1,8 @@
 import {
   createMemoryFileStore,
   createMemoryStorage,
-  createRedactor,
+  createModel,
+  createSecrets,
   installTools,
   type FileStore,
   type InstalledTool,
@@ -23,8 +24,17 @@ import { createStatus } from './status.js';
 import { createTaskService, type Clock, type TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
 import { toolSummaries } from './tool-summary.js';
+import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import { announceSettings } from './settings/announce.js';
-import { conversationSource } from './settings/runtime.js';
+import { createConnectionTest } from './settings/connection.js';
+import {
+  conversationSource,
+  followRequestLog,
+  modelCache,
+  trackApiKeys,
+  type Model,
+  type ModelOptions,
+} from './settings/runtime.js';
 import type { Settings } from './settings/settings.js';
 import { settingsResponse, type ServiceRows } from './settings/view.js';
 import type { LiveSnapshot, ServiceStatus, SettingsTool, StartupItem } from './types.js';
@@ -135,9 +145,14 @@ export async function testService({
   /** 监听（ADR-0014）：服务层与 feeds.db */
   monitors?: { layer: ServiceLayer; feeds: FeedsDb };
   /**
-   * 设置（ADR-0016），照服务的接法：给了时有设置的接口（读、改），改了推 settings 事件（名称变了另推
-   * status）；助手名称、发言人名称取它当时的值（name、author 不再用）；给了 model 时会话的回复类设置也从它取
-   * （经设置来源，maxRetries 不再用）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
+   * 设置（ADR-0016），照服务的接法：给了时有设置的接口（读、改、测试连接），改了推 settings 事件（名称变了
+   * 另推 status）；助手名称、发言人名称取它当时的值（name、author 不再用）；设置里的 API key 记进要抹掉的
+   * 秘密（和 secrets 同一份）。给了 model 或 endpoint 时会话的回复类设置也从它取（经设置来源，maxRetries
+   * 不再用）。
+   * endpoint 是假的模型服务（fetch）：给了时模型对象照服务的接法按当前的接口三项用 createModel 建（按三样
+   * 缓存），测试连接也发给它；没给时模型对象总是 model，测试连接不能用。requestLog 给了时照服务的接法打开
+   * 请求记录（开关、保留天数取设置，跟着设置切换），回复的请求经它那一层。connectionTimeoutMs 是测试连接的
+   * 时限（默认 30 秒）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
    */
   settings?: {
     current: Settings;
@@ -145,6 +160,9 @@ export async function testService({
     tools?: SettingsTool[];
     services?: ServiceRows;
     requestsToday?: (service: string) => number;
+    endpoint?: typeof globalThis.fetch;
+    requestLog?: { path: string };
+    connectionTimeoutMs?: number;
   };
 } = {}) {
   const { logger, entries } = recordingLogger();
@@ -180,7 +198,33 @@ export async function testService({
       ]
     : tools;
   const summarize = toolSummaries(installed);
-  const redact = createRedactor(secrets);
+  // 要抹掉的秘密：照服务的接法只有一份，设置里的 API key 也记进去
+  const secretSet = createSecrets(secrets);
+  if (settings) trackApiKeys(settings.current, secretSet);
+  const redact = secretSet.redact;
+  // 请求记录：照服务的接法打开，跟着设置切换
+  let requestLogging: RequestLogging | undefined;
+  if (settings?.requestLog) {
+    const values = settings.current.values();
+    requestLogging = openRequestLogging({
+      path: settings.requestLog.path,
+      state: { enabled: values.LUOLI_REQUEST_LOG, retentionDays: values.LUOLI_REQUEST_LOG_DAYS },
+      fileStore,
+      logger,
+      secrets: secretSet,
+      fetch: settings.endpoint,
+    });
+    followRequestLog(settings.current, requestLogging);
+  }
+  // 建过几个模型对象（按接口三项缓存，三样都没变时不重建）
+  let modelsBuilt = 0;
+  const endpoint = settings?.endpoint;
+  const models =
+    endpoint &&
+    modelCache((options: ModelOptions): Model => {
+      modelsBuilt++;
+      return createModel({ ...options, fetch: requestLogging?.fetch ?? endpoint });
+    });
   const views = createViews({
     storage,
     fileStore,
@@ -220,7 +264,7 @@ export async function testService({
   const observed = observeStorage(storage, relay.onChange);
   let sessions: Sessions | undefined;
   let chats: Chats | undefined;
-  if (model) {
+  if (model || models) {
     const opened = (): Sessions => sessions!;
     tasks = createTaskService({
       storage: observed,
@@ -248,9 +292,13 @@ export async function testService({
       fileStore,
       logger,
     };
+    const fixed = model;
     sessions = settings
-      ? createSessions({ ...shared, settings: conversationSource(settings.current, model) })
-      : createSessions({ ...shared, model, maxRetries });
+      ? createSessions({
+          ...shared,
+          settings: conversationSource(settings.current, models ?? (() => fixed!)),
+        })
+      : createSessions({ ...shared, model: fixed!, maxRetries });
     sessions.onReply(live.listener);
     chats = createChats({
       sessions,
@@ -292,6 +340,15 @@ export async function testService({
           requestsToday: settings.requestsToday ?? (() => 0),
         }),
       current: settings.current,
+      // 测试连接不经请求记录
+      test: createConnectionTest({
+        secrets: secretSet,
+        createModel: (options) => {
+          if (!endpoint) throw new Error('测试里没有给假的模型服务（settings.endpoint）');
+          return createModel({ ...options, fetch: endpoint });
+        },
+        timeoutMs: settings.connectionTimeoutMs,
+      }),
       closing: () => leaving,
     },
     chatHeartbeat: heartbeat,
@@ -314,6 +371,12 @@ export async function testService({
     tasks,
     entries,
     request,
+    /** 要抹掉的秘密（和服务里一样只有一份） */
+    secrets: secretSet,
+    /** 给了 settings.requestLog 时的请求记录（测试结束时关掉） */
+    requestLogging,
+    /** 按接口三项建过几个模型对象 */
+    modelsBuilt: () => modelsBuilt,
     /** 当作核心服务开始退出了（设置的修改回 503） */
     closing: () => {
       leaving = true;

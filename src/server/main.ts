@@ -4,7 +4,7 @@ import { plugins } from '../../plugins/index.js';
 import {
   createModel,
   createPromptFiles,
-  createRedactor,
+  createSecrets,
   openFileStore,
   openSqliteStorage,
   type RecentReply,
@@ -28,7 +28,13 @@ import { relayChanges } from './relay.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
-import { conversationSource } from './settings/runtime.js';
+import { createConnectionTest } from './settings/connection.js';
+import {
+  conversationSource,
+  followRequestLog,
+  modelCache,
+  trackApiKeys,
+} from './settings/runtime.js';
 import { describeServices, describeTools, settingsResponse } from './settings/view.js';
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
@@ -48,9 +54,14 @@ if (!parsed.ok) {
 }
 const { config, settings, startup } = parsed;
 const startedAt = new Date();
-// token 与 API key 写进日志前都会被抹掉；打到终端的错误同样先抹一遍
-const logger = createLogger(config.model, config.telegram ? [config.telegram.token] : []);
-const redact = createRedactor([config.telegram?.token, config.model.apiKey]);
+// 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，加上这次运行里见过的每一把 API key（启动时设置文件里、
+// 环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
+// 请求记录里的错误体、测试连接的失败原因、打到终端的话都按它此刻记着的抹
+const secrets = createSecrets([config.telegram?.token]);
+trackApiKeys(settings, secrets);
+const redact = secrets.redact;
+// 日志每行带的 host 跟着当前的模型地址
+const logger = createLogger({ baseURL: () => settings.values().LUOLI_BASE_URL!, redact });
 
 if (!config.telegram) console.error('没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram');
 
@@ -135,20 +146,24 @@ try {
 
 const fileStore = openFileStore(config.filesDir);
 
-// 请求记录：每次发给模型的请求原样记下（ADR-0008）；打不开时退出
+// 请求记录：每次发给模型的请求原样记下（ADR-0008）；启动时打不开就退出。运行中跟着设置开、关、改保留
+// 天数（ADR-0016）：要打开时先打开再存设置，打不开就不存
 let requestLogging: RequestLogging;
 try {
+  const values = settings.values();
   requestLogging = openRequestLogging({
-    config: config.requestLog,
+    path: config.requestsDbPath,
+    state: { enabled: values.LUOLI_REQUEST_LOG, retentionDays: values.LUOLI_REQUEST_LOG_DAYS },
     fileStore,
     logger,
-    secrets: [config.model.apiKey, config.telegram?.token],
+    secrets,
   });
 } catch (error) {
   console.error(redact((error as Error).message));
   storage.close();
   process.exit(1);
 }
+followRequestLog(settings, requestLogging);
 
 // 网页面板自己的状态（已读位置），只在开网页服务时打开。第一次建立时，现有会话以当时最后一条
 // 消息为已读；打不开时退出
@@ -238,11 +253,12 @@ const taskService = createTaskService({
 });
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
-// 一次摘要开始时取当时的一份，分段的四项用到时现取（ADR-0016）；模型对象这一步始终是启动时建的这一个
+// 一次摘要开始时取当时的一份，分段的四项用到时现取（ADR-0016）。模型对象按地址、key、模型缓存，变了才
+// 重建；provider 的 fetch 是请求记录那固定的一层，每次请求时看请求记录此刻开没开
 const sessions = createSessions({
   settings: conversationSource(
     settings,
-    createModel({ ...config.model, fetch: requestLogging.fetch }),
+    modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch })),
   ),
   prompts,
   tools: installed.tools,
@@ -324,6 +340,8 @@ if (config.web && events && views) {
           requestsToday: (name) => services.layer.requestsToday(name),
         }),
       current: settings,
+      // 测试连接不经请求记录（用全局的 fetch），也不经核心
+      test: createConnectionTest({ secrets, createModel }),
       closing: () => stopping,
     },
   });
@@ -387,7 +405,8 @@ const stop = async () => {
   webState?.close();
   // 服务层：会话都关了，不会再有调用
   await closeServices();
-  // 等已经开始的请求记录写完再关
+  // 进行中的设置修改做完（可能正在开、关请求记录），再等已经开始的请求记录写完、关掉
+  await settings.settled();
   await requestLogging.close();
   storage.close();
   logger.info({}, 'service.stop');

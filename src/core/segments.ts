@@ -29,6 +29,11 @@ export type Summarize = (request: {
   scope: SummaryScope;
   maxChars: number;
   abortSignal: AbortSignal;
+  /**
+   * 摘要取好这次用的设置时调用一次（在第一个 await 之前），给出这次摘要的日志字段（模型 id）：
+   * 之后的 summary.* 日志带上它们，和模型调用表里记的模型一致
+   */
+  started: (fields: object) => void;
 }) => Promise<{ text: string; usage?: Usage; stats: object }>;
 
 export type CompactOptions = {
@@ -204,6 +209,9 @@ export function createSegmenter({
         scope,
         maxChars: options().summaryMaxChars,
         abortSignal: signal,
+        started: (used) => {
+          fields = { ...fields, ...used };
+        },
       });
       const text = result.text.trim();
       if (!text) throw new Error('摘要为空');

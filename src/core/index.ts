@@ -9,6 +9,7 @@ export {
   type ReplyOptions,
 } from './conversation.js';
 export { editMessage } from './edit.js';
+export { errorKind } from './errors.js';
 export {
   createMemoryFileStore,
   isSupportedImage,
@@ -52,7 +53,7 @@ export {
   type RequestLogOptions,
   type RequestResponse,
 } from './request-log/log.js';
-export { createRedactor, jsonEscapedForms } from './redact.js';
+export { createRedactor, createSecrets, jsonEscapedForms, type Secrets } from './redact.js';
 export {
   createRequestRecorder,
   type RequestContext,

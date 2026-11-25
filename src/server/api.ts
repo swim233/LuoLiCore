@@ -23,11 +23,20 @@ import type {
   SettingsPatchError,
   SettingsPatchResponse,
   SettingsResponse,
+  SettingsTestResponse,
   TasksResponse,
   TodaySummary,
 } from './types.js';
+import type { ConnectionTest } from './settings/connection.js';
 import { problemText } from './settings/definitions.js';
-import { SettingsWriteError, type Settings, type UpdateResult } from './settings/settings.js';
+import { modelOptionsOf } from './settings/runtime.js';
+import {
+  SettingsApplyError,
+  SettingsWriteError,
+  type Settings,
+  type UpdateProblem,
+  type UpdateResult,
+} from './settings/settings.js';
 import { settingItems } from './settings/view.js';
 import { defaultMessages, maxMessages, type Views } from './views.js';
 
@@ -229,13 +238,15 @@ export function taskRoutes({ tasks, views }: { tasks: Pick<TaskService, 'cancel'
   });
 }
 
-/** 设置的接口要用的：读整份的内容、当前的设置（改它）、核心服务是不是正在退出 */
+/** 设置的接口要用的：读整份的内容、当前的设置（改它）、测试连接、核心服务是不是正在退出 */
 export type SettingsApi = {
   /** GET 的内容（设置取当时的，服务今天的请求数现取） */
   read: () => SettingsResponse;
-  /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推 */
-  current: Pick<Settings, 'update' | 'items' | 'defaultOf'>;
-  /** 核心服务正在退出：PATCH 回 503 */
+  /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推。测试连接只看不存 */
+  current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf'>;
+  /** 测试连接：拿这三样发一次最小的请求 */
+  test: ConnectionTest;
+  /** 核心服务正在退出：PATCH、测试连接回 503 */
   closing: () => boolean;
 };
 
@@ -244,62 +255,112 @@ export const maxSettingsBody = 64 * 1024;
 
 const settingsBodyShape = '请求体有误，应为 { "values": { 名称: 值 } }';
 
+/** 测试连接能送的三项 */
+const connectionNames = ['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL'] as const;
+
+/** 不过的项写成接口里的样子：代号、说法和代号带的数 */
+function problemItems(problems: readonly UpdateProblem[]): SettingProblemItem[] {
+  return problems.map(({ name, problem }): SettingProblemItem => {
+    const { code, ...numbers } = problem;
+    return { name, code, text: problemText(problem), ...numbers };
+  });
+}
+
+/** 有几项不过（同一项有两个问题时算一项） */
+function problemCount(problems: readonly SettingProblemItem[]): number {
+  return new Set(problems.map((problem) => problem.name)).size;
+}
+
 /**
  * 设置的接口（挂在 /api 下，经过访问控制，ADR-0016）：
  * - GET   /settings  SettingsResponse（各项设置的值和来历、只读的启动项、工具、服务）
  * - PATCH /settings  SettingsPatchRequest → SettingsPatchResponse；出错是 SettingsPatchError，
  *   见 types.ts 的 SettingsPatchRequest。每次成功的修改记一行 settings.changed（改了的、恢复了的名字，
- *   不记值）；写设置文件失败记一行 settings.write_failed（系统给的原因）
+ *   不记值）；写设置文件失败记一行 settings.write_failed，要打开请求记录却打不开记一行
+ *   settings.apply_failed（都是系统给的原因）
+ * - POST  /settings/test  SettingsTestRequest → SettingsTestResponse（测试连接），见 types.ts。
+ *   记一行 settings.test：通没通、用了多久、状态码或错误的类别；不记地址、模型、值
  */
-export function settingsRoutes({ read, current, closing }: SettingsApi, logger: Logger) {
+export function settingsRoutes({ read, current, test, closing }: SettingsApi, logger: Logger) {
   const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
+  /** 读请求体里的 values；不是 { values: { … } } 时为 undefined */
+  const valuesOf = async (c: Context): Promise<Record<string, unknown> | undefined> => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return undefined;
+    }
+    const values = isObject(body) ? body.values : undefined;
+    return isObject(values) ? values : undefined;
+  };
+  const tooLarge = limitBody(maxSettingsBody, () =>
+    Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+  );
+  const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
   return new Hono()
     .get('/settings', (c) => c.json<SettingsResponse>(read()))
-    .patch(
-      '/settings',
-      limitBody(maxSettingsBody, () =>
-        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
-      ),
-      async (c) => {
-        if (closing()) return c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
-        let body: unknown;
-        try {
-          body = await c.req.json();
-        } catch {
-          return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
-        }
-        const values = isObject(body) ? body.values : undefined;
-        if (!isObject(values)) return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
-        if (Object.keys(values).length === 0) {
-          return c.json<SettingsPatchError>({ error: '未指定要修改的项' }, 400);
-        }
-        let result: UpdateResult;
-        try {
-          result = await current.update(values);
-        } catch (error) {
-          if (!(error instanceof SettingsWriteError)) throw error;
+    .patch('/settings', tooLarge, async (c) => {
+      if (closing()) return leaving(c);
+      const values = await valuesOf(c);
+      if (!values) return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
+      if (Object.keys(values).length === 0) {
+        return c.json<SettingsPatchError>({ error: '未指定要修改的项' }, 400);
+      }
+      // 读请求体期间开始退出了：不再排进修改（退出时等排上的修改做完再关请求记录）
+      if (closing()) return leaving(c);
+      let result: UpdateResult;
+      try {
+        result = await current.update(values);
+      } catch (error) {
+        if (error instanceof SettingsWriteError) {
           logger.error({ error: error.message }, 'settings.write_failed');
           return c.json<SettingsPatchError>({ error: '设置未保存：设置文件写入失败' }, 500);
         }
-        if (!result.ok) {
-          const problems = result.problems.map(({ name, problem }): SettingProblemItem => {
-            const { code, ...numbers } = problem;
-            return { name, code, text: problemText(problem), ...numbers };
-          });
-          const names = new Set(problems.map((problem) => problem.name)).size;
-          return c.json<SettingsPatchError>(
-            { error: `设置未保存：${names} 项有误`, problems },
-            400,
-          );
+        if (error instanceof SettingsApplyError) {
+          logger.error({ error: error.message }, 'settings.apply_failed');
+          return c.json<SettingsPatchError>({ error: `设置未保存：${error.reason}` }, 500);
         }
-        if (result.change) {
-          const { changed, restored } = result.change;
-          logger.info({ changed, restored }, 'settings.changed');
-        }
-        return c.json<SettingsPatchResponse>({ items: settingItems(current) });
-      },
-    );
+        throw error;
+      }
+      if (!result.ok) {
+        const problems = problemItems(result.problems);
+        return c.json<SettingsPatchError>(
+          { error: `设置未保存：${problemCount(problems)} 项有误`, problems },
+          400,
+        );
+      }
+      if (result.change) {
+        const { changed, restored } = result.change;
+        logger.info({ changed, restored }, 'settings.changed');
+      }
+      return c.json<SettingsPatchResponse>({ items: settingItems(current) });
+    })
+    .post('/settings/test', tooLarge, async (c) => {
+      if (closing()) return leaving(c);
+      const values = await valuesOf(c);
+      if (!values) return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
+      const checked = current.preview(values, connectionNames);
+      if (!checked.ok) {
+        const problems = problemItems(checked.problems);
+        return c.json<SettingsPatchError>(
+          { error: `未进行测试：${problemCount(problems)} 项有误`, problems },
+          400,
+        );
+      }
+      const result = await test({
+        ...modelOptionsOf(checked.values),
+        signal: c.req.raw.signal,
+      });
+      if (result.ok) {
+        logger.info({ ok: true, durationMs: result.durationMs }, 'settings.test');
+        return c.json<SettingsTestResponse>(result);
+      }
+      const { durationMs, error, statusCode, errorType } = result;
+      logger.info({ ok: false, durationMs, statusCode, errorType }, 'settings.test');
+      return c.json<SettingsTestResponse>({ ok: false, durationMs, error });
+    });
 }
 
 /** 参数校验失败：400，说明哪一项不对（只有参数名与原因，不回显值） */

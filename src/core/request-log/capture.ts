@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { errorKind } from '../errors.js';
 import type { Logger } from '../logger.js';
-import { createRedactor } from '../redact.js';
+import { createRedactor, type Secrets } from '../redact.js';
 import type { NewRequest, RequestLog, RequestResponse } from './log.js';
 import {
   collectResponse,
@@ -46,11 +46,16 @@ export type RequestRecorder = {
   fetch: typeof globalThis.fetch;
   /** 等已经开始的写入都完成；出错的写入只记日志，这里不抛 */
   flush(): Promise<void>;
+  /**
+   * 不再记：之后经它的请求照常发出、不记；还没结束的请求结束时也不写（关掉请求记录时，数据库随后就关）。
+   * 等已经开始的写入完成
+   */
+  stop(): Promise<void>;
 };
 
 /**
  * 记录器：包住 fetch，把带着说明的请求写进 log。secrets（API key 等）出现在 error 里时抹成 `***`，
- * 与日志同一套抹法
+ * 与日志同一套抹法；给的是一份会变的秘密（createSecrets）时，每次按它此刻记着的抹
  */
 export function createRequestRecorder({
   log,
@@ -60,14 +65,16 @@ export function createRequestRecorder({
 }: {
   log: Pick<RequestLog, 'record'>;
   logger: Logger;
-  secrets?: ReadonlyArray<string | undefined>;
+  secrets?: ReadonlyArray<string | undefined> | Pick<Secrets, 'redact'>;
   /** 实际发请求的 fetch，默认全局的；测试里换成假的服务端 */
   fetch?: typeof globalThis.fetch;
 }): RequestRecorder {
-  const redact = createRedactor(secrets);
+  const redact = 'redact' in secrets ? secrets.redact : createRedactor(secrets);
   const pending = new Set<Promise<void>>();
+  let stopped = false;
 
   const write = (request: NewRequest) => {
+    if (stopped) return;
     // 下一轮事件循环再写：拆请求体、算哈希不占用 SDK 读完这次响应的那一轮
     const promise = new Promise<void>((resolve) => setImmediate(resolve))
       .then(() => log.record(request))
@@ -88,7 +95,7 @@ export function createRequestRecorder({
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const context = requestContext.getStore();
     const body = init?.body;
-    if (!context || typeof body !== 'string') return baseFetch(input, init);
+    if (stopped || !context || typeof body !== 'string') return baseFetch(input, init);
 
     let capture: Capture | undefined;
     try {
@@ -106,10 +113,15 @@ export function createRequestRecorder({
     return capture ? capture.respond(response) : response;
   };
 
+  const flush = async () => {
+    while (pending.size > 0) await Promise.all(pending);
+  };
   return {
     fetch,
-    async flush() {
-      while (pending.size > 0) await Promise.all(pending);
+    flush,
+    async stop() {
+      stopped = true;
+      await flush();
     },
   };
 }

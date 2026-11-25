@@ -252,7 +252,7 @@ describe('PATCH /api/settings：校验', () => {
       LUOLI_FOO: 1,
       LUOLI_WEB_PORT: 8080,
       QWEATHER_KEY_ID: 'x',
-      LUOLI_MODEL: 'other-model',
+      LUOLI_TELEGRAM_RICH: false,
       LUOLI_KEEP_MESSAGES: '5',
       LUOLI_FIRST_CHUNK_TIMEOUT: 0,
       LUOLI_COMPRESS_TOKENS: 0,
@@ -267,7 +267,7 @@ describe('PATCH /api/settings：校验', () => {
         { name: 'LUOLI_FOO', code: 'unknown', text: '不认识的项' },
         { name: 'LUOLI_WEB_PORT', code: 'startup', text: '是启动项，不可在运行中修改' },
         { name: 'QWEATHER_KEY_ID', code: 'startup', text: '是启动项，不可在运行中修改' },
-        { name: 'LUOLI_MODEL', code: 'not-live', text: '尚不可在运行中修改' },
+        { name: 'LUOLI_TELEGRAM_RICH', code: 'not-live', text: '尚不可在运行中修改' },
         { name: 'LUOLI_KEEP_MESSAGES', code: 'type', text: '值的类型有误' },
         {
           name: 'LUOLI_FIRST_CHUNK_TIMEOUT',
@@ -288,16 +288,11 @@ describe('PATCH /api/settings：校验', () => {
     expect(logs('settings.changed')).toEqual([]);
   });
 
-  it('这一步不收的 14 项、启动项、不认识的名字都被拒绝，设置文件不变', async () => {
+  it('这一步不收的 Telegram 九项、启动项、不认识的名字都被拒绝，设置文件不变', async () => {
     const { patch, path } = await setup({ file: { LUOLI_NAME: '原来的' } });
     const before = readFileSync(path, 'utf8');
 
     const values: Record<string, unknown> = {
-      LUOLI_BASE_URL: 'https://other.example.com/v1',
-      LUOLI_API_KEY: 'sk-other',
-      LUOLI_MODEL: 'other',
-      LUOLI_REQUEST_LOG: false,
-      LUOLI_REQUEST_LOG_DAYS: 7,
       LUOLI_TELEGRAM_CHATS: ['-1001'],
       LUOLI_TELEGRAM_USERS: ['11'],
       LUOLI_WAKE_WORDS: ['nori'],

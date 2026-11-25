@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultPersonaPath } from '../core/index.js';
 import type { ConversationSettings } from '../core/index.js';
 import { loadServerConfig, parseServerConfig } from './config.js';
-import { conversationSource } from './settings/runtime.js';
+import { conversationSource, modelOptionsOf } from './settings/runtime.js';
 import type { SettingsFileRead } from './settings/file.js';
 
 const token = '123456:ABC-def_ghi';
@@ -45,10 +45,28 @@ function coreSettingsOf(result: ReturnType<typeof parse>) {
   if (!result.ok) throw new Error(result.error);
   const settings: Partial<ConversationSettings> = conversationSource(
     result.settings,
-    {} as ConversationSettings['model'],
+    () => ({}) as ConversationSettings['model'],
   )();
   delete settings.model;
   return settings;
+}
+
+/**
+ * 请求记录：数据库的路径（启动项）加上当前设置里的保留天数；开关是关时为 undefined。
+ * 开关和天数在运行中能改，从当前的设置取
+ */
+function requestLogOf(result: ReturnType<typeof parse>) {
+  if (!result.ok) throw new Error(result.error);
+  const values = result.settings.values();
+  return values.LUOLI_REQUEST_LOG
+    ? { path: result.config.requestsDbPath, retentionDays: values.LUOLI_REQUEST_LOG_DAYS }
+    : undefined;
+}
+
+/** 当前的接口三项（运行中能改，从当前的设置取） */
+function modelOf(result: ReturnType<typeof parse>) {
+  if (!result.ok) throw new Error(result.error);
+  return modelOptionsOf(result.settings.values());
 }
 
 /** 设置文件里有这些键（设置文件的路径照默认，在数据库所在目录下） */
@@ -70,16 +88,21 @@ describe('洛璃服务的配置', () => {
       },
     });
     expect(result.ok && result.config).toEqual({
-      model: { baseURL: 'https://api.example.com/v1', apiKey: undefined, modelId: 'some-model' },
       dbPath: 'data/luoli.db',
       filesDir: 'data/files',
       promptPath: undefined,
-      requestLog: { path: 'data/requests.db', retentionDays: 30 },
+      requestsDbPath: 'data/requests.db',
       name: '洛璃',
       telegram: undefined,
       web: { port: 7310, dbPath: 'data/web.db', author: 'alice' },
       feedsDbPath: 'data/feeds.db',
     });
+    expect(modelOf(result)).toEqual({
+      baseURL: 'https://api.example.com/v1',
+      apiKey: undefined,
+      modelId: 'some-model',
+    });
+    expect(requestLogOf(result)).toEqual({ path: 'data/requests.db', retentionDays: 30 });
   });
 
   it('LUOLI_FEEDS_DB：服务自己的 feeds.db 的路径，默认在数据库所在目录下；空的按没设', () => {
@@ -274,27 +297,27 @@ describe('请求记录', () => {
       { LUOLI_REQUEST_LOG: 'on' },
     ]) {
       const result = parse(env);
-      expect(result.ok && result.config.requestLog).toEqual({
+      expect(requestLogOf(result)).toEqual({
         path: 'data/requests.db',
         retentionDays: 30,
       });
     }
     const moved = parse({ LUOLI_DB: '/srv/luoli/main.db' });
-    expect(moved.ok && moved.config.requestLog?.path).toBe('/srv/luoli/requests.db');
+    expect(requestLogOf(moved)?.path).toBe('/srv/luoli/requests.db');
   });
 
   it('LUOLI_REQUESTS_DB 改路径；LUOLI_REQUEST_LOG_DAYS 是非负整数，0 为永久', () => {
     const result = parse({ LUOLI_REQUESTS_DB: 'logs/r.db', LUOLI_REQUEST_LOG_DAYS: '0' });
-    expect(result.ok && result.config.requestLog).toEqual({ path: 'logs/r.db', retentionDays: 0 });
+    expect(requestLogOf(result)).toEqual({ path: 'logs/r.db', retentionDays: 0 });
     const week = parse({ LUOLI_REQUEST_LOG_DAYS: '7' });
-    expect(week.ok && week.config.requestLog?.retentionDays).toBe(7);
+    expect(requestLogOf(week)?.retentionDays).toBe(7);
     const most = parse({ LUOLI_REQUEST_LOG_DAYS: '36500' });
-    expect(most.ok && most.config.requestLog?.retentionDays).toBe(36500);
+    expect(requestLogOf(most)?.retentionDays).toBe(36500);
   });
 
   it('LUOLI_REQUEST_LOG=off 时关闭', () => {
     const result = parse({ LUOLI_REQUEST_LOG: 'off' });
-    expect(result.ok && result.config.requestLog).toBeUndefined();
+    expect(requestLogOf(result)).toBeUndefined();
   });
 
   it('不合法的值报错', () => {
@@ -470,7 +493,7 @@ describe('设置文件叠在环境变量上面', () => {
     });
     // 设置文件里写开关的 on，能盖过环境变量里的 off
     const on = parse({ LUOLI_REQUEST_LOG: 'off' }, { LUOLI_REQUEST_LOG: 'on' });
-    expect(on.ok && on.config.requestLog).toEqual({ path: 'data/requests.db', retentionDays: 30 });
+    expect(requestLogOf(on)).toEqual({ path: 'data/requests.db', retentionDays: 30 });
   });
 
   it('设置文件里的空字符串是「未设置」：用默认值，不退回环境变量（清除 API key、把白名单删空）', () => {
@@ -483,7 +506,7 @@ describe('设置文件叠在环境变量上面', () => {
       { LUOLI_API_KEY: '', LUOLI_TELEGRAM_CHATS: '  ' },
     );
 
-    expect(result.ok && result.config.model.apiKey).toBeUndefined();
+    expect(modelOf(result).apiKey).toBeUndefined();
     expect(result.ok && [...result.config.telegram!.chats]).toEqual([]);
     expect(stateOf(result, 'LUOLI_API_KEY')).toEqual({
       name: 'LUOLI_API_KEY',
@@ -511,7 +534,7 @@ describe('设置文件叠在环境变量上面', () => {
         },
       },
     );
-    expect(result.ok && result.config.model).toEqual({
+    expect(modelOf(result)).toEqual({
       baseURL: 'http://127.0.0.1:9/v1',
       apiKey: undefined,
       modelId: 'm',

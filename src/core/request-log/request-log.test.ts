@@ -600,6 +600,27 @@ describe('清理', () => {
     );
   });
 
+  it('改保留天数：之后的清理按新的算；改成 0 什么也不删；不合规的不改', async () => {
+    const { log, path } = await setup({ retentionDays: 0 });
+    await log.record(request({ startedAt: '2026-10-01T00:00:00.000Z' }));
+    await log.record(request({ startedAt: '2026-11-25T00:00:00.000Z' }));
+    expect(await log.cleanup({ now })).toEqual({ requests: 0, contents: 0 });
+
+    log.setRetentionDays(30);
+    expect((await log.cleanup({ now })).requests).toBe(1);
+    expect(rows(path, 'requests')).toBe(1);
+
+    expect(() => log.setRetentionDays(-1)).toThrow('保留天数');
+    log.setRetentionDays(0);
+    expect(await log.cleanup({ now: new Date('2030-01-01T00:00:00.000Z') })).toEqual({
+      requests: 0,
+      contents: 0,
+    });
+    log.setRetentionDays(1);
+    expect((await log.cleanup({ now })).requests).toBe(1);
+    expect(rows(path, 'requests')).toBe(0);
+  });
+
   it('分批清理：多批删得与一次删的一样；跨批共用的内容在最后一个引用它的请求删掉后才删', async () => {
     const { log, path } = await setup({ retentionDays: 30 });
     // 7 条过期请求，同一段对话逐条变长：前一条的消息都被后一条引用

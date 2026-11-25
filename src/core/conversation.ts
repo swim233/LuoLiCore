@@ -508,9 +508,12 @@ export function createConversation({
     scope,
     maxChars,
     abortSignal,
+    started,
   }) => {
-    // 这次摘要用的设置：开始时（第一个 await 之前）取一份，期间再改也不影响这一次
+    // 这次摘要用的设置：开始时（第一个 await 之前）取一份，期间再改也不影响这一次。
+    // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）
     const settings = current();
+    started({ modelId: settings.model.modelId });
     // 一次摘要读一次提示词，system 与摘要指令来自同一份。读到有错时直接抛出：
     // 切段那边按摘要失败处理；还没有发出请求，不记模型调用
     const texts = await prompts.load();
@@ -585,7 +588,7 @@ export function createConversation({
   const segmenter = createSegmenter({
     store,
     logger,
-    // 模型 id 取记日志那一刻的设置（给了设置来源时可能换过模型）
+    // 模型 id 取记日志那一刻的设置（给了设置来源时可能换过模型）；摘要开始以后换成摘要实际用的
     logFields: () => ({ conversationId, modelId: current().model.modelId }),
     // 分段的四项用到时现取
     options: () => current().segments,
@@ -970,13 +973,13 @@ export function createConversation({
           // 读一次提示词：这次的重试（SDK 内部的两类）与拒收图片后的恢复都用这一份，
           // 期间文件再变也不影响。读到有错时抛出，按失败处理
           const texts = await prompts.load();
-          const current = await store.currentSegment();
-          segment = current;
+          const currentSegment = await store.currentSegment();
+          segment = currentSegment;
           seq = await store.reserve();
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
-          const history = await store.list({ from: current.startSeq, before: seq });
-          const system = systemPrompt(texts, current);
-          const loop = () => toolLoop(texts.toolLimit, current.conversationTitle);
+          const history = await store.list({ from: currentSegment.startSeq, before: seq });
+          const system = systemPrompt(texts, currentSegment);
+          const loop = () => toolLoop(texts.toolLimit, currentSegment.conversationTitle);
           const first = call.stream(
             system,
             await toModelMessages(history, logFields, settings.toolHistoryChars),

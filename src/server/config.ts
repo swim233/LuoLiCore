@@ -1,6 +1,6 @@
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultPersonaPath, type ModelOptions } from '../core/index.js';
+import { defaultPersonaPath } from '../core/index.js';
 import { dataPaths, type Env } from '../shared/config.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import { hostname } from './listen.js';
@@ -23,12 +23,10 @@ const defaultTelegramApiUrl = 'https://api.telegram.org';
 /**
  * 洛璃服务的配置。设置（ADR-0016，见 settings/definitions.ts）由默认值、环境变量、设置文件三层合并而来；
  * 启动项（端口、各个路径、LUOLI_WEB、Bot token、Bot API 地址、人设文件）只来自环境变量。
- * 回复类的设置（重试、超时、步数、截短长度、分段）和两个名称运行中能改，不在这里：会话、状态、网页会话的
- * 发言人都在用到时从当前的设置（settings）取。这里的设置是启动时的值，只给启动时就拿走、还不能在运行中
- * 改的那几样用（模型、请求记录、Telegram）
+ * 运行中能改的设置（模型、回复类、请求记录、两个名称）不在这里：用到它们的地方都在用到时从当前的设置
+ * （settings）取。这里的设置是启动时的值，只给启动时就拿走、还不能在运行中改的那几样用（Telegram）
  */
 export type ServerConfig = {
-  model: ModelOptions;
   /** 数据库文件，LUOLI_DB，默认 data/luoli.db */
   dbPath: string;
   /** 图片等文件的目录，LUOLI_FILES_DIR，默认为数据库所在目录下的 files/ */
@@ -36,11 +34,10 @@ export type ServerConfig = {
   /** 人设文件，LUOLI_PROMPT；未设置时为 undefined，用仓库里的 prompts/system.md */
   promptPath?: string;
   /**
-   * 请求记录（ADR-0008），默认打开；LUOLI_REQUEST_LOG=off 时为 undefined。
-   * path：LUOLI_REQUESTS_DB，默认为数据库所在目录下的 requests.db；
-   * retentionDays：LUOLI_REQUEST_LOG_DAYS，默认 30，0 为永久保留，最多 36500（约 100 年）
+   * 请求记录（ADR-0008）的数据库：LUOLI_REQUESTS_DB，默认为数据库所在目录下的 requests.db。
+   * 开关（LUOLI_REQUEST_LOG）和保留天数（LUOLI_REQUEST_LOG_DAYS）是设置，运行中能改
    */
-  requestLog?: { path: string; retentionDays: number };
+  requestsDbPath: string;
   /**
    * 助手在网页面板上显示的名字：LUOLI_NAME，默认「洛璃」，启动时的值（运行中以 settings 为准）。
    * 只影响面板的显示（名字、消息里提到她时的高亮），不改人设，也不改发给模型的内容
@@ -173,17 +170,10 @@ export function parseServerConfig(
   const webDbPath = env.LUOLI_WEB_DB || join(dirname(dbPath), 'web.db');
   const feedsDbPath = env.LUOLI_FEEDS_DB || join(dirname(dbPath), 'feeds.db');
   const config: ServerConfig = {
-    model: {
-      baseURL: values.LUOLI_BASE_URL!,
-      apiKey: values.LUOLI_API_KEY,
-      modelId: values.LUOLI_MODEL!,
-    },
     dbPath,
     filesDir,
     promptPath: env.LUOLI_PROMPT || undefined,
-    requestLog: values.LUOLI_REQUEST_LOG
-      ? { path: requestsDbPath, retentionDays: values.LUOLI_REQUEST_LOG_DAYS }
-      : undefined,
+    requestsDbPath,
     name: values.LUOLI_NAME,
     telegram,
     web: web.port
