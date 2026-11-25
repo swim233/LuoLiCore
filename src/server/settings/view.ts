@@ -108,56 +108,63 @@ export function settingsResponse({
   requestsToday: (service: string) => number;
 }): SettingsResponse {
   return {
-    items: settings.items().map((state): SettingItem => {
-      const definition = definitionOf(state.name);
-      const { group, kind } = definition;
-      const required = 'required' in definition;
-      if (kind === 'secret') {
-        return {
-          name: state.name,
-          group,
-          kind,
-          source: state.source,
-          required,
-          set: state.raw !== undefined,
-          ...(state.fallback
-            ? { fallback: { source: state.fallback.source, set: state.fallback.raw !== undefined } }
-            : {}),
-        };
-      }
-      const value = apiValue(state.value);
-      const fallback = state.fallback && apiValue(state.fallback.value);
-      const defaultValue = apiValue(settings.defaultOf(state.name));
-      return {
-        name: state.name,
-        group,
-        kind,
-        source: state.source,
-        required,
-        ...(value !== undefined ? { value } : {}),
-        ...(defaultValue !== undefined ? { default: defaultValue } : {}),
-        ...(definition.kind === 'int'
-          ? {
-              min: definition.min,
-              ...(definition.max !== undefined ? { max: definition.max } : {}),
-            }
-          : {}),
-        ...(state.fallback
-          ? {
-              fallback: {
-                source: state.fallback.source,
-                ...(fallback !== undefined ? { value: fallback } : {}),
-              },
-            }
-          : {}),
-      };
-    }),
+    items: settingItems(settings),
     startup: [...startup],
     tools: [...tools],
     services: services.map((service) =>
       service.installed ? { ...service, requestsToday: requestsToday(service.name) } : service,
     ),
   };
+}
+
+/**
+ * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：密钥只给有没有设置
+ */
+export function settingItems(settings: Pick<Settings, 'items' | 'defaultOf'>): SettingItem[] {
+  return settings.items().map((state): SettingItem => {
+    const definition = definitionOf(state.name);
+    const { group, kind } = definition;
+    const required = 'required' in definition;
+    if (kind === 'secret') {
+      return {
+        name: state.name,
+        group,
+        kind,
+        source: state.source,
+        required,
+        set: state.raw !== undefined,
+        ...(state.fallback
+          ? { fallback: { source: state.fallback.source, set: state.fallback.raw !== undefined } }
+          : {}),
+      };
+    }
+    const value = apiValue(state.value);
+    const fallback = state.fallback && apiValue(state.fallback.value);
+    const defaultValue = apiValue(settings.defaultOf(state.name));
+    return {
+      name: state.name,
+      group,
+      kind,
+      source: state.source,
+      required,
+      ...(value !== undefined ? { value } : {}),
+      ...(defaultValue !== undefined ? { default: defaultValue } : {}),
+      ...(definition.kind === 'int'
+        ? {
+            min: definition.min,
+            ...(definition.max !== undefined ? { max: definition.max } : {}),
+          }
+        : {}),
+      ...(state.fallback
+        ? {
+            fallback: {
+              source: state.fallback.source,
+              ...(fallback !== undefined ? { value: fallback } : {}),
+            },
+          }
+        : {}),
+    };
+  });
 }
 
 /** 解析好的值换成接口里的写法（列表复制一份）；没有值时是 undefined */

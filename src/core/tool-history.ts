@@ -63,15 +63,19 @@ export function settleToolParts(parts: Part[]): Part[] {
  * 当次回复循环里的各步由 SDK 带着完整结果，不经过这里。
  * 带图片的结果：文字部分照上面处理，图片照样保留（发出时与当次回复一样以图片交给模型）；
  * 声明不保留（omit）时连同图片一起省略。消息 metadata 里标记为无法读取的图片换成「[图片无法读取]」。
- * 呈现函数出错时按默认处理；同一个调用（toolCallId）只报告一次，免得每次送模型都记日志
+ * 呈现函数出错时按默认处理；同一个调用（toolCallId）只报告一次，免得每次送模型都记日志。
+ * maxChars 每次给（ADR-0016：一次回复、一次摘要开始时取到的保留长度）
  */
 export function toolHistory(
   tools: readonly InstalledTool[],
+): (
+  message: Message,
   maxChars: number,
-): (message: Message, onRenderError: (tool: string, error: unknown) => void) => Message {
+  onRenderError: (tool: string, error: unknown) => void,
+) => Message {
   const declared = new Map(tools.map(({ definition }) => [definition.name, definition.history]));
   const reported = new Set<string>();
-  return (message, onRenderError) => {
+  return (message, maxChars, onRenderError) => {
     if (message.role !== 'assistant') return message;
     return {
       ...message,

@@ -11,7 +11,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readSettingsFile, settingsFilePath, writeSettingsFile } from './file.js';
+import { loadServerConfig } from '../config.js';
+import { readSettingsFile, removeStaleTemps, settingsFilePath, writeSettingsFile } from './file.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -82,6 +83,59 @@ describe('读设置文件', () => {
       expect(!denied.ok && denied.problem).toMatch(/^无法读取：.*EACCES/);
       expect(!denied.ok && denied.problem).not.toContain('sk-secret');
     }
+  });
+});
+
+describe('读设置文件：BOM、崩溃留下的临时文件', () => {
+  it('开头有 BOM（有的编辑器会加）时去掉再解析', () => {
+    const path = join(tempDir(), 'settings.json');
+    writeFileSync(path, '\uFEFF{"LUOLI_MAX_STEPS": "80"}');
+    expect(readSettingsFile(path)).toEqual({ ok: true, content: { LUOLI_MAX_STEPS: '80' } });
+  });
+
+  it('清掉同目录下 .{设置文件名}.*.tmp 这个样子的临时文件，别的不动', () => {
+    const dir = tempDir();
+    const path = join(dir, 'settings.json');
+    for (const name of [
+      '.settings.json.1b2c3d.tmp',
+      '.settings.json.old-uuid.tmp',
+      'settings.json',
+      '.settings.json.tmp',
+      '.other.json.1b2c.tmp',
+      'settings.json.1b2c.tmp',
+      '.settings.json.1b2c.bak',
+    ]) {
+      writeFileSync(join(dir, name), '{"LUOLI_API_KEY": "sk-leftover"}');
+    }
+
+    removeStaleTemps(path);
+
+    expect(readdirSync(dir).sort()).toEqual(
+      [
+        'settings.json',
+        '.settings.json.tmp',
+        '.other.json.1b2c.tmp',
+        'settings.json.1b2c.tmp',
+        '.settings.json.1b2c.bak',
+      ].sort(),
+    );
+    // 目录不存在时不出错
+    expect(() => removeStaleTemps(join(dir, 'none', 'settings.json'))).not.toThrow();
+  });
+
+  it('启动时（loadServerConfig）先清临时文件再读', () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, '.settings.json.abc.tmp'), '{}');
+    writeFileSync(join(dir, 'settings.json'), '{"LUOLI_NAME": "文件里的"}');
+
+    const result = loadServerConfig({
+      LUOLI_BASE_URL: 'https://api.example.com/v1',
+      LUOLI_MODEL: 'm',
+      LUOLI_DB: join(dir, 'luoli.db'),
+    });
+
+    expect(result.ok && result.settings.values().LUOLI_NAME).toBe('文件里的');
+    expect(readdirSync(dir)).toEqual(['settings.json']);
   });
 });
 

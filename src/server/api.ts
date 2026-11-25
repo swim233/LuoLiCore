@@ -2,6 +2,7 @@ import { zValidator } from '@hono/zod-validator';
 import { createUIMessageStreamResponse } from 'ai';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
+import type { Logger } from '../core/index.js';
 import { limitBody } from './body-limit.js';
 import { heartbeatMs } from './events.js';
 import { withHeartbeat } from './heartbeat.js';
@@ -18,10 +19,16 @@ import type {
   ConversationsResponse,
   ErrorResponse,
   MessagesResponse,
+  SettingProblemItem,
+  SettingsPatchError,
+  SettingsPatchResponse,
   SettingsResponse,
   TasksResponse,
   TodaySummary,
 } from './types.js';
+import { problemText } from './settings/definitions.js';
+import { SettingsWriteError, type Settings, type UpdateResult } from './settings/settings.js';
+import { settingItems } from './settings/view.js';
 import { defaultMessages, maxMessages, type Views } from './views.js';
 
 /**
@@ -222,12 +229,77 @@ export function taskRoutes({ tasks, views }: { tasks: Pick<TaskService, 'cancel'
   });
 }
 
+/** 设置的接口要用的：读整份的内容、当前的设置（改它）、核心服务是不是正在退出 */
+export type SettingsApi = {
+  /** GET 的内容（设置取当时的，服务今天的请求数现取） */
+  read: () => SettingsResponse;
+  /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推 */
+  current: Pick<Settings, 'update' | 'items' | 'defaultOf'>;
+  /** 核心服务正在退出：PATCH 回 503 */
+  closing: () => boolean;
+};
+
+/** 修改设置的请求体最多多少字节 */
+export const maxSettingsBody = 64 * 1024;
+
+const settingsBodyShape = '请求体有误，应为 { "values": { 名称: 值 } }';
+
 /**
  * 设置的接口（挂在 /api 下，经过访问控制，ADR-0016）：
- * - GET /settings  SettingsResponse（各项设置的值和来历、只读的启动项、工具、服务）
+ * - GET   /settings  SettingsResponse（各项设置的值和来历、只读的启动项、工具、服务）
+ * - PATCH /settings  SettingsPatchRequest → SettingsPatchResponse；出错是 SettingsPatchError，
+ *   见 types.ts 的 SettingsPatchRequest。每次成功的修改记一行 settings.changed（改了的、恢复了的名字，
+ *   不记值）；写设置文件失败记一行 settings.write_failed（系统给的原因）
  */
-export function settingsRoutes({ settings }: { settings: () => SettingsResponse }) {
-  return new Hono().get('/settings', (c) => c.json<SettingsResponse>(settings()));
+export function settingsRoutes({ read, current, closing }: SettingsApi, logger: Logger) {
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  return new Hono()
+    .get('/settings', (c) => c.json<SettingsResponse>(read()))
+    .patch(
+      '/settings',
+      limitBody(maxSettingsBody, () =>
+        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+      ),
+      async (c) => {
+        if (closing()) return c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
+        let body: unknown;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
+        }
+        const values = isObject(body) ? body.values : undefined;
+        if (!isObject(values)) return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
+        if (Object.keys(values).length === 0) {
+          return c.json<SettingsPatchError>({ error: '未指定要修改的项' }, 400);
+        }
+        let result: UpdateResult;
+        try {
+          result = await current.update(values);
+        } catch (error) {
+          if (!(error instanceof SettingsWriteError)) throw error;
+          logger.error({ error: error.message }, 'settings.write_failed');
+          return c.json<SettingsPatchError>({ error: '设置未保存：设置文件写入失败' }, 500);
+        }
+        if (!result.ok) {
+          const problems = result.problems.map(({ name, problem }): SettingProblemItem => {
+            const { code, ...numbers } = problem;
+            return { name, code, text: problemText(problem), ...numbers };
+          });
+          const names = new Set(problems.map((problem) => problem.name)).size;
+          return c.json<SettingsPatchError>(
+            { error: `设置未保存：${names} 项有误`, problems },
+            400,
+          );
+        }
+        if (result.change) {
+          const { changed, restored } = result.change;
+          logger.info({ changed, restored }, 'settings.changed');
+        }
+        return c.json<SettingsPatchResponse>({ items: settingItems(current) });
+      },
+    );
 }
 
 /** 参数校验失败：400，说明哪一项不对（只有参数名与原因，不回显值） */

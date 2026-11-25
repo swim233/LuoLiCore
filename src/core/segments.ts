@@ -135,22 +135,21 @@ const compressBackoffMs = 10 * 60_000;
 export function createSegmenter({
   store,
   logger,
-  logFields,
-  options: {
-    idleMs = segmentDefaults.idleMs,
-    compressTokens = segmentDefaults.compressTokens,
-    keepMessages = segmentDefaults.keepMessages,
-    summaryMaxChars = segmentDefaults.summaryMaxChars,
-  },
+  logFields: fieldsNow,
+  options,
   summarize,
   isReplying,
   checkOnCreate = true,
 }: {
   store: ConversationStore;
   logger: Logger;
-  /** 每条 summary.* 日志都带上（会话 id、模型 id） */
-  logFields: object;
-  options: SegmentOptions;
+  /** 每条 summary.* 日志都带上（会话 id、模型 id）；记日志时现取 */
+  logFields: () => object;
+  /**
+   * 分段的四项，用到时现取（ADR-0016）：写入消息后排空闲检查、检查到时、回复结束后看要不要压缩、
+   * 压缩时留几条、摘要指令里的长度上限。已经排好的空闲检查不重排，到时按当时的值核对
+   */
+  options: () => Required<SegmentOptions>;
   summarize: Summarize;
   /**
    * 回复进行中不做空闲检查：回复与它回答的消息不能分到两段。回复结束后会重新安排检查。
@@ -188,7 +187,7 @@ export function createSegmenter({
     const { reason } = cause;
     const startedAt = Date.now();
     let fields: object = {
-      ...logFields,
+      ...fieldsNow(),
       reason,
       ...(cause.reason === 'manual' ? { byId: cause.startedBy.id } : {}),
     };
@@ -203,7 +202,7 @@ export function createSegmenter({
         segment,
         history,
         scope,
-        maxChars: summaryMaxChars,
+        maxChars: options().summaryMaxChars,
         abortSignal: signal,
       });
       const text = result.text.trim();
@@ -316,6 +315,8 @@ export function createSegmenter({
         if (!last) return;
         const idleFor = (at ?? Date.now()) - Date.parse(last.createdAt);
         if (Number.isNaN(idleFor)) return;
+        // 按此刻的空闲时长核对：改大了、还没到就接着等剩下的
+        const { idleMs } = options();
         if (idleFor < idleMs) return schedule(idleMs - idleFor);
         const segment = await store.currentSegment();
         // 当前段还没有消息（如刚切过段）时不切
@@ -332,7 +333,7 @@ export function createSegmenter({
         begin('idle', async () => plan);
       } catch (error) {
         logger.error(
-          { ...logFields, reason: 'idle', error: summarizeError(error) },
+          { ...fieldsNow(), reason: 'idle', error: summarizeError(error) },
           'summary.failed',
         );
       }
@@ -345,6 +346,7 @@ export function createSegmenter({
     if ((await store.currentSegment()).startSeq !== segment.startSeq) return undefined;
     // 摘要请求到刚完成的回复为止，与这次回复的前缀一致；回复期间写入的消息不在其中
     const entries = await store.entries({ from: segment.startSeq, before: replySeq + 1 });
+    const { keepMessages } = options();
     let keepFrom = entries.length - keepMessages;
     // 新段以用户消息开头：保留部分以助手回复开头时，向前多保留到最近的一条用户消息。
     // 往前找不到用户消息时照旧
@@ -370,7 +372,7 @@ export function createSegmenter({
     }
     if (keepFrom <= 0) {
       logger.warn(
-        { ...logFields, reason: 'compress', messages: entries.length, keepMessages },
+        { ...fieldsNow(), reason: 'compress', messages: entries.length, keepMessages },
         'summary.skipped',
       );
       return undefined;
@@ -393,7 +395,7 @@ export function createSegmenter({
 
     /** 写入消息后调用：从现在起空闲满时长时检查 */
     wrote(): void {
-      schedule(idleMs);
+      schedule(options().idleMs);
     },
 
     /**
@@ -410,7 +412,7 @@ export function createSegmenter({
       /** 这次回复最后一步的输入 token；多步时各步之和会把同一段上下文重复计算（ADR-0004） */
       inputTokens?: number;
     }): void {
-      if (inputTokens === undefined || inputTokens <= compressTokens) return;
+      if (inputTokens === undefined || inputTokens <= options().compressTokens) return;
       if (Date.now() < compressAllowedAt) return;
       begin('compress', () => planCompress(segment, seq));
     },
@@ -491,7 +493,7 @@ export function createSegmenter({
           const last = attempt === 1 ? await boundary : await store.last();
           // 等着的时候会话被关闭了：什么都不写
           if (closing.signal.aborted) throw closedError();
-          const fields = { ...logFields, byId: by.id };
+          const fields = { ...fieldsNow(), byId: by.id };
           let startSeq: number;
           let written: boolean;
           let rewritten: boolean;

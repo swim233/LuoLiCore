@@ -3,6 +3,8 @@ export {
   createConversation,
   type AppendInput,
   type Conversation,
+  type ConversationSettings,
+  type ConversationSettingsSource,
   type EventInput,
   type ReplyOptions,
 } from './conversation.js';

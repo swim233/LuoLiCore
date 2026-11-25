@@ -1142,7 +1142,7 @@ describe('网页会话：补回复开始不了', () => {
       fileStore: service.fileStore,
       webState: service.webState,
       live: service.live,
-      webAuthor: 'Alice',
+      webAuthor: () => 'Alice',
       logger: recordingLogger().logger,
       notify: service.relay.onChange,
     });

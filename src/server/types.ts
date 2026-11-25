@@ -857,6 +857,65 @@ export type SettingsResponse = {
   services: SettingsService[];
 };
 
+/**
+ * PATCH /api/settings 的请求体：要改的几项，名字 → 新的值，或 null（恢复：从设置文件里拿掉，退回环境变量
+ * 里的值或默认值）。值的写法同 SettingItem 的 value：int 给数字（环境变量的单位），switch 给布尔，ids、words
+ * 给字符串数组（项里不能有逗号），text、url、secret 给字符串。空字符串、空数组：设置文件里写成 ""，算未设置、
+ * 用默认值，不退回环境变量。请求体最多 64 KB。
+ * 几项一起成败：都过了才写设置文件、生效（下一次回复起）、推 settings 事件（名称变了另推 status），回 200 和
+ * SettingsPatchResponse；没有让任何一项变时同样回 200，什么都不做。有不过的回 400 和 SettingsPatchError
+ * （带 problems），什么都不存。请求体不是 { values: { … } }、values 是空的：400，只有 error。写设置文件失败：
+ * 500。核心服务正在退出：503
+ */
+export type SettingsPatchRequest = { values: Record<string, SettingValue | null> };
+
+/** PATCH /api/settings 成功：改完以后的各项（27 项，同 GET 的 items） */
+export type SettingsPatchResponse = { items: SettingItem[] };
+
+/**
+ * 一项设置校验不过的原因的代号。面板认得的换成自己的说法，不认得的显示 text。
+ * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
+ * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、not-live（还不能在运行中改）、type（值的类型不对）、
+ * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）
+ */
+export type SettingProblemCode =
+  | 'required'
+  | 'url'
+  | 'url-scheme'
+  | 'int-range'
+  | 'int-min'
+  | 'switch'
+  | 'words'
+  | 'ids'
+  | 'too-long'
+  | 'control'
+  | 'wait-order'
+  | 'unknown'
+  | 'startup'
+  | 'not-live'
+  | 'type'
+  | 'comma'
+  | 'max-wait-order';
+
+/**
+ * 一项不过：名字（请求里的原样）、代号、一句说法（不带名字、不带值），以及代号带的数：int-range 有 min、max，
+ * int-min 有 min，too-long 有 max（最多几个字符），ids 有 item（第几项）
+ */
+export type SettingProblemItem = {
+  name: string;
+  code: SettingProblemCode;
+  text: string;
+  min?: number;
+  max?: number;
+  item?: number;
+};
+
+/** PATCH /api/settings 出错：error 是一句说明；有项不合规时（400）带 problems，一项一条 */
+export type SettingsPatchError = ErrorResponse & { problems?: SettingProblemItem[] };
+
+/** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（27 项整份，同 GET 的 items） */
+export type SettingsEvent = { items: SettingItem[] };
+
 /** SSE 的 hello：服务此刻的状态，加上现场 */
 export type Hello = ServiceStatus & { live: LiveSnapshot };
 
@@ -894,6 +953,11 @@ export type ServerEvents = {
   live: LiveEvent;
   /** 一个任务新建或变了（到点、完成、取消）：这一行的新样子，按 id 整行替换 */
   task: TaskRow;
+  /**
+   * 设置改了（ADR-0016）：各项的新样子，整份替换。hello 不带设置，连上（含重连）以后自己 GET 一次
+   * /api/settings
+   */
+  settings: SettingsEvent;
 };
 
 /**

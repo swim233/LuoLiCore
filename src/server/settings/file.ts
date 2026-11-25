@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { chmod, mkdir, open, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { dataPaths, type Env } from '../../shared/config.js';
@@ -21,7 +21,7 @@ export function settingsFilePath(env: Env): string {
 export type SettingsFileRead =
   { ok: true; content?: Readonly<Record<string, unknown>> } | { ok: false; problem: string };
 
-/** 启动时读一次设置文件 */
+/** 启动时读一次设置文件。开头的 BOM（有的编辑器存文件时会加）去掉再解析 */
 export function readSettingsFile(path: string): SettingsFileRead {
   let text: string;
   try {
@@ -32,7 +32,7 @@ export function readSettingsFile(path: string): SettingsFileRead {
   }
   let content: unknown;
   try {
-    content = JSON.parse(text);
+    content = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     return { ok: false, problem: '不是合法的 JSON' };
   }
@@ -42,10 +42,39 @@ export function readSettingsFile(path: string): SettingsFileRead {
   return { ok: true, content: content as Record<string, unknown> };
 }
 
+/** 写设置文件时同目录下的临时文件名：`.{设置文件名}.{随机}.tmp` */
+function tempName(path: string): string {
+  return join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+}
+
+/**
+ * 清掉写设置文件时崩溃留下的临时文件（启动时、读设置文件之前调用）：只删同目录下 `.{设置文件名}.*.tmp`
+ * 这个样子的（里面可能有明文的密钥）。目录不存在、删不掉时不管
+ */
+export function removeStaleTemps(path: string): void {
+  const prefix = `.${basename(path)}.`;
+  let names: string[];
+  try {
+    names = readdirSync(dirname(path));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (name.startsWith(prefix) && name.endsWith('.tmp') && name.length > prefix.length + 4) {
+      try {
+        rmSync(join(dirname(path), name), { force: true });
+      } catch {
+        // 删不掉（权限、是目录）：下次再说
+      }
+    }
+  }
+}
+
 /**
  * 写设置文件：values 是完整的一份（没写的项就是不在文件里），键照表里的次序，两个空格缩进、结尾一个换行；
  * 空对象也照写（不删文件）。先写同目录下的临时文件（权限 0600）、再改名盖过去，原来的文件权限更宽时
- * 写完也是 0600；目录不存在时创建。写失败时抛错，临时文件不留下，原来的文件不动
+ * 写完也是 0600；目录不存在时创建。改名以后对所在目录 fsync 一次（改名本身也落盘；做不到的平台不管）。
+ * 写失败时抛错，临时文件不留下，原来的文件不动
  */
 export async function writeSettingsFile(
   path: string,
@@ -60,7 +89,7 @@ export async function writeSettingsFile(
 
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
-  const temp = join(dir, `.${basename(path)}.${randomUUID()}.tmp`);
+  const temp = tempName(path);
   try {
     const handle = await open(temp, 'wx', 0o600);
     try {
@@ -75,5 +104,20 @@ export async function writeSettingsFile(
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {});
     throw error;
+  }
+  await syncDir(dir);
+}
+
+/** 对目录 fsync：改名落盘。有的平台、文件系统不支持对目录 fsync，出错不管 */
+async function syncDir(dir: string): Promise<void> {
+  try {
+    const handle = await open(dir, 'r');
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // 做不到就算了：文件本身已经写好、改名了
   }
 }

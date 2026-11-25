@@ -23,7 +23,11 @@ import { createStatus } from './status.js';
 import { createTaskService, type Clock, type TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
 import { toolSummaries } from './tool-summary.js';
-import type { LiveSnapshot, ServiceStatus, SettingsResponse } from './types.js';
+import { announceSettings } from './settings/announce.js';
+import { conversationSource } from './settings/runtime.js';
+import type { Settings } from './settings/settings.js';
+import { settingsResponse, type ServiceRows } from './settings/view.js';
+import type { LiveSnapshot, ServiceStatus, SettingsTool, StartupItem } from './types.js';
 import { createViews } from './views.js';
 import { openWebState } from './web-state.js';
 
@@ -130,8 +134,18 @@ export async function testService({
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
   monitors?: { layer: ServiceLayer; feeds: FeedsDb };
-  /** 设置的接口的内容（ADR-0016）；不给时没有这个接口 */
-  settings?: () => SettingsResponse;
+  /**
+   * 设置（ADR-0016），照服务的接法：给了时有设置的接口（读、改），改了推 settings 事件（名称变了另推
+   * status）；助手名称、发言人名称取它当时的值（name、author 不再用）；给了 model 时会话的回复类设置也从它取
+   * （经设置来源，maxRetries 不再用）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
+   */
+  settings?: {
+    current: Settings;
+    startup?: StartupItem[];
+    tools?: SettingsTool[];
+    services?: ServiceRows;
+    requestsToday?: (service: string) => number;
+  };
 } = {}) {
   const { logger, entries } = recordingLogger();
   const webState = await openWebState(':memory:', async () =>
@@ -192,10 +206,12 @@ export async function testService({
     summarize,
     redact,
   });
+  // 网页会话的发言人：给了设置时取它当时的值
+  const webAuthor = settings ? () => settings.current.values().LUOLI_WEB_NAME : () => author;
   const service = createStatus({
     startedAt: new Date('2026-11-08T00:00:00.000Z'),
-    name,
-    webAuthor: author,
+    name: settings ? () => settings.current.values().LUOLI_NAME : () => name,
+    webAuthor,
     telegram,
     lastReply: () => live.lastReply,
   });
@@ -225,15 +241,16 @@ export async function testService({
           }
         : {}),
     });
-    sessions = createSessions({
-      model,
+    const shared = {
       prompts: testPrompts('你是测试助手'),
       tools: installed,
       storage: observed,
       fileStore,
       logger,
-      maxRetries,
-    });
+    };
+    sessions = settings
+      ? createSessions({ ...shared, settings: conversationSource(settings.current, model) })
+      : createSessions({ ...shared, model, maxRetries });
     sessions.onReply(live.listener);
     chats = createChats({
       sessions,
@@ -241,7 +258,7 @@ export async function testService({
       fileStore,
       webState,
       live,
-      webAuthor: author,
+      webAuthor,
       logger,
       notify: relay.onChange,
       summarize,
@@ -249,6 +266,11 @@ export async function testService({
     });
     const webChats = chats;
     tasks.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
+  }
+  // 核心服务正在退出（PATCH /api/settings 回 503）：测试里用 closing() 拨
+  let leaving = false;
+  if (settings) {
+    announceSettings({ settings: settings.current, events, status: statusOf, logger });
   }
   const app = createApp({
     port: testPort,
@@ -260,7 +282,18 @@ export async function testService({
     chats,
     tasks,
     fileStore,
-    settings,
+    settings: settings && {
+      read: () =>
+        settingsResponse({
+          settings: settings.current,
+          startup: settings.startup ?? [],
+          tools: settings.tools ?? [],
+          services: settings.services ?? [],
+          requestsToday: settings.requestsToday ?? (() => 0),
+        }),
+      current: settings.current,
+      closing: () => leaving,
+    },
     chatHeartbeat: heartbeat,
   });
   const request = (path: string, init: RequestInit = {}) =>
@@ -281,6 +314,10 @@ export async function testService({
     tasks,
     entries,
     request,
+    /** 当作核心服务开始退出了（设置的修改回 503） */
+    closing: () => {
+      leaving = true;
+    },
   };
 }
 

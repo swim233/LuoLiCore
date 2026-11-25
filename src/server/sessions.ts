@@ -1,6 +1,7 @@
 import {
   createConversation,
   type Conversation,
+  type ConversationSettingsSource,
   type FileStore,
   type InstalledTool,
   type Logger,
@@ -13,20 +14,37 @@ import {
 import { endsWithMarker } from './monitors/rules.js';
 import type { LiveTask } from './types.js';
 
-/** 建会话对象的参数，所有会话共用这一份 */
+/**
+ * 建会话对象的参数，所有会话共用这一份。模型与回复类的设置二选一：给设置来源（settings，洛璃服务里
+ * 用它，运行中能改，ADR-0016），或者在这里定死（测试里用，没给的项用核心的默认值）
+ */
 export type SessionOptions = {
-  model: Parameters<typeof createConversation>[0]['model'];
   prompts: PromptSource;
   tools?: readonly InstalledTool[];
   storage: Storage;
   fileStore: FileStore;
   logger: Logger;
-  maxRetries?: number;
-  timeouts?: { firstChunkMs?: number; chunkMs?: number; replyMs?: number; toolMs?: number };
-  maxSteps?: number;
-  toolHistoryChars?: number;
-  segments?: SegmentOptions;
-};
+} & (
+  | {
+      /** 设置来源：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取 */
+      settings: ConversationSettingsSource;
+      model?: undefined;
+      maxRetries?: undefined;
+      timeouts?: undefined;
+      maxSteps?: undefined;
+      toolHistoryChars?: undefined;
+      segments?: undefined;
+    }
+  | {
+      settings?: undefined;
+      model: Parameters<typeof createConversation>[0]['model'];
+      maxRetries?: number;
+      timeouts?: { firstChunkMs?: number; chunkMs?: number; replyMs?: number; toolMs?: number };
+      maxSteps?: number;
+      toolHistoryChars?: number;
+      segments?: SegmentOptions;
+    }
+);
 
 /**
  * 会话管理里回复的参数：核心的那些，加上 tasks（任务到点触发的回复：是哪几个任务）。tasks 不交给核心，
@@ -259,21 +277,26 @@ export function createSessions(options: SessionOptions) {
       if (!entry) {
         const created = (async () => {
           const store = await storage.openConversation(conversationId);
-          const core = createConversation({
-            model: options.model,
+          const common = {
             prompts: options.prompts,
             tools: options.tools,
             store,
             fileStore: options.fileStore,
             logger,
-            maxRetries: options.maxRetries,
-            timeouts: options.timeouts,
-            maxSteps: options.maxSteps,
-            toolHistoryChars: options.toolHistoryChars,
-            segments: options.segments,
             conversationId,
             checkIdleOnCreate,
-          });
+          };
+          const core = options.settings
+            ? createConversation({ ...common, settings: options.settings })
+            : createConversation({
+                ...common,
+                model: options.model,
+                maxRetries: options.maxRetries,
+                timeouts: options.timeouts,
+                maxSteps: options.maxSteps,
+                toolHistoryChars: options.toolHistoryChars,
+                segments: options.segments,
+              });
           logger.info({ conversationId }, 'sessions.open');
           return { core, shared: share(conversationId, core) };
         })();

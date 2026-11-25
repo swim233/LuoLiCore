@@ -27,6 +27,8 @@ import { installPlugins, pluginEnvNames, setupServiceTools } from './plugins.js'
 import { relayChanges } from './relay.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
+import { announceSettings } from './settings/announce.js';
+import { conversationSource } from './settings/runtime.js';
 import { describeServices, describeTools, settingsResponse } from './settings/view.js';
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
@@ -190,11 +192,11 @@ const live = createLive({
   summarize,
 });
 
-// 服务的状态：GET /api/health、SSE 的 hello 与 status 事件
+// 服务的状态：GET /api/health、SSE 的 hello 与 status 事件。两个名字运行中能改，每次取当时的
 const status = createStatus({
   startedAt,
-  name: config.name,
-  webAuthor: config.web?.author ?? '',
+  name: () => settings.values().LUOLI_NAME,
+  webAuthor: () => (config.web ? settings.values().LUOLI_WEB_NAME : ''),
   telegram: config.telegram && { wakeWords: config.telegram.wakeWords },
   lastReply: () => live.lastReply,
 });
@@ -204,6 +206,8 @@ const status = createStatus({
 const events = config.web
   ? createEvents({ hello: () => ({ ...status.status(), live: live.snapshot() }), logger })
   : undefined;
+// 设置改了（PATCH /api/settings）：推 settings 事件，名称变了另推 status
+if (events) announceSettings({ settings, events, status: status.status, logger });
 const views =
   webState &&
   createViews({
@@ -233,19 +237,18 @@ const taskService = createTaskService({
   },
 });
 
-// 会话管理：所有会话对象都从这里取，同一个会话只有一个
+// 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
+// 一次摘要开始时取当时的一份，分段的四项用到时现取（ADR-0016）；模型对象这一步始终是启动时建的这一个
 const sessions = createSessions({
-  model: createModel({ ...config.model, fetch: requestLogging.fetch }),
+  settings: conversationSource(
+    settings,
+    createModel({ ...config.model, fetch: requestLogging.fetch }),
+  ),
   prompts,
   tools: installed.tools,
   storage: observed,
   fileStore,
   logger,
-  maxRetries: config.maxRetries,
-  timeouts: config.timeouts,
-  maxSteps: config.maxSteps,
-  toolHistoryChars: config.toolHistoryChars,
-  segments: config.segments,
 });
 sessions.onReply(live.listener);
 
@@ -258,7 +261,7 @@ const chats: Chats | undefined =
         fileStore,
         webState,
         live,
-        webAuthor: config.web.author,
+        webAuthor: () => settings.values().LUOLI_WEB_NAME,
         logger,
         notify: relay.onChange,
         summarize,
@@ -290,6 +293,9 @@ async function closeServices(): Promise<void> {
   services.feeds.close();
 }
 
+// 开始退出以后为 true（见 stop）；先在这里声明：网页服务开起来以后就可能有请求要读它
+let stopping = false;
+
 // 先开网页服务：端口被占用时，在连 Telegram 之前就退出
 let web: { events: Events; listener: Listener; port: number } | undefined;
 if (config.web && events && views) {
@@ -308,14 +314,18 @@ if (config.web && events && views) {
     chats,
     tasks: taskService,
     fileStore,
-    settings: () =>
-      settingsResponse({
-        settings,
-        startup,
-        tools: toolRows,
-        services: serviceRows,
-        requestsToday: (name) => services.layer.requestsToday(name),
-      }),
+    settings: {
+      read: () =>
+        settingsResponse({
+          settings,
+          startup,
+          tools: toolRows,
+          services: serviceRows,
+          requestsToday: (name) => services.layer.requestsToday(name),
+        }),
+      current: settings,
+      closing: () => stopping,
+    },
   });
   try {
     web = { events, listener: await listen(app, port), port };
@@ -353,7 +363,6 @@ if (web) console.log(`网页面板：http://${hostname}:${web.port}/`);
 if (telegram) console.log('Telegram bot 已启动');
 console.log('按 Ctrl+C 退出');
 
-let stopping = false;
 const stop = async () => {
   // 第二次按 Ctrl+C 时直接退出
   if (stopping) process.exit(1);

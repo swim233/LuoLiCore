@@ -40,6 +40,7 @@ import { formatForModel, summaryInstruction, systemPrompt } from './prompt.js';
 import { PromptFileError, type PromptSource } from './prompt-files.js';
 import {
   createSegmenter,
+  segmentDefaults,
   type ClearOptions,
   type ClearResult,
   type CompactOptions,
@@ -82,7 +83,8 @@ export type Conversation = {
    * 中途出错时，已完成的步（流里收到 finish-step 的步）写入历史并标记 failed，失败那一步自己的
    * 输出不写；没有完成的步时不写入。写入前没有结果的工具调用都以「工具调用未完成」结束。
    * 给了 discard 时，正常完成的回复拿最后一步的文字问它一次，它说丢掉就不写入（见 ReplyOptions）。
-   * 上一个回复的流还没结束时调用会立即抛错。
+   * 模型、重试、超时、步数、工具结果的保留长度在返回之前取一份（给了设置来源时向它要），这次回复
+   * 从头到尾用它。上一个回复的流还没结束时调用会立即抛错；设置来源抛错时同样抛出。
    */
   reply(options?: ReplyOptions): ReadableStream<MessageChunk>;
   /**
@@ -169,23 +171,25 @@ export const conversationDefaults = {
   toolHistoryChars: 2000,
 } as const;
 
-export function createConversation({
-  model,
-  prompts,
-  store = createMemoryStore(),
-  fileStore = createMemoryFileStore(),
-  logger = silentLogger,
-  maxRetries = conversationDefaults.maxRetries,
-  conversationId,
-  timeouts = {},
-  tools = [],
-  maxSteps = conversationDefaults.maxSteps,
-  toolHistoryChars = conversationDefaults.toolHistoryChars,
-  segments = {},
-  checkIdleOnCreate = true,
-}: {
+/**
+ * 一次回复、一次摘要用的设置（ADR-0016）：模型对象、重试次数、四个超时（毫秒）、最多步数、工具结果在
+ * 历史里的保留长度，以及分段的四项。见 createConversation 的 settings
+ */
+export type ConversationSettings = {
   /** 不接受字符串形式的模型 id：`wrapLanguageModel` 需要模型实例 */
   model: Exclude<LanguageModel, string>;
+  maxRetries: number;
+  timeouts: { firstChunkMs: number; chunkMs: number; replyMs: number; toolMs: number };
+  maxSteps: number;
+  toolHistoryChars: number;
+  segments: Required<SegmentOptions>;
+};
+
+/** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
+export type ConversationSettingsSource = () => ConversationSettings;
+
+/** createConversation 的参数里，模型与设置以外的几项 */
+type ConversationOptions = {
   /**
    * 提示词来源：人设与内置提示（消息格式说明等），每次回复、每次摘要开始时取一次当前的文字。
    * 几个会话可以共用一个来源
@@ -195,10 +199,26 @@ export function createConversation({
   /** 消息附带的图片、工具结果里的图片存在这里 */
   fileStore?: FileStore;
   logger?: Logger;
-  /** 重试次数：请求阶段（maxRetries）与流中错误事件（streamRetries）各自最多这么多次 */
-  maxRetries?: number;
   /** 存储里的会话 id，只写进日志，便于多会话排查 */
   conversationId?: string;
+  /**
+   * 装好的工具（installTools 的结果），按这个顺序发给模型。没有工具时请求里没有工具定义，
+   * 与不传这一项时逐字相同
+   */
+  tools?: readonly InstalledTool[];
+  /**
+   * 创建时按现在的时间检查一次空闲，补做停机期间漏掉的切段（默认）。
+   * 前端还有离线积压要写入时传 false：积压的消息带着平台时间，写入时按消息之间的间隔判断
+   */
+  checkIdleOnCreate?: boolean;
+};
+
+/** 不给设置来源时：模型与各项设置在创建时给定，之后不变 */
+type FixedSettings = {
+  /** 不接受字符串形式的模型 id：`wrapLanguageModel` 需要模型实例 */
+  model: Exclude<LanguageModel, string>;
+  /** 重试次数：请求阶段（maxRetries）与流中错误事件（streamRetries）各自最多这么多次 */
+  maxRetries?: number;
   /**
    * 超时（毫秒）。firstChunkMs、chunkMs：等第一段输出、两段输出之间，按每一步的每次请求计，
    * 工具执行期间不计；超时按失败处理。replyMs：一次回复的总时长（默认 10 分钟），每一步开始前
@@ -206,11 +226,6 @@ export function createConversation({
    * 工具自己声明了 timeoutMs 时用它的；到时这次调用以错误结束，回复继续
    */
   timeouts?: { firstChunkMs?: number; chunkMs?: number; replyMs?: number; toolMs?: number };
-  /**
-   * 装好的工具（installTools 的结果），按这个顺序发给模型。没有工具时请求里没有工具定义，
-   * 与不传这一项时逐字相同
-   */
-  tools?: readonly InstalledTool[];
   /**
    * 一次回复最多几步（默认 50，至少为 2：为 1 时第一步就是收尾步；这里不校验，由前端的配置保证），
    * 装了工具时才起作用。第 maxSteps 步（或总时长已超过时的那一步）
@@ -224,29 +239,80 @@ export function createConversation({
   toolHistoryChars?: number;
   /** 分段：空闲切段、压缩与摘要（ADR-0004） */
   segments?: SegmentOptions;
-  /**
-   * 创建时按现在的时间检查一次空闲，补做停机期间漏掉的切段（默认）。
-   * 前端还有离线积压要写入时传 false：积压的消息带着平台时间，写入时按消息之间的间隔判断
-   */
-  checkIdleOnCreate?: boolean;
-}): Conversation {
-  const {
-    firstChunkMs = conversationDefaults.firstChunkMs,
-    chunkMs = conversationDefaults.chunkMs,
-    replyMs = conversationDefaults.replyMs,
-    toolMs = conversationDefaults.toolMs,
-  } = timeouts;
+  settings?: undefined;
+};
+
+/**
+ * 给设置来源时（ADR-0016）：模型与各项设置都由它给，运行中可以变。
+ * - 一次回复在 reply() 同步的那一段（返回之前、建重试计数器之前）向它要一份，这次回复从头到尾用它：
+ *   每一步、每次重试、工具的默认时限、收尾步的判断、超时的说明、日志与模型调用表里的模型；
+ * - 一次摘要在开始时（第一个 await 之前）同样要一份；
+ * - 分段的四项（空闲切段、压缩阈值、压缩时保留的消息、摘要长度上限）由切段器用到时现取。已经排好的
+ *   空闲检查不重排，到时按当时的值核对。
+ * 抛错时 reply() 照样抛出（还没开始回复）
+ */
+type SourcedSettings = {
+  settings: ConversationSettingsSource;
+  model?: undefined;
+  maxRetries?: undefined;
+  timeouts?: undefined;
+  maxSteps?: undefined;
+  toolHistoryChars?: undefined;
+  segments?: undefined;
+};
+
+export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;
+export function createConversation(options: ConversationOptions & FixedSettings): Conversation;
+export function createConversation({
+  model,
+  settings,
+  prompts,
+  store = createMemoryStore(),
+  fileStore = createMemoryFileStore(),
+  logger = silentLogger,
+  maxRetries = conversationDefaults.maxRetries,
+  conversationId,
+  timeouts = {},
+  tools = [],
+  maxSteps = conversationDefaults.maxSteps,
+  toolHistoryChars = conversationDefaults.toolHistoryChars,
+  segments = {},
+  checkIdleOnCreate = true,
+}: ConversationOptions &
+  (Omit<FixedSettings, 'model' | 'settings'> & {
+    model?: Exclude<LanguageModel, string>;
+    settings?: ConversationSettingsSource;
+  })): Conversation {
+  // 设置来源：给了就用它；没给时是创建时定下的一份，之后不变（没给的项用默认值）
+  let current: ConversationSettingsSource;
+  if (settings) {
+    current = settings;
+  } else {
+    if (!model) throw new TypeError('createConversation 须给 model 或 settings');
+    const fixed: ConversationSettings = {
+      model,
+      maxRetries,
+      timeouts: {
+        firstChunkMs: timeouts.firstChunkMs ?? conversationDefaults.firstChunkMs,
+        chunkMs: timeouts.chunkMs ?? conversationDefaults.chunkMs,
+        replyMs: timeouts.replyMs ?? conversationDefaults.replyMs,
+        toolMs: timeouts.toolMs ?? conversationDefaults.toolMs,
+      },
+      maxSteps,
+      toolHistoryChars,
+      segments: {
+        idleMs: segments.idleMs ?? segmentDefaults.idleMs,
+        compressTokens: segments.compressTokens ?? segmentDefaults.compressTokens,
+        keepMessages: segments.keepMessages ?? segmentDefaults.keepMessages,
+        summaryMaxChars: segments.summaryMaxChars ?? segmentDefaults.summaryMaxChars,
+      },
+    };
+    current = () => fixed;
+  }
   let replying = false;
 
-  /** 超时的说明：超时那次请求有没有输出过，区分首段超时与段间超时 */
-  const timeoutText = (hadOutput: boolean) =>
-    `等待模型输出超时：${
-      hadOutput
-        ? `两段输出之间超过 ${chunkMs / 1000} 秒`
-        : `${firstChunkMs / 1000} 秒内没有收到第一段输出`
-    }`;
-
-  const presentTools = toolHistory(tools, toolHistoryChars);
+  // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给
+  const presentTools = toolHistory(tools);
 
   /**
    * 历史消息换成发给模型的消息：工具结果按工具的声明呈现、标签格式、中途结束的标记、
@@ -254,14 +320,22 @@ export function createConversation({
    * 记一条 warn（只记地址）；
    * 呈现函数出错时按默认处理，记一条 warn（只记工具名与错误类型；同一个调用在这个会话对象里只记一次）
    */
-  async function toModelMessages(history: Message[], logFields: object): Promise<ModelMessage[]> {
+  async function toModelMessages(
+    history: Message[],
+    logFields: object,
+    toolHistoryChars: number,
+  ): Promise<ModelMessage[]> {
     const onMissing = (url: string) => logger.warn({ ...logFields, url }, 'file.missing');
     const onRenderError = (tool: string, error: unknown) =>
       logger.warn({ ...logFields, tool, errorType: errorKind(error) }, 'tool.history_failed');
     const messages = await convertToModelMessages(
       await Promise.all(
         history.map((message) =>
-          inlineFiles(formatForModel(presentTools(message, onRenderError)), fileStore, onMissing),
+          inlineFiles(
+            formatForModel(presentTools(message, toolHistoryChars, onRenderError)),
+            fileStore,
+            onMissing,
+          ),
         ),
       ),
     );
@@ -288,14 +362,18 @@ export function createConversation({
 
   /**
    * 一次模型调用（回复或摘要），重试与超时相同。tracker 先建好，调用方随时能读它的统计；
-   * stream() 才真正发出请求。调用结束时由调用方 record()，在模型调用表记一行
+   * stream() 才真正发出请求。调用结束时由调用方 record()，在模型调用表记一行。
+   * 模型、重试次数、超时取这次调用开始时取到的设置（settings），整次调用都用它
    */
   function modelCall({
+    settings,
     abortSignal,
     logFields,
     notify,
     kind,
   }: {
+    /** 这次回复或摘要开始时取到的设置 */
+    settings: ConversationSettings;
     /** 调用方的中止信号；请求被中止而它没有中止时，就是超时 */
     abortSignal?: AbortSignal;
     logFields: object;
@@ -303,6 +381,18 @@ export function createConversation({
     /** 模型调用表里区分用途的几列 */
     kind: Pick<ModelCall, 'purpose' | 'summaryReason' | 'replyId'>;
   }) {
+    const {
+      model,
+      maxRetries,
+      timeouts: { firstChunkMs, chunkMs },
+    } = settings;
+    /** 超时的说明：超时那次请求有没有输出过，区分首段超时与段间超时 */
+    const timeoutText = (hadOutput: boolean) =>
+      `等待模型输出超时：${
+        hadOutput
+          ? `两段输出之间超过 ${chunkMs / 1000} 秒`
+          : `${firstChunkMs / 1000} 秒内没有收到第一段输出`
+      }`;
     const createdAt = Date.now();
     // 第一次请求发出（第一次 stream()）的时间；拒收图片后的重试不改它。
     // 没来得及发出请求就出错时，按建立这次调用的时间算
@@ -337,6 +427,7 @@ export function createConversation({
     });
     return {
       tracker,
+      timeoutText,
       /** 这次调用里被拒收、换成占位的工具图片的地址；回复写入历史时记进 metadata */
       unreadableToolImages: imageFallback.unreadable,
       /** 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步 */
@@ -418,11 +509,19 @@ export function createConversation({
     maxChars,
     abortSignal,
   }) => {
+    // 这次摘要用的设置：开始时（第一个 await 之前）取一份，期间再改也不影响这一次
+    const settings = current();
     // 一次摘要读一次提示词，system 与摘要指令来自同一份。读到有错时直接抛出：
     // 切段那边按摘要失败处理；还没有发出请求，不记模型调用
     const texts = await prompts.load();
-    const logFields = { conversationId, modelId: model.modelId, purpose: 'summary', reason };
+    const logFields = {
+      conversationId,
+      modelId: settings.model.modelId,
+      purpose: 'summary',
+      reason,
+    };
     const call = modelCall({
+      settings,
       abortSignal,
       logFields,
       notify: () => {},
@@ -435,7 +534,7 @@ export function createConversation({
       const result = call.stream(
         systemPrompt(texts, segment),
         [
-          ...(await toModelMessages(history, logFields)),
+          ...(await toModelMessages(history, logFields, settings.toolHistoryChars)),
           { role: 'user', content: summaryInstruction(texts, scope, maxChars) },
         ],
         // 装了工具时带上同样的工具定义：前缀与回复一致，缓存照常命中；历史里的工具调用也有对应的
@@ -486,8 +585,10 @@ export function createConversation({
   const segmenter = createSegmenter({
     store,
     logger,
-    logFields: { conversationId, modelId: model.modelId },
-    options: segments,
+    // 模型 id 取记日志那一刻的设置（给了设置来源时可能换过模型）
+    logFields: () => ({ conversationId, modelId: current().model.modelId }),
+    // 分段的四项用到时现取
+    options: () => current().segments,
     summarize,
     isReplying: () => replying,
     checkOnCreate: checkIdleOnCreate,
@@ -552,11 +653,14 @@ export function createConversation({
 
     reply({ abortSignal, triggers = [], discard }: ReplyOptions = {}) {
       if (replying) throw new Error('上一个回复还没结束');
+      // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
+      // 期间再改也不影响这一次
+      const settings = current();
       replying = true;
 
       // 回复 id 也是写入历史的助手消息 id，日志与历史可以对上
       const replyId = generateId();
-      const logFields = { conversationId, replyId, modelId: model.modelId };
+      const logFields = { conversationId, replyId, modelId: settings.model.modelId };
       // 交给工具的触发者：复制一份并冻结，这次回复的每个工具拿到的都是同一份，改不了，
       // 也不受调用方之后改动的影响
       const toolTriggers = frozenTriggers(triggers);
@@ -569,6 +673,7 @@ export function createConversation({
 
       let writeNotice: (chunk: MessageChunk) => void = () => {};
       const call = modelCall({
+        settings,
         abortSignal,
         logFields,
         notify: (chunk) => writeNotice(chunk),
@@ -626,7 +731,10 @@ export function createConversation({
               controller.enqueue(chunk);
               return;
             }
-            const error = new DOMException(timeoutText(tracker.attemptHasOutput()), 'TimeoutError');
+            const error = new DOMException(
+              call.timeoutText(tracker.attemptHasOutput()),
+              'TimeoutError',
+            );
             controller.enqueue({ type: 'error', errorText: describeError(error) });
           },
         });
@@ -785,7 +893,7 @@ export function createConversation({
               runTool(tool, input, {
                 toolCallId,
                 abortSignal,
-                timeoutMs: toolMs,
+                timeoutMs: settings.timeouts.toolMs,
                 step: step + 1,
                 conversation: { id: conversationId, title },
                 triggers: toolTriggers,
@@ -801,9 +909,9 @@ export function createConversation({
           prepareStep: ({ stepNumber, messages }) => {
             step = stepNumber;
             const reason =
-              stepNumber + 1 >= maxSteps
+              stepNumber + 1 >= settings.maxSteps
                 ? 'steps'
-                : Date.now() - startedAt >= replyMs
+                : Date.now() - startedAt >= settings.timeouts.replyMs
                   ? 'time'
                   : undefined;
             if (!reason) return undefined;
@@ -871,7 +979,7 @@ export function createConversation({
           const loop = () => toolLoop(texts.toolLimit, current.conversationTitle);
           const first = call.stream(
             system,
-            await toModelMessages(history, logFields),
+            await toModelMessages(history, logFields, settings.toolHistoryChars),
             loop(),
           ).stream;
           // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）
@@ -893,7 +1001,11 @@ export function createConversation({
               const replaced = suspects.get(message.id);
               return replaced ? withUnreadable(message, replaced) : message;
             });
-            return call.stream(system, await toModelMessages(marked, logFields), loop()).stream;
+            return call.stream(
+              system,
+              await toModelMessages(marked, logFields, settings.toolHistoryChars),
+              loop(),
+            ).stream;
           });
           let createdAt: string | undefined;
           writer.merge(

@@ -2,12 +2,12 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { FileStore, Logger } from '../core/index.js';
 import { accessControl } from './access.js';
-import { apiRoutes, chatRoutes, settingsRoutes, taskRoutes } from './api.js';
+import { apiRoutes, chatRoutes, settingsRoutes, taskRoutes, type SettingsApi } from './api.js';
 import type { Chats } from './chat.js';
 import type { Events } from './events.js';
 import { webPages } from './pages.js';
 import type { TaskService } from './tasks/service.js';
-import type { ErrorResponse, ServiceStatus, SettingsResponse } from './types.js';
+import type { ErrorResponse, ServiceStatus } from './types.js';
 import { uploadRoutes } from './upload.js';
 import type { Views } from './views.js';
 
@@ -49,8 +49,8 @@ export function createApp({
   tasks?: Pick<TaskService, 'cancel'>;
   /** 上传的图片存在这里；不给时没有上传接口 */
   fileStore?: FileStore;
-  /** 设置的内容（每次请求时取当时的）；不给时没有设置的接口 */
-  settings?: () => SettingsResponse;
+  /** 设置的接口（读、改）；不给时没有 */
+  settings?: SettingsApi;
   /** 对话的流里心跳的间隔（毫秒），默认 25 秒（测试里改短） */
   chatHeartbeat?: number;
 }) {
@@ -64,7 +64,7 @@ export function createApp({
   if (chats) app.route('/api', chatRoutes({ chats, heartbeat: chatHeartbeat }));
   if (tasks) app.route('/api', taskRoutes({ tasks, views }));
   if (fileStore) app.route('/api', uploadRoutes({ fileStore, logger }));
-  if (settings) app.route('/api', settingsRoutes({ settings }));
+  if (settings) app.route('/api', settingsRoutes(settings, logger));
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));
   app.all('/api/*', (c) => c.json({ error: '没有这个接口' }, 404));
 

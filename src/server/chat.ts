@@ -156,8 +156,10 @@ export function createChats({
   fileStore: FileStore;
   webState: Pick<WebState, 'setTitle'>;
   live: Pick<Live, 'queue' | 'unqueue'>;
-  /** 网页会话里发言人的名字（LUOLI_WEB_NAME）；CLI 的由请求带来 */
-  webAuthor: string;
+  /**
+   * 网页会话里发言人此刻的名字（LUOLI_WEB_NAME，运行中能改：每条消息写入时取当时的）；CLI 的由请求带来
+   */
+  webAuthor: () => string;
   logger: Logger;
   /** 记下新会话的标题之后，让会话列表的那一行重新推一次（服务里是 relay.onChange） */
   notify: (change: StorageChange) => void;
@@ -537,7 +539,7 @@ export function createChats({
         if (request.author !== undefined) {
           return refuse(400, '网页的请求不带发言人的名字：网页会话的发言人是 LUOLI_WEB_NAME');
         }
-        author = webAuthor;
+        author = webAuthor();
       }
       const text = request.text?.trim() ? request.text : undefined;
       const files = request.files ?? [];

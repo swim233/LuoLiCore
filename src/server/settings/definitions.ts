@@ -234,9 +234,16 @@ export function definitionOf(name: SettingName): SettingDefinition {
 
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
- * required 和 wait-order 是合并以后才查的（两项之间的约束）
+ * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、not-live、
+ * type、comma 只出在运行中修改（PATCH /api/settings）时
  */
 export type SettingProblem =
+  | { code: 'unknown' }
+  | { code: 'startup' }
+  | { code: 'not-live' }
+  | { code: 'type' }
+  | { code: 'comma' }
+  | { code: 'max-wait-order' }
   | { code: 'required' }
   | { code: 'url' }
   | { code: 'url-scheme' }
@@ -252,6 +259,18 @@ export type SettingProblem =
 /** 原因的说法（不带变量名；启动时前面接变量名和一个空格）。不回显值 */
 export function problemText(problem: SettingProblem): string {
   switch (problem.code) {
+    case 'unknown':
+      return '不认识的项';
+    case 'startup':
+      return '是启动项，不可在运行中修改';
+    case 'not-live':
+      return '尚不可在运行中修改';
+    case 'type':
+      return '值的类型有误';
+    case 'comma':
+      return '不可包含逗号';
+    case 'max-wait-order':
+      return '不可小于 LUOLI_TELEGRAM_WAIT_SECONDS';
     case 'required':
       return '须填写';
     case 'url':
@@ -274,6 +293,40 @@ export function problemText(problem: SettingProblem): string {
       return '不可包含换行等控制字符';
     case 'wait-order':
       return '不可大于 LUOLI_TELEGRAM_MAX_WAIT_SECONDS';
+  }
+}
+
+/**
+ * 接口送来的值换成原始值的写法（和 .env 里一样的字符串），之后照启动时的规矩解析、校验。
+ * 值的写法同 GET /api/settings 的 items：整数给数字（写成十进制），开关给布尔（写成 on、off），
+ * 两种列表给字符串数组（用逗号连起来；项里不能有逗号，那是分隔符），文字、地址、密钥给字符串。
+ * 类型不对时给出原因（type、comma）
+ */
+export function rawFromValue(
+  name: SettingName,
+  value: unknown,
+): { ok: true; raw: string } | { ok: false; problem: SettingProblem } {
+  const type = { ok: false, problem: { code: 'type' } } as const;
+  const definition = definitionOf(name);
+  switch (definition.kind) {
+    case 'int':
+      // BigInt 写出十进制（很大的数不写成 1e+21），之后照范围报错
+      return typeof value === 'number' && Number.isInteger(value)
+        ? { ok: true, raw: BigInt(value).toString() }
+        : type;
+    case 'switch':
+      return typeof value === 'boolean' ? { ok: true, raw: value ? 'on' : 'off' } : type;
+    case 'ids':
+    case 'words':
+      if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) return type;
+      if ((value as string[]).some((item) => item.includes(','))) {
+        return { ok: false, problem: { code: 'comma' } };
+      }
+      return { ok: true, raw: value.join(',') };
+    case 'text':
+    case 'url':
+    case 'secret':
+      return typeof value === 'string' ? { ok: true, raw: value } : type;
   }
 }
 

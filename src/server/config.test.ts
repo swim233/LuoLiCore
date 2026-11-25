@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultPersonaPath } from '../core/index.js';
+import type { ConversationSettings } from '../core/index.js';
 import { loadServerConfig, parseServerConfig } from './config.js';
+import { conversationSource } from './settings/runtime.js';
 import type { SettingsFileRead } from './settings/file.js';
 
 const token = '123456:ABC-def_ghi';
@@ -35,19 +37,40 @@ function envProblem(env: Env): string {
   return line!.replace(/^- /, '');
 }
 
+/**
+ * 交给核心的回复类设置（经设置来源，ADR-0016）：都是明确的值，超时、空闲切段换成了毫秒。
+ * 模型对象由服务另给，这里放一个占位
+ */
+function coreSettingsOf(result: ReturnType<typeof parse>) {
+  if (!result.ok) throw new Error(result.error);
+  const settings: Partial<ConversationSettings> = conversationSource(
+    result.settings,
+    {} as ConversationSettings['model'],
+  )();
+  delete settings.model;
+  return settings;
+}
+
 /** 设置文件里有这些键（设置文件的路径照默认，在数据库所在目录下） */
 const settingsHeader = `设置文件有误（${resolve('data/settings.json')}）：`;
 
 describe('洛璃服务的配置', () => {
-  it('默认值：网页服务开、端口 7310；没有 token 时不启动 Telegram；核心的几项未设置时交给核心用它的默认值', () => {
+  it('默认值：网页服务开、端口 7310；没有 token 时不启动 Telegram；交给核心的回复类设置是表里的默认值', () => {
     const result = parse({});
+    expect(coreSettingsOf(result)).toEqual({
+      maxRetries: 2,
+      timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, replyMs: 600_000, toolMs: 60_000 },
+      maxSteps: 50,
+      toolHistoryChars: 2000,
+      segments: {
+        idleMs: 240 * 60_000,
+        compressTokens: 300_000,
+        keepMessages: 20,
+        summaryMaxChars: 1500,
+      },
+    });
     expect(result.ok && result.config).toEqual({
       model: { baseURL: 'https://api.example.com/v1', apiKey: undefined, modelId: 'some-model' },
-      maxRetries: undefined,
-      timeouts: {},
-      maxSteps: undefined,
-      toolHistoryChars: undefined,
-      segments: {},
       dbPath: 'data/luoli.db',
       filesDir: 'data/files',
       promptPath: undefined,
@@ -179,12 +202,10 @@ describe('洛璃服务的配置', () => {
 });
 
 describe('工具结果在历史里的默认长度', () => {
-  it('LUOLI_TOOL_HISTORY_CHARS 是正整数；不设或为空时为 undefined，用核心的默认值', () => {
-    const set = parse({ LUOLI_TOOL_HISTORY_CHARS: '500' });
-    expect(set.ok && set.config.toolHistoryChars).toBe(500);
+  it('LUOLI_TOOL_HISTORY_CHARS 是正整数；不设或为空时是默认的 2000', () => {
+    expect(coreSettingsOf(parse({ LUOLI_TOOL_HISTORY_CHARS: '500' })).toolHistoryChars).toBe(500);
     for (const env of [{}, { LUOLI_TOOL_HISTORY_CHARS: '' }]) {
-      const result = parse(env);
-      expect(result.ok && result.config.toolHistoryChars).toBeUndefined();
+      expect(coreSettingsOf(parse(env)).toolHistoryChars).toBe(2000);
     }
   });
 
@@ -197,13 +218,18 @@ describe('工具结果在历史里的默认长度', () => {
 });
 
 describe('步数上限与回复、工具的超时', () => {
-  it('不设或为空时为 undefined，用核心的默认值', () => {
+  it('不设或为空时是默认值', () => {
     const unset = parse({});
     const empty = parse({ LUOLI_MAX_STEPS: '', LUOLI_REPLY_TIMEOUT: '', LUOLI_TOOL_TIMEOUT: '' });
 
     for (const result of [unset, empty]) {
-      expect(result.ok && result.config.maxSteps).toBeUndefined();
-      expect(result.ok && result.config.timeouts).toEqual({});
+      expect(coreSettingsOf(result).maxSteps).toBe(50);
+      expect(coreSettingsOf(result).timeouts).toEqual({
+        firstChunkMs: 60_000,
+        chunkMs: 30_000,
+        replyMs: 600_000,
+        toolMs: 60_000,
+      });
     }
   });
 
@@ -215,11 +241,11 @@ describe('步数上限与回复、工具的超时', () => {
       LUOLI_FIRST_CHUNK_TIMEOUT: '30',
     });
 
-    expect(result.ok && result.config.maxSteps).toBe(8);
-    const two = parse({ LUOLI_MAX_STEPS: '2' });
-    expect(two.ok && two.config.maxSteps).toBe(2);
-    expect(result.ok && result.config.timeouts).toEqual({
+    expect(coreSettingsOf(result).maxSteps).toBe(8);
+    expect(coreSettingsOf(parse({ LUOLI_MAX_STEPS: '2' })).maxSteps).toBe(2);
+    expect(coreSettingsOf(result).timeouts).toEqual({
       firstChunkMs: 30_000,
+      chunkMs: 30_000,
       replyMs: 300_000,
       toolMs: 20_000,
     });
@@ -328,6 +354,8 @@ describe('Telegram 的配置', () => {
     expect([both.rich, both.usage]).toEqual([false, false]);
     const richOnly = telegramOf({ LUOLI_TELEGRAM_USAGE: 'off' });
     expect([richOnly.rich, richOnly.usage]).toEqual([true, false]);
+    const usageOnly = telegramOf({ LUOLI_TELEGRAM_RICH: 'off' });
+    expect([usageOnly.rich, usageOnly.usage]).toEqual([false, true]);
   });
 
   it('白名单逗号分隔，去掉空白与空项；id 规范成 Telegram 的写法、去重', () => {
@@ -414,7 +442,7 @@ describe('设置文件叠在环境变量上面', () => {
       { LUOLI_MAX_STEPS: ' 80 ', LUOLI_TELEGRAM_RICH: 'off', LUOLI_KEEP_MESSAGES: '5' },
     );
 
-    expect(result.ok && result.config.maxSteps).toBe(80);
+    expect(coreSettingsOf(result).maxSteps).toBe(80);
     expect(stateOf(result, 'LUOLI_MAX_STEPS')).toEqual({
       name: 'LUOLI_MAX_STEPS',
       source: 'file',

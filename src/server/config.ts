@@ -1,18 +1,17 @@
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultPersonaPath, type ModelOptions, type SegmentOptions } from '../core/index.js';
+import { defaultPersonaPath, type ModelOptions } from '../core/index.js';
 import { dataPaths, type Env } from '../shared/config.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import { hostname } from './listen.js';
-import { unitMs, type SettingValues } from './settings/definitions.js';
-import { readSettingsFile, settingsFilePath, type SettingsFileRead } from './settings/file.js';
+import { unitMs } from './settings/definitions.js';
 import {
-  createSettings,
-  issueLine,
-  resolveSettings,
-  type SettingState,
-  type Settings,
-} from './settings/settings.js';
+  readSettingsFile,
+  removeStaleTemps,
+  settingsFilePath,
+  type SettingsFileRead,
+} from './settings/file.js';
+import { createSettings, issueLine, resolveSettings, type Settings } from './settings/settings.js';
 import type { StartupItem } from './types.js';
 
 /** 网页服务的默认端口 */
@@ -23,26 +22,13 @@ const defaultTelegramApiUrl = 'https://api.telegram.org';
 
 /**
  * 洛璃服务的配置。设置（ADR-0016，见 settings/definitions.ts）由默认值、环境变量、设置文件三层合并而来；
- * 启动项（端口、各个路径、LUOLI_WEB、Bot token、Bot API 地址、人设文件）只来自环境变量
+ * 启动项（端口、各个路径、LUOLI_WEB、Bot token、Bot API 地址、人设文件）只来自环境变量。
+ * 回复类的设置（重试、超时、步数、截短长度、分段）和两个名称运行中能改，不在这里：会话、状态、网页会话的
+ * 发言人都在用到时从当前的设置（settings）取。这里的设置是启动时的值，只给启动时就拿走、还不能在运行中
+ * 改的那几样用（模型、请求记录、Telegram）
  */
 export type ServerConfig = {
   model: ModelOptions;
-  /** 重试次数，LUOLI_MAX_RETRIES；未设置时为 undefined，用核心的默认值 */
-  maxRetries?: number;
-  /**
-   * 超时（毫秒）：首段、段间、一次回复的总时长、一次工具调用的默认时限。
-   * 设置的单位是秒，未设置的项没有，用核心的默认值
-   */
-  timeouts: { firstChunkMs?: number; chunkMs?: number; replyMs?: number; toolMs?: number };
-  /** 一次回复最多几步（不小于 2），LUOLI_MAX_STEPS；未设置时为 undefined，用核心的默认值 */
-  maxSteps?: number;
-  /**
-   * 以后的回复里，没有声明呈现方式的工具结果截短到这么多字符，LUOLI_TOOL_HISTORY_CHARS；
-   * 未设置时为 undefined，用核心的默认值
-   */
-  toolHistoryChars?: number;
-  /** 分段与摘要，未设置的项没有，用核心的默认值 */
-  segments: SegmentOptions;
   /** 数据库文件，LUOLI_DB，默认 data/luoli.db */
   dbPath: string;
   /** 图片等文件的目录，LUOLI_FILES_DIR，默认为数据库所在目录下的 files/ */
@@ -56,8 +42,8 @@ export type ServerConfig = {
    */
   requestLog?: { path: string; retentionDays: number };
   /**
-   * 助手在网页面板上显示的名字：LUOLI_NAME，默认「洛璃」。只影响面板的显示（名字、消息里提到她时的高亮），
-   * 不改人设，也不改发给模型的内容
+   * 助手在网页面板上显示的名字：LUOLI_NAME，默认「洛璃」，启动时的值（运行中以 settings 为准）。
+   * 只影响面板的显示（名字、消息里提到她时的高亮），不改人设，也不改发给模型的内容
    */
   name: string;
   /** Telegram 前端；没设 LUOLI_TELEGRAM_TOKEN 时为 undefined，不启动 Telegram */
@@ -67,7 +53,7 @@ export type ServerConfig = {
    * port：LUOLI_WEB_PORT，默认 7310。只监听 127.0.0.1。
    * dbPath：网页面板自己的状态（已读位置、网页会话的标题）存在这个 SQLite 文件里，LUOLI_WEB_DB，
    * 默认为数据库所在目录下的 web.db。
-   * author：网页会话里发言人的名字，LUOLI_WEB_NAME，默认系统用户名
+   * author：网页会话里发言人的名字，LUOLI_WEB_NAME，默认系统用户名，启动时的值（运行中以 settings 为准）
    */
   web?: { port: number; dbPath: string; author: string };
   /**
@@ -89,16 +75,16 @@ export type ParsedServerConfig =
   | { ok: false; error: string };
 
 /**
- * 启动时：读设置文件（路径见 settingsFilePath；不存在时当作空的），再解析配置（见 parseServerConfig）
+ * 启动时：清掉写设置文件时崩溃留下的临时文件，读设置文件（路径见 settingsFilePath；不存在时当作空的），
+ * 再解析配置（见 parseServerConfig）
  */
 export function loadServerConfig(
   env: Env,
   options: { startupNames?: readonly string[] } = {},
 ): ParsedServerConfig {
-  return parseServerConfig(env, {
-    ...options,
-    file: readSettingsFile(settingsFilePath(env)),
-  });
+  const path = settingsFilePath(env);
+  removeStaleTemps(path);
+  return parseServerConfig(env, { ...options, file: readSettingsFile(path) });
 }
 
 /**
@@ -119,11 +105,13 @@ export function parseServerConfig(
   } = {},
 ): ParsedServerConfig {
   const settingsPath = settingsFilePath(env);
+  const allStartupNames = [...startupItemNames, ...startupNames];
+  const fileContent = file?.ok ? file.content : undefined;
   const resolved = resolveSettings({
     env,
-    file: file?.ok ? file.content : undefined,
+    file: fileContent,
     systemUser,
-    startupNames: [...startupItemNames, ...startupNames],
+    startupNames: allStartupNames,
   });
 
   // 设置文件整个读不了时那一块只有一行；合并以后的检查要看文件里的值，这时不报（不知道文件里写了什么）
@@ -155,37 +143,17 @@ export function parseServerConfig(
     return { ok: false, error: lines.join('\n') };
   }
 
-  const settings = createSettings({ path: settingsPath, items: resolved.items, systemUser });
+  // 走到这里时设置文件里的都是表里的项、值都是字符串
+  const settings = createSettings({
+    path: settingsPath,
+    items: resolved.items,
+    systemUser,
+    env,
+    file: (fileContent ?? {}) as Record<string, string>,
+    startupNames: allStartupNames,
+  });
   const values = settings.values();
   const { dbPath, filesDir, requestsDbPath } = dataPaths(env);
-  // 核心的几项：未设置时为 undefined，由核心用它自己的默认值（与表里的默认值是同一份）
-  const states = new Map(settings.items().map((item) => [item.name, item]));
-  const ifSet = <N extends keyof SettingValues>(name: N, scale = 1) => {
-    const state = states.get(name) as SettingState<N>;
-    return state.raw === undefined ? undefined : (state.value as number) * scale;
-  };
-
-  const timeouts: ServerConfig['timeouts'] = {};
-  for (const [key, name] of [
-    ['firstChunkMs', 'LUOLI_FIRST_CHUNK_TIMEOUT'],
-    ['chunkMs', 'LUOLI_CHUNK_TIMEOUT'],
-    ['replyMs', 'LUOLI_REPLY_TIMEOUT'],
-    ['toolMs', 'LUOLI_TOOL_TIMEOUT'],
-  ] as const) {
-    const ms = ifSet(name, unitMs.seconds);
-    if (ms !== undefined) timeouts[key] = ms;
-  }
-  const segments: SegmentOptions = {};
-  for (const [key, name, scale] of [
-    ['idleMs', 'LUOLI_IDLE_MINUTES', unitMs.minutes],
-    ['compressTokens', 'LUOLI_COMPRESS_TOKENS', 1],
-    ['keepMessages', 'LUOLI_KEEP_MESSAGES', 1],
-    ['summaryMaxChars', 'LUOLI_SUMMARY_MAX_CHARS', 1],
-  ] as const) {
-    const value = ifSet(name, scale);
-    if (value !== undefined) segments[key] = value;
-  }
-
   const telegram: TelegramConfig | undefined = token
     ? {
         token,
@@ -210,11 +178,6 @@ export function parseServerConfig(
       apiKey: values.LUOLI_API_KEY,
       modelId: values.LUOLI_MODEL!,
     },
-    maxRetries: ifSet('LUOLI_MAX_RETRIES'),
-    timeouts,
-    maxSteps: ifSet('LUOLI_MAX_STEPS'),
-    toolHistoryChars: ifSet('LUOLI_TOOL_HISTORY_CHARS'),
-    segments,
     dbPath,
     filesDir,
     promptPath: env.LUOLI_PROMPT || undefined,

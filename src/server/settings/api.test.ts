@@ -12,7 +12,7 @@ import { fakeService, recording } from '../services/test-services.js';
 import { testService } from '../test-kit.js';
 import type { SettingItem, SettingsResponse } from '../types.js';
 import { settingDefinitions } from './definitions.js';
-import { describeServices, describeTools, settingsResponse } from './view.js';
+import { describeServices, describeTools } from './view.js';
 
 afterEach(closeAll);
 
@@ -115,14 +115,13 @@ async function setup() {
     env,
   });
   const service = await testService({
-    settings: () =>
-      settingsResponse({
-        settings: parsed.settings,
-        startup: parsed.startup,
-        tools,
-        services,
-        requestsToday: (name) => layer.requestsToday(name),
-      }),
+    settings: {
+      current: parsed.settings,
+      startup: parsed.startup,
+      tools,
+      services,
+      requestsToday: (name) => layer.requestsToday(name),
+    },
   });
   const get = async () => {
     const response = await service.request('/api/settings');
