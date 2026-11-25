@@ -5,10 +5,14 @@ import type {
   ConversationsResponse,
   ErrorResponse,
   MessagesResponse,
+  PromptItem,
+  PromptProblem,
+  PromptsResponse,
   SettingProblemItem,
   SettingValue,
   SettingsPatchResponse,
   SettingsResponse,
+  SettingsTestResponse,
   TasksResponse,
   TodaySummary,
 } from '../../server/types';
@@ -29,17 +33,37 @@ export interface Api {
   settings(): Promise<SettingsResponse>;
   /** 改设置：一次几项，名字（环境变量名）→ 新的值，null 是恢复。几项一起成败；有项不合规时抛 400，problems 里是各项的原因 */
   patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse>;
+  /** 测试连接：用这些值（没送的用当前的）发一次最小的请求，不保存；通没通都回 200，送的值不合规时抛 400（problems） */
+  testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse>;
+  /** 十个提示词：人设在最前 */
+  prompts(): Promise<PromptsResponse>;
+  /** 保存一个提示词的内容；检查不过抛 400（problems 是 PromptProblem） */
+  savePrompt(id: string, text: string): Promise<PromptItem>;
 }
+
+/** 核心服务回 400 时带的原因：改设置、测试连接给的是 SettingProblemItem（有 name），保存提示词给的是 PromptProblem */
+export type ApiProblem = SettingProblemItem | PromptProblem;
 
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    /** 400 时服务给的各项不合规的原因（改设置） */
-    readonly problems?: SettingProblemItem[],
+    /** 400 时服务给的不合规的原因（改设置、测试连接、保存提示词） */
+    readonly problems?: ApiProblem[],
   ) {
     super(message);
   }
+}
+
+/** 400 带的原因里属于设置的（每条有 name） */
+export function settingProblems(e: unknown): SettingProblemItem[] | undefined {
+  if (!(e instanceof ApiError)) return undefined;
+  return e.problems?.filter((p): p is SettingProblemItem => 'name' in p);
+}
+/** 400 带的原因里属于提示词的 */
+export function promptProblems(e: unknown): PromptProblem[] {
+  if (!(e instanceof ApiError)) return [];
+  return (e.problems ?? []).filter((p): p is PromptProblem => !('name' in p));
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -52,10 +76,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     let message = `请求失败（HTTP ${res.status}）`;
-    let problems: SettingProblemItem[] | undefined;
+    let problems: ApiProblem[] | undefined;
     try {
       const body = (await res.json()) as Partial<ErrorResponse> & {
-        problems?: SettingProblemItem[];
+        problems?: ApiProblem[];
       };
       if (body.error) message = body.error;
       if (Array.isArray(body.problems)) problems = body.problems;
@@ -104,5 +128,18 @@ export const httpApi: Api = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values }),
+    }),
+  testSettings: (values) =>
+    request('/api/settings/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values }),
+    }),
+  prompts: () => request('/api/prompts'),
+  savePrompt: (id, text) =>
+    request(`/api/prompts/${seg(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
     }),
 };

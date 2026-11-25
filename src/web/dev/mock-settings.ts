@@ -8,6 +8,7 @@ import type {
   SettingValue,
   SettingsPatchResponse,
   SettingsResponse,
+  SettingsTestResponse,
 } from '../../server/types';
 import { devUi } from './demo-state';
 
@@ -192,9 +193,14 @@ export class MockSettings {
         return {
           ...common,
           kind: 'secret',
-          set: value !== undefined,
+          set: typeof value === 'string' && value !== '',
           ...(source === 'file'
-            ? { fallback: { source: base.source, set: base.value !== undefined } }
+            ? {
+                fallback: {
+                  source: base.source,
+                  set: typeof base.value === 'string' && base.value !== '',
+                },
+              }
             : {}),
         };
       }
@@ -345,8 +351,10 @@ export class MockSettings {
     return { items: this.items() };
   }
 
-  /** 规范的写法：文字去掉首尾空白，唤醒词转小写去重 */
+  private keyN = 0;
+  /** 规范的写法：文字去掉首尾空白，唤醒词转小写去重；密钥不留原文（只有有没有设置），每次替换换一个标记，才分得出「换了一把」 */
   private canonical(def: Def, v: SettingValue): SettingValue {
+    if (def.kind === 'secret') return String(v).trim() === '' ? '' : `set-${++this.keyN}`;
     if (typeof v === 'string') return v.trim();
     if (!Array.isArray(v)) return v;
     const xs = v.map((x) => x.trim()).filter(Boolean);
@@ -359,5 +367,46 @@ export class MockSettings {
     st.value = Number(st.value) + 1;
     st.source = 'file';
     onChange(this.items());
+  }
+
+  /** 演示：另一个标签页把「模型」改成了 value（接口三项里的一项；推 settings 事件） */
+  externalModel(value: string, onChange: (items: SettingItem[]) => void) {
+    const st = this.states.get('LUOLI_MODEL')!;
+    st.value = value;
+    st.source = 'file';
+    onChange(this.items());
+  }
+
+  /**
+   * 测试连接：只收接口三项，规矩同改设置（叠到当前的值上看）；结果由演示面板里「测试连接的结果」定：
+   * 通、不通（接口回了错）、核心服务没响应。不保存，不推事件
+   */
+  async test(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse> {
+    await delay(900);
+    const mode = devUi.get().settingsProbe;
+    if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
+    const entries = Object.entries(values);
+    const problems: SettingProblemItem[] = entries
+      .filter(([name]) => !['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL'].includes(name))
+      .map(([name]) => ({ name, code: 'not-testable', text: '不能用于测试连接' }));
+    const merged = (name: string) => {
+      const v = name in values ? values[name] : undefined;
+      return v === null || v === undefined ? this.states.get(name)?.value : v;
+    };
+    for (const [name, v] of entries) {
+      if (v === null || problems.some((p) => p.name === name)) continue;
+      const p = this.problem(name, v, merged);
+      if (p) problems.push(p);
+    }
+    if (problems.length) throw new ApiError('有项不合规', 400, problems);
+    const model = String(merged('LUOLI_MODEL') ?? '');
+    if (mode === 'fail') {
+      return {
+        ok: false,
+        durationMs: 340,
+        error: '请求失败（401）：Incorrect API key provided: ***',
+      };
+    }
+    return { ok: true, model, durationMs: 812 };
   }
 }

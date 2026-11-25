@@ -4,6 +4,7 @@ import { startSkyStars } from '@luoli/ui/sky-stars';
 import { warmBubbleSky } from './lib/winSky';
 import { motionOn } from '@luoli/ui/motion';
 import { hoverEffectOf, prefs } from './lib/prefs';
+import { installDraftGuard } from './model/drafts';
 import { getSource } from './model/source';
 import { status } from './model/status';
 import { NOW_DEF } from './widgets/now/Now';
@@ -42,6 +43,8 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
   if (todayAlways || desk.get().layout.extra.includes('today')) registerWidget(TODAY_DEF);
   registerWidget(TASKS_DEF);
   installPressTracking();
+  /* 设置里有没生效的草稿（接口三项、提示词的编辑）时，刷新或关页面前浏览器问一次 */
+  installDraftGuard();
   /* 窗口开始形变（缩成胶囊、全屏、桌面重排）时悬停高亮淡掉：高亮是库的，不认识外壳，由这里在有活着的形变时通知它
      （形变的复制层里留着的是开始那一刻的样子）；等鼠标再动、那一行停稳了再出现 */
   morphStore.subscribe(() => {

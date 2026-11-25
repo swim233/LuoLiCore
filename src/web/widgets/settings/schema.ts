@@ -15,25 +15,31 @@ export interface FieldDef {
   wide?: boolean;
   /** 只读：Bot token（不是设置，在启动项里），写已设置还是未设置 */
   locked?: boolean;
+  /** 输入框用等宽字（地址） */
+  mono?: boolean;
 }
 
 export interface SectionDef {
   id: string;
   title: string;
+  /** endpoint：模型的接口三项（草稿、测试连接、应用），不逐项保存 */
+  kind?: 'endpoint';
   /** 小节名字后面的小字 */
   note?: string;
   fields: FieldDef[];
 }
 
-export type GroupId = 'appearance' | 'general' | 'reply' | 'telegram';
+export type GroupId = 'appearance' | 'general' | 'model' | 'prompts' | 'reply' | 'telegram';
 
 export interface GroupDef {
   id: GroupId;
   name: string;
   /** 大标题下面的一句；没有就不显示 */
   blurb?: string;
-  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项 */
+  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口三项和提示词除外，见 SectionDef.kind） */
   scope: 'browser' | 'server';
+  /** 整个分组是自己的版面（提示词：列表和编辑器），不是一节节的行 */
+  custom?: 'prompts';
   sections: SectionDef[];
 }
 
@@ -84,6 +90,71 @@ export const GROUPS: GroupDef[] = [
         ],
       },
     ],
+  },
+  {
+    id: 'model',
+    name: '模型',
+    scope: 'server',
+    sections: [
+      {
+        id: 'endpoint',
+        title: '接口',
+        kind: 'endpoint',
+        note: '三项一并应用，同时生效。',
+        fields: [
+          {
+            name: 'LUOLI_BASE_URL',
+            label: '接口地址',
+            desc: 'OpenAI 兼容接口的地址。',
+            placeholder: 'https://example.invalid/v1',
+            mono: true,
+          },
+          {
+            name: 'LUOLI_API_KEY',
+            label: 'API key',
+            desc: '仅可替换，保存后不再显示。',
+          },
+          {
+            name: 'LUOLI_MODEL',
+            label: '模型',
+            desc: '回复与摘要使用的模型 id。',
+            placeholder: 'demo-chat',
+            mono: true,
+          },
+        ],
+      },
+      {
+        id: 'retry',
+        title: '重试与超时',
+        fields: [
+          {
+            name: 'LUOLI_MAX_RETRIES',
+            label: '重试次数',
+            desc: '请求失败或输出中途出错时的重试次数。',
+            unit: '次',
+          },
+          {
+            name: 'LUOLI_FIRST_CHUNK_TIMEOUT',
+            label: '首段输出超时',
+            desc: '等待第一段输出超过此时长，按失败处理。',
+            unit: '秒',
+          },
+          {
+            name: 'LUOLI_CHUNK_TIMEOUT',
+            label: '输出间隔超时',
+            desc: '两段输出之间超过此时长，按失败处理。',
+            unit: '秒',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'prompts',
+    name: '提示词',
+    scope: 'server',
+    custom: 'prompts',
+    sections: [],
   },
   {
     id: 'reply',
@@ -255,3 +326,23 @@ export const NAV_CAPTIONS: Record<GroupDef['scope'], string> = {
 };
 
 export const groupOf = (id: string): GroupDef => GROUPS.find((g) => g.id === id) ?? GROUPS[0];
+
+/** 提示词的名称和用途（id 同接口；字照 .grill/settings/copy-final.json 的 prompt.*）。文件的路径用接口给的 */
+export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
+  persona: { name: '人设', use: '位于 system 的最前面。' },
+  'message-format': { name: '消息格式说明', use: '紧随人设之后，说明用户消息与事件的标签。' },
+  conversation: { name: '当前会话', use: '说明当前所在的会话。' },
+  'prior-summary': { name: '之前的对话摘要', use: '压缩后，承接更早对话的摘要。' },
+  cleared: { name: '清空后的说明', use: '清空上下文后，替代摘要的一句说明。' },
+  summary: { name: '摘要指令', use: '压缩时，追加在请求末尾。' },
+  'summary-scope-idle': { name: '摘要范围 · 空闲压缩', use: '填入摘要指令的 scope：空闲压缩时。' },
+  'summary-scope-before': {
+    name: '摘要范围 · 指定时刻之前',
+    use: '填入摘要指令的 scope：手动压缩时。',
+  },
+  'summary-scope-recent': {
+    name: '摘要范围 · 保留最近消息',
+    use: '填入摘要指令的 scope：超出压缩阈值时。',
+  },
+  'tool-limit': { name: '工具收尾提示', use: '到达步数或时间限制后，追加在请求末尾。' },
+};

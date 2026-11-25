@@ -9,6 +9,7 @@ import { chooseMotion, usePrefs } from '../lib/prefs';
 import type { Prefs } from '../lib/prefs';
 import { setLink, useLinkPhase } from '../model/link';
 import { useBusRev } from '../model/rev';
+import { prompts } from '../model/prompts';
 import { settings } from '../model/settings';
 import { getSource } from '../model/source';
 import { setAutoNow, setCollapse, setFps, setHover } from '../state/appearance';
@@ -28,6 +29,7 @@ export function DemoPanel() {
   const dataset = useDevUi((s) => s.dataset);
   const settingsSave = useDevUi((s) => s.settingsSave);
   const settingsRead = useDevUi((s) => s.settingsRead);
+  const settingsProbe = useDevUi((s) => s.settingsProbe);
   const phase = useLinkPhase();
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
@@ -222,6 +224,19 @@ export function DemoPanel() {
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>测试连接的结果</span>
+              <Seg
+                id="demo-settings-probe"
+                value={settingsProbe}
+                items={[
+                  ['ok', '通'],
+                  ['fail', '不通', '接口回了 401：「连接失败：请求失败（401）…」'],
+                  ['down', '没响应', '核心服务没响应'],
+                ]}
+                onPick={(v) => devUi.set({ settingsProbe: v })}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
               <span>读取设置</span>
               <Seg
                 id="demo-settings-read"
@@ -235,6 +250,8 @@ export function DemoPanel() {
                   // 像刚打开面板那样重新读一次（已经取到过的，重连后再取失败是照旧的，看不到失败的样子）
                   settings.set({ load: 'loading', loadError: '', items: {} });
                   getSource().loadSettings();
+                  prompts.set({ load: 'loading', loadError: '', items: [] });
+                  getSource().loadPrompts();
                 }}
               />
             </div>
@@ -249,7 +266,10 @@ export function DemoPanel() {
                 ]}
                 onPick={(v) => {
                   setLink(v === 'down' ? 'down' : 'ready');
-                  if (v === 'ok') getSource().loadSettings();
+                  if (v === 'ok') {
+                    getSource().loadSettings();
+                    getSource().loadPrompts();
+                  }
                 }}
               />
             </div>
@@ -261,6 +281,22 @@ export function DemoPanel() {
                 title="模拟别的标签页改了「最多步数」：推 settings 事件，正在输入的框不被盖掉"
               >
                 另一页改了最多步数
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="model-external"
+                title="模拟别的标签页把「模型」改成了 demo-chat-other：存着的值跟着变，这一页的草稿不动"
+              >
+                另一页改了模型
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="prompt-external"
+                title="模拟别的标签页保存了「摘要指令」：推 prompts 事件，这一页对它的草稿不动"
+              >
+                另一页存了摘要指令
               </button>
             </div>
           </section>

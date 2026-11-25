@@ -1,6 +1,12 @@
 import { createStore, useStore } from '@luoli/ui/store';
-import type { SettingItem, SettingValue, SettingsEvent, StartupItem } from '../../server/types';
-import { ApiError } from './api';
+import type {
+  SettingItem,
+  SettingValue,
+  SettingsEvent,
+  SettingsTestResponse,
+  StartupItem,
+} from '../../server/types';
+import { ApiError, settingProblems } from './api';
 import { link } from './link';
 import {
   checkValue,
@@ -102,11 +108,24 @@ export function applySettingsEvent(ev: SettingsEvent) {
   settings.set((s) => ({ items: { ...s.items, ...byName(ev.items) } }));
 }
 
+/** 一次修改成功以后，把响应里自己送的那几项换进来（别的项的新样子由 settings 事件带来，先到的新事件不被这份响应盖掉） */
+export function mergeSaved(saved: readonly SettingItem[], names: readonly string[]) {
+  const mine = byName(saved.filter((item) => names.includes(item.name)));
+  settings.set((s) => ({ items: { ...s.items, ...mine } }));
+}
+
 /** 改设置的接口（DataSource.saveSettings 用）：成功返回改完以后的各项，失败抛 ApiError */
 export async function saveSettings(
   values: Record<string, SettingValue | null>,
 ): Promise<SettingItem[]> {
   return (await boundApi().patchSettings(values)).items;
+}
+
+/** 测试连接的接口（DataSource.testSettings 用）：通没通都是成功返回，送的值不合规抛 ApiError（400） */
+export async function testSettings(
+  values: Record<string, SettingValue | null>,
+): Promise<SettingsTestResponse> {
+  return boundApi().testSettings(values);
 }
 
 /* ---------- 改 ---------- */
@@ -117,7 +136,7 @@ const queued = new Map<string, SettingValue>();
 
 function failureOf(e: unknown, name: string, retry: Problem['retry']): Problem {
   if (e instanceof ApiError && e.status === 400) {
-    return { ...rejectedProblem(name, e.problems, e.message), retry };
+    return { ...rejectedProblem(name, settingProblems(e), e.message), retry };
   }
   // 连不上、500、503：核心服务没响应
   return { code: 'failed', retry };

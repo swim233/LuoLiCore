@@ -51,7 +51,18 @@ export type Retry = 'commit' | { undo: SettingValue | null };
 
 /** 一项没存进去的原因：代号加核心服务给的原话（认不得的代号才用）；换成字在 problemText */
 export interface Problem {
-  code: 'required' | 'words' | 'nan' | 'dup' | 'wait-long' | 'wait-short' | 'failed' | 'rejected';
+  code:
+    | 'required'
+    | 'words'
+    | 'nan'
+    | 'dup'
+    | 'wait-long'
+    | 'wait-short'
+    | 'url-scheme'
+    | 'url-bad'
+    | 'model-empty'
+    | 'failed'
+    | 'rejected';
   /** rejected 时核心服务给的原因 */
   detail?: string;
   retry?: Retry;
@@ -74,6 +85,12 @@ export function problemText(problem: Problem, label: string): string {
       return '不能长于「最长等待」';
     case 'wait-short':
       return '不能短于「等待合并」';
+    case 'url-scheme':
+      return '地址须以 http:// 或 https:// 开头';
+    case 'url-bad':
+      return '不是合法的 URL';
+    case 'model-empty':
+      return '请填写模型 id';
     case 'failed':
       return '未保存：核心服务未响应';
     case 'rejected':

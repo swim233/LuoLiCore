@@ -30,7 +30,7 @@ const INT_FORMAT = { maximumFractionDigits: 0 };
 
 /* ---------- 小零件 ---------- */
 
-function ErrLine({ children }: { children: ReactNode }) {
+export function ErrLine({ children }: { children: ReactNode }) {
   return (
     <p className="ll-form-err st-err" role="alert">
       <IconAlert className="ll-form-err-ic" />

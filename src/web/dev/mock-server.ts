@@ -19,11 +19,15 @@ import type {
 } from '../model/types';
 import type {
   ConversationRow,
+  PromptItem,
+  PromptsResponse,
   SettingItem,
   SettingValue,
   SettingsPatchResponse,
   SettingsResponse,
+  SettingsTestResponse,
 } from '../../server/types';
+import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
 
 /* 模拟的洛璃服务：开发模式里「服务端」的数据都在这里，结构和接口返回的一样（ConversationRow、ApiMessage、ApiSegment、TodaySummary）。
@@ -50,6 +54,7 @@ export interface MockHooks {
   task(row: TaskRow): void;
   removed(id: string): void;
   settings(items: SettingItem[]): void;
+  prompts(item: PromptItem): void;
 }
 
 /** 模拟的网络延迟：能看到「加载中」 */
@@ -635,9 +640,31 @@ export class MockServer implements Api {
   patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse> {
     return this.settingsMock.patch(values, (items) => this.fire(() => this.hooks!.settings(items)));
   }
+  testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse> {
+    return this.settingsMock.test(values);
+  }
   /** 演示：另一个标签页改了一项设置 */
   externalSettings() {
     this.settingsMock.external((items) => this.fire(() => this.hooks!.settings(items)));
+  }
+  /** 演示：另一个标签页把模型改成了别的 */
+  externalModel() {
+    this.settingsMock.externalModel('demo-chat-other', (items) =>
+      this.fire(() => this.hooks!.settings(items)),
+    );
+  }
+
+  /* ---------- 提示词（mock-prompts.ts） ---------- */
+  readonly promptsMock = new MockPrompts();
+  prompts(): Promise<PromptsResponse> {
+    return this.promptsMock.read();
+  }
+  savePrompt(id: string, text: string): Promise<PromptItem> {
+    return this.promptsMock.save(id, text, (item) => this.fire(() => this.hooks!.prompts(item)));
+  }
+  /** 演示：另一个标签页保存了摘要指令 */
+  externalPrompt() {
+    this.promptsMock.external((item) => this.fire(() => this.hooks!.prompts(item)));
   }
 }
 

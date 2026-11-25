@@ -284,6 +284,14 @@ export const ACTIONS: Record<string, () => void> = {
     server.externalSettings();
     toast('另一页改了「最多步数」');
   },
+  'model-external'() {
+    server.externalModel();
+    toast('另一页把「模型」改成了 demo-chat-other');
+  },
+  'prompt-external'() {
+    server.externalPrompt();
+    toast('另一页保存了「摘要指令」');
+  },
   widget() {
     if (hasDef('today')) removeWidget('today');
     else {

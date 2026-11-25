@@ -14,6 +14,9 @@
   --ll-pane-sc-pb: 28px;
   gap: 26px;
 }
+.st-main:has(.st-editor) {
+  --st-w: 900px;
+}
 .st-main > * {
   box-sizing: border-box;
   width: 100%;
@@ -29,6 +32,13 @@
   font-size: 12px;
   line-height: 1.55;
   color: var(--ll-fg-3);
+}
+.st-path {
+  font: 11px/1.5 var(--ll-font-mono);
+  color: var(--ll-fg-dim);
+}
+.st-head .st-path {
+  margin-left: 8px;
 }
 .st-sec {
   display: flex;
@@ -177,6 +187,9 @@
 .st-state[data-tone='ok'] {
   color: var(--ll-ok);
 }
+.st-state[data-tone='accent'] {
+  color: var(--ll-accent);
+}
 .st-row[data-wide] .st-label-line > .st-state {
   margin-left: auto;
 }
@@ -190,6 +203,17 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* 密钥那一行里：存着的只显示一串点，不显示它；要清除时的一句 */
+.st-mask {
+  font: 12px var(--ll-font-mono);
+  letter-spacing: 2px;
+  color: var(--ll-fg-dim);
+}
+.st-secret-note {
+  font-size: 12px;
+  color: var(--ll-warning);
 }
 
 /* ---------- 白名单 ---------- */
@@ -240,6 +264,164 @@
   gap: 8px;
 }
 
+/* ---------- 模型的接口：三项底下的一条（测试连接；有草稿时「取消」「应用」） ---------- */
+.st-cardfoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 32px;
+  padding: 10px 4px;
+}
+.st-probe-note {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ll-fg-3);
+  overflow-wrap: anywhere;
+}
+.st-probe-note[data-tone='danger'] {
+  color: var(--ll-danger);
+}
+.st-bar-sp {
+  flex: 1 1 0;
+}
+/* 应用没成功时底下一条的红字 */
+.st-footerr {
+  padding: 0 4px 10px;
+}
+.st-footerr .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* ---------- 提示词：列表，点开是编辑器 ---------- */
+.st-list {
+  position: relative;
+  padding-top: 4px;
+  --ll-glide-radius: 10px;
+}
+.st-list > * + * {
+  box-shadow: none;
+}
+.st-prow {
+  border-radius: 10px;
+}
+.st-prow .ll-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.st-prow .ll-row-title .st-path {
+  font-weight: 400;
+}
+.st-prow .ll-row-side {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  color: var(--ll-fg-dim);
+}
+.st-back {
+  margin-bottom: -18px;
+}
+.st-back .ll-btn {
+  margin-left: -8px;
+}
+.st-vars {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--ll-fg-3);
+}
+.st-vars-cap {
+  color: var(--ll-fg-2);
+}
+.st-vars-none {
+  color: var(--ll-fg-dim);
+}
+/* 变量的小标签：用库的按钮，这里只换成等宽字 */
+.st-var {
+  font-family: var(--ll-font-mono);
+  font-size: 12px;
+}
+.st-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: -14px;
+}
+.st-editor .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}
+.st-editor-area textarea {
+  font-family: var(--ll-font-mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+
+/* ---------- 提示词编辑器底下浮着的保存条（Pane 底部浮着的那一层） ---------- */
+.st-bar-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  padding-inline: 28px;
+  transition: grid-template-rows 0.34s var(--ll-ease-out);
+}
+.st-bar-wrap[data-on] {
+  grid-template-rows: 1fr;
+}
+.st-bar-clip {
+  min-height: 0;
+  overflow: hidden;
+  /* 给阴影留出地方，收起时一起裁掉 */
+  margin-inline: -20px;
+  padding: 10px 20px 0;
+}
+.st-bar {
+  box-sizing: border-box;
+  max-width: 900px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--ll-radius-xl);
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    transform 0.34s var(--ll-ease-out),
+    opacity 0.2s;
+}
+.st-bar-wrap[data-on] .st-bar {
+  opacity: 1;
+  transform: none;
+}
+.st-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ll-fg);
+}
+.st-bar-note {
+  font-size: 12px;
+  color: var(--ll-fg-3);
+}
+.st-bar[data-tone='danger'] .st-bar-note {
+  color: var(--ll-danger);
+}
+.still .st-bar-wrap,
+.still .st-bar {
+  transition: none;
+}
+
 /* ---------- 全屏：左边的分组 ---------- */
 .st-nav-cap {
   padding: 14px 12px 4px;
@@ -249,6 +431,9 @@
 }
 .st-nav-cap:first-child {
   padding-top: 4px;
+}
+.st-tab {
+  justify-content: space-between;
 }
 
 /* ---------- 窄屏：分组横过来，行折成上下 ---------- */
@@ -286,6 +471,9 @@
   .st-err {
     justify-content: flex-start;
     text-align: left;
+  }
+  .st-bar-wrap {
+    padding-inline: 16px;
   }
   .st-id {
     grid-template-columns: minmax(0, 1fr) auto;
