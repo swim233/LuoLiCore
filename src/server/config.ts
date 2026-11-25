@@ -1,6 +1,7 @@
+import { realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultPersonaPath } from '../core/index.js';
+import { builtinPromptsDir } from '../core/index.js';
 import { dataPaths, type Env } from '../shared/config.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import { hostname } from './listen.js';
@@ -33,6 +34,11 @@ export type ServerConfig = {
   filesDir: string;
   /** 人设文件，LUOLI_PROMPT；未设置时为 undefined，用仓库里的 prompts/system.md */
   promptPath?: string;
+  /**
+   * 提示词的覆盖目录（ADR-0016）：数据库所在目录下的 prompts/。在面板中改过的内置提示词（含没设 LUOLI_PROMPT
+   * 时的人设）存在这里，盖过仓库里的；不另设环境变量，第一次保存时才建
+   */
+  promptsDir: string;
   /**
    * 请求记录（ADR-0008）的数据库：LUOLI_REQUESTS_DB，默认为数据库所在目录下的 requests.db。
    * 开关（LUOLI_REQUEST_LOG）和保留天数（LUOLI_REQUEST_LOG_DAYS）是设置，运行中能改
@@ -90,7 +96,10 @@ export function loadServerConfig(
 /**
  * 解析洛璃服务的配置：设置由默认值、环境变量、设置文件（file，读好的；不给时当作没有设置文件）三层合并，
  * 启动项只看环境变量。问题一次列全、不带任何值，按「环境变量有误」「设置文件有误」「配置有误」三块写，
- * 最后是两个前端都没开的那一句。startupNames：插件声明的环境变量等，写进设置文件时算启动项
+ * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。startupNames：插件声明的环境变量等，写进设置文件时
+ * 算启动项。builtinDir：仓库的 prompts/（内置提示词），默认照核心的；测试里换成临时目录。
+ * LUOLI_PROMPT 指向的就是内置目录里的 system.md（链接也认）时当作没设：人设和内置提示词一样对待，
+ * 不写回仓库里的文件
  */
 export function parseServerConfig(
   env: Env,
@@ -98,10 +107,12 @@ export function parseServerConfig(
     systemUser = systemUserName,
     file,
     startupNames = [],
+    builtinDir = builtinPromptsDir,
   }: {
     systemUser?: () => string;
     file?: SettingsFileRead;
     startupNames?: readonly string[];
+    builtinDir?: string;
   } = {},
 ): ParsedServerConfig {
   const settingsPath = settingsFilePath(env);
@@ -138,6 +149,14 @@ export function parseServerConfig(
     ...block(`设置文件有误（${resolve(settingsPath)}）：`, fileLines),
     ...block('配置有误：', mergedLines),
   ];
+  // 提示词的覆盖目录（数据库所在目录下的 prompts/）不能就是仓库的 prompts/：恢复会删掉内置文件，保存会改写它
+  const { dbPath, filesDir, requestsDbPath } = dataPaths(env);
+  const promptsDir = join(dirname(dbPath), 'prompts');
+  if (samePath(promptsDir, builtinDir)) {
+    lines.push(
+      `提示词的覆盖目录不可与仓库的 prompts/ 相同（${resolve(promptsDir)}），请将 LUOLI_DB 设到其他目录`,
+    );
+  }
   if (web.ok && !web.port && !token) lines.push('Telegram 和网页都没有开，服务没有事可做');
   if (lines.length > 0 || unreadable || !resolved.ok || !web.ok) {
     return { ok: false, error: lines.join('\n') };
@@ -153,7 +172,6 @@ export function parseServerConfig(
     startupNames: allStartupNames,
   });
   const values = settings.values();
-  const { dbPath, filesDir, requestsDbPath } = dataPaths(env);
   const telegram: TelegramConfig | undefined = token
     ? {
         token,
@@ -163,12 +181,14 @@ export function parseServerConfig(
       }
     : undefined;
 
+  const defaultPersona = join(builtinDir, 'system.md');
   const webDbPath = env.LUOLI_WEB_DB || join(dirname(dbPath), 'web.db');
   const feedsDbPath = env.LUOLI_FEEDS_DB || join(dirname(dbPath), 'feeds.db');
   const config: ServerConfig = {
     dbPath,
     filesDir,
-    promptPath: env.LUOLI_PROMPT || undefined,
+    promptPath: personaPathOf(env.LUOLI_PROMPT, defaultPersona),
+    promptsDir,
     requestsDbPath,
     name: values.LUOLI_NAME,
     telegram,
@@ -184,7 +204,7 @@ export function parseServerConfig(
     { name: 'LUOLI_TELEGRAM_API_URL', value: apiUrl },
     {
       name: 'LUOLI_PROMPT',
-      value: config.promptPath ? resolve(config.promptPath) : defaultPersonaPath,
+      value: config.promptPath ? resolve(config.promptPath) : defaultPersona,
     },
     { name: 'LUOLI_DB', value: resolve(dbPath) },
     { name: 'LUOLI_FILES_DIR', value: resolve(filesDir) },
@@ -211,6 +231,28 @@ const startupItemNames = [
   'LUOLI_FEEDS_DB',
   'LUOLI_SETTINGS_FILE',
 ];
+
+/**
+ * 人设文件的路径：LUOLI_PROMPT，没设、为空时是 undefined；指向的就是内置目录里的 system.md（defaultPersona）
+ * 时也是 undefined，当作没设
+ */
+function personaPathOf(path: string | undefined, defaultPersona: string): string | undefined {
+  if (!path) return undefined;
+  return samePath(path, defaultPersona) ? undefined : path;
+}
+
+/** 两个路径是不是同一个文件（目录）：都换成绝对路径，存在时取 realpath（认出符号链接） */
+function samePath(a: string, b: string): boolean {
+  return canonicalPath(a) === canonicalPath(b);
+}
+
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
 
 /** 一块报错：有问题时是标题加每行前面一个「- 」，没有时是空的 */
 function block(title: string, lines: readonly string[]): string[] {

@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
-import { chmod, mkdir, open, rename, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { dataPaths, type Env } from '../../shared/config.js';
+import { writeFileAtomic } from '../atomic-file.js';
 import { settingDefinitions, type SettingName } from './definitions.js';
 
 // 设置文件（ADR-0016）：洛璃服务自己的一个 JSON 对象，键是设置的名字（环境变量名），值是字符串，
@@ -40,11 +40,6 @@ export function readSettingsFile(path: string): SettingsFileRead {
     return { ok: false, problem: '须为一个 JSON 对象' };
   }
   return { ok: true, content: content as Record<string, unknown> };
-}
-
-/** 写设置文件时同目录下的临时文件名：`.{设置文件名}.{随机}.tmp` */
-function tempName(path: string): string {
-  return join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
 }
 
 /**
@@ -87,37 +82,6 @@ export async function writeSettingsFile(
   }
   const text = `${JSON.stringify(ordered, null, 2)}\n`;
 
-  const dir = dirname(path);
-  await mkdir(dir, { recursive: true });
-  const temp = tempName(path);
-  try {
-    const handle = await open(temp, 'wx', 0o600);
-    try {
-      await handle.writeFile(text, 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    // 创建时的权限受 umask 影响，只会更严；这里再设一次，确保是 0600
-    await chmod(temp, 0o600);
-    await rename(temp, path);
-  } catch (error) {
-    await rm(temp, { force: true }).catch(() => {});
-    throw error;
-  }
-  await syncDir(dir);
-}
-
-/** 对目录 fsync：改名落盘。有的平台、文件系统不支持对目录 fsync，出错不管 */
-async function syncDir(dir: string): Promise<void> {
-  try {
-    const handle = await open(dir, 'r');
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    // 做不到就算了：文件本身已经写好、改名了
-  }
+  await mkdir(dirname(path), { recursive: true });
+  await writeFileAtomic(path, text, 0o600);
 }

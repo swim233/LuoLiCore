@@ -19,10 +19,33 @@ const builtins = {
   scopeRecent: { file: 'summary-scope-recent.md', required: ['keep'], optional: [] },
   // 回复碰到步数或总时长上限时，收尾那一步末尾追加的提示
   toolLimit: { file: 'tool-limit.md', required: [], optional: [] },
-} as const satisfies Record<
-  string,
-  { file: string; required: readonly string[]; optional: readonly string[] }
->;
+} as const satisfies Record<string, PromptVariables & { file: string }>;
+
+/** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */
+export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
+
+/**
+ * 十个提示词之一（ADR-0016）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是 persona，其余是
+ * 文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
+ * 人设没有 variables：原样使用，不检查变量
+ */
+export type PromptDefinition = {
+  id: string;
+  key: keyof PromptTexts;
+  file: string;
+  variables?: PromptVariables;
+};
+
+/** 十个提示词的清单，只写在这里：读、检查、对外的接口都照它 */
+export const promptDefinitions: readonly PromptDefinition[] = [
+  { id: 'persona', key: 'persona', file: 'system.md' },
+  ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({
+    id: file.replace(/\.md$/, ''),
+    key: key as keyof typeof builtins,
+    file,
+    variables: { required, optional },
+  })),
+];
 
 /** 一次读到的提示文字：人设与内置提示，都已去掉首尾空白；内置提示里的变量还没填 */
 export type PromptTexts = { persona: string } & Record<keyof typeof builtins, string>;
@@ -54,42 +77,86 @@ export function fill(template: string, values: Record<string, string>): string {
 // 由代码所在位置推出仓库的 prompts/，不受启动目录影响
 const repoPrompts = fileURLToPath(new URL('../../prompts/', import.meta.url));
 
+/** 仓库的内置提示目录 prompts/（绝对路径） */
+export const builtinPromptsDir = repoPrompts;
+
 /** 没给人设文件时用的那一份：仓库的 prompts/system.md（绝对路径） */
 export const defaultPersonaPath = join(repoPrompts, 'system.md');
 
+/** 一个提示词从哪里读：内置目录、覆盖目录（可以没有）、人设文件（可以没有） */
+export type PromptPlaces = { dir: string; overrideDir?: string; personaPath?: string };
+
 /**
- * 从文件读提示词：人设文件与内置提示文件，每次 load() 都重读并检查。
- * 一个来源由所有会话共用：某个文件的内容与上一次读到的不同时记一条 prompts.changed
- * （只列文件，不记内容）；第一次读不记
+ * 一个提示词现在生效的那一份。path 是读的文件，label 是写进报错和日志的叫法（内置目录里的写
+ * prompts/文件名，覆盖目录里的写它的路径，人设文件写配置的路径），overridden 是不是覆盖目录里的。
+ * 读到时有 text（原文），读不了时有 problem（「文件不存在」「读不了（EACCES）」）
+ */
+export type PromptRead = { path: string; label: string; overridden: boolean } & (
+  { text: string; problem?: undefined } | { text?: undefined; problem: string }
+);
+
+/**
+ * 读一个提示词现在生效的那一份：给了人设文件时人设只读它；其余（含没给人设文件时的人设）先看覆盖目录里
+ * 有没有同名的文件，没有（不存在）才读内置目录里的。覆盖目录里的读不了（不是不存在）时就算读不了，
+ * 不退回内置目录里的
+ */
+export async function readPrompt(
+  definition: PromptDefinition,
+  { dir, overrideDir, personaPath }: PromptPlaces,
+): Promise<PromptRead> {
+  if (definition.key === 'persona' && personaPath !== undefined) {
+    const { code, ...read } = await readOne({
+      path: personaPath,
+      label: personaPath,
+      overridden: false,
+    });
+    void code;
+    return read;
+  }
+  if (overrideDir !== undefined) {
+    const path = join(overrideDir, definition.file);
+    const { code, ...read } = await readOne({ path, label: path, overridden: true });
+    if (read.text !== undefined || code !== 'ENOENT') return read;
+  }
+  const { code, ...read } = await readOne({
+    path: join(dir, definition.file),
+    label: `prompts/${definition.file}`,
+    overridden: false,
+  });
+  void code;
+  return read;
+}
+
+async function readOne(
+  where: Pick<PromptRead, 'path' | 'label' | 'overridden'>,
+): Promise<PromptRead & { code?: string }> {
+  try {
+    return { ...where, text: await readFile(where.path, 'utf8') };
+  } catch (error) {
+    return { ...where, problem: readProblem(error), code: (error as NodeJS.ErrnoException).code };
+  }
+}
+
+/**
+ * 从文件读提示词：人设文件与内置提示文件，每次 load() 都重读并检查。给了覆盖目录时，那里有同名文件的
+ * 盖过内置目录里的（见 readPrompt）。一个来源由所有会话共用：某个文件的内容与上一次读到的不同时记一条
+ * prompts.changed（只列文件，不记内容）；第一次读不记
  */
 export function createPromptFiles({
   personaPath,
   dir = repoPrompts,
+  overrideDir,
   logger = silentLogger,
 }: {
-  /** 人设文件，相对路径按启动目录解析；不给时用内置目录里的 system.md。人设没有变量，原样使用 */
+  /** 人设文件，相对路径按启动目录解析；不给时用内置目录（或覆盖目录）里的 system.md。人设没有变量，原样使用 */
   personaPath?: string;
   /** 内置提示文件的目录，默认仓库的 prompts/；测试里指向临时目录 */
   dir?: string;
+  /** 覆盖目录（ADR-0016）：有同名文件就读它；不给时只读内置目录 */
+  overrideDir?: string;
   logger?: Logger;
 } = {}): PromptSource {
-  // label 写进错误信息与日志：内置文件写仓库相对路径，人设写配置的路径
-  const files: Array<{
-    key: keyof PromptTexts;
-    label: string;
-    path: string;
-    variables?: { required: readonly string[]; optional: readonly string[] };
-  }> = [
-    personaPath === undefined
-      ? { key: 'persona', label: 'prompts/system.md', path: join(dir, 'system.md') }
-      : { key: 'persona', label: personaPath, path: personaPath },
-    ...Object.entries(builtins).map(([key, { file, ...variables }]) => ({
-      key: key as keyof typeof builtins,
-      label: `prompts/${file}`,
-      path: join(dir, file),
-      variables,
-    })),
-  ];
+  const places: PromptPlaces = { dir, overrideDir, personaPath };
   // 每个文件上一次读到的原文；读不了的文件保留更早读到的
   const last = new Map<keyof PromptTexts, string>();
   // 几个会话同时读时，只按最后开始的那次更新上面的记录：较早开始、较晚读完的不会把旧内容
@@ -101,33 +168,32 @@ export function createPromptFiles({
     async load() {
       const id = ++started;
       const read = await Promise.all(
-        files.map(async (file) => {
-          try {
-            return { ...file, text: await readFile(file.path, 'utf8'), error: undefined };
-          } catch (error) {
-            return { ...file, text: undefined, error };
-          }
-        }),
+        promptDefinitions.map(async (definition) => ({
+          definition,
+          ...(await readPrompt(definition, places)),
+        })),
       );
 
       if (id > applied) {
         applied = id;
         const changed: string[] = [];
-        for (const { key, label, text } of read) {
+        for (const { definition, label, text } of read) {
           if (text === undefined) continue;
-          const previous = last.get(key);
+          const previous = last.get(definition.key);
           if (previous !== undefined && previous !== text) changed.push(label);
-          last.set(key, text);
+          last.set(definition.key, text);
         }
         if (changed.length > 0) logger.info({ files: changed }, 'prompts.changed');
       }
 
-      const problems = read.flatMap(({ label, text, error, variables }) => {
-        const found = text === undefined ? [readProblem(error)] : checkVariables(text, variables);
+      const problems = read.flatMap(({ definition, label, text, problem }) => {
+        const found = text === undefined ? [problem] : variableProblems(text, definition.variables);
         return found.length > 0 ? [{ file: label, problems: found }] : [];
       });
       if (problems.length > 0) throw new PromptFileError(problems);
-      return Object.fromEntries(read.map(({ key, text }) => [key, text!.trim()])) as PromptTexts;
+      return Object.fromEntries(
+        read.map(({ definition, text }) => [definition.key, text!.trim()]),
+      ) as PromptTexts;
     },
   };
 }
@@ -138,16 +204,26 @@ function readProblem(error: unknown): string {
   return `读不了（${code ?? (error instanceof Error ? error.message : String(error))}）`;
 }
 
-/** 文件里不认识的变量、漏掉的必需变量；人设（没有 variables）不检查 */
-function checkVariables(
+/**
+ * 检查一份提示词的变量：不认识的（清单里没有的，照出现的先后，不重复）、漏掉的必需变量（照清单的次序）。
+ * 启动时、每次 load()、保存时都用它
+ */
+export function checkPromptVariables(
   text: string,
-  variables: { required: readonly string[]; optional: readonly string[] } | undefined,
-): string[] {
-  if (!variables) return [];
+  variables: PromptVariables,
+): { unknown: string[]; missing: string[] } {
   const names = new Set([...text.matchAll(variable)].map((match) => match[1]!));
   const known = new Set([...variables.required, ...variables.optional]);
-  const unknown = [...names].filter((name) => !known.has(name));
-  const missing = variables.required.filter((name) => !names.has(name));
+  return {
+    unknown: [...names].filter((name) => !known.has(name)),
+    missing: variables.required.filter((name) => !names.has(name)),
+  };
+}
+
+/** 文件里不认识的变量、漏掉的必需变量写成报错的几句；人设（没有 variables）不检查 */
+function variableProblems(text: string, variables: PromptVariables | undefined): string[] {
+  if (!variables) return [];
+  const { unknown, missing } = checkPromptVariables(text, variables);
   const braces = (list: string[]) => list.map((name) => `{{${name}}}`).join('、');
   return [
     ...(unknown.length > 0 ? [`不认识的变量 ${braces(unknown)}`] : []),

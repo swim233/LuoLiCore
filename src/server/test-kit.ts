@@ -2,6 +2,7 @@ import {
   createMemoryFileStore,
   createMemoryStorage,
   createModel,
+  createPromptFiles,
   createSecrets,
   installTools,
   type FileStore,
@@ -18,6 +19,7 @@ import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import type { ServiceLayer } from './services/layer.js';
 import { createLive } from './live.js';
 import { observeStorage } from './observed-storage.js';
+import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
 import { createSessions, type SessionOptions, type Sessions } from './sessions.js';
 import { createStatus } from './status.js';
@@ -115,6 +117,7 @@ export async function testService({
   clock,
   monitors,
   settings,
+  prompts,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -154,6 +157,12 @@ export async function testService({
    * 请求记录（开关、保留天数取设置，跟着设置切换），回复的请求经它那一层。connectionTimeoutMs 是测试连接的
    * 时限（默认 30 秒）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
    */
+  /**
+   * 提示词（ADR-0016），照服务的接法：给了时会话的提示词从这几个目录读（每次回复、摘要开始时重读，覆盖目录里的
+   * 盖过内置目录里的），有提示词的接口（读、存、恢复），存了推 prompts 事件；不给时提示词是测试用的固定副本、
+   * 人设是「你是测试助手」，没有提示词的接口
+   */
+  prompts?: { dir: string; overrideDir: string; personaPath?: string };
   settings?: {
     current: Settings;
     startup?: StartupItem[];
@@ -290,7 +299,7 @@ export async function testService({
         : {}),
     });
     const shared = {
-      prompts: testPrompts('你是测试助手'),
+      prompts: prompts ? createPromptFiles({ ...prompts, logger }) : testPrompts('你是测试助手'),
       tools: installed,
       storage: observed,
       fileStore,
@@ -366,6 +375,11 @@ export async function testService({
       }),
       closing: () => leaving,
     },
+    prompts: prompts && {
+      store: createPromptStore(prompts),
+      notify: (item) => events.broadcast('prompts', item),
+      closing: () => leaving,
+    },
     chatHeartbeat: heartbeat,
   });
   const request = (path: string, init: RequestInit = {}) =>
@@ -392,7 +406,7 @@ export async function testService({
     requestLogging,
     /** 按接口三项建过几个模型对象 */
     modelsBuilt: () => modelsBuilt,
-    /** 当作核心服务开始退出了（设置的修改回 503） */
+    /** 当作核心服务开始退出了（设置的修改、提示词的保存回 503） */
     closing: () => {
       leaving = true;
     },

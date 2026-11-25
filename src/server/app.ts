@@ -2,7 +2,15 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { FileStore, Logger } from '../core/index.js';
 import { accessControl } from './access.js';
-import { apiRoutes, chatRoutes, settingsRoutes, taskRoutes, type SettingsApi } from './api.js';
+import {
+  apiRoutes,
+  chatRoutes,
+  promptRoutes,
+  settingsRoutes,
+  taskRoutes,
+  type PromptsApi,
+  type SettingsApi,
+} from './api.js';
 import type { Chats } from './chat.js';
 import type { Events } from './events.js';
 import { webPages } from './pages.js';
@@ -17,7 +25,7 @@ import type { Views } from './views.js';
  * - GET /api/events：SSE，见 events.ts；
  * - 会话、消息、已读、今日概况、文件：见 api.ts；
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；上传图片：见 upload.ts；
- * - 设置：见 api.ts 的 settingsRoutes；
+ * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
  * - /api/ 下其余的路径：404 与 JSON；
  * - 其余 GET：网页面板的静态文件，不认识的路径回退到 index.html。
  */
@@ -32,6 +40,7 @@ export function createApp({
   tasks,
   fileStore,
   settings,
+  prompts,
   chatHeartbeat,
 }: {
   /** 监听的端口：访问控制按它核对 Host 与 Origin */
@@ -49,8 +58,10 @@ export function createApp({
   tasks?: Pick<TaskService, 'cancel'>;
   /** 上传的图片存在这里；不给时没有上传接口 */
   fileStore?: FileStore;
-  /** 设置的接口（读、改）；不给时没有 */
+  /** 设置的接口（读、改、测试连接）；不给时没有 */
   settings?: SettingsApi;
+  /** 提示词的接口（读、存、恢复）；不给时没有 */
+  prompts?: PromptsApi;
   /** 对话的流里心跳的间隔（毫秒），默认 25 秒（测试里改短） */
   chatHeartbeat?: number;
 }) {
@@ -65,6 +76,7 @@ export function createApp({
   if (tasks) app.route('/api', taskRoutes({ tasks, views }));
   if (fileStore) app.route('/api', uploadRoutes({ fileStore, logger }));
   if (settings) app.route('/api', settingsRoutes(settings, logger));
+  if (prompts) app.route('/api', promptRoutes(prompts, logger));
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));
   app.all('/api/*', (c) => c.json({ error: '没有这个接口' }, 404));
 

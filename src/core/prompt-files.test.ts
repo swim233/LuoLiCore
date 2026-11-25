@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,12 +7,14 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
+  checkPromptVariables,
   createConversation,
   createMemoryStore,
   createPromptFiles,
   defineTool,
   installTools,
   PromptFileError,
+  promptDefinitions,
   type Conversation,
   type ConversationStore,
   type Logger,
@@ -677,4 +679,114 @@ it('填进去的会话名称与摘要里有 {{…}} 时原样出现，不再替�
         '\n\n提到了 {{summary}} 与 {{title}}',
     ),
   ).toBe(true);
+});
+
+describe('覆盖目录（ADR-0016）', () => {
+  /** 内置目录（固定副本）加一个空的覆盖目录 */
+  async function withOverride() {
+    const prompts = await promptDir();
+    const overrideDir = await mkdtemp(join(tmpdir(), 'luolicore-prompt-override-'));
+    cleanups.push(() => rm(overrideDir, { recursive: true, force: true }));
+    const override = (file: string, text: string) => writeFile(join(overrideDir, file), text);
+    return { ...prompts, overrideDir, override };
+  }
+
+  it('覆盖目录里有的盖过内置目录里的，没有的用内置的；删掉以后回到内置的', async () => {
+    const { dir, overrideDir, override } = await withOverride();
+    const builtin = await createPromptFiles({ dir }).load();
+    const source = createPromptFiles({ dir, overrideDir });
+
+    await override('message-format.md', '\n覆盖的格式说明\n');
+    const texts = await source.load();
+    expect(texts.messageFormat).toBe('覆盖的格式说明');
+    expect({ ...texts, messageFormat: builtin.messageFormat }).toEqual(builtin);
+
+    await rm(join(overrideDir, 'message-format.md'));
+    expect(await source.load()).toEqual(builtin);
+  });
+
+  it('覆盖目录还不存在时和没给一样', async () => {
+    const { dir } = await promptDir();
+    const missing = join(tmpdir(), 'luolicore-no-such-override-dir', 'prompts');
+
+    expect(await createPromptFiles({ dir, overrideDir: missing }).load()).toEqual(
+      await createPromptFiles({ dir }).load(),
+    );
+  });
+
+  it('覆盖的那一份变量不对、读不了：load() 报错，报错里写覆盖文件的路径，不退回内置的', async () => {
+    const { dir, overrideDir, override } = await withOverride();
+    await override('conversation.md', '没有标题');
+    await mkdir(join(overrideDir, 'tool-limit.md'));
+
+    const error = await loadError(createPromptFiles({ dir, overrideDir }));
+
+    expect(error.message).toBe(
+      `提示词文件有误：${join(overrideDir, 'conversation.md')}（缺少变量 {{title}}）；` +
+        `${join(overrideDir, 'tool-limit.md')}（读不了（EISDIR））`,
+    );
+  });
+
+  it('人设：给了人设路径时只读它，不看覆盖目录里的 system.md；没给时覆盖目录里的盖过内置的', async () => {
+    const { dir, personaPath, overrideDir, override } = await withOverride();
+    await override('system.md', '覆盖的人设');
+
+    expect((await createPromptFiles({ dir, overrideDir, personaPath }).load()).persona).toBe(
+      '你是测试助手',
+    );
+    expect((await createPromptFiles({ dir, overrideDir }).load()).persona).toBe('覆盖的人设');
+  });
+
+  it('改了覆盖目录里的：下一次回复的请求就用新的，记一条 prompts.changed（写覆盖文件的路径）', async () => {
+    const { dir, personaPath, overrideDir, override } = await withOverride();
+    const { logger, entries } = recordingLogger();
+    const { mock, round } = setup({
+      prompts: createPromptFiles({ dir, overrideDir, personaPath, logger }),
+    });
+
+    await round('一');
+    await override('message-format.md', '覆盖的格式说明');
+    await round('二');
+
+    expect(requestOf(mock, 0).system).not.toContain('覆盖的格式说明');
+    expect(requestOf(mock, 1).system).toContain('你是测试助手\n\n覆盖的格式说明');
+    expect(logsOf(entries, 'prompts.changed').map((entry) => entry.fields)).toEqual([
+      { files: [join(overrideDir, 'message-format.md')] },
+    ]);
+  });
+});
+
+describe('十个提示词的清单、检查变量', () => {
+  it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
+    expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
+      ['persona', 'system.md'],
+      ['message-format', 'message-format.md'],
+      ['conversation', 'conversation.md'],
+      ['prior-summary', 'prior-summary.md'],
+      ['cleared', 'cleared.md'],
+      ['summary', 'summary.md'],
+      ['summary-scope-idle', 'summary-scope-idle.md'],
+      ['summary-scope-before', 'summary-scope-before.md'],
+      ['summary-scope-recent', 'summary-scope-recent.md'],
+      ['tool-limit', 'tool-limit.md'],
+    ]);
+    expect(promptDefinitions[0]!.variables).toBeUndefined();
+    expect(promptDefinitions.find((entry) => entry.id === 'summary')!.variables).toEqual({
+      required: ['scope'],
+      optional: ['maxChars'],
+    });
+  });
+
+  it('检查变量：不认识的照出现的先后、不重复；漏掉的必需变量照清单的次序', () => {
+    const variables = { required: ['scope', 'time'], optional: ['maxChars'] };
+
+    expect(checkPromptVariables('{{x}} {{maxChars}} {{ scope }} {{x}}', variables)).toEqual({
+      unknown: ['x', ' scope '],
+      missing: ['scope', 'time'],
+    });
+    expect(checkPromptVariables('{{time}}{{scope}}', variables)).toEqual({
+      unknown: [],
+      missing: [],
+    });
+  });
 });

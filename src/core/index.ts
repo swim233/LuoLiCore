@@ -35,11 +35,19 @@ export type {
 export { createModel, type ModelOptions } from './model.js';
 export { taskRef } from './prompt.js';
 export {
+  builtinPromptsDir,
+  checkPromptVariables,
   createPromptFiles,
   defaultPersonaPath,
   PromptFileError,
+  promptDefinitions,
+  readPrompt,
+  type PromptDefinition,
+  type PromptPlaces,
+  type PromptRead,
   type PromptSource,
   type PromptTexts,
+  type PromptVariables,
 } from './prompt-files.js';
 export {
   openRequestLog,

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { plugins } from '../../plugins/index.js';
 import {
+  builtinPromptsDir,
   createModel,
   createPromptFiles,
   createSecrets,
@@ -24,6 +25,7 @@ import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPlugins, pluginEnvNames, setupServiceTools } from './plugins.js';
+import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
@@ -72,7 +74,18 @@ if (!config.telegram) console.error('没有设置 LUOLI_TELEGRAM_TOKEN，不启�
 
 // 人设与内置提示文件：启动时读一遍并检查，有错就退出；之后每次回复、每次摘要开始时重读。
 // 所有会话共用这一个来源
-const prompts = createPromptFiles({ personaPath: config.promptPath, logger });
+// 在面板中改过的内置提示词（含没设 LUOLI_PROMPT 时的人设）在覆盖目录里，盖过仓库里的（ADR-0016）
+const prompts = createPromptFiles({
+  personaPath: config.promptPath,
+  overrideDir: config.promptsDir,
+  logger,
+});
+// 提示词的读、存、恢复（接口用）：哪一份生效照核心的，存了下一次回复、摘要就重读到
+const promptStore = createPromptStore({
+  dir: builtinPromptsDir,
+  overrideDir: config.promptsDir,
+  personaPath: config.promptPath,
+});
 try {
   await prompts.load();
 } catch (error) {
@@ -360,6 +373,11 @@ if (config.web && events && views) {
       current: settings,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
+      closing: () => stopping,
+    },
+    prompts: {
+      store: promptStore,
+      notify: (item) => events.broadcast('prompts', item),
       closing: () => stopping,
     },
   });

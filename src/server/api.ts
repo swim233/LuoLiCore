@@ -19,6 +19,9 @@ import type {
   ConversationsResponse,
   ErrorResponse,
   MessagesResponse,
+  PromptItem,
+  PromptSaveError,
+  PromptsResponse,
   SettingProblemItem,
   SettingsPatchError,
   SettingsPatchResponse,
@@ -27,6 +30,7 @@ import type {
   TasksResponse,
   TodaySummary,
 } from './types.js';
+import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.js';
 import type { ConnectionTest } from './settings/connection.js';
 import { problemText } from './settings/definitions.js';
 import { modelOptionsOf } from './settings/runtime.js';
@@ -383,4 +387,112 @@ function invalid(
     .map((issue) => [issue.path.map(String).join('.'), issue.message].filter(Boolean).join(' '))
     .join('；');
   return c.json<ErrorResponse>({ error: `请求参数不对：${detail}` }, 400);
+}
+
+/** 提示词的接口要用的：读、存、恢复，推事件，核心服务是不是正在退出 */
+export type PromptsApi = {
+  store: PromptStore;
+  /** 一次成功的保存、恢复以后：推 prompts 事件 */
+  notify: (item: PromptItem) => void;
+  /** 核心服务正在退出：保存、恢复回 503 */
+  closing: () => boolean;
+};
+
+/** 保存提示词的请求体最多多少字节 */
+export const maxPromptBody = 256 * 1024;
+
+/**
+ * 提示词的接口（挂在 /api 下，经过访问控制，ADR-0016）：
+ * - GET  /prompts  PromptsResponse（十个提示词，人设在最前）；某一个读不了时 500
+ * - PUT  /prompts/:id  PromptSaveRequest → PromptItem；出错是 PromptSaveError，见 types.ts 的 PromptSaveRequest。
+ *   先看正在退出（503）、有没有这个 id（404），再看请求体（400）
+ * - POST /prompts/:id/restore  {} → PromptItem
+ * 每次成功（真的写了、删了）的保存、恢复推一个 prompts 事件，记一行 prompts.saved、prompts.restored（只有 id，
+ * 不记内容）；写文件失败记一行 prompts.write_failed（id 和系统给的原因）
+ */
+export function promptRoutes({ store, notify, closing }: PromptsApi, logger: Logger) {
+  const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
+  const missing = (c: Context) => c.json<ErrorResponse>({ error: '没有这个提示词' }, 404);
+  const readFailed = (c: Context, error: unknown) => {
+    if (!(error instanceof PromptReadError)) throw error;
+    logger.error({ file: error.file, reason: error.reason }, 'prompts.read_failed');
+    return c.json<ErrorResponse>({ error: error.message }, 500);
+  };
+  const writeFailed = (c: Context, id: string, error: unknown) => {
+    if (!(error instanceof PromptWriteError)) return readFailed(c, error);
+    logger.error({ id, error: error.message }, 'prompts.write_failed');
+    return c.json<PromptSaveError>({ error: '提示词未保存：文件写入失败' }, 500);
+  };
+  return new Hono()
+    .get('/prompts', async (c) => {
+      try {
+        return c.json<PromptsResponse>({ prompts: await store.list() });
+      } catch (error) {
+        return readFailed(c, error);
+      }
+    })
+    .put(
+      '/prompts/:id',
+      limitBody(maxPromptBody, () =>
+        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+      ),
+      async (c) => {
+        if (closing()) return leaving(c);
+        const id = c.req.param('id');
+        // 没有这个 id 时先回 404，不看请求体
+        if (!store.has(id)) return missing(c);
+        let body: unknown;
+        try {
+          body = await c.req.json();
+        } catch {
+          body = undefined;
+        }
+        const text =
+          typeof body === 'object' && body !== null && !Array.isArray(body)
+            ? (body as { text?: unknown }).text
+            : undefined;
+        if (typeof text !== 'string') {
+          return c.json<PromptSaveError>({ error: '请求体有误，应为 { "text": "内容" }' }, 400);
+        }
+        // 读请求体期间开始退出了：不再写
+        if (closing()) return leaving(c);
+        let result: Awaited<ReturnType<PromptStore['save']>>;
+        try {
+          result = await store.save(id, text);
+        } catch (error) {
+          return writeFailed(c, id, error);
+        }
+        if (!result) return missing(c);
+        if (!result.ok) {
+          return c.json<PromptSaveError>(
+            { error: '提示词未保存：内容有误', problems: result.problems },
+            400,
+          );
+        }
+        if (result.changed) {
+          logger.info({ id }, 'prompts.saved');
+          notify(result.item);
+        }
+        return c.json<PromptItem>(result.item);
+      },
+    )
+    .post('/prompts/:id/restore', async (c) => {
+      if (closing()) return leaving(c);
+      const id = c.req.param('id');
+      let result: Awaited<ReturnType<PromptStore['restore']>>;
+      try {
+        result = await store.restore(id);
+      } catch (error) {
+        return writeFailed(c, id, error);
+      }
+      if (!result) return missing(c);
+      if (!result.ok) {
+        return c.json<ErrorResponse>({ error: '人设文件由 LUOLI_PROMPT 指定，无默认内容' }, 409);
+      }
+      if (result.changed) {
+        logger.info({ id }, 'prompts.restored');
+        notify(result.item);
+      }
+      return c.json<PromptItem>(result.item);
+    });
 }

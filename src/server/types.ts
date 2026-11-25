@@ -942,6 +942,51 @@ export type SettingsPatchError = ErrorResponse & { problems?: SettingProblemItem
 /** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（27 项整份，同 GET 的 items） */
 export type SettingsEvent = { items: SettingItem[] };
 
+// ─── 提示词（ADR-0016）────────────────────────────────────────────────────
+
+/**
+ * 一个提示词：人设或九个内置提示词之一。
+ * id：人设是 persona，其余是文件名去掉 .md（message-format、conversation、prior-summary、cleared、summary、
+ * summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit）。
+ * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
+ * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
+ * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
+ * 内容（设了 LUOLI_PROMPT 的人设不能）
+ */
+export type PromptItem = {
+  id: string;
+  file: string;
+  text: string;
+  variables: { required: string[]; optional: string[] };
+  modified: boolean;
+  restorable: boolean;
+};
+
+/** GET /api/prompts：十个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+export type PromptsResponse = { prompts: PromptItem[] };
+
+/**
+ * PUT /api/prompts/:id 的请求体：新的内容，最多 256 KB。去掉首尾空白以后存（写进文件时结尾加一个换行）。
+ * 检查不过回 400 和 PromptSaveError；和现在生效的相同时回 200，什么都不做；存了回 200 和新样子（PromptItem），
+ * 推 prompts 事件。没有这个 id：404；写文件失败：500，原来的不动；正在退出：503。
+ * POST /api/prompts/:id/restore（请求体 {}）：恢复默认内容（删掉覆盖的文件），回 200 和新样子；本来就没改过
+ * 时什么都不做；设了 LUOLI_PROMPT 的人设回 409
+ */
+export type PromptSaveRequest = { text: string };
+
+/**
+ * 保存时一个不过的地方：missing 缺少必需的变量、unknown 有清单里没有的变量（variables 列出有关的变量名）、
+ * empty 内容是空的。text 是一句说法
+ */
+export type PromptProblem = {
+  code: 'missing' | 'unknown' | 'empty';
+  variables?: string[];
+  text: string;
+};
+
+/** PUT /api/prompts/:id 出错：error 是一句说明；检查不过时（400）带 problems */
+export type PromptSaveError = ErrorResponse & { problems?: PromptProblem[] };
+
 /** SSE 的 hello：服务此刻的状态，加上现场 */
 export type Hello = ServiceStatus & { live: LiveSnapshot };
 
@@ -984,6 +1029,11 @@ export type ServerEvents = {
    * /api/settings
    */
   settings: SettingsEvent;
+  /**
+   * 一个提示词经接口保存、恢复了（ADR-0016）：它的新样子，按 id 替换。手改文件不推。hello 不带提示词，
+   * 连上（含重连）以后自己 GET 一次 /api/prompts
+   */
+  prompts: PromptItem;
 };
 
 /**

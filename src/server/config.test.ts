@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -91,6 +91,7 @@ describe('洛璃服务的配置', () => {
       dbPath: 'data/luoli.db',
       filesDir: 'data/files',
       promptPath: undefined,
+      promptsDir: 'data/prompts',
       requestsDbPath: 'data/requests.db',
       name: '洛璃',
       telegram: undefined,
@@ -221,6 +222,96 @@ describe('洛璃服务的配置', () => {
 
     expect(set.ok && set.config.promptPath).toBe('my/persona.md');
     expect(empty.ok && empty.config.promptPath).toBeUndefined();
+  });
+
+  it('提示词的覆盖目录：数据库所在目录下的 prompts/，不另设环境变量', () => {
+    const moved = parse({ LUOLI_DB: '/srv/luoli/main.db', LUOLI_SETTINGS_FILE: '/etc/luoli.json' });
+
+    expect(moved.ok && moved.config.promptsDir).toBe('/srv/luoli/prompts');
+  });
+});
+
+describe('提示词的覆盖目录、人设文件和仓库的 prompts/', () => {
+  // 临时目录里的 repo/prompts/ 当作「仓库的 prompts/」，不碰真的仓库
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+  function fakeRepo() {
+    const root = mkdtempSync(join(tmpdir(), 'luoli-builtin-prompts-'));
+    roots.push(root);
+    const builtinDir = join(root, 'repo', 'prompts');
+    mkdirSync(builtinDir, { recursive: true });
+    writeFileSync(join(builtinDir, 'system.md'), '假的默认人设');
+    writeFileSync(join(builtinDir, 'other.md'), '另一份');
+    const parseWith = (env: Env) =>
+      parseServerConfig({ ...base, ...env }, { systemUser: () => 'alice', builtinDir });
+    return { root, builtinDir, parseWith };
+  }
+  const errorText = (dir: string) =>
+    `提示词的覆盖目录不可与仓库的 prompts/ 相同（${dir}），请将 LUOLI_DB 设到其他目录`;
+
+  it('LUOLI_DB 放在仓库根目录：覆盖目录就是仓库的 prompts/，报错', () => {
+    const { root, parseWith } = fakeRepo();
+
+    const result = parseWith({ LUOLI_DB: join(root, 'repo', 'luoli.db') });
+
+    expect(result).toEqual({ ok: false, error: errorText(join(root, 'repo', 'prompts')) });
+  });
+
+  it('经符号链接撞上也认得出；和别的问题一起列出', () => {
+    const { root, builtinDir, parseWith } = fakeRepo();
+    mkdirSync(join(root, 'linked'));
+    symlinkSync(builtinDir, join(root, 'linked', 'prompts'));
+
+    const result = parseWith({ LUOLI_DB: join(root, 'linked', 'luoli.db'), LUOLI_MAX_STEPS: '1' });
+
+    expect(result).toEqual({
+      ok: false,
+      error: [
+        '环境变量有误：',
+        '- LUOLI_MAX_STEPS 须为不小于 2 的整数',
+        errorText(join(root, 'linked', 'prompts')),
+      ].join('\n'),
+    });
+  });
+
+  it('别的目录：照常；覆盖目录还不存在也行', () => {
+    const { root, parseWith } = fakeRepo();
+
+    const result = parseWith({ LUOLI_DB: join(root, 'data', 'luoli.db') });
+
+    expect(result.ok && result.config.promptsDir).toBe(join(root, 'data', 'prompts'));
+  });
+
+  it('LUOLI_PROMPT 指向仓库里的 prompts/system.md（含经链接、相对写法）：当作没设；启动项照旧显示这个路径', () => {
+    const { root, builtinDir, parseWith } = fakeRepo();
+    symlinkSync(join(builtinDir, 'system.md'), join(root, 'persona-link.md'));
+
+    for (const persona of [
+      join(builtinDir, 'system.md'),
+      join(root, 'persona-link.md'),
+      join(builtinDir, '..', 'prompts', 'system.md'),
+    ]) {
+      const result = parseWith({ LUOLI_PROMPT: persona });
+      if (!result.ok) throw new Error(result.error);
+      expect(result.config.promptPath).toBeUndefined();
+      expect(result.startup.find((item) => item.name === 'LUOLI_PROMPT')).toEqual({
+        name: 'LUOLI_PROMPT',
+        value: join(builtinDir, 'system.md'),
+      });
+    }
+  });
+
+  it('LUOLI_PROMPT 指向别的文件（哪怕在仓库的 prompts/ 里）：照旧是那个文件', () => {
+    const { root, builtinDir, parseWith } = fakeRepo();
+    const own = join(root, 'my-persona.md');
+    writeFileSync(own, '自己的假人设');
+
+    for (const persona of [join(builtinDir, 'other.md'), own]) {
+      const result = parseWith({ LUOLI_PROMPT: persona });
+      expect(result.ok && result.config.promptPath).toBe(persona);
+    }
   });
 });
 
