@@ -60,9 +60,9 @@ import { Button } from '@luoli/ui/controls';
 pnpm ui:dev   # 127.0.0.1:5174
 ```
 
-展示页是库自己的开发入口，不经过面板。每一节摆一批组件的各种状态，垫着星空的底，能切动画开关和缩放。新的样子先摆在这里看，定了再用到项目里。
+展示页是库自己的开发入口，不经过面板。左边一列全部条目，一个条目一页（`#button`），摆着这个组件的各种状态；能筛选，能切动画开关和缩放。新的样子先摆在这里看，定了再用到项目里。
 
-展示页要改版（`docs/adr/0017-ui-showcase-redesign.md`），还没动工。改完以后是这样：
+展示页正在改版（`docs/adr/0017-ui-showcase-redesign.md`）：新的外壳、一个条目一页已经有了，大舞台、三个标签、首页还没有。改完以后是这样：
 
 - 外壳是近黑的底，和组件库的夜蓝分开；外壳的样式和字体只在展示页里，外壳里的控件都用库的。
 - 不带地址打开到首页：一个活的演示，六张能玩的格子。
@@ -89,6 +89,6 @@ pnpm ui:dev   # 127.0.0.1:5174
 
 1. 组件文件和它的样式文件放进对应的目录（比如 `src/controls/Thing.tsx`、`src/controls/thing.css`）。
 2. 样式在 `src/styles.css` 里 `@import`，组件在目录的 `index.ts` 里转出。
-3. 在展示页对应的一节里摆上它的各种状态（`showcase/sections/`）。展示页改版以后这一步是：在 `showcase/pages/` 里写一份它的定义，各种状态摆进它那一页的「全部状态」，在条目的清单里加一行。
+3. 把它的各种状态写成一块放进 `showcase/sections/`，在条目的清单 `showcase/entries.tsx` 里加一行。展示页改版做完以后，还要在 `showcase/pages/` 里写一份它的定义。
 4. 纯逻辑抽成单独的文件、写测试。
 5. 在仓库根目录跑 `pnpm typecheck`、`pnpm lint`、`pnpm test`。

@@ -1,0 +1,195 @@
+import type { ComponentType } from 'react';
+import { Scale } from './sections/Scale';
+import { Surfaces } from './sections/Surfaces';
+import { Tokens } from './sections/Tokens';
+import { BlocksBlock } from './sections/chat/BlocksBlock';
+import { MarkdownBlock } from './sections/chat/MarkdownBlock';
+import { RoleBlock } from './sections/chat/RoleBlock';
+import { StreamBlock } from './sections/chat/StreamBlock';
+import { TypingBlock } from './sections/chat/TypingBlock';
+import { ButtonBlock, IconButtonBlock } from './sections/controls/ButtonBlocks';
+import { FoldBlock } from './sections/controls/FoldBlocks';
+import { FieldBlock, LinkBlock } from './sections/controls/FormBlocks';
+import { IconsBlock } from './sections/controls/IconsBlock';
+import {
+  BadgeBlock,
+  ChevronBlock,
+  DotBlock,
+  SpinnerBlock,
+  TagBlock,
+} from './sections/controls/MarkBlocks';
+import { EmptyBlock, NoticeBlock, SkeletonBlock } from './sections/controls/NoticeBlocks';
+import { RowBlock } from './sections/controls/RowBlocks';
+import { SmallBlock } from './sections/controls/SmallBlocks';
+import { MeterBlock, RollBlock, StatBlock } from './sections/controls/StatBlocks';
+import { TabsBlock } from './sections/controls/TabBlocks';
+import { ConfirmBlock, SegBlock, SwitchBlock } from './sections/controls/ToggleBlocks';
+import { CheckBlock, RadioBlock, SliderBlock } from './sections/forms/ChoiceBlocks';
+import { FieldBlock as FormFieldBlock } from './sections/forms/FieldBlock';
+import {
+  InputBlock,
+  NumberBlock,
+  PasswordBlock,
+  TextareaBlock,
+} from './sections/forms/InputBlocks';
+import { ListEditBlock } from './sections/forms/ListEditBlock';
+import { SampleBlock } from './sections/forms/SampleBlock';
+import { SelectBlock } from './sections/forms/SelectBlock';
+import { DustBlock } from './sections/fx/DustBlock';
+import { HoverBlock } from './sections/fx/HoverBlock';
+import { SkyBlock } from './sections/fx/SkyBlock';
+import { DialogBlock } from './sections/overlay/DialogBlock';
+import { DropdownBlock } from './sections/overlay/DropdownBlock';
+import { MenuBlock } from './sections/overlay/MenuBlock';
+import { PopoverBlock } from './sections/overlay/PopoverBlock';
+import { ToastBlock } from './sections/overlay/ToastBlock';
+import { TooltipBlock } from './sections/overlay/TooltipBlock';
+import { WindowBlock } from './sections/overlay/WindowBlock';
+import { GlideBlock } from './sections/scroll/GlideBlock';
+import { LogBlock } from './sections/scroll/LogBlock';
+import { PaneBlock } from './sections/scroll/PaneBlock';
+import { WheelBlock } from './sections/scroll/WheelBlock';
+
+/* 展示页的全部条目：一个条目一页、一个地址（#button）。左边的列表、顶栏的导航、地址的识别都从这里来。
+   条目分两种：
+   - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是原来那一节的内容；
+   - 组件（其余 53 个）：States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态）。
+   条目的类型只写了现在用到的字段，以后每个组件的页面定义（舞台、调节、用法……）挂在条目上，往 Entry 里加字段就行。 */
+export interface Entry {
+  /** 地址里 # 后面的那段，也是 data-entry 的值 */
+  id: string;
+  /** 页面上的名称，也是列表里的字 */
+  title: string;
+  /** 组件在代码里的名字（页首、列表的筛选用）；没有一个对应的名字的不写 */
+  name?: string;
+  /** 整页的条目：原来那一节的内容 */
+  Whole?: ComponentType;
+  /** 组件条目：原来那一块状态演示 */
+  States?: ComponentType;
+}
+
+export interface Category {
+  /** 类别的 id；组件页的 main 上 data-section 写的就是它 */
+  id: string;
+  title: string;
+  /** 这一类的入口，如 @luoli/ui/controls（页首写在类别名后面） */
+  from?: string;
+  entries: readonly Entry[];
+}
+
+export const CATEGORIES: readonly Category[] = [
+  {
+    id: 'base',
+    title: '基础',
+    entries: [
+      { id: 'tokens', title: '变量', Whole: Tokens },
+      { id: 'scale', title: '刻度', Whole: Scale },
+      { id: 'surfaces', title: '面', Whole: Surfaces },
+    ],
+  },
+  {
+    id: 'controls',
+    title: '基础控件',
+    from: '@luoli/ui/controls',
+    entries: [
+      { id: 'button', title: '按钮', name: 'Button', States: ButtonBlock },
+      { id: 'icon-button', title: '图标按钮', name: 'IconButton', States: IconButtonBlock },
+      { id: 'switch', title: '开关', name: 'Switch', States: SwitchBlock },
+      { id: 'seg', title: '分段选择', name: 'Seg', States: SegBlock },
+      { id: 'confirm', title: '两步确认', name: 'ConfirmButton', States: ConfirmBlock },
+      { id: 'tag', title: '标签', name: 'Tag', States: TagBlock },
+      { id: 'badge', title: '数字徽标', name: 'Badge', States: BadgeBlock },
+      { id: 'dot', title: '状态点', name: 'Dot', States: DotBlock },
+      { id: 'spinner', title: '转圈', name: 'Spinner', States: SpinnerBlock },
+      { id: 'chevron', title: '小箭头', name: 'Chevron', States: ChevronBlock },
+      { id: 'icons', title: '图标', States: IconsBlock },
+      { id: 'notice', title: '提示条', name: 'Notice', States: NoticeBlock },
+      { id: 'empty', title: '空状态', name: 'Empty', States: EmptyBlock },
+      { id: 'skeleton', title: '骨架条', name: 'Skeleton', States: SkeletonBlock },
+      { id: 'field', title: '表单项', name: 'Field', States: FieldBlock },
+      { id: 'link', title: '链接', name: 'Link', States: LinkBlock },
+      { id: 'stat', title: '统计格', name: 'Stat', States: StatBlock },
+      { id: 'roll', title: '数字滚动', name: 'Roll', States: RollBlock },
+      { id: 'meter', title: '能量槽', name: 'Meter', States: MeterBlock },
+      { id: 'fold', title: '折叠', name: 'Fold', States: FoldBlock },
+      { id: 'tabs', title: '标签页', name: 'Tabs', States: TabsBlock },
+      { id: 'row', title: '列表行', name: 'Row', States: RowBlock },
+      { id: 'small', title: '小件', States: SmallBlock },
+    ],
+  },
+  {
+    id: 'forms',
+    title: '表单',
+    from: '@luoli/ui/forms',
+    entries: [
+      { id: 'input', title: '单行输入', name: 'Input', States: InputBlock },
+      { id: 'password', title: '密码', name: 'PasswordInput', States: PasswordBlock },
+      { id: 'number', title: '数字输入', name: 'NumberInput', States: NumberBlock },
+      { id: 'textarea', title: '多行输入', name: 'Textarea', States: TextareaBlock },
+      { id: 'select', title: '下拉选择', name: 'Select', States: SelectBlock },
+      { id: 'checkbox', title: '复选框', name: 'Checkbox', States: CheckBlock },
+      { id: 'radio', title: '单选', name: 'Radio', States: RadioBlock },
+      { id: 'slider', title: '滑块', name: 'Slider', States: SliderBlock },
+      { id: 'form-field', title: '表单项与校验', name: 'FormField', States: FormFieldBlock },
+      { id: 'list-edit', title: '列表编辑', name: 'ListEdit', States: ListEditBlock },
+      { id: 'form-sample', title: '表单样例', States: SampleBlock },
+    ],
+  },
+  {
+    id: 'overlay',
+    title: '浮层',
+    from: '@luoli/ui/overlay',
+    entries: [
+      { id: 'dropdown', title: '下拉钮', name: 'MenuButton', States: DropdownBlock },
+      { id: 'menu', title: '下拉菜单', name: 'Menu', States: MenuBlock },
+      { id: 'popover', title: '弹出框', name: 'Popover', States: PopoverBlock },
+      { id: 'in-window', title: '在窗口里', States: WindowBlock },
+      { id: 'tooltip', title: '提示气泡', name: 'Tooltip', States: TooltipBlock },
+      { id: 'dialog', title: '对话框和确认框', name: 'Dialog', States: DialogBlock },
+      { id: 'toast', title: 'toast', name: 'toast()', States: ToastBlock },
+    ],
+  },
+  {
+    id: 'scroll',
+    title: '滚动',
+    from: '@luoli/ui/scroll',
+    entries: [
+      { id: 'pane', title: '窗格', name: 'Pane', States: PaneBlock },
+      { id: 'vlog', title: '长列表', name: 'VirtualLog', States: LogBlock },
+      { id: 'glide', title: '悬停高亮', name: 'useGlide', States: GlideBlock },
+      { id: 'wheel', title: '滚轮缓动', name: 'installWheel', States: WheelBlock },
+    ],
+  },
+  {
+    id: 'chat',
+    title: '聊天内容',
+    from: '@luoli/ui/chat',
+    entries: [
+      { id: 'bubble', title: '气泡', name: 'ChatBubble', States: RoleBlock },
+      { id: 'bubble-parts', title: '气泡里的块', States: BlocksBlock },
+      { id: 'markdown', title: 'Markdown 和高亮', name: 'Markdown', States: MarkdownBlock },
+      { id: 'typing', title: '打字的三个点', name: 'ChatTyping', States: TypingBlock },
+      { id: 'typed', title: '逐字输出', name: 'Typed', States: StreamBlock },
+    ],
+  },
+  {
+    id: 'fx',
+    title: '特效',
+    from: '@luoli/ui/fx',
+    entries: [
+      { id: 'sky', title: '背景星空', name: 'sky', States: SkyBlock },
+      { id: 'dust', title: '星尘', name: 'fx', States: DustBlock },
+      { id: 'hover', title: '悬停和流光', name: 'hoverHandlers', States: HoverBlock },
+    ],
+  },
+];
+
+export const ENTRIES: readonly Entry[] = CATEGORIES.flatMap((c) => c.entries);
+export const ENTRY_IDS: readonly string[] = ENTRIES.map((e) => e.id);
+/** 不带地址、不认识的地址到这一页；顶栏的「组件」也指向它 */
+export const DEFAULT_ENTRY = 'button';
+
+export const categoryOf = (entry: Entry): Category =>
+  CATEGORIES.find((c) => c.entries.includes(entry))!;
+/** main 上 data-section 的值：整页的条目是它自己的 id，组件是所在类别的 id */
+export const sectionOf = (entry: Entry): string => (entry.Whole ? entry.id : categoryOf(entry).id);

@@ -1,11 +1,8 @@
-/* 展示页自己的样式：版面用的，类名都以 sc- 开头，不放进层里（所以盖过库的）。
+/* 展示页各块自己的样式：版面用的，类名都以 sc- 开头，不放进层里（所以盖过库的）。
    颜色、字体、圆角都引用库的变量（--ll-*），不另写一套；字号、间距这些版面上的数字用 px，不跟着刻度走
    （刻度还只是提案，用户改了 tokens.css 里的刻度，展示页的版面不该跟着变形）。
-   版面：顶上一条工具栏，下面左边一列导航、右边这一节的内容；窄屏（719 以下）导航收到内容顶上。
-   缩放（--sc-zoom）用 CSS 的 zoom 作用在 .sc-body 上，工具栏不缩。 */
-:root {
-  --sc-bar-h: 52px;
-}
+   外壳（顶栏、左边的列表、页首、外壳的变量和字体）在 shell.css，这里只留各块用的和骨架上共用的（画布、缩放的容器、分段选择）。
+   缩放（--sc-zoom）用 CSS 的 zoom 作用在 .sc-body 上，顶栏不缩。 */
 /* 展示页自己的版面一律 border-box；库的控件（类名以 ll- 开头的）自己写了 box-sizing（比如小箭头是 content-box），不去动它：
    这条不在层里，写成全选的话会盖过库里层里的那些。 */
 :where(:not([class^='ll-']):not([class*=' ll-'])),
@@ -14,7 +11,6 @@
   box-sizing: border-box;
 }
 html {
-  background: var(--ll-bg);
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--ll-accent) 35%, transparent) transparent;
@@ -24,15 +20,6 @@ body {
   margin: 0;
   font: 14px/1.6 var(--ll-font-ui);
   color: var(--ll-fg);
-  background-color: var(--ll-bg);
-  background-image:
-    radial-gradient(86% 77% at 82% -14%, var(--ll-bg-glow), transparent 70%),
-    radial-gradient(
-      62% 67% at -10% 45%,
-      color-mix(in srgb, var(--ll-bg-glow) 55%, transparent),
-      transparent 70%
-    );
-  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
 code,
@@ -135,46 +122,6 @@ a:not(.ll-link) {
 .sc-fx {
   z-index: 95;
 }
-.sc-bar {
-  position: sticky;
-  top: 0;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  min-height: var(--sc-bar-h);
-  padding: 8px 24px;
-  background: color-mix(in srgb, var(--ll-bg) 70%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
-  box-shadow: 0 1px 0 var(--ll-line);
-}
-.sc-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.sc-brand svg {
-  width: 20px;
-  height: 20px;
-  fill: var(--ll-star);
-}
-.sc-brand b {
-  font-family: var(--ll-font-mono);
-  font-weight: 500;
-  font-size: 16px;
-}
-.sc-brand-sub {
-  color: var(--ll-fg-3);
-}
-.sc-bar-ctl {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-}
 .sc-bar-group {
   display: flex;
   align-items: center;
@@ -230,79 +177,12 @@ a:not(.ll-link) {
 
 .sc-body {
   zoom: var(--sc-zoom, 1);
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1400px);
-  justify-content: start;
-  gap: 28px;
-  padding: 0 24px 96px;
-}
-.sc-nav {
-  position: sticky;
-  top: calc(var(--sc-bar-h) / var(--sc-zoom, 1) + 20px);
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 20px;
-}
-.sc-nav-cell {
-  display: contents;
-}
-.sc-nav-sep {
-  margin: 14px 10px 4px;
-  color: var(--ll-fg-dim);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-}
-.sc-nav-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: var(--ll-radius-md);
-  color: var(--ll-fg-2);
-  text-decoration: none;
-  transition:
-    background-color var(--ll-dur-hover),
-    color var(--ll-dur-hover);
-}
-.sc-nav-item:hover {
-  background: var(--ll-ctl-bg);
-  color: var(--ll-fg);
-}
-.sc-nav-item[aria-current='page'] {
-  background: var(--ll-ctl-bg-on);
-  color: var(--ll-fg);
-}
-.sc-nav-item.is-pending {
-  color: var(--ll-fg-dim);
-}
-.sc-nav-tag {
-  font-size: 12px;
-  color: var(--ll-fg-dim);
 }
 .sc-main {
   min-width: 0;
-  max-width: 1400px;
-  padding-top: 24px;
 }
 
-/* ---------- 一节、一组 ---------- */
-.sc-sechead {
-  margin-bottom: 18px;
-}
-.sc-h2 {
-  margin: 0 0 6px;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-.sc-lead {
-  margin: 0;
-  max-width: 78ch;
-  color: var(--ll-fg-3);
-}
+/* ---------- 一组 ---------- */
 .sc-group {
   margin-top: 38px;
   scroll-margin-top: calc(var(--sc-bar-h) / var(--sc-zoom, 1) + 16px);
@@ -393,12 +273,6 @@ a:not(.ll-link) {
   padding-left: 20px;
   font-family: var(--ll-font-mono);
   font-size: 13px;
-}
-.sc-pending {
-  padding: 28px 24px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
-  color: var(--ll-fg-3);
 }
 
 /* ---------- 变量的卡片 ---------- */
@@ -1233,7 +1107,7 @@ a:not(.ll-link) {
   line-height: 1.55;
 }
 
-/* ---------- 窄屏：导航收到顶上 ---------- */
+/* ---------- 窄屏 ---------- */
 @media (max-width: 900px) {
   .sc-tiers:not(.is-squares) .sc-tier {
     grid-template-columns: minmax(0, 1fr);
@@ -1241,35 +1115,6 @@ a:not(.ll-link) {
   }
 }
 @media (max-width: 719px) {
-  .sc-bar {
-    padding: 8px 16px;
-  }
-  .sc-body {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-    padding: 0 16px 72px;
-  }
-  .sc-nav {
-    position: static;
-    flex-direction: row;
-    gap: 4px;
-    margin-top: 12px;
-    padding-bottom: 6px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .sc-nav-cell {
-    display: flex;
-    flex: none;
-    align-items: center;
-  }
-  .sc-nav-sep {
-    margin: 0 6px 0 10px;
-    white-space: nowrap;
-  }
-  .sc-nav-item {
-    white-space: nowrap;
-  }
   .sc-tier {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;

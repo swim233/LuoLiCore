@@ -15,7 +15,6 @@ import {
 import { motionOn } from '../../src/motion';
 import { CurvePlay } from '../components/CurvePlay';
 import type { CurveSpec } from '../components/CurvePlay';
-import { SectionHead } from '../components/SectionHead';
 import { MissingCtx } from '../components/missing';
 import { TokenTable } from '../components/TokenTable';
 import { VarCard } from '../components/VarCard';
@@ -37,7 +36,7 @@ import {
   WhoDemo,
 } from './tokens-demos';
 
-/* 第一节「变量」：tokens.css 里的每个变量按组摆出来——样子、名字（点一下复制）、页面上实际读到的值。
+/* 「变量」页：tokens.css 里的每个变量按组摆出来——样子、名字（点一下复制）、页面上实际读到的值。
    运行时从样式表里读出 @layer ll.tokens 的全部变量，和分组的数据（data/tokens-groups.ts）对一遍：
    - tokens.css 里有、分组里没有：自动出现在最后一个「还没分组」的组里，并 console.error 一次；
    - 分组里有、tokens.css 里没有（名字写错了、变量删了）：那一格标红写「tokens.css 里没有这个变量」，并 console.error 一次；
@@ -238,10 +237,6 @@ export function Tokens() {
   const grouped = names ? names.length - (diff?.ungrouped.length ?? 0) : 0;
   return (
     <MissingCtx.Provider value={absent}>
-      <SectionHead title="变量">
-        tokens.css
-        里的全部变量，按用途分组。每个变量一张卡：样子、名字（点一下复制）、页面上实际读到的值。
-      </SectionHead>
       <div className="sc-summary" data-summary="">
         {names ? (
           <>

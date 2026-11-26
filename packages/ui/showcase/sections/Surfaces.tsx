@@ -1,9 +1,8 @@
-import { SectionHead } from '../components/SectionHead';
 import { Stage } from '../components/Stage';
 import { useSkyCheck } from '../lib/sky-check';
 import { Group } from './controls/shared';
 
-/* 第五节「面」：三种面（玻璃面板、半透明面板、夜空窗口的底），纯 CSS，没有 React 组件（直接写类名）。
+/* 「面」页：三种面（玻璃面板、半透明面板、夜空窗口的底），纯 CSS，没有 React 组件（直接写类名）。
    玻璃要垫在有东西的底上才看得出模糊，所以摆在夜空窗口（带星点）上。 */
 
 const INDEX: readonly (readonly [string, string])[] = [
@@ -142,10 +141,6 @@ export function Surfaces() {
   const check = useSkyCheck();
   return (
     <>
-      <SectionHead title="面">
-        面板里「一块有底的面」的三种样子：玻璃面板（菜单、弹出框、提示条、收纳盒）、半透明面板（设置的分组、摘要、统计方格、占位输入框）、夜空窗口的底（窗口、胶囊、消失的空壳）。
-        纯 CSS，直接写类名，没有 React 组件。
-      </SectionHead>
       {!check.ok && (
         <div className="sc-alert" role="alert" data-sky-alert="">
           <b>星点贴图的参数两处对不上</b>（tokens.css 的 --ll-sky-bg 里静态写的一份，和 sky-stars.ts
