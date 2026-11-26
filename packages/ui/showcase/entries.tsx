@@ -194,8 +194,10 @@ export const CATEGORIES: readonly Category[] = [
 
 export const ENTRIES: readonly Entry[] = CATEGORIES.flatMap((c) => c.entries);
 export const ENTRY_IDS: readonly string[] = ENTRIES.map((e) => e.id);
-/** 不带地址、不认识的地址到这一页；顶栏的「组件」也指向它 */
+/** 顶栏的「组件」指向的那一页 */
 export const DEFAULT_ENTRY = 'button';
+/** 首页的地址（#home）：不带地址、不认识的地址都到这里。首页不是条目，不在上面的清单里 */
+export const HOME = 'home';
 
 export const categoryOf = (entry: Entry): Category =>
   CATEGORIES.find((c) => c.entries.includes(entry))!;

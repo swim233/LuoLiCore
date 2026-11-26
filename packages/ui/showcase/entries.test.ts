@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ENTRIES } from './entries';
+import { ENTRIES, HOME } from './entries';
 import { ENTRY_ID_LIST } from './entry-ids';
 import { initialValues } from './lib/demo';
 
@@ -11,6 +11,10 @@ describe('条目清单', () => {
     const ids = ENTRIES.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...ENTRY_ID_LIST].sort());
+  });
+
+  it('首页不是条目：#home 不在清单里', () => {
+    expect(ENTRIES.map((e) => e.id)).not.toContain(HOME);
   });
 
   it('有页面定义的条目至少有一个，且都留着「全部状态」', () => {
