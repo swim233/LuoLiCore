@@ -3,7 +3,9 @@ import type {
   SettingItem,
   SettingValue,
   SettingsEvent,
+  SettingsService,
   SettingsTestResponse,
+  SettingsTool,
   StartupItem,
 } from '../../server/types';
 import { ApiError, settingProblems } from './api';
@@ -37,6 +39,10 @@ export interface SettingsState {
   items: Record<string, SettingItem>;
   /** 只读的启动项（Bot token 设没设在这里） */
   startup: StartupItem[];
+  /** 装上的、缺环境变量没装上的工具（发给模型的次序，加上插件的） */
+  tools: SettingsTool[];
+  /** 插件声明的服务，加今天的请求数 */
+  services: SettingsService[];
   /** 没存进去的值（校验没过、核心服务没收）：控件里还显示着它。送出去等回复时也在这里 */
   pending: Record<string, SettingValue>;
   /** 没存进去的原因 */
@@ -52,6 +58,8 @@ export const settings = createStore<SettingsState>({
   loadError: '',
   items: {},
   startup: [],
+  tools: [],
+  services: [],
   pending: {},
   errors: {},
   busy: {},
@@ -95,10 +103,29 @@ export async function loadSettings(): Promise<void> {
       loadError: '',
       items: eventN === seen ? byName(res.items) : s.items,
       startup: res.startup,
+      tools: res.tools,
+      services: res.services,
     }));
   } catch (e) {
     if (gen !== loadGen || had) return;
     settings.set({ load: 'error', loadError: messageOf(e) });
+  }
+}
+
+let refreshGen = 0;
+/**
+ * 悄悄再取一次启动项、工具、服务（打开「工具与服务」「运行信息」时调）：它们和服务今天的请求数只在取的时候更新，settings 事件只带各项。
+ * 没读到过的（第一次的读取还没成）不管；取不到就用原来的，不报错，也不换各项（各项有 settings 事件，不被这份盖掉）
+ */
+export async function refreshInfo(): Promise<void> {
+  if (settings.get().load !== 'ready') return;
+  const gen = ++refreshGen;
+  try {
+    const res = await boundApi().settings();
+    if (gen !== refreshGen) return;
+    settings.set({ startup: res.startup, tools: res.tools, services: res.services });
+  } catch {
+    /* 用原来的 */
   }
 }
 
@@ -126,6 +153,16 @@ export async function testSettings(
   values: Record<string, SettingValue | null>,
 ): Promise<SettingsTestResponse> {
   return boundApi().testSettings(values);
+}
+
+/** 恢复成功以后：这一项没存进去的值、原因、刚存好的「已保存 · 撤销」都不再有意义 */
+export function forgetItemState(name: string) {
+  queued.delete(name);
+  settings.set((s) => ({
+    pending: without(s.pending, name),
+    errors: without(s.errors, name),
+    flash: without(s.flash, name),
+  }));
 }
 
 /* ---------- 改 ---------- */
@@ -273,4 +310,13 @@ export function undo(name: string) {
   const flash = s.flash[name];
   if (!flash || s.busy[name] || link.get().phase === 'down') return;
   void send(name, flash.undo, { quiet: true, retry: { undo: flash.undo } });
+}
+
+/**
+ * 把一项存回原来的值（「运行信息」里恢复以后的「撤销」）：不出行上的「已保存」；没存进去时原因留在这一项的控件上，能重试。
+ * 和 commit 不同，不比较「和存着的是不是一样」（恢复以后存着的可能正好和原来的值一样，但来历要回到设置文件）
+ */
+export function putBack(name: string, value: SettingValue): Promise<boolean> {
+  if (link.get().phase === 'down') return Promise.resolve(false);
+  return send(name, value, { quiet: true, retry: { undo: value } });
 }

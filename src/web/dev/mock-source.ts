@@ -1,6 +1,6 @@
 import type { DataSource } from '../model/source';
 import { applyHello } from '../model/live-feed';
-import { applyPromptEvent, loadPrompts, savePromptText } from '../model/prompts';
+import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from '../model/prompts';
 import { applySettingsEvent, loadSettings, saveSettings, testSettings } from '../model/settings';
 import {
   applyMessage,
@@ -65,6 +65,7 @@ export const mockSource: DataSource & { resync(): void } = {
   testSettings,
   loadPrompts: () => void loadPrompts(),
   savePrompt: savePromptText,
+  restorePrompt: restorePromptText,
   // 网页对话：在浏览器里模拟洛璃服务的对话接口（mock-chat.ts），和正式构建走同一份界面代码
   chat: mockChatApi,
 };

@@ -39,6 +39,8 @@ export interface Api {
   prompts(): Promise<PromptsResponse>;
   /** 保存一个提示词的内容；检查不过抛 400（problems 是 PromptProblem） */
   savePrompt(id: string, text: string): Promise<PromptItem>;
+  /** 恢复一个提示词的默认内容（删掉数据目录里覆盖的那一份）；不能恢复的（设了 LUOLI_PROMPT 的人设）409 */
+  restorePrompt(id: string): Promise<PromptItem>;
 }
 
 /** 核心服务回 400 时带的原因：改设置、测试连接给的是 SettingProblemItem（有 name），保存提示词给的是 PromptProblem */
@@ -141,5 +143,11 @@ export const httpApi: Api = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
+    }),
+  restorePrompt: (id) =>
+    request(`/api/prompts/${seg(id)}/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
     }),
 };

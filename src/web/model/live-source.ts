@@ -3,7 +3,7 @@ import { httpChatApi } from './chat-api';
 import { db } from './db';
 import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
 import { setLink } from './link';
-import { applyPromptEvent, loadPrompts, savePromptText } from './prompts';
+import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from './prompts';
 import { applySettingsEvent, loadSettings, saveSettings, testSettings } from './settings';
 import type { DataSource } from './source';
 import {
@@ -183,5 +183,6 @@ export const liveSource: DataSource = {
   testSettings,
   loadPrompts: () => void loadPrompts(),
   savePrompt: savePromptText,
+  restorePrompt: restorePromptText,
   chat: httpChatApi,
 };

@@ -120,6 +120,11 @@ export async function savePromptText(id: string, text: string): Promise<PromptIt
   return boundApi().savePrompt(id, text);
 }
 
+/** 恢复默认内容的接口（DataSource.restorePrompt 用）：成功返回新的样子，失败抛 ApiError */
+export async function restorePromptText(id: string): Promise<PromptItem> {
+  return boundApi().restorePrompt(id);
+}
+
 /* ---------- 草稿 ---------- */
 
 /** 编辑器里改了一份：存下全文，上一次没保存成的原因清掉 */
@@ -193,6 +198,23 @@ export async function savePromptDraft(id: string): Promise<boolean | undefined> 
       saving: without(cur.saving, id),
       errors: { ...cur.errors, [id]: error },
     }));
+    return false;
+  }
+}
+
+/**
+ * 把一份提示词的内容原样存回去（「运行信息」里恢复默认内容以后的「撤销」）：不看草稿、不查变量（存回去的是原来生效的内容）。
+ * 成功 true；没成功 false，原因记在这一份上（编辑器里看得到）
+ */
+export async function putBackPrompt(id: string, text: string): Promise<boolean> {
+  if (link.get().phase === 'down') return false;
+  prompts.set((cur) => ({ errors: without(cur.errors, id) }));
+  try {
+    const saved = await getSource().savePrompt(id, text);
+    applyPromptEvent(saved);
+    return true;
+  } catch (e) {
+    prompts.set((cur) => ({ errors: { ...cur.errors, [id]: errorOf(e) } }));
     return false;
   }
 }

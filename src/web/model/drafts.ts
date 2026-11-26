@@ -23,6 +23,9 @@ function subscribeAll(fn: () => void): () => void {
   return () => off.forEach((f) => f());
 }
 
+/** 全部草稿的数目（卡片入口、胶囊用） */
+export const useDraftTotal = (): number => useSyncExternalStore(subscribeAll, draftTotal);
+
 /** 分组名后面的数字 */
 export const useDraftCount = (group: string): number =>
   useSyncExternalStore(subscribeAll, () => draftCount(group));

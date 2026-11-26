@@ -35,6 +35,8 @@ export interface DataSource {
   loadPrompts(): void;
   /** 保存一个提示词的内容：成功时返回新的样子；失败抛 ApiError（400 带各条原因，别的状态码是核心服务没响应） */
   savePrompt(id: string, text: string): Promise<PromptItem>;
+  /** 恢复一个提示词的默认内容：成功时返回新的样子；失败抛 ApiError（409 是不能恢复，别的状态码是核心服务没响应） */
+  restorePrompt(id: string): Promise<PromptItem>;
   /** 网页对话要用的服务接口：发消息、中止、上传图片（正式构建是洛璃服务的 HTTP 接口，开发模式在浏览器里模拟） */
   chat: ChatApi;
 }

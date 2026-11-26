@@ -662,6 +662,9 @@ export class MockServer implements Api {
   savePrompt(id: string, text: string): Promise<PromptItem> {
     return this.promptsMock.save(id, text, (item) => this.fire(() => this.hooks!.prompts(item)));
   }
+  restorePrompt(id: string): Promise<PromptItem> {
+    return this.promptsMock.restore(id, (item) => this.fire(() => this.hooks!.prompts(item)));
+  }
   /** 演示：另一个标签页保存了摘要指令 */
   externalPrompt() {
     this.promptsMock.external((item) => this.fire(() => this.hooks!.prompts(item)));

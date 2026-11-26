@@ -1,0 +1,127 @@
+import type {
+  PromptItem,
+  SettingItem,
+  SettingValue,
+  SettingsService,
+  SettingsTool,
+} from '../../server/types';
+import { uptimeText } from './info-rules';
+import { PERSONA } from './prompts-rules';
+
+/* 设置的桌面卡片和胶囊上的字：每个分组入口下面的一行摘要、最上面入口的小字、有草稿时的字、设置没读到时的字、点入口进哪个分组。
+   不碰界面；界面在 widgets/settings/Card.tsx。字照 .grill/settings/copy-final.json 的 card.*，设置没读到时用面板里已有的三句。 */
+
+export interface CardData {
+  items: Readonly<Record<string, SettingItem>>;
+  prompts: readonly PromptItem[];
+  /** 提示词读到了（没读到时「提示词」入口只写分组名） */
+  promptsReady: boolean;
+  tools: readonly SettingsTool[];
+  services: readonly SettingsService[];
+  /** 核心服务启动的时间；还不知道是 null */
+  startedAt: number | null;
+  now: number;
+  /** 连不上核心服务（读到过的内容照旧显示，只有「运行信息」的摘要换成「连接中断」） */
+  down: boolean;
+}
+
+function valueOf(d: CardData, name: string): SettingValue | undefined {
+  const item = d.items[name];
+  return item && item.kind !== 'secret' ? item.value : undefined;
+}
+const text = (d: CardData, name: string) => {
+  const v = valueOf(d, name);
+  return typeof v === 'string' ? v : undefined;
+};
+const num = (d: CardData, name: string) => {
+  const v = valueOf(d, name);
+  return typeof v === 'number' ? v : undefined;
+};
+const count = (d: CardData, name: string) => {
+  const v = valueOf(d, name);
+  return Array.isArray(v) ? v.length : undefined;
+};
+
+/** 有没保存的草稿时的字 */
+export const draftsText = (n: number): string => `${n} 项修改尚未保存`;
+
+/** 一个分组入口下面的一行摘要；读不到数据的（设置没读到、提示词没读到、服务还没告诉面板启动时间）是 undefined，入口只写分组名 */
+export function groupSummary(id: string, d: CardData): string | undefined {
+  switch (id) {
+    case 'general': {
+      const name = text(d, 'LUOLI_NAME');
+      const on = valueOf(d, 'LUOLI_REQUEST_LOG');
+      const days = num(d, 'LUOLI_REQUEST_LOG_DAYS');
+      if (name === undefined || typeof on !== 'boolean') return undefined;
+      if (!on) return `${name} · 请求记录已关闭`;
+      if (days === undefined) return undefined;
+      return days === 0 ? `${name} · 请求记录永久保留` : `${name} · 请求记录保留 ${days} 天`;
+    }
+    case 'model':
+      return text(d, 'LUOLI_MODEL');
+    case 'prompts':
+      return d.promptsReady
+        ? `人设 · ${d.prompts.filter((p) => p.id !== PERSONA).length} 个内置提示词`
+        : undefined;
+    case 'reply': {
+      const steps = num(d, 'LUOLI_MAX_STEPS');
+      const secs = num(d, 'LUOLI_REPLY_TIMEOUT');
+      return steps === undefined || secs === undefined
+        ? undefined
+        : `最多 ${steps} 步 · ${secs} 秒`;
+    }
+    case 'telegram': {
+      const chats = count(d, 'LUOLI_TELEGRAM_CHATS');
+      const users = count(d, 'LUOLI_TELEGRAM_USERS');
+      return chats === undefined || users === undefined
+        ? undefined
+        : `${chats} 个群 · ${users} 位用户`;
+    }
+    case 'tools':
+      // 工具数、服务数都只算装上的
+      return `${d.tools.filter((t) => t.installed).length} 个工具 · ${d.services.filter((s) => s.installed).length} 个服务`;
+    case 'about':
+      if (d.down) return '连接中断';
+      return d.startedAt === null ? undefined : `已运行 ${uptimeText(d.now - d.startedAt)}`;
+    default:
+      return undefined;
+  }
+}
+
+/** 最上面入口的小字：有草稿时写草稿数，平时「模型 … · n 个群 · m 位用户」 */
+export function entrySub(d: CardData, drafts: number): string | undefined {
+  if (drafts > 0) return draftsText(drafts);
+  const model = text(d, 'LUOLI_MODEL');
+  const chats = count(d, 'LUOLI_TELEGRAM_CHATS');
+  const users = count(d, 'LUOLI_TELEGRAM_USERS');
+  if (model === undefined || chats === undefined || users === undefined) return undefined;
+  return `模型 ${model} · ${chats} 个群 · ${users} 位用户`;
+}
+
+/** 胶囊右边的字：有草稿时写草稿数，平时「模型 …」 */
+export function thumbText(d: CardData, drafts: number): string | undefined {
+  if (drafts > 0) return draftsText(drafts);
+  const model = text(d, 'LUOLI_MODEL');
+  return model === undefined ? undefined : `模型 ${model}`;
+}
+
+/** 设置没读到时卡片入口、胶囊上写的字：连不上写连接中断，读取失败写失败，还没读到写加载中；读到了是 null */
+export function unreadText(load: 'loading' | 'ready' | 'error', down: boolean): string | null {
+  if (load === 'ready') return null;
+  if (down) return '与核心服务的连接中断';
+  return load === 'error' ? '设置读取失败' : '加载中…';
+}
+
+/**
+ * 点最上面入口进哪个分组：有草稿的第一个分组（order 是分组在左边的先后）；没有草稿时进上次看的分组，
+ * 上次看的是「外观」（本地设置）或没看过时进「模型」
+ */
+export function entryTarget(
+  order: readonly string[],
+  drafts: Readonly<Record<string, number>>,
+  last: string | undefined,
+): string {
+  const first = order.find((id) => (drafts[id] ?? 0) > 0);
+  if (first) return first;
+  return last && last !== 'appearance' ? last : 'model';
+}

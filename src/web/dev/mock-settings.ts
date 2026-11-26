@@ -8,7 +8,10 @@ import type {
   SettingValue,
   SettingsPatchResponse,
   SettingsResponse,
+  SettingsService,
   SettingsTestResponse,
+  SettingsTool,
+  StartupItem,
 } from '../../server/types';
 import { devUi } from './demo-state';
 
@@ -146,6 +149,75 @@ const NAMES: Record<string, string> = {
   '700000001': '小雨',
 };
 
+/* 只读的几样（形状照服务的 StartupItem、SettingsTool、SettingsService；值都是假的） */
+const STARTUP: StartupItem[] = [
+  { name: 'LUOLI_WEB_PORT', value: '127.0.0.1:7777' },
+  { name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: true },
+  { name: 'LUOLI_TELEGRAM_API_URL', value: 'https://bot-api.example.invalid' },
+  { name: 'LUOLI_PROMPT', value: '/srv/luoli/persona.md' },
+  { name: 'LUOLI_DB', value: '/srv/luoli/data/luoli.db' },
+  { name: 'LUOLI_FILES_DIR', value: '/srv/luoli/data/files' },
+  { name: 'LUOLI_REQUESTS_DB', value: '/srv/luoli/data/requests.db' },
+  { name: 'LUOLI_WEB_DB', value: '/srv/luoli/data/web.db' },
+  { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/data/feeds.db' },
+  { name: 'LUOLI_SETTINGS_FILE', value: '/srv/luoli/data/settings.json' },
+];
+
+const QWEATHER_ENV = [
+  'QWEATHER_API_HOST',
+  'QWEATHER_DEVELOPER_ID',
+  'QWEATHER_PROJECT_ID',
+  'QWEATHER_KEY_ID',
+  'QWEATHER_PRIVATE_KEY_FILE',
+];
+
+/** 工具：照发给模型的次序（插件的、服务的两个、任务的四个、监听的两个）；一个服务都没装上时没有服务的两个和监听的两个；
+ *  缺环境变量的演示里另有一个假插件的工具，没装上，用来看「未安装：缺少 …」和「几组里没有的工具」 */
+function toolsFor(mode: 'installed' | 'missing' | 'none'): SettingsTool[] {
+  const serviceOn = mode === 'installed';
+  return [
+    { name: 'fetch', plugin: 'fetch', installed: true },
+    ...(mode === 'missing'
+      ? [{ name: 'demo_search', plugin: 'demo', installed: false, missing: ['DEMO_SEARCH_KEY'] }]
+      : []),
+    ...(serviceOn
+      ? [
+          { name: 'read_docs', installed: true },
+          { name: 'call_service', installed: true },
+        ]
+      : []),
+    { name: 'create_task', installed: true },
+    { name: 'list_tasks', installed: true },
+    { name: 'update_task', installed: true },
+    { name: 'cancel_task', installed: true },
+    ...(serviceOn
+      ? [
+          { name: 'try_monitor', installed: true },
+          { name: 'read_feed', installed: true },
+        ]
+      : []),
+  ];
+}
+
+function servicesFor(mode: 'installed' | 'missing' | 'none'): SettingsService[] {
+  if (mode === 'none') return [];
+  const installed = mode === 'installed';
+  return [
+    {
+      name: 'qweather',
+      title: '和风天气',
+      summary: '实时天气、分钟级降水、逐小时与逐天预报、天气预警。',
+      plugin: 'qweather',
+      installed,
+      ...(installed ? {} : { missing: QWEATHER_ENV.slice(3) }),
+      endpoints: 6,
+      minIntervalSeconds: 300,
+      env: QWEATHER_ENV.map((name, i) => ({ name, set: installed || i < 3 })),
+      ...(installed ? { maxRequestsPerDay: 1500, requestsToday: 132 } : {}),
+    },
+  ];
+}
+
 interface State {
   def: Def;
   value?: SettingValue;
@@ -234,11 +306,12 @@ export class MockSettings {
   async read(): Promise<SettingsResponse> {
     await delay(160);
     if (devUi.get().settingsRead === 'fail') throw new ApiError('请求失败（HTTP 404）', 404);
+    const mode = devUi.get().service;
     return {
       items: this.items(),
-      startup: [{ name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: true }],
-      tools: [],
-      services: [],
+      startup: STARTUP,
+      tools: toolsFor(mode),
+      services: servicesFor(mode),
     };
   }
 

@@ -17,7 +17,7 @@ import { hasDef, useDefsRev } from '../state/desk';
 import { BadgeLab } from './BadgeLab';
 import { mockStatus } from './mock-live';
 import { mockServer } from './mock-server';
-import { ACTIONS, setData } from './demo';
+import { ACTIONS, setData, setTelegram } from './demo';
 import { devUi, toggleDemo, useDevUi } from './demo-state';
 import type { Dataset } from './demo-state';
 
@@ -30,6 +30,7 @@ export function DemoPanel() {
   const settingsSave = useDevUi((s) => s.settingsSave);
   const settingsRead = useDevUi((s) => s.settingsRead);
   const settingsProbe = useDevUi((s) => s.settingsProbe);
+  const service = useDevUi((s) => s.service);
   const phase = useLinkPhase();
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
@@ -234,6 +235,35 @@ export function DemoPanel() {
                   ['down', '没响应', '核心服务没响应'],
                 ]}
                 onPick={(v) => devUi.set({ settingsProbe: v })}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>服务</span>
+              <Seg
+                id="demo-settings-service"
+                value={service}
+                items={[
+                  ['installed', '已安装'],
+                  ['missing', '缺变量', '服务缺环境变量没装上，另有一个没装上的假插件工具'],
+                  ['none', '没有', '没有插件声明服务；一个服务都没装上，服务和监听的工具不列'],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ service: v });
+                  getSource().loadSettings();
+                }}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>Telegram</span>
+              <Seg
+                id="demo-settings-telegram"
+                value={!mockStatus.enabled ? 'off' : mockStatus.connected ? 'on' : 'offline'}
+                items={[
+                  ['on', '已连接'],
+                  ['offline', '离线'],
+                  ['off', '未启动', '没设 Bot token：徽记显示空闲，进行中的 Telegram 回复中止'],
+                ]}
+                onPick={(v) => setTelegram(v as 'on' | 'offline' | 'off')}
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>

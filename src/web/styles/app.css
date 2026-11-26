@@ -2555,7 +2555,7 @@ body::before {
   color: var(--ll-fg-2);
 }
 
-/* ---------- 设置（骨架） ---------- */
+/* ---------- 设置的桌面卡片 ---------- */
 .skel {
   --ll-pane-sc-pt: 0px;
   --ll-pane-sc-pb: 12px;
@@ -2563,28 +2563,6 @@ body::before {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-.skel-note {
-  font-size: 12px;
-  color: color-mix(in srgb, var(--ll-star) 75%, var(--ll-fg-2));
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 6px;
-}
-/* 分组：半透明的面板加一道细边 */
-.skel-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-}
-.skel-group b {
-  font-weight: 600;
-  font-size: 12.5px;
-  color: var(--ll-fg-2);
-  flex: none;
-  min-width: 6em;
 }
 .skel-live {
   display: flex;
@@ -2602,10 +2580,6 @@ body::before {
 .skel-live .set-field .ll-seg,
 .skel-live .set-field .ll-btn {
   align-self: center;
-}
-.skel-bar {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 /* 全屏：左边分组导航（暗一档，不画分隔线），右边表单；两栏各是一个窗格 */
 .set-full {

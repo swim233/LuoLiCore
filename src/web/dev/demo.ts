@@ -139,6 +139,19 @@ const NEW_GROUPS: [string, number, string][] = [
 let addN = 0;
 /* 演示面板「新增会话」加出来的会话（「删掉会话」优先删它们） */
 const demoAdded = new Set<string>();
+/** Telegram 的三种状态（演示面板里的开关）：已连接、启动了但连不上、没启动 */
+export function setTelegram(mode: 'on' | 'offline' | 'off') {
+  if (mode === 'off') {
+    if (mockStatus.enabled) {
+      bot.abortAll();
+      mockStatus.setEnabled(false);
+    }
+    return;
+  }
+  if (!mockStatus.enabled) mockStatus.setEnabled(true);
+  bot.setOnline(mode === 'on');
+}
+
 export const ACTIONS: Record<string, () => void> = {
   plain() {
     if (!needOnline()) return;

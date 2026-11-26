@@ -365,7 +365,8 @@ class MockStatus {
   name = '洛璃';
   wakeWords = ['nori'];
   username = 'luoli_bot';
-  private startedAt = Date.now();
+  /** 演示：服务已经运行了 3 天 4 小时 */
+  private startedAt = Date.now() - ((3 * 24 + 4) * 60 + 12) * 60_000;
 
   get(): ServiceStatus {
     const enabled = this.enabled;

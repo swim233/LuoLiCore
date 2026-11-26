@@ -2,6 +2,9 @@
    值、默认值、上下限、是不是必填不在这里，用核心服务的接口给的（见 model/settings.ts）；这里的 name 是设置的名字（环境变量名），和接口里的对得上。
    说明（desc）是空的就不写，那一行只有名称。 */
 
+import type { GroupMeta } from '../../model/changed-rules';
+import type { ToolGroupDef } from '../../model/info-rules';
+
 export interface FieldDef {
   /** 设置的名字（环境变量名） */
   name: string;
@@ -29,17 +32,18 @@ export interface SectionDef {
   fields: FieldDef[];
 }
 
-export type GroupId = 'appearance' | 'general' | 'model' | 'prompts' | 'reply' | 'telegram';
+export type GroupId =
+  'appearance' | 'general' | 'model' | 'prompts' | 'reply' | 'telegram' | 'tools' | 'about';
 
 export interface GroupDef {
   id: GroupId;
   name: string;
   /** 大标题下面的一句；没有就不显示 */
   blurb?: string;
-  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口三项和提示词除外，见 SectionDef.kind） */
-  scope: 'browser' | 'server';
-  /** 整个分组是自己的版面（提示词：列表和编辑器），不是一节节的行 */
-  custom?: 'prompts';
+  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口三项和提示词除外，见 SectionDef.kind）；info：只读 */
+  scope: 'browser' | 'server' | 'info';
+  /** 整个分组是自己的版面（提示词：列表和编辑器；工具与服务、运行信息：只读的几节），不是一节节的行 */
+  custom?: 'prompts' | 'tools' | 'about';
   sections: SectionDef[];
 }
 
@@ -317,12 +321,27 @@ export const GROUPS: GroupDef[] = [
       },
     ],
   },
+  {
+    id: 'tools',
+    name: '工具与服务',
+    scope: 'info',
+    custom: 'tools',
+    sections: [],
+  },
+  {
+    id: 'about',
+    name: '运行信息',
+    scope: 'info',
+    custom: 'about',
+    sections: [],
+  },
 ];
 
-/** 全屏左边的小标题（小标题下面是这一段的分组；「只读」那一段这一步还没有分组） */
+/** 全屏左边的小标题（小标题下面是这一段的分组） */
 export const NAV_CAPTIONS: Record<GroupDef['scope'], string> = {
   browser: '本地设置',
   server: '核心服务',
+  info: '只读',
 };
 
 export const groupOf = (id: string): GroupDef => GROUPS.find((g) => g.id === id) ?? GROUPS[0];
@@ -346,3 +365,53 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
   },
   'tool-limit': { name: '工具收尾提示', use: '到达步数或时间限制后，追加在请求末尾。' },
 };
+
+/** 「工具」一节里的几组（照 .grill/settings/copy-final.json 的 tools.0～tools.3）：工具的名字写在这里，装没装上、缺什么变量用接口给的 */
+export const TOOL_GROUPS: ToolGroupDef[] = [
+  {
+    name: '抓取网页',
+    tools: ['fetch'],
+    desc: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
+    plugin: 'fetch',
+  },
+  {
+    name: '外部服务',
+    tools: ['read_docs', 'call_service'],
+    desc: '阅读服务文档，调用已安装的服务。',
+    needsService: true,
+  },
+  {
+    name: '任务',
+    tools: ['create_task', 'list_tasks', 'update_task', 'cancel_task'],
+    desc: '创建、查看、修改、取消定时任务与监听任务。',
+  },
+  {
+    name: '监听',
+    tools: ['try_monitor', 'read_feed'],
+    desc: '测试监听任务的描述，查看监听任务保存的条目。',
+    needsService: true,
+  },
+];
+
+/** 启动项的名目（照 startup.*）；没有名目的写环境变量名 */
+export const STARTUP_LABELS: Record<string, string> = {
+  LUOLI_WEB_PORT: '监听地址',
+  LUOLI_PROMPT: '人设文件',
+  LUOLI_DB: '主库',
+  LUOLI_FILES_DIR: '文件目录',
+  LUOLI_REQUESTS_DB: '请求记录库',
+  LUOLI_WEB_DB: '面板状态库',
+  LUOLI_FEEDS_DB: '服务与监听库',
+  LUOLI_TELEGRAM_API_URL: 'Bot API 地址',
+};
+
+/** 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面） */
+export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'server').map((g) => ({
+  id: g.id,
+  name: g.name,
+  prompts: g.custom === 'prompts',
+  fields: g.sections
+    .flatMap((sec) => sec.fields)
+    .filter((f) => !f.locked)
+    .map((f) => ({ name: f.name, label: f.label, unit: f.unit })),
+}));

@@ -122,6 +122,7 @@ export interface BusEvents {
   'conv:messages': { convId: string };
   'today:update': Empty;
   'tasks:update': Empty;
+  'settings:update': Empty;
   link: Empty;
   'chat:switch': Empty;
   'chat:flight': Empty;

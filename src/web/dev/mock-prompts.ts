@@ -164,6 +164,22 @@ export class MockPrompts {
     return this.view(def);
   }
 
+  /** 恢复默认内容：几种结果由演示面板里「保存的结果」定。不能恢复的（人设）409，本来就没改过的什么都不做 */
+  async restore(id: string, onChange: (item: PromptItem) => void): Promise<PromptItem> {
+    await delay(420);
+    const mode = devUi.get().settingsSave;
+    if (mode === 'fail') throw new ApiError('与核心服务的连接中断', 0);
+    const def = DEFS.find((d) => d.id === id);
+    if (!def) throw new ApiError('没有这个提示词', 404);
+    if (def.base === undefined) throw new ApiError('这个提示词不能恢复默认内容', 409);
+    if (mode === 'reject') throw new ApiError('这个提示词不能恢复默认内容', 409);
+    if (this.texts.get(id) !== def.base) {
+      this.texts.set(id, def.base);
+      onChange(this.view(def));
+    }
+    return this.view(def);
+  }
+
   /** 演示：另一个标签页保存了「摘要指令」（推 prompts 事件，不经过这一页的保存） */
   external(onChange: (item: PromptItem) => void) {
     const def = DEFS.find((d) => d.id === 'summary')!;

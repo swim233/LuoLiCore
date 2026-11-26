@@ -2,6 +2,7 @@ import { bus } from './bus';
 import { nowModel } from './nowModel';
 import { argsLine } from './parts';
 import { replyInfo } from './replyInfo';
+import { setStartedAt } from './service';
 import { status } from './status';
 import { setAssistant, setWebAuthor } from './who';
 import type { Hello, LiveEvent, LiveReply, LivePart, ServiceStatus } from '../../server/types';
@@ -253,6 +254,7 @@ export function applyStatus(s: ServiceStatus) {
     username: s.assistant.username,
   });
   setWebAuthor(s.web.author);
+  setStartedAt(s.startedAt);
   if (status.tgEnabled !== s.telegram.enabled) {
     status.tgEnabled = s.telegram.enabled;
     status.emit();
