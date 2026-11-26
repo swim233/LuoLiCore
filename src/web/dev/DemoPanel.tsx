@@ -12,7 +12,7 @@ import { useBusRev } from '../model/rev';
 import { prompts } from '../model/prompts';
 import { settings } from '../model/settings';
 import { getSource } from '../model/source';
-import { setAutoNow, setCollapse, setFps, setHover } from '../state/appearance';
+import { setAutoNow, setCollapse, setFps } from '../state/appearance';
 import { hasDef, useDefsRev } from '../state/desk';
 import { BadgeLab } from './BadgeLab';
 import { mockStatus } from './mock-live';
@@ -384,19 +384,6 @@ export function DemoPanel() {
                   ['off', '关'],
                 ]}
                 onPick={(v) => setFps(v === 'on')}
-              />
-            </div>
-            <div className="demo-row" style={{ marginTop: 6 }}>
-              <span>悬停效果</span>
-              <Seg
-                id="demo-hover"
-                value={p.hover}
-                items={[
-                  ['B', 'B 流光', '边缘流光'],
-                  ['C', 'C 边光', '边缘发光：鼠标附近的那段边框被照亮'],
-                  ['D', 'D 倾斜', '卡牌倾斜'],
-                ]}
-                onPick={(v) => setHover(v as Prefs['hover'])}
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>

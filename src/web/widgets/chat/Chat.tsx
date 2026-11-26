@@ -770,6 +770,7 @@ export const CHAT_DEF: WidgetDef = {
   name: '对话',
   icon: IconChat,
   defaultSize: '1x2',
+  lit: { hue: '#a78bfa', x: '0%', y: '100%', period: '12s', delay: '-5s' },
   refreshOn: [
     'conv:add',
     'conv:remove',

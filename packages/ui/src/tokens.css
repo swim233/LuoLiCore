@@ -82,6 +82,29 @@
       radial-gradient(520px 320px at 25% 0%, var(--ll-sky-glow-a), transparent 70%),
       radial-gradient(420px 320px at 100% 100%, var(--ll-sky-glow-b), transparent 70%),
       var(--ll-sky-base);
+    /* 光面（surfaces/lit.css、@luoli/ui/lit）：实的深色底，一种颜色的光从一个角漫进来，上面盖一层极淡的抖动。
+       光的颜色、圆心、挪动的时长由用的地方写在窗口上（--ll-lit-hue、--ll-lit-x、--ll-lit-y、--ll-lit-period、--ll-lit-delay，见 lit.css 开头），不在这里；
+       入场时细线换成这一种颜色，写了 var(--ll-lit-hue) 的变量只能写在窗口那一层里（写在这里会按根元素的颜色算），所以细线的入场样子在 lit.css 里 */
+    --ll-lit-base: #0f1432; /* 底色：平的，不用渐变（渐变自己也会分级） */
+    --ll-lit-shadow: 0 20px 44px rgba(0, 0, 0, 0.42);
+    --ll-lit-line:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05); /* 四周的细线 */
+    --ll-lit-line-top-in: rgba(255, 255, 255, 0.18); /* 入场时上沿的亮线 */
+    --ll-lit-line-hue-in: 40%; /* 入场时那一圈：光的颜色占几成 */
+    --ll-lit-bright: 0.25; /* 光的亮度系数：整层不透明度 = 下面两个值乘它 */
+    --ll-lit-rest: 0.6; /* 平时的整层不透明度（入场是 1） */
+    --ll-lit-grow: 1.5; /* 入场时光从圆心那个角放大的倍数 */
+    --ll-lit-grain: none; /* 抖动的贴图：用的项目启动时调 startLitGrain() 画好写进来（这里只是没有写时的默认） */
+    --ll-lit-grain-size: 256px; /* 贴图显示的大小：照 devicePixelRatio 算，让它和屏幕的像素一比一（startLitGrain() 写） */
+    /* 入场（光涨开）用的曲线，退场（带一点回弹）用的曲线；用到光面的东西（外壳的上移、按钮、次要的内容）共用这两条 */
+    --ll-lit-ease-in: cubic-bezier(0.16, 1, 0.3, 1);
+    --ll-lit-ease-out: cubic-bezier(0.3, 1.4, 0.5, 1);
+    /* 光的入场放大、变亮，退场缩回、变暗各自的时长；细线换色的时长 */
+    --ll-lit-dur-grow-in: 1s;
+    --ll-lit-dur-fade-in: 0.5s;
+    --ll-lit-dur-grow-out: 1.3s;
+    --ll-lit-dur-fade-out: 1s;
+    --ll-lit-dur-line: 0.6s;
     /* 窗口上悬停的效果（@luoli/ui/fx）：边光（鼠标附近那段边被照亮）的两层亮色，流光（一道光绕边缘一圈）的亮头，流光效果里窗口多出来的一圈淡光 */
     --ll-hover-edge-hi: rgba(225, 232, 255, 0.85);
     --ll-hover-edge-mid: rgba(180, 194, 255, 0.45);
@@ -168,6 +191,7 @@
     --ll-radius-xl: 16px;
     --ll-radius-full: 999px;
     --ll-radius-window: 22px; /* 窗口的圆角：专用值 */
+    --ll-radius-lit: 26px; /* 光面的圆角：专用值 */
     /* 层级：以后的浮层（画在页面最上层）用 */
     --ll-z-popover: 1000;
     --ll-z-dialog: 1100;

@@ -1,0 +1,23 @@
+/* 动画关掉时（页面根上有 still 类，或系统开了「减少动态效果」而页面根上没有 motion 类）：光面的光不挪，入场、退场、亮一下都直接到位
+   （状态照常切换：入场时光亮到上限、细线换色，只是没有过程）。transition-property 写成 none：项目里「所有过渡压成 0.12 秒」这类统一的规则也改不了它。
+   页面根上的 motion / still 类由用它的项目按 @luoli/ui/motion 的 motionOn() 挂。 */
+@layer ll.controls {
+  :root.still .ll-lit-glow,
+  :root.still .ll-lit-line {
+    transition: none;
+  }
+  :root.still .ll-lit-glow > i,
+  :root.still .ll-lit[data-lit-flash] .ll-lit-glow {
+    animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root:not(.motion) .ll-lit-glow,
+    :root:not(.motion) .ll-lit-line {
+      transition: none;
+    }
+    :root:not(.motion) .ll-lit-glow > i,
+    :root:not(.motion) .ll-lit[data-lit-flash] .ll-lit-glow {
+      animation: none;
+    }
+  }
+}

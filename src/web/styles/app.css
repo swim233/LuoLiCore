@@ -300,10 +300,10 @@ body::before {
   padding: 48px 0;
 }
 
-/* ---------- 部件：夜空窗口 ----------
-   .w 负责位置（FLIP 动画），.w-card 负责外观（悬停、倾斜、晃动）。
-   .w-card 里：内容（.w-body，窗格铺满整块）< 窗格的模糊（z 2）< 四周向内压暗的暗边和细线（.w-vig，z 3）< 窗格的浮层（z 4）
-   < 标题栏（.w-head，z 5，浮在最上面，没有底色和分隔线）< 整理模式的遮罩（z 6）< 悬停和流光（z 7）。
+/* ---------- 部件：光面（桌面）、夜空窗口（全屏） ----------
+   .w 负责位置（FLIP 动画），.w-card 负责外观（入场、晃动）。桌面上的 .w-card 是库的光面（.ll-lit），全屏窗口里的是夜空窗口（.ll-sky，下一步换成光面）。
+   .w-card 里：光和抖动（库的 <LitLayers />，在内容下面）< 内容（.w-body，窗格铺满整块）< 窗格的模糊（z 2）< 四周的细线（.w-vig，z 3）< 窗格的浮层（z 4）
+   < 标题栏（.w-head，z 5，浮在最上面，没有底色和分隔线）< 整理模式的遮罩（z 6）< 流光（z 7）。
    .w-card 要 isolation: isolate，浮层的 z-index 才不会漏到全屏的暗层上面 */
 .w {
   position: relative;
@@ -339,26 +339,31 @@ body::before {
     transform 0.18s ease-out;
   transform-style: flat;
 }
+/* 光面的卡片：入场（见下面「卡片的入场」）退场时上移落回、外阴影收回，带一点回弹 */
+.w-card.ll-lit {
+  transition:
+    transform 0.6s var(--ll-lit-ease-out),
+    box-shadow 0.6s ease;
+}
+/* 激活的窗口（点过、焦点在里面）、「此刻」浮起、灵动岛：外阴影换成配光的颜色的（.w.is-active、.is-float、.is-island 只有桌面上的光面卡片会有，全屏窗口没有） */
 .w.is-active > .w-card {
   box-shadow:
-    var(--ll-sky-shadow),
-    0 0 26px color-mix(in srgb, var(--ll-accent) 9%, transparent);
+    var(--ll-lit-shadow),
+    0 0 32px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
 }
 .w.is-float > .w-card,
 .w.is-island > .w-card {
   box-shadow:
     0 30px 70px -18px rgba(0, 0, 0, 0.85),
-    0 0 34px color-mix(in srgb, var(--ll-accent) 16%, transparent);
+    0 0 34px color-mix(in srgb, var(--ll-lit-hue) 16%, transparent);
 }
-/* 四周的细线和向内压暗的暗边（库的 .ll-sky-vig 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层。「此刻」浮起时细线换成金色 */
+/* 四周的细线（光面的 .ll-lit-line、夜空窗口的 .ll-sky-vig 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层。「此刻」浮起时细线换成金色 */
 .w-vig {
   z-index: 3;
 }
 .w.is-float .w-vig,
 .w.is-island .w-vig {
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 38%, transparent),
-    var(--ll-sky-vignette);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 38%, transparent);
 }
 /* 标题栏：直接写在窗口上，浮在内容上面（内容滚到它下面时在窗格的模糊里） */
 .w-head {
@@ -409,6 +414,113 @@ body::before {
   display: flex;
   gap: 2px;
   flex: none;
+}
+/* 光面卡片的标题：一颗部件色的点（带一点光）加一行小字，后面是小字（次要的，见下面「卡片的入场」） */
+.w-card.ll-lit .w-head {
+  padding-left: 20px;
+}
+.w-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ll-lit-hue);
+  box-shadow: 0 0 10px var(--ll-lit-hue);
+}
+.w-card.ll-lit .w-title {
+  font-size: 12.5px;
+  color: var(--ll-fg-2);
+}
+
+/* ---------- 卡片的入场（光面的 .w-card[data-lit-in]，由 shell/lit.ts 加、去掉） ----------
+   入场：光涨开、细线换成部件色（库的 surfaces/lit.css），加上这里的：卡片上移 2 像素、外阴影换成更深的一层带部件色的光，
+   次要的内容变亮、多出来的内容淡入、右上角的按钮依次长出来。退场反过来：多出来的先退，卡片带一点回弹地落回去，光慢慢收回。
+   曲线用库的 --ll-lit-ease-in（入场）、--ll-lit-ease-out（退场，带回弹）。关动画时下面「动画关掉」一节里的规则把过渡去掉，状态直接到位。
+   给内容用的两个类（后面几步的各部件直接用）：
+   - .w-q 次要的：平时不透明度 0.74，入场到 1（0.45 秒，用 --i 错开，一项晚 45 毫秒，整体晚 60 毫秒）；
+   - .w-x 多出来的：平时没有（透明、往下偏 --dy，默认 8 像素；--dx 横向偏），入场淡入加上移（0.45 秒、0.65 秒，一项晚 55 毫秒，整体晚 140 毫秒），退场 0.2 秒。 */
+.w > .w-card[data-lit-in] {
+  transform: translateY(-2px);
+  box-shadow:
+    0 26px 54px rgba(0, 0, 0, 0.5),
+    0 0 44px color-mix(in srgb, var(--ll-lit-hue) 12%, transparent);
+  transition:
+    transform 0.6s var(--ll-lit-ease-in),
+    box-shadow 0.5s ease;
+}
+.w-q {
+  opacity: 0.74;
+  transition: opacity 0.5s ease;
+}
+.w-card[data-lit-in] .w-q {
+  opacity: 1;
+  transition: opacity 0.45s ease calc(var(--i, 0) * 45ms + 60ms);
+}
+.w-x {
+  opacity: 0;
+  transform: translate(var(--dx, 0px), var(--dy, 8px));
+  transition:
+    opacity 0.2s ease,
+    transform 0.28s ease;
+}
+.w-card[data-lit-in] .w-x {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.45s ease calc(var(--i, 0) * 55ms + 140ms),
+    transform 0.65s var(--ll-lit-ease-in) calc(var(--i, 0) * 55ms + 140ms);
+}
+/* 右上角的按钮：平时看不见，入场时从 0.7 倍长到原大，一个比一个晚 60 毫秒；
+   鼠标移到按钮上（键盘走到按钮上也算）：「放大」的两个箭头各往外挪一点，「缩小」的横线收短落下，都带回弹。
+   没有鼠标的设备（入场不会发生）上按钮一直在，淡一点 */
+.w-card.ll-lit .w-ib {
+  opacity: 0;
+  transform: scale(0.7);
+  transition:
+    opacity 0.2s ease,
+    transform 0.25s ease,
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+.w-card.ll-lit[data-lit-in] .w-ib {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.4s ease calc(var(--i, 0) * 60ms + 160ms),
+    transform 0.6s var(--ll-lit-ease-out) calc(var(--i, 0) * 60ms + 160ms),
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+@media not all and (hover: hover) and (pointer: fine) {
+  .w-card.ll-lit .w-ib {
+    opacity: 0.74;
+    transform: none;
+  }
+}
+.w-ib svg path {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.45s var(--ll-lit-ease-out);
+}
+.w-ib:focus-visible .ic-a1 {
+  transform: translate(1.8px, -1.8px);
+}
+.w-ib:focus-visible .ic-a2 {
+  transform: translate(-1.8px, 1.8px);
+}
+.w-ib:focus-visible .ic-mi {
+  transform: translateY(3px) scaleX(0.45);
+}
+@media (hover: hover) {
+  .w-ib:hover .ic-a1 {
+    transform: translate(1.8px, -1.8px);
+  }
+  .w-ib:hover .ic-a2 {
+    transform: translate(-1.8px, 1.8px);
+  }
+  .w-ib:hover .ic-mi {
+    transform: translateY(3px) scaleX(0.45);
+  }
 }
 /* 内容铺满整块：部件的视图（窗格，或几个窗格排成的栏）填满它 */
 .w-body {
@@ -566,21 +678,9 @@ body::before {
   animation: cap-call 1.6s ease-in-out infinite;
 }
 
-/* ---------- 悬停的三种效果（库的 @luoli/ui/fx，样式在 fx.css；只在有鼠标的设备上） ----------
-   窗口没有边框：流光、边光画在窗口的圆角边缘上（1px 的一圈，遮罩挖空），在浮层、标题栏上面。窗口（.w-card）带库的 ll-hover 类，里面放库的 .ll-edge；
-   偏好的 B 流光、C 边光、D 倾斜在库里叫 sweep、glow、tilt，根元素的 data-ll-hover 说用哪一种。
-   库的样式在层里，盖不过层外的窗口自己的规则，下面是面板要自己再写的两处（选择器的权重和库的一样，都在窗口自己的阴影、变形规则之后）： */
-/* B 流光：窗口自己的阴影（激活、浮起）在层外，盖得过库的那圈淡光，这里照库的值再写一遍 */
-[data-ll-hover='sweep'] .w-card.ll-hot {
-  box-shadow: var(--ll-hover-halo);
-}
-/* D 卡牌倾斜（库给 .ll-hover 写 transform）：全屏的舞台、整理时跟着指针的副本不倾斜 */
-[data-ll-hover='tilt'] .fs-stage .w-card,
-[data-ll-hover='tilt'] .drag-clone .w-card {
-  transform: none;
-}
-
-/* ---------- 事件特效 ---------- */
+/* ---------- 事件特效 ----------
+   绕边一圈的流光（库的 edgeRun，放在窗口里的 .ll-edge 上，样式在 fx.css）：只有新增部件、「此刻」落回桌面时放（actions.ts）；
+   有新消息时会话窗口的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
 @keyframes err-pulse {
   0% {
     box-shadow:
@@ -1445,12 +1545,12 @@ body::before {
   --ll-pane-rbr: 0px;
 }
 .now-col:first-child {
-  --ll-pane-rtl: var(--ll-radius-window);
-  --ll-pane-rbl: var(--ll-radius-window);
+  --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
+  --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
 }
 .now-col:last-child {
-  --ll-pane-rtr: var(--ll-radius-window);
-  --ll-pane-rbr: var(--ll-radius-window);
+  --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
+  --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
 }
 .now-col + .now-col {
   box-shadow: inset 1px 0 0 var(--ll-line);
@@ -2826,12 +2926,12 @@ body::before {
     --ll-pane-rbr: 0px;
   }
   .now-col:first-child {
-    --ll-pane-rtl: var(--ll-radius-window);
-    --ll-pane-rtr: var(--ll-radius-window);
+    --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
   }
   .now-col:last-child {
-    --ll-pane-rbl: var(--ll-radius-window);
-    --ll-pane-rbr: var(--ll-radius-window);
+    --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
   }
   .now-col + .now-col {
     box-shadow: inset 0 1px 0 var(--ll-line);
@@ -2859,6 +2959,14 @@ body::before {
 .still .tl.is-new,
 .still .evt.is-new {
   animation: none !important;
+}
+/* 光面卡片的入场、退场（上移、外阴影、次要的、多出来的、按钮）：直接到位，不用上面统一的 0.12 秒过渡。光和细线的在库里（surfaces/still.css） */
+.still .w-card.ll-lit,
+.still .w-card .w-q,
+.still .w-card .w-x,
+.still .w-card .w-ib,
+.still .w-ib svg path {
+  transition: none !important;
 }
 /* 监听任务展开的内容、监听事件展开的正文：高度是排版，关动画时直接到位，不用上面统一的 0.12 秒过渡 */
 .still .task-detail,
@@ -2956,8 +3064,12 @@ html.dbg-nosheen .fs-sheen {
 }
 
 /* 桌面上的卡片和胶囊：Motion 的 layout 动画（其他部件让位）每帧在主线程改它们的 transform，
-   不提升成自己的合成层的话，每帧要把整张卡片重新栅格；位置动画不缩放，所以 will-change: transform 不会让字发糊 */
-.desk > .w,
+   不提升成自己的合成层的话，每帧要把整张卡片重新栅格；位置动画不缩放，所以 will-change: transform 不会让字发糊。
+   - 桌面卡片（.desk > .w）只在让位动画走的时候带（WidgetWindow 在 Motion 的 onLayoutAnimationStart、onLayoutAnimationComplete 里挂、卸 data-flip，
+     只有真在挪的那几张有）：平时不带。卡片落在设备像素的小数位置时（125% 缩放下是常事，比如 x = 348.75），带着 will-change 的合成层是插值着画的，
+     卡片里的字和抖动的噪点（一个像素一颗）都会被抹开；不带的话和页面一起栅格，一比一；
+   - 胶囊（.shelf > .cap-wrap）这一步没动，一直带。 */
+.desk > .w[data-flip],
 .shelf > .cap-wrap {
   will-change: transform;
 }

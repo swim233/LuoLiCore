@@ -217,6 +217,7 @@ export const NOW_DEF: WidgetDef = {
   name: '此刻',
   icon: IconNow,
   defaultSize: '2x2',
+  lit: { hue: '#9fb0ff', x: '4%', y: '104%', period: '11s', delay: '0s' },
   sky: true,
   refreshOn: ['status'],
   init(w) {

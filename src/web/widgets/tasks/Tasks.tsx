@@ -185,6 +185,7 @@ export const TASKS_DEF: WidgetDef = {
   name: '任务',
   icon: IconTasks,
   defaultSize: '1x2',
+  lit: { hue: '#f29fd0', x: '100%', y: '0%', period: '12.5s', delay: '-9s' },
   refreshOn: ['tasks:update', 'data:reset', 'link', 'today:update'],
   thumb() {
     const phase = link.get().phase;

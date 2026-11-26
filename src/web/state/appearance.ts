@@ -7,10 +7,6 @@ import { toast } from './ui';
 /* 「外观」里几项偏好的修改动作：设置部件里的「外观」组和开发模式的演示面板共用同一份，
    状态都在 lib/prefs.ts 的 prefs 里（存 localStorage），改一处另一处跟着变 */
 
-export function setHover(hover: Prefs['hover']) {
-  setPrefs({ hover });
-}
-
 /* 帧率显示：存偏好，同时开关帧率元素 */
 export function setFps(on: boolean) {
   setPrefs({ fps: on });

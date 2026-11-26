@@ -31,12 +31,13 @@ import { Button } from '@luoli/ui/controls';
 - 用浮层时：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
 - 用滚轮缓动、聊天气泡时：启动时各调一次 `installWheel()`、`installBubbleFrame()`。页面里有大动画时，把「现在在不在走」经 `busy` 传给它们。
 - 用特效时：星空调 `sky.start(canvas, …)`，Worker 由库自己建。星尘的 Worker 要自己写一个入口文件，在里面把消息交给 `particleMessage`，建好以后传给 `fx.start(canvas, { worker })`。悬停效果：窗口加 `ll-hover` 类、接上 `hoverHandlers()` 给的处理函数，用 `setHoverEffect()` 选流光、边光、倾斜里的一种。
+- 用光面时：启动时调一次 `startLitGrain()`（`@luoli/ui/lit`，画抖动的噪点贴图）。窗口加 `ll-lit` 类，里面放 `<LitLayers />`（光和抖动两层）和一个 `<i class="ll-lit-line">`（四周的细线，盖在内容上面）；光的颜色、圆心写在窗口的变量上（`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`）。入场给窗口加 `data-lit-in`，什么时候加自己定；要光亮一下调 `litFlash()`。
 
 ## 入口
 
 | 入口                                        | 里面有什么                                                                                                                                                           |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@luoli/ui/styles.css`                      | 设计变量、基础样式，三种「面」（玻璃面板 `ll-glass`、半透明面板 `ll-inset`、夜空窗口的底 `ll-sky`），基础控件、滚动、浮层、表单控件的样式                            |
+| `@luoli/ui/styles.css`                      | 设计变量、基础样式，四种「面」（玻璃面板 `ll-glass`、半透明面板 `ll-inset`、夜空窗口的底 `ll-sky`、光面 `ll-lit`），基础控件、滚动、浮层、表单控件的样式             |
 | `@luoli/ui/controls`                        | 按钮、图标按钮、开关、分段选择、两步确认、标签、数字徽标、状态点、转圈、小箭头、提示条、空状态、骨架条、表单项、链接、统计格、数字滚动、能量槽、折叠、标签页、列表行 |
 | `@luoli/ui/icons`                           | 通用图标：手写的（四角星、缩小、放大、还原、整理、拖动的把手）和从 Lucide 抄来的（勾、叉、搜索、眼睛、加减、箭头、警告、信息等）                                     |
 | `@luoli/ui/scroll`                          | 窗格 `Pane`（标题和输入框浮在内容上，上下渐变模糊）、长列表 `VirtualLog`、悬停高亮 `useGlide`、滚轮缓动 `installWheel`                                               |
@@ -50,6 +51,7 @@ import { Button } from '@luoli/ui/controls';
 | `@luoli/ui/env`                             | 窄屏、有没有鼠标、性能低不低的判断（加载时会用到 `window`）                                                                                                          |
 | `@luoli/ui/slide`、`@luoli/ui/wheel`        | 平滑滚动、滚轮缓动的算法                                                                                                                                             |
 | `@luoli/ui/sky-stars`                       | 夜空窗口的星点贴图                                                                                                                                                   |
+| `@luoli/ui/lit`                             | 光面的光和抖动两层 `LitLayers`、抖动的噪点贴图 `startLitGrain`、亮一下 `litFlash`                                                                                    |
 | `@luoli/ui/store`、`storage`、`url`、`util` | 极简的状态库、localStorage 的包装、网址识别、通用的小工具                                                                                                            |
 
 每个组件收什么属性、怎么接，写在各自文件开头的注释里。

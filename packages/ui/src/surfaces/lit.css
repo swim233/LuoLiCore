@@ -1,0 +1,156 @@
+/* 光面 .ll-lit：实的深色底，一种颜色的光从窗口的一个角漫进来，上面盖一层极淡的抖动。第四种「面」，和玻璃面板、半透明面板、夜空窗口的底并列。
+   图形：底色 → 光（两团，各自慢慢挪）→ 抖动 → 内容 → 四周的细线。
+   - .ll-lit：底（--ll-lit-base，平的）、外阴影、圆角（--ll-radius-lit）、内容贴着圆角裁掉（overflow: hidden）、自成一个层叠上下文（isolation: isolate），
+     里面的毛玻璃以它为界。窗格 Pane 在里面时：渐变的底色（--ll-pane-tint）取窗口的底色，贴着窗口的圆角取 --ll-pane-r（pane.css）；
+   - 光和抖动这两层用 @luoli/ui/lit 的 <LitLayers /> 渲染（也可以自己写：.ll-lit-glow 里两个 <i class="ll-lit-o1" />、<i class="ll-lit-o2" />，后面跟一个 <i class="ll-lit-grain" />）。
+     都在内容下面（z-index: -1）、不挡鼠标；光只动 transform 和 opacity；
+   - .ll-lit-line：盖在内容上面的一层，画四周的细线。铺满父元素（父元素要有定位）、跟着圆角、不挡鼠标；它在第几层由用的地方定（和 .ll-sky-vig 一个用法）。
+   用的地方写在窗口（.ll-lit）上的变量：
+   - --ll-lit-hue：光的颜色（注册成 <color>，所以换颜色能过渡；默认 #8a9cf0）；大的一团用它，小的一团掺 38% 的白、不透明度 0.4；
+   - --ll-lit-x、--ll-lit-y：两团光的圆心，百分比，相对窗口（默认 0%、0%，左上角）；
+   - --ll-lit-period：大的一团挪一个来回的时长（默认 11s，小的一团是它的 1.37 倍），--ll-lit-delay：挪动的延迟（默认 0s，负数是从中途开始），各个窗口错开用；
+   - 亮度、入场放大的倍数、曲线、时长在 tokens.css 的 --ll-lit-*。
+   状态（都由用的地方加在 .ll-lit 上，库不管什么时候加）：
+   - data-lit-in：入场。光从圆心那个角放大（--ll-lit-grow 倍）、整层亮到上限，细线换成上沿一道亮线加一圈光的颜色。放大 1 秒、变亮 0.5 秒；退场（去掉属性）缩回 1.3 秒、变暗 1 秒。
+     窗口上移、外阴影的变化是外壳的事，不在这里；
+   - data-lit-flash：亮一下。光亮起来、稍微涨开，再落回去（1.6 秒）；@luoli/ui/lit 的 litFlash() 负责加上、放完去掉、重新触发。
+   关动画：光不挪，入场、退场、亮一下都直接到位（surfaces/still.css）。
+   不写 !important：窗口自己的阴影、变形写在层外，盖得过这里。 */
+@property --ll-lit-hue {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #8a9cf0;
+}
+@layer ll.controls {
+  /* 挪动的路线：位移是自己直径的百分比，大小在 0.94～1.12 之间。大的一团和小的一团走两条路 */
+  @keyframes ll-lit-drift-a {
+    0% {
+      transform: translate(-14%, -10%) scale(1);
+    }
+    35% {
+      transform: translate(12%, 4%) scale(1.12);
+    }
+    70% {
+      transform: translate(20%, -12%) scale(0.94);
+    }
+    100% {
+      transform: translate(-4%, 18%) scale(1.06);
+    }
+  }
+  @keyframes ll-lit-drift-b {
+    0% {
+      transform: translate(30%, 22%) scale(0.9);
+    }
+    40% {
+      transform: translate(-8%, 34%) scale(1.1);
+    }
+    100% {
+      transform: translate(42%, -6%) scale(1);
+    }
+  }
+  /* 亮一下：只写中间一帧，头尾是当时的样子（正在入场的窗口也能从那里亮起来再落回那里）。scale 是单独的属性，叠在入场的 transform 上 */
+  @keyframes ll-lit-flash {
+    28% {
+      opacity: calc(var(--ll-lit-bright) * 3);
+      scale: 1.3;
+    }
+  }
+
+  .ll-lit {
+    --ll-pane-tint: var(--ll-lit-base);
+    --ll-pane-r: var(--ll-radius-lit);
+    position: relative;
+    border-radius: var(--ll-radius-lit);
+    background: var(--ll-lit-base);
+    box-shadow: var(--ll-lit-shadow);
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  /* 光：铺满整个窗口的一层，入场时整层从圆心那个角放大；两团光在里面各自挪 */
+  .ll-lit-glow {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: calc(var(--ll-lit-rest) * var(--ll-lit-bright));
+    transform-origin: var(--ll-lit-x, 0%) var(--ll-lit-y, 0%);
+    transition:
+      transform var(--ll-lit-dur-grow-out) var(--ll-lit-ease-in),
+      opacity var(--ll-lit-dur-fade-out) ease;
+  }
+  .ll-lit[data-lit-in] .ll-lit-glow {
+    transform: scale(var(--ll-lit-grow));
+    opacity: var(--ll-lit-bright);
+    transition:
+      transform var(--ll-lit-dur-grow-in) var(--ll-lit-ease-in),
+      opacity var(--ll-lit-dur-fade-in) ease;
+  }
+  .ll-lit[data-lit-flash] .ll-lit-glow {
+    animation: ll-lit-flash 1.6s ease-out;
+  }
+  /* 一团光：圆心在 (--ll-lit-x, --ll-lit-y)，浓度按 (1 − r²)² 往外落，每 10% 一档：最里 44%，往外 43.1、40.6、36.4、31、24.8、18、11.4、5.7、1.6、0 */
+  .ll-lit-glow > i {
+    position: absolute;
+    left: var(--ll-lit-x, 0%);
+    top: var(--ll-lit-y, 0%);
+    border-radius: 50%;
+    background: radial-gradient(
+      closest-side,
+      color-mix(in srgb, var(--ll-lit-c) 44%, transparent) 0%,
+      color-mix(in srgb, var(--ll-lit-c) 43.1%, transparent) 10%,
+      color-mix(in srgb, var(--ll-lit-c) 40.6%, transparent) 20%,
+      color-mix(in srgb, var(--ll-lit-c) 36.4%, transparent) 30%,
+      color-mix(in srgb, var(--ll-lit-c) 31%, transparent) 40%,
+      color-mix(in srgb, var(--ll-lit-c) 24.8%, transparent) 50%,
+      color-mix(in srgb, var(--ll-lit-c) 18%, transparent) 60%,
+      color-mix(in srgb, var(--ll-lit-c) 11.4%, transparent) 70%,
+      color-mix(in srgb, var(--ll-lit-c) 5.7%, transparent) 80%,
+      color-mix(in srgb, var(--ll-lit-c) 1.6%, transparent) 90%,
+      transparent 100%
+    );
+  }
+  .ll-lit-o1 {
+    --ll-lit-c: var(--ll-lit-hue);
+    width: 500px;
+    height: 500px;
+    margin: -250px 0 0 -250px;
+    animation: ll-lit-drift-a var(--ll-lit-period, 11s) ease-in-out var(--ll-lit-delay, 0s) infinite
+      alternate;
+  }
+  .ll-lit-o2 {
+    --ll-lit-c: color-mix(in srgb, var(--ll-lit-hue) 62%, var(--ll-white));
+    width: 340px;
+    height: 340px;
+    margin: -170px 0 0 -170px;
+    opacity: 0.4;
+    animation: ll-lit-drift-b calc(var(--ll-lit-period, 11s) * 1.37) ease-in-out
+      var(--ll-lit-delay, 0s) infinite alternate;
+  }
+
+  /* 抖动：贴图（--ll-lit-grain，256 像素见方的白噪点）照屏幕的像素一比一铺，不缩放、不做平滑 */
+  .ll-lit-grain {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-image: var(--ll-lit-grain);
+    background-size: var(--ll-lit-grain-size) var(--ll-lit-grain-size);
+    image-rendering: pixelated;
+  }
+
+  /* 四周的细线：入场时上沿亮一点，四周换成光的颜色 */
+  .ll-lit-line {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--ll-lit-line);
+    transition: box-shadow var(--ll-lit-dur-line) ease;
+  }
+  .ll-lit[data-lit-in] .ll-lit-line {
+    box-shadow:
+      inset 0 1px 0 var(--ll-lit-line-top-in),
+      inset 0 0 0 1px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-hue-in), transparent);
+  }
+}

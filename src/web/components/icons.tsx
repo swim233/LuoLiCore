@@ -49,3 +49,25 @@ export const IconTasks = (
     <path d="M4.6 3.4 2.9 5M15.4 3.4 17.1 5" />
   </svg>
 );
+
+/* 桌面卡片标题栏里的两个按钮（缩小、放大到全屏）：和库里的 IconMin、IconMax 一样的线，拆成能分别动的几段，
+   鼠标移到按钮上时：缩小的横线收短下落，放大的两个箭头各往外挪（样式在 app.css 的「标题栏」一节）。
+   全屏窗口里的按钮、胶囊、全屏的标签仍用库的图标 */
+const box16 = {
+  viewBox: '0 0 16 16',
+  fill: 'none',
+  stroke: 'currentColor',
+  'aria-hidden': true,
+  focusable: false,
+} as const;
+export const CardIconMin = () => (
+  <svg {...box16} strokeWidth={1.6} strokeLinecap="round">
+    <path className="ic-mi" d="M3.5 8h9" />
+  </svg>
+);
+export const CardIconMax = () => (
+  <svg {...box16} strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
+    <path className="ic-a1" d="M9.5 2.5h4v4M13.5 2.5 9 7" />
+    <path className="ic-a2" d="M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+  </svg>
+);

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { MOON_GRAD } from './components/badge/geometry';
-import { fx, setHoverEffect, sky } from '@luoli/ui/fx';
+import { fx, sky } from '@luoli/ui/fx';
 import { env, particleScale } from '@luoli/ui/env';
 import { fxWorker } from './fx/client';
 import { MotionConfig } from 'motion/react';
 import { ChatMentions } from '@luoli/ui/chat';
 import { useMotionOn } from '@luoli/ui/motion';
-import { hoverEffectOf, usePrefs } from './lib/prefs';
 import { DeskWrap } from './shell/Desk';
 import { TopBar } from './shell/TopBar';
 import { FullscreenLayer } from './shell/FullscreenLayer';
@@ -35,7 +34,6 @@ export function App() {
     apply();
     return () => clearTimeout(t);
   }, [motionPref]);
-  const hover = usePrefs((p) => p.hover);
   /* 正文里「提到洛璃」的高亮要认的名字（助手的显示名、唤醒词、bot 的 @用户名，由服务告诉面板）：在根上交给库的 ChatMentions */
   const assistant = useAssistant();
   const arranging = useDesk((s) => s.arranging);
@@ -66,9 +64,6 @@ export function App() {
     r.classList.toggle('still', !motion);
     sky.sync();
   }, [motion]);
-  useEffect(() => {
-    setHoverEffect(hoverEffectOf(hover));
-  }, [hover]);
   useEffect(() => {
     document.body.classList.toggle('arranging', arranging);
     document.body.classList.toggle('arr-leaving', arrLeaving);

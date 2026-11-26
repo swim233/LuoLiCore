@@ -5,8 +5,9 @@ import { prefs } from '../lib/prefs';
 import { env } from '@luoli/ui/env';
 import { storage } from '@luoli/ui/storage';
 import { DUR_MORPH, DUR_VANISH, EASE_MORPH, EASE_OUT, EASE_OUT_CSS } from '@luoli/ui/easing';
-import { edgeRun, pulse } from '../lib/fx-dom';
+import { edgeRun, edgeSkip, pulse } from '../lib/fx-dom';
 import { fx, sky } from '@luoli/ui/fx';
+import { litFlash } from '@luoli/ui/lit';
 import { bus } from '../model/bus';
 import { status } from '../model/status';
 import { nowModel } from '../model/nowModel';
@@ -468,7 +469,13 @@ export function flashWidget(id: string, kind: 'stream' | 'error') {
   if (f.wrap?.isConnected) targets.push(f.card);
   else if (f.cap?.isConnected) targets.push(f.capBtn);
   if (desk.get().full?.id === id && kind === 'error') targets.push(fsFace.card);
-  for (const t of targets) (kind === 'error' ? pulse : edgeRun)(t);
+  for (const t of targets) {
+    if (kind === 'error') pulse(t);
+    /* 有新消息：桌面上的光面卡片光亮一下（全屏打开期间不放：桌面上的被暗层盖着，攒到退出后再亮就成了迟到的）；缩成胶囊时仍是绕边一圈的流光（胶囊下一步换底） */
+    else if (t === f.card) {
+      if (!edgeSkip(t!)) litFlash(t);
+    } else edgeRun(t);
+  }
 }
 hooks.flash = flashWidget;
 hooks.openFull = (id, params) => openFull(id, params);

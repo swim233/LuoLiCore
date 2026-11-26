@@ -228,6 +228,7 @@ export const SETTINGS_DEF: WidgetDef = {
   name: '设置',
   icon: IconSettings,
   defaultSize: '1x1',
+  lit: { hue: '#b4bfe6', x: '50%', y: '118%', period: '15s', delay: '-4s' },
   // 胶囊上的字（有草稿时草稿数，平时「模型 …」）跟着设置、提示词、草稿变
   refreshOn: ['settings:update', 'link'],
   thumb: cardThumb,

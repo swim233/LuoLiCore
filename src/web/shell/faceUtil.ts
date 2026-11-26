@@ -195,6 +195,11 @@ export function cloneFace(face: Face): CloneEl {
   c.classList.add('is-frozen', 'is-morphing');
   if (src.closest('.island-slot')) c.classList.add('in-island');
   c.querySelectorAll('.ll-edge[data-run]').forEach((n) => n.removeAttribute('data-run'));
+  /* 光面卡片的入场、亮一下的状态不带进复制层（光、按钮此刻的样子已经由下面照搬进行内样式；形变期间复制层不入场，也不会再放亮一下） */
+  c.querySelectorAll('.w-card[data-lit-in], .w-card[data-lit-flash]').forEach((n) => {
+    n.removeAttribute('data-lit-in');
+    n.removeAttribute('data-lit-flash');
+  });
   c.setAttribute('aria-hidden', 'true');
   c.inert = true;
   c.dataset.clone = '1';
