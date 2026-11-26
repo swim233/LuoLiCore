@@ -632,6 +632,10 @@ describe('今日概况', () => {
       now: () => new Date('2026-11-08T15:59:00.000Z'),
     });
 
+    // 每个钟点的回复数：新加坡 0 点的一次、10 点的两次（默认 02:00Z）
+    const hours = Array.from({ length: 24 }, () => 0);
+    hours[0] = 1;
+    hours[10] = 2;
     expect(await json<TodaySummary>(request('/api/today'))).toEqual({
       date: '2026-11-08',
       timeZone: 'Asia/Singapore',
@@ -645,7 +649,62 @@ describe('今日概况', () => {
         { id: group, title: '读书会', replies: 2 },
         { id: cli, replies: 1 },
       ],
+      hours,
     });
+  });
+
+  it('每个钟点的回复数：24 项，按开始时刻在服务器时区的钟点分，和等于回复数', async () => {
+    const storage = createMemoryStorage();
+    const id = await conversation(storage, { platform: 'cli' });
+    const store = await storage.openConversation(id);
+    // 新加坡 09:30 开始、11:59 结束的一次算 9 点；09:00、09:59:59.999 也是 9 点；10:00 是 10 点
+    await store.recordCall(call({ startedAt: '2026-11-08T01:30:00.000Z', durationMs: 8_940_000 }));
+    await store.recordCall(call({ startedAt: '2026-11-08T01:00:00.000Z' }));
+    await store.recordCall(call({ startedAt: '2026-11-08T01:59:59.999Z' }));
+    await store.recordCall(call({ startedAt: '2026-11-08T02:00:00.000Z' }));
+    // 23:59 开始的
+    await store.recordCall(call({ startedAt: '2026-11-08T15:59:00.000Z' }));
+    // 失败、中止的回复和摘要不算
+    await store.recordCall(call({ startedAt: '2026-11-08T03:00:00.000Z', outcome: 'failed' }));
+    await store.recordCall(call({ startedAt: '2026-11-08T03:00:00.000Z', outcome: 'aborted' }));
+    await store.recordCall(
+      call({ startedAt: '2026-11-08T04:00:00.000Z', purpose: 'summary', replyId: undefined }),
+    );
+    const { request } = await testService({
+      storage,
+      timeZone: 'Asia/Singapore',
+      now: () => new Date('2026-11-08T15:59:30.000Z'),
+    });
+
+    const today = await json<TodaySummary>(request('/api/today'));
+    expect(today.hours).toHaveLength(24);
+    expect(today.hours.every((n) => Number.isInteger(n) && n >= 0)).toBe(true);
+    expect(today.hours.reduce((a, b) => a + b, 0)).toBe(today.replies);
+    expect(today.replies).toBe(5);
+    expect(today.hours[9]).toBe(3);
+    expect(today.hours[10]).toBe(1);
+    expect(today.hours[23]).toBe(1);
+  });
+
+  it('每个钟点的回复数：夏令时结束那天，重复的钟点两段并进同一项', async () => {
+    const storage = createMemoryStorage();
+    const id = await conversation(storage, { platform: 'cli' });
+    const store = await storage.openConversation(id);
+    // 纽约 2026-11-01：01:30 夏令时与 01:30 冬令时各一次，02:30 一次
+    await store.recordCall(call({ startedAt: '2026-11-01T05:30:00.000Z' }));
+    await store.recordCall(call({ startedAt: '2026-11-01T06:30:00.000Z' }));
+    await store.recordCall(call({ startedAt: '2026-11-01T07:30:00.000Z' }));
+    const { request } = await testService({
+      storage,
+      timeZone: 'America/New_York',
+      now: () => new Date('2026-11-01T20:00:00.000Z'),
+    });
+
+    const today = await json<TodaySummary>(request('/api/today'));
+    expect(today.hours).toHaveLength(24);
+    expect(today.hours[1]).toBe(2);
+    expect(today.hours[2]).toBe(1);
+    expect(today.hours.reduce((a, b) => a + b, 0)).toBe(3);
   });
 
   it('过了服务器时区的 0 点，昨天的不再算', async () => {
@@ -667,6 +726,7 @@ describe('今日概况', () => {
       since: '2026-11-08T16:00:00.000Z',
       replies: 0,
       conversations: [],
+      hours: Array.from({ length: 24 }, () => 0),
     });
   });
 });

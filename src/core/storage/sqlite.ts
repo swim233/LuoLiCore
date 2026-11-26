@@ -300,6 +300,12 @@ export function openSqliteStorage(path: string): Storage {
      GROUP BY m.conversation_id
      ORDER BY replies DESC, c.created_at, c.rowid`,
   );
+  // 走 model_calls_time
+  const replyStarts = db.prepare(
+    `SELECT started_at FROM model_calls
+     WHERE started_at >= ? AND purpose = 'reply' AND outcome = 'completed'
+     ORDER BY started_at, id`,
+  );
 
   // 按结束时间（开始加耗时，毫秒）取最晚的，同一时刻的取后写入的。结束时间没有索引，
   // 要看一遍完成的回复；只在启动时查一次
@@ -568,6 +574,7 @@ export function openSqliteStorage(path: string): Storage {
           title: optional(row.title),
           replies: Number(row.replies),
         })),
+        replyStarts: replyStarts.all(since).map((row) => String(row.started_at)),
       };
     },
     async lastReply() {

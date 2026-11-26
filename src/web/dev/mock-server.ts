@@ -544,6 +544,8 @@ export class MockServer implements Api {
       cache = 0,
       output = 0;
     const per = new Map<string, number>();
+    // 每个钟点的回复数，按浏览器本地的钟点分（模拟里浏览器的时区就是「服务器」的时区）
+    const hours = Array.from({ length: 24 }, () => 0);
     for (const c of this.calls) {
       if (Date.parse(c.started_at) < t0) continue;
       input += c.input_tokens || 0;
@@ -553,6 +555,8 @@ export class MockServer implements Api {
       if (c.outcome === 'completed') {
         replies++;
         per.set(c.conversation_id, (per.get(c.conversation_id) || 0) + 1);
+        const hour = new Date(c.started_at).getHours();
+        hours[hour] = (hours[hour] ?? 0) + 1;
       }
       if (c.outcome === 'failed') failed++;
     }
@@ -574,6 +578,7 @@ export class MockServer implements Api {
           return { id, title: c.title ?? defaultTitle(c.kind), replies: n };
         })
         .sort((a, b) => b.replies - a.replies),
+      hours,
     };
   }
 

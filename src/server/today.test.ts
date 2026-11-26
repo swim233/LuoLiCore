@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { startOfDay } from './today.js';
+import { startOfDay, wallHour } from './today.js';
 
 const at = (iso: string) => new Date(iso);
 const day = (iso: string, timeZone: string) => {
@@ -49,5 +49,55 @@ describe('「今天」按时区算', () => {
     const { date, since } = day('2026-09-06T12:00:00.000Z', 'America/Santiago');
     expect(date).toBe('2026-09-06');
     expect(since).toBe('2026-09-06T04:00:00.000Z');
+  });
+});
+
+describe('钟面小时按时区算', () => {
+  const hour = (iso: string, timeZone: string) => wallHour(at(iso), timeZone);
+
+  it('UTC+8：当地 0 点前后、上午 9 点半', () => {
+    expect(hour('2026-11-07T15:59:59.999Z', 'Asia/Singapore')).toBe(23);
+    expect(hour('2026-11-07T16:00:00.000Z', 'Asia/Singapore')).toBe(0);
+    expect(hour('2026-11-08T01:30:00.000Z', 'Asia/Singapore')).toBe(9);
+    expect(hour('2026-11-08T01:30:00.000Z', 'UTC')).toBe(1);
+  });
+
+  it('差半小时的时区：按当地的整点分', () => {
+    // 加尔各答 UTC+5:30
+    expect(hour('2026-11-08T01:29:59.999Z', 'Asia/Kolkata')).toBe(6);
+    expect(hour('2026-11-08T01:30:00.000Z', 'Asia/Kolkata')).toBe(7);
+  });
+
+  /** 从 since 起一整天（到下一个当地 0 点），每 5 分钟取一次钟面小时，数每个钟点出现几次 */
+  function countHours(dayIso: string, timeZone: string): number[] {
+    const { since } = startOfDay(at(dayIso), timeZone);
+    const next = startOfDay(new Date(since.getTime() + 26 * 3_600_000), timeZone).since;
+    const counts = Array.from({ length: 24 }, () => 0);
+    for (let t = since.getTime(); t < next.getTime(); t += 5 * 60_000) {
+      const h = wallHour(new Date(t), timeZone);
+      counts[h] = (counts[h] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  it('夏令时结束：凌晨 1 点出现两次，两段给出同一个钟点', () => {
+    // 纽约 2026-11-01 凌晨 2 点（夏令时）拨回 1 点：01:30 EDT 与 01:30 EST 相隔一小时
+    expect(hour('2026-11-01T05:30:00.000Z', 'America/New_York')).toBe(1);
+    expect(hour('2026-11-01T06:30:00.000Z', 'America/New_York')).toBe(1);
+    expect(hour('2026-11-01T07:30:00.000Z', 'America/New_York')).toBe(2);
+    // 这一天 25 小时：1 点占两小时，其余各一小时
+    const counts = countHours('2026-11-01T20:00:00.000Z', 'America/New_York');
+    expect(counts[1]).toBe(24);
+    expect(counts.filter((n, h) => h !== 1 && n !== 12)).toEqual([]);
+  });
+
+  it('夏令时开始：凌晨 2 点被跳过', () => {
+    // 纽约 2026-03-08 凌晨 2 点直接拨到 3 点
+    expect(hour('2026-03-08T06:59:59.999Z', 'America/New_York')).toBe(1);
+    expect(hour('2026-03-08T07:00:00.000Z', 'America/New_York')).toBe(3);
+    // 这一天 23 小时：2 点一次都不出现，其余各一小时
+    const counts = countHours('2026-03-08T20:00:00.000Z', 'America/New_York');
+    expect(counts[2]).toBe(0);
+    expect(counts.filter((n, h) => h !== 2 && n !== 12)).toEqual([]);
   });
 });

@@ -15,7 +15,7 @@ import {
 } from '../core/index.js';
 import { contentImages, contentText, isRecord, isToolPart, toolNameOf } from './parts.js';
 import { describeSchedule } from './tasks/schedule.js';
-import { serverTimeZone, startOfDay } from './today.js';
+import { serverTimeZone, startOfDay, wallHour } from './today.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import type {
   ApiMessage,
@@ -315,6 +315,11 @@ export function createViews({
     async today(): Promise<TodaySummary> {
       const { date, since } = startOfDay(now(), timeZone);
       const summary = await storage.callSummary(since.toISOString());
+      const hours = Array.from({ length: 24 }, () => 0);
+      for (const start of summary.replyStarts) {
+        const hour = wallHour(new Date(start), timeZone);
+        hours[hour] = (hours[hour] ?? 0) + 1;
+      }
       return {
         date,
         timeZone,
@@ -330,6 +335,7 @@ export function createViews({
           title: title ?? webState.title(conversationId),
           replies,
         })),
+        hours,
       };
     },
 

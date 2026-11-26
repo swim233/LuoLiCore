@@ -20,6 +20,7 @@ const zero = (): TodaySummary => ({
   cacheReadTokens: 0,
   outputTokens: 0,
   conversations: [],
+  hours: Array.from({ length: 24 }, () => 0),
 });
 
 function Notice({ phase }: { phase: 'loading' | 'down' }) {

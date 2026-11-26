@@ -5,6 +5,7 @@ import { createMemoryFileStore, editMessage } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createSessions } from './sessions.js';
 import { testService } from './test-kit.js';
+import { wallHour } from './today.js';
 import type { ConversationRow, MessageEvent, ServerEvents, TodaySummary } from './types.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
@@ -131,7 +132,9 @@ describe('写入转成 SSE 事件', () => {
     });
 
     // 回复：助手的消息与这一行（洛璃的回复不算未读），模型调用写入后推今日概况
+    const hourBefore = wallHour(new Date(), 'Asia/Singapore');
     for await (const _ of conversation.reply()) void _;
+    const hourAfter = wallHour(new Date(), 'Asia/Singapore');
     const replied = await take(3);
     expect(replied.map((e) => e.event).sort()).toEqual(['conversation', 'message', 'today']);
     const assistant = replied.find((e) => e.event === 'message')!.data as MessageEvent;
@@ -144,13 +147,18 @@ describe('写入转成 SSE 事件', () => {
       unread: 1,
       last: { seq: 2, role: 'assistant', text: '你好呀' },
     });
-    expect(replied.find((e) => e.event === 'today')!.data as TodaySummary).toMatchObject({
+    const today = replied.find((e) => e.event === 'today')!.data as TodaySummary;
+    expect(today).toMatchObject({
       replies: 1,
       inputTokens: 10,
       cacheReadTokens: 6,
       outputTokens: 3,
       conversations: [{ id, title: '读书会', replies: 1 }],
     });
+    // 每个钟点的回复数跟着更新：这次回复落在开始时（测试服务的时区）的那个钟点上
+    expect(today.hours).toHaveLength(24);
+    expect(today.hours.reduce((a, b) => a + b, 0)).toBe(1);
+    expect([hourBefore, hourAfter]).toContain(today.hours.indexOf(1));
 
     // 改名：推这一行
     await observed.updateTitle(id, '新群名');

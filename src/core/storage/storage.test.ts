@@ -1013,6 +1013,11 @@ describe.each([
           { conversationId: b, title: undefined, replies: 2 },
           { conversationId: a, title: '甲', replies: 1 },
         ],
+        replyStarts: [
+          '2026-10-30T16:00:00.000Z',
+          '2026-10-30T17:00:00.000Z',
+          '2026-10-30T18:00:00.000Z',
+        ],
       });
     });
 
@@ -1025,6 +1030,7 @@ describe.each([
         cacheReadTokens: 0,
         outputTokens: 0,
         repliesByConversation: [],
+        replyStarts: [],
       });
 
       const first = await storage.createConversation({ platform: 'cli', title: '先' });
@@ -1038,6 +1044,39 @@ describe.each([
           { conversationId: second, title: '后', replies: 1 },
         ],
       );
+    });
+
+    it('callSummary：replyStarts 是正常完成的回复的开始时刻，从早到晚，条数等于 replies', async () => {
+      const storage = await open();
+      const a = await storage.createConversation({ platform: 'telegram', title: '甲' });
+      const b = await storage.createConversation({ platform: 'cli' });
+      const storeA = await storage.openConversation(a);
+      const storeB = await storage.openConversation(b);
+      const since = '2026-10-30T08:00:00.000Z';
+      const at = (time: string) => ({ startedAt: time });
+
+      // 写入的先后和开始的先后不一致，会话之间也交错
+      await storeA.recordCall(call(at('2026-10-30T12:00:00.000Z')));
+      await storeB.recordCall(call(at('2026-10-30T10:00:00.000Z')));
+      await storeA.recordCall(call(at('2026-10-30T09:00:00.000Z')));
+      // since 那一刻开始的算，之前的不算
+      await storeB.recordCall(call(at('2026-10-30T08:00:00.000Z')));
+      await storeA.recordCall(call(at('2026-10-30T07:59:59.999Z')));
+      // 摘要、失败、中止的回复不算
+      await storeB.recordCall(
+        call({ ...at('2026-10-30T11:00:00.000Z'), purpose: 'summary', replyId: undefined }),
+      );
+      await storeA.recordCall(call({ ...at('2026-10-30T11:30:00.000Z'), outcome: 'failed' }));
+      await storeB.recordCall(call({ ...at('2026-10-30T11:45:00.000Z'), outcome: 'aborted' }));
+
+      const summary = await storage.callSummary(since);
+      expect(summary.replyStarts).toEqual([
+        '2026-10-30T08:00:00.000Z',
+        '2026-10-30T09:00:00.000Z',
+        '2026-10-30T10:00:00.000Z',
+        '2026-10-30T12:00:00.000Z',
+      ]);
+      expect(summary.replyStarts).toHaveLength(summary.replies);
     });
 
     it('lastReply：结束得最晚的、正常完成的回复，结束时间是开始加耗时；没有时为 undefined', async () => {
