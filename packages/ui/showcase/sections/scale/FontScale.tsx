@@ -1,6 +1,6 @@
 import { Compare } from '../../components/Compare';
 import { CopyName } from '../../components/CopyName';
-import { ProposalCells, ProposalNote, SpecialCells } from '../../components/Proposal';
+import { ProposalCells, SpecialCells } from '../../components/Proposal';
 import { FONT_OTHER, FONT_STATS } from '../../data/scale-stats';
 import { dedicatedText, nearestTier, textTiers } from '../../lib/tiers';
 
@@ -52,7 +52,7 @@ export function FontScale() {
         ))}
       </div>
 
-      <h4 className="sc-h4">专用值（专用，不并）</h4>
+      <h4 className="sc-h4">专用值</h4>
       <div className="sc-figures">
         {dedicated.map((d) => (
           <div className="sc-figure" key={d.name} data-tier={d.name}>
@@ -63,16 +63,13 @@ export function FontScale() {
             </div>
             <b style={{ fontSize: `var(${d.name})` }}>1,284</b>
             <span className="sc-dim">
-              {d.px === 28
-                ? '今日概况数字格里的数字（.tile .roll）'
-                : '今日概况头条的大数字（.today-hero .roll）'}
+              {d.px === 28 ? '今日概况数字格里的数字' : '今日概况头条的大数字'}
             </span>
           </div>
         ))}
       </div>
 
-      <h4 className="sc-h4">面板现在的字号，并到哪一档</h4>
-      <ProposalNote how="数 app.css 里每条 font-size 声明（只数 px 的）；font 简写里的字号另数一列，不混进去；em 这样的相对写法不统计。" />
+      <h4 className="sc-h4">现在的字号并到哪一档</h4>
       <div className="sc-scroll">
         <table className="sc-table" data-table="font">
           <thead>
@@ -109,7 +106,7 @@ export function FontScale() {
           </tbody>
           <tfoot>
             <tr>
-              <td>合计（px 的）</td>
+              <td>合计</td>
               <td className="sc-mono sc-num" data-total-decl="">
                 {decl}
               </td>
@@ -117,7 +114,7 @@ export function FontScale() {
               <td colSpan={2} />
             </tr>
             <tr>
-              <td className="sc-dim">其他写法（不统计）</td>
+              <td className="sc-dim">其他写法</td>
               <td colSpan={4} className="sc-dim sc-mono">
                 {FONT_OTHER.map((o) => `${o.value} ×${o.count}`).join('　')}
               </td>
@@ -125,13 +122,8 @@ export function FontScale() {
           </tfoot>
         </table>
       </div>
-      <p className="sc-foot">
-        统计的是 src/web/styles/app.css（写报告那天数的一次性数字）。「font-size 处数」是 font-size
-        声明的条数，「font 简写里」是 font: 12px/1.45 … 这样的简写里的字号；怎么数的见
-        data/scale-stats.ts 开头。
-      </p>
 
-      <h4 className="sc-h4">半号的字：同一段文字，左边现在的字号，右边并过去以后</h4>
+      <h4 className="sc-h4">半号的字</h4>
       <div className="sc-cmps">
         {HALF.map((px) => {
           const t = nearestTier(px, tiers);

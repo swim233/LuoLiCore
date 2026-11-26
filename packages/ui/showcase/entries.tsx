@@ -1,8 +1,18 @@
 import type { ComponentType } from 'react';
 import type { EntryId } from './entry-ids';
+import { badgePage } from './pages/badge';
 import { buttonPage } from './pages/button';
+import { chevronPage } from './pages/chevron';
+import { confirmPage } from './pages/confirm';
+import { dotPage } from './pages/dot';
 import { dustPage } from './pages/dust';
+import { iconButtonPage } from './pages/icon-button';
+import { iconsPage } from './pages/icons';
 import { meterPage } from './pages/meter';
+import { segPage } from './pages/seg';
+import { spinnerPage } from './pages/spinner';
+import { switchPage } from './pages/switch';
+import { tagPage } from './pages/tag';
 import type { PageDef } from './pages/types';
 import { Scale } from './sections/Scale';
 import { Surfaces } from './sections/Surfaces';
@@ -57,7 +67,7 @@ import { WheelBlock } from './sections/scroll/WheelBlock';
 
 /* 展示页的全部条目：一个条目一页、一个地址（#button）。左边的列表、顶栏的导航、地址的识别都从这里来。
    条目分两种：
-   - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是原来那一节的内容；
+   - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是整页的内容；
    - 组件（其余 53 个）：States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态）。
    组件的页面定义（舞台、调节、用法、属性表……，写在 pages/ 下）挂在条目的 page 上；还没有定义的条目只有 States，页上提示「此页尚未补全」。
    id 的类型是 EntryId（entry-ids.ts 里的清单），写错了类型检查报错。 */
@@ -68,7 +78,7 @@ export interface Entry {
   title: string;
   /** 组件在代码里的名字（页首、列表的筛选用）；没有一个对应的名字的不写 */
   name?: string;
-  /** 整页的条目：原来那一节的内容 */
+  /** 整页的条目：整页的内容 */
   Whole?: ComponentType;
   /** 组件条目：原来那一块状态演示（页面有定义时是「全部状态」标签里的内容） */
   States?: ComponentType;
@@ -101,16 +111,34 @@ export const CATEGORIES: readonly Category[] = [
     from: '@luoli/ui/controls',
     entries: [
       { id: 'button', title: '按钮', name: 'Button', States: ButtonBlock, page: buttonPage },
-      { id: 'icon-button', title: '图标按钮', name: 'IconButton', States: IconButtonBlock },
-      { id: 'switch', title: '开关', name: 'Switch', States: SwitchBlock },
-      { id: 'seg', title: '分段选择', name: 'Seg', States: SegBlock },
-      { id: 'confirm', title: '两步确认', name: 'ConfirmButton', States: ConfirmBlock },
-      { id: 'tag', title: '标签', name: 'Tag', States: TagBlock },
-      { id: 'badge', title: '数字徽标', name: 'Badge', States: BadgeBlock },
-      { id: 'dot', title: '状态点', name: 'Dot', States: DotBlock },
-      { id: 'spinner', title: '转圈', name: 'Spinner', States: SpinnerBlock },
-      { id: 'chevron', title: '小箭头', name: 'Chevron', States: ChevronBlock },
-      { id: 'icons', title: '图标', States: IconsBlock },
+      {
+        id: 'icon-button',
+        title: '图标按钮',
+        name: 'IconButton',
+        States: IconButtonBlock,
+        page: iconButtonPage,
+      },
+      { id: 'switch', title: '开关', name: 'Switch', States: SwitchBlock, page: switchPage },
+      { id: 'seg', title: '分段选择', name: 'Seg', States: SegBlock, page: segPage },
+      {
+        id: 'confirm',
+        title: '两步确认',
+        name: 'ConfirmButton',
+        States: ConfirmBlock,
+        page: confirmPage,
+      },
+      { id: 'tag', title: '标签', name: 'Tag', States: TagBlock, page: tagPage },
+      { id: 'badge', title: '数字徽标', name: 'Badge', States: BadgeBlock, page: badgePage },
+      { id: 'dot', title: '状态点', name: 'Dot', States: DotBlock, page: dotPage },
+      { id: 'spinner', title: '转圈', name: 'Spinner', States: SpinnerBlock, page: spinnerPage },
+      {
+        id: 'chevron',
+        title: '小箭头',
+        name: 'Chevron',
+        States: ChevronBlock,
+        page: chevronPage,
+      },
+      { id: 'icons', title: '图标', States: IconsBlock, page: iconsPage },
       { id: 'notice', title: '提示条', name: 'Notice', States: NoticeBlock },
       { id: 'empty', title: '空状态', name: 'Empty', States: EmptyBlock },
       { id: 'skeleton', title: '骨架条', name: 'Skeleton', States: SkeletonBlock },

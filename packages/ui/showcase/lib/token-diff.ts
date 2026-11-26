@@ -1,4 +1,4 @@
-/* 「变量」一节的分组数据和 tokens.css 对一遍（纯逻辑，页面上和测试里都用它）：
+/* 「变量」页的分组数据和 tokens.css 对一遍（纯逻辑，页面上和测试里都用它）：
    - ungrouped：tokens.css 里有、分组里没有（要在 data/tokens-groups.ts 里登记）；
    - absent：分组里有、tokens.css 里没有（名字写错了，或者变量已经删了）；
    - duplicated：分组里登记了不止一次。 */
@@ -29,5 +29,5 @@ export function describeDiff(d: TokenDiff): string {
   if (d.ungrouped.length) parts.push(`tokens.css 里有、分组里没有：${d.ungrouped.join('、')}`);
   if (d.absent.length) parts.push(`分组里有、tokens.css 里没有：${d.absent.join('、')}`);
   if (d.duplicated.length) parts.push(`分组里登记了不止一次：${d.duplicated.join('、')}`);
-  return parts.length ? `[展示页] 「变量」一节和 tokens.css 对不上：${parts.join('；')}` : '';
+  return parts.length ? `[展示页] 「变量」页和 tokens.css 对不上：${parts.join('；')}` : '';
 }

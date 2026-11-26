@@ -25,7 +25,7 @@ import { CopyName } from '../../components/CopyName';
 import { Stage } from '../../components/Stage';
 import { Group, useStageKind } from './shared';
 
-/* 「图标」一块：一格一个，名字、来源；新抄的 Lucide 和面板手写的摆在一起，看粗细是不是一家 */
+/* 「图标」一块：一格一个，名字、来源；Lucide 抄来的和面板手写的摆在一起，看粗细是不是一家 */
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 const HAND: readonly (readonly [string, string, Icon])[] = [
   ['Star4', '四角星', Star4],
@@ -84,14 +84,8 @@ function Cell({
 export function IconsBlock() {
   const kind = useStageKind();
   return (
-    <Group id="ctl-icons" title="图标" sub="@luoli/ui/icons">
-      <p className="sc-note">
-        每个是一个 React 组件，画布大小默认 1em，颜色跟着文字。面板手写的（16 格、线宽
-        1.4～1.6）照原样搬进库；从 Lucide 抄来的统一成 24 格、线宽 2（Lucide 自己的默认值；15px 下是
-        1.25px，面板里 16 格手写的 1.4 线宽是 1.31px，几乎一样粗）、圆头圆角。 每格里左边 24px、右边
-        15px（面板里图标按钮用的大小）。
-      </p>
-      <h4 className="sc-h4">面板手写的（{HAND.length} 个）</h4>
+    <Group id="ctl-icons">
+      <h4 className="sc-h4">手写</h4>
       <Stage kind={kind}>
         <div className="sc-icons" data-icons="hand">
           {HAND.map(([n, l, I]) => (
@@ -99,7 +93,7 @@ export function IconsBlock() {
           ))}
         </div>
       </Stage>
-      <h4 className="sc-h4">从 Lucide 抄来的（{LUCIDE.length} 个）</h4>
+      <h4 className="sc-h4">取自 Lucide</h4>
       <Stage kind={kind}>
         <div className="sc-icons" data-icons="lucide">
           {LUCIDE.map(([n, l, I]) => (
@@ -107,7 +101,7 @@ export function IconsBlock() {
           ))}
         </div>
       </Stage>
-      <h4 className="sc-h4">粗细对比：手写的和抄来的放在一起（放大到 48px，再原大小 15px）</h4>
+      <h4 className="sc-h4">粗细对比</h4>
       <Stage kind={kind}>
         <div className="sc-strokes" data-strokes="">
           {[

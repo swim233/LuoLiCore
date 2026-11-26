@@ -1,14 +1,23 @@
 import type { CSSProperties, RefObject } from 'react';
 import { hasPointer } from '../lib/demo';
-import type { PageDef, Values } from '../pages/types';
+import type { PageDef, PresetDot, Values } from '../pages/types';
 import type { Pointer } from './useAutoDemo';
 
 /* 大舞台：夜空窗口的底（库的 .ll-sky 加 .ll-sky-vig），中间一团聚光（颜色由页面定义算、换颜色有过渡），
    组件用 CSS 的 zoom 放大摆在中间；下沿一排预设；角上是演示的标记和「重播」。
    带浮层的、自己很大的组件放大倍数写 1（浮层画在页面根上，不跟着舞台放大）。
    自动演示的假指针也在这一层里（摆在舞台外面这层容器上，不被舞台里的放大影响）。
-   舞台自己不管演示的逻辑：播不播、指针在哪、点了什么，都由外面传进来。 */
+   舞台自己不管演示的逻辑：播不播、指针在哪、点了什么，都由外面传进来。
+   舞台里按下、按键的真的事件（isTrusted：演示自己派发的点击不是）交给 onUser，外面据此让演示停下。 */
 const DEFAULT_SPOT = 'rgba(138, 156, 240, 0.3)';
+
+/** 预设按钮前面小圆点的颜色（页面定义里 dots 给的），经两个自定义属性交给样式 */
+function dotStyle(dot: PresetDot | undefined): CSSProperties | undefined {
+  if (dot === undefined) return undefined;
+  const fill = typeof dot === 'string' ? dot : dot.fill;
+  const ring = typeof dot === 'string' ? undefined : dot.ring;
+  return { '--sp-dot': fill, '--sp-dot-ring': ring } as CSSProperties;
+}
 
 export function DemoStage({
   page,
@@ -19,6 +28,8 @@ export function DemoStage({
   motion,
   pointer,
   onMouseEnter,
+  onUser,
+  onSet,
   onPreset,
   onReplay,
 }: {
@@ -34,6 +45,10 @@ export function DemoStage({
   pointer: Pointer;
   /** 鼠标移进了舞台（触屏的点按不算） */
   onMouseEnter: () => void;
+  /** 用户在舞台里按下、按了键（真的事件） */
+  onUser: () => void;
+  /** 舞台里的组件写回几项值 */
+  onSet: (patch: Partial<Values>) => void;
   onPreset: (key: string, value: string) => void;
   onReplay: () => void;
 }) {
@@ -45,7 +60,11 @@ export function DemoStage({
     /* 舞台窄的时候的放大倍数，两档（page.css 的 @container）：放大的收一收，不放大的（1）还是 1 */
     '--sp-zoom-narrow': Math.max(1, Math.round(page.zoom * 68) / 100),
     '--sp-zoom-tiny': Math.max(1, Math.round(page.zoom * 50) / 100),
+    '--sp-stage-h': page.stageHeight ? `${page.stageHeight}px` : undefined,
   } as CSSProperties;
+  const user = (e: { nativeEvent: Event }) => {
+    if (e.nativeEvent.isTrusted) onUser();
+  };
   return (
     <div
       className="sp-stage-wrap"
@@ -54,11 +73,13 @@ export function DemoStage({
       onPointerEnter={(e) => {
         if (e.pointerType === 'mouse') onMouseEnter();
       }}
+      onPointerDownCapture={user}
+      onKeyDownCapture={user}
     >
       <div className="sp-stage ll-sky" style={style}>
         <i className="sp-spot" aria-hidden="true" />
         <div className="sp-zoom" key={run}>
-          <page.Stage v={values} />
+          <page.Stage v={values} set={onSet} />
         </div>
         <i className="ll-sky-vig" aria-hidden="true" />
       </div>
@@ -76,13 +97,19 @@ export function DemoStage({
         </i>
       )}
       {preset && options && (
-        <div className="sp-presets" role="group" aria-label={preset.label}>
+        <div
+          className="sp-presets"
+          role="group"
+          aria-label={preset.label}
+          data-plain={page.dots ? undefined : ''}
+        >
           {options.map(([id, label]) => (
             <button
               key={id}
               type="button"
               aria-pressed={values[preset.key] === id}
               data-v={id}
+              style={dotStyle(page.dots?.[id])}
               onClick={() => onPreset(preset.key, id)}
             >
               {label}

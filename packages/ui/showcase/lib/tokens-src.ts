@@ -1,7 +1,7 @@
 /* tokens.css 里定义的变量，从页面的样式表里读：@layer ll.tokens 这一层 :root 里的全部自定义属性，按文件里的顺序
    （easing.ts 写进 head 的那份不在层里，不读）。读的是页面上实际生效的样式，不是源文件的文字；
    改了 tokens.css（样式热更新）以后重新读一遍就是新的。
-   「变量」一节拿它和分组的数据对一遍（lib/token-diff.ts），动画变量的一致性检查（lib/anim-check.ts）也用它 */
+   「变量」页拿它和分组的数据对一遍（lib/token-diff.ts），动画变量的一致性检查（lib/anim-check.ts）也用它 */
 
 /** 样式表里 ll.tokens 这一层 :root 的自定义属性：名字 → 写的字面值。样式表里找不到这一层（库的 styles.css 没有加载）返回 null */
 export function readStaticTokens(sheets: StyleSheetList): Record<string, string> | null {

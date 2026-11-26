@@ -5,7 +5,10 @@ import type { EntryId } from '../entry-ids';
    预览里的舞台、预设、自动演示、调节的格子、用法代码、代码标签、属性表、相关条目都从这一份里来。
    定义用 definePage 写：能调的项（controls）定下以后，舞台、聚光的颜色、演示的脚本、用法代码收到的「各项当前的值」
    都是带类型的（v.variant 是字符串、v.pressed 是布尔值），写错项的名字类型检查就报错。
-   属性表、方法表用 propsTable、methodsTable 写：每一行的名字必须是组件属性类型、对象的键；相关条目的 id 必须是真有的条目。 */
+   属性表、方法表用 propsTable、methodsTable 写：每一行的名字必须是组件属性类型、对象的键；相关条目的 id 必须是真有的条目。
+   舞台里的组件能把值写回去（Stage 收到的 set，用户在舞台里直接拨开关、点分段，调节的格子和用法代码跟着变）；
+   自动演示的指针能挪到舞台里指定的一处、真的点一下（step 的 to、click）；表可以没有、可以不止一张（tables，几张时每张写组件名）；
+   舞台可以要高一点（stageHeight）；预设的圆点颜色由定义给（dots）。 */
 
 /** 各项当前的值：项的 key → 值（下拉、分段、文字是字符串，开关是布尔值，滑块是数） */
 export type Values = Readonly<Record<string, string | number | boolean>>;
@@ -51,14 +54,40 @@ type OptionKeys<C extends readonly Control[]> = Extract<
   { kind: 'select' | 'seg' }
 >['key'];
 
-/** 自动演示的一步：等一会儿，然后指针挪到组件上或挪开、按一下、改几项的值（都可选） */
+/** 预设圆点的颜色：一个颜色，或者带一圈细线的（填充色、线的颜色） */
+export type PresetDot = string | { fill: string; ring: string };
+/** 下拉、分段项的全部选项值（预设圆点的 key 只能取这些） */
+type OptionValues<C extends readonly Control[]> = C[number] extends infer E
+  ? E extends {
+      kind: 'select' | 'seg';
+      options: readonly (readonly [infer V extends string, string])[];
+    }
+    ? V
+    : never
+  : never;
+
+/** 指针要去的地方：target 是舞台里被放大的那个组件，away 是挪开；
+    对象是组件里的一处：sel 是舞台里的选择器（如分段选择的某一段，不写就是组件本身），at 是在那一处的框里取点的位置
+    （横、纵各占多少，0 到 1，不写时在中间偏下一点）。sel 和 at 至少写一个 */
+export type Aim =
+  | 'target'
+  | 'away'
+  | { sel: string; at?: readonly [fx: number, fy: number] }
+  | { sel?: undefined; at: readonly [fx: number, fy: number] };
+
+/** 自动演示的一步：等一会儿，然后指针挪过去或挪开、按一下、真的点一下、改几项的值（都可选） */
 export interface Step<V> {
   /** 毫秒 */
   wait: number;
-  /** target：指针挪到舞台里的组件上并显示悬停；away：挪开 */
-  to?: 'target' | 'away';
-  /** 指针上放一圈扩开的光 */
+  /** 指针挪到哪里并显示悬停；away 是挪开 */
+  to?: Aim;
+  /** 指针上放一圈扩开的光（只是样子，组件没有反应） */
   press?: boolean;
+  /** 在指针指着的那一处真的点一下：派发一次点击事件（组件自己的状态会变，如两步确认变成待确认），不移键盘焦点；同时放一圈光 */
+  click?: boolean;
+  /** 这一步点下去以后，组件自己写回的值（开关拨了、分段选中了哪一段）。运行时不读（真的值是组件写回来的），
+      只给一致性检查用：脚本走完一整轮以后各项必须回到初始值，不然每一轮开头会有一次没人点的跳变 */
+  result?: Partial<V>;
   set?: Partial<V>;
 }
 
@@ -72,15 +101,24 @@ export interface MethodRow extends PropRow {
   /** 显示用的写法，如 fx.burst(x, y, options?) */
   sig: string;
 }
-/** 属性表（组件）或方法表（星尘这样只有方法的）。表头的名字和「N 项」都从这里来 */
-export type Table =
+/** 属性表（组件）或方法表（星尘这样只有方法的）。表头的名字和「N 项」都从这里来；
+    of 是这张表讲的组件名：一页只有一张表时不用写，几张时每张都要写（标题是「属性」后面跟这个名字） */
+export type Table = (
   | {
       kind: 'props';
       rows: readonly PropRow[];
       /** 「其余属性」那一行：透传到哪种元素的属性（类型的写法） */
       rest?: string;
     }
-  | { kind: 'methods'; rows: readonly MethodRow[] };
+  | { kind: 'methods'; rows: readonly MethodRow[] }
+) & { of?: string };
+/** 写了组件名的表 */
+export type NamedTable = Table & { of: string };
+
+/** 给一张表写上它讲的组件名 */
+export function named(of: string, table: Table): NamedTable {
+  return { ...table, of };
+}
 
 /** 属性表。写成 propsTable<ButtonProps>([...])：名字不是 ButtonProps 的键时类型检查报错。类型、默认值两列是手写的，查不了，照库里的实际写 */
 export function propsTable<P>(rows: readonly PropRow<keyof P & string>[], rest?: string): Table {
@@ -105,10 +143,15 @@ interface PageSpec<C extends readonly Control[]> {
   /** 舞台里的组件放大几倍（CSS 的 zoom）；带浮层的、自己很大的不放大，写 1 */
   zoom: number;
   controls: C;
-  /** 舞台里摆什么，收当前各项的值 */
-  Stage: ComponentType<{ v: ValuesOf<C> }>;
+  /** 舞台里的高度（像素），默认 400；有高的组件（空状态、展开的折叠）要高一点时写 */
+  stageHeight?: number;
+  /** 舞台里摆什么，收当前各项的值；用户在舞台里直接操作组件（拨开关、点分段）时调 set 把新的值写回去，
+      调节的格子、用法代码跟着变，演示也就停了（自动演示自己点的那几下不会停它） */
+  Stage: ComponentType<{ v: ValuesOf<C>; set: (patch: Partial<ValuesOf<C>>) => void }>;
   /** 舞台下沿的一排预设：取哪一个下拉、分段项的选项 */
   preset?: OptionKeys<C>;
+  /** 预设按钮前面小圆点的颜色，按选项的值给；不写就没有小圆点 */
+  dots?: Partial<Record<OptionValues<C>, PresetDot>>;
   /** 舞台中间那团聚光的颜色，跟着当前的值算 */
   spot?: (v: ValuesOf<C>) => string;
   /** 自动演示的脚本，循环播放；自己会动的、交给用户玩的组件不写 */
@@ -119,7 +162,8 @@ interface PageSpec<C extends readonly Control[]> {
   usage: (v: ValuesOf<C>) => string;
   /** 要引的样式（模块名）；不写就是只有 @luoli/ui/styles.css */
   styles?: readonly string[];
-  table: Table;
+  /** 属性表、方法表：一个组件一张；没有单个组件的页不写；几张时每张要写组件名（named） */
+  tables?: readonly [] | readonly [Table] | readonly [NamedTable, NamedTable, ...NamedTable[]];
   /** 相关的条目 */
   related?: readonly EntryId[];
   /** 组件名下面的一句话：仅在名称不足以说明用途时写，不超过一行 */
@@ -130,14 +174,16 @@ interface PageSpec<C extends readonly Control[]> {
 export interface PageDef {
   zoom: number;
   controls: readonly Control[];
-  Stage: ComponentType<{ v: Values }>;
+  stageHeight?: number;
+  Stage: ComponentType<{ v: Values; set: (patch: Partial<Values>) => void }>;
   preset?: string;
+  dots?: Readonly<Record<string, PresetDot>>;
   spot?: (v: Values) => string;
   script?: readonly Step<Values>[];
   imports: (v: Values) => string;
   usage: (v: Values) => string;
   styles: readonly string[];
-  table: Table;
+  tables: readonly Table[];
   related: readonly EntryId[];
   blurb?: string;
 }
@@ -150,6 +196,7 @@ export function definePage<const C extends readonly Control[]>(spec: PageSpec<C>
     ...spec,
     imports: spec.imports ?? (() => ''),
     styles: spec.styles ?? DEFAULT_STYLES,
+    tables: spec.tables ?? [],
     related: spec.related ?? [],
   } as unknown as PageDef;
 }

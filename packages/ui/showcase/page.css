@@ -69,7 +69,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  height: 400px;
+  height: var(--sp-stage-h, 400px);
   border-radius: 20px;
   transition: --sp-spot 0.7s;
 }
@@ -181,21 +181,16 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--ll-fg-dim);
+  /* 圆点的颜色由页面定义给（--sp-dot、--sp-dot-ring，见 DemoStage.tsx 的 dotStyle） */
+  background: var(--sp-dot, var(--ll-fg-dim));
+  box-shadow: inset 0 0 0 1px var(--sp-dot-ring, transparent);
 }
-.sp-presets button[data-v='primary']::before {
-  background: var(--ll-accent);
+/* 页面定义没有给圆点颜色（只有文字的预设，如箭头的方向）：不画圆点，左右留一样宽 */
+.sp-presets[data-plain] button {
+  padding: 0 12px;
 }
-.sp-presets button[data-v='danger']::before {
-  background: var(--ll-danger);
-}
-.sp-presets button[data-v='glass']::before {
-  background: #3c4a8c;
-  box-shadow: inset 0 0 0 1px rgba(160, 175, 240, 0.5);
-}
-.sp-presets button[data-v='ghost']::before {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--ll-fg-dim);
+.sp-presets[data-plain] button::before {
+  display: none;
 }
 .sp-presets button[aria-pressed='true'] {
   box-shadow: inset 0 0 0 1px var(--ll-accent);
@@ -303,6 +298,71 @@
   gap: 8px;
 }
 
+/* 舞台里的内容：两步确认页（按钮加「已确认」）、状态点页（点加状态名）、转圈页、小箭头页、图标页 */
+.sp-confirm {
+  position: relative;
+  display: flex;
+}
+/* 「已确认」摆在按钮右边、不占位置：舞台居中的是按钮自己，出来、收掉都不挤动按钮 */
+.sp-confirm-ok {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 14px;
+  color: var(--ll-ok);
+  font-size: 13px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.3s;
+}
+/* 舞台窄（右边放不下）时摆在按钮下面、居中 */
+@container sp-stage (max-width: 420px) {
+  .sp-confirm-ok {
+    left: 50%;
+    top: 100%;
+    margin: 8px 0 0;
+    transform: translateX(-50%);
+  }
+}
+.sp-confirm-ok[data-show] {
+  opacity: 1;
+}
+.sp-dot-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ll-fg);
+  font-size: 15px;
+}
+.sp-spin-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ll-fg-2);
+  line-height: 1.4;
+}
+.sp-chev-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ll-fg);
+  font: inherit;
+  font-size: 22px;
+  cursor: pointer;
+}
+.sp-icon-stage {
+  display: inline-flex;
+  color: var(--ll-fg);
+}
+
 /* ---------- 卡片：调节、用法、相关、代码、属性表 ---------- */
 .sp-card {
   overflow: hidden;
@@ -322,6 +382,14 @@
   margin: 0;
   font-size: 14.5px;
   font-weight: 600;
+}
+/* 几张表时，标题后面的组件名 */
+.sp-card-head h3 code {
+  margin-left: 10px;
+  color: var(--sh-dim);
+  font-family: var(--ll-font-mono);
+  font-size: 12.5px;
+  font-weight: 400;
 }
 .sp-count {
   padding-right: 8px;

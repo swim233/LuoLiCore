@@ -1,9 +1,9 @@
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { useMotionOn } from '../../src/motion';
 import { ENTRIES } from '../entries';
 import { copyBody } from '../lib/demo';
 import { useZoom } from '../lib/prefs';
-import type { PageDef } from '../pages/types';
+import type { PageDef, Values } from '../pages/types';
 import { CodeLines, CopyButton, useCopied } from './CodeBlock';
 import { DemoStage } from './DemoStage';
 import { PropsCard } from './PropsCard';
@@ -14,13 +14,30 @@ import type { PageState } from './usePageState';
 /* 「预览」标签：左边一列是大舞台和「调节」，右边窄的一列是「用法」和「相关」，下面通栏是属性表；窄了以后右边那列排到下面。
    用法里只放用法的几行（右边这一栏窄，引入的几行在「代码」标签里看），复制的是引入加用法，能直接贴进文件。
    自动演示在这里起：动画开着、还在播、有脚本时才播；顶栏的动画开关变了马上跟着（关了就停，开了从头播）；
-   缩放变了也从头播（指针的位置是按缩放算的） */
+   缩放变了也从头播（指针的位置是按缩放算的）。
+   舞台里的组件能把值写回来（set）：用户操作的让演示停下，演示自己点的那几下（clicking 为 true 的那一刻）不停；
+   用户直接在舞台里按下、按键（真的事件）也让演示停，所以用键盘操作舞台里的组件同样算 */
 export function Preview({ page, state }: { page: PageDef; state: PageState }) {
   const box = useRef<HTMLDivElement>(null);
   const motion = useMotionOn();
   const zoom = useZoom();
   const auto = state.playing && Boolean(page.script) && motion;
-  const pointer = useAutoDemo(page, state.init, state.apply, box, auto, `${state.run}:${zoom}`);
+  const clicking = useRef(false);
+  const pointer = useAutoDemo({
+    page,
+    init: state.init,
+    apply: state.apply,
+    read: state.read,
+    clicking,
+    box,
+    active: auto,
+    restartKey: `${state.run}:${zoom}`,
+  });
+  const { patch, applyPatch } = state;
+  const set = useCallback(
+    (p: Partial<Values>) => (clicking.current ? applyPatch(p) : patch(p)),
+    [patch, applyPatch],
+  );
   const [done, copy] = useCopied();
   const imports = page.imports(state.values);
   const usage = page.usage(state.values);
@@ -38,6 +55,8 @@ export function Preview({ page, state }: { page: PageDef; state: PageState }) {
             motion={motion}
             pointer={pointer}
             onMouseEnter={state.stop}
+            onUser={state.stop}
+            onSet={set}
             onPreset={(key, value) => state.change({ ...state.values, [key]: value })}
             onReplay={state.replay}
           />
@@ -74,7 +93,7 @@ export function Preview({ page, state }: { page: PageDef; state: PageState }) {
           )}
         </aside>
       </div>
-      <PropsCard table={page.table} />
+      <PropsCard tables={page.tables} />
     </div>
   );
 }

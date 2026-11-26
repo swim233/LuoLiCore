@@ -48,19 +48,3 @@ export function SpecialCells({ children }: { children: ReactNode }) {
     </td>
   );
 }
-
-/** 每张对照表上面那一段：这是提案、怎么数的、标记是什么意思。how 是这张表的数法 */
-export function ProposalNote({ how }: { how: string }) {
-  return (
-    <p className="sc-proposal" data-proposal="">
-      这是提案：并到哪一档按「最近的一档，一样近时取小的」先填；定稿以后才会在第 4、5
-      步逐批套用到面板上。
-      <span className="sc-proposal-line">数法：{how}</span>
-      <span className="sc-proposal-line">
-        并过去差 {BIG_DIFF}px 以上的行标了
-        <span className="sc-tag is-warn">差得多，建议留成专用值</span>
-        ，并到哪一档那一列仍填最近的一档，要不要留成专用值等你看表定。
-      </span>
-    </p>
-  );
-}

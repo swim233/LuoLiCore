@@ -74,6 +74,8 @@ describe('假指针要不要出现', () => {
       ]),
     ).toBe(true);
     expect(hasPointer([{ wait: 1, to: 'away' }])).toBe(true);
+    expect(hasPointer([{ wait: 1, to: { sel: '[data-v="b"]' } }])).toBe(true);
+    expect(hasPointer([{ wait: 1, to: { at: [0.2, 0.5] } }])).toBe(true);
   });
 
   it('只改值的脚本、没有脚本都不出现', () => {
@@ -81,6 +83,7 @@ describe('假指针要不要出现', () => {
       hasPointer([
         { wait: 1, set: { n: 1 } },
         { wait: 1, press: true },
+        { wait: 1, click: true },
       ]),
     ).toBe(false);
     expect(hasPointer([])).toBe(false);

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Compare } from '../../components/Compare';
 import { CopyName } from '../../components/CopyName';
-import { ProposalCells, ProposalNote, SpecialCells } from '../../components/Proposal';
+import { ProposalCells, SpecialCells } from '../../components/Proposal';
 import { SPACE_KEEP, SPACE_OTHER, SPACE_STATS } from '../../data/scale-stats';
 import { nearestTier, spaceTiers } from '../../lib/tiers';
 import { CapSample, ChipsSample, ConvSample, TodaySample } from './samples';
@@ -20,28 +20,28 @@ const PAIRS: {
     kind: 'padding',
     px: 18,
     what: '胶囊的右内边距',
-    where: '收起来的部件（.cap）；窗口标题栏（.w-head）、「此刻」的头部等也是 18px',
+    where: '收起来的部件、窗口标题栏、「此刻」的头部',
     render: (v) => <CapSample right={v} />,
   },
   {
     kind: 'gap',
     px: 22,
     what: '今日概况各块之间',
-    where: '全屏的今日概况（.today.is-full）',
+    where: '全屏的今日概况',
     render: (v) => <TodaySample gap={v} />,
   },
   {
     kind: 'padding',
     px: 9,
     what: '会话列表一行的上下内边距',
-    where: '会话列表的一行（.conv-item）；任务的一行（.task-row）也是 9px',
+    where: '会话列表的一行、任务的一行',
     render: (v) => <ConvSample padV={v} />,
   },
   {
     kind: 'padding',
     px: 11,
     what: '尺寸按钮的左右内边距',
-    where: '窗口的尺寸按钮（.chip）；「此刻」的标签（.now-tab）、对话选会话的按钮也是 11px',
+    where: '窗口的尺寸按钮、「此刻」的标签、对话选会话的按钮',
     render: (v) => <ChipsSample padX={v} />,
   },
 ];
@@ -69,7 +69,7 @@ export function SpaceScale() {
                 </div>
               </div>
               <div className="sc-space-cell" data-viz="gap">
-                <span className="sc-space-cap">两个 24px 的方块，中间隔这么宽</span>
+                <span className="sc-space-cap">两个 24px 方块的间隔</span>
                 <div className="sc-gap-demo" style={{ gap: `var(${t.name})` }}>
                   <i />
                   <i />
@@ -86,8 +86,7 @@ export function SpaceScale() {
         ))}
       </div>
 
-      <h4 className="sc-h4">面板现在的 gap 和内边距，并到哪一档</h4>
-      <ProposalNote how="数 gap 和 padding 的声明（不数 margin）；每条声明里每个 px 数值数一处，同一个值在一条声明里只数一次；0 不数；含 calc、var、max、env 或 em、ch 的整条声明不统计。" />
+      <h4 className="sc-h4">现在的值并到哪一档</h4>
       <div className="sc-scroll">
         <table className="sc-table" data-table="space">
           <thead>
@@ -110,7 +109,6 @@ export function SpaceScale() {
                 {SPACE_KEEP.has(s.px) ? (
                   <SpecialCells>
                     <span className="sc-tag is-keep">原样保留，不并</span>
-                    <span className="sc-dim">版面上个别的留白，不做成变量</span>
                   </SpecialCells>
                 ) : (
                   <ProposalCells value={s.px} tiers={tiers} />
@@ -120,7 +118,7 @@ export function SpaceScale() {
           </tbody>
           <tfoot>
             <tr>
-              <td>合计（px 的）</td>
+              <td>合计</td>
               <td className="sc-mono sc-num" data-total-gap="">
                 {sum('gap')}
               </td>
@@ -131,22 +129,18 @@ export function SpaceScale() {
               <td colSpan={2} />
             </tr>
             <tr>
-              <td className="sc-dim">其他写法（不统计）</td>
+              <td className="sc-dim">其他写法</td>
               <td className="sc-mono sc-num sc-dim">{SPACE_OTHER.gap}</td>
               <td className="sc-mono sc-num sc-dim">{SPACE_OTHER.padding}</td>
               <td colSpan={3} className="sc-dim">
-                含 calc、var、max、env，或 em、ch 这样的写法的整条声明
+                calc、var、max、env、em、ch
               </td>
             </tr>
           </tfoot>
         </table>
       </div>
-      <p className="sc-foot">
-        每条声明里的每个 px 数值各数一处，同一个值在一条声明里只数一次（padding: 8px 8px 8px 16px 数
-        8 一处、16 一处）；0 不统计。数法见 data/scale-stats.ts 开头。
-      </p>
 
-      <h4 className="sc-h4">几个不在档上的值，拿面板里真实用到它的东西来看</h4>
+      <h4 className="sc-h4">不在档上的值</h4>
       <div className="sc-cmps">
         {PAIRS.map(({ kind, px, what, where, render }) => {
           const t = nearestTier(px, tiers);

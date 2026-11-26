@@ -3,13 +3,14 @@ import type { ReactNode } from 'react';
 import { Stage } from '../../components/Stage';
 import type { StageKind } from '../../components/Stage';
 
-/* 「基础控件」一节各块共用的零件 */
+/* 「基础控件」这一类各块共用的零件 */
 
 /** 摆在舞台上的东西垫哪种底：整节的「舞台的底」选的 */
 export const StageCtx = createContext<StageKind>('sky');
 export const useStageKind = () => useContext(StageCtx);
 
-/** 每个控件一块：标题、一句说明、里面的内容 */
+/** 每个控件一块：里面的内容。块的标题页首已经有了；还没精简的块（提示条、表单项……）仍写 title、sub，
+    页上由 shell.css 藏着，那几块精简完了以后这两个参数一起去掉 */
 export function Group({
   id,
   title,
@@ -17,15 +18,17 @@ export function Group({
   children,
 }: {
   id: string;
-  title: string;
-  sub: string;
+  title?: string;
+  sub?: string;
   children: ReactNode;
 }) {
   return (
     <section className="sc-group" id={id} data-group={id}>
-      <h3 className="sc-h3">
-        {title} <span className="sc-count">{sub}</span>
-      </h3>
+      {title && (
+        <h3 className="sc-h3">
+          {title} <span className="sc-count">{sub}</span>
+        </h3>
+      )}
       {children}
     </section>
   );
@@ -68,7 +71,7 @@ export function Matrix({
   );
 }
 
-/** 状态：平常、悬停（强制）、按下保持、禁用、键盘焦点（强制） */
+/** 状态：平常、悬停、按下保持、禁用、键盘焦点（悬停和键盘焦点是强制显示的） */
 export interface StateProps {
   className?: string;
   pressed?: boolean;
@@ -83,7 +86,7 @@ export const STATES: readonly (readonly [string, string, StateProps])[] = [
 ];
 const STATE_COLS = STATES.map(([id, label]) => [id, label] as const);
 
-/** 状态表：每行一种（样子或尺寸……），每列一种状态；悬停和键盘焦点是强制显示的（不用鼠标和键盘）。
+/** 状态表：每行一种（样子或尺寸……），每列一种状态。
     render 拿到的 StateProps 展开到控件上就行（className 是强制状态的类，pressed、disabled 是控件自己的属性） */
 export function StateTable({
   name,

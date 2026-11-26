@@ -59,17 +59,13 @@ const listed = TOKEN_GROUPS.flatMap((g) => g.items.map((i) => i.name));
 let reported = '';
 
 /* 曲线：分组里登记的 CSS 变量曲线（名字从分组的数据来，tokens.css 里没有的会标红），加上 easing.ts 里没有 CSS 变量的几条 TS 常量 */
-const CSS_CURVE_USAGE: Record<string, string> = {
-  '--ll-ease-out':
-    '出现、进入、到位：很快到位再收尾。部件出现、新行淡入、整理模式的位移、数字滚动。',
-};
 function curves(cssCurves: TokenItem[]): CurveSpec[] {
   return [
     ...cssCurves.map((item): CurveSpec => ({
       id: item.name.replace(/^--ll-/, ''),
       name: item.name,
       source: 'css',
-      usage: CSS_CURVE_USAGE[item.name] ?? item.note ?? '',
+      usage: item.note ?? '',
       bezier: parseBezier(cssVar(item.name)),
       easing: () => cssVar(item.name),
       defaultMs: 300,
@@ -78,7 +74,7 @@ function curves(cssCurves: TokenItem[]): CurveSpec[] {
       id: 'morph',
       name: 'EASE_MORPH',
       source: 'ts',
-      usage: '形变、位移：外框形变、其他卡片让位。慢起步、长尾；基准时长 DUR_MORPH。',
+      usage: '外框形变、其他卡片让位',
       bezier: EASE_MORPH,
       easing: () => cssBezier(EASE_MORPH),
       defaultMs: DUR_MORPH,
@@ -87,7 +83,7 @@ function curves(cssCurves: TokenItem[]): CurveSpec[] {
       id: 'glide-go',
       name: 'EASE_GLIDE_GO',
       source: 'ts',
-      usage: `悬停高亮滑向另一行：先滑过目标 ${GLIDE_OVERSHOOT}px，在全程的 ${GLIDE_PEAK * 100}% 处到最远、速度减到 0。`,
+      usage: '悬停高亮滑向另一行',
       bezier: EASE_GLIDE_GO,
       easing: () => cssBezier(EASE_GLIDE_GO),
       defaultMs: Math.round(GLIDE_PEAK * 300),
@@ -96,7 +92,7 @@ function curves(cssCurves: TokenItem[]): CurveSpec[] {
       id: 'glide-back',
       name: 'EASE_GLIDE_BACK',
       source: 'ts',
-      usage: '悬停高亮从最远处回到目标（回弹的后半段）。',
+      usage: '悬停高亮回到目标',
       bezier: EASE_GLIDE_BACK,
       easing: () => cssBezier(EASE_GLIDE_BACK),
       defaultMs: Math.round((1 - GLIDE_PEAK) * 300),
@@ -121,7 +117,7 @@ function MotionBody({ g }: { g: TokenGroup }) {
           </ul>
         </div>
       )}
-      <h4 className="sc-h4">曲线（点「播放」按这条曲线和选的时长走一遍）</h4>
+      <h4 className="sc-h4">曲线</h4>
       <div className="sc-curves">
         {curves(curveItems).map((c) => (
           <CurvePlay key={c.id} spec={c} />
@@ -137,7 +133,7 @@ function MotionBody({ g }: { g: TokenGroup }) {
           </td>
         )}
       />
-      <h4 className="sc-h4">easing.ts 里别的常量（TS 里用，没有 CSS 变量）</h4>
+      <h4 className="sc-h4">easing.ts 的常量</h4>
       <div className="sc-scroll">
         <table className="sc-table">
           <thead>
@@ -149,20 +145,12 @@ function MotionBody({ g }: { g: TokenGroup }) {
           </thead>
           <tbody>
             {[
-              ['DUR_MORPH', `${DUR_MORPH} ms`, '外框形变的基准时长（桌面上的形变比它略长）'],
-              [
-                'DUR_VANISH',
-                `${DUR_VANISH} ms`,
-                '消失（ease-in）：部件消失的空壳、「新」标记、被移除的条目',
-              ],
-              [
-                'DUR_LAYER',
-                `${DUR_LAYER} ms`,
-                '会话部件在窗口里两层（列表、时间线）互相切换：位移加淡入',
-              ],
-              ['LAYER_SHIFT', `${LAYER_SHIFT} px`, '切换时两层各自平移的距离'],
-              ['GLIDE_PEAK', String(GLIDE_PEAK), '悬停高亮回弹：在全程的这个位置到最远'],
-              ['GLIDE_OVERSHOOT', `${GLIDE_OVERSHOOT} px`, '悬停高亮回弹：过冲的距离，固定'],
+              ['DUR_MORPH', `${DUR_MORPH} ms`, '外框形变'],
+              ['DUR_VANISH', `${DUR_VANISH} ms`, '消失：部件的空壳、「新」标记、被移除的条目'],
+              ['DUR_LAYER', `${DUR_LAYER} ms`, '会话部件两层的切换'],
+              ['LAYER_SHIFT', `${LAYER_SHIFT} px`, '两层切换时的平移'],
+              ['GLIDE_PEAK', String(GLIDE_PEAK), '悬停高亮回弹到最远的位置'],
+              ['GLIDE_OVERSHOOT', `${GLIDE_OVERSHOOT} px`, '悬停高亮回弹的过冲'],
             ].map(([name, value, note]) => (
               <tr key={name}>
                 <td className="sc-mono">{name}</td>
@@ -196,11 +184,10 @@ function Group({ g }: { g: TokenGroup }) {
         {g.title} <span className="sc-count">{g.items.length}</span>
         {g.id === 'scale' && (
           <a className="sc-more" href="#scale">
-            去「刻度」一节看 →
+            去「刻度」页 →
           </a>
         )}
       </h3>
-      {g.note && <p className="sc-note">{g.note}</p>}
       {Demo && <Demo />}
       {body}
     </section>
@@ -225,7 +212,6 @@ export function Tokens() {
       {
         id: 'ungrouped',
         title: '还没分组',
-        note: 'tokens.css 里有、展示页的分组里还没登记的变量（到 data/tokens-groups.ts 里加进对应的组）。',
         items: diff.ungrouped.map((name) => ({ name, kind: 'text' as const })),
       },
     ];

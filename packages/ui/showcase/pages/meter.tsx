@@ -63,12 +63,14 @@ export const meterPage = definePage({
   ),
   imports: () => `import { Meter } from '@luoli/ui/controls';`,
   usage: meterUsage,
-  table: propsTable<MeterProps>(
-    [
-      { name: 'value', type: 'number' },
-      { name: 'tone', type: `'danger'` },
-      { name: 'label', type: 'string', def: `''` },
-    ],
-    `Omit<HTMLAttributes<HTMLDivElement>, 'children'>`,
-  ),
+  tables: [
+    propsTable<MeterProps>(
+      [
+        { name: 'value', type: 'number' },
+        { name: 'tone', type: `'danger'` },
+        { name: 'label', type: 'string', def: `''` },
+      ],
+      `Omit<HTMLAttributes<HTMLDivElement>, 'children'>`,
+    ),
+  ],
 });

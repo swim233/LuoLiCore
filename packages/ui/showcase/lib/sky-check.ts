@@ -4,7 +4,7 @@ import { compareSkyTiles } from './sky-math';
 import { readStaticTokens } from './tokens-src';
 
 /* 星点贴图参数的一致性检查：贴图的起点和大小有两处来源——tokens.css 里 --ll-sky-bg 静态写的一份，和 sky-stars.ts 的 SKY_TILES。
-   两处必须一样，页面加载后（和样式热更新后）按数值比一次：对不上就 console.error，「面」一节上面显示一条红字提示 */
+   两处必须一样，页面加载后（和样式热更新后）按数值比一次：对不上就 console.error，「面」页上面显示一条红字提示 */
 export interface SkyCheck {
   ok: boolean;
   problems: string[];

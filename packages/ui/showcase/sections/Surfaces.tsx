@@ -16,11 +16,6 @@ const SAMPLE = '一块面：圆角、底、边光都由类名给。';
 function GlassBlock() {
   return (
     <Group id="surf-glass" title="玻璃面板" sub=".ll-glass">
-      <p className="sc-note">
-        底 --ll-glass-bg、边光和下方的阴影 --ll-glass-edge、背后的模糊 --ll-glass-blur（blur(16px)
-        saturate(1.2)，整个库就这一档）。圆角默认 --ll-radius-xl（16）；data-shape="pill"
-        是全圆角。位置、大小、内边距、层级、进出场由用的地方定。
-      </p>
       <Stage kind="sky">
         <div
           className="sc-pill-row"
@@ -51,13 +46,6 @@ function GlassBlock() {
 function InsetBlock() {
   return (
     <Group id="surf-inset" title="半透明面板" sub=".ll-inset">
-      <p className="sc-note">
-        嵌进去的一块：半透明的底 --ll-inset-bg
-        加一圈细线（--ll-inset-line，画在阴影里，不占版面）。圆角默认
-        --ll-radius-lg（12）；data-size="sm" 是
-        --ll-radius-md（10），给嵌在别的东西里面的小块用。内边距、排版由用的地方定。统计方格（Stat）、占位输入框（Skeleton
-        block）是同一个样子。
-      </p>
       <Stage kind="sky">
         <div className="sc-pill-row" style={{ alignItems: 'flex-start' }} data-demo="inset">
           <div
@@ -84,14 +72,6 @@ function InsetBlock() {
 function SkyBlock() {
   return (
     <Group id="surf-sky" title="夜空窗口的底" sub=".ll-sky · .ll-sky-vig">
-      <p className="sc-note">
-        .ll-sky：底（压暗层、两层星点、左上一团紫、右下一团蓝、底色）、外阴影、窗口的圆角（22）、内容贴着圆角裁掉（overflow:
-        hidden）、自成一个层叠上下文（isolation: isolate，里面的玻璃以它为界）。
-        .ll-sky-vig：盖在内容上面的一层，画四周的细线和向内压暗；铺满父元素（父元素要有定位）、跟着圆角、不挡鼠标，在第几层由用的地方定。
-        data-shape="pill"（胶囊）：全圆角，细线直接画在自己的阴影里，没有压暗那一层。激活、浮起、全屏、整理、悬停带出来的阴影和过渡是外壳的事，不在库里。
-        星点贴图由 startSkyStars()（@luoli/ui/sky-stars）启动时画好（按
-        devicePixelRatio，缩放后自动重画），这一页的所有夜空舞台用的就是它。
-      </p>
       <Stage kind="page">
         <div className="sc-pill-row" style={{ alignItems: 'flex-start' }} data-demo="sky">
           <div
@@ -153,7 +133,7 @@ export function Surfaces() {
         </div>
       )}
       <div className="sc-ctl-bar">
-        <nav className="sc-ctl-index" aria-label="这一节里的块" data-index="">
+        <nav className="sc-ctl-index" aria-label="这一页里的块" data-index="">
           {INDEX.map(([id, name]) => (
             <button
               key={id}

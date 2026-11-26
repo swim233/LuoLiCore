@@ -17,26 +17,20 @@ function LiveSwitch({
 
 export function SwitchBlock() {
   return (
-    <Group id="ctl-switch" title="开关" sub="Switch · .ll-switch">
-      <p className="sc-note">
-        一个 role=&quot;switch&quot; 的按钮，里面是轨道（28×16、钮
-        12）和可选的文字；开着是强调色的底、白色的钮。两种用法：只有轨道，或者加 data-boxed
-        外面套一层按钮的底（顶栏的动画开关就是 lg 的）。
-      </p>
-      <h4 className="sc-h4">样子和状态</h4>
+    <Group id="ctl-switch">
       <Matrix
         name="switch"
         rows={[
-          ['bare', '只有轨道'],
+          ['bare', '轨道'],
           ['label', '轨道加文字'],
-          ['boxed-md', '按钮的底 · md'],
-          ['boxed-lg', '按钮的底 · lg'],
+          ['boxed-md', '带底 · md'],
+          ['boxed-lg', '带底 · lg'],
         ]}
         cols={[
           ['off', '关'],
           ['on', '开'],
-          ['hover', '悬停（强制）'],
-          ['focus', '键盘焦点（强制）'],
+          ['hover', '悬停'],
+          ['focus', '键盘焦点'],
           ['disabled', '禁用'],
         ]}
         render={(row, col) => (
@@ -60,13 +54,7 @@ export function SegBlock() {
   const kind = useStageKind();
   const [v, setV] = useState('system');
   return (
-    <Group id="ctl-seg" title="分段选择" sub="Seg · .ll-seg">
-      <p className="sc-note">
-        一排互斥的按钮，aria-pressed 表示当前项；没有边框的底，选中的是强调色 30%
-        的底。接口：value、items（值、文字、悬停说明）、onPick、label、labelledBy。
-        面板设置里的「外观」用的就是它。
-      </p>
-      <h4 className="sc-h4">样子和状态</h4>
+    <Group id="ctl-seg">
       <Stage kind={kind}>
         <div className="sc-ctl-stack" data-demo="seg">
           <Seg
@@ -91,8 +79,7 @@ export function SegBlock() {
             data-disabled-demo=""
           />
           <div className="sc-note" style={{ margin: 0 }}>
-            当前选的是：<b data-live-value="">{v}</b>。悬停一项能看到说明；Tab
-            走进去，空格、回车选中。
+            当前项：<b data-live-value="">{v}</b>
           </div>
         </div>
       </Stage>
@@ -104,12 +91,8 @@ export function ConfirmBlock() {
   const kind = useStageKind();
   const [n, setN] = useState(0);
   return (
-    <Group id="ctl-confirm" title="两步确认的按钮" sub="ConfirmButton">
-      <p className="sc-note">
-        第一次点，变成等待确认的样子（danger、红光、data-armed），字换成确认的说法；3
-        秒内再点才触发；超时、点了别处、焦点离开都恢复。面板设置里的「恢复默认布局」用的就是它。
-      </p>
-      <h4 className="sc-h4">试试看（真的能走完两步）</h4>
+    <Group id="ctl-confirm">
+      <h4 className="sc-h4">试用</h4>
       <Stage kind={kind}>
         <div className="sc-row" data-live="confirm">
           <ConfirmButton onConfirm={() => setN(n + 1)} armedLabel="再点一次恢复" data-live-btn="">

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Stage } from '../components/Stage';
 
-/* 「变量」一节里几组需要「画成真的一小块面」的示例：文字四档、控件的底、嵌进去的面、玻璃、夜空窗口、气泡、每人一色、字体。
+/* 「变量」页里几组需要「画成真的一小块面」的示例：文字四档、控件的底、嵌进去的面、玻璃、夜空窗口、气泡、每人一色、字体。
    全部引用库的变量，不另写一套数字；只是示意变量，不是控件、气泡组件 */
 
 const TEXT_LINES: [string, string, string][] = [
@@ -47,7 +47,6 @@ export function CtlDemo() {
           药丸
         </div>
       </div>
-      <div className="sc-stage-note">没有边框，只靠底色。这只是几块面，不是按钮、开关。</div>
     </Stage>
   );
 }
@@ -106,7 +105,7 @@ export function SkyDemo() {
         </div>
         <div className="sc-skywin-tint">窗格渐变的底（--ll-pane-tint）</div>
       </div>
-      <div className="sc-skycap">胶囊 · 只有细线（--ll-sky-line-cap）</div>
+      <div className="sc-skycap">胶囊（--ll-sky-line-cap）</div>
     </div>
   );
 }

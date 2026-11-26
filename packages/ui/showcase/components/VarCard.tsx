@@ -75,7 +75,7 @@ function Look({ item, value }: { item: TokenItem; value: string }) {
   }
 }
 
-/* 「变量」一节里的一个变量：样子、名字（点一下复制）、当前的值、说明。data-token 是名字，QA 数它 */
+/* 「变量」页里的一个变量：样子、名字（点一下复制）、当前的值、用在哪。data-token 是名字，QA 数它 */
 export function VarCard({ item, extra }: { item: TokenItem; extra?: ReactNode }) {
   const missing = useIsMissing(item.name);
   const value = cssVar(item.name);

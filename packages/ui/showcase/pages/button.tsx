@@ -2,7 +2,7 @@ import { Button, Chevron } from '../../src/controls';
 import type { ButtonProps, ButtonSize, ButtonVariant } from '../../src/controls';
 import { IconCheck } from '../../src/icons';
 import { definePage, propsTable } from './types';
-import type { Control, ValuesOf } from './types';
+import type { Control, PresetDot, ValuesOf } from './types';
 
 /* 按钮的页面定义：自己不会动，靠自动演示：指针移上去（悬停）、点一下换一种样式，再换尺寸、去掉图标，最后回到开头 */
 
@@ -58,6 +58,15 @@ const SPOT: Record<string, string> = {
   ghost: 'rgba(200, 210, 255, 0.1)',
 };
 
+/** 预设按钮前面的小圆点：和各个样式的主色对应（两步确认页也用） */
+export const VARIANT_DOTS: Readonly<Record<ButtonVariant, PresetDot>> = {
+  soft: 'var(--ll-fg-dim)',
+  primary: 'var(--ll-accent)',
+  danger: 'var(--ll-danger)',
+  glass: { fill: '#3c4a8c', ring: 'rgba(160, 175, 240, 0.5)' },
+  ghost: { fill: 'transparent', ring: 'var(--ll-fg-dim)' },
+};
+
 /** 引入的几行：用到小箭头、前置图标时多引一个 */
 export function buttonImports(v: ButtonValues): string {
   return [
@@ -94,6 +103,7 @@ export const buttonPage = definePage({
   zoom: 2.4,
   controls,
   preset: 'variant',
+  dots: VARIANT_DOTS,
   spot: (v) => SPOT[v.variant] ?? SPOT.soft!,
   related: ['icon-button', 'confirm', 'link'],
   script: [
@@ -125,14 +135,20 @@ export const buttonPage = definePage({
   ),
   imports: buttonImports,
   usage: buttonUsage,
-  table: propsTable<ButtonProps>(
-    [
-      { name: 'variant', type: `'soft' | 'primary' | 'danger' | 'glass' | 'ghost'`, def: `'soft'` },
-      { name: 'size', type: `'xs' | 'sm' | 'md' | 'lg'`, def: `'md'` },
-      { name: 'pressed', type: 'boolean' },
-      { name: 'type', type: `'button' | 'submit' | 'reset'`, def: `'button'` },
-      { name: 'ref', type: 'Ref<HTMLButtonElement>' },
-    ],
-    'ButtonHTMLAttributes<HTMLButtonElement>',
-  ),
+  tables: [
+    propsTable<ButtonProps>(
+      [
+        {
+          name: 'variant',
+          type: `'soft' | 'primary' | 'danger' | 'glass' | 'ghost'`,
+          def: `'soft'`,
+        },
+        { name: 'size', type: `'xs' | 'sm' | 'md' | 'lg'`, def: `'md'` },
+        { name: 'pressed', type: 'boolean' },
+        { name: 'type', type: `'button' | 'submit' | 'reset'`, def: `'button'` },
+        { name: 'ref', type: 'Ref<HTMLButtonElement>' },
+      ],
+      'ButtonHTMLAttributes<HTMLButtonElement>',
+    ),
+  ],
 });

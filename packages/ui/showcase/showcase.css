@@ -469,22 +469,6 @@ a:not(.ll-link) {
   color: var(--ll-fg-2);
   font-size: 13px;
 }
-.sc-proposal {
-  margin: 0 0 10px;
-  padding: 7px 12px;
-  border-radius: var(--ll-radius-md);
-  background: color-mix(in srgb, var(--ll-star) 10%, transparent);
-  color: var(--ll-star-pale);
-  font-size: 13.5px;
-}
-.sc-proposal-line {
-  display: block;
-  margin-top: 3px;
-  color: var(--ll-fg-3);
-}
-.sc-proposal-line .sc-tag.is-warn {
-  margin: 0 4px;
-}
 .sc-missing {
   color: var(--ll-danger);
   font-size: 13.5px;
@@ -496,12 +480,6 @@ a:not(.ll-link) {
 }
 .sc-table tr.is-missing td {
   background: color-mix(in srgb, var(--ll-danger) 14%, transparent);
-}
-.sc-foot {
-  margin: 8px 2px 0;
-  max-width: 110ch;
-  color: var(--ll-fg-dim);
-  font-size: 13px;
 }
 .sc-tag {
   display: inline-block;
@@ -563,7 +541,7 @@ a:not(.ll-link) {
   font-size: 13px;
 }
 
-/* ---------- 变量一节里的示例 ---------- */
+/* ---------- 变量页里的示例 ---------- */
 .sc-demo-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));

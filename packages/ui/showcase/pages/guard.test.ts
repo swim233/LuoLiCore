@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ButtonProps } from '../../src/controls';
 import type { fx } from '../../src/fx';
-import { definePage, methodsTable, propsTable } from './types';
+import { definePage, methodsTable, named, propsTable } from './types';
 
 /* 页面定义的类型守卫：下面每一行 @ts-expect-error 都是一处故意写错的地方，类型检查必须在那里报错。
    守卫失效（比如属性表的名字不再受检）时，这一行没有错可报，类型检查会反过来说「没用到的 @ts-expect-error」，这个文件自己就过不了 pnpm typecheck。 */
@@ -10,8 +10,8 @@ const base = {
   zoom: 1,
   Stage: () => null,
   usage: () => '',
-  table: propsTable<ButtonProps>([]),
 } as const;
+const table = propsTable<ButtonProps>([]);
 const controls = [
   { key: 'text', label: '文字', kind: 'text', init: '' },
   { key: 'on', label: '开', kind: 'switch', init: false },
@@ -86,5 +86,117 @@ describe('相关条目、各项的名字、各项的值', () => {
     expect(page.imports({})).toBe('');
     expect(page.styles).toEqual(['@luoli/ui/styles.css']);
     expect(page.related).toEqual([]);
+  });
+});
+
+describe('舞台写回值、指针的去处和点一下、预设圆点、舞台高度', () => {
+  it('舞台里 set 写回没有的项、类型不对的值', () => {
+    definePage({
+      ...base,
+      controls,
+      Stage: ({ set }) => {
+        // @ts-expect-error 项里没有 colour
+        set({ colour: 'x' });
+        // @ts-expect-error 开关项的值是布尔值
+        set({ on: 'yes' });
+        return null;
+      },
+    });
+    const page = definePage({
+      ...base,
+      controls,
+      Stage: ({ set }) => {
+        set({ on: true, size: 'a' });
+        return null;
+      },
+    });
+    expect(page.Stage).toBeTypeOf('function');
+  });
+
+  it('指针的去处：target、away，或者带选择器的一处；写成别的、选择器不是字符串、取点的位置不是两个数都报错', () => {
+    const script = [
+      { wait: 1, to: 'target' },
+      { wait: 1, to: 'away' },
+      { wait: 1, to: { sel: '[data-v="b"]' }, click: true },
+      { wait: 1, to: { sel: 'button', at: [0.5, 0.6] }, press: true },
+      { wait: 1, to: { at: [0.2, 0.5] } },
+    ] as const;
+    expect(definePage({ ...base, controls, script }).script).toHaveLength(5);
+    // @ts-expect-error 去处只能是 target、away 或带选择器的对象
+    definePage({ ...base, controls, script: [{ wait: 1, to: 'nowhere' }] });
+    // @ts-expect-error 选择器是字符串
+    definePage({ ...base, controls, script: [{ wait: 1, to: { sel: 3 } }] });
+    // @ts-expect-error 取点的位置是横、纵两个数
+    definePage({ ...base, controls, script: [{ wait: 1, to: { sel: 'b', at: [0.5] } }] });
+    // @ts-expect-error 选择器和取点的位置至少写一个
+    definePage({ ...base, controls, script: [{ wait: 1, to: {} }] });
+  });
+
+  it('result（点下去以后组件写回的值）的项和值的类型也受检', () => {
+    const ok = definePage({
+      ...base,
+      controls,
+      script: [{ wait: 1, click: true, result: { on: true } }],
+    });
+    expect(ok.script).toHaveLength(1);
+    // @ts-expect-error 项里没有 colour
+    definePage({ ...base, controls, script: [{ wait: 1, click: true, result: { colour: 'x' } }] });
+    // @ts-expect-error 开关项的值是布尔值
+    definePage({ ...base, controls, script: [{ wait: 1, click: true, result: { on: 'yes' } }] });
+  });
+
+  it('click、press 是布尔值', () => {
+    // @ts-expect-error click 是布尔值
+    definePage({ ...base, controls, script: [{ wait: 1, click: 'yes' }] });
+    // @ts-expect-error press 是布尔值
+    definePage({ ...base, controls, script: [{ wait: 1, press: 1 }] });
+  });
+
+  it('预设圆点的 key 只能是下拉、分段项的选项值；值是颜色，或带线的一对', () => {
+    const ok = definePage({
+      ...base,
+      controls,
+      preset: 'size',
+      dots: { a: { fill: 'red', ring: 'blue' } },
+    });
+    expect(ok.dots).toEqual({ a: { fill: 'red', ring: 'blue' } });
+    // @ts-expect-error 选项里没有 zzz
+    definePage({ ...base, controls, preset: 'size', dots: { zzz: 'red' } });
+    // @ts-expect-error 圆点的颜色是字符串或 { fill, ring }
+    definePage({ ...base, controls, preset: 'size', dots: { a: 3 } });
+  });
+
+  it('舞台高度是数', () => {
+    expect(definePage({ ...base, controls, stageHeight: 560 }).stageHeight).toBe(560);
+    expect(definePage({ ...base, controls }).stageHeight).toBeUndefined();
+    // @ts-expect-error 高度是像素数，不是字符串
+    definePage({ ...base, controls, stageHeight: 'tall' });
+  });
+});
+
+describe('表可以没有、可以不止一张', () => {
+  it('不写表时是空的；一张表不用写组件名', () => {
+    expect(definePage({ ...base, controls }).tables).toEqual([]);
+    expect(definePage({ ...base, controls, tables: [] }).tables).toEqual([]);
+    expect(definePage({ ...base, controls, tables: [table] }).tables).toEqual([table]);
+  });
+
+  it('几张表时每张都要写组件名（named），写了才能通过类型检查', () => {
+    const page = definePage({
+      ...base,
+      controls,
+      tables: [named('Tabs', table), named('Tab', table)],
+    });
+    expect(page.tables.map((t) => t.of)).toEqual(['Tabs', 'Tab']);
+    // @ts-expect-error 两张表都没写组件名
+    definePage({ ...base, controls, tables: [table, table] });
+    // @ts-expect-error 第二张没写组件名
+    definePage({ ...base, controls, tables: [named('Tabs', table), table] });
+  });
+
+  it('named 不改原来的表', () => {
+    const t = named('Tabs', table);
+    expect(t).toEqual({ ...table, of: 'Tabs' });
+    expect(table.of).toBeUndefined();
   });
 });

@@ -97,21 +97,23 @@ export const dustPage = definePage({
   imports: () => `import { fx } from '@luoli/ui/fx';`,
   usage: dustUsage,
   styles: ['@luoli/ui/styles.css', '@luoli/ui/fx.css'],
-  table: methodsTable<typeof fx, 'fx'>([
-    {
-      name: 'start',
-      sig: 'fx.start(canvas, options)',
-      type: '{ worker: Worker; scale?: () => number; seed?: number }',
-    },
-    {
-      name: 'burst',
-      sig: 'fx.burst(x, y, options?)',
-      type: '{ n?: number; speed?: number }',
-      def: 'n 30，speed 150',
-    },
-    { name: 'assemble', sig: 'fx.assemble(rect, ms?)', type: 'RectLike, number', def: '950' },
-    { name: 'scatter', sig: 'fx.scatter(rect)', type: 'RectLike' },
-    { name: 'size', sig: 'fx.size()', type: '' },
-    { name: 'onResize', sig: 'fx.onResize(fn)', type: '() => void' },
-  ]),
+  tables: [
+    methodsTable<typeof fx, 'fx'>([
+      {
+        name: 'start',
+        sig: 'fx.start(canvas, options)',
+        type: '{ worker: Worker; scale?: () => number; seed?: number }',
+      },
+      {
+        name: 'burst',
+        sig: 'fx.burst(x, y, options?)',
+        type: '{ n?: number; speed?: number }',
+        def: 'n 30，speed 150',
+      },
+      { name: 'assemble', sig: 'fx.assemble(rect, ms?)', type: 'RectLike, number', def: '950' },
+      { name: 'scatter', sig: 'fx.scatter(rect)', type: 'RectLike' },
+      { name: 'size', sig: 'fx.size()', type: '' },
+      { name: 'onResize', sig: 'fx.onResize(fn)', type: '() => void' },
+    ]),
+  ],
 });

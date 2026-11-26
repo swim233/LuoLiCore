@@ -7,11 +7,7 @@ import { Group, Matrix, useStageKind } from './shared';
 
 export function TagBlock() {
   return (
-    <Group id="ctl-tag" title="标签" sub="Tag · .ll-tag">
-      <p className="sc-note">
-        一小条不能点的字。data-variant：outline（默认，一圈细线）、soft（半透明底）；data-tone：默认、accent、star；data-size：sm（默认，高
-        18）、md（高 22）。
-      </p>
+    <Group id="ctl-tag">
       <Matrix
         name="tag"
         rows={[
@@ -35,25 +31,18 @@ export function TagBlock() {
           </Tag>
         )}
       />
-      <p className="sc-note">
-        点得开的小条（比如会话头部的「N 个任务」）用 ghost 的小按钮，不用标签：标签是不能点的。
-      </p>
     </Group>
   );
 }
 
 export function BadgeBlock() {
   return (
-    <Group id="ctl-badge" title="数字徽标" sub="Badge · .ll-badge">
-      <p className="sc-note">
-        最小 18×18、等宽数字、粗
-        700；没有内容时留着位置、不显示。色调：star（默认，点睛色）、accent、neutral。
-      </p>
+    <Group id="ctl-badge">
       <Matrix
         name="badge"
         rows={[['badge', '徽标']]}
         cols={[
-          ['star', 'star（默认）'],
+          ['star', 'star'],
           ['accent', 'accent'],
           ['neutral', 'neutral'],
           ['many', '三位数'],
@@ -75,11 +64,7 @@ export function BadgeBlock() {
 
 export function DotBlock() {
   return (
-    <Group id="ctl-dot" title="状态点" sub="Dot · .ll-dot">
-      <p className="sc-note">
-        7px 的圆点，色调
-        data-tone：默认（灰）、accent、quote、star（带光晕）、tool、warning、danger（带光晕）、ok。库里只认色调；状态名（等待、思考、回复……）对到哪种色调，是用它的项目自己的事。
-      </p>
+    <Group id="ctl-dot">
       <Matrix
         name="dot"
         rows={[['dot', '点']]}
@@ -102,11 +87,7 @@ export function DotBlock() {
 export function SpinnerBlock() {
   const kind = useStageKind();
   return (
-    <Group id="ctl-spin" title="转圈" sub="Spinner · .ll-spin">
-      <p className="sc-note">
-        一个字符轮着换，所有转圈共用一个定时器；动画关掉时显示「⋯」。颜色默认点睛色，data-tone
-        可以换。
-      </p>
+    <Group id="ctl-spin">
       <Stage kind={kind}>
         <div className="sc-row" data-demo="spinner">
           <span>
@@ -130,11 +111,7 @@ export function SpinnerBlock() {
 export function ChevronBlock() {
   const kind = useStageKind();
   return (
-    <Group id="ctl-chev" title="小箭头" sub="Chevron · .ll-chev">
-      <p className="sc-note">
-        CSS 画的（不靠字体），颜色跟着文字，大小跟着字号。默认朝右，父元素
-        aria-expanded=&quot;true&quot; 时转向下；data-dir 可以直接指定四个方向。
-      </p>
+    <Group id="ctl-chev">
       <Stage kind={kind}>
         <div className="sc-row" data-demo="chevrons">
           {(['right', 'down', 'left', 'up'] as const).map((d) => (

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ENTRIES, HOME } from './entries';
 import { ENTRY_ID_LIST } from './entry-ids';
 import { initialValues } from './lib/demo';
+import { LINE_MAX, lineWidth } from './pages/jsx';
 
 /* 条目清单和页面定义之间对得上的地方：类型检查查的是「写了不存在的」，这里查「清单和 id 表一致」「定义里引的东西都在」「用初始值真能跑出用法」 */
 const withPage = ENTRIES.flatMap((e) => (e.page ? [{ entry: e, page: e.page }] : []));
@@ -47,11 +48,15 @@ describe.each(withPage)('页面定义：$entry.id', ({ entry, page }) => {
     }
   });
 
-  it('预设取的是下拉或分段项；脚本改的都是有的项，选项值都在选项里', () => {
+  it('预设取的是下拉或分段项；预设圆点的 key 都是这个预设的选项；脚本改的都是有的项，选项值都在选项里', () => {
     const byKey = new Map(page.controls.map((c) => [c.key, c]));
     if (page.preset) {
       const c = byKey.get(page.preset);
       expect(c && 'options' in c).toBe(true);
+      if (c && 'options' in c && page.dots)
+        for (const key of Object.keys(page.dots)) expect(c.options.map(([v]) => v)).toContain(key);
+    } else {
+      expect(page.dots).toBeUndefined();
     }
     for (const step of page.script ?? []) {
       expect(step.wait).toBeGreaterThan(0);
@@ -61,6 +66,24 @@ describe.each(withPage)('页面定义：$entry.id', ({ entry, page }) => {
         if (c && 'options' in c) expect(c.options.map(([v]) => v)).toContain(value);
       }
     }
+  });
+
+  it('脚本一轮 10 到 16 秒；点一下（click）之前指针得先挪到过某处', () => {
+    const script = page.script;
+    if (!script) return;
+    const total = script.reduce((sum, s) => sum + s.wait, 0);
+    expect(total).toBeGreaterThanOrEqual(10_000);
+    expect(total).toBeLessThanOrEqual(16_000);
+    const firstClick = script.findIndex((s) => s.click);
+    if (firstClick >= 0)
+      expect(script.slice(0, firstClick + 1).some((s) => s.to !== undefined)).toBe(true);
+    for (const s of script)
+      if (typeof s.to === 'object' && s.to.at) {
+        for (const f of s.to.at) {
+          expect(f).toBeGreaterThanOrEqual(0);
+          expect(f).toBeLessThanOrEqual(1);
+        }
+      }
   });
 
   it('用初始值和脚本里每一步的值都能跑出用法，引入和用法都不是空的', () => {
@@ -73,9 +96,39 @@ describe.each(withPage)('页面定义：$entry.id', ({ entry, page }) => {
     expect(page.imports(init).length).toBeGreaterThan(0);
   });
 
-  it('表的每一行都有名字，名字不重复', () => {
-    const names = page.table.rows.map((r) => ('sig' in r ? r.sig : r.name));
-    expect(names.every((n) => n.length > 0)).toBe(true);
-    expect(new Set(names).size).toBe(names.length);
+  it('脚本走完一整轮，各项回到初始值（不然每一轮开头会有一次没人点的跳变）', () => {
+    /* 点下去的效果由组件写回，运行时不读；这里按步骤里写的 result 算 */
+    let v = init;
+    for (const step of page.script ?? []) v = { ...v, ...step.set, ...step.result } as typeof init;
+    expect(v).toEqual(init);
+  });
+
+  it('用法里用了 useState，引入里就要有它', () => {
+    const imports = page.imports(init);
+    if (page.usage(init).includes('useState(')) expect(imports).toContain('useState');
+  });
+
+  it('用初始值和脚本里每一步的值，用法的每一行都放得进预览右边那一栏', () => {
+    let v = init;
+    const lines = (values: typeof init) => page.usage(values).split('\n');
+    const wide = (values: typeof init) => lines(values).filter((l) => lineWidth(l) > LINE_MAX);
+    expect(wide(init)).toEqual([]);
+    for (const step of page.script ?? []) {
+      v = { ...v, ...step.set, ...step.result } as typeof init;
+      expect(wide(v)).toEqual([]);
+    }
+  });
+
+  it('几张表时每张都写了组件名、名字不重复；每张表的每一行都有名字，名字不重复', () => {
+    if (page.tables.length > 1) {
+      const of = page.tables.map((t) => t.of);
+      expect(of.every((n) => typeof n === 'string' && n.length > 0)).toBe(true);
+      expect(new Set(of).size).toBe(of.length);
+    }
+    for (const table of page.tables) {
+      const names = table.rows.map((r) => ('sig' in r ? r.sig : r.name));
+      expect(names.every((n) => n.length > 0)).toBe(true);
+      expect(new Set(names).size).toBe(names.length);
+    }
   });
 });

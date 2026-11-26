@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Compare } from '../../components/Compare';
 import { CopyName } from '../../components/CopyName';
-import { ProposalCells, ProposalNote } from '../../components/Proposal';
+import { ProposalCells } from '../../components/Proposal';
 import { Stage } from '../../components/Stage';
 import { RADIUS_OTHER, RADIUS_STATS, RADIUS_WINDOW } from '../../data/scale-stats';
 import { nearestTier, radiusTiers } from '../../lib/tiers';
@@ -20,27 +20,25 @@ const PAIRS: {
   {
     px: 14,
     what: '会话菜单',
-    where: '对话里选会话的菜单（.chat-menu）；弹出框（.pop）、今日概况的数字格（.tile）也是 14px。',
+    where: '对话里选会话的菜单、弹出框、今日概况的数字格',
     render: (r) => <MenuSample radius={r} />,
   },
   {
     px: 18,
     what: '收纳盒',
-    where: '整理时从底部滑上来的收纳盒（.tray），只有这一处是 18px。',
+    where: '整理时从底部滑上来的收纳盒',
     render: (r) => <TraySample radius={r} />,
   },
   {
     px: 9,
     what: '分段选择',
-    where:
-      '分段选择（.seg-ctl，外框 9px、里面选中的按钮 7px，两个一起并）；窗口标题栏的按钮（.w-btn）、菜单项也是 9px。',
+    where: '分段选择（外框 9px、选中的按钮 7px，一起并）、窗口标题栏的按钮、菜单项',
     render: (r, tiers) => <SegSample outer={r} inner={innerOf(r, tiers)} />,
   },
   {
     px: 3,
     what: '能量槽和焦点环',
-    where:
-      '今日概况的能量槽（.energy，高 6px）和键盘焦点环（链接、折叠上的 :focus-visible）。能量槽只有 6px 高，圆角到 3px 就已经是整圆头，再大看不出差别。',
+    where: '今日概况的能量槽、链接和折叠上的键盘焦点环',
     render: (r) => <SmallSample radius={r} />,
   },
 ];
@@ -70,7 +68,7 @@ export function RadiusScale() {
         ))}
       </div>
 
-      <h4 className="sc-h4">专用值（专用，不并）</h4>
+      <h4 className="sc-h4">专用值</h4>
       <div className="sc-tiers is-squares is-special">
         <div className="sc-tier" data-tier="--ll-radius-window">
           <Stage kind="page" className="sc-square-stage">
@@ -104,8 +102,7 @@ export function RadiusScale() {
         </div>
       </div>
 
-      <h4 className="sc-h4">面板现在的圆角，并到哪一档</h4>
-      <ProposalNote how="数 border-radius 和四个角各自的圆角声明；同一个值在一条声明里只数一次；气泡的 16 和 5 分开列，50%、inherit、var() 单独列。" />
+      <h4 className="sc-h4">现在的圆角并到哪一档</h4>
       <div className="sc-scroll">
         <table className="sc-table" data-table="radius">
           <thead>
@@ -133,10 +130,7 @@ export function RadiusScale() {
               <td colSpan={2}>
                 <code className="sc-merge">--ll-radius-window</code>{' '}
                 <span className="sc-tag is-ded">专用，不并</span>
-                <span className="sc-dim">
-                  {' '}
-                  面板里写成 var(--ll-radius-window)，共被引用 {RADIUS_WINDOW.refs} 处
-                </span>
+                <span className="sc-dim"> 被引用 {RADIUS_WINDOW.refs} 处</span>
               </td>
             </tr>
             {RADIUS_OTHER.map((o) => (
@@ -152,7 +146,7 @@ export function RadiusScale() {
           </tbody>
           <tfoot>
             <tr>
-              <td>合计（px 的）</td>
+              <td>合计</td>
               <td className="sc-mono sc-num" data-total-decl="">
                 {sum}
               </td>
@@ -164,14 +158,8 @@ export function RadiusScale() {
           </tfoot>
         </table>
       </div>
-      <p className="sc-foot">
-        border-radius 和四个角各自的 border-top-left-radius 等，同一个值在一条声明里只数一次。气泡的
-        16 和 5 是 .bubble、.msg.is-me .bubble、.chat .msg.is-luoli .bubble
-        三条声明，放在「气泡里的」那一列， 不并；条数那一列只算别的地方。数法见 data/scale-stats.ts
-        开头。
-      </p>
 
-      <h4 className="sc-h4">几个不在档上的值，拿面板里真实用到它的东西来看</h4>
+      <h4 className="sc-h4">不在档上的值</h4>
       <div className="sc-cmps">
         {PAIRS.map(({ px, what, where, render }) => {
           const t = nearestTier(px, tiers);
