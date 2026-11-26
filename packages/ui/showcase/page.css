@@ -1,0 +1,506 @@
+/* 组件页里面的零件：标签页、预览（大舞台、调节、用法、相关）、代码卡片、属性表。类名以 sp- 开头，不放进层里（盖过库的，也盖过各块的 sc-）。
+   颜色走 shell.css 里的 --sh-*，被展示的东西用库自己的变量和字体（舞台里、调节的格子里的控件都是库的）。
+   版面不看视口、看所在的容器（@container）：缩放（--sc-zoom）作用在 .sc-body 上，同一个视口在 125% 下页面其实窄了，视口的媒体查询量不出来 */
+
+/* 聚光的颜色：登记成颜色以后，换页面定义算出的新颜色时才有过渡 */
+@property --sp-spot {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(138, 156, 240, 0.3);
+}
+
+.sp-blurb {
+  max-width: 60ch;
+  margin: 12px 0 0;
+  color: var(--sh-fg2);
+  font-size: 16px;
+}
+.sp-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px 20px;
+  margin-bottom: 16px;
+}
+.sp-panel > * + * {
+  margin-top: 16px;
+}
+/* 没有页面定义的页：提示的一行，下面是状态演示 */
+.sp-hint {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--sh-line);
+  color: var(--sh-dim);
+  font-size: 13px;
+}
+
+/* ---------- 预览：左边舞台和调节，右边用法和相关 ---------- */
+.sp-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  container: sp-preview / inline-size;
+}
+.sp-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 16px;
+  align-items: start;
+}
+@container sp-preview (max-width: 760px) {
+  .sp-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sp-col-main,
+.sp-col-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ---------- 大舞台 ---------- */
+.sp-stage-wrap {
+  position: relative;
+  container: sp-stage / inline-size;
+}
+.sp-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 400px;
+  border-radius: 20px;
+  transition: --sp-spot 0.7s;
+}
+.sp-spot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 560px;
+  height: 380px;
+  translate: -50% -50%;
+  background: radial-gradient(closest-side, var(--sp-spot), transparent);
+  pointer-events: none;
+}
+/* 舞台里的组件放大摆在中间；舞台窄了（窄屏、窄的容器）放大的倍数分两档收一收，免得顶出去 */
+.sp-zoom {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  zoom: var(--sp-zoom, 1);
+  /* 舞台里被展示的东西用库自己的字体，不跟外壳（预览不在 .sp-content 里，所以这里设回） */
+  font-family: var(--ll-font-ui);
+}
+@container sp-stage (max-width: 520px) {
+  .sp-zoom {
+    zoom: var(--sp-zoom-narrow, 1);
+  }
+}
+@container sp-stage (max-width: 330px) {
+  .sp-zoom {
+    zoom: var(--sp-zoom-tiny, 1);
+  }
+}
+.sp-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.66s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.3s;
+}
+.sp-cursor[data-show] {
+  opacity: 1;
+}
+.sp-cursor svg {
+  width: 24px;
+  height: 24px;
+  fill: var(--ll-white);
+  stroke: var(--ll-on-accent);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.6));
+}
+@keyframes sp-press {
+  from {
+    opacity: 0.9;
+    transform: scale(0.3);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+.sp-cursor b {
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--ll-white);
+  border-radius: 50%;
+  animation: sp-press 0.55s ease-out both;
+}
+.sp-presets {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  /* 留出右下角，窄了换行时不压到舞台边 */
+  max-width: calc(100% - 32px);
+}
+.sp-presets button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(8, 10, 24, 0.7);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: var(--ll-fg-3);
+  font: 12px var(--ll-font-mono);
+  cursor: pointer;
+  transition:
+    box-shadow 0.25s,
+    color 0.25s;
+}
+.sp-presets button::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ll-fg-dim);
+}
+.sp-presets button[data-v='primary']::before {
+  background: var(--ll-accent);
+}
+.sp-presets button[data-v='danger']::before {
+  background: var(--ll-danger);
+}
+.sp-presets button[data-v='glass']::before {
+  background: #3c4a8c;
+  box-shadow: inset 0 0 0 1px rgba(160, 175, 240, 0.5);
+}
+.sp-presets button[data-v='ghost']::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--ll-fg-dim);
+}
+.sp-presets button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--ll-accent);
+  color: var(--ll-white);
+}
+.sp-stage-tools {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sp-auto-tag {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(8, 10, 24, 0.7);
+  color: var(--ll-fg-3);
+  font-size: 12px;
+}
+@keyframes sp-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.sp-stage-wrap[data-auto] .sp-auto-tag::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ll-ok);
+  animation: sp-pulse 1.4s ease-in-out infinite;
+}
+.sp-replay {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(8, 10, 24, 0.7);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+}
+.sp-replay svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--ll-fg-2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.sp-replay:hover svg {
+  transform: rotate(180deg);
+}
+/* 舞台里的内容：能量槽页（一个数加一条槽）、星尘页（一个窗口加两个钮） */
+.sp-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 200px;
+}
+.sp-meter-num {
+  color: var(--ll-fg);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.sp-meter-num i {
+  margin-left: 3px;
+  color: var(--ll-fg-dim);
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 400;
+}
+.sp-dust {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  width: 100%;
+  height: 400px;
+  cursor: crosshair;
+}
+.sp-stage:has(.sp-dust) .sp-zoom {
+  width: 100%;
+}
+.sp-dust .sc-fx-rect {
+  /* 窄屏时 showcase-fx.css 把窗口撑到整宽，这里两边留一点 */
+  width: min(360px, calc(100% - 32px));
+  min-height: 110px;
+  cursor: default;
+}
+.sp-dust-btns {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---------- 卡片：调节、用法、相关、代码、属性表 ---------- */
+.sp-card {
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--sh-card);
+  box-shadow: inset 0 0 0 1px var(--sh-line);
+}
+.sp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 10px 0 18px;
+}
+.sp-card-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.sp-count {
+  padding-right: 8px;
+  color: var(--sh-dim);
+  font-size: 13px;
+}
+/* 调节的格子：按调节卡片自己的宽度排列，宽的时候三列（项不足三个时有几项排几列），窄了两列、一列。
+   列数在 Tune.tsx 里按项数算好、经 --sp-tune-3、--sp-tune-2 传进来（repeat 的次数只能是整数，CSS 里算不了 min） */
+.sp-tune {
+  container: sp-tune / inline-size;
+}
+.sp-tune-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--sp-tune-3, 3), minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+@container sp-tune (max-width: 619px) {
+  .sp-tune-grid {
+    grid-template-columns: repeat(var(--sp-tune-2, 2), minmax(0, 1fr));
+  }
+}
+@container sp-tune (max-width: 459px) {
+  .sp-tune-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* 库的下拉选择触发钮里那一行字，行高等于字号又裁掉溢出，拉丁字母的下伸笔画（primary 的 p、y，glass 的 g）被切掉一截。
+   这里只在调节的格子里给它往下让出 3 像素（内边距加同样大的负外边距）：裁的范围往下多 3 像素，占的位置不变。
+   不用放宽行高的办法：那样这一行会变高，下拉选择「长开」时拿它和浮层里的那一行对位，钮上的字会跳一下 */
+.sp-cell .ll-dd-main,
+.sp-cell .ll-dd-main > span {
+  padding-bottom: 3px;
+  margin-bottom: -3px;
+}
+.sp-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 10px 6px 14px;
+  border-radius: 12px;
+  background: var(--sh-cell);
+  font-family: var(--ll-font-ui);
+}
+.sp-cell-label {
+  flex: none;
+  color: var(--sh-fg2);
+  font-size: 13.5px;
+}
+.sp-cell-ctl {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.sp-cell[data-kind='text'] .sp-cell-ctl {
+  width: 140px;
+}
+.sp-cell[data-kind='slider'] .sp-cell-ctl {
+  flex: 1;
+  max-width: 210px;
+}
+.sp-cell[data-kind='slider'] .sp-cell-ctl > * {
+  flex: 1;
+}
+.sp-related {
+  display: grid;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+/* 链接的颜色：showcase.css 有一条 a:not(.ll-link) 给链接上色，一个类名加一个元素盖不过它，所以前面多写一层类名 */
+.sp-cols .sp-related a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--sh-cell);
+  color: var(--sh-fg);
+  font-size: 13.5px;
+  text-decoration: none;
+  transition: background-color var(--ll-dur-hover);
+}
+.sp-cols .sp-related a:hover {
+  background: color-mix(in srgb, var(--ll-accent) 16%, transparent);
+}
+.sp-related code {
+  color: var(--sh-dim);
+  font-size: 12px;
+}
+.sp-table-wrap {
+  overflow-x: auto;
+  border-top: 1px solid var(--sh-line);
+}
+.sp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.sp-table th {
+  padding: 9px 18px;
+  color: var(--sh-dim);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.sp-table td {
+  padding: 12px 18px;
+  border-top: 1px solid var(--sh-line);
+  vertical-align: top;
+}
+/* 三列：名称、类型、默认值。名称和默认值各占固定的一份，类型拿剩下的 */
+.sp-table td[data-col='name'] {
+  width: 26%;
+  color: var(--sh-fg);
+  font-family: var(--ll-font-mono);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sp-table td[data-col='type'] {
+  color: var(--ll-tool);
+  font-family: var(--ll-font-mono);
+  font-size: 12.5px;
+}
+.sp-table td[data-col='def'] {
+  width: 22%;
+  color: var(--sh-fg2);
+  font-family: var(--ll-font-mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+/* 着色的代码：横向超出时在卡片里滚，不顶出去 */
+.sp-pre {
+  margin: 0;
+  padding: 2px 18px 16px;
+  overflow-x: auto;
+  color: var(--ll-fg-2);
+  font-family: var(--ll-font-mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+.sp-pre[data-numbers] {
+  padding-left: 0;
+}
+.sp-ln {
+  display: block;
+  min-height: 1.75em;
+  white-space: pre;
+}
+.sp-ln > i {
+  display: inline-block;
+  width: 42px;
+  padding-right: 14px;
+  color: var(--ll-fg-dim);
+  font-style: normal;
+  text-align: right;
+  opacity: 0.6;
+  user-select: none;
+}
+.sp-ln [data-t='comment'] {
+  color: var(--ll-fg-dim);
+}
+.sp-ln [data-t='string'] {
+  color: var(--ll-who-1);
+}
+.sp-ln [data-t='tag'] {
+  color: var(--ll-who-0);
+}
+.sp-ln [data-t='keyword'] {
+  color: var(--ll-who-3);
+}
+.sp-ln [data-t='number'] {
+  color: var(--ll-who-4);
+}
+.sp-ln [data-t='attr'] {
+  color: var(--ll-fg);
+}

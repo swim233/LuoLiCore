@@ -154,6 +154,8 @@ body {
   isolation: isolate;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   height: 32px;
   padding: 0 10px;
   border-radius: var(--ll-radius-md);

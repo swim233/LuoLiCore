@@ -7,6 +7,7 @@ import { startFx, startSky } from './lib/fx-boot';
 import { useHashRoute } from './lib/hash';
 import { useToastDuration, useToasterOn } from './lib/overlay-prefs';
 import { useZoom } from './lib/prefs';
+import type { PageTab } from './shell/ComponentTabs';
 import { EntryPage } from './shell/EntryPage';
 import { Sidebar } from './shell/Sidebar';
 import { TopBar } from './shell/TopBar';
@@ -25,6 +26,8 @@ export function App() {
   const toasterOn = useToasterOn();
   /* 基础控件各页共用的「舞台的底」：换页以后还是选的那个，所以记在这一层 */
   const [stage, setStage] = useState<StageKind>('sky');
+  /* 有页面定义的组件页的标签（预览、代码、全部状态）：换到别的有定义的页停在同一个标签，所以也记在这一层；只记在页面的状态里 */
+  const [tab, setTab] = useState<PageTab>('preview');
   useEffect(() => {
     document.title = `${entry.title} · @luoli/ui`;
     window.scrollTo(0, 0);
@@ -75,7 +78,7 @@ export function App() {
             data-section={sectionOf(entry)}
             data-entry={entry.id}
           >
-            <EntryPage entry={entry} stage={stage} onStage={setStage} />
+            <EntryPage entry={entry} stage={stage} onStage={setStage} tab={tab} onTab={setTab} />
           </main>
         </div>
         {toasterOn && <Toaster duration={duration} />}

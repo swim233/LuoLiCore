@@ -1,4 +1,9 @@
 import type { ComponentType } from 'react';
+import type { EntryId } from './entry-ids';
+import { buttonPage } from './pages/button';
+import { dustPage } from './pages/dust';
+import { meterPage } from './pages/meter';
+import type { PageDef } from './pages/types';
 import { Scale } from './sections/Scale';
 import { Surfaces } from './sections/Surfaces';
 import { Tokens } from './sections/Tokens';
@@ -54,18 +59,21 @@ import { WheelBlock } from './sections/scroll/WheelBlock';
    条目分两种：
    - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是原来那一节的内容；
    - 组件（其余 53 个）：States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态）。
-   条目的类型只写了现在用到的字段，以后每个组件的页面定义（舞台、调节、用法……）挂在条目上，往 Entry 里加字段就行。 */
+   组件的页面定义（舞台、调节、用法、属性表……，写在 pages/ 下）挂在条目的 page 上；还没有定义的条目只有 States，页上提示「此页尚未补全」。
+   id 的类型是 EntryId（entry-ids.ts 里的清单），写错了类型检查报错。 */
 export interface Entry {
   /** 地址里 # 后面的那段，也是 data-entry 的值 */
-  id: string;
+  id: EntryId;
   /** 页面上的名称，也是列表里的字 */
   title: string;
   /** 组件在代码里的名字（页首、列表的筛选用）；没有一个对应的名字的不写 */
   name?: string;
   /** 整页的条目：原来那一节的内容 */
   Whole?: ComponentType;
-  /** 组件条目：原来那一块状态演示 */
+  /** 组件条目：原来那一块状态演示（页面有定义时是「全部状态」标签里的内容） */
   States?: ComponentType;
+  /** 组件条目：页面的定义（预览、代码、属性表）；还没补全的条目没有 */
+  page?: PageDef;
 }
 
 export interface Category {
@@ -92,7 +100,7 @@ export const CATEGORIES: readonly Category[] = [
     title: '基础控件',
     from: '@luoli/ui/controls',
     entries: [
-      { id: 'button', title: '按钮', name: 'Button', States: ButtonBlock },
+      { id: 'button', title: '按钮', name: 'Button', States: ButtonBlock, page: buttonPage },
       { id: 'icon-button', title: '图标按钮', name: 'IconButton', States: IconButtonBlock },
       { id: 'switch', title: '开关', name: 'Switch', States: SwitchBlock },
       { id: 'seg', title: '分段选择', name: 'Seg', States: SegBlock },
@@ -110,7 +118,7 @@ export const CATEGORIES: readonly Category[] = [
       { id: 'link', title: '链接', name: 'Link', States: LinkBlock },
       { id: 'stat', title: '统计格', name: 'Stat', States: StatBlock },
       { id: 'roll', title: '数字滚动', name: 'Roll', States: RollBlock },
-      { id: 'meter', title: '能量槽', name: 'Meter', States: MeterBlock },
+      { id: 'meter', title: '能量槽', name: 'Meter', States: MeterBlock, page: meterPage },
       { id: 'fold', title: '折叠', name: 'Fold', States: FoldBlock },
       { id: 'tabs', title: '标签页', name: 'Tabs', States: TabsBlock },
       { id: 'row', title: '列表行', name: 'Row', States: RowBlock },
@@ -178,7 +186,7 @@ export const CATEGORIES: readonly Category[] = [
     from: '@luoli/ui/fx',
     entries: [
       { id: 'sky', title: '背景星空', name: 'sky', States: SkyBlock },
-      { id: 'dust', title: '星尘', name: 'fx', States: DustBlock },
+      { id: 'dust', title: '星尘', name: 'fx', States: DustBlock, page: dustPage },
       { id: 'hover', title: '悬停和流光', name: 'hoverHandlers', States: HoverBlock },
     ],
   },

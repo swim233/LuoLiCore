@@ -1,0 +1,109 @@
+import type { CSSProperties, RefObject } from 'react';
+import { hasPointer } from '../lib/demo';
+import type { PageDef, Values } from '../pages/types';
+import type { Pointer } from './useAutoDemo';
+
+/* 大舞台：夜空窗口的底（库的 .ll-sky 加 .ll-sky-vig），中间一团聚光（颜色由页面定义算、换颜色有过渡），
+   组件用 CSS 的 zoom 放大摆在中间；下沿一排预设；角上是演示的标记和「重播」。
+   带浮层的、自己很大的组件放大倍数写 1（浮层画在页面根上，不跟着舞台放大）。
+   自动演示的假指针也在这一层里（摆在舞台外面这层容器上，不被舞台里的放大影响）。
+   舞台自己不管演示的逻辑：播不播、指针在哪、点了什么，都由外面传进来。 */
+const DEFAULT_SPOT = 'rgba(138, 156, 240, 0.3)';
+
+export function DemoStage({
+  page,
+  values,
+  boxRef,
+  run,
+  auto,
+  motion,
+  pointer,
+  onMouseEnter,
+  onPreset,
+  onReplay,
+}: {
+  page: PageDef;
+  values: Values;
+  boxRef: RefObject<HTMLDivElement | null>;
+  /** 重播了几次：变了舞台里的组件重新挂一次 */
+  run: number;
+  /** 演示正在播 */
+  auto: boolean;
+  /** 动画开着（关着时标记不出现） */
+  motion: boolean;
+  pointer: Pointer;
+  /** 鼠标移进了舞台（触屏的点按不算） */
+  onMouseEnter: () => void;
+  onPreset: (key: string, value: string) => void;
+  onReplay: () => void;
+}) {
+  const preset = page.controls.find((c) => c.key === page.preset);
+  const options = preset && 'options' in preset ? preset.options : undefined;
+  const style = {
+    '--sp-spot': page.spot?.(values) ?? DEFAULT_SPOT,
+    '--sp-zoom': page.zoom,
+    /* 舞台窄的时候的放大倍数，两档（page.css 的 @container）：放大的收一收，不放大的（1）还是 1 */
+    '--sp-zoom-narrow': Math.max(1, Math.round(page.zoom * 68) / 100),
+    '--sp-zoom-tiny': Math.max(1, Math.round(page.zoom * 50) / 100),
+  } as CSSProperties;
+  return (
+    <div
+      className="sp-stage-wrap"
+      ref={boxRef}
+      data-auto={auto ? '' : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') onMouseEnter();
+      }}
+    >
+      <div className="sp-stage ll-sky" style={style}>
+        <i className="sp-spot" aria-hidden="true" />
+        <div className="sp-zoom" key={run}>
+          <page.Stage v={values} />
+        </div>
+        <i className="ll-sky-vig" aria-hidden="true" />
+      </div>
+      {hasPointer(page.script) && (
+        <i
+          className="sp-cursor"
+          aria-hidden="true"
+          data-show={auto && pointer.show ? '' : undefined}
+          style={{ transform: `translate(${pointer.x}px, ${pointer.y}px)` }}
+        >
+          <svg viewBox="0 0 20 20">
+            <path d="M3 2l13 6.4-5.4 1.7L8.7 16z" />
+          </svg>
+          {pointer.press > 0 && <b key={pointer.press} />}
+        </i>
+      )}
+      {preset && options && (
+        <div className="sp-presets" role="group" aria-label={preset.label}>
+          {options.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={values[preset.key] === id}
+              data-v={id}
+              onClick={() => onPreset(preset.key, id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="sp-stage-tools">
+        {page.script && motion && <span className="sp-auto-tag">{auto ? '演示中' : '已暂停'}</span>}
+        <button
+          type="button"
+          className="sp-replay"
+          title="重播"
+          aria-label="重播"
+          onClick={onReplay}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}

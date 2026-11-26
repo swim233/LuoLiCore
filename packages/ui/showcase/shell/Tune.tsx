@@ -1,0 +1,99 @@
+import type { CSSProperties, ReactNode } from 'react';
+import { Button, Seg, Switch } from '../../src/controls';
+import { Input, Select, Slider } from '../../src/forms';
+import type { Control, Values } from '../pages/types';
+
+/* 「调节」卡片：每个能调的项一格，名称在前、控件在后，用库自己的控件（下拉选择、分段选择、开关、输入框、滑块），都带读屏的名称。
+   改了马上通过 onChange 交出去（整份新的值），舞台和用法代码跟着变；右上角「恢复默认」在各项都是初始值时不能点 */
+type Value = string | number | boolean;
+
+function Cell({
+  control: c,
+  value,
+  onChange,
+}: {
+  control: Control;
+  value: Value;
+  onChange: (v: Value) => void;
+}) {
+  let ctl: ReactNode;
+  if (c.kind === 'select')
+    ctl = (
+      <Select
+        size="md"
+        aria-label={c.label}
+        options={c.options.map(([v, label]) => ({ value: v, label }))}
+        value={String(value)}
+        onValueChange={(v) => v != null && onChange(v)}
+      />
+    );
+  else if (c.kind === 'seg')
+    ctl = <Seg label={c.label} value={String(value)} items={c.options} onPick={onChange} />;
+  else if (c.kind === 'switch')
+    ctl = <Switch aria-label={c.label} checked={value === true} onChange={onChange} />;
+  else if (c.kind === 'text')
+    ctl = <Input size="md" aria-label={c.label} value={String(value)} onValueChange={onChange} />;
+  else
+    ctl = (
+      <Slider
+        size="md"
+        aria-label={c.label}
+        value={Number(value)}
+        onValueChange={onChange}
+        min={c.min}
+        max={c.max}
+        step={c.step}
+        unit={c.unit}
+      />
+    );
+  return (
+    <div className="sp-cell" data-kind={c.kind} data-key={c.key}>
+      <span className="sp-cell-label">{c.label}</span>
+      <span className="sp-cell-ctl">{ctl}</span>
+    </div>
+  );
+}
+
+export function Tune({
+  controls,
+  values,
+  changed,
+  onChange,
+  onReset,
+}: {
+  controls: readonly Control[];
+  values: Values;
+  changed: boolean;
+  /** 改了一项：给整份新的值 */
+  onChange: (next: Values) => void;
+  onReset: () => void;
+}) {
+  return (
+    <section className="sp-card sp-tune" data-card="调节">
+      <header className="sp-card-head">
+        <h3>调节</h3>
+        <Button size="sm" variant="ghost" disabled={!changed} onClick={onReset}>
+          恢复默认
+        </Button>
+      </header>
+      <div
+        className="sp-tune-grid"
+        style={
+          {
+            '--sp-tune-3': Math.min(3, controls.length),
+            '--sp-tune-2': Math.min(2, controls.length),
+          } as CSSProperties
+        }
+      >
+        {controls.map((c) => (
+          <Cell
+            key={c.key}
+            control={c}
+            value={values[c.key] ?? c.init}
+            onChange={(x) => onChange({ ...values, [c.key]: x })}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
