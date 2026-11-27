@@ -31,6 +31,23 @@ export function runStep(
   return next;
 }
 
+/** 点下去以后，真的值和脚本里写的对不对：before 是点之前的值，result 是这一步写的、点下去以后组件写回的项。
+    不一样时返回第一个对不上的项和两边的值，一样时返回 null（开发时由自动演示检查，见 useAutoDemo） */
+export function resultMismatch(
+  before: Values,
+  actual: Values,
+  result: Partial<Values> | undefined,
+): { key: string; expected: unknown; actual: unknown } | null {
+  const expected: Record<string, unknown> = { ...before };
+  for (const [key, value] of Object.entries(result ?? {}))
+    if (value !== undefined) expected[key] = value;
+  for (const key of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+    if (!Object.is(expected[key], actual[key]))
+      return { key, expected: expected[key], actual: actual[key] };
+  }
+  return null;
+}
+
 /** 脚本里有没有「指针挪到组件上或挪开」的步：一步都没有的页（能量槽只改值）不显示假指针，免得它停在一个角上没事干 */
 export function hasPointer(script: readonly Step<Values>[] | undefined): boolean {
   return script?.some((s) => s.to !== undefined) ?? false;

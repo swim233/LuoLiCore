@@ -11,13 +11,7 @@ const ARRANGE = '拖动部件换位置，点尺寸调大小，拖进收纳盒隐
 export function NoticeBlock() {
   const [n, setN] = useState(0);
   return (
-    <Group id="ctl-notice" title="提示条" sub="Notice · .ll-notice">
-      <p className="sc-note">
-        玻璃的小药丸：一句话，后面可以带一个按钮。data-size：sm（默认，最小高 24、字 12、左右
-        12、字和按钮隔 8）、lg（字 13、上下 8、左右 16、字和按钮隔 12，末尾是按钮时右边收成
-        8）；data-tone：默认、danger（危险色的字）。 背后的模糊是玻璃面板的
-        --ll-glass-blur。位置（贴顶、居中）、进出场动画由用的地方定。
-      </p>
+    <Group id="ctl-notice">
       <Matrix
         name="notice"
         rows={[
@@ -36,18 +30,18 @@ export function NoticeBlock() {
             tone={col.startsWith('danger') ? 'danger' : undefined}
             role="status"
           >
-            {col.startsWith('danger') ? '没取到' : '加载中…'}
+            {col.startsWith('danger') ? '读取失败' : '加载中…'}
             {col.endsWith('btn') && <Button size={size === 'lg' ? 'md' : 'xs'}>重试</Button>}
           </Notice>
         )}
       />
-      <h4 className="sc-h4">试试看（真的能点）</h4>
+      <h4 className="sc-h4">试用</h4>
       <Stage kind={useStageKind()}>
         <Notice size="lg" role="status" data-demo="notice">
           <span>
-            点右边的按钮，数字加一：<b data-demo-count="notice">{n}</b>
+            已点击 <b data-demo-count="notice">{n}</b> 次
           </span>
-          <Button onClick={() => setN(n + 1)}>点我</Button>
+          <Button onClick={() => setN(n + 1)}>点击</Button>
         </Notice>
       </Stage>
       <NoticeLeaveDemo />
@@ -113,7 +107,7 @@ function useLeaveDemo(slow: boolean) {
   return { run, box, play };
 }
 
-/* 「试试看」：条先是平常的样子（整理模式里在文档流里、宽是自己的内容宽），点条上的「完成」放一遍退出 */
+/* 「退出动画」：条先是平常的样子（整理模式里在文档流里、宽是自己的内容宽），点条上的「完成」放一遍退出 */
 function NoticeLeaveDemo() {
   const kind = useStageKind();
   const [slow, setSlow] = useState(false);
@@ -126,7 +120,7 @@ function NoticeLeaveDemo() {
     : undefined;
   return (
     <>
-      <h4 className="sc-h4">试试看：点条上的「完成」重放退出的那一下</h4>
+      <h4 className="sc-h4">退出动画</h4>
       <Stage kind={kind}>
         <div className="sc-pill-row sc-leave-ctl">
           <Switch
@@ -135,9 +129,7 @@ function NoticeLeaveDemo() {
             label={`慢放（${LEAVE_SLOW} 倍）`}
             data-demo="leave-slow"
           />
-          <span className="sc-stage-tag">
-            放完自动回到平常的样子，可以反复点；动画关掉时只淡出 0.12 秒、不滑（照面板关动画的样子）
-          </span>
+          <span className="sc-stage-tag">关动画时只淡出</span>
         </div>
         <PanelEnv>
           <div
@@ -167,25 +159,20 @@ function NoticeLeaveDemo() {
 export function EmptyBlock() {
   const kind = useStageKind();
   return (
-    <Group id="ctl-empty" title="空状态" sub="Empty · .ll-empty">
-      <p className="sc-note">
-        居中的一块：标题（可没有）、说明、可带一个按钮。外边距 auto（在竖排的 flex
-        列里上下居中）、内边距 24 / 16、字 13、颜色 fg-3；标题 fg-2、粗 500、和说明隔
-        4。data-flat：没有外边距和内边距。
-      </p>
+    <Group id="ctl-empty">
       <Stage kind={kind}>
         <div className="sc-pill-row">
           {(
             [
-              ['title-text', '标题 + 说明', { title: '连不上洛璃服务' }, '连上后会自动恢复'],
-              ['title', '只有标题', { title: '加载中…' }, null],
+              ['title-text', '标题 + 说明', { title: '与核心服务的连接中断' }, '连接后自动恢复'],
+              ['title', '仅标题', { title: '加载中…' }, null],
               [
                 'action',
                 '带按钮',
-                { title: '这个会话的消息没取到', action: <Button size="sm">重试</Button> },
+                { title: '消息读取失败', action: <Button size="sm">重试</Button> },
                 '请求超时',
               ],
-              ['text', '只有说明', {}, '还没有会话，群里有人发言后会出现在这里'],
+              ['text', '仅说明', {}, '尚无会话'],
             ] as const
           ).map(([id, name, props, text]) => (
             <div key={id} className="sc-env-col" style={{ width: 220 }} data-demo={`empty-${id}`}>
@@ -196,7 +183,7 @@ export function EmptyBlock() {
           <div className="sc-env-stack" style={{ width: 220 }}>
             <span className="sc-stage-tag">flat</span>
             <Empty flat data-demo="empty-flat">
-              今天还没有回复
+              今天尚无回复
             </Empty>
           </div>
         </div>
@@ -208,21 +195,16 @@ export function EmptyBlock() {
 export function SkeletonBlock() {
   const kind = useStageKind();
   return (
-    <Group id="ctl-skeleton" title="骨架条" sub="Skeleton · .ll-skel">
-      <p className="sc-note">
-        还没做的东西的占位，静态的、没有微光、只是装饰（aria-hidden）。默认是一条灰线（高
-        6、全圆角、--ll-line）；data-shape="block" 是一块占位的输入框（半透明面板的样子、圆角
-        --ll-radius-md、高 34，高可以用 style 改）。
-      </p>
+    <Group id="ctl-skeleton">
       <Stage kind={kind}>
         <div className="sc-env-stack" style={{ maxWidth: 360 }}>
-          <Field label="一条线（默认）">
+          <Field label="线">
             <Skeleton data-demo="skel-line" />
           </Field>
-          <Field label="一块输入框（block）">
+          <Field label="block">
             <Skeleton shape="block" data-demo="skel-block" />
           </Field>
-          <Field label="高改成 120（多行的输入框）">
+          <Field label="block，高 120">
             <Skeleton shape="block" style={{ height: 120 }} data-demo="skel-tall" />
           </Field>
         </div>

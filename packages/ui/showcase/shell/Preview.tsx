@@ -17,13 +17,14 @@ import type { PageState } from './usePageState';
    缩放变了也从头播（指针的位置是按缩放算的）。
    舞台里的组件能把值写回来（set）：用户操作的让演示停下，演示自己点的那几下（clicking 为 true 的那一刻）不停；
    用户直接在舞台里按下、按键（真的事件）也让演示停，所以用键盘操作舞台里的组件同样算 */
-export function Preview({ page, state }: { page: PageDef; state: PageState }) {
+export function Preview({ id, page, state }: { id: string; page: PageDef; state: PageState }) {
   const box = useRef<HTMLDivElement>(null);
   const motion = useMotionOn();
   const zoom = useZoom();
   const auto = state.playing && Boolean(page.script) && motion;
   const clicking = useRef(false);
   const pointer = useAutoDemo({
+    id,
     page,
     init: state.init,
     apply: state.apply,

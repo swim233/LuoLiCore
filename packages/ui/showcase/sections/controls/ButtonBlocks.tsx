@@ -33,7 +33,7 @@ function Playground() {
         {on ? '按下保持：开' : '按下保持：关'}
       </Button>
       <Button variant="primary" onClick={() => setN(n + 1)} data-live-count="">
-        点我（{n}）
+        点击（{n}）
       </Button>
       <Button variant="ghost" onClick={() => setN(0)}>
         <IconX />

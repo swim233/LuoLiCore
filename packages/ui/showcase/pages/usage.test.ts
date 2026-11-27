@@ -7,17 +7,39 @@ import { chevronUsage } from './chevron';
 import { confirmUsage } from './confirm';
 import type { ConfirmValues } from './confirm';
 import { dotUsage, stateName } from './dot';
+import { emptyUsage } from './empty';
+import type { EmptyValues } from './empty';
+import { fieldUsage } from './field';
+import type { FieldValues } from './field';
+import { foldImports, foldUsage } from './fold';
+import type { FoldValues } from './fold';
 import { dustUsage } from './dust';
 import { iconButtonImports, iconButtonUsage } from './icon-button';
 import type { IconButtonValues } from './icon-button';
 import { iconsImports, iconsUsage } from './icons';
-import { jsx, LINE_MAX, lineWidth } from './jsx';
+import { jsx, jsxOpen, LINE_MAX, lineWidth } from './jsx';
+import { linkUsage } from './link';
+import type { LinkValues } from './link';
+import { noticeUsage } from './notice';
+import type { NoticeValues } from './notice';
+import { rollUsage } from './roll';
+import type { RollValues } from './roll';
+import { rowUsage } from './row';
+import type { RowValues } from './row';
 import { meterUsage } from './meter';
+import { skeletonUsage } from './skeleton';
+import type { SkeletonValues } from './skeleton';
+import { smallImports, smallUsage } from './small';
+import type { SmallValues } from './small';
 import { segItems, segUsage, segValue } from './seg';
 import type { SegValues } from './seg';
 import { spinnerUsage } from './spinner';
+import { statUsage } from './stat';
+import type { StatValues } from './stat';
 import { switchUsage } from './switch';
 import type { SwitchValues } from './switch';
+import { tabsUsage } from './tabs';
+import type { TabsValues } from './tabs';
 import { tagUsage } from './tag';
 
 /* 三页的用法代码是各项当前值的函数：和默认值一样的属性不写，改了的才出现 */
@@ -266,5 +288,213 @@ describe('JSX 的写法（预览右边那一栏窄）', () => {
   it('没有属性、子内容又很长时：开闭标签各一行', () => {
     const long = 'x'.repeat(LINE_MAX);
     expect(jsx('Tag', [], long)).toBe(`<Tag>\n  ${long}\n</Tag>`);
+  });
+});
+
+describe('提示条的用法', () => {
+  const v: NoticeValues = { tone: 'normal', size: 'sm', text: '连接中断', button: false };
+  it('role="status" 总是写；色调默认、尺寸 sm 的不写', () => {
+    expect(noticeUsage(v)).toBe('<Notice role="status">\n  连接中断\n</Notice>');
+    expect(noticeUsage({ ...v, tone: 'danger', size: 'lg' })).toContain('tone="danger"');
+    expect(noticeUsage({ ...v, size: 'lg' })).toContain('size="lg"');
+  });
+  it('带按钮时按钮的尺寸跟着提示条：sm 配 xs，lg 配 md', () => {
+    expect(noticeUsage({ ...v, button: true })).toContain('<Button size="xs">重试</Button>');
+    expect(noticeUsage({ ...v, size: 'lg', button: true })).toContain(
+      '<Button size="md">重试</Button>',
+    );
+  });
+});
+
+describe('空状态的用法', () => {
+  const v: EmptyValues = { title: '加载中…', text: '', flat: false, action: false };
+  it('没有说明时自闭合；标题、说明都没有时写「暂无内容」', () => {
+    expect(emptyUsage(v)).toBe('<Empty title="加载中…" />');
+    expect(emptyUsage({ ...v, title: '' })).toBe('<Empty>\n  暂无内容\n</Empty>');
+  });
+  it('说明是里面的文字；flat、按钮才写出来', () => {
+    const usage = emptyUsage({ ...v, text: '自动重连中', flat: true, action: true });
+    expect(usage).toContain('  flat');
+    expect(usage).toContain('  action={<Button>重试</Button>}');
+    expect(usage).toContain('>\n  自动重连中\n</Empty>');
+  });
+});
+
+describe('骨架条的用法', () => {
+  const v: SkeletonValues = { shape: 'line', width: 100, height: 'auto' };
+  it('线是三行：包在一个 div 里，第一行满宽不写 style，后两行写宽度；满宽时 div 不写 width', () => {
+    const usage = skeletonUsage(v);
+    expect(usage.startsWith("<div\n  style={{\n    display: 'grid',\n    gap: 10,\n  }}\n>")).toBe(
+      true,
+    );
+    expect(usage).toContain("  <Skeleton />\n  <Skeleton\n    style={{ width: '86%' }}\n  />");
+    expect(usage.match(/<Skeleton/g)?.length).toBe(3);
+    expect(usage.endsWith('</div>')).toBe(true);
+    expect(usage).not.toContain('shape=');
+  });
+  it('整体宽度不是 100% 时写在 div 上；加高时每一行写 height，有宽度的行 style 里一项一行', () => {
+    expect(skeletonUsage({ ...v, width: 60 })).toContain("    width: '60%',\n  }}\n>");
+    const tall = skeletonUsage({ ...v, height: 'tall' });
+    expect(tall).toContain('  <Skeleton\n    style={{ height: 12 }}\n  />');
+    expect(tall).toContain(
+      "  <Skeleton\n    style={{\n      width: '86%',\n      height: 12,\n    }}\n  />",
+    );
+  });
+  it('block 是一块：写 shape；宽、高改了的写在 style 里', () => {
+    const block: SkeletonValues = { ...v, shape: 'block' };
+    expect(skeletonUsage(block)).toBe('<Skeleton shape="block" />');
+    expect(skeletonUsage({ ...block, width: 60 })).toContain("style={{ width: '60%' }}");
+    expect(skeletonUsage({ ...block, height: 'tall' })).toContain('style={{ height: 120 }}');
+    expect(skeletonUsage({ ...block, width: 60, height: 'tall' })).toContain(
+      "  style={{\n    width: '60%',\n    height: 120,\n  }}",
+    );
+  });
+});
+
+describe('表单项的用法', () => {
+  const v: FieldValues = { label: '动画', hint: '跟随系统，或固定为开、关', layout: 'column' };
+  it('排法是上下的不写 layout；提示没有时不写 hint', () => {
+    expect(fieldUsage(v)).not.toContain('layout');
+    expect(fieldUsage({ ...v, layout: 'row' })).toContain('  layout="row"');
+    expect(fieldUsage({ ...v, hint: '' })).not.toContain('hint');
+    expect(fieldUsage({ ...v, label: '' })).toContain('label="名称"');
+  });
+  it('里面是一个分段选择，名称同表单项的名称', () => {
+    const usage = fieldUsage(v);
+    expect(usage).toContain('  <Seg\n    label="动画"');
+    expect(usage.endsWith('/>\n</Field>')).toBe(true);
+  });
+});
+
+describe('链接的用法', () => {
+  const v: LinkValues = { text: '文档', href: 'https://example.com/docs', variant: 'default' };
+  it('variant 默认的不写；文字没有时写成地址', () => {
+    expect(linkUsage(v)).not.toContain('variant');
+    expect(linkUsage({ ...v, variant: 'auto' })).toContain('variant="auto"');
+    expect(linkUsage({ ...v, text: '' })).toContain('>\n  https://example.com/docs\n</Link>');
+  });
+});
+
+describe('统计格的用法', () => {
+  const v: StatValues = {
+    variant: 'tile',
+    label: '今天的回复',
+    value: 128,
+    unit: '次回复',
+    meter: false,
+  };
+  it('默认样式不写 variant；没有能量槽时自闭合，数字放在 Roll 里', () => {
+    expect(statUsage(v)).toBe('<Stat\n  label="今天的回复"\n  value={<Roll value={128} />}\n/>');
+  });
+  it('hero 不写名称、写单位；row 不写单位', () => {
+    const hero = statUsage({ ...v, variant: 'hero' });
+    expect(hero).toContain('  variant="hero"');
+    expect(hero).toContain('  unit="次回复"');
+    expect(hero).not.toContain('label=');
+    const row = statUsage({ ...v, variant: 'row' });
+    expect(row).toContain('  label="今天的回复"');
+    expect(row).not.toContain('unit=');
+  });
+  it('有能量槽时它是 Stat 里的子元素，数值对着 0 到 999', () => {
+    expect(statUsage({ ...v, meter: true, value: 999 })).toContain(
+      '>\n  <Meter\n    value={1.00}\n    label="今天的回复"\n  />\n</Stat>',
+    );
+  });
+});
+
+describe('数字滚动的用法', () => {
+  const v: RollValues = { value: 1280, format: 'thousands' };
+  it('千分位是默认，不写 fmt', () => {
+    expect(rollUsage(v)).toBe('<Roll value={1280} />');
+  });
+  it('整数、一位小数是一行的 fmt；百分比在前面多一个 pct 函数', () => {
+    expect(rollUsage({ ...v, format: 'integer' })).toContain('fmt={(n) => n.toFixed(0)}');
+    expect(rollUsage({ ...v, format: 'decimal' })).toContain('fmt={(n) => n.toFixed(1)}');
+    const pct = rollUsage({ ...v, format: 'percent' });
+    expect(pct.startsWith('const pct = (n: number) =>')).toBe(true);
+    expect(pct).toContain('fmt={pct}');
+  });
+});
+
+describe('折叠的用法', () => {
+  const v: FoldValues = { title: '已结束（3）', open: false };
+  it('开着没有是状态里的初值；头里是文字加小箭头', () => {
+    expect(foldUsage(v)).toContain('useState(false)');
+    expect(foldUsage({ ...v, open: true })).toContain('useState(true)');
+    expect(foldUsage(v)).toContain('      已结束（3）\n      <Chevron />');
+    expect(foldImports()).toContain('useState');
+  });
+});
+
+describe('标签页的用法', () => {
+  const v: TabsValues = { tab: 'base', variant: 'row', size: 'sm' };
+  it('当前标签是状态里的初值；三个标签三个面板', () => {
+    const usage = tabsUsage(v);
+    expect(usage).toContain("useState('base')");
+    expect(usage.match(/<Tab /g)?.length).toBe(3);
+    expect(usage.match(/<TabPanel /g)?.length).toBe(3);
+  });
+  it('side 给 TabList 写 variant、给 Tabs 写 orientation；md 给每个标签写 size', () => {
+    const side = tabsUsage({ ...v, variant: 'side' });
+    expect(side).toContain('orientation="vertical"');
+    expect(side).toContain('  <TabList variant="side">');
+    expect(tabsUsage(v)).not.toContain('orientation');
+    expect(tabsUsage({ ...v, size: 'md' }).match(/size="md"/g)?.length).toBe(3);
+  });
+});
+
+describe('列表行的用法', () => {
+  const v: RowValues = {
+    root: 'button',
+    lead: true,
+    sub: true,
+    side: true,
+    wrap: false,
+    selected: 'a',
+  };
+  it('RowButton 有 onClick，Row 没有；没有的部分不写', () => {
+    expect(rowUsage(v).startsWith('<RowButton\n')).toBe(true);
+    expect(rowUsage(v)).toContain('  onClick={() => setCurrent(id)}');
+    expect(rowUsage({ ...v, root: 'div' }).startsWith('<Row\n')).toBe(true);
+    expect(rowUsage({ ...v, root: 'div' })).not.toContain('onClick');
+    const bare = rowUsage({ ...v, lead: false, sub: false, side: false });
+    expect(bare).not.toContain('lead=');
+    expect(bare).not.toContain('sub=');
+    expect(bare).not.toContain('side=');
+    expect(rowUsage({ ...v, wrap: true })).toContain('  wrap\n');
+  });
+});
+
+describe('小件的用法', () => {
+  it('每一样都有用法和引入；没有的值当第一样', () => {
+    for (const which of ['pick', 'new', 'summary', 'fresh', 'queued', 'tray']) {
+      const v: SmallValues = { which };
+      expect(smallUsage(v).length).toBeGreaterThan(0);
+      expect(smallImports(v)).toContain('@luoli/ui/');
+    }
+    expect(smallUsage({ which: '没有' })).toBe(smallUsage({ which: 'pick' }));
+  });
+  it('用到哪个控件就引哪个', () => {
+    expect(smallImports({ which: 'fresh' })).toBe(`import { Badge } from '@luoli/ui/controls';`);
+    expect(smallImports({ which: 'tray' })).toContain(
+      `import { IconSearch } from '@luoli/ui/icons';`,
+    );
+    expect(smallUsage({ which: 'queued' })).toBe('<Tag variant="soft">排队中</Tag>');
+  });
+});
+
+describe('JSX 的写法：缩进', () => {
+  it('缩进以后放不下就换成一个属性一行，每一行都带缩进', () => {
+    expect(jsx('Tab', ['value="base"'], '通用', 4)).toBe('    <Tab value="base">通用</Tab>');
+    expect(jsx('Tab', ['value="base"', 'size="md"'], '通用', 4)).toBe(
+      '    <Tab\n      value="base"\n      size="md"\n    >\n      通用\n    </Tab>',
+    );
+    expect(jsxOpen('TabList', ['variant="side"'], 2)).toEqual(['  <TabList variant="side">']);
+    expect(jsxOpen('Tabs', ['value={tab}', 'onValueChange={setTab}'])).toEqual([
+      '<Tabs',
+      '  value={tab}',
+      '  onValueChange={setTab}',
+      '>',
+    ]);
   });
 });

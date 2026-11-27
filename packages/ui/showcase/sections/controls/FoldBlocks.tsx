@@ -80,28 +80,12 @@ export function FoldBlock() {
   const [lockedN, setLockedN] = useState(0);
   const lockedWrap = useRef<HTMLDivElement>(null);
   return (
-    <Group id="ctl-fold" title="折叠" sub="Fold · .ll-fold">
-      <p className="sc-note">
-        <code>&lt;details class="ll-fold"&gt;</code> 加{' '}
-        <code>&lt;summary class="ll-fold-head"&gt;</code>
-        ，内容直接放在后面。展开收起时内容自己缓缓撑开、收起（高度 0 → auto 的过渡，0.2 秒，
-        <code>::details-content</code> 加 <code>interpolate-size</code>，不引
-        Motion）；动画关掉时直接到位；收起时里面的东西 Tab
-        键走不到。头：没有浏览器自带的三角，默认一行暗色的小字（12px、<code>--ll-fg-dim</code>
-        ，悬停变亮）；
-        头里的内容、颜色用的地方可以整个换掉（放一枚标签、一行等宽字都行）。小箭头不自己画：头里放库的
-        Chevron，展开时它转向下。展开的内容不带样子，要一块底就自己加 <code>.ll-inset</code>。React
-        的 Fold：<code>head</code>、<code>open</code>（受控）或 <code>defaultOpen</code>（不受控）、
-        <code>onOpenChange</code>、<code>headClassName</code>；多余的属性传给 details（
-        <code>onToggle</code> 等）。页面内查找（Ctrl+F）命中收着的内容时浏览器会自己打开
-        details：不受控的跟着改并调 <code>onOpenChange</code>
-        ，受控的只调回调、用的地方没跟着改就关回去。
-      </p>
+    <Group id="ctl-fold">
       <Stage kind={kind}>
         <div className="sc-fold-demos">
           <div data-demo="fold-basic-wrap">
             <span className="sc-stage-tag">
-              默认的头（不受控；回调了 <b data-demo-count="fold-basic">{baseN}</b> 次）
+              不受控 · 回调 <b data-demo-count="fold-basic">{baseN}</b> 次
             </span>
             <Fold
               onOpenChange={() => setBaseN((c) => c + 1)}
@@ -113,14 +97,14 @@ export function FoldBlock() {
               }
               data-demo="fold-basic"
             >
-              <p className="sc-fold-p">收起时这里 Tab 键走不到：</p>
+              <p className="sc-fold-p">收起时 Tab 键跳过：</p>
               <button type="button" className="ll-btn" data-demo="fold-inner-btn">
                 里面的按钮
               </button>
             </Fold>
           </div>
           <div data-demo="fold-controlled-wrap">
-            <span className="sc-stage-tag">受控（外面的按钮也能开合）</span>
+            <span className="sc-stage-tag">受控</span>
             <Fold
               open={open}
               onOpenChange={(v) => {
@@ -147,30 +131,27 @@ export function FoldBlock() {
                 收起
               </Button>
               <span className="sc-stage-tag">
-                头被点了 <b data-demo-count="fold">{n}</b> 次
+                点击 <b data-demo-count="fold">{n}</b> 次
               </span>
             </div>
           </div>
           <div data-demo="fold-locked-wrap" ref={lockedWrap}>
             <span className="sc-stage-tag">
-              受控但不让开（open 一直是
-              false）：页面内查找（Ctrl+F）命中里面的字，浏览器会自己把它打开，库调一次回调再把它关回去（回调了{' '}
-              <b data-demo-count="fold-locked">{lockedN}</b> 次）。不按 Ctrl+F
-              也能看：点下面的按钮，等于浏览器自己把它打开
+              受控，始终收起 · 回调 <b data-demo-count="fold-locked">{lockedN}</b> 次
             </span>
             <Fold
               open={false}
               onOpenChange={() => setLockedN((c) => c + 1)}
               head={
                 <>
-                  锁着的折叠
+                  始终收起
                   <Chevron />
                 </>
               }
               data-demo="fold-locked"
             >
               <div className="ll-inset sc-m-foldbody" data-size="sm">
-                星尘落进口袋，只在查找里命中的这一行。
+                仅查找命中的一行
               </div>
             </Fold>
             <div className="sc-pill-row" style={{ marginTop: 8 }}>
@@ -183,12 +164,12 @@ export function FoldBlock() {
                 }}
                 data-demo="fold-locked-sim"
               >
-                模拟浏览器自己把它打开
+                模拟查找命中
               </Button>
             </div>
           </div>
           <div data-demo="fold-defaultopen-wrap">
-            <span className="sc-stage-tag">defaultOpen、换了头的样子（标签）</span>
+            <span className="sc-stage-tag">defaultOpen · 标签作头</span>
             <Fold
               defaultOpen
               data-demo="fold-tagged"
@@ -206,7 +187,7 @@ export function FoldBlock() {
           </div>
         </div>
       </Stage>
-      <h4 className="sc-h4">折叠：气泡里的思考（.fold.is-think），收着、展开、悬停、键盘焦点</h4>
+      <h4 className="sc-h4">气泡里的思考</h4>
       <Stage kind={kind}>
         <PanelEnv>
           <div className="sc-env-text">
@@ -216,7 +197,7 @@ export function FoldBlock() {
           </div>
         </PanelEnv>
       </Stage>
-      <h4 className="sc-h4">折叠：气泡里的工具调用（.fold.is-tool），收着、展开、悬停、键盘焦点</h4>
+      <h4 className="sc-h4">气泡里的工具调用</h4>
       <Stage kind={kind}>
         <PanelEnv>
           <div className="sc-env-text">
@@ -226,9 +207,7 @@ export function FoldBlock() {
           </div>
         </PanelEnv>
       </Stage>
-      <h4 className="sc-h4">
-        折叠：任务部件的「已结束（3）」，收着、展开、悬停、键盘焦点（静止的样子）
-      </h4>
+      <h4 className="sc-h4">任务部件的「已结束」</h4>
       <Stage kind={kind}>
         <PanelEnv>
           <div className="sc-env-col sc-env-ended">
@@ -251,13 +230,10 @@ export function FoldBlock() {
           </div>
         </PanelEnv>
       </Stage>
-      <h4 className="sc-h4">试试看：任务部件的「已结束」（带内容，能点）</h4>
+      <h4 className="sc-h4">试用</h4>
       <Stage kind={kind}>
         <div className="sc-fold-demos">
           <div data-demo="ended-merged">
-            <span className="sc-stage-tag">
-              展开收起都是 0.2 秒的高度过渡，没有淡入淡出；收起以后内容还留在页面里，只是不显示
-            </span>
             <div className="sc-ctx sc-env-col sc-env-ended-live">
               <Fold
                 className="task-ended sc-m-ended"

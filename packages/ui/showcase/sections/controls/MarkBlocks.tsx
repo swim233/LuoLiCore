@@ -128,7 +128,7 @@ export function ChevronBlock() {
               b.setAttribute('aria-expanded', String(b.getAttribute('aria-expanded') !== 'true'));
             }}
           >
-            点一下转向
+            点击转向
             <Chevron />
           </button>
         </div>

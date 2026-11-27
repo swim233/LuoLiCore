@@ -1,0 +1,187 @@
+import { Tab, TabList, TabPanel, Tabs } from '../../src/controls';
+import type { TabListProps, TabPanelProps, TabProps, TabsProps } from '../../src/controls';
+import { jsx, jsxOpen } from './jsx';
+import { definePage, named, propsTable } from './types';
+import type { Control, ValuesOf } from './types';
+
+/* 标签页的页面定义：四个组件一页，所以属性表有四张。舞台里是设置那样的三个标签加各自的面板，用户自己点、用方向键走都行
+   （方向键在标签之间走，Home、End 到两头，回车或空格选中；演示停下以后同样可以）。
+   自动演示：指针依次挪到各个标签上、真的点一下（点的是标签自己的按钮，不移键盘焦点），再换成 side、换成 md 的样子 */
+
+/** [标签的值, 标签上的字, 面板里的字] */
+const TABS = [
+  ['base', '通用', '助手名称 · 记录请求'],
+  ['model', '模型', '接口地址 · API key · 模型'],
+  ['reply', '回复', '最多步数 · 回复时间限制'],
+] as const;
+
+const controls = [
+  {
+    key: 'tab',
+    label: '当前标签',
+    kind: 'seg',
+    options: [
+      ['base', '通用'],
+      ['model', '模型'],
+      ['reply', '回复'],
+    ],
+    init: 'base',
+  },
+  {
+    key: 'variant',
+    label: '样式',
+    kind: 'seg',
+    options: [
+      ['row', '横排'],
+      ['side', 'side'],
+    ],
+    init: 'row',
+  },
+  {
+    key: 'size',
+    label: '尺寸',
+    kind: 'seg',
+    options: [
+      ['sm', 'sm'],
+      ['md', 'md'],
+    ],
+    init: 'sm',
+  },
+] as const satisfies readonly Control[];
+export type TabsValues = ValuesOf<typeof controls>;
+
+/** 引入的几行：用法里有 useState，要引 */
+export function tabsImports(): string {
+  return [
+    `import { useState } from 'react';`,
+    `import { Tab, TabList, TabPanel, Tabs } from '@luoli/ui/controls';`,
+  ].join('\n');
+}
+
+/** 用法的几行：样式是横排、尺寸是 sm 的不写；side 要给 Tabs 写 orientation（方向键改成上下走）；当前标签是状态里的值。
+    面板里的内容用 … 代替，一个面板三行 */
+export function tabsUsage(v: TabsValues): string {
+  const side = v.variant === 'side';
+  const attrs = ['value={tab}', 'onValueChange={setTab}', side ? 'orientation="vertical"' : null];
+  return [
+    'const [tab, setTab] =',
+    `  useState('${v.tab}');`,
+    '',
+    ...jsxOpen(
+      'Tabs',
+      attrs.filter((a) => a !== null),
+    ),
+    ...jsxOpen('TabList', side ? ['variant="side"'] : [], 2),
+    ...TABS.flatMap(([id, text]) =>
+      jsx(
+        'Tab',
+        [`value="${id}"`, v.size === 'md' ? 'size="md"' : null].filter((a) => a !== null),
+        text,
+        4,
+      ).split('\n'),
+    ),
+    '  </TabList>',
+    ...TABS.flatMap(([id]) => [`  <TabPanel value="${id}">`, '    …', '  </TabPanel>']),
+    '</Tabs>',
+  ].join('\n');
+}
+
+export const tabsPage = definePage({
+  zoom: 2,
+  controls,
+  stageHeight: 420,
+  preset: 'variant',
+  related: ['seg', 'fold', 'row'],
+  spot: () => 'rgba(138, 156, 240, 0.34)',
+  script: [
+    { wait: 900, to: { sel: '[data-v="model"]' } },
+    { wait: 800, click: true, result: { tab: 'model' } },
+    { wait: 1300, to: { sel: '[data-v="reply"]' } },
+    { wait: 800, click: true, result: { tab: 'reply' } },
+    { wait: 1300, to: { sel: '[data-v="base"]' } },
+    { wait: 800, click: true, result: { tab: 'base' } },
+    { wait: 1000, to: 'away' },
+    { wait: 800, set: { variant: 'side' } },
+    { wait: 1000, to: { sel: '[data-v="model"]' } },
+    { wait: 800, click: true, result: { tab: 'model' } },
+    { wait: 1300, to: { sel: '[data-v="base"]' } },
+    { wait: 800, click: true, result: { tab: 'base' } },
+    { wait: 1000, to: 'away' },
+    { wait: 800, set: { variant: 'row', size: 'md' } },
+    { wait: 1300, set: { size: 'sm' } },
+    { wait: 600 },
+  ],
+  Stage: ({ v, set }) => {
+    const side = v.variant === 'side';
+    return (
+      <div className="sp-tabs-box" data-side={side ? '' : undefined}>
+        <Tabs
+          value={v.tab}
+          onValueChange={(tab) => set({ tab: String(tab) })}
+          orientation={side ? 'vertical' : 'horizontal'}
+        >
+          <TabList variant={side ? 'side' : undefined}>
+            {TABS.map(([id, text]) => (
+              <Tab key={id} value={id} size={v.size === 'md' ? 'md' : undefined} data-v={id}>
+                {text}
+              </Tab>
+            ))}
+          </TabList>
+          {TABS.map(([id, , body]) => (
+            <TabPanel key={id} value={id} className="ll-inset sp-tabs-panel" data-size="sm">
+              {body}
+            </TabPanel>
+          ))}
+        </Tabs>
+      </div>
+    );
+  },
+  imports: tabsImports,
+  usage: tabsUsage,
+  tables: [
+    named(
+      'Tabs',
+      propsTable<TabsProps>(
+        [
+          { name: 'value', type: 'any | null' },
+          { name: 'defaultValue', type: 'any | null', def: '0' },
+          { name: 'onValueChange', type: '(value, eventDetails) => void' },
+          { name: 'orientation', type: `'horizontal' | 'vertical'`, def: `'horizontal'` },
+        ],
+        `Omit<Tabs.Root.Props, 'className'>`,
+      ),
+    ),
+    named(
+      'TabList',
+      propsTable<TabListProps>(
+        [
+          { name: 'variant', type: `'side'` },
+          { name: 'activateOnFocus', type: 'boolean', def: 'false' },
+          { name: 'loopFocus', type: 'boolean', def: 'true' },
+        ],
+        `Omit<Tabs.List.Props, 'className'>`,
+      ),
+    ),
+    named(
+      'Tab',
+      propsTable<TabProps>(
+        [
+          { name: 'value', type: 'any | null' },
+          { name: 'size', type: `'md'` },
+          { name: 'disabled', type: 'boolean', def: 'false' },
+        ],
+        `Omit<Tabs.Tab.Props, 'className'>`,
+      ),
+    ),
+    named(
+      'TabPanel',
+      propsTable<TabPanelProps>(
+        [
+          { name: 'value', type: 'any | null' },
+          { name: 'keepMounted', type: 'boolean', def: 'false' },
+        ],
+        `Omit<Tabs.Panel.Props, 'className'>`,
+      ),
+    ),
+  ],
+});

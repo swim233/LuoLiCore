@@ -12,11 +12,14 @@ export type PageTab = 'preview' | 'code' | 'states';
 const TABS: readonly PageTab[] = ['preview', 'code', 'states'];
 
 export function ComponentTabs({
+  id,
   page,
   tab,
   onTab,
   states,
 }: {
+  /** 条目的 id */
+  id: string;
   page: PageDef;
   tab: PageTab;
   onTab: (tab: PageTab) => void;
@@ -42,7 +45,7 @@ export function ComponentTabs({
         </TabList>
       </div>
       <TabPanel value="preview" className="sp-panel">
-        <Preview page={page} state={state} />
+        <Preview id={id} page={page} state={state} />
       </TabPanel>
       <TabPanel value="code" className="sp-panel">
         {imports && <CodeCard title="引入" code={imports} />}

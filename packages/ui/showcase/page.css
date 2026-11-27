@@ -89,18 +89,21 @@
   z-index: 1;
   display: grid;
   place-items: center;
-  zoom: var(--sp-zoom, 1);
+  --sp-z: var(--sp-zoom, 1);
+  /* 舞台里固定宽度的小块（第二批各页）的最大宽度：舞台宽减两边的留白，再除掉当前的放大倍数（cqw 不带放大，放大是后面乘上的） */
+  --sp-fit: calc((100cqw - 48px) / var(--sp-z));
+  zoom: var(--sp-z);
   /* 舞台里被展示的东西用库自己的字体，不跟外壳（预览不在 .sp-content 里，所以这里设回） */
   font-family: var(--ll-font-ui);
 }
 @container sp-stage (max-width: 520px) {
   .sp-zoom {
-    zoom: var(--sp-zoom-narrow, 1);
+    --sp-z: var(--sp-zoom-narrow, 1);
   }
 }
 @container sp-stage (max-width: 330px) {
   .sp-zoom {
-    zoom: var(--sp-zoom-tiny, 1);
+    --sp-z: var(--sp-zoom-tiny, 1);
   }
 }
 .sp-cursor {
@@ -361,6 +364,105 @@
 .sp-icon-stage {
   display: inline-flex;
   color: var(--ll-fg);
+}
+
+/* 舞台里的内容：空状态、骨架条、表单项、统计格、数字滚动、折叠、标签页、列表行、小件（提示条、链接直接放组件，没有样式）。
+   宽度都按放大以前写，舞台里再整体放大（zoom） */
+/* 空状态：一个虚线框的小窗，空状态在里面居中（flat 时没有外边距，贴到框的左上） */
+.sp-empty-box {
+  display: flex;
+  flex-direction: column;
+  width: min(230px, var(--sp-fit));
+  min-height: 160px;
+  border-radius: 10px;
+  outline: 1px dashed rgba(200, 210, 255, 0.24);
+}
+/* 骨架条：占满一行的框，宽度由骨架条自己的宽度调 */
+.sp-skel-row {
+  width: min(280px, var(--sp-fit));
+  border-radius: 6px;
+  outline: 1px dashed rgba(200, 210, 255, 0.2);
+  outline-offset: 6px;
+}
+.sp-field-box {
+  width: min(260px, var(--sp-fit));
+}
+.sp-stat-box {
+  width: min(220px, var(--sp-fit));
+}
+.sp-roll-num {
+  color: var(--ll-fg);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+}
+/* 折叠：贴着框的上沿，展开时头不动、内容往下长 */
+.sp-fold-box {
+  box-sizing: border-box;
+  width: min(220px, var(--sp-fit));
+  height: 160px;
+  padding-top: 24px;
+  align-self: start;
+}
+.sp-fold-body {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-sm);
+}
+/* 标签页：横排时标签在上、面板在下，side 时标签在左、面板在右；面板固定大小，换标签时舞台不晃 */
+.sp-tabs-box {
+  width: min(250px, var(--sp-fit));
+}
+.sp-tabs-box .ll-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sp-tabs-box .ll-tabs[data-orientation='vertical'] {
+  flex-direction: row;
+  align-items: flex-start;
+}
+.sp-tabs-box .ll-tabs[data-orientation='vertical'] .ll-tabs-list {
+  flex: none;
+  width: 80px;
+}
+.sp-tabs-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 10px 12px;
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-sm);
+}
+.sp-row-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(300px, var(--sp-fit));
+}
+.sp-row-ico {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--ll-ctl-bg);
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-sm);
+}
+.sp-small-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+}
+.sp-small-title {
+  color: var(--ll-fg);
+  font-size: var(--ll-text-md);
 }
 
 /* ---------- 卡片：调节、用法、相关、代码、属性表 ---------- */

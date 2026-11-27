@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Control, Step, Values } from '../pages/types';
-import { copyBody, hasPointer, initialValues, isChanged, localPoint, runStep } from './demo';
+import {
+  copyBody,
+  hasPointer,
+  initialValues,
+  isChanged,
+  localPoint,
+  resultMismatch,
+  runStep,
+} from './demo';
 
 const controls: readonly Control[] = [
   {
@@ -62,6 +70,27 @@ describe('自动演示走一步', () => {
   it('什么都不改的一步原样返回传进来的那一份', () => {
     const cur = { ...init, n: 7 };
     expect(runStep({ wait: 5 }, 1, script.length, init, cur)).toBe(cur);
+  });
+});
+
+describe('点下去以后的值对不对', () => {
+  const init = initialValues(controls);
+  it('点之前的值加上 result 就是点之后的值时没有问题（没写 result 表示值不变）', () => {
+    expect(resultMismatch(init, init, undefined)).toBeNull();
+    expect(resultMismatch(init, { ...init, on: true }, { on: true })).toBeNull();
+  });
+
+  it('对不上时说出第一个对不上的项和两边的值：该变的没变、不该变的变了', () => {
+    expect(resultMismatch(init, init, { on: true })).toEqual({
+      key: 'on',
+      expected: true,
+      actual: false,
+    });
+    expect(resultMismatch(init, { ...init, n: 9 }, undefined)).toEqual({
+      key: 'n',
+      expected: init.n,
+      actual: 9,
+    });
   });
 });
 

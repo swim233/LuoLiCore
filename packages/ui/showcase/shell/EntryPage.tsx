@@ -8,7 +8,7 @@ import type { PageTab } from './ComponentTabs';
 import { PageHead } from './PageHead';
 
 /* 一个条目的整页：页首，下面是内容。内容外面包一层 .sp-content，把字体和字色设回库的（外壳用 Geist，被展示的东西照旧用库自己的）。
-   - 整页的条目（变量、刻度、面）：放原来那一节；
+   - 整页的条目（变量、刻度、面）：放原来的整页内容；
    - 有页面定义的组件：页首下面是「预览」「代码」「全部状态」三个标签，「全部状态」里是原来那一块状态演示；
    - 还没有定义的组件：一行提示「此页尚未补全，仅有状态演示。」，然后是状态演示。
    基础控件的各页在页首右边有「舞台的底」：选的值由外面（App）记着，换到别的基础控件页还是它，所以 StageCtx 也在这里包；
@@ -64,7 +64,7 @@ export function EntryPage({
         }
       />
       {page ? (
-        <ComponentTabs page={page} tab={tab} onTab={onTab} states={body} />
+        <ComponentTabs id={entry.id} page={page} tab={tab} onTab={onTab} states={body} />
       ) : entry.Whole ? (
         body
       ) : (

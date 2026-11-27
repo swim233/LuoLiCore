@@ -63,8 +63,8 @@ export function SegBlock() {
             onPick={setV}
             items={[
               ['system', '跟随系统', '跟随系统的「减少动态效果」'],
-              ['on', '开', '一直开着'],
-              ['off', '关', '一直关着'],
+              ['on', '开', '固定为开'],
+              ['off', '关', '固定为关'],
             ]}
           />
           <Seg

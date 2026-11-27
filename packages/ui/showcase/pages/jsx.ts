@@ -11,12 +11,29 @@ export function lineWidth(line: string): number {
   return w;
 }
 
-/** 一个 JSX 元素：没有子内容时自闭合；一行写得下（不超过 LINE_MAX）就一行，不然属性一个一行 */
-export function jsx(name: string, attrs: readonly string[], children?: string): string {
+/** 每一行前面加几个空格（嵌在别的元素里的元素用） */
+export function indentLines(lines: readonly string[], indent: number): string[] {
+  return lines.map((l) => ' '.repeat(indent) + l);
+}
+
+/** 一个 JSX 元素：没有子内容时自闭合；一行写得下（不超过 LINE_MAX）就一行，不然属性一个一行。
+    indent 是整个元素缩进几格：返回的每一行都已经缩进，放得下与否也按缩进以后算 */
+export function jsx(name: string, attrs: readonly string[], children?: string, indent = 0): string {
   const head = [name, ...attrs].join(' ');
   const one = children === undefined ? `<${head} />` : `<${head}>${children}</${name}>`;
-  if (lineWidth(one) <= LINE_MAX) return one;
+  if (lineWidth(one) <= LINE_MAX - indent) return indentLines([one], indent).join('\n');
   const open = attrs.length > 0 ? [`<${name}`, ...attrs.map((a) => `  ${a}`)] : [`<${name}>`];
-  if (children === undefined) return [...open, '/>'].join('\n');
-  return [...open, ...(attrs.length > 0 ? ['>'] : []), `  ${children}`, `</${name}>`].join('\n');
+  const lines =
+    children === undefined
+      ? [...open, '/>']
+      : [...open, ...(attrs.length > 0 ? ['>'] : []), `  ${children}`, `</${name}>`];
+  return indentLines(lines, indent).join('\n');
+}
+
+/** 一个元素的开头标签（有子内容的元素）：一行写得下就一行，不然标签名一行、属性一个一行、`>` 另起一行。
+    返回写好的几行（indent 同 jsx） */
+export function jsxOpen(name: string, attrs: readonly string[], indent = 0): string[] {
+  const one = `<${[name, ...attrs].join(' ')}>`;
+  if (lineWidth(one) <= LINE_MAX - indent) return indentLines([one], indent);
+  return indentLines([`<${name}`, ...attrs.map((a) => `  ${a}`), '>'], indent);
 }

@@ -5,12 +5,12 @@ import type { StageKind } from '../../components/Stage';
 
 /* 「基础控件」这一类各块共用的零件 */
 
-/** 摆在舞台上的东西垫哪种底：整节的「舞台的底」选的 */
+/** 摆在舞台上的东西垫哪种底：页首的「舞台的底」选的 */
 export const StageCtx = createContext<StageKind>('sky');
 export const useStageKind = () => useContext(StageCtx);
 
-/** 每个控件一块：里面的内容。块的标题页首已经有了；还没精简的块（提示条、表单项……）仍写 title、sub，
-    页上由 shell.css 藏着，那几块精简完了以后这两个参数一起去掉 */
+/** 每个控件一块：里面的内容。块的标题页首已经有了，基础控件这一类的块不写 title、sub；
+    表单、浮层、滚动、聊天内容、特效各类的块仍写，页上由 shell.css 藏着；整页的「面」也写，那一页里显示出来 */
 export function Group({
   id,
   title,
@@ -34,7 +34,7 @@ export function Group({
   );
 }
 
-/** 一张表：每行一种（样子……），每列一种（尺寸、状态……），每格画一个控件。舞台的底跟着整节的开关走 */
+/** 一张表：每行一种（样子……），每列一种（尺寸、状态……），每格画一个控件。舞台的底跟着页首的开关走 */
 export function Matrix({
   name,
   rows,

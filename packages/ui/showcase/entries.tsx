@@ -7,11 +7,22 @@ import { confirmPage } from './pages/confirm';
 import { dotPage } from './pages/dot';
 import { dustPage } from './pages/dust';
 import { iconButtonPage } from './pages/icon-button';
+import { emptyPage } from './pages/empty';
+import { fieldPage } from './pages/field';
+import { foldPage } from './pages/fold';
 import { iconsPage } from './pages/icons';
+import { linkPage } from './pages/link';
 import { meterPage } from './pages/meter';
+import { noticePage } from './pages/notice';
+import { rollPage } from './pages/roll';
+import { rowPage } from './pages/row';
 import { segPage } from './pages/seg';
+import { skeletonPage } from './pages/skeleton';
+import { smallPage } from './pages/small';
 import { spinnerPage } from './pages/spinner';
+import { statPage } from './pages/stat';
 import { switchPage } from './pages/switch';
+import { tabsPage } from './pages/tabs';
 import { tagPage } from './pages/tag';
 import type { PageDef } from './pages/types';
 import { Scale } from './sections/Scale';
@@ -139,18 +150,24 @@ export const CATEGORIES: readonly Category[] = [
         page: chevronPage,
       },
       { id: 'icons', title: '图标', States: IconsBlock, page: iconsPage },
-      { id: 'notice', title: '提示条', name: 'Notice', States: NoticeBlock },
-      { id: 'empty', title: '空状态', name: 'Empty', States: EmptyBlock },
-      { id: 'skeleton', title: '骨架条', name: 'Skeleton', States: SkeletonBlock },
-      { id: 'field', title: '表单项', name: 'Field', States: FieldBlock },
-      { id: 'link', title: '链接', name: 'Link', States: LinkBlock },
-      { id: 'stat', title: '统计格', name: 'Stat', States: StatBlock },
-      { id: 'roll', title: '数字滚动', name: 'Roll', States: RollBlock },
+      { id: 'notice', title: '提示条', name: 'Notice', States: NoticeBlock, page: noticePage },
+      { id: 'empty', title: '空状态', name: 'Empty', States: EmptyBlock, page: emptyPage },
+      {
+        id: 'skeleton',
+        title: '骨架条',
+        name: 'Skeleton',
+        States: SkeletonBlock,
+        page: skeletonPage,
+      },
+      { id: 'field', title: '表单项', name: 'Field', States: FieldBlock, page: fieldPage },
+      { id: 'link', title: '链接', name: 'Link', States: LinkBlock, page: linkPage },
+      { id: 'stat', title: '统计格', name: 'Stat', States: StatBlock, page: statPage },
+      { id: 'roll', title: '数字滚动', name: 'Roll', States: RollBlock, page: rollPage },
       { id: 'meter', title: '能量槽', name: 'Meter', States: MeterBlock, page: meterPage },
-      { id: 'fold', title: '折叠', name: 'Fold', States: FoldBlock },
-      { id: 'tabs', title: '标签页', name: 'Tabs', States: TabsBlock },
-      { id: 'row', title: '列表行', name: 'Row', States: RowBlock },
-      { id: 'small', title: '小件', States: SmallBlock },
+      { id: 'fold', title: '折叠', name: 'Fold', States: FoldBlock, page: foldPage },
+      { id: 'tabs', title: '标签页', name: 'Tabs', States: TabsBlock, page: tabsPage },
+      { id: 'row', title: '列表行', name: 'Row', States: RowBlock, page: rowPage },
+      { id: 'small', title: '小件', States: SmallBlock, page: smallPage },
     ],
   },
   {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { RefObject } from 'react';
-import { hasPointer, localPoint, runStep } from '../lib/demo';
+import { hasPointer, localPoint, resultMismatch, runStep } from '../lib/demo';
 import type { Aim, PageDef, Values } from '../pages/types';
 
 /* 自动演示：照页面定义里的脚本循环播放。一个假的指针挪到舞台里的组件（或定义里指定的一处）上，那里强制显示悬停的样子（类 sc-hover 见 lib/force-states.ts），
@@ -8,7 +8,8 @@ import type { Aim, PageDef, Values } from '../pages/types';
    组件写回的值经外面的 applyPatch 进来，不算用户动了。改值时舞台、调节的格子、用法代码一起变（经 apply 改外面的值）。每一轮开头各项回到初始值。
    active 为 false（用户动过、动画关着、没有脚本）时什么都不放；变回 true、或 restartKey 变了（重播、缩放变了），从头播。
    停下时（active 变了、换标签页、换页面）：清掉定时器、去掉强制悬停、指针消失；各项的值留在当时的样子。
-   只用定时器、样式类和 click()，不碰焦点（click() 不移焦点），不会抢键盘。 */
+   只用定时器、样式类和 click()，不碰焦点（click() 不移焦点），不会抢键盘。
+   开发时（import.meta.env.DEV）每次点完核对一次：真的值必须是点之前的值加上这一步写的 result，对不上在控制台警告，写明条目、第几步、哪一项。 */
 export interface Pointer {
   x: number;
   y: number;
@@ -26,6 +27,8 @@ const AT_SEL: readonly [number, number] = [0.5, 0.6];
 const HOVER_DELAY = 520;
 
 export interface AutoDemo {
+  /** 条目的 id（开发时检查结果对不上，警告里写它） */
+  id: string;
   page: PageDef;
   init: Values;
   /** 演示改值 */
@@ -40,6 +43,7 @@ export interface AutoDemo {
 }
 
 export function useAutoDemo({
+  id,
   page,
   init,
   apply,
@@ -57,6 +61,7 @@ export function useAutoDemo({
     let i = 0;
     let timer: ReturnType<typeof setTimeout>;
     let hover: ReturnType<typeof setTimeout>;
+    let verify: ReturnType<typeof setTimeout>;
     /** 指针现在指着哪里 */
     let aim: Aim = 'target';
     /** 现在显示着强制悬停的元素 */
@@ -125,7 +130,20 @@ export function useAutoDemo({
         /* 每一轮的第一步一定交一次（外面的值可能是上一次演示、用户调过留下的），别的步值没变就不交 */
         if (next !== current || index % script.length === 0) apply(next);
         if (step.to) place(step.to);
-        if (step.click) click();
+        if (step.click) {
+          click();
+          if (import.meta.env.DEV) {
+            /* 开发时核对：点下去以后各项的值，必须是点之前的值加上这一步的 result（组件写回的值在一次渲染以后才读得到） */
+            clearTimeout(verify);
+            verify = setTimeout(() => {
+              const bad = resultMismatch(next, read(), step.result);
+              if (bad)
+                console.warn(
+                  `[展示页] ${id} 第 ${(index % script.length) + 1} 步点击以后「${bad.key}」是 ${String(bad.actual)}，脚本里写的是 ${String(bad.expected)}`,
+                );
+            }, 150);
+          }
+        }
         if (step.press || step.click) setPointer((p) => ({ ...p, press: p.press + 1 }));
         i += 1;
         tick();
@@ -139,10 +157,11 @@ export function useAutoDemo({
     return () => {
       clearTimeout(timer);
       clearTimeout(hover);
+      clearTimeout(verify);
       unhover();
       target()?.classList.remove('sc-hover');
       setPointer((p) => ({ ...p, show: false }));
     };
-  }, [active, restartKey, page, init, apply, read, clicking, box]);
+  }, [id, active, restartKey, page, init, apply, read, clicking, box]);
   return pointer;
 }
