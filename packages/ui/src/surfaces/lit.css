@@ -2,12 +2,15 @@
    图形：底色 → 光（两团，各自慢慢挪）→ 抖动 → 内容 → 四周的细线。
    - .ll-lit：底（--ll-lit-base，平的）、外阴影、圆角（--ll-radius-lit）、内容贴着圆角裁掉（overflow: hidden）、自成一个层叠上下文（isolation: isolate），
      里面的毛玻璃以它为界。窗格 Pane 在里面时：渐变的底色（--ll-pane-tint）取窗口的底色，贴着窗口的圆角取 --ll-pane-r（pane.css）；
+     data-shape='pill'（胶囊）：全圆角，窗格的圆角同样取全圆角（--ll-pane-r）；
    - 光和抖动这两层用 @luoli/ui/lit 的 <LitLayers /> 渲染（也可以自己写：.ll-lit-glow 里两个 <i class="ll-lit-o1" />、<i class="ll-lit-o2" />，后面跟一个 <i class="ll-lit-grain" />）。
      都在内容下面（z-index: -1）、不挡鼠标；光只动 transform 和 opacity；
    - .ll-lit-line：盖在内容上面的一层，画四周的细线。铺满父元素（父元素要有定位）、跟着圆角、不挡鼠标；它在第几层由用的地方定（和 .ll-sky-vig 一个用法）。
    用的地方写在窗口（.ll-lit）上的变量：
    - --ll-lit-hue：光的颜色（注册成 <color>，所以换颜色能过渡；默认 #8a9cf0）；大的一团用它，小的一团掺 38% 的白、不透明度 0.4；
    - --ll-lit-x、--ll-lit-y：两团光的圆心，百分比，相对窗口（默认 0%、0%，左上角）；
+   - --ll-lit-scale：两团光的大小倍数（默认 1：大的一团直径 500px，小的 340px），窗口比卡片大很多（全屏）或小很多（胶囊）时按窗口的大小调，圆心的位置不变（跟着 --ll-lit-x、--ll-lit-y；
+     这两个写成像素也行，胶囊用）；挪动的幅度是光自己直径的百分比，所以跟着倍数一起放大、缩小；
    - --ll-lit-period：大的一团挪一个来回的时长（默认 11s，小的一团是它的 1.37 倍），--ll-lit-delay：挪动的延迟（默认 0s，负数是从中途开始），各个窗口错开用；
    - 亮度、入场放大的倍数、曲线、时长在 tokens.css 的 --ll-lit-*。
    状态（都由用的地方加在 .ll-lit 上，库不管什么时候加）：
@@ -66,6 +69,10 @@
     overflow: hidden;
     isolation: isolate;
   }
+  .ll-lit[data-shape='pill'] {
+    --ll-pane-r: var(--ll-radius-full);
+    border-radius: var(--ll-radius-full);
+  }
 
   /* 光：铺满整个窗口的一层，入场时整层从圆心那个角放大；两团光在里面各自挪 */
   .ll-lit-glow {
@@ -112,17 +119,17 @@
   }
   .ll-lit-o1 {
     --ll-lit-c: var(--ll-lit-hue);
-    width: 500px;
-    height: 500px;
-    margin: -250px 0 0 -250px;
+    width: calc(500px * var(--ll-lit-scale, 1));
+    height: calc(500px * var(--ll-lit-scale, 1));
+    margin: calc(-250px * var(--ll-lit-scale, 1)) 0 0 calc(-250px * var(--ll-lit-scale, 1));
     animation: ll-lit-drift-a var(--ll-lit-period, 11s) ease-in-out var(--ll-lit-delay, 0s) infinite
       alternate;
   }
   .ll-lit-o2 {
     --ll-lit-c: color-mix(in srgb, var(--ll-lit-hue) 62%, var(--ll-white));
-    width: 340px;
-    height: 340px;
-    margin: -170px 0 0 -170px;
+    width: calc(340px * var(--ll-lit-scale, 1));
+    height: calc(340px * var(--ll-lit-scale, 1));
+    margin: calc(-170px * var(--ll-lit-scale, 1)) 0 0 calc(-170px * var(--ll-lit-scale, 1));
     opacity: 0.4;
     animation: ll-lit-drift-b calc(var(--ll-lit-period, 11s) * 1.37) ease-in-out
       var(--ll-lit-delay, 0s) infinite alternate;

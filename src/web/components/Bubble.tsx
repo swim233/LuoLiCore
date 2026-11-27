@@ -7,7 +7,7 @@ import { useGlassMode } from '../lib/glass';
 /* 聊天气泡本身在库里（@luoli/ui/chat 的 ChatBubble）；这里是面板的一层：把「毛玻璃的做法」接上去。
    毛玻璃有两种做法（lib/glass.ts 里说了选哪种；样式在库的 chat/bubble.css 和 app.css 的「预先糊好的气泡星空」）：
    - 实时模糊（默认，正式页面里一律用它）：气泡自己 backdrop-filter（库的 .ll-bubble[data-blur]），不垫那一层、不渲染那个元素，也没有对位的脚本在跑；
-   - 预先糊好：气泡里垫一层星空（.bubble-sky，经库的 glass.layer 放进气泡里第一个子元素的位置），位置的对齐见 bubble-sky.ts。
+   - 预先糊好：气泡里垫一层窗口光面此刻的样子（.bubble-sky，经库的 glass.layer 放进气泡里第一个子元素的位置，画法见 lib/winSky.ts），位置的对齐见 bubble-sky.ts。
      正式页面里只有下面 BakedGlass 的那一处用到它，另外开发模式的演示控制面板里能整个切过去（用来对比和验收）。
    每个气泡自己订阅这个选择，切换时当场换（同一次提交里换掉那个元素、挂上或摘掉对位）。
    「正在回复」的气泡（sessions/Timeline.tsx 的 TypingView）也用它，和有内容的气泡一样糊。

@@ -57,6 +57,8 @@ export interface LayerSpec {
   /** 中途改去别的目标时，这一层要淡出：记下改道那一刻的进度，之后的透明度再乘上 (1 − 淡出量) */
   fades?: number[];
   at?: (g: number) => Rect;
+  /** 光面的层（接透明度的那一层是 .ll-lit）：直接子元素的分组和上一帧写下去的值，第一次用到时取，见 litKids */
+  lit?: LitKids;
 }
 export interface MorphRec {
   key: number;
@@ -107,6 +109,8 @@ export const sstep = (x: number, a: number, b: number) => {
 };
 /* 胶囊和全屏窗口的长宽比差十几倍：胶囊的内容最多放大到 1.25 倍、晚一点才浮出来 */
 export const CAP_MAX = 1.25;
+/* 光面的光（和抖动）在两端之间换手的进度范围 */
+const GLOW_WIN: [number, number] = [0.1, 0.9];
 export function lay(
   el: HTMLElement,
   rect: Rect,
@@ -142,6 +146,8 @@ let busyUntil = 0;
 export const markBusy = (ms: number) => {
   busyUntil = Math.max(busyUntil, performance.now() + ms);
 };
+/** 按时间算的「忙」还要多久（毫秒）；形变本身有进度记录，不算在内 */
+export const busyLeft = () => Math.max(0, busyUntil - performance.now());
 export const motionBusy = () =>
   morphStore.get().list.some((m) => !m.dead) || performance.now() < busyUntil;
 const active = () => morphStore.get().list;
@@ -164,6 +170,82 @@ function progressOf(m: MorphRec, R: DOMRect) {
   return den < 1e-6 ? m.dir : clamp(num / den, 0, 1);
 }
 
+/* 光面的层（.ll-lit）形变里的透明度：内容和光各淡各的，直接写各个直接子元素的行内 opacity（不经自定义属性：自定义属性会继承，
+   每帧改它，这一层整棵子树都要重算样式；复制的副本、全屏里会话的时间线里元素很多）。
+   - 内容：除了光和抖动的所有直接子元素（标题栏、内容、细线、整理的遮罩……）写内容的值；
+   - 光（.ll-lit-glow）：写「它本来的不透明度 × 光的权重」，本来的不透明度读一次记住（复制的副本里是复制那一刻的值，平时 0.15，入场 0.25）；
+     要等元素挂到页面上才读得到（副本第一次写样式时还没挂上），读到之前光先不写；
+   - 抖动（.ll-lit-grain）：写光的权重。
+   子元素的分组第一次用到时取一次，记在层上；个数变了（形变里多出或少了直接子元素）再取。每次写过的元素都记着（touched），收尾时统一清掉。 */
+interface LitKids {
+  n: number;
+  content: HTMLElement[];
+  glow: HTMLElement | null;
+  grain: HTMLElement | null;
+  /** 光本来的不透明度；还没读到是 null */
+  base: number | null;
+  touched: Set<HTMLElement>;
+  /** 上一帧写下去的值（内容、光、抖动），没变就不写 */
+  o: string;
+  gl: string;
+  gr: string;
+}
+function litKids(t: HTMLElement, prev?: LitKids): LitKids {
+  const k: LitKids = {
+    n: t.children.length,
+    content: [],
+    glow: null,
+    grain: null,
+    base: prev?.base ?? null,
+    touched: prev?.touched ?? new Set(),
+    o: '',
+    gl: '',
+    gr: '',
+  };
+  for (const c of Array.from(t.children) as HTMLElement[]) {
+    if (c.classList.contains('ll-lit-glow')) k.glow = c;
+    else if (c.classList.contains('ll-lit-grain')) k.grain = c;
+    else k.content.push(c);
+  }
+  return k;
+}
+function writeLit(k: LitKids, t: HTMLElement, o: string, og: number) {
+  if (k.n !== t.children.length) Object.assign(k, litKids(t, k));
+  if (o !== k.o) {
+    k.o = o;
+    for (const c of k.content) {
+      c.style.opacity = o;
+      k.touched.add(c);
+    }
+  }
+  const g = og < 0.004 ? 0 : og > 0.996 ? 1 : og;
+  if (k.glow && k.base === null && k.glow.isConnected) {
+    const v = parseFloat(getComputedStyle(k.glow).opacity);
+    k.base = Number.isFinite(v) ? v : 0;
+  }
+  if (k.glow && k.base !== null) {
+    const v = (k.base * g).toFixed(4);
+    if (v !== k.gl) {
+      k.gl = v;
+      k.glow.style.opacity = v;
+      k.touched.add(k.glow);
+    }
+  }
+  if (k.grain) {
+    const v = g.toFixed(3);
+    if (v !== k.gr) {
+      k.gr = v;
+      k.grain.style.opacity = v;
+      k.touched.add(k.grain);
+    }
+  }
+}
+function clearLit(L: LayerSpec) {
+  if (!L.lit) return;
+  for (const c of L.lit.touched) c.style.opacity = '';
+  L.lit = undefined;
+}
+
 function applyLayer(L: LayerSpec, R: Rect, g: number) {
   const gl =
     L.from === undefined ? g : L.from >= 0.999 ? 0 : clamp((g - L.from) / (1 - L.from), 0, 1);
@@ -174,16 +256,22 @@ function applyLayer(L: LayerSpec, R: Rect, g: number) {
   const q = sstep(gl, L.win[0], L.win[1]);
   let o = L.role === 'out' ? 1 - q : q;
   let bl = (L.role === 'out' ? q : (1 - q) * (1 - q)) * L.blur;
+  /* 光面的光和抖动不跟内容一起淡：两端各一层，同一条曲线、一头淡出一头淡入，加起来恒为 1，中间不会只剩下一层平的底色 */
+  const qg = sstep(gl, GLOW_WIN[0], GLOW_WIN[1]);
+  let og = L.role === 'out' ? 1 - qg : qg;
   if (L.fades) {
     for (const p0 of L.fades) {
       const f = sstep(p0 >= 0.999 ? 1 : clamp((g - p0) / (1 - p0), 0, 1), 0, 0.6);
       o *= 1 - f;
+      og *= 1 - f;
       bl = Math.max(bl, f * L.blur);
     }
   }
   L.el.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
   const t = L.tgt || (L.el.firstElementChild as HTMLElement) || L.el;
-  t.style.opacity = o < 0.004 ? '0' : o > 0.996 ? '1' : o.toFixed(3);
+  const fmt = (v: number) => (v < 0.004 ? '0' : v > 0.996 ? '1' : v.toFixed(3));
+  if (t.classList.contains('ll-lit')) writeLit((L.lit ??= litKids(t)), t, fmt(o), og);
+  else t.style.opacity = fmt(o);
   t.style.filter = bl > 0.08 ? `blur(${(bl / s).toFixed(2)}px)` : 'none';
 }
 
@@ -422,6 +510,7 @@ export function finishMorph(m: MorphRec, dir: 0 | 1 = m.dir) {
       t.style.opacity = '';
       t.style.filter = '';
     }
+    clearLit(L);
     L.el.style.transform = '';
   }
   morphStore.set((s) => ({ list: s.list.filter((x) => x !== m), rev: s.rev + 1 }));

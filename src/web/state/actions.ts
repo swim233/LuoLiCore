@@ -15,6 +15,7 @@ import {
   LAYOUT_KEY,
   DEFAULT_LAYOUT,
   desk,
+  getDef,
   hasDef,
   hooks,
   registerWidget,
@@ -136,17 +137,35 @@ function appear(el: HTMLElement | null | undefined) {
     { duration: 380, easing: EASE_OUT_CSS },
   );
 }
-function vanish(r: Rect, rad = 16) {
+function vanish(r: Rect, id: string, cap = false) {
   const host = document.getElementById('ghosts');
   if (!host) return;
+  /* 空壳：一扇空的光面窗口，带这个部件的颜色和圆心（胶囊是胶囊的样子：全圆角，光在左端） */
   const g = document.createElement('div');
-  g.className = 'ghost ll-sky';
+  g.className = 'ghost ll-lit' + (cap ? ' ghost-cap' : '');
+  const lit = getDef(id)?.lit;
+  if (lit) {
+    g.style.setProperty('--ll-lit-hue', lit.hue);
+    if (!cap) {
+      g.style.setProperty('--ll-lit-x', lit.x);
+      g.style.setProperty('--ll-lit-y', lit.y);
+    }
+  }
+  const el = (cls: string, tag = 'i') => {
+    const n = document.createElement(tag);
+    n.className = cls;
+    n.setAttribute('aria-hidden', 'true');
+    return n;
+  };
+  const glow = el('ll-lit-glow', 'span');
+  glow.append(el('ll-lit-o1'), el('ll-lit-o2'));
+  g.append(glow, el('ll-lit-grain'), el('ll-lit-line'));
   Object.assign(g.style, {
     left: r.left + 'px',
     top: r.top + 'px',
     width: r.width + 'px',
     height: r.height + 'px',
-    borderRadius: rad + 'px',
+    borderRadius: cap ? '999px' : 'var(--ll-radius-lit)',
   });
   host.append(g);
   const a = g.animate(
@@ -340,10 +359,10 @@ export function relayout(mutate: (() => void) | null, opts: RelayoutOpts = {}): 
         morph(isNow ? 640 : 560, (dur) =>
           morphWidget(id, bFaces!.get(id + ':card')!, bc, f!, to, { dur, faceTarget: to === ap }),
         );
-      } else vanish(bc);
+      } else vanish(bc, id);
     }
     if (!bp && ap && !bc) appear(e.capBtn);
-    else if (bp && !ap && !ac) vanish(bp, 999);
+    else if (bp && !ap && !ac) vanish(bp, id, true);
   }
   if (mdur && !opts.flipDur) {
     /* 有形变：其他卡片让位的时长改成形变的最长时长（Motion 的 layout 动画在下一帧才读时长） */
@@ -471,10 +490,8 @@ export function flashWidget(id: string, kind: 'stream' | 'error') {
   if (desk.get().full?.id === id && kind === 'error') targets.push(fsFace.card);
   for (const t of targets) {
     if (kind === 'error') pulse(t);
-    /* 有新消息：桌面上的光面卡片光亮一下（全屏打开期间不放：桌面上的被暗层盖着，攒到退出后再亮就成了迟到的）；缩成胶囊时仍是绕边一圈的流光（胶囊下一步换底） */
-    else if (t === f.card) {
-      if (!edgeSkip(t!)) litFlash(t);
-    } else edgeRun(t);
+    /* 有新消息：桌面上的光面（卡片、缩成胶囊时的胶囊）光亮一下（全屏打开期间不放：桌面上的被暗层盖着，攒到退出后再亮就成了迟到的） */
+    else if (t && !edgeSkip(t)) litFlash(t);
   }
 }
 hooks.flash = flashWidget;
@@ -607,7 +624,7 @@ export function removeWidget(id: string) {
       right: r.right,
       bottom: r.bottom,
     });
-    if (motionOn()) vanish(rectOf(r));
+    if (motionOn()) vanish(rectOf(r), id);
   }
   relayout(
     () => {

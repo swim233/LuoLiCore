@@ -6,7 +6,6 @@ import { env } from '@luoli/ui/env';
 import { IconGrip, IconMin, IconRestore } from '@luoli/ui/icons';
 import { LitLayers } from '@luoli/ui/lit';
 import { SLOW } from '../lib/debug';
-import { MiniSky } from '../components/MiniSky';
 import { CardIconMax, CardIconMin } from '../components/icons';
 import {
   desk,
@@ -43,9 +42,10 @@ interface Props {
 }
 
 /* 部件的外壳：.w 负责位置（Motion 的 layout 动画：其他卡片让位；让位动画走的时候 .w 带 data-flip，样式见 app.css 末尾），.w-card 负责外观（入场、晃动）。
-   桌面上的卡片（桌面、「此刻」浮起、窄屏的灵动岛）是光面（库的 .ll-lit，光和抖动两层由 <LitLayers /> 渲染，颜色和圆心来自部件的定义 def.lit），
-   全屏窗口仍是夜空窗口（.ll-sky，下一步换）。部件的内容（.w-body，里面是窗格）铺满整块，标题栏（.w-head）浮在最上面；
-   四周的细线（.w-vig，光面是库的 .ll-lit-line，夜空窗口是 .ll-sky-vig）画在窗格的模糊上面、浮层下面，不跟着被糊开（层次见 @luoli/ui 的 scroll/pane.css、Pane.tsx） */
+   所有的窗口（桌面上的卡片、「此刻」浮起、窄屏的灵动岛、全屏）都是光面（库的 .ll-lit，光和抖动两层由 <LitLayers /> 渲染，颜色和圆心来自部件的定义 def.lit）。
+   全屏窗口的光按窗口放大（app.css 里 --ll-lit-scale）；全屏窗口没有入场、退场，按钮一直显示。
+   部件的内容（.w-body，里面是窗格）铺满整块，标题栏（.w-head）浮在最上面；
+   四周的细线（.w-vig，库的 .ll-lit-line）画在窗格的模糊上面、浮层下面，不跟着被糊开（层次见 @luoli/ui 的 scroll/pane.css、Pane.tsx） */
 export const WidgetWindow = memo(function WidgetWindow({
   id,
   variant,
@@ -74,9 +74,9 @@ export const WidgetWindow = memo(function WidgetWindow({
     .filter(Boolean)
     .join(' ');
   const sub = def.sub ? def.sub() : '';
-  const lit = !full;
-  /* 入场、退场的鼠标和焦点处理挂在 .w（不动的外层）上，不挂在 .w-card 上：入场时卡片上移 2 像素，挂在卡片上的话，鼠标停在卡片最下面那 1～2 像素时，卡片一上移鼠标就出去了，退场落回来又进来，来回抖 */
-  const lh = lit ? litHandlers() : null;
+  /* 入场、退场的鼠标和焦点处理挂在 .w（不动的外层）上，不挂在 .w-card 上：入场时卡片上移 2 像素，挂在卡片上的话，鼠标停在卡片最下面那 1～2 像素时，卡片一上移鼠标就出去了，退场落回来又进来，来回抖。
+     全屏窗口没有入场、退场 */
+  const lh = full ? null : litHandlers();
 
   /* 「此刻」浮起、灵动岛：放到该在的位置（量位置，要在画出来之前） */
   useLayoutEffect(() => {
@@ -116,20 +116,16 @@ export const WidgetWindow = memo(function WidgetWindow({
         openFull(id);
       }}
     >
-      {lit ? (
-        <i className="w-dot" aria-hidden="true" />
-      ) : (
-        <span className="w-icon">{def.icon}</span>
-      )}
+      <i className="w-dot" aria-hidden="true" />
       <h2 className="w-title">{def.name}</h2>
       {fresh && !full && (
         <Badge tone="accent" className="w-new">
           新
         </Badge>
       )}
-      <span className={'w-sub' + (lit ? ' w-q' : '')}>{sub}</span>
+      <span className="w-sub w-q">{sub}</span>
       <div className="w-btns">
-        {lit ? (
+        {!full ? (
           <>
             <IconButton
               className="w-ib"
@@ -192,26 +188,20 @@ export const WidgetWindow = memo(function WidgetWindow({
   };
   const body = (
     <div
-      className={'w-card ' + (lit ? 'll-lit' : 'll-sky')}
+      className="w-card ll-lit"
       ref={cardRef}
-      style={
-        {
-          ...(lit ? litVars : null),
-          ...(ad != null ? { '--ad': ad + 'ms' } : null),
-        } as CSSProperties
-      }
+      style={{ ...litVars, ...(ad != null ? { '--ad': ad + 'ms' } : null) } as CSSProperties}
       onPointerDown={(ev) => {
         if (!full) dragStart(ev, id, 'card');
       }}
     >
-      {lit && <LitLayers />}
-      {full && def.sky && <MiniSky n={48} />}
+      <LitLayers />
       <i className="ll-edge" />
       {head}
       <div className="w-body">
         <def.View mode={full ? 'full' : 'normal'} params={params || {}} handle={def._h!} />
       </div>
-      <i className={'w-vig ' + (lit ? 'll-lit-line' : 'll-sky-vig')} aria-hidden="true" />
+      <i className="w-vig ll-lit-line" aria-hidden="true" />
       {arr}
     </div>
   );

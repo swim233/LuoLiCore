@@ -39,8 +39,6 @@ export interface WidgetDef {
   /** 18×18 的线条图标 */
   icon: ReactNode;
   defaultSize: SizeKey;
-  /** 自带夜空（「此刻」）：全屏窗口的背景是一层小星空（桌面上的卡片是光面，没有星空） */
-  sky?: boolean;
   /** 光面：部件色、两团光的圆心（百分比，相对卡片）、大的一团挪一个来回的秒数和延迟（各部件错开，延迟为负是从中途开始） */
   lit: LitSpec;
   /** 这些总线事件会让缩略文字（thumb、sub）重算；另外每 30 秒重算一次 */

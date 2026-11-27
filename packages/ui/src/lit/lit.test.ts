@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as lit from './index';
 import { GRAIN_ALPHA_MAX, GRAIN_SIZE, grainCssSize, grainPixels, startLitGrain } from './grain';
 import { litFlash } from './flash';
+import { setMotionMode } from '../motion';
 
 /* 这个文件在没有 window 的环境里 import 入口，能 import 进来就说明入口加载时不碰 DOM。 */
 afterEach(() => vi.unstubAllGlobals());
@@ -150,17 +151,21 @@ describe('startLitGrain', () => {
 describe('litFlash', () => {
   function host() {
     const attrs = new Set<string>();
-    const handlers: ((e: Event) => void)[] = [];
+    const handlers: [string, (e: Event) => void][] = [];
     return {
       attrs,
       handlers,
       offsetWidth: 0,
       removeAttribute: (n: string) => void attrs.delete(n),
       setAttribute: (n: string) => void attrs.add(n),
-      addEventListener: (_: string, fn: (e: Event) => void) => handlers.push(fn),
-      removeEventListener: (_: string, fn: (e: Event) => void) => {
-        const i = handlers.indexOf(fn);
+      addEventListener: (t: string, fn: (e: Event) => void) => handlers.push([t, fn]),
+      removeEventListener: (t: string, fn: (e: Event) => void) => {
+        const i = handlers.findIndex((h) => h[0] === t && h[1] === fn);
         if (i >= 0) handlers.splice(i, 1);
+      },
+      fire(t: string, name: string) {
+        for (const [ht, fn] of [...handlers])
+          if (ht === t) fn({ animationName: name } as unknown as Event);
       },
     };
   }
@@ -168,10 +173,30 @@ describe('litFlash', () => {
     const el = host();
     litFlash(el as unknown as Element);
     expect(el.attrs.has('data-lit-flash')).toBe(true);
-    el.handlers[0]({ animationName: 'll-lit-drift-a' } as unknown as Event);
+    el.fire('animationend', 'll-lit-drift-a');
     expect(el.attrs.has('data-lit-flash')).toBe(true);
-    el.handlers[0]({ animationName: 'll-lit-flash' } as unknown as Event);
+    el.fire('animationend', 'll-lit-flash');
     expect(el.attrs.has('data-lit-flash')).toBe(false);
     expect(el.handlers).toHaveLength(0);
+  });
+  it('放到一半被取消（animationcancel，关掉动画开关时）也去掉属性、摘掉监听，之后没有东西再补放', () => {
+    const el = host();
+    litFlash(el as unknown as Element);
+    el.fire('animationcancel', 'll-lit-drift-b');
+    expect(el.attrs.has('data-lit-flash')).toBe(true);
+    el.fire('animationcancel', 'll-lit-flash');
+    expect(el.attrs.has('data-lit-flash')).toBe(false);
+    expect(el.handlers).toHaveLength(0);
+  });
+  it('动画关着时调它什么也不做，不留属性、不挂监听', () => {
+    setMotionMode('off');
+    try {
+      const el = host();
+      litFlash(el as unknown as Element);
+      expect(el.attrs.has('data-lit-flash')).toBe(false);
+      expect(el.handlers).toHaveLength(0);
+    } finally {
+      setMotionMode('system');
+    }
   });
 });

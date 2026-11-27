@@ -1,64 +1,12 @@
-import { SKY_DOTS, SKY_H, SKY_TILES, SKY_W } from '@luoli/ui/sky-stars';
-
-/* 气泡里「预先糊好」的星空。窗口里那层更深更密的星空（两张星点贴图）归组件库：库的 startSkyStars()（@luoli/ui/sky-stars）启动时画好，
-   写进 :root 的 --ll-sky-stars-a、--ll-sky-stars-b，夜空窗口（.ll-sky）的底用它们；星点的位置、两张贴图的大小和起点（SKY_DOTS、SKY_W、SKY_H、SKY_TILES）也从库里引，
-   这里只管「把这两张星点贴图各糊一份」这一做法。
-
-   气泡的毛玻璃用实时模糊（lib/glass.ts），气泡自己 backdrop-filter，不需要糊好的星空。「预先糊好」那一做法用的星空在这里画：同样这两张星点贴图各糊一份，
-   气泡里垫的一层背景（app.css 的 .bubble-sky）用它们代替清楚的星点。这一整套（糊贴图、读颜色、写样式规则，一次约 15～20 毫秒，
-   大头是读颜色和写样式表引起的整页样式重算）只在用得到时做（ensureBubbleSky）：页面启动后等主线程空下来时备好一次（warmBubbleSky，
-   会话窗口里列表和时间线整层淡入淡出时气泡要暂时按「预先糊好」画，不备好的话第一次开会话那一下要现糊，出一次长任务），
-   备好之前就有垫层挂上（开发模式里切过去）时，由挂上的那一刻（components/bubble-sky.ts 调）现做。
-   贴图是平铺的，糊的时候要把它平铺着画（上下左右各一份）再取中间一块，接缝才是连续的。
-   糊开以后没有细节，所以只画原来的 1/4 大小（背景铺的时候放大回去，放大一张糊开的图看不出来），模糊半径跟着缩小（20 像素 → 5 像素）：
-   图只有 1～2 KB，画起来不到一毫秒，也不随 DPR 变（库里的星点贴图 DPR 变了重画，糊好的这两张不用重画）。
-   平铺只需要在四周多画模糊半径四倍的一圈（再远的星点对中间那一块没有影响），不用真的画 3×3 整份。
-   这层背景写成一条样式规则放在自己的 <style id="bubble-sky-rule"> 里（skyRule），不放在 app.css：图和颜色都直接写在 background-image 里，没有 var()。
-   气泡滚动时每帧要改这层的位移，样式每次重算，background-image 里要是有 var()，每次都得把整个值（含图片）重新代入、重新解析，
-   十几个气泡每帧多花 1 毫秒多；写成字面的值就只剩位置和大小那几个短的 var()。颜色取自 app.css 里窗口背景用的那几个变量 */
-/** 糊好的贴图和库里的两张星点贴图一一对应；模糊半径（CSS 像素，和实时的 blur(20px) 一样）；画的时候缩小到几分之一 */
-const SKY_BLUR = 20;
-const SKY_SCALE = 0.25;
-
-/* 糊好的贴图：星点画在 (w + 2m) × (h + 2m) 的画布上，四周各多画一圈邻居（平铺），整张糊开，再取中间 w × h 那一块 */
-function blurredTile(w: number, h: number) {
-  const cw = Math.max(1, Math.round(w * SKY_SCALE)),
-    ch = Math.max(1, Math.round(h * SKY_SCALE));
-  const sigma = SKY_BLUR * SKY_SCALE;
-  const m = Math.ceil(sigma * 4);
-  const big = document.createElement('canvas');
-  big.width = cw + 2 * m;
-  big.height = ch + 2 * m;
-  const g = big.getContext('2d');
-  const out = document.createElement('canvas');
-  out.width = cw;
-  out.height = ch;
-  const o = out.getContext('2d');
-  if (!g || !o || !('filter' in o)) return 'none';
-  g.fillStyle = '#fff';
-  for (let i = -1; i <= 1; i++)
-    for (let j = -1; j <= 1; j++) {
-      g.save();
-      g.translate(m + i * cw, m + j * ch);
-      g.scale(cw / SKY_W, ch / SKY_H);
-      for (const d of SKY_DOTS) {
-        g.globalAlpha = d.a;
-        g.beginPath();
-        g.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
-    }
-  o.filter = `blur(${sigma}px)`;
-  o.drawImage(big, -m, -m);
-  return `url(${out.toDataURL('image/png')})`;
-}
-let skyTiles: string[] | null = null;
-/** 糊好的贴图（画一次，之后一直用）；画不出来就是一层透明的 */
-const blurredTiles = () =>
-  (skyTiles ??= SKY_TILES.map(([, w, h]) => blurredTile(w, h)).map((u) =>
-    u === 'none' ? 'linear-gradient(transparent, transparent)' : u,
-  ));
+/* 气泡里「预先糊好」的背景。
+   气泡的毛玻璃用实时模糊（lib/glass.ts），气泡自己 backdrop-filter: blur(20px) saturate(1.3)，不需要这个文件。「预先糊好」那一做法在气泡里垫一层背景（app.css 的 .bubble-sky），
+   这层背景要和实时模糊出来的样子接得上：气泡后面是窗口的光面（.ll-lit），也就是平的底色加上两团光（.ll-lit-glow 里的 .ll-lit-o1、.ll-lit-o2），再盖一层极淡的抖动；
+   抖动糊开以后没有细节，两团光本来就是柔的，糊开几乎看不出变化，所以垫的这层直接画「底色加两团光」就行，不用真的糊。
+   做法：气泡挂上时（components/bubble-sky.ts）量这个窗口里两团光此刻的位置、大小、不透明度，把它们画成两层径向渐变，底色是窗口的底色，颜色都先做 saturate(1.3)
+   （实时模糊的 backdrop-filter 带着 saturate；颜色的叠加对 (r, g, b) 是线性的，先对各层做 saturate 再叠，和先叠再整体 saturate 一样，这样不用给每个气泡一个 filter）。
+   光在慢慢挪（十来秒一个来回），垫的这层只在整层淡入淡出的 0.26 秒里用，取挂上那一刻的样子就行，不逐帧跟。
+   样式直接写在这层自己身上（行内），图和颜色都是字面的值，没有 var()：气泡滚动时每帧要改这层的位移（--sk-x、--sk-y），样式每次重算，
+   background-image 里要是有 var()，每次都得把整个值重新代入、重新解析；写成字面的值就只剩位置里那两个短的 var()。 */
 
 /** saturate(s) 的 3×3 矩阵（W3C filter effects 规范里的那个），按行排：[R' ← R G B, G' ← R G B, B' ← R G B] */
 export function saturateMatrix(s: number): number[] {
@@ -75,80 +23,147 @@ export function saturateMatrix(s: number): number[] {
   ];
 }
 const SKY_SATURATE = 1.3;
-/* 一个颜色做 saturate：就是把 (r, g, b) 乘上上面的矩阵，写成 CSS 的相对颜色（透明度不变）。
-   颜色的叠加对 (r, g, b) 是线性的，所以先对各层的颜色做 saturate、再叠起来，和先叠起来再整体 saturate 一样（实时模糊的 backdrop-filter 就是后者）；
-   这样不用给每个气泡一个 filter。星点是白的，矩阵不改它 */
-function saturated(color: string, alpha: boolean) {
-  const m = saturateMatrix(SKY_SATURATE).map((n) => n.toFixed(4));
-  const ch = (i: number) => `calc(r * ${m[i]} + g * ${m[i + 1]} + b * ${m[i + 2]})`;
-  return `rgb(from ${color} ${ch(0)} ${ch(3)} ${ch(6)}${alpha ? ' / alpha' : ''})`;
-}
-/* 气泡里垫的星空（.bubble-sky）的背景：和窗口的 --ll-sky-bg 同一套（压暗层、两层星点、左上一团紫、右下一团蓝、底色），星点换成糊好的两张，
-   颜色整体 saturate(1.3)。窗口里的星空和光晕是按窗口的大小铺的，所以每一层都按窗口的大小铺、按「窗口的左上角相对这个气泡的
-   左上角」（--sk-x、--sk-y，窗口的大小是 --sk-w、--sk-h，components/bubble-sky.ts 写在这一层自己身上）挪。
-   CSS 还没有加载好、读不到颜色时返回空（ensureBubbleSky 下次再试） */
-function skyRule() {
-  const cs = getComputedStyle(document.documentElement);
-  const v = (name: string) => cs.getPropertyValue(name).trim();
-  const [base, dark, glowA, glowB] = [
-    '--ll-sky-base',
-    '--ll-sky-shade',
-    '--ll-sky-glow-a',
-    '--ll-sky-glow-b',
-  ].map(v);
-  if (!base || !dark || !glowA || !glowB) return '';
-  const d = saturated(dark, true);
-  const [a, b] = blurredTiles();
-  const [ta, tb] = SKY_TILES;
-  const images = [
-    `linear-gradient(${d}, ${d})`,
-    a,
-    b,
-    `radial-gradient(520px 320px at 25% 0%, ${saturated(glowA, true)}, transparent 70%)`,
-    `radial-gradient(420px 320px at 100% 100%, ${saturated(glowB, true)}, transparent 70%)`,
-  ];
-  const at = (ox: number, oy: number) => `calc(var(--sk-x) + ${ox}px) calc(var(--sk-y) + ${oy}px)`;
-  const positions = [
-    '0 0',
-    at(ta[3], ta[4]),
-    at(tb[3], tb[4]),
-    'var(--sk-x) var(--sk-y)',
-    'var(--sk-x) var(--sk-y)',
-  ];
-  const sizes = [
-    '100% 100%',
-    `${ta[1]}px ${ta[2]}px`,
-    `${tb[1]}px ${tb[2]}px`,
-    'var(--sk-w) var(--sk-h)',
-    'var(--sk-w) var(--sk-h)',
-  ];
-  return `.bubble-sky{background-color:${saturated(base, false)};background-image:${images.join(',')};background-position:${positions.join(',')};background-size:${sizes.join(',')};background-repeat:no-repeat,repeat,repeat,no-repeat,no-repeat}`;
+export type RGB = [number, number, number];
+const clamp255 = (v: number) => Math.max(0, Math.min(255, v));
+/** 一个颜色做 saturate */
+export function saturate(c: RGB, s = SKY_SATURATE): RGB {
+  const m = saturateMatrix(s);
+  return [0, 3, 6].map((i) => clamp255(m[i] * c[0] + m[i + 1] * c[1] + m[i + 2] * c[2])) as RGB;
 }
 
-/* 「预先糊好」的气泡里垫的那层星空的样式规则：第一次有这样的气泡挂上时写（糊贴图、读颜色），写成功了就一直留着，不随 DPR 变。
-   读不到颜色（样式表还没加载好）时没写成，下一个气泡挂上时再试。返回有没有这条规则 */
-let skyStyle: HTMLStyleElement | null = null;
-export function ensureBubbleSky(): boolean {
-  if (skyStyle) return true;
-  const rule = skyRule();
-  if (!rule) return false;
-  skyStyle = document.createElement('style');
-  skyStyle.id = 'bubble-sky-rule';
-  skyStyle.textContent = rule;
-  document.head.append(skyStyle);
-  return true;
+/** 一团光的浓度（相对圆心，每 10% 一档），和库的 surfaces/lit.css 里 .ll-lit-glow > i 的渐变一致：圆心 44%，往外按 (1 − r²)² 落到 0 */
+const GLOW_STOPS = [44, 43.1, 40.6, 36.4, 31, 24.8, 18, 11.4, 5.7, 1.6, 0];
+
+/** 窗口里的一团光，位置、大小是窗口排版的像素（相对窗口左上角），alpha 是整团的不透明度（光层的 × 这一团自己的） */
+export interface LitOrb {
+  cx: number;
+  cy: number;
+  d: number;
+  alpha: number;
+  rgb: RGB;
+}
+export interface LitSkyStyle {
+  color: string;
+  image: string;
+  size: string;
+  position: string;
+  repeat: string;
+}
+const n2 = (v: number) => String(Math.round(v * 100) / 100);
+const rgbStr = (c: RGB) => `${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}`;
+
+/** 照光面画一层背景：底色，加每团光一层径向渐变（后面的盖在前面的上面，和窗口里的先后一致）。位置里的 --sk-x、--sk-y 是「窗口的左上角相对这个气泡的左上角」 */
+export function litSkyStyle(base: RGB, orbs: LitOrb[]): LitSkyStyle {
+  const top = [...orbs].reverse();
+  const image = top.map((o) => {
+    const c = saturate(o.rgb);
+    const stops = GLOW_STOPS.map(
+      (p, i) => `rgba(${rgbStr(c)}, ${((p / 100) * o.alpha).toFixed(4)}) ${i * 10}%`,
+    );
+    return `radial-gradient(closest-side, ${stops.join(', ')})`;
+  });
+  return {
+    color: `rgb(${rgbStr(saturate(base))})`,
+    image: image.join(', '),
+    size: top.map((o) => `${n2(o.d)}px ${n2(o.d)}px`).join(', '),
+    position: top
+      .map(
+        (o) =>
+          `calc(var(--sk-x) + ${n2(o.cx - o.d / 2)}px) calc(var(--sk-y) + ${n2(o.cy - o.d / 2)}px)`,
+      )
+      .join(', '),
+    repeat: 'no-repeat',
+  };
 }
 
-/* 页面启动后，等主线程空闲时备好「预先糊好」的星空（ensureBubbleSky 一次约 15～20 毫秒，不能挡在第一次开会话那一下，也不能拖慢首屏）。
-   先等 1 秒，让首屏的入场过去；之后用 requestIdleCallback（最多再等 3 秒，到时不管空不空都做），没有它的浏览器就直接在这个定时器里做。
-   不要求这一段空闲有多长：页面上一直有动画时每帧的空档只有十来毫秒，要求够长就永远排不上；多出来的那一点（一两帧）发生在启动 1 秒之后、只有一次。
-   备好之前气泡先挂上了也没关系，ensureBubbleSky 谁先调谁做，做过就不再做 */
-const WARM_DELAY = 1000;
-const WARM_TIMEOUT = 3000;
-export function warmBubbleSky() {
-  setTimeout(() => {
-    if (typeof requestIdleCallback === 'function')
-      requestIdleCallback(() => void ensureBubbleSky(), { timeout: WARM_TIMEOUT });
-    else void ensureBubbleSky();
-  }, WARM_DELAY);
+/* 颜色字符串（getComputedStyle 给的 rgb()、color(srgb …)、注册成 <color> 的变量）取 (r, g, b)；认不出返回 null */
+export function parseRGB(str: string): RGB | null {
+  const s = str.trim();
+  let m = /^rgba?\(([^)]+)\)/.exec(s);
+  if (m) {
+    const p = m[1]
+      .split(/[\s,/]+/)
+      .filter(Boolean)
+      .map(Number);
+    return p.length >= 3 && p.slice(0, 3).every(Number.isFinite) ? [p[0], p[1], p[2]] : null;
+  }
+  m = /^color\(srgb\s+([^)]+)\)/.exec(s);
+  if (m) {
+    const p = m[1]
+      .split(/[\s/]+/)
+      .filter(Boolean)
+      .map(Number);
+    return p.length >= 3 && p.slice(0, 3).every(Number.isFinite)
+      ? [p[0] * 255, p[1] * 255, p[2] * 255]
+      : null;
+  }
+  m = /^#([0-9a-f]{6})$/i.exec(s);
+  if (m) return [0, 2, 4].map((i) => parseInt(m![1].slice(i, i + 2), 16)) as RGB;
+  return null;
+}
+/** 两个颜色按比例混（a 占 t），和库里小的一团光的颜色（--ll-lit-hue 掺 38% 的白）同一个算法 */
+export const mixRGB = (a: RGB, b: RGB, t: number): RGB => [
+  a[0] * t + b[0] * (1 - t),
+  a[1] * t + b[1] * (1 - t),
+  a[2] * t + b[2] * (1 - t),
+];
+
+/** 整层光从放大 from 倍换成放大 to 倍（以 (ox, oy) 为不动点）以后，一团光在哪里、多大：入场、退场的过渡还没走完时，垫的这层直接画走完以后的样子 */
+export function retarget(o: LitOrb, from: number, to: number, ox: number, oy: number): LitOrb {
+  const k = from > 0 ? to / from : 1;
+  return { ...o, cx: ox + (o.cx - ox) * k, cy: oy + (o.cy - oy) * k, d: o.d * k };
+}
+
+const BASE_FALLBACK: RGB = [15, 20, 50];
+/** 读窗口（.w-card.ll-lit）此刻的样子，给 litSkyStyle 用：底色、光的颜色、两团光现在在哪里（取它们的屏幕矩形，除掉窗口自己的缩放）。读不出光时只有底色 */
+export function readLitSky(card: HTMLElement): LitSkyStyle | null {
+  const cs = getComputedStyle(card);
+  const base =
+    parseRGB(getComputedStyle(document.documentElement).getPropertyValue('--ll-lit-base')) ??
+    BASE_FALLBACK;
+  const glow = card.querySelector<HTMLElement>(':scope > .ll-lit-glow');
+  const hue = parseRGB(cs.getPropertyValue('--ll-lit-hue'));
+  const cr = card.getBoundingClientRect();
+  if (!glow || !hue || card.offsetWidth < 1 || card.offsetHeight < 1) return litSkyStyle(base, []);
+  const kx = cr.width / card.offsetWidth,
+    ky = cr.height / card.offsetHeight;
+  /* 入场、退场的过渡（光涨开、变亮，1 秒上下）可能还在走：垫的这层只用 0.26 秒，之后换回实时的，实时的那层已经走得更远了；
+     所以画走完以后的样子（入场：放大 --ll-lit-grow 倍、亮度到上限；否则放大 1 倍、平时的亮度）。亮一下是一段动画，不好预测，那时按此刻的样子 */
+  const gcs = getComputedStyle(glow);
+  const root = getComputedStyle(document.documentElement);
+  const tok = (name: string, dflt: number) => {
+    const v = parseFloat(root.getPropertyValue(name));
+    return Number.isFinite(v) ? v : dflt;
+  };
+  const settle = !card.hasAttribute('data-lit-flash');
+  const entered = card.hasAttribute('data-lit-in');
+  const nowScale = new DOMMatrix(gcs.transform === 'none' ? undefined : gcs.transform).a || 1;
+  const toScale = settle ? (entered ? tok('--ll-lit-grow', 1.5) : 1) : nowScale;
+  const layerAlpha = settle
+    ? tok('--ll-lit-bright', 0.25) * (entered ? 1 : tok('--ll-lit-rest', 0.6))
+    : parseFloat(gcs.opacity);
+  const [ox, oy] = gcs.transformOrigin.split(' ').map(parseFloat);
+  const orbs: LitOrb[] = [];
+  for (const [cls, rgb] of [
+    ['ll-lit-o1', hue],
+    ['ll-lit-o2', mixRGB(hue, [255, 255, 255], 0.62)],
+  ] as const) {
+    const el = glow.querySelector<HTMLElement>(':scope > .' + cls);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    const own = parseFloat(getComputedStyle(el).opacity);
+    const alpha = layerAlpha * own;
+    if (!(alpha > 0) || r.width < 1) continue;
+    const orb: LitOrb = {
+      cx: (r.left + r.width / 2 - cr.left) / kx,
+      cy: (r.top + r.height / 2 - cr.top) / ky,
+      d: r.width / kx,
+      alpha,
+      rgb,
+    };
+    orbs.push(
+      Number.isFinite(ox) && Number.isFinite(oy) ? retarget(orb, nowScale, toScale, ox, oy) : orb,
+    );
+  }
+  return litSkyStyle(base, orbs);
 }

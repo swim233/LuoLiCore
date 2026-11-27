@@ -1,7 +1,5 @@
 import { fpsMeter } from './lib/fps';
 import { startLitGrain } from '@luoli/ui/lit';
-import { startSkyStars } from '@luoli/ui/sky-stars';
-import { warmBubbleSky } from './lib/winSky';
 import { motionOn } from '@luoli/ui/motion';
 import { prefs } from './lib/prefs';
 import { installDraftGuard } from './model/drafts';
@@ -33,11 +31,8 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
     r.classList.toggle('still', !motionOn());
   }
   fpsMeter.set(prefs.get().fps);
-  startSkyStars();
   // 桌面卡片的光面：抖动的噪点贴图，写进 --ll-lit-grain，按 devicePixelRatio 铺成和屏幕像素一比一
   startLitGrain();
-  // 气泡的毛玻璃用实时模糊，但会话窗口里整层淡入淡出时要暂时用「预先糊好」的星空：启动后等页面空闲时先糊好（约 15～20 毫秒），不留到第一次开会话那一下
-  warmBubbleSky();
   getSource().start();
   registerWidget(NOW_DEF);
   registerWidget(SESSIONS_DEF);

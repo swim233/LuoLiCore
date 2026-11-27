@@ -218,7 +218,6 @@ export const NOW_DEF: WidgetDef = {
   icon: IconNow,
   defaultSize: '2x2',
   lit: { hue: '#9fb0ff', x: '4%', y: '104%', period: '11s', delay: '0s' },
-  sky: true,
   refreshOn: ['status'],
   init(w) {
     /* 有人触发洛璃（等待合并，或者不等待、直接开始的回复；任务到点也一样，Telegram 里它先有等待合并）：「此刻」自动展开成浮窗，

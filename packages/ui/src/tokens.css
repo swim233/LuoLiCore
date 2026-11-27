@@ -87,8 +87,10 @@
        入场时细线换成这一种颜色，写了 var(--ll-lit-hue) 的变量只能写在窗口那一层里（写在这里会按根元素的颜色算），所以细线的入场样子在 lit.css 里 */
     --ll-lit-base: #0f1432; /* 底色：平的，不用渐变（渐变自己也会分级） */
     --ll-lit-shadow: 0 20px 44px rgba(0, 0, 0, 0.42);
-    --ll-lit-line:
-      inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05); /* 四周的细线 */
+    /* 四周的细线：上沿那一道、一圈（形变的外框画边线时取一圈的颜色），合起来是 --ll-lit-line */
+    --ll-lit-line-top: rgba(255, 255, 255, 0.1);
+    --ll-lit-line-ring: rgba(255, 255, 255, 0.05);
+    --ll-lit-line: inset 0 1px 0 var(--ll-lit-line-top), inset 0 0 0 1px var(--ll-lit-line-ring);
     --ll-lit-line-top-in: rgba(255, 255, 255, 0.18); /* 入场时上沿的亮线 */
     --ll-lit-line-hue-in: 40%; /* 入场时那一圈：光的颜色占几成 */
     --ll-lit-bright: 0.25; /* 光的亮度系数：整层不透明度 = 下面两个值乘它 */
