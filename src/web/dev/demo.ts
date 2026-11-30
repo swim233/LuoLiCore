@@ -13,8 +13,11 @@ import { addWidget, nowCtl, relayout, removeWidget } from '../state/actions';
 import { resetLayoutToDefault } from '../state/appearance';
 import { desk, hasDef } from '../state/desk';
 import { toast } from '../state/ui';
-import { WEB_AUTHOR, toggleDemo } from './demo-state';
+import { WEB_AUTHOR, devUi, toggleDemo } from './demo-state';
 import type { Dataset } from './demo-state';
+import { presetHour } from './today-preset';
+import type { TodayPreset } from './today-preset';
+import { devClock } from '../lib/dev-slot';
 import { TODAY_DEF } from '../widgets/today/Today';
 import { chatCur, resetChatState } from '../widgets/chat/chatState';
 import { resetSessState } from '../widgets/sessions/sessionsState';
@@ -359,6 +362,12 @@ export const ACTIONS: Record<string, () => void> = {
     resetLayoutToDefault();
   },
 };
+/* 今日概况换数据档位：固定的每小时回复数和「现在是几点」一起换（汇总推出去以后卡片、胶囊、全屏跟着变），之后模拟的回复再触发时档位不变 */
+export function setTodayPreset(p: TodayPreset) {
+  devUi.set({ today: p });
+  devClock.hour = presetHour(p);
+  server.pushToday();
+}
 export function setData(kind: Dataset) {
   bot.reset();
   resetMockChat();

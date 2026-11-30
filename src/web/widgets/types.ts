@@ -20,8 +20,15 @@ export interface WidgetHandle {
       形变期间看到的是挂上那一刻的画面（桌面上是冻结的副本），数字滚动这类一次性的入场动画要等它结束才开始，用户才看得到整段 */
   afterMorph(fn: () => void): () => void;
 }
+/* 形态：部件在桌面上的样子，按它实际占的格子分两种（外壳在 WidgetWindow 里算，`formOf`）：
+   small 是 1 列 × 1 行，以看为主（主视觉和几行摘要，不滚动）；large 是别的所有档（主视觉在上，下面是能滚动、能操作的内容，按宽高自己排）。
+   看的是排好以后实际占的格子：窗口窄了、列数少了以后被收窄的也照实际的算。全屏视图不分形态。 */
+export type Form = 'small' | 'large';
 export interface ViewProps {
   mode: 'normal' | 'full';
+  /** 形态。只在桌面上的普通视图（mode === 'normal'）里有意义，全屏视图不看它（外壳传 'large'）。
+      同一个值也写在卡片上：.w-card 的 data-form="small" | "large"，样式里按它分；large 的内容怎么排按卡片的宽高查询（容器查询，见 styles/today.css 的写法），不按尺寸的名字 */
+  form: Form;
   params: FullParams;
   handle: WidgetHandle;
 }
@@ -49,6 +56,9 @@ export interface WidgetDef {
   thumb(): ReactNode;
   /** 普通和全屏的标题栏里，标题旁边的小字 */
   sub?(): string;
+  /** 小形态的卡片上，点在不是按钮、链接、输入框的地方就打开这个部件的全屏（鼠标指针跟着变；整理模式里不触发，拖动不算点）。
+      不写就没有这个行为：内容还没按形态改过的部件不能变 */
+  smallOpensFull?: boolean;
   /** 普通（'normal'）或全屏（'full'）的内容。普通视图只在部件以卡片形式显示在桌面上时才存在；全屏视图每次进全屏新建 */
   View: ComponentType<ViewProps>;
 }

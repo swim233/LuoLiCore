@@ -470,6 +470,36 @@ body::before {
     opacity 0.45s ease calc(var(--i, 0) * 55ms + 140ms),
     transform 0.65s var(--ll-lit-ease-in) calc(var(--i, 0) * 55ms + 140ms);
 }
+/* 给内容用的另外两个类（今日概况起，各部件的主视觉照这个写）：
+   - .w-big 大字：大小写在 --fs（默认 92px），入场时缩一点、退场带一点回弹地回去（缩成 1 − (1 − --hs) × --w-hf 倍：--hs 是这块大字「缩小」时缩到的比例，各卡片 0.56～0.74；
+     --w-hf 是力度，0.3 是 demo「缩一点」那一档，大字约缩到九成，各卡片 87%～92%）；用 font-size 过渡，不是 transform（字是清楚的、不糊）；
+   - .w-up 跟着大字上移：入场时往上挪 --up（像素，默认 −20）× --w-hf，大字缩了让出的地方下面的东西补上。
+   入场、退场的时长和曲线同卡片自己的（入场 0.65 秒 --ll-lit-ease-in，退场 0.6 秒 --ll-lit-ease-out，带回弹）。关动画时直接到位（见「动画关掉」一节） */
+.w-card {
+  --w-hf: 0.3;
+}
+.w-big {
+  font-size: var(--fs, 92px);
+  transition: font-size 0.6s var(--ll-lit-ease-out);
+}
+.w-card[data-lit-in] .w-big {
+  font-size: calc(var(--fs, 92px) * (1 - (1 - var(--hs, 0.68)) * var(--w-hf)));
+  transition: font-size 0.65s var(--ll-lit-ease-in);
+}
+.w-up {
+  transition: translate 0.6s var(--ll-lit-ease-out);
+}
+.w-card[data-lit-in] .w-up {
+  translate: 0 calc(var(--up, -20px) * var(--w-hf));
+  transition: translate 0.65s var(--ll-lit-ease-in);
+}
+/* 小形态点卡片进全屏（def.smallOpensFull，WidgetWindow 里的 onCardClick）：鼠标指针是手形；整理模式里不触发，指针照旧 */
+.w-card[data-click-full] {
+  cursor: pointer;
+}
+.arranging .w-card[data-click-full] {
+  cursor: default;
+}
 /* 右上角的按钮：平时看不见，入场时从 0.7 倍长到原大，一个比一个晚 60 毫秒；
    鼠标移到按钮上（键盘走到按钮上也算）：「放大」的两个箭头各往外挪一点，「缩小」的横线收短落下，都带回弹。
    没有鼠标的设备（入场不会发生）上按钮一直在，淡一点 */
@@ -2951,6 +2981,8 @@ body::before {
 .still .w-card.ll-lit,
 .still .w-card .w-q,
 .still .w-card .w-x,
+.still .w-card .w-big,
+.still .w-card .w-up,
 .still .w-card .w-ib,
 .still .w-ib svg path {
   transition: none !important;

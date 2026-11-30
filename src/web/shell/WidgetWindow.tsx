@@ -1,5 +1,10 @@
 import { memo, useLayoutEffect, useRef } from 'react';
-import type { CSSProperties, FocusEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type {
+  CSSProperties,
+  FocusEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import { motion } from 'motion/react';
 import { Badge, Button, IconButton } from '@luoli/ui/controls';
 import { env } from '@luoli/ui/env';
@@ -30,9 +35,19 @@ import { fsFace, setFace } from './faces';
 import { litHandlers } from './lit';
 import { dragStart } from './drag';
 import { positionFloat, positionIsland } from './position';
-import type { FullParams, SizeKey } from '../widgets/types';
+import type { Form, FullParams, SizeKey } from '../widgets/types';
 
 export type Variant = 'desk' | 'float' | 'island' | 'full';
+
+/* 形态（ViewProps.form）：卡片在桌面上排好以后实际占 1 列 × 1 行是 small，别的都是 large。
+   spanOf 已经把占的列数收到实际的列数以内（窗口窄了、列数少了，2×1、通栏也会变成 1 列）。
+   「此刻」浮起、窄屏的灵动岛不占网格的格子，比一格大，按 large；全屏不分形态，也传 large（视图不看它） */
+export function formOf(variant: Variant, span: [number, number]): Form {
+  return variant === 'desk' && span[0] === 1 && span[1] === 1 ? 'small' : 'large';
+}
+/* 小形态的卡片上，这些地方的点击留给它们自己（按钮、链接、输入框……），不当作「点卡片进全屏」 */
+const OWN_CLICK =
+  'button, a, input, textarea, select, label, summary, [role="button"], [role="slider"], [role="switch"], [role="tab"], [contenteditable="true"], .w-head';
 interface Props {
   id: string;
   variant: Variant;
@@ -63,6 +78,8 @@ export const WidgetWindow = memo(function WidgetWindow({
   const ad = useDesk((s) => s.stagger[id]);
   const wrapRef = useRef<HTMLElement | null>(null);
   const [c, r] = spanOf(id, cols);
+  const form = formOf(variant, [c, r]);
+  const downAt = useRef<[number, number] | null>(null);
   const cls = [
     'w',
     id === 'now' && 'now-card',
@@ -186,20 +203,41 @@ export const WidgetWindow = memo(function WidgetWindow({
     '--ll-lit-period': def.lit.period,
     '--ll-lit-delay': def.lit.delay,
   };
+  /* 小形态点卡片进全屏（def.smallOpensFull）：点在按钮、链接、输入框、标题栏以外的地方；整理模式里不触发；
+     按下和松开的位置差出 5 像素算拖动（选字也一样），不算点；样式里 [data-click-full] 让鼠标指针变手形（整理模式里不变） */
+  const opensFull = !full && form === 'small' && !!def.smallOpensFull;
+  const onCardClick = (ev: ReactMouseEvent<HTMLElement>) => {
+    if (desk.get().arranging || ev.button !== 0) return;
+    if ((ev.target as Element).closest(OWN_CLICK)) return;
+    const d = downAt.current;
+    if (d && Math.hypot(ev.clientX - d[0], ev.clientY - d[1]) > 5) return;
+    if (window.getSelection()?.toString()) return;
+    openFull(id);
+  };
   const body = (
     <div
       className="w-card ll-lit"
       ref={cardRef}
+      data-form={full ? undefined : form}
+      data-click-full={opensFull ? '' : undefined}
       style={{ ...litVars, ...(ad != null ? { '--ad': ad + 'ms' } : null) } as CSSProperties}
       onPointerDown={(ev) => {
-        if (!full) dragStart(ev, id, 'card');
+        if (full) return;
+        downAt.current = [ev.clientX, ev.clientY];
+        dragStart(ev, id, 'card');
       }}
+      onClick={opensFull ? onCardClick : undefined}
     >
       <LitLayers />
       <i className="ll-edge" />
       {head}
       <div className="w-body">
-        <def.View mode={full ? 'full' : 'normal'} params={params || {}} handle={def._h!} />
+        <def.View
+          mode={full ? 'full' : 'normal'}
+          form={form}
+          params={params || {}}
+          handle={def._h!}
+        />
       </div>
       <i className="w-vig ll-lit-line" aria-hidden="true" />
       {arr}
