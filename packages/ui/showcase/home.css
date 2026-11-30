@@ -323,13 +323,6 @@
   align-items: center;
   justify-content: space-between;
 }
-/* 库的下拉选择触发钮里那一行字，行高等于字号又裁掉溢出，模型名里 p、y、g 的下伸笔画会被切掉一截：
-   往下让出 3 像素（内边距加同样大的负外边距），裁的范围多 3 像素、占的位置不变（不放宽行高：下拉「长开」时钮上的字会跳） */
-.sp-form .ll-dd-main,
-.sp-form .ll-dd-main > span {
-  padding-bottom: 3px;
-  margin-bottom: -3px;
-}
 .sp-burst {
   position: relative;
   display: grid;

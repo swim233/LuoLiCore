@@ -200,6 +200,19 @@ describe('提示条、空状态、骨架条', () => {
     expect(html(h(Empty, { flat: true }, '今天还没有回复'))).toContain('data-flat=""');
     expect(html(h(Empty, { flat: false }, 'x'))).not.toContain('data-flat');
   });
+  it('Empty：有标题、有按钮、没有说明时根上写 data-bare（说明是 null、undefined、布尔值、空字符串都算没有）；有说明、没有标题、没有按钮时不写', () => {
+    const btn = h(Button, { size: 'sm' }, '重试');
+    for (const none of [undefined, null, false, true, '', ['', null]])
+      expect(html(h(Empty, { title: '没取到', action: btn }, none))).toContain('data-bare=""');
+    expect(html(h(Empty, { title: '没取到', action: btn }))).toContain('data-bare=""');
+    expect(html(h(Empty, { title: '没取到', action: btn }, '请求超时'))).not.toContain('data-bare');
+    expect(
+      html(h(Empty, { title: '没取到', action: btn }, h('div', null, '请求超时'))),
+    ).not.toContain('data-bare');
+    expect(html(h(Empty, { action: btn }))).not.toContain('data-bare');
+    expect(html(h(Empty, { title: '加载中…' }))).not.toContain('data-bare');
+    expect(html(h(Empty, { title: '没取到', action: btn, flat: true }))).toContain('data-bare=""');
+  });
   it('Skeleton：是装饰（aria-hidden），不写形状是一条线，block 写 data-shape', () => {
     expect(html(h(Skeleton))).toBe('<span class="ll-skel" aria-hidden="true"></span>');
     const out = html(h(Skeleton, { shape: 'block', style: { height: 120 } }));

@@ -1,5 +1,10 @@
-/* 空状态 .ll-empty：居中的一块，标题（.ll-empty-title，可没有）、说明、可带一个按钮（直接放在里面的 .ll-btn）。
-   data-flat：没有外边距和内边距。在列表里上下居中（margin-block: auto）之类是布局，由用的地方定。 */
+/* 空状态 .ll-empty：居中的一块，标题（.ll-empty-title，可没有）、说明、可带一个按钮（直接放在里面的 .ll-btn，Empty 的 action）。
+   data-flat：没有外边距和内边距。在列表里上下居中（margin-block: auto）之类是布局，由用的地方定。
+   按钮写成块级（display: flex，宽度按内容 width: fit-content，左右外边距 auto 居中），所以不论说明是直接写的文字（行内）还是 <div> 之类的块，
+   按钮都在说明下面单独一行、居中、离说明 8 像素（--ll-space-8）。块级按钮的上外边距会和上一个块的下外边距合并成较大的那个：
+   标题和按钮之间隔着说明时不受影响（说明的行或块把它们隔开）；有标题、没有说明时标题紧挨着按钮，不处理的话只剩 8 像素，
+   所以 Empty 在这种情形下给根写 data-bare，间距留 12 像素（标题的 4 像素加按钮的 8 像素）。
+   只放一个按钮：放几个，各占一行。 */
 @layer ll.controls {
   .ll-empty {
     box-sizing: border-box;
@@ -20,6 +25,11 @@
     font-weight: 500;
   }
   .ll-empty > .ll-btn {
-    margin: var(--ll-space-8) 0 0;
+    display: flex;
+    width: fit-content;
+    margin: var(--ll-space-8) auto 0;
+  }
+  .ll-empty[data-bare] > .ll-btn {
+    margin-top: calc(var(--ll-space-4) + var(--ll-space-8));
   }
 }

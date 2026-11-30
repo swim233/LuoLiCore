@@ -1,6 +1,8 @@
 /* 下拉选择 .ll-select：打开它的钮是库的下拉钮的槽（.ll-dd，data-kind='slot'，样子在 overlay/dropdown.css），这里只补表单里要的几处；
    浮层是长开的菜单（.ll-menu .ll-grow，样子在 overlay/menu.css、grow.css），项是 .ll-menu-item，这里补「当前项」的样子。
    - 钮占满一行（表单里的控件都是撑满一行的）；没选时 Select.Value 的 data-placeholder 把字变淡；
+   - 钮里的字（.ll-dd-main 里的 span）太长时在右边省略，只裁左右、不裁上下（同 dropdown.css 里 .ll-dd-main 的写法：overflow-x: clip、overflow-y: visible），
+     行高只有一个字号高，下伸笔画（p、y、g、j、q）、带声调的字母才不会被切掉；
    - 当前项：底和字亮一档（同菜单里的 aria-current），右边一个勾（.ll-menu-tick）；禁用的项：整项变淡（菜单的 data-disabled，长开里也对）；
    - 焦点：同输入框（input.css）：没有外圈，细线变强调色、里面一圈淡光；
    - 出错（data-invalid，或 aria-invalid：Base UI 的 Select 钮在 Field 里出错时只给 aria-invalid）：细线变危险色、底带一点红，焦点的线和光也变红。
@@ -13,7 +15,8 @@
   }
   .ll-select .ll-dd-main > span {
     min-width: 0;
-    overflow: hidden;
+    overflow-x: clip;
+    overflow-y: visible;
     text-overflow: ellipsis;
   }
   .ll-select [data-placeholder] {

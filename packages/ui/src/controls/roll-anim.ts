@@ -2,7 +2,9 @@ import { bezierAt, EASE_OUT } from '../easing';
 
 /* 数字滚动的动画：从 from 走到 to，ROLL_MS 毫秒，曲线是 EASE_OUT（和能量槽宽度的过渡同一条）。
    每帧用 requestAnimationFrame 算进度（bezierAt），写进 node；滚动期间 node 上有 data-rolling，结束后 ROLL_HOLD_MS 毫秒再去掉。
-   不依赖 React 和 Motion：Roll 组件只是调它。返回「停掉」的函数（卸载、值又变了时调）：取消下一帧和还没到的收尾计时。 */
+   不依赖 React 和 Motion：Roll 组件只是调它。返回「停掉」的函数（卸载、值又变了时调）：取消下一帧和还没到的收尾计时。
+   格式（fmt）是传进来的一个函数，每一帧、收尾时都调它：调用方想让格式随时能换，就传一个「调当前 fmt」的固定函数（createRoll 就是这么做的），
+   这样滚到一半换了格式，下一帧起用的就是新的。 */
 export const ROLL_MS = 900;
 export const ROLL_HOLD_MS = 500;
 
@@ -69,4 +71,42 @@ export function rollTo(
     return undefined;
   }
   return runRoll(node, from, to, fmt, onValue);
+}
+
+/* 一个数字滚动的现场（Roll 组件只是每次渲染把 value、fmt 交给它）：记着现在显示着的数和当前的格式。
+   - setFormat：记下当前的格式，每次渲染都可以调（面板里 fmt 每次渲染都是新函数也行），不起滚动；
+   - reformat：把现在显示着的数按当前的格式写一遍，写出来的字和显示着的一样就不写，所以每次渲染都调也不闪、不碰 data-rolling；
+     格式换了：不在滚时马上改成新格式的同一个数，滚到一半时从这一刻起显示新格式、接着滚；
+   - to：值变了（滚过去，规矩见 rollTo），返回停掉的函数；
+   - show：直接显示一个数，不滚（首次挂上）。
+   判断「格式变没变」不看函数是不是同一个，而是看按它写出来的字和显示着的字一样不一样。 */
+export interface RollDriver {
+  setFormat(fmt: (n: number) => string): void;
+  reformat(): void;
+  to(value: number, animated: boolean): (() => void) | undefined;
+  show(value: number): void;
+}
+export function createRoll(node: RollNode): RollDriver {
+  let cur = 0;
+  let fmt: (n: number) => string = String;
+  /* 固定的一个函数交给动画：每一帧调到的总是当前的 fmt */
+  const format = (n: number) => fmt(n);
+  return {
+    setFormat(next) {
+      fmt = next;
+    },
+    reformat() {
+      const text = fmt(cur);
+      if (node.textContent !== text) node.textContent = text;
+    },
+    to(value, animated) {
+      return rollTo(node, cur, value, format, animated, (n) => {
+        cur = n;
+      });
+    },
+    show(value) {
+      cur = value;
+      node.textContent = fmt(value);
+    },
+  };
 }

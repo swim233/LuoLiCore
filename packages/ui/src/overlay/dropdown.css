@@ -12,6 +12,11 @@
    箭头是库的小箭头（Chevron），打开着转向上。
    状态：平时、悬停（写在 @media (hover: hover) 里）、键盘焦点（库的统一焦点环，在 base.css）、打开着（aria-expanded）、禁用（:disabled）。
    钮上没有「按下」的样子：点下去的那一刻浮层就长开了，按下的样子只会让钮和浮层的头对不上（头从钮此刻的样子长出来）。
+   钮里的那一行字（.ll-dd-main）：行高等于字号（line-height: 1，钮的高由 --ll-dd-h 定，不由字定），太长的字在右边省略；
+     只裁左右，不裁上下（overflow-x: clip、overflow-y: visible）：行高只有一个字号高，拉丁字母的下伸笔画（p、y、g、j、q）、带声调的字母
+     本来就伸出这一行的框，用 overflow: hidden 会把它们切掉一截（primary 看着像 primarv）。
+     不用 hidden 是因为 overflow-x 一旦写成 hidden，另一个方向的 visible 会被改成 auto（规范如此），上下就裁上了；clip 没有这个牵连。
+     也不靠放宽行高：这一行会变高，长开时头和钮拿这一行对位（grow.tsx 的 measure），钮上的字会在点开时跳一下。
    头（.ll-dd-head）和钮共用同一套排版，所以两个能叠得严丝合缝；头的宽高、位置、颜色见 grow.css。 */
 @layer ll.controls {
   /* 尺寸表（钮、头、长开的浮层共用） */
@@ -66,7 +71,8 @@
     align-items: center;
     gap: var(--ll-space-6);
     min-width: 0;
-    overflow: hidden;
+    overflow-x: clip;
+    overflow-y: visible;
     text-overflow: ellipsis;
   }
   :is(.ll-dd, .ll-dd-head) .ll-dd-main > svg {

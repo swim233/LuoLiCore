@@ -519,14 +519,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* 库的下拉选择触发钮里那一行字，行高等于字号又裁掉溢出，拉丁字母的下伸笔画（primary 的 p、y，glass 的 g）被切掉一截。
-   这里只在调节的格子里给它往下让出 3 像素（内边距加同样大的负外边距）：裁的范围往下多 3 像素，占的位置不变。
-   不用放宽行高的办法：那样这一行会变高，下拉选择「长开」时拿它和浮层里的那一行对位，钮上的字会跳一下 */
-.sp-cell .ll-dd-main,
-.sp-cell .ll-dd-main > span {
-  padding-bottom: 3px;
-  margin-bottom: -3px;
-}
 .sp-cell {
   display: flex;
   align-items: center;

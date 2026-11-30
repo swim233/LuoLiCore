@@ -315,7 +315,7 @@ describe('空状态的用法', () => {
   it('说明是里面的文字；flat、按钮才写出来', () => {
     const usage = emptyUsage({ ...v, text: '自动重连中', flat: true, action: true });
     expect(usage).toContain('  flat');
-    expect(usage).toContain('  action={<Button>重试</Button>}');
+    expect(usage).toContain('  action={\n    <Button size="sm">\n      重试\n    </Button>\n  }');
     expect(usage).toContain('>\n  自动重连中\n</Empty>');
   });
 });

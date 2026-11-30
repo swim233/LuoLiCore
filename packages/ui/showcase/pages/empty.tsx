@@ -15,12 +15,17 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type EmptyValues = ValuesOf<typeof controls>;
 
+/** 用法里的 action：按钮（sm）写在一行放不进右边那一栏，拆成几行（第一行的缩进由 jsx 帮手加，后面几行自己带） */
+const ACTION = ['action={', '    <Button size="sm">', '      重试', '    </Button>', '  }'].join(
+  '\n',
+);
+
 /** 用法的几行：标题、按钮没有时不写；说明是里面的文字，没有时写成自闭合（说明和标题都空时写「暂无内容」） */
 export function emptyUsage(v: EmptyValues): string {
   const attrs = [
     v.title ? `title="${v.title}"` : null,
     v.flat ? 'flat' : null,
-    v.action ? 'action={<Button>重试</Button>}' : null,
+    v.action ? ACTION : null,
   ].filter((a) => a !== null);
   const text = v.text || (v.title ? '' : '暂无内容');
   if (!text) return jsx('Empty', attrs);
@@ -47,7 +52,7 @@ export const emptyPage = definePage({
       <Empty
         title={v.title || undefined}
         flat={v.flat}
-        action={v.action ? <Button>重试</Button> : undefined}
+        action={v.action ? <Button size="sm">重试</Button> : undefined}
       >
         {v.text || (v.title ? null : '暂无内容')}
       </Empty>
