@@ -103,10 +103,16 @@ body {
   font-family: var(--ll-font-ui);
 }
 /* 组件页：页首已经有标题了，块开头的那行标题（Group 的 title、sub）和大段说明（直接放在块里的 .sc-note）在页上藏起来。
-   基础控件这一类的块没有这两样，这条规则碰不到它们；表单、浮层、滚动、聊天内容、特效各类的块仍然带着，靠这条规则藏起来。
+   基础控件、表单这两类的块已经精简过，没有这两样；浮层、滚动、聊天内容、特效各类的块还带着，靠这条规则藏起来（精简完这几类就删掉这条）。
    说明只藏块的直接子元素：舞台里也有 .sc-note 的，写的是演示的当前值（选了哪一项、确认了几次、流到哪了），要留着 */
-.sp-content[data-kind='states'] > .sc-group > .sc-h3:first-child,
-.sp-content[data-kind='states'] > .sc-group > .sc-note {
+.sp-content[data-kind='states']:is(
+    [data-category='overlay'],
+    [data-category='scroll'],
+    [data-category='chat'],
+    [data-category='fx']
+  )
+  > .sc-group
+  > :is(.sc-h3:first-child, .sc-note) {
   display: none;
 }
 

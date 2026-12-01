@@ -10,6 +10,8 @@ import { dotUsage, stateName } from './dot';
 import { emptyUsage } from './empty';
 import type { EmptyValues } from './empty';
 import { fieldUsage } from './field';
+import { listEditUsage } from './list-edit';
+import type { ListEditValues } from './list-edit';
 import type { FieldValues } from './field';
 import { foldImports, foldUsage } from './fold';
 import type { FoldValues } from './fold';
@@ -17,7 +19,18 @@ import { dustUsage } from './dust';
 import { iconButtonImports, iconButtonUsage } from './icon-button';
 import type { IconButtonValues } from './icon-button';
 import { iconsImports, iconsUsage } from './icons';
-import { jsx, jsxOpen, LINE_MAX, lineWidth } from './jsx';
+import {
+  arrayState,
+  jsx,
+  jsxOpen,
+  LINE_MAX,
+  lit,
+  lineWidth,
+  multilineLit,
+  stateBlock,
+  stateDecl,
+  strAttr,
+} from './jsx';
 import { linkUsage } from './link';
 import type { LinkValues } from './link';
 import { noticeUsage } from './notice';
@@ -353,7 +366,7 @@ describe('骨架条的用法', () => {
 
 describe('表单项的用法', () => {
   const v: FieldValues = { label: '动画', hint: '跟随系统，或固定为开、关', layout: 'column' };
-  it('排法是上下的不写 layout；提示没有时不写 hint', () => {
+  it('排法是竖排的不写 layout；提示没有时不写 hint', () => {
     expect(fieldUsage(v)).not.toContain('layout');
     expect(fieldUsage({ ...v, layout: 'row' })).toContain('  layout="row"');
     expect(fieldUsage({ ...v, hint: '' })).not.toContain('hint');
@@ -496,5 +509,102 @@ describe('JSX 的写法：缩进', () => {
       '  onValueChange={setTab}',
       '>',
     ]);
+  });
+});
+
+describe('用法代码里的字符串和状态的写法', () => {
+  it('lit：单引号字符串，转义反斜杠、单引号、换行', () => {
+    expect(lit('洛璃')).toBe(`'洛璃'`);
+    expect(lit(`it's`)).toBe(`'it\\'s'`);
+    expect(lit('a\nb')).toBe(`'a\\nb'`);
+    expect(lit('a\\b')).toBe(`'a\\\\b'`);
+  });
+  it('strAttr：平常写 name="值"；有双引号、换行时写成 name={\'…\'}', () => {
+    expect(strAttr('placeholder', '助手名称')).toBe('placeholder="助手名称"');
+    expect(strAttr('placeholder', '说"好"')).toBe(`placeholder={'说"好"'}`);
+    expect(strAttr('placeholder', 'a\nb')).toBe(`placeholder={'a\\nb'}`);
+  });
+  it('stateDecl：一行放得下就一行，放不下在等号后面断开；setter 是 set 加首字母大写的名字', () => {
+    expect(stateDecl('n', lit('a'))).toEqual([`const [n, setN] = useState('a');`]);
+    expect(stateDecl('model', lit('demo-chat-fast'))).toEqual([
+      `const [model, setModel] =`,
+      `  useState('demo-chat-fast');`,
+    ]);
+    for (const l of stateDecl('text', lit('洛璃星空观测站')))
+      expect(lineWidth(l)).toBeLessThanOrEqual(LINE_MAX);
+  });
+  it('stateDecl：断开以后还放不下，把初值单独放一行', () => {
+    expect(stateDecl('text', lit('你是洛璃，一个群聊助手。'))).toEqual([
+      'const [text, setText] =',
+      '  useState(',
+      `    '你是洛璃，一个群聊助手。'`,
+      '  );',
+    ]);
+  });
+  it('arrayState：一行放得下就一行，不然每项一行；空的带类型', () => {
+    expect(arrayState('words', ['nori'])).toEqual([
+      'const [words, setWords] =',
+      `  useState(['nori']);`,
+    ]);
+    expect(arrayState('words', [])).toEqual([
+      'const [words, setWords] =',
+      '  useState<string[]>([]);',
+    ]);
+    expect(arrayState('tools', ['fetch', 'search', 'calc'])).toEqual([
+      'const [tools, setTools] =',
+      '  useState([',
+      `    'fetch',`,
+      `    'search',`,
+      `    'calc',`,
+      '  ]);',
+    ]);
+  });
+  it('stateDecl 能带泛型参数', () => {
+    expect(stateDecl('n', '1', 'number | null')).toEqual([
+      `const [n, setN] =`,
+      `  useState<number | null>(1);`,
+    ]);
+  });
+  it('multilineLit：没有换行就是一个字符串；有换行一行一段、用加号连起来', () => {
+    expect(multilineLit('一行')).toEqual([`'一行'`]);
+    expect(multilineLit('甲\n乙\n丙')).toEqual([`'甲\\n' +`, `'乙\\n' +`, `'丙'`]);
+  });
+  it('stateBlock：初值占几行，等号后面另起一行，里面缩进', () => {
+    expect(stateBlock('text', multilineLit('甲\n乙'))).toEqual([
+      'const [text, setText] =',
+      '  useState(',
+      `    '甲\\n' +`,
+      `    '乙'`,
+      '  );',
+    ]);
+    expect(stateBlock('words', [`'nori',`, `'洛璃',`], '([', '])')).toEqual([
+      'const [words, setWords] =',
+      '  useState([',
+      `    'nori',`,
+      `    '洛璃',`,
+      '  ]);',
+    ]);
+  });
+});
+
+describe('列表编辑的 rules', () => {
+  const base: ListEditValues = {
+    items: 'nori\n洛璃',
+    placeholder: '唤醒词',
+    max: 5,
+    unique: true,
+    caseSensitive: false,
+    size: 'lg',
+    disabled: false,
+  };
+  it('只有项数上限时一行；关掉禁止重复、打开区分大小写时一个一行；和默认值一样的不写', () => {
+    expect(listEditUsage(base)).toContain('rules={{ max: 5 }}');
+    const off = listEditUsage({ ...base, unique: false });
+    expect(off).toContain('  rules={{\n    max: 5,\n    unique: false,\n  }}');
+    const cs = listEditUsage({ ...base, caseSensitive: true });
+    expect(cs).toContain('  rules={{\n    max: 5,\n    caseSensitive: true,\n  }}');
+    expect(listEditUsage({ ...base, unique: false, caseSensitive: true })).toContain(
+      '    unique: false,\n    caseSensitive: true,\n',
+    );
   });
 });

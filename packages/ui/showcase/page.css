@@ -122,6 +122,12 @@
 .sp-cursor[data-show] {
   opacity: 1;
 }
+/* 跟着一个在动的东西（拖动的把手）时指针挪得快，不然总是落后 */
+.sp-cursor[data-fast] {
+  transition:
+    transform 0.06s linear,
+    opacity 0.3s;
+}
 .sp-cursor svg {
   width: 24px;
   height: 24px;
@@ -540,7 +546,8 @@
   justify-content: flex-end;
   min-width: 0;
 }
-.sp-cell[data-kind='text'] .sp-cell-ctl {
+.sp-cell[data-kind='text'] .sp-cell-ctl,
+.sp-cell[data-kind='multiline'] .sp-cell-ctl {
   width: 140px;
 }
 .sp-cell[data-kind='slider'] .sp-cell-ctl {
@@ -665,4 +672,47 @@
 }
 .sp-ln [data-t='attr'] {
   color: var(--ll-fg);
+}
+
+/* 表单类各页的舞台：控件占满一行，给一个宽度；窄了跟着收（--sp-fit 是舞台宽减留白再除掉当前的放大倍数） */
+.sp-fm-box {
+  width: min(280px, var(--sp-fit));
+}
+.sp-fm-box-wide {
+  width: min(320px, var(--sp-fit));
+}
+
+/* 下拉选择：钮摆在偏上的位置，下面留给展开的浮层（浮层画在这一块里面，所以这一块要给定位）。
+   这一块用 zoom 抵掉展示页的缩放（--sc-zoom）：库的下拉选择展开时按 getBoundingClientRect 量钮的宽度，
+   量出来的是缩放以后的像素，页面缩放不是 100% 时浮层会比钮宽出同样的倍数；抵掉以后量出来的就是真的像素，三档缩放下浮层都和钮对齐。
+   代价是下拉选择不跟着页面缩放变大（钮一直是 260 × 32 个真的像素）；放浮层的这一块的高乘上 --sc-zoom，在舞台里占的位置和跟着缩放时一样 */
+.sp-select-box {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  zoom: calc(1 / var(--sc-zoom, 1));
+  width: min(380px, calc(var(--sp-fit) * var(--sc-zoom, 1)));
+  height: calc(340px * var(--sc-zoom, 1));
+}
+.sp-select-box > .sp-fm-box {
+  width: min(260px, calc(var(--sp-fit) * var(--sc-zoom, 1)));
+}
+
+/* 复选组、单选组的舞台：一组选项居中摆，宽度放得下排成一行的几项，放不下折行 */
+.sp-fm-choice {
+  display: flex;
+  justify-content: center;
+  width: min(320px, var(--sp-fit));
+}
+/* 表单项、列表编辑的舞台：宽一点（横排的表单项要容器不窄于 360 才排成一行） */
+.sp-fm-form {
+  width: min(440px, var(--sp-fit));
+}
+.sp-fm-list {
+  width: min(320px, var(--sp-fit));
+}
+/* 表单样例的舞台：整张表单摆在半透明面板里，面板里留一圈边 */
+.sp-fm-sample {
+  padding: 16px;
 }

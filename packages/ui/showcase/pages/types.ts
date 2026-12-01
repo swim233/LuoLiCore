@@ -8,7 +8,9 @@ import type { EntryId } from '../entry-ids';
    属性表、方法表用 propsTable、methodsTable 写：每一行的名字必须是组件属性类型、对象的键；相关条目的 id 必须是真有的条目。
    舞台里的组件能把值写回去（Stage 收到的 set，用户在舞台里直接拨开关、点分段，调节的格子和用法代码跟着变）；
    自动演示的指针能挪到舞台里指定的一处、真的点一下（step 的 to、click）；表可以没有、可以不止一张（tables，几张时每张写组件名）；
-   舞台可以要高一点（stageHeight）；预设的圆点颜色由定义给（dots）。 */
+   舞台可以要高一点（stageHeight）；预设的圆点颜色由定义给（dots）。
+   表单控件还要三样：多行的值（multiline 项，换行在值里）、脚本的一步里让舞台里某个元素显示成有焦点（focus，不真的聚焦）、
+   一个字一个字打出来的简便写法（typing）。 */
 
 /** 各项当前的值：项的 key → 值（下拉、分段、文字是字符串，开关是布尔值，滑块是数） */
 export type Values = Readonly<Record<string, string | number | boolean>>;
@@ -19,16 +21,22 @@ interface Named {
   key: string;
   /** 调节的格子上写的名称，也是控件念出来的名字 */
   label: string;
+  /** 不出现在调节的格子里：不是让人调的属性，只是演示和舞台之间传的状态（比如浮层开没开）。
+      照旧是各项的值之一：脚本能换、舞台能读能写回、用法能读，「恢复默认」「重播」把它放回初始值；
+      但不画调节的格子，也不算进「改过没有」（只是点开了浮层，「恢复默认」不该亮） */
+  hidden?: boolean;
 }
 
 type Choice = Named & { options: Pairs; init: string };
 
-/** 能调的一项，五种控件：下拉选择、分段选择、开关、文字、滑块 */
+/** 能调的一项，六种控件：下拉选择、分段选择、开关、文字、多行文字、滑块 */
 export type Control =
   | (Choice & { kind: 'select' })
   | (Choice & { kind: 'seg' })
   | (Named & { kind: 'switch'; init: boolean })
   | (Named & { kind: 'text'; init: string })
+  /** 多行文字：值是带换行的字符串（多行输入的内容；列表编辑一行一项，也用它） */
+  | (Named & { kind: 'multiline'; init: string })
   | (Named & {
       kind: 'slider';
       min: number;
@@ -68,12 +76,15 @@ type OptionValues<C extends readonly Control[]> = C[number] extends infer E
 
 /** 指针要去的地方：target 是舞台里被放大的那个组件，away 是挪开；
     对象是组件里的一处：sel 是舞台里的选择器（如分段选择的某一段，不写就是组件本身），at 是在那一处的框里取点的位置
-    （横、纵各占多少，0 到 1，不写时在中间偏下一点）。sel 和 at 至少写一个 */
+    （横、纵各占多少，0 到 1，不写时在中间偏下一点）。sel 和 at 至少写一个。
+    move：指针到那里时对那一处派发一次鼠标移动（pointermove），让靠鼠标移动才动的悬停高亮（库的列表悬停高亮 useGlide、浮层里的项）也动起来；
+    只是派发事件，不聚焦。
+    fast：这一下指针挪得快（过渡约 0.06 秒，平常 0.66 秒）：几步连着、几十毫秒一步地跟着一个在动的东西（拖动的把手）时用，不然指针总是落后 */
 export type Aim =
   | 'target'
   | 'away'
-  | { sel: string; at?: readonly [fx: number, fy: number] }
-  | { sel?: undefined; at: readonly [fx: number, fy: number] };
+  | { sel: string; at?: readonly [fx: number, fy: number]; move?: boolean; fast?: boolean }
+  | { sel?: undefined; at: readonly [fx: number, fy: number]; move?: boolean; fast?: boolean };
 
 /** 自动演示的一步：等一会儿，然后指针挪过去或挪开、按一下、真的点一下、改几项的值（都可选） */
 export interface Step<V> {
@@ -92,6 +103,14 @@ export interface Step<V> {
       用户一动演示就停，还没做的核对随之取消，不会拿用户改过的值来比 */
   result?: Partial<V>;
   set?: Partial<V>;
+  /** 让舞台里的一个元素显示成「有键盘焦点」的样子（选择器相对舞台里放大的那一块）：给它加强制的类 sc-focus（见 lib/force-states.ts），
+      不真的聚焦、不动用户的键盘焦点。显示到下一次写 focus 或这一轮停下；false 是去掉。每一步的值换完以后会再找一遍，元素被重新挂上也跟得上 */
+  focus?: string | false;
+  /** 这一步会打开一个浮层（Base UI 在浮层打开时把键盘焦点放进去，浏览器会把页面滚到那一项）：用户的焦点正在舞台外面的输入框（筛选框、调节格子里的输入）里或者开着的浮层（调节格子里的下拉选择等）里、
+      舞台里的钮（带 aria-haspopup 的元素）不在视口里、或者标签页在后台时，这一步整个不做（不打断用户打字、不把页面拽回来），别的值接着换；做了的话，浮层收起以后（下一个写了 restore 的步）焦点回到打开之前的地方 */
+  popup?: boolean;
+  /** 浮层收起以后把键盘焦点还给打开之前的元素（之前没有焦点就还在页面上，不留在钮上）；和 popup 配对 */
+  restore?: boolean;
 }
 
 export interface PropRow<Name extends string = string> {
@@ -121,6 +140,20 @@ export type NamedTable = Table & { of: string };
 /** 给一张表写上它讲的组件名 */
 export function named(of: string, table: Table): NamedTable {
   return { ...table, of };
+}
+
+/** 一个字一个字打出来：key 这一项的值依次是 text 的前 1 个、前 2 个……个字，每个字隔 each 毫秒（默认 150）；
+    换行也算一个字。返回的步骤展开进脚本里；key 必须是脚本所在页面里的一项（写错项的名字类型检查报错） */
+export function typing<K extends string>(
+  key: K,
+  text: string,
+  each = 150,
+): Step<{ readonly [P in K]: string }>[] {
+  const chars = Array.from(text);
+  return chars.map((_, i) => ({
+    wait: each,
+    set: { [key]: chars.slice(0, i + 1).join('') } as { readonly [P in K]?: string },
+  }));
 }
 
 /** 属性表。写成 propsTable<ButtonProps>([...])：名字不是 ButtonProps 的键时类型检查报错。类型、默认值两列是手写的，查不了，照库里的实际写 */

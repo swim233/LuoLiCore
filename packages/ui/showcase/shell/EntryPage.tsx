@@ -32,7 +32,11 @@ export function EntryPage({
   const Body = entry.Whole ?? entry.States;
   const showStates = !page || tab === 'states';
   const body = (
-    <div className="sp-content" data-kind={entry.Whole ? 'whole' : 'states'}>
+    <div
+      className="sp-content"
+      data-kind={entry.Whole ? 'whole' : 'states'}
+      data-category={category.id}
+    >
       {controls ? (
         <StageCtx.Provider value={stage}>{Body && <Body />}</StageCtx.Provider>
       ) : (

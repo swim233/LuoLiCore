@@ -6,7 +6,7 @@ import { Stage } from '../../components/Stage';
 import type { StageKind } from '../../components/Stage';
 import './forms-demo.css';
 
-/* 「表单」一节各块共用的零件 */
+/* 「表单」这一类各块共用的零件 */
 
 /** 强制显示悬停、键盘焦点：给里面符合选择器的元素加 sc-hover、sc-focus 类
     （展示页启动时把库里带 :hover、:focus-visible 的规则各复制了一条 .sc-hover、.sc-focus 的，见 lib/force-states.ts）。
@@ -65,9 +65,9 @@ export function StateGrid({
 }
 
 const SIZES: readonly (readonly [FormSize, string])[] = [
-  ['sm', 'sm 高 22'],
-  ['md', 'md 高 28'],
-  ['lg', 'lg 高 32（表单里默认）'],
+  ['sm', 'sm'],
+  ['md', 'md'],
+  ['lg', 'lg'],
 ];
 
 /** 三档尺寸摆三行，每行控件旁边放一个同档的按钮（要一样高） */
@@ -99,23 +99,10 @@ export function SizeRows({
   );
 }
 
-/** 一块：标题、说明、内容 */
-export function Block({
-  id,
-  title,
-  sub,
-  children,
-}: {
-  id: string;
-  title: string;
-  sub: string;
-  children: ReactNode;
-}) {
+/** 一块：里面的内容（块的标题页首已经有了，不再写） */
+export function Block({ id, children }: { id: string; children: ReactNode }) {
   return (
     <section className="sc-group" id={id} data-group={id}>
-      <h3 className="sc-h3">
-        {title} <span className="sc-count">{sub}</span>
-      </h3>
       {children}
     </section>
   );

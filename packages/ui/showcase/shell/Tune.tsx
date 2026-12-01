@@ -1,9 +1,11 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { Button, Seg, Switch } from '../../src/controls';
-import { Input, Select, Slider } from '../../src/forms';
+import { Input, Select, Slider, Textarea } from '../../src/forms';
+import { withCurrent } from '../lib/demo';
 import type { Control, Values } from '../pages/types';
 
-/* 「调节」卡片：每个能调的项一格，名称在前、控件在后，用库自己的控件（下拉选择、分段选择、开关、输入框、滑块），都带读屏的名称。
+/* 「调节」卡片：每个能调的项一格，名称在前、控件在后，用库自己的控件（下拉选择、分段选择、开关、输入框、多行输入、滑块），都带读屏的名称。
+   下拉选择的当前值不在选项里时（舞台里选了别的，比如「很多项」里的第 20 个），选项里补上这一项，调节的格子才和舞台一致。
    改了马上通过 onChange 交出去（整份新的值），舞台和用法代码跟着变；右上角「恢复默认」在各项都是初始值时不能点 */
 type Value = string | number | boolean;
 
@@ -22,7 +24,7 @@ function Cell({
       <Select
         size="md"
         aria-label={c.label}
-        options={c.options.map(([v, label]) => ({ value: v, label }))}
+        options={withCurrent(c.options, String(value)).map(([v, label]) => ({ value: v, label }))}
         value={String(value)}
         onValueChange={(v) => v != null && onChange(v)}
       />
@@ -33,6 +35,17 @@ function Cell({
     ctl = <Switch aria-label={c.label} checked={value === true} onChange={onChange} />;
   else if (c.kind === 'text')
     ctl = <Input size="md" aria-label={c.label} value={String(value)} onValueChange={onChange} />;
+  else if (c.kind === 'multiline')
+    ctl = (
+      <Textarea
+        size="md"
+        aria-label={c.label}
+        minRows={1}
+        maxRows={4}
+        value={String(value)}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
   else
     ctl = (
       <Slider
@@ -68,6 +81,8 @@ export function Tune({
   onChange: (next: Values) => void;
   onReset: () => void;
 }) {
+  /* 带 hidden 的项不画格子（值照旧在 values 里） */
+  const shown = controls.filter((c) => !c.hidden);
   return (
     <section className="sp-card sp-tune" data-card="调节">
       <header className="sp-card-head">
@@ -80,12 +95,12 @@ export function Tune({
         className="sp-tune-grid"
         style={
           {
-            '--sp-tune-3': Math.min(3, controls.length),
-            '--sp-tune-2': Math.min(2, controls.length),
+            '--sp-tune-3': Math.min(3, shown.length),
+            '--sp-tune-2': Math.min(2, shown.length),
           } as CSSProperties
         }
       >
-        {controls.map((c) => (
+        {shown.map((c) => (
           <Cell
             key={c.key}
             control={c}

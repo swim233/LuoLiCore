@@ -88,6 +88,7 @@ export function DemoStage({
           className="sp-cursor"
           aria-hidden="true"
           data-show={auto && pointer.show ? '' : undefined}
+          data-fast={pointer.fast ? '' : undefined}
           style={{ transform: `translate(${pointer.x}px, ${pointer.y}px)` }}
         >
           <svg viewBox="0 0 20 20">

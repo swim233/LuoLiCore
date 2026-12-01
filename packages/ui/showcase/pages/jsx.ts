@@ -37,3 +37,64 @@ export function jsxOpen(name: string, attrs: readonly string[], indent = 0): str
   if (lineWidth(one) <= LINE_MAX - indent) return indentLines([one], indent);
   return indentLines([`<${name}`, ...attrs.map((a) => `  ${a}`), '>'], indent);
 }
+
+/** JS 的字符串字面量（单引号）：转义反斜杠、单引号、换行 */
+export function lit(text: string): string {
+  return `'${text.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n').replaceAll('\r', '\\r')}'`;
+}
+
+/** JSX 的字符串属性：写成 name="…"；里面有双引号、换行、反斜杠时写成 name={'…'} */
+export function strAttr(name: string, value: string): string {
+  return /["\n\r\\]/.test(value) ? `${name}={${lit(value)}}` : `${name}="${value}"`;
+}
+
+/** setter 的名字：set 加首字母大写的名字 */
+const setterOf = (name: string) => `set${name[0]!.toUpperCase()}${name.slice(1)}`;
+
+/** 一行 useState：const [text, setText] = useState('…');（init 是写好的 JS 表达式，type 是泛型参数）。
+    一行放不下右边那一栏时在等号后面断开；断开以后还放不下（初值很长）就把初值单独放一行 */
+export function stateDecl(name: string, init: string, type?: string): string[] {
+  const head = `const [${name}, ${setterOf(name)}] =`;
+  const call = `useState${type ? `<${type}>` : ''}(${init});`;
+  const one = `${head} ${call}`;
+  if (lineWidth(one) <= LINE_MAX) return [one];
+  const two = [head, `  ${call}`];
+  if (two.every((l) => lineWidth(l) <= LINE_MAX)) return two;
+  return [head, `  useState${type ? `<${type}>` : ''}(`, `    ${init}`, '  );'];
+}
+
+/** 初值占好几行的 useState：每一行（inner）缩进四格，包在 useState( 和 ); 之间，写在等号后面另起的一行 */
+export function stateBlock(
+  name: string,
+  inner: readonly string[],
+  open = '(',
+  close = ')',
+): string[] {
+  return [
+    `const [${name}, ${setterOf(name)}] =`,
+    `  useState${open}`,
+    ...inner.map((l) => `    ${l}`),
+    `  ${close};`,
+  ];
+}
+
+/** 多行文字的初值：一行一段字符串，用加号连起来（最后一行不带换行）；没有换行就是一个字符串 */
+export function multilineLit(text: string): string[] {
+  const lines = text.split('\n');
+  if (lines.length === 1) return [lit(text)];
+  return lines.map((l, i) => (i < lines.length - 1 ? `${lit(`${l}\n`)} +` : lit(l)));
+}
+
+/** 一组文字的 useState：空的写 useState<string[]>([])；一行或两行放得下就这样，放不下每一项一行 */
+export function arrayState(name: string, items: readonly string[]): string[] {
+  if (items.length === 0) return stateDecl(name, '[]', 'string[]');
+  const lines = stateDecl(name, `[${items.map(lit).join(', ')}]`);
+  return lines.length <= 2
+    ? lines
+    : stateBlock(
+        name,
+        items.map((it) => `${lit(it)},`),
+        '([',
+        '])',
+      );
+}

@@ -8,6 +8,7 @@ import {
   localPoint,
   resultMismatch,
   runStep,
+  withCurrent,
 } from './demo';
 
 const controls: readonly Control[] = [
@@ -36,6 +37,17 @@ describe('各项的值', () => {
     expect(isChanged(controls, { ...init }, init)).toBe(false);
     expect(isChanged(controls, { ...init, on: true }, init)).toBe(true);
     expect(isChanged(controls, { ...init, n: 5 }, init)).toBe(true);
+  });
+
+  it('hidden 的项（演示和舞台之间传的状态，不画调节的格子）不算改过；值照旧在里面、初始值照常算', () => {
+    const withOpen: readonly Control[] = [
+      ...controls,
+      { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
+    ];
+    const init = initialValues(withOpen);
+    expect(init.open).toBe(false);
+    expect(isChanged(withOpen, { ...init, open: true }, init)).toBe(false);
+    expect(isChanged(withOpen, { ...init, open: true, on: true }, init)).toBe(true);
   });
 });
 
@@ -117,6 +129,18 @@ describe('假指针要不要出现', () => {
     ).toBe(false);
     expect(hasPointer([])).toBe(false);
     expect(hasPointer(undefined)).toBe(false);
+  });
+});
+
+describe('下拉选项里补上当前值', () => {
+  const options = [
+    ['a', 'A'],
+    ['b', 'B'],
+  ] as const;
+  it('当前值在选项里就原样；不在就补一项（值当名字），不改原来的数组', () => {
+    expect(withCurrent(options, 'a')).toBe(options);
+    expect(withCurrent(options, 'zzz')).toEqual([...options, ['zzz', 'zzz']]);
+    expect(options).toHaveLength(2);
   });
 });
 

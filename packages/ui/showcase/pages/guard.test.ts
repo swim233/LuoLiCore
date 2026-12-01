@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ButtonProps } from '../../src/controls';
 import type { fx } from '../../src/fx';
-import { definePage, methodsTable, named, propsTable } from './types';
+import { definePage, methodsTable, named, propsTable, typing } from './types';
 
 /* 页面定义的类型守卫：下面每一行 @ts-expect-error 都是一处故意写错的地方，类型检查必须在那里报错。
    守卫失效（比如属性表的名字不再受检）时，这一行没有错可报，类型检查会反过来说「没用到的 @ts-expect-error」，这个文件自己就过不了 pnpm typecheck。 */
@@ -171,6 +171,91 @@ describe('舞台写回值、指针的去处和点一下、预设圆点、舞台�
     expect(definePage({ ...base, controls }).stageHeight).toBeUndefined();
     // @ts-expect-error 高度是像素数，不是字符串
     definePage({ ...base, controls, stageHeight: 'tall' });
+  });
+});
+
+describe('表单控件要的格式：多行的值、显示成有焦点、打开浮层、一个字一个字打出来', () => {
+  const formControls = [
+    { key: 'text', label: '文字', kind: 'multiline', init: '甲\n乙' },
+    { key: 'on', label: '开', kind: 'switch', init: false },
+  ] as const;
+
+  it('多行项的值是字符串；舞台、用法里读到的是字符串', () => {
+    const page = definePage({
+      ...base,
+      controls: formControls,
+      usage: (v) => v.text.toUpperCase(),
+    });
+    expect(page.controls[0]).toMatchObject({ kind: 'multiline', init: '甲\n乙' });
+    // @ts-expect-error 多行项的值是字符串，不能当数用
+    definePage({ ...base, controls: formControls, usage: (v) => String(v.text * 2) });
+    // @ts-expect-error 多行项的初值是字符串
+    definePage({ ...base, controls: [{ key: 'a', label: 'a', kind: 'multiline', init: 3 }] });
+  });
+
+  it('typing：一个字一个字出现；项的名字必须是页面里的项', () => {
+    expect(typing('text', '甲乙', 100)).toEqual([
+      { wait: 100, set: { text: '甲' } },
+      { wait: 100, set: { text: '甲乙' } },
+    ]);
+    definePage({ ...base, controls: formControls, script: typing('text', 'abc') });
+    // @ts-expect-error 页面里没有叫 txet 的项
+    definePage({ ...base, controls: formControls, script: typing('txet', 'abc') });
+  });
+
+  it('focus、popup、restore、aim 的 move 的类型', () => {
+    const page = definePage({
+      ...base,
+      controls: formControls,
+      script: [
+        { wait: 1, to: { sel: '.x', move: true }, focus: '.ll-input-el' },
+        { wait: 1, press: true, popup: true, set: { on: true } },
+        { wait: 1, set: { on: false }, restore: true, focus: false },
+      ],
+    });
+    expect(page.script).toHaveLength(3);
+    // @ts-expect-error focus 是选择器（字）或 false，不是布尔值 true
+    definePage({ ...base, controls: formControls, script: [{ wait: 1, focus: true }] });
+    // @ts-expect-error popup 是布尔值
+    definePage({ ...base, controls: formControls, script: [{ wait: 1, popup: 'yes' }] });
+    // @ts-expect-error restore 是布尔值
+    definePage({ ...base, controls: formControls, script: [{ wait: 1, restore: 1 }] });
+    definePage({
+      ...base,
+      controls: formControls,
+      // @ts-expect-error move 是布尔值
+      script: [{ wait: 1, to: { sel: '.x', move: 1 } }],
+    });
+    definePage({
+      ...base,
+      controls: formControls,
+      // @ts-expect-error fast 是布尔值
+      script: [{ wait: 1, to: { sel: '.x', fast: 1 } }],
+    });
+  });
+});
+
+describe('hidden 的项：不画调节的格子，值照旧在里面', () => {
+  const withHidden = [
+    { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
+    { key: 'on', label: '开', kind: 'switch', init: false },
+  ] as const;
+
+  it('脚本能换它、用法和舞台能读它，值是布尔值', () => {
+    const page = definePage({
+      ...base,
+      controls: withHidden,
+      usage: (v) => String(v.open),
+      script: [{ wait: 1, set: { open: true } }],
+    });
+    expect(page.controls[0]).toMatchObject({ key: 'open', hidden: true });
+    // @ts-expect-error 开关的值是布尔值，脚本里不能写字
+    definePage({ ...base, controls: withHidden, script: [{ wait: 1, set: { open: 'yes' } }] });
+    definePage({
+      ...base,
+      // @ts-expect-error hidden 是布尔值
+      controls: [{ key: 'a', label: 'a', kind: 'switch', init: false, hidden: 'yes' }],
+    });
   });
 });
 

@@ -18,7 +18,7 @@ const controls = [
     label: '排法',
     kind: 'seg',
     options: [
-      ['column', '上下'],
+      ['column', '竖排'],
       ['row', 'row'],
     ],
     init: 'column',
@@ -32,7 +32,7 @@ const ITEMS = [
   ['off', '关'],
 ] as const;
 
-/** 用法的几行：排法是上下的不写 layout，提示没有时不写 hint；里面的分段选择的值和选项由外面的 v、items 管 */
+/** 用法的几行：排法是竖排的不写 layout，提示没有时不写 hint；里面的分段选择的值和选项由外面的 v、items 管 */
 export function fieldUsage(v: FieldValues): string {
   const label = v.label || '名称';
   const attrs = [

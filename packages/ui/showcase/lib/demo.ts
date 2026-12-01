@@ -10,9 +10,9 @@ export function initialValues(controls: readonly Control[]): Values {
   return values;
 }
 
-/** 有哪一项和初始值不一样（「恢复默认」改过以后才能点） */
+/** 有哪一项和初始值不一样（「恢复默认」改过以后才能点）。不出现在调节格子里的项（hidden）不算：那是演示和舞台之间传的状态 */
 export function isChanged(controls: readonly Control[], v: Values, init: Values): boolean {
-  return controls.some((c) => v[c.key] !== init[c.key]);
+  return controls.some((c) => !c.hidden && v[c.key] !== init[c.key]);
 }
 
 /** 脚本第 index 步（从 0 数起，到头了接着从头）走完以后各项的值：每一轮的第一步先回到初始值，再套上这一步要改的项。
@@ -51,6 +51,14 @@ export function resultMismatch(
 /** 脚本里有没有「指针挪到组件上或挪开」的步：一步都没有的页（能量槽只改值）不显示假指针，免得它停在一个角上没事干 */
 export function hasPointer(script: readonly Step<Values>[] | undefined): boolean {
   return script?.some((s) => s.to !== undefined) ?? false;
+}
+
+/** 下拉选择的选项：当前值不在里面时补上一项（值当名字），免得舞台里选了调节的格子没有的项时格子里显示成空 */
+export function withCurrent(
+  options: readonly (readonly [value: string, label: string])[],
+  value: string,
+): readonly (readonly [string, string])[] {
+  return options.some(([v]) => v === value) ? options : [...options, [value, value]];
 }
 
 /** 复制出来的内容：引入加用法，贴进文件就能用；没有引入的只有用法 */

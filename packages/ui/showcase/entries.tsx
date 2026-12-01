@@ -11,6 +11,17 @@ import { emptyPage } from './pages/empty';
 import { fieldPage } from './pages/field';
 import { foldPage } from './pages/fold';
 import { iconsPage } from './pages/icons';
+import { inputPage } from './pages/input';
+import { numberPage } from './pages/number';
+import { passwordPage } from './pages/password';
+import { selectPage } from './pages/select';
+import { textareaPage } from './pages/textarea';
+import { checkboxPage } from './pages/checkbox';
+import { formFieldPage } from './pages/form-field';
+import { formSamplePage } from './pages/form-sample';
+import { listEditPage } from './pages/list-edit';
+import { radioPage } from './pages/radio';
+import { sliderPage } from './pages/slider';
 import { linkPage } from './pages/link';
 import { meterPage } from './pages/meter';
 import { noticePage } from './pages/notice';
@@ -175,17 +186,47 @@ export const CATEGORIES: readonly Category[] = [
     title: '表单',
     from: '@luoli/ui/forms',
     entries: [
-      { id: 'input', title: '单行输入', name: 'Input', States: InputBlock },
-      { id: 'password', title: '密码', name: 'PasswordInput', States: PasswordBlock },
-      { id: 'number', title: '数字输入', name: 'NumberInput', States: NumberBlock },
-      { id: 'textarea', title: '多行输入', name: 'Textarea', States: TextareaBlock },
-      { id: 'select', title: '下拉选择', name: 'Select', States: SelectBlock },
-      { id: 'checkbox', title: '复选框', name: 'Checkbox', States: CheckBlock },
-      { id: 'radio', title: '单选', name: 'Radio', States: RadioBlock },
-      { id: 'slider', title: '滑块', name: 'Slider', States: SliderBlock },
-      { id: 'form-field', title: '表单项与校验', name: 'FormField', States: FormFieldBlock },
-      { id: 'list-edit', title: '列表编辑', name: 'ListEdit', States: ListEditBlock },
-      { id: 'form-sample', title: '表单样例', States: SampleBlock },
+      { id: 'input', title: '单行输入', name: 'Input', States: InputBlock, page: inputPage },
+      {
+        id: 'password',
+        title: '密码',
+        name: 'PasswordInput',
+        States: PasswordBlock,
+        page: passwordPage,
+      },
+      {
+        id: 'number',
+        title: '数字输入',
+        name: 'NumberInput',
+        States: NumberBlock,
+        page: numberPage,
+      },
+      {
+        id: 'textarea',
+        title: '多行输入',
+        name: 'Textarea',
+        States: TextareaBlock,
+        page: textareaPage,
+      },
+      { id: 'select', title: '下拉选择', name: 'Select', States: SelectBlock, page: selectPage },
+      { id: 'checkbox', title: '复选框', name: 'Checkbox', States: CheckBlock, page: checkboxPage },
+      { id: 'radio', title: '单选', name: 'Radio', States: RadioBlock, page: radioPage },
+      { id: 'slider', title: '滑块', name: 'Slider', States: SliderBlock, page: sliderPage },
+      {
+        id: 'form-field',
+        title: '表单项与校验',
+        name: 'FormField',
+        States: FormFieldBlock,
+        page: formFieldPage,
+      },
+      {
+        id: 'list-edit',
+        title: '列表编辑',
+        name: 'ListEdit',
+        States: ListEditBlock,
+        page: listEditPage,
+      },
+      { id: 'form-sample', title: '表单样例', States: SampleBlock, page: formSamplePage },
     ],
   },
   {
