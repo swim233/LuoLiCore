@@ -4,7 +4,7 @@ import { motion } from 'motion/react';
 import { LitLayers } from '@luoli/ui/lit';
 import { Badge } from '../components/Badge';
 import { SLOW } from '../lib/debug';
-import { desk, getDef, useDesk, useWidgetRefresh } from '../state/desk';
+import { desk, getDef, hueOf, useDesk, useWidgetRefresh } from '../state/desk';
 import { expand, hideWidget } from '../state/actions';
 import { PopoverTrigger } from '@luoli/ui/overlay';
 import { popHandle } from '../state/ui';
@@ -40,7 +40,7 @@ export const Cap = memo(function Cap({ id, island = false }: { id: string; islan
       }}
       className={'cap ll-lit' + (id === 'now' ? ' cap-now' : '') + (calling ? ' is-calling' : '')}
       data-shape="pill"
-      style={{ '--ll-lit-hue': def.lit.hue } as CSSProperties}
+      style={{ '--ll-lit-hue': hueOf(def) } as CSSProperties}
       type="button"
       title="单击展开"
       onClick={() => {

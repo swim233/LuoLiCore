@@ -2,6 +2,7 @@ import type { DataSource } from '../model/source';
 import { applyHello } from '../model/live-feed';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from '../model/prompts';
 import { applySettingsEvent, loadSettings, saveSettings, testSettings } from '../model/settings';
+import { status } from '../model/status';
 import {
   applyMessage,
   applyRemoved,
@@ -48,8 +49,10 @@ export const mockSource: DataSource & { resync(): void } = {
   },
   /** 模拟服务的数据整批交给客户端（启动、切换数据档位）；「此刻」按现场重建，和真实的服务连上时一样 */
   resync() {
-    applyHello(mockStatus.hello());
-    applyReset(server.rows(), server.todayNow());
+    status.asReplay(() => {
+      applyHello(mockStatus.hello());
+      applyReset(server.rows(), server.todayNow());
+    });
     const err = server.tasksError();
     if (err) applyTasksError(err);
     else applyTasks(server.taskRows());

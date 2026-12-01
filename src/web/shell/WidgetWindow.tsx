@@ -15,6 +15,7 @@ import { CardIconMax, CardIconMin } from '../components/icons';
 import {
   desk,
   getDef,
+  hueOf,
   sizeKey,
   spanOf,
   SIZES,
@@ -45,9 +46,9 @@ export type Variant = 'desk' | 'float' | 'island' | 'full';
 export function formOf(variant: Variant, span: [number, number]): Form {
   return variant === 'desk' && span[0] === 1 && span[1] === 1 ? 'small' : 'large';
 }
-/* 小形态的卡片上，这些地方的点击留给它们自己（按钮、链接、输入框……），不当作「点卡片进全屏」 */
+/* 小形态的卡片上，这些地方的点击留给它们自己（按钮、链接、输入框……，内容里写了 data-no-open 的，如「此刻」的徽记：它有自己的悬停弹出框），不当作「点卡片进全屏」 */
 const OWN_CLICK =
-  'button, a, input, textarea, select, label, summary, [role="button"], [role="slider"], [role="switch"], [role="tab"], [contenteditable="true"], .w-head';
+  'button, a, input, textarea, select, label, summary, [role="button"], [role="slider"], [role="switch"], [role="tab"], [contenteditable="true"], .w-head, [data-no-open]';
 interface Props {
   id: string;
   variant: Variant;
@@ -197,7 +198,7 @@ export const WidgetWindow = memo(function WidgetWindow({
     </div>
   );
   const litVars = {
-    '--ll-lit-hue': def.lit.hue,
+    '--ll-lit-hue': hueOf(def),
     '--ll-lit-x': def.lit.x,
     '--ll-lit-y': def.lit.y,
     '--ll-lit-period': def.lit.period,

@@ -116,7 +116,8 @@ function ThinkBody({ line }: { line: Line }) {
   );
 }
 
-const TermLine = memo(function TermLine({
+/* 一行。「此刻」小形态底下最近的一句也用它（Now.tsx 的 NowLast），写法和终端里的一样 */
+export const TermLine = memo(function TermLine({
   line,
   ver,
   isNew,
@@ -217,7 +218,9 @@ const TermLine = memo(function TermLine({
   );
 });
 
-export function Terminal({ session }: { session: Session }) {
+/* dim：桌面卡片里的终端（不是全屏的几栏）：除了最后一行以外的行平时略暗（w-q，卡片入场时变亮；样式在 app.css「卡片的入场」）。
+   做在每一行外面那层定位用的 div 上，不为它另建元素、不挂滚动的处理；最后一行一直是亮的 */
+export function Terminal({ session, dim }: { session: Session; dim?: boolean }) {
   const clipRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const [, bump] = useState(0);
@@ -519,6 +522,7 @@ export function Terminal({ session }: { session: Session }) {
                 key={v.key}
                 data-index={v.index}
                 ref={virt.measureElement}
+                className={dim && v.index < lines.length - 1 ? 'w-q' : undefined}
                 style={{
                   position: 'absolute',
                   top: 0,

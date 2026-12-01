@@ -48,8 +48,12 @@ export interface WidgetDef {
   defaultSize: SizeKey;
   /** 光面：部件色、两团光的圆心（百分比，相对卡片）、大的一团挪一个来回的秒数和延迟（各部件错开，延迟为负是从中途开始） */
   lit: LitSpec;
-  /** 这些总线事件会让缩略文字（thumb、sub）重算；另外每 30 秒重算一次 */
+  /** 这些总线事件会让缩略文字（thumb、sub）和部件色（litHue）重算；另外每 30 秒重算一次 */
   refreshOn?: BusEventName[];
+  /** 此刻该用的部件色（跟着状态变，如「此刻」回复中是金、出错是红）。不写就一直用 lit.hue。
+      外壳在部件刷新（refreshOn）时重新取，桌面卡片、「此刻」浮起、灵动岛、胶囊、全屏窗口、消失时的空壳都用它；
+      换色时 --ll-lit-hue 过渡 0.9 秒（app.css），形变的副本取复制那一刻的颜色 */
+  litHue?(): string;
   /** 订阅事件、放特效等副作用；返回的函数在部件被移除时调用 */
   init?(w: WidgetHandle): void | (() => void);
   /** 缩略（胶囊）右边那一行字，可以带 <em>（金色） */

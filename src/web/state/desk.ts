@@ -188,6 +188,9 @@ export function unregisterWidget(id: string) {
 }
 export const handleOf = (id: string) => defs.get(id)?._h as WidgetHandle;
 
+/** 部件此刻的光的颜色：定义里的 litHue（跟着状态变）有就用它，没有就是 lit.hue */
+export const hueOf = (def: WidgetDef): string => def.litHue?.() ?? def.lit.hue;
+
 /* 缩略文字、小字：部件声明的事件来了就重算，另外每 30 秒重算一次（「3 分钟前」要变） */
 export function useWidgetRefresh(def: WidgetDef | undefined) {
   const [, setN] = useState(0);

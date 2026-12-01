@@ -8,6 +8,7 @@ import '@luoli/ui/fx.css';
 import './styles/app.css';
 import './styles/settings.css';
 import './styles/today.css';
+import './styles/now.css';
 import './lib/debug';
 import { App } from './app';
 import { boot } from './boot';

@@ -18,6 +18,7 @@ import {
   getDef,
   hasDef,
   hooks,
+  hueOf,
   registerWidget,
   saveLayout,
   unregisterWidget,
@@ -143,9 +144,10 @@ function vanish(r: Rect, id: string, cap = false) {
   /* 空壳：一扇空的光面窗口，带这个部件的颜色和圆心（胶囊是胶囊的样子：全圆角，光在左端） */
   const g = document.createElement('div');
   g.className = 'ghost ll-lit' + (cap ? ' ghost-cap' : '');
-  const lit = getDef(id)?.lit;
-  if (lit) {
-    g.style.setProperty('--ll-lit-hue', lit.hue);
+  const def = getDef(id);
+  const lit = def?.lit;
+  if (def && lit) {
+    g.style.setProperty('--ll-lit-hue', hueOf(def));
     if (!cap) {
       g.style.setProperty('--ll-lit-x', lit.x);
       g.style.setProperty('--ll-lit-y', lit.y);
