@@ -58,14 +58,20 @@ export interface WidgetDef {
   init?(w: WidgetHandle): void | (() => void);
   /** 缩略（胶囊）右边那一行字，可以带 <em>（金色） */
   thumb(): ReactNode;
-  /** 普通和全屏的标题栏里，标题旁边的小字；form 是卡片当前的形态（全屏传 'large'），小形态里不想出小字的返回空字符串 */
-  sub?(form: Form): string;
+  /** 普通和全屏的标题栏里，标题旁边的小字；form 是卡片当前的形态，full 为真是全屏的标题栏（form 也传 'large'）。
+      卡片的某种形态里不想出小字的返回空字符串（全屏不受形态影响，照旧写） */
+  sub?(form: Form, full: boolean): string;
+  /** 桌面卡片的标题栏右上角，放在「缩小」「全屏」前面的按钮（如「对话」大形态里的「新对话」）；返回 null 就没有。
+      只在卡片里画，全屏的标题栏不画。用库的图标钮，带 w-ib 类（和缩小、全屏同一套悬停动作），要一直在的再加 is-on（平时淡一点、入场变亮） */
+  headBtns?(form: Form): ReactNode;
   /** 桌面卡片的标题栏里，小字后面的一枚小标签（如「会话」有未读时的「6 条未读」）；返回 null 就没有。
       只在卡片（普通视图）里画，全屏的标题栏不画；form 是卡片当前的形态。数据变了靠 refreshOn 重算 */
   headTag?(form: Form): ReactNode;
   /** 小形态的卡片上，点在不是按钮、链接、输入框的地方就打开这个部件的全屏（鼠标指针跟着变；整理模式里不触发，拖动不算点）。
       不写就没有这个行为：内容还没按形态改过的部件不能变 */
   smallOpensFull?: boolean;
+  /** 小形态点卡片进全屏之前先做的事（如「设置」先选好进哪个分组）。只在 smallOpensFull 的点击里调 */
+  beforeCardOpen?(): void;
   /** 普通（'normal'）或全屏（'full'）的内容。普通视图只在部件以卡片形式显示在桌面上时才存在；全屏视图每次进全屏新建 */
   View: ComponentType<ViewProps>;
 }

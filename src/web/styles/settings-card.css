@@ -1,0 +1,128 @@
+/* ---------- 设置：桌面卡片的小、大两种形态 ----------
+   标记在 widgets/settings/Card.tsx。主视觉（.sx-hero）两种形态都有：一行小字「模型」、下面模型名的大字（.w-big，入场缩一点）、一排小标签（.w-up，入场上移）。
+   - 小形态（1×1，不滚动）：主视觉在上，底下一条细线、线下面两个开关（.sx-sw，.w-q）；
+   - 大形态：主视觉加原来卡片的内容（入口、外观的几项、各分组的入口），自己一个窗格（.sx-list）滚动，主视觉不跟着滚。
+     高的（1×2、2×2）：主视觉是上面一条（--sx-strip 那么高，入场前后不变），窗格从那里铺到底；
+     宽而矮（容器宽 ≥ 560、高 ≤ 321：2×1、通栏）：主视觉在左（左下角一行小字，.sx-up），窗格在右边（从 380 起）占满剩下的宽和整个高。
+   主视觉各块都是定好位置的（绝对定位，坐标照 demo），入场不改任何一块占的地方，窗格里的内容也不被带着动。 */
+
+.sx {
+  container: sx / size;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  --sx-strip: 152px;
+}
+.sx-hero {
+  position: absolute;
+  z-index: 5;
+  left: 20px;
+  right: 20px;
+  top: 48px;
+}
+.sx-lab {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ll-fg-dim);
+}
+/* 模型名：太长时截断（悬停看全）；设置没读到时这个位置写那一句（is-note，小一点） */
+.sx-model {
+  --fs: 28px;
+  --hs: 0.9;
+  margin: 0;
+  overflow: hidden;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sx-model.is-note {
+  --fs: 20px;
+  font-weight: 600;
+  color: var(--ll-fg-2);
+}
+.sx-chips {
+  --up: -4px;
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+  margin-top: 8px;
+  overflow: hidden;
+}
+.sx-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 3px 9px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: var(--ll-fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 小形态：底下一条细线，线下面两个开关 ---- */
+.sx-sw {
+  position: absolute;
+  z-index: 5;
+  left: 20px;
+  right: 20px;
+  bottom: 18px;
+  display: flex;
+  gap: 20px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* ---- 大形态 ---- */
+.w-card[data-form='large'] .sx-hero {
+  left: 22px;
+  top: 50px;
+}
+.w-card[data-form='large'] .sx-model {
+  --fs: 34px;
+}
+.w-card[data-form='large'] .sx-model.is-note {
+  --fs: 22px;
+}
+.w-card[data-form='large'] .sx-chips {
+  --up: -5px;
+}
+.sx-up {
+  position: absolute;
+  z-index: 5;
+  left: 22px;
+  bottom: 18px;
+  display: none;
+  margin: 0;
+  font-size: 12px;
+  color: var(--ll-fg-dim);
+}
+/* 窗格：内容（原来卡片的全部）；高的排法里从主视觉那一条下面铺到底，窗格自己的顶上不空标题栏的高度，顶上的渐变模糊就是和主视觉之间的边 */
+.sx-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: var(--sx-strip);
+  --ll-pane-head: 0px;
+  --ll-pane-rtl: 0px;
+  --ll-pane-rtr: 0px;
+}
+@container sx (min-width: 560px) and (max-height: 321px) {
+  .w-card[data-form='large'] .sx-hero {
+    right: calc(100% - 370px);
+  }
+  .sx-up {
+    display: block;
+  }
+  .sx-list {
+    --ll-pane-head: var(--head-h);
+    --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rbl: 0px;
+    top: 0;
+    left: 380px;
+  }
+}

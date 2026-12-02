@@ -65,6 +65,11 @@ export const CardIconMin = () => (
     <path className="ic-mi" d="M3.5 8h9" />
   </svg>
 );
+export const CardIconPlus = () => (
+  <svg {...box16} strokeWidth={1.6} strokeLinecap="round">
+    <path className="ic-pl" d="M8 3.5v9M3.5 8h9" />
+  </svg>
+);
 export const CardIconMax = () => (
   <svg {...box16} strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
     <path className="ic-a1" d="M9.5 2.5h4v4M13.5 2.5 9 7" />

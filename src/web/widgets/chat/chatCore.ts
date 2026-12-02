@@ -69,6 +69,8 @@ export interface Req {
   sawAbort: boolean;
   finished: boolean;
   how: 'end' | 'abort' | 'error' | null;
+  /** 结束的时刻（finished 以后有） */
+  endedAt?: number;
   errorText?: string;
   /** 请求没发成时服务回的 HTTP 状态码（网络错误没有） */
   errorStatus?: number;
@@ -179,6 +181,7 @@ function carryNewDraft(convId: string) {
 function finish(req: Req, isError: boolean, isAbort: boolean) {
   if (req.finished) return;
   req.finished = true;
+  req.endedAt = Date.now();
   req.how = req.sawAbort || isAbort ? 'abort' : isError ? 'error' : 'end';
   req.lingerUntil = Date.now() + (req.how === 'end' ? 2000 : 300);
   if (req.how !== 'end' && !req.accepted) {

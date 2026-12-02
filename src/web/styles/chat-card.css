@@ -1,0 +1,207 @@
+/* ---------- 对话：桌面卡片的小、大两种形态 ----------
+   标记在 widgets/chat/Chat.tsx（大形态）和 ChatSmall.tsx（小形态）；输入框是 ChatComposer.tsx 的 Composer（小形态里 compact）。
+   大形态（默认 1×2）：标题（大字加小箭头）浮在气泡上面，气泡铺满整块，输入框浮在下面，都是原来的窗格（.ll-pane-top、.ll-pane-bot）；标题栏右上角的「新对话」钮由外壳画（.w-ib.is-on）。
+   宽而矮（容器宽 ≥ 560、高 ≤ 321：2×1、通栏）：左边是标题和输入框，右边是气泡，占满剩下的宽和整个高。同一份窗格，只靠样式把上下的浮层收到左边一列、
+   滚动区让出左边的宽；窗格量出来的两个浮层高度（--ll-pane-ht、--ll-pane-hb，写在行内样式上）在这种排法里不对（标题栏以下没有东西压着气泡），所以用 !important 盖回去。
+   这种排法里输入框还有限高（见下面的容器查询）。
+   小形态（1×1，不滚动）：洛璃的名字和时间，下面是她最近的一句，底下一条紧凑的输入框。 */
+
+.chat-card {
+  container: chatc / size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.chat-card > .ll-pane {
+  flex: 1 1 auto;
+}
+
+/* 标题：19px、字重 700，后面一个小箭头；就是一个不带样式的下拉触发钮（库的 MenuTrigger），菜单照原来淡入 */
+.chat-card .chat-bar {
+  padding: 2px 20px 8px;
+}
+.chat-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--ll-fg);
+  cursor: pointer;
+}
+.chat-pick-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-pick .ll-chev {
+  font-size: 13px;
+  color: var(--ll-fg-dim);
+  transition:
+    transform var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+.chat-pick:hover .ll-chev,
+.chat-pick[aria-expanded='true'] .ll-chev {
+  color: var(--ll-fg-2);
+}
+
+/* ---- 宽而矮：左边一列（标题在上、输入框在下），右边气泡 ---- */
+@container chatc (min-width: 560px) and (max-height: 321px) {
+  .chat-card .ll-pane {
+    --ll-pane-ht: var(--head-h) !important;
+    --ll-pane-hb: 0px !important;
+    --ll-pane-rtl: 0px;
+    --ll-pane-rbl: 0px;
+  }
+  .chat-card .ll-pane-top,
+  .chat-card .ll-pane-bot {
+    right: auto;
+    width: 340px;
+  }
+  .chat-card .ll-pane > .ll-pane-sc {
+    padding-left: 356px;
+  }
+  .chat-card .ll-pane-ov {
+    left: 340px;
+  }
+  /* 输入框限高：字多了（或加了图）不往上长到盖住标题，最高到标题下沿再留 8px 的空，下沿离卡片底 12px（.chat-in 的外边距）。
+     限高的是输入框整个（.chat-in），里面只有文字那一行（.chat-row）能缩：待发的图、提示、按键的说明都不缩，文字区在里面滚。
+     textarea 用 field-sizing: content 自己按内容定高，再被这一行的高度（拉伸）压住；原来脚本写在行内的高度（最高 140）在这里不用，所以 !important。
+     待发的图缩到 40px，加了图再有提示时文字区还有一行的高度。 */
+  .chat-card .chat-in {
+    box-sizing: border-box;
+    max-height: calc(100cqh - var(--head-h) - 2px - 1.3 * 19px - 8px - 12px);
+  }
+  .chat-card .chat-row {
+    align-items: stretch;
+    flex: 0 1 auto;
+    min-height: 34px; /* 平时的高度，和别的排法里的输入框一样 */
+  }
+  .chat-card .chat-in:has(.chat-atts:not(:empty)) .chat-row {
+    min-height: 28px; /* 带图时让出 6px：图、提示、一行字加起来刚好放进限高 */
+  }
+  .chat-card .chat-row > :not(.chat-ta) {
+    align-self: flex-end;
+  }
+  .chat-card .chat-ta {
+    flex: 1 1 0;
+    field-sizing: content;
+    height: auto !important;
+  }
+  .chat-card .chat-atts,
+  .chat-card .chat-note,
+  .chat-card .chat-hint {
+    flex: none;
+  }
+  /* 提示（图片超限、上传失败）写成一行，长了加省略号（悬停看全）：换行的话输入框整个超过限高 */
+  .chat-card .chat-note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chat-card .att .thumb {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* ---- 小形态 ---- */
+.chat-sm {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding-top: 48px;
+}
+.chat-sm-top {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding-inline: 20px;
+}
+.chat-sm-who {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ll-fg-dim);
+  white-space: nowrap;
+}
+.chat-sm-who b {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--ll-star);
+}
+/* 最近的一句：15px、行高 1.6、最多三行；正在输出时是末尾（脚本每次变长把它滚到底），输出完回到开头、放不下的加省略号 */
+.chat-sm-q {
+  margin-top: 4px;
+  max-height: calc(1.6em * 3);
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ll-bubble-assistant-fg);
+}
+.chat-sm-q > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.chat-sm-q:not(.is-tail) > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.chat-sm-q .ll-cursor {
+  margin-left: 2px;
+}
+.chat-sm-empty {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ll-fg-dim);
+}
+.chat-sm .chat-live {
+  flex: none;
+  margin: 2px 14px 4px;
+}
+
+/* 紧凑的输入框：单行的胶囊（高 38），不写按键的提示；待发的图片、提示照常出现（上面多一行）。
+   外面包的 .chat-in 带 data-no-open：点输入框里任何地方都不进全屏 */
+.chat-in.is-sm {
+  flex: none;
+  margin: 0 12px 12px;
+  padding: 0 5px 0 14px;
+  gap: 0;
+  border-radius: 999px;
+}
+.chat-in.is-sm .chat-row {
+  align-items: center;
+  min-height: 36px;
+}
+.chat-in.is-sm .chat-ta {
+  max-height: 44px;
+  font-size: 13px;
+  padding: 0;
+}
+.chat-in.is-sm .chat-hint {
+  display: none;
+}
+.chat-in.is-sm .chat-atts {
+  padding-top: 8px;
+}
+.chat-in.is-sm .chat-note {
+  padding-top: 6px;
+}

@@ -1,17 +1,17 @@
 import { memo, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
 import { MsgBubble } from '../../components/Bubble';
 import { EventLine } from '../../components/EventLine';
-import { Thumb } from '../../components/Thumb';
 import { VirtualLog } from '@luoli/ui/scroll';
 import { skyLogHooks } from '../../components/bubble-sky';
 import { Pane } from '@luoli/ui/scroll';
 import type { LogItem, ScrollState } from '@luoli/ui/scroll';
-import { IconChat } from '../../components/icons';
-import { Button, Empty, IconButton, Notice, Spinner } from '@luoli/ui/controls';
+import { CardIconPlus, IconChat } from '../../components/icons';
+import { Button, Chevron, Empty, IconButton, Notice } from '@luoli/ui/controls';
 import { IconChevronLeft } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
-import { Menu, MenuButton, MenuContent, MenuItem } from '@luoli/ui/overlay';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@luoli/ui/overlay';
 import { fmtDay, fmtShort } from '../../lib/util';
 import { bus } from '../../model/bus';
 import { partsOfChat, partsOfRow } from '../../model/bubble';
@@ -29,32 +29,20 @@ import { ConvList } from '../sessions/ConvList';
 import { TypingView } from '../sessions/Timeline';
 import { stardustAt } from '../now/stardust';
 import {
-  abortChat,
-  addFiles,
   anyBusy,
   awaitingReply,
   creatingReq,
   flightKey,
   flightsOf,
   isBusy,
-  isBusyElsewhere,
-  removeAtt,
   retryChat,
   retryIsDenied,
-  sendChat,
   startedFrom,
 } from './chatCore';
 import type { Req } from './chatCore';
-import {
-  chatCur,
-  chatState,
-  draftChanged,
-  draftKey,
-  draftOf,
-  newWebConv,
-  switchTo,
-  webConvs,
-} from './chatState';
+import { chatCur, chatState, newWebConv, switchTo, webConvs } from './chatState';
+import { ChatSmall } from './ChatSmall';
+import { Composer, ReplyingBar } from './ChatComposer';
 import type { ViewProps, WidgetDef } from '../types';
 
 /* 网页自己的会话：和洛璃服务的对话接口（POST /api/chat）聊天。
@@ -433,194 +421,6 @@ function ChatLog({ convId }: { convId: string }) {
   );
 }
 
-/** 输入框上方的一行「洛璃正在回复…」加「中止」：这个会话在回复，但不是这个标签页发的请求（别的标签页发的、任务到点触发的），
-    这里收不到它的流，看不到逐字的过程；回复写进历史后这一行消失，回复照常出现。中止走服务的中止接口（同时取消排队的补回复） */
-function ReplyingBar({ convId }: { convId: string | null }) {
-  const luoli = useAssistantName();
-  useBusRev(['reply:info', 'chat:flight']);
-  if (!isBusyElsewhere(convId)) return null;
-  return (
-    <div className="chat-live" role="status">
-      <Spinner className="spin" />
-      <span>{luoli}正在回复…</span>
-      <Button size="xs" onClick={() => void abortChat(convId)}>
-        中止
-      </Button>
-    </div>
-  );
-}
-
-/* 输入：Enter 发送、Shift+Enter 换行（输入法组词中不发送）；粘贴或拖入图片（最多 10 张、每张不超过 20 MB）；
-   生成中也能发（服务把它排队，当前回复结束后再回复一次）；生成中按 Esc 或点「中止」中止并取消排队的回复 */
-function Composer({ convId, fullId }: { convId: string | null; fullId: string }) {
-  const luoli = useAssistantName();
-  const key = draftKey(convId);
-  useBusRev(['chat:draft', 'chat:flight', 'reply:info']);
-  const d = draftOf(key);
-  const text = d.text;
-  const busy = isBusy(convId);
-  const [drop, setDrop] = useState(false);
-  const ta = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = ta.current;
-    if (el) {
-      el.style.height = 'auto';
-      el.style.height = Math.min(140, el.scrollHeight) + 'px';
-    }
-  }, [text]);
-  /* 待发的图片是横着的一行：鼠标滚轮竖着滚时也横着走（能滚的时候才接管，滚到头了让页面接着滚）。
-     这一行带 data-native-wheel：全局的滚轮缓动（@luoli/ui/scroll 的 installWheel）不处理它里面的滚轮，留给这里 */
-  const attsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = attsRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-      const max = el.scrollWidth - el.clientWidth;
-      if (
-        max <= 0 ||
-        (e.deltaY < 0 && el.scrollLeft <= 0) ||
-        (e.deltaY > 0 && el.scrollLeft >= max)
-      )
-        return;
-      e.preventDefault();
-      el.scrollLeft += e.deltaY;
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-  const hasContent = !!text.trim() || d.atts.length > 0;
-  // 输入框空着、在生成时发送键是「中止」。不是这个标签页发的请求（别的标签页、任务到点触发的）时，输入框上方已经有「正在回复」那一行带「中止」（ReplyingBar），
-  // 这里不再重复，发送键照常
-  const stop = busy && !hasContent && !isBusyElsewhere(convId);
-  const canSend = hasContent && !d.sending;
-  const send = () => {
-    if (canSend) void sendChat(convId, text);
-  };
-  const abort = () => void abortChat(convId);
-  const uploading = d.atts.some((a) => a.state === 'uploading');
-  return (
-    <div
-      className={'chat-in' + (drop ? ' is-drop' : '')}
-      onDragOver={(e) => {
-        if ([...e.dataTransfer.types].includes('Files')) {
-          e.preventDefault();
-          setDrop(true);
-        }
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(false);
-      }}
-      onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return;
-        e.preventDefault();
-        setDrop(false);
-        addFiles(key, [...e.dataTransfer.files]);
-      }}
-    >
-      {d.note && (
-        <div className={'chat-note' + (d.note.err ? ' is-err' : '')} role="status">
-          {d.note.text}
-        </div>
-      )}
-      <div className="chat-atts" ref={attsRef} data-native-wheel="">
-        {d.atts.map((a) => (
-          <span
-            className={'att' + (a.state === 'failed' ? ' is-bad' : '')}
-            key={a.id}
-            title={a.state === 'failed' ? `${a.name}：${a.error ?? '上传失败'}` : a.name}
-          >
-            <Thumb part={{ blob: a.url, name: a.name }} w={56} h={56} />
-            {a.state === 'uploading' && (
-              <span className="att-state" aria-label="上传中">
-                <Spinner className="spin" />
-              </span>
-            )}
-            {a.state === 'failed' && (
-              <span className="att-state is-bad" aria-label="上传失败">
-                !
-              </span>
-            )}
-            <button
-              type="button"
-              title="移除这张图片"
-              aria-label={'移除图片 ' + a.name}
-              onClick={() => {
-                removeAtt(key, a.id);
-                ta.current?.focus();
-              }}
-            >
-              ×
-            </button>
-          </span>
-        ))}
-      </div>
-      <div className="chat-row">
-        <textarea
-          ref={ta}
-          className="chat-ta"
-          rows={1}
-          id={fullId}
-          placeholder={`和${luoli}说点什么…`}
-          aria-label={`给${luoli}的消息`}
-          value={text}
-          onChange={(e) => {
-            draftOf(key).text = e.target.value;
-            draftChanged();
-          }}
-          onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing &&
-              e.keyCode !== 229
-            ) {
-              e.preventDefault();
-              send();
-            } else if (e.key === 'Escape' && busy) {
-              e.preventDefault();
-              e.stopPropagation();
-              e.nativeEvent.stopImmediatePropagation();
-              abort();
-            }
-          }}
-          onPaste={(e) => {
-            const fs = [...(e.clipboardData?.files || [])].filter((f) =>
-              f.type.startsWith('image/'),
-            );
-            if (fs.length) {
-              e.preventDefault();
-              addFiles(key, fs);
-            }
-          }}
-        />
-        <Button
-          variant={stop ? 'danger' : 'primary'}
-          className="chat-send"
-          disabled={d.sending}
-          title={
-            stop ? '中止生成（Esc）' : busy ? '发送：排在当前回复后面（Enter）' : '发送（Enter）'
-          }
-          onClick={() => {
-            if (stop) abort();
-            else send();
-          }}
-        >
-          {d.sending ? (uploading ? '上传中' : '发送中') : stop ? '中止' : '发送'}
-        </Button>
-      </div>
-      <div className="chat-hint">
-        <span className="chat-hint-keys">Enter 发送 · Shift+Enter 换行 · 可以粘贴或拖入图片</span>
-        {busy && (
-          <span className="chat-hint-busy">
-            {hasContent ? '生成中 · 发出的会排队 · Esc 中止' : '生成中 · Esc 中止'}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 /* 输入框的键：换会话就重建（草稿按会话分开）；唯一的例外是新对话发出第一句、服务把会话建好切过来：
    输入框接着用，它还握着焦点，接着打的字要进输入框（带过去的字见 chatCore.ts 的 carryNewDraft） */
 function useInputKey(cur: string | null) {
@@ -632,7 +432,7 @@ function useInputKey(cur: string | null) {
   return 'input-' + s.current.n;
 }
 
-function ChatView({ mode }: ViewProps) {
+function ChatView({ mode, form }: ViewProps) {
   const full = mode === 'full';
   useBusRev(['chat:switch', 'conv:add', 'conv:update', 'conv:remove', 'data:reset', 'message']);
   useStore(chatState, (s) => s.cur + (s.isNew ? '*' : ''));
@@ -659,53 +459,50 @@ function ChatView({ mode }: ViewProps) {
       {composer}
     </>
   );
+  /* 桌面卡片的小形态（1×1）：最近的一句加紧凑的输入框，不放气泡、时间线和选会话的菜单 */
+  if (!full && form === 'small') return <ChatSmall cur={cur} inputKey={inputKey} />;
   if (!full) {
+    /* 大形态：当前会话的标题是主视觉（大字加小箭头，点它打开选会话的菜单），浮在气泡上面；
+       标题栏右上角的「新对话」钮由外壳画（下面 CHAT_DEF 的 headBtns）。宽而矮时左边是标题和输入框、右边是气泡（styles/chat-card.css，只靠样式排） */
     return (
-      <Pane
-        className="chat"
-        top={
-          <div className="chat-bar">
-            <Menu open={menu} onOpenChange={setMenu}>
-              <MenuButton
-                kind="slot"
-                className="chat-pick"
-                ref={(el: HTMLButtonElement | null) => {
-                  const w = el ? el.closest<HTMLElement>('.w-card') : null;
-                  setCard((p) => (p === w ? p : w));
-                }}
-                title="切换对话"
-              >
-                {title}
-              </MenuButton>
-              <MenuContent container={card}>
-                {convs.map((x) => (
-                  <MenuItem
-                    key={x.id}
-                    current={x.id === cur}
-                    hint={fmtShort(db.lastAt(x.id))}
-                    onClick={() => switchTo(x.id)}
-                  >
-                    {x.title}
-                  </MenuItem>
-                ))}
-                <MenuItem onClick={() => newWebConv()}>＋ 新对话</MenuItem>
-              </MenuContent>
-            </Menu>
-            <Button
-              className="chat-new"
-              onClick={() => {
-                newWebConv();
-                setTimeout(() => document.getElementById('chat-input')?.focus());
-              }}
-            >
-              ＋ 新对话
-            </Button>
-          </div>
-        }
-        bottom={bottom}
-      >
-        {body}
-      </Pane>
+      <div className="chat-card">
+        <Pane
+          className="chat"
+          top={
+            <div className="chat-bar">
+              <Menu open={menu} onOpenChange={setMenu}>
+                <MenuTrigger
+                  className="chat-pick"
+                  ref={(el: HTMLButtonElement | null) => {
+                    const w = el ? el.closest<HTMLElement>('.w-card') : null;
+                    setCard((p) => (p === w ? p : w));
+                  }}
+                  title="切换对话"
+                >
+                  <span className="chat-pick-t">{title}</span>
+                  <Chevron dir={menu ? 'up' : 'down'} />
+                </MenuTrigger>
+                <MenuContent container={card}>
+                  {convs.map((x) => (
+                    <MenuItem
+                      key={x.id}
+                      current={x.id === cur}
+                      hint={fmtShort(db.lastAt(x.id))}
+                      onClick={() => switchTo(x.id)}
+                    >
+                      {x.title}
+                    </MenuItem>
+                  ))}
+                  <MenuItem onClick={() => newWebConv()}>＋ 新对话</MenuItem>
+                </MenuContent>
+              </Menu>
+            </div>
+          }
+          bottom={bottom}
+        >
+          {body}
+        </Pane>
+      </div>
     );
   }
   return (
@@ -765,6 +562,24 @@ function ChatView({ mode }: ViewProps) {
   );
 }
 
+/* 大形态标题栏右上角的「新对话」钮：一直在（平时淡一点，入场变亮），悬停时加号转 90 度；点了新建一个对话并把焦点放进输入框 */
+function NewChatButton() {
+  return (
+    <IconButton
+      className="w-ib is-on"
+      style={{ '--i': 0 } as CSSProperties}
+      title="新对话"
+      aria-label="新对话"
+      onClick={() => {
+        newWebConv();
+        setTimeout(() => document.getElementById('chat-input')?.focus());
+      }}
+    >
+      <CardIconPlus />
+    </IconButton>
+  );
+}
+
 export const CHAT_DEF: WidgetDef = {
   id: 'chat',
   name: '对话',
@@ -794,9 +609,13 @@ export const CHAT_DEF: WidgetDef = {
       );
     return n ? `${n} 个对话` : '还没有对话';
   },
-  sub() {
+  /* 小形态的标题栏里是当前会话的标题；卡片的大形态里标题已经是主视觉了，不再写；全屏的标题栏照旧 */
+  sub(form, full) {
+    if (!full && form !== 'small') return '';
     const id = chatCur();
     return id ? (db.conv(id)?.title ?? '') : chatState.get().isNew ? '新对话' : '';
   },
+  smallOpensFull: true,
+  headBtns: (form) => (form === 'large' ? <NewChatButton /> : null),
   View: ChatView,
 };

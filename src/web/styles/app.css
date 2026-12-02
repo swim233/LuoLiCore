@@ -543,7 +543,21 @@ body::before {
 .w-ib:focus-visible .ic-mi {
   transform: translateY(3px) scaleX(0.45);
 }
+.w-ib:focus-visible .ic-pl {
+  transform: rotate(90deg);
+}
+/* 一直在的按钮（「对话」大形态的「新对话」，类 is-on）：平时淡一点（0.74），入场变亮；入场的规则在上面，同样的权重这条放在它后面 */
+.w-card.ll-lit .w-ib.is-on {
+  opacity: 0.74;
+  transform: none;
+}
+.w-card.ll-lit[data-lit-in] .w-ib.is-on {
+  opacity: 1;
+}
 @media (hover: hover) {
+  .w-ib:hover .ic-pl {
+    transform: rotate(90deg);
+  }
   .w-ib:hover .ic-a1 {
     transform: translate(1.8px, -1.8px);
   }

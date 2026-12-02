@@ -91,8 +91,9 @@ export const WidgetWindow = memo(function WidgetWindow({
   ]
     .filter(Boolean)
     .join(' ');
-  const sub = def.sub ? def.sub(form) : '';
+  const sub = def.sub ? def.sub(form, full) : '';
   const tag = def.headTag ? def.headTag(form) : null;
+  const btns = def.headBtns ? def.headBtns(form) : null;
   /* 入场、退场的鼠标和焦点处理挂在 .w（不动的外层）上，不挂在 .w-card 上：入场时卡片上移 2 像素，挂在卡片上的话，鼠标停在卡片最下面那 1～2 像素时，卡片一上移鼠标就出去了，退场落回来又进来，来回抖。
      全屏窗口没有入场、退场 */
   const lh = full ? null : litHandlers();
@@ -147,6 +148,7 @@ export const WidgetWindow = memo(function WidgetWindow({
       <div className="w-btns">
         {!full ? (
           <>
+            {btns}
             <IconButton
               className="w-ib"
               style={{ '--i': 0 } as CSSProperties}
@@ -215,6 +217,7 @@ export const WidgetWindow = memo(function WidgetWindow({
     const d = downAt.current;
     if (d && Math.hypot(ev.clientX - d[0], ev.clientY - d[1]) > 5) return;
     if (window.getSelection()?.toString()) return;
+    def.beforeCardOpen?.();
     openFull(id);
   };
   const body = (
