@@ -4,6 +4,7 @@ import { bus } from './bus';
 import { convFx } from './conv-fx';
 import { db, defaultTitle } from './db';
 import type { MsgInfo } from './db';
+import { taskFx } from './task-fx';
 import type { Conversation, MessageEvent, MsgRow, Segment, TaskRow, TodaySummary } from './types';
 import type { ConversationRow } from '../../server/types';
 
@@ -50,7 +51,7 @@ export function applyReset(
     setTimeout(() => bulk.clear(), 800);
     bus.emit('data:reset', {});
     bus.emit('today:update');
-    bus.emit('tasks:update');
+    taskFx.asReplay(() => bus.emit('tasks:update'));
   });
 }
 
@@ -210,7 +211,8 @@ export function applyTasks(rows: TaskRow[]) {
   db.taskBulk = bulk;
   setTimeout(() => db.taskBulk === bulk && bulk.clear(), 800);
   db.taskLoad = { state: 'ready' };
-  bus.emit('tasks:update');
+  // 整批换的变化算按现场补发的：「任务」卡片不为它放换字的动画（model/task-fx.ts）
+  taskFx.asReplay(() => bus.emit('tasks:update'));
 }
 /** 取任务失败：只有任务部件和全屏会话头部的任务数受影响（见 Db.taskLoad）。已经取到的任务留在 db 里，但界面不再显示它们 */
 export function applyTasksError(e: unknown) {

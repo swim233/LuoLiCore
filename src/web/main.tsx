@@ -13,6 +13,7 @@ import './styles/now.css';
 import './styles/sessions-card.css';
 import './styles/chat-card.css';
 import './styles/settings-card.css';
+import './styles/tasks-card.css';
 import './lib/debug';
 import { App } from './app';
 import { boot } from './boot';
