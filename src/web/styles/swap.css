@@ -1,0 +1,33 @@
+/* ---------- 换字（components/Swap.tsx）：「此刻」的状态大字、「会话」的未读数换成会话数都用 ---------- */
+/* 换字：几种写法叠在同一处，换的时候旧的沉下去淡掉（0.24 秒）、新的浮上来（不透明度 0.5 秒、位移 0.7 秒，晚 0.16 秒）。
+   退场的在 components/Swap.tsx 里 0.42 秒后拿掉；刚挂上、按现场补发的、关动画的直接是新的，没有这两步 */
+.sw-i {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition:
+    opacity 0.24s ease,
+    transform 0.3s ease;
+}
+.sw-i.is-on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.sw-i.is-in {
+  animation:
+    sw-fade 0.5s ease 0.16s backwards,
+    sw-rise 0.7s var(--ll-lit-ease-in) 0.16s backwards;
+}
+@keyframes sw-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sw-rise {
+  from {
+    transform: translateY(10px);
+  }
+}

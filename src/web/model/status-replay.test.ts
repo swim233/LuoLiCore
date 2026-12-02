@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Hello, ServiceStatus } from '../../server/types';
 import { bus } from './bus';
 import { applyHello, applyStatus, resetLive } from './live-feed';
-import { replayOnly } from './now-rules';
+import { replayOnly } from './swap-rules';
 import { status } from './status';
 
 /* 「此刻」卡片按现场补发的状态变化（刷新、重连、整批换数据）不放切换的动画：补发的和实时的在同一拍里到时，也要分得出来 */

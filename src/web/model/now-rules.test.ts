@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  burstAnimates,
-  hueOfState,
-  replayOnly,
-  swapAnimates,
-  swapFirst,
-  swapPush,
-  swapSettle,
-  TIER_HUE,
-  tierOf,
-} from './now-rules';
+import { burstAnimates, hueOfState, TIER_HUE, tierOf } from './now-rules';
+import { replayOnly, swapAnimates } from './swap-rules';
 import type { FxMark } from './now-rules';
 import type { State } from './status';
 
@@ -78,29 +69,5 @@ describe('什么时候放切换的动画', () => {
     expect(swapAnimates(a, b, false, true)).toBe(false);
     expect(swapAnimates(a, b, true, false)).toBe(false);
     expect(burstAnimates(a, b, false)).toBe(false);
-  });
-});
-
-describe('换字时的一叠', () => {
-  it('刚挂上：只有一项，在场、不放进场的动画', () => {
-    expect(swapFirst('空闲', 1)).toEqual([{ id: 1, value: '空闲', on: true, enter: false }]);
-  });
-  it('换成新的：旧的退场，新的浮上来；退场完了只剩新的', () => {
-    let s = swapFirst('空闲', 1);
-    s = swapPush(s, '回复中', 2);
-    expect(s.map((x) => [x.value, x.on, x.enter])).toEqual([
-      ['空闲', false, false],
-      ['回复中', true, true],
-    ]);
-    expect(swapSettle(s).map((x) => x.value)).toEqual(['回复中']);
-  });
-  it('快速连着换：每一项只有最后一项在场，前面的都在退场，不叠字', () => {
-    let s = swapFirst('等待合并', 1);
-    for (const [i, v] of ['思考中', '回复中', '调用工具', '回复中', '空闲'].entries())
-      s = swapPush(s, v, i + 2);
-    expect(s.filter((x) => x.on)).toHaveLength(1);
-    expect(s.filter((x) => x.enter)).toHaveLength(1);
-    expect(s.at(-1)!.value).toBe('空闲');
-    expect(swapSettle(s)).toHaveLength(1);
   });
 });

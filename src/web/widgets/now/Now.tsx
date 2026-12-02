@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Badge, ToolName } from '../../components/Badge';
 import { Pane } from '@luoli/ui/scroll';
+import { SwapStack, useFx, useSwap } from '../../components/Swap';
+import type { Fx } from '../../components/Swap';
 import { IconNow } from '../../components/icons';
 import { Button, Dot, Empty, Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { env } from '@luoli/ui/env';
@@ -13,19 +15,8 @@ import { bus } from '../../model/bus';
 import { db } from '../../model/db';
 import { nowModel } from '../../model/nowModel';
 import type { Session } from '../../model/nowModel';
-import {
-  burstAnimates,
-  hueOfState,
-  swapAnimates,
-  swapFirst,
-  swapPush,
-  swapSettle,
-  TIER_HUE,
-  TIER_TEXT,
-  tierOf,
-} from '../../model/now-rules';
-import type { SwapItem, Tier } from '../../model/now-rules';
-import type { FxMark } from '../../model/now-rules';
+import { burstAnimates, hueOfState, TIER_HUE, TIER_TEXT, tierOf } from '../../model/now-rules';
+import type { FxMark, Tier } from '../../model/now-rules';
 import { lastOnlineText, STATE_TEXT, STATE_TONE, status, useStatus } from '../../model/status';
 import type { Snap } from '../../model/status';
 import { useAssistantName } from '../../model/who';
@@ -227,74 +218,15 @@ function NowFull({ handle }: { handle: ViewProps['handle'] }) {
    - 小形态（1×1）：主视觉在上，底下是最近的一句（当前会话的最后一行，终端里那一行的样子）；
    - 大形态：宽而矮（宽 ≥ 560、高 < 320）时主视觉在左、终端在右占满剩下的宽和整个高；别的（高的、窄的）主视觉是上面一条，终端在下面（窗格，主视觉和标题一起浮在它上面）。
    主视觉各块都是定好位置的，入场（大字缩一点、小字上移）不改任何一块占的地方，终端的贴底和上推也不会被带着动。
-   换状态时大字、小字各自换：旧的下沉淡掉，新的浮上来；档（平静、金、红）换了时徽记散一圈星尘；刚挂上、按现场补发的不放（model/now-rules.ts）。 */
-interface Fx {
-  prev: FxMark;
-  cur: FxMark;
-}
-/* 这一次渲染相对上一次渲染，状态汇总是怎么变的（实时的、按现场补发的各推了几次，和现在的档） */
-function useFx(): Fx {
-  const cur = status.fxMark();
-  const prevRef = useRef(cur);
-  const prev = prevRef.current;
-  useLayoutEffect(() => {
-    prevRef.current = cur;
-  });
-  return { prev, cur };
-}
-/* 换字：key 变了（内容换了）就把旧的一项退场、新的一项浮上来；该不该放动画由 swapAnimates 定，不放时直接换成新的。退场走完（0.42 秒）以后从叠里拿掉 */
-function useSwap<T>(value: T, key: string, fx: Fx): SwapItem<T>[] {
-  const seq = useRef(0);
-  const [items, setItems] = useState(() => swapFirst(value, ++seq.current));
-  const keyRef = useRef(key);
-  useLayoutEffect(() => {
-    if (keyRef.current === key) return;
-    keyRef.current = key;
-    const animate = swapAnimates(fx.prev, fx.cur, true, motionOn());
-    setItems((cur) =>
-      animate ? swapPush(cur, value, ++seq.current) : swapFirst(value, ++seq.current),
-    );
-  }, [key]);
-  useEffect(() => {
-    if (items.length < 2) return;
-    const t = setTimeout(() => setItems(swapSettle), 420);
-    return () => clearTimeout(t);
-  }, [items]);
-  return items;
-}
+   换状态时大字、小字各自换：旧的下沉淡掉，新的浮上来（components/Swap.tsx）；档（平静、金、红）换了时徽记散一圈星尘；刚挂上、按现场补发的不放（model/swap-rules.ts、now-rules.ts）。 */
 /* 档换了：徽记散一圈星尘（每换一次重新挂一份，样式里的动画跑一遍） */
 const BURST_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
-function useBurst(tier: Tier, fx: Fx) {
+function useBurst(tier: Tier, fx: Fx<FxMark>) {
   const [n, setN] = useState(0);
   useLayoutEffect(() => {
     if (burstAnimates(fx.prev, fx.cur, motionOn())) setN((x) => x + 1);
   }, [tier]);
   return n;
-}
-
-/* 一叠字：每一项叠在同一处（网格里的同一格），现在这一项在场，别的在退场 */
-function SwapStack<T>({
-  items,
-  className,
-  render,
-}: {
-  items: SwapItem<T>[];
-  className: string;
-  render: (v: T, on: boolean) => ReactNode;
-}) {
-  return (
-    <div className={className}>
-      {items.map((it) => (
-        <div
-          key={it.id}
-          className={'now-sv' + (it.on ? ' is-on' : '') + (it.enter ? ' is-in' : '')}
-          aria-hidden={it.on ? undefined : true}
-        >
-          {render(it.value, it.on)}
-        </div>
-      ))}
-    </div>
-  );
 }
 
 /* 小形态底下最近的一句：当前会话最后的那一行，直接用终端里画一行的组件（TermLine），写法和终端里一样；
@@ -339,7 +271,7 @@ function useTabsHeight() {
 
 function NowCard({ form }: { form: Form }) {
   const { snap, list, where, setSel, curId } = useNowInfo();
-  const fx = useFx();
+  const fx = useFx(() => status.fxMark());
   const tabsRef = useTabsHeight();
   const tier = tierOf(snap.state);
   const text = stateTextOf(snap);

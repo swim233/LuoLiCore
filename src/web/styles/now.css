@@ -2,7 +2,7 @@
    标记在 widgets/now/Now.tsx 的 NowCard。全屏视图（.now.is-full）不在这里，样式还在 app.css 的「此刻」一节。
    主视觉：徽记（.now-bd）、状态大字（.now-sr 里的 .now-st，后面接工具名）、下面一行小字「在哪个会话」（.now-wh）。
    这几块都是定好位置的（绝对定位，坐标照 demo），入场（大字缩一点、小字上移）不改任何一块占的地方；
-   换状态时大字、小字各自换：旧的下沉淡掉（.now-sv 退场），新的浮上来（.is-in）；档换了时徽记散一圈星尘（.now-bu）。
+   换状态时大字、小字各自换：旧的下沉淡掉，新的浮上来（换字的样式在 swap.css）；档换了时徽记散一圈星尘（.now-bu）。
    位置按卡片的宽高排：.now 是按自身宽高查询的容器，下面用容器查询，不按「2×1」「1×2」这些尺寸的名字：
    - 容器宽 < 560：小一套的大小（徽记 76、大字 36），徽记在左、大字在右；
    - 容器宽 ≥ 560：大一套的大小（徽记 92、大字 46）；
@@ -78,7 +78,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.now-st > .now-sv {
+.now-st > .sw-i {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -108,44 +108,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.now-whs > .now-sv > span {
+.now-whs > .sw-i > span {
   display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* 换字：几种写法叠在同一处，换的时候旧的沉下去淡掉（0.24 秒）、新的浮上来（不透明度 0.5 秒、位移 0.7 秒，晚 0.16 秒）。
-   退场的在 Now.tsx 里 0.42 秒后拿掉；刚挂上、按现场补发的、关动画的直接是新的，没有这两步 */
-.now-sv {
-  grid-area: 1 / 1;
-  min-width: 0;
-  opacity: 0;
-  transform: translateY(10px);
-  pointer-events: none;
-  transition:
-    opacity 0.24s ease,
-    transform 0.3s ease;
-}
-.now-sv.is-on {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-.now-sv.is-in {
-  animation:
-    now-sv-fade 0.5s ease 0.16s backwards,
-    now-sv-rise 0.7s var(--ll-lit-ease-in) 0.16s backwards;
-}
-@keyframes now-sv-fade {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes now-sv-rise {
-  from {
-    transform: translateY(10px);
-  }
 }
 
 /* 小形态底下最近的一句：当前会话最后的那一行（TermLine），12.5px、行高 1.55，最多两行（超出截断）。

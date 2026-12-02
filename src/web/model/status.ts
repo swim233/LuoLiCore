@@ -6,6 +6,7 @@ import { fmtTime } from '@luoli/ui/util';
 import { db } from './db';
 import { tierOf } from './now-rules';
 import type { FxMark } from './now-rules';
+import { ReplayCounter } from './replay';
 
 /* 状态汇总：八种状态。几个会话同时在回复时显示最忙的状态，并给出会话数（数字只由事件推出来，UI 不自己猜）。
    每个会话的状态以服务给的为准（reply:state，数据源按 live 事件里的 state 发）；wait、think、delta 这些事件里也各自带着，
@@ -65,22 +66,15 @@ class Status {
   private lastEnd: EndKind | null = null;
   private snap: Snap = { state: 'idle', count: 0, list: [], tgEnabled: true, ended: null };
   /** 汇总被推了几次：实时的和按现场补发的（刷新、重连、整批换数据时 asReplay 里的）分开数。
-      「此刻」卡片据此判断一次变化要不要放切换的动画：补发的不放（model/now-rules.ts） */
-  private replayDepth = 0;
-  private liveN = 0;
-  private replayN = 0;
+      「此刻」卡片据此判断一次变化要不要放切换的动画：补发的不放（model/replay.ts、swap-rules.ts） */
+  private counter = new ReplayCounter();
   get replaying() {
-    return this.replayDepth > 0;
+    return this.counter.replaying;
   }
   /** fn 同步执行期间的汇总变化都算补发的（可以嵌套）。hello 里的状态加现场、重连整批换数据都包在里面：
       补发的和实时的在同一拍里到、React 只画一次，分开数才分得出 */
   asReplay<T>(fn: () => T): T {
-    this.replayDepth++;
-    try {
-      return fn();
-    } finally {
-      this.replayDepth--;
-    }
+    return this.counter.asReplay(fn);
   }
 
   set(convId: string, state: State, extra: { tool?: string; replyId?: string } = {}) {
@@ -127,12 +121,11 @@ class Status {
   }
   /** 此刻的档和两个计数，给 now-rules 的 swapAnimates、burstAnimates 比较 */
   fxMark(): FxMark {
-    return { tier: tierOf(this.snap.state), live: this.liveN, replay: this.replayN };
+    return { tier: tierOf(this.snap.state), ...this.counter.mark() };
   }
   emit() {
     this.snap = this.compute();
-    if (this.replaying) this.replayN++;
-    else this.liveN++;
+    this.counter.bump();
     bus.emit('status', this.snap);
   }
 }

@@ -3,6 +3,7 @@ import { bot, nextScript, PLAIN, SCRIPTS } from './bot';
 import type { Script } from './bot';
 import { db } from '../model/db';
 import { resetLive } from '../model/live-feed';
+import { status } from '../model/status';
 import { refreshTasks } from '../model/sync';
 import { resetMockChat, webTasksDue } from './mock-chat';
 import { mockLive, mockStatus } from './mock-live';
@@ -374,14 +375,17 @@ export function setData(kind: Dataset) {
   mockLive.clear();
   mockLive.connected = true;
   mockStatus.reset();
-  resetLive();
-  loadData(kind);
-  mockLive.lastReply = server.lastAssistant();
-  resetChatState();
-  resetSessState();
-  nowCtl.cancel();
-  desk.set({ nowFloat: false, floatTop: null });
-  mockSource.resync();
+  /* 从清掉旧的现场到按新数据重连这一段，状态汇总的变化都算按现场补发的：「此刻」卡片不为它们放换字和星尘（status.asReplay） */
+  status.asReplay(() => {
+    resetLive();
+    loadData(kind);
+    mockLive.lastReply = server.lastAssistant();
+    resetChatState();
+    resetSessState();
+    nowCtl.cancel();
+    desk.set({ nowFloat: false, floatTop: null });
+    mockSource.resync();
+  });
   relayout(null, { instant: true });
   toast(
     { empty: '切换成空数据', normal: '切换成正常的数据', big: '切换成大量数据：30 个会话、长消息' }[
