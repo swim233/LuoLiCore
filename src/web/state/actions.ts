@@ -127,7 +127,7 @@ function onScreenRect(r: Rect | undefined): Rect {
 /* ---------- 出现、消失 ----------
    这几条短动画用浏览器自带的 WAAPI（element.animate），关键帧和第 4.1 版一模一样，结束后不在元素上留任何行内样式。
    不用 Motion 的 animate：它对 transform 字符串关键帧里的 `none` 处理有误——`scale(.94)` 到 `none`，none 被读成「没有数字」、数字按 0 算，
-   结果缩到 scale(0)；`none` 到 `scale(.9)` 就是从 scale(0) 长出来。而且它会把终值留在行内样式里，盖掉样式表里的 transform（悬停效果 D 的倾斜）。 */
+   结果缩到 scale(0)；`none` 到 `scale(.9)` 就是从 scale(0) 长出来。而且它会把终值留在行内样式里，盖掉样式表里的 transform（以前悬停效果的倾斜就写在样式表里；三种悬停效果已经从库里删了）。 */
 function appear(el: HTMLElement | null | undefined) {
   if (!el) return;
   el.animate(

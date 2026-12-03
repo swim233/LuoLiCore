@@ -92,7 +92,7 @@ function DustStage({ v }: { v: DustValues }) {
 export const dustPage = definePage({
   zoom: 1,
   controls,
-  related: ['sky', 'hover'],
+  related: ['sky'],
   Stage: DustStage,
   imports: () => `import { fx } from '@luoli/ui/fx';`,
   usage: dustUsage,

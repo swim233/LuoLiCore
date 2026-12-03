@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { Button, Chevron, Meter, Roll, Seg, Switch } from '../../src/controls';
 import { Select, Slider } from '../../src/forms';
-import { fx, hoverHandlers } from '../../src/fx';
+import { fx } from '../../src/fx';
 import { IconCheck } from '../../src/icons';
 import { useMotionOn } from '../../src/motion';
 import { CATEGORIES } from '../entries';
@@ -42,7 +42,6 @@ function glowFollow(e: PointerEvent<HTMLElement>) {
   el.style.setProperty('--my', `${p.y}px`);
 }
 
-const handlers = hoverHandlers();
 /** 数字每隔这么久换一个（毫秒） */
 const FIGURE_MS = 2400;
 
@@ -99,9 +98,8 @@ export function Tiles() {
   const counts = categoryCounts(CATEGORIES);
   return (
     <section className="sp-bento">
-      <Bento tile="hover" title="夜空窗口与悬停效果" to="hover">
-        <div className="ll-sky ll-hover sp-win" data-ll-hover="tilt" {...handlers}>
-          <i className="ll-edge" />
+      <Bento tile="window" title="夜空窗口" to="surfaces">
+        <div className="ll-sky sp-win">
           <b>此刻</b>
           <span>正在回复 2 个会话</span>
           <i className="ll-sky-vig" aria-hidden="true" />

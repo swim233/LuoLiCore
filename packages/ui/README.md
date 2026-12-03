@@ -30,7 +30,7 @@ import { Button } from '@luoli/ui/controls';
 - 动画开关：启动时、用户拨开关时调 `setMotionMode()`（`@luoli/ui/motion`），再按 `motionOn()` 给根元素加上 `motion` 或 `still` 类，库的样式靠这两个类决定关不关动画。库不存储用户的选择。
 - 用浮层时：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
 - 用滚轮缓动、聊天气泡时：启动时各调一次 `installWheel()`、`installBubbleFrame()`。页面里有大动画时，把「现在在不在走」经 `busy` 传给它们。
-- 用特效时：星空调 `sky.start(canvas, …)`，Worker 由库自己建。星尘的 Worker 要自己写一个入口文件，在里面把消息交给 `particleMessage`，建好以后传给 `fx.start(canvas, { worker })`。悬停效果：窗口加 `ll-hover` 类、接上 `hoverHandlers()` 给的处理函数，用 `setHoverEffect()` 选流光、边光、倾斜里的一种。
+- 用特效时：星空调 `sky.start(canvas, …)`，Worker 由库自己建。星尘的 Worker 要自己写一个入口文件，在里面把消息交给 `particleMessage`，建好以后传给 `fx.start(canvas, { worker })`。绕窗口一圈的流光：窗口里放一个 `<i class="ll-edge">`，要放的时候调 `edgeRun(窗口)`。
 - 用光面时：启动时调一次 `startLitGrain()`（`@luoli/ui/lit`，画抖动的噪点贴图）。窗口加 `ll-lit` 类，里面放 `<LitLayers />`（光和抖动两层）和一个 `<i class="ll-lit-line">`（四周的细线，盖在内容上面）；光的颜色、圆心写在窗口的变量上（`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`），窗口比卡片大很多或小很多时用 `--ll-lit-scale` 调两团光的大小，全圆角的加 `data-shape="pill"`。入场给窗口加 `data-lit-in`，什么时候加自己定；要光亮一下调 `litFlash()`。整页暗下去（比如和后端的连接断了）：根元素加 `data-lit-dim`，光收到三成、不再挪；颜色自己把 `--ll-lit-hue` 写成 `var(--ll-lit-dim-hue)`（灰蓝），暗着时别加 `data-lit-in`。
 
 ## 入口
@@ -45,7 +45,7 @@ import { Button } from '@luoli/ui/controls';
 | `@luoli/ui/forms`                           | 单行、密码、数字、多行输入，下拉选择、复选框、单选、滑块，带校验的表单项，列表编辑                                                                                   |
 | `@luoli/ui/chat`、`@luoli/ui/chat.css`      | 聊天气泡（含思考与工具的折叠）、Markdown、逐字输出和光标、正文高亮、图片、打字的三个点                                                                               |
 | `@luoli/ui/md`                              | Markdown 的纯逻辑（词法分析、一行预览），不带组件                                                                                                                    |
-| `@luoli/ui/fx`、`@luoli/ui/fx.css`          | 星空背景、星尘粒子、三种悬停效果（流光、边光、倾斜）                                                                                                                 |
+| `@luoli/ui/fx`、`@luoli/ui/fx.css`          | 星空背景、星尘粒子、绕窗口一圈的流光 `edgeRun`                                                                                                                       |
 | `@luoli/ui/motion`                          | 动画开关：跟随系统、开、关                                                                                                                                           |
 | `@luoli/ui/easing`                          | 动画的曲线和时长（加载时会把其中几个写成 CSS 变量）                                                                                                                  |
 | `@luoli/ui/env`                             | 窄屏、有没有鼠标、性能低不低的判断（加载时会用到 `window`）                                                                                                          |

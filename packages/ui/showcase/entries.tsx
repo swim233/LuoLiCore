@@ -80,7 +80,6 @@ import { ListEditBlock } from './sections/forms/ListEditBlock';
 import { SampleBlock } from './sections/forms/SampleBlock';
 import { SelectBlock } from './sections/forms/SelectBlock';
 import { DustBlock } from './sections/fx/DustBlock';
-import { HoverBlock } from './sections/fx/HoverBlock';
 import { SkyBlock } from './sections/fx/SkyBlock';
 import { DialogBlock } from './sections/overlay/DialogBlock';
 import { DropdownBlock } from './sections/overlay/DropdownBlock';
@@ -97,7 +96,7 @@ import { WheelBlock } from './sections/scroll/WheelBlock';
 /* 展示页的全部条目：一个条目一页、一个地址（#button）。左边的列表、顶栏的导航、地址的识别都从这里来。
    条目分两种：
    - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是整页的内容；
-   - 组件（其余 53 个）：States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态）。
+   - 组件（其余 52 个）：States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态）。
    组件的页面定义（舞台、调节、用法、属性表……，写在 pages/ 下）挂在条目的 page 上；还没有定义的条目只有 States，页上提示「此页尚未补全」。
    id 的类型是 EntryId（entry-ids.ts 里的清单），写错了类型检查报错。 */
 export interface Entry {
@@ -304,7 +303,6 @@ export const CATEGORIES: readonly Category[] = [
     entries: [
       { id: 'sky', title: '背景星空', name: 'sky', States: SkyBlock },
       { id: 'dust', title: '星尘', name: 'fx', States: DustBlock, page: dustPage },
-      { id: 'hover', title: '悬停和流光', name: 'hoverHandlers', States: HoverBlock },
     ],
   },
 ];

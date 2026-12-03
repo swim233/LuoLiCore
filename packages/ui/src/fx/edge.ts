@@ -1,6 +1,6 @@
 import { motionOn } from '../motion';
 
-/* 流光：给窗口里的 .ll-edge 加 data-run，放一圈绕着窗口边缘的光（样式见 fx.css）。窗口、悬停效果之外的事件也能用（新消息来了那个窗口闪一圈）。 */
+/* 流光：给窗口里的 .ll-edge 加 data-run，放一圈绕着窗口边缘的光（样式见 fx.css）。什么时候放由用的地方定（新增了窗口、新消息来了那个窗口闪一圈……）。 */
 export interface EdgeRunOptions {
   /** 这时候不放（比如外壳全屏打开期间、全屏窗口里）：返回 true 就什么也不做。库不认识外壳，由用的地方判断 */
   skip?: (host: Element) => boolean;

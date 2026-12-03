@@ -57,7 +57,6 @@ export const ENTRY_ID_LIST = [
   'typed',
   'sky',
   'dust',
-  'hover',
 ] as const;
 
 export type EntryId = (typeof ENTRY_ID_LIST)[number];

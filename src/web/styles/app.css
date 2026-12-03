@@ -742,7 +742,7 @@ body::before {
 }
 
 /* ---------- 事件特效 ----------
-   绕边一圈的流光（库的 edgeRun，放在窗口里的 .ll-edge 上，样式在 fx.css）：只有新增部件、「此刻」落回桌面时放（actions.ts）；
+   绕边一圈的流光（库的 edgeRun，放在窗口里的 .ll-edge 上，样式在 fx.css）：只有两处放（actions.ts）：新增部件时，和「此刻」已经在桌面上、用户点顶栏的状态钮时；
    有新消息时会话窗口的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
 @keyframes err-pulse {
   0% {
@@ -1095,7 +1095,7 @@ body::before {
   pointer-events: none;
   will-change: opacity;
 }
-/* 形变中的内容层：外框交给 .fs-shell；自己裁掉模糊溢出的部分；不倾斜、不晃动、不过渡 */
+/* 形变中的内容层：外框交给 .fs-shell；自己裁掉模糊溢出的部分；不晃动、不过渡 */
 .is-morphing {
   overflow: hidden !important;
   transform-origin: 0 0 !important;
@@ -1189,7 +1189,7 @@ body::before {
   scrollbar-width: none;
   padding: 2px 4px;
 }
-/* 全屏的窗口里不放边缘流光（新消息、悬停效果 B 都不放） */
+/* 全屏的窗口里不放边缘流光（库里的三种悬停效果已经删了；现在放流光的只有新增部件，和「此刻」已在桌面上时点顶栏的状态钮） */
 .fs .ll-edge[data-run] {
   animation: none !important;
   background: none !important;

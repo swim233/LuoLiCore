@@ -6,16 +6,7 @@ describe('@luoli/ui/fx 在没有 DOM 的环境里', () => {
     expect(typeof window).toBe('undefined');
     const m = await import('./index');
     expect(Object.keys(m).sort()).toEqual(
-      [
-        'edgeRun',
-        'fx',
-        'hoverHandlers',
-        'makeRandom',
-        'particleMessage',
-        'seededRandom',
-        'setHoverEffect',
-        'sky',
-      ].sort(),
+      ['edgeRun', 'fx', 'makeRandom', 'particleMessage', 'seededRandom', 'sky'].sort(),
     );
     expect(typeof m.sky.start).toBe('function');
     expect(typeof m.fx.start).toBe('function');
