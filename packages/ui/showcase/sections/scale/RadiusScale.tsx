@@ -4,7 +4,8 @@ import { CopyName } from '../../components/CopyName';
 import { ProposalCells } from '../../components/Proposal';
 import { Stage } from '../../components/Stage';
 import { RADIUS_OTHER, RADIUS_STATS, RADIUS_WINDOW } from '../../data/scale-stats';
-import { nearestTier, radiusTiers } from '../../lib/tiers';
+import { cssVar } from '../../lib/css-read';
+import { nearestTier, parsePx, radiusTiers } from '../../lib/tiers';
 import type { Tier } from '../../lib/tiers';
 import { MenuSample, SegSample, SmallSample, TraySample } from './samples';
 
@@ -47,8 +48,11 @@ function innerOf(outer: string, tiers: readonly Tier[]) {
   return outer.startsWith('var(') ? `var(${nearestTier(7, tiers).name})` : '7px';
 }
 
+const px = (v: number | null) => (v == null ? '' : `${v}px`);
+
 export function RadiusScale() {
   const tiers = radiusTiers();
+  const litPx = parsePx(cssVar('--ll-radius-lit'));
   const sum = RADIUS_STATS.reduce((n, s) => n + s.decl, 0);
   const sumBubble = RADIUS_STATS.reduce((n, s) => n + s.bubble, 0);
   return (
@@ -77,6 +81,16 @@ export function RadiusScale() {
           <div className="sc-tier-name">
             <CopyName name="--ll-radius-window" />
             <span className="sc-px">22px</span>
+          </div>
+          <span className="sc-tag is-ded">专用，不并</span>
+        </div>
+        <div className="sc-tier" data-tier="--ll-radius-lit">
+          <Stage kind="page" className="sc-square-stage">
+            <div className="sc-square" style={{ borderRadius: 'var(--ll-radius-lit)' }} />
+          </Stage>
+          <div className="sc-tier-name">
+            <CopyName name="--ll-radius-lit" />
+            <span className="sc-px">{px(litPx)}</span>
           </div>
           <span className="sc-tag is-ded">专用，不并</span>
         </div>

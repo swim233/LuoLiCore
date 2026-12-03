@@ -149,15 +149,35 @@ describe('startLitGrain', () => {
 });
 
 describe('litFlash', () => {
+  /* 假的元素：属性、监听都记着；getAnimations 返回「此刻在放的动画」（光在子元素上，所以要带 subtree），
+     playing 里放什么，就是浏览器此刻有什么动画在放 */
   function host() {
     const attrs = new Set<string>();
     const handlers: [string, (e: Event) => void][] = [];
+    const ops: string[] = [];
+    const playing: { animationName: string }[] = [];
+    let subtree: boolean | undefined;
     return {
       attrs,
       handlers,
+      ops,
+      playing,
       offsetWidth: 0,
-      removeAttribute: (n: string) => void attrs.delete(n),
-      setAttribute: (n: string) => void attrs.add(n),
+      get subtreeAsked() {
+        return subtree;
+      },
+      getAnimations: (o?: { subtree?: boolean }) => {
+        subtree = o?.subtree;
+        return [...playing];
+      },
+      removeAttribute: (n: string) => {
+        ops.push(`remove:${n}`);
+        attrs.delete(n);
+      },
+      setAttribute: (n: string) => {
+        ops.push(`set:${n}`);
+        attrs.add(n);
+      },
       addEventListener: (t: string, fn: (e: Event) => void) => handlers.push([t, fn]),
       removeEventListener: (t: string, fn: (e: Event) => void) => {
         const i = handlers.findIndex((h) => h[0] === t && h[1] === fn);
@@ -169,6 +189,7 @@ describe('litFlash', () => {
       },
     };
   }
+  const flash = { animationName: 'll-lit-flash' };
   it('加上 data-lit-flash，放完（ll-lit-flash 的 animationend）自己去掉；别的动画结束不算', () => {
     const el = host();
     litFlash(el as unknown as Element);
@@ -195,8 +216,78 @@ describe('litFlash', () => {
       litFlash(el as unknown as Element);
       expect(el.attrs.has('data-lit-flash')).toBe(false);
       expect(el.handlers).toHaveLength(0);
+      expect(el.ops).toEqual([]);
     } finally {
       setMotionMode('system');
     }
+  });
+  it('上一次没放完又调：属性去掉再加上（从头再放一次）；上一次的 animationcancel 晚到，不能把新的一次去掉', () => {
+    const el = host();
+    litFlash(el as unknown as Element);
+    el.playing.push(flash); // 第一次在放
+    litFlash(el as unknown as Element); // 放到一半又调
+    expect(el.ops).toEqual([
+      'remove:data-lit-flash',
+      'set:data-lit-flash',
+      'remove:data-lit-flash',
+      'set:data-lit-flash',
+    ]);
+    expect(el.attrs.has('data-lit-flash')).toBe(true);
+    el.fire('animationcancel', 'll-lit-flash'); // 第一次被取消的事件，一帧以后才到；这时新的一次已经在放
+    expect(el.attrs.has('data-lit-flash')).toBe(true);
+    expect(el.handlers).toHaveLength(2);
+    el.playing.length = 0; // 新的一次放完
+    el.fire('animationend', 'll-lit-flash');
+    expect(el.attrs.has('data-lit-flash')).toBe(false);
+    expect(el.handlers).toHaveLength(0);
+  });
+  it('上一次放完的 animationend 还没到就又调：那个晚到的 animationend 同样不去掉新的一次', () => {
+    const el = host();
+    litFlash(el as unknown as Element);
+    litFlash(el as unknown as Element); // 浏览器里已经没有在放的动画（上一次刚放完），事件还在路上
+    el.playing.push(flash); // 新的一次开始放
+    el.fire('animationend', 'll-lit-flash'); // 上一次的 animationend 到了
+    expect(el.attrs.has('data-lit-flash')).toBe(true);
+    el.playing.length = 0;
+    el.fire('animationend', 'll-lit-flash');
+    expect(el.attrs.has('data-lit-flash')).toBe(false);
+  });
+  it('连调很多次，元素上挂着的监听始终只有 animationend、animationcancel 各一个', () => {
+    const el = host();
+    el.playing.push(flash);
+    for (let i = 0; i < 10; i++) litFlash(el as unknown as Element);
+    expect(el.handlers.map((h) => h[0]).sort()).toEqual(['animationcancel', 'animationend']);
+    el.playing.length = 0;
+    el.fire('animationend', 'll-lit-flash');
+    expect(el.attrs.has('data-lit-flash')).toBe(false);
+    expect(el.handlers).toHaveLength(0);
+  });
+  it('放完以后再调还能放，监听照样只有一对', () => {
+    const el = host();
+    litFlash(el as unknown as Element);
+    el.fire('animationend', 'll-lit-flash');
+    expect(el.handlers).toHaveLength(0);
+    litFlash(el as unknown as Element);
+    expect(el.attrs.has('data-lit-flash')).toBe(true);
+    expect(el.handlers).toHaveLength(2);
+    el.fire('animationend', 'll-lit-flash');
+    expect(el.attrs.has('data-lit-flash')).toBe(false);
+  });
+  it('放到一半再调、之后动画被取消（关掉动画开关）：属性去掉，不补放', () => {
+    const el = host();
+    litFlash(el as unknown as Element);
+    el.playing.push(flash);
+    litFlash(el as unknown as Element);
+    el.playing.length = 0; // 开关关掉，animation 变成 none，什么都不在放了
+    el.fire('animationcancel', 'll-lit-flash');
+    expect(el.attrs.has('data-lit-flash')).toBe(false);
+    expect(el.handlers).toHaveLength(0);
+    expect(el.ops.filter((o) => o === 'set:data-lit-flash')).toHaveLength(2);
+  });
+  it('问「有没有在放」时连子元素一起问（光在 .ll-lit-glow 上，不在元素自己身上）', () => {
+    const el = host();
+    litFlash(el as unknown as Element);
+    el.fire('animationend', 'll-lit-flash');
+    expect(el.subtreeAsked).toBe(true);
   });
 });
