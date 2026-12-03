@@ -59,7 +59,7 @@ export type Conversation = {
    * 记录一条用户消息，不产生回复。可以附带图片（先存进文件存储，消息里只存地址），
    * 有图片时可以没有文字。写入前发现会话已空闲太久时，在后台切段，这条消息归入新段。
    * 给 EventInput 时记录的是一条事件（ADR-0010）：按用户消息存，没有发言人与平台消息 id，
-   * metadata 的 event 带类型与任务 id，只有文字；写入前的空闲检查同上
+   * metadata 的 event 带类型与任务 id（给了编号时连同编号），只有文字；写入前的空闲检查同上
    */
   append(input: AppendInput | EventInput): Promise<Message>;
   /**
@@ -634,7 +634,11 @@ export function createConversation({
       id: generateId(),
       role: 'user',
       metadata: {
-        event: { type: event.type, taskId: event.taskId },
+        event: {
+          type: event.type,
+          taskId: event.taskId,
+          ...(event.ref === undefined ? {} : { ref: event.ref }),
+        },
         createdAt: createdAt ?? new Date().toISOString(),
       },
       parts: [{ type: 'text', text }],

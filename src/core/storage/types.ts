@@ -272,11 +272,11 @@ export type TaskStatus = 'active' | 'done' | 'cancelled';
  * 时间都是 ISO 的 UTC（toISOString 的写法；写入时换成这种写法）
  */
 export type Task = {
-  /** 整数，从 1 起，不重用。给模型看的是 t 加它（taskRef） */
+  /** 整数，从 1 起，不重用。日志、面板的接口、feeds.db 用它；给模型、给人看的是 ref */
   id: number;
   /**
    * 编号（ADR-0019）：6 位小写十六进制，不带 `#`，全库不重复；新建时由存储随机生成。
-   * 迁移之前就有的任务在迁移时生成
+   * 迁移之前就有的任务在迁移时生成。给模型、给人看时前面加 `#`（formatRef）
    */
   ref: string;
   /** 旧编号：迁移之前就有的任务原来的写法（t 加 id，如 t7）；之后新建的任务没有 */

@@ -1,4 +1,4 @@
-import type { EventInput, Logger, Task } from '../../core/index.js';
+import { formatRef, type EventInput, type Logger, type Task } from '../../core/index.js';
 import {
   sourceIdentity,
   type FeedsDb,
@@ -610,8 +610,8 @@ export function createMonitorEngine({
       const replies: DueTask[] = [];
       for (const { task, monitor, items, last } of entries) {
         const event = await host.writeEvent(task, {
-          event: { type: 'monitor', taskId: task.id },
-          text: monitorEventText(task.action, `t${task.id}`, items, monitor),
+          event: { type: 'monitor', taskId: task.id, ref: task.ref },
+          text: monitorEventText(task.action, formatRef(task.ref), items, monitor),
         });
         // 没写进去：游标不动，下一次查完再试
         if (!event) continue;
@@ -725,8 +725,8 @@ export function createMonitorEngine({
       const replies: DueTask[] = [];
       for (const { task, monitor, matched, previous, state } of entries) {
         const event = await host.writeEvent(task, {
-          event: { type: 'monitor', taskId: task.id },
-          text: monitorEventText(task.action, `t${task.id}`, matched, monitor, {
+          event: { type: 'monitor', taskId: task.id, ref: task.ref },
+          text: monitorEventText(task.action, formatRef(task.ref), matched, monitor, {
             total: items.length,
             single,
           }),
@@ -771,6 +771,7 @@ export function createMonitorEngine({
     const { platformMessageId } = task.source;
     return {
       id: task.id,
+      ref: formatRef(task.ref),
       action: task.action,
       ...(platformMessageId === undefined ? {} : { platformMessageId }),
       event,
@@ -799,8 +800,8 @@ export function createMonitorEngine({
       const replies: DueTask[] = [];
       for (const task of tasks) {
         const written = await host.writeEvent(task, {
-          event: { type: 'monitor-failed', taskId: task.id },
-          text: monitorFailedText(task.action, `t${task.id}`, {
+          event: { type: 'monitor-failed', taskId: task.id, ref: task.ref },
+          text: monitorFailedText(task.action, {
             since: new Date(failure.since),
             text: failure.text,
           }),

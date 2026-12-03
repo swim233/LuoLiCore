@@ -1,8 +1,14 @@
 import { z } from 'zod';
-import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js';
+import {
+  defineTool,
+  formatRef,
+  parseRef,
+  ToolError,
+  type ToolDefinition,
+} from '../../core/index.js';
 import type { ServiceLayer } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
-import { parseTaskRef, type TaskService } from '../tasks/service.js';
+import { parseOldTaskRef, type TaskService } from '../tasks/service.js';
 import { triggerOf, type MonitorPurpose } from './describe.js';
 import { defaultFeedItems, maxFeedItems, type FeedLimits } from './feed.js';
 import { itemText, titleOf } from './format.js';
@@ -202,7 +208,7 @@ export function trialText(result: Extract<TrialResult, { ok: true }>): string {
 const readFeedDescription = [
   '此工具用于查看监听任务已保存的条目。引擎每次执行时会保存获取到的新条目，创建任务时已存在的条目也在其中，任务取消后仍保留。',
   '事件里仅列出标题的条目、之前触发过的内容、「最近有过什么」这类问题，用此工具查看；此工具不向服务发起请求。',
-  '仅能查看此会话的监听任务，task 填任务 id，如 t7。结果由新到旧，仅包含符合监听范围（where）的条目，每个条目给出标题和 show 的字段。',
+  '仅能查看此会话的监听任务，task 填任务的编号，如 #a3f9c2。结果由新到旧，仅包含符合监听范围（where）的条目，每个条目给出标题和 show 的字段。',
 ].join('\n');
 
 /**
@@ -220,7 +226,7 @@ export function createReadFeedTool({
     name: 'read_feed',
     description: readFeedDescription,
     input: z.object({
-      task: z.string().describe('监听任务的 id，如 t7'),
+      task: z.string().describe('监听任务的编号，如 #a3f9c2'),
       limit: z
         .number()
         .int()
@@ -235,8 +241,15 @@ export function createReadFeedTool({
         .optional()
         .describe('仅返回序号小于此值的条目，用于接着查看更早的条目；未填写时从最新的开始'),
     }),
-    summary: ({ input }) => {
-      const id = typeof input.task === 'string' ? parseTaskRef(input.task) : undefined;
+    summary: ({ input, output }) => {
+      // 有结果时取结果里的编号（「监听任务 #a3f9c2 …」，历史里旧的结果是 t7）；还没有结果时照她填的写
+      const shown =
+        typeof output === 'string' ? /监听任务 (#[0-9a-f]{6}|t\d+)/.exec(output)?.[1] : undefined;
+      if (shown !== undefined) return `条目 · ${shown}`;
+      if (typeof input.task !== 'string') return '条目';
+      const ref = parseRef(input.task);
+      if (ref !== undefined) return `条目 · ${formatRef(ref)}`;
+      const id = parseOldTaskRef(input.task);
       return id === undefined ? '条目' : `条目 · t${id}`;
     },
     async execute({ task, limit, before }, ctx) {

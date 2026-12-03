@@ -134,9 +134,9 @@ describe('「此刻」标出任务触发的回复', () => {
       convId: 'a',
       replyId: 'r1',
       tasks: [
-        { id: 1, ref: 't1', action: '提醒小明交周报' },
-        { id: 2, ref: 't2', action: '盯着天气预警', event: 'monitor' },
-        { id: 3, ref: 't3', action: '盯着杭州的预警', event: 'monitor-failed' },
+        { id: 1, ref: '#a00001', action: '提醒小明交周报' },
+        { id: 2, ref: '#a00002', action: '盯着天气预警', event: 'monitor' },
+        { id: 3, ref: '#a00003', action: '盯着杭州的预警', event: 'monitor-failed' },
       ],
     });
     expect(marks('a')).toEqual([

@@ -1,8 +1,8 @@
 import {
+  formatRef,
   imageSize,
   isStoredToolContent,
   mediaTypeOf,
-  taskRef,
   type ConversationOverview,
   type ConversationStore,
   type FileStore,
@@ -191,7 +191,7 @@ export function createViews({
   function brief(task: Task): TaskBrief {
     return {
       id: task.id,
-      ref: taskRef(task.id),
+      ref: formatRef(task.ref),
       action: task.action,
       // 监听任务：带服务、接口名称的那一行
       scheduleText: monitorView(task)?.line ?? describeSchedule(task.schedule, now()),

@@ -1,4 +1,6 @@
 import {
+  formatRef,
+  parseRef,
   type Conversation,
   type EventInput,
   type Logger,
@@ -78,6 +80,8 @@ export const systemClock: Clock = {
  */
 export type DueTask = {
   id: number;
+  /** 任务的编号，给模型、给人看的写法（`#a3f9c2`） */
+  ref: string;
   action: string;
   platformMessageId?: string;
   event?: 'monitor' | 'monitor-failed';
@@ -138,8 +142,8 @@ export type Created = {
 };
 
 /**
- * 改任务的参数：工具给的，加上会话。ref 是 t7 或 7；action 是新的「做什么」；时间的几项（kind、at、
- * time、weekday、day、until）给了任何一项就是整个时间换成新的。空的字符串当作没给。
+ * 改任务的参数：工具给的，加上会话。ref 是洛璃填的编号（认法见 findTaskByRef）；action 是新的「做什么」；
+ * 时间的几项（kind、at、time、weekday、day、until）给了任何一项就是整个时间换成新的。空的字符串当作没给。
  * 监听任务只认 until（ADR-0015）：日期是设上或换掉，null 是去掉；定时任务的 until 是 null 时当作没给
  */
 export type UpdateTaskInput = Partial<Omit<ScheduleInput, 'kind' | 'until'>> & {
@@ -335,7 +339,7 @@ export function createTaskService({
       'task.missed',
     );
     await writeEvent(task, {
-      event: { type: 'task-missed', taskId: task.id },
+      event: { type: 'task-missed', taskId: task.id, ref: task.ref },
       text: missedText(task, { count, last, next }, now),
     });
     // 更新失败时抛出，由 tick 记日志；这一次到点已经记在 handled 里，不会再写一遍
@@ -364,7 +368,7 @@ export function createTaskService({
         'task.due',
       );
       const event = await writeEvent(task, {
-        event: { type: 'task', taskId: task.id },
+        event: { type: 'task', taskId: task.id, ref: task.ref },
         text: dueText(task, now),
       });
       if (event) {
@@ -372,6 +376,7 @@ export function createTaskService({
         const { platformMessageId } = task.source;
         written.push({
           id: task.id,
+          ref: formatRef(task.ref),
           action: task.action,
           ...(platformMessageId === undefined ? {} : { platformMessageId }),
         });
@@ -571,8 +576,8 @@ export function createTaskService({
     },
 
     /**
-     * 工具取消任务：ref 是 t7 或 7。只能取消这个会话进行中的任务；别的会话的、已经结束的、
-     * 不存在的一律是「没有这个任务」，不透露别的会话有什么
+     * 工具取消任务：ref 是洛璃填的编号（认法见 findTaskByRef）。只能取消这个会话进行中的任务；别的会话的、
+     * 已经结束的、不存在的一律是「没有这个任务」，不透露别的会话有什么
      */
     cancelIn(
       conversationId: string | undefined,
@@ -581,8 +586,7 @@ export function createTaskService({
       return exclusive(async () => {
         const rejected = await checkConversation(conversationId);
         if (rejected) return rejected;
-        const id = parseTaskRef(ref);
-        const task = id === undefined ? undefined : await storage.getTask(id);
+        const task = await findTaskByRef(storage, ref);
         if (!task || task.conversationId !== conversationId || task.status !== 'active') {
           return fail('任务不存在');
         }
@@ -661,24 +665,22 @@ export function createTaskService({
     },
 
     /**
-     * 查动态（read_feed）：ref 是 t7 或 7。这个会话的监听任务，进行中的、已经结束的都行；别的会话的、
-     * 不存在的、认不出的一律「任务不存在」（同 cancelIn，不透露别的会话有什么），定时任务另有一句。
-     * 结果的文字见 feedText。只读，不排进那一串
+     * 查动态（read_feed）：ref 是洛璃填的编号（认法见 findTaskByRef）。这个会话的监听任务，进行中的、
+     * 已经结束的都行；别的会话的、不存在的、认不出的一律「任务不存在」（同 cancelIn，不透露别的会话
+     * 有什么），定时任务另有一句。结果的文字见 feedText。只读，不排进那一串
      */
     async readFeed(
       conversationId: string | undefined,
       ref: string,
       options: { limit?: number; before?: number; limits?: FeedLimits } = {},
     ): Promise<{ ok: true; text: string } | Failure> {
-      const id = parseTaskRef(ref);
-      const task =
-        id === undefined || conversationId === undefined ? undefined : await storage.getTask(id);
+      const task = conversationId === undefined ? undefined : await findTaskByRef(storage, ref);
       if (!task || task.conversationId !== conversationId) return fail('任务不存在');
       const monitor = monitorOf(task);
       if (!monitor) return fail('此任务为定时任务，没有保存的条目');
       return {
         ok: true,
-        text: feedText(monitors?.feeds, { ref: `t${task.id}`, monitor, ...options }),
+        text: feedText(monitors?.feeds, { ref: formatRef(task.ref), monitor, ...options }),
       };
     },
 
@@ -799,15 +801,14 @@ export function createTaskService({
     return { ok: true, text };
   }
 
-  /** 这个会话里进行中的这个任务（ref 是 t7 或 7）；不能用任务的会话、找不到时是说明 */
+  /** 这个会话里进行中的这个任务（ref 的认法见 findTaskByRef）；不能用任务的会话、找不到时是说明 */
   async function findIn(
     conversationId: string | undefined,
     ref: string,
   ): Promise<{ ok: true; task: Task } | Failure> {
     const rejected = await checkConversation(conversationId);
     if (rejected) return rejected;
-    const id = parseTaskRef(ref);
-    const task = id === undefined ? undefined : await storage.getTask(id);
+    const task = await findTaskByRef(storage, ref);
     if (!task || task.conversationId !== conversationId || task.status !== 'active') {
       return fail('任务不存在');
     }
@@ -1052,8 +1053,27 @@ function problemLines(problems: readonly string[]): string {
 
 export type TaskService = ReturnType<typeof createTaskService>;
 
-/** t7 或 7 → 7；不对时 undefined */
-export function parseTaskRef(ref: string): number | undefined {
+/**
+ * 洛璃在工具里填的任务编号（取消、修改任务，查看动态共用这一处，ADR-0019）：
+ * 1. 先当新编号认（parseRef：带不带 `#`、大写小写、前后空白都认），认出来就按编号取；
+ * 2. 认不出、或按编号没取到时，再当旧编号认（t7、7，见 parseOldTaskRef）：按整数 id 取，而且这个任务
+ *    要有旧编号（换成随机编号之前就有的）；之后建的任务不认这种写法，当作不存在。
+ * 取不到时 undefined。不管是哪个会话的、什么状态，由调用方再判断
+ */
+export async function findTaskByRef(
+  storage: Pick<Storage, 'getTask' | 'getTaskByRef'>,
+  text: string,
+): Promise<Task | undefined> {
+  const ref = parseRef(text);
+  const byRef = ref === undefined ? undefined : await storage.getTaskByRef(ref);
+  if (byRef) return byRef;
+  const id = parseOldTaskRef(text);
+  const byId = id === undefined ? undefined : await storage.getTask(id);
+  return byId?.oldRef === undefined ? undefined : byId;
+}
+
+/** 旧编号（换成随机编号之前的写法）：t7 或 7 → 7，不分大小写、前后空白不算；不对时 undefined */
+export function parseOldTaskRef(ref: string): number | undefined {
   const match = /^t?(\d{1,15})$/i.exec(ref.trim());
   return match ? Number(match[1]) : undefined;
 }

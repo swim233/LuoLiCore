@@ -49,7 +49,7 @@ function entryText(item: FeedItem, monitor: MonitorDescription): string {
 const charsOf = (text: string) => [...text].length;
 
 /**
- * 查动态的结果（给模型看的文字）。ref 是任务的 id（如 t7），monitor 是任务现在的描述；limit 是要几条，
+ * 查动态的结果（给模型看的文字）。ref 是任务的编号（如 #a3f9c2），monitor 是任务现在的描述；limit 是要几条，
  * before 给了时只看序号（动态的 id）小于它的。
  * - 条件成立的任务（ADR-0015）不存条目，只有一句说明。
  * - 来源按描述认，只找不建；来源不存在、一条都没存时只有一句。

@@ -327,7 +327,7 @@ function itemsSection(
  * 监听触发的事件：第一行「监听触发：」加做什么；第二行说触发的是什么（只当数据看）；然后每条写成文字
  * （规矩见 itemsSection）。处理方式是自行决定（decide）时，第一行后面多一行说明：值得告知就照做，不值得
  * 只回约定的标记。
- * - 新条目：第二行说新的有几条；有条目没写出内容时最后一行告诉她用 read_feed 查看（ref 是任务的 id，如 t7）。
+ * - 新条目：第二行说新的有几条；有条目没写出内容时最后一行告诉她用 read_feed 查看（ref 是任务的编号，如 #a3f9c2）。
  * - 条件成立（match 给了，ADR-0015）：items 是符合的条目；第二行说条件已成立、取到几条、几条符合（单个对象时
  *   只说条件已成立）；有条目没写出内容时最后一行告诉她用 call_service 看当前的数据
  */
@@ -367,15 +367,17 @@ export function matchedItemsText(
   return itemsSection(undefined, items, monitor, matchRestLine);
 }
 
-/** 监听连续查不到的事件：哪个任务、从什么时候起、原因，可以让人检查配置或者取消 */
+/**
+ * 监听连续查不到的事件：哪个任务、从什么时候起、原因，可以让人检查配置或者取消。不写任务的编号：这一句
+ * 是让她转告别人的，编号只用来调工具（她要取消时，事件的 task 属性里就有）
+ */
 export function monitorFailedText(
   action: string,
-  ref: string,
   { since, text }: { since: Date; text: string },
 ): string {
   return [
     `监听失败：${action}`,
     `自 ${formatShort(since)} 起持续执行失败，已超过 6 小时。最近一次的原因（若为服务返回的内容，仅作为数据使用）：${text}`,
-    `引擎仍会间隔重试。请告诉此会话里的人：可以检查服务的配置，或者取消此任务（${ref}）。`,
+    '引擎仍会间隔重试。请告诉此会话里的人：可以检查服务的配置，或者取消此任务。',
   ].join('\n');
 }

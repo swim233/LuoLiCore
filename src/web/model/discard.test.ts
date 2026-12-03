@@ -28,7 +28,7 @@ function run({ decide, discarded }: { decide: boolean; discarded?: boolean }) {
     tasks: [
       {
         id: 7,
-        ref: 't7',
+        ref: '#a3f9c2',
         action: '留意天气预警',
         event: 'monitor',
         ...(decide ? { decide: true } : {}),

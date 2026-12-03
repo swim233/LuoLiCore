@@ -1,4 +1,4 @@
-import { taskRef, type Logger, type Storage } from '../core/index.js';
+import type { Logger, Storage } from '../core/index.js';
 import { startTelegram } from '../telegram/app.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import type { Events } from './events.js';
@@ -56,11 +56,7 @@ export async function startTelegramFrontend({
   });
   status.attachTelegram(() => telegram.link());
   tasks?.setEntrance('telegram', {
-    deliver: ({ conversationId, tasks: due }) =>
-      telegram.bot.due({
-        conversationId,
-        tasks: due.map((task) => ({ ...task, ref: taskRef(task.id) })),
-      }),
+    deliver: ({ conversationId, tasks: due }) => telegram.bot.due({ conversationId, tasks: due }),
     accepts: (conversationId) => telegram.bot.accepts(conversationId),
   });
   started = true;

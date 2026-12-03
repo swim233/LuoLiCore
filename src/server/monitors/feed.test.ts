@@ -215,7 +215,7 @@ describe('查动态的工具', () => {
       [
         '此工具用于查看监听任务已保存的条目。引擎每次执行时会保存获取到的新条目，创建任务时已存在的条目也在其中，任务取消后仍保留。',
         '事件里仅列出标题的条目、之前触发过的内容、「最近有过什么」这类问题，用此工具查看；此工具不向服务发起请求。',
-        '仅能查看此会话的监听任务，task 填任务 id，如 t7。结果由新到旧，仅包含符合监听范围（where）的条目，每个条目给出标题和 show 的字段。',
+        '仅能查看此会话的监听任务，task 填任务的编号，如 #a3f9c2。结果由新到旧，仅包含符合监听范围（where）的条目，每个条目给出标题和 show 的字段。',
       ].join('\n'),
     );
     const schema = (await asSchema(tool.input).jsonSchema) as {
@@ -225,7 +225,7 @@ describe('查动态的工具', () => {
     expect(schema.required).toEqual(['task']);
     expect(schema.properties.task).toMatchObject({
       type: 'string',
-      description: '监听任务的 id，如 t7',
+      description: '监听任务的编号，如 #a3f9c2',
     });
     expect(schema.properties.limit).toMatchObject({
       type: 'integer',
@@ -238,19 +238,29 @@ describe('查动态的工具', () => {
       description: '仅返回序号小于此值的条目，用于接着查看更早的条目；未填写时从最新的开始',
     });
     for (const bad of [
-      { task: 't1', limit: 0 },
-      { task: 't1', limit: 21 },
-      { task: 't1', limit: 1.5 },
-      { task: 't1', before: 0 },
+      { task: '#a00001', limit: 0 },
+      { task: '#a00001', limit: 21 },
+      { task: '#a00001', limit: 1.5 },
+      { task: '#a00001', before: 0 },
     ]) {
       expect(tool.input.safeParse(bad).success).toBe(false);
     }
 
-    const summary = (task: unknown) => tool.summary!({ input: { task } });
+    const summary = (task: unknown, output?: string) => tool.summary!({ input: { task }, output });
+    // 还没有结果：照她填的写，新编号写成 # 加 6 位小写，旧编号写成 t 加 id
+    expect(summary('#a3f9c2')).toBe('条目 · #a3f9c2');
+    expect(summary(' A3F9C2 ')).toBe('条目 · #a3f9c2');
     expect(summary('t7')).toBe('条目 · t7');
     expect(summary(' T7 ')).toBe('条目 · t7');
     expect(summary('7')).toBe('条目 · t7');
     expect(summary('第七个')).toBe('条目');
+    // 有结果时用结果里的编号：旧编号查到的任务结果里是新编号；历史里旧的结果是 t7
+    expect(summary('t7', '监听任务 #a3f9c2 已保存 3 条。以下为最新的 3 条，由新到旧。')).toBe(
+      '条目 · #a3f9c2',
+    );
+    expect(summary('7', '监听任务 t7 已保存 3 条。以下为最新的 3 条，由新到旧。')).toBe(
+      '条目 · t7',
+    );
   });
 
   it('由新到旧，创建时已有的条目也在；没写 where 时全都给；不发请求', async () => {
@@ -260,11 +270,11 @@ describe('查动态的工具', () => {
     await s.advance(minute);
     const before = s.requests();
 
-    const text = await s.read({ task: 't1' }, id);
+    const text = await s.read({ task: '#a00001' }, id);
     expect(text).toBe(
       [
         resultNotice,
-        '监听任务 t1 已保存 3 条。以下为最新的 3 条，由新到旧。',
+        '监听任务 #a00001 已保存 3 条。以下为最新的 3 条，由新到旧。',
         '---',
         '序号 3（2026-11-09 21:31 获取）：\n标题 c\nlevel: blue',
         '',
@@ -276,19 +286,22 @@ describe('查动态的工具', () => {
       ].join('\n'),
     );
     expect(s.requests()).toBe(before);
-    // 任务 id 也认 1、T1
-    expect(await s.read({ task: '1' }, id)).toBe(text);
-    expect(await s.read({ task: 'T1' }, id)).toBe(text);
+    // 编号带不带 #、大写小写、前后有空白都认；之后建的任务不认 t 加 id
+    expect(await s.read({ task: 'a00001' }, id)).toBe(text);
+    expect(await s.read({ task: ' #A00001 ' }, id)).toBe(text);
+    for (const task of ['1', 't1', 'T1', '＃a00001']) {
+      expect(await s.refused({ task }, id)).toBe('任务不存在');
+    }
   });
 
   it('按任务现在的 where、title、show：改过以后照新的', async () => {
     const s = await setup();
     const id = await s.watch([item('a'), item('b', 'blue'), item('c')], { where: red });
 
-    expect(await s.read({ task: 't1' }, id)).toBe(
+    expect(await s.read({ task: '#a00001' }, id)).toBe(
       [
         resultNotice,
-        '监听任务 t1 已保存 3 条。以下 2 条符合监听范围，由新到旧。',
+        '监听任务 #a00001 已保存 3 条。以下 2 条符合监听范围，由新到旧。',
         '---',
         '序号 3（2026-11-09 21:30 获取）：\n标题 c\nlevel: red',
         '',
@@ -301,7 +314,7 @@ describe('查动态的工具', () => {
     await s.run(
       'update_task',
       {
-        task: 't1',
+        task: '#a00001',
         monitor: {
           where: { field: 'level', op: 'eq', value: 'blue' },
           title: 'id',
@@ -310,10 +323,10 @@ describe('查动态的工具', () => {
       },
       id,
     );
-    expect(await s.read({ task: 't1' }, id)).toBe(
+    expect(await s.read({ task: '#a00001' }, id)).toBe(
       [
         resultNotice,
-        '监听任务 t1 已保存 3 条。以下 1 条符合监听范围，由新到旧。',
+        '监听任务 #a00001 已保存 3 条。以下 1 条符合监听范围，由新到旧。',
         '---',
         '序号 2（2026-11-09 21:30 获取）：\nb\ntitle: 标题 b',
         '---',
@@ -327,26 +340,28 @@ describe('查动态的工具', () => {
     const keys = Array.from({ length: 25 }, (_, i) => `k${i + 1}`);
     const id = await s.watch(keys.map((key) => item(key)));
 
-    const first = await s.read({ task: 't1' }, id);
-    expect(first).toContain('监听任务 t1 已保存 25 条。以下为最新的 10 条，由新到旧。');
+    const first = await s.read({ task: '#a00001' }, id);
+    expect(first).toContain('监听任务 #a00001 已保存 25 条。以下为最新的 10 条，由新到旧。');
     expect(ids(first)).toEqual([25, 24, 23, 22, 21, 20, 19, 18, 17, 16]);
     expect(first.endsWith('---\n更早的条目：before 填 16。')).toBe(true);
 
-    const second = await s.read({ task: 't1', limit: 12, before: 16 }, id);
-    expect(second).toContain('监听任务 t1 已保存 25 条。以下为序号小于 16 的 12 条，由新到旧。');
+    const second = await s.read({ task: '#a00001', limit: 12, before: 16 }, id);
+    expect(second).toContain(
+      '监听任务 #a00001 已保存 25 条。以下为序号小于 16 的 12 条，由新到旧。',
+    );
     expect(ids(second)).toEqual([15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4]);
     expect(second.endsWith('更早的条目：before 填 4。')).toBe(true);
 
     // 正好取到最后一条：没有更早的
-    const third = await s.read({ task: 't1', limit: 3, before: 4 }, id);
+    const third = await s.read({ task: '#a00001', limit: 3, before: 4 }, id);
     expect(ids(third)).toEqual([3, 2, 1]);
     expect(third.endsWith('---\n没有更早的条目。')).toBe(true);
 
     // 有 where 时第二行的说法
-    await s.run('update_task', { task: 't1', monitor: { where: red } }, id);
-    const filtered = await s.read({ task: 't1', limit: 2, before: 10 }, id);
+    await s.run('update_task', { task: '#a00001', monitor: { where: red } }, id);
+    const filtered = await s.read({ task: '#a00001', limit: 2, before: 10 }, id);
     expect(filtered).toContain(
-      '监听任务 t1 已保存 25 条。以下 2 条符合监听范围、序号小于 10，由新到旧。',
+      '监听任务 #a00001 已保存 25 条。以下 2 条符合监听范围、序号小于 10，由新到旧。',
     );
     expect(ids(filtered)).toEqual([9, 8]);
   });
@@ -354,18 +369,18 @@ describe('查动态的工具', () => {
   it('已经取消的任务照样能查；别的会话的、不存在的、认不出的：任务不存在；定时任务另有一句', async () => {
     const s = await setup();
     const id = await s.watch([item('a')]);
-    await s.run('cancel_task', { task: 't1' }, id);
-    expect(ids(await s.read({ task: 't1' }, id))).toEqual([1]);
+    await s.run('cancel_task', { task: '#a00001' }, id);
+    expect(ids(await s.read({ task: '#a00001' }, id))).toEqual([1]);
 
     const other = await s.observed.createConversation({ platform: 'web' });
-    expect(await s.refused({ task: 't1' }, other)).toBe('任务不存在');
-    expect(await s.refused({ task: 't99' }, id)).toBe('任务不存在');
+    expect(await s.refused({ task: '#a00001' }, other)).toBe('任务不存在');
+    expect(await s.refused({ task: '#a00099' }, id)).toBe('任务不存在');
     expect(await s.refused({ task: '第一个' }, id)).toBe('任务不存在');
     const cli = await s.observed.createConversation({ platform: 'cli' });
-    expect(await s.refused({ task: 't1' }, cli)).toBe('任务不存在');
+    expect(await s.refused({ task: '#a00001' }, cli)).toBe('任务不存在');
 
     await s.run('create_task', { action: '提醒交周报', kind: 'once', at: '2026-11-10 09:00' }, id);
-    expect(await s.refused({ task: 't2' }, id)).toBe('此任务为定时任务，没有保存的条目');
+    expect(await s.refused({ task: '#a00002' }, id)).toBe('此任务为定时任务，没有保存的条目');
   });
 
   it('一条都没有：四种说法，都只有一行', async () => {
@@ -379,26 +394,26 @@ describe('查动态的工具', () => {
       source: trigger,
       createdAt: start,
     });
-    expect(await s.read({ task: 't1' }, unseen)).toBe('监听任务 t1 尚未保存任何条目。');
+    expect(await s.read({ task: '#a00001' }, unseen)).toBe('监听任务 #a00001 尚未保存任何条目。');
 
     // 来源有了，一条都没存
     const empty = await s.watch([]);
-    expect(await s.read({ task: 't2' }, empty)).toBe('监听任务 t2 尚未保存任何条目。');
+    expect(await s.read({ task: '#a00002' }, empty)).toBe('监听任务 #a00002 尚未保存任何条目。');
 
     // 存了，没有符合的
     s.lists.sh = [item('a', 'blue'), item('b', 'blue')];
     await s.advance(minute);
-    await s.run('update_task', { task: 't2', monitor: { where: red } }, empty);
-    expect(await s.read({ task: 't2' }, empty)).toBe(
-      '监听任务 t2 已保存 2 条，其中没有符合监听范围的条目。',
+    await s.run('update_task', { task: '#a00002', monitor: { where: red } }, empty);
+    expect(await s.read({ task: '#a00002' }, empty)).toBe(
+      '监听任务 #a00002 已保存 2 条，其中没有符合监听范围的条目。',
     );
     // 给了 before，翻到头都没有
-    expect(await s.read({ task: 't2', before: 2 }, empty)).toBe(
-      '监听任务 t2 没有序号小于 2 且符合监听范围的条目。',
+    expect(await s.read({ task: '#a00002', before: 2 }, empty)).toBe(
+      '监听任务 #a00002 没有序号小于 2 且符合监听范围的条目。',
     );
-    await s.run('update_task', { task: 't2', monitor: { where: null } }, empty);
-    expect(await s.read({ task: 't2', before: 1 }, empty)).toBe(
-      '监听任务 t2 没有序号小于 1 的条目。',
+    await s.run('update_task', { task: '#a00002', monitor: { where: null } }, empty);
+    expect(await s.read({ task: '#a00002', before: 1 }, empty)).toBe(
+      '监听任务 #a00002 没有序号小于 1 的条目。',
     );
   });
 
@@ -413,28 +428,28 @@ describe('查动态的工具', () => {
       { where: red },
     );
 
-    const first = await s.read({ task: 't1' }, id, limits);
+    const first = await s.read({ task: '#a00001' }, id, limits);
     expect(ids(first)).toEqual([5]);
     expect(first.endsWith('---\n已检索至序号 4，尚未检索完。更早的条目：before 填 4。')).toBe(true);
-    const second = await s.read({ task: 't1', before: 4 }, id, limits);
+    const second = await s.read({ task: '#a00001', before: 4 }, id, limits);
     expect(ids(second)).toEqual([2]);
     expect(second.endsWith('---\n没有更早的条目。')).toBe(true);
 
     // 一条符合的都没翻到
     await s.run(
       'update_task',
-      { task: 't1', monitor: { where: { field: 'level', op: 'eq', value: 'green' } } },
+      { task: '#a00001', monitor: { where: { field: 'level', op: 'eq', value: 'green' } } },
       id,
     );
-    expect(await s.read({ task: 't1' }, id, limits)).toBe(
-      '监听任务 t1 已保存 6 条，已检索至序号 4，尚未找到符合监听范围的条目。更早的条目：before 填 4。',
+    expect(await s.read({ task: '#a00001' }, id, limits)).toBe(
+      '监听任务 #a00001 已保存 6 条，已检索至序号 4，尚未找到符合监听范围的条目。更早的条目：before 填 4。',
     );
-    expect(await s.read({ task: 't1', before: 4 }, id, limits)).toBe(
-      '监听任务 t1 没有序号小于 4 且符合监听范围的条目。',
+    expect(await s.read({ task: '#a00001', before: 4 }, id, limits)).toBe(
+      '监听任务 #a00001 没有序号小于 4 且符合监听范围的条目。',
     );
     // 正好翻满、也正好到头：不说没翻完
-    expect(await s.read({ task: 't1', before: 3 }, id, { ...limits, maxScan: 2 })).toBe(
-      '监听任务 t1 没有序号小于 3 且符合监听范围的条目。',
+    expect(await s.read({ task: '#a00001', before: 3 }, id, { ...limits, maxScan: 2 })).toBe(
+      '监听任务 #a00001 没有序号小于 3 且符合监听范围的条目。',
     );
   });
 
@@ -443,18 +458,18 @@ describe('查动态的工具', () => {
     const long = '长'.repeat(300);
     const id = await s.watch(['a', 'b', 'c', 'd'].map((key) => ({ ...item(key), level: long })));
 
-    const all = await s.read({ task: 't1' }, id);
+    const all = await s.read({ task: '#a00001' }, id);
     expect(ids(all)).toEqual([4, 3, 2, 1]);
     // 放得下三条、放不下四条的上限
-    const three = [...(await s.read({ task: 't1', limit: 3 }, id))].length;
+    const three = [...(await s.read({ task: '#a00001', limit: 3 }, id))].length;
     const limits: FeedLimits = { ...feedLimits, maxChars: three + 10 };
-    const cut = await s.read({ task: 't1' }, id, limits);
+    const cut = await s.read({ task: '#a00001' }, id, limits);
     expect(cut).toContain('以下为最新的 3 条，由新到旧。');
     expect(ids(cut)).toEqual([4, 3, 2]);
     expect(cut.endsWith('---\n更早的条目：before 填 2。')).toBe(true);
     expect([...cut].length).toBeLessThanOrEqual(limits.maxChars);
 
-    const tiny = await s.read({ task: 't1' }, id, { ...feedLimits, maxChars: 50 });
+    const tiny = await s.read({ task: '#a00001' }, id, { ...feedLimits, maxChars: 50 });
     expect(ids(tiny)).toEqual([4]);
     expect(tiny.endsWith('---\n更早的条目：before 填 4。')).toBe(true);
   });
@@ -468,10 +483,10 @@ describe('查动态的工具', () => {
       true,
     ]);
 
-    expect(await s.read({ task: 't1' }, id)).toBe(
+    expect(await s.read({ task: '#a00001' }, id)).toBe(
       [
         resultNotice,
-        '监听任务 t1 已保存 2 条。以下 2 条符合监听范围，由新到旧。',
+        '监听任务 #a00001 已保存 2 条。以下 2 条符合监听范围，由新到旧。',
         '---',
         '序号 2（2026-11-09 21:30 获取）：\n（此条目过长，保存时已截断，无法显示）',
         '',
@@ -499,7 +514,7 @@ describe('查动态的工具', () => {
     await s.tasks.settled();
     expect(s.feeds.watcher(2)!.sourceId).toBe(s.feeds.watcher(1)!.sourceId);
 
-    expect(ids(await s.read({ task: 't1' }, id))).toEqual([3, 2, 1]);
-    expect(ids(await s.read({ task: 't2' }, id))).toEqual([3, 2]);
+    expect(ids(await s.read({ task: '#a00001' }, id))).toEqual([3, 2, 1]);
+    expect(ids(await s.read({ task: '#a00002' }, id))).toEqual([3, 2]);
   });
 });

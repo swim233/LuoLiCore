@@ -424,19 +424,22 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
     },
     async createTask({ conversationId, action, schedule, source, nextDueAt, createdAt }) {
       if (!conversations.has(conversationId)) throw new Error(`会话 ${conversationId} 不存在`);
-      // 与 SQLite 一样：时间先换成同一种写法，schedule 经过一次 JSON
+      // 与 SQLite 一样：时间先换成同一种写法，schedule 经过一次 JSON；都合法了才生成编号
+      const normalized = {
+        schedule: normalizeSchedule(schedule),
+        ...(nextDueAt === undefined ? {} : { nextDueAt: isoTime(nextDueAt) }),
+        createdAt: isoTime(createdAt ?? new Date().toISOString()),
+      };
       const task: Task = {
         id: lastTaskId + 1,
         // 编号全库不重复；新建的任务没有旧编号
         ref: pickRef(newRef, (candidate) => tasks.some((existing) => existing.ref === candidate)),
         conversationId,
         action,
-        schedule: normalizeSchedule(schedule),
         source: taskSource(source),
         status: 'active',
-        ...(nextDueAt === undefined ? {} : { nextDueAt: isoTime(nextDueAt) }),
         dueCount: 0,
-        createdAt: isoTime(createdAt ?? new Date().toISOString()),
+        ...normalized,
       };
       lastTaskId = task.id;
       tasks.push(task);

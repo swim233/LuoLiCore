@@ -88,6 +88,14 @@ export function toolBody(summary: string, chars: number): string {
 }
 
 /* ---------- 任务：和服务的 describeSchedule、nextDue 同一种说法（时间按这台机器的时区，开发模式里它就是「服务器」） ---------- */
+/** 模拟的任务编号（ADR-0019）：`#` 加 6 位小写十六进制，由 id 算出来，同一个 id 每次一样 */
+function mockRef(id: number): string {
+  return `#${((Math.imul(id, 0x9e3779b1) >>> 8) & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+/** 事件的 metadata 里存的编号不带 #（同真实的服务），任务一行里的 ref 带 # */
+const rawRef = (ref: string) => ref.replace(/^#/, '');
+
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 const mdOf = (d: Date) => `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 export const stampOf = (ms: number) =>
@@ -370,7 +378,7 @@ export class MockServer implements Api {
       status === 'active' ? nextDue(n.schedule, Math.max(created, Date.now())) : undefined;
     const row: TaskRow = {
       id,
-      ref: 't' + id,
+      ref: mockRef(id),
       action: n.action,
       scheduleText: n.monitor?.line ?? describeSchedule(n.schedule),
       conversation: {
@@ -413,7 +421,7 @@ export class MockServer implements Api {
             text: text ?? `${type === 'monitor' ? '监听触发' : '监听失败'}：${t.action}`,
           },
         ],
-        event: { type, taskId },
+        event: { type, taskId, ref: rawRef(t.ref) },
         at,
       });
     }
@@ -434,7 +442,7 @@ export class MockServer implements Api {
     return this.addMsg(convId, {
       role: 'user',
       parts: [{ type: 'text', text: body }],
-      event: { type, taskId },
+      event: { type, taskId, ref: rawRef(t.ref) },
       at,
     });
   }

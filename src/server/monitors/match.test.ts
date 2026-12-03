@@ -2,7 +2,6 @@ import { asSchema } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  createMemoryStorage,
   silentLogger,
   ToolError,
   type Message,
@@ -19,7 +18,7 @@ import { createServiceLayer } from '../services/layer.js';
 import { fakeService } from '../services/test-services.js';
 import { createServiceTools, resultNotice } from '../services/tools.js';
 import { createTaskTools } from '../tasks/tools.js';
-import { fakeClock, testService } from '../test-kit.js';
+import { fakeClock, testService, testStorage } from '../test-kit.js';
 import type { TaskRow, TasksResponse } from '../types.js';
 import { createMonitorDoc } from './docs.js';
 import { advanceMatch, initialMatch } from './match.js';
@@ -401,7 +400,7 @@ describe('创建条件成立的任务', () => {
 
     expect(output).toBe(
       [
-        '已创建监听任务 t1。',
+        '已创建监听任务 #a00001。',
         `任务内容：${action}`,
         '监听对象：示例服务 · 搜索（q=sh）',
         '监听间隔：每 1 分钟',
@@ -443,7 +442,7 @@ describe('创建条件成立的任务', () => {
     expect(output).toBe(
       [
         resultNotice,
-        '已创建监听任务 t1。',
+        '已创建监听任务 #a00001。',
         `任务内容：${action}`,
         '监听对象：示例服务 · 搜索（q=sh）',
         '监听间隔：每 1 分钟',
@@ -483,7 +482,7 @@ describe('创建条件成立的任务', () => {
     const { output } = await s.watch();
     expect(output.split('\n').slice(0, 3)).toEqual([
       resultNotice,
-      '已创建监听任务 t1，但有 1 个警告：',
+      '已创建监听任务 #a00001，但有 1 个警告：',
       '- items 填的「hours」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：code（字符串）。若路径有误，请修改 items',
     ]);
     expect(output.split('\n').at(-1)).toBe('条件当前不成立（当前没有条目）；之后变为成立时触发。');
@@ -745,7 +744,7 @@ describe('引擎：怎么算成立、什么时候到点', () => {
 
   it('事件没写进去：状态记下，但留着待命，下一次查通仍成立就到点', async () => {
     // 存储包一层：broken 时写不进事件（别的消息照常）
-    const storage = createMemoryStorage();
+    const storage = testStorage();
     let broken = false;
     const openConversation = storage.openConversation.bind(storage);
     storage.openConversation = async (conversationId) => {
@@ -872,12 +871,12 @@ describe('修改条件成立的任务', () => {
 
     const output = await s.run(
       'update_task',
-      { task: 't1', action: '下雨了告诉小明', monitor: { rearm_minutes: 30, mode: 'reply' } },
+      { task: '#a00001', action: '下雨了告诉小明', monitor: { rearm_minutes: 30, mode: 'reply' } },
       id,
     );
     expect(output).toBe(
       [
-        '已修改任务 t1。',
+        '已修改任务 #a00001。',
         '任务内容：下雨了告诉小明',
         '监听对象：示例服务 · 搜索（q=sh）',
         '监听间隔：每 1 分钟',
@@ -898,11 +897,11 @@ describe('修改条件成立的任务', () => {
 
     const output = await s.run(
       'update_task',
-      { task: 't1', monitor: { where: { field: 'precip', op: 'gte', value: 5 } } },
+      { task: '#a00001', monitor: { where: { field: 'precip', op: 'gte', value: 5 } } },
       id,
     );
     expect(s.requests()).toBe(requests + 1);
-    expect(output.split('\n').slice(0, 2)).toEqual([resultNotice, '已修改任务 t1。']);
+    expect(output.split('\n').slice(0, 2)).toEqual([resultNotice, '已修改任务 #a00001。']);
     expect(output.split('\n').slice(-6)).toEqual([
       '已重新判断条件：',
       '条件当前已成立（2 条中 1 条符合），此次不触发，请直接把下面的情况告诉对方；之后须先变为不成立，再次成立时才触发。',
@@ -922,7 +921,7 @@ describe('修改条件成立的任务', () => {
 
     const dry = await s.run(
       'update_task',
-      { task: 't1', monitor: { where: { field: 'precip', op: 'gte', value: 50 } } },
+      { task: '#a00001', monitor: { where: { field: 'precip', op: 'gte', value: 50 } } },
       id,
     );
     expect(dry.split('\n').slice(-2)).toEqual([
@@ -952,7 +951,7 @@ describe('修改条件成立的任务', () => {
     expect(
       await s.refused(
         'update_task',
-        { task: 't1', monitor: { trigger: 'match', where: description.where } },
+        { task: '#a00001', monitor: { trigger: 'match', where: description.where } },
         id,
       ),
     ).toBe(
@@ -961,7 +960,7 @@ describe('修改条件成立的任务', () => {
 
     const toMatch = await s.run(
       'update_task',
-      { task: 't1', monitor: { trigger: 'match', key: null, where: description.where } },
+      { task: '#a00001', monitor: { trigger: 'match', key: null, where: description.where } },
       id,
     );
     expect(toMatch).toContain('触发规则：条件成立时触发');
@@ -977,11 +976,11 @@ describe('修改条件成立的任务', () => {
     expect(s.feeds.itemCount(matchSource)).toBe(0);
 
     expect(
-      await s.refused('update_task', { task: 't1', monitor: { trigger: 'new' } }, id),
+      await s.refused('update_task', { task: '#a00001', monitor: { trigger: 'new' } }, id),
     ).toContain('缺少 key：');
     const toNew = await s.run(
       'update_task',
-      { task: 't1', monitor: { trigger: 'new', key: 'fxTime' } },
+      { task: '#a00001', monitor: { trigger: 'new', key: 'fxTime' } },
       id,
     );
     expect(toNew.split('\n').slice(-2)).toEqual([
@@ -1001,7 +1000,7 @@ describe('修改条件成立的任务', () => {
     expect(
       await s.refused(
         'update_task',
-        { task: 't1', monitor: { trigger: 'new', key: 'fxTime' } },
+        { task: '#a00001', monitor: { trigger: 'new', key: 'fxTime' } },
         withRearm.id,
       ),
     ).toBe(
@@ -1009,8 +1008,8 @@ describe('修改条件成立的任务', () => {
     );
 
     for (const [task, id] of [
-      ['t1', withRearm.id],
-      ['t2', without.id],
+      ['#a00001', withRearm.id],
+      ['#a00002', without.id],
     ] as const) {
       const output = await s.run(
         'update_task',
@@ -1041,7 +1040,11 @@ describe('修改条件成立的任务', () => {
     s.feed.bodies.bj = forecast(0, 0);
     const { id } = await s.watch();
 
-    const output = await s.run('update_task', { task: 't1', monitor: { params: { q: 'bj' } } }, id);
+    const output = await s.run(
+      'update_task',
+      { task: '#a00001', monitor: { params: { q: 'bj' } } },
+      id,
+    );
     expect(output.split('\n').slice(-2)).toEqual([
       '已重新判断条件：',
       '条件当前不成立（2 条中 0 条符合）；之后变为成立时触发。',
@@ -1070,7 +1073,7 @@ describe('修改条件成立的任务', () => {
 
 describe('list_tasks、数据接口、read_feed', () => {
   const head =
-    '- t1：快下雨时提醒小明（监听 · 条件成立时触发 · 每 1 分钟执行一次 · 示例服务 · 搜索 · 参数 q=sh · 监听范围 precip 大于 0 · 仅记录 · ';
+    '- #a00001：快下雨时提醒小明（监听 · 条件成立时触发 · 每 1 分钟执行一次 · 示例服务 · 搜索 · 参数 q=sh · 监听范围 precip 大于 0 · 仅记录 · ';
   const tail = '，由Alice（uid u-alice）创建）';
 
   it('list_tasks 的几种写法：不成立、成立、等重新待命、尚未触发、路径不存在、执行失败', async () => {
@@ -1163,15 +1166,15 @@ describe('list_tasks、数据接口、read_feed', () => {
     s.feed.bodies.sh = forecast(1, 2);
     await s.advance(minute);
     const sentence =
-      '监听任务 t1 的触发规则为条件成立，不保存条目。触发时的内容见会话中的事件；当前的数据用 call_service 获取。';
+      '监听任务 #a00001 的触发规则为条件成立，不保存条目。触发时的内容见会话中的事件；当前的数据用 call_service 获取。';
 
-    expect(await s.run('read_feed', { task: 't1' }, id)).toBe(sentence);
-    await s.run('cancel_task', { task: 't1' }, id);
-    expect(await s.run('read_feed', { task: 't1' }, id)).toBe(sentence);
+    expect(await s.run('read_feed', { task: '#a00001' }, id)).toBe(sentence);
+    await s.run('cancel_task', { task: '#a00001' }, id);
+    expect(await s.run('read_feed', { task: '#a00001' }, id)).toBe(sentence);
   });
 
   it('还没有状态时：失败的写法', async () => {
-    const storage = createMemoryStorage();
+    const storage = testStorage();
     const conversationId = await storage.createConversation({ platform: 'web' });
     await storage.createTask({
       conversationId,

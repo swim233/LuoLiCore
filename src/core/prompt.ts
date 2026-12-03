@@ -1,6 +1,7 @@
 import { isToolUIPart } from 'ai';
 import type { Message } from './message.js';
 import { fill, type PromptTexts } from './prompt-files.js';
+import { formatRef } from './refs.js';
 import type { StoredSegment } from './storage/types.js';
 
 /**
@@ -48,7 +49,8 @@ export function summaryInstruction(
 /**
  * 送模型前的格式化，只改送给模型的副本，存储里的消息不变：
  * 用户消息包成 `<message from="名字" uid="id" time="时间">…</message>`，带图片时图片在标签之间；
- * 事件（metadata 有 event 的用户消息）包成 `<event type="task" task="t7" time="时间">…</event>`；
+ * 事件（metadata 有 event 的用户消息）包成 `<event type="task" task="#a3f9c2" time="时间">…</event>`
+ * （task 是任务的编号；换成随机编号之前写的事件没有编号，照旧写 `task="t7"`，见 oldTaskRef）；
  * 被中止的助手回复末尾加「（回复被中止）」，出错中断的加「（回复出错中断）」；其他消息原样返回。
  */
 export function formatForModel(message: Message): Message {
@@ -64,7 +66,11 @@ export function formatForModel(message: Message): Message {
   const event = message.metadata?.event;
   const tag = event ? 'event' : 'message';
   const attributes: Record<string, string | undefined> = event
-    ? { type: event.type, task: taskRef(event.taskId), time }
+    ? {
+        type: event.type,
+        task: event.ref === undefined ? oldTaskRef(event.taskId) : formatRef(event.ref),
+        time,
+      }
     : { from: message.metadata?.author?.name, uid: message.metadata?.author?.id, time };
   const attributeText = Object.entries(attributes)
     .flatMap(([name, value]) =>
@@ -98,8 +104,11 @@ export function formatForModel(message: Message): Message {
   };
 }
 
-/** 给模型看的任务 id：t 加任务的 id，如 t7。事件的 task 属性、任务工具里都用它 */
-export function taskRef(id: number): string {
+/**
+ * 任务的旧编号：t 加任务的整数 id，如 t7（ADR-0019 换成随机编号之前的写法）。只剩一个用处：
+ * metadata 里没有编号的旧事件，送模型时 task 属性照旧这样写，发给模型的字和以前一样，前缀缓存不动
+ */
+function oldTaskRef(id: number): string {
   return `t${id}`;
 }
 

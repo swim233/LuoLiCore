@@ -99,7 +99,7 @@ describe('事件的正文', () => {
   it('拼得出任务时，一行字是「标签 · 做什么」；周期任务超时的前面再加周期，一次性的没有', () => {
     const brief = (scheduleText: string) => ({
       id: 1,
-      ref: 't1',
+      ref: '#a00001',
       action: '说说天气',
       scheduleText,
     });

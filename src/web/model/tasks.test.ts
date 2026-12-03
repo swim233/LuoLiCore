@@ -53,7 +53,7 @@ function matchMonitor(
 function row(id: number, over: Partial<TaskRow> = {}): TaskRow {
   return {
     id,
-    ref: 't' + id,
+    ref: `#a${String(id).padStart(5, '0')}`,
     action: '有天气预警就提醒大家',
     scheduleText: '每 10 分钟查一次 · 和风天气 · 天气预警',
     conversation: { id: 'c1', platform: 'telegram', kind: 'group', title: '读书会' },

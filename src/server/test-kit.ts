@@ -69,6 +69,20 @@ export const testStatus: ServiceStatus = {
   web: { author: 'Alice' },
 };
 
+/**
+ * 测试用的编号来源（ADR-0019 的随机编号换成可控的）：第 n 次生成 `a` 加 5 位的 n（a00001、a00002…）。
+ * 一个存储用一个，任务按 id 先后建、没有别处取编号时，id 为 n 的任务的编号就是第 n 个（#a0000n）
+ */
+export function testRefs(): () => string {
+  let n = 0;
+  return () => `a${String(++n).padStart(5, '0')}`;
+}
+
+/** 内存存储，编号用 testRefs（id 为 n 的任务的编号是 a 加 5 位的 n） */
+export function testStorage(): Storage {
+  return createMemoryStorage({ newRef: testRefs() });
+}
+
 /** 没有进行中的回复的现场 */
 export const emptyLive: LiveSnapshot = { seq: 0, replies: [] };
 
@@ -97,7 +111,7 @@ export function emptyViews() {
  * request 默认带上本机的 Host
  */
 export async function testService({
-  storage = createMemoryStorage(),
+  storage = testStorage(),
   fileStore = createMemoryFileStore(),
   dist = '/nonexistent-luoli-dist',
   heartbeat,

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   defineTool,
-  taskRef,
+  formatRef,
   ToolError,
   type Task,
   type ToolDefinition,
@@ -61,6 +61,19 @@ export function createTaskTools(
   ];
 }
 
+/**
+ * 四个任务工具的说明最后都加的这一句（ADR-0019）：编号只用来调工具。`#a3f9c2` 在 Telegram 里会被认成
+ * 话题标签，所以不让她在对话里说编号
+ */
+const refOnlyForTools =
+  '编号仅用于调用工具；与用户对话时用任务内容的简短说法指代任务，不要说出编号。';
+
+/**
+ * 界面摘要从结果里认任务的编号：新的（#a3f9c2）和换成随机编号之前的（t7）都认，历史里旧的结果照样
+ * 出得来
+ */
+const resultRef = String.raw`(#[0-9a-f]{6}|t\d+)`;
+
 const createDescription = [
   '此工具用于创建任务：到触发的时间，你会在这个会话里收到一条 <event type="task">，照它去做。有人让你到时候提醒、到时候做某件事、每天几点做什么时使用此工具。',
   `- action：触发时要做什么，写成能单独看懂的一句话，写明对谁、做什么，最多 ${maxActionChars} 字。对谁用名字称呼，不写 uid，如「提醒小明交周报」。`,
@@ -70,7 +83,8 @@ const createDescription = [
   '  - 周期任务都要填 time（HH:mm），可选 until（YYYY-MM-DD，截止日期，含当天）。',
   '- 本次回复由多人的消息共同触发时，用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字。',
   `- 每个会话最多 ${maxActiveTasks} 个进行中的任务；CLI 会话不能创建任务。修改任务时间或目的时请使用 update_task，不用取消再建。`,
-  '结果给出任务 id（如 t7）、下次触发的时间和周期，告诉要求创建任务的人。',
+  '结果给出任务的编号、下次触发的时间和周期，把时间和周期告诉要求创建任务的人。',
+  refOnlyForTools,
 ].join('\n');
 
 /** 装上了服务时，建任务的说明在「每个会话最多……」那一行前面多这一行 */
@@ -144,7 +158,7 @@ function createTaskTool(
     summary: ({ input, output }) => {
       const text = typeof output === 'string' ? output : '';
       // 历史里的结果有改文案之前的说法（已建、下次到点），新旧都认
-      const ref = /已(?:创)?建(?:监视|监听)?任务 (t\d+)/.exec(text)?.[1];
+      const ref = new RegExp(`已(?:创)?建(?:监视|监听)?任务 ${resultRef}`).exec(text)?.[1];
       const due = /下次(?:到点|触发)：\d{4}-(\d{2}-\d{2} \d{2}:\d{2})/.exec(text)?.[1];
       const timing = input.kind === 'monitor' ? monitorTiming(input.monitor, titles) : undefined;
       return [ref, due ?? timing ?? timingOf(input), input.action].filter(Boolean).join(' · ');
@@ -170,14 +184,14 @@ function createTaskTool(
       if (monitor) {
         return [
           ...noticeLines(result),
-          ...headLines(`已创建监听任务 ${taskRef(task.id)}`, result),
+          ...headLines(`已创建监听任务 ${formatRef(task.ref)}`, result),
           `任务内容：${task.action}`,
           ...monitorFacts(monitor, titles, monitorUntil(task)),
           ...fetchedLines(result, monitor),
         ].join('\n');
       }
       return [
-        `已创建任务 ${taskRef(task.id)}。`,
+        `已创建任务 ${formatRef(task.ref)}。`,
         `下次触发：${formatDue(new Date(task.nextDueAt!))}`,
         `周期：${describeSchedule(task.schedule, service().now())}`,
       ].join('\n');
@@ -201,7 +215,7 @@ function noticeLines(result: Created): string[] {
 }
 
 /**
- * 结果的第一行（「已创建监听任务 t8」「已修改任务 t4」）：重新查过、取条目有警告的，照试跑的做法
+ * 结果的第一行（「已创建监听任务 #a3f9c2」「已修改任务 #0b71de」）：重新查过、取条目有警告的，照试跑的做法
  * 写「…，但有 N 个警告：」，警告紧跟其后；没有时照旧以句号结尾
  */
 function headLines(head: string, result: Created): string[] {
@@ -234,8 +248,10 @@ function monitorTiming(monitor: unknown, titles: ServiceTitles): string {
 function listTasksTool(service: () => Service, titles: ServiceTitles): ToolDefinition {
   return defineTool({
     name: 'list_tasks',
-    description:
-      '此工具用于列出此会话进行中的任务：任务 id、任务内容、周期、下次触发的时间、创建人。有人问起有哪些任务，或者需要取消、修改任务但不知道 id 时使用此工具。',
+    description: [
+      '此工具用于列出此会话进行中的任务：任务的编号、任务内容、周期、下次触发的时间、创建人。有人问起有哪些任务，或者需要取消、修改任务但不知道编号时使用此工具。',
+      refOnlyForTools,
+    ].join('\n'),
     input: z.object({}),
     history: 'full',
     summary: ({ output }) => {
@@ -261,30 +277,35 @@ function listTasksTool(service: () => Service, titles: ServiceTitles): ToolDefin
 function cancelTaskTool(service: () => Service): ToolDefinition {
   return defineTool({
     name: 'cancel_task',
-    description:
-      '此工具用于取消此会话中一个进行中的任务，取消后不再触发。task 填任务 id，如 t7；不知道 id 时先调用 list_tasks。',
-    input: z.object({ task: z.string().describe('任务 id，如 t7') }),
+    description: [
+      '此工具用于取消此会话中一个进行中的任务，取消后不再触发。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
+      refOnlyForTools,
+    ].join('\n'),
+    input: z.object({ task: z.string().describe('任务的编号，如 #a3f9c2') }),
     history: 'full',
     summary: ({ input, output }) => {
-      // 历史里有改文案之前的说法（已取消 t1：…），新旧都认
+      // 历史里有改文案之前的说法（已取消 t1：…）和换成随机编号之前的编号，新旧都认
       const done =
-        typeof output === 'string' ? /^已取消(?:任务)? (t\d+)：(.*)$/.exec(output) : null;
+        typeof output === 'string'
+          ? new RegExp(`^已取消(?:任务)? ${resultRef}：(.*)$`).exec(output)
+          : null;
       return done ? `取消 ${done[1]} · ${done[2]}` : `取消 ${input.task}`;
     },
     async execute({ task }, ctx) {
       const result = await service().cancelIn(ctx.conversation.id, task);
       if (!result.ok) throw new ToolError(result.error);
-      return `已取消任务 ${taskRef(result.task.id)}：${result.task.action}`;
+      return `已取消任务 ${formatRef(result.task.ref)}：${result.task.action}`;
     },
   });
 }
 
 const updateDescription = [
-  '此工具用于修改此会话中一个进行中的任务：修改任务内容、修改时间，或两者都改。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务 id，如 t7；不知道 id 时先调用 list_tasks。',
+  '此工具用于修改此会话中一个进行中的任务：修改任务内容、修改时间，或两者都改。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
   '- 仅修改任务内容：只填 action，时间和下次触发的时间不变。',
   '- 修改时间：时间整体替换，kind 必填，并填写该类型需要的参数，写法同 create_task（once 填 at；周期任务填 time，weekly 另填 weekday，monthly 另填 day，可选 until）；下次触发的时间从当前时刻重新计算。一次性任务和周期任务可以互相转换。',
   '- 任务内容和时间至少修改一项。创建人、触发时引用的消息不变。',
-  '结果给出修改后的任务：id、任务内容、下次触发的时间和周期，告诉要求修改的人。',
+  '结果给出修改后的任务：编号、任务内容、下次触发的时间和周期，把任务内容、时间和周期告诉要求修改的人。',
+  refOnlyForTools,
 ].join('\n');
 
 /** 装上了服务时，改任务的说明在「任务内容和时间至少修改一项」那一行前面多这一行 */
@@ -292,7 +313,7 @@ const updateMonitorLine =
   '- 监听任务：monitor 里仅填写要修改的字段，与原描述合并后重新校验。params、where、show 一经填写即整体替换，须填写完整。修改 interval_minutes、title、show、mode、rearm_minutes 立即生效；修改 service、endpoint、params、items、key、trigger 时引擎会重新执行一次请求，成功后才生效。where 的修改：trigger 为 new 时立即生效；为 match 时引擎重新执行一次请求，以当时的结果为起点，此次不触发。trigger 由 new 改为 match 时把 key 填为 null；由 match 改为 new 时填写 key，并把 rearm_minutes 填为 null。监听任务和定时任务不能互相转换，需要时取消后重新创建。监听任务的截止日期用 until 修改，填 null 为去掉。';
 
 const updateFields = {
-  task: z.string().describe('要修改的任务 id，如 t7'),
+  task: z.string().describe('要修改的任务的编号，如 #a3f9c2'),
   action: z
     .string()
     .optional()
@@ -339,8 +360,8 @@ function updateTaskTool(
     history: 'full',
     summary: ({ input, output }) => {
       const text = typeof output === 'string' ? output : '';
-      // 历史里的结果有改文案之前的说法（已改任务、下次到点、做什么），新旧都认
-      const ref = /^已(?:修)?改任务 (t\d+)。/.exec(text)?.[1];
+      // 历史里的结果有改文案之前的说法（已改任务、下次到点、做什么）和换成随机编号之前的编号，新旧都认
+      const ref = new RegExp(`^已(?:修)?改任务 ${resultRef}。`).exec(text)?.[1];
       if (ref === undefined) {
         const { kind } = input;
         const timing = kind === undefined ? undefined : timingOf({ ...input, kind });
@@ -370,7 +391,7 @@ function updateTaskTool(
       if (monitor) {
         return [
           ...noticeLines(result),
-          ...headLines(`已修改任务 ${taskRef(task.id)}`, result),
+          ...headLines(`已修改任务 ${formatRef(task.ref)}`, result),
           `任务内容：${task.action}`,
           ...monitorFacts(monitor, titles, monitorUntil(task)),
           ...(fetchedNow(result)
@@ -382,7 +403,7 @@ function updateTaskTool(
         ].join('\n');
       }
       return [
-        `已修改任务 ${taskRef(task.id)}。`,
+        `已修改任务 ${formatRef(task.ref)}。`,
         `任务内容：${task.action}`,
         `下次触发：${formatDue(new Date(task.nextDueAt!))}`,
         `周期：${describeSchedule(task.schedule, service().now())}`,
@@ -402,11 +423,11 @@ function taskLine(
   const monitor = monitorOf(task);
   if (monitor) {
     const words = monitorWords(monitor, titles, status, task, now);
-    return `${taskRef(task.id)}：${task.action}（${words}，${who}）`;
+    return `${formatRef(task.ref)}：${task.action}（${words}，${who}）`;
   }
   const next =
     task.nextDueAt === undefined ? '' : `，下次触发 ${formatDue(new Date(task.nextDueAt))}`;
-  return `${taskRef(task.id)}：${task.action}（${describeSchedule(task.schedule, now)}${next}，${who}）`;
+  return `${formatRef(task.ref)}：${task.action}（${describeSchedule(task.schedule, now)}${next}，${who}）`;
 }
 
 /**

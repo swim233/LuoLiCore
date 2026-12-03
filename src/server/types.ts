@@ -192,7 +192,7 @@ export type ApiMessage = {
 /** 一个任务的要点 */
 export type TaskBrief = {
   id: number;
-  /** 给模型看的写法，如 t7 */
+  /** 任务的编号，给模型、给人看的写法，如 #a3f9c2 */
   ref: string;
   /** 做什么 */
   action: string;
@@ -326,7 +326,7 @@ export type LiveReply = {
 /** 触发回复的一个任务 */
 export type LiveTask = {
   id: number;
-  /** 给模型看的写法，如 t7 */
+  /** 任务的编号，给模型、给人看的写法，如 #a3f9c2 */
   ref: string;
   /** 做什么 */
   action: string;

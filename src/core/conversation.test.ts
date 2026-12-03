@@ -1433,6 +1433,71 @@ describe('事件', () => {
     ]);
   });
 
+  it('事件带着任务的编号时存进 metadata，送模型时 task 写 # 加编号；没带编号的旧事件照旧写 t 加 id，字和以前一样', async () => {
+    const model = replyingModel(['好']);
+    const conversation = createConversation({ model, prompts });
+    // 换成随机编号之前写下的事件：metadata 里只有 taskId
+    const old = await conversation.append({
+      event: { type: 'task', taskId: 7 },
+      text: '任务到点：提醒 Alice 交周报。',
+      createdAt: '2026-10-30T07:00:00.000Z',
+    });
+    const fresh = await conversation.append({
+      event: { type: 'task', taskId: 7, ref: 'a3f9c2' },
+      text: '任务触发：提醒 Alice 交周报。',
+      createdAt: '2026-10-30T07:01:00.000Z',
+    });
+    await conversation.append({
+      event: { type: 'monitor', taskId: 9, ref: '0b71de' },
+      text: '监听触发：有预警就说一声',
+      createdAt: '2026-10-30T07:02:00.000Z',
+    });
+    await conversation.append({
+      event: { type: 'monitor-failed', taskId: 9, ref: '0b71de' },
+      text: '监听失败：有预警就说一声',
+      createdAt: '2026-10-30T07:03:00.000Z',
+    });
+    await conversation.append({
+      event: { type: 'task-missed', taskId: 12, ref: '00c0de' },
+      text: '任务超时：每天 8 点说天气。',
+      createdAt: '2026-10-30T07:04:00.000Z',
+    });
+
+    await readAll(conversation.reply());
+
+    expect(old.metadata?.event).toEqual({ type: 'task', taskId: 7 });
+    expect(fresh.metadata?.event).toEqual({ type: 'task', taskId: 7, ref: 'a3f9c2' });
+    expect((await conversation.messages()).slice(0, 5).map((m) => m.metadata?.event)).toEqual([
+      { type: 'task', taskId: 7 },
+      { type: 'task', taskId: 7, ref: 'a3f9c2' },
+      { type: 'monitor', taskId: 9, ref: '0b71de' },
+      { type: 'monitor-failed', taskId: 9, ref: '0b71de' },
+      { type: 'task-missed', taskId: 12, ref: '00c0de' },
+    ]);
+    expect(promptOf(model, 0).slice(1)).toEqual([
+      {
+        role: 'user',
+        text: '<event type="task" task="t7" time="2026-10-30 15:00">\n任务到点：提醒 Alice 交周报。\n</event>',
+      },
+      {
+        role: 'user',
+        text: '<event type="task" task="#a3f9c2" time="2026-10-30 15:01">\n任务触发：提醒 Alice 交周报。\n</event>',
+      },
+      {
+        role: 'user',
+        text: '<event type="monitor" task="#0b71de" time="2026-10-30 15:02">\n监听触发：有预警就说一声\n</event>',
+      },
+      {
+        role: 'user',
+        text: '<event type="monitor-failed" task="#0b71de" time="2026-10-30 15:03">\n监听失败：有预警就说一声\n</event>',
+      },
+      {
+        role: 'user',
+        text: '<event type="task-missed" task="#00c0de" time="2026-10-30 15:04">\n任务超时：每天 8 点说天气。\n</event>',
+      },
+    ]);
+  });
+
   it('下一次回复的请求里事件是 <event type task time> 标签，正文在里面；前后的用户消息照旧', async () => {
     const model = replyingModel(['好的，这就提醒']);
     const conversation = createConversation({ model, prompts });

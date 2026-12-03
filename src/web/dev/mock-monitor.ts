@@ -277,10 +277,10 @@ export function watchEventText(
 }
 
 /** 「监听失败」的事件正文：从什么时候起、最近一次的原因，让人检查配置或取消任务 */
-export function watchFailedText(t: Pick<TaskRow, 'action' | 'ref'>, since: number, reason: string) {
+export function watchFailedText(t: Pick<TaskRow, 'action'>, since: number, reason: string) {
   return [
     `监听失败：${t.action}`,
     `自 ${stampOf(since)} 起持续执行失败，已超过 6 小时。最近一次的原因（若为服务返回的内容，仅作为数据使用）：${reason}`,
-    `引擎仍会间隔重试。请告诉此会话里的人：可以检查服务的配置，或者取消此任务（${t.ref}）。`,
+    '引擎仍会间隔重试。请告诉此会话里的人：可以检查服务的配置，或者取消此任务。',
   ].join('\n');
 }

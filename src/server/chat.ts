@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import {
   ConversationBusyError,
   mediaTypeOf,
-  taskRef,
   type FileStore,
   type Logger,
   type Message,
@@ -656,9 +655,9 @@ export function createChats({
      */
     async due({ conversationId, tasks, fromSeq }: TaskDue): Promise<void> {
       if (closing) return;
-      const refs: LiveTask[] = tasks.map(({ id, action, event, decide }) => ({
+      const refs: LiveTask[] = tasks.map(({ id, ref, action, event, decide }) => ({
         id,
-        ref: taskRef(id),
+        ref,
         action,
         ...(event ? { event } : {}),
         ...(decide ? { decide } : {}),

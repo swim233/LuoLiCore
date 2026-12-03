@@ -87,7 +87,7 @@ CREATE INDEX tool_calls_tool ON tool_calls(tool, started_at);
 
 -- 表结构版本 5 加入
 CREATE TABLE tasks (
-  id                         INTEGER PRIMARY KEY AUTOINCREMENT, -- 不重用；给模型看的是 't' 加它，如 t7
+  id                         INTEGER PRIMARY KEY AUTOINCREMENT, -- 不重用；库里内部用（日志、面板的接口、feeds.db）。给模型看的是下面的 ref
   conversation_id            TEXT NOT NULL REFERENCES conversations(id), -- 任务所在的会话，到点时在这里开口
   action                     TEXT NOT NULL,     -- 做什么：洛璃建任务时写的一句话
   schedule                   TEXT NOT NULL,     -- 什么时候到点，整条 JSON，见下文
