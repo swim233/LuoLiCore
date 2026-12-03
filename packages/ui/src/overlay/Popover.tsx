@@ -14,6 +14,7 @@ import {
   useGrowRoot,
   useRegisterFace,
 } from './grow';
+import { positionerInContainer } from './grow-math';
 import type { DropdownKind, DropdownSize } from './grow';
 
 /* 弹出框：Base UI 的 Popover 打底（焦点、Esc、点外面关、aria-expanded / aria-controls / role="dialog" 都是它给的），这里加类名、样子，和「长开」。
@@ -335,6 +336,7 @@ export function PopoverContent({
         sticky={sticky}
         positionMethod={positionMethod}
         disableAnchorTracking={disableAnchorTracking}
+        style={positionerInContainer(container, positionMethod)}
       >
         <PopoverPopup passive={passive} growOk={grow} {...rest} />
       </BasePopover.Positioner>

@@ -10,13 +10,16 @@ import {
 } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Chevron } from '../controls/Chevron';
+import { offsetCss, toLocalPx, zoomFactor } from './grow-math';
 
 /* 「长开」的内部零件（菜单和弹出框共用；不对外导出）。样子和原理见 grow.css，这里是要 JS 做的几件事：
    1. 下拉钮把自己的内容登记给同一个根（GrowFace），浮层里的头由库画，用的地方不用传两遍；
    2. 根（Menu、Popover）自己管着 open（受控、不受控都认），因为头要能点（点头相当于点钮：开着时关、关到一半时再开）；
    3. 浮层挂上之后：量一下钮和头的差（小数像素），量好、位置也到了的那一个 requestAnimationFrame 里，同时写 data-ready（浮层亮、开始长）和钮的 data-away（钮藏起来）——
       同一次提交，所以交接的那一帧不会钮和头都没有、或都在；关到最后浮层卸载时，在同一次提交里撤掉钮的 data-away；
-   4. 鼠标此刻在不在钮上（data-hot）：面在 s=0 时要和钮此刻的样子（悬停的、平常的）一样。
+   4. 鼠标此刻在不在钮上（data-hot）：面在 s=0 时要和钮此刻的样子（悬停的、平常的）一样；
+   5. 浮层用 container 放在别的元素里时：祖先上有 CSS zoom，量出来的视口像素要除以浮层此刻的缩放才是浮层里的 css 像素（measure）；
+      第一次算位置就按那个元素算，不按页面起点算（positionerInContainer，Menu、Popover、Select 的内容用）。
    长开只支持「一个根里一个下拉钮」：头里画的、藏起来的都是那一个钮。一个根里登记了不止一个下拉钮（Base UI 的 Menu、Popover 允许多个触发按钮）时，这个根不长开，
    退回淡入加缩放（钮不藏、没有头），每个钮打开的浮层都在自己的位置上。登记的钮是几个随时在变：卸到只剩一个就恢复长开（triggerRef 跟着指到剩下的那个，开着时也一样），
    从一个变成两个就当场退回不长开（开着的浮层也是：钮的 data-away 当场撤掉）。 */
@@ -227,23 +230,6 @@ function shadowColor(v: string): string {
   return m ? m[1] : 'transparent';
 }
 
-/* 头要补的位置差（头相对钮差多少，--ll-grow-dx、--ll-grow-dy）怎么取。
-   版面用的单位是「1/64 个设备像素」（物理像素，不是 css 像素：缩放 125% 时一个单位是 0.0125 css 像素），位置都是这个单位的整数倍；头的位置 = 弹出框自己的位置
-   （Base UI 取整到设备像素）+ 头自己的 left、top。所以：把钮和头的字的位置都换成这个单位的整数，补的差就取它们的差（整数个单位），头的字就正好落在钮的字的位置上。
-   以前补的差是任意小数，版面又按零的方向舍到格子里，差了零点几个单位，字就差了一点点；字形是按格子画的（横向 1/4 设备像素一格，竖向一设备像素一格），
-   钮的字正好落在两格的分界上时（缩放 125%、钮的 x 是 42.5，字的起点在 53.125 个设备像素上，是 1/4 格的分界），差的那一点点把头的字推到另一格，
-   交接那一帧字就抖 1/4 个设备像素（实测 125% 缩放下一个周期 256 个位置里有 9 个会抖）；
-   弹出框自己不写 will-change: transform（Base UI 只在缩放 150% 以上自己写）：试过在 100% 到 150% 之间让它成一层，页面级的弹出框用不着（字按格子取整以后，
-   125%、110%、90% 下扫过一整个周期的位置，交接那一帧没有一个抖），放在别的元素里（container）、那个元素又落在小数设备像素上时反而会抖：弹出框成了一层，
-   这一层的原点取整到整数设备像素，里面的头的字就和那个元素那一层里钮的字差了零点几个设备像素（实测交接那一帧整行字差 1 个设备像素）。
-   长度写成 css 时多加（负数多减）四分之一个单位：版面把长度换成整数时往零的方向舍，不加的话浮点误差会把它舍到隔壁一格。 */
-function luCss(n: number, dpr: number): number {
-  return (n + (n >= 0 ? 0.25 : -0.25)) / (64 * dpr);
-}
-function offsetCss(trig: number, head: number, dpr: number): number {
-  return luCss(Math.round(trig * dpr * 64) - Math.round(head * dpr * 64), dpr);
-}
-
 /* 卸载以后钮上的 data-hot 什么时候撤：浏览器补上了真的 :hover、鼠标动了一下、或者过了一秒（兜底）。重新长开时先取消 */
 const releasing = new WeakMap<HTMLElement, () => void>();
 function cancelRelease(trig: HTMLElement) {
@@ -318,14 +304,19 @@ export function useGrowPopup(
   }, [enabled, triggerRef]);
 
   /* 量：钮实际的宽高（Base UI 的 --anchor-width 取了整），再量头和钮的位置差。先写宽高再清零位移再读位置，次序不能乱：
-     靠右对齐时头的位置和它的宽有关 */
+     靠右对齐时头的位置和它的宽有关。
+     getBoundingClientRect 量出来的是视口里的像素；写进浮层的四个变量是浮层里的 css 像素。浮层的祖先上有 CSS zoom 时（浮层用 container 放在被缩放的元素里面）
+     两种像素差出缩放的倍数，所以量出来的都要除以浮层此刻实际的缩放（currentCSSZoom：浮层自己和所有祖先的 zoom 连乘，不含浏览器的缩放；没有 zoom 时是 1，
+     除以 1 不改任何一个数）。浮层画在 <body> 下、钮在被缩放的元素里时，浮层的 zoom 是 1：量出来的视口像素就是浮层里的像素，照旧。
+     位置差取整用的「1/64 个设备像素」是版面的单位，不随 CSS zoom 变（版面把 zoom 乘进去了：写 n/z 的长度，到版面里还是 n），所以取整照旧，只在最后除以 z */
   const measure = useCallback(() => {
     const pop = popRef.current;
     const trig = triggerRef.current;
     if (!pop || !trig) return;
+    const z = zoomFactor(pop.currentCSSZoom);
     const r = trig.getBoundingClientRect();
-    pop.style.setProperty('--ll-grow-w', `${r.width}px`);
-    pop.style.setProperty('--ll-grow-h', `${r.height}px`);
+    pop.style.setProperty('--ll-grow-w', `${toLocalPx(r.width, z)}px`);
+    pop.style.setProperty('--ll-grow-h', `${toLocalPx(r.height, z)}px`);
     const head = pop.querySelector<HTMLElement>('.ll-dd-head');
     if (!head) return;
     pop.style.setProperty('--ll-grow-dx', '0px');
@@ -333,17 +324,22 @@ export function useGrowPopup(
     const dpr = window.devicePixelRatio || 1;
     const headText = (head.querySelector('.ll-dd-main') ?? head).getBoundingClientRect();
     const trigText = (trig.querySelector('.ll-dd-main') ?? trig).getBoundingClientRect();
-    pop.style.setProperty('--ll-grow-dx', `${offsetCss(trigText.left, headText.left, dpr)}px`);
-    pop.style.setProperty('--ll-grow-dy', `${offsetCss(trigText.top, headText.top, dpr)}px`);
+    pop.style.setProperty(
+      '--ll-grow-dx',
+      `${toLocalPx(offsetCss(trigText.left, headText.left, dpr), z)}px`,
+    );
+    pop.style.setProperty(
+      '--ll-grow-dy',
+      `${toLocalPx(offsetCss(trigText.top, headText.top, dpr), z)}px`,
+    );
   }, [popRef, triggerRef]);
 
   /* 挂上：位置是 Base UI 在提交之后的微任务里定的（floating-ui 算完同步刷新），绘制之前的下一个 requestAnimationFrame 里已经到位——在那里量、
      同时写 data-ready（浮层亮、开始长）和钮的 data-away。再连量几帧（字体、滚动条出现等可能让位置再挪一点）。
-     例外：放在别的元素里（container）时，Base UI 第一次算出来的位置是按视口算的、下一帧才改成按那个元素算（实测第一帧 translate 是 (321, 251)，下一帧才是 (20, 130)），
-     第一个 requestAnimationFrame 里量到的差是错的，亮起来的那一帧头就错位了、又被那个元素裁掉，钮藏了、头却看不见，一帧的空洞（钮闪一下）。
-     所以亮起来之前先看一眼位置到没到：弹出框盖在钮上长开，往下开时上边、往上开时下边对着钮的那条边，左边（靠右对齐时右边、居中时中线）也对着钮，差不到 1.5 像素就是到了，
+     亮起来之前先看一眼位置到没到：弹出框盖在钮上长开，往下开时上边、往上开时下边对着钮的那条边，左边（靠右对齐时右边、居中时中线）也对着钮，差不到 1.5 像素就是到了，
      马上亮（平常的情形第一个 requestAnimationFrame 就到位，不多等）；没对上（被碰撞挪过位置、给了 alignOffset……）就看位置在不在动，连着两个 requestAnimationFrame 一样才亮；
-     最多等三个，免得永远不亮。卸载时在同一次提交里撤掉 data-away（钮回来的那一帧，浮层正好没了）。 */
+     最多等三个，免得永远不亮。放在别的元素里（container）时第一次算出来的位置也是对的（见 positionerInContainer；以前第一帧按页面起点算、差几百像素，
+     亮起来的那一帧头就错位、被那个元素裁掉，钮藏了、头却看不见，一帧的空洞），这一步现在只防别的挪位。卸载时在同一次提交里撤掉 data-away（钮回来的那一帧，浮层正好没了）。 */
   useLayoutEffect(() => {
     const pop = popRef.current;
     const trig = triggerRef.current;

@@ -31,11 +31,6 @@ const AT = { x: 0.66, y: 0.62 } as const;
 const AT_SEL: readonly [number, number] = [0.5, 0.6];
 /** 打开浮层那一步要钮在视口里：钮的上沿要在顶栏下面（顶栏约 56 像素） */
 const TOP_SAFE = 64;
-/** 库打开浮层时第一帧把它放在「钮在视口里的上沿 + 钮在页面里的上沿」（浮层所在的容器在页面里不在原点，库按页面坐标算位置，
-    所以页面往下滚了 s，第一帧的位置反而往下偏 s：量过，100% 和 125% 下滚 0、80、100、160、200 都对得上），
-    聚焦的那一项在这个位置往下约 54 到 76 像素（展示页缩放 100%，视口高 520 到 660 各一档），125% 下约 104 到 108，随展示页的缩放变大；
-    浏览器为了让那一项看得见把页面滚过去。这个位置加上这个数（取 110 乘上展示页的缩放，留余量）要在视口里才打开 */
-const POPUP_REACH = 110;
 /** 库的浮层（菜单、下拉选择、弹出框、对话框）按角色认：焦点在这些元素里面，说明用户开着一个浮层 */
 const OVERLAY =
   '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], .ll-menu, .ll-dialog';
@@ -131,19 +126,14 @@ export function useAutoDemo({
         a.closest(OVERLAY) !== null
       );
     };
-    /** 打开浮层的那一步现在做不做得：库一打开浮层就把焦点放进去，浏览器会把页面滚到那一项。
-        舞台里的钮不在视口里（页面滚到别处了）、浮层第一帧的位置加上一项够不着视口底（窗口矮）、或者标签页在后台时整步不做，
-        免得把用户从别处拽回来、或者带着页面滚 */
+    /** 打开浮层的那一步现在做不做得：钮不在视口里（页面滚到别处了，或者上沿被顶栏压着）、或者标签页在后台时整步不做，
+        免得浮层在用户看不见的地方开、聚焦的东西跟着出现在别处。浮层开的位置、聚焦时页面滚不滚，是库自己管的，这里不估 */
     const popupBlocked = () => {
       if (document.hidden) return true;
       const anchor = host.querySelector<HTMLElement>('.sp-zoom [aria-haspopup]') ?? target();
       if (!anchor) return false;
       const r = anchor.getBoundingClientRect();
-      const box = anchor.offsetParent?.getBoundingClientRect();
-      const zoom = Number.parseFloat(getComputedStyle(host).getPropertyValue('--sc-zoom')) || 1;
-      /* 第一帧的上沿：钮的视口位置 + 容器的视口位置 + 页面已经滚过的距离（滚的是 window） */
-      const first = r.top + (box?.top ?? 0) + window.scrollY;
-      return r.top < TOP_SAFE || first + POPUP_REACH * zoom > window.innerHeight;
+      return r.top < TOP_SAFE || r.bottom > window.innerHeight;
     };
     const place = (to: Aim) => {
       clearTimeout(hover);

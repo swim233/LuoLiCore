@@ -20,7 +20,9 @@ import { Stage } from '../../components/Stage';
 import { Block } from './shared';
 
 /* 「设置表单」样例：照面板里设置的样子拼一张表单（名称、说明、报错取自面板），让控件放在真实的场景里看。夜空窗口的底（Stage sky），半透明面板（.ll-inset）分组，
-   竖排和横排各摆一份。数据都是假的（没有真的 key、地址）。底下的「保存」会把必填没填的、填错的标出来（Base UI 的 Form）。 */
+   竖排和横排各摆一份。数据都是假的（没有真的 key、地址）。每一项离开时各自校验，底下的「保存」会把必填没填的、填错的一起标出来（Base UI 的 Form）。
+   控件上不写原生的 required（表单项的 required 只画星号，读屏靠 Input、PasswordInput 上的 aria-required；Select、NumberInput 不收这个属性，没写）：
+   写了原生 required 的话，空着时 Base UI 显示的是浏览器自己的「请填写此字段。」，不是 validate 里写的那句。 */
 const MODELS = [
   { value: 'demo-chat', label: 'demo-chat' },
   { value: 'demo-chat-fast', label: 'demo-chat-fast' },
@@ -60,7 +62,7 @@ function SettingsForm({ layout }: { layout?: FormLayout }) {
       <div className="ll-inset sc-fm-group">
         <p className="sc-fm-group-title">模型</p>
         <FormField name="model" label="模型 id" required validate={need('请填写模型 id')}>
-          <Input name="model" required defaultValue="demo-chat" placeholder="demo-chat" />
+          <Input name="model" aria-required defaultValue="demo-chat" placeholder="demo-chat" />
         </FormField>
         <FormField
           name="baseUrl"
@@ -69,10 +71,10 @@ function SettingsForm({ layout }: { layout?: FormLayout }) {
           required
           validate={checkUrl}
         >
-          <Input name="baseUrl" required placeholder="https://example.invalid/v1" />
+          <Input name="baseUrl" aria-required placeholder="https://example.invalid/v1" />
         </FormField>
         <FormField name="apiKey" label="API key" required validate={need('请填写 API key')}>
-          <PasswordInput name="apiKey" required placeholder="粘贴 key" />
+          <PasswordInput name="apiKey" aria-required placeholder="粘贴 key" />
         </FormField>
         <FormField
           name="pick"
@@ -81,7 +83,7 @@ function SettingsForm({ layout }: { layout?: FormLayout }) {
           required
           validate={need('请选择模型')}
         >
-          <Select name="pick" required aria-label="模型" options={MODELS} placeholder="选择模型" />
+          <Select name="pick" aria-label="模型" options={MODELS} placeholder="选择模型" />
         </FormField>
       </div>
       <div className="ll-inset sc-fm-group">
@@ -93,7 +95,7 @@ function SettingsForm({ layout }: { layout?: FormLayout }) {
           required
           validate={(x) => (x == null ? '请填写最多步数' : null)}
         >
-          <NumberInput name="steps" required defaultValue={50} min={1} max={200} />
+          <NumberInput name="steps" defaultValue={50} min={1} max={200} />
         </FormField>
         <FormField name="timeout" label="回复时间限制" description="一次回复的总时长上限。">
           <NumberInput name="timeout" defaultValue={600} min={10} max={3600} step={10} unit="秒" />

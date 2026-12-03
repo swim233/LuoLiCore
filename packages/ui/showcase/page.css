@@ -682,21 +682,17 @@
   width: min(320px, var(--sp-fit));
 }
 
-/* 下拉选择：钮摆在偏上的位置，下面留给展开的浮层（浮层画在这一块里面，所以这一块要给定位）。
-   这一块用 zoom 抵掉展示页的缩放（--sc-zoom）：库的下拉选择展开时按 getBoundingClientRect 量钮的宽度，
-   量出来的是缩放以后的像素，页面缩放不是 100% 时浮层会比钮宽出同样的倍数；抵掉以后量出来的就是真的像素，三档缩放下浮层都和钮对齐。
-   代价是下拉选择不跟着页面缩放变大（钮一直是 260 × 32 个真的像素）；放浮层的这一块的高乘上 --sc-zoom，在舞台里占的位置和跟着缩放时一样 */
+/* 下拉选择：钮摆在偏上的位置，下面留给展开的浮层（浮层画在这一块里面，所以这一块要给定位）。跟着展示页的缩放一起变大 */
 .sp-select-box {
   position: relative;
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  zoom: calc(1 / var(--sc-zoom, 1));
-  width: min(380px, calc(var(--sp-fit) * var(--sc-zoom, 1)));
-  height: calc(340px * var(--sc-zoom, 1));
+  width: min(380px, var(--sp-fit));
+  height: 340px;
 }
 .sp-select-box > .sp-fm-box {
-  width: min(260px, calc(var(--sp-fit) * var(--sc-zoom, 1)));
+  width: min(260px, var(--sp-fit));
 }
 
 /* 复选组、单选组的舞台：一组选项居中摆，宽度放得下排成一行的几项，放不下折行 */

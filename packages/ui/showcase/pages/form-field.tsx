@@ -7,7 +7,7 @@ import type { Control, ValuesOf } from './types';
 
 /* 表单项与校验（FormField、Form）的页面定义：舞台里是一个表单项包着一个输入框（面板设置里「接口地址」那样），
    输入框真的接着校验：什么都没填就离开，下面出一行红字。「出错」是外面给的错误文字（error）。
-   尺寸要给表单项和里面的输入框各给一次（Form 里统一给的写法在「表单样例」那一页）；校验写 validationMode="onBlur"：输入框失焦时做（不写时按 Base UI 的默认，提交表单时才做，这一页里没有表单提交，看不到）。
+   尺寸要给表单项和里面的输入框各给一次（Form 里统一给的写法在「表单样例」那一页）；校验不用写 validationMode：库的默认就是输入框失焦时做；必填时表单项的 required 只画星号，读屏靠输入框上的 aria-required（不写原生的 required：原生的先于 validate，空着时显示的是浏览器自己的话）。
    自动演示只换值：平常、出错、横排、横排加出错、回到平常 */
 
 const controls = [
@@ -34,7 +34,7 @@ export type FormFieldValues = ValuesOf<typeof controls>;
 const EMPTY = '请填写接口地址';
 const validate = (value: unknown) => (value ? null : EMPTY);
 
-/** 用法的几行：校验用最短的写法；出错时多一个 error；尺寸不是默认的 lg 时表单项和里面的输入框各写一次；和默认值一样的属性不写 */
+/** 用法的几行：校验用最短的写法；出错时多一个 error；必填时输入框写 aria-required（表单项的 required 只画星号）；尺寸不是默认的 lg 时表单项和里面的输入框各写一次；和默认值一样的属性不写 */
 export function formFieldUsage(v: FormFieldValues): string {
   const size = sizeAttr(v.size);
   return [
@@ -43,14 +43,13 @@ export function formFieldUsage(v: FormFieldValues): string {
       ...(v.description ? [strAttr('description', v.description)] : []),
       ...(v.layout === 'row' ? ['layout="row"'] : []),
       ...(v.required ? ['required'] : []),
-      'validationMode="onBlur"',
       'validate={(v) =>',
       `  v ? null : '${EMPTY}'}`,
       ...(v.error ? [strAttr('error', EMPTY)] : []),
       ...(size ? [size] : []),
       ...(v.disabled ? ['disabled'] : []),
     ]),
-    size ? `  <Input ${size} />` : '  <Input />',
+    `  <Input${v.required ? ' aria-required' : ''}${size ? ` ${size}` : ''} />`,
     '</FormField>',
   ].join('\n');
 }
@@ -80,10 +79,9 @@ export const formFieldPage = definePage({
         error={v.error ? EMPTY : undefined}
         size={formSize(v.size)}
         disabled={v.disabled}
-        validationMode="onBlur"
         validate={validate}
       >
-        <Input size={formSize(v.size)} />
+        <Input aria-required={v.required || undefined} size={formSize(v.size)} />
       </FormField>
     </div>
   ),
@@ -103,7 +101,7 @@ export const formFieldPage = definePage({
         { name: 'error', type: 'ReactNode' },
         { name: 'disabled', type: 'boolean' },
         { name: 'validate', type: '(value, formValues) => string | string[] | null' },
-        { name: 'validationMode', type: `'onBlur' | 'onChange' | 'onSubmit'`, def: `'onSubmit'` },
+        { name: 'validationMode', type: `'onBlur' | 'onChange' | 'onSubmit'`, def: `'onBlur'` },
         { name: 'group', type: 'boolean' },
         { name: 'nativeLabel', type: 'boolean' },
         { name: 'className', type: 'string' },
@@ -118,7 +116,7 @@ export const formFieldPage = definePage({
           { name: 'layout', type: `'row'` },
           { name: 'errors', type: 'Record<string, string | string[]>' },
           { name: 'onFormSubmit', type: '(formValues, eventDetails) => void' },
-          { name: 'validationMode', type: `'onBlur' | 'onChange' | 'onSubmit'`, def: `'onSubmit'` },
+          { name: 'validationMode', type: `'onBlur' | 'onChange' | 'onSubmit'`, def: `'onBlur'` },
           { name: 'className', type: 'string' },
         ],
         `Omit<FormHTMLAttributes<HTMLFormElement>, 'onSubmit'>`,

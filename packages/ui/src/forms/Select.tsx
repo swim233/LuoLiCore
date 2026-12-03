@@ -22,6 +22,7 @@ import {
   useGrowRoot,
   useRegisterFace,
 } from '../overlay/grow';
+import { positionerInContainer } from '../overlay/grow-math';
 import { useGlide } from '../scroll/glide';
 import { useFormConfig } from './config';
 import type { FormSize } from './config';
@@ -253,6 +254,7 @@ export function Select({
             sideOffset={overlapAnchor}
             collisionPadding={8}
             collisionAvoidance={COLLISION}
+            style={positionerInContainer(container)}
           >
             <SelectPopup active={active || grow.live.open}>
               {options.map((x, i) =>

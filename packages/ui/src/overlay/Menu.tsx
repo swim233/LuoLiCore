@@ -15,6 +15,7 @@ import {
   useGrowRoot,
   useRegisterFace,
 } from './grow';
+import { positionerInContainer } from './grow-math';
 import type { DropdownKind, DropdownSize } from './grow';
 
 /* 下拉菜单：Base UI 的 Menu 打底（方向键、到头循环、Home / End、输入首字母跳转、Esc、Enter 和空格、焦点进出、role="menu"、aria-expanded 都是它给的），
@@ -265,6 +266,7 @@ export function MenuContent({
         sticky={sticky}
         positionMethod={positionMethod}
         disableAnchorTracking={disableAnchorTracking}
+        style={positionerInContainer(container, positionMethod)}
       >
         <MenuPopup growOk={grow} {...rest} />
       </BaseMenu.Positioner>

@@ -5,7 +5,8 @@ import { Stage } from '../../components/Stage';
 import { Block } from './shared';
 
 /* 「表单项与校验」一块：标签、控件、说明、错误信息摆在一起的壳（接 Base UI 的 Field），竖排和横排各摆几个；
-   出错是红线、一点红底、下面一行带图标的红字；下面一张小表单，点「校验」看提交时把没填的、填错的标出来 */
+   出错是红线、一点红底、下面一行带图标的红字；下面一张小表单，每一项离开时各自校验，点「校验」把没填的、填错的一起标出来；
+   控件上不写原生的 required（表单项的 required 只画星号，读屏靠控件上的 aria-required），空着的提示由 validate 给，免得显示浏览器自己的「请填写此字段。」 */
 const isUrl = (v: unknown) => {
   const s = String(v ?? '').trim();
   if (s === '') return '请填写接口地址';
@@ -74,10 +75,10 @@ export function FieldBlock() {
             required
             validate={(v) => (String(v ?? '').trim().length < 3 ? '须至少 3 个字符' : null)}
           >
-            <Input name="model" required placeholder="demo-chat" />
+            <Input name="model" aria-required placeholder="demo-chat" />
           </FormField>
           <FormField name="url" label="接口地址" required validate={isUrl}>
-            <Input name="url" required placeholder="https://example.invalid/v1" />
+            <Input name="url" aria-required placeholder="https://example.invalid/v1" />
           </FormField>
           <div className="sc-fm-actions">
             <Button size="lg" variant="primary" type="submit">
