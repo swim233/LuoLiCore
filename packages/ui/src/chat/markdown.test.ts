@@ -27,6 +27,14 @@ describe('plainPreview', () => {
     expect(plainPreview('- [ ] 买菜\n- [x] 洗衣服')).toBe('买菜 洗衣服');
   });
 
+  it('单个 ~ 是普通的字，留在预览里；~~删除~~ 只留文字', () => {
+    expect(plainPreview('明天 多云 22~28°C')).toBe('明天 多云 22~28°C');
+    expect(plainPreview('后面几天\n・明天 多云 22~28°C\n・后天 可能还有阵雨，21~27°C')).toBe(
+      '后面几天 ・明天 多云 22~28°C ・后天 可能还有阵雨，21~27°C',
+    );
+    expect(plainPreview('好的~ 明天见~，~~周五有雨~~')).toBe('好的~ 明天见~，周五有雨');
+  });
+
   it('没闭合的写法照原样（和气泡里显示的一致）', () => {
     expect(plainPreview('这是**没写完的加粗')).toBe('这是**没写完的加粗');
     expect(plainPreview('一个 `没闭合的代码')).toBe('一个 `没闭合的代码');

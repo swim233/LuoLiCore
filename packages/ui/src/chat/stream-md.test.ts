@@ -72,6 +72,8 @@ const DOCS: Record<string, string> = {
   混合: '## 小结\n\n- **名字：**小明，`id` 是 [3](https://a.com/3)\n1. 有序 **粗体：**中文\n\n| a | b |\n|---|---|\n| **x** | `y` |\n\n```\ncode\n```\n> 引用 ~~删~~',
   符号开头的普通文字: '价格：\n- 5 元\n-5 度\n*号开头\n+1\n#标签\n1.5 倍\n2024 年\n~约\n`行内`',
   中文标点: '**注意：**请先备份，好的~ 到点啦~ 再见~~',
+  单个波浪线:
+    '后面几天\n・明天 多云 22~28°C\n・后天 可能还有阵雨，21~27°C\n\n气温 22~28°C，湿度 60~80%，~~周五有雨~~ 好的~',
 };
 
 describe('逐字时排版只往前走', () => {
@@ -517,6 +519,48 @@ describe('没写完的写法提前变样', () => {
     expect(out.startsWith('第一段 **粗** 完。\n\n- 项一\n- 项二 ')).toBe(true);
     expect(settleMarkdown('第一行\n第二行')).toBe('第一行\n第二行');
     expect(settleMarkdown('')).toBe('');
+  });
+});
+
+describe('单个 ~ 不当删除线', () => {
+  /** 词元里（连同各层里面的）有没有删除线 */
+  const hasDel = (tokens: Tk[]): boolean =>
+    tokens.some(
+      (t) =>
+        t.type === 'del' ||
+        hasDel([
+          ...(t.tokens ?? []),
+          ...(t.items ?? []).flatMap((it) => it.tokens),
+          ...(t.header ?? []).flatMap((c) => c.tokens),
+          ...(t.rows ?? []).flat().flatMap((c) => c.tokens),
+        ]),
+    );
+
+  it('范围、语气里的 ~ 逐字放出：任何一个前缀都不出现删除线，放完以后 ~ 都在', () => {
+    for (const doc of [
+      '后面几天\n・明天 多云 22~28°C\n・后天 可能还有阵雨，21~27°C',
+      '气温 22~28°C，湿度 60~80%',
+      '好的~ 明天见~',
+    ]) {
+      for (let i = 1; i <= doc.length; i++) {
+        const prefix = doc.slice(0, i);
+        expect(hasDel(view(prefix)), JSON.stringify(prefix)).toBe(false);
+      }
+      // 放完以后用原文（行尾刚到的一个 ~ 逐字时先压着，见 fixInline；回复结束时不再经过这里）
+      expect(plainOf(lexMarkdown(doc)[0] as Tk)).toBe(doc);
+    }
+  });
+
+  it('~~删除~~ 逐字放出：和以前一样，一出现就按删除线显示，符号不露出来；后面的单个 ~ 是普通的字', () => {
+    const doc = '这是~~删除~~，22~28°C';
+    const start = doc.indexOf('删');
+    for (let i = 1; i <= doc.length; i++) {
+      const p = para(doc.slice(0, i));
+      expect(kinds(p), `${i}`).toEqual(i > start ? ['del'] : []);
+      const del = (p.tokens ?? []).find((t) => t.type === 'del');
+      if (del) expect(plainOf(del), `${i}`).not.toMatch(/~/);
+    }
+    expect(plainOf(para(doc))).toBe('这是删除，22~28°C');
   });
 });
 

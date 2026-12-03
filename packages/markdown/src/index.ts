@@ -7,7 +7,7 @@ import { MarkdownTokenizer, useOwnRules } from './tokenizer.js';
    - GFM 打开（表格、删除线、任务列表、网址自动成链接）；
    - breaks：一个回车就换行（模型写的样子），不把相邻的两行并成一段；
    - 没闭合的写法（半个 **、没写完的代码块）照原样：marked 本来就不把它们当格式；
-   - 不认 setext 标题、中日韩文字旁的加粗和斜体、HTML 实体、段落后面直接跟 --- ：见 tokenizer.ts；
+   - 不认 setext 标题、删除线只认 ~~（单个 ~ 是普通的字）、中日韩文字旁的加粗和斜体、HTML 实体、段落后面直接跟 --- ：见 tokenizer.ts；
    - 公式是可选的（math 选项，默认不认）：见 math.ts。
    不用 marked 的全局设置（marked.use()、setOptions()）：每次分析新建分析器，各次的选项互不影响。 */
 
