@@ -1959,3 +1959,114 @@ a:not(.ll-link) {
   gap: 8px 14px;
   margin: 0 0 12px;
 }
+
+/* ---------- 面：光面（sections/Surfaces.tsx 的 LitBlock） ----------
+   卡片是库的 .ll-lit（光、抖动、细线都是库的），这里只写版面：大小接近面板里的 1×1 卡片、标题那一行（一颗部件色的点加名字）、
+   能操作的那一张旁边的控件。胶囊的圆心和光的大小照面板的胶囊（40px、50%、0.28，光不挪），版面用 .sc-m-cap，底、阴影照面板。 */
+.sc-lit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding-bottom: 14px;
+}
+.sc-lit-card {
+  width: 340px;
+  height: 220px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 14px 18px;
+}
+.sc-lit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ll-fg-2);
+}
+.sc-lit-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ll-lit-hue);
+  box-shadow: 0 0 10px var(--ll-lit-hue);
+}
+.sc-lit-sub {
+  display: block;
+  margin-top: 6px;
+  font-family: var(--ll-font-mono);
+  font-size: 12px;
+  color: var(--ll-fg-dim);
+}
+/* 抖动贴图的显示大小：库照屏幕的像素算（256 ÷ devicePixelRatio），展示页顶栏的缩放是 CSS 的 zoom，库不知道，
+   这里除回去，贴图仍然一个像素对一个屏幕像素，不变粗 */
+.sc-lit-card .ll-lit-grain,
+.sc-lit-pill .ll-lit-grain {
+  background-size: calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1))
+    calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1));
+}
+.sc-lit-play {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 18px 28px;
+  padding-bottom: 14px;
+}
+/* 换颜色的过渡：0.9 秒（和面板里部件色换色一样）；动画关着时直接换。点和光跟着变 */
+.sc-lit-live {
+  transition: --ll-lit-hue 0.9s ease;
+}
+.still .sc-lit-live {
+  transition-property: none;
+}
+.sc-lit-ctl {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding-top: 4px;
+}
+.sc-lit-ctl-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 28px;
+}
+.sc-lit-ctl-label {
+  min-width: 2.5em;
+  font-size: 13px;
+  color: var(--ll-fg-2);
+}
+.sc-lit-sws {
+  display: flex;
+  gap: 8px;
+}
+.sc-lit-sw {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sw);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-white) 22%, transparent);
+  cursor: pointer;
+}
+.sc-lit-sw[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px var(--ll-bg),
+    0 0 0 4px var(--sw);
+}
+.sc-lit-pill {
+  --ll-lit-x: 40px;
+  --ll-lit-y: 50%;
+  --ll-lit-scale: 0.28;
+  padding: 0 18px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+.sc-lit-pill .ll-lit-glow > i {
+  animation: none;
+}
+.sc-lit-pill-name {
+  font-size: 12.5px;
+  color: var(--ll-fg-dim);
+}

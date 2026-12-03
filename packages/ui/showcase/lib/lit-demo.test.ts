@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { LIT_PRESETS, LIT_SAMPLES } from '../data/lit-samples';
+import { LIT_DIM_HUE, litDemoState } from './lit-demo';
+
+describe('光面演示卡片的状态', () => {
+  it('平时：用选的颜色，不入场', () => {
+    expect(litDemoState({ hover: false, dim: false, hue: '#5eead4' })).toEqual({
+      hue: '#5eead4',
+      entered: false,
+      label: '平时',
+    });
+  });
+  it('鼠标在上面且没有暗着：入场', () => {
+    expect(litDemoState({ hover: true, dim: false, hue: '#5eead4' })).toMatchObject({
+      entered: true,
+      label: '入场',
+    });
+  });
+  it('暗着：颜色是灰蓝，鼠标在上面也不入场，换了预设色也还是灰蓝', () => {
+    for (const hover of [false, true]) {
+      expect(litDemoState({ hover, dim: true, hue: '#f29fd0' })).toEqual({
+        hue: LIT_DIM_HUE,
+        entered: false,
+        label: '暗着',
+      });
+    }
+  });
+});
+
+describe('光面演示的预设', () => {
+  it('六种颜色各不相同，预设里有这六种，另外有金和红', () => {
+    expect(new Set(LIT_SAMPLES.map((s) => s.hue)).size).toBe(6);
+    expect(new Set(LIT_SAMPLES.map((s) => s.delay)).size).toBe(6);
+    for (const s of LIT_SAMPLES) expect(LIT_PRESETS.some((p) => p.hue === s.hue)).toBe(true);
+    expect(LIT_PRESETS.map((p) => p.name)).toEqual(
+      expect.arrayContaining(['金', '红', ...LIT_SAMPLES.map((s) => s.name)]),
+    );
+  });
+});
