@@ -107,6 +107,10 @@
     --ll-lit-dur-grow-out: 1.3s;
     --ll-lit-dur-fade-out: 1s;
     --ll-lit-dur-line: 0.6s;
+    /* 暗着（lit.css 的 data-lit-dim，比如和后端的连接断了）：光的亮度是平时的几倍、过渡的时长、「暗着」的颜色（中性的灰蓝，由用的地方写给 --ll-lit-hue） */
+    --ll-lit-dim-glow: 0.3;
+    --ll-lit-dur-dim: 0.9s;
+    --ll-lit-dim-hue: #8c95b8;
     /* 窗口上悬停的效果（@luoli/ui/fx）：边光（鼠标附近那段边被照亮）的两层亮色，流光（一道光绕边缘一圈）的亮头，流光效果里窗口多出来的一圈淡光 */
     --ll-hover-edge-hi: rgba(225, 232, 255, 0.85);
     --ll-hover-edge-mid: rgba(180, 194, 255, 0.45);

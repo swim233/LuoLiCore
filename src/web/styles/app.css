@@ -502,7 +502,7 @@ body::before {
 .arranging .w-card[data-click-full] {
   cursor: default;
 }
-/* 右上角的按钮：平时看不见，入场时从 0.7 倍长到原大，一个比一个晚 60 毫秒；
+/* 右上角的按钮：平时看不见，入场时从 0.7 倍长到原大，一个比一个晚 60 毫秒（和核心服务的连接断了、卡片压暗时不入场，按钮照旧这样出现：data-lit-peek，shell/lit.ts）；
    鼠标移到按钮上（键盘走到按钮上也算）：「放大」的两个箭头各往外挪一点，「缩小」的横线收短落下，都带回弹。
    没有鼠标的设备（入场不会发生）上按钮一直在，淡一点 */
 .w-card.ll-lit .w-ib {
@@ -514,7 +514,7 @@ body::before {
     background-color var(--ll-dur-hover),
     color var(--ll-dur-hover);
 }
-.w-card.ll-lit[data-lit-in] .w-ib {
+.w-card.ll-lit:is([data-lit-in], [data-lit-peek]) .w-ib {
   opacity: 1;
   transform: none;
   transition:
@@ -551,7 +551,7 @@ body::before {
   opacity: 0.74;
   transform: none;
 }
-.w-card.ll-lit[data-lit-in] .w-ib.is-on {
+.w-card.ll-lit:is([data-lit-in], [data-lit-peek]) .w-ib.is-on {
   opacity: 1;
 }
 @media (hover: hover) {
@@ -568,8 +568,11 @@ body::before {
     transform: translateY(3px) scaleX(0.45);
   }
 }
-/* 内容铺满整块：部件的视图（窗格，或几个窗格排成的栏）填满它 */
+/* 内容铺满整块：部件的视图（窗格，或几个窗格排成的栏）填满它。
+   --ll-lit-hue 在这里接成 --w-hue（WidgetWindow 写在窗口上：部件自己的颜色，不看连接，不注册、不过渡）：窗口上的 --ll-lit-hue 换色
+   （「此刻」换档、连接断开和恢复）时逐帧变，内容里的值不跟着变（换了就是新颜色，连接断开、恢复时根本不变），整棵内容树不用逐帧重算样式、重画 */
 .w-body {
+  --ll-lit-hue: var(--w-hue);
   position: absolute;
   inset: 0;
   display: flex;
@@ -2279,11 +2282,8 @@ body::before {
 .chat-pick {
   min-width: 0;
 }
-.chat-new {
-  margin-left: auto;
-  flex: none;
-}
 .chat-new.is-side {
+  flex: none;
   margin: 6px 16px 6px;
   align-self: flex-start;
 }
@@ -2752,15 +2752,6 @@ body::before {
 }
 .set-field .ll-seg > button {
   padding: 0 12px;
-}
-.set-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ll-fg-3);
-}
-.ribbon {
-  align-self: flex-start;
 }
 
 /* ---------- 今日概况 ---------- */

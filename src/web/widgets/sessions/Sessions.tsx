@@ -274,7 +274,6 @@ export const SESSIONS_DEF: WidgetDef = {
   name: '会话',
   icon: IconSessions,
   defaultSize: '2x2',
-  smallOpensFull: true,
   lit: { hue: '#6fb6ff', x: '0%', y: '0%', period: '14s', delay: '-3s' },
   refreshOn: ['message', 'conv:add', 'conv:remove', 'conv:update', 'unread', 'data:reset', 'link'],
   init(w) {

@@ -52,7 +52,8 @@ export interface WidgetDef {
   refreshOn?: BusEventName[];
   /** 此刻该用的部件色（跟着状态变，如「此刻」回复中是金、出错是红）。不写就一直用 lit.hue。
       外壳在部件刷新（refreshOn）时重新取，桌面卡片、「此刻」浮起、灵动岛、胶囊、全屏窗口、消失时的空壳都用它；
-      换色时 --ll-lit-hue 过渡 0.9 秒（app.css），形变的副本取复制那一刻的颜色 */
+      换色时窗口上的 --ll-lit-hue（光、点、细线、外阴影）过渡 0.9 秒（app.css），形变的副本取复制那一刻的颜色；
+      内容里用部件色的地方读 --w-hue（不过渡，换了就是新颜色，见 WidgetWindow） */
   litHue?(): string;
   /** 订阅事件、放特效等副作用；返回的函数在部件被移除时调用 */
   init?(w: WidgetHandle): void | (() => void);
@@ -67,10 +68,7 @@ export interface WidgetDef {
   /** 桌面卡片的标题栏里，小字后面的一枚小标签（如「会话」有未读时的「6 条未读」）；返回 null 就没有。
       只在卡片（普通视图）里画，全屏的标题栏不画；form 是卡片当前的形态。数据变了靠 refreshOn 重算 */
   headTag?(form: Form): ReactNode;
-  /** 小形态的卡片上，点在不是按钮、链接、输入框的地方就打开这个部件的全屏（鼠标指针跟着变；整理模式里不触发，拖动不算点）。
-      不写就没有这个行为：内容还没按形态改过的部件不能变 */
-  smallOpensFull?: boolean;
-  /** 小形态点卡片进全屏之前先做的事（如「设置」先选好进哪个分组）。只在 smallOpensFull 的点击里调 */
+  /** 小形态的卡片上点一下进全屏（外壳统一做：点在不是按钮、链接、输入框的地方，鼠标指针跟着变，整理模式里不触发，拖动不算点）之前先做的事，如「设置」先选好进哪个分组 */
   beforeCardOpen?(): void;
   /** 普通（'normal'）或全屏（'full'）的内容。普通视图只在部件以卡片形式显示在桌面上时才存在；全屏视图每次进全屏新建 */
   View: ComponentType<ViewProps>;

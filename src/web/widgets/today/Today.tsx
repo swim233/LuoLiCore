@@ -141,7 +141,6 @@ export const TODAY_DEF: WidgetDef = {
   name: '今日概况',
   icon: IconToday,
   defaultSize: '1x1',
-  smallOpensFull: true,
   lit: { hue: '#5eead4', x: '98%', y: '-6%', period: '13s', delay: '-7s' },
   refreshOn: ['today:update', 'data:reset', 'link'],
   thumb: () =>

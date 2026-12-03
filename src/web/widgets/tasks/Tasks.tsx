@@ -190,7 +190,6 @@ export const TASKS_DEF: WidgetDef = {
   defaultSize: '1x2',
   lit: { hue: '#f29fd0', x: '100%', y: '0%', period: '12.5s', delay: '-9s' },
   refreshOn: ['tasks:update', 'data:reset', 'link', 'today:update'],
-  smallOpensFull: true,
   thumb() {
     const phase = link.get().phase;
     if (phase === 'down') return '与核心服务的连接中断';

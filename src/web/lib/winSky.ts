@@ -139,8 +139,12 @@ export function readLitSky(card: HTMLElement): LitSkyStyle | null {
   const entered = card.hasAttribute('data-lit-in');
   const nowScale = new DOMMatrix(gcs.transform === 'none' ? undefined : gcs.transform).a || 1;
   const toScale = settle ? (entered ? tok('--ll-lit-grow', 1.5) : 1) : nowScale;
+  /* 暗着（根上有 data-lit-dim，和核心服务的连接断了）：光收到 --ll-lit-dim-glow 倍 */
+  const dim = document.documentElement.hasAttribute('data-lit-dim')
+    ? tok('--ll-lit-dim-glow', 0.3)
+    : 1;
   const layerAlpha = settle
-    ? tok('--ll-lit-bright', 0.25) * (entered ? 1 : tok('--ll-lit-rest', 0.6))
+    ? tok('--ll-lit-bright', 0.25) * (entered ? 1 : tok('--ll-lit-rest', 0.6)) * dim
     : parseFloat(gcs.opacity);
   const [ox, oy] = gcs.transformOrigin.split(' ').map(parseFloat);
   const orbs: LitOrb[] = [];

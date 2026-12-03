@@ -1,6 +1,8 @@
 import type { FocusEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { env } from '@luoli/ui/env';
+import { link } from '../model/link';
 import { desk } from '../state/desk';
+import { dimmed } from './dim';
 import { busyLeft, morphStore, motionBusy } from './morph';
 
 /* 桌面卡片的入场、退场（光涨开、细线换色，上移、外阴影、次要的变亮、多出几样；样式见 app.css 的「卡片的入场」和库的 surfaces/lit.css）：
@@ -9,6 +11,9 @@ import { busyLeft, morphStore, motionBusy } from './morph';
    - 整理模式（含退出时卡片落回去的那一段）、全屏开着（含进出的过渡）、形变进行中时不入场；这些开始时已经入场的马上退场（installLit 盯着）。
    两个条件（鼠标在里面、焦点在里面）各记在卡片自己身上：挡着的事结束以后，鼠标在卡片里再动一下（onPointerMove）就补上入场，不会留着没有入场的状态。 */
 const ATTR = 'data-lit-in';
+/* 和核心服务的连接断了、整页压暗时（shell/dim.ts）不入场：光不涨开、卡片不上移；但按钮照旧出现（「缩小」「全屏」还能用）。
+   所以这时鼠标、键盘焦点在卡片里加的是 data-lit-peek，只有标题栏的按钮看它（app.css） */
+const PEEK = 'data-lit-peek';
 interface Inside {
   ptr: boolean;
   focus: boolean;
@@ -32,13 +37,18 @@ export function litBlocked() {
   );
 }
 
+function flip(card: HTMLElement, attr: string, on: boolean) {
+  if (on !== card.hasAttribute(attr)) {
+    if (on) card.setAttribute(attr, '');
+    else card.removeAttribute(attr);
+  }
+}
 function apply(card: HTMLElement) {
   const s = of(card);
   const on = (s.ptr || s.focus) && !litBlocked();
-  if (on !== card.hasAttribute(ATTR)) {
-    if (on) card.setAttribute(ATTR, '');
-    else card.removeAttribute(ATTR);
-  }
+  const dim = dimmed();
+  flip(card, ATTR, on && !dim);
+  flip(card, PEEK, on && dim);
 }
 
 type Ptr = ReactPointerEvent<HTMLElement>;
@@ -63,7 +73,7 @@ export function litHandlers() {
       const card = cardOf(e.currentTarget);
       if (!card) return;
       of(card).ptr = true;
-      if (!card.hasAttribute(ATTR)) apply(card);
+      if (!card.hasAttribute(ATTR) && !card.hasAttribute(PEEK)) apply(card);
     },
     onPointerLeave(e: Ptr) {
       const card = cardOf(e.currentTarget);
@@ -132,8 +142,13 @@ export function installLit() {
     }
     wasBlocked = true;
     /* 形变的复制层（[data-clone]）不动：它带着复制那一刻的入场状态，要一直保持到淡出 */
-    for (const el of document.querySelectorAll<HTMLElement>(`.w-card[${ATTR}], .cap[${ATTR}]`))
-      if (!el.closest('[data-clone]')) el.removeAttribute(ATTR);
+    for (const el of document.querySelectorAll<HTMLElement>(
+      `.w-card:is([${ATTR}], [${PEEK}]), .cap:is([${ATTR}], [${PEEK}])`,
+    ))
+      if (!el.closest('[data-clone]')) {
+        el.removeAttribute(ATTR);
+        el.removeAttribute(PEEK);
+      }
     /* 只因为按时间算的「忙」挡着时，没有谁会通知它结束：到时再看一次 */
     clearTimeout(wait);
     const left = busyLeft();
@@ -141,6 +156,13 @@ export function installLit() {
   };
   desk.subscribe(sync);
   morphStore.subscribe(sync);
+  /* 连接断开、恢复：已经入场的退场（换成只出按钮），鼠标还停在上面的，恢复以后照常入场 */
+  link.subscribe(() => {
+    for (const card of document.querySelectorAll<HTMLElement>('.w-card, .cap')) {
+      if (card.closest('[data-clone], #fs, #ghosts, .drag-clone')) continue;
+      apply(card);
+    }
+  });
   /* 全屏关闭的最后（去掉 body 的 fs-open）没有 store 通知 */
   new MutationObserver(sync).observe(document.body, {
     attributes: true,

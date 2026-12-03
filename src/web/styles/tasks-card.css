@@ -113,6 +113,12 @@
   top: 142px;
   --up: -32px;
 }
+/* 窄屏（视口窄于 720）一格只有 214 高（桌面是 232）：刻度上提 8，和底下两行之间留 9 */
+@media (max-width: 719px) {
+  .tk[data-form='small'] .tk-prog {
+    top: 134px;
+  }
+}
 .tk-foot {
   position: absolute;
   z-index: 5;

@@ -138,13 +138,15 @@ function appear(el: HTMLElement | null | undefined) {
     { duration: 380, easing: EASE_OUT_CSS },
   );
 }
+/* 刚被移除的部件的定义：它的空壳在重排时比对前后的位置才画（和别的消失的部件同一处），那时部件已经注销、getDef 取不到了，颜色和圆心从这里取 */
+const retired = new Map<string, WidgetDef>();
 function vanish(r: Rect, id: string, cap = false) {
   const host = document.getElementById('ghosts');
   if (!host) return;
   /* 空壳：一扇空的光面窗口，带这个部件的颜色和圆心（胶囊是胶囊的样子：全圆角，光在左端） */
   const g = document.createElement('div');
   g.className = 'ghost ll-lit' + (cap ? ' ghost-cap' : '');
-  const def = getDef(id);
+  const def = getDef(id) ?? retired.get(id);
   const lit = def?.lit;
   if (def && lit) {
     g.style.setProperty('--ll-lit-hue', hueOf(def));
@@ -626,16 +628,18 @@ export function removeWidget(id: string) {
       right: r.right,
       bottom: r.bottom,
     });
-    if (motionOn()) vanish(rectOf(r), id);
   }
-  relayout(
+  /* 空壳由重排画（和整理里收进收纳盒的同一处）：这里再画一个会叠成两个，而且这个没有颜色 */
+  const def = getDef(id);
+  if (def) retired.set(id, def);
+  void relayout(
     () => {
       unregisterWidget(id);
       const L = desk.get().layout;
       L.extra = L.extra.filter((x) => x !== id);
     },
     { now: true },
-  );
+  ).then(() => retired.delete(id));
 }
 
 /* ---------- 「此刻」：自动展开（浮起）、自动缩回、手动展开 ---------- */

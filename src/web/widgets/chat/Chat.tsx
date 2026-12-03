@@ -615,7 +615,6 @@ export const CHAT_DEF: WidgetDef = {
     const id = chatCur();
     return id ? (db.conv(id)?.title ?? '') : chatState.get().isNew ? '新对话' : '';
   },
-  smallOpensFull: true,
   headBtns: (form) => (form === 'large' ? <NewChatButton /> : null),
   View: ChatView,
 };

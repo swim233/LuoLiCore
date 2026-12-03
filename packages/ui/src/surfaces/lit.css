@@ -17,6 +17,9 @@
    - data-lit-in：入场。光从圆心那个角放大（--ll-lit-grow 倍）、整层亮到上限，细线换成上沿一道亮线加一圈光的颜色。放大 1 秒、变亮 0.5 秒；退场（去掉属性）缩回 1.3 秒、变暗 1 秒。
      窗口上移、外阴影的变化是外壳的事，不在这里；
    - data-lit-flash：亮一下。光亮起来、稍微涨开，再落回去（1.6 秒）；@luoli/ui/lit 的 litFlash() 负责加上、放完去掉、重新触发。
+   - data-lit-dim：暗着。写在页面根上（也可以只写在某个 .ll-lit 上），整页的光面一起暗下去：光收到平时的 --ll-lit-dim-glow 倍（tokens.css，0.3）、不再挪
+     （停在当时的位置，恢复时接着挪），用 --ll-lit-dur-dim（0.9 秒）过渡；入场（data-lit-in）加不加仍由用的地方决定，暗着时不加。
+     光的颜色、细线的颜色不在这里换：用的地方把 --ll-lit-hue 写成 var(--ll-lit-dim-hue)（一个中性的灰蓝，tokens.css），点和细线就跟着褪成灰；
    关动画：光不挪，入场、退场、亮一下都直接到位（surfaces/still.css）。
    不写 !important：窗口自己的阴影、变形写在层外，盖得过这里。 */
 @property --ll-lit-hue {
@@ -95,6 +98,16 @@
   }
   .ll-lit[data-lit-flash] .ll-lit-glow {
     animation: ll-lit-flash 1.6s ease-out;
+  }
+  /* 暗着：光收到 --ll-lit-dim-glow 倍、停住；放在入场的规则后面（同样的权重，在后面的赢），还没退场的入场状态（形变的复制层）也一样暗 */
+  :is(:root[data-lit-dim], .ll-lit[data-lit-dim]) .ll-lit-glow {
+    opacity: calc(var(--ll-lit-rest) * var(--ll-lit-bright) * var(--ll-lit-dim-glow));
+    transition:
+      transform var(--ll-lit-dur-grow-out) var(--ll-lit-ease-in),
+      opacity var(--ll-lit-dur-dim) ease;
+  }
+  :is(:root[data-lit-dim], .ll-lit[data-lit-dim]) .ll-lit-glow > i {
+    animation-play-state: paused;
   }
   /* 一团光：圆心在 (--ll-lit-x, --ll-lit-y)，浓度按 (1 − r²)² 往外落，每 10% 一档：最里 44%，往外 43.1、40.6、36.4、31、24.8、18、11.4、5.7、1.6、0 */
   .ll-lit-glow > i {

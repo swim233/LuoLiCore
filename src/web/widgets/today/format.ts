@@ -16,3 +16,22 @@ const trimmed = (tenths: number) => {
     frac = tenths % 10;
   return frac ? `${whole}.${frac}` : String(whole);
 };
+
+/** 今日概况回复数的大字按位数缩一点：4 位以内（含 1,234）不缩，两种形态都是。
+    - 大形态（large）：5 位起按「写出来的宽度」（数字加千分位的逗号，逗号算 0.55 个数字宽）和 1,234 的宽度比缩，12,345 缩到 0.82、123,456 缩到 0.69、1,234,567 缩到 0.56；
+    - 小形态（small）：右边有缓存命中率的小标签和失败数，大字缩了以后后面的「次回复」会升到小标签那一带，所以要整个（数字、「次回复」）都排在小标签左边：
+      可用的宽度 177px（卡片 358 − 左 20 − 小标签占的 100 − 「次回复」53 − 空隙），12,345 缩到 0.64、123,456 缩到 0.54、1,234,567 缩到 0.44。
+    再多的缩到下限（large 0.4、small 0.3）为止；不是有限的数、负数当 0。数字一位大约 0.545 个字号宽（实测，字重 800、字距 −0.05em）。 */
+export type HeroForm = 'small' | 'large';
+const DIGIT_EM = 0.545;
+const FULL_FS = 92; // 小形态大字的字号（px）
+const SMALL_ROOM = 177; // 小形态里数字可用的宽度（px）
+export function heroScale(replies: number, form: HeroForm): number {
+  const n = Number.isFinite(replies) ? Math.max(0, Math.floor(replies)) : 0;
+  const digits = String(n).length;
+  if (digits <= 4) return 1;
+  const width = (d: number) => d + 0.55 * Math.floor((d - 1) / 3);
+  const k =
+    form === 'large' ? width(4) / width(digits) : SMALL_ROOM / (width(digits) * DIGIT_EM * FULL_FS);
+  return Math.max(form === 'large' ? 0.4 : 0.3, Math.round(Math.min(1, k) * 100) / 100);
+}

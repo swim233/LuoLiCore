@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Badge, ToolName } from '../../components/Badge';
 import { Pane } from '@luoli/ui/scroll';
@@ -219,13 +219,21 @@ function NowFull({ handle }: { handle: ViewProps['handle'] }) {
    - 大形态：宽而矮（宽 ≥ 560、高 < 320）时主视觉在左、终端在右占满剩下的宽和整个高；别的（高的、窄的）主视觉是上面一条，终端在下面（窗格，主视觉和标题一起浮在它上面）。
    主视觉各块都是定好位置的，入场（大字缩一点、小字上移）不改任何一块占的地方，终端的贴底和上推也不会被带着动。
    换状态时大字、小字各自换：旧的下沉淡掉，新的浮上来（components/Swap.tsx）；档（平静、金、红）换了时徽记散一圈星尘；刚挂上、按现场补发的不放（model/swap-rules.ts、now-rules.ts）。 */
-/* 档换了：徽记散一圈星尘（每换一次重新挂一份，样式里的动画跑一遍） */
+/* 档换了：徽记散一圈星尘（每换一次重新挂一份，样式里的动画跑一遍，0.75 秒；走完（这里留到 0.8 秒）就把这一份拿掉）。
+   返回 0 表示没有在放，别的是这一次的编号（当 key 用） */
 const BURST_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+const BURST_MS = 800;
 function useBurst(tier: Tier, fx: Fx<FxMark>) {
   const [n, setN] = useState(0);
+  const seq = useRef(0);
   useLayoutEffect(() => {
-    if (burstAnimates(fx.prev, fx.cur, motionOn())) setN((x) => x + 1);
+    if (burstAnimates(fx.prev, fx.cur, motionOn())) setN(++seq.current);
   }, [tier]);
+  useEffect(() => {
+    if (n === 0) return;
+    const t = setTimeout(() => setN(0), BURST_MS);
+    return () => clearTimeout(t);
+  }, [n]);
   return n;
 }
 
@@ -362,7 +370,6 @@ export const NOW_DEF: WidgetDef = {
   refreshOn: ['status'],
   /* 部件色跟着状态：空闲、离线是原来的淡蓝，等待合并到重试中是金，出错是红（model/now-rules.ts） */
   litHue: () => hueOfState(status.snapshot().state),
-  smallOpensFull: true,
   init(w) {
     /* 有人触发洛璃（等待合并，或者不等待、直接开始的回复；任务到点也一样，Telegram 里它先有等待合并）：「此刻」自动展开成浮窗，
        受设置里的开关控制；网页会话里的回复不自动展开；刷新、重连时按现场补发的（replay）是已经在进行的回复，不展开 */

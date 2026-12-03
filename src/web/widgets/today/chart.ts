@@ -88,8 +88,7 @@ export function bars(hours: readonly number[], now: number): Bar[] {
 }
 
 /* ---------- 曲线（大形态） ---------- */
-/** 图上的字（刻度的字 10.5px，读数的字 11.5px 加粗）；读数小标签的高、两头的内边距、标签离点的距离 */
-export const TICK_FONT = 10.5;
+/** 读数的字（11.5px 加粗；刻度的字写在 today.css）；读数小标签的高、两头的内边距、标签离点的距离 */
 export const READOUT_FONT = 11.5;
 export const READOUT_H = 22;
 export const READOUT_PAD = 7;

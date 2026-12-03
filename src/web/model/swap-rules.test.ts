@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { replayOnly, swapAnimates, swapFirst, swapPush, swapSettle } from './swap-rules';
+import { replayOnly, swapAnimates, swapEnded, swapFirst, swapPush, swapSettle } from './swap-rules';
 import type { Mark } from './swap-rules';
 
 const mark = (live: number, replay: number): Mark => ({ live, replay });
@@ -52,5 +52,18 @@ describe('换字时的一叠', () => {
     expect(s.filter((x) => x.enter)).toHaveLength(1);
     expect(s.at(-1)!.value).toBe('空闲');
     expect(swapSettle(s)).toHaveLength(1);
+  });
+  it('浮上来的动画走完：进场的标记去掉，值和在场的不变；没有标记时原样返回', () => {
+    let s = swapFirst('空闲', 1);
+    expect(swapEnded(s)).toBe(s);
+    s = swapSettle(swapPush(s, '回复中', 2));
+    const done = swapEnded(s);
+    expect(done.map((x) => [x.value, x.on, x.enter])).toEqual([['回复中', true, false]]);
+    expect(swapEnded(done)).toBe(done);
+  });
+  it('浮上来的动画走完以后又换了：新的一项照样带进场的标记', () => {
+    let s = swapEnded(swapPush(swapFirst('空闲', 1), '回复中', 2));
+    s = swapPush(s, '思考中', 3);
+    expect(s.filter((x) => x.enter).map((x) => x.value)).toEqual(['思考中']);
   });
 });

@@ -12,13 +12,10 @@ export interface SkyShift {
   /** 背景相对气泡左上角的位移（排版像素） */
   x: number;
   y: number;
-  /** 背景要铺的大小：窗口的大小 */
-  w: number;
-  h: number;
 }
 export function skyShift(bubble: Box, card: Box, cardW: number, cardH: number): SkyShift | null {
   if (cardW < 1 || cardH < 1 || card.width < 1 || card.height < 1) return null;
   const kx = card.width / cardW,
     ky = card.height / cardH;
-  return { x: (card.left - bubble.left) / kx, y: (card.top - bubble.top) / ky, w: cardW, h: cardH };
+  return { x: (card.left - bubble.left) / kx, y: (card.top - bubble.top) / ky };
 }

@@ -1,10 +1,11 @@
+import type { CSSProperties } from 'react';
 import { Empty, Meter, Roll, Tag } from '@luoli/ui/controls';
 import { nf } from '@luoli/ui/util';
 import { Pane } from '@luoli/ui/scroll';
 import { db } from '../../model/db';
 import type { TodaySummary } from '../../model/types';
 import { bars, clampHour, normalizeHours } from './chart';
-import { abbrCount } from './format';
+import { abbrCount, heroScale } from './format';
 import { HourChart } from './HourChart';
 
 /* 今日概况在桌面上的卡片（普通视图），分小、大两种形态（ViewProps.form，样式按卡片上的 data-form 分，大形态里再按卡片的宽高排，见 styles/today.css）。
@@ -23,7 +24,15 @@ export function TodayCard({ t, now }: { t: TodaySummary; now: number }) {
   return (
     <div className="td">
       <div className="td-main">
-        <div className="td-hero">
+        <div
+          className="td-hero"
+          style={
+            {
+              '--td-k': heroScale(t.replies, 'large'),
+              '--td-ks': heroScale(t.replies, 'small'),
+            } as CSSProperties
+          }
+        >
           <Roll className="td-big w-big" value={t.replies} />
           <span className="td-unit">次回复</span>
         </div>

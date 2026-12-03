@@ -9,9 +9,9 @@ const box = (left: number, top: number, width: number, height: number) => ({
 });
 
 describe('skyShift：气泡里的星空相对气泡左上角的位移', () => {
-  it('没有缩放：窗口左上角相对气泡左上角，也就是气泡在窗口里的位置取负；大小是窗口的大小', () => {
+  it('没有缩放：窗口左上角相对气泡左上角，也就是气泡在窗口里的位置取负', () => {
     const s = skyShift(box(140, 300, 200, 60), box(100, 80, 640, 480), 640, 480);
-    expect(s).toEqual({ x: -40, y: -220, w: 640, h: 480 });
+    expect(s).toEqual({ x: -40, y: -220 });
   });
 
   it('气泡在窗口左上角的外面（滚进标题下面、输入框下面的）位移是正的', () => {
@@ -25,8 +25,6 @@ describe('skyShift：气泡里的星空相对气泡左上角的位移', () => {
     const s = skyShift(box(320, 310, 100, 30), box(300, 200, 320, 240), 640, 480)!;
     expect(s.x).toBeCloseTo(-40, 9);
     expect(s.y).toBeCloseTo(-220, 9);
-    expect(s.w).toBe(640);
-    expect(s.h).toBe(480);
   });
 
   it('横竖缩放不一样（形变中的外框）也各自换回来', () => {

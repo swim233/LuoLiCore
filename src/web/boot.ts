@@ -17,6 +17,7 @@ import { closeFull, installPressTracking, setArranging } from './state/actions';
 import { popHandle } from './state/ui';
 import { installBubbleFrame } from '@luoli/ui/chat';
 import { hideGlides, installWheel } from '@luoli/ui/scroll';
+import { installDim } from './shell/dim';
 import { installLit } from './shell/lit';
 import { morphStore, motionBusy } from './shell/morph';
 import { chatEscAbort } from './widgets/chat/chatEsc';
@@ -43,6 +44,8 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
   installPressTracking();
   /* 桌面卡片的入场：整理、全屏、形变一开始，已经入场的卡片全部退场 */
   installLit();
+  /* 和核心服务的连接断了：整页的光面压暗（库的 data-lit-dim） */
+  installDim();
   /* 设置里有没生效的草稿（接口三项、提示词的编辑）时，刷新或关页面前浏览器问一次 */
   installDraftGuard();
   /* 设置的胶囊上写的字（模型、有几项没保存的修改）跟着设置、提示词、草稿变 */

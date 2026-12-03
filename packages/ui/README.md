@@ -31,7 +31,7 @@ import { Button } from '@luoli/ui/controls';
 - 用浮层时：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
 - 用滚轮缓动、聊天气泡时：启动时各调一次 `installWheel()`、`installBubbleFrame()`。页面里有大动画时，把「现在在不在走」经 `busy` 传给它们。
 - 用特效时：星空调 `sky.start(canvas, …)`，Worker 由库自己建。星尘的 Worker 要自己写一个入口文件，在里面把消息交给 `particleMessage`，建好以后传给 `fx.start(canvas, { worker })`。悬停效果：窗口加 `ll-hover` 类、接上 `hoverHandlers()` 给的处理函数，用 `setHoverEffect()` 选流光、边光、倾斜里的一种。
-- 用光面时：启动时调一次 `startLitGrain()`（`@luoli/ui/lit`，画抖动的噪点贴图）。窗口加 `ll-lit` 类，里面放 `<LitLayers />`（光和抖动两层）和一个 `<i class="ll-lit-line">`（四周的细线，盖在内容上面）；光的颜色、圆心写在窗口的变量上（`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`），窗口比卡片大很多或小很多时用 `--ll-lit-scale` 调两团光的大小，全圆角的加 `data-shape="pill"`。入场给窗口加 `data-lit-in`，什么时候加自己定；要光亮一下调 `litFlash()`。
+- 用光面时：启动时调一次 `startLitGrain()`（`@luoli/ui/lit`，画抖动的噪点贴图）。窗口加 `ll-lit` 类，里面放 `<LitLayers />`（光和抖动两层）和一个 `<i class="ll-lit-line">`（四周的细线，盖在内容上面）；光的颜色、圆心写在窗口的变量上（`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`），窗口比卡片大很多或小很多时用 `--ll-lit-scale` 调两团光的大小，全圆角的加 `data-shape="pill"`。入场给窗口加 `data-lit-in`，什么时候加自己定；要光亮一下调 `litFlash()`。整页暗下去（比如和后端的连接断了）：根元素加 `data-lit-dim`，光收到三成、不再挪；颜色自己把 `--ll-lit-hue` 写成 `var(--ll-lit-dim-hue)`（灰蓝），暗着时别加 `data-lit-in`。
 
 ## 入口
 

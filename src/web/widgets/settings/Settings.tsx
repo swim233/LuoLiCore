@@ -233,7 +233,6 @@ export const SETTINGS_DEF: WidgetDef = {
   refreshOn: ['settings:update', 'link'],
   thumb: cardThumb,
   /* 小形态点卡片进全屏：照入口的规矩先选好进哪个分组（有草稿的第一个，否则上次看的，否则「模型」） */
-  smallOpensFull: true,
   beforeCardOpen: () => viewGroup(entryGroup()),
   View: SettingsView,
 };

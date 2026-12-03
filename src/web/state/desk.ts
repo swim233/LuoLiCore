@@ -3,6 +3,7 @@ import { storage } from '@luoli/ui/storage';
 import { DUR_MORPH, EASE_MORPH } from '@luoli/ui/easing';
 import type { Bezier } from '@luoli/ui/easing';
 import { bus } from '../model/bus';
+import { link } from '../model/link';
 import type { FullParams, SizeKey, WidgetDef, WidgetHandle } from '../widgets/types';
 import { useEffect, useState } from 'react';
 
@@ -188,8 +189,15 @@ export function unregisterWidget(id: string) {
 }
 export const handleOf = (id: string) => defs.get(id)?._h as WidgetHandle;
 
-/** 部件此刻的光的颜色：定义里的 litHue（跟着状态变）有就用它，没有就是 lit.hue */
-export const hueOf = (def: WidgetDef): string => def.litHue?.() ?? def.lit.hue;
+/** 部件自己的颜色：定义里的 litHue（跟着状态变）有就用它，没有就是 lit.hue。不看连接。
+    内容里用部件色的地方（渐变字、标签、刻度、曲线）用它（WidgetWindow 写成 --w-hue，app.css 的 .w-body 接成内容里的 --ll-lit-hue）：
+    它不过渡，换了就是新颜色，连接断开、恢复时也不变（这几个部件断开时内容换成了提示，用不到它） */
+export const contentHueOf = (def: WidgetDef): string => def.litHue?.() ?? def.lit.hue;
+/** 部件此刻的光的颜色（光、点、细线、外阴影用，写成 --ll-lit-hue，换色走 0.9 秒的过渡）：和核心服务的连接断了（link 的 down）时
+    都是库的「暗着」的灰蓝（--ll-lit-dim-hue），不管原来是什么颜色，点、外阴影的光随它变灰；别的时候就是部件自己的颜色 */
+export const DIM_HUE = 'var(--ll-lit-dim-hue)';
+export const hueOf = (def: WidgetDef): string =>
+  link.get().phase === 'down' ? DIM_HUE : contentHueOf(def);
 
 /* 缩略文字、小字：部件声明的事件来了就重算，另外每 30 秒重算一次（「3 分钟前」要变） */
 export function useWidgetRefresh(def: WidgetDef | undefined) {
@@ -197,7 +205,8 @@ export function useWidgetRefresh(def: WidgetDef | undefined) {
   useEffect(() => {
     if (!def) return;
     const bump = () => setN((n) => n + 1);
-    const offs = (def.refreshOn || []).map((t) => bus.on(t, bump));
+    // 连接断开、恢复：光的颜色（hueOf）要重算
+    const offs = [...(def.refreshOn || []), 'link' as const].map((t) => bus.on(t, bump));
     const timer = setInterval(bump, 30000);
     return () => {
       offs.forEach((f) => f());

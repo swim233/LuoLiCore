@@ -18,7 +18,8 @@
   display: none;
 }
 
-/* 回复数的大字：字重、字距、从白到部件色的渐变（取自 demo 的 .big）；后面小字「次回复」 */
+/* 回复数的大字：字重、字距、从白到部件色的渐变（取自 demo 的 .big）；后面小字「次回复」。
+   回复数到 5 位起（12,345）按位数缩一点：--td-ks（小形态）、--td-k（大形态，0.3～1，format.ts 的 heroScale）乘在三处 --fs 上，4 位以内是 1 */
 .td-hero {
   display: flex;
   align-items: baseline;
@@ -52,7 +53,7 @@
   position: absolute;
   left: 20px;
   top: 46px;
-  --fs: 92px;
+  --fs: calc(92px * var(--td-ks, 1));
   --hs: 0.66;
 }
 /* 右边两项摘要：缓存命中率的小标签（颜色取部件色）、失败数 */
@@ -136,7 +137,7 @@
   padding: 46px 24px 16px;
 }
 .w-card[data-form='large'] .td-hero {
-  --fs: min(108px, 30cqw);
+  --fs: calc(min(108px, 30cqw) * var(--td-k, 1));
   --hs: 0.74;
 }
 .td-stats {
@@ -198,7 +199,7 @@
   .w-card[data-form='large'] .td-hero {
     grid-area: 1 / 1;
     padding-top: 6px;
-    --fs: 108px;
+    --fs: calc(108px * var(--td-k, 1));
   }
   .td-stats {
     grid-area: 2 / 1;

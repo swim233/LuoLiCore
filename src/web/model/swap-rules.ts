@@ -37,3 +37,9 @@ export function swapPush<T>(items: SwapItem<T>[], value: T, id: number): SwapIte
 }
 /** 退场的走完了：只留现在这一项 */
 export const swapSettle = <T>(items: SwapItem<T>[]): SwapItem<T>[] => items.filter((it) => it.on);
+/** 浮上来的动画走完了：把「刚浮上来」的标记去掉（样式里的进场动画跟着类走，不留着）。没有要去的时候原样返回，不触发重画 */
+export function swapEnded<T>(items: SwapItem<T>[]): SwapItem<T>[] {
+  return items.some((it) => it.enter)
+    ? items.map((it) => (it.enter ? { ...it, enter: false } : it))
+    : items;
+}

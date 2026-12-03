@@ -15,6 +15,7 @@ import { CardIconMax, CardIconMin } from '../components/icons';
 import {
   desk,
   getDef,
+  contentHueOf,
   hueOf,
   sizeKey,
   spanOf,
@@ -201,16 +202,20 @@ export const WidgetWindow = memo(function WidgetWindow({
       <Button onClick={() => hideWidget(id)}>收进收纳盒</Button>
     </div>
   );
+  /* --ll-lit-hue 是窗口自己的光、点、细线、阴影用的，换色时过渡 0.9 秒（逐帧变），连接断开时是灰蓝；内容用的是 --w-hue（不注册、不过渡，
+     是部件自己的颜色，不看连接，app.css 里 .w-body 把它接成内容里的 --ll-lit-hue），内容里的渐变字、标签、阴影、刻度直接换成新颜色，
+     不跟着逐帧重算、重画；连接断开、恢复时它不变，内容那一整棵树也不用重算 */
   const litVars = {
     '--ll-lit-hue': hueOf(def),
+    '--w-hue': contentHueOf(def),
     '--ll-lit-x': def.lit.x,
     '--ll-lit-y': def.lit.y,
     '--ll-lit-period': def.lit.period,
     '--ll-lit-delay': def.lit.delay,
   };
-  /* 小形态点卡片进全屏（def.smallOpensFull）：点在按钮、链接、输入框、标题栏以外的地方；整理模式里不触发；
+  /* 小形态点卡片进全屏：点在按钮、链接、输入框、标题栏以外的地方；整理模式里不触发；
      按下和松开的位置差出 5 像素算拖动（选字也一样），不算点；样式里 [data-click-full] 让鼠标指针变手形（整理模式里不变） */
-  const opensFull = !full && form === 'small' && !!def.smallOpensFull;
+  const opensFull = !full && form === 'small';
   const onCardClick = (ev: ReactMouseEvent<HTMLElement>) => {
     if (desk.get().arranging || ev.button !== 0) return;
     if ((ev.target as Element).closest(OWN_CLICK)) return;
