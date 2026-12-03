@@ -23,7 +23,7 @@ export function FieldBlock() {
   return (
     <Block id="fm-field">
       <div className="sc-fm-two">
-        <Stage kind="sky">
+        <Stage kind="lit">
           <p className="sc-fm-cap">竖排</p>
           <Form data-demo="field-column">
             <FormField label="模型 id" description="回复与摘要使用的模型 id。" required>
@@ -44,7 +44,7 @@ export function FieldBlock() {
             </FormField>
           </Form>
         </Stage>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <p className="sc-fm-cap">横排</p>
           <Form layout="row" data-demo="field-row">
             <FormField label="模型 id" description="回复与摘要使用的模型 id。" required>
@@ -63,7 +63,7 @@ export function FieldBlock() {
         </Stage>
       </div>
       <h4 className="sc-h4">试用</h4>
-      <Stage kind="sky">
+      <Stage kind="lit">
         <Form
           data-demo="field-live"
           onFormSubmit={() => setDone(true)}

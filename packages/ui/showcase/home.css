@@ -77,39 +77,9 @@
 .sp-hero-demo {
   position: relative;
   height: 560px;
-  border-radius: 26px;
-  /* 里面的气泡、代码、调节用库自己的字体和字色，不跟外壳 */
+  /* 底是光面（LitWin：颜色、圆心、倍数、亮度写在元素上，圆角是库的 --ll-radius-lit）；里面的气泡、代码、调节用库自己的字体和字色，不跟外壳 */
   color: var(--ll-fg);
   font-family: var(--ll-font-ui);
-}
-@keyframes sp-drift {
-  50% {
-    transform: translate(9%, 12%) scale(1.15);
-  }
-}
-.sp-blob {
-  position: absolute;
-  width: 62%;
-  height: 80%;
-  border-radius: 50%;
-  filter: blur(70px);
-  pointer-events: none;
-}
-.sp-blob[data-b='1'] {
-  left: -12%;
-  top: -30%;
-  background: rgba(96, 82, 200, 0.5);
-}
-.sp-blob[data-b='2'] {
-  right: -14%;
-  bottom: -40%;
-  background: rgba(40, 112, 196, 0.5);
-}
-.motion .sp-blob[data-b='1'] {
-  animation: sp-drift 16s ease-in-out infinite;
-}
-.motion .sp-blob[data-b='2'] {
-  animation: sp-drift 21s ease-in-out infinite reverse;
 }
 @keyframes sp-bob {
   50% {
@@ -187,7 +157,7 @@
   gap: 16px;
   margin-top: 16px;
 }
-.sp-b[data-tile='window'] {
+.sp-b[data-tile='lit'] {
   grid-column: span 2;
   grid-row: span 2;
 }
@@ -274,23 +244,43 @@
   gap: 8px;
   zoom: 1.6;
 }
-.sp-win {
-  position: relative;
+/* 第一张格子：光面卡片（home/Tiles.tsx 的 LitTile），大小同原来的窗口（344×294，含四周 22 的留白）；鼠标移上去入场并上移 2 像素 */
+.sp-lit-tile {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 6px;
+  box-sizing: border-box;
   width: 100%;
-  max-width: 300px;
-  height: 250px;
+  max-width: 344px;
+  height: 294px;
   padding: 22px;
   color: var(--ll-fg-3);
   font-size: 13px;
+  transition:
+    transform 0.6s var(--ll-lit-ease-out),
+    box-shadow 0.6s ease;
 }
-.sp-win b {
+.sp-lit-tile[data-lit-in] {
+  transform: translateY(-2px);
+  transition:
+    transform 0.6s var(--ll-lit-ease-in),
+    box-shadow 0.5s ease;
+}
+.still .sp-lit-tile {
+  transition: none;
+}
+.sp-lit-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--ll-fg);
   font-size: 17px;
   font-weight: 600;
+}
+.sp-lit-tile .ll-btn {
+  margin-top: 10px;
 }
 .sp-fig {
   display: flex;

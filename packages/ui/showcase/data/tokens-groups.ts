@@ -13,8 +13,8 @@ export interface TokenItem {
   kind: Kind;
   /** 用在哪（短语） */
   note?: string;
-  /** fill 垫在哪种底上看：page 页面底（默认），sky 夜空窗口的底（半透明的气泡要垫在星空上才看得出） */
-  stage?: 'page' | 'sky';
+  /** fill 垫在哪种底上看：page 页面底（默认），lit 光面的底（半透明的气泡要垫在窗口的底上才看得出） */
+  stage?: 'page' | 'lit';
   /** shadow 画在哪个变量当底的块上（阴影要有块才看得到）：变量名，默认是页面上最浅的一档 */
   base?: string;
 }
@@ -29,7 +29,7 @@ const c = (name: string, note?: string): TokenItem => ({
   kind: 'color',
   note,
 });
-const f = (name: string, note?: string, stage: 'page' | 'sky' = 'page'): TokenItem => ({
+const f = (name: string, note?: string, stage: 'page' | 'lit' = 'page'): TokenItem => ({
   name: `--ll-${name}`,
   kind: 'fill',
   note,
@@ -191,11 +191,11 @@ export const TOKEN_GROUPS: TokenGroup[] = [
     id: 'bubble',
     title: '气泡',
     items: [
-      f('bubble-other-bg', '群友的底', 'sky'),
+      f('bubble-other-bg', '群友的底', 'lit'),
       c('bubble-other-fg', '群友的字'),
-      f('bubble-self-bg', '自己的底', 'sky'),
+      f('bubble-self-bg', '自己的底', 'lit'),
       c('bubble-self-fg', '自己的字'),
-      f('bubble-assistant-bg', '助手的底', 'sky'),
+      f('bubble-assistant-bg', '助手的底', 'lit'),
       c('bubble-assistant-fg', '助手的字'),
       c('bubble-code-inline', '行内代码的底'),
       c('bubble-code-block', '代码块的底'),

@@ -95,7 +95,7 @@ export function RadiusScale() {
           <span className="sc-tag is-ded">专用，不并</span>
         </div>
         <div className="sc-tier" data-tier="--ll-bubble-radius">
-          <Stage kind="sky" className="sc-square-stage">
+          <Stage kind="lit" className="sc-square-stage">
             <div
               className="sc-square is-bubble"
               style={{

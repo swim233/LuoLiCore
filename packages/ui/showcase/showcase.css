@@ -378,8 +378,8 @@ a:not(.ll-link) {
   background: var(--ll-bg);
   box-shadow: inset 0 0 0 1px var(--ll-line);
 }
-.sc-fillbox.is-sky {
-  background: var(--ll-sky-bg);
+.sc-fillbox.is-lit {
+  background: var(--ll-lit-base);
 }
 .sc-shadowbox {
   display: grid;
@@ -514,7 +514,7 @@ a:not(.ll-link) {
   border-radius: var(--ll-radius-lg);
   overflow: hidden;
 }
-.sc-stage > :not(.ll-sky-vig) {
+.sc-stage > * {
   position: relative;
   z-index: 1;
 }
@@ -522,12 +522,49 @@ a:not(.ll-link) {
   background: var(--ll-bg);
   box-shadow: inset 0 0 0 1px var(--ll-line);
 }
-/* 夜空窗口的底是库的 .ll-sky（底、星点）和 .ll-sky-vig（四周的暗边）；舞台只改圆角（上面）、不要外阴影，暗边放在内容下面 */
-.sc-stage.is-sky {
+/* 光面的底：库的 .ll-lit 加 LitLayers 加盖在上面的细线（Stage.tsx）。这里是不挪的一档：光的颜色、圆心、大小、亮度在下面，一页里小舞台有十几二十个，光都在挪太吵也费；
+   舞台自己的外阴影去掉；光、抖动画在内容下面，细线盖在内容上面 */
+.sc-stage.is-lit {
+  --ll-lit-hue: #9fb0ff;
+  --ll-lit-x: 0%;
+  --ll-lit-y: 0%;
+  --ll-lit-scale: 1.3;
+  --ll-lit-bright: 0.28;
+  border-radius: var(--ll-radius-lit);
   box-shadow: none;
 }
-.sc-stage.is-sky > .ll-sky-vig {
-  z-index: 0;
+.sc-stage.is-lit > .ll-lit-glow,
+.sc-stage.is-lit > .ll-lit-grain,
+.sc-stage.is-lit > .ll-lit-line {
+  position: absolute;
+}
+.sc-stage.is-lit > .ll-lit-glow,
+.sc-stage.is-lit > .ll-lit-grain {
+  z-index: -1;
+}
+.sc-stage.is-lit > .ll-lit-line {
+  z-index: 2;
+}
+.sc-stage.is-lit .ll-lit-glow > i {
+  animation: none;
+}
+/* 抖动贴图的显示大小：库照屏幕的像素算（256 ÷ devicePixelRatio），展示页顶栏的缩放是 CSS 的 zoom，库不知道，
+   这里统一除回去，贴图仍然一个像素对一个屏幕像素、不变粗（大舞台、小舞台、各处的光面窗口、首页都在这一条里） */
+.ll-lit-grain {
+  background-size: calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1))
+    calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1));
+}
+/* 光面的窗口（components/LitWin.tsx）：细线盖在内容上面（窗格的浮层是 z 2、标题是 z 5 里的内容，细线在 3） */
+.sc-litwin > .ll-lit-line {
+  z-index: 3;
+}
+.sc-lit-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ll-lit-hue);
+  box-shadow: 0 0 10px var(--ll-lit-hue);
 }
 .sc-stage-tag {
   margin-bottom: 8px;
@@ -1156,8 +1193,7 @@ a:not(.ll-link) {
   height: 30px;
   padding: 0 14px;
   border-radius: var(--ll-radius-full);
-  background: var(--ll-sky-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-sky-line-cap);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   font-size: 13px;
 }
 .sc-s-seg {
@@ -1212,11 +1248,13 @@ a:not(.ll-link) {
   height: 44px;
   padding: 0 18px 0 7px;
   border-radius: var(--ll-radius-full);
-  background: var(--ll-sky-bg);
-  box-shadow:
-    inset 0 0 0 1px var(--ll-sky-line-cap),
-    var(--ll-sky-shadow);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   font-size: 14px;
+}
+/* 胶囊的光不挪（面板的 .cap 也是），圆心和大小写在 samples.tsx 的 Capsule 上 */
+.sc-s-minicap .ll-lit-glow > i,
+.sc-s-cap .ll-lit-glow > i {
+  animation: none;
 }
 .sc-s-cap-icon {
   width: 30px;
@@ -1661,14 +1699,6 @@ a:not(.ll-link) {
   text-align: left;
   transition: box-shadow var(--ll-dur-hover);
 }
-.sc-m-ghost {
-  /* .ghost：消失的空壳固定在原处；阴影多一圈光（状态带出来的），留在面板 */
-  box-sizing: border-box;
-  box-shadow:
-    inset 0 0 0 1px var(--ll-sky-line),
-    0 0 36px color-mix(in srgb, var(--ll-accent) 22%, transparent),
-    var(--ll-sky-shadow);
-}
 .sc-pill-row {
   display: flex;
   gap: 12px;
@@ -1677,7 +1707,7 @@ a:not(.ll-link) {
 }
 
 /* ---------- 滚动 ---------- */
-/* 窗格演示的「窗口」：夜空的底，窗口标题浮在最上面（外壳画的那一层），暗边在模糊上面、浮层下面（z 3），库的 Pane 里是内容 < 模糊 < 浮层 */
+/* 窗格演示的「窗口」（LitWin：光面的底），窗口标题浮在最上面（外壳画的那一层），细线在模糊上面、浮层下面（z 3），库的 Pane 里是内容 < 模糊 < 浮层 */
 .sc-scr-win {
   position: relative;
   width: 340px;
@@ -1923,7 +1953,7 @@ a:not(.ll-link) {
 .sc-ov-win {
   position: relative;
   width: 100%;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-lit);
   transform: translate3d(0, 0, 0);
   transition: transform 0.4s var(--ll-ease-out);
 }
@@ -1939,6 +1969,9 @@ a:not(.ll-link) {
   padding: 10px 12px;
 }
 .sc-ov-win-bar b {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin-right: auto;
   color: var(--ll-fg-2);
   font-weight: 500;
@@ -1983,27 +2016,12 @@ a:not(.ll-link) {
   font-size: 12.5px;
   color: var(--ll-fg-2);
 }
-.sc-lit-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--ll-lit-hue);
-  box-shadow: 0 0 10px var(--ll-lit-hue);
-}
 .sc-lit-sub {
   display: block;
   margin-top: 6px;
   font-family: var(--ll-font-mono);
   font-size: 12px;
   color: var(--ll-fg-dim);
-}
-/* 抖动贴图的显示大小：库照屏幕的像素算（256 ÷ devicePixelRatio），展示页顶栏的缩放是 CSS 的 zoom，库不知道，
-   这里除回去，贴图仍然一个像素对一个屏幕像素，不变粗 */
-.sc-lit-card .ll-lit-grain,
-.sc-lit-pill .ll-lit-grain {
-  background-size: calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1))
-    calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1));
 }
 .sc-lit-play {
   display: flex;

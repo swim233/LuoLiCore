@@ -29,7 +29,7 @@ export function App() {
   const duration = useToastDuration();
   const toasterOn = useToasterOn();
   /* 基础控件各页共用的「舞台的底」：换页以后还是选的那个，所以记在这一层 */
-  const [stage, setStage] = useState<StageKind>('sky');
+  const [stage, setStage] = useState<StageKind>('lit');
   /* 有页面定义的组件页的标签（预览、代码、全部状态）：换到别的有定义的页停在同一个标签，所以也记在这一层；只记在页面的状态里 */
   const [tab, setTab] = useState<PageTab>('preview');
   useEffect(() => {

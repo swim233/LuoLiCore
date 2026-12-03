@@ -69,7 +69,15 @@ describe('相关条目、各项的名字、各项的值', () => {
     definePage({ ...base, controls: [], related: ['no-such-entry'] });
   });
 
-  it('聚光、用法里读了没有的项', () => {
+  it('plain 只能写 true（舞台里摆的是光面窗口时才写）', () => {
+    definePage({ ...base, controls, plain: true });
+    // @ts-expect-error plain 不能写 false，不需要时不写
+    definePage({ ...base, controls, plain: false });
+    // @ts-expect-error plain 不能写别的值
+    definePage({ ...base, controls, plain: 'yes' });
+  });
+
+  it('光的颜色（spot）、用法里读了没有的项', () => {
     // @ts-expect-error 项里没有 colour
     definePage({ ...base, controls, spot: (v) => String(v.colour) });
     // @ts-expect-error 项里没有 colour

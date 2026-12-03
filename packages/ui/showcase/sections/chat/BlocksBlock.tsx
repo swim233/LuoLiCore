@@ -129,7 +129,7 @@ export function BlocksBlock() {
         ）由用的项目算好，库不认识参数。折叠展开收起时，气泡的外框跟着内容平滑变大变小。
       </p>
       <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'] }}>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <div className="sc-chat-list" data-demo="chat-blocks">
             {ITEMS.map(([title, p], i) => (
               <div className="sc-chat-item" key={title}>

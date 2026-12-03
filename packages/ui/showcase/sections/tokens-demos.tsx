@@ -13,11 +13,9 @@ const TEXT_LINES: [string, string, string][] = [
 export function TextDemo() {
   return (
     <div className="sc-demo-2">
-      {(['page', 'sky'] as const).map((kind) => (
+      {(['page', 'lit'] as const).map((kind) => (
         <Stage key={kind} kind={kind}>
-          <div className="sc-stage-tag">
-            {kind === 'page' ? '垫在页面底上' : '垫在夜空窗口的底上'}
-          </div>
+          <div className="sc-stage-tag">{kind === 'page' ? '垫在页面底上' : '垫在光面上'}</div>
           {TEXT_LINES.map(([name, color, text]) => (
             <p key={name} className="sc-textline" style={{ color }}>
               <code>{name}</code>
@@ -32,7 +30,7 @@ export function TextDemo() {
 
 export function CtlDemo() {
   return (
-    <Stage kind="sky">
+    <Stage kind="lit">
       <div className="sc-faces">
         <div className="sc-face" style={{ background: 'var(--ll-ctl-bg)' }}>
           平时
@@ -53,7 +51,7 @@ export function CtlDemo() {
 
 export function InsetDemo() {
   return (
-    <Stage kind="sky">
+    <Stage kind="lit">
       <div className="sc-inset">
         <div className="sc-inset-title">设置的分组</div>
         <div className="sc-inset-row">
@@ -134,7 +132,7 @@ function Bubble({
 
 export function BubbleDemo() {
   return (
-    <Stage kind="sky">
+    <Stage kind="lit">
       <div className="sc-chat">
         <Bubble role="other" name="月亮不睡">
           @洛璃 帮我看看这张对焦准不准

@@ -14,6 +14,8 @@
   --sh-fg2: #c8c8d4;
   --sh-dim: #8a8a9c;
   --sh-glow: rgba(138, 156, 240, 0.13);
+  /* 大舞台只留暗底时的颜色（页面定义写 plain：舞台里摆的东西自己是光面） */
+  --sh-stage-plain: #07080f;
   --sh-font: 'Geist Variable', var(--ll-font-ui);
 }
 html {

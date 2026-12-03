@@ -10,7 +10,7 @@ export function ListEditBlock() {
   return (
     <Block id="fm-list">
       <div className="sc-fm-two">
-        <Stage kind="sky">
+        <Stage kind="lit">
           <p className="sc-fm-cap">允许的群</p>
           <ListEdit
             aria-label="允许的群"
@@ -23,7 +23,7 @@ export function ListEditBlock() {
             {JSON.stringify(cleanList(groups))}
           </p>
         </Stage>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <p className="sc-fm-cap">唤醒词</p>
           <ListEdit aria-label="唤醒词" value={words} onChange={setWords} placeholder="唤醒词" />
           <p className="sc-fm-out" data-out="list-words">
@@ -33,14 +33,14 @@ export function ListEditBlock() {
       </div>
       <h4 className="sc-h4">空、禁用、尺寸</h4>
       <div className="sc-fm-two">
-        <Stage kind="sky">
+        <Stage kind="lit">
           <p className="sc-fm-cap">空、禁用</p>
           <div className="sc-fm-live">
             <ListEdit aria-label="空" defaultValue={[]} placeholder="尚无" />
             <ListEdit aria-label="禁用" defaultValue={['甲', '乙']} disabled />
           </div>
         </Stage>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <p className="sc-fm-cap">尺寸</p>
           <div className="sc-fm-live">
             <ListEdit aria-label="sm" size="sm" defaultValue={['甲', '乙']} />

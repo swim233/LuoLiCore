@@ -59,7 +59,7 @@ export function EntryPage({
                 value={stage}
                 items={[
                   ['page', '页面底'],
-                  ['sky', '夜空窗口'],
+                  ['lit', '光面'],
                 ]}
                 onPick={onStage}
               />

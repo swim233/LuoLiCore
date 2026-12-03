@@ -75,7 +75,7 @@ export function StreamBlock() {
         </span>
       </div>
       <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'] }}>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <div className="sc-chat-col sc-chat-wide" data-demo="chat-stream">
             <ChatBubble
               key={round}

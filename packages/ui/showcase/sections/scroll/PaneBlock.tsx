@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Pane } from '../../../src/scroll';
 import { Switch } from '../../../src/controls';
+import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
+import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../controls/shared';
 
-/* 「窗格」一块：放在夜空窗口里，标题、选会话那一行、输入框浮在内容上面，内容滚进去的部分由浅到深地糊 */
+/* 「窗格」一块：放在光面的窗口里，标题、选会话那一行、输入框浮在内容上面，内容滚进去的部分由浅到深地糊 */
 const LINES = Array.from(
   { length: 28 },
   (_, i) => `第 ${i + 1} 行：内容铺满整块，滚进浮着的东西下面就被糊开。`,
@@ -14,8 +16,10 @@ const SHORT = ['第 1 行：内容不够一屏。', '第 2 行：两边都没有
 
 function Win({ lines, noBlur, name }: { lines: string[]; noBlur: boolean; name: string }) {
   return (
-    <div
-      className={`sc-scr-win ll-sky${noBlur ? ' sc-scr-noblur' : ''}`}
+    <LitWin
+      hue={CATEGORY_HUE.scroll}
+      scale={1.1}
+      className={`sc-scr-win${noBlur ? ' sc-scr-noblur' : ''}`}
       data-demo={name}
       data-noblur={noBlur ? '' : undefined}
     >
@@ -30,8 +34,7 @@ function Win({ lines, noBlur, name }: { lines: string[]; noBlur: boolean; name: 
           ))}
         </div>
       </Pane>
-      <i className="ll-sky-vig" aria-hidden="true" style={{ zIndex: 3 }} />
-    </div>
+    </LitWin>
   );
 }
 

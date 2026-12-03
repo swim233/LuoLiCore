@@ -74,7 +74,7 @@ export function DropdownBlock() {
   ];
   return (
     <Group id="ov-dd">
-      <Stage kind="sky">
+      <Stage kind="lit">
         <div className="sc-dd-states" data-demo="dd-states">
           <span />
           {STATE_COLS.map(([k, label]) => (
@@ -86,7 +86,7 @@ export function DropdownBlock() {
         </div>
       </Stage>
       <h4 className="sc-h4">尺寸</h4>
-      <Stage kind="sky">
+      <Stage kind="lit">
         <div className="sc-dd-sizes" data-demo="dd-sizes">
           {SIZES.map(([size, label]) => (
             <div className="sc-dd-sizes-row" key={size} data-size-row={size}>

@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
 import { Button } from '../../../src/controls';
 import { edgeRun, fx } from '../../../src/fx';
+import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
+import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../controls/shared';
 
 /* 「星尘」一块：对着一个矩形迸发、汇聚、消散。三样都只收「屏幕上的矩形或点」，不认识窗口；动画关了什么也不放 */
@@ -62,15 +64,17 @@ export function DustBlock() {
       </div>
       <Stage kind="page">
         <div className="sc-fx-stage">
-          <div
+          <LitWin
             ref={rectRef}
-            className="ll-sky sc-fx-win sc-fx-rect"
+            hue={CATEGORY_HUE.fx}
+            y="100%"
+            className="sc-fx-win sc-fx-rect"
             data-demo="fx-rect"
             style={{ visibility: shown ? 'visible' : 'hidden' }}
           >
             <i className="ll-edge" />
             <span>对着这个矩形（汇聚、消散时它藏起来，等星尘落完再回来）</span>
-          </div>
+          </LitWin>
         </div>
       </Stage>
     </Group>

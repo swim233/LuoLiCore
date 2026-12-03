@@ -168,13 +168,13 @@ export function SampleBlock() {
   return (
     <Block id="fm-sample">
       <div className="sc-fm-two">
-        <Stage kind="sky">
+        <Stage kind="lit">
           <div className="sc-fm-win">
             <p className="sc-fm-win-title">竖排</p>
             <SettingsForm />
           </div>
         </Stage>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <div className="sc-fm-win">
             <p className="sc-fm-win-title">横排</p>
             <SettingsForm layout="row" />

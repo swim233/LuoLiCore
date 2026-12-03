@@ -98,7 +98,7 @@ export function GlideBlock() {
           先把鼠标停在一行上，再点按钮：高亮马上淡掉，鼠标再动、那一行停稳了才出来（点了 {n} 次）
         </span>
       </div>
-      <Stage kind="sky">
+      <Stage kind="lit">
         <div className="sc-pill-row" style={{ alignItems: 'flex-start' }}>
           <Rows />
           <Menu />

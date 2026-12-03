@@ -14,10 +14,12 @@ import {
   PopoverDescription,
   PopoverTitle,
 } from '../../../src/overlay';
+import { LitDot, LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
+import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../controls/shared';
 
-/* 「在窗口里」一块：夜空窗口（overflow: hidden，带 transform），里面的菜单和弹出框（都用库的下拉钮，长开）用 container 留在窗口里 */
+/* 「在窗口里」一块：光面的窗口（overflow: hidden，带 transform），里面的菜单和弹出框（都用库的下拉钮，长开）用 container 留在窗口里 */
 const CONVS = ['星空观测站', '周末打球', '读书会', '推荐几部科幻小说', '周一的例会', '旅行计划'];
 
 function Win({ name, height }: { name: string; height: number }) {
@@ -26,15 +28,21 @@ function Win({ name, height }: { name: string; height: number }) {
   const [moved, setMoved] = useState(false);
   return (
     <div className="sc-ov-wincell">
-      <div
-        className="sc-ov-win ll-sky"
+      <LitWin
         ref={setWin}
+        hue={CATEGORY_HUE.overlay}
+        y="100%"
+        scale={1.1}
+        className="sc-ov-win"
         data-demo={name}
         data-moved={moved ? '' : undefined}
         style={{ height }}
       >
         <div className="sc-ov-win-bar">
-          <b>窗口标题</b>
+          <b>
+            <LitDot />
+            窗口标题
+          </b>
           <Menu>
             <MenuButton
               kind="slot"
@@ -71,8 +79,7 @@ function Win({ name, height }: { name: string; height: number }) {
             <p key={i}>窗口里的内容：第 {i + 1} 行</p>
           ))}
         </div>
-        <i className="ll-sky-vig" aria-hidden="true" />
-      </div>
+      </LitWin>
       <div className="sc-ov-actions-left">
         <Button size="sm" onClick={() => setMoved(!moved)} data-win-move={name}>
           移动窗口

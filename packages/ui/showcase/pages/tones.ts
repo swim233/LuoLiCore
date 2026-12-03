@@ -1,6 +1,6 @@
 import type { PresetDot } from './types';
 
-/* 色调的两样东西，标签、数字徽标、状态点、转圈几页共用：预设按钮前面的小圆点，舞台中间那团聚光。
+/* 色调的两样东西，标签、数字徽标、状态点、转圈几页共用：预设按钮前面的小圆点，舞台里光的颜色（页面定义里的 spot）。
    键是调节里的选项值（default 是不写 tone 的样子）；每页只取自己有的那几个 */
 const DOTS: Readonly<Record<string, PresetDot>> = {
   default: 'var(--ll-fg-dim)',
@@ -35,7 +35,7 @@ export function toneDots<K extends string>(
 ): Record<K, PresetDot> {
   return Object.fromEntries(keys.map((k) => [k, overrides[k] ?? DOTS[k]!])) as Record<K, PresetDot>;
 }
-/** 聚光的颜色：这个色调的 */
+/** 舞台里光的颜色（spot）：这个色调的 */
 export function toneSpot(key: string): string {
   return SPOTS[key] ?? SPOTS.default!;
 }

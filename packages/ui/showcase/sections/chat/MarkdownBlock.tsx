@@ -15,7 +15,7 @@ export function MarkdownBlock() {
         给；不放就不高亮「提到」，别的高亮照常）。
       </p>
       <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'], username: 'luoli_bot' }}>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <div className="sc-chat-list" data-demo="chat-md">
             <div className="sc-chat-col">
               <ChatBubble

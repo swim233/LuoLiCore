@@ -44,7 +44,7 @@ export interface StateCell {
 export function StateGrid({
   name,
   cells,
-  kind = 'sky',
+  kind = 'lit',
 }: {
   name: string;
   cells: readonly StateCell[];
@@ -81,7 +81,7 @@ export function SizeRows({
   withButton?: boolean;
 }) {
   return (
-    <Stage kind="sky">
+    <Stage kind="lit">
       <div className="sc-fm-sizes" data-demo={name}>
         {SIZES.map(([size, label]) => (
           <div className="sc-fm-size-row" key={size} data-size-row={size}>

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../src/controls';
 import { edgeRun, fx } from '../../src/fx';
+import { LitWin } from '../components/LitWin';
+import { CATEGORY_HUE } from '../lib/stage-lit';
 import { definePage, methodsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 星尘的页面定义：点了才有，所以交给用户玩，没有自动演示。
    舞台里点任意位置迸发；「汇聚」把一个窗口从星点聚出来，「消散」把它散成星点。
-   星尘画在整屏的那张画布上（App 里的 .sc-fx），不在舞台里，所以舞台不放大 */
+   星尘画在整屏的那张画布上（App 里的 .sc-fx），不在舞台里，所以舞台不放大。
+   舞台里的窗口是光面的窗口（LitWin），所以舞台只留暗的底（plain） */
 
 const controls = [
   { key: 'n', label: '粒子数', kind: 'slider', min: 6, max: 90, step: 2, init: 40 },
@@ -52,14 +55,16 @@ function DustStage({ v }: { v: DustValues }) {
         fx.burst(e.clientX, e.clientY, { n: v.n, speed: v.speed });
       }}
     >
-      <div
+      <LitWin
         ref={rectRef}
-        className="ll-sky sc-fx-win sc-fx-rect"
+        hue={CATEGORY_HUE.fx}
+        y="100%"
+        className="sc-fx-win sc-fx-rect"
         style={{ visibility: shown ? 'visible' : 'hidden' }}
       >
         <i className="ll-edge" />
         <span>点击任意位置迸发</span>
-      </div>
+      </LitWin>
       <div className="sp-dust-btns">
         <Button
           variant="glass"
@@ -92,6 +97,7 @@ function DustStage({ v }: { v: DustValues }) {
 export const dustPage = definePage({
   zoom: 1,
   controls,
+  plain: true,
   related: ['sky'],
   Stage: DustStage,
   imports: () => `import { fx } from '@luoli/ui/fx';`,

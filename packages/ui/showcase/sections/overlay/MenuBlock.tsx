@@ -286,7 +286,7 @@ export function MenuBlock() {
         <Bound />
       </Stage>
       <h4 className="sc-h4">状态</h4>
-      <Stage kind="sky">
+      <Stage kind="lit">
         <div className="sc-ov-row-demo">
           <div className="sc-ov-cell">
             <span className="sc-ov-cap">键盘</span>

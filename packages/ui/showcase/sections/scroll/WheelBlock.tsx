@@ -41,7 +41,7 @@ export function WheelBlock() {
         />
         <span className="sc-stage-tag">关掉就是浏览器原生的滚动（整个展示页都跟着变）</span>
       </div>
-      <Stage kind="sky">
+      <Stage kind="lit">
         <div className="sc-pill-row" style={{ alignItems: 'flex-start' }}>
           <div className="sc-scr-box ll-scrollbar" data-demo="wheel-box-contain" tabIndex={0}>
             <b>

@@ -5,8 +5,8 @@ import type { StageKind } from '../../components/Stage';
 
 /* 「基础控件」这一类各块共用的零件 */
 
-/** 摆在舞台上的东西垫哪种底：页首的「舞台的底」选的 */
-export const StageCtx = createContext<StageKind>('sky');
+/** 摆在舞台上的东西垫哪种底（页面底、光面）：页首的「舞台的底」选的 */
+export const StageCtx = createContext<StageKind>('lit');
 export const useStageKind = () => useContext(StageCtx);
 
 /** 每个控件一块：里面的内容。块的标题页首已经有了，基础控件、表单、浮层这几类的块不写 title、sub；

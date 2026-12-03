@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { useMotionOn } from '../../src/motion';
-import { ENTRIES } from '../entries';
+import { ENTRIES, categoryOf } from '../entries';
 import { copyBody } from '../lib/demo';
 import { useZoom } from '../lib/prefs';
 import type { PageDef, Values } from '../pages/types';
@@ -49,6 +49,7 @@ export function Preview({ id, page, state }: { id: string; page: PageDef; state:
         <div className="sp-col-main">
           <DemoStage
             page={page}
+            category={categoryOf(ENTRIES.find((e) => e.id === id)!).id}
             values={state.values}
             boxRef={box}
             run={state.run}

@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Pane, VirtualLog } from '../../../src/scroll';
 import type { LogItem, ScrollState } from '../../../src/scroll';
 import { Button, Seg } from '../../../src/controls';
+import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
+import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../controls/shared';
 
 /* 「长列表」一块：能加条目、贴底时上推、往上翻着时不被拉回、滚到底、停在某一条、顶上补条目后位置不动 */
@@ -86,7 +88,7 @@ export function LogBlock() {
         </span>
       </div>
       <Stage kind="page">
-        <div className="sc-scr-win ll-sky" data-demo="log-window">
+        <LitWin hue={CATEGORY_HUE.scroll} scale={1.1} className="sc-scr-win" data-demo="log-window">
           <div className="sc-scr-title">时间线</div>
           <Pane
             top={<div className="sc-scr-bar">浮着的一行</div>}
@@ -104,8 +106,7 @@ export function LogBlock() {
               }
             />
           </Pane>
-          <i className="ll-sky-vig" aria-hidden="true" style={{ zIndex: 3 }} />
-        </div>
+        </LitWin>
       </Stage>
     </Group>
   );

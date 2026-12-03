@@ -189,10 +189,12 @@ describe('弹出框的用法', () => {
 
 describe('在窗口里的用法', () => {
   const base: InWindowValues = { which: 'menu', height: 260, open: false };
-  it('窗口用 ref 接住，传给浮层的 container；窗口是夜空窗口', () => {
+  it('窗口用 ref 接住，传给浮层的 container；窗口是光面，里面放光和细线', () => {
     const usage = inWindowUsage(base);
     expect(usage).toContain('useRef<HTMLDivElement>(null)');
-    expect(usage).toContain('className="ll-sky"');
+    expect(usage).toContain('className="ll-lit"');
+    expect(usage).toContain('<LitLayers />');
+    expect(usage).toContain('<i className="ll-lit-line" />');
     expect(usage).toContain('ref={win}');
     expect(usage).toContain('container={win}');
   });

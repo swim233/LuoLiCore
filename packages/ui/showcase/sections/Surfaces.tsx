@@ -10,7 +10,7 @@ import { useSkyCheck } from '../lib/sky-check';
 import { Group } from './controls/shared';
 
 /* 「面」页：四种面（玻璃面板、半透明面板、夜空窗口的底、光面），主要是 CSS：前三种直接写类名；光面是类名加两层（库的 LitLayers）。
-   玻璃要垫在有东西的底上才看得出模糊，所以摆在夜空窗口（带星点）上；光面自己有底，摆在页面底上。 */
+   玻璃要垫在有东西的底上才看得出模糊，所以摆在光面上（面板里玻璃面板、半透明面板也都落在光面窗口里）；光面自己有底，摆在页面底上。 */
 
 const INDEX: readonly (readonly [string, string])[] = [
   ['surf-glass', '玻璃面板'],
@@ -24,7 +24,7 @@ const SAMPLE = '一块面：圆角、底、边光都由类名给。';
 function GlassBlock() {
   return (
     <Group id="surf-glass" title="玻璃面板" sub=".ll-glass">
-      <Stage kind="sky">
+      <Stage kind="lit">
         <div
           className="sc-pill-row"
           style={{ alignItems: 'flex-start', minHeight: 110 }}
@@ -54,7 +54,7 @@ function GlassBlock() {
 function InsetBlock() {
   return (
     <Group id="surf-inset" title="半透明面板" sub=".ll-inset">
-      <Stage kind="sky">
+      <Stage kind="lit">
         <div className="sc-pill-row" style={{ alignItems: 'flex-start' }} data-demo="inset">
           <div
             className="ll-inset"

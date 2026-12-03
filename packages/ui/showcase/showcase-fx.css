@@ -1,5 +1,5 @@
 /* 展示页「特效」一节的版面。不在层里，所以能盖过库的样式（和面板的做法一样）。
-   窗口（.ll-sky）要有定位（里面的流光 .ll-edge 是铺满窗口的绝对定位） */
+   窗口（.ll-lit）要有定位（里面的流光 .ll-edge 是铺满窗口的绝对定位） */
 .sc-fx-ctl {
   align-items: center;
   margin: var(--ll-space-12) 0;

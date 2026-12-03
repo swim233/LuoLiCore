@@ -2,13 +2,6 @@
    颜色走 shell.css 里的 --sh-*，被展示的东西用库自己的变量和字体（舞台里、调节的格子里的控件都是库的）。
    版面不看视口、看所在的容器（@container）：缩放（--sc-zoom）作用在 .sc-body 上，同一个视口在 125% 下页面其实窄了，视口的媒体查询量不出来 */
 
-/* 聚光的颜色：登记成颜色以后，换页面定义算出的新颜色时才有过渡 */
-@property --sp-spot {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: rgba(138, 156, 240, 0.3);
-}
-
 .sp-blurb {
   max-width: 60ch;
   margin: 12px 0 0;
@@ -65,23 +58,25 @@
   position: relative;
   container: sp-stage / inline-size;
 }
+/* 舞台是一张放大的光面（DemoStage.tsx：.ll-lit 加 LitLayers 加盖在上面的细线），光的颜色、大小、亮度写在舞台上的 --ll-lit-*。
+   光是 .ll-lit-glow（z-index -1，在舞台自己的层叠上下文里），组件那一层（.sp-zoom，z-index 1）在它上面，细线（.ll-lit-line）盖在最上面 */
 .sp-stage {
   position: relative;
   display: grid;
   place-items: center;
   height: var(--sp-stage-h, 400px);
-  border-radius: 20px;
-  transition: --sp-spot 0.7s;
+  /* 换颜色的过渡（换预设、色调时光的颜色跟着变）：和面板里部件色换色一样 0.9 秒；动画关着时直接换 */
+  transition: --ll-lit-hue 0.9s ease;
 }
-.sp-spot {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 560px;
-  height: 380px;
-  translate: -50% -50%;
-  background: radial-gradient(closest-side, var(--sp-spot), transparent);
-  pointer-events: none;
+.still .sp-stage {
+  transition: none;
+}
+.sp-stage > .ll-lit-line {
+  z-index: 2;
+}
+/* 舞台里摆的东西自己是光面（页面定义写 plain：「在窗口里」「星尘」）：舞台只留暗的底，不放光 */
+.sp-stage.sp-plain {
+  background: var(--sh-stage-plain);
 }
 /* 舞台里的组件放大摆在中间；舞台窄了（窄屏、窄的容器）放大的倍数分两档收一收，免得顶出去 */
 .sp-zoom {
@@ -768,7 +763,7 @@
   gap: 14px;
 }
 
-/* 「在窗口里」页的舞台：一个夜空窗口，宽度不超过舞台宽（窗口的样子是 showcase.css 里的 .sc-ov-win） */
+/* 「在窗口里」页的舞台：一个光面的窗口，宽度不超过舞台宽（窗口的样子是 showcase.css 里的 .sc-ov-win） */
 .sp-ovl-win {
   width: min(480px, var(--sp-fit));
 }

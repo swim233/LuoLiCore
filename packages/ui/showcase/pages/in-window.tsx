@@ -9,12 +9,14 @@ import {
   PopoverContent,
   PopoverDescription,
 } from '../../src/overlay';
+import { LitDot, LitWin } from '../components/LitWin';
+import { CATEGORY_HUE } from '../lib/stage-lit';
 import { jsx, jsxOpen } from './jsx';
 import { definePage } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 「在窗口里」的页面定义：没有单个组件，没有属性表。浮层（菜单、弹出框）默认挂在 <body> 上，给 container 一个元素就留在那里面：被窗口裁掉、糊开的是窗口里面的东西、
-   窗口被复制或挪动时跟着走。舞台里是一个夜空窗口（overflow: hidden），标题栏里一个下拉钮，浮层的 container 指到这个窗口；窗口矮了，浮层限高、里面滚、不伸出窗口。
+   窗口被复制或挪动时跟着走。舞台里是一个光面的窗口（overflow: hidden；舞台自己只留暗的底，plain），标题栏里一个下拉钮，浮层的 container 指到这个窗口；窗口矮了，浮层限高、里面滚、不伸出窗口。
    舞台里按原大小摆，窗口的高度能调。「展开」是受控的 open，是演示和舞台之间传的状态（hidden）。
    自动演示：轮着打开菜单、弹出框，再把窗口压矮打开菜单；规矩照下拉选择页（popup、restore）。 */
 
@@ -43,14 +45,15 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type InWindowValues = ValuesOf<typeof controls>;
 
-/** 用法的几行：窗口的元素用 ref 接住，传给浮层的 container；窗口是夜空窗口（ll-sky） */
+/** 用法的几行：窗口的元素用 ref 接住，传给浮层的 container；窗口是光面（ll-lit，里面放光和细线） */
 export function inWindowUsage(v: InWindowValues): string {
   const menu = v.which === 'menu';
   return [
     'const win =',
     '  useRef<HTMLDivElement>(null);',
     '',
-    ...jsxOpen('div', ['className="ll-sky"', 'ref={win}']),
+    ...jsxOpen('div', ['className="ll-lit"', 'ref={win}']),
+    '  <LitLayers />',
     menu ? '  <Menu>' : '  <Popover>',
     ...jsxOpen(menu ? 'MenuButton' : 'PopoverButton', menu ? ['kind="slot"'] : [], 4),
     menu ? '      星空观测站' : '      3 个任务',
@@ -65,6 +68,7 @@ export function inWindowUsage(v: InWindowValues): string {
         ]),
     menu ? '    </MenuContent>' : '    </PopoverContent>',
     menu ? '  </Menu>' : '  </Popover>',
+    '  <i className="ll-lit-line" />',
     '</div>',
   ].join('\n');
 }
@@ -72,6 +76,7 @@ export function inWindowUsage(v: InWindowValues): string {
 export const inWindowPage = definePage({
   zoom: 1,
   controls,
+  plain: true,
   stageHeight: 420,
   blurb: '浮层留在所在的窗口内',
   preset: 'which',
@@ -92,13 +97,23 @@ export const inWindowPage = definePage({
     { wait: 800, to: 'away', set: { height: 260 } },
   ],
   Stage: ({ v, set }) => {
-    /* 浮层画在窗口里面（container）：窗口是夜空窗口，overflow: hidden，浮层被它裁掉 */
+    /* 浮层画在窗口里面（container）：窗口是光面的窗口，overflow: hidden，浮层被它裁掉 */
     const win = useRef<HTMLDivElement>(null);
     return (
       <div className="sp-ovl-win">
-        <div className="sc-ov-win ll-sky" ref={win} style={{ height: v.height }}>
+        <LitWin
+          ref={win}
+          hue={CATEGORY_HUE.overlay}
+          y="100%"
+          scale={1.1}
+          className="sc-ov-win"
+          style={{ height: v.height }}
+        >
           <div className="sc-ov-win-bar">
-            <b>窗口标题</b>
+            <b>
+              <LitDot />
+              窗口标题
+            </b>
             {v.which === 'menu' ? (
               <Menu open={v.open} onOpenChange={(open) => set({ open })}>
                 <MenuButton kind="slot">星空观测站</MenuButton>
@@ -121,8 +136,7 @@ export const inWindowPage = definePage({
               <p key={i}>窗口里的内容：第 {i + 1} 行</p>
             ))}
           </div>
-          <i className="ll-sky-vig" aria-hidden="true" />
-        </div>
+        </LitWin>
       </div>
     );
   },
@@ -135,6 +149,7 @@ export const inWindowPage = definePage({
       v.which === 'menu' ? '  MenuContent,' : '  PopoverContent,',
       v.which === 'menu' ? '  MenuItem,' : '  PopoverDescription,',
       `} from '@luoli/ui/overlay';`,
+      `import { LitLayers } from '@luoli/ui/lit';`,
     ].join('\n'),
   usage: inWindowUsage,
 });

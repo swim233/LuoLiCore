@@ -31,7 +31,7 @@ export function RoleBlock() {
         ），后面要有画面才看得出毛玻璃；新消息出现时放一下出现动画（<code>isNew</code>）。
       </p>
       <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'], username: 'luoli_bot' }}>
-        <Stage kind="sky">
+        <Stage kind="lit">
           <div className="sc-chat-grid" data-demo="chat-roles">
             <span />
             {SIDES.map((s) => (
@@ -74,7 +74,7 @@ export function RoleBlock() {
         )}
       </div>
       {added.length > 0 && (
-        <Stage kind="sky">
+        <Stage kind="lit">
           <div className="sc-chat-col sc-chat-wide" data-demo="chat-added">
             {added.map((n) => (
               <ChatBubble

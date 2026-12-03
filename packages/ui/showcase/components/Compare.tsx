@@ -4,12 +4,12 @@ import { Seg } from './Seg';
 import { Stage } from './Stage';
 import type { StageKind } from './Stage';
 
-/* 对比块：左边「现在」、右边「归并后」，各自一个舞台，舞台的底可以选页面底或夜空窗口的底，下面一行说明。
+/* 对比块：左边「现在」、右边「归并后」，各自一个舞台，舞台的底可以选页面底或光面，下面一行说明。
    以后各批控件都用它新旧对照给用户看（第 4 步起）。两种看法，右上角的「看法」可以切（mode 是一开始的，默认并排）：
    - 并排：左右各一个舞台（现在的样子）；
    - 原地切换：只有一个舞台，上面一个「现在 / 归并后」的分段选择，点一下在同一个位置换内容（不做过渡，直接换，
      差得少的（半号字只差 0.5px）并排看不出来，原地换才看得出）；键盘左右键也能换。
-   stage 是舞台一开始的底（page 页面底 / sky 夜空窗口的底），右上角的切换可以改 */
+   stage 是舞台一开始的底（page 页面底 / lit 光面），右上角的切换可以改 */
 export type CompareMode = 'side' | 'switch';
 type View = 'now' | 'merged';
 
@@ -21,7 +21,7 @@ export function Compare({
   nowLabel = '现在',
   mergedLabel = '归并后',
   note,
-  stage = 'sky',
+  stage = 'lit',
   mode: initialMode = 'side',
   className = '',
 }: {
@@ -67,7 +67,7 @@ export function Compare({
             value={kind}
             items={[
               ['page', '页面底'],
-              ['sky', '夜空窗口'],
+              ['lit', '光面'],
             ]}
             onPick={setKind}
           />

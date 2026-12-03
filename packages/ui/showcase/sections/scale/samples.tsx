@@ -1,8 +1,43 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { LitWin } from '../../components/LitWin';
+import { CATEGORY_HUE } from '../../lib/stage-lit';
 
 /* 对比块里「面板里真实用到这个值的东西」的样子：照面板里那个元素的样式画（尺寸、底、内边距、圆角都是面板现在的写法，
    只有被对比的那一个值由参数传进来）。只是示意的图，不是库的组件；类名都在 showcase.css 的「刻度的例子」一段。
-   data-probe 是被对比的那个元素，QA 用它读计算值（border-radius、gap、padding） */
+   data-probe 是被对比的那个元素，QA 用它读计算值（border-radius、gap、padding）。
+   胶囊的底是光面（面板里的胶囊就是）：圆心离左端 40px、竖直居中，光缩到 0.28 倍，不挪（样式里把挪动关掉），颜色取这个部件的（CATEGORY_HUE：此刻、设置、任务）；
+   光面不改尺寸（光、抖动、细线都是绝对定位的，不占版面） */
+
+/** 光面的胶囊（data-shape="pill"）：不入场、不挪；版面由传进来的类写 */
+function Capsule({
+  className,
+  hue,
+  style,
+  children,
+  ...rest
+}: {
+  className: string;
+  hue: string;
+  style?: CSSProperties;
+  children: ReactNode;
+  'data-probe'?: string;
+}) {
+  return (
+    <LitWin
+      {...rest}
+      hue={hue}
+      x="40px"
+      y="50%"
+      scale={0.28}
+      hover={false}
+      className={className}
+      style={style}
+      data-shape="pill"
+    >
+      {children}
+    </LitWin>
+  );
+}
 
 /* ---------- 圆角 ---------- */
 
@@ -22,8 +57,12 @@ export function TraySample({ radius }: { radius: string }) {
   return (
     <div className="sc-s-tray" style={{ borderRadius: radius }} data-probe="">
       <span className="sc-s-tray-label">收纳盒</span>
-      <span className="sc-s-minicap">设置</span>
-      <span className="sc-s-minicap">任务</span>
+      <Capsule className="sc-s-minicap" hue={CATEGORY_HUE.forms}>
+        设置
+      </Capsule>
+      <Capsule className="sc-s-minicap" hue={CATEGORY_HUE.chat}>
+        任务
+      </Capsule>
     </div>
   );
 }
@@ -60,11 +99,16 @@ export function SmallSample({ radius }: { radius: string }) {
 /** 胶囊（.cap，收起来的部件）：右边的内边距 */
 export function CapSample({ right }: { right: string }) {
   return (
-    <div className="sc-s-cap" style={{ paddingRight: right }} data-probe="">
+    <Capsule
+      className="sc-s-cap"
+      hue={CATEGORY_HUE.controls}
+      style={{ paddingRight: right }}
+      data-probe=""
+    >
       <span className="sc-s-cap-icon" />
       <b>此刻</b>
       <span className="sc-dim">空闲</span>
-    </div>
+    </Capsule>
   );
 }
 

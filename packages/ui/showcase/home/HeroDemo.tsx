@@ -6,10 +6,11 @@ import { Slider } from '../../src/forms';
 import { fx } from '../../src/fx';
 import { useMotionOn } from '../../src/motion';
 import { centerInViewport, heroCode, revealStep } from '../lib/home';
+import { LitWin } from '../components/LitWin';
 import { CodeLines } from '../shell/CodeBlock';
 import { ASKS, REPLIES } from './data';
 
-/* 首页的活的演示：夜空窗口的底、两团慢慢漂的色团，三样东西浮在上面：
+/* 首页的活的演示：光面的底，三样东西浮在上面：
    - 对话：小明的一句问话和洛璃逐字输出的回复（两个真的气泡）。三组问答循环：每 TICK_MS 毫秒到一截字，
      到齐以后光标停一会儿、从光标那里迸一次星尘，再过一会儿换下一组；
    - 代码卡片：这个气泡的用法代码，跟着下面两项变；
@@ -17,7 +18,7 @@ import { ASKS, REPLIES } from './data';
      「毛玻璃」那一行是 <label>（点标题等于点开关）；分段选择、滑块自己带名称（aria-label），它们的行不用 <label>：
      <label> 会把里面第一个能标注的东西（分段里的「左」钮）的名称变成标题，点标题还会点到那个钮上
    循环一直播，鼠标移进去不停（调节卡片就是让人边播边调的）；不碰键盘焦点。
-   动画关着时不循环：直接显示第一组问答、回复是完整的，色团不漂、卡片不浮、不迸星尘（后两样在样式里只给 .motion 下的写），
+   动画关着时不循环：直接显示第一组问答、回复是完整的，光不挪（库的 still.css）、卡片不浮、不迸星尘（后两样在样式里只给 .motion 下的写），
    调节照样能用；动画重新打开从第一组重新播。离开首页时这个组件卸载，定时器随之全部停掉 */
 const TICK_MS = 190;
 /** 光标在最后一个字后面停多久（毫秒），再淡出 */
@@ -25,6 +26,8 @@ const LINGER_MS = 1800;
 /** 一组播完以后停多久（毫秒）再换下一组 */
 const HOLD_MS = 4600;
 const TIME = '21:38';
+/** 底的光的颜色：对话部件的（面板里对话的光面也是这个紫） */
+const HERO_HUE = '#a78bfa';
 
 export function HeroDemo() {
   const motion = useMotionOn();
@@ -66,10 +69,16 @@ export function HeroDemo() {
     };
   }, [round, full, motion]);
   const live = motion && streaming;
+  /* 底是光面（颜色取对话部件的，光从左下角漫进来），鼠标移进去入场；气泡的毛玻璃糊开的是这层光 */
   return (
-    <div className="sp-hero-demo ll-sky" data-hero-demo="">
-      <i className="sp-blob" data-b="1" aria-hidden="true" />
-      <i className="sp-blob" data-b="2" aria-hidden="true" />
+    <LitWin
+      hue={HERO_HUE}
+      y="100%"
+      scale={3}
+      bright={0.5}
+      className="sp-hero-demo"
+      data-hero-demo=""
+    >
       <div className="sp-float sp-hero-chat">
         <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'] }}>
           <div className="sc-chat-col">
@@ -151,7 +160,6 @@ export function HeroDemo() {
           />
         </div>
       </div>
-      <i className="ll-sky-vig" aria-hidden="true" />
-    </div>
+    </LitWin>
   );
 }
