@@ -27,8 +27,10 @@ import type {
   SettingsResponse,
   SettingsTestResponse,
 } from '../../server/types';
+import { devUi } from './demo-state';
 import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
+import { applyTodayPreset } from './today-preset';
 
 /* 模拟的洛璃服务：开发模式里「服务端」的数据都在这里，结构和接口返回的一样（ConversationRow、ApiMessage、ApiSegment、TodaySummary）。
    实现和真实的服务同一个 Api 接口，所以客户端取数据、翻页、标记已读走的是和正式构建同一份代码；
@@ -300,6 +302,10 @@ export class MockServer implements Api {
     });
     return row;
   }
+  /** 今日概况换了数据档位：按现在的档位把汇总推给客户端（卡片、胶囊、全屏跟着变） */
+  pushToday() {
+    this.fire(() => this.hooks!.today(this.todayNow()));
+  }
   addCall(row: NewCall) {
     this.calls.push(
       Object.assign({ id: this.calls.length + 1, purpose: 'reply', model: '' }, row) as ModelCall,
@@ -544,6 +550,8 @@ export class MockServer implements Api {
       cache = 0,
       output = 0;
     const per = new Map<string, number>();
+    // 每个钟点的回复数，按浏览器本地的钟点分（模拟里浏览器的时区就是「服务器」的时区）
+    const hours = Array.from({ length: 24 }, () => 0);
     for (const c of this.calls) {
       if (Date.parse(c.started_at) < t0) continue;
       input += c.input_tokens || 0;
@@ -553,12 +561,14 @@ export class MockServer implements Api {
       if (c.outcome === 'completed') {
         replies++;
         per.set(c.conversation_id, (per.get(c.conversation_id) || 0) + 1);
+        const hour = new Date(c.started_at).getHours();
+        hours[hour] = (hours[hour] ?? 0) + 1;
       }
       if (c.outcome === 'failed') failed++;
     }
     const d = new Date(t0);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return {
+    const actual: TodaySummary = {
       date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       since: d.toISOString(),
@@ -574,7 +584,10 @@ export class MockServer implements Api {
           return { id, title: c.title ?? defaultTitle(c.kind), replies: n };
         })
         .sort((a, b) => b.replies - a.replies),
+      hours,
     };
+    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每小时的回复数和回复数用档位的，「实际」原样
+    return applyTodayPreset(actual, devUi.get().today);
   }
 
   async conversations() {

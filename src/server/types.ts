@@ -267,6 +267,12 @@ export type TodaySummary = {
   outputTokens: number;
   /** 各会话今天的回复数（口径同 replies），多的在前；没有回复的会话不列 */
   conversations: Array<{ id: string; title?: string; replies: number }>;
+  /**
+   * 今天每个钟点的回复数（口径同 replies），固定 24 项：第 h 项是开始时刻在服务器时区的钟面小时为 h
+   * 的回复数，各项之和等于 replies。夏令时结束、钟面小时出现两次的那一天，两段并进同一项；
+   * 夏令时开始时被跳过的那一小时是 0
+   */
+  hours: number[];
 };
 
 // ─── 此刻：进行中的回复 ─────────────────────────────────────────────────

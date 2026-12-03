@@ -1,12 +1,13 @@
 import { memo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
-import { Badge, RowButton } from '@luoli/ui/controls';
+import { Badge, Empty, RowButton } from '@luoli/ui/controls';
 import { DUR_VANISH, EASE_OUT } from '@luoli/ui/easing';
 import { motionOn as motionNow, useMotionOn } from '@luoli/ui/motion';
 import { morphStore } from '../../shell/morph';
 import { fmtShort } from '../../lib/util';
 import { db } from '../../model/db';
+import type { LinkPhase } from '../../model/link';
 import { status } from '../../model/status';
 import { useAssistantName } from '../../model/who';
 import { useGlide } from '@luoli/ui/scroll';
@@ -28,15 +29,32 @@ export const KIND_LABEL: Record<ConvKind, string> = {
   other: '其他',
 };
 
+/** 列表没有内容时显示什么：加载中、连不上服务、确实没有会话 */
+export function emptyOf(phase: LinkPhase) {
+  if (phase === 'loading') return <Empty title="加载中…" />;
+  if (phase === 'down') return <Empty title="与核心服务的连接中断">自动重连中</Empty>;
+  return <Empty title="还没有会话">群里有人发言后，会话会出现在这里</Empty>;
+}
+
+/** 会话右边那一格写什么：正在回复、出错时是「回复中…」「出错」（tone 说是哪种），别的是最后一条消息的时间 */
+export function sideOf(conv: Conversation): { text: string; tone?: 'run' | 'err' } {
+  const st = status.conv.get(conv.id);
+  if (st)
+    return st.state === 'error' ? { text: '出错', tone: 'err' } : { text: '回复中…', tone: 'run' };
+  return { text: fmtShort(Date.parse(conv.lastAt)) };
+}
+
 const ConvRow = memo(function ConvRow({
   conv,
   selected,
   rev,
+  dim,
   onPick,
 }: {
   conv: Conversation;
   selected?: boolean;
   rev: number;
+  dim?: boolean;
   onPick: (id: string) => void;
 }) {
   void rev;
@@ -44,10 +62,10 @@ const ConvRow = memo(function ConvRow({
   const n = conv.unread;
   const last = db.previewOf(conv) || '还没有消息';
   const st = status.conv.get(conv.id);
-  const time = st ? (st.state === 'error' ? '出错' : '回复中…') : fmtShort(Date.parse(conv.lastAt));
+  const { text: time } = sideOf(conv);
   return (
     <RowButton
-      className={'conv-item' + (n > 0 ? ' has-new' : '')}
+      className={'conv-item' + (n > 0 ? ' has-new' : '') + (dim ? ' w-q' : '')}
       selected={selected}
       aria-label={`${conv.title}，${n ? n + ' 条新消息，' : ''}${last}`}
       onClick={() => onPick(conv.id)}
@@ -115,6 +133,7 @@ export function ConvList({
   rev,
   label,
   empty,
+  dim,
 }: {
   convs: Conversation[];
   selectedId?: string | null;
@@ -122,6 +141,8 @@ export function ConvList({
   rev: number;
   label: string;
   empty?: React.ReactNode;
+  /** 桌面卡片里：行平时暗一点，卡片入场时变亮（外壳的 .w-q） */
+  dim?: boolean;
 }) {
   const motionOn = useMotionOn();
   const layoutOn = useLayoutAfterMorph(motionOn);
@@ -166,6 +187,7 @@ export function ConvList({
               conv={c}
               selected={selectedId === undefined ? undefined : c.id === selectedId}
               rev={rev}
+              dim={dim}
               onPick={onPick}
             />
           </motion.div>
@@ -175,10 +197,12 @@ export function ConvList({
     </div>
   );
 }
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，金色底和外圈淡出） */
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，金色底和外圈淡出）；桌面卡片里的格子、小形态的三行也一样（SessionsCard.tsx 的 data-conv） */
 export function lightUp(convId: string) {
   if (!motionNow()) return;
-  for (const b of document.querySelectorAll(`.li-wrap[data-id="${convId}"] > .conv-item`)) {
+  for (const b of document.querySelectorAll(
+    `.li-wrap[data-id="${convId}"] > .conv-item, .sc-lit[data-conv="${convId}"]`,
+  )) {
     b.classList.remove('is-lit');
     void (b as HTMLElement).offsetWidth;
     b.classList.add('is-lit');

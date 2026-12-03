@@ -184,8 +184,10 @@ export function tasksThumb(now = Date.now()): string {
   const tail = bad ? ` · ${bad} 个执行失败` : '';
   const next = list[0].nextDueAt ? Date.parse(list[0].nextDueAt) : 0;
   if (!next) return `当前有 ${list.length} 个任务${tail}`;
-  const tz = serverZone();
-  const when =
-    daysFromToday(next, tz, now) === 0 ? fmtClockIn(next, tz) : fmtDateTime(next, tz, now);
-  return `当前有 ${list.length} 个任务 · 下一个 ${when}${tail}`;
+  return `当前有 ${list.length} 个任务 · 下一个 ${dueClockText(next, serverZone(), now)}${tail}`;
+}
+
+/** 触发的钟点：今天只写钟点（「09:00」），别的天带上日期（「12-17 21:00」）；胶囊、任务卡片用 */
+export function dueClockText(ms: number, tz = serverZone(), now = Date.now()): string {
+  return daysFromToday(ms, tz, now) === 0 ? fmtClockIn(ms, tz) : fmtDateTime(ms, tz, now);
 }

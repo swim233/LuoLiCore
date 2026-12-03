@@ -25,39 +25,48 @@ afterEach(() => {
 
 describe('偏好的读写', () => {
   it('读得出改之前存下的偏好，拨过的动画开关交给组件库', async () => {
-    const p = await load({ hover: 'B', collapse: 5, autoNow: false, fps: true, motion: false });
-    expect(p.prefs.get()).toEqual({ hover: 'B', collapse: 5, autoNow: false, fps: true });
+    const p = await load({ collapse: 5, autoNow: false, fps: true, motion: false });
+    expect(p.prefs.get()).toEqual({ collapse: 5, autoNow: false, fps: true });
     expect(p.getMotionMode()).toBe('off');
     expect(p.motionOn()).toBe(false);
-    const q = await load({ hover: 'D', collapse: 30, autoNow: true, fps: false, motion: true });
+    const q = await load({ collapse: 30, autoNow: true, fps: false, motion: true });
     expect(q.getMotionMode()).toBe('on');
   });
 
   it('没存过动画开关时跟随系统', async () => {
-    const p = await load({ hover: 'C', collapse: 30, autoNow: true, fps: false });
+    const p = await load({ collapse: 30, autoNow: true, fps: false });
     expect(p.getMotionMode()).toBe('system');
     expect(p.motionOn()).toBe(true);
     const q = await load();
     expect(q.getMotionMode()).toBe('system');
-    expect(q.prefs.get()).toEqual({ hover: 'C', collapse: 30, autoNow: true, fps: false });
+    expect(q.prefs.get()).toEqual({ collapse: 30, autoNow: true, fps: false });
+  });
+
+  it('以前存过的悬停效果（hover）不报错，读的时候忽略，下次存时去掉', async () => {
+    const p = await load({ hover: 'D', collapse: 5, autoNow: true, fps: false });
+    expect(p.prefs.get()).toEqual({ collapse: 5, autoNow: true, fps: false });
+    p.setPrefs({ fps: true });
+    expect(p.saved()).toEqual({ collapse: 5, autoNow: true, fps: true });
+    const bad = await load({ hover: { x: 1 }, collapse: 'x', autoNow: 1, fps: 'y' });
+    expect(bad.prefs.get()).toEqual({ collapse: 30, autoNow: true, fps: false });
   });
 
   it('改别的偏好时照原来的格式存，没拨过动画开关就不存这一项', async () => {
     const p = await load();
     p.setPrefs({ fps: true });
-    expect(p.saved()).toEqual({ hover: 'C', collapse: 30, autoNow: true, fps: true });
+    expect(p.saved()).toEqual({ collapse: 30, autoNow: true, fps: true });
   });
 
   it('拨动画开关时改组件库的开关并存下来，下次打开还记得', async () => {
-    const p = await load({ hover: 'B', collapse: 5, autoNow: true, fps: false });
+    const p = await load({ collapse: 5, autoNow: true, fps: false });
     const fn = vi.fn();
     p.subscribeMotion(fn);
     p.chooseMotion(false);
     expect(p.motionOn()).toBe(false);
     expect(fn).toHaveBeenCalled();
     const saved = p.saved();
-    expect(saved).toEqual({ hover: 'B', collapse: 5, autoNow: true, fps: false, motion: false });
-    p.setPrefs({ hover: 'D' });
+    expect(saved).toEqual({ collapse: 5, autoNow: true, fps: false, motion: false });
+    p.setPrefs({ collapse: 30 });
     expect(p.saved().motion).toBe(false);
     const again = await load(p.saved());
     expect(again.motionOn()).toBe(false);

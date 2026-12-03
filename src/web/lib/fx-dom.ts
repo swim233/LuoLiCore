@@ -1,6 +1,6 @@
 import { edgeRun as run } from '@luoli/ui/fx';
 
-/* 边缘流光（库的 edgeRun）加外壳的一条判断，出错脉冲（面板自己的） */
+/* 边缘流光（库的 edgeRun）加外壳的一条判断，出错脉冲（面板自己的）。流光现在只有新增部件、「此刻」落回桌面和胶囊上有新消息时放 */
 /* 全屏打开期间（含进出的过渡）一律不放：全屏窗口上不要流光；桌面上的被暗层盖着，攒到退出后再放就成了迟到的流光 */
 export const edgeSkip = (host: Element) =>
   document.body.classList.contains('fs-open') || !!host.closest('#fs');

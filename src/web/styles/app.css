@@ -300,10 +300,10 @@ body::before {
   padding: 48px 0;
 }
 
-/* ---------- 部件：夜空窗口 ----------
-   .w 负责位置（FLIP 动画），.w-card 负责外观（悬停、倾斜、晃动）。
-   .w-card 里：内容（.w-body，窗格铺满整块）< 窗格的模糊（z 2）< 四周向内压暗的暗边和细线（.w-vig，z 3）< 窗格的浮层（z 4）
-   < 标题栏（.w-head，z 5，浮在最上面，没有底色和分隔线）< 整理模式的遮罩（z 6）< 悬停和流光（z 7）。
+/* ---------- 部件：光面（桌面）、夜空窗口（全屏） ----------
+   .w 负责位置（FLIP 动画），.w-card 负责外观（入场、晃动）。.w-card 是库的光面（.ll-lit），桌面上的和全屏窗口里的都是。
+   .w-card 里：光和抖动（库的 <LitLayers />，在内容下面）< 内容（.w-body，窗格铺满整块）< 窗格的模糊（z 2）< 四周的细线（.w-vig，z 3）< 窗格的浮层（z 4）
+   < 标题栏（.w-head，z 5，浮在最上面，没有底色和分隔线）< 整理模式的遮罩（z 6）< 流光（z 7）。
    .w-card 要 isolation: isolate，浮层的 z-index 才不会漏到全屏的暗层上面 */
 .w {
   position: relative;
@@ -339,26 +339,32 @@ body::before {
     transform 0.18s ease-out;
   transform-style: flat;
 }
+/* 光面的卡片：入场（见下面「卡片的入场」）退场时上移落回、外阴影收回，带一点回弹 */
+.w-card.ll-lit {
+  transition:
+    transform 0.6s var(--ll-lit-ease-out),
+    box-shadow 0.6s ease,
+    --ll-lit-hue 0.9s ease;
+}
+/* 激活的窗口（点过、焦点在里面）、「此刻」浮起、灵动岛：外阴影换成配光的颜色的（.w.is-active、.is-float、.is-island 只有桌面上的光面卡片会有，全屏窗口没有） */
 .w.is-active > .w-card {
   box-shadow:
-    var(--ll-sky-shadow),
-    0 0 26px color-mix(in srgb, var(--ll-accent) 9%, transparent);
+    var(--ll-lit-shadow),
+    0 0 32px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
 }
 .w.is-float > .w-card,
 .w.is-island > .w-card {
   box-shadow:
     0 30px 70px -18px rgba(0, 0, 0, 0.85),
-    0 0 34px color-mix(in srgb, var(--ll-accent) 16%, transparent);
+    0 0 34px color-mix(in srgb, var(--ll-lit-hue) 16%, transparent);
 }
-/* 四周的细线和向内压暗的暗边（库的 .ll-sky-vig 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层。「此刻」浮起时细线换成金色 */
+/* 四周的细线（库的 .ll-lit-line 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层。「此刻」浮起时细线换成金色 */
 .w-vig {
   z-index: 3;
 }
 .w.is-float .w-vig,
 .w.is-island .w-vig {
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 38%, transparent),
-    var(--ll-sky-vignette);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 38%, transparent);
 }
 /* 标题栏：直接写在窗口上，浮在内容上面（内容滚到它下面时在窗格的模糊里） */
 .w-head {
@@ -410,8 +416,163 @@ body::before {
   gap: 2px;
   flex: none;
 }
-/* 内容铺满整块：部件的视图（窗格，或几个窗格排成的栏）填满它 */
+/* 光面卡片的标题：一颗部件色的点（带一点光）加一行小字，后面是小字（次要的，见下面「卡片的入场」） */
+.w-card.ll-lit .w-head {
+  padding-left: 20px;
+}
+.w-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ll-lit-hue);
+  box-shadow: 0 0 10px var(--ll-lit-hue);
+}
+.w-card.ll-lit .w-title {
+  font-size: 12.5px;
+  color: var(--ll-fg-2);
+}
+
+/* ---------- 卡片的入场（光面的 .w-card[data-lit-in]，由 shell/lit.ts 加、去掉） ----------
+   入场：光涨开、细线换成部件色（库的 surfaces/lit.css），加上这里的：卡片上移 2 像素、外阴影换成更深的一层带部件色的光，
+   次要的内容变亮、多出来的内容淡入、右上角的按钮依次长出来。退场反过来：多出来的先退，卡片带一点回弹地落回去，光慢慢收回。
+   曲线用库的 --ll-lit-ease-in（入场）、--ll-lit-ease-out（退场，带回弹）。关动画时下面「动画关掉」一节里的规则把过渡去掉，状态直接到位。
+   给内容用的两个类（后面几步的各部件直接用）：
+   - .w-q 次要的：平时不透明度 0.74，入场到 1（0.45 秒，用 --i 错开，一项晚 45 毫秒，整体晚 60 毫秒）；
+   - .w-x 多出来的：平时没有（透明、往下偏 --dy，默认 8 像素；--dx 横向偏），入场淡入加上移（0.45 秒、0.65 秒，一项晚 55 毫秒，整体晚 140 毫秒），退场 0.2 秒。 */
+.w > .w-card[data-lit-in] {
+  transform: translateY(-2px);
+  box-shadow:
+    0 26px 54px rgba(0, 0, 0, 0.5),
+    0 0 44px color-mix(in srgb, var(--ll-lit-hue) 12%, transparent);
+  transition:
+    transform 0.6s var(--ll-lit-ease-in),
+    box-shadow 0.5s ease,
+    --ll-lit-hue 0.9s ease;
+}
+.w-q {
+  opacity: 0.74;
+  transition: opacity 0.5s ease;
+}
+.w-card[data-lit-in] .w-q {
+  opacity: 1;
+  transition: opacity 0.45s ease calc(var(--i, 0) * 45ms + 60ms);
+}
+.w-x {
+  opacity: 0;
+  transform: translate(var(--dx, 0px), var(--dy, 8px));
+  transition:
+    opacity 0.2s ease,
+    transform 0.28s ease;
+}
+.w-card[data-lit-in] .w-x {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.45s ease calc(var(--i, 0) * 55ms + 140ms),
+    transform 0.65s var(--ll-lit-ease-in) calc(var(--i, 0) * 55ms + 140ms);
+}
+/* 给内容用的另外两个类（今日概况起，各部件的主视觉照这个写）：
+   - .w-big 大字：大小写在 --fs（默认 92px），入场时缩一点、退场带一点回弹地回去（缩成 1 − (1 − --hs) × --w-hf 倍：--hs 是这块大字「缩小」时缩到的比例，各卡片 0.56～0.74；
+     --w-hf 是力度，0.3 是 demo「缩一点」那一档，大字约缩到九成，各卡片 87%～92%）；用 font-size 过渡，不是 transform（字是清楚的、不糊）；
+   - .w-up 跟着大字上移：入场时往上挪 --up（像素，默认 −20）× --w-hf，大字缩了让出的地方下面的东西补上。
+   入场、退场的时长和曲线同卡片自己的（入场 0.65 秒 --ll-lit-ease-in，退场 0.6 秒 --ll-lit-ease-out，带回弹）。关动画时直接到位（见「动画关掉」一节） */
+.w-card {
+  --w-hf: 0.3;
+}
+.w-big {
+  font-size: var(--fs, 92px);
+  transition: font-size 0.6s var(--ll-lit-ease-out);
+}
+.w-card[data-lit-in] .w-big {
+  font-size: calc(var(--fs, 92px) * (1 - (1 - var(--hs, 0.68)) * var(--w-hf)));
+  transition: font-size 0.65s var(--ll-lit-ease-in);
+}
+.w-up {
+  transition: translate 0.6s var(--ll-lit-ease-out);
+}
+.w-card[data-lit-in] .w-up {
+  translate: 0 calc(var(--up, -20px) * var(--w-hf));
+  transition: translate 0.65s var(--ll-lit-ease-in);
+}
+/* 小形态点卡片进全屏（def.smallOpensFull，WidgetWindow 里的 onCardClick）：鼠标指针是手形；整理模式里不触发，指针照旧 */
+.w-card[data-click-full] {
+  cursor: pointer;
+}
+.arranging .w-card[data-click-full] {
+  cursor: default;
+}
+/* 右上角的按钮：平时看不见，入场时从 0.7 倍长到原大，一个比一个晚 60 毫秒（和核心服务的连接断了、卡片压暗时不入场，按钮照旧这样出现：data-lit-peek，shell/lit.ts）；
+   鼠标移到按钮上（键盘走到按钮上也算）：「放大」的两个箭头各往外挪一点，「缩小」的横线收短落下，都带回弹。
+   没有鼠标的设备（入场不会发生）上按钮一直在，淡一点 */
+.w-card.ll-lit .w-ib {
+  opacity: 0;
+  transform: scale(0.7);
+  transition:
+    opacity 0.2s ease,
+    transform 0.25s ease,
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+.w-card.ll-lit:is([data-lit-in], [data-lit-peek]) .w-ib {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.4s ease calc(var(--i, 0) * 60ms + 160ms),
+    transform 0.6s var(--ll-lit-ease-out) calc(var(--i, 0) * 60ms + 160ms),
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+@media not all and (hover: hover) and (pointer: fine) {
+  .w-card.ll-lit .w-ib {
+    opacity: 0.74;
+    transform: none;
+  }
+}
+.w-ib svg path {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.45s var(--ll-lit-ease-out);
+}
+.w-ib:focus-visible .ic-a1 {
+  transform: translate(1.8px, -1.8px);
+}
+.w-ib:focus-visible .ic-a2 {
+  transform: translate(-1.8px, 1.8px);
+}
+.w-ib:focus-visible .ic-mi {
+  transform: translateY(3px) scaleX(0.45);
+}
+.w-ib:focus-visible .ic-pl {
+  transform: rotate(90deg);
+}
+/* 一直在的按钮（「对话」大形态的「新对话」，类 is-on）：平时淡一点（0.74），入场变亮；入场的规则在上面，同样的权重这条放在它后面 */
+.w-card.ll-lit .w-ib.is-on {
+  opacity: 0.74;
+  transform: none;
+}
+.w-card.ll-lit:is([data-lit-in], [data-lit-peek]) .w-ib.is-on {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .w-ib:hover .ic-pl {
+    transform: rotate(90deg);
+  }
+  .w-ib:hover .ic-a1 {
+    transform: translate(1.8px, -1.8px);
+  }
+  .w-ib:hover .ic-a2 {
+    transform: translate(-1.8px, 1.8px);
+  }
+  .w-ib:hover .ic-mi {
+    transform: translateY(3px) scaleX(0.45);
+  }
+}
+/* 内容铺满整块：部件的视图（窗格，或几个窗格排成的栏）填满它。
+   --ll-lit-hue 在这里接成 --w-hue（WidgetWindow 写在窗口上：部件自己的颜色，不看连接，不注册、不过渡）：窗口上的 --ll-lit-hue 换色
+   （「此刻」换档、连接断开和恢复）时逐帧变，内容里的值不跟着变（换了就是新颜色，连接断开、恢复时根本不变），整棵内容树不用逐帧重算样式、重画 */
 .w-body {
+  --ll-lit-hue: var(--w-hue);
   position: absolute;
   inset: 0;
   display: flex;
@@ -462,11 +623,21 @@ body::before {
   transition: none !important;
 }
 
-/* ---------- 胶囊（缩略）：小的夜空窗口，只有一圈细线、没有暗边 ---------- */
+/* ---------- 胶囊（缩略）：光面，全圆角，左边一团部件色的光 ----------
+   库的 .ll-lit（data-shape="pill"）：底色同卡片；光用库的两团光缩小到 0.28 倍，圆心在离左端 40px、竖直居中，不挪（这里把挪动关掉）；亮度照卡片（系数 0.25）。
+   大小和位置是对着 demo 的胶囊（.grill/cards/demo 的 .cap::before：一团 150×120）量着调的：沿胶囊从左到右、上中下三排取点，和 demo 比光抬高底色的量，平均差约 1.5 级；
+   四周的细线是 .ll-lit-line；鼠标移上去、键盘焦点在上面时和卡片一样入场（data-lit-in，shell/lit.ts 加）：细线换成部件色的一圈、光亮到上限，不上移。
+   前面是一颗部件色的点（.w-dot，同卡片标题里的），「此刻」的胶囊是状态徽记。 */
 .cap-wrap {
   position: relative;
   display: inline-flex;
   max-width: 100%;
+}
+.cap,
+.ghost-cap {
+  --ll-lit-x: 40px;
+  --ll-lit-y: 50%;
+  --ll-lit-scale: 0.28;
 }
 .cap {
   position: relative;
@@ -476,17 +647,18 @@ body::before {
   height: 44px;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 0 18px 0 7px;
+  padding: 0 18px;
   border: 0;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   text-align: left;
-  transition: box-shadow var(--ll-dur-hover);
+  transition:
+    box-shadow var(--ll-dur-hover),
+    --ll-lit-hue 0.9s ease;
 }
-.cap:hover {
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 34%, transparent),
-    var(--ll-sky-shadow),
-    0 0 22px color-mix(in srgb, var(--ll-accent) 16%, transparent);
+.cap .ll-lit-glow > i,
+.ghost-cap .ll-lit-glow > i {
+  animation: none;
 }
 .cap-icon {
   width: 30px;
@@ -518,6 +690,9 @@ body::before {
 .cap-text em {
   font-style: normal;
   color: var(--ll-fg);
+}
+.cap-now {
+  padding-left: 7px;
 }
 .cap-now .cap-icon {
   background: transparent;
@@ -566,21 +741,9 @@ body::before {
   animation: cap-call 1.6s ease-in-out infinite;
 }
 
-/* ---------- 悬停的三种效果（库的 @luoli/ui/fx，样式在 fx.css；只在有鼠标的设备上） ----------
-   窗口没有边框：流光、边光画在窗口的圆角边缘上（1px 的一圈，遮罩挖空），在浮层、标题栏上面。窗口（.w-card）带库的 ll-hover 类，里面放库的 .ll-edge；
-   偏好的 B 流光、C 边光、D 倾斜在库里叫 sweep、glow、tilt，根元素的 data-ll-hover 说用哪一种。
-   库的样式在层里，盖不过层外的窗口自己的规则，下面是面板要自己再写的两处（选择器的权重和库的一样，都在窗口自己的阴影、变形规则之后）： */
-/* B 流光：窗口自己的阴影（激活、浮起）在层外，盖得过库的那圈淡光，这里照库的值再写一遍 */
-[data-ll-hover='sweep'] .w-card.ll-hot {
-  box-shadow: var(--ll-hover-halo);
-}
-/* D 卡牌倾斜（库给 .ll-hover 写 transform）：全屏的舞台、整理时跟着指针的副本不倾斜 */
-[data-ll-hover='tilt'] .fs-stage .w-card,
-[data-ll-hover='tilt'] .drag-clone .w-card {
-  transform: none;
-}
-
-/* ---------- 事件特效 ---------- */
+/* ---------- 事件特效 ----------
+   绕边一圈的流光（库的 edgeRun，放在窗口里的 .ll-edge 上，样式在 fx.css）：只有新增部件、「此刻」落回桌面时放（actions.ts）；
+   有新消息时会话窗口的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
 @keyframes err-pulse {
   0% {
     box-shadow:
@@ -599,14 +762,13 @@ body::before {
 .fx-err {
   animation: err-pulse 0.9s ease-out 2;
 }
-/* 部件消失时留下的空壳：一扇空的夜空窗口 */
+/* 部件消失时留下的空壳：一扇空的光面窗口（vanish 里建，带这个部件的颜色和圆心），外面一圈部件色的光，一道光扫过 */
 .ghost {
   position: fixed;
   box-sizing: border-box;
   box-shadow:
-    inset 0 0 0 1px var(--ll-sky-line),
-    0 0 36px color-mix(in srgb, var(--ll-accent) 22%, transparent),
-    var(--ll-sky-shadow);
+    0 0 36px color-mix(in srgb, var(--ll-lit-hue) 22%, transparent),
+    var(--ll-lit-shadow);
 }
 .ghost::after {
   content: '';
@@ -615,7 +777,7 @@ body::before {
   background: linear-gradient(
     105deg,
     transparent 30%,
-    color-mix(in srgb, var(--ll-accent) 14%, transparent) 48%,
+    color-mix(in srgb, var(--ll-lit-hue) 14%, transparent) 48%,
     color-mix(in srgb, var(--ll-white) 6%, transparent) 52%,
     transparent 70%
   );
@@ -678,9 +840,7 @@ body::before {
 .arranging .cap {
   cursor: grab;
   touch-action: none;
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 26%, transparent),
-    0 18px 34px -14px rgba(0, 0, 0, 0.9);
+  box-shadow: 0 18px 34px -14px rgba(0, 0, 0, 0.9);
 }
 .arranging .w-body {
   pointer-events: none;
@@ -942,7 +1102,7 @@ body::before {
   margin: 0 !important;
 }
 .w.is-morphing {
-  border-radius: var(--ll-radius-window);
+  border-radius: var(--ll-radius-lit);
 }
 .cap-wrap.is-morphing {
   border-radius: 999px;
@@ -962,6 +1122,17 @@ body::before {
 .is-morphing .ll-edge {
   animation: none !important;
   background: none !important;
+}
+/* 形变中的光面层：内容和光各淡各的，morph.tsx 的 applyLayer 直接写各直接子元素的行内 opacity。
+   真的窗口（全屏窗口）里光有 opacity 的过渡，不能让它慢半拍地追每帧写下去的值：形变期间直接子元素的过渡都关掉
+   （复制层里本来就关着，见 .is-frozen） */
+.is-morphing > .w-card > *,
+.is-morphing > .cap > * {
+  transition: none !important;
+}
+/* 复制那一刻卡片是入场的：上移的 2 像素也带着（胶囊入场不上移） */
+.is-morphing > .w-card[data-lit-in] {
+  transform: translateY(-2px) !important;
 }
 .fs-morph .cap-x,
 .fs-morph .w-arr,
@@ -992,7 +1163,7 @@ body::before {
 }
 .fs-stage.is-switching {
   overflow: hidden;
-  border-radius: var(--ll-radius-window);
+  border-radius: var(--ll-radius-lit);
 }
 .fs-win {
   position: absolute;
@@ -1044,11 +1215,13 @@ body::before {
   position: absolute;
   inset: 0;
 }
-/* 全屏的窗口：同样的夜空窗口，阴影更深 */
+/* 全屏的窗口：同样的光面，光按窗口放大（两团光的直径 ×1.6，圆心照桌面上的），阴影更深、带一点部件色；
+   没有入场、退场，按钮一直显示 */
 .fs-stage > .w > .w-card {
+  --ll-lit-scale: 1.6;
   box-shadow:
     0 40px 100px -30px rgba(0, 0, 0, 0.95),
-    0 0 50px color-mix(in srgb, var(--ll-accent) 10%, transparent);
+    0 0 50px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
 }
 
 /* ---------- 状态徽记 ----------
@@ -1344,38 +1517,6 @@ body::before {
   white-space: nowrap;
 }
 
-/* ---------- 小星空（「此刻」自己的星星，叠在夜空窗口上面；底是窗口的） ---------- */
-.msky {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.msky i {
-  position: absolute;
-  width: var(--s, 2px);
-  height: var(--s, 2px);
-  border-radius: 50%;
-  background: var(--ll-star-dust);
-  opacity: var(--o, 0.5);
-}
-@keyframes msky-drift {
-  to {
-    transform: translate(var(--dx, 8px), var(--dy, -6px));
-  }
-}
-@keyframes msky-tw {
-  50% {
-    opacity: calc(var(--o, 0.5) * 0.2);
-  }
-}
-.motion .msky i {
-  animation:
-    msky-drift var(--t1, 20s) ease-in-out infinite alternate,
-    msky-tw var(--t2, 5s) ease-in-out infinite;
-  animation-delay: var(--l1, 0s), var(--l2, 0s);
-}
-
 /* ---------- 此刻 ----------
    上面一块（大徽记、状态名、一行说明）贴在标题栏下面、和标题一起浮在终端上面；终端是窗格，顶上空出的高度（--ll-pane-head）
    是标题栏加这一块，由 Now.tsx 量出来写在 .now 上。全屏时最多 3 栏并排，每栏一个窗格，各自的头部（会话名、状态、在会话中打开）也浮着 */
@@ -1445,12 +1586,12 @@ body::before {
   --ll-pane-rbr: 0px;
 }
 .now-col:first-child {
-  --ll-pane-rtl: var(--ll-radius-window);
-  --ll-pane-rbl: var(--ll-radius-window);
+  --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
+  --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
 }
 .now-col:last-child {
-  --ll-pane-rtr: var(--ll-radius-window);
-  --ll-pane-rbr: var(--ll-radius-window);
+  --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
+  --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
 }
 .now-col + .now-col {
   box-shadow: inset 1px 0 0 var(--ll-line);
@@ -1886,14 +2027,13 @@ body::before {
   flex-direction: column;
   gap: 12px;
 }
-/* 「预先糊好」的气泡星空（气泡本身是库的聊天气泡，样式见 @luoli/ui/chat.css 的 bubble.css；毛玻璃的两种做法见 lib/glass.ts）：
+/* 「预先糊好」的气泡背景（气泡本身是库的聊天气泡，样式见 @luoli/ui/chat.css 的 bubble.css；毛玻璃的两种做法见 lib/glass.ts）：
    实时模糊是默认的做法，气泡自己 backdrop-filter，不垫这一层。预先糊好只在会话窗口里列表、时间线两层整层淡入淡出的那 0.26 秒用
    （components/Bubble.tsx 的 BakedGlass），开发模式的演示控制面板里能整个切过去：
-   气泡后面只有窗口里的星空，它不动，所以预先糊好。.bubble-sky 是垫在气泡里的一层（库的气泡经 glass.layer 留的位置：气泡里第一个子元素），
-   画着和窗口同一套背景（压暗层、两层星点、两团光晕、底色），星点换成页面空闲时糊好的那两张（20 像素），颜色整体 saturate(1.3)；
-   库的气泡自己的底色（--ll-bubble-tint）是气泡的 ::after，叠在它上面。这层的背景规则由 lib/winSky.ts 生成（图和颜色都要写在里面，原因见那里），
-   这里只管它的位置和形状。背景要和窗口里的星空对齐：光晕的位置是按窗口大小算的，星点贴图的起点是窗口的左上角，所以每层背景都按
-   窗口的大小铺、按「窗口的左上角相对这个气泡的左上角」挪（--sk-x、--sk-y、--sk-w、--sk-h，components/bubble-sky.ts 在滚动、变大变小、
+   .bubble-sky 是垫在气泡里的一层（库的气泡经 glass.layer 留的位置：气泡里第一个子元素），画着窗口光面此刻的样子（底色加两团光，颜色整体 saturate(1.3)，
+   由 lib/winSky.ts 量窗口、components/bubble-sky.ts 写成这一层自己的行内背景，图和颜色都要写成字面的值，原因见 lib/winSky.ts）；
+   库的气泡自己的底色（--ll-bubble-tint）是气泡的 ::after，叠在它上面。这里只管它的位置和形状。
+   光的位置是按窗口排的，所以背景按「窗口的左上角相对这个气泡的左上角」挪（--sk-x、--sk-y，components/bubble-sky.ts 在滚动、变大变小、
    窗口变大变小时写在这一层自己身上）。 */
 .bubble-sky {
   content: '';
@@ -1904,8 +2044,6 @@ body::before {
   pointer-events: none;
   --sk-x: 0px;
   --sk-y: 0px;
-  --sk-w: 100%;
-  --sk-h: 100%;
 }
 /* 对话部件里洛璃在左（用户定的，同演示页）：外框按内容收紧，不撑满（时间线里靠左的别人的消息撑满，照旧） */
 .chat .ll-msg[data-side='start'] {
@@ -2144,11 +2282,8 @@ body::before {
 .chat-pick {
   min-width: 0;
 }
-.chat-new {
-  margin-left: auto;
-  flex: none;
-}
 .chat-new.is-side {
+  flex: none;
   margin: 6px 16px 6px;
   align-self: flex-start;
 }
@@ -2618,15 +2753,6 @@ body::before {
 .set-field .ll-seg > button {
   padding: 0 12px;
 }
-.set-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ll-fg-3);
-}
-.ribbon {
-  align-self: flex-start;
-}
 
 /* ---------- 今日概况 ---------- */
 .today {
@@ -2758,10 +2884,10 @@ body::before {
   /* 窄屏的全屏：两栏变两层（列表、详情），各占满窗口，带全部四个角 */
   .ll-pane.is-side,
   .ll-pane.is-main {
-    --ll-pane-rtl: var(--ll-radius-window);
-    --ll-pane-rtr: var(--ll-radius-window);
-    --ll-pane-rbl: var(--ll-radius-window);
-    --ll-pane-rbr: var(--ll-radius-window);
+    --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
   }
   .sess.is-detail .sess-side,
   .chat-full.is-detail .sess-side {
@@ -2826,12 +2952,12 @@ body::before {
     --ll-pane-rbr: 0px;
   }
   .now-col:first-child {
-    --ll-pane-rtl: var(--ll-radius-window);
-    --ll-pane-rtr: var(--ll-radius-window);
+    --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
   }
   .now-col:last-child {
-    --ll-pane-rbl: var(--ll-radius-window);
-    --ll-pane-rbr: var(--ll-radius-window);
+    --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
   }
   .now-col + .now-col {
     box-shadow: inset 0 1px 0 var(--ll-line);
@@ -2860,13 +2986,28 @@ body::before {
 .still .evt.is-new {
   animation: none !important;
 }
+/* 光面卡片的入场、退场（上移、外阴影、次要的、多出来的、按钮）：直接到位，不用上面统一的 0.12 秒过渡。光和细线的在库里（surfaces/still.css） */
+.still .w-card.ll-lit,
+.still .w-card .w-q,
+.still .w-card .w-x,
+.still .w-card .w-big,
+.still .w-card .w-up,
+.still .w-card .now-bd,
+.still .w-card .w-ib,
+.still .w-ib svg path {
+  transition: none !important;
+}
 /* 监听任务展开的内容、监听事件展开的正文：高度是排版，关动画时直接到位，不用上面统一的 0.12 秒过渡 */
 .still .task-detail,
 .still .evt-body {
   transition: none !important;
 }
-/* 「预先糊好」的气泡里垫的那层星空（.bubble-sky）：新挂上时先按默认的 --sk-x、--sk-y、--sk-w、--sk-h 算出第一份样式，脚本马上写进对好的值；
-   上面统一的 0.12 秒过渡会让 background-position、background-size 从默认值滑到对好的位置，那几帧里星空和窗口对不齐（色差 1～3/255）。
+/* 部件色跟着状态变（「此刻」）：关动画时直接换，不过渡 --ll-lit-hue（卡片的在上面 transition: none 里，胶囊只留阴影的 0.12 秒） */
+.still .cap.ll-lit {
+  transition: box-shadow 0.12s ease !important;
+}
+/* 「预先糊好」的气泡里垫的那层背景（.bubble-sky）：新挂上时先按默认的 --sk-x、--sk-y 算出第一份样式，脚本马上写进对好的值；
+   上面统一的 0.12 秒过渡会让 background-position 从默认值滑到对好的位置，那几帧里光和窗口对不齐（色差 1～3/255）。
    位置是排版不是装饰，直接变 */
 .still .bubble-sky {
   transition: none !important;
@@ -2956,8 +3097,11 @@ html.dbg-nosheen .fs-sheen {
 }
 
 /* 桌面上的卡片和胶囊：Motion 的 layout 动画（其他部件让位）每帧在主线程改它们的 transform，
-   不提升成自己的合成层的话，每帧要把整张卡片重新栅格；位置动画不缩放，所以 will-change: transform 不会让字发糊 */
-.desk > .w,
-.shelf > .cap-wrap {
+   不提升成自己的合成层的话，每帧要把整张卡片重新栅格；位置动画不缩放，所以 will-change: transform 不会让字发糊。
+   只在让位动画走的时候带（WidgetWindow、Cap 在 Motion 的 onLayoutAnimationStart、onLayoutAnimationComplete 里挂、卸 data-flip，只有真在挪的那几张有）：
+   平时不带。卡片、胶囊落在设备像素的小数位置时（125% 缩放下是常事，比如 x = 348.75），带着 will-change 的合成层是插值着画的，
+   里面的字和抖动的噪点（一个像素一颗）都会被抹开；不带的话和页面一起栅格，一比一 */
+.desk > .w[data-flip],
+.shelf > .cap-wrap[data-flip] {
   will-change: transform;
 }

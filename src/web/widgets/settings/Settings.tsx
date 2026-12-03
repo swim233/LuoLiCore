@@ -13,7 +13,7 @@ import { isValueItem } from '../../model/settings-rules';
 import { getSource } from '../../model/source';
 import type { ViewProps, WidgetDef } from '../types';
 import { Appearance } from './Appearance';
-import { SettingsCard, cardThumb } from './Card';
+import { SettingsCard, cardThumb, entryGroup } from './Card';
 import { EndpointSection, applyDrafts } from './Endpoint';
 import { AboutBody, ToolsBody } from './Info';
 import { EditorBar, PromptsBody, savePrompt } from './Prompts';
@@ -219,8 +219,8 @@ function SettingsFull() {
   );
 }
 
-function SettingsView({ mode, handle }: ViewProps) {
-  return mode === 'full' ? <SettingsFull /> : <SettingsCard handle={handle} />;
+function SettingsView({ mode, form, handle }: ViewProps) {
+  return mode === 'full' ? <SettingsFull /> : <SettingsCard handle={handle} form={form} />;
 }
 
 export const SETTINGS_DEF: WidgetDef = {
@@ -228,8 +228,11 @@ export const SETTINGS_DEF: WidgetDef = {
   name: '设置',
   icon: IconSettings,
   defaultSize: '1x1',
+  lit: { hue: '#b4bfe6', x: '50%', y: '118%', period: '15s', delay: '-4s' },
   // 胶囊上的字（有草稿时草稿数，平时「模型 …」）跟着设置、提示词、草稿变
   refreshOn: ['settings:update', 'link'],
   thumb: cardThumb,
+  /* 小形态点卡片进全屏：照入口的规矩先选好进哪个分组（有草稿的第一个，否则上次看的，否则「模型」） */
+  beforeCardOpen: () => viewGroup(entryGroup()),
   View: SettingsView,
 };

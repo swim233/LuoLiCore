@@ -17,6 +17,7 @@
     "./fx": "./src/fx/index.ts",
     "./fx.css": "./src/fx/fx.css",
     "./icons": "./src/icons/index.ts",
+    "./lit": "./src/lit/index.ts",
     "./md": "./src/chat/md.ts",
     "./motion": "./src/motion.ts",
     "./overlay": "./src/overlay/index.ts",

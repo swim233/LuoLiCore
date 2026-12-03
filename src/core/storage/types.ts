@@ -154,6 +154,8 @@ export type ModelCallSummary = {
   outputTokens: number;
   /** 每个会话的回复数（口径同 replies），多的在前，同样多时按会话建立先后；没有回复的会话不列 */
   repliesByConversation: Array<{ conversationId: string; title?: string; replies: number }>;
+  /** 每次回复的开始时刻（ISO，UTC；口径同 replies，所以条数等于 replies），从早到晚 */
+  replyStarts: string[];
 };
 
 /** 最近一次正常完成的回复 */

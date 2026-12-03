@@ -23,6 +23,14 @@ export function startOfDay(now: Date, timeZone: string): { date: string; since: 
   return { date, since: new Date(since) };
 }
 
+/**
+ * at 在 timeZone 里的钟面小时（0～23）。夏令时结束、钟面小时出现两次时，两段给出同一个数；
+ * 夏令时开始时被跳过的那一小时不会出现
+ */
+export function wallHour(at: Date, timeZone: string): number {
+  return wallClock(at, timeZone).hour;
+}
+
 type WallClock = {
   year: number;
   month: number;

@@ -12,14 +12,15 @@ import { useBusRev } from '../model/rev';
 import { prompts } from '../model/prompts';
 import { settings } from '../model/settings';
 import { getSource } from '../model/source';
-import { setAutoNow, setCollapse, setFps, setHover } from '../state/appearance';
+import { setAutoNow, setCollapse, setFps } from '../state/appearance';
 import { hasDef, useDefsRev } from '../state/desk';
 import { BadgeLab } from './BadgeLab';
 import { mockStatus } from './mock-live';
 import { mockServer } from './mock-server';
-import { ACTIONS, setData, setTelegram } from './demo';
+import { ACTIONS, setData, setTelegram, setTodayPreset } from './demo';
 import { devUi, toggleDemo, useDevUi } from './demo-state';
 import type { Dataset } from './demo-state';
+import type { TodayPreset } from './today-preset';
 
 /* 右下角一个可以收起的小面板，用模拟事件检验自适应和动画。「外观」一节的几项和设置部件里的「外观」组是同一份状态（「气泡的毛玻璃」例外：它只在这里，
    设置里没有，状态在 lib/glass.ts，只存内存）。点演示控制不抢焦点（pointerdown 里 preventDefault）：
@@ -27,6 +28,7 @@ import type { Dataset } from './demo-state';
 export function DemoPanel() {
   const open = useDevUi((s) => s.open);
   const dataset = useDevUi((s) => s.dataset);
+  const today = useDevUi((s) => s.today);
   const settingsSave = useDevUi((s) => s.settingsSave);
   const settingsRead = useDevUi((s) => s.settingsRead);
   const settingsProbe = useDevUi((s) => s.settingsProbe);
@@ -359,6 +361,21 @@ export function DemoPanel() {
                 }}
               />
             </div>
+            <div className="demo-row is-stack" style={{ marginTop: 6 }}>
+              <span>今日概况的数据</span>
+              <Seg
+                id="demo-today"
+                value={today}
+                items={[
+                  ['actual', '实际'],
+                  ['sample', '示例'],
+                  ['none', '无回复'],
+                  ['h0', '0 点'],
+                  ['h23', '23 点'],
+                ]}
+                onPick={(v) => setTodayPreset(v as TodayPreset)}
+              />
+            </div>
           </section>
           <section>
             <h4>外观</h4>
@@ -387,19 +404,6 @@ export function DemoPanel() {
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>
-              <span>悬停效果</span>
-              <Seg
-                id="demo-hover"
-                value={p.hover}
-                items={[
-                  ['B', 'B 流光', '边缘流光'],
-                  ['C', 'C 边光', '边缘发光：鼠标附近的那段边框被照亮'],
-                  ['D', 'D 倾斜', '卡牌倾斜'],
-                ]}
-                onPick={(v) => setHover(v as Prefs['hover'])}
-              />
-            </div>
-            <div className="demo-row" style={{ marginTop: 6 }}>
               <span>气泡的毛玻璃</span>
               <Seg
                 id="demo-glass"
@@ -409,7 +413,7 @@ export function DemoPanel() {
                   [
                     'baked',
                     '预先糊好',
-                    '垫一层预先糊好的星空，滚动时脚本要跟着对位，主线程开销大。只存在内存里，刷新后回到实时模糊',
+                    '垫一层预先画好的光面背景，滚动时脚本要跟着对位，主线程开销大。只存在内存里，刷新后回到实时模糊',
                   ],
                 ]}
                 onPick={(v) => setGlass(v as Glass)}

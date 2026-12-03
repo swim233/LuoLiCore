@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { PromptItem, SettingItem, SettingValue } from '../../server/types';
 import {
+  chatsText,
   draftsText,
   entrySub,
   entryTarget,
   groupSummary,
+  heroOf,
   thumbText,
   unreadText,
+  uptimeLine,
+  usersText,
+  wakeText,
 } from './card-rules';
 import type { CardData } from './card-rules';
 
@@ -133,5 +138,56 @@ describe('entryTarget', () => {
     expect(entryTarget(order, {}, 'tools')).toBe('tools');
     expect(entryTarget(order, {}, 'appearance')).toBe('model');
     expect(entryTarget(order, {}, undefined)).toBe('model');
+  });
+});
+
+describe('桌面卡片的主视觉', () => {
+  const wake = it1('LUOLI_WAKE_WORDS', 'text', ['nori', '洛璃']);
+  const d = () => data({ items: items([wake]) });
+  it('小标签的写法和分组入口摘要里的一样', () => {
+    expect(chatsText(3)).toBe('3 个群');
+    expect(usersText(2)).toBe('2 位用户');
+    expect(groupSummary('telegram', d())).toBe(`${chatsText(3)} · ${usersText(1)}`);
+    expect(wakeText(['nori', '洛璃'])).toBe('唤醒词 nori、洛璃');
+  });
+  it('小形态：模型名、群数、用户数；大形态再加唤醒词', () => {
+    expect(heroOf(d(), null, 0, true)).toEqual({
+      model: 'demo-chat',
+      note: false,
+      chips: ['3 个群', '1 位用户'],
+    });
+    expect(heroOf(d(), null, 0, false).chips).toEqual(['3 个群', '1 位用户', '唤醒词 nori、洛璃']);
+  });
+  it('有草稿：小形态整排换成草稿数，大形态照旧', () => {
+    expect(heroOf(d(), null, 2, true).chips).toEqual(['2 项修改尚未保存']);
+    expect(heroOf(d(), null, 2, false).chips).toHaveLength(3);
+  });
+  it('设置没读到：模型名的位置写那一句，没有小标签', () => {
+    for (const load of ['loading', 'error'] as const) {
+      const text = unreadText(load, false)!;
+      expect(heroOf(null, text, 0, true)).toEqual({ model: text, note: true, chips: [] });
+      expect(heroOf(null, text, 3, false).chips).toEqual([]);
+    }
+    // 连不上核心服务时也是：写「与核心服务的连接中断」
+    const down = unreadText('loading', true)!;
+    expect(heroOf(null, down, 0, true)).toEqual({ model: down, note: true, chips: [] });
+  });
+  it('设置里没有的项对应的小标签不出：没有唤醒词、没有白名单', () => {
+    expect(heroOf(data(), null, 0, false).chips).toEqual(['3 个群', '1 位用户']);
+    const bare = data({ items: { LUOLI_MODEL: it1('LUOLI_MODEL', 'text', 'm') } });
+    expect(heroOf(bare, null, 0, false)).toEqual({ model: 'm', note: false, chips: [] });
+  });
+  it('唤醒词是空的不出小标签', () => {
+    const e = data({ items: items([it1('LUOLI_WAKE_WORDS', 'text', [])]) });
+    expect(heroOf(e, null, 0, false).chips).toEqual(['3 个群', '1 位用户']);
+  });
+  it('左下角的运行时长：核心服务 · 已运行…；连接中断；不知道启动时间时没有', () => {
+    const now = 1_700_000_000_000;
+    expect(uptimeLine(data({ startedAt: now - 3 * 86_400_000 - 2 * 3_600_000, now }))).toBe(
+      '核心服务 · 已运行 3 天 2 小时',
+    );
+    expect(uptimeLine(data({ down: true }))).toBe('核心服务 · 连接中断');
+    expect(uptimeLine(data({ startedAt: null }))).toBeUndefined();
+    expect(uptimeLine(null)).toBeUndefined();
   });
 });

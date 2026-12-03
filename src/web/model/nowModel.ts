@@ -509,32 +509,37 @@ export const nowModel = {
    * ids 之外、这边还以为在回复的会话，是断开期间结束了的，悄悄收尾
    */
   rebuild(ids: Set<string>, replay: () => void) {
-    /* 重连：断开期间的消息、回复这边没收到，被拿掉的会话留着的行可能缺了一段。和刷新页面一样，都不要了，
-       这些会话再回复时按新建的来，开头向服务取最近的消息 */
-    retained.clear();
-    for (const s of [...sessions.values()]) {
-      if (ids.has(s.convId)) {
-        sessions.delete(s.convId);
-        replying.delete(s.convId);
-      } else if (s.active) {
-        /* 断开期间结束了的：这边只收到一半（文字停在断开的那一刻，也没有结束的标记）。丢掉，按服务里已经写好的消息重新放 */
-        replying.delete(s.convId);
-        status.clear(s.convId);
-        const fresh = newSession(s.convId, false);
-        fresh.endedAt = Date.now();
-        sessions.set(s.convId, fresh);
-        last = fresh;
-        seed(fresh, true);
-      }
-    }
-    for (const k of [...status.conv.keys()]) if (!ids.has(k)) status.clear(k);
-    for (const id of ids) status.conv.delete(id);
-    replaying = true;
-    try {
-      replay();
-    } finally {
-      replaying = false;
-    }
-    emit('sessions');
+    /* 这一整段里状态汇总的变化都是按现场补发的：「此刻」卡片不为它们放切换的动画（status.ts 的 replaying，model/now-rules.ts） */
+    status.asReplay(() => rebuildNow(ids, replay));
   },
 };
+
+function rebuildNow(ids: Set<string>, replay: () => void) {
+  /* 重连：断开期间的消息、回复这边没收到，被拿掉的会话留着的行可能缺了一段。和刷新页面一样，都不要了，
+       这些会话再回复时按新建的来，开头向服务取最近的消息 */
+  retained.clear();
+  for (const s of [...sessions.values()]) {
+    if (ids.has(s.convId)) {
+      sessions.delete(s.convId);
+      replying.delete(s.convId);
+    } else if (s.active) {
+      /* 断开期间结束了的：这边只收到一半（文字停在断开的那一刻，也没有结束的标记）。丢掉，按服务里已经写好的消息重新放 */
+      replying.delete(s.convId);
+      status.clear(s.convId);
+      const fresh = newSession(s.convId, false);
+      fresh.endedAt = Date.now();
+      sessions.set(s.convId, fresh);
+      last = fresh;
+      seed(fresh, true);
+    }
+  }
+  for (const k of [...status.conv.keys()]) if (!ids.has(k)) status.clear(k);
+  for (const id of ids) status.conv.delete(id);
+  replaying = true;
+  try {
+    replay();
+  } finally {
+    replaying = false;
+  }
+  emit('sessions');
+}

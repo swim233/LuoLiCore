@@ -17,7 +17,7 @@
      滚动区 .ll-pane-sc（由用的地方渲染，必须是 .ll-pane 的直接子元素）、.ll-pane-bot（下浮层）、两组 .ll-pane-ov（里面是 i.ll-pane-l1～l4 和 i.ll-pane-tn）。
    - 变量：Pane 量出来写在 .ll-pane 上的 --ll-pane-ht（上浮层高）、--ll-pane-hb（下浮层高）、--ll-pane-rt（渐变带长）、--ll-pane-ph（窗格高）；
      用的地方写的：--ll-pane-head（.ll-pane-hsp 的高，窗口标题栏的高度，写在外层）、--ll-pane-sc-pt、--ll-pane-sc-pb（滚动区自己的留白，写在滚动区上）、
-     --ll-pane-rtl、--ll-pane-rtr、--ll-pane-rbl、--ll-pane-rbr（贴着窗口的四个圆角，默认都是 --ll-radius-window，渐变带的四角跟着它）。
+     --ll-pane-rtl、--ll-pane-rtr、--ll-pane-rbl、--ll-pane-rbr（贴着窗口的四个圆角，渐变带的四角跟着它；默认都是 --ll-pane-r，没有写 --ll-pane-r 时是 --ll-radius-window；光面 .ll-lit 写了 --ll-pane-r）。
      --ll-pane-sc、--ll-pane-toward、关键帧 ll-pane-ot、ll-pane-ob 是内部的。--ll-pane-tint（渐变的底的颜色）、--ll-scrollbar 在 tokens.css。
    - 大动画期间（形变、整理拖动）要关掉模糊、只留渐变的底：对 .ll-pane-ov > i:not(.ll-pane-tn) 写 backdrop-filter: none（用的地方的样式不在层里，盖得过这里；
      要和这里的过渡一起关就再写 transition: none）；停下来撤掉它，模糊会按下面的 transition 淡回来。库里不写 important 标记（层里的 important 比层外的还强，会盖过用的地方的样式）：
@@ -44,10 +44,10 @@
     }
   }
   .ll-pane {
-    --ll-pane-rtl: var(--ll-radius-window);
-    --ll-pane-rtr: var(--ll-radius-window);
-    --ll-pane-rbl: var(--ll-radius-window);
-    --ll-pane-rbr: var(--ll-radius-window);
+    --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
+    --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
     position: relative;
     min-width: 0;
     min-height: 0;

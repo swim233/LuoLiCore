@@ -44,6 +44,11 @@ const count = (d: CardData, name: string) => {
 
 /** 有没保存的草稿时的字 */
 export const draftsText = (n: number): string => `${n} 项修改尚未保存`;
+/** 白名单的数怎么写（分组入口的摘要、入口的小字、卡片主视觉的小标签共用） */
+export const chatsText = (n: number): string => `${n} 个群`;
+export const usersText = (n: number): string => `${n} 位用户`;
+/** 唤醒词怎么写：名称「唤醒词」加当前的词，多个用顿号连起来（和「在面板中修改过的项」里列表的写法一样） */
+export const wakeText = (words: readonly string[]): string => `唤醒词 ${words.join('、')}`;
 
 /** 一个分组入口下面的一行摘要；读不到数据的（设置没读到、提示词没读到、服务还没告诉面板启动时间）是 undefined，入口只写分组名 */
 export function groupSummary(id: string, d: CardData): string | undefined {
@@ -75,7 +80,7 @@ export function groupSummary(id: string, d: CardData): string | undefined {
       const users = count(d, 'LUOLI_TELEGRAM_USERS');
       return chats === undefined || users === undefined
         ? undefined
-        : `${chats} 个群 · ${users} 位用户`;
+        : `${chatsText(chats)} · ${usersText(users)}`;
     }
     case 'tools':
       // 工具数、服务数都只算装上的
@@ -95,7 +100,7 @@ export function entrySub(d: CardData, drafts: number): string | undefined {
   const chats = count(d, 'LUOLI_TELEGRAM_CHATS');
   const users = count(d, 'LUOLI_TELEGRAM_USERS');
   if (model === undefined || chats === undefined || users === undefined) return undefined;
-  return `模型 ${model} · ${chats} 个群 · ${users} 位用户`;
+  return `模型 ${model} · ${chatsText(chats)} · ${usersText(users)}`;
 }
 
 /** 胶囊右边的字：有草稿时写草稿数，平时「模型 …」 */
@@ -124,4 +129,41 @@ export function entryTarget(
   const first = order.find((id) => (drafts[id] ?? 0) > 0);
   if (first) return first;
   return last && last !== 'appearance' ? last : 'model';
+}
+
+/**
+ * 桌面卡片主视觉：一行小字「模型」、下面模型名的大字、再下面一排小标签。
+ * - 设置没读到（unread 是 unreadText 给的三句之一）：模型名的位置写那一句（note 为真，样式里小一点），不出小标签；
+ * - 小形态：小标签是「n 个群」「m 位用户」，有草稿时整排换成「n 项修改尚未保存」；大形态再加唤醒词，有草稿时照旧（入口那一行写草稿数）；
+ * - 读不到的数（设置里没有这一项）对应的小标签不出。
+ */
+export interface Hero {
+  /** 模型名，或者设置没读到时的那一句 */
+  model: string;
+  note: boolean;
+  chips: string[];
+}
+export function heroOf(
+  d: CardData | null,
+  unread: string | null,
+  drafts: number,
+  small: boolean,
+): Hero {
+  if (unread || !d) return { model: unread ?? '', note: true, chips: [] };
+  const model = text(d, 'LUOLI_MODEL') ?? '';
+  if (small && drafts > 0) return { model, note: false, chips: [draftsText(drafts)] };
+  const chips: string[] = [];
+  const chats = count(d, 'LUOLI_TELEGRAM_CHATS');
+  const users = count(d, 'LUOLI_TELEGRAM_USERS');
+  if (chats !== undefined) chips.push(chatsText(chats));
+  if (users !== undefined) chips.push(usersText(users));
+  const wake = valueOf(d, 'LUOLI_WAKE_WORDS');
+  if (!small && Array.isArray(wake) && wake.length) chips.push(wakeText(wake));
+  return { model, note: false, chips };
+}
+
+/** 宽而矮的大形态左下角那一行小字：「核心服务 · 已运行 3 天 2 小时」（连不上写「核心服务 · 连接中断」）；还不知道启动时间是 undefined */
+export function uptimeLine(d: CardData | null): string | undefined {
+  const t = d ? groupSummary('about', d) : undefined;
+  return t === undefined ? undefined : `核心服务 · ${t}`;
 }

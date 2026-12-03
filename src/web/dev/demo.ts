@@ -3,6 +3,7 @@ import { bot, nextScript, PLAIN, SCRIPTS } from './bot';
 import type { Script } from './bot';
 import { db } from '../model/db';
 import { resetLive } from '../model/live-feed';
+import { status } from '../model/status';
 import { refreshTasks } from '../model/sync';
 import { resetMockChat, webTasksDue } from './mock-chat';
 import { mockLive, mockStatus } from './mock-live';
@@ -13,8 +14,11 @@ import { addWidget, nowCtl, relayout, removeWidget } from '../state/actions';
 import { resetLayoutToDefault } from '../state/appearance';
 import { desk, hasDef } from '../state/desk';
 import { toast } from '../state/ui';
-import { WEB_AUTHOR, toggleDemo } from './demo-state';
+import { WEB_AUTHOR, devUi, toggleDemo } from './demo-state';
 import type { Dataset } from './demo-state';
+import { presetHour } from './today-preset';
+import type { TodayPreset } from './today-preset';
+import { devClock } from '../lib/dev-slot';
 import { TODAY_DEF } from '../widgets/today/Today';
 import { chatCur, resetChatState } from '../widgets/chat/chatState';
 import { resetSessState } from '../widgets/sessions/sessionsState';
@@ -359,20 +363,29 @@ export const ACTIONS: Record<string, () => void> = {
     resetLayoutToDefault();
   },
 };
+/* 今日概况换数据档位：固定的每小时回复数和「现在是几点」一起换（汇总推出去以后卡片、胶囊、全屏跟着变），之后模拟的回复再触发时档位不变 */
+export function setTodayPreset(p: TodayPreset) {
+  devUi.set({ today: p });
+  devClock.hour = presetHour(p);
+  server.pushToday();
+}
 export function setData(kind: Dataset) {
   bot.reset();
   resetMockChat();
   mockLive.clear();
   mockLive.connected = true;
   mockStatus.reset();
-  resetLive();
-  loadData(kind);
-  mockLive.lastReply = server.lastAssistant();
-  resetChatState();
-  resetSessState();
-  nowCtl.cancel();
-  desk.set({ nowFloat: false, floatTop: null });
-  mockSource.resync();
+  /* 从清掉旧的现场到按新数据重连这一段，状态汇总的变化都算按现场补发的：「此刻」卡片不为它们放换字和星尘（status.asReplay） */
+  status.asReplay(() => {
+    resetLive();
+    loadData(kind);
+    mockLive.lastReply = server.lastAssistant();
+    resetChatState();
+    resetSessState();
+    nowCtl.cancel();
+    desk.set({ nowFloat: false, floatTop: null });
+    mockSource.resync();
+  });
   relayout(null, { instant: true });
   toast(
     { empty: '切换成空数据', normal: '切换成正常的数据', big: '切换成大量数据：30 个会话、长消息' }[

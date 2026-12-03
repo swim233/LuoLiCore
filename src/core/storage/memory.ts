@@ -338,13 +338,17 @@ export function createMemoryStorage(): Storage {
         cacheReadTokens: 0,
         outputTokens: 0,
         repliesByConversation: [],
+        replyStarts: [],
       };
       // Map 按插入顺序遍历，即会话建立先后
       for (const [conversationId, { data }] of conversations) {
         let replies = 0;
         for (const call of data.calls) {
           if (call.startedAt < since) continue;
-          if (call.purpose === 'reply' && call.outcome === 'completed') replies++;
+          if (call.purpose === 'reply' && call.outcome === 'completed') {
+            replies++;
+            summary.replyStarts.push(call.startedAt);
+          }
           if (call.purpose === 'reply' && call.outcome === 'failed') summary.failedReplies++;
           summary.inputTokens += call.inputTokens ?? 0;
           summary.cacheReadTokens += call.cacheReadTokens ?? 0;
@@ -357,6 +361,8 @@ export function createMemoryStorage(): Storage {
       }
       // 稳定排序：同样多时保持建立先后
       summary.repliesByConversation.sort((a, b) => b.replies - a.replies);
+      // 按字面排，和 SQLite 的 ORDER BY started_at 一样（ISO 的写法相同，字面的先后就是时间的先后）
+      summary.replyStarts.sort();
       return summary;
     },
     async lastReply() {

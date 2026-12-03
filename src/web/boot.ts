@@ -1,9 +1,7 @@
 import { fpsMeter } from './lib/fps';
-import { setHoverEffect } from '@luoli/ui/fx';
-import { startSkyStars } from '@luoli/ui/sky-stars';
-import { warmBubbleSky } from './lib/winSky';
+import { startLitGrain } from '@luoli/ui/lit';
 import { motionOn } from '@luoli/ui/motion';
-import { hoverEffectOf, prefs } from './lib/prefs';
+import { prefs } from './lib/prefs';
 import { installDraftGuard } from './model/drafts';
 import { installSettingsBus } from './model/settings-bus';
 import { getSource } from './model/source';
@@ -19,6 +17,8 @@ import { closeFull, installPressTracking, setArranging } from './state/actions';
 import { popHandle } from './state/ui';
 import { installBubbleFrame } from '@luoli/ui/chat';
 import { hideGlides, installWheel } from '@luoli/ui/scroll';
+import { installDim } from './shell/dim';
+import { installLit } from './shell/lit';
 import { morphStore, motionBusy } from './shell/morph';
 import { chatEscAbort } from './widgets/chat/chatEsc';
 import { escHooks } from './lib/dev-slot';
@@ -31,11 +31,9 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
     r.classList.toggle('motion', motionOn());
     r.classList.toggle('still', !motionOn());
   }
-  setHoverEffect(hoverEffectOf(prefs.get().hover));
   fpsMeter.set(prefs.get().fps);
-  startSkyStars();
-  // 气泡的毛玻璃用实时模糊，但会话窗口里整层淡入淡出时要暂时用「预先糊好」的星空：启动后等页面空闲时先糊好（约 15～20 毫秒），不留到第一次开会话那一下
-  warmBubbleSky();
+  // 桌面卡片的光面：抖动的噪点贴图，写进 --ll-lit-grain，按 devicePixelRatio 铺成和屏幕像素一比一
+  startLitGrain();
   getSource().start();
   registerWidget(NOW_DEF);
   registerWidget(SESSIONS_DEF);
@@ -44,6 +42,10 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
   if (todayAlways || desk.get().layout.extra.includes('today')) registerWidget(TODAY_DEF);
   registerWidget(TASKS_DEF);
   installPressTracking();
+  /* 桌面卡片的入场：整理、全屏、形变一开始，已经入场的卡片全部退场 */
+  installLit();
+  /* 和核心服务的连接断了：整页的光面压暗（库的 data-lit-dim） */
+  installDim();
   /* 设置里有没生效的草稿（接口三项、提示词的编辑）时，刷新或关页面前浏览器问一次 */
   installDraftGuard();
   /* 设置的胶囊上写的字（模型、有几项没保存的修改）跟着设置、提示词、草稿变 */

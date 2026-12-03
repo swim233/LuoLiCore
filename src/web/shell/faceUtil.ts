@@ -58,7 +58,7 @@ const rgbNums = (s: string) =>
     .map(Number);
 
 /* 外框在某个位置上的样子：照抄那张卡片（或胶囊）算好的底色、边框、圆角。
-   夜空窗口没有边框：边线取窗口四周那圈细线的颜色（--ll-sky-line，胶囊是 --ll-sky-line-cap），压在底色上 */
+   光面没有边框：边线取四周那圈细线的颜色（--ll-lit-line-ring，卡片、胶囊、全屏窗口都一样），压在底色上 */
 export function frameAt(
   inner: HTMLElement,
   r: Rect,
@@ -71,9 +71,7 @@ export function frameAt(
   const line =
     parseFloat(cs.borderTopWidth) > 0
       ? cs.borderTopColor
-      : getComputedStyle(document.documentElement)
-          .getPropertyValue(kind === 'cap' ? '--ll-sky-line-cap' : '--ll-sky-line')
-          .trim();
+      : getComputedStyle(document.documentElement).getPropertyValue('--ll-lit-line-ring').trim();
   const bd = over(line || cs.borderTopColor, rgbNums(bg));
   return {
     left: r.left,
@@ -195,6 +193,10 @@ export function cloneFace(face: Face): CloneEl {
   c.classList.add('is-frozen', 'is-morphing');
   if (src.closest('.island-slot')) c.classList.add('in-island');
   c.querySelectorAll('.ll-edge[data-run]').forEach((n) => n.removeAttribute('data-run'));
+  /* 光面（卡片、胶囊）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色、按钮长出来、上移）。复制层留着 data-lit-in，
+     复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光、位置、按钮都不跳；
+     之后随内容层一起淡出，不再收回去，也不会再入场（复制层不响应鼠标，lit.ts 也不碰它）。亮一下是一段动画，复制层不带，停在平时的亮度 */
+  c.querySelectorAll('[data-lit-flash]').forEach((n) => n.removeAttribute('data-lit-flash'));
   c.setAttribute('aria-hidden', 'true');
   c.inert = true;
   c.dataset.clone = '1';

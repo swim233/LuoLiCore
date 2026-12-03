@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { IconSessions } from '../../components/icons';
 import { BakedGlass } from '../../components/Bubble';
 import { Pane } from '@luoli/ui/scroll';
-import { Button, Empty, IconButton, Tag } from '@luoli/ui/controls';
+import { Button, IconButton, Roll, Tag } from '@luoli/ui/controls';
 import { DUR_LAYER, EASE_OUT_CSS, LAYER_SHIFT } from '@luoli/ui/easing';
 import { IconChevronLeft } from '@luoli/ui/icons';
 import { SLOW } from '../../lib/debug';
@@ -14,20 +14,15 @@ import { bus } from '../../model/bus';
 import type { BusEventName } from '../../model/bus';
 import { db } from '../../model/db';
 import { link, useLinkPhase } from '../../model/link';
-import type { LinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { TaskChip } from '../tasks/TaskChip';
-import { ConvList, KIND_LABEL, lightUp } from './ConvList';
+import { SessionsCard } from './SessionsCard';
+import { unreadTotal } from './card-rules';
+import { ConvList, emptyOf, KIND_LABEL, lightUp } from './ConvList';
 import { backToList, dropGone, pickConv, sessState } from './sessionsState';
 import { Timeline } from './Timeline';
-import type { FullParams, ViewProps, WidgetDef } from '../types';
+import type { Form, FullParams, ViewProps, WidgetDef } from '../types';
 
-/* 列表没有内容时显示什么：加载中、连不上服务、确实没有会话 */
-function emptyOf(phase: LinkPhase) {
-  if (phase === 'loading') return <Empty title="加载中…" />;
-  if (phase === 'down') return <Empty title="与核心服务的连接中断">自动重连中</Empty>;
-  return <Empty title="还没有会话">群里有人发言后，会话会出现在这里</Empty>;
-}
 const EVENTS: BusEventName[] = [
   'message',
   'conv:add',
@@ -48,13 +43,14 @@ const EVENTS: BusEventName[] = [
      列表那层一直挂着、只是隐藏（visibility），返回时滚动位置原样还在；时间线那层返回后才卸载（卸载以后不会在后台把消息标成已读）。
    - 选中的会话和停在哪一层存在 sessionsState.ts 里：放大到全屏时全屏选中它，从全屏退回来、缩成胶囊再展开都停在原处。
    - 窄屏（小于 720px）不分层：点一行进全屏。Esc 不绑定（对话部件的 Esc 是中止回复） */
-function WindowView({ handle }: { handle: ViewProps['handle'] }) {
+function WindowView({ handle, form }: { handle: ViewProps['handle']; form: Form }) {
   const rev = useBusRev(EVENTS);
   const phase = useLinkPhase();
   const narrow = useNarrow();
   const st = useStore(sessState, (s) => s);
   const cur = st.cur && db.conv(st.cur) ? st.cur : null;
-  const open = !narrow && st.detail && !!cur;
+  /* 小形态（1×1）只放卡片，不放时间线（卡片上点不进去，时间线的内容点了会进全屏）：共用状态里开着时间线时，窗口变小就先显示卡片，变回大的接着是时间线 */
+  const open = !narrow && form !== 'small' && st.detail && !!cur;
   /* 时间线那层挂着没有、挂的是哪个会话：返回后要等退场的动画放完才卸载，期间会话 id 不能跟着变没 */
   const [layer, setLayer] = useState<{ tl: boolean; conv: string | null }>({
     tl: open,
@@ -136,15 +132,14 @@ function WindowView({ handle }: { handle: ViewProps['handle'] }) {
   return (
     <div className="sess-win">
       <div className={'sess-layer' + (open ? ' is-off' : '')} ref={listEl} inert={open}>
-        <Pane>
-          <ConvList
-            convs={convs}
-            onPick={(id) => (narrow ? handle.openFull('sessions', { convId: id }) : pickConv(id))}
-            rev={rev}
-            label="会话列表"
-            empty={emptyOf(phase)}
-          />
-        </Pane>
+        <SessionsCard
+          form={form}
+          convs={convs}
+          phase={phase}
+          rev={rev}
+          onPick={(id) => (narrow ? handle.openFull('sessions', { convId: id }) : pickConv(id))}
+          onOpen={(id) => handle.openFull('sessions', { convId: id })}
+        />
       </div>
       {layer.tl && c && (
         <div className={'sess-layer' + (open ? '' : ' is-off')} ref={detEl} inert={!open}>
@@ -267,14 +262,19 @@ function FullView({ params }: { params: FullParams }) {
     </div>
   );
 }
-function SessionsView({ mode, params, handle }: ViewProps) {
-  return mode === 'full' ? <FullView params={params} /> : <WindowView handle={handle} />;
+function SessionsView({ mode, form, params, handle }: ViewProps) {
+  return mode === 'full' ? (
+    <FullView params={params} />
+  ) : (
+    <WindowView handle={handle} form={form} />
+  );
 }
 export const SESSIONS_DEF: WidgetDef = {
   id: 'sessions',
   name: '会话',
   icon: IconSessions,
   defaultSize: '2x2',
+  lit: { hue: '#6fb6ff', x: '0%', y: '0%', period: '14s', delay: '-3s' },
   refreshOn: ['message', 'conv:add', 'conv:remove', 'conv:update', 'unread', 'data:reset', 'link'],
   init(w) {
     w.on('message', ({ row }) => {
@@ -299,7 +299,21 @@ export const SESSIONS_DEF: WidgetDef = {
       '还没有会话'
     );
   },
-  sub: () =>
-    link.get().phase === 'ready' && db.conversations.length ? db.conversations.length + ' 个' : '',
+  /* 小形态的标题只有「会话」：没有未读时大字已经是「10 个会话」，再写一遍就重复了 */
+  sub: (form) =>
+    form !== 'small' && link.get().phase === 'ready' && db.conversations.length
+      ? db.conversations.length + ' 个'
+      : '',
+  /* 标题栏上「10 个」旁边的金色小标签：大形态里有未读时写总数；小形态不出（大字已经写了） */
+  headTag: (form) => {
+    if (form === 'small' || link.get().phase !== 'ready') return null;
+    const n = unreadTotal(db.conversations);
+    return n > 0 ? (
+      <Tag className="sc-pill" variant="soft" size="md">
+        <Roll value={n} />
+        <span>条未读</span>
+      </Tag>
+    ) : null;
+  },
   View: SessionsView,
 };

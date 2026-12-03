@@ -5,8 +5,9 @@ import { prefs } from '../lib/prefs';
 import { env } from '@luoli/ui/env';
 import { storage } from '@luoli/ui/storage';
 import { DUR_MORPH, DUR_VANISH, EASE_MORPH, EASE_OUT, EASE_OUT_CSS } from '@luoli/ui/easing';
-import { edgeRun, pulse } from '../lib/fx-dom';
+import { edgeRun, edgeSkip, pulse } from '../lib/fx-dom';
 import { fx, sky } from '@luoli/ui/fx';
+import { litFlash } from '@luoli/ui/lit';
 import { bus } from '../model/bus';
 import { status } from '../model/status';
 import { nowModel } from '../model/nowModel';
@@ -14,8 +15,10 @@ import {
   LAYOUT_KEY,
   DEFAULT_LAYOUT,
   desk,
+  getDef,
   hasDef,
   hooks,
+  hueOf,
   registerWidget,
   saveLayout,
   unregisterWidget,
@@ -135,17 +138,38 @@ function appear(el: HTMLElement | null | undefined) {
     { duration: 380, easing: EASE_OUT_CSS },
   );
 }
-function vanish(r: Rect, rad = 16) {
+/* 刚被移除的部件的定义：它的空壳在重排时比对前后的位置才画（和别的消失的部件同一处），那时部件已经注销、getDef 取不到了，颜色和圆心从这里取 */
+const retired = new Map<string, WidgetDef>();
+function vanish(r: Rect, id: string, cap = false) {
   const host = document.getElementById('ghosts');
   if (!host) return;
+  /* 空壳：一扇空的光面窗口，带这个部件的颜色和圆心（胶囊是胶囊的样子：全圆角，光在左端） */
   const g = document.createElement('div');
-  g.className = 'ghost ll-sky';
+  g.className = 'ghost ll-lit' + (cap ? ' ghost-cap' : '');
+  const def = getDef(id) ?? retired.get(id);
+  const lit = def?.lit;
+  if (def && lit) {
+    g.style.setProperty('--ll-lit-hue', hueOf(def));
+    if (!cap) {
+      g.style.setProperty('--ll-lit-x', lit.x);
+      g.style.setProperty('--ll-lit-y', lit.y);
+    }
+  }
+  const el = (cls: string, tag = 'i') => {
+    const n = document.createElement(tag);
+    n.className = cls;
+    n.setAttribute('aria-hidden', 'true');
+    return n;
+  };
+  const glow = el('ll-lit-glow', 'span');
+  glow.append(el('ll-lit-o1'), el('ll-lit-o2'));
+  g.append(glow, el('ll-lit-grain'), el('ll-lit-line'));
   Object.assign(g.style, {
     left: r.left + 'px',
     top: r.top + 'px',
     width: r.width + 'px',
     height: r.height + 'px',
-    borderRadius: rad + 'px',
+    borderRadius: cap ? '999px' : 'var(--ll-radius-lit)',
   });
   host.append(g);
   const a = g.animate(
@@ -339,10 +363,10 @@ export function relayout(mutate: (() => void) | null, opts: RelayoutOpts = {}): 
         morph(isNow ? 640 : 560, (dur) =>
           morphWidget(id, bFaces!.get(id + ':card')!, bc, f!, to, { dur, faceTarget: to === ap }),
         );
-      } else vanish(bc);
+      } else vanish(bc, id);
     }
     if (!bp && ap && !bc) appear(e.capBtn);
-    else if (bp && !ap && !ac) vanish(bp, 999);
+    else if (bp && !ap && !ac) vanish(bp, id, true);
   }
   if (mdur && !opts.flipDur) {
     /* 有形变：其他卡片让位的时长改成形变的最长时长（Motion 的 layout 动画在下一帧才读时长） */
@@ -468,7 +492,11 @@ export function flashWidget(id: string, kind: 'stream' | 'error') {
   if (f.wrap?.isConnected) targets.push(f.card);
   else if (f.cap?.isConnected) targets.push(f.capBtn);
   if (desk.get().full?.id === id && kind === 'error') targets.push(fsFace.card);
-  for (const t of targets) (kind === 'error' ? pulse : edgeRun)(t);
+  for (const t of targets) {
+    if (kind === 'error') pulse(t);
+    /* 有新消息：桌面上的光面（卡片、缩成胶囊时的胶囊）光亮一下（全屏打开期间不放：桌面上的被暗层盖着，攒到退出后再亮就成了迟到的） */
+    else if (t && !edgeSkip(t)) litFlash(t);
+  }
 }
 hooks.flash = flashWidget;
 hooks.openFull = (id, params) => openFull(id, params);
@@ -600,16 +628,18 @@ export function removeWidget(id: string) {
       right: r.right,
       bottom: r.bottom,
     });
-    if (motionOn()) vanish(rectOf(r));
   }
-  relayout(
+  /* 空壳由重排画（和整理里收进收纳盒的同一处）：这里再画一个会叠成两个，而且这个没有颜色 */
+  const def = getDef(id);
+  if (def) retired.set(id, def);
+  void relayout(
     () => {
       unregisterWidget(id);
       const L = desk.get().layout;
       L.extra = L.extra.filter((x) => x !== id);
     },
     { now: true },
-  );
+  ).then(() => retired.delete(id));
 }
 
 /* ---------- 「此刻」：自动展开（浮起）、自动缩回、手动展开 ---------- */

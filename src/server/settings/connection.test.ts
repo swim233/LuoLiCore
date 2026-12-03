@@ -250,6 +250,7 @@ describe('不保存任何东西', () => {
       cacheReadTokens: 0,
       outputTokens: 0,
       repliesByConversation: [],
+      replyStarts: [],
     });
     // 请求记录开着，但测试连接不经它
     await service.requestLogging!.close();

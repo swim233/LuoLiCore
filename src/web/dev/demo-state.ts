@@ -1,4 +1,5 @@
 import { createStore, useStore } from '@luoli/ui/store';
+import type { TodayPreset } from './today-preset';
 
 /** 模拟的网页会话发言人名字（真实的服务里是 LUOLI_WEB_NAME）：模拟的状态、对话接口、演示数据里的网页会话都用它 */
 export const WEB_AUTHOR = '星河';
@@ -14,6 +15,8 @@ export const devUi = createStore<{
   settingsProbe: 'ok' | 'fail' | 'down';
   /** 服务：插件声明的服务装上了、缺环境变量没装上、一个都没有 */
   service: 'installed' | 'missing' | 'none';
+  /** 今日概况的数据档位（只存内存，刷新回到「实际」） */
+  today: TodayPreset;
 }>({
   open: false,
   dataset: 'normal',
@@ -21,6 +24,7 @@ export const devUi = createStore<{
   settingsRead: 'ok',
   settingsProbe: 'ok',
   service: 'installed',
+  today: 'actual',
 });
 export const useDevUi = <R>(sel: (s: ReturnType<typeof devUi.get>) => R) => useStore(devUi, sel);
 export const toggleDemo = (open = !devUi.get().open) => devUi.set({ open });

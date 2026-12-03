@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react';
 import { Empty, Meter, Roll, Stat } from '@luoli/ui/controls';
 import { bus } from '../../model/bus';
 import { db } from '../../model/db';
+import { devClock } from '../../lib/dev-slot';
 import { link, useLinkPhase } from '../../model/link';
 import { IconToday } from '../../components/icons';
 import { Pane } from '@luoli/ui/scroll';
+import { hourInZone } from './clock';
+import { TodayCard } from './TodayCard';
 import type { TodaySummary } from '../../model/types';
 import type { ViewProps, WidgetDef } from '../types';
 
@@ -20,6 +23,7 @@ const zero = (): TodaySummary => ({
   cacheReadTokens: 0,
   outputTokens: 0,
   conversations: [],
+  hours: Array.from({ length: 24 }, () => 0),
 });
 
 function Notice({ phase }: { phase: 'loading' | 'down' }) {
@@ -36,10 +40,25 @@ function Notice({ phase }: { phase: 'loading' | 'down' }) {
   );
 }
 
+/* 现在是几点：按服务器的时区（TodaySummary.timeZone，还没取到时退回浏览器的），过了整点、过了 0 点跟着走：每 15 秒看一次钟面，变了才换；
+   汇总换了（rev）也马上看一次。devClock 是开发模式替身（演示面板选了固定的数据档位时有值），正式构建里始终是 null */
+const clockHour = (timeZone: string) => devClock.hour ?? hourInZone(Date.now(), timeZone);
+function useNowHour(timeZone: string, rev: unknown) {
+  const [h, setH] = useState(() => clockHour(timeZone));
+  useEffect(() => {
+    const tick = () => setH(clockHour(timeZone));
+    tick();
+    const timer = setInterval(tick, 15_000);
+    return () => clearInterval(timer);
+  }, [timeZone, rev]);
+  return h;
+}
+
 function TodayView({ mode, handle }: ViewProps) {
   const full = mode === 'full';
   const phase = useLinkPhase();
   const [t, setT] = useState<TodaySummary>(zero);
+  const nowHour = useNowHour(t.timeZone, t);
   /* 打开 80 ms 后放进数字，数字从 0 滚上来；之后每次服务推来新的汇总就换。
      这个部件自己正在形变（从胶囊展开、打开全屏）时，形变期间看到的是挂上那一刻的画面，数字要等形变结束再放，用户才看得到从 0 滚完的整段；
      等的时候服务推来新的汇总不用记：放进去的那一刻读的就是最新的（db.today） */
@@ -73,56 +92,7 @@ function TodayView({ mode, handle }: ViewProps) {
   };
   const hit = s.input ? s.cache / s.input : 0;
   const failRate = s.replies + s.failed ? s.failed / (s.replies + s.failed) : 0;
-  if (!full) {
-    return (
-      <Pane>
-        <div className="today ll-pane-sc">
-          <Stat variant="hero" value={<Roll value={s.replies} />} unit="次回复" />
-          <Stat
-            variant="row"
-            label="token"
-            value={
-              <>
-                输入{' '}
-                <b>
-                  <Roll value={s.input} />
-                </b>{' '}
-                · 输出{' '}
-                <b>
-                  <Roll value={s.output} />
-                </b>
-              </>
-            }
-          />
-          <Stat
-            variant="row"
-            label="缓存命中率"
-            value={
-              <b>
-                <Roll value={hit * 100} fmt={(v) => v.toFixed(1) + '%'} />
-              </b>
-            }
-          >
-            <Meter value={hit} label="缓存命中率" />
-          </Stat>
-          <Stat
-            variant="row"
-            label="失败"
-            value={
-              <>
-                <b>
-                  <Roll value={s.failed} />
-                </b>{' '}
-                次
-              </>
-            }
-          >
-            <Meter value={failRate} tone="danger" label="失败率" />
-          </Stat>
-        </div>
-      </Pane>
-    );
-  }
+  if (!full) return <TodayCard t={t} now={nowHour} />;
   const rows = [...t.conversations].sort((a, b) => b.replies - a.replies).slice(0, 12);
   const max = rows.length ? rows[0].replies : 1;
   return (
@@ -171,6 +141,7 @@ export const TODAY_DEF: WidgetDef = {
   name: '今日概况',
   icon: IconToday,
   defaultSize: '1x1',
+  lit: { hue: '#5eead4', x: '98%', y: '-6%', period: '13s', delay: '-7s' },
   refreshOn: ['today:update', 'data:reset', 'link'],
   thumb: () =>
     link.get().phase === 'down' ? (
