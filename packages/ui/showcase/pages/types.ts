@@ -10,7 +10,9 @@ import type { EntryId } from '../entry-ids';
    自动演示的指针能挪到舞台里指定的一处、真的点一下（step 的 to、click）；表可以没有、可以不止一张（tables，几张时每张写组件名）；
    舞台可以要高一点（stageHeight）；预设的圆点颜色由定义给（dots）。
    表单控件还要三样：多行的值（multiline 项，换行在值里）、脚本的一步里让舞台里某个元素显示成有焦点（focus，不真的聚焦）、
-   一个字一个字打出来的简便写法（typing）。 */
+   一个字一个字打出来的简便写法（typing）。
+   浮层类还要三样：靠悬停打开的（提示气泡、悬停打开的弹出框）指针到那里时派发鼠标进入、挪开时派发鼠标离开（Aim 的 hover）、
+   会让页面上冒出东西的步（打开浮层、发 toast）按同一套规矩跳过（popup）、对象本身能调用时方法表多一行调用本身（toast(…)）。 */
 
 /** 各项当前的值：项的 key → 值（下拉、分段、文字是字符串，开关是布尔值，滑块是数） */
 export type Values = Readonly<Record<string, string | number | boolean>>;
@@ -79,12 +81,27 @@ type OptionValues<C extends readonly Control[]> = C[number] extends infer E
     （横、纵各占多少，0 到 1，不写时在中间偏下一点）。sel 和 at 至少写一个。
     move：指针到那里时对那一处派发一次鼠标移动（pointermove），让靠鼠标移动才动的悬停高亮（库的列表悬停高亮 useGlide、浮层里的项）也动起来；
     只是派发事件，不聚焦。
+    hover：靠悬停打开的（提示气泡、悬停打开的弹出框）用：指针到那里时先派发一次带位移的指针移动（pointermove），再对那一处派发鼠标进入（mouseenter）和一次带位移的鼠标移动（mousemove，
+    提示气泡认的是「鼠标在按钮上停了一会儿」），指针挪到别处或挪开、演示停下时派发鼠标离开（mouseleave）；只派发事件，不聚焦，派发的事件是不可信的（isTrusted 为 false），不会当成用户的鼠标。
+    几个按钮连着扫过去时，上一个的离开和下一个的进入在同一刻派发（提示气泡「刚关、马上移到下一个就立即出现」才看得到）。
     fast：这一下指针挪得快（过渡约 0.06 秒，平常 0.66 秒）：几步连着、几十毫秒一步地跟着一个在动的东西（拖动的把手）时用，不然指针总是落后 */
 export type Aim =
   | 'target'
   | 'away'
-  | { sel: string; at?: readonly [fx: number, fy: number]; move?: boolean; fast?: boolean }
-  | { sel?: undefined; at: readonly [fx: number, fy: number]; move?: boolean; fast?: boolean };
+  | {
+      sel: string;
+      at?: readonly [fx: number, fy: number];
+      move?: boolean;
+      hover?: boolean;
+      fast?: boolean;
+    }
+  | {
+      sel?: undefined;
+      at: readonly [fx: number, fy: number];
+      move?: boolean;
+      hover?: boolean;
+      fast?: boolean;
+    };
 
 /** 自动演示的一步：等一会儿，然后指针挪过去或挪开、按一下、真的点一下、改几项的值（都可选） */
 export interface Step<V> {
@@ -106,8 +123,10 @@ export interface Step<V> {
   /** 让舞台里的一个元素显示成「有键盘焦点」的样子（选择器相对舞台里放大的那一块）：给它加强制的类 sc-focus（见 lib/force-states.ts），
       不真的聚焦、不动用户的键盘焦点。显示到下一次写 focus 或这一轮停下；false 是去掉。每一步的值换完以后会再找一遍，元素被重新挂上也跟得上 */
   focus?: string | false;
-  /** 这一步会打开一个浮层（Base UI 在浮层打开时把键盘焦点放进去，浏览器会把页面滚到那一项）：用户的焦点正在舞台外面的输入框（筛选框、调节格子里的输入）里或者开着的浮层（调节格子里的下拉选择等）里、
-      舞台里的钮（带 aria-haspopup 的元素）不在视口里、或者标签页在后台时，这一步整个不做（不打断用户打字、不把页面拽回来），别的值接着换；做了的话，浮层收起以后（下一个写了 restore 的步）焦点回到打开之前的地方 */
+  /** 这一步会让页面上冒出东西：打开一个浮层（Base UI 在浮层打开时把键盘焦点放进去，浏览器会把页面滚到那一项），或者点一下舞台里的钮发一条 toast。
+      用户的焦点正在舞台外面的输入框（筛选框、调节格子里的输入）里或者开着的浮层（调节格子里的下拉选择等）里、
+      指针指着的那个元素（这一步要去的地方，没有就是指针现在指着的地方；指着的是组件本身或挪开时，取舞台里带 aria-haspopup 的元素，再没有就取放大的那一块）不在视口里、或者标签页在后台时，这一步整个不做（值不换、不点，不打断用户打字、不把页面拽回来、不在看不见的地方冒东西），别的步接着走；
+      做了的话，浮层收起以后（下一个写了 restore 的步）焦点回到打开之前的地方 */
   popup?: boolean;
   /** 浮层收起以后把键盘焦点还给打开之前的元素（之前没有焦点就还在页面上，不留在钮上）；和 popup 配对 */
   restore?: boolean;
@@ -165,9 +184,14 @@ export function propsTable<P>(rows: readonly PropRow<keyof P & string>[], rest?:
 type MethodRowOf<O, Prefix extends string> = {
   [K in keyof O & string]: PropRow<K> & { sig: `${Prefix}.${K}(${string}` };
 }[keyof O & string];
-/** 方法表。写成 methodsTable<typeof fx, 'fx'>([...])：名字不是 fx 的键、写法和名字对不上时类型检查报错 */
+/** 对象本身能调用时（toast('…', options)），方法表里可以再多一行：名字就是前缀，写法以「前缀(」开头；对象不能调用时这一行不存在（类型是 never） */
+type CallRowOf<O, Prefix extends string> = O extends (...args: never[]) => unknown
+  ? PropRow<Prefix> & { sig: `${Prefix}(${string}` }
+  : never;
+/** 方法表。写成 methodsTable<typeof fx, 'fx'>([...])：名字不是 fx 的键、写法和名字对不上时类型检查报错；
+    对象本身能调用的（toast）可以多写一行调用本身（名字是前缀） */
 export function methodsTable<O, Prefix extends string>(
-  rows: readonly MethodRowOf<O, Prefix>[],
+  rows: readonly (MethodRowOf<O, Prefix> | CallRowOf<O, Prefix>)[],
 ): Table {
   return { kind: 'methods', rows };
 }

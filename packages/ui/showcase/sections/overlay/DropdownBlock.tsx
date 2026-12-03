@@ -28,7 +28,7 @@ type Size = 'xs' | 'sm' | 'md' | 'lg';
 const SIZES: readonly (readonly [Size, string])[] = [
   ['xs', 'xs 18'],
   ['sm', 'sm 22'],
-  ['md', 'md 28（默认）'],
+  ['md', 'md 28'],
   ['lg', 'lg 32'],
 ];
 
@@ -67,37 +67,13 @@ function Static({
 
 export function DropdownBlock() {
   const rows: [Kind, boolean, string][] = [
-    ['pill', false, 'pill 胶囊（带字）'],
-    ['pill', true, 'pill 胶囊（只有图标）'],
-    ['slot', false, 'slot 槽（带字）'],
-    ['slot', true, 'slot 槽（只有图标）'],
+    ['pill', false, 'pill'],
+    ['pill', true, 'pill 图标'],
+    ['slot', false, 'slot'],
+    ['slot', true, 'slot 图标'],
   ];
   return (
-    <Group id="ov-dd" title="下拉钮" sub="MenuButton · PopoverButton · .ll-dd">
-      <p className="sc-note">
-        打开菜单、弹出框的钮，专门做了一种样子，和普通按钮（<code>Button</code>
-        ，没有边的有底色的胶囊）分得开：右边有一个小箭头，打开着箭头朝上。<code>MenuButton</code>、
-        <code>PopoverButton</code> 放在 <code>&lt;Menu&gt;</code>、<code>&lt;Popover&gt;</code>{' '}
-        里面代替 <code>MenuTrigger</code>、<code>PopoverTrigger</code>。两种：
-        <b>pill 胶囊</b>（默认）用在「做一件事」的操作菜单上（「更多操作」「3 个任务」）；
-        <b>slot 槽</b>
-        用在「选一个值」上（钮上写着现在选的是哪个，比如选会话），凹进去的一格，更像表单里的选择框；
-        <code>icon</code> 是钮上只有一个图标（「⋯
-        ˅」：图标加紧挨着的小箭头，不用圆钮）。槽想像格子可以给最小宽度：
-        <code>--ll-dd-min</code>。
-      </p>
-      <p className="sc-note">
-        <b>四档尺寸</b>（<code>size</code>：xs、sm、md 默认、lg）和 <code>Button</code>{' '}
-        的四档一样：高
-        18、22、28、32，字号、左右内边距都对齐（下面一排摆在一起看是齐的）。槽的圆角随尺寸：xs 4、sm
-        6、md 和 lg 10；图标 xs 12、其余 14，只有图标时 xs 12、sm 14、md 和 lg
-        16。长开时头那一行跟着钮的尺寸。
-      </p>
-      <p className="sc-note">
-        用它打开的菜单、弹出框会<b>长开</b>
-        ：钮自己的底长成浮层的底，然后内容才出来；钮那一行留在浮层最上面当头。用法的细节见「下拉菜单」。
-        钮上没有「按下」的样子（点下去的那一刻浮层就开始长了，按下的样子只会让钮和头对不上）。
-      </p>
+    <Group id="ov-dd">
       <Stage kind="sky">
         <div className="sc-dd-states" data-demo="dd-states">
           <span />
@@ -109,7 +85,7 @@ export function DropdownBlock() {
           ))}
         </div>
       </Stage>
-      <h4 className="sc-h4">四档尺寸：和 Button 摆在一排（下拉钮都是真的，能点开）</h4>
+      <h4 className="sc-h4">尺寸</h4>
       <Stage kind="sky">
         <div className="sc-dd-sizes" data-demo="dd-sizes">
           {SIZES.map(([size, label]) => (
@@ -164,7 +140,7 @@ function LivePop({ size }: { size: Size }) {
         3 个任务
       </PopoverButton>
       <PopoverContent>
-        <PopoverDescription>弹出框也一样：头那一行跟着钮的尺寸。</PopoverDescription>
+        <PopoverDescription>每天 08:00 说说天气</PopoverDescription>
       </PopoverContent>
     </Popover>
   );

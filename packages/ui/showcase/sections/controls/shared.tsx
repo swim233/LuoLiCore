@@ -9,8 +9,8 @@ import type { StageKind } from '../../components/Stage';
 export const StageCtx = createContext<StageKind>('sky');
 export const useStageKind = () => useContext(StageCtx);
 
-/** 每个控件一块：里面的内容。块的标题页首已经有了，基础控件这一类的块不写 title、sub；
-    浮层、滚动、聊天内容、特效各类的块仍写，页上由 shell.css 藏着；整页的「面」也写，那一页里显示出来 */
+/** 每个控件一块：里面的内容。块的标题页首已经有了，基础控件、表单、浮层这几类的块不写 title、sub；
+    滚动、聊天内容、特效各类的块仍写，页上由 shell.css 藏着；整页的「面」也写，那一页里显示出来 */
 export function Group({
   id,
   title,

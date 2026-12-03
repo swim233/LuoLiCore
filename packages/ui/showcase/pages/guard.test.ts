@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ButtonProps } from '../../src/controls';
 import type { fx } from '../../src/fx';
+import type { toast } from '../../src/overlay';
 import { definePage, methodsTable, named, propsTable, typing } from './types';
 
 /* 页面定义的类型守卫：下面每一行 @ts-expect-error 都是一处故意写错的地方，类型检查必须在那里报错。
@@ -35,6 +36,20 @@ describe('属性表、方法表的名字对着类型', () => {
   it('属性名写错：ButtonProps 里没有 varient', () => {
     // @ts-expect-error 属性名写错
     propsTable<ButtonProps>([{ name: 'varient', type: 'string' }]);
+  });
+
+  it('对象本身能调用时（toast），方法表多一行调用本身：名字是前缀，写法以「前缀(」开头', () => {
+    const calls = methodsTable<typeof toast, 'toast'>([
+      { name: 'toast', sig: 'toast(message, options?)', type: 'string' },
+      { name: 'dismiss', sig: 'toast.dismiss(id?)', type: 'void' },
+    ]);
+    expect(calls.kind).toBe('methods');
+    // @ts-expect-error 调用本身的写法必须以 toast( 开头
+    methodsTable<typeof toast, 'toast'>([{ name: 'toast', sig: 'show(message)', type: '' }]);
+    // @ts-expect-error toast 里没有 hide 这个方法
+    methodsTable<typeof toast, 'toast'>([{ name: 'hide', sig: 'toast.hide(id)', type: '' }]);
+    // @ts-expect-error fx 不能被调用，没有「调用本身」这一行
+    methodsTable<typeof fx, 'fx'>([{ name: 'fx', sig: 'fx(x)', type: '' }]);
   });
 
   it('方法名写错：fx 里没有 brust', () => {
@@ -231,6 +246,26 @@ describe('表单控件要的格式：多行的值、显示成有焦点、打开�
       controls: formControls,
       // @ts-expect-error fast 是布尔值
       script: [{ wait: 1, to: { sel: '.x', fast: 1 } }],
+    });
+  });
+
+  it('hover（靠悬停打开的：派发鼠标进入、离开）可以和 move 一起写，是布尔值', () => {
+    const page = definePage({
+      ...base,
+      controls: formControls,
+      script: [
+        { wait: 1, to: { sel: '[data-tip="a"]', hover: true } },
+        { wait: 1, to: { sel: '[data-tip="b"]', hover: true, move: true } },
+        { wait: 1, to: { at: [0.5, 0.5], hover: true } },
+        { wait: 1, to: 'away' },
+      ],
+    });
+    expect(page.script).toHaveLength(4);
+    definePage({
+      ...base,
+      controls: formControls,
+      // @ts-expect-error hover 是布尔值
+      script: [{ wait: 1, to: { sel: '.x', hover: 'yes' } }],
     });
   });
 });

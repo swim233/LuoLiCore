@@ -56,14 +56,11 @@ function Win({ name, height }: { name: string; height: number }) {
           <Popover>
             <PopoverButton data-win-pop={name}>3 个任务</PopoverButton>
             <PopoverContent container={win} align="end">
-              <PopoverTitle>这个会话的任务</PopoverTitle>
-              <PopoverDescription>
-                每天 08:00
-                说说天气。弹出框留在窗口里：窗口比它小就被窗口裁掉，所以它自己限高、能滚。
-              </PopoverDescription>
+              <PopoverTitle>此会话的任务</PopoverTitle>
+              <PopoverDescription>每天 08:00 说说天气</PopoverDescription>
               {Array.from({ length: 6 }, (_, i) => (
                 <p className="sc-ov-p" key={i}>
-                  第 {i + 1} 个任务：到点提醒大家做点什么。
+                  第 {i + 1} 个任务
                 </p>
               ))}
             </PopoverContent>
@@ -71,18 +68,16 @@ function Win({ name, height }: { name: string; height: number }) {
         </div>
         <div className="sc-ov-win-body">
           {Array.from({ length: 12 }, (_, i) => (
-            <p key={i}>
-              窗口里的内容：第 {i + 1} 行。浮层的毛玻璃糊开的是这些，不是窗口外面的页面。
-            </p>
+            <p key={i}>窗口里的内容：第 {i + 1} 行</p>
           ))}
         </div>
         <i className="ll-sky-vig" aria-hidden="true" />
       </div>
       <div className="sc-ov-actions-left">
         <Button size="sm" onClick={() => setMoved(!moved)} data-win-move={name}>
-          把窗口挪一挪
+          移动窗口
         </Button>
-        <span className="sc-ov-cap">浮层留在窗口的 DOM 里，窗口怎么动它都跟着走</span>
+        <span className="sc-ov-cap">浮层随窗口移动</span>
       </div>
     </div>
   );
@@ -90,15 +85,7 @@ function Win({ name, height }: { name: string; height: number }) {
 
 export function WindowBlock() {
   return (
-    <Group id="ov-window" title="在窗口里" sub="container · 夜空窗口">
-      <p className="sc-note">
-        浮层默认挂在 <code>&lt;body&gt;</code>{' '}
-        上。要让它留在某个窗口里（被窗口裁掉、糊开的是窗口里面的东西、窗口被复制或挪动时跟着走），
-        给 <code>MenuContent</code>、<code>PopoverContent</code>（对话框、提示气泡也一样）传{' '}
-        <code>container</code>（一个元素）。下面两个窗口都是夜空窗口（<code>overflow: hidden</code>
-        ，带 <code>transform</code>
-        ）：左边够高，右边很矮，浮层限高、里面滚、不伸出窗口。点标题栏里的两个下拉钮试：左边的槽是选会话的菜单（长开，往下、盖在钮上），右边的胶囊是任务的弹出框（靠右对齐，往左长）；长开的浮层也留在窗口里，被窗口裁、窗口挪的时候跟着走。
-      </p>
+    <Group id="ov-window">
       <Stage kind="page">
         <div className="sc-ov-row-demo">
           <Win name="win-tall" height={300} />

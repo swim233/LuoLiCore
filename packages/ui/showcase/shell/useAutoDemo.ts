@@ -11,8 +11,10 @@ import type { Aim, PageDef, Values } from '../pages/types';
    「显示成有焦点」（step.focus）也只是加样式类 sc-focus，不真的聚焦。
    只用定时器、样式类和 click()，不碰焦点（click() 不移焦点），不会抢键盘。
    例外是会打开浮层的步（step.popup）：浮层一开，库的下拉选择会把焦点放进去（浏览器还会把页面滚到那一项）。
-   用户的焦点正在舞台外面的输入框里或者开着的浮层里、舞台里的钮不在视口里、标签页在后台时这一步不做；
+   用户的焦点正在舞台外面的输入框里或者开着的浮层里、舞台里的钮不在视口里、标签页在后台时这一步不做（点一下发 toast 的步也是：不做就不点）；
    做了的，浮层收起以后（step.restore）把焦点还给打开之前的地方。
+   靠悬停打开的（提示气泡、悬停打开的弹出框）：指针到那里时派发鼠标移动和鼠标进入（Aim 的 hover），挪开时派发鼠标离开；不聚焦，不用 popup；
+   标签页在后台、舞台里的元素不在视口里时同样不派发（用户在输入框里打字时照常派发：悬停不动焦点）。
    开发时（import.meta.env.DEV）每次点完核对一次：真的值必须是点之前的值加上这一步写的 result，对不上在控制台警告，写明条目、第几步、哪一项。 */
 export interface Pointer {
   x: number;
@@ -34,6 +36,8 @@ const TOP_SAFE = 64;
 /** 库的浮层（菜单、下拉选择、弹出框、对话框）按角色认：焦点在这些元素里面，说明用户开着一个浮层 */
 const OVERLAY =
   '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], .ll-menu, .ll-dialog';
+/** 舞台里的浮层（焦点在它们里面就说明还没回到钮上） */
+const STAGE_OVERLAY = `${OVERLAY}, .ll-popover, .ll-grow`;
 /** 同一步里既换值又挪指针：等值换完、舞台重画（约一帧）以后再量目标的位置 */
 const DEFER = 16;
 /** 悬停的样子比指针晚到一点（指针挪过去要时间） */
@@ -88,6 +92,8 @@ export function useAutoDemo({
     let aim: Aim = 'target';
     /** 现在显示着强制悬停的元素 */
     let hovered: HTMLElement | null = null;
+    /** 现在对其派发了鼠标进入（Aim 的 hover）、还没派发离开的元素 */
+    let entered: HTMLElement | null = null;
     /** 现在要显示成有焦点的元素的选择器，和找到的那个元素 */
     let focusSel: string | null = null;
     let focused: HTMLElement | null = null;
@@ -104,6 +110,24 @@ export function useAutoDemo({
     const unhover = () => {
       hovered?.classList.remove('sc-hover');
       hovered = null;
+    };
+    /** 给「鼠标进入」的那个元素派发鼠标离开（坐标在视口外，免得悬停弹出框的安全三角形认为鼠标还在朝浮层走）。
+        defer：在 effect 的清理函数里调用时要丢到下一个宏任务里派发：Base UI 在 mouseleave 的处理里调 flushSync，
+        清理函数这时还在 React 的提交阶段里，同步派发会在控制台报 flushSync was called from inside a lifecycle method；
+        用的是清理之前取下来的元素（entered 已经置空），元素已经卸载时派发也没有影响。
+        延后派发的那一下先看真的鼠标是不是正停在这个元素上：用户一步落到演示正悬停着的同一个钮上时，
+        再派发就会把用户自己悬停出来的浮层关掉 */
+    const leave = (defer = false) => {
+      const el = entered;
+      entered = null;
+      if (!el) return;
+      const fire = () =>
+        el.dispatchEvent(new MouseEvent('mouseleave', { clientX: -1, clientY: -1 }));
+      if (defer)
+        setTimeout(() => {
+          if (!el.matches(':hover')) fire();
+        }, 0);
+      else fire();
     };
     /** 把 sc-focus 加到选择器现在指着的元素上（元素被重新挂上了就换到新的那个） */
     const showFocus = () => {
@@ -127,10 +151,13 @@ export function useAutoDemo({
       );
     };
     /** 打开浮层的那一步现在做不做得：钮不在视口里（页面滚到别处了，或者上沿被顶栏压着）、或者标签页在后台时整步不做，
-        免得浮层在用户看不见的地方开、聚焦的东西跟着出现在别处。浮层开的位置、聚焦时页面滚不滚，是库自己管的，这里不估 */
-    const popupBlocked = () => {
+        免得浮层在用户看不见的地方开、聚焦的东西跟着出现在别处。浮层开的位置、聚焦时页面滚不滚，是库自己管的，这里不估。
+        量的是指针指着的那个元素（anchor：这一步要去的地方，没有就是指针现在指着的地方）；指着的是 away 或组件本身时，
+        取舞台里带 aria-haspopup 的元素，再没有就取放大的那一块 */
+    const popupBlocked = (anchorEl?: HTMLElement | null) => {
       if (document.hidden) return true;
-      const anchor = host.querySelector<HTMLElement>('.sp-zoom [aria-haspopup]') ?? target();
+      const anchor =
+        anchorEl ?? host.querySelector<HTMLElement>('.sp-zoom [aria-haspopup]') ?? target();
       if (!anchor) return false;
       const r = anchor.getBoundingClientRect();
       return r.top < TOP_SAFE || r.bottom > window.innerHeight;
@@ -140,6 +167,7 @@ export function useAutoDemo({
       aim = to;
       if (to === 'away') {
         unhover();
+        leave();
         setPointer((p) => ({
           ...p,
           show: true,
@@ -150,8 +178,10 @@ export function useAutoDemo({
       }
       const el = resolve(to);
       if (!el) return;
-      /* 指针换了一处：上一处的悬停先去掉 */
+      /* 指针换了一处：上一处的悬停先去掉；挪去的地方不要鼠标进入（Aim 的 hover）时，上一处的鼠标进入也撤掉 */
       if (hovered !== el) unhover();
+      const enter = typeof to === 'object' && to.hover === true;
+      if (!enter) leave();
       const [fx, fy] = to === 'target' ? ([AT.x, AT.y] as const) : (to.at ?? AT_SEL);
       const at = localPoint(
         el.getBoundingClientRect(),
@@ -170,30 +200,52 @@ export function useAutoDemo({
       hover = setTimeout(() => {
         el.classList.add('sc-hover');
         hovered = el;
-        /* 靠鼠标移动才动的悬停高亮（列表悬停高亮、浮层里的项）：派发一次鼠标移动，带着位移（浮层据此从「键盘」换成「鼠标」的样子） */
-        if (typeof to === 'object' && to.move)
+        const x = rect.left + rect.width * fx;
+        const y = rect.top + rect.height * fy;
+        /* 靠鼠标移动才动的悬停高亮（列表悬停高亮、浮层里的项）：派发一次鼠标移动，带着位移（浮层据此从「键盘」换成「鼠标」的样子）；
+           靠悬停打开的先要这一下（弹出框的悬停打开只认带位移的移动） */
+        /* 靠悬停打开的也一样：标签页在后台、舞台不在视口里时不派发（气泡、弹出框不在看不见的地方冒出来）；悬停不动焦点，所以用户在打字时照常 */
+        const show = enter && !popupBlocked(el);
+        if (typeof to === 'object' && (to.move || show))
           el.dispatchEvent(
             new PointerEvent('pointermove', {
               bubbles: true,
               pointerType: 'mouse',
-              clientX: rect.left + rect.width * fx,
-              clientY: rect.top + rect.height * fy,
+              clientX: x,
+              clientY: y,
               movementX: 4,
               movementY: 2,
             }),
           );
+        /* 鼠标进入：上一个的离开和这一个的进入同一刻派发（提示气泡连着扫过去时要「立即出现」） */
+        if (show && entered !== el) {
+          leave();
+          entered = el;
+          el.dispatchEvent(new MouseEvent('mouseenter', { clientX: x, clientY: y }));
+          /* 提示气泡认的是「鼠标在按钮上停了一会儿」：进入以后再来一次带位移的移动，之后不动，延迟到了就出 */
+          el.dispatchEvent(
+            new MouseEvent('mousemove', {
+              bubbles: true,
+              clientX: x,
+              clientY: y,
+              movementX: 4,
+              movementY: 2,
+            }),
+          );
+        }
       }, HOVER_DELAY);
     };
-    /** 对指针指着的那一处派发一次点击：click() 不移键盘焦点，也不发 pointerdown */
-    const click = () => {
-      const el = resolve(aim === 'away' ? 'target' : aim) ?? target();
-      if (!el) return;
+    /** 对指针指着的那一处派发一次点击：click() 不移键盘焦点，也不发 pointerdown。指针指着的那一处现在没有元素（比如前一步打开浮层的步没做，浮层不在）时不点，返回 false */
+    const click = (): boolean => {
+      const el = resolve(aim === 'away' ? 'target' : aim);
+      if (!el) return false;
       clicking.current = true;
       try {
         el.click();
       } finally {
         clicking.current = false;
       }
+      return true;
     };
     /** 浮层收起以后把键盘焦点还给打开之前的元素（之前没有焦点就让钮失焦）。
        库的下拉选择在收起的动画走完以后才把焦点放回钮上，所以每 100 毫秒看一次、等焦点回到钮上再还，最多等 2 秒 */
@@ -204,11 +256,13 @@ export function useAutoDemo({
       const poll = () => {
         tries += 1;
         const a = document.activeElement;
+        /* 「焦点回到钮上了」：在舞台里、不在舞台里任何一个开着的浮层（菜单、弹出框、对话框）里面；
+           只排除菜单的话，弹出框收起的动画期间焦点还在弹出框里就被当成回来了，库随后又把焦点放到钮上，钮上多停一阵 */
         const back =
           a instanceof HTMLElement &&
           a !== document.body &&
           host.contains(a) &&
-          !a.closest('.ll-menu');
+          !a.closest(STAGE_OVERLAY);
         if (back) {
           if (want && want !== document.body && want.isConnected) (want as HTMLElement).focus();
           else a.blur();
@@ -223,7 +277,8 @@ export function useAutoDemo({
         /* 演示点组件时组件可能写回了值，所以每一步都从最新渲染出来的值接着往下走 */
         const current = read();
         /* 会打开浮层的一步：用户在别处打字时整个不做（值也不换），不打断他 */
-        const skip = step.popup === true && (userBusyElsewhere() || popupBlocked());
+        const probe = step.to !== undefined && step.to !== 'away' ? step.to : aim;
+        const skip = step.popup === true && (userBusyElsewhere() || popupBlocked(resolve(probe)));
         const next = skip ? current : runStep(step, index, script.length, init, current);
         /* 每一轮的第一步一定交一次（外面的值可能是上一次演示、用户调过留下的），别的步值没变就不交 */
         if (next !== current || index % script.length === 0) apply(next);
@@ -239,8 +294,8 @@ export function useAutoDemo({
         }
         if (step.restore) restoreFocus();
         if (focusSel) after(showFocus, 60);
-        if (step.click) {
-          click();
+        const clicked = step.click === true && !skip && click();
+        if (clicked) {
           if (import.meta.env.DEV) {
             /* 开发时核对：点下去以后各项的值，必须是点之前的值加上这一步的 result（组件写回的值在一次渲染以后才读得到） */
             clearTimeout(verify);
@@ -253,7 +308,9 @@ export function useAutoDemo({
             }, 150);
           }
         }
-        if (step.press || step.click) setPointer((p) => ({ ...p, press: p.press + 1 }));
+        /* 按下的那一圈光：这一步没做（跳过了、指着的地方没有元素没点成）时不放 */
+        if ((step.press === true && !skip) || clicked)
+          setPointer((p) => ({ ...p, press: p.press + 1 }));
         i += 1;
         tick();
       }, step.wait);
@@ -269,6 +326,7 @@ export function useAutoDemo({
       clearTimeout(verify);
       later.forEach(clearTimeout);
       unhover();
+      leave(true);
       focusSel = null;
       focused?.classList.remove('sc-focus');
       focused = null;

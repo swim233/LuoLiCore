@@ -712,3 +712,63 @@
 .sp-fm-sample {
   padding: 16px;
 }
+
+/* 浮层类各页的舞台（下拉钮、下拉菜单、弹出框、提示气泡、对话框、在窗口里）：一块带定位的区域，浮层画在这一块里面（container），
+   所以不被舞台的放大带歪，鼠标移到浮层上也算在舞台里。宽度不超过舞台宽，高度由页面给（--sp-ovl-h）；钮居中，或者偏上给下面的浮层留地方 */
+.sp-ovl {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: min(var(--sp-ovl-w, 560px), var(--sp-fit));
+  height: var(--sp-ovl-h, 340px);
+}
+.sp-ovl[data-align='top'] {
+  align-items: flex-start;
+}
+/* 对话框：库里的遮罩和定位容器是铺满视口的（position: fixed），舞台里的改成铺满整个舞台：
+   舞台里放组件的那一层（.sp-zoom）撑满舞台、贴着舞台的圆角裁，遮罩和定位容器相对它铺开；这一块（.sp-ovl）本身不画出来，
+   里面的触发钮仍然由那一层居中。预设、「演示中」标记和「重播」在舞台外面一层（z-index 2），画在遮罩上面，照常点得到 */
+.sp-zoom:has(> .sp-ovl[data-dialog]) {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+}
+.sp-ovl[data-dialog] {
+  display: contents;
+}
+.sp-ovl[data-dialog] .ll-dialog-portal {
+  position: absolute;
+  inset: 0;
+}
+.sp-ovl[data-dialog] :is(.ll-dialog-dim, .ll-dialog-view) {
+  position: absolute;
+}
+
+/* toast 页的舞台：两个按钮加一行小字，toast 自己出在页面底部 */
+.sp-toast-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.sp-toast-btns {
+  display: flex;
+  gap: 10px;
+}
+.sp-toast-cap {
+  color: var(--ll-fg-dim);
+  font-size: 12px;
+}
+
+/* 提示气泡页的舞台：一排图标按钮 */
+.sp-tip-row {
+  display: flex;
+  gap: 14px;
+}
+
+/* 「在窗口里」页的舞台：一个夜空窗口，宽度不超过舞台宽（窗口的样子是 showcase.css 里的 .sc-ov-win） */
+.sp-ovl-win {
+  width: min(480px, var(--sp-fit));
+}

@@ -4,18 +4,25 @@ import { badgePage } from './pages/badge';
 import { buttonPage } from './pages/button';
 import { chevronPage } from './pages/chevron';
 import { confirmPage } from './pages/confirm';
+import { dialogPage } from './pages/dialog';
 import { dotPage } from './pages/dot';
+import { dropdownPage } from './pages/dropdown';
 import { dustPage } from './pages/dust';
 import { iconButtonPage } from './pages/icon-button';
 import { emptyPage } from './pages/empty';
 import { fieldPage } from './pages/field';
 import { foldPage } from './pages/fold';
 import { iconsPage } from './pages/icons';
+import { inWindowPage } from './pages/in-window';
 import { inputPage } from './pages/input';
+import { menuPage } from './pages/menu';
 import { numberPage } from './pages/number';
 import { passwordPage } from './pages/password';
+import { popoverPage } from './pages/popover';
 import { selectPage } from './pages/select';
 import { textareaPage } from './pages/textarea';
+import { toastPage } from './pages/toast';
+import { tooltipPage } from './pages/tooltip';
 import { checkboxPage } from './pages/checkbox';
 import { formFieldPage } from './pages/form-field';
 import { formSamplePage } from './pages/form-sample';
@@ -234,13 +241,37 @@ export const CATEGORIES: readonly Category[] = [
     title: '浮层',
     from: '@luoli/ui/overlay',
     entries: [
-      { id: 'dropdown', title: '下拉钮', name: 'MenuButton', States: DropdownBlock },
-      { id: 'menu', title: '下拉菜单', name: 'Menu', States: MenuBlock },
-      { id: 'popover', title: '弹出框', name: 'Popover', States: PopoverBlock },
-      { id: 'in-window', title: '在窗口里', States: WindowBlock },
-      { id: 'tooltip', title: '提示气泡', name: 'Tooltip', States: TooltipBlock },
-      { id: 'dialog', title: '对话框和确认框', name: 'Dialog', States: DialogBlock },
-      { id: 'toast', title: 'toast', name: 'toast()', States: ToastBlock },
+      {
+        id: 'dropdown',
+        title: '下拉钮',
+        name: 'MenuButton',
+        States: DropdownBlock,
+        page: dropdownPage,
+      },
+      { id: 'menu', title: '下拉菜单', name: 'Menu', States: MenuBlock, page: menuPage },
+      {
+        id: 'popover',
+        title: '弹出框',
+        name: 'Popover',
+        States: PopoverBlock,
+        page: popoverPage,
+      },
+      { id: 'in-window', title: '在窗口里', States: WindowBlock, page: inWindowPage },
+      {
+        id: 'tooltip',
+        title: '提示气泡',
+        name: 'Tooltip',
+        States: TooltipBlock,
+        page: tooltipPage,
+      },
+      {
+        id: 'dialog',
+        title: '对话框和确认框',
+        name: 'Dialog',
+        States: DialogBlock,
+        page: dialogPage,
+      },
+      { id: 'toast', title: 'toast', name: 'toast()', States: ToastBlock, page: toastPage },
     ],
   },
   {
