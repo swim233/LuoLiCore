@@ -274,6 +274,13 @@ export type TaskStatus = 'active' | 'done' | 'cancelled';
 export type Task = {
   /** 整数，从 1 起，不重用。给模型看的是 t 加它（taskRef） */
   id: number;
+  /**
+   * 编号（ADR-0019）：6 位小写十六进制，不带 `#`，全库不重复；新建时由存储随机生成。
+   * 迁移之前就有的任务在迁移时生成
+   */
+  ref: string;
+  /** 旧编号：迁移之前就有的任务原来的写法（t 加 id，如 t7）；之后新建的任务没有 */
+  oldRef?: string;
   conversationId: string;
   /** 做什么：洛璃建任务时写的一句话 */
   action: string;
@@ -292,7 +299,7 @@ export type Task = {
   endedAt?: string;
 };
 
-/** 新建任务：状态为进行中，到点次数为 0 */
+/** 新建任务：状态为进行中，到点次数为 0；编号由存储生成 */
 export type NewTask = {
   conversationId: string;
   action: string;
@@ -323,6 +330,98 @@ export type TaskFilter = {
   status?: TaskStatus;
   /** 已结束的任务只要这个时刻（含）以后结束的；进行中的不受影响 */
   endedSince?: string;
+};
+
+/** 记忆是谁写的、谁最后改的（ADR-0019）：assistant 是洛璃（用工具），panel 是面板 */
+export type MemoryActor = 'assistant' | 'panel';
+
+/**
+ * 一条记忆，对应 memories 的一行（ADR-0019）。属于一个会话，不带会话 id（存取都按会话）。
+ * 时间都是 ISO 的 UTC（toISOString 的写法；写入时换成这种写法）
+ */
+export type Memory = {
+  /** 编号：6 位小写十六进制，不带 `#`；会话之内不重复（留底里的也算） */
+  ref: string;
+  content: string;
+  /** 新增的时间 */
+  createdAt: string;
+  /** 最后改动的时间；没改过时等于新增的时间 */
+  updatedAt: string;
+  /** 是谁写的 */
+  createdBy: MemoryActor;
+  /** 谁最后改的；没改过时等于是谁写的 */
+  updatedBy: MemoryActor;
+};
+
+/** 新增一条记忆；编号由存储生成 */
+export type NewMemory = {
+  conversationId: string;
+  content: string;
+  by: MemoryActor;
+  /** 新增的时间，默认为写入时间 */
+  at?: string;
+};
+
+/** 更新一条记忆：内容整条替换 */
+export type MemoryUpdate = {
+  conversationId: string;
+  ref: string;
+  content: string;
+  by: MemoryActor;
+  /** 打开时在同一个事务里把更新之前的样子记进留底 */
+  backup?: boolean;
+  /** 改动的时间（也是留底的时间），默认为写入时间 */
+  at?: string;
+};
+
+/** 删除几条记忆：全有或全无 */
+export type MemoryDeletion = {
+  conversationId: string;
+  refs: readonly string[];
+  /** 打开时在同一个事务里把每一条删之前的样子记进留底 */
+  backup?: boolean;
+  /** 留底的时间，默认为写入时间 */
+  at?: string;
+};
+
+/**
+ * 删除几条记忆的结果：都在时是被删的那几条（按记忆的先后）；有不存在的编号时什么都没删，
+ * missing 是不存在的那几个（按给的先后，不重复）
+ */
+export type MemoryDeleteResult = { deleted: Memory[] } | { missing: string[] };
+
+/** 原样放回几条的结果：放回的那几条，和编号已被占用、没放回的那几个编号（都按给的先后） */
+export type MemoryPutBackResult = { restored: Memory[]; taken: string[] };
+
+/**
+ * 一条留底，对应 memory_backups 的一行（ADR-0019）：洛璃动一条记忆之前它的样子。
+ * delete 是删除，update 是更新
+ */
+export type MemoryBackup = {
+  /** 整数，从 1 起，不重用 */
+  id: number;
+  kind: 'delete' | 'update';
+  /** 动的时间 */
+  changedAt: string;
+  /** 动之前的样子（编号、内容、时间、是谁写的、谁最后改的），恢复时原样放回 */
+  memory: Memory;
+};
+
+/**
+ * 恢复一条留底的结果：成功时是恢复以后的那条记忆；不成功时什么都没动，failed 是原因：
+ * backup-missing（这个会话没有这一条留底）、memory-missing（更新的留底，那条记忆已经不在了）、
+ * ref-taken（删除的留底，编号已被别的记忆占着）
+ */
+export type MemoryBackupRestore =
+  { restored: Memory } | { failed: 'backup-missing' | 'memory-missing' | 'ref-taken' };
+
+/** 打开存储时的选项 */
+export type StorageOptions = {
+  /**
+   * 生成随机编号的函数（任务、记忆；SQLite 迁移时给已有的任务生成编号也用它），默认为核心的
+   * newRef。测试里可以换成可控的
+   */
+  newRef?: () => string;
 };
 
 /** 一个数据库：多个会话 */
@@ -361,6 +460,8 @@ export type Storage = {
   createTask(task: NewTask): Promise<Task>;
   /** 按 id 取；没有时为 undefined */
   getTask(id: number): Promise<Task | undefined>;
+  /** 按编号取（6 位小写、不带 `#` 的写法，不认旧编号）；没有时为 undefined */
+  getTaskByRef(ref: string): Promise<Task | undefined>;
   /** 按条件列出，按建立先后 */
   listTasks(filter?: TaskFilter): Promise<Task[]>;
   /** 修改任务，返回改过的；没有这个任务时抛错 */
@@ -369,5 +470,48 @@ export type Storage = {
   dueTasks(at: string): Promise<Task[]>;
   /** 进行中任务里最早的下次到点；没有时为 undefined */
   nextDueAt(): Promise<string | undefined>;
+  // 以下是记忆和留底的存取（ADR-0019）。核心只存取，不检查条数、长度、空的内容、重复的内容，
+  // 也不定什么时候留底（那些在洛璃服务里）。读出的都是副本；会话不存在时抛错；
+  // 给的时间不合法时抛错，什么都不改
+  /** 一个会话的全部记忆，按新增的先后（同一时刻按写入的先后） */
+  listMemories(conversationId: string): Promise<Memory[]>;
+  /** 一个会话有几条记忆 */
+  countMemories(conversationId: string): Promise<number>;
+  /**
+   * 新增一条，返回新增的那一条。编号由存储生成：这个会话的记忆和留底里都没用过的才用；
+   * 不留底
+   */
+  addMemory(memory: NewMemory): Promise<Memory>;
+  /**
+   * 更新一条：内容整条替换，改动的时间、谁最后改的跟着变；backup 时同一个事务里记一条留底。
+   * 返回更新以后的那一条；没有这一条时为 undefined，什么都不改
+   */
+  updateMemory(update: MemoryUpdate): Promise<Memory | undefined>;
+  /**
+   * 删除几条（重复的编号算一个），全有或全无；backup 时同一个事务里每一条记一条留底。
+   * 有不存在的编号时什么都不删，结果里列出是哪几个
+   */
+  deleteMemories(deletion: MemoryDeletion): Promise<MemoryDeleteResult>;
+  /** 清空一个会话的记忆，返回被删的全部（按记忆的先后）。不留底，已有的留底不动 */
+  clearMemories(conversationId: string): Promise<Memory[]>;
+  /**
+   * 原样放回几条（面板撤销删除、撤销清空用，给的是 deleteMemories、clearMemories 返回的）：
+   * 编号、内容、时间、是谁写的、谁最后改的都照原样。编号已被这个会话的记忆占用的那一条不放回，
+   * 其余照常放回，一个事务。不留底
+   */
+  putBackMemories(
+    conversationId: string,
+    memories: readonly Memory[],
+  ): Promise<MemoryPutBackResult>;
+  /** 一个会话的留底，由新到旧（同一时刻后写的在前）；给了 since 时只要不早于它的（含） */
+  listMemoryBackups(conversationId: string, options?: { since?: string }): Promise<MemoryBackup[]>;
+  /**
+   * 恢复一条留底，一个事务。删除的：那条记忆照原样放回；更新的：那条记忆的内容、改动的时间、
+   * 谁最后改的换回留底里的。成功以后这一条留底删掉；不成功时什么都不动，结果里写原因。
+   * 不检查条数的上限
+   */
+  restoreMemoryBackup(conversationId: string, backupId: number): Promise<MemoryBackupRestore>;
+  /** 清掉早于 before 的留底（所有会话的），返回清了几条 */
+  pruneMemoryBackups(before: string): Promise<number>;
   close(): void;
 };

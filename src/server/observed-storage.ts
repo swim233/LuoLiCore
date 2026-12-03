@@ -80,9 +80,24 @@ export function observeStorage(
     callSummary: (since) => storage.callSummary(since),
     lastReply: () => storage.lastReply(),
     getTask: (id) => storage.getTask(id),
+    getTaskByRef: (ref) => storage.getTaskByRef(ref),
     listTasks: (filter) => storage.listTasks(filter),
     dueTasks: (at) => storage.dueTasks(at),
     nextDueAt: () => storage.nextDueAt(),
+    // 记忆与留底（ADR-0019）：原样转过去，暂不推事件
+    listMemories: (conversationId) => storage.listMemories(conversationId),
+    countMemories: (conversationId) => storage.countMemories(conversationId),
+    addMemory: (memory) => storage.addMemory(memory),
+    updateMemory: (update) => storage.updateMemory(update),
+    deleteMemories: (deletion) => storage.deleteMemories(deletion),
+    clearMemories: (conversationId) => storage.clearMemories(conversationId),
+    putBackMemories: (conversationId, memories) =>
+      storage.putBackMemories(conversationId, memories),
+    listMemoryBackups: (conversationId, options) =>
+      storage.listMemoryBackups(conversationId, options),
+    restoreMemoryBackup: (conversationId, backupId) =>
+      storage.restoreMemoryBackup(conversationId, backupId),
+    pruneMemoryBackups: (before) => storage.pruneMemoryBackups(before),
     async createTask(input) {
       const task = await storage.createTask(input);
       notify({ type: 'task', conversationId: task.conversationId, taskId: task.id });

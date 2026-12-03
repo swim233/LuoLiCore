@@ -1,15 +1,20 @@
 import { generateId } from 'ai';
 import type { Author, Message } from '../message.js';
+import { newRef as randomRef, pickRef } from '../refs.js';
 import { DuplicateMessageError } from './errors.js';
+import { normalizeMemory } from './memories.js';
 import { isoTime, matchesTask, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import type {
   ConversationOverview,
   ConversationStore,
+  Memory,
+  MemoryBackup,
   MessageGlance,
   ModelCall,
   ModelCallSummary,
   NewSegment,
   Storage,
+  StorageOptions,
   StoredMessage,
   StoredSegment,
   Task,
@@ -28,10 +33,17 @@ type Data = {
   segments: StoredSegment[];
   calls: ModelCall[];
   toolCalls: ToolCall[];
+  /** 记忆，order 是写入的先后（对应 SQLite 的 id），新增的时间相同时用它分先后 */
+  memories: Array<{ memory: Memory; order: number }>;
+  /** 留底，按写入先后 */
+  backups: MemoryBackup[];
 };
 
 // 写入顺序计数，「最后一条消息最新」时间相同时用它分先后（对应 SQLite 的 rowid）
 let addCounter = 0;
+
+// 记忆的写入顺序计数（对应 SQLite memories 的 id）
+let memoryCounter = 0;
 
 /** 概览里最后一条消息的文字默认取多少个字符，同 SQLite 存储 */
 const defaultTextChars = 200;
@@ -53,7 +65,22 @@ function newData(title: string | undefined): Data {
     segments: [{ startSeq: 1, startReason: 'first', conversationTitle: title, createdAt }],
     calls: [],
     toolCalls: [],
+    memories: [],
+    backups: [],
   };
+}
+
+/** 记忆按新增的先后，同一时刻按写入的先后（口径同 SQLite 的 ORDER BY created_at, id） */
+function orderedMemories(data: Data): Memory[] {
+  return [...data.memories]
+    .sort((a, b) =>
+      a.memory.createdAt < b.memory.createdAt
+        ? -1
+        : a.memory.createdAt > b.memory.createdAt
+          ? 1
+          : a.order - b.order,
+    )
+    .map((row) => row.memory);
 }
 
 function storedMessage({ seq, createdAt, message }: Row): StoredMessage {
@@ -231,7 +258,7 @@ function glance(row: Row, textChars: number): MessageGlance {
 }
 
 /** 内存里的多个会话，接口与语义同 SQLite 存储，供测试使用 */
-export function createMemoryStorage(): Storage {
+export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {}): Storage {
   const conversations = new Map<
     string,
     { platform: string; platformConversationId?: string; data: Data; store: ConversationStore }
@@ -239,7 +266,23 @@ export function createMemoryStorage(): Storage {
   // 按 id 升序（即建立先后）；id 从 1 起，不重用
   const tasks: Task[] = [];
   let lastTaskId = 0;
+  // 留底的 id，全部会话一起从 1 起，不重用（同 SQLite 的 AUTOINCREMENT）
+  let lastBackupId = 0;
   const findTask = (id: number) => tasks.find((task) => task.id === id);
+  /** 会话的数据；会话不存在时抛错 */
+  const dataOf = (conversationId: string): Data => {
+    const conversation = conversations.get(conversationId);
+    if (!conversation) throw new Error(`会话 ${conversationId} 不存在`);
+    return conversation.data;
+  };
+  const findMemory = (data: Data, ref: string) =>
+    data.memories.find((row) => row.memory.ref === ref);
+  const putMemory = (data: Data, memory: Memory) => {
+    data.memories.push({ memory: structuredClone(memory), order: ++memoryCounter });
+  };
+  const backUp = (data: Data, kind: MemoryBackup['kind'], memory: Memory, changedAt: string) => {
+    data.backups.push({ id: ++lastBackupId, kind, changedAt, memory: structuredClone(memory) });
+  };
   /** 进行中、有下次到点的任务 */
   const scheduled = () =>
     tasks.filter(
@@ -384,6 +427,8 @@ export function createMemoryStorage(): Storage {
       // 与 SQLite 一样：时间先换成同一种写法，schedule 经过一次 JSON
       const task: Task = {
         id: lastTaskId + 1,
+        // 编号全库不重复；新建的任务没有旧编号
+        ref: pickRef(newRef, (candidate) => tasks.some((existing) => existing.ref === candidate)),
         conversationId,
         action,
         schedule: normalizeSchedule(schedule),
@@ -399,6 +444,10 @@ export function createMemoryStorage(): Storage {
     },
     async getTask(id) {
       const task = findTask(id);
+      return task && structuredClone(task);
+    },
+    async getTaskByRef(ref) {
+      const task = tasks.find((existing) => existing.ref === ref);
       return task && structuredClone(task);
     },
     async listTasks(filter = {}) {
@@ -440,6 +489,123 @@ export function createMemoryStorage(): Storage {
           earliest === undefined || task.nextDueAt < earliest ? task.nextDueAt : earliest,
         undefined,
       );
+    },
+    // 记忆与留底：每个方法里读与改之间没有 await，与 SQLite 的事务一样是一次原子的写入
+    async listMemories(conversationId) {
+      return structuredClone(orderedMemories(dataOf(conversationId)));
+    },
+    async countMemories(conversationId) {
+      return dataOf(conversationId).memories.length;
+    },
+    async addMemory({ conversationId, content, by, at }) {
+      const data = dataOf(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      // 这个会话的记忆和留底里都没用过的才用
+      const ref = pickRef(
+        newRef,
+        (candidate) =>
+          findMemory(data, candidate) !== undefined ||
+          data.backups.some((backup) => backup.memory.ref === candidate),
+      );
+      const added: Memory = {
+        ref,
+        content,
+        createdAt: time,
+        updatedAt: time,
+        createdBy: by,
+        updatedBy: by,
+      };
+      putMemory(data, added);
+      return structuredClone(added);
+    },
+    async updateMemory({ conversationId, ref, content, by, backup = false, at }) {
+      const data = dataOf(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      const row = findMemory(data, ref);
+      if (!row) return undefined;
+      if (backup) backUp(data, 'update', row.memory, time);
+      row.memory = { ...row.memory, content, updatedAt: time, updatedBy: by };
+      return structuredClone(row.memory);
+    },
+    async deleteMemories({ conversationId, refs, backup = false, at }) {
+      const data = dataOf(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      const wanted = new Set(refs);
+      const found = orderedMemories(data).filter((memory) => wanted.has(memory.ref));
+      if (found.length < wanted.size) {
+        const present = new Set(found.map((memory) => memory.ref));
+        return { missing: [...wanted].filter((ref) => !present.has(ref)) };
+      }
+      for (const memory of found) {
+        if (backup) backUp(data, 'delete', memory, time);
+      }
+      data.memories = data.memories.filter((row) => !wanted.has(row.memory.ref));
+      return { deleted: structuredClone(found) };
+    },
+    async clearMemories(conversationId) {
+      const data = dataOf(conversationId);
+      const all = orderedMemories(data);
+      data.memories = [];
+      return structuredClone(all);
+    },
+    async putBackMemories(conversationId, memories) {
+      const data = dataOf(conversationId);
+      // 先换好写法：时间不合法时抛错，什么都不放回
+      const items = memories.map(normalizeMemory);
+      const restored: Memory[] = [];
+      const taken: string[] = [];
+      for (const item of items) {
+        if (findMemory(data, item.ref)) {
+          taken.push(item.ref);
+          continue;
+        }
+        putMemory(data, item);
+        restored.push(item);
+      }
+      return { restored: structuredClone(restored), taken };
+    },
+    async listMemoryBackups(conversationId, { since } = {}) {
+      const data = dataOf(conversationId);
+      const from = since === undefined ? undefined : isoTime(since);
+      return structuredClone(
+        data.backups
+          .filter((backup) => from === undefined || backup.changedAt >= from)
+          // 由新到旧，同一时刻后写的（id 大的）在前
+          .sort((a, b) =>
+            a.changedAt > b.changedAt ? -1 : a.changedAt < b.changedAt ? 1 : b.id - a.id,
+          ),
+      );
+    },
+    async restoreMemoryBackup(conversationId, backupId) {
+      const data = dataOf(conversationId);
+      const backup = data.backups.find((item) => item.id === backupId);
+      if (!backup) return { failed: 'backup-missing' };
+      const saved = backup.memory;
+      const current = findMemory(data, saved.ref);
+      if (backup.kind === 'delete') {
+        if (current) return { failed: 'ref-taken' };
+        putMemory(data, saved);
+      } else {
+        if (!current) return { failed: 'memory-missing' };
+        current.memory = {
+          ...current.memory,
+          content: saved.content,
+          updatedAt: saved.updatedAt,
+          updatedBy: saved.updatedBy,
+        };
+      }
+      data.backups = data.backups.filter((item) => item.id !== backupId);
+      return { restored: structuredClone(findMemory(data, saved.ref)!.memory) };
+    },
+    async pruneMemoryBackups(before) {
+      const time = isoTime(before);
+      let pruned = 0;
+      for (const { data } of conversations.values()) {
+        const kept = data.backups.filter((backup) => backup.changedAt >= time);
+        pruned += data.backups.length - kept.length;
+        data.backups = kept;
+      }
+      return pruned;
     },
     close() {},
   };

@@ -332,6 +332,7 @@ describe('任务工具', () => {
     expect(output).toBe('已创建任务 t1。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性');
     expect(await storage.getTask(1)).toStrictEqual({
       id: 1,
+      ref: expect.stringMatching(/^[0-9a-f]{6}$/),
       conversationId: id,
       action: '提醒 Alice 交周报',
       schedule: { kind: 'once', at: '2026-11-10T01:00:00.000Z' },

@@ -1,18 +1,24 @@
 import { DatabaseSync } from 'node:sqlite';
 import { generateId } from 'ai';
 import { DuplicateMessageError } from './errors.js';
+import { normalizeMemory } from './memories.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
+import { newRef as randomRef, pickRef } from '../refs.js';
 import type { Author, Message } from '../message.js';
 import type {
   ConversationInfo,
   ConversationOverview,
   ConversationStore,
+  Memory,
+  MemoryActor,
+  MemoryBackup,
   MessageGlance,
   ModelCall,
   NewSegment,
   SegmentReason,
   SeqRange,
   Storage,
+  StorageOptions,
   StoredConversation,
   StoredMessage,
   StoredSegment,
@@ -47,9 +53,15 @@ FROM conversations c
 LEFT JOIN messages l ON l.conversation_id = c.id
   AND l.seq = (SELECT MAX(seq) FROM messages WHERE conversation_id = c.id)`;
 
+/** 迁移时能用的东西：生成编号（与存储新建时用的同一个） */
+type MigrationContext = { newRef: () => string };
+
+/** 迁移的一步：一段 SQL；不能只靠 SQL 时是一个函数，在同一个事务里执行 */
+type Migration = string | ((db: DatabaseSync, context: MigrationContext) => void);
+
 // 表结构见 docs/adr/0005-sqlite-storage-in-core.md。第 i 项把版本 i 的库升到 i + 1：
 // 新库（版本 0）依次执行全部，已有的库只执行比它新的部分
-const migrations = [
+const migrations: Migration[] = [
   `
 CREATE TABLE conversations (
   id                       TEXT PRIMARY KEY,
@@ -156,15 +168,61 @@ CREATE INDEX tasks_conversation ON tasks(conversation_id, status);
 ALTER TABLE segments ADD COLUMN started_by    TEXT;
 ALTER TABLE segments ADD COLUMN started_by_id TEXT;
 `,
+  // 记忆（ADR-0019）：任务多编号和旧编号两列，加记忆、留底两张表
+  (db, { newRef }) => {
+    db.exec(`
+ALTER TABLE tasks ADD COLUMN ref     TEXT;
+ALTER TABLE tasks ADD COLUMN old_ref TEXT;
+
+CREATE TABLE memories (
+  id              INTEGER PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  ref             TEXT NOT NULL,
+  content         TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL
+);
+CREATE UNIQUE INDEX memories_ref ON memories(conversation_id, ref);
+
+CREATE TABLE memory_backups (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  kind            TEXT NOT NULL,
+  ref             TEXT NOT NULL,
+  content         TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL,
+  changed_at      TEXT NOT NULL
+);
+CREATE INDEX memory_backups_conversation ON memory_backups(conversation_id, changed_at);
+CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
+`);
+    // 已有的任务（不管什么状态）各生成一个编号，互不相同；旧编号记原来的写法（t 加 id）
+    const used = new Set<string>();
+    const setRef = db.prepare(`UPDATE tasks SET ref = ?, old_ref = 't' || id WHERE id = ?`);
+    for (const row of db.prepare('SELECT id FROM tasks ORDER BY id').all()) {
+      const ref = pickRef(newRef, (candidate) => used.has(candidate));
+      used.add(ref);
+      setRef.run(ref, Number(row.id));
+    }
+    db.exec('CREATE UNIQUE INDEX tasks_ref ON tasks(ref)');
+  },
 ];
 
 const schemaVersion = migrations.length;
 
 /** 打开（不存在时新建）一个 SQLite 数据库文件作为存储。目录须已存在 */
-export function openSqliteStorage(path: string): Storage {
+export function openSqliteStorage(
+  path: string,
+  { newRef = randomRef }: StorageOptions = {},
+): Storage {
   const db = new DatabaseSync(path);
   try {
-    migrate(db);
+    migrate(db, { newRef });
   } catch (error) {
     db.close();
     throw error;
@@ -319,11 +377,13 @@ export function openSqliteStorage(path: string): Storage {
   const insertTask = db.prepare(
     `INSERT INTO tasks
        (conversation_id, action, schedule, source_author_id, source_author_name,
-        source_message_id, source_platform_message_id, status, next_due_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+        source_message_id, source_platform_message_id, status, next_due_at, created_at, ref)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
      RETURNING *`,
   );
   const taskById = db.prepare('SELECT * FROM tasks WHERE id = ?');
+  // 走 tasks_ref
+  const taskByRef = db.prepare('SELECT * FROM tasks WHERE ref = ?');
   // 条件为 NULL 的一项不筛；已结束的（不是进行中的）只要结束时间不早于 since 的。
   // 按会话列出另用一条：写成 (:conversation IS NULL OR …) 时 SQLite 用不上 tasks_conversation
   const taskFilter = `(:status IS NULL OR status = :status)
@@ -336,6 +396,87 @@ export function openSqliteStorage(path: string): Storage {
     `SELECT * FROM tasks WHERE status = 'active' AND next_due_at <= ? ORDER BY next_due_at, id`,
   );
   const nextDueAt = db.prepare("SELECT MIN(next_due_at) AS at FROM tasks WHERE status = 'active'");
+
+  // 记忆与留底：按会话的都走 memories_ref、memory_backups_conversation，清理走 memory_backups_time
+  const memoryColumns = 'ref, content, created_at, updated_at, created_by, updated_by';
+  const listMemories = db.prepare(
+    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? ORDER BY created_at, id`,
+  );
+  const countMemories = db.prepare('SELECT COUNT(*) AS n FROM memories WHERE conversation_id = ?');
+  const memoryByRef = db.prepare(
+    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND ref = ?`,
+  );
+  // 这个会话的记忆和留底里用过没有
+  const memoryRefUsed = db.prepare(
+    `SELECT EXISTS (SELECT 1 FROM memories WHERE conversation_id = :conversation AND ref = :ref)
+         OR EXISTS (SELECT 1 FROM memory_backups WHERE conversation_id = :conversation AND ref = :ref)
+       AS used`,
+  );
+  const insertMemory = db.prepare(
+    `INSERT INTO memories
+       (conversation_id, ref, content, created_at, updated_at, created_by, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const updateMemory = db.prepare(
+    `UPDATE memories SET content = ?, updated_at = ?, updated_by = ?
+     WHERE conversation_id = ? AND ref = ?
+     RETURNING ${memoryColumns}`,
+  );
+  const deleteMemory = db.prepare('DELETE FROM memories WHERE conversation_id = ? AND ref = ?');
+  const deleteConversationMemories = db.prepare('DELETE FROM memories WHERE conversation_id = ?');
+  const insertBackup = db.prepare(
+    `INSERT INTO memory_backups
+       (conversation_id, kind, ref, content, created_at, updated_at, created_by, updated_by,
+        changed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const listBackups = db.prepare(
+    `SELECT * FROM memory_backups
+     WHERE conversation_id = :conversation AND (:since IS NULL OR changed_at >= :since)
+     ORDER BY changed_at DESC, id DESC`,
+  );
+  const backupById = db.prepare(
+    'SELECT * FROM memory_backups WHERE conversation_id = ? AND id = ?',
+  );
+  const deleteBackup = db.prepare('DELETE FROM memory_backups WHERE id = ?');
+  const pruneBackups = db.prepare('DELETE FROM memory_backups WHERE changed_at < ?');
+
+  const ensureConversation = (conversationId: string): void => {
+    if (!conversationExists.get(conversationId)) throw new Error(`会话 ${conversationId} 不存在`);
+  };
+
+  /** 写入一条记忆，各项照给的 */
+  const putMemory = (conversationId: string, memory: Memory): void => {
+    insertMemory.run(
+      conversationId,
+      memory.ref,
+      memory.content,
+      memory.createdAt,
+      memory.updatedAt,
+      memory.createdBy,
+      memory.updatedBy,
+    );
+  };
+
+  /** 把一条记忆此刻的样子记进留底 */
+  const backUp = (
+    conversationId: string,
+    kind: MemoryBackup['kind'],
+    memory: Memory,
+    changedAt: string,
+  ): void => {
+    insertBackup.run(
+      conversationId,
+      kind,
+      memory.ref,
+      memory.content,
+      memory.createdAt,
+      memory.updatedAt,
+      memory.createdBy,
+      memory.updatedBy,
+      changedAt,
+    );
+  };
 
   const reserve = (conversationId: string): number => {
     const row = reserveSeq.get(conversationId);
@@ -588,22 +729,32 @@ export function openSqliteStorage(path: string): Storage {
     },
     async createTask({ conversationId, action, schedule, source, nextDueAt, createdAt }) {
       // 外键也会拦，这里先查，报错与内存存储一致
-      if (!conversationExists.get(conversationId)) throw new Error(`会话 ${conversationId} 不存在`);
+      ensureConversation(conversationId);
+      const scheduleJson = JSON.stringify(normalizeSchedule(schedule));
+      const next = nextDueAt === undefined ? null : isoTime(nextDueAt);
+      const created = isoTime(createdAt ?? new Date().toISOString());
+      // 编号全库不重复：撞上已有的就重新生成（查与写之间没有 await；唯一索引兜底）
+      const ref = pickRef(newRef, (candidate) => taskByRef.get(candidate) !== undefined);
       const row = insertTask.get(
         conversationId,
         action,
-        JSON.stringify(normalizeSchedule(schedule)),
+        scheduleJson,
         source.author.id ?? null,
         source.author.name,
         source.messageId,
         source.platformMessageId ?? null,
-        nextDueAt === undefined ? null : isoTime(nextDueAt),
-        isoTime(createdAt ?? new Date().toISOString()),
+        next,
+        created,
+        ref,
       );
       return task(row!);
     },
     async getTask(id) {
       const row = taskById.get(id);
+      return row && task(row);
+    },
+    async getTaskByRef(ref) {
+      const row = taskByRef.get(ref);
       return row && task(row);
     },
     async listTasks({ conversationId, status, endedSince } = {}) {
@@ -649,6 +800,127 @@ export function openSqliteStorage(path: string): Storage {
     async nextDueAt() {
       return optional(nextDueAt.get()?.at);
     },
+    async listMemories(conversationId) {
+      ensureConversation(conversationId);
+      return listMemories.all(conversationId).map(memory);
+    },
+    async countMemories(conversationId) {
+      ensureConversation(conversationId);
+      return Number(countMemories.get(conversationId)?.n ?? 0);
+    },
+    async addMemory({ conversationId, content, by, at }) {
+      ensureConversation(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      // 这个会话的记忆和留底里都没用过的才用（恢复被删的记忆时要拿回原来的编号）
+      const ref = pickRef(
+        newRef,
+        (candidate) =>
+          Number(memoryRefUsed.get({ conversation: conversationId, ref: candidate })?.used) === 1,
+      );
+      const added: Memory = {
+        ref,
+        content,
+        createdAt: time,
+        updatedAt: time,
+        createdBy: by,
+        updatedBy: by,
+      };
+      putMemory(conversationId, added);
+      return added;
+    },
+    async updateMemory({ conversationId, ref, content, by, backup = false, at }) {
+      ensureConversation(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      return transaction(db, () => {
+        const before = memoryByRef.get(conversationId, ref);
+        if (!before) return undefined;
+        if (backup) backUp(conversationId, 'update', memory(before), time);
+        return memory(updateMemory.get(content, time, by, conversationId, ref)!);
+      });
+    },
+    async deleteMemories({ conversationId, refs, backup = false, at }) {
+      ensureConversation(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      const wanted = new Set(refs);
+      return transaction(db, () => {
+        const found = listMemories
+          .all(conversationId)
+          .map(memory)
+          .filter((item) => wanted.has(item.ref));
+        if (found.length < wanted.size) {
+          const present = new Set(found.map((item) => item.ref));
+          return { missing: [...wanted].filter((ref) => !present.has(ref)) };
+        }
+        for (const item of found) {
+          if (backup) backUp(conversationId, 'delete', item, time);
+          deleteMemory.run(conversationId, item.ref);
+        }
+        return { deleted: found };
+      });
+    },
+    async clearMemories(conversationId) {
+      ensureConversation(conversationId);
+      return transaction(db, () => {
+        const all = listMemories.all(conversationId).map(memory);
+        deleteConversationMemories.run(conversationId);
+        return all;
+      });
+    },
+    async putBackMemories(conversationId, memories) {
+      ensureConversation(conversationId);
+      // 先换好写法：时间不合法时抛错，什么都不放回
+      const items = memories.map(normalizeMemory);
+      return transaction(db, () => {
+        const restored: Memory[] = [];
+        const taken: string[] = [];
+        for (const item of items) {
+          if (memoryByRef.get(conversationId, item.ref)) {
+            taken.push(item.ref);
+            continue;
+          }
+          putMemory(conversationId, item);
+          restored.push(item);
+        }
+        return { restored, taken };
+      });
+    },
+    async listMemoryBackups(conversationId, { since } = {}) {
+      ensureConversation(conversationId);
+      return listBackups
+        .all({ conversation: conversationId, since: since === undefined ? null : isoTime(since) })
+        .map(memoryBackup);
+    },
+    async restoreMemoryBackup(conversationId, backupId) {
+      ensureConversation(conversationId);
+      return transaction(db, () => {
+        const row = backupById.get(conversationId, backupId);
+        if (!row) return { failed: 'backup-missing' } as const;
+        const { kind, memory: saved } = memoryBackup(row);
+        const current = memoryByRef.get(conversationId, saved.ref);
+        let restored: Memory;
+        if (kind === 'delete') {
+          if (current) return { failed: 'ref-taken' } as const;
+          putMemory(conversationId, saved);
+          restored = saved;
+        } else {
+          if (!current) return { failed: 'memory-missing' } as const;
+          restored = memory(
+            updateMemory.get(
+              saved.content,
+              saved.updatedAt,
+              saved.updatedBy,
+              conversationId,
+              saved.ref,
+            )!,
+          );
+        }
+        deleteBackup.run(backupId);
+        return { restored };
+      });
+    },
+    async pruneMemoryBackups(before) {
+      return Number(pruneBackups.run(isoTime(before)).changes);
+    },
     close() {
       if (db.isOpen) db.close();
     },
@@ -685,7 +957,7 @@ export function readConversations(path: string): StoredConversation[] {
   }
 }
 
-function migrate(db: DatabaseSync): void {
+function migrate(db: DatabaseSync, context: MigrationContext): void {
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   // 另一个进程正在写时等它，而不是立即报 SQLITE_BUSY
@@ -697,16 +969,20 @@ function migrate(db: DatabaseSync): void {
   if (version === schemaVersion) return;
   // 一个事务里升到最新：中途出错时库保持原来的版本，已有数据不动
   transaction(db, () => {
-    for (const migration of migrations.slice(version)) db.exec(migration);
+    for (const migration of migrations.slice(version)) {
+      if (typeof migration === 'string') db.exec(migration);
+      else migration(db, context);
+    }
     db.exec(`PRAGMA user_version = ${schemaVersion}`);
   });
 }
 
-function transaction(db: DatabaseSync, run: () => void): void {
+function transaction<T>(db: DatabaseSync, run: () => T): T {
   db.exec('BEGIN');
   try {
-    run();
+    const result = run();
     db.exec('COMMIT');
+    return result;
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -803,8 +1079,11 @@ function task(row: Record<string, unknown>): Task {
   const nextDueAt = optional(row.next_due_at);
   const lastDueAt = optional(row.last_due_at);
   const endedAt = optional(row.ended_at);
+  const oldRef = optional(row.old_ref);
   return {
     id: Number(row.id),
+    ref: String(row.ref),
+    ...(oldRef === undefined ? {} : { oldRef }),
     conversationId: String(row.conversation_id),
     action: String(row.action),
     schedule: JSON.parse(String(row.schedule)) as TaskSchedule,
@@ -819,6 +1098,28 @@ function task(row: Record<string, unknown>): Task {
     dueCount: Number(row.due_count),
     createdAt: String(row.created_at),
     ...(endedAt === undefined ? {} : { endedAt }),
+  };
+}
+
+/** memories 的一行（也是 memory_backups 一行里「动之前的样子」那几列） */
+function memory(row: Record<string, unknown>): Memory {
+  return {
+    ref: String(row.ref),
+    content: String(row.content),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    createdBy: String(row.created_by) as MemoryActor,
+    updatedBy: String(row.updated_by) as MemoryActor,
+  };
+}
+
+/** memory_backups 的一行 */
+function memoryBackup(row: Record<string, unknown>): MemoryBackup {
+  return {
+    id: Number(row.id),
+    kind: String(row.kind) as MemoryBackup['kind'],
+    changedAt: String(row.changed_at),
+    memory: memory(row),
   };
 }
 

@@ -34,6 +34,7 @@ export type {
 } from './message.js';
 export { createModel, type ModelOptions } from './model.js';
 export { taskRef } from './prompt.js';
+export { formatRef, newRef, parseRef } from './refs.js';
 export {
   builtinPromptsDir,
   checkPromptVariables,
@@ -105,18 +106,28 @@ export type {
   ConversationInfo,
   ConversationOverview,
   ConversationStore,
+  Memory,
+  MemoryActor,
+  MemoryBackup,
+  MemoryBackupRestore,
+  MemoryDeleteResult,
+  MemoryDeletion,
+  MemoryPutBackResult,
+  MemoryUpdate,
   MessageGlance,
   MessagePage,
   ModelCall,
   ModelCallSummary,
   RecentReply,
   NewConversation,
+  NewMemory,
   NewSegment,
   NewTask,
   Segment,
   SegmentReason,
   SeqRange,
   Storage,
+  StorageOptions,
   StoredConversation,
   StoredMessage,
   StoredSegment,
