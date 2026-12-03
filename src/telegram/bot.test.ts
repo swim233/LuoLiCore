@@ -15,6 +15,7 @@ import {
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
+import { createArrivals, type Arrivals, type InFlight } from './arrivals.js';
 import { createTelegramBot, type ChatTarget, type RoundNotice } from './bot.js';
 import type { TelegramSettings } from './config.js';
 import { imageBytes, plainParts, richParts } from './fake-api.js';
@@ -132,6 +133,7 @@ function setup({
   onSendRich,
   onSend,
   onRound,
+  inFlight,
 }: {
   model: MockLanguageModelV4;
   storage?: Storage;
@@ -164,6 +166,8 @@ function setup({
   onSendRich?: (call: number) => void | Promise<void>;
   onSend?: (call: number) => void | Promise<void>;
   onRound?: (notice: RoundNotice) => void;
+  /** 在路上的消息（适配器登记的账）；不给时不等 */
+  inFlight?: InFlight;
 }) {
   const settings: TelegramSettings = {
     chats: new Set(chats.map((chat) => String(chat.id))),
@@ -241,6 +245,7 @@ function setup({
     now: () => clock.ms,
     typingIntervalMs,
     onRound,
+    inFlight,
   });
   cleanups.push(() => bot.close(0));
   return { bot, sent, calls, typing, entries, storage, conversations, opened, settings };
@@ -716,6 +721,261 @@ describe('等待合并与合并回复', () => {
     expect(model.doStreamCalls).toHaveLength(0);
     expect(sent).toEqual([]);
     expect(typing.length).toBe(count);
+  });
+});
+
+describe('等在路上的消息（ADR-0020）', () => {
+  const bob: TelegramUser = { id: 22, is_bot: false, first_name: 'Bob' };
+  const key = (raw: TelegramRaw) => `m${raw.message_id}`;
+  /** 适配器收到了一条（还没处理）：登记进在路上的账 */
+  const arrive = (arrivals: Arrivals, raw: TelegramRaw) =>
+    arrivals.receive(key(raw), {
+      chatId: String(raw.chat.id),
+      ...(raw.from ? { userId: String(raw.from.id) } : {}),
+    });
+  /** 适配器处理一条：交给 bot，处理完从账里去掉 */
+  const deliver = async (
+    bot: ReturnType<typeof setup>['bot'],
+    arrivals: Arrivals,
+    raw: TelegramRaw,
+  ) => {
+    await bot.handle(raw);
+    arrivals.settle(key(raw));
+  };
+  /** 记下每次模型请求的时刻 */
+  function timed(...texts: string[]) {
+    const calledAt: number[] = [];
+    let call = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        calledAt.push(Date.now());
+        return replying(texts[call++] ?? '').doStream(options);
+      },
+    });
+    return { model, calledAt };
+  }
+  const held = (entries: ReturnType<typeof setup>['entries']) =>
+    entries.filter((e) => e.msg === 'telegram.round_held');
+
+  it('触发者还有消息在路上：等待合并到时间也先不开始；那条记进历史后照常重新计时，只回复一次，请求里两条都有', async () => {
+    const arrivals = createArrivals();
+    const { model, calledAt } = timed('两样都看到了', '不该出现');
+    const { bot, sent, entries } = setup({
+      model,
+      wait: { idleMs: 30, maxMs: 2000 },
+      inFlight: arrivals,
+    });
+    const comment = message({ text: 'nori 看看我转的' });
+    const album = message({ text: '相册的说明' });
+    arrive(arrivals, comment);
+    arrive(arrivals, album);
+
+    await deliver(bot, arrivals, comment);
+    await sleep(200);
+    expect(model.doStreamCalls).toHaveLength(0);
+    await deliver(bot, arrivals, album);
+    const recordedAt = Date.now();
+    await bot.idle();
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    // 记进历史以后照「等待期间来了新消息」重新计时
+    expect(calledAt[0]! - recordedAt).toBeGreaterThanOrEqual(25);
+    expect(promptText(model, 0)).toContain('相册的说明');
+    expect(sent.map(({ text, replyTo }) => ({ text, replyTo }))).toEqual([
+      { text: '两样都看到了', replyTo: comment.message_id },
+    ]);
+    expect(held(entries)).toEqual([
+      {
+        level: 'info',
+        msg: 'telegram.round_held',
+        fields: {
+          conversationId: expect.any(String),
+          heldMs: expect.any(Number),
+          result: 'arrived',
+        },
+      },
+    ]);
+    expect(held(entries)[0]!.fields.heldMs).toBeGreaterThanOrEqual(150);
+    expect(arrivals.size).toBe(0);
+  });
+
+  it('那条最后没有记录（服务消息、重复的更新）：它离开时计时已经到了，马上开始回复', async () => {
+    const arrivals = createArrivals();
+    const { model, calledAt } = timed('好');
+    const { bot, entries } = setup({
+      model,
+      wait: { idleMs: 100, maxMs: 2000 },
+      inFlight: arrivals,
+    });
+    const comment = message({ text: 'nori 在吗' });
+    const service = message({ new_chat_members: [alice] } as Partial<TelegramRaw>);
+    arrive(arrivals, comment);
+    arrive(arrivals, service);
+
+    await deliver(bot, arrivals, comment);
+    await sleep(250);
+    expect(model.doStreamCalls).toHaveLength(0);
+    const before = Date.now();
+    await deliver(bot, arrivals, service);
+    await bot.idle();
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(calledAt[0]! - before).toBeLessThan(80);
+    expect(held(entries).map((e) => e.fields.result)).toEqual(['arrived']);
+  });
+
+  it('那条记进历史时已经超过最长等待：马上开始回复', async () => {
+    const arrivals = createArrivals();
+    const { model, calledAt } = timed('好');
+    const { bot } = setup({ model, wait: { idleMs: 100, maxMs: 150 }, inFlight: arrivals });
+    const comment = message({ text: 'nori 在吗' });
+    const photo = message({ photo: [{ file_id: 'p', width: 8, height: 8 }] as never });
+    arrive(arrivals, comment);
+    arrive(arrivals, photo);
+
+    await deliver(bot, arrivals, comment);
+    await sleep(300);
+    expect(model.doStreamCalls).toHaveLength(0);
+    const before = Date.now();
+    await deliver(bot, arrivals, photo);
+    await bot.idle();
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(calledAt[0]! - before).toBeLessThan(80);
+  });
+
+  it('那条一直没处理完：从它收到算起到了上限就开始回复，记 telegram.round_held（limit）；之后记进历史时照现在的规矩处理', async () => {
+    const arrivals = createArrivals({ limitMs: 300 });
+    const { model, calledAt } = timed('先回', '不该出现');
+    const { bot, entries, storage } = setup({
+      model,
+      wait: { idleMs: 20, maxMs: 2000 },
+      inFlight: arrivals,
+    });
+    const comment = message({ text: 'nori 看看' });
+    const album = message({ text: '很慢的相册' });
+    arrive(arrivals, comment);
+    arrive(arrivals, album);
+    const arrivedAt = Date.now();
+
+    await deliver(bot, arrivals, comment);
+    await bot.idle();
+
+    expect(calledAt).toHaveLength(1);
+    expect(calledAt[0]! - arrivedAt).toBeGreaterThanOrEqual(280);
+    expect(held(entries).map((e) => e.fields.result)).toEqual(['limit']);
+    expect(held(entries)[0]!.fields.heldMs).toBeGreaterThanOrEqual(200);
+
+    // 晚到的那条（不触发）：照常记录，不再回复
+    await deliver(bot, arrivals, album);
+    await bot.idle();
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect((await historyOf(storage)).map((m) => m.text)).toEqual([
+      'nori 看看',
+      '先回',
+      '很慢的相册',
+    ]);
+    expect(arrivals.size).toBe(0);
+  });
+
+  it('合并了几个人的触发：其中任何一个还有消息在路上都等', async () => {
+    const arrivals = createArrivals();
+    const { model } = timed('一起回', '不该出现');
+    const { bot } = setup({ model, wait: { idleMs: 30, maxMs: 2000 }, inFlight: arrivals });
+    const first = message({ text: 'nori 我先问' });
+    const second = message({ text: 'nori 我也问', from: bob });
+    const bobPhoto = message({ text: 'Bob 的图', from: bob });
+    for (const raw of [first, second, bobPhoto]) arrive(arrivals, raw);
+
+    await deliver(bot, arrivals, first);
+    await deliver(bot, arrivals, second);
+    await sleep(150);
+    expect(model.doStreamCalls).toHaveLength(0);
+    await deliver(bot, arrivals, bobPhoto);
+    await bot.idle();
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(promptText(model, 0)).toContain('Bob 的图');
+  });
+
+  it('别人的消息在路上不等；只有任务到点的一轮也不等；都不记 telegram.round_held', async () => {
+    const arrivals = createArrivals();
+    const { model, calledAt } = timed('回 Alice', '任务的回复');
+    const { bot, storage, entries } = setup({
+      model,
+      wait: { idleMs: 30, maxMs: 2000 },
+      inFlight: arrivals,
+    });
+    const trigger = message({ text: 'nori 在吗' });
+    arrive(arrivals, trigger);
+    arrive(arrivals, message({ text: 'Bob 还在下载的图', from: bob }));
+
+    const triggeredAt = Date.now();
+    await deliver(bot, arrivals, trigger);
+    await bot.idle();
+    expect(calledAt[0]! - triggeredAt).toBeLessThan(150);
+
+    // Alice 又有消息在路上，任务到点：没有人触发的一轮不等
+    arrive(arrivals, message({ text: 'Alice 还在下载的图' }));
+    const info = await storage.findConversation('telegram', String(group.id));
+    const dueAt = Date.now();
+    bot.due({ conversationId: info!.id, tasks: [{ id: 1, ref: 't1', action: '提醒喝水' }] });
+    await sleep(10);
+    await bot.idle();
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect(calledAt[1]! - dueAt).toBeLessThan(150);
+    expect(held(entries)).toEqual([]);
+  });
+
+  it('等的期间「正在输入」照常；关闭时等待中的一轮直接放弃，不为在路上的消息多等', async () => {
+    const arrivals = createArrivals();
+    const { model } = timed('不该出现');
+    const { bot, sent, typing, entries } = setup({
+      model,
+      wait: { idleMs: 20, maxMs: 2000 },
+      typingIntervalMs: 20,
+      inFlight: arrivals,
+    });
+    const comment = message({ text: 'nori 看看' });
+    arrive(arrivals, comment);
+    arrive(arrivals, message({ text: '还在下载' }));
+
+    await deliver(bot, arrivals, comment);
+    await sleep(60);
+    const count = typing.length;
+    await sleep(100);
+    expect(typing.length).toBeGreaterThan(count);
+
+    const closing = Date.now();
+    await bot.close(1000);
+    expect(Date.now() - closing).toBeLessThan(200);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(sent).toEqual([]);
+    expect(held(entries)).toEqual([]);
+    // 关了以后「正在输入」也停了
+    const after = typing.length;
+    await sleep(60);
+    expect(typing.length).toBe(after);
+  });
+
+  it('没有消息在路上：和以前一样，等待合并到时间就开始，不记 telegram.round_held', async () => {
+    const arrivals = createArrivals();
+    const { model, calledAt } = timed('好');
+    const { bot, entries } = setup({
+      model,
+      wait: { idleMs: 60, maxMs: 2000 },
+      inFlight: arrivals,
+    });
+    const trigger = message({ text: 'nori 在吗' });
+    arrive(arrivals, trigger);
+
+    const triggeredAt = Date.now();
+    await deliver(bot, arrivals, trigger);
+    await bot.idle();
+
+    expect(calledAt[0]! - triggeredAt).toBeGreaterThanOrEqual(55);
+    expect(calledAt[0]! - triggeredAt).toBeLessThan(200);
+    expect(held(entries)).toEqual([]);
   });
 });
 

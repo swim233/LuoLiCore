@@ -5,6 +5,7 @@ import {
 } from '@chat-adapter/telegram';
 import type { Logger as ChatLogger, WebhookOptions } from 'chat';
 import type { Logger } from '../core/index.js';
+import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
 import type { MessageEntity } from './footer.js';
 import type { TelegramRaw } from './message.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
@@ -15,11 +16,22 @@ import { RichMessageError, type InputRichMessage } from './rich.js';
  * - 不缓存收发过的消息：适配器默认把每条消息都留在内存里且每次重新排序，常驻进程会越积越多；
  *   我们不用 fetchMessages 等依赖缓存的接口。
  * - 私聊来消息时不自动发「正在输入」：白名单外的人也会看到；输入状态由前端在回复时自己发。
- * - 同一个聊天的更新按到达顺序逐条处理：一批更新默认并行派发，后到的消息可能先记录。
- * - 启动时先立即取回离线积压（不长轮询），积压处理完时兑现 caughtUp。积压里的相册要等
- *   适配器攒齐、派发完才算处理完。
+ * - 同一个聊天的更新（消息、编辑、指令）照收到的先后逐条处理，相册排在它第一条的位置上（ADR-0020，
+ *   记账在 arrivals.ts）：一批更新默认并行派发，后到的消息可能先记录；相册还要攒齐，晚得更多。
+ *   - 收到的那一刻在 getUpdates 的结果里登记（telegramFetch）：轮询（pollingLoop）把相册先攒着，
+ *     processUpdate 至少晚 1 秒才看到它们，同一批里别的更新却马上处理。
+ *   - 轮询要等一批里不是相册的更新都处理完（processPollingUpdates），之后的循环里才去处理攒着的相册。
+ *     所以排在攒着的相册后面的更新，交还给轮询的 promise 不能包含等相册的那一段，否则互相等死：
+ *     这样的更新在后台处理（见 processInOrder）。哪些更新被攒着照 pollingGroup 的规则（message、
+ *     edited_message 带 media_group_id；我们不设 allowedUserIds），它是私有方法，这里另写一份。
+ *   - 相册的各条由基类的 processIncomingMediaGroup 再攒 1 秒、合成一条派发，派发的那一条的处理
+ *     包含我们的 handler：各条的处理都结束了相册才算处理完。
+ *   - 停止（disconnect）：轮询停下以后，它不会再交出攒着的相册；排在后面、在后台的更新在 Chat SDK
+ *     的状态关掉之前处理完（chat.shutdown 先 disconnect 适配器，再关状态），不再等那些相册。
+ * - 启动时先立即取回离线积压（不长轮询），积压处理完时兑现 caughtUp：轮询拉下一批时，积压里
+ *   轮询自己等着的已经处理完；攒着的相册、在后台处理的，等它们处理完（或过了上限）。
  * - 相册：适配器攒齐后只派发一条（原始数据只有最后一条），各条原始消息另记一份，由 takeAlbum 取回。
- *   相册某一条的编辑不再攒，立即按单条派发。
+ *   相册某一条的编辑不再攒成相册，按单条派发（轮询照样先攒着它一会儿）。
  * - 下载文件：公开基类的 downloadFile。
  * - 登记指令菜单：setCommands（setMyCommands）。
  * - 发富文本消息（postRichMessage）：直接用 telegramFetch 调 sendRichMessage，不经过 postMessage
@@ -35,13 +47,18 @@ import { RichMessageError, type InputRichMessage } from './rich.js';
  *   变回连上；之后照旧长轮询。否则恢复后要等一次长轮询返回（默认 30 秒）才知道连上了。
  */
 export class LuoliTelegramAdapter extends TelegramAdapter {
-  private readonly chains = new Map<string, Promise<void>>();
+  /** 在路上的更新（见 arrivals.ts）：收到时登记，照先后处理，处理完时去掉；bot 也看它 */
+  readonly arrivals: Arrivals;
+  // 在后台处理的更新（排在攒着的相册后面，见 processInOrder）：停止时等它们处理完
+  private readonly detached = new Set<Promise<void>>();
   // 相册的各条原始消息，按「chat id:media_group_id」
   private readonly albums = new Map<string, { raws: TelegramRaw[]; at: number }>();
   // 离线积压是否已全部取回：一次拉取返回的更新少于 limit 条就说明取完了
   private backlogDrained = false;
-  // 积压里还没处理完的相册消息（update_id）：轮询要攒够一会儿才处理它们，晚于积压取完
-  private readonly backlogAlbums = new Set<number>();
+  // 积压取完以后又拉取了一次：轮询要等上一批处理完才拉下一批，积压里轮询自己等着的已经处理完
+  private backlogPassed = false;
+  // 积压里还在路上的更新（arrivals 的键）：攒着的相册、在后台处理的，晚于积压取完
+  private readonly backlog = new Set<string>();
   private markCaughtUp!: () => void;
   /** 启动后离线积压的更新都处理完时兑现；没有积压时，第一次拉取返回空之后兑现 */
   readonly caughtUp = new Promise<void>((resolve) => (this.markCaughtUp = resolve));
@@ -76,10 +93,32 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     }
   }
 
-  constructor(config: TelegramAdapterConfig) {
+  /** arrivals：在路上的更新的账（默认新建一份，上限是 arrivalLimitMs） */
+  constructor(config: TelegramAdapterConfig, { arrivals }: { arrivals?: Arrivals } = {}) {
     super(config);
     // 基类把它声明成字面量 true，只能在构造后改写
     (this as { persistThreadHistory: boolean }).persistThreadHistory = false;
+    this.arrivals = arrivals ?? createArrivals();
+    this.arrivals.onLeave(({ key }) => {
+      if (this.backlog.delete(key)) this.checkCaughtUp();
+    });
+  }
+
+  /** 积压都处理完了：兑现 caughtUp（重复调用不要紧） */
+  private checkCaughtUp(): void {
+    if (this.backlogPassed && this.backlog.size === 0) this.markCaughtUp();
+  }
+
+  /** 登记收到的这一批更新（照收到的先后），返回各自在账里的键 */
+  private receive(updates: TelegramUpdate[]): string[] {
+    const keys: string[] = [];
+    for (const update of updates) {
+      const arrival = arrivalOf(update);
+      if (!arrival) continue;
+      this.arrivals.receive(arrival.key, arrival.info, arrival.part);
+      keys.push(arrival.key);
+    }
+    return keys;
   }
 
   protected override async telegramFetch<TResult>(
@@ -100,21 +139,25 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     }
   }
 
-  /** getUpdates：积压取完之前、断开期间都不长轮询 */
+  /** getUpdates：收到的登记进在路上的账；积压取完之前、断开期间都不长轮询 */
   private async fetchUpdates<TResult>(
     payload: Record<string, unknown> | undefined,
     request?: { signal?: AbortSignal },
   ): Promise<TResult> {
     if (this.backlogDrained) {
-      // 轮询要等上一批都处理完才拉下一批：积压的最后一批这时已经处理完；相册要等它也派发完
-      if (this.backlogAlbums.size === 0) this.markCaughtUp();
+      // 轮询要等上一批都处理完才拉下一批：积压的最后一批里轮询自己等着的这时已经处理完；
+      // 攒着的相册、在后台处理的要等它们离开（见构造里的 onLeave）
+      this.backlogPassed = true;
+      this.checkCaughtUp();
       // 断开期间（上一次拉取失败）：立即返回，成功了就算连上，下一次再长轮询
       const quick = !this.polled;
-      return super.telegramFetch<TResult>(
+      const updates = await super.telegramFetch<TelegramUpdate[]>(
         'getUpdates',
         quick ? { ...payload, timeout: 0 } : payload,
         request,
       );
+      this.receive(updates);
+      return updates as TResult;
     }
     // 还在取积压：不等新消息，立即返回
     const updates = await super.telegramFetch<TelegramUpdate[]>(
@@ -122,10 +165,7 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
       { ...payload, timeout: 0 },
       request,
     );
-    for (const update of updates) {
-      // 相册里某一条的编辑不打开会话，不用等
-      if (update.message?.media_group_id) this.backlogAlbums.add(update.update_id);
-    }
+    for (const key of this.receive(updates)) this.backlog.add(key);
     if (updates.length < Number(payload?.limit ?? 100)) this.backlogDrained = true;
     return updates as TResult;
   }
@@ -211,36 +251,70 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     update: TelegramUpdate,
     options?: WebhookOptions,
   ): Promise<void>[] | void {
+    const arrival = arrivalOf(update);
     if (update.message?.media_group_id) {
-      return this.processAlbumUpdate(update, update.message, options);
-    }
-    if (update.edited_message?.media_group_id) {
+      this.keepAlbumItem(update.message);
+    } else if (update.edited_message?.media_group_id) {
       // 编辑只改那一条，不用攒：去掉 media_group_id，按单条处理
       update = {
         ...update,
         edited_message: { ...update.edited_message, media_group_id: undefined },
       };
     }
-    const message = update.message ?? update.edited_message;
-    if (!message) return super.processUpdate(update, options);
-    const chatId = String(message.chat.id);
-    const run = (this.chains.get(chatId) ?? Promise.resolve()).then(async () => {
-      await Promise.all(super.processUpdate(update, options) ?? []);
-    });
-    const tail = run.catch(() => {});
-    this.chains.set(chatId, tail);
-    void tail.then(() => {
-      if (this.chains.get(chatId) === tail) this.chains.delete(chatId);
-    });
-    return [run];
+    if (!arrival) return super.processUpdate(update, options);
+    return this.processInOrder(update, arrival, options);
   }
 
-  /** 相册的一条：记下原始消息，交给适配器攒齐（依赖并行处理，不排队） */
-  private processAlbumUpdate(
+  /**
+   * 照先后处理一条更新：等这个聊天里它前面在路上的都处理完（轮询攒着的相册最多等到上限），再交给基类，
+   * 处理完时从账里去掉（相册的各条都处理完才算）。基类派发的 handler 里记录消息、判断触发。
+   * 前面有轮询攒着的更新时，交还给轮询的是空的，处理在后台进行（见文件开头：轮询等着它、它等着相册、
+   * 相册等着轮询，会互相等死），出错只记日志（轮询不会再重试它）；否则交还给轮询的就是整个处理，
+   * 和以前一样（出错时轮询照它的规矩重试）
+   */
+  private processInOrder(
     update: TelegramUpdate,
-    message: TelegramRaw,
+    { key, part, info }: NonNullable<ReturnType<typeof arrivalOf>>,
     options?: WebhookOptions,
-  ): Promise<void>[] | void {
+  ): Promise<void>[] {
+    // 收到时登记过的不变；没登记过的（如轮询重试的）排在最后
+    this.arrivals.receive(key, info, part);
+    this.arrivals.begin(key);
+    const { wait, afterDeferred } = this.arrivals.turn(key);
+    const run = (async () => {
+      try {
+        await wait;
+        await Promise.all(super.processUpdate(update, options) ?? []);
+      } finally {
+        this.arrivals.settle(key, part);
+      }
+    })();
+    if (!afterDeferred) return [run];
+    const tracked = run.catch((error: unknown) => {
+      this.logger.warn('Telegram update processing failed', {
+        error: String(error),
+        updateId: update.update_id,
+      });
+    });
+    this.detached.add(tracked);
+    void tracked.finally(() => this.detached.delete(tracked));
+    return [];
+  }
+
+  /**
+   * 停止：轮询停下（等它正在处理的处理完）以后，它攒着、还没交出来的相册不会再交出来，不再等它们；
+   * 排在后面、在后台处理的更新照常处理完再返回。chat.shutdown 在这之后才关 Chat SDK 的状态，
+   * 前端（bot）也在这之后才关，所以这些更新照常记录，不会在关闭以后写会话
+   */
+  override async disconnect(): Promise<void> {
+    await super.disconnect();
+    this.arrivals.stopWaiting();
+    while (this.detached.size > 0) await Promise.all(this.detached);
+    this.arrivals.clear();
+  }
+
+  /** 相册的一条：记下原始消息（适配器攒齐后只派发一条），由 takeAlbum 取回 */
+  private keepAlbumItem(message: TelegramRaw): void {
     const now = Date.now();
     // 没派发出去的（如处理失败）不一直留着
     for (const [key, album] of this.albums) {
@@ -251,16 +325,30 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     album.raws = [...album.raws.filter((raw) => raw.message_id !== message.message_id), message];
     album.at = now;
     this.albums.set(key, album);
-
-    const tasks = super.processUpdate(update, options) ?? [];
-    if (this.backlogAlbums.has(update.update_id)) {
-      void Promise.allSettled(tasks).then(() => this.backlogAlbums.delete(update.update_id));
-    }
-    return tasks;
   }
 }
 
 const albumTtlMs = 5 * 60_000;
+
+/**
+ * 一条更新在在路上的账里记成什么（见 arrivals.ts）：消息与编辑才记，按聊天排。相册的各条合成一个
+ * （键是聊天和 media_group_id，各条是 part）；别的按 update_id。新消息记下发言人。轮询攒着的
+ * （带 media_group_id 的消息与编辑，照 Chat SDK 的 pollingGroup）是 deferred
+ */
+function arrivalOf(
+  update: TelegramUpdate,
+): { key: string; part: string; info: ArrivalInfo } | undefined {
+  const message = update.message ?? update.edited_message;
+  if (!message) return undefined;
+  const chatId = String(message.chat.id);
+  const part = `update:${update.update_id}`;
+  const userId = update.message?.from && String(update.message.from.id);
+  const deferred = Boolean(message.media_group_id);
+  const key = update.message?.media_group_id
+    ? `album:${chatId}:${update.message.media_group_id}`
+    : part;
+  return { key, part, info: { chatId, userId, deferred } };
+}
 
 /**
  * 发富文本消息失败属于哪一种。基类的 telegramFetch 把 Telegram 的错误换成 @chat-adapter/shared 的

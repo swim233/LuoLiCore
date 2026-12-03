@@ -28,23 +28,38 @@ const photo = (id: string, width: number, height: number) => ({
 
 /**
  * 假下载：内容是 types 里这个 file_id 的类型（默认 jpeg）的图片，带着 file_id；
- * failing 里的下载失败
+ * failing 里的下载失败；delays 里的要等这么久（毫秒）。active.max 是最多同时有几个在下载
  */
 function downloader({
   failing = [],
   types = {},
-}: { failing?: string[]; types?: Record<string, string | Uint8Array> } = {}) {
+  delays = {},
+}: {
+  failing?: string[];
+  types?: Record<string, string | Uint8Array>;
+  delays?: Record<string, number>;
+} = {}) {
   const downloads: string[] = [];
   const failures: ImageRef[] = [];
   const rejected: Array<{ image: ImageRef; bytes: number }> = [];
+  const active = { now: 0, max: 0 };
   return {
     downloads,
     failures,
     rejected,
+    active,
     options: {
       download: async (fileId: string) => {
         downloads.push(fileId);
-        if (failing.includes(fileId)) throw new Error('下载失败');
+        active.now += 1;
+        active.max = Math.max(active.max, active.now);
+        try {
+          const delay = delays[fileId];
+          if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+          if (failing.includes(fileId)) throw new Error('下载失败');
+        } finally {
+          active.now -= 1;
+        }
         const type = types[fileId] ?? 'image/jpeg';
         return typeof type === 'string' ? imageBytes(type, fileId) : type;
       },
@@ -287,6 +302,40 @@ describe('Telegram 消息转成核心的输入', () => {
     ]);
   });
 
+  it('相册的几张图片同时下载：3 张各要 300 毫秒，一共不到 600 毫秒；附件、占位照原来的顺序（先下完的不排到前面）', async () => {
+    const { options, active, failures } = downloader({
+      delays: { slow: 300, failed: 300, fast: 300 },
+      failing: ['failed'],
+    });
+    const album = [
+      message({ message_id: 41, photo: [photo('slow', 800, 600)], caption: '三张' }),
+      message({ message_id: 42, photo: [photo('failed', 800, 600)] }),
+      message({ message_id: 43, photo: [photo('fast', 800, 600)] }),
+    ];
+    const started = Date.now();
+
+    const input = await toAppendInput(album, options);
+
+    expect(Date.now() - started).toBeLessThan(600);
+    expect(active.max).toBe(3);
+    expect(input?.text).toBe('[图片下载失败]\n三张');
+    expect(input?.files.map((file) => tagOf(file.data))).toEqual(['slow', 'fast']);
+    expect(failures.map((image) => image.fileId)).toEqual(['failed']);
+
+    // 先下完的不排到前面：第一张最慢
+    const order = downloader({ delays: { a: 200, b: 50, c: 0 }, failing: ['b'] });
+    const mixed = await toAppendInput(
+      [
+        message({ message_id: 51, photo: [photo('a', 8, 8)] }),
+        message({ message_id: 52, photo: [photo('b', 8, 8)] }),
+        message({ message_id: 53, photo: [photo('c', 8, 8)] }),
+      ],
+      order.options,
+    );
+    expect(mixed?.files.map((file) => tagOf(file.data))).toEqual(['a', 'c']);
+    expect(mixed?.text).toBe('[图片下载失败]');
+  });
+
   it('编辑后的正文：占位加新的文字或说明文字，不下载', () => {
     expect(editedText(message({ text: '改过的' }))).toBe('改过的');
     expect(editedText(message({ photo: [photo('p', 800, 600)], caption: '新说明' }))).toBe(
@@ -402,6 +451,24 @@ describe('富文本消息转成核心的输入', () => {
     expect(rejected.map(({ image, bytes }) => [image.kind, image.fileId, bytes])).toEqual([
       ['photo', 'fake', new TextEncoder().encode('其实是文字').length],
     ]);
+  });
+
+  it('几张照片同时下载：3 张各要 300 毫秒，一共不到 600 毫秒；附件、占位的顺序和文字里的一致', async () => {
+    const { options, active } = downloader({
+      delays: { p1: 300, bad: 300, p3: 300 },
+      failing: ['bad'],
+    });
+    const started = Date.now();
+
+    const input = await toAppendInput(
+      [rich(photoBlock('p1', '一'), photoBlock('bad', '二'), photoBlock('p3', '三'))],
+      options,
+    );
+
+    expect(Date.now() - started).toBeLessThan(600);
+    expect(active.max).toBe(3);
+    expect(input?.text).toBe(['[图片] 一', '[图片下载失败] 二', '[图片] 三'].join('\n\n'));
+    expect(input?.files.map((file) => tagOf(file.data))).toEqual(['p1', 'p3']);
   });
 
   it('没有字也没有照片（比如只有锚点）：「[不支持的消息]」', async () => {

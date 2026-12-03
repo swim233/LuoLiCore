@@ -218,7 +218,8 @@ export function selectPhoto(sizes: PhotoSize[]): PhotoSize {
 }
 
 /**
- * 一条消息（或一组相册）记成核心的输入：占位文字与正文各占一行（占位在前），图片下载后作为附件。
+ * 一条消息（或一组相册）记成核心的输入：占位文字与正文各占一行（占位在前），图片下载后作为附件，
+ * 几张图片同时下载，附件照原来的顺序。
  * 相册按原顺序合成一条，正文取有说明文字的那一条，发言人、时间与消息 id 取第一条。
  * 下载失败的图片记成「[图片下载失败]」；下载到的内容与声明的类型不符（伪造或损坏）时不作为图片，
  * 记成它的 fallback 占位。富文本消息是转出来的文字，照片在文字里自己的位置上，失败的照片那里换成
@@ -236,29 +237,40 @@ export async function toAppendInput(
   const items = raws.map(describe);
   if (items.every((item) => item === undefined)) return undefined;
 
+  // 几张图片同时下载（ADR-0020）；附件和占位照原来的顺序排
+  const loading = items.map((item) => ({
+    image: item?.image && load(item.image, loader),
+    rich: item?.rich?.images.map((image) => image && load(image, loader)),
+  }));
+  const loaded = await Promise.all(
+    loading.map(async ({ image, rich }) => ({
+      image: await image,
+      rich: rich && (await Promise.all(rich)),
+    })),
+  );
+
   const lines: string[] = [];
   const files: NewFile[] = [];
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
+    const { image, rich } = loaded[index]!;
     if (item?.richError) loader.onRichUnreadable?.(item.richError.error);
     if (item?.placeholder) lines.push(item.placeholder);
-    if (item?.image) {
-      const loaded = await load(item.image, loader);
-      if (typeof loaded === 'string') lines.push(loaded);
-      else files.push(loaded);
+    if (image !== undefined) {
+      if (typeof image === 'string') lines.push(image);
+      else files.push(image);
     }
-    if (item?.rich) {
-      // 照片按出现的顺序下载，附件的顺序和文字里占位的顺序一致
+    if (item?.rich && rich) {
+      // 附件的顺序和文字里占位的顺序一致（照片在文字里出现的顺序）
       const marks: string[] = [];
-      for (const image of item.rich.images) {
-        const loaded = image ? await load(image, loader) : photoMark;
-        if (typeof loaded === 'string') {
-          marks.push(loaded);
+      for (const one of rich) {
+        if (one === undefined || typeof one === 'string') {
+          marks.push(one ?? photoMark);
         } else {
-          files.push(loaded);
+          files.push(one);
           marks.push(photoMark);
         }
       }
-      lines.push(item.rich.text((index) => marks[index] ?? photoMark));
+      lines.push(item.rich.text((at) => marks[at] ?? photoMark));
     }
   }
   const body = items.find((item) => item?.body)?.body;

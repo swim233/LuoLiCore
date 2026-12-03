@@ -12,6 +12,7 @@ import {
   type Storage,
   type Trigger,
 } from '../core/index.js';
+import type { InFlight } from './arrivals.js';
 import { parseCommand, type TelegramCommand } from './command.js';
 import type { TelegramSettings } from './config.js';
 import { editedText, toAppendInput } from './content.js';
@@ -140,6 +141,14 @@ type Round = {
   again: boolean;
   /** 第一条触发的时间，等待的上限从这里算 */
   startedAt: number;
+  /**
+   * 等待合并的计时到了。还在 waiting 是因为触发者还有消息在路上（见 tryReply）；
+   * 等待期间又记录了消息时重新计时，变回 false
+   */
+  ready: boolean;
+  /** 因为触发者在路上的消息先不开始回复：从什么时候起（Date.now()） */
+  heldSince?: number;
+  /** 等待合并的计时；在等在路上的消息时是等到上限的计时 */
   timer?: NodeJS.Timeout;
   stopTyping: () => void;
   /** 这一轮结束时兑现 */
@@ -176,6 +185,8 @@ type QueuedCommand = {
 
 type Session = {
   conversationId: string;
+  /** Telegram 的 chat id */
+  chatId: string;
   conversation: BotConversation;
   /** 会话标题，用来判断群名是否变了 */
   title?: string;
@@ -200,6 +211,7 @@ export function createTelegramBot({
   sender,
   download,
   albumOf = (raw) => [raw],
+  inFlight,
   logger,
   bot,
   settings,
@@ -215,6 +227,11 @@ export function createTelegramBot({
   download: (fileId: string) => Promise<Uint8Array>;
   /** 相册（带 media_group_id）的全部条目，按原顺序；适配器攒齐后只派发其中一条 */
   albumOf?: (raw: TelegramRaw) => TelegramRaw[];
+  /**
+   * 在路上的消息（ADR-0020，见 arrivals.ts，由适配器登记）：一轮等待合并到时间时，触发者在这个聊天里
+   * 还有消息在路上就先不开始回复。没有时不等
+   */
+  inFlight?: InFlight;
   logger: Logger;
   /** 读 bot 当前的身份（启动后由 getMe 补上） */
   bot: () => BotIdentity;
@@ -268,10 +285,11 @@ export function createTelegramBot({
 
   function newSession(
     conversationId: string,
+    chatId: string,
     conversation: BotConversation,
     title: string | undefined,
   ): Session {
-    return { conversationId, conversation, title, commands: [] };
+    return { conversationId, chatId, conversation, title, commands: [] };
   }
 
   /** 已经打开好的会话（打开失败的不算） */
@@ -288,7 +306,7 @@ export function createTelegramBot({
         const found = await storage.findConversation('telegram', chatId);
         if (found) {
           const conversation = await open(found.id, { checkIdleOnCreate: false });
-          return newSession(found.id, conversation, found.title);
+          return newSession(found.id, chatId, conversation, found.title);
         }
         const title = conversationTitle(raw.chat);
         const id = await storage.createConversation({
@@ -296,7 +314,7 @@ export function createTelegramBot({
           platformConversationId: chatId,
           title,
         });
-        return newSession(id, await open(id, { checkIdleOnCreate: false }), title);
+        return newSession(id, chatId, await open(id, { checkIdleOnCreate: false }), title);
       })();
       // 打开失败时不留下坏的条目，下一条消息再试
       session.catch(() => sessions.delete(chatId));
@@ -380,6 +398,7 @@ export function createTelegramBot({
       tasks: [],
       again: false,
       startedAt: Date.now(),
+      ready: false,
       stopTyping: keepTyping(target, { conversationId: session.conversationId }),
       done,
       finish,
@@ -404,14 +423,64 @@ export function createTelegramBot({
 
   /**
    * 等待计时：重置为等待合并的时长，但不超过从第一条触发算起的最长等待。两个时长排的时候现取：
-   * 已经排好的不因为改了设置重排
+   * 已经排好的不因为改了设置重排。到时间时看触发者还有没有消息在路上（见 tryReply）
    */
   function schedule(session: Session, round: Round): void {
     clearTimeout(round.timer);
+    round.ready = false;
     const { waitMs, maxWaitMs } = current();
     const delay = Math.min(waitMs, round.startedAt + maxWaitMs - Date.now());
-    round.timer = setTimeout(() => void replyRound(session, round), Math.max(0, delay));
+    round.timer = setTimeout(
+      () => {
+        round.ready = true;
+        tryReply(session, round, 'wait');
+      },
+      Math.max(0, delay),
+    );
   }
+
+  /**
+   * 等待合并到时间了（ready）：这一轮的触发者（任何一个）在这个聊天里还有消息在路上（见 arrivals.ts）就先
+   * 不开始回复，等它们处理完：记进了历史的照常走 onMessage 重新计时；没记录的离开时（cause 为 left）再看一遍。
+   * 每条在路上的消息最多算到从收到算起的上限，到了（cause 为 limit）就当它不在路上。这段等待不受最长等待
+   * 限制。只看触发者自己的，别人的不等；只有任务到点的一轮（没有人触发）不等。等的期间「正在输入」照常。
+   * 晚开始了的记一行 telegram.round_held：多等了多久、等到了（arrived）还是到了上限（limit）
+   */
+  function tryReply(session: Session, round: Round, cause: 'wait' | 'left' | 'limit'): void {
+    if (closing || session.round !== round || round.state !== 'waiting' || !round.ready) return;
+    const authors = [
+      ...new Set(
+        round.triggers.flatMap(({ author }) => (author.id === undefined ? [] : [author.id])),
+      ),
+    ];
+    const heldMs = authors.length > 0 ? inFlight?.heldFor(session.chatId, authors) : undefined;
+    if (heldMs !== undefined) {
+      round.heldSince ??= Date.now();
+      clearTimeout(round.timer);
+      round.timer = setTimeout(() => tryReply(session, round, 'limit'), heldMs);
+      return;
+    }
+    if (round.heldSince !== undefined) {
+      logger.info(
+        {
+          conversationId: session.conversationId,
+          heldMs: Date.now() - round.heldSince,
+          result: cause === 'limit' ? 'limit' : 'arrived',
+        },
+        'telegram.round_held',
+      );
+    }
+    void replyRound(session, round);
+  }
+
+  // 在路上的消息离开了（处理完、或过了上限不再等）：那个聊天里在等它的一轮再看一遍
+  const stopListening = inFlight?.onLeave(({ chatId, reason }) => {
+    void sessions.get(chatId)?.then(
+      (session) =>
+        session.round && tryReply(session, session.round, reason === 'expired' ? 'limit' : 'left'),
+      () => {},
+    );
+  });
 
   /**
    * 等待结束：回复；期间又被触发就接着再回一次，引用期间最后一条触发。每次回复取走到这时为止的
@@ -760,7 +829,7 @@ export function createTelegramBot({
       if (closing) return undefined;
       // 到点按现在的时间：创建时补做漏掉的空闲切段（会话管理里多半已经打开，这时不起作用）
       session = open(conversationId, { checkIdleOnCreate: true }).then((conversation) =>
-        newSession(conversationId, conversation, title),
+        newSession(conversationId, chatId, conversation, title),
       );
       session.catch(() => sessions.delete(chatId));
       sessions.set(chatId, session);
@@ -1047,7 +1116,7 @@ export function createTelegramBot({
         sessions.set(
           platformConversationId,
           open(id, { checkIdleOnCreate: true }).then((conversation) =>
-            newSession(id, conversation, title),
+            newSession(id, platformConversationId, conversation, title),
           ),
         );
       }
@@ -1081,6 +1150,7 @@ export function createTelegramBot({
      */
     async close(graceMs = 10_000): Promise<void> {
       closing = true;
+      stopListening?.();
       const opened = await openedSessions();
       for (const session of opened) {
         for (const command of [...session.commands]) {
