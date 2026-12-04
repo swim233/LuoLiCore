@@ -756,11 +756,14 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('十个提示词的清单、检查变量', () => {
+describe('十三个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
       ['message-format', 'message-format.md'],
+      ['reply-format-markdown-math', 'reply-format-markdown-math.md'],
+      ['reply-format-markdown', 'reply-format-markdown.md'],
+      ['reply-format-plain', 'reply-format-plain.md'],
       ['conversation', 'conversation.md'],
       ['prior-summary', 'prior-summary.md'],
       ['cleared', 'cleared.md'],
@@ -775,6 +778,16 @@ describe('十个提示词的清单、检查变量', () => {
       required: ['scope'],
       optional: ['maxChars'],
     });
+    for (const id of [
+      'reply-format-markdown-math',
+      'reply-format-markdown',
+      'reply-format-plain',
+    ]) {
+      expect(promptDefinitions.find((entry) => entry.id === id)!.variables).toEqual({
+        required: [],
+        optional: [],
+      });
+    }
   });
 
   it('检查变量：不认识的照出现的先后、不重复；漏掉的必需变量照清单的次序', () => {

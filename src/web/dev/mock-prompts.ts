@@ -3,9 +3,9 @@ import { checkPrompt, checkText } from '../model/prompts-rules';
 import type { PromptItem, PromptProblem, PromptsResponse } from '../../server/types';
 import { devUi } from './demo-state';
 
-/* 模拟的提示词（开发模式）：形状和洛璃服务的 GET、PUT /api/prompts 一致（十个，人设在最前；必需和可选的变量名照真的清单；
+/* 模拟的提示词（开发模式）：形状和洛璃服务的 GET、PUT /api/prompts 一致（十三个，人设在最前；必需和可选的变量名照真的清单；
    改没改过、能不能恢复），保存照服务的规矩查（内容不能是空的、缺必需的变量、有不认识的变量，人设不查变量）。
-   内容是演示用的假文字，人设也是假的。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。 */
+   内容是演示用的假文字，人设也是假的；三个回复的排版说明（ADR-0020）用的是仓库里的原文。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。 */
 
 interface Def {
   id: string;
@@ -31,6 +31,30 @@ const DEFS: Def[] = [
     required: [],
     optional: [],
     base: '## 消息格式\n\n每条用户消息包在 <message> 标签中：\n\n- from：发言人的显示名称。\n- uid：发言人的 id，仅在平台提供时存在。\n- time：发送时间，按服务器时区。\n\n<event> 标签表示非用户发出的事件，其 time 可视为当前时间。\n\n（演示内容）',
+    text: '',
+  },
+  {
+    id: 'reply-format-markdown-math',
+    file: 'prompts/reply-format-markdown-math.md',
+    required: [],
+    optional: [],
+    base: '## 回复的排版\n\n你的回复按 Markdown 排版后显示。可用的写法：\n- 行内：**加粗**、*斜体*、~~删除线~~、`行内代码`、[链接文字](网址)。\n- 标题：# 至 ######。\n- 列表：有序、无序，可嵌套；任务列表写 - [ ] 与 - [x]。\n- 引用：行首写 >。\n- 代码块：前后各一行 ```，可在开头的 ``` 后标注语言。\n- 表格：最多 20 列。\n- 分隔线：单独一行 ---。\n- 公式：行内写 $…$ 或 \\(…\\)；单独成行写 $$…$$ 或 \\[…\\]。\n换行：一个回车即换行，空一行分段。\n以下内容不会排版，原样显示为文字：HTML 标签、下划线与剧透等 Markdown 以外的标记。图片不会显示，仅显示为链接。',
+    text: '',
+  },
+  {
+    id: 'reply-format-markdown',
+    file: 'prompts/reply-format-markdown.md',
+    required: [],
+    optional: [],
+    base: '## 回复的排版\n\n你的回复按 Markdown 排版后显示。可用的写法：\n- 行内：**加粗**、*斜体*、~~删除线~~、`行内代码`、[链接文字](网址)。\n- 标题：# 至 ######。\n- 列表：有序、无序，可嵌套；任务列表写 - [ ] 与 - [x]。\n- 引用：行首写 >。\n- 代码块：前后各一行 ```，可在开头的 ``` 后标注语言。\n- 表格。\n- 分隔线：单独一行 ---。\n换行：一个回车即换行，空一行分段。\n以下内容不会排版，原样显示为文字：公式、HTML 标签、下划线等 Markdown 以外的标记。图片不会显示，仅显示为链接。',
+    text: '',
+  },
+  {
+    id: 'reply-format-plain',
+    file: 'prompts/reply-format-plain.md',
+    required: [],
+    optional: [],
+    base: '## 回复的排版\n\n你的回复原样显示为文字，不会排版：Markdown 符号与 HTML 标签都会原样显示。',
     text: '',
   },
   {

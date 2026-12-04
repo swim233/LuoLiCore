@@ -33,6 +33,8 @@ import {
   conversationSource,
   followRequestLog,
   modelCache,
+  replyFormatOf,
+  replyFormats,
   trackApiKeys,
   type Model,
   type ModelOptions,
@@ -304,6 +306,10 @@ export async function testService({
       storage: observed,
       fileStore,
       logger,
+      // 回复的排版说明照服务的接法按平台给（ADR-0020）；没给设置时富文本当作开着（设置的默认值）
+      replyFormat: settings
+        ? replyFormats(settings.current)
+        : (platform: string) => replyFormatOf(platform, true),
     };
     const fixed = model;
     sessions = settings

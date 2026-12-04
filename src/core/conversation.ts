@@ -38,7 +38,7 @@ import type {
   ReplyTarget,
   Trigger,
 } from './message.js';
-import { formatForModel, summaryInstruction, systemPrompt } from './prompt.js';
+import { formatForModel, summaryInstruction, systemPrompt, type ReplyFormat } from './prompt.js';
 import { PromptFileError, type PromptSource } from './prompt-files.js';
 import {
   createSegmenter,
@@ -197,6 +197,12 @@ export type ConversationSettings = {
 /** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
 export type ConversationSettingsSource = () => ConversationSettings;
 
+/**
+ * 回复的排版说明的来源（ADR-0020）：同步地给出这个会话此刻用哪一种，undefined 是不带。
+ * 核心不认识平台，用哪一种由调用方定。见 createConversation 的 replyFormat
+ */
+export type ReplyFormatSource = () => ReplyFormat | undefined;
+
 /** createConversation 的参数里，模型与设置以外的几项 */
 type ConversationOptions = {
   /**
@@ -220,6 +226,13 @@ type ConversationOptions = {
    * 前端还有离线积压要写入时传 false：积压的消息带着平台时间，写入时按消息之间的间隔判断
    */
   checkIdleOnCreate?: boolean;
+  /**
+   * 回复的排版说明（ADR-0020）：system 里格式说明之后、会话标题之前的那一节用哪一种。一次回复在 reply()
+   * 同步的那一段（和设置来源同时）、一次摘要在开始时（第一个 await 之前）各取一次，这一次从头到尾用它：
+   * 每一步、每次重试、拒收图片后的重试都是。抛错时和设置来源一样：reply() 照样抛出，摘要按失败处理。
+   * 不给、或给出 undefined 时没有这一节，system 和没有这一项时逐字相同
+   */
+  replyFormat?: ReplyFormatSource;
 };
 
 /** 不给设置来源时：模型与各项设置在创建时给定，之后不变 */
@@ -287,6 +300,7 @@ export function createConversation({
   toolHistoryChars = conversationDefaults.toolHistoryChars,
   segments = {},
   checkIdleOnCreate = true,
+  replyFormat,
 }: ConversationOptions &
   (Omit<FixedSettings, 'model' | 'settings'> & {
     model?: Exclude<LanguageModel, string>;
@@ -523,6 +537,8 @@ export function createConversation({
     // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）
     const settings = current();
     started({ modelId: settings.model.modelId });
+    // 排版说明同样在开始时取一份：同一时刻的摘要与回复，system 相同
+    const format = replyFormat?.();
     // 一次摘要读一次提示词，system 与摘要指令来自同一份。读到有错时直接抛出：
     // 切段那边按摘要失败处理；还没有发出请求，不记模型调用
     const texts = await prompts.load();
@@ -544,7 +560,7 @@ export function createConversation({
     let finishReason: string;
     try {
       const result = call.stream(
-        systemPrompt(texts, segment),
+        systemPrompt(texts, segment, format),
         [
           ...(await toModelMessages(history, logFields, settings.toolHistoryChars)),
           { role: 'user', content: summaryInstruction(texts, scope, maxChars) },
@@ -672,6 +688,8 @@ export function createConversation({
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
       // 期间再改也不影响这一次
       const settings = current();
+      // 回复的排版说明同样在这里取一份，这次回复从头到尾用它
+      const format = replyFormat?.();
       replying = true;
 
       // 回复 id 也是写入历史的助手消息 id，日志与历史可以对上
@@ -991,7 +1009,7 @@ export function createConversation({
           seq = await store.reserve();
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
           const history = await store.list({ from: currentSegment.startSeq, before: seq });
-          const system = systemPrompt(texts, currentSegment);
+          const system = systemPrompt(texts, currentSegment, format);
           const loop = () => toolLoop(texts.toolLimit, currentSegment.conversationTitle);
           const first = call.stream(
             system,

@@ -14,6 +14,7 @@ import {
   type Logger,
   type Message,
   type MessageChunk,
+  type ReplyFormatSource,
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
@@ -175,11 +176,14 @@ function setup({
   segments,
   store = createMemoryStore(),
   checkIdleOnCreate,
+  replyFormat,
 }: {
   turns: Turn[];
   segments?: SegmentOptions;
   store?: ConversationStore;
   checkIdleOnCreate?: boolean;
+  /** 回复的排版说明（ADR-0020）；不给时 system 里没有这一节 */
+  replyFormat?: ReplyFormatSource;
 }) {
   const { logger, entries } = recordingLogger();
   const model = scripted(...turns);
@@ -191,6 +195,7 @@ function setup({
     conversationId: 'c1',
     segments,
     checkIdleOnCreate,
+    replyFormat,
   });
   opened.push(conversation);
   const round = async (text: string) => {
@@ -329,6 +334,33 @@ describe('空闲切段', () => {
       ...reply,
       { role: 'assistant', text: '好的' },
       { role: 'user', text: instruction(idleScope, 800) },
+    ]);
+  });
+
+  it('带着回复的排版（ADR-0020）：摘要请求同样沿用上一次回复的前缀，排版说明在格式说明之后', async () => {
+    const t = setup({
+      turns: ['好的', '  Alice 打了招呼。\n', '第二段的回复'],
+      segments: { idleMs: 30, summaryMaxChars: 800 },
+      store: createMemoryStore({ title: '读书会' }),
+      replyFormat: () => 'markdown',
+    });
+    await t.round('早上好');
+    advance(60_000);
+    await until(async () => (await t.store.currentSegment()).startReason === 'idle');
+    await t.round('又来了');
+
+    const reply = promptOf(t.model, 0);
+    expect(headingsOf(reply[0]?.text)).toEqual(['## 消息格式', '## 回复的排版', '## 当前会话']);
+    expect(promptOf(t.model, 1)).toEqual([
+      ...reply,
+      { role: 'assistant', text: '好的' },
+      { role: 'user', text: instruction(idleScope, 800) },
+    ]);
+    expect(headingsOf(systemOf(t.model, 2))).toEqual([
+      '## 消息格式',
+      '## 回复的排版',
+      '## 当前会话',
+      '## 之前的对话摘要',
     ]);
   });
 

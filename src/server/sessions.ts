@@ -1,5 +1,6 @@
 import {
   createConversation,
+  errorKind,
   type Conversation,
   type ConversationSettingsSource,
   type FileStore,
@@ -7,6 +8,7 @@ import {
   type Logger,
   type MessageChunk,
   type PromptSource,
+  type ReplyFormat,
   type ReplyOptions,
   type SegmentOptions,
   type Storage,
@@ -24,6 +26,12 @@ export type SessionOptions = {
   storage: Storage;
   fileStore: FileStore;
   logger: Logger;
+  /**
+   * 回复的排版说明（ADR-0020）：按会话所在的平台给出用哪一种，undefined 是不带。打开会话时查一次平台，
+   * 之后核心在每次回复、每次摘要开始时经它取一次（见 createConversation 的 replyFormat）。不给时都不带。
+   * 查平台出错时不带，会话照常打开（见 createSessions 里的 platformOf）
+   */
+  replyFormat?: (platform: string) => ReplyFormat | undefined;
 } & (
   | {
       /** 设置来源：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取 */
@@ -123,6 +131,25 @@ export function createSessions(options: SessionOptions) {
   // 宽限期过后中止还没完成的回复
   const stopping = new AbortController();
   let closing = false;
+
+  /**
+   * 会话所在的平台，排版说明按它给。查不到时（存储出错，或者查不到这个会话）记一行
+   * sessions.platform_unknown（只有会话 id 和错误的类别，查不到会话时类别是 missing），照「别的平台」处理：
+   * 不带排版说明，会话照常打开。排版说明只是 system 里的一节，不该因为它让会话打不开。
+   * 只在打开时查一次：这次运行里这个会话就一直不带，不再重查（出错本来就少见），重启以后再查
+   */
+  async function platformOf(conversationId: string): Promise<string | undefined> {
+    let errorType: string;
+    try {
+      const overview = await storage.overview(conversationId, { textChars: 0 });
+      if (overview) return overview.platform;
+      errorType = 'missing';
+    } catch (error) {
+      errorType = errorKind(error);
+    }
+    logger.warn({ conversationId, errorType }, 'sessions.platform_unknown');
+    return undefined;
+  }
 
   /** 包一层：reply 经过会话管理，close 留给会话管理；压缩、清空原样交给核心 */
   function share(conversationId: string, core: Conversation): SharedConversation {
@@ -277,6 +304,9 @@ export function createSessions(options: SessionOptions) {
       if (!entry) {
         const created = (async () => {
           const store = await storage.openConversation(conversationId);
+          const { replyFormat } = options;
+          // 会话所在的平台不会变，打开时查一次；查不到时不带排版说明（见 platformOf）
+          const platform = replyFormat && (await platformOf(conversationId));
           const common = {
             prompts: options.prompts,
             tools: options.tools,
@@ -285,6 +315,9 @@ export function createSessions(options: SessionOptions) {
             logger,
             conversationId,
             checkIdleOnCreate,
+            ...(replyFormat && platform !== undefined
+              ? { replyFormat: () => replyFormat(platform) }
+              : {}),
           };
           const core = options.settings
             ? createConversation({ ...common, settings: options.settings })

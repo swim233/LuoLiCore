@@ -6,6 +6,7 @@ export {
   type ConversationSettings,
   type ConversationSettingsSource,
   type EventInput,
+  type ReplyFormatSource,
   type ReplyOptions,
 } from './conversation.js';
 export { editMessage } from './edit.js';
@@ -35,7 +36,7 @@ export type {
   Usage,
 } from './message.js';
 export { createModel, type ModelOptions } from './model.js';
-export { taskRef } from './prompt.js';
+export { taskRef, type ReplyFormat } from './prompt.js';
 export {
   builtinPromptsDir,
   checkPromptVariables,

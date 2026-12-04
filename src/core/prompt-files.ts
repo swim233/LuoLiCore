@@ -9,6 +9,11 @@ import { silentLogger, type Logger } from './logger.js';
  */
 const builtins = {
   messageFormat: { file: 'message-format.md', required: [], optional: [] },
+  // 回复的排版（ADR-0020）：回复会怎么显示，三种各一个文件，一个会话的 system 里只带其中一种
+  // （由调用方告诉核心，见 createConversation 的 replyFormat）
+  replyFormatMarkdownMath: { file: 'reply-format-markdown-math.md', required: [], optional: [] },
+  replyFormatMarkdown: { file: 'reply-format-markdown.md', required: [], optional: [] },
+  replyFormatPlain: { file: 'reply-format-plain.md', required: [], optional: [] },
   conversation: { file: 'conversation.md', required: ['title'], optional: [] },
   priorSummary: { file: 'prior-summary.md', required: ['summary'], optional: [] },
   // 清空的段：在原来放摘要的位置说明更早的对话已被清空，time 是清空的时刻
@@ -25,7 +30,7 @@ const builtins = {
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 十个提示词之一（ADR-0016）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是 persona，其余是
+ * 十三个提示词之一（ADR-0016、ADR-0020）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是 persona，其余是
  * 文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
@@ -36,7 +41,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 十个提示词的清单，只写在这里：读、检查、对外的接口都照它 */
+/** 十三个提示词的清单，只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({

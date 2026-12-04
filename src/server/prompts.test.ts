@@ -29,6 +29,9 @@ type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : n
 const builtin: Record<string, string> = {
   'system.md': '默认的假人设',
   'message-format.md': '假的消息格式说明',
+  'reply-format-markdown-math.md': '假的排版说明：Markdown 与公式',
+  'reply-format-markdown.md': '假的排版说明：Markdown',
+  'reply-format-plain.md': '假的排版说明：纯文字',
   'conversation.md': '假的当前会话：{{title}}',
   'prior-summary.md': '假的之前的摘要：{{summary}}',
   'cleared.md': '假的清空于 {{time}}',
@@ -42,6 +45,9 @@ const builtin: Record<string, string> = {
 const ids = [
   'persona',
   'message-format',
+  'reply-format-markdown-math',
+  'reply-format-markdown',
+  'reply-format-plain',
   'conversation',
   'prior-summary',
   'cleared',
@@ -157,6 +163,8 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
   const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
   return {
     service,
+    systems,
+    json,
     root,
     dir,
     overrideDir,
@@ -206,7 +214,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：十项，人设在最前；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：十三项，人设在最前，三个排版说明紧跟消息格式说明；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -225,6 +233,14 @@ describe('GET /api/prompts', () => {
       file: 'prompts/summary.md',
       text: '假的摘要指令：{{scope}}，{{maxChars}} 字以内',
       variables: { required: ['scope'], optional: ['maxChars'] },
+      modified: false,
+      restorable: true,
+    } satisfies PromptItem);
+    expect(prompts.find((item) => item.id === 'reply-format-plain')).toEqual({
+      id: 'reply-format-plain',
+      file: 'prompts/reply-format-plain.md',
+      text: '假的排版说明：纯文字',
+      variables: { required: [], optional: [] },
       modified: false,
       restorable: true,
     } satisfies PromptItem);
@@ -347,6 +363,78 @@ describe('保存内置的提示词', () => {
     expect(statSync(path).mtimeMs).toBe(written);
     expect(events.of('prompts')).toHaveLength(1);
     expect(logs('prompts.saved')).toHaveLength(1);
+  });
+});
+
+describe('回复的排版说明（ADR-0020）', () => {
+  it('三个都能保存、恢复：网页会话用 Markdown、CLI 会话用纯文字、Telegram 会话用 Markdown 与公式，存了以后下一次回复就用新的', async () => {
+    const { service, systems, save, restore, itemOf, overrideDir, send, json } = await setup();
+    /** 一个 CLI 会话：发一条，返回这次请求的 system */
+    let cli: string | undefined;
+    const sendCli = async (text: string) => {
+      const response = await json('POST', '/api/chat', {
+        platform: 'cli',
+        author: 'Bob',
+        text,
+        ...(cli ? { conversationId: cli } : {}),
+      });
+      cli = response.headers.get('x-conversation-id')!;
+      await response.text();
+      return systems.at(-1)!;
+    };
+    /** 一个 Telegram 会话（没有接前端：经会话管理回复），返回这次请求的 system */
+    const telegram = await service.storage.createConversation({
+      platform: 'telegram',
+      platformConversationId: '-1001',
+      title: '读书会',
+    });
+    const sendTelegram = async (text: string) => {
+      const conversation = await service.sessions!.open(telegram);
+      await conversation.append({ author: { id: '11', name: 'Alice' }, text });
+      for await (const chunk of conversation.reply()) void chunk;
+      return systems.at(-1)!;
+    };
+
+    expect(await send('一')).toContain('假的排版说明：Markdown');
+    expect(await sendCli('一')).toContain('假的排版说明：纯文字');
+    expect(await sendTelegram('一')).toContain('假的排版说明：Markdown 与公式');
+
+    const edits = {
+      'reply-format-markdown': '改过的 Markdown 说明',
+      'reply-format-plain': '改过的纯文字说明',
+      'reply-format-markdown-math': '改过的公式说明',
+    };
+    for (const [id, text] of Object.entries(edits)) {
+      const saved = await save(id, `\n${text}\n`);
+      expect(saved.status).toBe(200);
+      expect(saved.body).toMatchObject({ id, text, modified: true, restorable: true });
+      expect(readFileSync(join(overrideDir, `${id}.md`), 'utf8')).toBe(`${text}\n`);
+    }
+    expect(await send('二')).toContain('改过的 Markdown 说明');
+    expect(await sendCli('二')).toContain('改过的纯文字说明');
+    expect(await sendTelegram('二')).toContain('改过的公式说明');
+
+    for (const id of Object.keys(edits)) {
+      expect((await restore(id)).status).toBe(200);
+      expect((await itemOf(id)).modified).toBe(false);
+    }
+    expect(await send('三')).toContain('假的排版说明：Markdown');
+    expect(await sendCli('三')).toContain('假的排版说明：纯文字');
+    expect(await sendTelegram('三')).toContain('假的排版说明：Markdown 与公式');
+  });
+
+  it('内容不能是空的；没有变量，写了 {{…}} 是未知的变量；不过的不存', async () => {
+    const { save, overrideDir } = await setup();
+
+    expect((await save('reply-format-markdown-math', ' \n ')).body).toEqual({
+      error: '提示词未保存：内容有误',
+      problems: [{ code: 'empty', text: '内容不能为空' }],
+    });
+    expect((await save('reply-format-plain', '纯文字 {{title}}')).body).toEqual({
+      error: '提示词未保存：内容有误',
+      problems: [{ code: 'unknown', variables: ['title'], text: '存在未知的变量 {{title}}' }],
+    });
+    expect(existsSync(overrideDir)).toBe(false);
   });
 });
 
