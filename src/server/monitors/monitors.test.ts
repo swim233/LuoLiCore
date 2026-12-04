@@ -2202,8 +2202,11 @@ describe('截止日期', () => {
     expect(full.create_task.description).toContain(
       '监听任务无需填写时间，仅可选填 until（YYYY-MM-DD，截止日期，含当天），过了截止日期任务自动结束、不另行通知；monitor 里写描述：',
     );
+    // 监听任务的修改规则只写在元文档「创建之后」一节，说明里指过去：那一节要在
     expect(full.update_task.description).toContain(
-      '需要时取消后重新创建。监听任务的截止日期用 until 修改，填 null 为去掉。\n',
+      '\n- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。\n- 任务内容和时间至少修改一项',
     );
+    expect(plain.update_task.description).not.toContain('创建之后');
+    expect(await createMonitorDoc().read()).toContain('\n## 创建之后\n');
   });
 });

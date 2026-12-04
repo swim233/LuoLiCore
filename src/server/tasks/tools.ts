@@ -318,7 +318,7 @@ const updateDescription = [
 
 /** 装上了服务时，改任务的说明在「任务内容和时间至少修改一项」那一行前面多这一行 */
 const updateMonitorLine =
-  '- 监听任务：monitor 里仅填写要修改的字段，与原描述合并后重新校验。params、where、show 一经填写即整体替换，须填写完整。修改 interval_minutes、title、show、mode、rearm_minutes 立即生效；修改 service、endpoint、params、items、key、trigger 时引擎会重新执行一次请求，成功后才生效。where 的修改：trigger 为 new 时立即生效；为 match 时引擎重新执行一次请求，以当时的结果为起点，此次不触发。trigger 由 new 改为 match 时把 key 填为 null；由 match 改为 new 时填写 key，并把 rearm_minutes 填为 null。监听任务和定时任务不能互相转换，需要时取消后重新创建。监听任务的截止日期用 until 修改，填 null 为去掉。';
+  '- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。';
 
 const updateFields = {
   task: z.string().describe('要修改的任务的编号，如 #a3f9c2'),

@@ -41,7 +41,8 @@ const fieldTypes = {
 const byTrigger: ReadonlySet<string> = new Set(['newOnly', 'matchRequired', 'matchOptional']);
 
 /**
- * 工具参数里的 monitor：字段的说明取自 rules.ts 的字段表。试跑时必填的是表里的「必填」，
+ * 工具参数里的 monitor：字段的说明取自 rules.ts 的字段表（只用短说明 text，范围的要求 range 只在
+ * 元文档和报错里）。试跑时必填的是表里的「必填」，
  * 「建任务时必填」的可以不写；建任务时两样都必填；随触发规则定的（key、where、rearm_minutes）在结构上
  * 都不必填，由代码校验，说明后面带上什么时候要填。改任务（update）时都可以不写，只写要改的，
  * 不是「必填」「建任务时必填」的字段（params、trigger、key、where、rearm_minutes）写 null 是去掉

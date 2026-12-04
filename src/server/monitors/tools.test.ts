@@ -80,8 +80,11 @@ describe('试跑的工具', () => {
     };
     const monitor = schema.properties.monitor;
     expect(Object.keys(monitor.properties)).toEqual(monitorFields.map(({ name }) => name));
-    for (const { name, text } of monitorFields) {
-      expect(monitor.properties[name]!.description.startsWith(text)).toBe(true);
+    for (const field of monitorFields) {
+      const { description } = monitor.properties[field.name]!;
+      expect(description.startsWith(field.text)).toBe(true);
+      // 范围的要求只在元文档和报错里，工具参数里只有短说明
+      if ('range' in field) expect(description).not.toContain(field.range);
     }
     expect(monitor.required).toEqual(
       monitorFields.filter(({ required }) => required === 'yes').map(({ name }) => name),

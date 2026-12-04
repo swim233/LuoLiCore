@@ -1,6 +1,7 @@
 import type { SourceSpec } from '../feeds-db.js';
 import { ServiceError, type ServiceLayer } from '../services/layer.js';
 import {
+  fieldRuleText,
   monitorFields,
   monitorLimits,
   monitorOps,
@@ -110,14 +111,18 @@ export function checkMonitor(
   }
   const match = trigger === 'match';
   const isNew = knownTrigger && !match;
-  for (const { name, required, text } of monitorFields) {
+  for (const field of monitorFields) {
+    const { name, required } = field;
     if (input[name] !== undefined) continue;
     if (
       required === 'yes' ||
       (required === 'task' && purpose === 'task') ||
       (required === 'newOnly' && isNew)
     ) {
-      problem(`缺少 ${name}${required === 'task' ? '（创建任务时必填）' : ''}：${text}`);
+      // 说明是短说明加范围或取值的要求，和元文档字段表的那一行一样
+      problem(
+        `缺少 ${name}${required === 'task' ? '（创建任务时必填）' : ''}：${fieldRuleText(field)}`,
+      );
     } else if (required === 'matchRequired' && match) {
       problem(`trigger 为 match 时须填写 ${name}：用于判断条件是否成立`);
     }

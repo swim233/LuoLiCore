@@ -17,6 +17,7 @@ import { decideRound } from '../sessions.js';
 import { createTaskTools } from '../tasks/tools.js';
 import { fakeClock, testService } from '../test-kit.js';
 import type { LiveEvent } from '../types.js';
+import { createMonitorDoc } from './docs.js';
 import { discardMarker, endsWithMarker, monitorFields } from './rules.js';
 
 // 处理方式「自行决定」（decide，ADR-0014）：监听任务查到了新的，照常跑一次回复，由洛璃判断说不说；
@@ -240,10 +241,11 @@ describe('「自行决定」的描述与说法', () => {
     expect((await s.storage.getTask(1))!.schedule).toMatchObject({ monitor: { mode: 'decide' } });
   });
 
-  it('字段表里 mode 的说明带着约定的标记', () => {
-    expect(monitorFields.find(({ name }) => name === 'mode')!.text).toBe(
-      `处理方式：reply 触发你回复一次；record 仅写入会话，不触发回复；decide 触发你回复一次，由你判断是否告知，不告知时仅回复 ${discardMarker}`,
-    );
+  it('字段表里 mode 的短说明列出 decide；约定的标记由元文档告诉她，工具参数里不写', async () => {
+    const mode = monitorFields.find(({ name }) => name === 'mode')!;
+    expect(mode.text).toContain('decide');
+    expect(mode.text).not.toContain(discardMarker);
+    expect(await createMonitorDoc().read()).toContain(discardMarker);
   });
 });
 

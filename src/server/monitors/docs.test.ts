@@ -9,11 +9,14 @@ import { createServiceTools } from '../services/tools.js';
 import { createMonitorDoc, monitorDocClash } from './docs.js';
 import {
   discardMarker,
+  fieldRuleText,
   fieldsText,
   limitsText,
   monitorFields,
+  monitorLimits,
   monitorOps,
   opsText,
+  requiredText,
 } from './rules.js';
 import { layerFor } from './test-monitors.js';
 
@@ -38,7 +41,66 @@ describe('元文档', () => {
     expect(text).toContain(limitsText());
     expect(text).toContain(discardMarker);
     for (const { name } of monitorFields) expect(text).toContain(`- ${name}（`);
-    for (const { op } of monitorOps) expect(text).toContain(`- ${op}（`);
+    // 规则相同的几种合在一行（「- gt、gte、lt、lte（…）」），每种都在某一行开头的那一串里
+    for (const { op } of monitorOps) {
+      expect(opsText()).toMatch(new RegExp(`^- ([a-z]+、)*${op}[（、]`, 'm'));
+    }
+  });
+
+  it('字段表：每个字段一行，「名字（必填与否）：短说明」，有范围的要求的接在短说明后面', () => {
+    const lines = fieldsText().split('\n');
+    expect(lines).toHaveLength(monitorFields.length);
+    monitorFields.forEach((field, index) => {
+      expect(lines[index]).toBe(
+        `- ${field.name}（${requiredText[field.required]}）：${fieldRuleText(field)}`,
+      );
+      expect(fieldRuleText(field).startsWith(field.text)).toBe(true);
+      if ('range' in field) expect(lines[index]!.endsWith(field.range)).toBe(true);
+    });
+    // 范围里的数取自上限
+    const rangeOf = (name: string) =>
+      fieldRuleText(monitorFields.find((field) => field.name === name)!);
+    expect(rangeOf('interval_minutes')).toContain(`${monitorLimits.maxIntervalMinutes}`);
+    expect(rangeOf('rearm_minutes')).toContain(`${monitorLimits.maxIntervalMinutes}`);
+    expect(rangeOf('show')).toContain(`${monitorLimits.maxShow}`);
+  });
+
+  it('比较方式：挨着的、规则相同的几种合成一行，比较方式和名称按先后用顿号连起来', () => {
+    const lines = opsText()
+      .split('\n')
+      .map((line) => /^- (.+?)（(.+?)）：(.+)$/.exec(line)!);
+    // 每种比较方式恰好出现一次，先后照出处；每行的规则是这一行里每一种的规则
+    expect(lines.flatMap((line) => line[1]!.split('、'))).toEqual(monitorOps.map(({ op }) => op));
+    expect(lines.flatMap((line) => line[2]!.split('、'))).toEqual(
+      monitorOps.map(({ name }) => name),
+    );
+    for (const line of lines) {
+      for (const op of line[1]!.split('、')) {
+        expect(monitorOps.find((entry) => entry.op === op)!.rule).toBe(line[3]);
+      }
+    }
+    // 能合的都合了：相邻两行的规则不同；gt、gte、lt、lte 在同一行
+    for (let index = 1; index < lines.length; index++) {
+      expect(lines[index]![3]).not.toBe(lines[index - 1]![3]);
+    }
+    expect(lines.some((line) => line[1] === 'gt、gte、lt、lte')).toBe(true);
+    expect(opsText()).toContain(`${monitorLimits.maxInValues}`);
+  });
+
+  it('上限：数取自 monitorLimits', () => {
+    const text = limitsText();
+    for (const value of [
+      monitorLimits.maxDepth,
+      monitorLimits.maxComparisons,
+      monitorLimits.maxValueChars,
+      monitorLimits.maxPathChars,
+      monitorLimits.maxItems,
+      monitorLimits.maxShownChars,
+      monitorLimits.maxEventItems,
+      monitorLimits.maxEventChars,
+    ]) {
+      expect(text).toContain(`${value}`);
+    }
   });
 
   it('每次读都重新读文件；行内的 {{marker}} 可以出现几次，都填成约定的标记', async () => {

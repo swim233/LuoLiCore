@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { closeAll } from '../../net/test-server.js';
 import { fakeService } from '../services/test-services.js';
 import { checkMonitor, type MonitorPurpose } from './describe.js';
-import { monitorFields, monitorLimits, monitorOps } from './rules.js';
+import { fieldRuleText, monitorFields, monitorLimits, monitorOps } from './rules.js';
 import { layerFor } from './test-monitors.js';
 
 afterEach(closeAll);
@@ -63,13 +63,18 @@ describe('描述的检查：字段', () => {
     expect(result.monitor.show).toEqual(['headline', 'severity']);
   });
 
-  it('试跑时 interval_minutes、mode 可选，写了照样检查；建任务时必填', () => {
+  it('试跑时 interval_minutes、mode 可选，写了照样检查；建任务时必填（说明带着范围的要求）', () => {
     const bare = changed({ interval_minutes: undefined, mode: undefined });
     expect(check(bare, 'try')).toMatchObject({ ok: true });
+    const interval = monitorFields.find(
+      (field): field is Extract<typeof field, { range: string }> =>
+        field.name === 'interval_minutes' && 'range' in field,
+    )!;
     expect(problems(bare, 'task')).toEqual([
-      `缺少 interval_minutes（创建任务时必填）：${monitorFields.find(({ name }) => name === 'interval_minutes')!.text}`,
+      `缺少 interval_minutes（创建任务时必填）：${interval.text}${interval.range}`,
       `缺少 mode（创建任务时必填）：${monitorFields.find(({ name }) => name === 'mode')!.text}`,
     ]);
+    expect(interval.range).toContain(String(monitorLimits.maxIntervalMinutes));
     expect(problems(changed({ interval_minutes: 0, mode: 'loud' }), 'try')).toEqual([
       'interval_minutes 不得小于 1 分钟（服务 demo 的最短间隔）',
       'mode 只能是 reply（触发回复）、record（仅记录）或 decide（自行决定）',
@@ -81,7 +86,7 @@ describe('描述的检查：字段', () => {
       ({ required }) => required === 'yes' || required === 'newOnly',
     );
     const found = problems({}, 'try');
-    expect(found).toEqual(required.map(({ name, text }) => `缺少 ${name}：${text}`));
+    expect(found).toEqual(required.map((field) => `缺少 ${field.name}：${fieldRuleText(field)}`));
   });
 
   it('不是对象；有不认得的字段：说出能写哪些', () => {
@@ -195,7 +200,7 @@ describe('描述的检查：触发规则（ADR-0015）', () => {
   /** 条件成立的描述：去掉 key */
   const match = (fields: Record<string, unknown> = {}) =>
     changed({ trigger: 'match', key: undefined, ...fields });
-  const keyText = monitorFields.find(({ name }) => name === 'key')!.text;
+  const keyText = fieldRuleText(monitorFields.find(({ name }) => name === 'key')!);
 
   it('match：不填 key、须填 where，可填 rearm_minutes；整理以后照字段表的先后，trigger 原样留着', () => {
     const result = check(match({ rearm_minutes: 60 }));
