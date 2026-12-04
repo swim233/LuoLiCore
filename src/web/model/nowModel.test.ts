@@ -14,7 +14,7 @@ function reply(convId: string, text: string) {
 }
 let seq = 0;
 /** 别人发的一条用户消息（和服务推来的 message 事件里的一样） */
-function say(convId: string, text: string, id = 'm' + ++seq) {
+function say(convId: string, text: string, id = 'm' + ++seq, extra: Record<string, unknown> = {}) {
   const row = {
     seq,
     id,
@@ -24,7 +24,7 @@ function say(convId: string, text: string, id = 'm' + ++seq) {
       id,
       role: 'user',
       parts: [{ type: 'text', text }],
-      metadata: { author: { id: '1001', name: '小明' } },
+      metadata: { author: { id: '1001', name: '小明' }, ...extra },
     },
     tools: {},
     images: {},
@@ -118,6 +118,25 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
     const lines = nowModel.get('a')!.lines;
     expect(lines).toHaveLength(140);
     expect(lines.at(-1)!.kind).toBe('stats');
+  });
+});
+
+describe('「此刻」里人发的消息带着转发、回复的数据', () => {
+  beforeEach(() => nowModel.reset());
+
+  it('转发、回复的消息，这一行存着转发的来源和被回复的那一条；没有的消息什么都不存', () => {
+    reply('a', '第一轮');
+    const forward = { name: '某频道', type: 'channel', createdAt: '2026-12-01T02:00:00.000Z' };
+    const replyTo = { name: '小明', uid: '1001', text: '明天几点开会？' };
+    say('a', '转发的', undefined, { forward });
+    say('a', '回复的', undefined, { replyTo });
+    say('a', '都有', undefined, { forward, replyTo });
+    say('a', '普通的');
+    const quote = (t: string) => nowModel.get('a')!.lines.find((l) => l.text === t)?.quote;
+    expect(quote('转发的')).toEqual({ forward, replyTo: undefined });
+    expect(quote('回复的')).toEqual({ forward: undefined, replyTo });
+    expect(quote('都有')).toEqual({ forward, replyTo });
+    expect(quote('普通的')).toBeUndefined();
   });
 });
 

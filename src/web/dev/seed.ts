@@ -65,22 +65,29 @@ export function U(
   uidv: number | string,
   text: string,
   at: number,
-  extra?: { image?: ImagePart },
+  extra?: { image?: ImagePart; images?: ImagePart[] } & Pick<
+    NonNullable<NewMessage['meta']>,
+    'forward' | 'replyTo'
+  >,
 ) {
   const name = PEOPLE[uidv] || String(uidv);
   const parts: Part[] = [];
   const images: Record<string, ImageInfo | null> = {};
-  if (extra?.image) {
-    parts.push(filePart(extra.image));
-    images[extra.image.url] = svgImage(extra.image);
+  for (const img of [...(extra?.image ? [extra.image] : []), ...(extra?.images ?? [])]) {
+    parts.push(filePart(img));
+    images[img.url] = svgImage(img);
   }
   if (text) parts.push({ type: 'text', text });
+  const meta: NewMessage['meta'] = {};
+  if (extra?.forward) meta.forward = extra.forward;
+  if (extra?.replyTo) meta.replyTo = extra.replyTo;
   return server.addMsg(convId, {
     role: 'user',
     author: { id: UIDS[uidv] || (PEOPLE[uidv] ? String(uidv) : undefined), name },
     parts,
     images,
     at,
+    ...(Object.keys(meta).length ? { meta } : {}),
   })!;
 }
 export interface ToolSpec {
@@ -366,6 +373,109 @@ function seedMarkdown(now: number) {
   server.addSeg(fence, 'first', now - 17 * DAY, null);
   U(fence, WEB_AUTHOR, '写个脚本', now - 17 * DAY);
   A(fence, '```python', now - 17 * DAY + MIN, { usage: [2600, 2304, 30] });
+}
+
+/* 转发自哪里、回复了哪一条（ADR-0020）：Telegram 群里各种情形的消息，看会话的时间线（气泡上的引用行）和「此刻」（名字后面的标记）怎么画。
+   放在最旧的几个会话里（不挤占列表顶上的位置），在会话列表里往下找「转发与回复」；
+   演示面板「群聊事件」里的「转发与回复」让洛璃被触发，「此刻」里能看到这个会话最近的几行。
+   另一个网页会话「转发与回复（网页会话）」只为看自己（蓝色）的气泡配色：真实的网页会话没有转发和回复 */
+type Fwd = NonNullable<NewMessage['meta']>['forward'];
+type Rep = NonNullable<NewMessage['meta']>['replyTo'];
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function seedForward(now: number) {
+  const at0 = now - 14 * DAY;
+  const fwd = server.addConv({
+    platform: 'telegram',
+    kind: 'group',
+    title: '转发与回复',
+    chatId: '-1001288361777',
+    at: at0,
+    id: 'c-fwd',
+  }).id;
+  server.addSeg(fwd, 'first', at0, null);
+  let n = 0;
+  const T = () => at0 + n++ * MIN;
+  // 原消息的时间：今天（只写钟点）、更早（带日期）
+  const sameDay = now - 3 * HOUR;
+  const longAgo = now - 5 * DAY;
+  const user = (name: string, uidv: number): Fwd => ({
+    name,
+    type: 'user',
+    uid: UIDS[uidv],
+    createdAt: iso(longAgo),
+  });
+  const channel = (name: string, createdAt: number): Fwd => ({
+    name,
+    type: 'channel',
+    createdAt: iso(createdAt),
+  });
+  const reply = (uidv: number, text?: string): Rep => ({
+    name: PEOPLE[uidv],
+    uid: UIDS[uidv],
+    createdAt: iso(now - 3 * DAY),
+    ...(text ? { text } : {}),
+  });
+  const LONG =
+    '我觉得《献给阿尔吉侬的花束》值得一读，但是读完以后会有点难过，所以建议大家读的时候准备一些纸巾，别在地铁上读，不然会很尴尬的……真的';
+  U(fwd, 1001, '今天看看转发和回复在会话里怎么显示', T());
+  // 转发：自用户、自频道（名称很长）、相册
+  U(fwd, 1002, '这段话说得太到位了', T(), { forward: user('大刘', 3001) });
+  U(fwd, 1003, '今晚的流星雨时间在这里，大家看看', T(), {
+    forward: channel('星空观测站官方频道：每日天象预报与观测指南', sameDay),
+  });
+  U(fwd, 1001, '周末在植物园拍的', T(), {
+    images: [imgPart(120, 80, '植物园1.jpg'), imgPart(150, 40, '植物园2.jpg')],
+    forward: { name: '摄影小组', type: 'group', createdAt: iso(longAgo) },
+  });
+  // 回复：短的、长到要截断的、洛璃的、图片、别的聊天里的、没有内容的
+  U(fwd, 1002, '十点，会议室 B', T(), { replyTo: reply(1001, '明天几点开会？') });
+  U(fwd, 1003, '同意', T(), { replyTo: reply(1004, LONG.slice(0, 99) + '…') });
+  U(fwd, 1001, '@洛璃 这本有电子版吗', T(), {
+    replyTo: {
+      name: '洛璃',
+      assistant: true,
+      createdAt: iso(now - 2 * DAY),
+      text: '那试试《献给阿尔吉侬的花束》？不到 300 页，读完后劲很大，聊起来能聊一整晚～',
+    },
+  });
+  A(fwd, '有的，各大电子书平台都能买到～ 读之前记得准备纸巾哦', T(), { usage: [2200, 1536, 40] });
+  U(fwd, 1004, '这是在哪拍的？', T(), { replyTo: reply(1002, '[图片]') });
+  U(fwd, 1002, '周六的聚会我也想去', T(), {
+    replyTo: {
+      name: '读书会',
+      external: true,
+      createdAt: iso(longAgo),
+      text: '周六下午三点在老地方',
+    },
+  });
+  U(fwd, 1003, '收到', T(), { replyTo: reply(1001) });
+  // 又是转发又带回复；很短的消息配很长的引用（气泡不被引用撑宽）
+  U(fwd, 1001, '看这个，回应一下小雨刚才说的', T(), {
+    forward: channel('某频道', longAgo),
+    replyTo: reply(1002, '周六的聚会我也想去'),
+  });
+  U(fwd, 1004, '好', T(), { replyTo: reply(1003, LONG.slice(0, 99) + '…') });
+  U(fwd, 1002, '嗯', T(), { forward: user('小明', 1001) });
+  U(fwd, 1001, '@洛璃 总结一下上面这些', T());
+  A(fwd, '上面是几条转发和回复：转发的会标出来源，回复的会带上被回复的那一句～', T(), {
+    usage: [2600, 2048, 52],
+  });
+
+  const web = server.addConv({
+    platform: 'web',
+    kind: 'web',
+    title: '转发与回复（网页会话）',
+    at: at0 - DAY,
+    id: 'c-fwd-web',
+  }).id;
+  server.addSeg(web, 'first', at0 - DAY, null);
+  U(web, WEB_AUTHOR, '这条是转发的', at0 - DAY, { forward: channel('某频道', sameDay) });
+  U(web, WEB_AUTHOR, '这条是回复的', at0 - DAY + MIN, { replyTo: reply(1001, '明天几点开会？') });
+  U(web, WEB_AUTHOR, '转发加回复', at0 - DAY + 2 * MIN, {
+    forward: user('大刘', 3001),
+    replyTo: { name: '洛璃', assistant: true, text: '好呀～ 按口味挑：想烧脑就读《你一生的故事》' },
+  });
 }
 
 function seedNormal() {
@@ -843,6 +953,7 @@ function seedNormal() {
   });
 
   seedMarkdown(now);
+  seedForward(now);
 
   /* 今天的模型调用（模拟）：42 次完成，2 次失败 */
   const t0 = startOfDay(now),

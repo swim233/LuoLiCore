@@ -278,6 +278,8 @@ export class MockServer implements Api {
         ...(m.meta?.failed ? { failed: true as const } : {}),
         ...(m.meta?.usage ? { usage: m.meta.usage } : {}),
         ...(m.meta?.reasoningMs ? { reasoningMs: m.meta.reasoningMs } : {}),
+        ...(m.meta?.forward ? { forward: m.meta.forward } : {}),
+        ...(m.meta?.replyTo ? { replyTo: m.meta.replyTo } : {}),
       },
     } as MsgRow['message'];
     const row: MsgRow = {

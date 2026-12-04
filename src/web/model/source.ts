@@ -1,4 +1,5 @@
 import type { ChatApi } from './chat-api';
+import type { QuoteMeta } from './quote';
 import type { ImageInfo, ModelCall, Part, ToolResultInfo } from './types';
 import type {
   PromptItem,
@@ -63,6 +64,9 @@ export interface NewMessage {
     usage?: { input?: number; output?: number; cacheRead?: number };
     /** 每段思考用了多少毫秒（按 reasoning 段的顺序） */
     reasoningMs?: (number | null)[];
+    /** 用户消息转发自哪里、回复了哪一条（Telegram） */
+    forward?: QuoteMeta['forward'];
+    replyTo?: QuoteMeta['replyTo'];
   };
 }
 export type NewCall = Partial<ModelCall> & {

@@ -3,6 +3,8 @@ import { bus } from './bus';
 import { db } from './db';
 import { eventOf, liveTaskLine } from './events';
 import { argsLine, authorOf, isFile, isReasoning, isTool, textOf, toolName } from './parts';
+import { quoteMetaOf } from './quote';
+import type { QuoteMeta } from './quote';
 import { cachedRecentMessages, recentMessages } from './sync';
 import { status } from './status';
 import type { ImageInfo, MsgRow } from './types';
@@ -22,6 +24,8 @@ export interface Line {
   text?: string;
   /** user：消息里的图；tool：工具结果里的图（服务给的地址与宽高） */
   images?: ImageInfo[];
+  /** user：转发自哪里、回复了哪一条（显示时才算成名字后面的标记，助手改名后跟着变） */
+  quote?: QuoteMeta;
   streaming?: boolean;
   lingerUntil?: number;
   /** luoli：回复正常完成时这是它的最后一行（reply:end）。中止、出错没有。逐字放完最后一个字时据此放星尘 */
@@ -108,6 +112,7 @@ function linesFromRow(row: MsgRow): Line[] {
         uid: author?.id ?? null,
         text: textOf(row),
         images,
+        quote: quoteMetaOf(m.metadata),
         rowId: row.id,
       },
     ];

@@ -1,5 +1,5 @@
 import { pick, randi } from '@luoli/ui/util';
-import { bot, nextScript, PLAIN, SCRIPTS } from './bot';
+import { bot, nextForwardScript, nextScript, PLAIN, SCRIPTS } from './bot';
 import type { Script } from './bot';
 import { db } from '../model/db';
 import { resetLive } from '../model/live-feed';
@@ -29,6 +29,7 @@ const CONV_KEYS: Record<string, { title: string; kind: 'group' | 'private'; chat
   'c-star': { title: '星空观测站', kind: 'group', chat: '-1001288362002' },
   'c-ball': { title: '周末打球', kind: 'group', chat: '-1001288363003' },
   'c-dm': { title: '与 小雨 的私聊', kind: 'private', chat: '50001002' },
+  'c-fwd': { title: '转发与回复', kind: 'group', chat: '-1001288361777' },
 };
 /* 找到剧本要用的会话；数据里没有时（空数据、被删掉了），群里第一条消息到来，会话随之出现 */
 function convFor(key: string) {
@@ -59,7 +60,7 @@ function needOnline() {
 }
 function runScript(sc: Script, key?: string) {
   const id = convFor(sc.convId || key!);
-  sc.msgs!.forEach(([u, t]) => bot.post(id, u, t, { trigger: true }));
+  sc.msgs!.forEach(([u, t, marks]) => bot.post(id, u, t, { trigger: true, ...marks }));
   bot.trigger(id, sc);
   return id;
 }
@@ -169,6 +170,10 @@ export const ACTIONS: Record<string, () => void> = {
   },
   tool() {
     if (needOnline()) runScript(nextScript('tool'));
+  },
+  /* 转发与回复：「转发与回复」群里转发的、回复的消息把洛璃叫来，「此刻」里看名字后面的标记 */
+  forward() {
+    if (needOnline()) runScript(nextForwardScript());
   },
   error() {
     if (needOnline()) runScript(nextScript('error'));

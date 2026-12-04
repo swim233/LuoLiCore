@@ -142,6 +142,7 @@
 }
 .now-last .tl-time,
 .now-last .tl-sym,
+.now-last .tl-mark,
 .now-last .tl-pad,
 .now-last .tl-head:not(:has(.tl-name)) {
   display: none;

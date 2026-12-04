@@ -1749,6 +1749,11 @@ body::before {
 .tl-pad {
   visibility: hidden;
 }
+/* 用户消息转发自哪里、回复了哪一条：正文前面一小段淡的字（nowModel 的 quote，Terminal.tsx 的 markOf） */
+.tl-mark {
+  color: var(--ll-fg-dim);
+  margin-right: 0.8ch;
+}
 .spin {
   margin-left: 0.6ch;
 }

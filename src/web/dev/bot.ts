@@ -1,15 +1,18 @@
 import { chars, rand, randi, uid } from '@luoli/ui/util';
 import type { ImageInfo, ImagePart, MsgRow, Part, ToolResultInfo } from '../model/types';
+import type { NewMessage } from '../model/source';
 import type { LiveTask } from '../../server/types';
 import { mockLive, mockStatus } from './mock-live';
 import { DECIDE_MARKER, watchEventText, watchFailedText } from './mock-monitor';
 import { mockServer as server, svgImage } from './mock-server';
-import { U, imgPart, toolPart, toolSummary } from './seed';
+import { UIDS, U, imgPart, toolPart, toolSummary } from './seed';
 
 /* 模拟 bot 的剧本 */
+/** 这条消息转发自哪里、回复了哪一条（Telegram） */
+export type MsgMarks = Pick<NonNullable<NewMessage['meta']>, 'forward' | 'replyTo'>;
 export interface Script {
   convId?: string;
-  msgs?: [number | string, string][];
+  msgs?: [number | string, string, MsgMarks?][];
   during?: { at: number; uid: number | string; text: string; trigger?: boolean }[];
   wait?: number;
   retry?: number;
@@ -92,11 +95,20 @@ class Bot {
     convId: string,
     uidv: number | string,
     text: string,
-    { image = null, at }: { trigger?: boolean; image?: ImagePart | null; at?: number } = {},
+    {
+      image = null,
+      at,
+      forward,
+      replyTo,
+    }: { trigger?: boolean; image?: ImagePart | null; at?: number } & MsgMarks = {},
   ) {
     if (!server.has(convId)) return null;
     // 写进模拟服务：它像真实的服务那样推 message、conversation 事件，客户端的 sync.ts 放进 db、发总线事件
-    return U(convId, uidv, text, at || Date.now(), image ? { image } : undefined);
+    return U(convId, uidv, text, at || Date.now(), {
+      ...(image ? { image } : {}),
+      ...(forward ? { forward } : {}),
+      ...(replyTo ? { replyTo } : {}),
+    });
   }
   trigger(convId: string, script: Script) {
     if (!this.online) return false;
@@ -551,6 +563,59 @@ export const SCRIPTS: Record<'trigger' | 'tool' | 'error' | 'retry' | 'due', Scr
     },
   ],
 };
+/* 转发与回复：「转发与回复」群里被转发、被回复的消息把洛璃叫来（「此刻」里看这几行名字后面的标记） */
+export const FORWARD_SCRIPTS: Script[] = [
+  {
+    convId: 'c-fwd',
+    msgs: [
+      [
+        1003,
+        '洛璃 这篇预报靠谱吗',
+        {
+          forward: {
+            name: '星空观测站官方频道：每日天象预报与观测指南',
+            type: 'channel',
+            createdAt: new Date(Date.now() - 2 * 3600e3).toISOString(),
+          },
+        },
+      ],
+      [
+        1002,
+        '@洛璃 就是上面这个',
+        { replyTo: { name: '阿澈', uid: UIDS[1003], text: '洛璃 这篇预报靠谱吗' } },
+      ],
+    ],
+    think: { ms: 1500, text: '阿澈转发了频道的预报，小雨在回复他，问靠不靠谱。' },
+    text: '这个频道的预报一般挺准的～ 不过云量要以当晚为准，出门前再看一眼最新的卫星云图。',
+    usage: [2400, 1536, 66],
+  },
+  {
+    convId: 'c-fwd',
+    msgs: [
+      [
+        1001,
+        '@洛璃 这本有纸质版吗',
+        {
+          replyTo: {
+            name: '洛璃',
+            assistant: true,
+            text: '那试试《献给阿尔吉侬的花束》？不到 300 页，读完后劲很大，聊起来能聊一整晚～',
+          },
+          forward: {
+            name: '摄影小组',
+            type: 'group',
+            createdAt: new Date(Date.now() - 86400e3).toISOString(),
+          },
+        },
+      ],
+    ],
+    think: { ms: 1200, text: '小明回复了我上一条，问纸质版。' },
+    text: '有的，主流书店和网店都能买到纸质版，旧版和新译本都有～',
+    usage: [2100, 1536, 52],
+  },
+];
+let forwardIdx = 0;
+export const nextForwardScript = () => FORWARD_SCRIPTS[forwardIdx++ % FORWARD_SCRIPTS.length];
 export const PLAIN: Record<string, [number, string, boolean?][]> = {
   'c-book': [
     [1001, '刚看完第 7 章，信息量好大'],
