@@ -207,7 +207,8 @@ export type ConversationSettings = {
   segments: Required<SegmentOptions>;
   /**
    * 记忆的开关（ADR-0019）：开着、会话有 id、有记忆时，回复的请求末尾带上这个会话的全部记忆（见
-   * memoryPrompt）。关着时不带，请求和没有记忆时一样。摘要请求不论开关都不带
+   * memoryPrompt）。关着时不带记忆；会话有 id、有记忆时在同一个位置带上记忆已关闭的说明
+   * （prompts/memory-off.md），一条记忆都没有时什么都不带，请求和没有记忆时一样。摘要请求不论开关都不带
    */
   memory: boolean;
   /**
@@ -427,8 +428,10 @@ export function createConversation({
   }
 
   /**
-   * 回复请求末尾的记忆（ADR-0019）：开关开着、会话有 id、这个会话有记忆时，是填好的那一块（见
-   * memoryPrompt），作为一条不包标签的 user 消息；否则没有，请求和没有记忆时逐字相同。
+   * 回复请求末尾的记忆（ADR-0019），作为一条不包标签的 user 消息；只在会话有 id、这个会话有记忆时有：
+   * - 开关开着：填好的那一块（见 memoryPrompt）；
+   * - 开关关着：记忆已关闭的说明（prompts/memory-off.md，不带记忆的内容）；文件的内容是空的时不带。
+   * 别的情况（会话没有 id、一条记忆都没有）没有，请求和没有记忆时逐字相同。
    * 取记忆出错时记一行日志（不记内容），这次回复不带，照常进行
    */
   async function memoryMessages(
@@ -436,7 +439,7 @@ export function createConversation({
     settings: ConversationSettings,
     logFields: object,
   ): Promise<ModelMessage[]> {
-    if (!settings.memory || conversationId === undefined) return [];
+    if (conversationId === undefined) return [];
     let memories: Memory[];
     try {
       memories = await store.memories();
@@ -445,6 +448,9 @@ export function createConversation({
       return [];
     }
     if (memories.length === 0) return [];
+    if (!settings.memory) {
+      return texts.memoryOff ? [{ role: 'user', content: texts.memoryOff }] : [];
+    }
     return [{ role: 'user', content: memoryPrompt(texts, memories) }];
   }
 

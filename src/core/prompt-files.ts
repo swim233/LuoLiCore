@@ -26,13 +26,15 @@ const builtins = {
   toolLimit: { file: 'tool-limit.md', required: [], optional: [] },
   // 会话有记忆时，每次回复的请求末尾那一块（ADR-0019）：memories 是各条，count 是条数
   memory: { file: 'memory.md', required: ['memories'], optional: ['count'] },
+  // 记忆的开关关着、会话有记忆时，放在那一块的位置的说明（ADR-0019）
+  memoryOff: { file: 'memory-off.md', required: [], optional: [] },
 } as const satisfies Record<string, PromptVariables & { file: string }>;
 
 /** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 十四个提示词之一（ADR-0016、ADR-0019、ADR-0020）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是
+ * 十五个提示词之一（ADR-0016、ADR-0019、ADR-0020）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是
  * persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
@@ -43,7 +45,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 十四个提示词的清单（人设加十三个内置），只写在这里：读、检查、对外的接口都照它 */
+/** 十五个提示词的清单（人设加十四个内置），只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({

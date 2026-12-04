@@ -39,6 +39,7 @@ const builtin: Record<string, string> = {
   'summary-scope-recent.md': '假的范围：保留 {{keep}} 条',
   'tool-limit.md': '假的收尾提示',
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
+  'memory-off.md': '假的记忆已关闭',
 };
 
 /** 照这几节拼出来的 system */

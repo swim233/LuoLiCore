@@ -88,6 +88,9 @@ function problemResponse(
     case 'reply-limit':
       // 面板的操作不受一次回复的上限管，不会走到这里
       throw new Error('面板的操作不应受一次回复的上限限制');
+    case 'date-mismatch':
+      // 面板的操作不核对日期和星期，不会走到这里
+      throw new Error('面板的操作不应核对日期和星期');
   }
 }
 

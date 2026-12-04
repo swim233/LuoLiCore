@@ -800,7 +800,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('十四个提示词的清单、检查变量', () => {
+describe('十五个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
@@ -817,6 +817,7 @@ describe('十四个提示词的清单、检查变量', () => {
       ['summary-scope-recent', 'summary-scope-recent.md'],
       ['tool-limit', 'tool-limit.md'],
       ['memory', 'memory.md'],
+      ['memory-off', 'memory-off.md'],
     ]);
     expect(promptDefinitions[0]!.variables).toBeUndefined();
     expect(promptDefinitions.find((entry) => entry.id === 'summary')!.variables).toEqual({
@@ -827,6 +828,7 @@ describe('十四个提示词的清单、检查变量', () => {
       'reply-format-markdown-math',
       'reply-format-markdown',
       'reply-format-plain',
+      'memory-off',
     ]) {
       expect(promptDefinitions.find((entry) => entry.id === id)!.variables).toEqual({
         required: [],

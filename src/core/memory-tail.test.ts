@@ -14,6 +14,7 @@ import {
   type ConversationStore,
   type Logger,
   type MessageChunk,
+  type PromptSource,
   type ReplyFormat,
   type SegmentOptions,
   type Storage,
@@ -146,7 +147,13 @@ function block(lines: string[]): string {
   ].join('\n');
 }
 
-const hasBlock = (lines: string[]) => lines.some((line) => line.includes('<memory>'));
+/** 有没有记忆那一块（带着记忆的内容的那一种） */
+const hasBlock = (lines: string[]) => lines.some((line) => line.includes('以下是此会话保存的记忆'));
+
+/** 测试用的提示词副本里 memory-off.md 的文字（去掉首尾空白），和请求里那一条的样子 */
+const memoryOffText = readFileSync(join(fixturePrompts, 'memory-off.md'), 'utf8').trim();
+const offBlock = `user: ${memoryOffText}`;
+const hasOffBlock = (lines: string[]) => lines.includes(offBlock);
 
 async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
   const chunks: MessageChunk[] = [];
@@ -181,6 +188,7 @@ async function setup({
   maxRetries,
   segments,
   replyFormat,
+  promptSource = prompts,
   wrap = (store) => store,
 }: {
   model: MockLanguageModelV4;
@@ -194,6 +202,8 @@ async function setup({
   segments?: SegmentOptions;
   /** 回复的排版说明（ADR-0020）；不给时 system 里没有这一节 */
   replyFormat?: ReplyFormat;
+  /** 提示词来源（默认是测试用的固定副本） */
+  promptSource?: PromptSource;
   wrap?: (store: ConversationStore) => ConversationStore;
 }) {
   const storage = storageWithRefs();
@@ -209,7 +219,7 @@ async function setup({
   const fileStore = createMemoryFileStore();
   const conversation = createConversation({
     model,
-    prompts,
+    prompts: promptSource,
     store,
     fileStore,
     logger,
@@ -317,20 +327,59 @@ describe('请求末尾带记忆', () => {
     });
   });
 
-  it('没有记忆、开关关着、会话没有 id：请求和没有记忆时逐字相同', async () => {
+  it('没有记忆（开关开着、关着）、会话没有 id（开关开着、关着）：请求和没有记忆时逐字相同', async () => {
     const plain = scripted(answer('好'));
     await (await setup({ model: plain })).round();
     const baseline = model0(plain);
 
     const empty = scripted(answer('好'));
     await (await setup({ model: empty })).round();
-    const off = scripted(answer('好'));
-    await (await setup({ model: off, memories: three, memory: false })).round();
+    const emptyOff = scripted(answer('好'));
+    await (await setup({ model: emptyOff, memory: false })).round();
     const noId = scripted(answer('好'));
     await (await setup({ model: noId, memories: three, withId: false })).round();
+    const noIdOff = scripted(answer('好'));
+    await (await setup({ model: noIdOff, memories: three, withId: false, memory: false })).round();
 
-    for (const model of [empty, off, noId]) expect(model0(model)).toEqual(baseline);
-    expect(hasBlock(requestOf(off, 0))).toBe(false);
+    for (const model of [empty, emptyOff, noId, noIdOff]) expect(model0(model)).toEqual(baseline);
+    for (const model of [emptyOff, noIdOff]) {
+      expect(hasBlock(requestOf(model, 0))).toBe(false);
+      expect(hasOffBlock(requestOf(model, 0))).toBe(false);
+    }
+  });
+
+  it('开关关着、有记忆：最后一条是记忆已关闭的说明（memory-off.md），没有记忆的内容；system 和前面的历史与没有记忆时逐字相同', async () => {
+    const plain = scripted(answer('好'));
+    await (await setup({ model: plain })).round();
+    const model = scripted(answer('好'));
+    const s = await setup({ model, memories: three, memory: false });
+
+    await s.round();
+
+    const request = requestOf(model, 0);
+    expect(request.at(-1)).toBe(offBlock);
+    expect(request.slice(0, -1)).toEqual(requestOf(plain, 0));
+    expect(hasBlock(request)).toBe(false);
+    expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).not.toContain('希望被称为');
+    // 和记忆那一块一样：一条单独的 user 消息，不包 <message>
+    expect(model.doStreamCalls[0]!.prompt.at(-1)).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: memoryOffText }],
+    });
+    // 不写进历史、不出现在给前端的流里
+    expect(JSON.stringify(await s.store.list())).not.toContain(memoryOffText);
+  });
+
+  it('开关关着、有记忆，但 memory-off.md 的内容是空的：不带', async () => {
+    const plain = scripted(answer('好'));
+    await (await setup({ model: plain })).round();
+    const model = scripted(answer('好'));
+    const blank: PromptSource = {
+      load: async () => ({ ...(await prompts.load()), memoryOff: '' }),
+    };
+    await (await setup({ model, memories: three, memory: false, promptSource: blank })).round();
+
+    expect(model0(model)).toEqual(model0(plain));
   });
 
   it('设置来源里关着时不带，开着时带；回复开始时取的那一份说了算', async () => {
@@ -371,7 +420,9 @@ describe('请求末尾带记忆', () => {
     await conversation.append({ author: alice, text: '二' });
     await readAll(conversation.reply());
 
+    // 关着：这个会话有记忆，末尾是记忆已关闭的说明，不带记忆的内容
     expect(hasBlock(requestOf(model, 0))).toBe(false);
+    expect(requestOf(model, 0).at(-1)).toBe(offBlock);
     expect(requestOf(model, 1).at(-1)).toBe(block(['#b00001（2026-11-19）记住']));
   });
 
@@ -689,5 +740,78 @@ describe('和回复的排版一起（ADR-0020）', () => {
     expect(hasBlock(summary)).toBe(false);
     expect(summary[0]).toBe(reply[0]);
     expect(summary[0]).toContain(markdownFormat);
+  });
+});
+
+// ---- 开关关着时的说明（ADR-0019）----
+
+describe('开关关着时的说明：位置和记忆那一块一样', () => {
+  it('多步、到上限的收尾步：说明在历史后面，第 1 步的全部消息是第 2 步的前缀，收尾提示在最末尾', async () => {
+    const noop = defineTool({
+      name: 'noop',
+      description: '什么也不做',
+      input: z.object({}),
+      execute: async () => 'ok',
+    });
+    const model = scripted(calls('noop', {}), answer('先到这里'));
+    const s = await setup({
+      model,
+      memories: three.slice(1, 2),
+      memory: false,
+      definitions: [noop],
+      maxSteps: 2,
+    });
+    await s.round();
+    const step1 = requestOf(model, 0);
+    const step2 = requestOf(model, 1);
+    expect(step1.at(-1)).toBe(offBlock);
+    expect(step2.slice(0, step1.length)).toEqual(step1);
+    expect(step2.at(-4)).toBe(offBlock);
+    expect(step2.at(-1)).toMatch(/^user: 已到本次回复的工具调用上限/);
+  });
+
+  it('请求阶段的重试（429）、流中途出错后的重新生成：重试的请求带着同一段说明', async () => {
+    const model = scripted(
+      httpError(429),
+      [...text('说到一半'), { type: 'error', error: { message: '服务端过载' } }],
+      answer('好'),
+    );
+    const s = await setup({ model, memories: three.slice(1, 2), memory: false, maxRetries: 2 });
+
+    const chunks = await s.round();
+
+    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
+    expect(model.doStreamCalls).toHaveLength(3);
+    const first = requestOf(model, 0);
+    expect(first.at(-1)).toBe(offBlock);
+    expect(requestOf(model, 1)).toEqual(first);
+    expect(requestOf(model, 2)).toEqual(first);
+  });
+
+  it('摘要请求不带；取记忆出错时不带，记一行日志', async () => {
+    const manual = scripted(answer('好'), answer('手动压缩的摘要'));
+    const m = await setup({ model: manual, memories: three.slice(1, 2), memory: false });
+    await m.round();
+    expect(await m.conversation.compact({ by: alice })).toBe('compacted');
+    expect(hasOffBlock(requestOf(manual, 0))).toBe(true);
+    expect(hasOffBlock(requestOf(manual, 1))).toBe(false);
+
+    const plain = scripted(answer('好'));
+    await (await setup({ model: plain })).round();
+    const failing = scripted(answer('好'));
+    const f = await setup({
+      model: failing,
+      memories: three,
+      memory: false,
+      wrap: (store) => ({
+        ...store,
+        memories: async () => {
+          throw new Error('数据库坏了');
+        },
+      }),
+    });
+    await f.round();
+    expect(model0(failing)).toEqual(model0(plain));
+    expect(f.entries.filter((entry) => entry.msg === 'reply.memory_failed')).toHaveLength(1);
   });
 });

@@ -7,7 +7,8 @@ import {
   type MemoryBackup,
   type Storage,
 } from '../../core/index.js';
-import { backupDays, keepsBackup, memoryLimits } from './rules.js';
+import { dateMismatches, type DateMismatch } from './dates.js';
+import { backupDays, checksDates, keepsBackup, memoryLimits } from './rules.js';
 import { createUndoTokens } from './undo.js';
 
 // 记忆的服务（ADR-0019）：记忆的规矩都在这里，洛璃的三个工具和面板的接口都经过它。它在核心的存储上面
@@ -23,7 +24,8 @@ import { createUndoTokens } from './undo.js';
  * - duplicate：已有内容相同的记忆（更新时是别的一条），ref 是它的编号（不带 `#`）；
  * - missing：这个会话没有这几条（认不出的编号也算），refs 是显示用的写法：认得出的是 `#` 加小写，
  *   认不出的是原来填的字（截到 20 个字符），按给的先后、不重复；
- * - reply-limit：这次改动会让这次回复改动的条数超过上限（只有洛璃的改动有）
+ * - reply-limit：这次改动会让这次回复改动的条数超过上限（只有洛璃的改动有）；
+ * - date-mismatch：内容里成对的日期和星期对不上，mismatches 是对不上的那几对（只有洛璃的新增、更新查）
  */
 export type MemoryProblem =
   | { code: 'empty' }
@@ -31,7 +33,8 @@ export type MemoryProblem =
   | { code: 'full' }
   | { code: 'duplicate'; ref: string }
   | { code: 'missing'; refs: string[] }
-  | { code: 'reply-limit' };
+  | { code: 'reply-limit' }
+  | { code: 'date-mismatch'; mismatches: DateMismatch[] };
 
 export type MemoryOutcome<T> = ({ ok: true } & T) | { ok: false; problem: MemoryProblem };
 
@@ -203,6 +206,15 @@ export function createMemoryService({
 
   function editor(by: MemoryActor, reply?: { replyId: string; signal?: AbortSignal }) {
     const backup = keepsBackup[by];
+    /**
+     * 洛璃的新增、更新：整理完内容、查完空和长度以后，核对成对的日期和星期；对不上时以错误结束，
+     * 什么都不写、不留底、不计入一次回复的条数。面板的不查
+     */
+    const datesOf = (content: string): MemoryProblem | undefined => {
+      if (!checksDates[by]) return undefined;
+      const mismatches = dateMismatches(content);
+      return mismatches.length > 0 ? { code: 'date-mismatch', mismatches } : undefined;
+    };
     /** 再改动 count 条会不会超过这次回复的上限（面板的改动不算） */
     const exceeds = (conversationId: string, count: number) =>
       reply !== undefined && usedBy(conversationId, reply.replyId) + count > memoryLimits.perReply;
@@ -229,6 +241,8 @@ export function createMemoryService({
         queued(conversationId, async () => {
           const tidy = tidyContent(text);
           if (!tidy.ok) return tidy;
+          const wrongDates = datesOf(tidy.content);
+          if (wrongDates) return fail(wrongDates);
           const memories = await storage.listMemories(conversationId);
           const same = memories.find((memory) => memory.content === tidy.content);
           if (same) return fail({ code: 'duplicate', ref: same.ref });
@@ -248,6 +262,8 @@ export function createMemoryService({
         queued(conversationId, async () => {
           const tidy = tidyContent(text);
           if (!tidy.ok) return tidy;
+          const wrongDates = datesOf(tidy.content);
+          if (wrongDates) return fail(wrongDates);
           const ref = parseRef(refText);
           const memories = await storage.listMemories(conversationId);
           const target = memories.find((memory) => memory.ref === ref);

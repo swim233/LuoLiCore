@@ -22,5 +22,11 @@ export const keepsBackup: Readonly<Record<MemoryActor, boolean>> = {
   panel: false,
 };
 
+/** 新增、更新时核对内容里成对的日期和星期：洛璃（工具）的查，面板的不查 */
+export const checksDates: Readonly<Record<MemoryActor, boolean>> = {
+  assistant: true,
+  panel: false,
+};
+
 /** 记忆的三个工具，照发给模型的次序。设置里的记忆开关关着时，这次回复不给它们 */
 export const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'] as const;

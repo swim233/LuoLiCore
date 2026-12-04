@@ -41,6 +41,7 @@ const builtin: Record<string, string> = {
   'summary-scope-recent.md': '假的范围：保留 {{keep}} 条',
   'tool-limit.md': '假的收尾提示',
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
+  'memory-off.md': '假的记忆已关闭',
 };
 
 const ids = [
@@ -58,6 +59,7 @@ const ids = [
   'summary-scope-recent',
   'tool-limit',
   'memory',
+  'memory-off',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -216,7 +218,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：十四项，人设在最前，三个排版说明紧跟消息格式说明，记忆在最后；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：十五项，人设在最前，三个排版说明紧跟消息格式说明，记忆的两个在最后；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -251,6 +253,14 @@ describe('GET /api/prompts', () => {
       file: 'prompts/memory.md',
       text: '假的记忆，{{count}} 条：\n{{memories}}',
       variables: { required: ['memories'], optional: ['count'] },
+      modified: false,
+      restorable: true,
+    } satisfies PromptItem);
+    expect(prompts.find((item) => item.id === 'memory-off')).toEqual({
+      id: 'memory-off',
+      file: 'prompts/memory-off.md',
+      text: '假的记忆已关闭',
+      variables: { required: [], optional: [] },
       modified: false,
       restorable: true,
     } satisfies PromptItem);
@@ -445,6 +455,36 @@ describe('回复的排版说明（ADR-0020）', () => {
       problems: [{ code: 'unknown', variables: ['title'], text: '存在未知的变量 {{title}}' }],
     });
     expect(existsSync(overrideDir)).toBe(false);
+  });
+});
+
+describe('记忆已关闭的说明（ADR-0019）', () => {
+  it('能保存、能恢复；没有变量，内容不能是空的', async () => {
+    const { save, restore, itemOf, overrideDir } = await setup();
+
+    const saved = await save('memory-off', '\n改过的关闭说明\n');
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      id: 'memory-off',
+      file: 'prompts/memory-off.md',
+      text: '改过的关闭说明',
+      variables: { required: [], optional: [] },
+      modified: true,
+      restorable: true,
+    });
+    expect(readFileSync(join(overrideDir, 'memory-off.md'), 'utf8')).toBe('改过的关闭说明\n');
+    expect((await save('memory-off', ' \n ')).body).toEqual({
+      error: '提示词未保存：内容有误',
+      problems: [{ code: 'empty', text: '内容不能为空' }],
+    });
+    expect((await save('memory-off', '关闭 {{count}}')).body).toEqual({
+      error: '提示词未保存：内容有误',
+      problems: [{ code: 'unknown', variables: ['count'], text: '存在未知的变量 {{count}}' }],
+    });
+
+    expect((await restore('memory-off')).status).toBe(200);
+    expect(await itemOf('memory-off')).toMatchObject({ text: '假的记忆已关闭', modified: false });
+    expect(existsSync(join(overrideDir, 'memory-off.md'))).toBe(false);
   });
 });
 
