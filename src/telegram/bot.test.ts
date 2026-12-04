@@ -1057,6 +1057,98 @@ describe('通知洛璃服务（onRound）', () => {
   });
 });
 
+describe('转发的来源、被回复的消息（ADR-0020）', () => {
+  const date = Math.floor(Date.now() / 1000) - 60;
+  const channelOrigin = {
+    type: 'channel',
+    date,
+    chat: { id: -1009, type: 'channel', title: '某频道' },
+    message_id: 5,
+  };
+  /** 第一次请求里各条用户消息的文字 */
+  const userTexts = (model: MockLanguageModelV4) =>
+    (model.doStreamCalls[0]?.prompt ?? []).flatMap((m) =>
+      m.role === 'user' && typeof m.content !== 'string'
+        ? [m.content.map((part) => (part.type === 'text' ? part.text : '')).join('')]
+        : [],
+    );
+
+  it('转发的消息里有唤醒词、@洛璃：照旧触发；记下转发的来源，发给模型的标签带着它', async () => {
+    const model = replying('看到了');
+    const { bot, sent, storage } = setup({ model });
+
+    const forwarded = message({
+      text: 'nori 你看这个',
+      forward_origin: channelOrigin,
+    } as Partial<TelegramRaw>);
+    await bot.handle(forwarded);
+    await bot.idle();
+
+    expect(sent.map((s) => s.text)).toEqual(['看到了']);
+    const info = await storage.findConversation('telegram', String(group.id));
+    const [stored] = await (await storage.openConversation(info!.id)).list();
+    expect(stored?.metadata?.forward).toEqual({
+      name: '某频道',
+      type: 'channel',
+      createdAt: new Date(date * 1000).toISOString(),
+    });
+    expect(userTexts(model)[0]).toMatch(
+      /^<message from="Alice" uid="11" time="[^"]+" forward_from="某频道" forward_type="channel" forward_time="[^"]+">\nnori 你看这个\n<\/message>$/,
+    );
+
+    const model2 = replying('也看到了');
+    const second = setup({ model: model2 });
+    await second.bot.handle(
+      message({
+        text: '@nori_bot 转发的',
+        forward_origin: channelOrigin,
+      } as Partial<TelegramRaw>),
+    );
+    await second.bot.idle();
+    expect(second.sent.map((s) => s.text)).toEqual(['也看到了']);
+  });
+
+  it('回复洛璃的消息：照旧触发；被回复的是她自己的消息，标签里写 reply_to="你"、没有 reply_uid', async () => {
+    const model = replying('明天也有雨');
+    const { bot, sent } = setup({ model });
+    const botUser: TelegramUser = { id: 999, is_bot: true, first_name: 'Nori' };
+
+    await bot.handle(
+      message({
+        text: '那明天呢',
+        reply_to_message: {
+          message_id: 77,
+          date,
+          chat: group,
+          from: botUser,
+          text: '今晚有雨，记得带伞',
+        },
+      }),
+    );
+    await bot.idle();
+
+    expect(sent.map((s) => s.text)).toEqual(['明天也有雨']);
+    expect(userTexts(model)[0]).toMatch(
+      /^<message from="Alice" uid="11" time="[^"]+" reply_to="你" reply_time="[^"]+" reply_text="今晚有雨，记得带伞">\n那明天呢\n<\/message>$/,
+    );
+  });
+
+  it('编辑带着转发来源的消息：来源不变', async () => {
+    const { bot, storage } = setup({ model: replying() });
+    const forwarded = message({
+      text: '原来的',
+      forward_origin: channelOrigin,
+    } as Partial<TelegramRaw>);
+    await bot.handle(forwarded);
+    await bot.handle({ ...forwarded, text: '改过的', edit_date: forwarded.date + 10 });
+
+    const info = await storage.findConversation('telegram', String(group.id));
+    const [stored] = await (await storage.openConversation(info!.id)).list();
+    expect(stored?.parts).toEqual([{ type: 'text', text: '改过的' }]);
+    expect(stored?.metadata?.forward).toMatchObject({ name: '某频道', type: 'channel' });
+  });
+});
+
 describe('编辑', () => {
   it('改历史里那条消息的正文并记 editedAt；附件不变；记 telegram.edited；不触发、不发送', async () => {
     const model = replying('好', '不该出现');

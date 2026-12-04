@@ -31,9 +31,11 @@ import { combineSteps, toCallTokens, toUsage } from './model.js';
 import type {
   Author,
   ConversationEvent,
+  ForwardOrigin,
   Message,
   MessageChunk,
   MessageMetadata,
+  ReplyTarget,
   Trigger,
 } from './message.js';
 import { formatForModel, summaryInstruction, systemPrompt } from './prompt.js';
@@ -122,6 +124,13 @@ export type AppendInput = {
   createdAt?: string;
   /** 平台里的消息 id，存进 metadata 与 platform_message_id 列 */
   platformMessageId?: string;
+  /** 转发的消息：原消息的来源，存进 metadata（ADR-0020） */
+  forward?: ForwardOrigin;
+  /**
+   * 回复了某条消息：被回复的那一条，存进 metadata（ADR-0020）。内容（text）存的时候整理成一行、
+   * 最多 100 个字，见 ReplyTarget
+   */
+  replyTo?: ReplyTarget;
 };
 
 /** 一条事件：由洛璃服务写，正文原样放进 `<event>` 标签（照样转义） */
@@ -604,6 +613,8 @@ export function createConversation({
     files = [],
     createdAt,
     platformMessageId,
+    forward,
+    replyTo,
   }: AppendInput): Promise<Message> {
     const urls = await Promise.all(
       files.map((file) => ('url' in file ? file.url : fileStore.save(file))),
@@ -615,6 +626,8 @@ export function createConversation({
         author,
         createdAt: createdAt ?? new Date().toISOString(),
         ...(platformMessageId === undefined ? {} : { platformMessageId }),
+        ...(forward === undefined ? {} : { forward: { ...forward } }),
+        ...(replyTo === undefined ? {} : { replyTo: tidyReplyTarget(replyTo) }),
       },
       parts: [
         // 有图片时文字可以省略；只有文字时照旧（空文字也写一个 text part）
@@ -1192,6 +1205,24 @@ function replyOutcome({
 
 function hasText(message: Message): boolean {
   return message.parts.some((part) => part.type === 'text' && part.text.trim() !== '');
+}
+
+/** 被回复消息的内容最多存多少个字（按码点数），超出的截短、末尾加「…」 */
+const replyTextMaxChars = 100;
+
+/**
+ * 存之前整理被回复的消息：内容里的空白（换行等）压成一个空格、去掉首尾空白，超过 replyTextMaxChars
+ * 个字时截到这么多个字、末尾加「…」；整理完是空的就去掉这一项。各平台因此是同一个规矩
+ */
+function tidyReplyTarget({ text, ...rest }: ReplyTarget): ReplyTarget {
+  const tidy = text?.replace(/\s+/g, ' ').trim();
+  if (!tidy) return { ...rest };
+  const chars = Array.from(tidy);
+  return {
+    ...rest,
+    text:
+      chars.length > replyTextMaxChars ? `${chars.slice(0, replyTextMaxChars).join('')}…` : tidy,
+  };
 }
 
 /** 触发者的副本，数组、每一项、每一项的发言人都冻结 */

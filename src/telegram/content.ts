@@ -2,10 +2,14 @@ import {
   isSupportedImage,
   isSupportedMediaType,
   type AppendInput,
+  type ForwardOrigin,
   type NewFile,
+  type ReplyTarget,
 } from '../core/index.js';
-import { displayName, type TelegramRaw } from './message.js';
-import { readRichMessage, type ReceivedRich } from './rich-received.js';
+import { withoutPlainFooter } from './footer.js';
+import { displayName, repliesToTopicStart, type TelegramRaw } from './message.js';
+import { readRichMessage, readRichTexts, type ReceivedRich } from './rich-received.js';
+import { withoutRichFooter } from './rich.js';
 import {
   audioPlaceholder,
   duration,
@@ -221,6 +225,8 @@ export function selectPhoto(sizes: PhotoSize[]): PhotoSize {
  * 一条消息（或一组相册）记成核心的输入：占位文字与正文各占一行（占位在前），图片下载后作为附件，
  * 几张图片同时下载，附件照原来的顺序。
  * 相册按原顺序合成一条，正文取有说明文字的那一条，发言人、时间与消息 id 取第一条。
+ * 转发的来源取第一条的，被回复的消息取第一条带着回复信息的（见 forwardOf、replyOf；bot 是 bot 自己的
+ * 身份，认出回复的是不是它的消息）。
  * 下载失败的图片记成「[图片下载失败]」；下载到的内容与声明的类型不符（伪造或损坏）时不作为图片，
  * 记成它的 fallback 占位。富文本消息是转出来的文字，照片在文字里自己的位置上，失败的照片那里换成
  * 对应的占位；转换出错的报告给 onRichUnreadable。全是服务消息或没有发送者时返回 undefined
@@ -230,6 +236,8 @@ export async function toAppendInput(
   loader: Loader & {
     /** 富文本消息转换出错（这条记成「[不支持的消息]」） */
     onRichUnreadable?: (error: unknown) => void;
+    /** bot 自己的身份（id 拿到之前为空）：认出被回复的是不是它的消息 */
+    bot?: { id?: string };
   },
 ): Promise<(Omit<AppendInput, 'files'> & { files: NewFile[] }) | undefined> {
   const [first] = raws;
@@ -276,13 +284,200 @@ export async function toAppendInput(
   const body = items.find((item) => item?.body)?.body;
   if (body) lines.push(body);
 
+  const forward = forwardOf(first);
+  const replyTo = raws.map((raw) => replyOf(raw, loader.bot ?? {})).find(Boolean);
   return {
     author: { id: String(first.from.id), name: displayName(first.from) },
     text: lines.join('\n'),
     files,
     createdAt: new Date(first.date * 1000).toISOString(),
     platformMessageId: String(first.message_id),
+    ...(forward ? { forward } : {}),
+    ...(replyTo ? { replyTo } : {}),
   };
+}
+
+/* ---- 转发的来源、被回复的消息（ADR-0020） ----
+   forward_origin、quote、external_reply、reply_to_message 是外面来的数据，适配器的类型里多半没有：
+   每一处都先看有没有、是不是想要的样子，读不出来就当没有，这条消息照普通消息记录。
+   字段照 Bot API 的文档：MessageOrigin（user、hidden_user、chat、channel 四种，都带 date）、
+   TextQuote（text）、ExternalReplyInfo（origin）。不读旧版的 forward_from、forward_from_chat 等 */
+
+/** 外面来的数据：是不是一个对象 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Telegram 的时间（Unix 秒）换成 ISO；不是能用的数时没有 */
+function isoOf(seconds: unknown): string | undefined {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return undefined;
+  const date = new Date(seconds * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/** 一个用户（User）：显示名和 id；缺 id、取不到名字（缺、只有空白）时没有 */
+function userOf(user: unknown): { name: string; uid: string } | undefined {
+  if (!isRecord(user) || typeof user.first_name !== 'string') return undefined;
+  if (typeof user.id !== 'number' && typeof user.id !== 'string') return undefined;
+  const lastName = typeof user.last_name === 'string' ? user.last_name : undefined;
+  const name = displayName({ first_name: user.first_name, last_name: lastName });
+  return name.trim() ? { name, uid: String(user.id) } : undefined;
+}
+
+/** 一个聊天（Chat）的标题和种类；取不到标题（缺、只有空白）时没有 */
+function chatOf(chat: unknown): { title: string; type: unknown } | undefined {
+  if (!isRecord(chat) || typeof chat.title !== 'string' || !chat.title.trim()) return undefined;
+  return { title: chat.title, type: chat.type };
+}
+
+/**
+ * 消息的来源（MessageOrigin）：
+ * - user：名称是显示名，种类 user，uid 是用户 id；
+ * - hidden_user：名称是 sender_user_name，种类 user，没有 uid；
+ * - chat：名称是 sender_chat 的标题，sender_chat 是频道时种类 channel，否则 group；
+ * - channel：名称是 chat 的标题，种类 channel。
+ * 时间都取 date。认不出的种类、取不到名称或时间的没有
+ */
+function originOf(origin: unknown): ForwardOrigin | undefined {
+  if (!isRecord(origin)) return undefined;
+  const createdAt = isoOf(origin.date);
+  if (createdAt === undefined) return undefined;
+  let found: Omit<ForwardOrigin, 'createdAt'> | undefined;
+  switch (origin.type) {
+    case 'user': {
+      const user = userOf(origin.sender_user);
+      found = user && { name: user.name, type: 'user', uid: user.uid };
+      break;
+    }
+    case 'hidden_user':
+      found =
+        typeof origin.sender_user_name === 'string'
+          ? { name: origin.sender_user_name, type: 'user' }
+          : undefined;
+      break;
+    case 'chat': {
+      const chat = chatOf(origin.sender_chat);
+      found = chat && { name: chat.title, type: chat.type === 'channel' ? 'channel' : 'group' };
+      break;
+    }
+    case 'channel': {
+      const chat = chatOf(origin.chat);
+      found = chat && { name: chat.title, type: 'channel' };
+      break;
+    }
+  }
+  if (!found?.name.trim()) return undefined;
+  return { ...found, createdAt };
+}
+
+/**
+ * 转发的消息：原消息的来源（forward_origin，见 originOf）。不是转发、读不出来时没有。
+ * 转发的是 bot 自己以前发的消息时照普通用户写（名称是 bot 的显示名，uid 是 bot 的 id）
+ */
+export function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
+  return originOf(raw.forward_origin);
+}
+
+/**
+ * 回复了某条消息：被回复的那一条。
+ * - 同一个聊天里（reply_to_message）：被回复者是那条消息的发送者（显示名、用户 id），发送者是 bot 自己时
+ *   标成助手自己的消息；没有发送者（如频道的帖子）时名称取 sender_chat 的标题、没有 uid。时间取那条消息的
+ *   date。内容是对方引用的那一段（见 quoteText），没有时是那条消息记录时会写成的文字（见 messageText）；
+ *   bot 自己的消息先去掉用量的尾部（尾部不是她说的话，也不进会话历史）。
+ *   论坛话题里「回复」话题第一条的不算。
+ * - 另一处的消息（external_reply）：被回复者照 origin 取（见 originOf），来源是 bot 自己时标成助手自己的
+ *   消息；时间取 origin 的 date；内容只有引用的那一段。在别的聊天里时标明；同一个聊天里别的话题（chat
+ *   就是这个聊天）不算别的聊天。
+ * 取不到被回复者的名称时没有。内容的整理（一行、最多 100 个字）由核心做
+ */
+export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | undefined {
+  const quote = quoteText(raw.quote);
+  const replied = raw.reply_to_message;
+  if (isRecord(replied)) {
+    if (repliesToTopicStart(raw)) return undefined;
+    const sender = userOf(replied.from);
+    const chat = sender ? undefined : chatOf(replied.sender_chat);
+    if (!sender && !chat) return undefined;
+    const assistant = sender !== undefined && bot.id !== undefined && sender.uid === bot.id;
+    const createdAt = isoOf(replied.date);
+    const text = quote ?? (assistant ? ownText(replied) : messageText(replied));
+    return {
+      ...(sender ? { name: sender.name, uid: sender.uid } : { name: chat!.title }),
+      ...(assistant ? { assistant: true as const } : {}),
+      ...(createdAt === undefined ? {} : { createdAt }),
+      ...(text ? { text } : {}),
+    };
+  }
+  if (!isRecord(raw.external_reply)) return undefined;
+  const origin = originOf(raw.external_reply.origin);
+  if (!origin) return undefined;
+  const assistant = origin.uid !== undefined && origin.uid === bot.id;
+  const { chat } = raw.external_reply;
+  const sameChat =
+    isRecord(chat) &&
+    (typeof chat.id === 'number' || typeof chat.id === 'string') &&
+    String(chat.id) === String(raw.chat.id);
+  return {
+    name: origin.name,
+    ...(origin.uid === undefined ? {} : { uid: origin.uid }),
+    ...(assistant ? { assistant: true as const } : {}),
+    createdAt: origin.createdAt,
+    ...(quote ? { text: quote } : {}),
+    ...(sameChat ? {} : { external: true as const }),
+  };
+}
+
+/**
+ * 对方引用的那一段（TextQuote）：text；从富文本消息里选的一段 text 可能是空的，选的那段在 rich_texts 里
+ * （Array of RichText），转成文字（见 readRichTexts）。都没有字时没有
+ */
+function quoteText(quote: unknown): string | undefined {
+  if (!isRecord(quote)) return undefined;
+  if (typeof quote.text === 'string' && quote.text.trim()) return quote.text;
+  try {
+    const rich = readRichTexts(quote.rich_texts);
+    return rich.trim() ? rich : undefined;
+  } catch {
+    // 套得太深等病态的输入：当没有引用
+    return undefined;
+  }
+}
+
+/**
+ * bot 自己发出的一条消息的文字（见 messageText），先去掉挂在末尾的用量尾部：富文本消息去掉 footerBlocks
+ * 那两块（rich.ts 的 withoutRichFooter），普通消息去掉斜体的那一行（footer.ts 的 withoutPlainFooter）。
+ * 认不出尾部时原样；去掉以后什么都不剩（尾部单独成一条）时没有
+ */
+function ownText(raw: TelegramRaw): string | undefined {
+  const rich: unknown = raw.rich_message;
+  if (isRecord(rich) && Array.isArray(rich.blocks)) {
+    const blocks = withoutRichFooter(rich.blocks);
+    if (blocks.length === 0) return undefined;
+    return messageText({
+      ...raw,
+      rich_message: { ...rich, blocks } as TelegramRaw['rich_message'],
+    });
+  }
+  if (typeof raw.text === 'string') {
+    return messageText({ ...raw, text: withoutPlainFooter(raw.text, raw.entities) });
+  }
+  return messageText(raw);
+}
+
+/**
+ * 一条消息记录时会写成的文字，不下载：占位、图片（写「[图片]」）、正文各占一行；富文本消息是转出来的
+ * 文字，照片的位置写「[图片]」。服务消息、读不出来的没有
+ */
+function messageText(raw: TelegramRaw): string | undefined {
+  try {
+    const item = describe(raw);
+    if (!item) return undefined;
+    if (item.rich) return item.rich.text(() => photoMark);
+    return [item.placeholder, item.image && photoMark, item.body].filter(Boolean).join('\n');
+  } catch {
+    // 外面来的数据长得不对：当没有内容
+    return undefined;
+  }
 }
 
 /** 下载图片要用的：下载，下载失败、内容不是图片时报告 */

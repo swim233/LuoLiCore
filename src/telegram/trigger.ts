@@ -1,5 +1,5 @@
 import { readRich } from './content.js';
-import type { TelegramRaw } from './message.js';
+import { repliesToTopicStart, type TelegramRaw } from './message.js';
 
 /** bot 自己的身份；启动时由 getMe 得到，拿到之前为空 */
 export type BotIdentity = { id?: string; username?: string };
@@ -50,7 +50,7 @@ function repliesToBot(raw: TelegramRaw, bot: BotIdentity): boolean {
   const replied = raw.reply_to_message;
   if (!replied?.from || !bot.id || String(replied.from.id) !== bot.id) return false;
   // 论坛话题里的每条消息都「回复」话题的第一条，那不算回复 bot
-  return !(raw.is_topic_message && replied.message_id === raw.message_thread_id);
+  return !repliesToTopicStart(raw);
 }
 
 function hasWakeWord(text: string | undefined, wakeWords: readonly string[]): boolean {

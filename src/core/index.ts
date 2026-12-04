@@ -25,10 +25,12 @@ export { silentLogger, type Logger } from './logger.js';
 export type {
   Author,
   ConversationEvent,
+  ForwardOrigin,
   Message,
   MessageChunk,
   MessageData,
   MessageMetadata,
+  ReplyTarget,
   Trigger,
   Usage,
 } from './message.js';

@@ -96,6 +96,39 @@ async function setup() {
 const row = (event: Received) => event.data as ConversationRow;
 
 describe('写入转成 SSE 事件', () => {
+  it('转发的来源、被回复的消息（ADR-0020）：message 事件里的 metadata 带着它们', async () => {
+    const { observed, sessions, take } = await setup();
+    const id = await observed.createConversation({
+      platform: 'telegram',
+      platformConversationId: '-1001',
+      title: '读书会',
+    });
+    await take(1);
+
+    const conversation = await sessions.open(id);
+    const forward = {
+      name: '某频道',
+      type: 'channel' as const,
+      createdAt: '2026-12-01T02:00:00.000Z',
+    };
+    const replyTo = {
+      name: 'Bob',
+      uid: '22',
+      createdAt: '2026-12-03T15:19:00.000Z',
+      text: '明天几点开会？',
+    };
+    await conversation.append({
+      author: { id: '11', name: 'Alice' },
+      text: '转发的',
+      platformMessageId: '100',
+      forward,
+      replyTo,
+    });
+    const appended = await take(2);
+    const event = appended.find((e) => e.event === 'message')!.data as MessageEvent;
+    expect(event.message.message.metadata).toMatchObject({ forward, replyTo });
+  });
+
   it('新会话、用户消息、回复、改名、编辑：面板依次收到对应的事件', async () => {
     const { observed, sessions, take } = await setup();
 

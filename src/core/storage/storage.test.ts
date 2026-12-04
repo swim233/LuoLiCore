@@ -183,6 +183,41 @@ describe.each([
     expect(await store.list()).toEqual(messages);
   });
 
+  it('转发的来源、被回复的消息（ADR-0020）原样往返，带图片的也是', async () => {
+    const storage = await open();
+    const store = await storage.openConversation(
+      await storage.createConversation({ platform: 'telegram' }),
+    );
+    const forwarded = message('user', '转发的正文', {
+      author: alice,
+      platformMessageId: '7',
+      forward: { name: '某频道', type: 'channel', createdAt: '2026-12-01T02:00:00.000Z' },
+    });
+    const replied: Message = {
+      ...message('user', '十点', {
+        author: bob,
+        replyTo: {
+          name: '洛璃',
+          uid: '999',
+          assistant: true,
+          createdAt: '2026-12-03T15:26:00.000Z',
+          text: '今晚有雨',
+          external: true,
+        },
+        forward: { name: '匿名的人', type: 'user', createdAt: '2026-12-01T02:00:00.000Z' },
+      }),
+      parts: [
+        { type: 'text', text: '看图' },
+        { type: 'file', mediaType: 'image/png', url: 'luoli-file:abc' },
+      ],
+    };
+    await store.add(forwarded);
+    await store.add(replied);
+
+    expect(await store.list()).toEqual([forwarded, replied]);
+    expect(await store.findByPlatformMessageId('7')).toEqual(forwarded);
+  });
+
   it('按平台消息 id 找消息；update 按 id 换掉整条，序号不变、副本列不变；只在本会话里找', async () => {
     const storage = await open();
     const store = await storage.openConversation(

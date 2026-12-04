@@ -988,6 +988,8 @@ export function createTelegramBot({
           onImageRejected: (image, size) =>
             logger.warn({ ...fields, kind: image.kind, size }, 'telegram.image_rejected'),
           onRichUnreadable: (error) => richUnreadable(fields, raw, error),
+          // 认出被回复的是不是洛璃自己的消息
+          bot: bot(),
         });
         if (!input) return;
         let message: Awaited<ReturnType<BotConversation['append']>>;

@@ -66,6 +66,32 @@ export function plainWithFooter(
 }
 
 /**
+ * 反过来：bot 自己发出、又从 Telegram 收回来的普通消息（别人回复它时的 reply_to_message）去掉尾部。
+ * 末尾有一段斜体（entities 里 offset + length 正好到文字末尾），它前面是一个空行、或者它就是整段
+ * （尾部单独成一条），就是 plainWithFooter 挂上的尾部：去掉它连同前面的空行。认不出时原样。
+ * entities 是外面来的数据，每一处都先看
+ */
+export function withoutPlainFooter(text: string, entities: unknown): string {
+  if (!Array.isArray(entities)) return text;
+  const tail = entities.find((entity: unknown) => {
+    if (typeof entity !== 'object' || entity === null) return false;
+    const { type, offset, length } = entity as Partial<MessageEntity>;
+    return (
+      type === 'italic' &&
+      Number.isInteger(offset) &&
+      Number.isInteger(length) &&
+      length! > 0 &&
+      offset! + length! === text.length
+    );
+  }) as MessageEntity | undefined;
+  if (!tail) return text;
+  if (tail.offset === 0) return '';
+  return text.slice(tail.offset - 2, tail.offset) === '\n\n'
+    ? text.slice(0, tail.offset - 2)
+    : text;
+}
+
+/**
  * 非负数 n 除以 d（偶数）四舍五入，.5 进位：先加上半个 d 再向下取整。n 是整数时（token 数、
  * 整毫秒）恰好落在 .5 上的也不会被二进制小数带偏：n + d/2 是整数，整除得整数时除法是精确的
  */

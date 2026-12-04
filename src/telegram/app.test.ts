@@ -1499,6 +1499,70 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     });
   });
 
+  it('转发的消息加评论（ADR-0020）：发给模型的请求里转发的那条带着转发的属性，评论没有；回复洛璃的消息写 reply_to="你"', async () => {
+    const model = replying('看到了', '明天也有雨');
+    const { api, app } = await start(model);
+    const chat = privateWith(alice);
+    const date = Math.floor(Date.now() / 1000) - 3600;
+    /** 第 index 次请求里各条用户消息的文字 */
+    const userTexts = (index: number) =>
+      (model.doStreamCalls[index]?.prompt ?? []).flatMap((m) =>
+        m.role === 'user' && typeof m.content !== 'string'
+          ? [m.content.map((part) => (part.type === 'text' ? part.text : '')).join('')]
+          : [],
+      );
+
+    api.push(
+      {
+        chat,
+        from: alice,
+        text: '频道里的一条',
+        forward_origin: {
+          type: 'channel',
+          date,
+          chat: { id: -1009, type: 'channel', title: '某频道' },
+          message_id: 5,
+        },
+      } as Parameters<FakeTelegram['push']>[0],
+      { chat, from: alice, text: '你怎么看' },
+    );
+    await delivered(api);
+    await app.bot.idle();
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(userTexts(0)).toEqual([
+      expect.stringMatching(
+        /^<message from="Alice Liddell" uid="11" time="[^"]+" forward_from="某频道" forward_type="channel" forward_time="[^"]+">\n频道里的一条\n<\/message>$/,
+      ),
+      expect.stringMatching(
+        /^<message from="Alice Liddell" uid="11" time="[^"]+">\n你怎么看\n<\/message>$/,
+      ),
+    ]);
+
+    // 回复洛璃刚发的那条（就是发出去的那条富文本消息，带着用量的尾部）：bot 的身份来自 getMe，
+    // 内容去掉了尾部
+    const [reply] = api.delivered;
+    expect(reply?.footer).toBeDefined();
+    api.push({
+      chat,
+      from: alice,
+      text: '那明天呢',
+      reply_to_message: {
+        message_id: reply!.messageId,
+        date: Math.floor(Date.now() / 1000),
+        chat,
+        from: fakeBot,
+        rich_message: reply!.rich,
+      } as TelegramRaw,
+    });
+    await delivered(api, 2);
+    await app.bot.idle();
+
+    expect(userTexts(1).at(-1)).toMatch(
+      /^<message from="Alice Liddell" uid="11" time="[^"]+" reply_to="你" reply_time="[^"]+" reply_text="看到了">\n那明天呢\n<\/message>$/,
+    );
+  });
+
   it('相册：适配器攒齐后合成一条消息、多张图，按原顺序；回复引用第一条；编辑第一条的说明文字改正文、图片不变', async () => {
     const model = replying('两张都看到了');
     const { api, app, storage, entries } = await start(model);

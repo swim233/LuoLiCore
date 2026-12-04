@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai';
-import type { Message } from './message.js';
+import type { ForwardOrigin, Message, ReplyTarget } from './message.js';
 import { fill, type PromptTexts } from './prompt-files.js';
 import type { StoredSegment } from './storage/types.js';
 
@@ -58,14 +58,20 @@ export function formatForModel(message: Message): Message {
   const files = message.parts.filter((part) => part.type === 'file');
   if (texts.length === 0 && files.length === 0) return message;
 
-  // 标签属性，按顺序输出，值为 undefined 的不输出。以后加字段（回复对象等）在这里加一项，
+  // 标签属性，按顺序输出，值为 undefined 的不输出。以后加字段在这里加一项，
   // 并在 prompts/message-format.md 里说明
   const time = formatTime(message.metadata?.createdAt);
   const event = message.metadata?.event;
   const tag = event ? 'event' : 'message';
   const attributes: Record<string, string | undefined> = event
     ? { type: event.type, task: taskRef(event.taskId), time }
-    : { from: message.metadata?.author?.name, uid: message.metadata?.author?.id, time };
+    : {
+        from: message.metadata?.author?.name,
+        uid: message.metadata?.author?.id,
+        time,
+        ...forwardAttributes(message.metadata?.forward),
+        ...replyAttributes(message.metadata?.replyTo),
+      };
   const attributeText = Object.entries(attributes)
     .flatMap(([name, value]) =>
       value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`],
@@ -95,6 +101,32 @@ export function formatForModel(message: Message): Message {
       ...message.parts.filter((part) => part.type !== 'text'),
       { type: 'text', text: close },
     ],
+  };
+}
+
+/** 转发的来源（ADR-0020）：forward_from、forward_type、forward_uid、forward_time，没有转发时一项都没有 */
+function forwardAttributes(forward: ForwardOrigin | undefined): Record<string, string | undefined> {
+  if (!forward) return {};
+  return {
+    forward_from: forward.name,
+    forward_type: forward.type,
+    forward_uid: forward.uid,
+    forward_time: formatTime(forward.createdAt),
+  };
+}
+
+/**
+ * 被回复的消息（ADR-0020）：reply_to、reply_uid、reply_time、reply_text、reply_external，不是回复时
+ * 一项都没有。被回复的是助手自己的消息时 reply_to 写「你」、不写 reply_uid
+ */
+function replyAttributes(replyTo: ReplyTarget | undefined): Record<string, string | undefined> {
+  if (!replyTo) return {};
+  return {
+    reply_to: replyTo.assistant ? '你' : replyTo.name,
+    reply_uid: replyTo.assistant ? undefined : replyTo.uid,
+    reply_time: formatTime(replyTo.createdAt),
+    reply_text: replyTo.text,
+    reply_external: replyTo.external ? 'true' : undefined,
   };
 }
 

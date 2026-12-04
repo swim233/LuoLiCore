@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainWithFooter, usageFooter } from './footer.js';
+import { plainWithFooter, usageFooter, withoutPlainFooter } from './footer.js';
 
 describe('尾部的文字', () => {
   it('五项都有：输入、缓存、输出、推理、用时，顺序固定，用「 · 」隔开', () => {
@@ -90,5 +90,43 @@ describe('普通消息带上尾部', () => {
       text: '3.2s',
       entities: [{ type: 'italic', offset: 0, length: 4 }],
     });
+  });
+});
+
+describe('收回来的普通消息去掉尾部（被回复的是 bot 自己的消息时）', () => {
+  const footer = usageFooter({ input: 4976, cacheRead: 4096, output: 135 }, 3200);
+  const strip = ({ text, entities }: { text: string; entities: unknown }) =>
+    withoutPlainFooter(text, entities);
+
+  it('照 plainWithFooter 挂上的尾部：去掉那一行连同前面的空行；正文里有表情、换行时 offset 照样对', () => {
+    for (const text of ['今晚有雨，记得带伞', '第一行\n\n第二行 😀👨‍👩‍👧', 'a']) {
+      expect(strip(plainWithFooter(text, footer)), text).toBe(text);
+    }
+    // 尾部单独成一条：什么都不剩
+    expect(strip(plainWithFooter('', footer))).toBe('');
+  });
+
+  it('收回来时 entities 里还有别的标记（Telegram 自己认出的网址等）：照样认出尾部', () => {
+    const { text, entities } = plainWithFooter('看 https://example.com', footer);
+    expect(strip({ text, entities: [{ type: 'url', offset: 2, length: 19 }, ...entities] })).toBe(
+      '看 https://example.com',
+    );
+  });
+
+  it('认不出尾部的样子：原样（没有 entities、斜体不在末尾、前面不是空行、不是斜体、长得不对）', () => {
+    const text = '今晚有雨\n\n记得带伞';
+    for (const entities of [
+      undefined,
+      'italic',
+      [],
+      [{ type: 'italic', offset: 0, length: 2 }],
+      [{ type: 'italic', offset: 8, length: 2 }],
+      [{ type: 'bold', offset: 6, length: 4 }],
+      [{ type: 'italic', offset: '6', length: 4 }],
+      [{ type: 'italic', offset: 10, length: 0 }],
+      [null],
+    ]) {
+      expect(withoutPlainFooter(text, entities), JSON.stringify(entities)).toBe(text);
+    }
   });
 });

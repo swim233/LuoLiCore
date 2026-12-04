@@ -338,6 +338,28 @@ describe('消息', () => {
     expect(all.hasMore).toBe(false);
   });
 
+  it('转发的来源、被回复的消息（ADR-0020）照样在 metadata 里带给面板', async () => {
+    const storage = createMemoryStorage();
+    const forwarded = message('user', '转发的正文', {
+      author: alice,
+      forward: { name: '某频道', type: 'channel', createdAt: '2026-11-01T02:00:00.000Z' },
+      replyTo: {
+        name: '洛璃',
+        uid: '999',
+        assistant: true,
+        createdAt: '2026-11-01T09:00:00.000Z',
+        text: '今晚有雨',
+      },
+    });
+    const id = await conversation(storage, { platform: 'telegram' }, [forwarded]);
+    const service = await testService({ storage });
+
+    const { messages } = await json<MessagesResponse>(
+      service.request(`/api/conversations/${id}/messages`),
+    );
+    expect(messages[0]?.message.metadata).toEqual(forwarded.metadata);
+  });
+
   it('默认 200 条，最多 1000 条', async () => {
     const { page } = await withMessages(1003);
 
