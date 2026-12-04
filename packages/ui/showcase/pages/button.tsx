@@ -49,8 +49,8 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type ButtonValues = ValuesOf<typeof controls>;
 
-/** 聚光的颜色：跟着样式走 */
-const SPOT: Record<string, string> = {
+/** 舞台里光的颜色（glow）：跟着样式走 */
+const GLOW: Record<string, string> = {
   soft: 'rgba(200, 210, 255, 0.2)',
   primary: 'rgba(138, 156, 240, 0.5)',
   danger: 'rgba(229, 138, 138, 0.34)',
@@ -104,7 +104,7 @@ export const buttonPage = definePage({
   controls,
   preset: 'variant',
   dots: VARIANT_DOTS,
-  spot: (v) => SPOT[v.variant] ?? SPOT.soft!,
+  glow: (v) => GLOW[v.variant] ?? GLOW.soft!,
   related: ['icon-button', 'confirm', 'link'],
   script: [
     { wait: 900, to: 'target' },

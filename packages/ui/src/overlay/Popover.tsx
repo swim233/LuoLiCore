@@ -17,7 +17,7 @@ import {
 import { positionerInContainer } from './grow-math';
 import type { DropdownKind, DropdownSize } from './grow';
 
-/* 弹出框：Base UI 的 Popover 打底（焦点、Esc、点外面关、aria-expanded / aria-controls / role="dialog" 都是它给的），这里加类名、样子，和「长开」。
+/* 弹出框：点开（或悬停打开）的一小块内容，用来放说明、几个状态、一两个选项。Base UI 的 Popover 打底（焦点、Esc、点外面关、aria-expanded / aria-controls / role="dialog" 都是它给的），这里加类名、样子，和「长开」。
    - Popover（根，不渲染元素）：自己管着 open（受控、不受控都认），其余 props 原样给 Base UI。hoverOnly：只认悬停，点击、键盘焦点都不打开；
    - PopoverButton：库的下拉钮，点开弹出框用它（kind、size、icon、children 同 MenuButton，放在 <Popover> 里面）。
      **用它点开的弹出框会「长开」**：钮自己的底长成弹出框的底，内容整块淡入（见 grow.css）。钮那一行在弹出框里再画一份当「头」，画的是同一份 children 的第二个实例，

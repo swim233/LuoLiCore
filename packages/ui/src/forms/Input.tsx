@@ -112,7 +112,8 @@ export function Input({
 }
 
 /* 密码输入：Input 加右边的眼睛按钮（切换显示、隐藏）。按钮不抢输入框的焦点（鼠标点它时输入框保持聚焦，光标还在原处）；
-   键盘用户 Tab 到它、按空格或回车切换，aria-pressed 说现在是不是显示着。其余属性同 Input（type 由它管，不用传） */
+   键盘用户 Tab 到它、按空格或回车切换，aria-pressed 说现在是不是显示着。
+   默认关掉浏览器的自动填充和拼写检查（autoComplete="off"、spellCheck={false}），自己传了就用自己的。其余属性同 Input（type 由它管，不用传） */
 export type PasswordInputProps = Omit<InputProps, 'type'> & {
   showLabel?: string;
   hideLabel?: string;

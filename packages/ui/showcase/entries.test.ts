@@ -4,8 +4,9 @@ import { ENTRY_ID_LIST } from './entry-ids';
 import { initialValues } from './lib/demo';
 import { LINE_MAX, lineWidth } from './pages/jsx';
 
-/* 条目清单和页面定义之间对得上的地方：类型检查查的是「写了不存在的」，这里查「清单和 id 表一致」「定义里引的东西都在」「用初始值真能跑出用法」 */
+/* 条目清单和页面定义之间对得上的地方：类型检查查的是「写了不存在的」「组件条目漏了页面定义」，这里查「清单和 id 表一致」「定义里引的东西都在」「用初始值真能跑出用法」 */
 const withPage = ENTRIES.flatMap((e) => (e.page ? [{ entry: e, page: e.page }] : []));
+const wholes = ENTRIES.filter((e) => e.Whole);
 
 describe('条目清单', () => {
   it('清单里的条目和 entry-ids.ts 的 id 表一一对上，没有重复', () => {
@@ -18,9 +19,19 @@ describe('条目清单', () => {
     expect(ENTRIES.map((e) => e.id)).not.toContain(HOME);
   });
 
-  it('有页面定义的条目至少有一个，且都留着「全部状态」', () => {
-    expect(withPage.length).toBeGreaterThan(0);
+  it('整页的条目 3 个（变量、刻度、面），组件条目 52 个', () => {
+    expect(wholes.map((e) => e.id)).toEqual(['tokens', 'scale', 'surfaces']);
+    expect(withPage).toHaveLength(52);
+    expect(ENTRIES).toHaveLength(wholes.length + withPage.length);
+  });
+
+  it('每个组件条目都有页面定义和「全部状态」，整页的两样都没有', () => {
     for (const { entry } of withPage) expect(entry.States).toBeTypeOf('function');
+    for (const e of wholes) {
+      expect(e.Whole).toBeTypeOf('function');
+      expect(e.States).toBeUndefined();
+      expect(e.page).toBeUndefined();
+    }
   });
 });
 

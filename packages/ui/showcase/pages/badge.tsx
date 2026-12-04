@@ -1,7 +1,7 @@
 import { Badge } from '../../src/controls';
 import type { BadgeProps } from '../../src/controls';
 import { jsx } from './jsx';
-import { toneDots, toneSpot } from './tones';
+import { toneDots, toneGlow } from './tones';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -40,7 +40,7 @@ export const badgePage = definePage({
   preset: 'tone',
   dots: toneDots(['star', 'accent', 'neutral']),
   related: ['tag', 'dot', 'stat'],
-  spot: (v) => toneSpot(v.tone),
+  glow: (v) => toneGlow(v.tone),
   script: [
     { wait: 1200, set: { n: 12 } },
     { wait: 1500, set: { tone: 'accent' } },

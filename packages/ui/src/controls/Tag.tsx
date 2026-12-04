@@ -10,7 +10,8 @@ export interface TagProps extends HTMLAttributes<HTMLSpanElement> {
   size?: 'sm' | 'md';
 }
 
-/* 标签：一小条不能点的字。样式见 controls/tag.css */
+/* 标签：一小条不能点的字（没有悬停、按下的样子）。点得开的小条要用按钮：不抢眼的小按钮用 Button 的 ghost（xs、sm），
+   点开弹出框的用 PopoverButton，比如会话头部的「N 个任务」。样式见 controls/tag.css */
 export function Tag({ variant, tone, size, className, ...rest }: TagProps) {
   return (
     <span

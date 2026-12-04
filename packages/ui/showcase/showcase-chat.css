@@ -1,4 +1,4 @@
-/* 展示页「聊天内容」一节的版面：舞台里一列一列摆气泡（气泡的外框靠 align-self 靠边，所以外面是纵向的 flex）。不在层里，所以能盖过库的样式（和面板的做法一样） */
+/* 展示页「聊天内容」这一类各页的版面：舞台里一列一列摆气泡（气泡的外框靠 align-self 靠边，所以外面是纵向的 flex）。不在层里，所以能盖过库的样式（和面板的做法一样） */
 .sc-chat-grid {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
@@ -27,6 +27,18 @@
 .sc-chat-item {
   display: grid;
   gap: var(--ll-space-6);
+}
+/* 引用行的九种状态（RoleBlock.tsx 的 data-demo="chat-quotes"）：舞台的内容区（不含舞台自己的内边距）不到 880 时一列，够宽时两列；
+   先横着数（转发、回复 / 没有内容、回复助手 / …），次序和 DOM 里的一样，每一项自己不变。舞台宽，一列最宽 528（和单列时的上限一样），所以两列加起来 1104 封顶 */
+.sc-stage:has(> .sc-chat-list[data-demo='chat-quotes']) {
+  container: sc-quotes / inline-size;
+}
+@container sc-quotes (min-width: 880px) {
+  .sc-chat-list[data-demo='chat-quotes'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    max-width: 1104px;
+  }
 }
 .sc-chat-cap {
   font-size: 12px;

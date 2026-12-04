@@ -9,7 +9,9 @@ import { IconX } from '../icons';
    aria-labelledby / aria-describedby 都是它给的），这里只加类名和样子。
    - Dialog（根）、DialogTrigger、DialogClose：原样转出（要库的按钮就 render={<Button … />}）；createDialogHandle：触发按钮不在根里面时用；
    - DialogContent：Portal、遮罩、定位容器、窗体合成一个。size：sm 360、md 480（默认）、lg 640，宽度不超过视口减 32；closable：右上角一个关闭的图标按钮；
-     container 指到某个元素里，对话框就留在里面；其余 props（initialFocus、finalFocus、className……）给窗体；
+     container 只管对话框在 DOM 里放在哪个元素里（Portal 的挂载点），不管遮罩和定位容器铺多大：这两层（.ll-dialog-dim、.ll-dialog-view）仍然是
+     position: fixed、铺满视口（除非那个元素有 transform、contain 之类，fixed 才改成相对它）；要把对话框画在某个元素里面，用的地方自己把这两层改成 absolute，
+     并让 Portal 那层（.ll-dialog-portal）也铺满那个元素（展示页的 page.css 就是这么做的）；其余 props（initialFocus、finalFocus、className……）给窗体；
    - DialogTitle、DialogDescription：标题和说明（Base UI 把它们接到 aria-labelledby / aria-describedby）；
    - DialogBody：内容多时在这里面滚（标题和按钮不动）；内容真的超出时它自己进 Tab 键的顺序、键盘能滚（方向键、翻页）；
    - DialogFooter：按钮区，靠右，用库的 Button；

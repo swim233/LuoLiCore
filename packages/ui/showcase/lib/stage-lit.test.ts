@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CATEGORIES } from '../entries';
 import { CATEGORY_HUE, STAGE_LIT, litColor, litScale, stageLight } from './stage-lit';
 
-describe('聚光的颜色换成光面的颜色', () => {
+describe('glow 的颜色换成光面的颜色', () => {
   it('rgba：去掉透明度当颜色，透明度折成强弱（0.3 是 1 倍）', () => {
     expect(litColor('rgba(138, 156, 240, 0.3)')).toEqual({
       hue: 'rgb(138, 156, 240)',
@@ -43,12 +43,12 @@ describe('光的大小倍数', () => {
 });
 
 describe('这一页的光', () => {
-  it('写了 spot 的取 spot 的颜色，亮度乘强弱', () => {
+  it('写了 glow 的取 glow 的颜色，亮度乘强弱', () => {
     const l = stageLight('rgba(230, 120, 120, 0.26)', 'controls');
     expect(l.hue).toBe('rgb(230, 120, 120)');
     expect(l.bright).toBeCloseTo(STAGE_LIT.bright * (0.26 / 0.3));
   });
-  it('没写 spot 的按类别取色，亮度是基础亮度；认不出的类别取备用色', () => {
+  it('没写 glow 的按类别取色，亮度是基础亮度；认不出的类别取备用色', () => {
     expect(stageLight(undefined, 'overlay')).toEqual({
       hue: CATEGORY_HUE.overlay,
       bright: STAGE_LIT.bright,

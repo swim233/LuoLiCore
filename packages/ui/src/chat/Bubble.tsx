@@ -31,6 +31,7 @@ import type {
      live 时最后一段文字逐字落下（自己这一处正在出的回复），出完以后换成静态的。
    角色（role）：other 别人、self 自己、assistant 助手，决定底色和名字的颜色（other、self 的名字颜色取自 colorKey）；
    靠哪边（side）：start 靠左、end 靠右，靠近说话人的那个下角收尖。角色和靠哪边分开，各用的地方自己说（面板的对话部件里助手在左、时间线里在右）。
+   外面的容器须是纵向的 flex（display: flex; flex-direction: column）：外框靠 align-self 靠边（side="end" 时是 align-self: flex-end），别的排法靠不了边；
    quotes：气泡里最上面的引用行（转发自、回复了哪一条，见 Quote.tsx），不给就没有，气泡和以前一样；
    写死的话（排队中、思考中……）都能经 labels 换，见 labels.ts。 */
 const fmtMs = (ms: number) => (ms / 1000).toFixed(1) + 's';

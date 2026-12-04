@@ -50,7 +50,7 @@ export function rollUsage(v: RollValues): string {
 export const rollPage = definePage({
   zoom: 2.4,
   controls,
-  spot: () => 'rgba(233, 201, 135, 0.2)',
+  glow: () => 'rgba(233, 201, 135, 0.2)',
   related: ['stat', 'meter', 'slider'],
   script: [
     { wait: 1300, set: { format: 'percent' } },

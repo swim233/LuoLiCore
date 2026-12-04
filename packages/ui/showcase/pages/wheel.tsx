@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { installWheel } from '../../src/scroll';
-import { zoomOf } from '../../src/zoom';
 import type { InstallWheelOptions } from '../../src/scroll';
 import { setWheelEase } from '../lib/wheel-demo';
 import { jsxOpen } from './jsx';
@@ -9,7 +8,7 @@ import type { Control, ValuesOf } from './types';
 
 /* 滚轮缓动的页面定义：installWheel 整个页面只装一份（展示页启动时已经装上），所以舞台里不再装，只摆一个能滚的框。
    演示：往框上派发合成的滚轮事件（库的监听挂在 document 上，认的是事件本身，不要求是真的鼠标：查过，接得了），
-   每「滚一格」派发一个 deltaY 100 的事件，内容带着缓动滑过去；关掉缓动时（库没有监听）改成直接挪 scrollTop，对着看原生的样子。
+   每「滚一格」派发一个 deltaY 100 的事件，内容带着缓动滑过去。演示只在缓动开着时播：关掉缓动（调节里的开关）演示就停，「重播」回到开。
    用户自己的滚轮、按键、按下鼠标，库的缓动自己放手。滚了几格放在一个不出现在调节格子里的项上（notch，hidden）：变大一格往下滚，变小一格往上滚。
    能调：缓动开不开（它管整个展示页，离开这一页要恢复成开）、滚到头以后接着滚谁（框上的 overscroll-behavior：contain 停住，auto 带动外层）。
    滚动条的样式（.ll-scrollbar）加在框上，用法里带着。 */
@@ -60,7 +59,7 @@ function WheelStage({ v }: { v: WheelValues }) {
     setWheelEase(v.ease);
     return () => setWheelEase(true);
   }, [v.ease]);
-  /* 滚动格数变了：往下滚一格、往上滚几格。缓动开着发合成的滚轮事件，关着直接挪 */
+  /* 滚动格数变了：往下滚一格、往上滚几格，发合成的滚轮事件。缓动开关一动，还没发出去的格取消（依赖里的 v.ease） */
   const seen = useRef<number>(v.notch);
   useEffect(() => {
     const el = box.current;
@@ -73,19 +72,17 @@ function WheelStage({ v }: { v: WheelValues }) {
     for (let i = 0; i < n; i += 1)
       timers.push(
         setTimeout(() => {
-          if (v.ease) {
-            const r = el.getBoundingClientRect();
-            el.dispatchEvent(
-              new WheelEvent('wheel', {
-                deltaY: sign * NOTCH,
-                deltaMode: 0,
-                bubbles: true,
-                cancelable: true,
-                clientX: r.left + r.width / 2,
-                clientY: r.top + r.height / 2,
-              }),
-            );
-          } else el.scrollTop += (sign * NOTCH) / zoomOf(el); // 原生滚一格是视口里的 100 px，换成框自己的 css px
+          const r = el.getBoundingClientRect();
+          el.dispatchEvent(
+            new WheelEvent('wheel', {
+              deltaY: sign * NOTCH,
+              deltaMode: 0,
+              bubbles: true,
+              cancelable: true,
+              clientX: r.left + r.width / 2,
+              clientY: r.top + r.height / 2,
+            }),
+          );
         }, i * GAP_MS),
       );
     return () => timers.forEach(clearTimeout);

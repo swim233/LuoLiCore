@@ -1,7 +1,7 @@
 import { Tag } from '../../src/controls';
 import type { TagProps } from '../../src/controls';
 import { jsx } from './jsx';
-import { toneDots, toneSpot } from './tones';
+import { toneDots, toneGlow } from './tones';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -59,7 +59,7 @@ export const tagPage = definePage({
   preset: 'tone',
   dots: toneDots(['default', 'accent', 'star'], { default: 'var(--ll-fg-2)' }),
   related: ['badge', 'dot', 'button'],
-  spot: (v) => toneSpot(v.tone),
+  glow: (v) => toneGlow(v.tone),
   script: [
     { wait: 1200, set: { tone: 'accent' } },
     { wait: 1500, set: { variant: 'soft', text: '已设置' } },

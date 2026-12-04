@@ -90,7 +90,7 @@ export const confirmPage = definePage({
   dots: VARIANT_DOTS,
   blurb: '须点击两次才执行',
   related: ['button', 'switch', 'dialog'],
-  spot: () => 'rgba(229, 138, 138, 0.26)',
+  glow: () => 'rgba(229, 138, 138, 0.26)',
   script: [
     { wait: 900, to: { sel: 'button' } },
     { wait: 1000, click: true },

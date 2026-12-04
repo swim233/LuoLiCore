@@ -71,7 +71,7 @@ export const checkboxPage = definePage({
   stageHeight: 380,
   preset: 'orientation',
   related: ['radio', 'switch', 'form-field'],
-  spot: () => 'rgba(138, 156, 240, 0.3)',
+  glow: () => 'rgba(138, 156, 240, 0.3)',
   script: [
     { wait: 900, to: { sel: '.ll-check:nth-of-type(3) .ll-check-box' } },
     { wait: 800, click: true, result: { search: true } },

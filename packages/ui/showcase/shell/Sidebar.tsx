@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { CATEGORIES } from '../entries';
-import { Tag } from '../../src/controls';
 import { Input } from '../../src/forms';
 import { IconSearch } from '../../src/icons';
 import { useGlide } from '../../src/scroll';
 
 /* 左边的列表：全部条目按类别分组，顶上一个筛选框（按标题或组件名，不分大小写）。
-   悬停的高亮跟着鼠标滑（库的 useGlide）；当前的条目带 aria-current；已经有页面定义（预览、代码、属性表）的条目后面标一个「示例」，全部补完以后去掉。
+   悬停的高亮跟着鼠标滑（库的 useGlide）；当前的条目带 aria-current。
    列表贴在顶栏下面不动，自己能滚；打开一个地址时，当前的条目不在看得见的范围里就把它滚进来（只在换了条目时滚，筛选时不动） */
 export function Sidebar({ current }: { current: string }) {
   const [q, setQ] = useState('');
@@ -53,11 +52,6 @@ export function Sidebar({ current }: { current: string }) {
                 aria-current={e.id === current ? 'page' : undefined}
               >
                 {e.title}
-                {e.page && (
-                  <Tag tone="star" size="sm">
-                    示例
-                  </Tag>
-                )}
               </a>
             ))}
           </div>

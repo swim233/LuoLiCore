@@ -70,7 +70,7 @@ export const iconsPage = definePage({
   zoom: 3,
   controls,
   related: ['icon-button', 'chevron', 'button'],
-  spot: (v) =>
+  glow: (v) =>
     v.color === 'star'
       ? 'rgba(233, 201, 135, 0.26)'
       : v.color === 'danger'

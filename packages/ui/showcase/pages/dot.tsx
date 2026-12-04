@@ -1,7 +1,7 @@
 import { Dot } from '../../src/controls';
 import type { DotProps, DotTone } from '../../src/controls';
 import { jsx } from './jsx';
-import { toneDots, toneSpot } from './tones';
+import { toneDots, toneGlow } from './tones';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -57,7 +57,7 @@ export const dotPage = definePage({
   preset: 'tone',
   dots: toneDots(['default', 'accent', 'quote', 'star', 'tool', 'warning', 'danger', 'ok']),
   related: ['tag', 'badge', 'spinner'],
-  spot: (v) => toneSpot(v.tone),
+  glow: (v) => toneGlow(v.tone),
   script: [
     { wait: 1400, set: { tone: 'accent' } },
     { wait: 1400, set: { tone: 'quote' } },

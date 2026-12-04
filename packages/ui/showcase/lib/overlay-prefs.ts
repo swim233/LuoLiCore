@@ -1,7 +1,7 @@
 import { storage } from '../../src/storage';
 import { createStore, useStore } from '../../src/store';
 
-/* 「浮层」一节自己的偏好：toast 的停留时间、Toaster 现在挂着没有（演示「挂上之前发的补得出来」用）。
+/* 「浮层」这一类自己的偏好：toast 的停留时间、Toaster 现在挂着没有（演示「挂上之前发的补得出来」用）。
    存 localStorage（storage 里读写都包了 try/catch），刷新以后还是你选的 */
 export const TOAST_DURATIONS = [2600, 4000, 6000] as const;
 

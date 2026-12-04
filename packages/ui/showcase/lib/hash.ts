@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-/* 地址里 # 后面的一段就是当前这一节（#tokens、#scale……）：直接打开地址就到那一节，QA 的脚本靠它定位。
+/* 地址里 # 后面的一段就是当前这一页（#tokens、#scale……）：直接打开地址就到那一页，QA 的脚本靠它定位。
    不认识的、没写的都回到 fallback（不改地址栏） */
 export function routeFromHash(hash: string, valid: readonly string[], fallback: string) {
   const id = hash.replace(/^#/, '');

@@ -61,7 +61,7 @@ export const chevronPage = definePage({
   controls,
   preset: 'dir',
   related: ['fold', 'button', 'icons'],
-  spot: () => 'rgba(138, 156, 240, 0.32)',
+  glow: () => 'rgba(138, 156, 240, 0.32)',
   script: [
     { wait: 900, to: { sel: 'button' } },
     { wait: 1000, click: true },

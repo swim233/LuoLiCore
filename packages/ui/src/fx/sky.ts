@@ -5,7 +5,8 @@ import type { SkyMsg } from './sky-msg';
 
 /* 背景星空的主线程这一头：把画布交给 Worker（OffscreenCanvas，在 sky.worker.ts 里画），之后只发消息（尺寸、动画开关、全屏停住）。
    星点会漂、会闪，带两组淡淡的星座连线，帧率封顶 30。入口加载时不碰 DOM，Worker 到 start 里才建。
-   库不认识外壳：窄屏、性能低、画布放哪一层由用的地方定（start 的选项）；全屏时要不要停住（hold）、动画开关变了（sync）也由用的地方来调。 */
+   库不认识外壳：窄屏、性能低、画布放哪一层由用的地方定（start 的选项）；全屏时要不要停住（hold）、动画开关变了（sync）也由用的地方来调。
+   画布要铺满视口，不要放进 CSS zoom 里：画布的像素大小取自 window.innerWidth、innerHeight（再乘设备像素比），放进 zoom 里和视口对不上。 */
 /** 星点、星座用的颜色（CSS 颜色字符串）：金色星点、两种淡色星点、星座的线、星座的点 */
 export type SkyColors = Record<'goldStar' | 'fg2' | 'fg' | 'goldLine' | 'goldDot', string>;
 export interface SkyOptions {

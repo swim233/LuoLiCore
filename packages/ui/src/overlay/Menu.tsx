@@ -34,7 +34,9 @@ import type { DropdownKind, DropdownSize } from './grow';
      长开的菜单翻面本来就只在上下之间（Base UI 菜单的 collisionAvoidance 默认是 { fallbackAxisSide: 'none' }，100 项的菜单实测也不翻到左右），不用另外处理；
      自己传 collisionAvoidance 的话（Base UI 整个换成你传的），长开只支持上下，别让它翻到左右；
    - MenuItem：lead（左边的图标）、hint（右边的小字）、tone="danger"、current（「现在就在这一项」，写成 aria-current），其余透传；
-     MenuCheckboxItem、MenuRadioGroup、MenuRadioItem：选中时右边一个勾；MenuSeparator、MenuGroup、MenuGroupLabel。
+     MenuCheckboxItem、MenuRadioGroup、MenuRadioItem：选中时右边一个勾，点一下默认不关菜单（Base UI 的默认：勾选项、单选项的 closeOnClick 默认 false，只有普通的 MenuItem 默认 true）；
+     MenuSeparator、MenuGroup、MenuGroupLabel。
+   - 没有做：子菜单、带输入框筛选的菜单、右键菜单。
    悬停高亮和键盘高亮的并存：
    - 鼠标：一块高亮（库的 useGlide、.ll-glide）跟着鼠标从一项滑到另一项，带边光；关动画时每项自己淡入淡出（.ll-hl）。Base UI 的「鼠标移过去就高亮那一项」
      保持打开（highlightItemOnHover），所以鼠标停在一项上再按方向键，是从那一项接着走；
@@ -329,7 +331,7 @@ export function MenuItem({
 
 export type MenuCheckboxItemProps = Omit<BaseMenu.CheckboxItem.Props, 'className' | 'children'> &
   ItemExtras;
-/** 勾选项：选中时右边一个勾；点一下不关菜单要写 closeOnClick={false} */
+/** 勾选项：选中时右边一个勾；点一下默认不关菜单（Base UI 的默认，closeOnClick 默认 false），想点完就关写 closeOnClick */
 export function MenuCheckboxItem({
   lead,
   hint,

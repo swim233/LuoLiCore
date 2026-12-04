@@ -1,7 +1,7 @@
 import { Button, Notice } from '../../src/controls';
 import type { NoticeProps } from '../../src/controls';
 import { jsxOpen } from './jsx';
-import { toneDots, toneSpot } from './tones';
+import { toneDots, toneGlow } from './tones';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -57,7 +57,7 @@ export const noticePage = definePage({
   preset: 'tone',
   dots: toneDots(['normal', 'danger'], { normal: 'var(--ll-fg-2)' }),
   related: ['button', 'empty', 'dialog'],
-  spot: (v) => toneSpot(v.tone === 'danger' ? 'danger' : 'neutral'),
+  glow: (v) => toneGlow(v.tone === 'danger' ? 'danger' : 'neutral'),
   script: [
     { wait: 1400, set: { button: true } },
     { wait: 1900, set: { tone: 'danger', text: '读取失败' } },

@@ -92,7 +92,7 @@ export const tabsPage = definePage({
   stageHeight: 420,
   preset: 'variant',
   related: ['seg', 'fold', 'row'],
-  spot: () => 'rgba(138, 156, 240, 0.34)',
+  glow: () => 'rgba(138, 156, 240, 0.34)',
   script: [
     { wait: 900, to: { sel: '[data-v="model"]' } },
     { wait: 800, click: true, result: { tab: 'model' } },

@@ -7,7 +7,7 @@ import type { PageDef, PresetDot, Values } from '../pages/types';
 import type { Pointer } from './useAutoDemo';
 
 /* 大舞台：一张放大的光面（库的 .ll-lit 加 LitLayers 加盖在上面的细线），光从左上角漫进来；
-   光的颜色跟着页面定义算（spot：这一页的光的颜色和强弱，换颜色有过渡；没写的页按类别取色，见 lib/stage-lit.ts，参数都在那里），
+   光的颜色跟着页面定义算（glow：这一页的光的颜色和强弱，换颜色有过渡；没写的页按类别取色，见 lib/stage-lit.ts，参数都在那里），
    光的大小跟着舞台的宽度走。鼠标移进舞台入场（光涨开、细线换色），移出退场；关动画时光不挪，入场、换色直接到位。
    页面定义写了 plain 的页（舞台里摆的东西自己是光面）：舞台只留一个暗的底，不放光；写了 clear 的页（背景星空）：舞台透明，透出页面后面的东西。
    组件用 CSS 的 zoom 放大摆在中间；下沿一排预设；角上是演示的标记和「重播」。
@@ -40,7 +40,7 @@ export function DemoStage({
   onReplay,
 }: {
   page: PageDef;
-  /** 这一页所在的类别（没写 spot 的页，光的颜色按类别定） */
+  /** 这一页所在的类别（没写 glow 的页，光的颜色按类别定） */
   category?: string;
   values: Values;
   boxRef: RefObject<HTMLDivElement | null>;
@@ -82,7 +82,7 @@ export function DemoStage({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const light = stageLight(page.spot?.(values), category);
+  const light = stageLight(page.glow?.(values), category);
   const litStyle = {
     '--ll-lit-hue': light.hue,
     '--ll-lit-x': STAGE_LIT.x,

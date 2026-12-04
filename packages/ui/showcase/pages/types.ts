@@ -3,7 +3,7 @@ import type { EntryId } from '../entry-ids';
 
 /* 一个组件页的定义（手写，一个组件一份，放在 showcase/pages/ 下）。
    预览里的舞台、预设、自动演示、调节的格子、用法代码、代码标签、属性表、相关条目都从这一份里来。
-   定义用 definePage 写：能调的项（controls）定下以后，舞台、光的颜色（spot）、演示的脚本、用法代码收到的「各项当前的值」
+   定义用 definePage 写：能调的项（controls）定下以后，舞台、光的颜色（glow）、演示的脚本、用法代码收到的「各项当前的值」
    都是带类型的（v.variant 是字符串、v.pressed 是布尔值），写错项的名字类型检查就报错。
    属性表、方法表用 propsTable、methodsTable 写：每一行的名字必须是组件属性类型、对象的键；相关条目的 id 必须是真有的条目。
    舞台里的组件能把值写回去（Stage 收到的 set，用户在舞台里直接拨开关、点分段，调节的格子和用法代码跟着变）；
@@ -223,8 +223,8 @@ interface PageSpec<C extends readonly Control[]> {
   /** 预设按钮前面小圆点的颜色，按选项的值给；不写就没有小圆点 */
   dots?: Partial<Record<OptionValues<C>, PresetDot>>;
   /** 这一页的光的颜色和强弱，跟着当前的值算：写 rgba，颜色去掉透明度当光面的光的颜色，透明度折成亮度（0.3 算平常的亮）；
-      不写的页按类别取色（lib/stage-lit.ts）。名字是舞台还有聚光的时候起的，现在这一项管光面的光 */
-  spot?: (v: ValuesOf<C>) => string;
+      不写的页按类别取色（lib/stage-lit.ts） */
+  glow?: (v: ValuesOf<C>) => string;
   /** 舞台里摆的东西自己是光面（窗口）：舞台只留一个暗的底、不放光，窗口的边界才看得出 */
   plain?: true;
   /** 舞台透明：不放光、不画底，透出页面后面的东西（背景星空那一页：舞台是一扇看得见后面星空的窗）；细线、预设、「重播」照旧。和 plain 不同时写 */
@@ -256,7 +256,7 @@ export interface PageDef {
   preset?: string;
   presetTexts?: { key: string; items: readonly (readonly [label: string, text: string])[] };
   dots?: Readonly<Record<string, PresetDot>>;
-  spot?: (v: Values) => string;
+  glow?: (v: Values) => string;
   plain?: true;
   clear?: true;
   status?: (v: Values, motion: boolean) => string;

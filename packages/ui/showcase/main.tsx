@@ -44,7 +44,7 @@ applyMotion();
 subscribeMotion(applyMotion);
 startSkyStars();
 startLitGrain();
-/* 滚轮缓动：展示页默认也装上，「滚动」一节里有开关能拆掉对比 */
+/* 滚轮缓动：展示页默认也装上，「滚轮缓动」页里有开关能拆掉对比 */
 setWheelEase(true);
 /* 气泡外框的补间：展示页没有大动画，不用 busy */
 installBubbleFrame();

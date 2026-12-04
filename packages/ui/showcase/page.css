@@ -17,15 +17,6 @@
 .sp-panel > * + * {
   margin-top: 16px;
 }
-/* 没有页面定义的页：提示的一行，下面是状态演示 */
-.sp-hint {
-  margin: 0 0 16px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px var(--sh-line);
-  color: var(--sh-dim);
-  font-size: 13px;
-}
 
 /* ---------- 预览：左边舞台和调节，右边用法和相关 ---------- */
 .sp-preview {

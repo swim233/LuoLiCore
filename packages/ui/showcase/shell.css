@@ -92,12 +92,17 @@ body {
   grid-template-columns: 240px minmax(0, 1180px);
   justify-content: center;
   gap: 40px;
-  padding: 0 24px 140px;
+  padding: 0 24px;
 }
 .sp-main {
   padding-top: 40px;
   color: var(--sh-fg);
   font-family: var(--sh-font);
+}
+/* 页面底下的留白放在右边这一列里，不放在整个骨架的底边距上：贴顶的列表只能待在自己的格子里，
+   格子要一直延伸到页面底，滚到底时列表才不会被顶上去。首页（.sp-home-body）有自己的底边距，不在这里 */
+.sp-shell > .sp-main {
+  padding-bottom: 140px;
 }
 /* 被展示的东西用库自己的字体和字色，不跟外壳 */
 .sp-content {
@@ -149,8 +154,6 @@ body {
   isolation: isolate;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   height: 32px;
   padding: 0 10px;
   border-radius: var(--ll-radius-md);
@@ -247,7 +250,10 @@ body {
   .sp-shell {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
-    padding: 0 16px 100px;
+    padding: 0 16px;
+  }
+  .sp-shell > .sp-main {
+    padding-bottom: 100px;
   }
   .sp-side {
     position: static;

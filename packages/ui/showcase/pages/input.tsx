@@ -71,7 +71,7 @@ export const inputPage = definePage({
   controls,
   preset: 'size',
   related: ['password', 'number', 'form-field'],
-  spot: (v) => (v.invalid ? 'rgba(230, 120, 120, 0.26)' : 'rgba(138, 156, 240, 0.3)'),
+  glow: (v) => (v.invalid ? 'rgba(230, 120, 120, 0.26)' : 'rgba(138, 156, 240, 0.3)'),
   script: [
     { wait: 900, to: { sel: '.ll-input', at: [0.3, 0.55] } },
     { wait: 700, press: true, focus: '.ll-input-el' },

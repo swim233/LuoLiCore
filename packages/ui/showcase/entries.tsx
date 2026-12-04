@@ -104,25 +104,34 @@ import { PaneBlock } from './sections/scroll/PaneBlock';
 import { WheelBlock } from './sections/scroll/WheelBlock';
 
 /* 展示页的全部条目：一个条目一页、一个地址（#button）。左边的列表、顶栏的导航、地址的识别都从这里来。
-   条目分两种：
+   条目分两种，类型上分开写（组件条目不写页面定义，类型检查报错）：
    - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是整页的内容；
-   - 组件（其余 52 个）：States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态）。
-   组件的页面定义（舞台、调节、用法、属性表……，写在 pages/ 下）挂在条目的 page 上；还没有定义的条目只有 States，页上提示「此页尚未补全」。
+   - 组件（其余 52 个）：page 是页面的定义（舞台、调节、用法、属性表……，写在 pages/ 下），States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态），放在「全部状态」标签里。
    id 的类型是 EntryId（entry-ids.ts 里的清单），写错了类型检查报错。 */
-export interface Entry {
+interface EntryBase {
   /** 地址里 # 后面的那段，也是 data-entry 的值 */
   id: EntryId;
   /** 页面上的名称，也是列表里的字 */
   title: string;
   /** 组件在代码里的名字（页首、列表的筛选用）；没有一个对应的名字的不写 */
   name?: string;
-  /** 整页的条目：整页的内容 */
-  Whole?: ComponentType;
-  /** 组件条目：原来那一块状态演示（页面有定义时是「全部状态」标签里的内容） */
-  States?: ComponentType;
-  /** 组件条目：页面的定义（预览、代码、属性表）；还没补全的条目没有 */
-  page?: PageDef;
 }
+/** 整页的条目 */
+export interface WholeEntry extends EntryBase {
+  /** 整页的内容 */
+  Whole: ComponentType;
+  States?: never;
+  page?: never;
+}
+/** 组件条目 */
+export interface ComponentEntry extends EntryBase {
+  Whole?: never;
+  /** 原来那一块状态演示，「全部状态」标签里的内容 */
+  States: ComponentType;
+  /** 页面的定义（预览、代码、属性表） */
+  page: PageDef;
+}
+export type Entry = WholeEntry | ComponentEntry;
 
 export interface Category {
   /** 类别的 id；组件页的 main 上 data-section 写的就是它 */

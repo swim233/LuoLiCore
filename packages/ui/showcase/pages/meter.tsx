@@ -37,7 +37,7 @@ export function meterUsage(v: MeterValues): string {
 export const meterPage = definePage({
   zoom: 2.2,
   controls,
-  spot: (v) => (v.tone === 'danger' ? 'rgba(229, 138, 138, 0.3)' : 'rgba(233, 201, 135, 0.22)'),
+  glow: (v) => (v.tone === 'danger' ? 'rgba(229, 138, 138, 0.3)' : 'rgba(233, 201, 135, 0.22)'),
   related: ['roll', 'stat', 'slider'],
   script: [
     { wait: 900, set: { value: 58 } },

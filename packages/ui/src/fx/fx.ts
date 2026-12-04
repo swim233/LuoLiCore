@@ -8,6 +8,8 @@ import { dprOf } from './dpr';
    Worker 由用的地方建好传进来（start 的 worker）：Worker 里用 particles.ts 的 particleMessage 处理消息，用的地方在入口里先问自己的消息、
    再交给它，所以别的画布（面板里徽记的小画布）能和整屏的星尘共用一个 Worker。
    库不认识外壳：粒子数要不要缩（窄屏、性能低）由用的地方传进来；动画关了就什么也不放（在这里拦，不是在 Worker 里）。
+   画布要铺满视口，不要放进 CSS zoom 里：画布的像素大小取自 window.innerWidth、innerHeight（再乘设备像素比），
+   burst 的点、assemble 和 scatter 的矩形按视口像素算（和 getBoundingClientRect 同一个坐标），画布在 zoom 里的话粒子会按缩放偏开。
    入口加载时不碰 DOM。 */
 export interface RectLike {
   left: number;

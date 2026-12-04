@@ -74,7 +74,7 @@ export const rowPage = definePage({
   controls,
   stageHeight: 460,
   related: ['badge', 'button', 'glide'],
-  spot: () => 'rgba(138, 156, 240, 0.3)',
+  glow: () => 'rgba(138, 156, 240, 0.3)',
   script: [
     { wait: 900, to: { sel: '[data-v="b"]' } },
     { wait: 700, click: true, result: { selected: 'b' } },

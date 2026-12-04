@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ButtonProps } from '../../src/controls';
 import type { fx } from '../../src/fx';
 import type { toast } from '../../src/overlay';
+import type { ComponentEntry, Entry } from '../entries';
 import { definePage, methodsTable, named, propsTable, typing } from './types';
 
 /* 页面定义的类型守卫：下面每一行 @ts-expect-error 都是一处故意写错的地方，类型检查必须在那里报错。
@@ -98,16 +99,16 @@ describe('相关条目、各项的名字、各项的值', () => {
     definePage({ ...base, controls, status: () => 3 });
   });
 
-  it('光的颜色（spot）、用法里读了没有的项', () => {
+  it('光的颜色（glow）、用法里读了没有的项', () => {
     // @ts-expect-error 项里没有 colour
-    definePage({ ...base, controls, spot: (v) => String(v.colour) });
+    definePage({ ...base, controls, glow: (v) => String(v.colour) });
     // @ts-expect-error 项里没有 colour
     definePage({ ...base, controls, usage: (v) => String(v.colour) });
   });
 
   it('各项的值带着类型：文字是字符串，不能当数用', () => {
     // @ts-expect-error 文字项的值是字符串，没有 toFixed
-    definePage({ ...base, controls, spot: (v) => v.text.toFixed(2) });
+    definePage({ ...base, controls, glow: (v) => v.text.toFixed(2) });
   });
 
   it('脚本改了没有的项、改成了类型不对的值', () => {
@@ -363,5 +364,22 @@ describe('表可以没有、可以不止一张', () => {
     const t = named('Tabs', table);
     expect(t).toEqual({ ...table, of: 'Tabs' });
     expect(table.of).toBeUndefined();
+  });
+});
+
+describe('条目：组件要有页面定义，整页的不带页面定义', () => {
+  const page = definePage({ ...base, controls });
+  it('写全的通过；组件漏了页面定义、整页的带了页面定义，类型检查都报错', () => {
+    const ok: Entry[] = [
+      { id: 'button', title: '按钮', States: () => null, page },
+      { id: 'tokens', title: '变量', Whole: () => null },
+    ];
+    expect(ok).toHaveLength(2);
+    // @ts-expect-error 组件条目没有 page
+    const noPage: ComponentEntry = { id: 'button', title: '按钮', States: () => null };
+    expect(noPage.page).toBeUndefined();
+    // @ts-expect-error 整页的条目不能带 page
+    const whole: Entry = { id: 'tokens', title: '变量', Whole: () => null, page };
+    expect(whole.id).toBe('tokens');
   });
 });
