@@ -859,7 +859,7 @@ export type SettingsService = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（27 项，照定义表的次序）、只读的启动项、工具、服务。
+ * GET /api/settings 的返回：各项设置（28 项，照定义表的次序）、只读的启动项、工具、服务。
  * 任何密钥、凭据的值都不在里面（API key、Bot token、服务的环境变量的值）
  */
 export type SettingsResponse = {
@@ -883,7 +883,7 @@ export type SettingsResponse = {
  */
 export type SettingsPatchRequest = { values: Record<string, SettingValue | null> };
 
-/** PATCH /api/settings 成功：改完以后的各项（27 项，同 GET 的 items） */
+/** PATCH /api/settings 成功：改完以后的各项（28 项，同 GET 的 items） */
 export type SettingsPatchResponse = { items: SettingItem[] };
 
 /**
@@ -945,15 +945,15 @@ export type SettingProblemItem = {
 /** PATCH /api/settings 出错：error 是一句说明；有项不合规时（400）带 problems，一项一条 */
 export type SettingsPatchError = ErrorResponse & { problems?: SettingProblemItem[] };
 
-/** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（27 项整份，同 GET 的 items） */
+/** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（28 项整份，同 GET 的 items） */
 export type SettingsEvent = { items: SettingItem[] };
 
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或九个内置提示词之一。
+ * 一个提示词：人设或十个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、conversation、prior-summary、cleared、summary、
- * summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit）。
+ * summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认

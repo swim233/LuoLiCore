@@ -96,6 +96,7 @@ describe('read_docs 读元文档', () => {
       Promise.resolve(
         tool.execute(tool.input.parse(input), {
           conversation: {},
+          replyId: 'r1',
           triggers: [],
           abortSignal: new AbortController().signal,
           logger: silentLogger,

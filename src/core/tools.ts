@@ -24,6 +24,11 @@ export type ToolContext<ENV extends string = string> = {
    */
   conversation: { id?: string; title?: string };
   /**
+   * 这次回复的 id（日志里的 replyId，也是写进历史的助手消息的 id）。同一次回复里各步、各个工具调用
+   * 拿到的都是它，下一次回复是新的；工具据此按回复计数（如一次回复最多改几条记忆）
+   */
+  replyId: string;
+  /**
    * 触发这次回复的消息（触发者），回复时由前端给出，按先后排；合并回复时可能有几项，
    * 没给时为空（如任务到点的回复、测试）。只读：同一次回复的工具拿到的是同一份冻结的副本
    */
@@ -290,6 +295,7 @@ export async function runTool(
     timeoutMs,
     step,
     conversation,
+    replyId,
     triggers,
     logger,
     logFields,
@@ -304,6 +310,7 @@ export async function runTool(
     /** 第几步（从 1 数） */
     step: number;
     conversation: ToolContext['conversation'];
+    replyId: ToolContext['replyId'];
     triggers: ToolContext['triggers'];
     logger: Logger;
     logFields: object;
@@ -364,6 +371,7 @@ export async function runTool(
   });
   const ctx: ToolContext = {
     conversation,
+    replyId,
     triggers,
     abortSignal: abortSignal ? AbortSignal.any([abortSignal, limit.signal]) : limit.signal,
     logger: withFields(logger, fields),

@@ -5,6 +5,7 @@ import type {
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
+import { memoryToolNames } from '../memories/rules.js';
 import { unitMs, type SettingValues } from './definitions.js';
 import { SettingsApplyError, type Settings } from './settings.js';
 
@@ -40,9 +41,10 @@ export function modelCache(
 }
 
 /**
- * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 11 项（秒、分钟换成毫秒）和
+ * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
  * 当前的接口三项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
- * 默认值」。核心在一次回复、一次摘要开始时调用它，分段的四项用到时调用它
+ * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）。
+ * 核心在一次回复、一次摘要开始时调用它，分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
@@ -67,8 +69,8 @@ export function conversationSource(
         keepMessages: values.LUOLI_KEEP_MESSAGES,
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
       },
-      // 记忆（ADR-0019）先固定开着；设置项 LUOLI_MEMORY 在记忆的第 5 步加
-      memory: true,
+      memory: values.LUOLI_MEMORY,
+      disabledTools: values.LUOLI_MEMORY ? [] : memoryToolNames,
     };
   };
 }

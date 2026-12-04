@@ -442,6 +442,38 @@ describe('多步回复', () => {
     });
   });
 
+  it('ctx.replyId 是这次回复的 id（日志里的、写进历史的助手消息的）：同一次回复的各步相同，下一次回复是新的', async () => {
+    const seen: string[] = [];
+    const probe = defineTool({
+      name: 'probe',
+      description: '记下回复 id',
+      input: z.object({}),
+      execute: (_input, ctx) => {
+        seen.push(ctx.replyId);
+        return 'ok';
+      },
+    });
+    const model = scriptedModel(
+      calls(call('probe', {}, 'p1'), call('probe', {}, 'p2')),
+      calls(call('probe', {}, 'p3')),
+      answer('好'),
+      calls(call('probe', {}, 'p4')),
+      answer('好'),
+    );
+    const { conversation, entries, round } = setup({ model, definitions: [probe] });
+
+    await round('一');
+    await round('二');
+
+    const replyIds = logsOf(entries, 'reply.end').map((entry) => entry.fields.replyId);
+    const assistants = (await conversation.messages())
+      .filter((message) => message.role === 'assistant')
+      .map((message) => message.id);
+    expect(assistants).toEqual(replyIds);
+    expect(seen).toEqual([replyIds[0], replyIds[0], replyIds[0], replyIds[1]]);
+    expect(replyIds[0]).not.toBe(replyIds[1]);
+  });
+
   it('工具的日志每条自动带上会话 id、回复 id、工具名与 toolCallId', async () => {
     const noisy = defineTool({
       name: 'noisy',

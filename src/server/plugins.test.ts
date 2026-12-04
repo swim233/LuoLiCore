@@ -21,15 +21,20 @@ afterEach(closeAll);
 const tool = (name: string, env?: string[]) =>
   defineTool({ name, description: name, input: z.object({}), env, execute: () => 'ok' });
 
-// 装配时不取任务服务，任务工具执行时才取
+// 装配时不取任务服务、记忆的服务，工具执行时才取
 const tasks = () => {
   throw new Error('装配时不该取任务服务');
+};
+const memories = () => {
+  throw new Error('装配时不该取记忆的服务');
 };
 
 const taskToolNames = ['create_task', 'list_tasks', 'cancel_task', 'update_task'];
 const serviceToolNames = ['read_docs', 'call_service'];
-/** 装上了服务时最后两个：试跑监听、查动态 */
+/** 装上了服务时接在任务工具后面的两个：试跑监听、查动态 */
 const monitorToolNames = ['try_monitor', 'read_feed'];
+/** 最后总是记忆的三个（ADR-0019） */
+const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 
 /**
  * 照 main.ts 的做法装配：先装插件（工具与服务），装上了服务时建服务层（feeds.db 用内存里的），
@@ -53,6 +58,7 @@ function assemble(pluginList: readonly Plugin[], env: Env = {}, monitorDoc?: Mon
     tools: installed.tools,
     services: layer,
     tasks,
+    memories,
     env,
     logger,
     report,
@@ -79,7 +85,7 @@ describe('服务启动时装配插件与工具', () => {
   it('插件清单（没配和风天气）：工具是 fetch 加任务的四个；和风天气不装，提示一行', () => {
     const { names, entries, lines } = assemble(plugins);
 
-    expect(names).toEqual(['fetch', ...taskToolNames]);
+    expect(names).toEqual(['fetch', ...taskToolNames, ...memoryToolNames]);
     const missing = [
       'QWEATHER_API_HOST',
       'QWEATHER_DEVELOPER_ID',
@@ -91,7 +97,11 @@ describe('服务启动时装配插件与工具', () => {
     expect(entries).toEqual([
       { level: 'warn', msg: 'services.skipped', fields: { service: 'qweather', missing } },
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
-      { level: 'info', msg: 'tools.installed', fields: { tools: ['fetch', ...taskToolNames] } },
+      {
+        level: 'info',
+        msg: 'tools.installed',
+        fields: { tools: ['fetch', ...taskToolNames, ...memoryToolNames] },
+      },
     ]);
   });
 
@@ -106,7 +116,13 @@ describe('服务启动时装配插件与工具', () => {
     const { names, services, entries, lines } = assemble(plugins, env);
 
     expect(services).toEqual(['qweather']);
-    const all = ['fetch', ...serviceToolNames, ...taskToolNames, ...monitorToolNames];
+    const all = [
+      'fetch',
+      ...serviceToolNames,
+      ...taskToolNames,
+      ...monitorToolNames,
+      ...memoryToolNames,
+    ];
     expect(names).toEqual(all);
     expect(lines).toEqual([]);
     expect(entries.map(({ msg, fields }) => [msg, fields])).toEqual([
@@ -121,7 +137,7 @@ describe('服务启动时装配插件与工具', () => {
       definePlugin({ name: 'a', tools: [tool('a1')] }),
     ]);
 
-    expect(names).toEqual(['b2', 'b1', 'a1', ...taskToolNames]);
+    expect(names).toEqual(['b2', 'b1', 'a1', ...taskToolNames, ...memoryToolNames]);
   });
 
   it('装上了服务时：插件的工具、读文档与调服务、任务的四个、试跑监听、查动态；没有服务的插件可以只有工具，没有工具的插件可以只有服务', () => {
@@ -132,7 +148,14 @@ describe('服务启动时装配插件与工具', () => {
     ]);
 
     expect(services).toEqual(['one', 'two']);
-    expect(names).toEqual(['a1', 'c1', ...serviceToolNames, ...taskToolNames, ...monitorToolNames]);
+    expect(names).toEqual([
+      'a1',
+      'c1',
+      ...serviceToolNames,
+      ...taskToolNames,
+      ...monitorToolNames,
+      ...memoryToolNames,
+    ]);
   });
 
   it('插件名不合规、插件重名时返回错误信息（服务打到 stderr 后退出），不提示、不记 tools.installed', () => {
@@ -174,6 +197,7 @@ describe('服务启动时装配插件与工具', () => {
     expect(assemble([definePlugin({ name: 'a', tools: [tool('a1')] })], {}, broken).names).toEqual([
       'a1',
       ...taskToolNames,
+      ...memoryToolNames,
     ]);
   });
 
@@ -190,7 +214,7 @@ describe('服务启动时装配插件与工具', () => {
       definePlugin({ name: 'a', tools: [tool('needs_key', ['LUOLI_TEST_KEY']), tool('free')] }),
     ]);
 
-    expect(names).toEqual(['free', ...taskToolNames]);
+    expect(names).toEqual(['free', ...taskToolNames, ...memoryToolNames]);
     expect(lines).toEqual(['工具 needs_key 未安装：缺少环境变量 LUOLI_TEST_KEY']);
     expect(entries).toEqual([
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
@@ -199,7 +223,11 @@ describe('服务启动时装配插件与工具', () => {
         msg: 'tools.skipped',
         fields: { tool: 'needs_key', missing: ['LUOLI_TEST_KEY'] },
       },
-      { level: 'info', msg: 'tools.installed', fields: { tools: ['free', ...taskToolNames] } },
+      {
+        level: 'info',
+        msg: 'tools.installed',
+        fields: { tools: ['free', ...taskToolNames, ...memoryToolNames] },
+      },
     ]);
   });
 });
@@ -220,7 +248,13 @@ describe('装配服务', () => {
     );
 
     expect(services).toEqual(['free']);
-    expect(names).toEqual(['read_docs', 'call_service', ...taskToolNames, ...monitorToolNames]);
+    expect(names).toEqual([
+      'read_docs',
+      'call_service',
+      ...taskToolNames,
+      ...monitorToolNames,
+      ...memoryToolNames,
+    ]);
     expect(lines).toEqual(['服务 needs 未安装：缺少环境变量 LUOLI_TEST_B']);
     expect(entries.slice(0, 2)).toEqual([
       {

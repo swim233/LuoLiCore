@@ -208,6 +208,7 @@ async function setup(
     const tool = tools[name];
     const ctx: ToolContext = {
       conversation: { id: conversationId },
+      replyId: 'r1',
       triggers,
       abortSignal: new AbortController().signal,
       logger: { info() {}, warn() {}, error() {} },
@@ -2893,6 +2894,7 @@ describe('任务的编号', () => {
     const tool = createReadFeedTool({ tasks: () => s.tasks });
     const ctx: ToolContext = {
       conversation: { id },
+      replyId: 'r1',
       triggers: [],
       abortSignal: new AbortController().signal,
       logger: { info() {}, warn() {}, error() {} },
@@ -3011,6 +3013,7 @@ describe('任务的编号', () => {
       expect(
         await readFeed.execute(readFeed.input.parse({ task }), {
           conversation: { id },
+          replyId: 'r1',
           triggers: [],
           abortSignal: new AbortController().signal,
           logger: { info() {}, warn() {}, error() {} },

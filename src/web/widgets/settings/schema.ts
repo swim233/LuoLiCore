@@ -227,6 +227,11 @@ export const GROUPS: GroupDef[] = [
             unit: '字符',
             step: 100,
           },
+          {
+            name: 'LUOLI_MEMORY',
+            label: '记忆',
+            desc: '在回复中读取、新增、更新、删除会话的记忆。关闭后不再读取和修改，已有的记忆保留。',
+          },
         ],
       },
     ],

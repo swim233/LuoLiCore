@@ -206,6 +206,7 @@ describe('网址', () => {
       Promise.resolve(
         tool.execute(tool.input.parse({ url: `${web.origin}/` }), {
           conversation: {},
+          replyId: 'r1',
           triggers: [],
           abortSignal: new AbortController().signal,
           logger: recorder([]),

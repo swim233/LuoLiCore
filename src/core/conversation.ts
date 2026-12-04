@@ -195,6 +195,13 @@ export type ConversationSettings = {
    * memoryPrompt）。关着时不带，请求和没有记忆时一样。摘要请求不论开关都不带
    */
   memory: boolean;
+  /**
+   * 这次回复不发给模型的工具（按名字）：装上的工具里去掉这几个，其余照原来的次序发出；去掉以后一个
+   * 都不剩时请求里没有工具定义。历史里以前对它们的调用照旧按工具的声明呈现。摘要请求同样去掉（前缀与
+   * 回复一致）。不在装上的工具里的名字不起作用。核心不认识这些名字是什么工具，由调用方决定（如洛璃服务
+   * 在记忆的开关关着时去掉记忆的三个工具）
+   */
+  disabledTools: readonly string[];
 };
 
 /** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
@@ -253,6 +260,8 @@ type FixedSettings = {
   segments?: SegmentOptions;
   /** 记忆的开关（ADR-0019），默认开，见 ConversationSettings.memory */
   memory?: boolean;
+  /** 不发给模型的工具（按名字），默认没有，见 ConversationSettings.disabledTools */
+  disabledTools?: readonly string[];
   settings?: undefined;
 };
 
@@ -274,6 +283,7 @@ type SourcedSettings = {
   toolHistoryChars?: undefined;
   segments?: undefined;
   memory?: undefined;
+  disabledTools?: undefined;
 };
 
 export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;
@@ -293,6 +303,7 @@ export function createConversation({
   toolHistoryChars = conversationDefaults.toolHistoryChars,
   segments = {},
   memory = conversationDefaults.memory,
+  disabledTools = [],
   checkIdleOnCreate = true,
 }: ConversationOptions &
   (Omit<FixedSettings, 'model' | 'settings'> & {
@@ -323,13 +334,22 @@ export function createConversation({
         summaryMaxChars: segments.summaryMaxChars ?? segmentDefaults.summaryMaxChars,
       },
       memory,
+      disabledTools,
     };
     current = () => fixed;
   }
   let replying = false;
 
-  // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给
+  // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给。用装上的全部工具，不看这次去掉了
+  // 哪些：历史里以前的调用照旧按工具的声明呈现
   const presentTools = toolHistory(tools);
+
+  /** 这次回复、摘要发给模型的工具：装上的工具去掉设置里的 disabledTools，次序不变 */
+  function toolsFor(settings: ConversationSettings): readonly InstalledTool[] {
+    if (settings.disabledTools.length === 0) return tools;
+    const disabled = new Set(settings.disabledTools);
+    return tools.filter((tool) => !disabled.has(tool.definition.name));
+  }
 
   /**
    * 历史消息换成发给模型的消息：工具结果按工具的声明呈现、标签格式、中途结束的标记、
@@ -552,6 +572,7 @@ export function createConversation({
     // 这次摘要用的设置：开始时（第一个 await 之前）取一份，期间再改也不影响这一次。
     // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）
     const settings = current();
+    const summaryTools = toolsFor(settings);
     started({ modelId: settings.model.modelId });
     // 一次摘要读一次提示词，system 与摘要指令来自同一份。读到有错时直接抛出：
     // 切段那边按摘要失败处理；还没有发出请求，不记模型调用
@@ -579,12 +600,12 @@ export function createConversation({
           ...(await toModelMessages(history, logFields, settings.toolHistoryChars)),
           { role: 'user', content: summaryInstruction(texts, scope, maxChars) },
         ],
-        // 装了工具时带上同样的工具定义：前缀与回复一致，缓存照常命中；历史里的工具调用也有对应的
-        // 定义。toolChoice 为 none，SDK 不执行工具
-        tools.length > 0
+        // 装了工具时带上同样的工具定义（去掉这次设置里不给的，和回复取法相同）：前缀与回复一致，缓存
+        // 照常命中；历史里的工具调用也有对应的定义。toolChoice 为 none，SDK 不执行工具
+        summaryTools.length > 0
           ? {
               tools: toToolSet(
-                tools,
+                summaryTools,
                 () => Promise.reject(new ToolError('摘要请求不执行工具')),
                 fileStore,
               ),
@@ -702,6 +723,8 @@ export function createConversation({
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
       // 期间再改也不影响这一次
       const settings = current();
+      // 这次回复发给模型的工具：同样在这里定下，这次回复从头到尾都是它们（期间设置再变也不影响）
+      const replyTools = toolsFor(settings);
       replying = true;
 
       // 回复 id 也是写入历史的助手消息 id，日志与历史可以对上
@@ -923,18 +946,19 @@ export function createConversation({
       }
 
       /**
-       * 装了工具时一次 streamText 调用的多步循环（没有工具时为 undefined）。每次调用（含拒收图片后的
+       * 这次回复有工具时（装上的去掉设置里不给的，见 toolsFor）一次 streamText 调用的多步循环（没有工具时
+       * 为 undefined）。每次调用（含拒收图片后的
        * 重试）各用一份，从第 1 步数起。每一步开始前看是否已到上限：这一步是第 maxSteps 步，
        * 或回复开始已超过 replyMs，这一步就是收尾步
        */
       const toolLoop = (toolLimit: string, title: string | undefined): ToolLoop | undefined => {
-        if (tools.length === 0) return undefined;
+        if (replyTools.length === 0) return undefined;
         // 当前是第几步（从 0 数），工具执行时记进日志
         let step = 0;
         let finalStep = false;
         return {
           tools: toToolSet(
-            tools,
+            replyTools,
             (tool, input, { toolCallId, abortSignal }) =>
               runTool(tool, input, {
                 toolCallId,
@@ -942,6 +966,7 @@ export function createConversation({
                 timeoutMs: settings.timeouts.toolMs,
                 step: step + 1,
                 conversation: { id: conversationId, title },
+                replyId,
                 triggers: toolTriggers,
                 logger,
                 logFields,

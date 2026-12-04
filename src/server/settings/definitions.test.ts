@@ -20,10 +20,10 @@ function check(name: SettingName, raw: string) {
 }
 
 describe('设置的定义表', () => {
-  it('27 项，名字不重复，分组照通用、模型、回复、Telegram 的次序', () => {
+  it('28 项，名字不重复，分组照通用、模型、回复、Telegram 的次序', () => {
     const names = settingDefinitions.map((definition) => definition.name);
-    expect(names).toHaveLength(27);
-    expect(new Set(names).size).toBe(27);
+    expect(names).toHaveLength(28);
+    expect(new Set(names).size).toBe(28);
     const groups = settingDefinitions.map((definition) => definition.group);
     expect([...new Set(groups)]).toEqual(['general', 'model', 'reply', 'telegram']);
   });
@@ -49,6 +49,7 @@ describe('设置的定义表', () => {
       ['LUOLI_COMPRESS_TOKENS', 'reply', 'int', 300000, 1],
       ['LUOLI_KEEP_MESSAGES', 'reply', 'int', 20, 1],
       ['LUOLI_SUMMARY_MAX_CHARS', 'reply', 'int', 1500, 1],
+      ['LUOLI_MEMORY', 'reply', 'switch', true],
       ['LUOLI_TELEGRAM_CHATS', 'telegram', 'ids', []],
       ['LUOLI_TELEGRAM_USERS', 'telegram', 'ids', []],
       ['LUOLI_WAKE_WORDS', 'telegram', 'words', ['nori']],
@@ -90,6 +91,7 @@ describe('设置的定义表', () => {
     expect(value('LUOLI_COMPRESS_TOKENS')).toBe(segmentDefaults.compressTokens);
     expect(value('LUOLI_KEEP_MESSAGES')).toBe(segmentDefaults.keepMessages);
     expect(value('LUOLI_SUMMARY_MAX_CHARS')).toBe(segmentDefaults.summaryMaxChars);
+    expect(value('LUOLI_MEMORY')).toBe(conversationDefaults.memory);
     expect(value('LUOLI_WEB_NAME')).toBe('alice');
     expect(value('LUOLI_API_KEY')).toBeUndefined();
   });

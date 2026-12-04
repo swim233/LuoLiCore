@@ -354,6 +354,7 @@ describe('请求末尾带记忆', () => {
           summaryMaxChars: 1500,
         },
         memory,
+        disabledTools: [],
       }),
     });
     opened.push(conversation);

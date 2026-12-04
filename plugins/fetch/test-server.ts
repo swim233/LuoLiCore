@@ -33,6 +33,7 @@ export function caller(tool: ToolDefinition, logs: Log[]) {
     Promise.resolve(
       tool.execute(tool.input.parse(input), {
         conversation: {},
+        replyId: 'r1',
         triggers: [],
         abortSignal: signal,
         logger: recorder(logs),

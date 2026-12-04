@@ -22,6 +22,7 @@ function tryTool(layer: Layer) {
     Promise.resolve(
       tool.execute(tool.input.parse({ monitor }), {
         conversation: { id: conversation },
+        replyId: 'r1',
         triggers: [],
         abortSignal: new AbortController().signal,
         logger: silentLogger,

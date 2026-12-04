@@ -215,6 +215,7 @@ function settingsWith(
     },
     segments: { ...segmentDefaults, ...changes.segments },
     memory: changes.memory ?? conversationDefaults.memory,
+    disabledTools: changes.disabledTools ?? [],
   };
 }
 
@@ -458,6 +459,108 @@ describe('回复：开始时取一份设置，这次回复从头到尾用它', (
     expect(() => conversation.reply()).toThrow('读不到设置');
     await readAll(conversation.reply());
     expect(model.doStreamCalls).toHaveLength(2);
+  });
+});
+
+describe('这次回复不给的工具（disabledTools）', () => {
+  /** 每次请求：带着 toolName 而且最后一条不是工具结果时调它，否则回答「好」 */
+  function callsWhenOffered(toolName: string): MockLanguageModelV4 {
+    let calls = 0;
+    return new MockLanguageModelV4({
+      doStream: async ({ prompt, tools }) => {
+        const offered = (tools ?? []).some((tool) => tool.name === toolName);
+        return {
+          stream: simulateReadableStream({
+            chunks:
+              offered && prompt.at(-1)?.role !== 'tool'
+                ? [...call(toolName, `call-${++calls}`), finish('tool-calls')]
+                : [...text('好'), finish('stop')],
+          }),
+        };
+      },
+    });
+  }
+  const namesOf = (model: MockLanguageModelV4, index: number) =>
+    model.doStreamCalls[index]?.tools?.map((tool) => tool.name);
+
+  it('按名字去掉，其余照原来的次序、定义逐字不变；不认识的名字不起作用；全去掉时请求里没有工具定义', async () => {
+    const model = answering();
+    const { change, round } = setup({
+      settings: settingsWith(model),
+      definitions: [noop('alpha'), noop('beta'), noop('gamma')],
+    });
+
+    await round('一');
+    change({ disabledTools: ['beta', 'nonexistent'] });
+    await round('二');
+    change({ disabledTools: ['alpha', 'beta', 'gamma'] });
+    await round('三');
+    change({ disabledTools: [] });
+    await round('四');
+
+    const all = model.doStreamCalls[0]!.tools!;
+    expect(namesOf(model, 0)).toEqual(['alpha', 'beta', 'gamma']);
+    expect(model.doStreamCalls[1]!.tools).toEqual([all[0], all[2]]);
+    expect(model.doStreamCalls[2]!.tools).toBeUndefined();
+    expect(model.doStreamCalls[2]!.toolChoice).toEqual({ type: 'auto' });
+    expect(model.doStreamCalls[3]!.tools).toEqual(all);
+  });
+
+  it('回复进行中改了，这一次后面的步仍有；下一次才去掉', async () => {
+    const model = callsWhenOffered('switch_off');
+    const source: ReturnType<typeof setup> = setup({
+      settings: settingsWith(model),
+      definitions: [
+        noop('switch_off', () => {
+          source.change({ disabledTools: ['switch_off'] });
+          return 'ok';
+        }),
+      ],
+    });
+
+    await source.round('一');
+    expect([namesOf(model, 0), namesOf(model, 1)]).toEqual([['switch_off'], ['switch_off']]);
+
+    await source.round('二');
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(model.doStreamCalls[2]!.tools).toBeUndefined();
+  });
+
+  it('历史里以前对它的调用照旧按工具的声明呈现，回复照常完成', async () => {
+    const model = callsWhenOffered('secret');
+    const secret = defineTool({
+      name: 'secret',
+      description: 'secret',
+      input: z.object({}),
+      history: () => '按声明呈现',
+      execute: () => '原来的结果',
+    });
+    const { change, round } = setup({ settings: settingsWith(model), definitions: [secret] });
+
+    await round('一');
+    change({ disabledTools: ['secret'] });
+    const chunks = await round('二');
+
+    expect(errorTextOf(chunks)).toBeUndefined();
+    expect(model.doStreamCalls[2]!.tools).toBeUndefined();
+    expect(toolResultsOf(model, 2)).toEqual({
+      'call-1': { type: 'text', value: '按声明呈现' },
+    });
+  });
+
+  it('摘要请求同样去掉（前缀与回复一致）', async () => {
+    const model = answering('回答', '摘要');
+    const { conversation, change, round } = setup({
+      settings: settingsWith(model),
+      definitions: [noop('alpha'), noop('beta')],
+    });
+
+    await round('一');
+    change({ disabledTools: ['alpha'] });
+    expect(await conversation.compact({ by: { name: 'Alice' } })).toBe('compacted');
+
+    expect(namesOf(model, 1)).toEqual(['beta']);
+    expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'none' });
   });
 });
 

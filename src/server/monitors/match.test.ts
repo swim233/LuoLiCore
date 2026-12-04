@@ -256,6 +256,7 @@ async function setup({
     const tool = tools[name]!;
     const ctx: ToolContext = {
       conversation: { id: conversationId },
+      replyId: 'r1',
       triggers: [trigger],
       abortSignal: new AbortController().signal,
       logger: silentLogger,

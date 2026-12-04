@@ -15,6 +15,8 @@ import { createApp } from './app.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
+import { createMemoryService, type MemoryService } from './memories/service.js';
+import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import type { ServiceLayer } from './services/layer.js';
 import { createLive } from './live.js';
@@ -110,8 +112,9 @@ export function emptyViews() {
  * 接法装上（status 给了就用它代替）。给了 model 时再装上会话管理（回复由「此刻」旁听）、网页会话的
  * 对话接口与任务服务（网页会话的到点入口、取消任务的接口），接法与 main.ts 相同；taskTools 时
  * 任务工具接在 tools 后面。给了 monitors（服务层与 feeds.db）时任务服务带上监听的引擎；服务层里有服务时
- * 任务工具还能建、改监听任务，最后多试跑监听、查动态两个工具。定时器不自己开始（测试里调 tasks.start()）。
- * request 默认带上本机的 Host
+ * 任务工具还能建、改监听任务，最后多试跑监听、查动态两个工具。memoryTools 时记忆的三个工具接在最后（照
+ * 服务的次序）；记忆的服务总是有（经包过的存储），返回的 memories 就是它。定时器不自己开始（测试里调
+ * tasks.start()）。request 默认带上本机的 Host
  */
 export async function testService({
   storage = testStorage(),
@@ -131,6 +134,7 @@ export async function testService({
   author = 'Alice',
   secrets = [],
   taskTools = false,
+  memoryTools = false,
   clock,
   monitors,
   settings,
@@ -160,6 +164,8 @@ export async function testService({
   secrets?: string[];
   /** 装上任务工具（接在 tools 后面） */
   taskTools?: boolean;
+  /** 装上记忆的三个工具（ADR-0019，接在最后） */
+  memoryTools?: boolean;
   /** 任务服务的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
@@ -198,31 +204,32 @@ export async function testService({
     ),
   );
   let tasks: TaskService | undefined;
+  // 记忆的服务要等包过一层的存储建好才有，工具执行时才取（同 main.ts）
+  const memory: { service?: MemoryService } = {};
   // 照服务的装配：服务层里有服务时才能建、试跑监听任务
   const serving = monitors && monitors.layer.services.length > 0 ? monitors.layer : undefined;
-  const installed = taskTools
-    ? [
-        ...tools,
-        ...installTools(
-          [
-            ...createTaskTools(
-              () => tasks!,
-              serving ? { monitors: { services: serving.services } } : {},
-            ),
-            ...(serving
-              ? [
-                  createTryMonitorTool({
-                    layer: serving,
-                    checkConversation: (id) => tasks!.allows(id),
-                  }),
-                  createReadFeedTool({ tasks: () => tasks! }),
-                ]
-              : []),
-          ],
-          {},
-        ).tools,
-      ]
-    : tools;
+  const serviceTools = [
+    ...(taskTools
+      ? [
+          ...createTaskTools(
+            () => tasks!,
+            serving ? { monitors: { services: serving.services } } : {},
+          ),
+          ...(serving
+            ? [
+                createTryMonitorTool({
+                  layer: serving,
+                  checkConversation: (id) => tasks!.allows(id),
+                }),
+                createReadFeedTool({ tasks: () => tasks! }),
+              ]
+            : []),
+        ]
+      : []),
+    ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
+  ];
+  const installed =
+    serviceTools.length > 0 ? [...tools, ...installTools(serviceTools, {}).tools] : tools;
   const summarize = toolSummaries(installed);
   // 要抹掉的秘密：照服务的接法只有一份，设置里的 API key 也记进去
   const secretSet = createSecrets(secrets);
@@ -292,6 +299,8 @@ export async function testService({
   const statusOf = status ?? service.status;
   const relay = relayChanges({ views, events, logger });
   const observed = observeStorage(storage, relay.onChange);
+  const memories = createMemoryService({ storage: observed, logger });
+  memory.service = memories;
   let sessions: Sessions | undefined;
   let chats: Chats | undefined;
   if (model || models) {
@@ -415,6 +424,8 @@ export async function testService({
     sessions,
     chats,
     tasks,
+    /** 记忆的服务（经包过的存储） */
+    memories,
     entries,
     request,
     /** 要抹掉的秘密（和服务里一样只有一份） */

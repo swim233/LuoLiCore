@@ -87,6 +87,7 @@ describe('洛璃服务的配置', () => {
         summaryMaxChars: 1500,
       },
       memory: true,
+      disabledTools: [],
     });
     expect(result.ok && result.config).toEqual({
       dbPath: 'data/luoli.db',
@@ -405,6 +406,20 @@ describe('请求记录', () => {
     expect(requestLogOf(week)?.retentionDays).toBe(7);
     const most = parse({ LUOLI_REQUEST_LOG_DAYS: '36500' });
     expect(requestLogOf(most)?.retentionDays).toBe(36500);
+  });
+
+  it('LUOLI_MEMORY（ADR-0019）：不设、空字符串、on 时打开；off 时关上，交给核心的设置里不带记忆、去掉记忆的三个工具；别的值报错，不回显填的值', () => {
+    for (const value of [undefined, '', 'on', ' on ']) {
+      const result = parse(value === undefined ? {} : { LUOLI_MEMORY: value });
+      expect(coreSettingsOf(result)).toMatchObject({ memory: true, disabledTools: [] });
+    }
+    expect(coreSettingsOf(parse({ LUOLI_MEMORY: 'off' }))).toMatchObject({
+      memory: false,
+      disabledTools: ['add_memory', 'update_memory', 'delete_memory'],
+    });
+    for (const value of ['OFF', 'false', '0', 'yes']) {
+      expect(envProblem({ LUOLI_MEMORY: value })).toBe('LUOLI_MEMORY 仅可为 on 或 off');
+    }
   });
 
   it('LUOLI_REQUEST_LOG=off 时关闭', () => {

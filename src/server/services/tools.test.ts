@@ -42,6 +42,7 @@ function toolsFor(definitions: ServiceDefinition[], env: Record<string, string> 
     return Promise.resolve(
       tool.execute(tool.input.parse(input), {
         conversation: {},
+        replyId: 'r1',
         triggers: [],
         abortSignal: new AbortController().signal,
         logger: silentLogger,

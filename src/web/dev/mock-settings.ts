@@ -15,7 +15,7 @@ import type {
 } from '../../server/types';
 import { devUi } from './demo-state';
 
-/* 模拟的设置（开发模式）：形状和洛璃服务的 GET、PATCH /api/settings 一致（27 项、值和来历、恢复以后是什么、白名单的名称），
+/* 模拟的设置（开发模式）：形状和洛璃服务的 GET、PATCH /api/settings 一致（28 项、值和来历、恢复以后是什么、白名单的名称），
    校验照服务的几条主要规则（必填、范围、唤醒词至少一个、id 是数字、等待合并不能大于最长等待），够演示就行。
    值、地址、id、名称都是假的。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。 */
 
@@ -94,6 +94,7 @@ const DEFS: Def[] = [
   { name: 'LUOLI_COMPRESS_TOKENS', group: 'reply', kind: 'int', default: 300000, min: 1 },
   { name: 'LUOLI_KEEP_MESSAGES', group: 'reply', kind: 'int', default: 20, min: 1 },
   { name: 'LUOLI_SUMMARY_MAX_CHARS', group: 'reply', kind: 'int', default: 1500, min: 1 },
+  { name: 'LUOLI_MEMORY', group: 'reply', kind: 'switch', default: true },
   {
     name: 'LUOLI_TELEGRAM_CHATS',
     group: 'telegram',

@@ -101,6 +101,9 @@ async function setup() {
     tasks: () => {
       throw new Error('装配时不该取任务服务');
     },
+    memories: () => {
+      throw new Error('装配时不该取记忆的服务');
+    },
     env,
     logger,
     report,
@@ -136,7 +139,7 @@ const itemOf = (body: SettingsResponse, name: string): SettingItem =>
   body.items.find((item) => item.name === name)!;
 
 describe('GET /api/settings', () => {
-  it('27 项照表里的次序；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
+  it('28 项照表里的次序；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
     const { get } = await setup();
     const { body } = await get();
 
@@ -277,6 +280,9 @@ describe('GET /api/settings', () => {
         'update_task',
         'try_monitor',
         'read_feed',
+        'add_memory',
+        'update_memory',
+        'delete_memory',
       ].map((name) => ({ name, installed: true })),
     ]);
   });

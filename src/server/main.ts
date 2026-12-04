@@ -22,6 +22,7 @@ import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
+import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPlugins, pluginEnvNames, setupServiceTools } from './plugins.js';
@@ -125,12 +126,14 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
 };
 
 // 工具：插件的工具、读文档与调服务（装上了服务时）、任务工具（ADR-0010）、试跑监听与查动态（装上了
-// 服务时，ADR-0014），按这个顺序。工具有误、监听的元文档有误时退出；缺环境变量的不装，各提示一行。
-// 所有会话共用装上的这一份。任务服务要等包过一层的存储建好才有（见下文），任务工具执行时才取它
+// 服务时，ADR-0014）、记忆的三个工具（ADR-0019），按这个顺序。工具有误、监听的元文档有误时退出；缺环境
+// 变量的不装，各提示一行。所有会话共用装上的这一份；记忆的三个工具每次回复给不给由设置里的开关定（见
+// conversationSource）。任务服务、记忆的服务要等包过一层的存储建好才有（见下文），工具执行时才取它
 const installed = setupServiceTools({
   tools: pluginSetup.tools,
   services: services.layer,
   tasks: () => taskService,
+  memories: () => memoryService,
   env: process.env,
   logger,
   report: (line) => console.error(line),
@@ -280,6 +283,9 @@ const taskService = createTaskService({
       relay?.onChange({ type: 'task', conversationId: task.conversationId, taskId: task.id }),
   },
 });
+
+// 记忆（ADR-0019）：洛璃的三个工具（以后还有面板的接口）都经过它，规矩（上限、重复、留底）在它里面
+const memoryService = createMemoryService({ storage: observed, logger });
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
 // 一次摘要开始时取当时的一份，分段的四项用到时现取（ADR-0016）。模型对象按地址、key、模型缓存，变了才

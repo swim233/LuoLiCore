@@ -159,6 +159,8 @@ export const settingDefinitions = [
     default: segmentDefaults.summaryMaxChars,
     min: 1,
   },
+  // 记忆（ADR-0019）：关着时回复的请求末尾不带记忆，也不给记忆的三个工具；已有的记忆留着
+  { name: 'LUOLI_MEMORY', group: 'reply', kind: 'switch', default: conversationDefaults.memory },
   // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
   { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },
   { name: 'LUOLI_TELEGRAM_USERS', group: 'telegram', kind: 'ids', default: [] },
