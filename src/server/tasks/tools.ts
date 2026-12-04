@@ -28,6 +28,7 @@ import {
   maxActionChars,
   maxActiveTasks,
   personOf,
+  typedTaskRef,
   type Created,
   type TaskService,
 } from './service.js';
@@ -70,9 +71,12 @@ const refOnlyForTools =
 
 /**
  * 界面摘要从结果里认任务的编号：新的（#a3f9c2）和换成随机编号之前的（t7）都认，历史里旧的结果照样
- * 出得来
+ * 出得来。摘要里不写编号（ADR-0019：面板上工具那一行前面是显示名，编号只给模型用），只用它认结果
  */
 const resultRef = String.raw`(#[0-9a-f]{6}|t\d+)`;
+
+/** 结果里的下次触发（历史里旧的结果是「下次到点」）：取「11-21 08:30」 */
+const resultDue = /下次(?:到点|触发)：\d{4}-(\d{2}-\d{2} \d{2}:\d{2})/;
 
 const createDescription = [
   '此工具用于创建任务：到触发的时间，你会在这个会话里收到一条 <event type="task">，照它去做。有人让你到时候提醒、到时候做某件事、每天几点做什么时使用此工具。',
@@ -152,16 +156,15 @@ function createTaskTool(
     : createDescription;
   return defineTool({
     name: 'create_task',
+    title: '创建任务',
     description,
     input: (monitors ? createMonitorInput : createInput) as typeof createMonitorInput,
     history: 'full',
+    // 时间和任务内容（有结果时时间取结果里的下次触发）；不写编号
     summary: ({ input, output }) => {
-      const text = typeof output === 'string' ? output : '';
-      // 历史里的结果有改文案之前的说法（已建、下次到点），新旧都认
-      const ref = new RegExp(`已(?:创)?建(?:监视|监听)?任务 ${resultRef}`).exec(text)?.[1];
-      const due = /下次(?:到点|触发)：\d{4}-(\d{2}-\d{2} \d{2}:\d{2})/.exec(text)?.[1];
+      const due = typeof output === 'string' ? resultDue.exec(output)?.[1] : undefined;
       const timing = input.kind === 'monitor' ? monitorTiming(input.monitor, titles) : undefined;
-      return [ref, due ?? timing ?? timingOf(input), input.action].filter(Boolean).join(' · ');
+      return [due ?? timing ?? timingOf(input), input.action].filter(Boolean).join(' · ');
     },
     async execute(input: CreateInput, ctx) {
       const result = await service().create({
@@ -248,14 +251,16 @@ function monitorTiming(monitor: unknown, titles: ServiceTitles): string {
 function listTasksTool(service: () => Service, titles: ServiceTitles): ToolDefinition {
   return defineTool({
     name: 'list_tasks',
+    title: '列出任务',
     description: [
       '此工具用于列出此会话进行中的任务：任务的编号、任务内容、周期、下次触发的时间、创建人。有人问起有哪些任务，或者需要取消、修改任务但不知道编号时使用此工具。',
       refOnlyForTools,
     ].join('\n'),
     input: z.object({}),
     history: 'full',
+    // 还没有结果、出错时没有摘要（原来写的「列出任务」和显示名说的是同一句话）
     summary: ({ output }) => {
-      if (typeof output !== 'string') return '列出任务';
+      if (typeof output !== 'string') return undefined;
       const count = /有 (\d+) 个/.exec(output)?.[1];
       return count === undefined ? '没有任务' : `${count} 个任务`;
     },
@@ -277,19 +282,22 @@ function listTasksTool(service: () => Service, titles: ServiceTitles): ToolDefin
 function cancelTaskTool(service: () => Service): ToolDefinition {
   return defineTool({
     name: 'cancel_task',
+    title: '取消任务',
     description: [
       '此工具用于取消此会话中一个进行中的任务，取消后不再触发。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
       refOnlyForTools,
     ].join('\n'),
     input: z.object({ task: z.string().describe('任务的编号，如 #a3f9c2') }),
     history: 'full',
+    // 有结果时是任务内容；还没有结果、出错时不知道任务内容，写她填的编号
     summary: ({ input, output }) => {
-      // 历史里有改文案之前的说法（已取消 t1：…）和换成随机编号之前的编号，新旧都认
+      // 历史里有改文案之前的说法（已取消 t1：…）和换成随机编号之前的编号，新旧都认。
+      // 结果只有这一句，任务内容里可能有换行（摘要会把换行压成空格），所以取到末尾
       const done =
         typeof output === 'string'
-          ? new RegExp(`^已取消(?:任务)? ${resultRef}：(.*)$`).exec(output)
+          ? new RegExp(`^已取消(?:任务)? ${resultRef}：(.*)$`, 's').exec(output)
           : null;
-      return done ? `取消 ${done[1]} · ${done[2]}` : `取消 ${input.task}`;
+      return done ? done[2] : typedTaskRef(input.task);
     },
     async execute({ task }, ctx) {
       const result = await service().cancelIn(ctx.conversation.id, task);
@@ -355,21 +363,27 @@ function updateTaskTool(
     : updateDescription;
   return defineTool({
     name: 'update_task',
+    title: '修改任务',
     description,
     input: (monitors ? updateMonitorInput : updateInput) as typeof updateMonitorInput,
     history: 'full',
+    // 时间和任务内容（有结果时取结果里的下次触发和任务内容，还没有结果、出错时取她填的）；不写编号。
+    // 两样都没有（只改了监听的描述、截止日期）时写编号
     summary: ({ input, output }) => {
       const text = typeof output === 'string' ? output : '';
-      // 历史里的结果有改文案之前的说法（已改任务、下次到点、做什么）和换成随机编号之前的编号，新旧都认
-      const ref = new RegExp(`^已(?:修)?改任务 ${resultRef}。`).exec(text)?.[1];
+      // 历史里的结果有改文案之前的说法（已改任务、下次到点、做什么）和换成随机编号之前的编号，新旧都认。
+      // 监听任务的结果开头可能多一行说明（服务返回的数据），第一行也可能是「…，但有 N 个警告：」
+      const ref = new RegExp(`^已(?:修)?改任务 ${resultRef}[。，]`, 'm').exec(text)?.[1];
       if (ref === undefined) {
         const { kind } = input;
         const timing = kind === undefined ? undefined : timingOf({ ...input, kind });
-        return [`改 ${input.task}`, timing, input.action?.trim()].filter(Boolean).join(' · ');
+        return (
+          [timing, input.action?.trim()].filter(Boolean).join(' · ') || typedTaskRef(input.task)
+        );
       }
-      const due = /下次(?:到点|触发)：\d{4}-(\d{2}-\d{2} \d{2}:\d{2})/.exec(text)?.[1];
+      const due = resultDue.exec(text)?.[1];
       const action = /^(?:做什么|任务内容)：(.*)$/m.exec(text)?.[1];
-      return [`改 ${ref}`, due, action].filter(Boolean).join(' · ');
+      return [due, action].filter(Boolean).join(' · ') || ref;
     },
     async execute(input: UpdateInput, ctx) {
       const result = await service().update({

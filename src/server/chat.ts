@@ -135,7 +135,7 @@ type ChatState = { running?: Running; pending?: Pending; commands?: Command[] };
  *   照常补、流没人接，全是它这个客户端的就取消）。
  * 回复的流由这里读完（不看对面读没读）：对面断开时中止这次回复，接着读到结尾，核心照常收尾、
  * 把中止的回复写进历史；服务退出时进行中的回复被中止，对面收到的是 abort 段，不是连接断了。
- * 转发时每个工具段之前加上它的界面摘要（data-tool-summary），错误文字抹掉秘密（redact）
+ * 转发时每个工具段之前加上它的界面摘要和显示名（data-tool-summary），错误文字抹掉秘密（redact）
  */
 export function createChats({
   sessions,
@@ -875,7 +875,8 @@ function queueEnd(reason: ChatData['queue-end']['reason']): ChatChunk {
 /**
  * 转发一次回复的流时逐段加工（一次回复一份，记着这次的工具调用）：
  * - 工具的 tool-input-available、tool-output-available、tool-output-error 之前，先写一段
- *   data-tool-summary（调用时按参数，完成时按参数与结果，出错时按参数）；没有摘要时不写；
+ *   data-tool-summary：摘要（调用时按参数，完成时按参数与结果，出错时按参数）和显示名（ADR-0019）；
+ *   两样都没有时不写，只有显示名、没有摘要时也写；
  * - error 段与工具出错的 errorText 抹掉秘密
  */
 export function relayChunks(
@@ -883,13 +884,31 @@ export function relayChunks(
   redact: (text: string) => string,
 ): (chunk: MessageChunk) => ChatChunk[] {
   const calls = new Map<string, { name: string; input?: unknown }>();
-  const summary = (toolCallId: string, text: string | undefined): ChatChunk[] =>
-    text === undefined
+  const summary = (
+    toolCallId: string,
+    { text, title }: { text?: string; title?: string } = {},
+  ): ChatChunk[] =>
+    text === undefined && title === undefined
       ? []
-      : [{ type: 'data-tool-summary', data: { toolCallId, summary: text }, transient: true }];
+      : [
+          {
+            type: 'data-tool-summary',
+            data: {
+              toolCallId,
+              ...(text === undefined ? {} : { summary: text }),
+              ...(title === undefined ? {} : { title }),
+            },
+            transient: true,
+          },
+        ];
   const summarizeCall = (toolCallId: string, output?: unknown) => {
     const call = calls.get(toolCallId);
-    return call && summarize(call.name, call.input, output);
+    return (
+      call && {
+        text: summarize(call.name, call.input, output),
+        title: summarize.title(call.name),
+      }
+    );
   };
   return (chunk) => {
     switch (chunk.type) {

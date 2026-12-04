@@ -382,13 +382,13 @@ describe('试跑的工具', () => {
     expect(server.requests).toEqual([]);
   });
 
-  it('界面摘要：「试跑 · 服务的名称 · 接口的名称」；认不出的照原样写', async () => {
+  it('界面摘要（ADR-0019）：「服务的名称 · 接口的名称」，前面不写「测试」；认不出的照原样写；都没有时为空', async () => {
     const { layer } = await serving('[]');
     const { tool } = tryTool(layer);
     const summary = (monitor: Record<string, unknown>) =>
       (tool as ToolDefinition).summary!({ input: { monitor } });
-    expect(summary(description)).toBe('测试 · 示例服务 · 搜索');
-    expect(summary({ ...description, service: 'nope', endpoint: 'x' })).toBe('测试 · nope · x');
-    expect(summary({})).toBe('测试');
+    expect(summary(description)).toBe('示例服务 · 搜索');
+    expect(summary({ ...description, service: 'nope', endpoint: 'x' })).toBe('nope · x');
+    expect(summary({})).toBe('');
   });
 });

@@ -66,7 +66,7 @@ export function createLive({
   delayMs?: number;
   /** 抹掉错误说明里的 key、token */
   redact?: (text: string) => string;
-  /** 工具调用给界面看的一句话（见 tool-summary.ts）；不给时都没有 */
+  /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
   summarize?: Summarize;
 }) {
   // 按会话 id：每个会话同一时间最多一个进行中的回复（含等待合并的）
@@ -103,6 +103,7 @@ export function createLive({
       at,
       state: reply.state,
       ...(reply.state === 'tool' && reply.toolName ? { toolName: reply.toolName } : {}),
+      ...(reply.state === 'tool' && reply.toolTitle ? { toolTitle: reply.toolTitle } : {}),
     };
   }
 
@@ -197,10 +198,14 @@ export function createLive({
       return reply;
     }
 
+    /** 改这次回复的状态；调用工具时记下工具名和它的显示名（有的话，ADR-0019），别的状态去掉这两项 */
     function setState(current: LiveReply, state: LiveState, toolName?: string): void {
       current.state = state;
+      const title = state === 'tool' && toolName ? summarize.title(toolName) : undefined;
       if (state === 'tool' && toolName) current.toolName = toolName;
       else delete current.toolName;
+      if (title !== undefined) current.toolTitle = title;
+      else delete current.toolTitle;
     }
 
     /** 工具结束之后：还有别的工具在跑就仍是调用工具（显示最近开始的那个），否则回到思考中 */
@@ -288,6 +293,7 @@ export function createLive({
       const known = tools.get(callId);
       if (known?.part !== undefined) return known.part;
       const summary = summarize(name, input);
+      const title = summarize.title(name);
       const part: LiveTool = {
         type: 'tool',
         step,
@@ -295,6 +301,7 @@ export function createLive({
         name,
         input: brief(json(input)),
         startedAt: iso(),
+        ...(title !== undefined ? { title } : {}),
         ...(summary !== undefined ? { summary } : {}),
       };
       const index = current.parts.push(part) - 1;
@@ -308,6 +315,7 @@ export function createLive({
         callId,
         name,
         input: part.input,
+        ...(title !== undefined ? { title } : {}),
         ...(summary !== undefined ? { summary } : {}),
       });
       return index;
@@ -348,6 +356,7 @@ export function createLive({
         ok: part.ok,
         ...(part.error !== undefined ? { error: part.error } : {}),
         ...(part.images ? { images: part.images } : {}),
+        ...(part.title !== undefined ? { title: part.title } : {}),
         ...(part.summary !== undefined ? { summary: part.summary } : {}),
       });
     }

@@ -1,0 +1,23 @@
+/* 开发模式的模拟数据用的工具显示名（ADR-0019）。正式的显示名写在核心服务各工具的定义里（defineTool 的 title），
+   经接口和实时事件给面板；面板不认识工具，这一份只给模拟的服务用，照那边抄。 */
+
+export const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
+  fetch: '抓取网页',
+  read_docs: '读取文档',
+  call_service: '调用服务',
+  create_task: '创建任务',
+  list_tasks: '列出任务',
+  cancel_task: '取消任务',
+  update_task: '修改任务',
+  try_monitor: '测试监听',
+  read_feed: '查看动态',
+  add_memory: '新增记忆',
+  update_memory: '更新记忆',
+  delete_memory: '删除记忆',
+};
+
+/** 模拟的工具的显示名；表里没有的（模拟一个删掉了的工具）没有 */
+export const mockTitleOf = (name: string): { title?: string } => {
+  const title = MOCK_TOOL_TITLES[name];
+  return title === undefined ? {} : { title };
+};

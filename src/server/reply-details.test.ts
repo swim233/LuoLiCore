@@ -397,6 +397,272 @@ describe('工具耗时：从工具调用表对上消息里的工具调用', () =
   });
 });
 
+describe('工具的显示名（ADR-0019）：和摘要走同样的三条路', () => {
+  it('对话接口的流（只有显示名、没有摘要时也写那一段）、实时事件和现场、数据接口都带；已经不在装上的工具里的没有', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const titled = installTools(
+      [
+        defineTool({
+          name: 'titled',
+          title: '看一眼',
+          description: '看一个网址',
+          input: z.object({ url: z.string() }),
+          summary: ({ input }) => input.url,
+          execute: async () => {
+            await gate;
+            return '标题';
+          },
+        }),
+        defineTool({
+          name: 'named_only',
+          title: ' 只有\n显示名 ',
+          description: '只有显示名',
+          input: z.object({}),
+          execute: () => 'ok',
+        }),
+        defineTool({
+          name: 'bare',
+          description: '什么都没写',
+          input: z.object({}),
+          execute: () => 'ok',
+        }),
+        defineTool({
+          name: 'blank',
+          title: '   ',
+          description: '显示名是空白',
+          input: z.object({}),
+          execute: () => 'ok',
+        }),
+      ],
+      {},
+    ).tools;
+    const model = scripted(
+      [
+        ...call('titled', { url: 'https://a.test' }, 'c1'),
+        ...call('named_only', {}, 'c2'),
+        ...call('bare', {}, 'c3'),
+        ...call('blank', {}, 'c4'),
+        finish('tool-calls'),
+      ],
+      [
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: '好了' },
+        { type: 'text-end', id: 't' },
+        finish('stop'),
+      ],
+    );
+    const service = await testService({ model, tools: titled });
+    cleanups.push(() => service.sessions!.close(0, 200));
+    const lives: LiveEvent[] = [];
+    const sse = (await service.request('/api/events')).body!.getReader();
+    cleanups.push(() => sse.cancel());
+    void (async () => {
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (let read = await sse.read(); !read.done; read = await sse.read()) {
+        buffer += decoder.decode(read.value, { stream: true });
+        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
+          const lines = buffer.slice(0, at).split('\n');
+          buffer = buffer.slice(at + 2);
+          if (lines.includes('event: live')) {
+            const data = lines.find((line) => line.startsWith('data: '))!.slice(6);
+            lives.push(JSON.parse(data) as LiveEvent);
+          }
+        }
+      }
+    })().catch(() => {});
+
+    const response = await service.request('/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ platform: 'cli', author: 'Bob', text: '看看' }),
+    });
+    const body = response.text();
+    // 现场：工具还在跑时，进行中的回复里这个调用带着显示名
+    const deadline = Date.now() + 3000;
+    const liveTool = () =>
+      service.live
+        .snapshot()
+        .replies.flatMap((reply) => reply.parts)
+        .find((part) => part.type === 'tool' && part.callId === 'c1');
+    while (!liveTool() && Date.now() < deadline) await sleep(5);
+    expect(liveTool()).toMatchObject({
+      name: 'titled',
+      title: '看一眼',
+      summary: 'https://a.test',
+    });
+    release();
+
+    // 对话接口的流：显示名和摘要都有、只有显示名的都写；两样都没有的不写
+    const chunks = (await body)
+      .split('\n\n')
+      .flatMap((line) =>
+        line.startsWith('data: {') ? [JSON.parse(line.slice(6)) as ChatChunk] : [],
+      );
+    const segments = (id: string) =>
+      chunks.flatMap((chunk) =>
+        chunk.type === 'data-tool-summary' && chunk.data.toolCallId === id ? [chunk.data] : [],
+      );
+    expect(segments('c1')).toEqual([
+      { toolCallId: 'c1', summary: 'https://a.test', title: '看一眼' },
+      { toolCallId: 'c1', summary: 'https://a.test', title: '看一眼' },
+    ]);
+    expect(segments('c2')).toEqual([
+      { toolCallId: 'c2', title: '只有 显示名' },
+      { toolCallId: 'c2', title: '只有 显示名' },
+    ]);
+    expect(segments('c3')).toEqual([]);
+    expect(segments('c4')).toEqual([]);
+
+    // 实时事件：开始、结束都带
+    while (!lives.some((event) => event.type === 'end') && Date.now() < deadline) await sleep(5);
+    const toolEvents = (callId: string) =>
+      lives.flatMap((event) =>
+        (event.type === 'tool-start' || event.type === 'tool-end') && event.callId === callId
+          ? [[event.type, event.title] as const]
+          : [],
+      );
+    expect(toolEvents('c1')).toEqual([
+      ['tool-start', '看一眼'],
+      ['tool-end', '看一眼'],
+    ]);
+    expect(toolEvents('c2')).toEqual([
+      ['tool-start', '只有 显示名'],
+      ['tool-end', '只有 显示名'],
+    ]);
+    expect(toolEvents('c3')).toEqual([
+      ['tool-start', undefined],
+      ['tool-end', undefined],
+    ]);
+    expect(toolEvents('c4')).toEqual([
+      ['tool-start', undefined],
+      ['tool-end', undefined],
+    ]);
+
+    // 数据接口
+    const id = response.headers.get('x-conversation-id')!;
+    const messagesOf = async (from: typeof service) =>
+      (
+        (await (await from.request(`/api/conversations/${id}/messages`)).json()) as MessagesResponse
+      ).messages.at(-1)!.tools;
+    const tools = await messagesOf(service);
+    expect(tools.c1).toMatchObject({ title: '看一眼', summary: 'https://a.test' });
+    expect(tools.c2).toMatchObject({ title: '只有 显示名' });
+    expect(tools.c2).not.toHaveProperty('summary');
+    expect(tools.c3).not.toHaveProperty('title');
+    expect(tools.c4).not.toHaveProperty('title');
+
+    // 清单里已经没有的工具（以前有过、现在删了）：没有显示名，也没有摘要
+    const later = await testService({ storage: service.storage });
+    const gone = await messagesOf(later);
+    expect(gone.c1).not.toHaveProperty('title');
+    expect(gone.c1).not.toHaveProperty('summary');
+  });
+});
+
+describe('「此刻」的状态里调用的工具：工具名和显示名（ADR-0019）', () => {
+  it('现场和带状态的实时事件里，调用工具时带显示名（toolTitle）；没有显示名的工具不带', async () => {
+    const gates = { titled: Promise.withResolvers<void>(), bare: Promise.withResolvers<void>() };
+    const waiting = installTools(
+      [
+        defineTool({
+          name: 'titled',
+          title: '看一眼',
+          description: '有显示名',
+          input: z.object({}),
+          execute: async () => {
+            await gates.titled.promise;
+            return 'ok';
+          },
+        }),
+        defineTool({
+          name: 'bare',
+          description: '没有显示名',
+          input: z.object({}),
+          execute: async () => {
+            await gates.bare.promise;
+            return 'ok';
+          },
+        }),
+      ],
+      {},
+    ).tools;
+    const model = scripted(
+      [...call('titled', {}, 'c1'), finish('tool-calls')],
+      [...call('bare', {}, 'c2'), finish('tool-calls')],
+      [
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: '好了' },
+        { type: 'text-end', id: 't' },
+        finish('stop'),
+      ],
+    );
+    const service = await testService({ model, tools: waiting });
+    cleanups.push(() => service.sessions!.close(0, 200));
+    const lives: LiveEvent[] = [];
+    const sse = (await service.request('/api/events')).body!.getReader();
+    cleanups.push(() => sse.cancel());
+    void (async () => {
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (let read = await sse.read(); !read.done; read = await sse.read()) {
+        buffer += decoder.decode(read.value, { stream: true });
+        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
+          const lines = buffer.slice(0, at).split('\n');
+          buffer = buffer.slice(at + 2);
+          if (lines.includes('event: live')) {
+            const data = lines.find((line) => line.startsWith('data: '))!.slice(6);
+            lives.push(JSON.parse(data) as LiveEvent);
+          }
+        }
+      }
+    })().catch(() => {});
+
+    const response = await service.request('/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ platform: 'cli', author: 'Bob', text: '看看' }),
+    });
+    const body = response.text();
+    const deadline = Date.now() + 3000;
+    const stateNow = () => {
+      const reply = service.live.snapshot().replies[0];
+      return reply && { state: reply.state, toolName: reply.toolName, toolTitle: reply.toolTitle };
+    };
+    const waitFor = async (toolName: string) => {
+      while (stateNow()?.toolName !== toolName && Date.now() < deadline) await sleep(5);
+    };
+    // 现场：有显示名的工具在跑时带 toolTitle
+    await waitFor('titled');
+    expect(stateNow()).toEqual({ state: 'tool', toolName: 'titled', toolTitle: '看一眼' });
+    gates.titled.resolve();
+    // 没有显示名的工具在跑时只有 toolName
+    await waitFor('bare');
+    expect(stateNow()).toEqual({ state: 'tool', toolName: 'bare', toolTitle: undefined });
+    gates.bare.resolve();
+    await body;
+
+    // 实时事件：各工具开始的那一个事件带的状态
+    while (!lives.some((event) => event.type === 'end') && Date.now() < deadline) await sleep(5);
+    const started = (callId: string) => {
+      const event = lives.find(
+        (item) => item.type === 'tool-start' && item.callId === callId,
+      ) as LiveEvent & { state: string; toolName?: string; toolTitle?: string };
+      return { state: event.state, toolName: event.toolName, toolTitle: event.toolTitle };
+    };
+    expect(started('c1')).toEqual({ state: 'tool', toolName: 'titled', toolTitle: '看一眼' });
+    expect(started('c2')).toEqual({ state: 'tool', toolName: 'bare', toolTitle: undefined });
+    // 不在调用工具时两项都没有
+    for (const event of lives) {
+      if ('state' in event && event.state !== 'tool') {
+        expect(event).not.toHaveProperty('toolName');
+        expect(event).not.toHaveProperty('toolTitle');
+      }
+    }
+  });
+});
+
 describe('工具给界面看的摘要', () => {
   it('没写、出错、返回空的都当作没写；带图片的结果给文字部分；换行压成空格，太长截断', () => {
     const summarize = toolSummaries(
@@ -430,5 +696,23 @@ describe('工具给界面看的摘要', () => {
     expect(long.endsWith('…')).toBe(true);
     // 参数不是它要的形状，摘要函数抛错：当作没写
     expect(summarize('echo', undefined)).toBeUndefined();
+  });
+
+  it('显示名：换行压成空格、去掉首尾空白；空白的、没写的、不在装上的工具里的都没有', () => {
+    const named = (name: string, title?: string) =>
+      defineTool({ name, title, description: name, input: z.object({}), execute: () => 'ok' });
+    const summarize = toolSummaries(
+      installTools(
+        [named('a', '  抓取\n\t网页 '), named('b', ' \n '), named('c'), named('d', '读取文档')],
+        {},
+      ).tools,
+    );
+    expect(['a', 'b', 'c', 'd', 'gone'].map((name) => summarize.title(name))).toEqual([
+      '抓取 网页',
+      undefined,
+      undefined,
+      '读取文档',
+      undefined,
+    ]);
   });
 });

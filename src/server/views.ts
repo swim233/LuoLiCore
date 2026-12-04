@@ -64,7 +64,7 @@ export function createViews({
   storage: Storage;
   fileStore: FileStore;
   webState: WebState;
-  /** 工具调用给界面看的一句话（见 tool-summary.ts）；不给时都没有 */
+  /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
   summarize?: Summarize;
   /** 「今天」按这个时区算，默认服务器的时区 */
   timeZone?: string;
@@ -379,7 +379,7 @@ function preview(last: NonNullable<ConversationOverview['last']>): MessagePrevie
 }
 
 /**
- * 工具结果的文字太长时截短；记下每个结果原来的长度、给界面看的一句话（用截短之前的结果）、
+ * 工具结果的文字太长时截短；记下每个结果原来的长度、显示名、给界面看的一句话（用截短之前的结果）、
  * 耗时（durations，按调用 id）。不是对象的段、形状不对的字段原样放过
  */
 function trimTools(
@@ -396,8 +396,10 @@ function trimTools(
     const name = toolNameOf(part);
     const extra = (output?: unknown) => {
       const summary = summarize(name, part.input, output);
+      const title = summarize.title(name);
       const durationMs = durations.get(id);
       return {
+        ...(title !== undefined ? { title } : {}),
         ...(summary !== undefined ? { summary } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
       };

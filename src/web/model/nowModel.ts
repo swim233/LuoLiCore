@@ -29,7 +29,7 @@ export interface Line {
   replyId?: string;
   /** luoli、think、tool：这一行是回复里的第几段（服务事件里的 part）。重新生成时按它去掉作废的行 */
   part?: number;
-  /** tool：工具名，和参数的前一截 */
+  /** tool：显示的名字（服务给的显示名，没有时是工具名，ADR-0019），和参数的前一截 */
   toolName?: string;
   label?: string;
   done?: boolean;
@@ -141,7 +141,7 @@ function linesFromRow(row: MsgRow): Line[] {
         id: uid('l'),
         kind: 'tool',
         at,
-        toolName: toolName(p),
+        toolName: row.tools[p.toolCallId]?.title ?? toolName(p),
         label: row.tools[p.toolCallId]?.summary ?? argsLine((p as { input?: unknown }).input),
         done: true,
         ok: p.state !== 'output-error',
@@ -365,10 +365,13 @@ bus.on('reply:thinkEnd', ({ convId, sec, text }) => {
   emit('update', convId, s.think);
   s.think = null;
 });
-bus.on('tool:start', ({ convId, name, label, part, at, callId }) => {
+bus.on('tool:start', ({ convId, name, title, label, part, at, callId }) => {
   const s = get(convId) || ensure(convId);
   endCur(s);
-  s.tools.set(callId, push(s, { kind: 'tool', toolName: name, label, part, done: false, at }));
+  s.tools.set(
+    callId,
+    push(s, { kind: 'tool', toolName: title ?? name, label, part, done: false, at }),
+  );
 });
 bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary }) => {
   const s = get(convId),

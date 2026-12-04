@@ -1078,6 +1078,27 @@ export function parseOldTaskRef(ref: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
+/**
+ * 别人填的任务编号写成给人看的样子（界面摘要用）：新编号是 #a3f9c2，旧编号是 t7；认不出（或不是字符串）时
+ * 为 undefined
+ */
+export function shownTaskRef(text: unknown): string | undefined {
+  if (typeof text !== 'string') return undefined;
+  const ref = parseRef(text);
+  if (ref !== undefined) return formatRef(ref);
+  const id = parseOldTaskRef(text);
+  return id === undefined ? undefined : `t${id}`;
+}
+
+/**
+ * 她填的任务编号（还没有结果、出错时的界面摘要用）：认得出的整理成给人看的样子（见 shownTaskRef），认不出的
+ * 照她填的字（去掉首尾空白）；是空的、不是字符串时为 undefined
+ */
+export function typedTaskRef(text: unknown): string | undefined {
+  if (typeof text !== 'string') return undefined;
+  return shownTaskRef(text) ?? (text.trim() || undefined);
+}
+
 /** 发言人：名字，有 uid 时加上 */
 export function personOf(author: Trigger['author']): string {
   return author.id === undefined ? author.name : `${author.name}（uid ${author.id}）`;

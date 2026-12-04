@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { defineTool, formatRef, ToolError, type ToolDefinition } from '../../core/index.js';
+import {
+  defineTool,
+  formatRef,
+  parseRef,
+  ToolError,
+  type ToolDefinition,
+} from '../../core/index.js';
 import { memoryLimits, memoryToolNames } from './rules.js';
 import type { MemoryProblem, MemoryService } from './service.js';
 
@@ -77,6 +83,7 @@ export function createMemoryTools(
 
   const add = defineTool({
     name: addName,
+    title: '新增记忆',
     description: addDescription,
     input: z.object({
       content: z.string().describe(`记忆的内容：能单独看懂的一句话，最多 ${maxChars} 字`),
@@ -94,6 +101,7 @@ export function createMemoryTools(
 
   const update = defineTool({
     name: updateName,
+    title: '更新记忆',
     description: updateDescription,
     input: z.object({
       memory: z.string().describe('要更新的记忆的编号，如 #a3f9c2'),
@@ -114,6 +122,7 @@ export function createMemoryTools(
 
   const remove = defineTool({
     name: deleteName,
+    title: '删除记忆',
     description: deleteDescription,
     input: z.object({
       memories: z
@@ -123,9 +132,18 @@ export function createMemoryTools(
     }),
     history: 'full',
     // 被删的第一条的内容，删了几条时后面加「等 N 条」（从结果里读）；还没有结果、出错时是她填的编号
+    // （认得出的整理成 #a3f9c2，认不出的照她填的），用顿号连；空的、全是空白的项去掉，都去掉了就没有摘要
     summary: ({ input, output }) => {
       const done = typeof output === 'string' ? deletedHead.exec(output) : null;
-      if (!done) return input.memories.join('、');
+      if (!done) {
+        const shown = input.memories
+          .map((text) => {
+            const ref = parseRef(text);
+            return ref === undefined ? text.trim() : formatRef(ref);
+          })
+          .filter((text) => text !== '');
+        return shown.length > 0 ? shown.join('、') : undefined;
+      }
       const count = Number(done[1]);
       return count > 1 ? `${done[2]}等 ${count} 条` : done[2];
     },

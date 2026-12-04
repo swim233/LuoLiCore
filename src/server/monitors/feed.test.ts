@@ -248,20 +248,28 @@ describe('查动态的工具', () => {
     }
 
     const summary = (task: unknown, output?: string) => tool.summary!({ input: { task }, output });
-    // 还没有结果：照她填的写，新编号写成 # 加 6 位小写，旧编号写成 t 加 id
-    expect(summary('#a3f9c2')).toBe('条目 · #a3f9c2');
-    expect(summary(' A3F9C2 ')).toBe('条目 · #a3f9c2');
-    expect(summary('t7')).toBe('条目 · t7');
-    expect(summary(' T7 ')).toBe('条目 · t7');
-    expect(summary('7')).toBe('条目 · t7');
-    expect(summary('第七个')).toBe('条目');
+    // 只写编号（ADR-0019：前面不写「条目」，显示名「查看动态」已经说了）。
+    // 还没有结果：照她填的写，新编号写成 # 加 6 位小写，旧编号写成 t 加 id；认不出的照她填的字
+    // （去掉首尾空白，同取消任务），是空的没有摘要
+    expect(summary('#a3f9c2')).toBe('#a3f9c2');
+    expect(summary(' A3F9C2 ')).toBe('#a3f9c2');
+    expect(summary('t7')).toBe('t7');
+    expect(summary(' T7 ')).toBe('t7');
+    expect(summary('7')).toBe('t7');
+    expect(summary(' 第七个 ')).toBe('第七个');
+    expect(summary('  ')).toBeUndefined();
     // 有结果时用结果里的编号：旧编号查到的任务结果里是新编号；历史里旧的结果是 t7
     expect(summary('t7', '监听任务 #a3f9c2 已保存 3 条。以下为最新的 3 条，由新到旧。')).toBe(
-      '条目 · #a3f9c2',
+      '#a3f9c2',
     );
-    expect(summary('7', '监听任务 t7 已保存 3 条。以下为最新的 3 条，由新到旧。')).toBe(
-      '条目 · t7',
-    );
+    expect(summary('7', '监听任务 t7 已保存 3 条。以下为最新的 3 条，由新到旧。')).toBe('t7');
+    // 现在的结果开头多一行说明（服务返回的数据），照样取到
+    expect(
+      summary(
+        't7',
+        `${resultNotice}\n监听任务 #a3f9c2 已保存 3 条。以下 3 条符合监听范围，由新到旧。`,
+      ),
+    ).toBe('#a3f9c2');
   });
 
   it('由新到旧，创建时已有的条目也在；没写 where 时全都给；不发请求', async () => {

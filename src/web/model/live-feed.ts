@@ -88,6 +88,7 @@ function handle(ev: LiveEvent) {
         replyId,
         callId: ev.callId,
         name: ev.name,
+        title: ev.title,
         label: ev.summary ?? argsLine(ev.input),
         summary: ev.summary,
         part: ev.part,
@@ -151,9 +152,15 @@ function handle(ev: LiveEvent) {
       return;
     }
   }
-  // 状态：以服务给的为准（工具结束后还有别的工具在跑时仍是 tool，等等）
+  // 状态：以服务给的为准（工具结束后还有别的工具在跑时仍是 tool，等等）。
+  // 调用工具时显示的名字：有显示名（ADR-0019）就用它，没有时是工具名
   if ('state' in ev)
-    bus.emit('reply:state', { convId, replyId: ev.replyId, state: ev.state, tool: ev.toolName });
+    bus.emit('reply:state', {
+      convId,
+      replyId: ev.replyId,
+      state: ev.state,
+      tool: ev.toolTitle ?? ev.toolName,
+    });
 }
 
 /** 收到一个 live 事件 */
@@ -190,6 +197,7 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
       replyId,
       callId: part.callId,
       name: part.name,
+      title: part.title,
       label: part.summary ?? argsLine(part.input),
       summary: part.summary,
       part: index,
@@ -241,7 +249,12 @@ function applySnapshot(live: Hello['live']) {
           at: ms(r.retry.at),
         });
       if (r.again) bus.emit('reply:queued', { convId, queuedFrom: r.queuedFrom });
-      bus.emit('reply:state', { convId, replyId: r.replyId, state: r.state, tool: r.toolName });
+      bus.emit('reply:state', {
+        convId,
+        replyId: r.replyId,
+        state: r.state,
+        tool: r.toolTitle ?? r.toolName,
+      });
     }
   });
 }

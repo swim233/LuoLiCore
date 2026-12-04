@@ -14,7 +14,7 @@ import { discardMarker } from '../monitors/rules.js';
 import { readSettingsFile } from '../settings/file.js';
 import type { SessionReplyOptions } from '../sessions.js';
 import { recordingLogger, testService, testStorage } from '../test-kit.js';
-import type { SettingsResponse } from '../types.js';
+import type { MessagesResponse, SettingsResponse } from '../types.js';
 import { memoryLimits, memoryToolNames } from './rules.js';
 import { createMemoryService } from './service.js';
 import { createMemoryTools } from './tools.js';
@@ -738,6 +738,14 @@ describe('总开关 LUOLI_MEMORY', () => {
     expect(prompt).toContain('已新增记忆 #b00001。');
     const history = await (await service.storage.openConversation(conversationId)).list();
     expect(history.at(-1)?.role).toBe('assistant');
+    // 面板的数据接口：这次回复不带的工具在历史里的调用，照样按装上的工具给显示名和摘要（ADR-0019）
+    const { messages } = (await (
+      await service.request(`/api/conversations/${conversationId}/messages`)
+    ).json()) as MessagesResponse;
+    const tools = messages.flatMap((message) => Object.values(message.tools));
+    expect(tools).toContainEqual(
+      expect.objectContaining({ title: '新增记忆', summary: '小明喜欢猫' }),
+    );
   });
 });
 
@@ -813,5 +821,9 @@ describe('界面摘要', () => {
       }),
     ).toBe('一');
     expect(deleteTool!.summary!({ input })).toBe('#b00003、#b00001');
+    // 她填的编号整理成给人看的样子（认不出的照她填的）
+    expect(deleteTool!.summary!({ input: { memories: [' B00003 ', '那条'] } })).toBe(
+      '#b00003、那条',
+    );
   });
 });

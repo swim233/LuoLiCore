@@ -16,6 +16,7 @@ import { WEB_AUTHOR } from './demo-state';
 import { mockLive } from './mock-live';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
 import { imgPart, toolSummary } from './seed';
+import { mockTitleOf } from './tool-titles';
 
 /* 模拟的对话接口（开发模式用）：在浏览器里照洛璃服务的 POST /api/chat、POST /api/chat/:id/abort、POST /api/files 做一遍，
    所以开发模式里网页对话走的是和正式构建同一份代码（chatCore.ts、useChat），只是 transport 换成这里。
@@ -377,7 +378,13 @@ async function runReply(convId: string, sink: Sink, again = false, tasks?: LiveT
     if (t.fail) {
       w({ type: 'tool-output-error', toolCallId: callId, errorText: t.fail });
       const ms = mockLive.toolEnd(convId, callId, { ok: false, error: t.fail, summary: t.url });
-      tools[callId] = { chars: t.fail.length, truncated: false, durationMs: ms };
+      tools[callId] = {
+        chars: t.fail.length,
+        truncated: false,
+        ...mockTitleOf('fetch'),
+        summary: t.url,
+        durationMs: ms,
+      };
       parts.push({
         type: 'tool-fetch',
         toolCallId: callId,
@@ -412,7 +419,13 @@ async function runReply(convId: string, sink: Sink, again = false, tasks?: LiveT
         images: t.image ? [svgImage(t.image)] : undefined,
         summary,
       });
-      tools[callId] = { chars: t.chars, truncated: t.chars > 2000, summary, durationMs: ms };
+      tools[callId] = {
+        chars: t.chars,
+        truncated: t.chars > 2000,
+        ...mockTitleOf('fetch'),
+        summary,
+        durationMs: ms,
+      };
       parts.push({
         type: 'tool-fetch',
         toolCallId: callId,

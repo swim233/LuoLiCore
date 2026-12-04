@@ -264,6 +264,11 @@ async function setup({
     };
     return (await tool.execute(tool.input.parse(input), ctx)) as string;
   }
+  /** 工具的界面摘要（ADR-0019），照服务装配的那一份 */
+  function summary(name: string, input: unknown, output?: unknown): string | undefined {
+    const tool = tools[name]!;
+    return tool.summary!({ input: tool.input.parse(input), output });
+  }
   async function refused(name: string, input: unknown, conversationId: string): Promise<string> {
     try {
       await run(name, input, conversationId);
@@ -305,6 +310,7 @@ async function setup({
     clock,
     model,
     run,
+    summary,
     refused,
     advance,
     messages,
@@ -929,6 +935,20 @@ describe('修改条件成立的任务', () => {
       '已重新判断条件：',
       '条件当前不成立（2 条中 0 条符合）；之后变为成立时触发。',
     ]);
+  });
+
+  it('修改任务的界面摘要（ADR-0019）：条件当前成立、结果开头多一行说明时照样是任务内容', async () => {
+    const s = await setup();
+    s.feed.bodies.sh = forecast(0.3, 6);
+    const { id } = await s.watch();
+    const input = {
+      task: '#a00001',
+      monitor: { where: { field: 'precip', op: 'gte', value: 5 } },
+    };
+
+    const output = await s.run('update_task', input, id);
+    expect(output.split('\n').slice(0, 2)).toEqual([resultNotice, '已修改任务 #a00001。']);
+    expect(s.summary('update_task', input, output)).toBe(action);
   });
 
   it('new 改成 match：不把 key 填成 null 时被拦下；填了以后重新查、以前的动态留着、不再往里存；match 改回 new 要填 key，照换来源处理', async () => {

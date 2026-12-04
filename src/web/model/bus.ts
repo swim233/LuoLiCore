@@ -18,7 +18,7 @@ import type { LiveState, LiveTask } from '../../server/types';
      reply:think    {convId, replyId, part?, at?}  开始一段思考
      reply:thinkEnd {convId, replyId, sec, text}   这段思考结束
      reply:delta    {convId, replyId, text, part?, at?}  输出片段（part：第几段，换了一段就是新的一行）
-     tool:start     {convId, replyId, callId, name, label?, summary?, part?, at?}
+     tool:start     {convId, replyId, callId, name, title?, label?, summary?, part?, at?}  title：工具的显示名（没有时界面显示 name）
      tool:end       {convId, replyId, callId, ok, ms, error?, images?, summary?}
      reply:retry    {convId, replyId, attempt, max, status?, phase?}
      reply:reset    {convId, replyId, keep}      流中途出错、重新生成：parts 只留前 keep 段，后面的行作废
@@ -70,6 +70,8 @@ export interface BusEvents {
     replyId: string;
     callId: string;
     name: string;
+    /** 工具的显示名（服务给的，ADR-0019）；没写显示名的工具没有，界面显示 name */
+    title?: string;
     label?: string;
     summary?: string;
     part?: number;

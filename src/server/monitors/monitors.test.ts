@@ -236,6 +236,11 @@ async function setup({
     };
     return (await tool.execute(tool.input.parse(input), ctx)) as string;
   }
+  /** 工具的界面摘要（ADR-0019），照服务装配的那一份 */
+  function summary(name: string, input: unknown, output?: unknown): string | undefined {
+    const tool = tools[name]!;
+    return tool.summary!({ input: tool.input.parse(input), output });
+  }
   async function refused(...args: Parameters<typeof run>): Promise<string> {
     try {
       await run(...args);
@@ -278,6 +283,7 @@ async function setup({
     clock,
     model,
     run,
+    summary,
     refused,
     advance,
     messages,
@@ -440,6 +446,20 @@ describe('建监听任务', () => {
         '当前已有 1 条，视为已存在，不会触发；之后出现新条目时才触发。',
       ].join('\n'),
     );
+  });
+
+  it('修改任务的界面摘要（ADR-0019）：结果开头是说明、第一行是「…，但有 N 个警告：」时照样是任务内容', async () => {
+    const s = await setup();
+    s.feed.raw = JSON.stringify({ metadata: { tag: 'x' }, hours: [item('h0')] });
+    const { id } = await s.watch({ items: 'hourly', mode: 'record' });
+    const input = { task: '#a00001', monitor: { items: 'daily' } };
+
+    const updated = await s.run('update_task', input, id);
+    expect(updated.split('\n').slice(0, 2)).toEqual([
+      resultNotice,
+      '已修改任务 #a00001，但有 1 个警告：',
+    ]);
+    expect(s.summary('update_task', input, updated)).toBe('有新的就说一声');
   });
 
   it('描述不对、查不通：不建，说明哪一步；查不通时已经花了一次请求', async () => {

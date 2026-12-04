@@ -468,15 +468,23 @@ describe('任务工具', () => {
     expect(cancelled).not.toHaveProperty('nextDueAt');
   });
 
-  it('界面摘要：建任务的是「#a3f9c2 · 11-10 09:00 · 做什么」，列出、取消的照这个意思；历史里旧的结果（t1）照样认得出', async () => {
+  it('界面摘要（ADR-0019）：建任务的是「11-10 09:00 · 做什么」，不写编号；列出、取消的照这个意思；历史里旧的结果（t1、已建、到点）照样认得出', async () => {
     const { tools, tasks } = await setup();
     const input = { action: '提醒交周报', kind: 'once', at: '2026-11-10 09:00' };
     const created = '已创建任务 #a3f9c2。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性';
     const summary = (name: keyof typeof tools, args: unknown, output?: unknown) =>
       tools[name].summary!({ input: tools[name].input.parse(args), output });
 
+    // 创建：时间和任务内容，有结果时时间取结果里的下次触发
     expect(summary('create_task', input)).toBe('11-10 09:00 · 提醒交周报');
-    expect(summary('create_task', input, created)).toBe('#a3f9c2 · 11-10 09:00 · 提醒交周报');
+    expect(summary('create_task', input, created)).toBe('11-10 09:00 · 提醒交周报');
+    expect(
+      summary(
+        'create_task',
+        { action: '提醒交周报', kind: 'once', at: '2026-11-10 08:00' },
+        '已创建任务 #a3f9c2。\n下次触发：2026-11-10 08:30（周二）\n周期：一次性',
+      ),
+    ).toBe('11-10 08:30 · 提醒交周报');
     // 换成随机编号之前的结果
     expect(
       summary(
@@ -484,20 +492,23 @@ describe('任务工具', () => {
         input,
         '已创建任务 t1。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性',
       ),
-    ).toBe('t1 · 11-10 09:00 · 提醒交周报');
+    ).toBe('11-10 09:00 · 提醒交周报');
     expect(summary('create_task', { action: '说天气', kind: 'daily', time: '08:00' })).toBe(
       '每天 08:00 · 说天气',
     );
-    expect(summary('list_tasks', {})).toBe('列出任务');
+    // 列出：还没有结果、出错时没有摘要（「列出任务」和显示名重复）
+    expect(summary('list_tasks', {})).toBeUndefined();
     expect(summary('list_tasks', {}, '此会话有 3 个进行中的任务：\n- …')).toBe('3 个任务');
     expect(summary('list_tasks', {}, '此会话没有进行中的任务')).toBe('没有任务');
-    expect(summary('cancel_task', { task: '#a3f9c2' })).toBe('取消 #a3f9c2');
+    // 取消：有结果时是任务内容；还没有结果、出错时是她填的编号，整理成给人看的样子
     expect(summary('cancel_task', { task: 'a3f9c2' }, '已取消任务 #a3f9c2：提醒交周报')).toBe(
-      '取消 #a3f9c2 · 提醒交周报',
+      '提醒交周报',
     );
-    expect(summary('cancel_task', { task: 't1' }, '已取消任务 t1：提醒交周报')).toBe(
-      '取消 t1 · 提醒交周报',
-    );
+    expect(summary('cancel_task', { task: 't1' }, '已取消任务 t1：提醒交周报')).toBe('提醒交周报');
+    expect(summary('cancel_task', { task: '#a3f9c2' })).toBe('#a3f9c2');
+    expect(summary('cancel_task', { task: ' A3F9C2 ' })).toBe('#a3f9c2');
+    expect(summary('cancel_task', { task: 'T7' })).toBe('t7');
+    expect(summary('cancel_task', { task: ' 提醒的那个 ' })).toBe('提醒的那个');
 
     // 历史里改文案之前的结果照样认得出
     expect(
@@ -506,8 +517,8 @@ describe('任务工具', () => {
         input,
         '已建任务 t1。\n下次到点：2026-11-10 09:00（周二）\n周期：一次性',
       ),
-    ).toBe('t1 · 11-10 09:00 · 提醒交周报');
-    // 装上了服务时（监听任务的参数）
+    ).toBe('11-10 09:00 · 提醒交周报');
+    // 装上了服务时（监听任务的参数）：「监听 · 服务 · 接口 · 任务内容」，前面不写编号
     const withMonitors = createTaskTools(() => tasks, { monitors: { services: [] } }).find(
       ({ name }) => name === 'create_task',
     )!;
@@ -525,20 +536,19 @@ describe('任务工具', () => {
         mode: 'reply',
       },
     });
-    for (const [output, ref] of [
-      ['已创建监听任务 #0b71de。\n任务内容：…', '#0b71de'],
-      ['已创建监听任务 #0b71de，但有 1 个警告：\n- …', '#0b71de'],
-      ['已创建监听任务 t2。\n任务内容：…', 't2'],
-      ['已建监视任务 t2。\n做什么：…', 't2'],
+    for (const output of [
+      undefined,
+      '已创建监听任务 #0b71de。\n任务内容：…',
+      '已创建监听任务 #0b71de，但有 1 个警告：\n- …',
+      '已创建监听任务 t2。\n任务内容：…',
+      '已建监视任务 t2。\n做什么：…',
     ]) {
       expect(withMonitors.summary!({ input: monitorInput, output })).toBe(
-        `${ref} · 监听 · demo · search · 有新的预警就说一声`,
+        '监听 · demo · search · 有新的预警就说一声',
       );
     }
     expect(summary('list_tasks', {}, '这个会话有 2 个进行中的任务：\n- …')).toBe('2 个任务');
-    expect(summary('cancel_task', { task: 't1' }, '已取消 t1：提醒交周报')).toBe(
-      '取消 t1 · 提醒交周报',
-    );
+    expect(summary('cancel_task', { task: 't1' }, '已取消 t1：提醒交周报')).toBe('提醒交周报');
   });
 
   it('CLI 会话：四个工具都回「CLI 会话不能创建任务」', async () => {
@@ -981,31 +991,42 @@ describe('改任务', () => {
     ]);
   });
 
-  it('界面摘要：「改 #a3f9c2 · 11-10 09:00 · 做什么」；还没有结果时照参数写；历史里旧的结果（t1）照样认得出', async () => {
+  it('界面摘要（ADR-0019）：「11-10 09:00 · 做什么」，不写编号；还没有结果时照参数写，参数里两样都没有时写编号；历史里旧的结果（t1）照样认得出', async () => {
     const { tools } = await setup();
     const summary = (args: unknown, output?: unknown) =>
       tools.update_task.summary!({ input: tools.update_task.input.parse(args), output });
     const done =
       '已修改任务 #a3f9c2。\n任务内容：提醒交月报\n下次触发：2026-11-10 09:00（周二）\n周期：一次性';
 
-    expect(summary({ task: '#a3f9c2', action: '提醒交月报' })).toBe('改 #a3f9c2 · 提醒交月报');
-    expect(summary({ task: '#a3f9c2', kind: 'daily', time: '08:00' })).toBe(
-      '改 #a3f9c2 · 每天 08:00',
+    expect(summary({ task: '#a3f9c2', action: '提醒交月报' })).toBe('提醒交月报');
+    expect(summary({ task: '#a3f9c2', kind: 'daily', time: '08:00' })).toBe('每天 08:00');
+    expect(summary({ task: '#a3f9c2', kind: 'daily', time: '09:00', action: '说天气' })).toBe(
+      '每天 09:00 · 说天气',
     );
+    // 参数里既没有时间也没有任务内容（只改监听的描述、截止日期）：写她填的编号，整理成给人看的样子
+    expect(summary({ task: ' A3F9C2 ', until: '2026-12-31' })).toBe('#a3f9c2');
+    expect(summary({ task: 't1', until: '2026-12-31' })).toBe('t1');
     expect(summary({ task: 'A3F9C2', kind: 'once', at: '2026-11-10 09:00' }, done)).toBe(
-      '改 #a3f9c2 · 11-10 09:00 · 提醒交月报',
+      '11-10 09:00 · 提醒交月报',
     );
+    // 监听任务的结果没有下次触发
+    expect(
+      summary(
+        { task: '#0b71de', action: '有新的预警就说一声' },
+        '已修改任务 #0b71de。\n任务内容：有新的预警就说一声\n监听对象：…',
+      ),
+    ).toBe('有新的预警就说一声');
     // 换成随机编号之前的结果
     const before =
       '已修改任务 t1。\n任务内容：提醒交月报\n下次触发：2026-11-10 09:00（周二）\n周期：一次性';
     expect(summary({ task: 't1', kind: 'once', at: '2026-11-10 09:00' }, before)).toBe(
-      '改 t1 · 11-10 09:00 · 提醒交月报',
+      '11-10 09:00 · 提醒交月报',
     );
     // 历史里改文案之前的结果照样认得出
     const old =
       '已改任务 t1。\n做什么：提醒交月报\n下次到点：2026-11-10 09:00（周二）\n周期：一次性';
     expect(summary({ task: 't1', kind: 'once', at: '2026-11-10 09:00' }, old)).toBe(
-      '改 t1 · 11-10 09:00 · 提醒交月报',
+      '11-10 09:00 · 提醒交月报',
     );
   });
 });
@@ -1648,10 +1669,14 @@ describe('到点进网页会话', () => {
       source: { author: { name: 'Carol' }, messageId: message!.id },
     });
     expect(promptOf(model, 1)).toContain('已创建任务 #a00001');
-    // 流里给界面看的摘要
+    // 流里给界面看的摘要和显示名（ADR-0019：摘要不写编号）
     expect(sent.chunks).toContainEqual({
       type: 'data-tool-summary',
-      data: { toolCallId: 'call-create_task', summary: '#a00001 · 11-09 21:32 · 提醒我喝水' },
+      data: {
+        toolCallId: 'call-create_task',
+        summary: '11-09 21:32 · 提醒我喝水',
+        title: '创建任务',
+      },
       transient: true,
     });
   });

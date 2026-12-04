@@ -9,7 +9,8 @@ import type { MsgRow } from './types';
    两个来源：历史消息（服务给的整条消息，时间线、对话都用）和自己这个标签页里正在逐字出的回复（useChat 的消息，
    流里没有思考用了几秒、工具的摘要与耗时、工具结果里图片的地址，这些取自 replyInfo.ts 记下的服务的实时事件）。
    回复写入历史后，同一条消息改用历史里的数据，两边是同一种块。
-   工具那一行写的话（块里的 label）在这里算好：工具给界面看的一句话，没有就是参数的前一截（argsLine）。 */
+   工具那一行写的话（块里的 label）在这里算好：工具给界面看的一句话，没有就是参数的前一截（argsLine）。
+   工具那一行前面的名字（块里的 name）是服务给的显示名（ADR-0019，如「抓取网页」），没有时是工具名。 */
 
 /** 思考用了几秒：毫秒四舍五入，至少 1 秒 */
 export const secOf = (ms: number | null | undefined) =>
@@ -38,7 +39,7 @@ export function partsOfRow(row: MsgRow): ChatPart[] {
       const errorText = err ? ((p as { errorText?: string }).errorText ?? '') : undefined;
       out.push({
         kind: 'tool',
-        name: toolName(p),
+        name: info?.title ?? toolName(p),
         state: err ? 'error' : done ? 'ok' : 'running',
         input: (p as { input?: unknown }).input,
         label: info?.summary ?? argsLine((p as { input?: unknown }).input),
@@ -83,7 +84,7 @@ export function partsOfChat(m: ChatMessage, info: ReplyEntry | undefined): ChatP
       const o = done ? toolOutput(t.output) : null;
       out.push({
         kind: 'tool',
-        name: getToolName(p as never),
+        name: live?.title ?? getToolName(p as never),
         state: err ? 'error' : done ? 'ok' : 'running',
         input: t.input,
         label: live?.summary ?? argsLine(t.input),

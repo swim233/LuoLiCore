@@ -1,14 +1,8 @@
 import { z } from 'zod';
-import {
-  defineTool,
-  formatRef,
-  parseRef,
-  ToolError,
-  type ToolDefinition,
-} from '../../core/index.js';
+import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js';
 import type { ServiceLayer } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
-import { parseOldTaskRef, type TaskService } from '../tasks/service.js';
+import { typedTaskRef, type TaskService } from '../tasks/service.js';
 import { triggerOf, type MonitorPurpose } from './describe.js';
 import { defaultFeedItems, maxFeedItems, type FeedLimits } from './feed.js';
 import { itemText, titleOf } from './format.js';
@@ -94,6 +88,7 @@ export function createTryMonitorTool({
 }): ToolDefinition {
   return defineTool({
     name: 'try_monitor',
+    title: '测试监听',
     description: tryDescription,
     input: z.object({ monitor: monitorInput('try') }),
     timeoutMs: 30_000,
@@ -104,7 +99,8 @@ export function createTryMonitorTool({
       };
       const info = layer.services.find(({ name }) => name === service);
       const endpointTitle = info?.endpoints.find(({ id }) => id === endpoint)?.title ?? endpoint;
-      return ['测试', info?.title ?? service, endpointTitle].filter(Boolean).join(' · ');
+      // 服务和接口的名称；前面不写「测试」（显示名已经说了）
+      return [info?.title ?? service, endpointTitle].filter(Boolean).join(' · ');
     },
     async execute({ monitor }, ctx) {
       const rejected = await checkConversation(ctx.conversation.id);
@@ -224,6 +220,7 @@ export function createReadFeedTool({
 }): ToolDefinition {
   return defineTool({
     name: 'read_feed',
+    title: '查看动态',
     description: readFeedDescription,
     input: z.object({
       task: z.string().describe('监听任务的编号，如 #a3f9c2'),
@@ -243,14 +240,10 @@ export function createReadFeedTool({
     }),
     summary: ({ input, output }) => {
       // 有结果时取结果里的编号（「监听任务 #a3f9c2 …」，历史里旧的结果是 t7）；还没有结果时照她填的写
+      // 只写编号（前面不写「条目」）；还没有结果、出错时照她填的写（认不出的照原样，同取消任务）
       const shown =
         typeof output === 'string' ? /监听任务 (#[0-9a-f]{6}|t\d+)/.exec(output)?.[1] : undefined;
-      if (shown !== undefined) return `条目 · ${shown}`;
-      if (typeof input.task !== 'string') return '条目';
-      const ref = parseRef(input.task);
-      if (ref !== undefined) return `条目 · ${formatRef(ref)}`;
-      const id = parseOldTaskRef(input.task);
-      return id === undefined ? '条目' : `条目 · t${id}`;
+      return shown ?? typedTaskRef(input.task);
     },
     async execute({ task, limit, before }, ctx) {
       const result = await tasks().readFeed(ctx.conversation.id, task, {

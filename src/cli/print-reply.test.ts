@@ -235,6 +235,37 @@ describe('CLI 打印工具调用：服务给的摘要', () => {
       '[err]工具出错 fetch 抓取失败：HTTP 404\n',
     ]);
   });
+
+  it('显示名（ADR-0019）只给面板：工具行仍写英文的工具名；只有显示名、没有摘要的一段照没有摘要处理', async () => {
+    Object.defineProperty(process.stderr, 'columns', { value: 120, configurable: true });
+    const titled = (toolCallId: string, data: { summary?: string; title: string }): ChatChunk => ({
+      type: 'data-tool-summary',
+      data: { toolCallId, ...data },
+      transient: true,
+    });
+    await printReply(
+      streamOf([
+        titled('c1', { summary: '提醒小明交周报', title: '取消任务' }),
+        { type: 'tool-input-available', toolCallId: 'c1', toolName: 'cancel_task', input: {} },
+        titled('c1', { summary: '提醒小明交周报', title: '取消任务' }),
+        { type: 'tool-output-available', toolCallId: 'c1', output: '已取消任务 #a3f9c2：…' },
+        // 前一段有摘要、紧接着的一段只有显示名：不沿用前一段的摘要
+        titled('c2', { summary: '看过', title: '列出任务' }),
+        titled('c2', { title: '列出任务' }),
+        { type: 'tool-input-available', toolCallId: 'c2', toolName: 'list_tasks', input: {} },
+        titled('c2', { title: '列出任务' }),
+        { type: 'tool-output-available', toolCallId: 'c2', output: '此会话没有进行中的任务' },
+        { type: 'finish' },
+      ]),
+    );
+
+    expect(output).toEqual([
+      '[err]调用工具 cancel_task 提醒小明交周报\n',
+      '[err]工具结果 cancel_task 提醒小明交周报\n',
+      '[err]调用工具 list_tasks {}\n',
+      '[err]工具结果 list_tasks 此会话没有进行中的任务\n',
+    ]);
+  });
 });
 
 describe('CLI 读服务的流：结果', () => {

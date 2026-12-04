@@ -49,6 +49,7 @@ function readDocsTool(
   ].join('\n');
   return defineTool({
     name: 'read_docs',
+    title: '读取文档',
     description,
     input: z.object({
       doc: z
@@ -106,6 +107,7 @@ function callServiceTool(layer: ServiceLayer): ToolDefinition {
   ].join('\n');
   return defineTool({
     name: 'call_service',
+    title: '调用服务',
     description,
     input: z.object({
       service: z.string().describe('服务名，见工具说明里的「当前可用服务」'),

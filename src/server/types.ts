@@ -209,6 +209,11 @@ export type ToolResultInfo = {
   /** 接口里截短了 */
   truncated: boolean;
   /**
+   * 工具的显示名（工具定义里的 title，如 fetch 为「抓取网页」，ADR-0019）：界面显示它代替工具名。
+   * 工具没写显示名、已经不在装上的工具里时没有，界面照旧显示工具名
+   */
+  title?: string;
+  /**
    * 给界面看的一句话（工具定义里的摘要，如 fetch 为「网址 · 页面标题」）；工具没写摘要、摘要出错时
    * 没有，界面显示工具名加参数的前一截
    */
@@ -298,6 +303,11 @@ export type LiveReply = {
   /** state 为 tool 时：最近开始、还没结束的那个工具的名字 */
   toolName?: string;
   /**
+   * state 为 tool、那个工具有显示名时：它的显示名（见 ToolResultInfo.title，ADR-0019）；规矩同 toolName。
+   * 面板显示这个状态时有显示名就用它，没有时用 toolName
+   */
+  toolTitle?: string;
+  /**
    * Telegram：被触发、进入等待合并的时间，ISO。网页、CLI 的回复没有；state 为 waiting 却没有它的，
    * 是上一次回复刚结束、Telegram 还在发最后几条时又被触发，等着「再回复一次」开始
    */
@@ -380,6 +390,8 @@ export type LiveTool = {
   error?: string;
   /** 结果里的图片（取图片的地址与宽高）；没有图片时没有 */
   images?: ImageInfo[];
+  /** 工具的显示名（见 ToolResultInfo.title）；没写显示名的工具没有 */
+  title?: string;
   /**
    * 给界面看的一句话（见 ToolResultInfo.summary）：开始时按参数给（还没有结果），结束时按参数
    * 和结果重新给；没写摘要的工具没有
@@ -424,8 +436,10 @@ type LiveBase = {
   at: string;
 };
 
-/** 回复还在进行的事件带上这次回复此刻的状态（这个事件之后的），与现场里的 state、toolName 相同 */
-type LiveProgress = LiveBase & { state: LiveState; toolName?: string };
+/**
+ * 回复还在进行的事件带上这次回复此刻的状态（这个事件之后的），与现场里的 state、toolName、toolTitle 相同
+ */
+type LiveProgress = LiveBase & { state: LiveState; toolName?: string; toolTitle?: string };
 
 /**
  * 「此刻」的实时事件（SSE 的 live 事件），按 type 区分。同一个回复的事件按流里的顺序推；
@@ -472,6 +486,8 @@ export type LiveEvent =
       callId: string;
       name: string;
       input: string;
+      /** 工具的显示名（见 ToolResultInfo.title）；没写显示名的工具没有 */
+      title?: string;
       /** 给界面看的一句话（按参数，还没有结果）；没写摘要的工具没有 */
       summary?: string;
     })
@@ -484,6 +500,8 @@ export type LiveEvent =
       ok: boolean;
       error?: string;
       images?: ImageInfo[];
+      /** 工具的显示名（见 ToolResultInfo.title）；没写显示名的工具没有 */
+      title?: string;
       /** 给界面看的一句话（按参数和结果）；没写摘要的工具没有 */
       summary?: string;
     })
@@ -594,11 +612,12 @@ export type ChatData = MessageData & {
    */
   'queue-end': { reason: 'merged' | 'answered' | 'cancelled' };
   /**
-   * 工具调用给界面看的一句话（工具定义里的摘要，算法同「此刻」）：写在这个调用的
-   * tool-input-available、tool-output-available、tool-output-error 各段之前，紧挨着它，
-   * 只管紧接着的那一段（调用时按参数，完成时按参数与结果，出错时按参数）。没有摘要时不写
+   * 工具调用给人看的两样（算法同「此刻」）：写在这个调用的 tool-input-available、tool-output-available、
+   * tool-output-error 各段之前，紧挨着它，只管紧接着的那一段。summary 是工具定义里的摘要（调用时按参数，
+   * 完成时按参数与结果，出错时按参数），没有摘要时没有；title 是工具的显示名（ADR-0019），没写显示名的
+   * 工具没有。两样都没有时不写这一段
    */
-  'tool-summary': { toolCallId: string; summary: string };
+  'tool-summary': { toolCallId: string; summary?: string; title?: string };
 };
 
 /** 对话的流里的消息与段（网页的 useChat 用这个类型） */

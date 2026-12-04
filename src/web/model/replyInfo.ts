@@ -4,11 +4,13 @@ import type { ImageInfo } from './types';
 /* 每个会话里进行中的回复的详情，从总线事件（live-feed.ts 由服务的 live 事件转来）里记下来：
    - 有没有进行中的回复（包括等着补的那次）：对话部件的「中止」按钮、发送按钮的状态看它，几个标签页一致；
    - 排队：网页会话生成中又发了消息，排队的消息从第几条起（queuedFrom），对话里这些消息标「排队中」；
-   - 思考用了几秒、工具的一句话摘要与耗时、工具结果里的图片：服务端打的时间和算出的摘要。
+   - 思考用了几秒、工具的显示名、一句话摘要与耗时、工具结果里的图片：服务端打的时间和算出的摘要。
      自己这个标签页里正在逐字出的那条回复，对话里的气泡用它们（流里没有这些）；回复写入历史后，气泡改用历史消息里的同样的数据。
    回复结束后详情留着，到这个会话的下一次回复开始才清掉。 */
 export interface ToolLive {
   part?: number;
+  /** 工具的显示名（没写显示名的工具没有，气泡里显示工具名） */
+  title?: string;
   summary?: string;
   ms?: number;
   ok?: boolean;
@@ -68,9 +70,9 @@ bus.on('reply:thinkEnd', ({ convId, sec }) => {
   open.sec = sec;
   changed(convId);
 });
-bus.on('tool:start', ({ convId, callId, summary, part }) => {
+bus.on('tool:start', ({ convId, callId, title, summary, part }) => {
   const e = touch(convId);
-  e.tools.set(callId, { part, summary });
+  e.tools.set(callId, { part, title, summary });
   changed(convId);
 });
 bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary }) => {

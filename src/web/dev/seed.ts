@@ -21,6 +21,7 @@ import {
   watchView,
 } from './mock-monitor';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
+import { mockTitleOf } from './tool-titles';
 
 export const PEOPLE: Record<string, string> = {
   1001: '小明',
@@ -100,7 +101,13 @@ export function toolPart(callId: string, t: ToolSpec) {
   const durationMs = t.ms || 800;
   if (t.ok === false) {
     const errorText = '抓取失败：HTTP 404';
-    tools[callId] = { chars: errorText.length, truncated: false, durationMs };
+    tools[callId] = {
+      chars: errorText.length,
+      truncated: false,
+      ...mockTitleOf('fetch'),
+      summary: t.url,
+      durationMs,
+    };
     return {
       part: {
         type: 'tool-fetch',
@@ -132,7 +139,13 @@ export function toolPart(callId: string, t: ToolSpec) {
     };
     images[t.image.url] = svgImage(t.image);
   }
-  tools[callId] = { chars: full, truncated: full > 2000, summary: toolSummary(t), durationMs };
+  tools[callId] = {
+    chars: full,
+    truncated: full > 2000,
+    ...mockTitleOf('fetch'),
+    summary: toolSummary(t),
+    durationMs,
+  };
   return {
     part: {
       type: 'tool-fetch',
@@ -145,12 +158,42 @@ export function toolPart(callId: string, t: ToolSpec) {
     tools,
   };
 }
+/** 别的工具的一次调用（演示记忆等工具）：参数、结果的文字、核心服务给的摘要 */
+export interface CallSpec {
+  name: string;
+  input: Record<string, unknown>;
+  output: string;
+  summary?: string;
+  ms?: number;
+}
+/** 别的工具的一次成功的调用：真实的 part，加结果长度、显示名、摘要、耗时 */
+export function callPart(callId: string, c: CallSpec) {
+  const info: ToolResultInfo = {
+    chars: c.output.length,
+    truncated: false,
+    ...mockTitleOf(c.name),
+    ...(c.summary ? { summary: c.summary } : {}),
+    durationMs: c.ms ?? 12,
+  };
+  return {
+    part: {
+      type: `tool-${c.name}`,
+      toolCallId: callId,
+      state: 'output-available',
+      input: c.input,
+      output: c.output,
+    } as Part,
+    info,
+  };
+}
 /** fetch 给界面看的一句话：网址加页面标题（演示数据里标题就是 summary 的开头一段） */
 export const toolSummary = (t: { url: string; summary: string }) =>
   t.summary ? `${t.url} · ${t.summary}` : t.url;
 export interface AOpts {
   think?: [string, number];
   tool?: ToolSpec;
+  /** fetch 之后再调的工具（演示记忆等工具），按先后 */
+  calls?: CallSpec[];
   usage?: [number, number, number];
   failed?: boolean;
   aborted?: boolean;
@@ -165,6 +208,12 @@ export function A(convId: string, text: string, at: number, o: AOpts = {}) {
     parts.push(t.part);
     images = t.images;
     tools = t.tools;
+  }
+  for (const c of o.calls ?? []) {
+    const callId = uid('call');
+    const built = callPart(callId, c);
+    parts.push(built.part);
+    tools = { ...tools, [callId]: built.info };
   }
   if (text) parts.push({ type: 'text', text });
   const meta: NewMessage['meta'] = {};
@@ -182,8 +231,8 @@ export function A(convId: string, text: string, at: number, o: AOpts = {}) {
     input_tokens: o.usage ? o.usage[0] : 1500,
     cache_read_tokens: o.usage ? o.usage[1] : 0,
     output_tokens: o.usage ? o.usage[2] : 30,
-    steps: o.tool ? 2 : 1,
-    tool_calls: o.tool ? 1 : 0,
+    steps: o.tool || o.calls?.length ? 2 : 1,
+    tool_calls: (o.tool ? 1 : 0) + (o.calls?.length ?? 0),
     error: o.failed ? 'APICallError 429' : null,
   });
   return row;
@@ -465,10 +514,32 @@ function seedNormal() {
         ms: 640,
         chars: 920,
       },
+      // 记忆的工具（ADR-0019）：面板上工具那一行是显示名「新增记忆」加内容
+      calls: [
+        {
+          name: 'add_memory',
+          input: { content: '读书会下次线下聚会定在周六下午 3 点，老地方咖啡馆' },
+          output: '已新增记忆 #3e1a9c。',
+          summary: '读书会下次线下聚会定在周六下午 3 点，老地方咖啡馆',
+        },
+      ],
       usage: [2810, 2304, 70],
     },
   );
   U(book, 1003, '好，周六见', now - 2 * HOUR);
+  U(book, 1002, '@洛璃 之前说的线上讨论和共享书单都不搞了，那两条不用记了', now - 115 * MIN);
+  A(book, '好的，那两条已经删掉啦～ 周六线下见！', now - 114 * MIN, {
+    calls: [
+      {
+        name: 'delete_memory',
+        input: { memories: ['#7b20f4', '#c91d05'] },
+        output:
+          '已删除 2 条记忆：\n- #7b20f4：读书会每周日晚上 9 点线上讨论\n- #c91d05：书单放在共享文档里',
+        summary: '读书会每周日晚上 9 点线上讨论等 2 条',
+      },
+    ],
+    usage: [2930, 2560, 38],
+  });
   server.addEvent(book, tBring, 'task', now - 100 * MIN);
   A(
     book,
@@ -553,9 +624,7 @@ function seedNormal() {
   );
   A(
     book,
-    '我盯着北京天气预警的那个任务已经查不到半天了，说是今天的请求次数用完了。可以请人看看服务的配置，或者把这个任务取消（t' +
-      wBad.id +
-      '）～',
+    '我盯着北京天气预警的那个任务已经查不到半天了，说是今天的请求次数用完了。可以请人看看服务的配置，或者把这个任务取消～',
     now - 20 * MIN + 18e3,
     { usage: [2480, 1792, 74] },
   );

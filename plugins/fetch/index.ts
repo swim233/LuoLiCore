@@ -71,6 +71,7 @@ export function createFetchTool({
   let shared = requester;
   return defineTool({
     name: 'fetch',
+    title: '抓取网页',
     description,
     input,
     timeoutMs: 30_000,

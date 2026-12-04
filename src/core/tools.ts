@@ -61,6 +61,8 @@ export type ToolDefinition = {
   readonly env: readonly string[];
   readonly timeoutMs?: number;
   readonly history?: ToolHistory;
+  /** 给人看的显示名，见 defineTool。核心只把它带在定义上，不发给模型 */
+  readonly title?: string;
   /** 给界面看的一句话摘要，见 defineTool。核心只把它带在定义上，不调用 */
   readonly summary?: ToolSummary;
   readonly execute: (input: unknown, ctx: ToolContext) => unknown;
@@ -91,6 +93,12 @@ export function defineTool<SCHEMA extends z.ZodType, OUTPUT, ENV extends string 
   name: string;
   /** 给模型看的说明：做什么、什么时候用 */
   description: string;
+  /**
+   * 给人看的显示名（可选），如「抓取网页」：面板显示工具调用时用它代替工具名（ADR-0019）。只给人看，
+   * 不进发给模型的工具定义，不影响历史的呈现；核心只把它带在定义上，由洛璃服务用（同 summary）。
+   * 换行压成空格、去掉首尾空白，是空的当作没写
+   */
+  title?: string;
   /** 参数结构（zod）。execute 收到的是按它解析过的值 */
   input: SCHEMA;
   /** 需要的环境变量。缺少任何一个（或为空）时不装这个工具 */
@@ -174,7 +182,7 @@ export function installTools(
   const counts = new Map<string, number>();
   for (const { name } of definitions) counts.set(name, (counts.get(name) ?? 0) + 1);
   for (const definition of definitions) {
-    const { name, timeoutMs, history, summary } = definition;
+    const { name, timeoutMs, history, summary, title } = definition;
     if (!toolName.test(name)) report(name, '名字只能用小写字母、数字和下划线，以字母开头');
     if (counts.get(name)! > 1) report(name, '重名');
     if (
@@ -188,6 +196,9 @@ export function installTools(
     }
     if (summary !== undefined && typeof summary !== 'function') {
       report(name, 'summary 只能是函数');
+    }
+    if (title !== undefined && typeof title !== 'string') {
+      report(name, 'title 只能是字符串');
     }
   }
   if (problems.size > 0) {
@@ -248,6 +259,7 @@ function modelErrorText(error: unknown): string {
 
 /**
  * 装上的工具换成 streamText 的工具集。按清单顺序：发给模型的工具定义每次都一样，利于前缀缓存。
+ * 发给模型的只有名字、说明、参数结构；显示名（title）、界面摘要只给人看，不在里面。
  * run 执行一次调用（摘要请求不执行工具，给一个不会被调用的 run）。
  * 结果交给模型时，带图片的结果从 files 读出图片，以文字加图片的内容部件交给模型；其余照旧
  */

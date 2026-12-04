@@ -312,6 +312,27 @@ describe('装配', () => {
     ]);
   });
 
+  it('显示名（title，ADR-0019）：带在装上的定义上；不是字符串时报错；发给模型的工具定义里没有它', async () => {
+    const base = { description: '测试', input: z.object({}), execute: () => 'ok' };
+    const error = installError([
+      defineTool({ ...base, name: 'a', title: 42 as unknown as string }),
+    ]);
+    expect(error.message).toBe('工具定义有误：a（title 只能是字符串）');
+
+    const titled = installTools([defineTool({ ...base, name: 'seen', title: '看一眼' })], {});
+    expect(titled.tools[0]!.definition.title).toBe('看一眼');
+    const untitled = installTools([defineTool({ ...base, name: 'seen' })], {});
+    const sent = async (tools: ToolDefinition[]) => {
+      const model = scriptedModel(answer('好'));
+      const { round } = setup({ model, definitions: tools });
+      await round('在吗');
+      return requestOf(model, 0).tools;
+    };
+    const withTitle = await sent(titled.tools.map((tool) => tool.definition));
+    expect(withTitle).toEqual(await sent(untitled.tools.map((tool) => tool.definition)));
+    expect(JSON.stringify(withTitle)).not.toContain('看一眼');
+  });
+
   it('缺环境变量（空字符串也算缺）的工具不装，出现在不装的名单里；其余按清单顺序装上', () => {
     const base = { description: '测试', input: z.object({}), execute: () => 'ok' };
     const setup = installTools(

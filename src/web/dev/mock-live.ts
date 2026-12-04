@@ -1,6 +1,7 @@
 import { applyLive, applyStatus } from '../model/live-feed';
 import type { ImageInfo } from '../model/types';
 import { WEB_AUTHOR } from './demo-state';
+import { mockTitleOf } from './tool-titles';
 import type {
   Hello,
   LastReply,
@@ -46,12 +47,16 @@ class MockLive {
       ...(r.replyId ? { replyId: r.replyId } : {}),
       state: r.state,
       ...(r.state === 'tool' && r.toolName ? { toolName: r.toolName } : {}),
+      ...(r.state === 'tool' && r.toolTitle ? { toolTitle: r.toolTitle } : {}),
     };
   }
   private setState(r: LiveReply, state: LiveState, toolName?: string) {
     r.state = state;
     if (state === 'tool' && toolName) r.toolName = toolName;
     else delete r.toolName;
+    const { title } = state === 'tool' && toolName ? mockTitleOf(toolName) : { title: undefined };
+    if (title) r.toolTitle = title;
+    else delete r.toolTitle;
   }
   private need(convId: string) {
     return this.replies.get(convId);
@@ -187,6 +192,7 @@ class MockLive {
       callId,
       name,
       input: json.length > 200 ? json.slice(0, 199) + '…' : json,
+      ...mockTitleOf(name),
       ...(summary ? { summary } : {}),
       startedAt: iso(at),
     };
@@ -201,6 +207,7 @@ class MockLive {
         callId,
         name,
         input: part.input,
+        ...(part.title ? { title: part.title } : {}),
         ...(part.summary ? { summary: part.summary } : {}),
       },
       at,
@@ -241,6 +248,7 @@ class MockLive {
         ok: part.ok,
         ...(part.error !== undefined ? { error: part.error } : {}),
         ...(part.images ? { images: part.images } : {}),
+        ...(part.title ? { title: part.title } : {}),
         ...(part.summary ? { summary: part.summary } : {}),
       },
       at,

@@ -31,7 +31,8 @@ export type ReplyProgress = {
  * 读一次回复的流并打印：文本增量写 stdout；两类重试提示、排队、工具调用的摘要（或参数、结果）与
  * 出错写 stderr，工具的每次调用、结果各截成一行；结果带图片时，每张图片在末尾接一段说明，截断时
  * 只截文字。打这些行之前 stdout 停在行中间时先换行，之后的正文从新的一行开始。
- * 工具行优先用服务给的摘要（data-tool-summary，只管紧接着的那一段），没有时用参数、结果的前一截。
+ * 工具行优先用服务给的摘要（data-tool-summary，只管紧接着的那一段），没有时用参数、结果的前一截；
+ * 工具名总是英文的工具名，不用那一段里的显示名。
  * 结束时保证 stdout 停在行首，调用方可以直接接着打印提示符、失败行或中止提示。
  * 完成时一并返回 finish 段带来的用量。读流出错（连接断了）时返回 broken，不抛出
  */
@@ -79,7 +80,10 @@ export async function printReply(
       } else if (chunk.type === 'start') {
         progress.onStart?.();
       } else if (chunk.type === 'data-tool-summary') {
-        summaries.set(chunk.data.toolCallId, chunk.data.summary);
+        // 只用摘要；显示名（title）是给面板的，CLI 照旧写英文的工具名。只有显示名、没有摘要的一段照没有摘要处理
+        const { toolCallId, summary } = chunk.data;
+        if (summary === undefined) summaries.delete(toolCallId);
+        else summaries.set(toolCallId, summary);
       } else if (chunk.type === 'tool-input-available') {
         toolNames.set(chunk.toolCallId, chunk.toolName);
         const summary = takeSummary(chunk.toolCallId);
