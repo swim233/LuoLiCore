@@ -1,5 +1,6 @@
 import type { DataSource } from '../model/source';
 import { applyHello } from '../model/live-feed';
+import { applyMemoryEvent, resyncMemories } from '../model/memory';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from '../model/prompts';
 import { applySettingsEvent, loadSettings, saveSettings, testSettings } from '../model/settings';
 import { status } from '../model/status';
@@ -39,6 +40,7 @@ export const mockSource: DataSource & { resync(): void } = {
       removed: applyRemoved,
       settings: (items) => applySettingsEvent({ items }),
       prompts: applyPromptEvent,
+      memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count),
     };
     loadData('normal');
     mockLive.lastReply = server.lastAssistant();
@@ -58,6 +60,7 @@ export const mockSource: DataSource & { resync(): void } = {
     else applyTasks(server.taskRows());
     void loadSettings();
     void loadPrompts();
+    resyncMemories();
   },
   openConversation: (id) => void openConversation(id),
   loadOlder: (id, manual) => void loadOlder(id, manual),

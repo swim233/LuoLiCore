@@ -397,6 +397,12 @@ export const TOOL_GROUPS: ToolGroupDef[] = [
     desc: '测试监听任务的描述，查看监听任务保存的条目。',
     needsService: true,
   },
+  {
+    name: '记忆',
+    tools: ['add_memory', 'update_memory', 'delete_memory'],
+    desc: '新增、更新、删除会话的记忆。',
+    switch: 'LUOLI_MEMORY',
+  },
 ];
 
 /** 启动项的名目（照 startup.*）；没有名目的写环境变量名 */

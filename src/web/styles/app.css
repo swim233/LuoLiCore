@@ -2012,6 +2012,30 @@ body::before {
 .sess-win-head h3 {
   max-width: none;
 }
+/* 窄窗口（1×2）里头部放不下「‹ 返回 | 标题 | 平台标记 | 记忆 | 任务数」时，按头部实际的宽度让位：先藏平台标记，还不够「返回」只留箭头
+   （读屏的名字、悬停说明都在按钮上，不受影响）。头部自己是容器，不按尺寸的名字判断。宽度是各部分最宽时的和：
+   返回 68、标题至少 52.5（3.5em）、标记 77、两个入口最宽（「100 条记忆」「20 个任务」）169.4、间隔每处 8。
+   带标记要 68 + 52.5 + 77 + 169.4 + 24 = 391；去掉标记 306。量的是 1×2（头部内容宽 334）的真实宽度，125% 和 100% 一样 */
+.sess-win-head {
+  container: sess-head / inline-size;
+}
+@container sess-head (max-width: 396px) {
+  .sess-win-head .ll-tag {
+    display: none;
+  }
+  /* 标题不能被挤没：至少留三四个字，再长的截断带省略号（悬停看全，h3 的 title）。只在窄的时候写，宽的窗口里短标题不被撑宽 */
+  .sess-win-head h3 {
+    min-width: 3.5em;
+  }
+}
+@container sess-head (max-width: 307px) {
+  .sess-win-head .sess-back-t {
+    display: none;
+  }
+  .sess-win-head .sess-back {
+    margin-left: 0;
+  }
+}
 /* 标签（库的 Tag）放在标题那一行里不缩 */
 .sess-main-head .ll-tag,
 .task-gh .ll-tag {

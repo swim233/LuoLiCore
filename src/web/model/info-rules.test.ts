@@ -84,6 +84,23 @@ describe('toolRows', () => {
     expect(rows[1].mark).toEqual({ kind: 'missing', vars: ['K'] });
   });
 
+  it('组的开关关着：写「已关闭」，不管装没装上；开着（或设置里读不到这一项）照常写', () => {
+    const withSwitch: ToolGroupDef[] = [
+      ...groups,
+      { name: '记忆', tools: ['add_memory'], desc: '管记忆', switch: 'LUOLI_MEMORY' },
+    ];
+    const api = [tool('add_memory')];
+    const off = toolRows(api, withSwitch, (name) => name !== 'LUOLI_MEMORY').at(-1)!;
+    expect(off.mark).toEqual({ kind: 'off' });
+    expect(markText(off.mark)).toBe('已关闭');
+    expect(off.needs).toBe(false);
+    expect(toolRows([], withSwitch, () => false).at(-1)!.mark).toEqual({ kind: 'off' });
+    expect(toolRows(api, withSwitch, () => true).at(-1)!.mark).toEqual({ kind: 'installed' });
+    expect(toolRows(api, withSwitch).at(-1)!.mark).toEqual({ kind: 'installed' });
+    // 没有开关的组不受影响
+    expect(toolRows(api, withSwitch, () => false)[0]!.mark).toEqual({ kind: 'absent' });
+  });
+
   it('接口里有、几组里没有的工具：各占一行，名称写工具的名字，没有说明，次序照接口，排在几组后面', () => {
     const rows = toolRows(
       [

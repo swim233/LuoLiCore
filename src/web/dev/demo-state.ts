@@ -17,6 +17,8 @@ export const devUi = createStore<{
   service: 'installed' | 'missing' | 'none';
   /** 今日概况的数据档位（只存内存，刷新回到「实际」） */
   today: TodayPreset;
+  /** 模拟的记忆接口：读取成功、失败 */
+  memoryRead: 'ok' | 'fail';
 }>({
   open: false,
   dataset: 'normal',
@@ -25,6 +27,7 @@ export const devUi = createStore<{
   settingsProbe: 'ok',
   service: 'installed',
   today: 'actual',
+  memoryRead: 'ok',
 });
 export const useDevUi = <R>(sel: (s: ReturnType<typeof devUi.get>) => R) => useStore(devUi, sel);
 export const toggleDemo = (open = !devUi.get().open) => devUi.set({ open });

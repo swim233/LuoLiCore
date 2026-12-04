@@ -1,9 +1,11 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { BusEventName, BusEvents } from '../model/bus';
 
-/* 全屏时带给部件的参数：现在只有会话里要选中哪个会话 */
+/* 全屏时带给部件的参数：会话里要选中哪个会话；memory：进去以后（形变结束）把这个会话的记忆弹出框打开
+   （会话卡片宽而矮、放不下弹出框时，点「N 条记忆」直接进全屏，见 widgets/sessions/MemoryEntry.tsx） */
 export interface FullParams {
   convId?: string;
+  memory?: boolean;
 }
 
 /* 部件注册表：新增部件 = 注册一个定义。桌面、胶囊栏、全屏图标条、收纳盒都自动适配 */

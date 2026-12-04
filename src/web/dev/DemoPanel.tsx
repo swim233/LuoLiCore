@@ -8,6 +8,7 @@ import type { Glass } from '../lib/glass';
 import { chooseMotion, usePrefs } from '../lib/prefs';
 import type { Prefs } from '../lib/prefs';
 import { setLink, useLinkPhase } from '../model/link';
+import { reloadMemories } from '../model/memory';
 import { useBusRev } from '../model/rev';
 import { prompts } from '../model/prompts';
 import { settings } from '../model/settings';
@@ -32,6 +33,7 @@ export function DemoPanel() {
   const settingsSave = useDevUi((s) => s.settingsSave);
   const settingsRead = useDevUi((s) => s.settingsRead);
   const settingsProbe = useDevUi((s) => s.settingsProbe);
+  const memoryRead = useDevUi((s) => s.memoryRead);
   const service = useDevUi((s) => s.service);
   const phase = useLinkPhase();
   const p = usePrefs((x) => x);
@@ -61,6 +63,7 @@ export function DemoPanel() {
       className="demo"
       id="demo"
       data-dev=""
+      data-keep-popover=""
       ref={ref}
       onPointerDown={(e) => {
         if ((e.target as Element).closest('button')) e.preventDefault();
@@ -330,6 +333,66 @@ export function DemoPanel() {
               >
                 另一页存了摘要指令
               </button>
+            </div>
+          </section>
+          <section>
+            <h4>记忆</h4>
+            <div className="demo-grid">
+              <button
+                className="dbtn"
+                type="button"
+                data-act="memory-add"
+                title="洛璃在当前会话（会话部件里选中的那个，没有就读书会）新增一条记忆：开着的记忆弹出框跟着多一条"
+              >
+                洛璃新增一条
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="memory-delete"
+                title="洛璃删除当前会话最后一条记忆：开着的弹出框跟着少一条，「最近的改动」里多一条删除"
+              >
+                洛璃删除一条
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="memory-update"
+                title="洛璃更新当前会话第一条记忆：小字多出「洛璃于 … 更新」，「最近的改动」里多一条更新"
+              >
+                洛璃更新一条
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="memory-fail"
+                title="下一次操作（新增、修改、删除、清空、撤销、恢复）出错一次（核心服务回 500）"
+              >
+                下一次操作出错
+              </button>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="memory-fill"
+                title="把当前会话的记忆加到满 100 条：新增框不能用，恢复、撤销会报已达上限"
+              >
+                满 100 条
+              </button>
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>读取记忆</span>
+              <Seg
+                id="demo-memory-read"
+                value={memoryRead}
+                items={[
+                  ['ok', '成功'],
+                  ['fail', '失败', '读取回 500（弹出框里写「记忆读取失败」，点「重试」再取一次）'],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ memoryRead: v });
+                  reloadMemories();
+                }}
+              />
             </div>
           </section>
           <BadgeLab />

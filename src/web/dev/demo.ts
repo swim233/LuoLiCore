@@ -9,6 +9,7 @@ import { resetMockChat, webTasksDue } from './mock-chat';
 import { mockLive, mockStatus } from './mock-live';
 import { mockServer as server } from './mock-server';
 import { mockSource } from './mock-source';
+import { DEMO_ADDS } from './mock-memory';
 import { PEOPLE, UIDS, imgPart, loadData } from './seed';
 import { addWidget, nowCtl, relayout, removeWidget } from '../state/actions';
 import { resetLayoutToDefault } from '../state/appearance';
@@ -21,7 +22,7 @@ import type { TodayPreset } from './today-preset';
 import { devClock } from '../lib/dev-slot';
 import { TODAY_DEF } from '../widgets/today/Today';
 import { chatCur, resetChatState } from '../widgets/chat/chatState';
-import { resetSessState } from '../widgets/sessions/sessionsState';
+import { resetSessState, sessState } from '../widgets/sessions/sessionsState';
 
 /* 演示控制的动作：用模拟事件检验自适应和动画 */
 const CONV_KEYS: Record<string, { title: string; kind: 'group' | 'private'; chat: string }> = {
@@ -63,6 +64,14 @@ function runScript(sc: Script, key?: string) {
   bot.trigger(id, sc);
   return id;
 }
+/* ---------- 记忆（演示） ---------- */
+/** 演示按钮改的是哪个会话的记忆：会话部件里选中的那个（在模拟服务里的），没有就读书会 */
+function memoryConv() {
+  const cur = sessState.get().cur;
+  return cur && server.has(cur) ? cur : 'c-book';
+}
+let memoryAdds = 0;
+
 /* ---------- 任务（演示） ---------- */
 /** 网页会话：对话部件里正开着的那个（在那里看得到变化），没有就用数据里第一个，再没有就建一个 */
 function webConv() {
@@ -308,6 +317,35 @@ export const ACTIONS: Record<string, () => void> = {
   'prompt-external'() {
     server.externalPrompt();
     toast('另一页保存了「摘要指令」');
+  },
+  /* 记忆（ADR-0019）：洛璃改了当前会话的记忆，开着的弹出框跟着变（推 memory 事件、重新取）；当前会话是会话部件里选中的那个，没有就读书会 */
+  'memory-add'() {
+    const id = memoryConv();
+    const m = server.memoryMock.assistantAdd(id, DEMO_ADDS[memoryAdds++ % DEMO_ADDS.length]!);
+    toast(m ? `洛璃新增了记忆 #${m.ref}` : '没有新增：已满、内容重复或没有这个会话');
+  },
+  'memory-delete'() {
+    const m = server.memoryMock.assistantDelete(memoryConv());
+    toast(m ? `洛璃删除了记忆 #${m.ref}` : '没有记忆可删');
+  },
+  'memory-update'() {
+    const id = memoryConv();
+    const first = server.memoryMock.list(id)[0];
+    const m = first
+      ? server.memoryMock.assistantUpdate(
+          id,
+          `${first.content.replace(/（洛璃补充）$/, '')}（洛璃补充）`,
+        )
+      : null;
+    toast(m ? `洛璃更新了记忆 #${m.ref}` : '没有记忆可更新');
+  },
+  'memory-fail'() {
+    server.memoryMock.failNext = true;
+    toast('下一次记忆操作会出错一次');
+  },
+  'memory-fill'() {
+    server.memoryMock.fill(memoryConv());
+    toast('已加到满 100 条');
   },
   widget() {
     if (hasDef('today')) removeWidget('today');

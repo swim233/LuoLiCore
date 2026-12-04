@@ -15,11 +15,11 @@ import type { BusEventName } from '../../model/bus';
 import { db } from '../../model/db';
 import { link, useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
-import { TaskChip } from '../tasks/TaskChip';
 import { SessionsCard } from './SessionsCard';
 import { unreadTotal } from './card-rules';
 import { ConvList, emptyOf, KIND_LABEL, lightUp } from './ConvList';
 import { backToList, dropGone, pickConv, sessState } from './sessionsState';
+import { MemoryChips } from './MemoryEntry';
 import { Timeline } from './Timeline';
 import type { Form, FullParams, ViewProps, WidgetDef } from '../types';
 
@@ -155,11 +155,11 @@ function WindowView({ handle, form }: { handle: ViewProps['handle']; form: Form 
                   onClick={backToList}
                 >
                   <IconChevronLeft />
-                  返回
+                  <span className="sess-back-t">返回</span>
                 </Button>
-                <h3>{c.title}</h3>
+                <h3 title={c.title}>{c.title}</h3>
                 <Tag>{KIND_LABEL[c.kind]}</Tag>
-                <TaskChip convId={c.id} />
+                <MemoryChips convId={c.id} place="win" handle={handle} />
               </div>
             }
           >
@@ -174,7 +174,7 @@ function WindowView({ handle, form }: { handle: ViewProps['handle']; form: Form 
 }
 /* 全屏：左边列表（宽 240–300px，标题「全部会话」加个数），右边选中会话的时间线；窄屏分两层。
    两栏各是一个窗格：窗口标题浮在两栏上面，各栏自己的头部浮在各自的内容上面 */
-function FullView({ params }: { params: FullParams }) {
+function FullView({ params, handle }: { params: FullParams; handle: ViewProps['handle'] }) {
   const rev = useBusRev(EVENTS);
   const phase = useLinkPhase();
   const convs = phase === 'ready' ? db.sorted() : [];
@@ -253,7 +253,14 @@ function FullView({ params }: { params: FullParams }) {
                 ? `${c.messages} 条消息 · ${c.segments} 段${c.platformConversationId ? ' · id ' + c.platformConversationId : ''}`
                 : ''}
             </span>
-            {c && <TaskChip convId={c.id} />}
+            {c && (
+              <MemoryChips
+                convId={c.id}
+                place="full"
+                handle={handle}
+                autoOpen={!!params?.memory && params.convId === c.id}
+              />
+            )}
           </div>
         }
       >
@@ -264,7 +271,7 @@ function FullView({ params }: { params: FullParams }) {
 }
 function SessionsView({ mode, form, params, handle }: ViewProps) {
   return mode === 'full' ? (
-    <FullView params={params} />
+    <FullView params={params} handle={handle} />
   ) : (
     <WindowView handle={handle} form={form} />
   );

@@ -7,6 +7,7 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconChevronUp,
+  IconEdit,
   IconEye,
   IconEyeOff,
   IconGrip,
@@ -18,6 +19,7 @@ import {
   IconPlus,
   IconRestore,
   IconSearch,
+  IconTrash,
   IconX,
   Star4,
 } from '../../../src/icons';
@@ -50,6 +52,8 @@ const LUCIDE: readonly (readonly [string, string, Icon])[] = [
   ['IconChevronRight', '向右的箭头（chevron-right）', IconChevronRight],
   ['IconAlert', '警告（triangle-alert）', IconAlert],
   ['IconInfo', '信息（info）', IconInfo],
+  ['IconEdit', '铅笔「修改」（pencil）', IconEdit],
+  ['IconTrash', '垃圾桶「删除」（trash-2）', IconTrash],
 ];
 
 function Cell({

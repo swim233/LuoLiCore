@@ -20,6 +20,7 @@ import {
   watchFailedText,
   watchView,
 } from './mock-monitor';
+import { seedMemories } from './mock-memory';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
 import { mockTitleOf } from './tool-titles';
 
@@ -1143,6 +1144,7 @@ export function loadData(kind: Dataset) {
   try {
     if (kind === 'normal') seedNormal();
     else if (kind === 'big') seedBig();
+    seedMemories(server.memoryMock, (id) => server.has(id));
     server.settle();
   } finally {
     server.silent = false;

@@ -1,0 +1,226 @@
+/* 会话时间线头部的记忆入口和它的弹出框（ADR-0019，widgets/sessions/MemoryEntry.tsx、MemoryPanel.tsx）。
+   只写布局和自己的字、线；按钮、输入框、分段选择、行、提示条、确认框都是组件库的，弹出框的玻璃底、长开也是库的。不在层里，盖得过库的。 */
+
+/* ---------- 时间线头部右边：记忆、任务数 ---------- */
+.mem-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+.mem-chips .task-chip {
+  margin-left: 0;
+}
+
+/* ---------- 弹出框 ---------- */
+.mem-pop {
+  --ll-popover-pad: 0px;
+  width: min(400px, calc(100vw - 48px));
+  max-width: min(400px, var(--available-width, 400px));
+}
+.mem-pop .ll-popover-body {
+  overflow: hidden;
+}
+.mem-flow {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: min(460px, calc(var(--available-height, 460px) - 56px));
+}
+
+/* 头：分段选择，右边是条数和「清空」 */
+.mem-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 14px 6px;
+}
+.mem-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ll-fg-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mem-clear {
+  margin-right: -6px;
+}
+
+/* 头下面的提示（开关关着、连接中断） */
+.mem-note {
+  align-self: flex-start;
+  margin: 2px 14px 4px;
+  max-width: calc(100% - 28px);
+}
+
+/* ---------- 列表：它自己就是滚动区 ---------- */
+.mem-sc {
+  --ll-glide-radius: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  /* 不横向滚：悬停高亮（库的 ll-glide）留着没有竖向滚动条时量的宽度，切到有滚动条的一页会比列表宽几个像素，冒出一条横向滚动条 */
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ll-scrollbar) transparent;
+  padding: 0 6px 10px;
+  outline: none;
+}
+.mem-sc > .ll-empty {
+  margin-block: auto;
+}
+.mem-row {
+  padding-block: 8px;
+}
+.mem-row .ll-row-title {
+  font-weight: 400;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.mem-id {
+  display: inline-block;
+  min-width: 26px;
+  font-family: var(--ll-font-mono);
+  font-size: 11px;
+  line-height: 20px;
+  color: var(--ll-fg-dim);
+}
+/* 处理中：这一条淡一点，按钮不能点（按钮自己的 disabled 样子） */
+.mem-row[data-busy],
+.mem-edit[data-busy] {
+  opacity: 0.6;
+}
+.mem-row-err {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ll-danger);
+}
+
+/* 鼠标移上去（或键盘焦点在行里）右边出修改、删除：浮在行的右上角，盖在文字上；没有鼠标的设备上一直在 */
+.mem-acts {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ll-pane-tint, #070a1b) 82%, transparent);
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+.mem-acts .ll-icon-btn {
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+}
+.mem-row:is(:hover, :focus-within) .mem-acts {
+  opacity: 1;
+}
+@media (hover: none) {
+  .mem-acts {
+    opacity: 1;
+  }
+  /* 一直在的两个钮是浮在行上的，给它们留出位置，文字不从下面穿过 */
+  .mem-row:not(.mem-bk) {
+    padding-right: 66px;
+  }
+}
+.mem-row:focus-visible {
+  outline-offset: -2px;
+}
+
+/* 修改：这一行变成多行输入框。这一行自己不画底和边线，只留输入框自己的框（用户定的：不要两个框） */
+.mem-edit {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 10px;
+  margin-block: 2px;
+  padding: 8px 10px;
+}
+.mem-edit > .mem-id {
+  margin-top: 6px;
+}
+.mem-edit-main {
+  min-width: 0;
+}
+.mem-edit-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  min-height: 22px;
+}
+.mem-err {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ll-danger);
+}
+.mem-cnt {
+  font-size: 11px;
+  color: var(--ll-fg-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mem-cnt[data-over] {
+  color: var(--ll-danger);
+}
+
+/* 最近的改动：小字两行（哪一种加时间，更新的那种下面一行现在的内容） */
+.mem-bk .ll-row-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+}
+.mem-bk-now {
+  overflow-wrap: anywhere;
+}
+.mem-bk .ll-row-side {
+  align-self: flex-start;
+}
+
+/* ---------- 底部 ---------- */
+.mem-add {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--ll-line);
+}
+.mem-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mem-add-row > .ll-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mem-add > .mem-err {
+  margin-top: 6px;
+  padding-left: 2px;
+}
+.mem-foot {
+  margin: 0;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--ll-line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ll-fg-dim);
+}
+
+/* 面板的全局焦点环（app.css，不在层里）会画在库的输入框里面那个 <input>、<textarea> 上，和外壳自己的焦点样子叠成两圈
+   （外面一圈直角的蓝框）：这里留一条，只要库外壳自己的（做法同 settings.css 的 .st-main）。只管记忆列表里的输入框 */
+.mem-edit .ll-input-el:focus-visible,
+.mem-add .ll-input-el:focus-visible {
+  outline: none;
+}

@@ -19,6 +19,12 @@ import type {
 } from '../model/types';
 import type {
   ConversationRow,
+  MemoriesResponse,
+  Memory,
+  MemoryClearResponse,
+  MemoryDeleteResponse,
+  MemoryEvent,
+  MemoryUndoResponse,
   PromptItem,
   PromptsResponse,
   SettingItem,
@@ -28,6 +34,7 @@ import type {
   SettingsTestResponse,
 } from '../../server/types';
 import { devUi } from './demo-state';
+import { MockMemory } from './mock-memory';
 import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
 import { applyTodayPreset } from './today-preset';
@@ -57,6 +64,7 @@ export interface MockHooks {
   removed(id: string): void;
   settings(items: SettingItem[]): void;
   prompts(item: PromptItem): void;
+  memory(ev: MemoryEvent): void;
 }
 
 /** 模拟的网络延迟：能看到「加载中」 */
@@ -342,6 +350,7 @@ export class MockServer implements Api {
     this.taskSeq = 0;
     this.calls = [];
     this.unreadPlan.clear();
+    this.memoryMock.reset();
   }
 
   /* ---------- 任务 ---------- */
@@ -543,8 +552,8 @@ export class MockServer implements Api {
       segments: c.segs.length,
       unread,
       readSeq: c.readSeq,
-      // 记忆的条数（ADR-0019）：模拟的记忆等面板做记忆列表时再加，现在都是 0
-      memories: 0,
+      // 记忆的条数（ADR-0019）
+      memories: this.memoryMock.count(id),
     };
   }
   rows(): ConversationRow[] {
@@ -691,6 +700,33 @@ export class MockServer implements Api {
   /** 演示：另一个标签页保存了摘要指令 */
   externalPrompt() {
     this.promptsMock.external((item) => this.fire(() => this.hooks!.prompts(item)));
+  }
+
+  /* ---------- 记忆（mock-memory.ts） ---------- */
+  readonly memoryMock = new MockMemory(
+    (id) => this.convs.has(id),
+    (conversationId, count) => this.fire(() => this.hooks!.memory({ conversationId, count })),
+  );
+  memories(convId: string): Promise<MemoriesResponse> {
+    return this.memoryMock.memories(convId);
+  }
+  addMemory(convId: string, content: string): Promise<{ memory: Memory }> {
+    return this.memoryMock.add(convId, content);
+  }
+  updateMemory(convId: string, ref: string, content: string): Promise<{ memory: Memory }> {
+    return this.memoryMock.update(convId, ref, content);
+  }
+  deleteMemory(convId: string, ref: string): Promise<MemoryDeleteResponse> {
+    return this.memoryMock.delete(convId, ref);
+  }
+  clearMemories(convId: string): Promise<MemoryClearResponse> {
+    return this.memoryMock.clear(convId);
+  }
+  undoMemories(convId: string, undo: string): Promise<MemoryUndoResponse> {
+    return this.memoryMock.undo(convId, undo);
+  }
+  restoreMemory(convId: string, backupId: number): Promise<{ memory: Memory }> {
+    return this.memoryMock.restore(convId, backupId);
   }
 }
 

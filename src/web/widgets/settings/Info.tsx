@@ -14,6 +14,7 @@ import {
 } from '../../model/info-rules';
 import type { Mark, ServiceView, ToolRow } from '../../model/info-rules';
 import { useLinkPhase } from '../../model/link';
+import { memoryOn } from '../../model/memory-rules';
 import { usePrompts } from '../../model/prompts';
 import { clearRestoreErrors, restoreRow, useRestoring } from '../../model/restore';
 import { useMinuteNow, useStartedAt } from '../../model/service';
@@ -128,7 +129,7 @@ export function ToolsBody() {
   const s = useSettings();
   // 工具、服务和今天的请求数只在取的时候更新：每次打开这个分组悄悄再取一次
   useEffect(() => void refreshInfo(), []);
-  const rows = toolRows(s.tools, TOOL_GROUPS);
+  const rows = toolRows(s.tools, TOOL_GROUPS, (name) => memoryOn(s.items[name]));
   const services = s.services.map(serviceView);
   return (
     <>

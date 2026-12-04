@@ -6,8 +6,13 @@ import type { SettingsService, SettingsTool, StartupItem } from '../../server/ty
 
 /* ---------- 标记 ---------- */
 
-/** 工具、服务右边的标记：装上了；缺环境变量没装上（vars 是缺的变量名）；接口里没有（一个服务都没装上时，要有服务才有的工具不列） */
-export type Mark = { kind: 'installed' } | { kind: 'missing'; vars: string[] } | { kind: 'absent' };
+/** 工具、服务右边的标记：装上了；缺环境变量没装上（vars 是缺的变量名）；接口里没有（一个服务都没装上时，要有服务才有的工具不列）；
+    开关关着（记忆：设置里的 LUOLI_MEMORY 关着时这一组不给模型） */
+export type Mark =
+  | { kind: 'installed' }
+  | { kind: 'missing'; vars: string[] }
+  | { kind: 'absent' }
+  | { kind: 'off' };
 
 export function markText(mark: Mark): string {
   switch (mark.kind) {
@@ -17,6 +22,8 @@ export function markText(mark: Mark): string {
       return mark.vars.length ? `未安装：缺少 ${mark.vars.join('、')}` : '未安装';
     case 'absent':
       return '未安装';
+    case 'off':
+      return '已关闭';
   }
 }
 
@@ -30,6 +37,8 @@ export interface ToolGroupDef {
   plugin?: string;
   /** 要有服务才有的工具：接口里没有时小字后面接「 · 请至少安装一个服务」 */
   needsService?: boolean;
+  /** 这一组由哪一项开关管（设置的名字，如 LUOLI_MEMORY）：开关关着时标记写「已关闭」，不管装没装上 */
+  switch?: string;
 }
 
 export interface ToolRow {
@@ -57,13 +66,18 @@ function markOf(found: SettingsTool[]): Mark {
 
 /**
  * 工具的行：先是面板里写的几组（照 groups 的次序），一组里的工具都装上了是「已安装」，有没装上的写缺的变量，接口里一个都没有写「未安装」；
+ * 组的开关（switch）关着时写「已关闭」（enabled 说某一项开关开着没有，不给时都算开着）；
  * 接口里有、几组里没有的工具（以后新加的插件的）各占一行，名称就是工具的名字，没有说明，次序照接口
  */
-export function toolRows(api: readonly SettingsTool[], groups: readonly ToolGroupDef[]): ToolRow[] {
+export function toolRows(
+  api: readonly SettingsTool[],
+  groups: readonly ToolGroupDef[],
+  enabled: (setting: string) => boolean = () => true,
+): ToolRow[] {
   const known = new Set(groups.flatMap((g) => g.tools));
   const rows: ToolRow[] = groups.map((g) => {
     const found = api.filter((t) => g.tools.includes(t.name));
-    const mark = markOf(found);
+    const mark: Mark = g.switch && !enabled(g.switch) ? { kind: 'off' } : markOf(found);
     return {
       key: g.name,
       name: g.name,

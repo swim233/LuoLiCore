@@ -3,6 +3,7 @@ import { httpChatApi } from './chat-api';
 import { db } from './db';
 import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
 import { setLink } from './link';
+import { applyMemoryEvent, resyncMemories } from './memory';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from './prompts';
 import { applySettingsEvent, loadSettings, saveSettings, testSettings } from './settings';
 import type { DataSource } from './source';
@@ -26,6 +27,7 @@ import type {
   ConversationRow,
   Hello,
   LiveEvent,
+  MemoryEvent,
   MessageEvent,
   PromptItem,
   ServerEvents,
@@ -40,6 +42,7 @@ import type {
      断线重连后合并（已经取到的消息和阅读位置留着，补取断线期间的新消息，见 sync.ts 的 applyResync）；
    - 之后的 conversation、message、today、task 事件增量放进 db，发部件在听的总线事件；
    - 设置、提示词另外取：每次收到 hello 取一次 GET /api/settings、GET /api/prompts（取不到只影响设置的分组，不算连不上，见 settings.ts、prompts.ts），settings 事件整份换掉各项，prompts 事件按 id 换掉一个提示词；
+   - 记忆（ADR-0019）：会话行里的 memories 是条数，SSE 的 memory 事件只改条数；列表在弹出框开着时才取（memory.ts），收到 hello 时开着的重新取；
    - hello 里的现场、status 与 live 事件交给 live-feed.ts：「此刻」、徽记、顶栏、助手的名字都从那里来；
    - 连不上时（SSE 断了，或取数据失败）连接状态是 down，部件显示「与核心服务的连接中断」；EventSource 自己会重连，连上后自动恢复；
    - 今天的日期（服务器时区）变了就重新取今日概况。 */
@@ -126,6 +129,7 @@ export const liveSource: DataSource = {
         void resync();
         void loadSettings();
         void loadPrompts();
+        resyncMemories();
       });
       on(source, 'status', (st: ServiceStatus) => applyStatus(st));
       on(source, 'live', (ev: LiveEvent) => applyLive(ev));
@@ -135,6 +139,7 @@ export const liveSource: DataSource = {
       on(source, 'task', (row: TaskRow) => applyTask(row));
       on(source, 'settings', (ev: SettingsEvent) => applySettingsEvent(ev));
       on(source, 'prompts', (item: PromptItem) => applyPromptEvent(item));
+      on(source, 'memory', (ev: MemoryEvent) => applyMemoryEvent(ev.conversationId, ev.count));
       source.addEventListener('error', () => {
         if (stopped || es !== source) return;
         // 断了：显示连不上。EventSource 会自己重连；被服务拒绝（状态码不对）时它不再重连，这里补一次

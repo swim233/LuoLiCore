@@ -4,6 +4,12 @@ import type {
   ConversationRow,
   ConversationsResponse,
   ErrorResponse,
+  MemoriesResponse,
+  MemoryClearResponse,
+  MemoryDeleteResponse,
+  MemoryErrorResponse,
+  MemoryResponse,
+  MemoryUndoResponse,
   MessagesResponse,
   PromptItem,
   PromptProblem,
@@ -41,10 +47,27 @@ export interface Api {
   savePrompt(id: string, text: string): Promise<PromptItem>;
   /** 恢复一个提示词的默认内容（删掉数据目录里覆盖的那一份）；不能恢复的（设了 LUOLI_PROMPT 的人设）409 */
   restorePrompt(id: string): Promise<PromptItem>;
+  /** 一个会话的全部记忆、最近的留底、三个上限 */
+  memories(convId: string): Promise<MemoriesResponse>;
+  /** 新增一条（内容由核心服务整理）；出错带代号：empty、too-long、duplicate、full、no-conversation */
+  addMemory(convId: string, content: string): Promise<MemoryResponse>;
+  /** 更新一条（ref 不带 #）；出错另有 missing */
+  updateMemory(convId: string, ref: string, content: string): Promise<MemoryResponse>;
+  /** 删除一条，返回撤销的凭据（60 秒内、只能用一次） */
+  deleteMemory(convId: string, ref: string): Promise<MemoryDeleteResponse>;
+  /** 清空，返回撤销的凭据（一条都没有时没有） */
+  clearMemories(convId: string): Promise<MemoryClearResponse>;
+  /** 撤销删除、清空：出错代号 undo-expired、ref-taken、full */
+  undoMemories(convId: string, undo: string): Promise<MemoryUndoResponse>;
+  /** 恢复一条留底：出错代号 backup-missing、memory-missing、ref-taken、full */
+  restoreMemory(convId: string, backupId: number): Promise<MemoryResponse>;
 }
 
 /** 核心服务回 400 时带的原因：改设置、测试连接给的是 SettingProblemItem（有 name），保存提示词给的是 PromptProblem */
 export type ApiProblem = SettingProblemItem | PromptProblem;
+
+/** 记忆的接口出错时带的代号和用得上的数（code、chars、ref）；别的接口没有 */
+export type ApiErrorExtra = Partial<Pick<MemoryErrorResponse, 'code' | 'chars' | 'ref'>>;
 
 export class ApiError extends Error {
   constructor(
@@ -52,6 +75,8 @@ export class ApiError extends Error {
     readonly status: number,
     /** 400 时服务给的不合规的原因（改设置、测试连接、保存提示词） */
     readonly problems?: ApiProblem[],
+    /** 记忆的接口给的代号（面板按代号换成自己的字） */
+    readonly extra?: ApiErrorExtra,
   ) {
     super(message);
   }
@@ -79,16 +104,23 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let message = `请求失败（HTTP ${res.status}）`;
     let problems: ApiProblem[] | undefined;
+    let extra: ApiErrorExtra | undefined;
     try {
-      const body = (await res.json()) as Partial<ErrorResponse> & {
-        problems?: ApiProblem[];
-      };
+      const body = (await res.json()) as Partial<ErrorResponse> &
+        ApiErrorExtra & {
+          problems?: ApiProblem[];
+        };
       if (body.error) message = body.error;
       if (Array.isArray(body.problems)) problems = body.problems;
+      if (typeof body.code === 'string') {
+        extra = { code: body.code };
+        if (typeof body.chars === 'number') extra.chars = body.chars;
+        if (typeof body.ref === 'string') extra.ref = body.ref;
+      }
     } catch {
       /* 不是 JSON：用状态码 */
     }
-    throw new ApiError(message, res.status, problems);
+    throw new ApiError(message, res.status, problems, extra);
   }
   try {
     return (await res.json()) as T;
@@ -146,6 +178,43 @@ export const httpApi: Api = {
     }),
   restorePrompt: (id) =>
     request(`/api/prompts/${seg(id)}/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  memories: (convId) => request(`/api/conversations/${seg(convId)}/memories`),
+  addMemory: (convId, content) =>
+    request(`/api/conversations/${seg(convId)}/memories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+    }),
+  updateMemory: (convId, ref, content) =>
+    request(`/api/conversations/${seg(convId)}/memories/${seg(ref)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+    }),
+  deleteMemory: (convId, ref) =>
+    request(`/api/conversations/${seg(convId)}/memories/${seg(ref)}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  clearMemories: (convId) =>
+    request(`/api/conversations/${seg(convId)}/memories`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  undoMemories: (convId, undo) =>
+    request(`/api/conversations/${seg(convId)}/memories/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ undo }),
+    }),
+  restoreMemory: (convId, backupId) =>
+    request(`/api/conversations/${seg(convId)}/memory-backups/${backupId}/restore`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',

@@ -79,6 +79,7 @@ export function applyRow(row: ConversationRow, force = false) {
   }
   bus.emit('conv:update', { id: conv.id });
   if (prev.unread !== conv.unread) bus.emit('unread', { convId: conv.id });
+  if (prev.memories !== conv.memories) bus.emit('memory:update', { convId: conv.id });
   // 切了新段：段不单独推，打开着的会话重新取一次
   if (prev.segments !== conv.segments && db.msgInfo.has(conv.id)) void refreshSegments(conv.id);
 }
@@ -105,6 +106,17 @@ export function ensureConversation(id: string, title?: string) {
   });
 }
 
+/**
+ * SSE 的 memory 事件（一个会话的记忆变了，count 是此刻的条数）：只改这个会话行里的条数，发 memory:update。
+ * 不走 applyRow：条数变了不该让列表放「会话有变化」的动画；记忆列表另由 memory.ts 管
+ */
+export function applyMemoryCount(convId: string, count: number) {
+  const prev = db.conv(convId);
+  if (!prev || prev.memories === count) return;
+  db.upsert({ ...prev, memories: count });
+  bus.emit('memory:update', { convId });
+}
+
 const sameRow = (a: Conversation, b: ConversationRow) =>
   a.title === (b.title || defaultTitle(b.kind)) &&
   a.kind === b.kind &&
@@ -113,6 +125,7 @@ const sameRow = (a: Conversation, b: ConversationRow) =>
   a.segments === b.segments &&
   a.unread === b.unread &&
   a.readSeq === b.readSeq &&
+  a.memories === b.memories &&
   a.last?.seq === b.last?.seq;
 
 /**

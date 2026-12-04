@@ -3,7 +3,7 @@ import { ICON_LIST, iconOf } from './icon-list';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 图标的页面定义：没有单个组件，20 个图标各是一个 React 组件，画布大小跟着字号（1em）、颜色跟着文字颜色（currentColor）。
+/* 图标的页面定义：没有单个组件，22 个图标各是一个 React 组件，画布大小跟着字号（1em）、颜色跟着文字颜色（currentColor）。
    舞台里一个放大的图标；选哪一个、多大（字号）、什么颜色（文字颜色）都能调。自动演示隔一会儿换一个图标 */
 
 const COLORS = [

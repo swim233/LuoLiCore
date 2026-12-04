@@ -172,7 +172,7 @@ const QWEATHER_ENV = [
   'QWEATHER_PRIVATE_KEY_FILE',
 ];
 
-/** 工具：照发给模型的次序（插件的、服务的两个、任务的四个、监听的两个）；一个服务都没装上时没有服务的两个和监听的两个；
+/** 工具：照发给模型的次序（插件的、服务的两个、任务的四个、监听的两个、记忆的三个）；一个服务都没装上时没有服务的两个和监听的两个；
  *  缺环境变量的演示里另有一个假插件的工具，没装上，用来看「未安装：缺少 …」和「几组里没有的工具」 */
 function toolsFor(mode: 'installed' | 'missing' | 'none'): SettingsTool[] {
   const serviceOn = mode === 'installed';
@@ -197,6 +197,10 @@ function toolsFor(mode: 'installed' | 'missing' | 'none'): SettingsTool[] {
           { name: 'read_feed', installed: true },
         ]
       : []),
+    // 记忆的三个工具（ADR-0019）：核心服务自己的，不依赖服务；设置里的 LUOLI_MEMORY 关着时不给模型，但仍然装着
+    { name: 'add_memory', installed: true },
+    { name: 'update_memory', installed: true },
+    { name: 'delete_memory', installed: true },
   ];
 }
 

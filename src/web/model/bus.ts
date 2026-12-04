@@ -29,6 +29,7 @@ import type { LiveState, LiveTask } from '../../server/types';
      bot:online / bot:offline {lastOnlineAt?}    连得上、连不上 Telegram
      assistant                                   助手的名字、唤醒词变了
      conv:add {conv} / conv:remove {id} / conv:update {id} / unread {convId} / data:reset {}
+     memory:update {convId}   这个会话的记忆条数变了
      conv:messages {convId}   某个会话已取到的消息、段或加载状态变了
      today:update             今日概况有了新数据
      tasks:update             任务有了变化（整批换了、新建、到点、完成、取消）
@@ -119,6 +120,8 @@ export interface BusEvents {
   'conv:add': { conv: Conversation };
   'conv:remove': { id: string };
   'conv:update': { id: string };
+  /** 一个会话的记忆条数变了（会话行里的 memories）；记忆列表的变化在 memory.ts 自己的状态里 */
+  'memory:update': { convId: string };
   unread: { convId: string };
   'data:reset': Empty;
   'conv:messages': { convId: string };
