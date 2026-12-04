@@ -13,6 +13,7 @@ import {
 } from './api.js';
 import type { Chats } from './chat.js';
 import type { Events } from './events.js';
+import { memoryRoutes, type MemoriesApi } from './memories/api.js';
 import { webPages } from './pages.js';
 import type { TaskService } from './tasks/service.js';
 import type { ErrorResponse, ServiceStatus } from './types.js';
@@ -26,6 +27,7 @@ import type { Views } from './views.js';
  * - 会话、消息、已读、今日概况、文件：见 api.ts；
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
+ * - 记忆：见 memories/api.ts；
  * - /api/ 下其余的路径：404 与 JSON；
  * - 其余 GET：网页面板的静态文件，不认识的路径回退到 index.html。
  */
@@ -41,6 +43,7 @@ export function createApp({
   fileStore,
   settings,
   prompts,
+  memories,
   chatHeartbeat,
 }: {
   /** 监听的端口：访问控制按它核对 Host 与 Origin */
@@ -62,6 +65,8 @@ export function createApp({
   settings?: SettingsApi;
   /** 提示词的接口（读、存、恢复）；不给时没有 */
   prompts?: PromptsApi;
+  /** 记忆的接口（ADR-0019）；不给时没有 */
+  memories?: MemoriesApi;
   /** 对话的流里心跳的间隔（毫秒），默认 25 秒（测试里改短） */
   chatHeartbeat?: number;
 }) {
@@ -77,6 +82,7 @@ export function createApp({
   if (fileStore) app.route('/api', uploadRoutes({ fileStore, logger }));
   if (settings) app.route('/api', settingsRoutes(settings, logger));
   if (prompts) app.route('/api', promptRoutes(prompts, logger));
+  if (memories) app.route('/api', memoryRoutes(memories));
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));
   app.all('/api/*', (c) => c.json({ error: '没有这个接口' }, 404));
 

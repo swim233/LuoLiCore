@@ -111,6 +111,7 @@ export function createViews({
       segments: overview.segments,
       unread,
       readSeq,
+      memories: await storage.countMemories(overview.id),
     };
   }
 
@@ -242,6 +243,14 @@ export function createViews({
       const overview = await storage.overview(conversationId);
       return overview && row(overview);
     },
+
+    /** 有没有这个会话 */
+    async hasConversation(conversationId: string): Promise<boolean> {
+      return (await storage.overview(conversationId, { textChars: 0 })) !== undefined;
+    },
+
+    /** 一个会话此刻有几条记忆（ADR-0019）；会话不存在时存储抛错 */
+    memoryCount: (conversationId: string): Promise<number> => storage.countMemories(conversationId),
 
     /** 一行加全部段；会话不存在时为 undefined */
     async conversation(conversationId: string): Promise<ConversationResponse | undefined> {

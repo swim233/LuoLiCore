@@ -11,7 +11,13 @@ import type {
   MessageMetadata,
   Usage,
 } from '../core/message.js';
-import type { SegmentReason, TaskSchedule, TaskStatus } from '../core/storage/types.js';
+import type {
+  Memory,
+  MemoryBackup,
+  SegmentReason,
+  TaskSchedule,
+  TaskStatus,
+} from '../core/storage/types.js';
 
 /**
  * 洛璃服务此刻的状态：GET /api/health 返回它，SSE 的 hello 带着它（另加现场），
@@ -105,6 +111,8 @@ export type ConversationRow = {
    * 一定包含它
    */
   readSeq: number;
+  /** 这个会话有几条记忆（ADR-0019） */
+  memories: number;
 };
 
 /** 一条消息的预览 */
@@ -1015,6 +1023,86 @@ export type PromptSaveError = ErrorResponse & { problems?: PromptProblem[] };
 /** SSE 的 hello：服务此刻的状态，加上现场 */
 export type Hello = ServiceStatus & { live: LiveSnapshot };
 
+// ─── 记忆（ADR-0019）──────────────────────────────────────────────────────
+
+/** 一条记忆、一条留底：就是核心的类型（面板从这里引） */
+export type { Memory, MemoryBackup };
+
+/**
+ * 记忆的接口（挂在 /api 下，访问控制同别的接口；记忆的开关关着时照常用）。请求体都是 JSON，最多 16 KB；
+ * 没有内容要带的也写 {}。:ref 是记忆的编号（不带 `#`，大小写都认），认不出的当作没有这一条。
+ * 面板的操作不留底、不受一次回复的上限管；改成了推 memory 事件。
+ * - GET    /conversations/:id/memories                         MemoriesResponse
+ * - POST   /conversations/:id/memories  MemoryContentRequest   MemoryResponse（新增的那一条）
+ * - PUT    /conversations/:id/memories/:ref  MemoryContentRequest  MemoryResponse（更新以后的那一条）
+ * - DELETE /conversations/:id/memories/:ref  {}               MemoryDeleteResponse
+ * - DELETE /conversations/:id/memories  {}                    MemoryClearResponse（清空）
+ * - POST   /conversations/:id/memories/undo  MemoryUndoRequest  MemoryUndoResponse
+ * - POST   /conversations/:id/memory-backups/:backupId/restore  {}  MemoryResponse（恢复以后的那一条）
+ * 出错是 MemoryErrorResponse（有代号的那些），或 ErrorResponse（参数不对 400、请求体太大 413、
+ * 核心服务正在退出 503：写的那几个）
+ */
+export type MemoriesResponse = {
+  /** 全部记忆，按新增的先后 */
+  memories: Memory[];
+  /** 最近 backupDays 天的留底（洛璃更新、删除之前的样子），由新到旧；满 backupDays 天的不给 */
+  backups: MemoryBackup[];
+  /** 每个会话最多几条、每条最多几个字（按码点数）、留底留几天 */
+  limits: { perConversation: number; maxChars: number; backupDays: number };
+};
+
+/** 新增、更新一条记忆的请求体 */
+export type MemoryContentRequest = { content: string };
+
+/** 新增、更新、恢复的返回：那一条此刻的样子 */
+export type MemoryResponse = { memory: Memory };
+
+/** 删除一条的返回：被删的那一条和撤销的凭据（只能用一次，只对这个会话有效，60 秒后作废） */
+export type MemoryDeleteResponse = { deleted: Memory; undo: string };
+
+/** 清空的返回：被删的全部（按新增的先后）；一条都没有时没有撤销的凭据 */
+export type MemoryClearResponse = { deleted: Memory[]; undo?: string };
+
+/** 撤销删除、清空的请求体：删除、清空时拿到的凭据 */
+export type MemoryUndoRequest = { undo: string };
+
+/** 撤销的返回：放回的那几条（编号、内容、时间、是谁写的都照原样） */
+export type MemoryUndoResponse = { memories: Memory[] };
+
+/**
+ * 记忆接口出错的代号（面板按代号换成自己的字，不认得时显示 error）：
+ * - no-conversation（404）：没有这个会话；
+ * - empty（400）：内容整理以后是空的；too-long（400）：整理以后超过上限，带 chars（整理以后的码点数）；
+ * - full（409）：已有上限那么多条（新增、撤销、恢复删除的留底）；
+ * - duplicate（409）：已有内容相同的记忆（新增、更新），带 ref（那一条的编号，不带 `#`）；
+ * - missing（404）：没有这一条（更新、删除）；
+ * - undo-expired（409）：撤销的凭据不对、用过了、过期了；
+ * - ref-taken（409）：编号已被占用（撤销、恢复删除的留底；error 撤销时是「…无法撤销」，恢复时是「…无法恢复」）；
+ * - backup-missing（404）：没有这条留底（别的会话的、满 backupDays 天的也算）；
+ * - memory-missing（409）：更新的留底，那条记忆已经不在了
+ */
+export type MemoryErrorCode =
+  | 'no-conversation'
+  | 'empty'
+  | 'too-long'
+  | 'full'
+  | 'duplicate'
+  | 'missing'
+  | 'undo-expired'
+  | 'ref-taken'
+  | 'backup-missing'
+  | 'memory-missing';
+
+/** 记忆接口出错：error 是一句说法，code 是代号，另带用得上的数 */
+export type MemoryErrorResponse = ErrorResponse & {
+  code: MemoryErrorCode;
+  chars?: number;
+  ref?: string;
+};
+
+/** SSE 的 memory 事件：一个会话的记忆变了，count 是它此刻有几条 */
+export type MemoryEvent = { conversationId: string; count: number };
+
 // ─── SSE ────────────────────────────────────────────────────────────────
 
 /** SSE 的 message 事件 */
@@ -1059,6 +1147,11 @@ export type ServerEvents = {
    * 连上（含重连）以后自己 GET 一次 /api/prompts
    */
   prompts: PromptItem;
+  /**
+   * 一个会话的记忆变了（ADR-0019）：洛璃的工具、面板的接口新增、更新、删除、清空、放回、恢复都推；
+   * 没改成的、清留底不推。hello 不带记忆，开着记忆列表时收到以后自己再取一次
+   */
+  memory: MemoryEvent;
 };
 
 /**

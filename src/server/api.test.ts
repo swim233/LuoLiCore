@@ -129,6 +129,7 @@ describe('会话列表', () => {
       segments: 1,
       unread: 0,
       readSeq: 2,
+      memories: 0,
     });
     expect(byId[dm]).toMatchObject({ kind: 'private', last: { text: '[图片]' } });
     expect(byId[cli]).toMatchObject({ kind: 'cli', readSeq: 1 });

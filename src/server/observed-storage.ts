@@ -9,7 +9,9 @@ export type StorageChange =
   /** 记了一次模型调用 */
   | { type: 'call'; conversationId: string }
   /** 新建或改了一个任务（到点、完成、取消） */
-  | { type: 'task'; conversationId: string; taskId: number };
+  | { type: 'task'; conversationId: string; taskId: number }
+  /** 一个会话的记忆变了：新增、更新、删除、清空、放回、恢复（ADR-0019）；清留底不算 */
+  | { type: 'memory'; conversationId: string };
 
 /**
  * 给核心的存储包一层：写入成功之后调用 onChange，说明写了什么。读取与写入本身原样转给里面的
@@ -85,19 +87,44 @@ export function observeStorage(
     listTasks: (filter) => storage.listTasks(filter),
     dueTasks: (at) => storage.dueTasks(at),
     nextDueAt: () => storage.nextDueAt(),
-    // 记忆与留底（ADR-0019）：原样转过去，暂不推事件
+    // 记忆与留底（ADR-0019）：真的改了记忆才通知（更新没找到那一条、删除有不存在的、清空了 0 条、
+    // 放回了 0 条、恢复没成都不通知）；清留底不通知
     listMemories: (conversationId) => storage.listMemories(conversationId),
     countMemories: (conversationId) => storage.countMemories(conversationId),
-    addMemory: (memory) => storage.addMemory(memory),
-    updateMemory: (update) => storage.updateMemory(update),
-    deleteMemories: (deletion) => storage.deleteMemories(deletion),
-    clearMemories: (conversationId) => storage.clearMemories(conversationId),
-    putBackMemories: (conversationId, memories) =>
-      storage.putBackMemories(conversationId, memories),
+    async addMemory(memory) {
+      const added = await storage.addMemory(memory);
+      notify({ type: 'memory', conversationId: memory.conversationId });
+      return added;
+    },
+    async updateMemory(update) {
+      const updated = await storage.updateMemory(update);
+      if (updated) notify({ type: 'memory', conversationId: update.conversationId });
+      return updated;
+    },
+    async deleteMemories(deletion) {
+      const result = await storage.deleteMemories(deletion);
+      if ('deleted' in result && result.deleted.length > 0) {
+        notify({ type: 'memory', conversationId: deletion.conversationId });
+      }
+      return result;
+    },
+    async clearMemories(conversationId) {
+      const cleared = await storage.clearMemories(conversationId);
+      if (cleared.length > 0) notify({ type: 'memory', conversationId });
+      return cleared;
+    },
+    async putBackMemories(conversationId, memories) {
+      const result = await storage.putBackMemories(conversationId, memories);
+      if (result.restored.length > 0) notify({ type: 'memory', conversationId });
+      return result;
+    },
     listMemoryBackups: (conversationId, options) =>
       storage.listMemoryBackups(conversationId, options),
-    restoreMemoryBackup: (conversationId, backupId) =>
-      storage.restoreMemoryBackup(conversationId, backupId),
+    async restoreMemoryBackup(conversationId, backupId) {
+      const result = await storage.restoreMemoryBackup(conversationId, backupId);
+      if ('restored' in result) notify({ type: 'memory', conversationId });
+      return result;
+    },
     pruneMemoryBackups: (before) => storage.pruneMemoryBackups(before),
     async createTask(input) {
       const task = await storage.createTask(input);

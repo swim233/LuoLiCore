@@ -543,6 +543,8 @@ export class MockServer implements Api {
       segments: c.segs.length,
       unread,
       readSeq: c.readSeq,
+      // 记忆的条数（ADR-0019）：模拟的记忆等面板做记忆列表时再加，现在都是 0
+      memories: 0,
     };
   }
   rows(): ConversationRow[] {

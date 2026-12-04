@@ -373,7 +373,7 @@ export function settingsRoutes(
 }
 
 /** 参数校验失败：400，说明哪一项不对（只有参数名与原因，不回显值） */
-function invalid(
+export function invalid(
   result:
     | { success: true }
     | {

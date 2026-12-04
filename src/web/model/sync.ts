@@ -101,6 +101,7 @@ export function ensureConversation(id: string, title?: string) {
     segments: 0,
     unread: 0,
     readSeq: 0,
+    memories: 0,
   });
 }
 

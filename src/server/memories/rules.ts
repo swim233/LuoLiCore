@@ -6,6 +6,16 @@ import type { MemoryActor } from '../../core/index.js';
 /** 上限：每个会话最多几条、每条最多几个字（按码点数）、一次回复里洛璃最多改动几条（面板不受限） */
 export const memoryLimits = { perConversation: 100, maxChars: 200, perReply: 10 } as const;
 
+/**
+ * 留底留几天：满这么多天的不给面板、不能恢复；洛璃服务启动时和之后每天清掉早于「现在减这么多天」的
+ */
+export const backupDays = 30;
+
+/**
+ * 面板删除、清空以后的撤销：凭据多少秒以后作废、内存里最多同时留几个（再多时去掉最早的）
+ */
+export const memoryUndo = { seconds: 60, maxTokens: 100 } as const;
+
 /** 留底：谁更新、删除时留底。洛璃（工具）的留，面板的不留；新增都不留 */
 export const keepsBackup: Readonly<Record<MemoryActor, boolean>> = {
   assistant: true,

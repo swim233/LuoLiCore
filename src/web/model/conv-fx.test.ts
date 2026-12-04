@@ -18,6 +18,7 @@ const row = (id: string, unread: number): ConversationRow => ({
   segments: 1,
   unread,
   readSeq: 0,
+  memories: 0,
 });
 const today = {} as TodaySummary;
 

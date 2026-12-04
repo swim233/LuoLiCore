@@ -22,6 +22,7 @@ import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
+import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
@@ -284,7 +285,8 @@ const taskService = createTaskService({
   },
 });
 
-// 记忆（ADR-0019）：洛璃的三个工具（以后还有面板的接口）都经过它，规矩（上限、重复、留底）在它里面
+// 记忆（ADR-0019）：洛璃的三个工具和面板的接口都经过它，规矩（上限、重复、留底、撤销）在它里面。
+// 写入经包过的存储，记忆变了推 memory 事件
 const memoryService = createMemoryService({ storage: observed, logger });
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
@@ -386,6 +388,11 @@ if (config.web && events && views) {
       notify: (item) => events.broadcast('prompts', item),
       closing: () => stopping,
     },
+    memories: {
+      panel: memoryService.panel,
+      exists: (conversationId) => views.hasConversation(conversationId),
+      closing: () => stopping,
+    },
   });
   try {
     web = { events, listener: await listen(app, port), port };
@@ -415,6 +422,9 @@ if (config.telegram) {
 // 前端都起来了：先处理停机期间错过的、正好到点的任务，再盯着最近的下次到点；监听的引擎对账、开始查
 taskService.start();
 
+// 记忆的留底满 30 天清掉（ADR-0019）：现在清一次，之后每 24 小时清一次；开关关着时照样清
+const backupPruning = startBackupPruning({ storage, logger });
+
 logger.info(
   { web: web ? { port: web.port } : false, telegram: telegram !== undefined },
   'service.start',
@@ -431,6 +441,8 @@ const stop = async () => {
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db 在后面关
   await taskService.stop();
+  // 不再清留底（正在清的那一次做完）
+  await backupPruning.stop();
   // 不再接新连接；开着的连接留到最后，期间面板还连着
   web?.listener.stopListening();
   // 网页会话不再接新消息，排队的补回复取消

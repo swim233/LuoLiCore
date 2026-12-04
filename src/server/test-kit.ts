@@ -113,7 +113,8 @@ export function emptyViews() {
  * 对话接口与任务服务（网页会话的到点入口、取消任务的接口），接法与 main.ts 相同；taskTools 时
  * 任务工具接在 tools 后面。给了 monitors（服务层与 feeds.db）时任务服务带上监听的引擎；服务层里有服务时
  * 任务工具还能建、改监听任务，最后多试跑监听、查动态两个工具。memoryTools 时记忆的三个工具接在最后（照
- * 服务的次序）；记忆的服务总是有（经包过的存储），返回的 memories 就是它。定时器不自己开始（测试里调
+ * 服务的次序）；记忆的服务和记忆的接口总是有（经包过的存储），返回的 memories 就是它，它的「现在」取 clock
+ * （没给时取 now）。定时器不自己开始（测试里调
  * tasks.start()）。request 默认带上本机的 Host
  */
 export async function testService({
@@ -299,7 +300,12 @@ export async function testService({
   const statusOf = status ?? service.status;
   const relay = relayChanges({ views, events, logger });
   const observed = observeStorage(storage, relay.onChange);
-  const memories = createMemoryService({ storage: observed, logger });
+  // 记忆的服务的「现在」：给了假时钟用它，没给时用 now（都没给时是真的时间）
+  const memories = createMemoryService({
+    storage: observed,
+    logger,
+    now: clock ? () => clock.now() : now,
+  });
   memory.service = memories;
   let sessions: Sessions | undefined;
   let chats: Chats | undefined;
@@ -406,6 +412,12 @@ export async function testService({
       notify: (item) => events.broadcast('prompts', item),
       closing: () => leaving,
     },
+    // 记忆的接口（ADR-0019）总是有，照服务的接法
+    memories: {
+      panel: memories.panel,
+      exists: (conversationId) => views.hasConversation(conversationId),
+      closing: () => leaving,
+    },
     chatHeartbeat: heartbeat,
   });
   const request = (path: string, init: RequestInit = {}) =>
@@ -434,7 +446,7 @@ export async function testService({
     requestLogging,
     /** 按接口三项建过几个模型对象 */
     modelsBuilt: () => modelsBuilt,
-    /** 当作核心服务开始退出了（设置的修改、提示词的保存回 503） */
+    /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆的写入回 503） */
     closing: () => {
       leaving = true;
     },
