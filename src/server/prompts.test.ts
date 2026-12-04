@@ -37,6 +37,7 @@ const builtin: Record<string, string> = {
   'summary-scope-before.md': '假的范围：{{time}} 之前',
   'summary-scope-recent.md': '假的范围：保留 {{keep}} 条',
   'tool-limit.md': '假的收尾提示',
+  'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
 };
 
 const ids = [
@@ -50,6 +51,7 @@ const ids = [
   'summary-scope-before',
   'summary-scope-recent',
   'tool-limit',
+  'memory',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -206,7 +208,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：十项，人设在最前；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：十一项，人设在最前；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -225,6 +227,14 @@ describe('GET /api/prompts', () => {
       file: 'prompts/summary.md',
       text: '假的摘要指令：{{scope}}，{{maxChars}} 字以内',
       variables: { required: ['scope'], optional: ['maxChars'] },
+      modified: false,
+      restorable: true,
+    } satisfies PromptItem);
+    expect(prompts.find((item) => item.id === 'memory')).toEqual({
+      id: 'memory',
+      file: 'prompts/memory.md',
+      text: '假的记忆，{{count}} 条：\n{{memories}}',
+      variables: { required: ['memories'], optional: ['count'] },
       modified: false,
       restorable: true,
     } satisfies PromptItem);

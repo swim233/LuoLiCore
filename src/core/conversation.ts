@@ -36,8 +36,8 @@ import type {
   MessageMetadata,
   Trigger,
 } from './message.js';
-import { formatForModel, summaryInstruction, systemPrompt } from './prompt.js';
-import { PromptFileError, type PromptSource } from './prompt-files.js';
+import { formatForModel, memoryPrompt, summaryInstruction, systemPrompt } from './prompt.js';
+import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
 import {
   createSegmenter,
   segmentDefaults,
@@ -49,7 +49,13 @@ import {
   type Summarize,
 } from './segments.js';
 import { createMemoryStore } from './storage/memory.js';
-import type { ConversationStore, ModelCall, StoredSegment, ToolCall } from './storage/types.js';
+import type {
+  ConversationStore,
+  Memory,
+  ModelCall,
+  StoredSegment,
+  ToolCall,
+} from './storage/types.js';
 import { isStoredToolContent, toolContentOutput } from './tool-content.js';
 import { hasToolCalls, settleToolParts, toolHistory } from './tool-history.js';
 import { runTool, toToolSet, ToolError, watchToolCalls, type InstalledTool } from './tools.js';
@@ -158,8 +164,8 @@ type ToolLoop = Pick<
 >;
 
 /**
- * 创建会话时没给的几项用的默认值：重试次数、四个超时（毫秒）、步数上限、工具结果在历史里的截短长度。
- * 洛璃服务的设置表（ADR-0016）引用它们，默认值只写这一处
+ * 创建会话时没给的几项用的默认值：重试次数、四个超时（毫秒）、步数上限、工具结果在历史里的截短长度、
+ * 记忆的开关。洛璃服务的设置表（ADR-0016）引用它们，默认值只写这一处
  */
 export const conversationDefaults = {
   maxRetries: 2,
@@ -169,11 +175,12 @@ export const conversationDefaults = {
   toolMs: 60_000,
   maxSteps: 50,
   toolHistoryChars: 2000,
+  memory: true,
 } as const;
 
 /**
  * 一次回复、一次摘要用的设置（ADR-0016）：模型对象、重试次数、四个超时（毫秒）、最多步数、工具结果在
- * 历史里的保留长度，以及分段的四项。见 createConversation 的 settings
+ * 历史里的保留长度、分段的四项，以及记忆的开关。见 createConversation 的 settings
  */
 export type ConversationSettings = {
   /** 不接受字符串形式的模型 id：`wrapLanguageModel` 需要模型实例 */
@@ -183,6 +190,11 @@ export type ConversationSettings = {
   maxSteps: number;
   toolHistoryChars: number;
   segments: Required<SegmentOptions>;
+  /**
+   * 记忆的开关（ADR-0019）：开着、会话有 id、有记忆时，回复的请求末尾带上这个会话的全部记忆（见
+   * memoryPrompt）。关着时不带，请求和没有记忆时一样。摘要请求不论开关都不带
+   */
+  memory: boolean;
 };
 
 /** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
@@ -239,6 +251,8 @@ type FixedSettings = {
   toolHistoryChars?: number;
   /** 分段：空闲切段、压缩与摘要（ADR-0004） */
   segments?: SegmentOptions;
+  /** 记忆的开关（ADR-0019），默认开，见 ConversationSettings.memory */
+  memory?: boolean;
   settings?: undefined;
 };
 
@@ -259,6 +273,7 @@ type SourcedSettings = {
   maxSteps?: undefined;
   toolHistoryChars?: undefined;
   segments?: undefined;
+  memory?: undefined;
 };
 
 export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;
@@ -277,6 +292,7 @@ export function createConversation({
   maxSteps = conversationDefaults.maxSteps,
   toolHistoryChars = conversationDefaults.toolHistoryChars,
   segments = {},
+  memory = conversationDefaults.memory,
   checkIdleOnCreate = true,
 }: ConversationOptions &
   (Omit<FixedSettings, 'model' | 'settings'> & {
@@ -306,6 +322,7 @@ export function createConversation({
         keepMessages: segments.keepMessages ?? segmentDefaults.keepMessages,
         summaryMaxChars: segments.summaryMaxChars ?? segmentDefaults.summaryMaxChars,
       },
+      memory,
     };
     current = () => fixed;
   }
@@ -358,6 +375,28 @@ export function createConversation({
         return { ...message, content };
       }),
     );
+  }
+
+  /**
+   * 回复请求末尾的记忆（ADR-0019）：开关开着、会话有 id、这个会话有记忆时，是填好的那一块（见
+   * memoryPrompt），作为一条不包标签的 user 消息；否则没有，请求和没有记忆时逐字相同。
+   * 取记忆出错时记一行日志（不记内容），这次回复不带，照常进行
+   */
+  async function memoryMessages(
+    texts: PromptTexts,
+    settings: ConversationSettings,
+    logFields: object,
+  ): Promise<ModelMessage[]> {
+    if (!settings.memory || conversationId === undefined) return [];
+    let memories: Memory[];
+    try {
+      memories = await store.memories();
+    } catch (error) {
+      logger.warn({ ...logFields, error: summarizeError(error) }, 'reply.memory_failed');
+      return [];
+    }
+    if (memories.length === 0) return [];
+    return [{ role: 'user', content: memoryPrompt(texts, memories) }];
   }
 
   /**
@@ -983,10 +1022,15 @@ export function createConversation({
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
           const history = await store.list({ from: currentSegment.startSeq, before: seq });
           const system = systemPrompt(texts, currentSegment);
+          // 记忆（ADR-0019）：读历史的这一刻取一次，作为一条消息放在这次请求的最末尾（历史的后面）。
+          // 这次回复的每一步、每次重试（SDK 的两类、拒收图片后的那次）都用这一份，内容和位置都不变：
+          // 之后各步的助手消息和工具结果由 SDK 接在它后面，收尾步的提示加在整个请求的最末尾，
+          // 所以前一步请求的消息总是后一步的前缀。不写进历史，不出现在给前端的流里
+          const memory = await memoryMessages(texts, settings, logFields);
           const loop = () => toolLoop(texts.toolLimit, currentSegment.conversationTitle);
           const first = call.stream(
             system,
-            await toModelMessages(history, logFields, settings.toolHistoryChars),
+            [...(await toModelMessages(history, logFields, settings.toolHistoryChars)), ...memory],
             loop(),
           ).stream;
           // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）
@@ -1010,7 +1054,7 @@ export function createConversation({
             });
             return call.stream(
               system,
-              await toModelMessages(marked, logFields, settings.toolHistoryChars),
+              [...(await toModelMessages(marked, logFields, settings.toolHistoryChars)), ...memory],
               loop(),
             ).stream;
           });

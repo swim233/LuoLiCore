@@ -226,6 +226,11 @@ export type ConversationStore = {
   recordToolCall(call: ToolCall): Promise<void>;
   /** 本会话记下的工具调用，按写入先后 */
   toolCalls(): Promise<ToolCall[]>;
+  /**
+   * 本会话的全部记忆（ADR-0019），按新增的先后（同一时刻按写入的先后），同 Storage.listMemories。
+   * 回复开始时核心取一次，带在请求的末尾
+   */
+  memories(): Promise<Memory[]>;
 };
 
 export type NewConversation = {
@@ -419,9 +424,9 @@ export type MemoryBackupRestore =
 export type StorageOptions = {
   /**
    * 生成随机编号的函数（任务、记忆；SQLite 迁移时给已有的任务生成编号也用它），默认为核心的
-   * newRef。测试里可以换成可控的
+   * newRef。kind 说明是给什么生成的：测试里可以换成可控的，任务和记忆各数各的，互不影响
    */
-  newRef?: () => string;
+  newRef?: (kind: 'task' | 'memory') => string;
 };
 
 /** 一个数据库：多个会话 */

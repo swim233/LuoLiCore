@@ -203,6 +203,9 @@ function memoryStore(data: Data): ConversationStore {
     async toolCalls() {
       return structuredClone(toolCalls);
     },
+    async memories() {
+      return structuredClone(orderedMemories(data));
+    },
   };
 }
 
@@ -433,7 +436,10 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       const task: Task = {
         id: lastTaskId + 1,
         // 编号全库不重复；新建的任务没有旧编号
-        ref: pickRef(newRef, (candidate) => tasks.some((existing) => existing.ref === candidate)),
+        ref: pickRef(
+          () => newRef('task'),
+          (candidate) => tasks.some((existing) => existing.ref === candidate),
+        ),
         conversationId,
         action,
         source: taskSource(source),
@@ -505,7 +511,7 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       const time = isoTime(at ?? new Date().toISOString());
       // 这个会话的记忆和留底里都没用过的才用
       const ref = pickRef(
-        newRef,
+        () => newRef('memory'),
         (candidate) =>
           findMemory(data, candidate) !== undefined ||
           data.backups.some((backup) => backup.memory.ref === candidate),

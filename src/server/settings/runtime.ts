@@ -67,6 +67,8 @@ export function conversationSource(
         keepMessages: values.LUOLI_KEEP_MESSAGES,
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
       },
+      // 记忆（ADR-0019）先固定开着；设置项 LUOLI_MEMORY 在记忆的第 5 步加
+      memory: true,
     };
   };
 }

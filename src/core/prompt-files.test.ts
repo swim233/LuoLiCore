@@ -329,6 +329,39 @@ describe('读取与检查', () => {
     ).toBe('提示词文件有误：prompts/cleared.md（不认识的变量 {{by}}）');
   });
 
+  it('记忆 memory.md：缺文件、漏了 {{memories}}、写了不认识的变量，各报一个错；不用 {{count}} 也可以', async () => {
+    const missing = await promptDir();
+    await rm(join(missing.dir, 'memory.md'));
+    expect(
+      (await loadError(createPromptFiles({ personaPath: missing.personaPath, dir: missing.dir })))
+        .message,
+    ).toBe('提示词文件有误：prompts/memory.md（文件不存在）');
+
+    const noMemories = await promptDir();
+    await noMemories.edit('memory.md', (text) => text.replace('{{memories}}', '（略）'));
+    expect(
+      (
+        await loadError(
+          createPromptFiles({ personaPath: noMemories.personaPath, dir: noMemories.dir }),
+        )
+      ).message,
+    ).toBe('提示词文件有误：prompts/memory.md（缺少变量 {{memories}}）');
+
+    const unknown = await promptDir();
+    await unknown.edit('memory.md', (text) => `${text}\n更新于 {{updatedAt}}`);
+    expect(
+      (await loadError(createPromptFiles({ personaPath: unknown.personaPath, dir: unknown.dir })))
+        .message,
+    ).toBe('提示词文件有误：prompts/memory.md（不认识的变量 {{updatedAt}}）');
+
+    const noCount = await promptDir();
+    await noCount.edit('memory.md', (text) => text.replace('{{count}}', '若干'));
+    expect(
+      (await createPromptFiles({ personaPath: noCount.personaPath, dir: noCount.dir }).load())
+        .memory,
+    ).toContain('{{memories}}');
+  });
+
   it('summary.md 不用 {{maxChars}} 也可以：摘要指令里就没有字数', async () => {
     const { dir, personaPath, edit } = await promptDir();
     await edit('summary.md', (text) => text.replace('{{maxChars}}', '若干'));
@@ -705,6 +738,17 @@ describe('覆盖目录（ADR-0016）', () => {
     expect(await source.load()).toEqual(builtin);
   });
 
+  it('覆盖目录里的 memory.md 盖过内置的', async () => {
+    const { dir, overrideDir, override } = await withOverride();
+    const builtin = await createPromptFiles({ dir }).load();
+
+    await override('memory.md', '\n覆盖的记忆：{{memories}}\n');
+    const texts = await createPromptFiles({ dir, overrideDir }).load();
+
+    expect(texts.memory).toBe('覆盖的记忆：{{memories}}');
+    expect({ ...texts, memory: builtin.memory }).toEqual(builtin);
+  });
+
   it('覆盖目录还不存在时和没给一样', async () => {
     const { dir } = await promptDir();
     const missing = join(tmpdir(), 'luolicore-no-such-override-dir', 'prompts');
@@ -756,7 +800,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('十个提示词的清单、检查变量', () => {
+describe('十一个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
@@ -769,11 +813,16 @@ describe('十个提示词的清单、检查变量', () => {
       ['summary-scope-before', 'summary-scope-before.md'],
       ['summary-scope-recent', 'summary-scope-recent.md'],
       ['tool-limit', 'tool-limit.md'],
+      ['memory', 'memory.md'],
     ]);
     expect(promptDefinitions[0]!.variables).toBeUndefined();
     expect(promptDefinitions.find((entry) => entry.id === 'summary')!.variables).toEqual({
       required: ['scope'],
       optional: ['maxChars'],
+    });
+    expect(promptDefinitions.find((entry) => entry.id === 'memory')!.variables).toEqual({
+      required: ['memories'],
+      optional: ['count'],
     });
   });
 

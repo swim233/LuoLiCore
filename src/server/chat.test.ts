@@ -284,6 +284,27 @@ describe('网页会话：发消息', () => {
     expect(promptOf(model, 1)).toContain('第一句');
   });
 
+  it('会话有记忆时（ADR-0019）：请求的最后一条是记忆那一块，不写进历史、不出现在给前端的流里', async () => {
+    const model = scripted(answer('一'), answer('二'));
+    const { chat, history, storage } = await setup(model);
+    const first = await chat({ text: '第一句' });
+    await first.end();
+    const id = first.response.headers.get('x-conversation-id')!;
+    expect(promptOf(model, 0)).not.toContain('<memory>');
+    await storage.addMemory({ conversationId: id, content: 'Alice 喜欢简短的回答', by: 'panel' });
+
+    const second = await chat({ conversationId: id, text: '第二句' });
+    await second.end();
+
+    const last = model.doStreamCalls[1]!.prompt.at(-1)!;
+    expect(last.role).toBe('user');
+    expect(JSON.stringify(last.content)).toMatch(
+      /^\[\{"type":"text","text":"<memory>\\n.*共 1 条.*\\n#b00001（\d{4}-\d{2}-\d{2}）Alice 喜欢简短的回答\\n<\/memory>"\}\]$/,
+    );
+    expect(JSON.stringify(second.chunks)).not.toContain('<memory>');
+    expect(JSON.stringify(await history(id))).not.toContain('<memory>');
+  });
+
   it('不收的请求：会话不存在 404，Telegram 的会话 400，空消息 400，图片不在 400，图片多于 10 张 400', async () => {
     const storage = createMemoryStorage();
     const group = await storage.createConversation({

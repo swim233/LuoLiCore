@@ -70,15 +70,18 @@ export const testStatus: ServiceStatus = {
 };
 
 /**
- * 测试用的编号来源（ADR-0019 的随机编号换成可控的）：第 n 次生成 `a` 加 5 位的 n（a00001、a00002…）。
- * 一个存储用一个，任务按 id 先后建、没有别处取编号时，id 为 n 的任务的编号就是第 n 个（#a0000n）
+ * 测试用的编号来源（ADR-0019 的随机编号换成可控的）：任务和记忆各数各的，互不影响。
+ * 任务的第 n 个是 `a` 加 5 位的 n（a00001、a00002…），记忆的第 n 条是 `b` 加 5 位的 n（全部会话一起数）。
+ * 一个存储用一个，任务按 id 先后建时，id 为 n 的任务的编号就是 #a0000n，建记忆不影响它
  */
-export function testRefs(): () => string {
-  let n = 0;
-  return () => `a${String(++n).padStart(5, '0')}`;
+export function testRefs(): (kind: 'task' | 'memory') => string {
+  let tasks = 0;
+  let memories = 0;
+  const pad = (n: number) => String(n).padStart(5, '0');
+  return (kind) => (kind === 'memory' ? `b${pad(++memories)}` : `a${pad(++tasks)}`);
 }
 
-/** 内存存储，编号用 testRefs（id 为 n 的任务的编号是 a 加 5 位的 n） */
+/** 内存存储，编号用 testRefs（id 为 n 的任务的编号是 a 加 5 位的 n，第 n 条记忆是 b 加 5 位的 n） */
 export function testStorage(): Storage {
   return createMemoryStorage({ newRef: testRefs() });
 }

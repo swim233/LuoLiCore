@@ -45,6 +45,7 @@ export function observeStorage(
     calls: () => store.calls(),
     recordToolCall: (call) => store.recordToolCall(call),
     toolCalls: () => store.toolCalls(),
+    memories: () => store.memories(),
     async add(message, seq) {
       await store.add(message, seq);
       notify({ type: 'message', conversationId, messageId: message.id, edited: false });

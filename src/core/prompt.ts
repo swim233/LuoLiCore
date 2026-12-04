@@ -2,7 +2,7 @@ import { isToolUIPart } from 'ai';
 import type { Message } from './message.js';
 import { fill, type PromptTexts } from './prompt-files.js';
 import { formatRef } from './refs.js';
-import type { StoredSegment } from './storage/types.js';
+import type { Memory, StoredSegment } from './storage/types.js';
 
 /**
  * 一段的 system：人设、格式说明、当前会话、之前的对话摘要，依次用空行隔开。
@@ -102,6 +102,39 @@ export function formatForModel(message: Message): Message {
       { type: 'text', text: close },
     ],
   };
+}
+
+/**
+ * 请求末尾的记忆那一块（ADR-0019）：填好 prompts/memory.md，count 是条数，memories 是各条，一条一行
+ * （见 memoryLine），次序照给的（存储列出的次序，新增的先后）。不包 <message>，不写进历史；
+ * 没有记忆时调用方不带这一块，不调用它
+ */
+export function memoryPrompt(
+  texts: Pick<PromptTexts, 'memory'>,
+  memories: readonly Memory[],
+): string {
+  return fill(texts.memory, {
+    count: String(memories.length),
+    memories: memories.map(memoryLine).join('\n'),
+  });
+}
+
+/**
+ * 一条记忆在那一块里的写法：`#` 加编号、全角括号里的最后改动的日期（按本机时区，和 <message> 的 time
+ * 同一个时区）、内容，如 `#a3f9c2（2026-11-20）小明希望被称为「明哥」`。内容里的换行等空白压成一个
+ * 空格（一条只占一行），以 <memory、</memory 开头的 < 转义（不分大小写），内容关不上这一块
+ */
+export function memoryLine({
+  ref,
+  updatedAt,
+  content,
+}: Pick<Memory, 'ref' | 'updatedAt' | 'content'>): string {
+  const date = formatTime(updatedAt)?.slice(0, 10) ?? '';
+  const text = content
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/<(?=\/?memory)/gi, '&lt;');
+  return `${formatRef(ref)}（${date}）${text}`;
 }
 
 /**

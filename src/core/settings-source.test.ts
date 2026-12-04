@@ -214,6 +214,7 @@ function settingsWith(
       ...changes.timeouts,
     },
     segments: { ...segmentDefaults, ...changes.segments },
+    memory: changes.memory ?? conversationDefaults.memory,
   };
 }
 

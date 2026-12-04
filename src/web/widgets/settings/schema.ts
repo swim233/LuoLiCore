@@ -364,6 +364,7 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     use: '填入摘要指令的 scope：超出压缩阈值时。',
   },
   'tool-limit': { name: '工具收尾提示', use: '到达步数或时间限制后，追加在请求末尾。' },
+  memory: { name: '记忆', use: '会话存在记忆时，追加在每次回复的请求末尾。' },
 };
 
 /** 「工具」一节里的几组（照 .grill/settings/copy-final.json 的 tools.0～tools.3）：工具的名字写在这里，装没装上、缺什么变量用接口给的 */

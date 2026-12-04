@@ -54,7 +54,7 @@ LEFT JOIN messages l ON l.conversation_id = c.id
   AND l.seq = (SELECT MAX(seq) FROM messages WHERE conversation_id = c.id)`;
 
 /** 迁移时能用的东西：生成编号（与存储新建时用的同一个） */
-type MigrationContext = { newRef: () => string };
+type MigrationContext = { newRef: NonNullable<StorageOptions['newRef']> };
 
 /** 迁移的一步：一段 SQL；不能只靠 SQL 时是一个函数，在同一个事务里执行 */
 type Migration = string | ((db: DatabaseSync, context: MigrationContext) => void);
@@ -205,7 +205,10 @@ CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
     const used = new Set<string>();
     const setRef = db.prepare(`UPDATE tasks SET ref = ?, old_ref = 't' || id WHERE id = ?`);
     for (const row of db.prepare('SELECT id FROM tasks ORDER BY id').all()) {
-      const ref = pickRef(newRef, (candidate) => used.has(candidate));
+      const ref = pickRef(
+        () => newRef('task'),
+        (candidate) => used.has(candidate),
+      );
       used.add(ref);
       setRef.run(ref, Number(row.id));
     }
@@ -660,6 +663,9 @@ export function openSqliteStorage(
     async toolCalls() {
       return listToolCalls.all(conversationId).map(toolCall);
     },
+    async memories() {
+      return listMemories.all(conversationId).map(memory);
+    },
   });
 
   return {
@@ -734,7 +740,10 @@ export function openSqliteStorage(
       const next = nextDueAt === undefined ? null : isoTime(nextDueAt);
       const created = isoTime(createdAt ?? new Date().toISOString());
       // 编号全库不重复：撞上已有的就重新生成（查与写之间没有 await；唯一索引兜底）
-      const ref = pickRef(newRef, (candidate) => taskByRef.get(candidate) !== undefined);
+      const ref = pickRef(
+        () => newRef('task'),
+        (candidate) => taskByRef.get(candidate) !== undefined,
+      );
       const row = insertTask.get(
         conversationId,
         action,
@@ -813,7 +822,7 @@ export function openSqliteStorage(
       const time = isoTime(at ?? new Date().toISOString());
       // 这个会话的记忆和留底里都没用过的才用（恢复被删的记忆时要拿回原来的编号）
       const ref = pickRef(
-        newRef,
+        () => newRef('memory'),
         (candidate) =>
           Number(memoryRefUsed.get({ conversation: conversationId, ref: candidate })?.used) === 1,
       );

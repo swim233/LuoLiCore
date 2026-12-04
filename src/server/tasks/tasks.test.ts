@@ -2867,7 +2867,7 @@ describe('任务的编号', () => {
    * SQLite 存储，编号用 testRefs（或给的来源）。upgrade 把一个任务改成「换成随机编号之前就有的」：照迁移
    * 的做法记上旧编号（t 加 id）；给了 newId 时连整数 id 一起换（造一个 6 位数字的 id）
    */
-  async function sqliteStorage(newRef: () => string = testRefs()) {
+  async function sqliteStorage(newRef: (kind: 'task' | 'memory') => string = testRefs()) {
     const dir = await mkdtemp(join(tmpdir(), 'luolicore-refs-'));
     const path = join(dir, 'luoli.db');
     const storage = openSqliteStorage(path, { newRef });

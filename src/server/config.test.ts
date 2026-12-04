@@ -86,6 +86,7 @@ describe('洛璃服务的配置', () => {
         keepMessages: 20,
         summaryMaxChars: 1500,
       },
+      memory: true,
     });
     expect(result.ok && result.config).toEqual({
       dbPath: 'data/luoli.db',

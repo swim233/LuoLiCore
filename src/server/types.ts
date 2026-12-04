@@ -968,7 +968,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：十个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：十一个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**

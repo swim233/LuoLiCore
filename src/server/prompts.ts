@@ -45,7 +45,7 @@ export type PromptRestoreResult =
 export type PromptStore = {
   /** 有没有这个 id 的提示词 */
   has(id: string): boolean;
-  /** 十个提示词现在的样子，人设在最前。某一个读不了时抛 PromptReadError */
+  /** 十一个提示词现在的样子，人设在最前。某一个读不了时抛 PromptReadError */
   list(): Promise<PromptItem[]>;
   /**
    * 保存：去掉首尾空白以后检查（不能是空的；变量照启动时的规矩，人设不查）。和现在生效的相同时什么都不做。

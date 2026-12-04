@@ -19,13 +19,15 @@ const builtins = {
   scopeRecent: { file: 'summary-scope-recent.md', required: ['keep'], optional: [] },
   // 回复碰到步数或总时长上限时，收尾那一步末尾追加的提示
   toolLimit: { file: 'tool-limit.md', required: [], optional: [] },
+  // 会话有记忆时，每次回复的请求末尾那一块（ADR-0019）：memories 是各条，count 是条数
+  memory: { file: 'memory.md', required: ['memories'], optional: ['count'] },
 } as const satisfies Record<string, PromptVariables & { file: string }>;
 
 /** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 十个提示词之一（ADR-0016）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是 persona，其余是
+ * 十一个提示词之一（ADR-0016、ADR-0019）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是 persona，其余是
  * 文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
@@ -36,7 +38,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 十个提示词的清单，只写在这里：读、检查、对外的接口都照它 */
+/** 十一个提示词的清单，只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({
