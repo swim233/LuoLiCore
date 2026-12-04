@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Button } from '../../../src/controls';
 import { ChatBubble, ChatMentions } from '../../../src/chat';
-import type { ChatRole, ChatSide } from '../../../src/chat';
+import type { ChatBubbleProps, ChatQuote, ChatRole, ChatSide } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
 import { Group } from '../controls/shared';
 
 /* 「角色和靠哪边」一块：角色（别人、自己、助手）决定底色和名字的颜色，靠哪边（start、end）决定靠左靠右和哪个下角收尖，两样互不相干。
    外面的容器须是纵向的 flex（气泡的外框靠 align-self 靠边）；气泡默认实时模糊，后面要有画面才看得出毛玻璃（bubble.css 开头的注释）；
-   「新增消息」放出现动画（isNew） */
+   「新增消息」放出现动画（isNew）。
+   引用行（quotes）：转发自哪里、回复了哪一条，在气泡里最上面。库只画写好的字，这里的字是演示用的 */
 const ROLES: readonly (readonly [ChatRole, string, string])[] = [
   ['other', '别人', '星河'],
   ['self', '自己', '月亮不睡'],
@@ -19,6 +20,81 @@ const TEXT: Record<ChatRole, string> = {
   self: '我可以！几点出发',
   assistant: '上午九点在门口见～',
 };
+
+/* 引用行的各种状态：小标题和这条气泡收的属性（默认是别人的、靠左） */
+const REPLY_TO: ChatQuote = {
+  kind: 'reply',
+  label: '回复',
+  name: '月亮不睡',
+  colorKey: 'u-1003',
+  text: '明天几点开会？',
+};
+const QUOTE_ITEMS: [string, Partial<ChatBubbleProps> & { text: string }][] = [
+  [
+    '转发',
+    {
+      text: '今晚的流星雨时间在这里，大家看看',
+      quotes: [{ kind: 'forward', text: '转发自 某频道 · 12-01 10:00' }],
+    },
+  ],
+  ['回复', { text: '十点，会议室 B', quotes: [REPLY_TO] }],
+  [
+    '回复，没有内容',
+    {
+      text: '收到',
+      quotes: [{ kind: 'reply', label: '回复', name: '月亮不睡', colorKey: 'u-1003' }],
+    },
+  ],
+  [
+    '回复助手',
+    {
+      text: '好的，我准时到',
+      quotes: [
+        { kind: 'reply', label: '回复', name: '洛璃', assistant: true, text: '上午九点在门口见～' },
+      ],
+    },
+  ],
+  [
+    '其他聊天',
+    {
+      text: '周六的聚会我也想去，还有位置吗？',
+      quotes: [{ ...REPLY_TO, note: '（其他聊天）', text: '周六下午三点在老地方' }],
+    },
+  ],
+  [
+    '转发与回复',
+    {
+      text: '看这个，回应一下刚才说的',
+      quotes: [{ kind: 'forward', text: '转发自 某频道 · 12-01 10:00' }, REPLY_TO],
+    },
+  ],
+  [
+    '内容很长',
+    {
+      text: '同意',
+      quotes: [
+        {
+          ...REPLY_TO,
+          text: '我觉得《献给阿尔吉侬的花束》值得一读，但是读完以后会有点难过，所以建议大家读的时候准备一些纸巾，别在地铁上读，不然会很尴尬的……真的…',
+        },
+      ],
+    },
+  ],
+  ['正文很短', { text: '好', quotes: [REPLY_TO] }],
+  [
+    '自己',
+    {
+      role: 'self',
+      side: 'end',
+      name: '月亮不睡',
+      colorKey: 'u-1003',
+      text: '我可以！几点出发',
+      quotes: [
+        { ...REPLY_TO, name: '星河', colorKey: 'u-1001', text: '周末去植物园扫街，有人一起吗' },
+      ],
+    },
+  ],
+];
 
 export function RoleBlock() {
   // 「再来一条」：新出现的消息放出现动画（淡入在气泡自己身上，外框只做位移）
@@ -53,6 +129,28 @@ export function RoleBlock() {
                     />
                   </div>
                 ))}
+              </div>
+            ))}
+          </div>
+        </Stage>
+        <Stage kind="lit">
+          <div className="sc-chat-list" data-demo="chat-quotes">
+            {QUOTE_ITEMS.map(([title, { text, ...p }]) => (
+              <div className="sc-chat-item" key={title}>
+                <div className="sc-chat-cap">{title}</div>
+                <div className="sc-chat-col">
+                  <ChatBubble
+                    role="other"
+                    side="start"
+                    name="星河"
+                    colorKey="u-1001"
+                    label="11:20"
+                    parts={[{ kind: 'text', text }]}
+                    abortMark="（已中止）"
+                    isNew={false}
+                    {...p}
+                  />
+                </div>
               </div>
             ))}
           </div>
