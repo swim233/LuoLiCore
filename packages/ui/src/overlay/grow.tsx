@@ -10,7 +10,8 @@ import {
 } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Chevron } from '../controls/Chevron';
-import { offsetCss, toLocalPx, zoomFactor } from './grow-math';
+import { toLocalPx, zoomOf } from '../zoom';
+import { offsetCss } from './grow-math';
 
 /* 「长开」的内部零件（菜单和弹出框共用；不对外导出）。样子和原理见 grow.css，这里是要 JS 做的几件事：
    1. 下拉钮把自己的内容登记给同一个根（GrowFace），浮层里的头由库画，用的地方不用传两遍；
@@ -313,7 +314,7 @@ export function useGrowPopup(
     const pop = popRef.current;
     const trig = triggerRef.current;
     if (!pop || !trig) return;
-    const z = zoomFactor(pop.currentCSSZoom);
+    const z = zoomOf(pop);
     const r = trig.getBoundingClientRect();
     pop.style.setProperty('--ll-grow-w', `${toLocalPx(r.width, z)}px`);
     pop.style.setProperty('--ll-grow-h', `${toLocalPx(r.height, z)}px`);

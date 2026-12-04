@@ -346,6 +346,36 @@ describe('takesOver：接不接管', () => {
     expect(wheelPixels({ deltaY: 3, deltaMode: 1 }, 500)).toBe(120);
     expect(wheelPixels({ deltaY: -1, deltaMode: 2 }, 500)).toBe(-500);
   });
+  it('wheelPixels：没有 zoom（1）时和不传缩放一样，一个数不变', () => {
+    for (const mode of [0, 1, 2])
+      for (const dy of [100, -100, 3, 119.9999974, 0.5])
+        expect(wheelPixels({ deltaY: dy, deltaMode: mode }, 500, 1)).toBe(
+          wheelPixels({ deltaY: dy, deltaMode: mode }, 500),
+        );
+  });
+  it('wheelPixels：滚动区在 CSS zoom 里，像素和行除以缩放（视口 100 px 是 scrollTop 的 71.4），页不除', () => {
+    expect(wheelPixels({ deltaY: 100, deltaMode: 0 }, 500, 1.4)).toBeCloseTo(71.428571, 5);
+    expect(wheelPixels({ deltaY: -100, deltaMode: 0 }, 500, 1.25)).toBe(-80);
+    expect(wheelPixels({ deltaY: 3, deltaMode: 1 }, 500, 1.25)).toBe(96);
+    // 页：可视高度（clientHeight）本来就是滚动区自己的 css px
+    expect(wheelPixels({ deltaY: 1, deltaMode: 2 }, 500, 1.4)).toBe(500);
+  });
+  it('一格接一格滚到头：总行程是 deltaY 之和除以缩放，不多不少', () => {
+    let top = 0;
+    const m = new WheelMotion(
+      {
+        get: () => top,
+        set: (v) => (top = v),
+        max: () => 10000,
+        now: () => 0,
+        raf: () => 1,
+        caf: () => {},
+      },
+      {},
+    );
+    for (let i = 0; i < 4; i++) m.add(wheelPixels({ deltaY: 100, deltaMode: 0 }, 500, 1.4));
+    expect(m.pending).toBeCloseTo(400 / 1.4, 8);
+  });
 });
 
 describe('WheelStream：同一串事件接不接管只判一次', () => {

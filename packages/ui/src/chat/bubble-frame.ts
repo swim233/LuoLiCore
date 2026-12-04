@@ -1,4 +1,5 @@
 import { motionOn } from '../motion';
+import { toLocalPx, zoomOf } from '../zoom';
 import { SizeFollower } from './follow';
 
 /* 气泡外框的补间（ChatBubble 里用；终端那样不带气泡外框的地方不用）。数学在 follow.ts，这里是 DOM 的部分。
@@ -57,7 +58,7 @@ const px = (s: string) => parseFloat(s) || 0;
 function capOf(msg: HTMLElement) {
   const w0 = msg.style.width;
   msg.style.width = '100000px';
-  const cap = msg.getBoundingClientRect().width;
+  const cap = toLocalPx(msg.getBoundingClientRect().width, zoomOf(msg));
   msg.style.width = w0;
   return cap;
 }
@@ -74,9 +75,11 @@ export function attachBubbleFrame(f: HTMLElement, c: HTMLElement): () => void {
   });
   ro.observe(f, { box: 'border-box' });
 
-  /* 量到的是缩放过的（形变的复制层、动画里的窗口）：用 rect 和排版尺寸的比判断，补间不做 */
+  /* 量到的是缩放过的（形变的复制层、动画里的窗口，transform 的缩放）：用 rect 和排版尺寸的比判断，补间不做。
+     放在 CSS zoom 里（展示页舞台的放大、顶栏的缩放）不算：rect 是视口像素，offsetWidth 是元素自己的 css 像素，先把 rect 除以元素实际的缩放再比；
+     下面量到的 rect 也一样都换成元素自己的 css 像素，才和 RO 的 borderBoxSize、写进 style 的 px 是同一种像素（没有 zoom 时除以 1，数不变） */
   const unscaled = (el: HTMLElement, r: DOMRect) =>
-    el.offsetWidth < 1 || Math.abs(r.width - el.offsetWidth) <= 1;
+    el.offsetWidth < 1 || Math.abs(toLocalPx(r.width, zoomOf(el)) - el.offsetWidth) <= 1;
 
   const end = () => {
     const s = run;
@@ -112,8 +115,9 @@ export function attachBubbleFrame(f: HTMLElement, c: HTMLElement): () => void {
     }
     const r = c.getBoundingClientRect();
     if (!unscaled(c, r)) return end();
-    const nw = r.width + s.padX,
-      nh = r.height + s.padY;
+    const z = zoomOf(c);
+    const nw = toLocalPx(r.width, z) + s.padX,
+      nh = toLocalPx(r.height, z) + s.padY;
     const [w, h] = s.fol.step(nw, nh, dt);
     s.stable = Math.abs(nw - s.nat[0]) < 0.2 && Math.abs(nh - s.nat[1]) < 0.2 ? s.stable + 1 : 0;
     s.nat = [nw, nh];
@@ -129,7 +133,10 @@ export function attachBubbleFrame(f: HTMLElement, c: HTMLElement): () => void {
     if (!from || from.w < 1 || from.h < 1 || !motionOn() || busy()) return;
     const r = f.getBoundingClientRect();
     if (!unscaled(f, r)) return;
-    if (Math.abs(r.width - from.w) < 0.5 && Math.abs(r.height - from.h) < 0.5) return;
+    const z = zoomOf(f);
+    const rw = toLocalPx(r.width, z),
+      rh = toLocalPx(r.height, z);
+    if (Math.abs(rw - from.w) < 0.5 && Math.abs(rh - from.h) < 0.5) return;
     const cs = getComputedStyle(f);
     const padX =
       px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth);
@@ -155,7 +162,7 @@ export function attachBubbleFrame(f: HTMLElement, c: HTMLElement): () => void {
       msg,
       t: performance.now() - FIRST_DT,
       raf: 0,
-      nat: [r.width, r.height],
+      nat: [rw, rh],
       stable: 0,
     };
     tick();

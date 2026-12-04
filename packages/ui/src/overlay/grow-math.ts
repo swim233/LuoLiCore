@@ -34,13 +34,3 @@ export function positionerInContainer(
       : container;
   return target != null && positionMethod !== 'fixed' ? { position: 'absolute' } : undefined;
 }
-/** 元素此刻实际的 CSS zoom（currentCSSZoom：自己和所有祖先连乘，不含浏览器的缩放）。没有 zoom 是 1，浏览器不认 currentCSSZoom（undefined）、给了不是正数时也当成 1 */
-export function zoomFactor(currentCSSZoom: number | undefined): number {
-  return currentCSSZoom !== undefined && Number.isFinite(currentCSSZoom) && currentCSSZoom > 0
-    ? currentCSSZoom
-    : 1;
-}
-/** getBoundingClientRect 量出来的视口像素，换成祖先有 zoom 的元素里的 css 像素：除以那个元素此刻的缩放（缩放是 1 时数不变） */
-export function toLocalPx(viewportPx: number, zoom: number): number {
-  return viewportPx / zoom;
-}

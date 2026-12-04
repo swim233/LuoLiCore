@@ -7,7 +7,6 @@ import type { Control, ValuesOf } from './types';
 /* 悬停高亮的页面定义：useGlide 不是组件，是一个钩子：一个列表一块高亮，鼠标进到一行时滑过去。
    舞台里一个列表（库的列表行，或者菜单里那种按钮），假的指针在几行之间走（对那一行派发带位移的鼠标移动，库的高亮只认鼠标移动），高亮跟着滑。
    能调：行数、行的样子（列表行、菜单项）。脚本：先在列表行上走一圈，再换成菜单项走一圈，一轮走完回到列表行。
-   不放大（zoom 1）：库的高亮用元素的屏幕坐标定位，放在 CSS zoom 里会偏大，所以这一页不用舞台的放大；列表自己宽一些。
    库不认识外壳：窗口开始形变这类「该淡掉了」的时刻由用的地方调 hideGlides()，用法里写了。 */
 
 const controls = [
@@ -96,9 +95,9 @@ function GlideList({ n, menu }: { n: number; menu: boolean }) {
 const at = (i: number) => ({ sel: `[data-i="${i}"]`, move: true }) as const;
 
 export const glidePage = definePage({
-  zoom: 1,
+  zoom: 1.2,
   controls,
-  stageHeight: 400,
+  stageHeight: 480,
   blurb: '高亮随鼠标在行间滑动',
   related: ['row', 'menu', 'bubble'],
   script: [

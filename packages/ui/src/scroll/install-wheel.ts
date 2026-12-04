@@ -1,5 +1,6 @@
 import { motionOn } from '../motion';
 import { WHEEL_EVENT, wheelPixels, WheelMotion, wheelRegistry, WheelStream } from '../wheel';
+import { zoomOf } from '../zoom';
 
 /* 滚轮缓动挂监听的部分：整个页面只在 document 上挂一份监听（用的地方启动时调一次 installWheel），按滚轮事件的位置找到该滚的竖向滚动区，
    以后新加的竖向滚动区不用单独接。数学（剩下的距离、每帧走多少）在 ../wheel.ts（@luoli/ui/wheel）。
@@ -133,7 +134,8 @@ function onWheel(e: WheelEvent) {
   // 到头了（或者设了 contain / none 的滚动区内容放得下）：这一格吞掉，不攒着，也不带着外面走
   if (capacityOf(el, dir) <= EDGE) return;
   const m = motionFor(el);
-  const dy = wheelPixels(e, el.clientHeight);
+  /* 滚轮的距离是视口像素，scrollTop 是滚动区自己的 css 像素：滚动区在 CSS zoom 里时除以它的缩放（wheelPixels 里），走的和原生一样远 */
+  const dy = wheelPixels(e, el.clientHeight, zoomOf(el));
   live.add(m);
   m.add(dy);
   el.dispatchEvent(new CustomEvent(WHEEL_EVENT, { detail: { dy } }));

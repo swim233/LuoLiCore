@@ -319,20 +319,19 @@
 }
 /* 悬停高亮页：列表原来是固定宽度的（全部状态里也是），舞台窄了收到放得下 */
 .sp-zoom > .sc-scr-rows {
-  width: min(440px, var(--sp-fit));
+  width: min(360px, var(--sp-fit));
 }
 .sp-zoom > .sc-scr-menu {
-  width: min(240px, var(--sp-fit));
+  width: min(200px, var(--sp-fit));
 }
 /* 滚轮缓动页：一个能滚的框（滚到头时接着滚谁由 data-edge 的值决定） */
 .sp-wheel-box {
   box-sizing: border-box;
-  width: min(320px, var(--sp-fit));
-  height: 340px;
-  padding: 12px 20px;
+  width: min(220px, var(--sp-fit));
+  height: 240px;
+  padding: 8px 14px;
   overflow-y: auto;
-  border-radius: 16px;
-  font-size: 15px;
+  border-radius: 14px;
   background: var(--ll-glass-bg);
   box-shadow: var(--ll-glass-edge);
   color: var(--ll-fg-2);

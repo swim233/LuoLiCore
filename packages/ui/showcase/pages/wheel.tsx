@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { installWheel } from '../../src/scroll';
+import { zoomOf } from '../../src/zoom';
 import type { InstallWheelOptions } from '../../src/scroll';
 import { setWheelEase } from '../lib/wheel-demo';
 import { jsxOpen } from './jsx';
@@ -11,9 +12,7 @@ import type { Control, ValuesOf } from './types';
    每「滚一格」派发一个 deltaY 100 的事件，内容带着缓动滑过去；关掉缓动时（库没有监听）改成直接挪 scrollTop，对着看原生的样子。
    用户自己的滚轮、按键、按下鼠标，库的缓动自己放手。滚了几格放在一个不出现在调节格子里的项上（notch，hidden）：变大一格往下滚，变小一格往上滚。
    能调：缓动开不开（它管整个展示页，离开这一页要恢复成开）、滚到头以后接着滚谁（框上的 overscroll-behavior：contain 停住，auto 带动外层）。
-   滚动条的样式（.ll-scrollbar）加在框上，用法里带着。
-   不放大（zoom 1）：库的 installWheel 不认 CSS zoom（放大 1.4 倍时缓动滑 100 像素、原生只滚 71 像素），这一页正是让人开着关着对比的；
-   和悬停高亮页一个原因，框自己做大一些。顶栏的缩放不是 100% 时同样有这个偏差（库的问题）。 */
+   滚动条的样式（.ll-scrollbar）加在框上，用法里带着。 */
 
 const controls = [
   { key: 'ease', label: '缓动', kind: 'switch', init: true },
@@ -86,7 +85,7 @@ function WheelStage({ v }: { v: WheelValues }) {
                 clientY: r.top + r.height / 2,
               }),
             );
-          } else el.scrollTop += sign * NOTCH;
+          } else el.scrollTop += (sign * NOTCH) / zoomOf(el); // 原生滚一格是视口里的 100 px，换成框自己的 css px
         }, i * GAP_MS),
       );
     return () => timers.forEach(clearTimeout);
@@ -107,8 +106,7 @@ function WheelStage({ v }: { v: WheelValues }) {
 }
 
 export const wheelPage = definePage({
-  zoom: 1,
-  stageHeight: 420,
+  zoom: 1.4,
   controls,
   blurb: '滚轮滚动带缓动',
   related: ['pane', 'vlog', 'glide'],

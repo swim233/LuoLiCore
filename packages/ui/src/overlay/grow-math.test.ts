@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { luCss, offsetCss, positionerInContainer, toLocalPx, zoomFactor } from './grow-math';
+import { toLocalPx } from '../zoom';
+import { luCss, offsetCss, positionerInContainer } from './grow-math';
 
 describe('「长开」里祖先有 CSS zoom 时的换算', () => {
   it('没有 zoom（1）时数一点不变，写进样式的字符串也和以前一样', () => {
@@ -24,16 +25,6 @@ describe('「长开」里祖先有 CSS zoom 时的换算', () => {
     expect(toLocalPx(base, 1.25)).toBeCloseTo(base / 1.25, 12);
     expect(luCss(0, dpr)).toBeCloseTo(0.25 / (64 * dpr), 12);
     expect(luCss(-1, dpr)).toBeCloseTo(-1.25 / (64 * dpr), 12);
-  });
-  it('zoomFactor：没有、不是正数、不是有限数时当成 1', () => {
-    expect(zoomFactor(undefined)).toBe(1);
-    expect(zoomFactor(0)).toBe(1);
-    expect(zoomFactor(-2)).toBe(1);
-    expect(zoomFactor(Number.NaN)).toBe(1);
-    expect(zoomFactor(Number.POSITIVE_INFINITY)).toBe(1);
-    expect(zoomFactor(1)).toBe(1);
-    expect(zoomFactor(1.25)).toBe(1.25);
-    expect(zoomFactor(0.9)).toBe(0.9);
   });
 });
 

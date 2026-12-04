@@ -9,6 +9,7 @@ import {
   cssBezier,
 } from '../easing';
 import { motionOn } from '../motion';
+import { toLocalPx, zoomOf } from '../zoom';
 
 /* 列表的悬停高亮：会话列表（桌面、全屏）、任务列表和对话里选会话的菜单共用。只在有鼠标时（(hover: hover) and (pointer: fine)，触屏没有）。
    对外：useGlide(行的选择器)、hideGlides()；样子在 glide.css（.ll-glide，.ll-hl，行的集合 .ll-row 和 .ll-glide-item）。
@@ -61,15 +62,19 @@ interface Box {
   w: number;
   h: number;
 }
-/* 行在列表内容里的位置（不受列表滚动影响；含行自己的 transform，也就是看得见的位置） */
+/* 行在列表内容里的位置（不受列表滚动影响；含行自己的 transform，也就是看得见的位置）。
+   getBoundingClientRect 量出来的是视口里的像素，高亮的 transform、width、height 写的是列表里的 css 像素：列表在 CSS zoom 里时（展示页舞台的放大、顶栏的缩放）
+   两种像素差出缩放的倍数，所以量出来的除以列表此刻实际的缩放（currentCSSZoom：列表自己和所有祖先的 zoom 连乘，不含浏览器的缩放）；
+   clientLeft、clientTop、scrollLeft 本来就是列表自己的 css 像素。没有 zoom 时是 1，除以 1 不改任何一个数 */
 function boxIn(l: HTMLElement, it: HTMLElement): Box {
+  const z = zoomOf(l);
   const lr = l.getBoundingClientRect(),
     r = it.getBoundingClientRect();
   return {
-    x: r.left - lr.left - l.clientLeft + l.scrollLeft,
-    y: r.top - lr.top - l.clientTop + l.scrollTop,
-    w: r.width,
-    h: r.height,
+    x: toLocalPx(r.left - lr.left, z) - l.clientLeft + l.scrollLeft,
+    y: toLocalPx(r.top - lr.top, z) - l.clientTop + l.scrollTop,
+    w: toLocalPx(r.width, z),
+    h: toLocalPx(r.height, z),
   };
 }
 const same = (a: Box | null, b: Box | null) =>
@@ -101,8 +106,10 @@ function attach(l: HTMLElement, g: HTMLElement, sel: string) {
   const point = (it: HTMLElement) => {
     const r = it.getBoundingClientRect();
     const t = fade() ? it : g;
-    t.style.setProperty('--ll-glide-mx', (lx - r.left).toFixed(1) + 'px');
-    t.style.setProperty('--ll-glide-my', (ly - r.top).toFixed(1) + 'px');
+    /* 鼠标坐标是视口像素，边光的变量是写它的那个元素里的 css 像素：同样除以缩放 */
+    const z = zoomOf(t);
+    t.style.setProperty('--ll-glide-mx', toLocalPx(lx - r.left, z).toFixed(1) + 'px');
+    t.style.setProperty('--ll-glide-my', toLocalPx(ly - r.top, z).toFixed(1) + 'px');
   };
   const tr = (x: number, y: number) => `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   const read = () => {

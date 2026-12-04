@@ -20,7 +20,7 @@ const EXTERNAL = 1;
 
 /** 像素级的小步（多半是触控板）：不到这么多 px 的不接管 */
 export const WHEEL_SMALL_STEP = 40;
-/** 一个滚轮事件算作多少 px：行（deltaMode 1）按每行 40 px，页（deltaMode 2）按滚动区的可视高度 */
+/** 一个滚轮事件算作多少 px：行（deltaMode 1）按每行 40 px（视口像素），页（deltaMode 2）按滚动区的可视高度 */
 export const WHEEL_LINE_PX = 40;
 
 export interface WheelLike {
@@ -74,13 +74,17 @@ export class WheelStream {
     this.take = null;
   }
 }
-/** 事件的 deltaY 换成 px；pageHeight 是滚动区的可视高度（deltaMode 2 要用） */
-export function wheelPixels(e: Pick<WheelLike, 'deltaY' | 'deltaMode'>, pageHeight: number) {
-  return e.deltaMode === 1
-    ? e.deltaY * WHEEL_LINE_PX
-    : e.deltaMode === 2
-      ? e.deltaY * pageHeight
-      : e.deltaY;
+/** 事件的 deltaY 换成滚动区自己的 css px（scrollTop 的单位）。
+    像素、行是视口里的像素，滚动区在 CSS zoom 里（zoom 是它此刻实际的缩放，见 zoom.ts）时除以缩放：放大 1.4 倍的滚动区里，视口里走 100 px 是 scrollTop 走 71.4，
+    原生滚一格就是这样，缓动要走一样远；页（deltaMode 2）按滚动区的可视高度（pageHeight，clientHeight 本来就是它自己的 css px），不用除。没有 zoom（1）时数一点不变 */
+export function wheelPixels(
+  e: Pick<WheelLike, 'deltaY' | 'deltaMode'>,
+  pageHeight: number,
+  zoom = 1,
+) {
+  return e.deltaMode === 2
+    ? e.deltaY * pageHeight
+    : (e.deltaMode === 1 ? e.deltaY * WHEEL_LINE_PX : e.deltaY) / zoom;
 }
 
 export interface WheelHost {

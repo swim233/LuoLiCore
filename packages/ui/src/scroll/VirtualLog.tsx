@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { motionOn } from '../motion';
 import { isSliding, maxScrollTop, SLIDE_PUSH_TAU, slideSendMs, sliderOf } from '../slide';
 import { isWheeling, WHEEL_EVENT, wheelDir } from '../wheel';
+import { toLocalPx, zoomOf } from '../zoom';
 
 /* 虚拟滚动的长列表（时间线）：@tanstack/react-virtual，动态高度，贴底。
    它自己就是窗格（Pane.tsx）的滚动区（.ll-pane-sc）：上下的内边距里有浮在上面的标题、输入框，位置都要算上它们：
@@ -264,7 +265,8 @@ export function VirtualLog({
     for (const el of c.querySelectorAll<HTMLElement>('[data-key]')) {
       const r = el.getBoundingClientRect();
       if (r.bottom > ct + 1) {
-        topSnap.current = { key: el.dataset.key!, top: r.top - ct };
+        /* 离滚动区顶边的距离，换成滚动区自己的 css 像素（后面和 scrollTop、虚拟器的位置一起算）：滚动区在 CSS zoom 里时量出来的是视口像素，除以缩放；没有 zoom 时是 1 */
+        topSnap.current = { key: el.dataset.key!, top: toLocalPx(r.top - ct, zoomOf(c)) };
         break;
       }
     }
