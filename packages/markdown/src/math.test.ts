@@ -244,6 +244,13 @@ describe('行内的公式', () => {
     expect(line('~~删 $a~~b$ 除~~')).toBe('<s>删 ⟨a~~b⟩ 除</s>');
     expect(line('_斜 $a_b$ 体_')).toBe('<i>斜 ⟨a_b⟩ 体</i>');
   });
+
+  it('删除线只认 ~~：单个 ~ 和公式并排时是普通的字，公式照认', () => {
+    expect(line('~删 $a~b$ 除~')).toBe('~删 ⟨a~b⟩ 除~');
+    expect(line('22~28°C 和 $x$ 和 21~27°C')).toBe('22~28°C 和 ⟨x⟩ 和 21~27°C');
+    // 公式里的 ~~ 也不当结尾：开头的 ~~ 配的是公式后面的那个
+    expect(line('~~删 $a~~b$ 和 1~2 除~~')).toBe('<s>删 ⟨a~~b⟩ 和 1~2 除</s>');
+  });
 });
 
 describe('不算公式的', () => {
@@ -372,6 +379,7 @@ describe('选项关着', () => {
       '[链接](https://example.com) 和 https://example.com/a?b=1 和 example.com',
       '[ref] 用了定义\n\n[ref]: https://example.com/ref',
       '~~删除~~ 和 2*3*4 和 snake_case_name 和 ***都有***',
+      '明天 22~28°C，好的~ 明天见~，a~b~c，~~22~28~~，~a~~，x ~~~a~~~ y',
       '**没写完的加粗 和 一个 `没闭合的代码',
       '```python\n没闭合的代码块',
       'emoji 😀 **完成了😀**然后',

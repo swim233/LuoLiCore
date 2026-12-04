@@ -9,6 +9,7 @@ import { motionOn } from '@luoli/ui/motion';
 import { cancelWheel, isWheeling } from '@luoli/ui/wheel';
 import { fmtTime } from '@luoli/ui/util';
 import { useAssistantName } from '../../model/who';
+import { markOf } from '../../model/quote';
 import { nowModel } from '../../model/nowModel';
 import type { Line, Session } from '../../model/nowModel';
 import { pushAmount } from './push';
@@ -129,6 +130,7 @@ export const TermLine = memo(function TermLine({
   convId: string;
 }) {
   const [settled, setSettled] = useState(false);
+  const assistantName = useAssistantName();
   void ver;
   const luoli = line.kind === 'luoli' || line.kind === 'tool';
   const cls = [
@@ -144,8 +146,11 @@ export const TermLine = memo(function TermLine({
     .join(' ');
   let body: React.ReactNode;
   if (line.kind === 'user') {
+    // 转发自、回复了哪一条：名字后面、正文前面一小段淡的字（只写名称；小形态底下「最近的一句」里不显示，见 now.css）
+    const mark = markOf(line.quote, assistantName);
     body = (
       <span className="tl-body">
+        {mark && <span className="tl-mark">{mark}</span>}
         <Hl text={line.text || ''} hits />
         {line.images && line.images.length > 0 && (
           <>

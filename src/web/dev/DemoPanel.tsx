@@ -88,6 +88,14 @@ export function DemoPanel() {
               <button className="dbtn" type="button" data-act="tool" title="工具结果带一张图">
                 调用工具（带图）
               </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="forward"
+                title="「转发与回复」群：转发的、回复的消息把洛璃叫来，「此刻」里看名字后面的标记"
+              >
+                转发与回复
+              </button>
               <button className="dbtn" type="button" data-act="error" title="周末打球">
                 回复出错
               </button>

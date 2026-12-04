@@ -11,8 +11,17 @@ import { useLabels } from './labels';
 import type { ChatLabels } from './labels';
 import { Markdown } from './Markdown';
 import { Pic } from './Pic';
+import { ChatQuotes } from './Quote';
 import { Typed } from './Typed';
-import type { ChatEnded, ChatGlass, ChatLive, ChatPart, ChatRole, ChatSide } from './types';
+import type {
+  ChatEnded,
+  ChatGlass,
+  ChatLive,
+  ChatPart,
+  ChatQuote,
+  ChatRole,
+  ChatSide,
+} from './types';
 
 /* 聊天气泡：按段的先后画。思考、工具调用、文字各是一块，连着的图片并成一排。
    - 思考：折叠，写「思考了 N 秒」（消息里记了才有，以前的消息写「思考过程」），展开是思考的内容；
@@ -22,6 +31,7 @@ import type { ChatEnded, ChatGlass, ChatLive, ChatPart, ChatRole, ChatSide } fro
      live 时最后一段文字逐字落下（自己这一处正在出的回复），出完以后换成静态的。
    角色（role）：other 别人、self 自己、assistant 助手，决定底色和名字的颜色（other、self 的名字颜色取自 colorKey）；
    靠哪边（side）：start 靠左、end 靠右，靠近说话人的那个下角收尖。角色和靠哪边分开，各用的地方自己说（面板的对话部件里助手在左、时间线里在右）。
+   quotes：气泡里最上面的引用行（转发自、回复了哪一条，见 Quote.tsx），不给就没有，气泡和以前一样；
    写死的话（排队中、思考中……）都能经 labels 换，见 labels.ts。 */
 const fmtMs = (ms: number) => (ms / 1000).toFixed(1) + 's';
 
@@ -285,6 +295,8 @@ export interface ChatBubbleProps {
   /** 排队中：生成中又发的消息，还没被回复看到 */
   queued?: boolean;
   parts: ChatPart[];
+  /** 气泡里最上面的引用行：转发自哪里、回复了哪一条（别人发的消息才有）。不给或给空就没有 */
+  quotes?: ChatQuote[];
   live?: ChatLive;
   aborted?: boolean;
   failed?: boolean;
@@ -306,6 +318,7 @@ export const ChatBubble = memo(function ChatBubble({
   label,
   queued,
   parts,
+  quotes,
   live,
   aborted,
   failed,
@@ -320,6 +333,7 @@ export const ChatBubble = memo(function ChatBubble({
   const isA = role === 'assistant';
   const ended: ChatEnded = failed ? 'fail' : aborted ? 'abort' : null;
   const { frame, inner } = useBubbleFrame();
+  const quoted = !!quotes?.length;
   return (
     <div
       className="ll-msg"
@@ -339,9 +353,15 @@ export const ChatBubble = memo(function ChatBubble({
           <time>{label}</time>
         )}
       </div>
-      <div className="ll-bubble" data-blur={blur ? '' : undefined} ref={frame}>
+      <div
+        className="ll-bubble"
+        data-blur={blur ? '' : undefined}
+        data-quoted={quoted ? '' : undefined}
+        ref={frame}
+      >
         {layer}
         <div className="ll-bubble-in" ref={inner}>
+          {quoted && <ChatQuotes quotes={quotes} />}
           <Blocks parts={parts} hits={!isA} md={isA} live={live} ended={ended} L={L} />
           {aborted && <span className="ll-mark">{abortMark}</span>}
           {failed && (

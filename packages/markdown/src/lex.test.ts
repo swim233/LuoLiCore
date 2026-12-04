@@ -190,6 +190,58 @@ describe.each([
     });
   });
 
+  /* 删除线只认两个波浪线：marked 照 GitHub 的规则，成对的单个 ~ 也算删除线，中文里写范围、拖长语气的 ~ 被划掉 */
+  describe('删除线只认两个波浪线', () => {
+    it('单个 ~ 是普通的字：范围、语气，跨行的两个也不配对', () => {
+      const reply = '后面几天\n・明天 多云 22~28°C\n・后天 可能还有阵雨，21~27°C';
+      expect(inline(reply)).toBe(reply);
+      for (const s of ['好的~ 明天见~', 'a~b~c', '~单个~', '气温 22~28°C，湿度 60~80%']) {
+        expect(inline(s), s).toBe(s);
+      }
+    });
+
+    it('~~删除~~ 照旧；删除线里的单个 ~ 是普通的字', () => {
+      expect(inline('~~删除~~')).toBe('<s>删除</s>');
+      expect(inline('~~22~28~~')).toBe('<s>22~28</s>');
+      expect(inline('~~a~b~c~~')).toBe('<s>a~b~c</s>');
+      expect(inline('~~a~~ ~b~ ~~c~~')).toBe('<s>a</s> ~b~ <s>c</s>');
+      expect(inline('明天 22~28°C，~~周五有雨~~')).toBe('明天 22~28°C，<s>周五有雨</s>');
+      expect(inline('**粗 ~~删~~**')).toBe('<b>粗 <s>删</s></b>');
+    });
+
+    it('两头的个数不一样的、没闭合的：原样', () => {
+      for (const s of ['~a~~', '~~a~', '~~没写完', '这是~~没写完 和 ~一个']) {
+        expect(inline(s), s).toBe(s);
+      }
+    });
+
+    it('~~~ 围栏的代码块照旧', () => {
+      const [code] = lex('~~~\n~a~ 和 ~~b~~\n~~~') as { type: string; text: string }[];
+      expect(code.type).toBe('code');
+      expect(code.text).toBe('~a~ 和 ~~b~~');
+    });
+
+    /* 三个以上连着的 ~ 写在行内：marked 本来就不拿它当开头，也不拿它当 ~~ 的结尾。下面是改之前的结果，改之后一样 */
+    it('三个以上连着的 ~ 写在行内：和改之前一样', () => {
+      expect(inline('x ~~~a~~~ y')).toBe('x ~~~a~~~ y');
+      expect(inline('a~~~b')).toBe('a~~~b');
+      expect(inline('a ~~~ b ~~~ c')).toBe('a ~~~ b ~~~ c');
+      expect(inline('x ~~~~a~~~~ y')).toBe('x ~~~~a~~~~ y');
+      expect(inline('~~a~~~')).toBe('~~a~~~');
+      expect(inline('~~a~~~b~~')).toBe('<s>a~~~b</s>');
+      // 只有两个以上连着的 ~ 时，结果和 marked 自己的完全一样
+      for (const s of [
+        '~~del~~ and x ~~~a~~~ y and a~~~b',
+        '~~a~~~b~~ and ~~a~~~',
+        'a ~~~ b ~~~ c and x ~~~~a~~~~ y',
+        '~~a~~b~~c~~',
+      ]) {
+        const stock = new Lexer({ gfm: true, breaks: true }).lex(s);
+        expect(JSON.stringify(lex(s)), s).toBe(JSON.stringify(stock));
+      }
+    });
+  });
+
   /* 符号和 HTML 实体：文字片段里是人看到的样子（用的地方不输出 HTML，不会二次转义） */
   describe('符号与 HTML 实体', () => {
     const lines = (src: string) => {

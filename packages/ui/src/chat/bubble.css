@@ -159,6 +159,66 @@
     animation: ll-msg-in-fade 0.35s var(--ll-ease-out) backwards;
   }
 
+  /* 引用行（Quote.tsx）：转发自、回复了哪一条，在气泡里最上面、正文的前面。
+     不决定气泡的宽度：.ll-quotes 用 contain: inline-size，里面再长的字也撑不宽气泡，只跟着气泡的宽度截断（悬停看全）。
+     代价是短消息的气泡会把引用行截得很短，所以带引用行的气泡给一个最小宽度。
+     字比正文小一号，用这个角色的字色（--ll-quote-fg）调淡，三种角色淡的程度一样。 */
+  .ll-bubble[data-quoted] {
+    min-width: 13em; /* 气泡自己的尺寸（不用百分比：靠右的消息整个 .ll-msg 是按内容收紧的，百分比对不上） */
+  }
+  .ll-quotes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ll-space-4);
+    margin-bottom: var(--ll-space-6);
+    contain: inline-size;
+    font-size: 12px; /* 气泡自己的尺寸 */
+    line-height: 1.45;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    --ll-quote-fg: var(--ll-bubble-other-fg);
+  }
+  .ll-msg[data-role='self'] .ll-quotes {
+    --ll-quote-fg: var(--ll-bubble-self-fg);
+  }
+  .ll-msg[data-role='assistant'] .ll-quotes {
+    --ll-quote-fg: var(--ll-bubble-assistant-fg);
+  }
+  .ll-quote {
+    min-width: 0;
+    color: color-mix(in srgb, var(--ll-quote-fg) 60%, transparent);
+  }
+  .ll-quote[data-kind='forward'] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* 回复：一块淡淡的底色（这个人名字的颜色），左边一道竖线 */
+  .ll-quote[data-kind='reply'] {
+    --ll-quote-who: var(--ll-fg-2);
+    padding: 4px 10px 4px 9px; /* 气泡自己的尺寸 */
+    background: color-mix(in srgb, var(--ll-quote-who) 13%, transparent);
+    border-left: 2px solid color-mix(in srgb, var(--ll-quote-who) 70%, transparent);
+    border-radius: 3px 8px 8px 3px;
+  }
+  .ll-quote[data-assistant] {
+    --ll-quote-who: var(--ll-star);
+  }
+  .ll-quote-head,
+  .ll-quote-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ll-quote-head b {
+    font-weight: 600;
+    color: color-mix(in srgb, var(--ll-quote-who) 55%, var(--ll-fg-2));
+  }
+  .ll-quote[data-assistant] .ll-quote-head b {
+    color: var(--ll-star);
+  }
+  .ll-quote-text {
+    color: color-mix(in srgb, var(--ll-quote-fg) 78%, transparent);
+  }
+
   /* 中止、出错的标记 */
   .ll-mark {
     display: block;

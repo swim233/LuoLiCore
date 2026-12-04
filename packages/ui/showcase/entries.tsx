@@ -32,16 +32,26 @@ import { sliderPage } from './pages/slider';
 import { linkPage } from './pages/link';
 import { meterPage } from './pages/meter';
 import { noticePage } from './pages/notice';
+import { bubblePage } from './pages/bubble';
+import { bubblePartsPage } from './pages/bubble-parts';
+import { glidePage } from './pages/glide';
+import { markdownPage } from './pages/markdown';
+import { typingPage } from './pages/typing';
+import { vlogPage } from './pages/vlog';
+import { wheelPage } from './pages/wheel';
+import { panePage } from './pages/pane';
 import { rollPage } from './pages/roll';
 import { rowPage } from './pages/row';
 import { segPage } from './pages/seg';
 import { skeletonPage } from './pages/skeleton';
+import { skyPage } from './pages/sky';
 import { smallPage } from './pages/small';
 import { spinnerPage } from './pages/spinner';
 import { statPage } from './pages/stat';
 import { switchPage } from './pages/switch';
 import { tabsPage } from './pages/tabs';
 import { tagPage } from './pages/tag';
+import { typedPage } from './pages/typed';
 import type { PageDef } from './pages/types';
 import { Scale } from './sections/Scale';
 import { Surfaces } from './sections/Surfaces';
@@ -278,10 +288,10 @@ export const CATEGORIES: readonly Category[] = [
     title: '滚动',
     from: '@luoli/ui/scroll',
     entries: [
-      { id: 'pane', title: '窗格', name: 'Pane', States: PaneBlock },
-      { id: 'vlog', title: '长列表', name: 'VirtualLog', States: LogBlock },
-      { id: 'glide', title: '悬停高亮', name: 'useGlide', States: GlideBlock },
-      { id: 'wheel', title: '滚轮缓动', name: 'installWheel', States: WheelBlock },
+      { id: 'pane', title: '窗格', name: 'Pane', States: PaneBlock, page: panePage },
+      { id: 'vlog', title: '长列表', name: 'VirtualLog', States: LogBlock, page: vlogPage },
+      { id: 'glide', title: '悬停高亮', name: 'useGlide', States: GlideBlock, page: glidePage },
+      { id: 'wheel', title: '滚轮缓动', name: 'installWheel', States: WheelBlock, page: wheelPage },
     ],
   },
   {
@@ -289,11 +299,23 @@ export const CATEGORIES: readonly Category[] = [
     title: '聊天内容',
     from: '@luoli/ui/chat',
     entries: [
-      { id: 'bubble', title: '气泡', name: 'ChatBubble', States: RoleBlock },
-      { id: 'bubble-parts', title: '气泡里的块', States: BlocksBlock },
-      { id: 'markdown', title: 'Markdown 和高亮', name: 'Markdown', States: MarkdownBlock },
-      { id: 'typing', title: '打字的三个点', name: 'ChatTyping', States: TypingBlock },
-      { id: 'typed', title: '逐字输出', name: 'Typed', States: StreamBlock },
+      { id: 'bubble', title: '气泡', name: 'ChatBubble', States: RoleBlock, page: bubblePage },
+      { id: 'bubble-parts', title: '气泡里的块', States: BlocksBlock, page: bubblePartsPage },
+      {
+        id: 'markdown',
+        title: 'Markdown 和高亮',
+        name: 'Markdown',
+        States: MarkdownBlock,
+        page: markdownPage,
+      },
+      {
+        id: 'typing',
+        title: '打字的三个点',
+        name: 'ChatTyping',
+        States: TypingBlock,
+        page: typingPage,
+      },
+      { id: 'typed', title: '逐字输出', name: 'Typed', States: StreamBlock, page: typedPage },
     ],
   },
   {
@@ -301,7 +323,7 @@ export const CATEGORIES: readonly Category[] = [
     title: '特效',
     from: '@luoli/ui/fx',
     entries: [
-      { id: 'sky', title: '背景星空', name: 'sky', States: SkyBlock },
+      { id: 'sky', title: '背景星空', name: 'sky', States: SkyBlock, page: skyPage },
       { id: 'dust', title: '星尘', name: 'fx', States: DustBlock, page: dustPage },
     ],
   },

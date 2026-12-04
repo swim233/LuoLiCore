@@ -2,6 +2,7 @@ import { Tokenizer } from 'marked';
 
 /* 我们对 marked 词法分析的几处改动（Tokenizer 的子类，加上改过的两条规则）：
    - 不认 setext 标题（一行文字下面跟 --- 或 ===）：`---` 是分隔线，`===` 是普通文字（见 MarkdownTokenizer）；
+   - 删除线只认两个波浪线（`~~这样~~`），单个 `~` 是普通的字（见 MarkdownTokenizer.del）；
    - 中文里的加粗、斜体，HTML 实体的解法见下面两节（marked 的 Tokenizer 上各改一处）；
    - 段落后面直接跟 `---` 是段落加分隔线（见最后一节）。 */
 
@@ -80,6 +81,15 @@ export class MarkdownTokenizer extends Tokenizer {
       prevChar = ' ';
     }
     return super.emStrong(src, maskedSrc, prevChar);
+  }
+
+  /* 删除线只认 ~~：marked 照 GitHub 的规则，成对的单个 ~ 也算删除线。中文回复里单个的 ~ 常用来写范围、拖长语气
+     （「22~28°C」「好的~」），一行里有两处时中间的字就被划掉了，连换了行的两行之间也会。所以开头是单个 ~ 的不认，
+     它是普通的字。结尾的个数本来就要和开头一样（marked 自己的规则），单个的 ~ 也就当不了 ~~ 的结尾：
+     ~~22~28~~ 划掉的是「22~28」，~a~~、~~a~ 都不是删除线。三个以上连着的 ~ 照旧（marked 本来就不拿它当开头） */
+  override del(src: string, maskedSrc: string, prevChar = '') {
+    if (!src.startsWith('~~')) return undefined;
+    return super.del(src, maskedSrc, prevChar);
   }
 }
 

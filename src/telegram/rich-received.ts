@@ -179,6 +179,17 @@ export function readRichMessage(message: unknown): ReceivedRich {
   };
 }
 
+/**
+ * 引用里选的那几段富文本（TextQuote.rich_texts，Array of RichText：对方从富文本消息里选了一段引用时有）
+ * 转成文字，写法同正文里的行内富文本，各段之间换行。不是数组时是空的；病态的输入会抛错，调用方兜底
+ */
+export function readRichTexts(value: unknown): string {
+  const found: Found = { photos: [], mentions: [] };
+  return array(value)
+    .map((text) => inline(text, found))
+    .join('\n');
+}
+
 /** 几个块，块之间隔一个空行；什么都没记的块跳过 */
 function blockList(value: unknown, found: Found): Line[] {
   return joinBlocks(array(value).map((block) => blockLines(block, found)));

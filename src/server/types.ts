@@ -178,7 +178,9 @@ export type ApiMessage = {
    * 结果的文字超过 2000 个字符时截成开头 2000 个字符（不是字符串的值截成 JSON 文字的开头，
    * 变成字符串；带图片的结果只截文字，图片照留），errorText 同样。截没截、原来多长见 tools。
    * 助手消息的 metadata 里：reasoningMs 是每段思考用了多少毫秒（按 reasoning 段的顺序一一对应，
-   * 中止时还在想的那段为 null；以前的消息没有，就不显示秒数）；aborted、failed、usage 等见 core
+   * 中止时还在想的那段为 null；以前的消息没有，就不显示秒数）；aborted、failed、usage 等见 core。
+   * 用户消息的 metadata 里：forward 是转发的来源，replyTo 是被回复的消息（ADR-0020，形状见 core 的
+   * ForwardOrigin、ReplyTarget；以前的消息没有）
    */
   message: Message;
   /** 每个有结果的工具调用：toolCallId → 结果的长度 */
@@ -978,9 +980,10 @@ export type SettingsEvent = { items: SettingItem[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或十个内置提示词之一。
- * id：人设是 persona，其余是文件名去掉 .md（message-format、conversation、prior-summary、cleared、summary、
- * summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory）。
+ * 一个提示词：人设或十三个内置提示词之一。
+ * id：人设是 persona，其余是文件名去掉 .md（message-format、reply-format-markdown-math、reply-format-markdown、
+ * reply-format-plain、conversation、prior-summary、cleared、summary、summary-scope-idle、summary-scope-before、
+ * summary-scope-recent、tool-limit、memory）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -995,7 +998,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：十一个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：十四个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**

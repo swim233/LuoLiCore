@@ -71,6 +71,10 @@ export async function startFakeTelegram() {
   // 可下载的文件：file_id → 内容；在 failingFiles 里的下载时返回 500
   const files = new Map<string, Uint8Array>();
   const failingFiles = new Set<string>();
+  // 下载要等这么久才回应（毫秒），按 file_id
+  const fileDelays = new Map<string, number>();
+  // 下载等它放行才回应，按 file_id；关闭时都放行
+  const fileHolds = new Map<string, { gate: Promise<void>; release: () => void }>();
   // 下载请求的文件路径（地址里的 token 不记）
   const downloads: string[] = [];
   // 每个聊天里现有的消息（推送的、bot 发的；删掉的去掉），按 chat id
@@ -200,8 +204,11 @@ export async function startFakeTelegram() {
     return ok(response, sent);
   }
 
-  function download(fileId: string, response: ServerResponse): void {
+  async function download(fileId: string, response: ServerResponse): Promise<void> {
     downloads.push(`files/${fileId}`);
+    await fileHolds.get(fileId)?.gate;
+    const delay = fileDelays.get(fileId);
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     const data = files.get(fileId);
     if (!data || failingFiles.has(fileId)) {
       response.writeHead(data ? 500 : 404);
@@ -283,10 +290,29 @@ export async function startFakeTelegram() {
     deleteMessage(chatId: number, messageId: number) {
       existing.get(String(chatId))?.delete(messageId);
     },
-    /** 登记一个可下载的文件；failing 时 getFile 成功、下载返回 500 */
-    addFile(fileId: string, data: Uint8Array, { failing = false } = {}) {
+    /**
+     * 登记一个可下载的文件；failing 时 getFile 成功、下载返回 500；delayMs 时下载要等这么久才回应
+     */
+    addFile(fileId: string, data: Uint8Array, { failing = false, delayMs = 0 } = {}) {
       files.set(fileId, data);
       if (failing) failingFiles.add(fileId);
+      if (delayMs) fileDelays.set(fileId, delayMs);
+    },
+    /** 放行所有先不回应的下载（见 holdFile） */
+    releaseFiles() {
+      for (const hold of fileHolds.values()) hold.release();
+      fileHolds.clear();
+    },
+    /** 之后下载这个文件先不回应，等调用返回的函数才回应（关闭时也回应） */
+    holdFile(fileId: string): () => void {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const hold = { gate, release: () => release() };
+      fileHolds.set(fileId, hold);
+      return () => {
+        if (fileHolds.get(fileId) === hold) fileHolds.delete(fileId);
+        hold.release();
+      };
     },
     /**
      * 之后的 getUpdates 一律失败（502），模拟连不上 Telegram；false 时恢复。
@@ -320,6 +346,7 @@ export async function startFakeTelegram() {
     },
     async close(): Promise<void> {
       for (const wake of [...waiting]) wake();
+      for (const hold of fileHolds.values()) hold.release();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     },

@@ -351,10 +351,25 @@ export const NAV_CAPTIONS: Record<GroupDef['scope'], string> = {
 
 export const groupOf = (id: string): GroupDef => GROUPS.find((g) => g.id === id) ?? GROUPS[0];
 
-/** 提示词的名称和用途（id 同接口；字照 .grill/settings/copy-final.json 的 prompt.*）。文件的路径用接口给的 */
+/**
+ * 提示词的名称和用途（id 同接口；字照 .grill/settings/copy-final.json 的 prompt.*，三个回复的排版说明照
+ * .grill/forward-markdown/final.md）。文件的路径用接口给的
+ */
 export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
   persona: { name: '人设', use: '位于 system 的最前面。' },
   'message-format': { name: '消息格式说明', use: '紧随人设之后，说明用户消息与事件的标签。' },
+  'reply-format-markdown-math': {
+    name: '回复的排版 · Markdown 与公式',
+    use: 'Telegram 会话在富文本开启时使用，说明回复会如何排版。',
+  },
+  'reply-format-markdown': {
+    name: '回复的排版 · Markdown',
+    use: '网页会话使用，说明回复会如何排版。',
+  },
+  'reply-format-plain': {
+    name: '回复的排版 · 纯文字',
+    use: 'CLI 会话与关闭富文本的 Telegram 会话使用。',
+  },
   conversation: { name: '当前会话', use: '说明当前所在的会话。' },
   'prior-summary': { name: '之前的对话摘要', use: '压缩后，承接更早对话的摘要。' },
   cleared: { name: '清空后的说明', use: '清空上下文后，替代摘要的一句说明。' },

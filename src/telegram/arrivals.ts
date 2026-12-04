@@ -1,0 +1,231 @@
+/* 在路上的更新（ADR-0020）。「在路上」：前端从 getUpdates 收到了、还没处理完（记进历史，或者确定不记）的
+   更新。按聊天、按收到的先后排着；相册的几条合成一个，排在它第一条的位置上，几条都处理完才算处理完。两处用它：
+   - 适配器照先后处理：同一个聊天里，一条更新等它前面的都处理完再处理。轮询要晚一会儿才交出来的（deferred：
+     相册、相册里某一条的编辑，Chat SDK 的轮询先攒着它们）从收到算起最多等 limitMs，过了就不再等它，后面的
+     接着处理，它也从这里去掉（晚到时照常处理）。别的照旧等到处理完；
+   - bot 等在路上的消息：一轮等待合并到时间时，触发者在这个聊天里还有新消息在路上（heldFor），就先不开始
+     回复。每条新消息从收到算起最多算 limitMs；编辑不算。
+   不依赖 Chat SDK，时钟能换（测试里用假的）。 */
+
+/** 在路上的更新从收到算起最多算多久（等它的先后、等它开始回复都是），过了就当它不在路上 */
+export const arrivalLimitMs = 20_000;
+
+/** 时钟：现在的时刻（毫秒），过一会儿调用一个函数（返回取消的函数） */
+export type Clock = {
+  now(): number;
+  later(fn: () => void, ms: number): () => void;
+};
+
+export const systemClock: Clock = {
+  now: () => Date.now(),
+  later(fn, ms) {
+    const timer = setTimeout(fn, ms);
+    // 只是上限的计时，不拖住进程退出
+    timer.unref();
+    return () => clearTimeout(timer);
+  },
+};
+
+/** 一条更新是什么：在哪个聊天、新消息的发言人（编辑没有）、轮询是不是要晚一会儿才交出来 */
+export type ArrivalInfo = {
+  chatId: string;
+  /** 新消息的发言人（Telegram 用户 id）：等在路上的消息只看新消息 */
+  userId?: string;
+  /** 轮询要晚一会儿才交出来（相册、相册里某一条的编辑）：等它最多等到上限 */
+  deferred?: boolean;
+};
+
+/** 一条更新离开：处理完了（settled），或者轮询晚交出来的过了上限、不再等它（expired） */
+export type Departure = { key: string; chatId: string; reason: 'settled' | 'expired' };
+
+/** 轮到一条更新：wait 是前面的都处理完（晚交出来的过了上限也算）；前面没有在路上的时没有 */
+export type Turn = {
+  wait?: Promise<void>;
+  /** 前面有轮询还没交出来的：等前面的这一段不能让轮询等着（见 adapter.ts 的 processInOrder） */
+  afterDeferred: boolean;
+};
+
+type Arrival = {
+  key: string;
+  chatId: string;
+  userId?: string;
+  deferred: boolean;
+  receivedAt: number;
+  /** 还没处理完的几条（相册是各条，别的只有它自己） */
+  parts: Set<string>;
+  /** 已经开始处理（轮询交出来了） */
+  started: boolean;
+  /** 有更新在等它时，最早开始等的时刻 */
+  waitingSince?: number;
+  /** 离开时兑现 */
+  done: Promise<void>;
+  finish: () => void;
+  /** 过了上限时兑现 */
+  expired: Promise<void>;
+  expire: () => void;
+  cancelTimer: () => void;
+};
+
+export type Arrivals = ReturnType<typeof createArrivals>;
+
+/** bot 看的那一部分：谁的消息还在路上、离开时通知 */
+export type InFlight = Pick<Arrivals, 'heldFor' | 'onLeave'>;
+
+export function createArrivals({
+  limitMs = arrivalLimitMs,
+  clock = systemClock,
+  onTimeout,
+}: {
+  limitMs?: number;
+  clock?: Clock;
+  /** 有更新在等的、轮询晚交出来的一条过了上限，不再等它：在哪个聊天、最早的那个等了多久 */
+  onTimeout?: (info: { chatId: string; waitedMs: number }) => void;
+} = {}) {
+  const byKey = new Map<string, Arrival>();
+  // 每个聊天里在路上的，按收到的先后
+  const byChat = new Map<string, Arrival[]>();
+  const listeners = new Set<(departure: Departure) => void>();
+
+  /** 从账里去掉，前面等它的接着走；没有 reason 时不通知（停止时） */
+  function leave(arrival: Arrival, reason?: Departure['reason']): void {
+    if (byKey.get(arrival.key) !== arrival) return;
+    byKey.delete(arrival.key);
+    const list = byChat.get(arrival.chatId) ?? [];
+    list.splice(list.indexOf(arrival), 1);
+    if (list.length === 0) byChat.delete(arrival.chatId);
+    arrival.cancelTimer();
+    arrival.finish();
+    if (!reason) return;
+    for (const listener of listeners) {
+      try {
+        listener({ key: arrival.key, chatId: arrival.chatId, reason });
+      } catch {
+        // 通知出错不影响别的
+      }
+    }
+  }
+
+  /** 过了上限：不再算在路上。轮询晚交出来的不再等它，从账里去掉；别的还排着，等它处理完 */
+  function expire(arrival: Arrival): void {
+    arrival.expire();
+    if (!arrival.deferred || byKey.get(arrival.key) !== arrival) return;
+    if (arrival.waitingSince !== undefined) {
+      try {
+        onTimeout?.({ chatId: arrival.chatId, waitedMs: clock.now() - arrival.waitingSince });
+      } catch {
+        // 记日志出错也照样不再等它
+      }
+    }
+    leave(arrival, 'expired');
+  }
+
+  return {
+    /**
+     * 收到一条更新，排在这个聊天的最后。key 已经在路上时（相册的又一条）只加上这一条（part），
+     * 位置和收到的时刻照第一条的
+     */
+    receive(key: string, info: ArrivalInfo, part = key): void {
+      const found = byKey.get(key);
+      if (found) {
+        found.parts.add(part);
+        return;
+      }
+      let resolveDone!: () => void;
+      let resolveExpired!: () => void;
+      const arrival: Arrival = {
+        key,
+        chatId: info.chatId,
+        userId: info.userId,
+        deferred: info.deferred ?? false,
+        receivedAt: clock.now(),
+        parts: new Set([part]),
+        started: false,
+        done: new Promise<void>((resolve) => (resolveDone = resolve)),
+        finish: () => resolveDone(),
+        expired: new Promise<void>((resolve) => (resolveExpired = resolve)),
+        expire: () => resolveExpired(),
+        cancelTimer: () => {},
+      };
+      arrival.cancelTimer = clock.later(() => expire(arrival), limitMs);
+      byKey.set(key, arrival);
+      const list = byChat.get(info.chatId) ?? [];
+      list.push(arrival);
+      byChat.set(info.chatId, list);
+    },
+
+    /** 开始处理它了（轮询交出来了） */
+    begin(key: string): void {
+      const arrival = byKey.get(key);
+      if (arrival) arrival.started = true;
+    },
+
+    /** 轮到它了没有：前面还在路上的（见 Turn）。不在账里的（已经离开）前面没有要等的 */
+    turn(key: string): Turn {
+      const arrival = byKey.get(key);
+      const list = arrival ? byChat.get(arrival.chatId)! : [];
+      const ahead = arrival ? list.slice(0, list.indexOf(arrival)) : [];
+      if (ahead.length === 0) return { afterDeferred: false };
+      const now = clock.now();
+      const waits = ahead.map((prior) => {
+        if (!prior.deferred) return prior.done;
+        prior.waitingSince ??= now;
+        return Promise.race([prior.done, prior.expired]);
+      });
+      return {
+        wait: Promise.all(waits).then(() => {}),
+        afterDeferred: ahead.some((prior) => prior.deferred),
+      };
+    },
+
+    /** 它的一条（part）处理完了；几条都处理完时离开 */
+    settle(key: string, part = key): void {
+      const arrival = byKey.get(key);
+      if (!arrival) return;
+      arrival.parts.delete(part);
+      if (arrival.parts.size === 0) leave(arrival, 'settled');
+    },
+
+    /**
+     * 这个聊天里这几个人还有新消息在路上（没过上限）时，最晚的那一条还要算多久（毫秒）；没有时 undefined
+     */
+    heldFor(chatId: string, userIds: readonly string[]): number | undefined {
+      const now = clock.now();
+      let until: number | undefined;
+      for (const arrival of byChat.get(chatId) ?? []) {
+        if (arrival.userId === undefined || !userIds.includes(arrival.userId)) continue;
+        const end = arrival.receivedAt + limitMs;
+        if (end > now) until = Math.max(until ?? end, end);
+      }
+      return until === undefined ? undefined : until - now;
+    },
+
+    /** 一条更新离开时调用（停止时的清理不调）；返回取消的函数 */
+    onLeave(listener: (departure: Departure) => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    /**
+     * 停止：轮询不会再交出来的（晚交出来、还没开始处理的）不再等它们，去掉，排在后面的接着处理。
+     * 已经开始处理的照常等它们处理完。不通知
+     */
+    stopWaiting(): void {
+      for (const arrival of [...byKey.values()]) {
+        if (arrival.deferred && !arrival.started) leave(arrival);
+      }
+    },
+
+    /** 清空（停止的最后），还在等的都接着走。不通知 */
+    clear(): void {
+      for (const arrival of [...byKey.values()]) {
+        arrival.expire();
+        leave(arrival);
+      }
+    },
+
+    /** 账里有几个（测试用：不留下永远不清的） */
+    get size(): number {
+      return byKey.size;
+    },
+  };
+}

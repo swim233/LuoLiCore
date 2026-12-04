@@ -36,6 +36,29 @@ export type ChatPart =
       errorText?: string;
     };
 
+/** 气泡里最上面的引用行：转发自哪里、回复了哪一条。库不认识消息的来源和被回复的消息，只收写好的字（由用的项目算好，面板在 model/quote.ts 里算） */
+export type ChatQuote =
+  | {
+      kind: 'forward';
+      /** 一整句，如「转发自 某频道 · 12-01 10:00」 */
+      text: string;
+    }
+  | {
+      kind: 'reply';
+      /** 名称前面的字，如「回复」 */
+      label: string;
+      /** 被回复者的名称 */
+      name: string;
+      /** 名称的颜色取自它（用户 id 或名字），和气泡上发言人名字同一种算法；被回复的是助手时不给 */
+      colorKey?: string;
+      /** 被回复的是助手：名称用助手的颜色 */
+      assistant?: boolean;
+      /** 名称后面淡一些的补充，如「（其他聊天）」 */
+      note?: string;
+      /** 被回复的内容（放不下截断，悬停看全）；没有就只有名称一行 */
+      text?: string;
+    };
+
 /** 一条消息已经结束的方式：中止、出错；还在进行或正常结束为 null */
 export type ChatEnded = 'abort' | 'fail' | null;
 

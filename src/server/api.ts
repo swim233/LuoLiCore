@@ -403,7 +403,7 @@ export const maxPromptBody = 256 * 1024;
 
 /**
  * 提示词的接口（挂在 /api 下，经过访问控制，ADR-0016）：
- * - GET  /prompts  PromptsResponse（十一个提示词，人设在最前）；某一个读不了时 500
+ * - GET  /prompts  PromptsResponse（十四个提示词，人设在最前）；某一个读不了时 500
  * - PUT  /prompts/:id  PromptSaveRequest → PromptItem；出错是 PromptSaveError，见 types.ts 的 PromptSaveRequest。
  *   先看正在退出（503）、有没有这个 id（404），再看请求体（400）
  * - POST /prompts/:id/restore  {} → PromptItem

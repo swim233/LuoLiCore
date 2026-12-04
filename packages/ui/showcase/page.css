@@ -78,6 +78,17 @@
 .sp-stage.sp-plain {
   background: var(--sh-stage-plain);
 }
+/* 舞台透明（页面定义写 clear：背景星空）：不画底、不要外阴影，透出垫在页面最底下的那张画布；细线、预设、「重播」照旧 */
+.sp-stage.sp-clear {
+  background: transparent;
+  box-shadow: none;
+}
+/* 透明的舞台没有底，细线亮一点，看得出这里有一个舞台的框（别抢星空） */
+.sp-stage.sp-clear > .ll-lit-line {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
 /* 舞台里的组件放大摆在中间；舞台窄了（窄屏、窄的容器）放大的倍数分两档收一收，免得顶出去 */
 .sp-zoom {
   position: relative;
@@ -302,6 +313,68 @@
   gap: 8px;
 }
 
+/* 窗格页：窗口原来是固定的 340 宽（全部状态里也是），舞台窄了收到放得下 */
+.sp-zoom > .sc-scr-win {
+  width: min(340px, var(--sp-fit));
+}
+/* 悬停高亮页：列表原来是固定宽度的（全部状态里也是），舞台窄了收到放得下 */
+.sp-zoom > .sc-scr-rows {
+  width: min(440px, var(--sp-fit));
+}
+.sp-zoom > .sc-scr-menu {
+  width: min(240px, var(--sp-fit));
+}
+/* 滚轮缓动页：一个能滚的框（滚到头时接着滚谁由 data-edge 的值决定） */
+.sp-wheel-box {
+  box-sizing: border-box;
+  width: min(320px, var(--sp-fit));
+  height: 340px;
+  padding: 12px 20px;
+  overflow-y: auto;
+  border-radius: 16px;
+  font-size: 15px;
+  background: var(--ll-glass-bg);
+  box-shadow: var(--ll-glass-edge);
+  color: var(--ll-fg-2);
+}
+.sp-wheel-box[data-edge='contain'] {
+  overscroll-behavior: contain;
+}
+.sp-wheel-box p {
+  margin: 0 0 8px;
+}
+/* 气泡页（和打字的三个点、气泡里的块页）：气泡摆在一个固定宽度的纵向容器里，靠边由气泡自己的 side 管 */
+.sp-bubble {
+  width: min(280px, var(--sp-fit));
+}
+.sp-bubble[data-demo='parts-stage'] {
+  width: min(340px, var(--sp-fit));
+}
+.sp-bubble[data-demo='typing-stage'] {
+  width: min(220px, var(--sp-fit));
+}
+/* Markdown 和高亮页：一张半透明的卡片，上面是 Markdown，下面一行是 Hl */
+.sp-md {
+  box-sizing: border-box;
+  width: min(340px, var(--sp-fit));
+  padding: 14px 16px;
+  border-radius: 14px;
+  color: var(--ll-fg-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.sp-md-line {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ll-line);
+}
+/* 逐字输出页：Typed 摆在一个固定大小的框里、靠上：字越来越多、往下长时，居中的位置不跟着跳 */
+.sp-typed {
+  width: min(320px, var(--sp-fit));
+  color: var(--ll-fg-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
 /* 舞台里的内容：两步确认页（按钮加「已确认」）、状态点页（点加状态名）、转圈页、小箭头页、图标页 */
 .sp-confirm {
   position: relative;

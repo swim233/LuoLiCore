@@ -29,6 +29,46 @@ export type ConversationEvent = {
   ref?: string;
 };
 
+/**
+ * 转发的消息：原消息的来源（ADR-0020）。平台给的数据，核心不认识平台，只存下、写进送模型的
+ * `<message>` 标签（forward_from、forward_type、forward_uid、forward_time）
+ */
+export type ForwardOrigin = {
+  /** 来源的名称：用户的显示名、群名或频道名 */
+  name: string;
+  /** 来源的种类：用户、群、频道 */
+  type: 'user' | 'group' | 'channel';
+  /** 来源是用户、平台给了不变的 id 时才有（对方隐藏了身份时没有），含义同 Author.id */
+  uid?: string;
+  /** 原消息发出的时间（ISO） */
+  createdAt: string;
+};
+
+/**
+ * 回复了某条消息：被回复的那一条（ADR-0020）。平台给的数据，核心只存下（内容整理过）、写进送模型的
+ * `<message>` 标签（reply_to、reply_uid、reply_time、reply_text、reply_external）
+ */
+export type ReplyTarget = {
+  /**
+   * 被回复者的名称：发言人的显示名，没有发言人时是群名、频道名；在别的聊天里时是来源的名称。
+   * 被回复的是助手自己的消息时标签里写「你」，不用它
+   */
+  name: string;
+  /** 被回复者不变的 id（有时没有），含义同 Author.id。被回复的是助手自己的消息时标签里不写 */
+  uid?: string;
+  /** 被回复的是助手自己的消息 */
+  assistant?: true;
+  /** 被回复的消息发出的时间（ISO），平台给出时才有 */
+  createdAt?: string;
+  /**
+   * 被回复的消息的内容：对方引用了其中一段时是那一段，否则是开头的一段。存的时候核心整理过：空白压成
+   * 一个空格、去掉首尾空白，最多 100 个字（按码点数），截短的以「…」结尾；整理完是空的就没有
+   */
+  text?: string;
+  /** 被回复的消息在别的聊天里 */
+  external?: true;
+};
+
 export type MessageMetadata = {
   /** 用户消息的发言人。事件没有 */
   author?: Author;
@@ -40,6 +80,10 @@ export type MessageMetadata = {
   platformMessageId?: string;
   /** 在平台上被编辑过：最后一次编辑的时间（ISO） */
   editedAt?: string;
+  /** 用户消息是转发的：原消息的来源。编辑不改它 */
+  forward?: ForwardOrigin;
+  /** 用户消息回复了某条消息：被回复的那一条。编辑不改它 */
+  replyTo?: ReplyTarget;
   /**
    * 模型服务拒收过的图片（`luoli-file:` 地址）：用户消息里的图片，或助手消息里工具结果的图片。
    * 文件与 parts 不变，发给模型时换成「[图片无法读取]」

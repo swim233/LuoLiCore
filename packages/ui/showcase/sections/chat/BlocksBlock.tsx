@@ -5,7 +5,8 @@ import { Stage } from '../../components/Stage';
 import { Group } from '../controls/shared';
 import { pic } from './samples';
 
-/* 「各种块」一块：一条消息是按先后排的块——文字、图片（连着的并成一排）、思考、工具调用，加上排队中、中止、出错这几种状态 */
+/* 「各种块」一块：一条消息是按先后排的块——文字、图片（连着的并成一排）、思考、工具调用，加上排队中、中止、出错这几种状态。
+   块的结构是 ChatPart，库不认识 AI SDK 的消息，由用的项目转成它；工具那一行写什么（label）也由用的项目算好 */
 const LONG_THINK = Array.from(
   { length: 14 },
   (_, i) => `第 ${i + 1} 步：先想想周末的天气和路程，再看看大家的时间。`,
@@ -27,7 +28,7 @@ const ITEMS: Item[] = [
     },
   ],
   [
-    '思考（结束，展开能看内容；里面的滚轮缓动）',
+    '思考，已结束',
     {
       role: 'assistant',
       parts: [
@@ -37,7 +38,7 @@ const ITEMS: Item[] = [
     },
   ],
   [
-    '思考中（还没有文字）',
+    '思考中',
     {
       role: 'assistant',
       label: '正在回复',
@@ -45,7 +46,7 @@ const ITEMS: Item[] = [
     },
   ],
   [
-    '工具：成功（带图）、调用中、出错',
+    '工具：成功、调用中、出错',
     {
       role: 'assistant',
       parts: [
@@ -84,7 +85,7 @@ const ITEMS: Item[] = [
     },
   ],
   [
-    '排队中（生成中又发的消息，还没被回复看到）',
+    '排队中',
     {
       role: 'self',
       side: 'end',
@@ -94,7 +95,7 @@ const ITEMS: Item[] = [
     },
   ],
   [
-    '中止（半截回复，末尾有标记）',
+    '已中止',
     {
       role: 'assistant',
       aborted: true,
@@ -102,7 +103,7 @@ const ITEMS: Item[] = [
     },
   ],
   [
-    '出错（中断，气泡下面放重试）',
+    '出错',
     {
       role: 'assistant',
       failed: true,
@@ -121,13 +122,7 @@ const ITEMS: Item[] = [
 
 export function BlocksBlock() {
   return (
-    <Group id="chat-blocks" title="各种块" sub="ChatPart · think / tool / image">
-      <p className="sc-note">
-        块的结构在 <code>@luoli/ui/chat</code> 的 <code>ChatPart</code>
-        ：库不认识 AI SDK 的消息，由用的项目把自己的消息变成它们。工具那一行写什么（
-        <code>label</code>
-        ）由用的项目算好，库不认识参数。折叠展开收起时，气泡的外框跟着内容平滑变大变小。
-      </p>
+    <Group id="chat-blocks">
       <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'] }}>
         <Stage kind="lit">
           <div className="sc-chat-list" data-demo="chat-blocks">

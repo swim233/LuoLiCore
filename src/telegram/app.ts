@@ -2,6 +2,7 @@ import { createMemoryState } from '@chat-adapter/state-memory';
 import { Chat, type StateAdapter } from 'chat';
 import type { Logger, Storage } from '../core/index.js';
 import { LuoliTelegramAdapter, sdkLogger } from './adapter.js';
+import { arrivalLimitMs, createArrivals } from './arrivals.js';
 import {
   createTelegramBot,
   type ChatTarget,
@@ -30,7 +31,8 @@ export const menuCommands = [
 /**
  * 启动 Telegram 前端：Chat SDK 轮询收消息（平台状态放内存），每条消息交给 bot 处理。
  * 会话对象由 open 提供（洛璃服务里是会话管理）。
- * 返回 stop()：停止轮询、收尾进行中的回复，再对各会话对象调 close()。数据库由调用方关闭；
+ * 返回 stop()：停止轮询（排在攒着的相册后面、还没处理的更新先处理完，不再等那些相册）、收尾进行中的
+ * 回复，再对各会话对象调 close()。数据库由调用方关闭；
  * link()：此刻和 Telegram 的连接
  */
 export async function startTelegram({
@@ -44,6 +46,7 @@ export async function startTelegram({
   state = createMemoryState(),
   onRound,
   onConnectionChange,
+  arrivalLimit = arrivalLimitMs,
 }: {
   config: TelegramConfig;
   /** 按会话 id 取核心的会话对象，见 createTelegramBot */
@@ -62,17 +65,29 @@ export async function startTelegram({
   onRound?: (notice: RoundNotice) => void;
   /** 连上、断开 Telegram 时调用（启动期间第一次连上也算），读 link() 得到此刻的连接 */
   onConnectionChange?: () => void;
+  /** 在路上的更新从收到算起最多算多久（毫秒，见 arrivals.ts）；测试里调小 */
+  arrivalLimit?: number;
 }) {
-  const adapter = new LuoliTelegramAdapter({
-    botToken: config.token,
-    apiUrl: config.apiUrl,
-    mode: 'polling',
-    longPolling: { timeout: pollTimeoutSeconds },
-    // 显式给出，免得适配器去读 TELEGRAM_* 环境变量：白名单由前端自己判断
-    allowedUserIds: [],
-    mentionOnReply: false,
-    logger: sdkLogger(logger, 'telegram'),
+  // 在路上的更新（ADR-0020）：适配器照先后处理，bot 等触发者在路上的消息
+  const arrivals = createArrivals({
+    limitMs: arrivalLimit,
+    // 后到的更新等轮询攒着的相册等满了上限
+    onTimeout: ({ chatId, waitedMs }) =>
+      logger.warn({ chatId, waitedMs }, 'telegram.order_timeout'),
   });
+  const adapter = new LuoliTelegramAdapter(
+    {
+      botToken: config.token,
+      apiUrl: config.apiUrl,
+      mode: 'polling',
+      longPolling: { timeout: pollTimeoutSeconds },
+      // 显式给出，免得适配器去读 TELEGRAM_* 环境变量：白名单由前端自己判断
+      allowedUserIds: [],
+      mentionOnReply: false,
+      logger: sdkLogger(logger, 'telegram'),
+    },
+    { arrivals },
+  );
   adapter.onConnectionChange = onConnectionChange && (() => onConnectionChange());
   const chat = new Chat({
     // 只是占位：适配器启动时用 getMe 拿到真正的用户名
@@ -110,6 +125,7 @@ export async function startTelegram({
     },
     download: (fileId) => adapter.download(fileId),
     albumOf: (raw) => adapter.takeAlbum(raw),
+    inFlight: arrivals,
     logger,
     bot: () => ({ id: adapter.botUserId, username: username() }),
     // 九样设置运行中能改（ADR-0016）：用到时现取

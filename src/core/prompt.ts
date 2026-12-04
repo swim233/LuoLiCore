@@ -1,17 +1,41 @@
 import { isToolUIPart } from 'ai';
-import type { Message } from './message.js';
+import type { ForwardOrigin, Message, ReplyTarget } from './message.js';
 import { fill, type PromptTexts } from './prompt-files.js';
 import { formatRef } from './refs.js';
 import type { Memory, StoredSegment } from './storage/types.js';
 
 /**
- * 一段的 system：人设、格式说明、当前会话、之前的对话摘要，依次用空行隔开。
+ * 回复的排版说明（ADR-0020）：回复会怎么显示，三种之一，各是一个内置提示词。markdown-math 是 Markdown
+ * 与公式，markdown 是 Markdown，plain 是纯文字。哪个会话用哪一种由调用方定，核心不认识平台
+ */
+export type ReplyFormat = 'markdown-math' | 'markdown' | 'plain';
+
+/** 每种排版说明在 PromptTexts 里的键 */
+const replyFormatTexts = {
+  'markdown-math': 'replyFormatMarkdownMath',
+  markdown: 'replyFormatMarkdown',
+  plain: 'replyFormatPlain',
+} as const satisfies Record<ReplyFormat, keyof PromptTexts>;
+
+/**
+ * 一段的 system：人设、格式说明、回复的排版、当前会话、之前的对话摘要，依次用空行隔开。
  * 越稳定的越靠前（ADR-0004）；后两节一段之内不变，没有内容时整节省略。
+ * 回复的排版只在给了 replyFormat 时有（三种里的一种），没给时 system 里没有这一节。
  * 清空的段没有摘要，在摘要的位置写「更早的对话已在某时被清空」，时间是这一段写入的时刻。
  * 各节的文字来自这次读到的提示词文件
  */
-export function systemPrompt(texts: PromptTexts, segment: StoredSegment): string {
+export function systemPrompt(
+  texts: PromptTexts,
+  segment: StoredSegment,
+  replyFormat?: ReplyFormat,
+): string {
   const sections = [texts.persona, texts.messageFormat];
+  // 不认识的值（调用方不是 TypeScript 时）、内容是空的：不带这一节
+  const formatText =
+    replyFormat !== undefined && Object.hasOwn(replyFormatTexts, replyFormat)
+      ? texts[replyFormatTexts[replyFormat]]
+      : undefined;
+  if (formatText) sections.push(formatText);
   if (segment.conversationTitle) {
     sections.push(fill(texts.conversation, { title: segment.conversationTitle }));
   }
@@ -60,7 +84,7 @@ export function formatForModel(message: Message): Message {
   const files = message.parts.filter((part) => part.type === 'file');
   if (texts.length === 0 && files.length === 0) return message;
 
-  // 标签属性，按顺序输出，值为 undefined 的不输出。以后加字段（回复对象等）在这里加一项，
+  // 标签属性，按顺序输出，值为 undefined 的不输出。以后加字段在这里加一项，
   // 并在 prompts/message-format.md 里说明
   const time = formatTime(message.metadata?.createdAt);
   const event = message.metadata?.event;
@@ -71,7 +95,13 @@ export function formatForModel(message: Message): Message {
         task: event.ref === undefined ? oldTaskRef(event.taskId) : formatRef(event.ref),
         time,
       }
-    : { from: message.metadata?.author?.name, uid: message.metadata?.author?.id, time };
+    : {
+        from: message.metadata?.author?.name,
+        uid: message.metadata?.author?.id,
+        time,
+        ...forwardAttributes(message.metadata?.forward),
+        ...replyAttributes(message.metadata?.replyTo),
+      };
   const attributeText = Object.entries(attributes)
     .flatMap(([name, value]) =>
       value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`],
@@ -101,6 +131,32 @@ export function formatForModel(message: Message): Message {
       ...message.parts.filter((part) => part.type !== 'text'),
       { type: 'text', text: close },
     ],
+  };
+}
+
+/** 转发的来源（ADR-0020）：forward_from、forward_type、forward_uid、forward_time，没有转发时一项都没有 */
+function forwardAttributes(forward: ForwardOrigin | undefined): Record<string, string | undefined> {
+  if (!forward) return {};
+  return {
+    forward_from: forward.name,
+    forward_type: forward.type,
+    forward_uid: forward.uid,
+    forward_time: formatTime(forward.createdAt),
+  };
+}
+
+/**
+ * 被回复的消息（ADR-0020）：reply_to、reply_uid、reply_time、reply_text、reply_external，不是回复时
+ * 一项都没有。被回复的是助手自己的消息时 reply_to 写「你」、不写 reply_uid
+ */
+function replyAttributes(replyTo: ReplyTarget | undefined): Record<string, string | undefined> {
+  if (!replyTo) return {};
+  return {
+    reply_to: replyTo.assistant ? '你' : replyTo.name,
+    reply_uid: replyTo.assistant ? undefined : replyTo.uid,
+    reply_time: formatTime(replyTo.createdAt),
+    reply_text: replyTo.text,
+    reply_external: replyTo.external ? 'true' : undefined,
   };
 }
 

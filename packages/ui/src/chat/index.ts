@@ -5,6 +5,7 @@
    - installBubbleFrame({ busy })：气泡外框的补间在大动画（形变、让位……）进行时不补，启动时调一次（和 installWheel({ busy }) 同一个做法）；
    - <ChatMentions value={{ name, wakeWords, username }}>：正文里「提到助手」的高亮要认的名字，在根上放一次，不放就不高亮「提到」；
    - ChatBubble 的 glass：要换毛玻璃的做法时传进来；live.onRevealed：回复正常完成、最后一个字出现时拿到光标（放特效用）。
+   - ChatBubble 的 quotes：气泡最上面的引用行（转发自、回复了哪一条），库只画写好的字，由用的项目算好（types.ts 的 ChatQuote）。
    入口加载时不碰 DOM（node 里能 import）。纯逻辑的另有一个不带组件的入口 @luoli/ui/md。 */
 export { ChatBubble, ChatTyping } from './Bubble';
 export type { ChatBubbleProps } from './Bubble';
@@ -28,6 +29,7 @@ export type {
   ChatLive,
   ChatMentionsValue,
   ChatPart,
+  ChatQuote,
   ChatRole,
   ChatSide,
 } from './types';

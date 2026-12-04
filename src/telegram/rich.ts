@@ -108,6 +108,29 @@ export function richMessage(blocks: InputRichBlock[], footer?: string): InputRic
 }
 
 /**
+ * 反过来：bot 自己发出、又从 Telegram 收回来的富文本消息（别人回复它时的 reply_to_message）去掉尾部。
+ * 末尾两块是 footerBlocks 的样子（分隔线，和一个只有下标文字的段落）就去掉这两块；认不出时原样。
+ * blocks 是外面来的数据，每一处都先看
+ */
+export function withoutRichFooter(blocks: readonly unknown[]): unknown[] {
+  const [divider, paragraph] = blocks.slice(-2);
+  const isDivider = isObject(divider) && divider.type === 'divider';
+  const isFooter =
+    isObject(paragraph) && paragraph.type === 'paragraph' && isSubscriptOnly(paragraph.text);
+  return isDivider && isFooter ? blocks.slice(0, -2) : [...blocks];
+}
+
+/** 只有一段下标文字：下标对象本身，或者只装着它的数组（收回来时可能包成数组） */
+function isSubscriptOnly(text: unknown): boolean {
+  if (Array.isArray(text)) return text.length === 1 && isSubscriptOnly(text[0]);
+  return isObject(text) && text.type === 'subscript' && typeof text.text === 'string';
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
  * 发富文本消息失败、这一条可以改发普通消息的两种情况（Sender.sendRich 抛出）：
  * - unsupported：Bot API 服务端不认识 sendRichMessage（如自己搭的旧版服务端），之后也不必再试；
  * - rejected：Telegram 拒收这一条，下一条照常先试富文本。

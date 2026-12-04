@@ -1,6 +1,7 @@
 import type {
   ConversationSettings,
   ConversationSettingsSource,
+  ReplyFormat,
   Secrets,
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
@@ -73,6 +74,35 @@ export function conversationSource(
       disabledTools: values.LUOLI_MEMORY ? [] : memoryToolNames,
     };
   };
+}
+
+/**
+ * 一个平台的会话用哪一种回复的排版说明（ADR-0020）：Telegram 会话在富文本开着时是 Markdown 与公式、
+ * 关着时是纯文字；网页会话是 Markdown；CLI 会话是纯文字；别的平台不带。
+ * 服务端不认识富文本接口、这次运行里退回普通消息时（自己搭的旧 Bot API 服务端）仍然照开关给
+ */
+export function replyFormatOf(platform: string, telegramRich: boolean): ReplyFormat | undefined {
+  switch (platform) {
+    case 'telegram':
+      return telegramRich ? 'markdown-math' : 'plain';
+    case 'web':
+      return 'markdown';
+    case 'cli':
+      return 'plain';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * 交给会话管理的：按平台给出排版说明，Telegram 的富文本开关（LUOLI_TELEGRAM_RICH）每次都从当前的设置里取。
+ * 核心在一次回复、一次摘要开始时取一次（见 createConversation 的 replyFormat），所以开关改了以后才开始的
+ * 回复、摘要用新的
+ */
+export function replyFormats(
+  settings: Pick<Settings, 'values'>,
+): (platform: string) => ReplyFormat | undefined {
+  return (platform) => replyFormatOf(platform, settings.values().LUOLI_TELEGRAM_RICH);
 }
 
 /**

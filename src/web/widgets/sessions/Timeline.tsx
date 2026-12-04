@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { VirtualLog } from '@luoli/ui/scroll';
 import { skyLogHooks } from '../../components/bubble-sky';
 import type { LogItem, ScrollState } from '@luoli/ui/scroll';
@@ -16,6 +16,7 @@ import { eventOf } from '../../model/events';
 import { link, useLinkPhase } from '../../model/link';
 import { partsOfRow } from '../../model/bubble';
 import { authorOf } from '../../model/parts';
+import { quotesOf } from '../../model/quote';
 import { getSource } from '../../model/source';
 import { status } from '../../model/status';
 import type { MsgRow, Segment } from '../../model/types';
@@ -101,12 +102,14 @@ export const MsgView = memo(function MsgView({
 }) {
   const luoli = useAssistantName();
   const conv = db.conv(convId);
+  // 转发自、回复了哪一条：气泡最上面的引用行（没有时是 undefined；消息的 metadata 不变就不重算）
+  const meta = row.message.metadata;
+  const quotes = useMemo(() => quotesOf(meta, luoli), [meta, luoli]);
   // 事件（任务到点）：居中的一行灰字，不是气泡；不能按「没有发言人」认，网页会话里发言人也没有 uid
   if (eventOf(row)) return <EventLine row={row} isNew={isNew} />;
   const isA = row.role === 'assistant';
   const who = authorOf(row);
   const you = !isA && !!conv && conv.platform === 'web';
-  const meta = row.message.metadata;
   /* 时间线里：群友在左，自己和洛璃在右 */
   const role: ChatRole = isA ? 'assistant' : you ? 'self' : 'other';
   const side: ChatSide = isA || you ? 'end' : 'start';
@@ -118,6 +121,7 @@ export const MsgView = memo(function MsgView({
       colorKey={who?.id || who?.name || ''}
       label={fmtDay(Date.parse(row.createdAt))}
       parts={partsOfRow(row)}
+      quotes={quotes}
       aborted={meta?.aborted}
       failed={meta?.failed}
       abortMark={web ? '（已中止）' : '（回复被中止）'}

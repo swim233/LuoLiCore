@@ -6,6 +6,7 @@ export {
   type ConversationSettings,
   type ConversationSettingsSource,
   type EventInput,
+  type ReplyFormatSource,
   type ReplyOptions,
 } from './conversation.js';
 export { editMessage } from './edit.js';
@@ -25,14 +26,17 @@ export { silentLogger, type Logger } from './logger.js';
 export type {
   Author,
   ConversationEvent,
+  ForwardOrigin,
   Message,
   MessageChunk,
   MessageData,
   MessageMetadata,
+  ReplyTarget,
   Trigger,
   Usage,
 } from './message.js';
 export { createModel, type ModelOptions } from './model.js';
+export { type ReplyFormat } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
 export {
   builtinPromptsDir,

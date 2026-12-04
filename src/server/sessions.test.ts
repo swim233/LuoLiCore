@@ -12,7 +12,7 @@ import {
 import { testPrompts } from '../core/test-prompts.js';
 import { startTelegram } from '../telegram/app.js';
 import { startFakeTelegram } from '../telegram/fake-api.js';
-import { createSessions, type ReplyWatcher } from './sessions.js';
+import { createSessions, type ReplyWatcher, type SessionOptions } from './sessions.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -108,7 +108,13 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function setup(model: MockLanguageModelV4, { storage = createMemoryStorage() } = {}) {
+function setup(
+  model: MockLanguageModelV4,
+  {
+    storage = createMemoryStorage(),
+    replyFormat,
+  }: { storage?: Storage; replyFormat?: SessionOptions['replyFormat'] } = {},
+) {
   const { logger, entries } = recordingLogger();
   const sessions = createSessions({
     model,
@@ -117,6 +123,7 @@ function setup(model: MockLanguageModelV4, { storage = createMemoryStorage() } =
     fileStore: createMemoryFileStore(),
     logger,
     maxRetries: 0,
+    replyFormat,
   });
   let closed = false;
   cleanups.push(async () => {
@@ -482,5 +489,109 @@ describe('Telegram 前端从会话管理取会话', () => {
     const conversation = await sessions.open(info!.id);
     await conversation.append({ author, text: '还在吗' });
     expect(textOf(await readAll(conversation.reply()))).toBe('（没有更多脚本）');
+  });
+});
+
+describe('回复的排版说明（ADR-0020）', () => {
+  // 网页会话用 Markdown（照服务的对照表）；测试用的固定副本里这一节的标题是「## 回复的排版」
+  const replyFormat = (platform: string) => (platform === 'web' ? 'markdown' : undefined);
+  const heading = '## 回复的排版';
+  const systemOf = (model: MockLanguageModelV4, call: number) => {
+    const first = model.doStreamCalls[call]?.prompt[0];
+    return first?.role === 'system' ? first.content : '';
+  };
+
+  /** 打开、发一条、回复读完 */
+  async function round(sessions: ReturnType<typeof setup>['sessions'], id: string, text: string) {
+    const conversation = await sessions.open(id);
+    await conversation.append({ author, text });
+    return textOf(await readAll(conversation.reply()));
+  }
+
+  it('打开时查一次平台，按平台带上这一节；之后的回复不再查', async () => {
+    const storage = createMemoryStorage();
+    const overview = storage.overview.bind(storage);
+    let lookups = 0;
+    storage.overview = async (...args) => {
+      lookups++;
+      return overview(...args);
+    };
+    const model = replying('好', '嗯');
+    const { sessions, entries } = setup(model, { storage, replyFormat });
+    const id = await newConversation(storage);
+
+    await round(sessions, id, '一');
+    await round(sessions, id, '二');
+
+    expect(systemOf(model, 0)).toContain(heading);
+    expect(systemOf(model, 1)).toBe(systemOf(model, 0));
+    expect(lookups).toBe(1);
+    expect(entries.filter((entry) => entry.msg === 'sessions.platform_unknown')).toEqual([]);
+  });
+
+  it('查平台出错：会话照常打开、照常回复，不带这一节；记一行 warn，只有会话 id 和错误的类别', async () => {
+    const storage = createMemoryStorage();
+    const overview = storage.overview.bind(storage);
+    let broken = true;
+    storage.overview = async (...args) => {
+      if (broken) throw new TypeError('数据库坏了：某段消息的内容');
+      return overview(...args);
+    };
+    const model = replying('好', '嗯');
+    const { sessions, entries } = setup(model, { storage, replyFormat });
+    const id = await newConversation(storage);
+
+    expect(await round(sessions, id, '一')).toBe('好');
+    // 这次运行里不再查：存储好了以后，这个会话照样不带
+    broken = false;
+    expect(await round(sessions, id, '二')).toBe('嗯');
+
+    expect(systemOf(model, 0)).not.toContain(heading);
+    expect(systemOf(model, 1)).toBe(systemOf(model, 0));
+    const warns = entries.filter((entry) => entry.msg === 'sessions.platform_unknown');
+    expect(warns).toEqual([
+      {
+        level: 'warn',
+        msg: 'sessions.platform_unknown',
+        fields: { conversationId: id, errorType: 'TypeError' },
+      },
+    ]);
+    expect(JSON.stringify(entries)).not.toContain('数据库坏了');
+    expect(await historyOf(storage, id)).toEqual([
+      { role: 'user', text: '一', aborted: undefined },
+      { role: 'assistant', text: '好', aborted: undefined },
+      { role: 'user', text: '二', aborted: undefined },
+      { role: 'assistant', text: '嗯', aborted: undefined },
+    ]);
+  });
+
+  it('查不到这个会话（overview 没有结果）：同样不带、照常打开，类别是 missing', async () => {
+    const storage = createMemoryStorage();
+    storage.overview = async () => undefined;
+    const model = replying('好');
+    const { sessions, entries } = setup(model, { storage, replyFormat });
+    const id = await newConversation(storage);
+
+    expect(await round(sessions, id, '一')).toBe('好');
+
+    expect(systemOf(model, 0)).not.toContain(heading);
+    expect(
+      entries.filter((entry) => entry.msg === 'sessions.platform_unknown').map((e) => e.fields),
+    ).toEqual([{ conversationId: id, errorType: 'missing' }]);
+  });
+
+  it('没给 replyFormat：不查平台', async () => {
+    const storage = createMemoryStorage();
+    storage.overview = async () => {
+      throw new Error('不该查');
+    };
+    const model = replying('好');
+    const { sessions, entries } = setup(model, { storage });
+    const id = await newConversation(storage);
+
+    expect(await round(sessions, id, '一')).toBe('好');
+
+    expect(systemOf(model, 0)).not.toContain(heading);
+    expect(entries.filter((entry) => entry.msg === 'sessions.platform_unknown')).toEqual([]);
   });
 });

@@ -37,6 +37,7 @@ import {
   conversationSource,
   followRequestLog,
   modelCache,
+  replyFormats,
   trackApiKeys,
 } from './settings/runtime.js';
 import {
@@ -291,12 +292,14 @@ const memoryService = createMemoryService({ storage: observed, logger });
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
 // 一次摘要开始时取当时的一份，分段的四项用到时现取（ADR-0016）。模型对象按地址、key、模型缓存，变了才
-// 重建；provider 的 fetch 是请求记录那固定的一层，每次请求时看请求记录此刻开没开
+// 重建；provider 的 fetch 是请求记录那固定的一层，每次请求时看请求记录此刻开没开。
+// 回复的排版说明按会话所在的平台给，Telegram 的富文本开关同样用到时现取（ADR-0020）
 const sessions = createSessions({
   settings: conversationSource(
     settings,
     modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch })),
   ),
+  replyFormat: replyFormats(settings),
   prompts,
   tools: installed.tools,
   storage: observed,

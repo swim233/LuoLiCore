@@ -1,6 +1,6 @@
 import type { ChatImage } from '../../../src/chat';
 
-/* 「聊天内容」一节用的示例数据：图片是现画的渐变（data: 地址），Markdown 把各种写法放在一份里 */
+/* 聊天内容各页用的示例数据：图片是现画的渐变（data: 地址），Markdown 把各种写法放在一份里 */
 export function pic(h1: number, h2: number, w = 320, h = 200): ChatImage {
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +

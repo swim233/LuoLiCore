@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,12 +14,13 @@ import {
   type ConversationStore,
   type Logger,
   type MessageChunk,
+  type ReplyFormat,
   type SegmentOptions,
   type Storage,
   type ToolDefinition,
 } from './index.js';
 import { memoryLine, memoryPrompt } from './prompt.js';
-import { testPrompts } from './test-prompts.js';
+import { fixturePrompts, testPrompts } from './test-prompts.js';
 
 // 请求末尾的记忆（ADR-0019）：核心拼请求时把这个会话的全部记忆作为最后一条消息带上，不进历史、
 // 不伤前缀缓存。看的是 mock 模型实际收到的请求。提示词用测试自己的固定副本（fixtures/prompts）
@@ -177,6 +180,7 @@ async function setup({
   maxSteps,
   maxRetries,
   segments,
+  replyFormat,
   wrap = (store) => store,
 }: {
   model: MockLanguageModelV4;
@@ -188,6 +192,8 @@ async function setup({
   maxSteps?: number;
   maxRetries?: number;
   segments?: SegmentOptions;
+  /** 回复的排版说明（ADR-0020）；不给时 system 里没有这一节 */
+  replyFormat?: ReplyFormat;
   wrap?: (store: ConversationStore) => ConversationStore;
 }) {
   const storage = storageWithRefs();
@@ -213,6 +219,7 @@ async function setup({
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxRetries === undefined ? {} : { maxRetries }),
     ...(segments === undefined ? {} : { segments }),
+    ...(replyFormat === undefined ? {} : { replyFormat: () => replyFormat }),
   });
   opened.push(conversation);
   for (const [index, line] of history.entries()) {
@@ -617,3 +624,70 @@ async function until(check: () => Promise<boolean>, timeoutMs = 2000): Promise<v
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+// ---- 和回复的排版一起（ADR-0020）----
+
+/** 测试用的提示词副本里 Markdown 排版说明的文字（去掉首尾空白） */
+const markdownFormat = readFileSync(
+  join(fixturePrompts, 'reply-format-markdown.md'),
+  'utf8',
+).trim();
+
+describe('和回复的排版一起（ADR-0020）', () => {
+  it('带排版说明的会话又有记忆：system 里有那一节、最后一条是记忆那一块，前面的和没有记忆时逐字相同', async () => {
+    const plain = scripted(answer('好'));
+    await (await setup({ model: plain, replyFormat: 'markdown' })).round();
+    const model = scripted(answer('好'));
+    const s = await setup({ model, memories: three, replyFormat: 'markdown' });
+    await touchFirst(s);
+
+    await s.round();
+
+    const request = requestOf(model, 0);
+    // system：人设、格式说明、回复的排版、会话标题，依次用空行隔开
+    expect(request[0]).toMatch(/^system: 你是测试助手\n\n/);
+    expect(request[0]).toContain(`\n\n${markdownFormat}\n\n`);
+    expect(request[0]!.indexOf(markdownFormat)).toBeLessThan(request[0]!.indexOf('读书会'));
+    expect(request.at(-1)).toBe(block(threeLines));
+    expect(request.slice(0, -1)).toEqual(requestOf(plain, 0));
+    // 没有排版说明时 system 里没有那一节，别的不变
+    const bare = scripted(answer('好'));
+    await (await setup({ model: bare, memories: three })).round();
+    expect(requestOf(bare, 0)[0]).toBe(request[0]!.replace(`\n\n${markdownFormat}`, ''));
+  });
+
+  it('到上限的收尾步：system 里有排版说明，记忆那一块在历史后面，收尾提示在最末尾', async () => {
+    const noop = defineTool({
+      name: 'noop',
+      description: '什么也不做',
+      input: z.object({}),
+      execute: async () => 'ok',
+    });
+    const once = scripted(answer('不调工具'));
+    const s = await setup({
+      model: once,
+      memories: three.slice(1, 2),
+      definitions: [noop],
+      maxSteps: 1,
+      replyFormat: 'markdown',
+    });
+    await s.round();
+    const request = requestOf(once, 0);
+    expect(request[0]).toContain(markdownFormat);
+    expect(request.at(-2)).toBe(block(['#b00001（2026-11-19）回答尽量简短']));
+    expect(request.at(-1)).toMatch(/^user: 已到本次回复的工具调用上限/);
+  });
+
+  it('摘要请求：system 和同一时刻的回复相同（带排版说明），不带记忆', async () => {
+    const model = scripted(answer('好'), answer('手动压缩的摘要'));
+    const s = await setup({ model, memories: three.slice(1, 2), replyFormat: 'markdown' });
+    await s.round();
+    expect(await s.conversation.compact({ by: alice })).toBe('compacted');
+    const reply = requestOf(model, 0);
+    const summary = requestOf(model, 1);
+    expect(hasBlock(reply)).toBe(true);
+    expect(hasBlock(summary)).toBe(false);
+    expect(summary[0]).toBe(reply[0]);
+    expect(summary[0]).toContain(markdownFormat);
+  });
+});

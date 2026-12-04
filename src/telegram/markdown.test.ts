@@ -40,6 +40,18 @@ describe('段落与行内的样式', () => {
     // 行内代码里的符号原样
     expect(para('`**不粗** $x$`')).toEqual({ type: 'code', text: '**不粗** $x$' });
   });
+
+  it('删除线只认 ~~：单个 ~ 是普通的字（范围、语气），~~删除~~ 照旧', () => {
+    const reply = '后面几天\n・明天 多云 22~28°C\n・后天 可能还有阵雨，21~27°C';
+    expect(para(reply)).toBe(reply);
+    expect(para('好的~ 明天见~，a~b~c')).toBe('好的~ 明天见~，a~b~c');
+    expect(para('~~删除~~')).toEqual({ type: 'strikethrough', text: '删除' });
+    expect(para('明天 22~28°C，~~周五有雨~~')).toEqual([
+      '明天 22~28°C，',
+      { type: 'strikethrough', text: '周五有雨' },
+    ]);
+    expect(para('~~22~28~~')).toEqual({ type: 'strikethrough', text: '22~28' });
+  });
 });
 
 describe('块', () => {

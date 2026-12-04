@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { installWheel } from '../../src/scroll';
 
-/* 展示页的滚轮缓动：启动时装上（main.tsx），「滚动」一节里有个开关能拆掉、再装上，对着原生的滚动比。
+/* 展示页的滚轮缓动：启动时装上（main.tsx），「滚轮缓动」页里有个开关能拆掉、再装上，对着原生的滚动比。
    库的 installWheel 整个页面只装一份：这里记着拆掉的函数，开关切换就是调它或者再装一次 */
 let off: (() => void) | null = null;
 const subs = new Set<() => void>();
