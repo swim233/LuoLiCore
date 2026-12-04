@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { ChatBubble, ChatMentions } from '../../src/chat';
 import type { ChatSide } from '../../src/chat';
 import { Seg, Switch } from '../../src/controls';
 import { Slider } from '../../src/forms';
 import { fx } from '../../src/fx';
 import { useMotionOn } from '../../src/motion';
-import { centerInViewport, heroCode, revealStep } from '../lib/home';
+import { centerInViewport, heroCode } from '../lib/home';
+import { useFeed } from '../lib/useFeed';
 import { LitWin } from '../components/LitWin';
 import { CodeLines } from '../shell/CodeBlock';
 import { ASKS, REPLIES } from './data';
@@ -31,44 +32,25 @@ const HERO_HUE = '#a78bfa';
 
 export function HeroDemo() {
   const motion = useMotionOn();
-  const [round, setRound] = useState(0);
-  const [text, setText] = useState('');
-  const [streaming, setStreaming] = useState(true);
-  const [linger, setLinger] = useState(0);
   const [blur, setBlur] = useState(true);
   const [side, setSide] = useState<ChatSide>('end');
   const [speed, setSpeed] = useState(3);
-  const speedRef = useRef(speed);
-  speedRef.current = speed;
-  /* 动画关着时固定显示第一组；重新打开从第一组播起 */
-  const shown = motion ? round : 0;
-  const full = REPLIES[shown % REPLIES.length]!;
-  useEffect(() => {
-    if (!motion) {
-      setRound(0);
-      return;
-    }
-    let at = 0;
-    let next: ReturnType<typeof setTimeout>;
-    setText('');
-    setStreaming(true);
-    setLinger(0);
-    const id = setInterval(() => {
-      at = revealStep(at, full.length, speedRef.current);
-      setText(full.slice(0, at));
-      if (at >= full.length) {
-        clearInterval(id);
-        setLinger(Date.now() + LINGER_MS);
-        setStreaming(false);
-        next = setTimeout(() => setRound((r) => r + 1), HOLD_MS);
-      }
-    }, TICK_MS);
-    return () => {
-      clearInterval(id);
-      clearTimeout(next);
-    };
-  }, [round, full, motion]);
-  const live = motion && streaming;
+  /* 往气泡里喂字：和「逐字输出」一页共用（lib/useFeed.ts）；动画关着时固定显示第一组、回复是完整的 */
+  const {
+    round: shown,
+    full,
+    text,
+    streaming,
+    linger,
+    live,
+  } = useFeed({
+    texts: REPLIES,
+    speed,
+    motion,
+    tickMs: TICK_MS,
+    lingerMs: LINGER_MS,
+    holdMs: HOLD_MS,
+  });
   /* 底是光面（颜色取对话部件的，光从左下角漫进来），鼠标移进去入场；气泡的毛玻璃糊开的是这层光 */
   return (
     <LitWin
@@ -106,7 +88,7 @@ export function HeroDemo() {
               live={
                 motion
                   ? {
-                      streamId: `sp-hero-${round}`,
+                      streamId: `sp-hero-${shown}`,
                       streaming,
                       lingerUntil: linger,
                       onRevealed: (cursor) => {

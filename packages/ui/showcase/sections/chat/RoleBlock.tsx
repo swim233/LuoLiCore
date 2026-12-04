@@ -5,7 +5,9 @@ import type { ChatRole, ChatSide } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
 import { Group } from '../controls/shared';
 
-/* 「角色和靠哪边」一块：角色（别人、自己、助手）决定底色和名字的颜色，靠哪边（start、end）决定靠左靠右和哪个下角收尖，两样互不相干 */
+/* 「角色和靠哪边」一块：角色（别人、自己、助手）决定底色和名字的颜色，靠哪边（start、end）决定靠左靠右和哪个下角收尖，两样互不相干。
+   外面的容器须是纵向的 flex（气泡的外框靠 align-self 靠边）；气泡默认实时模糊，后面要有画面才看得出毛玻璃（bubble.css 开头的注释）；
+   「新增消息」放出现动画（isNew） */
 const ROLES: readonly (readonly [ChatRole, string, string])[] = [
   ['other', '别人', '星河'],
   ['self', '自己', '月亮不睡'],
@@ -22,14 +24,7 @@ export function RoleBlock() {
   // 「再来一条」：新出现的消息放出现动画（淡入在气泡自己身上，外框只做位移）
   const [added, setAdded] = useState<number[]>([]);
   return (
-    <Group id="chat-role" title="角色和靠哪边" sub="ChatBubble · role / side">
-      <p className="sc-note">
-        <code>role</code>（<code>other</code>、<code>self</code>、<code>assistant</code>
-        ）管底色和名字的颜色，<code>side</code>（<code>start</code>、<code>end</code>
-        ）管靠哪边、靠近说话人的那个下角收尖。外面的容器要是纵向的 flex（气泡的外框靠{' '}
-        <code>align-self</code> 靠边）。气泡默认实时模糊（<code>backdrop-filter</code>
-        ），后面要有画面才看得出毛玻璃；新消息出现时放一下出现动画（<code>isNew</code>）。
-      </p>
+    <Group id="chat-role">
       <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'], username: 'luoli_bot' }}>
         <Stage kind="lit">
           <div className="sc-chat-grid" data-demo="chat-roles">
@@ -65,11 +60,11 @@ export function RoleBlock() {
       </ChatMentions>
       <div className="sc-pill-row sc-chat-ctl">
         <Button data-demo="chat-add" onClick={() => setAdded((a) => [...a, a.length])}>
-          再来一条新消息
+          新增消息
         </Button>
         {added.length > 0 && (
           <Button variant="ghost" onClick={() => setAdded([])}>
-            清掉
+            清除
           </Button>
         )}
       </div>
@@ -84,7 +79,7 @@ export function RoleBlock() {
                 name={n % 2 ? '月亮不睡' : '星河'}
                 colorKey={n % 2 ? 'u-1003' : 'u-1001'}
                 label="刚刚"
-                parts={[{ kind: 'text', text: `第 ${n + 1} 条新消息，出现时从下面淡入上来` }]}
+                parts={[{ kind: 'text', text: `第 ${n + 1} 条新消息` }]}
                 abortMark="（已中止）"
                 isNew
               />

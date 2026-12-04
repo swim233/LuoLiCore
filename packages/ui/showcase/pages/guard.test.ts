@@ -77,6 +77,27 @@ describe('相关条目、各项的名字、各项的值', () => {
     definePage({ ...base, controls, plain: 'yes' });
   });
 
+  it('clear 只能写 true（舞台要透出页面后面的东西时才写）', () => {
+    expect(definePage({ ...base, controls, clear: true }).clear).toBe(true);
+    // @ts-expect-error clear 不能写 false，不需要时不写
+    definePage({ ...base, controls, clear: false });
+    // @ts-expect-error clear 不能写别的值
+    definePage({ ...base, controls, clear: 'yes' });
+  });
+
+  it('status（舞台角上的标记）：收各项的值和动画开关，返回字；读了没有的项、返回的不是字都报错', () => {
+    const page = definePage({
+      ...base,
+      controls,
+      status: (v, motion) => (motion && v.on ? v.text : '静态'),
+    });
+    expect(page.status?.({ text: 'a', on: true, size: 'a' }, true)).toBe('a');
+    // @ts-expect-error 项里没有 colour
+    definePage({ ...base, controls, status: (v) => String(v.colour) });
+    // @ts-expect-error 返回的是字，不是数
+    definePage({ ...base, controls, status: () => 3 });
+  });
+
   it('光的颜色（spot）、用法里读了没有的项', () => {
     // @ts-expect-error 项里没有 colour
     definePage({ ...base, controls, spot: (v) => String(v.colour) });
@@ -94,6 +115,22 @@ describe('相关条目、各项的名字、各项的值', () => {
     definePage({ ...base, controls, script: [{ wait: 1, set: { colour: 'x' } }] });
     // @ts-expect-error 开关项的值是布尔值
     definePage({ ...base, controls, script: [{ wait: 1, set: { on: 'yes' } }] });
+  });
+
+  it('文字预设：key 只能是单行、多行文字项；每项是（按钮上的字，换成的文字）', () => {
+    const page = definePage({
+      ...base,
+      controls: [...controls, { key: 'note', label: '备注', kind: 'multiline', init: '' }],
+      presetTexts: { key: 'note', items: [['甲', 'a\nb']] },
+    });
+    expect(page.presetTexts?.items).toEqual([['甲', 'a\nb']]);
+    definePage({ ...base, controls, presetTexts: { key: 'text', items: [['甲', 'a']] } });
+    // @ts-expect-error 开关项不是文字项
+    definePage({ ...base, controls, presetTexts: { key: 'on', items: [['甲', 'a']] } });
+    // @ts-expect-error 项里没有 colour
+    definePage({ ...base, controls, presetTexts: { key: 'colour', items: [['甲', 'a']] } });
+    // @ts-expect-error 每项是两个字符串
+    definePage({ ...base, controls, presetTexts: { key: 'text', items: [['甲']] } });
   });
 
   it('预设取了没有的项、不是下拉分段的项', () => {
