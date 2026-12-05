@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
   duration,
@@ -31,27 +31,33 @@ const photo = (id: string, width: number, height: number) => ({
 
 /**
  * 假下载：内容是 types 里这个 file_id 的类型（默认 jpeg）的图片，带着 file_id；
- * failing 里的下载失败；delays 里的要等这么久（毫秒）。active.max 是最多同时有几个在下载
+ * failing 里的下载失败；delays 里的要等这么久（毫秒）。active.max 是最多同时有几个在下载；
+ * timedOut 是报告失败时标了过了时限的 file_id。limitMs 是下载的时限，不给时用默认的
  */
 function downloader({
   failing = [],
   types = {},
   delays = {},
+  limitMs,
 }: {
   failing?: string[];
   types?: Record<string, string | Uint8Array>;
   delays?: Record<string, number>;
+  limitMs?: number;
 } = {}) {
   const downloads: string[] = [];
   const failures: ImageRef[] = [];
+  const timedOut: string[] = [];
   const rejected: Array<{ image: ImageRef; bytes: number }> = [];
   const active = { now: 0, max: 0 };
   return {
     downloads,
     failures,
+    timedOut,
     rejected,
     active,
     options: {
+      ...(limitMs !== undefined ? { downloadLimitMs: limitMs } : {}),
       download: async (fileId: string) => {
         downloads.push(fileId);
         active.now += 1;
@@ -66,7 +72,10 @@ function downloader({
         const type = types[fileId] ?? 'image/jpeg';
         return typeof type === 'string' ? imageBytes(type, fileId) : type;
       },
-      onDownloadFailed: (image: ImageRef) => failures.push(image),
+      onDownloadFailed: (image: ImageRef, failure: { timedOut: boolean }) => {
+        failures.push(image);
+        if (failure.timedOut) timedOut.push(image.fileId);
+      },
       onImageRejected: (image: ImageRef, bytes: number) => rejected.push({ image, bytes }),
     },
   };
@@ -84,6 +93,11 @@ async function convert(
     }
   );
 }
+
+// 用了假时钟的测试（下载的时限）出错、超时时也换回真时钟，不影响后面的
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('Telegram 消息转成核心的输入', () => {
   it('文字消息：发言人 id 与显示名、Telegram 的发送时间、消息 id', async () => {
@@ -337,6 +351,43 @@ describe('Telegram 消息转成核心的输入', () => {
     );
     expect(mixed?.files.map((file) => tagOf(file.data))).toEqual(['a', 'c']);
     expect(mixed?.text).toBe('[图片下载失败]');
+  });
+
+  it('下载过了时限：照下载失败记「[图片下载失败]」，报告里标出是过了时限；几张图各算各的时限', async () => {
+    // 时限 200 毫秒：stuck 要 2 秒（卡住），两张 slow 各要 150 毫秒（加起来超过时限，各自没超），broken 马上失败
+    const { options, failures, timedOut } = downloader({
+      limitMs: 200,
+      delays: { stuck: 2000, slow1: 150, slow2: 150 },
+      failing: ['broken'],
+    });
+    const album = [
+      message({ message_id: 61, photo: [photo('stuck', 800, 600)], caption: '四张' }),
+      message({ message_id: 62, photo: [photo('slow1', 800, 600)] }),
+      message({ message_id: 63, photo: [photo('broken', 800, 600)] }),
+      message({ message_id: 64, photo: [photo('slow2', 800, 600)] }),
+    ];
+    const started = Date.now();
+
+    const input = await toAppendInput(album, options);
+
+    // 不等卡住的那张下完
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(input?.text).toBe('[图片下载失败]\n[图片下载失败]\n四张');
+    expect(input?.files.map((file) => tagOf(file.data))).toEqual(['slow1', 'slow2']);
+    expect(failures.map((image) => image.fileId)).toEqual(['broken', 'stuck']);
+    expect(timedOut).toEqual(['stuck']);
+  });
+
+  it('下载的时限默认是 30 秒', async () => {
+    // 换回真时钟在 afterEach 里：这条等到超时也照样换回，不漏到下一条
+    vi.useFakeTimers();
+    const { options, timedOut } = downloader({ delays: { stuck: 60_000 } });
+    const converting = toAppendInput([message({ photo: [photo('stuck', 8, 8)] })], options);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(timedOut).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await converting)?.text).toBe('[图片下载失败]');
+    expect(timedOut).toEqual(['stuck']);
   });
 
   it('编辑后的正文：占位加新的文字或说明文字，不下载', () => {
@@ -672,10 +723,34 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       });
     });
 
-    it('被回复的消息没有发送者（频道的帖子）：名称取 sender_chat 的标题，没有 uid；都没有时不带', async () => {
+    it('被回复的消息带 sender_chat：名称取它的标题，uid 取它的 chat id（不管有没有发送者）；都没有时不带', async () => {
       expect(
         (await input(replying({ sender_chat: channel, text: '频道的帖子' })))?.replyTo,
-      ).toEqual({ name: '某频道', createdAt: iso, text: '频道的帖子' });
+      ).toEqual({ name: '某频道', uid: '-1009', createdAt: iso, text: '频道的帖子' });
+      // 频道自动转进讨论群的帖子：发送者是 Telegram 给的假用户，不用它
+      const telegram: TelegramUser = { id: 777000, is_bot: false, first_name: 'Telegram' };
+      expect(
+        (await input(replying({ from: telegram, sender_chat: channel, text: '频道的帖子' })))
+          ?.replyTo,
+      ).toEqual({ name: '某频道', uid: '-1009', createdAt: iso, text: '频道的帖子' });
+      // 匿名管理员：sender_chat 是这个群自己
+      const anonymous: TelegramUser = {
+        id: 1087968824,
+        is_bot: true,
+        first_name: 'Group',
+        username: 'GroupAnonymousBot',
+      };
+      expect(
+        (await input(replying({ from: anonymous, sender_chat: group, text: '群公告' })))?.replyTo,
+      ).toEqual({ name: '读书会', uid: '-1001', createdAt: iso, text: '群公告' });
+      // 标题读不出来：照发送者写
+      expect(
+        (
+          await input(
+            replying({ from: bob, sender_chat: { ...channel, title: ' ' }, text: '那条' }),
+          )
+        )?.replyTo,
+      ).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, text: '那条' });
       const nobody = await input(replying({ text: '谁发的' }));
       expect(nobody).toMatchObject({ text: '我的回复' });
       expect(nobody).not.toHaveProperty('replyTo');
@@ -995,5 +1070,86 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       forward: { name: '神秘人', type: 'user', createdAt: iso },
       replyTo: { name: 'Bob Lee', uid: '22', createdAt: iso, text: '被回复的' },
     });
+  });
+});
+
+describe('代发的群和频道当发言人（sender_chat）', () => {
+  const channel: TelegramChat = { id: -100200, type: 'channel', title: '洛璃频道' };
+  // Telegram 给这几种消息的发送者都是假用户
+  const anonymousAdmin: TelegramUser = {
+    id: 1087968824,
+    is_bot: true,
+    first_name: 'Group',
+    username: 'GroupAnonymousBot',
+  };
+  const telegram: TelegramUser = { id: 777000, is_bot: false, first_name: 'Telegram' };
+  const channelBot: TelegramUser = {
+    id: 136817688,
+    is_bot: true,
+    first_name: 'Channel',
+    username: 'Channel_Bot',
+  };
+  const authorOf = async (fields: Partial<TelegramRaw>) =>
+    (await toAppendInput([message(fields)], downloader().options))?.author;
+
+  it('匿名管理员的消息：发言人是这个群（标题、chat id）', async () => {
+    expect(await authorOf({ from: anonymousAdmin, sender_chat: group, text: '群公告' })).toEqual({
+      id: '-1001',
+      name: '读书会',
+    });
+  });
+
+  it('频道自动转进讨论群的帖子：发言人是那个频道', async () => {
+    expect(
+      await authorOf({
+        from: telegram,
+        sender_chat: channel,
+        is_automatic_forward: true,
+        text: '新帖子',
+      } as Partial<TelegramRaw>),
+    ).toEqual({ id: '-100200', name: '洛璃频道' });
+  });
+
+  it('以频道身份发的消息：发言人是那个频道', async () => {
+    const own: TelegramChat = { id: -100300, type: 'channel', title: '小明的频道' };
+    expect(await authorOf({ from: channelBot, sender_chat: own, text: '大家好' })).toEqual({
+      id: '-100300',
+      name: '小明的频道',
+    });
+  });
+
+  it('普通用户的消息照旧；sender_chat 的标题读不出来、不是对象、没有 id 时照发送者', async () => {
+    expect(await authorOf({ text: '你好' })).toEqual({ id: '11', name: 'Alice Liddell' });
+    for (const sender_chat of [
+      { ...channel, title: '  ' },
+      { id: -100200, type: 'channel' },
+      { type: 'channel', title: '洛璃频道' },
+      '洛璃频道',
+      null,
+    ]) {
+      expect(
+        await authorOf({ from: telegram, sender_chat, text: '帖子' } as Partial<TelegramRaw>),
+        JSON.stringify(sender_chat),
+      ).toEqual({ id: '777000', name: 'Telegram' });
+    }
+    // 没有发送者的照旧不记录
+    expect(await authorOf({ from: undefined, sender_chat: channel, text: '帖子' })).toBeUndefined();
+  });
+
+  it('相册取第一条的发言人', async () => {
+    const input = await toAppendInput(
+      [
+        message({
+          message_id: 71,
+          from: telegram,
+          sender_chat: channel,
+          photo: [photo('c1', 8, 8)],
+          caption: '两张',
+        }),
+        message({ message_id: 72, photo: [photo('c2', 8, 8)] }),
+      ],
+      downloader().options,
+    );
+    expect(input?.author).toEqual({ id: '-100200', name: '洛璃频道' });
   });
 });

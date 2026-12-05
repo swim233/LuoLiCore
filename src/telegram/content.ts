@@ -7,7 +7,7 @@ import {
   type ReplyTarget,
 } from '../core/index.js';
 import { withoutPlainFooter } from './footer.js';
-import { displayName, repliesToTopicStart, type TelegramRaw } from './message.js';
+import { displayName, repliesToTopicStart, senderOf, type TelegramRaw } from './message.js';
 import { readRichMessage, readRichTexts, type ReceivedRich } from './rich-received.js';
 import { withoutRichFooter } from './rich.js';
 import {
@@ -67,6 +67,12 @@ export const maxRichPhotos = 10;
 export const maxPhotoSide = 1280;
 /** 图片文件（document）超过它就只记占位 */
 export const maxImageDocumentBytes = 10 * 1024 * 1024;
+
+/**
+ * 下载一张图片（取文件地址加下载，整个算一次）最多等多久（毫秒）。到时照下载失败记「[图片下载失败]」：
+ * 没有时限的话卡住时最坏要等五分多钟，这期间这个聊天后到的消息和轮询都等着。几张图同时下载，各算各的
+ */
+export const downloadLimitMs = 30_000;
 
 // 入群、退群、置顶等服务消息：不记录（改群名由前端另行处理）
 const serviceKeys = [
@@ -241,7 +247,9 @@ export async function toAppendInput(
   },
 ): Promise<(Omit<AppendInput, 'files'> & { files: NewFile[] }) | undefined> {
   const [first] = raws;
-  if (!first?.from) return undefined;
+  // 发言人取第一条的（见 senderOf：代发的群、频道是它自己）；没有发送者（from）时照旧不记录
+  const author = first?.from && senderOf(first);
+  if (!first || !author) return undefined;
   const items = raws.map(describe);
   if (items.every((item) => item === undefined)) return undefined;
 
@@ -287,7 +295,7 @@ export async function toAppendInput(
   const forward = forwardOf(first);
   const replyTo = raws.map((raw) => replyOf(raw, loader.bot ?? {})).find(Boolean);
   return {
-    author: { id: String(first.from.id), name: displayName(first.from) },
+    author,
     text: lines.join('\n'),
     files,
     createdAt: new Date(first.date * 1000).toISOString(),
@@ -380,10 +388,10 @@ export function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
 
 /**
  * 回复了某条消息：被回复的那一条。
- * - 同一个聊天里（reply_to_message）：被回复者是那条消息的发送者（显示名、用户 id），发送者是 bot 自己时
- *   标成助手自己的消息；没有发送者（如频道的帖子）时名称取 sender_chat 的标题、没有 uid。时间取那条消息的
- *   date。内容是对方引用的那一段（见 quoteText），没有时是那条消息记录时会写成的文字（见 messageText）；
- *   bot 自己的消息先去掉用量的尾部（尾部不是她说的话，也不进会话历史）。
+ * - 同一个聊天里（reply_to_message）：被回复者是那条消息的发言人（见 senderOf：代发的群、频道是它的标题和
+ *   chat id，否则是发送者的显示名和用户 id），和那条消息记进历史时的一样；是 bot 自己时标成助手自己的
+ *   消息。时间取那条消息的 date。内容是对方引用的那一段（见 quoteText），没有时是那条消息记录时会写成的
+ *   文字（见 messageText）；bot 自己的消息先去掉用量的尾部（尾部不是她说的话，也不进会话历史）。
  *   论坛话题里「回复」话题第一条的不算。
  * - 另一处的消息（external_reply）：被回复者照 origin 取（见 originOf），来源是 bot 自己时标成助手自己的
  *   消息；时间取 origin 的 date；内容只有引用的那一段。在别的聊天里时标明；同一个聊天里别的话题（chat
@@ -395,14 +403,15 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
   const replied = raw.reply_to_message;
   if (isRecord(replied)) {
     if (repliesToTopicStart(raw)) return undefined;
-    const sender = userOf(replied.from);
-    const chat = sender ? undefined : chatOf(replied.sender_chat);
-    if (!sender && !chat) return undefined;
-    const assistant = sender !== undefined && bot.id !== undefined && sender.uid === bot.id;
+    // 和那条消息记进历史时的发言人一样（见 senderOf）：reply_to、reply_uid 对得上它的 from、uid
+    const sender = senderOf(replied);
+    if (!sender?.name.trim()) return undefined;
+    const assistant = bot.id !== undefined && sender.id === bot.id;
     const createdAt = isoOf(replied.date);
     const text = quote ?? (assistant ? ownText(replied) : messageText(replied));
     return {
-      ...(sender ? { name: sender.name, uid: sender.uid } : { name: chat!.title }),
+      name: sender.name,
+      uid: sender.id,
       ...(assistant ? { assistant: true as const } : {}),
       ...(createdAt === undefined ? {} : { createdAt }),
       ...(text ? { text } : {}),
@@ -483,18 +492,47 @@ function messageText(raw: TelegramRaw): string | undefined {
 /** 下载图片要用的：下载，下载失败、内容不是图片时报告 */
 type Loader = {
   download: (fileId: string) => Promise<Uint8Array>;
-  onDownloadFailed: (image: ImageRef) => void;
+  /** 下载失败；timedOut：是过了时限（downloadLimitMs）还没下完 */
+  onDownloadFailed: (image: ImageRef, failure: { timedOut: boolean }) => void;
   /** 下载到的内容不是声明的图片；bytes 为实际字节数 */
   onImageRejected: (image: ImageRef, bytes: number) => void;
+  /** 一张图片的下载最多等多久（毫秒），默认 downloadLimitMs；测试里调小 */
+  downloadLimitMs?: number;
 };
 
-/** 下载一张图片、按内容核对格式：成了是附件；下载失败是「[图片下载失败]」，不是这种图片是它的 fallback */
+/** 下载过了时限 */
+class DownloadTimeout extends Error {}
+
+/**
+ * 等 promise，最多等 ms 毫秒，到时以 DownloadTimeout 结束。不中止下载（SDK 的下载不收中止信号）：
+ * 后台的那次请求自己结束，结果不要了
+ */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DownloadTimeout()), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 下载一张图片、按内容核对格式：成了是附件；下载失败、过了时限是「[图片下载失败]」，不是这种图片是它的
+ * fallback
+ */
 async function load(image: ImageRef, loader: Loader): Promise<NewFile | string> {
   let file: NewFile;
   try {
-    file = { data: await loader.download(image.fileId), mediaType: image.mediaType };
-  } catch {
-    loader.onDownloadFailed(image);
+    const data = await within(
+      loader.download(image.fileId),
+      loader.downloadLimitMs ?? downloadLimitMs,
+    );
+    file = { data, mediaType: image.mediaType };
+  } catch (error) {
+    loader.onDownloadFailed(image, { timedOut: error instanceof DownloadTimeout });
     return downloadFailed;
   }
   if (isSupportedImage(file)) return file;

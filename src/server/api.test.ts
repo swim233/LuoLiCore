@@ -103,12 +103,31 @@ describe('会话列表', () => {
     const cli = await conversation(storage, { platform: 'cli' }, [
       message('assistant', 'x'.repeat(200), { createdAt: '2026-11-01T11:00:00.000Z' }),
     ]);
+    // 洛璃的回复带列表、表格、引用，比 80 个字长
+    const reply = [
+      '\n\n可以看这几本：',
+      '',
+      '- 《三体》',
+      '- 《球状闪电》',
+      '',
+      '> 都是刘慈欣的',
+      '',
+      '| 书名 | 页数 |',
+      '|---|---|',
+      '| 三体 | 302 |',
+      '| 球状闪电 | 368 |',
+      '',
+      '读完再说说感想吧，下周四晚上八点在老地方见，记得带上笔记本和你最喜欢的那支笔。',
+    ].join('\n');
+    const reading = await conversation(storage, { platform: 'web' }, [
+      message('assistant', reply, { createdAt: '2026-11-01T10:00:00.000Z' }),
+    ]);
     const { request } = await testService({ storage });
     const web = await storage.createConversation({ platform: 'web', title: '新对话' });
 
     const { conversations } = await json<ConversationsResponse>(request('/api/conversations'));
 
-    expect(conversations.map((c) => c.id)).toEqual([web, dm, group, cli]);
+    expect(conversations.map((c) => c.id)).toEqual([web, dm, group, cli, reading]);
     const byId = Object.fromEntries(conversations.map((c) => [c.id, c]));
     expect(byId[group]).toEqual({
       id: group,
@@ -118,12 +137,13 @@ describe('会话列表', () => {
       platformConversationId: '-1001',
       createdAt: expect.any(String),
       lastAt: '2026-11-01T12:00:00.000Z',
+      // 预览去掉首尾空白，换行和中间的空白留着（压成一行由面板做）
       last: {
         seq: 2,
         createdAt: '2026-11-01T12:00:00.000Z',
         role: 'user',
         author: 'Alice Liddell',
-        text: '下周 读什么 好呀？',
+        text: '下周\n读什么\t好呀？',
       },
       messages: 2,
       segments: 1,
@@ -141,6 +161,10 @@ describe('会话列表', () => {
       role: 'assistant',
       text: 'x'.repeat(80),
     });
+    // 带列表、表格、引用的回复：换行和 Markdown 的符号都留着（面板去符号再压成一行），照旧截到 80 个字
+    expect(byId[reading]!.last!.text).toBe(reply.trim().slice(0, 80));
+    expect(byId[reading]!.last!.text).toContain('\n- 《三体》\n- 《球状闪电》\n\n> 都是');
+    expect(byId[reading]!.last!.text).toHaveLength(80);
     expect(byId[web]).toMatchObject({ kind: 'web', messages: 0, segments: 1, unread: 0 });
     expect(byId[web]!.last).toBeUndefined();
     expect(byId[web]!.lastAt).toBe(byId[web]!.createdAt);

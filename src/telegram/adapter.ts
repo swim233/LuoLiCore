@@ -7,7 +7,7 @@ import type { Logger as ChatLogger, WebhookOptions } from 'chat';
 import type { Logger } from '../core/index.js';
 import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
 import type { MessageEntity } from './footer.js';
-import type { TelegramRaw } from './message.js';
+import { senderOf, type TelegramRaw } from './message.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
 
 /**
@@ -342,7 +342,8 @@ function arrivalOf(
   if (!message) return undefined;
   const chatId = String(message.chat.id);
   const part = `update:${update.update_id}`;
-  const userId = update.message?.from && String(update.message.from.id);
+  // 发言人和记录消息、认触发者时的同一个 id（代发的群、频道是它的 chat id，见 senderOf）
+  const userId = update.message?.from && senderOf(update.message)?.id;
   const deferred = Boolean(message.media_group_id);
   const key = update.message?.media_group_id
     ? `album:${chatId}:${update.message.media_group_id}`

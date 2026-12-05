@@ -78,6 +78,14 @@ const resultRef = String.raw`(#[0-9a-f]{6}|t\d+)`;
 /** 结果里的下次触发（历史里旧的结果是「下次到点」）：取「11-21 08:30」 */
 const resultDue = /下次(?:到点|触发)：\d{4}-(\d{2}-\d{2} \d{2}:\d{2})/;
 
+/** 建任务的说明里讲结果的那一句（倒数第二行）：一个服务都没装上时，只有定时任务 */
+const createResultLine =
+  '结果给出任务的编号、下次触发的时间和周期，把时间和周期告诉要求创建任务的人。';
+
+/** 装上了服务时换成这一句：监听任务的结果里没有下次触发和周期 */
+export const createMonitorResultLine =
+  '结果给出任务的编号和各项设置。把定时任务的时间和周期、监听任务的监听对象和间隔告诉要求创建任务的人。';
+
 const createDescription = [
   '此工具用于创建任务：到触发的时间，你会在这个会话里收到一条 <event type="task">，照它去做。有人让你到时候提醒、到时候做某件事、每天几点做什么时使用此工具。',
   `- action：触发时要做什么，写成能单独看懂的一句话，写明对谁、做什么，最多 ${maxActionChars} 字。对谁用名字称呼，不写 uid，如「提醒小明交周报」。`,
@@ -87,11 +95,11 @@ const createDescription = [
   '  - 周期任务都要填 time（HH:mm），可选 until（YYYY-MM-DD，截止日期，含当天）。',
   '- 本次回复由多人的消息共同触发时，用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字。',
   `- 每个会话最多 ${maxActiveTasks} 个进行中的任务；CLI 会话不能创建任务。修改任务时间或目的时请使用 update_task，不用取消再建。`,
-  '结果给出任务的编号、下次触发的时间和周期，把时间和周期告诉要求创建任务的人。',
+  createResultLine,
   refOnlyForTools,
 ].join('\n');
 
-/** 装上了服务时，建任务的说明在「每个会话最多……」那一行前面多这一行 */
+/** 装上了服务时，建任务的说明在「每个会话最多……」那一行前面多这一行（讲结果的那一句也换掉） */
 const createMonitorLine =
   '- 当 kind 为 monitor 时，代表此任务为监听任务：引擎将定时按照你的描述执行对应的请求，当需要执行监听类任务，如监听某地天气变化，监听某个外部变量时，创建此类任务。监听任务无需填写时间，仅可选填 until（YYYY-MM-DD，截止日期，含当天），过了截止日期任务自动结束、不另行通知；monitor 里写描述：先读 read_docs 的 monitor，用 try_monitor 测试通过再创建。';
 
@@ -152,7 +160,9 @@ function createTaskTool(
   titles: ServiceTitles,
 ): ToolDefinition {
   const description = monitors
-    ? createDescription.replace('\n- 每个会话最多', `\n${createMonitorLine}\n- 每个会话最多`)
+    ? createDescription
+        .replace('\n- 每个会话最多', `\n${createMonitorLine}\n- 每个会话最多`)
+        .replace(`\n${createResultLine}\n`, `\n${createMonitorResultLine}\n`)
     : createDescription;
   return defineTool({
     name: 'create_task',

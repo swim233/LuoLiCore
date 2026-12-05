@@ -36,7 +36,7 @@ import type {
   TasksResponse,
 } from '../types.js';
 import type { TaskDue } from './service.js';
-import { createTaskTools } from './tools.js';
+import { createMonitorResultLine, createTaskTools } from './tools.js';
 
 // 任务的工具、定时器、到点进网页会话、接口与 SSE。时间按上海（UTC+8）：结果里的时刻是确定的。
 // 定时器用假时钟（只有 advance 时才走）；模型的流、「此刻」的合并照常用真的计时器
@@ -667,7 +667,7 @@ describe('任务工具', () => {
     ]);
   });
 
-  it('取消别的会话的任务、已经结束的、不存在的：一律「任务不存在」，不动那个任务', async () => {
+  it('取消别的会话的任务、不存在的：一律「任务不存在」；本会话已经取消的：「此任务已取消」；都不动那个任务', async () => {
     const { observed, run, refused, storage } = await setup();
     const id = await observed.createConversation({ platform: 'web' });
     const other = await observed.createConversation({ platform: 'web' });
@@ -676,12 +676,21 @@ describe('任务工具', () => {
     const by = { conversationId: id, triggers: [trigger(alice, 'm-2')] };
     await run('create_task', input, by);
     await run('cancel_task', { task: '#a00002' }, by);
+    const endedAt = (await storage.getTask(2))?.endedAt;
 
-    // 别的会话的（新编号、t 加 id）、已经取消的、不存在的、认不出的
-    for (const task of ['#a00001', 'a00001', 't1', '1', '#a00002', '#a00099', '第一个']) {
+    // 别的会话的（新编号、t 加 id）、不存在的、认不出的
+    for (const task of ['#a00001', 'a00001', 't1', '1', '#a00099', '第一个']) {
       expect(await refused('cancel_task', { task }, by)).toBe('任务不存在');
     }
     expect((await storage.getTask(1))?.status).toBe('active');
+    // 本会话已经取消的：照状态说（编号的各种写法都认）
+    for (const task of ['#a00002', 'A00002', ' a00002 ']) {
+      expect(await refused('cancel_task', { task }, by)).toBe('此任务已取消');
+    }
+    // 别的会话来取消它：照旧不透露
+    const byOther = { conversationId: other, triggers: [trigger(bob, 'm-3')] };
+    expect(await refused('cancel_task', { task: '#a00002' }, byOther)).toBe('任务不存在');
+    expect(await storage.getTask(2)).toMatchObject({ status: 'cancelled', endedAt });
   });
 });
 
@@ -844,7 +853,7 @@ describe('改任务', () => {
     });
   });
 
-  it('改别的会话的、已经结束的、不存在的：一律「任务不存在」，不动那个任务', async () => {
+  it('改别的会话的、不存在的：一律「任务不存在」；本会话已经取消的：「此任务已取消」；都不动那个任务', async () => {
     const s = await setup();
     const { by: other } = await withTask(s, { kind: 'daily', time: '08:00' });
     const { by } = await withTask(s, { kind: 'daily', time: '08:00' });
@@ -852,9 +861,16 @@ describe('改任务', () => {
     await s.run('cancel_task', { task: '#a00003' }, by);
     const before = await s.storage.listTasks();
 
-    for (const task of ['#a00001', 't1', '1', '#a00003', '#a00099', '＃a00002', '第一个']) {
+    for (const task of ['#a00001', 't1', '1', '#a00099', '＃a00002', '第一个']) {
       expect(await s.refused('update_task', { task, action: '改' }, by)).toBe('任务不存在');
     }
+    expect(await s.refused('update_task', { task: '#a00003', action: '改' }, by)).toBe(
+      '此任务已取消',
+    );
+    // 改时间的也一样（找任务在别的检查之前）
+    expect(
+      await s.refused('update_task', { task: '#a00003', kind: 'daily', time: '09:00' }, by),
+    ).toBe('此任务已取消');
     expect(await s.refused('update_task', { task: '#a00003', action: '改' }, other)).toBe(
       '任务不存在',
     );
@@ -1350,6 +1366,36 @@ describe('定时器', () => {
       conversationId: id,
       platform: 'telegram',
     });
+  });
+
+  it('一次性任务触发以后再修改、取消：「此任务已完成」，不动它；别的会话的照旧「任务不存在」', async () => {
+    const s = await setup();
+    // Telegram 没启动：到点只写事件、不回复（不用模型）
+    const id = await s.observed.createConversation({
+      platform: 'telegram',
+      platformConversationId: '-100',
+    });
+    await withTask(s, { kind: 'once', at: '2026-11-09 21:31' }, id);
+    s.tasks.start();
+    await s.advance(minute);
+    const done = await s.storage.getTask(1);
+    expect(done).toMatchObject({ status: 'done', dueCount: 1 });
+
+    const by = { conversationId: id, triggers: [trigger(bob, 'm-bob')] };
+    expect(await s.refused('cancel_task', { task: '#a00001' }, by)).toBe('此任务已完成');
+    expect(await s.refused('update_task', { task: '#a00001', action: '改' }, by)).toBe(
+      '此任务已完成',
+    );
+    expect(
+      await s.refused('update_task', { task: '#a00001', kind: 'once', at: '2026-11-10 09:00' }, by),
+    ).toBe('此任务已完成');
+    const other = await s.observed.createConversation({ platform: 'web' });
+    const byOther = { conversationId: other, triggers: [trigger(bob, 'm-other')] };
+    expect(await s.refused('cancel_task', { task: '#a00001' }, byOther)).toBe('任务不存在');
+    expect(await s.refused('update_task', { task: '#a00001', action: '改' }, byOther)).toBe(
+      '任务不存在',
+    );
+    expect(await s.storage.getTask(1)).toStrictEqual(done);
   });
 
   it('日志：到点、错过各一行，只有任务 id、会话 id、晚了多久，没有「做什么」', async () => {
@@ -2721,9 +2767,9 @@ describe('事件在面板的数据里', () => {
       text: '监听失败：记下杭州的天气预警',
     });
 
-    // 人说的话照旧：换行压成空格
+    // 人说的话：换行留着，压成一行由面板做
     await conversation.append({ author: { name: 'Alice' }, text: '第一行\n第二行' });
-    expect(await last()).toMatchObject({ text: '第一行 第二行' });
+    expect(await last()).toMatchObject({ text: '第一行\n第二行' });
   });
 });
 
@@ -2959,9 +3005,13 @@ describe('任务的编号', () => {
       for (const name of ['create_task', 'list_tasks', 'cancel_task', 'update_task']) {
         expect(lines(name).at(-1)).toBe(refOnlyForTools);
       }
+      // 讲结果的那一句：没装服务时和以前逐字相同；装上了服务时换成也说监听任务的那一句
       expect(lines('create_task').at(-2)).toBe(
-        '结果给出任务的编号、下次触发的时间和周期，把时间和周期告诉要求创建任务的人。',
+        monitors
+          ? createMonitorResultLine
+          : '结果给出任务的编号、下次触发的时间和周期，把时间和周期告诉要求创建任务的人。',
       );
+      expect(lines('create_task').filter((line) => line.startsWith('结果给出'))).toHaveLength(1);
       expect(lines('list_tasks')).toEqual([
         '此工具用于列出此会话进行中的任务：任务的编号、任务内容、周期、下次触发的时间、创建人。有人问起有哪些任务，或者需要取消、修改任务但不知道编号时使用此工具。',
         refOnlyForTools,
@@ -3031,6 +3081,30 @@ describe('任务的编号', () => {
       '已修改任务 #a00001。\n任务内容：提醒交月报\n下次触发：2026-11-10 08:30（周二）\n周期：每天 08:30',
     );
     expect(await s.run('cancel_task', { task: ' T2 ' }, by)).toBe('已取消任务 #a00002：说天气');
+    // 已经取消的：旧编号照样认得出，照状态说
+    for (const task of ['t2', '2']) {
+      expect(await s.refused('cancel_task', { task }, by)).toBe('此任务已取消');
+      expect(await s.refused('update_task', { task, action: '改' }, by)).toBe('此任务已取消');
+    }
+    // 已经完成的（直接在存储里改成已完成，同触发以后的样子）：旧编号同样照状态说
+    await storage.createTask({
+      conversationId: id,
+      action: '提醒开会',
+      schedule: { kind: 'once', at: '2026-11-10T01:00:00.000Z' },
+      source: trigger(alice, 'm-4'),
+      nextDueAt: '2026-11-10T01:00:00.000Z',
+    });
+    upgrade(6);
+    await storage.updateTask(6, {
+      status: 'done',
+      nextDueAt: null,
+      dueCount: 1,
+      endedAt: '2026-11-10T01:00:00.000Z',
+    });
+    for (const task of ['t6', '6']) {
+      expect(await s.refused('cancel_task', { task }, by)).toBe('此任务已完成');
+      expect(await s.refused('update_task', { task, action: '改' }, by)).toBe('此任务已完成');
+    }
     // 查看动态：定时任务有自己的那一句（认出来了）；监听任务的结果里写新编号
     expect(await readFeedRefused(s, 't1', id)).toBe('此任务为定时任务，没有保存的条目');
     const readFeed = createReadFeedTool({ tasks: () => s.tasks });

@@ -121,6 +121,8 @@ function setup({
   wait = { idleMs: 5, maxMs: 50 },
   albums = [],
   failingDownloads = [],
+  stuckDownloads = [],
+  downloadLimitMs,
   files = {},
   tools = [],
   sendDelayMs = 0,
@@ -145,6 +147,10 @@ function setup({
   /** 相册：派发其中一条时，albumOf 取回整组 */
   albums?: TelegramRaw[][];
   failingDownloads?: string[];
+  /** 这些下载卡住（2 秒后才下完） */
+  stuckDownloads?: string[];
+  /** 一张图片的下载最多等多久（毫秒）；不给时用默认的 */
+  downloadLimitMs?: number;
   /** 下载到的内容；没给的为 jpeg 图片 */
   files?: Record<string, Uint8Array>;
   tools?: InstalledTool[];
@@ -234,8 +240,10 @@ function setup({
     },
     download: async (fileId) => {
       if (failingDownloads.includes(fileId)) throw new Error('下载失败');
+      if (stuckDownloads.includes(fileId)) await sleep(2000);
       return files[fileId] ?? imageBytes('image/jpeg', fileId);
     },
+    ...(downloadLimitMs !== undefined ? { downloadLimitMs } : {}),
     albumOf: (raw) =>
       albums.find((album) => album.some((item) => item.message_id === raw.message_id)) ?? [raw],
     logger,
@@ -1133,6 +1141,77 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
     );
   });
 
+  it('匿名管理员的消息记成这个群说的；回复它时 reply_to、reply_uid 和那条消息的 from、uid 一样', async () => {
+    const model = replying('收到');
+    const { bot, sent, storage } = setup({ model });
+    const anonymousAdmin: TelegramUser = {
+      id: 1087968824,
+      is_bot: true,
+      first_name: 'Group',
+      username: 'GroupAnonymousBot',
+    };
+    const notice = message({ from: anonymousAdmin, sender_chat: group, text: '今晚停电' });
+
+    await bot.handle(notice);
+    await bot.handle(message({ text: 'nori 真的吗', reply_to_message: notice }));
+    await bot.idle();
+
+    expect(sent.map((s) => s.text)).toEqual(['收到']);
+    const info = await storage.findConversation('telegram', String(group.id));
+    const [stored] = await (await storage.openConversation(info!.id)).list();
+    expect(stored?.metadata?.author).toEqual({ id: '-1001', name: '读书会' });
+    const [first, second] = userTexts(model);
+    expect(first).toMatch(
+      /^<message from="读书会" uid="-1001" time="[^"]+">\n今晚停电\n<\/message>$/,
+    );
+    expect(second).toMatch(
+      /^<message from="Alice" uid="11" time="[^"]+" reply_to="读书会" reply_uid="-1001" reply_time="[^"]+" reply_text="今晚停电">\nnori 真的吗\n<\/message>$/,
+    );
+  });
+
+  it('以频道身份发的消息触发回复：触发者和指令的执行人都是那个频道', async () => {
+    const model = replying('你好，频道');
+    const { bot, entries, storage } = setup({ model });
+    const channelBot: TelegramUser = {
+      id: 136817688,
+      is_bot: true,
+      first_name: 'Channel',
+      username: 'Channel_Bot',
+    };
+    const own: TelegramChat = { id: -100300, type: 'channel', title: '小明的频道' };
+    const trigger = message({ from: channelBot, sender_chat: own, text: 'nori 你好' });
+
+    await bot.handle(trigger);
+    await bot.idle();
+    await bot.handle(
+      message({
+        from: channelBot,
+        sender_chat: own,
+        text: '/clear',
+        entities: [{ type: 'bot_command', offset: 0, length: 6 }],
+      }),
+    );
+    for (let i = 0; i < 300 && !entries.some((e) => e.msg === 'telegram.command'); i++) {
+      await sleep(10);
+    }
+
+    expect(userTexts(model)).toEqual([
+      expect.stringMatching(
+        /^<message from="小明的频道" uid="-100300" time="[^"]+">\nnori 你好\n<\/message>$/,
+      ),
+    ]);
+    expect(entries.find((e) => e.msg === 'telegram.command')?.fields).toMatchObject({
+      result: 'cleared',
+      byId: '-100300',
+    });
+    const info = await storage.findConversation('telegram', String(group.id));
+    const segments = await (await storage.openConversation(info!.id)).segments();
+    expect(segments.at(-1)).toMatchObject({
+      startReason: 'clear',
+      startedBy: { id: '-100300', name: '小明的频道' },
+    });
+  });
+
   it('编辑带着转发来源的消息：来源不变', async () => {
     const { bot, storage } = setup({ model: replying() });
     const forwarded = message({
@@ -1291,6 +1370,29 @@ describe('非文字消息', () => {
         level: 'warn',
         msg: 'telegram.download_failed',
         fields: { conversationId: expect.any(String), kind: 'photo', size: 64 },
+      },
+    ]);
+  });
+
+  it('下载卡住、过了时限：照下载失败记「[图片下载失败]」，不等它下完；日志标出 timedOut', async () => {
+    const { bot, storage, entries } = setup({
+      model: replying(),
+      stuckDownloads: ['stuck'],
+      downloadLimitMs: 100,
+    });
+    const started = Date.now();
+
+    await bot.handle(
+      message({ photo: [{ file_id: 'stuck', width: 8, height: 8, file_size: 64 }], caption: '看' }),
+    );
+
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(await historyOf(storage)).toMatchObject([{ text: '[图片下载失败]\n看', files: 0 }]);
+    expect(entries.filter((e) => e.msg === 'telegram.download_failed')).toEqual([
+      {
+        level: 'warn',
+        msg: 'telegram.download_failed',
+        fields: { conversationId: expect.any(String), kind: 'photo', size: 64, timedOut: true },
       },
     ]);
   });

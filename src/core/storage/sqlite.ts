@@ -986,6 +986,11 @@ function migrate(db: DatabaseSync, context: MigrationContext): void {
   });
 }
 
+/**
+ * 在一个事务里跑 run。记忆、留底的几个操作在事务里先读再写（看那一条在不在、写留底、改或删），
+ * 用的是 BEGIN（开始时不拿写锁，到写的时候才拿）：只有一个进程写库时没有问题。有第二个写库的进程时
+ * 要改成 BEGIN IMMEDIATE（一开始就拿写锁），不然读完要写时可能因为对方先写了而出错（SQLITE_BUSY）
+ */
 function transaction<T>(db: DatabaseSync, run: () => T): T {
   db.exec('BEGIN');
   try {

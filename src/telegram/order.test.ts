@@ -416,6 +416,62 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
     expect(await texts(storage, group.id)).toEqual(['单张', '相册']);
   });
 
+  it('相册甲、一张慢的单张图（排在甲后面，在后台处理）、相册乙：乙等单张图记完才记，历史是甲、单张、乙', async (context) => {
+    // 单张图排在攒着的甲后面，交给后台处理，轮询不等它；乙要靠「排在先到、还没处理完的更新后面」等它
+    const { expect } = context;
+    const { model } = replying('不该出现');
+    const { api, storage } = await start(context, model);
+    api.addFile('slow-single', imageBytes('image/jpeg', 'slow-single'), { delayMs: 1500 });
+
+    api.push(
+      albumItem(api, { chat: group, group: 'ga', fileId: 'ga1', caption: '相册甲' }),
+      albumItem(api, { chat: group, group: 'ga', fileId: 'ga2' }),
+      {
+        chat: group,
+        from: alice,
+        photo: [{ file_id: 'slow-single', width: 8, height: 8 }],
+        caption: '单张',
+      },
+      albumItem(api, { chat: group, group: 'gb', fileId: 'gb1', caption: '相册乙' }),
+      albumItem(api, { chat: group, group: 'gb', fileId: 'gb2' }),
+    );
+    await waitUntil(async () => (await historyOf(storage, group.id)).length === 3);
+
+    expect(await texts(storage, group.id)).toEqual(['相册甲', '单张', '相册乙']);
+    expect(model.doStreamCalls).toHaveLength(0);
+  });
+
+  it('频道转进讨论群的帖子触发、同一个频道随后一张慢的图：认得出是同一个发言人，等图记完才回复，只回复一次', async (context) => {
+    // 两条的 from 都是 Telegram 给的假用户，发言人是 sender_chat 的频道：在路上的账和触发者要用同一个 id
+    const { expect } = context;
+    const { model } = replying('看到了', '不该出现');
+    const { api, app, storage, entries } = await start(context, model);
+    const telegram: TelegramUser = { id: 777000, is_bot: false, first_name: 'Telegram' };
+    const channel: TelegramChat = { id: -100200, type: 'channel', title: '洛璃频道' };
+    api.addFile('channel-photo', imageBytes('image/jpeg', 'channel-photo'), { delayMs: 600 });
+
+    api.push(
+      { chat: group, from: telegram, sender_chat: channel, text: 'nori 新帖子' },
+      {
+        chat: group,
+        from: telegram,
+        sender_chat: channel,
+        photo: [{ file_id: 'channel-photo', width: 8, height: 8 }],
+        caption: '配图',
+      },
+    );
+    await waitUntil(() => api.delivered.length === 1);
+    await app.bot.idle();
+    await sleep(300);
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await texts(storage, group.id)).toEqual(['nori 新帖子', '配图', '看到了']);
+    expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).toContain(
+      '<message from=\\"洛璃频道\\" uid=\\"-100200\\"',
+    );
+    expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['arrived']);
+  });
+
   it('纯文字不受影响：别的聊天里有相册在路上时，私聊的回复照样在等待合并到时间就开始', async (context) => {
     const { expect } = context;
     const { model, calledAt } = replying('好', '不该出现');

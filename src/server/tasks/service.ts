@@ -576,26 +576,22 @@ export function createTaskService({
     },
 
     /**
-     * 工具取消任务：ref 是洛璃填的编号（认法见 findTaskByRef）。只能取消这个会话进行中的任务；别的会话的、
-     * 已经结束的、不存在的一律是「没有这个任务」，不透露别的会话有什么
+     * 工具取消任务：ref 是洛璃填的编号（认法见 findTaskByRef）。只能取消这个会话进行中的任务（找的规矩
+     * 同 findIn：这个会话里已经结束的照状态说，别的会话的、不存在的一律「任务不存在」）
      */
     cancelIn(
       conversationId: string | undefined,
       ref: string,
     ): Promise<{ ok: true; task: Task } | Failure> {
       return exclusive(async () => {
-        const rejected = await checkConversation(conversationId);
-        if (rejected) return rejected;
-        const task = await findTaskByRef(storage, ref);
-        if (!task || task.conversationId !== conversationId || task.status !== 'active') {
-          return fail('任务不存在');
-        }
-        return { ok: true, task: await end(task, 'tool') };
+        const found = await findIn(conversationId, ref);
+        if (!found.ok) return found;
+        return { ok: true, task: await end(found.task, 'tool') };
       });
     },
 
     /**
-     * 工具改任务：只能改这个会话进行中的任务（别的一律「没有这个任务」，同 cancelIn）。只给 action
+     * 工具改任务：只能改这个会话进行中的任务（找的规矩同 cancelIn，见 findIn）。只给 action
      * 时只换「做什么」，下次到点不变；给了时间的任何一项时整个时间换成新的，照建任务的规则检查，
      * 下次到点从现在重新算。谁让建的、来源消息、到点次数不变。改完定时器重排。
      * 监听任务另走 updateMonitor；定时任务和监听任务不能互相改
@@ -801,7 +797,11 @@ export function createTaskService({
     return { ok: true, text };
   }
 
-  /** 这个会话里进行中的这个任务（ref 的认法见 findTaskByRef）；不能用任务的会话、找不到时是说明 */
+  /**
+   * 这个会话里进行中的这个任务（ref 的认法见 findTaskByRef）；不能用任务的会话、找不到时是说明。
+   * 这个会话里已经结束的照状态说（「此任务已完成」「此任务已取消」）；别的会话的、不存在的一律
+   * 「任务不存在」，不透露别的会话有什么
+   */
   async function findIn(
     conversationId: string | undefined,
     ref: string,
@@ -809,9 +809,9 @@ export function createTaskService({
     const rejected = await checkConversation(conversationId);
     if (rejected) return rejected;
     const task = await findTaskByRef(storage, ref);
-    if (!task || task.conversationId !== conversationId || task.status !== 'active') {
-      return fail('任务不存在');
-    }
+    if (!task || task.conversationId !== conversationId) return fail('任务不存在');
+    if (task.status === 'done') return fail('此任务已完成');
+    if (task.status === 'cancelled') return fail('此任务已取消');
     return { ok: true, task };
   }
 

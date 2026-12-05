@@ -20,9 +20,9 @@ import { plainWithFooter, usageFooter, type MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
 import {
   conversationTitle,
-  displayName,
   isAllowed,
   isAllowedChat,
+  senderOf,
   type TelegramRaw,
 } from './message.js';
 import { richMessage, RichMessageError, type InputRichMessage } from './rich.js';
@@ -210,6 +210,7 @@ export function createTelegramBot({
   open,
   sender,
   download,
+  downloadLimitMs,
   albumOf = (raw) => [raw],
   inFlight,
   logger,
@@ -225,6 +226,8 @@ export function createTelegramBot({
   sender: Sender;
   /** 按 Telegram 的 file_id 下载文件 */
   download: (fileId: string) => Promise<Uint8Array>;
+  /** 一张图片的下载最多等多久（毫秒），默认见 content.ts 的 downloadLimitMs；测试里调小 */
+  downloadLimitMs?: number;
   /** 相册（带 media_group_id）的全部条目，按原顺序；适配器攒齐后只派发其中一条 */
   albumOf?: (raw: TelegramRaw) => TelegramRaw[];
   /**
@@ -679,11 +682,11 @@ export function createTelegramBot({
    */
   async function onCommand(kind: TelegramCommand, raw: TelegramRaw): Promise<void> {
     const chatId = String(raw.chat.id);
-    const from = raw.from!;
+    // 执行人和记录消息时的发言人一样（见 senderOf）；parseCommand 已经看过有发送者
     const command = {
       kind,
       raw,
-      by: { id: String(from.id), name: displayName(from) },
+      by: senderOf(raw)!,
       receivedAt: Date.now(),
     };
     const ageMs = Date.now() - raw.date * 1000;
@@ -979,10 +982,11 @@ export function createTelegramBot({
         const fields = { conversationId: session.conversationId };
         const input = await toAppendInput(raws, {
           download,
-          // 只记文件种类与大小：文件地址含 token
-          onDownloadFailed: (image) =>
+          downloadLimitMs,
+          // 只记文件种类与大小（过了时限的标出来）：文件地址含 token
+          onDownloadFailed: (image, { timedOut }) =>
             logger.warn(
-              { ...fields, kind: image.kind, size: image.size },
+              { ...fields, kind: image.kind, size: image.size, ...(timedOut ? { timedOut } : {}) },
               'telegram.download_failed',
             ),
           onImageRejected: (image, size) =>

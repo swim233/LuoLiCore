@@ -371,12 +371,14 @@ export function kindOf(
 }
 
 /**
- * 会话列表那一行的预览：换行压成空格、截短。事件只取正文的第一行（监听的事件第二行起是查到的数据、
- * 查不到的原因，压成一行会接在第一句后面）
+ * 会话列表那一行的预览：去掉首尾空白、截短，换行留着：压成一行由面板做（洛璃的回复先去掉 Markdown 的
+ * 符号再压，这里先压平的话列表、引用、表格的符号就分不出来了）。事件只取正文的第一行，空白压成一个空格
+ * （监听的事件第二行起是查到的数据、查不到的原因，压成一行会接在第一句后面）
  */
 function preview(last: NonNullable<ConversationOverview['last']>): MessagePreview {
-  const source = last.event ? last.text.trim().split(/\r?\n/, 1)[0]! : last.text;
-  const text = cut(source.replace(/\s+/g, ' ').trim(), previewChars);
+  const text = last.event
+    ? cut(last.text.trim().split(/\r?\n/, 1)[0]!.replace(/\s+/g, ' ').trim(), previewChars)
+    : cut(last.text.trim(), previewChars);
   return {
     seq: last.seq,
     createdAt: last.createdAt,

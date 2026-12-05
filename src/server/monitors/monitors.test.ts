@@ -1878,6 +1878,16 @@ describe('截止日期', () => {
       { taskId: 1, conversationId: id },
     ]);
     expect(await s.run('list_tasks', {}, id)).toBe('此会话没有进行中的任务');
+    // 结束以后再去修改、取消：照状态说「此任务已完成」，任务不动
+    const ended = await s.storage.getTask(1);
+    expect(await s.refused('cancel_task', { task: '#a00001' }, id)).toBe('此任务已完成');
+    expect(await s.refused('update_task', { task: '#a00001', action: '改' }, id)).toBe(
+      '此任务已完成',
+    );
+    expect(
+      await s.refused('update_task', { task: '#a00001', monitor: { interval_minutes: 5 } }, id),
+    ).toBe('此任务已完成');
+    expect(await s.storage.getTask(1)).toStrictEqual(ended);
     const pushed = vi
       .mocked(s.events.broadcast)
       .mock.calls.flatMap(([name, data]) => (name === 'task' ? [data as TaskRow] : []));

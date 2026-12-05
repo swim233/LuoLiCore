@@ -29,7 +29,10 @@ export const systemClock: Clock = {
 /** 一条更新是什么：在哪个聊天、新消息的发言人（编辑没有）、轮询是不是要晚一会儿才交出来 */
 export type ArrivalInfo = {
   chatId: string;
-  /** 新消息的发言人（Telegram 用户 id）：等在路上的消息只看新消息 */
+  /**
+   * 新消息的发言人（Telegram 用户 id；代发的群、频道是它的 chat id，见 message.ts 的 senderOf）：等在路上的
+   * 消息只看新消息
+   */
   userId?: string;
   /** 轮询要晚一会儿才交出来（相册、相册里某一条的编辑）：等它最多等到上限 */
   deferred?: boolean;

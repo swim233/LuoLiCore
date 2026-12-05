@@ -125,7 +125,10 @@ export type MessagePreview = {
   author?: string;
   /** 这一条是事件（洛璃服务写的，如任务到点）时它的类型；不是人说的话 */
   event?: ConversationEvent['type'];
-  /** 正文开头的一截（空白合成一个空格，最多 80 个字符）；只有图片时为「[图片]」；都没有时为空 */
+  /**
+   * 正文开头的一截（去掉首尾空白，最多 80 个字符）；换行留着，压成一行由面板做（洛璃的回复先去掉
+   * Markdown 的符号）。事件只有正文的第一行，空白合成一个空格。只有图片时为「[图片]」；都没有时为空
+   */
   text: string;
 };
 
@@ -757,7 +760,10 @@ export type TaskMonitor = {
   lastSuccessAt?: string;
   /** 现在查不到：从什么时候起、最近一次的原因；查得通时没有 */
   failing?: { since: string; reason: string };
-  /** 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理；路径在时没有 */
+  /**
+   * 最近一次查通时 items 的路径在返回数据中不存在（或为 null），按 0 条处理；路径在时没有。
+   * 执行失败时不动这个标志，所以它会和 failing 同时出现（说的是失败之前最后一次查通的情况）：用的地方要先看 failing
+   */
   itemsMissing?: true;
   /** 触发规则（ADR-0015）：new 出现新条目时触发，match 条件成立时触发 */
   trigger: 'new' | 'match';

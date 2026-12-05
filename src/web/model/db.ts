@@ -85,8 +85,11 @@ class Db {
     if (!l) return '';
     if (l.event) return firstSentence(l.event, l.text);
     const name = l.role === 'assistant' ? assistantName() : l.author;
-    // 洛璃的回复是 Markdown，预览里去掉符号；别人发的消息在气泡里就是原样的文字，预览也原样
-    const text = (l.role === 'assistant' ? plainPreview(l.text) : l.text) || '（没有文字）';
+    // 服务给的预览留着换行。洛璃的回复是 Markdown，预览里去掉符号（顺带压成一行）；别人发的消息在气泡里
+    // 就是原样的文字，预览也不去符号，只把换行和多余的空白压成一个空格
+    const text =
+      (l.role === 'assistant' ? plainPreview(l.text) : l.text.replace(/\s+/g, ' ').trim()) ||
+      '（没有文字）';
     return name ? name + '：' + text : text;
   }
 

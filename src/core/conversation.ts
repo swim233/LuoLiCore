@@ -1050,6 +1050,8 @@ export function createConversation({
         try {
           let marked = 0;
           for (const [id, urls] of fallback) {
+            // 先读、改、再写回。现在不会和别处（如编辑）互相盖掉，是因为读和写之间没有 I/O：node:sqlite
+            // 是同步的，只有一个进程写库。换成真正异步的存储时，要在存储上加一个原子的「按 id 改一条消息」
             const latest = await store.get(id);
             if (!latest) continue;
             await store.update(withUnreadable(latest, urls));
