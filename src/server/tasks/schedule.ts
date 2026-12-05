@@ -1,4 +1,5 @@
-import type { TaskSchedule } from '../../core/index.js';
+import { weekdayNames, type TaskSchedule } from '../../core/index.js';
+import { weekdayIndex, weekdayPattern } from '../weekdays.js';
 
 // 任务的时间（ADR-0010）：都按服务器的时区，即进程的本地时区（Date 的本地时间）。纯函数；
 // 测试里固定 TZ。夏令时这类本地时间不存在或重复的情况跟着 Date 走，不另外处理
@@ -13,7 +14,7 @@ export type ScheduleKind = (typeof scheduleKinds)[number];
 /** 建任务工具给的时间（参数写平：一个种类加几个可选的字段，组合在 scheduleFrom 里检查） */
 export type ScheduleInput = {
   kind: ScheduleKind;
-  /** once：本地时刻 YYYY-MM-DD HH:mm */
+  /** once：本地时刻 YYYY-MM-DD HH:mm，后面可以带星期（见 parseAt） */
   at?: string;
   /** 周期的：HH:mm */
   time?: string;
@@ -25,10 +26,9 @@ export type ScheduleInput = {
   until?: string;
 };
 
-const weekdayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** 本地时间 YYYY-MM-DD HH:mm（和 <message> 的 time 同一种写法） */
+/** 本地时间 YYYY-MM-DD HH:mm（<message> 的 time 去掉末尾的星期） */
 export function formatLocal(date: Date): string {
   return `${localDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
@@ -76,6 +76,36 @@ export function parseLocalTime(text: string): Date | undefined {
   if (!clock || !validDate(year, month, day)) return undefined;
   const [hour, minute] = clock.split(':').map(Number) as [number, number];
   return new Date(year, month - 1, day, hour, minute);
+}
+
+// at 末尾带着的星期：空格加星期（照 <message> 的 time 抄来的写法），或括号里的星期（任务结果里的写法，
+// 全角、半角括号都认）
+const atWeekday = new RegExp(
+  String.raw`^(.*?)(?:\s+(${weekdayPattern})|\s*[（(]\s*(${weekdayPattern})\s*[）)])$`,
+);
+
+/**
+ * 一次性任务的 at：YYYY-MM-DD HH:mm（见 parseLocalTime），后面可以带星期：`2026-12-06 09:00 周六`、
+ * `2026-12-06 09:00（周六）`。星期的说法同记忆的日期核对（周、星期、礼拜加一到日，天也是周日）。
+ * 给出时刻、写的那一天（YYYY-MM-DD，原样）和带着的星期（原样，没带时没有）；格式不对、日期不存在、
+ * 星期后面还有别的字时 undefined。星期对不对得上由调用方核对
+ */
+export function parseAt(text: string): { at: Date; date: string; weekday?: string } | undefined {
+  const trimmed = text.trim();
+  const match = atWeekday.exec(trimmed);
+  const base = match ? match[1]! : trimmed;
+  const at = parseLocalTime(base);
+  if (!at) return undefined;
+  const weekday = match ? (match[2] ?? match[3]) : undefined;
+  return { at, date: base.trim().slice(0, 10), ...(weekday === undefined ? {} : { weekday }) };
+}
+
+/** 公历里这一天（YYYY-MM-DD）是一周里的第几天：0 是周日，同 Date 的 getDay；不看时区 */
+function dayOfWeek(date: string): number {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  const value = new Date(0);
+  value.setUTCFullYear(year, month - 1, day);
+  return value.getUTCDay();
 }
 
 /** YYYY-MM-DD → 那一天本地的 23:59:59.999（截止日期含这一天）；不对时 undefined */
@@ -209,8 +239,8 @@ export function describeSchedule(schedule: TaskSchedule, now: Date): string {
 }
 
 /**
- * 建任务工具给的时间换成要存的 schedule，连同第一次到点。组合不对、超出范围、时刻已经过了、
- * 晚于一年后、截止日期已经过了时，error 说明哪里不对（给模型看）
+ * 建任务工具给的时间换成要存的 schedule，连同第一次到点。组合不对、超出范围、at 带的星期和日期对不上、
+ * 时刻已经过了、晚于一年后、截止日期已经过了时，error 说明哪里不对（给模型看）
  */
 export function scheduleFrom(
   input: ScheduleInput,
@@ -226,8 +256,20 @@ export function scheduleFrom(
       return fail(`一次性任务只需填写 at，无需填写 ${extra.join('、')}`);
     }
     if (!given(input.at)) return fail('一次性任务须填写 at：触发的时刻，如 2026-11-10 09:00');
-    const at = parseLocalTime(input.at!);
-    if (!at) return fail('at 的格式有误：应写作 2026-11-10 09:00（按服务器的时区，日期须存在）');
+    const parsed = parseAt(input.at!);
+    if (!parsed) {
+      return fail('at 的格式有误：应写作 2026-11-10 09:00（按服务器的时区，日期须存在）');
+    }
+    const { at, date, weekday } = parsed;
+    // 带了星期就核对，排在「已过」「一年后」前面：日子都没对上时先说这个
+    if (weekday !== undefined) {
+      const actual = dayOfWeek(date);
+      if (actual !== weekdayIndex(weekday)) {
+        return fail(
+          `at 的日期与星期不一致：${date} 是${weekdayNames[actual]}，不是${weekday}，请核对后重新填写`,
+        );
+      }
+    }
     if (at.getTime() <= now.getTime()) return fail(`此时刻已过（${nowText}）`);
     const latest = new Date(now);
     latest.setFullYear(latest.getFullYear() + maxYearsAhead);

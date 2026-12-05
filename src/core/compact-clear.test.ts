@@ -232,9 +232,9 @@ function setup({
   return { conversation, model, store, entries, round };
 }
 
-/** 模型看到的一条用户消息；time 为当前 Date 所在分钟 */
+/** 模型看到的一条用户消息；time 为当前 Date 所在分钟，标签里末尾带星期（测试里都在 2026-10-30，周五） */
 function tagged(text: string, time = '2026-10-30 14:02'): string {
-  return `<message from="Alice" uid="u-alice" time="${time}">\n${text}\n</message>`;
+  return `<message from="Alice" uid="u-alice" time="${time} 周五">\n${text}\n</message>`;
 }
 
 // 逐字核对摘要指令（测试用固定提示的原文），{范围}、{上限} 由调用方替换

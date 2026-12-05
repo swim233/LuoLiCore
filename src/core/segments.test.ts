@@ -205,9 +205,9 @@ function setup({
   return { conversation, model, store, entries, round };
 }
 
-/** 模型看到的一条用户消息；time 为当前 Date 所在分钟 */
+/** 模型看到的一条用户消息；time 为当前 Date 所在分钟，标签里末尾带星期（测试里都在 2026-10-30，周五） */
 function tagged(text: string, time = '2026-10-30 14:02'): string {
-  return `<message from="Alice" uid="u-alice" time="${time}">\n${text}\n</message>`;
+  return `<message from="Alice" uid="u-alice" time="${time} 周五">\n${text}\n</message>`;
 }
 
 // 逐字核对摘要指令（spec 原文），{范围}、{上限} 由调用方替换
@@ -562,7 +562,7 @@ describe('空闲切段', () => {
     expect(messagesOf(model, 1)).toEqual([
       tagged('明早九点提醒我交周报'),
       '好的',
-      '<event type="task" task="t7" time="2026-10-30 14:02">\n任务到点：交周报\n</event>',
+      '<event type="task" task="t7" time="2026-10-30 14:02 周五">\n任务到点：交周报\n</event>',
       instruction(idleScope, 1500),
     ]);
   });

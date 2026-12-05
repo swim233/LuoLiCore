@@ -5,6 +5,11 @@ export type Author = {
   id?: string;
   /** 发言人当时的显示名 */
   name: string;
+  /**
+   * 发言人当时的用户名，平台有时才有（Telegram 记成带 @ 的）。核心只当它是数据，原样写进送模型的
+   * `<message>` 标签（username），不加、不去 @。存的时候去掉首尾空白，是空的、有换行等控制字符的不存
+   */
+  username?: string;
 };
 
 /**
@@ -31,7 +36,7 @@ export type ConversationEvent = {
 
 /**
  * 转发的消息：原消息的来源（ADR-0020）。平台给的数据，核心不认识平台，只存下、写进送模型的
- * `<message>` 标签（forward_from、forward_type、forward_uid、forward_time）
+ * `<message>` 标签（forward_from、forward_type、forward_uid、forward_username、forward_time）
  */
 export type ForwardOrigin = {
   /** 来源的名称：用户的显示名、群名或频道名 */
@@ -40,13 +45,15 @@ export type ForwardOrigin = {
   type: 'user' | 'group' | 'channel';
   /** 来源是用户、平台给了不变的 id 时才有（对方隐藏了身份时没有），含义同 Author.id */
   uid?: string;
+  /** 来源的用户名（有时没有，群、频道也可能有），写法和存法同 Author.username */
+  username?: string;
   /** 原消息发出的时间（ISO） */
   createdAt: string;
 };
 
 /**
  * 回复了某条消息：被回复的那一条（ADR-0020）。平台给的数据，核心只存下（内容整理过）、写进送模型的
- * `<message>` 标签（reply_to、reply_uid、reply_time、reply_text、reply_external）
+ * `<message>` 标签（reply_to、reply_uid、reply_username、reply_time、reply_text、reply_external）
  */
 export type ReplyTarget = {
   /**
@@ -56,6 +63,11 @@ export type ReplyTarget = {
   name: string;
   /** 被回复者不变的 id（有时没有），含义同 Author.id。被回复的是助手自己的消息时标签里不写 */
   uid?: string;
+  /**
+   * 被回复者的用户名（有时没有），写法和存法同 Author.username；标签里是 reply_username，被回复的是
+   * 助手自己的消息时不写
+   */
+  username?: string;
   /** 被回复的是助手自己的消息 */
   assistant?: true;
   /** 被回复的消息发出的时间（ISO），平台给出时才有 */

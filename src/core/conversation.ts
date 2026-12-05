@@ -711,11 +711,11 @@ export function createConversation({
       id: generateId(),
       role: 'user',
       metadata: {
-        author,
+        author: tidyUsername(author),
         createdAt: createdAt ?? new Date().toISOString(),
         ...(platformMessageId === undefined ? {} : { platformMessageId }),
-        ...(forward === undefined ? {} : { forward: { ...forward } }),
-        ...(replyTo === undefined ? {} : { replyTo: tidyReplyTarget(replyTo) }),
+        ...(forward === undefined ? {} : { forward: tidyUsername({ ...forward }) }),
+        ...(replyTo === undefined ? {} : { replyTo: tidyUsername(tidyReplyTarget(replyTo)) }),
       },
       parts: [
         // 有图片时文字可以省略；只有文字时照旧（空文字也写一个 text part）
@@ -1328,6 +1328,17 @@ function tidyReplyTarget({ text, ...rest }: ReplyTarget): ReplyTarget {
     text:
       chars.length > replyTextMaxChars ? `${chars.slice(0, replyTextMaxChars).join('')}…` : tidy,
   };
+}
+
+/**
+ * 存之前整理用户名（发言人、转发的来源、被回复者的 username）：去掉首尾空白；是空的、不是字符串、有换行等
+ * 控制字符的去掉这一项。各平台因此是同一个规矩。没有这一项时原样返回
+ */
+function tidyUsername<T extends { username?: string }>(value: T): T {
+  if (!Object.hasOwn(value, 'username')) return value;
+  const { username, ...rest } = value;
+  const tidy = typeof username === 'string' ? username.trim() : '';
+  return (tidy && !/[\p{Cc}\u2028\u2029]/u.test(tidy) ? { ...rest, username: tidy } : rest) as T;
 }
 
 /** 触发者的副本，数组、每一项、每一项的发言人都冻结 */

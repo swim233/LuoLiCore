@@ -7,7 +7,13 @@ import {
   type ReplyTarget,
 } from '../core/index.js';
 import { withoutPlainFooter } from './footer.js';
-import { displayName, repliesToTopicStart, senderOf, type TelegramRaw } from './message.js';
+import {
+  displayName,
+  repliesToTopicStart,
+  senderOf,
+  usernameOf,
+  type TelegramRaw,
+} from './message.js';
 import { readRichMessage, readRichTexts, type ReceivedRich } from './rich-received.js';
 import { withoutRichFooter } from './rich.js';
 import {
@@ -338,12 +344,18 @@ function chatOf(chat: unknown): { title: string; type: unknown } | undefined {
   return { title: chat.title, type: chat.type };
 }
 
+/** 带 @ 的用户名（见 usernameOf）放成一项，展开进来源、被回复者里；没有时是空的 */
+function usernameField(username: string | undefined): { username?: string } {
+  return username === undefined ? {} : { username };
+}
+
 /**
  * 消息的来源（MessageOrigin）：
- * - user：名称是显示名，种类 user，uid 是用户 id；
- * - hidden_user：名称是 sender_user_name，种类 user，没有 uid；
- * - chat：名称是 sender_chat 的标题，sender_chat 是频道时种类 channel，否则 group；
- * - channel：名称是 chat 的标题，种类 channel。
+ * - user：名称是显示名，种类 user，uid 是用户 id，用户名是这个用户的；
+ * - hidden_user：名称是 sender_user_name，种类 user，没有 uid、用户名；
+ * - chat：名称是 sender_chat 的标题，sender_chat 是频道时种类 channel，否则 group，用户名是这个群、
+ *   频道的（公开的才有）；
+ * - channel：名称是 chat 的标题，种类 channel，用户名是这个频道的。
  * 时间都取 date。认不出的种类、取不到名称或时间的没有
  */
 function originOf(origin: unknown): ForwardOrigin | undefined {
@@ -354,7 +366,12 @@ function originOf(origin: unknown): ForwardOrigin | undefined {
   switch (origin.type) {
     case 'user': {
       const user = userOf(origin.sender_user);
-      found = user && { name: user.name, type: 'user', uid: user.uid };
+      found = user && {
+        name: user.name,
+        type: 'user',
+        uid: user.uid,
+        ...usernameField(usernameOf(origin.sender_user)),
+      };
       break;
     }
     case 'hidden_user':
@@ -365,12 +382,20 @@ function originOf(origin: unknown): ForwardOrigin | undefined {
       break;
     case 'chat': {
       const chat = chatOf(origin.sender_chat);
-      found = chat && { name: chat.title, type: chat.type === 'channel' ? 'channel' : 'group' };
+      found = chat && {
+        name: chat.title,
+        type: chat.type === 'channel' ? 'channel' : 'group',
+        ...usernameField(usernameOf(origin.sender_chat)),
+      };
       break;
     }
     case 'channel': {
       const chat = chatOf(origin.chat);
-      found = chat && { name: chat.title, type: 'channel' };
+      found = chat && {
+        name: chat.title,
+        type: 'channel',
+        ...usernameField(usernameOf(origin.chat)),
+      };
       break;
     }
   }
@@ -396,7 +421,8 @@ export function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
  * - 另一处的消息（external_reply）：被回复者照 origin 取（见 originOf），来源是 bot 自己时标成助手自己的
  *   消息；时间取 origin 的 date；内容只有引用的那一段。在别的聊天里时标明；同一个聊天里别的话题（chat
  *   就是这个聊天）不算别的聊天。
- * 取不到被回复者的名称时没有。内容的整理（一行、最多 100 个字）由核心做
+ * 用户名（带 @）跟着被回复者取：同一个聊天里照发言人的，别的聊天里照来源的；被回复的是 bot 自己的消息时
+ * 不带。取不到被回复者的名称时没有。内容的整理（一行、最多 100 个字）由核心做
  */
 export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | undefined {
   const quote = quoteText(raw.quote);
@@ -412,6 +438,8 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
     return {
       name: sender.name,
       uid: sender.id,
+      // 被回复的是 bot 自己的消息时不带用户名
+      ...usernameField(assistant ? undefined : sender.username),
       ...(assistant ? { assistant: true as const } : {}),
       ...(createdAt === undefined ? {} : { createdAt }),
       ...(text ? { text } : {}),
@@ -429,6 +457,7 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
   return {
     name: origin.name,
     ...(origin.uid === undefined ? {} : { uid: origin.uid }),
+    ...usernameField(assistant ? undefined : origin.username),
     ...(assistant ? { assistant: true as const } : {}),
     createdAt: origin.createdAt,
     ...(quote ? { text: quote } : {}),

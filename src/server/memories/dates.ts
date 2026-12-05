@@ -1,14 +1,14 @@
+import { weekdayNames } from '../../core/index.js';
+import { weekdayIndex, weekdayPattern } from '../weekdays.js';
+
 // 记忆内容里成对的日期和星期对不对得上（ADR-0019）：洛璃新增、更新记忆时核对，面板写的不查。
-// 纯函数，不看时区：星期只照公历由日期本身算
+// 纯函数，不看时区：星期只照公历由日期本身算。认星期的那一段和任务的 at 共用（../weekdays.ts）
 
 /** 一对对不上的日期和星期：date、weekday 是内容里原样的写法，actual 是那天实际是周几（一到日） */
 export type DateMismatch = { date: string; weekday: string; actual: string };
 
 /** 带四位年份的完整日期：2026-12-05、2026/12/5、2026年12月5日（月、日一位两位都认） */
 const datePattern = String.raw`(?<!\d)(\d{4})(?:-(\d{1,2})-(\d{1,2})(?!\d)|\/(\d{1,2})\/(\d{1,2})(?!\d)|年(\d{1,2})月(\d{1,2})日)`;
-
-/** 星期：周、星期、礼拜，加一二三四五六日天 */
-const weekdayPattern = String.raw`(?:周|星期|礼拜)[一二三四五六日天]`;
 
 /** 把两个星期连成范围、并列的字：周六、周日，周一至周五，周一~周五，周六或者周日 */
 const rangeMark = String.raw`(?:或者|[、至到和及与或~～\-—–])`;
@@ -41,15 +41,6 @@ const pairPattern = new RegExp(
 
 const dateOnly = new RegExp(`^${datePattern}$`);
 
-/** 一周七天的写法，下标同 getUTCDay（0 是周日） */
-const weekdayNames = ['日', '一', '二', '三', '四', '五', '六'] as const;
-
-/** 写的星期是一周里的第几天（0 是周日；日、天都是周日） */
-function weekdayIndex(weekday: string): number {
-  const char = weekday.at(-1)!;
-  return char === '天' ? 0 : weekdayNames.indexOf(char as (typeof weekdayNames)[number]);
-}
-
 /** 日期那天是一周里的第几天；不存在的日期（2026-02-30）为 undefined */
 function dayOfWeek(date: string): number | undefined {
   const match = dateOnly.exec(date);
@@ -81,7 +72,8 @@ export function dateMismatches(content: string): DateMismatch[] {
     const weekday = groups.weekdayA ?? groups.weekdayC ?? groups.weekdayB!;
     const actual = dayOfWeek(date);
     if (actual === undefined || actual === weekdayIndex(weekday)) continue;
-    mismatches.push({ date, weekday, actual: weekdayNames[actual]! });
+    // 实际的那天只要「周」后面的那个字（一到日）
+    mismatches.push({ date, weekday, actual: weekdayNames[actual]!.slice(1) });
   }
   return mismatches;
 }

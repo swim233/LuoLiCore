@@ -77,7 +77,7 @@ function openTag(metadata: MessageMetadata): string {
 
 const createdAt = at('2026-12-03T23:25:00');
 const author = { id: '1002', name: '小红' };
-const head = '<message from="小红" uid="1002" time="2026-12-03 23:25"';
+const head = '<message from="小红" uid="1002" time="2026-12-03 23:25 周四"';
 
 const userOrigin: ForwardOrigin = {
   name: '小明',
@@ -118,9 +118,9 @@ describe('写进 <message> 标签', () => {
     for await (const _ of conversation.reply()) void _;
 
     expect(userTexts(model)).toEqual([
-      '<message from="小明" uid="1001" time="2026-12-03 23:19" forward_from="某频道" forward_type="channel" forward_time="2026-12-01 10:00">\n正文\n</message>',
-      '<message from="小红" uid="1002" time="2026-12-03 23:25" reply_to="小明" reply_uid="1001" reply_time="2026-12-03 23:19" reply_text="明天几点开会？">\n十点\n</message>',
-      '<message from="小明" uid="1001" time="2026-12-03 23:30" reply_to="你" reply_time="2026-12-03 23:26" reply_text="今晚有雨，记得带伞">\n那明天呢\n</message>',
+      '<message from="小明" uid="1001" time="2026-12-03 23:19 周四" forward_from="某频道" forward_type="channel" forward_time="2026-12-01 10:00">\n正文\n</message>',
+      '<message from="小红" uid="1002" time="2026-12-03 23:25 周四" reply_to="小明" reply_uid="1001" reply_time="2026-12-03 23:19" reply_text="明天几点开会？">\n十点\n</message>',
+      '<message from="小明" uid="1001" time="2026-12-03 23:30 周四" reply_to="你" reply_time="2026-12-03 23:26" reply_text="今晚有雨，记得带伞">\n那明天呢\n</message>',
     ]);
   });
 
@@ -223,7 +223,7 @@ describe('写进 <message> 标签', () => {
     expect(formatForModel(event).parts).toEqual([
       {
         type: 'text',
-        text: '<event type="task" task="t7" time="2026-12-03 23:25">\n任务触发：提醒\n</event>',
+        text: '<event type="task" task="t7" time="2026-12-03 23:25 周四">\n任务触发：提醒\n</event>',
       },
     ]);
     const assistant: Message = {
@@ -330,5 +330,116 @@ describe('存进 metadata', () => {
       forward: userOrigin,
       replyTo: reply,
     });
+  });
+});
+
+describe('用户名（username、forward_username、reply_username）', () => {
+  const withUsername = { ...author, username: '@xiaohong' };
+
+  it('三个属性的位置：username 在 uid 后、time 前；forward_username 在 forward_uid 后；reply_username 在 reply_uid 后', () => {
+    expect(
+      openTag({
+        author: withUsername,
+        createdAt,
+        forward: { ...userOrigin, username: '@xiaoming' },
+        replyTo: { ...reply, username: '@xiaoming' },
+      }),
+    ).toBe(
+      '<message from="小红" uid="1002" username="@xiaohong" time="2026-12-03 23:25 周四"' +
+        ' forward_from="小明" forward_type="user" forward_uid="1001" forward_username="@xiaoming" forward_time="2026-12-01 10:00"' +
+        ' reply_to="小明" reply_uid="1001" reply_username="@xiaoming" reply_time="2026-12-03 23:19" reply_text="明天几点开会？">',
+    );
+  });
+
+  it('有的写、没有的不写；没有 uid 时照样写在 uid 的位置后面；群、频道的来源也能有', () => {
+    expect(openTag({ author: withUsername, createdAt })).toBe(
+      '<message from="小红" uid="1002" username="@xiaohong" time="2026-12-03 23:25 周四">',
+    );
+    expect(openTag({ author: { name: '小红', username: '@xiaohong' }, createdAt })).toBe(
+      '<message from="小红" username="@xiaohong" time="2026-12-03 23:25 周四">',
+    );
+    expect(
+      openTag({
+        author,
+        createdAt,
+        forward: {
+          name: '某频道',
+          type: 'channel',
+          username: '@some_channel',
+          createdAt: userOrigin.createdAt,
+        },
+      }),
+    ).toBe(
+      `${head} forward_from="某频道" forward_type="channel" forward_username="@some_channel" forward_time="2026-12-01 10:00">`,
+    );
+    expect(openTag({ author, createdAt, replyTo: { name: '某频道', username: '@ch' } })).toBe(
+      `${head} reply_to="某频道" reply_username="@ch">`,
+    );
+  });
+
+  it('被回复的是助手自己的消息：不写 reply_username（同 reply_uid）', () => {
+    expect(
+      openTag({
+        author,
+        createdAt,
+        replyTo: { ...reply, name: '洛璃', uid: '999', username: '@nori_bot', assistant: true },
+      }),
+    ).toBe(`${head} reply_to="你" reply_time="2026-12-03 23:19" reply_text="明天几点开会？">`);
+  });
+
+  it('转义和别的属性一样', () => {
+    expect(openTag({ author: { ...author, username: '@a"<b>&c' }, createdAt })).toBe(
+      '<message from="小红" uid="1002" username="@a&quot;&lt;b&gt;&amp;c" time="2026-12-03 23:25 周四">',
+    );
+  });
+
+  it('存的时候去掉首尾空白；是空的、有换行等控制字符的不存；没有用户名的发言人原样存', async () => {
+    const conversation = createConversation({
+      model: replyingModel(),
+      prompts: testPrompts('你是测试助手'),
+    });
+    const stored = async (username: unknown) =>
+      (
+        await conversation.append({
+          author: { ...author, username } as never,
+          text: '正文',
+          createdAt,
+          forward: { ...userOrigin, username } as never,
+          replyTo: { ...reply, username } as never,
+        })
+      ).metadata;
+
+    expect(await stored('  @xiaohong ')).toMatchObject({
+      author: { ...author, username: '@xiaohong' },
+      forward: { ...userOrigin, username: '@xiaohong' },
+      replyTo: { ...reply, username: '@xiaohong' },
+    });
+    for (const bad of ['', '   ', '@a\nb', '@a\tb', '@a\u0000b', '@a b', 42, null, undefined]) {
+      const metadata = await stored(bad);
+      expect(metadata?.author, JSON.stringify(bad)).toEqual(author);
+      expect(metadata?.forward, JSON.stringify(bad)).toEqual(userOrigin);
+      expect(metadata?.replyTo, JSON.stringify(bad)).toEqual(reply);
+    }
+    // 没有这一项：和以前一样，存的就是给的那些
+    const plain = await conversation.append({ author, text: '正文', createdAt });
+    expect(plain.metadata).toEqual({ author, createdAt });
+  });
+
+  it('没有用户名的消息：标签里不多出东西（和只加了星期以前一样）', async () => {
+    const model = replyingModel();
+    const conversation = createConversation({ model, prompts: testPrompts('你是测试助手') });
+    await conversation.append({
+      author,
+      text: '十点',
+      createdAt,
+      forward: userOrigin,
+      replyTo: reply,
+    });
+    for await (const _ of conversation.reply()) void _;
+    expect(userTexts(model)).toEqual([
+      `${head} forward_from="小明" forward_type="user" forward_uid="1001" forward_time="2026-12-01 10:00"` +
+        ' reply_to="小明" reply_uid="1001" reply_time="2026-12-03 23:19" reply_text="明天几点开会？">\n十点\n</message>',
+    ]);
+    expect(userTexts(model)[0]).not.toContain('username');
   });
 });

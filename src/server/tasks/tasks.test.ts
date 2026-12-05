@@ -877,6 +877,41 @@ describe('改任务', () => {
     expect(await s.storage.listTasks()).toStrictEqual(before);
   });
 
+  it('at 带星期：对得上照常创建、修改；对不上以错误结束，不创建、不修改', async () => {
+    const s = await setup();
+    const id = await s.observed.createConversation({ platform: 'web' });
+    const by = { conversationId: id, triggers: [trigger(alice, 'm-1')] };
+    const create = (at: string) => ({ action: '提醒开会', kind: 'once', at });
+
+    // 2026-11-14 是周六、11-15 是周日
+    expect(await s.run('create_task', create('2026-11-14 09:00 周六'), by)).toBe(
+      '已创建任务 #a00001。\n下次触发：2026-11-14 09:00（周六）\n周期：一次性',
+    );
+    expect(await s.refused('create_task', create('2026-11-15 09:00（星期六）'), by)).toBe(
+      'at 的日期与星期不一致：2026-11-15 是周日，不是星期六，请核对后重新填写',
+    );
+    expect(await s.storage.listTasks()).toHaveLength(1);
+
+    const before = await s.storage.getTask(1);
+    expect(
+      await s.refused(
+        'update_task',
+        { task: '#a00001', kind: 'once', at: '2026-11-15 10:00 礼拜六' },
+        by,
+      ),
+    ).toBe('at 的日期与星期不一致：2026-11-15 是周日，不是礼拜六，请核对后重新填写');
+    expect(await s.storage.getTask(1)).toStrictEqual(before);
+    expect(
+      await s.run(
+        'update_task',
+        { task: '#a00001', kind: 'once', at: '2026-11-15 10:00 周天' },
+        by,
+      ),
+    ).toBe(
+      '已修改任务 #a00001。\n任务内容：提醒开会\n下次触发：2026-11-15 10:00（周日）\n周期：一次性',
+    );
+  });
+
   it('改完定时器重排：改早就等到新的时刻，改晚就照旧最多等 60 秒', async () => {
     const s = await setup();
     // 21:30:20 建一个 21:31 的：等 40 秒（和 60 秒的封顶分得开）

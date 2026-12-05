@@ -36,7 +36,7 @@ export type {
   Usage,
 } from './message.js';
 export { createModel, type ModelOptions } from './model.js';
-export { type ReplyFormat } from './prompt.js';
+export { type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
 export {
   builtinPromptsDir,

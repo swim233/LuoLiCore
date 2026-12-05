@@ -1141,6 +1141,41 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
     );
   });
 
+  it('用户名：记成带 @ 的，发给模型的标签里 username、forward_username、reply_username 都在；编辑不改', async () => {
+    const model = replying('好的');
+    const { bot, storage } = setup({ model });
+    const carol: TelegramUser = { id: 33, is_bot: false, first_name: 'Carol', username: 'carol_c' };
+    const dave: TelegramUser = { id: 44, is_bot: false, first_name: 'Dave', username: 'dave_d' };
+    const earlier = message({ from: carol, text: '明天开会' });
+
+    await bot.handle(earlier);
+    await bot.handle({ ...earlier, text: '明天下午开会', edit_date: earlier.date + 5 });
+    const forwarded = message({
+      from: dave,
+      text: 'nori 你看',
+      forward_origin: {
+        type: 'channel',
+        date,
+        chat: { id: -1009, type: 'channel', title: '某频道', username: 'some_channel' },
+        message_id: 5,
+      },
+      reply_to_message: earlier,
+    } as Partial<TelegramRaw>);
+    await bot.handle(forwarded);
+    await bot.idle();
+
+    const info = await storage.findConversation('telegram', String(group.id));
+    const [stored] = await (await storage.openConversation(info!.id)).list();
+    expect(stored?.metadata?.author).toEqual({ id: '33', name: 'Carol', username: '@carol_c' });
+    const [first, second] = userTexts(model);
+    expect(first).toMatch(
+      /^<message from="Carol" uid="33" username="@carol_c" time="[^"]+">\n明天下午开会\n<\/message>$/,
+    );
+    expect(second).toMatch(
+      /^<message from="Dave" uid="44" username="@dave_d" time="[^"]+" forward_from="某频道" forward_type="channel" forward_username="@some_channel" forward_time="[^"]+" reply_to="Carol" reply_uid="33" reply_username="@carol_c" reply_time="[^"]+" reply_text="明天开会">\nnori 你看\n<\/message>$/,
+    );
+  });
+
   it('匿名管理员的消息记成这个群说的；回复它时 reply_to、reply_uid 和那条消息的 from、uid 一样', async () => {
     const model = replying('收到');
     const { bot, sent, storage } = setup({ model });

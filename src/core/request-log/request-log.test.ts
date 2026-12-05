@@ -78,7 +78,7 @@ type ChatMessage = Record<string, unknown>;
 
 const system: ChatMessage = { role: 'system', content: '你是测试助手\n\n## 当前会话\n测试群' };
 const tag = (text: string) =>
-  `<message from="Alice" uid="u-alice" time="2026-11-01 14:00">\n${text}\n</message>`;
+  `<message from="Alice" uid="u-alice" time="2026-11-01 14:00 周日">\n${text}\n</message>`;
 const user = (text: string): ChatMessage => ({ role: 'user', content: tag(text) });
 const toolCallMessage: ChatMessage = {
   role: 'assistant',

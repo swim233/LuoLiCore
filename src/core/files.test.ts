@@ -27,7 +27,7 @@ const alice = { id: 'u-alice', name: 'Alice' };
 const instructions = '你是测试助手';
 const prompts = testPrompts(instructions);
 
-// 固定时区与时钟：标签里的 time 是 2026-10-30 14:02
+// 固定时区与时钟：标签里的 time 是 2026-10-30 14:02 周五
 let originalTz: string | undefined;
 beforeAll(() => {
   originalTz = process.env.TZ;
@@ -48,7 +48,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const open = '<message from="Alice" uid="u-alice" time="2026-10-30 14:02">';
+const open = '<message from="Alice" uid="u-alice" time="2026-10-30 14:02 周五">';
 
 // 各类型的「图片」：文件头正确，后面的内容随意，模型不解码
 const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));

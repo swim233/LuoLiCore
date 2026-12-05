@@ -72,7 +72,8 @@ export function summaryInstruction(
 
 /**
  * 送模型前的格式化，只改送给模型的副本，存储里的消息不变：
- * 用户消息包成 `<message from="名字" uid="id" time="时间">…</message>`，带图片时图片在标签之间；
+ * 用户消息包成 `<message from="名字" uid="id" time="时间">…</message>`（时间带星期，见 tagTime；发言人
+ * 有用户名时 uid 后面多一个 username），带图片时图片在标签之间；
  * 事件（metadata 有 event 的用户消息）包成 `<event type="task" task="#a3f9c2" time="时间">…</event>`
  * （task 是任务的编号；换成随机编号之前写的事件没有编号，照旧写 `task="t7"`，见 oldTaskRef）；
  * 被中止的助手回复末尾加「（回复被中止）」，出错中断的加「（回复出错中断）」；其他消息原样返回。
@@ -86,7 +87,7 @@ export function formatForModel(message: Message): Message {
 
   // 标签属性，按顺序输出，值为 undefined 的不输出。以后加字段在这里加一项，
   // 并在 prompts/message-format.md 里说明
-  const time = formatTime(message.metadata?.createdAt);
+  const time = tagTime(message.metadata?.createdAt);
   const event = message.metadata?.event;
   const tag = event ? 'event' : 'message';
   const attributes: Record<string, string | undefined> = event
@@ -98,6 +99,7 @@ export function formatForModel(message: Message): Message {
     : {
         from: message.metadata?.author?.name,
         uid: message.metadata?.author?.id,
+        username: message.metadata?.author?.username,
         time,
         ...forwardAttributes(message.metadata?.forward),
         ...replyAttributes(message.metadata?.replyTo),
@@ -134,26 +136,32 @@ export function formatForModel(message: Message): Message {
   };
 }
 
-/** 转发的来源（ADR-0020）：forward_from、forward_type、forward_uid、forward_time，没有转发时一项都没有 */
+/**
+ * 转发的来源（ADR-0020）：forward_from、forward_type、forward_uid、forward_username、forward_time，没有
+ * 转发时一项都没有。forward_time 不带星期
+ */
 function forwardAttributes(forward: ForwardOrigin | undefined): Record<string, string | undefined> {
   if (!forward) return {};
   return {
     forward_from: forward.name,
     forward_type: forward.type,
     forward_uid: forward.uid,
+    forward_username: forward.username,
     forward_time: formatTime(forward.createdAt),
   };
 }
 
 /**
- * 被回复的消息（ADR-0020）：reply_to、reply_uid、reply_time、reply_text、reply_external，不是回复时
- * 一项都没有。被回复的是助手自己的消息时 reply_to 写「你」、不写 reply_uid
+ * 被回复的消息（ADR-0020）：reply_to、reply_uid、reply_username、reply_time、reply_text、reply_external，
+ * 不是回复时一项都没有。被回复的是助手自己的消息时 reply_to 写「你」、不写 reply_uid、reply_username。
+ * reply_time 不带星期
  */
 function replyAttributes(replyTo: ReplyTarget | undefined): Record<string, string | undefined> {
   if (!replyTo) return {};
   return {
     reply_to: replyTo.assistant ? '你' : replyTo.name,
     reply_uid: replyTo.assistant ? undefined : replyTo.uid,
+    reply_username: replyTo.assistant ? undefined : replyTo.username,
     reply_time: formatTime(replyTo.createdAt),
     reply_text: replyTo.text,
     reply_external: replyTo.external ? 'true' : undefined,
@@ -230,6 +238,23 @@ function markEnded(message: Message): Message {
         ? [...message.parts, { type: 'step-start' }, markerPart]
         : [...message.parts, markerPart],
   };
+}
+
+/**
+ * 星期的写法，下标同 Date 的 getDay（0 是周日）。标签的 time 用它；洛璃服务里任务的「下次触发：…（周日）」、
+ * 认她写的星期也用这一份
+ */
+export const weekdayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+/**
+ * 标签（<message>、<event>）的 time：formatTime 的写法后面一个空格加星期（`2026-12-05 14:02 周六`），
+ * 按进程所在时区，星期和日期是同一天；无法解析时不输出。只给这两处的 time 用：forward_time、reply_time、
+ * 清空那一句、记忆的日期、压缩划界线用的时间照旧用 formatTime，不带星期
+ */
+function tagTime(iso: string | undefined): string | undefined {
+  const time = formatTime(iso);
+  if (time === undefined) return undefined;
+  return `${time} ${weekdayNames[new Date(iso!).getDay()]}`;
 }
 
 /** ISO 时间按进程所在时区格式化为 `YYYY-MM-DD HH:mm`；无法解析时不输出 */

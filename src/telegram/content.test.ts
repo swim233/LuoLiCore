@@ -1153,3 +1153,173 @@ describe('代发的群和频道当发言人（sender_chat）', () => {
     expect(input?.author).toEqual({ id: '-100200', name: '洛璃频道' });
   });
 });
+
+describe('用户名（记成带 @ 的）', () => {
+  const date = 1793340000;
+  const iso = new Date(date * 1000).toISOString();
+  const carol: TelegramUser = {
+    id: 33,
+    is_bot: false,
+    first_name: 'Carol',
+    username: 'carol_c',
+  };
+  const botUser: TelegramUser = { id: 999, is_bot: true, first_name: 'Nori', username: 'nori_bot' };
+  const publicChannel: TelegramChat = {
+    id: -100200,
+    type: 'channel',
+    title: '洛璃频道',
+    username: 'luoli_channel',
+  };
+  const publicGroup: TelegramChat = { ...group, username: 'reading_club' };
+  async function input(raws: TelegramRaw | TelegramRaw[]) {
+    return toAppendInput([raws].flat(), { ...downloader().options, bot: { id: '999' } });
+  }
+
+  it('发言人：普通用户取 from.username；代发的群、频道取它们的（公开的才有）；没有的不带', async () => {
+    expect((await input(message({ from: carol, text: '你好' })))?.author).toEqual({
+      id: '33',
+      name: 'Carol',
+      username: '@carol_c',
+    });
+    expect((await input(message({ text: '你好' })))?.author).toEqual({
+      id: '11',
+      name: 'Alice Liddell',
+    });
+    const telegram: TelegramUser = {
+      id: 777000,
+      is_bot: false,
+      first_name: 'Telegram',
+      username: 'telegram',
+    };
+    expect(
+      (await input(message({ from: telegram, sender_chat: publicChannel, text: '帖子' })))?.author,
+    ).toEqual({ id: '-100200', name: '洛璃频道', username: '@luoli_channel' });
+    // 私有的群（没有 username）：不带，也不拿假用户的
+    expect(
+      (await input(message({ from: telegram, sender_chat: group, text: '公告' })))?.author,
+    ).toEqual({ id: '-1001', name: '读书会' });
+    expect(
+      (await input(message({ from: telegram, sender_chat: publicGroup, text: '公告' })))?.author,
+    ).toEqual({ id: '-1001', name: '读书会', username: '@reading_club' });
+  });
+
+  it('读不出、不是字符串、只有空白的当作没有', async () => {
+    for (const username of [42, null, '', '  ', { name: 'x' }]) {
+      expect(
+        (await input(message({ from: { ...carol, username } as never, text: '你好' })))?.author,
+        JSON.stringify(username),
+      ).toEqual({ id: '33', name: 'Carol' });
+    }
+  });
+
+  it('相册取第一条的', async () => {
+    const result = await input([
+      message({ message_id: 81, from: carol, photo: [photo('u1', 8, 8)], caption: '两张' }),
+      message({
+        message_id: 82,
+        from: { ...carol, username: 'other' },
+        photo: [photo('u2', 8, 8)],
+      }),
+    ]);
+    expect(result?.author.username).toBe('@carol_c');
+  });
+
+  it('转发的来源：用户取来源用户的；隐藏身份的没有；群、频道取那个群、频道的', async () => {
+    const forwarded = (origin: unknown) =>
+      input(message({ text: '转发的', forward_origin: origin } as Partial<TelegramRaw>));
+    expect((await forwarded({ type: 'user', date, sender_user: carol }))?.forward).toEqual({
+      name: 'Carol',
+      type: 'user',
+      uid: '33',
+      username: '@carol_c',
+      createdAt: iso,
+    });
+    expect(
+      (await forwarded({ type: 'hidden_user', date, sender_user_name: '神秘人', username: 'x' }))
+        ?.forward,
+    ).toEqual({ name: '神秘人', type: 'user', createdAt: iso });
+    expect((await forwarded({ type: 'chat', date, sender_chat: publicGroup }))?.forward).toEqual({
+      name: '读书会',
+      type: 'group',
+      username: '@reading_club',
+      createdAt: iso,
+    });
+    expect(
+      (await forwarded({ type: 'channel', date, chat: publicChannel, message_id: 5 }))?.forward,
+    ).toEqual({ name: '洛璃频道', type: 'channel', username: '@luoli_channel', createdAt: iso });
+    // 没有用户名的来源：和以前一样
+    expect(
+      (
+        await forwarded({
+          type: 'channel',
+          date,
+          chat: { ...publicChannel, username: undefined },
+          message_id: 5,
+        })
+      )?.forward,
+    ).toEqual({ name: '洛璃频道', type: 'channel', createdAt: iso });
+  });
+
+  it('被回复的人：同一个聊天里照发言人的规矩取；是 bot 自己的消息时不带；别的聊天里照来源的规矩取', async () => {
+    const replying = (replied: Partial<TelegramRaw>) =>
+      input(
+        message({
+          text: '回复',
+          reply_to_message: { message_id: 3, date, chat: group, ...replied } as TelegramRaw,
+        }),
+      );
+    expect((await replying({ from: carol, text: '那条' }))?.replyTo).toEqual({
+      name: 'Carol',
+      uid: '33',
+      username: '@carol_c',
+      createdAt: iso,
+      text: '那条',
+    });
+    expect(
+      (await replying({ from: { ...carol, id: 7 }, sender_chat: publicChannel, text: '帖子' }))
+        ?.replyTo,
+    ).toEqual({
+      name: '洛璃频道',
+      uid: '-100200',
+      username: '@luoli_channel',
+      createdAt: iso,
+      text: '帖子',
+    });
+    expect((await replying({ from: botUser, text: '今晚有雨' }))?.replyTo).toEqual({
+      name: 'Nori',
+      uid: '999',
+      assistant: true,
+      createdAt: iso,
+      text: '今晚有雨',
+    });
+    const external = await input(
+      message({
+        text: '回复',
+        external_reply: {
+          origin: { type: 'user', date, sender_user: carol },
+          chat: { id: -1002, type: 'supergroup', title: '别的群' },
+        },
+        quote: { text: '引用的', position: 0 },
+      } as Partial<TelegramRaw>),
+    );
+    expect(external?.replyTo).toEqual({
+      name: 'Carol',
+      uid: '33',
+      username: '@carol_c',
+      createdAt: iso,
+      text: '引用的',
+      external: true,
+    });
+    const externalBot = await input(
+      message({
+        text: '回复',
+        external_reply: {
+          origin: { type: 'user', date, sender_user: botUser },
+          chat: { id: -1002, type: 'supergroup', title: '别的群' },
+        },
+      } as Partial<TelegramRaw>),
+    );
+    expect(externalBot?.replyTo).not.toHaveProperty('username');
+    expect(externalBot?.replyTo).toMatchObject({ assistant: true });
+  });
+});

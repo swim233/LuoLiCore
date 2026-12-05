@@ -28,8 +28,21 @@ export function displayName(user: Pick<TelegramUser, 'first_name' | 'last_name'>
   return [user.first_name, user.last_name].filter(Boolean).join(' ');
 }
 
-/** 一条消息的发言人：名称和 id（Telegram 的用户 id，或者群、频道的 chat id，写成字符串） */
-export type Speaker = { id: string; name: string };
+/**
+ * 一条消息的发言人：名称和 id（Telegram 的用户 id，或者群、频道的 chat id，写成字符串），有用户名时
+ * 还有带 @ 的用户名（见 usernameOf）
+ */
+export type Speaker = { id: string; name: string; username?: string };
+
+/**
+ * Telegram 的用户名（User、Chat 的 username，不带 @）记成带 @ 的（`@xiaoming`）；不是字符串、只有空白时
+ * 没有。外面来的数据，先看再读
+ */
+export function usernameOf(value: unknown): string | undefined {
+  if (!isRecord(value) || typeof value.username !== 'string') return undefined;
+  const username = value.username.trim();
+  return username ? `@${username}` : undefined;
+}
 
 /**
  * 一条消息的发言人。记录消息、认触发者、指令的执行人、在路上的消息那本账、被回复者都用它，同一个人在各处
@@ -38,23 +51,26 @@ export type Speaker = { id: string; name: string };
  *   名称是它的标题，id 是它的 chat id。这类消息的 from 是 Telegram 给的假用户（「Group」「Telegram」等），
  *   不用它。标题读不出来（缺、只有空白）、没有 id 时照下一条；
  * - 否则是发送者（from）：显示名和用户 id。
+ * 用户名取同一个：代发的是那个群或频道的（公开的才有），否则是发送者的。
  * 都没有时没有。外面来的数据：每一处都先看有没有、是不是想要的样子（被回复的那条消息也走这里）
  */
 export function senderOf(message: unknown): Speaker | undefined {
   if (!isRecord(message)) return undefined;
   const chat = message.sender_chat;
   if (isRecord(chat) && isId(chat.id) && typeof chat.title === 'string' && chat.title.trim()) {
-    return { id: String(chat.id), name: chat.title };
+    return withUsername({ id: String(chat.id), name: chat.title }, usernameOf(chat));
   }
   const from = message.from;
   if (!isRecord(from) || !isId(from.id)) return undefined;
-  return {
-    id: String(from.id),
-    name: displayName({
-      first_name: typeof from.first_name === 'string' ? from.first_name : '',
-      last_name: typeof from.last_name === 'string' ? from.last_name : undefined,
-    }),
-  };
+  const name = displayName({
+    first_name: typeof from.first_name === 'string' ? from.first_name : '',
+    last_name: typeof from.last_name === 'string' ? from.last_name : undefined,
+  });
+  return withUsername({ id: String(from.id), name }, usernameOf(from));
+}
+
+function withUsername(speaker: Speaker, username: string | undefined): Speaker {
+  return username === undefined ? speaker : { ...speaker, username };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
