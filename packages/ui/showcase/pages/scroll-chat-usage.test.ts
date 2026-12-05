@@ -104,17 +104,20 @@ describe('长列表的用法', () => {
 describe('悬停高亮的用法', () => {
   it('列表行用 .ll-row；菜单项自己加 ll-glide-item，选择器跟着换；引入跟着用到的行', () => {
     const row = glideUsage({ rows: 5, kind: 'row' });
-    expect(row).toContain("useGlide('.ll-row')");
+    expect(row).toContain(">('.ll-row')");
     expect(row).toContain('<RowButton');
     const menu = glideUsage({ rows: 5, kind: 'menu' });
-    expect(menu).toContain("'.ll-glide-item'");
+    expect(menu).toContain(">('.ll-glide-item')");
     expect(menu).toContain('<button');
     expect(menu).not.toContain('RowButton');
   });
-  it('只有列表行用到 RowButton，引入里才有它；列表的 ref 写成回调', () => {
+  it('只有列表行用到 RowButton，引入里才有它；泛型写列表元素的类型，列表的 ref 直接传 g.list', () => {
     expect(glidePage.imports({ rows: 5, kind: 'row' })).toContain('RowButton');
     expect(glidePage.imports({ rows: 5, kind: 'menu' })).not.toContain('RowButton');
-    expect(glideUsage({ rows: 5, kind: 'row' })).toContain('g.list.current = el;');
+    const usage = glideUsage({ rows: 5, kind: 'row' });
+    expect(usage).toContain('useGlide<\n  HTMLDivElement\n>');
+    expect(usage).toContain('<div ref={g.list}>');
+    expect(usage).not.toContain('.current');
   });
   it('行数是舞台的事，不进用法；两种都写明形变前调 hideGlides', () => {
     const base: GlideValues = { rows: 5, kind: 'row' };

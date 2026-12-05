@@ -146,17 +146,10 @@ export function ConvList({
 }) {
   const motionOn = useMotionOn();
   const layoutOn = useLayoutAfterMorph(motionOn);
-  const g = useGlide('.conv-item');
+  const g = useGlide<HTMLDivElement>('.conv-item');
   return (
-    <div
-      className="list ll-pane-sc"
-      role="list"
-      aria-label={label}
-      ref={(el) => {
-        g.list.current = el;
-      }}
-    >
-      <i className="ll-glide" ref={(el) => void (g.glide.current = el)} aria-hidden="true" />
+    <div className="list ll-pane-sc" role="list" aria-label={label} ref={g.list}>
+      <i className="ll-glide" ref={g.glide} aria-hidden="true" />
       <AnimatePresence initial={false}>
         {convs.map((c) => (
           <motion.div

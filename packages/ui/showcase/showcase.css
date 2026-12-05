@@ -522,7 +522,7 @@ a:not(.ll-link) {
   background: var(--ll-bg);
   box-shadow: inset 0 0 0 1px var(--ll-line);
 }
-/* 光面的底：库的 .ll-lit 加 LitLayers 加盖在上面的细线（Stage.tsx）。这里是不挪的一档：光的颜色、圆心、大小、亮度在下面，一页里小舞台有十几二十个，光都在挪太吵也费；
+/* 光面的底：库的 .ll-lit 加 LitLayers 加盖在上面的细线（Stage.tsx）。这里是不挪的一档（Stage.tsx 在窗口上写 data-lit-still）：光的颜色、圆心、大小、亮度在下面，一页里小舞台有十几二十个，光都在挪太吵也费；
    舞台自己的外阴影去掉；光、抖动画在内容下面，细线盖在内容上面 */
 .sc-stage.is-lit {
   --ll-lit-hue: #9fb0ff;
@@ -544,9 +544,6 @@ a:not(.ll-link) {
 }
 .sc-stage.is-lit > .ll-lit-line {
   z-index: 2;
-}
-.sc-stage.is-lit .ll-lit-glow > i {
-  animation: none;
 }
 /* 抖动贴图的显示大小：库照屏幕的像素算（256 ÷ devicePixelRatio），展示页顶栏的缩放是 CSS 的 zoom，库不知道，
    这里统一除回去，贴图仍然一个像素对一个屏幕像素、不变粗（大舞台、小舞台、各处的光面窗口、首页都在这一条里） */
@@ -1251,11 +1248,7 @@ a:not(.ll-link) {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   font-size: 14px;
 }
-/* 胶囊的光不挪（面板的 .cap 也是），圆心和大小写在 samples.tsx 的 Capsule 上 */
-.sc-s-minicap .ll-lit-glow > i,
-.sc-s-cap .ll-lit-glow > i {
-  animation: none;
-}
+/* 胶囊的光不挪（面板的 .cap 也是：窗口上写 data-lit-still），圆心和大小写在 samples.tsx 的 Capsule 上 */
 .sc-s-cap-icon {
   width: 30px;
   height: 30px;
@@ -2080,9 +2073,6 @@ a:not(.ll-link) {
   --ll-lit-scale: 0.28;
   padding: 0 18px;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
-}
-.sc-lit-pill .ll-lit-glow > i {
-  animation: none;
 }
 .sc-lit-pill-name {
   font-size: 12.5px;

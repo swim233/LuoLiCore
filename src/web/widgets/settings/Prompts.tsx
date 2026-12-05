@@ -42,15 +42,10 @@ export async function savePrompt(id: string) {
 
 function PromptRows({ list, label }: { list: PromptItem[]; label: string }) {
   const p = usePrompts();
-  const g = useGlide('.ll-row');
+  const g = useGlide<HTMLDivElement>('.ll-row');
   return (
-    <div
-      className="st-card st-list"
-      role="list"
-      aria-label={label}
-      ref={(el) => void (g.list.current = el)}
-    >
-      <i className="ll-glide" ref={(el) => void (g.glide.current = el)} aria-hidden="true" />
+    <div className="st-card st-list" role="list" aria-label={label} ref={g.list}>
+      <i className="ll-glide" ref={g.glide} aria-hidden="true" />
       {list.map((item) => {
         const copy = copyOf(item);
         const draft = item.id in p.drafts && isPromptDraft(item, p.drafts[item.id]!);

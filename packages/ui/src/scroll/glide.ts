@@ -27,7 +27,8 @@ import { toLocalPx, zoomOf } from '../zoom';
      - 用的地方调 hideGlides()（面板：窗口开始形变——缩成胶囊、全屏——时调）：此刻显示着的高亮淡掉，等鼠标再动、行停稳了再出现；
        库不认识外壳，什么时候该淡掉由用的地方说了算。
    - 关掉动画（motionOn() 为假）：不滑，每一行自己淡入淡出（那一行加 .ll-hl，样式在行自己的 ::before、::after 上）。
-   用法：const g = useGlide('.conv-item')；列表元素 ref={g.list}，第一个子元素 <i className="ll-glide" ref={g.glide} />。
+   用法：const g = useGlide<HTMLDivElement>('.conv-item')；列表元素 ref={g.list}，第一个子元素 <i className="ll-glide" ref={g.glide} />。
+   泛型是列表元素的类型（默认 HTMLElement）：列表是 <div> 就写 HTMLDivElement，ref 才能直接放在 <div> 上；<ul>、<ol> 同理。
    行要是库的 .ll-row，或者带 .ll-glide-item（不是 .ll-row 的行，比如菜单里的按钮），关动画时才有那两个伪元素。
    行得是 position: relative、自成一个层叠上下文、自己没有不透明的底（.ll-row 就是这样）。
    列表只看直接子节点的增减（MutationObserver）：行嵌在更里面的容器里时，行的增减不会让高亮淡掉。
@@ -44,8 +45,8 @@ export function hideGlides() {
   for (const hide of [...hiders]) hide();
 }
 
-export function useGlide(itemSel: string) {
-  const list = useRef<HTMLElement | null>(null);
+export function useGlide<T extends HTMLElement = HTMLElement>(itemSel: string) {
+  const list = useRef<T | null>(null);
   const glide = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const l = list.current,

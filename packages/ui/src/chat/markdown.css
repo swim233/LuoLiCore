@@ -122,9 +122,11 @@
       background-color var(--ll-dur-hover),
       color var(--ll-dur-hover);
   }
-  .ll-md-copy:hover {
-    background: var(--ll-ctl-bg);
-    color: var(--ll-fg);
+  @media (hover: hover) {
+    .ll-md-copy:hover {
+      background: var(--ll-ctl-bg);
+      color: var(--ll-fg);
+    }
   }
   .ll-md-copy:focus-visible {
     outline: 2px solid var(--ll-accent);

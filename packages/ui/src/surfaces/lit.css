@@ -16,6 +16,7 @@
    状态（都由用的地方加在 .ll-lit 上，库不管什么时候加）：
    - data-lit-in：入场。光从圆心那个角放大（--ll-lit-grow 倍）、整层亮到上限，细线换成上沿一道亮线加一圈光的颜色。放大 1 秒、变亮 0.5 秒；退场（去掉属性）缩回 1.3 秒、变暗 1 秒。
      窗口上移、外阴影的变化是外壳的事，不在这里；
+   - data-lit-still：不挪。写在 .ll-lit 上，两团光停在起点；入场、亮一下、暗着照旧（小舞台、胶囊这类一页里有很多个、或者尺寸很小的光面用）；
    - data-lit-flash：亮一下。光亮起来、稍微涨开，再落回去（1.6 秒）；@luoli/ui/lit 的 litFlash() 负责加上、放完去掉、重新触发。
    - data-lit-dim：暗着。写在页面根上（也可以只写在某个 .ll-lit 上），整页的光面一起暗下去：光收到平时的 --ll-lit-dim-glow 倍（tokens.css，0.3）、不再挪
      （停在当时的位置，恢复时接着挪），用 --ll-lit-dur-dim（0.9 秒）过渡；入场（data-lit-in）加不加仍由用的地方决定，暗着时不加。
@@ -108,6 +109,10 @@
   }
   :is(:root[data-lit-dim], .ll-lit[data-lit-dim]) .ll-lit-glow > i {
     animation-play-state: paused;
+  }
+  /* 不挪：只关两团光的挪动，不碰光那一层（入场的放大、亮一下的动画都在它上面）；权重比 .ll-lit-o1、.ll-lit-o2 高，不靠写的先后 */
+  .ll-lit[data-lit-still] .ll-lit-glow > i {
+    animation: none;
   }
   /* 一团光：圆心在 (--ll-lit-x, --ll-lit-y)，浓度按 (1 − r²)² 往外落，每 10% 一档：最里 44%，往外 43.1、40.6、36.4、31、24.8、18、11.4、5.7、1.6、0 */
   .ll-lit-glow > i {

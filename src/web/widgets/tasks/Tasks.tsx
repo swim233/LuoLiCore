@@ -86,7 +86,7 @@ function TasksView({ mode, form }: ViewProps) {
   useBusRev([...EVENTS]);
   const now = useClockTick();
   const name = useAssistantName();
-  const g = useGlide('.task-row.is-live');
+  const g = useGlide<HTMLDivElement>('.task-row.is-live');
   const c = useCollapse();
   // 「已结束」展开着：连不上服务又恢复时列表换了提示再换回来，展开的状态留着
   const [endedOpen, setEndedOpen] = useState(false);
@@ -144,13 +144,8 @@ function TasksView({ mode, form }: ViewProps) {
     );
   return (
     <Pane>
-      <div
-        className={'tasks ll-pane-sc' + (full ? ' is-full' : '')}
-        ref={(el) => {
-          g.list.current = el;
-        }}
-      >
-        <i className="ll-glide" ref={(el) => void (g.glide.current = el)} aria-hidden="true" />
+      <div className={'tasks ll-pane-sc' + (full ? ' is-full' : '')} ref={g.list}>
+        <i className="ll-glide" ref={g.glide} aria-hidden="true" />
         <AnimatePresence initial={false}>
           {groups.map((grp) => (
             <motion.section

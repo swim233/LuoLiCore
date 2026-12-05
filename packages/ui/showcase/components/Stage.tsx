@@ -23,6 +23,7 @@ export function Stage({
     <div
       className={`sc-stage is-${kind}${kind === 'lit' ? ' ll-lit' : ''} ${className}`}
       data-stage={kind}
+      data-lit-still={kind === 'lit' ? '' : undefined}
       style={style}
     >
       {kind === 'lit' && <LitLayers />}

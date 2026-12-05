@@ -137,7 +137,7 @@ export function TasksCard({
   const items = useSwap(live, live.kind, fx);
   /* 一叠里在场的那一项用实时的数据，退场的留着它当时的样子 */
   const faceOf = (v: HeroFace, on: boolean): HeroFace => (on ? live : v);
-  const g = useGlide('.task-row.is-live');
+  const g = useGlide<HTMLDivElement>('.task-row.is-live');
   const next = split.next!;
   const ticks = nextAt === null ? { walked: 0, head: null } : ticksOf(nextAt, nowMs);
   const label = nextLabel(next, nowMs, tz);
@@ -186,13 +186,8 @@ export function TasksCard({
         )}
       </div>
       <Pane className="tk-list">
-        <div
-          className="tasks tk-tl ll-pane-sc"
-          ref={(el) => {
-            g.list.current = el;
-          }}
-        >
-          <i className="ll-glide" ref={(el) => void (g.glide.current = el)} aria-hidden="true" />
+        <div className="tasks tk-tl ll-pane-sc" ref={g.list}>
+          <i className="ll-glide" ref={g.glide} aria-hidden="true" />
           <ol className="tk-line">
             <AnimatePresence initial={false}>
               {split.after.map((t) => (

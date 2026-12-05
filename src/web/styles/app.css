@@ -656,10 +656,6 @@ body::before {
     box-shadow var(--ll-dur-hover),
     --ll-lit-hue 0.9s ease;
 }
-.cap .ll-lit-glow > i,
-.ghost-cap .ll-lit-glow > i {
-  animation: none;
-}
 .cap-icon {
   width: 30px;
   height: 30px;

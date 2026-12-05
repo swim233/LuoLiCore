@@ -126,7 +126,7 @@ export function SettingsCard({ handle, form }: { handle: WidgetHandle; form: For
   const now = useMinuteNow();
   const startedAt = useStartedAt();
   const total = useDraftTotal();
-  const glide = useGlide('.ll-row');
+  const glide = useGlide<HTMLDivElement>('.ll-row');
   const unread = unreadText(s.load, down);
   const small = form === 'small';
   const data: CardData | null = unread
@@ -190,17 +190,8 @@ export function SettingsCard({ handle, form }: { handle: WidgetHandle; form: For
                 <b>外观</b>
                 <Appearance compact />
               </section>
-              <div
-                className="st-links"
-                role="list"
-                aria-label="核心服务的设置"
-                ref={(el) => void (glide.list.current = el)}
-              >
-                <i
-                  className="ll-glide"
-                  ref={(el) => void (glide.glide.current = el)}
-                  aria-hidden="true"
-                />
+              <div className="st-links" role="list" aria-label="核心服务的设置" ref={glide.list}>
+                <i className="ll-glide" ref={glide.glide} aria-hidden="true" />
                 {LINKED.map((g) => (
                   <GroupLink key={g.id} id={g.id} name={g.name} data={data} handle={handle} />
                 ))}

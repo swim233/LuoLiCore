@@ -237,6 +237,7 @@ function LitPill() {
       type="button"
       className="ll-lit sc-m-cap sc-lit-pill"
       data-shape="pill"
+      data-lit-still=""
       data-lit-in={hover ? '' : undefined}
       style={css({ '--ll-lit-hue': LIT_SAMPLES[0].hue })}
       onPointerEnter={() => setHover(true)}

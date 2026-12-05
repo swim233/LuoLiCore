@@ -302,11 +302,12 @@ describe('统计格、数字滚动、能量槽', () => {
     );
     expect(out).not.toContain('ll-stat-unit');
   });
-  it('Roll：服务端渲染出 fmt(0)（之后的数字由浏览器里的动画写），可以换 fmt 和类名', () => {
-    expect(html(h(Roll, { value: 5 }))).toBe('<span class="ll-roll">0</span>');
+  it('Roll：挂上的第一帧就是真值（fmt(value)，不是 fmt(0)），可以换 fmt 和类名；先给 0 的挂上时仍是 0', () => {
+    expect(html(h(Roll, { value: 1234 }))).toBe('<span class="ll-roll">1,234</span>');
     expect(
       html(h(Roll, { value: 5, fmt: (n: number) => n.toFixed(1) + '%', className: 'x' })),
-    ).toBe('<span class="ll-roll x">0.0%</span>');
+    ).toBe('<span class="ll-roll x">5.0%</span>');
+    expect(html(h(Roll, { value: 0 }))).toBe('<span class="ll-roll">0</span>');
   });
   it('Meter：role=meter，aria-valuenow 是百分数，宽度是百分数，超出 0–1 的截断，不是数的当 0', () => {
     const out = html(h(Meter, { value: 0.256, label: '缓存命中率' }));

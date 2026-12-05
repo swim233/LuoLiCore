@@ -177,6 +177,21 @@ describe('createRoll', () => {
     expect(node.attrs.has('data-rolling')).toBe(false);
   });
 
+  it('先挂上 0、之后再给真值：从 0 滚上来（面板里今日概况的用法）', () => {
+    const node = countingNode();
+    const roll = createRoll(node);
+    roll.setFormat(thousands);
+    roll.show(0);
+    expect(node.textContent).toBe('0');
+    roll.to(1280, true);
+    vi.advanceTimersByTime(ROLL_MS / 3);
+    const mid = Number(node.textContent!.replace(/,/g, ''));
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(1280);
+    vi.advanceTimersByTime(ROLL_MS);
+    expect(node.textContent).toBe('1,280');
+  });
+
   it('关动画、或值没变：直接到位，不滚', () => {
     const node = countingNode();
     const roll = createRoll(node);

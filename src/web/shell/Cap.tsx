@@ -40,6 +40,7 @@ export const Cap = memo(function Cap({ id, island = false }: { id: string; islan
       }}
       className={'cap ll-lit' + (id === 'now' ? ' cap-now' : '') + (calling ? ' is-calling' : '')}
       data-shape="pill"
+      data-lit-still=""
       style={{ '--ll-lit-hue': hueOf(def) } as CSSProperties}
       type="button"
       title="单击展开"

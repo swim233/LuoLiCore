@@ -33,6 +33,7 @@ function Capsule({
       className={className}
       style={style}
       data-shape="pill"
+      data-lit-still=""
     >
       {children}
     </LitWin>

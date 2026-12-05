@@ -14,7 +14,8 @@ import { zoomOf } from '../zoom';
    模态的浮层（对话框）锁的是 body 的 overflow-y：html 是 visible 时视口的 overflow 取 body 的，这两种都看）。
    - 输入框一类（textarea、input、select）自己能滚的，整个交给浏览器；
    - 带 data-native-wheel 的元素里面不接管（待发图片那一排自己把竖滚轮变成横着走）；
-   - 横着滚的（代码块、表格、切换条）overflow-y 不是 auto，找不到它，滚的就是外面那个竖向的；
+   - 横着滚的（代码块、表格、切换条）：overflow-x 是 auto 时，没写的 overflow-y 算出来也是 auto，所以它们过得了「是不是滚动区」这一关；
+     靠「内容竖向没有超出 1 像素」才被跳过，滚的就是外面那个竖向的（它们自己设了 contain / none 时例外，见下一条）；
    - 滚到头以后接着滚谁，和浏览器一样：滚动区设了 overscroll-behavior: contain / none（部件的内容区、选会话的菜单）就停在这里，
      没设的（思考内容框）接着滚外面一层；设了 contain / none 的滚动区哪怕内容放得下、没有可滚的，也停在这里（浏览器也是这样，不带着外面走）；
    - 连着滚的一串滚轮事件锁在同一个滚动区（LATCH_MS 内没有新的滚轮事件才重新找）：滚到头的那一瞬间不会突然换成滚外层，

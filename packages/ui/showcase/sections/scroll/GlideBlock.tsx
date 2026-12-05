@@ -16,22 +16,10 @@ const ROWS: [string, string][] = [
 const MENU = ['星空观测站', '周末打球', '读书会', '＋ 新对话'];
 
 function Rows() {
-  const g = useGlide('.ll-row');
+  const g = useGlide<HTMLDivElement>('.ll-row');
   return (
-    <div
-      className="sc-scr-rows"
-      data-demo="glide-rows"
-      ref={(el) => {
-        g.list.current = el;
-      }}
-    >
-      <i
-        className="ll-glide"
-        ref={(el) => {
-          g.glide.current = el;
-        }}
-        aria-hidden="true"
-      />
+    <div className="sc-scr-rows" data-demo="glide-rows" ref={g.list}>
+      <i className="ll-glide" ref={g.glide} aria-hidden="true" />
       {ROWS.map(([title, sub]) => (
         <RowButton key={title} title={title} sub={sub} />
       ))}
@@ -40,23 +28,10 @@ function Rows() {
 }
 
 function Menu() {
-  const g = useGlide('.sc-scr-menu > button');
+  const g = useGlide<HTMLDivElement>('.sc-scr-menu > button');
   return (
-    <div
-      className="sc-scr-menu"
-      role="menu"
-      data-demo="glide-menu"
-      ref={(el) => {
-        g.list.current = el;
-      }}
-    >
-      <i
-        className="ll-glide"
-        ref={(el) => {
-          g.glide.current = el;
-        }}
-        aria-hidden="true"
-      />
+    <div className="sc-scr-menu" role="menu" data-demo="glide-menu" ref={g.list}>
+      <i className="ll-glide" ref={g.glide} aria-hidden="true" />
       {MENU.map((t) => (
         <button key={t} type="button" role="menuitem" className="ll-glide-item">
           {t}

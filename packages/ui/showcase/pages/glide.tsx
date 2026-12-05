@@ -33,19 +33,15 @@ const ROWS: readonly (readonly [string, string])[] = [
 ];
 const MENU = ['星空观测站', '周末打球', '读书会', '推荐几部科幻小说', '＋ 新对话'];
 
-/** 用法的几行：行是库的列表行时选择器是 .ll-row；菜单里的按钮自己加 ll-glide-item。列表的 ref 写成回调（div 的 ref 收不了 RefObject<HTMLElement>），和面板里一样 */
+/** 用法的几行：行是库的列表行时选择器是 .ll-row；菜单里的按钮自己加 ll-glide-item。泛型写列表元素的类型，ref 直接放在 div 上（一行放不下预览右边那一栏，泛型拆开写） */
 export function glideUsage(v: GlideValues): string {
   const menu = v.kind === 'menu';
   return [
-    ...(menu
-      ? ['const g = useGlide(', "  '.ll-glide-item',", ');']
-      : ["const g = useGlide('.ll-row');"]),
+    'const g = useGlide<',
+    '  HTMLDivElement',
+    menu ? ">('.ll-glide-item');" : ">('.ll-row');",
     '',
-    '<div',
-    '  ref={(el) => {',
-    '    g.list.current = el;',
-    '  }}',
-    '>',
+    '<div ref={g.list}>',
     '  <i',
     '    className="ll-glide"',
     '    ref={g.glide}',
@@ -62,23 +58,15 @@ export function glideUsage(v: GlideValues): string {
 
 /** 列表：每一种行各挂一份（行的样子换了，useGlide 的选择器也换，所以按行的样子重新挂） */
 function GlideList({ n, menu }: { n: number; menu: boolean }) {
-  const g = useGlide(menu ? '.ll-glide-item' : '.ll-row');
+  const g = useGlide<HTMLDivElement>(menu ? '.ll-glide-item' : '.ll-row');
   return (
     <div
       className={menu ? 'sc-scr-menu' : 'sc-scr-rows'}
       role={menu ? 'menu' : undefined}
       data-demo="glide-list"
-      ref={(el) => {
-        g.list.current = el;
-      }}
+      ref={g.list}
     >
-      <i
-        className="ll-glide"
-        ref={(el) => {
-          g.glide.current = el;
-        }}
-        aria-hidden="true"
-      />
+      <i className="ll-glide" ref={g.glide} aria-hidden="true" />
       {menu
         ? MENU.slice(0, n).map((t, i) => (
             <button key={t} type="button" role="menuitem" className="ll-glide-item" data-i={i + 1}>
@@ -132,7 +120,7 @@ export const glidePage = definePage({
     named(
       'useGlide()',
       propsTable<ReturnType<typeof useGlide>>([
-        { name: 'list', type: 'RefObject<HTMLElement | null>' },
+        { name: 'list', type: 'RefObject<T | null>' },
         { name: 'glide', type: 'RefObject<HTMLElement | null>' },
       ]),
     ),
