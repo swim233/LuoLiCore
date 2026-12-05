@@ -24,7 +24,7 @@ import { mockTitleOf } from './tool-titles';
      流里先有 data-conversation，生成中再发的排队（data-queued）、当前回复结束后补一次回复、补回复的流交给最后一个排队的请求；
    - 回复的流和「此刻」的实时事件（mockLive）一起发，序号、思考秒数、工具摘要与耗时都照服务的做法；
    - 中止：断开请求就是中止；POST abort 同时取消排队的补回复；重试只在最后一条是出错的回复时可以；
-   - 不调用任何模型。回复的内容按消息里的字眼挑：网址、「图」、「查/搜/星座/天气」调一次 fetch；「出错」「报错」输出到第 14 个字时出错；
+   - 不调用任何模型。回复的内容按消息里的字眼挑：网址、「图」、「查/搜/星座/天气」调一次 fetch；「出错」「报错」输出到第 14 个字时出错（原因是「请求失败（429）」），「超时」同样出错、原因是一句长话；
      「重试」先失败一次再成功；「慢」说很久（试排队、中止用）；带图就说收到几张图。 */
 
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -59,6 +59,8 @@ interface Script {
   };
   text: string;
   failAt?: number;
+  /** 出错时服务说的那一句；不写是「请求失败（429）」 */
+  failText?: string;
   retry?: boolean;
   /** 消息里写「快速」：回复来得很快（看逐字落下） */
   fast?: boolean;
@@ -86,6 +88,11 @@ function scriptOf(text: string, nImg: number): Script {
   const base: Script = { think, text: REPLIES[chatN % REPLIES.length] };
   if (/重试/.test(text)) base.retry = true;
   if (/出错|报错/.test(text)) base.failAt = 14;
+  /* 消息里写「超时」：出错，原因是一句不认得状态码的长话（看气泡里放不下截成一行） */
+  if (/超时/.test(text)) {
+    base.failAt = 14;
+    base.failText = '等待模型输出超时：超过 60 秒没有收到第一段输出，已重试 2 次，仍然没有成功';
+  }
   if (/慢/.test(text)) base.text = REPLIES.join('').repeat(2);
   /* 消息里写「写法」：回复里带各种 Markdown，看逐字结束后换成 Markdown 排版 */
   if (/写法|markdown/i.test(text)) base.text = MD_REPLY;
@@ -298,7 +305,7 @@ async function runReply(convId: string, sink: Sink, again = false, tasks?: LiveT
       how === 'completed'
         ? { usage }
         : how === 'failed'
-          ? { error: error ?? '请求失败（429）', statusCode: 429 }
+          ? { error: error ?? '请求失败（429）', ...(error ? {} : { statusCode: 429 }) }
           : {},
     );
     sink.close();
@@ -450,8 +457,8 @@ async function runReply(convId: string, sink: Sink, again = false, tasks?: LiveT
   let k = 0;
   while (i < tcs.length) {
     if (sc.failAt !== undefined && i >= sc.failAt) {
-      w({ type: 'error', errorText: '请求失败（429）' });
-      return end('failed');
+      w({ type: 'error', errorText: sc.failText ?? '请求失败（429）' });
+      return end('failed', sc.failText);
     }
     /* 快速：每 30 毫秒 6～8 个字，第 12 批一次来 100 个字 */
     const n = sc.fast ? (k === 12 ? 100 : randi(6, 8)) : randi(1, 3);

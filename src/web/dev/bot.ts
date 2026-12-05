@@ -370,6 +370,7 @@ async function replyFlow(convId: string, script: Script, merged = false) {
   const row =
     server.has(convId) && !script.discard
       ? server.addMsg(convId, {
+          id: st.replyId,
           role: 'assistant',
           parts: [...st.parts, { type: 'text', text: st.text }],
           images: st.images,
@@ -418,6 +419,7 @@ function failFlow(convId: string, st: RunState, script: Script, attempts: number
     if (st.text) parts.push({ type: 'text', text: st.text });
     if (parts.length)
       row = server.addMsg(convId, {
+        id: st.replyId,
         role: 'assistant',
         parts,
         images: st.images,

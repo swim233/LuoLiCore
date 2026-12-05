@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react';
 import { bus } from './bus';
-import type { BusEventName } from './bus';
 import type { DotTone } from '@luoli/ui/controls';
 import { fmtTime } from '@luoli/ui/util';
 import { db } from './db';
@@ -184,13 +183,3 @@ export function lastOnlineText(): string {
 /* React：订阅汇总后的状态（快照在 emit 时才重算，引用稳定） */
 export const subscribeStatus = (fn: () => void) => bus.on('status', fn);
 export const useStatus = () => useSyncExternalStore(subscribeStatus, () => status.snapshot());
-/* 订阅某个总线事件时，按事件序号触发重渲染（thumb 之类由数据算出的文字用） */
-export function useBusTick(types: BusEventName[]) {
-  return useSyncExternalStore(
-    (fn) => {
-      const offs = types.map((t) => bus.on(t, fn));
-      return () => offs.forEach((f) => f());
-    },
-    () => db.rev,
-  );
-}

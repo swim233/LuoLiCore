@@ -7,6 +7,7 @@ import { popHandle, ui } from '../state/ui';
 import { realignSky } from '../components/bubble-sky';
 import { markBusy } from './morph';
 import { faces } from './faces';
+import { restoreScrolls, scrollsOf } from './faceUtil';
 import { chooseOrder, flowWrap, packDense } from './dragLayout';
 import type { Pt, Size } from './dragLayout';
 
@@ -179,6 +180,8 @@ export function dragStart(
     const r = src!.getBoundingClientRect();
     offX = sx - r.left;
     offY = sy - r.top;
+    // 里面滚过的（对话、会话的时间线、列表）：复制之前记下，挂到页面上以后设回去
+    const scrolls = scrollsOf(src!);
     clone = src!.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
     clone.classList.remove('is-active', 'is-float', 'is-island');
@@ -191,6 +194,7 @@ export function dragStart(
     clone.querySelectorAll('[data-away]').forEach((n) => n.removeAttribute('data-away'));
     clone.style.cssText = `left:0;top:0;width:${r.width}px;height:${r.height}px;transform:translate(${r.left}px,${r.top}px)`;
     document.body.append(clone);
+    restoreScrolls(clone, scrolls);
     realignSky(clone);
     if (kind !== 'tray') src!.setAttribute('data-dragging', '');
   }

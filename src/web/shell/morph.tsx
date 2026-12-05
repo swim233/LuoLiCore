@@ -139,7 +139,6 @@ export const capLay = (el: HTMLElement, rect: Rect, role: 'in' | 'out') =>
       : { win: [0.4, 0.84], blur: 6, maxS: CAP_MAX },
   );
 
-export const dirOf = (m: MorphRec) => m.dir;
 /* 还有动画在走吗：形变、桌面卡片让位的 layout 动画（relayout 里记下它会走到什么时候）、拖动副本飞回。
    「动画」开关在这时候拨，新设置要等它们都走完才生效：否则 html 上的 .still（所有过渡变成 .12 秒）会立刻套在逐帧写的小件上，速度突变，拨回来又跳一次 */
 let busyUntil = 0;
@@ -151,9 +150,6 @@ export const busyLeft = () => Math.max(0, busyUntil - performance.now());
 export const motionBusy = () =>
   morphStore.get().list.some((m) => !m.dead) || performance.now() < busyUntil;
 const active = () => morphStore.get().list;
-export function findMorph(pred: (m: MorphRec) => boolean) {
-  return active().find((m) => !m.dead && pred(m));
-}
 
 /* 外框在两端矩形之间走到哪了：用四条边的位置反推（外框动画对每条边都是同一条缓动，所以每条边的进度都一样） */
 function progressOf(m: MorphRec, R: DOMRect) {
@@ -525,10 +521,6 @@ export function finishMorph(m: MorphRec, dir: 0 | 1 = m.dir) {
   });
   m.extras.forEach((e) => e.remove());
   runWaiters();
-}
-/* 立刻收尾到现在要去的那一端（别的操作要接着走，来不及等） */
-export function settleAll() {
-  for (const m of [...active()]) finishMorph(m, m.dir);
 }
 
 /* 外框：两个并列的 layout 元素（不是父子）：外面一个是边线色，里面一个缩进 1px 是底色。

@@ -230,6 +230,20 @@
   .ll-mark[data-err] {
     color: var(--ll-danger);
   }
+  /* 出错标记下面的原因：一行小字，放不下截断（悬停看全）。和引用行一样不决定气泡的宽度（contain: inline-size），所以带原因的气泡给一个最小宽度 */
+  .ll-bubble[data-why] {
+    min-width: 13em; /* 气泡自己的尺寸，同带引用行的气泡 */
+  }
+  .ll-mark-why {
+    display: block;
+    margin-top: var(--ll-space-2);
+    contain: inline-size;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ll-text-xs);
+    color: var(--ll-fg-dim);
+  }
 
   /* 思考、工具调用：折叠（库的 Fold，展开收起时气泡外框每帧跟着内容变）。思考是一颗强调色的小胶囊（「思考了 3 秒」），工具是一行等宽字（「◇ fetch · 网址 ✓ 0.6s」） */
   .ll-cfold {

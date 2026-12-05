@@ -12,6 +12,8 @@ import { Button, Chevron, Empty, IconButton, Notice } from '@luoli/ui/controls';
 import { IconChevronLeft } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@luoli/ui/overlay';
+import { isFresh, openFresh } from '../../lib/fresh';
+import type { Fresh } from '../../lib/fresh';
 import { fmtDay, fmtShort } from '../../lib/util';
 import { bus } from '../../model/bus';
 import { partsOfChat, partsOfRow } from '../../model/bubble';
@@ -41,6 +43,7 @@ import {
 } from './chatCore';
 import type { Req } from './chatCore';
 import { chatCur, chatState, newWebConv, switchTo, webConvs } from './chatState';
+import { placeSlots } from './place';
 import { ChatSmall } from './ChatSmall';
 import { Composer, ReplyingBar } from './ChatComposer';
 import type { ViewProps, WidgetDef } from '../types';
@@ -146,6 +149,12 @@ const ReplyBubble = memo(function ReplyBubble({
   const meta = row?.message.metadata;
   const aborted = row ? !!meta?.aborted : req?.how === 'abort';
   const failed = row ? !!meta?.failed : req?.how === 'error';
+  // 出错的原因：服务推来的「回复结束」里带的那一句（replyInfo 按会话记最近一次，刷新以后没有）
+  const failReason = failed
+    ? row
+      ? replyInfo.failureOfRow(convId, row.id)
+      : replyInfo.failureOfReq(convId, req?.replyId)
+    : undefined;
   const at = row ? Date.parse(row.createdAt) : (req?.startedAt ?? 0);
   return (
     <MsgBubble
@@ -166,6 +175,7 @@ const ReplyBubble = memo(function ReplyBubble({
       }
       aborted={aborted}
       failed={failed}
+      failReason={failReason}
       abortMark="（已中止）"
       isNew={isNew}
       below={retry ? <RetryBar convId={convId} lastSeq={row?.seq ?? 0} /> : undefined}
@@ -263,12 +273,8 @@ function ChatLog({ convId }: { convId: string }) {
     if (conv && phase === 'ready') getSource().openConversation(convId);
   }, [convId, !!conv, phase, hasInfo]);
   const resetKey = info ? `${convId}:${info.token}` : null;
-  /* 新来的气泡淡入；打开时已有的、往上翻取回的更早的消息不放 */
-  const seen = useRef<{ key: string | null; ids: Set<string>; minSeq: number }>({
-    key: null,
-    ids: new Set(),
-    minSeq: 0,
-  });
+  /* 新来的气泡淡入（动画放完之前重渲染也算刚出现，见 lib/fresh.ts）；打开时已有的、往上翻取回的更早的消息不放 */
+  const seen = useRef<Fresh>(openFresh(null, [], 0));
   /* 滚动位置（VirtualLog 报告）：快到顶就取更早的 */
   const scroll = useRef<ScrollState>({ atBottom: false, nearTop: false });
   const lastReset = useRef<string | null>(null);
@@ -318,36 +324,33 @@ function ChatLog({ convId }: { convId: string }) {
 
   const rows = db.msgs(convId);
   if (seen.current.key !== resetKey)
-    seen.current = {
-      key: resetKey,
-      ids: new Set(rows.map((r) => r.id)),
-      minSeq: rows[0]?.seq ?? 0,
-    };
+    seen.current = openFresh(
+      resetKey,
+      rows.map((r) => r.id),
+      rows[0]?.seq ?? 0,
+    );
+  const now = Date.now();
   const flights = flightsOf(convId);
   const queuedFrom = replyInfo.queuedFrom(convId);
   const busy = isBusy(convId);
-  // 还没写进历史的回复，放在第一条排队的消息前面（回复开始之后写入的消息排在它后面），没有排队的就放最后
+  // 还没写进历史的回复：进行中的放在第一条排队的消息前面（回复开始之后写入的消息排在它后面），没有排队的就放最后；
+  // 已经收尾的（还在思考就被中止的回复不写进历史）留在触发它的那条消息后面，之后发的消息排在它后面（见 place.ts）
   const written = new Set(rows.map((r) => r.id));
   const inflight = flights.filter((f) => !written.has(flightKey(f)));
   const flightOf = new Map(flights.map((f) => [flightKey(f), f]));
   type Entry = { key: string; row?: MsgRow; req?: Req; typing?: boolean };
-  const entries: Entry[] = [];
-  let placed = false;
   // 这个标签页发的请求在等回复，可它的内容还没有（刚发出还没有第一段）：先显示「正在回复」，位置和有内容时一样。
   // 回复已经写进历史、请求的流还没收尾的那一小段不画（历史里已经有这条回复了，画出来会闪一下，时间线跟着跳）；
-  // 别的标签页发的、任务到点触发的（这个标签页没有请求）不画，输入框上方有「正在回复」那一行（ReplyingBar）
-  const typing = awaitingReply(convId, written) && !inflight.length;
-  const placeInflight = () => {
-    placed = true;
-    for (const f of inflight) entries.push({ key: flightKey(f), req: f });
-    if (typing) entries.push({ key: 'typing', typing: true });
-  };
-  for (const row of rows) {
-    if (!placed && (inflight.length || typing) && queuedFrom !== undefined && row.seq >= queuedFrom)
-      placeInflight();
-    entries.push({ key: row.id, row, req: flightOf.get(row.id) });
-  }
-  if (!placed) placeInflight();
+  // 别的标签页发的、任务到点触发的（这个标签页没有请求）不画，输入框上方有「正在回复」那一行（ReplyingBar）。
+  // 留在原处的、已经中止的回复不算（它不是在等的那个）
+  const typing = awaitingReply(convId, written) && !inflight.some((f) => !f.finished);
+  const entries: Entry[] = placeSlots(rows, inflight, typing, queuedFrom).map((s) =>
+    s.kind === 'row'
+      ? { key: s.row.id, row: s.row, req: flightOf.get(s.row.id) }
+      : s.kind === 'flight'
+        ? { key: flightKey(s.flight), req: s.flight }
+        : { key: 'typing', typing: true },
+  );
   // 「重试」：最后一条是出错的回复，没有在生成，服务也没拒绝过
   const lastE = entries.at(-1);
   const lastFailed = lastE
@@ -365,8 +368,7 @@ function ChatLog({ convId }: { convId: string }) {
       items.push({ key: e.key, node: <TypingView side="start" /> });
       return;
     }
-    const isNew = !seen.current.ids.has(e.key) && (e.row ? e.row.seq > seen.current.minSeq : true);
-    seen.current.ids.add(e.key);
+    const isNew = isFresh(seen.current, e.key, e.row ? e.row.seq > seen.current.minSeq : true, now);
     const row = e.row;
     const retry = canRetry && i === entries.length - 1;
     // 事件（任务到点）：居中的一行灰字，不是自己发的消息，不带「排队中」

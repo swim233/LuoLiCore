@@ -29,7 +29,6 @@ export type {
 };
 export type MessageEvent = ServerMessageEvent;
 export type ConvKind = ConversationKind;
-export type Platform = string;
 
 /** 会话：服务给的一行，标题一定有（CLI 会话服务没有标题，按种类给个说法） */
 export type Conversation = Omit<ConversationRow, 'title'> & { title: string };

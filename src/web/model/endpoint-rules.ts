@@ -10,8 +10,6 @@ export const MODEL = 'LUOLI_MODEL';
 /** 三项，照界面上的次序 */
 export const ENDPOINT = [BASE_URL, API_KEY, MODEL] as const;
 export type EndpointName = (typeof ENDPOINT)[number];
-export const isEndpointName = (name: string): name is EndpointName =>
-  (ENDPOINT as readonly string[]).includes(name);
 
 /**
  * 三项里改过、还没应用的：地址和模型是输入框里此刻的字；API key 是粘贴的新值，null 是「应用后清除」。

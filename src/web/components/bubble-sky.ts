@@ -188,21 +188,9 @@ export function attachBubbleSky(leaf: HTMLElement): () => void {
   };
 }
 
-/** 现在挂着多少层、有没有在跑（诊断用：切到「实时模糊」以后应当全是 0 / false） */
-export function skyStats() {
-  return {
-    skies: skies.size,
-    observed: observed.size,
-    listening,
-    ro: !!ro,
-    raf: !!raf,
-    probe: !!probe,
-  };
-}
-
 /** 复制出来的一份窗口（形变用的副本、整理时跟着指针走的副本）挂到页面上以后：里面的星空按它自己的样子重新对一次。
-    副本里的位移是从真窗口抄来的，但真窗口里滚在可视范围外面的那些条目没有更新过，副本的滚动位置也可能和真窗口不一样（拖动的副本没有带滚动位置），
-    所以挂上以后都再量一遍。副本是静态的，量一次就够 */
+    副本里的位移是从真窗口抄来的，但真窗口里滚在可视范围外面的那些条目没有更新过，副本的滚动位置是挂上以后才设回去的（形变、拖动的副本都一样），
+    所以挂上、设好滚动位置以后都再量一遍。副本是静态的，量一次就够 */
 export function realignSky(root: HTMLElement) {
   const cards = new Map<HTMLElement, CardInfo>();
   for (const leaf of root.querySelectorAll<HTMLElement>('.bubble-sky')) {

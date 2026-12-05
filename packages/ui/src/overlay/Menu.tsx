@@ -45,7 +45,7 @@ import type { DropdownKind, DropdownSize } from './grow';
      布局变了浏览器补发的不算）或按下就是 pointer。keyboard 时滑动的那块和关动画时那一项的淡入都立刻藏起来（不淡出）、data-highlighted 才画框；
      pointer 时 data-highlighted 不画（Base UI 跟着鼠标移走的高亮只是为了让键盘接得上）。刚打开时是 keyboard：键盘打开时第一项马上有框，
      鼠标打开时本来就没有高亮的项。
-   - useGlide 只在挂载时接一次，菜单的内容打开时才挂上：所以 useGlide 放在 Positioner 里面的 MenuPopup 里，和 Popup 同一刻挂上。
+   - useGlide 在列表元素出现时接上、卸掉时收拾：菜单的内容打开时才挂上，所以 useGlide 放在 Positioner 里面的 MenuPopup 里，和 Popup 同一刻挂上。
    样子见 menu.css、grow.css。入口加载时不碰 DOM。 */
 export function Menu<Payload = unknown>({
   open,

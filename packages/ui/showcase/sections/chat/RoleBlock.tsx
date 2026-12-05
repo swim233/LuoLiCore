@@ -8,7 +8,8 @@ import { Group } from '../controls/shared';
 /* 「角色和靠哪边」一块：角色（别人、自己、助手）决定底色和名字的颜色，靠哪边（start、end）决定靠左靠右和哪个下角收尖，两样互不相干。
    外面的容器须是纵向的 flex（气泡的外框靠 align-self 靠边）；气泡默认实时模糊，后面要有画面才看得出毛玻璃（bubble.css 开头的注释）；
    「新增消息」放出现动画（isNew）。
-   引用行（quotes）：转发自哪里、回复了哪一条，在气泡里最上面。库只画写好的字，这里的字是演示用的 */
+   引用行（quotes）：转发自哪里、回复了哪一条，在气泡里最上面。库只画写好的字，这里的字是演示用的；
+   结束的方式：中止、出错；出错的回复可以多一行原因（failReason，用的项目写好的一句话，库不认识错误从哪来） */
 const ROLES: readonly (readonly [ChatRole, string, string])[] = [
   ['other', '别人', '星河'],
   ['self', '自己', '月亮不睡'],
@@ -96,6 +97,22 @@ const QUOTE_ITEMS: [string, Partial<ChatBubbleProps> & { text: string }][] = [
   ],
 ];
 
+/* 结束的方式：气泡的标记、出错的原因（failReason）：没有原因、有原因、原因很长（放不下截成一行，悬停看全）、没有正文只有原因 */
+const ENDED_ITEMS: [string, Partial<ChatBubbleProps> & { text?: string }][] = [
+  ['已中止', { aborted: true, text: '好的，周六上午去植物园，下午' }],
+  ['出错，没有原因', { failed: true, text: '我看看哦，周六上午' }],
+  ['出错，带原因', { failed: true, failReason: '请求失败（429）', text: '我看看哦，周六上午' }],
+  [
+    '出错，原因很长',
+    {
+      failed: true,
+      failReason: '等待模型输出超时：超过 60 秒没有收到第一段输出，已重试 2 次，仍然没有成功',
+      text: '好的',
+    },
+  ],
+  ['出错，没有正文', { failed: true, failReason: '请求失败（400）' }],
+];
+
 export function RoleBlock() {
   // 「再来一条」：新出现的消息放出现动画（淡入在气泡自己身上，外框只做位移）
   const [added, setAdded] = useState<number[]>([]);
@@ -146,6 +163,27 @@ export function RoleBlock() {
                     colorKey="u-1001"
                     label="11:20"
                     parts={[{ kind: 'text', text }]}
+                    abortMark="（已中止）"
+                    isNew={false}
+                    {...p}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Stage>
+        <Stage kind="lit">
+          <div className="sc-chat-list" data-demo="chat-ended">
+            {ENDED_ITEMS.map(([title, { text, ...p }]) => (
+              <div className="sc-chat-item" key={title}>
+                <div className="sc-chat-cap">{title}</div>
+                <div className="sc-chat-col">
+                  <ChatBubble
+                    role="assistant"
+                    side="start"
+                    name="洛璃"
+                    label="11:20"
+                    parts={text ? [{ kind: 'text', text }] : []}
                     abortMark="（已中止）"
                     isNew={false}
                     {...p}

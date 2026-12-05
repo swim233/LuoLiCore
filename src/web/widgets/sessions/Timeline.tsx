@@ -9,6 +9,8 @@ import { EventLine } from '../../components/EventLine';
 import { Button, Chevron, Empty, Notice } from '@luoli/ui/controls';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
+import { isFresh, openFresh } from '../../lib/fresh';
+import type { Fresh } from '../../lib/fresh';
 import { fmtDay } from '../../lib/util';
 import { useBusRev } from '../../model/rev';
 import { db } from '../../model/db';
@@ -17,6 +19,7 @@ import { link, useLinkPhase } from '../../model/link';
 import { partsOfRow } from '../../model/bubble';
 import { authorOf } from '../../model/parts';
 import { quotesOf } from '../../model/quote';
+import { replyInfo } from '../../model/replyInfo';
 import { getSource } from '../../model/source';
 import { status } from '../../model/status';
 import type { MsgRow, Segment } from '../../model/types';
@@ -94,11 +97,14 @@ export const MsgView = memo(function MsgView({
   convId,
   web,
   isNew,
+  failReason,
 }: {
   row: MsgRow;
   convId: string;
   web: boolean;
   isNew: boolean;
+  /** 出错的回复的原因（服务推来的那一句，replyInfo 记着；由上一层算好传进来，memo 才跟着它变） */
+  failReason?: string;
 }) {
   const luoli = useAssistantName();
   const conv = db.conv(convId);
@@ -124,6 +130,7 @@ export const MsgView = memo(function MsgView({
       quotes={quotes}
       aborted={meta?.aborted}
       failed={meta?.failed}
+      failReason={failReason}
       abortMark={web ? '（已中止）' : '（回复被中止）'}
       isNew={isNew}
     />
@@ -171,6 +178,7 @@ export function Timeline({ convId, web = false }: { convId: string | null; web?:
     'conv:messages',
     'conv:update',
     'conv:remove',
+    'reply:start',
     'reply:end',
     'reply:abort',
     'reply:error',
@@ -217,12 +225,8 @@ export function Timeline({ convId, web = false }: { convId: string | null; web?:
     }
   }
   const resetKey = convId && info ? `${convId}:${info.token}` : null;
-  /* 新来的气泡淡入；打开时已有的、往上翻取回的更早的消息不放 */
-  const seen = useRef<{ key: string | null; ids: Set<string>; minSeq: number }>({
-    key: null,
-    ids: new Set(),
-    minSeq: 0,
-  });
+  /* 新来的气泡淡入（动画放完之前重渲染也算刚出现，见 lib/fresh.ts）；打开时已有的、往上翻取回的更早的消息不放 */
+  const seen = useRef<Fresh>(openFresh(null, [], 0));
   /* 滚动位置（VirtualLog 报告）：在最底下就标已读，快到顶就取更早的 */
   const scroll = useRef<ScrollState>({ atBottom: false, nearTop: false });
   const lastReset = useRef<string | null>(null);
@@ -284,20 +288,23 @@ export function Timeline({ convId, web = false }: { convId: string | null; web?:
   const dividerSeq =
     o?.hadUnread && covered ? (rows.find((r) => r.seq > o.readSeq)?.seq ?? null) : null;
   const raw = entriesOf(convId, web, dividerSeq);
-  if (seen.current.key !== resetKey) {
-    seen.current = {
-      key: resetKey,
-      ids: new Set(rows.map((r) => r.id)),
-      minSeq: rows[0]?.seq ?? 0,
-    };
-  }
+  if (seen.current.key !== resetKey)
+    seen.current = openFresh(
+      resetKey,
+      rows.map((r) => r.id),
+      rows[0]?.seq ?? 0,
+    );
+  const now = Date.now();
   const items = raw.map((e): LogItem => {
     if (!('row' in e)) return e;
-    const isNew = !seen.current.ids.has(e.key) && e.row.seq > seen.current.minSeq;
-    seen.current.ids.add(e.key);
+    const isNew = isFresh(seen.current, e.key, e.row.seq > seen.current.minSeq, now);
+    const failReason =
+      e.row.role === 'assistant' && e.row.message.metadata?.failed
+        ? replyInfo.failureOfRow(convId, e.row.id)
+        : undefined;
     return {
       key: e.key,
-      node: <MsgView row={e.row} convId={convId} web={web} isNew={isNew} />,
+      node: <MsgView row={e.row} convId={convId} web={web} isNew={isNew} failReason={failReason} />,
     };
   });
   /* 打开时停在哪：画了分隔线就停在分隔线（离浮着的标题下沿 40px；渐变带最长 82px，分隔线可能落在带里，但那里按指数曲线几乎不糊，看得清）；

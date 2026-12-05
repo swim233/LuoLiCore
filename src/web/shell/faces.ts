@@ -15,6 +15,5 @@ export const faces = (id: string): Faces => {
 export const setFace = (id: string, key: keyof Faces) => (el: HTMLElement | null) => {
   faces(id)[key] = el;
 };
-export const allFaces = () => map;
 /* 全屏窗口里的那一份 */
 export const fsFace: Faces = {};

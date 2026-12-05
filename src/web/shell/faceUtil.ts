@@ -231,23 +231,30 @@ export function cloneFace(face: Face): CloneEl {
     n.removeAttribute('data-away');
     n.style.removeProperty('opacity');
   });
-  const all = src.querySelectorAll('*');
-  c._scrolls = [];
-  for (let i = 0; i < all.length; i++)
-    if (all[i].scrollTop || all[i].scrollLeft)
-      c._scrolls.push([i, all[i].scrollTop, all[i].scrollLeft]);
+  c._scrolls = scrollsOf(src);
   /* 滚动位置要等复制层挂到页面上之后才能设（MorphWrap 把它挂进内容层容器后调用）。
      所有用复制层的形变（桌面重排、全屏打开、全屏关闭）都靠它，所以放在 cloneFace 里，不让哪一处漏调 */
-  c._restore = () => {
-    if (!c._scrolls.length) return;
-    const call = c.querySelectorAll('*');
-    for (const [i, t, l] of c._scrolls)
-      if (call[i]) {
-        call[i].scrollTop = t;
-        call[i].scrollLeft = l;
-      }
-  };
+  c._restore = () => restoreScrolls(c, c._scrolls);
   return c;
+}
+/** 滚过的元素：里面哪些后代滚动过（按它们在 querySelectorAll('*') 里的位置记，复制出来的一份里位置一样）、滚到了哪里。
+    复制整份窗口之前记下，复制出来的一份挂到页面上以后用 restoreScrolls 设回去：副本在挂上之前没有可滚的高度，设不进去 */
+export function scrollsOf(src: Element): [number, number, number][] {
+  const all = src.querySelectorAll('*');
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < all.length; i++)
+    if (all[i].scrollTop || all[i].scrollLeft) out.push([i, all[i].scrollTop, all[i].scrollLeft]);
+  return out;
+}
+/** 复制出来的一份已经挂在页面上：把滚动位置设回去（scrollsOf 记下的） */
+export function restoreScrolls(clone: Element, scrolls: readonly [number, number, number][]) {
+  if (!scrolls.length) return;
+  const all = clone.querySelectorAll('*');
+  for (const [i, t, l] of scrolls)
+    if (all[i]) {
+      all[i].scrollTop = t;
+      all[i].scrollLeft = l;
+    }
 }
 /* 形变结束：去掉 is-morphing 时不要让卡片的边框、阴影再过渡一遍 */
 export function unmorph(w: HTMLElement | null | undefined) {

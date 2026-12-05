@@ -517,11 +517,18 @@ export class MockServer implements Api {
   /* ---------- 读：和服务的接口一样 ---------- */
   private preview(m: MsgRow): ConversationRow['last'] {
     const event = m.message.metadata?.event?.type;
-    // 和服务一样（server/views.ts 的 preview）：事件只取正文的第一行，监听事件第二行起是查到的数据、失败的原因，压成一行会接在第一句后面
-    const source = event ? textOf(m).trim().split(/\r?\n/, 1)[0] : textOf(m);
-    let text = source.replace(/\s+/g, ' ').trim();
-    if (text.length > PREVIEW_CHARS) text = text.slice(0, PREVIEW_CHARS);
-    else if (!text && m.message.parts.some((p) => p.type === 'file')) text = '[图片]';
+    // 和服务一样（server/views.ts 的 preview）：去掉首尾空白、按字数截短，换行留着（压成一行由面板做，洛璃的回复先去掉 Markdown 的符号再压）；
+    // 事件只取正文的第一行，空白压成一个空格（监听事件第二行起是查到的数据、失败的原因，压成一行会接在第一句后面）
+    const whole = textOf(m).trim();
+    let text = event ? whole.split(/\r?\n/, 1)[0]!.replace(/\s+/g, ' ').trim() : whole;
+    if (text.length > PREVIEW_CHARS) {
+      // 不把一个代理对（表情等）截成两半
+      const end = /[\uD800-\uDBFF]/.test(text[PREVIEW_CHARS - 1] ?? '')
+        ? PREVIEW_CHARS - 1
+        : PREVIEW_CHARS;
+      text = text.slice(0, end);
+    }
+    if (!text && m.message.parts.some((p) => p.type === 'file')) text = '[图片]';
     return {
       seq: m.seq,
       createdAt: m.createdAt,

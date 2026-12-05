@@ -33,6 +33,8 @@ import type {
    靠哪边（side）：start 靠左、end 靠右，靠近说话人的那个下角收尖。角色和靠哪边分开，各用的地方自己说（面板的对话部件里助手在左、时间线里在右）。
    外面的容器须是纵向的 flex（display: flex; flex-direction: column）：外框靠 align-self 靠边（side="end" 时是 align-self: flex-end），别的排法靠不了边；
    quotes：气泡里最上面的引用行（转发自、回复了哪一条，见 Quote.tsx），不给就没有，气泡和以前一样；
+   failReason：出错的回复，在「回复出错中断」的标记下面多一行小字「原因：」加这句话（用的项目写好的，库不认识错误是什么、从哪来）；
+   放不下截成一行、悬停看全，不撑宽气泡；不给、或者不是出错的回复就没有这一行；
    写死的话（排队中、思考中……）都能经 labels 换，见 labels.ts。 */
 const fmtMs = (ms: number) => (ms / 1000).toFixed(1) + 's';
 
@@ -301,6 +303,8 @@ export interface ChatBubbleProps {
   live?: ChatLive;
   aborted?: boolean;
   failed?: boolean;
+  /** 出错的原因，一句话（failed 时才显示，写在出错标记下面：「原因：」加它）；不给或是空的就没有这一行 */
+  failReason?: string;
   /** 中止的标记文字 */
   abortMark: string;
   isNew: boolean;
@@ -323,6 +327,7 @@ export const ChatBubble = memo(function ChatBubble({
   live,
   aborted,
   failed,
+  failReason,
   abortMark,
   isNew,
   below,
@@ -335,6 +340,7 @@ export const ChatBubble = memo(function ChatBubble({
   const ended: ChatEnded = failed ? 'fail' : aborted ? 'abort' : null;
   const { frame, inner } = useBubbleFrame();
   const quoted = !!quotes?.length;
+  const why = failed ? failReason?.trim() : undefined;
   return (
     <div
       className="ll-msg"
@@ -358,6 +364,7 @@ export const ChatBubble = memo(function ChatBubble({
         className="ll-bubble"
         data-blur={blur ? '' : undefined}
         data-quoted={quoted ? '' : undefined}
+        data-why={why ? '' : undefined}
         ref={frame}
       >
         {layer}
@@ -368,6 +375,12 @@ export const ChatBubble = memo(function ChatBubble({
           {failed && (
             <span className="ll-mark" data-err="">
               {L.failedMark}
+            </span>
+          )}
+          {why && (
+            <span className="ll-mark-why" title={L.failedReason + why}>
+              {L.failedReason}
+              {why}
             </span>
           )}
         </div>

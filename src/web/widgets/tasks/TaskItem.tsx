@@ -139,7 +139,7 @@ export function TaskItem({
                     {brief.text}
                   </Tag>
                 ) : brief.kind === 'matching' ? (
-                  <Tag variant="soft" tone="accent" className="task-match" title={brief.hint}>
+                  <Tag variant="soft" tone="accent" title={brief.hint}>
                     {brief.text}
                   </Tag>
                 ) : (
@@ -206,7 +206,8 @@ function MonitorDetail({
   const mon = task.monitor!;
   const tz = serverZone();
   const live = task.status === 'active';
-  const due = live ? dueSentence(task, tz, now) : null;
+  // 触发过几次、上次是什么时候：进行中的和已结束的都写（结束了的任务最想知道的就是它）；一次都没触发过就没有这一句
+  const due = dueSentence(task, tz, now);
   return (
     <div
       id={id}

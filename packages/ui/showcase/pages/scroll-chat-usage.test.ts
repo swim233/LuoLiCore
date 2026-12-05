@@ -160,15 +160,17 @@ describe('气泡的用法', () => {
     name: '洛璃',
     time: '11:20',
     ended: 'ok',
+    reason: '请求失败（429）',
     blur: true,
   };
-  it('默认值：不写 aborted、failed、glass；带 live 和 parts', () => {
+  it('默认值：不写 aborted、failed、failReason、glass；带 live 和 parts', () => {
     const usage = bubbleUsage(base);
     expect(usage).toContain('role="assistant"');
     expect(usage).toContain('// 外层须为纵向 flex');
     expect(usage).toContain('live={live}');
     expect(usage).toContain('parts={[');
-    for (const k of ['aborted', 'failed', 'glass=']) expect(usage).not.toContain(`\n  ${k}`);
+    for (const k of ['aborted', 'failed', 'failReason', 'glass='])
+      expect(usage).not.toContain(`\n  ${k}`);
   });
   it("名字、时间里有双引号时改写成 {'…'}，不破坏属性", () => {
     expect(bubbleUsage({ ...base, name: 'a"b' })).toContain("name={'a\"b'}");
@@ -178,6 +180,17 @@ describe('气泡的用法', () => {
     expect(bubbleUsage({ ...base, ended: 'aborted' })).toContain('\n  aborted\n');
     expect(bubbleUsage({ ...base, ended: 'failed' })).toContain('\n  failed\n');
     expect(bubbleUsage({ ...base, blur: false })).toContain('glass={{ blur: false }}');
+  });
+  it('出错的原因：出错并且写了原因才多一行 failReason；不是出错、原因是空的都不写', () => {
+    expect(bubbleUsage({ ...base, ended: 'failed' })).toContain(
+      '\n  failReason="请求失败（429）"\n',
+    );
+    expect(bubbleUsage({ ...base, ended: 'failed', reason: '  ' })).not.toContain('failReason');
+    expect(bubbleUsage({ ...base, ended: 'aborted' })).not.toContain('failReason');
+    expect(bubbleUsage(base)).not.toContain('failReason');
+    expect(bubbleUsage({ ...base, ended: 'failed', reason: '说"不通"' })).toContain(
+      'failReason={\'说"不通"\'}',
+    );
   });
   it('每一种组合都放得进那一栏', () => {
     for (const ended of ['ok', 'aborted', 'failed'])

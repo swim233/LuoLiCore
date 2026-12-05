@@ -222,7 +222,7 @@ export type PopoverContentProps = Omit<BasePopover.Popup.Props, 'className'> &
 
 const NO_REF = { current: null };
 
-/* 弹出框的窗体：useGlide 只在挂载时接一次，弹出框的内容打开时才挂上，所以放在 Positioner 里面的这一层，和 Popup 同一刻挂上（菜单同理） */
+/* 弹出框的窗体：useGlide 在列表元素出现时接上、卸掉时收拾，弹出框的内容打开时才挂上，所以放在 Positioner 里面的这一层，和 Popup 同一刻挂上（菜单同理） */
 function PopoverPopup({
   glide,
   className,

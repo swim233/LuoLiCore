@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
+import type { RefObject } from 'react';
 import {
   type Bezier,
   DUR_GLIDE,
@@ -32,7 +33,9 @@ import { toLocalPx, zoomOf } from '../zoom';
    行要是库的 .ll-row，或者带 .ll-glide-item（不是 .ll-row 的行，比如菜单里的按钮），关动画时才有那两个伪元素。
    行得是 position: relative、自成一个层叠上下文、自己没有不透明的底（.ll-row 就是这样）。
    列表只看直接子节点的增减（MutationObserver）：行嵌在更里面的容器里时，行的增减不会让高亮淡掉。
-   useGlide 只在挂载（和选择器变）时接一次：列表元素和 .ll-glide 要在挂载时就在。 */
+   列表元素和 .ll-glide 什么时候出现、换成别的元素、卸掉都行：两个 ref 一被写（挂上、换了、卸了）就看一眼，两个都在就接上（接的是现在这一对），
+   少了一个或者换了就把原来的收拾干净（监听、MutationObserver、高亮、鼠标停在哪一行的状态）；同一次提交里先卸后挂（回调 ref 换了函数）算没变，不重接。
+   选择器变了也重新接。 */
 /* 此刻有没有鼠标：用到的时候才读（这个入口加载时不碰 window） */
 let hoverQuery: MediaQueryList | undefined;
 const canHover = () =>
@@ -46,15 +49,75 @@ export function hideGlides() {
 }
 
 export function useGlide<T extends HTMLElement = HTMLElement>(itemSel: string) {
-  const list = useRef<T | null>(null);
-  const glide = useRef<HTMLElement | null>(null);
+  const [ctl] = useState(() => createGlideCtl<T>(itemSel));
+  useEffect(() => ctl.setSel(itemSel), [ctl, itemSel]);
+  // 严格模式里挂上又卸掉再挂上时，卸掉的这一下收拾干净，再挂上时按现在的两个元素重新接
   useEffect(() => {
+    ctl.sync();
+    return ctl.detach;
+  }, [ctl]);
+  return { list: ctl.list, glide: ctl.glide };
+}
+
+/** 一个 RefObject，但 current 每次被写成不一样的值（挂上、换成别的元素、卸掉）都通知一下；读的人看到的和普通的 ref 一样 */
+function watched<E>(onSet: () => void): RefObject<E | null> {
+  let v: E | null = null;
+  return {
+    get current() {
+      return v;
+    },
+    set current(x: E | null) {
+      if (x === v) return;
+      v = x;
+      onSet();
+    },
+  };
+}
+
+/** 一个列表的悬停高亮的现场：两个 ref 和选择器，管着「现在接着哪一对元素」。导出只为测试（attachFn 换成假的），不在 @luoli/ui/scroll 的入口里。
+    看一眼（sync）排在微任务里，同一次提交里 ref 先写 null 再写回同一个元素（回调 ref 换了函数）时，看的时候已经没变，不会拆了又接 */
+export function createGlideCtl<T extends HTMLElement>(
+  initialSel: string,
+  attachFn: (l: HTMLElement, g: HTMLElement, sel: string) => () => void = attach,
+) {
+  let sel = initialSel;
+  let off: (() => void) | null = null;
+  let on: { l: HTMLElement; g: HTMLElement; sel: string } | null = null;
+  let queued = false;
+  const detach = () => {
+    off?.();
+    off = null;
+    on = null;
+  };
+  const sync = () => {
+    queued = false;
     const l = list.current,
       g = glide.current;
-    if (!l || !g) return;
-    return attach(l, g, itemSel);
-  }, [itemSel]);
-  return { list, glide };
+    if (!l || !g) return detach();
+    if (on && on.l === l && on.g === g && on.sel === sel) return;
+    detach();
+    off = attachFn(l, g, sel);
+    on = { l, g, sel };
+  };
+  const schedule = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(sync);
+  };
+  const list = watched<T>(schedule);
+  const glide = watched<HTMLElement>(schedule);
+  return {
+    list,
+    glide,
+    /** 选择器换了：重新接（没换什么都不做）。返回 undefined，直接放在 useEffect 里 */
+    setSel(next: string): undefined {
+      if (next === sel) return;
+      sel = next;
+      schedule();
+    },
+    sync,
+    detach,
+  };
 }
 
 interface Box {

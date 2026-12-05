@@ -26,18 +26,6 @@ export function textOf(row: MsgRow): string {
 /** 消息作者：用户消息有，助手消息没有 */
 export const authorOf = (row: MsgRow) => row.message.metadata?.author;
 
-/** 工具的输入压成一行：只有一个字符串参数时就是它（如网址），否则是 JSON 的开头 */
-export function inputLine(input: unknown, max = 80): string {
-  let s: string;
-  if (typeof input === 'string') s = input;
-  else if (input && typeof input === 'object') {
-    const vals = Object.values(input);
-    s = vals.length === 1 && typeof vals[0] === 'string' ? vals[0] : (JSON.stringify(input) ?? '');
-  } else s = input === undefined ? '' : String(input);
-  s = s.replace(/\s+/g, ' ').trim();
-  return s.length > max ? s.slice(0, max) + '…' : s;
-}
-
 /** 「此刻」里工具行的参数：实时的（服务给的 JSON 字符串，最多 200 个字符，可能被截断）和历史消息里的（对象）都用它压成一行。
     第一个字符串参数（如网址）原样，其余写成 名=值，如「https://example.com offset=0 mode=article」 */
 export function argsLine(input: unknown, max = 70): string {

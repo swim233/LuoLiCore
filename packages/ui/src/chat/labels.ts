@@ -23,8 +23,9 @@ export interface ChatLabels {
   calling: string;
   callUnfinished: string;
   errorShort: string;
-  /** 回复出错中断的标记 */
+  /** 回复出错中断的标记，和它下面一行原因前面的字（后面接用的项目写好的那一句） */
   failedMark: string;
+  failedReason: string;
   /** 正在回复（打字的三个点）的读屏名字 */
   typing: string;
   /** 代码块：复制钮的字、点了以后的字、读屏名字；任务列表的方框 */
@@ -55,6 +56,7 @@ export const DEFAULT_LABELS: ChatLabels = {
   callUnfinished: '工具调用未完成',
   errorShort: '出错',
   failedMark: '（回复出错中断）',
+  failedReason: '原因：',
   typing: '正在回复',
   copy: '复制',
   copied: '已复制',

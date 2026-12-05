@@ -2,7 +2,7 @@ import { bus } from '../../model/bus';
 import { status } from '../../model/status';
 import type { EndKind, Snap } from '../../model/status';
 import { createStore } from '@luoli/ui/store';
-import { onTimeRate, real, timeRate, vnow } from './timescale';
+import { onTimeRate, real, vnow } from './timescale';
 
 /* 徽记的「样子」：接在状态汇总（model/status.ts）后面的一层。
    状态汇总照旧实时（顶栏文字、弹出框、工具名、「此刻」部件、aria-label 都用它）；徽记画出来的样子由这里算，五处徽记订阅同一份，所以同一帧一起变。
@@ -148,6 +148,3 @@ export function setManualLook(d: Desired | null) {
   manual = d;
   reconcile();
 }
-export const manualLook = () => manual;
-/** 此刻的时间倍率（实验台显示用） */
-export const lookRate = timeRate;

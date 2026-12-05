@@ -20,19 +20,3 @@ export function useCols() {
   }, []);
   return cols;
 }
-export function useResizeTick() {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    let t: ReturnType<typeof setTimeout>;
-    const on = () => {
-      clearTimeout(t);
-      t = setTimeout(() => setN((x) => x + 1), 140);
-    };
-    window.addEventListener('resize', on);
-    return () => {
-      window.removeEventListener('resize', on);
-      clearTimeout(t);
-    };
-  }, []);
-  return n;
-}

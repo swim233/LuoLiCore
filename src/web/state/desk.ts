@@ -118,7 +118,6 @@ export const saveLayout = () => storage.set(LAYOUT_KEY, desk.get().layout);
 const defs = new Map<string, WidgetDef & { _offs?: (() => void)[]; _h?: WidgetHandle }>();
 export const getDef = (id: string) => defs.get(id);
 export const hasDef = (id: string) => defs.has(id);
-export const allDefs = () => [...defs.values()];
 export function useDefsRev() {
   return useStore(desk, (s) => s.defsRev);
 }
@@ -187,7 +186,6 @@ export function unregisterWidget(id: string) {
   const s = desk.get();
   desk.set({ defsRev: s.defsRev + 1, fresh: s.fresh.filter((x) => x !== id) });
 }
-export const handleOf = (id: string) => defs.get(id)?._h as WidgetHandle;
 
 /** 部件自己的颜色：定义里的 litHue（跟着状态变）有就用它，没有就是 lit.hue。不看连接。
     内容里用部件色的地方（渐变字、标签、刻度、曲线）用它（WidgetWindow 写成 --w-hue，app.css 的 .w-body 接成内容里的 --ll-lit-hue）：
