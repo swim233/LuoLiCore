@@ -799,13 +799,20 @@ export type SettingGroup = 'general' | 'model' | 'reply' | 'telegram' | 'tools';
 /**
  * 插件的一项属于谁（ADR-0023）：插件名；属于某个服务的凭据（出现在那个服务的 env 里）和服务自动有的三项带
  * 服务名。role：credential 凭据、setting 插件的设置项、enabled 服务的开关、max-requests 服务的每日请求上限、
- * min-interval 服务的监听最短间隔
+ * min-interval 服务的监听最短间隔、tool 工具的开关（每个工具都有，插件的、核心服务自己的都是）
  */
-export type SettingOwner = {
-  plugin: string;
-  service?: string;
-  role: 'credential' | 'setting' | 'enabled' | 'max-requests' | 'min-interval';
-};
+export type SettingOwner =
+  | {
+      plugin: string;
+      service?: string;
+      role: 'credential' | 'setting' | 'enabled' | 'max-requests' | 'min-interval';
+    }
+  | {
+      /** 工具的开关（LUOLI_TOOL_<工具名转大写>）：哪个工具；插件的工具另带插件名 */
+      role: 'tool';
+      tool: string;
+      plugin?: string;
+    };
 
 /**
  * 设置的类型：text 文字；url 地址（http、https）；secret 密钥（不给值，只给有没有设置）；int 整数；
@@ -886,16 +893,42 @@ export type StartupItem =
   { name: string; value: string } | { name: string; secret: true; set: boolean };
 
 /**
- * 一个工具：装上的照发给模型的次序列出；缺凭据没装上的插件工具也列出来（在插件的工具之间，照清单的先后）。
- * 因为一个服务都没装上而没有的四个工具（read_docs、call_service、try_monitor、read_feed）不列
+ * 一个工具（ADR-0023）：全部可能出现的工具都列（插件的、核心服务自己的，不管此刻装没装上），照发给模型的次序
  */
 export type SettingsTool = {
   name: string;
+  /** 显示名；没有显示名的是工具名 */
+  title: string;
   /** 来自哪个插件；核心服务自己的工具没有 */
   plugin?: string;
+  /** 它的开关（LUOLI_TOOL_<工具名转大写>）开没开；关着时不发给模型 */
+  enabled: boolean;
+  /** 此刻装没装上：凭据齐了，要服务的有服务安装着；不看开关 */
   installed: boolean;
-  /** 没装上时：缺的凭据名 */
+  /** 没装上时：缺的凭据名（缺凭据的插件工具） */
   missing?: string[];
+  /** 没装上的原因是一个服务都没安装（读取文档、调用服务、测试监听、查看动态四个工具） */
+  needsService?: true;
+};
+
+/**
+ * 一组工具（ADR-0023）：每个带工具的插件一组（照插件清单的先后），然后是核心服务自己的几组（外部服务、任务、
+ * 监听、记忆），落不进哪一组的工具各自成一组。启动时定下来。组没有自己的开关：拨组的开关就是一次送这一组
+ * 全部工具的开关
+ */
+export type SettingsToolGroup = {
+  /** 插件的组是插件名；核心服务的组是 services、tasks、monitors、memory；单独成组的是工具名 */
+  id: string;
+  title: string;
+  desc?: string;
+  /** 插件的组：插件名 */
+  plugin?: string;
+  /** 组里的工具名，照发给模型的次序 */
+  tools: string[];
+  /** 这一组的总开关是哪一项设置（只有记忆：LUOLI_MEMORY） */
+  master?: string;
+  /** 至少安装一个服务才有的组（外部服务、监听） */
+  needsService?: true;
 };
 
 /** 插件声明的一个服务（装上的、没装上的都列，照插件清单的先后） */
@@ -935,6 +968,8 @@ export type SettingsResponse = {
   items: SettingItem[];
   startup: StartupItem[];
   tools: SettingsTool[];
+  /** 工具的组（启动时定下来，不在 settings 事件里） */
+  toolGroups: SettingsToolGroup[];
   services: SettingsService[];
 };
 

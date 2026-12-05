@@ -14,6 +14,16 @@ import { SettingsApplyError, type Settings } from './settings.js';
 /** 交给核心的模型对象 */
 export type Model = ConversationSettings['model'];
 
+/**
+ * 这次不带的工具：记忆的开关关着时记忆的三个（在前），加上开关关着的工具（去掉重复）。都没有时是空的，
+ * 发给模型的请求和没有工具开关时相同
+ */
+function disabledOf(memory: boolean, disabled: readonly string[]): readonly string[] {
+  if (memory) return disabled;
+  const memoryNames: readonly string[] = memoryToolNames;
+  return [...memoryNames, ...disabled.filter((name) => !memoryNames.includes(name))];
+}
+
 /** 建模型对象要的三样：地址、key、模型 */
 export type ModelOptions = { baseURL: string; apiKey?: string; modelId: string };
 
@@ -43,19 +53,26 @@ export function modelCache(
 }
 
 /**
+ * 这次回复、摘要用的工具（ADR-0023，见工具箱的 forReply）：tools 是此刻的工具清单，disabled 是开关关着的工具
+ */
+export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly string[] };
+
+/**
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
  * 当前的接口三项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）。
- * 给了 tools 时（ADR-0023）另给这次用的工具清单：此刻安装着的服务、凭据齐了的插件工具对应的那一份。
- * 核心在一次回复、一次摘要开始时调用它，分段的四项用到时调用它
+ * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
+ * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
+ * 三个在前）。核心在一次回复、一次摘要开始时调用它，分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
   modelOf: (values: SettingValues) => Model,
-  tools?: () => readonly InstalledTool[],
+  toolsOf: () => ReplyTools,
 ): ConversationSettingsSource {
   return () => {
     const values = settings.values();
+    const { tools, disabled } = toolsOf();
     return {
       model: modelOf(values),
       maxRetries: values.LUOLI_MAX_RETRIES,
@@ -74,8 +91,8 @@ export function conversationSource(
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
       },
       memory: values.LUOLI_MEMORY,
-      disabledTools: values.LUOLI_MEMORY ? [] : memoryToolNames,
-      ...(tools ? { tools: tools() } : {}),
+      disabledTools: disabledOf(values.LUOLI_MEMORY, disabled),
+      tools,
     };
   };
 }

@@ -23,6 +23,8 @@ const groups: ToolGroupDef[] = [
 ];
 const tool = (name: string, more: Partial<SettingsTool> = {}): SettingsTool => ({
   name,
+  title: name,
+  enabled: true,
   installed: true,
   ...more,
 });
@@ -53,6 +55,22 @@ describe('toolRows', () => {
     expect(rows[1]).toMatchObject({ mark: { kind: 'absent' }, needs: true, from: '核心服务' });
     expect(markText(rows[1].mark)).toBe('未安装');
     expect(rows[2]).toMatchObject({ mark: { kind: 'absent' }, needs: false });
+  });
+
+  it('接口列出因为一个服务都没安装而没有的工具（needsService）：照旧当它们不在，那一组写未安装、接「请至少安装一个服务」', () => {
+    const rows = toolRows(
+      [
+        tool('fetch', { plugin: 'fetch' }),
+        tool('read_docs', { installed: false, needsService: true }),
+        tool('call_service', { installed: false, needsService: true }),
+        tool('create_task'),
+        tool('list_tasks'),
+      ],
+      groups,
+    );
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toMatchObject({ mark: { kind: 'absent' }, needs: true });
+    expect(markText(rows[1].mark)).toBe('未安装');
   });
 
   it('没有工具时来源用面板里写的插件名', () => {

@@ -2,11 +2,15 @@ import type { Plugin, PluginSetting } from '../plugin-api.js';
 import { startupItemNames } from './config.js';
 import { checkServices, ServiceDefinitionError } from './services/install.js';
 import { isSettingName, type PluginSettingDefinition } from './settings/definitions.js';
-import { limitNames, pluginSettingDefinitions } from './settings/plugin-settings.js';
+import {
+  limitNames,
+  pluginSettingDefinitions,
+  toolSwitchName,
+} from './settings/plugin-settings.js';
 
 // 插件（ADR-0014）：服务启动时先检查插件清单（plugins/index.ts）的声明（checkPlugins），得出插件的项
-// （凭据、设置项、服务自动有的三项，ADR-0023），并进设置的那张表。设置合并好以后由工具箱（toolbox.ts）
-// 照设置装上服务和工具，运行中跟着设置安装、卸下
+// （凭据、设置项、服务自动有的三项，ADR-0023），并进设置的那张表（每个工具的开关由工具箱的 catalog 推出，
+// 也并进去）。设置合并好以后由工具箱（toolbox.ts）照设置装上服务和工具，运行中跟着设置安装、卸下
 
 /** 插件清单有误（名字不合规、重名、凭据和设置项的声明有误……）。信息里列出每个插件与它的问题 */
 export class PluginDefinitionError extends Error {
@@ -59,6 +63,12 @@ export function checkPlugins(
     const problem = (text: string) => report(name, text);
     if (!pluginName.test(name)) problem('名字只能用小写字母、数字和下划线，以字母开头');
     if (counts.get(name)! > 1) problem('重名');
+    if (plugin.title !== undefined && (typeof plugin.title !== 'string' || !plugin.title.trim())) {
+      problem('名称须为非空的字符串');
+    }
+    if (plugin.summary !== undefined && typeof plugin.summary !== 'string') {
+      problem('简介须为字符串');
+    }
 
     // 名字的规矩；合规的记下来，最后查重名
     // label：「凭据名」「设置项名」「凭据 X 的 fileEnv」「服务 X 的设置项名」
@@ -111,6 +121,14 @@ export function checkPlugins(
       for (const variable of tool.env) {
         if (!declared.has(variable)) {
           problem(`工具 ${tool.name} 的 env 中的 ${variable} 未声明为凭据`);
+        }
+      }
+      // 工具的开关（ADR-0023）：名字由工具名推出，以 LUOLI_TOOL_ 开头，不能和核心服务的项重名
+      // （LUOLI_TOOL_TIMEOUT 等）。工具名不合规的由工具的检查报
+      if (typeof tool.name === 'string' && pluginName.test(tool.name)) {
+        const switchName = toolSwitchName(tool.name);
+        if (isSettingName(switchName) || startupItemNames.includes(switchName)) {
+          problem(`工具 ${tool.name} 的开关 ${switchName} 和核心服务的项重名`);
         }
       }
     }

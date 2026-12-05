@@ -122,6 +122,35 @@ export function pluginSettingDefinitions(plugins: readonly Plugin[]): PluginSett
   ]);
 }
 
+/** 工具的开关的名字（ADR-0023）：LUOLI_TOOL_ 接工具名转大写，如 LUOLI_TOOL_FETCH、LUOLI_TOOL_CREATE_TASK */
+export function toolSwitchName(tool: string): string {
+  return `LUOLI_TOOL_${tool.toUpperCase()}`;
+}
+
+/**
+ * 每个工具的开关（ADR-0023）：全部可能出现的工具（工具箱的 catalog，照它的次序）各一项，开关，默认开，分组
+ * tools，名称是工具的显示名（没有显示名的是工具名）。排在插件的项后面。关着的工具不发给模型
+ */
+export function toolSwitchDefinitions(
+  tools: ReadonlyArray<{ name: string; title: string; plugin?: string }>,
+): PluginSettingDefinition[] {
+  return tools.map(({ name, title, plugin }) => ({
+    name: toolSwitchName(name),
+    group: 'tools',
+    kind: 'switch',
+    default: true,
+    title,
+    owner: { role: 'tool', tool: name, ...(plugin !== undefined ? { plugin } : {}) },
+  }));
+}
+
+/** 工具的开关此刻开没开：设置里没有这一项时算开着 */
+export function toolEnabledFrom(
+  settings: Pick<Settings, 'pluginValue'>,
+): (tool: string) => boolean {
+  return (tool) => settings.pluginValue(toolSwitchName(tool)) !== false;
+}
+
 /** 能由文件给出的凭据的 fileEnv：它们是启动项（只认环境变量），写进设置文件时报「是启动项」 */
 export function fileEnvNames(definitions: readonly PluginSettingDefinition[]): string[] {
   return definitions.flatMap((definition) => (definition.fileEnv ? [definition.fileEnv] : []));

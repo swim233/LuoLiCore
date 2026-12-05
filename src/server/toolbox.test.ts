@@ -4,17 +4,23 @@ import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { defineTool, silentLogger, type InstalledTool, type ToolContext } from '../core/index.js';
+import {
+  defineTool,
+  silentLogger,
+  type ConversationSettings,
+  type InstalledTool,
+  type ToolContext,
+} from '../core/index.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../net/test-server.js';
 import { definePlugin, ServiceConfigError } from '../plugin-api.js';
 import type { Env } from '../shared/config.js';
 import { parseServerConfig } from './config.js';
 import { openFeedsDb } from './feeds-db.js';
-import { checkPlugins } from './plugins.js';
 import { fakeService, tempDir } from './services/test-services.js';
 import { readSettingsFile } from './settings/file.js';
-import { testService } from './test-kit.js';
+import { conversationSource } from './settings/runtime.js';
+import { testPlugins, testService } from './test-kit.js';
 import type {
   MessagesResponse,
   SettingsEvent,
@@ -212,11 +218,10 @@ async function setup({
     ...env,
   };
   const plugins = pluginsFor(server.origin);
-  const checked = checkPlugins(plugins);
-  if (!checked.ok) throw new Error(checked.error);
+  const prepared = testPlugins(plugins);
   const parsed = parseServerConfig(fullEnv, {
     systemUser: () => 'alice',
-    pluginSettings: checked.settings,
+    pluginSettings: prepared.settings,
     file: readSettingsFile(path),
   });
   if (!parsed.ok) throw new Error(parsed.error);
@@ -230,7 +235,7 @@ async function setup({
   const service = await testService({
     model,
     settings: { current: parsed.settings, startup: parsed.startup },
-    plugins: { list: plugins, env: fullEnv, feeds, requester },
+    plugins: { prepared, env: fullEnv, feeds, requester },
   });
   cleanups.push(() => service.sessions!.close(0, 300));
   cleanups.push(() => service.tasks!.stop());
@@ -272,7 +277,7 @@ async function setup({
   const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
   /** 照此刻的工具清单直接调一个工具（ctx 照核心给的样子） */
   const run = async (name: string, input: unknown, conversationId: string) => {
-    const tool = toolbox.tools().find((entry) => entry.definition.name === name)!;
+    const tool = toolbox.installed().find((entry) => entry.definition.name === name)!;
     const ctx: ToolContext = {
       conversation: { id: conversationId },
       replyId: 'r1',
@@ -298,6 +303,7 @@ async function setup({
     chat,
     logs,
     run,
+    settings: parsed.settings,
   };
 }
 
@@ -556,7 +562,7 @@ describe('运行中安装', () => {
 
   it('要凭据的插件工具：凭据齐了才在清单里，执行时拿到的是当前的值；只改原有的项时事件不带工具和服务', async () => {
     const { patch, run, toolbox, events, logs } = await setup();
-    const names = () => toolbox.tools().map(({ definition }) => definition.name);
+    const names = () => toolbox.installed().map(({ definition }) => definition.name);
     expect(names()).not.toContain('search');
     expect(toolbox.skippedTools()).toEqual([{ name: 'search', missing: ['SEARCH_KEY'] }]);
 
@@ -799,13 +805,271 @@ describe('工具箱：全部可能出现的工具', () => {
     const { toolbox } = await setup();
     const names = (tools: readonly InstalledTool[]) =>
       tools.map(({ definition }) => definition.name);
-    expect(names(toolbox.catalog)).toEqual([
+    expect(names(toolbox.catalog.tools)).toEqual([
       'search',
       ...serviceToolNames,
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
     ]);
-    expect(names(toolbox.tools())).toEqual([...taskToolNames, ...memoryToolNames]);
+    expect(names(toolbox.installed())).toEqual([...taskToolNames, ...memoryToolNames]);
+  });
+});
+
+// ─── 工具的开关 ─────────────────────────────────────────────────────────
+
+/** 第 index 次请求里这几个工具的定义（照给的次序） */
+const definitionsOf = (model: MockLanguageModelV4, index: number, names: readonly string[]) =>
+  names.map((name) => (model.doStreamCalls[index]?.tools ?? []).find((tool) => tool.name === name));
+
+/** 第 index 次请求里所有用户消息的文字（含请求末尾的记忆） */
+const userTextOf = (model: MockLanguageModelV4, index: number) =>
+  (model.doStreamCalls[index]?.prompt ?? [])
+    .flatMap((message) =>
+      message.role === 'user'
+        ? message.content.map((part) => (part.type === 'text' ? part.text : ''))
+        : [],
+    )
+    .join('\n');
+
+describe('工具的开关', () => {
+  it('关掉一个工具：下一次回复不带它，别的工具的定义逐字不变、次序不变；恢复以后回来。不重算安装情况，事件带工具此刻的情况', async () => {
+    const { patch, chat, model, events, logs } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const id = await chat('一');
+    const before = model.doStreamCalls[0]!.tools!;
+
+    expect((await patch({ LUOLI_TOOL_LIST_TASKS: false })).status).toBe(200);
+    await chat('二', id);
+    expect(model.doStreamCalls[1]!.tools).toEqual(
+      before.filter((tool) => tool.name !== 'list_tasks'),
+    );
+
+    expect((await patch({ LUOLI_TOOL_LIST_TASKS: null })).status).toBe(200);
+    await chat('三', id);
+    expect(model.doStreamCalls[2]!.tools).toEqual(before);
+
+    expect(logs('settings.changed').map((entry) => entry.fields)).toEqual([
+      { changed: ['LUOLI_TOOL_LIST_TASKS'], restored: [] },
+      { changed: [], restored: ['LUOLI_TOOL_LIST_TASKS'] },
+    ]);
+    expect(logs('tools.uninstalled')).toEqual([]);
+    expect(logs('services.uninstalled')).toEqual([]);
+    await waitUntil(() => events.of('settings').length === 2);
+    const first = events.of('settings')[0]!.data as SettingsEvent;
+    expect(first.tools?.find((row) => row.name === 'list_tasks')).toMatchObject({
+      enabled: false,
+      installed: true,
+    });
+    expect(first).not.toHaveProperty('toolGroups');
+  });
+
+  it('摘要请求同样去掉，和同一时刻的回复清单一致', async () => {
+    const { patch, chat, model, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const id = await chat('一', undefined, 'Bob');
+    await patch({ LUOLI_TOOL_READ_FEED: false });
+    await chat('二', id, 'Bob');
+    const response = await service.request(`/api/conversations/${id}/compact`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ author: 'Bob' }),
+    });
+    expect(await response.text()).toContain('compacted');
+
+    const last = model.doStreamCalls.length - 1;
+    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'none' });
+    expect(model.doStreamCalls[last]!.tools).toEqual(model.doStreamCalls[last - 1]!.tools);
+    expect(namesOf(model, last)).not.toContain('read_feed');
+    expect(namesOf(model, last)).toContain('try_monitor');
+  });
+
+  it('历史里被关掉的工具以前的调用照旧送出，显示名和界面摘要照旧', async () => {
+    const { patch, chat, model, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const id = await chat(
+      '调用 call_service {"service":"demo","endpoint":"search","params":{"q":"天气"}}',
+    );
+    const calls = model.doStreamCalls.length;
+
+    await patch({ LUOLI_TOOL_CALL_SERVICE: false });
+    await chat('二', id);
+
+    expect(namesOf(model, calls)).not.toContain('call_service');
+    expect(namesOf(model, calls)).toContain('read_docs');
+    expect(
+      model.doStreamCalls[calls]!.prompt.some(
+        (message) =>
+          message.role === 'tool' &&
+          message.content.some(
+            (part) => part.type === 'tool-result' && part.toolName === 'call_service',
+          ),
+      ),
+    ).toBe(true);
+    const response = await service.request(`/api/conversations/${id}/messages`);
+    const { messages } = (await response.json()) as MessagesResponse;
+    expect(messages.flatMap((message) => Object.values(message.tools))).toContainEqual(
+      expect.objectContaining({ title: '调用服务', summary: '示例服务 · 搜索 q=天气' }),
+    );
+  });
+
+  it('记忆：各自的开关只管那个工具给不给，请求末尾照常带记忆；LUOLI_MEMORY 关着时三个都不带（不管各自的开关），末尾换成关闭的说明', async () => {
+    const { patch, chat, model, service } = await setup();
+    const id = await chat('一');
+    expect(await service.memories.panel.add(id, '小明喜欢被叫作明哥')).toMatchObject({ ok: true });
+
+    await patch({ LUOLI_TOOL_DELETE_MEMORY: false });
+    await chat('二', id);
+    expect(namesOf(model, 1)).toEqual([...taskToolNames, 'add_memory', 'update_memory']);
+    expect(userTextOf(model, 1)).toContain('小明喜欢被叫作明哥');
+
+    await patch({ LUOLI_TOOL_ADD_MEMORY: false, LUOLI_TOOL_UPDATE_MEMORY: false });
+    await chat('三', id);
+    expect(namesOf(model, 2)).toEqual(taskToolNames);
+    expect(userTextOf(model, 2)).toContain('小明喜欢被叫作明哥');
+
+    await patch({
+      LUOLI_MEMORY: false,
+      LUOLI_TOOL_ADD_MEMORY: null,
+      LUOLI_TOOL_UPDATE_MEMORY: null,
+      LUOLI_TOOL_DELETE_MEMORY: null,
+    });
+    await chat('四', id);
+    expect(namesOf(model, 3)).toEqual(taskToolNames);
+    expect(userTextOf(model, 3)).not.toContain('小明喜欢被叫作明哥');
+  });
+
+  it('关掉「测试监听」：创建任务、修改任务的定义和一个服务都没安装时逐字相同，没有测试监听，查看动态还在；打开以后恢复', async () => {
+    // 一个服务都没安装时的两个定义
+    const none = await setup();
+    await none.chat('一');
+    const plain = definitionsOf(none.model, 0, ['create_task', 'update_task']);
+    expect(plain.every(Boolean)).toBe(true);
+
+    const { patch, chat, model } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const id = await chat('一');
+    const full = model.doStreamCalls[0]!.tools;
+    expect(definitionsOf(model, 0, ['create_task', 'update_task'])).not.toEqual(plain);
+
+    await patch({ LUOLI_TOOL_TRY_MONITOR: false });
+    await chat('二', id);
+    expect(namesOf(model, 1)).toEqual([
+      ...serviceToolNames,
+      ...taskToolNames,
+      'read_feed',
+      ...memoryToolNames,
+    ]);
+    expect(definitionsOf(model, 1, ['create_task', 'update_task'])).toEqual(plain);
+
+    await patch({ LUOLI_TOOL_TRY_MONITOR: true });
+    await chat('三', id);
+    expect(model.doStreamCalls[2]!.tools).toEqual(full);
+  });
+
+  it('关掉「读取文档」不影响监听的工具（开关之间不联动）', async () => {
+    const { patch, chat, model } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    await patch({ LUOLI_TOOL_READ_DOCS: false });
+    await chat('一');
+    expect(namesOf(model, 0)).toEqual([
+      'call_service',
+      ...taskToolNames,
+      ...monitorToolNames,
+      ...memoryToolNames,
+    ]);
+    expect(hasField(model, 0, 'create_task', 'monitor')).toBe(true);
+  });
+
+  it('开关是普通的设置项：环境变量（off）、设置文件、PATCH、恢复，来历照三层', async () => {
+    const { patch, get, chat, model, path } = await setup({
+      env: { LUOLI_TOOL_CREATE_TASK: 'off' },
+      file: { LUOLI_TOOL_LIST_TASKS: 'off' },
+    });
+    const item = async (name: string) =>
+      (await get()).body.items.find((entry) => entry.name === name)!;
+    expect(await item('LUOLI_TOOL_CREATE_TASK')).toMatchObject({ source: 'env', value: false });
+    expect(await item('LUOLI_TOOL_LIST_TASKS')).toMatchObject({
+      source: 'file',
+      value: false,
+      fallback: { source: 'default', value: true },
+    });
+    const id = await chat('一');
+    expect(namesOf(model, 0)).toEqual(['cancel_task', 'update_task', ...memoryToolNames]);
+
+    await patch({ LUOLI_TOOL_CREATE_TASK: true, LUOLI_TOOL_LIST_TASKS: null });
+    expect(settingsFile(path)).toEqual({ LUOLI_TOOL_CREATE_TASK: 'on' });
+    expect(await item('LUOLI_TOOL_CREATE_TASK')).toMatchObject({
+      source: 'file',
+      value: true,
+      fallback: { source: 'env', value: false },
+    });
+    await chat('二', id);
+    expect(namesOf(model, 1)).toEqual([...taskToolNames, ...memoryToolNames]);
+
+    await patch({ LUOLI_TOOL_CREATE_TASK: null });
+    expect(await item('LUOLI_TOOL_CREATE_TASK')).toMatchObject({ source: 'env', value: false });
+  });
+
+  it('GET 的 tools：开关、装没装上（不看开关）、缺的凭据；一个服务都没安装时四个工具带 needsService', async () => {
+    const { get, patch } = await setup();
+    await patch({ LUOLI_TOOL_CREATE_TASK: false });
+    const rows = (await get()).body.tools;
+    const row = (name: string) => rows.find((entry) => entry.name === name);
+
+    expect(rows.map((entry) => entry.name)).toEqual([
+      'search',
+      ...serviceToolNames,
+      ...taskToolNames,
+      ...monitorToolNames,
+      ...memoryToolNames,
+    ]);
+    expect(row('search')).toEqual({
+      name: 'search',
+      title: 'search',
+      plugin: 'alpha',
+      enabled: true,
+      installed: false,
+      missing: ['SEARCH_KEY'],
+    });
+    for (const name of [...serviceToolNames, ...monitorToolNames]) {
+      expect(row(name)).toMatchObject({ enabled: true, installed: false, needsService: true });
+      expect(row(name)).not.toHaveProperty('missing');
+    }
+    expect(row('read_docs')!.title).toBe('读取文档');
+    expect(row('create_task')).toEqual({
+      name: 'create_task',
+      title: '创建任务',
+      enabled: false,
+      installed: true,
+    });
+  });
+
+  it('装上了服务时四个工具不带 needsService；不认识的 LUOLI_TOOL_ 名字照旧是不认识的项', async () => {
+    const { get, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const rows = (await get()).body.tools;
+    expect(rows.find((entry) => entry.name === 'read_docs')).toEqual({
+      name: 'read_docs',
+      title: '读取文档',
+      enabled: true,
+      installed: true,
+    });
+    const { status, body } = await patch({ LUOLI_TOOL_NOTHING: false });
+    expect(status).toBe(400);
+    expect(body.problems).toEqual([
+      { name: 'LUOLI_TOOL_NOTHING', code: 'unknown', text: '不认识的项' },
+    ]);
+  });
+
+  it('设置来源总是给这次用的工具清单（不是全部可能出现的那一份）；没关任何工具时 disabledTools 是空的', async () => {
+    const { toolbox, settings, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const source = conversationSource(
+      settings,
+      () => ({}) as ConversationSettings['model'],
+      toolbox.forReply,
+    );
+
+    const all = source();
+    expect(all.tools).toBe(toolbox.installed());
+    expect(all.tools).not.toBe(toolbox.catalog.tools);
+    expect(all.disabledTools).toEqual([]);
+
+    await patch({ LUOLI_TOOL_READ_FEED: false, LUOLI_MEMORY: false });
+    expect(source().disabledTools).toEqual([...memoryToolNames, 'read_feed']);
   });
 });

@@ -33,6 +33,7 @@ import { relayChanges } from './relay.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
+import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createConnectionTest } from './settings/connection.js';
 import {
   conversationSource,
@@ -50,7 +51,7 @@ import {
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
-import { createToolBox } from './toolbox.js';
+import { createToolBox, createToolCatalog } from './toolbox.js';
 import { toolSummaries } from './tool-summary.js';
 import { createViews } from './views.js';
 import { openWebState, type WebState } from './web-state.js';
@@ -65,9 +66,25 @@ if (!pluginCheck.ok) {
   process.exit(1);
 }
 
-// 配置：设置（ADR-0016）由默认值、环境变量、设置文件三层合并（插件的项也是），启动项只来自环境变量。
-// 有误时一次列全、不带任何值，退出
-const parsed = loadServerConfig(process.env, { pluginSettings: pluginCheck.settings });
+// 全部可能出现的工具（ADR-0023）：每个工具一个开关（LUOLI_TOOL_*），也并进设置的那张表；工具的组、历史的
+// 呈现、显示名都照它。工具有误、监听的元文档有误时退出。服务层、任务服务、记忆的服务都在工具执行时才取
+const builtCatalog = createToolCatalog({
+  plugins,
+  layer: () => services.layer,
+  tasks: () => taskService,
+  memories: () => memoryService,
+});
+if (!builtCatalog.ok) {
+  console.error(builtCatalog.error);
+  process.exit(1);
+}
+const toolCatalog = builtCatalog.catalog;
+
+// 配置：设置（ADR-0016）由默认值、环境变量、设置文件三层合并（插件的项、工具的开关也是），启动项只来自
+// 环境变量。有误时一次列全、不带任何值，退出
+const parsed = loadServerConfig(process.env, {
+  pluginSettings: [...pluginCheck.settings, ...toolSwitchDefinitions(toolCatalog.entries)],
+});
 if (!parsed.ok) {
   console.error(parsed.error);
   process.exit(1);
@@ -132,16 +149,15 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
 // 工具箱（ADR-0014、ADR-0023）：照合并好的设置装上插件声明的服务（开关关着的、缺凭据的不装，各提示一行；
 // 凭据齐了检查不过时退出）和工具：插件的工具（缺凭据的不装，各提示一行）、读文档与调服务（安装着服务时）、
 // 任务工具（ADR-0010）、试跑监听与查动态（安装着服务时，ADR-0014）、记忆的三个工具（ADR-0019），按这个
-// 顺序。工具有误、监听的元文档有误时退出。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、
-// 摘要开始时经设置来源取此刻的清单；记忆的三个工具每次回复给不给由设置里的开关定（见 conversationSource）。
-// 任务服务、记忆的服务要等包过一层的存储建好才有（见下文），工具执行时才取它
+// 顺序。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经设置来源取此刻的清单；
+// 开关关着的工具、记忆的开关关着时的三个工具这次回复不给（见 conversationSource）。任务服务、记忆的服务
+// 要等包过一层的存储建好才有（见下文），工具执行时才取它
 const built = createToolBox({
   plugins,
+  catalog: toolCatalog,
   settings,
   env: process.env,
   layer: services.layer,
-  tasks: () => taskService,
-  memories: () => memoryService,
   secrets: credentialSecrets,
   logger,
   report: (line) => console.error(line),
@@ -154,9 +170,14 @@ const toolbox = built.toolbox;
 // 保存之前一个服务的凭据一起检查（ADR-0023）：检查不过整个修改不存
 settings.addCheck(toolbox.check);
 
-// 设置的接口里只读地列出的工具和服务（装没装上、缺哪些凭据、今天的请求数），每次取此刻的
+// 设置的接口里列出的工具和服务（开关、装没装上、缺哪些凭据、今天的请求数），每次取此刻的
 const toolRows = () =>
-  describeTools({ plugins, installed: toolbox.tools(), skipped: toolbox.skippedTools() });
+  describeTools({
+    catalog: toolCatalog,
+    installed: toolbox.installed(),
+    skipped: toolbox.skippedTools(),
+    enabled: toolbox.toolEnabled,
+  });
 const serviceRows = () =>
   describeServices({
     plugins,
@@ -230,7 +251,7 @@ try {
 // 「此刻」：旁听会话管理里的每次回复，转成 live 事件；记着进行中回复的现场
 // 工具调用给界面看的一句话（工具定义里的摘要），整理消息与推实时事件时用
 // 照全部可能出现的工具：卸下、停用的工具，历史里它的调用照旧显示
-const summarize = toolSummaries(toolbox.catalog);
+const summarize = toolSummaries(toolCatalog.tools);
 
 const live = createLive({
   broadcast: (event) => events?.broadcast('live', event),
@@ -257,9 +278,11 @@ const events = config.web
 // 白名单里 id 的名称：Telegram 会话的标题，用到时现读
 const names = () => telegramNames(storage, logger);
 // 改了插件的项（ADR-0023）：工具箱照当时的设置重新算服务和工具的安装情况，监听的引擎把刚装上的服务的
-// 来源马上查一次。要登记在推 settings 事件之前（事件里带的工具、服务的情况要是新的）
+// 来源马上查一次；只改了工具的开关时不用重算（开关在每次回复开始时现取）。要登记在推 settings 事件之前
+// （事件里带的工具、服务的情况要是新的）
 settings.subscribe(({ changed, restored }) => {
-  if (![...changed, ...restored].some((name) => settings.catalog.pluginOf(name))) return;
+  const touched = [...changed, ...restored].map((name) => settings.catalog.pluginOf(name));
+  if (!touched.some((definition) => definition && definition.owner.role !== 'tool')) return;
   try {
     const { installed } = toolbox.refresh();
     if (installed.length > 0) {
@@ -329,12 +352,13 @@ const sessions = createSessions({
   settings: conversationSource(
     settings,
     modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch })),
-    toolbox.tools,
+    toolbox.forReply,
   ),
   replyFormat: replyFormats(settings),
   prompts,
-  // 这次发给模型的工具由设置来源给（此刻的清单）；这里给全部可能出现的工具，只用来呈现历史里的工具调用
-  tools: toolbox.catalog,
+  // 注意：这里给的是全部可能出现的工具（catalog），只用来呈现历史里的工具调用、算显示名。核心在设置来源没给
+  // 「这次用的工具清单」时会把它发给模型，所以上面的设置来源总是给清单（conversationSource 的 toolsOf 是必填的）
+  tools: toolCatalog.tools,
   storage: observed,
   fileStore,
   logger,
@@ -409,6 +433,7 @@ if (config.web && events && views) {
           settings,
           startup,
           tools: toolRows,
+          toolGroups: toolCatalog.groups,
           services: serviceRows,
           names,
         }),

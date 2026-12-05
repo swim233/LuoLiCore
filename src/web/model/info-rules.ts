@@ -70,10 +70,13 @@ function markOf(found: SettingsTool[]): Mark {
  * 接口里有、几组里没有的工具（以后新加的插件的）各占一行，名称就是工具的名字，没有说明，次序照接口
  */
 export function toolRows(
-  api: readonly SettingsTool[],
+  all: readonly SettingsTool[],
   groups: readonly ToolGroupDef[],
   enabled: (setting: string) => boolean = () => true,
 ): ToolRow[] {
+  // 核心服务从 ADR-0023 起也列出因为一个服务都没安装而没有的工具（带 needsService）；这里照旧当它们不在，
+  // 那一组照旧写「未安装」、接「请至少安装一个服务」
+  const api = all.filter((t) => !t.needsService);
   const known = new Set(groups.flatMap((g) => g.tools));
   const rows: ToolRow[] = groups.map((g) => {
     const found = api.filter((t) => g.tools.includes(t.name));

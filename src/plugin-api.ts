@@ -29,6 +29,12 @@ export {
 export type Plugin = {
   /** 插件名：小写字母、数字、下划线，以字母开头，清单里不能重复 */
   readonly name: string;
+  /**
+   * 给人看的名称（ADR-0023）：插件的工具在面板里是一组，这是组的名称，如「抓取网页」。没写时用第一个工具的显示名
+   */
+  readonly title?: string;
+  /** 一句话的简介：面板里那一组工具的说明 */
+  readonly summary?: string;
   /** 插件里的工具，按这个顺序发给模型；没有时是空的 */
   readonly tools: readonly ToolDefinition[];
   /** 插件声明的服务（defineService 的结果）；没有时是空的 */
@@ -91,6 +97,8 @@ export type PluginSetting =
  */
 export function definePlugin({
   name,
+  title,
+  summary,
   tools = [],
   services = [],
   credentials = [],
@@ -98,6 +106,10 @@ export function definePlugin({
 }: {
   /** 插件名：小写字母、数字、下划线，以字母开头，清单里不能重复 */
   name: string;
+  /** 给人看的名称：面板里这个插件的工具那一组的名称；没写时用第一个工具的显示名 */
+  title?: string;
+  /** 一句话的简介：面板里那一组工具的说明 */
+  summary?: string;
   /** 插件里的工具（defineTool 的结果），按这个顺序发给模型 */
   tools?: readonly ToolDefinition[];
   /** 插件声明的服务（defineService 的结果） */
@@ -109,6 +121,8 @@ export function definePlugin({
 }): Plugin {
   return {
     name,
+    ...(title !== undefined ? { title } : {}),
+    ...(summary !== undefined ? { summary } : {}),
     tools: [...tools],
     services: [...services],
     credentials: credentials.map((credential) => ({ ...credential })),

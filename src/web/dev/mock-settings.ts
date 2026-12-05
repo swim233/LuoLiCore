@@ -176,7 +176,7 @@ const QWEATHER_ENV = [
  *  缺环境变量的演示里另有一个假插件的工具，没装上，用来看「未安装：缺少 …」和「几组里没有的工具」 */
 function toolsFor(mode: 'installed' | 'missing' | 'none'): SettingsTool[] {
   const serviceOn = mode === 'installed';
-  return [
+  const tools: Array<Omit<SettingsTool, 'title' | 'enabled'>> = [
     { name: 'fetch', plugin: 'fetch', installed: true },
     ...(mode === 'missing'
       ? [{ name: 'demo_search', plugin: 'demo', installed: false, missing: ['DEMO_SEARCH_KEY'] }]
@@ -202,6 +202,8 @@ function toolsFor(mode: 'installed' | 'missing' | 'none'): SettingsTool[] {
     { name: 'update_memory', installed: true },
     { name: 'delete_memory', installed: true },
   ];
+  // 显示名、开关（ADR-0023）：面板这时还不用，先照工具名、都开着（模拟数据在面板那几步重写）
+  return tools.map((tool) => ({ ...tool, title: tool.name, enabled: true }));
 }
 
 function servicesFor(mode: 'installed' | 'missing' | 'none'): SettingsService[] {
@@ -317,6 +319,8 @@ export class MockSettings {
       items: this.items(),
       startup: STARTUP,
       tools: toolsFor(mode),
+      // 工具的组（ADR-0023）：面板这时还不用，照旧用自己的 TOOL_GROUPS
+      toolGroups: [],
       services: servicesFor(mode),
     };
   }

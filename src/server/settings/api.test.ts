@@ -8,9 +8,8 @@ import { closeAll, ok, onClose, onlyLoopback, serve } from '../../net/test-serve
 import { definePlugin } from '../../plugin-api.js';
 import { parseServerConfig } from '../config.js';
 import { openFeedsDb } from '../feeds-db.js';
-import { checkPlugins } from '../plugins.js';
 import { fakeService, tempDir } from '../services/test-services.js';
-import { testService } from '../test-kit.js';
+import { testPlugins, testService } from '../test-kit.js';
 import type { SettingItem, SettingsPatchError, SettingsResponse } from '../types.js';
 import { settingDefinitions } from './definitions.js';
 import { readSettingsFile } from './file.js';
@@ -113,11 +112,10 @@ async function setup() {
     OTHER_HOST: otherHost,
     OTHER_KEY_FILE: otherKeyFile,
   };
-  const checked = checkPlugins(plugins);
-  if (!checked.ok) throw new Error(checked.error);
+  const prepared = testPlugins(plugins);
   const parsed = parseServerConfig(env, {
     systemUser: () => 'alice',
-    pluginSettings: checked.settings,
+    pluginSettings: prepared.settings,
     file: readSettingsFile(settingsPath),
   });
   if (!parsed.ok) throw new Error(parsed.error);
@@ -130,7 +128,7 @@ async function setup() {
   });
   const service = await testService({
     settings: { current: parsed.settings, startup: parsed.startup },
-    plugins: { list: plugins, env, feeds, requester },
+    plugins: { prepared, env, feeds, requester },
   });
   const layer = service.layer!;
   const get = async () => {
@@ -153,7 +151,22 @@ async function setup() {
 const itemOf = (body: SettingsResponse, name: string): SettingItem =>
   body.items.find((item) => item.name === name)!;
 
-/** 插件的项的名字，照表里的次序 */
+/** 核心服务自己的工具和显示名，照发给模型的次序（装上了服务时） */
+const coreToolTitles = [
+  ['read_docs', '读取文档'],
+  ['call_service', '调用服务'],
+  ['create_task', '创建任务'],
+  ['list_tasks', '列出任务'],
+  ['cancel_task', '取消任务'],
+  ['update_task', '修改任务'],
+  ['try_monitor', '测试监听'],
+  ['read_feed', '查看动态'],
+  ['add_memory', '新增记忆'],
+  ['update_memory', '更新记忆'],
+  ['delete_memory', '删除记忆'],
+] as const;
+
+/** 插件的项的名字，照表里的次序（每个工具的开关接在最后，照发给模型的次序） */
 const pluginItemNames = [
   'DEMO_TOKEN',
   'SEARCH_KEY',
@@ -168,6 +181,9 @@ const pluginItemNames = [
   'OTHER_ENABLED',
   'OTHER_MAX_REQUESTS_PER_DAY',
   'OTHER_MIN_INTERVAL_MINUTES',
+  'LUOLI_TOOL_DICE',
+  'LUOLI_TOOL_SEARCH',
+  ...coreToolTitles.map(([name]) => `LUOLI_TOOL_${name.toUpperCase()}`),
 ];
 
 describe('GET /api/settings', () => {
@@ -328,6 +344,23 @@ describe('GET /api/settings', () => {
       title: '退路',
       owner: { plugin: 'alpha', role: 'setting' },
     });
+    expect(itemOf(body, 'LUOLI_TOOL_SEARCH')).toEqual({
+      name: 'LUOLI_TOOL_SEARCH',
+      group: 'tools',
+      kind: 'switch',
+      source: 'default',
+      required: false,
+      value: true,
+      default: true,
+      title: 'search',
+      owner: { role: 'tool', tool: 'search', plugin: 'alpha' },
+    });
+    // 核心服务自己的工具：没有插件，名称是显示名
+    expect(itemOf(body, 'LUOLI_TOOL_CREATE_TASK')).toMatchObject({
+      title: '创建任务',
+      owner: { role: 'tool', tool: 'create_task' },
+    });
+    expect(itemOf(body, 'LUOLI_TOOL_CREATE_TASK').owner).not.toHaveProperty('plugin');
     expect(itemOf(body, 'DEMO_ENABLED')).toEqual({
       name: 'DEMO_ENABLED',
       group: 'tools',
@@ -418,26 +451,57 @@ describe('GET /api/settings', () => {
     ]);
   });
 
-  it('工具：插件的（没装上的带缺的变量名）在前，照发给模型的次序；核心服务自己的没有插件', async () => {
+  it('工具：全部可能出现的工具照发给模型的次序，带显示名（没有的是工具名）、插件、开关、装没装上，没装上的带缺的凭据名', async () => {
     const { get } = await setup();
     const { body } = await get();
 
     expect(body.tools).toEqual([
-      { name: 'dice', plugin: 'alpha', installed: true },
-      { name: 'search', plugin: 'alpha', installed: false, missing: ['SEARCH_KEY'] },
-      ...[
-        'read_docs',
-        'call_service',
-        'create_task',
-        'list_tasks',
-        'cancel_task',
-        'update_task',
-        'try_monitor',
-        'read_feed',
-        'add_memory',
-        'update_memory',
-        'delete_memory',
-      ].map((name) => ({ name, installed: true })),
+      { name: 'dice', title: 'dice', plugin: 'alpha', enabled: true, installed: true },
+      {
+        name: 'search',
+        title: 'search',
+        plugin: 'alpha',
+        enabled: true,
+        installed: false,
+        missing: ['SEARCH_KEY'],
+      },
+      ...coreToolTitles.map(([name, title]) => ({ name, title, enabled: true, installed: true })),
+    ]);
+  });
+
+  it('工具的组：插件的组在前（没写名称时是第一个工具的显示名），然后是外部服务、任务、监听、记忆；组里照发给模型的次序', async () => {
+    const { get } = await setup();
+    const { body } = await get();
+
+    expect(body.toolGroups).toEqual([
+      { id: 'alpha', title: 'dice', plugin: 'alpha', tools: ['dice', 'search'] },
+      {
+        id: 'services',
+        title: '外部服务',
+        desc: '阅读服务文档，调用已安装的服务。',
+        tools: ['read_docs', 'call_service'],
+        needsService: true,
+      },
+      {
+        id: 'tasks',
+        title: '任务',
+        desc: '创建、查看、修改、取消定时任务与监听任务。',
+        tools: ['create_task', 'list_tasks', 'cancel_task', 'update_task'],
+      },
+      {
+        id: 'monitors',
+        title: '监听',
+        desc: '测试监听任务的描述，查看监听任务保存的条目。',
+        tools: ['try_monitor', 'read_feed'],
+        needsService: true,
+      },
+      {
+        id: 'memory',
+        title: '记忆',
+        desc: '新增、更新、删除会话的记忆。',
+        tools: ['add_memory', 'update_memory', 'delete_memory'],
+        master: 'LUOLI_MEMORY',
+      },
     ]);
   });
 

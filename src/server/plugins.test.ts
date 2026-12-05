@@ -22,7 +22,8 @@ import { createMonitorDoc, type MonitorDoc } from './monitors/docs.js';
 import { checkPlugins } from './plugins.js';
 import { createServiceLayer, ServiceError } from './services/layer.js';
 import { fakeDocs, fakeService, recording, tempDir } from './services/test-services.js';
-import { createToolBox } from './toolbox.js';
+import { toolSwitchDefinitions } from './settings/plugin-settings.js';
+import { createToolBox, createToolCatalog } from './toolbox.js';
 
 afterEach(closeAll);
 
@@ -55,8 +56,9 @@ const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
 
 /**
- * 照 main.ts 的做法装配：先查插件清单的声明，再合并设置（环境变量、设置文件 file）；然后建服务层（feeds.db 用
- * 内存里的，请求器只放行 127.0.0.1），由工具箱照合并以后的设置装上服务和工具。
+ * 照 main.ts 的做法装配：先查插件清单的声明，再定下全部可能出现的工具（catalog），再合并设置（环境变量、设置
+ * 文件 file；插件的项和每个工具的开关都在里面）；然后建服务层（feeds.db 用内存里的，请求器只放行 127.0.0.1），
+ * 由工具箱照合并以后的设置装上服务和工具。
  * 返回此刻的工具、服务层（装上了服务时）、错误信息、提示行与日志
  */
 function assemble(
@@ -67,13 +69,6 @@ function assemble(
   const { logger, entries, lines, report } = recording();
   const checked = checkPlugins(pluginList);
   if (!checked.ok) return { error: checked.error, entries, lines };
-  const fullEnv = { ...base, ...env };
-  const parsed = parseServerConfig(fullEnv, {
-    systemUser: () => 'alice',
-    pluginSettings: checked.settings,
-    ...(file ? { file: { ok: true, content: file } } : {}),
-  });
-  if (!parsed.ok) return { error: parsed.error, entries, lines };
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester({ isBlocked: onlyLoopback });
   onClose(async () => {
@@ -82,20 +77,34 @@ function assemble(
   });
   const secrets = createCredentialSecrets();
   const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
+  const builtCatalog = createToolCatalog({
+    plugins: pluginList,
+    layer: () => layer,
+    tasks,
+    memories,
+    ...(monitorDoc ? { monitorDoc } : {}),
+  });
+  if (!builtCatalog.ok) return { error: builtCatalog.error, entries, lines };
+  const { catalog } = builtCatalog;
+  const fullEnv = { ...base, ...env };
+  const parsed = parseServerConfig(fullEnv, {
+    systemUser: () => 'alice',
+    pluginSettings: [...checked.settings, ...toolSwitchDefinitions(catalog.entries)],
+    ...(file ? { file: { ok: true, content: file } } : {}),
+  });
+  if (!parsed.ok) return { error: parsed.error, entries, lines };
   const built = createToolBox({
     plugins: pluginList,
+    catalog,
     settings: parsed.settings,
     env: fullEnv,
     layer,
-    tasks,
-    memories,
     secrets,
     logger,
     report,
-    ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!built.ok) return { error: built.error, entries, lines };
-  const tools = built.toolbox.tools();
+  const tools = built.toolbox.installed();
   return {
     names: tools.map((t) => t.definition.name),
     tools,
@@ -103,6 +112,7 @@ function assemble(
     skipped: built.toolbox.skippedTools(),
     layer: layer.services.length > 0 ? layer : undefined,
     toolbox: built.toolbox,
+    catalog,
     settings: parsed.settings,
     entries,
     lines,
@@ -405,6 +415,26 @@ describe('插件的声明', () => {
         `${label} LUOLI_WEATHER_ENABLED 不可以 LUOLI_ 开头`,
         `${label} LUOLI_WEATHER_MAX_REQUESTS_PER_DAY 不可以 LUOLI_ 开头`,
         `${label} LUOLI_WEATHER_MIN_INTERVAL_MINUTES 不可以 LUOLI_ 开头`,
+      ].join('，')}）`,
+    );
+  });
+
+  it('工具的开关由工具名推出（LUOLI_TOOL_…），和核心服务的项重名时报声明有误；插件的名称、简介写错时也报', () => {
+    const { error } = assemble([
+      definePlugin({
+        name: 'p',
+        title: ' ',
+        summary: 3 as unknown as string,
+        tools: [tool('timeout'), tool('history_chars'), tool('fine')],
+      }),
+    ]);
+
+    expect(error).toBe(
+      `插件定义有误：p（${[
+        '名称须为非空的字符串',
+        '简介须为字符串',
+        '工具 timeout 的开关 LUOLI_TOOL_TIMEOUT 和核心服务的项重名',
+        '工具 history_chars 的开关 LUOLI_TOOL_HISTORY_CHARS 和核心服务的项重名',
       ].join('，')}）`,
     );
   });
@@ -886,5 +916,109 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
     expect(server.requests).toEqual([]);
 
     expect((await layer.readDoc('qweather', 'weather_minutely')).trim()).not.toBe('');
+  });
+});
+
+describe('工具的组（ADR-0023）', () => {
+  it('插件清单：抓取网页（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
+    const { catalog } = assemble(plugins);
+
+    expect(catalog!.groups).toEqual([
+      {
+        id: 'fetch',
+        title: '抓取网页',
+        desc: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
+        plugin: 'fetch',
+        tools: ['fetch'],
+      },
+      {
+        id: 'services',
+        title: '外部服务',
+        desc: '阅读服务文档，调用已安装的服务。',
+        tools: ['read_docs', 'call_service'],
+        needsService: true,
+      },
+      {
+        id: 'tasks',
+        title: '任务',
+        desc: '创建、查看、修改、取消定时任务与监听任务。',
+        tools: ['create_task', 'list_tasks', 'cancel_task', 'update_task'],
+      },
+      {
+        id: 'monitors',
+        title: '监听',
+        desc: '测试监听任务的描述，查看监听任务保存的条目。',
+        tools: ['try_monitor', 'read_feed'],
+        needsService: true,
+      },
+      {
+        id: 'memory',
+        title: '记忆',
+        desc: '新增、更新、删除会话的记忆。',
+        tools: ['add_memory', 'update_memory', 'delete_memory'],
+        master: 'LUOLI_MEMORY',
+      },
+    ]);
+  });
+
+  it('插件没写名称时用第一个工具的显示名（没有显示名的是工具名）；没有工具的插件不成组；一个服务都没声明时没有外部服务、监听两组', () => {
+    const titled = defineTool({
+      name: 'lookup',
+      title: '查一查',
+      description: 'lookup',
+      input: z.object({}),
+      execute: () => 'ok',
+    });
+    const { catalog } = assemble([
+      definePlugin({ name: 'a', tools: [titled, tool('a2')] }),
+      definePlugin({ name: 'b', tools: [tool('b1')] }),
+    ]);
+
+    expect(catalog!.groups.map(({ id, title, tools }) => [id, title, tools])).toEqual([
+      ['a', '查一查', ['lookup', 'a2']],
+      ['b', 'b1', ['b1']],
+      ['tasks', '任务', ['create_task', 'list_tasks', 'cancel_task', 'update_task']],
+      ['memory', '记忆', ['add_memory', 'update_memory', 'delete_memory']],
+    ]);
+    expect(catalog!.entries.slice(0, 2)).toEqual([
+      { name: 'lookup', title: '查一查', plugin: 'a' },
+      { name: 'a2', title: 'a2', plugin: 'a' },
+    ]);
+  });
+
+  it('每个工具一个开关：插件的项后面照发给模型的次序，名称是显示名；声明了服务没装上时服务的四个工具也有', () => {
+    const { settings } = assemble(plugins);
+
+    const switches = settings!.catalog.plugin.filter(
+      (definition) => definition.owner.role === 'tool',
+    );
+    expect(switches.map(({ name, title }) => [name, title])).toEqual([
+      ['LUOLI_TOOL_FETCH', '抓取网页'],
+      ['LUOLI_TOOL_READ_DOCS', '读取文档'],
+      ['LUOLI_TOOL_CALL_SERVICE', '调用服务'],
+      ['LUOLI_TOOL_CREATE_TASK', '创建任务'],
+      ['LUOLI_TOOL_LIST_TASKS', '列出任务'],
+      ['LUOLI_TOOL_CANCEL_TASK', '取消任务'],
+      ['LUOLI_TOOL_UPDATE_TASK', '修改任务'],
+      ['LUOLI_TOOL_TRY_MONITOR', '测试监听'],
+      ['LUOLI_TOOL_READ_FEED', '查看动态'],
+      ['LUOLI_TOOL_ADD_MEMORY', '新增记忆'],
+      ['LUOLI_TOOL_UPDATE_MEMORY', '更新记忆'],
+      ['LUOLI_TOOL_DELETE_MEMORY', '删除记忆'],
+    ]);
+    expect(switches[0]).toMatchObject({
+      kind: 'switch',
+      default: true,
+      group: 'tools',
+      owner: { role: 'tool', tool: 'fetch', plugin: 'fetch' },
+    });
+    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_DELETE_MEMORY');
+  });
+
+  it('关着的工具启动时不提示', () => {
+    const { lines, names } = assemble(plugins, { LUOLI_TOOL_FETCH: 'off' });
+    expect(lines).toEqual([expect.stringMatching(/^服务 qweather 未安装/)]);
+    // 装上的工具不看开关
+    expect(names).toContain('fetch');
   });
 });

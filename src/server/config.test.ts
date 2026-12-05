@@ -46,6 +46,7 @@ function coreSettingsOf(result: ReturnType<typeof parse>) {
   const settings: Partial<ConversationSettings> = conversationSource(
     result.settings,
     () => ({}) as ConversationSettings['model'],
+    () => ({ tools: [], disabled: [] }),
   )();
   delete settings.model;
   return settings;
@@ -88,6 +89,7 @@ describe('洛璃服务的配置', () => {
       },
       memory: true,
       disabledTools: [],
+      tools: [],
     });
     expect(result.ok && result.config).toEqual({
       dbPath: 'data/luoli.db',

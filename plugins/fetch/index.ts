@@ -124,7 +124,12 @@ export function createFetchTool({
 export const fetchTool = createFetchTool();
 
 /** fetch 插件：只有 fetch 这一个工具。列进插件清单 plugins/index.ts */
-export const fetchPlugin = definePlugin({ name: 'fetch', tools: [fetchTool] });
+export const fetchPlugin = definePlugin({
+  name: 'fetch',
+  title: '抓取网页',
+  summary: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
+  tools: [fetchTool],
+});
 
 /** 去掉首尾空白；没写协议的（example.com/a、www.example.com）补成 https */
 function normalizeUrl(raw: string): URL {

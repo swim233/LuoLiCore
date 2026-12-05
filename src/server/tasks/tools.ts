@@ -47,13 +47,15 @@ type Monitors = { services: readonly ServiceInfo[] };
 
 /**
  * 造四个任务工具，把任务服务传进去。给的是取服务的函数：工具在服务启动时就要装配，任务服务要等
- * 包过一层的存储建好才有，工具执行时才取。给了 monitors（装上了服务）时能建、改监听任务
+ * 包过一层的存储建好才有，工具执行时才取。给了 monitors（装上了服务）时能建、改监听任务。
+ * 没给 monitors、给了 services 时（装上了服务，但「测试监听」的开关关着，ADR-0023）：工具的定义和一个服务都
+ * 没安装时相同，结果里的服务、接口名称照 services 写
  */
 export function createTaskTools(
   service: () => Service,
-  { monitors }: { monitors?: Monitors } = {},
+  { monitors, services }: { monitors?: Monitors; services?: readonly ServiceInfo[] } = {},
 ): ToolDefinition[] {
-  const titles = serviceTitles(monitors?.services ?? []);
+  const titles = serviceTitles(monitors?.services ?? services ?? []);
   return [
     createTaskTool(service, monitors, titles),
     listTasksTool(service, titles),

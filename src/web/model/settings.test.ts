@@ -437,6 +437,7 @@ describe('读', () => {
           items: fixtures(),
           startup: [{ name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: true }],
           tools: [],
+          toolGroups: [],
           services: [],
         }),
       }),
@@ -476,7 +477,8 @@ describe('读', () => {
       api({
         settings: () =>
           new Promise((res) => {
-            finish = (items) => res({ items, startup: [], tools: [], services: [] });
+            finish = (items) =>
+              res({ items, startup: [], tools: [], toolGroups: [], services: [] });
           }),
       }),
     );

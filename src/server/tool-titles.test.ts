@@ -18,7 +18,8 @@ import { openFeedsDb } from './feeds-db.js';
 import { checkPlugins } from './plugins.js';
 import { createServiceLayer } from './services/layer.js';
 import { fakeService, recording } from './services/test-services.js';
-import { createToolBox } from './toolbox.js';
+import { toolSwitchDefinitions } from './settings/plugin-settings.js';
+import { createToolBox, createToolCatalog } from './toolbox.js';
 import { toolSummaries } from './tool-summary.js';
 
 // 工具的显示名（ADR-0019）：十二个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」），
@@ -47,12 +48,6 @@ function assembleAll(): InstalledTool[] {
   const pluginList = [...plugins, weather];
   const checked = checkPlugins(pluginList);
   if (!checked.ok) throw new Error(checked.error);
-  const env = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
-  const parsed = parseServerConfig(env, {
-    systemUser: () => 'alice',
-    pluginSettings: checked.settings,
-  });
-  if (!parsed.ok) throw new Error(parsed.error);
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester();
   onClose(async () => {
@@ -61,23 +56,36 @@ function assembleAll(): InstalledTool[] {
   });
   const secrets = createCredentialSecrets();
   const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
-  const built = createToolBox({
+  const builtCatalog = createToolCatalog({
     plugins: pluginList,
-    settings: parsed.settings,
-    env,
-    layer,
+    layer: () => layer,
     tasks: () => {
       throw new Error('不该取任务服务');
     },
     memories: () => {
       throw new Error('不该取记忆的服务');
     },
+  });
+  if (!builtCatalog.ok) throw new Error(builtCatalog.error);
+  const { catalog } = builtCatalog;
+  const env = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
+  const parsed = parseServerConfig(env, {
+    systemUser: () => 'alice',
+    pluginSettings: [...checked.settings, ...toolSwitchDefinitions(catalog.entries)],
+  });
+  if (!parsed.ok) throw new Error(parsed.error);
+  const built = createToolBox({
+    plugins: pluginList,
+    catalog,
+    settings: parsed.settings,
+    env,
+    layer,
     secrets,
     logger,
     report,
   });
   if (!built.ok) throw new Error(built.error);
-  return [...built.toolbox.tools()];
+  return [...built.toolbox.installed()];
 }
 
 describe('十二个工具的显示名', () => {

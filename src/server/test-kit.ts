@@ -24,7 +24,10 @@ import type { Requester } from '../net/index.js';
 import type { Env } from '../shared/config.js';
 import { createCredentialSecrets, trackCredentials } from './credentials.js';
 import type { MonitorDoc } from './monitors/docs.js';
-import { createToolBox, type ToolBox } from './toolbox.js';
+import { checkPlugins } from './plugins.js';
+import { toolSwitchDefinitions } from './settings/plugin-settings.js';
+import type { PluginSettingDefinition } from './settings/definitions.js';
+import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from './toolbox.js';
 import { createLive } from './live.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
@@ -137,7 +140,8 @@ export function emptyViews() {
  * tasks.start()）。request 默认带上本机的 Host。
  * plugins（ADR-0023，要同时给 settings）：照服务的接法由工具箱装上插件的服务和工具（服务层在这里建，凭据记进
  * 要抹掉的秘密），保存前一个服务的凭据一起检查，改了插件的项以后重新算安装情况；这时工具清单全由工具箱给
- * （tools、taskTools、memoryTools、monitors 不再用），每次回复经设置来源取此刻的清单
+ * （tools、taskTools、memoryTools、monitors 不再用），每次回复经设置来源取此刻的清单和开关关着的工具。
+ * 插件清单先经 testPlugins 定下全部可能出现的工具（设置要照它的 settings 合并：每个工具的开关在里面）
  */
 export async function testService({
   storage = testStorage(),
@@ -210,13 +214,12 @@ export async function testService({
    * 人设是「你是测试助手」，没有提示词的接口
    */
   prompts?: { dir: string; overrideDir: string; personaPath?: string };
-  /** 插件（见上）：清单、启动时的环境变量、服务层用的 feeds.db 和请求器、元文档、服务层的「现在」 */
+  /** 插件（见上）：testPlugins 的结果、启动时的环境变量、服务层用的 feeds.db 和请求器、服务层的「现在」 */
   plugins?: {
-    list: readonly Plugin[];
+    prepared: TestPlugins;
     env: Env;
     feeds: FeedsDb;
     requester: Requester;
-    monitorDoc?: MonitorDoc;
     now?: () => Date;
   };
   settings?: {
@@ -257,17 +260,16 @@ export async function testService({
       secrets: credentialSecrets.list,
       ...(plugins.now ? { now: plugins.now } : {}),
     });
+    plugins.prepared.bind({ layer, tasks: () => tasks!, memories: () => memory.service! });
     const built = createToolBox({
-      plugins: plugins.list,
+      plugins: plugins.prepared.list,
+      catalog: plugins.prepared.catalog,
       settings: settings.current,
       env: plugins.env,
       layer,
-      tasks: () => tasks!,
-      memories: () => memory.service!,
       secrets: credentialSecrets,
       logger,
       report: (line) => reports.push(line),
-      ...(plugins.monitorDoc ? { monitorDoc: plugins.monitorDoc } : {}),
     });
     if (!built.ok) throw new Error(built.error);
     toolbox = built.toolbox;
@@ -297,7 +299,7 @@ export async function testService({
     ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
   ];
   const installed = toolbox
-    ? toolbox.catalog
+    ? toolbox.catalog.tools
     : serviceTools.length > 0
       ? [...tools, ...installTools(serviceTools, {}).tools]
       : tools;
@@ -411,7 +413,11 @@ export async function testService({
     sessions = settings
       ? createSessions({
           ...shared,
-          settings: conversationSource(settings.current, models ?? (() => fixed!), toolbox?.tools),
+          settings: conversationSource(
+            settings.current,
+            models ?? (() => fixed!),
+            toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
+          ),
         })
       : createSessions({ ...shared, model: fixed!, maxRetries });
     sessions.onReply(live.listener);
@@ -438,15 +444,16 @@ export async function testService({
   const toolRows = (): SettingsTool[] =>
     toolbox
       ? describeTools({
-          plugins: plugins!.list,
-          installed: toolbox.tools(),
+          catalog: toolbox.catalog,
+          installed: toolbox.installed(),
           skipped: toolbox.skippedTools(),
+          enabled: toolbox.toolEnabled,
         })
       : [...(settings?.tools ?? [])];
   const serviceRows = (): SettingsService[] =>
     toolbox && monitors
       ? describeServices({
-          plugins: plugins!.list,
+          plugins: plugins!.prepared.list,
           installed: monitors.layer.services,
           credentials: toolbox.credentials,
           limits: toolbox.limits,
@@ -458,7 +465,10 @@ export async function testService({
     // 照服务的接法：改了插件的项，工具箱重新算，监听的引擎把刚装上的服务的来源马上查一次
     const box = toolbox;
     settings.current.subscribe(({ changed, restored }) => {
-      if (![...changed, ...restored].some((key) => settings.current.catalog.pluginOf(key))) return;
+      const touched = [...changed, ...restored].map((key) =>
+        settings.current.catalog.pluginOf(key),
+      );
+      if (!touched.some((definition) => definition && definition.owner.role !== 'tool')) return;
       const { installed: added } = box.refresh();
       if (added.length > 0) void tasks?.servicesChanged();
     });
@@ -490,6 +500,7 @@ export async function testService({
           settings: settings.current,
           startup: settings.startup ?? [],
           tools: toolRows,
+          toolGroups: toolbox?.catalog.groups ?? [],
           services: serviceRows,
           names,
         }),
@@ -553,6 +564,53 @@ export async function testService({
     /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆的写入回 503） */
     closing: () => {
       leaving = true;
+    },
+  };
+}
+
+/** testPlugins 的结果：插件清单、全部可能出现的工具、设置要并进去的插件的项（含工具的开关）、接上服务的口子 */
+export type TestPlugins = {
+  list: readonly Plugin[];
+  catalog: ToolCatalog;
+  /** 插件的项加每个工具的开关（parseServerConfig 的 pluginSettings） */
+  settings: PluginSettingDefinition[];
+  /** testService 建好服务层、任务服务、记忆的服务以后接上（catalog 里的工具执行时才取它们） */
+  bind(parts: {
+    layer: ServiceLayer;
+    tasks: () => TaskService;
+    memories: () => MemoryService;
+  }): void;
+};
+
+/**
+ * 照服务的接法先查插件清单、定下全部可能出现的工具（ADR-0023）：设置照返回的 settings 合并（每个工具的开关
+ * 在里面），再把结果交给 testService 的 plugins。声明有误、工具有误时抛错
+ */
+export function testPlugins(
+  list: readonly Plugin[],
+  { monitorDoc }: { monitorDoc?: MonitorDoc } = {},
+): TestPlugins {
+  const checked = checkPlugins(list);
+  if (!checked.ok) throw new Error(checked.error);
+  let parts: Parameters<TestPlugins['bind']>[0] | undefined;
+  const bound = () => {
+    if (!parts) throw new Error('插件还没有接上服务（testService 的 plugins）');
+    return parts;
+  };
+  const built = createToolCatalog({
+    plugins: list,
+    layer: () => bound().layer,
+    tasks: () => bound().tasks(),
+    memories: () => bound().memories(),
+    ...(monitorDoc ? { monitorDoc } : {}),
+  });
+  if (!built.ok) throw new Error(built.error);
+  return {
+    list,
+    catalog: built.catalog,
+    settings: [...checked.settings, ...toolSwitchDefinitions(built.catalog.entries)],
+    bind: (next) => {
+      parts = next;
     },
   };
 }

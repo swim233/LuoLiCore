@@ -1,5 +1,6 @@
 import type { InstalledTool, Logger, Storage } from '../../core/index.js';
 import type { Plugin, ServiceDefinition } from '../../plugin-api.js';
+import type { ToolCatalog } from '../toolbox.js';
 import type { CredentialSource } from '../credentials.js';
 import type { ServiceLimits } from '../services/install.js';
 import type { ServiceInfo } from '../services/layer.js';
@@ -9,6 +10,7 @@ import type {
   SettingsResponse,
   SettingsService,
   SettingsTool,
+  SettingsToolGroup,
   StartupItem,
 } from '../types.js';
 import { defaultFor, definitionOf, isMultiline, type SettingDefinition } from './definitions.js';
@@ -18,38 +20,41 @@ import type { PluginSettingState, Settings, SettingState } from './settings.js';
 // 工具和服务的情况。任何密钥的值、文件的路径都不出现在这里；不是密钥的凭据给值（ADR-0023）
 
 /**
- * 工具：插件的工具照清单的先后（没装上的带缺的凭据名），后面是核心服务自己装上的工具；
- * 装上的照发给模型的次序（插件的工具本来就在最前面）
+ * 工具（ADR-0023）：全部可能出现的工具都列，照发给模型的次序：显示名、插件、开关、此刻装没装上（不看开关）；
+ * 没装上的，缺凭据的带缺的凭据名，因为一个服务都没安装而没有的带 needsService
  */
 export function describeTools({
-  plugins,
+  catalog,
   installed,
   skipped,
+  enabled,
 }: {
-  plugins: readonly Plugin[];
-  /** 装上的工具，照发给模型的次序 */
+  /** 全部可能出现的工具（工具箱的 catalog） */
+  catalog: Pick<ToolCatalog, 'entries' | 'needsService'>;
+  /** 此刻装上的工具 */
   installed: readonly InstalledTool[];
-  /** 缺凭据没装上的工具 */
+  /** 此刻没装上的插件工具和缺的凭据 */
   skipped: ReadonlyArray<{ name: string; missing: readonly string[] }>;
+  /** 工具的开关 */
+  enabled: (tool: string) => boolean;
 }): SettingsTool[] {
+  const installedNames = new Set(installed.map(({ definition }) => definition.name));
   const missing = new Map(skipped.map((tool) => [tool.name, [...tool.missing]]));
-  const pluginOf = new Map<string, string>();
-  const rows: SettingsTool[] = [];
-  for (const plugin of plugins) {
-    for (const tool of plugin.tools) {
-      pluginOf.set(tool.name, plugin.name);
-      const lacking = missing.get(tool.name);
-      rows.push(
-        lacking
-          ? { name: tool.name, plugin: plugin.name, installed: false, missing: lacking }
-          : { name: tool.name, plugin: plugin.name, installed: true },
-      );
-    }
-  }
-  for (const { definition } of installed) {
-    if (!pluginOf.has(definition.name)) rows.push({ name: definition.name, installed: true });
-  }
-  return rows;
+  return catalog.entries.map(({ name, title, plugin }): SettingsTool => {
+    const isInstalled = installedNames.has(name);
+    const lacking = isInstalled ? undefined : missing.get(name);
+    return {
+      name,
+      title,
+      ...(plugin !== undefined ? { plugin } : {}),
+      enabled: enabled(name),
+      installed: isInstalled,
+      ...(lacking && lacking.length > 0 ? { missing: lacking } : {}),
+      ...(!isInstalled && !lacking && catalog.needsService.has(name)
+        ? { needsService: true as const }
+        : {}),
+    };
+  });
 }
 
 /**
@@ -131,6 +136,7 @@ export async function settingsResponse({
   settings,
   startup,
   tools,
+  toolGroups,
   services,
   names,
 }: {
@@ -138,6 +144,8 @@ export async function settingsResponse({
   startup: readonly StartupItem[];
   /** 工具此刻的情况（见 describeTools） */
   tools: () => SettingsTool[];
+  /** 工具的组（启动时定下来） */
+  toolGroups: readonly SettingsToolGroup[];
   /** 服务此刻的情况（见 describeServices） */
   services: () => SettingsService[];
   /** 白名单里 id 的名称（见 telegramNames） */
@@ -148,6 +156,7 @@ export async function settingsResponse({
     items: settingItems(settings, known),
     startup: [...startup],
     tools: tools(),
+    toolGroups: toolGroups.map((group) => ({ ...group, tools: [...group.tools] })),
     services: services(),
   };
 }

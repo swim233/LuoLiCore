@@ -39,9 +39,9 @@ const data = (over: Partial<CardData> = {}): CardData => ({
   prompts: [prompt('persona'), prompt('a'), prompt('b')],
   promptsReady: true,
   tools: [
-    { name: 'fetch', installed: true },
-    { name: 'x', installed: false, missing: ['K'] },
-    { name: 'create_task', installed: true },
+    { name: 'fetch', title: 'fetch', enabled: true, installed: true },
+    { name: 'x', title: 'x', enabled: true, installed: false, missing: ['K'] },
+    { name: 'create_task', title: 'create_task', enabled: true, installed: true },
   ],
   services: [
     {
