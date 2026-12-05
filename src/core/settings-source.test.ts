@@ -557,7 +557,7 @@ describe('这次回复不给的工具（disabledTools）', () => {
 
     await round('一');
     change({ disabledTools: ['alpha'] });
-    expect(await conversation.compact({ by: { name: 'Alice' } })).toBe('compacted');
+    expect((await conversation.compact({ by: { name: 'Alice' } })).result).toBe('compacted');
 
     expect(namesOf(model, 1)).toEqual(['beta']);
     expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'none' });
@@ -585,12 +585,12 @@ describe('摘要：开始时取一份设置', () => {
     await until(() => first.doStreamCalls.length === 1);
     source.current = { ...source.current, model: second };
     release();
-    expect(await compacted).toBe('compacted');
+    expect((await compacted).result).toBe('compacted');
     expect(second.doStreamCalls).toHaveLength(0);
     expect((await store.currentSegment()).priorSummary).toBe('摘要甲');
 
     await conversation.append({ author: alice, text: '二' });
-    expect(await conversation.compact({ by: { name: 'Alice' } })).toBe('compacted');
+    expect((await conversation.compact({ by: { name: 'Alice' } })).result).toBe('compacted');
     expect(second.doStreamCalls).toHaveLength(1);
     expect((await store.calls()).map((row) => row.model)).toEqual(['model-a', 'model-b']);
   });
@@ -606,7 +606,7 @@ describe('摘要：开始时取一份设置', () => {
     const after = { ...before, model: second };
     let reads = 0;
     Object.defineProperty(source, 'current', { get: () => (reads++ === 0 ? before : after) });
-    expect(await conversation.compact({ by: { name: 'Alice' } })).toBe('compacted');
+    expect((await conversation.compact({ by: { name: 'Alice' } })).result).toBe('compacted');
 
     expect([first.doStreamCalls.length, second.doStreamCalls.length]).toEqual([0, 1]);
     expect((await store.calls()).map((row) => row.model)).toEqual(['model-b']);

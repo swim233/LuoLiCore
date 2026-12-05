@@ -39,9 +39,10 @@ import { RichMessageError, type InputRichMessage } from './rich.js';
  *   resolveThreadId、buildChatTargetParams、buildReplyParameters 拼。失败按基类换成的错误类的名字
  *   （ResourceNotFoundError、ValidationError、PermissionError）分出不认识接口、拒收两种，
  *   依赖 4.43.0 的 telegramFetch、这几个方法和这些名字，升级前要核对。
- * - 发带格式标记的普通消息（postTextMessage，尾部的斜体）：同样直接用 telegramFetch 调
- *   sendMessage，参数用同样的几个方法拼。postMessage 会改动文字（把 {{emoji:名字}} 换成 emoji、
- *   超长时截断），entities 的 offset 就对不上了。不带格式标记的普通消息照旧走 postMessage、reply。
+ * - 发带格式标记的普通消息（postTextMessage，尾部的斜体、压缩和清空提示的格式）：同样直接用
+ *   telegramFetch 调 sendMessage，参数用同样的几个方法拼。postMessage 会改动文字（把 {{emoji:名字}}
+ *   换成 emoji、超长时截断），entities 的 offset 就对不上了。不带格式标记的普通消息照旧走 postMessage、
+ *   reply。
  * - 连接状态：记下最近一次拉取更新是否成功（connected）与成功的时间，变了时调 onConnectionChange，
  *   洛璃服务据此报告「离线」。断开期间的拉取不长轮询（timeout 0），恢复后第一次拉取就立即返回、
  *   变回连上；之后照旧长轮询。否则恢复后要等一次长轮询返回（默认 30 秒）才知道连上了。

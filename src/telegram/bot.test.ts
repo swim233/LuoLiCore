@@ -8,6 +8,8 @@ import {
   createMemoryStorage,
   defineTool,
   installTools,
+  type ClearOutcome,
+  type CompactOutcome,
   type Conversation,
   type InstalledTool,
   type Logger,
@@ -136,6 +138,7 @@ function setup({
   onSend,
   onRound,
   inFlight,
+  commands,
 }: {
   model: MockLanguageModelV4;
   storage?: Storage;
@@ -174,6 +177,8 @@ function setup({
   onRound?: (notice: RoundNotice) => void;
   /** 在路上的消息（适配器登记的账）；不给时不等 */
   inFlight?: InFlight;
+  /** 给了时，会话的 compact()、clear() 换成它们（核心给出的结果由测试摆好） */
+  commands?: Partial<Pick<Conversation, 'compact' | 'clear'>>;
 }) {
   const settings: TelegramSettings = {
     chats: new Set(chats.map((chat) => String(chat.id))),
@@ -211,8 +216,9 @@ function setup({
         tools,
       });
       conversations.push(conversation);
-      if (!replyStream) return conversation;
-      return { ...conversation, reply: (options) => replyStream(options?.abortSignal) };
+      const shared = { ...conversation, ...commands };
+      if (!replyStream) return shared;
+      return { ...shared, reply: (options) => replyStream(options?.abortSignal) };
     },
     sender: {
       typing: async (target) => {
@@ -1844,6 +1850,9 @@ describe('分条发送（装了工具时）', () => {
 });
 
 describe('指令（/compact、/clear）', () => {
+  // 这一组照用量尾部关着时的样子：成功的提示是固定的一句（开着时画出上下文的大小，见下面那一组）
+  const setupCommands = (options: Parameters<typeof setup>[0]) =>
+    setup({ usage: false, ...options });
   const alicePrivate: TelegramChat = { id: alice.id, type: 'private', first_name: 'Alice' };
   const byAlice = { id: String(alice.id), name: 'Alice' };
   const quoted = (sent: Sent[]) => sent.map(({ text, replyTo }) => ({ text, replyTo }));
@@ -1898,7 +1907,7 @@ describe('指令（/compact、/clear）', () => {
   describe('执行', () => {
     it('群里发 /clear：不进历史、不触发回复；多一段清空的段，执行人是发指令的人；引用指令回「已清空上下文」。再发一次回「上下文已经是空的」，段不变', async () => {
       const model = replying('不该出现');
-      const { bot, sent, typing, storage } = setup({ model });
+      const { bot, sent, typing, storage } = setupCommands({ model });
       await bot.handle(message({ text: '今天读到第三章' }));
 
       const clear = message({ text: '/clear' });
@@ -1933,7 +1942,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('群里发 /compact：执行期间发「正在输入」；多一段手动压缩的段，带摘要与执行人；引用指令回「已压缩」；之后的回复里 system 是新摘要、消息只有压缩之后的。段里没有消息时回「没有可压缩的内容」，不请求模型', async () => {
       const { model, release, calledAt } = gated('读书会的新摘要', '回复');
-      const { bot, sent, typing, storage } = setup({ model, typingIntervalMs: 20 });
+      const { bot, sent, typing, storage } = setupCommands({ model, typingIntervalMs: 20 });
       await bot.handle(message({ text: '今天读到第三章' }));
 
       const compact = message({ text: '/compact' });
@@ -1983,7 +1992,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('私聊里同样能用，提示发回私聊；指令不触发回复', async () => {
       const model = replying('好', '不该出现');
-      const { bot, sent, storage } = setup({ model, users: [String(alice.id)] });
+      const { bot, sent, storage } = setupCommands({ model, users: [String(alice.id)] });
       await bot.handle(message({ chat: alicePrivate, text: '在吗' }));
       await bot.idle();
 
@@ -2006,7 +2015,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('论坛群的话题里：「正在输入」和提示都发回指令所在的话题', async () => {
       const model = replying('话题里的摘要');
-      const { bot, sent, typing } = setup({ model });
+      const { bot, sent, typing } = setupCommands({ model });
       const topic = { is_topic_message: true, message_thread_id: 77 };
       await bot.handle(message({ text: '话题里的闲聊', ...topic }));
 
@@ -2027,7 +2036,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('还没有会话的聊天（白名单里、从没说过话）：不建会话，/clear 回「上下文已经是空的」，/compact 回「没有可压缩的内容」', async () => {
       const model = replying('不该出现');
-      const { bot, sent, storage, entries } = setup({ model, users: [String(alice.id)] });
+      const { bot, sent, storage, entries } = setupCommands({ model, users: [String(alice.id)] });
 
       const clear = message({ text: '/clear' });
       await bot.handle(clear);
@@ -2073,7 +2082,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('白名单之外的群、私聊发指令：没有任何动作，日志只有 telegram.ignored', async () => {
       const model = replying('不该出现');
-      const { bot, sent, typing, storage, entries } = setup({ model });
+      const { bot, sent, typing, storage, entries } = setupCommands({ model });
 
       await bot.handle(message({ chat: { ...group, id: -1002 }, text: '/clear' }));
       await bot.handle(message({ chat: alicePrivate, text: '/compact' }));
@@ -2087,7 +2096,7 @@ describe('指令（/compact、/clear）', () => {
     });
 
     it('指令结束的那行日志：会话 id、指令、执行人的 id、结果、等了多久、执行了多久，没有正文和名字', async () => {
-      const { bot, storage, entries } = setup({ model: replying('不该出现') });
+      const { bot, storage, entries } = setupCommands({ model: replying('不该出现') });
       await bot.handle(message({ text: '今天读到第三章' }));
       await bot.handle(message({ text: '/clear' }));
       await bot.idle();
@@ -2117,7 +2126,7 @@ describe('指令（/compact、/clear）', () => {
     it('等待合并期间发 /clear：不重置等待的计时；这一轮照常回复，回复发出后才清空并回提示；那次回复和它回答的消息都在旧的一段里', async () => {
       const { model, release, calledAt } = gated('回复');
       release();
-      const { bot, sent, storage } = setup({ model, wait: { idleMs: 150, maxMs: 1000 } });
+      const { bot, sent, storage } = setupCommands({ model, wait: { idleMs: 150, maxMs: 1000 } });
 
       const trigger = message({ text: 'nori 第三章讲了什么' });
       await bot.handle(trigger);
@@ -2143,7 +2152,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('回复中发 /clear，之后又有人触发：补回复也发出后才清空；补回复看得到期间的新消息', async () => {
       const { model, release, calledAt } = gated('第一次', '第二次');
-      const { bot, sent, storage } = setup({ model });
+      const { bot, sent, storage } = setupCommands({ model });
 
       const first = message({ text: 'nori 讲个故事' });
       await bot.handle(first);
@@ -2177,7 +2186,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('回复中先后发 /compact、/clear：这一轮结束后按先后执行，两句提示按先后发出', async () => {
       const { model, release, calledAt } = gated('第一次', '摘要');
-      const { bot, sent, entries } = setup({ model });
+      const { bot, sent, entries } = setupCommands({ model });
 
       const first = message({ text: 'nori 讲个故事' });
       await bot.handle(first);
@@ -2207,7 +2216,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('压缩进行中有人触发：回复在压缩结束后才请求模型，system 里是新摘要、消息里有这条触发；这一轮回复期间再发的指令等它结束才执行', async () => {
       const { model, release, calledAt } = gated('压缩出来的摘要', '回复');
-      const { bot, sent, storage } = setup({ model });
+      const { bot, sent, storage } = setupCommands({ model });
       await bot.handle(message({ text: '压缩之前的话' }));
 
       const compact = message({ text: '/compact' });
@@ -2250,7 +2259,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('压缩进行中群里有普通消息：handle 没有被压缩拖住，消息照常记录，在新的一段里', async () => {
       const { model, release, calledAt } = gated('摘要');
-      const { bot, sent, storage } = setup({ model });
+      const { bot, sent, storage } = setupCommands({ model });
       await bot.handle(message({ text: '压缩之前的话' }));
 
       expect(await returnsWithin(bot.handle(message({ text: '/compact' })))).toBe(true);
@@ -2276,7 +2285,7 @@ describe('指令（/compact、/clear）', () => {
     it('一轮结束的那一刻就执行，中间不留空当：「这一轮结束」的通知里紧接着来的消息，在清空之后的一段里', async () => {
       const { model, release, calledAt } = gated('回复');
       let next: Promise<void> | undefined;
-      const { bot, sent, storage } = setup({
+      const { bot, sent, storage } = setupCommands({
         model,
         // 收到这一轮结束的通知时马上来一条普通消息。执行指令之前要是先等了一下（哪怕一个
         // setTimeout(0)），它就会抢在清空之前写进历史，落进被清掉的旧段
@@ -2324,7 +2333,7 @@ describe('指令（/compact、/clear）', () => {
           return replying('第二次的摘要').doStream(options);
         },
       });
-      const { bot, sent, storage, entries } = setup({ model });
+      const { bot, sent, storage, entries } = setupCommands({ model });
       await bot.handle(message({ text: '今天读到第三章' }));
       const segments = await segmentsOf(storage);
 
@@ -2361,7 +2370,7 @@ describe('指令（/compact、/clear）', () => {
           },
         };
       };
-      const { bot, sent, entries } = setup({ model: replying('不该出现'), storage });
+      const { bot, sent, entries } = setupCommands({ model: replying('不该出现'), storage });
       await bot.handle(message({ text: '今天读到第三章' }));
       const segments = await segmentsOf(storage);
 
@@ -2382,7 +2391,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('核心以「正忙」拒绝（绕开 bot 直接开始了一次回复）：当作失败回「清空失败」，另记一行 telegram.command_busy', async () => {
       const { model, release, calledAt } = gated('不经 bot 的回复');
-      const { bot, sent, storage, entries, conversations } = setup({ model });
+      const { bot, sent, storage, entries, conversations } = setupCommands({ model });
       await bot.handle(message({ text: '你好' }));
       const reading = conversations[0]!.reply().pipeTo(new WritableStream());
       await waitFor(() => calledAt.length === 1, '回复的请求');
@@ -2407,7 +2416,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('过期的指令（发送时间早于时限）：不执行、不回提示，日志一行', async () => {
       const model = replying('不该出现');
-      const { bot, sent, typing, storage, entries } = setup({ model });
+      const { bot, sent, typing, storage, entries } = setupCommands({ model });
       await bot.handle(message({ text: '今天读到第三章' }));
       const segments = await segmentsOf(storage);
 
@@ -2432,7 +2441,7 @@ describe('指令（/compact、/clear）', () => {
     });
 
     it('把一条旧消息编辑成 /clear：照编辑处理（历史里那条的正文变了），没有清空', async () => {
-      const { bot, sent, storage, entries } = setup({ model: replying('不该出现') });
+      const { bot, sent, storage, entries } = setupCommands({ model: replying('不该出现') });
       const original = message({ text: '原来的话' });
       await bot.handle(original);
       const segments = await segmentsOf(storage);
@@ -2449,7 +2458,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('不算指令的（/clear 现在、/clear@别的bot、说明文字是 /clear 的图片）：照普通消息记录；私聊里照常触发回复', async () => {
       const model = replying('私聊里的回复');
-      const { bot, sent, storage, entries } = setup({ model, users: [String(alice.id)] });
+      const { bot, sent, storage, entries } = setupCommands({ model, users: [String(alice.id)] });
 
       await bot.handle(message({ text: '/clear 现在' }));
       await bot.handle(message({ text: '/clear@other_bot' }));
@@ -2477,7 +2486,7 @@ describe('指令（/compact、/clear）', () => {
   describe('关闭', () => {
     it('还在等的指令丢掉：不执行、不发提示，各记一行 closing', async () => {
       const model = replying({ text: '永远等不到', gate: new Promise<void>(() => {}) });
-      const { bot, sent, storage, entries } = setup({ model });
+      const { bot, sent, storage, entries } = setupCommands({ model });
       await bot.handle(message({ text: 'nori 在吗' }));
       await waitFor(() => model.doStreamCalls.length === 1, '回复的请求');
       const segments = await segmentsOf(storage);
@@ -2498,7 +2507,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('进行中的压缩马上中止：段不变、没有提示；不等满宽限期（回复在等这次压缩时也一样）', async () => {
       const model = replying({ text: '不会用上的摘要', gate: new Promise<void>(() => {}) }, '回复');
-      const { bot, sent, storage, entries } = setup({ model });
+      const { bot, sent, storage, entries } = setupCommands({ model });
       await bot.handle(message({ text: '今天读到第三章' }));
       const segments = await segmentsOf(storage);
       await bot.handle(message({ text: '/compact' }));
@@ -2522,7 +2531,7 @@ describe('指令（/compact、/clear）', () => {
 
     it('关闭时被放弃的等待中的一轮，没有带出排着的指令的执行', async () => {
       const model = replying('不该出现');
-      const { bot, sent, storage, entries } = setup({
+      const { bot, sent, storage, entries } = setupCommands({
         model,
         wait: { idleMs: 5000, maxMs: 8000 },
       });
@@ -2554,7 +2563,7 @@ describe('指令（/compact、/clear）', () => {
           },
         };
       };
-      const { bot, sent, entries } = setup({ model: replying('不该出现'), storage });
+      const { bot, sent, entries } = setupCommands({ model: replying('不该出现'), storage });
       await bot.handle(message({ text: '今天读到第三章' }));
       slow = true;
 
@@ -2567,7 +2576,7 @@ describe('指令（/compact、/clear）', () => {
     });
 
     it('关闭之后再发指令：不执行，记一行 closing', async () => {
-      const { bot, sent, storage, entries } = setup({ model: replying('不该出现') });
+      const { bot, sent, storage, entries } = setupCommands({ model: replying('不该出现') });
       await bot.handle(message({ text: '今天读到第三章' }));
       const segments = await segmentsOf(storage);
       await bot.close(0);
@@ -2578,6 +2587,448 @@ describe('指令（/compact、/clear）', () => {
       expect(sent).toEqual([]);
       expect(await segmentsOf(storage)).toEqual(segments);
       expect(commandLogs(entries).map((fields) => fields.result)).toEqual(['closing']);
+    });
+  });
+
+  describe('成功的提示画出上下文的大小（用量尾部开着）', () => {
+    // 定稿里的那一次：48 条消息，182k → 9.4k，摘要 1.2k，阈值 300k，用时 23.4s
+    const compactOutcome: CompactOutcome = {
+      result: 'compacted',
+      messages: 48,
+      summaryTokens: 1200,
+      context: { before: 182_000, after: 9400 },
+      threshold: 300_000,
+    };
+    const clearOutcome: ClearOutcome = {
+      result: 'cleared',
+      messages: 48,
+      context: { before: 182_000, after: 9400 },
+      threshold: 300_000,
+    };
+    const compactBlocks = [
+      { type: 'heading', size: 3, text: { type: 'bold', text: '上下文已压缩' } },
+      {
+        type: 'paragraph',
+        text: [
+          { type: 'code', text: '压缩前 ━━━━━─── 182k' },
+          '\n\n',
+          { type: 'code', text: '压缩后 ━─────── 9.4k' },
+        ],
+      },
+      { type: 'divider' },
+      {
+        type: 'paragraph',
+        text: { type: 'subscript', text: '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s' },
+      },
+    ];
+    const clearBlocks = [
+      { type: 'heading', size: 3, text: { type: 'bold', text: '上下文已清空' } },
+      {
+        type: 'paragraph',
+        text: [
+          { type: 'code', text: '清空前 ━━━━━─── 182k' },
+          '\n\n',
+          { type: 'code', text: '清空后 ━─────── 9.4k' },
+        ],
+      },
+      { type: 'divider' },
+      { type: 'paragraph', text: { type: 'subscript', text: '移出 48 条消息 · 不保留摘要' } },
+    ];
+
+    /** 核心给出摆好的结果；压缩时把量用时的时钟拨过 23.4 秒 */
+    function stubbed(
+      clock: { ms: number },
+      {
+        compact = async () => compactOutcome,
+        clear = async () => clearOutcome,
+      }: Partial<Pick<Conversation, 'compact' | 'clear'>> = {},
+    ): Pick<Conversation, 'compact' | 'clear'> {
+      return {
+        compact: async (options) => {
+          clock.ms += 23_400;
+          return compact(options);
+        },
+        clear,
+      };
+    }
+
+    /** 普通消息里每个 entity 盖住的字 */
+    const marked = (text: string, entities: readonly MessageEntity[] | undefined) =>
+      (entities ?? []).map((entity) => [
+        entity.type,
+        text.slice(entity.offset, entity.offset + entity.length),
+      ]);
+    /** 普通消息发出时的原文（plainParts 拆开的正文和尾部拼回去） */
+    const original = (s: Sent) => (s.footer === undefined ? s.text : `${s.text}\n\n${s.footer}`);
+
+    /** 依次回应，每次的输入、输出 token 照给的 */
+    function withUsage(...turns: Array<{ text: string; input: number; output: number }>) {
+      let call = 0;
+      return new MockLanguageModelV4({
+        doStream: async () => {
+          const { text, input, output } = turns[call++] ?? { text: '', input: 1, output: 1 };
+          const parts: StreamPart[] = [
+            { type: 'text-start', id: 't' },
+            { type: 'text-delta', id: 't', delta: text },
+            { type: 'text-end', id: 't' },
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                inputTokens: {
+                  total: input,
+                  noCache: input,
+                  cacheRead: undefined,
+                  cacheWrite: undefined,
+                },
+                outputTokens: { total: output, text: output, reasoning: undefined },
+              },
+            },
+          ];
+          return { stream: simulateReadableStream({ chunks: parts }) };
+        },
+      });
+    }
+
+    it('富文本开着：压缩、清空成功发富文本消息，块和定稿的结构逐项相同，引用指令那条消息', async () => {
+      const clock = { ms: 0 };
+      const { bot, sent } = setup({
+        model: replying('不该出现'),
+        clock,
+        commands: stubbed(clock),
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      const compact = message({ text: '/compact' });
+      await bot.handle(compact);
+      await bot.idle();
+      const clear = message({ text: '/clear' });
+      await bot.handle(clear);
+      await bot.idle();
+
+      expect(
+        sent.map(({ kind, target, replyTo, message }) => ({ kind, target, replyTo, message })),
+      ).toEqual([
+        {
+          kind: 'rich',
+          target: { chatId: group.id },
+          replyTo: compact.message_id,
+          message: { blocks: compactBlocks },
+        },
+        {
+          kind: 'rich',
+          target: { chatId: group.id },
+          replyTo: clear.message_id,
+          message: { blocks: clearBlocks },
+        },
+      ]);
+    });
+
+    it('富文本关着：普通消息，文字和 entities（加粗、两个行内代码、斜体）对得上', async () => {
+      const clock = { ms: 0 };
+      const { bot, sent } = setup({
+        model: replying('不该出现'),
+        rich: false,
+        clock,
+        commands: stubbed(clock),
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      const compact = message({ text: '/compact' });
+      await bot.handle(compact);
+      await bot.idle();
+      const clear = message({ text: '/clear' });
+      await bot.handle(clear);
+      await bot.idle();
+
+      expect(sent.map((s) => [s.kind, s.replyTo])).toEqual([
+        ['plain', compact.message_id],
+        ['plain', clear.message_id],
+      ]);
+      expect(original(sent[0]!)).toBe(
+        '上下文已压缩\n\n压缩前 ━━━━━─── 182k\n\n压缩后 ━─────── 9.4k\n\n' +
+          '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s',
+      );
+      expect(marked(original(sent[0]!), sent[0]!.entities)).toEqual([
+        ['bold', '上下文已压缩'],
+        ['code', '压缩前 ━━━━━─── 182k'],
+        ['code', '压缩后 ━─────── 9.4k'],
+        ['italic', '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s'],
+      ]);
+      expect(marked(original(sent[1]!), sent[1]!.entities)).toEqual([
+        ['bold', '上下文已清空'],
+        ['code', '清空前 ━━━━━─── 182k'],
+        ['code', '清空后 ━─────── 9.4k'],
+        ['italic', '移出 48 条消息 · 不保留摘要'],
+      ]);
+    });
+
+    it('用量尾部关着：和以前一样的两句普通消息，不带格式；尾部的开关在发的时候现取', async () => {
+      const clock = { ms: 0 };
+      const { bot, sent, settings } = setup({
+        model: replying('不该出现'),
+        usage: false,
+        clock,
+        commands: stubbed(clock),
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      const compact = message({ text: '/compact' });
+      await bot.handle(compact);
+      await bot.idle();
+      const clear = message({ text: '/clear' });
+      await bot.handle(clear);
+      await bot.idle();
+      settings.usage = true;
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+
+      expect(sent.slice(0, 2)).toEqual([
+        {
+          kind: 'plain',
+          target: { chatId: group.id },
+          text: '已压缩',
+          replyTo: compact.message_id,
+        },
+        {
+          kind: 'plain',
+          target: { chatId: group.id },
+          text: '已清空上下文',
+          replyTo: clear.message_id,
+        },
+      ]);
+      expect(sent[2]!.message).toEqual({ blocks: clearBlocks });
+    });
+
+    it('拿不到前后的数：没有两行条子（富文本、普通消息都是）', async () => {
+      const clock = { ms: 0 };
+      const noContext: CompactOutcome = {
+        result: 'compacted',
+        messages: 48,
+        summaryTokens: 1200,
+        threshold: 300_000,
+      };
+      const { bot, sent, settings } = setup({
+        model: replying('不该出现'),
+        clock,
+        commands: stubbed(clock, {
+          compact: async () => noContext,
+          clear: async () => ({ result: 'cleared', messages: 0, threshold: 300_000 }),
+        }),
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      await bot.handle(message({ text: '/compact' }));
+      await bot.idle();
+      settings.rich = false;
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+
+      expect(sent[0]!.message).toEqual({
+        blocks: [
+          { type: 'heading', size: 3, text: { type: 'bold', text: '上下文已压缩' } },
+          { type: 'divider' },
+          {
+            type: 'paragraph',
+            text: { type: 'subscript', text: '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s' },
+          },
+        ],
+      });
+      expect(original(sent[1]!)).toBe('上下文已清空\n\n移出之前的摘要');
+      expect(marked(original(sent[1]!), sent[1]!.entities)).toEqual([
+        ['bold', '上下文已清空'],
+        ['italic', '移出之前的摘要'],
+      ]);
+    });
+
+    it('富文本被拒收：改发同样内容的普通消息，记 telegram.rich_fallback；下一条照常先试富文本', async () => {
+      const clock = { ms: 0 };
+      const { bot, sent, calls, entries } = setup({
+        model: replying('不该出现'),
+        clock,
+        commands: stubbed(clock),
+        onSendRich: (call) => {
+          if (call === 0) throw rejected();
+        },
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      const compact = message({ text: '/compact' });
+      await bot.handle(compact);
+      await bot.idle();
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+
+      expect(sent.map((s) => s.kind)).toEqual(['plain', 'rich']);
+      expect(sent[0]!.replyTo).toBe(compact.message_id);
+      expect(marked(original(sent[0]!), sent[0]!.entities).map(([type]) => type)).toEqual([
+        'bold',
+        'code',
+        'code',
+        'italic',
+      ]);
+      expect(calls).toEqual({ rich: 2, plain: 1 });
+      expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toHaveLength(1);
+    });
+
+    it('服务端不认识富文本接口：改发普通消息，之后都直接发普通消息', async () => {
+      const clock = { ms: 0 };
+      const { bot, sent, calls, entries } = setup({
+        model: replying('不该出现'),
+        clock,
+        commands: stubbed(clock),
+        onSendRich: () => {
+          throw unsupported();
+        },
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      await bot.handle(message({ text: '/compact' }));
+      await bot.idle();
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+
+      expect(sent.map((s) => s.kind)).toEqual(['plain', 'plain']);
+      expect(original(sent[1]!)).toContain('上下文已清空');
+      expect(calls).toEqual({ rich: 1, plain: 2 });
+      expect(entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toHaveLength(1);
+    });
+
+    it('别的几句不变：没有可压缩的内容、已经是空的、压缩失败、清空失败，还没有会话的聊天里的两句', async () => {
+      const clock = { ms: 0 };
+      let fail = false;
+      const { bot, sent } = setup({
+        model: replying('不该出现'),
+        users: [String(alice.id)],
+        clock,
+        commands: stubbed(clock, {
+          compact: async () => {
+            if (fail) throw new Error('模型挂了');
+            return { result: 'nothing-to-compact' };
+          },
+          clear: async () => {
+            if (fail) throw new Error('磁盘满了');
+            return { result: 'already-empty' };
+          },
+        }),
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      for (const text of ['/compact', '/clear']) {
+        await bot.handle(message({ text }));
+        await bot.idle();
+      }
+      fail = true;
+      for (const text of ['/compact', '/clear']) {
+        await bot.handle(message({ text }));
+        await bot.idle();
+      }
+      for (const text of ['/compact', '/clear']) {
+        await bot.handle(message({ chat: alicePrivate, text }));
+        await bot.idle();
+      }
+
+      expect(sent.map(({ kind, text, entities }) => ({ kind, text, entities }))).toEqual(
+        [
+          '没有可压缩的内容',
+          '上下文已经是空的',
+          '压缩失败',
+          '清空失败',
+          '没有可压缩的内容',
+          '上下文已经是空的',
+        ].map((text) => ({ kind: 'plain', text, entities: undefined })),
+      );
+    });
+
+    it('指令那行日志：成功、拿得到数时多带 contextBefore、contextAfter；拿不到时没有', async () => {
+      const clock = { ms: 0 };
+      const { bot, entries } = setup({
+        model: replying('不该出现'),
+        clock,
+        commands: stubbed(clock, {
+          clear: async () => ({ result: 'cleared', messages: 2, threshold: 300_000 }),
+        }),
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      await bot.handle(message({ text: '/compact' }));
+      await bot.idle();
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+
+      const [compactLog, clearLog] = commandLogs(entries);
+      expect(compactLog).toMatchObject({
+        command: 'compact',
+        result: 'compacted',
+        contextBefore: 182_000,
+        contextAfter: 9400,
+      });
+      expect(clearLog).toMatchObject({ command: 'clear', result: 'cleared' });
+      expect(clearLog).not.toHaveProperty('contextBefore');
+      expect(clearLog).not.toHaveProperty('contextAfter');
+    });
+
+    it('真的核心：压缩前、清空前是这一段最近一条回复最后一步的输入，之后是估算的数', async () => {
+      const model = withUsage(
+        { text: '第三章讲的是旅行', input: 80_000, output: 30 },
+        { text: '读书会的摘要', input: 50_000, output: 800 },
+        { text: '好', input: 120_000, output: 5 },
+      );
+      const { bot, sent, entries } = setup({ model });
+      await bot.handle(message({ text: 'nori 今天读到第三章' }));
+      await bot.idle();
+
+      await bot.handle(message({ text: '/compact' }));
+      await bot.idle();
+      await bot.handle(message({ text: 'nori 在吗' }));
+      await bot.idle();
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+
+      const lines = (s: Sent) => {
+        const [heading, bars, divider, detail] = s.message!.blocks;
+        return { heading, bars, divider, detail };
+      };
+      expect(sent[0]!.text).toBe('第三章讲的是旅行');
+      const compact = lines(sent[1]!);
+      expect(compact.heading).toEqual({
+        type: 'heading',
+        size: 3,
+        text: { type: 'bold', text: '上下文已压缩' },
+      });
+      expect(compact.bars).toEqual({
+        type: 'paragraph',
+        text: [
+          { type: 'code', text: '压缩前 ━━────── 80k' },
+          '\n\n',
+          { type: 'code', text: expect.stringMatching(/^压缩后 [━─]{8} \d+(\.\d)?k?$/) },
+        ],
+      });
+      expect(compact.divider).toEqual({ type: 'divider' });
+      expect(compact.detail).toEqual({
+        type: 'paragraph',
+        text: { type: 'subscript', text: '2 条消息 → 摘要 800 · 阈值 300k · 0.0s' },
+      });
+      expect(sent[2]!.text).toBe('好');
+      const clear = lines(sent[3]!);
+      expect(clear.bars).toEqual({
+        type: 'paragraph',
+        text: [
+          { type: 'code', text: '清空前 ━━━───── 120k' },
+          '\n\n',
+          { type: 'code', text: expect.stringMatching(/^清空后 [━─]{8} \d+(\.\d)?k?$/) },
+        ],
+      });
+      expect(clear.detail).toEqual({
+        type: 'paragraph',
+        text: { type: 'subscript', text: '移出 2 条消息 · 不保留摘要' },
+      });
+      const logs = commandLogs(entries);
+      expect(logs.map((fields) => fields.contextBefore)).toEqual([80_000, 120_000]);
+      for (const fields of logs) {
+        expect(fields.contextAfter).toBeGreaterThan(0);
+        expect(fields.contextAfter).toBeLessThan(fields.contextBefore as number);
+      }
     });
   });
 });

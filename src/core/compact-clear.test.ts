@@ -14,6 +14,7 @@ import {
   installTools,
   openSqliteStorage,
   PromptFileError,
+  type ClearOutcome,
   type Conversation,
   type ConversationStore,
   type InstalledTool,
@@ -338,7 +339,7 @@ describe('手动压缩', () => {
     advance(3 * 60_000);
     await round('第2句');
 
-    expect(await conversation.compact({ by: bob })).toBe('compacted');
+    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
 
     // 此刻回复的请求是上一次回复的请求加上那次回复；摘要请求在它末尾多一条指令
     expect(promptOf(model, 2)).toEqual([
@@ -363,7 +364,7 @@ describe('手动压缩', () => {
     await round('第1句');
     advance(60_000);
 
-    expect(await conversation.compact({ by: bob })).toBe('compacted');
+    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
 
     expect(await store.currentSegment()).toEqual({
       startSeq: 3,
@@ -406,7 +407,7 @@ describe('手动压缩', () => {
     await conversation.compact({ by: bob });
     await round('第2句');
 
-    expect(await conversation.compact({ by: bob })).toBe('compacted');
+    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
 
     expect(systemOf(model, 3)).toBe(systemOf(model, 2));
     expect(systemOf(model, 3)).toContain(summarySection('第一次'));
@@ -416,19 +417,19 @@ describe('手动压缩', () => {
   it('当前段没有消息（新会话、刚压缩过、刚清空过）：结果是 nothing-to-compact，不请求模型，段不变', async () => {
     const { conversation, model, store, round } = setup({ turns: ['答1', '摘要'] });
 
-    expect(await conversation.compact({ by: bob })).toBe('nothing-to-compact');
+    expect((await conversation.compact({ by: bob })).result).toBe('nothing-to-compact');
     expect(model.doStreamCalls).toHaveLength(0);
     expect(await segmentsOf(store)).toEqual([[1, 'first']]);
 
     await round('第1句');
-    expect(await conversation.compact({ by: bob })).toBe('compacted');
+    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
     const compacted = await store.segments();
-    expect(await conversation.compact({ by: carol })).toBe('nothing-to-compact');
+    expect((await conversation.compact({ by: carol })).result).toBe('nothing-to-compact');
     expect(await store.segments()).toEqual(compacted);
 
-    expect(await conversation.clear({ by: bob })).toBe('cleared');
+    expect((await conversation.clear({ by: bob })).result).toBe('cleared');
     const cleared = await store.segments();
-    expect(await conversation.compact({ by: carol })).toBe('nothing-to-compact');
+    expect((await conversation.compact({ by: carol })).result).toBe('nothing-to-compact');
     expect(await store.segments()).toEqual(cleared);
 
     expect(model.doStreamCalls).toHaveLength(2);
@@ -533,7 +534,7 @@ describe('手动压缩', () => {
 
     controller.abort();
 
-    expect(await compacting).toBe('aborted');
+    expect((await compacting).result).toBe('aborted');
     expect(await segmentsOf(store)).toEqual([[1, 'first']]);
     expect((await store.calls())[1]).toMatchObject({
       purpose: 'summary',
@@ -557,7 +558,7 @@ describe('手动压缩', () => {
     advance(60_000);
     await until(() => model.doStreamCalls.length === 2);
 
-    expect(await conversation.compact({ by: bob, abortSignal: AbortSignal.abort() })).toBe(
+    expect((await conversation.compact({ by: bob, abortSignal: AbortSignal.abort() })).result).toBe(
       'aborted',
     );
 
@@ -576,10 +577,10 @@ describe('手动压缩', () => {
 
     await conversation.close();
 
-    expect(await compacting).toBe('aborted');
+    expect((await compacting).result).toBe('aborted');
     expect(await segmentsOf(store)).toEqual([[1, 'first']]);
     expect((await store.calls())[1]).toMatchObject({ summaryReason: 'manual', outcome: 'aborted' });
-    expect(await conversation.compact({ by: bob })).toBe('aborted');
+    expect((await conversation.compact({ by: bob })).result).toBe('aborted');
   });
 
   it('压缩期间写入的消息归入新段；期间开始的回复等压缩结束，用的是新段', async () => {
@@ -598,7 +599,7 @@ describe('手动压缩', () => {
     expect(model.doStreamCalls).toHaveLength(2);
 
     release();
-    expect(await compacting).toBe('compacted');
+    expect((await compacting).result).toBe('compacted');
     await replying;
 
     expect(await store.currentSegment()).toMatchObject({ startSeq: 3, startReason: 'manual' });
@@ -620,6 +621,7 @@ describe('手动压缩', () => {
       const controller = new AbortController();
       const compacting = conversation
         .compact({ by: bob, abortSignal: controller.signal })
+        .then(({ result }) => result)
         .catch(() => 'failed');
       await until(() => model.doStreamCalls.length === 2);
       await conversation.append({ author: alice, text: '第2句' });
@@ -647,7 +649,7 @@ describe('手动压缩', () => {
     await until(() => model.doStreamCalls.length === 2);
     await conversation.append({ author: alice, text: '空闲切段期间说的话' });
 
-    expect(await conversation.compact({ by: bob })).toBe('compacted');
+    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
 
     expect(logsOf(entries, 'summary.aborted').map((e) => e.fields.reason)).toEqual(['idle']);
     expect(await segmentsOf(store)).toEqual([
@@ -683,7 +685,7 @@ describe('手动压缩', () => {
     await round('第2句');
     await until(() => model.doStreamCalls.length === 3);
 
-    expect(await conversation.compact({ by: bob })).toBe('compacted');
+    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
 
     expect(logsOf(entries, 'summary.aborted').map((e) => e.fields.reason)).toEqual(['compress']);
     expect(await segmentsOf(store)).toEqual([
@@ -790,7 +792,7 @@ describe('空闲检查读到一半时的手动操作', () => {
       expect(await segmentsOf(store)).toEqual([[1, 'first']]);
 
       control.release();
-      expect(await manual).toBe(operation === 'compact' ? 'compacted' : 'cleared');
+      expect((await manual).result).toBe(operation === 'compact' ? 'compacted' : 'cleared');
       await sleep(50);
 
       // 检查算好的计划没有开始：没有空闲摘要的请求，也没有多出一段
@@ -828,7 +830,7 @@ describe('摘要回来了才被中止', () => {
   ] as const)('%s：这次摘要作废，不切段，结果是被中止', async (_name, summary, interrupt) => {
     const base = createMemoryStore({ title: '读书会' });
     const controller = new AbortController();
-    let clearing: Promise<unknown> | undefined;
+    let clearing: Promise<ClearOutcome> | undefined;
     const store: ConversationStore = {
       ...base,
       recordCall: async (call) => {
@@ -851,14 +853,14 @@ describe('摘要回来了才被中止', () => {
     await round('第1句');
 
     if (summary === 'compact') {
-      expect(await conversation.compact({ by: bob, abortSignal: controller.signal })).toBe(
+      expect((await conversation.compact({ by: bob, abortSignal: controller.signal })).result).toBe(
         'aborted',
       );
     } else {
       advance(60_000);
       await until(() => logsOf(entries, 'summary.aborted').length > 0);
     }
-    if (clearing) expect(await clearing).toBe('cleared');
+    if (clearing) expect((await clearing).result).toBe('cleared');
 
     expect(model.doStreamCalls).toHaveLength(2);
     // 摘要请求本身正常结束了
@@ -911,7 +913,7 @@ describe('自动压缩失败后的间隔', () => {
       advance(60_000);
       if (manualOutcome === '失败')
         await expect(conversation.compact({ by: bob })).rejects.toThrow();
-      else expect(await conversation.compact({ by: bob })).toBe('compacted');
+      else expect((await conversation.compact({ by: bob })).result).toBe('compacted');
       const segments = await store.segments();
 
       // 14:07、14:14:59：间隔还没结束，输入超过阈值也不自动压缩
@@ -1008,7 +1010,7 @@ describe('回复在等切段时被中止', () => {
       ]);
 
       release();
-      if (compacting) expect(await compacting).toBe('compacted');
+      if (compacting) expect((await compacting).result).toBe('compacted');
       else await until(async () => (await store.currentSegment()).startReason === 'idle');
       expect(await store.currentSegment()).toMatchObject({
         startSeq: 3,
@@ -1096,7 +1098,7 @@ describe('以调用那一刻为界', () => {
       const replying = readAll(conversation.reply());
       hold.release();
 
-      expect(await manual).toBe(operation === 'compact' ? 'compacted' : 'cleared');
+      expect((await manual).result).toBe(operation === 'compact' ? 'compacted' : 'cleared');
       const chunks = await replying;
       expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
       expect(await store.currentSegment()).toMatchObject({
@@ -1151,7 +1153,7 @@ describe('以调用那一刻为界', () => {
     const during = await conversation.append({ author: alice, text: '切段收尾时说的话' });
     hold.release();
 
-    expect(await compacting).toBe('nothing-to-compact');
+    expect((await compacting).result).toBe('nothing-to-compact');
     expect(await segmentsOf(store)).toEqual([
       [1, 'first'],
       [3, 'idle'],
@@ -1185,7 +1187,7 @@ describe('正忙', () => {
     expect(model.doStreamCalls).toHaveLength(1);
     expect(await store.segments()).toEqual(before);
     // 回复结束后照常可以做
-    expect(await conversation.clear({ by: bob })).toBe('cleared');
+    expect((await conversation.clear({ by: bob })).result).toBe('cleared');
   });
 
   it('手动压缩进行中再压缩：以 ConversationBusyError（compacting）拒绝；清空则中止那次压缩，清空生效', async () => {
@@ -1201,8 +1203,8 @@ describe('正忙', () => {
     expect((again as ConversationBusyError).reason).toBe('compacting');
     expect(model.doStreamCalls).toHaveLength(2);
 
-    expect(await conversation.clear({ by: carol })).toBe('cleared');
-    expect(await first).toBe('aborted');
+    expect((await conversation.clear({ by: carol })).result).toBe('cleared');
+    expect((await first).result).toBe('aborted');
     expect(await segmentsOf(store)).toEqual([
       [1, 'first'],
       [3, 'clear'],
@@ -1223,7 +1225,7 @@ describe('清空', () => {
     await round('第2句');
     advance(8 * 60_000);
 
-    expect(await conversation.clear({ by: carol })).toBe('cleared');
+    expect((await conversation.clear({ by: carol })).result).toBe('cleared');
 
     expect(await store.currentSegment()).toEqual({
       startSeq: 5,
@@ -1295,7 +1297,7 @@ describe('清空', () => {
       expect(await store.currentSegment()).toMatchObject({ startSeq: 3, priorSummary: '摘要' });
       advance(5 * 60_000);
 
-      expect(await conversation.clear({ by: carol })).toBe('cleared');
+      expect((await conversation.clear({ by: carol })).result).toBe('cleared');
 
       expect(await segmentsOf(store)).toEqual([
         [1, 'first'],
@@ -1326,14 +1328,14 @@ describe('清空', () => {
     const { conversation, store, entries, round } = setup({ turns: ['答1'] });
     const fresh = await store.segments();
 
-    expect(await conversation.clear({ by: bob })).toBe('already-empty');
+    expect((await conversation.clear({ by: bob })).result).toBe('already-empty');
     expect(await store.segments()).toEqual(fresh);
 
     await round('第1句');
-    expect(await conversation.clear({ by: bob })).toBe('cleared');
+    expect((await conversation.clear({ by: bob })).result).toBe('cleared');
     const cleared = await store.segments();
     advance(60_000);
-    expect(await conversation.clear({ by: carol })).toBe('already-empty');
+    expect((await conversation.clear({ by: carol })).result).toBe('already-empty');
     expect(await store.segments()).toEqual(cleared);
     expect(logsOf(entries, 'clear.end').map((e) => e.fields.result)).toEqual([
       'already-empty',
@@ -1352,7 +1354,7 @@ describe('清空', () => {
     advance(60_000);
     await until(() => model.doStreamCalls.length === 2);
 
-    expect(await conversation.clear({ by: bob })).toBe('cleared');
+    expect((await conversation.clear({ by: bob })).result).toBe('cleared');
     // 被中止的那次请求已经以出错结束（mock 在中止时让流出错），放行之后也不会再有输出；
     // 这里确认之后也没有补出带摘要的段。摘要已经回来、写段之前才被中止的情况见「摘要回来了才被中止」
     release();
@@ -1403,7 +1405,7 @@ describe('清空', () => {
     await conversation.clear({ by: bob });
     await round('第2句');
 
-    expect(await conversation.compact({ by: bob })).toBe('compacted');
+    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
     expect(systemOf(model, 2)).toBe(systemOf(model, 1));
     expect(systemOf(model, 2)?.endsWith(clearedSection('2026-10-30 14:02'))).toBe(true);
 
@@ -1466,11 +1468,11 @@ describe('SQLite', () => {
       );
     const before = dump();
 
-    expect(await conversation.compact({ by: cli })).toBe('compacted');
+    expect((await conversation.compact({ by: cli })).result).toBe('compacted');
     expect(dump()).toEqual(before);
     await round('第2句');
     const afterRound = dump();
-    expect(await conversation.clear({ by: cli })).toBe('cleared');
+    expect((await conversation.clear({ by: cli })).result).toBe('cleared');
     expect(dump()).toEqual(afterRound);
 
     const store = await storage.openConversation(id);

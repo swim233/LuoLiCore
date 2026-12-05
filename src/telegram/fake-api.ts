@@ -46,8 +46,8 @@ export type SendFailure = { status: number; description: string };
  * （/file/bot<token>/<路径>）。其他返回 404（真的 Bot API 对不认识的方法也是 404）。
  * 两种发送的引用照真的 Bot API：被引用的消息不在这个聊天里（没发过、被删了）时，
  * 带 allow_sending_without_reply 就不带引用发出，否则 400。
- * 富文本消息照真的接口收（认哪些块、守哪些上限，见 fake-rich.ts）；普通消息的 entities 只认斜体，
- * 超出文字的范围也不认。不认的回 400，和真的 Bot API 拒收一样
+ * 富文本消息照真的接口收（认哪些块、守哪些上限，见 fake-rich.ts）；普通消息的 entities 只认我们会发的
+ * 斜体、加粗、行内代码，超出文字的范围也不认。不认的回 400，和真的 Bot API 拒收一样
  */
 export async function startFakeTelegram() {
   const updates: TelegramUpdate[] = [];
@@ -163,7 +163,7 @@ export async function startFakeTelegram() {
         Array.isArray(entities) &&
         entities.every(
           (entity) =>
-            entity.type === 'italic' &&
+            ['italic', 'bold', 'code'].includes(entity.type) &&
             Number.isInteger(entity.offset) &&
             Number.isInteger(entity.length) &&
             entity.offset >= 0 &&

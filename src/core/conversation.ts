@@ -11,6 +11,7 @@ import {
   type ToolSet,
 } from 'ai';
 import { trackAttempts } from './attempts.js';
+import { estimateTokens, requestChars, toolSpecs } from './context-size.js';
 import { errorKind, summarizeError } from './errors.js';
 import {
   createMemoryFileStore,
@@ -50,9 +51,10 @@ import {
   createSegmenter,
   segmentDefaults,
   type ClearOptions,
-  type ClearResult,
+  type ClearOutcome,
   type CompactOptions,
-  type CompactResult,
+  type CompactOutcome,
+  type ContextSize,
   type SegmentOptions,
   type Summarize,
 } from './segments.js';
@@ -108,17 +110,23 @@ export type Conversation = {
    * 当前段在界线之前没有消息时不请求模型，结果是 nothing-to-compact。失败（请求出错、超时、摘要为空、提示词文件有误）时不切段、抛出；
    * abortSignal 中止或会话被关闭时不切段，结果是 aborted。进行中的自动摘要先中止。
    * 压缩期间写入的消息归入新段，期间开始的回复等它结束。
-   * 回复进行中、另一次手动压缩还没结束时以 ConversationBusyError 拒绝，什么都不改
+   * 回复进行中、另一次手动压缩还没结束时以 ConversationBusyError 拒绝，什么都不改。
+   * 成功时另给摘要了几条消息、摘要的 token、压缩前后上下文的大小和阈值（见 CompactOutcome）：压缩前是
+   * 这一段界线之前最近一条带 contextTokens 的助手消息的值，压缩后按字数比例估算下一次回复的前缀（带着
+   * 新摘要的 system、工具定义、请求末尾的记忆；见 contextOf）。估算出错时记一行 warn
+   * （context.estimate_failed），这次没有前后的大小，压缩照样算成功
    */
-  compact(options: CompactOptions): Promise<CompactResult>;
+  compact(options: CompactOptions): Promise<CompactOutcome>;
   /**
    * 清空：之后的回复看不到之前的原文与摘要，system 里写一句更早的对话已在何时被清空。不请求模型，
    * 不删任何消息。以调用那一刻为界：那时的最后一条消息及之前的看不到了，之后写入的消息归入清空
    * 之后的一段。当前段有消息时新开一段清空的段；没有消息、带着摘要时把这一段改成清空的段；
    * 都没有时结果是 already-empty。进行中的自动摘要、手动压缩先中止。
-   * 回复进行中时以 ConversationBusyError 拒绝，会话已关闭时以普通的错误拒绝，都什么都不改
+   * 回复进行中时以 ConversationBusyError 拒绝，会话已关闭时以普通的错误拒绝，都什么都不改。
+   * 成功时另给清掉了几条消息、清空前后上下文的大小和阈值（见 ClearOutcome），取法同 compact：清空后的
+   * 前缀是带着「已被清空」那一句的 system、工具定义、记忆。估算出错时同 compact
    */
-  clear(options: ClearOptions): Promise<ClearResult>;
+  clear(options: ClearOptions): Promise<ClearOutcome>;
   messages(): Promise<Message[]>;
   /** 停止后台的空闲检查，中止进行中的摘要并等它结束。之后不再使用这个会话 */
   close(): Promise<void>;
@@ -382,6 +390,18 @@ export function createConversation({
   }
 
   /**
+   * 一条历史消息按工具的声明呈现、换成标签格式、加上中途结束的标记（图片还是文件存储里的地址）。
+   * 呈现函数出错时按默认处理，记一条 warn（只记工具名与错误类型；同一个调用在这个会话对象里只记一次）
+   */
+  function presented(message: Message, logFields: object, toolHistoryChars: number): Message {
+    return formatForModel(
+      presentTools(message, toolHistoryChars, (tool, error) =>
+        logger.warn({ ...logFields, tool, errorType: errorKind(error) }, 'tool.history_failed'),
+      ),
+    );
+  }
+
+  /**
    * 历史消息换成发给模型的消息：工具结果按工具的声明呈现、标签格式、中途结束的标记、
    * 图片换成 data URL，工具结果里的图片与当次回复一样以图片部件交出。读不到的图片换成文字，
    * 记一条 warn（只记地址）；
@@ -393,16 +413,10 @@ export function createConversation({
     toolHistoryChars: number,
   ): Promise<ModelMessage[]> {
     const onMissing = (url: string) => logger.warn({ ...logFields, url }, 'file.missing');
-    const onRenderError = (tool: string, error: unknown) =>
-      logger.warn({ ...logFields, tool, errorType: errorKind(error) }, 'tool.history_failed');
     const messages = await convertToModelMessages(
       await Promise.all(
         history.map((message) =>
-          inlineFiles(
-            formatForModel(presentTools(message, toolHistoryChars, onRenderError)),
-            fileStore,
-            onMissing,
-          ),
+          inlineFiles(presented(message, logFields, toolHistoryChars), fileStore, onMissing),
         ),
       ),
     );
@@ -438,13 +452,14 @@ export function createConversation({
     texts: PromptTexts,
     settings: ConversationSettings,
     logFields: object,
+    failedMsg = 'reply.memory_failed',
   ): Promise<ModelMessage[]> {
     if (conversationId === undefined) return [];
     let memories: Memory[];
     try {
       memories = await store.memories();
     } catch (error) {
-      logger.warn({ ...logFields, error: summarizeError(error) }, 'reply.memory_failed');
+      logger.warn({ ...logFields, error: summarizeError(error) }, failedMsg);
       return [];
     }
     if (memories.length === 0) return [];
@@ -693,6 +708,79 @@ export function createConversation({
     isReplying: () => replying,
     checkOnCreate: checkIdleOnCreate,
   });
+
+  /** 此刻的压缩阈值（分段设置里的 compressTokens）；设置来源抛错时为 undefined，不让压缩、清空因此失败 */
+  function thresholdNow(): number | undefined {
+    try {
+      return current().segments.compressTokens;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * 手动压缩、清空成功以后上下文的大小（见 context-size.ts）。segment 是被压缩、被清空的那一段（之前的
+   * 样子），history 是它在界线之前的消息。
+   * - 之前：history 里最近一条带 contextTokens 的助手消息的值（那次回复最后一步的输入）；没有时为 undefined。
+   * - 之前的字数对准那次回复最后一步的请求：这一段的 system、history 里那条助手消息之前的消息（照回复时的
+   *   呈现，工具结果照历史的规矩截短）、那条助手消息里最后一个 step-start 之前的部分（前几步的思考、工具调用、
+   *   工具结果；循环里模型看到的是全文，工具结果用存下的原文、不截短）、请求末尾的记忆、工具定义。
+   * - 之后的字数是下一次回复的前缀：当前段（压缩、清空之后的新段）的 system、请求末尾的记忆、工具定义；
+   *   新的一段还没有消息，历史不算。
+   * 记忆照此刻的开关和记忆（同回复的取法），工具定义照此刻的设置，两边都一样。之前的字数是 0 时为 undefined；
+   * 出错时记一行 warn（context.estimate_failed，不记内容），为 undefined
+   */
+  async function contextOf(
+    command: 'compact' | 'clear',
+    segment: StoredSegment,
+    history: readonly Message[],
+  ): Promise<ContextSize | undefined> {
+    const index = history.findLastIndex(
+      (message) =>
+        message.role === 'assistant' && typeof message.metadata?.contextTokens === 'number',
+    );
+    if (index === -1) return undefined;
+    const reply = history[index]!;
+    const before = reply.metadata!.contextTokens!;
+    const logFields = { conversationId, command };
+    try {
+      const settings = current();
+      const format = replyFormat?.();
+      const texts = await prompts.load();
+      const tail = (await memoryMessages(texts, settings, logFields, 'context.memory_failed')).map(
+        (message) => (typeof message.content === 'string' ? message.content : ''),
+      );
+      const tools = await toolSpecs(toolsFor(settings));
+      // 那次回复自己前几步的内容：最后一个 step-start 之前的部分（单步的回复没有）
+      const lastStep = reply.parts.findLastIndex((part) => part.type === 'step-start');
+      const earlierSteps: Message = {
+        ...reply,
+        parts: reply.parts.slice(0, Math.max(lastStep, 0)),
+      };
+      const beforeChars = requestChars({
+        system: systemPrompt(texts, segment, format),
+        history: [
+          ...history
+            .slice(0, index)
+            .map((message) => presented(message, logFields, settings.toolHistoryChars)),
+          earlierSteps,
+        ],
+        tail,
+        tools,
+      });
+      const afterChars = requestChars({
+        system: systemPrompt(texts, await store.currentSegment(), format),
+        history: [],
+        tail,
+        tools,
+      });
+      const after = estimateTokens({ beforeTokens: before, beforeChars, afterChars });
+      return after === undefined ? undefined : { before, after };
+    } catch (error) {
+      logger.warn({ ...logFields, error: summarizeError(error) }, 'context.estimate_failed');
+      return undefined;
+    }
+  }
 
   /** 一条用户消息。先存文件，再写消息：消息里的地址总能找到文件。已经存好的直接用它的地址 */
   async function userMessage({
@@ -943,6 +1031,13 @@ export function createConversation({
           },
         });
       };
+
+      /**
+       * 正常完成、写入历史的回复记下最后一步的输入（metadata 的 contextTokens，清空时拿它当清空前的大小）；
+       * 服务端没报时不记
+       */
+      const contextTokens = (): Partial<MessageMetadata> =>
+        lastStepInput === undefined ? {} : { contextTokens: lastStepInput };
 
       /** 写入的回复正常结束后，按最后一步的输入看是否要在后台压缩 */
       function checkCompress() {
@@ -1228,7 +1323,7 @@ export function createConversation({
               // 否则与一字未出就被中止一样不写入，序号空着
               const saved = hasToolCalls(responseMessage);
               if (saved) {
-                await save(responseMessage);
+                await save(responseMessage, contextTokens());
                 checkCompress();
               }
               logger.warn(
@@ -1258,7 +1353,7 @@ export function createConversation({
               );
               checkCompress();
             } else {
-              await save(responseMessage);
+              await save(responseMessage, contextTokens());
               logger.info(
                 {
                   ...summary,
@@ -1280,9 +1375,40 @@ export function createConversation({
       });
     },
 
-    compact: (options) => segmenter.compact(options),
+    compact(options) {
+      // 阈值取调用那一刻的；切段器同步地取界线（这一刻的最后一条消息），这之前不 await
+      const threshold = thresholdNow();
+      return segmenter.compact(options).then(async (done): Promise<CompactOutcome> => {
+        if (done.result !== 'compacted') return { result: done.result };
+        const context = await contextOf('compact', done.segment, done.history);
+        // 摘要的 token：输出减去思考（服务端报了思考时）
+        const { output, reasoning } = done.usage ?? {};
+        const summaryTokens =
+          output === undefined ? undefined : Math.max(0, output - (reasoning ?? 0));
+        return {
+          result: 'compacted',
+          messages: done.history.length,
+          ...(summaryTokens === undefined ? {} : { summaryTokens }),
+          ...(context === undefined ? {} : { context }),
+          ...(threshold === undefined ? {} : { threshold }),
+        };
+      });
+    },
 
-    clear: (options) => segmenter.clear(options),
+    clear(options) {
+      // 同压缩：阈值取调用那一刻的，界线由切段器同步地取
+      const threshold = thresholdNow();
+      return segmenter.clear(options).then(async (done): Promise<ClearOutcome> => {
+        if (done.result !== 'cleared') return { result: done.result };
+        const context = await contextOf('clear', done.segment, done.history);
+        return {
+          result: 'cleared',
+          messages: done.history.length,
+          ...(context === undefined ? {} : { context }),
+          ...(threshold === undefined ? {} : { threshold }),
+        };
+      });
+    },
 
     messages: () => store.list(),
 

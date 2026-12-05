@@ -3,7 +3,9 @@ import {
   DuplicateMessageError,
   editMessage,
   type Author,
+  type ClearOutcome,
   type ClearResult,
+  type CompactOutcome,
   type CompactResult,
   type Conversation,
   type Logger,
@@ -16,6 +18,7 @@ import type { InFlight } from './arrivals.js';
 import { parseCommand, type TelegramCommand } from './command.js';
 import type { TelegramSettings } from './config.js';
 import { editedText, toAppendInput } from './content.js';
+import { contextNoticePlain, contextNoticeRich, type ContextNotice } from './context-notice.js';
 import { plainWithFooter, usageFooter, type MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
 import {
@@ -39,8 +42,8 @@ export type Sender = {
   /**
    * 发一条纯文本的普通消息；replyTo 为被引用消息的 id。被引用的消息不在了（删了、id 不对）时
    * 照样发出，只是不带引用（适配器带上 allow_sending_without_reply）。
-   * entities 是文字里的格式标记（尾部的斜体），offset、length 对着 text 原样算；有它时文字要原样
-   * 发出，不能被改动。没有时和以前一样
+   * entities 是文字里的格式标记（尾部的斜体；压缩、清空提示里的加粗、行内代码、斜体），offset、length
+   * 对着 text 原样算；有它时文字要原样发出，不能被改动。没有时和以前一样
    */
   send(
     target: ChatTarget,
@@ -159,7 +162,10 @@ type Round = {
 /** 指令的结果：核心给的，或者失败 */
 type CommandOutcome = CompactResult | ClearResult | 'failed';
 
-/** 群里看到的提示；被中止（服务退出）时不发 */
+/**
+ * 群里看到的提示；被中止（服务退出）时不发。压缩、清空成功时，用量尾部开着就改发画出上下文前后大小的那一条
+ * （见 context-notice.ts），关着时是这里的一句
+ */
 const commandReplies: Record<Exclude<CommandOutcome, 'aborted' | 'failed'>, string> = {
   cleared: '已清空上下文',
   'already-empty': '上下文已经是空的',
@@ -647,7 +653,8 @@ export function createTelegramBot({
 
   /**
    * 指令结束（或不执行）时记一行 telegram.command：会话 id（还没有会话时是 chat id）、哪条指令、
-   * 执行人的 id、结果、等了多久；开始执行过的还有执行了多久（到核心给出结果为止）。
+   * 执行人的 id、结果、等了多久；开始执行过的还有执行了多久（到核心给出结果为止）；压缩、清空成功、
+   * 核心给了上下文的大小时还有前后的 token（contextBefore、contextAfter，对估算准不准用）。
    * 不记正文，不记名字
    */
   function logCommand(
@@ -735,9 +742,11 @@ export function createTelegramBot({
    */
   function execute(session: Session, command: QueuedCommand): void {
     command.startedAt = Date.now();
+    // 提示里的用时：从这里量到核心给出结果（用量尾部的那个时钟）
+    const ranFrom = now();
     const fields = { conversationId: session.conversationId };
     const target = targetOf(command.raw);
-    let running: Promise<CompactResult | ClearResult>;
+    let running: Promise<CompactOutcome | ClearOutcome>;
     try {
       running =
         command.kind === 'compact'
@@ -750,10 +759,14 @@ export function createTelegramBot({
     session.running = (async () => {
       try {
         let outcome: CommandOutcome;
+        // 成功时画提示用的数（见 context-notice.ts）
+        let notice: ContextNotice | undefined;
         // 失败的详情只进日志：压缩的核心已经记了 summary.failed，清空的记在指令的那一行
         let failure: object = {};
         try {
-          outcome = await running;
+          const done = await running;
+          outcome = done.result;
+          notice = noticeOf(done, now() - ranFrom);
         } catch (error) {
           outcome = 'failed';
           if (command.kind === 'clear') failure = { error: describe(error) };
@@ -768,23 +781,67 @@ export function createTelegramBot({
           stopTyping();
         }
         const endedAt = Date.now();
-        // 群里只发固定的一句；被中止（关闭时）、正在关闭时不发
-        const text =
-          outcome === 'failed'
-            ? failedReplies[command.kind]
-            : outcome === 'aborted'
-              ? undefined
-              : commandReplies[outcome];
-        if (text !== undefined && !closing) {
-          await send(target, text, command.raw.message_id, fields);
+        // 压缩、清空成功、用量尾部开着：画出上下文前后的大小；别的情况只发固定的一句。
+        // 被中止（关闭时）、正在关闭时都不发
+        const replyTo = command.raw.message_id;
+        if (notice && current().usage && !closing) {
+          await sendNotice(target, notice, replyTo, fields);
+        } else {
+          const text =
+            outcome === 'failed'
+              ? failedReplies[command.kind]
+              : outcome === 'aborted'
+                ? undefined
+                : commandReplies[outcome];
+          if (text !== undefined && !closing) await send(target, text, replyTo, fields);
         }
-        logCommand(command, outcome, { ...fields, ...failure }, endedAt);
+        const context = notice?.context && {
+          contextBefore: notice.context.before,
+          contextAfter: notice.context.after,
+        };
+        logCommand(command, outcome, { ...fields, ...failure, ...context }, endedAt);
       } finally {
         session.running = undefined;
         dequeue(session, command);
         runCommands(session);
       }
     })();
+  }
+
+  /**
+   * 压缩、清空成功时画提示要用的数；别的结果（没有可压缩的、已经是空的、被中止）为 undefined。
+   * elapsedMs 是压缩的用时（清空不显示）
+   */
+  function noticeOf(
+    done: CompactOutcome | ClearOutcome,
+    elapsedMs: number,
+  ): ContextNotice | undefined {
+    if (done.result === 'compacted') {
+      const { messages, summaryTokens, context, threshold } = done;
+      return { kind: 'compact', messages, summaryTokens, context, threshold, elapsedMs };
+    }
+    if (done.result === 'cleared') {
+      const { messages, context, threshold } = done;
+      return { kind: 'clear', messages, context, threshold };
+    }
+    return undefined;
+  }
+
+  /**
+   * 发压缩、清空成功的提示（见 context-notice.ts）：富文本开着时先试富文本消息，退路同回复（见 tryRich）；
+   * 改发、富文本关着时发同样内容的普通消息（entities 标格式）。发送失败只记日志
+   */
+  async function sendNotice(
+    target: ChatTarget,
+    notice: ContextNotice,
+    replyTo: number,
+    fields: object,
+  ): Promise<void> {
+    if ((await tryRich(target, () => contextNoticeRich(notice), replyTo, fields)) !== 'plain') {
+      return;
+    }
+    const plain = contextNoticePlain(notice);
+    await send(target, plain.text, replyTo, fields, plain.entities);
   }
 
   /** 从现在起显示「正在输入」，每隔一段时间重发，直到调用返回的函数 */
@@ -854,10 +911,7 @@ export function createTelegramBot({
   }
 
   /**
-   * 发一条（见 piecesOf）。有块的先试富文本消息，有尾部时块的最后加分隔线和下标的一行：
-   * - Telegram 拒收这一条：改发它的原文的普通消息，记 telegram.rich_fallback；下一条照常先试富文本；
-   * - 服务端不认识这个接口：改发原文，之后都直接发普通消息，telegram.rich_unavailable 只记一次；
-   * - 别的失败：和普通消息发送失败一样只记日志，不改发、不重试。
+   * 发一条（见 piecesOf）。有块的先试富文本消息（见 tryRich），有尾部时块的最后加分隔线和下标的一行。
    * 没有块的（退路）、改发的，都是原文的普通消息，见 sendPlain。日志不带正文。返回是否发出
    */
   async function deliver(
@@ -865,28 +919,49 @@ export function createTelegramBot({
     piece: RichPiece,
     { replyTo, footer, fields }: { replyTo?: number; footer?: string; fields: object },
   ): Promise<boolean> {
-    if (piece.rich && richAvailable()) {
-      try {
-        await sender.sendRich(target, richMessage(piece.rich, footer), replyTo);
-        return true;
-      } catch (error) {
-        if (!(error instanceof RichMessageError)) {
-          sendFailed('sendRichMessage', error, fields);
-          return false;
-        }
-        if (error.kind === 'rejected') {
-          logger.warn(
-            { ...fields, reason: 'rejected', error: describe(error.cause) },
-            'telegram.rich_fallback',
-          );
-        } else if (!richUnsupported) {
-          // 几个会话同时在发时可能都碰上，只有第一个记
-          richUnsupported = true;
-          logger.warn({ ...fields, error: describe(error.cause) }, 'telegram.rich_unavailable');
-        }
-      }
+    const blocks = piece.rich;
+    if (blocks) {
+      const tried = await tryRich(target, () => richMessage(blocks, footer), replyTo, fields);
+      if (tried !== 'plain') return tried === 'sent';
     }
     return sendPlain(target, piece.raw, { replyTo, footer, fields });
+  }
+
+  /**
+   * 富文本开着、而且还没发现服务端不认识这个接口时，先试富文本消息：
+   * - 发出了：sent；
+   * - Telegram 拒收这一条：plain（改发普通消息），记 telegram.rich_fallback；下一条照常先试富文本；
+   * - 服务端不认识这个接口：plain，之后都直接发普通消息，telegram.rich_unavailable 只记一次；
+   * - 别的失败：failed，和普通消息发送失败一样只记日志，不改发、不重试。
+   * 富文本关着（或已知服务端不认识）时直接是 plain。日志不带正文
+   */
+  async function tryRich(
+    target: ChatTarget,
+    message: () => InputRichMessage,
+    replyTo: number | undefined,
+    fields: object,
+  ): Promise<'sent' | 'failed' | 'plain'> {
+    if (!richAvailable()) return 'plain';
+    try {
+      await sender.sendRich(target, message(), replyTo);
+      return 'sent';
+    } catch (error) {
+      if (!(error instanceof RichMessageError)) {
+        sendFailed('sendRichMessage', error, fields);
+        return 'failed';
+      }
+      if (error.kind === 'rejected') {
+        logger.warn(
+          { ...fields, reason: 'rejected', error: describe(error.cause) },
+          'telegram.rich_fallback',
+        );
+      } else if (!richUnsupported) {
+        // 几个会话同时在发时可能都碰上，只有第一个记
+        richUnsupported = true;
+        logger.warn({ ...fields, error: describe(error.cause) }, 'telegram.rich_unavailable');
+      }
+      return 'plain';
+    }
   }
 
   /**
@@ -918,8 +993,8 @@ export function createTelegramBot({
   }
 
   /**
-   * 发一条普通消息，entities 是尾部的斜体（没有时和以前一样）。发送失败只记日志，不重试；
-   * 返回是否发出
+   * 发一条普通消息，entities 是格式标记（尾部的斜体，压缩、清空的提示；没有时和以前一样）。发送失败只记
+   * 日志，不重试；返回是否发出
    */
   async function send(
     target: ChatTarget,

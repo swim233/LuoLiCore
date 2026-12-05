@@ -109,7 +109,7 @@ export async function startTelegram({
     sender: {
       typing: (target) => adapter.startTyping(threadId(target)),
       // 传字符串：适配器按纯文本发普通消息，不转 Markdown，也不自己试富文本。带格式标记（尾部的
-      // 斜体）的另走 postTextMessage：文字原样发出，offset 才对得上
+      // 斜体，压缩、清空提示的格式）的另走 postTextMessage：文字原样发出，offset 才对得上
       send: async (target, text, replyTo, entities) => {
         const quoted = replyTo === undefined ? undefined : String(replyTo);
         if (entities) await adapter.postTextMessage(threadId(target), text, entities, quoted);

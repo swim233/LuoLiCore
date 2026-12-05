@@ -76,9 +76,12 @@ export {
   ConversationBusyError,
   segmentDefaults,
   type ClearOptions,
+  type ClearOutcome,
   type ClearResult,
   type CompactOptions,
+  type CompactOutcome,
   type CompactResult,
+  type ContextSize,
   type SegmentOptions,
 } from './segments.js';
 export {

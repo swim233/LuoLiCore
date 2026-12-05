@@ -61,6 +61,56 @@ export type CompactResult = 'compacted' | 'nothing-to-compact' | 'aborted';
 export type ClearResult = 'cleared' | 'already-empty';
 
 /**
+ * 上下文的大小（token）。before：之前的实际大小，即这一段界线之前最近一条带 contextTokens 的助手消息的值
+ * （那次回复最后一步的输入，自动压缩拿去和阈值比的那个数）；after：估算的下一次回复第一步的输入，按字数
+ * 比例算（见 context-size.ts）
+ */
+export type ContextSize = { before: number; after: number };
+
+/**
+ * Conversation.compact 的结果。compacted 时另有：
+ * - messages：并进这次摘要的消息条数（这一段到界线为止的全部消息，人说的、助手回的、事件都算）；
+ * - summaryTokens：摘要的 token（摘要请求的输出，服务端报了思考时减去思考），没报输出时没有；
+ * - context：压缩前和压缩后（估算）的大小（见 ContextSize），这一段没有带 contextTokens 的助手消息、
+ *   估算出错时没有；
+ * - threshold：自动压缩的阈值（调用那一刻的 compressTokens），取不到设置时没有
+ */
+export type CompactOutcome =
+  | {
+      result: 'compacted';
+      messages: number;
+      summaryTokens?: number;
+      context?: ContextSize;
+      threshold?: number;
+    }
+  | { result: 'nothing-to-compact' | 'aborted' };
+
+/**
+ * Conversation.clear 的结果。cleared 时另有：
+ * - messages：被清掉的消息条数（这一段到界线为止的消息；只有摘要、没有消息的那一段被改写时是 0）；
+ * - context：清空前和清空后（估算）的大小，同 CompactOutcome；
+ * - threshold：同 CompactOutcome
+ */
+export type ClearOutcome =
+  | { result: 'cleared'; messages: number; context?: ContextSize; threshold?: number }
+  | { result: 'already-empty' };
+
+/**
+ * 手动压缩在切段器里的结果；会话据此补上条数、上下文的大小（CompactOutcome）。compacted 带被压缩的那一段
+ * （压缩之前的样子）、并进摘要的消息（这一段到界线为止的）和摘要请求的用量
+ */
+export type SegmenterCompact =
+  | { result: 'compacted'; segment: StoredSegment; history: Message[]; usage?: Usage }
+  | { result: 'nothing-to-compact' | 'aborted' };
+
+/**
+ * 清空在切段器里的结果；会话据此补上条数、上下文的大小（ClearOutcome）。cleared 带被清空的那一段（清空
+ * 之前的样子）和被清掉的消息（这一段到界线为止的；改写空段时没有）
+ */
+export type SegmenterClear =
+  { result: 'cleared'; segment: StoredSegment; history: Message[] } | { result: 'already-empty' };
+
+/**
  * 会话正忙，压缩、清空不能进行，什么都没改：replying 是回复进行中，compacting 是另一次手动压缩
  * 还没结束。等它们结束再调用（排队是调用方的事）
  */
@@ -181,14 +231,17 @@ export function createSegmenter({
   /**
    * 按计划摘要、切段，记 summary.* 日志。plan 返回 undefined 时什么都不做（skipped）。
    * 结果：cut（新段已写入）、duplicate（这个序号已经有一段：另一个进程刚切过，以已有的为准）、
-   * aborted（被中止，不切段，不算失败）。失败（读消息出错、请求出错或超时、摘要为空、提示词文件
-   * 有误）时记 summary.failed 并抛出
+   * aborted（被中止，不切段，不算失败）。cut、duplicate 另带被摘要的那一段、摘要了哪些消息、摘要请求的用量。
+   * 失败（读消息出错、请求出错或超时、摘要为空、提示词文件有误）时记 summary.failed 并抛出
    */
   async function summarizeAndCut(
     cause: Cause,
     plan: () => Promise<Plan | undefined>,
     signal: AbortSignal,
-  ): Promise<'cut' | 'duplicate' | 'aborted' | 'skipped'> {
+  ): Promise<
+    | { outcome: 'cut' | 'duplicate'; segment: StoredSegment; history: Message[]; usage?: Usage }
+    | { outcome: 'aborted' | 'skipped' }
+  > {
     const { reason } = cause;
     const startedAt = Date.now();
     let fields: object = {
@@ -198,7 +251,7 @@ export function createSegmenter({
     };
     try {
       const planned = await plan();
-      if (!planned) return 'skipped';
+      if (!planned) return { outcome: 'skipped' };
       const { segment, history, toSeq, startSeq, scope } = planned;
       fields = { ...fields, fromSeq: segment.startSeq, toSeq, startSeq };
       signal.throwIfAborted();
@@ -215,6 +268,11 @@ export function createSegmenter({
       });
       const text = result.text.trim();
       if (!text) throw new Error('摘要为空');
+      const done = {
+        segment,
+        history,
+        ...(result.usage === undefined ? {} : { usage: result.usage }),
+      };
       // 摘要好了才被中止（如手动压缩、清空要接手）：这次摘要作废，不切段
       signal.throwIfAborted();
       const added = await store.addSegment(
@@ -229,19 +287,19 @@ export function createSegmenter({
           { ...fields, currentStartSeq: current.startSeq, durationMs: Date.now() - startedAt },
           'summary.duplicate',
         );
-        return 'duplicate';
+        return { outcome: 'duplicate', ...done };
       }
       logger.info(
         { ...fields, ...result.stats, usage: result.usage, durationMs: Date.now() - startedAt },
         'summary.end',
       );
-      return 'cut';
+      return { outcome: 'cut', ...done };
     } catch (error) {
       const durationMs = Date.now() - startedAt;
       // 被中止的摘要不算失败：关闭会话、手动操作接手、调用方中止手动压缩
       if (signal.aborted) {
         logger.info({ ...fields, durationMs }, 'summary.aborted');
-        return 'aborted';
+        return { outcome: 'aborted' };
       }
       logger.error({ ...fields, durationMs, error: summarizeError(error) }, 'summary.failed');
       throw error;
@@ -434,23 +492,25 @@ export function createSegmenter({
      * 失败时不切段、抛出错误（不影响自动压缩的间隔）；被中止（abortSignal、关闭会话、清空接手）
      * 时不切段，结果是 aborted
      */
-    compact({ by, abortSignal }: CompactOptions): Promise<CompactResult> {
+    compact({ by, abortSignal }: CompactOptions): Promise<SegmenterCompact> {
       if (isReplying()) return Promise.reject(new ConversationBusyError('replying'));
       if (compacting) return Promise.reject(new ConversationBusyError('compacting'));
       // 调用时就已经中止、会话已关闭：什么都不动，进行中的自动摘要也不打断
-      if (abortSignal?.aborted || closing.signal.aborted) return Promise.resolve('aborted');
+      if (abortSignal?.aborted || closing.signal.aborted) {
+        return Promise.resolve({ result: 'aborted' });
+      }
       compacting = true;
       // 界线在调用的那一刻取定：这时的最后一条消息。之后写入的消息（如等自动摘要收尾的时候）
       // 归入新的一段，不进这次摘要
       const boundary = store.last();
       boundary.catch(() => {});
-      const operation = exclusive('manual', async (own): Promise<CompactResult> => {
+      const operation = exclusive('manual', async (own): Promise<SegmenterCompact> => {
         const signal = AbortSignal.any([
           closing.signal,
           own,
           ...(abortSignal === undefined ? [] : [abortSignal]),
         ]);
-        if (signal.aborted) return 'aborted';
+        if (signal.aborted) return { result: 'aborted' };
         // 摘要到界线为止，新段从界线的下一个序号开始：调用之后写入的消息都归入新段。
         // 当前段在轮到自己之后再读：被中止的自动摘要要是赶在中止之前切完了，按切完之后的当前段算，
         // 界线落在它之前时就是没有可压缩的内容
@@ -471,8 +531,16 @@ export function createSegmenter({
           },
           signal,
         );
-        if (outcome === 'skipped') return 'nothing-to-compact';
-        return outcome === 'aborted' ? 'aborted' : 'compacted';
+        if (outcome.outcome === 'cut' || outcome.outcome === 'duplicate') {
+          const { segment, history, usage } = outcome;
+          return {
+            result: 'compacted',
+            segment,
+            history,
+            ...(usage === undefined ? {} : { usage }),
+          };
+        }
+        return { result: outcome.outcome === 'skipped' ? 'nothing-to-compact' : 'aborted' };
       });
       const release = () => {
         compacting = false;
@@ -488,7 +556,7 @@ export function createSegmenter({
      * 进行中的自动摘要、手动压缩先中止。回复进行中时以 ConversationBusyError 拒绝；
      * 会话已关闭时以普通的错误拒绝，什么都不写
      */
-    clear({ by }: ClearOptions): Promise<ClearResult> {
+    clear({ by }: ClearOptions): Promise<SegmenterClear> {
       if (isReplying()) return Promise.reject(new ConversationBusyError('replying'));
       if (closing.signal.aborted) return Promise.reject(closedError());
       // 界线在调用的那一刻取定（同压缩）：之后写入的消息归入清空之后的一段，不被清掉
@@ -505,8 +573,11 @@ export function createSegmenter({
           let startSeq: number;
           let written: boolean;
           let rewritten: boolean;
+          // 被清掉的消息：这一段到界线为止的（改写空段时没有）
+          let history: Message[] = [];
           if (last && last.seq >= segment.startSeq) {
             startSeq = last.seq + 1;
+            history = await store.list({ from: segment.startSeq, before: startSeq });
             written = await store.addSegment({ startSeq, startReason: 'clear', startedBy: by });
             rewritten = false;
           } else if (segment.priorSummary) {
@@ -518,11 +589,11 @@ export function createSegmenter({
               { ...fields, result: 'already-empty', startSeq: segment.startSeq },
               'clear.end',
             );
-            return 'already-empty';
+            return { result: 'already-empty' };
           }
           if (written) {
             logger.info({ ...fields, result: 'cleared', startSeq, rewritten }, 'clear.end');
-            return 'cleared';
+            return { result: 'cleared', segment, history };
           }
           if (attempt >= 3) throw new Error('清空时当前段一直在变，没有清空');
         }

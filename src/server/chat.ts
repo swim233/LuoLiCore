@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import {
   ConversationBusyError,
   mediaTypeOf,
+  type ClearOutcome,
+  type CompactOutcome,
   type FileStore,
   type Logger,
   type Message,
@@ -447,7 +449,7 @@ export function createChats({
     command.startedAt = Date.now();
     command.out.write({ type: 'start' });
     const by = { name: command.author };
-    let running: Promise<CommandResult>;
+    let running: Promise<CompactOutcome | ClearOutcome>;
     try {
       running =
         command.kind === 'compact'
@@ -457,7 +459,8 @@ export function createChats({
       running = Promise.reject(error);
     }
     void running.then(
-      (result) => {
+      // 核心另给的条数、上下文的大小（Telegram 的提示用）不经这个接口
+      ({ result }) => {
         command.out.write({ type: 'result', result });
         finish(conversationId, state, command, result);
       },

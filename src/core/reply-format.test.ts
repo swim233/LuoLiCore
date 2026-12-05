@@ -404,7 +404,7 @@ describe('摘要：沿用回复的前缀，开始时取一次', () => {
     });
 
     await round('一');
-    expect(await conversation.compact({ by: { name: 'Bob' } })).toBe('compacted');
+    expect((await conversation.compact({ by: { name: 'Bob' } })).result).toBe('compacted');
     await round('二');
 
     const math = formatText['markdown-math'];
@@ -440,7 +440,7 @@ describe('摘要：沿用回复的前缀，开始时取一次', () => {
     expect(source.reads).toBe(1);
     source.current = 'plain';
     release();
-    expect(await compacted).toBe('compacted');
+    expect((await compacted).result).toBe('compacted');
     await round('二');
 
     expect(systemOf(mock, 0)).toBe(system(formatText.markdown, titleSection('读书会')));

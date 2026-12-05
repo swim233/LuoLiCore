@@ -25,7 +25,7 @@ export function usageFooter(usage: Usage | undefined, elapsedMs: number): string
  * 这样写出来到了 1000k 的及更大的，除以 1000000 同样写，加 M。4096 是 4.1k，999950 是 1M。
  * 全用整数运算（先算出十分位的个数），不经过二进制小数
  */
-function formatCount(count: number): string {
+export function formatCount(count: number): string {
   const n = Math.max(0, Math.round(count));
   if (n < 1000) return String(n);
   // 以 0.1k（100）为单位
@@ -38,7 +38,7 @@ function formatCount(count: number): string {
  * 用时：四舍五入到 0.1 秒，不到 60 秒写成一位小数加 s（3.2s、3.0s）；60 秒以上（含四舍五入到
  * 0.1 秒后是 60.0 的）四舍五入到整秒，写成 1m05s、12m00s
  */
-function formatDuration(elapsedMs: number): string {
+export function formatDuration(elapsedMs: number): string {
   // 不先取整到毫秒：两次四舍五入会把 3049.5 毫秒写成 3.1s
   const ms = Math.max(0, elapsedMs);
   const deciseconds = roundDiv(ms, 100);
@@ -47,8 +47,11 @@ function formatDuration(elapsedMs: number): string {
   return `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`;
 }
 
-/** 普通消息里的一个格式标记（MessageEntity）；offset、length 是 UTF-16 码元，和 JS 字符串的下标一致 */
-export type MessageEntity = { type: 'italic'; offset: number; length: number };
+/**
+ * 普通消息里的一个格式标记（MessageEntity）：斜体（尾部）、加粗、行内代码（压缩、清空的提示，见
+ * context-notice.ts）。offset、length 是 UTF-16 码元，和 JS 字符串的下标一致
+ */
+export type MessageEntity = { type: 'italic' | 'bold' | 'code'; offset: number; length: number };
 
 /**
  * 普通消息带上尾部：正文、一个空行、尾部那一行，用 entities 把那一行标成斜体（不用 parse_mode，

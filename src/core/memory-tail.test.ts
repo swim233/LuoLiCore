@@ -627,7 +627,7 @@ describe('不带的情况', () => {
     const manual = scripted(answer('好'), answer('手动压缩的摘要'));
     const m = await setup({ model: manual, memories: three.slice(1, 2) });
     await m.round();
-    expect(await m.conversation.compact({ by: alice })).toBe('compacted');
+    expect((await m.conversation.compact({ by: alice })).result).toBe('compacted');
     expect(manual.doStreamCalls).toHaveLength(2);
     expect(hasBlock(requestOf(manual, 0))).toBe(true);
     expect(hasBlock(requestOf(manual, 1))).toBe(false);
@@ -733,7 +733,7 @@ describe('和回复的排版一起（ADR-0020）', () => {
     const model = scripted(answer('好'), answer('手动压缩的摘要'));
     const s = await setup({ model, memories: three.slice(1, 2), replyFormat: 'markdown' });
     await s.round();
-    expect(await s.conversation.compact({ by: alice })).toBe('compacted');
+    expect((await s.conversation.compact({ by: alice })).result).toBe('compacted');
     const reply = requestOf(model, 0);
     const summary = requestOf(model, 1);
     expect(hasBlock(reply)).toBe(true);
@@ -792,7 +792,7 @@ describe('开关关着时的说明：位置和记忆那一块一样', () => {
     const manual = scripted(answer('好'), answer('手动压缩的摘要'));
     const m = await setup({ model: manual, memories: three.slice(1, 2), memory: false });
     await m.round();
-    expect(await m.conversation.compact({ by: alice })).toBe('compacted');
+    expect((await m.conversation.compact({ by: alice })).result).toBe('compacted');
     expect(hasOffBlock(requestOf(manual, 0))).toBe(true);
     expect(hasOffBlock(requestOf(manual, 1))).toBe(false);
 

@@ -1896,7 +1896,8 @@ describe('指令（经过真的适配器）', () => {
 
   it('带 bot_command 实体的 /compact、/clear@本bot：群里和私聊里各恰好处理一次（只当指令，不当普通消息）', async () => {
     const model = replying('群里的摘要', '收到', '私聊的摘要');
-    const { api, app, storage, entries } = await start(model);
+    // 用量尾部关着：指令的提示是固定的一句（开着时画出上下文的大小，见下一条）
+    const { api, app, storage, entries } = await start(model, { usage: false });
     const sent = () => sends(api).length;
 
     api.push({ chat: group, from: alice, text: '今天读到第三章' });
@@ -1956,6 +1957,50 @@ describe('指令（经过真的适配器）', () => {
       ['clear', 'cleared'],
     ]);
     expect(entries.map((e) => e.msg)).not.toContain('telegram.handle_failed');
+  });
+
+  it('用量尾部开着：压缩、清空成功的提示经真的适配器发出，假接口照真的规则收下（富文本消息；富文本关着时是带格式标记的普通消息）', async () => {
+    const model = replying('好', '群里的摘要');
+    const { api, app, settings } = await start(model);
+
+    api.push({ chat: group, from: alice, text: 'nori 今天读到第三章' });
+    await delivered(api, 1);
+    await app.bot.idle();
+    const [compact] = api.push(command(group, '/compact'));
+    await delivered(api, 2);
+    settings.rich = false;
+    const [clear] = api.push(command(group, '/clear'));
+    await delivered(api, 3);
+    await app.bot.idle();
+
+    expect(sends(api).map((call) => call.method)).toEqual([
+      'sendRichMessage',
+      'sendRichMessage',
+      'sendMessage',
+    ]);
+    const [, rich, plain] = api.delivered;
+    expect(rich).toMatchObject({ kind: 'rich', chatId: String(group.id), replyTo: compact });
+    expect(rich!.rich!.blocks.map((block) => block.type)).toEqual([
+      'heading',
+      'paragraph',
+      'divider',
+      'paragraph',
+    ]);
+    // 默认的模型（每次输入、输出各 1）：压缩前是那次回复的 1 个 token，摘要 1 个 token
+    expect(rich!.text).toMatch(/^上下文已压缩\n\n压缩前 ━─────── 1\n\n压缩后 [━─]{8} [01]$/);
+    expect(rich!.footer).toBe('2 条消息 → 摘要 1 · 阈值 300k · 0.0s');
+    // 压缩以后的一段没有消息、只有摘要：清空是改写这一段，拿不到前后的数
+    expect(plain).toMatchObject({
+      kind: 'plain',
+      chatId: String(group.id),
+      replyTo: clear,
+      text: '上下文已清空',
+      footer: '移出之前的摘要',
+      entities: [
+        { type: 'bold', offset: 0, length: 6 },
+        { type: 'italic', offset: 8, length: 7 },
+      ],
+    });
   });
 
   it('带 bot_command 实体的 /clear@别的bot：适配器不当指令派发，照普通消息记录一次，不清空', async () => {
