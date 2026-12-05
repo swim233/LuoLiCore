@@ -29,11 +29,12 @@ import { Button } from '@luoli/ui/controls';
 - 字体：库只定了变量 `--ll-font-ui`、`--ll-font-mono`，不带字体文件。
 - 动画开关：启动时、用户拨开关时调 `setMotionMode()`（`@luoli/ui/motion`），再按 `motionOn()` 给根元素加上 `motion` 或 `still` 类，库的样式靠这两个类决定关不关动画。库不存储用户的选择。
 - 用浮层时：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
+- 用对话框（`DialogContent`、`ConfirmDialog`）时：窗体是光面，库自己写好了，不用另外加光和细线；要有抖动，启动时同样调一次 `startLitGrain()`（没调时窗体没有抖动，其余照常）。光的颜色经 `hue` 传给 `DialogContent`、`ConfirmDialog`（任何 CSS 颜色）：窗体的颜色不跟外面走，窗体自己定了 `--ll-lit-hue`（没传 `hue` 时是 `--ll-dialog-hue`），所以不管它画在页面最外层，还是落在某个窗口的 DOM 里（从装在窗口里的弹出框里再开的对话框），都不继承窗口的颜色；要什么颜色由用的地方经 `hue` 给。光从左上角来，不挪、不入场。整页暗下去（根元素 `data-lit-dim`）时窗体的光也收到三成，颜色想褪成灰蓝就把 `hue` 传成 `var(--ll-lit-dim-hue)`。
 - 用滚轮缓动、聊天气泡时：启动时各调一次 `installWheel()`、`installBubbleFrame()`。页面里有大动画时，把「现在在不在走」经 `busy` 传给它们。
 - 气泡最上面要标「转发自」「回复」时：给 `ChatBubble` 传 `quotes`（`ChatQuote[]`，一行转发、一行回复，类型在 `@luoli/ui/chat`）。库只画写好的字，来源、被回复的消息怎么变成字，由用的项目算好。
 - 放进 CSS `zoom` 里时：悬停高亮、滚轮缓动、长列表、气泡外框的补间、「长开」的浮层量位置和大小时都除以元素实际的缩放，放在缩放里照常用。星尘、背景星空的画布要铺满视口，不要放进缩放里。
 - 用特效时：星空调 `sky.start(canvas, …)`，Worker 由库自己建。星尘的 Worker 要自己写一个入口文件，在里面把消息交给 `particleMessage`，建好以后传给 `fx.start(canvas, { worker })`。绕窗口一圈的流光：窗口里放一个 `<i class="ll-edge">`，要放的时候调 `edgeRun(窗口)`。
-- 用光面时：启动时调一次 `startLitGrain()`（`@luoli/ui/lit`，画抖动的噪点贴图）。窗口加 `ll-lit` 类，里面放 `<LitLayers />`（光和抖动两层）和一个 `<i class="ll-lit-line">`（四周的细线，盖在内容上面）；光的颜色、圆心写在窗口的变量上（`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`），窗口比卡片大很多或小很多时用 `--ll-lit-scale` 调两团光的大小，全圆角的加 `data-shape="pill"`；一页里有很多个、或者很小的光面（小舞台、胶囊）想让光不挪，加 `data-lit-still`（入场、亮一下、暗着照旧）。入场给窗口加 `data-lit-in`，什么时候加自己定；要光亮一下调 `litFlash()`。整页暗下去（比如和后端的连接断了）：根元素加 `data-lit-dim`，光收到三成、不再挪；颜色自己把 `--ll-lit-hue` 写成 `var(--ll-lit-dim-hue)`（灰蓝），暗着时别加 `data-lit-in`。
+- 用光面时：启动时调一次 `startLitGrain()`（`@luoli/ui/lit`，画抖动的噪点贴图）。窗口加 `ll-lit` 类，里面放 `<LitLayers />`（光和抖动两层）和一个 `<i class="ll-lit-line">`（四周的细线，盖在内容上面），这几层都要是窗口的直接子元素（入场、亮一下、暗着这些状态只管自己的直接子元素，嵌在里面的别的光面不受影响）；光的颜色、圆心写在窗口的变量上（`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`），窗口比卡片大很多或小很多时用 `--ll-lit-scale` 调两团光的大小，全圆角的加 `data-shape="pill"`；一页里有很多个、或者很小的光面（小舞台、胶囊）想让光不挪，加 `data-lit-still`（入场、亮一下、暗着照旧）。入场给窗口加 `data-lit-in`，什么时候加自己定；要光亮一下调 `litFlash()`。整页暗下去（比如和后端的连接断了）：根元素加 `data-lit-dim`，光收到三成、不再挪；颜色自己把 `--ll-lit-hue` 写成 `var(--ll-lit-dim-hue)`（灰蓝），暗着时别加 `data-lit-in`。
 
 ## 入口
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ENTRIES } from '../entries';
 import { initialValues } from '../lib/demo';
+import { DIALOG_HUES } from '../lib/dialog-hues';
 import type { Values } from './types';
 import { dialogUsage } from './dialog';
 import type { DialogValues } from './dialog';
@@ -243,6 +244,7 @@ describe('对话框和确认框的用法', () => {
     size: 'md',
     closable: true,
     tone: 'default',
+    hue: 'default',
     title: '会话设置',
     description: '仅对此会话生效。',
     open: false,
@@ -272,24 +274,36 @@ describe('对话框和确认框的用法', () => {
     expect(usage).not.toContain('tone');
     expect(dialogUsage({ ...base, kind: 'confirm', tone: 'danger' })).toContain('tone="danger"');
   });
+  it('光的颜色选「默认」时不写 hue，选了别的才写出那一种颜色（对话框、确认框都一样）', () => {
+    expect(dialogUsage(base)).not.toContain('hue');
+    expect(dialogUsage({ ...base, kind: 'confirm' })).not.toContain('hue');
+    expect(dialogUsage({ ...base, hue: 'sessions' })).toContain('hue="#6fb6ff"');
+    expect(dialogUsage({ ...base, kind: 'confirm', hue: 'tasks' })).toContain('hue="#f29fd0"');
+    /* 对话框里 hue 在 size 后面、closable 前面 */
+    const usage = dialogUsage({ ...base, size: 'lg', hue: 'settings' });
+    expect(usage.indexOf('size="lg"')).toBeLessThan(usage.indexOf('hue="#b4bfe6"'));
+    expect(usage.indexOf('hue="#b4bfe6"')).toBeLessThan(usage.indexOf('closable'));
+  });
   it('每一种组合都放得进那一栏', () => {
     for (const kind of ['dialog', 'confirm'])
       for (const tone of ['default', 'danger'])
         for (const size of ['sm', 'md', 'lg'])
           for (const closable of [true, false])
-            expect(
-              wide(
-                dialogUsage({
-                  ...base,
-                  kind,
-                  tone,
-                  size,
-                  closable,
-                  title: '清空此会话？',
-                  description: '清空后无法恢复。',
-                }),
-              ),
-            ).toEqual([]);
+            for (const hue of DIALOG_HUES.map((h) => h.key))
+              expect(
+                wide(
+                  dialogUsage({
+                    ...base,
+                    kind,
+                    tone,
+                    size,
+                    closable,
+                    hue,
+                    title: '清空此会话？',
+                    description: '清空后无法恢复。',
+                  }),
+                ),
+              ).toEqual([]);
   });
 });
 

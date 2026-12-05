@@ -10,7 +10,7 @@ import { DialogContent, DialogDescription, DialogFooter, DialogTitle } from './D
    - 打开时的焦点：危险的（tone="danger"）落在「取消」上，普通的落在「确认」上（误按回车不会删东西）；关了回到触发的按钮；
    - 库已有的两步确认按钮（ConfirmButton）不动，两样并存：行内的小操作用两步按钮，要说清后果的用确认框；
    - 在对话框里再开确认框（嵌套）能用，下面那层会退后变暗；
-   - container 同 DialogContent；children 是标题、说明下面多放的内容。 */
+   - container、hue 同 DialogContent（hue 是窗体里光的颜色，没给时用 --ll-dialog-hue）；children 是标题、说明下面多放的内容。 */
 export interface ConfirmDialogProps {
   open?: boolean;
   defaultOpen?: boolean;
@@ -27,6 +27,8 @@ export interface ConfirmDialogProps {
   tone?: 'danger';
   onConfirm?: () => void;
   container?: HTMLElement | null;
+  /** 窗体的光的颜色，同 DialogContent */
+  hue?: string;
   children?: ReactNode;
 }
 
@@ -42,6 +44,7 @@ export function ConfirmDialog({
   tone,
   onConfirm,
   container,
+  hue,
   children,
 }: ConfirmDialogProps) {
   const cancel = useRef<HTMLButtonElement | null>(null);
@@ -52,6 +55,7 @@ export function ConfirmDialog({
       <DialogContent
         size="sm"
         container={container}
+        hue={hue}
         initialFocus={tone === 'danger' ? cancel : confirm}
       >
         <DialogTitle>{title}</DialogTitle>

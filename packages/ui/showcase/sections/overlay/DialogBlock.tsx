@@ -13,9 +13,10 @@ import {
 } from '../../../src/overlay';
 import type { DialogSize } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
+import { DIALOG_HUES } from '../../lib/dialog-hues';
 import { Group } from '../controls/shared';
 
-/* 「对话框和确认框」一块：三种大小、内容很长、嵌套确认框、普通确认和危险确认（窗体是夜空窗口的底，和部件窗口一个样） */
+/* 「对话框和确认框」一块：三种大小、内容很长、嵌套确认框、普通确认和危险确认、几种光的颜色（窗体是光面，光的颜色由用的地方给） */
 const SIZES: readonly (readonly [DialogSize, string])[] = [
   ['sm', '小 360'],
   ['md', '中 480'],
@@ -146,6 +147,47 @@ function Confirms() {
   );
 }
 
+/* 光的颜色：四扇窗体同时摆着（非模态、放在各自的格子里、不要遮罩、焦点不进去），和对话框实际打开时是同一个 DialogContent；
+   颜色就是 hue 传的，默认那一扇不传（库的 --ll-dialog-hue） */
+function Hues() {
+  return (
+    <div className="sc-dlg-hues" data-demo="dlg-hues">
+      {DIALOG_HUES.map((h) => (
+        <div key={h.key} className="sc-dlg-hue" data-dlg-hue={h.key}>
+          <span className="sc-ov-cap">{h.label}</span>
+          <HueBox hue={h.hue} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function HueBox({ hue }: { hue: string | undefined }) {
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  return (
+    <div className="sc-dlg-box" ref={setBox}>
+      {box && (
+        <Dialog open modal={false} disablePointerDismissal>
+          <DialogContent
+            size="sm"
+            hue={hue}
+            container={box}
+            initialFocus={false}
+            finalFocus={false}
+          >
+            <DialogTitle>清空此会话？</DialogTitle>
+            <DialogDescription>全部消息会一起删除，删除后无法恢复。</DialogDescription>
+            <DialogFooter>
+              <Button>取消</Button>
+              <Button variant="danger">清空</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
 export function DialogBlock() {
   return (
     <Group id="ov-dialog">
@@ -166,6 +208,9 @@ export function DialogBlock() {
           <Nested />
           <Confirms />
         </div>
+      </Stage>
+      <Stage kind="page">
+        <Hues />
       </Stage>
     </Group>
   );

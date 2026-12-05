@@ -111,6 +111,8 @@
     --ll-lit-dim-glow: 0.3;
     --ll-lit-dur-dim: 0.9s;
     --ll-lit-dim-hue: #8c95b8;
+    /* 对话框窗体的光（DialogContent、ConfirmDialog 的 hue 没给时用）：不抢眼的灰蓝紫，比默认的 --ll-lit-hue 淡、比「暗着」的灰蓝亮一点 */
+    --ll-dialog-hue: #98a3d4;
     /* 流光（@luoli/ui/fx 的 edgeRun，一道光绕窗口边缘一圈）的亮头 */
     --ll-sweep-hi: rgba(235, 240, 255, 0.95);
     /* 全屏会话左边的列表暗一档 */

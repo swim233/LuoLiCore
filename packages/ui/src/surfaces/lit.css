@@ -13,7 +13,9 @@
      这两个写成像素也行，胶囊用）；挪动的幅度是光自己直径的百分比，所以跟着倍数一起放大、缩小；
    - --ll-lit-period：大的一团挪一个来回的时长（默认 11s，小的一团是它的 1.37 倍），--ll-lit-delay：挪动的延迟（默认 0s，负数是从中途开始），各个窗口错开用；
    - 亮度、入场放大的倍数、曲线、时长在 tokens.css 的 --ll-lit-*。
-   状态（都由用的地方加在 .ll-lit 上，库不管什么时候加）：
+   状态（都由用的地方加在 .ll-lit 上，库不管什么时候加）。光和细线要是 .ll-lit 的直接子元素：状态只管自己的直接子元素，不往里传，
+   所以光面里嵌着别的光面（比如卡片里再开的对话框，它的窗体经 Portal 落在卡片的 DOM 里）时，里面那个不受外面这个入场、亮一下、暗着的影响；
+   只有写在页面根上的 data-lit-dim 是整页的光面都管：
    - data-lit-in：入场。光从圆心那个角放大（--ll-lit-grow 倍）、整层亮到上限，细线换成上沿一道亮线加一圈光的颜色。放大 1 秒、变亮 0.5 秒；退场（去掉属性）缩回 1.3 秒、变暗 1 秒。
      窗口上移、外阴影的变化是外壳的事，不在这里；
    - data-lit-still：不挪。写在 .ll-lit 上，两团光停在起点；入场、亮一下、暗着照旧（小舞台、胶囊这类一页里有很多个、或者尺寸很小的光面用）；
@@ -90,28 +92,28 @@
       transform var(--ll-lit-dur-grow-out) var(--ll-lit-ease-in),
       opacity var(--ll-lit-dur-fade-out) ease;
   }
-  .ll-lit[data-lit-in] .ll-lit-glow {
+  .ll-lit[data-lit-in] > .ll-lit-glow {
     transform: scale(var(--ll-lit-grow));
     opacity: var(--ll-lit-bright);
     transition:
       transform var(--ll-lit-dur-grow-in) var(--ll-lit-ease-in),
       opacity var(--ll-lit-dur-fade-in) ease;
   }
-  .ll-lit[data-lit-flash] .ll-lit-glow {
+  .ll-lit[data-lit-flash] > .ll-lit-glow {
     animation: ll-lit-flash 1.6s ease-out;
   }
   /* 暗着：光收到 --ll-lit-dim-glow 倍、停住；放在入场的规则后面（同样的权重，在后面的赢），还没退场的入场状态（形变的复制层）也一样暗 */
-  :is(:root[data-lit-dim], .ll-lit[data-lit-dim]) .ll-lit-glow {
+  :is(:root[data-lit-dim] .ll-lit-glow, .ll-lit[data-lit-dim] > .ll-lit-glow) {
     opacity: calc(var(--ll-lit-rest) * var(--ll-lit-bright) * var(--ll-lit-dim-glow));
     transition:
       transform var(--ll-lit-dur-grow-out) var(--ll-lit-ease-in),
       opacity var(--ll-lit-dur-dim) ease;
   }
-  :is(:root[data-lit-dim], .ll-lit[data-lit-dim]) .ll-lit-glow > i {
+  :is(:root[data-lit-dim] .ll-lit-glow, .ll-lit[data-lit-dim] > .ll-lit-glow) > i {
     animation-play-state: paused;
   }
   /* 不挪：只关两团光的挪动，不碰光那一层（入场的放大、亮一下的动画都在它上面）；权重比 .ll-lit-o1、.ll-lit-o2 高，不靠写的先后 */
-  .ll-lit[data-lit-still] .ll-lit-glow > i {
+  .ll-lit[data-lit-still] > .ll-lit-glow > i {
     animation: none;
   }
   /* 一团光：圆心在 (--ll-lit-x, --ll-lit-y)，浓度按 (1 − r²)² 往外落，每 10% 一档：最里 44%，往外 43.1、40.6、36.4、31、24.8、18、11.4、5.7、1.6、0 */
@@ -173,7 +175,7 @@
     box-shadow: var(--ll-lit-line);
     transition: box-shadow var(--ll-lit-dur-line) ease;
   }
-  .ll-lit[data-lit-in] .ll-lit-line {
+  .ll-lit[data-lit-in] > .ll-lit-line {
     box-shadow:
       inset 0 1px 0 var(--ll-lit-line-top-in),
       inset 0 0 0 1px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-hue-in), transparent);

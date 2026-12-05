@@ -39,6 +39,7 @@ import {
 } from '../../model/memory-rules';
 import { useSettings } from '../../model/settings';
 import { useAssistantName } from '../../model/who';
+import { getDef, hueOf } from '../../state/desk';
 import { clearRestoreErrors, emptyMemories, removeMemory, restoreBackup } from './memory-actions';
 
 /* 记忆弹出框里的整套（ADR-0019）：头（分段选择「记忆」「最近的改动」、条数、「清空」）、能滚的列表、底部的新增，竖着排；样式在 styles/memory.css。
@@ -396,6 +397,13 @@ function Add({
 }
 
 /* ---------- 弹出框里的整套 ---------- */
+/** 会话部件此刻的光的颜色（桌面上的卡片、全屏都一样，和核心服务的连接断了时是灰蓝，和别的光面一致）；部件还没注册时不给，用库的默认。
+    组件跟着连接的状态重画（useLinkPhase），断开、恢复时这里重新取 */
+function sessionsHue(): string | undefined {
+  const def = getDef('sessions');
+  return def ? hueOf(def) : undefined;
+}
+
 export function MemoryPanel({ convId, ask }: { convId: string; ask: RefObject<boolean> }) {
   const list = useMemory((s) => s.lists[convId]);
   const settings = useSettings();
@@ -499,7 +507,9 @@ export function MemoryPanel({ convId, ask }: { convId: string; ask: RefObject<bo
       {ready && tab === 'backups' && (
         <p className="mem-foot">{backupNote(list.limits.backupDays, assistant)}</p>
       )}
+      {/* 确认框的窗体自己定了光的颜色，不继承会话窗口的（它的 Portal 还落在会话卡片的 DOM 里）：光的颜色取会话部件的颜色，由这里交给它 */}
       <ConfirmDialog
+        hue={sessionsHue()}
         open={asking}
         onOpenChange={(o) => {
           if (!o) closeAsk();

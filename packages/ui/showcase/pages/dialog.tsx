@@ -11,6 +11,7 @@ import {
   DialogTrigger,
 } from '../../src/overlay';
 import type { ConfirmDialogProps, DialogContentProps } from '../../src/overlay';
+import { DIALOG_HUES, dialogHueOf } from '../lib/dialog-hues';
 import { OvlBox } from './overlay-common';
 import { jsx, jsxOpen, strAttr } from './jsx';
 import { definePage, named, propsTable } from './types';
@@ -58,19 +59,28 @@ const controls = [
     ],
     init: 'default',
   },
+  {
+    key: 'hue',
+    label: '光的颜色',
+    kind: 'select',
+    options: DIALOG_HUES.map((h) => [h.key, h.label] as const),
+    init: 'default',
+  },
   { key: 'title', label: '标题', kind: 'text', init: '会话设置' },
   { key: 'description', label: '说明', kind: 'text', init: '仅对此会话生效。' },
   { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
 ] as const satisfies readonly Control[];
 export type DialogValues = ValuesOf<typeof controls>;
 
-/** 用法的几行：对话框写 Dialog 加触发按钮；确认框写 ConfirmDialog（尺寸固定 sm，没有关闭按钮）。和默认值一样的属性不写 */
+/** 用法的几行：对话框写 Dialog 加触发按钮；确认框写 ConfirmDialog（尺寸固定 sm，没有关闭按钮）。和默认值一样的属性不写（光的颜色选「默认」时不写 hue） */
 export function dialogUsage(v: DialogValues): string {
+  const hue = dialogHueOf(v.hue);
   if (v.kind === 'confirm')
     return [
       '<ConfirmDialog',
       '  trigger={<Button>打开</Button>}',
       v.tone === 'danger' ? '  tone="danger"' : null,
+      hue ? `  ${strAttr('hue', hue)}` : null,
       `  ${strAttr('title', v.title)}`,
       v.description ? `  ${strAttr('description', v.description)}` : null,
       '  onConfirm={clearConversation}',
@@ -87,9 +97,11 @@ export function dialogUsage(v: DialogValues): string {
     '  </DialogTrigger>',
     ...jsxOpen(
       'DialogContent',
-      [v.size === 'md' ? null : `size="${v.size}"`, v.closable ? 'closable' : null].filter(
-        (a) => a !== null,
-      ),
+      [
+        v.size === 'md' ? null : `size="${v.size}"`,
+        hue ? strAttr('hue', hue) : null,
+        v.closable ? 'closable' : null,
+      ].filter((a) => a !== null),
       2,
     ),
     jsx('DialogTitle', [], v.title, 4),
@@ -198,6 +210,7 @@ export const dialogPage = definePage({
             <DialogTrigger render={<Button data-dlg="open" />}>打开</DialogTrigger>
             <DialogContent
               size={size}
+              hue={dialogHueOf(v.hue)}
               closable={!confirm && v.closable}
               container={box}
               initialFocus={() => byUser.current}
@@ -253,6 +266,7 @@ export const dialogPage = definePage({
         [
           { name: 'size', type: `'sm' | 'md' | 'lg'`, def: `'md'` },
           { name: 'closable', type: 'boolean', def: 'false' },
+          { name: 'hue', type: 'string', def: 'var(--ll-dialog-hue)' },
           {
             name: 'container',
             type: 'HTMLElement | null | RefObject<HTMLElement | null>',
@@ -283,6 +297,7 @@ export const dialogPage = definePage({
           type: 'HTMLElement | null',
           def: '<body>',
         },
+        { name: 'hue', type: 'string', def: 'var(--ll-dialog-hue)' },
         { name: 'children', type: 'ReactNode' },
       ]),
     ),

@@ -185,6 +185,7 @@ export const TOKEN_GROUPS: TokenGroup[] = [
       t('lit-dim-glow', 'number', '暗着：光的亮度（相对平时）'),
       t('lit-dur-dim', 'time', '暗着：光暗下去、亮回来'),
       c('lit-dim-hue', '暗着：点和细线的灰蓝'),
+      c('dialog-hue', '对话框：没传颜色时光的颜色'),
     ],
   },
   {

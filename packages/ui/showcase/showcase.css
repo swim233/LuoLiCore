@@ -1864,6 +1864,33 @@ a:not(.ll-link) {
   color: var(--ll-fg-dim);
   font-size: 12px;
 }
+/* 对话框「光的颜色」一行：四个格子，每格里一扇非模态的窗体（DialogContent 的 container 指到格子里）；
+   库里铺满视口的遮罩和定位容器改成铺满格子，遮罩不要（窗体直接摆在舞台上） */
+.sc-dlg-hues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 18px 24px;
+}
+.sc-dlg-hue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sc-dlg-box {
+  position: relative;
+  isolation: isolate; /* 窗体的 z-index（库里是 --ll-z-dialog）只在格子里排，不盖到页面的顶栏上 */
+  height: 210px;
+}
+.sc-dlg-box .ll-dialog-portal {
+  position: absolute;
+  inset: 0;
+}
+.sc-dlg-box :is(.ll-dialog-dim, .ll-dialog-view) {
+  position: absolute;
+}
+.sc-dlg-box .ll-dialog-dim {
+  display: none;
+}
 .sc-ov-grid {
   display: grid;
   grid-template-columns: repeat(3, max-content);

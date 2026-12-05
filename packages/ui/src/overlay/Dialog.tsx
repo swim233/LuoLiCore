@@ -1,9 +1,10 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { useEffect, useRef, useState } from 'react';
-import type { HTMLAttributes } from 'react';
+import type { CSSProperties, HTMLAttributes } from 'react';
 import { cx } from '../controls/cx';
 import { IconButton } from '../controls/IconButton';
 import { IconX } from '../icons';
+import { LitLayers } from '../lit/LitLayers';
 
 /* 对话框：Base UI 的 Dialog 打底（模态：焦点锁在里面、关了回到触发的按钮、页面滚动锁住、外面不接指针、Esc 和点遮罩关、role="dialog"、
    aria-labelledby / aria-describedby 都是它给的），这里只加类名和样子。
@@ -20,7 +21,13 @@ import { IconX } from '../icons';
      不要传挂在 <body> 上的（层级 1000 对对话框的 1100，会被对话框盖在下面）。传对话框里面的元素也有后果：浮层被那个元素和 DialogBody 的 overflow 裁掉，
      长的菜单、弹出框会被裁；所以一般什么都不传；
    - 页面滚动锁住时和库的滚轮缓动（installWheel）一起用没问题：遮罩上的滚轮不带着后面的页面走，DialogBody 里照常有缓动。
-   样子：窗体是夜空窗口的底（.ll-sky，圆角 --ll-radius-window，四周一圈细线和暗边），遮罩只压暗、不模糊。
+   样子：窗体是光面（.ll-lit，圆角 --ll-radius-lit）：实的深色底，一种颜色的光从左上角漫进来，上面一层极淡的抖动，四周一圈带光的颜色的细线；
+   光不挪（data-lit-still）、不入场，进出场只有窗体的透明度加缩放。遮罩只压暗、不模糊。
+   - 光的颜色：hue（任何 CSS 颜色，也可以是 var(…)），写成窗体的 --ll-lit-hue。窗体的颜色不跟外面走：窗体自己定了 --ll-lit-hue
+     （没给 hue 时是 --ll-dialog-hue，tokens.css），所以不管它画在页面最外层，还是落在某个窗口的 DOM 里（从装在窗口里的弹出框里再开的对话框），
+     都不继承窗口的颜色；要什么颜色由用的地方经 hue 给；
+   - 抖动的贴图要项目启动时调一次 startLitGrain()（@luoli/ui/lit）；没调时窗体没有抖动，其余照常；
+   - 页面根上有 data-lit-dim（整页的光面一起暗下去）时，窗体的光也收到三成、细线和光的颜色换成什么由 hue 决定（传 var(--ll-lit-dim-hue) 就褪成灰蓝）。
    样子见 dialog.css。入口加载时不碰 DOM。 */
 export const Dialog = BaseDialog.Root;
 export const DialogTrigger = BaseDialog.Trigger;
@@ -36,13 +43,26 @@ export type DialogContentProps = Omit<BaseDialog.Popup.Props, 'className'> &
     size?: DialogSize;
     /** 右上角一个关闭的图标按钮 */
     closable?: boolean;
+    /** 窗体的光的颜色（任何 CSS 颜色，也可以是 var(…)）：窗体自己定了 --ll-lit-hue，不继承打开它的窗口的颜色，要什么颜色由用的地方给；不给时用 --ll-dialog-hue */
+    hue?: string;
   };
+
+/** 把 hue 写成窗体的 --ll-lit-hue；Base UI 的 style 可以是函数，两种都接 */
+function withHue(style: DialogContentProps['style'], hue: string | undefined) {
+  if (hue === undefined) return style;
+  const own = { '--ll-lit-hue': hue } as CSSProperties;
+  if (typeof style === 'function')
+    return (state: BaseDialog.Popup.State) => ({ ...own, ...style(state) });
+  return { ...own, ...style };
+}
 
 export function DialogContent({
   container,
   size = 'md',
   closable,
+  hue,
   className,
+  style,
   children,
   ...rest
 }: DialogContentProps) {
@@ -51,11 +71,14 @@ export function DialogContent({
       <BaseDialog.Backdrop className="ll-dialog-dim" />
       <BaseDialog.Viewport className="ll-dialog-view">
         <BaseDialog.Popup
-          className={cx('ll-sky ll-dialog', className)}
+          className={cx('ll-lit ll-dialog', className)}
           data-size={size}
           data-closable={closable ? '' : undefined}
+          data-lit-still=""
+          style={withHue(style, hue)}
           {...rest}
         >
+          <LitLayers />
           {closable && (
             <BaseDialog.Close
               className="ll-dialog-close"
@@ -67,6 +90,7 @@ export function DialogContent({
             />
           )}
           {children}
+          <i className="ll-lit-line" aria-hidden="true" />
         </BaseDialog.Popup>
       </BaseDialog.Viewport>
     </BaseDialog.Portal>

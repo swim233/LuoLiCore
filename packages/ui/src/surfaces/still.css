@@ -7,7 +7,7 @@
     transition: none;
   }
   :root.still .ll-lit-glow > i,
-  :root.still .ll-lit[data-lit-flash] .ll-lit-glow {
+  :root.still .ll-lit[data-lit-flash] > .ll-lit-glow {
     animation: none;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -16,7 +16,7 @@
       transition: none;
     }
     :root:not(.motion) .ll-lit-glow > i,
-    :root:not(.motion) .ll-lit[data-lit-flash] .ll-lit-glow {
+    :root:not(.motion) .ll-lit[data-lit-flash] > .ll-lit-glow {
       animation: none;
     }
   }
