@@ -26,12 +26,14 @@ import type {
   SettingsPatchError,
   SettingsPatchResponse,
   SettingsResponse,
+  SettingsProbeResponse,
   SettingsTestResponse,
   TasksResponse,
   TodaySummary,
 } from './types.js';
 import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.js';
 import type { ConnectionTest } from './settings/connection.js';
+import type { Probe, ProbeTarget } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
 import { modelOptionsOf } from './settings/runtime.js';
 import {
@@ -252,7 +254,9 @@ export type SettingsApi = {
   current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>;
   /** 测试连接：拿这三样发一次最小的请求 */
   test: ConnectionTest;
-  /** 核心服务正在退出：PATCH、测试连接回 503 */
+  /** 测试凭据（ADR-0023）：不给时 POST /settings/probe 回 404 */
+  probe?: Probe;
+  /** 核心服务正在退出：PATCH、测试连接、测试凭据回 503 */
   closing: () => boolean;
 };
 
@@ -260,6 +264,8 @@ export type SettingsApi = {
 export const maxSettingsBody = 64 * 1024;
 
 const settingsBodyShape = '请求体有误，应为 { "values": { 名称: 值 } }';
+
+const probeBodyShape = '请求体有误，应为 { "service" 或 "tool": 名称, "values": { 名称: 值 } }';
 
 /** 测试连接能送的三项 */
 const connectionNames = ['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL'] as const;
@@ -286,9 +292,11 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  *   settings.apply_failed（都是系统给的原因）
  * - POST  /settings/test  SettingsTestRequest → SettingsTestResponse（测试连接），见 types.ts。
  *   记一行 settings.test：通没通、用了多久、状态码或错误的类别；不记地址、模型、值
+ * - POST  /settings/probe  SettingsProbeRequest → SettingsProbeResponse（测试凭据，ADR-0023），见 types.ts。
+ *   测了的记一行 settings.probe：目标是服务还是工具、名字、通没通、用了多久、状态码或错误的类别；不记值
  */
 export function settingsRoutes(
-  { read, names, current, test, closing }: SettingsApi,
+  { read, names, current, test, probe, closing }: SettingsApi,
   logger: Logger,
 ) {
   const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -369,7 +377,52 @@ export function settingsRoutes(
       const { durationMs, error, statusCode, errorType } = result;
       logger.info({ ok: false, durationMs, statusCode, errorType }, 'settings.test');
       return c.json<SettingsTestResponse>({ ok: false, durationMs, error });
+    })
+    .post('/settings/probe', tooLarge, async (c) => {
+      if (!probe) return c.json<ErrorResponse>({ error: '未找到' }, 404);
+      if (closing()) return leaving(c);
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        body = undefined;
+      }
+      const target = isObject(body) ? probeTargetOf(body) : undefined;
+      const values = isObject(body) ? (body.values ?? {}) : undefined;
+      if (!target || !isObject(values)) {
+        return c.json<SettingsPatchError>({ error: probeBodyShape }, 400);
+      }
+      if (closing()) return leaving(c);
+      const outcome = await probe({ target, values, signal: c.req.raw.signal });
+      if (!outcome.ok) {
+        const problems = problemItems(outcome.problems);
+        return c.json<SettingsPatchError>(
+          { error: `未进行测试：${problemCount(problems)} 项有误`, problems },
+          400,
+        );
+      }
+      const { result } = outcome;
+      const logged = { target: target.kind, name: target.name, durationMs: result.durationMs };
+      if (result.ok) {
+        logger.info({ ...logged, ok: true }, 'settings.probe');
+        return c.json<SettingsProbeResponse>({ ok: true, durationMs: result.durationMs });
+      }
+      const { error, statusCode, errorType } = result;
+      logger.info({ ...logged, ok: false, statusCode, errorType }, 'settings.probe');
+      return c.json<SettingsProbeResponse>({ ok: false, durationMs: result.durationMs, error });
     });
+}
+
+/** 测试凭据的目标：service、tool 给且只给一个，是字符串；不是时 undefined */
+function probeTargetOf(body: Record<string, unknown>): ProbeTarget | undefined {
+  const { service, tool } = body;
+  if (service !== undefined && tool === undefined && typeof service === 'string') {
+    return { kind: 'service', name: service };
+  }
+  if (tool !== undefined && service === undefined && typeof tool === 'string') {
+    return { kind: 'tool', name: tool };
+  }
+  return undefined;
 }
 
 /** 参数校验失败：400，说明哪一项不对（只有参数名与原因，不回显值） */

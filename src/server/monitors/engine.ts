@@ -956,18 +956,20 @@ export function createMonitorEngine({
     },
 
     /**
-     * 安装着的服务变了（ADR-0023：运行中安装、卸下、停用）：上次因为服务未安装查不到、现在装上了的来源，
-     * 排好的下次检查还没到的挪到现在马上查（同启动时的对账）；卸下的不用管，下一次检查照「服务未安装」处理。
-     * 在那一串里调用；出错只记日志
+     * 安装着的服务变了（ADR-0023：运行中安装、卸下、停用，或者换了凭据）：此刻安装着的服务里，上次因为服务未安装
+     * 查不到的来源，和 recheck 里的服务（这次换了凭据）因为上次失败正在等重试的来源，排好的下次检查还没到的挪到
+     * 现在马上查（同启动时的对账）；失败的记录不动（连续满 6 小时告知的那一轮照旧算，查通了照旧清掉）。卸下的
+     * 不用管，下一次检查照「服务未安装」处理。在那一串里调用；出错只记日志
      */
-    servicesChanged(): void {
+    servicesChanged(recheck: readonly string[] = []): void {
       if (!started || stopped) return;
       const now = clock.now();
       for (const sourceId of watchedSources()) {
         try {
           const source = feeds.source(sourceId);
           if (
-            source?.failure?.kind === 'unavailable' &&
+            source?.failure &&
+            (source.failure.kind === 'unavailable' || recheck.includes(source.service)) &&
             layer.services.some(({ name }) => name === source.service) &&
             (!source.nextCheckAt || Date.parse(source.nextCheckAt) > now.getTime())
           ) {

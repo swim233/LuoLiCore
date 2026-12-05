@@ -439,6 +439,38 @@ describe('插件的声明', () => {
     );
   });
 
+  it('probes 里的工具不是本插件的工具、重复、没有 run 函数时报声明有误；插件名和核心服务的工具组重名时也报', () => {
+    const run = () => {};
+    const { error } = assemble([
+      definePlugin({
+        name: 'p',
+        tools: [tool('own'), tool('other')],
+        probes: [
+          { tool: 'own', run },
+          { tool: 'own', run },
+          { tool: 'list_tasks', run },
+          { tool: '', run },
+          { tool: 'other', run: 'run' as unknown as typeof run },
+        ],
+      }),
+      definePlugin({ name: 'tasks', tools: [tool('t1')] }),
+      definePlugin({ name: 'memory' }),
+      definePlugin({ name: 'services' }),
+      definePlugin({ name: 'monitors' }),
+    ]);
+
+    const p = [
+      'probes 里的工具 own 重复',
+      'probes 里的工具 list_tasks 不是本插件的工具',
+      'probes 里的工具 （空） 不是本插件的工具',
+      'probes 里的工具 other 没有 run 函数',
+    ];
+    const clash = '名字和核心服务的工具组重名';
+    expect(error).toBe(
+      `插件定义有误：p（${p.join('，')}）；tasks（${clash}）；memory（${clash}）；services（${clash}）；monitors（${clash}）`,
+    );
+  });
+
   it('插件的问题和服务声明的问题一起列出：插件一行，服务一行', () => {
     const { error } = assemble([
       definePlugin({
@@ -579,6 +611,34 @@ describe('装配服务', () => {
       '缺文档 ok_two.md、half.md',
     ];
     expect(error).toBe(`服务定义有误：Bad-Name（${problems.join('，')}）`);
+  });
+
+  it('测试用的接口不在放行的接口里、测试用的参数过不了这个接口的参数检查时报服务定义有误', () => {
+    const { error } = assemble([
+      definePlugin({
+        name: 'p',
+        services: [
+          fakeService({ name: 'one', probe: { endpoint: 'nothing' } }),
+          fakeService({ name: 'two', probe: { endpoint: '' } }),
+          fakeService({ name: 'three', probe: { endpoint: 'search', params: { x: '1' } } }),
+          fakeService({ name: 'four', probe: { endpoint: 'item', params: { lang: 'zh' } } }),
+          fakeService({ name: 'five', probe: { endpoint: 'item', params: { id: '..' } } }),
+          fakeService({ name: 'fine', probe: { endpoint: 'item', params: { id: '1', q: 2 } } }),
+        ],
+      }),
+    ]);
+
+    expect(error).toBe(
+      [
+        'one（测试用的接口 nothing 不在放行的接口里）',
+        'two（测试用的接口 （空） 不在放行的接口里）',
+        'three（测试用的参数有误：不支持参数 x。接口 search 可用的参数：q）',
+        'four（测试用的参数有误：缺少路径参数 id。接口 item 可用的参数：id（路径参数，必填）、lang、q）',
+        'five（测试用的参数有误：路径参数 id 不能为空，也不能是 . 或 ..）',
+      ]
+        .join('；')
+        .replace(/^/, '服务定义有误：'),
+    );
   });
 
   it('服务重名（不同插件里也算）、缺总说明时报错；重名的服务自动有的两项不另报重复', () => {

@@ -26,6 +26,7 @@ const tool = (name: string, more: Partial<SettingsTool> = {}): SettingsTool => (
   title: name,
   enabled: true,
   installed: true,
+  testable: false,
   ...more,
 });
 
@@ -156,6 +157,7 @@ const svc = (more: Partial<SettingsService> = {}): SettingsService => ({
   summary: '一句话。',
   plugin: 'demo',
   enabled: true,
+  testable: false,
   installed: true,
   endpoints: 6,
   minIntervalSeconds: 300,

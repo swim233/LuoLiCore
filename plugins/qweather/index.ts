@@ -42,6 +42,8 @@ export const qweatherService = defineService({
   ],
   baseUrl,
   auth: { type: 'custom', setup: qweatherAuth },
+  // 测试凭据（ADR-0023）：城市查询，查北京
+  probe: { endpoint: 'city_lookup', params: { location: 'beijing' } },
   endpoints: [
     {
       id: 'city_lookup',

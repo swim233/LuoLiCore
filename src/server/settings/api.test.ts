@@ -456,7 +456,14 @@ describe('GET /api/settings', () => {
     const { body } = await get();
 
     expect(body.tools).toEqual([
-      { name: 'dice', title: 'dice', plugin: 'alpha', enabled: true, installed: true },
+      {
+        name: 'dice',
+        title: 'dice',
+        plugin: 'alpha',
+        enabled: true,
+        installed: true,
+        testable: false,
+      },
       {
         name: 'search',
         title: 'search',
@@ -464,8 +471,15 @@ describe('GET /api/settings', () => {
         enabled: true,
         installed: false,
         missing: ['SEARCH_KEY'],
+        testable: false,
       },
-      ...coreToolTitles.map(([name, title]) => ({ name, title, enabled: true, installed: true })),
+      ...coreToolTitles.map(([name, title]) => ({
+        name,
+        title,
+        enabled: true,
+        installed: true,
+        testable: false,
+      })),
     ]);
   });
 
@@ -516,6 +530,7 @@ describe('GET /api/settings', () => {
         summary: '测试用的假服务',
         plugin: 'alpha',
         enabled: true,
+        testable: false,
         installed: true,
         endpoints: 2,
         minIntervalSeconds: 300,
@@ -529,6 +544,7 @@ describe('GET /api/settings', () => {
         summary: '测试用的假服务',
         plugin: 'beta',
         enabled: true,
+        testable: false,
         installed: false,
         missing: ['OTHER_ID'],
         endpoints: 2,

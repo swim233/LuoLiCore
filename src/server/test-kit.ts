@@ -22,7 +22,12 @@ import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import type { Plugin } from '../plugin-api.js';
 import type { Requester } from '../net/index.js';
 import type { Env } from '../shared/config.js';
-import { createCredentialSecrets, trackCredentials } from './credentials.js';
+import {
+  createCredentialSecrets,
+  trackCredentials,
+  type CredentialSecrets,
+} from './credentials.js';
+import { createProbe } from './settings/probe.js';
 import type { MonitorDoc } from './monitors/docs.js';
 import { checkPlugins } from './plugins.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
@@ -230,6 +235,8 @@ export async function testService({
     endpoint?: typeof globalThis.fetch;
     requestLog?: { path: string };
     connectionTimeoutMs?: number;
+    /** 测试凭据的时限（默认 30 秒） */
+    probeTimeoutMs?: number;
   };
 } = {}) {
   const { logger, entries } = recordingLogger();
@@ -247,11 +254,12 @@ export async function testService({
   const redact = secretSet.redact;
   // 插件：照服务的接法由工具箱装（服务层在这里建）
   let toolbox: ToolBox | undefined;
+  let credentialSecrets: CredentialSecrets | undefined;
   /** 工具箱启动时打到 stderr 的话 */
   const reports: string[] = [];
   if (plugins) {
     if (!settings) throw new Error('给了 plugins 时要同时给 settings');
-    const credentialSecrets = createCredentialSecrets((value) => secretSet.add(value));
+    credentialSecrets = createCredentialSecrets((value) => secretSet.add(value));
     trackCredentials(settings.current, credentialSecrets);
     const layer = createServiceLayer({
       feeds: plugins.feeds,
@@ -465,12 +473,11 @@ export async function testService({
     // 照服务的接法：改了插件的项，工具箱重新算，监听的引擎把刚装上的服务的来源马上查一次
     const box = toolbox;
     settings.current.subscribe(({ changed, restored }) => {
-      const touched = [...changed, ...restored].map((key) =>
-        settings.current.catalog.pluginOf(key),
-      );
+      const keys = [...changed, ...restored];
+      const touched = keys.map((key) => settings.current.catalog.pluginOf(key));
       if (!touched.some((definition) => definition && definition.owner.role !== 'tool')) return;
-      const { installed: added } = box.refresh();
-      if (added.length > 0) void tasks?.servicesChanged();
+      const { installed: added, recheck } = box.refresh(keys);
+      if (added.length > 0 || recheck.length > 0) void tasks?.servicesChanged(recheck);
     });
   }
   if (settings) {
@@ -515,6 +522,23 @@ export async function testService({
         },
         timeoutMs: settings.connectionTimeoutMs,
       }),
+      // 测试凭据（ADR-0023）：给了 plugins 时照服务的接法装上
+      ...(plugins && toolbox && monitors && credentialSecrets
+        ? {
+            probe: createProbe({
+              plugins: plugins.prepared.list,
+              tools: toolbox.catalog.entries.map(({ name }) => name),
+              settings: settings.current,
+              env: plugins.env,
+              layer: monitors.layer,
+              secrets: credentialSecrets,
+              logger,
+              ...(settings.probeTimeoutMs !== undefined
+                ? { timeoutMs: settings.probeTimeoutMs }
+                : {}),
+            }),
+          }
+        : {}),
       closing: () => leaving,
     },
     prompts: prompts && {

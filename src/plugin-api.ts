@@ -2,7 +2,7 @@
 // 也不引别的插件（lint 规则保证）。以后插件要单独打包时，把这个文件换成一个包就行。
 // 这里只转出核心、安全请求（src/net/）里插件用得到的东西，用到新的再加；这个文件只引这两处，
 // 不引前端、服务的代码。插件的测试另有 src/plugin-test-api.ts
-import type { ToolDefinition } from './core/index.js';
+import type { Logger, ToolDefinition } from './core/index.js';
 
 export {
   defineTool,
@@ -43,6 +43,23 @@ export type Plugin = {
   readonly credentials: readonly PluginCredential[];
   /** 插件的设置项（照声明的次序）；没有时是空的 */
   readonly settings: readonly PluginSetting[];
+  /** 插件的工具怎么测试凭据（ADR-0023）；没有时是空的 */
+  readonly probes: readonly ToolProbe[];
+};
+
+/**
+ * 一个要凭据的工具怎么测试凭据（ADR-0023）：面板里填完凭据点「测试」时，核心服务用当前填的值调 run 一次。
+ * run 用给它的凭据值（env：这个工具声明的那几项，都不为空）做一次最小的真实请求：成功就正常返回；不通就抛
+ * ToolError，说明是给人看的一句话（不带凭据的值、地址）。最长 30 秒，客户端断开、到时间都经 signal 中止
+ */
+export type ToolProbe = {
+  /** 这个插件里一个工具的名字 */
+  readonly tool: string;
+  readonly run: (context: {
+    env: Readonly<Record<string, string>>;
+    signal: AbortSignal;
+    logger: Logger;
+  }) => Promise<void> | void;
 };
 
 /**
@@ -103,6 +120,7 @@ export function definePlugin({
   services = [],
   credentials = [],
   settings = [],
+  probes = [],
 }: {
   /** 插件名：小写字母、数字、下划线，以字母开头，清单里不能重复 */
   name: string;
@@ -118,6 +136,8 @@ export function definePlugin({
   credentials?: readonly PluginCredential[];
   /** 插件的设置项 */
   settings?: readonly PluginSetting[];
+  /** 插件的工具怎么测试凭据：每项写工具名和 run（见 ToolProbe） */
+  probes?: readonly ToolProbe[];
 }): Plugin {
   return {
     name,
@@ -127,6 +147,7 @@ export function definePlugin({
     services: [...services],
     credentials: credentials.map((credential) => ({ ...credential })),
     settings: settings.map((setting) => ({ ...setting })),
+    probes: probes.map((probe) => ({ ...probe })),
   };
 }
 
@@ -211,6 +232,15 @@ export type ServiceDefinition = {
    * `overview.md` 是总说明，每个接口一个 `<接口 id>.md`
    */
   readonly docs: URL;
+  /**
+   * 怎么测试凭据（ADR-0023）：面板里填完凭据点「测试」时，用当前填的值请求一次这个接口（2xx 算通）。
+   * endpoint 是放行的接口之一，params 照 call_service 的写法、要过这个接口的参数检查。计入当天的请求数。
+   * 不写时这个服务不能测试
+   */
+  readonly probe?: {
+    readonly endpoint: string;
+    readonly params?: Readonly<Record<string, string | number | boolean>>;
+  };
 };
 
 /**
@@ -237,5 +267,13 @@ export function defineService(definition: ServiceDefinition): ServiceDefinition 
       query: [...endpoint.query],
     })),
     limits: { ...definition.limits },
+    ...(definition.probe
+      ? {
+          probe: {
+            endpoint: definition.probe.endpoint,
+            ...(definition.probe.params ? { params: { ...definition.probe.params } } : {}),
+          },
+        }
+      : {}),
   };
 }

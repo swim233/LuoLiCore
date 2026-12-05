@@ -5,7 +5,11 @@ import type { Logger } from '../../core/index.js';
 import { ServiceConfigError, type ServiceDefinition, type ServiceEnv } from '../../plugin-api.js';
 import { CredentialError, type CredentialSource } from '../credentials.js';
 import { maxRequestsRange, minIntervalRange } from '../settings/plugin-settings.js';
+import { ServiceError } from './errors.js';
+import { buildPath, pathParams } from './params.js';
 import { createServiceRedactor } from './redact.js';
+
+export { pathParams } from './params.js';
 
 // 服务（ADR-0014）：启动时检查插件声明的服务，按凭据装上。检查声明不看凭据，有误时把问题列全；
 // 缺凭据的服务不装、提示一行；装上的服务再检查配置（地址、认证），有误时报错退出。
@@ -61,28 +65,9 @@ export class ServiceDefinitionError extends Error {
 const nameRule = /^[a-z][a-z0-9_]*$/;
 // 参数名（路径参数、查询参数）：字母开头，字母、数字、下划线
 const paramRule = /^[A-Za-z][A-Za-z0-9_]*$/;
-// 路径里不是参数的一段：URL 路径里不用转义的字符（不含 %），不能是 . 或 ..
-const literalSegment = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
-const pathParam = /^\{([^{}]*)\}$/;
 // 请求头的名字（HTTP 的 token）
 const headerRule = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const envRule = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-/** 路径里的参数名，按出现的先后；路径写法不对时为 undefined */
-export function pathParams(path: string): string[] | undefined {
-  if (!path.startsWith('/')) return undefined;
-  const names: string[] = [];
-  for (const segment of path.slice(1).split('/')) {
-    const param = pathParam.exec(segment);
-    if (param) {
-      if (!paramRule.test(param[1]!)) return undefined;
-      names.push(param[1]!);
-    } else if (!literalSegment.test(segment) || segment === '.' || segment === '..') {
-      return undefined;
-    }
-  }
-  return names;
-}
 
 const positiveInteger = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -152,6 +137,22 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
         if (params?.includes(name)) problem(`接口 ${id} 的查询参数 ${name} 和路径参数重名`);
       }
       if (new Set(query).size !== query.length) problem(`接口 ${id} 的查询参数重复`);
+    }
+
+    // 测试凭据用的接口和参数（ADR-0023）：接口要是放行的，参数要过这个接口的参数检查
+    if (definition.probe !== undefined) {
+      const { endpoint: probeEndpoint, params: probeParams = {} } = definition.probe;
+      const target = endpoints.find(({ id }) => id === probeEndpoint);
+      if (!target) {
+        problem(`测试用的接口 ${String(probeEndpoint) || '（空）'} 不在放行的接口里`);
+      } else if (pathParams(target.path)) {
+        try {
+          buildPath(target, probeParams);
+        } catch (error) {
+          if (!(error instanceof ServiceError)) throw error;
+          problem(`测试用的参数有误：${error.message}`);
+        }
+      }
     }
 
     // 两项都是设置的默认值（ADR-0023）：最短间隔换成分钟、向上取整以后，和每天的上限一样要在设置的范围里

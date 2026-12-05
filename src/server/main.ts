@@ -35,6 +35,7 @@ import { createSessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createConnectionTest } from './settings/connection.js';
+import { createProbe } from './settings/probe.js';
 import {
   conversationSource,
   followRequestLog,
@@ -281,13 +282,14 @@ const names = () => telegramNames(storage, logger);
 // 来源马上查一次；只改了工具的开关时不用重算（开关在每次回复开始时现取）。要登记在推 settings 事件之前
 // （事件里带的工具、服务的情况要是新的）
 settings.subscribe(({ changed, restored }) => {
-  const touched = [...changed, ...restored].map((name) => settings.catalog.pluginOf(name));
+  const keys = [...changed, ...restored];
+  const touched = keys.map((name) => settings.catalog.pluginOf(name));
   if (!touched.some((definition) => definition && definition.owner.role !== 'tool')) return;
   try {
-    const { installed } = toolbox.refresh();
-    if (installed.length > 0) {
+    const { installed, recheck } = toolbox.refresh(keys);
+    if (installed.length > 0 || recheck.length > 0) {
       taskService
-        .servicesChanged()
+        .servicesChanged(recheck)
         .catch((error: unknown) =>
           logger.error({ error: (error as Error).message }, 'monitor.services_changed_failed'),
         );
@@ -441,6 +443,16 @@ if (config.web && events && views) {
       current: settings,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
+      // 测试凭据（ADR-0023）：服务照送来的凭据临时准备一个，经服务层请求它声明的测试接口；工具调它声明的 run
+      probe: createProbe({
+        plugins,
+        tools: toolCatalog.entries.map(({ name }) => name),
+        settings,
+        env: process.env,
+        layer: services.layer,
+        secrets: credentialSecrets,
+        logger,
+      }),
       closing: () => stopping,
     },
     prompts: {

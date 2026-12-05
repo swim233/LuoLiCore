@@ -1,6 +1,7 @@
 import type { Plugin, PluginSetting } from '../plugin-api.js';
 import { startupItemNames } from './config.js';
 import { checkServices, ServiceDefinitionError } from './services/install.js';
+import { coreGroupIds } from './toolbox.js';
 import { isSettingName, type PluginSettingDefinition } from './settings/definitions.js';
 import {
   limitNames,
@@ -63,6 +64,8 @@ export function checkPlugins(
     const problem = (text: string) => report(name, text);
     if (!pluginName.test(name)) problem('名字只能用小写字母、数字和下划线，以字母开头');
     if (counts.get(name)! > 1) problem('重名');
+    // 插件的工具在面板里是一组，组的 id 是插件名，不能和核心服务自己的几组撞上
+    if (coreGroupIds.includes(name)) problem('名字和核心服务的工具组重名');
     if (plugin.title !== undefined && (typeof plugin.title !== 'string' || !plugin.title.trim())) {
       problem('名称须为非空的字符串');
     }
@@ -116,6 +119,18 @@ export function checkPlugins(
           checkName(`服务 ${service.name} 的设置项名`, variable);
         }
       }
+    }
+    // 工具怎么测试凭据（ADR-0023）：写的是这个插件自己的工具，一个工具只写一项
+    const probed = new Set<string>();
+    for (const probe of plugin.probes) {
+      const tool = String(probe.tool);
+      if (!plugin.tools.some((candidate) => candidate.name === probe.tool)) {
+        problem(`probes 里的工具 ${tool || '（空）'} 不是本插件的工具`);
+      } else if (probed.has(tool)) {
+        problem(`probes 里的工具 ${tool} 重复`);
+      }
+      probed.add(tool);
+      if (typeof probe.run !== 'function') problem(`probes 里的工具 ${tool} 没有 run 函数`);
     }
     for (const tool of plugin.tools) {
       for (const variable of tool.env) {

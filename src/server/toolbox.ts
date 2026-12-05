@@ -87,6 +87,8 @@ export type ToolCatalog = {
   readonly groups: readonly SettingsToolGroup[];
   /** 至少一个服务安装着时才有的工具（读文档、调服务、试跑监听、查动态） */
   readonly needsService: ReadonlySet<string>;
+  /** 能测试凭据的工具（插件声明了测试方法的，ADR-0023） */
+  readonly testable: ReadonlySet<string>;
   /**
    * 这一刻的工具定义（工具箱用）：插件的工具在前；给了 serving（至少一个服务安装着）时接上服务的工具、任务
    * 工具、试跑监听、查动态，monitors 为 false 时（「测试监听」关着）任务工具不带监听的部分、没有试跑监听；最后是
@@ -128,6 +130,9 @@ const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: read
     master: 'LUOLI_MEMORY',
   },
 ];
+
+/** 核心服务自己的几组工具的 id：插件名不能是它们（插件的组的 id 是插件名） */
+export const coreGroupIds: readonly string[] = coreGroups.map(({ id }) => id);
 
 /**
  * 定下全部可能出现的工具（启动时，合并设置之前做：每个工具的开关要并进设置的那张表）。插件清单的声明要先查过
@@ -210,6 +215,7 @@ export function createToolCatalog({
       needsService: new Set(
         entries.flatMap(({ name }) => (withoutServices.has(name) ? [] : [name])),
       ),
+      testable: new Set(plugins.flatMap((plugin) => plugin.probes.map(({ tool }) => tool))),
       definitions,
     },
   };
@@ -241,8 +247,11 @@ function groupsOf(plugins: readonly Plugin[], entries: readonly ToolEntry[]): Se
     if (listed.length > 0) groups.push({ ...group, tools: listed });
   }
   const grouped = new Set(groups.flatMap(({ tools }) => tools));
+  // 单独成组的 id 写成 tool:<工具名>，不和插件名、核心服务的组撞上
   for (const name of names) {
-    if (!grouped.has(name)) groups.push({ id: name, title: titleOf.get(name)!, tools: [name] });
+    if (!grouped.has(name)) {
+      groups.push({ id: `tool:${name}`, title: titleOf.get(name)!, tools: [name] });
+    }
   }
   return groups;
 }
@@ -271,9 +280,10 @@ export type ToolBox = {
   toolEnabled(tool: string): boolean;
   /**
    * 照当前的设置重新算服务和工具的安装情况（改了插件的项以后调用；只改了工具的开关时不用）：服务层换成此刻
-   * 安装着的服务，工具清单换成新的一份；装上、卸下的服务和工具各记一行日志（不记值）。返回这一次新装上的服务
+   * 安装着的服务，工具清单换成新的一份；装上、卸下的服务和工具各记一行日志（不记值）。touched 是这次改了、
+   * 恢复了的项的名字。返回这一次新装上的服务，和此刻安装着、这次动了凭据的服务（recheck）
    */
-  refresh(): { installed: string[] };
+  refresh(touched?: readonly string[]): { installed: string[]; recheck: string[] };
   /**
    * 保存之前的检查（ADR-0023，登记给设置的 addCheck）：这次修改动了某个服务的凭据或开关、改完以后这个服务开着
    * 而且必需的凭据都齐时，照安装的那一套检查它；凭据齐了的插件工具，由文件给出的凭据读一遍。不过时给出
@@ -400,7 +410,7 @@ export function createToolBox({
   let plain = withoutMonitors(current);
   let skipped = setup.skipped;
 
-  function refresh(): { installed: string[] } {
+  function refresh(touched: readonly string[] = []): { installed: string[]; recheck: string[] } {
     const before = new Set(layer.services.map(({ name }) => name));
     const services: InstalledService[] = [];
     const nextReasons = new Map<string, UninstalledReason>();
@@ -469,7 +479,10 @@ export function createToolBox({
     const removedTools = [...was].filter((name) => !now.has(name));
     if (addedTools.length > 0) logger.info({ tools: addedTools }, 'tools.installed');
     if (removedTools.length > 0) logger.info({ tools: removedTools }, 'tools.uninstalled');
-    return { installed };
+    const recheck = declared
+      .filter(({ name, env: own }) => after.has(name) && own.some((item) => touched.includes(item)))
+      .map(({ name }) => name);
+    return { installed, recheck };
   }
 
   function check(next: SettingsNext, touched: readonly string[]): UpdateProblem[] {

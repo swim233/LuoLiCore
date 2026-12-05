@@ -704,6 +704,29 @@ describe('换凭据、护栏', () => {
     expect(server.requests.at(-1)!.headers['x-key']).toBe(keyTwo.slice(0, 8));
   });
 
+  it('换了凭据以后监听不用干等：一次成功的修改动了某个服务的凭据、改完它安装着时，交给任务服务马上再查它', async () => {
+    const { patch, service, toolbox } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const rechecked: Array<readonly string[] | undefined> = [];
+    const tasks = service.tasks!;
+    const original = tasks.servicesChanged.bind(tasks);
+    tasks.servicesChanged = (recheck) => {
+      rechecked.push(recheck);
+      return original(recheck);
+    };
+
+    await patch({ DEMO_TOKEN: tokenTwo });
+    // 没动服务的凭据、动的服务没安装（other 缺 OTHER_ID）：不交
+    await patch({ LUOLI_MAX_STEPS: 90, SEARCH_KEY: 'search-key-one' });
+    await patch({ OTHER_KEY: keyOne });
+    expect(rechecked).toEqual([['demo']]);
+
+    expect(toolbox.refresh(['DEMO_TOKEN', 'OTHER_KEY'])).toEqual({
+      installed: [],
+      recheck: ['demo'],
+    });
+    expect(toolbox.refresh().recheck).toEqual([]);
+  });
+
   it('每日上限改小到不高于今天已发的次数：下一次请求被拒；改大以后放行', async () => {
     const { patch, layer, server, serviceRow } = await setup({ env: { DEMO_TOKEN: tokenOne } });
 
@@ -963,6 +986,43 @@ describe('工具的开关', () => {
     expect(model.doStreamCalls[2]!.tools).toEqual(full);
   });
 
+  it('关掉「测试监听」时，任务工具的结果照旧写服务、接口的名称', async () => {
+    const { patch, run, service, toolbox } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const id = await service.observed.createConversation({ platform: 'web' });
+    const monitor = {
+      service: 'demo',
+      endpoint: 'search',
+      interval_minutes: 1,
+      items: 'list',
+      key: 'id',
+      title: 'title',
+      show: ['id'],
+      mode: 'record',
+    };
+    await run('create_task', { action: '有新的就记下', kind: 'monitor', monitor }, id);
+
+    await patch({ LUOLI_TOOL_TRY_MONITOR: false });
+    const tools = toolbox.forReply().tools;
+    const exec = async (name: string, input: unknown) => {
+      const tool = tools.find((entry) => entry.definition.name === name)!;
+      const ctx: ToolContext = {
+        conversation: { id },
+        replyId: 'r2',
+        triggers: [{ author: { id: 'u-alice', name: 'Alice' }, messageId: 'm2' }],
+        abortSignal: new AbortController().signal,
+        logger: silentLogger,
+        env: tool.env,
+      };
+      return (await tool.definition.execute(tool.definition.input.parse(input), ctx)) as string;
+    };
+
+    expect(tools.map(({ definition }) => definition.name)).not.toContain('try_monitor');
+    expect(await exec('list_tasks', {})).toContain('示例服务 · 搜索');
+    expect(await exec('update_task', { task: '#a00001', action: '有新的就告诉我' })).toContain(
+      '示例服务 · 搜索',
+    );
+  });
+
   it('关掉「读取文档」不影响监听的工具（开关之间不联动）', async () => {
     const { patch, chat, model } = await setup({ env: { DEMO_TOKEN: tokenOne } });
     await patch({ LUOLI_TOOL_READ_DOCS: false });
@@ -1026,6 +1086,7 @@ describe('工具的开关', () => {
       enabled: true,
       installed: false,
       missing: ['SEARCH_KEY'],
+      testable: false,
     });
     for (const name of [...serviceToolNames, ...monitorToolNames]) {
       expect(row(name)).toMatchObject({ enabled: true, installed: false, needsService: true });
@@ -1037,6 +1098,7 @@ describe('工具的开关', () => {
       title: '创建任务',
       enabled: false,
       installed: true,
+      testable: false,
     });
   });
 
@@ -1048,6 +1110,7 @@ describe('工具的开关', () => {
       title: '读取文档',
       enabled: true,
       installed: true,
+      testable: false,
     });
     const { status, body } = await patch({ LUOLI_TOOL_NOTHING: false });
     expect(status).toBe(400);

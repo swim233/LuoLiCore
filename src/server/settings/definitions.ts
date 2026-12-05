@@ -302,14 +302,16 @@ export const coreCatalog: SettingCatalog = createCatalog();
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
  * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、type、comma
- * 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时；config（一个服务的
+ * 只出在运行中修改（PATCH /api/settings）和测试连接、测试凭据时，not-testable 只出在测试连接、测试凭据时
+ * （测试凭据时带 text：不是这个服务、工具的凭据，没有声明测试方法；unknown 带 text 时是没有这个服务、工具）；
+ * config（一个服务的
  * 凭据一起检查没过，ADR-0023；text 是检查给的那句话，不带值、路径）只出在修改时；control-multiline 是多行的
  * 项里有换行以外的控制字符（别的项是 control）
  */
 export type SettingProblem =
-  | { code: 'unknown' }
+  | { code: 'unknown'; text?: string }
   | { code: 'startup' }
-  | { code: 'not-testable' }
+  | { code: 'not-testable'; text?: string }
   | { code: 'config'; text: string }
   | { code: 'type' }
   | { code: 'comma' }
@@ -331,11 +333,11 @@ export type SettingProblem =
 export function problemText(problem: SettingProblem): string {
   switch (problem.code) {
     case 'unknown':
-      return '不认识的项';
+      return problem.text ?? '不认识的项';
     case 'startup':
       return '是启动项，不可在运行中修改';
     case 'not-testable':
-      return '测试连接仅可指定接口地址、API key、模型';
+      return problem.text ?? '测试连接仅可指定接口地址、API key、模型';
     case 'config':
       return problem.text;
     case 'type':

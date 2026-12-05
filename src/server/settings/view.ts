@@ -21,7 +21,7 @@ import type { PluginSettingState, Settings, SettingState } from './settings.js';
 
 /**
  * 工具（ADR-0023）：全部可能出现的工具都列，照发给模型的次序：显示名、插件、开关、此刻装没装上（不看开关）；
- * 没装上的，缺凭据的带缺的凭据名，因为一个服务都没安装而没有的带 needsService
+ * 没装上的，缺凭据的带缺的凭据名，因为一个服务都没安装而没有的带 needsService；能不能测试凭据
  */
 export function describeTools({
   catalog,
@@ -30,7 +30,7 @@ export function describeTools({
   enabled,
 }: {
   /** 全部可能出现的工具（工具箱的 catalog） */
-  catalog: Pick<ToolCatalog, 'entries' | 'needsService'>;
+  catalog: Pick<ToolCatalog, 'entries' | 'needsService' | 'testable'>;
   /** 此刻装上的工具 */
   installed: readonly InstalledTool[];
   /** 此刻没装上的插件工具和缺的凭据 */
@@ -53,6 +53,7 @@ export function describeTools({
       ...(!isInstalled && !lacking && catalog.needsService.has(name)
         ? { needsService: true as const }
         : {}),
+      testable: catalog.testable.has(name),
     };
   });
 }
@@ -92,6 +93,7 @@ export function describeServices({
         summary: definition.summary,
         plugin: plugin.name,
         enabled: enabled(definition),
+        testable: definition.probe !== undefined,
         installed: installedNames.has(definition.name),
         ...(lacking.length > 0 ? { missing: lacking } : {}),
         endpoints: definition.endpoints.length,

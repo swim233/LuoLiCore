@@ -2261,6 +2261,36 @@ describe('运行中安装、卸下服务（ADR-0023）', () => {
     expect(await s.kinds(id)).toEqual(['monitor']);
   });
 
+  it('换了某个服务的凭据（servicesChanged 带上它）：它因为上次失败正在等重试的来源马上查一次；「从什么时候起失败」照旧算，查通了清掉', async () => {
+    const s = await setup();
+    await watching(s, [item('a')], { mode: 'record' });
+    s.feed.status = 401;
+    await s.advance(minute);
+    const before = s.requests();
+    const since = s.tasks.monitorStatus(1)!.failing!.since;
+
+    // 别的服务换了凭据、没带任何服务：401 照旧等到 1 小时以后
+    s.clock.advance(10 * minute);
+    await s.tasks.servicesChanged(['other']);
+    await s.tasks.servicesChanged();
+    await s.advance(0);
+    expect(s.requests()).toBe(before);
+
+    // 换了 demo 的凭据，还是不通：马上查一次，失败的起点不变
+    await s.tasks.servicesChanged(['demo']);
+    await s.advance(0);
+    expect(s.requests()).toBe(before + 1);
+    expect(s.tasks.monitorStatus(1)!.failing).toMatchObject({ since });
+
+    // 再换，通了：马上查，清掉失败的记录
+    s.clock.advance(minute);
+    s.feed.status = 200;
+    await s.tasks.servicesChanged(['demo']);
+    await s.advance(0);
+    expect(s.requests()).toBe(before + 2);
+    expect(s.tasks.monitorStatus(1)).not.toHaveProperty('failing');
+  });
+
   it('服务没有变（没有因为服务未安装查不到的来源）时什么都不做：不提前查', async () => {
     const s = await setup();
     await watching(s, [item('a')], { mode: 'record' });

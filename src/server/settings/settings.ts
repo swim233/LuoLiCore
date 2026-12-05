@@ -262,9 +262,13 @@ export type UpdateProblem = { name: string; problem: SettingProblem };
 export type UpdateResult =
   { ok: true; change?: SettingsChange } | { ok: false; problems: UpdateProblem[] };
 
-/** 只看不存（测试连接）的结果：ok 时 values 是把送来的叠到当前的设置上以后的值 */
+/**
+ * 只看不存（测试连接、测试凭据）的结果：ok 时 values 是把送来的叠到当前的设置上以后原有 28 项的值，plugin 是
+ * 插件的各项叠好以后的样子
+ */
 export type PreviewResult =
-  { ok: true; values: SettingValues } | { ok: false; problems: UpdateProblem[] };
+  | { ok: true; values: SettingValues; plugin: readonly PluginSettingState[] }
+  | { ok: false; problems: UpdateProblem[] };
 
 /** 写设置文件失败：内存里的设置没变。message 是系统给的原因（不带值） */
 export class SettingsWriteError extends Error {
@@ -339,9 +343,10 @@ export type Settings = {
   update(values: Readonly<Record<string, unknown>>): Promise<UpdateResult>;
   /**
    * 只看不存：照 update 的规矩校验（不跑额外检查），把送来的叠到当前的设置上，给出叠好以后的值。only 是允许
-   * 送的项，别的名字（含不认识的、插件的项）回 not-testable。不写文件、不换内存、不准备副作用、不通知
+   * 送的项（原有的、插件的项都可以），别的名字（含不认识的）回 not-testable。不写文件、不换内存、不准备副作用、
+   * 不通知
    */
-  preview(values: Readonly<Record<string, unknown>>, only: readonly SettingName[]): PreviewResult;
+  preview(values: Readonly<Record<string, unknown>>, only: readonly string[]): PreviewResult;
   /**
    * 登记一个副作用：之后的每次修改都先用改完以后的值准备它（见 update）。按登记的先后准备、生效。
    * 返回取消登记的函数
@@ -408,7 +413,7 @@ export function createSettings({
    */
   function check(
     request: Readonly<Record<string, unknown>>,
-    only?: readonly SettingName[],
+    only?: readonly string[],
   ):
     | {
         ok: true;
@@ -422,7 +427,7 @@ export function createSettings({
     const next = new Map(saved);
     const touched: string[] = [];
     for (const [key, value] of Object.entries(request)) {
-      if (only && !(isSettingName(key) && only.includes(key))) {
+      if (only && !only.includes(key)) {
         problems.push({ name: key, problem: { code: 'not-testable' } });
         continue;
       }
@@ -581,7 +586,9 @@ export function createSettings({
     },
     preview(request, only) {
       const checked = check(request, only);
-      return checked.ok ? { ok: true, values: valuesOf(checked.items) } : checked;
+      return checked.ok
+        ? { ok: true, values: valuesOf(checked.items), plugin: checked.plugin }
+        : checked;
     },
     addEffect(effect) {
       effects.push(effect);

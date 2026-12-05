@@ -909,6 +909,8 @@ export type SettingsTool = {
   missing?: string[];
   /** 没装上的原因是一个服务都没安装（读取文档、调用服务、测试监听、查看动态四个工具） */
   needsService?: true;
+  /** 能不能测试凭据（插件声明了它的测试方法，见 POST /api/settings/probe） */
+  testable: boolean;
 };
 
 /**
@@ -917,7 +919,7 @@ export type SettingsTool = {
  * 全部工具的开关
  */
 export type SettingsToolGroup = {
-  /** 插件的组是插件名；核心服务的组是 services、tasks、monitors、memory；单独成组的是工具名 */
+  /** 插件的组是插件名；核心服务的组是 services、tasks、monitors、memory；单独成组的是 tool:<工具名> */
   id: string;
   title: string;
   desc?: string;
@@ -942,6 +944,8 @@ export type SettingsService = {
   plugin: string;
   /** 开关（<服务名>_ENABLED）开没开；关着时是停用，当作没安装（ADR-0023） */
   enabled: boolean;
+  /** 能不能测试凭据（服务声明了测试用的接口，见 POST /api/settings/probe） */
+  testable: boolean;
   /** 此刻装没装上：开关开着、必需的凭据都齐、检查通过 */
   installed: boolean;
   /** 必需的凭据里此刻缺的（停用的也照凭据算）；不缺时没有 */
@@ -1008,11 +1012,35 @@ export type SettingsTestResponse =
   | { ok: false; durationMs: number; error: string };
 
 /**
+ * POST /api/settings/probe 的请求体（测试凭据，ADR-0023）：service、tool 给且只给一个（服务名、插件工具的名字）；
+ * values 写法同 PATCH，只收属于这个目标的凭据（它 env 里的），没送的用当前的值，null、空字符串照 PATCH 的意思；
+ * 可以不给。请求体最多 64 KB。
+ * 先照 PATCH 的规矩校验送来的项（别的项是 not-testable），合起来的凭据不齐时缺的每一项一个 required，再照
+ * 「一个服务的凭据一起检查」的那一套检查（不过是 config）；没有这个服务、工具（unknown）或它没有声明测试方法
+ * （not-testable）时，problems 里那一条的 name 是请求里的服务名、工具名。这些都回 400 和 SettingsPatchError。
+ * 都过了就测（服务：照这份凭据临时准备一个，请求它声明的测试接口，计入当天的请求数；工具：调它声明的 run），
+ * 回 200 和 SettingsProbeResponse。最长 30 秒，客户端断开就中止。不保存任何东西，不改安装情况，不推事件。
+ * 核心服务正在退出：503
+ */
+export type SettingsProbeRequest = {
+  service?: string;
+  tool?: string;
+  values?: Record<string, SettingValue | null>;
+};
+
+/**
+ * 测试凭据的结果：durationMs 是测了多少毫秒；不通时 error 是一句话：「请求失败（401）」「网络错误」「请求超时」
+ * 「今日额度已用完」、工具自己说的原因，别的是「测试失败」（抹掉凭据，不带地址和正文）
+ */
+export type SettingsProbeResponse =
+  { ok: true; durationMs: number } | { ok: false; durationMs: number; error: string };
+
+/**
  * 一项设置校验不过的原因的代号。面板认得的换成自己的说法，不认得的显示 text。
  * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
- * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接时出现：not-testable
- * （送了接口三项以外的名字）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
+ * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接、测试凭据时出现：
+ * not-testable（送了接口三项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
  * 不带值、路径）；control-multiline：多行的项里有换行以外的控制字符（启动时也用）
  */
 export type SettingProblemCode =
