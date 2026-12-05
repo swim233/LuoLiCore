@@ -11,6 +11,8 @@ import {
   settingsFilePath,
   type SettingsFileRead,
 } from './settings/file.js';
+import { createCatalog, type PluginSettingDefinition } from './settings/definitions.js';
+import { fileEnvNames } from './settings/plugin-settings.js';
 import { telegramSettings } from './settings/runtime.js';
 import { createSettings, issueLine, resolveSettings, type Settings } from './settings/settings.js';
 import type { StartupItem } from './types.js';
@@ -22,8 +24,9 @@ export const defaultWebPort = 7310;
 const defaultTelegramApiUrl = 'https://api.telegram.org';
 
 /**
- * 洛璃服务的配置。设置（ADR-0016，见 settings/definitions.ts）由默认值、环境变量、设置文件三层合并而来；
- * 启动项（端口、各个路径、LUOLI_WEB、Bot token、Bot API 地址、人设文件）只来自环境变量。
+ * 洛璃服务的配置。设置（ADR-0016，见 settings/definitions.ts）由默认值、环境变量、设置文件三层合并而来，
+ * 插件的项（凭据、插件的设置项、服务的两项限制，ADR-0023）也是；启动项（端口、各个路径、LUOLI_WEB、
+ * Bot token、Bot API 地址、人设文件、能由文件给出的凭据的 fileEnv）只来自环境变量。
  * 设置都能在运行中改，不在这里：用到它们的地方都在用到时从当前的设置（settings）取。Telegram 前端的
  * 九样也是，经 telegram.settings 现取
  */
@@ -86,7 +89,10 @@ export type ParsedServerConfig =
  */
 export function loadServerConfig(
   env: Env,
-  options: { startupNames?: readonly string[] } = {},
+  options: {
+    startupNames?: readonly string[];
+    pluginSettings?: readonly PluginSettingDefinition[];
+  } = {},
 ): ParsedServerConfig {
   const path = settingsFilePath(env);
   removeStaleTemps(path);
@@ -96,8 +102,10 @@ export function loadServerConfig(
 /**
  * 解析洛璃服务的配置：设置由默认值、环境变量、设置文件（file，读好的；不给时当作没有设置文件）三层合并，
  * 启动项只看环境变量。问题一次列全、不带任何值，按「环境变量有误」「设置文件有误」「配置有误」三块写，
- * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。startupNames：插件声明的环境变量等，写进设置文件时
- * 算启动项。builtinDir：仓库的 prompts/（内置提示词），默认照核心的；测试里换成临时目录。
+ * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。pluginSettings：插件的项（ADR-0023，
+ * 由 checkPlugins 推出来），接在原有的 28 项后面一起合并、校验，它们的 fileEnv 算启动项。startupNames：
+ * 另外算启动项的名字（写进设置文件时报「是启动项」）。builtinDir：仓库的 prompts/（内置提示词），
+ * 默认照核心的；测试里换成临时目录。
  * LUOLI_PROMPT 指向的就是内置目录里的 system.md（链接也认）时当作没设：人设和内置提示词一样对待，
  * 不写回仓库里的文件
  */
@@ -107,22 +115,26 @@ export function parseServerConfig(
     systemUser = systemUserName,
     file,
     startupNames = [],
+    pluginSettings = [],
     builtinDir = builtinPromptsDir,
   }: {
     systemUser?: () => string;
     file?: SettingsFileRead;
     startupNames?: readonly string[];
+    pluginSettings?: readonly PluginSettingDefinition[];
     builtinDir?: string;
   } = {},
 ): ParsedServerConfig {
   const settingsPath = settingsFilePath(env);
-  const allStartupNames = [...startupItemNames, ...startupNames];
+  const catalog = createCatalog(pluginSettings);
+  const allStartupNames = [...startupItemNames, ...fileEnvNames(pluginSettings), ...startupNames];
   const fileContent = file?.ok ? file.content : undefined;
   const resolved = resolveSettings({
     env,
     file: fileContent,
     systemUser,
     startupNames: allStartupNames,
+    catalog,
   });
 
   // 设置文件整个读不了时那一块只有一行；合并以后的检查要看文件里的值，这时不报（不知道文件里写了什么）
@@ -166,6 +178,8 @@ export function parseServerConfig(
   const settings = createSettings({
     path: settingsPath,
     items: resolved.items,
+    plugin: resolved.plugin,
+    catalog,
     systemUser,
     env,
     file: (fileContent ?? {}) as Record<string, string>,
@@ -217,8 +231,8 @@ export function parseServerConfig(
   return { ok: true, config, settings, startup };
 }
 
-/** 启动项的名字：写进设置文件时报「是启动项」 */
-const startupItemNames = [
+/** 核心服务的启动项的名字：写进设置文件时报「是启动项」；插件的项不能和它们重名 */
+export const startupItemNames: readonly string[] = [
   'LUOLI_WEB',
   'LUOLI_WEB_PORT',
   'LUOLI_TELEGRAM_TOKEN',

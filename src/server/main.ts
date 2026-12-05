@@ -18,6 +18,7 @@ import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
 import { createChats, type Chats } from './chat.js';
 import { loadServerConfig } from './config.js';
+import { settingsCredentials } from './credentials.js';
 import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
@@ -26,13 +27,14 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
-import { installPlugins, pluginEnvNames, setupServiceTools } from './plugins.js';
+import { checkPlugins, installPlugins, setupServiceTools } from './plugins.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { createConnectionTest } from './settings/connection.js';
+import { serviceLimitsFrom } from './settings/plugin-settings.js';
 import {
   conversationSource,
   followRequestLog,
@@ -55,14 +57,26 @@ import { openWebState, type WebState } from './web-state.js';
 
 // 洛璃服务（ADR-0009）：一个进程里有核心的各个会话、Telegram 前端（设了 token 时）与网页服务
 
-// 配置：设置（ADR-0016）由默认值、环境变量、设置文件三层合并，启动项只来自环境变量。有误时一次列全、
-// 不带任何值，退出
-const parsed = loadServerConfig(process.env, { startupNames: pluginEnvNames(plugins) });
+// 插件清单的声明（ADR-0014、ADR-0023）：插件名、凭据和设置项、服务的声明。有误时一次列全，退出。
+// 插件的项（凭据、插件的设置项、服务的两项限制）并进设置的那张表
+const pluginCheck = checkPlugins(plugins);
+if (!pluginCheck.ok) {
+  console.error(pluginCheck.error);
+  process.exit(1);
+}
+
+// 配置：设置（ADR-0016）由默认值、环境变量、设置文件三层合并（插件的项也是），启动项只来自环境变量。
+// 有误时一次列全、不带任何值，退出
+const parsed = loadServerConfig(process.env, { pluginSettings: pluginCheck.settings });
 if (!parsed.ok) {
   console.error(parsed.error);
   process.exit(1);
 }
 const { config, settings, startup } = parsed;
+// 插件的凭据取合并以后的设置；能由文件给出的、自己没有值时读 fileEnv 指的文件（ADR-0023）。服务的每日
+// 请求上限、监听最短间隔取服务的两项设置
+const credentials = settingsCredentials({ settings, env: process.env });
+const serviceLimits = serviceLimitsFrom(settings);
 const startedAt = new Date();
 // 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，加上这次运行里见过的每一把 API key（启动时设置文件里、
 // 环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
@@ -96,11 +110,12 @@ try {
   process.exit(1);
 }
 
-// 插件（ADR-0014）：插件清单（plugins/index.ts）里插件的工具与服务。插件或服务有误时退出；
-// 缺环境变量的服务不装，各提示一行
+// 插件（ADR-0014）：插件清单（plugins/index.ts）里插件的工具与服务。服务的配置有误时退出；
+// 缺凭据的服务不装，各提示一行
 const pluginSetup = installPlugins({
   plugins,
-  env: process.env,
+  credentials,
+  limits: serviceLimits,
   logger,
   report: (line) => console.error(line),
 });
@@ -128,15 +143,15 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
 };
 
 // 工具：插件的工具、读文档与调服务（装上了服务时）、任务工具（ADR-0010）、试跑监听与查动态（装上了
-// 服务时，ADR-0014）、记忆的三个工具（ADR-0019），按这个顺序。工具有误、监听的元文档有误时退出；缺环境
-// 变量的不装，各提示一行。所有会话共用装上的这一份；记忆的三个工具每次回复给不给由设置里的开关定（见
+// 服务时，ADR-0014）、记忆的三个工具（ADR-0019），按这个顺序。工具有误、监听的元文档有误时退出；缺凭据
+// 的不装，各提示一行。所有会话共用装上的这一份；记忆的三个工具每次回复给不给由设置里的开关定（见
 // conversationSource）。任务服务、记忆的服务要等包过一层的存储建好才有（见下文），工具执行时才取它
 const installed = setupServiceTools({
   tools: pluginSetup.tools,
   services: services.layer,
   tasks: () => taskService,
   memories: () => memoryService,
-  env: process.env,
+  credentials,
   logger,
   report: (line) => console.error(line),
 });
@@ -145,7 +160,7 @@ if (!installed.ok) {
   process.exit(1);
 }
 
-// 设置的接口里只读地列出的工具和服务（装没装上、缺哪些环境变量），启动时定下来；今天的请求数现取
+// 设置的接口里只读地列出的工具和服务（装没装上、缺哪些凭据），启动时定下来；今天的请求数现取
 const toolRows = describeTools({
   plugins,
   installed: installed.tools,
@@ -155,7 +170,8 @@ const serviceRows = describeServices({
   plugins,
   installed: services.layer.services,
   skipped: pluginSetup.skippedServices,
-  env: process.env,
+  credentials,
+  limits: serviceLimits,
 });
 
 let storage: Storage;

@@ -3,6 +3,7 @@ import { createRequester } from '../../net/index.js';
 import { onClose, onlyLoopback, serve, type Handler } from '../../net/test-server.js';
 import type { ServiceDefinition } from '../../plugin-api.js';
 import { openFeedsDb } from '../feeds-db.js';
+import { plainCredentials } from '../credentials.js';
 import { installServices } from '../services/install.js';
 import { createServiceLayer } from '../services/layer.js';
 import { fakeService } from '../services/test-services.js';
@@ -12,7 +13,10 @@ import { fakeService } from '../services/test-services.js';
 
 /** 装上这些服务，建服务层 */
 export function layerFor(definitions: ServiceDefinition[]) {
-  const installed = installServices(definitions, {}, { logger: silentLogger, report: () => {} });
+  const installed = installServices(definitions, plainCredentials({}), {
+    logger: silentLogger,
+    report: () => {},
+  });
   if (!installed.ok) throw new Error(installed.error);
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester({ isBlocked: onlyLoopback });

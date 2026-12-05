@@ -1,5 +1,4 @@
 import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { ServiceConfigError, type ServiceEnv } from '../../src/plugin-api.js';
 
 // 和风天气的 JWT 认证（Ed25519）：只用 Node 自带的 node:crypto。
@@ -14,11 +13,12 @@ export const backdateSeconds = 30;
 export const renewSeconds = 60;
 
 /**
- * 装配时调用一次：读私钥文件（读不了、不是 Ed25519 私钥时抛 ServiceConfigError，说明里不带路径和密钥），
- * 返回每次请求前调用的函数：按给的时间签 token，没快过期时复用上一个。私钥只留在内存里
+ * 装配时调用一次：解析私钥（QWEATHER_PRIVATE_KEY 的内容，PEM；由文件给出时是文件的内容）。不是 PEM 格式的
+ * 私钥、不是 Ed25519 的时抛 ServiceConfigError，说明里不带密钥的内容。返回每次请求前调用的函数：按给的时间
+ * 签 token，没快过期时复用上一个。私钥只留在内存里
  */
 export function qweatherAuth(env: ServiceEnv): (request: { now: Date }) => Record<string, string> {
-  const key = loadKey(env.QWEATHER_PRIVATE_KEY_FILE!);
+  const key = loadKey(env.QWEATHER_PRIVATE_KEY!);
   const header = encode({ alg: 'EdDSA', kid: env.QWEATHER_KEY_ID });
   let cached: { token: string; iat: number; exp: number } | undefined;
   return ({ now }) => {
@@ -44,25 +44,16 @@ function encode(value: object): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
-function loadKey(path: string): KeyObject {
-  let pem: Buffer;
-  try {
-    pem = readFileSync(path);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    throw new ServiceConfigError(
-      `QWEATHER_PRIVATE_KEY_FILE 指向的私钥文件读不了${code ? `（${code}）` : ''}`,
-    );
-  }
+function loadKey(pem: string): KeyObject {
   let key: KeyObject;
   try {
     key = createPrivateKey(pem);
   } catch {
-    throw new ServiceConfigError('QWEATHER_PRIVATE_KEY_FILE 指向的文件不是 PEM 格式的私钥');
+    throw new ServiceConfigError('QWEATHER_PRIVATE_KEY 不是 PEM 格式的私钥');
   }
   if (key.asymmetricKeyType !== 'ed25519') {
     throw new ServiceConfigError(
-      `QWEATHER_PRIVATE_KEY_FILE 指向的私钥不是 Ed25519 的（是 ${key.asymmetricKeyType ?? '未知类型'}）`,
+      `QWEATHER_PRIVATE_KEY 不是 Ed25519 私钥（是 ${key.asymmetricKeyType ?? '未知类型'}）`,
     );
   }
   return key;

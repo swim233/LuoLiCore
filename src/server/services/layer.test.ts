@@ -18,6 +18,7 @@ import {
 import type { ServiceDefinition } from '../../plugin-api.js';
 import type { Env } from '../../shared/config.js';
 import { openFeedsDb, type FeedsDb } from '../feeds-db.js';
+import { plainCredentials } from '../credentials.js';
 import { installServices } from './install.js';
 import { createServiceLayer, ServiceError } from './layer.js';
 import { fakeDocs, fakeService, recording, tempDir } from './test-services.js';
@@ -48,7 +49,10 @@ function layerFor(
   { env = {}, feeds, timeoutMs }: { env?: Env; feeds?: FeedsDb; timeoutMs?: number } = {},
 ) {
   const { logger, entries } = recording();
-  const installed = installServices(definitions, env, { logger, report: () => {} });
+  const installed = installServices(definitions, plainCredentials(env), {
+    logger,
+    report: () => {},
+  });
   if (!installed.ok) throw new Error(installed.error);
   const db = feeds ?? openFeedsDb(':memory:');
   const requester = createRequester({ isBlocked: onlyLoopback });

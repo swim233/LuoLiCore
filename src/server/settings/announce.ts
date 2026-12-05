@@ -5,7 +5,7 @@ import type { Settings } from './settings.js';
 import { settingItems, type TelegramNames } from './view.js';
 
 /**
- * 设置改了以后推给面板（ADR-0016）：每次成功的修改推一次 settings 事件（28 项整份，两个白名单带名称）；
+ * 设置改了以后推给面板（ADR-0016）：每次成功的修改推一次 settings 事件（各项整份，两个白名单带名称）；
  * 助手名称、网页会话的发言人名称变了（值变了，不只是来历），或者启动了 Telegram、唤醒词变了，另推一次
  * status。各项取修改那一刻的；名称现读，读的时候不挡着修改。几次修改的事件照修改的先后推出。
  * 出错只记日志（settings.notify_failed），不影响修改本身。返回取消订阅的函数
@@ -18,7 +18,7 @@ export function announceSettings({
   telegram,
   logger,
 }: {
-  settings: Pick<Settings, 'subscribe' | 'items' | 'defaultOf'>;
+  settings: Pick<Settings, 'subscribe' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>;
   events: Pick<Events, 'broadcast'>;
   status: () => ServiceStatus;
   /** 白名单里 id 的名称（见 telegramNames） */
@@ -37,7 +37,13 @@ export function announceSettings({
   return settings.subscribe(({ before, after }) => {
     // 修改那一刻的各项（之后再改的由下一次推）
     const items = settings.items();
-    const state = { items: () => items, defaultOf: settings.defaultOf };
+    const plugin = settings.pluginItems();
+    const state = {
+      items: () => items,
+      pluginItems: () => plugin,
+      defaultOf: settings.defaultOf,
+      catalog: settings.catalog,
+    };
     const statusChanged =
       before.LUOLI_NAME !== after.LUOLI_NAME ||
       before.LUOLI_WEB_NAME !== after.LUOLI_WEB_NAME ||

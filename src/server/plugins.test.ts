@@ -1,25 +1,40 @@
-import { generateKeyPairSync, verify } from 'node:crypto';
+import { generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { plugins } from '../../plugins/index.js';
-import { defineTool } from '../core/index.js';
+import { defineTool, silentLogger, type InstalledTool } from '../core/index.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, ok, onClose, onlyLoopback, serve } from '../net/test-server.js';
-import { definePlugin, ServiceConfigError, type Plugin } from '../plugin-api.js';
+import {
+  definePlugin,
+  ServiceConfigError,
+  type Plugin,
+  type PluginCredential,
+} from '../plugin-api.js';
 import type { Env } from '../shared/config.js';
+import { parseServerConfig } from './config.js';
+import { settingsCredentials } from './credentials.js';
 import { openFeedsDb } from './feeds-db.js';
+import { checkMonitor } from './monitors/describe.js';
 import { createMonitorDoc, type MonitorDoc } from './monitors/docs.js';
-import { installPlugins, setupServiceTools } from './plugins.js';
-import { installServices } from './services/install.js';
+import { checkPlugins, installPlugins, setupServiceTools } from './plugins.js';
 import { createServiceLayer, ServiceError } from './services/layer.js';
 import { fakeDocs, fakeService, recording, tempDir } from './services/test-services.js';
+import { serviceLimitsFrom } from './settings/plugin-settings.js';
 
 afterEach(closeAll);
 
 const tool = (name: string, env?: string[]) =>
   defineTool({ name, description: name, input: z.object({}), env, execute: () => 'ok' });
+
+/** 凭据的声明：名称就是「<名字> 的名称」 */
+const credential = (name: string, more: Partial<PluginCredential> = {}): PluginCredential => ({
+  name,
+  title: `${name} 的名称`,
+  ...more,
+});
 
 // 装配时不取任务服务、记忆的服务，工具执行时才取
 const tasks = () => {
@@ -36,18 +51,42 @@ const monitorToolNames = ['try_monitor', 'read_feed'];
 /** 最后总是记忆的三个（ADR-0019） */
 const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 
+/** 合并设置要的两项必填 */
+const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
+
 /**
- * 照 main.ts 的做法装配：先装插件（工具与服务），装上了服务时建服务层（feeds.db 用内存里的），
- * 再装工具。返回装上的工具名、错误信息、提示行与日志
+ * 照 main.ts 的做法装配：先查插件清单的声明，再合并设置（环境变量、设置文件 file），凭据和服务的两项限制取
+ * 合并以后的设置；然后装插件（工具与服务）、建服务层（feeds.db 用内存里的，请求器只放行 127.0.0.1）、装工具。
+ * 返回装上的工具、服务层、错误信息、提示行与日志
  */
-function assemble(pluginList: readonly Plugin[], env: Env = {}, monitorDoc?: MonitorDoc) {
+function assemble(
+  pluginList: readonly Plugin[],
+  env: Env = {},
+  { file, monitorDoc }: { file?: Record<string, unknown>; monitorDoc?: MonitorDoc } = {},
+) {
   const { logger, entries, lines, report } = recording();
-  const installed = installPlugins({ plugins: pluginList, env, logger, report });
+  const checked = checkPlugins(pluginList);
+  if (!checked.ok) return { error: checked.error, entries, lines };
+  const fullEnv = { ...base, ...env };
+  const parsed = parseServerConfig(fullEnv, {
+    systemUser: () => 'alice',
+    pluginSettings: checked.settings,
+    ...(file ? { file: { ok: true, content: file } } : {}),
+  });
+  if (!parsed.ok) return { error: parsed.error, entries, lines };
+  const credentials = settingsCredentials({ settings: parsed.settings, env: fullEnv });
+  const installed = installPlugins({
+    plugins: pluginList,
+    credentials,
+    limits: serviceLimitsFrom(parsed.settings),
+    logger,
+    report,
+  });
   if (!installed.ok) return { error: installed.error, entries, lines };
   let layer;
   if (installed.services.length > 0) {
     const feeds = openFeedsDb(':memory:');
-    const requester = createRequester();
+    const requester = createRequester({ isBlocked: onlyLoopback });
     onClose(async () => {
       await requester.close();
       feeds.close();
@@ -59,7 +98,7 @@ function assemble(pluginList: readonly Plugin[], env: Env = {}, monitorDoc?: Mon
     services: layer,
     tasks,
     memories,
-    env,
+    credentials,
     logger,
     report,
     ...(monitorDoc ? { monitorDoc } : {}),
@@ -67,22 +106,52 @@ function assemble(pluginList: readonly Plugin[], env: Env = {}, monitorDoc?: Mon
   if (!result.ok) return { error: result.error, entries, lines };
   return {
     names: result.tools.map((t) => t.definition.name),
+    tools: result.tools,
     services: installed.services.map((service) => service.definition.name),
+    skipped: result.skipped,
+    layer,
+    settings: parsed.settings,
     entries,
     lines,
   };
 }
 
-/** 现生成一对 Ed25519 密钥，私钥写到临时文件，返回文件路径 */
-function ed25519KeyFile(): string {
-  const { privateKey } = generateKeyPairSync('ed25519');
+/** 现生成一对 Ed25519 密钥：私钥的 PEM、写着它的临时文件、公钥 */
+function ed25519(): { pem: string; file: string; publicKey: KeyObject } {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const file = join(tempDir(), 'qweather.pem');
-  writeFileSync(file, privateKey.export({ type: 'pkcs8', format: 'pem' }));
-  return file;
+  writeFileSync(file, pem);
+  return { pem, file, publicKey };
+}
+
+/** 插件清单里真的和风天气（插件和它的服务） */
+const qweatherPlugin = plugins.find((plugin) => plugin.name === 'qweather')!;
+const qweatherService = qweatherPlugin.services.find((service) => service.name === 'qweather')!;
+
+/** 和风天气除私钥以外的四项凭据 */
+const qweatherIds = {
+  QWEATHER_API_HOST: 'https://abc123.def.qweatherapi.com/',
+  QWEATHER_DEVELOPER_ID: 'developer-id-1',
+  QWEATHER_PROJECT_ID: 'project-id-1',
+  QWEATHER_KEY_ID: 'key-id-0001',
+};
+
+/** 调一个工具（像核心那样），返回结果的文字 */
+async function run(tools: readonly InstalledTool[], name: string, input: Record<string, unknown>) {
+  const { definition } = tools.find((candidate) => candidate.definition.name === name)!;
+  return (await definition.execute(definition.input.parse(input), {
+    conversation: {},
+    replyId: 'r1',
+    triggers: [],
+    abortSignal: new AbortController().signal,
+    logger: silentLogger,
+    env: {},
+  })) as string;
 }
 
 describe('服务启动时装配插件与工具', () => {
-  it('插件清单（没配和风天气）：工具是 fetch 加任务的四个；和风天气不装，提示一行', () => {
+  it('插件清单（没配和风天气）：工具是 fetch 加任务的四个；和风天气不装，提示一行（缺的是凭据的名字）', () => {
     const { names, entries, lines } = assemble(plugins);
 
     expect(names).toEqual(['fetch', ...taskToolNames, ...memoryToolNames]);
@@ -91,9 +160,9 @@ describe('服务启动时装配插件与工具', () => {
       'QWEATHER_DEVELOPER_ID',
       'QWEATHER_PROJECT_ID',
       'QWEATHER_KEY_ID',
-      'QWEATHER_PRIVATE_KEY_FILE',
+      'QWEATHER_PRIVATE_KEY',
     ];
-    expect(lines).toEqual([`服务 qweather 未安装：缺少环境变量 ${missing.join('、')}`]);
+    expect(lines).toEqual([`服务 qweather 未安装：缺少凭据 ${missing.join('、')}`]);
     expect(entries).toEqual([
       { level: 'warn', msg: 'services.skipped', fields: { service: 'qweather', missing } },
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
@@ -105,14 +174,8 @@ describe('服务启动时装配插件与工具', () => {
     ]);
   });
 
-  it('插件清单（配好了和风天气）：装上 qweather；工具是 fetch、读文档与调服务、任务的四个、试跑监听、查动态', () => {
-    const env = {
-      QWEATHER_API_HOST: 'https://abc123.def.qweatherapi.com/',
-      QWEATHER_DEVELOPER_ID: 'developer-id-1',
-      QWEATHER_PROJECT_ID: 'project-id-1',
-      QWEATHER_KEY_ID: 'key-id-0001',
-      QWEATHER_PRIVATE_KEY_FILE: ed25519KeyFile(),
-    };
+  it('插件清单（.env 里照旧写私钥文件的路径）：装上 qweather；工具是 fetch、读文档与调服务、任务的四个、试跑监听、查动态', () => {
+    const env = { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: ed25519().file };
     const { names, services, entries, lines } = assemble(plugins, env);
 
     expect(services).toEqual(['qweather']);
@@ -191,14 +254,14 @@ describe('服务启动时装配插件与工具', () => {
     ).toBe('服务名 monitor 和监听任务的文档重名，服务改个名字');
     const broken = createMonitorDoc({ file: join(tempDir(), 'none.md') });
     expect(
-      assemble([definePlugin({ name: 'a', services: [fakeService()] })], {}, broken).error,
+      assemble([definePlugin({ name: 'a', services: [fakeService()] })], {}, { monitorDoc: broken })
+        .error,
     ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
     // 没装上服务时没有监听，不看元文档
-    expect(assemble([definePlugin({ name: 'a', tools: [tool('a1')] })], {}, broken).names).toEqual([
-      'a1',
-      ...taskToolNames,
-      ...memoryToolNames,
-    ]);
+    expect(
+      assemble([definePlugin({ name: 'a', tools: [tool('a1')] })], {}, { monitorDoc: broken })
+        .names,
+    ).toEqual(['a1', ...taskToolNames, ...memoryToolNames]);
   });
 
   it('插件的工具和读文档、调服务重名时也报工具重名', () => {
@@ -209,19 +272,23 @@ describe('服务启动时装配插件与工具', () => {
     expect(error).toBe('工具定义有误：read_docs（重名）');
   });
 
-  it('工具的规则照旧：缺环境变量的插件工具不装，提示一行，记 tools.skipped', () => {
+  it('缺凭据的插件工具不装，提示一行，记 tools.skipped（缺的是凭据的名字）', () => {
     const { names, entries, lines } = assemble([
-      definePlugin({ name: 'a', tools: [tool('needs_key', ['LUOLI_TEST_KEY']), tool('free')] }),
+      definePlugin({
+        name: 'a',
+        credentials: [credential('TEST_KEY')],
+        tools: [tool('needs_key', ['TEST_KEY']), tool('free')],
+      }),
     ]);
 
     expect(names).toEqual(['free', ...taskToolNames, ...memoryToolNames]);
-    expect(lines).toEqual(['工具 needs_key 未安装：缺少环境变量 LUOLI_TEST_KEY']);
+    expect(lines).toEqual(['工具 needs_key 未安装：缺少凭据 TEST_KEY']);
     expect(entries).toEqual([
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
       {
         level: 'warn',
         msg: 'tools.skipped',
-        fields: { tool: 'needs_key', missing: ['LUOLI_TEST_KEY'] },
+        fields: { tool: 'needs_key', missing: ['TEST_KEY'] },
       },
       {
         level: 'info',
@@ -230,21 +297,158 @@ describe('服务启动时装配插件与工具', () => {
       },
     ]);
   });
+
+  it('工具的凭据取合并以后的设置：设置文件里的盖过环境变量，交给工具的 env 是它', () => {
+    const plugin = definePlugin({
+      name: 'a',
+      credentials: [credential('TEST_KEY', { secret: true })],
+      tools: [tool('needs_key', ['TEST_KEY'])],
+    });
+    const result = assemble(
+      [plugin],
+      { TEST_KEY: 'key-from-env-01' },
+      { file: { TEST_KEY: 'key-from-file-02' } },
+    );
+
+    const installed = result.tools!.find((candidate) => candidate.definition.name === 'needs_key');
+    expect(installed?.env).toEqual({ TEST_KEY: 'key-from-file-02' });
+    // 设置文件里写成空的：未设置，不退回环境变量，工具不装
+    const cleared = assemble([plugin], { TEST_KEY: 'key-from-env-01' }, { file: { TEST_KEY: '' } });
+    expect(cleared.lines).toEqual(['工具 needs_key 未安装：缺少凭据 TEST_KEY']);
+  });
+});
+
+describe('插件的声明', () => {
+  it('凭据、设置项的声明有误时报错，问题一次列全（插件一行，服务一行）；不装任何东西', () => {
+    const { error, entries, lines } = assemble([
+      definePlugin({
+        name: 'p',
+        credentials: [
+          credential('lower_key'),
+          credential('LUOLI_TOKEN'),
+          credential('NO_TITLE', { title: ' ' }),
+          credential('KEY_A', { fileEnv: 'bad-file' }),
+          credential('KEY_B', { fileEnv: 'KEY_A' }),
+        ],
+        settings: [
+          { name: 'COUNT', title: '条数', kind: 'int', default: 0, min: 1, max: 10 },
+          { name: 'RANGE', title: '范围', kind: 'int', default: 5, min: 10, max: 1 },
+          { name: 'HALF', title: '半个', kind: 'int', default: 1.5, min: 0, max: 10 },
+          { name: 'FLAG', title: '开关', kind: 'switch', default: 'on' as unknown as boolean },
+          { name: 'UNTITLED', title: '', kind: 'switch', default: true },
+          {
+            name: 'FROM_FILE',
+            title: '从文件',
+            kind: 'switch',
+            default: true,
+            ...({ fileEnv: 'FROM_FILE_PATH' } as object),
+          },
+          // 和服务 demo 自动有的那一项重名
+          {
+            name: 'DEMO_MAX_REQUESTS_PER_DAY',
+            title: '上限',
+            kind: 'int',
+            default: 1,
+            min: 1,
+            max: 9,
+          },
+        ],
+        services: [fakeService({ env: ['KEY_A', 'UNDECLARED'] })],
+        tools: [tool('t', ['ALSO_UNDECLARED'])],
+      }),
+      definePlugin({
+        name: 'q',
+        // 和插件 p 的凭据、设置项重名
+        credentials: [credential('KEY_A')],
+        settings: [{ name: 'COUNT', title: '条数', kind: 'switch', default: false }],
+      }),
+    ]);
+
+    expect(lines).toEqual([]);
+    expect(entries).toEqual([]);
+    const p = [
+      '凭据名 lower_key 须为大写字母、数字和下划线，以字母开头',
+      '凭据名 LUOLI_TOKEN 不可以 LUOLI_ 开头',
+      '凭据 NO_TITLE 没有名称',
+      '凭据 KEY_A 的 fileEnv bad-file 须为大写字母、数字和下划线，以字母开头',
+      '设置项 COUNT 的默认值不在 min、max 之间',
+      '设置项 RANGE 的 min 大于 max',
+      '设置项 HALF 的默认值须为整数',
+      '设置项 FLAG 的默认值须为布尔值',
+      '设置项 UNTITLED 没有名称',
+      '设置项 FROM_FILE 不可带 fileEnv（仅凭据可以）',
+      '服务 demo 的 env 中的 UNDECLARED 未声明为凭据',
+      '工具 t 的 env 中的 ALSO_UNDECLARED 未声明为凭据',
+      '名字 KEY_A 重复',
+      '名字 COUNT 重复',
+      '名字 DEMO_MAX_REQUESTS_PER_DAY 重复',
+    ];
+    const q = ['名字 KEY_A 重复', '名字 COUNT 重复'];
+    expect(error).toBe(`插件定义有误：p（${p.join('，')}）；q（${q.join('，')}）`);
+  });
+
+  it('插件的问题和服务声明的问题一起列出：插件一行，服务一行', () => {
+    const { error } = assemble([
+      definePlugin({
+        name: 'p',
+        services: [
+          fakeService({
+            name: 'Bad-Name',
+            env: ['X'],
+            limits: { minIntervalSeconds: 604_801, maxRequestsPerDay: 1_000_001 },
+          }),
+        ],
+      }),
+    ]);
+
+    expect(error).toBe(
+      [
+        '插件定义有误：p（服务 Bad-Name 的 env 中的 X 未声明为凭据）',
+        '服务定义有误：Bad-Name（名字只能用小写字母、数字和下划线，以字母开头，最短间隔不可超过 10080 分钟，每天的上限不可超过 1000000）',
+      ].join('\n'),
+    );
+  });
+
+  it('得出插件的项：一个插件里先凭据（照声明的次序）、再设置项、再各个服务的两项限制；插件照清单的先后', () => {
+    const checked = checkPlugins([
+      definePlugin({
+        name: 'alpha',
+        credentials: [credential('ALPHA_HOST'), credential('ALPHA_KEY', { secret: true })],
+        settings: [
+          { name: 'ALPHA_COUNT', title: '条数', kind: 'int', default: 5, min: 1, max: 10 },
+        ],
+        services: [fakeService({ name: 'one', env: ['ALPHA_KEY'] })],
+        tools: [tool('alpha_tool', ['ALPHA_HOST'])],
+      }),
+      definePlugin({ name: 'beta', services: [fakeService({ name: 'two' })] }),
+    ]);
+
+    expect(checked.ok && checked.settings.map(({ name, owner }) => [name, owner])).toEqual([
+      ['ALPHA_HOST', { plugin: 'alpha', role: 'credential' }],
+      ['ALPHA_KEY', { plugin: 'alpha', service: 'one', role: 'credential' }],
+      ['ALPHA_COUNT', { plugin: 'alpha', role: 'setting' }],
+      ['ONE_MAX_REQUESTS_PER_DAY', { plugin: 'alpha', service: 'one', role: 'max-requests' }],
+      ['ONE_MIN_INTERVAL_MINUTES', { plugin: 'alpha', service: 'one', role: 'min-interval' }],
+      ['TWO_MAX_REQUESTS_PER_DAY', { plugin: 'beta', service: 'two', role: 'max-requests' }],
+      ['TWO_MIN_INTERVAL_MINUTES', { plugin: 'beta', service: 'two', role: 'min-interval' }],
+    ]);
+  });
 });
 
 describe('装配服务', () => {
-  it('缺环境变量（空字符串算缺）的服务不装：各提示一行，记 services.skipped（不记变量的值）', () => {
+  it('缺凭据（空字符串算缺）的服务不装：各提示一行，记 services.skipped（不记凭据的值）', () => {
     const { names, services, entries, lines } = assemble(
       [
         definePlugin({
           name: 'p',
+          credentials: [credential('TEST_A'), credential('TEST_B')],
           services: [
-            fakeService({ name: 'needs', env: ['LUOLI_TEST_A', 'LUOLI_TEST_B'] }),
+            fakeService({ name: 'needs', env: ['TEST_A', 'TEST_B'] }),
             fakeService({ name: 'free' }),
           ],
         }),
       ],
-      { LUOLI_TEST_A: '机密-值-7f1e', LUOLI_TEST_B: '' },
+      { TEST_A: '机密-值-7f1e', TEST_B: '' },
     );
 
     expect(services).toEqual(['free']);
@@ -255,29 +459,30 @@ describe('装配服务', () => {
       ...monitorToolNames,
       ...memoryToolNames,
     ]);
-    expect(lines).toEqual(['服务 needs 未安装：缺少环境变量 LUOLI_TEST_B']);
+    expect(lines).toEqual(['服务 needs 未安装：缺少凭据 TEST_B']);
     expect(entries.slice(0, 2)).toEqual([
       {
         level: 'warn',
         msg: 'services.skipped',
-        fields: { service: 'needs', missing: ['LUOLI_TEST_B'] },
+        fields: { service: 'needs', missing: ['TEST_B'] },
       },
       { level: 'info', msg: 'services.installed', fields: { services: ['free'] } },
     ]);
     expect(JSON.stringify([entries, lines])).not.toContain('机密');
   });
 
-  it('声明有误时报错，一次把问题列全；不装任何东西', () => {
+  it('服务的声明有误时报错，一次把问题列全；不装任何东西', () => {
     const docs = fakeDocs('bad', ['ok_one', 'ok_two'], ['ok_two.md']);
     const { error, entries, lines } = assemble([
       definePlugin({
         name: 'p',
+        credentials: [credential('X')],
         services: [
           fakeService({
             name: 'Bad-Name',
             title: ' ',
             summary: '',
-            env: ['lower-case', 'X', 'X'],
+            env: ['X', 'X'],
             baseUrl: 'ftp://example.com',
             auth: { type: 'header', header: 'Bad Header', env: 'NOT_LISTED' },
             endpoints: [
@@ -287,11 +492,7 @@ describe('装配服务', () => {
               { id: 'Bad', title: '坏', path: '/a/{1x}', query: [] },
               { id: 'half', title: '半', path: '/a/b{x}', query: [] },
             ],
-            limits: {
-              minIntervalSeconds: 0,
-              maxRequestsPerDay: 1.5,
-              maxRequestsPerDayEnv: 'bad env',
-            },
+            limits: { minIntervalSeconds: 0, maxRequestsPerDay: 1.5 },
             docs,
           }),
         ],
@@ -304,11 +505,10 @@ describe('装配服务', () => {
       '名字只能用小写字母、数字和下划线，以字母开头',
       '没有名称',
       '没有简介',
-      '环境变量名 lower-case 不合规',
-      '环境变量重复',
+      '凭据重复',
       '地址只能是 http 或 https',
       '认证的请求头名 Bad Header 不合规',
-      '认证用的环境变量 NOT_LISTED 不在 env 里',
+      '认证用的凭据 NOT_LISTED 不在 env 里',
       '接口 ok_one 的路径参数重复',
       '接口 ok_one 的查询参数 x 和路径参数重名',
       '接口 ok_one 的查询参数名 bad name 不合规',
@@ -322,13 +522,12 @@ describe('装配服务', () => {
       '接口 half 的路径 /a/b{x} 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
       '最短间隔要是正整数（秒）',
       '每天的上限要是正整数',
-      '每天上限的环境变量名 bad env 不合规',
       '缺文档 ok_two.md、half.md',
     ];
     expect(error).toBe(`服务定义有误：Bad-Name（${problems.join('，')}）`);
   });
 
-  it('服务重名（不同插件里也算）、缺总说明时报错', () => {
+  it('服务重名（不同插件里也算）、缺总说明时报错；重名的服务自动有的两项不另报重复', () => {
     const { error } = assemble([
       definePlugin({ name: 'a', services: [fakeService({ name: 'same' })] }),
       definePlugin({
@@ -346,38 +545,32 @@ describe('装配服务', () => {
     expect(error).toBe('服务定义有误：same（重名）；other（缺文档 overview.md）');
   });
 
-  it('配置有误时报错：说清是哪个服务的哪一项，不带变量的值；几个问题一起列出', () => {
-    const env = { LUOLI_TEST_SECRET: 'secret-value-9a8b', LUOLI_TEST_LIMIT: '12abc' };
+  it('配置有误时报错：说清是哪个服务的哪一项，不带凭据的值；几个问题一起列出', () => {
+    const env = { TEST_SECRET: 'secret-value-9a8b' };
     const { error, entries } = assemble(
       [
         definePlugin({
           name: 'p',
+          credentials: [credential('TEST_SECRET', { secret: true })],
           services: [
             fakeService({
               name: 'signed',
-              env: ['LUOLI_TEST_SECRET'],
+              env: ['TEST_SECRET'],
               auth: {
                 type: 'custom',
                 setup: (values) => {
-                  throw new ServiceConfigError(
-                    `LUOLI_TEST_SECRET 不对：${values.LUOLI_TEST_SECRET}`,
-                  );
+                  throw new ServiceConfigError(`TEST_SECRET 不对：${values.TEST_SECRET}`);
                 },
-              },
-              limits: {
-                minIntervalSeconds: 60,
-                maxRequestsPerDay: 100,
-                maxRequestsPerDayEnv: 'LUOLI_TEST_LIMIT',
               },
             }),
             fakeService({
               name: 'computed',
-              env: ['LUOLI_TEST_SECRET'],
-              baseUrl: (values) => `not a url ${values.LUOLI_TEST_SECRET}`,
+              env: ['TEST_SECRET'],
+              baseUrl: (values) => `not a url ${values.TEST_SECRET}`,
             }),
             fakeService({
               name: 'broken',
-              env: ['LUOLI_TEST_SECRET'],
+              env: ['TEST_SECRET'],
               auth: {
                 type: 'custom',
                 setup: () => {
@@ -393,8 +586,7 @@ describe('装配服务', () => {
 
     expect(error).toBe(
       [
-        '服务 signed 的配置有误：LUOLI_TEST_SECRET 不对：***',
-        '服务 signed 的配置有误：LUOLI_TEST_LIMIT 要是正整数',
+        '服务 signed 的配置有误：TEST_SECRET 不对：***',
         '服务 computed 的配置有误：地址不是合法的网址',
         '服务 broken 的配置有误：认证的配置检查出错',
       ].join('\n'),
@@ -403,29 +595,192 @@ describe('装配服务', () => {
     expect(entries.map(({ msg }) => msg)).not.toContain('services.installed');
   });
 
-  it('每天的上限可以用环境变量改；不设、设成空的用声明里的', () => {
-    const service = fakeService({
-      limits: {
-        minIntervalSeconds: 60,
-        maxRequestsPerDay: 100,
-        maxRequestsPerDayEnv: 'LUOLI_TEST_LIMIT',
-      },
+  it('服务的两项限制：默认值取声明的（最短间隔换成分钟、向上取整）；设置文件里改了以后服务层、read_docs 结尾那一行、监听的校验都跟着', async () => {
+    const plugin = definePlugin({
+      name: 'p',
+      services: [fakeService({ limits: { minIntervalSeconds: 90, maxRequestsPerDay: 100 } })],
     });
-    const limitOf = (env: Env) => {
-      const { logger, report } = recording();
-      const installed = installPlugins({
-        plugins: [definePlugin({ name: 'p', services: [service] })],
-        env,
-        logger,
-        report,
-      });
-      return installed.ok ? installed.services[0]!.maxRequestsPerDay : installed.error;
-    };
-    expect(limitOf({})).toBe(100);
-    expect(limitOf({ LUOLI_TEST_LIMIT: '' })).toBe(100);
-    expect(limitOf({ LUOLI_TEST_LIMIT: '20' })).toBe(20);
-    expect(limitOf({ LUOLI_TEST_LIMIT: '0' })).toBe(
-      '服务 demo 的配置有误：LUOLI_TEST_LIMIT 要是正整数',
+
+    const defaults = assemble([plugin]);
+    expect(defaults.layer!.services[0]).toMatchObject({
+      maxRequestsPerDay: 100,
+      minIntervalSeconds: 120,
+    });
+
+    // 环境变量里的照样认，设置文件里的盖过它
+    const changed = assemble(
+      [plugin],
+      { DEMO_MAX_REQUESTS_PER_DAY: '50', DEMO_MIN_INTERVAL_MINUTES: '30' },
+      { file: { DEMO_MAX_REQUESTS_PER_DAY: '20', DEMO_MIN_INTERVAL_MINUTES: '15' } },
+    );
+    const layer = changed.layer!;
+    expect(layer.services[0]).toMatchObject({ maxRequestsPerDay: 20, minIntervalSeconds: 900 });
+    expect(await run(changed.tools!, 'read_docs', { doc: 'demo' })).toContain(
+      '监听服务 demo 时，监听间隔最短 15 分钟（interval_minutes 不得小于 15）；此服务每天最多 20 次请求',
+    );
+    const check = (interval: number) =>
+      checkMonitor(
+        {
+          service: 'demo',
+          endpoint: 'search',
+          interval_minutes: interval,
+          items: '',
+          key: 'id',
+          title: 'id',
+          show: ['id'],
+          mode: 'reply',
+        },
+        { services: layer, purpose: 'task' },
+      );
+    expect(check(14)).toEqual({
+      ok: false,
+      problems: ['interval_minutes 不得小于 15 分钟（服务 demo 的最短间隔）'],
+    });
+    expect(check(15).ok).toBe(true);
+  });
+
+  it('服务的每日请求上限照设置的值拦：到了当天不再发', async () => {
+    const server = await serve(ok('{}', { 'content-type': 'application/json' }));
+    const { layer } = assemble(
+      [definePlugin({ name: 'p', services: [fakeService({ baseUrl: server.origin })] })],
+      {},
+      { file: { DEMO_MAX_REQUESTS_PER_DAY: '1' } },
+    );
+
+    await layer!.call('demo', 'search');
+    await expect(layer!.call('demo', 'search')).rejects.toThrow(
+      '今日额度已用完（服务 demo 每天最多 1 次请求），请明天再试',
+    );
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('两项限制的值不合规时启动报错，落在对的那一块', () => {
+    const plugin = definePlugin({ name: 'p', services: [fakeService()] });
+    expect(assemble([plugin], { DEMO_MAX_REQUESTS_PER_DAY: '0' }).error).toBe(
+      '环境变量有误：\n- DEMO_MAX_REQUESTS_PER_DAY 须为 1 至 1000000 之间的整数',
+    );
+    expect(assemble([plugin], {}, { file: { DEMO_MIN_INTERVAL_MINUTES: '10081' } }).error).toMatch(
+      /^设置文件有误（.+）：\n- DEMO_MIN_INTERVAL_MINUTES 须为 1 至 10080 之间的整数$/,
+    );
+  });
+});
+
+describe('和风天气的私钥：内容或文件', () => {
+  /**
+   * 照 main.ts 装配和风天气（真的声明，地址换成本地服务），调一次分钟级降水。返回装配的结果、
+   * 本地服务收到的 Authorization 拆开以后的三段
+   */
+  async function qweatherWith(env: Env, file?: Record<string, unknown>) {
+    const server = await serve(
+      ok('{"code":"200","minutely":[]}', { 'content-type': 'application/json' }),
+    );
+    const plugin = definePlugin({
+      name: 'qweather',
+      credentials: qweatherPlugin.credentials,
+      services: [{ ...qweatherService, baseUrl: server.origin }],
+    });
+    const result = assemble([plugin], env, file ? { file } : {});
+    if (!result.layer) return { result };
+    await result.layer.call('qweather', 'weather_minutely', { location: '121.47,31.23' });
+    const token = /^Bearer (.+)$/.exec(String(server.requests[0]!.headers.authorization))![1]!;
+    const [header, payload, signature] = token.split('.') as [string, string, string];
+    return { result, header, payload, signature };
+  }
+
+  const verified = (
+    parts: { header?: string; payload?: string; signature?: string },
+    publicKey: KeyObject,
+  ) =>
+    verify(
+      null,
+      Buffer.from(`${parts.header}.${parts.payload}`),
+      publicKey,
+      Buffer.from(parts.signature ?? '', 'base64url'),
+    );
+
+  it('只有内容（环境变量里、设置文件里都行）：装上，签出的 JWT 用公钥验得过', async () => {
+    const key = ed25519();
+    const fromEnv = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY: key.pem });
+    expect(fromEnv.result.services).toEqual(['qweather']);
+    expect(verified(fromEnv, key.publicKey)).toBe(true);
+
+    const other = ed25519();
+    const fromFile = await qweatherWith(qweatherIds, { QWEATHER_PRIVATE_KEY: other.pem });
+    expect(verified(fromFile, other.publicKey)).toBe(true);
+  });
+
+  it('只有文件：读文件，内容就是私钥', async () => {
+    const key = ed25519();
+    const parts = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: key.file });
+    expect(parts.result.services).toEqual(['qweather']);
+    expect(verified(parts, key.publicKey)).toBe(true);
+  });
+
+  it('两样都有：用内容，不读文件（文件不存在也不报错）', async () => {
+    const key = ed25519();
+    const parts = await qweatherWith(
+      { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: join(tempDir(), 'none.pem') },
+      { QWEATHER_PRIVATE_KEY: key.pem },
+    );
+    expect(parts.result.services).toEqual(['qweather']);
+    expect(verified(parts, key.publicKey)).toBe(true);
+  });
+
+  it('两样都没有：不装，缺的是凭据的名字（QWEATHER_PRIVATE_KEY）', async () => {
+    const { result } = await qweatherWith(qweatherIds);
+    expect(result.lines).toEqual(['服务 qweather 未安装：缺少凭据 QWEATHER_PRIVATE_KEY']);
+  });
+
+  it('文件读不了、是空的：配置有误，启动报错退出；说明里有变量名和错误码，没有路径', async () => {
+    const missing = join(tempDir(), 'none.pem');
+    const { result } = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: missing });
+    expect(result.error).toBe(
+      '服务 qweather 的配置有误：QWEATHER_PRIVATE_KEY_FILE 指向的文件读不了（ENOENT）',
+    );
+    expect(result.error).not.toContain(missing);
+
+    const empty = join(tempDir(), 'empty.pem');
+    writeFileSync(empty, ' \n');
+    const blank = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: empty });
+    expect(blank.result.error).toBe(
+      '服务 qweather 的配置有误：QWEATHER_PRIVATE_KEY_FILE 指向的文件是空的',
+    );
+  });
+
+  it('别的凭据缺着时不读文件：照缺凭据不装，不报文件读不了', async () => {
+    const { result } = await qweatherWith({
+      QWEATHER_API_HOST: 'abc123.def.qweatherapi.com',
+      QWEATHER_PRIVATE_KEY_FILE: join(tempDir(), 'none.pem'),
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.lines).toEqual([
+      '服务 qweather 未安装：缺少凭据 QWEATHER_DEVELOPER_ID、QWEATHER_PROJECT_ID、QWEATHER_KEY_ID',
+    ]);
+  });
+
+  it('内容不是 Ed25519 私钥：配置有误，说明里说 QWEATHER_PRIVATE_KEY，不带内容', async () => {
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const { result } = await qweatherWith({ ...qweatherIds }, { QWEATHER_PRIVATE_KEY: pem });
+    expect(result.error).toBe(
+      '服务 qweather 的配置有误：QWEATHER_PRIVATE_KEY 不是 Ed25519 私钥（是 ec）',
+    );
+  });
+
+  it('多行的私钥：设置文件里 \\r\\n 规整成 \\n，读回来能用；别的控制字符拒绝，落在设置文件那一块', async () => {
+    const key = ed25519();
+    const crlf = await qweatherWith(qweatherIds, {
+      QWEATHER_PRIVATE_KEY: key.pem.replaceAll('\n', '\r\n'),
+    });
+    expect(crlf.result.settings!.pluginValue('QWEATHER_PRIVATE_KEY')).toBe(key.pem.trim());
+    expect(verified(crlf, key.publicKey)).toBe(true);
+
+    const { result } = await qweatherWith(qweatherIds, {
+      QWEATHER_PRIVATE_KEY: key.pem.replace('\n', '\t'),
+      QWEATHER_KEY_ID: 'key-id\n0001',
+    });
+    expect(result.error).toMatch(
+      /^设置文件有误（.+）：\n- QWEATHER_KEY_ID 不可包含换行等控制字符\n- QWEATHER_PRIVATE_KEY 不可包含换行等控制字符$/,
     );
   });
 });
@@ -433,36 +788,22 @@ describe('装配服务', () => {
 describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气）', () => {
   /** 清单里真的和风天气声明，地址换成本地服务；私钥现生成。返回服务层、本地服务、公钥 */
   async function qweatherLayer() {
-    const qweather = plugins
-      .flatMap((plugin) => plugin.services)
-      .find((service) => service.name === 'qweather')!;
     const server = await serve(
       ok('{"code":"200","minutely":[]}', { 'content-type': 'application/json' }),
     );
-    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-    const keyFile = join(tempDir(), 'qweather.pem');
-    writeFileSync(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }));
-    const env = {
-      QWEATHER_API_HOST: 'abc123.def.qweatherapi.com',
-      QWEATHER_DEVELOPER_ID: 'developer-id-1',
-      QWEATHER_PROJECT_ID: 'project-id-1',
-      QWEATHER_KEY_ID: 'key-id-0001',
-      QWEATHER_PRIVATE_KEY_FILE: keyFile,
-    };
-    const { logger, report } = recording();
-    const installed = installServices([{ ...qweather, baseUrl: server.origin }], env, {
-      logger,
-      report,
-    });
-    if (!installed.ok) throw new Error(installed.error);
-    const feeds = openFeedsDb(':memory:');
-    const requester = createRequester({ isBlocked: onlyLoopback });
-    onClose(async () => {
-      await requester.close();
-      feeds.close();
-    });
-    const layer = createServiceLayer({ services: installed.services, feeds, requester, logger });
-    return { layer, server, publicKey };
+    const key = ed25519();
+    const { layer } = assemble(
+      [
+        definePlugin({
+          name: 'qweather',
+          credentials: qweatherPlugin.credentials,
+          services: [{ ...qweatherService, baseUrl: server.origin }],
+        }),
+      ],
+      { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: key.file },
+    );
+    if (!layer) throw new Error('应当装上');
+    return { layer, server, publicKey: key.publicKey };
   }
 
   /** 拒绝时的错误（ServiceError） */

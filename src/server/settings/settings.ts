@@ -2,13 +2,17 @@ import type { Env } from '../../shared/config.js';
 import type { SettingSource } from '../types.js';
 import {
   canonicalRaw,
+  coreCatalog,
+  defaultFor,
   defaultOf,
+  definitionOf,
   isSettingName,
   normalizeRaw,
   parseSetting,
+  parseValue,
   problemText,
   rawFromValue,
-  settingDefinitions,
+  type SettingCatalog,
   type SettingName,
   type SettingProblem,
   type SettingValues,
@@ -18,35 +22,62 @@ import { writeSettingsFile } from './file.js';
 // 三层（ADR-0016）：默认值、环境变量、设置文件，后面的盖过前面的。
 // 一项的原始值：设置文件里有这个键就用设置文件里的（值是空字符串时就是「未设置」，用默认值，不退回环境变量），
 // 没有时用环境变量里的。校验分三处，问题一次列全：环境变量里设了的每一项（被设置文件盖住的也查，
-// 恢复时要退回它）；设置文件里的每一项；合并以后（必填的两项有值、等待合并不大于最长等待）
+// 恢复时要退回它）；设置文件里的每一项；合并以后（必填的两项有值、等待合并不大于最长等待）。
+// 插件的项（ADR-0023）照定义表（SettingCatalog）一起合并、校验；原有的 28 项和插件的项分两份给出：
+// 前者的名字和值有静态的类型，后者按名字取
 
-/** 一项设置此刻的样子 */
-export type SettingState<N extends SettingName = SettingName> = {
+/** 一项此刻的样子：名字 N，解析好的值的类型 V */
+type StateOf<N extends string, V> = {
   readonly name: N;
   readonly source: SettingSource;
   /** 生效的原始值（去掉了首尾空白）；未设置（用默认值）时没有 */
   readonly raw?: string;
   /** 解析好的值；未设置时是默认值 */
-  readonly value: SettingValues[N];
+  readonly value: V;
   /** 来历是 file 时：从设置文件里拿掉以后（恢复）是什么 */
   readonly fallback?: {
     readonly source: 'env' | 'default';
     readonly raw?: string;
-    readonly value: SettingValues[N];
+    readonly value: V;
   };
+};
+
+/** 原有的一项设置此刻的样子 */
+export type SettingState<N extends SettingName = SettingName> = StateOf<N, SettingValues[N]>;
+
+/** 插件的一项的值（ADR-0023）：凭据是字符串（未设置时 undefined），整数是数字，开关是布尔 */
+export type PluginValue = string | number | boolean | undefined;
+
+/**
+ * 插件的一项此刻的样子（名字、值的类型是运行时的）。能由文件给出的凭据另带 file：那个环境变量的名字、
+ * 启动时设没设（不带路径）
+ */
+export type PluginSettingState = StateOf<string, PluginValue> & {
+  readonly file?: { readonly env: string; readonly set: boolean };
+};
+
+/** 解析时的一项（原有的、插件的都是） */
+type AnyState = StateOf<string, unknown> & {
+  readonly file?: { readonly env: string; readonly set: boolean };
 };
 
 /** 设置文件里一个键的问题（不是哪一项的值不合规） */
 export type FileKeyIssue =
-  | { kind: 'not-string'; name: SettingName }
+  | { kind: 'not-string'; name: string }
   | { kind: 'unknown'; key: string }
   | { kind: 'startup'; key: string };
 
-/** 一项的值不合规 */
-export type SettingIssue = { name: SettingName; problem: SettingProblem };
+/** 一项的值不合规（name 是表里的名字，原有的、插件的都可能） */
+export type SettingIssue = { name: string; problem: SettingProblem };
 
 export type ResolveResult =
-  | { ok: true; items: SettingState[] }
+  | {
+      ok: true;
+      /** 原有的 28 项，照表里的次序 */
+      items: SettingState[];
+      /** 插件的项，照表里的次序 */
+      plugin: PluginSettingState[];
+    }
   | {
       ok: false;
       /** 环境变量里设了、不合规的项（照表里的次序） */
@@ -59,18 +90,21 @@ export type ResolveResult =
 
 /**
  * 合并三层，得出每一项的值和来历。file 是设置文件里的对象（没有设置文件时不给）；
- * startupNames：启动项的名字，写进设置文件时单独说一句
+ * startupNames：启动项的名字，写进设置文件时单独说一句；catalog：定义表（插件的项接在原有的后面），
+ * 不给时只有原有的 28 项
  */
 export function resolveSettings({
   env,
   file,
   systemUser,
   startupNames = [],
+  catalog = coreCatalog,
 }: {
   env: Env;
   file?: Readonly<Record<string, unknown>>;
   systemUser: () => string;
   startupNames?: readonly string[];
+  catalog?: SettingCatalog;
 }): ResolveResult {
   const envIssues: SettingIssue[] = [];
   const fileIssues: Array<SettingIssue | FileKeyIssue> = [];
@@ -78,10 +112,10 @@ export function resolveSettings({
   const merged: SettingIssue[] = [];
 
   // 设置文件里表里有的键：值是字符串的留下来
-  const fromFile = new Map<SettingName, string>();
-  const notString = new Set<SettingName>();
+  const fromFile = new Map<string, string>();
+  const notString = new Set<string>();
   for (const [key, value] of Object.entries(file ?? {})) {
-    if (!isSettingName(key)) {
+    if (!catalog.get(key)) {
       keyIssues.push({ kind: startupNames.includes(key) ? 'startup' : 'unknown', key });
     } else if (typeof value !== 'string') {
       notString.add(key);
@@ -90,17 +124,23 @@ export function resolveSettings({
     }
   }
 
-  const items: SettingState[] = [];
+  const states: AnyState[] = [];
   // 生效的那一层合规的项（合并以后的检查只看它们）
-  const valid = new Map<SettingName, SettingState>();
-  for (const { name } of settingDefinitions) {
-    const defaultValue = defaultOf(name, systemUser);
+  const valid = new Map<string, AnyState>();
+  for (const definition of catalog.definitions) {
+    const { name } = definition;
+    const defaultValue = defaultFor(definition, systemUser);
+    // 能由文件给出的凭据：那个环境变量（启动项）设没设
+    const fileEnv = catalog.pluginOf(name)?.fileEnv;
+    const fileInfo = fileEnv
+      ? { file: { env: fileEnv, set: normalizeRaw(env[fileEnv]) !== undefined } }
+      : {};
 
     const envRaw = normalizeRaw(env[name]);
     let envValue: unknown;
     let envOk = true;
     if (envRaw !== undefined) {
-      const parsed = parseSetting(name, envRaw);
+      const parsed = parseValue(definition, envRaw);
       if (parsed.ok) envValue = parsed.value;
       else {
         envOk = false;
@@ -118,18 +158,18 @@ export function resolveSettings({
     }
     if (!fromFile.has(name)) {
       if (!envOk) continue;
-      const state = { name, ...below } as SettingState;
-      items.push(state);
+      const state: AnyState = { name, ...below, ...fileInfo };
+      states.push(state);
       valid.set(name, state);
       continue;
     }
 
     const fileRaw = normalizeRaw(fromFile.get(name));
-    let state: SettingState;
+    let state: AnyState;
     if (fileRaw === undefined) {
-      state = { name, source: 'file', value: defaultValue, fallback: below } as SettingState;
+      state = { name, source: 'file', value: defaultValue, fallback: below, ...fileInfo };
     } else {
-      const parsed = parseSetting(name, fileRaw);
+      const parsed = parseValue(definition, fileRaw);
       if (!parsed.ok) {
         fileIssues.push({ name, problem: parsed.problem });
         continue;
@@ -140,17 +180,18 @@ export function resolveSettings({
         raw: fileRaw,
         value: parsed.value,
         fallback: below,
-      } as SettingState;
+        ...fileInfo,
+      };
     }
-    items.push(state);
+    states.push(state);
     valid.set(name, state);
   }
   fileIssues.push(...keyIssues);
 
   // 合并以后：必填的有值；等待合并不大于最长等待
-  for (const definition of settingDefinitions) {
+  for (const definition of catalog.definitions) {
     const state = valid.get(definition.name);
-    if ('required' in definition && state && state.raw === undefined) {
+    if (definition.required && state && state.raw === undefined) {
       merged.push({ name: definition.name, problem: { code: 'required' } });
     }
   }
@@ -163,7 +204,12 @@ export function resolveSettings({
   if (envIssues.length > 0 || fileIssues.length > 0 || merged.length > 0) {
     return { ok: false, env: envIssues, file: fileIssues, merged };
   }
-  return { ok: true, items };
+  // 原有的 28 项的值照定义表解析，类型就是 SettingValues 里写的；插件的项的值是字符串、数字、布尔或未设置
+  return {
+    ok: true,
+    items: states.filter((state) => isSettingName(state.name)) as SettingState[],
+    plugin: states.filter((state) => !isSettingName(state.name)) as PluginSettingState[],
+  };
 }
 
 /** 一项设置的问题写成一行（启动时打到终端）：变量名接原因；不带值 */
@@ -246,19 +292,25 @@ export type PreparedEffect = {
 export type Settings = {
   /** 设置文件的路径（照 LUOLI_SETTINGS_FILE，没设时在数据库所在目录下） */
   readonly path: string;
-  /** 各项此刻的样子，照表里的次序 */
+  /** 定义表：原有的 28 项加上插件的项（ADR-0023） */
+  readonly catalog: SettingCatalog;
+  /** 原有的 28 项此刻的样子，照表里的次序 */
   items(): readonly SettingState[];
-  /** 各项此刻解析好的值 */
+  /** 原有的 28 项此刻解析好的值 */
   values(): SettingValues;
+  /** 插件的项此刻的样子，照表里的次序（ADR-0023） */
+  pluginItems(): readonly PluginSettingState[];
+  /** 插件的一项此刻解析好的值（按名字取）；不是插件的项、未设置的凭据是 undefined */
+  pluginValue(name: string): PluginValue;
   /** 一项的默认值（LUOLI_WEB_NAME 是系统用户名）；没有默认值的是 undefined */
   defaultOf<N extends SettingName>(name: N): SettingValues[N];
   /**
    * 修改：values 是「名字 → 新的值」（写法同 GET 的 items，见 rawFromValue）或「名字 → null」（恢复：
    * 从设置文件里拿掉，退回环境变量里的值或默认值）。空字符串、空数组在设置文件里写成 ""，算未设置、
    * 用默认值，不退回环境变量。
-   * 先校验（不认识的、启动项、类型、和启动时同一套解析，改完以后两项之间的约束），问题一次
-   * 列全，有一项不过就都不动；都过了才准备副作用（见 addEffect）、写设置文件、换掉内存里的、让副作用
-   * 生效、通知订阅的人。
+   * 先校验（不认识的、启动项、插件的项（暂不可在运行中修改，not-live）、类型、和启动时同一套解析，
+   * 改完以后两项之间的约束），问题一次列全，有一项不过就都不动；都过了才准备副作用（见 addEffect）、
+   * 写设置文件（插件的项照内存里的原样写回）、换掉内存里的、让副作用生效、通知订阅的人。
    * 修改一个一个做：从校验到生效在同一串里，同时来的两次都落得下，后一次看得到前一次的结果。
    * 副作用准备失败时抛 SettingsApplyError，写文件失败时抛 SettingsWriteError；都是什么都没变
    * （准备好的副作用已放弃）
@@ -266,7 +318,7 @@ export type Settings = {
   update(values: Readonly<Record<string, unknown>>): Promise<UpdateResult>;
   /**
    * 只看不存：照 update 的规矩校验，把送来的叠到当前的设置上，给出叠好以后的值。only 是允许送的项，
-   * 别的名字（含不认识的）回 not-testable。不写文件、不换内存、不准备副作用、不通知
+   * 插件的项回 not-live，别的名字（含不认识的）回 not-testable。不写文件、不换内存、不准备副作用、不通知
    */
   preview(values: Readonly<Record<string, unknown>>, only: readonly SettingName[]): PreviewResult;
   /**
@@ -286,6 +338,8 @@ export type Settings = {
 export function createSettings({
   path,
   items,
+  plugin = [],
+  catalog = coreCatalog,
   systemUser,
   env = {},
   file = {},
@@ -293,23 +347,31 @@ export function createSettings({
   write = writeSettingsFile,
 }: {
   path: string;
-  /** resolveSettings 得出的各项 */
+  /** resolveSettings 得出的原有的各项 */
   items: readonly SettingState[];
+  /** resolveSettings 得出的插件的各项（没有插件时不给） */
+  plugin?: readonly PluginSettingState[];
+  /** 定义表（同 resolveSettings 用的那一份）；不给时只有原有的 28 项 */
+  catalog?: SettingCatalog;
   systemUser: () => string;
   /** 启动时的环境变量（恢复时退回它） */
   env?: Env;
   /** 启动时设置文件里的内容（都是表里的项、值都是字符串）；没有设置文件时是空的 */
   file?: Readonly<Record<string, string>>;
-  /** 启动项的名字（含插件声明的环境变量）：改它们时回 startup */
+  /** 启动项的名字（含能由文件给出的凭据的 fileEnv）：改它们时回 startup */
   startupNames?: readonly string[];
   /** 写设置文件；测试里可以换 */
   write?: typeof writeSettingsFile;
 }): Settings {
   let current = [...items];
   let values = valuesOf(current);
-  // 设置文件里此刻的内容：表里的名字 → 原始值（写回文件时整份写）
-  let saved = new Map<SettingName, string>(
-    Object.entries(file).flatMap(([key, value]) => (isSettingName(key) ? [[key, value]] : [])),
+  let currentPlugin = [...plugin];
+  let pluginValues = pluginValuesOf(currentPlugin);
+  // 设置文件里键的次序：照定义表
+  const order = catalog.definitions.map((definition) => definition.name);
+  // 设置文件里此刻的内容：表里的名字 → 原始值（写回文件时整份写，插件的项也在里面）
+  let saved = new Map<string, string>(
+    Object.entries(file).flatMap(([key, value]) => (catalog.get(key) ? [[key, value]] : [])),
   );
   const listeners = new Set<(change: SettingsChange) => void>();
   const effects: SettingsEffect[] = [];
@@ -324,12 +386,23 @@ export function createSettings({
     request: Readonly<Record<string, unknown>>,
     only?: readonly SettingName[],
   ):
-    | { ok: true; next: Map<SettingName, string>; items: SettingState[]; touched: SettingName[] }
+    | {
+        ok: true;
+        next: Map<string, string>;
+        items: SettingState[];
+        plugin: PluginSettingState[];
+        touched: SettingName[];
+      }
     | { ok: false; problems: UpdateProblem[] } {
     const problems: UpdateProblem[] = [];
     const next = new Map(saved);
     const touched: SettingName[] = [];
     for (const [key, value] of Object.entries(request)) {
+      // 插件的项这一步还不能在运行中改（ADR-0023 第 3 步拿掉）
+      if (catalog.pluginOf(key)) {
+        problems.push({ name: key, problem: { code: 'not-live' } });
+        continue;
+      }
       if (only && !(isSettingName(key) && only.includes(key))) {
         problems.push({ name: key, problem: { code: 'not-testable' } });
         continue;
@@ -346,7 +419,8 @@ export function createSettings({
         touched.push(key);
         continue;
       }
-      const converted = rawFromValue(key, value);
+      const definition = definitionOf(key);
+      const converted = rawFromValue(definition, value);
       if (!converted.ok) {
         problems.push({ name: key, problem: converted.problem });
         continue;
@@ -360,7 +434,7 @@ export function createSettings({
         }
       }
       // 存规范的写法（两种列表规范过、去了重）
-      next.set(key, canonicalRaw(key, raw) ?? '');
+      next.set(key, canonicalRaw(definition, raw) ?? '');
       touched.push(key);
     }
 
@@ -370,6 +444,7 @@ export function createSettings({
       file: Object.fromEntries(next),
       systemUser,
       startupNames,
+      catalog,
     });
     if (!resolved.ok) {
       const flagged = new Set(problems.map((entry) => entry.name));
@@ -391,7 +466,7 @@ export function createSettings({
       }
     }
     if (problems.length > 0 || !resolved.ok) return { ok: false, problems };
-    return { ok: true, next, items: resolved.items, touched };
+    return { ok: true, next, items: resolved.items, plugin: resolved.plugin, touched };
   }
 
   async function apply(request: Readonly<Record<string, unknown>>): Promise<UpdateResult> {
@@ -402,7 +477,8 @@ export function createSettings({
     // 有没有变：和原来存的比（都按规范的写法；启动时文件里的可能是手写的）
     const same = (name: SettingName) =>
       saved.has(name) === next.has(name) &&
-      (canonicalRaw(name, saved.get(name)) ?? '') === (canonicalRaw(name, next.get(name)) ?? '');
+      (canonicalRaw(definitionOf(name), saved.get(name)) ?? '') ===
+        (canonicalRaw(definitionOf(name), next.get(name)) ?? '');
     const changed = touched.filter((name) => next.has(name) && !same(name));
     const restored = touched.filter((name) => !next.has(name) && saved.has(name));
     if (changed.length === 0 && restored.length === 0) return { ok: true };
@@ -429,7 +505,7 @@ export function createSettings({
       throw error;
     }
     try {
-      await write(path, Object.fromEntries(next));
+      await write(path, Object.fromEntries(next), order);
     } catch (error) {
       abortAll();
       throw new SettingsWriteError(error);
@@ -438,6 +514,8 @@ export function createSettings({
     saved = next;
     current = checked.items;
     values = after;
+    currentPlugin = checked.plugin;
+    pluginValues = pluginValuesOf(currentPlugin);
     for (const effect of prepared) {
       try {
         await effect.commit();
@@ -463,8 +541,11 @@ export function createSettings({
 
   return {
     path,
+    catalog,
     items: () => current,
     values: () => values,
+    pluginItems: () => currentPlugin,
+    pluginValue: (name) => pluginValues.get(name),
     defaultOf: (name) => defaultOf(name, systemUser),
     update(request) {
       const run = queue.then(() => apply(request));
@@ -498,4 +579,8 @@ export function createSettings({
 
 function valuesOf(items: readonly SettingState[]): SettingValues {
   return Object.fromEntries(items.map((item) => [item.name, item.value])) as SettingValues;
+}
+
+function pluginValuesOf(items: readonly PluginSettingState[]): ReadonlyMap<string, PluginValue> {
+  return new Map(items.map((item) => [item.name, item.value]));
 }

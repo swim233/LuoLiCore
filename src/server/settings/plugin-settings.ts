@@ -1,0 +1,135 @@
+import type { Plugin, ServiceDefinition } from '../../plugin-api.js';
+import type { ServiceLimits } from '../services/install.js';
+import {
+  maxMultilineChars,
+  unitMs,
+  type PluginSettingDefinition,
+  type SettingDefinition,
+} from './definitions.js';
+import type { Settings } from './settings.js';
+
+// 插件的项（ADR-0023）：插件声明的凭据、设置项，加上每个服务自动有的两项限制，并进设置的那张表（接在原有的
+// 28 项后面），和原有的项同样三层合并、校验。一个插件里先凭据（照声明的次序），再设置项，再它的各个服务的
+// 两项限制；插件照清单的先后。声明有没有误由 plugins.ts 的 checkPlugins 在启动时先查
+
+/** 服务的每日请求上限的范围 */
+export const maxRequestsRange = { min: 1, max: 1_000_000 } as const;
+/** 服务的监听最短间隔的范围（分钟） */
+export const minIntervalRange = { min: 1, max: 10_080 } as const;
+
+/** 服务自动有的两项设置的名字：服务名转大写，接 _MAX_REQUESTS_PER_DAY、_MIN_INTERVAL_MINUTES */
+export function limitNames(service: string): { maxRequests: string; minInterval: string } {
+  const prefix = service.toUpperCase();
+  return {
+    maxRequests: `${prefix}_MAX_REQUESTS_PER_DAY`,
+    minInterval: `${prefix}_MIN_INTERVAL_MINUTES`,
+  };
+}
+
+/** 声明里的最短间隔（秒）换成设置的默认值：分钟，向上取整 */
+export function minutesOf(seconds: number): number {
+  return Math.ceil(seconds / 60);
+}
+
+/** 插件清单推出来的插件的项（照表里的次序）。插件的声明要先查过（checkPlugins） */
+export function pluginSettingDefinitions(plugins: readonly Plugin[]): PluginSettingDefinition[] {
+  return plugins.flatMap((plugin) => [
+    ...plugin.credentials.map((credential): PluginSettingDefinition => {
+      // 凭据属于哪个服务：它出现在哪个服务的 env 里（几个服务都有时取第一个）
+      const service = plugin.services.find((definition) =>
+        definition.env.includes(credential.name),
+      );
+      const base = {
+        name: credential.name,
+        group: 'tools' as const,
+        title: credential.title,
+        owner: {
+          plugin: plugin.name,
+          ...(service ? { service: service.name } : {}),
+          role: 'credential' as const,
+        },
+        ...(credential.fileEnv ? { fileEnv: credential.fileEnv } : {}),
+      };
+      const multiline = credential.multiline
+        ? { multiline: true as const, maxChars: maxMultilineChars }
+        : {};
+      const kind: SettingDefinition = credential.secret
+        ? { name: credential.name, group: 'tools', kind: 'secret', ...multiline }
+        : { name: credential.name, group: 'tools', kind: 'text', ...multiline };
+      return { ...kind, ...base };
+    }),
+    ...plugin.settings.map((setting): PluginSettingDefinition => {
+      const base = {
+        name: setting.name,
+        group: 'tools' as const,
+        title: setting.title,
+        ...(setting.desc ? { desc: setting.desc } : {}),
+        owner: { plugin: plugin.name, role: 'setting' as const },
+      };
+      return setting.kind === 'int'
+        ? {
+            ...base,
+            kind: 'int',
+            default: setting.default,
+            min: setting.min,
+            max: setting.max,
+            ...(setting.unit ? { displayUnit: setting.unit } : {}),
+          }
+        : { ...base, kind: 'switch', default: setting.default };
+    }),
+    ...plugin.services.flatMap((service): PluginSettingDefinition[] => {
+      const names = limitNames(service.name);
+      const owner = { plugin: plugin.name, service: service.name };
+      return [
+        {
+          name: names.maxRequests,
+          group: 'tools',
+          kind: 'int',
+          default: service.limits.maxRequestsPerDay,
+          ...maxRequestsRange,
+          title: '每日请求上限',
+          displayUnit: '次',
+          owner: { ...owner, role: 'max-requests' },
+        },
+        {
+          name: names.minInterval,
+          group: 'tools',
+          kind: 'int',
+          unit: 'minutes',
+          default: minutesOf(service.limits.minIntervalSeconds),
+          ...minIntervalRange,
+          title: '监听最短间隔',
+          displayUnit: '分钟',
+          owner: { ...owner, role: 'min-interval' },
+        },
+      ];
+    }),
+  ]);
+}
+
+/** 能由文件给出的凭据的 fileEnv：它们是启动项（只认环境变量），写进设置文件时报「是启动项」 */
+export function fileEnvNames(definitions: readonly PluginSettingDefinition[]): string[] {
+  return definitions.flatMap((definition) => (definition.fileEnv ? [definition.fileEnv] : []));
+}
+
+/**
+ * 服务的两项限制取当前设置里的值（ADR-0023）：每日请求上限照 <服务名>_MAX_REQUESTS_PER_DAY，
+ * 监听最短间隔照 <服务名>_MIN_INTERVAL_MINUTES 换成秒。设置里没有这一项（不该发生）时用声明里的
+ */
+export function serviceLimitsFrom(
+  settings: Pick<Settings, 'pluginValue'>,
+): (definition: ServiceDefinition) => ServiceLimits {
+  return (definition) => {
+    const names = limitNames(definition.name);
+    const maxRequests = settings.pluginValue(names.maxRequests);
+    const minInterval = settings.pluginValue(names.minInterval);
+    return {
+      maxRequestsPerDay:
+        typeof maxRequests === 'number' ? maxRequests : definition.limits.maxRequestsPerDay,
+      minIntervalSeconds:
+        typeof minInterval === 'number'
+          ? (minInterval * unitMs.minutes) / unitMs.seconds
+          : definition.limits.minIntervalSeconds,
+    };
+  };
+}

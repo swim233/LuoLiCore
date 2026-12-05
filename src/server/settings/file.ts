@@ -3,7 +3,10 @@ import { mkdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { dataPaths, type Env } from '../../shared/config.js';
 import { writeFileAtomic } from '../atomic-file.js';
-import { settingDefinitions, type SettingName } from './definitions.js';
+import { settingDefinitions } from './definitions.js';
+
+/** 原有的 28 项的名字（写设置文件时键的默认次序） */
+const coreOrder = settingDefinitions.map((definition) => definition.name);
 
 // 设置文件（ADR-0016）：洛璃服务自己的一个 JSON 对象，键是设置的名字（环境变量名），值是字符串，
 // 写法和 .env 里一样。启动时读一次，叠在环境变量上面；不盯着文件，手改以后重启才生效。
@@ -66,19 +69,21 @@ export function removeStaleTemps(path: string): void {
 }
 
 /**
- * 写设置文件：values 是完整的一份（没写的项就是不在文件里），键照表里的次序，两个空格缩进、结尾一个换行；
+ * 写设置文件：values 是完整的一份（没写的项就是不在文件里），键照 order 的次序（定义表的次序：原有的 28 项
+ * 在前，插件的项在后；不给时是原有的 28 项），order 里没有的键接在最后、不丢，两个空格缩进、结尾一个换行；
  * 空对象也照写（不删文件）。先写同目录下的临时文件（权限 0600）、再改名盖过去，原来的文件权限更宽时
  * 写完也是 0600；目录不存在时创建。改名以后对所在目录 fsync 一次（改名本身也落盘；做不到的平台不管）。
  * 写失败时抛错，临时文件不留下，原来的文件不动
  */
 export async function writeSettingsFile(
   path: string,
-  values: Readonly<Partial<Record<SettingName, string>>>,
+  values: Readonly<Partial<Record<string, string>>>,
+  order: readonly string[] = coreOrder,
 ): Promise<void> {
   const ordered: Record<string, string> = {};
-  for (const { name } of settingDefinitions) {
+  for (const name of [...order, ...Object.keys(values)]) {
     const value = values[name];
-    if (value !== undefined) ordered[name] = value;
+    if (value !== undefined && !Object.hasOwn(ordered, name)) ordered[name] = value;
   }
   const text = `${JSON.stringify(ordered, null, 2)}\n`;
 

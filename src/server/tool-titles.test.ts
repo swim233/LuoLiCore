@@ -12,6 +12,7 @@ import { testPrompts } from '../core/test-prompts.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose } from '../net/test-server.js';
 import { definePlugin } from '../plugin-api.js';
+import { plainCredentials } from './credentials.js';
 import { openFeedsDb } from './feeds-db.js';
 import { installPlugins, setupServiceTools } from './plugins.js';
 import { createServiceLayer } from './services/layer.js';
@@ -41,7 +42,12 @@ function assembleAll(): InstalledTool[] {
       }),
     ],
   });
-  const installed = installPlugins({ plugins: [...plugins, weather], env: {}, logger, report });
+  const installed = installPlugins({
+    plugins: [...plugins, weather],
+    credentials: plainCredentials({}),
+    logger,
+    report,
+  });
   if (!installed.ok) throw new Error(installed.error);
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester();
@@ -59,7 +65,7 @@ function assembleAll(): InstalledTool[] {
     memories: () => {
       throw new Error('不该取记忆的服务');
     },
-    env: {},
+    credentials: plainCredentials({}),
     logger,
     report,
   });

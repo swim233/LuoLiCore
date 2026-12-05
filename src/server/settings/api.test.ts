@@ -5,13 +5,15 @@ import { createRequester } from '../../net/index.js';
 import { closeAll, ok, onClose, onlyLoopback, serve } from '../../net/test-server.js';
 import { definePlugin } from '../../plugin-api.js';
 import { parseServerConfig } from '../config.js';
+import { settingsCredentials } from '../credentials.js';
 import { openFeedsDb } from '../feeds-db.js';
-import { installPlugins, setupServiceTools } from '../plugins.js';
+import { checkPlugins, installPlugins, setupServiceTools } from '../plugins.js';
 import { createServiceLayer } from '../services/layer.js';
 import { fakeService, recording } from '../services/test-services.js';
 import { testService } from '../test-kit.js';
-import type { SettingItem, SettingsResponse } from '../types.js';
+import type { SettingItem, SettingsPatchError, SettingsResponse } from '../types.js';
 import { settingDefinitions } from './definitions.js';
+import { serviceLimitsFrom } from './plugin-settings.js';
 import { describeServices, describeTools } from './view.js';
 
 afterEach(closeAll);
@@ -20,40 +22,67 @@ const apiKeyInEnv = 'sk-env-key-0123456789';
 const apiKeyInFile = 'sk-file-key-abcdef9876';
 const botToken = '123456:ABC-def_ghi-secret';
 const demoToken = 'demo-secret-token-123456';
-const otherHost = 'other-host-secret-abcdef';
+const otherHost = 'other-host-abcdef';
+/** OTHER_KEY 能由文件给出：这个路径不该出现在响应里 */
+const otherKeyFile = '/srv/secret/other-key.pem';
 
 const tool = (name: string, env?: string[]) =>
   defineTool({ name, description: name, input: z.object({}), env, execute: () => 'ok' });
 
 /**
- * 照 main.ts 装一套：两个插件（alpha 有两个工具、一个装得上的服务 demo；beta 有一个缺环境变量的服务 other），
- * 配置有环境变量也有设置文件，GET /api/settings 照服务里的接法
+ * 照 main.ts 装一套：两个插件（alpha 有两个凭据、两个设置项、两个工具、一个装得上的服务 demo；beta 有一个
+ * 缺凭据的服务 other，它的三个凭据一个能由文件给出、一个不是密钥），配置有环境变量也有设置文件，
+ * GET /api/settings 照服务里的接法
  */
 async function setup() {
   const server = await serve(ok('{"ok":true}', { 'content-type': 'application/json' }));
   const plugins = [
     definePlugin({
       name: 'alpha',
-      tools: [tool('dice'), tool('search', ['LUOLI_TEST_SEARCH_KEY'])],
+      credentials: [
+        { name: 'DEMO_TOKEN', title: '示例口令', secret: true },
+        { name: 'SEARCH_KEY', title: '搜索 key', secret: true },
+      ],
+      settings: [
+        {
+          name: 'ALPHA_COUNT',
+          title: '结果条数',
+          desc: '每次返回几条',
+          kind: 'int',
+          default: 5,
+          min: 1,
+          max: 10,
+          unit: '条',
+        },
+        { name: 'ALPHA_FALLBACK', title: '退路', kind: 'switch', default: true },
+      ],
+      tools: [tool('dice'), tool('search', ['SEARCH_KEY'])],
       services: [
         fakeService({
           baseUrl: server.origin,
           env: ['DEMO_TOKEN'],
           auth: { type: 'header', header: 'X-Token', env: 'DEMO_TOKEN' },
-          limits: {
-            minIntervalSeconds: 300,
-            maxRequestsPerDay: 100,
-            maxRequestsPerDayEnv: 'DEMO_MAX',
-          },
+          limits: { minIntervalSeconds: 300, maxRequestsPerDay: 100 },
         }),
       ],
     }),
     definePlugin({
       name: 'beta',
+      credentials: [
+        {
+          name: 'OTHER_KEY',
+          title: '私钥',
+          secret: true,
+          multiline: true,
+          fileEnv: 'OTHER_KEY_FILE',
+        },
+        { name: 'OTHER_HOST', title: '主机名' },
+        { name: 'OTHER_ID', title: '账号 ID' },
+      ],
       services: [
         fakeService({
           name: 'other',
-          env: ['OTHER_KEY', 'OTHER_HOST'],
+          env: ['OTHER_KEY', 'OTHER_HOST', 'OTHER_ID'],
           baseUrl: (values) => `https://${values.OTHER_HOST}`,
         }),
       ],
@@ -68,11 +97,15 @@ async function setup() {
     LUOLI_TELEGRAM_CHATS: '-1001,-1002',
     LUOLI_DB: '/srv/luoli/luoli.db',
     DEMO_TOKEN: demoToken,
-    DEMO_MAX: '50',
+    DEMO_MAX_REQUESTS_PER_DAY: '50',
     OTHER_HOST: otherHost,
+    OTHER_KEY_FILE: otherKeyFile,
   };
+  const checked = checkPlugins(plugins);
+  if (!checked.ok) throw new Error(checked.error);
   const parsed = parseServerConfig(env, {
     systemUser: () => 'alice',
+    pluginSettings: checked.settings,
     file: {
       ok: true,
       content: {
@@ -80,13 +113,16 @@ async function setup() {
         LUOLI_API_KEY: apiKeyInFile,
         LUOLI_MAX_STEPS: '80',
         LUOLI_TELEGRAM_CHATS: '-1003',
+        ALPHA_COUNT: '7',
       },
     },
   });
   if (!parsed.ok) throw new Error(parsed.error);
 
   const { logger, report } = recording();
-  const pluginSetup = installPlugins({ plugins, env, logger, report });
+  const credentials = settingsCredentials({ settings: parsed.settings, env });
+  const limits = serviceLimitsFrom(parsed.settings);
+  const pluginSetup = installPlugins({ plugins, credentials, limits, logger, report });
   if (!pluginSetup.ok) throw new Error(pluginSetup.error);
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester({ isBlocked: onlyLoopback });
@@ -104,7 +140,7 @@ async function setup() {
     memories: () => {
       throw new Error('装配时不该取记忆的服务');
     },
-    env,
+    credentials,
     logger,
     report,
   });
@@ -115,7 +151,8 @@ async function setup() {
     plugins,
     installed: layer.services,
     skipped: pluginSetup.skippedServices,
-    env,
+    credentials,
+    limits,
   });
   const service = await testService({
     settings: {
@@ -132,20 +169,44 @@ async function setup() {
     const text = await response.text();
     return { text, body: JSON.parse(text) as SettingsResponse };
   };
-  return { service, layer, get };
+  const send = async (path: string, method: string, values: unknown) => {
+    const response = await service.request(path, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ values }),
+    });
+    return { status: response.status, body: (await response.json()) as SettingsPatchError };
+  };
+  return { service, layer, get, send };
 }
 
 const itemOf = (body: SettingsResponse, name: string): SettingItem =>
   body.items.find((item) => item.name === name)!;
 
+/** 插件的项的名字，照表里的次序 */
+const pluginItemNames = [
+  'DEMO_TOKEN',
+  'SEARCH_KEY',
+  'ALPHA_COUNT',
+  'ALPHA_FALLBACK',
+  'DEMO_MAX_REQUESTS_PER_DAY',
+  'DEMO_MIN_INTERVAL_MINUTES',
+  'OTHER_KEY',
+  'OTHER_HOST',
+  'OTHER_ID',
+  'OTHER_MAX_REQUESTS_PER_DAY',
+  'OTHER_MIN_INTERVAL_MINUTES',
+];
+
 describe('GET /api/settings', () => {
-  it('28 项照表里的次序；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
+  it('28 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
     const { get } = await setup();
     const { body } = await get();
 
-    expect(body.items.map((item) => item.name)).toEqual(
-      settingDefinitions.map((definition) => definition.name),
-    );
+    expect(body.items.map((item) => item.name)).toEqual([
+      ...settingDefinitions.map((definition) => definition.name),
+      ...pluginItemNames,
+    ]);
     expect(itemOf(body, 'LUOLI_NAME')).toEqual({
       name: 'LUOLI_NAME',
       group: 'general',
@@ -246,6 +307,116 @@ describe('GET /api/settings', () => {
     });
   });
 
+  it('插件的项：分组 tools，带名称、属于谁；设置项带说明、单位，两项限制带单位（次、分钟）；密钥只给有没有设置，不是密钥的凭据给值；能由文件给出的凭据带 file', async () => {
+    const { get } = await setup();
+    const { body } = await get();
+
+    expect(itemOf(body, 'DEMO_TOKEN')).toEqual({
+      name: 'DEMO_TOKEN',
+      group: 'tools',
+      kind: 'secret',
+      source: 'env',
+      required: false,
+      set: true,
+      title: '示例口令',
+      owner: { plugin: 'alpha', service: 'demo', role: 'credential' },
+    });
+    // 只给工具用的凭据不带服务
+    expect(itemOf(body, 'SEARCH_KEY')).toMatchObject({
+      kind: 'secret',
+      source: 'default',
+      set: false,
+      owner: { plugin: 'alpha', role: 'credential' },
+    });
+    expect(itemOf(body, 'SEARCH_KEY').owner).not.toHaveProperty('service');
+    expect(itemOf(body, 'ALPHA_COUNT')).toEqual({
+      name: 'ALPHA_COUNT',
+      group: 'tools',
+      kind: 'int',
+      source: 'file',
+      required: false,
+      value: 7,
+      default: 5,
+      min: 1,
+      max: 10,
+      fallback: { source: 'default', value: 5 },
+      title: '结果条数',
+      desc: '每次返回几条',
+      unit: '条',
+      owner: { plugin: 'alpha', role: 'setting' },
+    });
+    expect(itemOf(body, 'ALPHA_FALLBACK')).toEqual({
+      name: 'ALPHA_FALLBACK',
+      group: 'tools',
+      kind: 'switch',
+      source: 'default',
+      required: false,
+      value: true,
+      default: true,
+      title: '退路',
+      owner: { plugin: 'alpha', role: 'setting' },
+    });
+    expect(itemOf(body, 'DEMO_MAX_REQUESTS_PER_DAY')).toEqual({
+      name: 'DEMO_MAX_REQUESTS_PER_DAY',
+      group: 'tools',
+      kind: 'int',
+      source: 'env',
+      required: false,
+      value: 50,
+      default: 100,
+      min: 1,
+      max: 1_000_000,
+      title: '每日请求上限',
+      unit: '次',
+      owner: { plugin: 'alpha', service: 'demo', role: 'max-requests' },
+    });
+    expect(itemOf(body, 'DEMO_MIN_INTERVAL_MINUTES')).toEqual({
+      name: 'DEMO_MIN_INTERVAL_MINUTES',
+      group: 'tools',
+      kind: 'int',
+      source: 'default',
+      required: false,
+      value: 5,
+      default: 5,
+      min: 1,
+      max: 10_080,
+      title: '监听最短间隔',
+      unit: '分钟',
+      owner: { plugin: 'alpha', service: 'demo', role: 'min-interval' },
+    });
+    expect(itemOf(body, 'OTHER_KEY')).toEqual({
+      name: 'OTHER_KEY',
+      group: 'tools',
+      kind: 'secret',
+      source: 'default',
+      required: false,
+      set: false,
+      title: '私钥',
+      owner: { plugin: 'beta', service: 'other', role: 'credential' },
+      multiline: true,
+      file: { env: 'OTHER_KEY_FILE', set: true },
+    });
+    expect(itemOf(body, 'OTHER_HOST')).toEqual({
+      name: 'OTHER_HOST',
+      group: 'tools',
+      kind: 'text',
+      source: 'env',
+      required: false,
+      value: otherHost,
+      title: '主机名',
+      owner: { plugin: 'beta', service: 'other', role: 'credential' },
+    });
+    expect(itemOf(body, 'OTHER_ID')).toEqual({
+      name: 'OTHER_ID',
+      group: 'tools',
+      kind: 'text',
+      source: 'default',
+      required: false,
+      title: '账号 ID',
+      owner: { plugin: 'beta', service: 'other', role: 'credential' },
+    });
+  });
+
   it('启动项：路径是绝对路径，Bot token 只给有没有设置', async () => {
     const { get } = await setup();
     const { body } = await get();
@@ -270,7 +441,7 @@ describe('GET /api/settings', () => {
 
     expect(body.tools).toEqual([
       { name: 'dice', plugin: 'alpha', installed: true },
-      { name: 'search', plugin: 'alpha', installed: false, missing: ['LUOLI_TEST_SEARCH_KEY'] },
+      { name: 'search', plugin: 'alpha', installed: false, missing: ['SEARCH_KEY'] },
       ...[
         'read_docs',
         'call_service',
@@ -287,7 +458,7 @@ describe('GET /api/settings', () => {
     ]);
   });
 
-  it('服务：装上的有每天的上限和今天的请求数（经服务层调过一次以后加一），没装上的带缺的变量名', async () => {
+  it('服务：装上的有每天的上限（设置的值）和今天的请求数（经服务层调过一次以后加一），没装上的带缺的凭据名；凭据设没设照合并以后的算，能由文件给出的、那个环境变量设了算设了', async () => {
     const { get, layer } = await setup();
     const before = (await get()).body;
 
@@ -310,12 +481,13 @@ describe('GET /api/settings', () => {
         summary: '测试用的假服务',
         plugin: 'beta',
         installed: false,
-        missing: ['OTHER_KEY'],
+        missing: ['OTHER_ID'],
         endpoints: 2,
         minIntervalSeconds: 60,
         env: [
-          { name: 'OTHER_KEY', set: false },
+          { name: 'OTHER_KEY', set: true },
           { name: 'OTHER_HOST', set: true },
+          { name: 'OTHER_ID', set: false },
         ],
       },
     ]);
@@ -325,13 +497,14 @@ describe('GET /api/settings', () => {
     expect(after.services[0]!.requestsToday).toBe(1);
   });
 
-  it('响应的全文里没有 API key、Bot token、服务凭据的值', async () => {
+  it('响应的全文里没有 API key、Bot token、标了密钥的凭据的值，也没有凭据文件的路径', async () => {
     const { get } = await setup();
     const { text } = await get();
 
-    for (const secret of [apiKeyInEnv, apiKeyInFile, botToken, 'ABC-def', demoToken, otherHost]) {
+    for (const secret of [apiKeyInEnv, apiKeyInFile, botToken, 'ABC-def', demoToken]) {
       expect(text).not.toContain(secret);
     }
+    expect(text).not.toContain(otherKeyFile);
   });
 
   it('访问控制照旧：Host 不对时 403', async () => {
@@ -340,5 +513,37 @@ describe('GET /api/settings', () => {
       headers: { host: 'evil.example:7310' },
     });
     expect(response.status).toBe(403);
+  });
+});
+
+describe('插件的项暂不可在运行中修改', () => {
+  it('PATCH 送了插件的项：整个请求不存，那一项是 not-live，别的项一起不存', async () => {
+    const { send, get } = await setup();
+
+    const { status, body } = await send('/api/settings', 'PATCH', {
+      LUOLI_MAX_STEPS: 90,
+      ALPHA_COUNT: 3,
+      OTHER_HOST: null,
+    });
+
+    expect(status).toBe(400);
+    expect(body.problems).toEqual([
+      { name: 'ALPHA_COUNT', code: 'not-live', text: '暂不可在运行中修改' },
+      { name: 'OTHER_HOST', code: 'not-live', text: '暂不可在运行中修改' },
+    ]);
+    const after = (await get()).body;
+    expect(itemOf(after, 'LUOLI_MAX_STEPS')).toMatchObject({ value: 80 });
+    expect(itemOf(after, 'ALPHA_COUNT')).toMatchObject({ value: 7 });
+  });
+
+  it('测试连接送了插件的项：not-live，不测', async () => {
+    const { send } = await setup();
+
+    const { status, body } = await send('/api/settings/test', 'POST', { DEMO_TOKEN: 'x' });
+
+    expect(status).toBe(400);
+    expect(body.problems).toEqual([
+      { name: 'DEMO_TOKEN', code: 'not-live', text: '暂不可在运行中修改' },
+    ]);
   });
 });

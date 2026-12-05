@@ -9,7 +9,9 @@ import { qweatherAuth } from './jwt.js';
 // 和风天气（ADR-0014）：第一个服务。查天气和天气预警，都按经纬度查；地名先用城市查询换成经纬度。
 // 接口有城市查询、实时天气、分钟级降水（只覆盖中国；旧式路径，经纬度合成一个查询参数 location，
 // 经度在前，和别的接口相反）、逐小时预报、逐天预报、天气预警（ADR-0015 加了分钟级降水）。
-// 认证是 JWT（Ed25519 密钥对，私钥文件留在本机），各接口相同；文档在 docs/，是发给模型的原文
+// 认证是 JWT（Ed25519 密钥对，私钥留在本机），各接口相同；文档在 docs/，是发给模型的原文。
+// 凭据五项（ADR-0023）：私钥可以直接给内容（QWEATHER_PRIVATE_KEY，存进设置文件），也可以在 .env 里写私钥
+// 文件的路径（QWEATHER_PRIVATE_KEY_FILE），两个都设了时用内容；读文件由核心服务做，这里拿到的就是内容
 
 /** 主机名：带了 https:// 也认，结尾的 / 去掉 */
 function baseUrl(env: ServiceEnv): string {
@@ -35,7 +37,7 @@ export const qweatherService = defineService({
     'QWEATHER_DEVELOPER_ID',
     'QWEATHER_PROJECT_ID',
     'QWEATHER_KEY_ID',
-    'QWEATHER_PRIVATE_KEY_FILE',
+    'QWEATHER_PRIVATE_KEY',
   ],
   baseUrl,
   auth: { type: 'custom', setup: qweatherAuth },
@@ -77,13 +79,26 @@ export const qweatherService = defineService({
       query: ['localTime', 'lang'],
     },
   ],
-  limits: {
-    minIntervalSeconds: 300,
-    maxRequestsPerDay: 1500,
-    maxRequestsPerDayEnv: 'QWEATHER_MAX_REQUESTS_PER_DAY',
-  },
+  // 两项都能在设置里改：QWEATHER_MAX_REQUESTS_PER_DAY、QWEATHER_MIN_INTERVAL_MINUTES
+  limits: { minIntervalSeconds: 300, maxRequestsPerDay: 1500 },
   docs: new URL('./docs/', import.meta.url),
 });
 
 /** 和风天气插件：只有这一个服务，没有自己的工具 */
-export const qweatherPlugin = definePlugin({ name: 'qweather', services: [qweatherService] });
+export const qweatherPlugin = definePlugin({
+  name: 'qweather',
+  credentials: [
+    { name: 'QWEATHER_API_HOST', title: '主机名' },
+    { name: 'QWEATHER_DEVELOPER_ID', title: '开发者 ID' },
+    { name: 'QWEATHER_PROJECT_ID', title: '项目 ID' },
+    { name: 'QWEATHER_KEY_ID', title: '凭据 ID' },
+    {
+      name: 'QWEATHER_PRIVATE_KEY',
+      title: '私钥',
+      secret: true,
+      multiline: true,
+      fileEnv: 'QWEATHER_PRIVATE_KEY_FILE',
+    },
+  ],
+  services: [qweatherService],
+});

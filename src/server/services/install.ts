@@ -3,31 +3,47 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Logger } from '../../core/index.js';
 import { ServiceConfigError, type ServiceDefinition, type ServiceEnv } from '../../plugin-api.js';
-import type { Env } from '../../shared/config.js';
+import { CredentialError, type CredentialSource } from '../credentials.js';
+import { maxRequestsRange, minIntervalRange } from '../settings/plugin-settings.js';
 import { createServiceRedactor } from './redact.js';
 
-// 服务（ADR-0014）：启动时检查插件声明的服务，按环境变量装上。检查声明不看环境变量，有误时把问题列全；
-// 缺环境变量的服务不装、提示一行；装上的服务再检查配置（地址、认证、每天的上限），有误时报错退出
+// 服务（ADR-0014）：启动时检查插件声明的服务，按凭据装上。检查声明不看凭据，有误时把问题列全；
+// 缺凭据的服务不装、提示一行；装上的服务再检查配置（地址、认证），有误时报错退出。
+// 凭据取合并以后的设置（ADR-0023，见 credentials.ts）；每天的上限、监听的最短间隔取服务的两项设置
 
-/** 装上的一个服务：声明，加上它的环境变量的值、算好的地址、认证、每天的上限、文档目录 */
+/** 一个服务的护栏：每天最多发多少次请求、监听最短多久执行一次（秒） */
+export type ServiceLimits = {
+  readonly maxRequestsPerDay: number;
+  readonly minIntervalSeconds: number;
+};
+
+/** 声明里写的护栏（没有设置时，如测试里直接装服务） */
+export const declaredLimits = ({ limits }: ServiceDefinition): ServiceLimits => ({
+  maxRequestsPerDay: limits.maxRequestsPerDay,
+  minIntervalSeconds: limits.minIntervalSeconds,
+});
+
+/** 装上的一个服务：声明，加上它的凭据的值、算好的地址、认证、护栏、文档目录 */
 export type InstalledService = {
   readonly definition: ServiceDefinition;
-  /** 声明里 env 列出的环境变量的值 */
+  /** 声明里 env 列出的凭据的值（由文件给出的是文件的内容） */
   readonly env: ServiceEnv;
   /** 地址，结尾没有 /；接口的路径接在后面 */
   readonly baseUrl: string;
   /** 每次请求前调用，返回要贴的请求头；没有认证时为 undefined */
   readonly sign?: (request: { now: Date }) => Readonly<Record<string, string>>;
   readonly maxRequestsPerDay: number;
+  /** 监听最短多久执行一次（秒） */
+  readonly minIntervalSeconds: number;
   readonly docsDir: string;
   /**
-   * 交给调用方之前要抹掉的：环境变量的值、由环境变量算出来的地址的主机名
+   * 交给调用方之前要抹掉的：凭据的值、由凭据算出来的地址的主机名
    * （太短的由抹的那一步去掉，见 createServiceRedactor）
    */
   readonly secrets: readonly string[];
 };
 
-/** 缺环境变量没装上的一个服务：服务名与缺的变量名 */
+/** 缺凭据没装上的一个服务：服务名与缺的凭据名 */
 export type SkippedService = { readonly name: string; readonly missing: readonly string[] };
 
 /** 声明有误（名字不合规、重名、接口 id 重复、路径写法不对、缺文档……）。信息里列出每个服务与它的问题 */
@@ -71,7 +87,7 @@ export function pathParams(path: string): string[] | undefined {
 const positiveInteger = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
-/** 检查全部服务的声明（不看环境变量），有误时抛 ServiceDefinitionError，一次把问题列全 */
+/** 检查全部服务的声明（不看凭据），有误时抛 ServiceDefinitionError，一次把问题列全 */
 export function checkServices(definitions: readonly ServiceDefinition[]): void {
   // 按名字归并问题，按第一次出现的顺序列出
   const problems = new Map<string, string[]>();
@@ -92,9 +108,9 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
     if (typeof summary !== 'string' || !summary.trim()) problem('没有简介');
 
     for (const variable of env) {
-      if (!envRule.test(variable)) problem(`环境变量名 ${variable} 不合规`);
+      if (!envRule.test(variable)) problem(`凭据名 ${variable} 不合规`);
     }
-    if (new Set(env).size !== env.length) problem('环境变量重复');
+    if (new Set(env).size !== env.length) problem('凭据重复');
 
     if (typeof baseUrl === 'string') {
       const reason = urlProblem(baseUrl);
@@ -105,7 +121,7 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
 
     if (auth?.type === 'header') {
       if (!headerRule.test(auth.header)) problem(`认证的请求头名 ${auth.header} 不合规`);
-      if (!env.includes(auth.env)) problem(`认证用的环境变量 ${auth.env} 不在 env 里`);
+      if (!env.includes(auth.env)) problem(`认证用的凭据 ${auth.env} 不在 env 里`);
       if (auth.prefix !== undefined && typeof auth.prefix !== 'string') {
         problem('认证的前缀只能是字符串');
       }
@@ -138,10 +154,16 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
       if (new Set(query).size !== query.length) problem(`接口 ${id} 的查询参数重复`);
     }
 
-    if (!positiveInteger(limits.minIntervalSeconds)) problem('最短间隔要是正整数（秒）');
-    if (!positiveInteger(limits.maxRequestsPerDay)) problem('每天的上限要是正整数');
-    if (limits.maxRequestsPerDayEnv !== undefined && !envRule.test(limits.maxRequestsPerDayEnv)) {
-      problem(`每天上限的环境变量名 ${limits.maxRequestsPerDayEnv} 不合规`);
+    // 两项都是设置的默认值（ADR-0023）：最短间隔换成分钟、向上取整以后，和每天的上限一样要在设置的范围里
+    if (!positiveInteger(limits.minIntervalSeconds)) {
+      problem('最短间隔要是正整数（秒）');
+    } else if (Math.ceil(limits.minIntervalSeconds / 60) > minIntervalRange.max) {
+      problem(`最短间隔不可超过 ${minIntervalRange.max} 分钟`);
+    }
+    if (!positiveInteger(limits.maxRequestsPerDay)) {
+      problem('每天的上限要是正整数');
+    } else if (limits.maxRequestsPerDay > maxRequestsRange.max) {
+      problem(`每天的上限不可超过 ${maxRequestsRange.max}`);
     }
 
     const dir = docsDir(docs);
@@ -164,15 +186,24 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
 }
 
 /**
- * 装上服务：先检查声明（有误时返回错误信息，服务打到 stderr 后退出）；缺环境变量的不装，各提示一行、
- * 记一条 warn services.skipped（只有服务名与缺的变量名）；装上的再检查配置（地址、认证、每天的上限），
- * 有误时返回错误信息（说清哪个服务的哪一项，不带变量的值）；最后记一条 info services.installed。
- * 返回装上的服务，和缺环境变量没装上的（服务名与缺的变量名，按声明的先后）
+ * 装上服务：先检查声明（有误时返回错误信息，服务打到 stderr 后退出）；缺凭据的不装，各提示一行、
+ * 记一条 warn services.skipped（只有服务名与缺的凭据名）；装上的再取凭据（由文件给出的读文件）、检查配置
+ * （地址、认证），有误时返回错误信息（说清哪个服务的哪一项，不带凭据的值、文件的路径）；最后记一条
+ * info services.installed。每天的上限、监听的最短间隔照 limits（核心服务给的是两项设置的值；不给时用声明里的）。
+ * 返回装上的服务，和缺凭据没装上的（服务名与缺的凭据名，按声明的先后）
  */
 export function installServices(
   definitions: readonly ServiceDefinition[],
-  env: Env,
-  { logger, report }: { logger: Logger; report: (line: string) => void },
+  credentials: CredentialSource,
+  {
+    logger,
+    report,
+    limits = declaredLimits,
+  }: {
+    logger: Logger;
+    report: (line: string) => void;
+    limits?: (definition: ServiceDefinition) => ServiceLimits;
+  },
 ):
   | { ok: true; services: InstalledService[]; skipped: SkippedService[] }
   | { ok: false; error: string } {
@@ -187,15 +218,29 @@ export function installServices(
   const skipped: SkippedService[] = [];
   const problems: string[] = [];
   for (const definition of definitions) {
-    const missing = definition.env.filter((name) => !env[name]);
+    const missing = definition.env.filter((name) => !credentials.has(name));
     if (missing.length > 0) {
-      report(`服务 ${definition.name} 未安装：缺少环境变量 ${missing.join('、')}`);
+      report(`服务 ${definition.name} 未安装：缺少凭据 ${missing.join('、')}`);
       logger.warn({ service: definition.name, missing }, 'services.skipped');
       skipped.push({ name: definition.name, missing });
       continue;
     }
-    const values = Object.fromEntries(definition.env.map((name) => [name, env[name]!]));
-    const configured = configure(definition, values, env);
+    // 取凭据：由文件给出的这时才读，读不了算配置有误
+    const values: Record<string, string> = {};
+    const unreadable: string[] = [];
+    for (const name of definition.env) {
+      try {
+        values[name] = credentials.read(name)!;
+      } catch (error) {
+        if (!(error instanceof CredentialError)) throw error;
+        unreadable.push(`服务 ${definition.name} 的配置有误：${error.message}`);
+      }
+    }
+    if (unreadable.length > 0) {
+      problems.push(...unreadable);
+      continue;
+    }
+    const configured = configure(definition, values, limits(definition));
     if (configured.ok) {
       services.push(configured.service);
     } else {
@@ -216,7 +261,7 @@ export function installServices(
 function configure(
   definition: ServiceDefinition,
   values: ServiceEnv,
-  env: Env,
+  limits: ServiceLimits,
 ): { ok: true; service: InstalledService } | { ok: false; problems: string[] } {
   const problems: string[] = [];
   const failed = (error: unknown, fallback: string) =>
@@ -246,20 +291,8 @@ function configure(
     }
   }
 
-  const { maxRequestsPerDay: fallback, maxRequestsPerDayEnv: limitEnv } = definition.limits;
-  let maxRequestsPerDay = fallback;
-  const rawLimit = limitEnv ? env[limitEnv] : undefined;
-  if (limitEnv && rawLimit) {
-    const limit = Number(rawLimit);
-    if (/^\d+$/.test(rawLimit) && Number.isSafeInteger(limit) && limit > 0) {
-      maxRequestsPerDay = limit;
-    } else {
-      problems.push(`${limitEnv} 要是正整数`);
-    }
-  }
-
   if (problems.length > 0 || baseUrl === undefined) return { ok: false, problems };
-  // 由环境变量算出来的地址（如和风天气每个账号的主机名）也算凭据的一部分
+  // 由凭据算出来的地址（如和风天气每个账号的主机名）也算凭据的一部分
   const { hostname, host } = new URL(baseUrl);
   const hosts = typeof definition.baseUrl === 'function' ? [host, hostname] : [];
   return {
@@ -269,7 +302,8 @@ function configure(
       env: values,
       baseUrl,
       sign,
-      maxRequestsPerDay,
+      maxRequestsPerDay: limits.maxRequestsPerDay,
+      minIntervalSeconds: limits.minIntervalSeconds,
       docsDir: docsDir(definition.docs)!,
       secrets: [...Object.values(values), ...hosts],
     },

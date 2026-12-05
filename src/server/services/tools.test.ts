@@ -12,6 +12,7 @@ import {
 } from '../../net/test-server.js';
 import type { ServiceDefinition } from '../../plugin-api.js';
 import { openFeedsDb } from '../feeds-db.js';
+import { plainCredentials } from '../credentials.js';
 import { installServices } from './install.js';
 import { createServiceLayer } from './layer.js';
 import { fakeService } from './test-services.js';
@@ -21,7 +22,10 @@ afterEach(closeAll);
 
 /** 装上这些服务，造两个工具；返回按名字取工具、像核心那样调用工具的函数 */
 function toolsFor(definitions: ServiceDefinition[], env: Record<string, string> = {}) {
-  const installed = installServices(definitions, env, { logger: silentLogger, report: () => {} });
+  const installed = installServices(definitions, plainCredentials(env), {
+    logger: silentLogger,
+    report: () => {},
+  });
   if (!installed.ok) throw new Error(installed.error);
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester({ isBlocked: onlyLoopback });

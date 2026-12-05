@@ -152,7 +152,8 @@ function callServiceTool(layer: ServiceLayer): ToolDefinition {
 }
 
 /**
- * 总说明的结尾（有监听时）：监听这个服务最短多久查一次、每天最多多少次请求。数字取自服务的声明
+ * 总说明的结尾（有监听时）：监听这个服务最短多久查一次、每天最多多少次请求。数字取自服务的两项设置
+ * （ADR-0023；没有设置时是声明里的）
  */
 function limitsLine({ name, minIntervalSeconds, maxRequestsPerDay }: ServiceInfo): string {
   const minutes = Math.max(1, Math.ceil(minIntervalSeconds / 60));

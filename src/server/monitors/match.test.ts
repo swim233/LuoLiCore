@@ -13,6 +13,7 @@ import {
 import { createRequester } from '../../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve, type Handler } from '../../net/test-server.js';
 import { openFeedsDb } from '../feeds-db.js';
+import { plainCredentials } from '../credentials.js';
 import { installServices } from '../services/install.js';
 import { createServiceLayer } from '../services/layer.js';
 import { fakeService } from '../services/test-services.js';
@@ -204,7 +205,7 @@ async function externals() {
   const server = await serve(feedHandler(feed));
   const installed = installServices(
     [fakeService({ baseUrl: server.origin })],
-    {},
+    plainCredentials({}),
     { logger: silentLogger, report: () => {} },
   );
   if (!installed.ok) throw new Error(installed.error);

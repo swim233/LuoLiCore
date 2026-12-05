@@ -249,7 +249,7 @@ export type SettingsApi = {
   /** 白名单里 id 的名称（PATCH 的返回带上；见 view.ts 的 telegramNames） */
   names: () => Promise<TelegramNames | undefined>;
   /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推。测试连接只看不存 */
-  current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf'>;
+  current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>;
   /** 测试连接：拿这三样发一次最小的请求 */
   test: ConnectionTest;
   /** 核心服务正在退出：PATCH、测试连接回 503 */

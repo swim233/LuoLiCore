@@ -37,8 +37,8 @@ describe('启动时装配工具清单', () => {
       { name: 'mail', missing: ['LUOLI_TEST_MAIL'] },
     ]);
     expect(lines).toEqual([
-      '工具 search 未安装：缺少环境变量 LUOLI_TEST_URL',
-      '工具 mail 未安装：缺少环境变量 LUOLI_TEST_MAIL',
+      '工具 search 未安装：缺少凭据 LUOLI_TEST_URL',
+      '工具 mail 未安装：缺少凭据 LUOLI_TEST_MAIL',
     ]);
     expect(entries).toEqual([
       {

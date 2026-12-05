@@ -1,11 +1,14 @@
 import { conversationDefaults, segmentDefaults } from '../../core/index.js';
-import type { SettingGroup } from '../types.js';
+import type { SettingGroup, SettingOwner } from '../types.js';
 
 // 设置的定义（ADR-0016）：每项设置的名字（就是环境变量名）、分组、类型、默认值、范围只写在这一张表里。
 // 启动时解析环境变量和设置文件、以后保存时校验面板送来的值、接口里列出各项，都用它。
 // 值的写法都是字符串（和 .env 里一样）：先去掉首尾空白，空的算「未设置」，用默认值。
 // 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值）；
-// int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号隔开的词（转小写）
+// int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号隔开的词（转小写）。
+// 插件的项（ADR-0023）接在原有的 28 项后面：由插件清单在启动时推出来（见 plugin-settings.ts），和原有的项
+// 一起组成定义表（SettingCatalog）。原有 28 项的名字和值有静态的类型（SettingName、SettingValues）；
+// 插件的项按名字取，值的类型是运行时的
 
 type Common = {
   readonly name: string;
@@ -22,8 +25,11 @@ export type SettingDefinition =
       readonly default?: string;
       /** 默认值是系统用户名（运行时才知道） */
       readonly systemUserDefault?: true;
+      /** 值可以有换行（\r\n、\r 规整成 \n）；别的控制字符照旧不许 */
+      readonly multiline?: true;
     })
-  | (Common & { readonly kind: 'url' | 'secret' })
+  | (Common & { readonly kind: 'url' })
+  | (Common & { readonly kind: 'secret'; readonly multiline?: true })
   | (Common & {
       readonly kind: 'int';
       readonly default: number;
@@ -38,6 +44,9 @@ export type SettingDefinition =
 
 /** 一个值最多多少个字符（表里另写了的除外） */
 export const maxValueChars = 4000;
+
+/** 多行的值（插件的多行凭据）最多多少个字符 */
+export const maxMultilineChars = 16_000;
 
 /** 超时的上限（秒）：setTimeout 超过 2^31-1 毫秒会被当成 1 毫秒，立刻超时 */
 const maxTimeoutSeconds = Math.floor((2 ** 31 - 1) / 1000);
@@ -226,6 +235,7 @@ const byName = new Map<string, SettingDefinition>(
   settingDefinitions.map((definition) => [definition.name, definition]),
 );
 
+/** 是原有 28 项之一（插件的项不算） */
 export function isSettingName(name: string): name is SettingName {
   return byName.has(name);
 }
@@ -235,14 +245,71 @@ export function definitionOf(name: SettingName): SettingDefinition {
 }
 
 /**
+ * 插件的一项的定义（ADR-0023）：定义表里的一项（分组是 tools，都不是必填），加上给人看的名称、说明，
+ * 属于哪个插件、哪个服务。由插件清单推出来（见 plugin-settings.ts）
+ */
+export type PluginSettingDefinition = SettingDefinition & {
+  readonly group: 'tools';
+  /** 给人看的名称（插件声明的；服务的两项限制由服务端给） */
+  readonly title: string;
+  /** 插件的设置项的一句说明 */
+  readonly desc?: string;
+  /**
+   * 显示用的单位：插件的设置项声明了时有；服务的两项限制是「次」「分钟」。和 int 的 unit（换算成毫秒用的）
+   * 不是一回事
+   */
+  readonly displayUnit?: string;
+  readonly owner: SettingOwner;
+  /** 能由文件给出的凭据：自己没有值时读这个环境变量指的文件（这个环境变量是启动项） */
+  readonly fileEnv?: string;
+};
+
+/**
+ * 定义表（ADR-0023）：原有的 28 项在前，插件的项在后（照插件清单的先后）。启动时由插件清单建一次；
+ * 解析、校验、写设置文件、接口里列出各项都照它
+ */
+export type SettingCatalog = {
+  /** 全部的项，照表里的次序 */
+  readonly definitions: readonly SettingDefinition[];
+  /** 插件的项，照表里的次序 */
+  readonly plugin: readonly PluginSettingDefinition[];
+  /** 一项的定义；不在表里时 undefined */
+  get(name: string): SettingDefinition | undefined;
+  /** 插件的一项的定义；不是插件的项时 undefined */
+  pluginOf(name: string): PluginSettingDefinition | undefined;
+};
+
+/**
+ * 建定义表：原有的 28 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
+ * 走到这里不该重名）
+ */
+export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): SettingCatalog {
+  const definitions: readonly SettingDefinition[] = [...settingDefinitions, ...plugin];
+  const all = new Map(definitions.map((definition) => [definition.name, definition]));
+  if (all.size !== definitions.length) throw new Error('设置的名字重复');
+  const plugins = new Map(plugin.map((definition) => [definition.name, definition]));
+  return {
+    definitions,
+    plugin: [...plugin],
+    get: (name) => all.get(name),
+    pluginOf: (name) => plugins.get(name),
+  };
+}
+
+/** 只有原有 28 项的定义表（没有插件时） */
+export const coreCatalog: SettingCatalog = createCatalog();
+
+/**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
  * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、type、comma
- * 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时
+ * 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时；not-live（插件的项，
+ * 这一步还不能在运行中改）出在修改和测试连接时
  */
 export type SettingProblem =
   | { code: 'unknown' }
   | { code: 'startup' }
   | { code: 'not-testable' }
+  | { code: 'not-live' }
   | { code: 'type' }
   | { code: 'comma' }
   | { code: 'max-wait-order' }
@@ -267,6 +334,8 @@ export function problemText(problem: SettingProblem): string {
       return '是启动项，不可在运行中修改';
     case 'not-testable':
       return '测试连接仅可指定接口地址、API key、模型';
+    case 'not-live':
+      return '暂不可在运行中修改';
     case 'type':
       return '值的类型有误';
     case 'comma':
@@ -305,11 +374,10 @@ export function problemText(problem: SettingProblem): string {
  * 类型不对时给出原因（type、comma）
  */
 export function rawFromValue(
-  name: SettingName,
+  definition: SettingDefinition,
   value: unknown,
 ): { ok: true; raw: string } | { ok: false; problem: SettingProblem } {
   const type = { ok: false, problem: { code: 'type' } } as const;
-  const definition = definitionOf(name);
   switch (definition.kind) {
     case 'int':
       // BigInt 写出十进制（很大的数不写成 1e+21），之后照范围报错
@@ -339,21 +407,33 @@ export function normalizeRaw(raw: string | undefined): string | undefined {
 }
 
 /**
- * 规范的写法（写进设置文件、比较有没有变化时用）：先规整（见 normalizeRaw）；两种列表再换成解析以后的
- * 样子（id 去掉前导零等、去重；唤醒词去掉首尾空白、转小写、去掉空的），用逗号连起来。
+ * 规范的写法（写进设置文件、比较有没有变化时用）：先规整（见 normalizeRaw）；多行的再把 \r\n、\r 换成 \n；
+ * 两种列表再换成解析以后的样子（id 去掉前导零等、去重；唤醒词去掉首尾空白、转小写、去掉空的），用逗号连起来。
  * 未设置（空的，含规范以后一项都没有的列表）是 undefined；不合规的照规整过的原样
  */
-export function canonicalRaw(name: SettingName, raw: string | undefined): string | undefined {
+export function canonicalRaw(
+  definition: SettingDefinition,
+  raw: string | undefined,
+): string | undefined {
   const normalized = normalizeRaw(raw);
   if (normalized === undefined) return undefined;
-  const { kind } = definitionOf(name);
+  if (isMultiline(definition)) return normalizeNewlines(normalized);
+  const { kind } = definition;
   if (kind !== 'ids' && kind !== 'words') return normalized;
-  const parsed = parseSetting(name, normalized);
+  const parsed = parseValue(definition, normalized);
   return parsed.ok ? normalizeRaw((parsed.value as readonly string[]).join(',')) : normalized;
 }
 
 // 控制字符（含换行、制表符）和 Unicode 的行、段分隔符
 const controlChars = /[\p{Cc}\u2028\u2029]/u;
+
+/** 值可以有换行（插件的多行凭据） */
+export function isMultiline(definition: SettingDefinition): boolean {
+  return (definition.kind === 'text' || definition.kind === 'secret') && !!definition.multiline;
+}
+
+/** \r\n、\r 换成 \n */
+const normalizeNewlines = (text: string) => text.replace(/\r\n?/g, '\n');
 
 export type ParseResult<V> = { ok: true; value: V } | { ok: false; problem: SettingProblem };
 
@@ -368,15 +448,24 @@ export function parseSetting<N extends SettingName>(
   return parseValue(definitionOf(name), raw) as ParseResult<SettingValues[N]>;
 }
 
-function parseValue(definition: SettingDefinition, raw: string): ParseResult<unknown> {
-  if (controlChars.test(raw)) return { ok: false, problem: { code: 'control' } };
+/**
+ * 照一项的定义解析（插件的项也用它），规矩同 parseSetting。多行的先把 \r\n、\r 换成 \n，换行可以有，
+ * 解析好的值是换过的
+ */
+export function parseValue(definition: SettingDefinition, raw: string): ParseResult<unknown> {
+  const multiline = isMultiline(definition);
+  const text = multiline ? normalizeNewlines(raw) : raw;
+  // 多行的值里换行（\n）可以有，别的控制字符照旧不许
+  if (controlChars.test(multiline ? text.replaceAll('\n', '') : text)) {
+    return { ok: false, problem: { code: 'control' } };
+  }
   const maxChars = definition.maxChars ?? maxValueChars;
-  if ([...raw].length > maxChars)
+  if ([...text].length > maxChars)
     return { ok: false, problem: { code: 'too-long', max: maxChars } };
   switch (definition.kind) {
     case 'text':
     case 'secret':
-      return { ok: true, value: raw };
+      return { ok: true, value: text };
     case 'url': {
       if (!URL.canParse(raw)) return { ok: false, problem: { code: 'url' } };
       const { protocol } = new URL(raw);
@@ -431,9 +520,11 @@ export function defaultOf<N extends SettingName>(
   name: N,
   systemUser: () => string,
 ): SettingValues[N] {
-  const definition = definitionOf(name);
-  if (definition.kind === 'text' && definition.systemUserDefault) {
-    return systemUser() as SettingValues[N];
-  }
-  return ('default' in definition ? definition.default : undefined) as SettingValues[N];
+  return defaultFor(definitionOf(name), systemUser) as SettingValues[N];
+}
+
+/** 照一项的定义取默认值（插件的项也用它）：同 defaultOf；凭据没有默认值，是 undefined */
+export function defaultFor(definition: SettingDefinition, systemUser: () => string): unknown {
+  if (definition.kind === 'text' && definition.systemUserDefault) return systemUser();
+  return 'default' in definition ? definition.default : undefined;
 }

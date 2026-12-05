@@ -51,9 +51,9 @@ export type ServiceInfo = {
   title: string;
   summary: string;
   endpoints: Array<{ id: string; title: string; pathParams: string[]; query: string[] }>;
-  /** 最短多久查一次（秒），监听的间隔不能比它短 */
+  /** 最短多久查一次（秒），监听的间隔不能比它短：设置里的监听最短间隔（ADR-0023） */
   minIntervalSeconds: number;
-  /** 每天最多发多少次请求（一次性的查询和监听合在一起算） */
+  /** 每天最多发多少次请求（一次性的查询和监听合在一起算）：设置里的每日请求上限 */
   maxRequestsPerDay: number;
 };
 
@@ -136,7 +136,7 @@ export function createServiceLayer({
   }
 
   return {
-    services: services.map(({ definition, maxRequestsPerDay }) => ({
+    services: services.map(({ definition, maxRequestsPerDay, minIntervalSeconds }) => ({
       name: definition.name,
       title: definition.title,
       summary: definition.summary,
@@ -146,7 +146,7 @@ export function createServiceLayer({
         pathParams: pathParams(path) ?? [],
         query: [...query],
       })),
-      minIntervalSeconds: definition.limits.minIntervalSeconds,
+      minIntervalSeconds,
       maxRequestsPerDay,
     })),
 

@@ -793,8 +793,19 @@ export type TasksResponse = { tasks: TaskRow[] };
 
 // ─── 设置（ADR-0016）──────────────────────────────────────────────────────
 
-/** 设置的分组：通用、模型、回复、Telegram */
-export type SettingGroup = 'general' | 'model' | 'reply' | 'telegram';
+/** 设置的分组：通用、模型、回复、Telegram，插件的项都在 tools（工具与服务，ADR-0023） */
+export type SettingGroup = 'general' | 'model' | 'reply' | 'telegram' | 'tools';
+
+/**
+ * 插件的一项属于谁（ADR-0023）：插件名；属于某个服务的凭据（出现在那个服务的 env 里）和服务的两项限制带
+ * 服务名。role：credential 凭据、setting 插件的设置项、max-requests 服务的每日请求上限、min-interval
+ * 服务的监听最短间隔
+ */
+export type SettingOwner = {
+  plugin: string;
+  service?: string;
+  role: 'credential' | 'setting' | 'max-requests' | 'min-interval';
+};
 
 /**
  * 设置的类型：text 文字；url 地址（http、https）；secret 密钥（不给值，只给有没有设置）；int 整数；
@@ -816,8 +827,26 @@ type SettingItemCommon = {
   name: string;
   group: SettingGroup;
   source: SettingSource;
-  /** 合并以后必须有值（LUOLI_BASE_URL、LUOLI_MODEL） */
+  /** 合并以后必须有值（LUOLI_BASE_URL、LUOLI_MODEL）；插件的项都不是 */
   required: boolean;
+  /**
+   * 插件的项才有（ADR-0023）：插件声明的名称；服务的两项限制的名称由服务端给（「每日请求上限」
+   * 「监听最短间隔」）
+   */
+  title?: string;
+  /** 插件的项才有：属于哪个插件、哪个服务，是哪一种 */
+  owner?: SettingOwner;
+  /** 插件的设置项有说明时才有：一句说明 */
+  desc?: string;
+  /** 显示用的单位：插件的设置项声明了时才有；服务的两项限制是「次」「分钟」 */
+  unit?: string;
+  /** 多行的凭据（如私钥的 PEM）才有：值可以有换行 */
+  multiline?: true;
+  /**
+   * 能由文件给出的凭据才有：那个环境变量（启动项）的名字、设没设。自己没有值、那个环境变量设了时，
+   * 值是那个文件的内容（接口里不给路径）
+   */
+  file?: { env: string; set: boolean };
 };
 
 /**
@@ -857,7 +886,7 @@ export type StartupItem =
   { name: string; value: string } | { name: string; secret: true; set: boolean };
 
 /**
- * 一个工具：装上的照发给模型的次序列出；缺环境变量没装上的插件工具也列出来（在插件的工具之间，照清单的先后）。
+ * 一个工具：装上的照发给模型的次序列出；缺凭据没装上的插件工具也列出来（在插件的工具之间，照清单的先后）。
  * 因为一个服务都没装上而没有的四个工具（read_docs、call_service、try_monitor、read_feed）不列
  */
 export type SettingsTool = {
@@ -865,7 +894,7 @@ export type SettingsTool = {
   /** 来自哪个插件；核心服务自己的工具没有 */
   plugin?: string;
   installed: boolean;
-  /** 没装上时：缺的环境变量名 */
+  /** 没装上时：缺的凭据名 */
   missing?: string[];
 };
 
@@ -879,23 +908,25 @@ export type SettingsService = {
   /** 来自哪个插件 */
   plugin: string;
   installed: boolean;
-  /** 没装上时：缺的环境变量名 */
+  /** 没装上时：缺的凭据名 */
   missing?: string[];
   /** 接口数 */
   endpoints: number;
-  /** 监听的最短间隔（秒） */
+  /** 监听的最短间隔（秒）：设置里的值（<服务名>_MIN_INTERVAL_MINUTES）换成秒 */
   minIntervalSeconds: number;
-  /** 声明的必需环境变量，各自设没设（不给值） */
+  /**
+   * 必需的凭据，各自设没设（不给值），照合并以后的设置算；能由文件给出的凭据，那个环境变量设了也算设了
+   */
   env: Array<{ name: string; set: boolean }>;
-  /** 装上的才有：每天最多发多少次请求 */
+  /** 装上的才有：每天最多发多少次请求（设置里的值，<服务名>_MAX_REQUESTS_PER_DAY） */
   maxRequestsPerDay?: number;
   /** 装上的才有：今天（服务器的时区）已经发了多少次 */
   requestsToday?: number;
 };
 
 /**
- * GET /api/settings 的返回：各项设置（28 项，照定义表的次序）、只读的启动项、工具、服务。
- * 任何密钥、凭据的值都不在里面（API key、Bot token、服务的环境变量的值）
+ * GET /api/settings 的返回：各项设置（原有的 28 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * 工具、服务。任何密钥的值、文件的路径都不在里面（API key、Bot token、标了密钥的凭据）；不是密钥的凭据给值
  */
 export type SettingsResponse = {
   items: SettingItem[];
@@ -918,7 +949,7 @@ export type SettingsResponse = {
  */
 export type SettingsPatchRequest = { values: Record<string, SettingValue | null> };
 
-/** PATCH /api/settings 成功：改完以后的各项（28 项，同 GET 的 items） */
+/** PATCH /api/settings 成功：改完以后的各项（同 GET 的 items） */
 export type SettingsPatchResponse = { items: SettingItem[] };
 
 /**
@@ -943,7 +974,7 @@ export type SettingsTestResponse =
  * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
  * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接时出现：not-testable
- * （送了接口三项以外的名字）
+ * （送了接口三项以外的名字）；修改和测试连接时都会出现：not-live（插件的项，暂不可在运行中修改，ADR-0023）
  */
 export type SettingProblemCode =
   | 'required'
@@ -962,7 +993,8 @@ export type SettingProblemCode =
   | 'not-testable'
   | 'type'
   | 'comma'
-  | 'max-wait-order';
+  | 'max-wait-order'
+  | 'not-live';
 
 /**
  * 一项不过：名字（请求里的原样）、代号、一句说法（不带名字、不带值），以及代号带的数：int-range 有 min、max，
@@ -980,7 +1012,7 @@ export type SettingProblemItem = {
 /** PATCH /api/settings 出错：error 是一句说明；有项不合规时（400）带 problems，一项一条 */
 export type SettingsPatchError = ErrorResponse & { problems?: SettingProblemItem[] };
 
-/** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（28 项整份，同 GET 的 items） */
+/** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（整份，同 GET 的 items） */
 export type SettingsEvent = { items: SettingItem[] };
 
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
