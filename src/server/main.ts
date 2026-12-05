@@ -18,7 +18,7 @@ import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
 import { createChats, type Chats } from './chat.js';
 import { loadServerConfig } from './config.js';
-import { settingsCredentials } from './credentials.js';
+import { createCredentialSecrets, trackCredentials } from './credentials.js';
 import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
@@ -27,14 +27,13 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
-import { checkPlugins, installPlugins, setupServiceTools } from './plugins.js';
+import { checkPlugins } from './plugins.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { createConnectionTest } from './settings/connection.js';
-import { serviceLimitsFrom } from './settings/plugin-settings.js';
 import {
   conversationSource,
   followRequestLog,
@@ -51,6 +50,7 @@ import {
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
+import { createToolBox } from './toolbox.js';
 import { toolSummaries } from './tool-summary.js';
 import { createViews } from './views.js';
 import { openWebState, type WebState } from './web-state.js';
@@ -58,7 +58,7 @@ import { openWebState, type WebState } from './web-state.js';
 // 洛璃服务（ADR-0009）：一个进程里有核心的各个会话、Telegram 前端（设了 token 时）与网页服务
 
 // 插件清单的声明（ADR-0014、ADR-0023）：插件名、凭据和设置项、服务的声明。有误时一次列全，退出。
-// 插件的项（凭据、插件的设置项、服务的两项限制）并进设置的那张表
+// 插件的项（凭据、插件的设置项、服务自动有的三项：开关和两项限制）并进设置的那张表
 const pluginCheck = checkPlugins(plugins);
 if (!pluginCheck.ok) {
   console.error(pluginCheck.error);
@@ -73,16 +73,16 @@ if (!parsed.ok) {
   process.exit(1);
 }
 const { config, settings, startup } = parsed;
-// 插件的凭据取合并以后的设置；能由文件给出的、自己没有值时读 fileEnv 指的文件（ADR-0023）。服务的每日
-// 请求上限、监听最短间隔取服务的两项设置
-const credentials = settingsCredentials({ settings, env: process.env });
-const serviceLimits = serviceLimitsFrom(settings);
 const startedAt = new Date();
 // 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，加上这次运行里见过的每一把 API key（启动时设置文件里、
 // 环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
 // 请求记录里的错误体、测试连接的失败原因、打到终端的话都按它此刻记着的抹
 const secrets = createSecrets([config.telegram?.token]);
 trackApiKeys(settings, secrets);
+// 插件的凭据（ADR-0023）同样只增不减：启动时的、运行中改成的（写设置文件之前就记）、换掉的旧值、由文件读来的
+// 内容、由凭据算出的主机名。服务层交出去的文字照全部抹；够长的另记进上面那一份，日志、出错文字里也抹
+const credentialSecrets = createCredentialSecrets((value) => secrets.add(value));
+trackCredentials(settings, credentialSecrets);
 const redact = secrets.redact;
 // 日志每行带的 host 跟着当前的模型地址
 const logger = createLogger({ baseURL: () => settings.values().LUOLI_BASE_URL!, redact });
@@ -110,23 +110,10 @@ try {
   process.exit(1);
 }
 
-// 插件（ADR-0014）：插件清单（plugins/index.ts）里插件的工具与服务。服务的配置有误时退出；
-// 缺凭据的服务不装，各提示一行
-const pluginSetup = installPlugins({
-  plugins,
-  credentials,
-  limits: serviceLimits,
-  logger,
-  report: (line) => console.error(line),
-});
-if (!pluginSetup.ok) {
-  console.error(pluginSetup.error);
-  process.exit(1);
-}
-
 // 服务层与 feeds.db：总是有（ADR-0014）。feeds.db 记每天的请求数和监听的来源、动态、谁在盯，打不开时
-// 退出；请求经防内网的安全请求。一个服务都没装上时服务层里没有服务：没有读文档、调服务、试跑监听、
-// 查动态四个工具，也建不了监听任务；以前建的监听任务留着，照「服务未安装」的查不到处理
+// 退出；请求经防内网的安全请求。安装着的服务由工具箱换（见下文）：一个服务都没安装时服务层里没有服务，
+// 没有读文档、调服务、试跑监听、查动态四个工具，也建不了监听任务；以前建的监听任务留着，照「服务未安装」
+// 的查不到处理
 let feeds: FeedsDb;
 try {
   mkdirSync(dirname(config.feedsDbPath), { recursive: true });
@@ -137,42 +124,48 @@ try {
 }
 const requester: Requester = createRequester();
 const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = {
-  layer: createServiceLayer({ services: pluginSetup.services, feeds, requester, logger }),
+  layer: createServiceLayer({ feeds, requester, logger, secrets: credentialSecrets.list }),
   feeds,
   requester,
 };
 
-// 工具：插件的工具、读文档与调服务（装上了服务时）、任务工具（ADR-0010）、试跑监听与查动态（装上了
-// 服务时，ADR-0014）、记忆的三个工具（ADR-0019），按这个顺序。工具有误、监听的元文档有误时退出；缺凭据
-// 的不装，各提示一行。所有会话共用装上的这一份；记忆的三个工具每次回复给不给由设置里的开关定（见
-// conversationSource）。任务服务、记忆的服务要等包过一层的存储建好才有（见下文），工具执行时才取它
-const installed = setupServiceTools({
-  tools: pluginSetup.tools,
-  services: services.layer,
+// 工具箱（ADR-0014、ADR-0023）：照合并好的设置装上插件声明的服务（开关关着的、缺凭据的不装，各提示一行；
+// 凭据齐了检查不过时退出）和工具：插件的工具（缺凭据的不装，各提示一行）、读文档与调服务（安装着服务时）、
+// 任务工具（ADR-0010）、试跑监听与查动态（安装着服务时，ADR-0014）、记忆的三个工具（ADR-0019），按这个
+// 顺序。工具有误、监听的元文档有误时退出。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、
+// 摘要开始时经设置来源取此刻的清单；记忆的三个工具每次回复给不给由设置里的开关定（见 conversationSource）。
+// 任务服务、记忆的服务要等包过一层的存储建好才有（见下文），工具执行时才取它
+const built = createToolBox({
+  plugins,
+  settings,
+  env: process.env,
+  layer: services.layer,
   tasks: () => taskService,
   memories: () => memoryService,
-  credentials,
+  secrets: credentialSecrets,
   logger,
   report: (line) => console.error(line),
 });
-if (!installed.ok) {
-  console.error(installed.error);
+if (!built.ok) {
+  console.error(redact(built.error));
   process.exit(1);
 }
+const toolbox = built.toolbox;
+// 保存之前一个服务的凭据一起检查（ADR-0023）：检查不过整个修改不存
+settings.addCheck(toolbox.check);
 
-// 设置的接口里只读地列出的工具和服务（装没装上、缺哪些凭据），启动时定下来；今天的请求数现取
-const toolRows = describeTools({
-  plugins,
-  installed: installed.tools,
-  skipped: installed.skipped,
-});
-const serviceRows = describeServices({
-  plugins,
-  installed: services.layer.services,
-  skipped: pluginSetup.skippedServices,
-  credentials,
-  limits: serviceLimits,
-});
+// 设置的接口里只读地列出的工具和服务（装没装上、缺哪些凭据、今天的请求数），每次取此刻的
+const toolRows = () =>
+  describeTools({ plugins, installed: toolbox.tools(), skipped: toolbox.skippedTools() });
+const serviceRows = () =>
+  describeServices({
+    plugins,
+    installed: services.layer.services,
+    credentials: toolbox.credentials,
+    limits: toolbox.limits,
+    enabled: toolbox.enabled,
+    requestsToday: (name) => services.layer.requestsToday(name),
+  });
 
 let storage: Storage;
 try {
@@ -236,7 +229,8 @@ try {
 
 // 「此刻」：旁听会话管理里的每次回复，转成 live 事件；记着进行中回复的现场
 // 工具调用给界面看的一句话（工具定义里的摘要），整理消息与推实时事件时用
-const summarize = toolSummaries(installed.tools);
+// 照全部可能出现的工具：卸下、停用的工具，历史里它的调用照旧显示
+const summarize = toolSummaries(toolbox.catalog);
 
 const live = createLive({
   broadcast: (event) => events?.broadcast('live', event),
@@ -262,7 +256,25 @@ const events = config.web
   : undefined;
 // 白名单里 id 的名称：Telegram 会话的标题，用到时现读
 const names = () => telegramNames(storage, logger);
-// 设置改了（PATCH /api/settings）：推 settings 事件，名称、唤醒词（启动了 Telegram 时）变了另推 status
+// 改了插件的项（ADR-0023）：工具箱照当时的设置重新算服务和工具的安装情况，监听的引擎把刚装上的服务的
+// 来源马上查一次。要登记在推 settings 事件之前（事件里带的工具、服务的情况要是新的）
+settings.subscribe(({ changed, restored }) => {
+  if (![...changed, ...restored].some((name) => settings.catalog.pluginOf(name))) return;
+  try {
+    const { installed } = toolbox.refresh();
+    if (installed.length > 0) {
+      taskService
+        .servicesChanged()
+        .catch((error: unknown) =>
+          logger.error({ error: (error as Error).message }, 'monitor.services_changed_failed'),
+        );
+    }
+  } catch (error) {
+    logger.error({ error: redact((error as Error).message) }, 'tools.refresh_failed');
+  }
+});
+// 设置改了（PATCH /api/settings）：推 settings 事件，名称、唤醒词（启动了 Telegram 时）变了另推 status；
+// 动了插件的项时事件另带工具、服务此刻的情况
 if (events) {
   announceSettings({
     settings,
@@ -270,6 +282,8 @@ if (events) {
     status: status.status,
     names,
     telegram: config.telegram !== undefined,
+    tools: toolRows,
+    services: serviceRows,
     logger,
   });
 }
@@ -307,17 +321,20 @@ const taskService = createTaskService({
 const memoryService = createMemoryService({ storage: observed, logger });
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
-// 一次摘要开始时取当时的一份，分段的四项用到时现取（ADR-0016）。模型对象按地址、key、模型缓存，变了才
-// 重建；provider 的 fetch 是请求记录那固定的一层，每次请求时看请求记录此刻开没开。
+// 一次摘要开始时取当时的一份（连同此刻的工具清单，ADR-0023），分段的四项用到时现取（ADR-0016）。模型
+// 对象按地址、key、模型缓存，变了才重建；provider 的 fetch 是请求记录那固定的一层，每次请求时看请求记录
+// 此刻开没开。
 // 回复的排版说明按会话所在的平台给，Telegram 的富文本开关同样用到时现取（ADR-0020）
 const sessions = createSessions({
   settings: conversationSource(
     settings,
     modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch })),
+    toolbox.tools,
   ),
   replyFormat: replyFormats(settings),
   prompts,
-  tools: installed.tools,
+  // 这次发给模型的工具由设置来源给（此刻的清单）；这里给全部可能出现的工具，只用来呈现历史里的工具调用
+  tools: toolbox.catalog,
   storage: observed,
   fileStore,
   logger,
@@ -393,7 +410,6 @@ if (config.web && events && views) {
           startup,
           tools: toolRows,
           services: serviceRows,
-          requestsToday: (name) => services.layer.requestsToday(name),
           names,
         }),
       names,

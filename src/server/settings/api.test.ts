@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defaultPersonaPath, defineTool } from '../../core/index.js';
@@ -5,16 +7,13 @@ import { createRequester } from '../../net/index.js';
 import { closeAll, ok, onClose, onlyLoopback, serve } from '../../net/test-server.js';
 import { definePlugin } from '../../plugin-api.js';
 import { parseServerConfig } from '../config.js';
-import { settingsCredentials } from '../credentials.js';
 import { openFeedsDb } from '../feeds-db.js';
-import { checkPlugins, installPlugins, setupServiceTools } from '../plugins.js';
-import { createServiceLayer } from '../services/layer.js';
-import { fakeService, recording } from '../services/test-services.js';
+import { checkPlugins } from '../plugins.js';
+import { fakeService, tempDir } from '../services/test-services.js';
 import { testService } from '../test-kit.js';
 import type { SettingItem, SettingsPatchError, SettingsResponse } from '../types.js';
 import { settingDefinitions } from './definitions.js';
-import { serviceLimitsFrom } from './plugin-settings.js';
-import { describeServices, describeTools } from './view.js';
+import { readSettingsFile } from './file.js';
 
 afterEach(closeAll);
 
@@ -88,6 +87,18 @@ async function setup() {
       ],
     }),
   ];
+  // 设置文件在临时目录里（改设置的接口要写它）
+  const settingsPath = join(tempDir(), 'settings.json');
+  writeFileSync(
+    settingsPath,
+    JSON.stringify({
+      LUOLI_NAME: '小璃',
+      LUOLI_API_KEY: apiKeyInFile,
+      LUOLI_MAX_STEPS: '80',
+      LUOLI_TELEGRAM_CHATS: '-1003',
+      ALPHA_COUNT: '7',
+    }),
+  );
   const env = {
     LUOLI_BASE_URL: 'https://api.example.com/v1',
     LUOLI_MODEL: 'some-model',
@@ -96,6 +107,7 @@ async function setup() {
     LUOLI_MAX_STEPS: '30',
     LUOLI_TELEGRAM_CHATS: '-1001,-1002',
     LUOLI_DB: '/srv/luoli/luoli.db',
+    LUOLI_SETTINGS_FILE: settingsPath,
     DEMO_TOKEN: demoToken,
     DEMO_MAX_REQUESTS_PER_DAY: '50',
     OTHER_HOST: otherHost,
@@ -106,63 +118,21 @@ async function setup() {
   const parsed = parseServerConfig(env, {
     systemUser: () => 'alice',
     pluginSettings: checked.settings,
-    file: {
-      ok: true,
-      content: {
-        LUOLI_NAME: '小璃',
-        LUOLI_API_KEY: apiKeyInFile,
-        LUOLI_MAX_STEPS: '80',
-        LUOLI_TELEGRAM_CHATS: '-1003',
-        ALPHA_COUNT: '7',
-      },
-    },
+    file: readSettingsFile(settingsPath),
   });
   if (!parsed.ok) throw new Error(parsed.error);
 
-  const { logger, report } = recording();
-  const credentials = settingsCredentials({ settings: parsed.settings, env });
-  const limits = serviceLimitsFrom(parsed.settings);
-  const pluginSetup = installPlugins({ plugins, credentials, limits, logger, report });
-  if (!pluginSetup.ok) throw new Error(pluginSetup.error);
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester({ isBlocked: onlyLoopback });
   onClose(async () => {
     await requester.close();
     feeds.close();
   });
-  const layer = createServiceLayer({ services: pluginSetup.services, feeds, requester, logger });
-  const installed = setupServiceTools({
-    tools: pluginSetup.tools,
-    services: layer,
-    tasks: () => {
-      throw new Error('装配时不该取任务服务');
-    },
-    memories: () => {
-      throw new Error('装配时不该取记忆的服务');
-    },
-    credentials,
-    logger,
-    report,
-  });
-  if (!installed.ok) throw new Error(installed.error);
-
-  const tools = describeTools({ plugins, installed: installed.tools, skipped: installed.skipped });
-  const services = describeServices({
-    plugins,
-    installed: layer.services,
-    skipped: pluginSetup.skippedServices,
-    credentials,
-    limits,
-  });
   const service = await testService({
-    settings: {
-      current: parsed.settings,
-      startup: parsed.startup,
-      tools,
-      services,
-      requestsToday: (name) => layer.requestsToday(name),
-    },
+    settings: { current: parsed.settings, startup: parsed.startup },
+    plugins: { list: plugins, env, feeds, requester },
   });
+  const layer = service.layer!;
   const get = async () => {
     const response = await service.request('/api/settings');
     expect(response.status).toBe(200);
@@ -177,7 +147,7 @@ async function setup() {
     });
     return { status: response.status, body: (await response.json()) as SettingsPatchError };
   };
-  return { service, layer, get, send };
+  return { service, layer, get, send, settingsPath };
 }
 
 const itemOf = (body: SettingsResponse, name: string): SettingItem =>
@@ -189,11 +159,13 @@ const pluginItemNames = [
   'SEARCH_KEY',
   'ALPHA_COUNT',
   'ALPHA_FALLBACK',
+  'DEMO_ENABLED',
   'DEMO_MAX_REQUESTS_PER_DAY',
   'DEMO_MIN_INTERVAL_MINUTES',
   'OTHER_KEY',
   'OTHER_HOST',
   'OTHER_ID',
+  'OTHER_ENABLED',
   'OTHER_MAX_REQUESTS_PER_DAY',
   'OTHER_MIN_INTERVAL_MINUTES',
 ];
@@ -356,6 +328,17 @@ describe('GET /api/settings', () => {
       title: '退路',
       owner: { plugin: 'alpha', role: 'setting' },
     });
+    expect(itemOf(body, 'DEMO_ENABLED')).toEqual({
+      name: 'DEMO_ENABLED',
+      group: 'tools',
+      kind: 'switch',
+      source: 'default',
+      required: false,
+      value: true,
+      default: true,
+      title: '启用',
+      owner: { plugin: 'alpha', service: 'demo', role: 'enabled' },
+    });
     expect(itemOf(body, 'DEMO_MAX_REQUESTS_PER_DAY')).toEqual({
       name: 'DEMO_MAX_REQUESTS_PER_DAY',
       group: 'tools',
@@ -418,7 +401,7 @@ describe('GET /api/settings', () => {
   });
 
   it('启动项：路径是绝对路径，Bot token 只给有没有设置', async () => {
-    const { get } = await setup();
+    const { get, settingsPath } = await setup();
     const { body } = await get();
 
     expect(body.startup).toEqual([
@@ -431,7 +414,7 @@ describe('GET /api/settings', () => {
       { name: 'LUOLI_REQUESTS_DB', value: '/srv/luoli/requests.db' },
       { name: 'LUOLI_WEB_DB', value: '/srv/luoli/web.db' },
       { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/feeds.db' },
-      { name: 'LUOLI_SETTINGS_FILE', value: '/srv/luoli/settings.json' },
+      { name: 'LUOLI_SETTINGS_FILE', value: settingsPath },
     ]);
   });
 
@@ -458,7 +441,7 @@ describe('GET /api/settings', () => {
     ]);
   });
 
-  it('服务：装上的有每天的上限（设置的值）和今天的请求数（经服务层调过一次以后加一），没装上的带缺的凭据名；凭据设没设照合并以后的算，能由文件给出的、那个环境变量设了算设了', async () => {
+  it('服务：开关、每天的上限（设置的值）和今天的请求数（经服务层调过一次以后加一，没装上的也给），没装上的带缺的凭据名；凭据设没设照合并以后的算，能由文件给出的、那个环境变量设了算设了', async () => {
     const { get, layer } = await setup();
     const before = (await get()).body;
 
@@ -468,6 +451,7 @@ describe('GET /api/settings', () => {
         title: '示例服务',
         summary: '测试用的假服务',
         plugin: 'alpha',
+        enabled: true,
         installed: true,
         endpoints: 2,
         minIntervalSeconds: 300,
@@ -480,6 +464,7 @@ describe('GET /api/settings', () => {
         title: '示例服务',
         summary: '测试用的假服务',
         plugin: 'beta',
+        enabled: true,
         installed: false,
         missing: ['OTHER_ID'],
         endpoints: 2,
@@ -489,6 +474,8 @@ describe('GET /api/settings', () => {
           { name: 'OTHER_HOST', set: true },
           { name: 'OTHER_ID', set: false },
         ],
+        maxRequestsPerDay: 100,
+        requestsToday: 0,
       },
     ]);
 
@@ -516,34 +503,30 @@ describe('GET /api/settings', () => {
   });
 });
 
-describe('插件的项暂不可在运行中修改', () => {
-  it('PATCH 送了插件的项：整个请求不存，那一项是 not-live，别的项一起不存', async () => {
-    const { send, get } = await setup();
-
-    const { status, body } = await send('/api/settings', 'PATCH', {
-      LUOLI_MAX_STEPS: 90,
-      ALPHA_COUNT: 3,
-      OTHER_HOST: null,
-    });
-
-    expect(status).toBe(400);
-    expect(body.problems).toEqual([
-      { name: 'ALPHA_COUNT', code: 'not-live', text: '暂不可在运行中修改' },
-      { name: 'OTHER_HOST', code: 'not-live', text: '暂不可在运行中修改' },
-    ]);
-    const after = (await get()).body;
-    expect(itemOf(after, 'LUOLI_MAX_STEPS')).toMatchObject({ value: 80 });
-    expect(itemOf(after, 'ALPHA_COUNT')).toMatchObject({ value: 7 });
-  });
-
-  it('测试连接送了插件的项：not-live，不测', async () => {
+describe('测试连接与插件的项', () => {
+  it('测试连接送了插件的项：not-testable，不测', async () => {
     const { send } = await setup();
 
     const { status, body } = await send('/api/settings/test', 'POST', { DEMO_TOKEN: 'x' });
 
     expect(status).toBe(400);
     expect(body.problems).toEqual([
-      { name: 'DEMO_TOKEN', code: 'not-live', text: '暂不可在运行中修改' },
+      { name: 'DEMO_TOKEN', code: 'not-testable', text: '测试连接仅可指定接口地址、API key、模型' },
     ]);
+  });
+
+  it('PATCH 送能由文件给出的凭据的 fileEnv（启动项）：startup，什么都不存', async () => {
+    const { send, get } = await setup();
+
+    const { status, body } = await send('/api/settings', 'PATCH', {
+      LUOLI_MAX_STEPS: 90,
+      OTHER_KEY_FILE: '/tmp/x.pem',
+    });
+
+    expect(status).toBe(400);
+    expect(body.problems).toEqual([
+      { name: 'OTHER_KEY_FILE', code: 'startup', text: '是启动项，不可在运行中修改' },
+    ]);
+    expect(itemOf((await get()).body, 'LUOLI_MAX_STEPS')).toMatchObject({ value: 80 });
   });
 });

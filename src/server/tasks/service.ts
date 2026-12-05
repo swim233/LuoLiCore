@@ -734,6 +734,16 @@ export function createTaskService({
       }
     },
 
+    /**
+     * 安装着的服务变了（ADR-0023）：监听的引擎把上次因为服务未安装查不到、现在装上了的来源马上查一次。
+     * 排进那一串；还没开始、已经退出时什么都不做
+     */
+    servicesChanged(): Promise<void> {
+      if (!engine) return Promise.resolve();
+      const running = engine;
+      return exclusive(async () => running.servicesChanged());
+    },
+
     /** 退出：停掉定时器和监听的引擎（中止进行中的请求），等正在处理的做完。之后不再到点 */
     async stop(): Promise<void> {
       stopped = true;

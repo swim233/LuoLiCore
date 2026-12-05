@@ -49,11 +49,14 @@ function loadKey(pem: string): KeyObject {
   try {
     key = createPrivateKey(pem);
   } catch {
-    throw new ServiceConfigError('QWEATHER_PRIVATE_KEY 不是 PEM 格式的私钥');
+    throw new ServiceConfigError('QWEATHER_PRIVATE_KEY 不是 PEM 格式的私钥', {
+      variable: 'QWEATHER_PRIVATE_KEY',
+    });
   }
   if (key.asymmetricKeyType !== 'ed25519') {
     throw new ServiceConfigError(
       `QWEATHER_PRIVATE_KEY 不是 Ed25519 私钥（是 ${key.asymmetricKeyType ?? '未知类型'}）`,
+      { variable: 'QWEATHER_PRIVATE_KEY' },
     );
   }
   return key;

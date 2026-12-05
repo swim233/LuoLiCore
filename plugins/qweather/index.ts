@@ -22,6 +22,7 @@ function baseUrl(env: ServiceEnv): string {
   if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(host)) {
     throw new ServiceConfigError(
       'QWEATHER_API_HOST 要写账号专属的主机名，如 abc123.def.qweatherapi.com',
+      { variable: 'QWEATHER_API_HOST' },
     );
   }
   return `https://${host}`;

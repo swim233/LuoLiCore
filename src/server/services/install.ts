@@ -185,12 +185,53 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
   }
 }
 
+/** 一个服务的配置检查没过的一条：给人看的一句（不带凭据的值、路径），说得出是哪个凭据时带上它的名字 */
+export type ServiceProblem = { readonly text: string; readonly variable?: string };
+
 /**
- * 装上服务：先检查声明（有误时返回错误信息，服务打到 stderr 后退出）；缺凭据的不装，各提示一行、
- * 记一条 warn services.skipped（只有服务名与缺的凭据名）；装上的再取凭据（由文件给出的读文件）、检查配置
- * （地址、认证），有误时返回错误信息（说清哪个服务的哪一项，不带凭据的值、文件的路径）；最后记一条
- * info services.installed。每天的上限、监听的最短间隔照 limits（核心服务给的是两项设置的值；不给时用声明里的）。
- * 返回装上的服务，和缺凭据没装上的（服务名与缺的凭据名，按声明的先后）
+ * 照凭据准备一个服务（启动时、运行中安装、保存凭据前的检查都用它，ADR-0023）：缺凭据时给出缺的名字；凭据齐了
+ * 就取凭据（由文件给出的这时才读）、检查配置（地址、认证），没过时给出每一条问题（已经抹掉这个服务的凭据，
+ * 也照 extraSecrets 抹）；都过了给出装好的服务（护栏照 limits）。不记日志、不提示
+ */
+export function prepareService(
+  definition: ServiceDefinition,
+  credentials: CredentialSource,
+  limits: ServiceLimits,
+  extraSecrets: readonly string[] = [],
+):
+  | { kind: 'installed'; service: InstalledService }
+  | { kind: 'missing'; missing: string[] }
+  | { kind: 'invalid'; problems: ServiceProblem[] } {
+  const missing = definition.env.filter((name) => !credentials.has(name));
+  if (missing.length > 0) return { kind: 'missing', missing };
+  // 取凭据：由文件给出的这时才读，读不了算配置有误
+  const values: Record<string, string> = {};
+  const unreadable: ServiceProblem[] = [];
+  for (const name of definition.env) {
+    try {
+      values[name] = credentials.read(name) ?? '';
+    } catch (error) {
+      if (!(error instanceof CredentialError)) throw error;
+      unreadable.push({ text: error.message, variable: error.variable });
+    }
+  }
+  if (unreadable.length > 0) return { kind: 'invalid', problems: unreadable };
+  const configured = configure(definition, values, limits);
+  if (configured.ok) return { kind: 'installed', service: configured.service };
+  const redact = createServiceRedactor([...Object.values(values), ...extraSecrets]);
+  return {
+    kind: 'invalid',
+    problems: configured.problems.map((problem) => ({ ...problem, text: redact(problem.text) })),
+  };
+}
+
+/**
+ * 启动时装上服务：先检查声明（有误时返回错误信息，服务打到 stderr 后退出）；开关关着的不装（ADR-0023，停用），
+ * 各提示一行、记一条 info services.skipped（服务名与 reason: disabled）；缺凭据的不装，各提示一行、
+ * 记一条 warn services.skipped（只有服务名与缺的凭据名）；凭据齐了的再检查配置（见 prepareService），有误时
+ * 返回错误信息（说清哪个服务的哪一项，不带凭据的值、文件的路径）；最后记一条 info services.installed。
+ * 每天的上限、监听的最短间隔照 limits（核心服务给的是两项设置的值；不给时用声明里的），开关照 enabled
+ * （不给时都开着）。返回装上的服务，和没装上的（服务名与缺的凭据名，按声明的先后；停用的 missing 是空的）
  */
 export function installServices(
   definitions: readonly ServiceDefinition[],
@@ -199,10 +240,12 @@ export function installServices(
     logger,
     report,
     limits = declaredLimits,
+    enabled = () => true,
   }: {
     logger: Logger;
     report: (line: string) => void;
     limits?: (definition: ServiceDefinition) => ServiceLimits;
+    enabled?: (definition: ServiceDefinition) => boolean;
   },
 ):
   | { ok: true; services: InstalledService[]; skipped: SkippedService[] }
@@ -218,36 +261,24 @@ export function installServices(
   const skipped: SkippedService[] = [];
   const problems: string[] = [];
   for (const definition of definitions) {
-    const missing = definition.env.filter((name) => !credentials.has(name));
-    if (missing.length > 0) {
+    if (!enabled(definition)) {
+      report(`服务 ${definition.name} 已停用`);
+      logger.info({ service: definition.name, reason: 'disabled' }, 'services.skipped');
+      skipped.push({ name: definition.name, missing: [] });
+      continue;
+    }
+    const prepared = prepareService(definition, credentials, limits(definition));
+    if (prepared.kind === 'missing') {
+      const { missing } = prepared;
       report(`服务 ${definition.name} 未安装：缺少凭据 ${missing.join('、')}`);
       logger.warn({ service: definition.name, missing }, 'services.skipped');
       skipped.push({ name: definition.name, missing });
-      continue;
-    }
-    // 取凭据：由文件给出的这时才读，读不了算配置有误
-    const values: Record<string, string> = {};
-    const unreadable: string[] = [];
-    for (const name of definition.env) {
-      try {
-        values[name] = credentials.read(name)!;
-      } catch (error) {
-        if (!(error instanceof CredentialError)) throw error;
-        unreadable.push(`服务 ${definition.name} 的配置有误：${error.message}`);
-      }
-    }
-    if (unreadable.length > 0) {
-      problems.push(...unreadable);
-      continue;
-    }
-    const configured = configure(definition, values, limits(definition));
-    if (configured.ok) {
-      services.push(configured.service);
-    } else {
-      const redact = createServiceRedactor(Object.values(values));
+    } else if (prepared.kind === 'invalid') {
       problems.push(
-        ...configured.problems.map((text) => redact(`服务 ${definition.name} 的配置有误：${text}`)),
+        ...prepared.problems.map(({ text }) => `服务 ${definition.name} 的配置有误：${text}`),
       );
+    } else {
+      services.push(prepared.service);
     }
   }
   if (problems.length > 0) return { ok: false, error: problems.join('\n') };
@@ -262,17 +293,24 @@ function configure(
   definition: ServiceDefinition,
   values: ServiceEnv,
   limits: ServiceLimits,
-): { ok: true; service: InstalledService } | { ok: false; problems: string[] } {
-  const problems: string[] = [];
+): { ok: true; service: InstalledService } | { ok: false; problems: ServiceProblem[] } {
+  const problems: ServiceProblem[] = [];
   const failed = (error: unknown, fallback: string) =>
-    problems.push(error instanceof ServiceConfigError ? error.message : fallback);
+    problems.push(
+      error instanceof ServiceConfigError
+        ? {
+            text: error.message,
+            ...(error.variable !== undefined ? { variable: error.variable } : {}),
+          }
+        : { text: fallback },
+    );
 
   let baseUrl: string | undefined;
   try {
     const raw =
       typeof definition.baseUrl === 'function' ? definition.baseUrl(values) : definition.baseUrl;
     const reason = urlProblem(raw);
-    if (reason) problems.push(`地址${reason}`);
+    if (reason) problems.push({ text: `地址${reason}` });
     else baseUrl = raw.replace(/\/+$/, '');
   } catch (error) {
     failed(error, '地址算不出来');

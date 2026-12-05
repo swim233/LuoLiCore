@@ -184,7 +184,7 @@ export type ServiceDefinition = {
   /**
    * 护栏的默认值，两个都是正整数。每个服务自动有两项设置（ADR-0023），名字由服务名转大写推出：
    * `<服务名>_MAX_REQUESTS_PER_DAY`（1 到 1000000）、`<服务名>_MIN_INTERVAL_MINUTES`（1 到 10080），
-   * 实际用的是这两项设置的值
+   * 实际用的是这两项设置的值（另有开关 `<服务名>_ENABLED`）
    */
   readonly limits: {
     /** 最短多久查一次（秒）。给监听的引擎用；设置里换成分钟、向上取整 */
@@ -201,12 +201,15 @@ export type ServiceDefinition = {
 
 /**
  * 服务的配置有误（凭据的值不对、私钥不是 Ed25519 的……）。说明里写清是哪一项，
- * 不带任何凭据的值、密钥的内容
+ * 不带任何凭据的值、密钥的内容。说得出是哪个凭据的问题时写在 variable 里（变量名）：面板保存凭据没过检查时，
+ * 原因记在那一项上
  */
 export class ServiceConfigError extends Error {
-  constructor(message: string) {
+  readonly variable?: string;
+  constructor(message: string, options: { variable?: string } = {}) {
     super(message);
     this.name = 'ServiceConfigError';
+    if (options.variable !== undefined) this.variable = options.variable;
   }
 }
 

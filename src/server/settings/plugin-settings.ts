@@ -8,19 +8,26 @@ import {
 } from './definitions.js';
 import type { Settings } from './settings.js';
 
-// 插件的项（ADR-0023）：插件声明的凭据、设置项，加上每个服务自动有的两项限制，并进设置的那张表（接在原有的
-// 28 项后面），和原有的项同样三层合并、校验。一个插件里先凭据（照声明的次序），再设置项，再它的各个服务的
-// 两项限制；插件照清单的先后。声明有没有误由 plugins.ts 的 checkPlugins 在启动时先查
+// 插件的项（ADR-0023）：插件声明的凭据、设置项，加上每个服务自动有的三项（开关、两项限制），并进设置的那张表
+// （接在原有的 28 项后面），和原有的项同样三层合并、校验。一个插件里先凭据（照声明的次序），再设置项，再它的
+// 各个服务的三项；插件照清单的先后。声明有没有误由 plugins.ts 的 checkPlugins 在启动时先查
 
 /** 服务的每日请求上限的范围 */
 export const maxRequestsRange = { min: 1, max: 1_000_000 } as const;
 /** 服务的监听最短间隔的范围（分钟） */
 export const minIntervalRange = { min: 1, max: 10_080 } as const;
 
-/** 服务自动有的两项设置的名字：服务名转大写，接 _MAX_REQUESTS_PER_DAY、_MIN_INTERVAL_MINUTES */
-export function limitNames(service: string): { maxRequests: string; minInterval: string } {
+/**
+ * 服务自动有的三项设置的名字：服务名转大写，接 _ENABLED（开关）、_MAX_REQUESTS_PER_DAY、_MIN_INTERVAL_MINUTES
+ */
+export function limitNames(service: string): {
+  enabled: string;
+  maxRequests: string;
+  minInterval: string;
+} {
   const prefix = service.toUpperCase();
   return {
+    enabled: `${prefix}_ENABLED`,
     maxRequests: `${prefix}_MAX_REQUESTS_PER_DAY`,
     minInterval: `${prefix}_MIN_INTERVAL_MINUTES`,
   };
@@ -82,6 +89,14 @@ export function pluginSettingDefinitions(plugins: readonly Plugin[]): PluginSett
       const owner = { plugin: plugin.name, service: service.name };
       return [
         {
+          name: names.enabled,
+          group: 'tools',
+          kind: 'switch',
+          default: true,
+          title: '启用',
+          owner: { ...owner, role: 'enabled' },
+        },
+        {
           name: names.maxRequests,
           group: 'tools',
           kind: 'int',
@@ -132,4 +147,11 @@ export function serviceLimitsFrom(
           : definition.limits.minIntervalSeconds,
     };
   };
+}
+
+/** 服务的开关（<服务名>_ENABLED）此刻开没开：关着时这个服务当作没安装（停用）。设置里没有这一项时算开着 */
+export function serviceEnabledFrom(
+  settings: Pick<Settings, 'pluginValue'>,
+): (definition: ServiceDefinition) => boolean {
+  return (definition) => settings.pluginValue(limitNames(definition.name).enabled) !== false;
 }

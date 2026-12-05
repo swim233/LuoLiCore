@@ -213,6 +213,7 @@ function servicesFor(mode: 'installed' | 'missing' | 'none'): SettingsService[] 
       title: '和风天气',
       summary: '实时天气、分钟级降水、逐小时与逐天预报、天气预警。',
       plugin: 'qweather',
+      enabled: true,
       installed,
       ...(installed ? {} : { missing: QWEATHER_ENV.slice(3) }),
       endpoints: 6,

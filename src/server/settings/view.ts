@@ -1,7 +1,7 @@
 import type { InstalledTool, Logger, Storage } from '../../core/index.js';
 import type { Plugin, ServiceDefinition } from '../../plugin-api.js';
 import type { CredentialSource } from '../credentials.js';
-import type { ServiceLimits, SkippedService } from '../services/install.js';
+import type { ServiceLimits } from '../services/install.js';
 import type { ServiceInfo } from '../services/layer.js';
 import type {
   SettingItem,
@@ -52,46 +52,48 @@ export function describeTools({
   return rows;
 }
 
-/** 服务的情况里启动时就定下来的部分（今天的请求数在每次请求接口时现取） */
-export type ServiceRows = ReadonlyArray<Omit<SettingsService, 'requestsToday'>>;
-
 /**
- * 插件声明的每个服务（照清单的先后）：装没装上、缺的凭据名、接口数、监听的最短间隔（设置的值）、
- * 必需的凭据各自设没设（不给值；照合并以后的设置算，能由文件给出的凭据那个环境变量设了也算设了）；
- * 装上的另有每天的上限（设置的值）
+ * 插件声明的每个服务此刻的情况（照清单的先后，ADR-0023）：开关、装没装上（开关开着、凭据齐了、检查通过）、
+ * 实际缺的凭据名（停用的也照凭据算，不缺就没有）、接口数、监听的最短间隔和每天的上限（设置的值）、今天已经
+ * 发了多少次请求、必需的凭据各自设没设（不给值；照合并以后的设置算，能由文件给出的凭据那个环境变量设了也算设了）
  */
 export function describeServices({
   plugins,
   installed,
-  skipped,
   credentials,
   limits,
+  enabled,
+  requestsToday,
 }: {
   plugins: readonly Plugin[];
-  /** 装上的服务（服务层里的） */
+  /** 此刻安装着的服务（服务层里的） */
   installed: readonly ServiceInfo[];
-  skipped: readonly SkippedService[];
   credentials: Pick<CredentialSource, 'has'>;
   /** 服务的护栏（设置里的两项） */
   limits: (definition: ServiceDefinition) => ServiceLimits;
-}): ServiceRows {
-  const byName = new Map(installed.map((service) => [service.name, service]));
-  const missing = new Map(skipped.map((service) => [service.name, [...service.missing]]));
+  /** 服务的开关 */
+  enabled: (definition: ServiceDefinition) => boolean;
+  /** 这个服务今天已经发了多少次请求 */
+  requestsToday: (service: string) => number;
+}): SettingsService[] {
+  const installedNames = new Set(installed.map((service) => service.name));
   return plugins.flatMap((plugin) =>
-    plugin.services.map((definition) => {
-      const service = byName.get(definition.name);
-      const lacking = missing.get(definition.name);
+    plugin.services.map((definition): SettingsService => {
+      const lacking = definition.env.filter((name) => !credentials.has(name));
+      const { maxRequestsPerDay, minIntervalSeconds } = limits(definition);
       return {
         name: definition.name,
         title: definition.title,
         summary: definition.summary,
         plugin: plugin.name,
-        installed: service !== undefined,
-        ...(lacking ? { missing: lacking } : {}),
+        enabled: enabled(definition),
+        installed: installedNames.has(definition.name),
+        ...(lacking.length > 0 ? { missing: lacking } : {}),
         endpoints: definition.endpoints.length,
-        minIntervalSeconds: limits(definition).minIntervalSeconds,
+        minIntervalSeconds,
         env: definition.env.map((name) => ({ name, set: credentials.has(name) })),
-        ...(service ? { maxRequestsPerDay: service.maxRequestsPerDay } : {}),
+        maxRequestsPerDay,
+        requestsToday: requestsToday(definition.name),
       };
     }),
   );
@@ -124,20 +126,20 @@ export async function telegramNames(
   }
 }
 
-/** 拼出 GET /api/settings 的返回：设置取当时的，白名单的名称、服务今天的请求数现取 */
+/** 拼出 GET /api/settings 的返回：设置、工具和服务的情况取此刻的（ADR-0023：运行中会变），白名单的名称现读 */
 export async function settingsResponse({
   settings,
   startup,
   tools,
   services,
-  requestsToday,
   names,
 }: {
   settings: Settings;
   startup: readonly StartupItem[];
-  tools: readonly SettingsTool[];
-  services: ServiceRows;
-  requestsToday: (service: string) => number;
+  /** 工具此刻的情况（见 describeTools） */
+  tools: () => SettingsTool[];
+  /** 服务此刻的情况（见 describeServices） */
+  services: () => SettingsService[];
   /** 白名单里 id 的名称（见 telegramNames） */
   names: () => Promise<TelegramNames | undefined>;
 }): Promise<SettingsResponse> {
@@ -145,10 +147,8 @@ export async function settingsResponse({
   return {
     items: settingItems(settings, known),
     startup: [...startup],
-    tools: [...tools],
-    services: services.map((service) =>
-      service.installed ? { ...service, requestsToday: requestsToday(service.name) } : service,
-    ),
+    tools: tools(),
+    services: services(),
   };
 }
 

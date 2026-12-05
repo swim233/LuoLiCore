@@ -7,8 +7,9 @@ import { pathParams, type InstalledService } from './install.js';
 import { createServiceRedactor, normalizeJson } from './redact.js';
 
 // 服务层（ADR-0014）：洛璃的工具和监听的引擎都经过它调外部服务、读服务的文档。
-// 只调装上的服务、声明了的接口，只发 GET，不跟随跳转；凭据只在这里贴上；每天的请求数有上限，
-// 计数存在 feeds.db 里；交给调用方的文字和日志里抹掉凭据
+// 只调此刻安装着的服务、声明了的接口，只发 GET，不跟随跳转；凭据只在这里贴上；每天的请求数有上限，
+// 计数存在 feeds.db 里；交给调用方的文字和日志里抹掉凭据。安装着的服务运行中会变（ADR-0023，见 install）：
+// 每次调用、检查、读文档都按那一刻的
 
 /**
  * 出错的类别，调用方（引擎）据此决定多久以后再试：
@@ -58,8 +59,13 @@ export type ServiceInfo = {
 };
 
 export type ServiceLayer = {
-  /** 装上的服务，按插件清单的先后 */
+  /** 此刻安装着的服务，按插件清单的先后（安装着的服务变了以后是新的一份） */
   readonly services: readonly ServiceInfo[];
+  /**
+   * 换成这一组安装着的服务（ADR-0023：运行中安装、卸下，凭据、护栏换了）。之后的调用、检查、读文档都照它；
+   * 已经在路上的请求照它开始时的那个服务做完
+   */
+  install(services: readonly InstalledService[]): void;
   /**
    * 调一个接口：params 里路径参数、查询参数都写在一起，值只收字符串、有限的数字、布尔值。
    * 2xx 时返回结果，其余都抛 ServiceError
@@ -80,7 +86,7 @@ export type ServiceLayer = {
    * 每次都重新读文件；读不到时抛 ServiceError
    */
   readDoc(service: string, section?: string): Promise<string>;
-  /** 这个服务今天（服务器的时区）已经发了多少次请求；没装上的服务、今天还没发过的是 0 */
+  /** 这个服务今天（服务器的时区）已经发了多少次请求（没安装的服务也照记下的算）；今天还没发过的是 0 */
   requestsToday(service: string): number;
 };
 
@@ -94,27 +100,40 @@ const reasonChars = 500;
 export const maxParamChars = 2000;
 
 export function createServiceLayer({
-  services,
+  services: initial = [],
   feeds,
   requester,
   logger,
+  secrets = () => [],
   now = () => new Date(),
   timeoutMs = serviceTimeoutMs,
   maxBytes = serviceMaxBytes,
 }: {
-  services: readonly InstalledService[];
+  /** 一开始安装着的服务（之后经 install 换） */
+  services?: readonly InstalledService[];
   /** 记每天的请求数 */
   feeds: FeedsDb;
   /** 防内网的安全请求（src/net/）。由调用方建、调用方关 */
   requester: Requester;
   logger: Logger;
+  /**
+   * 另外要抹掉的（ADR-0023）：这次运行里见过的凭据的值、由凭据算出的主机名（换掉的旧值也在里面）。每次调用时取
+   */
+  secrets?: () => readonly string[];
   /** 当前时间：算「今天」、交给认证；测试里换成假的 */
   now?: () => Date;
   timeoutMs?: number;
   maxBytes?: number;
 }): ServiceLayer {
-  const byName = new Map(services.map((service) => [service.definition.name, service]));
+  let byName = new Map<string, InstalledService>();
+  let infos: readonly ServiceInfo[] = [];
   const names = () => list([...byName.keys()]);
+
+  function install(services: readonly InstalledService[]): void {
+    byName = new Map(services.map((service) => [service.definition.name, service]));
+    infos = services.map(infoOf);
+  }
+  install(initial);
 
   function find(name: string): InstalledService {
     const service = byName.get(name);
@@ -136,19 +155,10 @@ export function createServiceLayer({
   }
 
   return {
-    services: services.map(({ definition, maxRequestsPerDay, minIntervalSeconds }) => ({
-      name: definition.name,
-      title: definition.title,
-      summary: definition.summary,
-      endpoints: definition.endpoints.map(({ id, title, path, query }) => ({
-        id,
-        title,
-        pathParams: pathParams(path) ?? [],
-        query: [...query],
-      })),
-      minIntervalSeconds,
-      maxRequestsPerDay,
-    })),
+    get services() {
+      return infos;
+    },
+    install,
 
     check(name, endpointId, params = {}) {
       buildPath(endpointOf(find(name), endpointId), params);
@@ -183,6 +193,7 @@ export function createServiceLayer({
         // （第一段是 Bearer 这样的认证方式，不算）。短的由抹的那一步去掉
         redact = createServiceRedactor([
           ...service.secrets,
+          ...secrets(),
           ...Object.values(authHeaders).flatMap((value) => [
             value,
             ...value.trim().split(/\s+/).slice(1),
@@ -260,8 +271,36 @@ export function createServiceLayer({
     },
 
     requestsToday(name) {
-      return byName.has(name) ? feeds.requestsOn(name, localDay(now())) : 0;
+      return feeds.requestsOn(name, localDay(now()));
     },
+  };
+}
+
+/** 安装着的一个服务里给工具、监听看的部分 */
+function infoOf(service: InstalledService): ServiceInfo {
+  return serviceInfoOf(service.definition, service);
+}
+
+/** 一个服务的声明加上护栏，写成给工具、监听看的样子（没安装的服务也能这样写，界面摘要用） */
+export function serviceInfoOf(
+  definition: InstalledService['definition'],
+  {
+    maxRequestsPerDay,
+    minIntervalSeconds,
+  }: Pick<ServiceInfo, 'maxRequestsPerDay' | 'minIntervalSeconds'>,
+): ServiceInfo {
+  return {
+    name: definition.name,
+    title: definition.title,
+    summary: definition.summary,
+    endpoints: definition.endpoints.map(({ id, title, path, query }) => ({
+      id,
+      title,
+      pathParams: pathParams(path) ?? [],
+      query: [...query],
+    })),
+    minIntervalSeconds,
+    maxRequestsPerDay,
   };
 }
 

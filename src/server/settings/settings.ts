@@ -5,10 +5,8 @@ import {
   coreCatalog,
   defaultFor,
   defaultOf,
-  definitionOf,
   isSettingName,
   normalizeRaw,
-  parseSetting,
   parseValue,
   problemText,
   rawFromValue,
@@ -225,15 +223,34 @@ export function issueLine(issue: SettingIssue | FileKeyIssue): string {
   }
 }
 
-/** 一次成功的修改：改了哪几项、恢复了哪几项（按请求里的次序），改之前和之后的值 */
+/**
+ * 一次成功的修改：改了哪几项、恢复了哪几项（按请求里的次序，原有的项、插件的项都可能），原有 28 项改之前
+ * 和之后的值（插件的项此刻的值从 pluginItems、pluginValue 取）
+ */
 export type SettingsChange = {
   /** 设置文件里写了新值的项 */
-  readonly changed: readonly SettingName[];
+  readonly changed: readonly string[];
   /** 从设置文件里拿掉的项 */
-  readonly restored: readonly SettingName[];
+  readonly restored: readonly string[];
   readonly before: SettingValues;
   readonly after: SettingValues;
 };
+
+/** 一次修改改完以后的样子（还没存）：原有 28 项的值、插件的各项（检查、副作用用） */
+export type SettingsNext = {
+  readonly values: SettingValues;
+  readonly plugin: readonly PluginSettingState[];
+};
+
+/**
+ * 修改时的额外检查（ADR-0023：一个服务的凭据一起检查）：拿改完以后的样子和这次请求动了哪几项（名字），
+ * 给出不过的项（没有时是空的）。在逐项校验、两项之间的约束都过了以后调用；有不过的，整个请求不存。
+ * 只读，不做别的事
+ */
+export type SettingsCheck = (
+  next: SettingsNext,
+  touched: readonly string[],
+) => readonly UpdateProblem[];
 
 /** 修改里不过的一项：name 是请求里的名字（不认识的也照原样） */
 export type UpdateProblem = { name: string; problem: SettingProblem };
@@ -276,7 +293,10 @@ export class SettingsApplyError extends Error {
  * 放弃两个口子；和现在一样、没有要做的事时返回 undefined。准备失败抛 SettingsApplyError（别的错照原样
  * 抛给 update 的调用方）
  */
-export type SettingsEffect = (after: SettingValues) => PreparedEffect | undefined;
+export type SettingsEffect = (
+  after: SettingValues,
+  next: SettingsNext,
+) => PreparedEffect | undefined;
 
 /** 准备好的副作用：写好设置文件、换好内存以后生效；写文件失败、别的副作用准备失败时放弃 */
 export type PreparedEffect = {
@@ -308,17 +328,18 @@ export type Settings = {
    * 修改：values 是「名字 → 新的值」（写法同 GET 的 items，见 rawFromValue）或「名字 → null」（恢复：
    * 从设置文件里拿掉，退回环境变量里的值或默认值）。空字符串、空数组在设置文件里写成 ""，算未设置、
    * 用默认值，不退回环境变量。
-   * 先校验（不认识的、启动项、插件的项（暂不可在运行中修改，not-live）、类型、和启动时同一套解析，
-   * 改完以后两项之间的约束），问题一次列全，有一项不过就都不动；都过了才准备副作用（见 addEffect）、
-   * 写设置文件（插件的项照内存里的原样写回）、换掉内存里的、让副作用生效、通知订阅的人。
+   * 原有的项、插件的项（ADR-0023）都收。
+   * 先校验（不认识的、启动项、类型、和启动时同一套解析，改完以后两项之间的约束，再是登记的额外检查，见
+   * addCheck），问题一次列全，有一项不过就都不动；都过了才准备副作用（见 addEffect）、写设置文件（没动的
+   * 插件的项照内存里的原样写回）、换掉内存里的、让副作用生效、通知订阅的人。
    * 修改一个一个做：从校验到生效在同一串里，同时来的两次都落得下，后一次看得到前一次的结果。
    * 副作用准备失败时抛 SettingsApplyError，写文件失败时抛 SettingsWriteError；都是什么都没变
    * （准备好的副作用已放弃）
    */
   update(values: Readonly<Record<string, unknown>>): Promise<UpdateResult>;
   /**
-   * 只看不存：照 update 的规矩校验，把送来的叠到当前的设置上，给出叠好以后的值。only 是允许送的项，
-   * 插件的项回 not-live，别的名字（含不认识的）回 not-testable。不写文件、不换内存、不准备副作用、不通知
+   * 只看不存：照 update 的规矩校验（不跑额外检查），把送来的叠到当前的设置上，给出叠好以后的值。only 是允许
+   * 送的项，别的名字（含不认识的、插件的项）回 not-testable。不写文件、不换内存、不准备副作用、不通知
    */
   preview(values: Readonly<Record<string, unknown>>, only: readonly SettingName[]): PreviewResult;
   /**
@@ -326,6 +347,8 @@ export type Settings = {
    * 返回取消登记的函数
    */
   addEffect(effect: SettingsEffect): () => void;
+  /** 登记一个额外检查（见 SettingsCheck）：之后的每次修改都跑。返回取消登记的函数 */
+  addCheck(check: SettingsCheck): () => void;
   /**
    * 订阅成功的修改（内存已经换好、副作用生效以后，在修改的那一串里调用）。订阅者自己处理出错：
    * 它抛的错这里忽略，不影响修改本身和别的订阅者。返回取消订阅的函数
@@ -375,6 +398,7 @@ export function createSettings({
   );
   const listeners = new Set<(change: SettingsChange) => void>();
   const effects: SettingsEffect[] = [];
+  const checks: SettingsCheck[] = [];
   // 修改排成一串
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -391,23 +415,20 @@ export function createSettings({
         next: Map<string, string>;
         items: SettingState[];
         plugin: PluginSettingState[];
-        touched: SettingName[];
+        touched: string[];
       }
     | { ok: false; problems: UpdateProblem[] } {
     const problems: UpdateProblem[] = [];
     const next = new Map(saved);
-    const touched: SettingName[] = [];
+    const touched: string[] = [];
     for (const [key, value] of Object.entries(request)) {
-      // 插件的项这一步还不能在运行中改（ADR-0023 第 3 步拿掉）
-      if (catalog.pluginOf(key)) {
-        problems.push({ name: key, problem: { code: 'not-live' } });
-        continue;
-      }
       if (only && !(isSettingName(key) && only.includes(key))) {
         problems.push({ name: key, problem: { code: 'not-testable' } });
         continue;
       }
-      if (!isSettingName(key)) {
+      // 原有的项、插件的项都照定义表认
+      const definition = catalog.get(key);
+      if (!definition) {
         problems.push({
           name: key,
           problem: { code: startupNames.includes(key) ? 'startup' : 'unknown' },
@@ -419,7 +440,6 @@ export function createSettings({
         touched.push(key);
         continue;
       }
-      const definition = definitionOf(key);
       const converted = rawFromValue(definition, value);
       if (!converted.ok) {
         problems.push({ name: key, problem: converted.problem });
@@ -427,7 +447,7 @@ export function createSettings({
       }
       const raw = normalizeRaw(converted.raw);
       if (raw !== undefined) {
-        const parsed = parseSetting(key, raw);
+        const parsed = parseValue(definition, raw);
         if (!parsed.ok) {
           problems.push({ name: key, problem: parsed.problem });
           continue;
@@ -466,6 +486,12 @@ export function createSettings({
       }
     }
     if (problems.length > 0 || !resolved.ok) return { ok: false, problems };
+    // 额外的检查（只在修改时）：逐项都过了才跑
+    if (!only) {
+      const nextState = { values: valuesOf(resolved.items), plugin: resolved.plugin };
+      for (const extra of checks) problems.push(...extra(nextState, touched));
+      if (problems.length > 0) return { ok: false, problems };
+    }
     return { ok: true, next, items: resolved.items, plugin: resolved.plugin, touched };
   }
 
@@ -475,10 +501,10 @@ export function createSettings({
     const { next, touched } = checked;
 
     // 有没有变：和原来存的比（都按规范的写法；启动时文件里的可能是手写的）
-    const same = (name: SettingName) =>
+    const same = (name: string) =>
       saved.has(name) === next.has(name) &&
-      (canonicalRaw(definitionOf(name), saved.get(name)) ?? '') ===
-        (canonicalRaw(definitionOf(name), next.get(name)) ?? '');
+      (canonicalRaw(catalog.get(name)!, saved.get(name)) ?? '') ===
+        (canonicalRaw(catalog.get(name)!, next.get(name)) ?? '');
     const changed = touched.filter((name) => next.has(name) && !same(name));
     const restored = touched.filter((name) => !next.has(name) && saved.has(name));
     if (changed.length === 0 && restored.length === 0) return { ok: true };
@@ -496,8 +522,9 @@ export function createSettings({
       }
     };
     try {
+      const nextState = { values: after, plugin: checked.plugin };
       for (const effect of effects) {
-        const ready = effect(after);
+        const ready = effect(after, nextState);
         if (ready) prepared.push(ready);
       }
     } catch (error) {
@@ -561,6 +588,13 @@ export function createSettings({
       return () => {
         const index = effects.indexOf(effect);
         if (index >= 0) effects.splice(index, 1);
+      };
+    },
+    addCheck(check) {
+      checks.push(check);
+      return () => {
+        const index = checks.indexOf(check);
+        if (index >= 0) checks.splice(index, 1);
       };
     },
     subscribe(listener) {

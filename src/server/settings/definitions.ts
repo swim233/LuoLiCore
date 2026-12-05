@@ -302,14 +302,15 @@ export const coreCatalog: SettingCatalog = createCatalog();
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
  * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、type、comma
- * 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时；not-live（插件的项，
- * 这一步还不能在运行中改）出在修改和测试连接时
+ * 只出在运行中修改（PATCH /api/settings）和测试连接时，not-testable 只出在测试连接时；config（一个服务的
+ * 凭据一起检查没过，ADR-0023；text 是检查给的那句话，不带值、路径）只出在修改时；control-multiline 是多行的
+ * 项里有换行以外的控制字符（别的项是 control）
  */
 export type SettingProblem =
   | { code: 'unknown' }
   | { code: 'startup' }
   | { code: 'not-testable' }
-  | { code: 'not-live' }
+  | { code: 'config'; text: string }
   | { code: 'type' }
   | { code: 'comma' }
   | { code: 'max-wait-order' }
@@ -323,6 +324,7 @@ export type SettingProblem =
   | { code: 'ids'; item: number }
   | { code: 'too-long'; max: number }
   | { code: 'control' }
+  | { code: 'control-multiline' }
   | { code: 'wait-order' };
 
 /** 原因的说法（不带变量名；启动时前面接变量名和一个空格）。不回显值 */
@@ -334,8 +336,8 @@ export function problemText(problem: SettingProblem): string {
       return '是启动项，不可在运行中修改';
     case 'not-testable':
       return '测试连接仅可指定接口地址、API key、模型';
-    case 'not-live':
-      return '暂不可在运行中修改';
+    case 'config':
+      return problem.text;
     case 'type':
       return '值的类型有误';
     case 'comma':
@@ -362,6 +364,8 @@ export function problemText(problem: SettingProblem): string {
       return `不可超过 ${problem.max} 个字符`;
     case 'control':
       return '不可包含换行等控制字符';
+    case 'control-multiline':
+      return '不可包含换行以外的控制字符';
     case 'wait-order':
       return '不可大于 LUOLI_TELEGRAM_MAX_WAIT_SECONDS';
   }
@@ -457,7 +461,7 @@ export function parseValue(definition: SettingDefinition, raw: string): ParseRes
   const text = multiline ? normalizeNewlines(raw) : raw;
   // 多行的值里换行（\n）可以有，别的控制字符照旧不许
   if (controlChars.test(multiline ? text.replaceAll('\n', '') : text)) {
-    return { ok: false, problem: { code: 'control' } };
+    return { ok: false, problem: { code: multiline ? 'control-multiline' : 'control' } };
   }
   const maxChars = definition.maxChars ?? maxValueChars;
   if ([...text].length > maxChars)

@@ -2221,3 +2221,54 @@ describe('截止日期', () => {
     expect(await createMonitorDoc().read()).toContain('\n## 创建之后\n');
   });
 });
+
+describe('运行中安装、卸下服务（ADR-0023）', () => {
+  /** 外部服务 demo 装好的样子（服务层里换回它就是重新安装） */
+  function demoInstalled(ext: Externals) {
+    const installed = installServices(
+      [fakeService({ baseUrl: ext.server.origin })],
+      plainCredentials({}),
+      { logger: silentLogger, report: () => {} },
+    );
+    if (!installed.ok) throw new Error(installed.error);
+    return installed.services;
+  }
+
+  it('卸下期间查不到、原因是服务未安装，不发请求；装回以后马上查一次（不等原来排好的 1 小时），查通了清掉失败的记录', async () => {
+    const s = await setup();
+    const id = await watching(s, [item('a')], { mode: 'record' });
+    const before = s.requests();
+
+    s.layer.install([]);
+    await s.advance(minute);
+    expect(s.requests()).toBe(before);
+    expect(s.tasks.monitorStatus(1)!.failing).toMatchObject({ reason: '服务 demo 未安装' });
+
+    // 装回：原来排好的下次检查在 1 小时后，挪到现在
+    s.clock.advance(10 * minute);
+    s.layer.install(demoInstalled(s));
+    s.feed.lists.sh = [item('b'), item('a')];
+    await s.tasks.servicesChanged();
+    // 挪到现在的检查由定时器马上做（假时钟走 0 毫秒）
+    await s.advance(0);
+
+    expect(s.requests()).toBe(before + 1);
+    expect(s.tasks.monitorStatus(1)).toEqual({
+      lastCheckedAt: '2026-11-09T13:41:00.000Z',
+      lastSuccessAt: '2026-11-09T13:41:00.000Z',
+    });
+    // 查通以后照常：新的那一条到点（只记录）
+    expect(await s.kinds(id)).toEqual(['monitor']);
+  });
+
+  it('服务没有变（没有因为服务未安装查不到的来源）时什么都不做：不提前查', async () => {
+    const s = await setup();
+    await watching(s, [item('a')], { mode: 'record' });
+    const before = s.requests();
+
+    await s.tasks.servicesChanged();
+    await s.advance(0);
+
+    expect(s.requests()).toBe(before);
+  });
+});

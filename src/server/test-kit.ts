@@ -18,7 +18,13 @@ import type { FeedsDb } from './feeds-db.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
-import type { ServiceLayer } from './services/layer.js';
+import { createServiceLayer, type ServiceLayer } from './services/layer.js';
+import type { Plugin } from '../plugin-api.js';
+import type { Requester } from '../net/index.js';
+import type { Env } from '../shared/config.js';
+import { createCredentialSecrets, trackCredentials } from './credentials.js';
+import type { MonitorDoc } from './monitors/docs.js';
+import { createToolBox, type ToolBox } from './toolbox.js';
 import { createLive } from './live.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
@@ -42,8 +48,19 @@ import {
   type ModelOptions,
 } from './settings/runtime.js';
 import type { Settings } from './settings/settings.js';
-import { settingsResponse, telegramNames, type ServiceRows } from './settings/view.js';
-import type { LiveSnapshot, ServiceStatus, SettingsTool, StartupItem } from './types.js';
+import {
+  describeServices,
+  describeTools,
+  settingsResponse,
+  telegramNames,
+} from './settings/view.js';
+import type {
+  LiveSnapshot,
+  ServiceStatus,
+  SettingsService,
+  SettingsTool,
+  StartupItem,
+} from './types.js';
 import { createViews } from './views.js';
 import { openWebState } from './web-state.js';
 
@@ -117,7 +134,10 @@ export function emptyViews() {
  * 任务工具还能建、改监听任务，最后多试跑监听、查动态两个工具。memoryTools 时记忆的三个工具接在最后（照
  * 服务的次序）；记忆的服务和记忆的接口总是有（经包过的存储），返回的 memories 就是它，它的「现在」取 clock
  * （没给时取 now）。定时器不自己开始（测试里调
- * tasks.start()）。request 默认带上本机的 Host
+ * tasks.start()）。request 默认带上本机的 Host。
+ * plugins（ADR-0023，要同时给 settings）：照服务的接法由工具箱装上插件的服务和工具（服务层在这里建，凭据记进
+ * 要抹掉的秘密），保存前一个服务的凭据一起检查，改了插件的项以后重新算安装情况；这时工具清单全由工具箱给
+ * （tools、taskTools、memoryTools、monitors 不再用），每次回复经设置来源取此刻的清单
  */
 export async function testService({
   storage = testStorage(),
@@ -142,6 +162,7 @@ export async function testService({
   monitors,
   settings,
   prompts,
+  plugins,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -189,12 +210,20 @@ export async function testService({
    * 人设是「你是测试助手」，没有提示词的接口
    */
   prompts?: { dir: string; overrideDir: string; personaPath?: string };
+  /** 插件（见上）：清单、启动时的环境变量、服务层用的 feeds.db 和请求器、元文档、服务层的「现在」 */
+  plugins?: {
+    list: readonly Plugin[];
+    env: Env;
+    feeds: FeedsDb;
+    requester: Requester;
+    monitorDoc?: MonitorDoc;
+    now?: () => Date;
+  };
   settings?: {
     current: Settings;
     startup?: StartupItem[];
     tools?: SettingsTool[];
-    services?: ServiceRows;
-    requestsToday?: (service: string) => number;
+    services?: SettingsService[];
     endpoint?: typeof globalThis.fetch;
     requestLog?: { path: string };
     connectionTimeoutMs?: number;
@@ -209,6 +238,42 @@ export async function testService({
   let tasks: TaskService | undefined;
   // 记忆的服务要等包过一层的存储建好才有，工具执行时才取（同 main.ts）
   const memory: { service?: MemoryService } = {};
+  // 要抹掉的秘密：照服务的接法只有一份，设置里的 API key 也记进去
+  const secretSet = createSecrets(secrets);
+  if (settings) trackApiKeys(settings.current, secretSet);
+  const redact = secretSet.redact;
+  // 插件：照服务的接法由工具箱装（服务层在这里建）
+  let toolbox: ToolBox | undefined;
+  /** 工具箱启动时打到 stderr 的话 */
+  const reports: string[] = [];
+  if (plugins) {
+    if (!settings) throw new Error('给了 plugins 时要同时给 settings');
+    const credentialSecrets = createCredentialSecrets((value) => secretSet.add(value));
+    trackCredentials(settings.current, credentialSecrets);
+    const layer = createServiceLayer({
+      feeds: plugins.feeds,
+      requester: plugins.requester,
+      logger,
+      secrets: credentialSecrets.list,
+      ...(plugins.now ? { now: plugins.now } : {}),
+    });
+    const built = createToolBox({
+      plugins: plugins.list,
+      settings: settings.current,
+      env: plugins.env,
+      layer,
+      tasks: () => tasks!,
+      memories: () => memory.service!,
+      secrets: credentialSecrets,
+      logger,
+      report: (line) => reports.push(line),
+      ...(plugins.monitorDoc ? { monitorDoc: plugins.monitorDoc } : {}),
+    });
+    if (!built.ok) throw new Error(built.error);
+    toolbox = built.toolbox;
+    settings.current.addCheck(toolbox.check);
+    monitors = { layer, feeds: plugins.feeds };
+  }
   // 照服务的装配：服务层里有服务时才能建、试跑监听任务
   const serving = monitors && monitors.layer.services.length > 0 ? monitors.layer : undefined;
   const serviceTools = [
@@ -231,13 +296,12 @@ export async function testService({
       : []),
     ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
   ];
-  const installed =
-    serviceTools.length > 0 ? [...tools, ...installTools(serviceTools, {}).tools] : tools;
+  const installed = toolbox
+    ? toolbox.catalog
+    : serviceTools.length > 0
+      ? [...tools, ...installTools(serviceTools, {}).tools]
+      : tools;
   const summarize = toolSummaries(installed);
-  // 要抹掉的秘密：照服务的接法只有一份，设置里的 API key 也记进去
-  const secretSet = createSecrets(secrets);
-  if (settings) trackApiKeys(settings.current, secretSet);
-  const redact = secretSet.redact;
   // 请求记录：照服务的接法打开，跟着设置切换
   let requestLogging: RequestLogging | undefined;
   if (settings?.requestLog) {
@@ -347,7 +411,7 @@ export async function testService({
     sessions = settings
       ? createSessions({
           ...shared,
-          settings: conversationSource(settings.current, models ?? (() => fixed!)),
+          settings: conversationSource(settings.current, models ?? (() => fixed!), toolbox?.tools),
         })
       : createSessions({ ...shared, model: fixed!, maxRetries });
     sessions.onReply(live.listener);
@@ -370,6 +434,35 @@ export async function testService({
   let leaving = false;
   // 白名单里 id 的名称：照服务的接法从（没包过的）存储里读
   const names = () => telegramNames(storage, logger);
+  // 工具、服务此刻的情况：给了 plugins 时照工具箱现算，没给时是 settings 里给的（默认空的）
+  const toolRows = (): SettingsTool[] =>
+    toolbox
+      ? describeTools({
+          plugins: plugins!.list,
+          installed: toolbox.tools(),
+          skipped: toolbox.skippedTools(),
+        })
+      : [...(settings?.tools ?? [])];
+  const serviceRows = (): SettingsService[] =>
+    toolbox && monitors
+      ? describeServices({
+          plugins: plugins!.list,
+          installed: monitors.layer.services,
+          credentials: toolbox.credentials,
+          limits: toolbox.limits,
+          enabled: toolbox.enabled,
+          requestsToday: (name) => monitors!.layer.requestsToday(name),
+        })
+      : [...(settings?.services ?? [])];
+  if (settings && toolbox) {
+    // 照服务的接法：改了插件的项，工具箱重新算，监听的引擎把刚装上的服务的来源马上查一次
+    const box = toolbox;
+    settings.current.subscribe(({ changed, restored }) => {
+      if (![...changed, ...restored].some((key) => settings.current.catalog.pluginOf(key))) return;
+      const { installed: added } = box.refresh();
+      if (added.length > 0) void tasks?.servicesChanged();
+    });
+  }
   if (settings) {
     announceSettings({
       settings: settings.current,
@@ -377,6 +470,7 @@ export async function testService({
       status: statusOf,
       names,
       telegram: telegram !== undefined,
+      ...(toolbox ? { tools: toolRows, services: serviceRows } : {}),
       logger,
     });
   }
@@ -395,9 +489,8 @@ export async function testService({
         settingsResponse({
           settings: settings.current,
           startup: settings.startup ?? [],
-          tools: settings.tools ?? [],
-          services: settings.services ?? [],
-          requestsToday: settings.requestsToday ?? (() => 0),
+          tools: toolRows,
+          services: serviceRows,
           names,
         }),
       names,
@@ -444,6 +537,11 @@ export async function testService({
     tasks,
     /** 记忆的服务（经包过的存储） */
     memories,
+    /** 给了 plugins 时的工具箱和服务层 */
+    toolbox,
+    layer: monitors?.layer,
+    /** 给了 plugins 时工具箱启动时打到 stderr 的话 */
+    reports,
     entries,
     request,
     /** 要抹掉的秘密（和服务里一样只有一份） */

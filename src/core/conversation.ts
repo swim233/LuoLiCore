@@ -226,6 +226,14 @@ export type ConversationSettings = {
    * 在记忆的开关关着时去掉记忆的三个工具）
    */
   disabledTools: readonly string[];
+  /**
+   * 这次用的工具清单（ADR-0023）：给了时这次回复、摘要发给模型的是它（再去掉 disabledTools），不给时是创建
+   * 会话时的 tools。回复、摘要开始时随设置一起取一次，这一次从头到尾用它（重试、多步都是）。历史里以前的
+   * 工具调用怎么呈现不看它：创建时的 tools 和它里面的工具都认（同名的以它为准），一个工具这次不在清单里，
+   * 历史里它的调用照旧按它的声明呈现。核心不认识这些工具从哪里来，由调用方决定（如洛璃服务按此刻安装着的
+   * 服务、凭据齐了的插件工具给）
+   */
+  tools?: readonly InstalledTool[];
 };
 
 /** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
@@ -252,7 +260,8 @@ type ConversationOptions = {
   conversationId?: string;
   /**
    * 装好的工具（installTools 的结果），按这个顺序发给模型。没有工具时请求里没有工具定义，
-   * 与不传这一项时逐字相同
+   * 与不传这一项时逐字相同。设置来源给了这次的工具清单（ConversationSettings.tools）时，发给模型的是那一份，
+   * 这里的只用来呈现历史里的工具调用（可以包括此刻没装上的工具）
    */
   tools?: readonly InstalledTool[];
   /**
@@ -378,24 +387,42 @@ export function createConversation({
   }
   let replying = false;
 
-  // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给。用装上的全部工具，不看这次去掉了
-  // 哪些：历史里以前的调用照旧按工具的声明呈现
-  const presentTools = toolHistory(tools);
+  // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给。用创建时的全部工具，再加上这次的工具
+  // 清单（设置来源给了时，同名的以它为准），不看这次去掉了哪些：历史里以前的调用照旧按工具的声明呈现
+  const presentCreated = toolHistory(tools);
+  let presentCurrent:
+    { tools: readonly InstalledTool[]; present: typeof presentCreated } | undefined;
 
-  /** 这次回复、摘要发给模型的工具：装上的工具去掉设置里的 disabledTools，次序不变 */
+  /** 这次的呈现函数：设置来源没给工具清单时是创建时的；给了时按清单建一个（清单没换时用上次建的） */
+  function presenterFor(settings: ConversationSettings): typeof presentCreated {
+    if (!settings.tools) return presentCreated;
+    if (presentCurrent?.tools !== settings.tools) {
+      presentCurrent = {
+        tools: settings.tools,
+        present: toolHistory([...tools, ...settings.tools]),
+      };
+    }
+    return presentCurrent.present;
+  }
+
+  /**
+   * 这次回复、摘要发给模型的工具：这次的工具清单（设置来源没给时是创建时的工具）去掉设置里的
+   * disabledTools，次序不变
+   */
   function toolsFor(settings: ConversationSettings): readonly InstalledTool[] {
-    if (settings.disabledTools.length === 0) return tools;
+    const base = settings.tools ?? tools;
+    if (settings.disabledTools.length === 0) return base;
     const disabled = new Set(settings.disabledTools);
-    return tools.filter((tool) => !disabled.has(tool.definition.name));
+    return base.filter((tool) => !disabled.has(tool.definition.name));
   }
 
   /**
    * 一条历史消息按工具的声明呈现、换成标签格式、加上中途结束的标记（图片还是文件存储里的地址）。
    * 呈现函数出错时按默认处理，记一条 warn（只记工具名与错误类型；同一个调用在这个会话对象里只记一次）
    */
-  function presented(message: Message, logFields: object, toolHistoryChars: number): Message {
+  function presented(message: Message, logFields: object, settings: ConversationSettings): Message {
     return formatForModel(
-      presentTools(message, toolHistoryChars, (tool, error) =>
+      presenterFor(settings)(message, settings.toolHistoryChars, (tool, error) =>
         logger.warn({ ...logFields, tool, errorType: errorKind(error) }, 'tool.history_failed'),
       ),
     );
@@ -410,13 +437,13 @@ export function createConversation({
   async function toModelMessages(
     history: Message[],
     logFields: object,
-    toolHistoryChars: number,
+    settings: ConversationSettings,
   ): Promise<ModelMessage[]> {
     const onMissing = (url: string) => logger.warn({ ...logFields, url }, 'file.missing');
     const messages = await convertToModelMessages(
       await Promise.all(
         history.map((message) =>
-          inlineFiles(presented(message, logFields, toolHistoryChars), fileStore, onMissing),
+          inlineFiles(presented(message, logFields, settings), fileStore, onMissing),
         ),
       ),
     );
@@ -649,7 +676,7 @@ export function createConversation({
       const result = call.stream(
         systemPrompt(texts, segment, format),
         [
-          ...(await toModelMessages(history, logFields, settings.toolHistoryChars)),
+          ...(await toModelMessages(history, logFields, settings)),
           { role: 'user', content: summaryInstruction(texts, scope, maxChars) },
         ],
         // 装了工具时带上同样的工具定义（去掉这次设置里不给的，和回复取法相同）：前缀与回复一致，缓存
@@ -760,9 +787,7 @@ export function createConversation({
       const beforeChars = requestChars({
         system: systemPrompt(texts, segment, format),
         history: [
-          ...history
-            .slice(0, index)
-            .map((message) => presented(message, logFields, settings.toolHistoryChars)),
+          ...history.slice(0, index).map((message) => presented(message, logFields, settings)),
           earlierSteps,
         ],
         tail,
@@ -1195,7 +1220,7 @@ export function createConversation({
           const loop = () => toolLoop(texts.toolLimit, currentSegment.conversationTitle);
           const first = call.stream(
             system,
-            [...(await toModelMessages(history, logFields, settings.toolHistoryChars)), ...memory],
+            [...(await toModelMessages(history, logFields, settings)), ...memory],
             loop(),
           ).stream;
           // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）
@@ -1219,7 +1244,7 @@ export function createConversation({
             });
             return call.stream(
               system,
-              [...(await toModelMessages(marked, logFields, settings.toolHistoryChars)), ...memory],
+              [...(await toModelMessages(marked, logFields, settings)), ...memory],
               loop(),
             ).stream;
           });

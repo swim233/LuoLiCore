@@ -164,8 +164,9 @@ describe('插件的项和原有的项同样合并', () => {
     expect(result.ok && result.settings.pluginValue('ACME_KEY')).toBe(key.trim());
     expect(parse({ ACME_KEY: key.replaceAll('\n', '\r') }).ok).toBe(true);
 
+    // 多行的项报的是「换行以外的」（ADR-0023：原来的说法像在说不许换行）
     expect(errorOf({ ACME_KEY: `${key}\u0007` })).toBe(
-      '环境变量有误：\n- ACME_KEY 不可包含换行等控制字符',
+      '环境变量有误：\n- ACME_KEY 不可包含换行以外的控制字符',
     );
     expect(errorOf({ ACME_KEY: 'k'.repeat(maxMultilineChars + 1) })).toBe(
       `环境变量有误：\n- ACME_KEY 不可超过 ${maxMultilineChars} 个字符`,

@@ -137,6 +137,7 @@ const svc = (more: Partial<SettingsService> = {}): SettingsService => ({
   title: '演示服务',
   summary: '一句话。',
   plugin: 'demo',
+  enabled: true,
   installed: true,
   endpoints: 6,
   minIntervalSeconds: 300,

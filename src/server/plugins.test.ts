@@ -15,14 +15,14 @@ import {
 } from '../plugin-api.js';
 import type { Env } from '../shared/config.js';
 import { parseServerConfig } from './config.js';
-import { settingsCredentials } from './credentials.js';
+import { createCredentialSecrets } from './credentials.js';
 import { openFeedsDb } from './feeds-db.js';
 import { checkMonitor } from './monitors/describe.js';
 import { createMonitorDoc, type MonitorDoc } from './monitors/docs.js';
-import { checkPlugins, installPlugins, setupServiceTools } from './plugins.js';
+import { checkPlugins } from './plugins.js';
 import { createServiceLayer, ServiceError } from './services/layer.js';
 import { fakeDocs, fakeService, recording, tempDir } from './services/test-services.js';
-import { serviceLimitsFrom } from './settings/plugin-settings.js';
+import { createToolBox } from './toolbox.js';
 
 afterEach(closeAll);
 
@@ -55,9 +55,9 @@ const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
 
 /**
- * 照 main.ts 的做法装配：先查插件清单的声明，再合并设置（环境变量、设置文件 file），凭据和服务的两项限制取
- * 合并以后的设置；然后装插件（工具与服务）、建服务层（feeds.db 用内存里的，请求器只放行 127.0.0.1）、装工具。
- * 返回装上的工具、服务层、错误信息、提示行与日志
+ * 照 main.ts 的做法装配：先查插件清单的声明，再合并设置（环境变量、设置文件 file）；然后建服务层（feeds.db 用
+ * 内存里的，请求器只放行 127.0.0.1），由工具箱照合并以后的设置装上服务和工具。
+ * 返回此刻的工具、服务层（装上了服务时）、错误信息、提示行与日志
  */
 function assemble(
   pluginList: readonly Plugin[],
@@ -74,42 +74,35 @@ function assemble(
     ...(file ? { file: { ok: true, content: file } } : {}),
   });
   if (!parsed.ok) return { error: parsed.error, entries, lines };
-  const credentials = settingsCredentials({ settings: parsed.settings, env: fullEnv });
-  const installed = installPlugins({
-    plugins: pluginList,
-    credentials,
-    limits: serviceLimitsFrom(parsed.settings),
-    logger,
-    report,
+  const feeds = openFeedsDb(':memory:');
+  const requester = createRequester({ isBlocked: onlyLoopback });
+  onClose(async () => {
+    await requester.close();
+    feeds.close();
   });
-  if (!installed.ok) return { error: installed.error, entries, lines };
-  let layer;
-  if (installed.services.length > 0) {
-    const feeds = openFeedsDb(':memory:');
-    const requester = createRequester({ isBlocked: onlyLoopback });
-    onClose(async () => {
-      await requester.close();
-      feeds.close();
-    });
-    layer = createServiceLayer({ services: installed.services, feeds, requester, logger });
-  }
-  const result = setupServiceTools({
-    tools: installed.tools,
-    services: layer,
+  const secrets = createCredentialSecrets();
+  const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
+  const built = createToolBox({
+    plugins: pluginList,
+    settings: parsed.settings,
+    env: fullEnv,
+    layer,
     tasks,
     memories,
-    credentials,
+    secrets,
     logger,
     report,
     ...(monitorDoc ? { monitorDoc } : {}),
   });
-  if (!result.ok) return { error: result.error, entries, lines };
+  if (!built.ok) return { error: built.error, entries, lines };
+  const tools = built.toolbox.tools();
   return {
-    names: result.tools.map((t) => t.definition.name),
-    tools: result.tools,
-    services: installed.services.map((service) => service.definition.name),
-    skipped: result.skipped,
-    layer,
+    names: tools.map((t) => t.definition.name),
+    tools,
+    services: layer.services.map((service) => service.name),
+    skipped: built.toolbox.skippedTools(),
+    layer: layer.services.length > 0 ? layer : undefined,
+    toolbox: built.toolbox,
     settings: parsed.settings,
     entries,
     lines,
@@ -248,7 +241,7 @@ describe('服务启动时装配插件与工具', () => {
     expect(error).toBe('工具定义有误：same（重名）；list_tasks（重名）');
   });
 
-  it('有服务叫 monitor（和监听任务的文档重名）、监听任务的文档有误：返回错误信息（服务打到 stderr 后退出）', () => {
+  it('有服务叫 monitor（和监听任务的文档重名）、监听任务的文档有误：声明了服务时返回错误信息（服务打到 stderr 后退出）', () => {
     expect(
       assemble([definePlugin({ name: 'a', services: [fakeService({ name: 'monitor' })] })]).error,
     ).toBe('服务名 monitor 和监听任务的文档重名，服务改个名字');
@@ -257,11 +250,25 @@ describe('服务启动时装配插件与工具', () => {
       assemble([definePlugin({ name: 'a', services: [fakeService()] })], {}, { monitorDoc: broken })
         .error,
     ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
-    // 没装上服务时没有监听，不看元文档
+    // 一个服务都没有声明时没有监听，不看元文档
     expect(
       assemble([definePlugin({ name: 'a', tools: [tool('a1')] })], {}, { monitorDoc: broken })
         .names,
     ).toEqual(['a1', ...taskToolNames, ...memoryToolNames]);
+    // 声明了服务、启动时缺凭据没装上：运行中随时可能装上，照样看元文档
+    expect(
+      assemble(
+        [
+          definePlugin({
+            name: 'a',
+            credentials: [credential('NEED_KEY')],
+            services: [fakeService({ env: ['NEED_KEY'] })],
+          }),
+        ],
+        {},
+        { monitorDoc: broken },
+      ).error,
+    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
   });
 
   it('插件的工具和读文档、调服务重名时也报工具重名', () => {
@@ -387,6 +394,21 @@ describe('插件的声明', () => {
     expect(error).toBe(`插件定义有误：p（${p.join('，')}）；q（${q.join('，')}）`);
   });
 
+  it('服务自动有的三项的名字也过名字的规矩：服务名以 luoli 开头时报声明有误', () => {
+    const { error } = assemble([
+      definePlugin({ name: 'p', services: [fakeService({ name: 'luoli_weather' })] }),
+    ]);
+
+    const label = '服务 luoli_weather 的设置项名';
+    expect(error).toBe(
+      `插件定义有误：p（${[
+        `${label} LUOLI_WEATHER_ENABLED 不可以 LUOLI_ 开头`,
+        `${label} LUOLI_WEATHER_MAX_REQUESTS_PER_DAY 不可以 LUOLI_ 开头`,
+        `${label} LUOLI_WEATHER_MIN_INTERVAL_MINUTES 不可以 LUOLI_ 开头`,
+      ].join('，')}）`,
+    );
+  });
+
   it('插件的问题和服务声明的问题一起列出：插件一行，服务一行', () => {
     const { error } = assemble([
       definePlugin({
@@ -409,7 +431,7 @@ describe('插件的声明', () => {
     );
   });
 
-  it('得出插件的项：一个插件里先凭据（照声明的次序）、再设置项、再各个服务的两项限制；插件照清单的先后', () => {
+  it('得出插件的项：一个插件里先凭据（照声明的次序）、再设置项、再各个服务自动有的三项（开关、两项限制）；插件照清单的先后', () => {
     const checked = checkPlugins([
       definePlugin({
         name: 'alpha',
@@ -427,8 +449,10 @@ describe('插件的声明', () => {
       ['ALPHA_HOST', { plugin: 'alpha', role: 'credential' }],
       ['ALPHA_KEY', { plugin: 'alpha', service: 'one', role: 'credential' }],
       ['ALPHA_COUNT', { plugin: 'alpha', role: 'setting' }],
+      ['ONE_ENABLED', { plugin: 'alpha', service: 'one', role: 'enabled' }],
       ['ONE_MAX_REQUESTS_PER_DAY', { plugin: 'alpha', service: 'one', role: 'max-requests' }],
       ['ONE_MIN_INTERVAL_MINUTES', { plugin: 'alpha', service: 'one', role: 'min-interval' }],
+      ['TWO_ENABLED', { plugin: 'beta', service: 'two', role: 'enabled' }],
       ['TWO_MAX_REQUESTS_PER_DAY', { plugin: 'beta', service: 'two', role: 'max-requests' }],
       ['TWO_MIN_INTERVAL_MINUTES', { plugin: 'beta', service: 'two', role: 'min-interval' }],
     ]);
@@ -780,7 +804,7 @@ describe('和风天气的私钥：内容或文件', () => {
       QWEATHER_KEY_ID: 'key-id\n0001',
     });
     expect(result.error).toMatch(
-      /^设置文件有误（.+）：\n- QWEATHER_KEY_ID 不可包含换行等控制字符\n- QWEATHER_PRIVATE_KEY 不可包含换行等控制字符$/,
+      /^设置文件有误（.+）：\n- QWEATHER_KEY_ID 不可包含换行等控制字符\n- QWEATHER_PRIVATE_KEY 不可包含换行以外的控制字符$/,
     );
   });
 });

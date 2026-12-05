@@ -955,6 +955,31 @@ export function createMonitorEngine({
       rearmSafely();
     },
 
+    /**
+     * 安装着的服务变了（ADR-0023：运行中安装、卸下、停用）：上次因为服务未安装查不到、现在装上了的来源，
+     * 排好的下次检查还没到的挪到现在马上查（同启动时的对账）；卸下的不用管，下一次检查照「服务未安装」处理。
+     * 在那一串里调用；出错只记日志
+     */
+    servicesChanged(): void {
+      if (!started || stopped) return;
+      const now = clock.now();
+      for (const sourceId of watchedSources()) {
+        try {
+          const source = feeds.source(sourceId);
+          if (
+            source?.failure?.kind === 'unavailable' &&
+            layer.services.some(({ name }) => name === source.service) &&
+            (!source.nextCheckAt || Date.parse(source.nextCheckAt) > now.getTime())
+          ) {
+            feeds.setNextCheck(sourceId, now.toISOString());
+          }
+        } catch (error) {
+          failed(sourceId, 'services', error);
+        }
+      }
+      rearmSafely();
+    },
+
     /** 不再盯（取消了）：没有任务盯着的来源不再查。在那一串里调用；出错只记日志 */
     unwatch(taskId: number): void {
       release(taskId);

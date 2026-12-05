@@ -1,6 +1,7 @@
 import type {
   ConversationSettings,
   ConversationSettingsSource,
+  InstalledTool,
   ReplyFormat,
   Secrets,
 } from '../../core/index.js';
@@ -45,11 +46,13 @@ export function modelCache(
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
  * 当前的接口三项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）。
+ * 给了 tools 时（ADR-0023）另给这次用的工具清单：此刻安装着的服务、凭据齐了的插件工具对应的那一份。
  * 核心在一次回复、一次摘要开始时调用它，分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
   modelOf: (values: SettingValues) => Model,
+  tools?: () => readonly InstalledTool[],
 ): ConversationSettingsSource {
   return () => {
     const values = settings.values();
@@ -72,6 +75,7 @@ export function conversationSource(
       },
       memory: values.LUOLI_MEMORY,
       disabledTools: values.LUOLI_MEMORY ? [] : memoryToolNames,
+      ...(tools ? { tools: tools() } : {}),
     };
   };
 }

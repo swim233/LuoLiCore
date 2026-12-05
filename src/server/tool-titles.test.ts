@@ -12,11 +12,13 @@ import { testPrompts } from '../core/test-prompts.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose } from '../net/test-server.js';
 import { definePlugin } from '../plugin-api.js';
-import { plainCredentials } from './credentials.js';
+import { parseServerConfig } from './config.js';
+import { createCredentialSecrets } from './credentials.js';
 import { openFeedsDb } from './feeds-db.js';
-import { installPlugins, setupServiceTools } from './plugins.js';
+import { checkPlugins } from './plugins.js';
 import { createServiceLayer } from './services/layer.js';
 import { fakeService, recording } from './services/test-services.js';
+import { createToolBox } from './toolbox.js';
 import { toolSummaries } from './tool-summary.js';
 
 // 工具的显示名（ADR-0019）：十二个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」），
@@ -42,35 +44,40 @@ function assembleAll(): InstalledTool[] {
       }),
     ],
   });
-  const installed = installPlugins({
-    plugins: [...plugins, weather],
-    credentials: plainCredentials({}),
-    logger,
-    report,
+  const pluginList = [...plugins, weather];
+  const checked = checkPlugins(pluginList);
+  if (!checked.ok) throw new Error(checked.error);
+  const env = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
+  const parsed = parseServerConfig(env, {
+    systemUser: () => 'alice',
+    pluginSettings: checked.settings,
   });
-  if (!installed.ok) throw new Error(installed.error);
+  if (!parsed.ok) throw new Error(parsed.error);
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester();
   onClose(async () => {
     await requester.close();
     feeds.close();
   });
-  const layer = createServiceLayer({ services: installed.services, feeds, requester, logger });
-  const result = setupServiceTools({
-    tools: installed.tools,
-    services: layer,
+  const secrets = createCredentialSecrets();
+  const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
+  const built = createToolBox({
+    plugins: pluginList,
+    settings: parsed.settings,
+    env,
+    layer,
     tasks: () => {
       throw new Error('不该取任务服务');
     },
     memories: () => {
       throw new Error('不该取记忆的服务');
     },
-    credentials: plainCredentials({}),
+    secrets,
     logger,
     report,
   });
-  if (!result.ok) throw new Error(result.error);
-  return result.tools;
+  if (!built.ok) throw new Error(built.error);
+  return [...built.toolbox.tools()];
 }
 
 describe('十二个工具的显示名', () => {

@@ -797,14 +797,14 @@ export type TasksResponse = { tasks: TaskRow[] };
 export type SettingGroup = 'general' | 'model' | 'reply' | 'telegram' | 'tools';
 
 /**
- * 插件的一项属于谁（ADR-0023）：插件名；属于某个服务的凭据（出现在那个服务的 env 里）和服务的两项限制带
- * 服务名。role：credential 凭据、setting 插件的设置项、max-requests 服务的每日请求上限、min-interval
- * 服务的监听最短间隔
+ * 插件的一项属于谁（ADR-0023）：插件名；属于某个服务的凭据（出现在那个服务的 env 里）和服务自动有的三项带
+ * 服务名。role：credential 凭据、setting 插件的设置项、enabled 服务的开关、max-requests 服务的每日请求上限、
+ * min-interval 服务的监听最短间隔
  */
 export type SettingOwner = {
   plugin: string;
   service?: string;
-  role: 'credential' | 'setting' | 'max-requests' | 'min-interval';
+  role: 'credential' | 'setting' | 'enabled' | 'max-requests' | 'min-interval';
 };
 
 /**
@@ -907,8 +907,11 @@ export type SettingsService = {
   summary: string;
   /** 来自哪个插件 */
   plugin: string;
+  /** 开关（<服务名>_ENABLED）开没开；关着时是停用，当作没安装（ADR-0023） */
+  enabled: boolean;
+  /** 此刻装没装上：开关开着、必需的凭据都齐、检查通过 */
   installed: boolean;
-  /** 没装上时：缺的凭据名 */
+  /** 必需的凭据里此刻缺的（停用的也照凭据算）；不缺时没有 */
   missing?: string[];
   /** 接口数 */
   endpoints: number;
@@ -918,9 +921,9 @@ export type SettingsService = {
    * 必需的凭据，各自设没设（不给值），照合并以后的设置算；能由文件给出的凭据，那个环境变量设了也算设了
    */
   env: Array<{ name: string; set: boolean }>;
-  /** 装上的才有：每天最多发多少次请求（设置里的值，<服务名>_MAX_REQUESTS_PER_DAY） */
+  /** 每天最多发多少次请求（设置里的值，<服务名>_MAX_REQUESTS_PER_DAY）。核心服务总是给（没安装的也给） */
   maxRequestsPerDay?: number;
-  /** 装上的才有：今天（服务器的时区）已经发了多少次 */
+  /** 今天（服务器的时区）已经发了多少次。核心服务总是给（没安装的也给） */
   requestsToday?: number;
 };
 
@@ -974,7 +977,8 @@ export type SettingsTestResponse =
  * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
  * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接时出现：not-testable
- * （送了接口三项以外的名字）；修改和测试连接时都会出现：not-live（插件的项，暂不可在运行中修改，ADR-0023）
+ * （送了接口三项以外的名字）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
+ * 不带值、路径）；control-multiline：多行的项里有换行以外的控制字符（启动时也用）
  */
 export type SettingProblemCode =
   | 'required'
@@ -987,6 +991,7 @@ export type SettingProblemCode =
   | 'ids'
   | 'too-long'
   | 'control'
+  | 'control-multiline'
   | 'wait-order'
   | 'unknown'
   | 'startup'
@@ -994,7 +999,7 @@ export type SettingProblemCode =
   | 'type'
   | 'comma'
   | 'max-wait-order'
-  | 'not-live';
+  | 'config';
 
 /**
  * 一项不过：名字（请求里的原样）、代号、一句说法（不带名字、不带值），以及代号带的数：int-range 有 min、max，
@@ -1013,7 +1018,13 @@ export type SettingProblemItem = {
 export type SettingsPatchError = ErrorResponse & { problems?: SettingProblemItem[] };
 
 /** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（整份，同 GET 的 items） */
-export type SettingsEvent = { items: SettingItem[] };
+export type SettingsEvent = {
+  items: SettingItem[];
+  /** 这次修改动了插件的项时（ADR-0023）：工具此刻的情况（同 GET 的 tools） */
+  tools?: SettingsTool[];
+  /** 这次修改动了插件的项时：服务此刻的情况（同 GET 的 services） */
+  services?: SettingsService[];
+};
 
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 

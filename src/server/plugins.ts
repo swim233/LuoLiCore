@@ -1,32 +1,12 @@
-import type { InstalledTool, Logger, ToolDefinition } from '../core/index.js';
-import type { Plugin, PluginSetting, ServiceDefinition } from '../plugin-api.js';
-import { setupTools } from '../shared/tools.js';
+import type { Plugin, PluginSetting } from '../plugin-api.js';
 import { startupItemNames } from './config.js';
-import { CredentialError, type CredentialSource } from './credentials.js';
-import { createMonitorDoc, monitorDocClash, type MonitorDoc } from './monitors/docs.js';
-import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
-import type { MemoryService } from './memories/service.js';
-import { createMemoryTools } from './memories/tools.js';
-import {
-  checkServices,
-  installServices,
-  ServiceDefinitionError,
-  type InstalledService,
-  type ServiceLimits,
-  type SkippedService,
-} from './services/install.js';
-import type { ServiceLayer } from './services/layer.js';
-import { createServiceTools } from './services/tools.js';
+import { checkServices, ServiceDefinitionError } from './services/install.js';
 import { isSettingName, type PluginSettingDefinition } from './settings/definitions.js';
 import { limitNames, pluginSettingDefinitions } from './settings/plugin-settings.js';
-import type { TaskService } from './tasks/service.js';
-import { createTaskTools } from './tasks/tools.js';
 
 // 插件（ADR-0014）：服务启动时先检查插件清单（plugins/index.ts）的声明（checkPlugins），得出插件的项
-// （凭据、设置项、服务的两项限制，ADR-0023），并进设置的那张表；设置合并好以后分两步装配。先装插件：
-// 取出插件里的工具，照合并以后的设置装上插件声明的服务；再装工具：插件的工具、读文档与调服务两个工具
-// （装上了服务时）、服务自己的任务工具（ADR-0010）、试跑监听与查动态两个工具（装上了服务时），最后是
-// 记忆的三个工具（ADR-0019），按这个顺序发给模型
+// （凭据、设置项、服务自动有的三项，ADR-0023），并进设置的那张表。设置合并好以后由工具箱（toolbox.ts）
+// 照设置装上服务和工具，运行中跟着设置安装、卸下
 
 /** 插件清单有误（名字不合规、重名、凭据和设置项的声明有误……）。信息里列出每个插件与它的问题 */
 export class PluginDefinitionError extends Error {
@@ -48,7 +28,7 @@ const reservedPrefix = 'LUOLI_';
 
 /**
  * 检查插件清单的声明（启动时最先做，不看环境变量和设置文件）：插件名（规则同工具名）与重名；凭据和设置项
- * 的声明；服务、工具的 env 里的名字都在凭据里声明过；名字（凭据、设置项、fileEnv，和服务自动有的两项）全部
+ * 的声明；服务、工具的 env 里的名字都在凭据里声明过；名字（凭据、设置项、fileEnv，和服务自动有的三项）全部
  * 插件里不重复，不以 LUOLI_ 开头，不和核心服务的项重名；再检查服务的声明（见 checkServices）。
  * 有误时返回错误信息（服务打到 stderr 后退出），问题一次列全：插件的问题一行，服务的问题一行。
  * 没有问题时给出插件的项（照表里的次序，见 pluginSettingDefinitions）
@@ -81,7 +61,7 @@ export function checkPlugins(
     if (counts.get(name)! > 1) problem('重名');
 
     // 名字的规矩；合规的记下来，最后查重名
-    // label：「凭据名」「设置项名」「凭据 X 的 fileEnv」
+    // label：「凭据名」「设置项名」「凭据 X 的 fileEnv」「服务 X 的设置项名」
     const checkName = (label: string, variable: unknown): variable is string => {
       if (typeof variable !== 'string' || !variableName.test(variable)) {
         problem(`${label} ${String(variable) || '（空）'} 须为大写字母、数字和下划线，以字母开头`);
@@ -119,11 +99,12 @@ export function checkPlugins(
           problem(`服务 ${service.name} 的 env 中的 ${variable} 未声明为凭据`);
         }
       }
-      // 服务自动有的两项（服务名合规、不重名时；服务名的问题由服务的检查报）
+      // 服务自动有的三项（服务名合规、不重名时；服务名的问题由服务的检查报）：名字同样过名字的规矩
+      // （服务名以 luoli 开头时推出的名字以 LUOLI_ 开头）
       if (pluginName.test(service.name) && serviceCounts.get(service.name) === 1) {
-        const names = limitNames(service.name);
-        claim(names.maxRequests, name);
-        claim(names.minInterval, name);
+        for (const variable of Object.values(limitNames(service.name))) {
+          checkName(`服务 ${service.name} 的设置项名`, variable);
+        }
       }
     }
     for (const tool of plugin.tools) {
@@ -183,131 +164,4 @@ function settingProblems(setting: PluginSetting): string[] {
     problems.push('的类型须为 int 或 switch');
   }
   return problems;
-}
-
-/**
- * 第一步，装插件：取出插件里的工具（之后装配工具时再检查），装上插件声明的服务（见 installServices：缺凭据
- * 的不装，各提示一行）。插件的声明要先查过（checkPlugins）。凭据取合并以后的设置（credentials），护栏取
- * 服务的两项设置（limits）。服务的配置有误时返回错误信息（服务打到 stderr 后退出）
- */
-export function installPlugins({
-  plugins,
-  credentials,
-  limits,
-  logger,
-  report,
-}: {
-  plugins: readonly Plugin[];
-  credentials: CredentialSource;
-  /** 服务的护栏；不给时用声明里的 */
-  limits?: (definition: ServiceDefinition) => ServiceLimits;
-  logger: Logger;
-  report: (line: string) => void;
-}):
-  | {
-      ok: true;
-      tools: ToolDefinition[];
-      services: InstalledService[];
-      /** 缺凭据没装上的服务 */
-      skippedServices: SkippedService[];
-    }
-  | { ok: false; error: string } {
-  const installed = installServices(
-    plugins.flatMap((plugin) => plugin.services),
-    credentials,
-    { logger, report, ...(limits ? { limits } : {}) },
-  );
-  if (!installed.ok) return installed;
-  return {
-    ok: true,
-    tools: plugins.flatMap((plugin) => plugin.tools),
-    services: installed.services,
-    skippedServices: installed.skipped,
-  };
-}
-
-/**
- * 工具的凭据：凭据齐了的工具取它们的值（由文件给出的这时才读，读不了算配置有误，问题一次列全）；
- * 缺凭据的工具不取（之后不装）
- */
-function toolEnv(
-  definitions: readonly ToolDefinition[],
-  credentials: CredentialSource,
-): { ok: true; env: Record<string, string> } | { ok: false; error: string } {
-  const env: Record<string, string> = {};
-  const problems = new Set<string>();
-  for (const definition of definitions) {
-    if (!definition.env.every((name) => credentials.has(name))) continue;
-    for (const name of definition.env) {
-      try {
-        const value = credentials.read(name);
-        if (value !== undefined) env[name] = value;
-      } catch (error) {
-        if (!(error instanceof CredentialError)) throw error;
-        problems.add(`工具 ${definition.name} 的配置有误：${error.message}`);
-      }
-    }
-  }
-  return problems.size > 0 ? { ok: false, error: [...problems].join('\n') } : { ok: true, env };
-}
-
-/**
- * 第二步，装工具：插件的工具在前；装上了服务时（给了服务层）接上读文档、调服务两个工具；
- * 然后是任务的四个工具；装上了服务时接着是试跑监听、查动态两个工具（ADR-0014），这时 read_docs 能读元文档
- * 「监听任务的写法」，建任务、改任务能写监听任务；最后是记忆的三个工具（ADR-0019，总是有，这次回复给不给
- * 由设置里的开关定）。按这个顺序发给模型。
- * 工具清单有误、元文档有误、有服务叫 monitor（和元文档重名）、工具的凭据由文件给出却读不了时返回错误信息
- * （服务打到 stderr 后退出）；缺凭据的工具不装，各提示一行（见 setupTools）。任务服务、记忆的服务要等包过
- * 一层的存储建好才有，给的是取服务的函数，工具执行时才取它
- */
-export function setupServiceTools({
-  tools,
-  services,
-  tasks,
-  memories,
-  credentials,
-  logger,
-  report,
-  monitorDoc = createMonitorDoc(),
-}: {
-  /** 插件里的工具（installPlugins 的结果） */
-  tools: readonly ToolDefinition[];
-  /**
-   * 服务层；一个服务都没装上时（不给，或者里面没有服务）没有读文档、调服务、试跑监听、查动态四个工具，
-   * 也不能建监听任务
-   */
-  services?: ServiceLayer;
-  tasks: () => Pick<
-    TaskService,
-    'create' | 'list' | 'cancelIn' | 'update' | 'now' | 'monitorStatus' | 'allows' | 'readFeed'
-  >;
-  memories: () => Pick<MemoryService, 'assistant'>;
-  /** 工具的凭据（插件的工具才要） */
-  credentials: CredentialSource;
-  logger: Logger;
-  report: (line: string) => void;
-  /** 元文档；测试里换成临时文件 */
-  monitorDoc?: MonitorDoc;
-}):
-  | { ok: true; tools: InstalledTool[]; skipped: Array<{ name: string; missing: string[] }> }
-  | { ok: false; error: string } {
-  const layer = services && services.services.length > 0 ? services : undefined;
-  const install = (definitions: readonly ToolDefinition[]) => {
-    const env = toolEnv(definitions, credentials);
-    if (!env.ok) return env;
-    return setupTools(definitions, env.env, { logger, report, has: credentials.has });
-  };
-  if (!layer) {
-    return install([...tools, ...createTaskTools(tasks), ...createMemoryTools(memories)]);
-  }
-  const problem = monitorDocClash(layer.services) ?? monitorDoc.check();
-  if (problem) return { ok: false, error: problem };
-  return install([
-    ...tools,
-    ...createServiceTools(layer, { monitorDoc }),
-    ...createTaskTools(tasks, { monitors: { services: layer.services } }),
-    createTryMonitorTool({ layer, checkConversation: (id) => tasks().allows(id) }),
-    createReadFeedTool({ tasks }),
-    ...createMemoryTools(memories),
-  ]);
 }
