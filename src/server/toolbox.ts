@@ -43,6 +43,7 @@ import type {
   UpdateProblem,
 } from './settings/settings.js';
 import type { PluginToolExtras } from './plugin-tools.js';
+import { createSendFileTools, sendFileToolNames, type SendFilesDeps } from './send-files/tools.js';
 import type { TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
 import type { SettingsToolGroup } from './types.js';
@@ -53,7 +54,7 @@ import type { SettingsToolGroup } from './types.js';
 // refresh 照当时的设置重新算：服务层换成此刻安装着的服务，工具清单换成新的一份（回复、摘要开始时经设置来源取）。
 // 一个服务此刻算安装：开关开着，必需的凭据都齐，检查通过。工具的次序：插件的工具（凭据齐了的）、读文档与调服务
 // 两个工具（至少一个服务安装着时）、任务的四个工具（这时带上监听的部分）、试跑监听与查动态两个工具（同读文档）、
-// 记忆的三个工具。工具的开关（LUOLI_TOOL_*）关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，
+// 记忆的三个工具、发送文件的两个工具（ADR-0024）。工具的开关（LUOLI_TOOL_*）关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，
 // 任务工具里监听的部分一并去掉
 
 /** 任务工具、试跑监听、查动态要的任务服务 */
@@ -76,7 +77,7 @@ export type ToolEntry = { readonly name: string; readonly title: string; readonl
 
 /**
  * 全部可能出现的工具（启动时定下来，ADR-0023）：插件的全部工具，声明了服务时连同服务的四个工具、带监听的任务
- * 工具，加上记忆的三个工具。每个工具的开关、组照它；呈现历史里的工具调用、界面摘要和显示名用它：一个工具此刻
+ * 工具，加上记忆的三个工具、发送文件的两个工具。每个工具的开关、组照它；呈现历史里的工具调用、界面摘要和显示名用它：一个工具此刻
  * 卸下、停用了，历史里它的调用照旧呈现、照旧显示。服务的工具里的服务、接口名称照全部声明了的服务写
  */
 export type ToolCatalog = {
@@ -93,7 +94,7 @@ export type ToolCatalog = {
   /**
    * 这一刻的工具定义（工具箱用）：插件的工具在前；给了 serving（至少一个服务安装着）时接上服务的工具、任务
    * 工具、试跑监听、查动态，monitors 为 false 时（「测试监听」关着）任务工具不带监听的部分、没有试跑监听；最后是
-   * 记忆的三个工具
+   * 记忆的三个工具、发送文件的两个工具
    */
   definitions(serving: ServingLayer | undefined, monitors?: boolean): ToolDefinition[];
 };
@@ -130,6 +131,12 @@ const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: read
     tools: memoryToolNames,
     master: 'LUOLI_MEMORY',
   },
+  {
+    id: 'files',
+    title: '发送文件',
+    desc: '把网上的文件或写好的文本文件发到会话中。',
+    tools: sendFileToolNames,
+  },
 ];
 
 /** 核心服务自己的几组工具的 id：插件名不能是它们（插件的组的 id 是插件名） */
@@ -146,6 +153,7 @@ export function createToolCatalog({
   layer,
   tasks,
   memories,
+  sendFiles,
   monitorDoc = createMonitorDoc(),
 }: {
   plugins: readonly Plugin[];
@@ -153,6 +161,8 @@ export function createToolCatalog({
   layer: () => Pick<ServiceLayer, 'call' | 'check' | 'readDoc'>;
   tasks: () => Tasks;
   memories: () => Pick<MemoryService, 'assistant'>;
+  /** 发送文件的两个工具要的请求器、投递方、查平台（工具执行时才取） */
+  sendFiles: () => SendFilesDeps;
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
 }): { ok: true; catalog: ToolCatalog } | { ok: false; error: string } {
@@ -167,7 +177,12 @@ export function createToolCatalog({
 
   function definitions(serving: ServingLayer | undefined, monitors = true): ToolDefinition[] {
     if (!serving) {
-      return [...pluginTools, ...createTaskTools(tasks), ...createMemoryTools(memories)];
+      return [
+        ...pluginTools,
+        ...createTaskTools(tasks),
+        ...createMemoryTools(memories),
+        ...createSendFileTools(sendFiles),
+      ];
     }
     return [
       ...pluginTools,
@@ -181,6 +196,7 @@ export function createToolCatalog({
         : []),
       createReadFeedTool({ tasks }),
       ...createMemoryTools(memories),
+      ...createSendFileTools(sendFiles),
     ];
   }
 

@@ -1,12 +1,9 @@
 import type { FileCategory } from '../../core/index.js';
+import type { TelegramSend } from './ui.js';
+
+export type { TelegramSend } from './ui.js';
 
 // 发送文件的两个工具准备好的文件（ADR-0024）：网址下载、检查过的，或她写的文本文件。还没有投递，也没有存进文件存储
-
-/**
- * Telegram 的发法：照片、视频、音频、动图、文件，各用对应的接口。照片和视频能放进同一个相册，文件只和文件、
- * 音频只和音频放一组，动图各自单独一条（见 group.ts）
- */
-export type TelegramSend = 'photo' | 'video' | 'audio' | 'animation' | 'document';
 
 /** 准备好的一个文件 */
 export type PreparedFile = {

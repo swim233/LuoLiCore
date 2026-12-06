@@ -61,6 +61,14 @@ const otherExtensions = new Set([
   ...['rtf', 'epub', 'mobi', 'pages', 'key', 'numbers'],
 ]);
 
+/** 动态网页的扩展名：网址里的它说明不了文件的类型（export.php?format=csv 给的是 CSV） */
+const dynamicPageExtensions = new Set(['php', 'asp', 'aspx', 'jsp', 'cgi']);
+
+/** 扩展名（不分大小写）是不是动态网页的（php、asp、aspx、jsp、cgi） */
+export function isDynamicPageExtension(extension: string): boolean {
+  return dynamicPageExtensions.has(extension.toLowerCase());
+}
+
 /** 扩展名（不分大小写）是不是认得的扩展名：收的类型的，或常见的别的类型的 */
 export function isKnownExtension(extension: string): boolean {
   const lower = extension.toLowerCase();

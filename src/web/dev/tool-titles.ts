@@ -14,6 +14,8 @@ export const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
   add_memory: '新增记忆',
   update_memory: '更新记忆',
   delete_memory: '删除记忆',
+  send_file: '发送文件',
+  send_text_file: '发送文本文件',
 };
 
 /** 模拟的工具的显示名；表里没有的（模拟一个删掉了的工具）没有 */

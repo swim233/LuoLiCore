@@ -482,6 +482,60 @@ describe('准备网址', () => {
     ]);
   });
 
+  it('网址的最后一段是动态网页（php、asp、aspx、jsp、cgi）、没给文件名的文本：当作没有扩展名，看服务器报的类型', async () => {
+    const csv = utf8('a,b\n1,2\n');
+    const web = await serve(
+      router({
+        '/export.php': file(csv, { 'content-type': 'text/csv' }),
+        '/data.ASPX': file(utf8('{"a":1}'), { 'content-type': 'application/json; charset=utf-8' }),
+        '/run.cgi': file(utf8('结果\n'), { 'content-type': 'application/octet-stream' }),
+        '/list.jsp': file(utf8('说明\n')),
+        // 给了文件名的照文件名认
+        '/get.php': file(csv, {
+          'content-type': 'text/csv',
+          'content-disposition': 'attachment; filename="script.php"',
+        }),
+        '/named.asp': file(csv, {
+          'content-type': 'text/plain',
+          'content-disposition': 'attachment; filename="report.csv"',
+        }),
+        // 二进制照旧按内容认、换扩展名；像网页的照旧是网页
+        '/image.php': file(samples['image/png'], { 'content-type': 'image/png' }),
+        '/page.php': file(utf8('<!doctype html><title>x</title>'), {
+          'content-type': 'text/plain',
+        }),
+      }),
+    );
+    const paths = [
+      '/export.php?format=csv',
+      '/data.ASPX',
+      '/run.cgi',
+      '/list.jsp',
+      '/get.php',
+      '/named.asp',
+      '/image.php',
+      '/page.php',
+    ];
+
+    const { files, failed } = await prepareUrls(
+      paths.map((path) => `${web.origin}${path}`),
+      { requester: requester() },
+    );
+
+    expect(files.map(({ index, name, mediaType }) => [index, name, mediaType])).toEqual([
+      [0, 'export.csv', 'text/csv'],
+      [1, 'data.json', 'application/json'],
+      [2, 'run.txt', 'text/plain'],
+      [3, 'list.txt', 'text/plain'],
+      [5, 'report.csv', 'text/csv'],
+      [6, 'image.png', 'image/png'],
+    ]);
+    expect(failed.map(({ index, reason }) => [index, reason])).toEqual([
+      [4, '不支持此类型的文件'],
+      [7, '网址指向网页，不是文件；请用 fetch 读取'],
+    ]);
+  });
+
   it('超过 50 MB：Content-Length 写着超过的不读；一直写的读到 50 MB 就停下，不读完', async () => {
     const written = { bytes: 0 };
     const web = await serve(

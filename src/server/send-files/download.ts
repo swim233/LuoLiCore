@@ -3,6 +3,7 @@ import { FetchError, type FetchResponse, type Requester } from '../../net/index.
 import {
   recognizeDownload,
   extensionsOf,
+  isDynamicPageExtension,
   isKnownExtension,
   movieDuration,
   telegramSendOf,
@@ -284,12 +285,21 @@ async function download(
   if (body.truncated) return fail('too-large', downloadReasons.tooLarge);
   const data = body.bytes;
 
-  const rawName =
-    dispositionFileName(response.headers.get('content-disposition')) ?? urlFileName(response.url);
+  const dispositionName = dispositionFileName(response.headers.get('content-disposition'));
+  const rawName = dispositionName ?? urlFileName(response.url);
   const cleanName = rawName === undefined ? undefined : sanitizeFileName(rawName);
+  const nameExtension = cleanName === undefined ? undefined : extensionOf(cleanName);
+  // 文件名取自网址、最后一段是动态网页（export.php?format=csv）时，扩展名说明不了文件的类型：当作没有，文本照
+  // 服务器报的类型认；二进制照旧按内容认（这几个扩展名本来就挑不出类型），名字里的扩展名照样换掉
+  const extension =
+    nameExtension !== undefined &&
+    dispositionName === undefined &&
+    isDynamicPageExtension(nameExtension)
+      ? undefined
+      : nameExtension;
   const type = recognizeDownload({
     data,
-    ...(cleanName && extensionOf(cleanName) ? { extension: extensionOf(cleanName) } : {}),
+    ...(extension !== undefined ? { extension } : {}),
     ...(response.mimeType ? { declaredType: response.mimeType } : {}),
   });
   if (type === 'webpage') return fail('webpage', downloadReasons.webpage, { bytes: data.length });

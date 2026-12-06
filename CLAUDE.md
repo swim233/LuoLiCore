@@ -126,7 +126,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。术语见 `CONT
 1. 文档：ADR-0024、`CONTEXT.md`、本文件；顺带把 ADR-0012 里「Bot API 10.1 起」改成 10.2 起（已完成）。
 2. 核心：文件存储收新的类型（视频、音频、文档、文本、ZIP，按文件头核对）；工具结果里「只在这一次回复交给模型」的文字和图片（不存、以后的回复不带）；工具结果里给界面用的数据（已完成）。
 3. 下载和检查：经安全请求下载（单个 50 MB、合计 100 MB、同时下载），认类型、认出网页、取文件名，文本文件的检查，照相册的规矩分组（已完成）。
-4. 两个工具：参数、结果、报错、界面摘要、显示名、「工具与服务」里的「发送文件」一组；按平台投递（Telegram 交给前端，网页会话存进文件存储，CLI 报错）；部分失败。
+4. 两个工具：参数、结果、报错、界面摘要、显示名、「工具与服务」里的「发送文件」一组；按平台投递（Telegram 交给前端，网页会话存进文件存储，CLI 报错）；部分失败（已完成）。
 5. Telegram：照片、视频、音频、动图、文件、相册的发法，说明文字、引用、论坛话题、「正在发送」的状态；先发出这一步已经说的话再发文件；「自己决定」的回复里攒着；文件不写进本地的文件存储。
 6. 核心服务的接口：取文件（作为附件下载，视频能拖进度，HTML 当纯文字）；数据接口和实时事件带上发出的文件（Telegram 会话的只有名称、类型、大小）。
 7. 组件库：气泡里的文件块（图片、相册、视频、音频、文档卡片、未保存的卡片、未发送那一行）；展示页加上这几种的状态。
@@ -601,7 +601,17 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。术语见 `CONT
     - 每个文件另算：图片的宽高；MP4、MOV 的时长（读 `mvhd`，读不出就没有）；Telegram 的发法（`telegramSendOf`，照下面的「发法（Telegram）」，图片读不出宽高时按照片）。
     - 文本文件：收的扩展名在 `text-files.ts` 的 `textExtensions`（Markdown、TXT、CSV、TSV、JSON、HTML、XML、YAML 等，字幕歌词，常见的代码和脚本）。内容先去掉 NUL；「content 不可为空」按去掉首尾空白以后算；1 MB 按 UTF-8 的字节数。文件名重复按 NFC 规范化以后不分大小写比。几条同时不对时照文件的先后、同一个文件里照报错的先后只报第一条。
     - 日志：每个实际下载的网址一行 `send_file.download`（结果的类别、状态码、字节数、认出的媒体类型、耗时），不记网址和文件名；第 4 步接上。
-    - 已知、留给第 4 步的：网址以 `.php`、`.aspx` 这类动态网页结尾、内容是文本又没给文件名时，现在是「不支持此类型的文件」，第 4 步改成当作没有扩展名。
+    - 动态网页的扩展名（`php`、`asp`、`aspx`、`jsp`、`cgi`）：文件名取自网址、内容是文本时当作没有扩展名，照服务器报的类型认（`/export.php?format=csv` 报 `text/csv` → `export.csv`）；`Content-Disposition` 给了文件名的照那个名字认（第 4 步加的）。
+  - 已有（第 4 步，两个工具和投递；代码在 `src/server/send-files/` 的 `tools.ts`、`deliver.ts`、`describe.ts`、`ui.ts`）：
+    - 两个工具由 `createSendFileTools` 造，接在工具清单的最后（记忆的三个后面，有没有服务都有）；核心服务自己的组多一组 `files`「发送文件」（说明「把网上的文件或写好的文本文件发到会话中。」），排在「记忆」后面，插件名不能叫 `files`。开关 `LUOLI_TOOL_SEND_FILE`、`LUOLI_TOOL_SEND_TEXT_FILE` 由现有的机制自动有。时限 3 分钟，历史呈现 `full`。说明、参数说明、结果、报错、界面摘要照 `brief-r5.md` 的原文。
+    - 检查的先后：会话的平台（CLI 是「CLI 会话不能发送文件」，什么都不下载；平台没有登记投递方时是内部错误，同样不下载）、参数（个数、`caption` 的长度按 UTF-16 数，比 Telegram 严）、准备文件（第 3 步）、分组、投递。`caption` 去掉首尾空白，是空的当作没填。原文之外只有三句内部错误（没有会话 id、找不到会话、没有登记这个平台的投递方，都是普通的 `Error`）。
+    - `send_file` 的结果：已发送、未发送的各行照她给的先后，各自从 1 编号；没发出的把下载、投递两步的合在一起；一个都没发出时以 `ToolError` 结束，没有 `ui`。发出的图片（含 GIF）里不超过 10 MB 的和「以下附上…」那一行放在 `transient`，一张都不附时没有那一行。`send_text_file` 投递有一个没成就整次以错误结束（投递方给的原因）。
+    - 种类、格式、大小的写法是纯函数（`describe.ts` 的 `kindOf`、`formatOf`、`formatSize`）：不到 1 KB 写「860 B」；KB 不到 10 带一位小数、否则取整；MB 带一位小数；末尾的 `.0` 去掉（「3 KB」「1 MB」），进位到下一档时照下一档写。她写的文本文件格式照扩展名：Markdown、CSV、JSON、HTML，别的都是 TXT。
+    - 被中止（核心的中止、工具超时）照原样抛出（下载中是 `FetchError` 的 `aborted`，信号一开始就中止时是信号的原因），下载完、投递前再查一次，中止了就不投递。
+    - 投递的口子（`deliver.ts`）：`createDeliveries()` 有 `register(平台, 投递方)`、`has`、`deliver`；建在 `main.ts` 里。投递方收 `DeliveryRequest`（会话 id、分好的组、说明文字、触发者、中止信号、日志），逐个文件返回 `{ sent: true, file? }` 或 `{ sent: false, reason }`，和组一一对应。投递这一步的原因是 `deliveryReasons`：「保存失败」「发送失败（Telegram 返回 {状态码}）」。网页会话的投递方（`createWebDeliverer`）逐组把文件存进文件存储，给出 `luoli-file:` 地址，存不进的那个是「保存失败」；启动时总是登记。Telegram 的投递方第 5 步登记。
+    - 给界面的数据（`ui.ts`，只有类型、不引别的模块，经 `src/server/types.ts` 转出）：`SentFilesUi`（`type: 'luoli-sent-files'`、可选的 `caption`、`groups`、`failed`）；组的 `kind` 是 `album`、`documents`、`audio`、`single`，只放发出的文件；每个文件有种类、名称、媒体类型、`format`（「PDF」）、`bytes`、`size`（「2.4 MB」）、宽高、时长、Telegram 的发法，网页会话里另有 `file`（`luoli-file:` 地址），Telegram 会话没有（未保存）。格式和大小的字由服务算好放进去，面板不另写规则。
+    - 请求记录：网页会话里附给模型的图片已经存进文件存储，记成能拼回的 `luoli-file:` 地址；`luoli-unsaved:` 只在 Telegram 会话里出现。
+    - 日志：每次调用一行 `send_file.sent`、`send_text_file.sent`（平台、发出几个、没发出几个、合计字节、几组、耗时；一个都没发出时也记），网页会话存不进时 `send_file.save_failed`；`send_file.download` 经工具的日志带上会话、回复、工具名。都不记网址、文件名、内容。
   - 两个工具，由洛璃服务提供（工厂函数），所有会话都有；在「工具与服务」里自成一组「发送文件」，有开关：
     - `send_file`「发送文件」：参数 `urls`（1 到 10 个网址，按发送的先后）、可选的 `caption`。核心服务下载、检查后发出。
     - `send_text_file`「发送文本文件」：参数 `files`（1 到 10 个，每个是 `filename`、`content`）、可选的 `caption`。存成文本文件发出。参数有误时整次调用都不发。

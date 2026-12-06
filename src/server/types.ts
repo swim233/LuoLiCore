@@ -19,6 +19,15 @@ import type {
   TaskStatus,
 } from '../core/storage/types.js';
 
+export type {
+  FileKind,
+  SentFile,
+  SentFileFailure,
+  SentFileGroup,
+  SentFilesUi,
+  TelegramSend,
+} from './send-files/ui.js';
+
 /**
  * 洛璃服务此刻的状态：GET /api/health 返回它，SSE 的 hello 带着它（另加现场），
  * Telegram 连上、断开或拿到 bot 的用户名时推 status 事件

@@ -30,6 +30,8 @@ import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { checkPlugins } from './plugins.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
+import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
+import type { SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
@@ -73,12 +75,14 @@ if (!pluginCheck.ok) {
 }
 
 // 全部可能出现的工具（ADR-0023）：每个工具一个开关（LUOLI_TOOL_*），也并进设置的那张表；工具的组、历史的
-// 呈现、显示名都照它。工具有误、监听的元文档有误时退出。服务层、任务服务、记忆的服务都在工具执行时才取
+// 呈现、显示名都照它。工具有误、监听的元文档有误时退出。服务层、任务服务、记忆的服务、发送文件要的东西都在
+// 工具执行时才取
 const builtCatalog = createToolCatalog({
   plugins,
   layer: () => services.layer,
   tasks: () => taskService,
   memories: () => memoryService,
+  sendFiles: () => sendFiles,
 });
 if (!builtCatalog.ok) {
   console.error(builtCatalog.error);
@@ -154,8 +158,8 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
 
 // 工具箱（ADR-0014、ADR-0023）：照合并好的设置装上插件声明的服务（开关关着的、缺凭据的不装，各提示一行；
 // 凭据齐了检查不过时退出）和工具：插件的工具（缺凭据的不装，各提示一行）、读文档与调服务（安装着服务时）、
-// 任务工具（ADR-0010）、试跑监听与查动态（安装着服务时，ADR-0014）、记忆的三个工具（ADR-0019），按这个
-// 顺序。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经设置来源取此刻的清单；
+// 任务工具（ADR-0010）、试跑监听与查动态（安装着服务时，ADR-0014）、记忆的三个工具（ADR-0019）、发送文件的
+// 两个工具（ADR-0024），按这个顺序。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经设置来源取此刻的清单；
 // 开关关着的工具、记忆的开关关着时的三个工具这次回复不给（见 conversationSource）。任务服务、记忆的服务
 // 要等包过一层的存储建好才有（见下文），工具执行时才取它
 // 插件的工具执行时拿到的设置项此刻的值和每天的计数（ADR-0023；计数和服务的请求数同记在 feeds.db）
@@ -207,6 +211,18 @@ try {
 }
 
 const fileStore = openFileStore(config.filesDir);
+
+// 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），投递按会话所在的平台交给登记的投递方。
+// 网页会话的存进文件存储，在这里登记；Telegram 的由 Telegram 前端登记（还没有时 Telegram 会话里两个工具以内部
+// 错误结束）；CLI 会话两个工具一开始就报错
+const deliveries = createDeliveries();
+deliveries.register('web', createWebDeliverer({ fileStore }));
+const sendFiles: SendFilesDeps = {
+  requester,
+  deliveries,
+  platformOf: async (conversationId) =>
+    (await storage.overview(conversationId, { textChars: 0 }))?.platform,
+};
 
 // 请求记录：每次发给模型的请求原样记下（ADR-0008）；启动时打不开就退出。运行中跟着设置开、关、改保留
 // 天数（ADR-0016）：要打开时先打开再存设置，打不开就不存

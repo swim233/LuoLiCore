@@ -18,6 +18,8 @@ import type { FeedsDb } from './feeds-db.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
+import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
+import { createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import type { Plugin } from '../plugin-api.js';
 import type { Requester } from '../net/index.js';
@@ -172,6 +174,7 @@ export async function testService({
   secrets = [],
   taskTools = false,
   memoryTools = false,
+  sendFiles,
   clock,
   monitors,
   settings,
@@ -202,8 +205,13 @@ export async function testService({
   secrets?: string[];
   /** 装上任务工具（接在 tools 后面） */
   taskTools?: boolean;
-  /** 装上记忆的三个工具（ADR-0019，接在最后） */
+  /** 装上记忆的三个工具（ADR-0019，接在记忆的工具前面那些后面） */
   memoryTools?: boolean;
+  /**
+   * 发送文件（ADR-0024）：给了时装上两个工具（接在最后；给了 plugins 时工具清单里本来就有），下载用这个请求器；
+   * 投递方照服务的接法登记了网页会话的（存进 fileStore），别的平台的由测试经返回的 deliveries 登记
+   */
+  sendFiles?: { requester: Requester };
   /** 任务服务的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
@@ -245,6 +253,18 @@ export async function testService({
   };
 } = {}) {
   const { logger, entries } = recordingLogger();
+  // 发送文件：投递方照服务的接法登记网页会话的；请求器、平台在工具执行时才取（同 main.ts）
+  const deliveries = createDeliveries();
+  deliveries.register('web', createWebDeliverer({ fileStore }));
+  const sendFileDeps = (): SendFilesDeps => {
+    if (!sendFiles) throw new Error('测试没有给 sendFiles');
+    return {
+      requester: sendFiles.requester,
+      deliveries,
+      platformOf: async (conversationId) =>
+        (await storage.overview(conversationId, { textChars: 0 }))?.platform,
+    };
+  };
   const webState = await openWebState(':memory:', async () =>
     (await storage.overviews({ textChars: 0 })).flatMap((overview) =>
       overview.last ? [[overview.id, overview.last.seq] as const] : [],
@@ -274,7 +294,12 @@ export async function testService({
       secrets: credentialSecrets.list,
       ...(plugins.now ? { now: plugins.now } : {}),
     });
-    plugins.prepared.bind({ layer, tasks: () => tasks!, memories: () => memory.service! });
+    plugins.prepared.bind({
+      layer,
+      tasks: () => tasks!,
+      memories: () => memory.service!,
+      sendFiles: sendFileDeps,
+    });
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
       settings: settings.current,
@@ -318,6 +343,7 @@ export async function testService({
         ]
       : []),
     ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
+    ...(sendFiles ? createSendFileTools(sendFileDeps) : []),
   ];
   const installed = toolbox
     ? toolbox.catalog.tools
@@ -608,6 +634,8 @@ export async function testService({
     tasks,
     /** 记忆的服务（经包过的存储） */
     memories,
+    /** 发送文件的投递方（登记了网页会话的；测试可以再登记别的平台的） */
+    deliveries,
     /** 给了 plugins 时的工具箱和服务层 */
     toolbox,
     layer: monitors?.layer,
@@ -639,6 +667,7 @@ export type TestPlugins = {
     layer: ServiceLayer;
     tasks: () => TaskService;
     memories: () => MemoryService;
+    sendFiles: () => SendFilesDeps;
   }): void;
 };
 
@@ -662,6 +691,7 @@ export function testPlugins(
     layer: () => bound().layer,
     tasks: () => bound().tasks(),
     memories: () => bound().memories(),
+    sendFiles: () => bound().sendFiles(),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!built.ok) throw new Error(built.error);

@@ -165,6 +165,8 @@ const coreToolTitles = [
   ['add_memory', '新增记忆'],
   ['update_memory', '更新记忆'],
   ['delete_memory', '删除记忆'],
+  ['send_file', '发送文件'],
+  ['send_text_file', '发送文本文件'],
 ] as const;
 
 /** 插件的项的名字，照表里的次序（每个工具的开关接在最后，照发给模型的次序） */
@@ -494,7 +496,7 @@ describe('GET /api/settings', () => {
     ]);
   });
 
-  it('工具的组：插件的组在前（没写名称时是第一个工具的显示名），然后是外部服务、任务、监听、记忆；组里照发给模型的次序', async () => {
+  it('工具的组：插件的组在前（没写名称时是第一个工具的显示名），然后是外部服务、任务、监听、记忆、发送文件；组里照发给模型的次序', async () => {
     const { get } = await setup();
     const { body } = await get();
 
@@ -526,6 +528,12 @@ describe('GET /api/settings', () => {
         desc: '新增、更新、删除会话的记忆。',
         tools: ['add_memory', 'update_memory', 'delete_memory'],
         master: 'LUOLI_MEMORY',
+      },
+      {
+        id: 'files',
+        title: '发送文件',
+        desc: '把网上的文件或写好的文本文件发到会话中。',
+        tools: ['send_file', 'send_text_file'],
       },
     ]);
   });

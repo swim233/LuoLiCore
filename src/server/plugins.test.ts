@@ -51,6 +51,7 @@ const serviceToolNames = ['read_docs', 'call_service'];
 const monitorToolNames = ['try_monitor', 'read_feed'];
 /** 最后总是记忆的三个（ADR-0019） */
 const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
+const fileToolNames = ['send_file', 'send_text_file'];
 
 /** 合并设置要的两项必填 */
 const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
@@ -82,6 +83,9 @@ function assemble(
     layer: () => layer,
     tasks,
     memories,
+    sendFiles: () => {
+      throw new Error('不该取发送文件要的东西');
+    },
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!builtCatalog.ok) return { error: builtCatalog.error, entries, lines };
@@ -157,7 +161,7 @@ describe('服务启动时装配插件与工具', () => {
   it('插件清单（没配和风天气、没有 Exa 的 key）：工具是 fetch 加任务的四个；和风天气、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
     const { names, entries, lines } = assemble(plugins);
 
-    expect(names).toEqual(['fetch', ...taskToolNames, ...memoryToolNames]);
+    expect(names).toEqual(['fetch', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
     const missing = [
       'QWEATHER_API_HOST',
       'QWEATHER_DEVELOPER_ID',
@@ -180,7 +184,7 @@ describe('服务启动时装配插件与工具', () => {
       {
         level: 'info',
         msg: 'tools.installed',
-        fields: { tools: ['fetch', ...taskToolNames, ...memoryToolNames] },
+        fields: { tools: ['fetch', ...taskToolNames, ...memoryToolNames, ...fileToolNames] },
       },
     ]);
   });
@@ -188,7 +192,13 @@ describe('服务启动时装配插件与工具', () => {
   it('插件清单（填了 Exa 的 key）：在线搜索排在 fetch 后面', () => {
     const { names, lines } = assemble(plugins, { EXA_API_KEY: 'exa-key-0123456789' });
 
-    expect(names).toEqual(['fetch', 'web_search', ...taskToolNames, ...memoryToolNames]);
+    expect(names).toEqual([
+      'fetch',
+      'web_search',
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+    ]);
     expect(lines).toEqual([expect.stringMatching(/^服务 qweather 未安装/)]);
   });
 
@@ -203,6 +213,7 @@ describe('服务启动时装配插件与工具', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...fileToolNames,
     ];
     expect(names).toEqual(all);
     expect(lines).toEqual(['工具 web_search 未安装：缺少凭据 EXA_API_KEY']);
@@ -219,7 +230,14 @@ describe('服务启动时装配插件与工具', () => {
       definePlugin({ name: 'a', tools: [tool('a1')] }),
     ]);
 
-    expect(names).toEqual(['b2', 'b1', 'a1', ...taskToolNames, ...memoryToolNames]);
+    expect(names).toEqual([
+      'b2',
+      'b1',
+      'a1',
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+    ]);
   });
 
   it('装上了服务时：插件的工具、读文档与调服务、任务的四个、试跑监听、查动态；没有服务的插件可以只有工具，没有工具的插件可以只有服务', () => {
@@ -237,6 +255,7 @@ describe('服务启动时装配插件与工具', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...fileToolNames,
     ]);
   });
 
@@ -280,7 +299,7 @@ describe('服务启动时装配插件与工具', () => {
     expect(
       assemble([definePlugin({ name: 'a', tools: [tool('a1')] })], {}, { monitorDoc: broken })
         .names,
-    ).toEqual(['a1', ...taskToolNames, ...memoryToolNames]);
+    ).toEqual(['a1', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
     // 声明了服务、启动时缺凭据没装上：运行中随时可能装上，照样看元文档
     expect(
       assemble(
@@ -314,7 +333,7 @@ describe('服务启动时装配插件与工具', () => {
       }),
     ]);
 
-    expect(names).toEqual(['free', ...taskToolNames, ...memoryToolNames]);
+    expect(names).toEqual(['free', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
     expect(lines).toEqual(['工具 needs_key 未安装：缺少凭据 TEST_KEY']);
     expect(entries).toEqual([
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
@@ -326,7 +345,7 @@ describe('服务启动时装配插件与工具', () => {
       {
         level: 'info',
         msg: 'tools.installed',
-        fields: { tools: ['free', ...taskToolNames, ...memoryToolNames] },
+        fields: { tools: ['free', ...taskToolNames, ...memoryToolNames, ...fileToolNames] },
       },
     ]);
   });
@@ -618,6 +637,7 @@ describe('装配服务', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...fileToolNames,
     ]);
     expect(lines).toEqual(['服务 needs 未安装：缺少凭据 TEST_B']);
     expect(entries.slice(0, 2)).toEqual([
@@ -1099,6 +1119,12 @@ describe('工具的组（ADR-0023）', () => {
         tools: ['add_memory', 'update_memory', 'delete_memory'],
         master: 'LUOLI_MEMORY',
       },
+      {
+        id: 'files',
+        title: '发送文件',
+        desc: '把网上的文件或写好的文本文件发到会话中。',
+        tools: ['send_file', 'send_text_file'],
+      },
     ]);
   });
 
@@ -1120,6 +1146,7 @@ describe('工具的组（ADR-0023）', () => {
       ['b', 'b1', ['b1']],
       ['tasks', '任务', ['create_task', 'list_tasks', 'cancel_task', 'update_task']],
       ['memory', '记忆', ['add_memory', 'update_memory', 'delete_memory']],
+      ['files', '发送文件', ['send_file', 'send_text_file']],
     ]);
     expect(catalog!.entries.slice(0, 2)).toEqual([
       { name: 'lookup', title: '查一查', plugin: 'a' },
@@ -1147,6 +1174,8 @@ describe('工具的组（ADR-0023）', () => {
       ['LUOLI_TOOL_ADD_MEMORY', '新增记忆'],
       ['LUOLI_TOOL_UPDATE_MEMORY', '更新记忆'],
       ['LUOLI_TOOL_DELETE_MEMORY', '删除记忆'],
+      ['LUOLI_TOOL_SEND_FILE', '发送文件'],
+      ['LUOLI_TOOL_SEND_TEXT_FILE', '发送文本文件'],
     ]);
     expect(switches[0]).toMatchObject({
       kind: 'switch',
@@ -1154,7 +1183,7 @@ describe('工具的组（ADR-0023）', () => {
       group: 'tools',
       owner: { role: 'tool', tool: 'fetch', plugin: 'fetch' },
     });
-    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_DELETE_MEMORY');
+    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_SEND_TEXT_FILE');
   });
 
   it('关着的工具启动时不提示', () => {

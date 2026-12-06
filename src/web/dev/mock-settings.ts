@@ -176,6 +176,20 @@ const CATALOG: ToolSpec[] = [
     description: '此工具用于删除此会话的记忆，一次可以几条。',
     calls: { total: 2, failed: 0 },
   },
+  {
+    name: 'send_file',
+    title: '发送文件',
+    description:
+      '此工具用于把网上的图片、视频、音频和文档发到当前会话。填写文件的网址，工具下载后发出；一次最多 10 个，图片和视频合成相册。',
+    calls: { total: 5, failed: 1 },
+  },
+  {
+    name: 'send_text_file',
+    title: '发送文本文件',
+    description:
+      '此工具用于把你写的内容存成文本文件发到当前会话。有人要求以文件发送，或内容较长、需要保存和转发时使用。一次最多 10 个，多个文件合成一组发出。',
+    calls: { total: 2, failed: 0 },
+  },
 ];
 
 /** 核心服务自己的几组（字照服务的 coreGroups） */
@@ -206,6 +220,12 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
     desc: '新增、更新、删除会话的记忆。',
     tools: ['add_memory', 'update_memory', 'delete_memory'],
     master: 'LUOLI_MEMORY',
+  },
+  {
+    id: 'files',
+    title: '发送文件',
+    desc: '把网上的文件或写好的文本文件发到会话中。',
+    tools: ['send_file', 'send_text_file'],
   },
 ];
 
