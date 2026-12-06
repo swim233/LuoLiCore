@@ -1,20 +1,15 @@
 import { useEffect } from 'react';
-import { Button, Dot, Meter, Tag } from '@luoli/ui/controls';
+import { Button, Dot } from '@luoli/ui/controls';
 import { changedRows, restoreProblemText } from '../../model/changed-rules';
 import type { ChangedRow } from '../../model/changed-rules';
 import {
   dateTimeText,
-  markText,
-  serviceView,
   settingsFilePath,
   startupRows,
   stateText,
   telegramLine,
-  toolRows,
 } from '../../model/info-rules';
-import type { Mark, ServiceView, ToolRow } from '../../model/info-rules';
 import { useLinkPhase } from '../../model/link';
-import { memoryOn } from '../../model/memory-rules';
 import { usePrompts } from '../../model/prompts';
 import { clearRestoreErrors, restoreRow, useRestoring } from '../../model/restore';
 import { useMinuteNow, useStartedAt } from '../../model/service';
@@ -22,144 +17,12 @@ import { refreshInfo, useSettings } from '../../model/settings';
 import { status, useStatus } from '../../model/status';
 import { useAssistant } from '../../model/who';
 import { toast } from '../../state/ui';
-import { ErrLine, RowShell } from './rows';
-import { CHANGED_LAYOUT, PROMPT_COPY, STARTUP_LABELS, TOOL_GROUPS } from './schema';
+import { ErrLine } from './rows';
+import { CHANGED_LAYOUT, PROMPT_COPY, STARTUP_LABELS } from './schema';
 
-/* 只读的两个分组：「工具与服务」（装上了哪些工具、插件声明的服务和今天的请求数）和「运行信息」（核心服务的状态、
-   在面板中修改过的项和恢复、启动项）。数据来自 GET /api/settings 的 tools、services、startup（model/settings.ts，打开分组时悄悄再取一次）
-   和面板已有的服务状态（hello、status 事件）；表里列什么、字怎么写是纯逻辑（model/info-rules.ts、changed-rules.ts）。
-   字照 .grill/settings/copy-final.json，定稿里没有的见第 9 步的回报。 */
-
-/* ---------- 小零件 ---------- */
-
-/** 工具、服务右边的标记：已安装、未安装；缺环境变量的写缺什么（一行放不下时折行） */
-function MarkTag({ mark }: { mark: Mark }) {
-  if (mark.kind === 'installed') {
-    return (
-      <Tag variant="soft" tone="accent">
-        {markText(mark)}
-      </Tag>
-    );
-  }
-  if (mark.kind === 'missing' && mark.vars.length) {
-    return (
-      <span className="st-miss">
-        <Dot tone="warning" />
-        {markText(mark)}
-      </span>
-    );
-  }
-  return <Tag variant="soft">{markText(mark)}</Tag>;
-}
-
-const NEEDS = '请至少安装一个服务';
-
-/* ---------- 工具与服务 ---------- */
-
-function ToolItem({ row }: { row: ToolRow }) {
-  return (
-    <RowShell
-      label={
-        <>
-          {row.name}
-          {row.tools.map((n) => (
-            <code key={n} className="st-code">
-              {n}
-            </code>
-          ))}
-        </>
-      }
-      desc={
-        <>
-          {row.desc}
-          <span className="st-from">
-            {row.from}
-            {row.needs ? ` · ${NEEDS}` : ''}
-          </span>
-        </>
-      }
-    >
-      <MarkTag mark={row.mark} />
-    </RowShell>
-  );
-}
-
-function ServiceCard({ v }: { v: ServiceView }) {
-  return (
-    <div className="st-card">
-      <div className="st-svc-head">
-        <div className="st-svc-name">
-          <b>{v.title}</b>
-          <code className="st-code">{v.name}</code>
-          <span className="st-svc-mark">
-            <MarkTag mark={v.mark} />
-          </span>
-        </div>
-        <p className="st-desc">
-          {v.summary}
-          <span className="st-from">{v.meta}</span>
-        </p>
-        {v.usage && (
-          <div className="st-usage">
-            <span>今日请求</span>
-            <Meter value={v.usage.cap > 0 ? v.usage.used / v.usage.cap : 0} label="今日请求" />
-            <span className="st-usage-n">
-              {v.usage.used} / {v.usage.cap}
-            </span>
-          </div>
-        )}
-      </div>
-      {v.usage && (
-        <div className="st-info-row">
-          <span>每日请求上限</span>
-          <span>{v.usage.cap} 次</span>
-        </div>
-      )}
-      {v.creds && (
-        <div className="st-info-row">
-          <span>凭据</span>
-          <span>{v.creds}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function ToolsBody() {
-  const s = useSettings();
-  // 工具、服务和今天的请求数只在取的时候更新：每次打开这个分组悄悄再取一次
-  useEffect(() => void refreshInfo(), []);
-  const rows = toolRows(s.tools, TOOL_GROUPS, (name) => memoryOn(s.items[name]));
-  const services = s.services.map(serviceView);
-  return (
-    <>
-      <section className="st-sec">
-        <header className="st-sec-h">
-          <h4>工具</h4>
-        </header>
-        <div className="st-card">
-          {rows.map((r) => (
-            <ToolItem key={r.key} row={r} />
-          ))}
-        </div>
-      </section>
-      <section className="st-sec">
-        <header className="st-sec-h">
-          <h4>服务</h4>
-        </header>
-        {services.length ? (
-          <div className="st-svcs">
-            {services.map((v) => (
-              <ServiceCard key={v.name} v={v} />
-            ))}
-          </div>
-        ) : (
-          <p className="st-none">尚无服务</p>
-        )}
-      </section>
-    </>
-  );
-}
+/* 只读的「运行信息」分组（核心服务的状态、在面板中修改过的项和恢复、启动项；「工具与服务」从 ADR-0023 起能改了，在 Tools.tsx、ToolDetail.tsx）。
+   数据来自 GET /api/settings 的 startup（model/settings.ts，打开分组时悄悄再取一次）和面板已有的服务状态（hello、status 事件）；
+   表里列什么、字怎么写是纯逻辑（model/info-rules.ts、changed-rules.ts）。字照 .grill/settings/copy-final.json，定稿里没有的见第 9 步的回报。 */
 
 /* ---------- 运行信息 ---------- */
 

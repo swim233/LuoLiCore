@@ -3,9 +3,12 @@ import type {
   SettingItem,
   SettingValue,
   SettingsEvent,
+  SettingsProbeRequest,
+  SettingsProbeResponse,
   SettingsService,
   SettingsTestResponse,
   SettingsTool,
+  SettingsToolGroup,
   StartupItem,
 } from '../../server/types';
 import { ApiError, settingProblems } from './api';
@@ -39,8 +42,10 @@ export interface SettingsState {
   items: Record<string, SettingItem>;
   /** 只读的启动项（Bot token 设没设在这里） */
   startup: StartupItem[];
-  /** 装上的、缺环境变量没装上的工具（发给模型的次序，加上插件的） */
+  /** 全部可能出现的工具（发给模型的次序，不管此刻装没装上） */
   tools: SettingsTool[];
+  /** 工具的组（启动时定下来，不在 settings 事件里） */
+  toolGroups: SettingsToolGroup[];
   /** 插件声明的服务，加今天的请求数 */
   services: SettingsService[];
   /** 没存进去的值（校验没过、核心服务没收）：控件里还显示着它。送出去等回复时也在这里 */
@@ -59,6 +64,7 @@ export const settings = createStore<SettingsState>({
   items: {},
   startup: [],
   tools: [],
+  toolGroups: [],
   services: [],
   pending: {},
   errors: {},
@@ -104,6 +110,7 @@ export async function loadSettings(): Promise<void> {
       items: eventN === seen ? byName(res.items) : s.items,
       startup: res.startup,
       tools: res.tools,
+      toolGroups: res.toolGroups ?? [],
       services: res.services,
     }));
   } catch (e) {
@@ -123,16 +130,38 @@ export async function refreshInfo(): Promise<void> {
   try {
     const res = await boundApi().settings();
     if (gen !== refreshGen) return;
-    settings.set({ startup: res.startup, tools: res.tools, services: res.services });
+    settings.set({
+      startup: res.startup,
+      tools: res.tools,
+      toolGroups: res.toolGroups ?? [],
+      services: res.services,
+    });
   } catch {
     /* 用原来的 */
   }
 }
 
-/** SSE 的 settings 事件（别处改了、自己改了）：各项整份换掉。已经在输入的不在这里管，控件自己不盖正在输入的框 */
+/**
+ * 一行行换掉，换的那一行里没给的字段（说明、今日调用、每日上限、监听任务数这几样只在 GET 里有）沿用原来的；
+ * 事件里已经没有的行（服务被去掉了）不留
+ */
+function mergeRows<T extends { name: string }>(old: readonly T[], next: readonly T[]): T[] {
+  return next.map((row) => ({ ...old.find((x) => x.name === row.name), ...row }));
+}
+
+/**
+ * SSE 的 settings 事件（别处改了、自己改了）：各项整份换掉。已经在输入的不在这里管，控件自己不盖正在输入的框。
+ * 这次修改动了插件的项时事件另带工具、服务此刻的情况（装没装上、缺什么凭据）：换进来，再悄悄取一次（说明、今日调用、
+ * 每日上限、监听任务数只在 GET 里有，上限、任务数改了以后要跟着变）
+ */
 export function applySettingsEvent(ev: SettingsEvent) {
   eventN++;
-  settings.set((s) => ({ items: { ...s.items, ...byName(ev.items) } }));
+  settings.set((s) => ({
+    items: { ...s.items, ...byName(ev.items) },
+    ...(ev.tools ? { tools: mergeRows(s.tools, ev.tools) } : {}),
+    ...(ev.services ? { services: mergeRows(s.services, ev.services) } : {}),
+  }));
+  if (ev.tools || ev.services) void refreshInfo();
 }
 
 /** 一次修改成功以后，把响应里自己送的那几项换进来（别的项的新样子由 settings 事件带来，先到的新事件不被这份响应盖掉） */
@@ -146,6 +175,11 @@ export async function saveSettings(
   values: Record<string, SettingValue | null>,
 ): Promise<SettingItem[]> {
   return (await boundApi().patchSettings(values)).items;
+}
+
+/** 测试凭据的接口（DataSource.probeSettings 用）：通没通都是成功返回，送的值不合规、凭据不齐抛 ApiError（400） */
+export async function probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
+  return boundApi().probeSettings(req);
 }
 
 /** 测试连接的接口（DataSource.testSettings 用）：通没通都是成功返回，送的值不合规抛 ApiError（400） */

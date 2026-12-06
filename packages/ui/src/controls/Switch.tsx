@@ -15,7 +15,9 @@ export interface SwitchProps extends Omit<
   ref?: Ref<HTMLButtonElement>;
 }
 
-/* 开关：role="switch" 的按钮，里面是轨道和可选的文字。样式见 controls/switch.css */
+/* 开关：role="switch" 的按钮，里面是轨道和可选的文字。样式见 controls/switch.css。
+   暂时不能拨又不想丢焦点时（正在保存）用 aria-disabled，不用原生的 disabled：原生 disabled 的按钮带着焦点时 Chrome 把焦点交给 body，
+   存完也不会还回来。aria-disabled 为真时点击、空格不拨（仍可聚焦），样子同 disabled；读屏上可另加 aria-busy 说正在保存 */
 export function Switch({
   checked,
   onChange,
@@ -25,19 +27,22 @@ export function Switch({
   className,
   type = 'button',
   onClick,
+  'aria-disabled': ariaDisabled,
   ...rest
 }: SwitchProps) {
+  const inert = ariaDisabled === true || ariaDisabled === 'true';
   return (
     <button
       type={type}
       role="switch"
       aria-checked={checked}
+      aria-disabled={ariaDisabled}
       className={cx('ll-switch', className)}
       data-boxed={boxed ? '' : undefined}
       data-size={boxed ? size : undefined}
       onClick={(e) => {
         onClick?.(e);
-        if (!e.defaultPrevented) onChange(!checked);
+        if (!e.defaultPrevented && !inert) onChange(!checked);
       }}
       {...rest}
     >

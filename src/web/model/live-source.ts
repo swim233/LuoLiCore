@@ -5,7 +5,13 @@ import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
 import { setLink } from './link';
 import { applyMemoryEvent, resyncMemories } from './memory';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from './prompts';
-import { applySettingsEvent, loadSettings, saveSettings, testSettings } from './settings';
+import {
+  applySettingsEvent,
+  loadSettings,
+  probeSettings,
+  saveSettings,
+  testSettings,
+} from './settings';
 import type { DataSource } from './source';
 import {
   applyMessage,
@@ -186,6 +192,7 @@ export const liveSource: DataSource = {
   loadSettings: () => void loadSettings(),
   saveSettings,
   testSettings,
+  probeSettings,
   loadPrompts: () => void loadPrompts(),
   savePrompt: savePromptText,
   restorePrompt: restorePromptText,

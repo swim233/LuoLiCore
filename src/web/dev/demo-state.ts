@@ -5,7 +5,7 @@ import type { TodayPreset } from './today-preset';
 export const WEB_AUTHOR = '星河';
 
 /* 演示控制面板自己的状态：面板是否展开、当前的数据档位、模拟的设置接口怎么回（改设置、保存提示词成功、被拒、没响应；读设置、提示词成功、失败；
-   测试连接通、不通、没响应；服务装上了、缺环境变量、一个都没有） */
+   测试连接和测试凭据通、不通、没响应；服务装上了、缺环境变量、一个都没有；在线搜索的 key 设没设） */
 export type Dataset = 'empty' | 'normal' | 'big';
 export const devUi = createStore<{
   open: boolean;
@@ -15,6 +15,8 @@ export const devUi = createStore<{
   settingsProbe: 'ok' | 'fail' | 'down';
   /** 服务：插件声明的服务装上了、缺环境变量没装上、一个都没有 */
   service: 'installed' | 'missing' | 'none';
+  /** 在线搜索的 API key（ADR-0023）：设置了、没设置 */
+  exaKey: 'set' | 'unset';
   /** 今日概况的数据档位（只存内存，刷新回到「实际」） */
   today: TodayPreset;
   /** 模拟的记忆接口：读取成功、失败 */
@@ -26,6 +28,7 @@ export const devUi = createStore<{
   settingsRead: 'ok',
   settingsProbe: 'ok',
   service: 'installed',
+  exaKey: 'set',
   today: 'actual',
   memoryRead: 'ok',
 });

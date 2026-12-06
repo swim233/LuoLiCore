@@ -83,6 +83,9 @@
   grid-template-columns: minmax(0, 1fr);
   row-gap: 10px;
 }
+.st-row-foot {
+  grid-column: 1 / -1;
+}
 .st-row-l {
   min-width: 0;
   display: flex;
@@ -283,40 +286,6 @@
   background: var(--ll-ctl-bg);
   font: 11px/1.5 var(--ll-font-mono);
   color: var(--ll-fg-3);
-}
-/* 缺环境变量时右边的标记：一行放不下就折行 */
-.st-miss {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  max-width: 100%;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ll-fg-3);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-.st-svcs {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.st-svc-head {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 4px;
-}
-.st-svc-name {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 13.5px;
-}
-.st-svc-mark {
-  margin-left: auto;
-  min-width: 0;
 }
 .st-usage {
   display: grid;
@@ -570,11 +539,21 @@
   color: var(--ll-fg);
 }
 .st-bar-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--ll-fg-3);
 }
 .st-bar[data-tone='danger'] .st-bar-note {
   color: var(--ll-danger);
+}
+/* 操作条右边的几个钮：放不下时一起折到下一行，靠右 */
+.st-bar-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
 }
 .still .st-bar-wrap,
 .still .st-bar {
@@ -1061,4 +1040,155 @@
 .st-restore .st-err {
   justify-content: flex-start;
   text-align: left;
+}
+
+/* ---------- 工具与服务：中栏的行（库的 Row） ---------- */
+/* 整行能点：名称那个按钮的 ::after 盖满整行（.st-hit），行右边的状态和开关叠在它上面，只有开关接鼠标 */
+.st-item {
+  position: relative;
+  padding-block: 8px;
+  border-radius: 10px;
+}
+.st-item .ll-row-title {
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+}
+.st-item .ll-row-side {
+  position: relative;
+  z-index: 2;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  color: var(--ll-fg-dim);
+  pointer-events: none;
+}
+.st-item .ll-row-side .st-sw {
+  pointer-events: auto;
+}
+.st-sw {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ll-fg-3);
+  white-space: nowrap;
+}
+.st-reqs {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ll-fg-dim);
+}
+.st-item .st-code {
+  margin-left: 8px;
+}
+.st-item .st-code + .st-code {
+  margin-left: 4px;
+}
+
+/* ---------- 工具与服务：右栏 ---------- */
+/* 标题行里的来源、状态标签：不折行，不带上面的外边距 */
+.st-dtag {
+  margin: 0;
+  white-space: nowrap;
+}
+/* 小节名旁边的控件（「凭据」旁的「测试」和结果） */
+.st-sec-aside {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  margin-left: 4px;
+}
+/* 一组工具里的一个工具 */
+.st-trow {
+  padding: 10px 2px 8px;
+}
+.st-trow + .st-trow {
+  box-shadow: inset 0 1px 0 var(--ll-line);
+}
+.st-trow-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.st-tname {
+  font-size: 13px;
+}
+.st-trow-h .st-sw {
+  margin-left: auto;
+}
+.st-fold-h {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--ll-fg-3);
+  cursor: pointer;
+}
+.st-prompt {
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  border-radius: var(--ll-radius-md);
+  background: var(--ll-ctl-bg);
+  font: 12.5px/1.75 var(--ll-font-ui);
+  color: var(--ll-fg-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 凭据的输入（密码框或多行）加旁边的钮 */
+.st-credbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.st-credbox > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.st-pk textarea {
+  font-family: var(--ll-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.st-testrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  min-height: 32px;
+  padding: 10px 2px 0;
+}
+.st-quota-note {
+  font-size: 12px;
+  color: var(--ll-fg-dim);
+}
+.st-dusage {
+  padding: 6px 2px 2px;
+}
+.st-uline {
+  padding: 8px 2px 0;
+}
+.st-eps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.st-eps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 2px;
+  font-size: 13px;
+}
+.st-eps li + li {
+  box-shadow: inset 0 1px 0 var(--ll-line);
 }

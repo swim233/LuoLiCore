@@ -3,21 +3,29 @@ import type {
   SettingGroup,
   SettingItem,
   SettingKind,
+  SettingOwner,
   SettingProblemItem,
   SettingSource,
   SettingValue,
+  SettingsEvent,
   SettingsPatchResponse,
+  SettingsProbeRequest,
+  SettingsProbeResponse,
   SettingsResponse,
   SettingsService,
   SettingsTestResponse,
   SettingsTool,
+  SettingsToolGroup,
   StartupItem,
 } from '../../server/types';
 import { devUi } from './demo-state';
 
 /* 模拟的设置（开发模式）：形状和洛璃服务的 GET、PATCH /api/settings 一致（28 项、值和来历、恢复以后是什么、白名单的名称），
    校验照服务的几条主要规则（必填、范围、唤醒词至少一个、id 是数字、等待合并不能大于最长等待），够演示就行。
-   值、地址、id、名称都是假的。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。 */
+   值、地址、id、名称都是假的。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。
+   ADR-0023：28 项后面接插件的项（抓取网页、在线搜索、和风天气的凭据和设置项，服务自动有的三项）和每个工具的开关，
+   工具、工具的组、服务的情况（装没装上、缺什么、用量）都由这些项现算，规矩照真的接口（凭据不齐是未安装、组的开关是各工具的开关合成的）。
+   POST /api/settings/probe 的结果由演示面板里「测试连接的结果」定。更细的模拟（各种出错）以后再补。 */
 
 interface Def {
   name: string;
@@ -29,7 +37,184 @@ interface Def {
   max?: number;
   /** 一开始的值和来历（不写：用默认值） */
   initial?: { value: SettingValue; source: 'env' | 'file' };
+  /** 插件的项（ADR-0023）才有 */
+  title?: string;
+  owner?: SettingOwner;
+  desc?: string;
+  unit?: string;
+  step?: number;
+  multiline?: true;
+  /** 能由文件给出的凭据：那个环境变量设没设 */
+  file?: { env: string; set: boolean };
 }
+
+/* ---------- 工具、插件、服务（形状照服务的 SettingsTool、SettingsToolGroup、SettingsService） ---------- */
+
+interface ToolSpec {
+  name: string;
+  title: string;
+  plugin?: string;
+  /** 缺这几项凭据时没装上 */
+  creds?: string[];
+  needsService?: true;
+  testable?: true;
+  description: string;
+  calls: { total: number; failed: number };
+}
+
+/** 全部可能出现的工具，照发给模型的次序（插件的、服务的两个、任务的四个、监听的两个、记忆的三个）。说明是模拟的字，不是真的提示词 */
+const CATALOG: ToolSpec[] = [
+  {
+    name: 'fetch',
+    title: '抓取网页',
+    plugin: 'fetch',
+    description:
+      '此工具用于读取网页的内容，结果为 Markdown。已知网址时使用。\n超长的页面用 offset 接着读；需要评论区等整页内容时将 mode 设为 page。',
+    calls: { total: 23, failed: 2 },
+  },
+  {
+    name: 'web_search',
+    title: '在线搜索',
+    plugin: 'exa',
+    creds: ['EXA_API_KEY'],
+    testable: true,
+    description:
+      '此工具用于在线搜索网页。需要新近的信息、需要查证，或有人要求查找资料时使用；已知网址时用 fetch 直接读取。\n结果为若干条网页，每条给出标题、网址、发布日期和与查询相关的原文摘录。摘录不足以回答时，用 fetch 读取对应的网址。\n查询使用哪种语言，结果多为哪种语言；需要英文资料时用英文填写 query。',
+    calls: { total: 12, failed: 1 },
+  },
+  {
+    name: 'read_docs',
+    title: '读取文档',
+    needsService: true,
+    description:
+      '此工具用于读取已安装服务的文档，或读取监听任务的写法。调用服务、创建监听任务之前先读文档。',
+    calls: { total: 18, failed: 0 },
+  },
+  {
+    name: 'call_service',
+    title: '调用服务',
+    needsService: true,
+    description: '此工具用于调用已安装服务的接口，一次一个，只读。接口和参数见服务的文档。',
+    calls: { total: 13, failed: 0 },
+  },
+  {
+    name: 'create_task',
+    title: '创建任务',
+    description: '此工具用于创建定时任务或监听任务。结果给出任务的编号和各项设置。',
+    calls: { total: 4, failed: 0 },
+  },
+  {
+    name: 'list_tasks',
+    title: '列出任务',
+    description: '此工具用于列出此会话中进行中的任务。',
+    calls: { total: 3, failed: 0 },
+  },
+  {
+    name: 'update_task',
+    title: '修改任务',
+    description: '此工具用于修改此会话中的任务：任务内容、时间，监听任务的描述。',
+    calls: { total: 1, failed: 0 },
+  },
+  {
+    name: 'cancel_task',
+    title: '取消任务',
+    description: '此工具用于取消此会话中的任务。',
+    calls: { total: 1, failed: 0 },
+  },
+  {
+    name: 'try_monitor',
+    title: '测试监听',
+    needsService: true,
+    description: '此工具用于按监听任务的描述请求一次，查看取到的条目和符合条件的条目。',
+    calls: { total: 0, failed: 0 },
+  },
+  {
+    name: 'read_feed',
+    title: '查看动态',
+    needsService: true,
+    description: '此工具用于查看监听任务保存的条目。',
+    calls: { total: 0, failed: 0 },
+  },
+  {
+    name: 'add_memory',
+    title: '新增记忆',
+    description: '此工具用于新增一条此会话的记忆。仅记录今后的对话还用得上的内容。',
+    calls: { total: 8, failed: 0 },
+  },
+  {
+    name: 'update_memory',
+    title: '更新记忆',
+    description: '此工具用于更新此会话的一条记忆，整条替换。',
+    calls: { total: 4, failed: 0 },
+  },
+  {
+    name: 'delete_memory',
+    title: '删除记忆',
+    description: '此工具用于删除此会话的记忆，一次可以几条。',
+    calls: { total: 2, failed: 0 },
+  },
+];
+
+/** 核心服务自己的几组（字照服务的 coreGroups） */
+const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }> = [
+  {
+    id: 'services',
+    title: '外部服务',
+    desc: '阅读服务文档，调用已安装的服务。',
+    tools: ['read_docs', 'call_service'],
+    needsService: true,
+  },
+  {
+    id: 'tasks',
+    title: '任务',
+    desc: '创建、查看、修改、取消定时任务与监听任务。',
+    tools: ['create_task', 'list_tasks', 'update_task', 'cancel_task'],
+  },
+  {
+    id: 'monitors',
+    title: '监听',
+    desc: '测试监听任务的描述，查看监听任务保存的条目。',
+    tools: ['try_monitor', 'read_feed'],
+    needsService: true,
+  },
+  {
+    id: 'memory',
+    title: '记忆',
+    desc: '新增、更新、删除会话的记忆。',
+    tools: ['add_memory', 'update_memory', 'delete_memory'],
+    master: 'LUOLI_MEMORY',
+  },
+];
+
+/** 插件：名称和简介（工具的组用） */
+const PLUGINS: Array<{ name: string; title: string; summary: string }> = [
+  {
+    name: 'fetch',
+    title: '抓取网页',
+    summary: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
+  },
+  { name: 'exa', title: '在线搜索', summary: '经 Exa 搜索网页，返回标题、网址与摘录。' },
+];
+
+const QWEATHER_CREDS = [
+  'QWEATHER_API_HOST',
+  'QWEATHER_DEVELOPER_ID',
+  'QWEATHER_PROJECT_ID',
+  'QWEATHER_KEY_ID',
+  'QWEATHER_PRIVATE_KEY',
+];
+const QWEATHER_ENDPOINTS: Array<{ id: string; title: string }> = [
+  { id: 'city_lookup', title: '城市查询' },
+  { id: 'weather_now', title: '实时天气' },
+  { id: 'weather_minutely', title: '分钟级降水' },
+  { id: 'weather_hourly', title: '逐小时预报' },
+  { id: 'weather_daily', title: '逐天预报' },
+  { id: 'weather_alert', title: '天气预警' },
+];
+
+const toolSwitch = (tool: string) => `LUOLI_TOOL_${tool.toUpperCase()}`;
+const qweatherOwner = (role: 'credential' | 'enabled' | 'max-requests' | 'min-interval') =>
+  ({ plugin: 'qweather', service: 'qweather', role }) as const;
 
 const DEFS: Def[] = [
   { name: 'LUOLI_NAME', group: 'general', kind: 'text', default: '洛璃' },
@@ -141,6 +326,142 @@ const DEFS: Def[] = [
     kind: 'text',
     default: '（出了点问题，稍后再试）',
   },
+  // ---------- 插件的项（ADR-0023），照插件清单的先后：抓取网页、在线搜索、和风天气 ----------
+  {
+    name: 'FETCH_JINA',
+    group: 'tools',
+    kind: 'switch',
+    default: true,
+    title: 'r.jina.ai 退路',
+    desc: '页面须执行 JavaScript 或拒绝访问时，将网址交给 r.jina.ai 读取。',
+    owner: { plugin: 'fetch', role: 'setting' },
+  },
+  {
+    name: 'FETCH_MAX_CHARS',
+    group: 'tools',
+    kind: 'int',
+    default: 20000,
+    min: 2000,
+    max: 100000,
+    title: '单次返回的字数上限',
+    desc: '正文超过此长度时分段返回。',
+    unit: '字符',
+    step: 1000,
+    owner: { plugin: 'fetch', role: 'setting' },
+  },
+  {
+    name: 'EXA_API_KEY',
+    group: 'tools',
+    kind: 'secret',
+    title: 'API key',
+    owner: { plugin: 'exa', role: 'credential' },
+    initial: { value: 'set-0', source: 'env' },
+  },
+  {
+    name: 'EXA_RESULTS',
+    group: 'tools',
+    kind: 'int',
+    default: 5,
+    min: 1,
+    max: 10,
+    title: '结果条数',
+    desc: '每次搜索返回的条数。',
+    owner: { plugin: 'exa', role: 'setting' },
+  },
+  {
+    name: 'EXA_MAX_SEARCHES_PER_DAY',
+    group: 'tools',
+    kind: 'int',
+    default: 50,
+    min: 1,
+    max: 100000,
+    title: '每日搜索上限',
+    desc: '到达后当天不再搜索。',
+    unit: '次',
+    owner: { plugin: 'exa', role: 'setting' },
+  },
+  {
+    name: 'QWEATHER_API_HOST',
+    group: 'tools',
+    kind: 'text',
+    title: '主机名',
+    owner: qweatherOwner('credential'),
+    initial: { value: 'ab12cd34ef.re.qweatherapi.example', source: 'env' },
+  },
+  {
+    name: 'QWEATHER_DEVELOPER_ID',
+    group: 'tools',
+    kind: 'text',
+    title: '开发者 ID',
+    owner: qweatherOwner('credential'),
+    initial: { value: 'DEV8K2M5QX', source: 'env' },
+  },
+  {
+    name: 'QWEATHER_PROJECT_ID',
+    group: 'tools',
+    kind: 'text',
+    title: '项目 ID',
+    owner: qweatherOwner('credential'),
+    initial: { value: 'PRJ3N7T9WD', source: 'env' },
+  },
+  {
+    name: 'QWEATHER_KEY_ID',
+    group: 'tools',
+    kind: 'text',
+    title: '凭据 ID',
+    owner: qweatherOwner('credential'),
+    initial: { value: 'KEY5R1L8ZB', source: 'env' },
+  },
+  {
+    // 私钥由文件给出：自己没有值，QWEATHER_PRIVATE_KEY_FILE 设了（那个变量是启动项，不是设置）
+    name: 'QWEATHER_PRIVATE_KEY',
+    group: 'tools',
+    kind: 'secret',
+    title: '私钥',
+    multiline: true,
+    owner: qweatherOwner('credential'),
+    file: { env: 'QWEATHER_PRIVATE_KEY_FILE', set: true },
+  },
+  {
+    name: 'QWEATHER_ENABLED',
+    group: 'tools',
+    kind: 'switch',
+    default: true,
+    title: '启用',
+    owner: qweatherOwner('enabled'),
+  },
+  {
+    name: 'QWEATHER_MAX_REQUESTS_PER_DAY',
+    group: 'tools',
+    kind: 'int',
+    default: 1500,
+    min: 1,
+    max: 1000000,
+    title: '每日请求上限',
+    unit: '次',
+    owner: qweatherOwner('max-requests'),
+  },
+  {
+    name: 'QWEATHER_MIN_INTERVAL_MINUTES',
+    group: 'tools',
+    kind: 'int',
+    default: 5,
+    min: 1,
+    max: 10080,
+    title: '监听最短间隔',
+    desc: '监听任务的间隔不可短于此值。',
+    unit: '分钟',
+    owner: qweatherOwner('min-interval'),
+  },
+  // ---------- 每个工具的开关（排在插件的项后面） ----------
+  ...CATALOG.map((t): Def => ({
+    name: toolSwitch(t.name),
+    group: 'tools',
+    kind: 'switch',
+    default: true,
+    title: t.title,
+    owner: { role: 'tool', tool: t.name, ...(t.plugin ? { plugin: t.plugin } : {}) },
+  })),
 ];
 
 /** 核心服务认得的会话：id → 名称（白名单里 id 旁边的名称；没有的显示「尚无会话」） */
@@ -164,73 +485,12 @@ const STARTUP: StartupItem[] = [
   { name: 'LUOLI_SETTINGS_FILE', value: '/srv/luoli/data/settings.json' },
 ];
 
-const QWEATHER_ENV = [
-  'QWEATHER_API_HOST',
-  'QWEATHER_DEVELOPER_ID',
-  'QWEATHER_PROJECT_ID',
-  'QWEATHER_KEY_ID',
-  'QWEATHER_PRIVATE_KEY_FILE',
-];
-
-/** 工具：照发给模型的次序（插件的、服务的两个、任务的四个、监听的两个、记忆的三个）；一个服务都没装上时没有服务的两个和监听的两个；
- *  缺环境变量的演示里另有一个假插件的工具，没装上，用来看「未安装：缺少 …」和「几组里没有的工具」 */
-function toolsFor(mode: 'installed' | 'missing' | 'none'): SettingsTool[] {
-  const serviceOn = mode === 'installed';
-  const tools: Array<Omit<SettingsTool, 'title' | 'enabled' | 'testable'>> = [
-    { name: 'fetch', plugin: 'fetch', installed: true },
-    ...(mode === 'missing'
-      ? [{ name: 'demo_search', plugin: 'demo', installed: false, missing: ['DEMO_SEARCH_KEY'] }]
-      : []),
-    ...(serviceOn
-      ? [
-          { name: 'read_docs', installed: true },
-          { name: 'call_service', installed: true },
-        ]
-      : []),
-    { name: 'create_task', installed: true },
-    { name: 'list_tasks', installed: true },
-    { name: 'update_task', installed: true },
-    { name: 'cancel_task', installed: true },
-    ...(serviceOn
-      ? [
-          { name: 'try_monitor', installed: true },
-          { name: 'read_feed', installed: true },
-        ]
-      : []),
-    // 记忆的三个工具（ADR-0019）：核心服务自己的，不依赖服务；设置里的 LUOLI_MEMORY 关着时不给模型，但仍然装着
-    { name: 'add_memory', installed: true },
-    { name: 'update_memory', installed: true },
-    { name: 'delete_memory', installed: true },
-  ];
-  // 显示名、开关、能不能测试（ADR-0023）：面板这时还不用，先照工具名、都开着、都不能测（模拟数据在面板那几步重写）
-  return tools.map((tool) => ({ ...tool, title: tool.name, enabled: true, testable: false }));
-}
-
-function servicesFor(mode: 'installed' | 'missing' | 'none'): SettingsService[] {
-  if (mode === 'none') return [];
-  const installed = mode === 'installed';
-  return [
-    {
-      name: 'qweather',
-      title: '和风天气',
-      summary: '实时天气、分钟级降水、逐小时与逐天预报、天气预警。',
-      plugin: 'qweather',
-      enabled: true,
-      testable: true,
-      installed,
-      ...(installed ? {} : { missing: QWEATHER_ENV.slice(3) }),
-      endpoints: 6,
-      minIntervalSeconds: 300,
-      env: QWEATHER_ENV.map((name, i) => ({ name, set: installed || i < 3 })),
-      ...(installed ? { maxRequestsPerDay: 1500, requestsToday: 132 } : {}),
-    },
-  ];
-}
-
 interface State {
   def: Def;
   value?: SettingValue;
   source: SettingSource;
+  /** 由文件给出的凭据：那个环境变量设没设（演示里「私钥」） */
+  file?: { env: string; set: boolean };
   /** 去掉设置文件里的值（恢复）以后是什么 */
   base: { source: 'env' | 'default'; value?: SettingValue };
 }
@@ -255,6 +515,7 @@ export class MockSettings {
       const init = def.initial;
       this.states.set(def.name, {
         def,
+        ...(def.file ? { file: { ...def.file } } : {}),
         value: copy(init ? init.value : def.default),
         source: init ? init.source : 'default',
         // 去掉设置文件里的值以后：来历是环境变量的退回它，其余退回默认值
@@ -268,61 +529,190 @@ export class MockSettings {
 
   /** 各项此刻的样子（和服务的 settingItems 一致：密钥只给有没有；整数项给范围；白名单给认得的名称；来历是设置文件的给「恢复以后」） */
   items(): SettingItem[] {
-    return [...this.states.values()].map(({ def, value, source, base }): SettingItem => {
-      const common = { name: def.name, group: def.group, source, required: !!def.required };
-      if (def.kind === 'secret') {
+    return [...this.states.values()]
+      .filter(({ def }) => this.declared(def))
+      .map(({ def, value, source, base, file }): SettingItem => {
+        const common = {
+          name: def.name,
+          group: def.group,
+          source,
+          required: !!def.required,
+          ...(def.title !== undefined ? { title: def.title } : {}),
+          ...(def.owner ? { owner: def.owner } : {}),
+          ...(def.desc ? { desc: def.desc } : {}),
+          ...(def.unit ? { unit: def.unit } : {}),
+          ...(def.step !== undefined ? { step: def.step } : {}),
+          ...(def.multiline ? { multiline: true as const } : {}),
+          ...(file ? { file: { ...file } } : {}),
+        };
+        if (def.kind === 'secret') {
+          return {
+            ...common,
+            kind: 'secret',
+            set: typeof value === 'string' && value !== '',
+            ...(source === 'file'
+              ? {
+                  fallback: {
+                    source: base.source,
+                    set: typeof base.value === 'string' && base.value !== '',
+                  },
+                }
+              : {}),
+          };
+        }
         return {
           ...common,
-          kind: 'secret',
-          set: typeof value === 'string' && value !== '',
+          kind: def.kind as Exclude<SettingKind, 'secret'>,
+          ...(value !== undefined ? { value: copy(value) } : {}),
+          ...(def.default !== undefined ? { default: copy(def.default) } : {}),
+          ...(def.kind === 'int'
+            ? { min: def.min, ...(def.max !== undefined ? { max: def.max } : {}) }
+            : {}),
+          ...(def.kind === 'ids'
+            ? {
+                names: Object.fromEntries(
+                  (value as string[]).filter((id) => id in NAMES).map((id) => [id, NAMES[id]]),
+                ),
+              }
+            : {}),
           ...(source === 'file'
             ? {
                 fallback: {
                   source: base.source,
-                  set: typeof base.value === 'string' && base.value !== '',
+                  ...(base.value !== undefined ? { value: copy(base.value) } : {}),
                 },
               }
             : {}),
-        };
-      }
+        } as SettingItem;
+      });
+  }
+
+  /* ---------- 工具、组、服务：由各项设置现算 ---------- */
+
+  /** 这一项此刻在不在（「没有」档位里没有插件声明服务：和风天气的项、要服务的四个工具的开关都不列） */
+  private declared(def: Def): boolean {
+    if (devUi.get().service !== 'none') return true;
+    const owner = def.owner;
+    if (!owner) return true;
+    if (owner.role === 'tool') return !CATALOG.find((t) => t.name === owner.tool)?.needsService;
+    return owner.plugin !== 'qweather';
+  }
+
+  private flag(name: string): boolean {
+    return this.states.get(name)?.value === true;
+  }
+  private num(name: string): number {
+    return Number(this.states.get(name)?.value);
+  }
+
+  /** 一项凭据有没有设置：自己有值，或自己没有值、由文件给出（设置文件里写成空字符串时算未设置，也不读文件） */
+  private credSet(name: string): boolean {
+    const st = this.states.get(name);
+    if (!st) return false;
+    if (st.def.kind === 'secret') {
+      if (typeof st.value === 'string' && st.value !== '') return true;
+      return !!st.file?.set && st.source !== 'file';
+    }
+    return typeof st.value === 'string' && st.value.trim() !== '';
+  }
+
+  private services(): SettingsService[] {
+    if (devUi.get().service === 'none') return [];
+    const missing = QWEATHER_CREDS.filter((name) => !this.credSet(name));
+    const enabled = this.flag('QWEATHER_ENABLED');
+    return [
+      {
+        name: 'qweather',
+        title: '和风天气',
+        summary: '实时天气、分钟级降水、逐小时与逐天预报、天气预警。',
+        plugin: 'qweather',
+        enabled,
+        testable: true,
+        installed: enabled && missing.length === 0,
+        ...(missing.length ? { missing } : {}),
+        endpoints: QWEATHER_ENDPOINTS.length,
+        endpointList: QWEATHER_ENDPOINTS,
+        monitorTasks: 3,
+        minIntervalSeconds: this.num('QWEATHER_MIN_INTERVAL_MINUTES') * 60,
+        env: QWEATHER_CREDS.map((name) => ({ name, set: this.credSet(name) })),
+        maxRequestsPerDay: this.num('QWEATHER_MAX_REQUESTS_PER_DAY'),
+        requestsToday: 85,
+      },
+    ];
+  }
+
+  private tools(): SettingsTool[] {
+    const none = devUi.get().service === 'none';
+    const anyService = this.services().some((x) => x.installed);
+    return CATALOG.filter((t) => !(none && t.needsService)).map((t): SettingsTool => {
+      const missing = (t.creds ?? []).filter((name) => !this.credSet(name));
+      const installed = missing.length === 0 && (!t.needsService || anyService);
       return {
-        ...common,
-        kind: def.kind as Exclude<SettingKind, 'secret'>,
-        ...(value !== undefined ? { value: copy(value) } : {}),
-        ...(def.default !== undefined ? { default: copy(def.default) } : {}),
-        ...(def.kind === 'int'
-          ? { min: def.min, ...(def.max !== undefined ? { max: def.max } : {}) }
+        name: t.name,
+        title: t.title,
+        ...(t.plugin ? { plugin: t.plugin } : {}),
+        enabled: this.flag(toolSwitch(t.name)),
+        installed,
+        ...(missing.length ? { missing } : {}),
+        ...(!installed && t.needsService && missing.length === 0
+          ? { needsService: true as const }
           : {}),
-        ...(def.kind === 'ids'
+        testable: !!t.testable,
+        callsToday: installed ? { ...t.calls } : { total: 0, failed: 0 },
+        ...(t.name === 'web_search'
           ? {
-              names: Object.fromEntries(
-                (value as string[]).filter((id) => id in NAMES).map((id) => [id, NAMES[id]]),
-              ),
-            }
-          : {}),
-        ...(source === 'file'
-          ? {
-              fallback: {
-                source: base.source,
-                ...(base.value !== undefined ? { value: copy(base.value) } : {}),
+              quota: {
+                title: '今日搜索',
+                today: installed ? t.calls.total : 0,
+                max: this.num('EXA_MAX_SEARCHES_PER_DAY'),
               },
             }
           : {}),
-      } as SettingItem;
+        description: t.description,
+      };
     });
+  }
+
+  private groups(): SettingsToolGroup[] {
+    const listed = new Set(this.tools().map((t) => t.name));
+    const groups: SettingsToolGroup[] = [];
+    for (const pl of PLUGINS) {
+      const tools = CATALOG.filter((t) => t.plugin === pl.name && listed.has(t.name)).map(
+        (t) => t.name,
+      );
+      if (tools.length) {
+        groups.push({ id: pl.name, title: pl.title, desc: pl.summary, plugin: pl.name, tools });
+      }
+    }
+    for (const g of CORE_GROUPS) {
+      const tools = g.tools.filter((name) => listed.has(name));
+      if (tools.length) groups.push({ ...g, tools });
+    }
+    return groups;
+  }
+
+  /** settings 事件：改了插件的项（工具的开关也算）时另带工具、服务此刻的情况；只在 GET 里有的几样（说明、用量、监听任务数）事件里没有 */
+  private event(withInfo: boolean): SettingsEvent {
+    const items = this.items();
+    if (!withInfo) return { items };
+    const omit = <T extends object>(row: T, keys: string[]): T =>
+      Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k))) as T;
+    return {
+      items,
+      tools: this.tools().map((t) => omit(t, ['callsToday', 'quota', 'description'])),
+      services: this.services().map((x) => omit(x, ['monitorTasks'])),
+    };
   }
 
   async read(): Promise<SettingsResponse> {
     await delay(160);
     if (devUi.get().settingsRead === 'fail') throw new ApiError('请求失败（HTTP 404）', 404);
-    const mode = devUi.get().service;
     return {
       items: this.items(),
       startup: STARTUP,
-      tools: toolsFor(mode),
-      // 工具的组（ADR-0023）：面板这时还不用，照旧用自己的 TOOL_GROUPS
-      toolGroups: [],
-      services: servicesFor(mode),
+      tools: this.tools(),
+      toolGroups: this.groups(),
+      services: this.services(),
     };
   }
 
@@ -390,7 +780,7 @@ export class MockSettings {
   /** 改设置：几项一起成败。onChange：变了以后推 settings 事件（真实的服务在响应之前推） */
   async patch(
     values: Record<string, SettingValue | null>,
-    onChange: (items: SettingItem[]) => void,
+    onChange: (ev: SettingsEvent) => void,
   ): Promise<SettingsPatchResponse> {
     await delay(420);
     const mode = devUi.get().settingsSave;
@@ -414,6 +804,21 @@ export class MockSettings {
       const p = this.problem(name, v, merged);
       if (p) problems.push(p);
     }
+    // 一个服务的凭据一起检查（只演示主机名的写法）：原因记在检查指明的那一项上
+    const touchesService = entries.some(([name]) => {
+      const owner = this.states.get(name)?.def.owner;
+      return owner && owner.role !== 'tool' && owner.service === 'qweather';
+    });
+    const host = merged('QWEATHER_API_HOST');
+    if (
+      touchesService &&
+      !problems.length &&
+      typeof host === 'string' &&
+      host &&
+      !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host)
+    ) {
+      problems.push({ name: 'QWEATHER_API_HOST', code: 'config', text: '主机名的写法不对' });
+    }
     if (problems.length) throw new ApiError('有项不合规', 400, problems);
     let changed = false;
     for (const [name, v] of entries) {
@@ -431,7 +836,9 @@ export class MockSettings {
       st.source = 'file';
       changed = true;
     }
-    if (changed) onChange(this.items());
+    if (changed) {
+      onChange(this.event(entries.some(([name]) => this.states.get(name)?.def.group === 'tools')));
+    }
     return { items: this.items() };
   }
 
@@ -446,19 +853,97 @@ export class MockSettings {
   }
 
   /** 演示：另一个标签页改了「最多步数」（推 settings 事件，不经过这一页的保存） */
-  external(onChange: (items: SettingItem[]) => void) {
+  external(onChange: (ev: SettingsEvent) => void) {
     const st = this.states.get('LUOLI_MAX_STEPS')!;
     st.value = Number(st.value) + 1;
     st.source = 'file';
-    onChange(this.items());
+    onChange(this.event(false));
   }
 
   /** 演示：另一个标签页把「模型」改成了 value（接口三项里的一项；推 settings 事件） */
-  externalModel(value: string, onChange: (items: SettingItem[]) => void) {
+  externalModel(value: string, onChange: (ev: SettingsEvent) => void) {
     const st = this.states.get('LUOLI_MODEL')!;
     st.value = value;
     st.source = 'file';
-    onChange(this.items());
+    onChange(this.event(false));
+  }
+
+  /** 演示：另一个标签页设置、清除了在线搜索的 API key（推 settings 事件，带工具、服务的情况） */
+  externalExaKey(set: boolean, onChange: (ev: SettingsEvent) => void) {
+    const st = this.states.get('EXA_API_KEY')!;
+    st.value = set ? this.canonical(st.def, 'k') : '';
+    st.source = set ? 'env' : 'default';
+    onChange(this.event(true));
+  }
+
+  /**
+   * 演示：服务的三档。已安装：和风天气的五项凭据都有（私钥由文件给出）；缺变量：凭据 ID 和私钥没有；没有：没有插件声明服务。
+   * 回到初始的值，开关开着。不推事件（演示面板接着重新读一次设置）
+   */
+  setService(mode: 'installed' | 'missing' | 'none') {
+    for (const name of [...QWEATHER_CREDS, 'QWEATHER_ENABLED']) {
+      const st = this.states.get(name)!;
+      const init = st.def.initial;
+      st.value = copy(init ? init.value : st.def.default);
+      st.source = init ? init.source : 'default';
+      if (st.def.file) st.file = { ...st.def.file };
+    }
+    if (mode === 'missing') {
+      const key = this.states.get('QWEATHER_KEY_ID')!;
+      key.value = undefined;
+      key.source = 'default';
+      const priv = this.states.get('QWEATHER_PRIVATE_KEY')!;
+      priv.file = { env: 'QWEATHER_PRIVATE_KEY_FILE', set: false };
+    }
+  }
+
+  /**
+   * 测试凭据：先照改设置的规矩校验送来的值（只收这个目标自己的凭据），缺的每一项一个 required；没有这个目标、它不能测试时 400；
+   * 都过了结果由演示面板里「测试连接的结果」定：通、不通（401）、核心服务没响应。不保存，不推事件
+   */
+  async probe(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
+    await delay(700);
+    const target = req.service ?? req.tool ?? '';
+    const service = req.service ? this.services().find((x) => x.name === req.service) : undefined;
+    const tool = req.tool ? CATALOG.find((t) => t.name === req.tool) : undefined;
+    const names = service ? QWEATHER_CREDS : (tool?.creds ?? []);
+    if (!service && !tool) {
+      throw new ApiError('没有这个目标', 400, [
+        { name: target, code: 'unknown', text: '没有这个服务或工具' },
+      ]);
+    }
+    if (tool && !tool.testable) {
+      throw new ApiError('不能测试', 400, [
+        { name: target, code: 'not-testable', text: '此工具没有声明测试方法' },
+      ]);
+    }
+    const values = req.values ?? {};
+    const merged = (name: string) => {
+      const v = name in values ? values[name] : undefined;
+      return v === null || v === undefined ? this.states.get(name)?.value : v;
+    };
+    const problems: SettingProblemItem[] = [];
+    for (const [name, v] of Object.entries(values)) {
+      if (!names.includes(name)) {
+        problems.push({ name, code: 'not-testable', text: '不能用于测试此目标' });
+      } else if (v !== null) {
+        const p = this.problem(name, v, merged);
+        if (p) problems.push(p);
+      }
+    }
+    if (!problems.length) {
+      for (const name of names) {
+        const v = values[name];
+        const has =
+          typeof v === 'string' ? v.trim() !== '' : v === undefined ? this.credSet(name) : false;
+        if (!has) problems.push({ name, code: 'required', text: '须填写' });
+      }
+    }
+    if (problems.length) throw new ApiError('有项不合规', 400, problems);
+    const mode = devUi.get().settingsProbe;
+    if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
+    if (mode === 'fail') return { ok: false, durationMs: 340, error: '请求失败（401）' };
+    return { ok: true, durationMs: 412 };
   }
 
   /**

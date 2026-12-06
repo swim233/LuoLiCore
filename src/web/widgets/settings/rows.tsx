@@ -53,12 +53,15 @@ export function RowShell({
   children,
   dataKey,
   pick,
+  foot,
 }: {
   id?: string;
   label: ReactNode;
   desc?: ReactNode;
   wide?: boolean;
   state?: ReactNode;
+  /** 整行宽的一句小字，在名称和控件下面（凭据「由 … 指向的文件提供」：放在名称下面的窄栏里会折得很碎） */
+  foot?: ReactNode;
   error?: string;
   children: ReactNode;
   dataKey?: string;
@@ -101,6 +104,7 @@ export function RowShell({
         </div>
         {error && <ErrLine>{error}</ErrLine>}
       </div>
+      {foot ? <p className="st-desc st-row-foot">{foot}</p> : null}
     </div>
   );
 }
@@ -491,8 +495,11 @@ export function Control({ f, item, id, disabled }: CtlProps) {
   }
 }
 
-/** 一行设置。核心服务没有这一项（版本旧）时不显示。名称点了选中这一行（「关于此项」） */
-export function SettingRow({ f }: { f: FieldDef }) {
+/**
+ * 一行设置。核心服务没有这一项（版本旧）时不显示。名称点了选中这一行（「关于此项」）。
+ * plain：放在右栏里的（工具、服务的参数和限制）：名称不是按钮（右栏已经开着，没有再往里的详情），名称后面写变量名（等宽的小字）
+ */
+export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
   const s = useSettings();
   const disabled = useLinkPhase() === 'down';
   const pick = usePick({ t: 'about', name: f.name }, f.label);
@@ -506,9 +513,18 @@ export function SettingRow({ f }: { f: FieldDef }) {
       id={item.kind === 'words' ? undefined : id}
       dataKey={f.name}
       wide={f.wide}
-      label={f.label}
+      label={
+        plain ? (
+          <>
+            {f.label}
+            <code className="st-code">{f.name}</code>
+          </>
+        ) : (
+          f.label
+        )
+      }
       desc={f.desc}
-      pick={pick}
+      pick={plain ? undefined : pick}
       state={<RowState name={f.name} />}
       error={problem ? problemText(problem, f.label) : undefined}
     >

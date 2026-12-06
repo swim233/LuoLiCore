@@ -25,6 +25,7 @@ import { descOf, fieldOf } from './schema';
 export function DetailShell({
   title,
   tag,
+  extra,
   bar,
   fill,
   narrow,
@@ -33,6 +34,8 @@ export function DetailShell({
   title: ReactNode;
   /** 名称后面的小标签 */
   tag?: ReactNode;
+  /** 标题行右边、关闭钮前面的东西（组、服务的状态和开关） */
+  extra?: ReactNode;
   /** 底下浮着的操作条（DetailBar） */
   bar?: ReactNode;
   /** 最后一块（提示词的编辑框）撑满剩下的高度 */
@@ -53,6 +56,7 @@ export function DetailShell({
             <h3 className="st-dtitle">{title}</h3>
             {tag}
             <span className="st-dh-sp" />
+            {extra}
             <IconButton
               className="st-dclose"
               aria-label="关闭详情"
@@ -106,10 +110,13 @@ export function DetailBar({
 export function DSection({
   title,
   note,
+  aside,
   children,
 }: {
   title: string;
   note?: ReactNode;
+  /** 小节名旁边的控件（「凭据」旁的「测试」） */
+  aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -117,6 +124,7 @@ export function DSection({
       <header className="st-sec-h">
         <h4>{title}</h4>
         {note && <span>{note}</span>}
+        {aside && <div className="st-sec-aside">{aside}</div>}
       </header>
       {children}
     </section>

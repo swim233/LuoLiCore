@@ -1,0 +1,807 @@
+import type { KeyboardEvent, ReactNode } from 'react';
+import {
+  Button,
+  Chevron,
+  ConfirmButton,
+  Dot,
+  Fold,
+  Meter,
+  Spinner,
+  Switch,
+  Tag,
+} from '@luoli/ui/controls';
+import { Input, PasswordInput, Textarea } from '@luoli/ui/forms';
+import type {
+  SettingItem,
+  SettingsService,
+  SettingsTool,
+  SettingsToolGroup,
+} from '../../../server/types';
+import {
+  credIsSet,
+  credProblemText,
+  fileNote,
+  footText,
+  isCredDraft,
+  probeBad,
+  probeNote,
+  quotaNote,
+} from '../../model/creds-rules';
+import type { ProbeState } from '../../model/creds-rules';
+import { useLinkPhase } from '../../model/link';
+import {
+  applyService,
+  blurCred,
+  credItems,
+  dropCredDraft,
+  dropCredDrafts,
+  focusCred,
+  probeService,
+  serviceCreds,
+  setCredDraft,
+  svcDraftCount,
+  useServiceCreds,
+} from '../../model/service-creds';
+import {
+  clearToolCred,
+  dropToolCred,
+  probeTool,
+  saveToolCred,
+  setToolCred,
+  startToolCred,
+  useToolCreds,
+} from '../../model/tool-creds';
+import {
+  toggleGroup,
+  toggleService,
+  toggleTool,
+  useToolsData,
+  useToolsUi,
+} from '../../model/tools';
+import {
+  callsLine,
+  fieldOfItem,
+  fromText,
+  groupCredentials,
+  groupParams,
+  groupProbeTool,
+  groupQuotas,
+  groupStatus,
+  groupTools,
+  monitorLine,
+  serviceItems,
+  serviceQuota,
+  serviceStatus,
+  toolSwitch,
+  toolSwitchName,
+} from '../../model/tools-rules';
+import type { QuotaView } from '../../model/tools-rules';
+import { toast } from '../../state/ui';
+import { DSection, DetailBar, DetailShell } from './Detail';
+import { RowShell, SettingRow } from './rows';
+
+/* 「工具与服务」的右栏：一组工具、一个服务（ADR-0023）。中栏的行在 Tools.tsx，数据和操作在 model/tools.ts、service-creds.ts、tool-creds.ts，
+   纯逻辑在 tools-rules.ts、creds-rules.ts。一切照接口给的画：不认具体的插件名、服务名、工具名。
+   开关一拨马上存（存的时候旁边转圈，没存进去时底部的提示写原因）；一组工具的凭据（在线搜索的 API key）保存、清除也是马上送出；
+   一个服务的凭据都是草稿，底下的操作条「应用」时一起送。 */
+
+/** 开关没存进去时底部的提示（返回的是原因；'confirm' 是停用的确认框开了，什么都不用说） */
+const failToast = (reason: string | null | undefined) => {
+  if (typeof reason === 'string' && reason !== 'confirm') toast(reason);
+};
+
+/* ---------- 小零件 ---------- */
+
+/** 状态的字：只在不寻常时写 */
+export function Mark({ text, warn }: { text?: string; warn?: boolean }) {
+  if (!text) return null;
+  return (
+    <span className="st-mark" data-warn={warn ? '' : undefined}>
+      {warn && <Dot tone="warning" />}
+      {text}
+    </span>
+  );
+}
+
+/** 一组的开关：中栏、右栏标题行是同一个状态 */
+export function GroupSwitch({ g }: { g: SettingsToolGroup }) {
+  const data = useToolsData();
+  const ui = useToolsUi();
+  const down = useLinkPhase() === 'down';
+  const st = groupStatus(g, data);
+  const busy = !!ui.busy['g:' + g.id];
+  return (
+    <span className="st-sw">
+      {busy && <Spinner tone="dim" />}
+      <Switch
+        checked={st.on}
+        disabled={st.locked || down}
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
+        aria-label={g.title}
+        onChange={(on) => void toggleGroup(g, on).then(failToast)}
+      />
+    </span>
+  );
+}
+
+/** 一个服务的开关：开是马上送，关有监听任务在用时先过确认框（在 Settings.tsx） */
+export function ServiceSwitch({ s }: { s: SettingsService }) {
+  const data = useToolsData();
+  const ui = useToolsUi();
+  const down = useLinkPhase() === 'down';
+  const st = serviceStatus(s, data);
+  const busy = !!ui.busy['s:' + s.name];
+  return (
+    <span className="st-sw">
+      {busy && <Spinner tone="dim" />}
+      <Switch
+        checked={st.on}
+        disabled={st.locked || down}
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
+        aria-label={`启用${s.title}`}
+        onChange={(on) => void toggleService(s, on).then(failToast)}
+      />
+    </span>
+  );
+}
+
+/** 用量条：「今日搜索  12 / 50」（超过上限时条画满，数照实写） */
+function Usage({ q }: { q: QuotaView }) {
+  return (
+    <div className="st-usage st-dusage">
+      <span>{q.title}</span>
+      <Meter value={q.ratio} label={q.title} />
+      <span className="st-usage-n">{q.text}</span>
+    </div>
+  );
+}
+
+/** 测试的结果：请求中转圈，通、不通带点 */
+function ProbeNote({ p }: { p: ProbeState }) {
+  const text = probeNote(p);
+  if (!text) return null;
+  return (
+    <span className="st-probe-note" data-tone={probeBad(p) ? 'danger' : undefined} role="status">
+      {p.phase === 'busy' ? (
+        <Spinner tone="accent" />
+      ) : (
+        <Dot tone={probeBad(p) ? 'danger' : 'ok'} />
+      )}
+      {text}
+    </span>
+  );
+}
+
+/** 点完「取消」以后焦点回到那一行的钮（不然键盘用户的焦点落到页面上） */
+const refocus = (id: string) => window.setTimeout(() => document.getElementById(id)?.focus(), 0);
+
+/** 存完以后把焦点还回来：焦点落到 body（存的期间输入框、钮是禁用的，或者被换掉了）才还；用户已经去了别处的不抢 */
+const refocusLost = (id: string) =>
+  window.setTimeout(() => {
+    const now = document.activeElement;
+    if (!now || now === document.body) document.getElementById(id)?.focus();
+  }, 0);
+
+/**
+ * 密钥的输入：允许换行的（私钥）是多行输入，否则是密码框。Esc 放弃这一项的输入（不再往外传，不关右栏），
+ * 密码框里回车等于「保存」（多行输入里回车是换行）
+ */
+function SecretBox({
+  id,
+  item,
+  label,
+  value,
+  placeholder,
+  disabled,
+  invalid,
+  autoFocus,
+  onChange,
+  onEnter,
+  onEscape,
+}: {
+  id: string;
+  item: SettingItem;
+  label: string;
+  value: string;
+  placeholder: string;
+  disabled: boolean;
+  invalid: boolean;
+  autoFocus?: boolean;
+  onChange: (text: string) => void;
+  onEnter?: () => void;
+  onEscape?: () => void;
+}) {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && onEscape) {
+      e.stopPropagation();
+      onEscape();
+    } else if (e.key === 'Enter' && onEnter && !item.multiline) {
+      e.preventDefault();
+      onEnter();
+    }
+  };
+  return item.multiline ? (
+    <Textarea
+      id={id}
+      autoFocus={autoFocus}
+      className="st-pk"
+      aria-label={label}
+      value={value}
+      minRows={4}
+      maxRows={8}
+      spellCheck={false}
+      disabled={disabled}
+      invalid={invalid}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={onKeyDown}
+    />
+  ) : (
+    <PasswordInput
+      id={id}
+      autoFocus={autoFocus}
+      className="st-grow"
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      invalid={invalid}
+      placeholder={placeholder}
+      onValueChange={onChange}
+      onKeyDown={onKeyDown}
+    />
+  );
+}
+
+/** 凭据名称后面的变量名（等宽的小字） */
+const labelWithName = (item: SettingItem): ReactNode => (
+  <>
+    {item.title ?? item.name}
+    <code className="st-code">{item.name}</code>
+  </>
+);
+
+/* ---------- 一组工具的凭据（保存、清除马上送出） ---------- */
+
+/** 一项密钥：未设置是密码框加「保存」；已设置是「已设置」「替换」「清除」，替换展开密码框加「保存」「取消」 */
+function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string | undefined }) {
+  const c = useToolCreds();
+  const down = useLinkPhase() === 'down';
+  const name = item.name;
+  const label = item.title ?? name;
+  const set = credIsSet(item);
+  const text = c.edits[name];
+  const editing = text !== undefined;
+  const busy = !!c.busy[name];
+  const off = down || busy;
+  const id = 'st-' + name;
+  const input = !set || editing;
+  // 存完（成功、失败都算）焦点回到这一行：成功后密码框换成「替换」钮、清除后换成密码框，存的期间输入框和钮是禁用的，焦点会丢
+  const save = async () => {
+    const ok = await saveToolCred(name, label, probeFor);
+    if (ok === true) toast(`${label} 已保存`);
+    if (ok !== undefined) refocusLost(id);
+  };
+  const clear = async () => {
+    const ok = await clearToolCred(name, label, probeFor);
+    if (ok === true) toast(`${label} 已清除`);
+    if (ok !== undefined) refocusLost(id);
+  };
+  const cancel = () => {
+    dropToolCred(name, probeFor);
+    refocus(id);
+  };
+  const typed = (text ?? '').trim() !== '';
+  let body: ReactNode;
+  if (input) {
+    body = (
+      <div className="st-credbox">
+        <SecretBox
+          id={id}
+          item={item}
+          label={label}
+          autoFocus={set}
+          value={text ?? ''}
+          placeholder={set ? '粘贴新的值' : `粘贴 ${label}`}
+          disabled={off}
+          invalid={!!c.errors[name]}
+          onChange={(t) => setToolCred(name, probeFor, t)}
+          onEnter={typed ? () => void save() : undefined}
+          onEscape={editing ? cancel : undefined}
+        />
+        <Button variant="primary" disabled={off || !typed} onClick={() => void save()}>
+          {busy ? '保存中…' : '保存'}
+        </Button>
+        {set && (
+          <Button variant="ghost" disabled={off} onClick={cancel}>
+            取消
+          </Button>
+        )}
+      </div>
+    );
+  } else {
+    body = (
+      <div className="st-secret">
+        <span className="st-mask" aria-hidden="true">
+          ••••••••••••
+        </span>
+        <Tag variant="soft">已设置</Tag>
+        <Button
+          size="sm"
+          id={id}
+          disabled={off}
+          aria-label={`替换 ${label}`}
+          onClick={() => startToolCred(name)}
+        >
+          替换
+        </Button>
+        <ConfirmButton
+          size="sm"
+          variant="ghost"
+          armedLabel="再点一次清除"
+          disabled={off}
+          onConfirm={() => void clear()}
+        >
+          清除
+        </ConfirmButton>
+      </div>
+    );
+  }
+  return (
+    <RowShell
+      id={input ? id : undefined}
+      dataKey={name}
+      wide={input}
+      label={labelWithName(item)}
+      foot={fileNote(item)}
+      state={!set ? <Tag>未设置</Tag> : undefined}
+      error={c.errors[name]}
+    >
+      {body}
+    </RowShell>
+  );
+}
+
+/** 这一组工具的凭据一节：一项一行，下面是「测试」和结果（工具声明了测试办法才有） */
+function ToolCreds({ g }: { g: SettingsToolGroup }) {
+  const data = useToolsData();
+  const c = useToolCreds();
+  const down = useLinkPhase() === 'down';
+  const creds = groupCredentials(g, data);
+  const probeT = groupProbeTool(g, data);
+  if (!creds.length) return null;
+  const probe: ProbeState = (probeT && c.probe[probeT.name]) || { phase: 'idle' };
+  // 必需的凭据要么存着、要么密码框里有字才能测（测的是框里的）
+  const ready = creds.every((i) => credIsSet(i) || (c.edits[i.name] ?? '').trim() !== '');
+  const saving = creds.some((i) => c.busy[i.name]);
+  return (
+    <DSection title="凭据">
+      <div className="st-card">
+        {creds.map((i) =>
+          i.kind === 'secret' ? (
+            <ToolSecretRow key={i.name} item={i} probeFor={probeT?.name} />
+          ) : (
+            <SettingRow key={i.name} f={fieldOfItem(i)} plain />
+          ),
+        )}
+      </div>
+      {probeT && (
+        <div className="st-testrow">
+          <Button
+            size="sm"
+            disabled={down || saving || !ready || probe.phase === 'busy'}
+            onClick={() =>
+              void probeTool(
+                probeT.name,
+                creds.map((i) => ({ name: i.name, label: i.title ?? i.name })),
+              )
+            }
+          >
+            测试
+          </Button>
+          <ProbeNote p={probe} />
+          {probeT.quota && <span className="st-quota-note">{quotaNote(probeT.quota.title)}</span>}
+        </div>
+      )}
+    </DSection>
+  );
+}
+
+/* ---------- 一组工具 ---------- */
+
+/** 组里的一个工具：显示名、工具名；组里不止一个工具时各有开关；收着的「发给模型的说明」 */
+function ToolLine({
+  g,
+  tool,
+  perItem,
+}: {
+  g: SettingsToolGroup;
+  tool: SettingsTool;
+  perItem: boolean;
+}) {
+  const data = useToolsData();
+  const ui = useToolsUi();
+  const down = useLinkPhase() === 'down';
+  const sw = toolSwitch(g, data, tool);
+  const busy = !!ui.busy['t:' + tool.name];
+  const hasSwitch = perItem && toolSwitchName(data.items, tool.name) !== undefined;
+  return (
+    <div className="st-trow">
+      <div className="st-trow-h">
+        <span className="st-tname">{tool.title}</span>
+        <code className="st-code">{tool.name}</code>
+        {hasSwitch && (
+          <span className="st-sw">
+            {busy && <Spinner tone="dim" />}
+            <Switch
+              checked={sw.on}
+              disabled={sw.locked || down}
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
+              aria-label={tool.title}
+              onChange={(on) => void toggleTool(tool.name, on).then(failToast)}
+            />
+          </span>
+        )}
+      </div>
+      {tool.description !== undefined && (
+        <Fold
+          className="st-fold"
+          headClassName="st-fold-h"
+          head={
+            <>
+              <Chevron /> 发给模型的说明
+            </>
+          }
+        >
+          <pre className="st-prompt">{tool.description}</pre>
+        </Fold>
+      )}
+    </div>
+  );
+}
+
+export function ToolDetail({ id }: { id: string }) {
+  const data = useToolsData();
+  const g = data.groups.find((x) => x.id === id);
+  if (!g) return null;
+  const st = groupStatus(g, data);
+  const tools = groupTools(g, data);
+  const params = groupParams(g, data);
+  const quotas = groupQuotas(g, data);
+  const calls = callsLine(g, data);
+  return (
+    <DetailShell
+      title={g.title}
+      tag={<span className="st-from st-dtag">{fromText(g.plugin)}</span>}
+      extra={
+        <>
+          <Mark text={st.text} warn={st.warn} />
+          <GroupSwitch g={g} />
+        </>
+      }
+    >
+      {g.master && <p className="st-desc st-about-desc">{MASTER_NOTE}</p>}
+      <DSection title="工具">
+        <div className="st-card">
+          {tools.map((t) => (
+            <ToolLine key={t.name} g={g} tool={t} perItem={tools.length > 1} />
+          ))}
+        </div>
+      </DSection>
+      <ToolCreds g={g} />
+      {params.length > 0 && (
+        <DSection title="参数">
+          <div className="st-card">
+            {params.map((i) => (
+              <SettingRow key={i.name} f={fieldOfItem(i)} plain />
+            ))}
+          </div>
+        </DSection>
+      )}
+      {(quotas.length > 0 || calls !== undefined) && (
+        <DSection title="用量">
+          {quotas.map((q) => (
+            <Usage key={q.title} q={q} />
+          ))}
+          {calls !== undefined && <p className="st-desc st-uline">{calls}</p>}
+        </DSection>
+      )}
+    </DetailShell>
+  );
+}
+
+/** 有总开关的组（记忆）标题下面的一句 */
+const MASTER_NOTE = '关闭后不再读取和修改记忆，已有的记忆保留。';
+
+/* ---------- 一个服务的凭据（草稿，应用时一起送） ---------- */
+
+/** 一项凭据：不是密钥的输入框里是存着的值，改了就是草稿；密钥「已设置」「未设置」加「替换」（展开输入）、「清除」（应用后清除） */
+function CredRow({ service, item }: { service: string; item: SettingItem }) {
+  const st = useServiceCreds(service);
+  const down = useLinkPhase() === 'down';
+  const off = down || st.applying;
+  const name = item.name;
+  const label = item.title ?? name;
+  const draft = st.drafts[name];
+  const dirty = isCredDraft(item, draft);
+  const problem = st.errors[name];
+  const id = 'st-' + name;
+  const secret = item.kind === 'secret';
+  const set = credIsSet(item);
+  const cancel = () => {
+    dropCredDraft(service, name);
+    refocus(id);
+  };
+  let body: ReactNode;
+  let wide = false;
+  if (secret && draft === null) {
+    body = (
+      <div className="st-secret">
+        <span className="st-secret-note">应用后清除</span>
+        <Button size="sm" variant="ghost" disabled={off} onClick={cancel}>
+          撤销
+        </Button>
+      </div>
+    );
+  } else if (secret && typeof draft === 'string') {
+    wide = true;
+    body = (
+      <div className="st-credbox">
+        <SecretBox
+          id={id}
+          item={item}
+          label={label}
+          autoFocus
+          value={draft}
+          placeholder={item.multiline ? '粘贴内容' : '粘贴新的值'}
+          disabled={off}
+          invalid={!!problem}
+          onChange={(t) => setCredDraft(service, name, t)}
+          onEscape={cancel}
+        />
+        <Button variant="ghost" size={item.multiline ? 'sm' : 'lg'} disabled={off} onClick={cancel}>
+          取消
+        </Button>
+      </div>
+    );
+  } else if (secret) {
+    body = (
+      <div className="st-secret">
+        {set && (
+          <span className="st-mask" aria-hidden="true">
+            ••••••••••••
+          </span>
+        )}
+        {set ? <Tag variant="soft">已设置</Tag> : <Tag>未设置</Tag>}
+        <Button
+          size="sm"
+          id={id}
+          disabled={off}
+          aria-label={`${set ? '替换' : '设置'} ${label}`}
+          onClick={() => setCredDraft(service, name, '')}
+        >
+          {set ? '替换' : '设置'}
+        </Button>
+        {set && (
+          <ConfirmButton
+            size="sm"
+            variant="ghost"
+            armedLabel="再点一次清除"
+            disabled={off}
+            onConfirm={() => setCredDraft(service, name, null)}
+          >
+            清除
+          </ConfirmButton>
+        )}
+      </div>
+    );
+  } else {
+    const stored = typeof item.value === 'string' ? item.value : '';
+    const text = typeof draft === 'string' ? draft : stored;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && draft !== undefined) {
+        e.stopPropagation();
+        dropCredDraft(service, name);
+      }
+    };
+    // 主机名、各种 ID 可能很长：名称在上，输入框占满一行（只有「已设置 · 替换 · 清除」那一行是名称在左、操作在右）
+    wide = true;
+    body = item.multiline ? (
+      <Textarea
+        id={id}
+        className="st-pk"
+        aria-label={label}
+        value={text}
+        minRows={3}
+        maxRows={8}
+        spellCheck={false}
+        disabled={off}
+        invalid={!!problem}
+        placeholder="未设置"
+        onChange={(e) => setCredDraft(service, name, e.target.value)}
+        onFocus={() => focusCred(service, name)}
+        onBlur={() => blurCred(service, name)}
+        onKeyDown={onKeyDown}
+      />
+    ) : (
+      <Input
+        id={id}
+        className="st-grow"
+        inputClassName="st-mono"
+        aria-label={label}
+        value={text}
+        spellCheck={false}
+        disabled={off}
+        invalid={!!problem}
+        placeholder="未设置"
+        onValueChange={(t) => setCredDraft(service, name, t)}
+        onFocus={() => focusCred(service, name)}
+        onBlur={() => blurCred(service, name)}
+        onKeyDown={onKeyDown}
+      />
+    );
+  }
+  return (
+    <RowShell
+      id={typeof draft === 'string' || !secret ? id : undefined}
+      dataKey={name}
+      wide={wide}
+      label={labelWithName(item)}
+      foot={fileNote(item)}
+      state={
+        dirty ? (
+          <span className="st-state" data-tone="accent">
+            尚未应用
+          </span>
+        ) : undefined
+      }
+      error={problem ? credProblemText(problem, label) : undefined}
+    >
+      {body}
+    </RowShell>
+  );
+}
+
+/** 应用：成功后底部的提示；没成功时焦点带到有原因的那一项 */
+export async function applyCreds(service: string) {
+  const out = await applyService(service);
+  if (!out) return;
+  if (out.ok) {
+    toast(out.enabled ? '已应用' : '已应用，启用服务后生效');
+    return;
+  }
+  const first = Object.keys(serviceCreds.get().by[service]?.errors ?? {})[0];
+  if (first) {
+    document
+      .querySelector<HTMLElement>(`[data-key="${first}"] .st-row-r :is(input, textarea, button)`)
+      ?.focus();
+  }
+}
+
+export function ServiceDetail({ name }: { name: string }) {
+  const data = useToolsData();
+  const s = data.services.find((x) => x.name === name);
+  const st = useServiceCreds(name);
+  const down = useLinkPhase() === 'down';
+  if (!s) return null;
+  const status = serviceStatus(s, data);
+  const creds = credItems(name);
+  const n = svcDraftCount(name);
+  const quota = serviceQuota(s, data);
+  const limits = [
+    ...serviceItems(data.items, name, 'max-requests'),
+    ...serviceItems(data.items, name, 'min-interval'),
+  ];
+  const endpoints = s.endpointList ?? [];
+  const monitors = monitorLine(s.monitorTasks);
+  const foot = st.foot ? footText(st.foot) : undefined;
+  const testable = s.testable;
+  return (
+    <DetailShell
+      title={s.title}
+      tag={
+        <>
+          <code className="st-code">{s.name}</code>
+          <span className="st-from st-dtag">{fromText(s.plugin)}</span>
+          <Tag variant="soft" tone={status.tag === '已安装' ? 'accent' : undefined}>
+            {status.tag}
+          </Tag>
+        </>
+      }
+      extra={<ServiceSwitch s={s} />}
+      bar={
+        <DetailBar
+          on={n > 0}
+          label="未应用的修改"
+          tone={foot || probeBad(st.probe) ? 'danger' : undefined}
+        >
+          {testable && (
+            <Button
+              size="sm"
+              disabled={st.probe.phase === 'busy' || st.applying || down}
+              onClick={() => void probeService(name)}
+            >
+              测试
+            </Button>
+          )}
+          <span className="st-bar-note" data-tone={foot ? 'danger' : undefined} role="status">
+            {foot ?? <ProbeNote p={st.probe} />}
+          </span>
+          <span className="st-bar-btns">
+            <Button variant="ghost" disabled={st.applying} onClick={() => dropCredDrafts(name)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={st.applying || down}
+              title="Ctrl+S"
+              onClick={() => void applyCreds(name)}
+            >
+              {st.applying ? '应用中…' : `应用 ${n} 项修改`}
+            </Button>
+          </span>
+        </DetailBar>
+      }
+    >
+      {s.summary && <p className="st-desc st-about-desc">{s.summary}</p>}
+      {quota && (
+        <DSection title="用量">
+          <Usage q={quota} />
+        </DSection>
+      )}
+      {limits.length > 0 && (
+        <DSection title="限制">
+          <div className="st-card">
+            {limits.map((i) => (
+              <SettingRow key={i.name} f={fieldOfItem(i)} plain />
+            ))}
+          </div>
+        </DSection>
+      )}
+      {creds.length > 0 && (
+        <DSection
+          title="凭据"
+          aside={
+            testable && n === 0 ? (
+              <>
+                <Button
+                  size="sm"
+                  disabled={st.probe.phase === 'busy' || st.applying || down}
+                  onClick={() => void probeService(name)}
+                >
+                  测试
+                </Button>
+                <ProbeNote p={st.probe} />
+              </>
+            ) : undefined
+          }
+        >
+          <div className="st-card">
+            {creds.map((i) => (
+              <CredRow key={i.name} service={name} item={i} />
+            ))}
+          </div>
+        </DSection>
+      )}
+      {endpoints.length > 0 && (
+        <DSection title="接口">
+          <ul className="st-eps">
+            {endpoints.map((e) => (
+              <li key={e.id}>
+                <span>{e.title}</span>
+                <code className="st-code">{e.id}</code>
+              </li>
+            ))}
+          </ul>
+        </DSection>
+      )}
+      {monitors !== undefined && (
+        <DSection title="监听任务">
+          <p className="st-desc st-uline">{monitors}</p>
+        </DSection>
+      )}
+    </DetailShell>
+  );
+}

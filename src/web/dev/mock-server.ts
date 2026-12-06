@@ -27,9 +27,11 @@ import type {
   MemoryUndoResponse,
   PromptItem,
   PromptsResponse,
-  SettingItem,
   SettingValue,
+  SettingsEvent,
   SettingsPatchResponse,
+  SettingsProbeRequest,
+  SettingsProbeResponse,
   SettingsResponse,
   SettingsTestResponse,
 } from '../../server/types';
@@ -62,7 +64,7 @@ export interface MockHooks {
   today(t: TodaySummary): void;
   task(row: TaskRow): void;
   removed(id: string): void;
-  settings(items: SettingItem[]): void;
+  settings(ev: SettingsEvent): void;
   prompts(item: PromptItem): void;
   memory(ev: MemoryEvent): void;
 }
@@ -679,20 +681,27 @@ export class MockServer implements Api {
     return this.settingsMock.read();
   }
   patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse> {
-    return this.settingsMock.patch(values, (items) => this.fire(() => this.hooks!.settings(items)));
+    return this.settingsMock.patch(values, (ev) => this.fire(() => this.hooks!.settings(ev)));
   }
   testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse> {
     return this.settingsMock.test(values);
   }
+  probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
+    return this.settingsMock.probe(req);
+  }
   /** 演示：另一个标签页改了一项设置 */
   externalSettings() {
-    this.settingsMock.external((items) => this.fire(() => this.hooks!.settings(items)));
+    this.settingsMock.external((ev) => this.fire(() => this.hooks!.settings(ev)));
   }
   /** 演示：另一个标签页把模型改成了别的 */
   externalModel() {
-    this.settingsMock.externalModel('demo-chat-other', (items) =>
-      this.fire(() => this.hooks!.settings(items)),
+    this.settingsMock.externalModel('demo-chat-other', (ev) =>
+      this.fire(() => this.hooks!.settings(ev)),
     );
+  }
+  /** 演示：另一个标签页设置、清除了在线搜索的 API key */
+  externalExaKey(set: boolean) {
+    this.settingsMock.externalExaKey(set, (ev) => this.fire(() => this.hooks!.settings(ev)));
   }
 
   /* ---------- 提示词（mock-prompts.ts） ---------- */

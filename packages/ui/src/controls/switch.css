@@ -66,12 +66,13 @@
     padding: 0 var(--ll-space-14) 0 var(--ll-space-8);
     font-size: var(--ll-text-md);
   }
-  .ll-switch:disabled {
+  .ll-switch:disabled,
+  .ll-switch[aria-disabled='true'] {
     opacity: var(--ll-disabled-opacity);
     cursor: default;
   }
   @media (hover: hover) {
-    .ll-switch[data-boxed]:not(:disabled):hover {
+    .ll-switch[data-boxed]:not(:disabled):not([aria-disabled='true']):hover {
       background: var(--ll-ctl-bg-hover);
       color: var(--ll-fg);
     }

@@ -3,9 +3,16 @@ import type { SettingItem, StartupItem } from '../../server/types';
 /* 全屏设置里「看哪个分组、右栏选中了谁」的纯逻辑：换分组清掉选中、再点一次已选中的名称关右栏、选中的项不在了。
    不碰界面；状态在 settings-nav.ts。选中的只留在页面的状态里，不进浏览器的存储。 */
 
-/** 右栏里选中的项：提示词（编辑器）、Telegram 里点开才能改的四项、普通项的「关于此项」（「外观」的是 ap: 加键） */
+/**
+ * 右栏里选中的项：提示词（编辑器）、Telegram 里点开才能改的四项、普通项的「关于此项」（「外观」的是 ap: 加键）、
+ * 「工具与服务」里的一组工具（组的 id）、一个服务（服务名）
+ */
 export type Sel =
-  { t: 'prompt'; id: string } | { t: 'tg'; name: string } | { t: 'about'; name: string };
+  | { t: 'prompt'; id: string }
+  | { t: 'tg'; name: string }
+  | { t: 'about'; name: string }
+  | { t: 'tool'; id: string }
+  | { t: 'service'; name: string };
 
 export interface NavState {
   /** 上次看的分组；没看过是 undefined */
@@ -14,7 +21,8 @@ export interface NavState {
   sel: Sel | null;
 }
 
-export const selKey = (sel: Sel): string => `${sel.t}:${sel.t === 'prompt' ? sel.id : sel.name}`;
+export const selKey = (sel: Sel): string =>
+  `${sel.t}:${sel.t === 'prompt' || sel.t === 'tool' ? sel.id : sel.name}`;
 
 export const sameSel = (a: Sel | null, b: Sel | null): boolean =>
   a === b || (a !== null && b !== null && selKey(a) === selKey(b));
@@ -36,6 +44,9 @@ export interface SelContext {
   startup: readonly StartupItem[];
   promptsReady: boolean;
   promptIds: readonly string[];
+  /** 工具的组的 id、服务名（「工具与服务」里选中的） */
+  toolGroups: readonly string[];
+  services: readonly string[];
   /** 「外观」里各项的键 */
   appearanceKeys: readonly string[];
 }
@@ -54,6 +65,10 @@ export function selGone(sel: Sel, c: SelContext): boolean {
       return c.promptsReady && !c.promptIds.includes(sel.id);
     case 'tg':
       return c.settingsReady && !c.items[sel.name];
+    case 'tool':
+      return c.settingsReady && !c.toolGroups.includes(sel.id);
+    case 'service':
+      return c.settingsReady && !c.services.includes(sel.name);
     case 'about':
       if (sel.name.startsWith(AP)) return !c.appearanceKeys.includes(sel.name.slice(AP.length));
       return c.settingsReady && !c.items[sel.name] && !c.startup.some((x) => x.name === sel.name);

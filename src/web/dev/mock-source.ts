@@ -2,7 +2,13 @@ import type { DataSource } from '../model/source';
 import { applyHello } from '../model/live-feed';
 import { applyMemoryEvent, resyncMemories } from '../model/memory';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from '../model/prompts';
-import { applySettingsEvent, loadSettings, saveSettings, testSettings } from '../model/settings';
+import {
+  applySettingsEvent,
+  loadSettings,
+  probeSettings,
+  saveSettings,
+  testSettings,
+} from '../model/settings';
 import { status } from '../model/status';
 import {
   applyMessage,
@@ -38,7 +44,7 @@ export const mockSource: DataSource & { resync(): void } = {
       today: applyToday,
       task: applyTask,
       removed: applyRemoved,
-      settings: (items) => applySettingsEvent({ items }),
+      settings: applySettingsEvent,
       prompts: applyPromptEvent,
       memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count),
     };
@@ -69,6 +75,7 @@ export const mockSource: DataSource & { resync(): void } = {
   loadSettings: () => void loadSettings(),
   saveSettings,
   testSettings,
+  probeSettings,
   loadPrompts: () => void loadPrompts(),
   savePrompt: savePromptText,
   restorePrompt: restorePromptText,

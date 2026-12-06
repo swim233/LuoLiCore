@@ -3,7 +3,6 @@
    说明（desc）是空的就不写，那一行只有名称。 */
 
 import type { GroupMeta } from '../../model/changed-rules';
-import type { ToolGroupDef } from '../../model/info-rules';
 
 export interface FieldDef {
   /** 设置的名字（环境变量名） */
@@ -40,9 +39,9 @@ export interface GroupDef {
   name: string;
   /** 大标题下面的一句；没有就不显示 */
   blurb?: string;
-  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口三项和提示词除外，见 SectionDef.kind）；info：只读 */
+  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口三项、提示词、服务的凭据除外，见 SectionDef.kind）；info：只读 */
   scope: 'browser' | 'server' | 'info';
-  /** 整个分组是自己的版面（提示词：列表和编辑器；工具与服务、运行信息：只读的几节），不是一节节的行 */
+  /** 整个分组是自己的版面（提示词：列表，编辑器在右栏；工具与服务：工具的组和服务的列表；运行信息：只读的几节），不是一节节的行 */
   custom?: 'prompts' | 'tools' | 'about';
   sections: SectionDef[];
 }
@@ -227,11 +226,6 @@ export const GROUPS: GroupDef[] = [
             unit: '字符',
             step: 100,
           },
-          {
-            name: 'LUOLI_MEMORY',
-            label: '记忆',
-            desc: '在回复中读取、新增、更新、删除会话的记忆。关闭后不再读取和修改，已有的记忆保留。',
-          },
         ],
       },
     ],
@@ -329,7 +323,7 @@ export const GROUPS: GroupDef[] = [
   {
     id: 'tools',
     name: '工具与服务',
-    scope: 'info',
+    scope: 'server',
     custom: 'tools',
     sections: [],
   },
@@ -421,39 +415,6 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
   },
 };
 
-/** 「工具」一节里的几组（照 .grill/settings/copy-final.json 的 tools.0～tools.3）：工具的名字写在这里，装没装上、缺什么变量用接口给的 */
-export const TOOL_GROUPS: ToolGroupDef[] = [
-  {
-    name: '抓取网页',
-    tools: ['fetch'],
-    desc: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
-    plugin: 'fetch',
-  },
-  {
-    name: '外部服务',
-    tools: ['read_docs', 'call_service'],
-    desc: '阅读服务文档，调用已安装的服务。',
-    needsService: true,
-  },
-  {
-    name: '任务',
-    tools: ['create_task', 'list_tasks', 'update_task', 'cancel_task'],
-    desc: '创建、查看、修改、取消定时任务与监听任务。',
-  },
-  {
-    name: '监听',
-    tools: ['try_monitor', 'read_feed'],
-    desc: '测试监听任务的描述，查看监听任务保存的条目。',
-    needsService: true,
-  },
-  {
-    name: '记忆',
-    tools: ['add_memory', 'update_memory', 'delete_memory'],
-    desc: '新增、更新、删除会话的记忆。',
-    switch: 'LUOLI_MEMORY',
-  },
-];
-
 /** 启动项的名目（照 startup.*）；没有名目的写环境变量名 */
 export const STARTUP_LABELS: Record<string, string> = {
   LUOLI_WEB_PORT: '监听地址',
@@ -466,13 +427,20 @@ export const STARTUP_LABELS: Record<string, string> = {
   LUOLI_TELEGRAM_API_URL: 'Bot API 地址',
 };
 
-/** 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面） */
+/**
+ * 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面）。
+ * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面
+ * （插件的项、工具的开关第 9 步再列）
+ */
 export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'server').map((g) => ({
   id: g.id,
   name: g.name,
   prompts: g.custom === 'prompts',
-  fields: g.sections
-    .flatMap((sec) => sec.fields)
-    .filter((f) => !f.locked)
-    .map((f) => ({ name: f.name, label: f.label, unit: f.unit })),
+  fields:
+    g.id === 'tools'
+      ? [{ name: 'LUOLI_MEMORY', label: '记忆' }]
+      : g.sections
+          .flatMap((sec) => sec.fields)
+          .filter((f) => !f.locked)
+          .map((f) => ({ name: f.name, label: f.label, unit: f.unit })),
 }));

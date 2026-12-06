@@ -35,6 +35,7 @@ export function DemoPanel() {
   const settingsProbe = useDevUi((s) => s.settingsProbe);
   const memoryRead = useDevUi((s) => s.memoryRead);
   const service = useDevUi((s) => s.service);
+  const exaKey = useDevUi((s) => s.exaKey);
   const phase = useLinkPhase();
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
@@ -244,7 +245,7 @@ export function DemoPanel() {
                 value={settingsProbe}
                 items={[
                   ['ok', '通'],
-                  ['fail', '不通', '接口回了 401：「连接失败：请求失败（401）…」'],
+                  ['fail', '不通', '接口回了 401：「连接失败：请求失败（401）」'],
                   ['down', '没响应', '核心服务没响应'],
                 ]}
                 onPick={(v) => devUi.set({ settingsProbe: v })}
@@ -261,8 +262,28 @@ export function DemoPanel() {
                   ['none', '没有', '没有插件声明服务；一个服务都没装上，服务和监听的工具不列'],
                 ]}
                 onPick={(v) => {
+                  mockServer.settingsMock.setService(v);
                   devUi.set({ service: v });
                   getSource().loadSettings();
+                }}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>在线搜索的 key</span>
+              <Seg
+                id="demo-settings-exa"
+                value={exaKey}
+                items={[
+                  ['set', '已设置'],
+                  [
+                    'unset',
+                    '未设置',
+                    '在线搜索没装上：「在线搜索」组写「未安装」，凭据里是密码框加「保存」',
+                  ],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ exaKey: v });
+                  mockServer.externalExaKey(v === 'set');
                 }}
               />
             </div>

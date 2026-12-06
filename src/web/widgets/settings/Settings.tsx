@@ -4,6 +4,7 @@ import { IconSettings } from '../../components/icons';
 import { Pane } from '@luoli/ui/scroll';
 import { Badge, Button, Empty, Notice, Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { useNarrow } from '@luoli/ui/env';
+import { ConfirmDialog } from '@luoli/ui/overlay';
 import { useStore } from '@luoli/ui/store';
 import { escHooks } from '../../lib/dev-slot';
 import { storedValue, tgSummary } from '../../model/about-rules';
@@ -16,22 +17,29 @@ import { selGone, selKey, selReady } from '../../model/settings-nav-rules';
 import type { Sel } from '../../model/settings-nav-rules';
 import { isValueItem } from '../../model/settings-rules';
 import { getSource } from '../../model/source';
+import { cancelStop, confirmStop, useToolsUi } from '../../model/tools';
+import { stopText } from '../../model/tools-rules';
+import { getDef, hueOf } from '../../state/desk';
+import { toast } from '../../state/ui';
 import type { ViewProps, WidgetDef } from '../types';
 import { Appearance } from './Appearance';
 import { SettingsCard, cardThumb, entryGroup } from './Card';
 import { AboutDetail, TgDetail } from './Detail';
 import { EndpointSection, applyDrafts } from './Endpoint';
-import { AboutBody, ToolsBody } from './Info';
+import { AboutBody } from './Info';
 import { usePick } from './pick';
 import { PromptDetail, PromptList, savePrompt } from './Prompts';
 import { PickRow, RowMark, SettingRow } from './rows';
 import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, groupOf } from './schema';
 import type { FieldDef, GroupDef, SectionDef } from './schema';
+import { ServiceDetail, ToolDetail, applyCreds } from './ToolDetail';
+import { ToolsMiddle } from './Tools';
 
 /* 设置：「外观」是浏览器里的偏好，改了立刻生效（存 localStorage，不经核心服务）；「通用」「回复」「Telegram」是核心服务里的设置，
    改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里的接口三项和「提示词」点了钮才生效（草稿，
    接口三项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
-   「工具与服务」「运行信息」是只读的（Info.tsx）。窗口里的卡片在 Card.tsx，胶囊上的字也在那里算。
+   「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
+   服务的凭据是草稿、「应用」时一起送；「运行信息」是只读的（Info.tsx）。窗口里的卡片在 Card.tsx，胶囊上的字也在那里算。
    全屏是三栏（ADR-0023）：左边分组，中栏是列表和一行行设置（无框的行），右栏是选中项的详情（Detail.tsx）。
    行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词的右栏是编辑器，Telegram 的四项（白名单、唤醒词、出错提示）
    中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，版面在 styles/settings.css 的「三栏」。 */
@@ -142,7 +150,7 @@ function ServerBody({ g }: { g: GroupDef }) {
           title="设置读取失败"
           onRetry={() => getSource().loadSettings()}
         >
-          {g.custom === 'tools' ? <ToolsBody /> : <AboutBody />}
+          {g.custom === 'tools' ? <ToolsMiddle /> : <AboutBody />}
         </Loaded>
       ) : (
         <Loaded
@@ -182,6 +190,10 @@ function DetailView({ sel }: { sel: Sel }) {
       return <TgDetail name={sel.name} />;
     case 'about':
       return <AboutDetail name={sel.name} />;
+    case 'tool':
+      return <ToolDetail id={sel.id} />;
+    case 'service':
+      return <ServiceDetail name={sel.name} />;
   }
 }
 
@@ -196,9 +208,45 @@ function useSelState(sel: Sel | null): { ready: boolean; gone: boolean } {
     startup: s.startup,
     promptsReady: p.load === 'ready',
     promptIds: p.items.map((x) => x.id),
+    toolGroups: s.toolGroups.map((x) => x.id),
+    services: s.services.map((x) => x.name),
     appearanceKeys: APPEARANCE_KEYS,
   };
   return { ready: selReady(sel, c), gone: selGone(sel, c) };
+}
+
+/* ---------- 停用服务的确认框 ---------- */
+
+/** 拨关服务的开关时，有监听任务正在使用就先弹（开关在中栏、右栏标题行，状态在 model/tools.ts）。窗体的光取设置部件此刻的颜色 */
+function StopDialog() {
+  const { stopping } = useToolsUi();
+  const s = useSettings();
+  const svc = stopping ? s.services.find((x) => x.name === stopping) : undefined;
+  // 关的动画期间服务可能已经没有（核心服务不再给这一项）：文字留着上一次的
+  const text = useRef(svc ? stopText(svc) : { title: '', description: '' });
+  if (svc) text.current = stopText(svc);
+  const def = getDef('settings');
+  return (
+    <ConfirmDialog
+      hue={def ? hueOf(def) : undefined}
+      open={!!svc}
+      onOpenChange={(o) => {
+        if (!o) cancelStop();
+      }}
+      title={text.current.title}
+      description={text.current.description}
+      confirmLabel="停用"
+      cancelLabel="返回"
+      tone="danger"
+      onConfirm={() => {
+        if (stopping) {
+          void confirmStop(stopping).then((reason) => {
+            if (typeof reason === 'string') toast(reason);
+          });
+        }
+      }}
+    />
+  );
 }
 
 /* ---------- 全屏：左边分组，中栏，右栏 ---------- */
@@ -234,7 +282,8 @@ function SettingsFull() {
   useEffect(() => {
     if (gone) closeDetail();
   }, [gone]);
-  // Ctrl+S：「模型」里是应用接口三项，「提示词」里右栏开着一份时是保存它，别的什么都不存，只拦住浏览器的「另存为」
+  // Ctrl+S：「模型」里是应用接口三项，「提示词」里右栏开着一份时是保存它，「工具与服务」里右栏开着一个服务时是应用它的凭据，
+  // 别的什么都不存，只拦住浏览器的「另存为」
   const cur = useRef({ group: g.id, sel });
   cur.current = { group: g.id, sel };
   useEffect(() => {
@@ -244,6 +293,7 @@ function SettingsFull() {
       const { group: gid, sel: now } = cur.current;
       if (gid === 'model') void applyDrafts();
       else if (gid === 'prompts' && now?.t === 'prompt') void savePrompt(now.id);
+      else if (gid === 'tools' && now?.t === 'service') void applyCreds(now.name);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -324,6 +374,7 @@ function SettingsFull() {
           )}
         </div>
       </div>
+      <StopDialog />
     </Tabs>
   );
 }

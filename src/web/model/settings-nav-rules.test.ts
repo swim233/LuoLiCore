@@ -22,6 +22,8 @@ const ctx = (over: Partial<SelContext> = {}): SelContext => ({
   startup: [{ name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: true }] as StartupItem[],
   promptsReady: true,
   promptIds: ['persona', 'summary'],
+  toolGroups: ['fetch', 'memory'],
+  services: ['qweather'],
   appearanceKeys: ['motion', 'fps'],
   ...over,
 });
@@ -67,8 +69,10 @@ describe('点名称', () => {
       selKey({ t: 'about', name: 'A' }),
       selKey({ t: 'tg', name: 'A' }),
       selKey({ t: 'prompt', id: 'A' }),
+      selKey({ t: 'tool', id: 'A' }),
+      selKey({ t: 'service', name: 'A' }),
     ];
-    expect(new Set(keys).size).toBe(3);
+    expect(new Set(keys).size).toBe(5);
   });
 });
 
@@ -87,6 +91,16 @@ describe('选中的项不在了', () => {
   it('提示词的 id 没了：不在；有的在', () => {
     expect(selGone({ t: 'prompt', id: 'summary' }, ctx())).toBe(false);
     expect(selGone({ t: 'prompt', id: 'gone' }, ctx())).toBe(true);
+  });
+
+  it('一组工具、一个服务：接口的 toolGroups、services 里没有就不在了', () => {
+    expect(selGone({ t: 'tool', id: 'fetch' }, ctx())).toBe(false);
+    expect(selGone({ t: 'tool', id: 'gone' }, ctx())).toBe(true);
+    expect(selGone({ t: 'service', name: 'qweather' }, ctx())).toBe(false);
+    expect(selGone({ t: 'service', name: 'gone' }, ctx())).toBe(true);
+    const waiting = ctx({ settingsReady: false, toolGroups: [], services: [] });
+    expect(selGone({ t: 'tool', id: 'fetch' }, waiting)).toBe(false);
+    expect(selGone({ t: 'service', name: 'qweather' }, waiting)).toBe(false);
   });
 
   it('「外观」的项看浏览器里有没有这个键', () => {
@@ -119,6 +133,8 @@ describe('右栏能不能显示', () => {
     expect(selReady({ t: 'tg', name: 'LUOLI_WAKE_WORDS' }, none)).toBe(false);
     expect(selReady({ t: 'about', name: 'LUOLI_MAX_STEPS' }, none)).toBe(false);
     expect(selReady({ t: 'about', name: AP + 'fps' }, none)).toBe(true);
+    expect(selReady({ t: 'tool', id: 'fetch' }, none)).toBe(false);
+    expect(selReady({ t: 'service', name: 'qweather' }, onlySettings)).toBe(true);
   });
 
   it('没读到时右栏先不显示、选中的不丢：读到以后还在就照旧', () => {

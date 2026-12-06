@@ -17,6 +17,8 @@ import type {
   SettingProblemItem,
   SettingValue,
   SettingsPatchResponse,
+  SettingsProbeRequest,
+  SettingsProbeResponse,
   SettingsResponse,
   SettingsTestResponse,
   TasksResponse,
@@ -41,6 +43,8 @@ export interface Api {
   patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse>;
   /** 测试连接：用这些值（没送的用当前的）发一次最小的请求，不保存；通没通都回 200，送的值不合规时抛 400（problems） */
   testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse>;
+  /** 测试凭据：服务或工具（给一个），用这些凭据（没送的用当前的）测一次，不保存；通没通都回 200，凭据不合规或不齐时抛 400（problems） */
+  probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse>;
   /** 十五个提示词：人设在最前 */
   prompts(): Promise<PromptsResponse>;
   /** 保存一个提示词的内容；检查不过抛 400（problems 是 PromptProblem） */
@@ -168,6 +172,12 @@ export const httpApi: Api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values }),
+    }),
+  probeSettings: (req) =>
+    request('/api/settings/probe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
     }),
   prompts: () => request('/api/prompts'),
   savePrompt: (id, text) =>
