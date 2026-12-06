@@ -558,6 +558,8 @@ describe('运行中安装', () => {
     const event = events.of('settings')[0]!.data as SettingsEvent;
     expect(event.services?.find((row) => row.name === 'demo')).toMatchObject({ installed: true });
     expect(event.tools?.map((row) => row.name)).toContain('call_service');
+    // 今天的用量只在 GET 里有
+    expect(event.tools?.some((row) => 'callsToday' in row || 'quota' in row)).toBe(false);
   });
 
   it('要凭据的插件工具：凭据齐了才在清单里，执行时拿到的是当前的值；只改原有的项时事件不带工具和服务', async () => {
@@ -1087,6 +1089,7 @@ describe('工具的开关', () => {
       installed: false,
       missing: ['SEARCH_KEY'],
       testable: false,
+      callsToday: { total: 0, failed: 0 },
     });
     for (const name of [...serviceToolNames, ...monitorToolNames]) {
       expect(row(name)).toMatchObject({ enabled: true, installed: false, needsService: true });
@@ -1099,6 +1102,7 @@ describe('工具的开关', () => {
       enabled: false,
       installed: true,
       testable: false,
+      callsToday: { total: 0, failed: 0 },
     });
   });
 
@@ -1111,6 +1115,7 @@ describe('工具的开关', () => {
       enabled: true,
       installed: true,
       testable: false,
+      callsToday: { total: 0, failed: 0 },
     });
     const { status, body } = await patch({ LUOLI_TOOL_NOTHING: false });
     expect(status).toBe(400);
@@ -1128,8 +1133,12 @@ describe('工具的开关', () => {
     );
 
     const all = source();
-    expect(all.tools).toBe(toolbox.installed());
-    expect(all.tools).not.toBe(toolbox.catalog.tools);
+    const names = (tools: readonly InstalledTool[] | undefined) =>
+      (tools ?? []).map(({ definition }) => definition.name);
+    expect(names(all.tools)).toEqual(names(toolbox.installed()));
+    // 全部可能出现的那一份里有缺凭据没装上的 search
+    expect(names(toolbox.catalog.tools)).toContain('search');
+    expect(names(all.tools)).not.toContain('search');
     expect(all.disabledTools).toEqual([]);
 
     await patch({ LUOLI_TOOL_READ_FEED: false, LUOLI_MEMORY: false });

@@ -154,7 +154,7 @@ async function run(tools: readonly InstalledTool[], name: string, input: Record<
 }
 
 describe('服务启动时装配插件与工具', () => {
-  it('插件清单（没配和风天气）：工具是 fetch 加任务的四个；和风天气不装，提示一行（缺的是凭据的名字）', () => {
+  it('插件清单（没配和风天气、没有 Exa 的 key）：工具是 fetch 加任务的四个；和风天气、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
     const { names, entries, lines } = assemble(plugins);
 
     expect(names).toEqual(['fetch', ...taskToolNames, ...memoryToolNames]);
@@ -165,16 +165,31 @@ describe('服务启动时装配插件与工具', () => {
       'QWEATHER_KEY_ID',
       'QWEATHER_PRIVATE_KEY',
     ];
-    expect(lines).toEqual([`服务 qweather 未安装：缺少凭据 ${missing.join('、')}`]);
+    expect(lines).toEqual([
+      `服务 qweather 未安装：缺少凭据 ${missing.join('、')}`,
+      '工具 web_search 未安装：缺少凭据 EXA_API_KEY',
+    ]);
     expect(entries).toEqual([
       { level: 'warn', msg: 'services.skipped', fields: { service: 'qweather', missing } },
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
+      {
+        level: 'warn',
+        msg: 'tools.skipped',
+        fields: { tool: 'web_search', missing: ['EXA_API_KEY'] },
+      },
       {
         level: 'info',
         msg: 'tools.installed',
         fields: { tools: ['fetch', ...taskToolNames, ...memoryToolNames] },
       },
     ]);
+  });
+
+  it('插件清单（填了 Exa 的 key）：在线搜索排在 fetch 后面', () => {
+    const { names, lines } = assemble(plugins, { EXA_API_KEY: 'exa-key-0123456789' });
+
+    expect(names).toEqual(['fetch', 'web_search', ...taskToolNames, ...memoryToolNames]);
+    expect(lines).toEqual([expect.stringMatching(/^服务 qweather 未安装/)]);
   });
 
   it('插件清单（.env 里照旧写私钥文件的路径）：装上 qweather；工具是 fetch、读文档与调服务、任务的四个、试跑监听、查动态', () => {
@@ -190,9 +205,10 @@ describe('服务启动时装配插件与工具', () => {
       ...memoryToolNames,
     ];
     expect(names).toEqual(all);
-    expect(lines).toEqual([]);
+    expect(lines).toEqual(['工具 web_search 未安装：缺少凭据 EXA_API_KEY']);
     expect(entries.map(({ msg, fields }) => [msg, fields])).toEqual([
       ['services.installed', { services: ['qweather'] }],
+      ['tools.skipped', { tool: 'web_search', missing: ['EXA_API_KEY'] }],
       ['tools.installed', { tools: all }],
     ]);
   });
@@ -468,6 +484,40 @@ describe('插件的声明', () => {
     const clash = '名字和核心服务的工具组重名';
     expect(error).toBe(
       `插件定义有误：p（${p.join('，')}）；tasks（${clash}）；memory（${clash}）；services（${clash}）；monitors（${clash}）`,
+    );
+  });
+
+  it('quotas 里的工具不是本插件的工具、重复，上限不是本插件的整数设置项、没有名称时报声明有误', () => {
+    const { error } = assemble([
+      definePlugin({
+        name: 'p',
+        settings: [
+          { name: 'P_LIMIT', title: '上限', kind: 'int', default: 5, min: 1, max: 10 },
+          { name: 'P_FLAG', title: '开关', kind: 'switch', default: true },
+        ],
+        tools: [tool('own'), tool('other'), tool('third')],
+        quotas: [
+          { tool: 'own', setting: 'P_LIMIT', title: '今日' },
+          { tool: 'own', setting: 'P_LIMIT', title: '今日' },
+          { tool: 'list_tasks', setting: 'P_LIMIT', title: '今日' },
+          { tool: 'other', setting: 'P_FLAG', title: '今日' },
+          { tool: 'third', setting: 'Q_LIMIT', title: ' ' },
+        ],
+      }),
+      definePlugin({
+        name: 'q',
+        settings: [{ name: 'Q_LIMIT', title: '上限', kind: 'int', default: 5, min: 1, max: 10 }],
+      }),
+    ]);
+
+    expect(error).toBe(
+      `插件定义有误：p（${[
+        'quotas 里的工具 own 重复',
+        'quotas 里的工具 list_tasks 不是本插件的工具',
+        'quotas 里工具 other 的上限 P_FLAG 不是本插件的整数设置项',
+        'quotas 里工具 third 的上限 Q_LIMIT 不是本插件的整数设置项',
+        'quotas 里工具 third 没有名称',
+      ].join('，')}）`,
     );
   });
 
@@ -980,7 +1030,7 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
 });
 
 describe('工具的组（ADR-0023）', () => {
-  it('插件清单：抓取网页（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
+  it('插件清单：抓取网页、在线搜索（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
     const { catalog } = assemble(plugins);
 
     expect(catalog!.groups).toEqual([
@@ -990,6 +1040,13 @@ describe('工具的组（ADR-0023）', () => {
         desc: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
         plugin: 'fetch',
         tools: ['fetch'],
+      },
+      {
+        id: 'exa',
+        title: '在线搜索',
+        desc: '经 Exa 搜索网页，返回标题、网址与摘录。',
+        plugin: 'exa',
+        tools: ['web_search'],
       },
       {
         id: 'services',
@@ -1054,6 +1111,7 @@ describe('工具的组（ADR-0023）', () => {
     );
     expect(switches.map(({ name, title }) => [name, title])).toEqual([
       ['LUOLI_TOOL_FETCH', '抓取网页'],
+      ['LUOLI_TOOL_WEB_SEARCH', '在线搜索'],
       ['LUOLI_TOOL_READ_DOCS', '读取文档'],
       ['LUOLI_TOOL_CALL_SERVICE', '调用服务'],
       ['LUOLI_TOOL_CREATE_TASK', '创建任务'],
@@ -1076,8 +1134,13 @@ describe('工具的组（ADR-0023）', () => {
   });
 
   it('关着的工具启动时不提示', () => {
-    const { lines, names } = assemble(plugins, { LUOLI_TOOL_FETCH: 'off' });
+    const { lines, names } = assemble(plugins, {
+      LUOLI_TOOL_FETCH: 'off',
+      LUOLI_TOOL_WEB_SEARCH: 'off',
+      EXA_API_KEY: 'exa-key-0123456789',
+    });
     expect(lines).toEqual([expect.stringMatching(/^服务 qweather 未安装/)]);
+    expect(names).toContain('web_search');
     // 装上的工具不看开关
     expect(names).toContain('fetch');
   });

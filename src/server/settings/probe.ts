@@ -2,6 +2,7 @@ import { ToolError, type Logger } from '../../core/index.js';
 import type { Plugin, ToolProbe } from '../../plugin-api.js';
 import type { Env } from '../../shared/config.js';
 import { CredentialError, pluginCredentials, type CredentialSecrets } from '../credentials.js';
+import type { PluginToolExtras } from '../plugin-tools.js';
 import { prepareService } from '../services/install.js';
 import { ServiceError, type ServiceLayer } from '../services/layer.js';
 import { createServiceRedactor } from '../services/redact.js';
@@ -45,8 +46,11 @@ export type Probe = (request: {
  * 合起来的凭据不齐时每项一个 required；再照「一个服务的凭据一起检查」的那一套检查（地址、认证、由文件给出的
  * 凭据），不过是 config，记在说得出的那一项凭据上，说不出时记在送来的第一项上（都没送时记在目标上）。
  * 都过了再测：服务照这份凭据临时准备一个（不是安装着的那一个），经服务层的同一条路请求声明的接口（计入当天的
- * 请求数，到了上限不发）；工具调它声明的 run。最长 timeoutMs，客户端断开就中止。
- * 送来的凭据值先记进要抹的清单，再用。不保存任何东西，不改安装情况
+ * 请求数，到了上限不发）；工具调它声明的 run（带上插件的设置项此刻的值和每天的计数口子）。最长 timeoutMs，
+ * 客户端断开就中止。
+ * 抹凭据：送来的密钥（连同由文件读来的密钥）先记进全局要抹的清单（日志、出错文字用的那一份），再用；不是密钥的
+ * （主机名、各种 ID）和由它们算出的主机名只在这一次测试交出去的文字里抹，不永久记着（测试不保存，可以换着值试）。
+ * 不保存任何东西，不改安装情况
  */
 export function createProbe({
   plugins,
@@ -56,6 +60,7 @@ export function createProbe({
   layer,
   secrets,
   logger,
+  extras,
   timeoutMs = probeMs,
 }: {
   plugins: readonly Plugin[];
@@ -70,6 +75,8 @@ export function createProbe({
   secrets: Pick<CredentialSecrets, 'add' | 'list'>;
   /** 交给工具的 run */
   logger: Logger;
+  /** 插件的工具的设置项和每天的计数（见 plugin-tools.ts）；不给时 run 拿到的设置项是空的、没有计数 */
+  extras?: Pick<PluginToolExtras, 'settingsOf' | 'quotaOf'>;
   /** 测试里改短 */
   timeoutMs?: number;
 }): Probe {
@@ -82,11 +89,13 @@ export function createProbe({
   const limits = serviceLimitsFrom(settings);
 
   /**
-   * 测一次：最长 timeoutMs，客户端断开就中止；attempt 不理会中止信号时也不多等。不通时写成一句话
+   * 测一次：最长 timeoutMs，客户端断开就中止；attempt 不理会中止信号时也不多等。不通时写成一句话；local 是
+   * 这一次测试自己要抹的（只有工具的 ToolError 用得上，服务层抛的都是固定的几句）
    */
   async function timed(
     signal: AbortSignal,
     attempt: (signal: AbortSignal) => Promise<unknown>,
+    local: readonly string[] = [],
   ): Promise<ProbeResult> {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
@@ -111,15 +120,18 @@ export function createProbe({
       if (timeout.signal.aborted) {
         return { ok: false, durationMs, error: '请求超时', errorType: 'timeout' };
       }
-      return { ok: false, durationMs, ...describe(error) };
+      return { ok: false, durationMs, ...describe(error, local) };
     } finally {
       clearTimeout(timer);
       stop();
     }
   }
 
-  /** 不通的原因写成一句话 */
-  function describe(error: unknown): { error: string; statusCode?: number; errorType: string } {
+  /** 不通的原因写成一句话；local 是这一次测试自己要抹的（不是密钥的凭据） */
+  function describe(
+    error: unknown,
+    local: readonly string[],
+  ): { error: string; statusCode?: number; errorType: string } {
     if (error instanceof ServiceError) {
       switch (error.kind) {
         case 'status':
@@ -139,7 +151,7 @@ export function createProbe({
       }
     }
     if (error instanceof ToolError) {
-      const redact = createServiceRedactor(secrets.list());
+      const redact = createServiceRedactor([...secrets.list(), ...local]);
       const line = redact(error.message).replace(/\s+/g, ' ').trim();
       const chars = [...line];
       const brief =
@@ -171,11 +183,17 @@ export function createProbe({
     }
     const allowed = (service ?? tool)!.env;
     const notOwn = service ? '不是此服务的凭据' : '不是此工具的凭据';
+    const isSecret = (name: string) => settings.catalog.pluginOf(name)?.kind === 'secret';
+    // 这一次测试自己要抹的：不是密钥的凭据的值、由凭据算出的主机名
+    const local: string[] = [];
+    const remember = (name: string, value: unknown) => {
+      if (!allowed.includes(name) || typeof value !== 'string' || !value) return;
+      if (isSecret(name)) secrets.add(value);
+      else local.push(value);
+    };
 
-    // 送来的凭据值先记进要抹的清单
-    for (const [name, value] of Object.entries(values)) {
-      if (allowed.includes(name) && typeof value === 'string') secrets.add(value);
-    }
+    // 送来的密钥先记进要抹的清单
+    for (const [name, value] of Object.entries(values)) remember(name, value);
     const preview = settings.preview(values, allowed);
     if (!preview.ok) {
       return {
@@ -188,9 +206,7 @@ export function createProbe({
       };
     }
     // 规整过的值（多行的换行）也记
-    for (const item of preview.plugin) {
-      if (allowed.includes(item.name) && typeof item.value === 'string') secrets.add(item.value);
-    }
+    for (const item of preview.plugin) remember(item.name, item.value);
 
     const credentials = pluginCredentials({
       items: () => preview.plugin,
@@ -209,6 +225,7 @@ export function createProbe({
       variable !== undefined && allowed.includes(variable) ? variable : (sent ?? target.name);
 
     if (service) {
+      // 配置有误时的话由 prepareService 照这个服务自己的凭据抹（local 里的都在其中）；全局的清单照安装时的做法也给
       const prepared = prepareService(service, credentials, limits(service), secrets.list());
       if (prepared.kind === 'missing') {
         return {
@@ -225,8 +242,9 @@ export function createProbe({
           })),
         };
       }
-      // 由文件读来的内容、由凭据算出的主机名
-      for (const value of prepared.service.secrets) secrets.add(value);
+      // 由文件读来的密钥记进全局的清单；由凭据算出的主机名只在这一次抹（服务层照这个临时的服务自己的凭据抹，
+      // 出错时的话是固定的几句，不用另给 local）
+      for (const [name, value] of Object.entries(prepared.service.env)) remember(name, value);
       const probe = service.probe!;
       return {
         ok: true,
@@ -250,11 +268,21 @@ export function createProbe({
       }
     }
     if (problems.length > 0) return { ok: false, problems };
-    for (const value of Object.values(toolEnv)) secrets.add(value);
+    for (const [name, value] of Object.entries(toolEnv)) remember(name, value);
+    const quota = extras?.quotaOf(tool!.name);
     return {
       ok: true,
-      result: await timed(signal, async (combined) =>
-        toolProbe!.run({ env: { ...toolEnv }, signal: combined, logger }),
+      result: await timed(
+        signal,
+        async (combined) =>
+          toolProbe!.run({
+            env: { ...toolEnv },
+            signal: combined,
+            logger,
+            settings: extras?.settingsOf(tool!.name) ?? {},
+            ...(quota ? { quota } : {}),
+          }),
+        local,
       ),
     };
   };

@@ -1,5 +1,10 @@
 import { expect } from 'vitest';
-import { ToolError, type Logger, type ToolDefinition } from '../../src/plugin-api.js';
+import {
+  ToolError,
+  type Logger,
+  type ToolDefinition,
+  type ToolSettingValue,
+} from '../../src/plugin-api.js';
 
 // fetch 测试用的东西：本地 HTTP 服务（不访问外网）是通用的那一半，从插件测试的入口文件转出；
 // 下面是 fetch 自己的那一半（记日志、像核心那样调用工具、拆开结果）
@@ -27,8 +32,15 @@ export function recorder(logs: Log[]): Logger {
   return { info: record('info'), warn: record('warn'), error: record('error') };
 }
 
-/** 像核心那样调用工具：参数按结构解析，ctx 带上中止信号与日志 */
-export function caller(tool: ToolDefinition, logs: Log[]) {
+/**
+ * 像核心那样调用工具：参数按结构解析，ctx 带上中止信号与日志；给了 settings 时带上插件的设置项（ADR-0023，
+ * 洛璃服务给的是这次回复开始时的值）
+ */
+export function caller(
+  tool: ToolDefinition,
+  logs: Log[],
+  settings?: Readonly<Record<string, ToolSettingValue>>,
+) {
   return (input: Record<string, unknown>, signal = new AbortController().signal) =>
     Promise.resolve(
       tool.execute(tool.input.parse(input), {
@@ -38,6 +50,7 @@ export function caller(tool: ToolDefinition, logs: Log[]) {
         abortSignal: signal,
         logger: recorder(logs),
         env: {},
+        ...(settings ? { settings } : {}),
       }),
     ) as Promise<string>;
 }

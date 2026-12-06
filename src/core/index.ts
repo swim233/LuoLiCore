@@ -105,6 +105,8 @@ export {
   type ToolContext,
   type ToolDefinition,
   type ToolHistory,
+  type ToolQuota,
+  type ToolSettingValue,
   type ToolSetup,
   type ToolSummary,
 } from './tools.js';
@@ -143,4 +145,5 @@ export type {
   TaskSchedule,
   TaskStatus,
   ToolCall,
+  ToolCallTotals,
 } from './storage/types.js';

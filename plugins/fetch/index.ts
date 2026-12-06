@@ -11,11 +11,12 @@ import {
   type ToolDefinition,
 } from '../../src/plugin-api.js';
 import { defaultJina } from './jina.js';
-import { fetchSummary, renderPage, truncatedNote } from './page.js';
+import { defaultMaxChars, fetchSummary, renderPage, truncatedNote } from './page.js';
 import { readGeneric, type ReadOptions, type ReadResult } from './read.js';
 import { siteHandlers, type SiteHandler } from './sites.js';
 
-// fetch：读一个网址，转成 Markdown 交给模型（ADR-0007）
+// fetch：读一个网址，转成 Markdown 交给模型（ADR-0007）。两项设置（ADR-0023）：r.jina.ai 退路的开关、单次
+// 返回的字数上限，经 ctx.settings 拿到这次回复开始时的值；没有时（测试直接调用）用默认值
 
 const description = [
   '此工具用于访问网址（http、https），工具会把网页转成 Markdown 返回给你。会话中有人发了链接、问到网页上的内容，或者需要某个网页上的信息时可以使用此工具。此工具不能搜索，只能读给定的网址；此工具无法访问内网地址。',
@@ -61,6 +62,11 @@ export type FetchToolOptions = {
   sites?: readonly SiteHandler[];
 };
 
+/** r.jina.ai 退路的开关（设置项） */
+export const jinaSetting = 'FETCH_JINA';
+/** 单次返回的字数上限（设置项） */
+export const maxCharsSetting = 'FETCH_MAX_CHARS';
+
 /** 造一个 fetch 工具。fetch 插件里用的是默认参数造的那一份（fetchTool） */
 export function createFetchTool({
   requester,
@@ -79,9 +85,11 @@ export function createFetchTool({
     summary: ({ input: { url }, output }) =>
       fetchSummary(url, typeof output === 'string' ? output : undefined),
     async execute({ url: raw, offset, mode }, ctx) {
+      const jinaOn = ctx.settings?.[jinaSetting] !== false;
+      const maxChars = ctx.settings?.[maxCharsSetting];
       const options: ReadOptions = {
         requester: (shared ??= createRequester()),
-        jina: { reader: jinaReader, timeoutMs: jinaTimeoutMs },
+        jina: jinaOn && { reader: jinaReader, timeoutMs: jinaTimeoutMs },
         signal: ctx.abortSignal,
         mode,
       };
@@ -91,7 +99,11 @@ export function createFetchTool({
         const url = normalizeUrl(raw);
         result =
           (await fromSites(url, sites, options, ctx.logger)) ?? (await readGeneric(url, options));
-        output = renderPage(result.page, offset);
+        output = renderPage(
+          result.page,
+          offset,
+          typeof maxChars === 'number' ? maxChars : defaultMaxChars,
+        );
       } catch (error) {
         const failure =
           error instanceof FetchError && error.kind !== 'aborted'
@@ -123,11 +135,30 @@ export function createFetchTool({
 
 export const fetchTool = createFetchTool();
 
-/** fetch 插件：只有 fetch 这一个工具。列进插件清单 plugins/index.ts */
+/** fetch 插件：只有 fetch 这一个工具，两项设置。列进插件清单 plugins/index.ts */
 export const fetchPlugin = definePlugin({
   name: 'fetch',
   title: '抓取网页',
   summary: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
+  settings: [
+    {
+      name: jinaSetting,
+      title: 'r.jina.ai 退路',
+      desc: '页面须执行 JavaScript 或拒绝访问时，将网址交给 r.jina.ai 读取。',
+      kind: 'switch',
+      default: true,
+    },
+    {
+      name: maxCharsSetting,
+      title: '单次返回的字数上限',
+      desc: '正文超过此长度时分段返回。',
+      kind: 'int',
+      default: defaultMaxChars,
+      min: 2000,
+      max: 100_000,
+      unit: '字符',
+    },
+  ],
   tools: [fetchTool],
 });
 

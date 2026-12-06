@@ -41,6 +41,7 @@ async function fixture(routes: Record<string, Handler>) {
         ),
         options,
       ),
+    post: (url, options) => requester.post(url, options),
     close: () => requester.close(),
   };
   const handler = createWikipediaHandler({ origin: (lang) => `${server.origin}/${lang}` });

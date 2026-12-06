@@ -2,7 +2,7 @@
 // 也不引别的插件（lint 规则保证）。以后插件要单独打包时，把这个文件换成一个包就行。
 // 这里只转出核心、安全请求（src/net/）里插件用得到的东西，用到新的再加；这个文件只引这两处，
 // 不引前端、服务的代码。插件的测试另有 src/plugin-test-api.ts
-import type { Logger, ToolDefinition } from './core/index.js';
+import type { Logger, ToolDefinition, ToolQuota, ToolSettingValue } from './core/index.js';
 
 export {
   defineTool,
@@ -14,6 +14,8 @@ export {
   type Logger,
   type NewFile,
   type ToolDefinition,
+  type ToolQuota,
+  type ToolSettingValue,
 } from './core/index.js';
 export {
   createRequester,
@@ -22,6 +24,7 @@ export {
   FetchError,
   type FetchErrorKind,
   type FetchResponse,
+  type PostOptions,
   type Requester,
 } from './net/index.js';
 
@@ -41,16 +44,36 @@ export type Plugin = {
   readonly services: readonly ServiceDefinition[];
   /** 插件的凭据（照声明的次序）；没有时是空的 */
   readonly credentials: readonly PluginCredential[];
-  /** 插件的设置项（照声明的次序）；没有时是空的 */
+  /**
+   * 插件的设置项（照声明的次序）；没有时是空的。插件的工具执行时 ctx.settings 是它们的值（这次回复开始时的那一份，
+   * int 是数字、switch 是布尔）
+   */
   readonly settings: readonly PluginSetting[];
   /** 插件的工具怎么测试凭据（ADR-0023）；没有时是空的 */
   readonly probes: readonly ToolProbe[];
+  /** 插件的工具每天的上限（ADR-0023）；没有时是空的 */
+  readonly quotas: readonly PluginQuota[];
+};
+
+/**
+ * 插件的一个工具每天有上限（ADR-0023）：上限是这个插件自己的一项 int 设置项，按服务器的时区算一天，计数和服务的
+ * 请求数记在同一处（重启后接着算）。声明了的工具执行时 ctx.quota 是它的计数口子：发出要计数的请求之前
+ * take() 占一次（到了上限占不到，返回 false），used() 是今天的数，limit() 是此刻的上限（当前的设置值）
+ */
+export type PluginQuota = {
+  /** 这个插件里一个工具的名字 */
+  readonly tool: string;
+  /** 上限是哪一项设置：这个插件自己的 int 设置项 */
+  readonly setting: string;
+  /** 给人看的名称，如「今日搜索」 */
+  readonly title: string;
 };
 
 /**
  * 一个要凭据的工具怎么测试凭据（ADR-0023）：面板里填完凭据点「测试」时，核心服务用当前填的值调 run 一次。
  * run 用给它的凭据值（env：这个工具声明的那几项，都不为空）做一次最小的真实请求：成功就正常返回；不通就抛
- * ToolError，说明是给人看的一句话（不带凭据的值、地址）。最长 30 秒，客户端断开、到时间都经 signal 中止
+ * ToolError，说明是给人看的一句话（不带凭据的值、地址）。最长 30 秒，客户端断开、到时间都经 signal 中止。
+ * settings 是这个插件的设置项此刻的值，quota 是这个工具每天的计数口子（声明了 quotas 时，同工具执行时的 ctx）
  */
 export type ToolProbe = {
   /** 这个插件里一个工具的名字 */
@@ -59,6 +82,8 @@ export type ToolProbe = {
     env: Readonly<Record<string, string>>;
     signal: AbortSignal;
     logger: Logger;
+    settings: Readonly<Record<string, ToolSettingValue>>;
+    quota?: ToolQuota;
   }) => Promise<void> | void;
 };
 
@@ -121,6 +146,7 @@ export function definePlugin({
   credentials = [],
   settings = [],
   probes = [],
+  quotas = [],
 }: {
   /** 插件名：小写字母、数字、下划线，以字母开头，清单里不能重复 */
   name: string;
@@ -138,6 +164,8 @@ export function definePlugin({
   settings?: readonly PluginSetting[];
   /** 插件的工具怎么测试凭据：每项写工具名和 run（见 ToolProbe） */
   probes?: readonly ToolProbe[];
+  /** 插件的工具每天的上限：每项写工具名、上限是哪一项设置、名称（见 PluginQuota） */
+  quotas?: readonly PluginQuota[];
 }): Plugin {
   return {
     name,
@@ -148,6 +176,7 @@ export function definePlugin({
     credentials: credentials.map((credential) => ({ ...credential })),
     settings: settings.map((setting) => ({ ...setting })),
     probes: probes.map((probe) => ({ ...probe })),
+    quotas: quotas.map((quota) => ({ ...quota })),
   };
 }
 

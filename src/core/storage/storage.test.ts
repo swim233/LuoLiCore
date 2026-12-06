@@ -1162,6 +1162,55 @@ describe.each([
       expect(summary.replyStarts).toHaveLength(summary.replies);
     });
 
+    it('toolCallTotals：某时刻以来各工具的调用次数与失败次数，跨会话汇总，按工具名排列', async () => {
+      const storage = await open();
+      expect(await storage.toolCallTotals('2026-10-30T16:00:00.000Z')).toEqual([]);
+
+      const a = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram' }),
+      );
+      const b = await storage.openConversation(
+        await storage.createConversation({ platform: 'cli' }),
+      );
+      const since = '2026-10-30T16:00:00.000Z';
+      const at = (startedAt: string, fields: Partial<ToolCall> = {}) =>
+        toolCall({ startedAt, ...fields });
+
+      // 昨天的不算（差 1 毫秒），四种结果都有
+      await a.recordToolCall(at('2026-10-30T15:59:59.999Z', { tool: 'web_search' }));
+      await a.recordToolCall(at('2026-10-30T10:00:00.000Z', { tool: 'fetch', outcome: 'failed' }));
+      await b.recordToolCall(at('2026-10-30T12:00:00.000Z', { tool: 'zeta' }));
+      // since 那一刻开始的算；写入的先后与工具名的先后不一致
+      await b.recordToolCall(at(since, { tool: 'web_search', outcome: 'timeout' }));
+      await a.recordToolCall(at('2026-10-30T17:00:00.000Z', { tool: 'web_search' }));
+      await b.recordToolCall(at('2026-10-30T18:00:00.000Z', { tool: 'fetch' }));
+      await a.recordToolCall(
+        at('2026-10-30T19:00:00.000Z', {
+          tool: 'fetch',
+          outcome: 'aborted',
+          outputChars: undefined,
+        }),
+      );
+      await a.recordToolCall(
+        at('2026-10-30T20:00:00.000Z', { tool: 'fetch', outcome: 'failed', error: 'ToolError' }),
+      );
+      await b.recordToolCall(at('2026-10-30T21:00:00.000Z', { tool: 'cancel_task' }));
+
+      // 结果不是 completed 的都算失败（failed、timeout、aborted）
+      expect(await storage.toolCallTotals(since)).toEqual([
+        { tool: 'cancel_task', total: 1, failed: 0 },
+        { tool: 'fetch', total: 3, failed: 2 },
+        { tool: 'web_search', total: 2, failed: 1 },
+      ]);
+      // 早一点的起点把昨天的也算进来
+      expect(await storage.toolCallTotals('2026-10-30T00:00:00.000Z')).toEqual([
+        { tool: 'cancel_task', total: 1, failed: 0 },
+        { tool: 'fetch', total: 4, failed: 3 },
+        { tool: 'web_search', total: 3, failed: 1 },
+        { tool: 'zeta', total: 1, failed: 0 },
+      ]);
+    });
+
     it('lastReply：结束得最晚的、正常完成的回复，结束时间是开始加耗时；没有时为 undefined', async () => {
       const storage = await open();
       expect(await storage.lastReply()).toBeUndefined();

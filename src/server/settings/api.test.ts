@@ -463,6 +463,7 @@ describe('GET /api/settings', () => {
         enabled: true,
         installed: true,
         testable: false,
+        callsToday: { total: 0, failed: 0 },
       },
       {
         name: 'search',
@@ -472,6 +473,7 @@ describe('GET /api/settings', () => {
         installed: false,
         missing: ['SEARCH_KEY'],
         testable: false,
+        callsToday: { total: 0, failed: 0 },
       },
       ...coreToolTitles.map(([name, title]) => ({
         name,
@@ -479,6 +481,7 @@ describe('GET /api/settings', () => {
         enabled: true,
         installed: true,
         testable: false,
+        callsToday: { total: 0, failed: 0 },
       })),
     ]);
   });

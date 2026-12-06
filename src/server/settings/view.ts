@@ -133,7 +133,61 @@ export async function telegramNames(
   }
 }
 
-/** 拼出 GET /api/settings 的返回：设置、工具和服务的情况取此刻的（ADR-0023：运行中会变），白名单的名称现读 */
+/** 一个工具今天的用量（只在 GET 里给，见 SettingsTool） */
+export type ToolUsage = Pick<SettingsTool, 'callsToday' | 'quota'>;
+
+/**
+ * 工具今天的用量（ADR-0023）：工具调用表里 since（今天 0 点，服务器的时区）以来每个工具调用了几次、没成功的
+ * 几次（只经核心存储的读取接口）；声明了每天上限的工具另带名称、今天的数、此刻的上限。读不出调用表时记一行
+ * settings.usage_failed，只给每天的上限那一项
+ */
+export async function toolUsage({
+  storage,
+  since,
+  tools,
+  quotaRow,
+  logger,
+}: {
+  storage: Pick<Storage, 'toolCallTotals'>;
+  since: string;
+  /** 全部可能出现的工具的名字 */
+  tools: readonly string[];
+  /** 声明了每天上限的工具今天的用量（见 plugin-tools.ts） */
+  quotaRow: (tool: string) => ToolUsage['quota'];
+  logger: Logger;
+}): Promise<ReadonlyMap<string, ToolUsage>> {
+  let totals: ReadonlyMap<string, { total: number; failed: number }> | undefined;
+  try {
+    totals = new Map(
+      (await storage.toolCallTotals(since)).map(({ tool, total, failed }) => [
+        tool,
+        { total, failed },
+      ]),
+    );
+  } catch (error) {
+    logger.warn(
+      { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) },
+      'settings.usage_failed',
+    );
+  }
+  return new Map(
+    tools.map((name) => {
+      const quota = quotaRow(name);
+      return [
+        name,
+        {
+          ...(totals ? { callsToday: totals.get(name) ?? { total: 0, failed: 0 } } : {}),
+          ...(quota ? { quota } : {}),
+        },
+      ];
+    }),
+  );
+}
+
+/**
+ * 拼出 GET /api/settings 的返回：设置、工具和服务的情况取此刻的（ADR-0023：运行中会变），白名单的名称现读，
+ * 工具今天的用量（给了 usage 时）现算
+ */
 export async function settingsResponse({
   settings,
   startup,
@@ -141,6 +195,7 @@ export async function settingsResponse({
   toolGroups,
   services,
   names,
+  usage,
 }: {
   settings: Settings;
   startup: readonly StartupItem[];
@@ -152,12 +207,15 @@ export async function settingsResponse({
   services: () => SettingsService[];
   /** 白名单里 id 的名称（见 telegramNames） */
   names: () => Promise<TelegramNames | undefined>;
+  /** 工具今天的用量（见 toolUsage） */
+  usage?: () => Promise<ReadonlyMap<string, ToolUsage>>;
 }): Promise<SettingsResponse> {
   const known = await names();
+  const used = await usage?.();
   return {
     items: settingItems(settings, known),
     startup: [...startup],
-    tools: tools(),
+    tools: tools().map((row) => ({ ...row, ...used?.get(row.name) })),
     toolGroups: toolGroups.map((group) => ({ ...group, tools: [...group.tools] })),
     services: services(),
   };

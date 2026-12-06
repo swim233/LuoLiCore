@@ -911,6 +911,15 @@ export type SettingsTool = {
   needsService?: true;
   /** 能不能测试凭据（插件声明了它的测试方法，见 POST /api/settings/probe） */
   testable: boolean;
+  /**
+   * 今天（服务器的时区）被调用了几次、其中没成功的几次（工具调用表里结果不是 completed 的）。只在
+   * GET /api/settings 里有（取的时候现算），settings 事件里没有
+   */
+  callsToday?: { total: number; failed: number };
+  /**
+   * 插件声明了每天上限的工具（ADR-0023）：名称（如「今日搜索」）、今天的数、此刻的上限。只在 GET 里有
+   */
+  quota?: { title: string; today: number; max: number };
 };
 
 /**

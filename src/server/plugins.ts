@@ -132,6 +132,27 @@ export function checkPlugins(
       probed.add(tool);
       if (typeof probe.run !== 'function') problem(`probes 里的工具 ${tool} 没有 run 函数`);
     }
+    // 工具每天的上限（ADR-0023）：写的是这个插件自己的工具，一个工具只写一项；上限是这个插件自己的 int 设置项
+    const limited = new Set<string>();
+    for (const quota of plugin.quotas) {
+      const tool = String(quota.tool);
+      if (!plugin.tools.some((candidate) => candidate.name === quota.tool)) {
+        problem(`quotas 里的工具 ${tool || '（空）'} 不是本插件的工具`);
+      } else if (limited.has(tool)) {
+        problem(`quotas 里的工具 ${tool} 重复`);
+      }
+      limited.add(tool);
+      if (
+        !plugin.settings.some((setting) => setting.name === quota.setting && setting.kind === 'int')
+      ) {
+        problem(
+          `quotas 里工具 ${tool} 的上限 ${String(quota.setting) || '（空）'} 不是本插件的整数设置项`,
+        );
+      }
+      if (typeof quota.title !== 'string' || !quota.title.trim()) {
+        problem(`quotas 里工具 ${tool} 没有名称`);
+      }
+    }
     for (const tool of plugin.tools) {
       for (const variable of tool.env) {
         if (!declared.has(variable)) {

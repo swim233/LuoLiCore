@@ -19,6 +19,7 @@ import type {
   StoredSegment,
   Task,
   ToolCall,
+  ToolCallTotals,
 } from './types.js';
 
 // createdAt 对应 SQLite 的 created_at 列：消息自带的时间，没带时取写入时间
@@ -410,6 +411,20 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       // 按字面排，和 SQLite 的 ORDER BY started_at 一样（ISO 的写法相同，字面的先后就是时间的先后）
       summary.replyStarts.sort();
       return summary;
+    },
+    async toolCallTotals(since) {
+      const totals = new Map<string, ToolCallTotals>();
+      for (const { data } of conversations.values()) {
+        for (const call of data.toolCalls) {
+          if (call.startedAt < since) continue;
+          const entry = totals.get(call.tool) ?? { tool: call.tool, total: 0, failed: 0 };
+          entry.total++;
+          if (call.outcome !== 'completed') entry.failed++;
+          totals.set(call.tool, entry);
+        }
+      }
+      // 按工具名的字面排，和 SQLite 的 ORDER BY tool 一样
+      return [...totals.values()].sort((a, b) => (a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0));
     },
     async lastReply() {
       let latest: { conversationId: string; call: ModelCall; endedMs: number } | undefined;

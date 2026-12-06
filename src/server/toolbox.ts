@@ -42,6 +42,7 @@ import type {
   SettingsNext,
   UpdateProblem,
 } from './settings/settings.js';
+import type { PluginToolExtras } from './plugin-tools.js';
 import type { TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
 import type { SettingsToolGroup } from './types.js';
@@ -259,7 +260,8 @@ function groupsOf(plugins: readonly Plugin[], entries: readonly ToolEntry[]): Se
 export type ToolBox = {
   /**
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
-   * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），核心把它们去掉
+   * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），核心把它们去掉。
+   * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）
    */
   forReply(): { tools: readonly InstalledTool[]; disabled: readonly string[] };
   /** 此刻装上的工具，照发给模型的次序（不看工具的开关）；安装情况变了以后是新的一份 */
@@ -306,6 +308,7 @@ export function createToolBox({
   secrets,
   logger,
   report,
+  extras,
 }: {
   plugins: readonly Plugin[];
   catalog: ToolCatalog;
@@ -319,6 +322,8 @@ export function createToolBox({
   logger: Logger;
   /** 启动时的提示（打到 stderr） */
   report: (line: string) => void;
+  /** 给插件的工具挂上设置项的值和每天的计数（见 plugin-tools.ts）；不给时不挂 */
+  extras?: Pick<PluginToolExtras, 'attach'>;
 }): { ok: true; toolbox: ToolBox } | { ok: false; error: string } {
   const declared = plugins.flatMap((plugin) => plugin.services);
   const pluginTools = plugins.flatMap((plugin) => plugin.tools);
@@ -543,10 +548,14 @@ export function createToolBox({
   return {
     ok: true,
     toolbox: {
-      forReply: () => ({
-        tools: !toolEnabled(tryMonitorName) && plain ? plain : current,
-        disabled: catalog.entries.flatMap(({ name }) => (toolEnabled(name) ? [] : [name])),
-      }),
+      forReply: () => {
+        const tools = !toolEnabled(tryMonitorName) && plain ? plain : current;
+        return {
+          // 插件的工具挂上设置项此刻的值：这次回复从头到尾用这一份
+          tools: extras ? extras.attach(tools) : tools,
+          disabled: catalog.entries.flatMap(({ name }) => (toolEnabled(name) ? [] : [name])),
+        };
+      },
       installed: () => current,
       catalog,
       skippedTools: () => skipped,

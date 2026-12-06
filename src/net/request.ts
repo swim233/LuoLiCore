@@ -7,7 +7,7 @@ import { isBlockedAddress } from './address.js';
 import { decodeText, decompressed, mimeTypeOf, readCapped } from './body.js';
 
 // 安全请求：发往外网的请求都经过这一层（ADR-0007「安全」），如 fetch 插件的全部请求（网页、站点接口、
-// r.jina.ai）；插件经 src/plugin-api.ts 用它。不写日志，出错信息里不带 URL
+// r.jina.ai）、在线搜索的 POST（ADR-0023）；插件经 src/plugin-api.ts 用它。不写日志，出错信息里不带 URL
 
 /** 默认依次用的 User-Agent：先用 curl 与自报身份的 bot，被拒再换成桌面 Chrome */
 export const defaultUserAgents = [
@@ -73,6 +73,12 @@ export type GetOptions = {
   followRedirects?: boolean;
 };
 
+/**
+ * POST 的选项：请求体（字符串，Content-Type 等由调用方写在 headers 里）。只发一次：不轮换 User-Agent（不给时用
+ * 自报身份的 bot），429 不等待重发，不跟随跳转（3xx 原样作为结果返回）
+ */
+export type PostOptions = Omit<GetOptions, 'followRedirects'> & { body: string };
+
 export type ReadOptions = {
   /** 最多读多少字节，默认 5 MB；读到上限就停，truncated 为真 */
   maxBytes?: number;
@@ -102,6 +108,8 @@ export type FetchResponse = {
 export type Requester = {
   /** GET 一个 http、https 网址。HTTP 非 2xx 不抛错；其余失败抛 FetchError */
   get(url: string | URL, options?: GetOptions): Promise<FetchResponse>;
+  /** POST 到一个 http、https 网址（见 PostOptions）。HTTP 非 2xx 不抛错；其余失败抛 FetchError */
+  post(url: string | URL, options: PostOptions): Promise<FetchResponse>;
   /** 关闭连接池，进行中的请求一并中止；之后不能再用 */
   close(): Promise<void>;
 };
@@ -115,20 +123,23 @@ export function createRequester({
 }: RequesterOptions = {}): Requester {
   const agent = new Agent({ connect: safeConnector(isBlocked) });
 
-  // 用一个 User-Agent 发请求并跟随跳转（调用方不要时不跟随）；每次跳转的连接同样经过 safeConnector
+  // 用一个 User-Agent 发请求并跟随跳转（调用方不要时不跟随）；每次跳转的连接同样经过 safeConnector。
+  // 带请求体的（POST）不跟随
   async function follow(
     url: URL,
     headers: Record<string, string>,
     signal: AbortSignal | undefined,
     followRedirects: boolean,
+    post?: { body: string },
   ) {
     let current = url;
     for (let redirects = 0; ; redirects++) {
       const response = await agent.request({
         origin: current.origin,
         path: current.pathname + current.search,
-        method: 'GET',
+        method: post ? 'POST' : 'GET',
         headers,
+        ...(post ? { body: post.body } : {}),
         signal,
       });
       const location =
@@ -182,6 +193,19 @@ export function createRequester({
           hop = await send(userAgent);
         }
         return respond(hop, userAgent, rejectedStatuses.has(hop.response.statusCode));
+      } catch (error) {
+        throw fail(error);
+      }
+    },
+    async post(input, options) {
+      const url = parseUrl(input);
+      const { signal, fail } = abortControl(options);
+      const userAgent = options.userAgent ?? defaultUserAgents[1]!;
+      try {
+        const hop = await follow(url, requestHeaders(options.headers, userAgent), signal, false, {
+          body: options.body,
+        });
+        return toFetchResponse(hop, userAgent, false, fail);
       } catch (error) {
         throw fail(error);
       }

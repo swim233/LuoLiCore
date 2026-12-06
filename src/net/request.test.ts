@@ -622,3 +622,76 @@ describe('请求头', () => {
     });
   });
 });
+
+describe('POST（在线搜索，ADR-0023）', () => {
+  /** 记下收到的方法、请求头和请求体，回 handler 给的 */
+  async function recordingServer(reply: Handler) {
+    const bodies: Array<{ method: string; headers: IncomingMessage['headers']; body: string }> = [];
+    const server = await serve((request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      request.on('end', () => {
+        bodies.push({ method: request.method ?? '', headers: request.headers, body });
+        reply(request, response);
+      });
+    });
+    return { server, bodies };
+  }
+
+  it('带上请求体和调用方的请求头；不给 User-Agent 时用自报身份的 bot；非 2xx 不抛错', async () => {
+    const { server, bodies } = await recordingServer(ok('{"ok":true}'));
+    const response = await requester().post(`${server.origin}/search?x=1`, {
+      body: '{"query":"天气"}',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'k' },
+    });
+
+    expect(response.status).toBe(200);
+    expect((await response.text()).text).toBe('{"ok":true}');
+    expect(server.requests.map(({ path }) => path)).toEqual(['/search?x=1']);
+    expect(bodies).toEqual([expect.objectContaining({ method: 'POST', body: '{"query":"天气"}' })]);
+    expect(bodies[0]!.headers).toMatchObject({
+      'content-type': 'application/json',
+      'x-api-key': 'k',
+      'user-agent': bot,
+    });
+  });
+
+  it('只发一次：403、429 不轮换 User-Agent、不等待重发；3xx 不跟随，原样返回', async () => {
+    for (const code of [403, 429, 503]) {
+      const { server } = await recordingServer((_request, response) => {
+        response.writeHead(code, { 'retry-after': '1' });
+        response.end();
+      });
+      const response = await requester().post(server.origin, { body: '{}' });
+      expect(response.status).toBe(code);
+      expect(response.rejected).toBe(false);
+      expect(server.requests).toHaveLength(1);
+    }
+    const target = await serve(ok('别来'));
+    const { server } = await recordingServer((_request, response) => {
+      response.writeHead(307, { location: `${target.origin}/` });
+      response.end();
+    });
+    const response = await requester().post(server.origin, { body: '{}' });
+    expect(response.status).toBe(307);
+    expect(response.redirects).toBe(0);
+    expect(target.requests).toHaveLength(0);
+  });
+
+  it('内网地址照样拒绝，服务端一次连接都没收到；外部信号中止请求', async () => {
+    const v4 = await serve(ok('秘密'));
+    const fetcher = createRequester();
+    onClose(() => fetcher.close());
+    const error = await failure(fetcher.post(`http://127.0.0.1:${v4.port}/`, { body: '{}' }));
+    expect(error.kind).toBe('blocked');
+    expect(v4.sockets).toHaveLength(0);
+
+    const silent = await serve(() => {});
+    const controller = new AbortController();
+    const pending = failure(
+      requester().post(silent.origin, { body: '{}', signal: controller.signal }),
+    );
+    controller.abort();
+    expect((await pending).kind).toBe('aborted');
+  });
+});

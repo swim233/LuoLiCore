@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { defineTool, ToolError } from '../../core/index.js';
+import { defineTool, ToolError, type ToolQuota, type ToolSettingValue } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../../net/test-server.js';
 import { definePlugin, ServiceConfigError } from '../../plugin-api.js';
@@ -39,8 +39,15 @@ const keyOne = 'KEY-first-abcdef123456';
 const keyTwo = 'KEY-second-fedcba654321';
 const searchKey = 'search-key-0123456789';
 
-/** 假的外部服务怎么回：状态码（302 时带 Location）、断开连接、一直不回 */
-type Reply = { status?: number; drop?: boolean; hang?: boolean };
+/**
+ * 假的外部服务怎么回：状态码（302 时带 Location）、断开连接、一直不回；check 给了时收到请求先调它（看收到的请求头）
+ */
+type Reply = {
+  status?: number;
+  drop?: boolean;
+  hang?: boolean;
+  check?: (headers: Record<string, unknown>) => void;
+};
 
 /** 工具的测试怎么做：成功、抛 ToolError（带说明）、抛别的错、一直不结束（直到被中止） */
 type ToolBehavior =
@@ -50,9 +57,14 @@ type ToolBehavior =
  * 三个插件。alpha：服务 demo（凭据 DEMO_TOKEN 放进请求头 X-Token，测试时请求 search?q=ping）、工具 search
  * （凭据 SEARCH_KEY，声明了测试）。beta：服务 other（OTHER_KEY 能由文件 OTHER_KEY_FILE 给出、多行；OTHER_ID），
  * 自己写认证（私钥不以 KEY- 开头时报 OTHER_KEY 有误，账号是 bad 时报一句说不出是哪个变量的），测试时请求
- * item/1。gamma：服务 silent，没有声明测试
+ * item/1。gamma：服务 silent，没有声明测试。delta：服务 hosted，地址由凭据 HOSTED_HOST（不是密钥）算出，
+ * HOSTED_KEY（密钥）放进请求头 X-Key，测试时请求 search?q=ping。alpha 另有设置项 SEARCH_LIMIT（search 每天的
+ * 上限，默认 2）
  */
-function pluginsFor(origin: string, tool: { behavior: ToolBehavior; calls: ToolCall[] }) {
+function pluginsFor(
+  origin: string,
+  tool: { behavior: ToolBehavior; calls: ToolCall[]; takes?: boolean },
+) {
   return [
     definePlugin({
       name: 'alpha',
@@ -60,6 +72,10 @@ function pluginsFor(origin: string, tool: { behavior: ToolBehavior; calls: ToolC
         { name: 'DEMO_TOKEN', title: '口令', secret: true },
         { name: 'SEARCH_KEY', title: '搜索 key', secret: true },
       ],
+      settings: [
+        { name: 'SEARCH_LIMIT', title: '每日上限', kind: 'int', default: 2, min: 1, max: 10 },
+      ],
+      quotas: [{ tool: 'search', setting: 'SEARCH_LIMIT', title: '今日搜索' }],
       tools: [
         defineTool({
           name: 'search',
@@ -80,8 +96,9 @@ function pluginsFor(origin: string, tool: { behavior: ToolBehavior; calls: ToolC
       probes: [
         {
           tool: 'search',
-          run: async ({ env, signal }) => {
-            const call: ToolCall = { env, signal };
+          run: async ({ env, signal, settings, quota }) => {
+            const call: ToolCall = { env, signal, settings, quota };
+            if (tool.takes) quota?.take();
             tool.calls.push(call);
             const { behavior } = tool;
             if (behavior.kind === 'tool-error') throw new ToolError(behavior.message);
@@ -130,10 +147,31 @@ function pluginsFor(origin: string, tool: { behavior: ToolBehavior; calls: ToolC
       ],
     }),
     definePlugin({ name: 'gamma', services: [fakeService({ name: 'silent', baseUrl: origin })] }),
+    definePlugin({
+      name: 'delta',
+      credentials: [
+        { name: 'HOSTED_HOST', title: '主机名' },
+        { name: 'HOSTED_KEY', title: '密钥', secret: true },
+      ],
+      services: [
+        fakeService({
+          name: 'hosted',
+          baseUrl: (values) => `http://${values.HOSTED_HOST!}`,
+          env: ['HOSTED_HOST', 'HOSTED_KEY'],
+          auth: { type: 'header', header: 'X-Key', env: 'HOSTED_KEY' },
+          probe: { endpoint: 'search', params: { q: 'ping' } },
+        }),
+      ],
+    }),
   ];
 }
 
-type ToolCall = { env: Readonly<Record<string, string>>; signal: AbortSignal };
+type ToolCall = {
+  env: Readonly<Record<string, string>>;
+  signal: AbortSignal;
+  settings: Readonly<Record<string, ToolSettingValue>>;
+  quota?: ToolQuota;
+};
 
 /**
  * 照 main.ts 装一套：设置文件在临时目录里（file 给了时先写进去），环境变量是 env；外部服务照 reply 回（默认
@@ -142,6 +180,7 @@ type ToolCall = { env: Readonly<Record<string, string>>; signal: AbortSignal };
 async function setup({ env = {}, file }: { env?: Env; file?: Record<string, string> } = {}) {
   const reply: Reply = {};
   const server = await serve((request, response) => {
+    reply.check?.(request.headers);
     if (reply.hang) return;
     if (reply.drop) {
       request.socket.destroy();
@@ -158,7 +197,7 @@ async function setup({ env = {}, file }: { env?: Env; file?: Record<string, stri
       }),
     );
   });
-  const tool: { behavior: ToolBehavior; calls: ToolCall[] } = {
+  const tool: { behavior: ToolBehavior; calls: ToolCall[]; takes?: boolean } = {
     behavior: { kind: 'ok' },
     calls: [],
   };
@@ -589,8 +628,64 @@ describe('GET /api/settings 的 testable', () => {
       ['demo', true],
       ['other', true],
       ['silent', false],
+      ['hosted', true],
     ]);
     expect(body.tools.find((row) => row.name === 'search')!.testable).toBe(true);
     expect(body.tools.find((row) => row.name === 'create_task')!.testable).toBe(false);
+  });
+});
+
+describe('工具的测试用上设置项和计数（ADR-0023）', () => {
+  it('run 拿到插件的设置项此刻的值和每天的计数口子；占了的计数照样记（GET 里今天的数）', async () => {
+    const { probe, tool, get } = await setup({ env: { SEARCH_KEY: searchKey, SEARCH_LIMIT: '3' } });
+    tool.takes = true;
+
+    expect((await probe({ tool: 'search' })).body.ok).toBe(true);
+    expect(tool.calls[0]!.settings).toEqual({ SEARCH_LIMIT: 3 });
+    expect(tool.calls[0]!.quota!.limit()).toBe(3);
+    expect(tool.calls[0]!.quota!.used()).toBe(1);
+    expect((await get()).body.tools.find((row) => row.name === 'search')!.quota).toEqual({
+      title: '今日搜索',
+      today: 1,
+      max: 3,
+    });
+  });
+});
+
+describe('测试凭据时抹哪些值（ADR-0023）', () => {
+  it('送来的密钥先记进要抹的清单，再用：请求发到外部服务时它已经在清单里', async () => {
+    const { probe, reply, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const seen: string[] = [];
+    reply.check = (headers) => {
+      const token = String(headers['x-token']);
+      seen.push(service.secrets.redact(token));
+    };
+
+    expect((await probe({ service: 'demo', values: { DEMO_TOKEN: tokenTwo } })).body.ok).toBe(true);
+    expect(seen).toEqual(['***']);
+  });
+
+  it('不是密钥的凭据（主机名、账号 ID）和由它们算出的主机名只在这一次测试里抹，不永久记着；密钥照旧记着', async () => {
+    const { probe, server, service } = await setup();
+    const host = new URL(server.origin).host;
+
+    const hosted = await probe({
+      service: 'hosted',
+      values: { HOSTED_HOST: host, HOSTED_KEY: keyTwo },
+    });
+    expect(hosted.body.ok).toBe(true);
+    expect(server.requests.at(-1)!.headers['x-key']).toBe(keyTwo);
+    const other = await probe({
+      service: 'other',
+      values: { OTHER_ID: 'acct-probe-0001', OTHER_KEY: keyOne },
+    });
+    expect(other.body.ok).toBe(true);
+
+    for (const plain of [host, '127.0.0.1', 'acct-probe-0001']) {
+      expect(service.secrets.redact(`前 ${plain} 后`)).toBe(`前 ${plain} 后`);
+    }
+    for (const secret of [keyTwo, keyOne]) {
+      expect(service.secrets.redact(`前 ${secret} 后`)).toBe('前 *** 后');
+    }
   });
 });

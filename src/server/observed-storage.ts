@@ -81,6 +81,7 @@ export function observeStorage(
     overviews: (options) => storage.overviews(options),
     overview: (id, options) => storage.overview(id, options),
     callSummary: (since) => storage.callSummary(since),
+    toolCallTotals: (since) => storage.toolCallTotals(since),
     lastReply: () => storage.lastReply(),
     getTask: (id) => storage.getTask(id),
     getTaskByRef: (ref) => storage.getTaskByRef(ref),

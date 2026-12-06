@@ -38,7 +38,13 @@ async function fixture(
     jina = status(500),
     jinaTimeoutMs,
     sites,
-  }: { jina?: Handler; jinaTimeoutMs?: number; sites?: SiteHandler[] } = {},
+    settings,
+  }: {
+    jina?: Handler;
+    jinaTimeoutMs?: number;
+    sites?: SiteHandler[];
+    settings?: Record<string, boolean | number>;
+  } = {},
 ) {
   const web = await serve(router(routes));
   const reader = await serve(jina);
@@ -51,7 +57,7 @@ async function fixture(
     sites,
   });
   const logs: Log[] = [];
-  const call = caller(tool, logs);
+  const call = caller(tool, logs, settings);
   return { web, reader, call, logs, url: (path: string) => `${web.origin}${path}` };
 }
 
@@ -816,6 +822,105 @@ describe('分段', () => {
     const { fields } = parse(await call({ url: url('/huge') }));
     expect(fields.提示).toBe('正文超过 5 MB，后面的部分没有读');
     expect(fields.长度).toMatch(/^正文共 5242880 字符，/);
+  });
+});
+
+describe('设置项（ADR-0023）', () => {
+  it('插件声明两项：r.jina.ai 退路（开关，默认开）、单次返回的字数上限（2000 到 100000，默认 20000）', () => {
+    expect(fetchPlugin.settings).toEqual([
+      {
+        name: 'FETCH_JINA',
+        title: 'r.jina.ai 退路',
+        desc: '页面须执行 JavaScript 或拒绝访问时，将网址交给 r.jina.ai 读取。',
+        kind: 'switch',
+        default: true,
+      },
+      {
+        name: 'FETCH_MAX_CHARS',
+        title: '单次返回的字数上限',
+        desc: '正文超过此长度时分段返回。',
+        kind: 'int',
+        default: 20_000,
+        min: 2000,
+        max: 100_000,
+        unit: '字符',
+      },
+    ]);
+  });
+
+  const off = { FETCH_JINA: false, FETCH_MAX_CHARS: 20_000 };
+
+  it('退路关着：转出的正文太短时不交给 r.jina.ai，返回本地的，提示要 JavaScript', async () => {
+    const { call, url, reader } = await fixture(
+      { '/app': html(appShell) },
+      { jina: jinaOk, settings: off },
+    );
+    const { fields, body } = parse(await call({ url: url('/app') }));
+    expect(fields.方法).toBe('本地转换（整页）');
+    expect(fields.提示).toBe('页面可能要 JavaScript 才能显示');
+    expect(body).toContain('加载中');
+    expect(reader.requests).toHaveLength(0);
+  });
+
+  it('退路关着：本地什么也没转出来、三个 User-Agent 都被拒时照现有的话报错（被拒的不提 r.jina.ai），不请求 r.jina.ai', async () => {
+    const { call, url, reader } = await fixture(
+      {
+        '/blank': html('<!doctype html><html><body><div id="app"></div></body></html>'),
+        '/blocked': status(403),
+      },
+      { jina: jinaOk, settings: off },
+    );
+    expect(await toolError(call({ url: url('/blank') }))).toBe('抓取失败：页面内容取不到');
+    expect(await toolError(call({ url: url('/blocked') }))).toBe('抓取失败：HTTP 403');
+    expect(reader.requests).toHaveLength(0);
+  });
+
+  it('字数上限改了：一次最多这么多字符，头部「长度」、接着读的 offset、offset 超出的判断跟着它', async () => {
+    const long = 'a'.repeat(6000) + 'b'.repeat(6000);
+    const { call, url } = await fixture(
+      { '/long': ok(long, { 'content-type': 'text/plain' }) },
+      { settings: { FETCH_JINA: true, FETCH_MAX_CHARS: 5000 } },
+    );
+    const first = parse(await call({ url: url('/long') }));
+    expect(first.fields.长度).toBe(
+      '正文共 12000 字符，这次是第 0–5000 字符；要接着读，用 offset=5000',
+    );
+    expect(first.body).toBe(long.slice(0, 5000));
+    const last = parse(await call({ url: url('/long'), offset: 10_000 }));
+    expect(last.fields.长度).toBe('正文共 12000 字符，这次是第 10000–12000 字符');
+    expect(last.body).toBe(long.slice(10_000));
+    expect(await toolError(call({ url: url('/long'), offset: 12_000 }))).toBe(
+      'offset 超出正文长度（共 12000 字符）',
+    );
+  });
+
+  it('默认值时和没有设置项时逐字节相同', async () => {
+    const long = 'a'.repeat(15_000) + 'b'.repeat(15_000);
+    const routes = {
+      '/long': ok(long, { 'content-type': 'text/plain' }),
+      '/app': html(appShell),
+      '/article': html(articleHtml()),
+    };
+    const plain = await fixture(routes, { jina: jinaOk });
+    const defaults = await fixture(routes, {
+      jina: jinaOk,
+      settings: { FETCH_JINA: true, FETCH_MAX_CHARS: 20_000 },
+    });
+    for (const [path, offset] of [
+      ['/long', 0],
+      ['/long', 20_000],
+      ['/app', 0],
+      ['/article', 0],
+    ] as const) {
+      const output = await defaults.call({ url: defaults.url(path), offset });
+      expect(output).toBe(
+        (await plain.call({ url: plain.url(path), offset })).replaceAll(
+          plain.web.origin,
+          defaults.web.origin,
+        ),
+      );
+    }
+    expect(defaults.reader.requests).toHaveLength(1);
   });
 });
 

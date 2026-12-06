@@ -28,6 +28,8 @@ import {
   type CredentialSecrets,
 } from './credentials.js';
 import { createProbe } from './settings/probe.js';
+import { createPluginToolExtras, type PluginToolExtras } from './plugin-tools.js';
+import { startOfDay } from './today.js';
 import type { MonitorDoc } from './monitors/docs.js';
 import { checkPlugins } from './plugins.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
@@ -61,6 +63,7 @@ import {
   describeTools,
   settingsResponse,
   telegramNames,
+  toolUsage,
 } from './settings/view.js';
 import type {
   LiveSnapshot,
@@ -255,6 +258,7 @@ export async function testService({
   // 插件：照服务的接法由工具箱装（服务层在这里建）
   let toolbox: ToolBox | undefined;
   let credentialSecrets: CredentialSecrets | undefined;
+  let toolExtras: PluginToolExtras | undefined;
   /** 工具箱启动时打到 stderr 的话 */
   const reports: string[] = [];
   if (plugins) {
@@ -269,10 +273,17 @@ export async function testService({
       ...(plugins.now ? { now: plugins.now } : {}),
     });
     plugins.prepared.bind({ layer, tasks: () => tasks!, memories: () => memory.service! });
+    toolExtras = createPluginToolExtras({
+      plugins: plugins.prepared.list,
+      settings: settings.current,
+      feeds: plugins.feeds,
+      ...(plugins.now ? { now: plugins.now } : {}),
+    });
     const built = createToolBox({
       plugins: plugins.prepared.list,
       catalog: plugins.prepared.catalog,
       settings: settings.current,
+      extras: toolExtras,
       env: plugins.env,
       layer,
       secrets: credentialSecrets,
@@ -510,6 +521,21 @@ export async function testService({
           toolGroups: toolbox?.catalog.groups ?? [],
           services: serviceRows,
           names,
+          ...(toolbox && toolExtras
+            ? {
+                usage: () =>
+                  toolUsage({
+                    storage,
+                    since: startOfDay(
+                      (plugins?.now ?? now ?? (() => new Date()))(),
+                      timeZone,
+                    ).since.toISOString(),
+                    tools: toolbox!.catalog.entries.map(({ name }) => name),
+                    quotaRow: toolExtras!.quotaRow,
+                    logger,
+                  }),
+              }
+            : {}),
         }),
       names,
       current: settings.current,
@@ -533,6 +559,7 @@ export async function testService({
               layer: monitors.layer,
               secrets: credentialSecrets,
               logger,
+              ...(toolExtras ? { extras: toolExtras } : {}),
               ...(settings.probeTimeoutMs !== undefined
                 ? { timeoutMs: settings.probeTimeoutMs }
                 : {}),

@@ -361,6 +361,13 @@ export function openSqliteStorage(
      GROUP BY m.conversation_id
      ORDER BY replies DESC, c.created_at, c.rowid`,
   );
+  // SQLite 选的是 tool_calls_tool（按工具名有序，分组不用另排，代价是扫一遍整个索引），不是 tool_calls_time；
+  // 一天的工具调用不多，不强制索引
+  const toolTotals = db.prepare(
+    `SELECT tool, COUNT(*) AS total, COALESCE(SUM(outcome <> 'completed'), 0) AS failed
+     FROM tool_calls WHERE started_at >= ?
+     GROUP BY tool ORDER BY tool`,
+  );
   // 走 model_calls_time
   const replyStarts = db.prepare(
     `SELECT started_at FROM model_calls
@@ -723,6 +730,13 @@ export function openSqliteStorage(
         })),
         replyStarts: replyStarts.all(since).map((row) => String(row.started_at)),
       };
+    },
+    async toolCallTotals(since) {
+      return toolTotals.all(since).map((row) => ({
+        tool: String(row.tool),
+        total: Number(row.total),
+        failed: Number(row.failed),
+      }));
     },
     async lastReply() {
       const row = latestReply.get();

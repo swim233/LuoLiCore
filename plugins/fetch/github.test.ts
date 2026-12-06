@@ -43,6 +43,7 @@ async function fixture(routes: Record<string, Handler>) {
   const rewriting: Requester = {
     get: (url, options) =>
       requester.get(String(url).replace('https://github.com', server.origin), options),
+    post: (url, options) => requester.post(url, options),
     close: () => requester.close(),
   };
   const handler = createGitHubHandler({ api: `${server.origin}/api`, web: `${server.origin}/web` });

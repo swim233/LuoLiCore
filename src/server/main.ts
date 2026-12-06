@@ -36,6 +36,7 @@ import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createConnectionTest } from './settings/connection.js';
 import { createProbe } from './settings/probe.js';
+import { createPluginToolExtras } from './plugin-tools.js';
 import {
   conversationSource,
   followRequestLog,
@@ -48,11 +49,13 @@ import {
   describeTools,
   settingsResponse,
   telegramNames,
+  toolUsage,
 } from './settings/view.js';
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
 import { createToolBox, createToolCatalog } from './toolbox.js';
+import { serverTimeZone, startOfDay } from './today.js';
 import { toolSummaries } from './tool-summary.js';
 import { createViews } from './views.js';
 import { openWebState, type WebState } from './web-state.js';
@@ -153,10 +156,13 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
 // 顺序。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经设置来源取此刻的清单；
 // 开关关着的工具、记忆的开关关着时的三个工具这次回复不给（见 conversationSource）。任务服务、记忆的服务
 // 要等包过一层的存储建好才有（见下文），工具执行时才取它
+// 插件的工具执行时拿到的设置项此刻的值和每天的计数（ADR-0023；计数和服务的请求数同记在 feeds.db）
+const toolExtras = createPluginToolExtras({ plugins, settings, feeds });
 const built = createToolBox({
   plugins,
   catalog: toolCatalog,
   settings,
+  extras: toolExtras,
   env: process.env,
   layer: services.layer,
   secrets: credentialSecrets,
@@ -438,6 +444,15 @@ if (config.web && events && views) {
           toolGroups: toolCatalog.groups,
           services: serviceRows,
           names,
+          // 工具今天的用量：调用表里今天的次数（只经核心存储的读取接口），每天的上限和今天的数
+          usage: () =>
+            toolUsage({
+              storage,
+              since: startOfDay(new Date(), serverTimeZone()).since.toISOString(),
+              tools: toolCatalog.entries.map(({ name }) => name),
+              quotaRow: toolExtras.quotaRow,
+              logger,
+            }),
         }),
       names,
       current: settings,
@@ -452,6 +467,7 @@ if (config.web && events && views) {
         layer: services.layer,
         secrets: credentialSecrets,
         logger,
+        extras: toolExtras,
       }),
       closing: () => stopping,
     },

@@ -92,6 +92,14 @@ export type ToolCall = {
   outputChars?: number;
 };
 
+/** 一个工具一段时间里被调用的次数（toolCallTotals 的一项） */
+export type ToolCallTotals = {
+  tool: string;
+  total: number;
+  /** 结果不是 completed 的（failed、timeout、aborted） */
+  failed: number;
+};
+
 /** 一条消息连同它的序号与时间 */
 export type StoredMessage = {
   seq: number;
@@ -454,6 +462,11 @@ export type Storage = {
   overview(id: string, options?: { textChars?: number }): Promise<ConversationOverview | undefined>;
   /** since（ISO 时间）及以后开始的模型调用的汇总 */
   callSummary(since: string): Promise<ModelCallSummary>;
+  /**
+   * since（ISO 时间）及以后开始的工具调用，按工具名汇总（ADR-0023）：几次、其中结果不是 completed 的几次。
+   * 没有调用的工具不列；按工具名排
+   */
+  toolCallTotals(since: string): Promise<ToolCallTotals[]>;
   /**
    * 最近一次正常完成的回复（模型调用里用途为回复、结果为 completed、结束得最晚的一次，
    * 结束时间是开始时间加耗时）；还没有时为 undefined

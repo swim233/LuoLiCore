@@ -13,7 +13,11 @@ import { truncatedNote, type Page } from './page.js';
 
 export type ReadOptions = {
   requester: Requester;
-  jina: JinaOptions;
+  /**
+   * r.jina.ai 退路；false 是关着（设置项 FETCH_JINA）：要走退路的照「r.jina.ai 也没取到」处理，只是三个
+   * User-Agent 都被拒时的那句话不提 r.jina.ai（就是 HTTP 出错的那句）
+   */
+  jina: JinaOptions | false;
   signal: AbortSignal;
   mode: FetchMode;
 };
@@ -44,13 +48,13 @@ export async function readGeneric(url: URL, options: ReadOptions): Promise<ReadR
   const { status } = response;
   if (response.rejected) {
     await response.discard();
-    // 三个 User-Agent 都被拒：没有本地内容，jina 也失败时报最后一次的状态码
+    // 三个 User-Agent 都被拒：没有本地内容，jina 也失败时报最后一次的状态码；退路关着时就是 HTTP 出错的那句话
     return viaJina(
       response.url,
       status,
       undefined,
       options,
-      `抓取失败：HTTP ${status}（r.jina.ai 也没取到）`,
+      options.jina ? `抓取失败：HTTP ${status}（r.jina.ai 也没取到）` : `抓取失败：HTTP ${status}`,
     );
   }
   if (status < 200 || status > 299) {
@@ -258,7 +262,7 @@ function convert(html: string, url: string, mode: FetchMode): Converted | undefi
   }
 }
 
-/** 交给 r.jina.ai；失败时用本地的结果，没有就以 failure 报错 */
+/** 交给 r.jina.ai（退路关着时不交，当作它也没取到）；失败时用本地的结果，没有就以 failure 报错 */
 async function viaJina(
   url: string,
   status: number,
@@ -266,7 +270,7 @@ async function viaJina(
   { requester, jina: jinaOptions, signal }: ReadOptions,
   failure: string,
 ): Promise<ReadResult> {
-  const jina = await readViaJina(requester, jinaOptions, url, signal);
+  const jina = jinaOptions && (await readViaJina(requester, jinaOptions, url, signal));
   if (jina) {
     return {
       page: {

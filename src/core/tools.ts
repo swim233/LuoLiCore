@@ -39,6 +39,28 @@ export type ToolContext<ENV extends string = string> = {
   logger: Logger;
   /** 工具声明的环境变量，只含这几个，值都不为空 */
   env: Readonly<Record<ENV, string>>;
+  /**
+   * 装配方给这个工具的设置值（如洛璃服务给插件声明的设置项，ADR-0023）；核心不认识它们，原样交给工具。
+   * 这次回复开始时的那一份；装配方没给时没有
+   */
+  settings?: Readonly<Record<string, ToolSettingValue>>;
+  /** 装配方给这个工具的用量计数（如每天最多几次，ADR-0023）；核心不认识计在哪里。没给时没有 */
+  quota?: ToolQuota;
+};
+
+/** 装配方给工具的一个设置值 */
+export type ToolSettingValue = string | number | boolean;
+
+/**
+ * 装配方给工具的用量计数（ADR-0023）：工具在发出要计数的请求之前 take 占一次，占到了返回 true；到了上限返回
+ * false，不计数。核心只把它交给工具，不调用
+ */
+export type ToolQuota = {
+  take(): boolean;
+  /** 已经占了几次（如今天的） */
+  used(): number;
+  /** 此刻的上限 */
+  limit(): number;
 };
 
 /**
@@ -136,10 +158,14 @@ export function defineTool<SCHEMA extends z.ZodType, OUTPUT, ENV extends string 
 /** 呈现函数拿到的结果：带图片的结果只给文字部分 */
 type HistoryOutput<OUTPUT> = OUTPUT extends TextAndImages ? string : OUTPUT;
 
-/** 装上的一个工具：定义，加上它声明的环境变量的值 */
+/**
+ * 装上的一个工具：定义，加上它声明的环境变量的值；装配方另给的设置值、用量计数（可选），执行时原样放进 ctx
+ */
 export type InstalledTool = {
   readonly definition: ToolDefinition;
   readonly env: Readonly<Record<string, string>>;
+  readonly settings?: Readonly<Record<string, ToolSettingValue>>;
+  readonly quota?: ToolQuota;
 };
 
 /** 装配的结果：装上的工具（按清单顺序），以及缺环境变量没装的（缺哪些） */
@@ -299,7 +325,7 @@ export type RecordToolCall = (call: Omit<ToolCall, 'replyId'>) => Promise<void>;
  * 结果长度只算文字，tool.end 另记图片张数
  */
 export async function runTool(
-  { definition, env }: InstalledTool,
+  { definition, env, settings, quota }: InstalledTool,
   input: unknown,
   {
     toolCallId,
@@ -388,6 +414,8 @@ export async function runTool(
     abortSignal: abortSignal ? AbortSignal.any([abortSignal, limit.signal]) : limit.signal,
     logger: withFields(logger, fields),
     env,
+    ...(settings ? { settings } : {}),
+    ...(quota ? { quota } : {}),
   };
   const running = Promise.resolve().then(() => definition.execute(input, ctx));
   // 时限到、被中止之后没人再等它们；工具晚些抛的错不算未处理的 rejection
