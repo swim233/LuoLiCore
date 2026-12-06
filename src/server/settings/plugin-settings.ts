@@ -81,6 +81,7 @@ export function pluginSettingDefinitions(plugins: readonly Plugin[]): PluginSett
             min: setting.min,
             max: setting.max,
             ...(setting.unit ? { displayUnit: setting.unit } : {}),
+            ...(setting.step !== undefined ? { step: setting.step } : {}),
           }
         : { ...base, kind: 'switch', default: setting.default };
     }),
@@ -114,6 +115,7 @@ export function pluginSettingDefinitions(plugins: readonly Plugin[]): PluginSett
           default: minutesOf(service.limits.minIntervalSeconds),
           ...minIntervalRange,
           title: '监听最短间隔',
+          desc: '监听任务的间隔不可短于此值。',
           displayUnit: '分钟',
           owner: { ...owner, role: 'min-interval' },
         },

@@ -259,6 +259,8 @@ export type PluginSettingDefinition = SettingDefinition & {
    * 不是一回事
    */
   readonly displayUnit?: string;
+  /** 插件的整数设置项声明了步长时有：面板里数字框的加减钮一次加减多少（只给人用，不参与校验） */
+  readonly step?: number;
   readonly owner: SettingOwner;
   /** 能由文件给出的凭据：自己没有值时读这个环境变量指的文件（这个环境变量是启动项） */
   readonly fileEnv?: string;

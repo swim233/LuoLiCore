@@ -843,10 +843,12 @@ type SettingItemCommon = {
   title?: string;
   /** 插件的项才有：属于哪个插件、哪个服务，是哪一种 */
   owner?: SettingOwner;
-  /** 插件的设置项有说明时才有：一句说明 */
+  /** 插件的设置项有说明时才有：一句说明（服务的「监听最短间隔」也有） */
   desc?: string;
   /** 显示用的单位：插件的设置项声明了时才有；服务的两项限制是「次」「分钟」 */
   unit?: string;
+  /** 插件的整数设置项声明了步长时才有：数字框的加减钮一次加减多少（不写时是 1；不参与校验） */
+  step?: number;
   /** 多行的凭据（如私钥的 PEM）才有：值可以有换行 */
   multiline?: true;
   /**
@@ -920,6 +922,11 @@ export type SettingsTool = {
    * 插件声明了每天上限的工具（ADR-0023）：名称（如「今日搜索」）、今天的数、此刻的上限。只在 GET 里有
    */
   quota?: { title: string; today: number; max: number };
+  /**
+   * 此刻发给模型的那一份工具说明的原文（只有工具的说明，不带参数的说明）。装着的取这次回复会用的那一份定义
+   * （「测试监听」关着时任务工具是不带监听部分的那一份），没装上的取全部工具清单里的那一份。只在 GET 里有
+   */
+  description?: string;
 };
 
 /**
@@ -961,6 +968,13 @@ export type SettingsService = {
   missing?: string[];
   /** 接口数 */
   endpoints: number;
+  /** 声明的接口：id 和名称，照声明的次序 */
+  endpointList?: Array<{ id: string; title: string }>;
+  /**
+   * 进行中的监听任务里，描述的 service 是这个服务的个数（全部会话的）。只在 GET 里有（取的时候现算）；
+   * 读任务表出错时没有
+   */
+  monitorTasks?: number;
   /** 监听的最短间隔（秒）：设置里的值（<服务名>_MIN_INTERVAL_MINUTES）换成秒 */
   minIntervalSeconds: number;
   /**

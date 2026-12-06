@@ -212,6 +212,9 @@ function settingProblems(setting: PluginSetting): string[] {
       problems.push('的默认值不在 min、max 之间');
     }
     if (unit !== undefined && typeof unit !== 'string') problems.push('的单位须为字符串');
+    if (setting.step !== undefined && (!integer(setting.step) || setting.step < 1)) {
+      problems.push('的 step 须为正整数');
+    }
   } else if (setting.kind === 'switch') {
     if (typeof setting.default !== 'boolean') problems.push('的默认值须为布尔值');
   } else {

@@ -157,6 +157,7 @@ export const fetchPlugin = definePlugin({
       min: 2000,
       max: 100_000,
       unit: '字符',
+      step: 1000,
     },
   ],
   tools: [fetchTool],

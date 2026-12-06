@@ -61,7 +61,9 @@ import type { Settings } from './settings/settings.js';
 import {
   describeServices,
   describeTools,
+  monitorTaskCounts,
   settingsResponse,
+  toolDescriptions,
   telegramNames,
   toolUsage,
 } from './settings/view.js';
@@ -534,6 +536,13 @@ export async function testService({
                     quotaRow: toolExtras!.quotaRow,
                     logger,
                   }),
+                descriptions: () =>
+                  toolDescriptions({
+                    forReply: toolbox!.forReply().tools,
+                    installed: toolbox!.installed(),
+                    catalog: toolbox!.catalog.tools,
+                  }),
+                monitorTasks: () => monitorTaskCounts(storage, logger),
               }
             : {}),
         }),

@@ -1089,6 +1089,7 @@ describe('工具的开关', () => {
       installed: false,
       missing: ['SEARCH_KEY'],
       testable: false,
+      description: expect.any(String) as string,
       callsToday: { total: 0, failed: 0 },
     });
     for (const name of [...serviceToolNames, ...monitorToolNames]) {
@@ -1102,6 +1103,7 @@ describe('工具的开关', () => {
       enabled: false,
       installed: true,
       testable: false,
+      description: expect.any(String) as string,
       callsToday: { total: 0, failed: 0 },
     });
   });
@@ -1115,6 +1117,7 @@ describe('工具的开关', () => {
       enabled: true,
       installed: true,
       testable: false,
+      description: expect.any(String) as string,
       callsToday: { total: 0, failed: 0 },
     });
     const { status, body } = await patch({ LUOLI_TOOL_NOTHING: false });
@@ -1143,5 +1146,129 @@ describe('工具的开关', () => {
 
     await patch({ LUOLI_TOOL_READ_FEED: false, LUOLI_MEMORY: false });
     expect(source().disabledTools).toEqual([...memoryToolNames, 'read_feed']);
+  });
+});
+
+describe('给面板的数据（第 8 步）', () => {
+  /** 第 index 次请求里某个工具发给模型的说明 */
+  const sentDescription = (model: MockLanguageModelV4, index: number, tool: string) => {
+    const found = (model.doStreamCalls[index]?.tools ?? []).find((entry) => entry.name === tool);
+    return found && 'description' in found ? found.description : undefined;
+  };
+
+  it('工具的说明：装着的就是发给模型的那一份；没装上的取全部工具清单里的那一份', async () => {
+    const { get, chat, model, toolbox } = await setup();
+    await chat('一');
+    const rows = (await get()).body.tools;
+    const description = (name: string) => rows.find((row) => row.name === name)!.description;
+    const fromCatalog = (name: string) =>
+      toolbox.catalog.tools.find(({ definition }) => definition.name === name)!.definition
+        .description;
+
+    // 装着的（核心服务的任务工具、记忆）：和这次回复发给模型的逐字相同
+    for (const name of [...taskToolNames, ...memoryToolNames]) {
+      expect(description(name)).toBe(sentDescription(model, 0, name));
+    }
+    // 没装上的：缺凭据的插件工具，一个服务都没安装时的四个工具
+    expect(description('search')).toBe('search');
+    for (const name of [...serviceToolNames, ...monitorToolNames]) {
+      expect(sentDescription(model, 0, name)).toBeUndefined();
+      expect(description(name)).toBe(fromCatalog(name));
+    }
+  });
+
+  it('「测试监听」关着时：任务工具的说明换成不带监听部分的那一份（和发给模型的相同）；测试监听自己的取此刻装上的那一份', async () => {
+    const { get, patch, chat, model, toolbox } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const id = await chat('一');
+    const description = async (name: string) =>
+      (await get()).body.tools.find((row) => row.name === name)!.description;
+    const withMonitors = await description('create_task');
+    expect(withMonitors).toBe(sentDescription(model, 0, 'create_task'));
+
+    await patch({ LUOLI_TOOL_TRY_MONITOR: false });
+    await chat('二', id);
+    const plain = await description('create_task');
+    expect(plain).not.toBe(withMonitors);
+    expect(plain).toBe(sentDescription(model, 1, 'create_task'));
+    expect(sentDescription(model, 1, 'try_monitor')).toBeUndefined();
+    expect(await description('try_monitor')).toBe(
+      toolbox.installed().find(({ definition }) => definition.name === 'try_monitor')!.definition
+        .description,
+    );
+  });
+
+  it('有几个监听任务正在使用：进行中的、描述的 service 是它的才算（全部会话）；别的服务的、已结束的、定时任务不算', async () => {
+    const { get, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const storage = service.storage;
+    const source = { author: { id: 'u-alice', name: 'Alice' }, messageId: 'm1' };
+    const monitor = (name: string) => ({
+      kind: 'monitor' as const,
+      monitor: { service: name, endpoint: 'search', interval_minutes: 10 },
+    });
+    const one = await storage.createConversation({ platform: 'web' });
+    const two = await storage.createConversation({ platform: 'web' });
+    const create = (
+      conversationId: string,
+      schedule: Parameters<typeof storage.createTask>[0]['schedule'],
+    ) => storage.createTask({ conversationId, action: '监听', schedule, source });
+
+    await create(one, monitor('demo'));
+    await create(two, monitor('demo'));
+    await create(one, monitor('other'));
+    await create(one, { kind: 'daily', time: '09:00' });
+    const done = await create(one, monitor('demo'));
+    await storage.updateTask(done.id, { status: 'done', endedAt: new Date().toISOString() });
+    const cancelled = await create(two, monitor('demo'));
+    await storage.updateTask(cancelled.id, {
+      status: 'cancelled',
+      endedAt: new Date().toISOString(),
+    });
+
+    const rows = (await get()).body.services;
+    expect(rows.map(({ name, monitorTasks }) => [name, monitorTasks])).toEqual([
+      ['demo', 2],
+      ['other', 1],
+    ]);
+  });
+
+  it('读任务表出错时：服务不带 monitorTasks，记一行 settings.monitors_failed，接口照常', async () => {
+    const { service, logs } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const original = service.storage.listTasks;
+    service.storage.listTasks = () => Promise.reject(new Error('disk I/O error'));
+    try {
+      const response = await service.request('/api/settings');
+      expect(response.status).toBe(200);
+      const { services } = (await response.json()) as SettingsResponse;
+      expect(services).toHaveLength(2);
+      for (const row of services) expect(row).not.toHaveProperty('monitorTasks');
+      expect(services[0]!.endpointList).toEqual([
+        { id: 'item', title: '条目' },
+        { id: 'search', title: '搜索' },
+      ]);
+      expect(logs('settings.monitors_failed')).toHaveLength(1);
+    } finally {
+      service.storage.listTasks = original;
+    }
+  });
+
+  it('settings 事件里没有说明、今天的调用次数、监听任务的个数（只在 GET 里现算）；接口清单在', async () => {
+    const { patch, events } = await setup();
+    expect((await patch({ DEMO_TOKEN: tokenOne })).status).toBe(200);
+    await waitUntil(() => events.of('settings').length === 1);
+    const event = events.of('settings')[0]!.data as SettingsEvent;
+
+    expect(event.tools!.length).toBeGreaterThan(0);
+    for (const row of event.tools!) {
+      expect(row).not.toHaveProperty('description');
+      expect(row).not.toHaveProperty('callsToday');
+    }
+    expect(event.services!.length).toBe(2);
+    for (const row of event.services!) {
+      expect(row).not.toHaveProperty('monitorTasks');
+      expect(row.endpointList).toEqual([
+        { id: 'item', title: '条目' },
+        { id: 'search', title: '搜索' },
+      ]);
+    }
   });
 });

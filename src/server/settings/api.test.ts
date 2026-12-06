@@ -51,6 +51,7 @@ async function setup() {
           min: 1,
           max: 10,
           unit: '条',
+          step: 2,
         },
         { name: 'ALPHA_FALLBACK', title: '退路', kind: 'switch', default: true },
       ],
@@ -331,8 +332,11 @@ describe('GET /api/settings', () => {
       title: '结果条数',
       desc: '每次返回几条',
       unit: '条',
+      step: 2,
       owner: { plugin: 'alpha', role: 'setting' },
     });
+    // 没声明步长的不带
+    expect(itemOf(body, 'DEMO_MAX_REQUESTS_PER_DAY')).not.toHaveProperty('step');
     expect(itemOf(body, 'ALPHA_FALLBACK')).toEqual({
       name: 'ALPHA_FALLBACK',
       group: 'tools',
@@ -397,6 +401,7 @@ describe('GET /api/settings', () => {
       min: 1,
       max: 10_080,
       title: '监听最短间隔',
+      desc: '监听任务的间隔不可短于此值。',
       unit: '分钟',
       owner: { plugin: 'alpha', service: 'demo', role: 'min-interval' },
     });
@@ -463,6 +468,7 @@ describe('GET /api/settings', () => {
         enabled: true,
         installed: true,
         testable: false,
+        description: 'dice',
         callsToday: { total: 0, failed: 0 },
       },
       {
@@ -473,6 +479,7 @@ describe('GET /api/settings', () => {
         installed: false,
         missing: ['SEARCH_KEY'],
         testable: false,
+        description: 'search',
         callsToday: { total: 0, failed: 0 },
       },
       ...coreToolTitles.map(([name, title]) => ({
@@ -481,6 +488,7 @@ describe('GET /api/settings', () => {
         enabled: true,
         installed: true,
         testable: false,
+        description: expect.any(String) as string,
         callsToday: { total: 0, failed: 0 },
       })),
     ]);
@@ -536,10 +544,15 @@ describe('GET /api/settings', () => {
         testable: false,
         installed: true,
         endpoints: 2,
+        endpointList: [
+          { id: 'item', title: '条目' },
+          { id: 'search', title: '搜索' },
+        ],
         minIntervalSeconds: 300,
         env: [{ name: 'DEMO_TOKEN', set: true }],
         maxRequestsPerDay: 50,
         requestsToday: 0,
+        monitorTasks: 0,
       },
       {
         name: 'other',
@@ -551,6 +564,10 @@ describe('GET /api/settings', () => {
         installed: false,
         missing: ['OTHER_ID'],
         endpoints: 2,
+        endpointList: [
+          { id: 'item', title: '条目' },
+          { id: 'search', title: '搜索' },
+        ],
         minIntervalSeconds: 60,
         env: [
           { name: 'OTHER_KEY', set: true },
@@ -559,6 +576,7 @@ describe('GET /api/settings', () => {
         ],
         maxRequestsPerDay: 100,
         requestsToday: 0,
+        monitorTasks: 0,
       },
     ]);
 

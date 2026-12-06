@@ -124,6 +124,8 @@ export type PluginSetting =
       readonly max: number;
       /** 显示用的单位，如「次」 */
       readonly unit?: string;
+      /** 面板里数字框的加减钮一次加减多少（正整数）；不写时是 1 */
+      readonly step?: number;
     }
   | {
       readonly name: string;

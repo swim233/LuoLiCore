@@ -47,7 +47,9 @@ import {
 import {
   describeServices,
   describeTools,
+  monitorTaskCounts,
   settingsResponse,
+  toolDescriptions,
   telegramNames,
   toolUsage,
 } from './settings/view.js';
@@ -453,6 +455,14 @@ if (config.web && events && views) {
               quotaRow: toolExtras.quotaRow,
               logger,
             }),
+          // 工具此刻发给模型的说明，服务有几个进行中的监听任务在用（只经核心存储的读取接口）
+          descriptions: () =>
+            toolDescriptions({
+              forReply: toolbox.forReply().tools,
+              installed: toolbox.installed(),
+              catalog: toolCatalog.tools,
+            }),
+          monitorTasks: () => monitorTaskCounts(storage, logger),
         }),
       names,
       current: settings,

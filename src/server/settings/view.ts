@@ -3,6 +3,7 @@ import type { Plugin, ServiceDefinition } from '../../plugin-api.js';
 import type { ToolCatalog } from '../toolbox.js';
 import type { CredentialSource } from '../credentials.js';
 import type { ServiceLimits } from '../services/install.js';
+import { monitorOf } from '../monitors/engine.js';
 import type { ServiceInfo } from '../services/layer.js';
 import type {
   SettingItem,
@@ -97,6 +98,7 @@ export function describeServices({
         installed: installedNames.has(definition.name),
         ...(lacking.length > 0 ? { missing: lacking } : {}),
         endpoints: definition.endpoints.length,
+        endpointList: definition.endpoints.map(({ id, title }) => ({ id, title })),
         minIntervalSeconds,
         env: definition.env.map((name) => ({ name, set: credentials.has(name) })),
         maxRequestsPerDay,
@@ -128,6 +130,52 @@ export async function telegramNames(
     logger.warn(
       { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) },
       'settings.names_failed',
+    );
+    return undefined;
+  }
+}
+
+/**
+ * 工具此刻发给模型的说明（只有工具的说明，不带参数的说明；只在 GET 里给，见 SettingsTool 的 description）：
+ * 这次回复会用的那一份定义（forReply，「测试监听」关着时任务工具是不带监听部分的那一份）里有的取它；装着但不在
+ * 那一份里的（开关关着的「测试监听」）取此刻装上的那一份；没装上的取全部工具清单里的那一份
+ */
+export function toolDescriptions({
+  forReply,
+  installed,
+  catalog,
+}: {
+  forReply: readonly InstalledTool[];
+  installed: readonly InstalledTool[];
+  catalog: readonly InstalledTool[];
+}): ReadonlyMap<string, string> {
+  const descriptions = new Map<string, string>();
+  for (const list of [catalog, installed, forReply]) {
+    for (const { definition } of list) descriptions.set(definition.name, definition.description);
+  }
+  return descriptions;
+}
+
+/**
+ * 每个服务有几个进行中的监听任务在用（全部会话；描述的 service 是它；只在 GET 里给，见 SettingsService 的
+ * monitorTasks）。只经核心存储的读取接口；读不出任务表时记一行 settings.monitors_failed，返回 undefined
+ * （接口照常，各服务不带这一项）
+ */
+export async function monitorTaskCounts(
+  storage: Pick<Storage, 'listTasks'>,
+  logger: Logger,
+): Promise<ReadonlyMap<string, number> | undefined> {
+  try {
+    const counts = new Map<string, number>();
+    for (const task of await storage.listTasks({ status: 'active' })) {
+      const service = monitorOf(task)?.service;
+      if (typeof service === 'string') counts.set(service, (counts.get(service) ?? 0) + 1);
+    }
+    return counts;
+  } catch (error) {
+    logger.warn(
+      { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) },
+      'settings.monitors_failed',
     );
     return undefined;
   }
@@ -186,7 +234,8 @@ export async function toolUsage({
 
 /**
  * 拼出 GET /api/settings 的返回：设置、工具和服务的情况取此刻的（ADR-0023：运行中会变），白名单的名称现读，
- * 工具今天的用量（给了 usage 时）现算
+ * 工具今天的用量（给了 usage 时）、工具发给模型的说明（给了 descriptions 时）、服务有几个监听任务在用（给了
+ * monitorTasks 时）现算。这三样只在这里有，settings 事件和 PATCH 的返回里没有
  */
 export async function settingsResponse({
   settings,
@@ -196,6 +245,8 @@ export async function settingsResponse({
   services,
   names,
   usage,
+  descriptions,
+  monitorTasks,
 }: {
   settings: Settings;
   startup: readonly StartupItem[];
@@ -209,15 +260,30 @@ export async function settingsResponse({
   names: () => Promise<TelegramNames | undefined>;
   /** 工具今天的用量（见 toolUsage） */
   usage?: () => Promise<ReadonlyMap<string, ToolUsage>>;
+  /** 工具此刻发给模型的说明（见 toolDescriptions） */
+  descriptions?: () => ReadonlyMap<string, string>;
+  /** 每个服务有几个进行中的监听任务在用（见 monitorTaskCounts；undefined 是读不出） */
+  monitorTasks?: () => Promise<ReadonlyMap<string, number> | undefined>;
 }): Promise<SettingsResponse> {
   const known = await names();
   const used = await usage?.();
+  const counts = await monitorTasks?.();
+  const described = descriptions?.();
   return {
     items: settingItems(settings, known),
     startup: [...startup],
-    tools: tools().map((row) => ({ ...row, ...used?.get(row.name) })),
+    tools: tools().map((row) => {
+      const description = described?.get(row.name);
+      return {
+        ...row,
+        ...(description !== undefined ? { description } : {}),
+        ...used?.get(row.name),
+      };
+    }),
     toolGroups: toolGroups.map((group) => ({ ...group, tools: [...group.tools] })),
-    services: services(),
+    services: services().map((row) =>
+      counts ? { ...row, monitorTasks: counts.get(row.name) ?? 0 } : row,
+    ),
   };
 }
 
@@ -248,6 +314,7 @@ export function settingItems(
         owner: { ...definition.owner },
         ...(definition.desc ? { desc: definition.desc } : {}),
         ...(definition.displayUnit ? { unit: definition.displayUnit } : {}),
+        ...(definition.step !== undefined ? { step: definition.step } : {}),
         ...(isMultiline(definition) ? { multiline: true as const } : {}),
         ...(state.file ? { file: { ...state.file } } : {}),
       },

@@ -126,6 +126,7 @@ describe('在线搜索（真的 exa 插件）', () => {
       min: 2000,
       max: 100_000,
       unit: '字符',
+      step: 1000,
     });
     expect(item('LUOLI_TOOL_WEB_SEARCH')).toMatchObject({ value: true, title: '在线搜索' });
     expect(body.toolGroups.slice(0, 2).map(({ id }) => id)).toEqual(['fetch', 'exa']);
@@ -137,6 +138,7 @@ describe('在线搜索（真的 exa 插件）', () => {
       installed: false,
       missing: ['EXA_API_KEY'],
       testable: true,
+      description: plugins.find(({ name }) => name === 'exa')!.tools[0]!.description,
       callsToday: { total: 0, failed: 0 },
       quota: { title: '今日搜索', today: 0, max: 50 },
     });
