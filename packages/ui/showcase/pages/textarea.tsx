@@ -118,6 +118,7 @@ export const textareaPage = definePage({
         { name: 'minRows', type: 'number', def: '3' },
         { name: 'maxRows', type: 'number', def: '8' },
         { name: 'autosize', type: 'boolean', def: 'true' },
+        { name: 'fill', type: 'boolean' },
         { name: 'count', type: 'boolean' },
         { name: 'maxLength', type: 'number' },
         { name: 'size', type: `'sm' | 'md' | 'lg'`, def: `'lg'` },

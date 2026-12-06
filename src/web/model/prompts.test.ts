@@ -69,7 +69,6 @@ beforeEach(() => {
     loadError: '',
     items: fixtures(),
     drafts: {},
-    open: null,
     focused: null,
     saving: {},
     errors: {},
@@ -77,8 +76,8 @@ beforeEach(() => {
 });
 
 describe('读', () => {
-  it('第一次取不到：读取失败；取到了：ready，打开着的那一份不在了就回列表', async () => {
-    prompts.set({ load: 'loading', items: [], open: 'gone' });
+  it('第一次取不到：读取失败；取到了：ready', async () => {
+    prompts.set({ load: 'loading', items: [] });
     const first = loadPrompts();
     await tick();
     fetched[0].fail(new ApiError('请求失败（HTTP 500）', 500));
@@ -88,7 +87,7 @@ describe('读', () => {
     await tick();
     fetched[1].ok(fixtures());
     await again;
-    expect(prompts.get()).toMatchObject({ load: 'ready', open: null });
+    expect(prompts.get()).toMatchObject({ load: 'ready' });
     expect(prompts.get().items).toHaveLength(3);
   });
 

@@ -2565,7 +2565,7 @@ body::before {
     opacity var(--ll-dur-hover);
 }
 /* 有鼠标时「取消」悬停才出现（键盘走到它也出现）；触屏和窄屏一直显示 */
-@media (hover: hover) and (pointer: fine) and (min-width: 720px) {
+@media (hover: hover) and (pointer: fine) and (not (max-width: 719px)) {
   .task-row:not(:hover, :focus-within) .task-cancel {
     opacity: 0;
     pointer-events: none;

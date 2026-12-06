@@ -10,6 +10,8 @@ import type { FormSize } from './config';
    - 随内容长高：minRows（默认 3）到 maxRows（默认 8）之间，内容再多就停在上限、里面滚（滚动条用库的细滚动条）；autosize 关掉就是固定高度（minRows 行）、里面滚；
      量高度、夹上下限的算法在 autosize.ts（纯函数）；宽度变了（窗口拉宽、拉窄）折行变了会重新量；
    - count：右下角显示字数（给了 maxLength 就写「12 / 200」，没给只写数字）；超出 maxLength 的输入被浏览器挡住，所以字数不会超；
+   - fill：高度由外面定（放在一块有定高的地方，撑满它）：外壳和 <textarea> 占满父元素给的高度（父元素要是 flex 容器、给外壳 flex: 1 1 auto 或定高），
+     不量内容、不写行内的高度，内容多了在里面滚；minRows、maxRows、autosize 这时不起作用；
    - 不能手动拖大小（resize 关掉：高度由内容定）。
    其余属性（value、defaultValue、onChange、placeholder、disabled、readOnly、name、required、maxLength……）原样给 <textarea>。 */
 export type TextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'size' | 'rows'> & {
@@ -19,6 +21,8 @@ export type TextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 's
   maxRows?: number;
   autosize?: boolean;
   count?: boolean;
+  /** 高度由外面定：撑满父元素给的高度，不随内容长高（minRows、maxRows、autosize 不起作用） */
+  fill?: boolean;
   invalid?: boolean;
   ref?: Ref<HTMLTextAreaElement>;
 };
@@ -30,6 +34,7 @@ export function Textarea({
   maxRows = 8,
   autosize: auto = true,
   count,
+  fill,
   invalid,
   ref,
   value,
@@ -54,6 +59,12 @@ export function Textarea({
   const fit = useCallback(() => {
     const t = el.current;
     if (!t) return;
+    if (fill) {
+      // 高度由外面定：不写行内的高度和滚动方式（从 autosize 换成 fill 时把原来写的清掉）
+      t.style.height = '';
+      t.style.overflowY = '';
+      return;
+    }
     const cs = getComputedStyle(t);
     const fontSize = parseFloat(cs.fontSize) || 12;
     const lineHeight = parseFloat(cs.lineHeight) || fontSize * 1.5;
@@ -68,7 +79,7 @@ export function Textarea({
     });
     t.style.height = `${height}px`;
     t.style.overflowY = overflow ? 'auto' : 'hidden';
-  }, [auto, minRows, maxRows]);
+  }, [auto, minRows, maxRows, fill]);
   useLayoutEffect(fit, [fit, text, cfg.size, count]);
   /* 宽度变了折行跟着变：只在宽度真的变了时重新量（自己改高度不会触发，免得循环） */
   useLayoutEffect(() => {
@@ -91,6 +102,7 @@ export function Textarea({
       data-size={cfg.size}
       data-invalid={invalid ? '' : undefined}
       data-count={count ? '' : undefined}
+      data-fill={fill ? '' : undefined}
     >
       <Field.Control
         ref={setRefs}

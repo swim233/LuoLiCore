@@ -8,7 +8,8 @@ import { boundApi } from './sync';
 
 /* 提示词的数据层（ADR-0016）：核心服务里十五个提示词（人设在最前）的内容，和面板上每一份的编辑（草稿）与保存状态。
    - 读：连上核心服务（含重连）后取一次（GET /api/prompts，数据源调 loadPrompts）；SSE 的 prompts 事件按 id 换掉那一个；
-   - 草稿：编辑器里改了的全文，留在页面的状态里（这个 store）：回列表、切到别的分组、关掉全屏再打开都还在，刷新就没了，不进浏览器的存储；
+   - 草稿：编辑器里改了的全文，留在页面的状态里（这个 store）：关掉右栏、换到别的提示词、切到别的分组、关掉全屏再打开都还在，刷新就没了，不进浏览器的存储；
+     右栏里打开的是哪一份在 settings-nav.ts；
      整理（去掉首尾空白）以后和现在生效的内容一样就不算草稿；
    - 保存（PUT /api/prompts/:id）：先照核心服务的规矩自己查（见 prompts-rules.ts），查不过不送；成功后草稿清掉；
      核心服务没收（400）时原因写在编辑框下面，没响应时写在保存条上；两种草稿都留着；
@@ -33,8 +34,6 @@ export interface PromptsState {
   items: PromptItem[];
   /** 编辑器里改过的全文，按 id */
   drafts: Record<string, string>;
-  /** 编辑器打开着的那一份（回列表是 null） */
-  open: string | null;
   /** 正在输入的那一份：它的草稿不被「和现在生效的一样」去掉 */
   focused: string | null;
   /** 正在保存的 */
@@ -48,7 +47,6 @@ export const prompts = createStore<PromptsState>({
   loadError: '',
   items: [],
   drafts: {},
-  open: null,
   focused: null,
   saving: {},
   errors: {},
@@ -91,12 +89,11 @@ export async function loadPrompts(): Promise<void> {
   try {
     const res = await boundApi().prompts();
     if (gen !== loadGen) return;
-    prompts.set((s) => ({
+    prompts.set({
       load: 'ready',
       loadError: '',
       items: res.prompts.map((p) => recent.get(p.id) ?? p),
-      open: res.prompts.some((p) => p.id === s.open) ? s.open : null,
-    }));
+    });
     prune();
   } catch (e) {
     if (gen !== loadGen || had) return;
@@ -135,10 +132,6 @@ export function setPromptDraft(id: string, text: string) {
 /** 丢掉一份的草稿（「放弃」） */
 export function dropPromptDraft(id: string) {
   prompts.set((s) => ({ drafts: without(s.drafts, id), errors: without(s.errors, id) }));
-}
-
-export function openPrompt(id: string | null) {
-  prompts.set({ open: id });
 }
 
 export function focusPrompt(id: string | null) {

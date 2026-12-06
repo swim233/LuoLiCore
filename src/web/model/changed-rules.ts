@@ -38,22 +38,19 @@ export function showValue(v: SettingValue | undefined, unit?: string): string {
   return v === '' ? '空' : v;
 }
 
+/** 「恢复为」怎么写：值带来源（「120 秒（默认）」「nori（.env）」），没有值是「未设置」；密钥不显示值（「.env 中的值」「未设置」）。运行信息的表和右栏的「关于此项」共用 */
+export function restoreTo(item: SettingItem, unit?: string): string {
+  if (item.kind === 'secret') return item.fallback?.set ? '.env 中的值' : '未设置';
+  const fb = item.fallback;
+  return !fb || fb.value === undefined
+    ? '未设置'
+    : `${showValue(fb.value, unit)}（${fb.source === 'env' ? '.env' : '默认'}）`;
+}
+
 /** 「当前的值」「恢复为」两栏 */
 function texts(item: SettingItem, unit?: string): { now: string; to: string } {
-  if (item.kind === 'secret') {
-    return {
-      now: item.set ? '已替换' : '已清除',
-      to: item.fallback?.set ? '.env 中的值' : '未设置',
-    };
-  }
-  const fb = item.fallback;
-  return {
-    now: showValue(item.value, unit),
-    to:
-      !fb || fb.value === undefined
-        ? '未设置'
-        : `${showValue(fb.value, unit)}（${fb.source === 'env' ? '.env' : '默认'}）`,
-  };
+  if (item.kind === 'secret') return { now: item.set ? '已替换' : '已清除', to: restoreTo(item) };
+  return { now: showValue(item.value, unit), to: restoreTo(item, unit) };
 }
 
 export const promptKey = (id: string) => `prompt:${id}`;

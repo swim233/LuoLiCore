@@ -218,13 +218,13 @@
     display: block;
   }
 }
-@container today (max-width: 519px) and (min-height: 454px) {
+@container today (width < 520px) and (height >= 454px) {
   .w-card[data-form='large'] .td-list {
     display: block;
   }
 }
 /* 窄的、下面放不下列表时：主视觉占满整张卡片，多出来的高度给曲线 */
-@container today (max-width: 519px) and (max-height: 453px) {
+@container today (width < 520px) and (height < 454px) {
   .w-card[data-form='large'] .td-main {
     flex: 1 1 auto;
   }

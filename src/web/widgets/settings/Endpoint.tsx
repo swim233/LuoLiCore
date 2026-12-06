@@ -19,6 +19,7 @@ import type { EndpointName } from '../../model/endpoint-rules';
 import { useSettings } from '../../model/settings';
 import { problemText } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
+import { usePick } from './pick';
 import { ErrLine, RowShell } from './rows';
 import type { FieldDef, SectionDef } from './schema';
 
@@ -42,6 +43,7 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
   const dirty = isEndpointDraft(name, e.drafts, s.items);
   const problem = e.errors[name];
   const id = 'st-' + name;
+  const pick = usePick({ t: 'about', name }, f.label);
   // 输入框带着焦点被拿掉（切分组、关全屏）时不会有失焦事件：补上，不然「正在输入」的标记留着
   useEffect(
     () => () => {
@@ -55,6 +57,7 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
       dataKey={name}
       label={f.label}
       desc={f.desc}
+      pick={pick}
       state={
         dirty ? (
           <span className="st-state" data-tone="accent">
@@ -66,6 +69,7 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
     >
       <Input
         id={id}
+        aria-label={f.label}
         className="st-text"
         inputClassName={f.mono ? 'st-mono' : undefined}
         value={text}
@@ -91,6 +95,7 @@ function KeyRow({ f }: { f: FieldDef }) {
   const id = 'st-' + API_KEY;
   // 核心服务不收这一项（400）的原因：画在这一行下面，和地址、模型两行一样（替换、清除两种草稿都可能被拒）
   const problem = e.errors[API_KEY];
+  const pick = usePick({ t: 'about', name: API_KEY }, f.label);
   let body;
   if (draft === null) {
     body = (
@@ -177,6 +182,7 @@ function KeyRow({ f }: { f: FieldDef }) {
       dataKey={API_KEY}
       label={f.label}
       desc={f.desc}
+      pick={pick}
       error={problem ? problemText(problem, f.label) : undefined}
     >
       {body}
@@ -213,9 +219,9 @@ function ProbeNote({ drafted }: { drafted: boolean }) {
   }
 }
 
-/** 把焦点放到某一项的输入框（自己先查不过时，带用户去改） */
+/** 把焦点放到某一项的输入框（自己先查不过时，带用户去改）；名称那个选中的按钮不算 */
 const focusField = (name: EndpointName) =>
-  document.querySelector<HTMLElement>(`[data-key="${name}"] :is(input, button)`)?.focus();
+  document.querySelector<HTMLElement>(`[data-key="${name}"] .st-row-r :is(input, button)`)?.focus();
 
 /** 应用：成功后底部的提示（密钥替换、清除另有一句） */
 export async function applyDrafts() {

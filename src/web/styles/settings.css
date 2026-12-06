@@ -14,9 +14,6 @@
   --ll-pane-sc-pb: 28px;
   gap: 26px;
 }
-.st-main:has(.st-editor) {
-  --st-w: 900px;
-}
 .st-main > * {
   box-sizing: border-box;
   width: 100%;
@@ -36,9 +33,6 @@
 .st-path {
   font: 11px/1.5 var(--ll-font-mono);
   color: var(--ll-fg-dim);
-}
-.st-head .st-path {
-  margin-left: 8px;
 }
 .st-sec {
   display: flex;
@@ -189,6 +183,9 @@
 }
 .st-state[data-tone='accent'] {
   color: var(--ll-accent);
+}
+.st-state[data-tone='danger'] {
+  color: var(--ll-danger);
 }
 .st-row[data-wide] .st-label-line > .st-state {
   margin-left: auto;
@@ -470,7 +467,7 @@
   text-align: left;
 }
 
-/* ---------- 提示词：列表，点开是编辑器 ---------- */
+/* ---------- 提示词：列表（点一行，编辑器在右栏） ---------- */
 .st-list {
   position: relative;
   padding-top: 4px;
@@ -497,12 +494,6 @@
   gap: 10px;
   color: var(--ll-fg-dim);
 }
-.st-back {
-  margin-bottom: -18px;
-}
-.st-back .ll-btn {
-  margin-left: -8px;
-}
 .st-vars {
   display: flex;
   align-items: center;
@@ -511,9 +502,6 @@
   min-height: 24px;
   font-size: 12px;
   color: var(--ll-fg-3);
-}
-.st-vars-cap {
-  color: var(--ll-fg-2);
 }
 .st-vars-none {
   color: var(--ll-fg-dim);
@@ -527,7 +515,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: -14px;
 }
 .st-editor .st-err {
   justify-content: flex-start;
@@ -539,11 +526,11 @@
   line-height: 1.75;
 }
 
-/* ---------- 提示词编辑器底下浮着的保存条（Pane 底部浮着的那一层） ---------- */
+/* ---------- 提示词编辑器底下浮着的操作条（右栏窗格底部浮着的那一层） ---------- */
 .st-bar-wrap {
   display: grid;
   grid-template-rows: 0fr;
-  padding-inline: 28px;
+  padding-inline: 10px;
   transition: grid-template-rows 0.34s var(--ll-ease-out);
 }
 .st-bar-wrap[data-on] {
@@ -553,17 +540,16 @@
   min-height: 0;
   overflow: hidden;
   /* 给阴影留出地方，收起时一起裁掉 */
-  margin-inline: -20px;
-  padding: 10px 20px 0;
+  margin-inline: -10px;
+  padding: 10px 10px 0;
 }
 .st-bar {
   box-sizing: border-box;
-  max-width: 900px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
   padding: 8px 8px 8px 14px;
   border-radius: var(--ll-radius-xl);
   opacity: 0;
@@ -645,8 +631,12 @@
     justify-content: flex-start;
     text-align: left;
   }
-  .st-bar-wrap {
-    padding-inline: 16px;
+  /* 右栏换掉中栏时占满分组条下面的地方（桌面上让开窗口标题栏的那一截这里用不着） */
+  .set-body .st-dwrap {
+    padding: 10px 10px 12px;
+  }
+  .set-body[data-open] .st-dwrap {
+    padding-left: 10px;
   }
   .st-info-row {
     grid-template-columns: minmax(0, 1fr);
@@ -686,4 +676,389 @@
     grid-row: 1 / span 2;
     grid-column: 2;
   }
+}
+
+/* ---------- 三栏：分组 | 中栏 | 右栏（ADR-0023） ----------
+   中栏的内容一直是 760 宽（两边各留 28 的内边距），开不开右栏都不变（用户定的：不许挤压）：开着右栏时中栏这一列固定 816
+   （内容 760 加左边的 28 和右边的 28），右栏从 816 起、占满右边剩下的宽度，最宽 960；中栏的滚动条在这一列的右边缘，
+   所以它到右栏左边缘是 28。放不下右栏最窄的 360 加右边的 14 外边距（816 + 360 + 14 = 1190）时，详情换掉中栏。
+   按 .set-body 这个容器的宽度判断，不看视口（顶栏的缩放不影响，窗口里、全屏里都对）。 */
+.set-body {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  container: setb / inline-size;
+}
+.set-grid {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.set-body[data-open] .set-grid {
+  grid-template-columns: 816px minmax(0, 1fr);
+}
+/* 右栏贴着中栏：中栏靠右的两个角不再贴着窗口 */
+.set-body[data-open] .ll-pane.is-main {
+  --ll-pane-rtr: 0px;
+  --ll-pane-rbr: 0px;
+}
+/* 开着右栏时中栏这一列是 816，滚动条（内容多时才有，最宽约 16）要占掉一块：这一列里右边的内边距从 28 收到 12，
+   内容的宽度才一直是 760。放不下、详情换掉中栏的时候这一条不管事（内容最宽 760、靠左） */
+@container setb (width >= 1218px) {
+  .set-body[data-open] .set-main {
+    padding-right: 12px;
+  }
+}
+.st-dwrap {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  box-sizing: border-box;
+  /* 上面让开窗口的标题栏；窗口的圆角 26 减去外边距 14，里面这块是 12；左边 28 是中栏的滚动条到右栏的距离 */
+  padding: var(--head-h) 14px 14px 28px;
+}
+.st-dswap {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  /* 紧挨着中栏，占满右边剩下的宽度，最宽 960；宽了以后空出来的在它右边 */
+  max-width: 960px;
+  display: flex;
+}
+/* 右栏：一块半透明的面（ll-inset，库的类）。面板的全局焦点环会给库的输入框画两圈：这里留一条（中栏里 .st-main 开头已有） */
+.st-detail {
+  --ll-pane-head: 0px;
+  --ll-pane-r: var(--ll-radius-lg);
+  --ll-pane-sc-pt: 4px;
+  --ll-pane-sc-pb: 18px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--ll-radius-lg);
+}
+.st-detail .ll-input-el:focus-visible,
+.st-detail textarea:focus-visible {
+  outline: none;
+}
+.st-dpane {
+  flex: 1 1 auto;
+}
+.st-dh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 7px 8px 7px 16px;
+}
+.st-dh-sp {
+  flex: 1 1 0;
+}
+.st-dtitle {
+  margin: 0;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-dback {
+  display: none;
+  margin-left: -8px;
+}
+.st-dbody {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-inline: 16px;
+}
+/* 短内容（关于此项、白名单、唤醒词、出错提示）：右栏再宽，内容列也最宽 760、靠左（760 加两边的内边距 16） */
+.st-dbody[data-narrow] {
+  max-width: 792px;
+}
+.st-dsec {
+  display: flex;
+  flex-direction: column;
+}
+.st-about-desc {
+  font-size: 12.5px;
+  color: var(--ll-fg-2);
+}
+
+/* 出现、消失：淡入、略微移入；换选中项时里面快速换掉。关动画时直接出现 */
+@keyframes st-din {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+@keyframes st-dsw {
+  from {
+    opacity: 0;
+  }
+}
+.motion .st-dwrap {
+  animation: st-din 0.2s var(--ll-ease-out);
+}
+.motion .st-dswap {
+  animation: st-dsw 0.14s ease-out;
+}
+
+/* 放不下：详情把中栏整个换掉（中栏留在原处、只是藏起来，返回后停在原来的位置），头上是「‹ 返回」 */
+@container setb (width < 1218px) {
+  .set-body[data-open] .set-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .set-body[data-open] .set-main-pane {
+    grid-area: 1 / 1;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .set-body[data-open] .st-dwrap {
+    grid-area: 1 / 1;
+    padding-left: 14px;
+  }
+  .set-body[data-open] .st-dswap {
+    max-width: none;
+  }
+  /* 没有关闭钮时，标题行最右的东西和内容的右边缘对齐，不贴着滚动条 */
+  .st-dh {
+    padding-right: 26px;
+  }
+  .st-dback {
+    display: inline-flex;
+  }
+  .st-dclose {
+    display: none;
+  }
+}
+
+/* ---------- 选中的那一行：左边一道蓝光条（同全屏会话里选中的行） ---------- */
+.st-row[aria-current='true'] {
+  margin-inline: -8px;
+  padding-inline: 12px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ll-accent) 20%, transparent),
+    transparent 75%
+  );
+  box-shadow:
+    inset 3px 0 0 var(--ll-accent),
+    inset 0 1px 0 var(--ll-line);
+  border-radius: var(--ll-radius-xs) var(--ll-radius-lg) var(--ll-radius-lg) var(--ll-radius-xs);
+}
+.st-card > .st-row[aria-current='true']:first-child {
+  box-shadow: inset 3px 0 0 var(--ll-accent);
+}
+/* 名称点了选中 */
+.st-pick,
+.st-hit {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.st-pick {
+  text-decoration: underline dotted transparent;
+  text-underline-offset: 4px;
+  transition: text-decoration-color var(--ll-dur-hover);
+}
+@media (hover: hover) {
+  .st-pick:hover {
+    text-decoration-color: var(--ll-fg-dim);
+  }
+}
+.st-row[aria-current='true'] .st-label {
+  color: var(--ll-white);
+}
+/* 动画关掉时选中的样子直接到位（面板统一的 0.12 秒过渡留给悬停，选中的行不要：它挪的是外边距和内边距） */
+.still .st-row {
+  transition: none;
+}
+
+/* 整行能点（Telegram 的四项）：名称那个按钮的 ::after 盖满整行 */
+.st-pickrow {
+  position: relative;
+}
+.st-hit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 500;
+}
+.st-hit::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ll-radius-lg);
+}
+.st-hit:focus-visible {
+  outline: none;
+}
+.st-hit:focus-visible::after {
+  outline: 2px solid var(--ll-accent);
+  outline-offset: -2px;
+}
+.st-pickrow .st-label {
+  font-weight: 400;
+}
+.st-pickrow .st-row-r {
+  justify-content: center;
+}
+.st-sumctl {
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 8px;
+  color: var(--ll-fg-dim);
+  pointer-events: none;
+}
+.st-sum {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ll-fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .st-pickrow:hover {
+    background: var(--ll-ctl-bg);
+  }
+  .st-pickrow:hover[aria-current='true'] {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--ll-accent) 20%, transparent),
+      transparent 75%
+    );
+  }
+}
+/* 列表里选中的那一行：.st-list 把行间的细线去掉了（box-shadow: none，不在层里），连库给选中行画的蓝光条也盖掉了：补回来 */
+.st-list > .ll-row[aria-current='true'] {
+  box-shadow: inset 3px 0 0 var(--ll-accent);
+}
+
+/* ---------- 右栏里的东西 ---------- */
+/* 设置的行放进窄一点的右栏：名称在左、控件在右，数字框窄一些；长的（列表、输入框）名称在上、控件占满一行 */
+.st-detail .st-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 14px;
+  padding-inline: 2px;
+}
+.st-detail .st-row[data-wide] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.st-detail .st-ctl {
+  width: auto;
+}
+.st-detail .st-row[data-wide] .st-ctl {
+  display: block;
+}
+.st-detail .st-num {
+  width: 136px;
+}
+.st-detail .st-row-r {
+  min-width: 0;
+}
+.st-detail .st-sec-h {
+  padding-inline: 2px;
+}
+.st-dctl {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.st-dctl .st-desc {
+  font-size: 12.5px;
+  color: var(--ll-fg-2);
+}
+.st-dstate {
+  min-height: 20px;
+}
+.st-dctl .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* 提示词编辑器放进右栏：编辑框撑满右栏剩下的高度（到底下的操作条为止），字多了在编辑框里滚 */
+.st-dbody[data-fill] {
+  min-height: 100%;
+}
+.st-dbody[data-fill] > .st-editor {
+  flex: 1 1 auto;
+  min-height: 240px;
+}
+.st-dbody[data-fill] > .st-editor > .ll-input {
+  flex: 1 1 auto;
+}
+.st-pmeta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.st-pmeta .st-desc {
+  font-size: 12.5px;
+  color: var(--ll-fg-2);
+}
+.st-detail .st-vars {
+  padding-top: 8px;
+}
+
+/* 关于此项：一张表（名目在左、内容在右），下面可以有「恢复为」 */
+.st-kv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.st-kv-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 2px;
+  font-size: 13px;
+}
+.st-kv-row + .st-kv-row {
+  box-shadow: inset 0 1px 0 var(--ll-line);
+}
+.st-kv dt {
+  font-size: 12px;
+  color: var(--ll-fg-3);
+}
+.st-kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.st-restore {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+/* 「恢复为 …」：钮不比右栏的内容列宽，字太长时截成一行（悬停看全）；没恢复成的红字靠左，和钮对齐 */
+.st-restore-btn {
+  max-width: 100%;
+  min-width: 0;
+}
+.st-restore-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-restore .st-err {
+  justify-content: flex-start;
+  text-align: left;
 }

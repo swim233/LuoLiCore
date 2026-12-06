@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, IconButton, Spinner, Switch, Tag } from '@luoli/ui/controls';
-import { Input, ListEdit, NumberInput } from '@luoli/ui/forms';
+import { Button, Chevron, IconButton, Spinner, Switch, Tag } from '@luoli/ui/controls';
+import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
 import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
+import { rowMark } from '../../model/about-rules';
 import { useLinkPhase } from '../../model/link';
 import { commit, retry, revert, undo, useSettings, valueOf } from '../../model/settings';
 import {
@@ -16,6 +17,8 @@ import {
 } from '../../model/settings-rules';
 import type { ValueItem } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
+import { usePick } from './pick';
+import type { PickProps } from './pick';
 import type { FieldDef } from './schema';
 
 /* 设置的行：名称和说明在左，控件在右；这一行的状态（保存中、已保存）在控件旁边，出错的一句在控件下面。
@@ -39,7 +42,7 @@ export function ErrLine({ children }: { children: ReactNode }) {
   );
 }
 
-/** 一行设置：名称和说明在左，控件在右；wide 的（列表）控件在名称下面占满一行 */
+/** 一行设置：名称和说明在左，控件在右；wide 的（列表）控件在名称下面占满一行。pick：名称是个按钮，点了选中这一行 */
 export function RowShell({
   id,
   label,
@@ -49,6 +52,7 @@ export function RowShell({
   error,
   children,
   dataKey,
+  pick,
 }: {
   id?: string;
   label: ReactNode;
@@ -58,14 +62,34 @@ export function RowShell({
   error?: string;
   children: ReactNode;
   dataKey?: string;
+  pick?: PickProps;
 }) {
   return (
-    <div className="st-row" data-wide={wide ? '' : undefined} data-key={dataKey}>
+    <div
+      className="st-row"
+      data-wide={wide ? '' : undefined}
+      data-key={dataKey}
+      data-pickable={pick ? '' : undefined}
+      aria-current={pick?.picked ? 'true' : undefined}
+    >
       <div className="st-row-l">
         <div className="st-label-line">
-          <label className="st-label" htmlFor={id}>
-            {label}
-          </label>
+          {pick ? (
+            <button
+              type="button"
+              className="st-label st-pick"
+              data-pick={pick.mark}
+              aria-pressed={pick.picked}
+              aria-label={pick.label ? `关于此项：${pick.label}` : undefined}
+              onClick={pick.onPick}
+            >
+              {label}
+            </button>
+          ) : (
+            <label className="st-label" htmlFor={id}>
+              {label}
+            </label>
+          )}
           {wide && state}
         </div>
         {desc ? <div className="st-desc">{desc}</div> : null}
@@ -82,7 +106,7 @@ export function RowShell({
 }
 
 /** 这一行的状态：保存中、刚存好（能撤销）、没存进去（能重试、放弃）。值的来历不在行上标 */
-function RowState({ name }: { name: string }) {
+export function RowState({ name }: { name: string }) {
   const s = useSettings();
   if (s.busy[name]) {
     return (
@@ -112,6 +136,27 @@ function RowState({ name }: { name: string }) {
         <Button variant="ghost" size="xs" onClick={() => revert(name)}>
           放弃修改
         </Button>
+      </span>
+    );
+  }
+  return null;
+}
+
+/** 中栏里只留概况的行（Telegram 四项）名称后面的记号：这一项正在存、没存进去（原因和「重试」「放弃修改」在右栏里） */
+export function RowMark({ name }: { name: string }) {
+  const s = useSettings();
+  const mark = rowMark(s, name);
+  if (mark === 'saving') {
+    return (
+      <span className="st-state" role="status">
+        <Spinner tone="dim" /> 保存中
+      </span>
+    );
+  }
+  if (mark === 'unsaved') {
+    return (
+      <span className="st-state" data-tone="danger">
+        未保存
       </span>
     );
   }
@@ -179,7 +224,7 @@ const sameList = (a: string[], b: string[]) =>
 
 /* ---------- 各种控件 ---------- */
 
-interface CtlProps {
+export interface CtlProps {
   f: FieldDef;
   item: ValueItem;
   id: string;
@@ -187,7 +232,7 @@ interface CtlProps {
 }
 
 /** 文字：失焦或回车时存，Esc 放弃这次输入 */
-function TextCtl({ f, item, id, disabled }: CtlProps) {
+export function TextCtl({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
   const name = f.name;
   const c = useLocalCopy<string>((valueOf(s, name) as string | undefined) ?? '', Object.is);
@@ -195,6 +240,7 @@ function TextCtl({ f, item, id, disabled }: CtlProps) {
     <Input
       id={id}
       className="st-text"
+      aria-label={f.label}
       value={c.local}
       disabled={disabled}
       placeholder={typeof item.default === 'string' ? item.default : undefined}
@@ -276,6 +322,7 @@ function NumberCtl({ f, item, id, disabled }: CtlProps) {
     >
       <NumberInput
         id={id}
+        aria-label={f.label}
         className="st-num"
         value={c.local}
         min={item.kind === 'int' ? item.min : undefined}
@@ -300,7 +347,7 @@ function NumberCtl({ f, item, id, disabled }: CtlProps) {
 }
 
 /** 唤醒词：删一个马上存；加一个在回车或点「添加」时存（那时上一个填好的词算定下了）；别的改动在焦点离开整个列表时存 */
-function WordList({ f, item, disabled }: Pick<CtlProps, 'f' | 'item' | 'disabled'>) {
+export function WordList({ f, item, disabled }: Pick<CtlProps, 'f' | 'item' | 'disabled'>) {
   const s = useSettings();
   const name = f.name;
   const c = useLocalCopy<string[]>((valueOf(s, name) as string[] | undefined) ?? [], sameList);
@@ -338,7 +385,7 @@ function WordList({ f, item, disabled }: Pick<CtlProps, 'f' | 'item' | 'disabled
 }
 
 /** 白名单：每行是 id 加核心服务认得的名称。添加、移除都马上存；移除后底部一条提示，能撤销 */
-function IdList({ f, item, id, disabled }: CtlProps) {
+export function IdList({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
   const name = f.name;
   const items = (valueOf(s, name) as string[] | undefined) ?? [];
@@ -420,7 +467,7 @@ function IdList({ f, item, id, disabled }: CtlProps) {
   );
 }
 
-function Control({ f, item, id, disabled }: CtlProps) {
+export function Control({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
   switch (item.kind) {
     case 'int':
@@ -444,10 +491,11 @@ function Control({ f, item, id, disabled }: CtlProps) {
   }
 }
 
-/** 一行设置。核心服务没有这一项（版本旧）时不显示 */
+/** 一行设置。核心服务没有这一项（版本旧）时不显示。名称点了选中这一行（「关于此项」） */
 export function SettingRow({ f }: { f: FieldDef }) {
   const s = useSettings();
   const disabled = useLinkPhase() === 'down';
+  const pick = usePick({ t: 'about', name: f.name }, f.label);
   if (f.locked) return <TokenRow f={f} />;
   const item = s.items[f.name];
   if (!isValueItem(item)) return null;
@@ -460,6 +508,7 @@ export function SettingRow({ f }: { f: FieldDef }) {
       wide={f.wide}
       label={f.label}
       desc={f.desc}
+      pick={pick}
       state={<RowState name={f.name} />}
       error={problem ? problemText(problem, f.label) : undefined}
     >
@@ -468,12 +517,14 @@ export function SettingRow({ f }: { f: FieldDef }) {
   );
 }
 
-/** Bot token：只读，写已设置还是未设置（看启动项），不能改 */
+/** Bot token：只读，写已设置还是未设置（看启动项），不能改；名称点了在右栏看「关于此项」 */
 function TokenRow({ f }: { f: FieldDef }) {
   const s = useSettings();
+  const pick = usePick({ t: 'about', name: f.name }, f.label);
   const set = s.startup.some((x) => x.name === f.name && 'secret' in x && x.set);
   return (
     <RowShell
+      pick={pick}
       label={
         <>
           {f.label}
@@ -484,5 +535,114 @@ function TokenRow({ f }: { f: FieldDef }) {
     >
       <div className="st-secret">{set ? <Tag variant="soft">已设置</Tag> : <Tag>未设置</Tag>}</div>
     </RowShell>
+  );
+}
+
+/* ---------- 点开才能改的项（Telegram 的四项）：中栏一行概况，末尾一个小箭头；编辑控件在右栏 ---------- */
+
+/** 中栏的一行：名称和说明在左，右边是概况加小箭头，整行能点（名称那个按钮的 ::after 盖满整行，行里别的东西不受影响） */
+export function PickRow({
+  label,
+  desc,
+  summary,
+  state,
+  pick,
+}: {
+  label: ReactNode;
+  desc?: ReactNode;
+  summary: ReactNode;
+  /** 名称后面的记号（保存中、未保存） */
+  state?: ReactNode;
+  pick: PickProps;
+}) {
+  return (
+    <div
+      className="st-row st-pickrow"
+      data-pickable=""
+      aria-current={pick.picked ? 'true' : undefined}
+    >
+      <div className="st-row-l">
+        <div className="st-label-line">
+          <button
+            type="button"
+            className="st-label st-hit"
+            data-pick={pick.mark}
+            aria-pressed={pick.picked}
+            onClick={pick.onPick}
+          >
+            {label}
+          </button>
+          {state}
+        </div>
+        {desc ? <div className="st-desc">{desc}</div> : null}
+      </div>
+      <div className="st-row-r">
+        <div className="st-ctl st-sumctl">
+          <span className="st-sum">{summary}</span>
+          <Chevron />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 出错提示：多行的输入框，失焦或回车时存（文字里不许有换行），Esc 放弃这次输入 */
+function TextAreaCtl({ f, item, id, disabled }: CtlProps) {
+  const s = useSettings();
+  const name = f.name;
+  const c = useLocalCopy<string>((valueOf(s, name) as string | undefined) ?? '', Object.is);
+  return (
+    <Textarea
+      id={id}
+      aria-label={f.label}
+      value={c.local}
+      minRows={3}
+      maxRows={8}
+      disabled={disabled}
+      placeholder={typeof item.default === 'string' ? item.default : undefined}
+      invalid={!!s.errors[name]}
+      spellCheck={false}
+      onChange={(e) => c.edit(e.target.value.replace(/[\r\n]+/g, ' '))}
+      onFocus={() => (c.inside.current = true)}
+      onBlur={() => {
+        c.inside.current = false;
+        const v = c.take();
+        if (v !== undefined) void commit(name, v);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape' && (c.dirty.current || name in s.pending)) {
+          e.stopPropagation();
+          c.reset(String(item.value ?? ''));
+          revert(name);
+        }
+      }}
+    />
+  );
+}
+
+/** 右栏里的编辑控件（Telegram 的四项）：说明、控件、这一项的保存状态和出错的一句 */
+export function DetailControl({ f }: { f: FieldDef }) {
+  const s = useSettings();
+  const disabled = useLinkPhase() === 'down';
+  const item = s.items[f.name];
+  if (!isValueItem(item)) return null;
+  const id = 'st-' + f.name;
+  const problem = s.errors[f.name];
+  return (
+    <div className="st-dctl" data-key={f.name}>
+      {f.desc && <p className="st-desc">{f.desc}</p>}
+      {item.kind === 'text' ? (
+        <TextAreaCtl f={f} item={item} id={id} disabled={disabled} />
+      ) : (
+        <Control f={f} item={item} id={id} disabled={disabled} />
+      )}
+      <div className="st-dstate">
+        <RowState name={f.name} />
+      </div>
+      {problem && <ErrLine>{problemText(problem, f.label)}</ErrLine>}
+    </div>
   );
 }

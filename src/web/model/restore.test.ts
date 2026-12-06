@@ -5,7 +5,7 @@ import { changedRows, promptKey } from './changed-rules';
 import type { ChangedRow } from './changed-rules';
 import { link } from './link';
 import { prompts } from './prompts';
-import { clearRestoreErrors, restoreRow, restoring } from './restore';
+import { clearRestoreError, clearRestoreErrors, restoreRow, restoring } from './restore';
 import { settings } from './settings';
 import { setSource } from './source';
 import type { DataSource } from './source';
@@ -222,6 +222,15 @@ describe('没恢复成的红字：能消掉', () => {
     expect(Object.keys(restoring.get().errors).sort()).toEqual(['STEPS', promptKey('cleared')]);
     clearRestoreErrors();
     expect(restoring.get().errors).toEqual({});
+  });
+
+  it('右栏关掉（clearRestoreError）时只清这一行的红字', async () => {
+    await failOnce('STEPS');
+    await failOnce(promptKey('cleared'), 0);
+    clearRestoreError('STEPS');
+    expect(Object.keys(restoring.get().errors)).toEqual([promptKey('cleared')]);
+    clearRestoreError('STEPS');
+    expect(Object.keys(restoring.get().errors)).toEqual([promptKey('cleared')]);
   });
 
   it('这一项存着的值变了（别处改了、来历变了）：红字清掉；别的项变了不动', async () => {

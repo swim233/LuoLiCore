@@ -1,30 +1,63 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { IconSettings } from '../../components/icons';
 import { Pane } from '@luoli/ui/scroll';
 import { Badge, Button, Empty, Notice, Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { useNarrow } from '@luoli/ui/env';
+import { useStore } from '@luoli/ui/store';
+import { escHooks } from '../../lib/dev-slot';
+import { storedValue, tgSummary } from '../../model/about-rules';
 import { useDraftCount } from '../../model/drafts';
 import { useLinkPhase } from '../../model/link';
-import { prompts, usePrompts } from '../../model/prompts';
+import { usePrompts } from '../../model/prompts';
 import { useSettings } from '../../model/settings';
-import { settingsNav, viewGroup } from '../../model/settings-nav';
+import { closeDetail, settingsNav, useSel, viewGroup } from '../../model/settings-nav';
+import { selGone, selKey, selReady } from '../../model/settings-nav-rules';
+import type { Sel } from '../../model/settings-nav-rules';
 import { isValueItem } from '../../model/settings-rules';
 import { getSource } from '../../model/source';
 import type { ViewProps, WidgetDef } from '../types';
 import { Appearance } from './Appearance';
 import { SettingsCard, cardThumb, entryGroup } from './Card';
+import { AboutDetail, TgDetail } from './Detail';
 import { EndpointSection, applyDrafts } from './Endpoint';
 import { AboutBody, ToolsBody } from './Info';
-import { EditorBar, PromptsBody, savePrompt } from './Prompts';
-import { SettingRow } from './rows';
-import { GROUPS, NAV_CAPTIONS, groupOf } from './schema';
-import type { GroupDef, SectionDef } from './schema';
+import { usePick } from './pick';
+import { PromptDetail, PromptList, savePrompt } from './Prompts';
+import { PickRow, RowMark, SettingRow } from './rows';
+import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, groupOf } from './schema';
+import type { FieldDef, GroupDef, SectionDef } from './schema';
 
 /* 设置：「外观」是浏览器里的偏好，改了立刻生效（存 localStorage，不经核心服务）；「通用」「回复」「Telegram」是核心服务里的设置，
    改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里的接口三项和「提示词」点了钮才生效（草稿，
    接口三项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
-   「工具与服务」「运行信息」是只读的（Info.tsx）。全屏：左边分组，右边是无框的行；窗口里的卡片在 Card.tsx，胶囊上的字也在那里算。 */
+   「工具与服务」「运行信息」是只读的（Info.tsx）。窗口里的卡片在 Card.tsx，胶囊上的字也在那里算。
+   全屏是三栏（ADR-0023）：左边分组，中栏是列表和一行行设置（无框的行），右栏是选中项的详情（Detail.tsx）。
+   行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词的右栏是编辑器，Telegram 的四项（白名单、唤醒词、出错提示）
+   中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，版面在 styles/settings.css 的「三栏」。 */
+
+/** Telegram 里点开才能改的四项：中栏一行概况，编辑控件在右栏 */
+const TG_PICK = new Set([
+  'LUOLI_TELEGRAM_CHATS',
+  'LUOLI_TELEGRAM_USERS',
+  'LUOLI_WAKE_WORDS',
+  'LUOLI_TELEGRAM_ERROR_TEXT',
+]);
+
+/** 概况一律写存着的值（没存进去的值不写）；这一项正在存、没存进去时名称后面标出来，原因在右栏里 */
+function TgRow({ f }: { f: FieldDef }) {
+  const s = useSettings();
+  const pick = usePick({ t: 'tg', name: f.name });
+  return (
+    <PickRow
+      label={f.label}
+      desc={f.name === 'LUOLI_TELEGRAM_ERROR_TEXT' ? undefined : f.desc}
+      summary={tgSummary(f.name, storedValue(s.items, f.name))}
+      state={<RowMark name={f.name} />}
+      pick={pick}
+    />
+  );
+}
 
 /** 一节：小节名下面一道线，下面是一行行设置。核心服务没给的项（版本旧）不显示，一项都没有时整节不显示 */
 function Section({ sec }: { sec: SectionDef }) {
@@ -39,9 +72,9 @@ function Section({ sec }: { sec: SectionDef }) {
         {sec.note && <span>{sec.note}</span>}
       </header>
       <div className="st-card">
-        {shown.map((f) => (
-          <SettingRow key={f.name} f={f} />
-        ))}
+        {shown.map((f) =>
+          TG_PICK.has(f.name) ? <TgRow key={f.name} f={f} /> : <SettingRow key={f.name} f={f} />,
+        )}
       </div>
     </section>
   );
@@ -100,7 +133,7 @@ function ServerBody({ g }: { g: GroupDef }) {
           title="提示词读取失败"
           onRetry={() => getSource().loadPrompts()}
         >
-          <PromptsBody />
+          <PromptList items={p.items} />
         </Loaded>
       ) : g.custom === 'tools' || g.custom === 'about' ? (
         <Loaded
@@ -128,21 +161,47 @@ function ServerBody({ g }: { g: GroupDef }) {
 }
 
 function GroupBody({ g }: { g: GroupDef }) {
-  const editing = usePrompts((x) => g.custom === 'prompts' && x.open !== null);
   return (
     <>
-      {!editing && (
-        <header className="st-head">
-          <h3>{g.name}</h3>
-          {g.blurb && <p>{g.blurb}</p>}
-        </header>
-      )}
+      <header className="st-head">
+        <h3>{g.name}</h3>
+        {g.blurb && <p>{g.blurb}</p>}
+      </header>
       {g.scope === 'browser' ? <Appearance /> : <ServerBody g={g} />}
     </>
   );
 }
 
-/* ---------- 全屏：左边分组，右边的行 ---------- */
+/* ---------- 右栏 ---------- */
+
+function DetailView({ sel }: { sel: Sel }) {
+  switch (sel.t) {
+    case 'prompt':
+      return <PromptDetail id={sel.id} />;
+    case 'tg':
+      return <TgDetail name={sel.name} />;
+    case 'about':
+      return <AboutDetail name={sel.name} />;
+  }
+}
+
+/** 选中的那一项此刻能不能在右栏里显示：数据没读到时先不显示（读到以后还在就照旧显示），读到了而它不在了要关右栏 */
+function useSelState(sel: Sel | null): { ready: boolean; gone: boolean } {
+  const s = useSettings();
+  const p = usePrompts();
+  if (!sel) return { ready: true, gone: false };
+  const c = {
+    settingsReady: s.load === 'ready',
+    items: s.items,
+    startup: s.startup,
+    promptsReady: p.load === 'ready',
+    promptIds: p.items.map((x) => x.id),
+    appearanceKeys: APPEARANCE_KEYS,
+  };
+  return { ready: selReady(sel, c), gone: selGone(sel, c) };
+}
+
+/* ---------- 全屏：左边分组，中栏，右栏 ---------- */
 
 /** 左边的一个分组：名字后面有没生效的草稿时标出数目（接口三项、提示词的编辑） */
 function NavTab({ g }: { g: GroupDef }) {
@@ -164,34 +223,73 @@ function NavTab({ g }: { g: GroupDef }) {
 }
 
 function SettingsFull() {
-  const [cur, setCur] = useState<string>(settingsNav.get().group ?? GROUPS[0].id);
+  const group = useStore(settingsNav, (s) => s.group) ?? GROUPS[0].id;
   const narrow = useNarrow();
-  const g = groupOf(cur);
-  // Ctrl+S：「模型」里是应用接口三项，「提示词」里是保存打开着的那一份；别的分组没有要存的，只拦住浏览器的「另存为」
-  const group = useRef(g.id);
-  group.current = g.id;
+  const g = groupOf(group);
+  const picked = useSel();
+  const { ready, gone } = useSelState(picked);
+  const sel = ready && !gone ? picked : null;
+  const body = useRef<HTMLDivElement>(null);
+  // 选中的那一项不在了（核心服务没给这一项、提示词的 id 没了）：关右栏
+  useEffect(() => {
+    if (gone) closeDetail();
+  }, [gone]);
+  // Ctrl+S：「模型」里是应用接口三项，「提示词」里右栏开着一份时是保存它，别的什么都不存，只拦住浏览器的「另存为」
+  const cur = useRef({ group: g.id, sel });
+  cur.current = { group: g.id, sel };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
       e.preventDefault();
-      if (group.current === 'model') void applyDrafts();
-      else if (group.current === 'prompts') {
-        const open = prompts.get().open;
-        if (open) void savePrompt(open);
-      }
+      const { group: gid, sel: now } = cur.current;
+      if (gid === 'model') void applyDrafts();
+      else if (gid === 'prompts' && now?.t === 'prompt') void savePrompt(now.id);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
+  // Esc：先放弃输入框里没存的改动（输入框自己处理，不会传到这里），然后关右栏，然后才是退出全屏（外壳的）
+  useEffect(() => {
+    const hook = (): boolean => {
+      if (!settingsNav.get().sel) return false;
+      // 确认框开着时让它自己先关
+      if (document.querySelector('.ll-dialog[data-open]')) return true;
+      closeDetail();
+      return true;
+    };
+    escHooks.push(hook);
+    return () => {
+      const at = escHooks.indexOf(hook);
+      if (at >= 0) escHooks.splice(at, 1);
+    };
+  }, []);
+  // 焦点：放不下、详情换掉中栏时，打开以后焦点进详情（「返回」钮）；关掉右栏以后焦点回到打开它的那一行的名称（用鼠标、键盘留在行上的不动）
+  const before = useRef<Sel | null>(null);
+  useEffect(() => {
+    const was = before.current;
+    before.current = sel;
+    if (sel && !was) {
+      requestAnimationFrame(() => {
+        const back = body.current?.querySelector<HTMLElement>('.st-dback');
+        if (back && back.offsetParent !== null) back.focus();
+      });
+    } else if (!sel && was) {
+      requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const key = selKey(was);
+        const row = [...(body.current?.querySelectorAll<HTMLElement>('[data-pick]') ?? [])].find(
+          (el) => el.dataset.pick === key,
+        );
+        row?.focus();
+      });
+    }
+  }, [sel]);
   return (
     <Tabs
       className="set-full"
       orientation={narrow ? 'horizontal' : 'vertical'}
       value={g.id}
-      onValueChange={(v) => {
-        setCur(String(v));
-        viewGroup(String(v));
-      }}
+      onValueChange={(v) => viewGroup(String(v))}
     >
       <Pane className="set-nav-pane is-side">
         <TabList
@@ -210,11 +308,22 @@ function SettingsFull() {
           ))}
         </TabList>
       </Pane>
-      <Pane className="set-main-pane is-main" bottom={<EditorBar active={g.id === 'prompts'} />}>
-        <div className="set-main st-main ll-pane-sc" key={g.id}>
-          <GroupBody g={g} />
+      <div className="set-body" ref={body} data-open={sel ? '' : undefined}>
+        <div className="set-grid">
+          <Pane className="set-main-pane is-main">
+            <div className="set-main st-main ll-pane-sc" key={g.id}>
+              <GroupBody g={g} />
+            </div>
+          </Pane>
+          {sel && (
+            <div className="st-dwrap">
+              <div className="st-dswap" key={selKey(sel)}>
+                <DetailView sel={sel} />
+              </div>
+            </div>
+          )}
         </div>
-      </Pane>
+      </div>
     </Tabs>
   );
 }

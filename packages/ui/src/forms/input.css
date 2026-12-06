@@ -132,6 +132,16 @@
   .ll-input[data-multiline][data-count] > .ll-input-el {
     padding-bottom: calc(var(--ll-space-6) + 14px);
   }
+  /* fill：高度由外面定。外壳撑满父元素给的高度，<textarea> 占满外壳，内容多了在里面滚 */
+  .ll-input[data-multiline][data-fill] {
+    height: 100%;
+    min-height: 0;
+  }
+  .ll-input[data-multiline][data-fill] > .ll-input-el {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
   .ll-input-count {
     position: absolute;
     right: var(--ll-space-8);
