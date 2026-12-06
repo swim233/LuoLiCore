@@ -386,6 +386,47 @@ describe('正文', () => {
     expect(truncated).toBe(false);
   });
 
+  it('onData：每读到一块调用一次，加起来是结果的字节数（读到上限时是截下的部分；压缩过的按解压以后算）', async () => {
+    const server = await serve(ok(megabytes(3)));
+    const seen: number[] = [];
+    const { bytes } = await (
+      await requester().get(`${server.origin}/`)
+    ).bytes({ maxBytes: 2 * 1024 * 1024 + 7, onData: (size) => seen.push(size) });
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.reduce((sum, size) => sum + size, 0)).toBe(bytes.length);
+    expect(bytes.length).toBe(2 * 1024 * 1024 + 7);
+
+    const zipped = await serve(
+      ok(gzipSync('压缩前的正文'.repeat(1000)), { 'content-encoding': 'gzip' }),
+    );
+    let total = 0;
+    const { text } = await (
+      await requester().get(`${zipped.origin}/`)
+    ).text({ onData: (size) => (total += size) });
+    expect(total).toBe(Buffer.byteLength(text));
+  });
+
+  it('onData 里中止请求的信号：读取以 aborted 结束，不再往下读', async () => {
+    const server = await serve((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/octet-stream' });
+      response.write(Buffer.alloc(1024, 'a'));
+      // 之后不再发：不中止的话会一直等
+    });
+    const controller = new AbortController();
+    const response = await requester().get(`${server.origin}/`, { signal: controller.signal });
+    let calls = 0;
+    const error = await failure(
+      response.bytes({
+        onData: () => {
+          calls++;
+          controller.abort();
+        },
+      }),
+    );
+    expect(error.kind).toBe('aborted');
+    expect(calls).toBe(1);
+  });
+
   it('不读正文时连接回到池里，下一个请求复用它', async () => {
     // 100 KB：比缓冲区大，不读完连接就一直占着；又不超过丢弃时读掉的上限
     const body = 'a'.repeat(100 * 1024);

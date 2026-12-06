@@ -82,6 +82,12 @@ export type PostOptions = Omit<GetOptions, 'followRedirects'> & { body: string }
 export type ReadOptions = {
   /** 最多读多少字节，默认 5 MB；读到上限就停，truncated 为真 */
   maxBytes?: number;
+  /**
+   * 每读到一块正文时调用（可选），参数是这一块算进结果的字节数（解压以后；读到上限时是截下的那部分），各次加起来
+   * 就是结果的字节数。用来看读了多少，如几个下载合起来的上限（发送文件，ADR-0024）。不要在里面抛错；要停下就中止
+   * 这次请求的信号（get 的 signal），读取随后以 aborted 结束（正好读完时照常返回，调用方自己看信号）
+   */
+  onData?: (bytes: number) => void;
 };
 
 /** 一次请求的结果。拿到时只收到了响应头；正文由调用方选一种方式处理，只能处理一次 */
@@ -228,10 +234,10 @@ function toFetchResponse(
     handled = true;
     return response.body;
   };
-  const read = async (maxBytes = defaultMaxBytes) => {
+  const read = async ({ maxBytes = defaultMaxBytes, onData }: ReadOptions) => {
     const body = decompressed(take(), headers.get('content-encoding'));
     try {
-      return await readCapped(body, maxBytes);
+      return await readCapped(body, maxBytes, onData);
     } catch (error) {
       throw fail(error);
     }
@@ -244,11 +250,11 @@ function toFetchResponse(
     mimeType: mimeTypeOf(contentType),
     userAgent,
     rejected,
-    async text({ maxBytes } = {}) {
-      const { bytes, truncated } = await read(maxBytes);
+    async text(options = {}) {
+      const { bytes, truncated } = await read(options);
       return { ...decodeText(bytes, contentType, truncated), truncated };
     },
-    bytes: ({ maxBytes } = {}) => read(maxBytes),
+    bytes: (options = {}) => read(options),
     async discard() {
       if (handled) return;
       handled = true;

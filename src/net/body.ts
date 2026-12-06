@@ -25,24 +25,31 @@ export function decompressed(body: Readable, contentEncoding: string | null): Re
   return pipeline([body, ...stages], () => {}) as unknown as Readable;
 }
 
-/** 读到 maxBytes 为止；后面还有数据时停下，truncated 为真 */
+/**
+ * 读到 maxBytes 为止；后面还有数据时停下，truncated 为真。给了 onData 时每读到一块调用一次，参数是这一块算进结果的
+ * 字节数
+ */
 export async function readCapped(
   stream: Readable,
   maxBytes: number,
+  onData?: (bytes: number) => void,
 ): Promise<{ bytes: Uint8Array; truncated: boolean }> {
   const chunks: Buffer[] = [];
   let size = 0;
   let truncated = false;
   for await (const chunk of stream as AsyncIterable<Buffer>) {
     if (size + chunk.length > maxBytes) {
-      chunks.push(chunk.subarray(0, maxBytes - size));
+      const part = chunk.subarray(0, maxBytes - size);
+      chunks.push(part);
       size = maxBytes;
       truncated = true;
+      onData?.(part.length);
       // 跳出循环会销毁流，不再读后面的数据
       break;
     }
     chunks.push(chunk);
     size += chunk.length;
+    onData?.(chunk.length);
   }
   return { bytes: new Uint8Array(Buffer.concat(chunks, size)), truncated };
 }
