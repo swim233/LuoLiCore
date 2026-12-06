@@ -82,7 +82,9 @@ export type RestoreOutcome =
 
 function failureOf(e: unknown, name: string): Problem {
   if (e instanceof ApiError && e.status === 400) {
-    const hit = settingProblems(e)?.find((p) => p.name === name);
+    // 恢复只送了这一项：原因指明在别的项上（服务的凭据一起检查，config）时也是这次恢复的原因，写服务给的第一句
+    const problems = settingProblems(e);
+    const hit = problems?.find((p) => p.name === name) ?? problems?.[0];
     return { code: 'rejected', detail: hit?.text ?? e.message };
   }
   // 409（提示词不能恢复）等别的 4xx：写核心服务说的那一句

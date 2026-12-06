@@ -4,9 +4,11 @@ import type {
   SettingValue,
   SettingsService,
   SettingsTool,
+  SettingsToolGroup,
 } from '../../server/types';
 import { uptimeText } from './info-rules';
 import { PERSONA } from './prompts-rules';
+import { masterOn, toolOn } from './tools-rules';
 
 /* 设置的桌面卡片和胶囊上的字：每个分组入口下面的一行摘要、最上面入口的小字、有草稿时的字、设置没读到时的字、点入口进哪个分组。
    不碰界面；界面在 widgets/settings/Card.tsx。字照 .grill/settings/copy-final.json 的 card.*，设置没读到时用面板里已有的三句。 */
@@ -17,6 +19,8 @@ export interface CardData {
   /** 提示词读到了（没读到时「提示词」入口只写分组名） */
   promptsReady: boolean;
   tools: readonly SettingsTool[];
+  /** 工具的组（有总开关的组，总开关关着时组里的工具都算关着） */
+  toolGroups: readonly SettingsToolGroup[];
   services: readonly SettingsService[];
   /** 核心服务启动的时间；还不知道是 null */
   startedAt: number | null;
@@ -49,6 +53,21 @@ export const chatsText = (n: number): string => `${n} 个群`;
 export const usersText = (n: number): string => `${n} 位用户`;
 /** 唤醒词怎么写：名称「唤醒词」加当前的词，多个用顿号连起来（和「在面板中修改过的项」里列表的写法一样） */
 export const wakeText = (words: readonly string[]): string => `唤醒词 ${words.join('、')}`;
+
+/**
+ * 「工具与服务」入口下面的一行：「n 个工具 · m 个服务」，数的是装上的；装着的工具里有开关关着的（或它那一组的总开关关着的，如记忆）
+ * 后面接「 · k 个已关闭」；有服务没安装（含停用）时服务写成「m / 总数 个服务」
+ */
+export function toolsSummary(d: CardData): string {
+  const installed = d.tools.filter((t) => t.installed);
+  const closed = installed.filter((t) => {
+    const group = d.toolGroups.find((g) => g.tools.includes(t.name));
+    return !toolOn(d, t) || (group !== undefined && !masterOn(group, d));
+  }).length;
+  const on = d.services.filter((s) => s.installed).length;
+  const services = on < d.services.length ? `${on} / ${d.services.length} 个服务` : `${on} 个服务`;
+  return `${installed.length} 个工具 · ${services}${closed > 0 ? ` · ${closed} 个已关闭` : ''}`;
+}
 
 /** 一个分组入口下面的一行摘要；读不到数据的（设置没读到、提示词没读到、服务还没告诉面板启动时间）是 undefined，入口只写分组名 */
 export function groupSummary(id: string, d: CardData): string | undefined {
@@ -83,8 +102,7 @@ export function groupSummary(id: string, d: CardData): string | undefined {
         : `${chatsText(chats)} · ${usersText(users)}`;
     }
     case 'tools':
-      // 工具数、服务数都只算装上的
-      return `${d.tools.filter((t) => t.installed).length} 个工具 · ${d.services.filter((s) => s.installed).length} 个服务`;
+      return toolsSummary(d);
     case 'about':
       if (d.down) return '连接中断';
       return d.startedAt === null ? undefined : `已运行 ${uptimeText(d.now - d.startedAt)}`;

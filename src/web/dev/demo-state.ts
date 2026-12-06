@@ -17,6 +17,12 @@ export const devUi = createStore<{
   service: 'installed' | 'missing' | 'none';
   /** 在线搜索的 API key（ADR-0023）：设置了、没设置 */
   exaKey: 'set' | 'unset';
+  /** 测试凭据（POST /api/settings/probe）的结果：通、不通、被拒（400）、核心服务没响应 */
+  credProbe: 'ok' | 'fail' | 'reject' | 'down';
+  /** 用量：实际、今天的数超过上限、一次都没有、接口不给调用数 */
+  usage: 'normal' | 'over' | 'none' | 'absent';
+  /** 场景：默认（一个和风天气）；两个服务加一组带两项凭据的插件工具（验全部照接口画） */
+  scene: 'default' | 'wide';
   /** 今日概况的数据档位（只存内存，刷新回到「实际」） */
   today: TodayPreset;
   /** 模拟的记忆接口：读取成功、失败 */
@@ -29,6 +35,9 @@ export const devUi = createStore<{
   settingsProbe: 'ok',
   service: 'installed',
   exaKey: 'set',
+  credProbe: 'ok',
+  usage: 'normal',
+  scene: 'default',
   today: 'actual',
   memoryRead: 'ok',
 });

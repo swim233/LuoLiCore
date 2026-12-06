@@ -36,6 +36,9 @@ export function DemoPanel() {
   const memoryRead = useDevUi((s) => s.memoryRead);
   const service = useDevUi((s) => s.service);
   const exaKey = useDevUi((s) => s.exaKey);
+  const credProbe = useDevUi((s) => s.credProbe);
+  const usage = useDevUi((s) => s.usage);
+  const scene = useDevUi((s) => s.scene);
   const phase = useLinkPhase();
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
@@ -288,6 +291,60 @@ export function DemoPanel() {
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>测试凭据的结果</span>
+              <Seg
+                id="demo-settings-credprobe"
+                value={credProbe}
+                items={[
+                  ['ok', '通'],
+                  ['fail', '不通', '服务给的一句：「连接失败：请求失败（401）」'],
+                  [
+                    'reject',
+                    '被拒',
+                    '核心服务回 400：服务是 config（主机名的写法不对），工具是值的类型有误；原因落在对应的项下面',
+                  ],
+                  ['down', '没响应', '核心服务没响应'],
+                ]}
+                onPick={(v) => devUi.set({ credProbe: v })}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>用量</span>
+              <Seg
+                id="demo-settings-usage"
+                value={usage}
+                items={[
+                  ['normal', '实际'],
+                  ['over', '超过上限', '今天的数比上限多 1：用量条画满，数照实写'],
+                  ['none', '没调用', '今天一次都没有：「今日尚未调用」'],
+                  ['absent', '没给', '接口不给调用数（读调用表出错）：没有「今日调用」那一行'],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ usage: v });
+                  getSource().loadSettings();
+                }}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>场景</span>
+              <Seg
+                id="demo-settings-scene"
+                value={scene}
+                items={[
+                  ['default', '默认'],
+                  [
+                    'wide',
+                    '两个服务',
+                    '另有「示例资讯」服务和「地图查询」插件（两个工具、两项凭据）：验面板全部照接口画',
+                  ],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ scene: v });
+                  getSource().loadSettings();
+                }}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
               <span>Telegram</span>
               <Seg
                 id="demo-settings-telegram"
@@ -353,6 +410,30 @@ export function DemoPanel() {
                 title="模拟别的标签页把「模型」改成了 demo-chat-other：存着的值跟着变，这一页的草稿不动"
               >
                 另一页改了模型
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="tool-external"
+                title="模拟别的标签页拨了「在线搜索」的开关：推 settings 事件，带工具、服务的情况"
+              >
+                另一页拨了在线搜索
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="cred-external"
+                title="模拟别的标签页改了和风天气的「凭据 ID」：存着的值跟着变，这一页对它的草稿不动"
+              >
+                另一页改了凭据 ID
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="param-external"
+                title="模拟别的标签页把在线搜索的「结果条数」加了 1"
+              >
+                另一页改了结果条数
               </button>
               <button
                 className="dbtn"

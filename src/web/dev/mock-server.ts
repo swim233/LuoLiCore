@@ -699,6 +699,16 @@ export class MockServer implements Api {
       this.fire(() => this.hooks!.settings(ev)),
     );
   }
+  /** 演示：另一个标签页拨了「在线搜索」的开关、改了和风天气的凭据 ID、改了在线搜索的「结果条数」 */
+  externalTool() {
+    this.settingsMock.externalTool((ev) => this.fire(() => this.hooks!.settings(ev)));
+  }
+  externalCred() {
+    this.settingsMock.externalCred((ev) => this.fire(() => this.hooks!.settings(ev)));
+  }
+  externalParam() {
+    this.settingsMock.externalParam((ev) => this.fire(() => this.hooks!.settings(ev)));
+  }
   /** 演示：另一个标签页设置、清除了在线搜索的 API key */
   externalExaKey(set: boolean) {
     this.settingsMock.externalExaKey(set, (ev) => this.fire(() => this.hooks!.settings(ev)));

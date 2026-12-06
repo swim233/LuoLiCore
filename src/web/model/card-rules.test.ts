@@ -8,6 +8,7 @@ import {
   groupSummary,
   heroOf,
   thumbText,
+  toolsSummary,
   unreadText,
   uptimeLine,
   usersText,
@@ -42,6 +43,11 @@ const data = (over: Partial<CardData> = {}): CardData => ({
     { name: 'fetch', title: 'fetch', enabled: true, installed: true, testable: false },
     { name: 'x', title: 'x', enabled: true, installed: false, missing: ['K'], testable: false },
     { name: 'create_task', title: 'create_task', enabled: true, installed: true, testable: false },
+  ],
+  toolGroups: [
+    { id: 'fetch', title: '抓取网页', plugin: 'fetch', tools: ['fetch'] },
+    { id: 'tasks', title: '任务', tools: ['create_task'] },
+    { id: 'memory', title: '记忆', tools: ['add_memory'], master: 'LUOLI_MEMORY' },
   ],
   services: [
     {
@@ -83,10 +89,77 @@ describe('groupSummary', () => {
     expect(groupSummary('prompts', d)).toBe('人设 · 2 个内置提示词');
     expect(groupSummary('reply', d)).toBe('最多 80 步 · 600 秒');
     expect(groupSummary('telegram', d)).toBe('3 个群 · 1 位用户');
-    expect(groupSummary('tools', d)).toBe('2 个工具 · 1 个服务');
+    expect(groupSummary('tools', d)).toBe('2 个工具 · 1 / 2 个服务');
     expect(groupSummary('about', d)).toBe('已运行 3 天 4 小时');
     expect(groupSummary('about', data({ now: 3 * 24 * 3_600_000 }))).toBe('已运行 3 天');
     expect(groupSummary('appearance', d)).toBeUndefined();
+  });
+  describe('工具与服务', () => {
+    const sw = (name: string, tool: string, value: boolean) =>
+      ({
+        name,
+        group: 'tools',
+        kind: 'switch',
+        source: 'default',
+        required: false,
+        value,
+        owner: { role: 'tool', tool },
+      }) as SettingItem;
+    const services = (installed: boolean[]) =>
+      data().services.map((s, i) => ({
+        ...s,
+        installed: installed[i],
+        enabled: installed[i],
+      }));
+
+    it('数的是装上的工具、装上的服务；服务都装上时只写个数', () => {
+      expect(toolsSummary(data({ services: services([true, true]) }))).toBe('2 个工具 · 2 个服务');
+    });
+    it('有服务没安装（缺凭据、停用）：「m / 总数 个服务」', () => {
+      expect(toolsSummary(data({ services: services([true, false]) }))).toBe(
+        '2 个工具 · 1 / 2 个服务',
+      );
+      expect(toolsSummary(data({ services: services([false, false]) }))).toBe(
+        '2 个工具 · 0 / 2 个服务',
+      );
+    });
+    it('一个服务都没有声明：「0 个服务」', () => {
+      expect(toolsSummary(data({ services: [] }))).toBe('2 个工具 · 0 个服务');
+    });
+    it('装着的工具里有开关关着的：后面接「 · k 个已关闭」；看设置里的开关，没有开关项时看工具行上的', () => {
+      const d = data({
+        services: services([true, true]),
+        items: items([sw('LUOLI_TOOL_FETCH', 'fetch', false)]),
+      });
+      expect(toolsSummary(d)).toBe('2 个工具 · 2 个服务 · 1 个已关闭');
+      const none = data({
+        services: services([true, true]),
+        tools: data().tools.map((t) => (t.name === 'create_task' ? { ...t, enabled: false } : t)),
+      });
+      expect(toolsSummary(none)).toBe('2 个工具 · 2 个服务 · 1 个已关闭');
+    });
+    it('没装上的工具不算已关闭；有总开关的组（记忆）总开关关着时组里装着的工具算已关闭', () => {
+      const off = data({
+        services: services([true, true]),
+        items: items([sw('LUOLI_TOOL_X', 'x', false)]),
+      });
+      expect(toolsSummary(off)).toBe('2 个工具 · 2 个服务');
+      const memory = data({
+        services: services([true, true]),
+        tools: [
+          ...data().tools,
+          {
+            name: 'add_memory',
+            title: 'add_memory',
+            enabled: true,
+            installed: true,
+            testable: false,
+          },
+        ],
+        items: items([it1('LUOLI_MEMORY', 'switch', false)]),
+      });
+      expect(toolsSummary(memory)).toBe('3 个工具 · 2 个服务 · 1 个已关闭');
+    });
   });
   it('通用：请求记录永久保留、已关闭', () => {
     expect(

@@ -1,5 +1,5 @@
 import { fmtTime, pad2 } from '@luoli/ui/util';
-import type { StartupItem } from '../../server/types';
+import type { SettingItem, StartupItem } from '../../server/types';
 
 /* 「运行信息」这个只读分组的纯逻辑：运行了多久、Telegram 那一行、启动项的表（「工具与服务」的在 tools-rules.ts）。
    不碰界面和网络；界面在 widgets/settings/Info.tsx。字照 .grill/settings/copy-final.json，定稿里没有的见第 9 步的回报。 */
@@ -59,18 +59,31 @@ export interface StartupRow {
   value: string;
 }
 
-/** 启动项那张表：照接口的次序，名目照 labels，没有名目的写环境变量名 */
+/**
+ * 启动项那张表：照接口的次序，名目照 labels，没有名目的写环境变量名。后面接指向凭据文件的环境变量（ADR-0023，也是启动项，只能在 .env 里改）：
+ * 接口 items 里带 file 的每一项一行，名目「{凭据的名称}的文件」，值只写已设置、未设置（接口不给路径），环境变量名照 file.env
+ */
 export function startupRows(
   startup: readonly StartupItem[],
   labels: Readonly<Record<string, string>>,
+  items: Readonly<Record<string, SettingItem>> = {},
 ): StartupRow[] {
-  return startup
+  const rows: StartupRow[] = startup
     .filter((x) => !NOT_IN_TABLE.has(x.name))
     .map((x) => ({
       name: x.name,
       label: labels[x.name] ?? x.name,
       value: 'value' in x ? x.value : x.set ? '已设置' : '未设置',
     }));
+  for (const item of Object.values(items)) {
+    if (!item.file || rows.some((r) => r.name === item.file!.env)) continue;
+    rows.push({
+      name: item.file.env,
+      label: `${item.title ?? item.name}的文件`,
+      value: item.file.set ? '已设置' : '未设置',
+    });
+  }
+  return rows;
 }
 
 /** 设置文件的路径（「核心服务」里「面板的设置」那一行）；接口没给时是 undefined */

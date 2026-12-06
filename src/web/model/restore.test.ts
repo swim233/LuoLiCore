@@ -181,6 +181,59 @@ describe('恢复一项设置', () => {
     expect(restoring.get().errors['STEPS']).toEqual({ code: 'failed' });
   });
 
+  it('插件的项：照样送 null；恢复以后这个服务的凭据检查不过（config，原因记在服务的另一项上）：红字写服务给的那句', async () => {
+    const host = {
+      name: 'HOST',
+      group: 'tools',
+      kind: 'text',
+      source: 'file',
+      required: false,
+      title: '主机名',
+      value: 'a.example.invalid',
+      owner: { plugin: 'p', service: 's', role: 'credential' },
+      fallback: { source: 'env', value: 'bad host' },
+    } as SettingItem;
+    settings.set((st) => ({ items: { ...st.items, HOST: host } }));
+    const row = changedRows(
+      [{ id: 'tools', name: '工具与服务', fields: [], plugins: true }],
+      settings.get().items,
+      [],
+      () => '',
+      {
+        services: [
+          {
+            name: 's',
+            title: '某服务',
+            summary: '',
+            plugin: 'p',
+            enabled: true,
+            testable: false,
+            installed: true,
+            endpoints: 0,
+            minIntervalSeconds: 60,
+            env: [],
+          },
+        ],
+        tools: [],
+        toolGroups: [],
+      },
+    ).find((r) => r.key === 'HOST')!;
+    expect(row).toMatchObject({ group: '某服务', label: '主机名', to: 'bad host（.env）' });
+    const out = restoreRow(row);
+    await tick();
+    expect(saves[0].args).toEqual([{ HOST: null }]);
+    saves[0].fail(
+      new ApiError('有项不合规', 400, [
+        { name: 'S_ENDPOINT', code: 'config', text: '主机名的写法不对' },
+      ]),
+    );
+    expect(await out).toEqual({ ok: false });
+    expect(restoring.get().errors['HOST']).toEqual({
+      code: 'rejected',
+      detail: '主机名的写法不对',
+    });
+  });
+
   it('连不上核心服务时不发', async () => {
     link.set({ phase: 'down' });
     expect(await restoreRow(rowOf('STEPS'))).toBeUndefined();

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Button, Dot } from '@luoli/ui/controls';
-import { changedRows, restoreProblemText } from '../../model/changed-rules';
+import { changedRows, restoredText, restoreProblemText, rowName } from '../../model/changed-rules';
 import type { ChangedRow } from '../../model/changed-rules';
 import {
   dateTimeText,
@@ -76,7 +76,7 @@ async function restore(row: ChangedRow) {
   if (!out?.ok) return;
   const undo = out.undo;
   toast(
-    `已恢复：${row.label}`,
+    restoredText(row),
     undo ? { action: { label: '撤销', onClick: () => void undo() } } : undefined,
   );
 }
@@ -92,6 +92,7 @@ function Changed() {
     s.items,
     p.load === 'ready' ? p.items : [],
     (id) => PROMPT_COPY[id]?.name ?? id,
+    { services: s.services, tools: s.tools, toolGroups: s.toolGroups },
   );
   if (!rows.length) {
     return (
@@ -127,7 +128,7 @@ function Changed() {
                 <Button
                   size="sm"
                   disabled={down || !!r.busy[row.key]}
-                  aria-label={`恢复 ${row.label}`}
+                  aria-label={`恢复 ${rowName(row)}`}
                   onClick={() => void restore(row)}
                 >
                   恢复
@@ -144,7 +145,7 @@ function Changed() {
 
 function Startup() {
   const s = useSettings();
-  const rows = startupRows(s.startup, STARTUP_LABELS);
+  const rows = startupRows(s.startup, STARTUP_LABELS, s.items);
   return (
     <>
       <div className="st-card">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { StartupItem } from '../../server/types';
+import type { SettingItem, StartupItem } from '../../server/types';
 import {
   dateTimeText,
   settingsFilePath,
@@ -71,6 +71,40 @@ describe('启动项', () => {
       { name: 'LUOLI_DB', label: '主库', value: '/srv/data/luoli.db' },
       { name: 'LUOLI_NEW_THING', label: 'LUOLI_NEW_THING', value: 'x' },
     ]);
+  });
+  it('后面接指向凭据文件的环境变量：items 里带 file 的每一项一行，名目「{名称}的文件」，值只写已设置、未设置，名字照 file.env', () => {
+    const cred = (name: string, title: string, file?: { env: string; set: boolean }) =>
+      ({
+        name,
+        group: 'tools',
+        kind: 'secret',
+        source: 'default',
+        required: false,
+        set: false,
+        title,
+        ...(file ? { file } : {}),
+      }) as SettingItem;
+    const items = Object.fromEntries(
+      [
+        cred('PK', '私钥', { env: 'PK_FILE', set: true }),
+        cred('KEY', 'API key'),
+        cred('OTHER', '证书', { env: 'CERT_FILE', set: false }),
+      ].map((i) => [i.name, i]),
+    );
+    expect(startupRows(startup, { LUOLI_WEB_PORT: '监听地址' }, items).slice(-2)).toEqual([
+      { name: 'PK_FILE', label: '私钥的文件', value: '已设置' },
+      { name: 'CERT_FILE', label: '证书的文件', value: '未设置' },
+    ]);
+    // 没有这样的项时和以前一样
+    expect(startupRows(startup, {}, { KEY: items.KEY })).toHaveLength(
+      startupRows(startup, {}).length,
+    );
+    // 已经在启动项里的同名变量不重复
+    expect(
+      startupRows([{ name: 'PK_FILE', value: '/x' }], {}, items).filter(
+        (r) => r.name === 'PK_FILE',
+      ),
+    ).toHaveLength(1);
   });
   it('设置文件的路径单独取', () => {
     expect(settingsFilePath(startup)).toBe('/srv/data/settings.json');

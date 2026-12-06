@@ -46,6 +46,8 @@ interface Def {
   multiline?: true;
   /** 能由文件给出的凭据：那个环境变量设没设 */
   file?: { env: string; set: boolean };
+  /** 只在演示面板的「场景」选了「两个服务」时才有的项 */
+  scene?: 'wide';
 }
 
 /* ---------- 工具、插件、服务（形状照服务的 SettingsTool、SettingsToolGroup、SettingsService） ---------- */
@@ -60,6 +62,8 @@ interface ToolSpec {
   testable?: true;
   description: string;
   calls: { total: number; failed: number };
+  /** 只在「两个服务」的场景里有 */
+  scene?: 'wide';
 }
 
 /** 全部可能出现的工具，照发给模型的次序（插件的、服务的两个、任务的四个、监听的两个、记忆的三个）。说明是模拟的字，不是真的提示词 */
@@ -81,6 +85,25 @@ const CATALOG: ToolSpec[] = [
     description:
       '此工具用于在线搜索网页。需要新近的信息、需要查证，或有人要求查找资料时使用；已知网址时用 fetch 直接读取。\n结果为若干条网页，每条给出标题、网址、发布日期和与查询相关的原文摘录。摘录不足以回答时，用 fetch 读取对应的网址。\n查询使用哪种语言，结果多为哪种语言；需要英文资料时用英文填写 query。',
     calls: { total: 12, failed: 1 },
+  },
+  {
+    name: 'geo_lookup',
+    title: '地点查询',
+    plugin: 'maps',
+    creds: ['MAPS_KEY', 'MAPS_REGION'],
+    testable: true,
+    scene: 'wide',
+    description: '此工具用于按名称查询地点，结果给出地点的名称、地址和经纬度。',
+    calls: { total: 6, failed: 0 },
+  },
+  {
+    name: 'route_plan',
+    title: '路线规划',
+    plugin: 'maps',
+    creds: ['MAPS_KEY', 'MAPS_REGION'],
+    scene: 'wide',
+    description: '此工具用于规划两个地点之间的路线，结果给出距离、用时和途经的道路。',
+    calls: { total: 3, failed: 1 },
   },
   {
     name: 'read_docs',
@@ -110,15 +133,15 @@ const CATALOG: ToolSpec[] = [
     calls: { total: 3, failed: 0 },
   },
   {
-    name: 'update_task',
-    title: '修改任务',
-    description: '此工具用于修改此会话中的任务：任务内容、时间，监听任务的描述。',
-    calls: { total: 1, failed: 0 },
-  },
-  {
     name: 'cancel_task',
     title: '取消任务',
     description: '此工具用于取消此会话中的任务。',
+    calls: { total: 1, failed: 0 },
+  },
+  {
+    name: 'update_task',
+    title: '修改任务',
+    description: '此工具用于修改此会话中的任务：任务内容、时间，监听任务的描述。',
     calls: { total: 1, failed: 0 },
   },
   {
@@ -168,7 +191,7 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
     id: 'tasks',
     title: '任务',
     desc: '创建、查看、修改、取消定时任务与监听任务。',
-    tools: ['create_task', 'list_tasks', 'update_task', 'cancel_task'],
+    tools: ['create_task', 'list_tasks', 'cancel_task', 'update_task'],
   },
   {
     id: 'monitors',
@@ -187,13 +210,14 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
 ];
 
 /** 插件：名称和简介（工具的组用） */
-const PLUGINS: Array<{ name: string; title: string; summary: string }> = [
+const PLUGINS: Array<{ name: string; title: string; summary: string; scene?: 'wide' }> = [
   {
     name: 'fetch',
     title: '抓取网页',
     summary: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
   },
   { name: 'exa', title: '在线搜索', summary: '经 Exa 搜索网页，返回标题、网址与摘录。' },
+  { name: 'maps', title: '地图查询', summary: '查询地点、规划路线。', scene: 'wide' },
 ];
 
 const QWEATHER_CREDS = [
@@ -212,9 +236,60 @@ const QWEATHER_ENDPOINTS: Array<{ id: string; title: string }> = [
   { id: 'weather_alert', title: '天气预警' },
 ];
 
+/** 声明了服务的插件（演示：和风天气；「两个服务」的场景里另有「示例资讯」）。前缀是服务名转大写，凭据名、三项自动有的设置项由它推出 */
+interface ServiceSpec {
+  name: string;
+  title: string;
+  summary: string;
+  plugin: string;
+  prefix: string;
+  creds: string[];
+  /** 凭据里写主机名的那一项（演示「一个服务的凭据一起检查」：主机名写法不对回 config） */
+  hostCred: string;
+  endpoints: Array<{ id: string; title: string }>;
+  monitorTasks: number;
+  requestsToday: number;
+  scene?: 'wide';
+}
+const SERVICES: ServiceSpec[] = [
+  {
+    name: 'qweather',
+    title: '和风天气',
+    summary: '实时天气、分钟级降水、逐小时与逐天预报、天气预警。',
+    plugin: 'qweather',
+    prefix: 'QWEATHER',
+    creds: QWEATHER_CREDS,
+    hostCred: 'QWEATHER_API_HOST',
+    endpoints: QWEATHER_ENDPOINTS,
+    monitorTasks: 3,
+    requestsToday: 85,
+  },
+  {
+    name: 'demo_news',
+    title: '示例资讯',
+    summary: '头条、专题与快讯。',
+    plugin: 'news',
+    prefix: 'NEWS',
+    creds: ['NEWS_API_HOST', 'NEWS_TOKEN'],
+    hostCred: 'NEWS_API_HOST',
+    endpoints: [
+      { id: 'headlines', title: '头条' },
+      { id: 'topics', title: '专题' },
+      { id: 'flash', title: '快讯' },
+    ],
+    monitorTasks: 0,
+    requestsToday: 42,
+    scene: 'wide',
+  },
+];
+/** 声明了服务的插件名（「没有」那一档里都不列） */
+const SERVICE_PLUGINS = new Set(SERVICES.map((x) => x.plugin));
+
 const toolSwitch = (tool: string) => `LUOLI_TOOL_${tool.toUpperCase()}`;
 const qweatherOwner = (role: 'credential' | 'enabled' | 'max-requests' | 'min-interval') =>
   ({ plugin: 'qweather', service: 'qweather', role }) as const;
+const newsOwner = (role: 'credential' | 'enabled' | 'max-requests' | 'min-interval') =>
+  ({ plugin: 'news', service: 'demo_news', role }) as const;
 
 const DEFS: Def[] = [
   { name: 'LUOLI_NAME', group: 'general', kind: 'text', default: '洛璃' },
@@ -453,6 +528,89 @@ const DEFS: Def[] = [
     unit: '分钟',
     owner: qweatherOwner('min-interval'),
   },
+  // ---------- 「两个服务」的场景：地图查询插件（两个工具、两项凭据、一项设置项）和示例资讯服务 ----------
+  {
+    name: 'MAPS_KEY',
+    group: 'tools',
+    kind: 'secret',
+    title: 'API key',
+    owner: { plugin: 'maps', role: 'credential' },
+    initial: { value: 'set-0', source: 'env' },
+    scene: 'wide',
+  },
+  {
+    name: 'MAPS_REGION',
+    group: 'tools',
+    kind: 'text',
+    title: '默认地区',
+    owner: { plugin: 'maps', role: 'credential' },
+    initial: { value: 'CN', source: 'env' },
+    scene: 'wide',
+  },
+  {
+    name: 'MAPS_LIMIT',
+    group: 'tools',
+    kind: 'int',
+    default: 20,
+    min: 1,
+    max: 100,
+    title: '结果条数上限',
+    desc: '每次查询最多返回的地点数。',
+    owner: { plugin: 'maps', role: 'setting' },
+    scene: 'wide',
+  },
+  {
+    name: 'NEWS_API_HOST',
+    group: 'tools',
+    kind: 'text',
+    title: '主机名',
+    owner: newsOwner('credential'),
+    initial: { value: 'news-api.example.invalid', source: 'env' },
+    scene: 'wide',
+  },
+  {
+    name: 'NEWS_TOKEN',
+    group: 'tools',
+    kind: 'secret',
+    title: '访问令牌',
+    owner: newsOwner('credential'),
+    initial: { value: 'set-0', source: 'env' },
+    scene: 'wide',
+  },
+  {
+    name: 'NEWS_ENABLED',
+    group: 'tools',
+    kind: 'switch',
+    default: true,
+    title: '启用',
+    owner: newsOwner('enabled'),
+    scene: 'wide',
+  },
+  {
+    name: 'NEWS_MAX_REQUESTS_PER_DAY',
+    group: 'tools',
+    kind: 'int',
+    default: 300,
+    min: 1,
+    max: 1000000,
+    title: '每日请求上限',
+    unit: '次',
+    owner: newsOwner('max-requests'),
+    scene: 'wide',
+  },
+  {
+    name: 'NEWS_MIN_INTERVAL_MINUTES',
+    group: 'tools',
+    kind: 'int',
+    default: 10,
+    min: 1,
+    max: 10080,
+    title: '监听最短间隔',
+    desc: '监听任务的间隔不可短于此值。',
+    unit: '分钟',
+    owner: newsOwner('min-interval'),
+    scene: 'wide',
+  },
   // ---------- 每个工具的开关（排在插件的项后面） ----------
   ...CATALOG.map((t): Def => ({
     name: toolSwitch(t.name),
@@ -461,6 +619,7 @@ const DEFS: Def[] = [
     default: true,
     title: t.title,
     owner: { role: 'tool', tool: t.name, ...(t.plugin ? { plugin: t.plugin } : {}) },
+    ...(t.scene ? { scene: t.scene } : {}),
   })),
 ];
 
@@ -589,13 +748,25 @@ export class MockSettings {
 
   /* ---------- 工具、组、服务：由各项设置现算 ---------- */
 
-  /** 这一项此刻在不在（「没有」档位里没有插件声明服务：和风天气的项、要服务的四个工具的开关都不列） */
+  /** 这一项此刻在不在：「两个服务」的场景才有的项；「没有」档位里没有插件声明服务（服务的项、要服务的四个工具的开关都不列） */
   private declared(def: Def): boolean {
+    if (def.scene && def.scene !== devUi.get().scene) return false;
     if (devUi.get().service !== 'none') return true;
     const owner = def.owner;
     if (!owner) return true;
     if (owner.role === 'tool') return !CATALOG.find((t) => t.name === owner.tool)?.needsService;
-    return owner.plugin !== 'qweather';
+    return !SERVICE_PLUGINS.has(owner.plugin);
+  }
+
+  /** 服务的主机名写法不对：config，原因记在主机名那一项上（叠上这次要改的值再看） */
+  private hostProblem(
+    x: ServiceSpec,
+    merged: (name: string) => SettingValue | undefined,
+  ): SettingProblemItem | null {
+    const host = merged(x.hostCred);
+    return typeof host === 'string' && host && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host)
+      ? { name: x.hostCred, code: 'config', text: '主机名的写法不对' }
+      : null;
   }
 
   private flag(name: string): boolean {
@@ -616,37 +787,55 @@ export class MockSettings {
     return typeof st.value === 'string' && st.value.trim() !== '';
   }
 
+  /** 用量的演示档（演示面板）：今天的数超过上限、一次都没有、接口不给 */
+  private usage(today: number, max: number): number {
+    const mode = devUi.get().usage;
+    return mode === 'over' ? max + 1 : mode === 'none' ? 0 : today;
+  }
+
   private services(): SettingsService[] {
     if (devUi.get().service === 'none') return [];
-    const missing = QWEATHER_CREDS.filter((name) => !this.credSet(name));
-    const enabled = this.flag('QWEATHER_ENABLED');
-    return [
-      {
-        name: 'qweather',
-        title: '和风天气',
-        summary: '实时天气、分钟级降水、逐小时与逐天预报、天气预警。',
-        plugin: 'qweather',
-        enabled,
-        testable: true,
-        installed: enabled && missing.length === 0,
-        ...(missing.length ? { missing } : {}),
-        endpoints: QWEATHER_ENDPOINTS.length,
-        endpointList: QWEATHER_ENDPOINTS,
-        monitorTasks: 3,
-        minIntervalSeconds: this.num('QWEATHER_MIN_INTERVAL_MINUTES') * 60,
-        env: QWEATHER_CREDS.map((name) => ({ name, set: this.credSet(name) })),
-        maxRequestsPerDay: this.num('QWEATHER_MAX_REQUESTS_PER_DAY'),
-        requestsToday: 85,
+    return SERVICES.filter((x) => !x.scene || x.scene === devUi.get().scene).map(
+      (x): SettingsService => {
+        const missing = x.creds.filter((name) => !this.credSet(name));
+        const enabled = this.flag(`${x.prefix}_ENABLED`);
+        const max = this.num(`${x.prefix}_MAX_REQUESTS_PER_DAY`);
+        return {
+          name: x.name,
+          title: x.title,
+          summary: x.summary,
+          plugin: x.plugin,
+          enabled,
+          testable: true,
+          installed: enabled && missing.length === 0,
+          ...(missing.length ? { missing } : {}),
+          endpoints: x.endpoints.length,
+          endpointList: x.endpoints,
+          monitorTasks: x.monitorTasks,
+          minIntervalSeconds: this.num(`${x.prefix}_MIN_INTERVAL_MINUTES`) * 60,
+          env: x.creds.map((name) => ({ name, set: this.credSet(name) })),
+          maxRequestsPerDay: max,
+          requestsToday: this.usage(x.requestsToday, max),
+        };
       },
-    ];
+    );
   }
 
   private tools(): SettingsTool[] {
     const none = devUi.get().service === 'none';
     const anyService = this.services().some((x) => x.installed);
-    return CATALOG.filter((t) => !(none && t.needsService)).map((t): SettingsTool => {
+    const absent = devUi.get().usage === 'absent';
+    return CATALOG.filter(
+      (t) => !(none && t.needsService) && (!t.scene || t.scene === devUi.get().scene),
+    ).map((t): SettingsTool => {
       const missing = (t.creds ?? []).filter((name) => !this.credSet(name));
       const installed = missing.length === 0 && (!t.needsService || anyService);
+      const max = this.num('EXA_MAX_SEARCHES_PER_DAY');
+      const calls = installed ? { ...t.calls } : { total: 0, failed: 0 };
+      if (devUi.get().usage === 'none') {
+        calls.total = 0;
+        calls.failed = 0;
+      }
       return {
         name: t.name,
         title: t.title,
@@ -658,13 +847,13 @@ export class MockSettings {
           ? { needsService: true as const }
           : {}),
         testable: !!t.testable,
-        callsToday: installed ? { ...t.calls } : { total: 0, failed: 0 },
+        ...(absent ? {} : { callsToday: calls }),
         ...(t.name === 'web_search'
           ? {
               quota: {
                 title: '今日搜索',
-                today: installed ? t.calls.total : 0,
-                max: this.num('EXA_MAX_SEARCHES_PER_DAY'),
+                today: installed ? this.usage(t.calls.total, max) : 0,
+                max,
               },
             }
           : {}),
@@ -676,7 +865,7 @@ export class MockSettings {
   private groups(): SettingsToolGroup[] {
     const listed = new Set(this.tools().map((t) => t.name));
     const groups: SettingsToolGroup[] = [];
-    for (const pl of PLUGINS) {
+    for (const pl of PLUGINS.filter((x) => !x.scene || x.scene === devUi.get().scene)) {
       const tools = CATALOG.filter((t) => t.plugin === pl.name && listed.has(t.name)).map(
         (t) => t.name,
       );
@@ -804,20 +993,16 @@ export class MockSettings {
       const p = this.problem(name, v, merged);
       if (p) problems.push(p);
     }
-    // 一个服务的凭据一起检查（只演示主机名的写法）：原因记在检查指明的那一项上
-    const touchesService = entries.some(([name]) => {
-      const owner = this.states.get(name)?.def.owner;
-      return owner && owner.role !== 'tool' && owner.service === 'qweather';
-    });
-    const host = merged('QWEATHER_API_HOST');
-    if (
-      touchesService &&
-      !problems.length &&
-      typeof host === 'string' &&
-      host &&
-      !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host)
-    ) {
-      problems.push({ name: 'QWEATHER_API_HOST', code: 'config', text: '主机名的写法不对' });
+    // 一个服务的凭据一起检查（只演示主机名的写法）：这次动了某个服务的凭据，改完以后主机名写法不对的回 config，原因记在主机名那一项上
+    if (!problems.length) {
+      for (const x of SERVICES) {
+        const touches = entries.some(([name]) => {
+          const owner = this.states.get(name)?.def.owner;
+          return owner && owner.role !== 'tool' && owner.service === x.name;
+        });
+        const bad = touches ? this.hostProblem(x, merged) : null;
+        if (bad) problems.push(bad);
+      }
     }
     if (problems.length) throw new ApiError('有项不合规', 400, problems);
     let changed = false;
@@ -876,6 +1061,31 @@ export class MockSettings {
     onChange(this.event(true));
   }
 
+  /** 演示：另一个标签页拨了「在线搜索」的开关（工具的开关；推 settings 事件，带工具、服务的情况） */
+  externalTool(onChange: (ev: SettingsEvent) => void) {
+    const st = this.states.get(toolSwitch('web_search'))!;
+    st.value = st.value !== true;
+    st.source = 'file';
+    onChange(this.event(true));
+  }
+
+  private credN = 0;
+  /** 演示：另一个标签页改了和风天气的「凭据 ID」（一项凭据；推 settings 事件） */
+  externalCred(onChange: (ev: SettingsEvent) => void) {
+    const st = this.states.get('QWEATHER_KEY_ID')!;
+    st.value = `KEY-${++this.credN}`;
+    st.source = 'file';
+    onChange(this.event(true));
+  }
+
+  /** 演示：另一个标签页把在线搜索的「结果条数」加了 1（一项插件的设置项，到 10 回到 1；推 settings 事件） */
+  externalParam(onChange: (ev: SettingsEvent) => void) {
+    const st = this.states.get('EXA_RESULTS')!;
+    st.value = Number(st.value) >= 10 ? 1 : Number(st.value) + 1;
+    st.source = 'file';
+    onChange(this.event(true));
+  }
+
   /**
    * 演示：服务的三档。已安装：和风天气的五项凭据都有（私钥由文件给出）；缺变量：凭据 ID 和私钥没有；没有：没有插件声明服务。
    * 回到初始的值，开关开着。不推事件（演示面板接着重新读一次设置）
@@ -899,14 +1109,15 @@ export class MockSettings {
 
   /**
    * 测试凭据：先照改设置的规矩校验送来的值（只收这个目标自己的凭据），缺的每一项一个 required；没有这个目标、它不能测试时 400；
-   * 都过了结果由演示面板里「测试连接的结果」定：通、不通（401）、核心服务没响应。不保存，不推事件
+   * 都过了结果由演示面板里「测试凭据的结果」定：通、不通（401）、被拒（400）、核心服务没响应。不保存，不推事件
    */
   async probe(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
     await delay(700);
     const target = req.service ?? req.tool ?? '';
     const service = req.service ? this.services().find((x) => x.name === req.service) : undefined;
     const tool = req.tool ? CATALOG.find((t) => t.name === req.tool) : undefined;
-    const names = service ? QWEATHER_CREDS : (tool?.creds ?? []);
+    const spec = service ? SERVICES.find((x) => x.name === service.name) : undefined;
+    const names = spec ? spec.creds : (tool?.creds ?? []);
     if (!service && !tool) {
       throw new ApiError('没有这个目标', 400, [
         { name: target, code: 'unknown', text: '没有这个服务或工具' },
@@ -939,9 +1150,23 @@ export class MockSettings {
         if (!has) problems.push({ name, code: 'required', text: '须填写' });
       }
     }
+    // 一个服务的凭据一起检查：照这份凭据（送来的叠在存着的上）看主机名的写法
+    const bad = spec ? this.hostProblem(spec, merged) : null;
+    if (bad && !problems.length) problems.push(bad);
     if (problems.length) throw new ApiError('有项不合规', 400, problems);
-    const mode = devUi.get().settingsProbe;
+    const mode = devUi.get().credProbe;
     if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
+    if (mode === 'reject') {
+      // 演示「被拒」：核心服务说这份凭据检查不过（服务：config，工具：值的类型有误），原因记在第一项凭据上
+      const first = spec ? spec.hostCred : names[0];
+      throw new ApiError(
+        '有项不合规',
+        400,
+        spec
+          ? [{ name: first, code: 'config', text: '主机名的写法不对' }]
+          : [{ name: first, code: 'type', text: '值的类型有误' }],
+      );
+    }
     if (mode === 'fail') return { ok: false, durationMs: 340, error: '请求失败（401）' };
     return { ok: true, durationMs: 412 };
   }

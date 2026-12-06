@@ -429,13 +429,14 @@ export const STARTUP_LABELS: Record<string, string> = {
 
 /**
  * 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面）。
- * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面
- * （插件的项、工具的开关第 9 步再列）
+ * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面；
+ * 那一组后面接插件的项（凭据、设置项、服务的三项、工具的开关，由接口的 owner 认，见 changed-rules.ts 的 pluginRows）
  */
 export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'server').map((g) => ({
   id: g.id,
   name: g.name,
   prompts: g.custom === 'prompts',
+  plugins: g.id === 'tools',
   fields:
     g.id === 'tools'
       ? [{ name: 'LUOLI_MEMORY', label: '记忆' }]

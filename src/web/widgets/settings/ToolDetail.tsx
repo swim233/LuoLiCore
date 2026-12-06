@@ -195,6 +195,7 @@ function SecretBox({
   value,
   placeholder,
   disabled,
+  readOnly,
   invalid,
   autoFocus,
   onChange,
@@ -207,6 +208,8 @@ function SecretBox({
   value: string;
   placeholder: string;
   disabled: boolean;
+  /** 正在存：输入框只读，不用 disabled（带着焦点的输入框变成 disabled 时焦点会丢到 body） */
+  readOnly?: boolean;
   invalid: boolean;
   autoFocus?: boolean;
   onChange: (text: string) => void;
@@ -233,6 +236,7 @@ function SecretBox({
       maxRows={8}
       spellCheck={false}
       disabled={disabled}
+      readOnly={readOnly}
       invalid={invalid}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
@@ -246,6 +250,7 @@ function SecretBox({
       aria-label={label}
       value={value}
       disabled={disabled}
+      readOnly={readOnly}
       invalid={invalid}
       placeholder={placeholder}
       onValueChange={onChange}
@@ -274,10 +279,10 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
   const text = c.edits[name];
   const editing = text !== undefined;
   const busy = !!c.busy[name];
-  const off = down || busy;
   const id = 'st-' + name;
   const input = !set || editing;
-  // 存完（成功、失败都算）焦点回到这一行：成功后密码框换成「替换」钮、清除后换成密码框，存的期间输入框和钮是禁用的，焦点会丢
+  // 存的期间输入框只读、钮用 aria-disabled（不用原生 disabled：带着焦点变成 disabled，焦点会丢到 body）；
+  // 存完焦点还回来：成功后密码框换成「替换」钮、清除后换成密码框，原来的元素没了，焦点只能重新放
   const save = async () => {
     const ok = await saveToolCred(name, label, probeFor);
     if (ok === true) toast(`${label} 已保存`);
@@ -304,17 +309,28 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
           autoFocus={set}
           value={text ?? ''}
           placeholder={set ? '粘贴新的值' : `粘贴 ${label}`}
-          disabled={off}
+          disabled={down}
+          readOnly={busy}
           invalid={!!c.errors[name]}
           onChange={(t) => setToolCred(name, probeFor, t)}
           onEnter={typed ? () => void save() : undefined}
           onEscape={editing ? cancel : undefined}
         />
-        <Button variant="primary" disabled={off || !typed} onClick={() => void save()}>
+        <Button
+          variant="primary"
+          disabled={down || !typed}
+          aria-disabled={busy || undefined}
+          onClick={() => void save()}
+        >
           {busy ? '保存中…' : '保存'}
         </Button>
         {set && (
-          <Button variant="ghost" disabled={off} onClick={cancel}>
+          <Button
+            variant="ghost"
+            disabled={down}
+            aria-disabled={busy || undefined}
+            onClick={cancel}
+          >
             取消
           </Button>
         )}
@@ -330,7 +346,8 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
         <Button
           size="sm"
           id={id}
-          disabled={off}
+          disabled={down}
+          aria-disabled={busy || undefined}
           aria-label={`替换 ${label}`}
           onClick={() => startToolCred(name)}
         >
@@ -340,7 +357,8 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
           size="sm"
           variant="ghost"
           armedLabel="再点一次清除"
-          disabled={off}
+          disabled={down}
+          aria-disabled={busy || undefined}
           onConfirm={() => void clear()}
         >
           清除
@@ -390,7 +408,8 @@ function ToolCreds({ g }: { g: SettingsToolGroup }) {
         <div className="st-testrow">
           <Button
             size="sm"
-            disabled={down || saving || !ready || probe.phase === 'busy'}
+            disabled={down || !ready}
+            aria-disabled={saving || probe.phase === 'busy' || undefined}
             onClick={() =>
               void probeTool(
                 probeT.name,
@@ -521,7 +540,9 @@ const MASTER_NOTE = '关闭后不再读取和修改记忆，已有的记忆保�
 function CredRow({ service, item }: { service: string; item: SettingItem }) {
   const st = useServiceCreds(service);
   const down = useLinkPhase() === 'down';
-  const off = down || st.applying;
+  // 应用中：输入框只读、钮 aria-disabled（原生 disabled 会让带着焦点的元素丢焦点）
+  const lock = { disabled: down, 'aria-disabled': st.applying || undefined } as const;
+  const ro = { disabled: down, readOnly: st.applying } as const;
   const name = item.name;
   const label = item.title ?? name;
   const draft = st.drafts[name];
@@ -540,7 +561,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
     body = (
       <div className="st-secret">
         <span className="st-secret-note">应用后清除</span>
-        <Button size="sm" variant="ghost" disabled={off} onClick={cancel}>
+        <Button size="sm" variant="ghost" {...lock} onClick={cancel}>
           撤销
         </Button>
       </div>
@@ -556,12 +577,12 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
           autoFocus
           value={draft}
           placeholder={item.multiline ? '粘贴内容' : '粘贴新的值'}
-          disabled={off}
+          {...ro}
           invalid={!!problem}
           onChange={(t) => setCredDraft(service, name, t)}
           onEscape={cancel}
         />
-        <Button variant="ghost" size={item.multiline ? 'sm' : 'lg'} disabled={off} onClick={cancel}>
+        <Button variant="ghost" size={item.multiline ? 'sm' : 'lg'} {...lock} onClick={cancel}>
           取消
         </Button>
       </div>
@@ -578,7 +599,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
         <Button
           size="sm"
           id={id}
-          disabled={off}
+          {...lock}
           aria-label={`${set ? '替换' : '设置'} ${label}`}
           onClick={() => setCredDraft(service, name, '')}
         >
@@ -589,7 +610,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
             size="sm"
             variant="ghost"
             armedLabel="再点一次清除"
-            disabled={off}
+            {...lock}
             onConfirm={() => setCredDraft(service, name, null)}
           >
             清除
@@ -617,7 +638,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
         minRows={3}
         maxRows={8}
         spellCheck={false}
-        disabled={off}
+        {...ro}
         invalid={!!problem}
         placeholder="未设置"
         onChange={(e) => setCredDraft(service, name, e.target.value)}
@@ -633,7 +654,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
         aria-label={label}
         value={text}
         spellCheck={false}
-        disabled={off}
+        {...ro}
         invalid={!!problem}
         placeholder="未设置"
         onValueChange={(t) => setCredDraft(service, name, t)}
@@ -720,7 +741,8 @@ export function ServiceDetail({ name }: { name: string }) {
           {testable && (
             <Button
               size="sm"
-              disabled={st.probe.phase === 'busy' || st.applying || down}
+              disabled={down}
+              aria-disabled={st.probe.phase === 'busy' || st.applying || undefined}
               onClick={() => void probeService(name)}
             >
               测试
@@ -730,12 +752,17 @@ export function ServiceDetail({ name }: { name: string }) {
             {foot ?? <ProbeNote p={st.probe} />}
           </span>
           <span className="st-bar-btns">
-            <Button variant="ghost" disabled={st.applying} onClick={() => dropCredDrafts(name)}>
+            <Button
+              variant="ghost"
+              aria-disabled={st.applying || undefined}
+              onClick={() => dropCredDrafts(name)}
+            >
               取消
             </Button>
             <Button
               variant="primary"
-              disabled={st.applying || down}
+              disabled={down}
+              aria-disabled={st.applying || undefined}
               title="Ctrl+S"
               onClick={() => void applyCreds(name)}
             >
@@ -768,7 +795,8 @@ export function ServiceDetail({ name }: { name: string }) {
               <>
                 <Button
                   size="sm"
-                  disabled={st.probe.phase === 'busy' || st.applying || down}
+                  disabled={down}
+                  aria-disabled={st.probe.phase === 'busy' || st.applying || undefined}
                   onClick={() => void probeService(name)}
                 >
                   测试

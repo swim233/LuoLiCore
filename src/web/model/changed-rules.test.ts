@@ -3,7 +3,10 @@ import type { PromptItem, SettingItem, SettingValue } from '../../server/types';
 import {
   changedRows,
   promptKey,
+  restoredText,
   restoreProblemText,
+  restoreTo,
+  rowName,
   showValue,
   valueBefore,
 } from './changed-rules';
@@ -152,6 +155,296 @@ describe('changedRows', () => {
     const items = { STEPS: item('STEPS', 'int', 80, 'file', { source: 'default', value: 50 }) };
     expect(changedRows(layout, items, [], names)).toHaveLength(1);
     expect(changedRows(layout, {}, [], names)).toEqual([]);
+  });
+});
+
+/* ---------- 插件的项（ADR-0023） ---------- */
+
+const toolsLayout: GroupMeta[] = [
+  ...layout,
+  {
+    id: 'tools',
+    name: '工具与服务',
+    fields: [{ name: 'MEMORY', label: '记忆' }],
+    plugins: true,
+  },
+];
+type Ctx = NonNullable<Parameters<typeof changedRows>[4]>;
+const ctx: Ctx = {
+  services: [{ name: 'svc', title: '和风天气' } as Ctx['services'][number]],
+  tools: [
+    { name: 'web_search', title: '在线搜索', enabled: true, installed: true, testable: true },
+    { name: 'add_memory', title: '新增记忆', enabled: true, installed: true, testable: false },
+  ],
+  toolGroups: [
+    { id: 'exa', title: '在线搜索', plugin: 'exa', tools: ['web_search'] },
+    { id: 'fetch', title: '抓取网页', plugin: 'fetch', tools: ['fetch'] },
+  ],
+};
+type Owner = NonNullable<SettingItem['owner']>;
+const plug = (
+  name: string,
+  kind: 'text' | 'int' | 'switch',
+  value: SettingValue | undefined,
+  owner: Owner,
+  extra: Partial<SettingItem> & { title: string },
+  fallback?: { source: 'env' | 'default'; value?: SettingValue },
+) =>
+  ({
+    group: 'tools',
+    required: false,
+    name,
+    kind,
+    value,
+    source: 'file',
+    owner,
+    ...(fallback ? { fallback } : {}),
+    ...extra,
+  }) as SettingItem;
+const plugSecret = (
+  name: string,
+  set: boolean,
+  owner: Owner,
+  extra: Partial<SettingItem> & { title: string },
+  fallback?: { source: 'env' | 'default'; set: boolean },
+) =>
+  ({
+    group: 'tools',
+    required: false,
+    name,
+    kind: 'secret',
+    set,
+    source: 'file',
+    owner,
+    ...(fallback ? { fallback } : {}),
+    ...extra,
+  }) as SettingItem;
+const svcOwner = (role: 'credential' | 'enabled' | 'max-requests' | 'min-interval'): Owner => ({
+  plugin: 'qweather',
+  service: 'svc',
+  role,
+});
+const pluginItems = (): SettingItem[] => [
+  plug(
+    'HOST',
+    'text',
+    'a.example.invalid',
+    svcOwner('credential'),
+    { title: '主机名' },
+    {
+      source: 'env',
+      value: 'b.example.invalid',
+    },
+  ),
+  plugSecret(
+    'PK',
+    true,
+    svcOwner('credential'),
+    { title: '私钥' },
+    { source: 'default', set: false },
+  ),
+  plug(
+    'SVC_ENABLED',
+    'switch',
+    false,
+    svcOwner('enabled'),
+    { title: '启用' },
+    {
+      source: 'default',
+      value: true,
+    },
+  ),
+  plug(
+    'SVC_MAX',
+    'int',
+    800,
+    svcOwner('max-requests'),
+    { title: '每日请求上限', unit: '次' },
+    {
+      source: 'default',
+      value: 1500,
+    },
+  ),
+  plug(
+    'SVC_MIN',
+    'int',
+    10,
+    svcOwner('min-interval'),
+    { title: '监听最短间隔', unit: '分钟' },
+    {
+      source: 'default',
+      value: 5,
+    },
+  ),
+  plugSecret(
+    'EXA_KEY',
+    false,
+    { plugin: 'exa', role: 'credential' },
+    { title: 'API key' },
+    {
+      source: 'env',
+      set: true,
+    },
+  ),
+  plug(
+    'FETCH_MAX',
+    'int',
+    30000,
+    { plugin: 'fetch', role: 'setting' },
+    {
+      title: '单次返回的字数上限',
+      unit: '字符',
+    },
+    { source: 'default', value: 20000 },
+  ),
+  plug(
+    'LUOLI_TOOL_WEB_SEARCH',
+    'switch',
+    false,
+    { role: 'tool', tool: 'web_search', plugin: 'exa' },
+    {
+      title: '在线搜索',
+    },
+    { source: 'default', value: true },
+  ),
+];
+
+describe('changedRows：插件的项', () => {
+  const all = (extra: SettingItem[] = []) =>
+    Object.fromEntries(
+      [
+        item('MEMORY', 'switch', false, 'file', { source: 'default', value: true }),
+        ...pluginItems(),
+        ...extra,
+      ].map((i) => [i.name, i]),
+    );
+  const rows = (items: Record<string, SettingItem>) =>
+    changedRows(toolsLayout, items, [], names, ctx);
+
+  it('排在「工具与服务」那一组里：记忆的总开关后面，照接口 items 的次序；分组名写属于谁，名称写这一项的名称', () => {
+    const r = rows(all());
+    expect(r.map((x) => [x.key, x.group, x.label])).toEqual([
+      ['MEMORY', '工具与服务', '记忆'],
+      ['HOST', '和风天气', '主机名'],
+      ['PK', '和风天气', '私钥'],
+      ['SVC_ENABLED', '和风天气', '启用'],
+      ['SVC_MAX', '和风天气', '每日请求上限'],
+      ['SVC_MIN', '和风天气', '监听最短间隔'],
+      ['EXA_KEY', '在线搜索', 'API key'],
+      ['FETCH_MAX', '抓取网页', '单次返回的字数上限'],
+      ['LUOLI_TOOL_WEB_SEARCH', '工具', '在线搜索'],
+    ]);
+  });
+
+  it('恢复成功的提示、钮的读屏名：插件的项带归属（「已恢复：和风天气 启用」），原有的项和提示词只写名称', () => {
+    const r = rows(all());
+    const by = Object.fromEntries(r.map((x) => [x.key, x]));
+    expect(restoredText(by.SVC_ENABLED)).toBe('已恢复：和风天气 启用');
+    expect(restoredText(by.EXA_KEY)).toBe('已恢复：在线搜索 API key');
+    expect(restoredText(by.LUOLI_TOOL_WEB_SEARCH)).toBe('已恢复：工具 在线搜索');
+    expect(rowName(by.FETCH_MAX)).toBe('抓取网页 单次返回的字数上限');
+    // 原有的 28 项（记忆也是）、提示词：照旧
+    expect(by.MEMORY.plugin).toBeUndefined();
+    expect(restoredText(by.MEMORY)).toBe('已恢复：记忆');
+    const own = changedRows(
+      layout,
+      { STEPS: item('STEPS', 'int', 80, 'file', { source: 'default', value: 50 }) },
+      [prompt('summary', true)],
+      names,
+    );
+    expect(own.map(restoredText)).toEqual(['已恢复：名称:summary', '已恢复：最多步数']);
+    // 插件的项都带这个标记
+    expect(r.filter((x) => x.plugin).length).toBe(8);
+  });
+
+  it('排在 Telegram 的项后面（左边分组的先后）', () => {
+    const r = rows(all([item('CHATS', 'ids', ['1'], 'file', { source: 'default', value: [] })]));
+    expect(r.map((x) => x.key).slice(-9)).toEqual([
+      'MEMORY',
+      'HOST',
+      'PK',
+      'SVC_ENABLED',
+      'SVC_MAX',
+      'SVC_MIN',
+      'EXA_KEY',
+      'FETCH_MAX',
+      'LUOLI_TOOL_WEB_SEARCH',
+    ]);
+    expect(r.findIndex((x) => x.key === 'CHATS')).toBeLessThan(
+      r.findIndex((x) => x.key === 'MEMORY'),
+    );
+  });
+
+  it('当前的值、恢复为：数字带接口给的单位，开关写开关，默认和 .env 的来历', () => {
+    const byKey = Object.fromEntries(rows(all()).map((x) => [x.key, x]));
+    expect(byKey.HOST).toMatchObject({ now: 'a.example.invalid', to: 'b.example.invalid（.env）' });
+    expect(byKey.SVC_ENABLED).toMatchObject({ now: '关', to: '开（默认）' });
+    expect(byKey.SVC_MAX).toMatchObject({ now: '800 次', to: '1500 次（默认）' });
+    expect(byKey.SVC_MIN).toMatchObject({ now: '10 分钟', to: '5 分钟（默认）' });
+    expect(byKey.FETCH_MAX).toMatchObject({ now: '30000 字符', to: '20000 字符（默认）' });
+    expect(byKey.LUOLI_TOOL_WEB_SEARCH).toMatchObject({ now: '关', to: '开（默认）' });
+  });
+
+  it('密钥：只写已替换、已清除，恢复为 .env 中的值或未设置，不带任何值', () => {
+    const byKey = Object.fromEntries(rows(all()).map((x) => [x.key, x]));
+    expect(byKey.PK).toMatchObject({ now: '已替换', to: '未设置', secret: true });
+    expect(byKey.EXA_KEY).toMatchObject({ now: '已清除', to: '.env 中的值', secret: true });
+  });
+
+  it('来历不是设置文件的不列；核心服务原有的项（没有 owner）只由 layout 列', () => {
+    const items = all();
+    items.HOST = { ...items.HOST, source: 'env' } as SettingItem;
+    items.SVC_ENABLED = { ...items.SVC_ENABLED, source: 'default' } as SettingItem;
+    const keys = rows(items).map((x) => x.key);
+    expect(keys).not.toContain('HOST');
+    expect(keys).not.toContain('SVC_ENABLED');
+    // 原有的项来历是设置文件但不在 layout 里：不列（owner 是 undefined，不当插件的项）
+    const stray = rows({ ...items, STRAY: item('STRAY', 'text', 'x', 'file') });
+    expect(stray.map((x) => x.key)).not.toContain('STRAY');
+  });
+
+  it('认不出的服务、插件：写服务名、插件名；工具的开关认不出工具时写项自己的名称', () => {
+    const lonely = Object.fromEntries(
+      [
+        plug(
+          'A',
+          'text',
+          'x',
+          { plugin: 'p', service: 'gone', role: 'credential' },
+          { title: '名称' },
+        ),
+        plug('B', 'text', 'x', { plugin: 'solo', role: 'setting' }, { title: '参数' }),
+        plug('C', 'switch', false, { role: 'tool', tool: 'ghost' }, { title: '幽灵' }),
+      ].map((i) => [i.name, i]),
+    );
+    expect(rows(lonely).map((x) => [x.group, x.label])).toEqual([
+      ['gone', '名称'],
+      ['solo', '参数'],
+      ['工具', '幽灵'],
+    ]);
+  });
+
+  it('没给插件的上下文时只列 layout 里的项（原有的调用方式不变）', () => {
+    const r = changedRows(toolsLayout, all(), [], names);
+    expect(r.map((x) => x.key)).toEqual(['MEMORY']);
+  });
+});
+
+describe('restoreTo：由文件给出的密钥', () => {
+  it('没有 .env 的值时，指向文件的环境变量设了就写「{变量名} 指向的文件」；.env 里有值时仍写 .env 中的值', () => {
+    const file = { env: 'PK_FILE', set: true };
+    const withFile = (set: boolean, fallbackSet?: boolean) =>
+      plugSecret(
+        'PK',
+        true,
+        svcOwner('credential'),
+        { title: '私钥', file: { ...file, set } },
+        fallbackSet === undefined ? undefined : { source: 'env', set: fallbackSet },
+      );
+    expect(restoreTo(withFile(true))).toBe('PK_FILE 指向的文件');
+    expect(restoreTo(withFile(true, false))).toBe('PK_FILE 指向的文件');
+    expect(restoreTo(withFile(true, true))).toBe('.env 中的值');
+    expect(restoreTo(withFile(false))).toBe('未设置');
   });
 });
 

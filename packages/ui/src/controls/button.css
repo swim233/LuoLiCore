@@ -90,26 +90,29 @@
     background: var(--ll-ctl-bg-on);
     color: var(--ll-fg);
   }
-  .ll-btn:disabled {
+  .ll-btn:disabled,
+  .ll-btn[aria-disabled='true'] {
     opacity: var(--ll-disabled-opacity);
     cursor: default;
   }
 
   /* 悬停只在有鼠标的设备上；primary、danger 悬停不变 */
   @media (hover: hover) {
-    .ll-btn:where(:not([data-variant]), [data-variant='soft']):not(:disabled):hover {
+    .ll-btn:where(:not([data-variant]), [data-variant='soft']):not(:disabled):not(
+        [aria-disabled='true']
+      ):hover {
       background: var(--ll-ctl-bg-hover);
       color: var(--ll-fg);
     }
-    .ll-btn[data-variant='ghost']:not(:disabled):hover {
+    .ll-btn[data-variant='ghost']:not(:disabled):not([aria-disabled='true']):hover {
       background: var(--ll-ctl-bg);
       color: var(--ll-fg);
     }
-    .ll-btn[data-variant='glass']:not(:disabled):hover {
+    .ll-btn[data-variant='glass']:not(:disabled):not([aria-disabled='true']):hover {
       background: color-mix(in srgb, var(--ll-glass-bg) 70%, var(--ll-ctl-bg-hover));
     }
     /* 按下保持的在悬停时也不变 */
-    .ll-btn[aria-pressed='true']:not(:disabled):hover {
+    .ll-btn[aria-pressed='true']:not(:disabled):not([aria-disabled='true']):hover {
       background: var(--ll-ctl-bg-on);
       color: var(--ll-fg);
     }

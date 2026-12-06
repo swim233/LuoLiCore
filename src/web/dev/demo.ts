@@ -319,6 +319,18 @@ export const ACTIONS: Record<string, () => void> = {
     server.externalModel();
     toast('另一页把「模型」改成了 demo-chat-other');
   },
+  'tool-external'() {
+    server.externalTool();
+    toast('另一页拨了「在线搜索」的开关');
+  },
+  'cred-external'() {
+    server.externalCred();
+    toast('另一页改了和风天气的「凭据 ID」');
+  },
+  'param-external'() {
+    server.externalParam();
+    toast('另一页改了在线搜索的「结果条数」');
+  },
   'prompt-external'() {
     server.externalPrompt();
     toast('另一页保存了「摘要指令」');
