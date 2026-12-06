@@ -5,6 +5,7 @@ import {
   type TextStreamPart,
   type ToolSet,
 } from 'ai';
+import { imageMediaTypeOf } from './files.js';
 import type { Message } from './message.js';
 import type { FreshImageTag } from './tool-content.js';
 
@@ -24,7 +25,7 @@ export function isRejectedRequest(error: unknown): boolean {
 
 /**
  * 可疑图片：最后一条助手消息之后的用户消息里、还没被标记的 `luoli-file:` 图片，按消息 id 分组；
- * 没有助手消息时整段都算。读不到的文件不算（发给模型的是「[图片已丢失]」）
+ * 没有助手消息时整段都算。读不到的文件、不是图片的地址不算（发给模型的是「[图片已丢失]」，见 inlineFiles）
  */
 export async function suspectImages(
   history: Message[],
@@ -36,7 +37,7 @@ export async function suspectImages(
     if (message.role !== 'user') continue;
     const urls: string[] = [];
     for (const part of message.parts) {
-      if (part.type !== 'file' || !part.url.startsWith('luoli-file:')) continue;
+      if (part.type !== 'file' || imageMediaTypeOf(part.url) === undefined) continue;
       if (message.metadata?.unreadableFiles?.includes(part.url)) continue;
       if (await readable(part.url)) urls.push(part.url);
     }
@@ -143,7 +144,8 @@ const unreadableImage = '[图片无法读取]';
  * 记进 unreadable，换成「[图片无法读取]」立即再请求一次，SDK 只看到这次的结果；这次回复余下的请求
  * 里，记下的图片都换成占位。重试的请求经过内层的中间件，照常计入请求次数。没有可疑图片、或重试
  * 仍失败时，错误照原样交给 SDK。
- * unreadable 是换掉的图片的地址，回复写入历史时记进 metadata，以后的请求也用占位
+ * unreadable 是换掉的图片的地址（只在这一次回复交给模型的图片是它的标记，见 isTransientImageKey），回复写入
+ * 历史时把地址记进 metadata，以后的请求也用占位
  */
 export function toolImageFallback(onFallback: (urls: string[], error: unknown) => void): {
   middleware: LanguageModelMiddleware;

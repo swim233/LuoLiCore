@@ -13,12 +13,22 @@ export { editMessage } from './edit.js';
 export { errorKind } from './errors.js';
 export {
   createMemoryFileStore,
+  fileTypeOf,
+  fileTypeOfUrl,
+  fileTypes,
+  fileTypesMatching,
+  imageMediaTypeOf,
+  isStorableFile,
   isSupportedImage,
-  isSupportedMediaType,
-  mediaTypeOf,
+  isSupportedImageType,
+  isUtf8Text,
+  matchesSignature,
   openFileStore,
-  type FileStore,
+  type FileCategory,
   type FileRef,
+  type FileSignature,
+  type FileStore,
+  type FileType,
   type NewFile,
 } from './files.js';
 export { imageSize, type ImageSize } from './image-size.js';

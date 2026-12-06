@@ -336,6 +336,19 @@ describe('网页会话：发消息', () => {
     expect(bad).toBe(400);
   });
 
+  it('文件存储里图片以外的类型（ADR-0024）不能当作消息里的图片：400，消息不写入', async () => {
+    const { post, fileStore, storage } = await setup(scripted(answer('收到')));
+    const pdf = await fileStore.save({
+      data: new TextEncoder().encode('%PDF-1.7'),
+      mediaType: 'application/pdf',
+    });
+
+    const response = await post('/api/chat', { text: '看', files: [pdf] });
+
+    expect(response.status).toBe(400);
+    expect(await storage.listConversations('web')).toEqual([]);
+  });
+
   it('分块传输的请求体（没有 Content-Length）照收；超过 1 MB 的 413', async () => {
     const { request, history } = await setup(scripted(answer('收到')));
     const send = (text: string) => {

@@ -1,6 +1,6 @@
 import { asSchema, isToolUIPart } from 'ai';
 import type { Message } from './message.js';
-import { isStoredToolContent, toolContentText } from './tool-content.js';
+import { isStoredToolContent, toolContentText, toolContentTransientText } from './tool-content.js';
 import type { InstalledTool, ToolDefinition } from './tools.js';
 
 /*
@@ -45,7 +45,9 @@ export function requestChars({
 
 /**
  * 一条消息的正文有多少字：文字、思考的文字；工具调用的参数（参数本身的 JSON）；工具的结果（文字原样，
- * 别的是值的 JSON，带图片的结果只数里面的文字）和出错的说明。图片、文件和别的部件不算
+ * 别的是值的 JSON，带图片的结果只数里面的文字）和出错的说明。图片、文件和别的部件不算。
+ * 带图片的结果里只在这一次回复交给模型的文字也数：没经过呈现的工具结果（那次回复自己前几步的）在那次回复
+ * 后面几步的请求里带着它；经过呈现的（以后的回复里的历史）已经没有这一部分，数出来是 0。给界面的数据不数
  */
 export function messageChars(message: Message): number {
   return sum(
@@ -60,10 +62,15 @@ export function messageChars(message: Message): number {
   );
 }
 
-/** 工具的结果：字符串原样，带图片的结果（StoredToolContent）只数文字，别的数值的 JSON */
+/**
+ * 工具的结果：字符串原样，带图片的结果（StoredToolContent）只数文字（常驻的和只在这一次回复的），
+ * 别的数值的 JSON
+ */
 function outputChars(output: unknown): number {
   if (typeof output === 'string') return output.length;
-  if (isStoredToolContent(output)) return toolContentText(output).length;
+  if (isStoredToolContent(output)) {
+    return toolContentText(output).length + toolContentTransientText(output).length;
+  }
   return jsonChars(output);
 }
 

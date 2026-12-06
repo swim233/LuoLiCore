@@ -494,6 +494,50 @@ describe('消息', () => {
     });
   });
 
+  it('工具结果带只在这一次回复的部分、给界面的数据（ADR-0024）：长度只算常驻的文字，images 只有常驻的图片', async () => {
+    const storage = createMemoryStorage();
+    const fileStore = createMemoryFileStore();
+    const image = await fileStore.save({ data: png(800, 600, 'kept'), mediaType: 'image/png' });
+    const output: StoredToolContent = {
+      type: 'luoli-content',
+      parts: [
+        { type: 'text', text: '已发送' },
+        { type: 'image', url: image, mediaType: 'image/png', width: 800, height: 600, bytes: 52 },
+      ],
+      transient: [
+        { type: 'text', text: '以下附上已发送的图片。' },
+        { type: 'image', mediaType: 'image/png', width: 10, height: 10, bytes: 99 },
+      ],
+      ui: { files: [{ name: 'cat.png' }] },
+    };
+    const tools = [
+      { type: 'tool-send', toolCallId: 'short', state: 'output-available', input: {}, output },
+      {
+        type: 'tool-send',
+        toolCallId: 'long',
+        state: 'output-available',
+        input: {},
+        output: { ...output, parts: [{ type: 'text', text: '长'.repeat(3000) }] },
+      },
+    ] as unknown as Part[];
+    const id = await conversation(storage, { platform: 'cli' }, [message('assistant', tools)]);
+    const { request } = await testService({ storage, fileStore });
+
+    const { messages } = await json<MessagesResponse>(request(`/api/conversations/${id}/messages`));
+    const [got] = messages as [ApiMessage];
+    const parts = got.message.parts as Array<Record<string, unknown>>;
+
+    expect(got.tools).toEqual({
+      short: { chars: 3, truncated: false },
+      long: { chars: 3000, truncated: true },
+    });
+    expect(parts[0]!.output).toEqual(output);
+    expect(parts[1]!.output).toMatchObject({ parts: [{ type: 'text', text: '长'.repeat(2000) }] });
+    expect(got.images).toEqual({
+      [image]: { src: `/api/files/${image.slice('luoli-file:'.length)}`, width: 800, height: 600 },
+    });
+  });
+
   it('存下来的消息形状不对：不让整批失败，缺的按空算，坏的段原样放过', async () => {
     // 核心写不出这样的消息：直接改 SQLite 里存的 JSON
     const dir = await mkdtemp(join(tmpdir(), 'luoli-odd-'));
@@ -790,6 +834,25 @@ describe('文件', () => {
     expect(response.headers.get('content-type')).toBe('image/png');
     expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(data);
+  });
+
+  it('文件存储里图片以外的类型（ADR-0024）照旧取不到：名字不对 400，消息里的不当图片', async () => {
+    const fileStore = createMemoryFileStore();
+    const pdf = await fileStore.save({
+      data: new TextEncoder().encode('%PDF-1.7'),
+      mediaType: 'application/pdf',
+    });
+    const storage = createMemoryStorage();
+    const id = await conversation(storage, { platform: 'cli' }, [
+      message('user', [{ type: 'file', mediaType: 'application/pdf', url: pdf }]),
+    ]);
+    const { request } = await testService({ storage, fileStore });
+
+    const response = await request(`/api/files/${pdf.slice('luoli-file:'.length)}`);
+    expect(response.status).toBe(400);
+    // 消息里指向它的文件段不当图片显示
+    const { messages } = await json<MessagesResponse>(request(`/api/conversations/${id}/messages`));
+    expect(messages[0]!.images).toEqual({ [pdf]: null });
   });
 
   it('不在的文件 404；名字不对 400；路径穿越读不到东西', async () => {

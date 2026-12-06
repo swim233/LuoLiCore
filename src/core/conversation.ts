@@ -14,6 +14,7 @@ import { trackAttempts } from './attempts.js';
 import { estimateTokens, requestChars, toolSpecs } from './context-size.js';
 import { errorKind, summarizeError } from './errors.js';
 import {
+  assertImage,
   createMemoryFileStore,
   inlineFiles,
   type FileRef,
@@ -66,7 +67,12 @@ import type {
   StoredSegment,
   ToolCall,
 } from './storage/types.js';
-import { isStoredToolContent, toolContentOutput } from './tool-content.js';
+import {
+  createTransientImages,
+  isStoredToolContent,
+  isTransientImageKey,
+  toolContentOutput,
+} from './tool-content.js';
 import { hasToolCalls, settleToolParts, toolHistory } from './tool-history.js';
 import { runTool, toToolSet, ToolError, watchToolCalls, type InstalledTool } from './tools.js';
 
@@ -92,6 +98,8 @@ export type Conversation = {
    * 工具结果可以带图片（TextAndImages）：图片存进文件存储，当次回复里交给模型看，以后的回复里
    * 照样发。某一步的请求因为这次回复工具结果里的图片被拒收时，换成占位重试这一步，余下的步也用
    * 占位，回复写入历史时把这些图片记进 metadata 的 unreadableFiles，以后的请求都用占位。
+   * 带图片的结果另带的只在这一次回复交给模型的部分（TextAndImages 的 transient）只在这次回复里交给模型，
+   * 图片不存、回复结束就放掉，以后的回复与摘要里没有；给界面的数据（ui）存进历史、出现在流里，从不发给模型。
    * 正常完成且输入超过压缩阈值时，在后台压缩。
    * 装了工具时一次回复可以有多步：模型调了工具，执行完把结果交回模型再请求一次，直到不再调工具
    * 或碰到上限（步数、总时长）。工具出错、超时、参数不对都以错误结果交给模型，循环照常继续，
@@ -507,6 +515,7 @@ export function createConversation({
     logFields,
     notify,
     kind,
+    unsavedImages,
   }: {
     /** 这次回复或摘要开始时取到的设置 */
     settings: ConversationSettings;
@@ -516,6 +525,8 @@ export function createConversation({
     notify: (chunk: MessageChunk) => void;
     /** 模型调用表里区分用途的几列 */
     kind: Pick<ModelCall, 'purpose' | 'summaryReason' | 'replyId'>;
+    /** 请求记录里不留数据的图片（只在这一次回复交给模型的图片，见 TransientImages 的 digests） */
+    unsavedImages?: ReadonlySet<string>;
   }) {
     const {
       model,
@@ -550,7 +561,13 @@ export function createConversation({
       request:
         conversationId === undefined
           ? undefined
-          : { conversationId, purpose: kind.purpose, replyId: kind.replyId, timeoutText },
+          : {
+              conversationId,
+              purpose: kind.purpose,
+              replyId: kind.replyId,
+              timeoutText,
+              ...(unsavedImages ? { unsavedImages } : {}),
+            },
     });
     // 本次回复工具结果里的图片被拒收时换成占位重试；套在 tracker 外层，重试的请求照常计数。
     // 被接住的那次失败 SDK 看不到，tracker 也不算进请求失败，之后的重试序号与 SDK 一致
@@ -817,8 +834,13 @@ export function createConversation({
     forward,
     replyTo,
   }: AppendInput): Promise<Message> {
+    // 只收图片：文件存储也收别的类型，用户消息里的文件照旧只能是图片（不是时报错，说明同文件存储）
     const urls = await Promise.all(
-      files.map((file) => ('url' in file ? file.url : fileStore.save(file))),
+      files.map((file) => {
+        if ('url' in file) return file.url;
+        assertImage(file);
+        return fileStore.save(file);
+      }),
     );
     return {
       id: generateId(),
@@ -897,12 +919,15 @@ export function createConversation({
       const startedAt = Date.now();
 
       let writeNotice: (chunk: MessageChunk) => void = () => {};
+      // 工具结果里只在这一次回复交给模型的图片的数据：只在内存里，回复结束时放掉
+      const transient = createTransientImages();
       const call = modelCall({
         settings,
         abortSignal,
         logFields,
         notify: (chunk) => writeNotice(chunk),
         kind: { purpose: 'reply', replyId },
+        unsavedImages: transient.digests,
       });
       const { tracker } = call;
       // 拒收图片后的重试换掉的图片，按消息 id；没有重试过时为 undefined
@@ -1074,11 +1099,12 @@ export function createConversation({
       /**
        * 写入历史：工具段收尾（见 settleToolParts），停在 streaming 状态的文字、推理段改为 done，
        * 空的文字段（一步只调了工具、没说话时会有）与末尾没有内容的 step-start 去掉；
-       * metadata 合并 extra。这次回复里被拒收的工具图片记进 unreadableFiles，以后的请求都用占位。
+       * metadata 合并 extra。这次回复里被拒收的工具图片记进 unreadableFiles，以后的请求都用占位
+       * （只在这一次回复的图片以后不再发出，不记）。
        * 序号用回复开始时预留的
        */
       async function save(message: Message, extra: Partial<MessageMetadata> = {}) {
-        const unreadable = call.unreadableToolImages();
+        const unreadable = call.unreadableToolImages().filter((key) => !isTransientImageKey(key));
         const parts = settleToolParts(message.parts).flatMap((part): Message['parts'] => {
           if (part.type === 'text' && part.text === '') return [];
           return (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming'
@@ -1135,8 +1161,10 @@ export function createConversation({
                 logFields,
                 record: recordToolCall,
                 files: fileStore,
+                transient,
               }),
             fileStore,
+            transient,
           ),
           // 收尾步之后不再有下一步；其余时候模型不再调工具，循环自然结束
           stopWhen: () => finalStep,
@@ -1393,6 +1421,8 @@ export function createConversation({
             }
           } finally {
             replying = false;
+            // 只在这一次回复交给模型的图片：回复结束（完成、出错、中止）就放掉数据
+            transient.release();
             // 回复期间跳过了空闲检查，从现在起重新计时
             segmenter.wrote();
           }

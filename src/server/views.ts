@@ -1,8 +1,8 @@
 import {
   formatRef,
   imageSize,
+  imageMediaTypeOf,
   isStoredToolContent,
-  mediaTypeOf,
   type ConversationOverview,
   type ConversationStore,
   type FileStore,
@@ -141,6 +141,8 @@ export function createViews({
   ): Promise<ImageInfo | null> {
     const cached = imageInfos.get(url);
     if (cached) return cached;
+    // 只认图片的地址；文件存储里别的类型（她发的文件）不当图片显示
+    if (imageMediaTypeOf(url) === undefined) return null;
     let info: ImageInfo;
     if (size) {
       // 工具结果里的图片：宽高存在消息里，只看文件还在不在
@@ -348,10 +350,10 @@ export function createViews({
       };
     },
 
-    /** 文件存储里的图片；名字不对、文件不在时为 undefined */
+    /** 文件存储里的图片；名字不对、不是图片、文件不在时为 undefined */
     async file(name: string): Promise<{ data: Uint8Array; mediaType: string } | undefined> {
       const url = fileScheme + name;
-      const mediaType = mediaTypeOf(url);
+      const mediaType = imageMediaTypeOf(url);
       if (!mediaType) return undefined;
       const data = await fileStore.read(url);
       return data && { data, mediaType };

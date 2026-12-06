@@ -25,7 +25,7 @@ import {
 /** 一次请求的说明：由跟踪请求的中间件带给 fetch */
 export type RequestContext = Pick<
   NewRequest,
-  'conversationId' | 'purpose' | 'replyId' | 'step' | 'attempt'
+  'conversationId' | 'purpose' | 'replyId' | 'step' | 'attempt' | 'unsavedImages'
 > & {
   /**
    * 请求被中止时怎么记：用户中止为 aborted；超时为 failed，error 写明是哪种超时；
@@ -190,6 +190,7 @@ function startCapture({
         outcome: result.outcome,
         body,
         response,
+        ...(context.unsavedImages ? { unsavedImages: context.unsavedImages } : {}),
       });
     });
 

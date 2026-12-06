@@ -149,6 +149,25 @@ describe('上传图片：POST /api/files', () => {
     }
   });
 
+  it('文件存储也收的别的类型（ADR-0024）照旧不收：415；声明成图片的 PDF：400', async () => {
+    const { upload } = await setup();
+    const pdf = new TextEncoder().encode('%PDF-1.7\n');
+    const cases: Array<[Uint8Array, string]> = [
+      [pdf, 'application/pdf'],
+      [new TextEncoder().encode('纯文本'), 'text/plain'],
+      [Uint8Array.from([0, 0, 0, 0x14, ...new TextEncoder().encode('ftypisom')]), 'video/mp4'],
+      [Uint8Array.from([0x50, 0x4b, 0x03, 0x04]), 'application/zip'],
+    ];
+
+    for (const [data, mediaType] of cases) {
+      expect((await upload(data, { 'content-type': mediaType })).status, mediaType).toBe(415);
+    }
+    expect(await errorOf(await upload(pdf, { 'content-type': 'image/png' }))).toEqual([
+      400,
+      '图片的内容与声明的类型不符',
+    ]);
+  });
+
   it('跨站的请求被挡：别的网页的 Origin、别的 Host 都是 403；只有这个路径放行图片类型', async () => {
     const { upload, request } = await setup();
     const png = pngBytes(2, 2, 'x');

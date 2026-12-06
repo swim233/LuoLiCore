@@ -169,6 +169,19 @@ describe('Telegram 消息转成核心的输入', () => {
     expect((await convert(document('application/pdf', 10, '报告.pdf')))?.text).toBe(
       '[文件 报告.pdf]',
     );
+    // 文件存储也收视频、音频、文本等类型（ADR-0024）：收到的照旧只记文件名，不下载、不交给模型
+    for (const [mediaType, name] of [
+      ['video/mp4', 'a.mp4'],
+      ['audio/mpeg', 'b.mp3'],
+      ['text/plain', 'c.txt'],
+      ['application/zip', 'd.zip'],
+    ]) {
+      const { options, downloads } = downloader();
+      const input = await toAppendInput([document(mediaType, 10, name)], options);
+      expect(input?.text).toBe(`[文件 ${name}]`);
+      expect(input?.files).toEqual([]);
+      expect(downloads, mediaType).toEqual([]);
+    }
     expect((await convert(document(undefined)))?.text).toBe('[文件]');
   });
 

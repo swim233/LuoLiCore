@@ -1,13 +1,17 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Message } from './message.js';
 
-/** 消息附带的文件（图片），按内容存一份；消息里只存 `luoli-file:<哈希>.<扩展名>` 地址（ADR-0005） */
+/**
+ * 按内容存一份的文件：群友发的图片、工具结果里的图片、网页会话里她发的文件（ADR-0005、ADR-0024）。
+ * 消息里只存 `luoli-file:<哈希>.<扩展名>` 地址。能存的类型见 fileTypes
+ */
 export type FileStore = {
   /**
-   * 保存文件，返回地址。同样的内容只存一份。不支持的媒体类型、文件头与媒体类型不符
-   * （伪造或损坏的图片）时抛错
+   * 保存文件，返回地址。同样的内容只存一份。不支持的媒体类型、内容与媒体类型不符
+   * （伪造或损坏的文件）时抛错
    */
   save(file: NewFile): Promise<string>;
   /** 读取地址指向的文件；文件不存在（或地址不是本存储的格式）时返回 undefined */
@@ -23,64 +27,305 @@ export type FileRef = { url: string; mediaType: string };
 
 const scheme = 'luoli-file:';
 
-const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
+/** 文件的大类 */
+export type FileCategory = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'text';
 
-// 支持的媒体类型：扩展名与文件头（null 为任意字节）。用 Map 查表：普通对象会把
-// constructor、__proto__ 等原型上的键也当成支持的类型
-const imageTypes = new Map<string, { extension: string; headers: Array<Array<number | null>> }>([
-  ['image/jpeg', { extension: 'jpg', headers: [[0xff, 0xd8, 0xff]] }],
-  ['image/png', { extension: 'png', headers: [[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]] }],
-  [
-    'image/webp',
-    { extension: 'webp', headers: [[...ascii('RIFF'), null, null, null, null, ...ascii('WEBP')]] },
-  ],
-  ['image/gif', { extension: 'gif', headers: [ascii('GIF87a'), ascii('GIF89a')] }],
-]);
+/**
+ * 内容的特征（怎么核对内容）。同一种特征可能对应几种类型：zip 是 ZIP、Office 的新格式和 OpenDocument，
+ * iso-media 是 MP4 和 M4A，ole 是 Office 的旧格式，text 是各种文本。文件存储只核对内容对得上声明的
+ * 类型的特征，不分辨是其中哪一种
+ */
+export type FileSignature =
+  | 'jpeg'
+  | 'png'
+  | 'webp'
+  | 'gif'
+  | 'iso-media'
+  | 'quicktime'
+  | 'webm'
+  | 'mp3'
+  | 'ogg'
+  | 'wav'
+  | 'flac'
+  | 'pdf'
+  | 'zip'
+  | 'ole'
+  | 'text';
 
-/** 文件存储支持的媒体类型（图片）；其他类型 save 时会报错 */
-export function isSupportedMediaType(mediaType: string): boolean {
-  return imageTypes.has(mediaType);
+/** 文件存储能存的一种类型 */
+export type FileType = {
+  /** 媒体类型（IANA 的标准写法；别名不认） */
+  readonly mediaType: string;
+  /** 文件存储里的扩展名，一种类型一个，各不相同 */
+  readonly extension: string;
+  readonly category: FileCategory;
+  readonly signature: FileSignature;
+};
+
+/**
+ * 文件存储能存的类型。媒体类型、扩展名都各不相同：按地址的扩展名换回媒体类型时一一对应。
+ * 她写的代码文件存成 text/plain
+ */
+export const fileTypes: readonly FileType[] = Object.freeze(
+  (
+    [
+      ['image/jpeg', 'jpg', 'image', 'jpeg'],
+      ['image/png', 'png', 'image', 'png'],
+      ['image/webp', 'webp', 'image', 'webp'],
+      ['image/gif', 'gif', 'image', 'gif'],
+      ['video/mp4', 'mp4', 'video', 'iso-media'],
+      ['video/webm', 'webm', 'video', 'webm'],
+      ['video/quicktime', 'mov', 'video', 'quicktime'],
+      ['audio/mpeg', 'mp3', 'audio', 'mp3'],
+      ['audio/mp4', 'm4a', 'audio', 'iso-media'],
+      ['audio/ogg', 'ogg', 'audio', 'ogg'],
+      ['audio/wav', 'wav', 'audio', 'wav'],
+      ['audio/flac', 'flac', 'audio', 'flac'],
+      ['application/pdf', 'pdf', 'document', 'pdf'],
+      [
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'docx',
+        'document',
+        'zip',
+      ],
+      [
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'xlsx',
+        'document',
+        'zip',
+      ],
+      [
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'pptx',
+        'document',
+        'zip',
+      ],
+      ['application/msword', 'doc', 'document', 'ole'],
+      ['application/vnd.ms-excel', 'xls', 'document', 'ole'],
+      ['application/vnd.ms-powerpoint', 'ppt', 'document', 'ole'],
+      ['application/vnd.oasis.opendocument.text', 'odt', 'document', 'zip'],
+      ['application/vnd.oasis.opendocument.spreadsheet', 'ods', 'document', 'zip'],
+      ['application/vnd.oasis.opendocument.presentation', 'odp', 'document', 'zip'],
+      ['application/zip', 'zip', 'archive', 'zip'],
+      ['text/plain', 'txt', 'text', 'text'],
+      ['text/markdown', 'md', 'text', 'text'],
+      ['text/csv', 'csv', 'text', 'text'],
+      ['application/json', 'json', 'text', 'text'],
+      ['text/html', 'html', 'text', 'text'],
+    ] as const
+  ).map(([mediaType, extension, category, signature]) =>
+    Object.freeze({ mediaType, extension, category, signature }),
+  ),
+);
+
+// 用 Map 查表：普通对象会把 constructor、__proto__ 等原型上的键也当成支持的类型
+const byMediaType = new Map(fileTypes.map((type) => [type.mediaType, type]));
+const byExtension = new Map(fileTypes.map((type) => [type.extension, type]));
+
+/** 媒体类型对应的能存的类型；不能存时为 undefined */
+export function fileTypeOf(mediaType: string): FileType | undefined {
+  return byMediaType.get(mediaType);
+}
+
+/** 内容对不对得上这种特征（纯函数）。文件比文件头短时对不上 */
+export function matchesSignature(data: Uint8Array, signature: FileSignature): boolean {
+  return signatures[signature](data);
+}
+
+/** 内容对得上的所有类型，按 fileTypes 的次序（如 PK 头对上 ZIP、Office 的新格式和 OpenDocument） */
+export function fileTypesMatching(data: Uint8Array): FileType[] {
+  const matched = new Map<FileSignature, boolean>();
+  return fileTypes.filter((type) => {
+    let result = matched.get(type.signature);
+    if (result === undefined) {
+      result = matchesSignature(data, type.signature);
+      matched.set(type.signature, result);
+    }
+    return result;
+  });
+}
+
+/** 能不能存进文件存储：媒体类型能存，且内容对得上它的特征 */
+export function isStorableFile({ data, mediaType }: NewFile): boolean {
+  const type = byMediaType.get(mediaType);
+  return type !== undefined && matchesSignature(data, type.signature);
+}
+
+/** 文件存储地址指向的类型（按扩展名）；不是文件存储的地址时为 undefined */
+export function fileTypeOfUrl(url: string): FileType | undefined {
+  const name = nameIn(url);
+  return name === undefined ? undefined : byExtension.get(name.slice(name.lastIndexOf('.') + 1));
+}
+
+// ---- 图片：原来只认图片的地方（网页上传、Telegram 收图片、抓取网页的图片、交给模型的图片、请求记录）
+// 照旧只认图片，用下面这几个 ----
+
+/** 是不是能存、能交给模型的图片类型（JPEG、PNG、WebP、GIF） */
+export function isSupportedImageType(mediaType: string): boolean {
+  return byMediaType.get(mediaType)?.category === 'image';
 }
 
 /**
- * 能否存成图片：媒体类型受支持，且文件头与它相符。发送方声明的类型可能是假的（如改了扩展名的
+ * 能否存成图片：媒体类型是能存的图片类型，且文件头与它相符。发送方声明的类型可能是假的（如改了扩展名的
  * 文件），内容也可能损坏；这样的「图片」存进历史，之后每次请求都会被模型服务拒绝
  */
-export function isSupportedImage({ data, mediaType }: NewFile): boolean {
-  const type = imageTypes.get(mediaType);
-  // 文件比文件头短时，缺的字节是 undefined，不会相符
-  return (
-    type?.headers.some((header) => header.every((byte, i) => byte === null || data[i] === byte)) ??
-    false
-  );
-}
-
-// 地址里的文件名：64 位十六进制哈希加扩展名。读取时先核对，地址拼不出目录外的路径
-const fileName = /^[0-9a-f]{64}\.(jpg|png|webp|gif)$/;
-
-/** 文件名：内容的 SHA-256 加上按媒体类型定的扩展名 */
-function nameOf(file: NewFile): string {
-  const type = imageTypes.get(file.mediaType);
-  if (!type) throw new Error(`不支持的文件类型：${file.mediaType}`);
-  if (!isSupportedImage(file)) throw new Error(`文件内容与媒体类型不符：${file.mediaType}`);
-  return `${createHash('sha256').update(file.data).digest('hex')}.${type.extension}`;
+export function isSupportedImage(file: NewFile): boolean {
+  return isSupportedImageType(file.mediaType) && isStorableFile(file);
 }
 
 /**
- * 这个文件存进文件存储时的地址（不管存了没有）；不能存成图片（类型不支持、文件头不符）时
+ * 不能存成图片时抛错（类型不是能存的图片、文件头不符），说明同文件存储的 save；能存时什么都不做。
+ * 只收图片的地方（用户消息里的图片、工具结果里的图片）在保存前调用
+ */
+export function assertImage(file: NewFile): void {
+  if (!isSupportedImageType(file.mediaType)) {
+    throw new Error(`不支持的文件类型：${file.mediaType}`);
+  }
+  if (!isSupportedImage(file)) throw new Error(`文件内容与媒体类型不符：${file.mediaType}`);
+}
+
+/**
+ * 这张图存进文件存储时的地址（不管存了没有）；不能存成图片（类型不是能存的图片、文件头不符）时
  * 返回 undefined
  */
-export function fileUrlOf(file: NewFile): string | undefined {
+export function imageUrlOf(file: NewFile): string | undefined {
   return isSupportedImage(file) ? scheme + nameOf(file) : undefined;
 }
 
-/** 文件存储地址的媒体类型（按扩展名）；不是文件存储的地址时返回 undefined */
-export function mediaTypeOf(url: string): string | undefined {
-  const name = nameIn(url);
-  if (name === undefined) return undefined;
-  const extension = name.slice(name.lastIndexOf('.') + 1);
-  for (const [mediaType, type] of imageTypes) if (type.extension === extension) return mediaType;
-  return undefined;
+/** 文件存储地址的图片媒体类型（按扩展名）；不是文件存储的地址、指向的不是图片时返回 undefined */
+export function imageMediaTypeOf(url: string): string | undefined {
+  const type = fileTypeOfUrl(url);
+  return type?.category === 'image' ? type.mediaType : undefined;
+}
+
+// ---- 核对内容 ----
+
+const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
+
+/** 从 offset 起是这些字节（null 为任意字节）；缺的字节是 undefined，不会相符 */
+function startsWith(data: Uint8Array, bytes: ReadonlyArray<number | null>, offset = 0): boolean {
+  return bytes.every((byte, i) => byte === null || data[offset + i] === byte);
+}
+
+const pkHeaders = [
+  // 普通的 ZIP；空的 ZIP；分卷的 ZIP
+  [0x50, 0x4b, 0x03, 0x04],
+  [0x50, 0x4b, 0x05, 0x06],
+  [0x50, 0x4b, 0x07, 0x08],
+];
+
+// ISO 基本媒体格式（MP4、M4A）的品牌。QuickTime（qt）、HEIF（heic、mif1）、3GPP 不在里面
+const isoBrands = new Set([
+  'isom',
+  'iso2',
+  'iso3',
+  'iso4',
+  'iso5',
+  'iso6',
+  'iso7',
+  'iso8',
+  'iso9',
+  'mp41',
+  'mp42',
+  'mp71',
+  'avc1',
+  'av01',
+  'dash',
+  'cmfc',
+  'cmf2',
+  'M4V ',
+  'M4VH',
+  'M4VP',
+  'M4A ',
+  'M4B ',
+  'M4P ',
+  'F4V ',
+  'F4A ',
+  'f4v ',
+  'mmp4',
+  'MSNV',
+]);
+
+/** 偏移 4 是 ftyp 盒子时，它的主品牌和兼容品牌；不是时为空 */
+function ftypBrands(data: Uint8Array): string[] {
+  if (!startsWith(data, ascii('ftyp'), 4) || data.length < 12) return [];
+  const size = ((data[0]! << 24) | (data[1]! << 16) | (data[2]! << 8) | data[3]!) >>> 0;
+  // 盒子至少有大小、类型、主品牌、次版本；兼容品牌读到盒子的末尾，最多读到文件的末尾、前 4 KB
+  const end = Math.min(size >= 16 ? size : 16, data.length, 4096);
+  const brand = (at: number) => String.fromCharCode(...data.subarray(at, at + 4));
+  const brands = [brand(8)];
+  for (let at = 16; at + 4 <= end; at += 4) brands.push(brand(at));
+  return brands;
+}
+
+/** MPEG 音频帧的帧头：11 位同步，版本、层不是保留值，码率不是 1111，采样率不是 11 */
+function isMpegAudioFrame(data: Uint8Array): boolean {
+  const [b0, b1, b2] = [data[0], data[1], data[2]];
+  if (b0 !== 0xff || b1 === undefined || b2 === undefined || (b1 & 0xe0) !== 0xe0) return false;
+  const version = (b1 >> 3) & 0b11;
+  const layer = (b1 >> 1) & 0b11;
+  return version !== 0b01 && layer !== 0b00 && b2 >> 4 !== 0b1111 && ((b2 >> 2) & 0b11) !== 0b11;
+}
+
+/**
+ * ID3v2 标签的头（10 字节）：「ID3」，主版本 2 到 4，修订号不是 0xFF，标志的低 4 位是 0，四个大小字节的最高位都是 0
+ * （同步安全整数）。开头碰巧是「ID3」三个字的文本不算
+ */
+function isId3v2Header(data: Uint8Array): boolean {
+  if (data.length < 10 || !startsWith(data, ascii('ID3'))) return false;
+  const [major, revision, flags] = [data[3]!, data[4]!, data[5]!];
+  return (
+    major >= 2 &&
+    major <= 4 &&
+    revision !== 0xff &&
+    (flags & 0x0f) === 0 &&
+    data.subarray(6, 10).every((byte) => byte < 0x80)
+  );
+}
+
+/** 是不是文本：合法的 UTF-8，不含 NUL。只校验，不把内容解成字符串（大文件不多占内存） */
+export function isUtf8Text(data: Uint8Array): boolean {
+  return !data.includes(0) && isUtf8(data);
+}
+
+const signatures: Record<FileSignature, (data: Uint8Array) => boolean> = {
+  jpeg: (data) => startsWith(data, [0xff, 0xd8, 0xff]),
+  png: (data) => startsWith(data, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  webp: (data) => startsWith(data, [...ascii('RIFF'), null, null, null, null, ...ascii('WEBP')]),
+  gif: (data) => startsWith(data, ascii('GIF87a')) || startsWith(data, ascii('GIF89a')),
+  'iso-media': (data) => ftypBrands(data).some((brand) => isoBrands.has(brand)),
+  quicktime: (data) => ftypBrands(data).includes('qt  '),
+  // EBML 头，文档类型（DocType）是 webm；Matroska（mkv）的文档类型是 matroska
+  webm: (data) =>
+    startsWith(data, [0x1a, 0x45, 0xdf, 0xa3]) &&
+    Buffer.from(data.subarray(4, 64)).includes('webm', 0, 'latin1'),
+  mp3: (data) => isId3v2Header(data) || isMpegAudioFrame(data),
+  ogg: (data) => startsWith(data, ascii('OggS')),
+  wav: (data) => startsWith(data, [...ascii('RIFF'), null, null, null, null, ...ascii('WAVE')]),
+  flac: (data) => startsWith(data, ascii('fLaC')),
+  pdf: (data) => startsWith(data, ascii('%PDF-')),
+  zip: (data) => pkHeaders.some((header) => startsWith(data, header)),
+  ole: (data) => startsWith(data, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+  text: isUtf8Text,
+};
+
+// ---- 地址 ----
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// 地址里的文件名：64 位十六进制哈希加扩展名（只认表里的）。读取时先核对，地址拼不出目录外的路径
+const fileName = new RegExp(
+  `^[0-9a-f]{64}\\.(${fileTypes.map((type) => escape(type.extension)).join('|')})$`,
+);
+
+/** 文件名：内容的 SHA-256 加上按媒体类型定的扩展名 */
+function nameOf(file: NewFile): string {
+  const type = byMediaType.get(file.mediaType);
+  if (!type) throw new Error(`不支持的文件类型：${file.mediaType}`);
+  if (!matchesSignature(file.data, type.signature)) {
+    throw new Error(`文件内容与媒体类型不符：${file.mediaType}`);
+  }
+  return `${createHash('sha256').update(file.data).digest('hex')}.${type.extension}`;
 }
 
 function nameIn(url: string): string | undefined {
@@ -161,6 +406,7 @@ export function createMemoryFileStore(): FileStore & { names(): string[] } {
 /**
  * 发给模型前，把 `luoli-file:` 地址换成 data URL；读不到的文件换成文字「[图片已丢失]」，
  * 并调用 onMissing；metadata 里标记为无法读取的换成「[图片无法读取]」，不读文件。
+ * 只换图片：指向别的类型的地址（模型只读文字和图片）当作读不到，与文件存储只收图片时一样。
  * 只改送给模型的副本
  */
 export async function inlineFiles(
@@ -177,7 +423,8 @@ export async function inlineFiles(
       if (message.metadata?.unreadableFiles?.includes(part.url)) {
         return { type: 'text', text: '[图片无法读取]' };
       }
-      const data = await store.read(part.url);
+      const data =
+        imageMediaTypeOf(part.url) === undefined ? undefined : await store.read(part.url);
       if (!data) {
         onMissing(part.url);
         return { type: 'text', text: '[图片已丢失]' };

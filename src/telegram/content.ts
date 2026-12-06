@@ -1,6 +1,6 @@
 import {
   isSupportedImage,
-  isSupportedMediaType,
+  isSupportedImageType,
   type AppendInput,
   type ForwardOrigin,
   type NewFile,
@@ -201,7 +201,7 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
     const mediaType = document.mime_type;
     const fitsSize = (document.file_size ?? 0) <= maxImageDocumentBytes;
     const placeholder = filePlaceholder(document.file_name);
-    if (mediaType && isSupportedMediaType(mediaType) && fitsSize) {
+    if (mediaType && isSupportedImageType(mediaType) && fitsSize) {
       return {
         image: {
           kind: 'document',

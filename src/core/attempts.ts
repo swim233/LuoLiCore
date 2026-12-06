@@ -42,9 +42,10 @@ export function trackAttempts({
   notify: (chunk: MessageChunk) => void;
   /**
    * 每次请求带给 provider 的 fetch 的说明（请求记录用，见 withRequestContext）；不给时不带。
-   * timeoutText：超时中止的那次请求的错误说明，参数是这次请求有没有输出过
+   * timeoutText：超时中止的那次请求的错误说明，参数是这次请求有没有输出过；unsavedImages：请求体里
+   * 不留数据的图片（见 NewRequest），这次回复里会一直添，给的是同一份集合
    */
-  request?: Pick<RequestContext, 'conversationId' | 'purpose' | 'replyId'> & {
+  request?: Pick<RequestContext, 'conversationId' | 'purpose' | 'replyId' | 'unsavedImages'> & {
     timeoutText: (hadOutput: boolean) => string;
   };
 }): {
@@ -163,6 +164,7 @@ export function trackAttempts({
         replyId: request.replyId,
         step: request.purpose === 'reply' ? step + 1 : undefined,
         attempt: stepAttempt,
+        ...(request.unsavedImages ? { unsavedImages: request.unsavedImages } : {}),
         aborted: () => {
           const by = abortedBy();
           if (by === 'user') return { outcome: 'aborted' };

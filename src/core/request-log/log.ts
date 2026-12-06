@@ -19,6 +19,11 @@ export type NewRequest = {
   /** 实际发出的请求体，原样的字符串 */
   body: string;
   response: RequestResponse;
+  /**
+   * 不留数据的图片（如工具结果里只在这一次回复交给模型的图片）的内容的 SHA-256（十六进制）。请求体里这些
+   * 图片不在文件存储里，写入时换成不含图片数据的标记（见 body.ts 的 splitBody）；不存这一项
+   */
+  unsavedImages?: ReadonlySet<string>;
 };
 
 /** 整理过的响应。存储只原样存取，不解读 */
@@ -35,7 +40,7 @@ export type RequestResponse = {
 };
 
 /** 读出的一次请求 */
-export type LoggedRequest = Omit<NewRequest, 'body'> & {
+export type LoggedRequest = Omit<NewRequest, 'body' | 'unsavedImages'> & {
   /** 读出用的 id，按写入先后递增 */
   id: number;
   /** 拼回的完整请求体；原样存的（不是紧凑的 JSON 对象）是写入时的字符串 */
@@ -194,7 +199,11 @@ export function openRequestLog(options: RequestLogOptions): RequestLog {
     async record(request) {
       writable('写入');
       const startedAt = isoTime(request.startedAt);
-      const { format, body, contents } = await splitBody(request.body, fileStore);
+      const { format, body, contents } = await splitBody(
+        request.body,
+        fileStore,
+        request.unsavedImages,
+      );
       transaction(db, 'IMMEDIATE', () => {
         for (const [hash, content] of contents) insertContent.run(hash, content);
         const { lastInsertRowid } = insertRequest.run(

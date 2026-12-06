@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { fileUrlOf, mediaTypeOf, type FileStore } from '../files.js';
+import { imageMediaTypeOf, imageUrlOf, type FileStore } from '../files.js';
 
 // 请求体怎么拆开存、怎么拼回（ADR-0008）。
 //
@@ -13,7 +13,7 @@ import { fileUrlOf, mediaTypeOf, type FileStore } from '../files.js';
 // 原来不是数组的照原样留着、仍不是数组。所以只看拆开的请求体就知道哪些要换回。
 //
 // 不是 JSON、不是对象、或不是紧凑格式（多了空格、数字写法不同……）的请求体原样存整个字符串：
-// 拆开再拼回会变样。
+// 拆开再拼回会变样（不留数据的图片照样换成标记）。
 
 /** 拆开后的请求体（format 为 'raw' 时就是原来的请求体）与它引用的内容（哈希 → 内容） */
 export type SplitBody = {
@@ -26,11 +26,20 @@ const fileScheme = 'luoli-file:';
 
 /**
  * 拆开请求体。消息里 `image_url.url` 位置的 base64 图片，文件存储里有同一张图时换成它的
- * `luoli-file:` 地址，再算内容的哈希
+ * `luoli-file:` 地址；文件存储里没有、而它是不留数据的图片（unsaved 里有它的内容的 SHA-256，如工具结果里
+ * 只在这一次回复交给模型的图片）时换成不含图片数据的标记（见 unsavedImageMarker），再算内容的哈希
  */
-export async function splitBody(body: string, files: FileStore): Promise<SplitBody> {
+export async function splitBody(
+  body: string,
+  files: FileStore,
+  unsaved: ReadonlySet<string> = new Set(),
+): Promise<SplitBody> {
   const parsed = parseCompactObject(body);
-  if (!parsed) return { format: 'raw', body, contents: new Map() };
+  if (!parsed) {
+    // 原样存的请求体里，不留数据的图片同样换成标记（provider 发的总是紧凑的 JSON，这里只是兜底）
+    const kept = unsaved.size > 0 ? maskRawImages(body, unsaved) : body;
+    return { format: 'raw', body: kept, contents: new Map() };
+  }
 
   const contents = new Map<string, string>();
   const store = (value: unknown): string => {
@@ -44,7 +53,7 @@ export async function splitBody(body: string, files: FileStore): Promise<SplitBo
   if (Array.isArray(parsed.messages)) {
     const hashes: string[] = [];
     for (const message of parsed.messages) {
-      await replaceImages(message, files);
+      await replaceImages(message, files, unsaved);
       hashes.push(store(message));
     }
     skeleton.messages = hashes;
@@ -89,7 +98,7 @@ export async function embedImages(
 
 /** 文件存储里的一张图换成 data URL；读不到、不是文件存储的地址时返回 undefined */
 export async function fileToDataUrl(url: string, files: FileStore): Promise<string | undefined> {
-  const mediaType = mediaTypeOf(url);
+  const mediaType = imageMediaTypeOf(url);
   if (mediaType === undefined) return undefined;
   const data = await files.read(url);
   return data && `data:${mediaType};base64,${Buffer.from(data).toString('base64')}`;
@@ -126,12 +135,37 @@ function imageHolders(message: unknown): Array<{ url: string }> {
   return holders;
 }
 
-/** 消息里的 base64 图片换成文件存储的地址（就地修改）；见 storedImageUrl */
-async function replaceImages(message: unknown, files: FileStore): Promise<void> {
+/**
+ * 消息里的 base64 图片换成文件存储的地址（就地修改）；文件存储里没有、内容的 SHA-256 在 unsaved 里的换成
+ * 不含图片数据的标记。见 storedImageUrl
+ */
+async function replaceImages(
+  message: unknown,
+  files: FileStore,
+  unsaved: ReadonlySet<string>,
+): Promise<void> {
   for (const holder of imageHolders(message)) {
-    const url = await storedImageUrl(holder.url, files);
+    const url =
+      (await storedImageUrl(holder.url, files)) ??
+      (unsaved.size > 0 ? unsavedImageMarker(holder.url, unsaved) : undefined);
     if (url !== undefined) holder.url = url;
   }
+}
+
+/** base64 的 data URL 拆成媒体类型与数据；不是这种写法时为 undefined */
+function parseDataUrl(
+  value: string,
+): { mediaType: string; base64: string; data: Buffer } | undefined {
+  const marker = ';base64,';
+  if (!value.startsWith('data:')) return undefined;
+  const at = value.indexOf(marker);
+  if (at < 0) return undefined;
+  const base64 = value.slice(at + marker.length);
+  return {
+    mediaType: value.slice('data:'.length, at),
+    base64,
+    data: Buffer.from(base64, 'base64'),
+  };
 }
 
 /**
@@ -139,19 +173,43 @@ async function replaceImages(message: unknown, files: FileStore): Promise<void> 
  * 解码失败、文件存储里没有，或 base64 不是标准写法（换回时拼不出一样的字符串）时返回 undefined
  */
 async function storedImageUrl(value: string, files: FileStore): Promise<string | undefined> {
-  const marker = ';base64,';
-  if (!value.startsWith('data:')) return undefined;
-  const at = value.indexOf(marker);
-  if (at < 0) return undefined;
-  const mediaType = value.slice('data:'.length, at);
-  const base64 = value.slice(at + marker.length);
-  const data = Buffer.from(base64, 'base64');
+  const parsed = parseDataUrl(value);
+  if (!parsed) return undefined;
+  const { mediaType, base64, data } = parsed;
   // Buffer.from 会跳过不认识的字符、容忍缺少的补齐；换回时按标准写法编码，必须一字不差
   if (data.toString('base64') !== base64) return undefined;
-  const url = fileUrlOf({ data, mediaType });
+  const url = imageUrlOf({ data, mediaType });
   // 地址按扩展名换回媒体类型：一种扩展名只对应一种媒体类型，换回的 data URL 与原来相同
-  if (url === undefined || mediaTypeOf(url) !== mediaType) return undefined;
+  if (url === undefined || imageMediaTypeOf(url) !== mediaType) return undefined;
   return (await files.has(url)) ? url : undefined;
+}
+
+/** 不留数据的图片在请求记录里的标记的开头，如 `luoli-unsaved:image/png;52341`（媒体类型；字节数） */
+const unsavedImageScheme = 'luoli-unsaved:';
+
+/**
+ * base64 的 data URL 指向的图片内容的 SHA-256 在 unsaved 里时，返回不含图片数据的标记：媒体类型和字节数。
+ * 导出时拼不回原图（Telegram 会话里她发出的文件不在本地留一份）。不是这种写法、不在 unsaved 里时为 undefined
+ */
+function unsavedImageMarker(value: string, unsaved: ReadonlySet<string>): string | undefined {
+  const parsed = parseDataUrl(value);
+  if (!parsed) return undefined;
+  const digest = createHash('sha256').update(parsed.data).digest('hex');
+  return unsaved.has(digest)
+    ? `${unsavedImageScheme}${parsed.mediaType};${parsed.data.length}`
+    : undefined;
+}
+
+// 原样的请求体里的 base64 data URL；斜杠可能被转义成「\/」（别的 JSON 写法）。数据部分按段匹配（一段字母、数字、
+// `+`、`/`，或者一个「\/」），不按字：按字的分组在几百万个字符的图上会让正则的回溯栈溢出
+const rawDataUrl = /data:[\w.+-]+\\?\/[\w.+-]+;base64,(?:[A-Za-z0-9+/]+|\\\/)+={0,2}/g;
+
+/** 原样的请求体：内容的 SHA-256 在 unsaved 里的 data URL 换成不含图片数据的标记，别的不动 */
+function maskRawImages(body: string, unsaved: ReadonlySet<string>): string {
+  return body.replace(
+    rawDataUrl,
+    (match) => unsavedImageMarker(match.replaceAll('\\/', '/'), unsaved) ?? match,
+  );
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

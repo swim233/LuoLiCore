@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ConversationBusyError,
-  mediaTypeOf,
+  imageMediaTypeOf,
   type ClearOutcome,
   type CompactOutcome,
   type FileStore,
@@ -549,7 +549,8 @@ export function createChats({
         return refuse(400, '消息是空的：要有文字或图片');
       }
       for (const [index, url] of files.entries()) {
-        if (!(await fileStore.has(url))) {
+        // 只收图片：文件存储里别的类型（网页会话里她发的文件）不能当作用户消息里的图片
+        if (imageMediaTypeOf(url) === undefined || !(await fileStore.has(url))) {
           return refuse(400, `第 ${index + 1} 张图片不在文件存储里，先上传`);
         }
       }
@@ -583,7 +584,7 @@ export function createChats({
       const message = await conversation.append({
         author: { name: author },
         ...(text === undefined ? {} : { text }),
-        files: files.map((url) => ({ url, mediaType: mediaTypeOf(url)! })),
+        files: files.map((url) => ({ url, mediaType: imageMediaTypeOf(url)! })),
       });
       const seq = (await (await storage.openConversation(conversationId)).entry(message.id))?.seq;
       // 交给工具的触发者：发言人是网页的 LUOLI_WEB_NAME，或 CLI 请求带的名字

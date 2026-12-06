@@ -11,6 +11,7 @@ import {
   toolContentImages,
   toolContentText,
   toolModelOutput,
+  type TransientImages,
 } from './tool-content.js';
 
 /**
@@ -67,7 +68,8 @@ export type ToolQuota = {
  * 以后的回复（和摘要）里怎么呈现这个工具的结果（ADR-0006）：完整、不保留（只留调用和那次的回答）、
  * 截短到 maxChars 字、或自定义的呈现函数（返回能转成 JSON 的值，字符串也行）。
  * 当次回复的循环里模型看到的总是完整结果。结果带图片（TextAndImages）时只对文字部分这样处理，
- * 呈现函数拿到的 output 是文字，图片照样发；不保留时图片一起省略
+ * 呈现函数拿到的 output 是文字，图片照样发；不保留时图片一起省略。只在这一次回复交给模型的部分
+ * （TextAndImages 的 transient）以后整个不出现，不经过这里
  */
 export type ToolHistory<INPUT = unknown, OUTPUT = unknown> =
   'full' | 'omit' | { maxChars: number } | ((call: { input: INPUT; output: OUTPUT }) => unknown);
@@ -92,7 +94,7 @@ export type ToolDefinition = {
 
 /**
  * 给界面看的一句话摘要：拿到参数与结果（还没有结果、出错时 output 为 undefined；带图片的结果
- * 只给文字部分），返回一句话；没有可说的返回 undefined。面板与 CLI 显示工具调用时用它，
+ * 只给常驻的文字部分），返回一句话；没有可说的返回 undefined。面板与 CLI 显示工具调用时用它，
  * 没写时显示工具名加参数的前一截。由洛璃服务调用，出错时当作没写
  */
 export type ToolSummary<INPUT = unknown, OUTPUT = unknown> = (call: {
@@ -132,8 +134,8 @@ export function defineTool<SCHEMA extends z.ZodType, OUTPUT, ENV extends string 
   /** 给界面看的一句话摘要（可选），见 ToolSummary。如 fetch：网址加页面标题 */
   summary?: ToolSummary<z.output<SCHEMA>, HistoryOutput<Awaited<OUTPUT>>>;
   /**
-   * 执行：返回能转成 JSON 的值（字符串也行），或者带图片的 TextAndImages；抛错即这次调用失败，
-   * 模型会看到错误说明
+   * 执行：返回能转成 JSON 的值（字符串也行），或者带图片的 TextAndImages（可以另带只在这一次回复交给模型的
+   * 部分、给界面的数据）；抛错即这次调用失败，模型会看到错误说明
    */
   execute: (input: z.output<SCHEMA>, ctx: ToolContext<ENV>) => OUTPUT;
 }): ToolDefinition {
@@ -287,7 +289,8 @@ function modelErrorText(error: unknown): string {
  * 装上的工具换成 streamText 的工具集。按清单顺序：发给模型的工具定义每次都一样，利于前缀缓存。
  * 发给模型的只有名字、说明、参数结构；显示名（title）、界面摘要只给人看，不在里面。
  * run 执行一次调用（摘要请求不执行工具，给一个不会被调用的 run）。
- * 结果交给模型时，带图片的结果从 files 读出图片，以文字加图片的内容部件交给模型；其余照旧
+ * 结果交给模型时，带图片的结果从 files 读出图片，以文字加图片的内容部件交给模型；只在这一次回复的图片
+ * 从 transient 取（这次回复里 run 记进去的）。其余照旧
  */
 export function toToolSet(
   tools: readonly InstalledTool[],
@@ -297,8 +300,9 @@ export function toToolSet(
     options: ToolExecutionOptions<unknown>,
   ) => Promise<unknown>,
   files: FileStore,
+  transient?: TransientImages,
 ): ToolSet {
-  const toModelOutput = toolModelOutput(files);
+  const toModelOutput = toolModelOutput(files, transient);
   return Object.fromEntries(
     tools.map((installed) => [
       installed.definition.name,
@@ -321,8 +325,9 @@ export type RecordToolCall = (call: Omit<ToolCall, 'replyId'>) => Promise<void>;
  * （都不记参数与结果的内容）。
  * 时限到或回复被中止时立即结束这次调用，不等工具停下（它的 ctx.abortSignal 已触发）。
  * 出错都换成 ToolError：工具抛的错照 SDK 的写法转成文字，超时是「工具执行超时（N 秒）」。
- * 结果带图片（TextAndImages）时，图片存进 files，返回只含地址的结果（见 StoredToolContent）；
- * 结果长度只算文字，tool.end 另记图片张数
+ * 结果带图片（TextAndImages）时，图片存进 files，返回只含地址的结果（见 StoredToolContent）；只在这一次
+ * 回复的图片不存，数据按 toolCallId 记进 transient；给界面的数据转不了 JSON 时按失败处理。
+ * 结果长度只算常驻的文字，tool.end 另记常驻的图片张数，有只在这一次回复的图片时另记它的张数
  */
 export async function runTool(
   { definition, env, settings, quota }: InstalledTool,
@@ -339,6 +344,7 @@ export async function runTool(
     logFields,
     record,
     files,
+    transient,
   }: {
     toolCallId: string;
     /** SDK 交给这次调用的中止信号：回复被中止、等模型输出超时 */
@@ -356,6 +362,8 @@ export async function runTool(
     record: RecordToolCall;
     /** 结果里的图片存在这里 */
     files: FileStore;
+    /** 这次回复里只在这一次回复交给模型的图片的数据记在这里 */
+    transient: TransientImages;
   },
 ): Promise<unknown> {
   const fields = { ...logFields, tool: definition.name, toolCallId };
@@ -368,13 +376,20 @@ export async function runTool(
       errorType,
       resultLength,
       images,
-    }: { errorType?: string; resultLength?: number; images?: number } = {},
+      transientImages,
+    }: {
+      errorType?: string;
+      resultLength?: number;
+      images?: number;
+      transientImages?: number;
+    } = {},
   ) => {
     const durationMs = Date.now() - startedAt;
     const details = {
       ...(errorType === undefined ? {} : { errorType }),
       ...(resultLength === undefined ? {} : { resultLength }),
       ...(images === undefined ? {} : { images }),
+      ...(transientImages === undefined ? {} : { transientImages }),
     };
     logger[level]({ ...fields, step, durationMs, outcome, ...details }, 'tool.end');
     await record({
@@ -441,17 +456,31 @@ export async function runTool(
     abortSignal?.removeEventListener('abort', onAbort);
   }
 
-  // 带图片的结果：图片存进文件存储，结果里只留地址。存不了的图片换成说明，调用照常完成
+  // 带图片的结果：图片存进文件存储，结果里只留地址。存不了的图片换成说明，调用照常完成。
+  // 只在这一次回复的图片不存，数据记进 transient，交给模型时取出
   if (output instanceof TextAndImages) {
-    const stored = await storeToolContent(output, files, (mediaType, error) =>
-      logger.warn(
-        { ...fields, step, mediaType, errorType: errorKind(error) },
-        'tool.image_unsaved',
-      ),
-    );
+    let result: Awaited<ReturnType<typeof storeToolContent>>;
+    try {
+      result = await storeToolContent(output, files, {
+        onUnsaved: (mediaType, error) =>
+          logger.warn(
+            { ...fields, step, mediaType, errorType: errorKind(error) },
+            'tool.image_unsaved',
+          ),
+        onInvalid: (mediaType) =>
+          logger.warn({ ...fields, step, mediaType }, 'tool.transient_image_invalid'),
+      });
+    } catch (error) {
+      // 给界面的数据转不了 JSON（这时什么都还没存）
+      await end('warn', 'failed', { errorType: errorKind(error) });
+      throw new ToolError(`工具的结果无法转成 JSON：${modelErrorText(error)}`);
+    }
+    const { stored, transientImages } = result;
+    if (transientImages.length > 0) transient.put(toolCallId, transientImages);
     await end('info', 'completed', {
       resultLength: toolContentText(stored).length,
       images: toolContentImages(stored).length,
+      ...(transientImages.length > 0 ? { transientImages: transientImages.length } : {}),
     });
     return stored;
   }
