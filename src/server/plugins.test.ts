@@ -12,6 +12,7 @@ import {
   ServiceConfigError,
   type Plugin,
   type PluginCredential,
+  type PluginStart,
 } from '../plugin-api.js';
 import type { Env } from '../shared/config.js';
 import { parseServerConfig } from './config.js';
@@ -529,6 +530,14 @@ describe('插件的声明', () => {
     expect(error).toBe(
       `插件定义有误：p（${p.join('，')}）；tasks（${clash}）；memory（${clash}）；services（${clash}）；monitors（${clash}）；files（${clash}）`,
     );
+  });
+
+  it('启动钩子不是函数时报声明有误（ADR-0025）', () => {
+    const { error } = assemble([
+      definePlugin({ name: 'p', start: 'start' as unknown as PluginStart }),
+      definePlugin({ name: 'q', start: () => {} }),
+    ]);
+    expect(error).toBe('插件定义有误：p（启动钩子须为函数）');
   });
 
   it('quotas 里的工具不是本插件的工具、重复，上限不是本插件的整数设置项、没有名称时报声明有误', () => {

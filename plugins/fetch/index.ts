@@ -12,16 +12,19 @@ import {
 } from '../../src/plugin-api.js';
 import { defaultJina } from './jina.js';
 import { defaultMaxChars, fetchSummary, renderPage, truncatedNote } from './page.js';
-import { readGeneric, type ReadOptions, type ReadResult } from './read.js';
+import { readGeneric, type ReadOptions, type ReadResult, type RenderTrace } from './read.js';
+import { renderingStart, type Renderer } from './render.js';
 import { siteHandlers, type SiteHandler } from './sites.js';
 
-// fetch：读一个网址，转成 Markdown 交给模型（ADR-0007）。两项设置（ADR-0023）：r.jina.ai 退路的开关、单次
-// 返回的字数上限，经 ctx.settings 拿到这次回复开始时的值；没有时（测试直接调用）用默认值
+// fetch：读一个网址，转成 Markdown 交给模型（ADR-0007）。三项设置（ADR-0023、ADR-0025）：浏览器渲染的开关、
+// r.jina.ai 退路的开关、单次返回的字数上限，经 ctx.settings 拿到这次回复开始时的值；没有时（测试直接调用）用默认值。
+// 浏览器渲染（ADR-0025）：插件的启动钩子查本机有没有 obscura 和 bwrap，能用时才有渲染器
 
 const description = [
   '此工具用于访问网址（http、https），工具会把网页转成 Markdown 返回给你。会话中有人发了链接、问到网页上的内容，或者需要某个网页上的信息时可以使用此工具。此工具不能搜索，只能读给定的网址；此工具无法访问内网地址。',
-  '结果开头几行为元数据（URL、标题、长度等），`---` 之后是正文。正文太长时一次只给一段，头部「长度」一行给出接着读用的 offset；offset 按同一个 mode 计，换 mode 时从 0 读起。',
+  '结果开头几行为元数据（URL、标题、长度等），`---` 之后是正文。正文太长时一次只给一段，头部「长度」一行给出接着读用的参数；offset 按同一个 mode 和 render 计，更换其中任何一个时从 0 读起。',
   '默认只取文章正文；要看评论区等正文以外的内容，用 mode: "page" 再次调用工具。',
+  '部分网页须执行 JavaScript 才显示内容，工具认出时会自动在浏览器中渲染后再读取。结果中只有导航、「加载中」等，没有正文时，可以填写 render: true 再次调用。',
 ].join('\n');
 
 const input = z.object({
@@ -38,6 +41,12 @@ const input = z.object({
     .enum(['article', 'page'])
     .default('article')
     .describe('article：只取文章正文（默认）；page：整页，含评论区等正文以外的内容'),
+  render: z
+    .boolean()
+    .default(false)
+    .describe(
+      '是否在浏览器中执行网页的 JavaScript 后再读取，默认为 false。较慢，仅在上次的结果中没有正文时填写 true',
+    ),
 });
 
 // 请求器的错误换成模型看到的说明；aborted（核心的中止或工具超时）不在这里，照原样抛出
@@ -60,8 +69,12 @@ export type FetchToolOptions = {
   jinaTimeoutMs?: number;
   /** 站点处理器清单，默认 sites.ts 里的 */
   sites?: readonly SiteHandler[];
+  /** 此刻的浏览器渲染器（ADR-0025）；没有时（启动时没查到、测试里没给）不渲染 */
+  renderer?: () => Renderer | undefined;
 };
 
+/** 浏览器渲染的开关（设置项，ADR-0025） */
+export const renderSetting = 'FETCH_RENDER';
 /** r.jina.ai 退路的开关（设置项） */
 export const jinaSetting = 'FETCH_JINA';
 /** 单次返回的字数上限（设置项） */
@@ -73,6 +86,7 @@ export function createFetchTool({
   jinaReader = defaultJina.reader,
   jinaTimeoutMs = defaultJina.timeoutMs,
   sites = siteHandlers,
+  renderer = () => undefined,
 }: FetchToolOptions = {}): ToolDefinition {
   let shared = requester;
   return defineTool({
@@ -80,25 +94,34 @@ export function createFetchTool({
     title: '抓取网页',
     description,
     input,
-    timeoutMs: 30_000,
+    // 直接请求、浏览器渲染（最多 25 秒）、r.jina.ai（最多 20 秒）一路走下来
+    timeoutMs: 60_000,
     // 网址加页面标题；带图片的结果给的是它的文字部分，开头同样是元数据
     summary: ({ input: { url }, output }) =>
       fetchSummary(url, typeof output === 'string' ? output : undefined),
-    async execute({ url: raw, offset, mode }, ctx) {
+    async execute({ url: raw, offset, mode, render }, ctx) {
+      const renderOn = ctx.settings?.[renderSetting] !== false;
       const jinaOn = ctx.settings?.[jinaSetting] !== false;
       const maxChars = ctx.settings?.[maxCharsSetting];
+      const currentRenderer = renderOn ? renderer() : undefined;
+      const trace: RenderTrace = {};
       const options: ReadOptions = {
         requester: (shared ??= createRequester()),
         jina: jinaOn && { reader: jinaReader, timeoutMs: jinaTimeoutMs },
         signal: ctx.abortSignal,
         mode,
+        ...(currentRenderer ? { renderer: currentRenderer } : {}),
+        ...(render ? { asked: true } : {}),
+        trace,
       };
       let result: ReadResult;
       let output: Awaited<ReturnType<typeof renderPage>>;
       try {
         const url = normalizeUrl(raw);
+        // 她要求渲染时不走站点处理器，直接进通用流程
         result =
-          (await fromSites(url, sites, options, ctx.logger)) ?? (await readGeneric(url, options));
+          (render ? undefined : await fromSites(url, sites, options, ctx.logger)) ??
+          (await readGeneric(url, options));
         output = renderPage(
           result.page,
           offset,
@@ -110,12 +133,13 @@ export function createFetchTool({
             ? new ToolError(fetchErrorTexts[error.kind])
             : error;
         // 说明文字里没有 URL 与网页内容
+        // 渲染的几项（渲染过才有）
         if (failure instanceof ToolError) {
-          ctx.logger.info({ mode, reason: failure.message }, 'fetch.failed');
+          ctx.logger.info({ mode, reason: failure.message, ...trace }, 'fetch.failed');
         }
         throw failure;
       }
-      // 不记 URL、标题与内容
+      // 不记 URL、标题与内容；渲染过时另记是自动的还是她要求的、用时、失败的类别
       const { page, status, truncated, jina } = result;
       ctx.logger.info(
         {
@@ -125,6 +149,7 @@ export function createFetchTool({
           contentLength: 'content' in page ? page.content.length : undefined,
           truncated,
           jina,
+          ...trace,
         },
         'fetch.done',
       );
@@ -133,18 +158,28 @@ export function createFetchTool({
   });
 }
 
-export const fetchTool = createFetchTool();
+// 启动钩子查到的渲染器（ADR-0025）；没查、查不到时没有，fetch 工具就不渲染
+const rendering: { renderer?: Renderer } = {};
 
-/** fetch 插件：只有 fetch 这一个工具，两项设置。列进插件清单 plugins/index.ts */
+export const fetchTool = createFetchTool({ renderer: () => rendering.renderer });
+
+/** fetch 插件：只有 fetch 这一个工具，三项设置，一个启动钩子。列进插件清单 plugins/index.ts */
 export const fetchPlugin = definePlugin({
   name: 'fetch',
   title: '抓取网页',
   summary: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
   settings: [
     {
+      name: renderSetting,
+      title: '浏览器渲染',
+      desc: '页面须执行 JavaScript 才显示内容时，用 obscura 在本机渲染后再读取。须安装 obscura 和 bwrap。',
+      kind: 'switch',
+      default: true,
+    },
+    {
       name: jinaSetting,
       title: 'r.jina.ai 退路',
-      desc: '页面须执行 JavaScript 或拒绝访问时，将网址交给 r.jina.ai 读取。',
+      desc: '浏览器渲染失败或不可用时，将网址交给 r.jina.ai 读取。',
       kind: 'switch',
       default: true,
     },
@@ -161,6 +196,13 @@ export const fetchPlugin = definePlugin({
     },
   ],
   tools: [fetchTool],
+  // 查本机的 obscura 和 bwrap；状态写在「浏览器渲染」开关下面，不能用时启动时提示一行
+  start: renderingStart({
+    setting: renderSetting,
+    ready: (renderer) => {
+      rendering.renderer = renderer;
+    },
+  }),
 });
 
 /** 去掉首尾空白；没写协议的（example.com/a、www.example.com）补成 https */

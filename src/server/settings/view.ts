@@ -1,5 +1,6 @@
 import type { InstalledTool, Logger, Storage } from '../../core/index.js';
 import type { Plugin, ServiceDefinition } from '../../plugin-api.js';
+import type { PluginStatuses } from '../plugin-start.js';
 import type { ToolCatalog } from '../toolbox.js';
 import type { CredentialSource } from '../credentials.js';
 import type { ServiceLimits } from '../services/install.js';
@@ -247,6 +248,7 @@ export async function settingsResponse({
   usage,
   descriptions,
   monitorTasks,
+  statuses,
 }: {
   settings: Settings;
   startup: readonly StartupItem[];
@@ -264,13 +266,15 @@ export async function settingsResponse({
   descriptions?: () => ReadonlyMap<string, string>;
   /** 每个服务有几个进行中的监听任务在用（见 monitorTaskCounts；undefined 是读不出） */
   monitorTasks?: () => Promise<ReadonlyMap<string, number> | undefined>;
+  /** 插件的设置项的状态（启动钩子报的，ADR-0025；见 plugin-start.ts） */
+  statuses?: PluginStatuses;
 }): Promise<SettingsResponse> {
   const known = await names();
   const used = await usage?.();
   const counts = await monitorTasks?.();
   const described = descriptions?.();
   return {
-    items: settingItems(settings, known),
+    items: settingItems(settings, known, statuses),
     startup: [...startup],
     tools: tools().map((row) => {
       const description = described?.get(row.name);
@@ -291,11 +295,13 @@ export async function settingsResponse({
  * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的 28 项照表里的次序，
  * 后面是插件的项（ADR-0023）。密钥只给有没有设置。给了 names 时两个白名单各带当前值里认得的 id 的名称；
  * 没给（读不出来）时不带。插件的项另带名称、属于谁，设置项有说明、单位时带上（服务的两项限制带单位「次」「分钟」），多行的凭据带 multiline，
- * 能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）
+ * 能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件的启动钩子给它报了状态时带 status
+ * （ADR-0025）
  */
 export function settingItems(
   settings: Pick<Settings, 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>,
   names?: TelegramNames,
+  statuses?: PluginStatuses,
 ): SettingItem[] {
   const core = settings
     .items()
@@ -303,6 +309,7 @@ export function settingItems(
   const plugin = settings.pluginItems().flatMap((state): SettingItem[] => {
     const definition = settings.catalog.pluginOf(state.name);
     if (!definition) return [];
+    const status = statuses?.get(state.name);
     return [
       {
         ...itemOf(
@@ -317,6 +324,7 @@ export function settingItems(
         ...(definition.step !== undefined ? { step: definition.step } : {}),
         ...(isMultiline(definition) ? { multiline: true as const } : {}),
         ...(state.file ? { file: { ...state.file } } : {}),
+        ...(status !== undefined ? { status } : {}),
       },
     ];
   });

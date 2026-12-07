@@ -36,6 +36,7 @@ import type { MonitorDoc } from './monitors/docs.js';
 import { checkPlugins } from './plugins.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
+import type { PluginStatuses } from './plugin-start.js';
 import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from './toolbox.js';
 import { createLive } from './live.js';
 import { observeStorage } from './observed-storage.js';
@@ -250,6 +251,8 @@ export async function testService({
     connectionTimeoutMs?: number;
     /** 测试凭据的时限（默认 30 秒） */
     probeTimeoutMs?: number;
+    /** 插件的设置项的状态（插件的启动钩子报的，ADR-0025；见 plugin-start.ts） */
+    statuses?: PluginStatuses;
   };
 } = {}) {
   const { logger, entries } = recordingLogger();
@@ -527,6 +530,7 @@ export async function testService({
       names,
       telegram: telegram !== undefined,
       ...(toolbox ? { tools: toolRows, services: serviceRows } : {}),
+      ...(settings.statuses ? { statuses: settings.statuses } : {}),
       logger,
     });
   }
@@ -571,8 +575,10 @@ export async function testService({
                 monitorTasks: () => monitorTaskCounts(storage, logger),
               }
             : {}),
+          ...(settings.statuses ? { statuses: settings.statuses } : {}),
         }),
       names,
+      ...(settings.statuses ? { statuses: settings.statuses } : {}),
       current: settings.current,
       // 测试连接不经请求记录
       test: createConnectionTest({

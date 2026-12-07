@@ -118,16 +118,19 @@ describe('工具定义', () => {
     expect(fetchPlugin.tools).toEqual([fetchTool]);
     expect(fetchTool.name).toBe('fetch');
     expect(fetchTool.env).toEqual([]);
-    expect(fetchTool.timeoutMs).toBe(30_000);
+    // 直接请求、浏览器渲染（最多 25 秒）、r.jina.ai（最多 20 秒）一路走下来（ADR-0025）
+    expect(fetchTool.timeoutMs).toBe(60_000);
     expect(fetchTool.history).toBeUndefined();
   });
 
-  it('参数结构：offset、mode 有默认值，拒绝负的 offset、不认识的 mode', () => {
+  it('参数结构：offset、mode、render 有默认值，拒绝负的 offset、不认识的 mode', () => {
     expect(fetchTool.input.parse({ url: 'example.com' })).toEqual({
       url: 'example.com',
       offset: 0,
       mode: 'article',
+      render: false,
     });
+    expect(fetchTool.input.safeParse({ url: 'example.com', render: 'yes' }).success).toBe(false);
     expect(fetchTool.input.safeParse({ url: 'example.com', offset: -1 }).success).toBe(false);
     expect(fetchTool.input.safeParse({ url: 'example.com', offset: 1.5 }).success).toBe(false);
     expect(fetchTool.input.safeParse({ url: 'example.com', mode: 'raw' }).success).toBe(false);
@@ -826,12 +829,19 @@ describe('分段', () => {
 });
 
 describe('设置项（ADR-0023）', () => {
-  it('插件声明两项：r.jina.ai 退路（开关，默认开）、单次返回的字数上限（2000 到 100000，默认 20000，步长 1000）', () => {
+  it('插件声明三项：浏览器渲染、r.jina.ai 退路（开关，默认开）、单次返回的字数上限（2000 到 100000，默认 20000，步长 1000）', () => {
     expect(fetchPlugin.settings).toEqual([
+      {
+        name: 'FETCH_RENDER',
+        title: '浏览器渲染',
+        desc: '页面须执行 JavaScript 才显示内容时，用 obscura 在本机渲染后再读取。须安装 obscura 和 bwrap。',
+        kind: 'switch',
+        default: true,
+      },
       {
         name: 'FETCH_JINA',
         title: 'r.jina.ai 退路',
-        desc: '页面须执行 JavaScript 或拒绝访问时，将网址交给 r.jina.ai 读取。',
+        desc: '浏览器渲染失败或不可用时，将网址交给 r.jina.ai 读取。',
         kind: 'switch',
         default: true,
       },

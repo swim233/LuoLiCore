@@ -27,6 +27,7 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
+import { startPlugins } from './plugin-start.js';
 import { checkPlugins } from './plugins.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
@@ -115,6 +116,18 @@ const redact = secrets.redact;
 const logger = createLogger({ baseURL: () => settings.values().LUOLI_BASE_URL!, redact });
 
 if (!config.telegram) console.error('没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram');
+
+// 插件的启动钩子（ADR-0025）：每个插件查自己运行要的东西（抓取网页查本机的 obscura 和 bwrap），给自己的设置项报
+// 一行状态（经设置的接口带给面板），要提示的话 stderr 与日志各一行；钩子出错、超时只是这个插件没有状态。
+// 退出时中止
+const pluginsStopping = new AbortController();
+const pluginStatuses = await startPlugins({
+  plugins,
+  logger,
+  signal: pluginsStopping.signal,
+  report: (line) => console.error(line),
+  redact,
+});
 
 // 人设与内置提示文件：启动时读一遍并检查，有错就退出；之后每次回复、每次摘要开始时重读。
 // 所有会话共用这一个来源
@@ -333,6 +346,7 @@ if (events) {
     telegram: config.telegram !== undefined,
     tools: toolRows,
     services: serviceRows,
+    statuses: pluginStatuses,
     logger,
   });
 }
@@ -479,8 +493,10 @@ if (config.web && events && views) {
               catalog: toolCatalog.tools,
             }),
           monitorTasks: () => monitorTaskCounts(storage, logger),
+          statuses: pluginStatuses,
         }),
       names,
+      statuses: pluginStatuses,
       current: settings,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
@@ -553,6 +569,7 @@ const stop = async () => {
   if (stopping) process.exit(1);
   stopping = true;
   console.log('正在退出……');
+  pluginsStopping.abort();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db 在后面关
   await taskService.stop();

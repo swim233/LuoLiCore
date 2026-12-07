@@ -53,6 +53,30 @@ export type Plugin = {
   readonly probes: readonly ToolProbe[];
   /** 插件的工具每天的上限（ADR-0023）；没有时是空的 */
   readonly quotas: readonly PluginQuota[];
+  /** 启动钩子（ADR-0025）；没有时核心服务启动时不调 */
+  readonly start?: PluginStart;
+};
+
+/**
+ * 插件的启动钩子（ADR-0025）：核心服务启动时（插件的声明检查通过以后、开始收请求以前）调一次、等它完成，
+ * 插件在这里查自己运行要的东西（如本机有没有某个程序）。logger 带着插件名（日志的 plugin 字段）；signal 在
+ * 核心服务退出时、钩子超时时触发。最长 10 秒；抛错、超时时这个插件的状态都没有（核心服务的 stderr 与日志
+ * 各一行），启动照常，插件要自己当作「没查成」处理
+ */
+export type PluginStart = (context: {
+  logger: Logger;
+  signal: AbortSignal;
+}) => Promise<PluginStartResult | void> | PluginStartResult | void;
+
+/** 启动钩子的结果 */
+export type PluginStartResult = {
+  /**
+   * 设置项的状态：键是这个插件自己的设置项名，值是一行给人看的字（换行压成空格，最多 100 个字符），经
+   * GET /api/settings 带给面板，显示在那一项下面。启动时算好，这次运行里不变。键不是本插件的设置项时丢掉
+   */
+  readonly statuses?: Readonly<Record<string, string>>;
+  /** 要提示的话：每句在核心服务的 stderr 打一行、日志记一行（plugins.notice） */
+  readonly notices?: readonly string[];
 };
 
 /**
@@ -149,6 +173,7 @@ export function definePlugin({
   settings = [],
   probes = [],
   quotas = [],
+  start,
 }: {
   /** 插件名：小写字母、数字、下划线，以字母开头，清单里不能重复 */
   name: string;
@@ -168,6 +193,8 @@ export function definePlugin({
   probes?: readonly ToolProbe[];
   /** 插件的工具每天的上限：每项写工具名、上限是哪一项设置、名称（见 PluginQuota） */
   quotas?: readonly PluginQuota[];
+  /** 启动钩子：核心服务启动时调一次（见 PluginStart） */
+  start?: PluginStart;
 }): Plugin {
   return {
     name,
@@ -179,6 +206,7 @@ export function definePlugin({
     settings: settings.map((setting) => ({ ...setting })),
     probes: probes.map((probe) => ({ ...probe })),
     quotas: quotas.map((quota) => ({ ...quota })),
+    ...(start !== undefined ? { start } : {}),
   };
 }
 

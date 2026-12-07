@@ -32,6 +32,7 @@ import type {
   TasksResponse,
   TodaySummary,
 } from './types.js';
+import type { PluginStatuses } from './plugin-start.js';
 import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.js';
 import type { ConnectionTest } from './settings/connection.js';
 import type { Probe, ProbeTarget } from './settings/probe.js';
@@ -282,6 +283,8 @@ export type SettingsApi = {
   read: () => Promise<SettingsResponse>;
   /** 白名单里 id 的名称（PATCH 的返回带上；见 view.ts 的 telegramNames） */
   names: () => Promise<TelegramNames | undefined>;
+  /** 插件的设置项的状态（启动钩子报的，ADR-0025；PATCH 的返回带上） */
+  statuses?: PluginStatuses;
   /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推。测试连接只看不存 */
   current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>;
   /** 测试连接：拿这三样发一次最小的请求 */
@@ -328,7 +331,7 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  *   测了的记一行 settings.probe：目标是服务还是工具、名字、通没通、用了多久、状态码或错误的类别；不记值
  */
 export function settingsRoutes(
-  { read, names, current, test, probe, closing }: SettingsApi,
+  { read, names, statuses, current, test, probe, closing }: SettingsApi,
   logger: Logger,
 ) {
   const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -384,7 +387,9 @@ export function settingsRoutes(
         const { changed, restored } = result.change;
         logger.info({ changed, restored }, 'settings.changed');
       }
-      return c.json<SettingsPatchResponse>({ items: settingItems(current, await names()) });
+      return c.json<SettingsPatchResponse>({
+        items: settingItems(current, await names(), statuses),
+      });
     })
     .post('/settings/test', tooLarge, async (c) => {
       if (closing()) return leaving(c);

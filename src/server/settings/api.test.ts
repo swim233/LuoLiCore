@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defaultPersonaPath, defineTool } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
@@ -10,7 +10,14 @@ import { parseServerConfig } from '../config.js';
 import { openFeedsDb } from '../feeds-db.js';
 import { fakeService, tempDir } from '../services/test-services.js';
 import { testPlugins, testService } from '../test-kit.js';
-import type { SettingItem, SettingsPatchError, SettingsResponse } from '../types.js';
+import type { PluginStatuses } from '../plugin-start.js';
+import type {
+  SettingItem,
+  SettingsEvent,
+  SettingsPatchError,
+  SettingsPatchResponse,
+  SettingsResponse,
+} from '../types.js';
 import { settingDefinitions } from './definitions.js';
 import { readSettingsFile } from './file.js';
 
@@ -32,7 +39,7 @@ const tool = (name: string, env?: string[]) =>
  * 缺凭据的服务 other，它的三个凭据一个能由文件给出、一个不是密钥），配置有环境变量也有设置文件，
  * GET /api/settings 照服务里的接法
  */
-async function setup() {
+async function setup({ statuses }: { statuses?: PluginStatuses } = {}) {
   const server = await serve(ok('{"ok":true}', { 'content-type': 'application/json' }));
   const plugins = [
     definePlugin({
@@ -128,7 +135,11 @@ async function setup() {
     feeds.close();
   });
   const service = await testService({
-    settings: { current: parsed.settings, startup: parsed.startup },
+    settings: {
+      current: parsed.settings,
+      startup: parsed.startup,
+      ...(statuses ? { statuses } : {}),
+    },
     plugins: { prepared, env, feeds, requester },
   });
   const layer = service.layer!;
@@ -601,6 +612,38 @@ describe('GET /api/settings', () => {
       expect(text).not.toContain(secret);
     }
     expect(text).not.toContain(otherKeyFile);
+  });
+
+  it('插件的设置项有启动钩子报的状态时带 status（ADR-0025）；PATCH 的返回、settings 事件里同样带；别的项没有', async () => {
+    const { get, send, service } = await setup({
+      statuses: new Map([['ALPHA_FALLBACK', 'obscura 0.2.8']]),
+    });
+    const broadcasts: Array<{ event: string; data: unknown }> = [];
+    vi.spyOn(service.events, 'broadcast').mockImplementation((event, data) => {
+      broadcasts.push({ event, data });
+    });
+
+    const { body } = await get();
+    expect(itemOf(body, 'ALPHA_FALLBACK')).toMatchObject({ status: 'obscura 0.2.8' });
+    expect(body.items.filter((item) => item.status !== undefined)).toHaveLength(1);
+
+    const patched = await send('/api/settings', 'PATCH', { ALPHA_FALLBACK: false });
+    expect(patched.status).toBe(200);
+    const items = (patched.body as unknown as SettingsPatchResponse).items;
+    expect(items.find((item) => item.name === 'ALPHA_FALLBACK')).toMatchObject({
+      value: false,
+      status: 'obscura 0.2.8',
+    });
+    await vi.waitFor(() => expect(broadcasts.some(({ event }) => event === 'settings')).toBe(true));
+    const event = broadcasts.find(({ event }) => event === 'settings')!.data as SettingsEvent;
+    expect(event.items.find((item) => item.name === 'ALPHA_FALLBACK')).toMatchObject({
+      status: 'obscura 0.2.8',
+    });
+  });
+
+  it('没有状态时各项都没有 status', async () => {
+    const { get } = await setup();
+    expect((await get()).body.items.some((item) => item.status !== undefined)).toBe(false);
   });
 
   it('访问控制照旧：Host 不对时 403', async () => {

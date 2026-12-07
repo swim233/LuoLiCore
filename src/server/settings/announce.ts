@@ -1,5 +1,6 @@
 import type { Logger } from '../../core/index.js';
 import type { Events } from '../events.js';
+import type { PluginStatuses } from '../plugin-start.js';
 import type { ServiceStatus, SettingsService, SettingsTool } from '../types.js';
 import type { Settings } from './settings.js';
 import { settingItems, type TelegramNames } from './view.js';
@@ -20,6 +21,7 @@ export function announceSettings({
   telegram,
   tools,
   services,
+  statuses,
   logger,
 }: {
   settings: Pick<Settings, 'subscribe' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>;
@@ -33,6 +35,8 @@ export function announceSettings({
   tools?: () => SettingsTool[];
   /** 服务此刻的情况（见 describeServices） */
   services?: () => SettingsService[];
+  /** 插件的设置项的状态（启动钩子报的，ADR-0025） */
+  statuses?: PluginStatuses;
   logger: Logger;
 }): () => void {
   // 推事件排成一串：读名称是异步的，前一次推完再推下一次
@@ -65,7 +69,7 @@ export function announceSettings({
     queue = queue
       .then(async () => {
         const known = await names();
-        events.broadcast('settings', { items: settingItems(state, known), ...extra });
+        events.broadcast('settings', { items: settingItems(state, known, statuses), ...extra });
         if (statusChanged) events.broadcast('status', status());
       })
       .catch(failed);

@@ -10,6 +10,7 @@ import {
 import { convertHtml, isPoorConversion, type Converted, type FetchMode } from './convert.js';
 import { readViaJina, type JinaOptions } from './jina.js';
 import { truncatedNote, type Page } from './page.js';
+import type { RenderedPage, Renderer, RenderFailure } from './render.js';
 
 export type ReadOptions = {
   requester: Requester;
@@ -20,6 +21,22 @@ export type ReadOptions = {
   jina: JinaOptions | false;
   signal: AbortSignal;
   mode: FetchMode;
+  /** 浏览器渲染器（ADR-0025）；开关关着、启动时没找到程序时没有 */
+  renderer?: Renderer;
+  /** 她填了 render: true：是 HTML 就渲染，不看本地转出的够不够长 */
+  asked?: boolean;
+  /** 渲染的情况，读的过程中填上，记日志用（出错时也记） */
+  trace?: RenderTrace;
+};
+
+/**
+ * 渲染的情况（记日志用，不含网址与内容）：render 是自动渲染的还是她要求的（没渲染时没有）；renderMs 渲染用时；
+ * renderFailure 渲染失败的类别（她要求了但渲染不可用时是 unavailable）
+ */
+export type RenderTrace = {
+  render?: 'auto' | 'asked';
+  renderMs?: number;
+  renderFailure?: RenderFailure;
 };
 
 /** 读的结果，连同记日志用的几项（不含 URL 与内容） */
@@ -41,18 +58,33 @@ const challengePages: Array<(url: URL) => boolean> = [
 
 const commentsNote = '页面里有评论区，要看用 mode=page';
 const javaScriptNote = '页面可能要 JavaScript 才能显示';
+// 浏览器渲染（ADR-0025）的几句提示（.grill/obscura/final.md 的原文）
+const stillPoorNote = '浏览器渲染后仍未读到正文';
+const renderFailedNote = '浏览器渲染失败，以下是直接读取的内容';
+const renderUnavailableNote = '浏览器渲染不可用，以下是直接读取的内容';
+const stillPoorDirectNote = '浏览器渲染后仍未读到正文，以下是直接读取的内容';
 
-/** 通用流程：请求网页，按内容类型处理；HTML 转不出、或被拒时交给 r.jina.ai */
+/**
+ * 通用流程：请求网页，按内容类型处理。HTML 转出的太差、或被拒时，先在浏览器里渲染（有渲染器时，ADR-0025），
+ * 还不行再交给 r.jina.ai。她要求渲染（asked）时，是 HTML 就渲染
+ */
 export async function readGeneric(url: URL, options: ReadOptions): Promise<ReadResult> {
   const response = await options.requester.get(url, { signal: options.signal });
   const { status } = response;
   if (response.rejected) {
     await response.discard();
-    // 三个 User-Agent 都被拒：没有本地内容，jina 也失败时报最后一次的状态码；退路关着时就是 HTTP 出错的那句话
+    // 三个 User-Agent 都被拒：没有本地内容，先渲染；渲染出来的不够好时交给 jina，jina 也失败时用渲染出来的
+    // （有内容的话），没有就报最后一次的状态码；退路关着时就是 HTTP 出错的那句话
+    const rendered = await renderIfWanted(response.url, options);
+    if (rendered?.kind === 'done' && rendered.converted && isGood(rendered.converted)) {
+      return renderedResult(rendered, [], status);
+    }
     return viaJina(
       response.url,
       status,
-      undefined,
+      rendered?.kind === 'done' && rendered.converted?.markdown
+        ? () => renderedResult(rendered, [stillPoorNote], status)
+        : undefined,
       options,
       options.jina ? `抓取失败：HTTP ${status}（r.jina.ai 也没取到）` : `抓取失败：HTTP ${status}`,
     );
@@ -61,7 +93,7 @@ export async function readGeneric(url: URL, options: ReadOptions): Promise<ReadR
     await response.discard();
     throw new ToolError(`抓取失败：HTTP ${status}`);
   }
-  if (challengePages.some((matches) => matches(new URL(response.url)))) {
+  if (isChallenge(response.url)) {
     await response.discard();
     throw new ToolError('网站要求验证，读不到');
   }
@@ -218,7 +250,13 @@ function other(response: FetchResponse, status: number): ReadResult {
   };
 }
 
-/** HTML 转换；转出的东西太差时交给 r.jina.ai，jina 也失败时用本地的（有的话）并提示 */
+/**
+ * HTML 转换；转出的东西太差时先渲染（有渲染器时），渲染出来的也不够好时交给 r.jina.ai；jina 也失败时用渲染出来的
+ * （有内容的话），没有就用直接读取的（有的话），都带提示。
+ * 她要求渲染（asked）时不看直接读取的够不够好，直接渲染：渲染出来的够好就用它；不够好、失败、不可用时，直接
+ * 读取的够好就用直接读取的，提示渲染失败或不可用；直接读取的也不够好时照上面自动渲染的路走，只是用直接读取的那一步
+ * 换成这句提示（不再叠「页面可能要 JavaScript 才能显示」）
+ */
 async function fromHtml(
   html: string,
   truncated: boolean,
@@ -243,14 +281,113 @@ async function fromHtml(
     truncated,
     jina: false,
   });
-  if (converted && !isPoorConversion(converted.markdown)) return local(converted, []);
+  const good = converted !== undefined && isGood(converted);
+  if (good && !options.asked) return local(converted, []);
+  const rendered = await renderIfWanted(url, options);
+  if (rendered?.kind === 'done' && rendered.converted && isGood(rendered.converted)) {
+    return renderedResult(rendered, [], status);
+  }
+  // 她要求了渲染、却没用上渲染出来的：直接读取的那一份带上这句
+  const askedNote = options.asked
+    ? rendered?.kind === 'unavailable'
+      ? renderUnavailableNote
+      : renderFailedNote
+    : undefined;
+  // 直接读取的够好：渲染成功但仍然太差时另用一句（真的渲染失败、不可用时照上面那句）
+  if (good) return local(converted, [rendered?.kind === 'done' ? stillPoorDirectNote : askedNote!]);
   return viaJina(
     url,
     status,
-    converted?.markdown ? () => local(converted, [javaScriptNote]) : undefined,
+    rendered?.kind === 'done' && rendered.converted?.markdown
+      ? () => renderedResult(rendered, [stillPoorNote], status)
+      : converted?.markdown
+        ? () => local(converted, [askedNote ?? javaScriptNote])
+        : undefined,
     options,
     '抓取失败：页面内容取不到',
   );
+}
+
+/** 本地转换的结果够不够好：不太差（见 isPoorConversion） */
+function isGood(converted: Converted): boolean {
+  return !isPoorConversion(converted.markdown);
+}
+
+function isChallenge(url: string): boolean {
+  return challengePages.some((matches) => matches(new URL(url)));
+}
+
+/** 渲染了一次：渲染出来的页面、它的网址（跳转后的）和照这次的 mode 转换的结果（转不出时没有） */
+type Rendered = {
+  kind: 'done';
+  page: RenderedPage;
+  url: string;
+  converted?: Converted;
+};
+
+/**
+ * 要渲染时渲染一次（ADR-0025）：有渲染器时（自动的、她要求的都是）；没有渲染器、她又要求了时是 unavailable；
+ * 都不是时 undefined（不渲染，和没有这一步时一样）。失败时是 failed。日志的几项记进 trace。
+ * 渲染器取回的网址不是 http、https 时（页面的脚本能改它）用请求的网址；它是验证页时报「网站要求验证，读不到」
+ */
+async function renderIfWanted(
+  url: string,
+  { renderer, asked, signal, mode, trace }: ReadOptions,
+): Promise<Rendered | { kind: 'failed' | 'unavailable' } | undefined> {
+  if (!renderer) {
+    if (!asked) return undefined;
+    if (trace) Object.assign(trace, { render: 'asked', renderFailure: 'unavailable' });
+    return { kind: 'unavailable' };
+  }
+  if (trace) trace.render = asked ? 'asked' : 'auto';
+  const outcome = await renderer.render(url, signal);
+  if (trace) trace.renderMs = outcome.ms;
+  if (!outcome.ok) {
+    if (trace) trace.renderFailure = outcome.failure;
+    return { kind: 'failed' };
+  }
+  const pageUrl = httpUrl(outcome.page.url) ?? url;
+  if (isChallenge(pageUrl)) throw new ToolError('网站要求验证，读不到');
+  const converted = convert(outcome.page.html, pageUrl, mode);
+  return { kind: 'done', page: outcome.page, url: pageUrl, ...(converted ? { converted } : {}) };
+}
+
+/** 是 http、https 的网址时原样返回，否则 undefined */
+function httpUrl(text: string): string | undefined {
+  try {
+    const { protocol } = new URL(text);
+    return protocol === 'http:' || protocol === 'https:' ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 渲染以后转换的结果：方法写「浏览器渲染（正文）」「浏览器渲染（整页）」，标题、作者、评论区照本地转换的规矩 */
+function renderedResult(
+  { page, url, converted }: Rendered,
+  notes: string[],
+  status: number,
+): ReadResult {
+  const { markdown, mode, hasComments, ...meta } = converted!;
+  const title = meta.title || page.title;
+  return {
+    page: {
+      url,
+      ...meta,
+      ...(title !== undefined ? { title } : {}),
+      method: mode === 'article' ? '浏览器渲染（正文）' : '浏览器渲染（整页）',
+      rendered: true,
+      notes: [
+        ...(page.truncated ? [truncatedNote] : []),
+        ...(hasComments ? [commentsNote] : []),
+        ...notes,
+      ],
+      content: markdown,
+    },
+    status,
+    truncated: page.truncated,
+    jina: false,
+  };
 }
 
 function convert(html: string, url: string, mode: FetchMode): Converted | undefined {

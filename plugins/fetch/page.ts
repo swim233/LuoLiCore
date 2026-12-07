@@ -14,6 +14,10 @@ export type Page = {
   method: string;
   /** 头部的提示，多条用「；」连接 */
   notes: string[];
+  /**
+   * 是浏览器渲染以后转换的（ADR-0025）：接着读要带 render=true，才会再渲染一次、读到同一份正文
+   */
+  rendered?: boolean;
 } & ({ content: string } | { summary: string } | { summary: string; image: NewFile });
 
 /** 正文超过 5 MB 被截短时头部的提示 */
@@ -79,7 +83,7 @@ export function renderPage(
   const [start, end] = segment(content, offset, maxChars);
   let length = `正文共 ${total} 字符`;
   if (start > 0 || end < total) length += `，这次是第 ${start}–${end} 字符`;
-  if (end < total) length += `；要接着读，用 offset=${end}`;
+  if (end < total) length += `；要接着读，用 offset=${end}${page.rendered ? '、render=true' : ''}`;
   lines.push(`长度：${length}`);
   if (page.notes.length > 0) lines.push(`提示：${page.notes.join('；')}`);
   return [...lines, notice, '---', content.slice(start, end)].join('\n');

@@ -72,6 +72,10 @@ export function checkPlugins(
     if (plugin.summary !== undefined && typeof plugin.summary !== 'string') {
       problem('简介须为字符串');
     }
+    // 启动钩子（ADR-0025）：钩子运行时出错不让启动失败，声明本身写错了照别的声明报
+    if (plugin.start !== undefined && typeof plugin.start !== 'function') {
+      problem('启动钩子须为函数');
+    }
 
     // 名字的规矩；合规的记下来，最后查重名
     // label：「凭据名」「设置项名」「凭据 X 的 fileEnv」「服务 X 的设置项名」
