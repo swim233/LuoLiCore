@@ -36,9 +36,9 @@ export type RenderOutcome =
 export type Renderer = {
   /**
    * 渲染一个网址。失败都在结果里；只有中止信号触发时抛错（FetchError，kind 是 aborted，和请求器的一样往上传），
-   * 这时进程已经杀掉
+   * 这时进程已经杀掉。limitMs 给了时，这一次最多用这么久（比渲染器自己的上限短时照它）
    */
-  render(url: string, signal: AbortSignal): Promise<RenderOutcome>;
+  render(url: string, signal: AbortSignal, limitMs?: number): Promise<RenderOutcome>;
 };
 
 /**
@@ -66,7 +66,7 @@ export type Launch = {
 };
 
 /** 渲染一次最多多久（含换一种等法再试） */
-export const defaultRenderTimeoutMs = 25_000;
+export const defaultRenderTimeoutMs = 35_000;
 /** 渲染出来的 HTML 最多取这么多字符，超出的截掉（页面里截） */
 export const defaultMaxHtmlChars = 5 * 1024 * 1024;
 /**
@@ -75,23 +75,25 @@ export const defaultMaxHtmlChars = 5 * 1024 * 1024;
  */
 const defaultMaxOutputBytes = 32 * 1024 * 1024;
 
-// 等法（实测定的，见 .handoff/obscura/step-2/dev-report.md）：先等网络完全静下来（networkidle0），能等到
-// 异步加载的内容（hn.algolia.com 的搜索结果）；一直在轮询、开着长连接的页面永远静不下来，到 firstNavSeconds
-// 以出错结束，这时在剩下的时间里换成 networkidle2（不超过 2 个连接）再渲染一次，不把整页丢掉
+// 等法（实测定的，见 .handoff/obscura/step-2/dev-report.md 的「补充：第二次的等法」）：先等网络完全静下来
+// （networkidle0），能等到异步加载的内容（hn.algolia.com 的搜索结果）；一直在轮询、开着长连接的页面永远静不下来，
+// 到第一次的导航时限以出错结束，这时在剩下的时间里换成 load（load 事件以后 obscura 自适应地等页面安静，最多
+// 5 秒）再渲染一次，不把整页丢掉。开着好几个长连接的页面（东方财富的行情页）networkidle2 也等不到，所以第二次用 load
 const firstWait = 'networkidle0';
-const secondWait = 'networkidle2';
+const secondWait = 'load';
 /** 第一次的导航时限（秒，obscura 的 --timeout） */
-const firstNavSeconds = 12;
+const defaultFirstNavSeconds = 12;
 /**
- * 导航完成以后 obscura 还会等页面安静下来（最多 5 秒），再执行取结果的脚本：第一次给进程的时间在导航时限之外
- * 多留这么多（进程卡住时到这里就杀掉，留出第二次的时间）
+ * 第一次给进程的时间在导航时限之外只多留这么多，到了就杀掉（第一次最多 13 秒）。等到 networkidle0 的页面已经安静，
+ * obscura 很快就出结果；等不到的，obscura 自己常常过了导航时限还不退（实测 --timeout 5 时 10 秒才退），不能等它，
+ * 第二次的 load 还要时间（东方财富的行情页 load 要 12 到 16 秒）
  */
-const firstAfterNavMs = 6_000;
+const firstAfterNavMs = 1_000;
 /**
- * 第二次的导航时限是剩下的时间减去这么多（等到 networkidle2 时页面多半已经安静，obscura 很快就出结果）；
+ * 第二次的导航时限是剩下的时间减去这么多（load 以后自适应的等待到导航时限为止，obscura 大约晚 1 秒出结果）；
  * 进程到总的时限才杀
  */
-const secondAfterNavMs = 2_000;
+const secondAfterNavMs = 1_500;
 /** 剩下的时间不到这么多就不再换等法 */
 const minSecondMs = 4_000;
 
@@ -112,7 +114,7 @@ function evalScript(maxHtmlChars: number): string {
 
 /**
  * 造一个渲染器。一次渲染起一个 obscura 进程（同时几个不限）：先用 networkidle0 等，失败了（出错、超时）在剩下的
- * 时间里换 networkidle2 再来一次；总共不超过 timeoutMs。带 --stealth，不给 --obey-robots、
+ * 时间里换 load 再来一次；总共不超过 timeoutMs。带 --stealth，不给 --obey-robots、
  * --allow-private-network（obscura 自己拦内网地址）
  */
 export function createRenderer({
@@ -120,11 +122,14 @@ export function createRenderer({
   timeoutMs = defaultRenderTimeoutMs,
   maxHtmlChars = defaultMaxHtmlChars,
   maxOutputBytes = defaultMaxOutputBytes,
+  firstNavSeconds = defaultFirstNavSeconds,
 }: {
   sandbox: Sandbox;
   timeoutMs?: number;
   maxHtmlChars?: number;
   maxOutputBytes?: number;
+  /** 第一次的导航时限（秒），默认 12；测试里改短 */
+  firstNavSeconds?: number;
 }): Renderer {
   const script = evalScript(maxHtmlChars);
   const args = (url: string, waitUntil: string, navSeconds: number) => [
@@ -141,9 +146,10 @@ export function createRenderer({
     url,
   ];
   return {
-    async render(url, signal) {
+    async render(url, signal, limitMs) {
       const started = Date.now();
-      const deadline = started + timeoutMs;
+      const total = Math.min(timeoutMs, limitMs ?? timeoutMs);
+      const deadline = started + total;
       const elapsed = () => Date.now() - started;
       const attempt = (waitUntil: string, navSeconds: number, limitMs: number) =>
         runProcess(sandbox(args(url, waitUntil, navSeconds)), {
@@ -152,11 +158,11 @@ export function createRenderer({
           maxOutputBytes,
         });
 
-      const firstNav = Math.min(firstNavSeconds, Math.max(1, Math.floor(timeoutMs / 1000) - 1));
+      const firstNav = Math.min(firstNavSeconds, Math.max(1, Math.floor(total / 1000) - 1));
       let result = await attempt(
         firstWait,
         firstNav,
-        Math.min(timeoutMs, firstNav * 1000 + firstAfterNavMs),
+        Math.min(total, firstNav * 1000 + firstAfterNavMs),
       );
       // 出错、超时才换等法；起不来、输出不对的再来一次也一样
       const remaining = deadline - Date.now();

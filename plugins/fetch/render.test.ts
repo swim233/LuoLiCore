@@ -63,6 +63,11 @@ const obscura = (mode, args) => {
       if (wait === 'networkidle0') process.exit(1);
       process.stdout.write(page(url));
       break;
+    // 等 networkidle0 时一直不退（过了导航时限也不退），load 时正常
+    case 'hang-unless-load':
+      if (wait === 'networkidle0') hang();
+      else process.stdout.write(page(url));
+      break;
     case 'fail': process.exit(1);
     case 'exit124': process.exit(124);
     case 'garbage': process.stdout.write('不是 JSON'); break;
@@ -213,20 +218,54 @@ describe('渲染一个网址', () => {
     expect(script).toContain('location.href');
   });
 
-  it('networkidle0 出错时在剩下的时间里换 networkidle2 再来一次', async () => {
+  const waits = (log: string) =>
+    entries(log)
+      .filter((entry) => entry.role === 'obscura')
+      .map((entry) => {
+        const args = entry.args!;
+        return [args[args.indexOf('--wait-until') + 1], args[args.indexOf('--timeout') + 1]];
+      });
+
+  it('networkidle0 出错时在剩下的时间里换 load 再来一次', async () => {
     const { sandbox, log } = fakeSandbox('idle-then-ok');
     const outcome = await createRenderer({ sandbox }).render(url, signal());
     expect(outcome.ok).toBe(true);
-    const runs = entries(log).map((entry) => {
-      const args = entry.args!;
-      return [args[args.indexOf('--wait-until') + 1], args[args.indexOf('--timeout') + 1]];
-    });
+    const runs = waits(log);
     expect(runs).toHaveLength(2);
     expect(runs[0]).toEqual(['networkidle0', '12']);
-    expect(runs[1]![0]).toBe('networkidle2');
-    // 剩下约 25 秒，留出导航以后取结果的时间
-    expect(Number(runs[1]![1])).toBeGreaterThanOrEqual(21);
-    expect(Number(runs[1]![1])).toBeLessThanOrEqual(23);
+    expect(runs[1]![0]).toBe('load');
+    // 剩下约 35 秒，留出 load 以后自适应等待、取结果的时间
+    expect(Number(runs[1]![1])).toBeGreaterThanOrEqual(32);
+    expect(Number(runs[1]![1])).toBeLessThanOrEqual(33);
+  });
+
+  it('第一次过了导航时限还不退：导航时限后 1 秒杀掉，用剩下的时间换 load 再来一次', async () => {
+    const { sandbox, log } = fakeSandbox('hang-unless-load');
+    const started = Date.now();
+    // 第一次的导航时限改成 1 秒（默认 12 秒，13 秒时杀）
+    const outcome = await createRenderer({ sandbox, firstNavSeconds: 1 }).render(url, signal());
+    const elapsed = Date.now() - started;
+    expect(outcome.ok).toBe(true);
+    expect(elapsed).toBeGreaterThanOrEqual(2000);
+    expect(elapsed).toBeLessThan(5000);
+    const runs = waits(log);
+    expect(runs.map(([wait]) => wait)).toEqual(['networkidle0', 'load']);
+    expect(runs[0]![1]).toBe('1');
+    // 第一次在 2 秒时被杀，剩下约 33 秒，减去留给 load 以后的 1.5 秒
+    expect(Number(runs[1]![1])).toBeGreaterThanOrEqual(30);
+    expect(Number(runs[1]![1])).toBeLessThanOrEqual(31);
+    expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
+  });
+
+  it('调用方给了更短的时限（limitMs）：照它算两次的时限，到点算超时', async () => {
+    const { sandbox, log } = fakeSandbox('hang');
+    const started = Date.now();
+    const outcome = await createRenderer({ sandbox }).render(url, signal(), 3000);
+    expect(outcome).toMatchObject({ ok: false, failure: 'timeout' });
+    expect(Date.now() - started).toBeLessThan(5000);
+    // 第一次的导航时限照 3 秒算（不到 12 秒），剩下的不够第二次
+    expect(waits(log)).toEqual([['networkidle0', '2']]);
+    expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
 
   it('两次都非 0 退出：obscura 出错（error）', async () => {

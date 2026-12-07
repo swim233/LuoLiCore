@@ -71,7 +71,16 @@ export type FetchToolOptions = {
   sites?: readonly SiteHandler[];
   /** 此刻的浏览器渲染器（ADR-0025）；没有时（启动时没查到、测试里没给）不渲染 */
   renderer?: () => Renderer | undefined;
+  /**
+   * 工具的时间限制（毫秒），默认 60 秒。渲染、交给 r.jina.ai 都看它剩下多少（见 read.ts 的 deadline）。测试里改短
+   */
+  timeoutMs?: number;
+  /** 量剩下的时间用的时钟，默认 Date.now。测试里换成假的 */
+  now?: () => number;
 };
+
+/** 抓取网页的时间限制：直接请求、浏览器渲染（最多 35 秒）、r.jina.ai（最多 20 秒，看剩下的时间）一路走下来 */
+export const fetchTimeoutMs = 60_000;
 
 /** 浏览器渲染的开关（设置项，ADR-0025） */
 export const renderSetting = 'FETCH_RENDER';
@@ -87,6 +96,8 @@ export function createFetchTool({
   jinaTimeoutMs = defaultJina.timeoutMs,
   sites = siteHandlers,
   renderer = () => undefined,
+  timeoutMs = fetchTimeoutMs,
+  now = Date.now,
 }: FetchToolOptions = {}): ToolDefinition {
   let shared = requester;
   return defineTool({
@@ -94,12 +105,13 @@ export function createFetchTool({
     title: '抓取网页',
     description,
     input,
-    // 直接请求、浏览器渲染（最多 25 秒）、r.jina.ai（最多 20 秒）一路走下来
-    timeoutMs: 60_000,
+    timeoutMs,
     // 网址加页面标题；带图片的结果给的是它的文字部分，开头同样是元数据
     summary: ({ input: { url }, output }) =>
       fetchSummary(url, typeof output === 'string' ? output : undefined),
     async execute({ url: raw, offset, mode, render }, ctx) {
+      // 到这个时刻核心就以超时中止这次调用：渲染、r.jina.ai 都只用剩下的时间
+      const deadline = now() + timeoutMs;
       const renderOn = ctx.settings?.[renderSetting] !== false;
       const jinaOn = ctx.settings?.[jinaSetting] !== false;
       const maxChars = ctx.settings?.[maxCharsSetting];
@@ -113,6 +125,8 @@ export function createFetchTool({
         ...(currentRenderer ? { renderer: currentRenderer } : {}),
         ...(render ? { asked: true } : {}),
         trace,
+        deadline,
+        now,
       };
       let result: ReadResult;
       let output: Awaited<ReturnType<typeof renderPage>>;

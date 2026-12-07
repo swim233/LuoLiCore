@@ -27,7 +27,26 @@ export type ReadOptions = {
   asked?: boolean;
   /** 渲染的情况，读的过程中填上，记日志用（出错时也记） */
   trace?: RenderTrace;
+  /**
+   * 这次调用最晚到什么时候（now() 的毫秒数；工具的时间限制）。给了时，渲染和 r.jina.ai 只用剩下的时间，
+   * 剩下的不够时不做（见 renderIfWanted、viaJina）
+   */
+  deadline?: number;
+  /** 量剩下的时间用的时钟，默认 Date.now。测试里换成假的 */
+  now?: () => number;
 };
+
+/** 渲染、交给 r.jina.ai 以后留给收尾（转换、拼结果）的时间 */
+const reserveMs = 2_000;
+/** 剩下的时间（减去 reserveMs）不到这么多就不渲染、不交给 r.jina.ai */
+const minStepMs = 5_000;
+
+/** 这一步能用多久：剩下的时间减去 reserveMs，不超过 cap；不到 minStepMs 时是 undefined（不做这一步） */
+function stepBudget({ deadline, now = Date.now }: ReadOptions, cap: number): number | undefined {
+  if (deadline === undefined) return cap;
+  const left = deadline - now() - reserveMs;
+  return left < minStepMs ? undefined : Math.min(cap, left);
+}
 
 /**
  * 渲染的情况（记日志用，不含网址与内容）：render 是自动渲染的还是她要求的（没渲染时没有）；renderMs 渲染用时；
@@ -332,15 +351,22 @@ type Rendered = {
  */
 async function renderIfWanted(
   url: string,
-  { renderer, asked, signal, mode, trace }: ReadOptions,
+  options: ReadOptions,
 ): Promise<Rendered | { kind: 'failed' | 'unavailable' } | undefined> {
+  const { renderer, asked, signal, mode, trace } = options;
   if (!renderer) {
     if (!asked) return undefined;
     if (trace) Object.assign(trace, { render: 'asked', renderFailure: 'unavailable' });
     return { kind: 'unavailable' };
   }
   if (trace) trace.render = asked ? 'asked' : 'auto';
-  const outcome = await renderer.render(url, signal);
+  // 工具剩下的时间不够渲染一次：不渲染，算超时
+  const limit = stepBudget(options, Number.POSITIVE_INFINITY);
+  if (limit === undefined) {
+    if (trace) trace.renderFailure = 'timeout';
+    return { kind: 'failed' };
+  }
+  const outcome = await renderer.render(url, signal, ...(Number.isFinite(limit) ? [limit] : []));
   if (trace) trace.renderMs = outcome.ms;
   if (!outcome.ok) {
     if (trace) trace.renderFailure = outcome.failure;
@@ -404,10 +430,16 @@ async function viaJina(
   url: string,
   status: number,
   fallback: (() => ReadResult) | undefined,
-  { requester, jina: jinaOptions, signal }: ReadOptions,
+  options: ReadOptions,
   failure: string,
 ): Promise<ReadResult> {
-  const jina = jinaOptions && (await readViaJina(requester, jinaOptions, url, signal));
+  const { requester, jina: jinaOptions, signal } = options;
+  // 工具剩下的时间不够时不交（当作它也没取到）；够的话它的时限不超过剩下的时间
+  const timeoutMs = jinaOptions ? stepBudget(options, jinaOptions.timeoutMs) : undefined;
+  const jina =
+    jinaOptions &&
+    timeoutMs !== undefined &&
+    (await readViaJina(requester, { ...jinaOptions, timeoutMs }, url, signal));
   if (jina) {
     return {
       page: {
