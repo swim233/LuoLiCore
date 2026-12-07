@@ -12,6 +12,7 @@ import {
 import type { TelegramConfig } from './config.js';
 import { fileRequest } from './files.js';
 import type { TelegramRaw } from './message.js';
+import { createTelegramTransport, type TelegramTimeouts } from './transport.js';
 
 /** 和 Telegram 的连接（洛璃服务的状态里用） */
 export type TelegramLink = {
@@ -48,6 +49,7 @@ export async function startTelegram({
   onRound,
   onConnectionChange,
   arrivalLimit = arrivalLimitMs,
+  timeouts,
 }: {
   config: TelegramConfig;
   /** 按会话 id 取核心的会话对象，见 createTelegramBot */
@@ -68,6 +70,8 @@ export async function startTelegram({
   onConnectionChange?: () => void;
   /** 在路上的更新从收到算起最多算多久（毫秒，见 arrivals.ts）；测试里调小 */
   arrivalLimit?: number;
+  /** 到 Telegram 的各种请求的时限（见 transport.ts），没给的照默认；测试里调小 */
+  timeouts?: Partial<TelegramTimeouts>;
 }) {
   // 在路上的更新（ADR-0020）：适配器照先后处理，bot 等触发者在路上的消息
   const arrivals = createArrivals({
@@ -87,7 +91,8 @@ export async function startTelegram({
       mentionOnReply: false,
       logger: sdkLogger(logger, 'telegram'),
     },
-    { arrivals },
+    // 到 Telegram 的请求走自己的连接池：只用 HTTP/1.1，按种类给时限（见 transport.ts）
+    { arrivals, transport: createTelegramTransport(timeouts) },
   );
   adapter.onConnectionChange = onConnectionChange && (() => onConnectionChange());
   const chat = new Chat({
@@ -204,6 +209,8 @@ export async function startTelegram({
       unwatch?.();
       await chat.shutdown();
       await bot.close();
+      // 回复都收尾了：关掉连接池（还在路上的，如登记指令菜单，以出错结束）
+      await adapter.transport.close();
       logger.info({}, 'telegram.stop');
     },
   };

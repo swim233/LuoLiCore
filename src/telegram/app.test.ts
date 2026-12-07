@@ -27,6 +27,7 @@ import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
 import type { RichBlock } from './rich-received.js';
 import { RichMessageError, type InputRichBlock, type RichText } from './rich.js';
+import type { TelegramTimeouts } from './transport.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -111,6 +112,7 @@ async function start(
     rich = true,
     usage = true,
     clock = { ms: 0 },
+    timeouts,
   }: {
     storage?: Storage;
     state?: StateAdapter;
@@ -124,6 +126,8 @@ async function start(
     clock?: { ms: number };
     /** 启动前就在假接口里的更新，相当于停机期间积压的 */
     backlog?: (api: FakeTelegram) => void;
+    /** 到 Telegram 的请求的时限（见 transport.ts）；没给的照默认 */
+    timeouts?: Partial<TelegramTimeouts>;
   } = {},
 ) {
   const api = await startFakeTelegram();
@@ -172,6 +176,7 @@ async function start(
     pollTimeoutSeconds: 1,
     state,
     now: () => clock.ms,
+    ...(timeouts ? { timeouts } : {}),
   });
   running.push(() => app.stop());
   return { api, app, storage, entries, settings, changed };
@@ -1314,6 +1319,78 @@ describe('Telegram 前端（本地假 Bot API）', () => {
 
     await api.close();
     await waitUntil(() => !app.adapter.connected);
+  });
+
+  it('长轮询没有回音（连接半路断了）：等待时间加余量以后报错，换一条新的连接重新拉取，之后照常收消息', async () => {
+    const { api, app, entries } = await start(replying('还在'), {
+      timeouts: { pollGraceMs: 300 },
+    });
+    await app.caughtUp;
+    expect(app.adapter.connected).toBe(true);
+
+    // 下一次长轮询（等待时间 1 秒）没有回音
+    api.hang('getUpdates');
+    const hungAt = api.requests.length;
+    await waitUntil(() => !app.adapter.connected, 4000);
+    const failed = entries.find(
+      (entry) =>
+        entry.msg === 'chat.warn' && entry.fields.detail === 'Telegram polling request failed',
+    );
+    expect(failed).toBeDefined();
+    // 重试以后连上（断开期间的拉取不长轮询），用的是新的连接
+    await waitUntil(() => app.adapter.connected, 4000);
+    const polls = api.requests.slice(hungAt).filter((request) => request.method === 'getUpdates');
+    expect(polls.length).toBeGreaterThanOrEqual(2);
+    expect(polls[1]!.connection).not.toBe(polls[0]!.connection);
+
+    const [trigger] = api.push({ chat: group, from: alice, text: 'nori 在吗' });
+    await delivered(api, 1, 5000);
+    expect(api.delivered[0]!.replyTo).toBe(trigger);
+  });
+
+  it('发字没有回音：requestMs 以后失败，记 telegram.send_failed，这一轮照常结束；下一轮照常发出', async () => {
+    const { api, app, entries } = await start(replying('第一句', '第二句'), {
+      rich: false,
+      usage: false,
+      timeouts: { requestMs: 300 },
+    });
+    api.hang('sendMessage');
+
+    api.push({ chat: group, from: alice, text: 'nori 一' });
+    await waitUntil(() => entries.some((entry) => entry.msg === 'telegram.send_failed'), 4000);
+    await app.bot.idle();
+    expect(entries.find((entry) => entry.msg === 'telegram.send_failed')?.fields).toMatchObject({
+      method: 'sendMessage',
+      error: { type: 'NetworkError', message: 'Network error calling Telegram sendMessage' },
+    });
+    expect(api.delivered).toEqual([]);
+
+    api.push({ chat: group, from: alice, text: 'nori 二' });
+    await delivered(api, 1, 4000);
+    expect(api.delivered.map(({ text }) => text)).toEqual(['第二句']);
+  });
+
+  it('「正在输入」没有回音时，回复的字照常马上发出（各用各的连接）；它自己超时以后记一行 telegram.send_failed', async () => {
+    const { api, app, entries } = await start(replying('马上就到'), {
+      rich: false,
+      usage: false,
+      timeouts: { requestMs: 1500 },
+    });
+    api.hang('sendChatAction');
+
+    const pushedAt = Date.now();
+    api.push({ chat: group, from: alice, text: 'nori 在吗' });
+    await delivered(api, 1, 4000);
+    expect(Date.now() - pushedAt).toBeLessThan(1500);
+    await app.bot.idle();
+    await waitUntil(
+      () =>
+        entries.some(
+          (entry) =>
+            entry.msg === 'telegram.send_failed' && entry.fields.method === 'sendChatAction',
+        ),
+      4000,
+    );
   });
 
   it('连发三条、第二条带 nori：等待合并，只回复一次，引用第二条，请求里有第三条', async () => {

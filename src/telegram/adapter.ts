@@ -10,6 +10,15 @@ import { FileSendError, type ChatAction, type FileRequest } from './files.js';
 import type { MessageEntity } from './footer.js';
 import { senderOf, type TelegramRaw } from './message.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
+import {
+  createTelegramTransport,
+  encodeMultipart,
+  formParts,
+  type FormPart,
+  type RequestKind,
+  type TelegramBody,
+  type TelegramTransport,
+} from './transport.js';
 
 /**
  * 按我们的需要调整的 Telegram 适配器（依赖 4.43.0 的内部实现，升级 SDK 前要重新核对这几处）：
@@ -44,12 +53,25 @@ import { RichMessageError, type InputRichMessage } from './rich.js';
  *   telegramFetch 调 sendMessage，参数用同样的几个方法拼。postMessage 会改动文字（把 {{emoji:名字}}
  *   换成 emoji、超长时截断），entities 的 offset 就对不上了。不带格式标记的普通消息照旧走 postMessage、
  *   reply。
- * - 发文件（postFiles，ADR-0024）：同样直接用 telegramFetch，自己拼 multipart 的 FormData（聊天和话题用
- *   appendChatTargetToFormData，引用和相册的 media 照基类的做法 JSON.stringify 成字段，文件写成 Blob 加
- *   文件名）。不用 postMessage：它的 files 一律当文件发，attachments 不带时长、没有动图。失败时要知道 Telegram
- *   返回的 error_code：覆盖 throwTelegramApiError，在它抛出的错误上记下（errorCodes）。发送的状态
- *   （chatAction）同样经 telegramFetch 调 sendChatAction（startTyping 只发 typing）。
- *   依赖 4.43.0 的 telegramFetch、throwTelegramApiError、isAbortError，升级前要核对。
+ * - 发文件（postFiles，ADR-0024）：自己编 multipart（transport.ts 的 encodeMultipart，写法同原来交给 fetch 的
+ *   FormData；聊天和话题用 appendChatTargetToFormData 写进一个 FormData 再取出来，引用和相册的 media 照基类的做法
+ *   JSON.stringify 成字段，文件的字节不复制），按上传的时限发（看进展，见 transport.ts）。不用 postMessage：它的
+ *   files 一律当文件发，attachments 不带时长、没有动图。失败时要知道 Telegram 返回的 error_code：覆盖
+ *   throwTelegramApiError，在它抛出的错误上记下（errorCodes）。发送的状态（chatAction）经 telegramFetch 调
+ *   sendChatAction（startTyping 只发 typing）。依赖 4.43.0 的 appendChatTargetToFormData、throwTelegramApiError、
+ *   isAbortError，升级前要核对。
+ * - 到 Telegram 的请求（ADR-0024 第 9 步的修补）：整份接管 telegramFetch，不再用基类那一份（它用全局的 fetch，
+ *   Node 和 api.telegram.org 协商成 HTTP/2，全部请求挤在一条连接上，连接坏了要等 300 秒）。请求经 transport.ts
+ *   的连接池（只用 HTTP/1.1，按种类给时限，上传看进展）。照基类的样子收尾：网址是 apiBaseUrl 加 bot、token
+ *   （staticBotToken，没有时 resolveBotToken）和方法名，POST 一份 JSON（FormData 编成 multipart）；被中止
+ *   （isAbortError）原样抛出，网络错误、超时换成 NetworkError「Network error calling Telegram 方法」，响应
+ *   不是 JSON 是「Failed to parse Telegram API response for 方法」，状态码不是 2xx 或 ok 不是 true 交给
+ *   throwTelegramApiError，没有 result 是「Telegram API 方法 returned no result」。适配器的错误类在
+ *   @chat-adapter/shared 里，不是我们直接声明的依赖：NetworkError、ResourceNotFoundError 的类照基类
+ *   throwTelegramApiError 对 500、404 抛出的那一个取到（adapterError）。下载收到的文件（downloadFile）
+ *   同样接管：getFile 再 GET 文件，最多 25 MB（基类的 TELEGRAM_FILE_LIMIT），出错的说法照基类。
+ *   依赖 4.43.0 的 telegramFetch、downloadFile 的写法，apiBaseUrl、staticBotToken、resolveBotToken、
+ *   throwTelegramApiError、isAbortError，以及 throwTelegramApiError 对 500、404 抛的类，升级前要核对。
  * - 连接状态：记下最近一次拉取更新是否成功（connected）与成功的时间，变了时调 onConnectionChange，
  *   洛璃服务据此报告「离线」。断开期间的拉取不长轮询（timeout 0），恢复后第一次拉取就立即返回、
  *   变回连上；之后照旧长轮询。否则恢复后要等一次长轮询返回（默认 30 秒）才知道连上了。
@@ -101,12 +123,22 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     }
   }
 
-  /** arrivals：在路上的更新的账（默认新建一份，上限是 arrivalLimitMs） */
-  constructor(config: TelegramAdapterConfig, { arrivals }: { arrivals?: Arrivals } = {}) {
+  /** 到 Telegram 的请求走的连接池（见 transport.ts） */
+  readonly transport: TelegramTransport;
+
+  /**
+   * arrivals：在路上的更新的账（默认新建一份，上限是 arrivalLimitMs）；transport：到 Telegram 的连接池
+   * （默认新建一份，时限照默认）
+   */
+  constructor(
+    config: TelegramAdapterConfig,
+    { arrivals, transport }: { arrivals?: Arrivals; transport?: TelegramTransport } = {},
+  ) {
     super(config);
     // 基类把它声明成字面量 true，只能在构造后改写
     (this as { persistThreadHistory: boolean }).persistThreadHistory = false;
     this.arrivals = arrivals ?? createArrivals();
+    this.transport = transport ?? createTelegramTransport();
     this.arrivals.onLeave(({ key }) => {
       if (this.backlog.delete(key)) this.checkCaughtUp();
     });
@@ -135,7 +167,11 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     request?: { signal?: AbortSignal },
   ): Promise<TResult> {
     if (method !== 'getUpdates' || payload instanceof FormData) {
-      return super.telegramFetch<TResult>(method, payload, request);
+      const body: TelegramBody =
+        payload instanceof FormData
+          ? encodeMultipart(await formParts(payload))
+          : { kind: 'json', text: JSON.stringify(payload ?? {}) };
+      return this.call<TResult>(method, body, { kind: 'plain' }, request?.signal);
     }
     try {
       const updates = await this.fetchUpdates<TResult>(payload, request);
@@ -159,23 +195,85 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
       this.checkCaughtUp();
       // 断开期间（上一次拉取失败）：立即返回，成功了就算连上，下一次再长轮询
       const quick = !this.polled;
-      const updates = await super.telegramFetch<TelegramUpdate[]>(
-        'getUpdates',
-        quick ? { ...payload, timeout: 0 } : payload,
-        request,
-      );
+      const updates = await this.poll(quick ? { ...payload, timeout: 0 } : payload, request);
       this.receive(updates);
       return updates as TResult;
     }
     // 还在取积压：不等新消息，立即返回
-    const updates = await super.telegramFetch<TelegramUpdate[]>(
-      'getUpdates',
-      { ...payload, timeout: 0 },
-      request,
-    );
+    const updates = await this.poll({ ...payload, timeout: 0 }, request);
     for (const key of this.receive(updates)) this.backlog.add(key);
     if (updates.length < Number(payload?.limit ?? 100)) this.backlogDrained = true;
     return updates as TResult;
+  }
+
+  /** 一次 getUpdates：等响应头的时限是它的等待时间（timeout 秒）加 pollGraceMs */
+  private poll(
+    payload: Record<string, unknown> | undefined,
+    request?: { signal?: AbortSignal },
+  ): Promise<TelegramUpdate[]> {
+    const waitSeconds = Number(payload?.timeout ?? 0);
+    return this.call<TelegramUpdate[]>(
+      'getUpdates',
+      { kind: 'json', text: JSON.stringify(payload ?? {}) },
+      { kind: 'poll', waitSeconds: Number.isFinite(waitSeconds) ? waitSeconds : 0 },
+      request?.signal,
+    );
+  }
+
+  /**
+   * 调一个 Bot API 方法（照基类 telegramFetch 的样子，见文件开头），经 transport 的连接池，时限照 kind。
+   * 被中止时原样抛出；网络错误、超时、上传停住换成 NetworkError（cause 是原来的错误）
+   */
+  private async call<TResult>(
+    method: string,
+    body: TelegramBody,
+    kind: RequestKind,
+    signal?: AbortSignal,
+  ): Promise<TResult> {
+    const token = this.staticBotToken ?? (await this.resolveBotToken());
+    const url = `${this.apiBaseUrl}/bot${token}/${method}`;
+    let response: { status: number; text: string };
+    try {
+      response = await this.transport.post(url, body, kind, signal);
+    } catch (error) {
+      if (this.isAbortError(error)) throw error;
+      throw this.networkError(`Network error calling Telegram ${method}`, error);
+    }
+    let data: Parameters<TelegramAdapter['throwTelegramApiError']>[2] & { result?: TResult };
+    try {
+      data = JSON.parse(response.text) as typeof data;
+    } catch {
+      throw this.networkError(`Failed to parse Telegram API response for ${method}`);
+    }
+    if (!(response.status >= 200 && response.status < 300 && data.ok)) {
+      this.throwTelegramApiError(method, response.status, data);
+    }
+    if (data.result === undefined) {
+      throw this.networkError(`Telegram API ${method} returned no result`);
+    }
+    return data.result;
+  }
+
+  /** 适配器的 NetworkError（照基类：适配器名、说明、原来的错误） */
+  private networkError(message: string, cause?: unknown): Error {
+    return this.adapterError(500, 'telegram', message, cause instanceof Error ? cause : undefined);
+  }
+
+  /**
+   * 适配器的错误类（@chat-adapter/shared 的，不是我们直接声明的依赖）：基类 throwTelegramApiError 对 500 抛
+   * NetworkError、对 404 抛 ResourceNotFoundError，照它抛出的那一个取到类，用 args 新建一个
+   */
+  private adapterError(status: 404 | 500, ...args: unknown[]): Error {
+    let Class = adapterErrorClasses.get(status);
+    if (!Class) {
+      try {
+        super.throwTelegramApiError('', status, { ok: false, error_code: status });
+      } catch (error) {
+        Class = (error as Error).constructor as AdapterErrorClass;
+        adapterErrorClasses.set(status, Class);
+      }
+    }
+    return new Class!(...args);
   }
 
   /**
@@ -244,20 +342,27 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     { replyTo, signal }: { replyTo?: string; signal?: AbortSignal } = {},
   ): Promise<void> {
     const thread = this.resolveThreadId(threadId);
-    const form = new FormData();
-    this.appendChatTargetToFormData(form, thread);
-    for (const [name, value] of Object.entries(request.fields)) form.append(name, value);
+    // 聊天和话题照基类写进一个 FormData，再取出来；文件的字节不复制，原样编进 multipart
+    const target = new FormData();
+    this.appendChatTargetToFormData(target, thread);
+    const parts: FormPart[] = [];
+    for (const [name, value] of target.entries()) {
+      if (typeof value === 'string') parts.push({ name, value });
+    }
+    for (const [name, value] of Object.entries(request.fields)) parts.push({ name, value });
     const reply = this.buildReplyParameters(replyTo, thread.chatId);
-    if (reply) form.append('reply_parameters', JSON.stringify(reply));
+    if (reply) parts.push({ name: 'reply_parameters', value: JSON.stringify(reply) });
     for (const file of request.files) {
-      form.append(
-        file.field,
-        new Blob([new Uint8Array(file.data)], { type: file.mediaType }),
-        file.filename,
-      );
+      parts.push({
+        name: file.field,
+        filename: file.filename,
+        mediaType: file.mediaType,
+        data: file.data,
+      });
     }
     try {
-      await this.telegramFetch(request.method, form, signal ? { signal } : undefined);
+      // 上传看进展：停住时以 UploadStalledError 中止（换成 NetworkError），算连不上
+      await this.call(request.method, encodeMultipart(parts), { kind: 'upload' }, signal);
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
       if (this.isAbortError(error)) throw error;
@@ -292,6 +397,30 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   /** 按 file_id 下载文件（getFile 再取文件；地址含 token，出错时的消息里只有 file_id） */
   async download(fileId: string): Promise<Uint8Array> {
     return new Uint8Array(await this.downloadFile(fileId));
+  }
+
+  /**
+   * 下载收到的文件（照基类，见文件开头）：getFile 拿到路径，再经连接池 GET 文件，整个最多 requestMs，
+   * 最多 25 MB。没有路径是 ResourceNotFoundError，下载出错、状态码不对、太大是 NetworkError，说法照基类
+   */
+  protected override async downloadFile(fileId: string): Promise<Buffer> {
+    const file = await this.telegramFetch<{ file_path?: string }>('getFile', { file_id: fileId });
+    if (!file.file_path) throw this.adapterError(404, 'telegram', 'file', fileId);
+    const token = this.staticBotToken ?? (await this.resolveBotToken());
+    const url = `${this.apiBaseUrl}/file/bot${token}/${file.file_path}`;
+    let result: Awaited<ReturnType<TelegramTransport['get']>>;
+    try {
+      result = await this.transport.get(url, telegramFileLimit);
+    } catch (error) {
+      throw this.networkError(`Failed to download Telegram file ${fileId}`, error);
+    }
+    if (result.tooLarge) {
+      throw this.networkError(`Telegram file ${fileId} exceeds the download limit`);
+    }
+    if (!result.data) {
+      throw this.networkError(`Failed to download Telegram file ${fileId}: ${result.status}`);
+    }
+    return result.data;
   }
 
   /**
@@ -394,6 +523,14 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
 }
 
 const albumTtlMs = 5 * 60_000;
+
+/** 下载收到的文件最多多少字节（同 4.43.0 的 TELEGRAM_FILE_LIMIT） */
+const telegramFileLimit = 25 * 1024 * 1024;
+
+type AdapterErrorClass = new (...args: unknown[]) => Error;
+
+/** 适配器的错误类，按基类 throwTelegramApiError 抛它时的状态码（见 adapterError） */
+const adapterErrorClasses = new Map<number, AdapterErrorClass>();
 
 /** Telegram 返回错误时基类抛出的错误 → 那次的 error_code（没有时是 HTTP 状态码） */
 const errorCodes = new WeakMap<Error, number>();

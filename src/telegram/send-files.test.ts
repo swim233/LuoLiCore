@@ -17,6 +17,7 @@ import type { FileGroupResult } from './bot.js';
 import type { TelegramSettings } from './config.js';
 import { startFakeTelegram, type DeliveredMedia, type FakeTelegram } from './fake-api.js';
 import { fileRequest, type TelegramUpload } from './files.js';
+import type { TelegramTimeouts } from './transport.js';
 
 // 发文件（ADR-0024）：经真的适配器、本地假的 Bot API。核心的会话里装一个假的工具，执行时把文件交给 bot
 // （核心服务的发送文件的工具也是这样交的，见 src/server/telegram.ts），测试看群里收到了什么、按什么先后
@@ -133,7 +134,10 @@ afterEach(async () => {
  */
 async function start(
   model: MockLanguageModelV4,
-  { toolTimeoutMs }: { toolTimeoutMs?: number } = {},
+  {
+    toolTimeoutMs,
+    timeouts,
+  }: { toolTimeoutMs?: number; timeouts?: Partial<TelegramTimeouts> } = {},
 ) {
   const api = await startFakeTelegram();
   running.push(() => api.close());
@@ -220,6 +224,7 @@ async function start(
     logger,
     pollTimeoutSeconds: 1,
     typingIntervalMs: 60_000,
+    ...(timeouts ? { timeouts } : {}),
   });
   running.push(() => app.stop());
   return { api, app, storage, entries, results, errors, fileStore };
@@ -757,6 +762,40 @@ describe('失败', () => {
     expect(api.calls.filter((item) => item.uploads).map((item) => item.method)).toEqual([
       'sendPhoto',
     ]);
+  });
+});
+
+describe('到 Telegram 的连接挂住（第 9 步的修补）', () => {
+  // 别的请求的时限给得远大于下面 3 秒的上限：那一组以连不上结束，靠的是上传自己的停住判断
+  const quick: Partial<TelegramTimeouts> = {
+    requestMs: 10_000,
+    uploadStallMs: 300,
+    uploadResponseMs: 300,
+  };
+
+  it('一组的上传没有回音：这一组很快以连不上结束（不等工具的时限），后面的组用新的连接照发', async () => {
+    const model = scripted(
+      [call({ groups: [['photo'], ['pdf']] }), finish('tool-calls')],
+      answer('好。'),
+    );
+    const { api, results, entries } = await start(model, { timeouts: quick });
+    api.hang('sendPhoto');
+
+    const started = Date.now();
+    api.push({ chat: group, from: alice, text: 'nori 发' });
+    await waitUntil(() => results.length === 1, 5000);
+
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(results).toEqual([[{ sent: false, failure: { kind: 'network' } }, { sent: true }]]);
+    expect(timeline(api)).toContain('sendDocument：报告.pdf');
+    expect(timeline(api)).not.toContain('sendPhoto：cat.jpg');
+    const [photo, document] = ['sendPhoto', 'sendDocument'].map(
+      (method) => api.requests.find((request) => request.method === method)!.connection,
+    );
+    expect(document).not.toBe(photo);
+    expect(entries.find((entry) => entry.msg === 'telegram.send_failed')?.fields).toMatchObject({
+      method: 'sendPhoto',
+    });
   });
 });
 

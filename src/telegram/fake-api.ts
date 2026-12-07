@@ -125,10 +125,17 @@ export async function startFakeTelegram() {
   };
   // bot 发出、群里看得到的消息
   const delivered: Delivered[] = [];
+  // 每个 Bot API 请求（含 getUpdates）用的是第几条连接：看超时以后换没换新的连接
+  const requests: Array<{ method: string; connection: number }> = [];
+  const connections = new WeakMap<object, number>();
+  let nextConnection = 1;
+  // 接下来这么多个这个方法的请求读完请求体以后不回应、也不断开（像连接在半路断了、谁都没发现）
+  const hangs = new Map<string, number>();
 
   const server = createServer((request, response) => {
     void handle(request, response);
   });
+  server.on('connection', (socket) => connections.set(socket, nextConnection++));
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const file = /^\/file\/bot[^/]+\/files\/(.+)$/.exec(request.url ?? '');
@@ -147,8 +154,15 @@ export async function startFakeTelegram() {
     if (!match)
       return reply(response, 404, { ok: false, error_code: 404, description: 'Not Found' });
     const [, token, method] = match as unknown as [string, string, string];
+    requests.push({ method, connection: connections.get(request.socket) ?? 0 });
     if (method !== 'getUpdates') {
       calls.push({ method, token, body, ...(multipart ? { uploads: multipart.uploads } : {}) });
+    }
+    const hanging = hangs.get(method) ?? 0;
+    if (hanging > 0) {
+      hangs.set(method, hanging - 1);
+      // 不回应：请求方超时销毁连接时这里什么都不用做；关闭时 closeAllConnections 断开
+      return;
     }
     switch (method) {
       case 'getMe':
@@ -406,6 +420,15 @@ export async function startFakeTelegram() {
     downloads,
     /** bot 发出、群里看得到的消息，按发出先后 */
     delivered,
+    /** 每个 Bot API 请求（含 getUpdates）的方法和它用的是第几条连接，按收到的先后 */
+    requests,
+    /**
+     * 接下来 count 个这个方法的请求读完请求体以后不回应、也不断开（像连接在代理那一段断了、两头都没发现）。
+     * 记照常记（calls、requests），只是没有回音；关闭时断开
+     */
+    hang(method: string, count = 1) {
+      hangs.set(method, (hangs.get(method) ?? 0) + count);
+    },
     /** 之后的 setMyCommands 以这个状态码失败（如 401）；undefined 时恢复。收到的内容记在 calls 里 */
     failSetCommands(status: number | undefined) {
       setCommandsFailure = status;
