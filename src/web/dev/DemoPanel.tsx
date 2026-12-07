@@ -100,6 +100,14 @@ export function DemoPanel() {
               >
                 转发与回复
               </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="files"
+                title="「发送文件（群）」群：洛璃调发送文件的工具，「此刻」里先调用中、再完成；会话里是「未保存」的卡片"
+              >
+                发送文件
+              </button>
               <button className="dbtn" type="button" data-act="error" title="周末打球">
                 回复出错
               </button>

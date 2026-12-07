@@ -1,5 +1,5 @@
 import { pick, randi } from '@luoli/ui/util';
-import { bot, nextForwardScript, nextScript, PLAIN, SCRIPTS } from './bot';
+import { bot, nextFilesScript, nextForwardScript, nextScript, PLAIN, SCRIPTS } from './bot';
 import type { Script } from './bot';
 import { db } from '../model/db';
 import { resetLive } from '../model/live-feed';
@@ -31,6 +31,7 @@ const CONV_KEYS: Record<string, { title: string; kind: 'group' | 'private'; chat
   'c-ball': { title: '周末打球', kind: 'group', chat: '-1001288363003' },
   'c-dm': { title: '与 小雨 的私聊', kind: 'private', chat: '50001002' },
   'c-fwd': { title: '转发与回复', kind: 'group', chat: '-1001288361777' },
+  'c-files-tg': { title: '发送文件（群）', kind: 'group', chat: '-1001288361888' },
 };
 /* 找到剧本要用的会话；数据里没有时（空数据、被删掉了），群里第一条消息到来，会话随之出现 */
 function convFor(key: string) {
@@ -183,6 +184,10 @@ export const ACTIONS: Record<string, () => void> = {
   /* 转发与回复：「转发与回复」群里转发的、回复的消息把洛璃叫来，「此刻」里看名字后面的标记 */
   forward() {
     if (needOnline()) runScript(nextForwardScript());
+  },
+  /* 发送文件：群里有人要文件，洛璃调发送文件的工具（「此刻」里先是调用中、再完成），会话里画成「未保存」的卡片 */
+  files() {
+    if (needOnline()) runScript(nextFilesScript());
   },
   error() {
     if (needOnline()) runScript(nextScript('error'));

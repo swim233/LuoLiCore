@@ -59,9 +59,13 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
   installWheel({ busy: motionBusy });
   /* 气泡外框的补间（库的聊天气泡）也一样：形变、让位动画期间不补间 */
   installBubbleFrame({ busy: motionBusy });
-  /* Esc：① 对话正在生成且对话是当前操作的部件 → 中止；② 额外的处理（开发模式：演示面板开着且焦点在里面 → 收起）；③ 全屏 → 退出；④ 整理模式 → 退出；⑤ 收起弹出框 */
+  /* Esc：⓪ 气泡里放大播放着视频（库的 .ll-f-theater）→ 这一次 Esc 只收起放大，这里什么都不做；
+     ① 对话正在生成且对话是当前操作的部件 → 中止；② 额外的处理（开发模式：演示面板开着且焦点在里面 → 收起）；③ 全屏 → 退出；④ 整理模式 → 退出；⑤ 收起弹出框。
+     ⓪ 的收起是库做的：焦点在放大的那块里时它自己处理按键，焦点在别处（点了页面别处）时是浏览器的「关闭请求」（CloseWatcher）收起它；
+     不看一眼的话，同一个 Esc 会同时收起放大、又退出全屏或中止回复 */
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (document.querySelector('.ll-f-theater')) return;
     if (chatEscAbort()) {
       e.preventDefault();
       return;

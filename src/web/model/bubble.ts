@@ -3,6 +3,7 @@ import type { ChatPart } from '@luoli/ui/chat';
 import type { ChatMessage } from '../../server/types';
 import { argsLine, isFile, isReasoning, isText, isTool, toolName, toolOutput } from './parts';
 import type { ReplyEntry } from './replyInfo';
+import { sentFilesPart } from './sent-files';
 import type { MsgRow } from './types';
 
 /* 气泡里画的东西：一条消息按段的先后变成库的块（@luoli/ui/chat 的 ChatPart：文字、图片、思考、工具）。库不认识 AI SDK 的消息，转换在这里。
@@ -10,7 +11,9 @@ import type { MsgRow } from './types';
    流里没有思考用了几秒、工具的摘要与耗时、工具结果里图片的地址，这些取自 replyInfo.ts 记下的服务的实时事件）。
    回复写入历史后，同一条消息改用历史里的数据，两边是同一种块。
    工具那一行写的话（块里的 label）在这里算好：工具给界面看的一句话，没有就是参数的前一截（argsLine）。
-   工具那一行前面的名字（块里的 name）是服务给的显示名（ADR-0019，如「抓取网页」），没有时是工具名。 */
+   工具那一行前面的名字（块里的 name）是服务给的显示名（ADR-0019，如「抓取网页」），没有时是工具名。
+   发送文件的两个工具发出了文件时（结果里有 ui，ADR-0024），这一行换成库的 files 块（model/sent-files.ts，两条路共用一个转换）：
+   气泡里她调用工具的位置直接显示文件；还在调用、出错、没有 ui 的照旧是工具那一行。 */
 
 /** 思考用了几秒：毫秒四舍五入，至少 1 秒 */
 export const secOf = (ms: number | null | undefined) =>
@@ -32,6 +35,11 @@ export function partsOfRow(row: MsgRow): ChatPart[] {
         streaming: false,
       });
     } else if (isTool(p)) {
+      const files = sentFilesPart(toolName(p), p.state, (p as { output?: unknown }).output);
+      if (files) {
+        out.push(files);
+        continue;
+      }
       const info = row.tools[p.toolCallId];
       const done = p.state === 'output-available';
       const err = p.state === 'output-error';
@@ -78,6 +86,11 @@ export function partsOfChat(m: ChatMessage, info: ReplyEntry | undefined): ChatP
         output?: unknown;
         errorText?: string;
       };
+      const files = sentFilesPart(getToolName(p as never), t.state, t.output);
+      if (files) {
+        out.push(files);
+        continue;
+      }
       const live = info?.tools.get(t.toolCallId);
       const done = t.state === 'output-available';
       const err = t.state === 'output-error';

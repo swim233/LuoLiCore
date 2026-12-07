@@ -21,6 +21,7 @@ import {
   watchView,
 } from './mock-monitor';
 import { seedMemories } from './mock-memory';
+import { seedFiles } from './seed-files';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
 import { mockTitleOf } from './tool-titles';
 
@@ -1024,6 +1025,7 @@ function seedNormal() {
 
   seedMarkdown(now);
   seedForward(now);
+  seedFiles(now, U);
 
   /* 今天的模型调用（模拟）：42 次完成，2 次失败 */
   const t0 = startOfDay(now),

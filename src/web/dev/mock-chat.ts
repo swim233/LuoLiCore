@@ -16,6 +16,8 @@ import { WEB_AUTHOR } from './demo-state';
 import { mockLive } from './mock-live';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
 import { imgPart, toolSummary } from './seed';
+import { sentCall, sentCase } from './seed-files';
+import type { SentCaseName } from './seed-files';
 import { mockTitleOf } from './tool-titles';
 
 /* 模拟的对话接口（开发模式用）：在浏览器里照洛璃服务的 POST /api/chat、POST /api/chat/:id/abort、POST /api/files 做一遍，
@@ -24,7 +26,7 @@ import { mockTitleOf } from './tool-titles';
      流里先有 data-conversation，生成中再发的排队（data-queued）、当前回复结束后补一次回复、补回复的流交给最后一个排队的请求；
    - 回复的流和「此刻」的实时事件（mockLive）一起发，序号、思考秒数、工具摘要与耗时都照服务的做法；
    - 中止：断开请求就是中止；POST abort 同时取消排队的补回复；重试只在最后一条是出错的回复时可以；
-   - 不调用任何模型。回复的内容按消息里的字眼挑：网址、「图」、「查/搜/星座/天气」调一次 fetch；「出错」「报错」输出到第 14 个字时出错（原因是「请求失败（429）」），「超时」同样出错、原因是一句长话；
+   - 不调用任何模型。回复的内容按消息里的字眼挑：网址、「图」、「查/搜/星座/天气」调一次 fetch；「发文件」「发图片」「发相册」「发视频」「发音频」「发文档」「发文本」「发两组」「发部分」「发失败」调一次发送文件的工具（再说「两首」「资料」等挑别的情形，都没有是相册）；「出错」「报错」输出到第 14 个字时出错（原因是「请求失败（429）」），「超时」同样出错、原因是一句长话；
      「重试」先失败一次再成功；「慢」说很久（试排队、中止用）；带图就说收到几张图。 */
 
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -57,6 +59,8 @@ interface Script {
     image?: ImagePart;
     fail?: string;
   };
+  /** 发送文件（ADR-0024）：调一次 send_file / send_text_file，发出的是哪一种情形（网页会话里文件都在） */
+  files?: SentCaseName;
   text: string;
   failAt?: number;
   /** 出错时服务说的那一句；不写是「请求失败（429）」 */
@@ -103,6 +107,32 @@ function scriptOf(text: string, nImg: number): Script {
       text: [MD_REPLY, ...REPLIES].join('\n\n'),
       fast: true,
     };
+  /* 消息里写「发文件」「发图片」「发相册」等：调一次发送文件的工具，文件在气泡里她调用工具的位置直接显示（回复还在进行时就出现）；
+     再带「视频」「音频」「文档」「文本」「两组」「部分」「失败」等字挑情形，都没有就是相册 */
+  if (/发/.test(text) && /文件|图片|照片|相册|视频|音频|文档|文本|资料|音乐|曲/.test(text)) {
+    const name: SentCaseName = /失败/.test(text)
+      ? 'fail'
+      : /部分/.test(text)
+        ? 'partial'
+        : /两组/.test(text)
+          ? 'two'
+          : /文本|方案/.test(text)
+            ? 'texts'
+            : /两首|音频组/.test(text)
+              ? 'audios'
+              : /音频|曲/.test(text)
+                ? 'audio'
+                : /视频/.test(text)
+                  ? 'video'
+                  : /文档|pdf/i.test(text)
+                    ? 'doc'
+                    : /资料|各种/.test(text)
+                      ? 'misc'
+                      : /图片|照片|猫/.test(text)
+                        ? 'image'
+                        : 'album';
+    return { ...base, files: name, text: sentCase(name).after };
+  }
   if (url) {
     const bad = /gone|404/.test(url);
     return {
@@ -441,6 +471,52 @@ async function runReply(convId: string, sink: Sink, again = false, tasks?: LiveT
         output,
       } as Part);
     }
+    w({ type: 'finish-step' });
+    w({ type: 'start-step' });
+    mockLive.nextStep(convId);
+    steps++;
+    await sleepIn(run, 600);
+    if (run.aborted) return end('aborted');
+  }
+
+  // 发送文件
+  if (sc.files) {
+    const c = sentCase(sc.files);
+    const callId = uid('call');
+    toolCalls++;
+    w({ type: 'tool-input-available', toolCallId: callId, toolName: c.tool, input: c.input });
+    mockLive.toolStart(convId, callId, c.tool, c.input, c.summary);
+    await sleepIn(run, 1800);
+    if (run.aborted) {
+      parts.push({
+        type: `tool-${c.tool}`,
+        toolCallId: callId,
+        state: 'output-error',
+        input: c.input,
+        errorText: '工具调用未完成',
+      } as Part);
+      return end('aborted');
+    }
+    const built = sentCall(callId, c);
+    if (c.ui) {
+      // 流里的 output 就是写进历史的那一份（带 ui），发起请求的标签页里文件马上就显示
+      w({
+        type: 'tool-output-available',
+        toolCallId: callId,
+        output: (built.part as { output?: unknown }).output,
+      });
+      const ms = mockLive.toolEnd(convId, callId, { ok: true, summary: c.summary });
+      tools[callId] = { ...built.info, durationMs: ms };
+    } else {
+      w({ type: 'tool-output-error', toolCallId: callId, errorText: c.error ?? '' });
+      const ms = mockLive.toolEnd(convId, callId, {
+        ok: false,
+        error: c.error ?? '',
+        summary: c.summary,
+      });
+      tools[callId] = { ...built.info, durationMs: ms };
+    }
+    parts.push(built.part);
     w({ type: 'finish-step' });
     w({ type: 'start-step' });
     mockLive.nextStep(convId);

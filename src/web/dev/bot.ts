@@ -6,6 +6,8 @@ import { mockLive, mockStatus } from './mock-live';
 import { DECIDE_MARKER, watchEventText, watchFailedText } from './mock-monitor';
 import { mockServer as server, svgImage } from './mock-server';
 import { UIDS, U, imgPart, toolPart, toolSummary } from './seed';
+import { sentCall, sentCase } from './seed-files';
+import type { SentCaseName } from './seed-files';
 
 /* 模拟 bot 的剧本 */
 /** 这条消息转发自哪里、回复了哪一条（Telegram） */
@@ -27,6 +29,8 @@ export interface Script {
     /** 工具出错：错误说明（模型看到的第一行） */
     fail?: string;
   };
+  /** 发送文件（ADR-0024）：调一次 send_file / send_text_file，发出的是哪一种情形（Telegram 里文件发出就删，没有地址）；wait 是调用了多久 */
+  files?: { case: SentCaseName; wait?: number };
   text: string;
   usage?: [number, number, number];
   errorAt?: number;
@@ -331,6 +335,26 @@ async function replyFlow(convId: string, script: Script, merged = false) {
     mockLive.nextStep(convId);
     await run.sleep(700);
   }
+  if (script.files) {
+    st.phase = 'tool';
+    const callId = uid('call');
+    const c = sentCase(script.files.case, { gone: true });
+    mockLive.toolStart(convId, callId, c.tool, c.input, c.summary);
+    await run.sleep(script.files.wait ?? 4200);
+    const built = sentCall(callId, c);
+    st.parts.push(built.part);
+    st.tools[callId] = built.info;
+    mockLive.toolEnd(
+      convId,
+      callId,
+      c.ui
+        ? { ok: true, summary: c.summary }
+        : { ok: false, error: c.error ?? '', summary: c.summary },
+    );
+    attempts++;
+    mockLive.nextStep(convId);
+    await run.sleep(700);
+  }
   st.phase = 'replying';
   const cs = chars(script.text);
   let i = 0;
@@ -394,8 +418,8 @@ async function replyFlow(convId: string, script: Script, merged = false) {
       input_tokens: usage.input,
       cache_read_tokens: usage.cache,
       output_tokens: usage.output,
-      steps: script.tool ? 2 : 1,
-      tool_calls: script.tool ? 1 : 0,
+      steps: script.tool || script.files ? 2 : 1,
+      tool_calls: script.tool || script.files ? 1 : 0,
     });
   mockLive.lastReply = row ? { conversationId: convId, at: row.createdAt } : mockLive.lastReply;
   mockLive.end(convId, 'completed', {
@@ -616,6 +640,28 @@ export const FORWARD_SCRIPTS: Script[] = [
     usage: [2100, 1536, 52],
   },
 ];
+/* 发送文件：「发送文件（群）」群里有人要文件，洛璃调一次发送文件的工具（「此刻」里先是调用中、四五秒后完成，工具那一行显示文件名），
+   发完在群里说一句；文件发出就删，会话的时间线里画成「未保存」的卡片 */
+export const FILES_SCRIPTS: Script[] = [
+  {
+    convId: 'c-files-tg',
+    msgs: [[1001, '洛璃 把露营的照片发群里']],
+    think: { ms: 1400, text: '小明要露营的照片，用发送文件的工具发出去。' },
+    files: { case: 'album', wait: 4600 },
+    text: '发出去了，一共 5 个文件，其中有一段日落的视频～',
+    usage: [2600, 1536, 70],
+  },
+  {
+    convId: 'c-files-tg',
+    msgs: [[1002, '洛璃 把方案写成文件发出来']],
+    think: { ms: 1200, text: '小雨要方案，写成两个文本文件发出去。' },
+    files: { case: 'texts', wait: 3600 },
+    text: '方案和数据都发在群里了，有要改的地方告诉我～',
+    usage: [2200, 1536, 58],
+  },
+];
+let filesIdx = 0;
+export const nextFilesScript = () => FILES_SCRIPTS[filesIdx++ % FILES_SCRIPTS.length];
 let forwardIdx = 0;
 export const nextForwardScript = () => FORWARD_SCRIPTS[forwardIdx++ % FORWARD_SCRIPTS.length];
 export const PLAIN: Record<string, [number, string, boolean?][]> = {
