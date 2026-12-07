@@ -11,6 +11,8 @@ export interface FieldDef {
   desc?: string;
   unit?: string;
   step?: number;
+  /** 插件给这一项报的一行状态（ADR-0025）：照原样显示在说明下面；只有插件的项可能有 */
+  status?: string;
   /** 白名单、唤醒词输入框里的提示字 */
   placeholder?: string;
   /** 控件占满一行（列表） */

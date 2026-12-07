@@ -709,6 +709,10 @@ export class MockServer implements Api {
   externalParam() {
     this.settingsMock.externalParam((ev) => this.fire(() => this.hooks!.settings(ev)));
   }
+  /** 演示：插件报的状态换了（「浏览器渲染」开关下面那一行；改的是 devUi.renderStatus，这里推 settings 事件） */
+  externalStatus() {
+    this.settingsMock.externalStatus((ev) => this.fire(() => this.hooks!.settings(ev)));
+  }
   /** 演示：另一个标签页设置、清除了在线搜索的 API key */
   externalExaKey(set: boolean) {
     this.settingsMock.externalExaKey(set, (ev) => this.fire(() => this.hooks!.settings(ev)));

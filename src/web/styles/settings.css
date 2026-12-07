@@ -125,6 +125,19 @@
   align-items: flex-end;
   gap: 6px;
 }
+/* 插件报的一行状态（ADR-0025）：在说明下面，一个小标签（底同名称后面的 st-code）；太长时在标签里折行，不截断 */
+.st-status {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 6px 0 0;
+  padding: 1px 8px;
+  border-radius: var(--ll-radius-sm);
+  background: var(--ll-ctl-bg);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ll-fg-3);
+  overflow-wrap: anywhere;
+}
 .st-row[data-wide] .st-row-r {
   align-items: stretch;
 }

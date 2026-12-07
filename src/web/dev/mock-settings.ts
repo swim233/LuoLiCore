@@ -46,6 +46,8 @@ interface Def {
   multiline?: true;
   /** 能由文件给出的凭据：那个环境变量设没设 */
   file?: { env: string; set: boolean };
+  /** 插件给这一项报了一行状态（ADR-0025）；字由演示面板里「浏览器渲染的状态」定（devUi.renderStatus），空的就没有这一项 */
+  reportsStatus?: true;
   /** 只在演示面板的「场景」选了「两个服务」时才有的项 */
   scene?: 'wide';
 }
@@ -72,8 +74,13 @@ const CATALOG: ToolSpec[] = [
     name: 'fetch',
     title: '抓取网页',
     plugin: 'fetch',
-    description:
-      '此工具用于读取网页的内容，结果为 Markdown。已知网址时使用。\n超长的页面用 offset 接着读；需要评论区等整页内容时将 mode 设为 page。',
+    // 照 plugins/fetch/index.ts 的 description 抄（面板不能引插件的代码）
+    description: [
+      '此工具用于访问网址（http、https），工具会把网页转成 Markdown 返回给你。会话中有人发了链接、问到网页上的内容，或者需要某个网页上的信息时可以使用此工具。此工具不能搜索，只能读给定的网址；此工具无法访问内网地址。',
+      '结果开头几行为元数据（URL、标题、长度等），`---` 之后是正文。正文太长时一次只给一段，头部「长度」一行给出接着读用的参数；offset 按同一个 mode 和 render 计，更换其中任何一个时从 0 读起。',
+      '默认只取文章正文；要看评论区等正文以外的内容，用 mode: "page" 再次调用工具。',
+      '部分网页须执行 JavaScript 才显示内容，工具认出时会自动在浏览器中渲染后再读取。结果中只有导航、「加载中」等，没有正文时，可以填写 render: true 再次调用。',
+    ].join('\n'),
     calls: { total: 23, failed: 2 },
   },
   {
@@ -423,12 +430,22 @@ const DEFS: Def[] = [
   },
   // ---------- 插件的项（ADR-0023），照插件清单的先后：抓取网页、在线搜索、和风天气 ----------
   {
+    name: 'FETCH_RENDER',
+    group: 'tools',
+    kind: 'switch',
+    default: true,
+    title: '浏览器渲染',
+    desc: '页面须执行 JavaScript 才显示内容时，用 obscura 在本机渲染后再读取。须安装 obscura 和 bwrap。',
+    owner: { plugin: 'fetch', role: 'setting' },
+    reportsStatus: true,
+  },
+  {
     name: 'FETCH_JINA',
     group: 'tools',
     kind: 'switch',
     default: true,
     title: 'r.jina.ai 退路',
-    desc: '页面须执行 JavaScript 或拒绝访问时，将网址交给 r.jina.ai 读取。',
+    desc: '浏览器渲染失败或不可用时，将网址交给 r.jina.ai 读取。',
     owner: { plugin: 'fetch', role: 'setting' },
   },
   {
@@ -723,6 +740,9 @@ export class MockSettings {
           ...(def.step !== undefined ? { step: def.step } : {}),
           ...(def.multiline ? { multiline: true as const } : {}),
           ...(file ? { file: { ...file } } : {}),
+          ...(def.reportsStatus && devUi.get().renderStatus
+            ? { status: devUi.get().renderStatus }
+            : {}),
         };
         if (def.kind === 'secret') {
           return {
@@ -1055,6 +1075,11 @@ export class MockSettings {
     if (!Array.isArray(v)) return v;
     const xs = v.map((x) => x.trim()).filter(Boolean);
     return def.kind === 'words' ? [...new Set(xs.map((x) => x.toLowerCase()))] : xs;
+  }
+
+  /** 演示：插件报的状态换了（真的核心服务里启动以后不会变，这里只是为了看各种说法；推一次 settings 事件，只有各项设置） */
+  externalStatus(onChange: (ev: SettingsEvent) => void) {
+    onChange(this.event(false));
   }
 
   /** 演示：另一个标签页改了「最多步数」（推 settings 事件，不经过这一页的保存） */

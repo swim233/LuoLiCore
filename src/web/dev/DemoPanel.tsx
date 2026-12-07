@@ -23,6 +23,17 @@ import { devUi, toggleDemo, useDevUi } from './demo-state';
 import type { Dataset } from './demo-state';
 import type { TodayPreset } from './today-preset';
 
+/** 「浏览器渲染」开关下面那一行状态可能是的几句（ADR-0025）：[整句字，悬停说明]；空字符串是没有状态（钩子没报、出错） */
+const RENDER_STATUSES: ReadonlyArray<readonly [string, string?]> = [
+  ['obscura 0.2.8', '能用：显示取到的版本号'],
+  ['未找到 obscura'],
+  ['未找到 bwrap'],
+  ['未找到 slirp4netns'],
+  ['无法在 bwrap 中运行 obscura'],
+  ['无法用 slirp4netns 为沙箱联网'],
+  ['', '插件没报状态：开关下面没有这一行'],
+];
+
 /* 右下角一个可以收起的小面板，用模拟事件检验自适应和动画。「外观」一节的几项和设置部件里的「外观」组是同一份状态（「气泡的毛玻璃」例外：它只在这里，
    设置里没有，状态在 lib/glass.ts，只存内存）。点演示控制不抢焦点（pointerdown 里 preventDefault）：
    比如在对话里打字时点「洛璃被触发」，焦点仍留在输入框里，模拟的就是「正在打字时有人叫洛璃」 */
@@ -38,6 +49,7 @@ export function DemoPanel() {
   const exaKey = useDevUi((s) => s.exaKey);
   const credProbe = useDevUi((s) => s.credProbe);
   const usage = useDevUi((s) => s.usage);
+  const renderStatus = useDevUi((s) => s.renderStatus);
   const scene = useDevUi((s) => s.scene);
   const phase = useLinkPhase();
   const p = usePrefs((x) => x);
@@ -332,6 +344,27 @@ export function DemoPanel() {
                   getSource().loadSettings();
                 }}
               />
+            </div>
+            <div className="demo-row is-stack" style={{ marginTop: 6 }}>
+              <span>浏览器渲染的状态</span>
+              <div className="demo-grid" id="demo-settings-render" style={{ width: '100%' }}>
+                {RENDER_STATUSES.map(([text, title]) => (
+                  <button
+                    key={text}
+                    className="dbtn"
+                    type="button"
+                    data-v={text}
+                    title={title}
+                    aria-pressed={renderStatus === text}
+                    onClick={() => {
+                      devUi.set({ renderStatus: text });
+                      mockServer.externalStatus();
+                    }}
+                  >
+                    {text || '没有状态'}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>
               <span>场景</span>

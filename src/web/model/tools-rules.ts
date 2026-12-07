@@ -302,13 +302,14 @@ export function stopText(s: SettingsService): { title: string; description: stri
   };
 }
 
-/** 设置项给人看的字段：名称、说明、单位、步长（插件的项接口里都带着） */
+/** 设置项给人看的字段：名称、说明、单位、步长、插件报的一行状态（插件的项接口里都带着） */
 export function fieldOfItem(item: SettingItem): {
   name: string;
   label: string;
   desc?: string;
   unit?: string;
   step?: number;
+  status?: string;
 } {
   return {
     name: item.name,
@@ -316,5 +317,6 @@ export function fieldOfItem(item: SettingItem): {
     ...(item.desc ? { desc: item.desc } : {}),
     ...(item.unit ? { unit: item.unit } : {}),
     ...(item.step !== undefined ? { step: item.step } : {}),
+    ...(item.status ? { status: item.status } : {}),
   };
 }

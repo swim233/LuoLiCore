@@ -461,7 +461,7 @@ describe('一组工具、一个服务各自有哪些项', () => {
     expect(groupProbeTool(g(d, 'm'), d)).toBeUndefined();
   });
 
-  it('设置项给人看的字段：名称（没有时写变量名）、说明、单位、步长', () => {
+  it('设置项给人看的字段：名称（没有时写变量名）、说明、单位、步长、插件报的状态', () => {
     const base = data().items.PA_LIMIT;
     expect(fieldOfItem(base)).toEqual({ name: 'PA_LIMIT', label: '上限' });
     expect(fieldOfItem({ ...base, desc: '一句', unit: '次', step: 10 } as SettingItem)).toEqual({
@@ -474,6 +474,12 @@ describe('一组工具、一个服务各自有哪些项', () => {
     const bare = { ...base } as Record<string, unknown>;
     delete bare.title;
     expect(fieldOfItem(bare as unknown as SettingItem).label).toBe('PA_LIMIT');
+    // 状态照原样带上，不做任何加工；没有或是空字符串时没有这一项
+    expect(fieldOfItem({ ...base, status: 'obscura 0.2.8' } as SettingItem).status).toBe(
+      'obscura 0.2.8',
+    );
+    expect('status' in fieldOfItem(base)).toBe(false);
+    expect('status' in fieldOfItem({ ...base, status: '' } as SettingItem)).toBe(false);
   });
 
   it('来源的小字：插件写「插件 名字」，核心服务自己的写「核心服务」', () => {

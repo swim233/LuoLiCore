@@ -47,6 +47,7 @@ export function RowShell({
   id,
   label,
   desc,
+  status,
   wide,
   state,
   error,
@@ -58,6 +59,8 @@ export function RowShell({
   id?: string;
   label: ReactNode;
   desc?: ReactNode;
+  /** 插件报的一行状态（ADR-0025）：在说明下面，次要的小字，照原样显示 */
+  status?: ReactNode;
   wide?: boolean;
   state?: ReactNode;
   /** 整行宽的一句小字，在名称和控件下面（凭据「由 … 指向的文件提供」：放在名称下面的窄栏里会折得很碎） */
@@ -96,6 +99,7 @@ export function RowShell({
           {wide && state}
         </div>
         {desc ? <div className="st-desc">{desc}</div> : null}
+        {status ? <div className="st-status">{status}</div> : null}
       </div>
       <div className="st-row-r">
         <div className="st-ctl">
@@ -524,6 +528,7 @@ export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
         )
       }
       desc={f.desc}
+      status={f.status}
       pick={plain ? undefined : pick}
       state={<RowState name={f.name} />}
       error={problem ? problemText(problem, f.label) : undefined}

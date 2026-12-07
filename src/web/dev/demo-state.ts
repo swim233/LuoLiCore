@@ -21,6 +21,8 @@ export const devUi = createStore<{
   credProbe: 'ok' | 'fail' | 'reject' | 'down';
   /** 用量：实际、今天的数超过上限、一次都没有、接口不给调用数 */
   usage: 'normal' | 'over' | 'none' | 'absent';
+  /** 插件给「浏览器渲染」开关报的状态（ADR-0025）：整句字；空的是没有状态 */
+  renderStatus: string;
   /** 场景：默认（一个和风天气）；两个服务加一组带两项凭据的插件工具（验全部照接口画） */
   scene: 'default' | 'wide';
   /** 今日概况的数据档位（只存内存，刷新回到「实际」） */
@@ -37,6 +39,7 @@ export const devUi = createStore<{
   exaKey: 'set',
   credProbe: 'ok',
   usage: 'normal',
+  renderStatus: 'obscura 0.2.8',
   scene: 'default',
   today: 'actual',
   memoryRead: 'ok',
