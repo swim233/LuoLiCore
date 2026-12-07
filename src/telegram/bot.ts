@@ -27,6 +27,7 @@ import {
   type TelegramUpload,
 } from './files.js';
 import { contextNoticePlain, contextNoticeRich, type ContextNotice } from './context-notice.js';
+import { describeFailure } from './failure.js';
 import { plainWithFooter, usageFooter, type MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
 import {
@@ -299,6 +300,7 @@ export function createTelegramBot({
   now = () => performance.now(),
   typingIntervalMs = 4000,
   onRound,
+  redact = (text) => text,
 }: {
   storage: Storage;
   /** 为存储里的会话取核心的会话对象，每个聊天只取一次 */
@@ -329,6 +331,11 @@ export function createTelegramBot({
   typingIntervalMs?: number;
   /** 一轮回复里的几件事（见 RoundNotice）；出错只记日志，不影响 Telegram */
   onRound?: (notice: RoundNotice) => void;
+  /**
+   * 抹掉秘密（bot token）：telegram.send_failed 里底层错误的说法要截短，截短之前先抹（见 failure.ts）。
+   * 日志那一层另外整行再抹一遍
+   */
+  redact?: (text: string) => string;
 }) {
   // 按 chat id；正在打开的也在这里，同一个聊天不会建两个会话
   const sessions = new Map<string, Promise<Session>>();
@@ -1090,7 +1097,7 @@ export function createTelegramBot({
         if (failed) return;
         failed = true;
         logger.warn(
-          { ...fields, method: 'sendChatAction', error: describe(error) },
+          { ...fields, method: 'sendChatAction', error: describeFailure(error, redact) },
           'telegram.send_failed',
         );
       });
@@ -1267,7 +1274,10 @@ export function createTelegramBot({
   }
 
   function sendFailed(method: string, error: unknown, fields: object): void {
-    logger.warn({ ...fields, method, error: describe(error) }, 'telegram.send_failed');
+    logger.warn(
+      { ...fields, method, error: describeFailure(error, redact) },
+      'telegram.send_failed',
+    );
   }
 
   return {

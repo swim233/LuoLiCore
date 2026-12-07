@@ -1,6 +1,6 @@
 import { createMemoryState } from '@chat-adapter/state-memory';
 import { Chat, type StateAdapter } from 'chat';
-import type { Logger, Storage } from '../core/index.js';
+import { createRedactor, type Logger, type Storage } from '../core/index.js';
 import { LuoliTelegramAdapter, sdkLogger } from './adapter.js';
 import { arrivalLimitMs, createArrivals } from './arrivals.js';
 import {
@@ -149,6 +149,8 @@ export async function startTelegram({
     now,
     typingIntervalMs,
     onRound,
+    // 底层错误的说法截短之前先抹掉 token（见 failure.ts）
+    redact: createRedactor([config.token]),
   });
 
   // 不订阅任何线程：私聊进 onDirectMessage，@bot 进 onNewMention，其余进不带模式的

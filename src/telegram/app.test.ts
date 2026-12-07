@@ -1361,8 +1361,20 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     await app.bot.idle();
     expect(entries.find((entry) => entry.msg === 'telegram.send_failed')?.fields).toMatchObject({
       method: 'sendMessage',
-      error: { type: 'NetworkError', message: 'Network error calling Telegram sendMessage' },
+      error: {
+        type: 'NetworkError',
+        message: 'Network error calling Telegram sendMessage',
+        // 底下是 undici 等响应头超时
+        cause: [
+          {
+            type: 'HeadersTimeoutError',
+            code: 'UND_ERR_HEADERS_TIMEOUT',
+            message: expect.any(String),
+          },
+        ],
+      },
     });
+    expect(JSON.stringify(entries)).not.toContain(token);
     expect(api.delivered).toEqual([]);
 
     api.push({ chat: group, from: alice, text: 'nori 二' });
@@ -1391,6 +1403,15 @@ describe('Telegram 前端（本地假 Bot API）', () => {
         ),
       4000,
     );
+    // 发送的状态的失败同样记下底层错误的类别
+    expect(
+      entries.find(
+        (entry) => entry.msg === 'telegram.send_failed' && entry.fields.method === 'sendChatAction',
+      )?.fields.error,
+    ).toMatchObject({
+      type: 'NetworkError',
+      cause: [{ type: 'HeadersTimeoutError', code: 'UND_ERR_HEADERS_TIMEOUT' }],
+    });
   });
 
   it('连发三条、第二条带 nori：等待合并，只回复一次，引用第二条，请求里有第三条', async () => {

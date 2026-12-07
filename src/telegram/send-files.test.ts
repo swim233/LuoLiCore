@@ -742,6 +742,65 @@ describe('失败', () => {
     });
   });
 
+  it('telegram.send_failed 记下底层错误的类别：断开连接是 undici 的 SocketError，回非 JSON 的 502 记着状态码', async () => {
+    const model = scripted(
+      [call({ groups: [['photo'], ['pdf'], ['gif']] }), finish('tool-calls')],
+      answer('好。'),
+    );
+    const { api, results, entries } = await start(model);
+    api.failFileSends('drop', 'gateway');
+
+    api.push({ chat: group, from: alice, text: 'nori 发' });
+    await waitUntil(() => results.length === 1);
+
+    // 给模型的原因不变：两组都是连不上
+    expect(results).toEqual([
+      [
+        { sent: false, failure: { kind: 'network' } },
+        { sent: false, failure: { kind: 'network' } },
+        { sent: true },
+      ],
+    ]);
+    const failed = entries
+      .filter((entry) => entry.msg === 'telegram.send_failed')
+      .map((entry) => entry.fields);
+    expect(failed).toEqual([
+      {
+        conversationId: expect.any(String),
+        method: 'sendPhoto',
+        error: {
+          type: 'FileSendError',
+          message: '连不上 Telegram',
+          cause: [
+            { type: 'NetworkError', code: 'NETWORK_ERROR' },
+            { type: 'SocketError', code: 'UND_ERR_SOCKET', message: expect.any(String) },
+          ],
+        },
+      },
+      {
+        conversationId: expect.any(String),
+        method: 'sendDocument',
+        error: {
+          type: 'FileSendError',
+          message: '连不上 Telegram',
+          cause: [
+            { type: 'NetworkError', code: 'NETWORK_ERROR' },
+            {
+              type: 'UnparsableResponseError',
+              status: 502,
+              message: 'Telegram API response is not JSON (HTTP 502)',
+            },
+          ],
+        },
+      },
+    ]);
+    // 不记 token、响应体、文件名
+    const logged = JSON.stringify(entries);
+    expect(logged).not.toContain(token);
+    expect(logged).not.toContain('Bad Gateway');
+    expect(logged).not.toContain('cat.jpg');
+  });
+
   it('工具超时（中止信号）：不等上传完，后面的组不再发；投递以中止结束', async () => {
     const model = scripted(
       [call({ groups: [['photo'], ['pdf']] }), finish('tool-calls')],
@@ -795,7 +854,16 @@ describe('到 Telegram 的连接挂住（第 9 步的修补）', () => {
     expect(document).not.toBe(photo);
     expect(entries.find((entry) => entry.msg === 'telegram.send_failed')?.fields).toMatchObject({
       method: 'sendPhoto',
+      // 底下是上传停住
+      error: {
+        type: 'FileSendError',
+        cause: [
+          { type: 'NetworkError', code: 'NETWORK_ERROR' },
+          { type: 'UploadStalledError', message: expect.any(String) },
+        ],
+      },
     });
+    expect(JSON.stringify(entries)).not.toContain(token);
   });
 });
 

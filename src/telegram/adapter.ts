@@ -65,7 +65,8 @@ import {
  *   的连接池（只用 HTTP/1.1，按种类给时限，上传看进展）。照基类的样子收尾：网址是 apiBaseUrl 加 bot、token
  *   （staticBotToken，没有时 resolveBotToken）和方法名，POST 一份 JSON（FormData 编成 multipart）；被中止
  *   （isAbortError）原样抛出，网络错误、超时换成 NetworkError「Network error calling Telegram 方法」，响应
- *   不是 JSON 是「Failed to parse Telegram API response for 方法」，状态码不是 2xx 或 ok 不是 true 交给
+ *   不是 JSON 是「Failed to parse Telegram API response for 方法」（originalError 是记着状态码的
+ *   UnparsableResponseError），状态码不是 2xx 或 ok 不是 true 交给
  *   throwTelegramApiError，没有 result 是「Telegram API 方法 returned no result」。适配器的错误类在
  *   @chat-adapter/shared 里，不是我们直接声明的依赖：NetworkError、ResourceNotFoundError 的类照基类
  *   throwTelegramApiError 对 500、404 抛出的那一个取到（adapterError）。下载收到的文件（downloadFile）
@@ -243,7 +244,11 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     try {
       data = JSON.parse(response.text) as typeof data;
     } catch {
-      throw this.networkError(`Failed to parse Telegram API response for ${method}`);
+      // 状态码只进日志（telegram.send_failed 的 cause），不带响应体
+      throw this.networkError(
+        `Failed to parse Telegram API response for ${method}`,
+        new UnparsableResponseError(response.status),
+      );
     }
     if (!(response.status >= 200 && response.status < 300 && data.ok)) {
       this.throwTelegramApiError(method, response.status, data);
@@ -528,6 +533,19 @@ const albumTtlMs = 5 * 60_000;
 const telegramFileLimit = 25 * 1024 * 1024;
 
 type AdapterErrorClass = new (...args: unknown[]) => Error;
+
+/**
+ * 响应不是 JSON（比如 Telegram 前面的网关回了 502 的网页）：放在 NetworkError 的 originalError 里，日志的 cause
+ * 里看得到状态码。不带响应体
+ */
+export class UnparsableResponseError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`Telegram API response is not JSON (HTTP ${status})`);
+    this.name = 'UnparsableResponseError';
+    this.status = status;
+  }
+}
 
 /** 适配器的错误类，按基类 throwTelegramApiError 抛它时的状态码（见 adapterError） */
 const adapterErrorClasses = new Map<number, AdapterErrorClass>();

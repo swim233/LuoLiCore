@@ -111,7 +111,7 @@ export async function startFakeTelegram() {
   // 下载请求的文件路径（地址里的 token 不记）
   const downloads: string[] = [];
   // 发文件的几个方法依次按这里失败（drop 是不回应、断开连接）；空了就成功
-  const fileFailures: Array<SendFailure | 'drop'> = [];
+  const fileFailures: Array<SendFailure | 'drop' | 'gateway'> = [];
   // 发文件要等它放行才回应；关闭时都放行
   let fileHold: { gate: Promise<void>; release: () => void } | undefined;
   // sendMessage、sendRichMessage 要等这么久才回应（毫秒）
@@ -214,6 +214,11 @@ export async function startFakeTelegram() {
         const failure = fileFailures.shift();
         // 不回应、断开连接：发送方拿不到状态码（像网络断了）
         if (failure === 'drop') return void request.socket.destroy();
+        // 前面的网关回了 502 的网页：不是 JSON
+        if (failure === 'gateway') {
+          response.writeHead(502, { 'content-type': 'text/html' });
+          return void response.end('<html><body><h1>502 Bad Gateway</h1></body></html>');
+        }
         if (failure) return fail(response, failure.status, failure.description);
         return sendMedia(response, method, body, multipart?.uploads);
       }
@@ -511,8 +516,11 @@ export async function startFakeTelegram() {
     failRichSends(...failures: SendFailure[]) {
       richFailures.push(...failures);
     },
-    /** 之后发文件的请求依次这样失败：状态码和说明，或者 'drop'（不回应、断开连接，像网络断了） */
-    failFileSends(...failures: Array<SendFailure | 'drop'>) {
+    /**
+     * 之后发文件的请求依次这样失败：状态码和说明，'drop'（不回应、断开连接，像网络断了），或者 'gateway'
+     * （回 502 的网页，不是 JSON）
+     */
+    failFileSends(...failures: Array<SendFailure | 'drop' | 'gateway'>) {
       fileFailures.push(...failures);
     },
     /** 之后发文件的请求先不回应，等调用返回的函数才回应（关闭时也回应） */
