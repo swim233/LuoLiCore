@@ -205,11 +205,14 @@ describe('气泡里的块的用法', () => {
     state: 'ok',
     streaming: false,
     image: false,
+    files: 'album',
+    unsent: false,
   };
   it('只写选中的那一种块', () => {
     expect(partsUsage({ ...base, block: 'text' })).toContain("kind: 'text'");
     expect(partsUsage({ ...base, block: 'image' })).toContain("kind: 'image'");
     expect(partsUsage({ ...base, block: 'think' })).toContain("kind: 'think'");
+    expect(partsUsage({ ...base, block: 'files' })).toContain("kind: 'files'");
     const tool = partsUsage(base);
     expect(tool).toContain("kind: 'tool'");
     expect(tool).not.toContain("kind: 'think'");
@@ -220,10 +223,23 @@ describe('气泡里的块的用法', () => {
     expect(partsUsage({ ...base, image: true })).toContain('images: [info]');
     expect(partsUsage({ ...base, block: 'think', streaming: true })).toContain('streaming: true');
   });
+  it('文件块：按选的样子写这一组是哪一种，没发出的、没保存的各多一行', () => {
+    const files = (v: Partial<PartsValues>) => partsUsage({ ...base, block: 'files', ...v });
+    expect(files({ files: 'album' })).toContain("kind: 'album'");
+    expect(files({ files: 'video' })).toContain("kind: 'single'");
+    expect(files({ files: 'video' })).toContain('files: [file]');
+    expect(files({ files: 'docs' })).toContain("kind: 'documents'");
+    expect(files({})).not.toContain('unsent');
+    expect(files({ unsent: true })).toContain('unsent: [line]');
+    expect(files({ files: 'gone' })).toContain('未保存');
+    expect(files({})).not.toContain('未保存');
+  });
   it('每一种组合都放得进那一栏', () => {
-    for (const block of ['text', 'image', 'think', 'tool'])
+    for (const block of ['text', 'image', 'think', 'tool', 'files'])
       for (const state of ['ok', 'running', 'error'])
         expect(wide(partsUsage({ ...base, block, state, image: true }))).toEqual([]);
+    for (const files of ['album', 'image', 'video', 'audio', 'doc', 'docs', 'gone'])
+      expect(wide(partsUsage({ ...base, block: 'files', files, unsent: true }))).toEqual([]);
   });
 });
 

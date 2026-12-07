@@ -14,7 +14,45 @@ export type ChatRole = 'other' | 'self' | 'assistant';
 /** 气泡靠哪边：start 靠左、end 靠右，靠近说话人的那个下角收尖 */
 export type ChatSide = 'start' | 'end';
 
-/** 一条消息按先后排的块：文字、图片（连着的并成一排）、思考、工具调用 */
+/** 她发出的文件的种类：图片、动图（照图片画）、视频、音频、文档（PDF、Office、文本等）、压缩包。决定图标、颜色和怎么画 */
+export type ChatFileKind = 'image' | 'animation' | 'video' | 'audio' | 'document' | 'archive';
+
+/**
+ * 她发出的一个文件。库不认识发送方的数据，也不认识文件存储的地址：这里只收写好的字和能直接用的地址，
+ * 由用的项目算好。图片上不显示文件名；文件名出现在卡片、下载钮和播放钮的读屏名字和悬停里。
+ */
+export interface ChatFile {
+  kind: ChatFileKind;
+  /** 给人看的名称（带扩展名的文件名） */
+  name: string;
+  /** 一行类型和大小，如「PDF · 2.4 MB」（jpg 写 JPEG）；库不算大小。显示在卡片上 */
+  meta: string;
+  /** 显示、播放用的地址；没有就是没保存（发出以后已经删了），画成带「未保存」标签的卡片，不能看、不能下载 */
+  src?: string;
+  /** 下载用的地址（作为附件下载）；没有就不出下载钮 */
+  download?: string;
+  /** 视频的封面地址；没有时，相册里的视频格子用视频自己的第一帧 */
+  poster?: string;
+  /** 图片、视频的宽高（像素）：知道时按原来的比例占位，加载完不会把列表顶开 */
+  width?: number;
+  height?: number;
+  /** 视频、音频的时长（毫秒）：视频格子的角上写时长；音频的播放条在读到音频自己的时长以前用它 */
+  durationMs?: number;
+}
+
+/**
+ * 一组文件，一次发送。组由用的项目分好，库不自己分组：
+ * album 是相册：图片、视频，2 个以上、而且每个都有 src 时排成格子（视频格子点了在相册的位置上放大播放）；
+ * documents 是一组文件、audio 是一组音频、single 是单独的一个：这三种逐个画，每个文件按自己的种类（图片、视频、音频、卡片）。
+ * 相册里只要有一个文件没有 src，整个相册也改成逐个画：有 src 的按自己的种类画（图片、视频、……），没有 src 的画成「未保存」的卡片；
+ * 一个相册里只有 1 个文件时同样逐个画
+ */
+export interface ChatFileGroup {
+  kind: 'album' | 'documents' | 'audio' | 'single';
+  files: ChatFile[];
+}
+
+/** 一条消息按先后排的块：文字、图片（连着的并成一排）、思考、工具调用、她发出的文件 */
 export type ChatPart =
   | { kind: 'text'; text: string }
   | { kind: 'image'; info: ChatImage | null | undefined; name?: string }
@@ -34,6 +72,16 @@ export type ChatPart =
       truncated?: boolean;
       images: (ChatImage | null | undefined)[];
       errorText?: string;
+    }
+  | {
+      /** 她发出的文件（发送成功时画在她调用工具的那个位置，代替工具那一行） */
+      kind: 'files';
+      /** 发出的各组，照发送的先后 */
+      groups: ChatFileGroup[];
+      /** 说明文字（纯文字，不按 Markdown，只有网址是能点的链接，别的高亮都没有）：画在第一组的下面，紧贴着 */
+      caption?: string;
+      /** 部分失败时没发出去的，每个是写好的一行（如「网址：原因」）；文件下面一行「n 个未发送」，展开看这些行 */
+      unsent?: string[];
     };
 
 /** 气泡里最上面的引用行：转发自哪里、回复了哪一条。库不认识消息的来源和被回复的消息，只收写好的字（由用的项目算好，面板在 model/quote.ts 里算） */

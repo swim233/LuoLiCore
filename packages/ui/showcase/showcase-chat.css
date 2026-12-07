@@ -40,6 +40,12 @@
     max-width: 1104px;
   }
 }
+/* 她发出的文件的状态（FilesStatesBlock.tsx）：相册的各种排法一行放几个，放不下就换行；一栏至少 430，气泡最宽占它的 78%（扣掉内边距刚好够相册的设计宽度 300） */
+.sc-chat-list[data-demo='chat-files-albums'] {
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  align-items: start;
+  max-width: none;
+}
 .sc-chat-cap {
   font-size: 12px;
   color: var(--ll-fg-dim);

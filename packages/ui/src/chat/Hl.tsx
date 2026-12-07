@@ -17,6 +17,8 @@ const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const word = (w: string) => (/^[\w-]+$/.test(w) ? `\\b${escRe(w)}\\b` : escRe(w));
 interface Matcher {
   re: RegExp;
+  /** plain 用的：和 re 一样，只是没有「引号里的话」这一支（引号不高亮，就不该把里面的网址圈成一段） */
+  plainRe: RegExp;
   at: RegExp | null;
 }
 let cache: { key: string; m: Matcher } | null = null;
@@ -32,50 +34,65 @@ function matcher(a: ChatMentionsValue | null): Matcher {
     `(${URL_RE})|(@[\\w一-龥]+)|(${QUOTE_RE})|${mention}|(\\d+(?:[.:]\\d+)*%?)`,
     'gi',
   );
+  const plainRe = new RegExp(`(${URL_RE})|(@[\\w一-龥]+)|${mention}|(\\d+(?:[.:]\\d+)*%?)`, 'gi');
   const at = handles.length ? new RegExp(`^@(${handles.map(escRe).join('|')})`, 'i') : null;
-  cache = { key, m: { re, at } };
+  cache = { key, m: { re, plainRe, at } };
   return cache.m;
 }
 export interface Tok {
   t: string;
   c: string;
 }
+/* plain：只认网址，别的（@提及、引号里的话、提到她、数字）都当普通文字、不高亮；相邻的普通文字并成一段。
+   网址的认法和平常一样，只是引号不再圈成一段，所以引号里的网址（「https://…」、"https://…"）也认；
+   @提及仍先于域名认（user@example.com 这样的邮箱不会把 example.com 当成网址）。不是 plain 时分段和以前完全一样 */
 export function hlTokens(
   text: string,
   hits: boolean,
   mentions: ChatMentionsValue | null = null,
+  plain = false,
 ): Tok[] {
   const out: Tok[] = [];
+  const push = (tok: Tok) => {
+    const prev = out[out.length - 1];
+    if (plain && !tok.c && prev && !prev.c) prev.t += tok.t;
+    else out.push(tok);
+  };
   let last = 0,
     m: RegExpExecArray | null;
-  const { re: base, at } = matcher(mentions);
+  const { re: full, plainRe, at } = matcher(mentions);
+  const base = plain ? plainRe : full;
   const re = new RegExp(base.source, base.flags);
   while ((m = re.exec(text))) {
-    if (m.index > last) out.push({ t: text.slice(last, m.index), c: '' });
+    if (m.index > last) push({ t: text.slice(last, m.index), c: '' });
     let c = '';
     if (m[1]) c = 'll-hi-url';
+    else if (plain) c = '';
     else if (m[2]) c = 'll-hi-at' + (hits && at?.test(m[2]) ? ' ll-hi-hit' : '');
     else if (m[3]) c = 'll-hi-q';
     else if (m[4]) c = hits ? 'll-hi-hit' : '';
     else if (m[5]) c = 'll-hi-num';
-    out.push({ t: m[0], c });
+    push({ t: m[0], c });
     last = m.index + m[0].length;
   }
-  if (last < text.length) out.push({ t: text.slice(last), c: '' });
+  if (last < text.length) push({ t: text.slice(last), c: '' });
   return out;
 }
-/* links：认出的网址是不是做成能点的链接（默认是；已经在链接里面的文字不能再嵌一层链接，传 false）。
+/* plain：只认网址（做成能点的链接），别的高亮都不要（@提及、引号里的话、提到她、数字）：她发出的文件的说明文字用，hits 在这种用法里没有用。
+   links：认出的网址是不是做成能点的链接（默认是；已经在链接里面的文字不能再嵌一层链接，传 false）。
    网址末尾紧跟的标点不算网址；不是 http、https 的（认不出来的）当普通文字。
    fresh：逐字输出时这段文字末尾刚出现的字（Typed.tsx），各包一个落下的 span，其余不变；高亮的外壳（网址、@、引号）照常 */
 export const Hl = memo(function Hl({
   text,
   hits,
   links = true,
+  plain = false,
   fresh,
 }: {
   text: string;
   hits: boolean;
   links?: boolean;
+  plain?: boolean;
   fresh?: readonly Batch[];
 }) {
   const mentions = useContext(ChatMentions); // 名字、唤醒词变了（context 的值换了）要重新高亮
@@ -89,7 +106,7 @@ export const Hl = memo(function Hl({
   };
   return (
     <>
-      {hlTokens(text, hits, mentions).map((x, i) => {
+      {hlTokens(text, hits, mentions, plain).map((x, i) => {
         if (x.c === 'll-hi-url') {
           const [url, tail] = splitUrlTail(x.t);
           const href = links ? linkHref(url) : null;

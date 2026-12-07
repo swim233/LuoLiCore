@@ -340,6 +340,10 @@
 .sp-bubble[data-demo='parts-stage'] {
   width: min(340px, var(--sp-fit));
 }
+.sp-bubble[data-demo='parts-stage'][data-block='files'] {
+  /* 她发出的文件：卡片、相册宽 300，气泡最宽占这一栏的 78%，要放得下 */
+  width: min(440px, var(--sp-fit));
+}
 .sp-bubble[data-demo='typing-stage'] {
   width: min(220px, var(--sp-fit));
 }

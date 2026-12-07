@@ -129,7 +129,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。术语见 `CONT
 4. 两个工具：参数、结果、报错、界面摘要、显示名、「工具与服务」里的「发送文件」一组；按平台投递（Telegram 交给前端，网页会话存进文件存储，CLI 报错）；部分失败（已完成）。
 5. Telegram：照片、视频、音频、动图、文件、相册的发法，说明文字、引用、论坛话题、「正在发送」的状态；先发出这一步已经说的话再发文件；「自己决定」的回复里攒着；文件不写进本地的文件存储（已完成）。
 6. 核心服务的接口：取文件（作为附件下载，视频能拖进度，HTML 当纯文字）；数据接口和实时事件带上发出的文件（Telegram 会话的只有名称、类型、大小）（已完成）。
-7. 组件库：气泡里的文件块（图片、相册、视频、音频、文档卡片、未保存的卡片、未发送那一行）；展示页加上这几种的状态。
+7. 组件库：气泡里的文件块（图片、相册、视频、音频、文档卡片、未保存的卡片、未发送那一行）；展示页加上这几种的状态（已完成）。
 8. 面板：对话、会话的时间线接上；开发模式的模拟数据。
 9. 收尾：用真的 Telegram 账号走一遍（单张、相册、视频、音频、PDF、文本文件、部分失败、富文本开着和关着），文档改写成现有的行为，合并回 `refactor`。
 
@@ -628,6 +628,14 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。术语见 `CONT
     - 响应头：`Content-Type` 照类型表，文本类带 `; charset=utf-8`，`text/html` 当 `text/plain; charset=utf-8` 给；图片、视频、音频内联，别的一律 `attachment`。查询参数 `download`（给人看的文件名）时一律 `attachment`：名字去掉双引号、照第 3 步整理，再照第 3 步的 `withExtension` 让扩展名和存着的类型对上（对得上的还算上 `send_text_file` 收的、映到这种类型的扩展名，所以她写的 `deploy.sh` 照留；图片、文档换不成脚本或可执行文件的扩展名），写成 `filename="<ASCII 的退路>"; filename*=UTF-8''…`，两处是同一个名字；这个名字不进日志。都带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox allow-same-origin`（没有 `allow-scripts`，脚本运行不了；单写 `sandbox` 时直接打开视频、音频放不出来）、`Accept-Ranges: bytes`、`Content-Length`、长缓存。
     - 分段读取：单个范围的 `bytes=a-b`、`bytes=a-`、`bytes=-n` 回 206 和 `Content-Range`；范围不成立回 416（`bytes */<大小>`）；几个范围的、写法不对的回整个文件（200）。核心的 `FileStore` 多了 `size(url)` 和 `stream(url, range?)`（磁盘的每次最多读 64 KB，读完、出错、取消时关掉文件），整个文件和分段都经 `stream` 给，不整个读进内存。
     - 面板从哪里取发出的文件写在 `src/server/types.ts`（`SentFilesUi` 上面的说明）：工具调用的段 `tool-send_file`、`tool-send_text_file` 的 `output.ui`；数据接口、SSE 的 `message` 事件、对话接口流里的 `tool-output-available` 三处是同一个样子，文件的地址是 `luoli-file:`，取文件把它换成 `/api/files/`。实时事件（「此刻」）里不带。
+  - 已有（第 7 步，组件库；代码在 `packages/ui/src/chat/` 的 `Files.tsx`、`file-rules.ts`、`files.css`）：
+    - `ChatPart` 多一种 `files`：`{ kind: 'files'; groups: ChatFileGroup[]; caption?; unsent?: string[] }`。`ChatFileGroup` 是 `{ kind: 'album' | 'documents' | 'audio' | 'single'; files }`，组由用的项目分好，库不自己分；`ChatFile` 有种类（`image`、`animation`、`video`、`audio`、`document`、`archive`，动图照图片画）、名称、一行类型和大小 `meta`（「PDF · 2.4 MB」，库不算大小）、显示用的 `src`（没有就是没保存）、下载用的 `download`（没有就不出下载钮）、可选的封面、宽高、时长。库不认识发送方的数据和文件存储的地址，只收写好的字和能直接用的地址。
+    - 画法照设计稿选定的样子：相册 2 个以上、都有 `src` 时排成格子（两列、三列；视频格子有播放的标记和时长，点了在相册的位置上放大播放，焦点进视频，Esc 或「关闭」收起、焦点回播放钮；放大期间被盖住的格子 `inert`）；别的逐个画：图片用 `Pic`，单独的视频用浏览器自带的控件，音频是自己画的播放条，文档和压缩包是紧凑的一行卡片（窄了排成两行）；没有 `src` 的一律是带「未保存」小标签的卡片（悬停「已发送至 Telegram，未保存」），相册里有没保存的时整个相册逐个画。图片、视频的角上悬停出下载钮（`<a href download>`；没有鼠标的设备上一直在）。音频、视频同一时刻只放一个。不知道宽高的视频按 16:9 放。
+    - 说明文字紧贴第一组下面，小一号、次要的颜色；用 `Hl` 新加的 `plain` 选项画：纯文字，只有网址是链接（引号里的也是），数字、引号、@ 都不高亮，`@` 后面的字照普通文字（邮箱的域名不成链接）。不带 `plain` 的 `Hl` 照旧。
+    - 部分失败时最下面一行「{n} 个未发送」，展开看每一行（用的项目写好的「网址：原因」）。
+    - 放大的视频按 Esc 收起：焦点在浏览器自带的视频控件里时页面收不到按键，放大时登记一个 `CloseWatcher`（Chrome 120 起）收这种 Esc；收得到按键时由放大容器的 `onKeyDownCapture` 处理、拦住不往外传。焦点在放大容器外时，一个 Esc 会同时收起放大、也交给页面别的 Esc 处理（展示页里没有别的处理）。
+    - 新的字在 `labels.ts`（「未保存」「已发送至 Telegram，未保存」「{n} 个未发送」「下载 {文件名}」「播放」「暂停」「播放 {文件名}」「关闭」）；12 个新图标进 `@luoli/ui/icons`（下载、文件、文本、表格、代码、压缩包、音乐、视频、图片、几张图片、播放、暂停）；新的可聚焦元素进了 `base.css` 的焦点环。样式在 `@layer ll.controls` 里，类名 `ll-f-`（外框 `ll-files`）。
+    - 展示页「气泡里的块」的「全部状态」多了文件块的各种状态（留着的、没保存的、窄气泡、相册 2 到 10 张的排法、一组音频、说明文字），预览多一个预设「文件」；演示用的小视频、封面、音频在 `showcase/public/media/`（约 90 KB）。
   - 两个工具，由洛璃服务提供（工厂函数），所有会话都有；在「工具与服务」里自成一组「发送文件」，有开关：
     - `send_file`「发送文件」：参数 `urls`（1 到 10 个网址，按发送的先后）、可选的 `caption`。核心服务下载、检查后发出。
     - `send_text_file`「发送文本文件」：参数 `files`（1 到 10 个，每个是 `filename`、`content`）、可选的 `caption`。存成文本文件发出。参数有误时整次调用都不发。

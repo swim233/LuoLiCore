@@ -8,7 +8,7 @@
      INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
      ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
      THIS SOFTWARE.
-   其中 check、chevron-*（四个）、info、minus、plus、search、x、triangle-alert（原名 alert-triangle）这几个是 Lucide 从 Feather 带过来的，
+   其中 check、chevron-*（四个）、download、file、file-text、film、image、info、minus、music、plus、search、x、triangle-alert（原名 alert-triangle）这几个是 Lucide 从 Feather 带过来的，
    Lucide 的 LICENSE 要求另外带上 Feather 的 MIT 许可：
      The MIT License (MIT)  Copyright (c) 2013-present Cole Bemis
      Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation
@@ -162,5 +162,118 @@ export const IconTrash = make(
     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
     <path d="M3 6h18" />
     <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+  </>,
+);
+
+/** 下载，一个向下的箭头落在托盘里（Lucide download） */
+export const IconDownload = make(
+  'IconDownload',
+  <>
+    <path d="M12 15V3" />
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <path d="m7 10 5 5 5-5" />
+  </>,
+);
+
+/* 文件图标共用的纸张轮廓（Lucide file）：折角在右上 */
+const FILE = (
+  <>
+    <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+    <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+  </>
+);
+
+/** 文件，一张折了角的纸（Lucide file） */
+export const IconFile = make('IconFile', FILE);
+
+/** 文本文件，纸上三行字（Lucide file-text） */
+export const IconFileText = make(
+  'IconFileText',
+  <>
+    {FILE}
+    <path d="M10 9H8" />
+    <path d="M16 13H8" />
+    <path d="M16 17H8" />
+  </>,
+);
+
+/** 表格文件，纸上四个格（在 Lucide file 上加了四短横，和 file-spreadsheet 的画法不同） */
+export const IconSheet = make(
+  'IconSheet',
+  <>
+    {FILE}
+    <path d="M8 13h2" />
+    <path d="M14 13h2" />
+    <path d="M8 17h2" />
+    <path d="M14 17h2" />
+  </>,
+);
+
+/** 代码文件，纸上一对尖括号（在 Lucide file 上加了一对尖括号，和 file-code 的画法不同） */
+export const IconCode = make(
+  'IconCode',
+  <>
+    {FILE}
+    <path d="m10 13-2 2 2 2" />
+    <path d="m14 17 2-2-2-2" />
+  </>,
+);
+
+/** 压缩包，纸中间一条拉链（在 Lucide file 上加了拉链，和 file-archive 的画法不同） */
+export const IconArchive = make(
+  'IconArchive',
+  <>
+    {FILE}
+    <path d="M12 11v1" />
+    <path d="M12 15v1" />
+    <path d="M12 19v1" />
+    <path d="M10 13h2" />
+    <path d="M12 17h2" />
+  </>,
+);
+
+/** 音乐，一对音符（Lucide music） */
+export const IconMusic = make(
+  'IconMusic',
+  <>
+    <path d="M9 18V5l12-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="18" cy="16" r="3" />
+  </>,
+);
+
+/** 视频，一格胶片（Lucide film） */
+export const IconFilm = make(
+  'IconFilm',
+  <>
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M7 3v18" />
+    <path d="M3 7.5h4" />
+    <path d="M3 12h18" />
+    <path d="M3 16.5h4" />
+    <path d="M17 3v18" />
+    <path d="M17 7.5h4" />
+    <path d="M17 16.5h4" />
+  </>,
+);
+
+/** 图片，方框里一座山和一个太阳（Lucide image） */
+export const IconImage = make(
+  'IconImage',
+  <>
+    <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+    <circle cx="9" cy="9" r="2" />
+    <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+  </>,
+);
+
+/** 几张图片，两张叠在一起（Lucide images） */
+export const IconImages = make(
+  'IconImages',
+  <>
+    <path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16" />
+    <path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2" />
+    <circle cx="13" cy="7" r="1" fill="currentColor" />
+    <rect x="8" y="2" width="14" height="14" rx="2" />
   </>,
 );

@@ -1,6 +1,6 @@
 import type { SVGProps } from 'react';
 
-/* 面板里手写的通用图标：四角星、标题栏按钮（缩小、放大、还原）、整理、拖动的把手。
+/* 面板里手写的通用图标：四角星、标题栏按钮（缩小、放大、还原）、整理、拖动的把手，加播放、暂停（24 格、实心）。
    和 Lucide 抄来的那批（lucide.tsx）画布不一样（这几个是 16 或 10×16 格、线宽 1.4~1.6），这里照原样搬过来，样子不变；
    大小默认 1em，用的地方自己指定（按钮里由按钮的样式定）。 */
 export type IconProps = SVGProps<SVGSVGElement>;
@@ -91,6 +91,35 @@ export function IconGrip(props: IconProps) {
       <circle cx="7.5" cy="8" r="1.4" />
       <circle cx="2.5" cy="13" r="1.4" />
       <circle cx="7.5" cy="13" r="1.4" />
+    </svg>
+  );
+}
+
+const box24 = {
+  viewBox: '0 0 24 24',
+  width: '1em',
+  height: '1em',
+  fill: 'currentColor',
+  stroke: 'none',
+  'aria-hidden': true,
+  focusable: false,
+} as const;
+
+/** 播放（实心的三角，圆角；视觉重心偏左，用的地方想居中时自己往右挪一两像素） */
+export function IconPlay(props: IconProps) {
+  return (
+    <svg {...box24} {...props}>
+      <path d="M7 4.6a1 1 0 0 1 1.5-.87l11.2 7.4a1 1 0 0 1 0 1.74L8.5 20.27A1 1 0 0 1 7 19.4z" />
+    </svg>
+  );
+}
+
+/** 暂停（两条实心的竖） */
+export function IconPause(props: IconProps) {
+  return (
+    <svg {...box24} {...props}>
+      <rect x="6" y="4" width="4.2" height="16" rx="1.2" />
+      <rect x="13.8" y="4" width="4.2" height="16" rx="1.2" />
     </svg>
   );
 }

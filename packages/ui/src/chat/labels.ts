@@ -37,6 +37,17 @@ export interface ChatLabels {
   /** 图片读不到、图片没有名字时的说明 */
   imageLost: string;
   image: string;
+  /** 她发出的文件：下载钮（读屏名字和悬停）、播放、暂停、播放某个视频、关闭放大播放的视频 */
+  fileDownload: (name: string) => string;
+  filePlay: string;
+  filePause: string;
+  filePlayOf: (name: string) => string;
+  fileClose: string;
+  /** 没保存的文件（发出以后已经删了）：卡片上的标签，和悬停的整句 */
+  fileGone: string;
+  fileGoneTip: string;
+  /** 部分失败：文件下面一行「n 个未发送」 */
+  filesUnsent: (n: number) => string;
 }
 
 export const DEFAULT_LABELS: ChatLabels = {
@@ -65,6 +76,14 @@ export const DEFAULT_LABELS: ChatLabels = {
   taskTodo: '未完成',
   imageLost: '图片已丢失',
   image: '图片',
+  fileDownload: (name) => `下载 ${name}`,
+  filePlay: '播放',
+  filePause: '暂停',
+  filePlayOf: (name) => `播放 ${name}`,
+  fileClose: '关闭',
+  fileGone: '未保存',
+  fileGoneTip: '已发送至 Telegram，未保存',
+  filesUnsent: (n) => `${n} 个未发送`,
 };
 
 /** 只写了要换的几条：补全成完整的。不给（或给空）时是同一个对象，用它做 memo 的比较也稳 */

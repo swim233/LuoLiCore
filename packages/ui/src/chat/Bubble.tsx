@@ -6,6 +6,7 @@ import { isSliding, maxScrollTop, SLIDE_FOLLOW_TAU, sliderOf } from '../slide';
 import { WHEEL_EVENT, wheelDir } from '../wheel';
 import { attachBubbleFrame } from './bubble-frame';
 import { colorOf } from './colors';
+import { FilesBlock } from './Files';
 import { Hl } from './Hl';
 import { useLabels } from './labels';
 import type { ChatLabels } from './labels';
@@ -28,7 +29,8 @@ import type {
    - 工具调用：折叠，一行是工具名加一句话（part.label：给界面看的一句话，没有就是参数的前一截，由用的项目算好），右边是状态（转圈、✓ 0.8s、× 0.8s）；
      展开是参数、结果的开头与总长度、结果里的图片，出错时是错误说明；
    - 文字：助手的回复按 Markdown 画（Markdown.tsx），别人发的消息保留原样的文字和换行、只做高亮（网址是能点的链接）；
-     live 时最后一段文字逐字落下（自己这一处正在出的回复），出完以后换成静态的。
+     live 时最后一段文字逐字落下（自己这一处正在出的回复），出完以后换成静态的；
+   - 她发出的文件（files）：相册、图片、视频、音频、文档卡片、没保存的卡片，说明文字、没发出去的几个，见 Files.tsx；
    角色（role）：other 别人、self 自己、assistant 助手，决定底色和名字的颜色（other、self 的名字颜色取自 colorKey）；
    靠哪边（side）：start 靠左、end 靠右，靠近说话人的那个下角收尖。角色和靠哪边分开，各用的地方自己说（面板的对话部件里助手在左、时间线里在右）。
    外面的容器须是纵向的 flex（display: flex; flex-direction: column）：外框靠 align-self 靠边（side="end" 时是 align-self: flex-end），别的排法靠不了边；
@@ -233,6 +235,19 @@ function Blocks({
       return;
     }
     flush();
+    // 她发出的文件：说明文字是纯文字（不按 Markdown），只有网址能点，别的高亮（数字、引号、@提及、提到她）都没有
+    if (p.kind === 'files') {
+      blocks.push(
+        <FilesBlock
+          key={i}
+          groups={p.groups}
+          unsent={p.unsent}
+          L={L}
+          caption={p.caption ? <Hl text={p.caption} hits={false} plain /> : undefined}
+        />,
+      );
+      return;
+    }
     if (p.kind === 'think') blocks.push(<ThinkFold p={p} ended={ended} L={L} key={i} />);
     else if (p.kind === 'tool') blocks.push(<ToolFold p={p} ended={!!ended} L={L} key={i} />);
     else if (p.text) {

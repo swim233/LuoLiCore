@@ -56,8 +56,8 @@ import type { PageDef } from './pages/types';
 import { Scale } from './sections/Scale';
 import { Surfaces } from './sections/Surfaces';
 import { Tokens } from './sections/Tokens';
-import { BlocksBlock } from './sections/chat/BlocksBlock';
 import { MarkdownBlock } from './sections/chat/MarkdownBlock';
+import { PartsStates } from './sections/chat/PartsStates';
 import { RoleBlock } from './sections/chat/RoleBlock';
 import { StreamBlock } from './sections/chat/StreamBlock';
 import { TypingBlock } from './sections/chat/TypingBlock';
@@ -309,7 +309,7 @@ export const CATEGORIES: readonly Category[] = [
     from: '@luoli/ui/chat',
     entries: [
       { id: 'bubble', title: '气泡', name: 'ChatBubble', States: RoleBlock, page: bubblePage },
-      { id: 'bubble-parts', title: '气泡里的块', States: BlocksBlock, page: bubblePartsPage },
+      { id: 'bubble-parts', title: '气泡里的块', States: PartsStates, page: bubblePartsPage },
       {
         id: 'markdown',
         title: 'Markdown 和高亮',
