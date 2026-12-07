@@ -6,8 +6,8 @@ import type { SettingGroup, SettingOwner } from '../types.js';
 // 值的写法都是字符串（和 .env 里一样）：先去掉首尾空白，空的算「未设置」，用默认值。
 // 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值）；
 // int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号隔开的词（转小写）。
-// 插件的项（ADR-0023）接在原有的 28 项后面：由插件清单在启动时推出来（见 plugin-settings.ts），和原有的项
-// 一起组成定义表（SettingCatalog）。原有 28 项的名字和值有静态的类型（SettingName、SettingValues）；
+// 插件的项（ADR-0023）接在原有的 29 项后面：由插件清单在启动时推出来（见 plugin-settings.ts），和原有的项
+// 一起组成定义表（SettingCatalog）。原有 29 项的名字和值有静态的类型（SettingName、SettingValues）；
 // 插件的项按名字取，值的类型是运行时的
 
 type Common = {
@@ -170,6 +170,9 @@ export const settingDefinitions = [
   },
   // 记忆（ADR-0019）：关着时回复的请求末尾不带记忆，也不给记忆的三个工具；已有的记忆留着
   { name: 'LUOLI_MEMORY', group: 'reply', kind: 'switch', default: conversationDefaults.memory },
+  // 切段时整理记忆（ADR-0026）：空闲切段、压缩时写摘要之前先整理一次记忆。记忆的总开关关着、三个记忆工具都关着
+  // 时不整理
+  { name: 'LUOLI_MEMORY_CURATE', group: 'reply', kind: 'switch', default: true },
   // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
   { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },
   { name: 'LUOLI_TELEGRAM_USERS', group: 'telegram', kind: 'ids', default: [] },
@@ -235,7 +238,7 @@ const byName = new Map<string, SettingDefinition>(
   settingDefinitions.map((definition) => [definition.name, definition]),
 );
 
-/** 是原有 28 项之一（插件的项不算） */
+/** 是原有 29 项之一（插件的项不算） */
 export function isSettingName(name: string): name is SettingName {
   return byName.has(name);
 }
@@ -267,7 +270,7 @@ export type PluginSettingDefinition = SettingDefinition & {
 };
 
 /**
- * 定义表（ADR-0023）：原有的 28 项在前，插件的项在后（照插件清单的先后）。启动时由插件清单建一次；
+ * 定义表（ADR-0023）：原有的 29 项在前，插件的项在后（照插件清单的先后）。启动时由插件清单建一次；
  * 解析、校验、写设置文件、接口里列出各项都照它
  */
 export type SettingCatalog = {
@@ -282,7 +285,7 @@ export type SettingCatalog = {
 };
 
 /**
- * 建定义表：原有的 28 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
+ * 建定义表：原有的 29 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
  * 走到这里不该重名）
  */
 export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): SettingCatalog {
@@ -298,7 +301,7 @@ export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): 
   };
 }
 
-/** 只有原有 28 项的定义表（没有插件时） */
+/** 只有原有 29 项的定义表（没有插件时） */
 export const coreCatalog: SettingCatalog = createCatalog();
 
 /**

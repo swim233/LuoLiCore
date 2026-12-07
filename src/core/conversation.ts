@@ -2,6 +2,7 @@ import {
   convertToModelMessages,
   createUIMessageStream,
   generateId,
+  isStepCount,
   streamText,
   toUIMessageStream,
   wrapLanguageModel,
@@ -41,11 +42,13 @@ import type {
   Trigger,
 } from './message.js';
 import {
+  curateInstruction,
   formatForModel,
   memoryPrompt,
   summaryInstruction,
   systemPrompt,
   type ReplyFormat,
+  type SummaryScope,
 } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
 import {
@@ -56,17 +59,12 @@ import {
   type CompactOptions,
   type CompactOutcome,
   type ContextSize,
+  type MemoryChanges,
   type SegmentOptions,
   type Summarize,
 } from './segments.js';
 import { createMemoryStore } from './storage/memory.js';
-import type {
-  ConversationStore,
-  Memory,
-  ModelCall,
-  StoredSegment,
-  ToolCall,
-} from './storage/types.js';
+import type { ConversationStore, Memory, ModelCall, StoredSegment } from './storage/types.js';
 import {
   createTransientImages,
   isStoredToolContent,
@@ -74,7 +72,14 @@ import {
   toolContentOutput,
 } from './tool-content.js';
 import { hasToolCalls, settleToolParts, toolHistory } from './tool-history.js';
-import { runTool, toToolSet, ToolError, watchToolCalls, type InstalledTool } from './tools.js';
+import {
+  runTool,
+  toToolSet,
+  ToolError,
+  watchToolCalls,
+  type InstalledTool,
+  type RecordToolCall,
+} from './tools.js';
 
 export type Conversation = {
   /**
@@ -122,7 +127,11 @@ export type Conversation = {
    * 成功时另给摘要了几条消息、摘要的 token、压缩前后上下文的大小和阈值（见 CompactOutcome）：压缩前是
    * 这一段界线之前最近一条带 contextTokens 的助手消息的值，压缩后按字数比例估算下一次回复的前缀（带着
    * 新摘要的 system、工具定义、请求末尾的记忆；见 contextOf）。估算出错时记一行 warn
-   * （context.estimate_failed），这次没有前后的大小，压缩照样算成功
+   * （context.estimate_failed），这次没有前后的大小，压缩照样算成功。
+   * 写摘要之前先整理一次记忆（ADR-0026，空闲切段、自动压缩同样；条件见 ConversationSettings.curateTools）：
+   * 和摘要请求相同的前缀，末尾是记忆那一块和整理的指令，只执行 curateTools 里的工具，最多 3 步、2 分钟，什么都
+   * 不写进历史；失败、超时只记日志、照常写摘要，被中止时摘要也不做。摘要请求在摘要指令前面带整理之后的记忆。
+   * 整理做了、成功结束时结果里另有它新增、更新、删除了几条（CompactOutcome 的 memory）
    */
   compact(options: CompactOptions): Promise<CompactOutcome>;
   /**
@@ -224,7 +233,9 @@ export type ConversationSettings = {
   /**
    * 记忆的开关（ADR-0019）：开着、会话有 id、有记忆时，回复的请求末尾带上这个会话的全部记忆（见
    * memoryPrompt）。关着时不带记忆；会话有 id、有记忆时在同一个位置带上记忆已关闭的说明
-   * （prompts/memory-off.md），一条记忆都没有时什么都不带，请求和没有记忆时一样。摘要请求不论开关都不带
+   * （prompts/memory-off.md），一条记忆都没有时什么都不带，请求和没有记忆时一样。
+   * 摘要请求（ADR-0026）：开着、会话有 id、有记忆时在摘要指令前面带记忆那一块（摘要指令多一句）；关着时什么都
+   * 不带（也不带关闭的说明）。关着时也不整理记忆（见 curateTools）
    */
   memory: boolean;
   /**
@@ -234,6 +245,13 @@ export type ConversationSettings = {
    * 在记忆的开关关着时去掉记忆的三个工具）
    */
   disabledTools: readonly string[];
+  /**
+   * 切段时写摘要之前整理记忆（ADR-0026）时允许执行的工具（按名字）。会话有 id、memory 开着、它和这次发给模型的
+   * 工具（去掉 disabledTools 以后的）有交集时，空闲切段、自动压缩、手动压缩写摘要之前先发一次整理的请求
+   * （见 createConversation 的说明）；空的就不整理。整理的请求照全发这次的工具定义，只执行这里列的，调别的以
+   * 错误结束。核心不认识这些名字是什么工具（洛璃服务给记忆的三个工具里没关的）
+   */
+  curateTools: readonly string[];
   /**
    * 这次用的工具清单（ADR-0023）：给了时这次回复、摘要发给模型的是它（再去掉 disabledTools），不给时是创建
    * 会话时的 tools。回复、摘要开始时随设置一起取一次，这一次从头到尾用它（重试、多步都是）。历史里以前的
@@ -316,6 +334,8 @@ type FixedSettings = {
   memory?: boolean;
   /** 不发给模型的工具（按名字），默认没有，见 ConversationSettings.disabledTools */
   disabledTools?: readonly string[];
+  /** 整理记忆时允许执行的工具（按名字），默认没有（不整理），见 ConversationSettings.curateTools */
+  curateTools?: readonly string[];
   settings?: undefined;
 };
 
@@ -338,6 +358,7 @@ type SourcedSettings = {
   segments?: undefined;
   memory?: undefined;
   disabledTools?: undefined;
+  curateTools?: undefined;
 };
 
 export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;
@@ -358,6 +379,7 @@ export function createConversation({
   segments = {},
   memory = conversationDefaults.memory,
   disabledTools = [],
+  curateTools = [],
   checkIdleOnCreate = true,
   replyFormat,
 }: ConversationOptions &
@@ -390,6 +412,7 @@ export function createConversation({
       },
       memory,
       disabledTools,
+      curateTools,
     };
     current = () => fixed;
   }
@@ -490,22 +513,40 @@ export function createConversation({
     failedMsg = 'reply.memory_failed',
   ): Promise<ModelMessage[]> {
     if (conversationId === undefined) return [];
-    let memories: Memory[];
-    try {
-      memories = await store.memories();
-    } catch (error) {
-      logger.warn({ ...logFields, error: summarizeError(error) }, failedMsg);
-      return [];
-    }
-    if (memories.length === 0) return [];
+    const memories = await readMemories(logFields, failedMsg);
+    if (!memories?.length) return [];
     if (!settings.memory) {
       return texts.memoryOff ? [{ role: 'user', content: texts.memoryOff }] : [];
     }
     return [{ role: 'user', content: memoryPrompt(texts, memories) }];
   }
 
+  /** 这个会话此刻的全部记忆；出错时记一行 warn（failedMsg，不记内容），为 undefined */
+  async function readMemories(logFields: object, failedMsg: string): Promise<Memory[] | undefined> {
+    try {
+      return await store.memories();
+    } catch (error) {
+      logger.warn({ ...logFields, error: summarizeError(error) }, failedMsg);
+      return undefined;
+    }
+  }
+
+  /** 工具调用表写一行（回复 id 是 replyId）。写入出错只记日志，不影响工具调用 */
+  function toolCallRecorder(replyId: string, logFields: object): RecordToolCall {
+    return async (row) => {
+      try {
+        await store.recordToolCall({ replyId, ...row });
+      } catch (error) {
+        logger.error(
+          { ...logFields, tool: row.tool, error: summarizeError(error) },
+          'tool_call.record_failed',
+        );
+      }
+    };
+  }
+
   /**
-   * 一次模型调用（回复或摘要），重试与超时相同。tracker 先建好，调用方随时能读它的统计；
+   * 一次模型调用（回复、摘要或整理记忆），重试与超时相同。tracker 先建好，调用方随时能读它的统计；
    * stream() 才真正发出请求。调用结束时由调用方 record()，在模型调用表记一行。
    * 模型、重试次数、超时取这次调用开始时取到的设置（settings），整次调用都用它
    */
@@ -516,8 +557,9 @@ export function createConversation({
     notify,
     kind,
     unsavedImages,
+    limit,
   }: {
-    /** 这次回复或摘要开始时取到的设置 */
+    /** 这次回复、摘要或整理记忆开始时取到的设置 */
     settings: ConversationSettings;
     /** 调用方的中止信号；请求被中止而它没有中止时，就是超时 */
     abortSignal?: AbortSignal;
@@ -527,28 +569,37 @@ export function createConversation({
     kind: Pick<ModelCall, 'purpose' | 'summaryReason' | 'replyId'>;
     /** 请求记录里不留数据的图片（只在这一次回复交给模型的图片，见 TransientImages 的 digests） */
     unsavedImages?: ReadonlySet<string>;
+    /**
+     * 整次调用的时限（整理记忆，ADR-0026）：signal 中止时请求跟着中止，按超时算（不是调用方中止）；
+     * 那次请求在请求记录里的错误说明是 text
+     */
+    limit?: { signal: AbortSignal; text: string };
   }) {
     const {
       model,
       maxRetries,
       timeouts: { firstChunkMs, chunkMs },
     } = settings;
-    /** 超时的说明：超时那次请求有没有输出过，区分首段超时与段间超时 */
+    /** 超时的说明：整次的时限到了；或者看超时那次请求有没有输出过，区分首段超时与段间超时 */
     const timeoutText = (hadOutput: boolean) =>
-      `等待模型输出超时：${
-        hadOutput
-          ? `两段输出之间超过 ${chunkMs / 1000} 秒`
-          : `${firstChunkMs / 1000} 秒内没有收到第一段输出`
-      }`;
+      limit?.signal.aborted
+        ? limit.text
+        : `等待模型输出超时：${
+            hadOutput
+              ? `两段输出之间超过 ${chunkMs / 1000} 秒`
+              : `${firstChunkMs / 1000} 秒内没有收到第一段输出`
+          }`;
     const createdAt = Date.now();
     // 第一次请求发出（第一次 stream()）的时间；拒收图片后的重试不改它。
     // 没来得及发出请求就出错时，按建立这次调用的时间算
     let startedAt: number | undefined;
     // 超时由这个控制器中止 streamText；与调用方的中止分开，结束时据此区分
     const timeoutController = new AbortController();
-    const signal = abortSignal
-      ? AbortSignal.any([abortSignal, timeoutController.signal])
-      : timeoutController.signal;
+    const signal = AbortSignal.any([
+      ...(abortSignal ? [abortSignal] : []),
+      timeoutController.signal,
+      ...(limit ? [limit.signal] : []),
+    ]);
     const tracker = trackAttempts({
       logger,
       logFields,
@@ -653,7 +704,204 @@ export function createConversation({
     };
   }
 
-  // 摘要请求沿用这一段的前缀：与回复相同的 system 与消息，末尾追加一条不包标签的指令
+  /**
+   * 切段时写摘要之前整理一次记忆（ADR-0026）。请求的前缀和这次摘要请求相同（system、prefix 是这一段的历史、
+   * 工具定义是这次发给模型的全部 tools），末尾依次是记忆那一块（同回复的，记忆是空的时不带）和整理的指令
+   * （prompts/memory-curate.md，范围同摘要）。toolChoice 是 auto；只执行 allowed 里的工具（ctx.purpose 是
+   * curate，replyId 是这次整理的 id，没有触发者），调别的以错误结束、不执行、不记工具调用表。最多 3 步（第 3 步
+   * 调的工具照常执行，之后不再请求），整次最多 2 分钟，重试、首段和段间超时同摘要。什么都不写进历史；模型调用表
+   * 记一行（用途 curate）。
+   * 成功时给出整理之后的记忆和改了几条（前后各取一次，按编号比），记一行 memory_curate.end；失败（取记忆出错、
+   * 请求出错、超时）时记一行 memory_curate.failed，为 undefined，摘要照常；被中止时以中止的错误抛出（摘要也不做）。
+   * 已经做了的记忆改动不撤回
+   */
+  async function curate({
+    reason,
+    settings,
+    tools: curateTools,
+    allowed,
+    texts,
+    system,
+    prefix,
+    scope,
+    title,
+    abortSignal,
+  }: {
+    reason: 'idle' | 'compress' | 'manual';
+    settings: ConversationSettings;
+    /** 这次发给模型的全部工具（和摘要请求的相同） */
+    tools: readonly InstalledTool[];
+    /** 允许执行的工具名 */
+    allowed: ReadonlySet<string>;
+    texts: PromptTexts;
+    system: string;
+    /** 这一段的历史换成的发给模型的消息（和摘要请求共用一份） */
+    prefix: () => Promise<ModelMessage[]>;
+    scope: SummaryScope;
+    /** 这一段的会话名称，交给工具（ctx.conversation.title） */
+    title: string | undefined;
+    abortSignal: AbortSignal;
+  }): Promise<{ memories: Memory[]; changes: MemoryChanges } | undefined> {
+    const replyId = generateId();
+    const startedAt = Date.now();
+    const logFields = {
+      conversationId,
+      replyId,
+      modelId: settings.model.modelId,
+      purpose: 'curate',
+      reason,
+    };
+    const failed = (error: unknown) =>
+      logger.warn(
+        {
+          ...logFields,
+          durationMs: Date.now() - startedAt,
+          errorType: errorKind(error),
+          error: summarizeError(error),
+        },
+        'memory_curate.failed',
+      );
+    let before: Memory[];
+    try {
+      before = await store.memories();
+    } catch (error) {
+      failed(error);
+      return undefined;
+    }
+    // 整次的时限：到时中止请求和执行中的工具，按超时算
+    const deadline = new AbortController();
+    const deadlineText = `整理记忆超过 ${curateLimitMs / 1000} 秒的时限`;
+    const timer = setTimeout(() => deadline.abort(), curateLimitMs);
+    // 工具结果里只在这一次请求交给模型的图片（记忆工具没有，照回复的接法备着），结束时放掉
+    const transient = createTransientImages();
+    const call = modelCall({
+      settings,
+      abortSignal,
+      logFields,
+      notify: () => {},
+      kind: { purpose: 'curate', summaryReason: reason, replyId },
+      unsavedImages: transient.digests,
+      limit: { signal: deadline.signal, text: deadlineText },
+    });
+    const record = toolCallRecorder(replyId, logFields);
+    const toolCalls = watchToolCalls({ logger, logFields, record });
+    // 当前是第几步（从 0 数），工具执行时记进日志和工具调用表
+    let step = 0;
+    let usage: LanguageModelUsage;
+    let finishReason: string;
+    let outcome: ModelCall['outcome'];
+    try {
+      const result = call.stream(
+        system,
+        [
+          ...(await prefix()),
+          ...(before.length > 0
+            ? [{ role: 'user' as const, content: memoryPrompt(texts, before) }]
+            : []),
+          { role: 'user', content: curateInstruction(texts, scope) },
+        ],
+        {
+          tools: toToolSet(
+            curateTools,
+            (tool, input, { toolCallId, abortSignal: toolAbort }) => {
+              const name = tool.definition.name;
+              if (!allowed.has(name)) {
+                logger.warn(
+                  { ...logFields, tool: name, toolCallId, step: step + 1 },
+                  'memory_curate.tool_refused',
+                );
+                return Promise.reject(new ToolError(curateRefused));
+              }
+              return runTool(tool, input, {
+                toolCallId,
+                abortSignal: toolAbort,
+                timeoutMs: settings.timeouts.toolMs,
+                step: step + 1,
+                conversation: { id: conversationId, title },
+                replyId,
+                triggers: [],
+                logger,
+                logFields,
+                record,
+                files: fileStore,
+                transient,
+                purpose: 'curate',
+              });
+            },
+            fileStore,
+            transient,
+          ),
+          toolChoice: 'auto',
+          stopWhen: isStepCount(curateMaxSteps),
+          prepareStep: ({ stepNumber }) => {
+            step = stepNumber;
+            return undefined;
+          },
+        },
+      );
+      // 出错、超时、中止都以流中的段告知（同摘要）
+      let failure: { error: unknown } | undefined;
+      for await (const part of result.stream.pipeThrough(toolCalls.stream)) {
+        if (part.type === 'error') failure ??= { error: part.error };
+        if (part.type === 'abort') {
+          failure ??= {
+            error: abortSignal.aborted
+              ? new DOMException('整理记忆被中止', 'AbortError')
+              : new DOMException(
+                  deadline.signal.aborted ? deadlineText : '等待模型输出超时',
+                  'TimeoutError',
+                ),
+          };
+        }
+      }
+      if (failure) throw failure.error;
+      const [total, steps] = await Promise.all([result.totalUsage, result.steps]);
+      finishReason = await result.finishReason;
+      usage = combineSteps(
+        total,
+        steps.map((done) => done.usage),
+      );
+      // 什么都没说、也没调工具时算 empty（和回复、摘要一样，调用本身正常结束了）
+      outcome = steps.some((done) => done.text.trim() !== '' || done.toolCalls.length > 0)
+        ? 'completed'
+        : 'empty';
+    } catch (error) {
+      if (abortSignal.aborted) {
+        await call.record({ outcome: 'aborted', toolCalls: toolCalls.count() });
+        logger.info({ ...logFields, durationMs: Date.now() - startedAt }, 'memory_curate.aborted');
+        throw error;
+      }
+      await call.record({ outcome: 'failed', error, toolCalls: toolCalls.count() });
+      failed(error);
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+      transient.release();
+    }
+    await call.record({ outcome, finishReason, usage, toolCalls: toolCalls.count() });
+    const summary = {
+      ...logFields,
+      ...call.tracker.stats,
+      steps: call.tracker.steps(),
+      toolCalls: toolCalls.count(),
+      durationMs: Date.now() - startedAt,
+      usage: toUsage(usage),
+    };
+    let after: Memory[];
+    try {
+      after = await store.memories();
+    } catch (error) {
+      // 整理做完了，只是数不出改了几条：照常写摘要（摘要那边再取一次记忆）
+      logger.info({ ...summary, error: summarizeError(error) }, 'memory_curate.end');
+      return undefined;
+    }
+    const changes = memoryChanges(before, after);
+    logger.info({ ...summary, ...changes }, 'memory_curate.end');
+    return { memories: after, changes };
+  }
+
+  // 摘要请求沿用这一段的前缀：与回复相同的 system 与消息，末尾追加一条不包标签的指令。
+  // 写摘要之前先整理一次记忆（ADR-0026，见 curate）；摘要请求在摘要指令前面带上整理之后的记忆
   const summarize: Summarize = async ({
     reason,
     segment,
@@ -664,13 +912,13 @@ export function createConversation({
     started,
   }) => {
     // 这次摘要用的设置：开始时（第一个 await 之前）取一份，期间再改也不影响这一次。
-    // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）
+    // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）。整理记忆也用这一份
     const settings = current();
     const summaryTools = toolsFor(settings);
     started({ modelId: settings.model.modelId });
     // 排版说明同样在开始时取一份：同一时刻的摘要与回复，system 相同
     const format = replyFormat?.();
-    // 一次摘要读一次提示词，system 与摘要指令来自同一份。读到有错时直接抛出：
+    // 一次摘要读一次提示词，system、摘要指令、整理的指令来自同一份。读到有错时直接抛出：
     // 切段那边按摘要失败处理；还没有发出请求，不记模型调用
     const texts = await prompts.load();
     const logFields = {
@@ -679,6 +927,37 @@ export function createConversation({
       purpose: 'summary',
       reason,
     };
+    const system = systemPrompt(texts, segment, format);
+    // 这一段的历史换成发给模型的消息：整理和摘要的请求共用一份（前缀相同）
+    let prefixMessages: Promise<ModelMessage[]> | undefined;
+    const prefix = () => (prefixMessages ??= toModelMessages(history, logFields, settings));
+
+    // 整理记忆（ADR-0026）：会话有 id、记忆开着、允许的工具这次发给模型时
+    const allowed = curateToolsOf(settings, summaryTools);
+    const curated =
+      allowed.size > 0
+        ? await curate({
+            reason,
+            settings,
+            tools: summaryTools,
+            allowed,
+            texts,
+            system,
+            prefix,
+            scope,
+            title: segment.conversationTitle,
+            abortSignal,
+          })
+        : undefined;
+    // 整理完以后被中止了：不发摘要请求
+    abortSignal.throwIfAborted();
+    // 摘要请求带的记忆：此刻的（整理之后取；整理做了时就是它结束时取的那一份）。开关关着、会话没有 id 时不带
+    const memories =
+      settings.memory && conversationId !== undefined
+        ? (curated?.memories ?? (await readMemories(logFields, 'summary.memory_failed')))
+        : undefined;
+    const withMemory = memories !== undefined && memories.length > 0;
+
     const call = modelCall({
       settings,
       abortSignal,
@@ -691,10 +970,13 @@ export function createConversation({
     let finishReason: string;
     try {
       const result = call.stream(
-        systemPrompt(texts, segment, format),
+        system,
         [
-          ...(await toModelMessages(history, logFields, settings)),
-          { role: 'user', content: summaryInstruction(texts, scope, maxChars) },
+          ...(await prefix()),
+          ...(withMemory
+            ? [{ role: 'user' as const, content: memoryPrompt(texts, memories) }]
+            : []),
+          { role: 'user', content: summaryInstruction(texts, scope, maxChars, withMemory) },
         ],
         // 装了工具时带上同样的工具定义（去掉这次设置里不给的，和回复取法相同）：前缀与回复一致，缓存
         // 照常命中；历史里的工具调用也有对应的定义。toolChoice 为 none，SDK 不执行工具
@@ -738,8 +1020,28 @@ export function createConversation({
     }
     // 摘要为空由切段那边按失败处理；这次调用本身正常结束了
     await call.record({ outcome: text.trim() ? 'completed' : 'empty', finishReason, usage });
-    return { text, usage: toUsage(usage), stats: call.tracker.stats };
+    return {
+      text,
+      usage: toUsage(usage),
+      stats: call.tracker.stats,
+      ...(curated ? { memory: curated.changes } : {}),
+    };
   };
+
+  /**
+   * 这次整理记忆允许执行的工具（ADR-0026）：会话有 id、记忆开着时，设置里的 curateTools 和这次发给模型的工具
+   * 的交集；别的情况是空的（不整理）
+   */
+  function curateToolsOf(
+    settings: ConversationSettings,
+    sent: readonly InstalledTool[],
+  ): ReadonlySet<string> {
+    if (conversationId === undefined || !settings.memory || settings.curateTools.length === 0) {
+      return new Set();
+    }
+    const wanted = new Set(settings.curateTools);
+    return new Set(sent.map((tool) => tool.definition.name).filter((name) => wanted.has(name)));
+  }
 
   const segmenter = createSegmenter({
     store,
@@ -957,16 +1259,7 @@ export function createConversation({
       const describeStreamError = (error: unknown) =>
         error instanceof ToolError ? error.message : describeError(error);
       /** 工具调用表写一行。写入出错只记日志，不影响工具调用与回复 */
-      async function recordToolCall(row: Omit<ToolCall, 'replyId'>): Promise<void> {
-        try {
-          await store.recordToolCall({ replyId, ...row });
-        } catch (error) {
-          logger.error(
-            { ...logFields, tool: row.tool, error: summarizeError(error) },
-            'tool_call.record_failed',
-          );
-        }
-      }
+      const recordToolCall = toolCallRecorder(replyId, logFields);
       // 工具调用：数次数，不合规的调用记日志与工具调用表，工具的错误换成 ToolError
       const toolCalls = watchToolCalls({ logger, logFields, record: recordToolCall });
 
@@ -1162,6 +1455,7 @@ export function createConversation({
                 record: recordToolCall,
                 files: fileStore,
                 transient,
+                purpose: 'reply',
               }),
             fileStore,
             transient,
@@ -1446,6 +1740,7 @@ export function createConversation({
           ...(summaryTokens === undefined ? {} : { summaryTokens }),
           ...(context === undefined ? {} : { context }),
           ...(threshold === undefined ? {} : { threshold }),
+          ...(done.memory === undefined ? {} : { memory: done.memory }),
         };
       });
     },
@@ -1469,6 +1764,34 @@ export function createConversation({
 
     close: () => segmenter.close(),
   };
+}
+
+/** 整理记忆（ADR-0026）：整次最多多久（毫秒）、最多几步 */
+const curateLimitMs = 120_000;
+const curateMaxSteps = 3;
+
+/** 整理记忆的请求里调了不许执行的工具时，交给模型的错误说明 */
+const curateRefused = '此请求仅可调用记忆工具';
+
+/**
+ * 整理前后的记忆比出改了几条（按编号）：after 里新的是新增，before 里有、after 里没了的是删除，两边都有、
+ * 内容或改动的时间变了的是更新
+ */
+function memoryChanges(before: readonly Memory[], after: readonly Memory[]): MemoryChanges {
+  const old = new Map(before.map((memory) => [memory.ref, memory]));
+  const kept = new Set<string>();
+  let added = 0;
+  let updated = 0;
+  for (const memory of after) {
+    const previous = old.get(memory.ref);
+    if (!previous) {
+      added++;
+      continue;
+    }
+    kept.add(memory.ref);
+    if (previous.content !== memory.content || previous.updatedAt !== memory.updatedAt) updated++;
+  }
+  return { added, updated, deleted: before.length - kept.size };
 }
 
 /** 回复的结果：reply.end（或 reply.failed）与模型调用表都按它 */

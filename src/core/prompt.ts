@@ -55,19 +55,35 @@ export function systemPrompt(
 export type SummaryScope =
   { kind: 'idle' } | { kind: 'before'; time: string } | { kind: 'recent'; keep: number };
 
-/** 摘要请求末尾追加的指令。scope 说明这次要摘要哪些消息，maxChars 是字数上限 */
+/** 范围说明：这次摘要（和摘要之前的整理记忆）哪些消息，填进摘要指令、整理的指令的 scope */
+function scopeText(texts: PromptTexts, scope: SummaryScope): string {
+  return scope.kind === 'idle'
+    ? texts.scopeIdle
+    : scope.kind === 'before'
+      ? fill(texts.scopeBefore, { time: scope.time })
+      : fill(texts.scopeRecent, { keep: String(scope.keep) });
+}
+
+/**
+ * 摘要请求末尾追加的指令。scope 说明这次要摘要哪些消息，maxChars 是字数上限。withMemory：这次摘要请求带着
+ * 记忆那一块（ADR-0026），指令里多 summary-memory.md 那一句（填进 memoryNote）；不带时那一行整行去掉
+ */
 export function summaryInstruction(
   texts: PromptTexts,
   scope: SummaryScope,
   maxChars: number,
+  withMemory = false,
 ): string {
-  const scopeText =
-    scope.kind === 'idle'
-      ? texts.scopeIdle
-      : scope.kind === 'before'
-        ? fill(texts.scopeBefore, { time: scope.time })
-        : fill(texts.scopeRecent, { keep: String(scope.keep) });
-  return fill(texts.summary, { scope: scopeText, maxChars: String(maxChars) });
+  return fill(texts.summary, {
+    scope: scopeText(texts, scope),
+    maxChars: String(maxChars),
+    memoryNote: withMemory ? texts.summaryMemory : '',
+  });
+}
+
+/** 切段时写摘要之前，整理记忆那次请求末尾的指令（ADR-0026）：范围同这次的摘要 */
+export function curateInstruction(texts: PromptTexts, scope: SummaryScope): string {
+  return fill(texts.memoryCurate, { scope: scopeText(texts, scope) });
 }
 
 /**

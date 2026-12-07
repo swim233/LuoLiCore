@@ -216,6 +216,7 @@ function settingsWith(
     segments: { ...segmentDefaults, ...changes.segments },
     memory: changes.memory ?? conversationDefaults.memory,
     disabledTools: changes.disabledTools ?? [],
+    curateTools: changes.curateTools ?? [],
     ...(changes.tools ? { tools: changes.tools } : {}),
   };
 }

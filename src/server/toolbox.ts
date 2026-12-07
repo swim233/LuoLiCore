@@ -160,7 +160,7 @@ export function createToolCatalog({
   /** 服务层（catalog 里的工具执行时才取） */
   layer: () => Pick<ServiceLayer, 'call' | 'check' | 'readDoc'>;
   tasks: () => Tasks;
-  memories: () => Pick<MemoryService, 'assistant'>;
+  memories: () => Pick<MemoryService, 'assistant' | 'curate'>;
   /** 发送文件的两个工具要的请求器、投递方、查平台（工具执行时才取） */
   sendFiles: () => SendFilesDeps;
   /** 元文档；测试里换成临时文件 */

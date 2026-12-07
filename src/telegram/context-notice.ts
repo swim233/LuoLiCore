@@ -9,7 +9,7 @@ import type { InputRichBlock, InputRichMessage } from './rich.js';
  *   压缩前 ━━━━━─── 182k                          ← 行内代码
  *   压缩后 ━─────── 9.4k                          ← 行内代码
  *   ──────                                        ← 分隔线
- *   48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s      ← 下标
+ *   48 条消息 → 摘要 1.2k · 记忆 +3 *1 -1 · 阈值 300k · 23.4s  ← 下标
  *
  * 普通消息是同样的内容，用 entities 标格式（加粗、行内代码、斜体），各部分之间空一行
  */
@@ -29,6 +29,10 @@ export type ContextNotice =
       context?: { before: number; after: number };
       /** 满格：自动压缩的阈值；取不到时没有 */
       threshold?: number;
+      /**
+       * 写摘要之前那次整理记忆（ADR-0026）新增、更新、删除了几条；整理没做、没有成功结束时没有
+       */
+      memory?: { added: number; updated: number; deleted: number };
       /** 从开始执行这条指令到核心给出结果的毫秒数 */
       elapsedMs: number;
     }
@@ -76,9 +80,26 @@ export function contextLines(notice: ContextNotice): [string, string] | undefine
 }
 
 /**
+ * 整理记忆改了几条（ADR-0026）：「记忆 +3 *1 -1」，新增 +n、更新 *n、删除 -n，用一个空格隔开，是 0 的省掉；
+ * 三项都是 0、没有时为 undefined（下标里不写这一项）
+ */
+export function memoryDetail(
+  memory: { added: number; updated: number; deleted: number } | undefined,
+): string | undefined {
+  if (!memory) return undefined;
+  const parts = [
+    memory.added > 0 ? `+${memory.added}` : undefined,
+    memory.updated > 0 ? `*${memory.updated}` : undefined,
+    memory.deleted > 0 ? `-${memory.deleted}` : undefined,
+  ].filter((part) => part !== undefined);
+  return parts.length > 0 ? `记忆 ${parts.join(' ')}` : undefined;
+}
+
+/**
  * 下标那一行。
- * - 压缩：「48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s」；没有摘要的 token 时前一项是「压缩 48 条消息」；
- *   没有阈值时不写阈值那一项。用时的写法同用量尾部（formatDuration）。
+ * - 压缩：「48 条消息 → 摘要 1.2k · 记忆 +3 *1 -1 · 阈值 300k · 23.4s」；没有摘要的 token 时第一项是「压缩
+ *   48 条消息」；整理记忆没有改动时不写记忆那一项（见 memoryDetail）；没有阈值时不写阈值那一项。用时的写法同
+ *   用量尾部（formatDuration）。
  * - 清空：「移出 48 条消息 · 不保留摘要」；一条消息都没有（只有摘要的那一段被改写）时是「移出之前的摘要」
  */
 export function noticeDetail(notice: ContextNotice): string {
@@ -90,6 +111,8 @@ export function noticeDetail(notice: ContextNotice): string {
       ? `压缩 ${notice.messages} 条消息`
       : `${notice.messages} 条消息 → 摘要 ${formatCount(notice.summaryTokens)}`,
   ];
+  const memory = memoryDetail(notice.memory);
+  if (memory !== undefined) items.push(memory);
   if (notice.threshold !== undefined) items.push(`阈值 ${formatCount(notice.threshold)}`);
   items.push(formatDuration(notice.elapsedMs));
   return items.join(' · ');

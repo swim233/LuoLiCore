@@ -103,7 +103,7 @@ export function loadServerConfig(
  * 解析洛璃服务的配置：设置由默认值、环境变量、设置文件（file，读好的；不给时当作没有设置文件）三层合并，
  * 启动项只看环境变量。问题一次列全、不带任何值，按「环境变量有误」「设置文件有误」「配置有误」三块写，
  * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。pluginSettings：插件的项（ADR-0023，
- * 由 checkPlugins 推出来），接在原有的 28 项后面一起合并、校验，它们的 fileEnv 算启动项。startupNames：
+ * 由 checkPlugins 推出来），接在原有的 29 项后面一起合并、校验，它们的 fileEnv 算启动项。startupNames：
  * 另外算启动项的名字（写进设置文件时报「是启动项」）。builtinDir：仓库的 prompts/（内置提示词），
  * 默认照核心的；测试里换成临时目录。
  * LUOLI_PROMPT 指向的就是内置目录里的 system.md（链接也认）时当作没设：人设和内置提示词一样对待，

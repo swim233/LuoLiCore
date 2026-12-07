@@ -1197,6 +1197,32 @@ describe('工具的开关', () => {
     await patch({ LUOLI_TOOL_READ_FEED: false, LUOLI_MEMORY: false });
     expect(source().disabledTools).toEqual([...memoryToolNames, 'read_feed']);
   });
+
+  it('整理记忆允许的工具（curateTools，ADR-0026）：两个开关都开着时是三个记忆工具里没关的；关掉任一个开关、三个都关时是空的', async () => {
+    const { toolbox, settings, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
+    const source = conversationSource(
+      settings,
+      () => ({}) as ConversationSettings['model'],
+      toolbox.forReply,
+    );
+
+    expect(source().curateTools).toEqual([...memoryToolNames]);
+    await patch({ LUOLI_TOOL_DELETE_MEMORY: false });
+    expect(source().curateTools).toEqual(['add_memory', 'update_memory']);
+    await patch({ LUOLI_TOOL_ADD_MEMORY: false, LUOLI_TOOL_UPDATE_MEMORY: false });
+    expect(source().curateTools).toEqual([]);
+    await patch({
+      LUOLI_TOOL_ADD_MEMORY: true,
+      LUOLI_TOOL_UPDATE_MEMORY: true,
+      LUOLI_TOOL_DELETE_MEMORY: true,
+      LUOLI_MEMORY_CURATE: false,
+    });
+    expect(source().curateTools).toEqual([]);
+    await patch({ LUOLI_MEMORY_CURATE: true, LUOLI_MEMORY: false });
+    expect(source().curateTools).toEqual([]);
+    await patch({ LUOLI_MEMORY: true });
+    expect(source().curateTools).toEqual([...memoryToolNames]);
+  });
 });
 
 describe('给面板的数据（第 8 步）', () => {

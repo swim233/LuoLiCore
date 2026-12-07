@@ -292,7 +292,7 @@ export async function settingsResponse({
 }
 
 /**
- * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的 28 项照表里的次序，
+ * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的 29 项照表里的次序，
  * 后面是插件的项（ADR-0023）。密钥只给有没有设置。给了 names 时两个白名单各带当前值里认得的 id 的名称；
  * 没给（读不出来）时不带。插件的项另带名称、属于谁，设置项有说明、单位时带上（服务的两项限制带单位「次」「分钟」），多行的凭据带 multiline，
  * 能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件的启动钩子给它报了状态时带 status

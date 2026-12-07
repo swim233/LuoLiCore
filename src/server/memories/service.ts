@@ -8,14 +8,14 @@ import {
   type Storage,
 } from '../../core/index.js';
 import { dateMismatches, type DateMismatch } from './dates.js';
-import { backupDays, checksDates, keepsBackup, memoryLimits } from './rules.js';
+import { backupDays, checksDates, keepsBackup, limitsPerReply, memoryLimits } from './rules.js';
 import { createUndoTokens } from './undo.js';
 
 // 记忆的服务（ADR-0019）：记忆的规矩都在这里，洛璃的三个工具和面板的接口都经过它。它在核心的存储上面
 // 做这些：一个会话的操作排成一串；整理内容（首尾空白、中间的空白压成一个空格）、查长度；每个会话的条数
 // 上限；内容相同的不重复记；认编号（带不带 `#`、大小写都认）；洛璃更新、删除时留底，面板的不留；
-// 洛璃一次回复里改动的条数上限（面板不受限）。文件和目录不叫 memory：core 的 storage/memory.ts 是测试用的
-// 内存存储
+// 洛璃一次回复里改动的条数上限（面板、切段时的整理不受限）。洛璃有两个入口：回复里的工具（assistant）、切段时
+// 写摘要之前的整理（curate，ADR-0026）。文件和目录不叫 memory：core 的 storage/memory.ts 是测试用的内存存储
 
 /**
  * 一次改动不成的原因（工具、面板各自换成自己的说法）：
@@ -24,8 +24,8 @@ import { createUndoTokens } from './undo.js';
  * - duplicate：已有内容相同的记忆（更新时是别的一条），ref 是它的编号（不带 `#`）；
  * - missing：这个会话没有这几条（认不出的编号也算），refs 是显示用的写法：认得出的是 `#` 加小写，
  *   认不出的是原来填的字（截到 20 个字符），按给的先后、不重复；
- * - reply-limit：这次改动会让这次回复改动的条数超过上限（只有洛璃的改动有）；
- * - date-mismatch：内容里成对的日期和星期对不上，mismatches 是对不上的那几对（只有洛璃的新增、更新查）
+ * - reply-limit：这次改动会让这次回复改动的条数超过上限（只有洛璃在回复里的改动有）；
+ * - date-mismatch：内容里成对的日期和星期对不上，mismatches 是对不上的那几对（只有洛璃的新增、更新查，整理也查）
  */
 export type MemoryProblem =
   | { code: 'empty' }
@@ -109,6 +109,12 @@ export type MemoryService = {
    * signal 是这次工具调用的中止信号：排队期间已经中止的不再做（抛出中止的原因）
    */
   assistant(reply: { replyId: string; signal?: AbortSignal }): MemoryEditor;
+  /**
+   * 切段时写摘要之前的整理（ADR-0026，工具用）：是谁写的、谁改的记成 curate；更新、删除留底；日期和星期照样
+   * 核对；内容相同的照样拒绝；不受一次回复的上限管，只受每个会话的条数上限管。replyId 是这次整理的 id（只进
+   * 日志）。signal 同 assistant
+   */
+  curate(run: { replyId: string; signal?: AbortSignal }): MemoryEditor;
   /** 面板的操作：不留底，不受一次回复的上限管 */
   readonly panel: PanelMemories;
 };
@@ -204,8 +210,14 @@ export function createMemoryService({
     return entry?.replyId === replyId ? entry.count : 0;
   };
 
-  function editor(by: MemoryActor, reply?: { replyId: string; signal?: AbortSignal }) {
+  /**
+   * 一种身份的改动：留不留底、查不查日期、受不受一次回复的上限管照 rules.ts。run 是洛璃的这一次回复（整理）：
+   * 回复 id 记进日志、按它数一次回复的条数，中止信号让排队期间已经中止的不再做；面板没有
+   */
+  function editor(by: MemoryActor, run?: { replyId: string; signal?: AbortSignal }) {
     const backup = keepsBackup[by];
+    // 一次回复的条数只数受上限管的那种（回复里的工具）
+    const reply = limitsPerReply[by] ? run : undefined;
     /**
      * 洛璃的新增、更新：整理完内容、查完空和长度以后，核对成对的日期和星期；对不上时以错误结束，
      * 什么都不写、不留底、不计入一次回复的条数。面板的不查
@@ -226,13 +238,13 @@ export function createMemoryService({
           count: usedBy(conversationId, reply.replyId) + count,
         });
       }
-      logger.info({ conversationId, by, count, ...(reply ? { replyId: reply.replyId } : {}) }, msg);
+      logger.info({ conversationId, by, count, ...(run ? { replyId: run.replyId } : {}) }, msg);
     };
     /** 排进这个会话的那一串；轮到时这次工具调用已经中止的不做 */
-    const queued = <T>(conversationId: string, run: () => Promise<T>) =>
+    const queued = <T>(conversationId: string, work: () => Promise<T>) =>
       serial(conversationId, async () => {
-        reply?.signal?.throwIfAborted();
-        return run();
+        run?.signal?.throwIfAborted();
+        return work();
       });
     const fail = (problem: MemoryProblem) => ({ ok: false, problem }) as const;
 
@@ -308,6 +320,7 @@ export function createMemoryService({
           const result = await storage.deleteMemories({
             conversationId,
             refs,
+            by,
             backup,
             at: now().toISOString(),
           });
@@ -388,6 +401,7 @@ export function createMemoryService({
 
   return {
     assistant: (reply) => editor('assistant', reply),
+    curate: (run) => editor('curate', run),
     panel,
   };
 }

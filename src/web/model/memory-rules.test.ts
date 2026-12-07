@@ -129,6 +129,7 @@ describe('最近的改动', () => {
     id: 1,
     kind,
     changedAt: at(2026, 12, 3, 14, 2),
+    changedBy: 'assistant',
     memory: memory(),
     ...more,
   });

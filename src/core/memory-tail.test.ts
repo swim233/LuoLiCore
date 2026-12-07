@@ -411,6 +411,7 @@ describe('请求末尾带记忆', () => {
         },
         memory,
         disabledTools: [],
+        curateTools: [],
       }),
     });
     opened.push(conversation);
@@ -622,7 +623,8 @@ describe('不带的情况', () => {
     expect(JSON.stringify(s.entries)).not.toContain('希望被称为');
   });
 
-  it('摘要请求（手动压缩、超过阈值的压缩、空闲切段）都不带', async () => {
+  it('摘要请求（手动压缩、超过阈值的压缩、空闲切段）在摘要指令前面带记忆那一块（ADR-0026）', async () => {
+    const one = block(['#b00001（2026-11-19）回答尽量简短']);
     // 手动压缩
     const manual = scripted(answer('好'), answer('手动压缩的摘要'));
     const m = await setup({ model: manual, memories: three.slice(1, 2) });
@@ -630,7 +632,7 @@ describe('不带的情况', () => {
     expect((await m.conversation.compact({ by: alice })).result).toBe('compacted');
     expect(manual.doStreamCalls).toHaveLength(2);
     expect(hasBlock(requestOf(manual, 0))).toBe(true);
-    expect(hasBlock(requestOf(manual, 1))).toBe(false);
+    expect(requestOf(manual, 1).at(-2)).toBe(one);
 
     // 超过阈值：回复的输入 150 > 100，后台压缩
     const compress = scripted(answer('好', 150), answer('压缩的摘要'));
@@ -643,7 +645,7 @@ describe('不带的情况', () => {
     await until(async () => (await c.store.currentSegment()).startReason === 'compress');
     expect(compress.doStreamCalls).toHaveLength(2);
     expect(hasBlock(requestOf(compress, 0))).toBe(true);
-    expect(hasBlock(requestOf(compress, 1))).toBe(false);
+    expect(requestOf(compress, 1).at(-2)).toBe(one);
 
     // 空闲切段（历史只有一条：两条之间隔一分钟，写入时就会先切段）
     const idle = scripted(answer('好'), answer('空闲的摘要'));
@@ -658,7 +660,7 @@ describe('不带的情况', () => {
     vi.setSystemTime(Date.now() + 60_000);
     await until(async () => (await i.store.currentSegment()).startReason === 'idle');
     expect(idle.doStreamCalls).toHaveLength(2);
-    expect(hasBlock(requestOf(idle, 1))).toBe(false);
+    expect(requestOf(idle, 1).at(-2)).toBe(one);
   });
 });
 
@@ -729,7 +731,7 @@ describe('和回复的排版一起（ADR-0020）', () => {
     expect(request.at(-1)).toMatch(/^user: 已到本次回复的工具调用上限/);
   });
 
-  it('摘要请求：system 和同一时刻的回复相同（带排版说明），不带记忆', async () => {
+  it('摘要请求：system 和同一时刻的回复相同（带排版说明），带记忆（ADR-0026）', async () => {
     const model = scripted(answer('好'), answer('手动压缩的摘要'));
     const s = await setup({ model, memories: three.slice(1, 2), replyFormat: 'markdown' });
     await s.round();
@@ -737,7 +739,7 @@ describe('和回复的排版一起（ADR-0020）', () => {
     const reply = requestOf(model, 0);
     const summary = requestOf(model, 1);
     expect(hasBlock(reply)).toBe(true);
-    expect(hasBlock(summary)).toBe(false);
+    expect(summary.at(-2)).toBe(block(['#b00001（2026-11-19）回答尽量简短']));
     expect(summary[0]).toBe(reply[0]);
     expect(summary[0]).toContain(markdownFormat);
   });

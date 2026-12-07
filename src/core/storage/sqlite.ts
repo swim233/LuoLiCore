@@ -214,6 +214,10 @@ CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
     }
     db.exec('CREATE UNIQUE INDEX tasks_ref ON tasks(ref)');
   },
+  // 切段时整理记忆（ADR-0026）：留底记下是谁动的；之前的留底都是洛璃在回复里用工具动的
+  `
+ALTER TABLE memory_backups ADD COLUMN changed_by TEXT NOT NULL DEFAULT 'assistant';
+`,
 ];
 
 const schemaVersion = migrations.length;
@@ -437,8 +441,8 @@ export function openSqliteStorage(
   const insertBackup = db.prepare(
     `INSERT INTO memory_backups
        (conversation_id, kind, ref, content, created_at, updated_at, created_by, updated_by,
-        changed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        changed_at, changed_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const listBackups = db.prepare(
     `SELECT * FROM memory_backups
@@ -468,12 +472,13 @@ export function openSqliteStorage(
     );
   };
 
-  /** 把一条记忆此刻的样子记进留底 */
+  /** 把一条记忆此刻的样子记进留底，连同动的时间、谁动的 */
   const backUp = (
     conversationId: string,
     kind: MemoryBackup['kind'],
     memory: Memory,
     changedAt: string,
+    changedBy: MemoryActor,
   ): void => {
     insertBackup.run(
       conversationId,
@@ -485,6 +490,7 @@ export function openSqliteStorage(
       memory.createdBy,
       memory.updatedBy,
       changedAt,
+      changedBy,
     );
   };
 
@@ -857,11 +863,11 @@ export function openSqliteStorage(
       return transaction(db, () => {
         const before = memoryByRef.get(conversationId, ref);
         if (!before) return undefined;
-        if (backup) backUp(conversationId, 'update', memory(before), time);
+        if (backup) backUp(conversationId, 'update', memory(before), time, by);
         return memory(updateMemory.get(content, time, by, conversationId, ref)!);
       });
     },
-    async deleteMemories({ conversationId, refs, backup = false, at }) {
+    async deleteMemories({ conversationId, refs, by, backup = false, at }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       const wanted = new Set(refs);
@@ -875,7 +881,7 @@ export function openSqliteStorage(
           return { missing: [...wanted].filter((ref) => !present.has(ref)) };
         }
         for (const item of found) {
-          if (backup) backUp(conversationId, 'delete', item, time);
+          if (backup) backUp(conversationId, 'delete', item, time, by);
           deleteMemory.run(conversationId, item.ref);
         }
         return { deleted: found };
@@ -1147,6 +1153,7 @@ function memoryBackup(row: Record<string, unknown>): MemoryBackup {
     id: Number(row.id),
     kind: String(row.kind) as MemoryBackup['kind'],
     changedAt: String(row.changed_at),
+    changedBy: String(row.changed_by) as MemoryActor,
     memory: memory(row),
   };
 }

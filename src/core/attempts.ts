@@ -162,7 +162,8 @@ export function trackAttempts({
         conversationId: request.conversationId,
         purpose: request.purpose,
         replyId: request.replyId,
-        step: request.purpose === 'reply' ? step + 1 : undefined,
+        // 摘要只有一步，不记第几步；回复、整理记忆（ADR-0026）都是多步
+        step: request.purpose === 'summary' ? undefined : step + 1,
         attempt: stepAttempt,
         ...(request.unsavedImages ? { unsavedImages: request.unsavedImages } : {}),
         aborted: () => {

@@ -79,6 +79,34 @@ describe('下标那一行', () => {
     );
   });
 
+  it('压缩时整理了记忆（ADR-0026）：摘要后面、阈值前面加「记忆 +新增 *更新 -删除」，是 0 的省掉；三项都是 0、没有时不写', () => {
+    const memory = (added: number, updated: number, deleted: number) => ({
+      ...compacted,
+      memory: { added, updated, deleted },
+    });
+    expect(noticeDetail(memory(3, 1, 1))).toBe(
+      '48 条消息 → 摘要 1.2k · 记忆 +3 *1 -1 · 阈值 300k · 23.4s',
+    );
+    expect(noticeDetail(memory(2, 0, 0))).toBe(
+      '48 条消息 → 摘要 1.2k · 记忆 +2 · 阈值 300k · 23.4s',
+    );
+    expect(noticeDetail(memory(0, 4, 0))).toBe(
+      '48 条消息 → 摘要 1.2k · 记忆 *4 · 阈值 300k · 23.4s',
+    );
+    expect(noticeDetail(memory(1, 0, 2))).toBe(
+      '48 条消息 → 摘要 1.2k · 记忆 +1 -2 · 阈值 300k · 23.4s',
+    );
+    expect(noticeDetail(memory(0, 0, 0))).toBe('48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s');
+    expect(noticeDetail(compacted)).toBe('48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s');
+    // 没有摘要的 token 时接在「压缩 n 条消息」后面；没有阈值时接在用时前面
+    expect(noticeDetail({ ...memory(3, 1, 1), summaryTokens: undefined })).toBe(
+      '压缩 48 条消息 · 记忆 +3 *1 -1 · 阈值 300k · 23.4s',
+    );
+    expect(noticeDetail({ ...memory(3, 1, 1), threshold: undefined })).toBe(
+      '48 条消息 → 摘要 1.2k · 记忆 +3 *1 -1 · 23.4s',
+    );
+  });
+
   it('清空：移出 n 条消息 · 不保留摘要；n 是 0 时是「移出之前的摘要」', () => {
     expect(noticeDetail(cleared)).toBe('移出 48 条消息 · 不保留摘要');
     expect(noticeDetail({ ...cleared, messages: 0, context: undefined })).toBe('移出之前的摘要');
@@ -155,6 +183,16 @@ describe('普通消息', () => {
       ['code', '压缩后 ━─────── 9.4k'],
       ['italic', '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s'],
     ]);
+  });
+
+  it('整理了记忆：下标里同样有「记忆 …」那一项', () => {
+    const plain = contextNoticePlain({
+      ...compacted,
+      memory: { added: 3, updated: 1, deleted: 1 },
+    });
+    expect(plain.text.split('\n\n').at(-1)).toBe(
+      '48 条消息 → 摘要 1.2k · 记忆 +3 *1 -1 · 阈值 300k · 23.4s',
+    );
   });
 
   it('拿不到数：没有中间两行', () => {

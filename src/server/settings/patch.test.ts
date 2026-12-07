@@ -194,7 +194,7 @@ describe('PATCH /api/settings：改一项、几项', () => {
 
     expect(status).toBe(200);
     const items = (body as SettingsPatchResponse).items;
-    expect(items).toHaveLength(28);
+    expect(items).toHaveLength(29);
     expect(items.find((item) => item.name === 'LUOLI_MAX_STEPS')).toMatchObject({
       source: 'file',
       value: 80,
@@ -339,7 +339,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
 
     const again = await patch({ LUOLI_KEEP_MESSAGES: null });
     expect(again.status).toBe(200);
-    expect((again.body as SettingsPatchResponse).items).toHaveLength(28);
+    expect((again.body as SettingsPatchResponse).items).toHaveLength(29);
     await sleep(20);
     expect(events.of('settings')).toHaveLength(1);
     expect(logs('settings.changed')).toHaveLength(1);
@@ -370,7 +370,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
     const { status, body } = await patch({ LUOLI_MAX_STEPS: 80 });
 
     expect(status).toBe(200);
-    expect((body as SettingsPatchResponse).items).toHaveLength(28);
+    expect((body as SettingsPatchResponse).items).toHaveLength(29);
     const after = statSync(path);
     expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs]);
     await sleep(20);

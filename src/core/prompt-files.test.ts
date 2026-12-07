@@ -22,6 +22,7 @@ import {
   type PromptSource,
   type SegmentOptions,
 } from './index.js';
+import { fill } from './prompt-files.js';
 import { fixturePrompts } from './test-prompts.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
@@ -800,7 +801,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('十五个提示词的清单、检查变量', () => {
+describe('十七个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
@@ -812,23 +813,26 @@ describe('十五个提示词的清单、检查变量', () => {
       ['prior-summary', 'prior-summary.md'],
       ['cleared', 'cleared.md'],
       ['summary', 'summary.md'],
+      ['summary-memory', 'summary-memory.md'],
       ['summary-scope-idle', 'summary-scope-idle.md'],
       ['summary-scope-before', 'summary-scope-before.md'],
       ['summary-scope-recent', 'summary-scope-recent.md'],
       ['tool-limit', 'tool-limit.md'],
       ['memory', 'memory.md'],
       ['memory-off', 'memory-off.md'],
+      ['memory-curate', 'memory-curate.md'],
     ]);
     expect(promptDefinitions[0]!.variables).toBeUndefined();
     expect(promptDefinitions.find((entry) => entry.id === 'summary')!.variables).toEqual({
       required: ['scope'],
-      optional: ['maxChars'],
+      optional: ['maxChars', 'memoryNote'],
     });
     for (const id of [
       'reply-format-markdown-math',
       'reply-format-markdown',
       'reply-format-plain',
       'memory-off',
+      'summary-memory',
     ]) {
       expect(promptDefinitions.find((entry) => entry.id === id)!.variables).toEqual({
         required: [],
@@ -839,6 +843,21 @@ describe('十五个提示词的清单、检查变量', () => {
       required: ['memories'],
       optional: ['count'],
     });
+    expect(promptDefinitions.find((entry) => entry.id === 'memory-curate')!.variables).toEqual({
+      required: ['scope'],
+      optional: [],
+    });
+  });
+
+  it('填变量：独占一行的变量填空字符串时整行连同换行去掉；和别的字同一行的照常换成空的；填进去的值不再替换', () => {
+    const template = '甲\n{{note}}\n乙 {{note}} 丙\n  {{note}}  \n{{x}}';
+    expect(fill(template, { note: '', x: '丁' })).toBe('甲\n乙  丙\n丁');
+    expect(fill(template, { note: '- 一句', x: '{{note}}' })).toBe(
+      '甲\n- 一句\n乙 - 一句 丙\n  - 一句  \n{{note}}',
+    );
+    // 在开头、结尾的也不留空行；没给值的变量原样留着
+    expect(fill('{{a}}\n中\n{{a}}', { a: '' })).toBe('中');
+    expect(fill('{{a}}\n中', {})).toBe('{{a}}\n中');
   });
 
   it('检查变量：不认识的照出现的先后、不重复；漏掉的必需变量照清单的次序', () => {

@@ -21,7 +21,7 @@ import { writeSettingsFile } from './file.js';
 // 一项的原始值：设置文件里有这个键就用设置文件里的（值是空字符串时就是「未设置」，用默认值，不退回环境变量），
 // 没有时用环境变量里的。校验分三处，问题一次列全：环境变量里设了的每一项（被设置文件盖住的也查，
 // 恢复时要退回它）；设置文件里的每一项；合并以后（必填的两项有值、等待合并不大于最长等待）。
-// 插件的项（ADR-0023）照定义表（SettingCatalog）一起合并、校验；原有的 28 项和插件的项分两份给出：
+// 插件的项（ADR-0023）照定义表（SettingCatalog）一起合并、校验；原有的 29 项和插件的项分两份给出：
 // 前者的名字和值有静态的类型，后者按名字取
 
 /** 一项此刻的样子：名字 N，解析好的值的类型 V */
@@ -71,7 +71,7 @@ export type SettingIssue = { name: string; problem: SettingProblem };
 export type ResolveResult =
   | {
       ok: true;
-      /** 原有的 28 项，照表里的次序 */
+      /** 原有的 29 项，照表里的次序 */
       items: SettingState[];
       /** 插件的项，照表里的次序 */
       plugin: PluginSettingState[];
@@ -89,7 +89,7 @@ export type ResolveResult =
 /**
  * 合并三层，得出每一项的值和来历。file 是设置文件里的对象（没有设置文件时不给）；
  * startupNames：启动项的名字，写进设置文件时单独说一句；catalog：定义表（插件的项接在原有的后面），
- * 不给时只有原有的 28 项
+ * 不给时只有原有的 29 项
  */
 export function resolveSettings({
   env,
@@ -202,7 +202,7 @@ export function resolveSettings({
   if (envIssues.length > 0 || fileIssues.length > 0 || merged.length > 0) {
     return { ok: false, env: envIssues, file: fileIssues, merged };
   }
-  // 原有的 28 项的值照定义表解析，类型就是 SettingValues 里写的；插件的项的值是字符串、数字、布尔或未设置
+  // 原有的 29 项的值照定义表解析，类型就是 SettingValues 里写的；插件的项的值是字符串、数字、布尔或未设置
   return {
     ok: true,
     items: states.filter((state) => isSettingName(state.name)) as SettingState[],
@@ -224,7 +224,7 @@ export function issueLine(issue: SettingIssue | FileKeyIssue): string {
 }
 
 /**
- * 一次成功的修改：改了哪几项、恢复了哪几项（按请求里的次序，原有的项、插件的项都可能），原有 28 项改之前
+ * 一次成功的修改：改了哪几项、恢复了哪几项（按请求里的次序，原有的项、插件的项都可能），原有 29 项改之前
  * 和之后的值（插件的项此刻的值从 pluginItems、pluginValue 取）
  */
 export type SettingsChange = {
@@ -236,7 +236,7 @@ export type SettingsChange = {
   readonly after: SettingValues;
 };
 
-/** 一次修改改完以后的样子（还没存）：原有 28 项的值、插件的各项（检查、副作用用） */
+/** 一次修改改完以后的样子（还没存）：原有 29 项的值、插件的各项（检查、副作用用） */
 export type SettingsNext = {
   readonly values: SettingValues;
   readonly plugin: readonly PluginSettingState[];
@@ -263,7 +263,7 @@ export type UpdateResult =
   { ok: true; change?: SettingsChange } | { ok: false; problems: UpdateProblem[] };
 
 /**
- * 只看不存（测试连接、测试凭据）的结果：ok 时 values 是把送来的叠到当前的设置上以后原有 28 项的值，plugin 是
+ * 只看不存（测试连接、测试凭据）的结果：ok 时 values 是把送来的叠到当前的设置上以后原有 29 项的值，plugin 是
  * 插件的各项叠好以后的样子
  */
 export type PreviewResult =
@@ -316,11 +316,11 @@ export type PreparedEffect = {
 export type Settings = {
   /** 设置文件的路径（照 LUOLI_SETTINGS_FILE，没设时在数据库所在目录下） */
   readonly path: string;
-  /** 定义表：原有的 28 项加上插件的项（ADR-0023） */
+  /** 定义表：原有的 29 项加上插件的项（ADR-0023） */
   readonly catalog: SettingCatalog;
-  /** 原有的 28 项此刻的样子，照表里的次序 */
+  /** 原有的 29 项此刻的样子，照表里的次序 */
   items(): readonly SettingState[];
-  /** 原有的 28 项此刻解析好的值 */
+  /** 原有的 29 项此刻解析好的值 */
   values(): SettingValues;
   /** 插件的项此刻的样子，照表里的次序（ADR-0023） */
   pluginItems(): readonly PluginSettingState[];
@@ -379,7 +379,7 @@ export function createSettings({
   items: readonly SettingState[];
   /** resolveSettings 得出的插件的各项（没有插件时不给） */
   plugin?: readonly PluginSettingState[];
-  /** 定义表（同 resolveSettings 用的那一份）；不给时只有原有的 28 项 */
+  /** 定义表（同 resolveSettings 用的那一份）；不给时只有原有的 29 项 */
   catalog?: SettingCatalog;
   systemUser: () => string;
   /** 启动时的环境变量（恢复时退回它） */

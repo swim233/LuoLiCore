@@ -34,12 +34,14 @@ const builtin: Record<string, string> = {
   'prior-summary.md': '假的之前的摘要：{{summary}}',
   'cleared.md': '假的清空于 {{time}}',
   'summary.md': '假的摘要指令：{{scope}}，{{maxChars}} 字以内',
+  'summary-memory.md': '假的摘要的记忆那一句',
   'summary-scope-idle.md': '假的空闲范围',
   'summary-scope-before.md': '假的范围：{{time}} 之前',
   'summary-scope-recent.md': '假的范围：保留 {{keep}} 条',
   'tool-limit.md': '假的收尾提示',
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
   'memory-off.md': '假的记忆已关闭',
+  'memory-curate.md': '假的整理记忆：{{scope}}',
 };
 
 /** 照这几节拼出来的 system */

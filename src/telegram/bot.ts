@@ -1050,8 +1050,8 @@ export function createTelegramBot({
     elapsedMs: number,
   ): ContextNotice | undefined {
     if (done.result === 'compacted') {
-      const { messages, summaryTokens, context, threshold } = done;
-      return { kind: 'compact', messages, summaryTokens, context, threshold, elapsedMs };
+      const { messages, summaryTokens, context, threshold, memory } = done;
+      return { kind: 'compact', messages, summaryTokens, context, threshold, memory, elapsedMs };
     }
     if (done.result === 'cleared') {
       const { messages, context, threshold } = done;

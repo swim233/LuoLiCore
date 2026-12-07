@@ -24,6 +24,19 @@ function disabledOf(memory: boolean, disabled: readonly string[]): readonly stri
   return [...memoryNames, ...disabled.filter((name) => !memoryNames.includes(name))];
 }
 
+/**
+ * 切段时整理记忆允许执行的工具（ADR-0026）：记忆的总开关和整理的开关都开着时，三个记忆工具里没被关掉的；
+ * 否则是空的（不整理）
+ */
+function curateToolsOf(
+  memory: boolean,
+  curate: boolean,
+  disabled: readonly string[],
+): readonly string[] {
+  if (!memory || !curate) return [];
+  return memoryToolNames.filter((name) => !disabled.includes(name));
+}
+
 /** 建模型对象要的三样：地址、key、模型 */
 export type ModelOptions = { baseURL: string; apiKey?: string; modelId: string };
 
@@ -63,7 +76,8 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
- * 三个在前）。核心在一次回复、一次摘要开始时调用它，分段的四项用到时调用它
+ * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。核心在一次回复、一次摘要开始时调用它，
+ * 分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
@@ -92,6 +106,7 @@ export function conversationSource(
       },
       memory: values.LUOLI_MEMORY,
       disabledTools: disabledOf(values.LUOLI_MEMORY, disabled),
+      curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
     };
   };

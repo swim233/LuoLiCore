@@ -8,6 +8,7 @@ import type {
   ConversationOverview,
   ConversationStore,
   Memory,
+  MemoryActor,
   MemoryBackup,
   MessageGlance,
   ModelCall,
@@ -284,8 +285,20 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
   const putMemory = (data: Data, memory: Memory) => {
     data.memories.push({ memory: structuredClone(memory), order: ++memoryCounter });
   };
-  const backUp = (data: Data, kind: MemoryBackup['kind'], memory: Memory, changedAt: string) => {
-    data.backups.push({ id: ++lastBackupId, kind, changedAt, memory: structuredClone(memory) });
+  const backUp = (
+    data: Data,
+    kind: MemoryBackup['kind'],
+    memory: Memory,
+    changedAt: string,
+    changedBy: MemoryActor,
+  ) => {
+    data.backups.push({
+      id: ++lastBackupId,
+      kind,
+      changedAt,
+      changedBy,
+      memory: structuredClone(memory),
+    });
   };
   /** 进行中、有下次到点的任务 */
   const scheduled = () =>
@@ -547,11 +560,11 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       const time = isoTime(at ?? new Date().toISOString());
       const row = findMemory(data, ref);
       if (!row) return undefined;
-      if (backup) backUp(data, 'update', row.memory, time);
+      if (backup) backUp(data, 'update', row.memory, time, by);
       row.memory = { ...row.memory, content, updatedAt: time, updatedBy: by };
       return structuredClone(row.memory);
     },
-    async deleteMemories({ conversationId, refs, backup = false, at }) {
+    async deleteMemories({ conversationId, refs, by, backup = false, at }) {
       const data = dataOf(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       const wanted = new Set(refs);
@@ -561,7 +574,7 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
         return { missing: [...wanted].filter((ref) => !present.has(ref)) };
       }
       for (const memory of found) {
-        if (backup) backUp(data, 'delete', memory, time);
+        if (backup) backUp(data, 'delete', memory, time, by);
       }
       data.memories = data.memories.filter((row) => !wanted.has(row.memory.ref));
       return { deleted: structuredClone(found) };

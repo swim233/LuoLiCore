@@ -1,0 +1,726 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { APICallError, simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import {
+  createConversation,
+  createMemoryFileStore,
+  createMemoryStorage,
+  defineTool,
+  installTools,
+  ToolError,
+  type Conversation,
+  type Logger,
+  type MessageChunk,
+  type SegmentOptions,
+  type Storage,
+  type ToolContext,
+  type ToolDefinition,
+} from './index.js';
+import { fixturePrompts, testPrompts } from './test-prompts.js';
+
+// 切段时整理记忆（ADR-0026）：空闲切段、自动压缩、手动压缩写摘要之前，核心用和摘要请求相同的前缀另发一次
+// 请求，只执行设置里 curateTools 列的工具；整理的内容不进历史，摘要请求带上整理之后的记忆。看的是 mock 模型
+// 实际收到的请求。提示词用测试自己的固定副本（fixtures/prompts）
+
+type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
+type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
+type Call = MockLanguageModelV4['doStreamCalls'][number];
+
+const alice = { id: 'u-alice', name: 'Alice' };
+const prompts = testPrompts('你是测试助手');
+const fixture = (file: string) => readFileSync(join(fixturePrompts, file), 'utf8').trim();
+
+let originalTz: string | undefined;
+beforeAll(() => {
+  originalTz = process.env.TZ;
+  process.env.TZ = 'Asia/Shanghai';
+});
+afterAll(() => {
+  if (originalTz === undefined) delete process.env.TZ;
+  else process.env.TZ = originalTz;
+});
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-20T02:00:00.000Z') });
+});
+const opened: Conversation[] = [];
+afterEach(async () => {
+  for (const conversation of opened.splice(0)) await conversation.close();
+  vi.useRealTimers();
+});
+
+// ---- 模型的输出 ----
+
+function finish(reason: 'stop' | 'tool-calls', input = 1): StreamPart {
+  return {
+    type: 'finish',
+    finishReason: { unified: reason, raw: undefined },
+    usage: {
+      inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 2, text: 2, reasoning: undefined },
+    },
+  };
+}
+
+const answer = (text: string, input = 1): StreamPart[] => [
+  { type: 'text-start', id: 't' },
+  { type: 'text-delta', id: 't', delta: text },
+  { type: 'text-end', id: 't' },
+  finish('stop', input),
+];
+
+/** 这一步调几个工具（每项是工具名和参数） */
+function calls(...list: Array<[string, unknown]>): StreamPart[] {
+  return [
+    ...list.flatMap(([toolName, input], index): StreamPart[] => [
+      {
+        type: 'tool-call',
+        toolCallId: `call-${toolName}-${index}`,
+        toolName,
+        input: JSON.stringify(input),
+      },
+    ]),
+    finish('tool-calls'),
+  ];
+}
+
+function httpError(statusCode: number): APICallError {
+  return new APICallError({
+    message: `HTTP ${statusCode}`,
+    url: 'http://mock.test/v1/chat/completions',
+    requestBodyValues: {},
+    statusCode,
+    isRetryable: false,
+  });
+}
+
+/** 一次请求：段数组原样输出；Error 则请求失败；hang 是一直不输出，直到被中止 */
+type Attempt = StreamPart[] | Error | 'hang';
+
+function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
+  let index = 0;
+  return new MockLanguageModelV4({
+    doStream: async ({ abortSignal }) => {
+      const next = attempts[index++];
+      if (next === undefined) throw new Error('mock 模型没有更多脚本');
+      if (next instanceof Error) throw next;
+      if (next === 'hang') {
+        return {
+          stream: new ReadableStream<StreamPart>({
+            start(controller) {
+              const stop = () =>
+                controller.error(new DOMException('This operation was aborted', 'AbortError'));
+              if (abortSignal?.aborted) stop();
+              else abortSignal?.addEventListener('abort', stop, { once: true });
+            },
+          }),
+        };
+      }
+      return { stream: simulateReadableStream({ chunks: next }) };
+    },
+  });
+}
+
+/** 一次请求的全部消息（含 system），每条写成「角色: 文字」，工具调用与结果写成一行标记 */
+function requestOf(call: Call | undefined): string[] {
+  return (call?.prompt ?? []).map((message) => {
+    const content =
+      typeof message.content === 'string'
+        ? message.content
+        : message.content
+            .map((part) => {
+              if (part.type === 'text') return part.text;
+              if (part.type === 'tool-call') return `<call ${part.toolName}>`;
+              if (part.type === 'tool-result') return `<result ${part.toolName}>`;
+              return `<${part.type}>`;
+            })
+            .join('');
+    return `${message.role}: ${content}`;
+  });
+}
+
+async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
+  const chunks: MessageChunk[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
+type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
+
+/** 记忆的编号用可控的来源：第 n 条是 b 加 5 位的 n */
+function storageWithRefs(): Storage {
+  let memories = 0;
+  let tasks = 0;
+  const pad = (n: number) => String(n).padStart(5, '0');
+  return createMemoryStorage({
+    newRef: (kind) => (kind === 'memory' ? `b${pad(++memories)}` : `a${pad(++tasks)}`),
+  });
+}
+
+// ---- 工具 ----
+
+/**
+ * 测试里的三个记忆工具：直接改存储，是谁改的照 ctx.purpose（整理记成 curate，否则 assistant），每次调用记下
+ * 拿到的上下文。另有一个不许整理时执行的 lookup
+ */
+function memoryTools(storage: Storage, conversationId: string) {
+  const seen: Array<{ tool: string; ctx: ToolContext }> = [];
+  const by = (ctx: ToolContext) => (ctx.purpose === 'curate' ? 'curate' : 'assistant');
+  const add = defineTool({
+    name: 'add_memory',
+    description: '新增一条记忆',
+    input: z.object({ content: z.string() }),
+    async execute({ content }, ctx) {
+      seen.push({ tool: 'add_memory', ctx });
+      const memory = await storage.addMemory({ conversationId, content, by: by(ctx) });
+      return `已新增记忆 #${memory.ref}。`;
+    },
+  });
+  const update = defineTool({
+    name: 'update_memory',
+    description: '更新一条记忆',
+    input: z.object({ memory: z.string(), content: z.string() }),
+    async execute({ memory, content }, ctx) {
+      seen.push({ tool: 'update_memory', ctx });
+      const ref = memory.replace(/^#/, '');
+      const updated = await storage.updateMemory({
+        conversationId,
+        ref,
+        content,
+        by: by(ctx),
+        backup: true,
+      });
+      if (!updated) throw new ToolError(`此会话没有记忆 #${ref}`);
+      return `已更新记忆 #${ref}。`;
+    },
+  });
+  const remove = defineTool({
+    name: 'delete_memory',
+    description: '删除记忆',
+    input: z.object({ memories: z.array(z.string()) }),
+    async execute({ memories }, ctx) {
+      seen.push({ tool: 'delete_memory', ctx });
+      await storage.deleteMemories({
+        conversationId,
+        refs: memories.map((ref) => ref.replace(/^#/, '')),
+        by: by(ctx),
+        backup: true,
+      });
+      return '已删除';
+    },
+  });
+  const lookup = defineTool({
+    name: 'lookup',
+    description: '查点什么',
+    input: z.object({}),
+    async execute(_input, ctx) {
+      seen.push({ tool: 'lookup', ctx });
+      return '查到了';
+    },
+  });
+  return { definitions: [lookup, add, update, remove] as ToolDefinition[], seen };
+}
+
+const curateNames = ['add_memory', 'update_memory', 'delete_memory'];
+
+/**
+ * 一个会话（存储里的网页会话，带标题）：先写两条用户消息，再加给的记忆。工具是 lookup 加三个记忆工具，
+ * 整理允许执行三个记忆工具（curateTools 可以换掉）
+ */
+async function setup({
+  model,
+  memories = [],
+  withId = true,
+  memory,
+  curateTools = curateNames,
+  disabledTools,
+  segments,
+  timeouts,
+}: {
+  model: MockLanguageModelV4;
+  memories?: string[];
+  withId?: boolean;
+  memory?: boolean;
+  curateTools?: readonly string[];
+  disabledTools?: readonly string[];
+  segments?: SegmentOptions;
+  timeouts?: { firstChunkMs?: number; chunkMs?: number };
+}) {
+  const storage = storageWithRefs();
+  const conversationId = await storage.createConversation({ platform: 'web', title: '读书会' });
+  const store = await storage.openConversation(conversationId);
+  for (const [index, content] of memories.entries()) {
+    await storage.addMemory({
+      conversationId,
+      content,
+      by: 'panel',
+      at: new Date(Date.parse('2026-11-19T01:00:00.000Z') + index * 60_000).toISOString(),
+    });
+  }
+  const entries: LogEntry[] = [];
+  const record = (level: string) => (fields: object, msg: string) =>
+    entries.push({ level, msg, fields: fields as Record<string, unknown> });
+  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const tools = memoryTools(storage, conversationId);
+  const conversation = createConversation({
+    model,
+    prompts,
+    store,
+    fileStore: createMemoryFileStore(),
+    logger,
+    ...(withId ? { conversationId } : {}),
+    tools: installTools(tools.definitions, {}).tools,
+    curateTools,
+    ...(memory === undefined ? {} : { memory }),
+    ...(disabledTools === undefined ? {} : { disabledTools }),
+    ...(segments === undefined ? {} : { segments }),
+    ...(timeouts === undefined ? {} : { timeouts }),
+    maxRetries: 0,
+  });
+  opened.push(conversation);
+  for (const [index, line] of ['早上好', '我叫小明，以后叫我明哥'].entries()) {
+    await conversation.append({
+      author: alice,
+      text: line,
+      createdAt: new Date(Date.parse('2026-11-20T01:00:00.000Z') + index * 60_000).toISOString(),
+    });
+  }
+  const round = () => readAll(conversation.reply());
+  const logs = (msg: string) => entries.filter((entry) => entry.msg === msg);
+  return { storage, conversationId, store, conversation, tools, entries, logs, round };
+}
+
+/** 测试用的提示词副本里 memory.md 填好的那一块；lines 是各条 */
+function block(lines: string[]): string {
+  return fixture('memory.md')
+    .replace('{{count}}', String(lines.length))
+    .replace('{{memories}}', lines.join('\n'));
+}
+
+/** 测试用的提示词副本里整理的指令，范围是空闲切段、手动压缩的（本段全部） */
+const curateIdle = fixture('memory-curate.md').replace(
+  '{{scope}}',
+  fixture('summary-scope-idle.md'),
+);
+
+/** 摘要指令里多的那一句（副本里的） */
+const memoryNote = fixture('summary-memory.md');
+
+describe('整理的请求', () => {
+  it('前缀和摘要请求相同（system、历史），工具定义和回复相同（全部）；末尾依次是记忆那一块、整理的指令；toolChoice 是 auto', async () => {
+    const model = scripted(answer('好的明哥'), answer('完成'), answer('摘要'));
+    const s = await setup({ model, memories: ['回答尽量简短'] });
+    await s.round();
+
+    expect((await s.conversation.compact({ by: alice })).result).toBe('compacted');
+
+    expect(model.doStreamCalls).toHaveLength(3);
+    const [reply, curate, summary] = model.doStreamCalls;
+    const curateRequest = requestOf(curate);
+    const summaryRequest = requestOf(summary);
+    // system 与历史：和摘要请求相同（摘要请求末尾是记忆那一块和摘要指令）
+    expect(curateRequest.slice(0, -2)).toEqual(summaryRequest.slice(0, -2));
+    expect(curateRequest[0]).toBe(requestOf(reply)[0]);
+    // 历史：两条用户消息和那次回复
+    expect(curateRequest.slice(1, -2)).toHaveLength(3);
+    // 末尾：记忆那一块、整理的指令
+    expect(curateRequest.at(-2)).toBe(`user: ${block(['#b00001（2026-11-19）回答尽量简短'])}`);
+    expect(curateRequest.at(-1)).toBe(`user: ${curateIdle}`);
+    // 工具定义和回复的相同：全部（含不许执行的 lookup），次序不变
+    expect(curate!.tools).toEqual(reply!.tools);
+    expect(curate!.tools?.map((tool) => tool.name)).toEqual([
+      'lookup',
+      'add_memory',
+      'update_memory',
+      'delete_memory',
+    ]);
+    expect(curate!.toolChoice).toEqual({ type: 'auto' });
+    expect(summary!.toolChoice).toEqual({ type: 'none' });
+  });
+
+  it('记忆是空的：末尾不带记忆那一块，只有整理的指令', async () => {
+    const model = scripted(answer('好'), answer('完成'), answer('摘要'));
+    const s = await setup({ model });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+
+    const curate = requestOf(model.doStreamCalls[1]);
+    expect(curate.at(-1)).toBe(`user: ${curateIdle}`);
+    expect(curate.at(-2)).toMatch(/^assistant: 好/);
+  });
+
+  it('只执行 curateTools 里的工具（ctx.purpose 是 curate、没有触发者）；别的工具以错误结束、不执行、不记工具调用表', async () => {
+    const model = scripted(
+      answer('好的明哥'),
+      calls(['lookup', {}], ['add_memory', { content: '小明（uid u-alice）希望被称为「明哥」' }]),
+      answer('完成'),
+      answer('摘要'),
+    );
+    const s = await setup({ model });
+    await s.round();
+
+    await s.conversation.compact({ by: alice });
+
+    expect(s.tools.seen.map((entry) => entry.tool)).toEqual(['add_memory']);
+    const ctx = s.tools.seen[0]!.ctx;
+    expect(ctx.purpose).toBe('curate');
+    expect(ctx.triggers).toEqual([]);
+    expect(ctx.conversation).toEqual({ id: s.conversationId, title: '读书会' });
+    // 第二步的请求里：lookup 的结果是那句错误
+    const second = model.doStreamCalls[2]!.prompt;
+    const results = second.flatMap((message) =>
+      message.role === 'tool' ? message.content.filter((part) => part.type === 'tool-result') : [],
+    );
+    expect(results.find((part) => part.toolName === 'lookup')?.output).toEqual({
+      type: 'error-text',
+      value: '此请求仅可调用记忆工具',
+    });
+    // 工具调用表：只有执行了的那一次，回复 id 是这次整理的 id
+    const curateCall = (await s.store.calls()).find((call) => call.purpose === 'curate')!;
+    const toolCalls = await s.store.toolCalls();
+    expect(toolCalls.map((call) => [call.tool, call.replyId, call.step])).toEqual([
+      ['add_memory', curateCall.replyId, 1],
+    ]);
+    expect(ctx.replyId).toBe(curateCall.replyId);
+    expect(s.logs('memory_curate.tool_refused').map((entry) => entry.fields.tool)).toEqual([
+      'lookup',
+    ]);
+    // 新增的记忆是整理写的
+    expect((await s.store.memories()).map((memory) => [memory.content, memory.createdBy])).toEqual([
+      ['小明（uid u-alice）希望被称为「明哥」', 'curate'],
+    ]);
+  });
+
+  it('回复里执行工具时 ctx.purpose 是 reply', async () => {
+    const model = scripted(calls(['add_memory', { content: '甲' }]), answer('记下了'));
+    const s = await setup({ model });
+    await s.round();
+    expect(s.tools.seen.map((entry) => entry.ctx.purpose)).toEqual(['reply']);
+  });
+
+  it('最多 3 步：第 3 步调的工具照常执行，之后不再请求，接着写摘要', async () => {
+    const model = scripted(
+      answer('好'),
+      calls(['add_memory', { content: '一' }]),
+      calls(['add_memory', { content: '二' }]),
+      calls(['add_memory', { content: '三' }]),
+      answer('摘要'),
+    );
+    const s = await setup({ model });
+    await s.round();
+
+    const done = await s.conversation.compact({ by: alice });
+
+    expect(done.result).toBe('compacted');
+    expect(model.doStreamCalls).toHaveLength(5);
+    expect(s.tools.seen.map((entry) => entry.tool)).toEqual([
+      'add_memory',
+      'add_memory',
+      'add_memory',
+    ]);
+    // 第 5 次是摘要请求
+    expect(requestOf(model.doStreamCalls[4]).at(-1)).toMatch(/^user: （以下为系统指令/);
+    expect(model.doStreamCalls[4]!.toolChoice).toEqual({ type: 'none' });
+    expect(done.result === 'compacted' && done.memory).toEqual({
+      added: 3,
+      updated: 0,
+      deleted: 0,
+    });
+    const [end] = s.logs('memory_curate.end');
+    expect(end?.fields).toMatchObject({
+      conversationId: s.conversationId,
+      reason: 'manual',
+      steps: 3,
+      added: 3,
+      updated: 0,
+      deleted: 0,
+    });
+  });
+
+  it('整理的内容不进历史；模型调用表多一行 curate（原因、整理的 id、工具调用次数）', async () => {
+    const model = scripted(
+      answer('好'),
+      calls(['add_memory', { content: '甲' }]),
+      answer('完成'),
+      answer('摘要'),
+    );
+    const s = await setup({ model });
+    await s.round();
+    const before = await s.conversation.messages();
+
+    await s.conversation.compact({ by: alice });
+
+    expect(await s.conversation.messages()).toEqual(before);
+    const calls_ = await s.store.calls();
+    expect(calls_.map((call) => [call.purpose, call.summaryReason, call.outcome])).toEqual([
+      ['reply', undefined, 'completed'],
+      ['curate', 'manual', 'completed'],
+      ['summary', 'manual', 'completed'],
+    ]);
+    const curate = calls_[1]!;
+    expect(curate.replyId).toEqual(expect.any(String));
+    expect(curate.replyId).not.toBe(calls_[0]!.replyId);
+    expect(curate.steps).toBe(2);
+    expect(curate.toolCalls).toBe(1);
+    expect(curate.outputTokens).toBe(4);
+    // 新段从空开始
+    const segment = await s.store.currentSegment();
+    expect(segment.startReason).toBe('manual');
+    expect(await s.store.list({ from: segment.startSeq })).toEqual([]);
+  });
+
+  it('请求出错：记 memory_curate.failed，摘要照常、切段照常，结果里没有 memory', async () => {
+    const model = scripted(answer('好'), httpError(500), answer('摘要'));
+    const s = await setup({ model });
+    await s.round();
+
+    const done = await s.conversation.compact({ by: alice });
+
+    expect(done.result).toBe('compacted');
+    expect(done).not.toHaveProperty('memory');
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect((await s.store.currentSegment()).priorSummary).toBe('摘要');
+    expect(s.logs('memory_curate.failed')).toHaveLength(1);
+    expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({
+      reason: 'manual',
+      errorType: 'APICallError 500',
+    });
+    expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
+      ['reply', 'completed'],
+      ['curate', 'failed'],
+      ['summary', 'completed'],
+    ]);
+  });
+
+  it('2 分钟超时：中止整理，按失败处理，摘要照常', async () => {
+    const model = scripted(answer('好'), 'hang', answer('摘要'));
+    // 首段超时放宽到整理的时限以外
+    const s = await setup({ model, timeouts: { firstChunkMs: 600_000, chunkMs: 600_000 } });
+    await s.round();
+    // 从这里起计时器也是假的：一点点往前拨
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
+
+    let done: Awaited<ReturnType<Conversation['compact']>> | undefined;
+    void s.conversation.compact({ by: alice }).then((outcome) => (done = outcome));
+    for (let i = 0; model.doStreamCalls.length < 2 && i < 100; i++) {
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(model.doStreamCalls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(model.doStreamCalls).toHaveLength(2);
+    for (let i = 0; done === undefined && i < 100; i++) await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(done?.result).toBe('compacted');
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({ errorType: 'TimeoutError' });
+    expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
+      ['reply', 'completed'],
+      ['curate', 'failed'],
+      ['summary', 'completed'],
+    ]);
+  });
+
+  it('被中止（手动压缩的中止信号）：摘要也不做、不切段；已经做了的记忆改动不撤回', async () => {
+    const model = scripted(answer('好'), calls(['add_memory', { content: '甲' }]), 'hang');
+    const s = await setup({ model });
+    await s.round();
+    const controller = new AbortController();
+
+    const compacting = s.conversation.compact({ by: alice, abortSignal: controller.signal });
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(3), { interval: 1 });
+    controller.abort();
+    const done = await compacting;
+
+    expect(done.result).toBe('aborted');
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect((await s.store.currentSegment()).startReason).toBe('first');
+    expect((await s.store.memories()).map((memory) => memory.content)).toEqual(['甲']);
+    expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
+      ['reply', 'completed'],
+      ['curate', 'aborted'],
+    ]);
+    expect(s.logs('memory_curate.aborted')).toHaveLength(1);
+    expect(s.logs('summary.aborted')).toHaveLength(1);
+  });
+
+  it('空闲切段、自动压缩也整理（原因是 idle、compress）', async () => {
+    // 两条用户消息隔一分钟：写第二条时就先切段（这一段只有第一条）
+    const idle = scripted(answer('完成'), answer('空闲的摘要'));
+    const i = await setup({ model: idle, segments: { idleMs: 30 } });
+    await vi.waitFor(async () => expect((await i.store.currentSegment()).startReason).toBe('idle'));
+    // 之后第二条也空闲太久、又切一次：只看第一次
+    const first = (await i.store.calls()).slice(0, 2);
+    expect(first.map((call) => [call.purpose, call.summaryReason])).toEqual([
+      ['curate', 'idle'],
+      ['summary', 'idle'],
+    ]);
+    expect(requestOf(idle.doStreamCalls[0]).at(-1)).toBe(`user: ${curateIdle}`);
+
+    const compress = scripted(answer('好', 150), answer('完成'), answer('压缩的摘要'));
+    const c = await setup({ model: compress, segments: { compressTokens: 100, keepMessages: 1 } });
+    await c.round();
+    await vi.waitFor(async () =>
+      expect((await c.store.currentSegment()).startReason).toBe('compress'),
+    );
+    expect((await c.store.calls()).map((call) => [call.purpose, call.summaryReason])).toEqual([
+      ['reply', undefined],
+      ['curate', 'compress'],
+      ['summary', 'compress'],
+    ]);
+    // 范围同摘要：压缩时是 time 早于某一分钟的
+    const scope = fixture('summary-scope-before.md').replaceAll('{{time}}', '2026-11-20 09:01');
+    expect(requestOf(compress.doStreamCalls[1]).at(-1)).toBe(
+      `user: ${fixture('memory-curate.md').replace('{{scope}}', scope)}`,
+    );
+  });
+});
+
+describe('不整理的情况', () => {
+  it('curateTools 是空的、和这次的工具没有交集、记忆的开关关着、会话没有 id：只有回复和摘要两次请求', async () => {
+    const cases = [
+      { curateTools: [] },
+      { curateTools: ['lookup_missing'] },
+      // 三个记忆工具这次都不发给模型
+      { disabledTools: curateNames },
+      { memory: false },
+      { withId: false },
+    ];
+    for (const options of cases) {
+      const model = scripted(answer('好'), answer('摘要'));
+      const s = await setup({ model, memories: ['回答尽量简短'], ...options });
+      await s.round();
+      const done = await s.conversation.compact({ by: alice });
+      expect(done.result).toBe('compacted');
+      expect(done).not.toHaveProperty('memory');
+      expect(model.doStreamCalls).toHaveLength(2);
+      expect(model.doStreamCalls[1]!.toolChoice?.type ?? 'none').toBe('none');
+      expect((await s.store.calls()).map((call) => call.purpose)).toEqual(['reply', 'summary']);
+    }
+  });
+
+  it('只允许其中一个时只执行它：被关掉的记忆工具不发给模型，也不执行', async () => {
+    const model = scripted(
+      answer('好'),
+      calls(['add_memory', { content: '甲' }], ['delete_memory', { memories: ['#b00001'] }]),
+      answer('完成'),
+      answer('摘要'),
+    );
+    const s = await setup({
+      model,
+      memories: ['回答尽量简短'],
+      curateTools: ['add_memory', 'delete_memory'],
+      disabledTools: ['delete_memory'],
+    });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+    // delete_memory 不在发给模型的工具里：SDK 当成不存在的工具，不执行
+    expect(s.tools.seen.map((entry) => entry.tool)).toEqual(['add_memory']);
+    expect(model.doStreamCalls[1]!.tools?.map((tool) => tool.name)).toEqual([
+      'lookup',
+      'add_memory',
+      'update_memory',
+    ]);
+  });
+});
+
+describe('摘要请求带的记忆', () => {
+  it('开关开着、有记忆：摘要指令前面是整理之后的记忆那一块，摘要指令多那一句', async () => {
+    const model = scripted(
+      answer('好'),
+      calls(['add_memory', { content: '小明希望被称为「明哥」' }]),
+      answer('完成'),
+      answer('摘要'),
+    );
+    const s = await setup({ model, memories: ['回答尽量简短'] });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+
+    const summary = requestOf(model.doStreamCalls[3]);
+    expect(summary.at(-2)).toBe(
+      `user: ${block(['#b00001（2026-11-19）回答尽量简短', '#b00002（2026-11-20）小明希望被称为「明哥」'])}`,
+    );
+    const instruction = summary.at(-1)!;
+    expect(instruction).toContain(`\n${memoryNote}\n`);
+    // 那一句在「提到人」那一行的下一行（副本里的写法），不留空行
+    const lines = instruction.split('\n');
+    expect(lines[lines.indexOf(memoryNote) - 1]).toMatch(/^- 提到人时写显示名/);
+    expect(lines[lines.indexOf(memoryNote) + 1]).toBe('- 只记事实，不推测；不确定的不写。');
+  });
+
+  it('开关开着、没有记忆：不带记忆那一块，摘要指令没有那一句（和去掉这一行的样子逐字相同）', async () => {
+    const model = scripted(answer('好'), answer('完成'), answer('摘要'));
+    const s = await setup({ model });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+
+    const summary = requestOf(model.doStreamCalls[2]);
+    const instruction = summary.at(-1)!;
+    expect(instruction).not.toContain(memoryNote);
+    const expected = fixture('summary.md')
+      .replace('{{memoryNote}}\n', '')
+      .replace('{{scope}}', fixture('summary-scope-idle.md'))
+      .replace('{{maxChars}}', '1500');
+    expect(instruction).toBe(`user: ${expected}`);
+    expect(summary.at(-2)).toMatch(/^assistant: 好/);
+  });
+
+  it('开关关着、有记忆：不带记忆，也不带关闭的说明，摘要指令没有那一句', async () => {
+    const model = scripted(answer('好'), answer('摘要'));
+    const s = await setup({ model, memories: ['回答尽量简短'], memory: false });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+
+    const summary = requestOf(model.doStreamCalls[1]);
+    expect(summary.at(-1)).not.toContain(memoryNote);
+    expect(summary.at(-2)).toMatch(/^assistant: 好/);
+    expect(summary.join('\n')).not.toContain('<memory>');
+  });
+
+  it('整理失败时摘要照样按此刻的记忆带', async () => {
+    const model = scripted(answer('好'), httpError(500), answer('摘要'));
+    const s = await setup({ model, memories: ['回答尽量简短'] });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+
+    const summary = requestOf(model.doStreamCalls[2]);
+    expect(summary.at(-2)).toBe(`user: ${block(['#b00001（2026-11-19）回答尽量简短'])}`);
+    expect(summary.at(-1)).toContain(memoryNote);
+  });
+});
+
+describe('压缩的结果里整理改了几条', () => {
+  it('新增、更新、删除各几条；整理没有改动时三项都是 0', async () => {
+    const model = scripted(
+      answer('好'),
+      calls(
+        ['add_memory', { content: '丙' }],
+        ['update_memory', { memory: '#b00001', content: '甲改' }],
+        ['delete_memory', { memories: ['#b00002'] }],
+      ),
+      answer('完成'),
+      answer('摘要'),
+    );
+    const s = await setup({ model, memories: ['甲', '乙'] });
+    await s.round();
+
+    const done = await s.conversation.compact({ by: alice });
+
+    expect(done.result === 'compacted' && done.memory).toEqual({
+      added: 1,
+      updated: 1,
+      deleted: 1,
+    });
+
+    const quiet = scripted(answer('好'), answer('完成'), answer('摘要'));
+    const q = await setup({ model: quiet, memories: ['甲'] });
+    await q.round();
+    const none = await q.conversation.compact({ by: alice });
+    expect(none.result === 'compacted' && none.memory).toEqual({
+      added: 0,
+      updated: 0,
+      deleted: 0,
+    });
+  });
+});

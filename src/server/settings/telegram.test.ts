@@ -196,7 +196,7 @@ const itemOf = (items: readonly SettingItem[], name: string) =>
   items.find((item) => item.name === name)!;
 
 describe('Telegram 的九项', () => {
-  it('28 项都能在运行中改：一次送全部，都存进设置文件', async () => {
+  it('29 项都能在运行中改：一次送全部，都存进设置文件', async () => {
     const { patch, fileContent } = await setup();
 
     const { status } = await patch({
@@ -219,6 +219,7 @@ describe('Telegram 的九项', () => {
       LUOLI_KEEP_MESSAGES: 10,
       LUOLI_SUMMARY_MAX_CHARS: 800,
       LUOLI_MEMORY: false,
+      LUOLI_MEMORY_CURATE: false,
       LUOLI_TELEGRAM_CHATS: ['-1001'],
       LUOLI_TELEGRAM_USERS: ['11'],
       LUOLI_WAKE_WORDS: ['小璃'],
@@ -232,7 +233,7 @@ describe('Telegram 的九项', () => {
 
     expect(status).toBe(200);
     const file = fileContent();
-    expect(file.ok && Object.keys(file.content ?? {})).toHaveLength(28);
+    expect(file.ok && Object.keys(file.content ?? {})).toHaveLength(29);
   });
 
   // 等待合并最短也是 1 秒，这一条要等几轮，时限放宽

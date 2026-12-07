@@ -18,7 +18,11 @@ const builtins = {
   priorSummary: { file: 'prior-summary.md', required: ['summary'], optional: [] },
   // 清空的段：在原来放摘要的位置说明更早的对话已被清空，time 是清空的时刻
   cleared: { file: 'cleared.md', required: ['time'], optional: [] },
-  summary: { file: 'summary.md', required: ['scope'], optional: ['maxChars'] },
+  // memoryNote：摘要请求带着记忆时（ADR-0026）填 summary-memory.md 的内容，不带时是空的（它独占一行时整行去掉，
+  // 见 fill）
+  summary: { file: 'summary.md', required: ['scope'], optional: ['maxChars', 'memoryNote'] },
+  // 摘要请求带着记忆时，摘要指令「写法」里多的那一句（ADR-0026）
+  summaryMemory: { file: 'summary-memory.md', required: [], optional: [] },
   scopeIdle: { file: 'summary-scope-idle.md', required: [], optional: [] },
   scopeBefore: { file: 'summary-scope-before.md', required: ['time'], optional: [] },
   scopeRecent: { file: 'summary-scope-recent.md', required: ['keep'], optional: [] },
@@ -28,13 +32,15 @@ const builtins = {
   memory: { file: 'memory.md', required: ['memories'], optional: ['count'] },
   // 记忆的开关关着、会话有记忆时，放在那一块的位置的说明（ADR-0019）
   memoryOff: { file: 'memory-off.md', required: [], optional: [] },
+  // 切段时写摘要之前，整理记忆那次请求末尾的指令（ADR-0026）：scope 是和摘要相同的范围说明
+  memoryCurate: { file: 'memory-curate.md', required: ['scope'], optional: [] },
 } as const satisfies Record<string, PromptVariables & { file: string }>;
 
 /** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 十五个提示词之一（ADR-0016、ADR-0019、ADR-0020）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是
+ * 十七个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是
  * persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
@@ -45,7 +51,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 十五个提示词的清单（人设加十四个内置），只写在这里：读、检查、对外的接口都照它 */
+/** 十七个提示词的清单（人设加十六个内置），只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({
@@ -78,9 +84,22 @@ export class PromptFileError extends Error {
 // 带空格的 {{ title }} 也是，名字不对就报错
 const variable = /\{\{([^{}\n]*)\}\}/g;
 
-/** 填变量，一次替换完成：填进去的值里即使有 {{…}} 也不再替换 */
+// 一行里只有一个变量（前后可以有空白）
+const variableLine = /^\s*\{\{([^{}\n]*)\}\}\s*$/;
+
+/**
+ * 填变量，一次替换完成：填进去的值里即使有 {{…}} 也不再替换。独占一行的变量填的是空字符串时，整行连同它的
+ * 换行一起去掉，不留空行（如摘要指令里的 memoryNote，ADR-0026）；和别的字在同一行的照常换成空的
+ */
 export function fill(template: string, values: Record<string, string>): string {
-  return template.replace(variable, (whole, name: string) => values[name] ?? whole);
+  return template
+    .split('\n')
+    .filter((line) => {
+      const name = variableLine.exec(line)?.[1];
+      return name === undefined || values[name] !== '';
+    })
+    .join('\n')
+    .replace(variable, (whole, name: string) => values[name] ?? whole);
 }
 
 // 由代码所在位置推出仓库的 prompts/，不受启动目录影响

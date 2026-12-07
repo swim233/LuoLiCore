@@ -30,14 +30,18 @@ export type NewSegment =
   | { startSeq: number; startReason: 'clear'; startedBy: Author };
 
 /**
- * 一次模型调用（一次回复或一次摘要，期间的重试都合在一起）的结果，对应 model_calls 的一行
- * （ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0
+ * 一次模型调用（一次回复、一次摘要或一次整理记忆，期间的重试都合在一起）的结果，对应 model_calls 的一行
+ * （ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
+ * curate 是切段时写摘要之前的那次整理记忆（ADR-0026）
  */
 export type ModelCall = {
-  purpose: 'reply' | 'summary';
-  /** 摘要才有。manual：有人手动压缩 */
+  purpose: 'reply' | 'summary' | 'curate';
+  /** 摘要、整理记忆才有：切段的原因。manual：有人手动压缩 */
   summaryReason?: 'idle' | 'compress' | 'manual';
-  /** 回复才有：与写入历史的助手消息 id、日志里的 replyId 相同 */
+  /**
+   * 回复才有：与写入历史的助手消息 id、日志里的 replyId 相同。整理记忆也有：这次整理的 id（工具调用表、
+   * 请求记录、日志里的 replyId 也是它；不写进历史）
+   */
   replyId?: string;
   /** 模型 id */
   model: string;
@@ -345,8 +349,11 @@ export type TaskFilter = {
   endedSince?: string;
 };
 
-/** 记忆是谁写的、谁最后改的（ADR-0019）：assistant 是洛璃（用工具），panel 是面板 */
-export type MemoryActor = 'assistant' | 'panel';
+/**
+ * 记忆是谁写的、谁最后改的（ADR-0019）：assistant 是洛璃（在回复里用工具），panel 是面板，curate 是切段时
+ * 的整理（ADR-0026：洛璃在写摘要之前的那次请求里用工具）
+ */
+export type MemoryActor = 'assistant' | 'panel' | 'curate';
 
 /**
  * 一条记忆，对应 memories 的一行（ADR-0019）。属于一个会话，不带会话 id（存取都按会话）。
@@ -391,6 +398,8 @@ export type MemoryUpdate = {
 export type MemoryDeletion = {
   conversationId: string;
   refs: readonly string[];
+  /** 谁删的：留底里记下（backup 时） */
+  by: MemoryActor;
   /** 打开时在同一个事务里把每一条删之前的样子记进留底 */
   backup?: boolean;
   /** 留底的时间，默认为写入时间 */
@@ -416,6 +425,10 @@ export type MemoryBackup = {
   kind: 'delete' | 'update';
   /** 动的时间 */
   changedAt: string;
+  /**
+   * 谁动的（ADR-0026）：assistant 是回复里的工具，curate 是切段时的整理。加这一项之前的留底都是 assistant
+   */
+  changedBy: MemoryActor;
   /** 动之前的样子（编号、内容、时间、是谁写的、谁最后改的），恢复时原样放回 */
   memory: Memory;
 };

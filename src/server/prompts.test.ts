@@ -36,12 +36,14 @@ const builtin: Record<string, string> = {
   'prior-summary.md': '假的之前的摘要：{{summary}}',
   'cleared.md': '假的清空于 {{time}}',
   'summary.md': '假的摘要指令：{{scope}}，{{maxChars}} 字以内',
+  'summary-memory.md': '假的摘要的记忆那一句',
   'summary-scope-idle.md': '假的空闲范围',
   'summary-scope-before.md': '假的范围：{{time}} 之前',
   'summary-scope-recent.md': '假的范围：保留 {{keep}} 条',
   'tool-limit.md': '假的收尾提示',
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
   'memory-off.md': '假的记忆已关闭',
+  'memory-curate.md': '假的整理记忆：{{scope}}',
 };
 
 const ids = [
@@ -54,12 +56,14 @@ const ids = [
   'prior-summary',
   'cleared',
   'summary',
+  'summary-memory',
   'summary-scope-idle',
   'summary-scope-before',
   'summary-scope-recent',
   'tool-limit',
   'memory',
   'memory-off',
+  'memory-curate',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -218,7 +222,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：十五项，人设在最前，三个排版说明紧跟消息格式说明，记忆的两个在最后；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：十七项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的三个在最后；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -236,7 +240,7 @@ describe('GET /api/prompts', () => {
       id: 'summary',
       file: 'prompts/summary.md',
       text: '假的摘要指令：{{scope}}，{{maxChars}} 字以内',
-      variables: { required: ['scope'], optional: ['maxChars'] },
+      variables: { required: ['scope'], optional: ['maxChars', 'memoryNote'] },
       modified: false,
       restorable: true,
     } satisfies PromptItem);
@@ -485,6 +489,35 @@ describe('记忆已关闭的说明（ADR-0019）', () => {
     expect((await restore('memory-off')).status).toBe(200);
     expect(await itemOf('memory-off')).toMatchObject({ text: '假的记忆已关闭', modified: false });
     expect(existsSync(join(overrideDir, 'memory-off.md'))).toBe(false);
+  });
+});
+
+describe('切段时整理记忆的两个提示词（ADR-0026）', () => {
+  it('整理的指令必需 {{scope}}；摘要的记忆那一句没有变量；摘要指令认可选的 {{memoryNote}}；都能保存、能恢复', async () => {
+    const { save, restore, itemOf } = await setup();
+
+    expect(await itemOf('memory-curate')).toMatchObject({
+      file: 'prompts/memory-curate.md',
+      variables: { required: ['scope'], optional: [] },
+    });
+    expect((await save('memory-curate', '整理一下')).body).toEqual({
+      error: '提示词未保存：内容有误',
+      problems: [{ code: 'missing', variables: ['scope'], text: '缺少必需的变量 {{scope}}' }],
+    });
+    expect((await save('memory-curate', '改过的整理：{{scope}}')).status).toBe(200);
+    expect((await save('summary-memory', '那一句 {{scope}}')).body).toEqual({
+      error: '提示词未保存：内容有误',
+      problems: [{ code: 'unknown', variables: ['scope'], text: '存在未知的变量 {{scope}}' }],
+    });
+    expect((await save('summary-memory', '- 改过的那一句')).status).toBe(200);
+    expect((await save('summary', '摘要：{{scope}}\n{{memoryNote}}\n{{maxChars}} 字')).status).toBe(
+      200,
+    );
+
+    for (const id of ['memory-curate', 'summary-memory', 'summary']) {
+      expect((await restore(id)).status).toBe(200);
+      expect(await itemOf(id)).toMatchObject({ modified: false });
+    }
   });
 });
 

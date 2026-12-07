@@ -13,6 +13,7 @@ import type {
 } from '../core/message.js';
 import type {
   Memory,
+  MemoryActor,
   MemoryBackup,
   SegmentReason,
   TaskSchedule,
@@ -1030,7 +1031,7 @@ export type SettingsService = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 28 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 29 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
  * 工具、服务。任何密钥的值、文件的路径都不在里面（API key、Bot token、标了密钥的凭据）；不是密钥的凭据给值
  */
 export type SettingsResponse = {
@@ -1157,10 +1158,10 @@ export type SettingsEvent = {
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或十四个内置提示词之一。
+ * 一个提示词：人设或十六个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、reply-format-markdown-math、reply-format-markdown、
- * reply-format-plain、conversation、prior-summary、cleared、summary、summary-scope-idle、summary-scope-before、
- * summary-scope-recent、tool-limit、memory、memory-off）。
+ * reply-format-plain、conversation、prior-summary、cleared、summary、summary-memory、summary-scope-idle、
+ * summary-scope-before、summary-scope-recent、tool-limit、memory、memory-off、memory-curate）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -1175,7 +1176,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：十五个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：十七个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**
@@ -1205,8 +1206,11 @@ export type Hello = ServiceStatus & { live: LiveSnapshot };
 
 // ─── 记忆（ADR-0019）──────────────────────────────────────────────────────
 
-/** 一条记忆、一条留底：就是核心的类型（面板从这里引） */
-export type { Memory, MemoryBackup };
+/**
+ * 一条记忆、一条留底：就是核心的类型（面板从这里引）。是谁写的、谁最后改的、留底的「谁动的」（changedBy）
+ * 是 MemoryActor：assistant 洛璃在回复里、curate 切段时的整理（ADR-0026）、panel 面板
+ */
+export type { Memory, MemoryActor, MemoryBackup };
 
 /**
  * 记忆的接口（挂在 /api 下，访问控制同别的接口；记忆的开关关着时照常用）。请求体都是 JSON，最多 16 KB；
@@ -1225,7 +1229,10 @@ export type { Memory, MemoryBackup };
 export type MemoriesResponse = {
   /** 全部记忆，按新增的先后 */
   memories: Memory[];
-  /** 最近 backupDays 天的留底（洛璃更新、删除之前的样子），由新到旧；满 backupDays 天的不给 */
+  /**
+   * 最近 backupDays 天的留底（洛璃更新、删除之前的样子，changedBy 是回复里的工具还是切段时的整理），由新到旧；
+   * 满 backupDays 天的不给
+   */
   backups: MemoryBackup[];
   /** 每个会话最多几条、每条最多几个字（按码点数）、留底留几天 */
   limits: { perConversation: number; maxChars: number; backupDays: number };

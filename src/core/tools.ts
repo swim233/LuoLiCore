@@ -35,6 +35,11 @@ export type ToolContext<ENV extends string = string> = {
    */
   toolCallId?: string;
   /**
+   * 这次调用在哪种请求里（ADR-0026）：reply 是回复，curate 是切段时写摘要之前的那次整理记忆（replyId 是这次整理
+   * 的 id，triggers 是空的）。核心执行工具时总是给；测试里自己拼的上下文可以没有
+   */
+  purpose?: ToolPurpose;
+  /**
    * 触发这次回复的消息（触发者），回复时由前端给出，按先后排；合并回复时可能有几项，
    * 没给时为空（如任务到点的回复、测试）。只读：同一次回复的工具拿到的是同一份冻结的副本
    */
@@ -53,6 +58,9 @@ export type ToolContext<ENV extends string = string> = {
   /** 装配方给这个工具的用量计数（如每天最多几次，ADR-0023）；核心不认识计在哪里。没给时没有 */
   quota?: ToolQuota;
 };
+
+/** 工具调用在哪种请求里（见 ToolContext.purpose） */
+export type ToolPurpose = 'reply' | 'curate';
 
 /** 装配方给工具的一个设置值 */
 export type ToolSettingValue = string | number | boolean;
@@ -350,6 +358,7 @@ export async function runTool(
     record,
     files,
     transient,
+    purpose,
   }: {
     toolCallId: string;
     /** SDK 交给这次调用的中止信号：回复被中止、等模型输出超时 */
@@ -369,6 +378,8 @@ export async function runTool(
     files: FileStore;
     /** 这次回复里只在这一次回复交给模型的图片的数据记在这里 */
     transient: TransientImages;
+    /** 在哪种请求里（回复、整理记忆），原样放进 ctx */
+    purpose: ToolPurpose;
   },
 ): Promise<unknown> {
   const fields = { ...logFields, tool: definition.name, toolCallId };
@@ -431,6 +442,7 @@ export async function runTool(
     conversation,
     replyId,
     toolCallId,
+    purpose,
     triggers,
     abortSignal: abortSignal ? AbortSignal.any([abortSignal, limit.signal]) : limit.signal,
     logger: withFields(logger, fields),

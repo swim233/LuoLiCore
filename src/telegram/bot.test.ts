@@ -2724,6 +2724,39 @@ describe('指令（/compact、/clear）', () => {
       ]);
     });
 
+    it('压缩时整理了记忆（ADR-0026）：下标在摘要后面多「记忆 +3 *1 -1」', async () => {
+      const clock = { ms: 0 };
+      const { bot, sent } = setup({
+        model: replying('不该出现'),
+        clock,
+        commands: stubbed(clock, {
+          compact: async () => ({
+            ...compactOutcome,
+            memory: { added: 3, updated: 1, deleted: 1 },
+          }),
+        }),
+      });
+      await bot.handle(message({ text: '今天读到第三章' }));
+
+      await bot.handle(message({ text: '/compact' }));
+      await bot.idle();
+
+      expect(sent.map((s) => s.message)).toEqual([
+        {
+          blocks: [
+            ...compactBlocks.slice(0, -1),
+            {
+              type: 'paragraph',
+              text: {
+                type: 'subscript',
+                text: '48 条消息 → 摘要 1.2k · 记忆 +3 *1 -1 · 阈值 300k · 23.4s',
+              },
+            },
+          ],
+        },
+      ]);
+    });
+
     it('富文本关着：普通消息，文字和 entities（加粗、两个行内代码、斜体）对得上', async () => {
       const clock = { ms: 0 };
       const { bot, sent } = setup({

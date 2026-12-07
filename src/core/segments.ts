@@ -19,8 +19,15 @@ export type SegmentOptions = {
 type SummaryReason = 'idle' | 'compress' | 'manual';
 
 /**
+ * 一次整理记忆（ADR-0026）改了几条：前后各取一次这个会话的记忆，按编号比。新的是新增，没了的是删除，
+ * 还在但内容或改动的时间变了的是更新
+ */
+export type MemoryChanges = { added: number; updated: number; deleted: number };
+
+/**
  * 生成摘要：沿用这一段的前缀（system 与 history），末尾追加摘要指令。
- * 指令按 scope 与 maxChars 填好，与 system 用同一次读到的提示词
+ * 指令按 scope 与 maxChars 填好，与 system 用同一次读到的提示词。
+ * 写摘要之前可能先整理一次记忆（ADR-0026）：做了、成功结束时结果里有 memory（改了几条）
  */
 export type Summarize = (request: {
   reason: SummaryReason;
@@ -34,7 +41,7 @@ export type Summarize = (request: {
    * 之后的 summary.* 日志带上它们，和模型调用表里记的模型一致
    */
   started: (fields: object) => void;
-}) => Promise<{ text: string; usage?: Usage; stats: object }>;
+}) => Promise<{ text: string; usage?: Usage; stats: object; memory?: MemoryChanges }>;
 
 export type CompactOptions = {
   /** 谁执行的：显示名，平台有不变的 id 时连同 id；记在新的一段上 */
@@ -73,7 +80,9 @@ export type ContextSize = { before: number; after: number };
  * - summaryTokens：摘要的 token（摘要请求的输出，服务端报了思考时减去思考），没报输出时没有；
  * - context：压缩前和压缩后（估算）的大小（见 ContextSize），这一段没有带 contextTokens 的助手消息、
  *   估算出错时没有；
- * - threshold：自动压缩的阈值（调用那一刻的 compressTokens），取不到设置时没有
+ * - threshold：自动压缩的阈值（调用那一刻的 compressTokens），取不到设置时没有；
+ * - memory：写摘要之前那次整理记忆（ADR-0026）新增、更新、删除了几条，整理做了、成功结束时才有（三项都是 0
+ *   也给）
  */
 export type CompactOutcome =
   | {
@@ -82,6 +91,7 @@ export type CompactOutcome =
       summaryTokens?: number;
       context?: ContextSize;
       threshold?: number;
+      memory?: MemoryChanges;
     }
   | { result: 'nothing-to-compact' | 'aborted' };
 
@@ -97,10 +107,16 @@ export type ClearOutcome =
 
 /**
  * 手动压缩在切段器里的结果；会话据此补上条数、上下文的大小（CompactOutcome）。compacted 带被压缩的那一段
- * （压缩之前的样子）、并进摘要的消息（这一段到界线为止的）和摘要请求的用量
+ * （压缩之前的样子）、并进摘要的消息（这一段到界线为止的）、摘要请求的用量和整理记忆改了几条（见 Summarize）
  */
 export type SegmenterCompact =
-  | { result: 'compacted'; segment: StoredSegment; history: Message[]; usage?: Usage }
+  | {
+      result: 'compacted';
+      segment: StoredSegment;
+      history: Message[];
+      usage?: Usage;
+      memory?: MemoryChanges;
+    }
   | { result: 'nothing-to-compact' | 'aborted' };
 
 /**
@@ -231,7 +247,8 @@ export function createSegmenter({
   /**
    * 按计划摘要、切段，记 summary.* 日志。plan 返回 undefined 时什么都不做（skipped）。
    * 结果：cut（新段已写入）、duplicate（这个序号已经有一段：另一个进程刚切过，以已有的为准）、
-   * aborted（被中止，不切段，不算失败）。cut、duplicate 另带被摘要的那一段、摘要了哪些消息、摘要请求的用量。
+   * aborted（被中止，不切段，不算失败）。cut、duplicate 另带被摘要的那一段、摘要了哪些消息、摘要请求的用量、
+   * 整理记忆改了几条（有的话）。
    * 失败（读消息出错、请求出错或超时、摘要为空、提示词文件有误）时记 summary.failed 并抛出
    */
   async function summarizeAndCut(
@@ -239,7 +256,13 @@ export function createSegmenter({
     plan: () => Promise<Plan | undefined>,
     signal: AbortSignal,
   ): Promise<
-    | { outcome: 'cut' | 'duplicate'; segment: StoredSegment; history: Message[]; usage?: Usage }
+    | {
+        outcome: 'cut' | 'duplicate';
+        segment: StoredSegment;
+        history: Message[];
+        usage?: Usage;
+        memory?: MemoryChanges;
+      }
     | { outcome: 'aborted' | 'skipped' }
   > {
     const { reason } = cause;
@@ -272,6 +295,7 @@ export function createSegmenter({
         segment,
         history,
         ...(result.usage === undefined ? {} : { usage: result.usage }),
+        ...(result.memory === undefined ? {} : { memory: result.memory }),
       };
       // 摘要好了才被中止（如手动压缩、清空要接手）：这次摘要作废，不切段
       signal.throwIfAborted();
@@ -532,12 +556,13 @@ export function createSegmenter({
           signal,
         );
         if (outcome.outcome === 'cut' || outcome.outcome === 'duplicate') {
-          const { segment, history, usage } = outcome;
+          const { segment, history, usage, memory } = outcome;
           return {
             result: 'compacted',
             segment,
             history,
             ...(usage === undefined ? {} : { usage }),
+            ...(memory === undefined ? {} : { memory }),
           };
         }
         return { result: outcome.outcome === 'skipped' ? 'nothing-to-compact' : 'aborted' };

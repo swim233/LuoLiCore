@@ -44,6 +44,7 @@ const backup = (id: number, kind: 'delete' | 'update', m: Memory): MemoryBackup 
   id,
   kind,
   changedAt: '2026-12-03T06:00:00.000Z',
+  changedBy: 'assistant',
   memory: m,
 });
 const listOf = (memories: Memory[], backups: MemoryBackup[] = []): MemoriesResponse => ({

@@ -154,7 +154,13 @@ export class MockMemory {
   private pushBackup(convId: string, kind: MemoryBackup['kind'], memory: Memory) {
     const backups = this.backs.get(convId) ?? [];
     this.backs.set(convId, [
-      { id: ++this.backupSeq, kind, changedAt: new Date().toISOString(), memory },
+      {
+        id: ++this.backupSeq,
+        kind,
+        changedAt: new Date().toISOString(),
+        changedBy: 'assistant',
+        memory,
+      },
       ...backups,
     ]);
   }
@@ -450,6 +456,7 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
         {
           kind: 'update',
           changedAt: ago(2, 20, 12),
+          changedBy: 'assistant',
           memory: mem([
             'e4ab12',
             '小红下周出差，周末的聚会她可能来不了。',
@@ -460,6 +467,7 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
         {
           kind: 'update',
           changedAt: upd,
+          changedBy: 'assistant',
           memory: mem([
             '48d6b7',
             '每周六晚上是群里的桌游时间，七点半开始，大家在线上开一局，这个时段不聊读书的话题。',
@@ -470,11 +478,13 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
         {
           kind: 'delete',
           changedAt: iso(now - 114 * MIN),
+          changedBy: 'assistant',
           memory: mem(['7b20f4', '读书会每周日晚上 9 点线上讨论', 'assistant', ago(19, 21, 3)]),
         },
         {
           kind: 'delete',
           changedAt: iso(now - 114 * MIN),
+          changedBy: 'assistant',
           memory: mem(['c91d05', '书单放在共享文档里', 'assistant', ago(11, 22, 40)]),
         },
       ],

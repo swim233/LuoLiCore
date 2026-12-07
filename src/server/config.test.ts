@@ -89,6 +89,7 @@ describe('洛璃服务的配置', () => {
       },
       memory: true,
       disabledTools: [],
+      curateTools: ['add_memory', 'update_memory', 'delete_memory'],
       tools: [],
     });
     expect(result.ok && result.config).toEqual({
@@ -418,10 +419,25 @@ describe('请求记录', () => {
     expect(coreSettingsOf(parse({ LUOLI_MEMORY: 'off' }))).toMatchObject({
       memory: false,
       disabledTools: ['add_memory', 'update_memory', 'delete_memory'],
+      curateTools: [],
     });
     for (const value of ['OFF', 'false', '0', 'yes']) {
       expect(envProblem({ LUOLI_MEMORY: value })).toBe('LUOLI_MEMORY 仅可为 on 或 off');
     }
+  });
+
+  it('LUOLI_MEMORY_CURATE（ADR-0026）：默认开，交给核心的 curateTools 是三个记忆工具；off 时是空的，记忆的开关和工具不受影响', () => {
+    const memoryTools = ['add_memory', 'update_memory', 'delete_memory'];
+    for (const value of [undefined, '', 'on']) {
+      const result = parse(value === undefined ? {} : { LUOLI_MEMORY_CURATE: value });
+      expect(coreSettingsOf(result)).toMatchObject({ memory: true, curateTools: memoryTools });
+    }
+    expect(coreSettingsOf(parse({ LUOLI_MEMORY_CURATE: 'off' }))).toMatchObject({
+      memory: true,
+      disabledTools: [],
+      curateTools: [],
+    });
+    expect(envProblem({ LUOLI_MEMORY_CURATE: 'no' })).toBe('LUOLI_MEMORY_CURATE 仅可为 on 或 off');
   });
 
   it('LUOLI_REQUEST_LOG=off 时关闭', () => {

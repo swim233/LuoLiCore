@@ -93,6 +93,7 @@ export {
   type CompactOutcome,
   type CompactResult,
   type ContextSize,
+  type MemoryChanges,
   type SegmentOptions,
 } from './segments.js';
 export {
@@ -116,6 +117,7 @@ export {
   type ToolContext,
   type ToolDefinition,
   type ToolHistory,
+  type ToolPurpose,
   type ToolQuota,
   type ToolSettingValue,
   type ToolSetup,

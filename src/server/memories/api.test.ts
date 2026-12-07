@@ -217,6 +217,7 @@ describe('读一个会话的记忆和留底', () => {
         id: 2,
         kind: 'delete',
         changedAt: at(4 * minute),
+        changedBy: 'assistant',
         memory: {
           ref: 'b00002',
           content: '乙',
@@ -230,6 +231,7 @@ describe('读一个会话的记忆和留底', () => {
         id: 1,
         kind: 'update',
         changedAt: at(3 * minute),
+        changedBy: 'assistant',
         memory: {
           ref: 'b00001',
           content: '甲',
@@ -933,6 +935,7 @@ describe('留底满 30 天清掉', () => {
       await storage.deleteMemories({
         conversationId,
         refs: [added[i]!.ref],
+        by: 'assistant',
         backup: true,
         at: at(-age),
       });
