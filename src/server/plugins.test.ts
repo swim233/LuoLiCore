@@ -516,6 +516,7 @@ describe('插件的声明', () => {
       definePlugin({ name: 'memory' }),
       definePlugin({ name: 'services' }),
       definePlugin({ name: 'monitors' }),
+      definePlugin({ name: 'files' }),
     ]);
 
     const p = [
@@ -526,7 +527,7 @@ describe('插件的声明', () => {
     ];
     const clash = '名字和核心服务的工具组重名';
     expect(error).toBe(
-      `插件定义有误：p（${p.join('，')}）；tasks（${clash}）；memory（${clash}）；services（${clash}）；monitors（${clash}）`,
+      `插件定义有误：p（${p.join('，')}）；tasks（${clash}）；memory（${clash}）；services（${clash}）；monitors（${clash}）；files（${clash}）`,
     );
   });
 

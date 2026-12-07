@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createMemoryFileStore,
   isStoredToolContent,
+  openRequestLog,
   type MessageChunk,
   type StoredToolContent,
   type ToolContext,
@@ -18,6 +22,13 @@ import {
   status,
   type Handler,
 } from '../../net/test-server.js';
+import { parseServerConfig } from '../config.js';
+import { readSettingsFile } from '../settings/file.js';
+import {
+  answer as endpointAnswer,
+  fakeEndpoints,
+  type EndpointCall,
+} from '../settings/test-model.js';
 import { recordingLogger, testService } from '../test-kit.js';
 import { toolSummaries } from '../tool-summary.js';
 import { createDeliveries, createWebDeliverer, type DeliveryRequest } from './deliver.js';
@@ -1032,5 +1043,114 @@ describe('界面摘要（「此刻」和 CLI 的那一行）', () => {
     expect(summarize.title('send_text_file')).toBe('发送文本文件');
     expect(summarize('send_file', { urls: [site.url('/a.png')] })).toBe(host);
     expect(summarize('send_file', { urls: [site.url('/a.png')] }, output)).toBe('a.png');
+  });
+});
+
+describe('请求记录里附上的图片', () => {
+  /** 假的模型服务这样回：先调 send_file，看到工具结果以后回答 */
+  function sendThenAnswer(urls: string[]) {
+    return (call: EndpointCall) => {
+      const messages = call.body.messages as Array<{ role: string }>;
+      if (messages.at(-1)?.role === 'tool') return endpointAnswer(call, '发好了');
+      const event = (delta: object, finishReason: string | null = null) => ({
+        id: 'x',
+        object: 'chat.completion.chunk',
+        created: 0,
+        model: call.model,
+        choices: [{ index: 0, delta, finish_reason: finishReason }],
+      });
+      const events = [
+        event({
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'call-log',
+              type: 'function',
+              function: { name: 'send_file', arguments: JSON.stringify({ urls }) },
+            },
+          ],
+        }),
+        event({}, 'tool_calls'),
+      ];
+      return new Response(
+        events.map((item) => `data: ${JSON.stringify(item)}\n\n`).join('') + 'data: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    };
+  }
+
+  /**
+   * 照服务的接法打开请求记录（临时目录里），模型对象发给假的模型服务；platform 的会话里发一张图，读出请求记录里
+   * 第二次请求（带工具结果的那次）的请求体。Telegram 会话的投递方是假的（全部发出、不存）
+   */
+  async function recorded(platform: 'web' | 'telegram') {
+    const cat = png(8, 8, 21);
+    const site = await web({ '/cat.png': file(cat, { 'content-type': 'image/png' }) });
+    const dir = mkdtempSync(join(tmpdir(), 'luoli-send-files-log-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const settingsPath = join(dir, 'settings.json');
+    const requestsPath = join(dir, 'requests.db');
+    const parsed = parseServerConfig(
+      {
+        LUOLI_BASE_URL: 'http://a.test/v1',
+        LUOLI_MODEL: 'model-a',
+        LUOLI_API_KEY: 'sk-key-a-0123456789',
+        LUOLI_MAX_RETRIES: '0',
+        LUOLI_SETTINGS_FILE: settingsPath,
+      },
+      { systemUser: () => 'alice', file: readSettingsFile(settingsPath) },
+    );
+    if (!parsed.ok) throw new Error(parsed.error);
+    const endpoints = fakeEndpoints({ 'a.test': sendThenAnswer([site.url('/cat.png')]) });
+    const fileStore = createMemoryFileStore();
+    const service = await testService({
+      fileStore,
+      sendFiles: { requester: requester() },
+      settings: {
+        current: parsed.settings,
+        endpoint: endpoints.fetch,
+        requestLog: { path: requestsPath },
+      },
+    });
+    cleanups.push(() => service.requestLogging?.close());
+    cleanups.push(() => service.sessions!.close(0, 300));
+    if (platform === 'telegram') {
+      service.deliveries.register('telegram', async ({ groups }) =>
+        groups.map((group) => group.map(() => ({ sent: true as const }))),
+      );
+    }
+    const conversationId = await service.observed.createConversation({
+      platform,
+      ...(platform === 'telegram' ? { platformConversationId: '-100' } : {}),
+    });
+    const conversation = await service.sessions!.open(conversationId);
+    const message = await conversation.append({ author: alice, text: '发图' });
+    await readAll(conversation.reply({ triggers: [{ author: alice, messageId: message.id }] }));
+    await service.requestLogging?.close();
+    const reader = openRequestLog({ path: requestsPath, fileStore, readOnly: true });
+    try {
+      const records = await reader.list();
+      expect(records).toHaveLength(2);
+      return { cat, fileStore, body: JSON.stringify(records.at(-1)!.body) };
+    } finally {
+      reader.close();
+    }
+  }
+
+  it('Telegram 会话（不存）：图片记成 luoli-unsaved 标记（媒体类型；字节数），不留 base64', async () => {
+    const { cat, fileStore, body } = await recorded('telegram');
+    expect(fileStore.names()).toEqual([]);
+    expect(body).toContain(`luoli-unsaved:image/png;${cat.length}`);
+    expect(body).not.toContain(Buffer.from(cat).toString('base64'));
+    expect(body).not.toContain('luoli-file:');
+  });
+
+  it('网页会话（存进文件存储）：图片记成 luoli-file 地址', async () => {
+    const { cat, fileStore, body } = await recorded('web');
+    expect(fileStore.names()).toHaveLength(1);
+    expect(body).toContain(`luoli-file:${fileStore.names()[0]}`);
+    expect(body).not.toContain(Buffer.from(cat).toString('base64'));
+    expect(body).not.toContain('luoli-unsaved:');
   });
 });

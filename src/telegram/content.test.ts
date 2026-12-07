@@ -736,6 +736,55 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       });
     });
 
+    it('被回复的是洛璃发的文件（照片、视频、文件、音频、动图；ADR-0024）：照收到的消息的写法，说明文字接在后面，不下载', async () => {
+      const { options, downloads } = downloader();
+      const textOf = async (fields: Partial<TelegramRaw>) => {
+        const replyTo = (
+          await toAppendInput([replying({ from: botUser, ...fields })], {
+            ...options,
+            bot: { id: '999' },
+          })
+        )?.replyTo;
+        expect(replyTo?.assistant).toBe(true);
+        return replyTo?.text;
+      };
+      const file = { file_id: 'f', file_unique_id: 'u' };
+      expect(await textOf({ photo: [photo('p', 1280, 960)], caption: '看看这些' })).toBe(
+        '[图片]\n看看这些',
+      );
+      expect(
+        await textOf({
+          video: {
+            ...file,
+            width: 640,
+            height: 360,
+            duration: 13,
+            file_name: 'clip.mp4',
+            mime_type: 'video/mp4',
+          },
+          caption: '一段视频',
+        } as Partial<TelegramRaw>),
+      ).toBe('[视频 0:13]\n一段视频');
+      expect(
+        await textOf({
+          document: { ...file, file_name: '报告.pdf', mime_type: 'application/pdf' },
+        } as Partial<TelegramRaw>),
+      ).toBe('[文件 报告.pdf]');
+      expect(
+        await textOf({
+          audio: { ...file, duration: 200, file_name: 'song.mp3', mime_type: 'audio/mpeg' },
+        } as Partial<TelegramRaw>),
+      ).toBe('[音频 song.mp3]');
+      // 动图：Telegram 同时给 animation 和 document
+      expect(
+        await textOf({
+          animation: { ...file, width: 10, height: 20, duration: 1, file_name: 'fun.gif.mp4' },
+          document: { ...file, file_name: 'fun.gif.mp4', mime_type: 'video/mp4' },
+        } as Partial<TelegramRaw>),
+      ).toBe('[GIF]');
+      expect(downloads).toEqual([]);
+    });
+
     it('被回复的消息带 sender_chat：名称取它的标题，uid 取它的 chat id（不管有没有发送者）；都没有时不带', async () => {
       expect(
         (await input(replying({ sender_chat: channel, text: '频道的帖子' })))?.replyTo,

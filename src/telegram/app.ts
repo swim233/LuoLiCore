@@ -10,6 +10,7 @@ import {
   type RoundNotice,
 } from './bot.js';
 import type { TelegramConfig } from './config.js';
+import { fileRequest } from './files.js';
 import type { TelegramRaw } from './message.js';
 
 /** 和 Telegram 的连接（洛璃服务的状态里用） */
@@ -122,6 +123,16 @@ export async function startTelegram({
           message,
           replyTo === undefined ? undefined : String(replyTo),
         ),
+      // 发文件（ADR-0024）：一律 multipart 上传字节，方法和字段见 files.ts 的 fileRequest
+      sendFiles: (target, files, { caption, replyTo, signal }) =>
+        adapter.postFiles(threadId(target), fileRequest(files, caption), {
+          ...(replyTo === undefined ? {} : { replyTo: String(replyTo) }),
+          ...(signal ? { signal } : {}),
+        }),
+      chatAction: (target, action) =>
+        action === 'typing'
+          ? adapter.startTyping(threadId(target))
+          : adapter.chatAction(threadId(target), action),
     },
     download: (fileId) => adapter.download(fileId),
     albumOf: (raw) => adapter.takeAlbum(raw),

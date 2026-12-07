@@ -68,14 +68,14 @@ export type SendFilesDeps = {
   /** 安全请求的请求器（下载用，跟随跳转） */
   requester: Requester;
   /** 各平台的投递方 */
-  deliveries: Pick<Deliveries, 'has' | 'deliver'>;
+  deliveries: Pick<Deliveries, 'has' | 'prepare' | 'deliver'>;
   /** 会话所在的平台（web、telegram、cli……）；查不到这个会话时 undefined */
   platformOf: (conversationId: string) => Promise<string | undefined>;
 };
 
 /**
  * 会话所在的平台。CLI 会话以错误结束（给模型看的原文）；没有会话 id、查不到这个会话、平台没有投递方时是内部
- * 错误（核心服务里走不到；Telegram 在第 5 步登记投递方以前也是这样）
+ * 错误（核心服务里走不到；没启动 Telegram 前端时 Telegram 会话里也是这样）
  */
 async function platformFor(
   deps: SendFilesDeps,
@@ -284,24 +284,35 @@ export function createSendFileTools(deps: () => SendFilesDeps): ToolDefinition[]
       if (urls.length > maxItems) throw new ToolError(errors.urlsTooMany);
       const text = captionOf(caption);
 
-      const prepared = await prepareUrls(urls, {
-        requester: current.requester,
-        signal: ctx.abortSignal,
-        logger: ctx.logger,
-      });
-      ctx.abortSignal.throwIfAborted();
-      const groups = groupFiles(prepared.files);
-      const outcomes =
-        groups.length === 0
-          ? []
-          : await current.deliveries.deliver(platform, {
-              conversationId: id,
-              groups,
-              ...(text !== undefined ? { caption: text } : {}),
-              triggers: ctx.triggers,
-              signal: ctx.abortSignal,
-              logger: ctx.logger,
-            });
+      // 开始下载：告诉投递方（Telegram 显示「正在发送文件」），投递结束、出错、被中止时收回
+      const call = ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {};
+      const release = current.deliveries.prepare(platform, { conversationId: id, ...call });
+      let prepared: Awaited<ReturnType<typeof prepareUrls>>;
+      let groups: PreparedFile[][];
+      let outcomes: FileOutcome[][];
+      try {
+        prepared = await prepareUrls(urls, {
+          requester: current.requester,
+          signal: ctx.abortSignal,
+          logger: ctx.logger,
+        });
+        ctx.abortSignal.throwIfAborted();
+        groups = groupFiles(prepared.files);
+        outcomes =
+          groups.length === 0
+            ? []
+            : await current.deliveries.deliver(platform, {
+                conversationId: id,
+                ...call,
+                groups,
+                ...(text !== undefined ? { caption: text } : {}),
+                triggers: ctx.triggers,
+                signal: ctx.abortSignal,
+                logger: ctx.logger,
+              });
+      } finally {
+        release();
+      }
       const settled = settle(groups, outcomes);
       const failed = [...prepared.failed, ...settled.failed].sort((a, b) => a.index - b.index);
       ctx.logger.info(
@@ -364,6 +375,7 @@ export function createSendFileTools(deps: () => SendFilesDeps): ToolDefinition[]
       const groups = groupFiles(prepared);
       const outcomes = await current.deliveries.deliver(platform, {
         conversationId: id,
+        ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
         groups,
         ...(text !== undefined ? { caption: text } : {}),
         triggers: ctx.triggers,

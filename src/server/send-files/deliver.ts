@@ -2,18 +2,26 @@ import { errorKind, type FileStore, type Logger, type Trigger } from '../../core
 import type { PreparedFile } from './types.js';
 
 // 投递（ADR-0024）：两个工具把分好的组交给会话所在平台的投递方，等它回来（同步的）才写结果。
-// 网页会话的投递方在这里（存进文件存储），由核心服务登记；Telegram 的由 Telegram 前端启动时登记（第 5 步）；
-// CLI 会话没有投递方，工具一开始就报错
+// 网页会话的投递方在这里（存进文件存储），由核心服务登记；Telegram 的由核心服务在 Telegram 前端启动以后登记
+// （src/server/telegram.ts）；CLI 会话没有投递方，工具一开始就报错
 
 /** 投递这一步没发出的原因（发给模型的原文，用户审过） */
 export const deliveryReasons = {
   saveFailed: '保存失败',
+  /** Telegram 返回了错误（error_code） */
   rejected: (status: number) => `发送失败（Telegram 返回 ${status}）`,
+  /** 连不上 Telegram：网络错误、连接超时等拿不到状态码的 */
+  network: '发送失败：网络错误',
 } as const;
 
 /** 交给投递方的一次投递 */
 export type DeliveryRequest = {
   conversationId: string;
+  /**
+   * 这次工具调用的 id（工具的 ctx.toolCallId）：Telegram 据此等这次回复里在这个调用之前说的话发出去，再发文件。
+   * 测试里自己拼的工具上下文可以没有，这时不等
+   */
+  toolCallId?: string;
   /** 分好的组（见 group.ts 的 groupFiles），照发送的先后；一组是一次发送 */
   groups: ReadonlyArray<readonly PreparedFile[]>;
   /** 说明文字（去掉了首尾空白）；没填时没有。显示在第一组下面 */
@@ -32,25 +40,59 @@ export type FileOutcome = { sent: true; file?: string } | { sent: false; reason:
 /** 一个平台的投递方：逐组、逐个文件给出结果，和 groups 一一对应。被中止时抛出 */
 export type Deliverer = (request: DeliveryRequest) => Promise<FileOutcome[][]>;
 
+/** 开始准备（下载）时告诉投递方的：哪个会话、哪次工具调用 */
+export type PrepareRequest = { conversationId: string; toolCallId?: string };
+
+/**
+ * 开始准备：工具查完参数、开始下载之前调用（Telegram 据此显示「正在发送文件」），返回收回的函数，投递结束、
+ * 工具出错或被中止时调用（调几次都行）。只是显示用的，出错不影响投递
+ */
+export type Preparer = (request: PrepareRequest) => () => void;
+
 /** 各平台的投递方 */
 export type Deliveries = {
-  /** 登记一个平台的投递方（同一个平台再登记换成新的） */
-  register(platform: string, deliverer: Deliverer): void;
+  /**
+   * 登记一个平台的投递方（同一个平台再登记换成新的）；prepare 是可选的「开始准备」（网页会话不用）
+   */
+  register(platform: string, deliverer: Deliverer, options?: { prepare?: Preparer }): void;
   /** 这个平台有没有投递方 */
   has(platform: string): boolean;
+  /** 开始准备（见 Preparer）；这个平台没登记「开始准备」时什么都不做 */
+  prepare(platform: string, request: PrepareRequest): () => void;
   /** 交给这个平台的投递方；没有投递方时抛错（内部错误，不是给模型看的原因） */
   deliver(platform: string, request: DeliveryRequest): Promise<FileOutcome[][]>;
 };
 
 export function createDeliveries(): Deliveries {
-  const deliverers = new Map<string, Deliverer>();
+  const deliverers = new Map<string, { deliver: Deliverer; prepare?: Preparer }>();
   return {
-    register: (platform, deliverer) => void deliverers.set(platform, deliverer),
+    register: (platform, deliver, options = {}) =>
+      void deliverers.set(platform, { deliver, ...options }),
     has: (platform) => deliverers.has(platform),
+    prepare(platform, request) {
+      const prepare = deliverers.get(platform)?.prepare;
+      if (!prepare) return () => {};
+      let release: () => void;
+      try {
+        release = prepare(request);
+      } catch {
+        return () => {};
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        try {
+          release();
+        } catch {
+          // 只是显示用的，收回出错不影响投递
+        }
+      };
+    },
     async deliver(platform, request) {
       const deliverer = deliverers.get(platform);
       if (!deliverer) throw new Error(`没有登记 ${platform} 平台的投递方`);
-      const outcomes = await deliverer(request);
+      const outcomes = await deliverer.deliver(request);
       // 结果要和组一一对应（投递方写错了才会对不上：内部错误）
       const matches =
         outcomes.length === request.groups.length &&

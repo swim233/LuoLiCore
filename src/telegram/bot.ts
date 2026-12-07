@@ -18,6 +18,14 @@ import type { InFlight } from './arrivals.js';
 import { parseCommand, type TelegramCommand } from './command.js';
 import type { TelegramSettings } from './config.js';
 import { editedText, toAppendInput } from './content.js';
+import {
+  FileSendError,
+  fileMethod,
+  uploadAction,
+  type ChatAction,
+  type FileSendFailure,
+  type TelegramUpload,
+} from './files.js';
 import { contextNoticePlain, contextNoticeRich, type ContextNotice } from './context-notice.js';
 import { plainWithFooter, usageFooter, type MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
@@ -56,6 +64,34 @@ export type Sender = {
    * 这一条时抛 RichMessageError（unsupported、rejected），由调用方改发普通消息；别的失败原样抛出
    */
   sendRich(target: ChatTarget, message: InputRichMessage, replyTo?: number): Promise<void>;
+  /**
+   * 显示发送的状态（sendChatAction），如发文件时的 upload_photo（ADR-0024）。没有时只显示「正在输入」
+   */
+  chatAction?(target: ChatTarget, action: ChatAction): Promise<void>;
+  /**
+   * 发一组文件（ADR-0024）：一个是单独的一条，两个以上是相册；caption 是纯文字的说明（单独一条时写在它上面，
+   * 相册写在第一项上），引用的规则同 send。Telegram 返回错误、连不上时抛 FileSendError；被中止（signal）时原样
+   * 抛出中止的错误。没有时 Telegram 会话里发不了文件（deliverFiles 以内部错误结束）
+   */
+  sendFiles?(
+    target: ChatTarget,
+    files: readonly TelegramUpload[],
+    options: { caption?: string; replyTo?: number; signal?: AbortSignal },
+  ): Promise<void>;
+};
+
+/** 一组文件发没发出（ADR-0024）：没发出时是原因（Telegram 返回的状态码，或连不上） */
+export type FileGroupResult = { sent: true } | { sent: false; failure: FileSendFailure };
+
+/**
+ * 交给 bot 发的文件（ADR-0024，核心服务的发送文件的工具在执行时交来）：分好的组（照发送的先后，一组是一次发送）、
+ * 说明文字（写在第一组上）、这次工具调用的 id（等回复里在它之前的话发出去再发；没有时不等）、中止信号
+ */
+export type FileDelivery = {
+  toolCallId?: string;
+  groups: ReadonlyArray<readonly TelegramUpload[]>;
+  caption?: string;
+  signal: AbortSignal;
 };
 
 /**
@@ -153,11 +189,49 @@ type Round = {
   heldSince?: number;
   /** 等待合并的计时；在等在路上的消息时是等到上限的计时 */
   timer?: NodeJS.Timeout;
-  stopTyping: () => void;
+  /** 「正在输入」和发文件时的状态（见 keepTyping） */
+  activity: Activity;
+  /** 正在进行的那次回复（发文件要用它的聊天、引用和发送队列）；等待中、两次回复之间没有 */
+  current?: ReplyState;
   /** 这一轮结束时兑现 */
   done: Promise<void>;
   finish: () => void;
 };
+
+/** 「正在输入」：一轮里一直在发；发文件时换成上传的状态，结束后回到「正在输入」 */
+type Activity = {
+  /** 停下（这一轮结束） */
+  stop(): void;
+  /** 从现在起显示这个状态（马上发一次，之后照「正在输入」的间隔重发），返回收回的函数 */
+  show(action: ChatAction): () => void;
+};
+
+/**
+ * 正在进行的一次回复里发东西要用的（ADR-0024）：发到哪里、引用哪条、是不是「自行决定」的回复，按先后排的发送
+ * 队列（文字和文件都排进去），读到了哪些工具调用（toolCallId）：发文件的投递等它的工具调用被读到、调用之前的话
+ * 排进队列以后才排进去，所以一定在那些话后面发出
+ */
+type ReplyState = {
+  target: ChatTarget;
+  quote?: number;
+  decide: boolean;
+  fields: { conversationId: string };
+  /** 排进发送队列：前面的都发完才开始这一个 */
+  enqueue<T>(task: () => Promise<T>): Promise<T>;
+  /** 读到了的工具调用 */
+  reached: Set<string>;
+  /** 等某个工具调用被读到的投递 */
+  waiters: Array<{ toolCallId: string; resolve: () => void; reject: (error: unknown) => void }>;
+  /** 「自行决定」的回复攒着的文字和文件，按先后 */
+  kept: Kept[];
+  /** 这次回复的流读完了：之后来的投递、还在等的投递都以内部错误结束 */
+  ended: boolean;
+};
+
+/** 「自行决定」的回复攒着的一条：文字（连同尾部），或者一次投递的文件 */
+type Kept =
+  | { kind: 'text'; text: string; footer?: string }
+  | { kind: 'files'; groups: ReadonlyArray<readonly TelegramUpload[]>; caption?: string };
 
 /** 指令的结果：核心给的，或者失败 */
 type CommandOutcome = CompactResult | ClearResult | 'failed';
@@ -258,6 +332,8 @@ export function createTelegramBot({
 }) {
   // 按 chat id；正在打开的也在这里，同一个聊天不会建两个会话
   const sessions = new Map<string, Promise<Session>>();
+  // 打开好的会话，按会话 id（发文件时按会话 id 找）
+  const byConversation = new Map<string, Session>();
   // 关闭时中止还没完成的回复
   const stopping = new AbortController();
   // 一开始关闭就置位：之后不再打开会话、不再开始新的一轮
@@ -298,7 +374,9 @@ export function createTelegramBot({
     conversation: BotConversation,
     title: string | undefined,
   ): Session {
-    return { conversationId, chatId, conversation, title, commands: [] };
+    const session: Session = { conversationId, chatId, conversation, title, commands: [] };
+    byConversation.set(conversationId, session);
+    return session;
   }
 
   /** 已经打开好的会话（打开失败的不算） */
@@ -408,7 +486,7 @@ export function createTelegramBot({
       again: false,
       startedAt: Date.now(),
       ready: false,
-      stopTyping: keepTyping(target, { conversationId: session.conversationId }),
+      activity: keepTyping(target, { conversationId: session.conversationId }),
       done,
       finish,
     };
@@ -503,7 +581,7 @@ export function createTelegramBot({
         const { target, quote, triggers, tasks } = round;
         round.triggers = [];
         round.tasks = [];
-        await reply(session, { target, quote, triggers, tasks });
+        await reply(session, round, { target, quote, triggers, tasks });
         // 开始关闭后不再开始新的生成：宽限期只等进行中的那次
       } while (round.again && !closing);
     } catch (error) {
@@ -518,7 +596,7 @@ export function createTelegramBot({
 
   function endRound(session: Session, round: Round): void {
     clearTimeout(round.timer);
-    round.stopTyping();
+    round.activity.stop();
     if (session.round === round) session.round = undefined;
     round.finish();
     notify('end', session);
@@ -542,10 +620,14 @@ export function createTelegramBot({
    * 触发者交给核心（工具据此知道是谁让做的），到点的任务交给会话管理（「此刻」标出）。
    * 「自行决定」的回复（见 decideRound）：本来要发的每一条先按先后攒着（「正在输入」照常），流结束时
    * 再看：回了约定的标记（finish 段带 discarded）就一条都不发；否则攒下的照原样发出（出错时之后再发
-   * 失败提示），和普通回复发出的内容、先后一样，只是都在最后才发
+   * 失败提示），和普通回复发出的内容、先后一样，只是都在最后才发。
+   * 发文件（ADR-0024，见 deliverFiles）：文字和文件排在同一个发送队列里。读到一个工具调用的头一个段时，先把
+   * 它之前的话排进队列，再记下读到了这个调用；这个调用的投递等到它被读到才排进队列，所以文件一定在那些话
+   * 后面发出。「自行决定」的回复里文件和文字一样按先后攒着
    */
   async function reply(
     session: Session,
+    round: Round,
     {
       target,
       quote,
@@ -555,8 +637,28 @@ export function createTelegramBot({
   ): Promise<void> {
     const fields = { conversationId: session.conversationId };
     const decide = decideRound(tasks, triggers);
-    // 「自行决定」的回复攒着的几条（文字、尾部），流结束时再决定发不发
-    const kept: Array<{ text: string; footer?: string }> = [];
+    let tail: Promise<unknown> = Promise.resolve();
+    const state: ReplyState = {
+      target,
+      ...(quote === undefined ? {} : { quote }),
+      decide,
+      fields,
+      enqueue(task) {
+        const run = tail.then(task);
+        tail = run.then(
+          () => {},
+          () => {},
+        );
+        return run;
+      },
+      reached: new Set(),
+      waiters: [],
+      kept: [],
+      ended: false,
+    };
+    round.current = state;
+    // 「自行决定」的回复攒着的几条（文字、尾部、文件），流结束时再决定发不发
+    const { kept } = state;
     let discarded = false;
     // 流以 abort 段结束（只有服务退出时会有）
     let aborted = false;
@@ -582,66 +684,190 @@ export function createTelegramBot({
         if (!sent) break;
       }
     };
-    // 普通回复马上发；「自行决定」的回复先攒着
-    const flush = async (text: string, footer?: string) => {
-      if (decide) kept.push({ text, ...(footer === undefined ? {} : { footer }) });
-      else await sendNow(text, footer);
+    // 普通回复排进发送队列；「自行决定」的回复先攒着。排队、攒下都在调用的这一刻（同步）做完
+    const flush = (text: string, footer?: string): Promise<void> => {
+      // 全是空白的不发，也不攒（攒下的条数记进 telegram.decide_discarded）
+      if (!text.trim()) return Promise.resolve();
+      if (!decide) return state.enqueue(() => sendNow(text, footer));
+      kept.push({ kind: 'text', text, ...(footer === undefined ? {} : { footer }) });
+      return Promise.resolve();
     };
-    const startedAt = now();
-    const stream = session.conversation.reply({
-      abortSignal: stopping.signal,
-      triggers,
-      ...(tasks.length > 0 ? { tasks } : {}),
-    });
-    for await (const chunk of stream) {
-      // 正常完成：「自行决定」的回复回了约定的标记时 finish 段带着 discarded
-      if (chunk.type === 'finish') discarded = chunk.messageMetadata?.discarded === true;
-      if (chunk.type === 'abort') aborted = true;
-      if (held !== undefined) {
-        const text = held;
-        held = undefined;
-        if (chunk.type === 'finish') {
-          const footer = current().usage
-            ? usageFooter(chunk.messageMetadata?.usage, now() - startedAt)
-            : undefined;
-          await flush(text, footer);
-          continue;
+    try {
+      const startedAt = now();
+      const stream = session.conversation.reply({
+        abortSignal: stopping.signal,
+        triggers,
+        ...(tasks.length > 0 ? { tasks } : {}),
+      });
+      for await (const chunk of stream) {
+        // 正常完成：「自行决定」的回复回了约定的标记时 finish 段带着 discarded
+        if (chunk.type === 'finish') discarded = chunk.messageMetadata?.discarded === true;
+        if (chunk.type === 'abort') aborted = true;
+        if (held !== undefined) {
+          const text = held;
+          held = undefined;
+          if (chunk.type === 'finish') {
+            const footer = current().usage
+              ? usageFooter(chunk.messageMetadata?.usage, now() - startedAt)
+              : undefined;
+            await flush(text, footer);
+            continue;
+          }
+          // 中止的不发；别的段说明还没结束（又开始了一步，或出错），这一条照原样发出
+          if (chunk.type !== 'abort') await flush(text);
         }
-        // 中止的不发；别的段说明还没结束（又开始了一步，或出错），这一条照原样发出
-        if (chunk.type !== 'abort') await flush(text);
+        if (chunk.type === 'text-delta') pending += chunk.delta;
+        else if (chunk.type === 'start-step') toolInStep = false;
+        else if (chunk.type === 'reset-step') {
+          // 这一步重新生成：之前的输出作废（核心只在请求正常结束后放出工具段，所以这时其实不会有）
+          pending = '';
+          toolInStep = false;
+        } else if (chunk.type === 'error') {
+          failed = true;
+          pending = '';
+        } else if (startsToolCall(chunk)) {
+          toolInStep = true;
+          const text = pending;
+          pending = '';
+          // 先把调用之前的话排进队列，再记下读到了这个调用：它的投递排在这些话后面
+          const sending = flush(text);
+          reach(state, chunk.toolCallId);
+          await sending;
+        } else if (chunk.type === 'finish-step' && !failed) {
+          const text = pending;
+          pending = '';
+          // 调了工具的步后面还有一步，直接发；别的步留着等下一个段。没有可发的字时不留
+          if (toolInStep) await flush(text);
+          else if (text.trim()) held = text;
+        }
       }
-      if (chunk.type === 'text-delta') pending += chunk.delta;
-      else if (chunk.type === 'start-step') toolInStep = false;
-      else if (chunk.type === 'reset-step') {
-        // 这一步重新生成：之前的输出作废（核心只在请求正常结束后放出工具段，所以这时其实不会有）
-        pending = '';
-        toolInStep = false;
-      } else if (chunk.type === 'error') {
-        failed = true;
-        pending = '';
-      } else if (startsToolCall(chunk)) {
-        toolInStep = true;
-        const text = pending;
-        pending = '';
-        await flush(text);
-      } else if (chunk.type === 'finish-step' && !failed) {
-        const text = pending;
-        pending = '';
-        // 调了工具的步后面还有一步，直接发；别的步留着等下一个段。没有可发的字时不留
-        if (toolInStep) await flush(text);
-        else if (text.trim()) held = text;
+      // Telegram 在关了；或者这是「自行决定」的回复而且被中止了，攒下的一条都不发。服务退出时总是
+      // 会话管理先中止回复（Telegram 要先等轮询停下才开始它的宽限），那时这里的 stopping 还没中止
+      if (stopping.signal.aborted || (decide && aborted)) return;
+      // 「自行决定」的回复：回了标记就都不发，否则把攒下的按先后发出（文件发送失败只记日志：工具早已返回）
+      if (decide) {
+        if (discarded) {
+          logger.info(
+            {
+              ...fields,
+              kept: kept.filter((item) => item.kind === 'text').length,
+              fileGroups: kept.reduce(
+                (count, item) => count + (item.kind === 'files' ? item.groups.length : 0),
+                0,
+              ),
+            },
+            'telegram.decide_discarded',
+          );
+        } else {
+          for (const item of kept) {
+            if (item.kind === 'text') await sendNow(item.text, item.footer);
+            else
+              await sendGroups(state, round.activity, item.groups, item.caption, stopping.signal);
+          }
+        }
+      }
+      // 错误详情由核心记进日志；群里只发固定提示
+      if (failed) await state.enqueue(() => send(target, current().errorText, quote, fields));
+    } finally {
+      endReply(state);
+      if (round.current === state) round.current = undefined;
+    }
+  }
+
+  /** 读到了这个工具调用：等它的投递排进发送队列 */
+  function reach(state: ReplyState, toolCallId: string): void {
+    state.reached.add(toolCallId);
+    state.waiters = state.waiters.filter((waiter) => {
+      if (waiter.toolCallId !== toolCallId) return true;
+      waiter.resolve();
+      return false;
+    });
+  }
+
+  /** 这次回复的流读完了：还在等的投递以内部错误结束（它们的工具调用再也读不到了） */
+  function endReply(state: ReplyState): void {
+    state.ended = true;
+    for (const waiter of state.waiters) waiter.reject(new Error('这次回复已经结束'));
+    state.waiters = [];
+  }
+
+  /** 等这个工具调用被读到；回复先结束了以内部错误结束，被中止时抛出中止的原因 */
+  function reached(state: ReplyState, toolCallId: string, signal: AbortSignal): Promise<void> {
+    if (state.reached.has(toolCallId)) return Promise.resolve();
+    if (state.ended) return Promise.reject(new Error('这次回复已经结束'));
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        state.waiters = state.waiters.filter((waiter) => waiter !== entry);
+        reject(signal.reason);
+      };
+      const entry = {
+        toolCallId,
+        resolve: () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        reject: (error: unknown) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      };
+      if (signal.aborted) return reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      state.waiters.push(entry);
+    });
+  }
+
+  /**
+   * 一组一组发文件（照发送的先后），每一组都引用这次回复引用的那条、发到同一个聊天和话题；说明文字只写在第一组
+   * 上。发的时候显示上传的状态（见 files.ts 的 uploadAction），发完回到「正在输入」。一组发出记一行
+   * telegram.files_sent（方法、几个文件、字节数、用时），失败记 telegram.send_failed（带方法），都不记文件名和说明
+   * 文字；一组失败不影响后面的组。被中止（signal，或 Telegram 前端关闭）时原样抛出，后面的组不再发
+   */
+  async function sendGroups(
+    state: ReplyState,
+    activity: Activity,
+    groups: ReadonlyArray<readonly TelegramUpload[]>,
+    caption: string | undefined,
+    signal: AbortSignal,
+  ): Promise<FileGroupResult[]> {
+    const sendFiles = sender.sendFiles;
+    if (!sendFiles) throw new Error('这个前端不能发文件');
+    const stopped = AbortSignal.any([signal, stopping.signal]);
+    const results: FileGroupResult[] = [];
+    for (const [index, group] of groups.entries()) {
+      stopped.throwIfAborted();
+      const method = fileMethod(group);
+      const release = activity.show(uploadAction(group));
+      const startedAt = Date.now();
+      try {
+        await sendFiles(state.target, group, {
+          ...(index === 0 && caption !== undefined ? { caption } : {}),
+          ...(state.quote === undefined ? {} : { replyTo: state.quote }),
+          signal: stopped,
+        });
+        logger.info(
+          {
+            ...state.fields,
+            method,
+            files: group.length,
+            bytes: group.reduce((sum, file) => sum + file.data.length, 0),
+            durationMs: Date.now() - startedAt,
+          },
+          'telegram.files_sent',
+        );
+        results.push({ sent: true });
+      } catch (error) {
+        if (stopped.aborted) throw stopped.reason ?? error;
+        sendFailed(method, error, state.fields);
+        results.push({
+          sent: false,
+          failure: error instanceof FileSendError ? error.failure : { kind: 'network' },
+        });
+      } finally {
+        release();
       }
     }
-    // Telegram 在关了；或者这是「自行决定」的回复而且被中止了，攒下的一条都不发。服务退出时总是
-    // 会话管理先中止回复（Telegram 要先等轮询停下才开始它的宽限），那时这里的 stopping 还没中止
-    if (stopping.signal.aborted || (decide && aborted)) return;
-    // 「自行决定」的回复：回了标记就都不发，否则把攒下的按先后发出
-    if (decide) {
-      if (discarded) logger.info({ ...fields, kept: kept.length }, 'telegram.decide_discarded');
-      else for (const { text, footer } of kept) await sendNow(text, footer);
-    }
-    // 错误详情由核心记进日志；群里只发固定提示
-    if (failed) await send(target, current().errorText, quote, fields);
+    return results;
   }
 
   // 不属于哪个会话的后台任务（还没有会话的聊天里回的提示）：idle、close 等它们
@@ -755,7 +981,7 @@ export function createTelegramBot({
     } catch (error) {
       running = Promise.reject(error);
     }
-    const stopTyping = command.kind === 'compact' ? keepTyping(target, fields) : () => {};
+    const typing = command.kind === 'compact' ? keepTyping(target, fields) : undefined;
     session.running = (async () => {
       try {
         let outcome: CommandOutcome;
@@ -778,7 +1004,7 @@ export function createTelegramBot({
             );
           }
         } finally {
-          stopTyping();
+          typing?.stop();
         }
         const endedAt = Date.now();
         // 压缩、清空成功、用量尾部开着：画出上下文前后的大小；别的情况只发固定的一句。
@@ -844,11 +1070,22 @@ export function createTelegramBot({
     await send(target, plain.text, replyTo, fields, plain.entities);
   }
 
-  /** 从现在起显示「正在输入」，每隔一段时间重发，直到调用返回的函数 */
-  function keepTyping(target: ChatTarget, fields: object): () => void {
+  /**
+   * 从现在起显示「正在输入」，每隔一段时间重发，直到 stop。show 换成发文件时的状态（马上发一次，之后照同样的
+   * 间隔重发），收回以后马上回到「正在输入」（或还没收回的上一个状态）。发送失败一轮只记一条日志
+   */
+  function keepTyping(target: ChatTarget, fields: object): Activity {
     let failed = false;
+    let stopped = false;
+    const actions: ChatAction[] = [];
     const typing = () => {
-      sender.typing(target).catch((error: unknown) => {
+      if (stopped) return;
+      const action = actions.at(-1);
+      const sending =
+        action === undefined || !sender.chatAction
+          ? sender.typing(target)
+          : sender.chatAction(target, action);
+      sending.catch((error: unknown) => {
         // 网络不通时每次都会失败，一轮只记一条
         if (failed) return;
         failed = true;
@@ -861,7 +1098,23 @@ export function createTelegramBot({
     typing();
     const timer = setInterval(typing, typingIntervalMs);
     timer.unref();
-    return () => clearInterval(timer);
+    return {
+      stop() {
+        stopped = true;
+        clearInterval(timer);
+      },
+      show(action) {
+        actions.push(action);
+        typing();
+        let shown = true;
+        return () => {
+          if (!shown) return;
+          shown = false;
+          actions.splice(actions.lastIndexOf(action), 1);
+          typing();
+        };
+      },
+    };
   }
 
   /**
@@ -1133,6 +1386,41 @@ export function createTelegramBot({
     },
 
     /**
+     * 发文件（ADR-0024，核心服务的发送文件的工具在执行时交来）：发到这个会话正在进行的那次回复的聊天和话题，
+     * 每一组都引用那次回复引用的那条。先等这次工具调用在回复流里被读到（它之前的话排进了发送队列），再把这次的
+     * 文件排进同一个队列：文件一定在那些话后面发出，同一次回复里的几次投递一个一个发、不交错。返回每一组发没
+     * 发出（见 sendGroups）。「自行决定」的回复里先攒着、马上返回全部发出，流结束时再照先后发（回了标记、被中止
+     * 时都不发）。被中止（signal、Telegram 前端关闭）时原样抛出；会话不是这里打开的、此刻没有进行中的回复时
+     * 以内部错误结束（核心服务里走不到）
+     */
+    async deliverFiles(conversationId: string, delivery: FileDelivery): Promise<FileGroupResult[]> {
+      const session = byConversation.get(conversationId);
+      const round = session?.round;
+      const state = round?.current;
+      if (!round || !state) throw new Error(`会话 ${conversationId} 此刻没有进行中的回复`);
+      if (!sender.sendFiles) throw new Error('这个前端不能发文件');
+      const { toolCallId, groups, caption, signal } = delivery;
+      if (toolCallId !== undefined) await reached(state, toolCallId, signal);
+      signal.throwIfAborted();
+      if (state.decide) {
+        state.kept.push({ kind: 'files', groups, ...(caption === undefined ? {} : { caption }) });
+        return groups.map(() => ({ sent: true }));
+      }
+      return state.enqueue(() => sendGroups(state, round.activity, groups, caption, signal));
+    },
+
+    /**
+     * 开始准备发文件（ADR-0024，核心服务的 send_file 开始下载时）：这个会话正在回复时显示 upload_document（还不知道
+     * 文件的类型），返回收回的函数。「自行决定」的回复里不显示（照旧只有「正在输入」）；没有进行中的回复时什么都
+     * 不做
+     */
+    prepareFiles(conversationId: string): () => void {
+      const round = byConversation.get(conversationId)?.round;
+      if (!round?.current || round.current.decide) return () => {};
+      return round.activity.show('upload_document');
+    },
+
+    /**
      * 任务到点（ADR-0010）：事件已经写进会话，当作一次触发，走等待合并那一套（空闲时等待合并，
      * 等待中并进这一轮，回复中这次发出后再回复一次），回复引用最后一个任务的来源消息。
      * 发到会话的平台 id（chat id）那个群。以下情况不回复，只记一行 telegram.due_skipped
@@ -1272,7 +1560,12 @@ function targetOf(trigger: TelegramRaw): ChatTarget {
 }
 
 /** 一次工具调用在回复流里的头一个段：参数开始流出、完整的调用、或不合规的调用 */
-function startsToolCall(chunk: MessageChunk): boolean {
+function startsToolCall(
+  chunk: MessageChunk,
+): chunk is Extract<
+  MessageChunk,
+  { type: 'tool-input-start' | 'tool-input-available' | 'tool-input-error' }
+> {
   return (
     chunk.type === 'tool-input-start' ||
     chunk.type === 'tool-input-available' ||

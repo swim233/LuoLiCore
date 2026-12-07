@@ -11,7 +11,35 @@ export { richParts } from './fake-rich.js';
 /** 测试用的本地 Bot API：收到的请求都记下来，更新由测试推送 */
 export type FakeTelegram = Awaited<ReturnType<typeof startFakeTelegram>>;
 
-export type ApiCall = { method: string; token: string; body: Record<string, unknown> };
+/**
+ * 收到的一个请求：方法、token、请求体（JSON 的原样；multipart 的是各个普通字段，都是字符串）、multipart 里上传的
+ * 文件（字段名、文件名、类型、字节）
+ */
+export type ApiCall = {
+  method: string;
+  token: string;
+  body: Record<string, unknown>;
+  uploads?: Upload[];
+};
+
+/** multipart 里上传的一个文件 */
+export type Upload = { field: string; filename: string; mediaType: string; data: Uint8Array };
+
+/**
+ * bot 发出的一个媒体（sendPhoto 等单独一条，或相册里的一项）：发法、上传的文件、说明文字（有时），视频、动图的
+ * 宽高、时长和 supports_streaming（有时，照收到的写法）
+ */
+export type DeliveredMedia = {
+  type: 'photo' | 'video' | 'audio' | 'animation' | 'document';
+  filename: string;
+  mediaType: string;
+  data: Uint8Array;
+  caption?: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+  supportsStreaming?: boolean;
+};
 
 export const fakeBot: TelegramUser = {
   id: 999,
@@ -22,12 +50,13 @@ export const fakeBot: TelegramUser = {
 
 /**
  * 群里看得到的一条 bot 发的消息：哪一种（plain 是 sendMessage 发的普通消息，rich 是 sendRichMessage
- * 发的富文本消息）、在哪个聊天、正文、尾部（有时）、引用了哪条（没引用时没有）。正文与尾部怎么分见
- * richParts（fake-rich.ts）、plainParts。rich 是收到的 rich_message 原样，entities 是普通消息收到的
- * 格式标记原样
+ * 发的富文本消息，media 是发文件的几个方法发的一条或一个相册）、在哪个聊天、正文、尾部（有时）、引用了哪条
+ * （没引用时没有）。正文与尾部怎么分见 richParts（fake-rich.ts）、plainParts。rich 是收到的 rich_message 原样，
+ * entities 是普通消息收到的格式标记原样。media 的正文是说明文字（没有时是空的），另有方法、论坛话题（有时）和
+ * 各个媒体
  */
 export type Delivered = {
-  kind: 'plain' | 'rich';
+  kind: 'plain' | 'rich' | 'media';
   chatId: string;
   messageId: number;
   text: string;
@@ -35,6 +64,9 @@ export type Delivered = {
   replyTo?: number;
   rich?: InputRichMessage;
   entities?: MessageEntity[];
+  method?: string;
+  threadId?: number;
+  media?: DeliveredMedia[];
 };
 
 /** 让发送失败：状态码与 Telegram 的说明文字 */
@@ -42,7 +74,8 @@ export type SendFailure = { status: number; description: string };
 
 /**
  * 只实现前端用到的方法：getMe、deleteWebhook、getUpdates（长轮询）、
- * sendMessage、sendRichMessage、sendChatAction、getFile、setMyCommands，以及文件下载
+ * sendMessage、sendRichMessage、sendChatAction、getFile、setMyCommands，发文件的 sendPhoto、sendVideo、
+ * sendAudio、sendAnimation、sendDocument、sendMediaGroup（只收 multipart 上传，见 sendMedia），以及文件下载
  * （/file/bot<token>/<路径>）。其他返回 404（真的 Bot API 对不认识的方法也是 404）。
  * 两种发送的引用照真的 Bot API：被引用的消息不在这个聊天里（没发过、被删了）时，
  * 带 allow_sending_without_reply 就不带引用发出，否则 400。
@@ -77,6 +110,12 @@ export async function startFakeTelegram() {
   const fileHolds = new Map<string, { gate: Promise<void>; release: () => void }>();
   // 下载请求的文件路径（地址里的 token 不记）
   const downloads: string[] = [];
+  // 发文件的几个方法依次按这里失败（drop 是不回应、断开连接）；空了就成功
+  const fileFailures: Array<SendFailure | 'drop'> = [];
+  // 发文件要等它放行才回应；关闭时都放行
+  let fileHold: { gate: Promise<void>; release: () => void } | undefined;
+  // sendMessage、sendRichMessage 要等这么久才回应（毫秒）
+  let sendDelayMs = 0;
   // 每个聊天里现有的消息（推送的、bot 发的；删掉的去掉），按 chat id
   const existing = new Map<string, Set<number>>();
   const exists = (chatId: string, messageId: number) =>
@@ -95,13 +134,22 @@ export async function startFakeTelegram() {
     const file = /^\/file\/bot[^/]+\/files\/(.+)$/.exec(request.url ?? '');
     if (file) return download(decodeURIComponent(file[1]!), response);
     const match = /^\/bot([^/]+)\/(\w+)$/.exec(request.url ?? '');
-    let raw = '';
-    for await (const chunk of request) raw += chunk;
-    const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const raw = Buffer.concat(chunks);
+    const contentType = request.headers['content-type'] ?? '';
+    const multipart = contentType.startsWith('multipart/form-data')
+      ? await parseMultipart(raw, contentType)
+      : undefined;
+    const body =
+      multipart?.fields ??
+      (raw.length ? (JSON.parse(raw.toString('utf8')) as Record<string, unknown>) : {});
     if (!match)
       return reply(response, 404, { ok: false, error_code: 404, description: 'Not Found' });
     const [, token, method] = match as unknown as [string, string, string];
-    if (method !== 'getUpdates') calls.push({ method, token, body });
+    if (method !== 'getUpdates') {
+      calls.push({ method, token, body, ...(multipart ? { uploads: multipart.uploads } : {}) });
+    }
     switch (method) {
       case 'getMe':
         return ok(response, fakeBot);
@@ -136,10 +184,25 @@ export async function startFakeTelegram() {
         return ok(response, { file_id: fileId, file_path: `files/${fileId}` });
       }
       case 'sendMessage':
+        if (sendDelayMs) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
         return send(response, 'plain', body);
       case 'sendRichMessage':
         if (!richSupported) return notFound(response);
+        if (sendDelayMs) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
         return send(response, 'rich', body);
+      case 'sendPhoto':
+      case 'sendVideo':
+      case 'sendAudio':
+      case 'sendAnimation':
+      case 'sendDocument':
+      case 'sendMediaGroup': {
+        await fileHold?.gate;
+        const failure = fileFailures.shift();
+        // 不回应、断开连接：发送方拿不到状态码（像网络断了）
+        if (failure === 'drop') return void request.socket.destroy();
+        if (failure) return fail(response, failure.status, failure.description);
+        return sendMedia(response, method, body, multipart?.uploads);
+      }
       default:
         return notFound(response);
     }
@@ -202,6 +265,99 @@ export async function startFakeTelegram() {
       ...(entities ? { entities } : {}),
     });
     return ok(response, sent);
+  }
+
+  /**
+   * 发文件的几个方法（ADR-0024）：只收 multipart（文件要上传，不收 file_id、网址），照真的接口查几样：要上传的
+   * 字段在、相册 2 到 10 项、文件和音频只和同类放一组、动图不进相册、说明文字不超过 1024 个字符；引用的规则
+   * 同 sendMessage。发出时记进 delivered（一条或一个相册算一条），返回 Message（相册是 Message 的数组）
+   */
+  function sendMedia(
+    response: ServerResponse,
+    method: string,
+    body: Record<string, unknown>,
+    uploads: Upload[] | undefined,
+  ): void {
+    if (!uploads) return fail(response, 400, 'Bad Request: there is no file in the request');
+    const field = (name: string) => uploads.find((upload) => upload.field === name);
+    const singles: Record<string, DeliveredMedia['type']> = {
+      sendPhoto: 'photo',
+      sendVideo: 'video',
+      sendAudio: 'audio',
+      sendAnimation: 'animation',
+      sendDocument: 'document',
+    };
+    const number = (value: unknown) => (value === undefined ? undefined : Number(value));
+    let media: DeliveredMedia[];
+    if (method === 'sendMediaGroup') {
+      const items = JSON.parse(String(body.media ?? '[]')) as Array<Record<string, unknown>>;
+      if (items.length < 2 || items.length > 10) {
+        return fail(response, 400, 'Bad Request: wrong number of media in the album');
+      }
+      const types = new Set(items.map((item) => String(item.type)));
+      const mixed =
+        types.has('animation') || ((types.has('document') || types.has('audio')) && types.size > 1);
+      if (mixed) return fail(response, 400, 'Bad Request: invalid media group');
+      media = [];
+      for (const item of items) {
+        const name = /^attach:\/\/(.+)$/.exec(String(item.media))?.[1];
+        const upload = name === undefined ? undefined : field(name);
+        if (!upload) return fail(response, 400, 'Bad Request: wrong file identifier');
+        media.push(mediaOf(item.type as DeliveredMedia['type'], upload, item));
+      }
+    } else {
+      const type = singles[method]!;
+      const upload = field(type);
+      if (!upload) return fail(response, 400, `Bad Request: there is no ${type} in the request`);
+      media = [
+        mediaOf(type, upload, {
+          caption: body.caption,
+          width: number(body.width),
+          height: number(body.height),
+          duration: number(body.duration),
+          supports_streaming:
+            body.supports_streaming === undefined ? undefined : body.supports_streaming === 'true',
+        }),
+      ];
+    }
+    if (media.some((item) => [...(item.caption ?? '')].length > 1024)) {
+      return fail(response, 400, 'Bad Request: message caption is too long');
+    }
+    const chatId = String(body.chat_id);
+    const quoted =
+      body.reply_parameters === undefined
+        ? undefined
+        : (JSON.parse(String(body.reply_parameters)) as {
+            message_id: number;
+            allow_sending_without_reply?: boolean;
+          });
+    const replyTo = quoted && exists(chatId, quoted.message_id) ? quoted.message_id : undefined;
+    if (quoted && replyTo === undefined && !quoted.allow_sending_without_reply) {
+      return fail(response, 400, 'Bad Request: message to be replied not found');
+    }
+    const threadId = number(body.message_thread_id);
+    const messages = media.map((item) => {
+      const sent = {
+        message_id: nextMessageId++,
+        chat: { id: Number(chatId), type: Number(chatId) < 0 ? 'supergroup' : 'private' },
+        date: Math.floor(Date.now() / 1000),
+        from: fakeBot,
+        ...(item.caption === undefined ? {} : { caption: item.caption }),
+      } as TelegramMessage;
+      remember(chatId, sent.message_id);
+      return sent;
+    });
+    delivered.push({
+      kind: 'media',
+      chatId,
+      messageId: messages[0]!.message_id,
+      text: media.find((item) => item.caption !== undefined)?.caption ?? '',
+      ...(replyTo === undefined ? {} : { replyTo }),
+      method,
+      ...(threadId === undefined ? {} : { threadId }),
+      media,
+    });
+    return ok(response, method === 'sendMediaGroup' ? messages : messages[0]);
   }
 
   async function download(fileId: string, response: ServerResponse): Promise<void> {
@@ -332,6 +488,25 @@ export async function startFakeTelegram() {
     failRichSends(...failures: SendFailure[]) {
       richFailures.push(...failures);
     },
+    /** 之后发文件的请求依次这样失败：状态码和说明，或者 'drop'（不回应、断开连接，像网络断了） */
+    failFileSends(...failures: Array<SendFailure | 'drop'>) {
+      fileFailures.push(...failures);
+    },
+    /** 之后发文件的请求先不回应，等调用返回的函数才回应（关闭时也回应） */
+    holdFileSends(): () => void {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const hold = { gate, release: () => release() };
+      fileHold = hold;
+      return () => {
+        if (fileHold === hold) fileHold = undefined;
+        hold.release();
+      };
+    },
+    /** 之后的 sendMessage、sendRichMessage 要等这么久才回应（毫秒）；0 恢复 */
+    delaySends(ms: number) {
+      sendDelayMs = ms;
+    },
     /** 之后不认识 sendRichMessage（像旧版的服务端）：和别的不认识的方法一样回 404 */
     dropRichMessages() {
       richSupported = false;
@@ -347,6 +522,7 @@ export async function startFakeTelegram() {
     async close(): Promise<void> {
       for (const wake of [...waiting]) wake();
       for (const hold of fileHolds.values()) hold.release();
+      fileHold?.release();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     },
@@ -403,4 +579,48 @@ function notFound(response: ServerResponse): void {
 function reply(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json' });
   response.end(JSON.stringify(body));
+}
+
+/** multipart 的请求体：普通字段（字符串）和上传的文件 */
+async function parseMultipart(
+  raw: Buffer,
+  contentType: string,
+): Promise<{ fields: Record<string, string>; uploads: Upload[] }> {
+  const form = await new Response(new Uint8Array(raw), {
+    headers: { 'content-type': contentType },
+  }).formData();
+  const fields: Record<string, string> = {};
+  const uploads: Upload[] = [];
+  for (const [field, value] of form.entries()) {
+    if (typeof value === 'string') fields[field] = value;
+    else {
+      uploads.push({
+        field,
+        filename: value.name,
+        mediaType: value.type,
+        data: new Uint8Array(await value.arrayBuffer()),
+      });
+    }
+  }
+  return { fields, uploads };
+}
+
+/** 一个媒体：发法、上传的文件、说明文字和视频、动图的几个字段（有的才写） */
+function mediaOf(
+  type: DeliveredMedia['type'],
+  upload: Upload,
+  fields: Record<string, unknown>,
+): DeliveredMedia {
+  const { caption, width, height, duration, supports_streaming } = fields;
+  return {
+    type,
+    filename: upload.filename,
+    mediaType: upload.mediaType,
+    data: upload.data,
+    ...(caption === undefined ? {} : { caption: String(caption) }),
+    ...(width === undefined ? {} : { width: Number(width) }),
+    ...(height === undefined ? {} : { height: Number(height) }),
+    ...(duration === undefined ? {} : { duration: Number(duration) }),
+    ...(supports_streaming === undefined ? {} : { supportsStreaming: Boolean(supports_streaming) }),
+  };
 }

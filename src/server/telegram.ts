@@ -3,6 +3,7 @@ import { startTelegram } from '../telegram/app.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import type { Events } from './events.js';
 import type { Live } from './live.js';
+import { deliveryReasons, type Deliveries, type FileOutcome } from './send-files/deliver.js';
 import type { Sessions } from './sessions.js';
 import type { Status } from './status.js';
 import type { TaskService } from './tasks/service.js';
@@ -13,6 +14,9 @@ import type { TaskService } from './tasks/service.js';
  * （这时已经拿到 bot 的用户名）。启动期间的连接变化不单独推，由启动好后的那一次带上。
  * 给了任务服务时，启动好之后登记 Telegram 的到点入口：交给 bot 当作一次触发，马上返回；
  * 「这个会话还收不收」由 bot 照白名单回答。
+ * 给了投递方时，登记 Telegram 的投递（ADR-0024，发送文件的两个工具用）：文件交给 bot，发到这个会话正在进行的
+ * 那次回复的聊天；没发出的组照 bot 给的原因换成给模型看的那一句（Telegram 返回的状态码，或连不上）。开始下载时
+ * 由 bot 显示上传的状态。
  * 其余参数原样交给 startTelegram（测试里调小轮询的时长）
  */
 export async function startTelegramFrontend({
@@ -24,6 +28,7 @@ export async function startTelegramFrontend({
   status,
   events,
   tasks,
+  deliveries,
   ...options
 }: {
   config: TelegramConfig;
@@ -37,6 +42,8 @@ export async function startTelegramFrontend({
   events?: Pick<Events, 'broadcast'>;
   /** 任务服务：登记到点入口 */
   tasks?: Pick<TaskService, 'setEntrance'>;
+  /** 发送文件的投递方：登记 Telegram 的投递 */
+  deliveries?: Pick<Deliveries, 'register'>;
 } & Pick<
   Parameters<typeof startTelegram>[0],
   'pollTimeoutSeconds' | 'typingIntervalMs' | 'state'
@@ -59,6 +66,31 @@ export async function startTelegramFrontend({
     deliver: ({ conversationId, tasks: due }) => telegram.bot.due({ conversationId, tasks: due }),
     accepts: (conversationId) => telegram.bot.accepts(conversationId),
   });
+  deliveries?.register(
+    'telegram',
+    async ({ conversationId, toolCallId, groups, caption, signal }) => {
+      const results = await telegram.bot.deliverFiles(conversationId, {
+        ...(toolCallId === undefined ? {} : { toolCallId }),
+        groups,
+        ...(caption === undefined ? {} : { caption }),
+        signal,
+      });
+      return groups.map((group, at): FileOutcome[] => {
+        const result = results[at]!;
+        const outcome: FileOutcome = result.sent
+          ? { sent: true }
+          : {
+              sent: false,
+              reason:
+                result.failure.kind === 'rejected'
+                  ? deliveryReasons.rejected(result.failure.status)
+                  : deliveryReasons.network,
+            };
+        return group.map(() => outcome);
+      });
+    },
+    { prepare: ({ conversationId }) => telegram.bot.prepareFiles(conversationId) },
+  );
   started = true;
   announce();
   return telegram;

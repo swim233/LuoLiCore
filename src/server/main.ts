@@ -213,8 +213,8 @@ try {
 const fileStore = openFileStore(config.filesDir);
 
 // 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），投递按会话所在的平台交给登记的投递方。
-// 网页会话的存进文件存储，在这里登记；Telegram 的由 Telegram 前端登记（还没有时 Telegram 会话里两个工具以内部
-// 错误结束）；CLI 会话两个工具一开始就报错
+// 网页会话的存进文件存储，在这里登记；Telegram 的在 Telegram 前端启动以后登记（没启动时 Telegram 会话里两个工具
+// 以内部错误结束），文件不存；CLI 会话两个工具一开始就报错
 const deliveries = createDeliveries();
 deliveries.register('web', createWebDeliverer({ fileStore }));
 const sendFiles: SendFilesDeps = {
@@ -527,6 +527,7 @@ if (config.telegram) {
       status,
       events,
       tasks: taskService,
+      deliveries,
     });
   } catch (error) {
     await fail(`Telegram 启动失败：${(error as Error).message}`, web);

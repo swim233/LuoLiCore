@@ -6,6 +6,7 @@ import {
 import type { Logger as ChatLogger, WebhookOptions } from 'chat';
 import type { Logger } from '../core/index.js';
 import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
+import { FileSendError, type ChatAction, type FileRequest } from './files.js';
 import type { MessageEntity } from './footer.js';
 import { senderOf, type TelegramRaw } from './message.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
@@ -43,6 +44,12 @@ import { RichMessageError, type InputRichMessage } from './rich.js';
  *   telegramFetch 调 sendMessage，参数用同样的几个方法拼。postMessage 会改动文字（把 {{emoji:名字}}
  *   换成 emoji、超长时截断），entities 的 offset 就对不上了。不带格式标记的普通消息照旧走 postMessage、
  *   reply。
+ * - 发文件（postFiles，ADR-0024）：同样直接用 telegramFetch，自己拼 multipart 的 FormData（聊天和话题用
+ *   appendChatTargetToFormData，引用和相册的 media 照基类的做法 JSON.stringify 成字段，文件写成 Blob 加
+ *   文件名）。不用 postMessage：它的 files 一律当文件发，attachments 不带时长、没有动图。失败时要知道 Telegram
+ *   返回的 error_code：覆盖 throwTelegramApiError，在它抛出的错误上记下（errorCodes）。发送的状态
+ *   （chatAction）同样经 telegramFetch 调 sendChatAction（startTyping 只发 typing）。
+ *   依赖 4.43.0 的 telegramFetch、throwTelegramApiError、isAbortError，升级前要核对。
  * - 连接状态：记下最近一次拉取更新是否成功（connected）与成功的时间，变了时调 onConnectionChange，
  *   洛璃服务据此报告「离线」。断开期间的拉取不长轮询（timeout 0），恢复后第一次拉取就立即返回、
  *   变回连上；之后照旧长轮询。否则恢复后要等一次长轮询返回（默认 30 秒）才知道连上了。
@@ -225,6 +232,63 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     });
   }
 
+  /**
+   * 发一组文件（ADR-0024；请求的方法、字段、上传的文件见 files.ts 的 fileRequest）到 threadId 那个聊天（论坛群里
+   * 连同话题），一律 multipart 上传。replyTo 是被引用消息的 id，带 allow_sending_without_reply。signal 交给
+   * 请求：中止时不等上传完，原样抛出中止的错误。Telegram 返回错误（error_code）时抛 FileSendError（rejected，
+   * 带状态码），网络错误等拿不到状态码的抛 FileSendError（network）
+   */
+  async postFiles(
+    threadId: string,
+    request: FileRequest,
+    { replyTo, signal }: { replyTo?: string; signal?: AbortSignal } = {},
+  ): Promise<void> {
+    const thread = this.resolveThreadId(threadId);
+    const form = new FormData();
+    this.appendChatTargetToFormData(form, thread);
+    for (const [name, value] of Object.entries(request.fields)) form.append(name, value);
+    const reply = this.buildReplyParameters(replyTo, thread.chatId);
+    if (reply) form.append('reply_parameters', JSON.stringify(reply));
+    for (const file of request.files) {
+      form.append(
+        file.field,
+        new Blob([new Uint8Array(file.data)], { type: file.mediaType }),
+        file.filename,
+      );
+    }
+    try {
+      await this.telegramFetch(request.method, form, signal ? { signal } : undefined);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
+      if (this.isAbortError(error)) throw error;
+      const status = error instanceof Error ? errorCodes.get(error) : undefined;
+      throw new FileSendError(
+        status === undefined ? { kind: 'network' } : { kind: 'rejected', status },
+        { cause: error },
+      );
+    }
+  }
+
+  /** 发送的状态（sendChatAction），如发文件时的 upload_document；出错时抛出 */
+  async chatAction(threadId: string, action: ChatAction): Promise<void> {
+    const thread = this.resolveThreadId(threadId);
+    await this.telegramFetch('sendChatAction', { ...this.buildChatTargetParams(thread), action });
+  }
+
+  /** Telegram 返回的错误：照基类换成适配器的错误类，另在它身上记下 error_code（发文件时分原因用） */
+  protected override throwTelegramApiError(
+    method: string,
+    status: number,
+    data: Parameters<TelegramAdapter['throwTelegramApiError']>[2],
+  ): never {
+    try {
+      return super.throwTelegramApiError(method, status, data);
+    } catch (error) {
+      if (error instanceof Error) errorCodes.set(error, data.error_code ?? status);
+      throw error;
+    }
+  }
+
   /** 按 file_id 下载文件（getFile 再取文件；地址含 token，出错时的消息里只有 file_id） */
   async download(fileId: string): Promise<Uint8Array> {
     return new Uint8Array(await this.downloadFile(fileId));
@@ -330,6 +394,9 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
 }
 
 const albumTtlMs = 5 * 60_000;
+
+/** Telegram 返回错误时基类抛出的错误 → 那次的 error_code（没有时是 HTTP 状态码） */
+const errorCodes = new WeakMap<Error, number>();
 
 /**
  * 一条更新在在路上的账里记成什么（见 arrivals.ts）：消息与编辑才记，按聊天排。相册的各条合成一个

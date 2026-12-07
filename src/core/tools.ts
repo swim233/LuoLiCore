@@ -30,6 +30,11 @@ export type ToolContext<ENV extends string = string> = {
    */
   replyId: string;
   /**
+   * 这次工具调用的 id（回复流里这个调用各段的 toolCallId）：前端据此把工具做的事和流里这个调用对上（如发送文件
+   * 时等前端把调用之前的话发出去，ADR-0024）。核心执行工具时总是给；测试里自己拼的上下文可以没有
+   */
+  toolCallId?: string;
+  /**
    * 触发这次回复的消息（触发者），回复时由前端给出，按先后排；合并回复时可能有几项，
    * 没给时为空（如任务到点的回复、测试）。只读：同一次回复的工具拿到的是同一份冻结的副本
    */
@@ -425,6 +430,7 @@ export async function runTool(
   const ctx: ToolContext = {
     conversation,
     replyId,
+    toolCallId,
     triggers,
     abortSignal: abortSignal ? AbortSignal.any([abortSignal, limit.signal]) : limit.signal,
     logger: withFields(logger, fields),
