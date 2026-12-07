@@ -19,6 +19,19 @@ import type {
   TaskStatus,
 } from '../core/storage/types.js';
 
+/**
+ * 她发出的文件（发送文件的两个工具，ADR-0024）给面板的数据：在工具结果的 `ui` 里，`ui.type` 是
+ * `'luoli-sent-files'`。工具调用的段是 `tool-send_file`、`tool-send_text_file`，state 是 output-available 时
+ * output 是带图片的结果（`{ type: 'luoli-content', parts, transient?, ui }`），`output.ui` 就是 SentFilesUi。
+ * 三处是同一个样子，面板只认这一种：
+ * - 数据接口（GET /api/conversations/:id/messages）的 ApiMessage.message.parts；
+ * - SSE 的 message 事件（MessageEvent.message.message.parts，和数据接口同一份）；
+ * - 对话接口的流里这个调用的 tool-output-available 段的 output（发起请求的那个标签页）。
+ * 结果的文字超过 2000 个字符时，前两处只把文字截短，`ui`、`transient` 原样留着；流里的文字不截。
+ * 文件的地址是 SentFile.file，写法是 `luoli-file:<文件名>`（和消息里图片的地址一样），取文件的路径是把
+ * `luoli-file:` 换成 `/api/files/`；下载时加 `?download=<SentFile.name 编码后>`（见 GET /api/files/:name）。
+ * Telegram 会话里文件不存，没有 file（面板显示「未保存」）。实时事件（「此刻」）里不带这份数据
+ */
 export type {
   FileKind,
   SentFile,
@@ -186,9 +199,10 @@ export type ApiMessage = {
    *   output-available 时有 output，output-error 时有 errorText；
    * - step-start 等其他段，不认识的不显示即可。
    * 工具的 output：字符串；或能转成 JSON 的值；或带图片的结果
-   * `{ type: 'luoli-content', parts: [{ type: 'text', text }, { type: 'image', url, mediaType, width?, height?, bytes }] }`。
+   * `{ type: 'luoli-content', parts: [{ type: 'text', text }, { type: 'image', url, mediaType, width?, height?, bytes }], transient?, ui? }`
+   * （ui 是给界面的数据，如发出的文件，见 SentFilesUi；transient 是只在当次回复交给模型的部分的描述）。
    * 结果的文字超过 2000 个字符时截成开头 2000 个字符（不是字符串的值截成 JSON 文字的开头，
-   * 变成字符串；带图片的结果只截文字，图片照留），errorText 同样。截没截、原来多长见 tools。
+   * 变成字符串；带图片的结果只截文字，图片、ui、transient 照留），errorText 同样。截没截、原来多长见 tools。
    * 助手消息的 metadata 里：reasoningMs 是每段思考用了多少毫秒（按 reasoning 段的顺序一一对应，
    * 中止时还在想的那段为 null；以前的消息没有，就不显示秒数）；aborted、failed、usage 等见 core。
    * 用户消息的 metadata 里：forward 是转发的来源，replyTo 是被回复的消息（ADR-0020，形状见 core 的
@@ -711,6 +725,20 @@ export type UploadResponse = {
   width?: number;
   height?: number;
 };
+
+// GET /api/files/:name（HEAD 也收，只回响应头）：文件存储里的文件本身（ADR-0024，各种类型）。:name 是地址里
+// `luoli-file:` 后面的那一段。
+// - 名字不是文件存储的格式（哈希加类型表里的扩展名）400，文件不存在 404，都是 ErrorResponse；
+// - Content-Type 照类型；文本类（text/*、application/json）带 `; charset=utf-8`；text/html 当
+//   `text/plain; charset=utf-8` 给；
+// - 图片、视频、音频内联（<img>、<video>、<audio> 直接引用）；别的类型下载（Content-Disposition: attachment）；
+// - 查询参数 download（文件名，编码后）：不管什么类型都下载，存成这个名字（去掉路径、控制字符、引号；扩展名
+//   不是这种类型常见的就换成、补上标准的，如 PNG 的 evil.exe 存成 evil.png）；面板的下载钮都走这个；
+// - 都带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox allow-same-origin`，长缓存
+//   （按内容命名，内容不会变）；
+// - 视频拖进度：认单个范围的 Range（`bytes=a-b`、`bytes=a-`、`bytes=-n`），回 206 和 Content-Range；范围不成立
+//   416（`Content-Range: bytes */<大小>`）；几个范围的、写法不对的照没有 Range 回整个文件；都带
+//   `Accept-Ranges: bytes`。
 
 // ─── 任务 ───────────────────────────────────────────────────────────────
 

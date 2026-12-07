@@ -836,7 +836,7 @@ describe('文件', () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(data);
   });
 
-  it('文件存储里图片以外的类型（ADR-0024）照旧取不到：名字不对 400，消息里的不当图片', async () => {
+  it('文件存储里图片以外的类型（ADR-0024）取得到（下载）；消息里指向它的文件段不当图片', async () => {
     const fileStore = createMemoryFileStore();
     const pdf = await fileStore.save({
       data: new TextEncoder().encode('%PDF-1.7'),
@@ -849,7 +849,10 @@ describe('文件', () => {
     const { request } = await testService({ storage, fileStore });
 
     const response = await request(`/api/files/${pdf.slice('luoli-file:'.length)}`);
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/pdf');
+    expect(response.headers.get('content-disposition')).toBe('attachment');
+    expect(await response.text()).toBe('%PDF-1.7');
     // 消息里指向它的文件段不当图片显示
     const { messages } = await json<MessagesResponse>(request(`/api/conversations/${id}/messages`));
     expect(messages[0]!.images).toEqual({ [pdf]: null });
@@ -858,12 +861,19 @@ describe('文件', () => {
   it('不在的文件 404；名字不对 400；路径穿越读不到东西', async () => {
     const { request } = await testService();
 
-    const missing = await request(`/api/files/${'a'.repeat(64)}.png`);
-    expect(missing.status).toBe(404);
-    expect(await missing.json()).toEqual({ error: '没有这个文件' });
+    for (const extension of ['png', 'txt', 'mp4', 'pdf']) {
+      const missing = await request(`/api/files/${'a'.repeat(64)}.${extension}`);
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toEqual({ error: '没有这个文件' });
+    }
     for (const name of [
       'abc.png',
-      `${'a'.repeat(64)}.txt`,
+      // 扩展名不在类型表里（别名、大写、别的类型）
+      `${'a'.repeat(64)}.exe`,
+      `${'a'.repeat(64)}.jpeg`,
+      `${'a'.repeat(64)}.PNG`,
+      `${'a'.repeat(64)}`,
+      `${'a'.repeat(64)}.png.exe`,
       `${'A'.repeat(64)}.png`,
       '..%2F..%2Fpackage.json',
       '%2e%2e%2fpackage.json',

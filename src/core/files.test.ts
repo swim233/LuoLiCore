@@ -235,7 +235,72 @@ describe.each([
     expect(await store.has('luoli-file:../../etc/passwd')).toBe(false);
     expect(await store.has('https://example.com/a.png')).toBe(false);
   });
+
+  it('size：保存过的是字节数；不存在、地址格式不对时为 undefined', async () => {
+    const store = await openStore();
+    const url = await store.save(red);
+
+    expect(await store.size(url)).toBe(red.data.length);
+    expect(await store.size(`luoli-file:${'0'.repeat(64)}.png`)).toBeUndefined();
+    expect(await store.size('luoli-file:../../etc/passwd')).toBeUndefined();
+    expect(await store.size('https://example.com/a.png')).toBeUndefined();
+  });
+
+  it('stream（ADR-0024）：不给范围是整个文件；给了范围是 start 到 end（都含在内）', async () => {
+    const store = await openStore();
+    const data = new TextEncoder().encode('0123456789abcdef');
+    const url = await store.save({ data, mediaType: 'text/plain' });
+    const read = async (range?: { start: number; end: number }) =>
+      new TextDecoder().decode((await collect((await store.stream(url, range))!)).data);
+
+    expect(await read()).toBe('0123456789abcdef');
+    expect(await read({ start: 0, end: 15 })).toBe('0123456789abcdef');
+    expect(await read({ start: 3, end: 6 })).toBe('3456');
+    expect(await read({ start: 15, end: 15 })).toBe('f');
+    expect(await read({ start: 0, end: 0 })).toBe('0');
+  });
+
+  it('stream：范围不在文件里时抛 RangeError；文件不存在、地址格式不对时为 undefined', async () => {
+    const store = await openStore();
+    const url = await store.save(red);
+    const size = red.data.length;
+
+    for (const range of [
+      { start: 0, end: size },
+      { start: size, end: size },
+      { start: 3, end: 2 },
+      { start: -1, end: 2 },
+      { start: 0.5, end: 2 },
+    ]) {
+      await expect(store.stream(url, range), JSON.stringify(range)).rejects.toThrow(RangeError);
+    }
+    expect(await store.stream(`luoli-file:${'0'.repeat(64)}.png`)).toBeUndefined();
+    expect(await store.stream('luoli-file:../../etc/passwd')).toBeUndefined();
+    expect(await store.stream('https://example.com/a.png', { start: 0, end: 0 })).toBeUndefined();
+  });
+
+  it('stream：大文件的一段跨过几块也连得上', async () => {
+    const store = await openStore();
+    const data = new TextEncoder().encode(
+      Array.from({ length: 30_000 }, (_, i) => String(i % 10)).join('') + 'x'.repeat(170_000),
+    );
+    const url = await store.save({ data, mediaType: 'text/plain' });
+
+    const { data: middle } = await collect(
+      (await store.stream(url, { start: 1000, end: 150_000 }))!,
+    );
+    expect(Buffer.from(middle).equals(Buffer.from(data.subarray(1000, 150_001)))).toBe(true);
+    const { data: whole } = await collect((await store.stream(url))!);
+    expect(Buffer.from(whole).equals(Buffer.from(data))).toBe(true);
+  });
 });
+
+/** 读完一个流：拼起来的字节和每一块 */
+async function collect(stream: ReadableStream<Uint8Array>) {
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return { data: new Uint8Array(Buffer.concat(chunks)), chunks };
+}
 
 describe('目录里的文件', () => {
   it('<哈希>.<扩展名>：同一张图只存一份，不留临时文件；目录在第一次保存时才创建', async () => {
@@ -264,6 +329,28 @@ describe('目录里的文件', () => {
     const store = openFileStore(join(root, 'files'));
 
     expect(await store.read(`luoli-file:../${name}`)).toBeUndefined();
+    expect(await store.size(`luoli-file:../${name}`)).toBeUndefined();
+    expect(await store.stream(`luoli-file:../${name}`)).toBeUndefined();
+  });
+
+  it('stream 一次只读一小块（最多 64 KB），读的是磁盘上的那一段；中途取消以后照常能再读', async () => {
+    const store = openFileStore(join(await tempDir(), 'files'));
+    const data = new TextEncoder().encode('ab'.repeat(300_000));
+    const url = await store.save({ data, mediaType: 'text/plain' });
+
+    const { data: part, chunks } = await collect(
+      (await store.stream(url, { start: 10, end: 400_009 }))!,
+    );
+    expect(part.length).toBe(400_000);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.length <= 64 * 1024)).toBe(true);
+
+    // 读了一块就取消：文件关掉，不报错
+    const reader = (await store.stream(url))!.getReader();
+    expect((await reader.read()).value?.length).toBe(64 * 1024);
+    await reader.cancel();
+    const { data: again } = await collect((await store.stream(url, { start: 0, end: 3 }))!);
+    expect(new TextDecoder().decode(again)).toBe('abab');
   });
 });
 

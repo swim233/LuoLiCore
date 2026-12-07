@@ -2,8 +2,9 @@ import { zValidator } from '@hono/zod-validator';
 import { createUIMessageStreamResponse } from 'ai';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import type { Logger } from '../core/index.js';
+import { fileTypeOfUrl, type Logger } from '../core/index.js';
 import { limitBody } from './body-limit.js';
+import { contentHeaders, fileSafetyHeaders, parseRange } from './file-response.js';
 import { heartbeatMs } from './events.js';
 import { withHeartbeat } from './heartbeat.js';
 import { maxAuthorChars, maxFiles, maxTextChars, type Chats } from './chat.js';
@@ -44,7 +45,7 @@ import {
   type UpdateResult,
 } from './settings/settings.js';
 import { settingItems, type TelegramNames } from './settings/view.js';
-import { defaultMessages, maxMessages, type Views } from './views.js';
+import { defaultMessages, fileScheme, maxMessages, type Views } from './views.js';
 
 /**
  * 对话的接口（挂在 /api 下，经过访问控制），网页会话与 CLI 会话共用，见 types.ts 的 ChatRequest：
@@ -167,7 +168,7 @@ function eventStream(events: ReadableStream<CommandEvent>): ReadableStream<Uint8
  * - POST /conversations/:id/read  { seq }      ConversationRow（同时推给所有面板）
  * - GET  /today                                TodaySummary
  * - GET  /tasks                                TasksResponse
- * - GET  /files/:name                          图片本身
+ * - GET  /files/:name?download=                文件存储里的文件本身（各种类型；见下面路由前的说明）
  * 参数不对返回 400，会话不存在返回 404，都是 ErrorResponse
  */
 export function apiRoutes({ views, events }: { views: Views; events: Events }) {
@@ -177,8 +178,13 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
     limit: z.coerce.number().int().min(1).max(maxMessages).default(defaultMessages),
   });
   const readBody = z.object({ seq: z.number().int().min(0) });
-  // 文件存储的文件名：内容的哈希加扩展名，拼不出目录外的路径
-  const fileName = z.object({ name: z.string().regex(/^[0-9a-f]{64}\.(jpg|png|webp|gif)$/) });
+  // 文件存储的文件名：内容的哈希加类型表里的扩展名，规矩只在核心（fileTypeOfUrl），拼不出目录外的路径
+  const fileName = z.object({
+    name: z
+      .string()
+      .max(100)
+      .refine((name) => fileTypeOfUrl(fileScheme + name) !== undefined, '不是文件存储的文件名'),
+  });
 
   const notFound = (c: Context) => c.json<ErrorResponse>({ error: '没有这个会话' }, 404);
 
@@ -212,15 +218,41 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
     )
     .get('/today', async (c) => c.json<TodaySummary>(await views.today()))
     .get('/tasks', async (c) => c.json<TasksResponse>({ tasks: await views.tasks() }))
-    .get('/files/:name', zValidator('param', fileName, invalid), async (c) => {
-      const file = await views.file(c.req.valid('param').name);
-      if (!file) return c.json<ErrorResponse>({ error: '没有这个文件' }, 404);
-      return c.body(new Uint8Array(file.data), 200, {
-        'Content-Type': file.mediaType,
-        // 按内容的哈希命名，内容不会变
-        'Cache-Control': 'public, max-age=31536000, immutable',
-      });
-    });
+    .get('/files/:name', zValidator('param', fileName, invalid), (c) =>
+      serveFile(c, views, c.req.valid('param').name),
+    );
+}
+
+/**
+ * 取文件（ADR-0024）：文件存储的全部类型。响应头见 file-response.ts：类型（文本类带 charset，HTML 当纯文字）、
+ * 内联还是附件、download 给的文件名，每个都带 nosniff 和 CSP 的 sandbox；按内容命名，长缓存。
+ * 认单个范围的 Range（视频拖进度）：206 加 Content-Range，范围不成立 416，认不得的当作没有；都带
+ * Accept-Ranges。边读边给（FileStore 的 stream），不把整个文件读进内存。HEAD 只回响应头、不打开文件
+ */
+async function serveFile(c: Context, views: Views, name: string): Promise<Response> {
+  const file = await views.file(name);
+  const missing = () => c.json<ErrorResponse>({ error: '没有这个文件' }, 404);
+  if (!file) return missing();
+  const common = { ...fileSafetyHeaders, 'Accept-Ranges': 'bytes' };
+  const answer = parseRange(c.req.header('range'), file.size);
+  if (answer.kind === 'unsatisfiable') {
+    return c.body(null, 416, { ...common, 'Content-Range': `bytes */${file.size}` });
+  }
+  const range = answer.kind === 'partial' ? answer.range : undefined;
+  const status = range ? 206 : 200;
+  const headers = {
+    ...common,
+    ...contentHeaders(file.type, c.req.query('download')),
+    // 按内容的哈希命名，内容不会变
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Content-Length': String(range ? range.end - range.start + 1 : file.size),
+    ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${file.size}` } : {}),
+  };
+  // HEAD 也走这里（Hono 拿 GET 的响应去掉正文）：不打开文件，免得没人读的流占着它
+  if (c.req.method === 'HEAD') return c.body(null, status, headers);
+  const body = await file.stream(range);
+  if (!body) return missing();
+  return c.body(body, status, headers);
 }
 
 /**

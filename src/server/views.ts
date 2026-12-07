@@ -1,11 +1,14 @@
 import {
+  fileTypeOfUrl,
   formatRef,
   imageSize,
   imageMediaTypeOf,
   isStoredToolContent,
+  type ByteRange,
   type ConversationOverview,
   type ConversationStore,
   type FileStore,
+  type FileType,
   type Message,
   type Storage,
   type StoredMessage,
@@ -350,13 +353,24 @@ export function createViews({
       };
     },
 
-    /** 文件存储里的图片；名字不对、不是图片、文件不在时为 undefined */
-    async file(name: string): Promise<{ data: Uint8Array; mediaType: string } | undefined> {
+    /**
+     * 文件存储里的一个文件（ADR-0024，各种类型）：类型、大小和按范围读的办法（见 FileStore 的 stream，边读边给）。
+     * 名字不是文件存储的格式（哈希加类型表里的扩展名，规矩只在核心）、文件不存在时为 undefined
+     */
+    async file(name: string): Promise<
+      | {
+          type: FileType;
+          size: number;
+          stream: (range?: ByteRange) => Promise<ReadableStream<Uint8Array> | undefined>;
+        }
+      | undefined
+    > {
       const url = fileScheme + name;
-      const mediaType = imageMediaTypeOf(url);
-      if (!mediaType) return undefined;
-      const data = await fileStore.read(url);
-      return data && { data, mediaType };
+      const type = fileTypeOfUrl(url);
+      if (!type) return undefined;
+      const size = await fileStore.size(url);
+      if (size === undefined) return undefined;
+      return { type, size, stream: (range) => fileStore.stream(url, range) };
     },
   };
 }
@@ -439,8 +453,10 @@ function trimTools(
         ...extra(output),
       };
       if (text.length <= toolOutputChars) return part;
+      // 只把文字换成截短的；给界面的数据（ui，如发出的文件）和只在当次回复交给模型的部分的描述（transient）
+      // 原样留着，和对话接口的流里那一份是同一个样子
       const shortened: StoredToolContent = {
-        type: 'luoli-content',
+        ...output,
         parts: [{ type: 'text', text: cut(text, toolOutputChars) }, ...contentImages(output)],
       };
       return { ...part, output: shortened };

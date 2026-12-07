@@ -24,6 +24,7 @@ export {
   isUtf8Text,
   matchesSignature,
   openFileStore,
+  type ByteRange,
   type FileCategory,
   type FileRef,
   type FileSignature,

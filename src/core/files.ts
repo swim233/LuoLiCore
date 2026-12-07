@@ -1,6 +1,15 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+  type FileHandle,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Message } from './message.js';
 
@@ -18,7 +27,19 @@ export type FileStore = {
   read(url: string): Promise<Uint8Array | undefined>;
   /** 地址指向的文件在不在；不读内容。地址不是本存储的格式时为 false */
   has(url: string): Promise<boolean>;
+  /** 地址指向的文件有多少字节；不读内容。文件不存在（或地址不是本存储的格式）时返回 undefined */
+  size(url: string): Promise<number | undefined>;
+  /**
+   * 按范围读（ADR-0024，取文件的接口用）：range 的 start、end 都含在内（同 HTTP 的 Range），不给时是整个文件。
+   * 边读边给，一次只读一小块，不把整个文件读进内存；对面不读了（取消）时关掉文件。文件不存在（或地址不是本
+   * 存储的格式）时返回 undefined；范围不在文件里（start 大于 end、end 不小于文件的大小、不是非负整数）时抛
+   * RangeError，先用 size 核对
+   */
+  stream(url: string, range?: ByteRange): Promise<ReadableStream<Uint8Array> | undefined>;
 };
+
+/** 一段字节：start、end 都含在内（同 HTTP 的 Range） */
+export type ByteRange = { start: number; end: number };
 
 export type NewFile = { data: Uint8Array; mediaType: string };
 
@@ -367,7 +388,81 @@ export function openFileStore(dir: string): FileStore {
       const name = nameIn(url);
       return name !== undefined && (await exists(join(dir, name)));
     },
+    async size(url) {
+      const name = nameIn(url);
+      if (!name) return undefined;
+      try {
+        return (await stat(join(dir, name))).size;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }
+    },
+    async stream(url, range) {
+      const name = nameIn(url);
+      if (!name) return undefined;
+      let handle: FileHandle;
+      try {
+        handle = await open(join(dir, name), 'r');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }
+      try {
+        return fileStream(handle, rangeIn(range, (await handle.stat()).size));
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
+    },
   };
+}
+
+/** 按范围读的时候一次读多少字节 */
+const streamChunkBytes = 64 * 1024;
+
+/** 范围对不对得上这个大小的文件；对不上时抛 RangeError。不给范围时是整个文件 */
+function rangeIn(range: ByteRange | undefined, size: number): ByteRange {
+  if (range === undefined) return { start: 0, end: size - 1 };
+  const { start, end } = range;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end) {
+    throw new RangeError(`范围不对：${start}-${end}`);
+  }
+  if (end >= size) throw new RangeError(`范围超出文件的大小（${size} 字节）：${start}-${end}`);
+  return range;
+}
+
+/** 从打开的文件里一块一块读出 range 那一段；读完、出错、被取消时关掉文件 */
+function fileStream(handle: FileHandle, { start, end }: ByteRange): ReadableStream<Uint8Array> {
+  let position = start;
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    await handle.close();
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const length = Math.min(streamChunkBytes, end + 1 - position);
+        const buffer = new Uint8Array(length);
+        const { bytesRead } =
+          length > 0 ? await handle.read(buffer, 0, length, position) : { bytesRead: 0 };
+        position += bytesRead;
+        if (bytesRead > 0)
+          controller.enqueue(bytesRead === length ? buffer : buffer.subarray(0, bytesRead));
+        // 读到了末尾（文件在读的期间变短时也停下）
+        if (position > end || bytesRead === 0) {
+          await close();
+          controller.close();
+        }
+      } catch (error) {
+        await close().catch(() => {});
+        throw error;
+      }
+    },
+    cancel: close,
+  });
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -397,6 +492,23 @@ export function createMemoryFileStore(): FileStore & { names(): string[] } {
     async has(url) {
       const name = nameIn(url);
       return name !== undefined && files.has(name);
+    },
+    async size(url) {
+      const name = nameIn(url);
+      return name === undefined ? undefined : files.get(name)?.length;
+    },
+    async stream(url, range) {
+      const name = nameIn(url);
+      const data = name === undefined ? undefined : files.get(name);
+      if (!data) return undefined;
+      const { start, end } = rangeIn(range, data.length);
+      const chunk = data.slice(start, end + 1);
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (chunk.length > 0) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
     },
     /** 已保存的文件名，供测试核对 */
     names: () => [...files.keys()],
