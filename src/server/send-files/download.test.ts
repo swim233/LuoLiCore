@@ -15,7 +15,7 @@ import {
   type Handler,
 } from '../../net/test-server.js';
 import { downloadReasons, maxFileBytes, normalizeUrl, prepareUrls } from './download.js';
-import { bytes, mp4, png, samples, u32, utf8 } from './test-files.js';
+import { bytes, matrices, movieFile, mp4, png, samples, u32, utf8 } from './test-files.js';
 
 afterEach(closeAll);
 
@@ -254,6 +254,76 @@ describe('准备网址', () => {
     expect(files[1]).not.toHaveProperty('width');
     expect(files[1]).not.toHaveProperty('duration');
     expect(files[6]!.data).toEqual(utf8('a,b\n1,2\n'));
+  });
+
+  it('MP4、MOV 带上视频显示的宽高（竖拍的对调）和时长；Telegram 的发法不受宽高影响；WebM 不读宽高', async () => {
+    const web = await serve(
+      router({
+        '/wide.mp4': file(movieFile({ width: 1920, height: 1080, seconds: 7 }), {
+          'content-type': 'video/mp4',
+        }),
+        '/tall.mp4': file(movieFile({ width: 1920, height: 1080, matrix: matrices.quarter }), {
+          'content-type': 'video/mp4',
+        }),
+        // 宽高之和超过一万：照片会改按文件发，视频照旧是视频
+        '/huge.mp4': file(movieFile({ width: 8000, height: 4000 }), {
+          'content-type': 'video/mp4',
+        }),
+        '/clip.mov': file(movieFile({ width: 640, height: 480, brand: 'qt  ' }), {
+          'content-type': 'video/quicktime',
+        }),
+        '/clip.webm': file(samples['video/webm'], { 'content-type': 'video/webm' }),
+        '/bare.mp4': file(movie(5), { 'content-type': 'video/mp4' }),
+        // 分段的 MP4（empty_moov）：mvhd 里的时长是 0
+        '/fragmented.mp4': file(movieFile({ width: 640, height: 360, seconds: 0 }), {
+          'content-type': 'video/mp4',
+        }),
+      }),
+    );
+    const paths = [
+      '/wide.mp4',
+      '/tall.mp4',
+      '/huge.mp4',
+      '/clip.mov',
+      '/clip.webm',
+      '/bare.mp4',
+      '/fragmented.mp4',
+    ];
+
+    const { files, failed } = await prepareUrls(
+      paths.map((path) => `${web.origin}${path}`),
+      { requester: requester() },
+    );
+
+    expect(failed).toEqual([]);
+    expect(
+      files.map(({ name, width, height, duration, send }) => ({
+        name,
+        width,
+        height,
+        duration,
+        send,
+      })),
+    ).toEqual([
+      { name: 'wide.mp4', width: 1920, height: 1080, duration: 7, send: 'video' },
+      { name: 'tall.mp4', width: 1080, height: 1920, duration: 3, send: 'video' },
+      { name: 'huge.mp4', width: 8000, height: 4000, duration: 3, send: 'video' },
+      { name: 'clip.mov', width: 640, height: 480, duration: 3, send: 'document' },
+      {
+        name: 'clip.webm',
+        width: undefined,
+        height: undefined,
+        duration: undefined,
+        send: 'document',
+      },
+      // 没有视频轨（只有 mvhd）：只有时长
+      { name: 'bare.mp4', width: undefined, height: undefined, duration: 5, send: 'video' },
+      // 时长是 0 当作读不出：只有宽高
+      { name: 'fragmented.mp4', width: 640, height: 360, duration: undefined, send: 'video' },
+    ]);
+    expect(files[4]).not.toHaveProperty('width');
+    expect(files[5]).not.toHaveProperty('width');
+    expect(files[6]).not.toHaveProperty('duration');
   });
 
   it('跟随跳转：文件名取最终网址的最后一段；记下的网址是她给的', async () => {

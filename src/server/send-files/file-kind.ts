@@ -233,7 +233,7 @@ export function telegramSendOf({
 
 /**
  * MP4、MOV 的时长（秒，精确到毫秒）：顶层的 moov 盒子里 mvhd 的时长除以时间刻度。找不到、写的是「未知」
- * （全 1）、时间刻度是 0、盒子截断时为 undefined
+ * （全 1）或 0（分段的 MP4）、时间刻度是 0、盒子截断时为 undefined
  */
 export function movieDuration(data: Uint8Array): number | undefined {
   const moov = [...boxes(data, 0, data.length)].find((box) => box.type === 'moov');
@@ -256,8 +256,44 @@ export function movieDuration(data: Uint8Array): number | undefined {
       ? view.getUint32(mvhd.start + layout.duration)
       : view.getBigUint64(mvhd.start + layout.duration);
   const unknown = layout.size === 4 ? 0xffffffff : 0xffffffffffffffffn;
-  if (scale === 0 || duration === unknown) return undefined;
+  // 时长是 0 也当作读不出：分段的 MP4（empty_moov）在 mvhd 里写 0，真正的时长在后面的各段里
+  if (scale === 0 || duration === unknown || Number(duration) === 0) return undefined;
   return Math.round((Number(duration) / scale) * 1000) / 1000;
+}
+
+/**
+ * MP4、MOV 显示的宽高（像素）：顶层 moov 里第一条视频轨（trak 里 mdia/hdlr 的类型是 vide）的 tkhd 的宽高（16.16 的
+ * 定点数，四舍五入到整数）。tkhd 的变换矩阵是转 90 度、270 度（a、d 是 0，b、c 不是 0，含转了再镜像的）时宽高
+ * 对调：手机竖着拍的视频常是横着存、再用矩阵转过来；别的矩阵照原样。没有视频轨、宽高有一个是 0、版本不认识、
+ * 盒子截断时为 undefined
+ */
+export function movieSize(data: Uint8Array): { width: number; height: number } | undefined {
+  const moov = [...boxes(data, 0, data.length)].find((box) => box.type === 'moov');
+  if (!moov) return undefined;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (const trak of boxes(data, moov.start, moov.end)) {
+    if (trak.type !== 'trak') continue;
+    const inside = [...boxes(data, trak.start, trak.end)];
+    const mdia = inside.find((box) => box.type === 'mdia');
+    const hdlr = mdia && [...boxes(data, mdia.start, mdia.end)].find((box) => box.type === 'hdlr');
+    // hdlr：版本和标志 4、pre_defined 4，然后是轨道的类型
+    if (!hdlr || hdlr.start + 12 > hdlr.end) continue;
+    if (String.fromCharCode(...data.subarray(hdlr.start + 8, hdlr.start + 12)) !== 'vide') continue;
+    const tkhd = inside.find((box) => box.type === 'tkhd');
+    if (!tkhd) return undefined;
+    // version 0：版本和标志 4、创建 4、修改 4、轨道 id 4、保留 4、时长 4；version 1 的创建、修改、时长各 8。
+    // 然后是保留 8、层 2、备选组 2、音量 2、保留 2，变换矩阵 9 个 32 位数（a b u c d v x y w），宽、高
+    const matrix = data[tkhd.start] === 0 ? 40 : data[tkhd.start] === 1 ? 52 : undefined;
+    if (matrix === undefined || tkhd.start + matrix + 44 > tkhd.end) return undefined;
+    const at = (index: number) => view.getInt32(tkhd.start + matrix + index * 4);
+    const [a, b, c, d] = [at(0), at(1), at(3), at(4)];
+    const width = Math.round(view.getUint32(tkhd.start + matrix + 36) / 0x10000);
+    const height = Math.round(view.getUint32(tkhd.start + matrix + 40) / 0x10000);
+    if (width === 0 || height === 0) return undefined;
+    const quarterTurn = a === 0 && d === 0 && b !== 0 && c !== 0;
+    return quarterTurn ? { width: height, height: width } : { width, height };
+  }
+  return undefined;
 }
 
 /** start 到 end 之间一层的盒子：类型和内容的范围。遇到大小不对、截断的盒子就到此为止 */

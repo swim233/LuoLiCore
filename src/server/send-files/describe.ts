@@ -97,8 +97,8 @@ function oneDecimal(value: number): string {
 }
 
 /**
- * send_file 结果里一个文件的那一行（不带序号）：「图片 cat.jpg（JPEG，1280×960，220 KB）」，宽高只有图片
- * （含动图）有，读不出时不写
+ * send_file 结果里一个文件的那一行（不带序号）：「图片 cat.jpg（JPEG，1280×960，220 KB）」，宽高只写图片
+ * （含动图）的，读不出时不写。视频读得出宽高（给界面的数据里有）也不写：这一行是用户审过的写法，按种类判断
  */
 export function fileLine(file: {
   name: string;

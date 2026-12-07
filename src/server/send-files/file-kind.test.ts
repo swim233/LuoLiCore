@@ -6,12 +6,25 @@ import {
   isKnownExtension,
   looksLikeHtml,
   movieDuration,
+  movieSize,
   recognizeDownload,
   telegramSendOf,
 } from './file-kind.js';
 import { extensionOf } from './file-name.js';
 import { textExtensions } from './text-files.js';
-import { samples, utf8, bytes, mp4, u32 } from './test-files.js';
+import {
+  bytes,
+  matrices,
+  movieBox,
+  movieFile,
+  mp4,
+  mvhd,
+  samples,
+  tkhd,
+  trak,
+  u32,
+  utf8,
+} from './test-files.js';
 
 /** 认出的媒体类型；网页、不支持照写 */
 const recognize = (data: Uint8Array, extension?: string, declaredType?: string) => {
@@ -308,16 +321,102 @@ describe('MP4、MOV 的时长', () => {
     expect(movieDuration(file(ftyp, toEnd))).toBe(5);
   });
 
-  it('读不出：没有 moov、没有 mvhd、时长写的是未知、时间刻度是 0、盒子截断、版本不认识', () => {
+  it('读不出：没有 moov、没有 mvhd、时长写的是未知或 0、时间刻度是 0、盒子截断、版本不认识', () => {
     const ftyp = mp4('isom', 'isom');
     expect(movieDuration(ftyp)).toBeUndefined();
     expect(movieDuration(file(ftyp, box('moov', box('trak'))))).toBeUndefined();
     expect(movieDuration(file(ftyp, box('moov', mvhd0(1000, 0xffffffff))))).toBeUndefined();
     expect(movieDuration(file(ftyp, box('moov', mvhd0(0, 100))))).toBeUndefined();
+    // 分段的 MP4（empty_moov）：mvhd 里的时长是 0；version 1 的 0 也是
+    expect(movieDuration(file(ftyp, box('moov', mvhd0(1000, 0))))).toBeUndefined();
+    expect(movieDuration(file(ftyp, box('moov', mvhd1(90_000, 0, 0))))).toBeUndefined();
     const whole = file(ftyp, box('moov', mvhd0(1000, 5000)));
     expect(movieDuration(whole.subarray(0, whole.length - 10))).toBeUndefined();
     const v2 = box('moov', box('mvhd', bytes([2, 0, 0, 0], new Array(96).fill(0))));
     expect(movieDuration(file(ftyp, v2))).toBeUndefined();
     expect(movieDuration(new Uint8Array())).toBeUndefined();
+  });
+});
+
+describe('MP4、MOV 显示的宽高', () => {
+  const ftyp = mp4('isom', 'isom');
+  const file = (...parts: Uint8Array[]) => Uint8Array.from(parts.flatMap((part) => [...part]));
+  const px = (pixels: number) => pixels * 0x10000;
+  /** moov 里只有这几条轨道 */
+  const withTracks = (...tracks: Uint8Array[]) => file(ftyp, movieBox('moov', mvhd(3), ...tracks));
+
+  it('视频轨的 tkhd：version 0 和 1 的宽高（16.16 定点数，四舍五入）；moov 在 mdat 后面也找得到', () => {
+    expect(movieSize(withTracks(trak(tkhd(px(1920), px(1080)), 'vide')))).toEqual({
+      width: 1920,
+      height: 1080,
+    });
+    expect(movieSize(withTracks(trak(tkhd(px(640), px(360), { version: 1 }), 'vide')))).toEqual({
+      width: 640,
+      height: 360,
+    });
+    // 宽 1279.5、高 719.25
+    expect(movieSize(withTracks(trak(tkhd(px(1279) + 0x8000, px(719) + 0x4000), 'vide')))).toEqual({
+      width: 1280,
+      height: 719,
+    });
+    expect(movieSize(movieFile({ width: 320, height: 240 }))).toEqual({ width: 320, height: 240 });
+  });
+
+  it('变换矩阵转 90 度、270 度时宽高对调（手机竖拍）；不转、转 180 度照原样', () => {
+    const sized = (matrix: number[], version: 0 | 1 = 0) =>
+      movieSize(withTracks(trak(tkhd(px(1920), px(1080), { matrix, version }), 'vide')));
+    expect(sized(matrices.quarter)).toEqual({ width: 1080, height: 1920 });
+    expect(sized(matrices.quarter, 1)).toEqual({ width: 1080, height: 1920 });
+    expect(sized(matrices.threeQuarters)).toEqual({ width: 1080, height: 1920 });
+    expect(sized(matrices.none)).toEqual({ width: 1920, height: 1080 });
+    expect(sized(matrices.half)).toEqual({ width: 1920, height: 1080 });
+    // 转了 90 度再镜像（b、c 同号）也算对调
+    expect(sized([0, 0x10000, 0, 0x10000, 0, 0, 0, 0, 0x40000000])).toEqual({
+      width: 1080,
+      height: 1920,
+    });
+    // MOV 也一样
+    expect(
+      movieSize(movieFile({ width: 1280, height: 720, matrix: matrices.quarter, brand: 'qt  ' })),
+    ).toEqual({ width: 720, height: 1280 });
+  });
+
+  it('取第一条视频轨：前面的音轨（tkhd 的宽高是 0）跳过', () => {
+    expect(
+      movieSize(
+        withTracks(
+          trak(tkhd(0, 0), 'soun'),
+          trak(tkhd(px(800), px(600)), 'vide'),
+          trak(tkhd(px(10), px(10)), 'vide'),
+        ),
+      ),
+    ).toEqual({ width: 800, height: 600 });
+  });
+
+  it('读不出：没有 moov、没有视频轨、宽高有一个是 0、tkhd 的版本不认识、盒子截断', () => {
+    expect(movieSize(ftyp)).toBeUndefined();
+    expect(movieSize(new Uint8Array())).toBeUndefined();
+    expect(movieSize(withTracks(trak(tkhd(0, 0), 'soun')))).toBeUndefined();
+    expect(movieSize(withTracks())).toBeUndefined();
+    // 视频轨没有 tkhd
+    expect(
+      movieSize(
+        withTracks(
+          movieBox('trak', movieBox('mdia', movieBox('hdlr', bytes([0, 0, 0, 0], u32(0), 'vide')))),
+        ),
+      ),
+    ).toBeUndefined();
+    expect(movieSize(withTracks(trak(tkhd(px(1920), 0), 'vide')))).toBeUndefined();
+    expect(movieSize(withTracks(trak(tkhd(0, px(1080)), 'vide')))).toBeUndefined();
+    const v2 = tkhd(px(1920), px(1080));
+    v2[8] = 2;
+    expect(movieSize(withTracks(trak(v2, 'vide')))).toBeUndefined();
+    // 截断：整个文件少了末尾的几个字节（tkhd 的宽高读不全）
+    const whole = withTracks(trak(tkhd(px(1920), px(1080)), 'vide'));
+    expect(movieSize(whole)).toEqual({ width: 1920, height: 1080 });
+    expect(movieSize(whole.subarray(0, whole.length - 30))).toBeUndefined();
+    // tkhd 自己写短了（盒子没截断，内容不够读到宽高）
+    const short = movieBox('tkhd', bytes([0, 0, 0, 0], new Array(60).fill(0)));
+    expect(movieSize(withTracks(trak(short, 'vide')))).toBeUndefined();
   });
 });

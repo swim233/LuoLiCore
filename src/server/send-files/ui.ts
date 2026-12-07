@@ -48,7 +48,7 @@ export type SentFile = {
   bytes: number;
   /** 大小的写法，如「860 B」「3.2 KB」「220 KB」「12.4 MB」 */
   size: string;
-  /** 图片（含动图）的宽高（像素）；读不出时没有 */
+  /** 宽高（像素）：图片（含动图）、视频（MP4、MOV），读得出时有；视频是显示的宽高（竖拍的是竖的） */
   width?: number;
   height?: number;
   /** MP4、MOV 的时长（秒，精确到毫秒）；读不出、别的类型没有 */

@@ -17,7 +17,7 @@ export type PreparedFile = {
   /** 字节数 */
   readonly bytes: number;
   readonly data: Uint8Array;
-  /** 图片的宽高（像素）；读不出时没有 */
+  /** 图片（含动图）、视频（MP4、MOV）的宽高（像素），读得出时有；视频是显示的宽高（转过 90 度的已经对调） */
   readonly width?: number;
   readonly height?: number;
   /** MP4、MOV 的时长（秒，精确到毫秒）；读不出、别的类型没有 */

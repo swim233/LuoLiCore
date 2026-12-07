@@ -154,10 +154,21 @@ describe('结果里一个文件的那一行', () => {
         mediaType: 'video/mp4',
         category: 'video',
         bytes: Math.round(12.4 * 1024 * 1024),
-        width: 1,
-        height: 1,
+        width: 1080,
+        height: 1920,
       }),
     ).toBe('视频 clip.mp4（MP4，12.4 MB）');
+    // 视频读得出宽高也不写（按种类判断）
+    expect(
+      fileLine({
+        name: 'old.mov',
+        mediaType: 'video/quicktime',
+        category: 'video',
+        bytes: 3000,
+        width: 640,
+        height: 480,
+      }),
+    ).toBe('视频 old.mov（MOV，2.9 KB）');
     expect(
       fileLine({
         name: '报告.ods',

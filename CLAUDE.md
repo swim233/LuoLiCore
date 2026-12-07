@@ -598,7 +598,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。术语见 `CONT
       - 内容是文本时：服务器报 `text/html`、`application/xhtml+xml`，或者内容看起来是 HTML（`looksLikeHtml`，前 1 KB 去掉 BOM 和空白以后是 `<!doctype html`、`<html`、`<head`、`<body`）是网页。不是网页的只收 TXT、Markdown、CSV、JSON：有扩展名时只由扩展名定，别的扩展名（`sh`、`py`、`html`……）一律「不支持此类型的文件」；没有扩展名时看服务器报的类型（认几种别名），别的、没报的当 TXT。
       - 什么算扩展名（`file-name.ts` 的 `extensionOf`，两个工具共用）：最后一个点之后、以字母开头的 1 到 16 个 ASCII 字母和数字；`version-1.2`、`archive.7z`、`方案.最终版` 都算没有。
     - 文件名：先取 `Content-Disposition`（`filename*` 优先，只认 UTF-8、ISO-8859-1；`filename` 另认直接写的 UTF-8 字节和 `%xx`），再取跳转以后最终网址路径的最后一段，都没有时是 `file`。整理时去掉路径、控制字符、改变文字方向的格式字符、首尾的空白和点，最长 100 个字（按码点数，保留扩展名）。扩展名和认出的类型对不上时换掉（是认得的扩展名时）或补上；同一种类型的几个常见扩展名都算对得上（`.jpeg` 留着）。
-    - 每个文件另算：图片的宽高；MP4、MOV 的时长（读 `mvhd`，读不出就没有）；Telegram 的发法（`telegramSendOf`，照下面的「发法（Telegram）」，图片读不出宽高时按照片）。
+    - 每个文件另算：图片的宽高；MP4、MOV 的时长（读 `mvhd`，读不出、写的是 0 时没有）和显示的宽高（`movieSize`：`moov` 里第一条 `hdlr` 是 `vide` 的 `trak` 的 `tkhd`，16.16 定点数取整，变换矩阵转 90 度、270 度时宽高对调，读不出就没有；WebM 不读）；Telegram 的发法（`telegramSendOf`，照下面的「发法（Telegram）」，只看图片的宽高，图片读不出宽高时按照片）。发给模型的结果里宽高照旧只写图片的，视频读得出也不写（第 8 步加的视频宽高只进 `ui` 和 Telegram 的 `sendVideo`）。
     - 文本文件：收的扩展名在 `text-files.ts` 的 `textExtensions`（Markdown、TXT、CSV、TSV、JSON、HTML、XML、YAML 等，字幕歌词，常见的代码和脚本）。内容先去掉 NUL；「content 不可为空」按去掉首尾空白以后算；1 MB 按 UTF-8 的字节数。文件名重复按 NFC 规范化以后不分大小写比。几条同时不对时照文件的先后、同一个文件里照报错的先后只报第一条。
     - 日志：每个实际下载的网址一行 `send_file.download`（结果的类别、状态码、字节数、认出的媒体类型、耗时），不记网址和文件名；第 4 步接上。
     - 动态网页的扩展名（`php`、`asp`、`aspx`、`jsp`、`cgi`）：文件名取自网址、内容是文本时当作没有扩展名，照服务器报的类型认（`/export.php?format=csv` 报 `text/csv` → `export.csv`）；`Content-Disposition` 给了文件名的照那个名字认（第 4 步加的）。

@@ -6,6 +6,7 @@ import {
   isDynamicPageExtension,
   isKnownExtension,
   movieDuration,
+  movieSize,
   telegramSendOf,
 } from './file-kind.js';
 import {
@@ -312,11 +313,10 @@ async function download(
     accepted: extensionsOf(type),
     replaceable: isKnownExtension,
   });
-  const size = type.category === 'image' ? imageSize(data) : undefined;
-  const duration =
-    type.mediaType === 'video/mp4' || type.mediaType === 'video/quicktime'
-      ? movieDuration(data)
-      : undefined;
+  // 宽高：图片照图片读；MP4、MOV 读视频轨显示的宽高（WebM 不读）
+  const movie = type.mediaType === 'video/mp4' || type.mediaType === 'video/quicktime';
+  const size = type.category === 'image' ? imageSize(data) : movie ? movieSize(data) : undefined;
+  const duration = movie ? movieDuration(data) : undefined;
   log('ok', { bytes: data.length, mediaType: type.mediaType });
   return {
     index: item.index,

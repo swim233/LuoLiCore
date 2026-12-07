@@ -32,7 +32,7 @@ import {
 import { recordingLogger, testService } from '../test-kit.js';
 import { toolSummaries } from '../tool-summary.js';
 import { createDeliveries, createWebDeliverer, type DeliveryRequest } from './deliver.js';
-import { png, samples, utf8 } from './test-files.js';
+import { matrices, movieFile, png, samples, utf8 } from './test-files.js';
 import {
   createSendFileTools,
   nothingSentText,
@@ -278,7 +278,8 @@ describe('结果的文字：brief-r5 里的例子逐字重现', () => {
   });
   const cat = prepared(0, 'cat.jpg', 'image/jpeg', 'image', 220 * 1024, [1280, 960]);
   const dog = prepared(1, 'dog.png', 'image/png', 'image', 96 * 1024, [800, 600]);
-  const clip = prepared(2, 'clip.mp4', 'video/mp4', 'video', Math.round(12.4 * mb));
+  // 视频读得出宽高（第 8 步起）：结果的那一行照旧不写
+  const clip = prepared(2, 'clip.mp4', 'video/mp4', 'video', Math.round(12.4 * mb), [1920, 1080]);
 
   it('send_file 全部发出、有几个没发出、一个都没发出', () => {
     expect(sentText([cat, dog, clip], [])).toBe(
@@ -456,6 +457,53 @@ describe('send_file：网页会话', () => {
     expect(
       transient?.filter((part) => part.type === 'image').map((part) => part.mediaType),
     ).toEqual(['image/png', 'image/png', 'image/gif']);
+  });
+
+  it('视频读得出宽高（竖拍的对调）：结果那一行照旧不写宽高，逐字照原文的写法；给界面的数据里视频带宽高和时长', async () => {
+    const tall = movieFile({ width: 1920, height: 1080, seconds: 3, matrix: matrices.quarter });
+    const mov = movieFile({ width: 640, height: 480, brand: 'qt  ' });
+    const cat = png(100, 50, 9);
+    const site = await web({
+      '/tall.mp4': file(tall, { 'content-type': 'video/mp4' }),
+      '/cat.png': file(cat, { 'content-type': 'image/png' }),
+      '/old.mov': file(mov, { 'content-type': 'video/quicktime' }),
+    });
+    const urls = ['/tall.mp4', '/cat.png', '/old.mov'].map(site.url);
+    const model = scripted(call('send_file', { urls }), answer('发好了'));
+    const { round } = await setup(model);
+
+    const { text, ui } = succeeded(resultOf(await round('发视频')));
+
+    expect(text).toBe(
+      [
+        '已发送 3 个文件：',
+        `1. 视频 tall.mp4（MP4，${tall.length} B）`,
+        `2. 图片 cat.png（PNG，100×50，${cat.length} B）`,
+        `3. 视频 old.mov（MOV，${mov.length} B）`,
+      ].join('\n'),
+    );
+    const files = ui.groups.flatMap((group) => group.files);
+    expect(
+      files.map(({ name, kind, width, height, duration, send }) => ({
+        name,
+        kind,
+        width,
+        height,
+        duration,
+        send,
+      })),
+    ).toEqual([
+      { name: 'tall.mp4', kind: 'video', width: 1080, height: 1920, duration: 3, send: 'video' },
+      {
+        name: 'cat.png',
+        kind: 'image',
+        width: 100,
+        height: 50,
+        duration: undefined,
+        send: 'photo',
+      },
+      { name: 'old.mov', kind: 'video', width: 640, height: 480, duration: 3, send: 'document' },
+    ]);
   });
 
   it('有几个没发出：结果照原文（已发送、未发送各自编号）；原因是第 3 步的几句', async () => {
