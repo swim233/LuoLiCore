@@ -22,7 +22,7 @@ import { togglePop, useNowPop } from '../state/now-pop';
    显示什么见 model/status-bar.ts：空闲时后面一句最淡的小字；工作中变金、展开成一条（最宽 720）：一道竖线、所在的会话、正在输出的那一句、用时；
    出错、离线各是自己的字；连不上核心服务时写「连接中断」，右边一个「立即重连」。
    点它：桌面上浮出「此刻」的小窗，再点收起；全屏开着时切到「此刻」的全屏。
-   整个钮是一个元素（.status），点的那个按钮（.st-hit）盖在上面，徽记在按钮外面：状态换了、连接断了又连上，徽记不重新建，换样子的过渡不断。 */
+   整个钮是一个元素（.status），点的那个按钮（.sb-hit）盖在上面，徽记在按钮外面：状态换了、连接断了又连上，徽记不重新建，换样子的过渡不断。 */
 export function StatusButton() {
   const snap = useStatus();
   const phase = useLinkPhase();
@@ -71,20 +71,20 @@ export function StatusButton() {
       data-open={open ? '' : undefined}
       style={{ '--sc': TIER_HUE[view.tone] } as CSSProperties}
     >
-      <span className="st-icon" id="top-badge" aria-hidden="true">
+      <span className="sb-icon" id="top-badge" aria-hidden="true">
         <TierBadge size={18} ring={28} />
       </span>
-      <span className="st-body" aria-hidden={down ? undefined : true}>
-        {!down && <span className="st-name">{name}</span>}
-        <span className="st-state">{view.text}</span>
-        {view.kind === 'idle' && view.hint && <span className="st-hint">{view.hint}</span>}
+      <span className="sb-body" aria-hidden={down ? undefined : true}>
+        {!down && <span className="sb-name">{name}</span>}
+        <span className="sb-state">{view.text}</span>
+        {view.kind === 'idle' && view.hint && <span className="sb-hint">{view.hint}</span>}
         {view.kind === 'work' && <WorkTail view={view} ids={snap.list.map((x) => x.id)} />}
       </span>
       {down ? (
         <Button
           size="sm"
-          className="st-retry"
-          disabled={retrying}
+          className="sb-retry"
+          aria-disabled={retrying}
           onClick={() => {
             if (beginRetry()) getSource().reconnect();
           }}
@@ -94,7 +94,7 @@ export function StatusButton() {
       ) : (
         <button
           type="button"
-          className="st-hit"
+          className="sb-hit"
           aria-label={label}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -110,8 +110,8 @@ export function StatusButton() {
 function WorkTail({ view, ids }: { view: BarView; ids: string[] }) {
   return (
     <>
-      <span className="st-sep" />
-      <span className="st-loc">{view.where}</span>
+      <span className="sb-sep" />
+      <span className="sb-loc">{view.where}</span>
       <StreamText convId={view.convId} />
       <Elapsed ids={ids} />
     </>
@@ -138,7 +138,7 @@ function useStreamText(convId?: string) {
   return text;
 }
 
-/* 放不下时截掉前面、留着最新的：容器是 direction: rtl、字回到 ltr（styles/top.css 的 .st-stream），溢出的是左边；
+/* 放不下时截掉前面、留着最新的：容器是 direction: rtl、字回到 ltr（styles/top.css 的 .sb-stream），溢出的是左边；
    溢出了才给左边加淡出的遮罩（data-cut），没溢出时不遮 */
 function StreamText({ convId }: { convId?: string }) {
   const text = streamTail(useStreamText(convId));
@@ -153,10 +153,10 @@ function StreamText({ convId }: { convId?: string }) {
     return () => ro.disconnect();
   }, [text]);
   return (
-    <span className="st-stream" ref={ref}>
-      <span className="st-text">
+    <span className="sb-stream" ref={ref}>
+      <span className="sb-text">
         {text}
-        {text && <i className="st-cursor" />}
+        {text && <i className="sb-cursor" />}
       </span>
     </span>
   );
@@ -171,7 +171,7 @@ function Elapsed({ ids }: { ids: string[] }) {
     return () => clearInterval(t);
   }, []);
   const since = nowModel.replyAt(ids) ?? fallback.current;
-  return <span className="st-time">{fmtElapsed(Date.now() - since)}</span>;
+  return <span className="sb-time">{fmtElapsed(Date.now() - since)}</span>;
 }
 
 /* 条的宽度跟着内容变：.status 的宽度是样式定的（空闲、出错、离线是内容那么宽，工作中是 min(720, 能用的宽度)），换种样子时从现在的宽度过渡到新的。

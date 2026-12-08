@@ -13,6 +13,7 @@ import { NowPopLayer } from './shell/NowPopLayer';
 import { motionBusy } from './shell/morph';
 import { Toaster } from '@luoli/ui/overlay';
 import { Pop } from './shell/Overlays';
+import { useDesk } from './state/desk';
 import { devSlot } from './lib/dev-slot';
 import { useAssistant } from './model/who';
 
@@ -35,6 +36,8 @@ export function App() {
   }, [motionPref]);
   /* 正文里「提到洛璃」的高亮要认的名字（助手的显示名、唤醒词、bot 的 @用户名，由服务告诉面板）：在根上交给库的 ChatMentions */
   const assistant = useAssistant();
+  /* 全屏开着时桌面在暗层后面：Tab 走不进去、读屏也不念（顶栏之后直接是全屏的窗口） */
+  const fullOpen = useDesk((d) => d.full !== null);
   const skyRef = useRef<HTMLCanvasElement>(null);
   const fxRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -102,7 +105,9 @@ export function App() {
           </defs>
         </svg>
         <canvas id="sky" className="sky" ref={skyRef} aria-hidden="true" />
-        <div className="app" id="app">
+        {/* 顶栏是 fixed 的，版面不受位置影响：放在最前面，Tab 的顺序是状态钮、（全屏时）标签条、「设置」钮、页面的内容 */}
+        <TopBar />
+        <div className="app" id="app" inert={fullOpen}>
           <h1 className="sr-only">
             {import.meta.env.DEV ? 'LuoLi 星夜桌面（开发模式，模拟数据）' : 'LuoLi 星夜桌面'}
           </h1>
@@ -112,7 +117,6 @@ export function App() {
         </div>
         <NowPopLayer />
         <FullscreenLayer />
-        <TopBar />
         <canvas id="fx" className="fx" ref={fxRef} aria-hidden="true" />
         <Pop />
         {DevPanel && <DevPanel />}

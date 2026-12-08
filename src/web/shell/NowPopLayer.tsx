@@ -60,7 +60,7 @@ export function NowPopLayer() {
     if (open) return;
     const pop = popRef.current;
     if (pop && pop.contains(document.activeElement))
-      document.querySelector<HTMLElement>('#top-status .st-hit')?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>('#top-status .sb-hit')?.focus({ preventScroll: true });
   }, [open]);
   if (!mounted) return null;
   return (

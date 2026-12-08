@@ -285,19 +285,25 @@ body::before {
 
 /* ---------- 事件特效 ----------
    有新消息时会话卡片的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
+/* 脉冲不能把元素自己的亮边盖掉：每一帧的阴影都先放元素平时的阴影（--pulse-base，用脉冲的元素各自写：状态钮、桌面卡片、全屏窗口），再叠红色的 */
 @keyframes err-pulse {
   0% {
     box-shadow:
+      var(--pulse-base, 0 0 0 0 transparent),
       0 0 0 0 var(--ll-danger-glow),
       0 0 0 0 var(--ll-danger-glow);
   }
   70% {
     box-shadow:
+      var(--pulse-base, 0 0 0 0 transparent),
       0 0 0 10px color-mix(in srgb, var(--ll-danger) 0%, transparent),
       0 0 40px 4px color-mix(in srgb, var(--ll-danger) 25%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ll-danger) 0%, transparent);
+    box-shadow:
+      var(--pulse-base, 0 0 0 0 transparent),
+      0 0 0 0 color-mix(in srgb, var(--ll-danger) 0%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--ll-danger) 0%, transparent);
   }
 }
 .fx-err {
@@ -362,6 +368,11 @@ body::before {
   animation: none !important;
   transition: none !important;
 }
+/* 形变期间只有外框画亮边（外面一圈、光晕在外框上，里面的细线也在外框的小件上）：里面这一层（全屏窗口、复制出来的卡片）的细线收掉，
+   不然中间帧外框里还套着一圈。形变结束、外框撤掉的同一帧里 is-morphing 也去掉，里面的细线接上。.w-vig 的透明度是内容层的（行内写），这里用 !important 压住 */
+.is-morphing > .w-card > .w-vig {
+  opacity: 0 !important;
+}
 /* 形变中的光面层：内容和光各淡各的，morph.tsx 的 applyLayer 直接写各直接子元素的行内 opacity。
    真的窗口（全屏窗口）里光有 opacity 的过渡，不能让它慢半拍地追每帧写下去的值：形变期间直接子元素的过渡都关掉
    （复制层里本来就关着，见 .is-frozen） */
@@ -417,10 +428,10 @@ body::before {
 /* 全屏的窗口：同样的光面，光按窗口放大（两团光的直径 ×1.6，圆心照桌面上的），阴影更深、带一点部件色；没有入场、退场 */
 .fs-stage > .w > .w-card {
   --ll-lit-scale: 1.6;
-  box-shadow:
-    var(--ll-lit-halo),
-    0 40px 100px -30px rgba(0, 0, 0, 0.95),
+  --pulse-base:
+    var(--ll-lit-halo), 0 40px 100px -30px rgba(0, 0, 0, 0.95),
     0 0 50px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
+  box-shadow: var(--pulse-base);
 }
 
 /* ---------- 状态徽记 ----------

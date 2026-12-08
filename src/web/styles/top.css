@@ -62,17 +62,19 @@
   padding: 0 var(--ll-space-16) 0 var(--ll-space-14);
   border-radius: var(--ll-radius-full);
   overflow: hidden;
-  background: var(--ll-bg);
+  background: var(--ll-lit-base);
   color: var(--ll-fg-2);
   font-size: var(--ll-text-md);
   line-height: 1;
   white-space: nowrap;
   pointer-events: auto;
-  box-shadow:
+  /* 亮边和光晕；出错的脉冲（app.css 的 err-pulse）每一帧先放它，亮边才不被盖掉 */
+  --pulse-base:
     0 0 0 1px color-mix(in srgb, var(--sc) 46%, transparent),
     0 0 24px -6px color-mix(in srgb, var(--sc) 34%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--sc) 60%, transparent),
     inset 0 0 0 1px color-mix(in srgb, var(--sc) 22%, transparent);
+  box-shadow: var(--pulse-base);
   transition: --sc 0.4s ease;
 }
 .status[data-kind='work'] {
@@ -82,7 +84,7 @@
   padding-right: var(--ll-space-8);
 }
 /* 徽记、末尾的字的字身两边各有一点空：挪回去，让看得见的图形离钮的左边、字离钮的右边都是 16（量出来：不挪时徽记左边 15.75、字右边 16.46） */
-.st-icon {
+.sb-icon {
   flex: none;
   display: grid;
   place-items: center;
@@ -90,42 +92,42 @@
   height: 18px;
   translate: 0.25px 0;
 }
-.st-body {
+.sb-body {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--ll-space-10);
 }
-.st-name {
+.sb-name {
   flex: none;
   color: var(--ll-star);
   font-weight: 600;
 }
-.st-state {
+.sb-state {
   flex: none;
   color: var(--ll-fg);
   font-weight: 500;
 }
-.status[data-kind='work'] .st-state {
+.status[data-kind='work'] .sb-state {
   color: var(--ll-star);
 }
-.status:is([data-kind='error'], [data-kind='down']) .st-state {
+.status:is([data-kind='error'], [data-kind='down']) .sb-state {
   color: var(--ll-danger);
 }
-.st-hint {
+.sb-hint {
   flex: none;
   font-size: var(--ll-text-sm);
   color: var(--ll-fg-dim);
   translate: 0.5px 0;
 }
-.st-sep {
+.sb-sep {
   flex: none;
   width: 1px;
   height: 14px;
   background: var(--ll-line-hi);
 }
-.st-loc {
+.sb-loc {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 200px;
@@ -135,7 +137,7 @@
   font-weight: 500;
 }
 /* 正在输出的那一句：放不下截掉前面、留着最新的（容器 rtl，溢出的是左边；字回到 ltr），后面一个闪的光标；溢出了左边淡出（StatusButton.tsx 加 data-cut） */
-.st-stream {
+.sb-stream {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
@@ -144,39 +146,39 @@
   font-size: var(--ll-text-md);
   color: var(--ll-fg-2);
 }
-.st-stream[data-cut] {
+.sb-stream[data-cut] {
   mask-image: linear-gradient(to right, transparent, #000 var(--ll-space-20));
 }
-.st-text {
+.sb-text {
   direction: ltr;
   unicode-bidi: isolate;
 }
-.st-cursor {
+.sb-cursor {
   display: inline-block;
   width: 0.5em;
   height: 1.05em;
   margin-left: var(--ll-space-2);
   vertical-align: text-bottom;
   background: currentColor;
-  animation: st-blink 1.05s steps(1) infinite;
+  animation: sb-blink 1.05s steps(1) infinite;
 }
-@keyframes st-blink {
+@keyframes sb-blink {
   50% {
     opacity: 0;
   }
 }
-.st-time {
+.sb-time {
   flex: none;
   font: 400 var(--ll-text-sm) / 1 var(--ll-font-mono);
   color: var(--ll-fg-dim);
   font-variant-numeric: tabular-nums;
   translate: 0.5px 0;
 }
-.st-retry {
+.sb-retry {
   flex: none;
 }
 /* 点的那个按钮盖在整个钮上；悬停、按着（小窗开着）时底色是钮的颜色（--sc）淡淡的一层。焦点的框画在整个钮上（按钮在钮里面，钮 overflow: hidden，框画在里面会被裁掉） */
-.st-hit {
+.sb-hit {
   position: absolute;
   inset: 0;
   margin: 0;
@@ -187,19 +189,19 @@
   cursor: pointer;
   transition: background-color var(--ll-dur-hover);
 }
-.st-hit:focus-visible {
+.sb-hit:focus-visible {
   outline: none;
 }
-.status:has(> .st-hit:focus-visible) {
+.status:has(> .sb-hit:focus-visible) {
   outline: 2px solid var(--ll-accent);
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  .st-hit:hover {
+  .sb-hit:hover {
     background: color-mix(in srgb, var(--sc) 8%, transparent);
   }
 }
-.status[data-open] > .st-hit {
+.status[data-open] > .sb-hit {
   background: color-mix(in srgb, var(--sc) 12%, transparent);
 }
 
@@ -275,11 +277,11 @@
 
 /* 关了动画：直接到位（app.css 里统一的 0.12 秒过渡在这里也不要） */
 .still .status,
-.still .st-hit,
+.still .sb-hit,
 .still .top-tabs,
 .still .top-slider {
   transition: none !important;
 }
-.still .st-cursor {
+.still .sb-cursor {
   animation: none !important;
 }
