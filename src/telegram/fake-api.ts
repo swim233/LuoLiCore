@@ -72,9 +72,26 @@ export type Delivered = {
 /** 让发送失败：状态码与 Telegram 的说明文字 */
 export type SendFailure = { status: number; description: string };
 
+/** getChat 的 photo（ChatPhoto） */
+type ChatPhotoIds = {
+  small_file_id: string;
+  small_file_unique_id: string;
+  big_file_id: string;
+  big_file_unique_id: string;
+};
+
+/** getUserProfilePhotos 里的一档（PhotoSize） */
+type PhotoSizeIds = {
+  file_id: string;
+  file_unique_id: string;
+  width: number;
+  height: number;
+  file_size: number;
+};
+
 /**
  * 只实现前端用到的方法：getMe、deleteWebhook、getUpdates（长轮询）、
- * sendMessage、sendRichMessage、sendChatAction、getFile、setMyCommands，发文件的 sendPhoto、sendVideo、
+ * sendMessage、sendRichMessage、sendChatAction、getFile、setMyCommands，取头像的 getChat、getUserProfilePhotos，发文件的 sendPhoto、sendVideo、
  * sendAudio、sendAnimation、sendDocument、sendMediaGroup（只收 multipart 上传，见 sendMedia），以及文件下载
  * （/file/bot<token>/<路径>）。其他返回 404（真的 Bot API 对不认识的方法也是 404）。
  * 两种发送的引用照真的 Bot API：被引用的消息不在这个聊天里（没发过、被删了）时，
@@ -131,6 +148,12 @@ export async function startFakeTelegram() {
   let nextConnection = 1;
   // 接下来这么多个这个方法的请求读完请求体以后不回应、也不断开（像连接在半路断了、谁都没发现）
   const hangs = new Map<string, number>();
+  // 头像（getChat、getUserProfilePhotos）：群的、人的，按 id；null 是登记过、没有头像
+  const chatPhotos = new Map<string, ChatPhotoIds | null>();
+  const userPhotos = new Map<string, PhotoSizeIds[] | null>();
+  let nextPhoto = 1;
+  // 接下来这个方法的请求依次按这里失败（getChat、getUserProfilePhotos 用）
+  const callFailures = new Map<string, SendFailure[]>();
 
   const server = createServer((request, response) => {
     void handle(request, response);
@@ -164,9 +187,30 @@ export async function startFakeTelegram() {
       // 不回应：请求方超时销毁连接时这里什么都不用做；关闭时 closeAllConnections 断开
       return;
     }
+    const failure = callFailures.get(method)?.shift();
+    if (failure) return fail(response, failure.status, failure.description);
     switch (method) {
       case 'getMe':
         return ok(response, fakeBot);
+      case 'getChat': {
+        const chatId = String(body.chat_id);
+        if (!chatPhotos.has(chatId)) return fail(response, 400, 'Bad Request: chat not found');
+        const photo = chatPhotos.get(chatId);
+        return ok(response, {
+          id: Number(chatId),
+          type: Number(chatId) < 0 ? 'supergroup' : 'private',
+          accent_color_id: 0,
+          max_reaction_count: 11,
+          ...(photo ? { photo } : {}),
+        });
+      }
+      case 'getUserProfilePhotos': {
+        const sizes = userPhotos.get(String(body.user_id));
+        return ok(
+          response,
+          sizes ? { total_count: 1, photos: [sizes] } : { total_count: 0, photos: [] },
+        );
+      }
       case 'deleteWebhook':
       case 'sendChatAction':
         return ok(response, true);
@@ -481,6 +525,61 @@ export async function startFakeTelegram() {
       files.set(fileId, data);
       if (failing) failingFiles.add(fileId);
       if (delayMs) fileDelays.set(fileId, delayMs);
+    },
+    /**
+     * 群的头像（getChat 的 photo）：photo 给了时群有头像，小图（160×160）的内容是 data、唯一标识是 uniqueId，
+     * 大图另有一份；undefined 时群登记过、没有头像。没登记过的聊天 getChat 回 400（chat not found）。
+     * 返回小图的 file_id（之后能下载，能 holdFile）
+     */
+    setChatPhoto(chatId: number, photo: { uniqueId: string; data: Uint8Array } | undefined) {
+      if (!photo) {
+        chatPhotos.set(String(chatId), null);
+        return undefined;
+      }
+      const small = `chat-photo-${nextPhoto++}`;
+      const big = `chat-photo-${nextPhoto++}`;
+      files.set(small, photo.data);
+      files.set(big, Uint8Array.from([...photo.data, ...new TextEncoder().encode('|big')]));
+      chatPhotos.set(String(chatId), {
+        small_file_id: small,
+        small_file_unique_id: photo.uniqueId,
+        big_file_id: big,
+        big_file_unique_id: `${photo.uniqueId}-big`,
+      });
+      return small;
+    },
+    /**
+     * 人的头像（getUserProfilePhotos 的第一张）：photo 给了时有一张，三档（160、320、640），160 那档的内容是 data、
+     * 唯一标识是 uniqueId，另两档各有一份；undefined 时没有头像（没登记过的人也是没有）。
+     * 返回 160 那档的 file_id（之后能下载，能 holdFile）
+     */
+    setUserPhoto(userId: number, photo: { uniqueId: string; data: Uint8Array } | undefined) {
+      if (!photo) {
+        userPhotos.set(String(userId), null);
+        return undefined;
+      }
+      const sizes = [160, 320, 640].map((side): PhotoSizeIds => {
+        const fileId = `user-photo-${nextPhoto++}`;
+        files.set(
+          fileId,
+          side === 160
+            ? photo.data
+            : Uint8Array.from([...photo.data, ...new TextEncoder().encode(`|${side}`)]),
+        );
+        return {
+          file_id: fileId,
+          file_unique_id: side === 160 ? photo.uniqueId : `${photo.uniqueId}-${side}`,
+          width: side,
+          height: side,
+          file_size: photo.data.length,
+        };
+      });
+      userPhotos.set(String(userId), sizes);
+      return sizes[0]!.file_id;
+    },
+    /** 之后这个方法的请求依次这样失败（getChat、getUserProfilePhotos 等） */
+    failCalls(method: string, ...failures: SendFailure[]) {
+      callFailures.set(method, [...(callFailures.get(method) ?? []), ...failures]);
     },
     /** 放行所有先不回应的下载（见 holdFile） */
     releaseFiles() {

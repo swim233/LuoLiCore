@@ -23,6 +23,7 @@ import { noSummaries, type Summarize } from './tool-summary.js';
 import type {
   ApiMessage,
   ApiSegment,
+  AvatarsResponse,
   ConversationKind,
   ConversationResponse,
   ConversationRow,
@@ -35,6 +36,7 @@ import type {
   TodaySummary,
   ToolResultInfo,
 } from './types.js';
+import type { Avatars } from './avatars.js';
 import type { WebState } from './web-state.js';
 
 /** 一次最多取多少条消息；默认取多少条 */
@@ -63,10 +65,13 @@ export function createViews({
   now = () => new Date(),
   summarize = noSummaries,
   monitorView = () => undefined,
+  avatars,
 }: {
   storage: Storage;
   fileStore: FileStore;
   webState: WebState;
+  /** 头像（见 avatars.ts）：会话行的头像、GET /api/avatars；不给时都没有 */
+  avatars?: Pick<Avatars, 'src' | 'all'>;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
   summarize?: Summarize;
   /** 「今天」按这个时区算，默认服务器的时区 */
@@ -115,7 +120,18 @@ export function createViews({
       unread,
       readSeq,
       memories: await storage.countMemories(overview.id),
+      ...avatarOf(overview),
     };
+  }
+
+  /**
+   * 会话的头像：按平台和平台会话 id 找（Telegram 群的 chat id 是群自己；私聊的 chat id 就是对方的 user id，
+   * 找到的是对方的头像）。网页、CLI 会话没有平台会话 id，没有头像
+   */
+  function avatarOf(overview: ConversationOverview): { avatar?: string } {
+    const id = overview.platformConversationId;
+    const src = id === undefined ? undefined : avatars?.src(overview.platform, id);
+    return src === undefined ? {} : { avatar: src };
   }
 
   /** 消息里的图片：地址 → 信息；文件不在了为 null */
@@ -246,6 +262,22 @@ export function createViews({
     /** 列表里的一行；会话不存在时为 undefined */
     async row(conversationId: string): Promise<ConversationRow | undefined> {
       const overview = await storage.overview(conversationId);
+      return overview && row(overview);
+    },
+
+    /** 取到了头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
+    avatars(): AvatarsResponse {
+      return { avatars: avatars?.all() ?? {} };
+    },
+
+    /** 按平台和平台会话 id 找会话，返回列表里的那一行；没有时为 undefined */
+    async rowOf(
+      platform: string,
+      platformConversationId: string,
+    ): Promise<ConversationRow | undefined> {
+      const found = await storage.findConversation(platform, platformConversationId);
+      if (!found) return undefined;
+      const overview = await storage.overview(found.id);
       return overview && row(overview);
     },
 

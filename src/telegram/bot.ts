@@ -16,6 +16,7 @@ import {
   type Trigger,
 } from '../core/index.js';
 import type { InFlight } from './arrivals.js';
+import { avatarReports, type AvatarReport } from './avatars.js';
 import { parseCommand, type TelegramCommand } from './command.js';
 import type { TelegramSettings } from './config.js';
 import { editedText, toAppendInput } from './content.js';
@@ -310,6 +311,7 @@ export function createTelegramBot({
   typingIntervalMs = 4000,
   onRound,
   redact = (text) => text,
+  avatars,
 }: {
   storage: Storage;
   /** 为存储里的会话取核心的会话对象，每个聊天只取一次 */
@@ -345,6 +347,11 @@ export function createTelegramBot({
    * 日志那一层另外整行再抹一遍
    */
   redact?: (text: string) => string;
+  /**
+   * 头像（面板用，见 avatars.ts）：白名单内的新消息（不含编辑）到了，报告见到了哪个群、谁，群换了、删了头像。
+   * 只是报告一声，马上返回；取不取由核心服务定。没有时（关着网页服务）不报告
+   */
+  avatars?: AvatarReport;
 }) {
   // 按 chat id；正在打开的也在这里，同一个聊天不会建两个会话
   const sessions = new Map<string, Promise<Session>>();
@@ -424,6 +431,19 @@ export function createTelegramBot({
       sessions.set(chatId, session);
     }
     return session;
+  }
+
+  /** 头像：报告这条消息见到的群、人（见 avatarReports）。出错只记日志，不影响记录和回复 */
+  function reportAvatars(raw: TelegramRaw): void {
+    if (!avatars) return;
+    try {
+      for (const { subject, change } of avatarReports(raw)) avatars(subject, change);
+    } catch (error) {
+      logger.error(
+        { chatId: String(raw.chat.id), error: describe(error) },
+        'telegram.avatar_report_failed',
+      );
+    }
   }
 
   /** 群名变了（改群名的服务消息，或离线期间改过）：更新会话标题，下一段生效 */
@@ -1385,6 +1405,7 @@ export function createTelegramBot({
           await edit(raw);
           return;
         }
+        reportAvatars(raw);
         // 指令：不写进历史、不触发回复、不参与等待合并；在判断触发之前拦下（群里的 /clear@本bot
         // 带着对 bot 的 @，会被当成「@助手」）
         const command = parseCommand(raw, bot());

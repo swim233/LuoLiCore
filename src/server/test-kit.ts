@@ -12,6 +12,7 @@ import {
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
+import { createAvatars } from './avatars.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
@@ -136,6 +137,9 @@ export function emptyViews() {
       advanceRead: () => 0,
       title: () => undefined,
       setTitle() {},
+      avatar: () => undefined,
+      avatars: () => [],
+      putAvatar() {},
       close() {},
     },
   });
@@ -181,6 +185,7 @@ export async function testService({
   settings,
   prompts,
   plugins,
+  avatarClock,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -233,6 +238,8 @@ export async function testService({
    * 人设是「你是测试助手」，没有提示词的接口
    */
   prompts?: { dir: string; overrideDir: string; personaPath?: string };
+  /** 头像的服务的「现在」（测试里用假的）；不给时是真的时间 */
+  avatarClock?: () => Date;
   /** 插件（见上）：testPlugins 的结果、启动时的环境变量、服务层用的 feeds.db 和请求器、服务层的「现在」 */
   plugins?: {
     prepared: TestPlugins;
@@ -377,6 +384,14 @@ export async function testService({
       modelsBuilt++;
       return createModel({ ...options, fetch: requestLogging?.fetch ?? endpoint });
     });
+  // 头像：照服务的接法记在 web.db 里，变了经 relay 推事件（relay 在下面建，用到时才取）
+  const avatars = createAvatars({
+    webState,
+    fileStore,
+    logger,
+    onUpdate: (update) => relay.onAvatar(update),
+    ...(avatarClock ? { now: avatarClock } : {}),
+  });
   const views = createViews({
     storage,
     fileStore,
@@ -385,6 +400,7 @@ export async function testService({
     now,
     summarize,
     monitorView: (task) => tasks?.monitorView(task),
+    avatars,
   });
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
   const lastReply = await storage.lastReply();
@@ -640,6 +656,8 @@ export async function testService({
     tasks,
     /** 记忆的服务（经包过的存储） */
     memories,
+    /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上） */
+    avatars,
     /** 发送文件的投递方（登记了网页会话的；测试可以再登记别的平台的） */
     deliveries,
     /** 给了 plugins 时的工具箱和服务层 */

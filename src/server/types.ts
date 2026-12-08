@@ -139,6 +139,11 @@ export type ConversationRow = {
   readSeq: number;
   /** 这个会话有几条记忆（ADR-0019） */
   memories: number;
+  /**
+   * 会话的头像（取文件的地址 /api/files/<文件名>）：Telegram 群是群的头像，私聊是对方的头像。网页、CLI 会话，
+   * 还没取到、没设、对 bot 隐藏了、取失败的都没有（面板用首字）。变了时推这一行的 conversation 事件
+   */
+  avatar?: string;
 };
 
 /** 一条消息的预览 */
@@ -1304,6 +1309,19 @@ export type MemoryErrorResponse = ErrorResponse & {
 /** SSE 的 memory 事件：一个会话的记忆变了，count 是它此刻有几条 */
 export type MemoryEvent = { conversationId: string; count: number };
 
+// ─── 头像 ───────────────────────────────────────────────────────────────
+
+/**
+ * GET /api/avatars：取到了头像的全部对象，平台 → 平台里的 id → 取文件的地址（/api/files/<文件名>）。
+ * 发言人的头像按会话的 platform 和消息的发言人 id（metadata.author.id）找：同一个人在不同的群里是同一个头像。
+ * 群也在里面（id 是群的 chat id），所以以群的身份发的消息（匿名管理员）用的是群的头像。找不到的用首字。
+ * 只有 Telegram 的；变了时推 avatar 事件。连上（含重连）以后自己取一次
+ */
+export type AvatarsResponse = { avatars: Record<string, Record<string, string>> };
+
+/** SSE 的 avatar 事件：一个对象显示的头像变了。有 src 是新的地址（有了、换了），没有 src 是没了 */
+export type AvatarEvent = { platform: string; id: string; src?: string };
+
 // ─── SSE ────────────────────────────────────────────────────────────────
 
 /** SSE 的 message 事件 */
@@ -1323,7 +1341,7 @@ export type MessageEvent = {
 export type ServerEvents = {
   /**
    * 连上时的第一个事件：服务此刻的状态与现场。之后的事件都是增量；连上（含重连）后自己取一次
-   * 会话列表与今日概况
+   * 会话列表、今日概况与头像（GET /api/avatars）
    */
   hello: Hello;
   /** 会话列表里的一行变了：新建、改名、切段、来了新消息、消息被编辑、未读数变了。整行替换 */
@@ -1353,6 +1371,11 @@ export type ServerEvents = {
    * 没改成的、清留底不推。hello 不带记忆，开着记忆列表时收到以后自己再取一次
    */
   memory: MemoryEvent;
+  /**
+   * 一个对象（群、人）显示的头像变了：按 platform、id 替换或去掉。对得上某个会话的（群自己、私聊的对方），
+   * 另推那个会话的 conversation 事件
+   */
+  avatar: AvatarEvent;
 };
 
 /**

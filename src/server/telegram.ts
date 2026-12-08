@@ -1,6 +1,7 @@
 import type { Logger, Storage } from '../core/index.js';
 import { startTelegram } from '../telegram/app.js';
 import type { TelegramConfig } from '../telegram/config.js';
+import type { Avatars } from './avatars.js';
 import type { Events } from './events.js';
 import type { Live } from './live.js';
 import { deliveryReasons, type Deliveries, type FileOutcome } from './send-files/deliver.js';
@@ -17,6 +18,7 @@ import type { TaskService } from './tasks/service.js';
  * 给了投递方时，登记 Telegram 的投递（ADR-0024，发送文件的两个工具用）：文件交给 bot，发到这个会话正在进行的
  * 那次回复的聊天；没发出的组照 bot 给的原因换成给模型看的那一句（Telegram 返回的状态码，或连不上）。开始下载时
  * 由 bot 显示上传的状态。
+ * 给了头像的服务时，Telegram 前端接上它（见 avatars.ts）。
  * 其余参数原样交给 startTelegram（测试里调小轮询的时长）
  */
 export async function startTelegramFrontend({
@@ -29,6 +31,7 @@ export async function startTelegramFrontend({
   events,
   tasks,
   deliveries,
+  avatars,
   ...options
 }: {
   config: TelegramConfig;
@@ -44,6 +47,8 @@ export async function startTelegramFrontend({
   tasks?: Pick<TaskService, 'setEntrance'>;
   /** 发送文件的投递方：登记 Telegram 的投递 */
   deliveries?: Pick<Deliveries, 'register'>;
+  /** 头像的服务（只在开着网页服务时有）：Telegram 前端接上它，见到谁报告给它，它要取时经 Bot API 取 */
+  avatars?: Pick<Avatars, 'connect'>;
 } & Pick<
   Parameters<typeof startTelegram>[0],
   'pollTimeoutSeconds' | 'typingIntervalMs' | 'state'
@@ -59,6 +64,7 @@ export async function startTelegramFrontend({
     onConnectionChange: () => {
       if (started) announce();
     },
+    ...(avatars ? { avatars: (fetch) => avatars.connect('telegram', fetch) } : {}),
     ...options,
   });
   status.attachTelegram(() => telegram.link());

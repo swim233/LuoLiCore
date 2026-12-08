@@ -90,6 +90,90 @@ describe('网页状态库（web.db）', () => {
     expect(state.title('w')).toBe('新对话的标题');
   });
 
+  it('头像的记录：按平台和 id 记，整行覆盖；再打开还在；列出的只有有头像的', async () => {
+    const path = await tempPath();
+    const first = await open(path);
+    expect(first.state.avatar('telegram', '-1001')).toBeUndefined();
+    first.state.putAvatar({
+      platform: 'telegram',
+      id: '-1001',
+      kind: 'group',
+      file: 'luoli-file:a.jpg',
+      key: 'u1',
+      checkedAt: '2026-12-01T00:00:00.000Z',
+      failed: false,
+    });
+    first.state.putAvatar({
+      platform: 'telegram',
+      id: '11',
+      kind: 'person',
+      checkedAt: '2026-12-01T00:00:00.000Z',
+      failed: false,
+    });
+    // 同一个 id、别的平台是另一条
+    first.state.putAvatar({
+      platform: 'other',
+      id: '11',
+      kind: 'person',
+      file: 'luoli-file:b.jpg',
+      key: 'u2',
+      checkedAt: '2026-12-01T00:00:00.000Z',
+      failed: false,
+    });
+    // 覆盖：失败了，旧图留着
+    first.state.putAvatar({
+      platform: 'telegram',
+      id: '-1001',
+      kind: 'group',
+      file: 'luoli-file:a.jpg',
+      key: 'u1',
+      checkedAt: '2026-12-02T00:00:00.000Z',
+      failed: true,
+    });
+    first.state.close();
+
+    const second = await open(path);
+    expect(second.state.avatar('telegram', '-1001')).toEqual({
+      platform: 'telegram',
+      id: '-1001',
+      kind: 'group',
+      file: 'luoli-file:a.jpg',
+      key: 'u1',
+      checkedAt: '2026-12-02T00:00:00.000Z',
+      failed: true,
+    });
+    expect(second.state.avatar('telegram', '11')).toEqual({
+      platform: 'telegram',
+      id: '11',
+      kind: 'person',
+      checkedAt: '2026-12-01T00:00:00.000Z',
+      failed: false,
+    });
+    expect(second.state.avatars().map(({ platform, id }) => `${platform}:${id}`)).toEqual([
+      'other:11',
+      'telegram:-1001',
+    ]);
+  });
+
+  it('第二版的旧文件（已读位置和标题）：升级加上头像表，原来的照旧', async () => {
+    const path = await tempPath();
+    const raw = new DatabaseSync(path);
+    raw.exec(`CREATE TABLE read_marks (
+      conversation_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, updated_at TEXT NOT NULL)`);
+    raw.exec(`CREATE TABLE titles (
+      conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL)`);
+    raw.exec("INSERT INTO read_marks VALUES ('a', 7, '2026-11-08T00:00:00.000Z')");
+    raw.exec("INSERT INTO titles VALUES ('w', '旧标题', '2026-11-08T00:00:00.000Z')");
+    raw.exec('PRAGMA user_version = 2');
+    raw.close();
+
+    const { state, asked } = await open(path, [['a', 100]]);
+    expect(asked()).toBe(0);
+    expect(state.readSeq('a')).toBe(7);
+    expect(state.title('w')).toBe('旧标题');
+    expect(state.avatars()).toEqual([]);
+  });
+
   it('文件的版本比程序新时报错，不动文件', async () => {
     const path = await tempPath();
     const raw = new DatabaseSync(path);

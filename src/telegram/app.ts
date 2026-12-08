@@ -3,6 +3,7 @@ import { Chat, type StateAdapter } from 'chat';
 import { createRedactor, type Logger, type Storage } from '../core/index.js';
 import { LuoliTelegramAdapter, sdkLogger } from './adapter.js';
 import { arrivalLimitMs, createArrivals } from './arrivals.js';
+import type { AvatarHookup } from './avatars.js';
 import {
   createTelegramBot,
   type ChatTarget,
@@ -51,6 +52,7 @@ export async function startTelegram({
   onConnectionChange,
   arrivalLimit = arrivalLimitMs,
   timeouts,
+  avatars,
 }: {
   config: TelegramConfig;
   /** 按会话 id 取核心的会话对象，见 createTelegramBot */
@@ -73,6 +75,11 @@ export async function startTelegram({
   arrivalLimit?: number;
   /** 到 Telegram 的各种请求的时限（见 transport.ts），没给的照默认；测试里调小 */
   timeouts?: Partial<TelegramTimeouts>;
+  /**
+   * 头像（面板用，见 avatars.ts）：接上核心服务，交出去经 Bot API 取一次的办法，拿回报告见到了谁的函数。
+   * 没有时（关着网页服务）不取
+   */
+  avatars?: AvatarHookup;
 }) {
   // 在路上的更新（ADR-0020）：适配器照先后处理，bot 等触发者在路上的消息
   const arrivals = createArrivals({
@@ -152,6 +159,7 @@ export async function startTelegram({
     onRound,
     // 底层错误的说法截短之前先抹掉 token（见 failure.ts）
     redact: createRedactor([config.token]),
+    ...(avatars ? { avatars: avatars((subject) => adapter.fetchAvatar(subject)) } : {}),
   });
 
   // 不订阅任何线程：私聊进 onDirectMessage，@bot 进 onNewMention，其余进不带模式的

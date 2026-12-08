@@ -1,6 +1,7 @@
 import type { Logger } from '../core/index.js';
 import type { Events } from './events.js';
 import type { StorageChange } from './observed-storage.js';
+import type { AvatarEvent } from './types.js';
 import type { Views } from './views.js';
 
 /**
@@ -11,6 +12,8 @@ import type { Views } from './views.js';
  * - call → today 事件（新的今日概况）；
  * - task → task 事件（这个任务此刻的样子）；
  * - memory → memory 事件（这个会话此刻有几条记忆，ADR-0019）。
+ * 另有头像变了（onAvatar，见 avatars.ts）→ avatar 事件，对得上某个会话（群自己、私聊的对方）时再推那个会话的
+ * conversation 事件（行里的头像变了）。
  * 按写入的先后一个个处理，事件的顺序与写入的顺序相同；没有面板连着时不做事。
  * 出错只记日志（只有事件种类与会话 id）
  */
@@ -22,8 +25,19 @@ export function relayChanges({
   views: Views;
   events: Events;
   logger: Logger;
-}): { onChange: (change: StorageChange) => void; settled: () => Promise<void> } {
+}): {
+  onChange: (change: StorageChange) => void;
+  onAvatar: (update: AvatarEvent) => void;
+  settled: () => Promise<void>;
+} {
   let queue = Promise.resolve();
+
+  async function relayAvatar(update: AvatarEvent): Promise<void> {
+    if (events.size === 0) return;
+    events.broadcast('avatar', update);
+    const row = await views.rowOf(update.platform, update.id);
+    if (row) events.broadcast('conversation', row);
+  }
 
   async function relay(change: StorageChange): Promise<void> {
     if (events.size === 0) return;
@@ -67,6 +81,20 @@ export function relayChanges({
             {
               change: change.type,
               conversationId: change.conversationId,
+              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+            },
+            'web.relay_failed',
+          );
+        });
+    },
+    onAvatar(update) {
+      queue = queue
+        .then(() => relayAvatar(update))
+        .catch((error: unknown) => {
+          logger.error(
+            {
+              change: 'avatar',
+              platform: update.platform,
               error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
             },
             'web.relay_failed',

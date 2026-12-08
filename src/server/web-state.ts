@@ -17,9 +17,39 @@ CREATE TABLE titles (
   created_at      TEXT NOT NULL
 );
 `,
+  `
+CREATE TABLE avatars (
+  platform   TEXT NOT NULL,     -- 平台，如 telegram
+  subject_id TEXT NOT NULL,     -- 平台里的 id：Telegram 群的 chat id、人的 user id（私聊的 chat id 就是对方的）
+  kind       TEXT NOT NULL,     -- group 群 | person 人
+  file       TEXT,              -- 文件存储里的地址（luoli-file:…）；没有头像时为 NULL
+  file_key   TEXT,              -- 平台给的这张头像的唯一标识（Telegram 的 file_unique_id），没变就不重新下载
+  checked_at TEXT NOT NULL,     -- 最近一次取完的时间（ISO；成功、没有头像、失败都算）
+  failed     INTEGER NOT NULL,  -- 最近一次取失败了：1；失败时 file 留着以前的
+  PRIMARY KEY (platform, subject_id)
+);
+`,
 ];
 
 const schemaVersion = migrations.length;
+
+/**
+ * 一个对象（群、人）的头像的记录（见 avatars.ts）。三种情况：有头像（有 file）；没有头像（没有 file、没失败）；
+ * 最近一次取失败了（failed，file 是以前取到的，可能没有）。还没取过的对象没有记录
+ */
+export type AvatarRecord = {
+  platform: string;
+  /** 平台里的 id */
+  id: string;
+  kind: 'group' | 'person';
+  /** 文件存储里的地址；没有头像时没有 */
+  file?: string;
+  /** 平台给的这张头像的唯一标识；没有头像时没有 */
+  key?: string;
+  /** 最近一次取完的时间，ISO */
+  checkedAt: string;
+  failed: boolean;
+};
 
 export type WebState = {
   /** 会话的已读位置（看到了第几条，序号）；没有记过时为 0，从头算 */
@@ -30,6 +60,12 @@ export type WebState = {
   title(conversationId: string): string | undefined;
   /** 记下网页会话的标题（已有的照样覆盖） */
   setTitle(conversationId: string, title: string): void;
+  /** 一个对象的头像的记录（按主键查一行）；还没取过时为 undefined */
+  avatar(platform: string, id: string): AvatarRecord | undefined;
+  /** 有头像的全部记录 */
+  avatars(): AvatarRecord[];
+  /** 记下一个对象的头像（已有的整行覆盖） */
+  putAvatar(record: AvatarRecord): void;
   close(): void;
 };
 
@@ -82,6 +118,20 @@ export async function openWebState(
      ON CONFLICT (conversation_id) DO UPDATE SET title = excluded.title`,
   );
 
+  const avatarColumns = 'platform, subject_id, kind, file, file_key, checked_at, failed';
+  const avatarOf = db.prepare(
+    `SELECT ${avatarColumns} FROM avatars WHERE platform = ? AND subject_id = ?`,
+  );
+  const allAvatars = db.prepare(
+    `SELECT ${avatarColumns} FROM avatars WHERE file IS NOT NULL ORDER BY platform, subject_id`,
+  );
+  const writeAvatar = db.prepare(
+    `INSERT INTO avatars (${avatarColumns}) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (platform, subject_id) DO UPDATE SET
+       kind = excluded.kind, file = excluded.file, file_key = excluded.file_key,
+       checked_at = excluded.checked_at, failed = excluded.failed`,
+  );
+
   return {
     readSeq,
     advanceRead(conversationId, seq) {
@@ -95,9 +145,31 @@ export async function openWebState(
     setTitle(conversationId, title) {
       writeTitle.run(conversationId, title, new Date().toISOString());
     },
+    avatar(platform, id) {
+      const row = avatarOf.get(platform, id);
+      return row && avatarRecord(row);
+    },
+    avatars() {
+      return allAvatars.all().map(avatarRecord);
+    },
+    putAvatar({ platform, id, kind, file, key, checkedAt, failed }) {
+      writeAvatar.run(platform, id, kind, file ?? null, key ?? null, checkedAt, failed ? 1 : 0);
+    },
     close() {
       if (db.isOpen) db.close();
     },
+  };
+}
+
+function avatarRecord(row: Record<string, unknown>): AvatarRecord {
+  return {
+    platform: String(row.platform),
+    id: String(row.subject_id),
+    kind: row.kind === 'group' ? 'group' : 'person',
+    ...(row.file === null ? {} : { file: String(row.file) }),
+    ...(row.file_key === null ? {} : { key: String(row.file_key) }),
+    checkedAt: String(row.checked_at),
+    failed: Number(row.failed) === 1,
   };
 }
 

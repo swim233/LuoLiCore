@@ -6,6 +6,7 @@ import {
 import type { Logger as ChatLogger, WebhookOptions } from 'chat';
 import type { Logger } from '../core/index.js';
 import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
+import { chatPhotoOf, profilePhotoOf, type AvatarSubject, type FetchedAvatar } from './avatars.js';
 import { FileSendError, type ChatAction, type FileRequest } from './files.js';
 import type { MessageEntity } from './footer.js';
 import { senderOf, type TelegramRaw } from './message.js';
@@ -43,6 +44,7 @@ import {
  * - 相册：适配器攒齐后只派发一条（原始数据只有最后一条），各条原始消息另记一份，由 takeAlbum 取回。
  *   相册某一条的编辑不再攒成相册，按单条派发（轮询照样先攒着它一会儿）。
  * - 下载文件：公开基类的 downloadFile。
+ * - 取头像（fetchAvatar，面板用）：经 telegramFetch 调 getChat、getUserProfilePhotos，下载同上。
  * - 登记指令菜单：setCommands（setMyCommands）。
  * - 发富文本消息（postRichMessage）：直接用 telegramFetch 调 sendRichMessage，不经过 postMessage
  *   （它只在消息是 Markdown 时自己试富文本，传字符串时发普通消息）；聊天、话题、引用的参数用基类的
@@ -402,6 +404,31 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   /** 按 file_id 下载文件（getFile 再取文件；地址含 token，出错时的消息里只有 file_id） */
   async download(fileId: string): Promise<Uint8Array> {
     return new Uint8Array(await this.downloadFile(fileId));
+  }
+
+  /**
+   * 取一个对象的头像（面板用，见 avatars.ts）：群用 getChat 的 photo 的小图（160×160），人用
+   * getUserProfilePhotos（limit 1）的第一张里最小的那一档。只问有没有、唯一标识是什么；下载（getFile 再取文件）
+   * 由调用方在唯一标识变了时才做。请求走同一个连接池和时限；失败时抛出（错误的说法里没有地址）
+   */
+  async fetchAvatar(subject: AvatarSubject): Promise<FetchedAvatar> {
+    const photo =
+      subject.kind === 'group'
+        ? chatPhotoOf(await this.telegramFetch<unknown>('getChat', { chat_id: Number(subject.id) }))
+        : profilePhotoOf(
+            await this.telegramFetch<unknown>('getUserProfilePhotos', {
+              user_id: Number(subject.id),
+              limit: 1,
+            }),
+          );
+    if (!photo) return { kind: 'none' };
+    return {
+      kind: 'found',
+      key: photo.uniqueId,
+      // Telegram 的头像都是 JPEG；文件存储按文件头核对，对不上时存不进去（算这次失败）
+      mediaType: 'image/jpeg',
+      download: () => this.download(photo.fileId),
+    };
   }
 
   /**

@@ -16,6 +16,7 @@ import { createLogger } from '../shared/logger.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
+import { createAvatars } from './avatars.js';
 import { createChats, type Chats } from './chat.js';
 import { loadServerConfig } from './config.js';
 import { createCredentialSecrets, trackCredentials } from './credentials.js';
@@ -350,6 +351,16 @@ if (events) {
     logger,
   });
 }
+// 头像（面板用）：只在开着网页服务时有（记在 web.db 里）。Telegram 前端见到群、人时报告给它，它照规矩排队去取，
+// 存进文件存储；显示的头像变了时推 avatar 事件（和对得上的会话的 conversation 事件）
+const avatars =
+  webState &&
+  createAvatars({
+    webState,
+    fileStore,
+    logger,
+    onUpdate: (update) => relay?.onAvatar(update),
+  });
 const views =
   webState &&
   createViews({
@@ -359,6 +370,7 @@ const views =
     summarize,
     // 监听任务的描述、检查的状态（任务服务建好以后才用到）
     monitorView: (task) => taskService.monitorView(task),
+    ...(avatars ? { avatars } : {}),
   });
 const relay = views && events && relayChanges({ views, events, logger });
 const observed = relay ? observeStorage(storage, relay.onChange) : storage;
@@ -433,6 +445,7 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   await web?.events.close();
   await web?.listener.close();
   await sessions.close(0);
+  avatars?.close();
   webState?.close();
   await closeServices();
   await requestLogging.close();
@@ -544,6 +557,7 @@ if (config.telegram) {
       events,
       tasks: taskService,
       deliveries,
+      ...(avatars ? { avatars } : {}),
     });
   } catch (error) {
     await fail(`Telegram 启动失败：${(error as Error).message}`, web);
@@ -579,6 +593,8 @@ const stop = async () => {
   web?.listener.stopListening();
   // 网页会话不再接新消息，排队的补回复取消
   chats?.close();
+  // 不再取头像：清掉排队的；正在取的那一个在 Telegram 关掉连接池时以出错结束、不记（web.db 关之前等它）
+  avatars?.close();
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
   // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒
   await Promise.all([telegram?.stop(), sessions.close()]);
@@ -588,6 +604,7 @@ const stop = async () => {
   await relay?.settled();
   await web?.events.close();
   await web?.listener.close();
+  await avatars?.settled();
   webState?.close();
   // 服务层：会话都关了，不会再有调用
   await closeServices();

@@ -111,6 +111,11 @@ const serviceKeys = [
   'chat_shared',
 ];
 
+/** 服务消息（入群、退群、改群名、换群头像、置顶等），不是谁说的话 */
+export function isServiceMessage(raw: TelegramRaw): boolean {
+  return serviceKeys.some((key) => key in raw);
+}
+
 /** 一条消息的内容；服务消息返回 undefined */
 export function describe(raw: TelegramRaw): Item | undefined {
   const rich = readRich(raw);
@@ -119,7 +124,7 @@ export function describe(raw: TelegramRaw): Item | undefined {
   const content = describeContent(raw);
   if (content === undefined) {
     if (body !== undefined) return { body };
-    return serviceKeys.some((key) => key in raw) ? undefined : { placeholder: unsupported };
+    return isServiceMessage(raw) ? undefined : { placeholder: unsupported };
   }
   return { ...content, body };
 }

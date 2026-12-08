@@ -12,6 +12,7 @@ import type { Events } from './events.js';
 import type { TaskService } from './tasks/service.js';
 import type {
   AbortResponse,
+  AvatarsResponse,
   CancelTaskResponse,
   CommandEvent,
   CommandRequest,
@@ -168,6 +169,7 @@ function eventStream(events: ReadableStream<CommandEvent>): ReadableStream<Uint8
  * - GET  /conversations/:id/messages?before=&limit=   MessagesResponse
  * - POST /conversations/:id/read  { seq }      ConversationRow（同时推给所有面板）
  * - GET  /today                                TodaySummary
+ * - GET  /avatars                              AvatarsResponse
  * - GET  /tasks                                TasksResponse
  * - GET  /files/:name?download=                文件存储里的文件本身（各种类型；见下面路由前的说明）
  * 参数不对返回 400，会话不存在返回 404，都是 ErrorResponse
@@ -218,6 +220,7 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
       },
     )
     .get('/today', async (c) => c.json<TodaySummary>(await views.today()))
+    .get('/avatars', (c) => c.json<AvatarsResponse>(views.avatars()))
     .get('/tasks', async (c) => c.json<TasksResponse>({ tasks: await views.tasks() }))
     .get('/files/:name', zValidator('param', fileName, invalid), (c) =>
       serveFile(c, views, c.req.valid('param').name),
