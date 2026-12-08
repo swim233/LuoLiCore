@@ -1,4 +1,4 @@
-import { formatTime } from '@luoli/ui/controls';
+import { formatTimeAt } from '@luoli/ui/controls';
 import type { Memory, MemoryBackup, MemoryErrorResponse } from '../../server/types';
 
 /* 记忆的纯逻辑（ADR-0019）：入口的字、一条的小字、时间的写法、字数怎么数、保存之前自己先查的几条、
@@ -69,9 +69,9 @@ export const backupsLabel = (count: number): string =>
 
 /* ---------- 时间 ---------- */
 
-/** 时间的写法：和全站一样（组件库的 formatTime：今天写「14:02」，昨天写「昨天」，更早的写「11-20 14:02」，不是今年的带年份）。按浏览器的时区；时间无效时是空串 */
+/** 时间的写法：和全站一样的带钟点的那种（组件库的 formatTimeAt：今天写「14:02」，昨天写「昨天 14:02」，更早的写「11-20 14:02」，不是今年的带年份）。按浏览器的时区；时间无效时是空串 */
 export function stamp(iso: string, now: Date = new Date()): string {
-  return formatTime(Date.parse(iso), now);
+  return formatTimeAt(Date.parse(iso), now);
 }
 
 /** 谁：洛璃（助手的名字，可配置）、面板、整理（切段时的整理，ADR-0026：写的人仍是洛璃，在「洛璃」后面标「整理」，见 byline） */

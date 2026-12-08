@@ -15,15 +15,24 @@ const invalid = (t: Date) => Number.isNaN(t.getTime());
 /** 是不是有效的时间 */
 export const validTime = (value: Date | number): boolean => !invalid(new Date(value));
 
-/** 把时间写成界面上的样子；now 是「现在」（测试里给定，不写取当前时间）。时间无效时是空串 */
+/** 把时间写成界面上的样子（列表行右上角这样的短写法）；now 是「现在」（测试里给定，不写取当前时间）。时间无效时是空串 */
 export function formatTime(value: Date | number, now: Date | number = Date.now()): string {
+  return write(value, now, false);
+}
+
+/** 带钟点的写法（时间线里的消息、事件、分隔线用，每一条都要看得出几点）：和 formatTime 一样，只是昨天的写「昨天 21:05」，不丢钟点。时间无效时是空串 */
+export function formatTimeAt(value: Date | number, now: Date | number = Date.now()): string {
+  return write(value, now, true);
+}
+
+function write(value: Date | number, now: Date | number, clock: boolean): string {
   const t = new Date(value);
   const n = new Date(now);
   if (invalid(t) || invalid(n)) return '';
   const hm = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
   const diff = dayDiff(t, n);
   if (diff === 0) return hm;
-  if (diff === -1) return '昨天';
+  if (diff === -1) return clock ? `昨天 ${hm}` : '昨天';
   const md = `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${hm}`;
   return t.getFullYear() === n.getFullYear() ? md : `${t.getFullYear()}-${md}`;
 }

@@ -623,6 +623,15 @@ describe('时间', () => {
     expect(out).toContain('title="2026-12-09 19:24:05"');
     expect(out).toContain('>19:24</time>');
   });
+  it('Time 写 clock 时用带钟点的写法：昨天写「昨天 21:05」；不写是「昨天」；悬停和 dateTime 不变', () => {
+    const t = new Date(2026, 11, 8, 21, 5, 0);
+    const now = new Date(2026, 11, 9, 8, 0);
+    expect(html(h(Time, { value: t, now }))).toContain('>昨天</time>');
+    const out = html(h(Time, { value: t, now, clock: true }));
+    expect(out).toContain('>昨天 21:05</time>');
+    expect(out).toContain('title="2026-12-08 21:05:00"');
+    expect(out).not.toContain('clock');
+  });
   it('Time 的时间无效（NaN、无效的 Date）时渲染空的 <time>，没有 dateTime 和 title，不抛错', () => {
     for (const bad of [NaN, new Date(NaN)]) {
       const out = html(h(Time, { value: bad }));

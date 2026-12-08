@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatTime, fullTime, validTime } from './time';
+import { formatTime, formatTimeAt, fullTime, validTime } from './time';
 
 /* 本地时间的日历：测试里的时间都按本地时间构造，不依赖运行的机器在哪个时区 */
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi);
 const now = at(2026, 12, 9, 15, 30);
 
-describe('formatTime：时间只有一种写法', () => {
+describe('formatTime：短的写法（列表行右上角）', () => {
   it('今天的写时分，补零', () => {
     expect(formatTime(at(2026, 12, 9, 19, 24), now)).toBe('19:24');
     expect(formatTime(at(2026, 12, 9, 0, 5), now)).toBe('00:05');
@@ -42,6 +42,37 @@ describe('formatTime：时间只有一种写法', () => {
   it('毫秒时间戳和 Date 一样；now 不写取当前时间（刚刚的是时分）', () => {
     expect(formatTime(at(2026, 12, 6, 16, 48).getTime(), now.getTime())).toBe('12-06 16:48');
     expect(formatTime(Date.now())).toMatch(/^\d\d:\d\d$/);
+  });
+});
+
+describe('formatTimeAt：带钟点的写法（时间线里每一条）', () => {
+  it('只有昨天和短的不一样：写「昨天 21:05」，不丢钟点', () => {
+    expect(formatTimeAt(at(2026, 12, 8, 16, 48), now)).toBe('昨天 16:48');
+    expect(formatTimeAt(at(2026, 12, 8, 0, 0), now)).toBe('昨天 00:00');
+    // 按日历算：刚过零点时，一小时前已经是昨天
+    expect(formatTimeAt(at(2026, 12, 8, 23, 40), at(2026, 12, 9, 0, 20))).toBe('昨天 23:40');
+  });
+
+  it('今天、更早、跨年、还没到的日子和短的写法一样', () => {
+    const cases = [
+      at(2026, 12, 9, 19, 24),
+      at(2026, 12, 9, 0, 5),
+      at(2026, 12, 6, 16, 48),
+      at(2025, 12, 31, 23, 59),
+      at(2026, 12, 10, 8, 30),
+      at(2027, 1, 3, 8, 30),
+    ];
+    for (const t of cases) expect(formatTimeAt(t, now)).toBe(formatTime(t, now));
+    expect(formatTimeAt(at(2026, 12, 9, 19, 24), now)).toBe('19:24');
+    expect(formatTimeAt(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31 23:59');
+    // 跨年的昨天（1 月 1 日看 12 月 31 日）也是「昨天 …」
+    expect(formatTimeAt(at(2025, 12, 31, 23, 59), at(2026, 1, 1, 0, 5))).toBe('昨天 23:59');
+  });
+
+  it('毫秒时间戳和 Date 一样；无效的时间、无效的「现在」是空串', () => {
+    expect(formatTimeAt(at(2026, 12, 8, 16, 48).getTime(), now.getTime())).toBe('昨天 16:48');
+    expect(formatTimeAt(NaN, now)).toBe('');
+    expect(formatTimeAt(at(2026, 12, 8, 16, 48), NaN)).toBe('');
   });
 });
 

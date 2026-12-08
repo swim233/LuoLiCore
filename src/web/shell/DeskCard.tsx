@@ -8,9 +8,10 @@ import { setFace } from './faces';
 import { litHandlers } from './lit';
 import { litVarsOf } from './litVars';
 
-/* 点卡片进全屏：点在按钮、链接、输入框、列表的行以外的地方（内容里写了 data-no-open 的也留给它自己）。按下和松开的位置差出 5 像素算拖动，选了字也不算 */
+/* 点卡片进全屏：点在按钮、链接、输入框、列表的行、菜单和浮层以外的地方（内容里写了 data-no-open 的也留给它自己）。按下和松开的位置差出 5 像素算拖动，选了字也不算。
+   只认真的落在卡片 DOM 里面的点击：浮层（菜单、弹出框、确认框）用 portal 渲染到卡片外面时，React 的事件仍会冒泡到这里，那种点击不算点卡片 */
 const OWN_CLICK =
-  'button, a, input, textarea, select, label, summary, [role="button"], [role="slider"], [role="switch"], [role="tab"], [contenteditable="true"], [data-no-open]';
+  'button, a, input, textarea, select, label, summary, [role="button"], [role="slider"], [role="switch"], [role="tab"], [role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="listbox"], [role="option"], [role="dialog"], [role="alertdialog"], [role="tooltip"], .ll-menu-pos, .ll-popover-pos, .ll-tip-pos, .ll-dialog-portal, [contenteditable="true"], [data-no-open]';
 
 /* 桌面上的一张卡片：.w 负责位置（格子，styles/desk.css）和光的颜色，.w-card 负责外观（光面，库的 .ll-lit，光和抖动两层由 <LitLayers /> 渲染，
    颜色和圆心来自部件的定义 def.lit）。标题栏（.dk-head：库的卡片标题，前面一个部件色的点）在上面，下面是部件的卡片（.dk-body 铺满）；四周的细线（.w-vig，库的 .ll-lit-line）盖在内容上面。
@@ -29,7 +30,8 @@ export const DeskCard = memo(function DeskCard({ id }: { id: string }) {
     openFull(id);
   };
   const onClick = (ev: ReactMouseEvent<HTMLElement>) => {
-    if (ev.button !== 0 || (ev.target as Element).closest(OWN_CLICK)) return;
+    if (ev.button !== 0 || !ev.currentTarget.contains(ev.target as Node)) return;
+    if ((ev.target as Element).closest(OWN_CLICK)) return;
     const d = downAt.current;
     if (d && Math.hypot(ev.clientX - d[0], ev.clientY - d[1]) > 5) return;
     if (window.getSelection()?.toString()) return;

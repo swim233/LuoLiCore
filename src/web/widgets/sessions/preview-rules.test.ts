@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { defaultPreview, headOf, previewEntries, previewOf, unreadTotal } from './preview-rules';
+import {
+  convsLoaded,
+  defaultPreview,
+  headOf,
+  previewEntries,
+  previewOf,
+  unreadTotal,
+} from './preview-rules';
+
+describe('会话的数据取到过没有', () => {
+  it('连上着就是取到了；连不上时看手上有没有：取到过的留着，第一次取就连不上的没有', () => {
+    expect(convsLoaded('ready', false)).toBe(true);
+    expect(convsLoaded('down', true)).toBe(true);
+    expect(convsLoaded('down', false)).toBe(false);
+    expect(convsLoaded('loading', false)).toBe(false);
+  });
+});
 
 describe('未读数', () => {
   it('各会话的未读之和；没有会话是 0', () => {

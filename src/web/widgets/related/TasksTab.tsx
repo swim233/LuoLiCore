@@ -154,7 +154,7 @@ function TaskItem({ task, now }: { task: TaskRow; now: number }) {
           )}
           <div className="rl-task-foot">
             <ConfirmButton
-              size="sm"
+              variant="danger"
               armedLabel="再点一次确认"
               disabled={busy}
               onConfirm={() => void cancel()}

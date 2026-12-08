@@ -1,5 +1,5 @@
 import { memo, useId, useState } from 'react';
-import { Chevron, formatTime } from '@luoli/ui/controls';
+import { Chevron, formatTimeAt } from '@luoli/ui/controls';
 import { motionOn } from '@luoli/ui/motion';
 import { eventLine, eventOf, hasFoldedBody } from '../model/events';
 import { textOf } from '../model/parts';
@@ -21,7 +21,7 @@ export const EventLine = memo(function EventLine({ row, isNew }: { row: MsgRow; 
   if (!type) return null;
   const body = textOf(row);
   const text = eventLine(type, row.task, body);
-  const time = formatTime(Date.parse(row.createdAt));
+  const time = formatTimeAt(Date.parse(row.createdAt));
   const cls = 'evt' + (isNew && motionOn() ? ' is-new' : '');
   if (!hasFoldedBody(type))
     return (

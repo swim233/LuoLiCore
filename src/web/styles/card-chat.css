@@ -33,8 +33,10 @@
   line-height: 1.3;
   cursor: pointer;
 }
-.dk-chat-pick .ll-chev {
+.dk-chat-pick > svg {
   flex: none;
+  width: 12px;
+  height: 12px;
   color: var(--ll-fg-dim);
 }
 .dk-chat-pick-t {
@@ -80,7 +82,10 @@
 .dk-chat-in .ll-composer-el:focus-visible {
   outline: none;
 }
-/* 输入区 */
+/* 输入区。库的框最少 22 高（比一行字 13 × 1.55 = 20.15 多 1.85，全屏里的输入区照这个）；设计稿的卡片里单行的输入区是 80.15（12 + 20.15 + 8 + 28 + 12），所以卡片里框的最小高取一行 */
+.dk-chat-in .ll-composer-el {
+  min-height: calc(var(--ll-text-md) * 1.55);
+}
 .dk-chat-in {
   flex: none;
   display: flex;

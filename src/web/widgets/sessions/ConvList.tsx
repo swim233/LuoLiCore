@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Avatar, Badge, Empty, RowButton, Time } from '@luoli/ui/controls';
+import { Avatar, Badge, Button, Empty, RowButton, Time } from '@luoli/ui/controls';
 import { colorOf } from '@luoli/ui/chat';
 import { DUR_VANISH, EASE_OUT } from '@luoli/ui/easing';
 import { motionOn as motionNow, useMotionOn } from '@luoli/ui/motion';
 import { morphStore } from '../../shell/morph';
 import { db } from '../../model/db';
+import { beginRetry, useRetrying } from '../../model/link';
 import type { LinkPhase } from '../../model/link';
+import { getSource } from '../../model/source';
 import { status } from '../../model/status';
+import { convsLoaded } from './preview-rules';
 import { useAssistantName } from '../../model/who';
 import type { Conversation, ConvKind } from '../../model/types';
 
@@ -21,11 +24,39 @@ export const KIND_LABEL: Record<ConvKind, string> = {
   other: '其他',
 };
 
-/** 列表没有内容时显示什么：加载中、连不上服务、确实没有会话 */
-export function emptyOf(phase: LinkPhase) {
-  if (phase === 'loading') return <Empty title="加载中…" />;
-  if (phase === 'down') return <Empty title="与核心服务的连接中断">自动重连中</Empty>;
-  return <Empty title="还没有会话">群里有人发言后，会话会出现在这里</Empty>;
+/** 列表里显示的会话：取到过就是手上的（连不上时也是，顶栏说过了，这里不另写），没取到过是空的。
+    取到过没有看今日概况在不在（数据层整批换进来时它和会话一起到，见 sync.ts 的 applyReset） */
+const loaded = (phase: LinkPhase): boolean => convsLoaded(phase, db.today !== null);
+export const convsOf = (phase: LinkPhase): Conversation[] => (loaded(phase) ? db.sorted() : []);
+
+/** 「重试」：等于顶栏的「立即重连」；这一次重连还没有结果时不能再点 */
+function RetryButton() {
+  const retrying = useRetrying();
+  return (
+    <Button
+      size="sm"
+      aria-disabled={retrying}
+      onClick={() => {
+        if (beginRetry()) getSource().reconnect();
+      }}
+    >
+      重试
+    </Button>
+  );
+}
+
+/** 列表没有内容时显示什么：第一次取还没到（加载中）、第一次取就连不上（读取失败，带「重试」）、确实没有会话。
+    取到过以后连不上不换成提示：列表留着 */
+export function emptyOf(phase: LinkPhase, flat?: boolean) {
+  if (!loaded(phase)) {
+    if (phase === 'loading') return <Empty flat={flat} title="加载中…" />;
+    return <Empty flat={flat} title="会话读取失败" action={<RetryButton />} />;
+  }
+  return (
+    <Empty flat={flat} title="还没有会话">
+      群里有人发言后，会话会出现在这里
+    </Empty>
+  );
 }
 
 /** 头像：命令行会话是 >_，别的是标题的第一个字（真图是以后的事）。颜色按会话 id 定 */

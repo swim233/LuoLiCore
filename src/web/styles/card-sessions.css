@@ -16,16 +16,13 @@
   flex-direction: column;
   padding: 0 var(--ll-card-inset) var(--ll-card-inset);
 }
-/* 列表：行是库的两行的行，看不见边，字对在线上、底往外多出 10（--ll-row-bleed）；放不下时这一列自己滚，滚动条在右边多出来的那一条里，不动内容 */
+/* 列表：行是库的两行的行，看不见边，字对在线上、底往外多出 10（--ll-row-bleed）；放不下时这一列自己滚，滚动条在右边多出来的那一条里，不动内容。
+   用库栏的滚动区那一套（.ll-col-scroll：8 宽的滚动条，预留的槽也是 8），所以留白按 --ll-sb（8）算是对的；内边距不要（栏的滚动区自带的，这里自己排） */
 .dk-sess-list {
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--ll-space-2);
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
+  padding: 0;
   margin: 0 calc(var(--ll-row-bleed) * -1 - var(--ll-sb)) 0 calc(var(--ll-row-bleed) * -1);
 }
 .dk-sess-list > [role='listitem'] {

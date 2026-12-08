@@ -18,12 +18,14 @@ import { headOf, previewEntries } from './preview-rules';
    - 新来的消息淡入、整排往上推一下；打开时已有的、重连补进来的不放。
    看预览不算已读：这里不报「看过」，已读照旧只在全屏的时间线滚到最底下时前进。 */
 
-function Note({ title, children }: { title: string; children?: React.ReactNode }) {
+function Note({ title, children }: { title?: string; children?: React.ReactNode }) {
   return (
     <div className="dk-pv-note">
-      <Empty flat title={title}>
-        {children}
-      </Empty>
+      {title && (
+        <Empty flat title={title}>
+          {children}
+        </Empty>
+      )}
     </div>
   );
 }
@@ -56,8 +58,8 @@ export function PreviewLog({ convId }: { convId: string }) {
   usePushUp(list, resetKey ?? '', rows.length);
   useClipTop(box, list, 40, true);
   if (!conv) return <Note title="没有选中的会话" />;
-  if (phase === 'down' && info?.state !== 'ready')
-    return <Note title="与核心服务的连接中断">自动重连中</Note>;
+  // 连不上、消息又没取到：什么也不写（顶栏说过了）
+  if (phase === 'down' && info?.state !== 'ready') return <Note />;
   if (!info || info.state === 'loading') return <Note title="加载中…" />;
   if (info.state === 'error')
     return (
@@ -74,14 +76,13 @@ export function PreviewLog({ convId }: { convId: string }) {
       rows.map((r) => r.id),
       rows[0]?.seq ?? 0,
     );
-  const web = conv.platform === 'web';
   const entries = previewEntries(rows, {
     readSeq: conv.readSeq,
     unread: conv.unread,
     hasMore: info.hasMore,
   });
   const msgs = entries.flatMap((e) => (e.kind === 'row' ? [e.row] : []));
-  const whos = msgs.map((r) => peerOf(r, web));
+  const whos = msgs.map((r) => peerOf(r));
   const heads = headOf(whos.map((w) => (w ? w.id || w.name : null)));
   const now = Date.now();
   let i = 0;
@@ -96,7 +97,6 @@ export function PreviewLog({ convId }: { convId: string }) {
             <LogMsg
               key={row.id}
               row={row}
-              web={web}
               who={whos[k]}
               head={heads[k]}
               isNew={isFresh(seen.current, row.id, row.seq > seen.current.minSeq, now)}

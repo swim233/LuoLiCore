@@ -42,7 +42,7 @@ export { Switch } from './Switch';
 export type { SwitchProps } from './Switch';
 export { Time } from './Time';
 export type { TimeProps } from './Time';
-export { formatTime, fullTime } from './time';
+export { formatTime, formatTimeAt, fullTime } from './time';
 export { Count, Title } from './Title';
 export type { TitleLevel, TitleProps } from './Title';
 export { Tab, TabList, TabPanel, Tabs } from './Tabs';

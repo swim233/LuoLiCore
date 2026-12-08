@@ -63,7 +63,7 @@ export function TodayCard({ handle }: CardProps) {
       <div className="dk-td-curve">
         <HourChart hours={hours} now={now} bare />
         {tag && (
-          <Tag className="dk-td-tag" hue="var(--ll-lit-hue)" size="md">
+          <Tag className="dk-td-tag" hue="var(--ll-lit-hue)">
             {tag}
           </Tag>
         )}

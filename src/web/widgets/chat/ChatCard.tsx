@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Button, Chevron, Empty, IconButton, Spinner } from '@luoli/ui/controls';
+import { Button, Empty, IconButton, Spinner } from '@luoli/ui/controls';
 import { Composer } from '@luoli/ui/forms';
-import { IconPlus } from '@luoli/ui/icons';
+import { IconChevronDown, IconChevronUp, IconPlus } from '@luoli/ui/icons';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@luoli/ui/overlay';
 import { useStore } from '@luoli/ui/store';
 import { Thumb } from '../../components/Thumb';
@@ -307,7 +307,7 @@ export function ChatCard() {
             title="切换对话"
           >
             <span className="dk-chat-pick-t">{c ? c.title : '新对话'}</span>
-            <Chevron dir={menu ? 'up' : 'down'} />
+            {menu ? <IconChevronUp /> : <IconChevronDown />}
           </MenuTrigger>
           <MenuContent container={card}>
             {convs.map((x) => (

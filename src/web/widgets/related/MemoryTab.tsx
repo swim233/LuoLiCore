@@ -149,15 +149,10 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
           <span className="rl-cnt" data-over={over ? '' : undefined}>
             {charsText(text, maxChars)}
           </span>
-          <Button variant="ghost" size="xs" disabled={busy} onClick={quit}>
+          <Button variant="ghost" disabled={busy} onClick={quit}>
             放弃
           </Button>
-          <Button
-            variant="primary"
-            size="xs"
-            disabled={!!bad || busy || down}
-            onClick={() => void save()}
-          >
+          <Button variant="primary" disabled={!!bad || busy || down} onClick={() => void save()}>
             保存
           </Button>
         </div>
@@ -512,7 +507,7 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
             <span className="rl-count">{countText(count, list.limits.perConversation)}</span>
             <Button
               variant="ghost"
-              size="xs"
+              size="sm"
               className="rl-clear"
               disabled={!count || down}
               onClick={() => setAsking(true)}

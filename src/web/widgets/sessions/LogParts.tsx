@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { Avatar, formatTime } from '@luoli/ui/controls';
+import { Avatar, formatTimeAt } from '@luoli/ui/controls';
 import { colorOf } from '@luoli/ui/chat';
 import type { ChatRole, ChatSide } from '@luoli/ui/chat';
 import { MsgBubble } from '../../components/Bubble';
@@ -13,14 +13,14 @@ import { useAssistantName } from '../../model/who';
 
 /* 会话的消息的零件：桌面卡片右边的预览（PreviewLog.tsx，只读、不能滚）和全屏的时间线（Timeline.tsx，能滚）用同一套：
    气泡、事件行、引用行、文件块（库的气泡、components/EventLine）、群友的头像和「以下是新消息」的分隔线都在这里；样式在 styles/log-parts.css。
-   - 群友的气泡靠左、洛璃和自己的靠右；群友的头像（28）在气泡左边留出的一条里，同一个人连着说的只有第一条带头像和名字；
+   - 人（群里的、网页会话里的，都一样）的气泡靠左，洛璃的靠右；人的头像（28）在气泡左边留出的一条里，同一个人连着说的只有第一条带头像和名字；
    - 两处只差外面那一层：留白的宽度、滚不滚、淡出的边。 */
 
 export type Who = { id: string; name: string } | null;
 
-/** 一条消息的发言人：只有群友的（不是洛璃、不是事件，也不是网页会话里自己的）有，其余是 null */
-export function peerOf(row: MsgRow, web: boolean): Who {
-  if (row.role === 'assistant' || eventOf(row) || web) return null;
+/** 一条消息的发言人：只有人说的（不是洛璃、不是事件）有，其余是 null */
+export function peerOf(row: MsgRow): Who {
+  if (row.role === 'assistant' || eventOf(row)) return null;
   const a = authorOf(row);
   return a ? { id: a.id ?? '', name: a.name ?? '' } : { id: '', name: '' };
 }
@@ -28,14 +28,12 @@ export function peerOf(row: MsgRow, web: boolean): Who {
 /** 一条消息：群友的带头像（head 为真时）；事件是居中的一行 */
 export const LogMsg = memo(function LogMsg({
   row,
-  web,
   who,
   head,
   isNew,
   failReason,
 }: {
   row: MsgRow;
-  web: boolean;
   who: Who;
   /** 带头像和名字（群友连着说的第一条） */
   head: boolean;
@@ -55,9 +53,9 @@ export const LogMsg = memo(function LogMsg({
       </div>
     );
   const isA = row.role === 'assistant';
-  /* 群友在左，自己和洛璃在右 */
-  const role: ChatRole = isA ? 'assistant' : web ? 'self' : 'other';
-  const side: ChatSide = isA || web ? 'end' : 'start';
+  /* 人在左，洛璃在右（「对话」那个部件里才是自己在右） */
+  const role: ChatRole = isA ? 'assistant' : 'other';
+  const side: ChatSide = isA ? 'end' : 'start';
   const author = authorOf(row);
   return (
     <div className="lm" data-side={side} data-cont={who && !head ? '' : undefined}>
@@ -75,13 +73,13 @@ export const LogMsg = memo(function LogMsg({
         side={side}
         name={isA ? luoli : (author?.name ?? '')}
         colorKey={author?.id || author?.name || ''}
-        label={formatTime(Date.parse(row.createdAt))}
+        label={formatTimeAt(Date.parse(row.createdAt))}
         parts={partsOfRow(row)}
         quotes={quotes}
         aborted={meta?.aborted}
         failed={meta?.failed}
         failReason={failReason}
-        abortMark={web ? '（已中止）' : '（回复被中止）'}
+        abortMark="（回复被中止）"
         isNew={isNew}
       />
     </div>

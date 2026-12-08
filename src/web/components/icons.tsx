@@ -1,5 +1,5 @@
 /* 各部件的图标（此刻、会话、对话、设置、今日概况、任务）：内联 SVG，各平台长得一样，不靠字体里的 ✦。
-   四角星、标题栏按钮、整理、拖动把手这些通用图标在组件库（@luoli/ui/icons） */
+   四角星、标题栏按钮这些通用图标在组件库（@luoli/ui/icons） */
 import type { CSSProperties } from 'react';
 import { STAR_PATH } from '@luoli/ui/icons';
 const lineIcon = {

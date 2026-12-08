@@ -5,7 +5,7 @@ import type { LogItem, ScrollState } from '@luoli/ui/scroll';
 import { ChatTyping } from '@luoli/ui/chat';
 import type { ChatSide } from '@luoli/ui/chat';
 import { useGlass } from '../../components/Bubble';
-import { Button, Chevron, Empty, Notice, formatTime } from '@luoli/ui/controls';
+import { Button, Chevron, Empty, Notice, formatTimeAt } from '@luoli/ui/controls';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
 import { isFresh, openFresh } from '../../lib/fresh';
@@ -59,10 +59,10 @@ function SegView({ seg }: { seg: Segment }) {
             <span className="seg-who" title={seg.startedBy.name}>
               {seg.startedBy.name}
             </span>
-            <span className="seg-time">{` · ${formatTime(Date.parse(seg.createdAt))}`}</span>
+            <span className="seg-time">{` · ${formatTimeAt(Date.parse(seg.createdAt))}`}</span>
           </span>
         ) : (
-          <span>{`${SEG_REASON[seg.startReason]} · ${formatTime(Date.parse(seg.createdAt))}`}</span>
+          <span>{`${SEG_REASON[seg.startReason]} · ${formatTimeAt(Date.parse(seg.createdAt))}`}</span>
         )}
         {seg.priorSummary && (
           <Button size="xs" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -251,8 +251,7 @@ export function Timeline({ convId }: { convId: string | null }) {
     o?.hadUnread && covered ? (rows.find((r) => r.seq > o.readSeq)?.seq ?? null) : null;
   const raw = entriesOf(convId, dividerSeq);
   /* 群友的头像：同一个人连着说的只有第一条带；段的分隔线、「以下是新消息」、事件、洛璃的消息把一串断开（它们的 who 是 null） */
-  const isWeb = conv.platform === 'web';
-  const whos = raw.map((e) => ('row' in e ? peerOf(e.row, isWeb) : null));
+  const whos = raw.map((e) => ('row' in e ? peerOf(e.row) : null));
   const heads = headOf(whos.map((w) => (w ? w.id || w.name : null)));
   if (seen.current.key !== resetKey)
     seen.current = openFresh(
@@ -271,14 +270,7 @@ export function Timeline({ convId }: { convId: string | null }) {
     return {
       key: e.key,
       node: (
-        <LogMsg
-          row={e.row}
-          web={isWeb}
-          who={whos[i]}
-          head={heads[i]}
-          isNew={isNew}
-          failReason={failReason}
-        />
+        <LogMsg row={e.row} who={whos[i]} head={heads[i]} isNew={isNew} failReason={failReason} />
       ),
     };
   });

@@ -5,7 +5,7 @@ import { DUR_MORPH } from '@luoli/ui/easing';
 import { edgeSkip, pulse } from '../lib/fx-dom';
 import { sky } from '@luoli/ui/fx';
 import { litFlash } from '@luoli/ui/lit';
-import { desk, getDef, hooks } from './desk';
+import { DESK_IDS, desk, getDef, hooks } from './desk';
 import { popHandle } from './ui';
 import {
   cloneFace,
@@ -451,25 +451,52 @@ function redirectFull(m: MorphRec, id: string, params?: FullParams) {
   } else setDir(m, 1);
 }
 
-/* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面；过渡进行中不算 */
+/* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面；过渡进行中不算。
+   关到一半（暗层还在、桌面的卡片被盖着）点在某张卡片原来的位置：和点卡片一样，掉头往那张卡片的全屏走（openFull 管反向）；点在卡片以外的地方不理 */
 let fsPress: number | null = null;
+let fsReopen = false;
 const fsOutside = (t: Element | null) =>
   !!(t && t.closest && t.closest('#fs') && !t.closest('#fs-stage > .w'));
+const fsClosing = () => !desk.get().full && !!fsMorph && !fsMorph.dead && fsMorph.kind === 'close';
+/** 点的位置落在哪张桌面卡片上；不在任何一张上是 null */
+function cardAt(x: number, y: number): string | null {
+  for (const id of DESK_IDS) {
+    const f = deskFace(id);
+    if (!f) continue;
+    const r = f.el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return id;
+  }
+  return null;
+}
 export const fsPointer = {
   down(e: PointerEvent) {
-    fsPress =
-      desk.get().full && !fsBusy() && e.button === 0 && fsOutside(e.target as Element)
+    fsReopen = e.button === 0 && fsClosing();
+    fsPress = fsReopen
+      ? e.pointerId
+      : desk.get().full && !fsBusy() && e.button === 0 && fsOutside(e.target as Element)
         ? e.pointerId
         : null;
   },
   up(e: PointerEvent) {
     const p = fsPress;
+    const reopen = fsReopen;
     fsPress = null;
-    if (p === null || p !== e.pointerId || !desk.get().full || fsBusy()) return;
+    fsReopen = false;
+    if (p === null || p !== e.pointerId) return;
+    if (reopen) {
+      const id = fsClosing() ? cardAt(e.clientX, e.clientY) : null;
+      if (id) {
+        getDef(id)?.beforeCardOpen?.();
+        openFull(id);
+      }
+      return;
+    }
+    if (!desk.get().full || fsBusy()) return;
     if (!fsOutside(document.elementFromPoint(e.clientX, e.clientY))) return;
     closeFull();
   },
   cancel() {
     fsPress = null;
+    fsReopen = false;
   },
 };

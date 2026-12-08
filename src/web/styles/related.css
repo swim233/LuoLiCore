@@ -74,7 +74,20 @@
   max-width: calc(100% - var(--ll-col-inset) * 2);
 }
 
-/* 一条：库的行，编号在左边（等宽小字），内容、小字，右边「修改」「删除」；内容原样换行 */
+/* 一条：库的行，编号在左边（等宽小字），内容、小字，右边「修改」「删除」；内容原样换行。
+   记忆的行不是能点的行：悬停没有底；行与行之间一道细线（第一行上面没有），线两头落在字的线上（行的底往外多出 10，线比行两边各短 10） */
+.rl-row {
+  cursor: default;
+}
+.rl-page .ll-row-list > * + * {
+  background-image: linear-gradient(var(--ll-line), var(--ll-line));
+  background-position: var(--ll-space-10) 0;
+  background-repeat: no-repeat;
+  background-size: calc(100% - var(--ll-space-20)) 1px;
+}
+.rl-page .rl-row:hover {
+  background-color: transparent;
+}
 .rl-row .ll-row-title {
   color: var(--ll-fg);
   font-weight: 400;

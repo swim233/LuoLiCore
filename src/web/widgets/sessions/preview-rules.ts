@@ -6,6 +6,11 @@ export interface PvConv {
   unread: number;
 }
 
+/** 会话的数据取到过没有：连上着就是取到了；连不上时看手上有没有（取到过的，连不上时手上这一份留着，列表、预览照常显示；
+    第一次取就连不上的没有，显示读取失败）。phase 是和核心服务的连接，hasData 是数据层里有没有取到过的数据 */
+export const convsLoaded = (phase: 'loading' | 'ready' | 'down', hasData: boolean): boolean =>
+  phase === 'ready' || hasData;
+
 /** 未读数：各会话的未读之和（卡片标题栏上的金色标签） */
 export const unreadTotal = (convs: readonly { unread: number }[]): number =>
   convs.reduce((n, c) => n + c.unread, 0);

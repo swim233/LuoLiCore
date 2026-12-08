@@ -46,31 +46,29 @@ export function TitleBlock() {
 }
 
 export function TimeBlock() {
+  const when = (c: string) =>
+    c === 'today'
+      ? new Date(2026, 11, 9, 9, 5)
+      : c === 'yesterday'
+        ? new Date(2026, 11, 8, 16, 48)
+        : c === 'earlier'
+          ? new Date(2026, 11, 6, 16, 48)
+          : new Date(2025, 11, 31, 23, 59);
   return (
     <Group id="ctl-time">
       <Matrix
         name="time"
-        rows={[['time', '时间']]}
+        rows={[
+          ['short', '短（列表行右上角）'],
+          ['clock', '带钟点（时间线）'],
+        ]}
         cols={[
           ['today', '今天'],
           ['yesterday', '昨天'],
           ['earlier', '更早'],
           ['year', '跨年'],
         ]}
-        render={(_, c) => (
-          <Time
-            now={DEMO_NOW}
-            value={
-              c === 'today'
-                ? new Date(2026, 11, 9, 9, 5)
-                : c === 'yesterday'
-                  ? new Date(2026, 11, 8, 16, 48)
-                  : c === 'earlier'
-                    ? new Date(2026, 11, 6, 16, 48)
-                    : new Date(2025, 11, 31, 23, 59)
-            }
-          />
-        )}
+        render={(r, c) => <Time now={DEMO_NOW} value={when(c)} clock={r === 'clock'} />}
       />
     </Group>
   );

@@ -119,7 +119,6 @@
   flex: none;
   font-size: var(--ll-text-sm);
   color: var(--ll-fg-dim);
-  translate: 0.5px 0;
 }
 .sb-sep {
   flex: none;

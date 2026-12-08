@@ -7,11 +7,11 @@ import { useStore } from '@luoli/ui/store';
 import { bus } from '../../model/bus';
 import type { BusEventName } from '../../model/bus';
 import { db } from '../../model/db';
-import { link, useLinkPhase } from '../../model/link';
+import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { SessionsCard } from './SessionsCard';
 import { previewOf, unreadTotal } from './preview-rules';
-import { ConvList, emptyOf, KIND_LABEL, lightUp } from './ConvList';
+import { ConvList, convsOf, emptyOf, KIND_LABEL, lightUp } from './ConvList';
 import { dropGone, pickConv, sessState } from './sessionsState';
 import { Timeline } from './Timeline';
 import { RelatedCol } from '../related/RelatedCol';
@@ -40,7 +40,7 @@ const EVENTS: BusEventName[] = [
 function FullView({ params }: ViewProps) {
   const rev = useBusRev(EVENTS);
   const phase = useLinkPhase();
-  const convs = phase === 'ready' ? db.sorted() : [];
+  const convs = convsOf(phase);
   const st = useStore(sessState, (s) => s);
   /* 从「此刻」点「在会话中打开」带来的会话：这一帧先照它显示，layout effect 里再写进共用的状态，之后以共用的状态为准 */
   const asked = params?.convId && db.conv(params.convId) ? params.convId : null;
@@ -70,7 +70,7 @@ function FullView({ params }: ViewProps) {
     <>
       <Col side="left" aria-label="会话列表">
         <ColHead>
-          <Title level="sec" count={phase === 'ready' ? `${convs.length} 个` : undefined}>
+          <Title level="sec" count={convs.length ? `${convs.length} 个` : undefined}>
             全部会话
           </Title>
         </ColHead>
@@ -122,11 +122,9 @@ export const SESSIONS_DEF: WidgetDef = {
     w.on('data:reset', dropGone);
   },
   /* 标题栏上的个数，卡片和全屏一样 */
-  sub: () =>
-    link.get().phase === 'ready' && db.conversations.length ? db.conversations.length + ' 个' : '',
+  sub: () => (db.conversations.length ? db.conversations.length + ' 个' : ''),
   /* 卡片标题栏上「14 个」旁边的金色小标签：有未读时写总数 */
   headTag: () => {
-    if (link.get().phase !== 'ready') return null;
     const n = unreadTotal(db.conversations);
     return n > 0 ? (
       <Tag tone="star" size="md">

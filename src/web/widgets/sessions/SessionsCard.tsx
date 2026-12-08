@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Empty, IconButton, Tag } from '@luoli/ui/controls';
+import { IconButton, Tag } from '@luoli/ui/controls';
 import { IconMax } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
 import { bus } from '../../model/bus';
@@ -9,7 +9,7 @@ import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { useAssistantName } from '../../model/who';
 import type { CardProps } from '../types';
-import { ConvAvatar, ConvRowButton, KIND_LABEL, lightUp } from './ConvList';
+import { ConvAvatar, ConvRowButton, KIND_LABEL, convsOf, emptyOf, lightUp } from './ConvList';
 import { PreviewLog } from './PreviewLog';
 import { previewOf } from './preview-rules';
 import { pickPreview, sessState } from './sessionsState';
@@ -38,8 +38,8 @@ export function SessionsCard({ handle }: CardProps) {
   const phase = useLinkPhase();
   useAssistantName(); // 助手的名字变了，预览里的名字跟着变
   const picked = useStore(sessState, (s) => s.pv);
-  /* 连不上服务时不显示旧的列表，免得当成现在的 */
-  const convs = phase === 'ready' ? db.sorted() : [];
+  /* 连不上服务时手上取到的列表留着（顶栏说过了） */
+  const convs = convsOf(phase);
   const cur = previewOf(convs, picked);
   const conv = db.conv(cur);
   /* 有新用户消息的那一行亮一下 */
@@ -51,31 +51,11 @@ export function SessionsCard({ handle }: CardProps) {
     [],
   );
   const open = (id: string) => handle.openFull('sessions', { convId: id });
-  if (!convs.length)
-    return (
-      <div className="dk-note">
-        <Empty
-          flat
-          title={
-            phase === 'loading'
-              ? '加载中…'
-              : phase === 'down'
-                ? '与核心服务的连接中断'
-                : '还没有会话'
-          }
-        >
-          {phase === 'down'
-            ? '自动重连中'
-            : phase === 'ready'
-              ? '群里有人发言后，会话会出现在这里'
-              : undefined}
-        </Empty>
-      </div>
-    );
+  if (!convs.length) return <div className="dk-note">{emptyOf(phase, true)}</div>;
   return (
     <div className="dk-sess">
       <div className="dk-sess-left">
-        <div className="dk-sess-list ll-scrollbar" role="list" aria-label="会话列表">
+        <div className="dk-sess-list ll-col-scroll" role="list" aria-label="会话列表">
           {convs.map((c) => (
             <div role="listitem" key={c.id}>
               <ConvRowButton
