@@ -47,9 +47,9 @@ CREATE UNIQUE INDEX segments_order ON segments(conversation_id, start_seq);
 CREATE TABLE model_calls (
   id                INTEGER PRIMARY KEY,
   conversation_id   TEXT NOT NULL REFERENCES conversations(id),
-  purpose           TEXT NOT NULL,     -- 'reply' | 'summary'
-  summary_reason    TEXT,              -- 摘要：'idle' | 'compress' | 'manual'（手动压缩）；回复为空
-  reply_id          TEXT,              -- 回复 id：与写入历史的助手消息 id、日志里的 replyId 相同；摘要为空
+  purpose           TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate'（切段时的整理记忆，ADR-0026）
+  summary_reason    TEXT,              -- 摘要、整理记忆：'idle' | 'compress' | 'manual'（手动压缩）；回复为空
+  reply_id          TEXT,              -- 回复 id：与写入历史的助手消息 id、日志里的 replyId 相同；整理记忆是这次整理的 id；摘要为空
   model             TEXT NOT NULL,     -- 模型 id
   started_at        TEXT NOT NULL,     -- 开始时间（ISO，UTC，与其他表一致）
   duration_ms       INTEGER NOT NULL,  -- 从开始到结束
@@ -116,7 +116,7 @@ CREATE TABLE memories (
   content         TEXT NOT NULL,        -- 内容
   created_at      TEXT NOT NULL,        -- 新增的时间（ISO，UTC）
   updated_at      TEXT NOT NULL,        -- 最后改动的时间（ISO，UTC）
-  created_by      TEXT NOT NULL,        -- 是谁写的：'assistant'（洛璃）| 'panel'（面板）
+  created_by      TEXT NOT NULL,        -- 是谁写的：'assistant'（洛璃）| 'panel'（面板）| 'curate'（切段时的整理，ADR-0026）
   updated_by      TEXT NOT NULL         -- 谁最后改的，取值同上
 );
 CREATE UNIQUE INDEX memories_ref ON memories(conversation_id, ref);
@@ -132,7 +132,8 @@ CREATE TABLE memory_backups (
   updated_at      TEXT NOT NULL,
   created_by      TEXT NOT NULL,
   updated_by      TEXT NOT NULL,
-  changed_at      TEXT NOT NULL         -- 动的时间（ISO，UTC）；按它清掉满 30 天的
+  changed_at      TEXT NOT NULL,        -- 动的时间（ISO，UTC）；按它清掉满 30 天的
+  changed_by      TEXT NOT NULL DEFAULT 'assistant' -- 表结构版本 8 加入（ADR-0026）：是谁动的，'assistant' | 'curate'；以前的行都是 'assistant'
 );
 CREATE INDEX memory_backups_conversation ON memory_backups(conversation_id, changed_at);
 CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
@@ -156,7 +157,7 @@ CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
 - 记忆一条一行（ADR-0019），核心只存取：不检查条数的上限、内容的长度、有没有重复的内容，这些规矩在洛璃服务里。
   - 编号在一个会话之内不重复：生成时避开这个会话现有的记忆和留底里的编号（恢复被删的记忆要拿回原来的编号，所以留底里的也占着）。面板里删掉的、留底过期以后的编号以后可能再被用到，一千六百多万分之几的事。
   - 删除是真删。删除几条是全有或全无：有一个编号不存在就什么都不删。
-  - 留底：更新、删除时可以要求在同一个事务里把动之前的样子记一行（洛璃服务只在洛璃自己动的时候要求）。恢复一条留底也是一个事务：被删的照原样放回，被改的把内容换回去，成功以后这一行留底删掉；那条记忆已经不在了、编号被占了时不能恢复，什么都不动。清空和「原样放回」（面板的撤销用）不产生留底。
+  - 留底：更新、删除时可以要求在同一个事务里把动之前的样子记一行（洛璃服务只在洛璃自己动、切段时的整理动的时候要求，留底记着是哪一种，ADR-0026）。恢复一条留底也是一个事务：被删的照原样放回，被改的把内容换回去，成功以后这一行留底删掉；那条记忆已经不在了、编号被占了时不能恢复，什么都不动。清空和「原样放回」（面板的撤销用）不产生留底。
 - 原文永久保留。开 WAL 模式，表结构版本记在 `PRAGMA user_version`。
 - 每次发给模型的请求原文不在这个库里，存在单独的 `data/requests.db`（ADR-0008）。
 

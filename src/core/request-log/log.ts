@@ -115,8 +115,8 @@ CREATE TABLE requests (
   id              INTEGER PRIMARY KEY,
   conversation_id TEXT NOT NULL,     -- 会话 id，对应 data/luoli.db 的 conversations.id
   purpose         TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate'
-  reply_id        TEXT,              -- 回复 id；摘要为空
-  step            INTEGER,           -- 回复的第几步，从 1 开始；摘要为空
+  reply_id        TEXT,              -- 回复 id，整理记忆是这次整理的 id；摘要为空
+  step            INTEGER,           -- 回复、整理记忆的第几步，从 1 开始；摘要为空
   attempt         INTEGER NOT NULL,  -- 这一步的第几次尝试，从 1 开始
   started_at      TEXT NOT NULL,     -- 开始时间（ISO，UTC）
   duration_ms     INTEGER NOT NULL,
