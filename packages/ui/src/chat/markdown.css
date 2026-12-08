@@ -142,7 +142,9 @@
     white-space: pre;
     tab-size: 2;
     color: var(--ll-fg);
-    font: 12.5px/1.55 var(--ll-font-mono);
+    font-family: var(--ll-font-mono);
+    font-size: var(--ll-text-sm);
+    line-height: 1.55;
     scrollbar-width: thin;
     scrollbar-color: var(--ll-scrollbar) transparent;
   }

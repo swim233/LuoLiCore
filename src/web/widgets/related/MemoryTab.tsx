@@ -152,7 +152,14 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
           <Button variant="ghost" disabled={busy} onClick={quit}>
             放弃
           </Button>
-          <Button variant="primary" disabled={!!bad || busy || down} onClick={() => void save()}>
+          <Button
+            variant="primary"
+            disabled={!!bad || busy}
+            aria-disabled={down || undefined}
+            onClick={() => {
+              if (!down) void save();
+            }}
+          >
             保存
           </Button>
         </div>
@@ -178,7 +185,6 @@ function MemRow({
     (s) => !!s.busy[opKey(convId, 'delete', m.ref)] || !!s.busy[opKey(convId, 'update', m.ref)],
   );
   const failure = useMemory((s) => s.errors[opKey(convId, 'delete', m.ref)]);
-  const off = busy || down;
   const note = useRef<HTMLSpanElement>(null);
   // 没删成：红字写在这一行下面，要看得见
   useEffect(() => (failure ? reveal(note.current) : undefined), [failure]);
@@ -200,8 +206,11 @@ function MemRow({
             data-act="edit"
             aria-label={`修改 ${refText(m.ref)}`}
             title="修改"
-            disabled={off}
-            onClick={() => startEdit(convId, m.ref, m.content)}
+            disabled={busy}
+            aria-disabled={down || undefined}
+            onClick={() => {
+              if (!down) startEdit(convId, m.ref, m.content);
+            }}
           >
             <IconEdit />
           </IconButton>
@@ -211,8 +220,11 @@ function MemRow({
             data-act="delete"
             aria-label={`删除 ${refText(m.ref)}`}
             title="删除"
-            disabled={off}
-            onClick={(e) => onDelete(m, e.currentTarget.closest<HTMLElement>('.ll-row')!)}
+            disabled={busy}
+            aria-disabled={down || undefined}
+            onClick={(e) => {
+              if (!down) onDelete(m, e.currentTarget.closest<HTMLElement>('.ll-row')!);
+            }}
           >
             <IconTrash />
           </IconButton>
@@ -277,10 +289,13 @@ function BackupRow({
       }
       side={
         <Button
-          size="xs"
-          disabled={busy || down}
+          size="sm"
+          disabled={busy}
+          aria-disabled={down || undefined}
           aria-label={`恢复 ${refText(b.memory.ref)}`}
-          onClick={() => void restoreBackup(convId, b.id)}
+          onClick={() => {
+            if (!down) void restoreBackup(convId, b.id);
+          }}
         >
           恢复
         </Button>
@@ -452,7 +467,15 @@ function Add({
             }
           }}
         />
-        <Button variant="primary" size="lg" disabled={!can || down} onClick={() => void submit()}>
+        <Button
+          variant="primary"
+          size="lg"
+          disabled={!can}
+          aria-disabled={down || undefined}
+          onClick={() => {
+            if (!down) void submit();
+          }}
+        >
           新增
         </Button>
       </div>
@@ -502,15 +525,18 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
   return (
     <div className="rl-page">
       <div className="rl-top">
-        {ready && mem && (
+        {ready && (
           <>
             <span className="rl-count">{countText(count, list.limits.perConversation)}</span>
             <Button
               variant="ghost"
               size="sm"
               className="rl-clear"
-              disabled={!count || down}
-              onClick={() => setAsking(true)}
+              disabled={!count}
+              aria-disabled={down || undefined}
+              onClick={() => {
+                if (!down) setAsking(true);
+              }}
             >
               清空
             </Button>

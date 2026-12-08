@@ -13,7 +13,10 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  outline: none;
+}
+/* 里面没有能用 Tab 键走到的东西时面板自己能聚焦（库的 TabPanel），焦点框画在面板里面（面板的全局焦点环不在层里，会盖过库的，这里照库的写） */
+.rl-panel:focus-visible {
+  outline-offset: -2px;
 }
 .rl-none {
   justify-content: center;
@@ -37,14 +40,14 @@
   --ll-scroll-pb: var(--ll-space-8);
 }
 .rl-page {
-  --rl-id-w: 50px; /* 编号一列的宽（等宽小字，#加六位） */
+  --rl-id-w: 52px; /* 编号一列的宽（等宽小字，#加六位） */
   --rl-top-h: 36px;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-/* 顶上一行：条数，右边「清空」（切到「最近的改动」时没有内容，高度留着，分段选择不跳） */
+/* 顶上一行：条数，右边「清空」（「记忆」「最近的改动」两页都在，内容不变；数据还没到时没有内容，高度留着，分段选择不跳） */
 .rl-top {
   box-sizing: border-box;
   flex: none;
@@ -77,7 +80,14 @@
 /* 一条：库的行，编号在左边（等宽小字），内容、小字，右边「修改」「删除」；内容原样换行。
    记忆的行不是能点的行：悬停没有底；行与行之间一道细线（第一行上面没有），线两头落在字的线上（行的底往外多出 10，线比行两边各短 10） */
 .rl-row {
+  column-gap: var(--ll-space-8);
+  padding-block: var(--ll-space-10);
   cursor: default;
+}
+/* 小字（谁写的、什么时候）11，一行：400 宽的右栏里放得下「面板于 … 更新」那一句 */
+.rl-row .ll-row-sub {
+  font-size: var(--ll-text-xs);
+  line-height: 1.3;
 }
 .rl-page .ll-row-list > * + * {
   background-image: linear-gradient(var(--ll-line), var(--ll-line));
@@ -136,8 +146,8 @@
 .rl-edit {
   display: grid;
   grid-template-columns: var(--rl-id-w) minmax(0, 1fr);
-  gap: 0 var(--ll-space-10);
-  padding: var(--ll-space-8) var(--ll-space-10);
+  gap: 0 var(--ll-space-8);
+  padding: var(--ll-space-10);
 }
 .rl-edit > .rl-id {
   padding-top: var(--ll-space-6);
@@ -181,6 +191,9 @@
 }
 .rl-bk .ll-row-side {
   align-self: flex-start;
+  margin-block: calc(
+    var(--ll-space-2) * -1
+  ); /* 「恢复」22 高，和「记忆」页行尾的钮同一档、同一个位置 */
 }
 
 /* 底部：手写一条新的；「最近的改动」那页是一行说明 */

@@ -529,6 +529,45 @@ function seedForward(now: number) {
   });
 }
 
+/* 一个很长的 Telegram 群（450 条）：看会话全屏里往上翻、分批取更早的消息（200 条一批，取三次）。内容是有规律的：
+   每条写着「第 N 条」，N 就是它在会话里的序号，往上翻以后位置跳没跳一眼看得出；发言人轮着来，每 9 条里有一条洛璃的回复，
+   每 150 条一个新的段。消息都在今天之前（最后一条在 4 天多前），不进今天的数，也不抢会话列表最前面的位置。 */
+const LONG_N = 450;
+const LONG_SAY = [
+  '今天的天气不错，适合出去走走',
+  '刚看完上周的那一章，后半段节奏变快了',
+  '大家周末有什么安排吗',
+  '我这边下班晚了，你们先开始',
+  '这个链接里的方法我试过，确实好用',
+  '收到，等一下我把图发过来',
+];
+function seedLong(now: number) {
+  const id = server.addConv({
+    platform: 'telegram',
+    kind: 'group',
+    title: '长会话测试（450 条）',
+    chatId: '-1001288361450',
+    at: now - 16 * DAY,
+    id: 'c-long',
+  }).id;
+  let t = now - 12 * DAY;
+  server.addSeg(id, 'first', t, null);
+  const speakers = [1001, 1002, 1003, 1004, 2001, 2002, 3001, 3002];
+  for (let j = 0; j < LONG_N; j++) {
+    if (j > 0 && j % 150 === 0)
+      server.addSeg(
+        id,
+        j % 300 ? 'idle' : 'compress',
+        t,
+        `之前聊到第 ${j} 条：大家在商量周末的安排。`,
+      );
+    const text = `第 ${j + 1} 条：${LONG_SAY[j % LONG_SAY.length]}`;
+    if (j % 9 === 8) A(id, text, t, { usage: [2400, 1536, 40] });
+    else U(id, speakers[j % speakers.length], text, t);
+    t += 25 * MIN;
+  }
+}
+
 function seedNormal() {
   const now = Date.now();
   const book = server.addConv({
@@ -1026,6 +1065,7 @@ function seedNormal() {
   seedMarkdown(now);
   seedForward(now);
   seedFiles(now, U);
+  seedLong(now);
 
   /* 今天的模型调用（模拟）：42 次完成，2 次失败 */
   const t0 = startOfDay(now),

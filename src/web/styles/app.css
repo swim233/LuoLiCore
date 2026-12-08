@@ -1175,11 +1175,11 @@ body::before {
 .tl-body .ll-md-code-bar {
   min-height: 20px;
   padding: 1px 4px 0 8px;
-  font-size: 10.5px;
+  font-size: var(--ll-text-xs);
 }
 .tl-body .ll-md-copy {
   padding: 3px 6px;
-  font-size: 10.5px;
+  font-size: var(--ll-text-xs);
 }
 .tl-body .ll-md-code pre {
   padding: 1px 14px 7px 8px;
@@ -1291,8 +1291,7 @@ body::before {
 }
 /* ---------- 任务 ----------
    任务部件：按会话分组的列表（窗格的滚动区，悬停高亮同会话列表），行的字号、行距、次要文字的颜色和会话列表一致；
-   「下次触发」用强调色（蓝）：任务不是洛璃本人，不用金色。已结束的行整体暗一档。
-   全屏会话头部的浮层（.task-pop）是库的 Popover（长开），外壳（玻璃底、模糊、位置）库给，这里只写宽度、内边距和行的圆角 */
+   「下次触发」用强调色（蓝）：任务不是洛璃本人，不用金色。已结束的行整体暗一档。 */
 .tasks {
   --ll-pane-sc-pt: 4px;
   --ll-pane-sc-pb: 8px;

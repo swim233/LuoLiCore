@@ -737,7 +737,12 @@ export class MockServer implements Api {
   /* ---------- 记忆（mock-memory.ts） ---------- */
   readonly memoryMock = new MockMemory(
     (id) => this.convs.has(id),
-    (conversationId, count) => this.fire(() => this.hooks!.memory({ conversationId, count })),
+    (conversationId, count) =>
+      this.fire(() => {
+        this.hooks!.memory({ conversationId, count });
+        // 真的服务也会推这个会话的更新（行上带记忆的条数），右栏标签上的「记忆 N」靠它变
+        if (this.convs.has(conversationId)) this.hooks!.conversation(this.rowOf(conversationId));
+      }),
   );
   memories(convId: string): Promise<MemoriesResponse> {
     return this.memoryMock.memories(convId);

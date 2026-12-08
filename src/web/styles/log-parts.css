@@ -6,7 +6,7 @@
    - --lm-gap：消息之间的行距（同一个人连着说的靠得近一点：4，写在 .lm[data-cont] 上，要把这个行距抵掉）。 */
 /* 一条消息：外层是纵向的 flex（库的气泡靠 align-self 靠边）；群友的头像放在左边留出的那一条里，和气泡的顶对齐（名字一行的下面） */
 .lm {
-  --lm-meta: 11.5px; /* 库的气泡里名字一行的字号（头像的位置按它算） */
+  --lm-meta-h: 15.9px; /* 库的气泡里名字一行的高（名字 12/600、时间 11 对基线排出来的；头像的位置按它算） */
   position: relative;
   display: flex;
   flex-direction: column;
@@ -17,7 +17,7 @@
 }
 .lm-av {
   position: absolute;
-  top: calc(var(--lm-meta) * 1.55 + var(--ll-space-4));
+  top: calc(var(--lm-meta-h) + var(--ll-space-4));
   right: 100%;
   margin-right: var(--ll-space-8);
 }
@@ -60,9 +60,10 @@
 .ll-head-line > :is(.ll-tag, .ll-count) {
   flex: none;
 }
-/* 全屏的时间线：它自己就是主栏的滚动区（库的 ll-col-scroll），两边各留 60：气泡的边在这条线上，头像（28）在左边留出的一条里。
+/* 全屏的时间线：它自己就是主栏的滚动区（库的 ll-col-scroll），两边各留 60：气泡的边在这条线上，头像（28）在左边留出的一条里；下面留 24。
    右边留的 60 减去滚动条的宽度（预留的那一条在右边），出不出滚动条内容的右边缘都不动 */
 .lm-tl {
+  --ll-scroll-pb: var(--ll-space-24);
   padding-left: var(--ll-timeline-inset);
   padding-right: calc(var(--ll-timeline-inset) - var(--ll-sb));
   --lm-max: 62cqw;

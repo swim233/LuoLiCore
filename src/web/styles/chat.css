@@ -17,9 +17,6 @@
 }
 
 /* 主栏：自己的在右、洛璃在左（和「会话」里相反）；气泡最宽 62%（--lm-max，库的气泡默认 78%）；洛璃的框按内容收紧，不撑满 */
-.cx-tl {
-  --ll-scroll-pb: var(--ll-space-24);
-}
 .cx-tl .ll-msg {
   max-width: var(--lm-max);
 }

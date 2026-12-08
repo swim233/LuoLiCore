@@ -58,16 +58,18 @@
     background: var(--ll-ctl-bg-on);
     color: var(--ll-fg);
   }
-  .ll-icon-btn:disabled {
+  /* 不能用：原生的 disabled，或 aria-disabled（键盘焦点不丢，点了由用的地方不理；同 Button） */
+  .ll-icon-btn:disabled,
+  .ll-icon-btn[aria-disabled='true'] {
     opacity: var(--ll-disabled-opacity);
     cursor: default;
   }
   @media (hover: hover) {
-    .ll-icon-btn:not(:disabled):hover {
+    .ll-icon-btn:not(:disabled):not([aria-disabled='true']):hover {
       background: var(--ll-ctl-bg);
       color: var(--ll-fg);
     }
-    .ll-icon-btn[aria-pressed='true']:not(:disabled):hover {
+    .ll-icon-btn[aria-pressed='true']:not(:disabled):not([aria-disabled='true']):hover {
       background: var(--ll-ctl-bg-on);
     }
   }

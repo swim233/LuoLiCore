@@ -49,7 +49,7 @@
 }
 .st-sec-h h4 {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   font-weight: 600;
   color: var(--ll-fg-2);
 }
@@ -464,7 +464,7 @@
 }
 .st-editor-area textarea {
   font-family: var(--ll-font-mono);
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   line-height: 1.75;
 }
 
@@ -739,7 +739,7 @@
   flex-direction: column;
 }
 .st-about-desc {
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   color: var(--ll-fg-2);
 }
 
@@ -878,7 +878,7 @@
 }
 .st-sum {
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   color: var(--ll-fg-2);
   white-space: nowrap;
   overflow: hidden;
@@ -932,7 +932,7 @@
   gap: 10px;
 }
 .st-dctl .st-desc {
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   color: var(--ll-fg-2);
 }
 .st-dstate {
@@ -960,7 +960,7 @@
   gap: 6px;
 }
 .st-pmeta .st-desc {
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   color: var(--ll-fg-2);
 }
 .st-detail .st-vars {
@@ -1112,7 +1112,9 @@
   padding: 10px 12px;
   border-radius: var(--ll-radius-md);
   background: var(--ll-ctl-bg);
-  font: 12.5px/1.75 var(--ll-font-ui);
+  font-family: var(--ll-font-ui);
+  font-size: var(--ll-text-sm);
+  line-height: 1.75;
   color: var(--ll-fg-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
