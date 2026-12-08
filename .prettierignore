@@ -7,3 +7,5 @@ prompts
 plugins/*/docs
 # 监听任务的元文档（「监听任务的写法」）也是发给模型的原文，同上
 src/server/monitors/docs
+# 样式检查的基线清单：由 pnpm css:baseline 生成，一条一行
+scripts/css-baseline.json

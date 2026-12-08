@@ -21,7 +21,7 @@
 @layer ll.controls {
   /* 尺寸表（钮、头、长开的浮层共用） */
   :is(.ll-dd, .ll-dd-head, .ll-grow) {
-    --ll-dd-h: 28px;
+    --ll-dd-h: var(--ll-ctl-h-md);
     --ll-dd-fs: var(--ll-text-sm);
     --ll-dd-px: var(--ll-space-12);
     --ll-dd-r: var(--ll-radius-md);
@@ -30,7 +30,7 @@
     --ll-dd-icon-only: 16px;
   }
   :is(.ll-dd, .ll-dd-head, .ll-grow)[data-size='xs'] {
-    --ll-dd-h: 18px;
+    --ll-dd-h: var(--ll-ctl-h-xs);
     --ll-dd-fs: var(--ll-text-sm);
     --ll-dd-px: var(--ll-space-8);
     --ll-dd-r: var(--ll-radius-xs);
@@ -39,7 +39,7 @@
     --ll-dd-icon-only: 12px;
   }
   :is(.ll-dd, .ll-dd-head, .ll-grow)[data-size='sm'] {
-    --ll-dd-h: 22px;
+    --ll-dd-h: var(--ll-ctl-h-sm);
     --ll-dd-fs: var(--ll-text-xs);
     --ll-dd-px: var(--ll-space-10);
     --ll-dd-r: var(--ll-radius-sm);
@@ -47,7 +47,7 @@
     --ll-dd-icon-only: 14px;
   }
   :is(.ll-dd, .ll-dd-head, .ll-grow)[data-size='lg'] {
-    --ll-dd-h: 32px;
+    --ll-dd-h: var(--ll-ctl-h-lg);
     --ll-dd-fs: var(--ll-text-md);
     --ll-dd-px: var(--ll-space-14);
   }

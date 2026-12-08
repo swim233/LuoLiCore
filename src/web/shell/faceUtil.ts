@@ -57,8 +57,16 @@ const rgbNums = (s: string) =>
     .slice(0, 3)
     .map(Number);
 
+/* 光面里面四周那一圈亮边的颜色：窗口此刻的光的颜色（--ll-lit-hue）占 --ll-lit-line-ring-hue 那么多、其余透明（库的 lit.css 里同样的算法） */
+function litRing(cs: CSSStyleDeclaration): string {
+  const hue = rgbaOf(cs.getPropertyValue('--ll-lit-hue').trim());
+  const share = parseFloat(cs.getPropertyValue('--ll-lit-line-ring-hue')) / 100;
+  if (!hue || !(share >= 0)) return '';
+  return `rgba(${hue[0]}, ${hue[1]}, ${hue[2]}, ${hue[3] * share})`;
+}
+
 /* 外框在某个位置上的样子：照抄那张卡片（或胶囊）算好的底色、边框、圆角。
-   光面没有边框：边线取四周那圈细线的颜色（--ll-lit-line-ring，卡片、胶囊、全屏窗口都一样），压在底色上 */
+   光面没有边框：边线取里面四周那圈亮边的颜色（卡片、胶囊、全屏窗口都一样），压在底色上 */
 export function frameAt(
   inner: HTMLElement,
   r: Rect,
@@ -68,10 +76,7 @@ export function frameAt(
   const cs = getComputedStyle(inner);
   const page = cssRGB('--ll-bg').split(',').map(Number);
   const bg = over(cs.backgroundColor, page);
-  const line =
-    parseFloat(cs.borderTopWidth) > 0
-      ? cs.borderTopColor
-      : getComputedStyle(document.documentElement).getPropertyValue('--ll-lit-line-ring').trim();
+  const line = parseFloat(cs.borderTopWidth) > 0 ? cs.borderTopColor : litRing(cs);
   const bd = over(line || cs.borderTopColor, rgbNums(bg));
   return {
     left: r.left,

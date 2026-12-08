@@ -87,7 +87,7 @@
   /* 四周的细线：光面的 .ll-lit-line 盖在内容上面（窗体里最后一个子元素），上沿一道亮线加一圈光的颜色（和卡片入场时的细线一个样） */
   .ll-dialog > .ll-lit-line {
     box-shadow:
-      inset 0 1px 0 var(--ll-lit-line-top-in),
+      inset 0 1px 0 color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-top-hue-in), transparent),
       inset 0 0 0 1px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-hue-in), transparent);
   }
   /* 嵌套时后面那层变暗 */

@@ -5,7 +5,7 @@
    - side（宽而矮）：左边大字，右边全部会话的列表（窗格，从最上面铺到最下面，行滚到标题栏下面糊掉）；
    - strip（窄的）：上面一条大字（--sc-strip 那么高，入场前后不变），下面全部会话的列表（窗格，从那里铺到底）。
    几块都是定好位置的（绝对定位，坐标照 demo），入场（大字缩一点、三个会话上移）不改任何一块占的地方。
-   入场、退场用外壳给的类（app.css「卡片的入场」）：.w-big 大字缩一点、.w-up 三个会话跟着上移、.w-q 次要的变亮（列表里的行；三个会话平时就是亮的，只上移）。
+   入场、退场用外壳给的类（app.css「卡片的入场」）：.w-big 大字缩一点、.w-up 三个会话跟着上移、.w-q 次要的（列表里的行，不压暗，没有样式）。
    换字（未读数 ↔ 会话数）的样式在 swap.css。 */
 
 .sc {
@@ -174,8 +174,8 @@
   padding: 14px;
   border: 0;
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.055);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: var(--ll-cell-bg);
+  box-shadow: inset 0 0 0 1px var(--ll-cell-line);
   font: inherit;
   color: var(--ll-fg);
   text-align: left;
@@ -183,7 +183,7 @@
   transition: background 0.2s;
 }
 .sc-tile:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--ll-cell-bg-hover);
 }
 .sc-un {
   position: absolute;

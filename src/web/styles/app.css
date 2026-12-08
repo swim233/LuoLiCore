@@ -1,7 +1,7 @@
 /* 布局：顶栏 + 胶囊栏 + 网格桌面；部件停靠在 4/3/2/1 列的网格上，「此刻」从胶囊浮起，全屏盖在变暗变模糊的桌面上 */
-/* ---------- 配色：夜蓝 ----------
+/* ---------- 配色：霓虹 ----------
    配色、字体、动画的曲线和时长这些设计变量（--ll-*）在组件库里（packages/ui/src/tokens.css，入口 @luoli/ui/styles.css，main.tsx 先于这份样式引进来）。
-   拷问定稿（.grill/ui/final.md）的取值：页面是夜蓝的底加两团辉光，部件是比页面亮一档的夜空窗口；金色只给洛璃（名字、星星、未读数）。
+   取值：页面是近黑的底，部件是光面，每个窗口、每张卡片一圈自己部件颜色的亮边，面靠细线不靠底色；金色只给洛璃（名字、星星、未读数）。
    这里只留面板自己的：全屏的暗层和外壳的布局尺寸。动画的曲线和时长（--ll-ease-out、--ll-dur-hover……）由 @luoli/ui/easing 在页面启动时再写进 <head> 里的 <style>（值和 tokens.css 里的一样，有 JS 时以它为准） */
 :root {
   /* toast（库的 Toaster）离窗口底边 76px，安全区库自己再加 */
@@ -30,7 +30,7 @@ html {
   scrollbar-color: var(--ll-scrollbar) transparent;
   background: var(--ll-bg);
 }
-/* 页面：夜蓝的底，右上、左侧两团辉光（大小按视口算，和 1280×780 的演示页同样的比例） */
+/* 页面：近黑的底；配色里写了辉光的话，右上、左侧两团辉光（大小按视口算，和 1280×780 的演示页同样的比例） */
 body {
   min-height: 100%;
   margin: 0;
@@ -346,15 +346,18 @@ body::before {
     box-shadow 0.6s ease,
     --ll-lit-hue 0.9s ease;
 }
-/* 激活的窗口（点过、焦点在里面）、「此刻」浮起、灵动岛：外阴影换成配光的颜色的（.w.is-active、.is-float、.is-island 只有桌面上的光面卡片会有，全屏窗口没有） */
+/* 激活的窗口（点过、焦点在里面）、「此刻」浮起、灵动岛：外阴影换成配光的颜色的（.w.is-active、.is-float、.is-island 只有桌面上的光面卡片会有，全屏窗口没有）。
+   阴影要自己写的地方都带着库的亮边（--ll-lit-halo），不然亮边丢了 */
 .w.is-active > .w-card {
   box-shadow:
+    var(--ll-lit-halo),
     var(--ll-lit-shadow),
     0 0 32px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
 }
 .w.is-float > .w-card,
 .w.is-island > .w-card {
   box-shadow:
+    var(--ll-lit-halo),
     0 30px 70px -18px rgba(0, 0, 0, 0.85),
     0 0 34px color-mix(in srgb, var(--ll-lit-hue) 16%, transparent);
 }
@@ -438,25 +441,18 @@ body::before {
    次要的内容变亮、多出来的内容淡入、右上角的按钮依次长出来。退场反过来：多出来的先退，卡片带一点回弹地落回去，光慢慢收回。
    曲线用库的 --ll-lit-ease-in（入场）、--ll-lit-ease-out（退场，带回弹）。关动画时下面「动画关掉」一节里的规则把过渡去掉，状态直接到位。
    给内容用的两个类（后面几步的各部件直接用）：
-   - .w-q 次要的：平时不透明度 0.74，入场到 1（0.45 秒，用 --i 错开，一项晚 45 毫秒，整体晚 60 毫秒）；
+   - .w-q 次要的：平时就是不透明的，入场也不变（霓虹配色里次要的内容不再压暗，这个类只是标记，没有样式）；
    - .w-x 多出来的：平时没有（透明、往下偏 --dy，默认 8 像素；--dx 横向偏），入场淡入加上移（0.45 秒、0.65 秒，一项晚 55 毫秒，整体晚 140 毫秒），退场 0.2 秒。 */
 .w > .w-card[data-lit-in] {
   transform: translateY(-2px);
   box-shadow:
-    0 26px 54px rgba(0, 0, 0, 0.5),
+    var(--ll-lit-halo),
+    0 26px 54px rgba(0, 0, 0, 0.78),
     0 0 44px color-mix(in srgb, var(--ll-lit-hue) 12%, transparent);
   transition:
     transform 0.6s var(--ll-lit-ease-in),
     box-shadow 0.5s ease,
     --ll-lit-hue 0.9s ease;
-}
-.w-q {
-  opacity: 0.74;
-  transition: opacity 0.5s ease;
-}
-.w-card[data-lit-in] .w-q {
-  opacity: 1;
-  transition: opacity 0.45s ease calc(var(--i, 0) * 45ms + 60ms);
 }
 .w-x {
   opacity: 0;
@@ -504,7 +500,7 @@ body::before {
 }
 /* 右上角的按钮：平时看不见，入场时从 0.7 倍长到原大，一个比一个晚 60 毫秒（和核心服务的连接断了、卡片压暗时不入场，按钮照旧这样出现：data-lit-peek，shell/lit.ts）；
    鼠标移到按钮上（键盘走到按钮上也算）：「放大」的两个箭头各往外挪一点，「缩小」的横线收短落下，都带回弹。
-   没有鼠标的设备（入场不会发生）上按钮一直在，淡一点 */
+   没有鼠标的设备（入场不会发生）上按钮一直在 */
 .w-card.ll-lit .w-ib {
   opacity: 0;
   transform: scale(0.7);
@@ -525,7 +521,7 @@ body::before {
 }
 @media not all and (hover: hover) and (pointer: fine) {
   .w-card.ll-lit .w-ib {
-    opacity: 0.74;
+    opacity: 1;
     transform: none;
   }
 }
@@ -546,13 +542,10 @@ body::before {
 .w-ib:focus-visible .ic-pl {
   transform: rotate(90deg);
 }
-/* 一直在的按钮（「对话」大形态的「新对话」，类 is-on）：平时淡一点（0.74），入场变亮；入场的规则在上面，同样的权重这条放在它后面 */
+/* 一直在的按钮（「对话」大形态的「新对话」，类 is-on）：平时就在，不压暗，入场也不变；上面的规则让按钮平时藏着，同样的权重这条放在它后面 */
 .w-card.ll-lit .w-ib.is-on {
-  opacity: 0.74;
-  transform: none;
-}
-.w-card.ll-lit:is([data-lit-in], [data-lit-peek]) .w-ib.is-on {
   opacity: 1;
+  transform: none;
 }
 @media (hover: hover) {
   .w-ib:hover .ic-pl {
@@ -649,7 +642,9 @@ body::before {
   box-sizing: border-box;
   padding: 0 18px;
   border: 0;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    var(--ll-lit-halo),
+    0 8px 20px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   text-align: left;
   transition:
@@ -762,9 +757,7 @@ body::before {
 .ghost {
   position: fixed;
   box-sizing: border-box;
-  box-shadow:
-    0 0 36px color-mix(in srgb, var(--ll-lit-hue) 22%, transparent),
-    var(--ll-lit-shadow);
+  box-shadow: var(--ll-lit-halo), var(--ll-lit-shadow);
 }
 .ghost::after {
   content: '';
@@ -830,13 +823,16 @@ body::before {
   cursor: grab;
   touch-action: pan-y;
   box-shadow:
+    var(--ll-lit-halo),
     0 28px 54px -20px rgba(0, 0, 0, 0.9),
     0 0 22px color-mix(in srgb, var(--ll-accent) 14%, transparent);
 }
 .arranging .cap {
   cursor: grab;
   touch-action: none;
-  box-shadow: 0 18px 34px -14px rgba(0, 0, 0, 0.9);
+  box-shadow:
+    var(--ll-lit-halo),
+    0 18px 34px -14px rgba(0, 0, 0, 0.9);
 }
 .arranging .w-body {
   pointer-events: none;
@@ -961,6 +957,7 @@ body::before {
 .drag-clone > .w-card,
 .drag-clone > .cap {
   box-shadow:
+    var(--ll-lit-halo),
     0 30px 70px -18px rgba(0, 0, 0, 0.95),
     0 0 30px color-mix(in srgb, var(--ll-accent) 26%, transparent) !important;
   animation: none !important;
@@ -1216,6 +1213,7 @@ body::before {
 .fs-stage > .w > .w-card {
   --ll-lit-scale: 1.6;
   box-shadow:
+    var(--ll-lit-halo),
     0 40px 100px -30px rgba(0, 0, 0, 0.95),
     0 0 50px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
 }
@@ -2332,7 +2330,7 @@ body::before {
   margin: 6px 12px 12px;
   padding: 9px 10px 7px 13px;
   border-radius: 16px;
-  border: 1px solid var(--ll-inset-line);
+  border: 1px solid var(--ll-line);
   background: var(--ll-inset-bg);
   display: flex;
   flex-direction: column;
@@ -3011,9 +3009,8 @@ body::before {
 .still .evt.is-new {
   animation: none !important;
 }
-/* 光面卡片的入场、退场（上移、外阴影、次要的、多出来的、按钮）：直接到位，不用上面统一的 0.12 秒过渡。光和细线的在库里（surfaces/still.css） */
+/* 光面卡片的入场、退场（上移、外阴影、多出来的、按钮）：直接到位，不用上面统一的 0.12 秒过渡。光和细线的在库里（surfaces/still.css） */
 .still .w-card.ll-lit,
-.still .w-card .w-q,
 .still .w-card .w-x,
 .still .w-card .w-big,
 .still .w-card .w-up,

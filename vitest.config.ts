@@ -6,6 +6,7 @@ export default defineConfig({
        这是根上唯一的一份配置，管全部测试（src、plugins、packages），没有按包另配 */
     testTimeout: 15_000,
     include: [
+      'scripts/**/*.test.ts',
       'src/**/*.test.ts',
       'plugins/**/*.test.ts',
       'packages/*/src/**/*.test.ts',

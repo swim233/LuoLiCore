@@ -6,7 +6,7 @@
      宽的（容器宽 ≥ 560：2×1、2×2、通栏）：大字和那一块在左边（宽 340），窗格在右边占满剩下的宽和整个高；
      宽而矮（再加高 ≤ 321：2×1、通栏）：大字小一点（92）、那一块上提，整个放得进一格的高。
    各块都是定好位置的（绝对定位，坐标照 demo），入场（大字缩一点、那一块上移、走过的格子长高）不改任何一块占的地方，时间线不被带着动。
-   入场、退场用外壳给的类（app.css「卡片的入场」）：.w-big 大字缩一点、.w-up 跟着上移、.w-q 次要的变亮。 */
+   入场、退场用外壳给的类（app.css「卡片的入场」）：.w-big 大字缩一点、.w-up 跟着上移、.w-q 次要的（不压暗，没有样式）。 */
 
 .tk {
   container: tk / size;
@@ -221,8 +221,8 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #131a3a;
-  box-shadow: inset 0 0 0 2px #8f9bd0;
+  background: var(--ll-lit-base);
+  box-shadow: inset 0 0 0 2px var(--ll-fg-3);
 }
 .tk-li[data-kind='mon']::after {
   background: #9fe3ff;

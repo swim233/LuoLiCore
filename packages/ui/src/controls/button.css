@@ -8,8 +8,8 @@
     align-items: center;
     justify-content: center;
     gap: var(--ll-space-6);
-    /* 控件自己的高度：四档是 18、22、28、32，不在刻度里 */
-    height: 28px;
+    /* 高度四档：18、22、28、32（--ll-ctl-h-*） */
+    height: var(--ll-ctl-h-md);
     margin: 0;
     padding: 0 var(--ll-space-12);
     border: 0;
@@ -28,16 +28,16 @@
       color var(--ll-dur-hover);
   }
   .ll-btn[data-size='xs'] {
-    height: 18px;
+    height: var(--ll-ctl-h-xs);
     padding-inline: var(--ll-space-8);
   }
   .ll-btn[data-size='sm'] {
-    height: 22px;
+    height: var(--ll-ctl-h-sm);
     padding-inline: var(--ll-space-10);
     font-size: var(--ll-text-xs);
   }
   .ll-btn[data-size='lg'] {
-    height: 32px;
+    height: var(--ll-ctl-h-lg);
     padding-inline: var(--ll-space-14);
     font-size: var(--ll-text-md);
   }
@@ -49,6 +49,10 @@
   }
 
   /* 样子 */
+  /* 默认（soft）的钮：实色的底加一圈细线（画在阴影里，不占版面） */
+  .ll-btn:where(:not([data-variant]), [data-variant='soft']) {
+    box-shadow: inset 0 0 0 1px var(--ll-ctl-line);
+  }
   .ll-btn[data-variant='primary'] {
     background: var(--ll-accent);
     color: var(--ll-on-accent);

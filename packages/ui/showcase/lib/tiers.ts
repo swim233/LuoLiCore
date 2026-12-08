@@ -1,7 +1,7 @@
 import { cssVar } from './css-read';
 import { tokenNames } from './tokens-src';
 
-/* 刻度的档位：「现在的数字并到哪一档」按「最近的一档，一样近时取小的」算，只是提案。
+/* 刻度的档位：「现在的数字并到哪一档」按「最近的一档，一样近时取小的」算（对照表是写刻度时数的旧数字，不再更新）。
    档位本身从页面上读（tokens.css 里的 --ll-text-*、--ll-space-* 这些），所以改了 tokens.css，对照表跟着变 */
 export interface Tier {
   /** 变量名，如 --ll-text-md */
