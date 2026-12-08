@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SettingItem, StartupItem } from '../../server/types';
 import {
   AP,
+  entryTarget,
   sameSel,
   selGone,
   selKey,
@@ -145,5 +146,19 @@ describe('右栏能不能显示', () => {
     const loaded = ctx();
     expect(selReady(sel, loaded)).toBe(true);
     expect(selGone(sel, loaded)).toBe(false);
+  });
+});
+
+describe('entryTarget', () => {
+  const order = ['general', 'model', 'prompts', 'reply'];
+  it('有草稿进有草稿的第一个分组', () => {
+    expect(entryTarget(order, { prompts: 1, model: 0 }, 'reply')).toBe('prompts');
+    expect(entryTarget(order, { model: 2, prompts: 1 }, undefined)).toBe('model');
+  });
+  it('没有草稿进上次看的分组；上次看的是外观或没看过进模型', () => {
+    expect(entryTarget(order, {}, 'reply')).toBe('reply');
+    expect(entryTarget(order, {}, 'tools')).toBe('tools');
+    expect(entryTarget(order, {}, 'appearance')).toBe('model');
+    expect(entryTarget(order, {}, undefined)).toBe('model');
   });
 });

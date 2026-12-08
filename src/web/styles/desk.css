@@ -1,0 +1,161 @@
+/* ---------- 桌面：4 列 × 4 行的格子，四张卡片各占固定的位置 ----------
+   标记在 shell/Desk.tsx、DeskCard.tsx。列间隔、行间隔 16，左右各离窗口边 24，最下面离窗口底 24，上面紧接顶栏（顶栏下面空 12）。
+   四行正好占满窗口：桌面的高是窗口高减去顶栏、上下的空，四行平分；窗口矮到行高不足 200 时桌面停在 4 × 200 加三个间隔，页面竖着滚。
+   位置：会话占左边两列、四行；对话占右边两列、上面两行；今日概况占第三列、下面两行；任务占第四列、下面两行。
+   页面不给滚动条预留位置（app.css 的 html），宽度按窗口的全宽排；窗口窄于 1200 时 .app 的最小宽度让页面横着滚，不另排。
+
+   卡片是光面（库的 .ll-lit）：亮边（外面的一圈 1 像素的线、里面的细线）在卡片自己身上，外面的一团光晕不在卡片上，在外层的 ::before 上，
+   排在所有卡片的下面（.desk 自成一个层叠上下文、.w 不建层叠上下文，::before 的 z-index 是 -1）：邻居的光晕、入场时上移的阴影都落在邻居的卡片下面，
+   盖不到邻居的亮边，相邻卡片的亮边一样亮。入场只改光、亮边、位置，不改内容。
+   光的颜色（--ll-lit-hue）写在外层 .w 上，过渡 0.9 秒也在外层，里面的卡片和光晕都继承它。 */
+.main {
+  padding: var(--ll-space-12) max(var(--ll-space-24), env(safe-area-inset-right, 0px))
+    var(--ll-space-24) max(var(--ll-space-24), env(safe-area-inset-left, 0px));
+}
+.desk {
+  --dk-gap: 16px;
+  --dk-head-h: 44px;
+  --dk-ink: -0.028em; /* 大数字左边的字形空白的光学修正：字的墨迹贴在 20 的线上，不是字框 */
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: var(--dk-gap);
+  height: max(
+    calc(4 * 200px + 3 * var(--dk-gap)),
+    calc(
+      100vh - env(safe-area-inset-top, 0px) - var(--top-h) - var(--ll-space-12) - var(--ll-space-24)
+    )
+  );
+}
+.desk > .w[data-id='sessions'] {
+  grid-area: 1 / 1 / span 4 / span 2;
+}
+.desk > .w[data-id='chat'] {
+  grid-area: 1 / 3 / span 2 / span 2;
+}
+.desk > .w[data-id='today'] {
+  grid-area: 3 / 3 / span 2 / span 1;
+}
+.desk > .w[data-id='tasks'] {
+  grid-area: 3 / 4 / span 2 / span 1;
+}
+
+.desk > .w {
+  z-index: auto;
+  transition: --ll-lit-hue 0.9s ease;
+}
+/* 光晕：和卡片一样大、在所有卡片下面，只画外面的阴影 */
+.desk > .w::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--ll-radius-lit);
+  pointer-events: none;
+  box-shadow: 0 0 30px -6px
+    color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-glow), transparent);
+  transition:
+    transform 0.6s var(--ll-lit-ease-out),
+    box-shadow 0.6s ease;
+}
+.desk > .w:has(> .w-card[data-lit-in])::before {
+  transform: translateY(-2px);
+  box-shadow:
+    0 26px 54px rgba(0, 0, 0, 0.78),
+    0 0 30px -6px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-glow-in), transparent);
+  transition:
+    transform 0.6s var(--ll-lit-ease-in),
+    box-shadow 0.5s ease;
+}
+.desk .w-card.ll-lit {
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-ring), transparent);
+  transition:
+    transform 0.6s var(--ll-lit-ease-out),
+    box-shadow 0.6s ease;
+}
+.desk .w-card.ll-lit[data-lit-in] {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-ring-in), transparent);
+  transition:
+    transform 0.6s var(--ll-lit-ease-in),
+    box-shadow 0.5s ease;
+}
+
+/* 标题栏：库的卡片标题（前面一个部件色的点）、后面的个数和小标签、最右边的按钮；标题是个按钮（Tab 能走到，回车进全屏） */
+.dk-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  height: var(--dk-head-h);
+  padding: 0 var(--ll-card-inset);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dk-title-btn {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.dk-btns {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+/* 内容铺满标题栏下面的整块。--ll-lit-hue 在这里接成 --w-hue（外层写的：部件自己的颜色，不看连接，不过渡）：
+   窗口上的 --ll-lit-hue 换色（连接断开和恢复）时逐帧变，内容里的值不跟着变，整棵内容树不用逐帧重算样式、重画 */
+.dk-body {
+  --ll-lit-hue: var(--w-hue);
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* 没有内容时的提示（加载中、连不上、没有任务） */
+.dk-note {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 0 var(--ll-card-inset) var(--ll-card-inset);
+}
+
+/* 很大的渐变数字加单位：今日概况、任务共用。数字从白渐到部件色；--dk-big-k 是按位数缩的倍数（今日概况，format.ts 的 heroScale）。
+   数字滚动时库的 .ll-roll[data-rolling] 会把字变白：大字用渐变，滚动时也保持 */
+.dk-big {
+  /* 大数字的字号：92 乘按位数缩的倍数。名字归在字号变量里（样式检查认 --ll-text-…），只在这里用 */
+  --ll-text-hero: calc(92px * var(--dk-big-k, 1));
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-8);
+  white-space: nowrap;
+}
+.dk-big-n {
+  margin-left: var(--dk-ink);
+  font-size: var(--ll-text-hero);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -2px;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, var(--ll-fg) 10%, var(--ll-lit-hue) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.dk-big-unit {
+  font-size: var(--ll-text-lg);
+  line-height: 1.3;
+  color: var(--ll-fg-3);
+}

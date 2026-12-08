@@ -92,10 +92,6 @@ export function checkState(m: TaskMonitor): CheckState {
   return at ? { kind: 'ok', at: Date.parse(at) } : { kind: 'never' };
 }
 
-/** 现在查不到的监听任务有几个（只数进行中的） */
-export const failingCount = (list: TaskRow[]) =>
-  list.filter((t) => t.status === 'active' && t.monitor?.failing).length;
-
 /** 行右边的一小格：「上次执行 21:38」（今天只写时刻，别的天带日期）、「尚未执行」、「执行失败」，条件成立的任务当前成立时是「条件成立」。
     hint 是悬停的说明：条件成立的任务写服务给的那句状态（执行失败时在前面加失败前的状态） */
 export type CheckBrief = {
@@ -174,20 +170,7 @@ export function dueSentence(t: TaskRow, tz = serverZone(), now = Date.now()): st
 /** 描述原文：排好版的 JSON */
 export const descriptionText = (m: TaskMonitor) => JSON.stringify(m.description, null, 2);
 
-/** 胶囊：「当前有 3 个任务 · 下一个 09:00」，下一个不在今天时写日期；有执行失败的监听任务时后面加「 · 1 个执行失败」；没有任务写「当前没有任务」 */
-export function tasksThumb(now = Date.now()): string {
-  const problem = tasksProblem();
-  if (problem) return problem.title;
-  const list = activeTasks();
-  if (!list.length) return '当前没有任务';
-  const bad = failingCount(list);
-  const tail = bad ? ` · ${bad} 个执行失败` : '';
-  const next = list[0].nextDueAt ? Date.parse(list[0].nextDueAt) : 0;
-  if (!next) return `当前有 ${list.length} 个任务${tail}`;
-  return `当前有 ${list.length} 个任务 · 下一个 ${dueClockText(next, serverZone(), now)}${tail}`;
-}
-
-/** 触发的钟点：今天只写钟点（「09:00」），别的天带上日期（「12-17 21:00」）；胶囊、任务卡片用 */
+/** 触发的钟点：今天只写钟点（「09:00」），别的天带上日期（「12-17 21:00」）；任务卡片用 */
 export function dueClockText(ms: number, tz = serverZone(), now = Date.now()): string {
   return daysFromToday(ms, tz, now) === 0 ? fmtClockIn(ms, tz) : fmtDateTime(ms, tz, now);
 }

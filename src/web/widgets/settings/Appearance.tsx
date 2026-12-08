@@ -1,16 +1,16 @@
 import type { ReactNode } from 'react';
-import { ConfirmButton, Field, Seg, Switch } from '@luoli/ui/controls';
+import { Seg, Switch } from '@luoli/ui/controls';
 import { useMotionOn } from '@luoli/ui/motion';
 import { chooseMotion, usePrefs } from '../../lib/prefs';
 import { AP } from '../../model/settings-nav-rules';
-import { resetLayoutToDefault, setFps } from '../../state/appearance';
+import { setFps } from '../../state/appearance';
 import { usePick } from './pick';
 import { RowShell } from './rows';
 import type { AppearanceKey } from './schema';
 
 /* 「外观」的各项：存在浏览器里（lib/prefs.ts），不经核心服务，改了立刻生效（动画、帧率显示）。
    状态在 lib/prefs.ts（动画开关在 @luoli/ui/motion，由 prefs.ts 存），开发模式的演示面板也是它，所以两处同步。
-   桌面卡片里（compact）标签在左、选项在右；全屏里和别的设置一样是无框的行。字照 .grill/settings/copy-final.json */
+   和别的设置一样是无框的行。字照 .grill/settings/copy-final.json */
 
 const ON_OFF: [string, string][] = [
   ['on', '开'],
@@ -51,16 +51,6 @@ export function useAppearanceRows(): AppearanceRow[] {
         />
       ),
     },
-    {
-      key: 'layout',
-      label: '布局',
-      hint: '部件的排列、大小与显示恢复为默认。须再点一次确认。',
-      ctl: (
-        <ConfirmButton onConfirm={resetLayoutToDefault} armedLabel="再点一次恢复">
-          恢复默认布局
-        </ConfirmButton>
-      ),
-    },
   ];
 }
 
@@ -74,19 +64,8 @@ function AppearanceItem({ r }: { r: AppearanceRow }) {
   );
 }
 
-export function Appearance({ compact }: { compact?: boolean }) {
+export function Appearance() {
   const rows = useAppearanceRows();
-  if (compact) {
-    return (
-      <>
-        {rows.map((r) => (
-          <Field className="set-field" layout="row" key={r.key} label={r.label} hint={r.hint}>
-            {r.ctl}
-          </Field>
-        ))}
-      </>
-    );
-  }
   return (
     <div className="st-card">
       {rows.map((r) => (

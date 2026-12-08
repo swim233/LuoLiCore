@@ -1,9 +1,11 @@
-import type { FrameSpec, Rect } from './morph';
+import type { FrameSpec, Halo, Rect } from './morph';
 
 /* 外框的另一种做法：一圈只动 transform、opacity 的小件（四条边线、四个圆角、两条交叉的底），每一帧由进度 p 算出各件的 transform，
    不走 Motion 的 layout 投影，所以没有每帧重新栅格（小件都是纯色，栅格一次就够）。
    防黑边：小件的元素本身取它最大时的大小，transform 只缩小、不放大（小数缩放下 1px 的元素放大几百倍，凑整的误差会被放大成缺口）。
-   颜色过渡：两端颜色、圆角不一样时摆两套小件（起点那套垫在下面，终点那套淡入盖上去）。 */
+   颜色过渡：两端颜色、圆角不一样时摆两套小件（起点那套垫在下面，终点那套淡入盖上去）。
+   外面的亮边（一圈 1 像素的线加一团光晕）是一个元素的 box-shadow，每一帧按外框此刻的矩形写它的位置和大小，颜色在两端的亮边之间换：
+   它里面是空的，只画外面，每帧重画的是一个模糊的阴影，不是内容；两头真实的光面（卡片、全屏窗口）的亮边也是这样的 box-shadow，换手时接得上。 */
 const SH_T = 1,
   SH_O = 0.5;
 type GeoKey = 'fa' | 'fb' | 'lt' | 'lb' | 'll' | 'lr';
@@ -39,6 +41,8 @@ const rectAt = (A: Rect, B: Rect, p: number): Rect => ({
   width: lerp(A.width, B.width, p),
   height: lerp(A.height, B.height, p),
 });
+const mixColor = (a: Halo['ring'], b: Halo['ring'], t: number) =>
+  `rgba(${[0, 1, 2].map((i) => lerp(a[i], b[i], t).toFixed(1)).join(',')},${lerp(a[3], b[3], t).toFixed(3)})`;
 const rgb = (s: string) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
 const close = (a: string, b: string) => {
   if (a === b) return true;
@@ -155,12 +159,29 @@ export function createShell(host: HTMLElement, A: FrameSpec, B: FrameSpec) {
       pieces.push({ el: r, kind: 'corner', key: k, rad: S.rad, op: lineOpOf(S) });
     }
   }
+  /* 外面的亮边：垫在最下面。只有一头有时，另一头照它的颜色（外框整体的透明度另外在走） */
+  const ha = A.halo ?? B.halo;
+  const hb = B.halo ?? A.halo;
+  const halo = ha && hb ? document.createElement('i') : null;
+  if (halo) {
+    halo.className = 'fs-halo';
+    Object.assign(halo.style, { position: 'absolute', left: '0', top: '0' });
+    host.prepend(halo);
+  }
   let lastP = -1;
   return {
     /* p：0 在起点、1 在终点 */
     update(p: number, Rin?: Rect) {
       const R = Rin ?? rectAt(A, B, p);
       host.style.opacity = String(lerp(A.opacity, B.opacity, p));
+      if (halo && ha && hb) {
+        const t = halo.style;
+        t.transform = `translate(${px(R.left)}, ${px(R.top)})`;
+        t.width = px(R.width);
+        t.height = px(R.height);
+        t.borderRadius = px(lerp(A.radius, B.radius, p));
+        t.boxShadow = `0 0 0 1px ${mixColor(ha.ring, hb.ring, p)}, 0 0 30px -6px ${mixColor(ha.glow, hb.glow, p)}`;
+      }
       const gcache = new Map<number, Geo>();
       for (const pc of pieces) {
         if (pc.kind === 'flat') {

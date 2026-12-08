@@ -13,7 +13,6 @@ import {
   clearDescription,
   countText,
   currentOf,
-  entryAction,
   entryLabel,
   failedText,
   isEmptyMemory,
@@ -260,20 +259,11 @@ describe('接口的代号换成面板的字', () => {
   });
 });
 
-describe('开关、矮的窗口', () => {
+describe('开关', () => {
   it('开关：只有明确写了关（false）才算关；还没读到、读不到这一项算开', () => {
     expect(memoryOn({ value: false })).toBe(false);
     expect(memoryOn({ value: true })).toBe(true);
     expect(memoryOn({})).toBe(true);
     expect(memoryOn(undefined)).toBe(true);
-  });
-
-  it('窗口里卡片排成「宽而矮」（side）时直接进全屏，别的排法、全屏里开弹出框；还没量出来按弹出框', () => {
-    expect(entryAction('win', 'side')).toBe('fullscreen');
-    expect(entryAction('win', 'tiles')).toBe('popover');
-    expect(entryAction('win', 'strip')).toBe('popover');
-    expect(entryAction('win', 'small')).toBe('popover');
-    expect(entryAction('win', null)).toBe('popover');
-    expect(entryAction('full', 'side')).toBe('popover');
   });
 });

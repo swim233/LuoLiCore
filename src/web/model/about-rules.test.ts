@@ -190,9 +190,9 @@ describe('aboutAppearance', () => {
       { k: '保存位置', v: '仅保存在此浏览器' },
     ]);
     expect(v.restoreTo).toBeUndefined();
-    const layout = aboutAppearance({ label: '布局', desc: '恢复为默认。' });
-    expect(layout.rows).toEqual([{ k: '保存位置', v: '仅保存在此浏览器' }]);
-    expect(layout.desc).toBe('恢复为默认。');
+    const fps = aboutAppearance({ label: '帧率显示', desc: '在页面角上显示帧率。' });
+    expect(fps.rows).toEqual([{ k: '保存位置', v: '仅保存在此浏览器' }]);
+    expect(fps.desc).toBe('在页面角上显示帧率。');
   });
 });
 

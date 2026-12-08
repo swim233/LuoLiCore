@@ -289,7 +289,7 @@ export function NowPop() {
     <>
       {top}
       <Pane className="pop-host">
-        {s ? <Terminal key={sessKey(s)} session={s} dim /> : <NowEmpty />}
+        {s ? <Terminal key={sessKey(s)} session={s} /> : <NowEmpty />}
       </Pane>
     </>
   );
@@ -302,7 +302,6 @@ export const NOW_DEF: WidgetDef = {
   id: 'now',
   name: '此刻',
   icon: IconNow,
-  defaultSize: '2x2',
   lit: { hue: '#9fb0ff', x: '4%', y: '104%', period: '11s', delay: '0s' },
   refreshOn: ['status'],
   /* 部件色跟着状态：空闲、离线是原来的淡蓝，等待合并到重试中是金，出错是红（model/now-rules.ts） */

@@ -1,5 +1,5 @@
 import { MorphHost } from './morph';
-import { useDefsRev, useDesk } from '../state/desk';
+import { useDesk } from '../state/desk';
 import { fsPointer } from '../state/actions';
 import { WidgetWindow } from './WidgetWindow';
 
@@ -7,9 +7,7 @@ import { WidgetWindow } from './WidgetWindow';
    层次：暗层（固定半径的背景模糊，只动透明度）< 形变层（窗口外框 + 旧内容）< 窗口（新内容）。
    不要给 .fs 或它的祖先加 opacity / filter / will-change：那样暗层的 backdrop-filter 就看不到后面的桌面了 */
 export function FullscreenLayer() {
-  useDefsRev();
   const wins = useDesk((s) => s.fsWins);
-  useDesk((s) => s.layout);
   if (!wins.length) return null;
   return (
     <div
@@ -22,19 +20,12 @@ export function FullscreenLayer() {
       {/* 触屏：让暗层也算「可以点的地方」，免得点在边距上被浏览器的触点校正挪到旁边的窗口内容上 */}
       <div className="fs-dim" id="fs-dim" onClick={() => {}} />
       <div className="fs-morph" id="fs-morph" aria-hidden="true">
-        <MorphHost host="fs" />
+        <MorphHost />
       </div>
       <div className="fs-win" id="fs-win" role="dialog" aria-label="全屏部件" tabIndex={-1}>
         <div className="fs-stage" id="fs-stage">
           {wins.map((w) => (
-            <WidgetWindow
-              key={w.key}
-              id={w.id}
-              variant="full"
-              cols={1}
-              winKey={w.key}
-              params={w.params}
-            />
+            <WidgetWindow key={w.key} id={w.id} winKey={w.key} params={w.params} />
           ))}
         </div>
       </div>

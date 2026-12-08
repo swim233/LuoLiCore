@@ -117,7 +117,7 @@ function ThinkBody({ line }: { line: Line }) {
   );
 }
 
-/* 一行。「此刻」小形态底下最近的一句也用它（Now.tsx 的 NowLast），写法和终端里的一样 */
+/* 终端里的一行 */
 export const TermLine = memo(function TermLine({
   line,
   ver,
@@ -146,7 +146,7 @@ export const TermLine = memo(function TermLine({
     .join(' ');
   let body: React.ReactNode;
   if (line.kind === 'user') {
-    // 转发自、回复了哪一条：名字后面、正文前面一小段淡的字（只写名称；小形态底下「最近的一句」里不显示，见 now.css）
+    // 转发自、回复了哪一条：名字后面、正文前面一小段淡的字（只写名称）
     const mark = markOf(line.quote, assistantName);
     body = (
       <span className="tl-body">
@@ -223,9 +223,7 @@ export const TermLine = memo(function TermLine({
   );
 });
 
-/* dim：桌面卡片里的终端（不是全屏的几栏）：除了最后一行以外的行平时略暗（w-q，卡片入场时变亮；样式在 app.css「卡片的入场」）。
-   做在每一行外面那层定位用的 div 上，不为它另建元素、不挂滚动的处理；最后一行一直是亮的 */
-export function Terminal({ session, dim }: { session: Session; dim?: boolean }) {
+export function Terminal({ session }: { session: Session }) {
   const clipRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const [, bump] = useState(0);
@@ -258,7 +256,7 @@ export function Terminal({ session, dim }: { session: Session; dim?: boolean }) 
     getScrollElement: () => clipRef.current,
     estimateSize: () => 22,
     gap: 2,
-    /* 只画视野附近的行，多画 OVERSCAN 行。从胶囊展开、打开全屏时拿到的是挂上那一刻的画面：虚拟器的位置只靠滚动事件更新，
+    /* 只画视野附近的行，多画 OVERSCAN 行。打开全屏时拿到的是挂上那一刻的画面：虚拟器的位置只靠滚动事件更新，
        事件要到下一帧才来，所以第一次渲染时就得把位置定在底部（initialOffset 给一个超过总高的数，它会画最后的那些行），
        不然副本里底部是空的，要等滚动事件来了才补上 */
     overscan: OVERSCAN,
@@ -527,7 +525,6 @@ export function Terminal({ session, dim }: { session: Session; dim?: boolean }) 
                 key={v.key}
                 data-index={v.index}
                 ref={virt.measureElement}
-                className={dim && v.index < lines.length - 1 ? 'w-q' : undefined}
                 style={{
                   position: 'absolute',
                   top: 0,

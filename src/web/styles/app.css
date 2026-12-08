@@ -1,35 +1,35 @@
-/* 布局：顶栏 + 胶囊栏 + 网格桌面；部件停靠在 4/3/2/1 列的网格上，全屏盖在变暗变模糊的桌面上（「此刻」的小窗在 now-pop.css，顶栏在 top.css） */
+/* 布局：页面（顶栏上空出的位置）、全屏盖在变暗变模糊的桌面上（桌面的格子在 desk.css，「此刻」的小窗在 now-pop.css，顶栏在 top.css） */
 /* ---------- 配色：霓虹 ----------
    配色、字体、动画的曲线和时长这些设计变量（--ll-*）在组件库里（packages/ui/src/tokens.css，入口 @luoli/ui/styles.css，main.tsx 先于这份样式引进来）。
    取值：页面是近黑的底，部件是光面，每个窗口、每张卡片一圈自己部件颜色的亮边，面靠细线不靠底色；金色只给洛璃（名字、星星、未读数）。
    这里只留面板自己的：全屏的暗层和外壳的布局尺寸。动画的曲线和时长（--ll-ease-out、--ll-dur-hover……）由 @luoli/ui/easing 在页面启动时再写进 <head> 里的 <style>（值和 tokens.css 里的一样，有 JS 时以它为准） */
+
 :root {
   /* toast（库的 Toaster）离窗口底边 76px，安全区库自己再加 */
   --ll-toast-bottom: 76px;
   /* 全屏时盖在桌面上的暗层（另有固定半径的模糊） */
   --scrim: color-mix(in srgb, var(--ll-bg) 62%, transparent);
-  --scrim-narrow: color-mix(in srgb, var(--ll-bg) 80%, transparent);
   /* 外壳的布局尺寸 */
-  --head-h: 44px; /* 窗口标题栏的高度：窗格顶上先空出这么多 */
-  --gap: 16px;
-  --row: 232px;
+  --head-h: 44px; /* 全屏窗口标题栏的高度：窗格顶上先空出这么多 */
   --top-h: 56px;
 }
 
 [hidden] {
   display: none !important;
 }
-/* 页面的滚动条位置一直留着（scrollbar-gutter: stable；没有溢出时只是一条空的边，没有轨道也没有箭头）：页面变高变矮时
-   滚动条出现或消失，桌面的宽度不会跟着变，卡片就不会在那一帧整体横移。全屏锁滚动时只把 overflow-y 换成 hidden（lockScroll），
-   固定定位的元素（演示按钮、收纳盒、星空）也不会因为滚动条消失而移位 */
+
+/* 页面不给滚动条预留位置：平常桌面正好占满窗口、页面不滚，顶栏、桌面、全屏窗口都按窗口的全宽排，左右各 24，顶栏中间标签条的中线就是窗口的中线。
+   只有窗口矮到桌面的行高停在 200、页面要竖着滚时才出滚动条（那时内容让出滚动条的宽）。窗口窄于 1200 时页面横着滚（.app 的最小宽度），不另排。
+   全屏时锁住竖向滚动：有滚动条的话，lockScroll（state/actions.ts）按滚动条的宽度补一条右边的空（--lock-gutter），桌面不动 */
 html {
   height: 100%;
-  overflow-x: hidden;
-  scrollbar-gutter: stable;
+  overflow-x: auto;
+  padding-right: var(--lock-gutter, 0px);
   scrollbar-width: thin;
   scrollbar-color: var(--ll-scrollbar) transparent;
   background: var(--ll-bg);
 }
+
 /* 页面：近黑的底；配色里写了辉光的话，右上、左侧两团辉光（大小按视口算，和 1280×780 的演示页同样的比例） */
 body {
   min-height: 100%;
@@ -108,12 +108,6 @@ body::before {
 .fx {
   z-index: 95;
 }
-.ghosts {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 85;
-}
 
 /* 帧率显示（演示控制里打开才有） */
 .fps {
@@ -132,10 +126,11 @@ body::before {
   box-shadow: var(--ll-glass-edge);
 }
 
-/* ---------- 顶栏 ---------- */
+/* ---------- 页面 ---------- */
 .app {
   position: relative;
   z-index: 1;
+  min-width: 1200px;
   min-height: 100%;
   /* 顶栏（.top，styles/top.css）固定在窗口最上面，不占版面：这里空出它的高度 */
   padding-top: calc(env(safe-area-inset-top, 0px) + var(--top-h));
@@ -147,96 +142,13 @@ body::before {
 .fs-open .app *::after {
   animation-play-state: paused !important;
 }
-/* ---------- 整理模式提示条（样子是库的 .ll-notice，lg） ---------- */
-.arrange-bar {
-  position: sticky;
-  top: calc(env(safe-area-inset-top, 0px) + var(--top-h));
-  z-index: 45;
-  margin: 0 auto 8px;
-  width: fit-content;
-  /* 库的提示条是 border-box：整条的最宽是 100% 减 8（原来内容宽 100% - 32 加两边的内边距 24） */
-  max-width: calc(100% - 8px);
-  /* 库的提示条是 inline-flex，margin: 0 auto 对它不居中：这里要 flex */
-  display: flex;
-  /* 进出整理模式：从顶栏下面滑下来、滑回去（退出时先脱离文档流，固定在原处淡出） */
-  opacity: 0;
-  transform: translateY(-14px);
-  transition:
-    opacity 0.26s ease,
-    transform 0.34s var(--ll-ease-out);
-}
-.arrange-bar.is-on {
-  opacity: 1;
-  transform: none;
-}
-.arrange-bar.is-leaving {
-  pointer-events: none;
-}
-.arrange-bar b {
-  color: var(--ll-fg);
-  font-weight: 500;
-}
-
-/* ---------- 桌面 ---------- */
-.main {
-  position: relative;
-  padding-left: max(16px, env(safe-area-inset-left, 0px));
-  padding-right: max(16px, env(safe-area-inset-right, 0px));
-  padding-block: 4px 112px;
-}
-.desk-wrap {
-  position: relative;
-  max-width: 1480px;
-  margin: 0 auto;
-}
-.shelf {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: var(--gap);
-  min-height: 0;
-}
-.shelf:empty {
-  display: none;
-}
-.desk {
-  display: grid;
-  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
-  grid-auto-rows: var(--row);
-  grid-auto-flow: row dense;
-  gap: var(--gap);
-}
-.desk {
-  --cols: 4;
-}
-@media (max-width: 1199px) {
-  .desk {
-    --cols: 3;
-  }
-}
-@media (max-width: 959px) {
-  .desk {
-    --cols: 2;
-  }
-}
-@media (max-width: 719px) {
-  .desk {
-    --cols: 1;
-  }
-}
-.is-hidden-for-anim,
-[data-hide] {
+.is-hidden-for-anim {
   visibility: hidden !important;
 }
-.desk-empty {
-  grid-column: 1 / -1;
-  padding: 48px 0;
-}
 
-/* ---------- 部件：光面（桌面）、夜空窗口（全屏） ----------
-   .w 负责位置（FLIP 动画），.w-card 负责外观（入场、晃动）。.w-card 是库的光面（.ll-lit），桌面上的和全屏窗口里的都是。
-   .w-card 里：光和抖动（库的 <LitLayers />，在内容下面）< 内容（.w-body，窗格铺满整块）< 窗格的模糊（z 2）< 四周的细线（.w-vig，z 3）< 窗格的浮层（z 4）
-   < 标题栏（.w-head，z 5，浮在最上面，没有底色和分隔线）< 整理模式的遮罩（z 6）< 流光（z 7）。
+/* ---------- 全屏窗口的外壳：光面（库的 .ll-lit）、标题栏 ----------
+   .w 是外层，.w-card 是里面的光面（桌面上的卡片见 desk.css，那里 .w 还负责位置和光的颜色）。全屏窗口里：光和抖动（库的 <LitLayers />，在内容下面）< 内容（.w-body，窗格铺满整块）
+   < 窗格的模糊（z 2）< 四周的细线（.w-vig，z 3）< 窗格的浮层（z 4）< 标题栏（.w-head，z 5，浮在最上面，没有底色和分隔线）。
    .w-card 要 isolation: isolate，浮层的 z-index 才不会漏到全屏的暗层上面 */
 .w {
   position: relative;
@@ -244,42 +156,24 @@ body::before {
   min-height: 0;
   z-index: 1;
 }
-.w.is-active {
-  z-index: 35;
-}
-.w.is-hidden-for-anim {
-  visibility: hidden;
-}
 .w-card {
   --ll-pane-head: var(--head-h);
   position: relative;
   height: 100%;
   box-sizing: border-box;
   border: 0;
-  transition:
-    box-shadow var(--ll-dur-card),
-    transform 0.18s ease-out;
   transform-style: flat;
 }
-/* 光面的卡片：入场（见下面「卡片的入场」）退场时上移落回、外阴影收回，带一点回弹 */
-.w-card.ll-lit {
-  transition:
-    transform 0.6s var(--ll-lit-ease-out),
-    box-shadow 0.6s ease,
-    --ll-lit-hue 0.9s ease;
+/* 全屏的窗口：光的颜色换色时过渡 0.9 秒（桌面卡片的在 .w 上，见 desk.css） */
+.fs-stage .w-card.ll-lit {
+  transition: --ll-lit-hue 0.9s ease;
 }
-/* 激活的窗口（点过、焦点在里面）：外阴影换成配光的颜色的（.w.is-active 只有桌面上的光面卡片会有，全屏窗口没有）。
-   阴影要自己写的地方都带着库的亮边（--ll-lit-halo），不然亮边丢了 */
-.w.is-active > .w-card {
-  box-shadow:
-    var(--ll-lit-halo),
-    var(--ll-lit-shadow),
-    0 0 32px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
-}
+
 /* 四周的细线（库的 .ll-lit-line 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层 */
 .w-vig {
   z-index: 3;
 }
+
 /* 标题栏：直接写在窗口上，浮在内容上面（内容滚到它下面时在窗格的模糊里） */
 .w-head {
   position: absolute;
@@ -296,18 +190,6 @@ body::before {
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
-}
-.w-icon {
-  width: 15px;
-  height: 15px;
-  color: var(--ll-fg-2);
-  flex: none;
-  display: grid;
-  place-items: center;
-}
-.w-icon svg {
-  width: 15px;
-  height: 15px;
 }
 .w-title {
   margin: 0;
@@ -347,131 +229,6 @@ body::before {
   color: var(--ll-fg-2);
 }
 
-/* ---------- 卡片的入场（光面的 .w-card[data-lit-in]，由 shell/lit.ts 加、去掉） ----------
-   入场：光涨开、细线换成部件色（库的 surfaces/lit.css），加上这里的：卡片上移 2 像素、外阴影换成更深的一层带部件色的光，
-   次要的内容变亮、多出来的内容淡入、右上角的按钮依次长出来。退场反过来：多出来的先退，卡片带一点回弹地落回去，光慢慢收回。
-   曲线用库的 --ll-lit-ease-in（入场）、--ll-lit-ease-out（退场，带回弹）。关动画时下面「动画关掉」一节里的规则把过渡去掉，状态直接到位。
-   给内容用的两个类（后面几步的各部件直接用）：
-   - .w-q 次要的：平时就是不透明的，入场也不变（霓虹配色里次要的内容不再压暗，这个类只是标记，没有样式）；
-   - .w-x 多出来的：平时没有（透明、往下偏 --dy，默认 8 像素；--dx 横向偏），入场淡入加上移（0.45 秒、0.65 秒，一项晚 55 毫秒，整体晚 140 毫秒），退场 0.2 秒。 */
-.w > .w-card[data-lit-in] {
-  transform: translateY(-2px);
-  box-shadow:
-    var(--ll-lit-halo),
-    0 26px 54px rgba(0, 0, 0, 0.78),
-    0 0 44px color-mix(in srgb, var(--ll-lit-hue) 12%, transparent);
-  transition:
-    transform 0.6s var(--ll-lit-ease-in),
-    box-shadow 0.5s ease,
-    --ll-lit-hue 0.9s ease;
-}
-.w-x {
-  opacity: 0;
-  transform: translate(var(--dx, 0px), var(--dy, 8px));
-  transition:
-    opacity 0.2s ease,
-    transform 0.28s ease;
-}
-.w-card[data-lit-in] .w-x {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity 0.45s ease calc(var(--i, 0) * 55ms + 140ms),
-    transform 0.65s var(--ll-lit-ease-in) calc(var(--i, 0) * 55ms + 140ms);
-}
-/* 给内容用的另外两个类（今日概况起，各部件的主视觉照这个写）：
-   - .w-big 大字：大小写在 --fs（默认 92px），入场时缩一点、退场带一点回弹地回去（缩成 1 − (1 − --hs) × --w-hf 倍：--hs 是这块大字「缩小」时缩到的比例，各卡片 0.56～0.74；
-     --w-hf 是力度，0.3 是 demo「缩一点」那一档，大字约缩到九成，各卡片 87%～92%）；用 font-size 过渡，不是 transform（字是清楚的、不糊）；
-   - .w-up 跟着大字上移：入场时往上挪 --up（像素，默认 −20）× --w-hf，大字缩了让出的地方下面的东西补上。
-   入场、退场的时长和曲线同卡片自己的（入场 0.65 秒 --ll-lit-ease-in，退场 0.6 秒 --ll-lit-ease-out，带回弹）。关动画时直接到位（见「动画关掉」一节） */
-.w-card {
-  --w-hf: 0.3;
-}
-.w-big {
-  font-size: var(--fs, 92px);
-  transition: font-size 0.6s var(--ll-lit-ease-out);
-}
-.w-card[data-lit-in] .w-big {
-  font-size: calc(var(--fs, 92px) * (1 - (1 - var(--hs, 0.68)) * var(--w-hf)));
-  transition: font-size 0.65s var(--ll-lit-ease-in);
-}
-.w-up {
-  transition: translate 0.6s var(--ll-lit-ease-out);
-}
-.w-card[data-lit-in] .w-up {
-  translate: 0 calc(var(--up, -20px) * var(--w-hf));
-  transition: translate 0.65s var(--ll-lit-ease-in);
-}
-/* 小形态点卡片进全屏（def.smallOpensFull，WidgetWindow 里的 onCardClick）：鼠标指针是手形；整理模式里不触发，指针照旧 */
-.w-card[data-click-full] {
-  cursor: pointer;
-}
-.arranging .w-card[data-click-full] {
-  cursor: default;
-}
-/* 右上角的按钮：平时看不见，入场时从 0.7 倍长到原大，一个比一个晚 60 毫秒（和核心服务的连接断了、卡片压暗时不入场，按钮照旧这样出现：data-lit-peek，shell/lit.ts）；
-   鼠标移到按钮上（键盘走到按钮上也算）：「放大」的两个箭头各往外挪一点，「缩小」的横线收短落下，都带回弹。
-   没有鼠标的设备（入场不会发生）上按钮一直在 */
-.w-card.ll-lit .w-ib {
-  opacity: 0;
-  transform: scale(0.7);
-  transition:
-    opacity 0.2s ease,
-    transform 0.25s ease,
-    background-color var(--ll-dur-hover),
-    color var(--ll-dur-hover);
-}
-.w-card.ll-lit:is([data-lit-in], [data-lit-peek]) .w-ib {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity 0.4s ease calc(var(--i, 0) * 60ms + 160ms),
-    transform 0.6s var(--ll-lit-ease-out) calc(var(--i, 0) * 60ms + 160ms),
-    background-color var(--ll-dur-hover),
-    color var(--ll-dur-hover);
-}
-@media not all and (hover: hover) and (pointer: fine) {
-  .w-card.ll-lit .w-ib {
-    opacity: 1;
-    transform: none;
-  }
-}
-.w-ib svg path {
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: transform 0.45s var(--ll-lit-ease-out);
-}
-.w-ib:focus-visible .ic-a1 {
-  transform: translate(1.8px, -1.8px);
-}
-.w-ib:focus-visible .ic-a2 {
-  transform: translate(-1.8px, 1.8px);
-}
-.w-ib:focus-visible .ic-mi {
-  transform: translateY(3px) scaleX(0.45);
-}
-.w-ib:focus-visible .ic-pl {
-  transform: rotate(90deg);
-}
-/* 一直在的按钮（「对话」大形态的「新对话」，类 is-on）：平时就在，不压暗，入场也不变；上面的规则让按钮平时藏着，同样的权重这条放在它后面 */
-.w-card.ll-lit .w-ib.is-on {
-  opacity: 1;
-  transform: none;
-}
-@media (hover: hover) {
-  .w-ib:hover .ic-pl {
-    transform: rotate(90deg);
-  }
-  .w-ib:hover .ic-a1 {
-    transform: translate(1.8px, -1.8px);
-  }
-  .w-ib:hover .ic-a2 {
-    transform: translate(-1.8px, 1.8px);
-  }
-  .w-ib:hover .ic-mi {
-    transform: translateY(3px) scaleX(0.45);
-  }
-}
 /* 内容铺满整块：部件的视图（窗格，或几个窗格排成的栏）填满它。
    --ll-lit-hue 在这里接成 --w-hue（WidgetWindow 写在窗口上：部件自己的颜色，不看连接，不注册、不过渡）：窗口上的 --ll-lit-hue 换色
    （「此刻」换档、连接断开和恢复）时逐帧变，内容里的值不跟着变（换了就是新颜色，连接断开、恢复时根本不变），整棵内容树不用逐帧重算样式、重画 */
@@ -510,10 +267,9 @@ body::before {
 .ll-pane-ov > i {
   transition: backdrop-filter var(--ll-dur-blur-in) ease-out !important;
 }
-/* 形变期间换成只有渐变的底：缩成胶囊、展开（复制层 .is-morphing、藏着的真身 [data-hide]）、全屏打开与关闭（全屏窗口 .is-morphing、
-   桌面上被挪走的那份 [data-lifted]）、整理模式（整个期间卡片在晃，含拖动的副本）。停下来换回时模糊淡入（见上面的 transition）。
-   窗口里别的带模糊的东西（时间线顶上的小提示、库的菜单和弹出框的面）同样关掉，复制层里从头到尾没有 backdrop-filter */
-:is(.is-morphing, [data-hide], [data-lifted], .drag-clone, .arranging .w, .arr-leaving .w)
+/* 形变期间换成只有渐变的底：全屏打开与关闭（复制层 .is-morphing、全屏窗口 .is-morphing、桌面上被挪走的那份 [data-lifted]）。
+   停下来换回时模糊淡入（见上面的 transition）。窗口里别的带模糊的东西（时间线顶上的小提示、库的菜单和弹出框的面）同样关掉，复制层里从头到尾没有 backdrop-filter */
+:is(.is-morphing, [data-lifted])
   :is(
     .ll-pane-ov > i:not(.ll-pane-tn),
     .log-pill,
@@ -527,75 +283,8 @@ body::before {
   transition: none !important;
 }
 
-/* ---------- 胶囊（缩略）：光面，全圆角，左边一团部件色的光 ----------
-   库的 .ll-lit（data-shape="pill"）：底色同卡片；光用库的两团光缩小到 0.28 倍，圆心在离左端 40px、竖直居中，不挪（这里把挪动关掉）；亮度照卡片（系数 0.25）。
-   大小和位置是对着 demo 的胶囊（.grill/cards/demo 的 .cap::before：一团 150×120）量着调的：沿胶囊从左到右、上中下三排取点，和 demo 比光抬高底色的量，平均差约 1.5 级；
-   四周的细线是 .ll-lit-line；鼠标移上去、键盘焦点在上面时和卡片一样入场（data-lit-in，shell/lit.ts 加）：细线换成部件色的一圈、光亮到上限，不上移。
-   前面是一颗部件色的点（.w-dot，同卡片标题里的），「此刻」的胶囊是状态徽记。 */
-.cap-wrap {
-  position: relative;
-  display: inline-flex;
-  max-width: 100%;
-}
-.cap,
-.ghost-cap {
-  --ll-lit-x: 40px;
-  --ll-lit-y: 50%;
-  --ll-lit-scale: 0.28;
-}
-.cap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  height: 44px;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 0 18px;
-  border: 0;
-  box-shadow:
-    var(--ll-lit-halo),
-    0 8px 20px rgba(0, 0, 0, 0.35);
-  cursor: pointer;
-  text-align: left;
-  transition:
-    box-shadow var(--ll-dur-hover),
-    --ll-lit-hue 0.9s ease;
-}
-.cap-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  flex: none;
-  background: var(--ll-inset-bg);
-  color: var(--ll-fg-2);
-}
-.cap-icon svg {
-  width: 15px;
-  height: 15px;
-}
-.cap-name {
-  font-size: 12.5px;
-  color: var(--ll-fg-dim);
-  flex: none;
-}
-.cap-text {
-  font-size: 13px;
-  color: var(--ll-fg-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.cap-text em {
-  font-style: normal;
-  color: var(--ll-fg);
-}
 /* ---------- 事件特效 ----------
-   绕边一圈的流光（库的 edgeRun，放在窗口里的 .ll-edge 上，样式在 fx.css）：只有新增部件时放（actions.ts）；
-   有新消息时会话窗口的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
+   有新消息时会话卡片的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
 @keyframes err-pulse {
   0% {
     box-shadow:
@@ -613,288 +302,6 @@ body::before {
 }
 .fx-err {
   animation: err-pulse 0.9s ease-out 2;
-}
-/* 部件消失时留下的空壳：一扇空的光面窗口（vanish 里建，带这个部件的颜色和圆心），外面一圈部件色的光，一道光扫过 */
-.ghost {
-  position: fixed;
-  box-sizing: border-box;
-  box-shadow: var(--ll-lit-halo), var(--ll-lit-shadow);
-}
-.ghost::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    105deg,
-    transparent 30%,
-    color-mix(in srgb, var(--ll-lit-hue) 14%, transparent) 48%,
-    color-mix(in srgb, var(--ll-white) 6%, transparent) 52%,
-    transparent 70%
-  );
-  background-size: 250% 100%;
-  animation: ghost-shine 0.8s ease-out both;
-}
-@keyframes ghost-shine {
-  from {
-    background-position: 120% 0;
-  }
-  to {
-    background-position: -40% 0;
-  }
-}
-
-/* ---------- 整理模式 ---------- */
-/* 进入：部件依次（--ad 错开几十毫秒）轻轻缩一点、浮起来，落定后再开始晃动；
-   退出：停止晃动，依次落回原位（.arr-leaving 期间保留错开的过渡）。都是过渡，连点时从当前位置折返 */
-@keyframes wiggle {
-  0% {
-    transform: translateY(-3px) scale(0.975) rotate(0deg);
-    animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
-  }
-  25% {
-    transform: translateY(-3px) scale(0.975) rotate(-0.45deg);
-    animation-timing-function: cubic-bezier(0.32, 0, 0.67, 0);
-  }
-  50% {
-    transform: translateY(-3px) scale(0.975) rotate(0deg);
-    animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
-  }
-  75% {
-    transform: translateY(-3px) scale(0.975) rotate(0.45deg);
-    animation-timing-function: cubic-bezier(0.32, 0, 0.67, 0);
-  }
-  100% {
-    transform: translateY(-3px) scale(0.975) rotate(0deg);
-  }
-}
-.arranging .w > .w-card,
-.arranging .cap-wrap > .cap,
-.arr-leaving .w > .w-card,
-.arr-leaving .cap-wrap > .cap {
-  transition:
-    transform 0.32s var(--ll-ease-out) var(--ad, 0ms),
-    box-shadow 0.32s var(--ll-ease-out) var(--ad, 0ms);
-}
-.arranging .w > .w-card,
-.arranging .cap-wrap > .cap {
-  transform: translateY(-3px) scale(0.975);
-  animation: wiggle 0.62s linear calc(var(--ad, 0ms) + 0.34s) infinite;
-}
-.arranging .w > .w-card {
-  cursor: grab;
-  touch-action: pan-y;
-  box-shadow:
-    var(--ll-lit-halo),
-    0 28px 54px -20px rgba(0, 0, 0, 0.9),
-    0 0 22px color-mix(in srgb, var(--ll-accent) 14%, transparent);
-}
-.arranging .cap {
-  cursor: grab;
-  touch-action: none;
-  box-shadow:
-    var(--ll-lit-halo),
-    0 18px 34px -14px rgba(0, 0, 0, 0.9);
-}
-.arranging .w-body {
-  pointer-events: none;
-}
-.w-arr {
-  position: absolute;
-  inset: var(--head-h) 0 0;
-  z-index: 6;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  background: color-mix(in srgb, var(--ll-bg) 72%, transparent);
-  padding: 12px;
-  text-align: center;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(6px);
-  transition:
-    opacity 0.2s ease var(--ad, 0ms),
-    transform 0.28s var(--ll-ease-out) var(--ad, 0ms),
-    visibility 0s linear calc(var(--ad, 0ms) + 0.28s);
-}
-.arranging .w-arr {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  transition:
-    opacity 0.24s ease calc(var(--ad, 0ms) + 80ms),
-    transform 0.3s var(--ll-ease-out) calc(var(--ad, 0ms) + 80ms),
-    visibility 0s linear calc(var(--ad, 0ms) + 80ms);
-}
-.w-btns {
-  transition:
-    opacity 0.2s ease var(--ad, 0ms),
-    visibility 0s linear var(--ad, 0ms);
-}
-.arranging .w-btns {
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity 0.16s ease var(--ad, 0ms),
-    visibility 0s linear calc(var(--ad, 0ms) + 0.16s);
-}
-.w-grip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px 6px 10px;
-  border-radius: 999px;
-  border: 0;
-  background: var(--ll-ctl-bg);
-  font-size: 12px;
-  color: var(--ll-fg-2);
-  letter-spacing: 0.06em;
-  cursor: grab;
-  touch-action: none;
-}
-.grip-ico {
-  width: 9px;
-  height: 14px;
-  fill: currentColor;
-  flex: none;
-}
-.w-sizes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: center;
-}
-.cap-x {
-  display: grid;
-  place-items: center;
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  z-index: 3;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
-  color: var(--ll-fg-2);
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-  opacity: 0;
-  visibility: hidden;
-  transform: scale(0.5);
-  transition:
-    opacity 0.18s ease var(--ad, 0ms),
-    transform 0.24s var(--ll-ease-out) var(--ad, 0ms),
-    visibility 0s linear calc(var(--ad, 0ms) + 0.24s);
-}
-.arranging .cap-x {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  transition:
-    opacity 0.22s ease calc(var(--ad, 0ms) + 80ms),
-    transform 0.3s cubic-bezier(0.34, 1.4, 0.64, 1) calc(var(--ad, 0ms) + 80ms),
-    visibility 0s linear calc(var(--ad, 0ms) + 80ms);
-}
-.is-placeholder > .w-card,
-.cap-wrap.is-placeholder > .cap,
-[data-dragging] > .w-card,
-[data-dragging] > .cap {
-  opacity: 0.22;
-  outline: 1px dashed var(--ll-line-hi);
-  outline-offset: -1px;
-  animation: none !important;
-}
-.drag-clone {
-  position: fixed;
-  z-index: 92;
-  pointer-events: none;
-  margin: 0;
-  transform-origin: 50% 50%;
-}
-.drag-clone > .w-card,
-.drag-clone > .cap {
-  box-shadow:
-    var(--ll-lit-halo),
-    0 30px 70px -18px rgba(0, 0, 0, 0.95),
-    0 0 30px color-mix(in srgb, var(--ll-accent) 26%, transparent) !important;
-  animation: none !important;
-}
-.tray {
-  position: fixed;
-  z-index: 55;
-  left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  width: min(720px, calc(100% - 32px));
-  box-sizing: border-box;
-  padding: 10px 14px;
-  border: 0;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  /* 平时藏在下面；整理时从底部滑上来，退出时滑回去 */
-  opacity: 0;
-  visibility: hidden;
-  transform: translate(-50%, 28px);
-  transition:
-    box-shadow 0.2s,
-    background-color 0.2s,
-    opacity 0.24s ease,
-    transform 0.32s var(--ll-ease-out),
-    visibility 0s linear 0.32s;
-}
-.tray.is-on {
-  opacity: 1;
-  visibility: visible;
-  transform: translate(-50%, 0);
-  transition:
-    box-shadow 0.2s,
-    background-color 0.2s,
-    opacity 0.26s ease 0.06s,
-    transform 0.34s var(--ll-ease-out) 0.06s,
-    visibility 0s linear 0s;
-}
-.tray.is-over {
-  background: color-mix(in srgb, var(--ll-accent) 18%, var(--ll-glass-bg));
-  box-shadow:
-    var(--ll-glass-edge),
-    inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 55%, transparent),
-    0 0 34px color-mix(in srgb, var(--ll-accent) 26%, transparent);
-}
-.tray-label {
-  font-size: 12px;
-  color: var(--ll-fg-3);
-  letter-spacing: 0.12em;
-  flex: none;
-}
-.tray-items {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.tray-empty {
-  font-size: 12px;
-  color: var(--ll-fg-3);
-}
-/* 收纳盒里的一个部件是库的 Button（lg）：这里只留左右内边距（左边给图标）和拖动的手型 */
-.tray-item {
-  padding: 0 12px 0 6px;
-  cursor: grab;
-  touch-action: none;
-}
-.tray-item .cap-icon {
-  width: 22px;
-  height: 22px;
-}
-.tray-item .cap-icon svg {
-  width: 13px;
-  height: 13px;
 }
 
 /* ---------- 全屏 ---------- */
@@ -917,7 +324,7 @@ body::before {
   inset: 0;
   pointer-events: none;
 }
-/* 形变的外框（morph.tsx）：一个 position: fixed 的盒子，Motion 的 layout 动画做缩放。边线不能被 Motion 校正（它只会把边线拉伸），
+/* 形变的外框（morph.tsx）：一个 position: fixed 的盒子，Motion 的 layout 动画做缩放（?frame=layout 的对比做法；默认的小件做法在文件最后）。边线不能被 Motion 校正（它只会把边线拉伸），
    所以边线用外层盒子的 1px 内边距画：外层是边线色，里面一层是底色，两层都是 layout 元素，圆角各自校正。内容层只管内容 */
 .mf-wrap {
   position: fixed;
@@ -935,19 +342,8 @@ body::before {
   inset: 0;
   pointer-events: none;
 }
-.mf-layers > .w,
-.mf-layers > .cap-wrap {
+.mf-layers > .w {
   transform-origin: 0 0;
-}
-.fs-glow {
-  position: fixed;
-  pointer-events: none;
-  will-change: opacity;
-}
-.fs-sheen {
-  background-repeat: no-repeat;
-  pointer-events: none;
-  will-change: opacity;
 }
 /* 形变中的内容层：外框交给 .fs-shell；自己裁掉模糊溢出的部分；不晃动、不过渡 */
 .is-morphing {
@@ -958,14 +354,7 @@ body::before {
 .w.is-morphing {
   border-radius: var(--ll-radius-lit);
 }
-.cap-wrap.is-morphing {
-  border-radius: 999px;
-}
-.is-morphing > .cap {
-  background-image: none !important;
-}
-.is-morphing > .w-card,
-.is-morphing > .cap {
+.is-morphing > .w-card {
   background-color: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
@@ -973,28 +362,18 @@ body::before {
   animation: none !important;
   transition: none !important;
 }
-.is-morphing .ll-edge {
-  animation: none !important;
-  background: none !important;
-}
 /* 形变中的光面层：内容和光各淡各的，morph.tsx 的 applyLayer 直接写各直接子元素的行内 opacity。
    真的窗口（全屏窗口）里光有 opacity 的过渡，不能让它慢半拍地追每帧写下去的值：形变期间直接子元素的过渡都关掉
    （复制层里本来就关着，见 .is-frozen） */
-.is-morphing > .w-card > *,
-.is-morphing > .cap > * {
+.is-morphing > .w-card > * {
   transition: none !important;
 }
-/* 复制那一刻卡片是入场的：上移的 2 像素也带着（胶囊入场不上移） */
+/* 复制那一刻卡片是入场的：上移的 2 像素也带着；外面的光晕在 .w::before 上，复制层不带（被 .is-morphing 的 overflow 裁掉），形变的外框自己画亮边（shell.ts） */
 .is-morphing > .w-card[data-lit-in] {
   transform: translateY(-2px) !important;
 }
-.fs-morph .cap-x,
-.fs-morph .w-arr,
-.ghosts .cap-x,
-.ghosts .w-arr,
-.mf-layers .cap-x,
-.mf-layers .w-arr {
-  display: none !important;
+.is-morphing::before {
+  display: none;
 }
 /* 复制出来的那一份：动画都停在复制那一刻的样子 */
 .is-frozen,
@@ -1005,8 +384,6 @@ body::before {
   transition: none !important;
 }
 /* 全屏期间，桌面上的那一份空出来，退出时外框正好落在这里 */
-.is-lifted,
-.is-lifted *,
 [data-lifted],
 [data-lifted] * {
   visibility: hidden !important;
@@ -1028,11 +405,6 @@ body::before {
   display: flex;
   flex-direction: column;
 }
-/* 全屏的窗口里不放边缘流光（库里的三种悬停效果已经删了；现在放流光的只有新增部件，和「此刻」已在桌面上时点顶栏的状态钮） */
-.fs .ll-edge[data-run] {
-  animation: none !important;
-  background: none !important;
-}
 .fs-stage {
   position: relative;
   flex: 1 1 auto;
@@ -1042,8 +414,7 @@ body::before {
   position: absolute;
   inset: 0;
 }
-/* 全屏的窗口：同样的光面，光按窗口放大（两团光的直径 ×1.6，圆心照桌面上的），阴影更深、带一点部件色；
-   没有入场、退场，按钮一直显示 */
+/* 全屏的窗口：同样的光面，光按窗口放大（两团光的直径 ×1.6，圆心照桌面上的），阴影更深、带一点部件色；没有入场、退场 */
 .fs-stage > .w > .w-card {
   --ll-lit-scale: 1.6;
   box-shadow:
@@ -1090,7 +461,7 @@ body::before {
   display: block;
   pointer-events: none;
 }
-/* 徽记里每一层 svg 都和徽记一样大。宽高写 !important：.cap-icon svg、.w-icon svg、.ll-tab svg、.ll-btn > svg 这类
+/* 徽记里每一层 svg 都和徽记一样大。宽高写 !important：.ll-tab svg、.ll-btn > svg 这类
    给「图标里的 svg」定固定大小的通用规则（不管特异性多高、写在前面还是后面）都不许改它，不靠尺寸碰巧相同 */
 .bd-svg {
   position: absolute;
@@ -1741,7 +1112,7 @@ body::before {
 .ll-row-sub .is-event {
   color: var(--ll-fg-dim);
 }
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出） */
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；桌面卡片里的行也一样（.dk-conv） */
 @keyframes lit {
   0% {
     background-color: color-mix(in srgb, var(--ll-accent) 20%, transparent);
@@ -1752,14 +1123,11 @@ body::before {
     box-shadow: inset 0 0 0 1px transparent;
   }
 }
-.conv-item.is-lit:not([aria-current='true']) {
+.conv-item.is-lit:not([aria-current='true']),
+.dk-conv.is-lit:not([aria-current='true']) {
   animation: lit 1.4s ease-out;
 }
 
-/* 整理模式：卡片里的内容不接鼠标，高亮也不出 */
-.arranging .ll-glide {
-  opacity: 0 !important;
-}
 .list > .ll-empty {
   margin-block: auto;
 }
@@ -1807,67 +1175,6 @@ body::before {
 }
 .sess-back {
   display: none;
-}
-/* 窗口里的会话：列表、时间线两层叠在一起，各铺满窗口；不显示的那层只是隐藏（visibility，滚动位置原样留着），切换的位移和淡入由 Sessions.tsx 的动画做 */
-.sess-win {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-}
-.sess-layer {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-}
-.sess-layer > .ll-pane {
-  flex: 1 1 auto;
-}
-.sess-layer.is-off {
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-}
-/* 动画关掉时直接切，不用样式表里统一的那个 0.12 秒淡入淡出 */
-.still .sess-layer {
-  transition: none !important;
-}
-/* 窗口里时间线的头部：「‹ 返回」是带字的按钮，标题让给后面的平台标记和任务数 */
-.sess-win-head {
-  padding-inline: 12px;
-  gap: 8px;
-}
-.sess-win-head .sess-back {
-  display: inline-flex;
-  flex: none;
-  margin-left: -4px;
-}
-.sess-win-head h3 {
-  max-width: none;
-}
-/* 窄窗口（1×2）里头部放不下「‹ 返回 | 标题 | 平台标记 | 记忆 | 任务数」时，按头部实际的宽度让位：先藏平台标记，还不够「返回」只留箭头
-   （读屏的名字、悬停说明都在按钮上，不受影响）。头部自己是容器，不按尺寸的名字判断。宽度是各部分最宽时的和：
-   返回 68、标题至少 52.5（3.5em）、标记 77、两个入口最宽（「100 条记忆」「20 个任务」）169.4、间隔每处 8。
-   带标记要 68 + 52.5 + 77 + 169.4 + 24 = 391；去掉标记 306。量的是 1×2（头部内容宽 314）的真实宽度，125% 和 100% 一样 */
-.sess-win-head {
-  container: sess-head / inline-size;
-}
-@container sess-head (max-width: 396px) {
-  .sess-win-head .ll-tag {
-    display: none;
-  }
-  /* 标题不能被挤没：至少留三四个字，再长的截断带省略号（悬停看全，h3 的 title）。只在窄的时候写，宽的窗口里短标题不被撑宽 */
-  .sess-win-head h3 {
-    min-width: 3.5em;
-  }
-}
-@container sess-head (max-width: 307px) {
-  .sess-win-head .sess-back-t {
-    display: none;
-  }
-  .sess-win-head .sess-back {
-    margin-left: 0;
-  }
 }
 /* 标签（库的 Tag）放在标题那一行里不缩 */
 .sess-main-head .ll-tag,
@@ -2135,10 +1442,7 @@ body::before {
   min-width: 0;
   position: relative;
 }
-/* 选会话的钮是库的下拉钮（MenuButton，槽），「＋ 新对话」是库的 Button（md）：这里只留版面（选会话的标题太长时省略由库的下拉钮管，「新对话」靠右） */
-.chat-pick {
-  min-width: 0;
-}
+/* 「＋ 新对话」是库的 Button（md）：这里只留版面 */
 .chat-new.is-side {
   flex: none;
   margin: 6px 16px 6px;
@@ -2542,32 +1846,6 @@ body::before {
   color: var(--ll-fg-2);
 }
 
-/* ---------- 设置的桌面卡片 ---------- */
-.skel {
-  --ll-pane-sc-pt: 0px;
-  --ll-pane-sc-pb: 12px;
-  padding-inline: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.skel-live {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px 10px;
-}
-.skel-live > b {
-  font-weight: 600;
-  font-size: 12.5px;
-  color: var(--ll-fg-2);
-  padding: 2px 0;
-}
-/* 桌面卡片里的表单项是横排（库的 Field layout=row）：控件在竖直方向居中 */
-.skel-live .set-field .ll-seg,
-.skel-live .set-field .ll-btn {
-  align-self: center;
-}
 /* 全屏：左边分组导航（暗一档，不画分隔线），右边表单；两栏各是一个窗格 */
 .set-full {
   display: grid;
@@ -2593,17 +1871,6 @@ body::before {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-}
-.set-field {
-  max-width: 520px;
-}
-.set-field .ll-seg,
-.set-field .ll-btn {
-  align-self: flex-start;
-  max-width: 100%;
-}
-.set-field .ll-seg > button {
-  padding: 0 12px;
 }
 
 /* ---------- 今日概况 ---------- */
@@ -2656,20 +1923,6 @@ body::before {
 
 /* ---------- 窄屏：单列 ---------- */
 @media (max-width: 719px) {
-  :root {
-    --row: 214px;
-    --gap: 12px;
-    --top-h: 54px;
-  }
-  .fs-win {
-    top: calc(env(safe-area-inset-top, 0px) + var(--top-h) + 8px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
-    left: max(8px, env(safe-area-inset-left, 0px));
-    right: max(8px, env(safe-area-inset-right, 0px));
-  }
-  .fs-dim {
-    background: var(--scrim-narrow);
-  }
   .sess-meta {
     flex: 1 1 0;
   }
@@ -2726,16 +1979,6 @@ body::before {
     --ll-pane-sc-pt: 14px;
     padding-inline: 16px;
   }
-  .w-head {
-    cursor: pointer;
-  }
-  .arrange-bar {
-    border-radius: 16px;
-    padding: 8px 12px;
-  }
-  .tray {
-    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-  }
   /* 「此刻」全屏的几栏上下叠：只有第一栏顶上空出标题，第一栏带上面两个角、最后一栏带下面两个 */
   .now-cols {
     grid-template-columns: minmax(0, 1fr);
@@ -2777,13 +2020,9 @@ body::before {
 .still .evt.is-new {
   animation: none !important;
 }
-/* 光面卡片的入场、退场（上移、外阴影、多出来的、按钮）：直接到位，不用上面统一的 0.12 秒过渡。光和细线的在库里（surfaces/still.css） */
+/* 光面卡片的入场、退场（上移、光晕）：直接到位，不用上面统一的 0.12 秒过渡。光和细线的在库里（surfaces/still.css） */
 .still .w-card.ll-lit,
-.still .w-card .w-x,
-.still .w-card .w-big,
-.still .w-card .w-up,
-.still .w-card .w-ib,
-.still .w-ib svg path {
+.still .desk .w::before {
   transition: none !important;
 }
 /* 监听任务展开的内容、监听事件展开的正文：高度是排版，关动画时直接到位，不用上面统一的 0.12 秒过渡 */
@@ -2791,9 +2030,10 @@ body::before {
 .still .evt-body {
   transition: none !important;
 }
-/* 部件色跟着状态变（「此刻」）：关动画时直接换，不过渡 --ll-lit-hue（卡片的在上面 transition: none 里，胶囊只留阴影的 0.12 秒） */
-.still .cap.ll-lit {
-  transition: box-shadow 0.12s ease !important;
+/* 部件色跟着状态变（「此刻」）：关动画时直接换，不过渡 --ll-lit-hue（全屏窗口的、桌面卡片外层的） */
+.still .fs-stage .w-card.ll-lit,
+.still .desk .w {
+  transition: none !important;
 }
 /* 「预先糊好」的气泡里垫的那层背景（.bubble-sky）：新挂上时先按默认的 --sk-x、--sk-y 算出第一份样式，脚本马上写进对好的值；
    上面统一的 0.12 秒过渡会让 background-position 从默认值滑到对好的位置，那几帧里光和窗口对不齐（色差 1～3/255）。
@@ -2810,37 +2050,15 @@ body::before {
 .still .tline [data-index] {
   transition: none !important;
 }
-/* 整理模式：不缩、不浮、不晃，直接换成虚线框；按钮、提示条、收纳盒只是很快地淡入淡出 */
-.still .arranging .w > .w-card,
-.still .arranging .cap-wrap > .cap {
-  animation: none !important;
-  transform: none !important;
-  outline: 1px dashed color-mix(in srgb, var(--ll-accent) 45%, transparent);
-  outline-offset: 3px;
-}
-.still .arrange-bar,
-.still .tray,
-.still .w-arr,
-.still .cap-x {
-  transform: translate(var(--still-x, 0), 0) !important;
-}
-.still .tray {
-  --still-x: -50%;
-}
 .still .fx-err {
   animation: none !important;
   border-color: var(--ll-danger) !important;
 }
-.still .ghost::after {
-  animation: none !important;
-}
 
 /* 调试：?bare=1 只显示形变的外框（量圆角、边线用） */
 html.bare .mf-layers,
-html.bare .fs-glow,
 html.bare #fs-stage,
-html.bare .app,
-html.bare .tray {
+html.bare .app {
   visibility: hidden !important;
 }
 /* 调试：量各部分的成本（?dbg=noframe,noblur,nodim） */
@@ -2848,8 +2066,7 @@ html.dbg-noframe .mf {
   display: none !important;
 }
 html.dbg-noblur #fs-stage > .w > .w-card,
-html.dbg-noblur .mf-layers > .w > .w-card,
-html.dbg-noblur .mf-layers > .cap-wrap > .cap {
+html.dbg-noblur .mf-layers > .w > .w-card {
   filter: none !important;
 }
 html.dbg-nodim .fs-dim {
@@ -2873,23 +2090,13 @@ html.dbg-nodim .fs-dim {
   pointer-events: none;
   will-change: transform;
 }
-html.dbg-nolayers .mf-layers > .w,
-html.dbg-nolayers .mf-layers > .cap-wrap {
+html.dbg-nolayers .mf-layers > .w {
   display: none !important;
 }
 html.dbg-nopieces .fs-shell {
   display: none !important;
 }
-html.dbg-nosheen .fs-sheen {
-  display: none !important;
-}
-
-/* 桌面上的卡片和胶囊：Motion 的 layout 动画（其他部件让位）每帧在主线程改它们的 transform，
-   不提升成自己的合成层的话，每帧要把整张卡片重新栅格；位置动画不缩放，所以 will-change: transform 不会让字发糊。
-   只在让位动画走的时候带（WidgetWindow、Cap 在 Motion 的 onLayoutAnimationStart、onLayoutAnimationComplete 里挂、卸 data-flip，只有真在挪的那几张有）：
-   平时不带。卡片、胶囊落在设备像素的小数位置时（125% 缩放下是常事，比如 x = 348.75），带着 will-change 的合成层是插值着画的，
-   里面的字和抖动的噪点（一个像素一颗）都会被抹开；不带的话和页面一起栅格，一比一 */
-.desk > .w[data-flip],
-.shelf > .cap-wrap[data-flip] {
-  will-change: transform;
+/* 外框外面的亮边（shell.ts 的 .fs-halo）：位置和大小每帧写，只画外面的阴影 */
+.fs-shell > .fs-halo {
+  will-change: auto;
 }

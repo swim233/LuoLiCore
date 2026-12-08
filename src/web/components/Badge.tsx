@@ -6,7 +6,7 @@ import { useAssistantName } from '../model/who';
 
 /* 状态徽记：待机是冷色弯月，工作时弯月散成星尘、聚成金色四角星，右上角有一颗绕着转的小卫星；几个会话同时回复时主星外面有伴星。
    React 只渲染这副骨架（SVG 与几层包装），画面由命令式的控制器（badge/controller.ts）管，订阅「样子」（badge/appearance.ts）：
-   五处徽记（顶栏、胶囊、「此刻」、全屏标签）同一帧一起变，React 不逐帧渲染。粒子画在自己的小画布上，在星尘 Worker 里。
+   几处徽记（顶栏、「此刻」、全屏标签）同一帧一起变，React 不逐帧渲染。粒子画在自己的小画布上，在星尘 Worker 里。
    每个叠加的层都是独立的 <svg> 或 <span>（HTML 元素上的 transform、opacity 动画跑在合成器上，SVG 里的子元素的动画要主线程每帧重画） */
 const Sv = ({ cls, d }: { cls: string; d: string }) => (
   <svg className={'bd-svg ' + cls} viewBox="-50 -50 100 100" aria-hidden="true">

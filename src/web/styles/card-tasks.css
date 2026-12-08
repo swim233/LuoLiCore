@@ -1,0 +1,168 @@
+/* ---------- 任务的卡片：大数字、下一件、刻度、之后的任务 ----------
+   标记在 widgets/tasks/TasksCard.tsx。从上到下：渐变的大数字加单位；「下一件」（钟点加任务内容，最多两行，是个按钮）；刻度条和下面三个时刻；
+   之后的任务（一条竖线串着，放不下的整项藏掉，不滚）。左右都离卡片边 20。 */
+.dk-tk {
+  --dk-ink: calc(-0.028em - 0.75px);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-10);
+  padding: 0 var(--ll-card-inset) var(--ll-card-inset);
+}
+.dk-tk-hs {
+  flex: none;
+}
+.dk-tk-next {
+  flex: none;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--ll-fg-2);
+  font: inherit;
+  font-size: var(--ll-text-md);
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+}
+.dk-tk-next b {
+  font-weight: 600;
+  color: var(--ll-fg);
+  font-variant-numeric: tabular-nums;
+}
+/* 刻度：60 格，走过的是部件色，现在那一格高一些、白色，没走到的是暗的 */
+.dk-tk-prog {
+  flex: none;
+}
+.dk-tk-ticks {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  height: 18px;
+}
+.dk-tk-ticks i {
+  flex: none;
+  width: 2px;
+  height: 10px;
+  border-radius: var(--ll-radius-xs);
+  background: var(--ll-line-hi);
+}
+.dk-tk-ticks i.l {
+  background: var(--ll-lit-hue);
+}
+.dk-tk-ticks i.hd {
+  width: var(--ll-space-4);
+  height: 18px;
+  background: var(--ll-white);
+}
+.dk-tk-stamps {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--ll-space-4);
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-xs);
+  line-height: 1.3;
+  color: var(--ll-fg-dim);
+}
+.dk-tk-stamps > span:nth-child(2):not(:last-child) {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* 之后的任务：竖线串着，每项前面一个点（定时任务空心，监听任务亮的淡蓝，执行失败的红） */
+.dk-tk-later {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-10);
+  margin: 0;
+  padding: 0 0 0 var(--ll-space-16);
+  list-style: none;
+  overflow: hidden;
+}
+.dk-tk-later::before {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: var(--ll-space-6);
+  height: calc(var(--dk-rail, 0px) - var(--ll-space-6));
+  width: 1px;
+  background: var(--ll-line-hi);
+}
+.dk-tk-li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--ll-space-8);
+}
+.dk-tk-li[hidden] {
+  display: none;
+}
+.dk-tk-li::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--ll-space-16) * -1 + 1px);
+  top: var(--ll-space-4);
+  width: var(--ll-space-6);
+  height: var(--ll-space-6);
+  border-radius: 50%;
+  background: var(--ll-pane-tint);
+  box-shadow: 0 0 0 1px var(--ll-fg-3);
+}
+.dk-tk-li[data-kind='mon']::before {
+  background: var(--ll-accent);
+  box-shadow: none;
+}
+.dk-tk-li[data-kind='bad']::before {
+  background: var(--ll-danger);
+  box-shadow: none;
+}
+.dk-tk-t {
+  overflow: hidden;
+  font-size: var(--ll-text-md);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ll-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dk-tk-s {
+  grid-column: 1;
+  overflow: hidden;
+  font-size: var(--ll-text-sm);
+  line-height: 1.3;
+  color: var(--ll-fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dk-tk-side {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+}
+.dk-tk-when {
+  font-size: var(--ll-text-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ll-accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dk-tk-when[data-quiet] {
+  font-weight: 400;
+  color: var(--ll-fg-dim);
+}

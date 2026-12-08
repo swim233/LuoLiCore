@@ -1,23 +1,11 @@
 import { flushSync } from 'react-dom';
 import { animate } from 'motion';
 import { motionOn } from '@luoli/ui/motion';
-import { storage } from '@luoli/ui/storage';
-import { DUR_MORPH, DUR_VANISH, EASE_MORPH, EASE_OUT, EASE_OUT_CSS } from '@luoli/ui/easing';
-import { edgeRun, edgeSkip, pulse } from '../lib/fx-dom';
-import { fx, sky } from '@luoli/ui/fx';
+import { DUR_MORPH } from '@luoli/ui/easing';
+import { edgeSkip, pulse } from '../lib/fx-dom';
+import { sky } from '@luoli/ui/fx';
 import { litFlash } from '@luoli/ui/lit';
-import {
-  LAYOUT_KEY,
-  DEFAULT_LAYOUT,
-  desk,
-  getDef,
-  hasDef,
-  hooks,
-  hueOf,
-  registerWidget,
-  saveLayout,
-  unregisterWidget,
-} from './desk';
+import { desk, getDef, hooks } from './desk';
 import { popHandle } from './ui';
 import {
   cloneFace,
@@ -31,449 +19,40 @@ import {
 } from '../shell/faceUtil';
 import type { Face } from '../shell/faceUtil';
 import { faces, fsFace } from '../shell/faces';
-import type { FrameSpec, LayerSpec, MorphRec, Rect } from '../shell/morph';
+import type { LayerSpec, MorphRec } from '../shell/morph';
 import {
   applyNow,
-  capLay,
-  finishMorph,
-  followTarget,
   glide,
   lay,
-  markBusy,
-  morphStore,
   PIECES,
   REVERSE_SNAP,
   setDir,
   startMorph,
   whenMorphsDone,
 } from '../shell/morph';
-import type { FullParams, SizeKey, WidgetDef } from '../widgets/types';
+import type { FullParams } from '../widgets/types';
 
-/* 桌面上的动作：三档之间切换、换大小、收进收纳盒、整理模式、全屏。
-   任何会让桌面重排的操作都走 relayout：先量「之前」，改布局（flushSync，同步渲染完），再量「之后」，然后形变、让位 */
+/* 桌面上的动作：卡片的亮一下、全屏的打开、关闭、切换。桌面上四张卡片的位置固定，没有重排。 */
 
-/* ---------- 量位置 ---------- */
-/* Motion 的 layout 动画把 transform 写在 .w 和 .cap-wrap 的行内样式上：量「真正的排版位置」时先拿掉再放回 */
-function atFinalLayout<T>(fn: () => T): T {
-  const els: [HTMLElement, string][] = [];
-  const grab = (el?: HTMLElement | null) => {
-    if (el && el.style.transform && !el.classList.contains('is-morphing')) {
-      els.push([el, el.style.transform]);
-      el.style.transform = 'none';
-    }
-  };
-  for (const id of desk.get().layout.order) {
-    const f = faces(id);
-    grab(f.wrap);
-    grab(f.cap);
-  }
-  try {
-    return fn();
-  } finally {
-    for (const [el, t] of els) el.style.transform = t;
-  }
-}
-function snapshot(finalLayout = false) {
-  const read = () => {
-    const m = new Map<string, Rect>();
-    for (const id of desk.get().layout.order) {
-      const f = faces(id);
-      if (f.wrap?.isConnected) m.set(id + ':card', rectOf(f.wrap.getBoundingClientRect()));
-      if (f.cap?.isConnected && !f.cap.hasAttribute('data-placeholder'))
-        m.set(id + ':cap', rectOf(f.cap.getBoundingClientRect()));
-    }
-    return m;
-  };
-  return finalLayout ? atFinalLayout(read) : read();
-}
-interface Before {
-  rect: Rect;
-  kind: Face['kind'];
-  frame: FrameSpec;
-  clone: ReturnType<typeof cloneFace>;
-  sheen: string | null;
-}
-function beforeFaces(skip?: Set<string>) {
-  const m = new Map<string, Before>();
-  for (const id of desk.get().layout.order) {
-    if (skip?.has(id)) continue;
-    const f = deskFace(id);
-    if (!f) continue;
-    const r = rectOf(f.el.getBoundingClientRect());
-    if (r.width < 4 || r.height < 4) continue;
-    m.set(id + (f.kind === 'cap' ? ':cap' : ':card'), {
-      rect: r,
-      kind: f.kind,
-      frame: frameAt(f.inner, r, f.kind),
-      clone: cloneFace(f),
-      sheen: f.kind === 'cap' ? getComputedStyle(f.inner).backgroundImage : null,
-    });
-  }
-  return m;
-}
-/* ---------- 出现、消失 ----------
-   这几条短动画用浏览器自带的 WAAPI（element.animate），关键帧和第 4.1 版一模一样，结束后不在元素上留任何行内样式。
-   不用 Motion 的 animate：它对 transform 字符串关键帧里的 `none` 处理有误——`scale(.94)` 到 `none`，none 被读成「没有数字」、数字按 0 算，
-   结果缩到 scale(0)；`none` 到 `scale(.9)` 就是从 scale(0) 长出来。而且它会把终值留在行内样式里，盖掉样式表里的 transform（以前悬停效果的倾斜就写在样式表里；三种悬停效果已经从库里删了）。 */
-function appear(el: HTMLElement | null | undefined) {
-  if (!el) return;
-  el.animate(
-    [
-      { opacity: 0, transform: 'scale(.94)' },
-      { opacity: 1, transform: 'none' },
-    ],
-    { duration: 380, easing: EASE_OUT_CSS },
-  );
-}
-/* 刚被移除的部件的定义：它的空壳在重排时比对前后的位置才画（和别的消失的部件同一处），那时部件已经注销、getDef 取不到了，颜色和圆心从这里取 */
-const retired = new Map<string, WidgetDef>();
-function vanish(r: Rect, id: string, cap = false) {
-  const host = document.getElementById('ghosts');
-  if (!host) return;
-  /* 空壳：一扇空的光面窗口，带这个部件的颜色和圆心（胶囊是胶囊的样子：全圆角，光在左端） */
-  const g = document.createElement('div');
-  g.className = 'ghost ll-lit' + (cap ? ' ghost-cap' : '');
-  if (cap) g.setAttribute('data-lit-still', '');
-  const def = getDef(id) ?? retired.get(id);
-  const lit = def?.lit;
-  if (def && lit) {
-    g.style.setProperty('--ll-lit-hue', hueOf(def));
-    if (!cap) {
-      g.style.setProperty('--ll-lit-x', lit.x);
-      g.style.setProperty('--ll-lit-y', lit.y);
-    }
-  }
-  const el = (cls: string, tag = 'i') => {
-    const n = document.createElement(tag);
-    n.className = cls;
-    n.setAttribute('aria-hidden', 'true');
-    return n;
-  };
-  const glow = el('ll-lit-glow', 'span');
-  glow.append(el('ll-lit-o1'), el('ll-lit-o2'));
-  g.append(glow, el('ll-lit-grain'), el('ll-lit-line'));
-  Object.assign(g.style, {
-    left: r.left + 'px',
-    top: r.top + 'px',
-    width: r.width + 'px',
-    height: r.height + 'px',
-    borderRadius: cap ? '999px' : 'var(--ll-radius-lit)',
-  });
-  host.append(g);
-  const a = g.animate(
-    [
-      { opacity: 1, transform: 'none' },
-      { opacity: 0, transform: 'scale(.9)' },
-    ],
-    { duration: DUR_VANISH, easing: 'ease-in', fill: 'forwards' },
-  );
-  a.finished.then(
-    () => g.remove(),
-    () => g.remove(),
-  );
-}
-
-/* ---------- 桌面上的形变（缩略 ↔ 普通、换大小） ---------- */
-function morphWidget(
-  id: string,
-  b: Before,
-  fromRect: Rect,
-  aface: Face,
-  toRect: Rect,
-  o: { dur: number; faceTarget?: boolean },
-) {
-  if (!b || !aface) return Promise.resolve();
-  const dur = o.dur;
-  const from: FrameSpec = Object.assign({}, b.frame, fromRect, {
-    radius: b.kind === 'cap' ? fromRect.height / 2 : b.frame.radius,
-  });
-  const to = frameAt(aface.inner, toRect, aface.kind);
-  const hide = aface.el;
-  hide.setAttribute('data-hide', '');
-  const nc = cloneFace(aface);
-  const oc = b.clone;
-  const layers: LayerSpec[] = [
-    b.kind === 'cap' ? capLay(oc, b.rect, 'out') : lay(oc, b.rect, 'out'),
-    aface.kind === 'cap' ? capLay(nc, nc._rect, 'in') : lay(nc, nc._rect, 'in'),
-  ];
-  oc.dataset.clone = '1';
-  nc.dataset.clone = '1';
-  const drivers: ((g: number) => void)[] = [];
-  const sheens: HTMLElement[] = [];
-  const sheen = (bg: string | null, rect: Rect, toCap: boolean) => {
-    if (!bg || bg === 'none') return;
-    const i = document.createElement('i');
-    i.className = 'fs-sheen';
-    i.dataset.clone = '1';
-    i.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;background-image:${bg};border-radius:${rect.height / 2}px;opacity:${toCap ? 0 : 1}`;
-    sheens.push(i);
-    drivers.push((g) => {
-      i.style.opacity = String(toCap ? g : 1 - g);
-    });
-  };
-  if (b.kind === 'cap') sheen(b.sheen, b.rect, false);
-  if (aface.kind === 'cap') sheen(getComputedStyle(aface.inner).backgroundImage, toRect, true);
-  let done!: () => void;
-  const p = new Promise<void>((res) => (done = res));
-  const rec: MorphRec = startMorph({
-    id,
-    host: 'ghosts',
-    dur,
-    A: from,
-    B: to,
-    layers,
-    extras: sheens,
-    drivers,
-    kind: 'desk',
-    beforeKind: b.kind,
-    afterKind: aface.kind,
-    faceTarget: !!o.faceTarget,
-    settle: () => {
-      rec.hide?.removeAttribute('data-hide');
-      done();
-    },
-  });
-  rec.hide = hide;
-  return p;
-}
-/* ---------- 重新布局 ---------- */
-export interface RelayoutOpts {
-  instant?: boolean;
-  assemble?: string;
-  flipDur?: number;
-  flipEase?: [number, number, number, number];
-  now?: boolean;
-}
-const isFsMorph = (m: MorphRec) => m.host === 'fs';
-const isDeskMorph = (m: MorphRec) => m.kind === 'desk';
-/* 全屏的形变还在走时，不能让桌面重排（全屏退出要落在桌面上的位置，重排会把落点挪走）：先排着，形变结束了再做 */
-function deferFs(fn: () => void): boolean {
-  if (!fsBusy()) return false;
-  whenMorphsDone(isFsMorph, fn);
-  return true;
-}
-export function relayout(mutate: (() => void) | null, opts: RelayoutOpts = {}): Promise<void> {
-  if (!opts.now && fsBusy())
-    return new Promise<void>((res) =>
-      whenMorphsDone(isFsMorph, () => {
-        relayout(mutate, opts).then(res);
-      }),
-    );
-  popHandle.close();
-  const anim = motionOn() && !opts.instant;
-  /* 桌面上还在走的形变：这次重排如果正好把它变回去（缩到一半又点开、展开到一半又缩回），就让它从此刻的位置原路退回；否则立刻收尾 */
-  const running = morphStore.get().list.filter((m) => !m.dead && m.kind === 'desk');
-  const runIds = new Set(running.map((m) => m.id));
-  const before = anim ? snapshot() : null;
-  const bFaces = anim ? beforeFaces(runIds) : null;
-  const L = desk.get().layout;
-  /* 其他卡片让位的 FLIP 用的时长：先按默认 DUR_MORPH，有形变时下面再改（Motion 的 layout 动画在渲染后下一帧才开始，来得及） */
-  flushSync(() => {
-    mutate?.();
-    desk.set({
-      layout: { ...desk.get().layout },
-      flip: { dur: (opts.flipDur ?? DUR_MORPH) / 1000, ease: opts.flipEase ?? EASE_MORPH },
-    });
-  });
-  saveLayout();
-  let mdur = 0;
-  if (!anim) {
-    for (const m of running) finishMorph(m, m.dir);
-    return Promise.resolve();
-  }
-  const after = snapshot(true);
-  const sameSize = (a: Rect, b: Rect) =>
-    Math.abs(a.width - b.width) <= 2 && Math.abs(a.height - b.height) <= 2;
-  /* 桌面上还在走的形变，这次重排怎么处理（任何一种都不跳）：
-     - 把它变回去了（终点那份又回到起点的样子、大小）：从此刻的位置原路退回；
-     - 退回去的又被改回来了：再掉头往终点走；
-     - 终点那份还在、只是被别的重排挪了位置：接着走，外框平滑地落到它此刻的位置上；
-     - 终点没了或变成别的样子：整个形变淡出 */
-  for (const m of running) {
-    const f = deskFace(m.id);
-    const fin = f ? after.get(m.id + (f.kind === 'cap' ? ':cap' : ':card')) : undefined;
-    const toStart = f && fin && f.kind === m.beforeKind && sameSize(fin, m.A);
-    const toEnd = f && fin && f.kind === m.afterKind;
-    if (toStart && m.dir === 1) {
-      m.hide?.removeAttribute('data-hide');
-      f!.el.setAttribute('data-hide', '');
-      m.hide = f!.el;
-      setDir(m, 0);
-      mdur = Math.max(mdur, m.dur);
-    } else if (toEnd && m.dir === 0 && sameSize(fin!, m.B)) {
-      m.hide?.removeAttribute('data-hide');
-      f!.el.setAttribute('data-hide', '');
-      m.hide = f!.el;
-      setDir(m, 1);
-      mdur = Math.max(mdur, m.dur);
-    } else if (toEnd && m.faceTarget) {
-      m.hide?.removeAttribute('data-hide');
-      f!.el.setAttribute('data-hide', '');
-      m.hide = f!.el;
-      followTarget(m, fin!);
-      mdur = Math.max(mdur, m.dur);
-    } else if (!(toEnd || toStart)) {
-      fadeOutMorph(m);
-      if (f) appear(f.inner); /* 新的样子淡入，和淡出的形变交叠，不在淡出的同时突然冒出来 */
-    }
-  }
-  const jobs: Promise<void>[] = [];
-  const sized = (a: Rect, b: Rect) => !sameSize(a, b);
-  const morph = (dur: number, f: (d: number) => Promise<void>) => {
-    mdur = Math.max(mdur, dur);
-    jobs.push(f(dur));
-  };
-  const ids = L.order;
-  for (const id of ids) {
-    if (opts.assemble === id || runIds.has(id)) continue;
-    const bc = before!.get(id + ':card'),
-      ac = after.get(id + ':card'),
-      bp = before!.get(id + ':cap'),
-      ap = after.get(id + ':cap');
-    const f = deskFace(id);
-    const e = faces(id);
-    if (bc && ac) {
-      if (sized(bc, ac))
-        morph(560, (dur) =>
-          morphWidget(id, bFaces!.get(id + ':card')!, bc, f!, ac, { dur, faceTarget: true }),
-        );
-    } else if (ac) {
-      if (bp) {
-        morph(600, (dur) =>
-          morphWidget(id, bFaces!.get(id + ':cap')!, bp, f!, ac, { dur, faceTarget: true }),
-        );
-      } else appear(e.card);
-    } else if (bc) {
-      if (ap) {
-        morph(560, (dur) =>
-          morphWidget(id, bFaces!.get(id + ':card')!, bc, f!, ap, { dur, faceTarget: true }),
-        );
-      } else vanish(bc, id);
-    }
-    if (!bp && ap && !bc) appear(e.capBtn);
-    else if (bp && !ap && !ac) vanish(bp, id, true);
-  }
-  if (mdur && !opts.flipDur) {
-    /* 有形变：其他卡片让位的时长改成形变的最长时长（Motion 的 layout 动画在下一帧才读时长） */
-    desk.set({ flip: { dur: mdur / 1000, ease: EASE_MORPH } });
-  }
-  markBusy((mdur || opts.flipDur || DUR_MORPH) + 200);
-  return Promise.all(jobs).then(() => {});
-}
-/* 形变的终点没了（部件被隐藏、换成别的样子）：整个形变淡出再收尾，不在最后一帧突然消失 */
-function fadeOutMorph(m: MorphRec) {
-  const wrap = m.frameEl?.parentElement;
-  m.pAnim?.stop();
-  clearTimeout(m.doneTimer);
-  if (!wrap) {
-    finishMorph(m, m.dir);
-    return;
-  }
-  const a = animate(wrap, { opacity: [1, 0] }, { duration: 0.2, ease: 'easeIn' });
-  const done = () => finishMorph(m, m.dir);
-  a.finished.then(done, done);
-}
-
-/* ---------- 激活 ---------- */
+/* 激活：最后一次点过、焦点进过的卡片 */
 export function activate(id: string) {
   if (desk.get().activeId !== id) desk.set({ activeId: id });
-  if (desk.get().fresh.includes(id)) setTimeout(() => clearFresh(id), 1200);
 }
 
-/* ---------- 三档之间切换 ---------- */
-export function expand(id: string) {
-  relayout(() => {
-    desk.get().layout.mini[id] = false;
-  });
-  activate(id);
-}
-export function minimize(id: string) {
-  if (desk.get().full?.id === id) return fullToMini(id);
-  relayout(() => {
-    desk.get().layout.mini[id] = true;
-  });
-}
-/* 全屏里点「缩小到缩略」：一段形变直接落到胶囊上。先在全屏窗口下面把桌面换成缩略的排版，再退出全屏，退出的终点就是它的胶囊 */
-export function fullToMini(id: string) {
-  /* 全屏的形变还在走：先退回（打开到一半原路退，切换到一半退回起点），退回去之后再缩到缩略 */
-  if (fsBusy()) {
-    if (fsMorph!.kind !== 'close') closeFull();
-    whenMorphsDone(isFsMorph, () => minimize(id));
-    return;
-  }
-  relayout(
-    () => {
-      desk.get().layout.mini[id] = true;
-    },
-    { assemble: id },
-  );
-  closeFull();
-}
-export function setSize(id: string, key: SizeKey) {
-  relayout(() => {
-    desk.get().layout.size[id] = key;
-  });
-}
-/* 收进收纳盒。整理时把部件拖进收纳盒：拖的路上它可能已经换过位置，restoreBefore 给了就在同一次重排里先放回原来的位置
-   （原来排在谁的前面；null 是原来在最后），收纳盒里「放回原处」才回得到原处 */
-export function hideWidget(id: string, restoreBefore?: string | null) {
-  if (fsBusy()) {
-    if (desk.get().full?.id === id && fsMorph!.kind !== 'close') closeFull();
-    whenMorphsDone(isFsMorph, () => hideWidget(id, restoreBefore));
-    return;
-  }
-  if (desk.get().full?.id === id) closeFull();
-  relayout(
-    () => {
-      const L = desk.get().layout;
-      if (restoreBefore !== undefined) orderBefore(L.order, id, restoreBefore);
-      L.hidden[id] = true;
-    },
-    { now: true },
-  );
-}
-export function unhideWidget(id: string, beforeId?: string | null) {
-  relayout(() => {
-    const L = desk.get().layout;
-    delete L.hidden[id];
-    if (beforeId && beforeId !== id) {
-      const o = L.order;
-      o.splice(o.indexOf(id), 1);
-      o.splice(o.indexOf(beforeId), 0, id);
-    }
-  });
-}
-/* 整理时拖动换位：把部件排到 beforeId 的前面（beforeId 为 null：排到最后）。同样的参数再调一次不会再变，
-   其他部件由 Motion 的 layout 动画让位 */
-export function placeBefore(id: string, beforeId: string | null) {
-  relayout(() => orderBefore(desk.get().layout.order, id, beforeId), {
-    flipDur: 340,
-    flipEase: EASE_OUT,
-  });
-}
-/** 就地把 id 排到 beforeId 前面；beforeId 是 null、或不在顺序里：排到最后 */
-function orderBefore(o: string[], id: string, beforeId: string | null) {
-  const from = o.indexOf(id);
-  if (from < 0) return;
-  o.splice(from, 1);
-  const to = beforeId == null ? -1 : o.indexOf(beforeId);
-  o.splice(to < 0 ? o.length : to, 0, id);
-}
 export function flashWidget(id: string, kind: 'stream' | 'error') {
   const f = faces(id);
   const targets: (HTMLElement | null | undefined)[] = [];
   if (f.wrap?.isConnected) targets.push(f.card);
-  else if (f.cap?.isConnected) targets.push(f.capBtn);
   if (desk.get().full?.id === id && kind === 'error') targets.push(fsFace.card);
   for (const t of targets) {
     if (kind === 'error') pulse(t);
-    /* 有新消息：桌面上的光面（卡片、缩成胶囊时的胶囊）光亮一下（全屏打开期间不放：桌面上的被暗层盖着，攒到退出后再亮就成了迟到的） */
+    /* 有新消息：桌面上的光面（卡片）光亮一下（全屏打开期间不放：桌面上的被暗层盖着，攒到退出后再亮就成了迟到的） */
     else if (t && !edgeSkip(t)) litFlash(t);
   }
 }
 hooks.flash = flashWidget;
 hooks.openFull = (id, params) => openFull(id, params);
-/* 部件自己的形变结束以后再调 fn（WidgetHandle.afterMorph）：这个部件现在有进行中的形变（桌面上的、全屏的都算，按部件 id 认）就排队等它们都走完，
+/* 部件自己的形变结束以后再调 fn（WidgetHandle.afterMorph）：这个部件现在有进行中的形变（按部件 id 认）就排队等它们都走完，
    没有就马上调。部件视图挂上时形变要么还没建（和挂上在同一个同步调用里，开始形变在它后面），要么就在眼前，所以视图要在挂上之后的下一拍再问 */
 hooks.afterMorph = (id, fn) => {
   let off = false;
@@ -487,133 +66,6 @@ hooks.afterMorph = (id, fn) => {
     off = true;
   };
 };
-
-/* 新增部件的「新」标记 */
-const freshTimers = new Map<string, ReturnType<typeof setTimeout>>();
-export function markFresh(id: string) {
-  const s = desk.get();
-  if (!s.fresh.includes(id)) desk.set({ fresh: [...s.fresh, id] });
-  clearTimeout(freshTimers.get(id));
-  freshTimers.set(
-    id,
-    setTimeout(() => clearFresh(id), 9000),
-  );
-  faces(id).card?.addEventListener('pointerenter', () => setTimeout(() => clearFresh(id), 1500), {
-    once: true,
-  });
-}
-export function clearFresh(id: string) {
-  const s = desk.get();
-  if (!s.fresh.includes(id)) return;
-  const tag = faces(id).card?.querySelector('.w-new') as HTMLElement | null;
-  const drop = () => desk.set({ fresh: desk.get().fresh.filter((x) => x !== id) });
-  if (tag && motionOn())
-    tag
-      .animate(
-        [
-          { opacity: 1, transform: 'none' },
-          { opacity: 0, transform: 'scale(.6)' },
-        ],
-        { duration: DUR_VANISH, easing: 'ease-in', fill: 'forwards' },
-      )
-      .finished.then(drop, drop);
-  else drop();
-}
-
-/* 运行时新增一个部件：从星点汇聚成形，出现在桌面末尾，带「新」 */
-export function addWidget(def: WidgetDef) {
-  if (hasDef(def.id)) return;
-  if (deferFs(() => addWidget(def))) return;
-  registerWidget(def);
-  const L = desk.get().layout;
-  if (!L.extra.includes(def.id)) L.extra.push(def.id);
-  const o = L.order;
-  o.splice(o.indexOf(def.id), 1);
-  o.push(def.id);
-  relayout(
-    () => {
-      delete desk.get().layout.hidden[def.id];
-      desk.get().layout.mini[def.id] = false;
-    },
-    { assemble: def.id },
-  );
-  const e = faces(def.id);
-  if (!e.wrap) return;
-  e.wrap.setAttribute('data-hide', '');
-  const r0 = e.wrap.getBoundingClientRect();
-  const off = r0.bottom > window.innerHeight || r0.top < 0;
-  if (off) e.wrap.scrollIntoView({ block: 'nearest', behavior: motionOn() ? 'smooth' : 'auto' });
-  setTimeout(
-    () => {
-      const w = faces(def.id).wrap;
-      if (!w) return;
-      const r = w.getBoundingClientRect();
-      fx.assemble({
-        left: r.left,
-        top: r.top,
-        width: r.width,
-        height: r.height,
-        right: r.right,
-        bottom: r.bottom,
-      }).then(() => {
-        w.removeAttribute('data-hide');
-        if (motionOn()) {
-          /* 动画挂在里面的 .w-card 上，不挂在 .w 上：.w 的 transform 归 Motion 的 layout 动画管 */
-          const card = faces(def.id).card;
-          if (card)
-            card.animate(
-              [
-                { opacity: 0, transform: 'scale(.94)', filter: 'brightness(1.8)' },
-                { opacity: 1, transform: 'none', filter: 'none' },
-              ],
-              { duration: 560, easing: EASE_OUT_CSS },
-            );
-          edgeRun(faces(def.id).card);
-          fx.burst(r.left + r.width / 2, r.top + r.height / 2, { n: 14, speed: 80 });
-        }
-        markFresh(def.id);
-      });
-    },
-    motionOn() && off ? 420 : 30,
-  );
-}
-export function removeWidget(id: string) {
-  if (!hasDef(id)) return;
-  if (fsBusy()) {
-    if (desk.get().full?.id === id && fsMorph!.kind !== 'close') closeFull();
-    whenMorphsDone(isFsMorph, () => removeWidget(id));
-    return;
-  }
-  /* 正在全屏的就是它：等全屏关完再移除（关闭的形变要用它的窗口，部件的定义先注销了，窗口会画不出来、整页报错） */
-  if (desk.get().full?.id === id) {
-    closeFull().then(() => removeWidget(id));
-    return;
-  }
-  const f = faces(id);
-  const el = f.wrap?.isConnected ? f.wrap : f.cap?.isConnected ? f.cap : null;
-  if (el) {
-    const r = el.getBoundingClientRect();
-    fx.scatter({
-      left: r.left,
-      top: r.top,
-      width: r.width,
-      height: r.height,
-      right: r.right,
-      bottom: r.bottom,
-    });
-  }
-  /* 空壳由重排画（和整理里收进收纳盒的同一处）：这里再画一个会叠成两个，而且这个没有颜色 */
-  const def = getDef(id);
-  if (def) retired.set(id, def);
-  void relayout(
-    () => {
-      unregisterWidget(id);
-      const L = desk.get().layout;
-      L.extra = L.extra.filter((x) => x !== id);
-    },
-    { now: true },
-  ).then(() => retired.delete(id));
-}
 
 /* ---------- 全屏 ----------
    一次全屏转场 = 一条形变（morph.tsx）：A 是起点、B 是终点（按创建时的方向），反向就是进度走回 A。
@@ -630,21 +82,20 @@ export function setLifted(el: HTMLElement | null) {
   fsLifted?.setAttribute('data-lifted', '');
 }
 export const fsBusy = () => !!fsMorph && !fsMorph.dead;
-/* 全屏时锁住页面滚动。滚动条的位置本来就一直留着（html 的 scrollbar-gutter），锁的时候只要把 overflow-y 换成 hidden */
+/* 现在没有在走的全屏形变时再做 fn（全屏的形变就是全部的形变） */
+const afterFsMorph = (fn: () => void) => whenMorphsDone(() => true, fn);
+/* 全屏时锁住页面滚动：把 overflow-y 换成 hidden。页面不预留滚动条的位置，平时桌面正好占满、没有滚动条；
+   窗口矮到桌面要竖着滚（有滚动条）时，锁的时候滚动条没了，桌面会变宽、卡片横移，所以按滚动条的宽度补一条右边的空（--lock-gutter，样式见 desk.css），桌面不动 */
 function lockScroll(on: boolean) {
-  document.documentElement.style.overflowY = on ? 'hidden' : '';
-}
-/* 开发模式的演示控制面板：在过渡结束时换到当前该在的位置（全屏时右上角，平时右下角），再淡入。正式构建里没有面板，这两个类名没有样式 */
-export function demoTo() {
-  document.body.classList.toggle('dev-fs', !!desk.get().full);
-  document.body.classList.remove('dev-hide');
+  const root = document.documentElement;
+  if (on) root.style.setProperty('--lock-gutter', window.innerWidth - root.clientWidth + 'px');
+  else root.style.removeProperty('--lock-gutter');
+  root.style.overflowY = on ? 'hidden' : '';
 }
 function landingRect(face: Face | null) {
   setLifted(null);
-  return atFinalLayout(() => {
-    const r = face ? rectOf(face.el.getBoundingClientRect()) : null;
-    return face && r && onScreen(r) && !occluded(face, r) ? r : null;
-  });
+  const r = face ? rectOf(face.el.getBoundingClientRect()) : null;
+  return face && r && onScreen(r) && !occluded(face, r) ? r : null;
 }
 const winEls = () => [...document.querySelectorAll('#fs-stage > .w')] as HTMLElement[];
 const curWin = () => {
@@ -653,21 +104,15 @@ const curWin = () => {
 };
 const cardOf = (w: HTMLElement) => w.querySelector(':scope > .w-card') as HTMLElement;
 
-/* 暗层、窗口外面的光晕：不跟矩形走的东西，跟着进度走。open 为真时进度 0 在桌面、1 在全屏；关闭时反过来。
+/* 暗层：不跟矩形走的东西，跟着进度走。open 为真时进度 0 在桌面、1 在全屏；关闭时反过来。
    顶栏中间的标签条（shell/TopTabs.tsx）不在这里：它看有没有开着的全屏，自己过渡 */
-function fsDrivers(open: boolean, to: FrameSpec) {
+function fsDrivers(open: boolean) {
   const dim = document.getElementById('fs-dim')!;
-  const glow = document.createElement('div');
-  glow.className = 'fs-glow';
-  glow.dataset.clone = '1';
-  glow.style.cssText = `left:${to.left}px;top:${to.top}px;width:${to.width}px;height:${to.height}px;border-radius:${to.radius}px;opacity:${open ? 0 : 1}`;
   dim.style.willChange = 'opacity';
   /* h：0 在桌面、1 在全屏 */
-  const apply = (h: number) => {
-    dim.style.opacity = String(h);
-    glow.style.opacity = String(h < 0.5 ? 0 : (h - 0.5) / 0.5);
+  return (p: number) => {
+    dim.style.opacity = String(open ? p : 1 - p);
   };
-  return { extras: [glow], driver: (p: number) => apply(open ? p : 1 - p) };
 }
 function startFade(to: 0 | 1, ms: number, done: () => void) {
   const dim = document.getElementById('fs-dim')!,
@@ -681,14 +126,13 @@ function finishClose(seq: number) {
   document.body.classList.remove('fs-open');
   document.getElementById('fs-dim')?.removeAttribute('style');
   document.getElementById('fs-win')?.removeAttribute('style');
-  demoTo();
   lockScroll(false);
   setLifted(null);
   sky.hold(false);
 }
 
 export function openFull(id: string, params?: FullParams): void {
-  if (!hasDef(id)) return;
+  if (!getDef(id)) return;
   const s = desk.get();
   if (s.full) {
     if (s.full.id === id) {
@@ -710,25 +154,19 @@ export function openFull(id: string, params?: FullParams): void {
     const seq = ++fsSeq;
     desk.set({ full: { id: m.id, params: m.id === id ? params || {} : {}, seq } });
     setDir(m, m.kind === 'close' ? 0 : 1);
-    if (m.id !== id) whenMorphsDone(isFsMorph, () => openFull(id, params));
+    if (m.id !== id) afterFsMorph(() => openFull(id, params));
     return;
   }
-  /* 桌面上的形变还在走：等它走完再开（全屏要从桌面上那份长出来，它还在半路上） */
-  if (morphStore.get().list.some((m) => !m.dead && isDeskMorph(m))) {
-    whenMorphsDone(isDeskMorph, () => openFull(id, params));
-    return;
-  }
-  if (desk.get().arranging) setArranging(false);
   popHandle.close();
   const seq = ++fsSeq;
   const anim = motionOn();
   const face = deskFace(id);
   let S = face ? rectOf(face.el.getBoundingClientRect()) : null;
   if (!face || !onScreen(S) || occluded(face, S!)) S = null;
-  const from = S && face ? frameAt(face.inner, S, face.kind) : null;
+  const from = S && face ? frameAt(face.inner, S) : null;
   const key = ++fsKey;
   const clone = S && anim && face ? cloneFace(face) : null;
-  document.body.classList.add('fs-open', 'dev-hide');
+  document.body.classList.add('fs-open');
   lockScroll(true);
   sky.hold(true);
   flushSync(() =>
@@ -743,31 +181,28 @@ export function openFull(id: string, params?: FullParams): void {
     ); /* 被挡住、不从它那里长出来时不藏它：露在外面的那一截不会在第一帧突然消失 */
   document.getElementById('fs-win')!.focus({ preventScroll: true });
   if (!anim) {
-    startFade(1, 180, demoTo);
+    startFade(1, 180, () => {});
     return;
   }
   const w = curWin()!;
   const card = cardOf(w);
   const F = rectOf(w.getBoundingClientRect());
-  const kind = id === 'now' ? 'now' : 'card';
-  const to = frameAt(card, F, kind);
-  const A = from || frameAt(card, shrinkRect(F, 0.9), kind, 0);
+  const to = frameAt(card, F);
+  const A = from || frameAt(card, shrinkRect(F, 0.9), 0);
   w.classList.add('is-morphing');
   const layers: LayerSpec[] = [lay(w, F, 'in', { tgt: card, blur: 12 })];
   if (clone && face) {
     clone.dataset.clone = '1';
-    layers.push(face.kind === 'cap' ? capLay(clone, S!, 'out') : lay(clone, S!, 'out'));
+    layers.push(lay(clone, S!, 'out'));
   }
-  const dr = fsDrivers(true, to);
+  const dr = fsDrivers(true);
   const rec = startMorph({
     id,
-    host: 'fs',
     dur: DUR_MORPH,
     A,
     B: to,
     layers,
-    extras: dr.extras,
-    drivers: [dr.driver],
+    drivers: [dr],
     kind: 'open',
     settle: (dir) => settleFs(rec, dir),
   });
@@ -792,13 +227,11 @@ function settleFs(m: MorphRec, dir: 0 | 1) {
   if (m.kind === 'close') {
     fsMorph = null;
     if (dir === 1) finishClose(fsSeq);
-    else demoTo();
   } else if (m.kind === 'open') {
     if (dir === 1) {
       desk.set({ fsWins: desk.get().fsWins.filter((x) => x.key === info.endKey) });
       stageEl().classList.remove('is-switching');
       fsMorph = null;
-      demoTo();
     } else {
       fsMorph = null;
       finishClose(fsSeq);
@@ -822,7 +255,6 @@ export function closeFull() {
   if (fsMorph && !fsMorph.dead && fsMorph.kind === 'open') {
     desk.set({ full: null });
     ++fsSeq;
-    document.body.classList.add('dev-hide');
     const m = fsMorph;
     setDir(m, 0);
     return new Promise<void>((res) => fsInfo.get(m)!.waiters.push(res));
@@ -835,14 +267,13 @@ export function closeFull() {
     desk.set({ full: { id: info.startId!, params: w?.params || {}, seq: f.seq } });
     setDir(m, 0);
     return new Promise<void>((res) =>
-      whenMorphsDone(isFsMorph, () => {
+      afterFsMorph(() => {
         closeFull().then(res);
       }),
     );
   }
   desk.set({ full: null });
   const seq = ++fsSeq;
-  document.body.classList.add('dev-hide');
   if (!motionOn()) {
     return new Promise<void>((res) =>
       startFade(0, 160, () => {
@@ -859,28 +290,24 @@ export function closeFull() {
   const w = curWin()!;
   const card = cardOf(w);
   const F = rectOf(w.getBoundingClientRect());
-  const kind = f.id === 'now' ? 'now' : 'card';
-  const A = frameAt(card, F, kind);
-  const B =
-    T && face ? frameAt(face.inner, T, face.kind) : frameAt(card, shrinkRect(F, 0.9), kind, 0);
+  const A = frameAt(card, F);
+  const B = T && face ? frameAt(face.inner, T) : frameAt(card, shrinkRect(F, 0.9), 0);
   const clone = T && face ? cloneFace(face) : null;
   w.classList.add('is-morphing');
   const layers: LayerSpec[] = [lay(w, F, 'out', { tgt: card, blur: T ? 12 : 8 })];
   if (clone && face) {
     clone.dataset.clone = '1';
-    layers.push(face.kind === 'cap' ? capLay(clone, T!, 'in') : lay(clone, T!, 'in'));
+    layers.push(lay(clone, T!, 'in'));
   }
-  const dr = fsDrivers(false, A);
+  const dr = fsDrivers(false);
   const p = new Promise<void>((res) => {
     const rec: MorphRec = startMorph({
       id: f.id,
-      host: 'fs',
       dur: DUR_MORPH,
       A,
       B,
       layers,
-      extras: dr.extras,
-      drivers: [dr.driver],
+      drivers: [dr],
       kind: 'close',
       settle: (dir) => {
         settleFs(rec, dir);
@@ -926,8 +353,8 @@ export function switchFull(id: string, params?: FullParams): void {
   const F = rectOf(nw.getBoundingClientRect());
   const oCard = cardOf(oldWin),
     nCard = cardOf(nw);
-  const A = frameAt(oCard, F, old.id === 'now' ? 'now' : 'card'),
-    B = frameAt(nCard, F, id === 'now' ? 'now' : 'card');
+  const A = frameAt(oCard, F),
+    B = frameAt(nCard, F);
   oldWin.classList.add('is-morphing');
   nw.classList.add('is-morphing');
   stage.classList.add('is-switching');
@@ -948,7 +375,6 @@ export function switchFull(id: string, params?: FullParams): void {
   const startKey = desk.get().fsWins.find((x) => x.id === old.id && x.key !== key)?.key ?? null;
   const rec: MorphRec = startMorph({
     id,
-    host: 'fs',
     dur: DUR_MORPH,
     A,
     B,
@@ -1047,71 +473,3 @@ export const fsPointer = {
     fsPress = null;
   },
 };
-
-/* ---------- 整理模式 ---------- */
-export const ARR_STEP = 30,
-  ARR_MAX = 150,
-  ARR_DUR = 340;
-let arrTok = 0;
-function staggerArr() {
-  let i = 0;
-  const st: Record<string, number> = {};
-  const set = (id: string) => {
-    st[id] = Math.min(i++ * ARR_STEP, ARR_MAX);
-  };
-  for (const c of document.querySelectorAll('.shelf > .cap-wrap'))
-    set((c as HTMLElement).dataset.id!);
-  for (const c of document.querySelectorAll('.desk > .w')) set((c as HTMLElement).dataset.id!);
-  desk.set({ stagger: st });
-}
-export function setArranging(on: boolean) {
-  const s = desk.get();
-  if (on === s.arranging) return;
-  /* 全屏的形变还在走：打开着就先原路退回，然后等它结束再进、出整理模式 */
-  if (fsBusy()) {
-    if (on && fsMorph!.kind !== 'close') closeFull();
-    whenMorphsDone(isFsMorph, () => setArranging(on));
-    return;
-  }
-  if (on && s.full) closeFull();
-  const tok = ++arrTok;
-  staggerArr();
-  if (!on) {
-    /* 退出：提示条脱离文档流、固定在原处滑走，桌面马上往上让（由 Motion 的 layout 动画接住） */
-    const bar = document.getElementById('arrange-bar');
-    if (bar) {
-      const r = bar.getBoundingClientRect();
-      const tf = getComputedStyle(bar).transform;
-      const ty = tf && tf !== 'none' ? new DOMMatrixReadOnly(tf).m42 : 0;
-      desk.set({ barPos: { top: r.top - ty, left: r.left, width: r.width } });
-    }
-  }
-  relayout(
-    () => {
-      desk.set({ arranging: on, arrLeaving: !on });
-    },
-    { flipDur: ARR_DUR, flipEase: EASE_OUT, now: true },
-  );
-  if (on) return;
-  setTimeout(
-    () => {
-      if (tok !== arrTok) return;
-      desk.set({ arrLeaving: false });
-    },
-    ARR_DUR + ARR_MAX + 40,
-  );
-}
-
-/* ---------- 其他 ---------- */
-export function resetLayout() {
-  if (deferFs(() => resetLayout())) return;
-  const hadToday = hasDef('today');
-  storage.del(LAYOUT_KEY);
-  if (desk.get().arranging) setArranging(false);
-  relayout(() => {
-    const L = DEFAULT_LAYOUT();
-    if (hadToday) L.extra.push('today');
-    for (const id of desk.get().layout.order) if (!L.order.includes(id)) L.order.push(id);
-    desk.set({ layout: L });
-  });
-}

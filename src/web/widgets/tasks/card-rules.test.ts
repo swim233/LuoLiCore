@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   HERO_UNIT,
-  afterLine,
   heroOf,
   nextLabel,
   splitTasks,
   stampsOf,
   ticksOf,
+  fitRows,
   titleCount,
   untilOf,
 } from './card-rules';
@@ -135,35 +135,36 @@ describe('下一个任务那一行的钟点', () => {
   });
 });
 
-describe('小形态底下那行小字', () => {
-  it('之后还有几个；有执行失败的监听任务时后面接那一截', () => {
-    expect(afterLine(14, 0)).toEqual({ rest: '之后还有 14 个', bad: null });
-    expect(afterLine(14, 1)).toEqual({ rest: '之后还有 14 个', bad: '1 个监听执行失败' });
+describe('标题后面的小字里的数', () => {
+  const list = [sched(1, 38 * MIN), sched(2, 3 * HOUR), mon(3)];
+  it('卡片上大字是还有多久：写进行中的任务数', () => {
+    expect(titleCount(list, false)).toBe(3);
   });
-  it('之后没有别的任务：只有执行失败时只写那一截；都没有时这一行不出', () => {
-    expect(afterLine(0, 2)).toEqual({ rest: null, bad: '2 个监听执行失败' });
-    expect(afterLine(0, 0)).toBeNull();
+  it('大字就是个数（只有监听任务）时不写，免得同一个数说两遍', () => {
+    expect(titleCount([mon(1), mon(2)], false)).toBeNull();
+  });
+  it('全屏照旧写，不看有没有定时任务', () => {
+    expect(titleCount(list, true)).toBe(3);
+    expect(titleCount([mon(1), mon(2)], true)).toBe(2);
+  });
+  it('没有任务：没有', () => {
+    expect(titleCount([], false)).toBeNull();
+    expect(titleCount([], true)).toBeNull();
   });
 });
 
-describe('标题后面的小字里的数', () => {
-  const list = [sched(1, 38 * MIN), sched(2, 3 * HOUR), mon(3)];
-  it('大形态、大字是还有多久：写进行中的任务数', () => {
-    expect(titleCount(list, 'large', false)).toBe(3);
+describe('之后的任务放得下几个', () => {
+  it('从上往下放，项之间隔 gap，放不下的整项藏掉', () => {
+    expect(fitRows([30, 30, 30], 10, 110)).toBe(3);
+    expect(fitRows([30, 30, 30], 10, 109)).toBe(2);
+    expect(fitRows([30, 30, 30], 10, 70)).toBe(2);
+    expect(fitRows([30, 30, 30], 10, 69)).toBe(1);
   });
-  it('小形态不写', () => {
-    expect(titleCount(list, 'small', false)).toBeNull();
+  it('一项都放不下是 0；没有项也是 0', () => {
+    expect(fitRows([30], 10, 20)).toBe(0);
+    expect(fitRows([], 10, 100)).toBe(0);
   });
-  it('大字就是个数（只有监听任务）时不写，免得同一个数说两遍', () => {
-    expect(titleCount([mon(1), mon(2)], 'large', false)).toBeNull();
-    expect(titleCount([mon(1), mon(2)], 'small', false)).toBeNull();
-  });
-  it('全屏照旧写，不看形态、不看有没有定时任务', () => {
-    expect(titleCount(list, 'large', true)).toBe(3);
-    expect(titleCount([mon(1), mon(2)], 'large', true)).toBe(2);
-  });
-  it('没有任务：没有', () => {
-    expect(titleCount([], 'large', false)).toBeNull();
-    expect(titleCount([], 'large', true)).toBeNull();
+  it('各项高度不同', () => {
+    expect(fitRows([40, 20, 60], 8, 70)).toBe(2);
   });
 });

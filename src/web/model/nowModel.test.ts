@@ -3,7 +3,7 @@ import { bus } from './bus';
 import { nowModel } from './nowModel';
 import type { MsgRow } from './types';
 
-/* 「此刻」的会话：被拿掉（结束后清理）的会话，已有的行留着，同一个会话再回复时接着往下写 */
+/* 「此刻」的会话：被拿掉（别的会话回复结束时清理）的会话，已有的行留着，同一个会话再回复时接着往下写 */
 function reply(convId: string, text: string) {
   const replyId = 'r-' + convId + '-' + text;
   bus.emit('reply:start', { convId, replyId });
@@ -41,7 +41,7 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
     reply('a', '第一轮');
     const first = texts('a');
     expect(first).toContain('第一轮');
-    nowModel.clearEnded();
+    reply('~', '别的会话'); // 别的会话回复结束，已结束的会话被拿掉
     expect(nowModel.get('a')).toBeUndefined();
     reply('a', '第二轮');
     const lines = texts('a');
@@ -63,7 +63,7 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
 
   it('会话被拿掉以后别人说的话（含触发下一次回复的那一句）下一轮里看得到，按到达的顺序', () => {
     reply('a', '第一轮');
-    nowModel.clearEnded();
+    reply('~', '别的会话'); // 别的会话回复结束，已结束的会话被拿掉
     say('a', '空闲时说的话');
     say('a', '触发回复的那句');
     reply('a', '第二轮');
@@ -77,7 +77,7 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
 
   it('同一条消息收到两次只显示一次（复活后也一样）', () => {
     reply('a', '第一轮');
-    nowModel.clearEnded();
+    reply('~', '别的会话'); // 别的会话回复结束，已结束的会话被拿掉
     const row = say('a', '只说一次', 'dup-1');
     reply('a', '第二轮');
     bus.emit('message', { convId: 'a', row });
@@ -86,17 +86,14 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
 
   it('重连（按现场重建）以后不再保留：这些会话再回复时按新建的来', () => {
     reply('a', '第一轮');
-    nowModel.clearEnded();
+    reply('~', '别的会话'); // 别的会话回复结束，已结束的会话被拿掉
     nowModel.rebuild(new Set(), () => {});
     reply('a', '第二轮');
     expect(texts('a')).not.toContain('第一轮');
   });
 
   it('最多留最近回复过的 20 个会话', () => {
-    for (let i = 0; i < 25; i++) {
-      reply('c' + i, '回复' + i);
-      nowModel.clearEnded();
-    }
+    for (let i = 0; i < 25; i++) reply('c' + i, '回复' + i);
     // 最早的 5 个被挤掉：再回复时只有这一轮的行
     reply('c0', '再来');
     expect(texts('c0')).not.toContain('回复0');
@@ -107,7 +104,7 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
 
   it('会话被删除（conv:remove）后不再保留', () => {
     reply('a', '第一轮');
-    nowModel.clearEnded();
+    reply('~', '别的会话'); // 别的会话回复结束，已结束的会话被拿掉
     bus.emit('conv:remove', { id: 'a' });
     reply('a', '第二轮');
     expect(texts('a')).not.toContain('第一轮');

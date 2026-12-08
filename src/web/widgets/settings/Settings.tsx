@@ -21,9 +21,8 @@ import { cancelStop, confirmStop, useToolsUi } from '../../model/tools';
 import { stopText } from '../../model/tools-rules';
 import { getDef, hueOf } from '../../state/desk';
 import { toast } from '../../state/ui';
-import type { ViewProps, WidgetDef } from '../types';
+import type { WidgetDef } from '../types';
 import { Appearance } from './Appearance';
-import { SettingsCard, cardThumb, entryGroup } from './Card';
 import { AboutDetail, TgDetail } from './Detail';
 import { EndpointSection, applyDrafts } from './Endpoint';
 import { AboutBody } from './Info';
@@ -39,7 +38,7 @@ import { ToolsMiddle } from './Tools';
    改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里的接口三项和「提示词」点了钮才生效（草稿，
    接口三项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
    「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
-   服务的凭据是草稿、「应用」时一起送；「运行信息」是只读的（Info.tsx）。窗口里的卡片在 Card.tsx，胶囊上的字也在那里算。
+   服务的凭据是草稿、「应用」时一起送；「运行信息」是只读的（Info.tsx）。
    全屏是三栏（ADR-0023）：左边分组，中栏是列表和一行行设置（无框的行），右栏是选中项的详情（Detail.tsx）。
    行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词的右栏是编辑器，Telegram 的四项（白名单、唤醒词、出错提示）
    中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，版面在 styles/settings.css 的「三栏」。 */
@@ -379,20 +378,10 @@ function SettingsFull() {
   );
 }
 
-function SettingsView({ mode, form, handle }: ViewProps) {
-  return mode === 'full' ? <SettingsFull /> : <SettingsCard handle={handle} form={form} />;
-}
-
 export const SETTINGS_DEF: WidgetDef = {
   id: 'settings',
   name: '设置',
   icon: IconSettings,
-  defaultSize: '1x1',
   lit: { hue: '#b4bfe6', x: '50%', y: '118%', period: '15s', delay: '-4s' },
-  // 胶囊上的字（有草稿时草稿数，平时「模型 …」）跟着设置、提示词、草稿变
-  refreshOn: ['settings:update', 'link'],
-  thumb: cardThumb,
-  /* 小形态点卡片进全屏：照入口的规矩先选好进哪个分组（有草稿的第一个，否则上次看的，否则「模型」） */
-  beforeCardOpen: () => viewGroup(entryGroup()),
-  View: SettingsView,
+  View: SettingsFull,
 };

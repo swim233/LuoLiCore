@@ -25,16 +25,7 @@ export function ReplyingBar({ convId }: { convId: string | null }) {
 
 /* 输入：Enter 发送、Shift+Enter 换行（输入法组词中不发送）；粘贴或拖入图片（最多 10 张、每张不超过 20 MB）；
    生成中也能发（服务把它排队，当前回复结束后再回复一次）；生成中按 Esc 或点「中止」中止并取消排队的回复 */
-export function Composer({
-  convId,
-  fullId,
-  compact,
-}: {
-  convId: string | null;
-  fullId: string;
-  /** 小形态的卡片里：紧凑的一条（单行的胶囊，不写按键的提示） */
-  compact?: boolean;
-}) {
+export function Composer({ convId, fullId }: { convId: string | null; fullId: string }) {
   const luoli = useAssistantName();
   const key = draftKey(convId);
   useBusRev(['chat:draft', 'chat:flight', 'reply:info']);
@@ -83,7 +74,7 @@ export function Composer({
   const uploading = d.atts.some((a) => a.state === 'uploading');
   return (
     <div
-      className={'chat-in' + (compact ? ' is-sm' : '') + (drop ? ' is-drop' : '')}
+      className={'chat-in' + (drop ? ' is-drop' : '')}
       data-no-open
       onDragOver={(e) => {
         if ([...e.dataTransfer.types].includes('Files')) {
@@ -183,7 +174,6 @@ export function Composer({
         />
         <Button
           variant={stop ? 'danger' : 'primary'}
-          size={compact ? 'sm' : undefined}
           className="chat-send"
           disabled={d.sending}
           title={

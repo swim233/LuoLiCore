@@ -48,13 +48,11 @@ const ConvRow = memo(function ConvRow({
   conv,
   selected,
   rev,
-  dim,
   onPick,
 }: {
   conv: Conversation;
   selected?: boolean;
   rev: number;
-  dim?: boolean;
   onPick: (id: string) => void;
 }) {
   void rev;
@@ -65,7 +63,7 @@ const ConvRow = memo(function ConvRow({
   const { text: time } = sideOf(conv);
   return (
     <RowButton
-      className={'conv-item' + (n > 0 ? ' has-new' : '') + (dim ? ' w-q' : '')}
+      className={'conv-item' + (n > 0 ? ' has-new' : '')}
       selected={selected}
       aria-label={`${conv.title}，${n ? n + ' 条新消息，' : ''}${last}`}
       onClick={() => onPick(conv.id)}
@@ -103,7 +101,7 @@ function useLayoutAfterMorph(motionOn: boolean) {
     if (lateOn) return;
     let seen = false;
     const check = () => {
-      const busy = morphStore.get().list.some((m) => !m.dead && m.host === 'fs');
+      const busy = morphStore.get().list.some((m) => !m.dead);
       if (busy) seen = true;
       else if (seen) {
         off();
@@ -133,7 +131,6 @@ export function ConvList({
   rev,
   label,
   empty,
-  dim,
 }: {
   convs: Conversation[];
   selectedId?: string | null;
@@ -141,8 +138,6 @@ export function ConvList({
   rev: number;
   label: string;
   empty?: React.ReactNode;
-  /** 桌面卡片里：行平时暗一点，卡片入场时变亮（外壳的 .w-q） */
-  dim?: boolean;
 }) {
   const motionOn = useMotionOn();
   const layoutOn = useLayoutAfterMorph(motionOn);
@@ -180,7 +175,6 @@ export function ConvList({
               conv={c}
               selected={selectedId === undefined ? undefined : c.id === selectedId}
               rev={rev}
-              dim={dim}
               onPick={onPick}
             />
           </motion.div>
@@ -190,11 +184,11 @@ export function ConvList({
     </div>
   );
 }
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，金色底和外圈淡出）；桌面卡片里的格子、小形态的三行也一样（SessionsCard.tsx 的 data-conv） */
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；桌面卡片里的行也一样（SessionsCard.tsx 的 data-conv） */
 export function lightUp(convId: string) {
   if (!motionNow()) return;
   for (const b of document.querySelectorAll(
-    `.li-wrap[data-id="${convId}"] > .conv-item, .sc-lit[data-conv="${convId}"]`,
+    `.li-wrap[data-id="${convId}"] > .conv-item, .dk-conv[data-conv="${convId}"]`,
   )) {
     b.classList.remove('is-lit');
     void (b as HTMLElement).offsetWidth;

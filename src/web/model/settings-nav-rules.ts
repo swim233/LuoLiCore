@@ -77,3 +77,17 @@ export function selGone(sel: Sel, c: SelContext): boolean {
 
 /** 「外观」里的项在 Sel.name 里的前缀（它们存在浏览器里，没有设置的名字） */
 export const AP = 'ap:';
+
+/**
+ * 点顶栏的「设置」进哪个分组：有草稿的第一个分组（order 是分组在左边的先后）；没有草稿时进上次看的分组，
+ * 上次看的是「外观」（本地设置）或没看过时进「模型」
+ */
+export function entryTarget(
+  order: readonly string[],
+  drafts: Readonly<Record<string, number>>,
+  last: string | undefined,
+): string {
+  const first = order.find((id) => (drafts[id] ?? 0) > 0);
+  if (first) return first;
+  return last && last !== 'appearance' ? last : 'model';
+}

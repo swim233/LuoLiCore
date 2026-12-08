@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Button, Seg } from '@luoli/ui/controls';
+import { Seg } from '@luoli/ui/controls';
 import { Star4 } from '@luoli/ui/icons';
 import { motionOn, useMotionOn } from '@luoli/ui/motion';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
@@ -13,7 +13,6 @@ import { prompts } from '../model/prompts';
 import { settings } from '../model/settings';
 import { getSource } from '../model/source';
 import { setFps } from '../state/appearance';
-import { hasDef, useDefsRev } from '../state/desk';
 import { BadgeLab } from './BadgeLab';
 import { mockStatus } from './mock-live';
 import { mockServer } from './mock-server';
@@ -55,7 +54,6 @@ export function DemoPanel() {
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
   const glass = useGlassMode();
-  useDefsRev();
   useBusRev(['bot:online', 'bot:offline', 'status', 'data:reset', 'tasks:update']);
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -240,7 +238,7 @@ export function DemoPanel() {
                 type="button"
                 data-act="task-fail"
                 id="demo-task-fail"
-                title="取任务失败：404（服务版本旧）→ 500 → 恢复；只有任务部件、全屏会话头部的任务数、胶囊受影响"
+                title="取任务失败：404（服务版本旧）→ 500 → 恢复；只有任务部件、全屏会话头部的任务数受影响"
               >
                 {`取任务失败：${mockServer.tasksFail ?? '正常'}（点一下切换）`}
               </button>
@@ -556,9 +554,6 @@ export function DemoPanel() {
           <section>
             <h4>部件与数据</h4>
             <div className="demo-grid">
-              <button className="dbtn is-wide" type="button" data-act="widget" id="demo-widget">
-                {hasDef('today') ? '移除部件：今日概况' : '新增部件：今日概况'}
-              </button>
               <button className="dbtn" type="button" data-act="conv-add">
                 新增会话
               </button>
@@ -638,10 +633,6 @@ export function DemoPanel() {
                 ]}
                 onPick={(v) => setGlass(v as Glass)}
               />
-            </div>
-            <div className="demo-row" style={{ marginTop: 6 }}>
-              <span>布局</span>
-              <Button data-act="reset-layout">恢复默认布局</Button>
             </div>
           </section>
         </div>

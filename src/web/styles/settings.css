@@ -376,46 +376,6 @@
   text-align: left;
 }
 
-/* ---------- 桌面卡片：一行入口，外观的几项，各分组的入口 ---------- */
-.st-entry {
-  flex: none;
-  padding-inline: 12px;
-}
-.st-entry .ll-row-title {
-  font-size: 12.5px;
-  color: var(--ll-fg-2);
-}
-.st-entry .ll-row-side {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  color: var(--ll-fg-dim);
-}
-@media (hover: hover) {
-  .st-entry:hover {
-    background: var(--ll-ctl-bg-hover);
-  }
-}
-.st-links {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  --ll-glide-radius: 10px;
-}
-.st-link {
-  border-radius: 10px;
-  padding-block: 7px;
-}
-.st-link .ll-row-title {
-  font-weight: 500;
-}
-.st-link .ll-row-side {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  color: var(--ll-fg-dim);
-}
-
 /* ---------- 模型的接口：三项底下的一条（测试连接；有草稿时「取消」「应用」） ---------- */
 .st-cardfoot {
   display: flex;

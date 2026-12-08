@@ -196,14 +196,3 @@ export function memoryOn(item: object | undefined): boolean {
 
 /** 开关关着时头下面的提示（用户的原话） */
 export const OFF_NOTICE = '记忆功能已关闭，无法被读取和修改';
-
-/**
- * 点入口怎么办：窗口里卡片宽而矮（会话卡片按实际的排法排成「side」：2×1、通栏）时弹出框放不下，直接进全屏；
- * 别的排法、全屏里照常开弹出框。「矮」看 layoutOf 给的排法，不看尺寸的名字
- */
-export function entryAction(
-  place: 'win' | 'full',
-  layout: string | null,
-): 'popover' | 'fullscreen' {
-  return place === 'win' && layout === 'side' ? 'fullscreen' : 'popover';
-}

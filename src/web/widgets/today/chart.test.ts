@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bars,
   chartGeometry,
   clampHour,
   curvePath,
   estimateTextWidth,
   maxUpTo,
   normalizeHours,
+  nowTag,
   peakHour,
   placeReadouts,
   READOUT_PAD,
@@ -99,20 +99,16 @@ describe('curvePath：顺滑的线', () => {
   });
 });
 
-describe('bars：小形态的柱子', () => {
-  it('24 根；现在这一根是 now，没到的是 7% 的一小截，过去的按数目定高、最矮 5%', () => {
-    const b = bars(demoHours(), 19);
-    expect(b).toHaveLength(24);
-    expect(b[19].kind).toBe('now');
-    expect(b[0].kind).toBe('past');
-    expect(b[0].pct).toBe(5);
-    expect(b[15].pct).toBe(100);
-    expect(b[8].pct).toBeCloseTo(50, 9);
-    for (const x of b.slice(20)) expect(x).toMatchObject({ kind: 'future', pct: 7 });
+describe('nowTag：卡片上的小标签', () => {
+  it('现在这一小时和它的回复数', () => {
+    expect(nowTag(demoHours(), 19)).toBe('现在 19 点 · 4');
+    expect(nowTag(demoHours(), 21)).toBe('现在 21 点 · 0');
   });
-  it('一次回复都没有：过去的都留 5%', () => {
-    const b = bars(hoursOf({}), 10);
-    expect(b.slice(0, 11).every((x) => x.pct === 5)).toBe(true);
+  it('今天一次回复都没有：没有', () => {
+    expect(nowTag(hoursOf({}), 10)).toBeNull();
+  });
+  it('现在之后的小时不算：现在之前没有回复时也没有', () => {
+    expect(nowTag(hoursOf({ 15: 3 }), 10)).toBeNull();
   });
 });
 
@@ -256,5 +252,20 @@ describe('placeReadouts：小标签的摆法', () => {
     expect(now.x).toBeCloseTo(g.now.x - 4, 6);
     expect(peak.x + peak.w / 2).toBeCloseTo(g.pts[15].x, 6);
     expect(peak.x + peak.w).toBeLessThanOrEqual(now.x);
+  });
+});
+
+describe('chartGeometry：卡片上的画法', () => {
+  it('top、footer 能指定：底线离图底 footer，曲线最高到 top', () => {
+    const g = chartGeometry(demoHours(), 19, 400, 200, undefined, { top: 30, footer: 8 });
+    expect(g.top).toBe(30);
+    expect(g.base).toBe(192);
+    const ys = g.pts.map((p) => p.y);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(30 - 1e-9);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(192 + 1e-9);
+  });
+  it('不写时和原来一样：底线下面留 40', () => {
+    const g = chartGeometry(demoHours(), 19, 400, 200);
+    expect(g.base).toBe(160);
   });
 });

@@ -339,7 +339,7 @@ export const GROUPS: GroupDef[] = [
 ];
 
 /** 「外观」里各项的键（右栏选中的「外观」项是 ap: 加键，见 model/settings-nav-rules.ts） */
-export const APPEARANCE_KEYS = ['motion', 'fps', 'layout'] as const;
+export const APPEARANCE_KEYS = ['motion', 'fps'] as const;
 export type AppearanceKey = (typeof APPEARANCE_KEYS)[number];
 
 /** 右栏「关于此项」里写的较长说明：只有几项写了，没写的用行上现有的那一句（desc） */

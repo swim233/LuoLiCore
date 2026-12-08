@@ -1,0 +1,162 @@
+/* ---------- 会话的卡片：左边列表、右边预览 ----------
+   标记在 widgets/sessions/SessionsCard.tsx、PreviewLog.tsx。左边一列宽 340，字对在 20 的线上；右边是预览，字和图形也离中间那道线 20。
+   预览里群友的气泡左边、洛璃的气泡右边各留 56：20 加头像 28 加间隔 8，群友的头像（28）在左边留出的那一条里。 */
+.dk-sess {
+  --dk-av: 28px; /* 预览里群友头像的直径 */
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.dk-sess-left {
+  flex: none;
+  box-sizing: border-box;
+  width: 340px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--ll-card-inset) var(--ll-card-inset);
+}
+/* 列表：行是库的两行的行，看不见边，字对在线上、底往外多出 10（--ll-row-bleed）；放不下时这一列自己滚，滚动条在右边多出来的那一条里，不动内容 */
+.dk-sess-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-2);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin: 0 calc(var(--ll-row-bleed) * -1 - var(--ll-sb)) 0 calc(var(--ll-row-bleed) * -1);
+}
+.dk-sess-list > [role='listitem'] {
+  flex: none;
+}
+.dk-conv {
+  cursor: pointer;
+}
+/* 键盘焦点的框画在行里面（列表会裁切行外面的一圈） */
+.dk-conv:focus-visible {
+  outline-offset: -2px;
+}
+.dk-conv-event {
+  color: var(--ll-fg-dim);
+}
+.dk-conv .ll-row-meta[data-tone='run'] {
+  color: var(--ll-star);
+}
+.dk-conv .ll-row-meta[data-tone='err'] {
+  color: var(--ll-danger);
+}
+
+/* 右边：选中会话的预览 */
+.dk-pv {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--ll-line);
+  container-type: inline-size;
+}
+.dk-pv-head {
+  flex: none;
+  height: var(--dk-head-h);
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  padding: 0 var(--ll-card-inset);
+}
+.dk-pv-name {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--ll-text-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ll-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dk-pv-head .ll-tag {
+  flex: none;
+}
+.dk-pv-open {
+  margin-left: auto;
+}
+.dk-pv-note {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 0 var(--ll-card-inset) var(--ll-card-inset);
+}
+
+/* 消息：只读、不能滚，贴着底往上排，上边缘淡出 40，放不下的最上面几条整条藏起来（lib/clip-top.ts）；里面的按钮、链接不接鼠标（点了进全屏） */
+.dk-pv-log {
+  --dk-fade: 40px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 calc(var(--ll-card-inset) + var(--dk-av) + var(--ll-space-8)) var(--ll-card-inset);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--dk-fade));
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--dk-fade));
+}
+.dk-pv-list {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-14);
+}
+.dk-pv-list > [data-clip] {
+  visibility: hidden;
+}
+.dk-pv-list :is(button, a) {
+  pointer-events: none;
+}
+/* 一条消息：外层是纵向的 flex（库的气泡靠 align-self 靠边）；群友的头像放在左边留出的那一条里，和气泡的顶对齐（名字一行的下面） */
+.dk-pv-msg {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dk-pv-msg .ll-msg {
+  max-width: min(72cqw, 640px);
+}
+.dk-pv-av {
+  position: absolute;
+  top: calc(11.5px * 1.55 + var(--ll-space-4));
+  right: 100%;
+  margin-right: var(--ll-space-8);
+}
+/* 同一个人连着说的：只有第一条带头像和名字，后面的靠得近一点 */
+.dk-pv-msg[data-cont] .ll-msg-meta {
+  display: none;
+}
+.dk-pv-msg[data-cont] {
+  margin-top: calc(var(--ll-space-4) - var(--ll-space-14));
+}
+.dk-pv-msg[data-kind='event'] {
+  align-items: center;
+}
+/* 「以下是新消息」：金色的字，两边各一道淡金的线 */
+.dk-pv-new {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
+  font-size: var(--ll-text-sm);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ll-star);
+}
+.dk-pv-new::before,
+.dk-pv-new::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--ll-star) 30%, transparent);
+}

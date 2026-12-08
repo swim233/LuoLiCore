@@ -3,17 +3,15 @@ import { env } from '@luoli/ui/env';
 import { link } from '../model/link';
 import { desk } from '../state/desk';
 import { dimmed } from './dim';
-import { busyLeft, morphStore, motionBusy } from './morph';
+import { morphStore, motionBusy } from './morph';
 
-/* 桌面卡片的入场、退场（光涨开、细线换色，上移、外阴影、次要的变亮、多出几样；样式见 app.css 的「卡片的入场」和库的 surfaces/lit.css）：
-   入场的状态是卡片（.w-card，胶囊是 .cap）上的 data-lit-in 属性，由这里加、去掉。什么时候入场：
+/* 桌面卡片的入场、退场（光涨开、亮边亮一档、卡片上移；样式见 styles/desk.css 和库的 surfaces/lit.css）：
+   入场的状态是卡片（.w-card）上的 data-lit-in 属性，由这里加、去掉。什么时候入场：
    - 鼠标（触屏、笔不算，也要是能悬停的设备）在卡片里，或者键盘焦点（:focus-visible，含输入框）在卡片里；
-   - 整理模式（含退出时卡片落回去的那一段）、全屏开着（含进出的过渡）、形变进行中时不入场；这些开始时已经入场的马上退场（installLit 盯着）。
-   两个条件（鼠标在里面、焦点在里面）各记在卡片自己身上：挡着的事结束以后，鼠标在卡片里再动一下（onPointerMove）就补上入场，不会留着没有入场的状态。 */
+   - 全屏开着（含进出的过渡）、形变进行中时不入场；这些开始时已经入场的马上退场（installLit 盯着）。
+   两个条件（鼠标在里面、焦点在里面）各记在卡片自己身上：挡着的事结束以后，鼠标在卡片里再动一下（onPointerMove）就补上入场，不会留着没有入场的状态。
+   入场只改光和位置，不改内容。 */
 const ATTR = 'data-lit-in';
-/* 和核心服务的连接断了、整页压暗时（shell/dim.ts）不入场：光不涨开、卡片不上移；但按钮照旧出现（「缩小」「全屏」还能用）。
-   所以这时鼠标、键盘焦点在卡片里加的是 data-lit-peek，只有标题栏的按钮看它（app.css） */
-const PEEK = 'data-lit-peek';
 interface Inside {
   ptr: boolean;
   focus: boolean;
@@ -25,16 +23,9 @@ const of = (el: HTMLElement) => {
   return s;
 };
 
-/** 现在有没有什么挡着入场：整理模式、全屏、形变（含让位的动画） */
+/** 现在有没有什么挡着入场：全屏、形变 */
 export function litBlocked() {
-  const s = desk.get();
-  return (
-    s.arranging ||
-    s.arrLeaving ||
-    !!s.full ||
-    document.body.classList.contains('fs-open') ||
-    motionBusy()
-  );
+  return !!desk.get().full || document.body.classList.contains('fs-open') || motionBusy();
 }
 
 function flip(card: HTMLElement, attr: string, on: boolean) {
@@ -43,20 +34,18 @@ function flip(card: HTMLElement, attr: string, on: boolean) {
     else card.removeAttribute(attr);
   }
 }
+/* 和核心服务的连接断了、整页压暗时（shell/dim.ts）不入场：光不涨开、卡片不上移 */
 function apply(card: HTMLElement) {
   const s = of(card);
-  const on = (s.ptr || s.focus) && !litBlocked();
-  const dim = dimmed();
-  flip(card, ATTR, on && !dim);
-  flip(card, PEEK, on && dim);
+  flip(card, ATTR, (s.ptr || s.focus) && !litBlocked() && !dimmed());
 }
 
 type Ptr = ReactPointerEvent<HTMLElement>;
 /* 处理函数挂在 .w（部件外层，位置不动）上，入场的状态加在它里面的 .w-card 上。
    不挂在 .w-card 上：入场时卡片上移 2 像素，鼠标停在卡片最下面那 1～2 像素时，卡片一上移鼠标就出去了，退场落回来又进来，来回抖；
    .w 不跟着卡片挪，上移留下的那 2 像素仍算「在里面」 */
-const cardOf = (w: HTMLElement) => w.querySelector<HTMLElement>(':scope > .w-card, :scope > .cap');
-/** 部件外层（.w，胶囊是 .cap-wrap）上的处理函数：鼠标进出、移动，键盘焦点进出 */
+const cardOf = (w: HTMLElement) => w.querySelector<HTMLElement>(':scope > .w-card');
+/** 部件外层（.w）上的处理函数：鼠标进出、移动，键盘焦点进出 */
 export function litHandlers() {
   return {
     onPointerEnter(e: Ptr) {
@@ -73,7 +62,7 @@ export function litHandlers() {
       const card = cardOf(e.currentTarget);
       if (!card) return;
       of(card).ptr = true;
-      if (!card.hasAttribute(ATTR) && !card.hasAttribute(PEEK)) apply(card);
+      if (!card.hasAttribute(ATTR)) apply(card);
     },
     onPointerLeave(e: Ptr) {
       const card = cardOf(e.currentTarget);
@@ -109,8 +98,7 @@ function reconcile() {
   settleTimer = 0;
   if (litBlocked()) return;
   const top = pointer ? document.elementFromPoint(pointer.x, pointer.y) : null;
-  for (const card of document.querySelectorAll<HTMLElement>('.w-card, .cap')) {
-    if (card.closest('[data-clone], #fs, #ghosts, .drag-clone')) continue;
+  for (const card of document.querySelectorAll<HTMLElement>('.desk .w-card')) {
     const wrap = card.parentElement;
     if (!wrap) continue;
     of(card).ptr = !!top && wrap.contains(top);
@@ -127,9 +115,8 @@ function scheduleReconcile() {
   settleTimer = requestAnimationFrame(step);
 }
 
-/** 启动时调一次：有什么开始挡着入场（整理、全屏、形变）时，已经入场的卡片全部退场；挡着的事都结束时，鼠标停着的那张卡片入场 */
+/** 启动时调一次：有什么开始挡着入场（全屏、形变）时，已经入场的卡片全部退场；挡着的事都结束时，鼠标停着的那张卡片入场 */
 export function installLit() {
-  let wait = 0;
   let wasBlocked = false;
   const sync = () => {
     if (!litBlocked()) {
@@ -141,25 +128,15 @@ export function installLit() {
       return;
     }
     wasBlocked = true;
-    /* 形变的复制层（[data-clone]）不动：它带着复制那一刻的入场状态，要一直保持到淡出 */
-    for (const el of document.querySelectorAll<HTMLElement>(
-      `.w-card:is([${ATTR}], [${PEEK}]), .cap:is([${ATTR}], [${PEEK}])`,
-    ))
-      if (!el.closest('[data-clone]')) {
-        el.removeAttribute(ATTR);
-        el.removeAttribute(PEEK);
-      }
-    /* 只因为按时间算的「忙」挡着时，没有谁会通知它结束：到时再看一次 */
-    clearTimeout(wait);
-    const left = busyLeft();
-    if (left > 0) wait = window.setTimeout(sync, left + 30);
+    /* 形变的复制层不在桌面里，不受影响：它带着复制那一刻的入场状态，要一直保持到淡出 */
+    for (const el of document.querySelectorAll<HTMLElement>(`.desk .w-card[${ATTR}]`))
+      el.removeAttribute(ATTR);
   };
   desk.subscribe(sync);
   morphStore.subscribe(sync);
-  /* 连接断开、恢复：已经入场的退场（换成只出按钮），鼠标还停在上面的，恢复以后照常入场 */
+  /* 连接断开、恢复：已经入场的退场，鼠标还停在上面的，恢复以后照常入场 */
   link.subscribe(() => {
-    for (const card of document.querySelectorAll<HTMLElement>('.w-card, .cap')) {
-      if (card.closest('[data-clone], #fs, #ghosts, .drag-clone')) continue;
+    for (const card of document.querySelectorAll<HTMLElement>('.desk .w-card')) {
       apply(card);
     }
   });

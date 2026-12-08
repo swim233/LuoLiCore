@@ -6,16 +6,14 @@ import { fxWorker } from './fx/client';
 import { MotionConfig } from 'motion/react';
 import { ChatMentions } from '@luoli/ui/chat';
 import { useMotionOn } from '@luoli/ui/motion';
-import { DeskWrap } from './shell/Desk';
+import { Desk } from './shell/Desk';
 import { TopBar } from './shell/TopBar';
 import { FullscreenLayer } from './shell/FullscreenLayer';
 import { NowPopLayer } from './shell/NowPopLayer';
-import { MorphHost, motionBusy } from './shell/morph';
+import { motionBusy } from './shell/morph';
 import { Toaster } from '@luoli/ui/overlay';
-import { ArrangeBar, Pop, Tray } from './shell/Overlays';
+import { Pop } from './shell/Overlays';
 import { devSlot } from './lib/dev-slot';
-import { setArranging } from './state/actions';
-import { useDesk } from './state/desk';
 import { useAssistant } from './model/who';
 
 export function App() {
@@ -37,8 +35,6 @@ export function App() {
   }, [motionPref]);
   /* 正文里「提到洛璃」的高亮要认的名字（助手的显示名、唤醒词、bot 的 @用户名，由服务告诉面板）：在根上交给库的 ChatMentions */
   const assistant = useAssistant();
-  const arranging = useDesk((s) => s.arranging);
-  const arrLeaving = useDesk((s) => s.arrLeaving);
   const skyRef = useRef<HTMLCanvasElement>(null);
   const fxRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -65,10 +61,6 @@ export function App() {
     r.classList.toggle('still', !motion);
     sky.sync();
   }, [motion]);
-  useEffect(() => {
-    document.body.classList.toggle('arranging', arranging);
-    document.body.classList.toggle('arr-leaving', arrLeaving);
-  }, [arranging, arrLeaving]);
   return (
     <MotionConfig reducedMotion={motion ? 'never' : 'always'}>
       <ChatMentions value={assistant}>
@@ -114,18 +106,13 @@ export function App() {
           <h1 className="sr-only">
             {import.meta.env.DEV ? 'LuoLi 星夜桌面（开发模式，模拟数据）' : 'LuoLi 星夜桌面'}
           </h1>
-          <ArrangeBar onDone={() => setArranging(false)} />
           <main className="main" id="main">
-            <DeskWrap />
+            <Desk />
           </main>
         </div>
         <NowPopLayer />
-        <Tray />
         <FullscreenLayer />
         <TopBar />
-        <div className="ghosts" id="ghosts" aria-hidden="true">
-          <MorphHost host="ghosts" />
-        </div>
         <canvas id="fx" className="fx" ref={fxRef} aria-hidden="true" />
         <Pop />
         {DevPanel && <DevPanel />}

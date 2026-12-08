@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { Badge } from '../components/Badge';
-import { getDef, useDefsRev, useDesk } from '../state/desk';
+import { getDef, useDesk } from '../state/desk';
 import { openFull } from '../state/actions';
 
-/* 顶栏中间的标签条：开着任意一个全屏时出现，五个标签（此刻、会话、对话、今日概况、任务），带图标（此刻的是徽记）；选中的是正开着的那个，点别的换过去。
+/* 顶栏中间的标签条：开着任意一个全屏时出现，固定五个标签（此刻、会话、对话、今日概况、任务），带图标（此刻的是徽记）；选中的是正开着的那个，点别的换过去。
    开着「设置」的全屏时五个都不选中。用库的 Tabs（药丸，32 高）：方向键走到就选中（activateOnFocus），只有选中的在 Tab 键的顺序里（一个都没选中时是第一个）。
    - 出现、消失：整条淡入淡出加上下挪几像素（styles/top.css 的 .top-tabs[data-on]），CSS 过渡，反复开关能中途反向；没有全屏时整条 visibility: hidden，
      不在 Tab 顺序里、点不到；
@@ -13,11 +13,9 @@ import { openFull } from '../state/actions';
    - 中线始终在页面正中：位置由样式定（.top-mid 铺满整个顶栏、居中），不跟着左边状态钮的宽度走。 */
 const TABS = ['now', 'sessions', 'chat', 'today', 'tasks'];
 export function TopTabs() {
-  useDefsRev();
   const cur = useDesk((s) => s.full?.id ?? null);
   const on = useDesk((s) => !!s.full);
-  const ids = TABS.filter((id) => getDef(id));
-  const value = cur && ids.includes(cur) ? cur : null;
+  const value = cur && TABS.includes(cur) ? cur : null;
   const listRef = useRef<HTMLDivElement>(null);
   const sliderRef = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -43,7 +41,7 @@ export function TopTabs() {
     const ro = new ResizeObserver(place);
     ro.observe(list);
     return () => ro.disconnect();
-  }, [value, ids.length]);
+  }, [value]);
   return (
     <div className="top-mid">
       <Tabs
@@ -54,7 +52,7 @@ export function TopTabs() {
       >
         <TabList className="top-tabs-list" aria-label="切换部件" activateOnFocus ref={listRef}>
           <span className="top-slider" ref={sliderRef} aria-hidden="true" />
-          {ids.map((id) => {
+          {TABS.map((id) => {
             const def = getDef(id)!;
             return (
               <Tab key={id} value={id}>

@@ -1,21 +1,16 @@
 import { cssRGB } from '@luoli/ui/util';
 import { faces } from './faces';
-import type { FrameSpec, Rect } from './morph';
+import type { FrameSpec, Halo, Rect } from './morph';
 
-/* 部件在桌面上现在的样子：普通大小的卡片，或缩略的胶囊 */
+/* 部件在桌面上的卡片：.w 是外层（位置），.w-card 是里面的光面。没有卡片的部件（此刻、设置）是 null */
 export interface Face {
   id: string;
   el: HTMLElement;
   inner: HTMLElement;
-  kind: 'card' | 'now' | 'cap';
 }
 export function deskFace(id: string): Face | null {
   const f = faces(id);
-  if (f.wrap?.isConnected && f.card)
-    return { id, el: f.wrap, inner: f.card, kind: id === 'now' ? 'now' : 'card' };
-  if (f.cap?.isConnected && f.capBtn && !f.cap.hasAttribute('data-placeholder'))
-    return { id, el: f.cap, inner: f.capBtn, kind: 'cap' };
-  return null;
+  return f.wrap?.isConnected && f.card ? { id, el: f.wrap, inner: f.card } : null;
 }
 export const rectOf = (r: DOMRect | Rect): Rect => ({
   left: r.left,
@@ -65,14 +60,23 @@ function litRing(cs: CSSStyleDeclaration): string {
   return `rgba(${hue[0]}, ${hue[1]}, ${hue[2]}, ${hue[3] * share})`;
 }
 
-/* 外框在某个位置上的样子：照抄那张卡片（或胶囊）算好的底色、边框、圆角。
-   光面没有边框：边线取里面四周那圈亮边的颜色（卡片、胶囊、全屏窗口都一样），压在底色上 */
-export function frameAt(
-  inner: HTMLElement,
-  r: Rect,
-  kind: 'card' | 'now' | 'cap',
-  opacity = 1,
-): FrameSpec {
+/* 光面外面的亮边：一圈 1 像素的线（ring）加一团光晕（glow），颜色都是窗口此刻的光的颜色（--ll-lit-hue）占几成（库的 lit.css 里同样的算法）。
+   入场着的（鼠标在卡片里，data-lit-in）取 -in 的那一档。形变的外框带着它，两头的亮边才接得上 */
+function litHalo(inner: HTMLElement, cs: CSSStyleDeclaration): Halo | undefined {
+  const hue = rgbaOf(cs.getPropertyValue('--ll-lit-hue').trim());
+  if (!hue) return undefined;
+  const lit = inner.hasAttribute('data-lit-in') ? '-in' : '';
+  const share = (name: string) => Math.max(0, parseFloat(cs.getPropertyValue(name)) / 100 || 0);
+  const at = (a: number): [number, number, number, number] => [hue[0], hue[1], hue[2], hue[3] * a];
+  return {
+    ring: at(share('--ll-lit-halo-ring' + lit)),
+    glow: at(share('--ll-lit-halo-glow' + lit)),
+  };
+}
+
+/* 外框在某个位置上的样子：照抄那张卡片（或全屏窗口）算好的底色、边框、圆角、外面的亮边。
+   光面没有边框：边线取里面四周那圈亮边的颜色（卡片、全屏窗口都一样），压在底色上 */
+export function frameAt(inner: HTMLElement, r: Rect, opacity = 1): FrameSpec {
   const cs = getComputedStyle(inner);
   const page = cssRGB('--ll-bg').split(',').map(Number);
   const bg = over(cs.backgroundColor, page);
@@ -83,9 +87,10 @@ export function frameAt(
     top: r.top,
     width: r.width,
     height: r.height,
-    radius: kind === 'cap' ? r.height / 2 : parseFloat(cs.borderTopLeftRadius) || 16,
+    radius: parseFloat(cs.borderTopLeftRadius) || 16,
     bg,
     bd,
+    halo: litHalo(inner, cs),
     opacity,
   };
 }
@@ -104,9 +109,9 @@ export function occluded(face: Face, r: Rect) {
       const x = r.left + 6 + ((r.width - 12) * i) / 4,
         y = r.top + 6 + ((r.height - 12) * j) / 2;
       if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) continue;
-      const hit = document.elementsFromPoint(x, y).find((n) => !n.closest('#fs, #ghosts'));
+      const hit = document.elementsFromPoint(x, y).find((n) => !n.closest('#fs'));
       if (!hit || face.el.contains(hit)) continue;
-      const o = hit.closest('.w, .cap-wrap, .top, [data-dev], .tray, .arrange-bar');
+      const o = hit.closest('.w, .top, [data-dev]');
       if (o && !face.el.contains(o) && !o.contains(face.el)) return true;
     }
   return false;
@@ -120,7 +125,7 @@ export const shrinkRect = (r: Rect, k: number): Rect => ({
 
 /* 滚动驱动的动画（窗格上下的渐变和模糊，见 @luoli/ui 的 scroll/pane.css）此刻该有的透明度。
    刚挂上的窗口里这些动画还没有开始（pending）：时间线要到下一帧才有当前时间，这时读到的是基准值（透明度 0）；
-   从胶囊展开、全屏退回桌面时，复制层是在挂上的那一刻复制的，把这个 0 写死进去，副本里上下的渐变就一直是没有的，
+   全屏退回桌面时，复制层是在挂上的那一刻复制的，把这个 0 写死进去，副本里上下的渐变就一直是没有的，
    滚进头部、输入框下面的内容露出来压在它们上面。这里按动画自己的关键帧、范围和滚动区此刻的位置直接算出该有的值。
    算不了（时间线已经有当前时间、不是纵向、没有滚动范围、不是线性缓动、关键帧里不只是透明度、范围的写法认不得）就返回 null，
    调用的地方照旧用读到的值 */
@@ -191,14 +196,10 @@ export function cloneFace(face: Face): CloneEl {
   const c = src.cloneNode(true) as CloneEl;
   c.removeAttribute('id');
   c.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
-  c.classList.remove('is-active', 'is-placeholder');
   c.removeAttribute('data-lifted');
-  c.removeAttribute('data-hide');
-  c.removeAttribute('data-placeholder');
   c.classList.add('is-frozen', 'is-morphing');
-  c.querySelectorAll('.ll-edge[data-run]').forEach((n) => n.removeAttribute('data-run'));
-  /* 光面（卡片、胶囊）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色、按钮长出来、上移）。复制层留着 data-lit-in，
-     复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光、位置、按钮都不跳；
+  /* 光面（卡片）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色、上移）。复制层留着 data-lit-in，
+     复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光、位置都不跳；
      之后随内容层一起淡出，不再收回去，也不会再入场（复制层不响应鼠标，lit.ts 也不碰它）。亮一下是一段动画，复制层不带，停在平时的亮度 */
   c.querySelectorAll('[data-lit-flash]').forEach((n) => n.removeAttribute('data-lit-flash'));
   c.setAttribute('aria-hidden', 'true');

@@ -18,7 +18,7 @@ import { fsBusy, openFull } from '../state/actions';
 import { desk, useDesk } from '../state/desk';
 import { togglePop, useNowPop } from '../state/now-pop';
 
-/* 顶栏的状态钮：并掉原来的状态、「此刻」的胶囊和左上角的名字。里面从左到右：徽记、名字（金色）、状态、后面跟着的内容（样式在 styles/top.css）。
+/* 顶栏的状态钮：并掉原来的状态、「此刻」和左上角的名字。里面从左到右：徽记、名字（金色）、状态、后面跟着的内容（样式在 styles/top.css）。
    显示什么见 model/status-bar.ts：空闲时后面一句最淡的小字；工作中变金、展开成一条（最宽 720）：一道竖线、所在的会话、正在输出的那一句、用时；
    出错、离线各是自己的字；连不上核心服务时写「连接中断」，右边一个「立即重连」。
    点它：桌面上浮出「此刻」的小窗，再点收起；全屏开着时切到「此刻」的全屏。

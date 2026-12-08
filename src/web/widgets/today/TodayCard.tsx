@@ -1,120 +1,114 @@
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
-import { Empty, Meter, Roll, Tag } from '@luoli/ui/controls';
+import { Empty, Meter, Roll, Row, Tag, Title } from '@luoli/ui/controls';
 import { nf } from '@luoli/ui/util';
-import { Pane } from '@luoli/ui/scroll';
 import { db } from '../../model/db';
-import type { TodaySummary } from '../../model/types';
-import { bars, clampHour, normalizeHours } from './chart';
+import type { CardProps } from '../types';
+import { clampHour, normalizeHours, nowTag } from './chart';
 import { abbrCount, heroScale } from './format';
 import { HourChart } from './HourChart';
+import { useToday } from './useToday';
 
-/* 今日概况在桌面上的卡片（普通视图），分小、大两种形态（ViewProps.form，样式按卡片上的 data-form 分，大形态里再按卡片的宽高排，见 styles/today.css）。
-   两种形态的内容都渲染着，样式把不属于这个形态的藏起来（.td-sm 只在小形态里、.td-lg 只在大形态里）：
-   这样回复数的大字、各个滚动的数字不会因为改尺寸（1×1 ↔ 2×1 等）重新挂载，形变的副本里也都是现成的数；
-   小形态：回复数的大字，右边缓存命中率和失败数，下面今天每小时的柱子（入场时长高一点，下面出钟点的刻度）；
-   大形态：回复数的大字、四项数字、每小时的曲线（入场时出刻度和两个读数），又高的时候下面是「各会话今天的回复」（自己一个窗格，滚动）。 */
-export function TodayCard({ t, now }: { t: TodaySummary; now: number }) {
-  const hours = normalizeHours(t.hours ?? []);
-  const nowHour = clampHour(now);
-  const hit = t.inputTokens ? t.cacheReadTokens / t.inputTokens : 0;
-  const pct = (v: number) => v.toFixed(1) + '%';
-  const rows = [...t.conversations].sort((a, b) => b.replies - a.replies).slice(0, 12);
-  const max = rows.length ? rows[0].replies : 1;
-  const failCls = t.failedReplies > 0 ? 'td-bad' : undefined;
-  return (
-    <div className="td">
-      <div className="td-main">
-        <div
-          className="td-hero"
-          style={
-            {
-              '--td-k': heroScale(t.replies, 'large'),
-              '--td-ks': heroScale(t.replies, 'small'),
-            } as CSSProperties
-          }
-        >
-          <Roll className="td-big w-big" value={t.replies} />
-          <span className="td-unit">次回复</span>
-        </div>
+/* 「今日概况」在桌面上的卡片（第三列、下面两行）：从上到下是
+   - 很大的渐变数字（今天的回复数，从 0 滚上来；5 位起按位数缩小）加「次回复」；
+   - 每小时的回复画成面积曲线（抹平、只画到现在），右上角一个小标签「现在 19 点 · 1」（今天没有回复时没有）；
+   - 四个读数：输入、输出、缓存命中、失败（token 数缩写，悬停看全；失败不是 0 时用出错色），第一个的左边和最后一个的右边在 20 的线上，中间等距；
+   - 各会话今天的回复前三名：名字、数、下面一道按比例的细条（最多的是满的）；没有回复时这一块不出。
+   数据见 useToday.ts，样式在 styles/card-today.css。 */
+/* 放不下时从最后一名起整行藏掉（至少留一行），不出滚动条、不留半截 */
+function fitRank(card: HTMLElement) {
+  const rows = [...(card.querySelector('.dk-td-rows')?.children ?? [])] as HTMLElement[];
+  for (const r of rows) r.removeAttribute('data-clip');
+  let n = rows.length;
+  while (n > 1 && card.scrollHeight > card.clientHeight + 0.5)
+    rows[--n].setAttribute('data-clip', '');
+}
 
-        <div className="td-sum td-sm w-q w-up">
-          <Tag className="td-pill" hue="var(--ll-lit-hue)" size="md">
-            缓存
-            <Roll value={hit * 100} fmt={pct} />
-          </Tag>
-          <p className={failCls}>
-            失败
-            <Roll value={t.failedReplies} />
-          </p>
-        </div>
-        <div className="td-bars-box td-sm">
-          <div className="td-bars" aria-hidden="true">
-            {bars(hours, nowHour).map((b) => (
-              <i key={b.hour} data-kind={b.kind} style={{ height: b.pct + '%' }} />
-            ))}
-          </div>
-          <div className="td-hrs w-x" aria-hidden="true">
-            <span>0 点</span>
-            <span>6</span>
-            <span>12</span>
-            <span>18</span>
-            <span>24</span>
-          </div>
-        </div>
-
-        <dl className="td-stats td-lg w-q w-up">
-          <div title={nf(t.inputTokens)}>
-            <dt>输入</dt>
-            <dd>
-              <Roll value={t.inputTokens} fmt={abbrCount} />
-            </dd>
-          </div>
-          <div title={nf(t.outputTokens)}>
-            <dt>输出</dt>
-            <dd>
-              <Roll value={t.outputTokens} fmt={abbrCount} />
-            </dd>
-          </div>
-          <div>
-            <dt>缓存命中</dt>
-            <dd>
-              <Roll value={hit * 100} fmt={pct} />
-            </dd>
-          </div>
-          <div>
-            <dt>失败</dt>
-            <dd className={failCls}>
-              <Roll value={t.failedReplies} />
-            </dd>
-          </div>
-        </dl>
-        <HourChart hours={hours} now={nowHour} />
+export function TodayCard({ handle }: CardProps) {
+  const { phase, t, nowHour } = useToday(handle);
+  const card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (card.current) fitRank(card.current);
+  });
+  useEffect(() => {
+    const el = card.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => fitRank(el));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+  if (phase === 'down' || (!db.today && phase === 'loading'))
+    return (
+      <div className="dk-note">
+        <Empty flat title={phase === 'down' ? '与核心服务的连接中断' : '加载中…'}>
+          {phase === 'down' ? '自动重连中' : undefined}
+        </Empty>
       </div>
-
-      <Pane className="td-list td-lg">
-        <div className="td-list-sc ll-pane-sc">
-          <div className="stat">
-            <div className="ll-stat-line">
-              <b>各会话今天的回复</b>
-            </div>
-            <div className="per-conv">
-              {!rows.length && <Empty flat>今天还没有回复</Empty>}
-              {rows.map((c) => {
-                const title = c.title || db.conv(c.id)?.title || '会话';
-                return (
-                  <div className="per-row" key={c.id}>
-                    <span>{title}</span>
-                    <Meter value={c.replies / max} label={title} />
-                    <span>
-                      <Roll value={c.replies} />
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+    );
+  const hours = normalizeHours(t.hours ?? []);
+  const now = clampHour(nowHour);
+  const hit = t.inputTokens ? t.cacheReadTokens / t.inputTokens : 0;
+  const rank = t.conversations
+    .filter((c) => c.replies > 0)
+    .sort((a, b) => b.replies - a.replies)
+    .slice(0, 3);
+  const max = rank[0]?.replies ?? 1;
+  const tag = nowTag(hours, now);
+  return (
+    <div className="dk-td" ref={card}>
+      <div className="dk-big" style={{ '--dk-big-k': heroScale(t.replies) } as CSSProperties}>
+        <Roll className="dk-big-n" value={t.replies} />
+        <span className="dk-big-unit">次回复</span>
+      </div>
+      <div className="dk-td-curve">
+        <HourChart hours={hours} now={now} bare />
+        {tag && (
+          <Tag className="dk-td-tag" hue="var(--ll-lit-hue)" size="md">
+            {tag}
+          </Tag>
+        )}
+      </div>
+      <dl className="dk-td-read">
+        <div title={nf(t.inputTokens)}>
+          <dt>输入</dt>
+          <dd>
+            <Roll value={t.inputTokens} fmt={abbrCount} />
+          </dd>
+        </div>
+        <div title={nf(t.outputTokens)}>
+          <dt>输出</dt>
+          <dd>
+            <Roll value={t.outputTokens} fmt={abbrCount} />
+          </dd>
+        </div>
+        <div>
+          <dt>缓存命中</dt>
+          <dd>
+            <Roll value={hit * 100} fmt={(v) => v.toFixed(1) + '%'} />
+          </dd>
+        </div>
+        <div>
+          <dt>失败</dt>
+          <dd data-bad={t.failedReplies > 0 ? '' : undefined}>
+            <Roll value={t.failedReplies} />
+          </dd>
+        </div>
+      </dl>
+      {rank.length > 0 && (
+        <div className="dk-td-rank">
+          <Title level="sec">各会话今天的回复</Title>
+          <div className="dk-td-rows">
+            {rank.map((c) => {
+              const name = c.title || db.conv(c.id)?.title || '会话';
+              return (
+                <Row key={c.id} lines={1} title={name} side={<span>{c.replies}</span>}>
+                  <Meter size="xs" className="ll-row-bar" value={c.replies / max} label={name} />
+                </Row>
+              );
+            })}
           </div>
         </div>
-      </Pane>
+      )}
     </div>
   );
 }

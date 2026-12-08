@@ -322,7 +322,7 @@ export class MockServer implements Api {
     });
     return row;
   }
-  /** 今日概况换了数据档位：按现在的档位把汇总推给客户端（卡片、胶囊、全屏跟着变） */
+  /** 今日概况换了数据档位：按现在的档位把汇总推给客户端（卡片、全屏跟着变） */
   pushToday() {
     this.fire(() => this.hooks!.today(this.todayNow()));
   }

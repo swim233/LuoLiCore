@@ -9,7 +9,7 @@ import type { CursorRef } from '@luoli/ui/chat';
    - 位置等排定了再量：放完的那一刻刚渲染完、还没画出来，页面上这一刻的排版还可能要变（对话里回复一结束，输入框上方多出「正在回复」
      一行、时间线滚到最底下都要隔一两帧才排定，光标跟着挪几十像素），所以从下一帧起每帧量，连着两帧一样才散。
      光标不占宽度，位置取光标里那颗星（库的 .ll-cursor-star）；
-   - 哪些地方：只有看得见的光标才散：藏着的、形变中的、浮起前的副本（[data-hide]、[data-lifted]、.fs-morph、.ghosts）不散，
+   - 哪些地方：只有看得见的光标才散：藏着的、形变中的、浮起前的副本（[data-lifted]、.fs-morph）不散，
      全屏时只有全屏里的散；一次回复最多两处（MAX_BURSTS）；
    - 没有看得见的光标（对话部件不在）：reply:end 时从顶栏的徽记散开（stardustAtEnd）；
    - 中止、出错没有星尘（Typed 的 onRevealed 只有回复正常完成才通知；reply:end 也只在正常完成时有）；关掉动画不放。 */
@@ -47,7 +47,7 @@ function replyOf(convId: string): Reply {
 
 /** 这个光标现在看得见时，里面那颗星的范围；看不见（藏着的副本、不在窗口里、没有大小）是 null */
 function visibleStar(c: Element): DOMRect | null {
-  if (c.closest('[data-hide], [data-lifted], .fs-morph, .ghosts')) return null;
+  if (c.closest('[data-lifted], .fs-morph')) return null;
   if (desk.get().full && !c.closest('#fs')) return null;
   const r = (c.querySelector('.ll-cursor-star') ?? c).getBoundingClientRect();
   const inView =

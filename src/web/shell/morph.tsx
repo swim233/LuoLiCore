@@ -38,10 +38,17 @@ export interface Rect {
   width: number;
   height: number;
 }
+/** 光面外面的亮边：1 像素的一圈（ring）和一团光晕（glow），颜色是 [r, g, b, a]（a 是半透明的程度，压在后面的东西上） */
+export interface Halo {
+  ring: [number, number, number, number];
+  glow: [number, number, number, number];
+}
 export interface FrameSpec extends Rect {
   radius: number;
   bg: string; // 不透明的底色
   bd: string; // 不透明的边线色（半透明的边线色事先压在底色上）
+  /** 外面的亮边；没有就不画（两头都有时随进度从起点的颜色换到终点的） */
+  halo?: Halo;
   opacity: number;
 }
 export interface LayerSpec {
@@ -63,7 +70,6 @@ export interface LayerSpec {
 export interface MorphRec {
   key: number;
   id: string;
-  host: 'ghosts' | 'fs';
   dur: number;
   /** 起点和终点：进度 p 从 A 走到 B（按创建时的方向）；反向就是 p 走回 A */
   A: FrameSpec;
@@ -71,28 +77,18 @@ export interface MorphRec {
   /** 现在要去的那端：1 去 B，0 回 A */
   dir: 0 | 1;
   layers: LayerSpec[];
-  /** 跟着外框走的内容层以外的小件（光晕、胶囊的底纹）：挂进内容层容器，形变结束时一起移除 */
-  extras: HTMLElement[];
-  /** 每一帧收到进度 p（0 在起点，1 在终点），用来驱动暗层、光晕、图标条这些不跟矩形走的东西 */
+  /** 每一帧收到进度 p（0 在起点，1 在终点），用来驱动暗层这些不跟矩形走的东西 */
   drivers: ((g: number) => void)[];
   /** 到达某一端（0 起点、1 终点）时调用；完成后外框和复制的内容层都会被移除 */
   settle: (dir: 0 | 1) => void;
+  /** 全屏形变的种类：open 打开、close 关闭、switch 切换 */
   kind?: string;
-  /** 桌面上的形变：起点（重排之前）是哪种样子（card、now、cap）；反向时用来判断新的操作是不是把它变回去 */
-  beforeKind?: string;
-  /** 桌面上的形变：终点是哪种样子；faceTarget 为真表示终点矩形就是那个真实元素的位置（可以跟着它走） */
-  afterKind?: string;
-  faceTarget?: boolean;
-  /** 桌面上的形变期间藏着的那个真实元素（反向时换成新的那个） */
-  hide?: HTMLElement;
   /** 外框的矩形不动（切换部件）：进度由计时给，不从矩形反推 */
   timeDriven?: boolean;
   pv?: MotionValue<number>;
   pAnim?: { stop: () => void };
   pTarget?: number;
   shell?: { update: (p: number, R?: Rect) => void };
-  /** 终点跟着真实元素走：别的重排把它的位置挪了，外框不跳，平滑地落到它此刻的位置上（off 是改道那一刻的差，随进度走到 1 衰减成 0） */
-  fb?: { rect: Rect; off: Rect; p0: number } | null;
   frameEl?: HTMLElement | null;
   layersHost?: HTMLElement | null;
   dead?: boolean;
@@ -107,8 +103,6 @@ export const sstep = (x: number, a: number, b: number) => {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
-/* 胶囊和全屏窗口的长宽比差十几倍：胶囊的内容最多放大到 1.25 倍、晚一点才浮出来 */
-export const CAP_MAX = 1.25;
 /* 光面的光（和抖动）在两端之间换手的进度范围 */
 const GLOW_WIN: [number, number] = [0.1, 0.9];
 export function lay(
@@ -129,26 +123,8 @@ export function lay(
     o,
   );
 }
-export const capLay = (el: HTMLElement, rect: Rect, role: 'in' | 'out') =>
-  lay(
-    el,
-    rect,
-    role,
-    role === 'out'
-      ? { win: [0, 0.4], blur: 6, maxS: CAP_MAX }
-      : { win: [0.4, 0.84], blur: 6, maxS: CAP_MAX },
-  );
-
-/* 还有动画在走吗：形变、桌面卡片让位的 layout 动画（relayout 里记下它会走到什么时候）、拖动副本飞回。
-   「动画」开关在这时候拨，新设置要等它们都走完才生效：否则 html 上的 .still（所有过渡变成 .12 秒）会立刻套在逐帧写的小件上，速度突变，拨回来又跳一次 */
-let busyUntil = 0;
-export const markBusy = (ms: number) => {
-  busyUntil = Math.max(busyUntil, performance.now() + ms);
-};
-/** 按时间算的「忙」还要多久（毫秒）；形变本身有进度记录，不算在内 */
-export const busyLeft = () => Math.max(0, busyUntil - performance.now());
-export const motionBusy = () =>
-  morphStore.get().list.some((m) => !m.dead) || performance.now() < busyUntil;
+/* 还有形变在走吗。「动画」开关在这时候拨，新设置要等它们都走完才生效：否则 html 上的 .still（所有过渡变成 .12 秒）会立刻套在逐帧写的小件上，速度突变，拨回来又跳一次 */
+export const motionBusy = () => morphStore.get().list.some((m) => !m.dead);
 const active = () => morphStore.get().list;
 
 /* 外框在两端矩形之间走到哪了：用四条边的位置反推（外框动画对每条边都是同一条缓动，所以每条边的进度都一样） */
@@ -272,43 +248,12 @@ function applyLayer(L: LayerSpec, R: Rect, g: number) {
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-/* 终点此刻在哪：普通情况就是 B；跟着真实元素走时，是它现在的位置加上改道那一刻留下的差（差随进度走到 1 衰减成 0，反向时保持原样） */
-function bAt(m: MorphRec, p: number): Rect {
-  const fb = m.fb;
-  if (!fb) return m.B;
-  const r = fb.rect;
-  const f = p >= fb.p0 ? (fb.p0 >= 0.999 ? 0 : (1 - p) / (1 - fb.p0)) : 1;
-  return {
-    left: r.left + fb.off.left * f,
-    top: r.top + fb.off.top * f,
-    width: r.width + fb.off.width * f,
-    height: r.height + fb.off.height * f,
-  };
-}
 function frameRectAt(m: MorphRec, p: number): Rect {
-  const B = bAt(m, p);
   return {
-    left: lerp(m.A.left, B.left, p),
-    top: lerp(m.A.top, B.top, p),
-    width: lerp(m.A.width, B.width, p),
-    height: lerp(m.A.height, B.height, p),
-  };
-}
-/* 终点换成新的矩形 r（别的重排把那个真实元素挪到了这里，用重排之后的最终位置，不读正在位移的元素）：
-   从此刻起外框的矩形不变，之后平滑地落到 r 上 */
-export function followTarget(m: MorphRec, r: Rect) {
-  if (m.dead) return;
-  const p = clamp(m.pv!.get(), 0, 1);
-  const cur = bAt(m, p);
-  m.fb = {
-    rect: r,
-    p0: p,
-    off: {
-      left: cur.left - r.left,
-      top: cur.top - r.top,
-      width: cur.width - r.width,
-      height: cur.height - r.height,
-    },
+    left: lerp(m.A.left, m.B.left, p),
+    top: lerp(m.A.top, m.B.top, p),
+    width: lerp(m.A.width, m.B.width, p),
+    height: lerp(m.A.height, m.B.height, p),
   };
 }
 let loopOn = false;
@@ -345,12 +290,9 @@ function stopLoop() {
   cancelFrame(tick);
 }
 
-export function startMorph(
-  spec: Omit<MorphRec, 'key' | 'dir' | 'g' | 'go' | 'dead' | 'extras'> & { extras?: HTMLElement[] },
-): MorphRec {
+export function startMorph(spec: Omit<MorphRec, 'key' | 'dir' | 'g' | 'go' | 'dead'>): MorphRec {
   spec.dur *= SLOW;
   const m: MorphRec = Object.assign(spec, {
-    extras: spec.extras || [],
     key: ++keySeq,
     dir: 1 as 0 | 1,
     g: 0,
@@ -519,7 +461,6 @@ export function finishMorph(m: MorphRec, dir: 0 | 1 = m.dir) {
   m.layers.forEach((L) => {
     if (L.el.dataset.clone === '1') L.el.remove();
   });
-  m.extras.forEach((e) => e.remove());
   runWaiters();
 }
 
@@ -620,7 +561,6 @@ function MorphWrap({ m }: { m: MorphRec }) {
     const host = ref.current;
     if (!host) return;
     m.layersHost = host;
-    for (const e of m.extras) host.append(e);
     for (const L of m.layers) {
       if (L.el.parentNode !== host && L.el.dataset.clone === '1') {
         host.append(L.el);
@@ -641,8 +581,8 @@ function MorphWrap({ m }: { m: MorphRec }) {
   );
 }
 
-export function MorphHost({ host }: { host: 'ghosts' | 'fs' }) {
-  const list = useStore(morphStore, (s) => s.list).filter((m) => m.host === host);
+export function MorphHost() {
+  const list = useStore(morphStore, (s) => s.list);
   return (
     <>
       {list.map((m) => (

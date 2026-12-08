@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
-import { getDef, useDefsRev, useDesk } from '../state/desk';
+import { getDef, useDesk } from '../state/desk';
 import { closeFull, openFull } from '../state/actions';
+import { viewGroup } from '../model/settings-nav';
+import { entryGroup } from '../widgets/settings/entry';
 import { StatusButton } from './StatusButton';
 import { TopTabs } from './TopTabs';
 
@@ -9,7 +11,6 @@ import { TopTabs } from './TopTabs';
    「设置」钮和标签是同一种药丸（库的 .ll-tab：32 高、图标 14）：点了开「设置」的全屏，开着时是选中的样子，再点还原。
    左边的槽占满剩下的宽度；标签条出现时槽的最大宽度改成「页面正中到标签条左边」：条再宽也不把标签条推走，要碰上时条先截短（styles/top.css 的 --tabs-w 是量出来的标签条宽度） */
 export function TopBar() {
-  useDefsRev();
   const inSettings = useDesk((s) => s.full?.id === 'settings');
   const tabsOn = useDesk((s) => !!s.full);
   const settings = getDef('settings');
@@ -36,7 +37,11 @@ export function TopBar() {
           type="button"
           className="ll-tab top-set"
           aria-current={inSettings ? 'true' : undefined}
-          onClick={() => (inSettings ? closeFull() : openFull('settings'))}
+          onClick={() => {
+            if (inSettings) return void closeFull();
+            viewGroup(entryGroup());
+            openFull('settings');
+          }}
         >
           {settings?.icon}
           设置

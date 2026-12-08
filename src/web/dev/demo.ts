@@ -11,16 +11,12 @@ import { mockServer as server } from './mock-server';
 import { mockSource } from './mock-source';
 import { DEMO_ADDS } from './mock-memory';
 import { PEOPLE, UIDS, imgPart, loadData } from './seed';
-import { addWidget, relayout, removeWidget } from '../state/actions';
-import { resetLayoutToDefault } from '../state/appearance';
-import { hasDef } from '../state/desk';
 import { toast } from '../state/ui';
-import { WEB_AUTHOR, devUi, toggleDemo } from './demo-state';
+import { WEB_AUTHOR, devUi } from './demo-state';
 import type { Dataset } from './demo-state';
 import { presetHour } from './today-preset';
 import type { TodayPreset } from './today-preset';
 import { devClock } from '../lib/dev-slot';
-import { TODAY_DEF } from '../widgets/today/Today';
 import { chatCur, resetChatState } from '../widgets/chat/chatState';
 import { resetSessState, sessState } from '../widgets/sessions/sessionsState';
 
@@ -277,7 +273,7 @@ export const ACTIONS: Record<string, () => void> = {
     if (!bot.dueTasks(id, [tid], nextScript('due'), 'monitor-failed'))
       toast('连不上 Telegram：只写了事件，没有回复');
   },
-  /* 取任务失败：404（服务版本旧，没有这个接口）→ 500 → 恢复。只有任务部件、全屏会话头部的任务数、胶囊受影响，其余照常 */
+  /* 取任务失败：404（服务版本旧，没有这个接口）→ 500 → 恢复。只有任务部件、全屏会话头部的任务数受影响，其余照常 */
   'task-fail'() {
     const f = server.tasksFail;
     server.tasksFail = f === null ? 404 : f === 404 ? 500 : null;
@@ -369,13 +365,6 @@ export const ACTIONS: Record<string, () => void> = {
     server.memoryMock.fill(memoryConv());
     toast('已加到满 100 条');
   },
-  widget() {
-    if (hasDef('today')) removeWidget('today');
-    else {
-      toggleDemo(false);
-      addWidget(TODAY_DEF);
-    } /* 先收起面板，免得挡住新部件 */
-  },
   'conv-add'() {
     if (!needOnline()) return;
     const n = randi(1, 2);
@@ -419,11 +408,8 @@ export const ACTIONS: Record<string, () => void> = {
     }
     toast('删掉了' + victims.map((c) => '「' + c.title + '」').join(''));
   },
-  'reset-layout'() {
-    resetLayoutToDefault();
-  },
 };
-/* 今日概况换数据档位：固定的每小时回复数和「现在是几点」一起换（汇总推出去以后卡片、胶囊、全屏跟着变），之后模拟的回复再触发时档位不变 */
+/* 今日概况换数据档位：固定的每小时回复数和「现在是几点」一起换（汇总推出去以后卡片、全屏跟着变），之后模拟的回复再触发时档位不变 */
 export function setTodayPreset(p: TodayPreset) {
   devUi.set({ today: p });
   devClock.hour = presetHour(p);
@@ -444,7 +430,6 @@ export function setData(kind: Dataset) {
     resetSessState();
     mockSource.resync();
   });
-  relayout(null, { instant: true });
   toast(
     { empty: '切换成空数据', normal: '切换成正常的数据', big: '切换成大量数据：30 个会话、长消息' }[
       kind

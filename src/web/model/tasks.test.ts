@@ -7,14 +7,12 @@ import {
   descriptionText,
   dueSentence,
   endKind,
-  failingCount,
   scheduleLine,
   tasksProblem,
-  tasksThumb,
 } from './tasks';
-import type { TaskMonitor, TaskRow, TodaySummary } from './types';
+import type { TaskMonitor, TaskRow } from './types';
 
-/* 监听任务在面板上的说法：右边那一小格、展开里的句子、胶囊那句话。时间一律按服务器的时区（这里固定成 UTC，结果不随跑测试的机器变） */
+/* 监听任务在面板上的说法：右边那一小格、展开里的句子。时间一律按服务器的时区（这里固定成 UTC，结果不随跑测试的机器变） */
 const TZ = 'UTC';
 const NOW = Date.parse('2026-11-16T22:00:00Z');
 
@@ -239,56 +237,6 @@ describe('监听任务：检查的情况', () => {
     expect(descriptionText(monitor({ description: { a: 1, b: ['x'] } }))).toBe(
       '{\n  "a": 1,\n  "b": [\n    "x"\n  ]\n}',
     );
-  });
-});
-
-describe('任务部件的胶囊', () => {
-  const put = (...rows: TaskRow[]) => {
-    db.today = { timeZone: TZ } as TodaySummary;
-    db.tasks = new Map(rows.map((r) => [r.id, r]));
-    db.taskLoad = { state: 'ready' };
-  };
-  beforeEach(() => db.reset());
-  afterEach(() => db.reset());
-
-  it('没有监听任务出问题时，句子后面没有那一段', () => {
-    put(timed(1, '2026-11-17T01:00:00Z'), timed(2, '2026-11-18T01:00:00Z'));
-    expect(tasksThumb(NOW)).toBe('当前有 2 个任务 · 下一个 11-17 01:00');
-  });
-
-  it('有执行失败的监听任务时，后面加「 · 1 个执行失败」', () => {
-    put(
-      timed(1, '2026-11-16T23:00:00Z'),
-      row(2, { monitor: monitor({ failing: { since: '2026-11-16T15:02:00Z', reason: 'x' } }) }),
-      row(3, { monitor: monitor({ lastCheckedAt: '2026-11-16T21:38:00Z' }) }),
-    );
-    expect(tasksThumb(NOW)).toMatch(/^当前有 3 个任务 · 下一个 \d\d:\d\d · 1 个执行失败$/);
-  });
-
-  it('只有监听任务（没有下次触发的时间）时，也能带上执行失败的个数', () => {
-    put(
-      row(1, { monitor: monitor({ failing: { since: '2026-11-16T15:02:00Z', reason: 'x' } }) }),
-      row(2, { monitor: monitor({ failing: { since: '2026-11-16T16:00:00Z', reason: 'y' } }) }),
-    );
-    expect(tasksThumb(NOW)).toBe('当前有 2 个任务 · 2 个执行失败');
-  });
-
-  it('没有任务时写「当前没有任务」；只有监听任务、都执行正常时，句子里没有下一个时刻也没有失败那一段', () => {
-    put();
-    expect(tasksThumb(NOW)).toBe('当前没有任务');
-    put(row(1, { monitor: monitor({ lastCheckedAt: '2026-11-16T21:38:00Z' }) }));
-    expect(tasksThumb(NOW)).toBe('当前有 1 个任务');
-  });
-
-  it('已经结束的监听任务不算执行失败', () => {
-    const ended = row(1, {
-      status: 'cancelled',
-      endedAt: '2026-11-16T10:00:00Z',
-      monitor: monitor({ failing: { since: '2026-11-16T09:00:00Z', reason: 'x' } }),
-    });
-    expect(failingCount([ended])).toBe(0);
-    put(ended, timed(2, '2026-11-17T01:00:00Z'));
-    expect(tasksThumb(NOW)).toBe('当前有 1 个任务 · 下一个 11-17 01:00');
   });
 });
 

@@ -45,22 +45,15 @@ export function TaskItem({
   task,
   now,
   where,
-  open: openProp,
-  onOpenChange,
 }: {
   task: TaskRow;
   now: number;
   /** 已结束的列表里没有会话分组，行里写它在哪个会话 */
   where?: string;
-  /** 监听任务展开着没有，由外面管（桌面卡片的时间线：卡片在小形态和大形态之间换时这一行会重新挂上，展开的状态留在外面）；不给就由这一行自己管 */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
 }) {
   const [ask, setAsk] = useState<'idle' | 'confirm' | 'busy'>('idle');
   const [err, setErr] = useState('');
-  const [openOwn, setOpenOwn] = useState(false);
-  const open = openProp ?? openOwn;
-  const setOpen = onOpenChange ?? setOpenOwn;
+  const [open, setOpen] = useState(false);
   const detailId = useId();
   const alive = useRef(true);
   const errTimer = useRef<ReturnType<typeof setTimeout>>(undefined);

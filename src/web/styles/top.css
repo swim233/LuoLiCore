@@ -17,9 +17,10 @@
   left: 0;
   z-index: 90;
   box-sizing: border-box;
-  width: 100vw;
+  width: 100%;
   height: var(--top-h);
-  padding: 0 var(--ll-space-24);
+  /* 页面竖着滚时（窗口矮），顶栏和桌面一样让出滚动条的宽；进全屏锁住滚动、滚动条消失时，右边补上这一条（--lock-gutter），顶栏的内容不动 */
+  padding: 0 calc(var(--ll-space-24) + var(--lock-gutter, 0px)) 0 var(--ll-space-24);
   display: flex;
   align-items: center;
   gap: var(--ll-space-16);

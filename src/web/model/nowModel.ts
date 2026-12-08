@@ -13,7 +13,7 @@ import type { ImageInfo, MsgRow } from './types';
    行由总线事件拼出来：服务推来的实时事件经 live-feed.ts 变成 reply:*、tool:* 事件（开发模式的模拟服务也一样），
    所以这里只认一种事件，时间（思考了几秒、工具用了多久）都来自事件的时间，没有兜底值。
    一个会话开头的几行是它最近的几条消息，向服务取（sync.ts 的 recentMessages），取到了排在最前面。
-   「此刻」只列进行中的会话加最近结束的一个，别的被拿掉的会话（finish、clearEnded）的行不丢，收进 retained：同一个会话再回复时接着原来的行往下写 */
+   「此刻」只列进行中的会话加最近结束的一个，别的被拿掉的会话（finish）的行不丢，收进 retained：同一个会话再回复时接着原来的行往下写 */
 export type LineKind = 'user' | 'luoli' | 'tool' | 'status' | 'think' | 'stats';
 export interface Line {
   id: string;
@@ -200,7 +200,7 @@ function placeSeed(s: Session, rows: MsgRow[]): boolean {
   return true;
 }
 /** 取这个会话最近的几条消息，排在已有的行前面。页面里已经取到过这个会话的消息时同步放进来（调用返回时行就在了，
-    不发事件：调用的人接着就会让界面重画；「此刻」从胶囊展开、形变拿到的是挂上那一刻的画面，不能等一个微任务）；
+    不发事件：调用的人接着就会让界面重画；「此刻」打开全屏、形变拿到的是挂上那一刻的画面，不能等一个微任务）；
     没有就向服务取，取到了发 seed。fresh：一定向服务取 */
 function seed(s: Session, fresh = false) {
   const cached = fresh ? null : cachedRecentMessages(s.convId, SEED_MESSAGES);
@@ -500,17 +500,6 @@ export const nowModel = {
   replyAt(ids: string[]): number | undefined {
     const ts = ids.map((id) => sessions.get(id)?.replyAt).filter((t): t is number => t != null);
     return ts.length ? Math.min(...ts) : undefined;
-  },
-  clearEnded() {
-    let changed = false;
-    sessions.forEach((s, k) => {
-      if (!s.active) {
-        sessions.delete(k);
-        retire(s);
-        changed = true;
-      }
-    });
-    if (changed) emit('sessions');
   },
   /** 全部清掉（开发模式切换数据） */
   reset() {

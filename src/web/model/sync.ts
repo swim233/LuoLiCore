@@ -1,7 +1,6 @@
 import { ApiError } from './api';
 import type { Api } from './api';
 import { bus } from './bus';
-import { convFx } from './conv-fx';
 import { db, defaultTitle } from './db';
 import type { MsgInfo } from './db';
 import { taskFx } from './task-fx';
@@ -39,20 +38,17 @@ export function applyReset(
   today: TodaySummary,
   preloaded: { id: string; rows: MsgRow[]; segs: Segment[] }[] = [],
 ) {
-  /* 整批换的变化都算按现场补发的：「会话」卡片不为它们放换字的动画（model/conv-fx.ts） */
-  convFx.asReplay(() => {
-    epoch++;
-    db.reset();
-    db.setConversations(rows.map(toConv));
-    db.today = today;
-    for (const p of preloaded) preload(p.id, p.rows, p.segs);
-    const bulk = new Set(rows.map((r) => r.id));
-    db.bulk = bulk;
-    setTimeout(() => bulk.clear(), 800);
-    bus.emit('data:reset', {});
-    bus.emit('today:update');
-    taskFx.asReplay(() => bus.emit('tasks:update'));
-  });
+  epoch++;
+  db.reset();
+  db.setConversations(rows.map(toConv));
+  db.today = today;
+  for (const p of preloaded) preload(p.id, p.rows, p.segs);
+  const bulk = new Set(rows.map((r) => r.id));
+  db.bulk = bulk;
+  setTimeout(() => bulk.clear(), 800);
+  bus.emit('data:reset', {});
+  bus.emit('today:update');
+  taskFx.asReplay(() => bus.emit('tasks:update'));
 }
 
 /** 这一行比 db 里已有的旧：最后一条消息更靠前，或者最后一条一样但已读位置、消息数、段数更小 */
@@ -136,18 +132,15 @@ const sameRow = (a: Conversation, b: ConversationRow) =>
  */
 export function applyResync(rows: ConversationRow[], today: TodaySummary) {
   const ids = new Set(rows.map((r) => r.id));
-  /* 列表的变化都算按现场补发的（model/conv-fx.ts）；补取消息是异步的，在外面 */
-  convFx.asReplay(() => {
-    for (const c of [...db.conversations]) if (!ids.has(c.id)) applyRemoved(c.id);
-    // 列表在连不上时是收起的，连上后各行一起回来，不放进场动画
-    const bulk = new Set(ids);
-    db.bulk = bulk;
-    setTimeout(() => bulk.clear(), 800);
-    for (const row of rows) {
-      const prev = db.conv(row.id);
-      if (!prev || !sameRow(prev, row)) applyRow(row);
-    }
-  });
+  for (const c of [...db.conversations]) if (!ids.has(c.id)) applyRemoved(c.id);
+  // 列表在连不上时是收起的，连上后各行一起回来，不放进场动画
+  const bulk = new Set(ids);
+  db.bulk = bulk;
+  setTimeout(() => bulk.clear(), 800);
+  for (const row of rows) {
+    const prev = db.conv(row.id);
+    if (!prev || !sameRow(prev, row)) applyRow(row);
+  }
   applyToday(today);
   for (const id of [...db.msgInfo.keys()]) void catchUp(id);
 }

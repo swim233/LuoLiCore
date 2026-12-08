@@ -1,5 +1,5 @@
-/* 今日概况里每小时回复数的画法：小形态的柱子、大形态的曲线（光带）。全是纯函数，不碰 DOM：输入是 24 项的每小时回复数、现在是几点、图的实际大小（CSS 像素），
-   输出是画图要用的坐标、路径、读数标签的位置。画图的组件（HourChart.tsx、Today.tsx 里的柱子）只管把它们摆出来。
+/* 今日概况里每小时回复数的画法：曲线（光带）。全是纯函数，不碰 DOM：输入是 24 项的每小时回复数、现在是几点、图的实际大小（CSS 像素），
+   输出是画图要用的坐标、路径、读数标签的位置。画图的组件（HourChart.tsx）只管把它们摆出来。
    曲线图是跟着实际大小画的：1 个单位就是 1 个 CSS 像素，字和线宽不会跟着图拉伸。 */
 
 export interface Pt {
@@ -67,28 +67,8 @@ export function curvePath(pts: readonly Pt[], base: number): string {
   return d;
 }
 
-/* ---------- 柱子（小形态） ---------- */
-export interface Bar {
-  hour: number;
-  kind: 'past' | 'now' | 'future';
-  /** 高度，占柱子区高度的百分比：过去的小时按数目定高（最矮 5%，一次都没有也留这一点），没到的是 7% 的一小截 */
-  pct: number;
-}
-export function bars(hours: readonly number[], now: number): Bar[] {
-  const n = clampHour(now);
-  const max = Math.max(1, maxUpTo(hours, n));
-  return Array.from({ length: 24 }, (_, h) => {
-    if (h > n) return { hour: h, kind: 'future', pct: 7 };
-    return {
-      hour: h,
-      kind: h === n ? 'now' : 'past',
-      pct: Math.max(5, ((hours[h] ?? 0) / max) * 100),
-    };
-  });
-}
-
-/* ---------- 曲线（大形态） ---------- */
-/** 读数的字（11.5px 加粗；刻度的字写在 today.css）；读数小标签的高、两头的内边距、标签离点的距离 */
+/* ---------- 曲线 ---------- */
+/** 读数的字（11.5px 加粗；刻度的字写在 card-today.css）；读数小标签的高、两头的内边距、标签离点的距离 */
 export const READOUT_FONT = 11.5;
 export const READOUT_H = 22;
 export const READOUT_PAD = 7;
@@ -206,19 +186,28 @@ export function placeReadouts(
   return placed;
 }
 
-/** 曲线图的全部坐标。width、height 是图的实际大小（CSS 像素）；measure 量一段字的宽度（默认估计） */
+/** 桌面卡片上的小标签：「现在 19 点 · 1」，现在这一小时的回复数。今天一次回复都没有（画不出曲线）时没有 */
+export function nowTag(hoursIn: readonly number[], nowIn: number): string | null {
+  const hours = normalizeHours(hoursIn);
+  const now = clampHour(nowIn);
+  return maxUpTo(hours, now) > 0 ? `现在 ${now} 点 · ${hours[now]}` : null;
+}
+
+/** 曲线图的全部坐标。width、height 是图的实际大小（CSS 像素）；measure 量一段字的宽度（默认估计）；
+    top 是曲线最高能到的高度（不写按图高算，读数的小标签在它上面），footer 是底线下面留的高度（默认 40：底线下面是刻度的字，离底线 20，再往下留一点空；
+    桌面卡片不画刻度，写 8） */
 export function chartGeometry(
   hoursIn: readonly number[],
   nowIn: number,
   width: number,
   height: number,
   measure: (text: string, fontSize: number) => number = estimateTextWidth,
+  o: { top?: number; footer?: number } = {},
 ): ChartGeo {
   const hours = normalizeHours(hoursIn);
   const now = clampHour(nowIn);
-  // 图的下面留 40：底线下面是刻度的字（离底线 20），再往下留一点空，和 demo 一样
-  const top = Math.min(36, Math.max(8, height * 0.175));
-  const base = Math.max(top + 8, height - 40);
+  const top = o.top ?? Math.min(36, Math.max(8, height * 0.175));
+  const base = Math.max(top + 8, height - (o.footer ?? 40));
   const x = (h: number) => (h / 23) * width;
   const max = maxUpTo(hours, now);
   const y = (v: number) => base - (max > 0 ? v / max : 0) * (base - top);
