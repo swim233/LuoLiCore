@@ -11,6 +11,7 @@ import {
   valueBefore,
 } from './changed-rules';
 import type { GroupMeta } from './changed-rules';
+import { CHANGED_LAYOUT } from '../widgets/settings/schema';
 
 /* 「在面板中修改过的项」的纯逻辑：列哪些项、值怎么写、「恢复为」怎么写、行的先后、密钥不显示值 */
 
@@ -427,6 +428,45 @@ describe('changedRows：插件的项', () => {
   it('没给插件的上下文时只列 layout 里的项（原有的调用方式不变）', () => {
     const r = changedRows(toolsLayout, all(), [], names);
     expect(r.map((x) => x.key)).toEqual(['MEMORY']);
+  });
+});
+
+describe('切段时整理记忆（ADR-0026）：记忆那一组的设置项', () => {
+  const curate = item('LUOLI_MEMORY_CURATE', 'switch', false, 'file', {
+    source: 'default',
+    value: true,
+  });
+  const memory = item('LUOLI_MEMORY', 'switch', false, 'file', { source: 'default', value: true });
+
+  it('排在「工具与服务 记忆」后面、插件的项前面，「项」那一栏写「记忆 切段时整理记忆」', () => {
+    const items = { [memory.name]: memory, [curate.name]: curate };
+    const r = changedRows(CHANGED_LAYOUT, items, [], names);
+    expect(r.map((x) => [x.key, x.group, x.label])).toEqual([
+      ['LUOLI_MEMORY', '工具与服务', '记忆'],
+      ['LUOLI_MEMORY_CURATE', '记忆', '切段时整理记忆'],
+    ]);
+    expect(r[1]).toMatchObject({ now: '关', to: '开（默认）', secret: false });
+    // 恢复成功的提示写名称（不带归属：名称自己分得清）
+    expect(restoredText(r[1])).toBe('已恢复：切段时整理记忆');
+  });
+
+  it('来历不是设置文件时不列；「回复」组里没有这一项', () => {
+    const r = changedRows(
+      CHANGED_LAYOUT,
+      { [curate.name]: { ...curate, source: 'default' } },
+      [],
+      names,
+    );
+    expect(r).toEqual([]);
+    const reply = CHANGED_LAYOUT.find((g) => g.id === 'reply');
+    expect(reply?.fields.map((f) => f.name)).not.toContain('LUOLI_MEMORY_CURATE');
+    expect(reply?.fields.map((f) => f.name)).not.toContain('LUOLI_MEMORY');
+  });
+
+  it('排在插件的项前面', () => {
+    const items = Object.fromEntries([memory, curate, ...pluginItems()].map((i) => [i.name, i]));
+    const keys = changedRows(CHANGED_LAYOUT, items, [], names, ctx).map((x) => x.key);
+    expect(keys.slice(0, 3)).toEqual(['LUOLI_MEMORY', 'LUOLI_MEMORY_CURATE', 'HOST']);
   });
 });
 

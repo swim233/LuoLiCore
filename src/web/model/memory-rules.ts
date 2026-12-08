@@ -80,16 +80,18 @@ export function stamp(iso: string, now: Date = new Date()): string {
   return `${year}${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-/** 谁：洛璃（助手的名字，可配置）或面板 */
+/** 谁：洛璃（助手的名字，可配置）、面板、整理（切段时的整理，ADR-0026：写的人仍是洛璃，在「洛璃」后面标「整理」，见 byline） */
 export const whoOf = (by: Memory['createdBy'], assistant: string): string =>
-  by === 'panel' ? '面板' : assistant;
+  by === 'panel' ? '面板' : by === 'curate' ? '整理' : assistant;
 
 /**
- * 一条的小字：「洛璃 · 11-20 14:02」；改过的接「 · 面板于 11-22 09:10 更新」。
+ * 一条的小字：「洛璃 · 11-20 14:02」；整理写的是「洛璃 · 整理 · 11-20 14:02」；
+ * 改过的接「 · 面板于 11-22 09:10 更新」，整理改的是「 · 整理于 11-22 09:10 更新」。
  * 改过：最后改动的时间晚于新增的时间（没改过时两个相等）
  */
 export function byline(m: Memory, assistant: string, now: Date = new Date()): string {
-  const base = `${whoOf(m.createdBy, assistant)} · ${stamp(m.createdAt, now)}`;
+  const by = m.createdBy === 'curate' ? `${assistant} · 整理` : whoOf(m.createdBy, assistant);
+  const base = `${by} · ${stamp(m.createdAt, now)}`;
   if (m.updatedAt === m.createdAt) return base;
   return `${base} · ${whoOf(m.updatedBy, assistant)}于 ${stamp(m.updatedAt, now)} 更新`;
 }
@@ -99,9 +101,10 @@ export const refText = (ref: string): string => `#${ref}`;
 
 /* ---------- 最近的改动 ---------- */
 
-/** 「删除 · 12-03 14:02」「更新 · 12-03 14:02」 */
+/** 「删除 · 12-03 14:02」「更新 · 12-03 14:02」；切段时的整理改的写「删除 · 整理 · 12-03 14:02」（changedBy 是 curate；核心服务太旧没给这一项时按洛璃的算） */
 export function backupTitle(b: MemoryBackup, now: Date = new Date()): string {
-  return `${b.kind === 'delete' ? '删除' : '更新'} · ${stamp(b.changedAt, now)}`;
+  const by = b.changedBy === 'curate' ? ' · 整理' : '';
+  return `${b.kind === 'delete' ? '删除' : '更新'}${by} · ${stamp(b.changedAt, now)}`;
 }
 
 /** 更新的留底、那条记忆还在时下面一行写现在的内容；已经没了（或删除的留底）是 null */

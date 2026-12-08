@@ -382,6 +382,7 @@ const DEFS: Def[] = [
   { name: 'LUOLI_KEEP_MESSAGES', group: 'reply', kind: 'int', default: 20, min: 1 },
   { name: 'LUOLI_SUMMARY_MAX_CHARS', group: 'reply', kind: 'int', default: 1500, min: 1 },
   { name: 'LUOLI_MEMORY', group: 'reply', kind: 'switch', default: true },
+  { name: 'LUOLI_MEMORY_CURATE', group: 'reply', kind: 'switch', default: true },
   {
     name: 'LUOLI_TELEGRAM_CHATS',
     group: 'telegram',

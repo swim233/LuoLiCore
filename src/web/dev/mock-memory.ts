@@ -359,14 +359,17 @@ const mem = ([ref, content, by, at, upd]: Row): Memory => ({
 });
 
 /**
- * 灌种子数据：「读书会」群 14 条（两条接近 200 字，两条是面板写的，两条改过）、另有 4 条留底（两条删除、两条更新，
- * 其中一条更新的留底对应的记忆已经不在了）；与小雨的私聊 3 条；别的会话没有。
+ * 灌种子数据：「读书会」群 14 条（两条接近 200 字，两条是面板写的，两条改过；
+ * 整理写的两条、整理改的两条，其中一条是整理写又整理改的）、另有 7 条留底（三条删除、四条更新，
+ * 其中一条更新的留底对应的记忆已经不在了；三条是整理改的：一删两更）；与小雨的私聊 3 条；别的会话没有。
  * 编号和内容对着模拟数据里读书会时间线里洛璃的记忆工具调用（新增 #3e1a9c、删除 #7b20f4 和 #c91d05）
  */
 export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
   const now = Date.now();
   if (has('c-book')) {
     const upd = iso(now - 17 * MIN);
+    // 几天前凌晨空闲切段时的一次整理（ADR-0026）：改了两条、删了一条
+    const curated = ago(4, 3, 30);
     mock.seed(
       'c-book',
       [
@@ -392,8 +395,8 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
         [
           '1b84e6',
           '群里默认用中文交流，讨论英文原著时可以夹英文原文，但不用特意逐句翻译。',
-          'assistant',
-          ago(21, 20, 31),
+          'curate',
+          ago(21, 3, 40),
         ],
         [
           'c27a50',
@@ -423,14 +426,16 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
         [
           'b2c9d4',
           '不在群里主动评论政治话题；有人问起时只讲事实、不站队。',
-          'assistant',
-          ago(12, 18, 44),
+          'curate',
+          ago(12, 3, 15),
+          { by: 'curate', at: curated },
         ],
         [
           '06ea38',
           '推荐书时先用一句话说明为什么适合群里正在读的这一本，再给书名，一次最多推荐三本。',
           'assistant',
           ago(10, 22, 26),
+          { by: 'curate', at: curated },
         ],
         ['d8a371', '默认按上海的天气回答，除非对方明确说了别的城市。', 'panel', ago(7, 10, 3)],
         [
@@ -453,6 +458,34 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
         ],
       ].map((r) => mem(r as Row)),
       [
+        {
+          kind: 'update',
+          changedAt: curated,
+          changedBy: 'curate',
+          memory: mem(['b2c9d4', '不在群里评论政治话题。', 'curate', ago(12, 3, 15)]),
+        },
+        {
+          kind: 'update',
+          changedAt: curated,
+          changedBy: 'curate',
+          memory: mem([
+            '06ea38',
+            '推荐书时先给书名，一次最多推荐五本。',
+            'assistant',
+            ago(10, 22, 26),
+          ]),
+        },
+        {
+          kind: 'delete',
+          changedAt: curated,
+          changedBy: 'curate',
+          memory: mem([
+            '3a7d58',
+            '阿澈的快递寄到公司，收件人写他的全名。',
+            'assistant',
+            ago(23, 20, 9),
+          ]),
+        },
         {
           kind: 'update',
           changedAt: ago(2, 20, 12),

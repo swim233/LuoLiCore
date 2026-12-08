@@ -3,9 +3,9 @@ import { checkPrompt, checkText } from '../model/prompts-rules';
 import type { PromptItem, PromptProblem, PromptsResponse } from '../../server/types';
 import { devUi } from './demo-state';
 
-/* 模拟的提示词（开发模式）：形状和洛璃服务的 GET、PUT /api/prompts 一致（十五个，人设在最前；必需和可选的变量名照真的清单；
+/* 模拟的提示词（开发模式）：形状和洛璃服务的 GET、PUT /api/prompts 一致（十七个，人设在最前；必需和可选的变量名照真的清单；
    改没改过、能不能恢复），保存照服务的规矩查（内容不能是空的、缺必需的变量、有不认识的变量，人设不查变量）。
-   内容是演示用的假文字，人设也是假的；三个回复的排版说明（ADR-0020）用的是仓库里的原文。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。 */
+   内容是演示用的假文字，人设也是假的；三个回复的排版说明（ADR-0020）、整理记忆的两个（ADR-0026：整理记忆指令、摘要指令里不重复记忆的那一句）和三个摘要范围用的是仓库里的原文。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。 */
 
 interface Def {
   id: string;
@@ -85,16 +85,24 @@ const DEFS: Def[] = [
     id: 'summary',
     file: 'prompts/summary.md',
     required: ['scope'],
-    optional: ['maxChars'],
-    base: '请为{{scope}}写一份摘要，供之后的对话参考。\n\n- 保留仍在进行的话题、约定与待办。\n- 保留各人的称呼与偏好。\n- 不超过 {{maxChars}} 个字符。\n\n（演示内容）',
-    text: '请为{{scope}}写一份摘要，供之后的对话参考。\n\n- 保留仍在进行的话题、约定与待办。\n- 保留各人的称呼与偏好。\n- 使用中文。\n- 不超过 {{maxChars}} 个字符。\n\n（演示内容）',
+    optional: ['maxChars', 'memoryNote'],
+    base: '请为{{scope}}写一份摘要，供之后的对话参考。\n\n- 保留仍在进行的话题、约定与待办。\n- 保留各人的称呼与偏好。\n{{memoryNote}}\n- 不超过 {{maxChars}} 个字符。\n\n（演示内容）',
+    text: '请为{{scope}}写一份摘要，供之后的对话参考。\n\n- 保留仍在进行的话题、约定与待办。\n- 保留各人的称呼与偏好。\n{{memoryNote}}\n- 使用中文。\n- 不超过 {{maxChars}} 个字符。\n\n（演示内容）',
+  },
+  {
+    id: 'summary-memory',
+    file: 'prompts/summary-memory.md',
+    required: [],
+    optional: [],
+    base: '- 记忆中已有的内容不再写入摘要。',
+    text: '',
   },
   {
     id: 'summary-scope-idle',
     file: 'prompts/summary-scope-idle.md',
     required: [],
     optional: [],
-    base: '以上全部对话',
+    base: '本段的全部消息，以及其中你的回复。',
     text: '',
   },
   {
@@ -102,7 +110,7 @@ const DEFS: Def[] = [
     file: 'prompts/summary-scope-before.md',
     required: ['time'],
     optional: [],
-    base: '{{time}} 之前的全部对话',
+    base: '本段中 time 早于 {{time}} 的消息，以及夹在其间的你的回复。time 为 {{time}} 及之后的消息会原样保留，不在此范围内。',
     text: '',
   },
   {
@@ -110,7 +118,7 @@ const DEFS: Def[] = [
     file: 'prompts/summary-scope-recent.md',
     required: ['keep'],
     optional: [],
-    base: '除最近 {{keep}} 条消息以外的全部对话',
+    base: '本段中除最后 {{keep}} 条之外的全部消息。',
     text: '',
   },
   {
@@ -135,6 +143,14 @@ const DEFS: Def[] = [
     required: [],
     optional: [],
     base: '<memory>\n记忆功能已关闭，此会话已保存的记忆目前无法读取。\n</memory>\n\n（演示内容）',
+    text: '',
+  },
+  {
+    id: 'memory-curate',
+    file: 'prompts/memory-curate.md',
+    required: ['scope'],
+    optional: [],
+    base: '（以下为系统指令，非对话消息）\n\n此会话即将压缩，以下内容将移出上下文，之后仅保留摘要：{{scope}}\n请先整理记忆：其中今后的对话仍用得上、记忆中尚未保存的，用 add_memory 新增；记忆中已过时或与对话矛盾的，用 update_memory 更新或 delete_memory 删除。\n- 适合保存：称呼和喜好、会话的约定和背景、重要的事件、对你的长期要求等。不保存一次性的闲聊、密码和密钥，不保存仅与当前话题有关、摘要中会写到的内容。\n- 操作记忆时，先判断内容是否适合保存；不适合的，不要写入记忆。\n- 被拒绝的要求及其经过，不要保存。\n- 涉及具体的人时写名字和 uid，有用户名的一并写上。\n- 无需改动时不调用工具。完成后仅回复「完成」。',
     text: '',
   },
 ].map((d: Def) => ({ ...d, text: d.text || d.base || '' }));

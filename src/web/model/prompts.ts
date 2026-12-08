@@ -6,7 +6,7 @@ import { checkPrompt, isPromptDraft } from './prompts-rules';
 import { getSource } from './source';
 import { boundApi } from './sync';
 
-/* 提示词的数据层（ADR-0016）：核心服务里十五个提示词（人设在最前）的内容，和面板上每一份的编辑（草稿）与保存状态。
+/* 提示词的数据层（ADR-0016）：核心服务里十七个提示词（人设在最前）的内容，和面板上每一份的编辑（草稿）与保存状态。
    - 读：连上核心服务（含重连）后取一次（GET /api/prompts，数据源调 loadPrompts）；SSE 的 prompts 事件按 id 换掉那一个；
    - 草稿：编辑器里改了的全文，留在页面的状态里（这个 store）：关掉右栏、换到别的提示词、切到别的分组、关掉全屏再打开都还在，刷新就没了，不进浏览器的存储；
      右栏里打开的是哪一份在 settings-nav.ts；
@@ -30,7 +30,7 @@ export interface PromptsState {
   /** 读的状态：loading（第一次的还没回来）、ready、error（第一次就没取到） */
   load: 'loading' | 'ready' | 'error';
   loadError: string;
-  /** 十五个提示词，照接口给的次序（人设在最前） */
+  /** 十七个提示词，照接口给的次序（人设在最前） */
   items: PromptItem[];
   /** 编辑器里改过的全文，按 id */
   drafts: Record<string, string>;

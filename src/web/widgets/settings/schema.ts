@@ -354,6 +354,21 @@ export const LONG_DESC: Record<string, string> = {
   LUOLI_REQUEST_LOG: '保存每一次发给模型的请求与响应，供导出排查。关闭后已有的记录保留。',
 };
 
+/**
+ * 「工具与服务」里核心服务自己的组带的设置项（右栏「参数」一节，排在插件的设置项前面；组的 id 同接口的 toolGroups）。
+ * 记忆的几项不在「回复」里，只在这里出现（ADR-0026：切段时整理记忆；总开关 LUOLI_MEMORY 是这一组标题行的开关）。
+ * 行上写变量名，不是「关于此项」的按钮（右栏已经开着），照右栏里别的设置项的写法
+ */
+export const TOOL_GROUP_FIELDS: Record<string, FieldDef[]> = {
+  memory: [
+    {
+      name: 'LUOLI_MEMORY_CURATE',
+      label: '切段时整理记忆',
+      desc: '空闲切段、压缩上下文时，先整理记忆，再生成摘要。',
+    },
+  ],
+};
+
 /** 按设置的名字找它在面板里的字段和所在分组的名称 */
 export function fieldOf(name: string): { f: FieldDef; group: string } | undefined {
   for (const g of GROUPS) {
@@ -400,20 +415,31 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
   'prior-summary': { name: '之前的对话摘要', use: '压缩后，承接更早对话的摘要。' },
   cleared: { name: '清空后的说明', use: '清空上下文后，替代摘要的一句说明。' },
   summary: { name: '摘要指令', use: '压缩时，追加在请求末尾。' },
-  'summary-scope-idle': { name: '摘要范围 · 空闲压缩', use: '填入摘要指令的 scope：空闲压缩时。' },
+  'summary-memory': {
+    name: '摘要 · 不重复记忆',
+    use: '摘要请求带着记忆时，填入摘要指令的 memoryNote。',
+  },
+  'summary-scope-idle': {
+    name: '摘要范围 · 空闲压缩',
+    use: '填入摘要指令、整理记忆指令的 scope：空闲切段、手动压缩时。',
+  },
   'summary-scope-before': {
     name: '摘要范围 · 指定时刻之前',
-    use: '填入摘要指令的 scope：手动压缩时。',
+    use: '填入摘要指令、整理记忆指令的 scope：超出压缩阈值时。',
   },
   'summary-scope-recent': {
     name: '摘要范围 · 保留最近消息',
-    use: '填入摘要指令的 scope：超出压缩阈值时。',
+    use: '填入摘要指令、整理记忆指令的 scope：超出压缩阈值、无法按时间划分时。',
   },
   'tool-limit': { name: '工具收尾提示', use: '到达步数或时间限制后，追加在请求末尾。' },
   memory: { name: '记忆', use: '会话存在记忆时，追加在每次回复的请求末尾。' },
   'memory-off': {
     name: '记忆已关闭',
     use: '记忆功能关闭且会话存在记忆时，追加在每次回复的请求末尾。',
+  },
+  'memory-curate': {
+    name: '整理记忆指令',
+    use: '切段时、生成摘要之前，追加在整理记忆请求的末尾。',
   },
 };
 
@@ -432,6 +458,7 @@ export const STARTUP_LABELS: Record<string, string> = {
 /**
  * 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面）。
  * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面；
+ * 「切段时整理记忆」（记忆那一组的设置项）列在它后面，「项」那一栏写「记忆 切段时整理记忆」；
  * 那一组后面接插件的项（凭据、设置项、服务的三项、工具的开关，由接口的 owner 认，见 changed-rules.ts 的 pluginRows）
  */
 export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'server').map((g) => ({
@@ -441,7 +468,10 @@ export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'ser
   plugins: g.id === 'tools',
   fields:
     g.id === 'tools'
-      ? [{ name: 'LUOLI_MEMORY', label: '记忆' }]
+      ? [
+          { name: 'LUOLI_MEMORY', label: '记忆' },
+          ...TOOL_GROUP_FIELDS.memory.map((f) => ({ name: f.name, label: f.label, group: '记忆' })),
+        ]
       : g.sections
           .flatMap((sec) => sec.fields)
           .filter((f) => !f.locked)

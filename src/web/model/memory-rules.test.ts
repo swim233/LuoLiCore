@@ -124,6 +124,51 @@ describe('时间和一条的小字', () => {
   });
 });
 
+describe('整理写的、改的（ADR-0026）', () => {
+  it('整理写的：「洛璃 · 整理 · 时间」，用助手的名字', () => {
+    const m = memory({ createdBy: 'curate', updatedBy: 'curate' });
+    expect(byline(m, '洛璃', NOW)).toBe('洛璃 · 整理 · 11-20 14:02');
+    expect(byline(m, '诺里', NOW)).toBe('诺里 · 整理 · 11-20 14:02');
+  });
+
+  it('整理改过的：接「 · 整理于 … 更新」；洛璃写的、整理改的，两样都有的', () => {
+    const edited = memory({ updatedAt: at(2026, 11, 22, 9, 10), updatedBy: 'curate' });
+    expect(byline(edited, '洛璃', NOW)).toBe('洛璃 · 11-20 14:02 · 整理于 11-22 09:10 更新');
+    const both = memory({
+      createdBy: 'curate',
+      updatedAt: at(2026, 11, 22, 9, 10),
+      updatedBy: 'curate',
+    });
+    expect(byline(both, '洛璃', NOW)).toBe('洛璃 · 整理 · 11-20 14:02 · 整理于 11-22 09:10 更新');
+  });
+
+  it('整理写的、洛璃或面板改的：写的照整理，改的照改的人', () => {
+    const byAssistant = memory({
+      createdBy: 'curate',
+      updatedAt: at(2026, 11, 22, 9, 10),
+      updatedBy: 'assistant',
+    });
+    expect(byline(byAssistant, '洛璃', NOW)).toBe(
+      '洛璃 · 整理 · 11-20 14:02 · 洛璃于 11-22 09:10 更新',
+    );
+    const byPanel = memory({
+      createdBy: 'curate',
+      updatedAt: at(2026, 11, 22, 9, 10),
+      updatedBy: 'panel',
+    });
+    expect(byline(byPanel, '洛璃', NOW)).toBe(
+      '洛璃 · 整理 · 11-20 14:02 · 面板于 11-22 09:10 更新',
+    );
+  });
+
+  it('洛璃、面板写的、改的照旧', () => {
+    expect(byline(memory(), '洛璃', NOW)).toBe('洛璃 · 11-20 14:02');
+    expect(byline(memory({ createdBy: 'panel', updatedBy: 'panel' }), '洛璃', NOW)).toBe(
+      '面板 · 11-20 14:02',
+    );
+  });
+});
+
 describe('最近的改动', () => {
   const backup = (kind: 'delete' | 'update', more: Partial<MemoryBackup> = {}): MemoryBackup => ({
     id: 1,
@@ -137,6 +182,21 @@ describe('最近的改动', () => {
   it('标题：删除、更新加时间', () => {
     expect(backupTitle(backup('delete'), NOW)).toBe('删除 · 12-03 14:02');
     expect(backupTitle(backup('update'), NOW)).toBe('更新 · 12-03 14:02');
+  });
+
+  it('整理改的（changedBy 是 curate）写「删除 · 整理 · 时间」「更新 · 整理 · 时间」', () => {
+    expect(backupTitle(backup('delete', { changedBy: 'curate' }), NOW)).toBe(
+      '删除 · 整理 · 12-03 14:02',
+    );
+    expect(backupTitle(backup('update', { changedBy: 'curate' }), NOW)).toBe(
+      '更新 · 整理 · 12-03 14:02',
+    );
+  });
+
+  it('核心服务太旧、没给 changedBy 时按洛璃改的写', () => {
+    const old = { ...backup('delete') } as Partial<MemoryBackup>;
+    delete old.changedBy;
+    expect(backupTitle(old as MemoryBackup, NOW)).toBe('删除 · 12-03 14:02');
   });
 
   it('最下面的说明：天数用接口给的，名字用助手的名字', () => {

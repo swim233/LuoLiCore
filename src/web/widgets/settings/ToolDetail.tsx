@@ -42,6 +42,7 @@ import {
   svcDraftCount,
   useServiceCreds,
 } from '../../model/service-creds';
+import { isValueItem } from '../../model/settings-rules';
 import {
   clearToolCred,
   dropToolCred,
@@ -79,6 +80,7 @@ import type { QuotaView } from '../../model/tools-rules';
 import { toast } from '../../state/ui';
 import { DSection, DetailBar, DetailShell } from './Detail';
 import { RowShell, SettingRow } from './rows';
+import { TOOL_GROUP_FIELDS } from './schema';
 
 /* 「工具与服务」的右栏：一组工具、一个服务（ADR-0023）。中栏的行在 Tools.tsx，数据和操作在 model/tools.ts、service-creds.ts、tool-creds.ts，
    纯逻辑在 tools-rules.ts、creds-rules.ts。一切照接口给的画：不认具体的插件名、服务名、工具名。
@@ -487,6 +489,8 @@ export function ToolDetail({ id }: { id: string }) {
   if (!g) return null;
   const st = groupStatus(g, data);
   const tools = groupTools(g, data);
+  // 核心服务自己的组带的设置项（记忆：切段时整理记忆）在插件的设置项前面；核心服务太旧、没有这一项时不出
+  const own = (TOOL_GROUP_FIELDS[g.id] ?? []).filter((f) => isValueItem(data.items[f.name]));
   const params = groupParams(g, data);
   const quotas = groupQuotas(g, data);
   const calls = callsLine(g, data);
@@ -510,9 +514,12 @@ export function ToolDetail({ id }: { id: string }) {
         </div>
       </DSection>
       <ToolCreds g={g} />
-      {params.length > 0 && (
+      {own.length + params.length > 0 && (
         <DSection title="参数">
           <div className="st-card">
+            {own.map((f) => (
+              <SettingRow key={f.name} f={f} plain />
+            ))}
             {params.map((i) => (
               <SettingRow key={i.name} f={fieldOfItem(i)} plain />
             ))}

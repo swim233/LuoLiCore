@@ -16,7 +16,8 @@ import type {
 export interface GroupMeta {
   id: string;
   name: string;
-  fields: Array<{ name: string; label: string; unit?: string }>;
+  /** group：这一项的「项」那一栏前缀不是分组名时写（记忆那一组的设置项写「记忆」，不写「工具与服务」） */
+  fields: Array<{ name: string; label: string; unit?: string; group?: string }>;
   prompts?: boolean;
   /** 这一组里还列出插件的项（来历是设置文件的）：「工具与服务」 */
   plugins?: boolean;
@@ -159,7 +160,7 @@ export function changedRows(
         key: f.name,
         kind: 'setting',
         id: f.name,
-        group: g.name,
+        group: f.group ?? g.name,
         label: f.label,
         ...texts(item, f.unit),
         secret: item.kind === 'secret',
