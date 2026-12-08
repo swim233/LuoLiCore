@@ -27,9 +27,17 @@ import type { ReactNode, SVGProps } from 'react';
 
 export type IconProps = SVGProps<SVGSVGElement>;
 
+/** IconCheck → check、IconChevronDown → chevron-down：写在 svg 的 data-icon 上，样式按它给图标钮补偿图形的留白（icons/ink.css） */
+export const iconKey = (name: string) =>
+  name
+    .replace(/^Icon/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .toLowerCase();
+
 const make = (name: string, body: ReactNode) => {
   const Icon = (props: IconProps) => (
     <svg
+      data-icon={iconKey(name)}
       viewBox="0 0 24 24"
       width="1em"
       height="1em"

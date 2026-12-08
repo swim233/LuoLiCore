@@ -549,12 +549,12 @@ function TokenRow({ f }: { f: FieldDef }) {
       label={
         <>
           {f.label}
-          <Tag variant="soft">只读</Tag>
+          <Tag>只读</Tag>
         </>
       }
       desc={f.desc}
     >
-      <div className="st-secret">{set ? <Tag variant="soft">已设置</Tag> : <Tag>未设置</Tag>}</div>
+      <div className="st-secret">{set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}</div>
     </RowShell>
   );
 }

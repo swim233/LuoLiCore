@@ -298,6 +298,10 @@ export const TOKEN_GROUPS: TokenGroup[] = [
       t('col-left-w', 'length', '全屏的左栏宽'),
       t('col-right-w', 'length', '全屏的右栏宽'),
       t('timeline-inset', 'length', '时间线两边留的'),
+      t('row-h-2', 'length', '列表行的高：两行的（最小）'),
+      t('row-h-1', 'length', '列表行的高：一行的'),
+      t('focus-w', 'length', '键盘焦点的框：粗细'),
+      t('focus-gap', 'length', '键盘焦点的框：离元素'),
     ],
   },
 ];

@@ -15,16 +15,16 @@ const DOTS: Readonly<Record<string, PresetDot>> = {
   dim: 'var(--ll-fg-dim)',
 };
 const GLOWS: Readonly<Record<string, string>> = {
-  default: 'rgba(200, 210, 255, 0.14)',
-  accent: 'rgba(138, 156, 240, 0.4)',
-  quote: 'rgba(185, 196, 245, 0.28)',
+  default: 'rgba(210, 215, 224, 0.14)',
+  accent: 'rgba(83, 233, 241, 0.34)',
+  quote: 'rgba(156, 240, 246, 0.26)',
   star: 'rgba(233, 201, 135, 0.28)',
-  tool: 'rgba(168, 183, 243, 0.32)',
+  tool: 'rgba(116, 236, 243, 0.3)',
   warning: 'rgba(217, 163, 95, 0.3)',
   danger: 'rgba(229, 138, 138, 0.32)',
   ok: 'rgba(134, 207, 162, 0.28)',
-  neutral: 'rgba(200, 210, 255, 0.16)',
-  dim: 'rgba(200, 210, 255, 0.12)',
+  neutral: 'rgba(210, 215, 224, 0.16)',
+  dim: 'rgba(141, 148, 163, 0.14)',
 };
 
 /** 预设圆点：取这几个色调的；某个色调在这个组件上的样子和通用的不一样时，用 overrides 盖过

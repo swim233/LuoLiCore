@@ -15,9 +15,12 @@
 @import './surfaces/lit.css';
 @import './controls/button.css';
 @import './controls/icon-button.css';
+@import './icons/ink.css';
 @import './controls/switch.css';
 @import './controls/seg.css';
 @import './controls/tag.css';
+@import './controls/avatar.css';
+@import './controls/title.css';
 @import './controls/dot.css';
 @import './controls/spin.css';
 @import './controls/chev.css';

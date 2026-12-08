@@ -1,6 +1,6 @@
-/* 开关 .ll-switch：一个 role="switch" 的按钮，里面是轨道（.ll-switch-track）和可选的文字（.ll-switch-label）。
-   开着是强调色的底、白色的钮（aria-checked='true'）。两种用法：只有轨道；加上 data-boxed，外面是按钮的底
-   （高度 md 28 或 lg 32，用 data-size 选；现在顶栏的动画开关就是 lg）。 */
+/* 开关 .ll-switch：一个 role="switch" 的按钮，里面是轨道（.ll-switch-track）和可选的文字（.ll-switch-label，13、第二档）。
+   关着：轨道是控件的底加一圈 .16 的细线，钮是最淡的字色；开着（aria-checked='true'）：轨道是强调色、没有线，钮是第一档的字色。
+   两种用法：只有轨道；加上 data-boxed，外面是按钮的底（高度 md 28 或 lg 32，用 data-size 选；现在顶栏的动画开关就是 lg）。 */
 @layer ll.controls {
   .ll-switch {
     box-sizing: border-box;
@@ -12,8 +12,9 @@
     border: 0;
     border-radius: var(--ll-radius-full);
     background: transparent;
-    color: inherit;
+    color: var(--ll-fg-2);
     font: inherit;
+    font-size: var(--ll-text-md);
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
@@ -26,7 +27,8 @@
     width: 28px;
     height: 16px;
     border-radius: var(--ll-radius-full);
-    background: color-mix(in srgb, var(--ll-fg-dim) 45%, transparent);
+    background: var(--ll-ctl-bg);
+    box-shadow: inset 0 0 0 1px var(--ll-ctl-line);
     transition: background-color var(--ll-dur-hover);
   }
   .ll-switch-track::after {
@@ -37,22 +39,23 @@
     width: 12px;
     height: 12px;
     border-radius: 50%;
-    background: var(--ll-fg-2);
+    background: var(--ll-fg-dim);
     transition:
       transform var(--ll-dur-hover) var(--ll-ease-out),
       background-color var(--ll-dur-hover);
   }
   .ll-switch[aria-checked='true'] .ll-switch-track {
     background: var(--ll-accent);
+    box-shadow: none;
   }
   .ll-switch[aria-checked='true'] .ll-switch-track::after {
     transform: translateX(12px);
-    background: var(--ll-white);
+    background: var(--ll-fg);
   }
 
   /* 外面是按钮的底：高度和按钮的 md（28）、lg（32）一样 */
   .ll-switch[data-boxed] {
-    height: 28px;
+    height: var(--ll-ctl-h-md);
     padding: 0 var(--ll-space-12) 0 var(--ll-space-8);
     background: var(--ll-ctl-bg);
     color: var(--ll-fg-2);
@@ -62,7 +65,7 @@
       color var(--ll-dur-hover);
   }
   .ll-switch[data-boxed][data-size='lg'] {
-    height: 32px;
+    height: var(--ll-ctl-h-lg);
     padding: 0 var(--ll-space-14) 0 var(--ll-space-8);
     font-size: var(--ll-text-md);
   }

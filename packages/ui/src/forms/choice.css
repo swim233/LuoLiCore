@@ -2,7 +2,7 @@
    框 16×16（sm 14、lg 18，--ll-fc-box），复选框圆角 --ll-radius-xs，单选是圆；平时是槽的样子（--ll-inset-bg 的底加细线），悬停亮一档。
    选中（Base UI 给框 data-checked，半选 data-indeterminate）：强调色实心，里面的勾（点）是深色（--ll-on-accent）；
    勾（或半选的一横）、单选的点是 .ll-check-mark 里的东西：没选时透明、缩小，选中时淡入放大（--ll-dur-hover）。
-   焦点（键盘）：没有外圈，细线变强调色、里面一圈淡光（同输入框）。出错（框上有 data-invalid 或 aria-invalid）：细线变危险色。禁用：整个变淡。
+   焦点（键盘）：库统一的焦点框（画在框外面）。出错（框上有 data-invalid 或 aria-invalid）：细线变危险色。禁用：整个变淡。
    和输入框一样，各状态只改外壳上的变量（--_bg、--_line、--_mark、--_ring、--_glow）。 */
 @layer ll.controls {
   .ll-check {
@@ -101,14 +101,10 @@
       --_line: color-mix(in srgb, var(--ll-accent) 86%, var(--ll-white));
     }
   }
-  /* 焦点（键盘）：没有外圈，细线变强调色（出错时是红）、里面一圈淡光 */
+  /* 焦点（键盘）：库统一的焦点框（base.css 里的粗细和间距；框自己写了 outline: 0，这里要写回来） */
   .ll-check-box:focus-visible {
-    --_line: var(--_ring);
-    --_glow: inset 0 0 0 2px color-mix(in srgb, var(--_ring) 25%, transparent);
-  }
-  /* 选中的框本身就是强调色实心，淡光要换成里面一圈浅色才看得见 */
-  .ll-check-box:is([data-checked], [data-indeterminate]):focus-visible {
-    --_glow: inset 0 0 0 2px color-mix(in srgb, var(--ll-white) 55%, transparent);
+    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline-offset: var(--ll-focus-gap);
   }
   /* 出错、禁用、只读 */
   .ll-check-box:is([data-invalid], [aria-invalid='true']) {

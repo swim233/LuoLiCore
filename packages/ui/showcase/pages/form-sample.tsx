@@ -76,7 +76,7 @@ export const formSamplePage = definePage({
   stageHeight: 520,
   preset: 'layout',
   related: ['form-field', 'input', 'select'],
-  glow: () => 'rgba(138, 156, 240, 0.3)',
+  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 2000, set: { layout: 'row' } },
     { wait: 2500, set: { size: 'sm' } },

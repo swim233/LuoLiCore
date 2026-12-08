@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { formatTime, fullTime } from './time';
+
+/* 本地时间的日历：测试里的时间都按本地时间构造，不依赖运行的机器在哪个时区 */
+const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi);
+const now = at(2026, 12, 9, 15, 30);
+
+describe('formatTime：时间只有一种写法', () => {
+  it('今天的写时分，补零', () => {
+    expect(formatTime(at(2026, 12, 9, 19, 24), now)).toBe('19:24');
+    expect(formatTime(at(2026, 12, 9, 0, 5), now)).toBe('00:05');
+    expect(formatTime(at(2026, 12, 9, 9, 0), now)).toBe('09:00');
+  });
+
+  it('昨天的写「昨天」，不带时分', () => {
+    expect(formatTime(at(2026, 12, 8, 16, 48), now)).toBe('昨天');
+    expect(formatTime(at(2026, 12, 8, 0, 0), now)).toBe('昨天');
+  });
+
+  it('昨天、今天按日历算，不按过去了多少个小时：刚过零点时，一小时前已经是「昨天」', () => {
+    const justAfterMidnight = at(2026, 12, 9, 0, 20);
+    expect(formatTime(at(2026, 12, 8, 23, 40), justAfterMidnight)).toBe('昨天');
+    expect(formatTime(at(2026, 12, 9, 0, 10), justAfterMidnight)).toBe('00:10');
+  });
+
+  it('更早的写月日和时分', () => {
+    expect(formatTime(at(2026, 12, 6, 16, 48), now)).toBe('12-06 16:48');
+    expect(formatTime(at(2026, 1, 2, 3, 4), now)).toBe('01-02 03:04');
+  });
+
+  it('跨年的（不在今年）写年月日和时分', () => {
+    expect(formatTime(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31 23:59');
+    expect(formatTime(at(2025, 12, 31, 23, 59), at(2026, 1, 1, 0, 5))).toBe('昨天');
+  });
+
+  it('还没到的日子和更早的一样写月日和时分（明天的也是）；今天晚些的写时分', () => {
+    expect(formatTime(at(2026, 12, 10, 8, 30), now)).toBe('12-10 08:30');
+    expect(formatTime(at(2027, 1, 3, 8, 30), now)).toBe('2027-01-03 08:30');
+    expect(formatTime(at(2026, 12, 9, 22, 30), now)).toBe('22:30');
+  });
+
+  it('毫秒时间戳和 Date 一样；now 不写取当前时间（刚刚的是时分）', () => {
+    expect(formatTime(at(2026, 12, 6, 16, 48).getTime(), now.getTime())).toBe('12-06 16:48');
+    expect(formatTime(Date.now())).toMatch(/^\d\d:\d\d$/);
+  });
+});
+
+describe('fullTime：完整的年月日时分秒', () => {
+  it('补零，秒也写', () => {
+    expect(fullTime(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02 03:04:05');
+  });
+});

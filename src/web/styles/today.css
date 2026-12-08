@@ -66,8 +66,6 @@
 }
 .td-pill {
   gap: 0.3em;
-  --ll-tag-bg: color-mix(in srgb, var(--ll-lit-hue) 16%, transparent);
-  --ll-tag-fg: color-mix(in srgb, var(--ll-lit-hue) 78%, #fff);
 }
 .td-sum p {
   display: flex;

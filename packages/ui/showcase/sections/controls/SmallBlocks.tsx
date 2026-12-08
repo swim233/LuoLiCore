@@ -78,7 +78,7 @@ export function SmallBlock() {
           <div className="msg-meta">
             <b>小明</b>
             <time>11:20</time>
-            <Tag variant="soft">排队中</Tag>
+            <Tag>排队中</Tag>
           </div>
         </PanelEnv>
       </Stage>

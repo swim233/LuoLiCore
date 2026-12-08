@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import type { EntryId } from './entry-ids';
+import { avatarPage } from './pages/avatar';
 import { badgePage } from './pages/badge';
 import { buttonPage } from './pages/button';
 import { chevronPage } from './pages/chevron';
@@ -51,6 +52,8 @@ import { statPage } from './pages/stat';
 import { switchPage } from './pages/switch';
 import { tabsPage } from './pages/tabs';
 import { tagPage } from './pages/tag';
+import { timePage } from './pages/time';
+import { titlePage } from './pages/title';
 import { typedPage } from './pages/typed';
 import type { PageDef } from './pages/types';
 import { Scale } from './sections/Scale';
@@ -66,6 +69,7 @@ import { FoldBlock } from './sections/controls/FoldBlocks';
 import { FieldBlock, LinkBlock } from './sections/controls/FormBlocks';
 import { IconsBlock } from './sections/controls/IconsBlock';
 import {
+  AvatarBlock,
   BadgeBlock,
   ChevronBlock,
   DotBlock,
@@ -77,6 +81,7 @@ import { RowBlock } from './sections/controls/RowBlocks';
 import { SmallBlock } from './sections/controls/SmallBlocks';
 import { MeterBlock, RollBlock, StatBlock } from './sections/controls/StatBlocks';
 import { TabsBlock } from './sections/controls/TabBlocks';
+import { TimeBlock, TitleBlock } from './sections/controls/TitleBlocks';
 import { ConfirmBlock, SegBlock, SwitchBlock } from './sections/controls/ToggleBlocks';
 import { CheckBlock, RadioBlock, SliderBlock } from './sections/forms/ChoiceBlocks';
 import { FieldBlock as FormFieldBlock } from './sections/forms/FieldBlock';
@@ -106,7 +111,7 @@ import { WheelBlock } from './sections/scroll/WheelBlock';
 /* 展示页的全部条目：一个条目一页、一个地址（#button）。左边的列表、顶栏的导航、地址的识别都从这里来。
    条目分两种，类型上分开写（组件条目不写页面定义，类型检查报错）：
    - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是整页的内容；
-   - 组件（其余 52 个）：page 是页面的定义（舞台、调节、用法、属性表……，写在 pages/ 下），States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态），放在「全部状态」标签里。
+   - 组件（其余 55 个）：page 是页面的定义（舞台、调节、用法、属性表……，写在 pages/ 下），States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态），放在「全部状态」标签里。
    id 的类型是 EntryId（entry-ids.ts 里的清单），写错了类型检查报错。 */
 interface EntryBase {
   /** 地址里 # 后面的那段，也是 data-entry 的值 */
@@ -175,6 +180,7 @@ export const CATEGORIES: readonly Category[] = [
         page: confirmPage,
       },
       { id: 'tag', title: '标签', name: 'Tag', States: TagBlock, page: tagPage },
+      { id: 'avatar', title: '头像', name: 'Avatar', States: AvatarBlock, page: avatarPage },
       { id: 'badge', title: '数字徽标', name: 'Badge', States: BadgeBlock, page: badgePage },
       { id: 'dot', title: '状态点', name: 'Dot', States: DotBlock, page: dotPage },
       { id: 'spinner', title: '转圈', name: 'Spinner', States: SpinnerBlock, page: spinnerPage },
@@ -197,6 +203,8 @@ export const CATEGORIES: readonly Category[] = [
       },
       { id: 'field', title: '表单项', name: 'Field', States: FieldBlock, page: fieldPage },
       { id: 'link', title: '链接', name: 'Link', States: LinkBlock, page: linkPage },
+      { id: 'title', title: '标题', name: 'Title', States: TitleBlock, page: titlePage },
+      { id: 'time', title: '时间', name: 'Time', States: TimeBlock, page: timePage },
       { id: 'stat', title: '统计格', name: 'Stat', States: StatBlock, page: statPage },
       { id: 'roll', title: '数字滚动', name: 'Roll', States: RollBlock, page: rollPage },
       { id: 'meter', title: '能量槽', name: 'Meter', States: MeterBlock, page: meterPage },

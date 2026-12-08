@@ -98,7 +98,7 @@ function FileCard({ f, L }: { f: ChatFile; L: ChatLabels }) {
           {f.name}
         </span>
         <span className="ll-f-meta">{f.meta}</span>
-        {gone ? <Tag variant="soft">{L.fileGone}</Tag> : <Dl f={f} L={L} />}
+        {gone ? <Tag>{L.fileGone}</Tag> : <Dl f={f} L={L} />}
       </div>
     </div>
   );

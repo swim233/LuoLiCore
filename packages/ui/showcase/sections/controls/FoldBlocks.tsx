@@ -24,7 +24,7 @@ function MergedThink({ open, cls }: { open: boolean; cls: string }) {
       className="sc-m-fold sc-m-think"
       defaultOpen={open}
       head={
-        <Tag variant="soft" tone="accent" className="sc-m-tag-gap">
+        <Tag tone="accent" className="sc-m-tag-gap">
           思考了 3 秒
           <Chevron />
         </Tag>
@@ -174,7 +174,7 @@ export function FoldBlock() {
               defaultOpen
               data-demo="fold-tagged"
               head={
-                <Tag variant="soft" tone="accent" className="sc-m-tag-gap">
+                <Tag tone="accent" className="sc-m-tag-gap">
                   思考了 3 秒
                   <Chevron />
                 </Tag>

@@ -154,7 +154,7 @@ export const selectPage = definePage({
   stageHeight: 440,
   preset: 'items',
   related: ['form-field', 'dropdown', 'radio'],
-  glow: (v) => (v.invalid ? 'rgba(230, 120, 120, 0.26)' : 'rgba(138, 156, 240, 0.3)'),
+  glow: (v) => (v.invalid ? 'rgba(230, 120, 120, 0.26)' : 'rgba(83, 233, 241, 0.3)'),
   script: [
     { wait: 900, to: { sel: '.ll-dd' } },
     { wait: 700, press: true, popup: true, set: { open: true } },

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Meter, Roll, Stat } from '../../../src/controls';
+import { Button, Meter, Roll, Stack, Stat } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
 import { Group, useStageKind } from './shared';
 
@@ -90,6 +90,12 @@ export function MeterBlock() {
           />
           <Meter value={v} label="缓存命中率" data-demo="meter" />
           <Meter value={v} tone="danger" label="失败率" data-demo="meter-danger" />
+          <Meter value={v} size="xs" label="行下的细条" data-demo="meter-xs" />
+          <Stack
+            label="token 按用途"
+            data-demo="stack"
+            segments={[{ value: 62 }, { value: 24 }, { value: 9 }, { value: 5 }]}
+          />
           <div className="sc-pill-row">
             <Button onClick={() => setV(Math.min(1, v + 0.1))} data-demo="meter-plus">
               加 10%

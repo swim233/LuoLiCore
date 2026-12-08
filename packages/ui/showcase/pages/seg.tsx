@@ -79,7 +79,7 @@ export const segPage = definePage({
   zoom: 2.6,
   controls,
   related: ['switch', 'tabs', 'radio'],
-  glow: () => 'rgba(138, 156, 240, 0.36)',
+  glow: () => 'rgba(83, 233, 241, 0.36)',
   script: [
     { wait: 800, to: { sel: '[data-v="off"]' } },
     { wait: 800, click: true, result: { value: 'off' } },

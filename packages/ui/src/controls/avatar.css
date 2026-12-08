@@ -1,0 +1,65 @@
+/* 头像 .ll-avatar：圆的，三种直径（data-size）：22（字 11）、28（字 12）、34（默认，字 13）。
+   没有图：首字（.ll-avatar-text，字母、数字用等宽）加颜色 --ll-av-c（用的地方写在头像上，默认 --ll-who-0）：16% 的底、50% 的圈、字是这个颜色；
+   有图（data-img）：图（.ll-avatar-img）铺满圆，首字藏起来，外面一圈 .16 的细线。 */
+@layer ll.controls {
+  .ll-avatar {
+    --ll-av-c: var(--ll-who-0);
+    --ll-av-size: 34px;
+    position: relative;
+    box-sizing: border-box;
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: var(--ll-av-size);
+    height: var(--ll-av-size);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--ll-av-c) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-av-c) 50%, transparent);
+    color: var(--ll-av-c);
+    font-size: var(--ll-text-md);
+    font-weight: 600;
+    line-height: 1;
+    user-select: none;
+  }
+  .ll-avatar[data-size='22'] {
+    --ll-av-size: 22px;
+    font-size: var(--ll-text-xs);
+  }
+  .ll-avatar[data-size='28'] {
+    --ll-av-size: 28px;
+    font-size: var(--ll-text-sm);
+  }
+  .ll-avatar-text[data-mono] {
+    font-family: var(--ll-font-mono);
+    font-weight: 500;
+    letter-spacing: calc(var(--ll-space-2) * -0.5);
+  }
+  .ll-avatar-img {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+  /* 图还没加载完时图是透明的，先显示首字；加载完（data-img）藏首字、换成图加一圈细线 */
+  .ll-avatar:not([data-img]) > .ll-avatar-img {
+    opacity: 0;
+  }
+  .ll-avatar[data-img] {
+    background: var(--ll-bg);
+    box-shadow: none;
+  }
+  .ll-avatar[data-img] > .ll-avatar-text {
+    visibility: hidden;
+  }
+  .ll-avatar[data-img]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px var(--ll-ctl-line);
+    pointer-events: none;
+  }
+}

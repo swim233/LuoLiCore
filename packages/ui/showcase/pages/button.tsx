@@ -52,7 +52,7 @@ export type ButtonValues = ValuesOf<typeof controls>;
 /** 舞台里光的颜色（glow）：跟着样式走 */
 const GLOW: Record<string, string> = {
   soft: 'rgba(200, 210, 255, 0.2)',
-  primary: 'rgba(138, 156, 240, 0.5)',
+  primary: 'rgba(83, 233, 241, 0.5)',
   danger: 'rgba(229, 138, 138, 0.34)',
   glass: 'rgba(70, 110, 220, 0.4)',
   ghost: 'rgba(200, 210, 255, 0.1)',

@@ -2645,11 +2645,6 @@ body::before {
 .task-side-top > :first-child {
   margin-right: 4px;
 }
-.task-fail {
-  --ll-tag-fg: var(--ll-danger-pale);
-  --ll-tag-bg: var(--ll-danger-soft);
-  font-weight: 600;
-}
 /* 展开的内容：高度从 0 平滑地长出来（写法同库里折叠的高度过渡，不引 JS）；收着的时候 inert，Tab 走不进去 */
 .task-detail {
   interpolate-size: allow-keywords;

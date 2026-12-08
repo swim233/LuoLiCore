@@ -1,4 +1,5 @@
-import { Badge, Row, RowButton } from '../../src/controls';
+import { Avatar, Badge, IconButton, Row, RowButton } from '../../src/controls';
+import { IconTrash } from '../../src/icons';
 import type { RowButtonProps, RowProps } from '../../src/controls';
 import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
@@ -6,6 +7,13 @@ import type { Control, ValuesOf } from './types';
 /* 列表行的页面定义：舞台里是会话列表的三行（字取自「全部状态」里会话的行），第三行的标题很长，看截断和折行。
    整行能点的用 RowButton，点了选中（选中的是各项的值，所以用户点、演示点都会让调节的格子跟着变）；行里另有按钮的用 Row，不能点。
    行自己没有悬停的样子（悬停高亮是「滚动」里的 useGlide），所以演示里指针挪到哪一行，哪一行就是目标，点了才有变化 */
+
+/** 头像的颜色（面板里按 id 算，这里各给一个） */
+const HUES: Readonly<Record<string, string>> = {
+  a: 'var(--ll-who-1)',
+  b: 'var(--ll-who-0)',
+  c: 'var(--ll-who-3)',
+};
 
 /** [行的值, 图标上的字, 标题, 次要文字, 右边的小字, 数字徽标] */
 const CONVS = [
@@ -32,10 +40,21 @@ const controls = [
     ],
     init: 'button',
   },
-  { key: 'lead', label: '图标', kind: 'switch', init: true },
+  {
+    key: 'lines',
+    label: '行数',
+    kind: 'seg',
+    options: [
+      ['2', '两行 · 56'],
+      ['1', '一行 · 36'],
+    ],
+    init: '2',
+  },
+  { key: 'lead', label: '头像', kind: 'switch', init: true },
   { key: 'sub', label: '副标题', kind: 'switch', init: true },
   { key: 'side', label: '右边内容', kind: 'switch', init: true },
   { key: 'wrap', label: '折行', kind: 'switch', init: false },
+  { key: 'acts', label: '行尾的操作（Row）', kind: 'switch', init: false },
   {
     key: 'selected',
     label: '选中',
@@ -55,11 +74,13 @@ export function rowUsage(v: RowValues): string {
   const name = v.root === 'button' ? 'RowButton' : 'Row';
   return [
     `<${name}`,
-    v.lead ? '  lead={icon}' : null,
+    v.lines === '1' ? '  lines={1}' : null,
+    v.lead ? '  lead={avatar}' : null,
     '  title="星空观测站"',
     v.sub ? '  sub="洛璃：周六八点集合"' : null,
     v.side ? '  side={meta}' : null,
     v.wrap ? '  wrap' : null,
+    v.acts && v.root === 'div' ? '  actions={deleteButton}' : null,
     '  selected={id === current}',
     v.root === 'button' ? '  onClick={() => setCurrent(id)}' : null,
     '/>',
@@ -74,7 +95,7 @@ export const rowPage = definePage({
   controls,
   stageHeight: 460,
   related: ['badge', 'button', 'glide'],
-  glow: () => 'rgba(138, 156, 240, 0.3)',
+  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 900, to: { sel: '[data-v="b"]' } },
     { wait: 700, click: true, result: { selected: 'b' } },
@@ -94,9 +115,12 @@ export const rowPage = definePage({
     <div className="sp-row-list" role="list">
       {CONVS.map(([id, ico, title, sub, time, count]) => {
         const content = {
-          lead: v.lead ? <span className="sp-row-ico">{ico}</span> : undefined,
+          lead: v.lead ? (
+            <Avatar name={ico} size={v.lines === '1' ? 22 : 34} color={HUES[id]} />
+          ) : undefined,
           title,
-          sub: v.sub ? sub : undefined,
+          sub: v.sub && v.lines !== '1' ? sub : undefined,
+          lines: v.lines === '1' ? (1 as const) : undefined,
           side: v.side ? (
             <>
               <span className="ll-row-meta">{time}</span>
@@ -112,7 +136,16 @@ export const rowPage = definePage({
             {v.root === 'button' ? (
               <RowButton {...content} onClick={() => set({ selected: id })} />
             ) : (
-              <Row {...content} />
+              <Row
+                {...content}
+                actions={
+                  v.acts ? (
+                    <IconButton size="sm" edge="end" aria-label="删除">
+                      <IconTrash />
+                    </IconButton>
+                  ) : undefined
+                }
+              />
             )}
           </div>
         );
@@ -133,8 +166,10 @@ export const rowPage = definePage({
           { name: 'title', type: 'ReactNode' },
           { name: 'sub', type: 'ReactNode' },
           { name: 'side', type: 'ReactNode' },
+          { name: 'lines', type: '1 | 2', def: '2' },
           { name: 'wrap', type: 'boolean' },
           { name: 'selected', type: 'boolean' },
+          { name: 'actions', type: 'ReactNode' },
           { name: 'children', type: 'ReactNode' },
         ],
         `Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'children'>`,
@@ -148,6 +183,7 @@ export const rowPage = definePage({
           { name: 'title', type: 'ReactNode' },
           { name: 'sub', type: 'ReactNode' },
           { name: 'side', type: 'ReactNode' },
+          { name: 'lines', type: '1 | 2', def: '2' },
           { name: 'wrap', type: 'boolean' },
           { name: 'selected', type: 'boolean' },
           { name: 'type', type: `'button' | 'submit' | 'reset'`, def: `'button'` },

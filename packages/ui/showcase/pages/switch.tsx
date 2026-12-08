@@ -44,7 +44,7 @@ export const switchPage = definePage({
   zoom: 3,
   controls,
   related: ['seg', 'confirm', 'checkbox'],
-  glow: (v) => (v.checked ? 'rgba(138, 156, 240, 0.42)' : 'rgba(200, 210, 255, 0.12)'),
+  glow: (v) => (v.checked ? 'rgba(83, 233, 241, 0.42)' : 'rgba(200, 210, 255, 0.12)'),
   script: [
     { wait: 900, to: { at: [0.2, 0.5] } },
     { wait: 1000, click: true, result: { checked: true } },

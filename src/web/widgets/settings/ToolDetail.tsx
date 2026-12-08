@@ -344,7 +344,7 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
         <span className="st-mask" aria-hidden="true">
           ••••••••••••
         </span>
-        <Tag variant="soft">已设置</Tag>
+        <Tag>已设置</Tag>
         <Button
           size="sm"
           id={id}
@@ -602,7 +602,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
             ••••••••••••
           </span>
         )}
-        {set ? <Tag variant="soft">已设置</Tag> : <Tag>未设置</Tag>}
+        {set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}
         <Button
           size="sm"
           id={id}
@@ -733,9 +733,7 @@ export function ServiceDetail({ name }: { name: string }) {
         <>
           <code className="st-code">{s.name}</code>
           <span className="st-from st-dtag">{fromText(s.plugin)}</span>
-          <Tag variant="soft" tone={status.tag === '已安装' ? 'accent' : undefined}>
-            {status.tag}
-          </Tag>
+          <Tag tone={status.tag === '已安装' ? 'accent' : undefined}>{status.tag}</Tag>
         </>
       }
       extra={<ServiceSwitch s={s} />}

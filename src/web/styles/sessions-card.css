@@ -269,6 +269,4 @@
 .sc-pill {
   flex: none;
   gap: 0.3em;
-  --ll-tag-bg: color-mix(in srgb, var(--ll-star) 14%, transparent);
-  --ll-tag-fg: var(--ll-star);
 }

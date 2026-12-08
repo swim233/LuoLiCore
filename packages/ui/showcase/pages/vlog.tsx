@@ -108,7 +108,7 @@ function VlogStage({ v }: { v: VlogValues }) {
           live={v.live}
           anchorKey={conv === 'b' ? ANCHOR : null}
           jumpKey={v.jump}
-          topNotice={v.notice ? <Tag variant="soft">加载中…</Tag> : undefined}
+          topNotice={v.notice ? <Tag>加载中…</Tag> : undefined}
         />
       </Pane>
     </LitWin>

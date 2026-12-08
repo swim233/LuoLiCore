@@ -26,6 +26,17 @@ const controls = [
     options: ICON_CHOICES.map(([name, label]) => [name, label] as const),
     init: 'IconSearch',
   },
+  {
+    key: 'size',
+    label: '大小',
+    kind: 'seg',
+    options: [
+      ['sm', 'sm · 22'],
+      ['md', 'md · 28'],
+      ['lg', 'lg · 32'],
+    ],
+    init: 'md',
+  },
   { key: 'pressed', label: '按下保持', kind: 'switch', init: false },
   { key: 'disabled', label: '禁用', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
@@ -47,6 +58,7 @@ export function iconButtonUsage(v: IconButtonValues): string {
   return [
     '<IconButton',
     `  aria-label="${label}"`,
+    v.size !== 'md' ? `  size="${v.size}"` : null,
     v.pressed ? '  pressed' : null,
     v.disabled ? '  disabled' : null,
     `  onClick={${handler}}`,
@@ -68,10 +80,10 @@ export const iconButtonPage = definePage({
     { wait: 1500, press: true, set: { pressed: false } },
     { wait: 1300, press: true, set: { icon: 'IconMin' } },
     { wait: 1300, press: true, set: { icon: 'IconMax' } },
-    { wait: 1300, press: true, set: { icon: 'IconRestore' } },
-    { wait: 1300, press: true, set: { icon: 'IconArrange' } },
-    { wait: 1300, press: true, set: { icon: 'IconX' } },
     { wait: 1300, press: true, set: { icon: 'IconSearch' } },
+    { wait: 1300, set: { size: 'sm' } },
+    { wait: 1300, set: { size: 'lg' } },
+    { wait: 1300, set: { size: 'md' } },
     { wait: 1000, set: { disabled: true } },
     { wait: 1300, set: { disabled: false } },
     { wait: 900, to: 'away' },
@@ -81,7 +93,12 @@ export const iconButtonPage = definePage({
     const [, label] = choice(v.icon);
     const Icon = iconOf(v.icon);
     return (
-      <IconButton aria-label={label} pressed={v.pressed ? true : undefined} disabled={v.disabled}>
+      <IconButton
+        aria-label={label}
+        size={v.size === 'md' ? undefined : (v.size as 'sm' | 'lg')}
+        pressed={v.pressed ? true : undefined}
+        disabled={v.disabled}
+      >
         <Icon />
       </IconButton>
     );
@@ -92,6 +109,8 @@ export const iconButtonPage = definePage({
     propsTable<IconButtonProps>(
       [
         { name: 'aria-label', type: 'string' },
+        { name: 'size', type: `'sm' | 'md' | 'lg'`, def: `'md'` },
+        { name: 'edge', type: `'start' | 'end'` },
         { name: 'pressed', type: 'boolean' },
         { name: 'type', type: `'button' | 'submit' | 'reset'`, def: `'button'` },
         { name: 'ref', type: 'Ref<HTMLButtonElement>' },

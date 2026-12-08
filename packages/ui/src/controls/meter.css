@@ -1,14 +1,19 @@
-/* 能量槽 .ll-meter：细的一条，填充的宽度是 .ll-meter-fill 的 style.width（0%～100%）。默认是强调色到点睛色的渐变，data-tone='danger' 是危险色。
+/* 能量槽 .ll-meter：细的一条（高 3，data-size='xs' 是行下的细条，高 2），底是细线的颜色，填充的宽度是 .ll-meter-fill 的 style.width（0%～100%）。
+   填充是部件色：--ll-meter-c（用的地方写，不写取窗口的光的颜色 --ll-lit-hue），data-tone='danger' 是危险色。
+   拼起来的横条（几段各一种深浅）是 Stack，样式在下面。
    宽度变化有 0.9 秒的过渡；数值变大时 React 的 Meter 给 .ll-meter-shine 写 data-run，一道光从左扫到右（装饰性的动画，动画关掉时不放）。 */
 @layer ll.controls {
   .ll-meter {
     position: relative;
     box-sizing: border-box;
-    /* 控件自己的高度：6 */
-    height: 6px;
+    /* 控件自己的高度：细条 3，行下的细条（.ll-row-bar、data-size='xs'）2 */
+    height: 3px;
     border-radius: var(--ll-radius-full);
-    background: var(--ll-ctl-bg);
+    background: var(--ll-line);
     overflow: hidden;
+  }
+  .ll-meter[data-size='xs'] {
+    height: 2px;
   }
   .ll-meter-fill {
     position: absolute;
@@ -17,7 +22,7 @@
     bottom: 0;
     width: 0;
     border-radius: inherit;
-    background: linear-gradient(90deg, var(--ll-accent), var(--ll-star));
+    background: var(--ll-meter-c, var(--ll-lit-hue));
     transition: width 0.9s var(--ll-ease-out);
   }
   .ll-meter[data-tone='danger'] > .ll-meter-fill {
@@ -56,5 +61,19 @@
     :root.motion:not(.still) .ll-meter-shine[data-run] {
       animation: ll-meter-shine 1s ease-out;
     }
+  }
+
+  /* 拼起来的横条 .ll-stack：高 8、药丸形，几段之间隔 2；每段 .ll-stack-seg 的宽度和颜色由用的地方写（style.width、style.background） */
+  .ll-stack {
+    display: flex;
+    gap: var(--ll-space-2);
+    height: 8px;
+    border-radius: var(--ll-radius-full);
+    overflow: hidden;
+  }
+  .ll-stack-seg {
+    display: block;
+    height: 100%;
+    min-width: 0;
   }
 }

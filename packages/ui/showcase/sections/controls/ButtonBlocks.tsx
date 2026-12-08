@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { Button, Chevron, IconButton } from '../../../src/controls';
-import { IconArrange, IconCheck, IconMax, IconMin, IconRestore, IconX } from '../../../src/icons';
+import {
+  IconArrange,
+  IconCheck,
+  IconEdit,
+  IconMax,
+  IconMin,
+  IconRestore,
+  IconX,
+} from '../../../src/icons';
 import { Stage } from '../../components/Stage';
 import { Group, Matrix, StateTable, useStageKind } from './shared';
 
@@ -123,6 +131,20 @@ export function IconButtonBlock() {
           </IconButton>
         )}
       />
+      <h4 className="sc-h4">三种大小</h4>
+      <Stage kind={kind}>
+        <div className="sc-row" data-demo="icon-button-sizes">
+          <IconButton aria-label="修改" size="sm">
+            <IconEdit />
+          </IconButton>
+          <IconButton aria-label="修改">
+            <IconEdit />
+          </IconButton>
+          <IconButton aria-label="修改" size="lg">
+            <IconEdit />
+          </IconButton>
+        </div>
+      </Stage>
       <h4 className="sc-h4">几个图标按钮</h4>
       <Stage kind={kind}>
         <div className="sc-row" data-demo="icon-buttons">

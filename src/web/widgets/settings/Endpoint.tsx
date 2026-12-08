@@ -151,7 +151,7 @@ function KeyRow({ f }: { f: FieldDef }) {
             ••••••••••••
           </span>
         )}
-        {set ? <Tag variant="soft">已设置</Tag> : <Tag>未设置</Tag>}
+        {set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}
         {/* 钮不接行上的 <label for>（会把钮的名字换成「API key」）：名字自己写成「替换 API key」 */}
         <Button
           size="sm"

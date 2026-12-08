@@ -1,0 +1,24 @@
+import type { HTMLAttributes } from 'react';
+import { cx } from './cx';
+import { formatTime, fullTime } from './time';
+
+export interface TimeProps extends Omit<HTMLAttributes<HTMLTimeElement>, 'children'> {
+  /** 时间：毫秒时间戳或 Date */
+  value: number | Date;
+  /** 「现在」：不写取当前时间（页面上跨过零点要重画时由用的地方传） */
+  now?: number | Date;
+}
+
+/* 时间：11、最淡、等宽数字、界面字体、不换行；写法只有一种（time.ts 的 formatTime）。悬停看完整的年月日时分秒。样式见 controls/title.css */
+export function Time({ value, now, className, ...rest }: TimeProps) {
+  return (
+    <time
+      className={cx('ll-time', className)}
+      dateTime={new Date(value).toISOString()}
+      title={fullTime(value)}
+      {...rest}
+    >
+      {formatTime(value, now)}
+    </time>
+  );
+}

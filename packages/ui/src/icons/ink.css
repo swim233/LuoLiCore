@@ -1,0 +1,150 @@
+/* 图标的留白：图形（不是 24 格或 16 格的方框）离方框左右两边的比例，量出来的（把每个图标画大了数像素）。
+   图标钮用它做两件事（controls/icon-button.css）：
+   - 「图形居中」：上下或左右的留白不一样的图标（勾、播放），在图标钮里按差的一半挪回正中；
+   - 「图形对在线上」：图标钮写了 data-edge 时，钮往外挪半个钮边的宽度再加上这里的留白，图形的边缘才落在栏的那条线上。
+   图标是库的（icons/ 里每个 svg 带 data-icon 写它的名字）；加了新图标、要放在图标钮里对线时，在这里补一行。 */
+@layer ll.controls {
+  .ll-icon-btn:has(> svg[data-icon='alert']) {
+    --ll-ink-l: 0.0396;
+    --ll-ink-r: 0.0417;
+  }
+  .ll-icon-btn:has(> svg[data-icon='archive']) {
+    --ll-ink-l: 0.125;
+    --ll-ink-r: 0.125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='arrange']) {
+    --ll-ink-l: 0.05;
+    --ll-ink-r: 0.05;
+  }
+  .ll-icon-btn:has(> svg[data-icon='check']) {
+    --ll-ink-l: 0.125;
+    --ll-ink-r: 0.125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='chevron-down']) {
+    --ll-ink-l: 0.2083;
+    --ll-ink-r: 0.2083;
+  }
+  .ll-icon-btn:has(> svg[data-icon='chevron-left']) {
+    --ll-ink-l: 0.3333;
+    --ll-ink-r: 0.3333;
+  }
+  .ll-icon-btn:has(> svg[data-icon='chevron-right']) {
+    --ll-ink-l: 0.3333;
+    --ll-ink-r: 0.3333;
+  }
+  .ll-icon-btn:has(> svg[data-icon='chevron-up']) {
+    --ll-ink-l: 0.2083;
+    --ll-ink-r: 0.2083;
+  }
+  .ll-icon-btn:has(> svg[data-icon='code']) {
+    --ll-ink-l: 0.125;
+    --ll-ink-r: 0.125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='download']) {
+    --ll-ink-l: 0.0833;
+    --ll-ink-r: 0.0833;
+  }
+  .ll-icon-btn:has(> svg[data-icon='edit']) {
+    --ll-ink-l: 0.0417;
+    --ll-ink-r: 0.0417;
+  }
+  .ll-icon-btn:has(> svg[data-icon='eye']) {
+    --ll-ink-l: 0.0417;
+    --ll-ink-r: 0.0417;
+  }
+  .ll-icon-btn:has(> svg[data-icon='eye-off']) {
+    --ll-ink-l: 0.0417;
+    --ll-ink-r: 0.0417;
+  }
+  .ll-icon-btn:has(> svg[data-icon='file']) {
+    --ll-ink-l: 0.125;
+    --ll-ink-r: 0.125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='file-text']) {
+    --ll-ink-l: 0.125;
+    --ll-ink-r: 0.125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='film']) {
+    --ll-ink-l: 0.0833;
+    --ll-ink-r: 0.0833;
+  }
+  .ll-icon-btn:has(> svg[data-icon='grip']) {
+    --ll-ink-l: 0.2562;
+    --ll-ink-r: 0.2562;
+  }
+  .ll-icon-btn:has(> svg[data-icon='image']) {
+    --ll-ink-l: 0.0833;
+    --ll-ink-r: 0.0833;
+  }
+  .ll-icon-btn:has(> svg[data-icon='images']) {
+    --ll-ink-l: 0.0417;
+    --ll-ink-r: 0.0417;
+  }
+  .ll-icon-btn:has(> svg[data-icon='info']) {
+    --ll-ink-l: 0.0417;
+    --ll-ink-r: 0.0417;
+  }
+  .ll-icon-btn:has(> svg[data-icon='max']) {
+    --ll-ink-l: 0.1125;
+    --ll-ink-r: 0.1125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='min']) {
+    --ll-ink-l: 0.1688;
+    --ll-ink-r: 0.1688;
+  }
+  .ll-icon-btn:has(> svg[data-icon='minus']) {
+    --ll-ink-l: 0.1667;
+    --ll-ink-r: 0.1667;
+  }
+  .ll-icon-btn:has(> svg[data-icon='more']) {
+    --ll-ink-l: 0.125;
+    --ll-ink-r: 0.125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='music']) {
+    --ll-ink-l: 0.0833;
+    --ll-ink-r: 0.0833;
+  }
+  .ll-icon-btn:has(> svg[data-icon='pause']) {
+    --ll-ink-l: 0.25;
+    --ll-ink-r: 0.25;
+  }
+  .ll-icon-btn:has(> svg[data-icon='play']) {
+    --ll-ink-l: 0.2917;
+    --ll-ink-r: 0.1583;
+  }
+  .ll-icon-btn:has(> svg[data-icon='plus']) {
+    --ll-ink-l: 0.1667;
+    --ll-ink-r: 0.1667;
+  }
+  .ll-icon-btn:has(> svg[data-icon='restore']) {
+    --ll-ink-l: 0.0813;
+    --ll-ink-r: 0.0813;
+  }
+  .ll-icon-btn:has(> svg[data-icon='search']) {
+    --ll-ink-l: 0.0833;
+    --ll-ink-r: 0.0833;
+  }
+  .ll-icon-btn:has(> svg[data-icon='sheet']) {
+    --ll-ink-l: 0.125;
+    --ll-ink-r: 0.125;
+  }
+  .ll-icon-btn:has(> svg[data-icon='star']) {
+    --ll-ink-l: 0.0833;
+    --ll-ink-r: 0.0833;
+  }
+  .ll-icon-btn:has(> svg[data-icon='trash']) {
+    --ll-ink-l: 0.0833;
+    --ll-ink-r: 0.0833;
+  }
+  .ll-icon-btn:has(> svg[data-icon='x']) {
+    --ll-ink-l: 0.2083;
+    --ll-ink-r: 0.2083;
+  }
+  .ll-icon-btn > svg[data-icon='check'] {
+    translate: calc(var(--ll-ib-icon) * 0) calc(var(--ll-ib-icon) * 0.0208);
+  }
+  /* 左右不对称的（播放）：写了 data-edge 的不挪，边缘要对线 */
+  .ll-icon-btn:not([data-edge]) > svg[data-icon='play'] {
+    translate: calc(var(--ll-ib-icon) * -0.0667) 0;
+  }
+}

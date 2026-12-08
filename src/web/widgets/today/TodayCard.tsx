@@ -38,7 +38,7 @@ export function TodayCard({ t, now }: { t: TodaySummary; now: number }) {
         </div>
 
         <div className="td-sum td-sm w-q w-up">
-          <Tag className="td-pill" variant="soft" size="md">
+          <Tag className="td-pill" hue="var(--ll-lit-hue)" size="md">
             缓存
             <Roll value={hit * 100} fmt={pct} />
           </Tag>

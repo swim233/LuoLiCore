@@ -149,7 +149,7 @@ export const dialogPage = definePage({
   stageHeight: 420,
   preset: 'kind',
   related: ['popover', 'toast', 'confirm'],
-  glow: (v) => (v.tone === 'danger' ? 'rgba(230, 120, 120, 0.26)' : 'rgba(138, 156, 240, 0.3)'),
+  glow: (v) => (v.tone === 'danger' ? 'rgba(230, 120, 120, 0.26)' : 'rgba(83, 233, 241, 0.3)'),
   script: [
     { wait: 900, to: { sel: '[data-dlg="open"]' } },
     { wait: 700, press: true, popup: true, set: { open: true } },

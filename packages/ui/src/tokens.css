@@ -48,20 +48,23 @@
     --ll-line: rgba(246, 248, 251, 0.12);
     --ll-line-hi: rgba(246, 248, 251, 0.24);
     /* 嵌进去的面（设置的分组、输入框、折叠的内容、数字格子）：比窗口更深的底加一道细线。
-       输入框、选择框这类控件的线是 --ll-inset-line；嵌进去的面（.ll-inset、统计方格）和输入区的线是 --ll-line（亮一点，.12） */
+       输入框、选择框、分段这类控件的线是 --ll-inset-line（.12）；嵌进去的面（.ll-inset、统计方格）、格子、代码标签的线是 --ll-cell-line（.14） */
     --ll-inset-bg: #04050b;
-    --ll-inset-line: rgba(246, 248, 251, 0.07);
+    --ll-inset-line: rgba(246, 248, 251, 0.12);
     /* 按钮、开关、分段控件的底：实色；默认的按钮另有一圈细线 --ll-ctl-line */
     --ll-ctl-bg: #161a28;
     --ll-ctl-bg-hover: #1f2435;
     --ll-ctl-bg-on: color-mix(in srgb, var(--ll-accent) 42%, #161a28);
     --ll-ctl-line: rgba(255, 255, 255, 0.16);
-    /* 格子（会话的卡片格子这类抬起的小块）：淡白的底加一圈细线，悬停时底亮一档 */
+    /* 格子（会话的卡片格子这类抬起的小块）：淡白的底加一圈细线，悬停时底亮一档；--ll-cell-line 也是嵌进去的面、统计方格、代码标签的细线 */
     --ll-cell-bg: rgba(255, 255, 255, 0.03);
     --ll-cell-bg-hover: rgba(255, 255, 255, 0.07);
     --ll-cell-line: rgba(255, 255, 255, 0.14);
     /* 侧栏里选中的项（侧栏的标签、以后菜单里选中的项）：强调色 15%，叠在没有底的项上（列表的行选中是光条加渐变底，不用它） */
     --ll-item-bg-on: color-mix(in srgb, var(--ll-accent) 15%, transparent);
+    /* 键盘焦点的框：2 像素强调色，离元素 2 像素，圆角跟着元素（base.css；输入框有自己的聚焦样子：强调色的线加一圈淡光） */
+    --ll-focus-w: 2px;
+    --ll-focus-gap: 2px;
     /* 禁用的控件：整个变淡 */
     --ll-disabled-opacity: 0.5;
     /* 玻璃：菜单、弹出框、提示条、收纳盒 */
@@ -220,6 +223,9 @@
     --ll-col-left-w: 300px;
     --ll-col-right-w: 400px;
     --ll-timeline-inset: 60px;
+    /* 列表行的高：两行的 56（最小）、一行的 36 */
+    --ll-row-h-2: 56px;
+    --ll-row-h-1: 36px;
     /* 层级：以后的浮层（画在页面最上层）用 */
     --ll-z-popover: 1000;
     --ll-z-dialog: 1100;

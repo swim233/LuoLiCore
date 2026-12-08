@@ -68,7 +68,7 @@ export const toastPage = definePage({
   stageHeight: 300,
   preset: 'tone',
   related: ['notice', 'dialog'],
-  glow: (v) => (v.tone === 'danger' ? 'rgba(230, 120, 120, 0.26)' : 'rgba(138, 156, 240, 0.3)'),
+  glow: (v) => (v.tone === 'danger' ? 'rgba(230, 120, 120, 0.26)' : 'rgba(83, 233, 241, 0.3)'),
   script: [
     { wait: 900, to: { sel: '[data-toast="send"]' } },
     { wait: 800, click: true, popup: true },

@@ -1,26 +1,29 @@
-/* 分段选择 .ll-seg：一排互斥的按钮，aria-pressed='true' 的是当前项。没有边框的底，选中的那段是强调色 30% 的底。
-   外框圆角 md、里面的按钮圆角 sm；按钮的高 26px 是控件自己的尺寸（外框连内边距 30）。 */
+/* 分段选择 .ll-seg：一排互斥的按钮，aria-pressed='true' 的是当前项。整体高 28、圆角 10，凹下去的面加 .12 的线；
+   按钮高 24、圆角 6、字 12，平时是第三档的字，选中的是亮一档的底、第一档的字。只用在几选一上，开和关用开关。 */
 @layer ll.controls {
   .ll-seg {
     box-sizing: border-box;
-    display: flex;
+    display: inline-flex;
     gap: var(--ll-space-2);
+    height: var(--ll-ctl-h-md);
     padding: var(--ll-space-2);
     border-radius: var(--ll-radius-md);
-    background: var(--ll-ctl-bg);
+    background: var(--ll-inset-bg);
+    box-shadow: inset 0 0 0 1px var(--ll-line);
   }
   .ll-seg > button {
     box-sizing: border-box;
-    flex: 1;
-    height: 26px;
+    flex: 1 1 auto;
+    height: calc(var(--ll-ctl-h-md) - var(--ll-space-2) * 2);
     margin: 0;
-    padding: 0 var(--ll-space-8);
+    padding: 0 var(--ll-space-10);
     border: 0;
     border-radius: var(--ll-radius-sm);
     background: transparent;
     color: var(--ll-fg-3);
     font: inherit;
     font-size: var(--ll-text-sm);
+    font-weight: 500;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
@@ -30,7 +33,7 @@
       color var(--ll-dur-hover);
   }
   .ll-seg > button[aria-pressed='true'] {
-    background: var(--ll-ctl-bg-on);
+    background: var(--ll-ctl-bg-hover);
     color: var(--ll-fg);
   }
   .ll-seg > button:disabled {

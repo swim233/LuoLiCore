@@ -1,8 +1,9 @@
 /* ll.base 层：各种控件共用的基础样式。
    - 按钮的字体和字色继承：浏览器默认表单元素（按钮）不继承页面的字体和字色，库统一成继承。放在层里，
      所以用它的项目任何自己的样式（不在层里）都能盖过；
-   - 键盘焦点环统一：键盘走到控件上（:focus-visible）时，在控件外面画一圈强调色的线。被父元素裁掉的地方（overflow: hidden 的容器里），
-     由用它的项目自己改成画在里面；
+   - 键盘焦点的框统一：键盘走到控件上（:focus-visible）时，在控件外面画一圈 2 像素的强调色的线，离控件 2 像素，圆角跟着控件。全库只有这一种；
+     输入框（Input、Textarea、NumberInput 的外壳）是例外，它们聚焦时是强调色的线加一圈淡光（鼠标点进去也一样），不画这个框。
+     被父元素裁掉的地方（overflow: hidden 的容器里：列表行、菜单项、代码块的复制钮、视频），由用它的项目自己改成画在里面（outline-offset 取负值）；
    - 以后各批控件的可聚焦元素也加进这里的选择器（已加：链接、折叠的头、标签页的标签、列表行、对话框里能滚的内容区、toast 和通知区、下拉钮、她发出的文件里的钮、进度条和视频）。 */
 @layer ll.base {
   button {
@@ -16,8 +17,12 @@
     .ll-seg > button,
     .ll-link,
     .ll-fold-head,
+    .ll-title-fold,
     .ll-tab,
     .ll-row,
+    .ll-input-btn,
+    .ll-num-btn,
+    .ll-listedit-del,
     .ll-dialog-body,
     .ll-toast,
     .ll-toaster,
@@ -29,7 +34,7 @@
     .ll-f-seek,
     .ll-f-video
   ):focus-visible {
-    outline: 2px solid var(--ll-accent);
-    outline-offset: var(--ll-space-2);
+    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline-offset: var(--ll-focus-gap);
   }
 }

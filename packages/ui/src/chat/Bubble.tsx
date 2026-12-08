@@ -98,7 +98,7 @@ function ThinkFold({
   if (p.streaming && ended)
     return (
       <div className="ll-cfold" data-kind="think">
-        <Tag variant="soft" tone="accent" className="ll-cfold-tag">
+        <Tag tone="accent" className="ll-cfold-tag">
           {ended === 'fail' ? L.thinkBroken : L.thinkAborted}
         </Tag>
       </div>
@@ -118,7 +118,7 @@ function ThinkFold({
         }
       }}
       head={
-        <Tag variant="soft" tone="accent">
+        <Tag tone="accent">
           {p.streaming ? L.thinking : p.sec ? L.thought(p.sec) : L.thoughtPlain}
           <Chevron />
         </Tag>
@@ -367,13 +367,7 @@ export const ChatBubble = memo(function ChatBubble({
     >
       <div className="ll-msg-meta">
         <b>{name}</b>
-        {queued ? (
-          <Tag variant="soft" title={L.queuedTip}>
-            {L.queued}
-          </Tag>
-        ) : (
-          <time>{label}</time>
-        )}
+        {queued ? <Tag title={L.queuedTip}>{L.queued}</Tag> : <time>{label}</time>}
       </div>
       <div
         className="ll-bubble"

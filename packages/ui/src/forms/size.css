@@ -39,7 +39,7 @@
   )[data-size='lg'] {
     --ll-fc-h: var(--ll-ctl-h-lg);
     --ll-fc-fs: var(--ll-text-md);
-    --ll-fc-px: var(--ll-space-14);
+    --ll-fc-px: var(--ll-space-12);
     --ll-fc-ic: 14px;
     --ll-fc-box: 18px;
   }

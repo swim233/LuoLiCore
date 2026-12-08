@@ -135,11 +135,11 @@ export function TaskItem({
             <span className="task-side-top">
               {brief ? (
                 brief.kind === 'failing' ? (
-                  <Tag variant="soft" className="task-fail" title={brief.hint}>
+                  <Tag tone="danger" className="task-fail" title={brief.hint}>
                     {brief.text}
                   </Tag>
                 ) : brief.kind === 'matching' ? (
-                  <Tag variant="soft" tone="accent" title={brief.hint}>
+                  <Tag tone="accent" title={brief.hint}>
                     {brief.text}
                   </Tag>
                 ) : (

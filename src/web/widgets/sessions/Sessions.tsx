@@ -316,7 +316,7 @@ export const SESSIONS_DEF: WidgetDef = {
     if (form === 'small' || link.get().phase !== 'ready') return null;
     const n = unreadTotal(db.conversations);
     return n > 0 ? (
-      <Tag className="sc-pill" variant="soft" size="md">
+      <Tag className="sc-pill" tone="star" size="md">
         <Roll value={n} />
         <span>条未读</span>
       </Tag>

@@ -1,9 +1,16 @@
 import { useState } from 'react';
-import { Badge, Button, Row, RowButton } from '../../../src/controls';
+import { Avatar, Badge, Button, Row, RowButton } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
 import { Group, Matrix, PanelEnv, useStageKind } from './shared';
 
 /* 「列表行」一块：会话列表的行、任务的行。悬停高亮（useGlide）在「滚动」一类的「悬停高亮」页，这里的行自己没有悬停的样子 */
+
+/** 头像的颜色（面板里按会话 id 取；这里按种类各给一个） */
+const PERSON_HUE: Readonly<Record<string, string>> = {
+  group: 'var(--ll-who-1)',
+  private: 'var(--ll-who-0)',
+  web: 'var(--ll-who-3)',
+};
 
 interface Conv {
   id: string;
@@ -43,11 +50,7 @@ function MergedConv({ c, st, sel }: { c: Conv; st: string; sel?: boolean }) {
       <RowButton
         className={`sc-m-conv ${st === 'focus' ? 'sc-focus' : ''}`}
         selected={sel ?? false}
-        lead={
-          <span className="conv-ico" data-p={c.p} aria-hidden="true">
-            {c.ico}
-          </span>
-        }
+        lead={<Avatar name={c.ico} color={PERSON_HUE[c.p]} />}
         title={c.title}
         sub={c.event ? <span className="sc-m-event">{c.last}</span> : c.last}
         side={
@@ -148,11 +151,7 @@ export function RowBlock() {
                       setCur(c.id);
                       setClicks((n) => n + 1);
                     }}
-                    lead={
-                      <span className="conv-ico" data-p={c.p} aria-hidden="true">
-                        {c.ico}
-                      </span>
-                    }
+                    lead={<Avatar name={c.ico} color={PERSON_HUE[c.p]} />}
                     title={c.title}
                     sub={c.event ? <span className="sc-m-event">{c.last}</span> : c.last}
                     side={
@@ -222,11 +221,7 @@ export function RowBlock() {
               <RowButton
                 className={`sc-m-conv ${col === 'focus' ? 'sc-focus' : ''}`}
                 selected={col === 'selected'}
-                lead={
-                  <span className="conv-ico" aria-hidden="true">
-                    群
-                  </span>
-                }
+                lead={<Avatar name="群" color={PERSON_HUE.group} />}
                 title="星空观测站"
                 sub="洛璃：周六八点集合"
                 side={<span className="ll-row-meta">11:20</span>}

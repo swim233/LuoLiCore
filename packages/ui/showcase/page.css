@@ -511,16 +511,6 @@
   gap: 2px;
   width: min(300px, var(--sp-fit));
 }
-.sp-row-ico {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--ll-ctl-bg);
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-sm);
-}
 .sp-small-line {
   display: inline-flex;
   align-items: center;

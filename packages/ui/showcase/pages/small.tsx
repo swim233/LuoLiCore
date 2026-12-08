@@ -55,7 +55,7 @@ const USAGE: Readonly<Record<string, string>> = {
     '</Button>',
   ].join('\n'),
   fresh: '<Badge tone="accent">新</Badge>',
-  queued: '<Tag variant="soft">排队中</Tag>',
+  queued: '<Tag>排队中</Tag>',
   tray: ['<Button size="lg">', '  <IconSearch />', '  会话', '</Button>'].join('\n'),
 };
 
@@ -94,7 +94,7 @@ function SmallStage({ v }: { v: SmallValues }) {
         <div className="sp-small-line">
           <b className="sp-small-title">小明</b>
           <time>11:20</time>
-          <Tag variant="soft">排队中</Tag>
+          <Tag>排队中</Tag>
         </div>
       );
     case 'tray':

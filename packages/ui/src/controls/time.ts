@@ -1,0 +1,29 @@
+/* 时间的写法：全库只有一种。今天的写时分（19:24），昨天的写「昨天」，更早的写月日和时分（12-06 16:48），
+   跨年的（不在今年）写年月日和时分（2025-12-06 16:48）。比今天晚的日子（还没到的）和更早的一样写月日和时分。
+   「今天」「昨天」按本地时间的日历算，不按过去了多少个小时。纯函数，不碰 DOM。 */
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** 两个日期之间隔了几个日历日（本地时间；a 比 b 早一天是 -1） */
+function dayDiff(a: Date, b: Date): number {
+  const da = new Date(a.getFullYear(), a.getMonth(), a.getDate()).getTime();
+  const db = new Date(b.getFullYear(), b.getMonth(), b.getDate()).getTime();
+  return Math.round((da - db) / 86_400_000);
+}
+
+/** 把时间写成界面上的样子；now 是「现在」（测试里给定，不写取当前时间） */
+export function formatTime(value: Date | number, now: Date | number = Date.now()): string {
+  const t = new Date(value);
+  const n = new Date(now);
+  const hm = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  const diff = dayDiff(t, n);
+  if (diff === 0) return hm;
+  if (diff === -1) return '昨天';
+  const md = `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${hm}`;
+  return t.getFullYear() === n.getFullYear() ? md : `${t.getFullYear()}-${md}`;
+}
+
+/** 完整的写法（悬停时看）：年-月-日 时:分:秒 */
+export function fullTime(value: Date | number): string {
+  const t = new Date(value);
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
+}

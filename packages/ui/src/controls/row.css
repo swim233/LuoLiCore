@@ -1,10 +1,14 @@
-/* 列表行 .ll-row：会话列表、任务列表的一行。可选的头（.ll-row-lead，左边的图标位）、主区（.ll-row-main：标题 .ll-row-title、下面的次要文字 .ll-row-sub）、
-   右边的一列（.ll-row-side，竖着排、靠右；里面的小字用 .ll-row-meta）；行后面可以接占满整行的东西（加 .ll-row-full，比如任务行的确认、出错提示）。
-   - 两种排法：默认一行一行截断（上下居中，标题和次要文字各一行、超出省略，会话的行）；data-wrap 能折行（顶对齐，行高 1.55，任务的行）；
-   - 选中（aria-current='true'）：左边一道强调色的光条，向右淡出的底，标题变白；
-   - 根可以是 <button>（整行能点，手型）也可以是 <div>（行里另有按钮）。键盘焦点环画在行里面（行通常在会裁切的容器里）；
-     用的地方在层外有全局的 :focus-visible 规则（比如 outline-offset: 2px）时，会盖过这里层里的 −2px，环又画回行外面、被裁掉：
-     要自己留一条 .你的行类名:focus-visible { outline-offset: -2px }（或者让那条全局规则不管 ll- 开头的类）；
+/* 列表行 .ll-row：会话列表、任务列表、设置左栏的一行。可选的头（.ll-row-lead，左边：头像 34 或图标）、主区（.ll-row-main：标题 .ll-row-title、下面的次要文字 .ll-row-sub）、
+   右边的一列（.ll-row-side，竖着排、靠右、上下撑开：右上是时间 .ll-row-meta，下面可放徽标、操作）；行后面可以接占满整行的东西（加 .ll-row-full，另起一行占满，比如任务行的确认、出错提示）。
+   - 两种高度（data-lines）：两行的（默认）最小高 56、内边距 8/10、圆角 10、间距 10，标题 13/600、下面一行 12；
+     一行的（data-lines='1'）高 36、内边距 0/10、间距 8，标题 13/500（设置左栏的行、菜单的项）；
+   - data-wrap 能折行（顶对齐，任务的行）；不写是一行一行截断（会话的行）；
+   - 选中（aria-current='true'）：强调色 15% 的实底，标题变第一档；悬停是控件的底；
+   - 行尾的操作（.ll-row-acts）：平时就在，22 高的图标钮、最淡的字色、悬停变亮，不靠悬停才出现；
+   - 行下的细条：Meter 加 .ll-row-bar，贴着行的下边、左右离边 10；
+   - 看不见边的行，字要对在栏的线上、底往外多出 10：行放进 .ll-row-list（RowList），它往两边各挪 --ll-row-bleed（10）；
+   - 根可以是 <button>（整行能点，手型）也可以是 <div>（行里另有按钮）。键盘焦点是库统一的框（离行 2 像素，圆角跟着行）；
+     行通常在会裁切的容器里时（列表窗格），用的地方自己写 .你的行类名:focus-visible { outline-offset: -2px } 把框画到行里面；
    - 悬停高亮（跟着鼠标滑的那块）在 scroll/（useGlide，样式 scroll/glide.css）：行是 position: relative、自成一个层叠上下文（z-index: 1）、
      自己没有不透明的底，高亮浮在它下面，所以不会被行挡住；关动画时每一行自己淡入淡出，画在行自己的 ::before、::after 上（.ll-row 自带这两个伪元素，
      样式在 glide.css 里）。 */
@@ -14,48 +18,76 @@
     z-index: 1;
     box-sizing: border-box;
     width: 100%;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: var(--ll-row-h-2);
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--ll-space-2) var(--ll-space-12);
+    gap: var(--ll-space-2) var(--ll-space-10);
     margin: 0;
-    /* 行自己的内边距：上下 9（不在刻度里）、左右 10 */
-    padding: 9px var(--ll-space-10);
+    padding: var(--ll-space-8) var(--ll-space-10);
     border: 0;
-    border-radius: var(--ll-radius-lg);
+    border-radius: var(--ll-radius-md);
     background: transparent;
-    color: var(--ll-fg);
+    color: var(--ll-fg-3);
     font: inherit;
     text-align: left;
-  }
-  .ll-row:has(> .ll-row-lead) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    transition: background-color var(--ll-dur-hover);
   }
   .ll-row:is(button, a) {
     cursor: pointer;
   }
-  .ll-row:focus-visible {
-    outline-offset: calc(var(--ll-space-2) * -1);
+  .ll-row[data-lines='1'] {
+    min-height: 0;
+    height: var(--ll-row-h-1);
+    flex-wrap: nowrap;
+    gap: var(--ll-space-8);
+    padding-block: 0;
+    color: var(--ll-fg-2);
+    font-size: var(--ll-text-md);
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
   }
   .ll-row[data-wrap] {
-    align-items: start;
+    align-items: flex-start;
+  }
+  .ll-row-lead {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
   }
   .ll-row-main {
+    flex: 1 1 0;
     min-width: 0;
     display: flex;
     flex-direction: column;
+    gap: var(--ll-space-2);
+  }
+  /* 头像和主区之间多留 6：预览一直排到时间的左边，离时间 16（行里的间距 10 加这 6） */
+  .ll-row:has(> .ll-row-lead > .ll-avatar) > .ll-row-main {
+    padding-right: var(--ll-space-6);
   }
   .ll-row-title {
-    color: var(--ll-fg);
-    font-weight: 600;
+    color: var(--ll-fg-2);
     font-size: var(--ll-text-md);
+    font-weight: 600;
+    line-height: 1.3;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .ll-row[data-lines='1'] > .ll-row-main {
+    flex-direction: row;
+    align-items: center;
+  }
+  .ll-row[data-lines='1'] .ll-row-title {
+    color: inherit;
+    font-weight: 500;
+  }
   .ll-row-sub {
     color: var(--ll-fg-3);
     font-size: var(--ll-text-sm);
+    line-height: 1.3;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -68,10 +100,18 @@
     overflow-wrap: anywhere;
   }
   .ll-row-side {
+    flex: none;
+    align-self: stretch;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
+    justify-content: space-between;
     gap: var(--ll-space-4);
+  }
+  .ll-row[data-lines='1'] > .ll-row-side {
+    flex-direction: row;
+    align-items: center;
+    align-self: center;
   }
   .ll-row-meta {
     color: var(--ll-fg-dim);
@@ -79,19 +119,39 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  .ll-row-acts {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--ll-space-2);
+  }
   .ll-row-full {
-    grid-column: 1 / -1;
+    flex-basis: 100%;
   }
   .ll-row[aria-current='true'] {
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--ll-accent) 20%, transparent),
-      transparent 75%
-    );
-    box-shadow: inset 3px 0 0 var(--ll-accent);
-    border-radius: var(--ll-radius-xs) var(--ll-radius-lg) var(--ll-radius-lg) var(--ll-radius-xs);
+    background: var(--ll-item-bg-on);
+    color: var(--ll-fg);
   }
   .ll-row[aria-current='true'] .ll-row-title {
-    color: var(--ll-white);
+    color: var(--ll-fg);
+  }
+  @media (hover: hover) {
+    .ll-row:not([aria-current='true']):hover {
+      background: var(--ll-ctl-bg);
+    }
+  }
+  .ll-row > .ll-meter.ll-row-bar {
+    position: absolute;
+    left: var(--ll-space-10);
+    right: var(--ll-space-10);
+    bottom: var(--ll-space-2);
+  }
+
+  /* 行的列表：行的字对在栏的线上，底往外多出 --ll-row-bleed（行自己的内边距就是 10，所以往两边各挪 10） */
+  .ll-row-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ll-space-2);
+    margin-inline: calc(var(--ll-row-bleed) * -1);
   }
 }

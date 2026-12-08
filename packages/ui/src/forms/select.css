@@ -4,7 +4,7 @@
    - 钮里的字（.ll-dd-main 里的 span）太长时在右边省略，只裁左右、不裁上下（同 dropdown.css 里 .ll-dd-main 的写法：overflow-x: clip、overflow-y: visible），
      行高只有一个字号高，下伸笔画（p、y、g、j、q）、带声调的字母才不会被切掉；
    - 当前项：底和字亮一档（同菜单里的 aria-current），右边一个勾（.ll-menu-tick）；禁用的项：整项变淡（菜单的 data-disabled，长开里也对）；
-   - 焦点：同输入框（input.css）：没有外圈，细线变强调色、里面一圈淡光；
+   - 焦点：同输入框（input.css）：细线变强调色、外面一圈 2 像素的淡光，不画键盘焦点的框；
    - 出错（data-invalid，或 aria-invalid：Base UI 的 Select 钮在 Field 里出错时只给 aria-invalid）：细线变危险色、底带一点红，焦点的线和光也变红。
      选择器要压过 dropdown.css 里槽的悬停、展开的规则，所以带 .ll-dd.ll-select。 */
 @layer ll.controls {
@@ -36,7 +36,7 @@
     background: var(--ll-ctl-bg);
     box-shadow:
       inset 0 0 0 1px var(--ll-accent),
-      inset 0 0 0 3px color-mix(in srgb, var(--ll-accent) 28%, transparent);
+      0 0 0 2px color-mix(in srgb, var(--ll-accent) 20%, transparent);
   }
   /* 出错 */
   .ll-dd.ll-select:is([data-invalid], [aria-invalid='true']) {
@@ -46,7 +46,7 @@
   .ll-dd.ll-select:is([data-invalid], [aria-invalid='true']):focus-visible {
     box-shadow:
       inset 0 0 0 1px var(--ll-danger),
-      inset 0 0 0 3px color-mix(in srgb, var(--ll-danger) 28%, transparent);
+      0 0 0 2px color-mix(in srgb, var(--ll-danger) 18%, transparent);
   }
   @media (hover: hover) {
     .ll-dd.ll-select:is([data-invalid], [aria-invalid='true']):not(:disabled):not(

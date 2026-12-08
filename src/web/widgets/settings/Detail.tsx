@@ -236,7 +236,7 @@ export function AboutDetail({ name }: { name: string }) {
     const set = s.startup.some((x) => x.name === name && 'secret' in x && x.set);
     const view = aboutToken(f, set, desc);
     return (
-      <DetailShell title={view.title} tag={<Tag variant="soft">只读</Tag>} narrow>
+      <DetailShell title={view.title} tag={<Tag>只读</Tag>} narrow>
         {view.desc && <p className="st-desc st-about-desc">{view.desc}</p>}
         <Facts view={view} />
       </DetailShell>

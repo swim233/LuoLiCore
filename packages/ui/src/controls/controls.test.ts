@@ -9,9 +9,11 @@ import * as icons from '../icons';
    样子由纯 CSS 管（QA 在展示页上用真实浏览器验收）；两步确认的点击、超时在浏览器里验。
    这个文件在没有 window 的环境里 import 入口，能 import 进来就说明入口加载时不碰 DOM。 */
 const {
+  Avatar,
   Badge,
   Button,
   Chevron,
+  Code,
   ConfirmButton,
   Dot,
   Empty,
@@ -24,9 +26,11 @@ const {
   Roll,
   Row,
   RowButton,
+  RowList,
   Seg,
   Skeleton,
   Spinner,
+  Stack,
   Stat,
   Switch,
   Tab,
@@ -34,6 +38,8 @@ const {
   TabPanel,
   Tabs,
   Tag,
+  Time,
+  Title,
 } = controls;
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
@@ -76,6 +82,13 @@ describe('IconButton', () => {
     expect(out).toContain('class="ll-icon-btn"');
     expect(out).toContain('aria-label="还原"');
     expect(out).toContain('<svg');
+    expect(out).not.toContain('data-size');
+    expect(out).not.toContain('data-edge');
+  });
+  it('大小和对线的方向写成 data- 属性', () => {
+    const out = html(h(IconButton, { 'aria-label': '删除', size: 'sm', edge: 'end' }));
+    expect(out).toContain('data-size="sm"');
+    expect(out).toContain('data-edge="end"');
   });
 });
 
@@ -125,12 +138,22 @@ describe('Seg', () => {
 });
 
 describe('标签、徽标、状态点、小箭头', () => {
-  it('Tag 的样子、色调、尺寸写成 data- 属性', () => {
+  it('Tag 的色调、尺寸写成 data- 属性；不写色调就是无底的默认样子', () => {
     expect(html(h(Tag, null, '群'))).toBe('<span class="ll-tag">群</span>');
-    const out = html(h(Tag, { variant: 'soft', tone: 'star', size: 'md' }, '提示'));
-    expect(out).toContain('data-variant="soft"');
+    const out = html(h(Tag, { tone: 'star', size: 'md' }, '提示'));
     expect(out).toContain('data-tone="star"');
     expect(out).toContain('data-size="md"');
+    expect(html(h(Tag, { tone: 'ok' }, '成功'))).toContain('data-tone="ok"');
+    expect(html(h(Tag, { tone: 'danger' }, '出错'))).toContain('data-tone="danger"');
+  });
+  it('Tag 给了 hue 就是部件色：颜色写在 --ll-tag-c 上，自己的 style 也保留', () => {
+    const out = html(h(Tag, { hue: '#5eead4', style: { margin: 2 } }, '今日概况'));
+    expect(out).toContain('data-tone="part"');
+    expect(out).toContain('--ll-tag-c:#5eead4');
+    expect(out).toContain('margin:2');
+  });
+  it('Code 是等宽的小标签，类名 ll-code', () => {
+    expect(html(h(Code, null, 'fetch'))).toBe('<span class="ll-code">fetch</span>');
   });
   it('Badge 没有内容时是空的 span（样式里 :empty 把它藏起来）', () => {
     expect(html(h(Badge))).toBe('<span class="ll-badge"></span>');
@@ -321,6 +344,27 @@ describe('统计格、数字滚动、能量槽', () => {
     expect(html(h(Meter, { value: -1 }))).toContain('aria-valuenow="0"');
     expect(html(h(Meter, { value: NaN }))).toContain('style="width:0.00%"');
     expect(html(h(Meter, { value: 0.5, tone: 'danger' }))).toContain('data-tone="danger"');
+    expect(html(h(Meter, { value: 0.5, size: 'xs' }))).toContain('data-size="xs"');
+  });
+  it('Stack：每段的宽度是份量占总量的百分数，不写颜色按顺序取深浅（第三段是 30%），没有总量时宽度是 0', () => {
+    const out = html(
+      h(Stack, {
+        label: 'token 按用途',
+        segments: [{ value: 70 }, { value: 20, color: 'red', label: '缓存' }, { value: 10 }],
+      }),
+    );
+    expect(out).toContain('role="img"');
+    expect(out).toContain('aria-label="token 按用途"');
+    expect(out).toContain('width:70.00%');
+    expect(out).toContain('width:20.00%');
+    expect(out).toContain('width:10.00%');
+    expect(out).toContain('background:red');
+    expect(out).toContain('title="缓存"');
+    expect(out).toMatch(/100%, transparent/);
+    expect(out).toMatch(/30%, transparent/);
+    const total = html(h(Stack, { total: 200, segments: [{ value: 50 }] }));
+    expect(total).toContain('width:25.00%');
+    expect(html(h(Stack, { segments: [{ value: 0 }] }))).toContain('width:0');
   });
 });
 
@@ -431,6 +475,21 @@ describe('折叠、标签页、列表行', () => {
     expect(bare).not.toContain('aria-current');
     expect(bare).not.toContain('data-wrap');
   });
+  it('Row：lines=1 是一行的，行尾的操作放在右列后面；不写这两样就没有', () => {
+    const out = html(
+      h(Row, { title: '外观', lines: 1, side: 'x', actions: h('i', { className: 'a' }) }),
+    );
+    expect(out).toContain('data-lines="1"');
+    expect(out.indexOf('ll-row-side')).toBeLessThan(out.indexOf('ll-row-acts'));
+    const two = html(h(Row, { title: '外观', lines: 2 }));
+    expect(two).not.toContain('data-lines');
+    expect(two).not.toContain('ll-row-acts');
+  });
+  it('RowList：行的列表，类名 ll-row-list', () => {
+    expect(html(h(RowList, { role: 'list' }, h('i')))).toBe(
+      '<div class="ll-row-list" role="list"><i></i></div>',
+    );
+  });
   it('RowButton：根是 button，默认 type=button，其余属性传下去，后面接的东西放在最后', () => {
     const out = html(
       h(
@@ -442,5 +501,79 @@ describe('折叠、标签页、列表行', () => {
     expect(out.startsWith('<button type="button" class="ll-row conv-item"')).toBe(true);
     expect(out).toContain('aria-label="会话，没有新消息"');
     expect(out.endsWith('<i class="ll-row-full"></i></button>')).toBe(true);
+  });
+});
+
+describe('头像', () => {
+  it('没有图：首字加颜色，大小写成 data-size，默认 34 不写', () => {
+    const out = html(h(Avatar, { name: '读书会', color: 'var(--ll-who-2)', size: 28 }));
+    expect(out).toContain('class="ll-avatar"');
+    expect(out).toContain('data-size="28"');
+    expect(out).toContain('--ll-av-c:var(--ll-who-2)');
+    expect(out).toContain('>读</span>');
+    expect(out).not.toContain('<img');
+    expect(html(h(Avatar, { name: '读书会' }))).not.toContain('data-size');
+  });
+  it('首字：取名字的第一个字符（不拆开代理对）；字母、数字用等宽；可以用 mark 代替', () => {
+    expect(controls.firstChar('  星空观测站')).toBe('星');
+    expect(controls.firstChar('😀 群')).toBe('😀');
+    expect(controls.firstChar('')).toBe('');
+    expect(controls.isMono('A')).toBe(true);
+    expect(controls.isMono('7')).toBe(true);
+    expect(controls.isMono('>_')).toBe(true);
+    expect(controls.isMono('读')).toBe(false);
+    expect(html(h(Avatar, { name: 'Nori' }))).toContain('data-mono=""');
+    expect(html(h(Avatar, { name: 'CLI 会话', mark: '>_' }))).toContain('&gt;_</span>');
+    expect(html(h(Avatar, { name: '读书会' }))).not.toContain('data-mono');
+  });
+  it('有图：先带着图和首字渲染（图加载完才藏首字、图加载失败退回首字，在浏览器里验）', () => {
+    const out = html(h(Avatar, { name: '读书会', src: '/a.png' }));
+    expect(out).toContain('<img class="ll-avatar-img" src="/a.png" alt=""');
+    expect(out).toContain('>读</span>');
+    expect(out).not.toContain('data-img');
+  });
+});
+
+describe('标题', () => {
+  it('五种各自的默认标签：页面 h2、栏 h3、小节 h4、导航和卡片 div；as 可以改', () => {
+    expect(html(h(Title, { level: 'page' }, '读书会'))).toBe(
+      '<h2 class="ll-title" data-level="page">读书会</h2>',
+    );
+    expect(html(h(Title, { level: 'col' }, '记忆'))).toContain('<h3 ');
+    expect(html(h(Title, { level: 'sec' }, '全部会话'))).toContain('<h4 ');
+    expect(html(h(Title, { level: 'nav' }, '核心服务'))).toContain('<div ');
+    expect(html(h(Title, { level: 'card' }, '会话'))).toContain('<div ');
+    expect(html(h(Title, { level: 'card', as: 'h2' }, '会话'))).toContain('<h2 ');
+  });
+  it('小节的计数在后面；别的种类不带计数', () => {
+    const out = html(h(Title, { level: 'sec', count: '14 个' }, '全部会话'));
+    expect(out).toContain('<span class="ll-title-count">14 个</span>');
+    expect(html(h(Title, { level: 'col', count: '14 个' }, '记忆'))).not.toContain('count');
+  });
+  it('卡片的部件色点：颜色写在 --ll-title-c 上', () => {
+    expect(html(h(Title, { level: 'card', hue: '#6fb6ff' }, '会话'))).toContain(
+      '--ll-title-c:#6fb6ff',
+    );
+  });
+  it('小节能折叠：写了 expanded 才有按钮和小箭头，aria-expanded 跟着；没写就是平的标题', () => {
+    const open = html(h(Title, { level: 'sec', expanded: true }, '定时'));
+    expect(open).toContain('<button type="button" class="ll-title-fold" aria-expanded="true">');
+    expect(open).toContain('ll-chev');
+    expect(html(h(Title, { level: 'sec', expanded: false }, '定时'))).toContain(
+      'aria-expanded="false"',
+    );
+    expect(html(h(Title, { level: 'sec' }, '定时'))).not.toContain('button');
+    expect(html(h(Title, { level: 'col', expanded: true }, '记忆'))).not.toContain('button');
+  });
+});
+
+describe('时间', () => {
+  it('Time 渲染成 <time>：写法是 formatTime 的，dateTime 是 ISO，悬停是完整的年月日时分秒', () => {
+    const t = new Date(2026, 11, 9, 19, 24, 5);
+    const out = html(h(Time, { value: t, now: new Date(2026, 11, 9, 23, 0) }));
+    expect(out).toContain('class="ll-time"');
+    expect(out).toContain(`dateTime="${t.toISOString()}"`);
+    expect(out).toContain('title="2026-12-09 19:24:05"');
+    expect(out).toContain('>19:24</time>');
   });
 });

@@ -1,6 +1,6 @@
-import { Meter, Roll } from '../../src/controls';
-import type { MeterProps } from '../../src/controls';
-import { definePage, propsTable } from './types';
+import { Meter, Roll, Stack } from '../../src/controls';
+import type { MeterProps, StackProps } from '../../src/controls';
+import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 能量槽的页面定义：数值一变自己就动（每次变大扫一道光），所以舞台里放一个滚动的数字加能量槽；
@@ -18,6 +18,16 @@ const controls = [
     ],
     init: 'normal',
   },
+  {
+    key: 'size',
+    label: '高度',
+    kind: 'seg',
+    options: [
+      ['md', '3'],
+      ['xs', '2（行下的细条）'],
+    ],
+    init: 'md',
+  },
 ] as const satisfies readonly Control[];
 export type MeterValues = ValuesOf<typeof controls>;
 
@@ -27,6 +37,7 @@ export function meterUsage(v: MeterValues): string {
     '<Meter',
     `  value={${(v.value / 100).toFixed(2)}}`,
     v.tone === 'danger' ? '  tone="danger"' : null,
+    v.size === 'xs' ? '  size="xs"' : null,
     '  label="今日额度"',
     '/>',
   ]
@@ -57,20 +68,43 @@ export const meterPage = definePage({
       <Meter
         value={v.value / 100}
         tone={v.tone === 'danger' ? 'danger' : undefined}
+        size={v.size === 'xs' ? 'xs' : undefined}
         label="今日额度"
+      />
+      <Stack
+        label="token 按用途"
+        segments={[{ value: v.value + 8 }, { value: 30 }, { value: 16 }]}
       />
     </div>
   ),
   imports: () => `import { Meter } from '@luoli/ui/controls';`,
   usage: meterUsage,
   tables: [
-    propsTable<MeterProps>(
-      [
-        { name: 'value', type: 'number' },
-        { name: 'tone', type: `'danger'` },
-        { name: 'label', type: 'string', def: `''` },
-      ],
-      `Omit<HTMLAttributes<HTMLDivElement>, 'children'>`,
+    named(
+      'Meter',
+      propsTable<MeterProps>(
+        [
+          { name: 'value', type: 'number' },
+          { name: 'tone', type: `'danger'` },
+          { name: 'size', type: `'xs'` },
+          { name: 'label', type: 'string', def: `''` },
+        ],
+        `Omit<HTMLAttributes<HTMLDivElement>, 'children'>`,
+      ),
+    ),
+    named(
+      'Stack',
+      propsTable<StackProps>(
+        [
+          {
+            name: 'segments',
+            type: 'readonly { value: number; color?: string; label?: string }[]',
+          },
+          { name: 'total', type: 'number' },
+          { name: 'label', type: 'string' },
+        ],
+        `Omit<HTMLAttributes<HTMLDivElement>, 'children'>`,
+      ),
     ),
   ],
 });

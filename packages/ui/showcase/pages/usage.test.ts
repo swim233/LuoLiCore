@@ -108,12 +108,13 @@ describe('按钮的用法', () => {
 
 describe('能量槽的用法', () => {
   it('数值写成 0 到 1 的两位小数；危险色才写 tone', () => {
-    expect(meterUsage({ value: 32, tone: 'normal' })).toBe(
+    expect(meterUsage({ value: 32, tone: 'normal', size: 'md' })).toBe(
       '<Meter\n  value={0.32}\n  label="今日额度"\n/>',
     );
-    expect(meterUsage({ value: 100, tone: 'danger' })).toBe(
+    expect(meterUsage({ value: 100, tone: 'danger', size: 'md' })).toBe(
       '<Meter\n  value={1.00}\n  tone="danger"\n  label="今日额度"\n/>',
     );
+    expect(meterUsage({ value: 50, tone: 'normal', size: 'xs' })).toContain('  size="xs"\n');
   });
 });
 
@@ -128,7 +129,7 @@ describe('星尘的用法', () => {
 });
 
 describe('图标按钮的用法', () => {
-  const v: IconButtonValues = { icon: 'IconMin', pressed: false, disabled: false };
+  const v: IconButtonValues = { icon: 'IconMin', size: 'md', pressed: false, disabled: false };
   it('aria-label 是图标的名字，处理函数名跟着图标；默认值的属性不写', () => {
     expect(iconButtonUsage(v)).toBe(
       '<IconButton\n  aria-label="缩小"\n  onClick={minimize}\n>\n  <IconMin />\n</IconButton>',
@@ -211,14 +212,20 @@ describe('两步确认的用法', () => {
 
 describe('标签的用法', () => {
   it('全是默认值时只有文字；改了的属性才写', () => {
-    const v = { variant: 'outline', tone: 'default', size: 'sm', text: '未设置' } as const;
+    const v = { kind: 'tag', tone: 'default', size: 'sm', text: '未设置' } as const;
     expect(tagUsage(v)).toBe('<Tag>未设置</Tag>');
     expect(tagUsage({ ...v, tone: 'accent' })).toBe('<Tag tone="accent">未设置</Tag>');
     /* 一行写不下（预览右边那一栏窄）就一个属性一行 */
-    expect(tagUsage({ ...v, variant: 'soft', tone: 'accent', size: 'md', text: '未保存' })).toBe(
-      '<Tag\n  variant="soft"\n  tone="accent"\n  size="md"\n>\n  未保存\n</Tag>',
+    expect(tagUsage({ ...v, tone: 'accent', size: 'md', text: '未保存' })).toBe(
+      '<Tag\n  tone="accent"\n  size="md"\n>\n  未保存\n</Tag>',
     );
+    expect(tagUsage({ ...v, tone: 'part', text: '今日概况' })).toContain('hue="#5eead4"');
     expect(tagUsage({ ...v, text: '' })).toBe('<Tag>标签</Tag>');
+  });
+  it('代码标签只有文字，没有文字写 fetch', () => {
+    const v = { kind: 'code', tone: 'default', size: 'sm', text: 'web_search' } as const;
+    expect(tagUsage(v)).toBe('<Code>web_search</Code>');
+    expect(tagUsage({ ...v, text: '' })).toBe('<Code>fetch</Code>');
   });
 });
 
@@ -459,6 +466,8 @@ describe('标签页的用法', () => {
 describe('列表行的用法', () => {
   const v: RowValues = {
     root: 'button',
+    lines: '2',
+    acts: false,
     lead: true,
     sub: true,
     side: true,
@@ -476,6 +485,12 @@ describe('列表行的用法', () => {
     expect(bare).not.toContain('side=');
     expect(rowUsage({ ...v, wrap: true })).toContain('  wrap\n');
   });
+  it('一行的才写 lines；行尾的操作只有 Row 有', () => {
+    expect(rowUsage(v)).not.toContain('lines');
+    expect(rowUsage({ ...v, lines: '1' })).toContain('  lines={1}\n');
+    expect(rowUsage({ ...v, acts: true })).not.toContain('actions');
+    expect(rowUsage({ ...v, root: 'div', acts: true })).toContain('  actions={');
+  });
 });
 
 describe('小件的用法', () => {
@@ -492,7 +507,7 @@ describe('小件的用法', () => {
     expect(smallImports({ which: 'tray' })).toContain(
       `import { IconSearch } from '@luoli/ui/icons';`,
     );
-    expect(smallUsage({ which: 'queued' })).toBe('<Tag variant="soft">排队中</Tag>');
+    expect(smallUsage({ which: 'queued' })).toBe('<Tag>排队中</Tag>');
   });
 });
 

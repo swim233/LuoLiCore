@@ -1,5 +1,6 @@
-import { Badge, Chevron, Dot, Spinner, Tag } from '../../../src/controls';
-import type { DotTone } from '../../../src/controls';
+import { Avatar, Badge, Chevron, Code, Dot, Spinner, Tag } from '../../../src/controls';
+import type { DotTone, TagProps } from '../../../src/controls';
+import { DEMO_SRC } from '../../pages/avatar';
 import { Stage } from '../../components/Stage';
 import { Group, Matrix, useStageKind } from './shared';
 
@@ -11,24 +12,37 @@ export function TagBlock() {
       <Matrix
         name="tag"
         rows={[
-          ['outline', 'outline'],
-          ['soft', 'soft'],
+          ['sm', 'sm · 高 18'],
+          ['md', 'md · 高 22'],
         ]}
         cols={[
-          ['d-sm', '默认 · sm'],
-          ['a-sm', 'accent · sm'],
-          ['s-sm', 'star · sm'],
-          ['d-md', '默认 · md'],
-          ['s-md', 'star · md'],
+          ['default', '默认'],
+          ['accent', 'accent'],
+          ['star', 'star'],
+          ['ok', 'ok'],
+          ['danger', 'danger'],
+          ['part', '部件色'],
         ]}
-        render={(v, c) => (
+        render={(r, c) => (
           <Tag
-            variant={v as 'outline' | 'soft'}
-            tone={c.startsWith('a') ? 'accent' : c.startsWith('s') ? 'star' : undefined}
-            size={c.endsWith('md') ? 'md' : undefined}
+            tone={c === 'default' || c === 'part' ? undefined : (c as TagProps['tone'])}
+            hue={c === 'part' ? '#5eead4' : undefined}
+            size={r === 'md' ? 'md' : undefined}
           >
             标签
           </Tag>
+        )}
+      />
+      <Matrix
+        name="code"
+        rows={[['code', '代码标签']]}
+        cols={[
+          ['fetch', '工具名'],
+          ['arg', '参数名'],
+          ['long', '长一点'],
+        ]}
+        render={(_, c) => (
+          <Code>{c === 'fetch' ? 'fetch' : c === 'arg' ? 'max_chars' : 'memory_delete'}</Code>
         )}
       />
     </Group>
@@ -133,6 +147,38 @@ export function ChevronBlock() {
           </button>
         </div>
       </Stage>
+    </Group>
+  );
+}
+
+export function AvatarBlock() {
+  return (
+    <Group id="ctl-avatar">
+      <Matrix
+        name="avatar"
+        rows={[
+          ['34', '34'],
+          ['28', '28'],
+          ['22', '22'],
+        ]}
+        cols={[
+          ['0', '蓝'],
+          ['1', '绿'],
+          ['mono', '字母'],
+          ['mark', '命令行'],
+          ['img', '有图'],
+          ['broken', '图坏了'],
+        ]}
+        render={(r, c) => (
+          <Avatar
+            size={Number(r) as 22 | 28 | 34}
+            color={`var(--ll-who-${c === '1' ? 1 : c === 'mono' ? 2 : 0})`}
+            name={c === '1' ? '读书会' : c === 'mono' ? 'Nori' : '星空观测站'}
+            mark={c === 'mark' ? '>_' : undefined}
+            src={c === 'img' ? DEMO_SRC : c === 'broken' ? '/没有这张图.png' : undefined}
+          />
+        )}
+      />
     </Group>
   );
 }
