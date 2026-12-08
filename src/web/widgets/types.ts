@@ -53,14 +53,14 @@ export interface WidgetDef {
   /** 这些总线事件会让缩略文字（thumb、sub）和部件色（litHue）重算；另外每 30 秒重算一次 */
   refreshOn?: BusEventName[];
   /** 此刻该用的部件色（跟着状态变，如「此刻」回复中是金、出错是红）。不写就一直用 lit.hue。
-      外壳在部件刷新（refreshOn）时重新取，桌面卡片、「此刻」浮起、灵动岛、胶囊、全屏窗口、消失时的空壳都用它；
+      外壳在部件刷新（refreshOn）时重新取，桌面卡片、胶囊、全屏窗口、「此刻」的小窗、消失时的空壳都用它；
       换色时窗口上的 --ll-lit-hue（光、点、细线、外阴影）过渡 0.9 秒（app.css），形变的副本取复制那一刻的颜色；
       内容里用部件色的地方读 --w-hue（不过渡，换了就是新颜色，见 WidgetWindow） */
   litHue?(): string;
   /** 订阅事件、放特效等副作用；返回的函数在部件被移除时调用 */
   init?(w: WidgetHandle): void | (() => void);
-  /** 缩略（胶囊）右边那一行字，可以带 <em>（金色） */
-  thumb(): ReactNode;
+  /** 缩略（胶囊）右边那一行字，可以带 <em>（金色）。不在桌面上的部件（「此刻」）没有 */
+  thumb?(): ReactNode;
   /** 普通和全屏的标题栏里，标题旁边的小字；form 是卡片当前的形态，full 为真是全屏的标题栏（form 也传 'large'）。
       卡片的某种形态里不想出小字的返回空字符串（全屏不受形态影响，照旧写） */
   sub?(form: Form, full: boolean): string;

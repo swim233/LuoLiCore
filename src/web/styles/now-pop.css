@@ -1,0 +1,177 @@
+/* ---------- 「此刻」的小窗 ----------
+   点顶栏的状态钮浮出来（shell/NowPopLayer.tsx）。光面（库的 .ll-lit），固定在状态钮下面，左边对着状态钮（离窗口边 24），宽 720、高 460（窗口放不下时收窄、收矮）。
+   上面是状态：徽记 56、状态大字、下面一行「在哪个会话」，右上两个图标钮（全屏、收起）；下面是终端（窗格，在状态那一块下面）。
+   压暗桌面的一层（.pop-scrim）在小窗下面、顶栏下面，整个窗口那么大，点它收起小窗。
+   进出：.pop-scrim、.now-pop 带 data-shown 时是「开着」，没有时是「收起」；CSS 过渡走完两头，反复点能中途反向；关了动画（html 上的 .still）时直接到位。 */
+.pop-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--ll-bg) 55%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.24s ease;
+}
+.pop-scrim[data-shown] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.now-pop {
+  position: fixed;
+  z-index: 45;
+  left: var(--ll-space-24);
+  top: var(--top-h);
+  width: min(720px, calc(100vw - 48px));
+  height: min(460px, calc(100vh - var(--top-h) - var(--ll-space-24)));
+  display: flex;
+  flex-direction: column;
+  box-shadow:
+    var(--ll-lit-halo),
+    0 30px 70px -18px rgba(0, 0, 0, 0.85),
+    0 0 34px color-mix(in srgb, var(--ll-lit-hue) 16%, transparent);
+  opacity: 0;
+  transform: translateY(-8px) scale(0.97);
+  transform-origin: 24px 0;
+  pointer-events: none;
+  transition:
+    opacity 0.22s ease,
+    transform 0.3s var(--ll-ease-out),
+    --ll-lit-hue 0.9s ease;
+}
+.now-pop[data-shown] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.now-pop:focus,
+.now-pop:focus-visible {
+  outline: none;
+}
+.now-pop-in {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pop-host {
+  --ll-pane-head: 0px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 状态那一块 */
+.pop-top {
+  box-sizing: border-box;
+  padding: var(--ll-space-16) var(--ll-space-24) var(--ll-space-8);
+}
+.pop-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ll-space-16);
+}
+.pop-state {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-16);
+}
+.pop-moon {
+  flex: none;
+  display: grid;
+  width: 56px;
+  height: 56px;
+}
+.pop-info {
+  min-width: 0;
+}
+.pop-big,
+.pop-sub {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pop-big > .sw-i {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-8);
+  overflow: hidden;
+}
+.pop-big-t {
+  flex: none;
+  font-size: var(--ll-text-figure);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.pop-big .badge-tool {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pop-sub > .sw-i > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ll-text-sm);
+  line-height: 1.3;
+  color: var(--ll-fg-3);
+}
+.pop-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-2);
+}
+.pop-tabs {
+  margin-top: var(--ll-space-8);
+}
+
+/* 徽记加星尘那一圈（components/TierBadge.tsx）：8 颗，从 --s 的 0.12 倍处散到 0.72 倍处，缩到 0.3 倍，淡掉；颜色是新那一档的部件色（--bu） */
+.tb {
+  position: relative;
+  display: inline-grid;
+}
+.tb-bu {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--s);
+  height: var(--s);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.tb-bu i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--s) * 0.05);
+  height: calc(var(--s) * 0.05);
+  margin: calc(var(--s) * -0.025);
+  border-radius: 50%;
+  background: var(--bu);
+  opacity: 0;
+  animation: tb-bu 0.75s var(--ll-lit-ease-in) both;
+}
+@keyframes tb-bu {
+  0% {
+    opacity: 1;
+    transform: rotate(var(--a)) translateX(calc(var(--s) * 0.12)) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateX(calc(var(--s) * 0.72)) scale(0.3);
+  }
+}
+
+/* 关了动画：直接到位 */
+.still .pop-scrim,
+.still .now-pop {
+  transition: none !important;
+}
+.still .tb-bu i {
+  animation: none !important;
+}

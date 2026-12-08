@@ -175,16 +175,16 @@
   flex: 1 1 100%;
   max-width: none;
 }
-/* 全屏时，演示控制挪到右上角（全屏窗口上方那一行的空处），不压住全屏窗口的内容。
+/* 全屏时，演示控制挪到顶栏里「设置」钮的左边（顶栏那一行的空处），不压住顶栏的钮和全屏窗口的内容。
    进出全屏的过渡期间先淡出（.dev-hide），过渡结束后再换位置（.dev-fs）、在新位置淡入，不在两个位置之间瞬移 */
 .dev-hide .demo {
   opacity: 0;
   pointer-events: none;
 }
 .dev-fs .demo {
-  top: calc(env(safe-area-inset-top, 0px) + 17px);
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
   bottom: auto;
-  right: max(24px, env(safe-area-inset-right, 0px));
+  right: calc(max(24px, env(safe-area-inset-right, 0px)) + 90px);
   flex-direction: column-reverse;
 }
 .dev-fs .demo-toggle {

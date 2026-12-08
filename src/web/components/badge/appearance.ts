@@ -1,6 +1,8 @@
 import { bus } from '../../model/bus';
+import { link } from '../../model/link';
 import { status } from '../../model/status';
-import type { EndKind, Snap } from '../../model/status';
+import type { Desired, Look } from './look-rules';
+import { desiredOf, isWork, sameLook } from './look-rules';
 import { createStore } from '@luoli/ui/store';
 import { onTimeRate, real, vnow } from './timescale';
 
@@ -11,43 +13,17 @@ import { onTimeRate, real, vnow } from './timescale';
    - 每个样子至少停 0.8 秒：停留期间来的变化只取最后一个，到时间再换；
    - 回复完（最后一个会话正常完成，整体从工作状态变回空闲）：闪一下，星星浮着留 3 秒再散回弯月（主状态 linger）；中止、等待被放弃、出错后都不闪，直接散回去；
    - 留 3 秒期间又被叫（等待合并）：星星保持浮着，取消「3 秒后散回弯月」；之后开始思考照常衔接，等待被放弃就散回弯月；
-   - 离线优先：连不上 Telegram 时主状态是 idle 加离线（云遮月），伴星散掉。 */
+   - 离线优先：连不上 Telegram、或面板连不上核心服务（顶栏写「连接中断」）时主状态是 idle 加离线（云遮月），伴星散掉。 */
 
-/** 画出来的主状态：八种状态里的七种（离线是单独的一项），加上回复完的停留 */
-export type Main =
-  'idle' | 'waiting' | 'thinking' | 'replying' | 'tool' | 'retry' | 'error' | 'linger';
-export interface Look {
-  main: Main;
-  /** 伴星数 0~3：只在工作状态里有 */
-  comps: number;
-  offline: boolean;
-}
-/** 状态汇总算出的「想要的样子」，带着最后一个会话是怎么结束的 */
-export interface Desired extends Look {
-  end: EndKind | null;
-}
+export { desiredOf, isWork, MAX_COMPS, sameLook } from './look-rules';
+export type { Desired, Look, Main } from './look-rules';
 
 export const HOLD = 800;
 export const LINGER = 3000;
-export const MAX_COMPS = 3;
-const WORK = new Set<Main>(['thinking', 'replying', 'tool', 'retry']);
-/** 思考、回复、工具、重试：工作状态（星星在，伴星才出现） */
-export const isWork = (m: Main) => WORK.has(m);
-export const sameLook = (a: Look, b: Look) =>
-  a.main === b.main && a.comps === b.comps && a.offline === b.offline;
-
-/** 从状态汇总算出想要的样子 */
-export function desiredOf(snap: Snap): Desired {
-  const st = snap.state;
-  if (st === 'offline') return { main: 'idle', comps: 0, offline: true, end: null };
-  const main: Main = st;
-  const comps = isWork(main) ? Math.min(MAX_COMPS, Math.max(0, snap.count - 1)) : 0;
-  return { main, comps, offline: false, end: snap.ended };
-}
 
 /* 开发模式的实验台可以接管：手动给想要的样子，退出后回到实时 */
 let manual: Desired | null = null;
-const desired = (): Desired => manual ?? desiredOf(status.snapshot());
+const desired = (): Desired => manual ?? desiredOf(status.snapshot(), link.get().phase === 'down');
 
 let displayed: Look = (() => {
   const d = desired();
@@ -134,6 +110,7 @@ function reconcile() {
 }
 
 bus.on('status', reconcile);
+bus.on('link', reconcile);
 onTimeRate(() => {
   /* 倍率变了，等待中的计时器按新倍率重排 */
   if (holdTimer) reconcile();

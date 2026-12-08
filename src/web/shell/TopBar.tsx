@@ -1,92 +1,46 @@
-import { Badge } from '../components/Badge';
-import { Button, Switch } from '@luoli/ui/controls';
-import { useNarrow } from '@luoli/ui/env';
-import { IconArrange } from '@luoli/ui/icons';
-import { useMotionOn } from '@luoli/ui/motion';
-import { chooseMotion } from '../lib/prefs';
-import { STATE_TEXT, useStatus } from '../model/status';
-import { useAssistantName } from '../model/who';
-import { hasDef, useDefsRev, useDesk } from '../state/desk';
-import { nowCtl, setArranging } from '../state/actions';
-import { PopoverTrigger } from '@luoli/ui/overlay';
-import { popHandle } from '../state/ui';
-import { Cap } from './Cap';
+import { useLayoutEffect, useRef } from 'react';
+import { getDef, useDefsRev, useDesk } from '../state/desk';
+import { closeFull, openFull } from '../state/actions';
+import { StatusButton } from './StatusButton';
+import { TopTabs } from './TopTabs';
 
-/* 顶栏：洛璃的状态按钮（点一下展开「此刻」）、窄屏时「此刻」的胶囊在正中（灵动岛）、整理、动画开关 */
+/* 顶栏一行：左边状态钮（StatusButton），中间全屏时的标签条（TopTabs），最右边「设置」钮。左右各离窗口边 24。
+   固定在窗口最上面，盖在全屏的暗层上面（全屏时桌面糊暗了，顶栏照样清楚）；整条不接鼠标，只有里面的钮接，所以全屏时点顶栏的空处和点窗口外面一样退出全屏。
+   「设置」钮和标签是同一种药丸（库的 .ll-tab：32 高、图标 14）：点了开「设置」的全屏，开着时是选中的样子，再点还原。
+   左边的槽占满剩下的宽度；标签条出现时槽的最大宽度改成「页面正中到标签条左边」：条再宽也不把标签条推走，要碰上时条先截短（styles/top.css 的 --tabs-w 是量出来的标签条宽度） */
 export function TopBar() {
   useDefsRev();
-  const snap = useStatus();
-  const name = useAssistantName();
-  const narrow = useNarrow();
-  const arranging = useDesk((s) => s.arranging);
-  const motion = useMotionOn();
-  const L = useDesk((s) => s.layout);
-  const islandOn = narrow && hasDef('now') && !L.hidden.now;
-  const stateName =
-    snap.state === 'tool' ? '调用 ' + (snap.tool || '工具') : STATE_TEXT[snap.state];
-  const where = snap.count >= 2 ? snap.count + ' 个会话' : snap.list[0] ? snap.list[0].title : '';
+  const inSettings = useDesk((s) => s.full?.id === 'settings');
+  const tabsOn = useDesk((s) => !!s.full);
+  const settings = getDef('settings');
+  const ref = useRef<HTMLElement>(null);
+  /* 量标签条有多宽（五个标签的字不变，一般只量一次；字体加载完、窗口缩放时再量） */
+  useLayoutEffect(() => {
+    const bar = ref.current!;
+    const list = bar.querySelector<HTMLElement>('.top-tabs-list');
+    if (!list) return;
+    const fit = () => bar.style.setProperty('--tabs-w', list.offsetWidth + 'px');
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <header className="top" id="top">
-      <div className="top-in">
-        <PopoverTrigger
-          handle={popHandle}
-          openOnHover
-          delay={0}
-          closeDelay={0}
-          render={
-            <button
-              className={'top-status' + (islandOn ? ' is-island-mode' : '')}
-              id="top-status"
-              type="button"
-              aria-label={`${name}的状态，点一下展开「此刻」`}
-              onClick={() => {
-                popHandle.close();
-                nowCtl.manualExpand();
-              }}
-            />
-          }
+    <header className="top" id="top" ref={ref} data-tabs={tabsOn ? 'on' : 'off'}>
+      <div className="top-left">
+        <StatusButton />
+      </div>
+      <TopTabs />
+      <div className="top-right">
+        <button
+          type="button"
+          className="ll-tab top-set"
+          aria-current={inSettings ? 'true' : undefined}
+          onClick={() => (inSettings ? closeFull() : openFull('settings'))}
         >
-          <span className="top-badge" id="top-badge">
-            <Badge size={22} />
-          </span>
-          <span className="top-name">{name}</span>
-          <span className="top-state" id="top-state">
-            {snap.state === 'offline' ? (
-              '离线'
-            ) : snap.state === 'idle' ? (
-              '空闲'
-            ) : (
-              <>
-                <b>{stateName}</b>
-                {where ? ' · ' + where : ''}
-              </>
-            )}
-          </span>
-        </PopoverTrigger>
-        <div className="island-slot" id="island-slot">
-          {islandOn && <Cap id="now" island />}
-        </div>
-        <div className="top-right">
-          <Button
-            size="lg"
-            id="btn-arrange"
-            pressed={arranging}
-            title="整理桌面（Esc 退出）"
-            onClick={() => setArranging(!arranging)}
-          >
-            <IconArrange />
-            <span className="tlabel">整理</span>
-          </Button>
-          <Switch
-            boxed
-            size="lg"
-            id="btn-motion"
-            checked={motion}
-            title="装饰性的动画"
-            onChange={chooseMotion}
-            label="动画"
-          />
-        </div>
+          {settings?.icon}
+          设置
+        </button>
       </div>
     </header>
   );

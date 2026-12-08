@@ -54,6 +54,8 @@ import type {
    - 今天的日期（服务器时区）变了就重新取今日概况。 */
 const RETRY_MS = 3000;
 const DAY_CHECK_MS = 30_000;
+/** 「立即重连」：start() 里定义，停掉以后是 null */
+let reconnectNow: (() => void) | null = null;
 
 /** 现在在这个时区是哪一天，YYYY-MM-DD */
 function dateIn(timeZone: string, now = new Date()): string | null {
@@ -159,6 +161,15 @@ export const liveSource: DataSource = {
       });
     }
     connect();
+    // 「立即重连」：不等原来的间隔（EventSource 自己的、RETRY_MS 的），关掉现在这条、马上连一次；hello 到了会重新取数据，连上、没连上都经 setLink 告诉界面
+    reconnectNow = () => {
+      if (stopped) return;
+      syncGen++;
+      clearTimeout(retry);
+      clearTimeout(reconnect);
+      es?.close();
+      connect();
+    };
     // live 事件的序号接不上（理论上不会，服务积压太多会先断开）：重连，从新的现场重来
     setGapHandler(() => {
       es?.close();
@@ -177,6 +188,7 @@ export const liveSource: DataSource = {
     document.addEventListener('visibilitychange', checkDay);
     return () => {
       stopped = true;
+      reconnectNow = null;
       clearTimeout(retry);
       clearTimeout(reconnect);
       clearInterval(dayTimer);
@@ -185,6 +197,7 @@ export const liveSource: DataSource = {
       es?.close();
     };
   },
+  reconnect: () => reconnectNow?.(),
   openConversation: (id) => void openConversation(id),
   loadOlder: (id, manual) => void loadOlder(id, manual),
   markRead,

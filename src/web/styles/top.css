@@ -1,0 +1,279 @@
+/* ---------- 顶栏：状态钮、全屏时的标签条、「设置」钮 ----------
+   标记在 shell/TopBar.tsx、StatusButton.tsx、TopTabs.tsx。一行 56 高，固定在窗口最上面（不占版面，.app 上空出它的高度），盖在全屏的暗层上面，左右各离窗口边 24。
+   整条不接鼠标，只有里面的钮接：全屏时点顶栏的空处和点窗口外面一样退出全屏。
+   - 左边的槽（.top-left）占满剩下的宽度；状态钮（.status）在槽里，最宽到槽那么宽。标签条出现时槽的最大宽度是「页面正中到标签条左边」（--tabs-w 是 TopBar 量出来的标签条宽度）：
+     条再宽也不把标签条推走，要碰上时条先截短；
+   - 中间的标签条（.top-mid）铺满整个顶栏、居中：中线就是页面的中线，和左边状态钮多宽没有关系；
+   - 过渡（出现、消失、滑动）都是 CSS 过渡，能中途反向；关了动画（html 上的 .still）时全部直接到位。状态钮宽度的过渡是脚本逐帧写行内的 width（StatusButton.tsx 的 useStripWidth），走完拿掉。 */
+@property --sc {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #9fb0ff;
+}
+
+.top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 90;
+  box-sizing: border-box;
+  width: 100vw;
+  height: var(--top-h);
+  padding: 0 var(--ll-space-24);
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-16);
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ll-bg) 94%, transparent),
+    color-mix(in srgb, var(--ll-bg) 72%, transparent) 70%,
+    color-mix(in srgb, var(--ll-bg) 0%, transparent)
+  );
+}
+.top-left {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+.top[data-tabs='on'] .top-left {
+  max-width: calc(50% - var(--tabs-w, 480px) / 2 - var(--ll-space-16));
+}
+.top-right {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+/* ---------- 状态钮 ---------- */
+.status {
+  position: relative;
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+  height: 40px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 var(--ll-space-16) 0 var(--ll-space-14);
+  border-radius: var(--ll-radius-full);
+  overflow: hidden;
+  background: var(--ll-bg);
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-md);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: auto;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--sc) 46%, transparent),
+    0 0 24px -6px color-mix(in srgb, var(--sc) 34%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--sc) 60%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--sc) 22%, transparent);
+  transition: --sc 0.4s ease;
+}
+.status[data-kind='work'] {
+  width: min(720px, 100%);
+}
+.status[data-kind='down'] {
+  padding-right: var(--ll-space-8);
+}
+/* 徽记、末尾的字的字身两边各有一点空：挪回去，让看得见的图形离钮的左边、字离钮的右边都是 16（量出来：不挪时徽记左边 15.75、字右边 16.46） */
+.st-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  translate: 0.25px 0;
+}
+.st-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+}
+.st-name {
+  flex: none;
+  color: var(--ll-star);
+  font-weight: 600;
+}
+.st-state {
+  flex: none;
+  color: var(--ll-fg);
+  font-weight: 500;
+}
+.status[data-kind='work'] .st-state {
+  color: var(--ll-star);
+}
+.status:is([data-kind='error'], [data-kind='down']) .st-state {
+  color: var(--ll-danger);
+}
+.st-hint {
+  flex: none;
+  font-size: var(--ll-text-sm);
+  color: var(--ll-fg-dim);
+  translate: 0.5px 0;
+}
+.st-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--ll-line-hi);
+}
+.st-loc {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ll-fg-2);
+  font-weight: 500;
+}
+/* 正在输出的那一句：放不下截掉前面、留着最新的（容器 rtl，溢出的是左边；字回到 ltr），后面一个闪的光标；溢出了左边淡出（StatusButton.tsx 加 data-cut） */
+.st-stream {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  font-size: var(--ll-text-md);
+  color: var(--ll-fg-2);
+}
+.st-stream[data-cut] {
+  mask-image: linear-gradient(to right, transparent, #000 var(--ll-space-20));
+}
+.st-text {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.st-cursor {
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: var(--ll-space-2);
+  vertical-align: text-bottom;
+  background: currentColor;
+  animation: st-blink 1.05s steps(1) infinite;
+}
+@keyframes st-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.st-time {
+  flex: none;
+  font: 400 var(--ll-text-sm) / 1 var(--ll-font-mono);
+  color: var(--ll-fg-dim);
+  font-variant-numeric: tabular-nums;
+  translate: 0.5px 0;
+}
+.st-retry {
+  flex: none;
+}
+/* 点的那个按钮盖在整个钮上；悬停、按着（小窗开着）时底色是钮的颜色（--sc）淡淡的一层。焦点的框画在整个钮上（按钮在钮里面，钮 overflow: hidden，框画在里面会被裁掉） */
+.st-hit {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--ll-dur-hover);
+}
+.st-hit:focus-visible {
+  outline: none;
+}
+.status:has(> .st-hit:focus-visible) {
+  outline: 2px solid var(--ll-accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .st-hit:hover {
+    background: color-mix(in srgb, var(--sc) 8%, transparent);
+  }
+}
+.status[data-open] > .st-hit {
+  background: color-mix(in srgb, var(--sc) 12%, transparent);
+}
+
+/* ---------- 全屏时的标签条 ---------- */
+.top-mid {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.top-tabs {
+  pointer-events: auto;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity 0.24s ease,
+    transform 0.3s var(--ll-ease-out),
+    visibility 0s linear 0.3s;
+}
+.top-tabs[data-on] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.24s ease,
+    transform 0.3s var(--ll-ease-out),
+    visibility 0s;
+}
+.top-tabs-list {
+  position: relative;
+}
+.top-tabs-list > .ll-tab {
+  position: relative;
+  z-index: 1;
+}
+/* 选中的底由滑块画，标签自己的底去掉（滑过去时旧的、新的两个标签的底在 0.2 秒里换成平常的、换成透明） */
+.top-tabs-list > .ll-tab:is([aria-selected='true']) {
+  background: transparent;
+  box-shadow: none;
+}
+.top-slider {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  height: 100%;
+  width: var(--sl-w, 0);
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-item-bg-on);
+  transform: translateX(var(--sl-x, 0));
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.32s var(--ll-ease-out),
+    width 0.32s var(--ll-ease-out),
+    opacity 0.2s ease;
+}
+.top-slider[data-on] {
+  opacity: 1;
+}
+/* 从没有选中到有：直接出现在那个标签上，不从别处滑来 */
+.top-slider[data-snap] {
+  transition: opacity 0.2s ease;
+}
+
+/* 关了动画：直接到位（app.css 里统一的 0.12 秒过渡在这里也不要） */
+.still .status,
+.still .st-hit,
+.still .top-tabs,
+.still .top-slider {
+  transition: none !important;
+}
+.still .st-cursor {
+  animation: none !important;
+}

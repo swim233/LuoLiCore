@@ -1,4 +1,4 @@
-/* 布局：顶栏 + 胶囊栏 + 网格桌面；部件停靠在 4/3/2/1 列的网格上，「此刻」从胶囊浮起，全屏盖在变暗变模糊的桌面上 */
+/* 布局：顶栏 + 胶囊栏 + 网格桌面；部件停靠在 4/3/2/1 列的网格上，全屏盖在变暗变模糊的桌面上（「此刻」的小窗在 now-pop.css，顶栏在 top.css） */
 /* ---------- 配色：霓虹 ----------
    配色、字体、动画的曲线和时长这些设计变量（--ll-*）在组件库里（packages/ui/src/tokens.css，入口 @luoli/ui/styles.css，main.tsx 先于这份样式引进来）。
    取值：页面是近黑的底，部件是光面，每个窗口、每张卡片一圈自己部件颜色的亮边，面靠细线不靠底色；金色只给洛璃（名字、星星、未读数）。
@@ -133,87 +133,16 @@ body::before {
   position: relative;
   z-index: 1;
   min-height: 100%;
+  /* 顶栏（.top，styles/top.css）固定在窗口最上面，不占版面：这里空出它的高度 */
+  padding-top: calc(env(safe-area-inset-top, 0px) + var(--top-h));
+  box-sizing: border-box;
 }
 /* 全屏期间，被暗层盖住的桌面上的 CSS 动画都停下（反正看不清），后面不再一帧帧重算模糊 */
 .fs-open .app *,
 .fs-open .app *::before,
-.fs-open .app *::after,
-.fs-open > .w.is-island * {
+.fs-open .app *::after {
   animation-play-state: paused !important;
 }
-.top {
-  position: sticky;
-  top: env(safe-area-inset-top, 0px);
-  z-index: 50;
-  height: var(--top-h);
-  padding-left: max(16px, env(safe-area-inset-left, 0px));
-  padding-right: max(16px, env(safe-area-inset-right, 0px));
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ll-bg) 94%, transparent),
-    color-mix(in srgb, var(--ll-bg) 72%, transparent) 70%,
-    color-mix(in srgb, var(--ll-bg) 0%, transparent)
-  );
-}
-.top-in {
-  width: 100%;
-  max-width: 1480px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.top-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  height: 40px;
-  padding: 0 14px 0 8px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  cursor: pointer;
-  transition: background-color var(--ll-dur-hover);
-}
-.top-status:hover {
-  background: var(--ll-ctl-bg);
-}
-.top-name {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--ll-star);
-  white-space: nowrap;
-}
-.top-state {
-  color: var(--ll-fg-2);
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.top-state b {
-  font-weight: 500;
-  color: var(--ll-fg);
-}
-.island-slot {
-  flex: 1 1 auto;
-  display: flex;
-  justify-content: center;
-  min-width: 0;
-}
-.top-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-
 /* ---------- 整理模式提示条（样子是库的 .ll-notice，lg） ---------- */
 .arrange-bar {
   position: sticky;
@@ -314,17 +243,6 @@ body::before {
 .w.is-active {
   z-index: 35;
 }
-.w.is-float {
-  position: absolute;
-  z-index: 30;
-}
-.w.is-float.is-active {
-  z-index: 36;
-}
-.w.is-island {
-  position: fixed;
-  z-index: 60;
-}
 .w.is-hidden-for-anim {
   visibility: hidden;
 }
@@ -346,7 +264,7 @@ body::before {
     box-shadow 0.6s ease,
     --ll-lit-hue 0.9s ease;
 }
-/* 激活的窗口（点过、焦点在里面）、「此刻」浮起、灵动岛：外阴影换成配光的颜色的（.w.is-active、.is-float、.is-island 只有桌面上的光面卡片会有，全屏窗口没有）。
+/* 激活的窗口（点过、焦点在里面）：外阴影换成配光的颜色的（.w.is-active 只有桌面上的光面卡片会有，全屏窗口没有）。
    阴影要自己写的地方都带着库的亮边（--ll-lit-halo），不然亮边丢了 */
 .w.is-active > .w-card {
   box-shadow:
@@ -354,20 +272,9 @@ body::before {
     var(--ll-lit-shadow),
     0 0 32px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
 }
-.w.is-float > .w-card,
-.w.is-island > .w-card {
-  box-shadow:
-    var(--ll-lit-halo),
-    0 30px 70px -18px rgba(0, 0, 0, 0.85),
-    0 0 34px color-mix(in srgb, var(--ll-lit-hue) 16%, transparent);
-}
-/* 四周的细线（库的 .ll-lit-line 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层。「此刻」浮起时细线换成金色 */
+/* 四周的细线（库的 .ll-lit-line 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层 */
 .w-vig {
   z-index: 3;
-}
-.w.is-float .w-vig,
-.w.is-island .w-vig {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 38%, transparent);
 }
 /* 标题栏：直接写在窗口上，浮在内容上面（内容滚到它下面时在窗格的模糊里） */
 .w-head {
@@ -682,58 +589,8 @@ body::before {
   font-style: normal;
   color: var(--ll-fg);
 }
-.cap-now {
-  padding-left: 7px;
-}
-.cap-now .cap-icon {
-  background: transparent;
-}
-.cap-now .cap-text em {
-  color: var(--ll-star);
-}
-.cap-wrap.is-placeholder-float {
-  visibility: hidden;
-}
-/* .in-island：灵动岛胶囊复制出去做形变时，离开了 .island-slot 也保持同样的样子 */
-.island-slot .cap,
-.in-island > .cap {
-  height: 38px;
-  padding-right: 14px;
-}
-.island-slot .cap-icon,
-.in-island .cap-icon {
-  width: 28px;
-  height: 28px;
-}
-.island-slot .cap-name,
-.in-island .cap-name {
-  display: none;
-}
-/* 有对话但没自动展开（窄屏上用户正在操作别的部件）：胶囊发光提示，点一下再展开（「此刻」是洛璃的，用金色） */
-@keyframes cap-call {
-  0%,
-  100% {
-    box-shadow:
-      inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 45%, transparent),
-      0 0 14px color-mix(in srgb, var(--ll-star) 26%, transparent);
-  }
-  50% {
-    box-shadow:
-      inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 70%, transparent),
-      0 0 30px color-mix(in srgb, var(--ll-star) 50%, transparent);
-  }
-}
-.cap.is-calling {
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--ll-star) 60%, transparent),
-    0 0 26px color-mix(in srgb, var(--ll-star) 45%, transparent);
-}
-.motion .cap.is-calling {
-  animation: cap-call 1.6s ease-in-out infinite;
-}
-
 /* ---------- 事件特效 ----------
-   绕边一圈的流光（库的 edgeRun，放在窗口里的 .ll-edge 上，样式在 fx.css）：只有两处放（actions.ts）：新增部件时，和「此刻」已经在桌面上、用户点顶栏的状态钮时；
+   绕边一圈的流光（库的 edgeRun，放在窗口里的 .ll-edge 上，样式在 fx.css）：只有新增部件时放（actions.ts）；
    有新消息时会话窗口的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
 @keyframes err-pulse {
   0% {
@@ -1160,44 +1017,17 @@ body::before {
 }
 .fs-win {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 20px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+  top: calc(env(safe-area-inset-top, 0px) + var(--top-h) + 12px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
   left: max(24px, env(safe-area-inset-left, 0px));
   right: max(24px, env(safe-area-inset-right, 0px));
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-/* 切换栏只占图标那么宽：两边空着的地方算「窗口外面」，点了退出全屏 */
-.fs-switch {
-  flex: none;
-  display: flex;
-  gap: 6px;
-  justify-content: center;
-  align-items: center;
-  align-self: center;
-  max-width: 100%;
-  box-sizing: border-box;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 2px 4px;
 }
 /* 全屏的窗口里不放边缘流光（库里的三种悬停效果已经删了；现在放流光的只有新增部件，和「此刻」已在桌面上时点顶栏的状态钮） */
 .fs .ll-edge[data-run] {
   animation: none !important;
   background: none !important;
-}
-.fs-switch::-webkit-scrollbar {
-  display: none;
-}
-/* 切换栏里的一项只换样子，用库的 .ll-tab（药丸）：平常、悬停、选中（aria-current）的底和字色都是库的 */
-.fs-tab {
-  flex: none;
-}
-/* 图标 14：.w-icon svg（15）写在层外，盖过库层里的 .ll-tab svg，这里要自己写 */
-.fs-tab svg {
-  width: 14px;
-  height: 14px;
 }
 .fs-stage {
   position: relative;
@@ -1256,7 +1086,7 @@ body::before {
   display: block;
   pointer-events: none;
 }
-/* 徽记里每一层 svg 都和徽记一样大。宽高写 !important：.cap-icon svg、.w-icon svg、.fs-tab svg、.ll-btn > svg 这类
+/* 徽记里每一层 svg 都和徽记一样大。宽高写 !important：.cap-icon svg、.w-icon svg、.ll-tab svg、.ll-btn > svg 这类
    给「图标里的 svg」定固定大小的通用规则（不管特异性多高、写在前面还是后面）都不许改它，不靠尺寸碰巧相同 */
 .bd-svg {
   position: absolute;
@@ -2820,80 +2650,24 @@ body::before {
   text-align: right;
 }
 
-/* ---------- 窄屏：单列，「此刻」像灵动岛 ---------- */
+/* ---------- 窄屏：单列 ---------- */
 @media (max-width: 719px) {
   :root {
     --row: 214px;
     --gap: 12px;
     --top-h: 54px;
   }
-  .top {
-    gap: 8px;
-    background: color-mix(in srgb, var(--ll-bg) 88%, transparent);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    box-shadow: 0 1px 0 var(--ll-line);
-  }
-  .top-in {
-    gap: 8px;
-  }
-  .top-status {
-    padding: 0 6px;
-    height: 38px;
-  }
-  .top-status.is-island-mode .top-badge,
-  .top-status.is-island-mode .top-state {
-    display: none;
-  }
-  .top-state {
-    display: none;
-  }
-  .top .ll-btn {
-    padding: 0 10px;
-  }
-  .top .ll-btn .tlabel {
-    display: none;
-  }
-  .top .ll-switch[data-boxed] {
-    padding: 0 8px;
-  }
-  .top .ll-switch-label {
-    display: none;
-  }
   .fs-win {
-    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    top: calc(env(safe-area-inset-top, 0px) + var(--top-h) + 8px);
     bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
     left: max(8px, env(safe-area-inset-left, 0px));
     right: max(8px, env(safe-area-inset-right, 0px));
-  }
-  .fs-switch {
-    justify-content: flex-start;
-    align-self: flex-start;
-    max-width: calc(100% - 52px);
-  }
-  /* 胶囊按屏幕居中（不是在顶栏中间那一格里居中），两边留出「洛璃」和右边按钮的位置 */
-  .island-slot {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: max-content;
-    max-width: calc(100vw - 228px);
-  }
-  .island-slot .cap {
-    max-width: 100%;
   }
   .fs-dim {
     background: var(--scrim-narrow);
   }
   .sess-meta {
     flex: 1 1 0;
-  }
-  .fs-tab .fs-tab-name {
-    display: none;
-  }
-  .fs-tab[aria-current='true'] .fs-tab-name {
-    display: inline;
   }
   .sess,
   .chat-full {
@@ -2984,11 +2758,6 @@ body::before {
     height: 0;
   }
 }
-@media (max-width: 380px) {
-  .top-name {
-    letter-spacing: 0.06em;
-  }
-}
 
 /* ---------- 动画关掉（含「减少动态效果」）：去掉装饰性的动画 ---------- */
 .still *,
@@ -3009,7 +2778,6 @@ body::before {
 .still .w-card .w-x,
 .still .w-card .w-big,
 .still .w-card .w-up,
-.still .w-card .now-bd,
 .still .w-card .w-ib,
 .still .w-ib svg path {
   transition: none !important;
@@ -3067,7 +2835,6 @@ body::before {
 html.bare .mf-layers,
 html.bare .fs-glow,
 html.bare #fs-stage,
-html.bare .fs-switch,
 html.bare .app,
 html.bare .tray {
   visibility: hidden !important;

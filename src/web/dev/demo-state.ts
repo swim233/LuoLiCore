@@ -29,6 +29,8 @@ export const devUi = createStore<{
   today: TodayPreset;
   /** 模拟的记忆接口：读取成功、失败 */
   memoryRead: 'ok' | 'fail';
+  /** 模拟的核心服务在不在：连接中断时点顶栏的「立即重连」，在就连上，不在就还是断着 */
+  serverUp: boolean;
 }>({
   open: false,
   dataset: 'normal',
@@ -43,6 +45,7 @@ export const devUi = createStore<{
   scene: 'default',
   today: 'actual',
   memoryRead: 'ok',
+  serverUp: true,
 });
 export const useDevUi = <R>(sel: (s: ReturnType<typeof devUi.get>) => R) => useStore(devUi, sel);
 export const toggleDemo = (open = !devUi.get().open) => devUi.set({ open });

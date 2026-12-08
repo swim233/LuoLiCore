@@ -1,7 +1,6 @@
 import { motionOn } from '@luoli/ui/motion';
 import { fx } from '@luoli/ui/fx';
 import { desk } from '../../state/desk';
-import { faces } from '../../shell/faces';
 import type { CursorRef } from '@luoli/ui/chat';
 
 /* 回复正常完成：每个看得见的地方，在自己的最后一个字出现时，从自己的光标那里散开一团星尘。
@@ -12,7 +11,7 @@ import type { CursorRef } from '@luoli/ui/chat';
      光标不占宽度，位置取光标里那颗星（库的 .ll-cursor-star）；
    - 哪些地方：只有看得见的光标才散：藏着的、形变中的、浮起前的副本（[data-hide]、[data-lifted]、.fs-morph、.ghosts）不散，
      全屏时只有全屏里的散；一次回复最多两处（MAX_BURSTS）；
-   - 没有看得见的光标（「此刻」缩成胶囊、对话部件不在）：reply:end 时从顶栏或胶囊里的徽记散开（stardustAtEnd）；
+   - 没有看得见的光标（对话部件不在）：reply:end 时从顶栏的徽记散开（stardustAtEnd）；
    - 中止、出错没有星尘（Typed 的 onRevealed 只有回复正常完成才通知；reply:end 也只在正常完成时有）；关掉动画不放。 */
 /** 一次回复最多散几处 */
 const MAX_BURSTS = 2;
@@ -72,15 +71,12 @@ function visibleStars(convId: string): DOMRect[] {
 
 const burst = (r: DOMRect) => fx.burst(r.left + r.width / 2, r.top + r.height / 2, { n: 30 });
 
-/** 从顶栏的徽记或「此刻」胶囊里的徽记散开一团（这次回复收尾） */
+/** 从顶栏状态钮里的徽记散开一团（这次回复收尾） */
 function burstAtBadge(rep: Reply) {
   rep.closed = true;
   rep.last = performance.now();
-  const cand = [document.getElementById('top-badge'), faces('now').capBtn?.querySelector('.bd')]
-    .filter(Boolean)
-    .map((x) => (x as Element).getBoundingClientRect())
-    .filter((r) => r.width > 0);
-  if (cand[0]) burst(cand[0]);
+  const r = document.getElementById('top-badge')?.getBoundingClientRect();
+  if (r && r.width > 0) burst(r);
 }
 
 /**

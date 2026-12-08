@@ -6,14 +6,13 @@ import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { setGlass, useGlassMode } from '../lib/glass';
 import type { Glass } from '../lib/glass';
 import { chooseMotion, usePrefs } from '../lib/prefs';
-import type { Prefs } from '../lib/prefs';
 import { setLink, useLinkPhase } from '../model/link';
 import { reloadMemories } from '../model/memory';
 import { useBusRev } from '../model/rev';
 import { prompts } from '../model/prompts';
 import { settings } from '../model/settings';
 import { getSource } from '../model/source';
-import { setAutoNow, setCollapse, setFps } from '../state/appearance';
+import { setFps } from '../state/appearance';
 import { hasDef, useDefsRev } from '../state/desk';
 import { BadgeLab } from './BadgeLab';
 import { mockStatus } from './mock-live';
@@ -52,6 +51,7 @@ export function DemoPanel() {
   const renderStatus = useDevUi((s) => s.renderStatus);
   const scene = useDevUi((s) => s.scene);
   const phase = useLinkPhase();
+  const serverUp = useDevUi((s) => s.serverUp);
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
   const glass = useGlassMode();
@@ -175,7 +175,7 @@ export function DemoPanel() {
                 className="dbtn"
                 type="button"
                 data-act="task-due-web"
-                title="网页会话：没有请求接流，对话里写「正在回复」，「此刻」不自动展开"
+                title="网页会话：没有请求接流，对话里写「正在回复」"
               >
                 任务触发（网页）
               </button>
@@ -421,13 +421,19 @@ export function DemoPanel() {
               <span>与核心服务的连接</span>
               <Seg
                 id="demo-settings-link"
-                value={phase === 'down' ? 'down' : 'ok'}
+                value={phase !== 'down' ? 'ok' : serverUp ? 'back' : 'down'}
                 items={[
                   ['ok', '正常'],
-                  ['down', '中断', '各部件显示连接中断，设置的分组顶上出提示、控件不能改'],
+                  [
+                    'down',
+                    '中断',
+                    '顶栏的状态钮写「连接中断」，各部件显示连接中断，设置的分组顶上出提示、控件不能改；点「立即重连」还是断着',
+                  ],
+                  ['back', '中断（服务已恢复）', '连接断着，但点顶栏的「立即重连」能连上'],
                 ]}
                 onPick={(v) => {
-                  setLink(v === 'down' ? 'down' : 'ready');
+                  devUi.set({ serverUp: v !== 'down' });
+                  setLink(v === 'ok' ? 'ready' : 'down');
                   if (v === 'ok') {
                     getSource().loadSettings();
                     getSource().loadPrompts();
@@ -631,30 +637,6 @@ export function DemoPanel() {
                   ],
                 ]}
                 onPick={(v) => setGlass(v as Glass)}
-              />
-            </div>
-            <div className="demo-row" style={{ marginTop: 6 }}>
-              <span>有回复时自动展开「此刻」</span>
-              <Seg
-                id="demo-autonow"
-                value={p.autoNow ? 'on' : 'off'}
-                items={[
-                  ['on', '开'],
-                  ['off', '关'],
-                ]}
-                onPick={(v) => setAutoNow(v === 'on')}
-              />
-            </div>
-            <div className="demo-row" style={{ marginTop: 6 }}>
-              <span>「此刻」自动缩回</span>
-              <Seg
-                id="demo-collapse"
-                value={String(p.collapse)}
-                items={[
-                  ['30', '30 秒'],
-                  ['5', '5 秒'],
-                ]}
-                onPick={(v) => setCollapse(Number(v) as Prefs['collapse'])}
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>

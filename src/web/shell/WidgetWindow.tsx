@@ -1,10 +1,5 @@
-import { memo, useLayoutEffect, useRef } from 'react';
-import type {
-  CSSProperties,
-  FocusEvent,
-  MouseEvent as ReactMouseEvent,
-  PointerEvent as ReactPointerEvent,
-} from 'react';
+import { memo, useRef } from 'react';
+import type { CSSProperties, FocusEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { motion } from 'motion/react';
 import { Badge, Button, IconButton } from '@luoli/ui/controls';
 import { env } from '@luoli/ui/env';
@@ -24,26 +19,17 @@ import {
   useDesk,
   useWidgetRefresh,
 } from '../state/desk';
-import {
-  activate,
-  closeFull,
-  hideWidget,
-  minimize,
-  nowCtl,
-  openFull,
-  setSize,
-} from '../state/actions';
+import { activate, closeFull, hideWidget, minimize, openFull, setSize } from '../state/actions';
 import { fsFace, setFace } from './faces';
 import { litHandlers } from './lit';
 import { dragStart } from './drag';
-import { positionFloat, positionIsland } from './position';
 import type { Form, FullParams, SizeKey } from '../widgets/types';
 
-export type Variant = 'desk' | 'float' | 'island' | 'full';
+export type Variant = 'desk' | 'full';
 
 /* 形态（ViewProps.form）：卡片在桌面上排好以后实际占 1 列 × 1 行是 small，别的都是 large。
    spanOf 已经把占的列数收到实际的列数以内（窗口窄了、列数少了，2×1、通栏也会变成 1 列）。
-   「此刻」浮起、窄屏的灵动岛不占网格的格子，比一格大，按 large；全屏不分形态，也传 large（视图不看它） */
+   全屏不分形态，传 large（视图不看它） */
 export function formOf(variant: Variant, span: [number, number]): Form {
   return variant === 'desk' && span[0] === 1 && span[1] === 1 ? 'small' : 'large';
 }
@@ -59,7 +45,7 @@ interface Props {
 }
 
 /* 部件的外壳：.w 负责位置（Motion 的 layout 动画：其他卡片让位；让位动画走的时候 .w 带 data-flip，样式见 app.css 末尾），.w-card 负责外观（入场、晃动）。
-   所有的窗口（桌面上的卡片、「此刻」浮起、窄屏的灵动岛、全屏）都是光面（库的 .ll-lit，光和抖动两层由 <LitLayers /> 渲染，颜色和圆心来自部件的定义 def.lit）。
+   所有的窗口（桌面上的卡片、全屏）都是光面（库的 .ll-lit，光和抖动两层由 <LitLayers /> 渲染，颜色和圆心来自部件的定义 def.lit）。
    全屏窗口的光按窗口放大（app.css 里 --ll-lit-scale）；全屏窗口没有入场、退场，按钮一直显示。
    部件的内容（.w-body，里面是窗格）铺满整块，标题栏（.w-head）浮在最上面；
    四周的细线（.w-vig，库的 .ll-lit-line）画在窗格的模糊上面、浮层下面，不跟着被糊开（层次见 @luoli/ui 的 scroll/pane.css、Pane.tsx） */
@@ -82,30 +68,13 @@ export const WidgetWindow = memo(function WidgetWindow({
   const [c, r] = spanOf(id, cols);
   const form = formOf(variant, [c, r]);
   const downAt = useRef<[number, number] | null>(null);
-  const cls = [
-    'w',
-    id === 'now' && 'now-card',
-    active && !full && 'is-active',
-    variant === 'float' && 'is-float',
-    variant === 'island' && 'is-island',
-    full && 'is-full',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const cls = ['w', active && !full && 'is-active', full && 'is-full'].filter(Boolean).join(' ');
   const sub = def.sub ? def.sub(form, full) : '';
   const tag = def.headTag ? def.headTag(form) : null;
   const btns = def.headBtns ? def.headBtns(form) : null;
   /* 入场、退场的鼠标和焦点处理挂在 .w（不动的外层）上，不挂在 .w-card 上：入场时卡片上移 2 像素，挂在卡片上的话，鼠标停在卡片最下面那 1～2 像素时，卡片一上移鼠标就出去了，退场落回来又进来，来回抖。
      全屏窗口没有入场、退场 */
   const lh = full ? null : litHandlers();
-
-  /* 「此刻」浮起、灵动岛：放到该在的位置（量位置，要在画出来之前） */
-  useLayoutEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    if (variant === 'float') positionFloat(el);
-    else if (variant === 'island') positionIsland(el);
-  });
 
   const setRefs = (el: HTMLElement | null) => {
     wrapRef.current = el;
@@ -267,10 +236,7 @@ export const WidgetWindow = memo(function WidgetWindow({
     onBlur: lh?.onBlur,
     onPointerEnter: lh?.onPointerEnter,
     onPointerMove: lh?.onPointerMove,
-    onPointerLeave: (ev: ReactPointerEvent<HTMLElement>) => {
-      lh?.onPointerLeave(ev);
-      if (id === 'now') nowCtl.onLeave();
-    },
+    onPointerLeave: lh?.onPointerLeave,
   } as const;
 
   if (full)
@@ -279,28 +245,21 @@ export const WidgetWindow = memo(function WidgetWindow({
         {body}
       </section>
     );
-  if (variant === 'desk') {
-    return (
-      <motion.section
-        ref={setRefs}
-        layout="position"
-        transition={{ layout: { duration: flip.dur * SLOW, ease: flip.ease } }}
-        onLayoutAnimationStart={() => wrapRef.current?.setAttribute('data-flip', '')}
-        onLayoutAnimationComplete={() => wrapRef.current?.removeAttribute('data-flip')}
-        style={{
-          gridColumn: `span ${c}`,
-          gridRow: `span ${r}`,
-          '--ad': ad != null ? ad + 'ms' : undefined,
-        }}
-        {...common}
-      >
-        {body}
-      </motion.section>
-    );
-  }
   return (
-    <section ref={setRefs} {...common}>
+    <motion.section
+      ref={setRefs}
+      layout="position"
+      transition={{ layout: { duration: flip.dur * SLOW, ease: flip.ease } }}
+      onLayoutAnimationStart={() => wrapRef.current?.setAttribute('data-flip', '')}
+      onLayoutAnimationComplete={() => wrapRef.current?.removeAttribute('data-flip')}
+      style={{
+        gridColumn: `span ${c}`,
+        gridRow: `span ${r}`,
+        '--ad': ad != null ? ad + 'ms' : undefined,
+      }}
+      {...common}
+    >
       {body}
-    </section>
+    </motion.section>
   );
 });

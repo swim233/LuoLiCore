@@ -2,7 +2,7 @@ import { cssRGB } from '@luoli/ui/util';
 import { faces } from './faces';
 import type { FrameSpec, Rect } from './morph';
 
-/* 部件在桌面上现在的样子：普通大小（含浮起、灵动岛）的卡片，或缩略的胶囊 */
+/* 部件在桌面上现在的样子：普通大小的卡片，或缩略的胶囊 */
 export interface Face {
   id: string;
   el: HTMLElement;
@@ -96,7 +96,7 @@ export function onScreen(r: Rect | null) {
   const hh = Math.max(0, Math.min(r.top + r.height, window.innerHeight) - Math.max(r.top, 0));
   return w * hh >= r.width * r.height * 0.5;
 }
-/* 部件被别的东西盖住了一块（浮起的「此刻」、灵动岛、顶栏、开发模式的演示控制……）：从它那里长出来会在第一帧把盖住的部分翻到上面，
+/* 部件被别的东西盖住了一块（顶栏、「此刻」的小窗、开发模式的演示控制……）：从它那里长出来会在第一帧把盖住的部分翻到上面，
    落回去时最后一帧又会突然被盖住。这种情况改成从窗口中间淡入淡出。在部件上取 5×3 个点，看最上面的是不是它自己 */
 export function occluded(face: Face, r: Rect) {
   for (let i = 0; i < 5; i++)
@@ -106,7 +106,7 @@ export function occluded(face: Face, r: Rect) {
       if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) continue;
       const hit = document.elementsFromPoint(x, y).find((n) => !n.closest('#fs, #ghosts'));
       if (!hit || face.el.contains(hit)) continue;
-      const o = hit.closest('.w, .cap-wrap, .top, [data-dev], .tray, .arrange-bar, .island-slot');
+      const o = hit.closest('.w, .cap-wrap, .top, [data-dev], .tray, .arrange-bar');
       if (o && !face.el.contains(o) && !o.contains(face.el)) return true;
     }
   return false;
@@ -191,12 +191,11 @@ export function cloneFace(face: Face): CloneEl {
   const c = src.cloneNode(true) as CloneEl;
   c.removeAttribute('id');
   c.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
-  c.classList.remove('is-float', 'is-island', 'is-active', 'is-placeholder');
+  c.classList.remove('is-active', 'is-placeholder');
   c.removeAttribute('data-lifted');
   c.removeAttribute('data-hide');
   c.removeAttribute('data-placeholder');
   c.classList.add('is-frozen', 'is-morphing');
-  if (src.closest('.island-slot')) c.classList.add('in-island');
   c.querySelectorAll('.ll-edge[data-run]').forEach((n) => n.removeAttribute('data-run'));
   /* 光面（卡片、胶囊）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色、按钮长出来、上移）。复制层留着 data-lit-in，
      复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光、位置、按钮都不跳；

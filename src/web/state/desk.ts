@@ -6,8 +6,10 @@ import { bus } from '../model/bus';
 import { link } from '../model/link';
 import type { FullParams, SizeKey, WidgetDef, WidgetHandle } from '../widgets/types';
 import { useEffect, useState } from 'react';
+import { onDesk, parseLayout } from './layout-rules';
+import type { Layout } from './layout-rules';
 
-/* 桌面的状态层：部件定义（注册表）、布局（位置、大小档、隐藏、缩略）、「此刻」的形态、全屏、整理模式。
+/* 桌面的状态层：部件定义（注册表）、布局（位置、大小档、隐藏、缩略）、全屏、整理模式。
    外部 store + 动作（见 actions.ts）；组件用 useDesk(selector) 订阅 */
 export const SIZES: Record<SizeKey, [number, number]> = {
   '1x1': [1, 1],
@@ -29,42 +31,26 @@ export const LAYOUT_KEY = 'luoli-webui-demo-layout-v1';
 const ADDED_KEY = 'luoli-webui-demo-added-widgets-v1';
 const LATE_WIDGETS = ['tasks'];
 
-export interface Layout {
-  order: string[];
-  size: Record<string, SizeKey>;
-  hidden: Record<string, boolean>;
-  mini: Record<string, boolean>;
-  extra: string[];
-}
+export type { Layout };
 export const DEFAULT_LAYOUT = (): Layout => ({
-  order: ['now', 'sessions', 'chat', 'settings', 'today', 'tasks'],
+  order: ['sessions', 'chat', 'settings', 'today', 'tasks'],
   size: {},
   hidden: {},
-  mini: { now: true },
+  mini: {},
   extra: [],
 });
 
 function loadLayout(): Layout {
-  const d = DEFAULT_LAYOUT();
-  const s = storage.get<Record<string, unknown> | null>(LAYOUT_KEY, null);
   const added = storage.get<unknown>(ADDED_KEY, []);
   const seen = Array.isArray(added) ? added.filter((x): x is string => typeof x === 'string') : [];
   const todo = LATE_WIDGETS.filter((id) => !seen.includes(id));
   if (todo.length) storage.set(ADDED_KEY, [...seen, ...todo]);
-  if (!s || !Array.isArray(s.order)) return d;
-  const rec = <T>(v: unknown) => (v && typeof v === 'object' ? (v as Record<string, T>) : {});
-  const strs = (v: unknown[]) => v.filter((x): x is string => typeof x === 'string');
-  const L: Layout = {
-    order: strs(s.order),
-    size: rec<SizeKey>(s.size),
-    hidden: rec<boolean>(s.hidden),
-    mini: rec<boolean>(s.mini),
-    extra: Array.isArray(s.extra) ? strs(s.extra) : [],
-  };
-  for (const id of d.order)
-    if (!L.order.includes(id) && !LATE_WIDGETS.includes(id)) L.order.push(id);
-  for (const id of todo) if (!L.order.includes(id)) L.order.push(id);
-  return L;
+  return parseLayout(
+    storage.get<Record<string, unknown> | null>(LAYOUT_KEY, null),
+    DEFAULT_LAYOUT(),
+    LATE_WIDGETS,
+    todo,
+  );
 }
 
 export interface FullState {
@@ -82,10 +68,6 @@ export interface DeskState {
   full: FullState | null;
   /** 全屏层里现在有的窗口（切换、关闭的过渡期间，旧窗口还要留着，直到过渡结束） */
   fsWins: { key: number; id: string; params: FullParams }[];
-  /** 「此刻」浮起（自动展开） */
-  nowFloat: boolean;
-  floatTop: number | null;
-  calling: boolean;
   fresh: string[];
   /** 整理提示条退出时脱离文档流，固定在这个位置淡出 */
   barPos: { top: number; left: number; width: number } | null;
@@ -103,9 +85,6 @@ export const desk = createStore<DeskState>({
   activeId: null,
   full: null,
   fsWins: [],
-  nowFloat: false,
-  floatTop: null,
-  calling: false,
   fresh: [],
   barPos: null,
   stagger: {},
@@ -173,7 +152,7 @@ export function registerWidget(def: WidgetDef) {
   const entry = Object.assign(def, { _offs: offs, _h: handle });
   defs.set(def.id, entry);
   const L = desk.get().layout;
-  if (!L.order.includes(def.id)) L.order.push(def.id);
+  if (onDesk(def.id) && !L.order.includes(def.id)) L.order.push(def.id);
   const ret = def.init?.(handle);
   if (typeof ret === 'function') offs.push(ret);
   desk.set({ defsRev: desk.get().defsRev + 1 });

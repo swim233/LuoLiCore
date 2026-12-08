@@ -1,16 +1,11 @@
 import { flushSync } from 'react-dom';
 import { animate } from 'motion';
 import { motionOn } from '@luoli/ui/motion';
-import { prefs } from '../lib/prefs';
-import { env } from '@luoli/ui/env';
 import { storage } from '@luoli/ui/storage';
 import { DUR_MORPH, DUR_VANISH, EASE_MORPH, EASE_OUT, EASE_OUT_CSS } from '@luoli/ui/easing';
 import { edgeRun, edgeSkip, pulse } from '../lib/fx-dom';
 import { fx, sky } from '@luoli/ui/fx';
 import { litFlash } from '@luoli/ui/lit';
-import { bus } from '../model/bus';
-import { status } from '../model/status';
-import { nowModel } from '../model/nowModel';
 import {
   LAYOUT_KEY,
   DEFAULT_LAYOUT,
@@ -54,7 +49,7 @@ import {
 } from '../shell/morph';
 import type { FullParams, SizeKey, WidgetDef } from '../widgets/types';
 
-/* 桌面上的动作：三档之间切换、换大小、收进收纳盒、整理模式、全屏、「此刻」的展开与缩回。
+/* 桌面上的动作：三档之间切换、换大小、收进收纳盒、整理模式、全屏。
    任何会让桌面重排的操作都走 relayout：先量「之前」，改布局（flushSync，同步渲染完），再量「之后」，然后形变、让位 */
 
 /* ---------- 量位置 ---------- */
@@ -116,14 +111,6 @@ function beforeFaces(skip?: Set<string>) {
   }
   return m;
 }
-/* 胶囊在视口外时，「此刻」改从顶栏的徽记长出来、落回顶栏的徽记 */
-function onScreenRect(r: Rect | undefined): Rect {
-  const topB = document.getElementById('top')!.getBoundingClientRect().bottom;
-  if (r && r.top + r.height > topB - 4 && r.top < window.innerHeight) return r;
-  const b = document.getElementById('top-badge')!.getBoundingClientRect();
-  return rectOf(b.width ? b : document.getElementById('top-status')!.getBoundingClientRect());
-}
-
 /* ---------- 出现、消失 ----------
    这几条短动画用浏览器自带的 WAAPI（element.animate），关键帧和第 4.1 版一模一样，结束后不在元素上留任何行内样式。
    不用 Motion 的 animate：它对 transform 字符串关键帧里的 `none` 处理有误——`scale(.94)` 到 `none`，none 被读成「没有数字」、数字按 0 算，
@@ -343,7 +330,6 @@ export function relayout(mutate: (() => void) | null, opts: RelayoutOpts = {}): 
       ac = after.get(id + ':card'),
       bp = before!.get(id + ':cap'),
       ap = after.get(id + ':cap');
-    const isNow = id === 'now';
     const f = deskFace(id);
     const e = faces(id);
     if (bc && ac) {
@@ -353,16 +339,14 @@ export function relayout(mutate: (() => void) | null, opts: RelayoutOpts = {}): 
         );
     } else if (ac) {
       if (bp) {
-        const from = isNow ? onScreenRect(bp) : bp;
-        morph(isNow ? 700 : 600, (dur) =>
-          morphWidget(id, bFaces!.get(id + ':cap')!, from, f!, ac, { dur, faceTarget: true }),
+        morph(600, (dur) =>
+          morphWidget(id, bFaces!.get(id + ':cap')!, bp, f!, ac, { dur, faceTarget: true }),
         );
       } else appear(e.card);
     } else if (bc) {
       if (ap) {
-        const to = isNow ? onScreenRect(ap) : ap;
-        morph(isNow ? 640 : 560, (dur) =>
-          morphWidget(id, bFaces!.get(id + ':card')!, bc, f!, to, { dur, faceTarget: to === ap }),
+        morph(560, (dur) =>
+          morphWidget(id, bFaces!.get(id + ':card')!, bc, f!, ap, { dur, faceTarget: true }),
         );
       } else vanish(bc, id);
     }
@@ -398,7 +382,6 @@ export function activate(id: string) {
 
 /* ---------- 三档之间切换 ---------- */
 export function expand(id: string) {
-  if (id === 'now') return nowCtl.manualExpand();
   relayout(() => {
     desk.get().layout.mini[id] = false;
   });
@@ -406,7 +389,6 @@ export function expand(id: string) {
 }
 export function minimize(id: string) {
   if (desk.get().full?.id === id) return fullToMini(id);
-  if (id === 'now') return nowCtl.minimize();
   relayout(() => {
     desk.get().layout.mini[id] = true;
   });
@@ -419,17 +401,12 @@ export function fullToMini(id: string) {
     whenMorphsDone(isFsMorph, () => minimize(id));
     return;
   }
-  if (id === 'now') {
-    nowCtl.cancel();
-    desk.set({ nowFloat: false, floatTop: null });
-  }
   relayout(
     () => {
       desk.get().layout.mini[id] = true;
     },
     { assemble: id },
   );
-  if (id === 'now' && !status.snapshot().count) nowModel.clearEnded();
   closeFull();
 }
 export function setSize(id: string, key: SizeKey) {
@@ -446,11 +423,6 @@ export function hideWidget(id: string, restoreBefore?: string | null) {
     return;
   }
   if (desk.get().full?.id === id) closeFull();
-  if (id === 'now') {
-    desk.set({ nowFloat: false, floatTop: null });
-    nowCtl.cancel();
-    nowCtl.call(false);
-  }
   relayout(
     () => {
       const L = desk.get().layout;
@@ -643,161 +615,6 @@ export function removeWidget(id: string) {
   ).then(() => retired.delete(id));
 }
 
-/* ---------- 「此刻」：自动展开（浮起）、自动缩回、手动展开 ---------- */
-export const nowCtl = {
-  timer: 0 as ReturnType<typeof setTimeout> | 0,
-  expired: false,
-  get mode() {
-    const L = desk.get().layout;
-    if (!hasDef('now') || L.hidden.now) return 'hidden';
-    if (!L.mini.now) return 'docked';
-    return desk.get().nowFloat ? 'float' : 'mini';
-  },
-  autoExpand() {
-    if (deferFs(() => this.autoExpand())) return;
-    this.cancel();
-    if (this.mode !== 'mini' || desk.get().arranging) return;
-    /* 窄屏上展开会盖住下面的内容：用户正在操作别的部件时不自动展开，只让胶囊发光提示，点一下再展开 */
-    if (env.narrow && operatingOther()) {
-      this.call(true);
-      return;
-    }
-    desk.set({ nowFloat: true, floatTop: null });
-    relayout(null);
-  },
-  call(on: boolean) {
-    if (desk.get().calling !== on) desk.set({ calling: on });
-  },
-  collapse() {
-    if (deferFs(() => this.collapse())) return;
-    this.cancel();
-    if (!desk.get().nowFloat) return;
-    desk.set({ nowFloat: false, floatTop: null });
-    popHandle.close();
-    relayout(null);
-    nowModel.clearEnded();
-  },
-  manualExpand() {
-    if (deferFs(() => this.manualExpand())) return;
-    this.cancel();
-    this.call(false);
-    const wasMode = this.mode;
-    desk.set({ nowFloat: false, floatTop: null });
-    if (wasMode !== 'docked')
-      relayout(() => {
-        const L = desk.get().layout;
-        delete L.hidden.now;
-        L.mini.now = false;
-      });
-    activate('now');
-    const f = faces('now');
-    if (f.wrap && !env.narrow)
-      setTimeout(
-        () =>
-          faces('now').wrap?.scrollIntoView({
-            behavior: motionOn() ? 'smooth' : 'auto',
-            block: 'nearest',
-          }),
-        wasMode === 'docked' ? 0 : 120,
-      );
-    if (wasMode === 'docked') edgeRun(f.card);
-  },
-  minimize() {
-    if (deferFs(() => this.minimize())) return;
-    this.cancel();
-    desk.set({ nowFloat: false, floatTop: null });
-    relayout(() => {
-      desk.get().layout.mini.now = true;
-    });
-    if (!status.snapshot().count) nowModel.clearEnded();
-  },
-  onStatus(s: { count: number }) {
-    if (s.count === 0) this.schedule();
-    else this.cancel();
-  },
-  schedule() {
-    if (this.timer || this.expired) return;
-    this.timer = setTimeout(() => {
-      this.timer = 0;
-      this.settle();
-    }, prefs.get().collapse * 1000);
-  },
-  settle() {
-    if (status.snapshot().count) return;
-    this.call(false);
-    if (desk.get().nowFloat) {
-      const w = faces('now').wrap;
-      if ((w && w.matches(':hover')) || desk.get().full?.id === 'now') {
-        this.expired = true;
-        return;
-      }
-      this.collapse();
-    } else nowModel.clearEnded();
-  },
-  onLeave() {
-    if (!this.expired) return;
-    this.expired = false;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = 0;
-      this.settle();
-    }, 1500);
-  },
-  cancel() {
-    clearTimeout(this.timer);
-    this.timer = 0;
-    this.expired = false;
-  },
-};
-bus.on('status', (s) => nowCtl.onStatus(s));
-/* 用户正在操作别的部件：焦点在它里面，或者 20 秒内最后点按的是它。只算点按；划动页面、浏览器接管成滚动的都不算 */
-export const lastTouch: { id: string | null; at: number } = { id: null, at: 0 };
-function operatingOther() {
-  const a = document.activeElement as HTMLElement | null;
-  const fw = a && a !== document.body && a.closest ? (a.closest('.w') as HTMLElement | null) : null;
-  if (fw?.dataset.id && fw.dataset.id !== 'now') return true;
-  return !!(lastTouch.id && lastTouch.id !== 'now' && Date.now() - lastTouch.at < 20000);
-}
-let pressCand: { pid: number; id: string | null; x: number; y: number } | null = null;
-export function installPressTracking() {
-  document.addEventListener(
-    'pointerdown',
-    (e) => {
-      const t = e.target as Element;
-      if (t.closest && t.closest('[data-dev]')) {
-        pressCand = null;
-        return;
-      }
-      const w = t.closest ? (t.closest('.w, .cap-wrap') as HTMLElement | null) : null;
-      pressCand = {
-        pid: e.pointerId,
-        id: w ? w.dataset.id || null : null,
-        x: e.clientX,
-        y: e.clientY,
-      };
-    },
-    true,
-  );
-  document.addEventListener(
-    'pointerup',
-    (e) => {
-      const c = pressCand;
-      pressCand = null;
-      if (!c || c.pid !== e.pointerId || Math.hypot(e.clientX - c.x, e.clientY - c.y) > 10) return;
-      lastTouch.id = c.id;
-      lastTouch.at = Date.now();
-    },
-    true,
-  );
-  document.addEventListener(
-    'pointercancel',
-    () => {
-      pressCand = null;
-    },
-    true,
-  );
-}
-
 /* ---------- 全屏 ----------
    一次全屏转场 = 一条形变（morph.tsx）：A 是起点、B 是终点（按创建时的方向），反向就是进度走回 A。
    打开：A = 桌面上的那一份（或窗口中间缩 10% 透明），B = 全屏窗口；关闭：反过来。
@@ -836,40 +653,21 @@ const curWin = () => {
 };
 const cardOf = (w: HTMLElement) => w.querySelector(':scope > .w-card') as HTMLElement;
 
-/* 暗层、图标条、窗口外面的光晕：不跟矩形走的东西，跟着进度走。open 为真时进度 0 在桌面、1 在全屏；关闭时反过来 */
+/* 暗层、窗口外面的光晕：不跟矩形走的东西，跟着进度走。open 为真时进度 0 在桌面、1 在全屏；关闭时反过来。
+   顶栏中间的标签条（shell/TopTabs.tsx）不在这里：它看有没有开着的全屏，自己过渡 */
 function fsDrivers(open: boolean, to: FrameSpec) {
-  const dim = document.getElementById('fs-dim')!,
-    sw = document.getElementById('fs-switch')!;
+  const dim = document.getElementById('fs-dim')!;
   const glow = document.createElement('div');
   glow.className = 'fs-glow';
   glow.dataset.clone = '1';
   glow.style.cssText = `left:${to.left}px;top:${to.top}px;width:${to.width}px;height:${to.height}px;border-radius:${to.radius}px;opacity:${open ? 0 : 1}`;
   dim.style.willChange = 'opacity';
-  /* 顶部的图标条逐帧改 opacity、transform：要先给它单独一层，不然每帧都重绘（里面选中项有 20px 的发光阴影，栅格很费）。过渡结束就撤掉 */
-  sw.style.willChange = 'opacity, transform';
   /* h：0 在桌面、1 在全屏 */
   const apply = (h: number) => {
     dim.style.opacity = String(h);
-    const o = h < 0.4 ? 0 : (h - 0.4) / 0.6;
-    const e = open
-      ? o * o * (3 - 2 * o)
-      : h < 0.65
-        ? 0
-        : (() => {
-            const t = (h - 0.65) / 0.35;
-            return t * t * (3 - 2 * t);
-          })();
-    sw.style.opacity = String(e);
-    sw.style.transform = `translateY(${(-8 * (1 - e)).toFixed(2)}px)`;
     glow.style.opacity = String(h < 0.5 ? 0 : (h - 0.5) / 0.5);
   };
-  return {
-    extras: [glow],
-    driver: (p: number) => apply(open ? p : 1 - p),
-    end: () => {
-      sw.style.willChange = '';
-    },
-  };
+  return { extras: [glow], driver: (p: number) => apply(open ? p : 1 - p) };
 }
 function startFade(to: 0 | 1, ms: number, done: () => void) {
   const dim = document.getElementById('fs-dim')!,
@@ -883,12 +681,10 @@ function finishClose(seq: number) {
   document.body.classList.remove('fs-open');
   document.getElementById('fs-dim')?.removeAttribute('style');
   document.getElementById('fs-win')?.removeAttribute('style');
-  document.getElementById('fs-switch')?.removeAttribute('style');
   demoTo();
   lockScroll(false);
   setLifted(null);
   sky.hold(false);
-  if (nowCtl.expired) nowCtl.onLeave();
 }
 
 export function openFull(id: string, params?: FullParams): void {
@@ -975,7 +771,7 @@ export function openFull(id: string, params?: FullParams): void {
     kind: 'open',
     settle: (dir) => settleFs(rec, dir),
   });
-  fsInfo.set(rec, { startKey: null, startId: null, endKey: key, endId: id, dr, waiters: [] });
+  fsInfo.set(rec, { startKey: null, startId: null, endKey: key, endId: id, waiters: [] });
   fsMorph = rec;
 }
 
@@ -985,7 +781,6 @@ interface FsInfo {
   startId: string | null;
   endKey: number;
   endId: string;
-  dr: { end: () => void };
   waiters: (() => void)[];
 }
 const fsInfo = new WeakMap<MorphRec, FsInfo>();
@@ -994,7 +789,6 @@ const stageEl = () => document.getElementById('fs-stage')!;
 function settleFs(m: MorphRec, dir: 0 | 1) {
   const info = fsInfo.get(m)!;
   for (const w of winEls()) unmorph(w);
-  info.dr.end();
   if (m.kind === 'close') {
     fsMorph = null;
     if (dir === 1) finishClose(fsSeq);
@@ -1092,7 +886,7 @@ export function closeFull() {
         settleFs(rec, dir);
       },
     });
-    fsInfo.set(rec, { startKey: null, startId: null, endKey: 0, endId: f.id, dr, waiters: [res] });
+    fsInfo.set(rec, { startKey: null, startId: null, endKey: 0, endId: f.id, waiters: [res] });
     fsMorph = rec;
   });
   return p;
@@ -1169,7 +963,6 @@ export function switchFull(id: string, params?: FullParams): void {
     startId: old.id,
     endKey: key,
     endId: id,
-    dr: { end: () => {} },
     waiters: [],
   });
   fsMorph = rec;
@@ -1232,10 +1025,10 @@ function redirectFull(m: MorphRec, id: string, params?: FullParams) {
   } else setDir(m, 1);
 }
 
-/* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面；顶部的图标那一条不算外面；过渡进行中不算 */
+/* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面；过渡进行中不算 */
 let fsPress: number | null = null;
 const fsOutside = (t: Element | null) =>
-  !!(t && t.closest && t.closest('#fs') && !t.closest('#fs-stage > .w, .fs-switch'));
+  !!(t && t.closest && t.closest('#fs') && !t.closest('#fs-stage > .w'));
 export const fsPointer = {
   down(e: PointerEvent) {
     fsPress =
@@ -1266,8 +1059,6 @@ function staggerArr() {
   const set = (id: string) => {
     st[id] = Math.min(i++ * ARR_STEP, ARR_MAX);
   };
-  const isl = document.querySelector('.island-slot .cap-wrap') as HTMLElement | null;
-  if (isl?.dataset.id) set(isl.dataset.id);
   for (const c of document.querySelectorAll('.shelf > .cap-wrap'))
     set((c as HTMLElement).dataset.id!);
   for (const c of document.querySelectorAll('.desk > .w')) set((c as HTMLElement).dataset.id!);
@@ -1284,7 +1075,6 @@ export function setArranging(on: boolean) {
   }
   if (on && s.full) closeFull();
   const tok = ++arrTok;
-  const wasFloat = on && s.nowFloat;
   staggerArr();
   if (!on) {
     /* 退出：提示条脱离文档流、固定在原处滑走，桌面马上往上让（由 Motion 的 layout 动画接住） */
@@ -1298,18 +1088,11 @@ export function setArranging(on: boolean) {
   }
   relayout(
     () => {
-      if (wasFloat) {
-        nowCtl.cancel();
-        desk.set({ nowFloat: false, floatTop: null });
-      }
       desk.set({ arranging: on, arrLeaving: !on });
     },
     { flipDur: ARR_DUR, flipEase: EASE_OUT, now: true },
   );
-  if (on) {
-    if (wasFloat) nowModel.clearEnded();
-    return;
-  }
+  if (on) return;
   setTimeout(
     () => {
       if (tok !== arrTok) return;
@@ -1317,7 +1100,6 @@ export function setArranging(on: boolean) {
     },
     ARR_DUR + ARR_MAX + 40,
   );
-  if (status.snapshot().count && nowCtl.mode === 'mini') nowCtl.autoExpand();
 }
 
 /* ---------- 其他 ---------- */
@@ -1325,8 +1107,6 @@ export function resetLayout() {
   if (deferFs(() => resetLayout())) return;
   const hadToday = hasDef('today');
   storage.del(LAYOUT_KEY);
-  nowCtl.cancel();
-  desk.set({ nowFloat: false, floatTop: null });
   if (desk.get().arranging) setArranging(false);
   relayout(() => {
     const L = DEFAULT_LAYOUT();

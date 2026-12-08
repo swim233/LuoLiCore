@@ -13,7 +13,8 @@ import { SETTINGS_DEF } from './widgets/settings/Settings';
 import { TASKS_DEF } from './widgets/tasks/Tasks';
 import { TODAY_DEF } from './widgets/today/Today';
 import { desk, registerWidget } from './state/desk';
-import { closeFull, installPressTracking, setArranging } from './state/actions';
+import { closeFull, setArranging } from './state/actions';
+import { closePop, nowPop } from './state/now-pop';
 import { popHandle } from './state/ui';
 import { installBubbleFrame } from '@luoli/ui/chat';
 import { hideGlides, installWheel } from '@luoli/ui/scroll';
@@ -41,7 +42,6 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
   registerWidget(SETTINGS_DEF);
   if (todayAlways || desk.get().layout.extra.includes('today')) registerWidget(TODAY_DEF);
   registerWidget(TASKS_DEF);
-  installPressTracking();
   /* 桌面卡片的入场：整理、全屏、形变一开始，已经入场的卡片全部退场 */
   installLit();
   /* 和核心服务的连接断了：整页的光面压暗（库的 data-lit-dim） */
@@ -60,7 +60,7 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
   /* 气泡外框的补间（库的聊天气泡）也一样：形变、让位动画期间不补间 */
   installBubbleFrame({ busy: motionBusy });
   /* Esc：⓪ 气泡里放大播放着视频（库的 .ll-f-theater）→ 这一次 Esc 只收起放大，这里什么都不做；
-     ① 对话正在生成且对话是当前操作的部件 → 中止；② 额外的处理（开发模式：演示面板开着且焦点在里面 → 收起）；③ 全屏 → 退出；④ 整理模式 → 退出；⑤ 收起弹出框。
+     ① 对话正在生成且对话是当前操作的部件 → 中止；② 额外的处理（开发模式：演示面板开着且焦点在里面 → 收起）；③ 全屏 → 退出；④ 整理模式 → 退出；⑤ 「此刻」的小窗开着 → 收起；⑥ 收起弹出框。
      ⓪ 的收起是库做的：焦点在放大的那块里时它自己处理按键，焦点在别处（点了页面别处）时是浏览器的「关闭请求」（CloseWatcher）收起它；
      不看一眼的话，同一个 Esc 会同时收起放大、又退出全屏或中止回复 */
   document.addEventListener('keydown', (e) => {
@@ -77,6 +77,10 @@ export function boot({ todayAlways }: { todayAlways: boolean }) {
     }
     if (desk.get().arranging) {
       setArranging(false);
+      return;
+    }
+    if (nowPop.get().open) {
+      closePop();
       return;
     }
     popHandle.close();

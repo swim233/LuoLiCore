@@ -20,6 +20,8 @@ export interface DataSource {
   readonly kind: 'mock' | 'live';
   /** 启动时调用一次：载入初始数据、连上实时事件。返回断开的函数 */
   start(): () => void;
+  /** 用户点了「立即重连」：不等原来的间隔，马上连一次。连上、没连上都由连接状态（link.ts 的 setLink）告诉界面 */
+  reconnect(): void;
   /** 打开一个会话：取它最近的一批消息和全部段，放进 db（状态见 db.msgInfo）。取过的不重复取 */
   openConversation(convId: string): void;
   /** 往上翻：取更早的一批。manual：用户点了重试 */

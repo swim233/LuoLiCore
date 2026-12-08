@@ -9,6 +9,7 @@ import { useMotionOn } from '@luoli/ui/motion';
 import { DeskWrap } from './shell/Desk';
 import { TopBar } from './shell/TopBar';
 import { FullscreenLayer } from './shell/FullscreenLayer';
+import { NowPopLayer } from './shell/NowPopLayer';
 import { MorphHost, motionBusy } from './shell/morph';
 import { Toaster } from '@luoli/ui/overlay';
 import { ArrangeBar, Pop, Tray } from './shell/Overlays';
@@ -113,14 +114,15 @@ export function App() {
           <h1 className="sr-only">
             {import.meta.env.DEV ? 'LuoLi 星夜桌面（开发模式，模拟数据）' : 'LuoLi 星夜桌面'}
           </h1>
-          <TopBar />
           <ArrangeBar onDone={() => setArranging(false)} />
           <main className="main" id="main">
             <DeskWrap />
           </main>
         </div>
+        <NowPopLayer />
         <Tray />
         <FullscreenLayer />
+        <TopBar />
         <div className="ghosts" id="ghosts" aria-hidden="true">
           <MorphHost host="ghosts" />
         </div>

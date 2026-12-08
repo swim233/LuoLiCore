@@ -8,7 +8,7 @@ import type { LiveState, LiveTask } from '../../server/types';
      reply:wait     {convId, replyId?, noWait, at?, replay?}  Telegram 被触发，进入等待合并（noWait：不等待）
      reply:start    {convId, replyId, at?, again?, queuedFrom?, tasks?, replay?}  回复开始（again、queuedFrom：开始时就已经有排队的消息；
                                                  tasks：任务到点触发的，是哪几个任务）
-                                                 replay：按现场重建时补发的（刷新、重连时正在进行的回复），不是刚发生的事，不触发「此刻」自动展开
+                                                 replay：按现场重建时补发的（刷新、重连时正在进行的回复），不是刚发生的事
      reply:state    {convId, replyId?, state, tool?}  这个回复此刻的状态（服务给的，以它为准）
      reply:queued   {convId, replyId?, queuedFrom?}  回复中又被触发，发出后再回复一次（合并回复）；网页会话是生成中又发了消息，
                                                  queuedFrom 是排队的消息从第几条起

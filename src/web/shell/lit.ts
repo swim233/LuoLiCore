@@ -54,7 +54,7 @@ function apply(card: HTMLElement) {
 type Ptr = ReactPointerEvent<HTMLElement>;
 /* 处理函数挂在 .w（部件外层，位置不动）上，入场的状态加在它里面的 .w-card 上。
    不挂在 .w-card 上：入场时卡片上移 2 像素，鼠标停在卡片最下面那 1～2 像素时，卡片一上移鼠标就出去了，退场落回来又进来，来回抖；
-   .w 不跟着卡片挪，上移留下的那 2 像素仍算「在里面」。「此刻」浮起、灵动岛的 .w 同样是不动的外层 */
+   .w 不跟着卡片挪，上移留下的那 2 像素仍算「在里面」 */
 const cardOf = (w: HTMLElement) => w.querySelector<HTMLElement>(':scope > .w-card, :scope > .cap');
 /** 部件外层（.w，胶囊是 .cap-wrap）上的处理函数：鼠标进出、移动，键盘焦点进出 */
 export function litHandlers() {

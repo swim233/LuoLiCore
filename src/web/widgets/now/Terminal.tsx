@@ -57,7 +57,7 @@ function Head({ line, pad }: { line: Line; pad?: boolean }) {
 }
 
 /* 洛璃正在说的一行。文字是 nowModel 里就地累加的（line.text），到一批来一次 delta：这里自己订阅，只重画这一行；
-   同一行可能同时挂在两处（浮起的卡片和全屏里的列），各挂各的、各按全文放。流结束（streaming 变假）由外面的 TermLine 重画带进来 */
+   同一行可能同时挂在两处（小窗和全屏里的列），各挂各的、各按全文放。流结束（streaming 变假）由外面的 TermLine 重画带进来 */
 function StreamBody({
   line,
   convId,

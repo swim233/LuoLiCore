@@ -9,7 +9,7 @@ import { popHandle, useUi } from '../state/ui';
 import { unhideWidget } from '../state/actions';
 import { dragStart, wasDragged } from './drag';
 
-/* 各群的状态：悬停顶栏、胶囊或大徽记时弹出 */
+/* 各群的状态：悬停「此刻」全屏里的大徽记时弹出 */
 export function Pop() {
   const s = useStatus();
   const name = useAssistantName();

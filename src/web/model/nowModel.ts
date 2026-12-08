@@ -61,6 +61,8 @@ export interface Session {
   web: boolean;
   lines: Line[];
   started: number;
+  /** 这次回复的触发时间（服务给的：等待合并或开始的事件的时间）；顶栏状态钮的「用时」从它算 */
+  replyAt?: number;
   active: boolean;
   endedAt?: number;
   replyId?: string;
@@ -233,6 +235,7 @@ function ensure(convId: string) {
         web: db.conv(convId)?.platform === 'web',
         active: true,
         endedAt: undefined,
+        replyAt: undefined,
         replyId: undefined,
         cur: null,
         think: null,
@@ -247,6 +250,7 @@ function ensure(convId: string) {
     emit('sessions');
   } else if (!s.active) {
     s.active = true;
+    s.replyAt = undefined;
     emit('sessions');
   }
   return s;
@@ -328,6 +332,7 @@ bus.on('reply:wait', ({ convId, replyId, noWait, at }) => {
   replying.add(convId);
   const s = ensure(convId);
   s.replyId = replyId;
+  s.replyAt = at ?? Date.now();
   s.cur = null;
   if (!noWait) push(s, { kind: 'status', text: '等待合并', at });
   emit('sessions');
@@ -336,6 +341,8 @@ bus.on('reply:start', ({ convId, replyId, at, tasks }) => {
   replying.add(convId);
   const s = ensure(convId);
   s.replyId = replyId;
+  // 等待合并之后开始的，用时接着等待的算；不等待、直接开始的从这里算
+  s.replyAt ??= at ?? Date.now();
   s.cur = null;
   // 任务到点触发的回复：几个任务都列出来（监听任务按服务给的 event 写「监听触发」「监听失败」）
   for (const t of tasks ?? []) push(s, { kind: 'status', task: true, text: liveTaskLine(t), at });
@@ -488,6 +495,11 @@ export const nowModel = {
   },
   list() {
     return [...sessions.values()];
+  },
+  /** 这几个会话里最早的触发时间（顶栏状态钮的用时）；一个都没有时是 undefined */
+  replyAt(ids: string[]): number | undefined {
+    const ts = ids.map((id) => sessions.get(id)?.replyAt).filter((t): t is number => t != null);
+    return ts.length ? Math.min(...ts) : undefined;
   },
   clearEnded() {
     let changed = false;

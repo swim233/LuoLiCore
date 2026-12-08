@@ -170,3 +170,31 @@ describe('「此刻」标出任务触发的回复', () => {
     expect(marks('b')).toEqual([]);
   });
 });
+
+describe('nowModel：这次回复的触发时间（顶栏状态钮的用时从它算）', () => {
+  beforeEach(() => nowModel.reset());
+
+  it('先等待合并再开始的，从等待合并的时间起算；直接开始的从开始的时间起算', () => {
+    bus.emit('reply:wait', { convId: 'a', replyId: 'r1', at: 1000 });
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: 6000 });
+    expect(nowModel.get('a')!.replyAt).toBe(1000);
+    bus.emit('reply:start', { convId: 'b', replyId: 'r2', at: 4000 });
+    expect(nowModel.get('b')!.replyAt).toBe(4000);
+  });
+
+  it('几个会话里取最早的；没有这个会话的忽略，一个都没有是 undefined', () => {
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: 5000 });
+    bus.emit('reply:start', { convId: 'b', replyId: 'r2', at: 3000 });
+    expect(nowModel.replyAt(['a', 'b'])).toBe(3000);
+    expect(nowModel.replyAt(['a', 'zzz'])).toBe(5000);
+    expect(nowModel.replyAt(['zzz'])).toBeUndefined();
+    expect(nowModel.replyAt([])).toBeUndefined();
+  });
+
+  it('同一个会话再回复一次，用时重新起算', () => {
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: 1000 });
+    bus.emit('reply:end', { convId: 'a', replyId: 'r1', ms: 500, usage: {} });
+    bus.emit('reply:start', { convId: 'a', replyId: 'r2', at: 9000 });
+    expect(nowModel.get('a')!.replyAt).toBe(9000);
+  });
+});

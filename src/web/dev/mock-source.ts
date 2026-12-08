@@ -9,6 +9,7 @@ import {
   saveSettings,
   testSettings,
 } from '../model/settings';
+import { setLink } from '../model/link';
 import { status } from '../model/status';
 import {
   applyMessage,
@@ -25,6 +26,7 @@ import {
   markRead,
   openConversation,
 } from '../model/sync';
+import { devUi } from './demo-state';
 import { mockChatApi } from './mock-chat';
 import { mockLive, mockStatus } from './mock-live';
 import { mockServer as server } from './mock-server';
@@ -67,6 +69,10 @@ export const mockSource: DataSource & { resync(): void } = {
     void loadSettings();
     void loadPrompts();
     resyncMemories();
+  },
+  /** 「立即重连」：模拟的核心服务在（演示控制里选的）就连上，不在就还是断着；和真实的一样隔一会儿才有结果 */
+  reconnect() {
+    setTimeout(() => setLink(devUi.get().serverUp ? 'ready' : 'down'), 400);
   },
   openConversation: (id) => void openConversation(id),
   loadOlder: (id, manual) => void loadOlder(id, manual),

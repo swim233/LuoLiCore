@@ -184,7 +184,7 @@ export function dragStart(
     const scrolls = scrollsOf(src!);
     clone = src!.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
-    clone.classList.remove('is-active', 'is-float', 'is-island');
+    clone.classList.remove('is-active');
     clone.removeAttribute('data-dragging');
     clone.classList.add('drag-clone');
     /* 库的浮层的副本藏起来、被它藏起来的钮显示出来（同 cloneFace） */
