@@ -29,23 +29,41 @@ export function systemPrompt(
   segment: StoredSegment,
   replyFormat?: ReplyFormat,
 ): string {
-  const sections = [texts.persona, texts.messageFormat];
+  const { persona, builtin, summary } = systemParts(texts, segment, replyFormat);
+  return [persona, ...builtin, ...(summary === undefined ? [] : [summary])].join('\n\n');
+}
+
+/**
+ * system 的各节，分成三份（/usage 按它分人设、内置说明、会话摘要，ADR-0026）：persona 是人设；builtin 是
+ * 中间的几节（格式说明、回复的排版、当前会话，清空的段还有「已被清空」那一句），照次序；summary 是「之前的
+ * 对话摘要」那一节（没有摘要、清空的段没有）。systemPrompt 是它们依次用空行连起来
+ */
+export function systemParts(
+  texts: PromptTexts,
+  segment: StoredSegment,
+  replyFormat?: ReplyFormat,
+): { persona: string; builtin: string[]; summary?: string } {
+  const builtin = [texts.messageFormat];
   // 不认识的值（调用方不是 TypeScript 时）、内容是空的：不带这一节
   const formatText =
     replyFormat !== undefined && Object.hasOwn(replyFormatTexts, replyFormat)
       ? texts[replyFormatTexts[replyFormat]]
       : undefined;
-  if (formatText) sections.push(formatText);
+  if (formatText) builtin.push(formatText);
   if (segment.conversationTitle) {
-    sections.push(fill(texts.conversation, { title: segment.conversationTitle }));
+    builtin.push(fill(texts.conversation, { title: segment.conversationTitle }));
   }
   if (segment.startReason === 'clear') {
     const time = formatTime(segment.createdAt) ?? segment.createdAt;
-    sections.push(fill(texts.cleared, { time }));
+    builtin.push(fill(texts.cleared, { time }));
   } else if (segment.priorSummary) {
-    sections.push(fill(texts.priorSummary, { summary: segment.priorSummary }));
+    return {
+      persona: texts.persona,
+      builtin,
+      summary: fill(texts.priorSummary, { summary: segment.priorSummary }),
+    };
   }
-  return sections.join('\n\n');
+  return { persona: texts.persona, builtin };
 }
 
 /**

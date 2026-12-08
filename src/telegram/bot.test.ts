@@ -1,6 +1,6 @@
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
@@ -10,6 +10,7 @@ import {
   installTools,
   type ClearOutcome,
   type CompactOutcome,
+  type ContextUsage,
   type Conversation,
   type InstalledTool,
   type Logger,
@@ -177,8 +178,8 @@ function setup({
   onRound?: (notice: RoundNotice) => void;
   /** 在路上的消息（适配器登记的账）；不给时不等 */
   inFlight?: InFlight;
-  /** 给了时，会话的 compact()、clear() 换成它们（核心给出的结果由测试摆好） */
-  commands?: Partial<Pick<Conversation, 'compact' | 'clear'>>;
+  /** 给了时，会话的 compact()、clear()、contextUsage() 换成它们（核心给出的结果由测试摆好） */
+  commands?: Partial<Pick<Conversation, 'compact' | 'clear' | 'contextUsage'>>;
 }) {
   const settings: TelegramSettings = {
     chats: new Set(chats.map((chat) => String(chat.id))),
@@ -3063,6 +3064,412 @@ describe('指令（/compact、/clear）', () => {
         expect(fields.contextAfter).toBeLessThan(fields.contextBefore as number);
       }
     });
+  });
+});
+
+describe('指令 /usage（ADR-0026）', () => {
+  const alicePrivate: TelegramChat = { id: alice.id, type: 'private', first_name: 'Alice' };
+  const quoted = (sent: Sent[]) => sent.map(({ text, replyTo }) => ({ text, replyTo }));
+  type Entry = { level: string; msg: string; fields: Record<string, unknown> };
+  const commandLogs = (entries: Entry[]) =>
+    entries.filter((e) => e.msg === 'telegram.command').map((e) => e.fields);
+  const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
+  /** 普通消息里每个 entity 盖住的字 */
+  const marked = (text: string, entities: readonly MessageEntity[] | undefined) =>
+    (entities ?? []).map((entity) => [
+      entity.type,
+      text.slice(entity.offset, entity.offset + entity.length),
+    ]);
+  /** 普通消息发出时的原文（plainParts 拆开的正文和尾部拼回去） */
+  const original = (s: Sent) => (s.footer === undefined ? s.text : `${s.text}\n\n${s.footer}`);
+  const blockTypes = (s: Sent) => s.message!.blocks.map((block) => block.type);
+  const noReplyText = '上下文\n\n本段尚无回复，下一次回复后可查看用量。';
+
+  async function waitFor(check: () => boolean, what = '条件'): Promise<void> {
+    const deadline = Date.now() + 3000;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error(`等待${what}超时`);
+      await sleep(5);
+    }
+  }
+
+  async function conversationIdOf(storage: Storage, chatId: number = group.id) {
+    return (await storage.findConversation('telegram', String(chatId)))!.id;
+  }
+
+  // 下标里的钟点按进程的时区：定成东八区
+  let originalTz: string | undefined;
+  beforeAll(() => {
+    originalTz = process.env.TZ;
+    process.env.TZ = 'Asia/Shanghai';
+  });
+  afterAll(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  });
+
+  /** 定稿里的那一次：96.4k / 150k，七部分都有 */
+  const example: ContextUsage = {
+    kind: 'estimated',
+    parts: {
+      persona: 6800,
+      builtin: 3200,
+      summary: 1300,
+      tools: 18_000,
+      memory: 1100,
+      dialogue: 52_000,
+      toolCalls: 14_000,
+    },
+    total: 96_400,
+    threshold: 150_000,
+    memories: 14,
+    messages: 236,
+    toolCalls: 41,
+    repliedAt: '2026-12-08T06:02:00.000Z',
+    newMessages: 37,
+    lastMessageAt: '2026-12-08T06:40:00.000Z',
+    idleMs: 4 * 3600_000,
+  };
+
+  /** 依次回复，每次的输入 token 照给的 */
+  function answering(...turns: Array<{ text: string; input: number }>) {
+    let call = 0;
+    return new MockLanguageModelV4({
+      doStream: async () => {
+        const { text, input } = turns[call++] ?? { text: '', input: 1 };
+        const parts: StreamPart[] = [
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: text },
+          { type: 'text-end', id: 't' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: {
+              inputTokens: {
+                total: input,
+                noCache: input,
+                cacheRead: undefined,
+                cacheWrite: undefined,
+              },
+              outputTokens: { total: 1, text: 1, reasoning: undefined },
+            },
+          },
+        ];
+        return { stream: simulateReadableStream({ chunks: parts }) };
+      },
+    });
+  }
+
+  it('群里发 /usage：引用指令回一条富文本消息（标题、条子、有边框的表、分隔线、下标）；不进历史、不触发回复、不请求模型、不显示「正在输入」；用量尾部关着也照样画', async () => {
+    const model = answering({ text: '好的', input: 50_000 });
+    const { bot, sent, typing, storage, entries } = setup({ model, usage: false });
+    await bot.handle(message({ text: 'nori 今天读到第三章' }));
+    await bot.idle();
+    typing.length = 0;
+
+    const usage = message({ text: '/usage' });
+    await bot.handle(usage);
+    await bot.idle();
+
+    expect(sent).toHaveLength(2);
+    const notice = sent[1]!;
+    expect(notice).toMatchObject({
+      kind: 'rich',
+      target: { chatId: group.id },
+      replyTo: usage.message_id,
+    });
+    expect(blockTypes(notice)).toEqual(['heading', 'paragraph', 'table', 'divider', 'paragraph']);
+    const [heading, bar, table] = notice.message!.blocks;
+    expect(heading).toEqual({
+      type: 'heading',
+      size: 3,
+      text: { type: 'bold', text: expect.stringMatching(/^上下文 \d+(\.\d)?k \/ 300k$/) },
+    });
+    expect(bar).toEqual({
+      type: 'paragraph',
+      text: { type: 'code', text: expect.stringMatching(/^[━─]{8} \d+%$/) },
+    });
+    // 没有工具、记忆、摘要：表里是人设、内置说明、对话（两条：她的回复也算）
+    expect(table!.type === 'table' && table!.is_bordered).toBe(true);
+    expect(table!.type === 'table' && table!.cells.map((row) => row[0]!.text)).toEqual([
+      '部分',
+      '人设',
+      '内置说明',
+      '对话 2 条',
+    ]);
+    // 回复之后没有新消息：下标只有上次回复和预计摘要时间
+    expect(notice.footer).toMatch(/^上次回复 \d\d:\d\d · 预计摘要时间 \d\d:\d\d$/);
+    expect(typing).toEqual([]);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect((await historyOf(storage)).map((m) => m.text)).toEqual(['nori 今天读到第三章', '好的']);
+    expect(commandLogs(entries)).toEqual([
+      {
+        conversationId: await conversationIdOf(storage),
+        command: 'usage',
+        byId: '11',
+        result: 'shown',
+        total: expect.any(Number),
+        threshold: 300_000,
+        waitedMs: expect.any(Number),
+        ranMs: expect.any(Number),
+      },
+    ]);
+  });
+
+  it('富文本关着：发同样内容的普通消息（标题加粗、条子行内代码、一项一行、下标斜体）；日志带总数和阈值', async () => {
+    const { bot, sent, entries } = setup({
+      model: replying('不该出现'),
+      rich: false,
+      commands: { contextUsage: async () => example },
+    });
+    await bot.handle(message({ text: '今天读到第三章' }));
+    const usage = message({ text: '/usage' });
+    await bot.handle(usage);
+    await bot.idle();
+
+    expect(sent).toHaveLength(1);
+    const notice = sent[0]!;
+    expect(notice).toMatchObject({ kind: 'plain', replyTo: usage.message_id });
+    expect(original(notice)).toBe(
+      [
+        '上下文 96.4k / 150k',
+        '━━━━━─── 64%',
+        [
+          '人设 6.8k（7%）',
+          '内置说明 3.2k（3%）',
+          '会话摘要 1.3k（1%）',
+          '工具定义 18k（19%）',
+          '记忆 14 条 1.1k（1%）',
+          '对话 236 条 52k（54%）',
+          '工具调用 41 次 14k（15%）',
+        ].join('\n'),
+        '上次回复 14:02 · 37 条新增消息 · 预计摘要时间 18:40',
+      ].join('\n\n'),
+    );
+    expect(marked(original(notice), notice.entities)).toEqual([
+      ['bold', '上下文 96.4k / 150k'],
+      ['code', '━━━━━─── 64%'],
+      ['italic', '上次回复 14:02 · 37 条新增消息 · 预计摘要时间 18:40'],
+    ]);
+    expect(commandLogs(entries)).toEqual([
+      expect.objectContaining({
+        command: 'usage',
+        result: 'shown',
+        total: 96_400,
+        threshold: 150_000,
+      }),
+    ]);
+  });
+
+  it('富文本被拒收：改发普通消息（退路同回复）；服务端不认识接口时同样，之后都直接发普通消息', async () => {
+    const rejecting = setup({
+      model: replying('不该出现'),
+      commands: { contextUsage: async () => example },
+      onSendRich: () => {
+        throw rejected();
+      },
+    });
+    await rejecting.bot.handle(message({ text: '今天读到第三章' }));
+    await rejecting.bot.handle(message({ text: '/usage' }));
+    await rejecting.bot.idle();
+
+    expect(rejecting.sent.map((s) => s.kind)).toEqual(['plain']);
+    expect(original(rejecting.sent[0]!)).toMatch(/^上下文 96\.4k \/ 150k\n\n━━━━━─── 64%\n\n人设 /);
+    expect(rejecting.calls).toEqual({ rich: 1, plain: 1 });
+    expect(rejecting.entries.filter((e) => e.msg === 'telegram.rich_fallback')).toHaveLength(1);
+
+    const unknown = setup({
+      model: replying('不该出现'),
+      commands: { contextUsage: async () => example },
+      onSendRich: () => {
+        throw unsupported();
+      },
+    });
+    await unknown.bot.handle(message({ text: '今天读到第三章' }));
+    await unknown.bot.handle(message({ text: '/usage' }));
+    await unknown.bot.idle();
+    await unknown.bot.handle(message({ text: '/usage' }));
+    await unknown.bot.idle();
+
+    expect(unknown.sent.map((s) => s.kind)).toEqual(['plain', 'plain']);
+    expect(unknown.calls).toEqual({ rich: 1, plain: 2 });
+    expect(unknown.entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toHaveLength(1);
+  });
+
+  it('这个聊天还没有会话（白名单里、从没说过话）：不建会话，回「本段尚无回复」那一种，只有标题和正文', async () => {
+    const model = replying('不该出现');
+    const { bot, sent, storage, entries } = setup({ model, users: [String(alice.id)] });
+
+    const inGroup = message({ text: '/usage' });
+    await bot.handle(inGroup);
+    const inPrivate = message({ chat: alicePrivate, text: '/usage@nori_bot' });
+    await bot.handle(inPrivate);
+    await bot.idle();
+
+    expect(
+      sent.map(({ kind, target, text, footer, replyTo }) => ({
+        kind,
+        target,
+        text,
+        footer,
+        replyTo,
+      })),
+    ).toEqual([
+      {
+        kind: 'rich',
+        target: { chatId: group.id },
+        text: noReplyText,
+        footer: undefined,
+        replyTo: inGroup.message_id,
+      },
+      {
+        kind: 'rich',
+        target: { chatId: alice.id },
+        text: noReplyText,
+        footer: undefined,
+        replyTo: inPrivate.message_id,
+      },
+    ]);
+    expect(sent.map(blockTypes)).toEqual([
+      ['heading', 'paragraph'],
+      ['heading', 'paragraph'],
+    ]);
+    expect(await storage.listConversations('telegram')).toEqual([]);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(commandLogs(entries)).toEqual(
+      [group.id, alice.id].map((chatId) => ({
+        chatId: String(chatId),
+        command: 'usage',
+        byId: '11',
+        result: 'no-reply',
+        waitedMs: expect.any(Number),
+        ranMs: expect.any(Number),
+      })),
+    );
+  });
+
+  it('当前段还没有回复（群里说过话、没有触发）：回「本段尚无回复」，下标是新增消息和预计摘要时间', async () => {
+    const { bot, sent, storage, entries } = setup({ model: replying('不该出现') });
+    await bot.handle(message({ text: '今天读到第三章' }));
+    await bot.handle(message({ text: '第四章明天读' }));
+
+    await bot.handle(message({ text: '/usage' }));
+    await bot.idle();
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toBe(noReplyText);
+    expect(sent[0]!.footer).toMatch(/^2 条新增消息 · 预计摘要时间 \d\d:\d\d$/);
+    expect(blockTypes(sent[0]!)).toEqual(['heading', 'paragraph', 'divider', 'paragraph']);
+    expect(commandLogs(entries)).toEqual([
+      expect.objectContaining({
+        conversationId: await conversationIdOf(storage),
+        command: 'usage',
+        result: 'no-reply',
+      }),
+    ]);
+    expect(commandLogs(entries)[0]).not.toHaveProperty('total');
+  });
+
+  it('回复中发 /usage：等这一轮回复发出后才回，数里有这次回复', async () => {
+    const { model, release, calledAt } = gated('第一次');
+    const { bot, sent } = setup({ model });
+
+    const first = message({ text: 'nori 讲个故事' });
+    await bot.handle(first);
+    await waitFor(() => calledAt.length === 1, '第一次请求');
+    const usage = message({ text: '/usage' });
+    await bot.handle(usage);
+    await sleep(30);
+    expect(sent).toEqual([]);
+    release();
+    await bot.idle();
+
+    expect(sent.map(({ kind, replyTo }) => ({ kind, replyTo }))).toEqual([
+      { kind: 'rich', replyTo: first.message_id },
+      { kind: 'rich', replyTo: usage.message_id },
+    ]);
+    expect(sent[0]!.text).toBe('第一次');
+    expect(sent[1]!.text).toMatch(/^上下文 \d+ \/ 300k/);
+    expect(sent[1]!.footer).toMatch(/^上次回复 /);
+    expect(model.doStreamCalls).toHaveLength(1);
+  });
+
+  it('回复中先后发 /compact、/usage：这一轮结束后按先后执行；压缩以后的一段还没有回复', async () => {
+    const { model, release, calledAt } = gated('第一次', '摘要');
+    const { bot, sent, entries } = setup({ model, usage: false });
+
+    const first = message({ text: 'nori 讲个故事' });
+    await bot.handle(first);
+    await waitFor(() => calledAt.length === 1, '第一次请求');
+    const compact = message({ text: '/compact' });
+    await bot.handle(compact);
+    const usage = message({ text: '/usage' });
+    await bot.handle(usage);
+    await sleep(30);
+    expect(sent).toEqual([]);
+    release();
+    await bot.idle();
+
+    expect(quoted(sent)).toEqual([
+      { text: '第一次', replyTo: first.message_id },
+      { text: '已压缩', replyTo: compact.message_id },
+      { text: noReplyText, replyTo: usage.message_id },
+    ]);
+    expect(commandLogs(entries).map((fields) => [fields.command, fields.result])).toEqual([
+      ['compact', 'compacted'],
+      ['usage', 'no-reply'],
+    ]);
+  });
+
+  it('读不到时：引用指令回「上下文用量读取失败」（普通消息），详情只进日志', async () => {
+    const { bot, sent, entries } = setup({
+      model: replying('不该出现'),
+      commands: {
+        contextUsage: async () => {
+          throw new Error('磁盘坏了');
+        },
+      },
+    });
+    await bot.handle(message({ text: '今天读到第三章' }));
+    const usage = message({ text: '/usage' });
+    await bot.handle(usage);
+    await bot.idle();
+
+    expect(sent).toEqual([
+      {
+        kind: 'plain',
+        target: { chatId: group.id },
+        text: '上下文用量读取失败',
+        replyTo: usage.message_id,
+      },
+    ]);
+    expect(commandLogs(entries)).toEqual([
+      expect.objectContaining({
+        command: 'usage',
+        result: 'failed',
+        error: { type: 'Error', message: '磁盘坏了' },
+      }),
+    ]);
+  });
+
+  it('过期的、白名单之外的不执行；关闭时还在等的丢掉', async () => {
+    const model = replying({ text: '永远等不到', gate: new Promise<void>(() => {}) });
+    const { bot, sent, entries } = setup({ model });
+
+    await bot.handle(message({ text: '/usage', date: minutesAgo(61) }));
+    await bot.handle(message({ chat: { ...group, id: -1002 }, text: '/usage' }));
+    await bot.handle(message({ text: 'nori 在吗' }));
+    await waitFor(() => model.doStreamCalls.length === 1, '回复的请求');
+    await bot.handle(message({ text: '/usage' }));
+    await bot.close(30);
+    await sleep(30);
+
+    expect(sent).toEqual([]);
+    expect(entries.map((e) => e.msg)).toContain('telegram.ignored');
+    expect(commandLogs(entries).map((fields) => [fields.command, fields.result])).toEqual([
+      ['usage', 'stale'],
+      ['usage', 'closing'],
+    ]);
   });
 });
 

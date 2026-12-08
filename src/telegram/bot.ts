@@ -7,6 +7,7 @@ import {
   type ClearResult,
   type CompactOutcome,
   type CompactResult,
+  type ContextUsage,
   type Conversation,
   type Logger,
   type MessageChunk,
@@ -27,6 +28,7 @@ import {
   type TelegramUpload,
 } from './files.js';
 import { contextNoticePlain, contextNoticeRich, type ContextNotice } from './context-notice.js';
+import { emptyUsage, usageNoticePlain, usageNoticeRich } from './usage-notice.js';
 import { describeFailure } from './failure.js';
 import { plainWithFooter, usageFooter, type MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
@@ -234,22 +236,29 @@ type Kept =
   | { kind: 'text'; text: string; footer?: string }
   | { kind: 'files'; groups: ReadonlyArray<readonly TelegramUpload[]>; caption?: string };
 
-/** 指令的结果：核心给的，或者失败 */
-type CommandOutcome = CompactResult | ClearResult | 'failed';
+/**
+ * 指令的结果：压缩、清空是核心给的；/usage 是 shown（估算的，见 ContextUsage）、no-reply（当前段还没有回复）；
+ * 或者失败
+ */
+type CommandOutcome = CompactResult | ClearResult | 'shown' | 'no-reply' | 'failed';
 
 /**
- * 群里看到的提示；被中止（服务退出）时不发。压缩、清空成功时，用量尾部开着就改发画出上下文前后大小的那一条
+ * 压缩、清空在群里看到的提示；被中止（服务退出）时不发。成功时，用量尾部开着就改发画出上下文前后大小的那一条
  * （见 context-notice.ts），关着时是这里的一句
  */
-const commandReplies: Record<Exclude<CommandOutcome, 'aborted' | 'failed'>, string> = {
+const commandReplies: Record<Exclude<CompactResult | ClearResult, 'aborted'>, string> = {
   cleared: '已清空上下文',
   'already-empty': '上下文已经是空的',
   compacted: '已压缩',
   'nothing-to-compact': '没有可压缩的内容',
 };
-const failedReplies: Record<TelegramCommand, string> = { compact: '压缩失败', clear: '清空失败' };
+const failedReplies: Record<TelegramCommand, string> = {
+  compact: '压缩失败',
+  clear: '清空失败',
+  usage: '上下文用量读取失败',
+};
 
-/** 排在会话里的一条指令（压缩、清空） */
+/** 排在会话里的一条指令（压缩、清空、看上下文的占用） */
 type QueuedCommand = {
   kind: TelegramCommand;
   /** 指令那条消息：提示引用它，发到它所在的聊天（与话题） */
@@ -887,8 +896,8 @@ export function createTelegramBot({
   /**
    * 指令结束（或不执行）时记一行 telegram.command：会话 id（还没有会话时是 chat id）、哪条指令、
    * 执行人的 id、结果、等了多久；开始执行过的还有执行了多久（到核心给出结果为止）；压缩、清空成功、
-   * 核心给了上下文的大小时还有前后的 token（contextBefore、contextAfter，对估算准不准用）。
-   * 不记正文，不记名字
+   * 核心给了上下文的大小时还有前后的 token（contextBefore、contextAfter，对估算准不准用）；/usage 估算的
+   * 还有总数和阈值（total、threshold）。不记正文，不记名字
    */
   function logCommand(
     command: { kind: TelegramCommand; by: Author; receivedAt: number; startedAt?: number },
@@ -939,8 +948,18 @@ export function createTelegramBot({
     const known = sessions.has(chatId) || (await storage.findConversation('telegram', chatId));
     if (closing) return logCommand(command, 'closing', { chatId });
     if (!known) {
-      const result = kind === 'clear' ? 'already-empty' : 'nothing-to-compact';
       const done = { ...command, startedAt: Date.now() };
+      // /usage：当前段还没有回复的那一种，各项都是 0（只有标题和正文）
+      if (kind === 'usage') {
+        track(
+          (async () => {
+            await sendUsage(targetOf(raw), emptyUsage, raw.message_id, { chatId });
+            logCommand(done, 'no-reply', { chatId }, done.startedAt);
+          })(),
+        );
+        return;
+      }
+      const result = kind === 'clear' ? 'already-empty' : 'nothing-to-compact';
       track(
         (async () => {
           await send(targetOf(raw), commandReplies[result], raw.message_id, { chatId });
@@ -974,6 +993,7 @@ export function createTelegramBot({
    * 不发），再看下一条能不能开始
    */
   function execute(session: Session, command: QueuedCommand): void {
+    if (command.kind === 'usage') return executeUsage(session, command);
     command.startedAt = Date.now();
     // 提示里的用时：从这里量到核心给出结果（用量尾部的那个时钟）
     const ranFrom = now();
@@ -1039,6 +1059,63 @@ export function createTelegramBot({
         runCommands(session);
       }
     })();
+  }
+
+  /**
+   * 执行 /usage（ADR-0026）：向核心要现在上下文的占用（只读，不显示「正在输入」），引用指令那条消息回一条画好的
+   * 消息（见 usage-notice.ts）；核心出错时回「上下文用量读取失败」，详情只进日志。正在关闭时不发。不受用量尾部的
+   * 开关管。结束后看下一条能不能开始
+   */
+  function executeUsage(session: Session, command: QueuedCommand): void {
+    command.startedAt = Date.now();
+    const fields = { conversationId: session.conversationId };
+    const target = targetOf(command.raw);
+    session.running = (async () => {
+      try {
+        let usage: ContextUsage | undefined;
+        let failure: object = {};
+        try {
+          usage = await session.conversation.contextUsage();
+        } catch (error) {
+          failure = { error: describe(error) };
+        }
+        const endedAt = Date.now();
+        const replyTo = command.raw.message_id;
+        if (!closing) {
+          if (usage) await sendUsage(target, usage, replyTo, fields);
+          else await send(target, failedReplies.usage, replyTo, fields);
+        }
+        const outcome: CommandOutcome =
+          usage === undefined ? 'failed' : usage.kind === 'estimated' ? 'shown' : 'no-reply';
+        const totals =
+          usage?.kind === 'estimated'
+            ? {
+                total: usage.total,
+                ...(usage.threshold === undefined ? {} : { threshold: usage.threshold }),
+              }
+            : {};
+        logCommand(command, outcome, { ...fields, ...failure, ...totals }, endedAt);
+      } finally {
+        session.running = undefined;
+        dequeue(session, command);
+        runCommands(session);
+      }
+    })();
+  }
+
+  /**
+   * 发 /usage 的回复（见 usage-notice.ts）：富文本开着时先试富文本消息，退路同回复（见 tryRich）；改发、富文本
+   * 关着时发同样内容的普通消息（entities 标格式）。发送失败只记日志
+   */
+  async function sendUsage(
+    target: ChatTarget,
+    usage: ContextUsage,
+    replyTo: number,
+    fields: object,
+  ): Promise<void> {
+    if ((await tryRich(target, () => usageNoticeRich(usage), replyTo, fields)) !== 'plain') return;
+    const plain = usageNoticePlain(usage);
+    await send(target, plain.text, replyTo, fields, plain.entities);
   }
 
   /**
@@ -1284,7 +1361,7 @@ export function createTelegramBot({
     /**
      * 处理一条原始消息（相册由适配器攒齐后只派发一条，各条由 albumOf 取回）。
      * 等到记录完成才返回，等待与回复在后台进行；从不抛错。
-     * 指令（`/compact`、`/clear`，见 parseCommand）不记录：等这个会话一整轮回复（等待合并、
+     * 指令（`/compact`、`/clear`、`/usage`，见 parseCommand）不记录：等这个会话一整轮回复（等待合并、
      * 回复中、补回复）结束再执行，同一个会话的按先后一个个执行，结束后引用指令发一句提示。
      * 排进队列就返回，不等执行完（适配器按聊天排队处理，压缩期间这个群的消息照常记录）
      */

@@ -20,6 +20,9 @@ describe('认指令（Telegram）', () => {
     ['/clear@nori_bot', 'clear'],
     ['/Clear@NORI_BOT', 'clear'],
     ['/COMPACT@Nori_Bot', 'compact'],
+    ['/usage', 'usage'],
+    [' /USAGE\n', 'usage'],
+    ['/Usage@nori_bot', 'usage'],
   ] as const)('%j 是指令 %s', (text, command) => {
     expect(parseCommand(message({ text }), bot)).toBe(command);
   });
@@ -33,6 +36,9 @@ describe('认指令（Telegram）', () => {
     '/clear@nori_bot 现在',
     '/clearx',
     '/clear_all',
+    '/usage 详细',
+    '/usage@other_bot',
+    '/usages',
     '请 /clear',
     '/ clear',
     '/start',

@@ -28,6 +28,7 @@ export type TelegramLink = {
 export const menuCommands = [
   { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
   { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
+  { command: 'usage', description: '查看上下文的占用情况' },
 ] as const;
 
 /**

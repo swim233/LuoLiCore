@@ -1990,6 +1990,7 @@ describe('指令（经过真的适配器）', () => {
   const menu = [
     { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
     { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
+    { command: 'usage', description: '查看上下文的占用情况' },
   ];
 
   it('带 bot_command 实体的 /compact、/clear@本bot：群里和私聊里各恰好处理一次（只当指令，不当普通消息）', async () => {
@@ -2101,6 +2102,59 @@ describe('指令（经过真的适配器）', () => {
     });
   });
 
+  it('/usage 经真的适配器发出：有边框的表等几种块假接口照真的规则收下；富文本关着时是带格式标记的普通消息；还没有会话的聊天里是「本段尚无回复」', async () => {
+    const model = replying('好');
+    const { api, app, settings, storage } = await start(model, { usage: false });
+
+    const [empty] = api.push(command(privateWith(alice), '/usage'));
+    await delivered(api, 1);
+    api.push({ chat: group, from: alice, text: 'nori 今天读到第三章' });
+    await delivered(api, 2);
+    await app.bot.idle();
+    const [usage] = api.push(command(group, '/usage@nori_test_bot'));
+    await delivered(api, 3);
+    settings.rich = false;
+    const [plain] = api.push(command(group, '/USAGE'));
+    await delivered(api, 4);
+    await app.bot.idle();
+
+    expect(sends(api).map((call) => call.method)).toEqual([
+      'sendRichMessage',
+      'sendRichMessage',
+      'sendRichMessage',
+      'sendMessage',
+    ]);
+    const [first, , rich, last] = api.delivered;
+    expect(first).toMatchObject({
+      kind: 'rich',
+      chatId: String(alice.id),
+      replyTo: empty,
+      text: '上下文\n\n本段尚无回复，下一次回复后可查看用量。',
+    });
+    expect(rich).toMatchObject({ kind: 'rich', chatId: String(group.id), replyTo: usage });
+    expect(rich!.rich!.blocks.map((block) => block.type)).toEqual([
+      'heading',
+      'paragraph',
+      'table',
+      'divider',
+      'paragraph',
+    ]);
+    // 默认的模型（每次输入 1 个 token）：各部分四舍五入以后是 0 或 1
+    expect(rich!.text).toMatch(
+      /^上下文 \d \/ 300k\n\n[━─]{8} 0%\n\n部分 \| token \| 占比\n人设 \| \d \| \d+%\n/,
+    );
+    expect(rich!.footer).toMatch(/^上次回复 \d\d:\d\d · 预计摘要时间 \d\d:\d\d$/);
+    expect(last).toMatchObject({ kind: 'plain', chatId: String(group.id), replyTo: plain });
+    expect(last!.text).toMatch(/^上下文 \d \/ 300k\n\n[━─]{8} 0%\n\n人设 \d（\d+%）\n/);
+    expect(last!.entities!.map((entity) => entity.type)).toEqual(['bold', 'code', 'italic']);
+    // 指令不进历史，不触发回复
+    expect((await historyOf(storage, group.id)).map((m) => m.text)).toEqual([
+      'nori 今天读到第三章',
+      '好',
+    ]);
+    expect(model.doStreamCalls).toHaveLength(1);
+  });
+
   it('带 bot_command 实体的 /clear@别的bot：适配器不当指令派发，照普通消息记录一次，不清空', async () => {
     const model = replying('不该出现');
     const { api, app, storage, entries } = await start(model);
@@ -2120,7 +2174,7 @@ describe('指令（经过真的适配器）', () => {
     expect(entries.map((e) => e.msg)).not.toContain('telegram.command');
   });
 
-  it('启动后登记指令菜单一次：两条指令，不带范围和语言', async () => {
+  it('启动后登记指令菜单一次：三条指令，不带范围和语言', async () => {
     const { api, app, entries } = await start(replying());
     await app.commandsRegistered;
     await sleep(50);
@@ -2129,7 +2183,7 @@ describe('指令（经过真的适配器）', () => {
       { method: 'setMyCommands', token, body: { commands: menu } },
     ]);
     expect(entries.filter((e) => e.msg === 'telegram.commands_registered')).toEqual([
-      { level: 'info', msg: 'telegram.commands_registered', fields: { commands: 2 } },
+      { level: 'info', msg: 'telegram.commands_registered', fields: { commands: 3 } },
     ]);
   });
 

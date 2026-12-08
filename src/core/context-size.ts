@@ -32,14 +32,14 @@ export function requestChars({
     system.length +
     sum(history.map(messageChars)) +
     sum(tail.map((text) => text.length)) +
-    sum(
-      tools.map(
-        (tool) =>
-          tool.name.length +
-          tool.description.length +
-          (JSON.stringify(tool.inputSchema) ?? '').length,
-      ),
-    )
+    sum(tools.map(toolSpecChars))
+  );
+}
+
+/** 一个工具定义有多少字：名字、说明，和参数的 JSON Schema 的 JSON */
+export function toolSpecChars(tool: ToolSpec): number {
+  return (
+    tool.name.length + tool.description.length + (JSON.stringify(tool.inputSchema) ?? '').length
   );
 }
 
@@ -50,16 +50,28 @@ export function requestChars({
  * 后面几步的请求里带着它；经过呈现的（以后的回复里的历史）已经没有这一部分，数出来是 0。给界面的数据不数
  */
 export function messageChars(message: Message): number {
-  return sum(
-    message.parts.map((part) => {
-      if (part.type === 'text' || part.type === 'reasoning') return part.text.length;
-      if (!isToolUIPart(part)) return 0;
-      const input = part.input === undefined ? 0 : jsonChars(part.input);
-      if (part.state === 'output-available') return input + outputChars(part.output);
-      if (part.state === 'output-error') return input + part.errorText.length;
-      return input;
-    }),
-  );
+  const { dialogue, toolCalls } = messageCharsByKind(message);
+  return dialogue + toolCalls;
+}
+
+/**
+ * 一条消息的正文分成两份（数法同 messageChars，两份之和就是它）：dialogue 是文字、思考的文字；toolCalls 是
+ * 工具调用的参数、结果和出错的说明。/usage 按它分「对话」「工具调用」（ADR-0026）
+ */
+export function messageCharsByKind(message: Message): { dialogue: number; toolCalls: number } {
+  let dialogue = 0;
+  let toolCalls = 0;
+  for (const part of message.parts) {
+    if (part.type === 'text' || part.type === 'reasoning') {
+      dialogue += part.text.length;
+      continue;
+    }
+    if (!isToolUIPart(part)) continue;
+    toolCalls += part.input === undefined ? 0 : jsonChars(part.input);
+    if (part.state === 'output-available') toolCalls += outputChars(part.output);
+    else if (part.state === 'output-error') toolCalls += part.errorText.length;
+  }
+  return { dialogue, toolCalls };
 }
 
 /**
@@ -121,3 +133,61 @@ export function toolSpecs(tools: readonly InstalledTool[]): Promise<ToolSpec[]> 
     }),
   );
 }
+
+/**
+ * 现在的上下文占了多少（Conversation.contextUsage，Telegram 的 /usage 用，ADR-0026）。两种：
+ * - estimated：当前段里有带 contextTokens 的助手消息（最近的那一条叫「那次回复」）。比例是那次回复的
+ *   contextTokens ÷ 那次回复最后一步的请求的字数（数法同压缩前的字数），下一次回复的前缀里每一部分的字数乘它、
+ *   四舍五入成 token；
+ * - no-reply：当前段里还没有这样的回复（刚压缩、清空、空闲切段以后），不估算。
+ */
+export type ContextUsage = ContextUsageEstimated | ContextUsageNoReply;
+
+/**
+ * 下一次回复的前缀里各部分的 token（估算）。没有的部分没有这一项：
+ * - persona：人设；
+ * - builtin：内置说明（system 里除人设、会话摘要以外的几节：格式说明、回复的排版、会话标题、清空后的那一句），
+ *   加上记忆的开关关着、有记忆时请求末尾那段「记忆功能已关闭」的说明；
+ * - summary：会话摘要（「之前的对话摘要」那一节）；
+ * - tools：工具定义（此刻的工具清单，去掉这次不给的）；
+ * - memory：请求末尾的记忆那一块（开关开着、有记忆时）；
+ * - dialogue：当前段每条消息里工具调用以外的正文（人说的话、事件、她的回复和思考，照送模型时的样子）；
+ * - toolCalls：工具调用的参数、结果（照历史的规矩呈现）和出错的说明
+ */
+export type ContextParts = Partial<
+  Record<'persona' | 'builtin' | 'summary' | 'tools' | 'memory' | 'dialogue' | 'toolCalls', number>
+>;
+
+export type ContextUsageEstimated = {
+  kind: 'estimated';
+  parts: ContextParts;
+  /** 各部分之和 */
+  total: number;
+  /** 此刻的压缩阈值（compressTokens）；取不到设置时没有 */
+  threshold?: number;
+  /** 这个会话有几条记忆；记忆的开关关着时没有 */
+  memories?: number;
+  /** 当前段有几条消息（人说的、事件、她的回复都算） */
+  messages: number;
+  /** 当前段的消息里有几次工具调用 */
+  toolCalls: number;
+  /** 那次回复的时间（ISO） */
+  repliedAt: string;
+  /** 那次回复之后写进历史的消息条数（人说的、事件；不算助手消息） */
+  newMessages: number;
+  /** 当前段最后一条消息的时间（ISO） */
+  lastMessageAt?: string;
+  /** 此刻的空闲切段时长（毫秒） */
+  idleMs: number;
+};
+
+export type ContextUsageNoReply = {
+  kind: 'no-reply';
+  /** 同 estimated */
+  memories?: number;
+  /** 当前段里的消息条数（人说的、事件；不算助手消息），即「新增消息」 */
+  newMessages: number;
+  /** 当前段最后一条消息的时间（ISO）；没有消息时没有 */
+  lastMessageAt?: string;
+  idleMs: number;
+};

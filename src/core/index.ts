@@ -9,6 +9,12 @@ export {
   type ReplyFormatSource,
   type ReplyOptions,
 } from './conversation.js';
+export type {
+  ContextParts,
+  ContextUsage,
+  ContextUsageEstimated,
+  ContextUsageNoReply,
+} from './context-size.js';
 export { editMessage } from './edit.js';
 export { errorKind } from './errors.js';
 export {

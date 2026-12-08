@@ -3,6 +3,7 @@ import {
   createUIMessageStream,
   generateId,
   isStepCount,
+  isToolUIPart,
   streamText,
   toUIMessageStream,
   wrapLanguageModel,
@@ -12,7 +13,16 @@ import {
   type ToolSet,
 } from 'ai';
 import { trackAttempts } from './attempts.js';
-import { estimateTokens, requestChars, toolSpecs } from './context-size.js';
+import {
+  estimateTokens,
+  messageCharsByKind,
+  requestChars,
+  toolSpecChars,
+  toolSpecs,
+  type ContextParts,
+  type ContextUsage,
+  type ToolSpec,
+} from './context-size.js';
 import { errorKind, summarizeError } from './errors.js';
 import {
   assertImage,
@@ -46,6 +56,7 @@ import {
   formatForModel,
   memoryPrompt,
   summaryInstruction,
+  systemParts,
   systemPrompt,
   type ReplyFormat,
   type SummaryScope,
@@ -145,6 +156,14 @@ export type Conversation = {
    */
   clear(options: ClearOptions): Promise<ClearOutcome>;
   messages(): Promise<Message[]>;
+  /**
+   * 现在的上下文占了多少（Telegram 的 /usage，ADR-0026；见 ContextUsage）：取当前段里最近一条带 contextTokens
+   * 的助手消息，按它那次请求的字数得出每个字约多少 token，照这个比例估算下一次回复的前缀里各部分（人设、内置
+   * 说明、会话摘要、工具定义、记忆、对话、工具调用）；当前段还没有这样的回复时不估算（no-reply）。图片不算字数。
+   * 只读：不写任何东西、不请求模型；出错时抛出。回复进行中时由调用方保证不调；手动压缩、清空、切段进行中时照
+   * 存储里此刻的当前段算
+   */
+  contextUsage(): Promise<ContextUsage>;
   /** 停止后台的空闲检查，中止进行中的摘要并等它结束。之后不再使用这个会话 */
   close(): Promise<void>;
 };
@@ -1086,8 +1105,7 @@ export function createConversation({
         message.role === 'assistant' && typeof message.metadata?.contextTokens === 'number',
     );
     if (index === -1) return undefined;
-    const reply = history[index]!;
-    const before = reply.metadata!.contextTokens!;
+    const before = history[index]!.metadata!.contextTokens!;
     const logFields = { conversationId, command };
     try {
       const settings = current();
@@ -1097,20 +1115,14 @@ export function createConversation({
         (message) => (typeof message.content === 'string' ? message.content : ''),
       );
       const tools = await toolSpecs(toolsFor(settings));
-      // 那次回复自己前几步的内容：最后一个 step-start 之前的部分（单步的回复没有）
-      const lastStep = reply.parts.findLastIndex((part) => part.type === 'step-start');
-      const earlierSteps: Message = {
-        ...reply,
-        parts: reply.parts.slice(0, Math.max(lastStep, 0)),
-      };
-      const beforeChars = requestChars({
+      const beforeChars = lastStepChars({
         system: systemPrompt(texts, segment, format),
-        history: [
-          ...history.slice(0, index).map((message) => presented(message, logFields, settings)),
-          earlierSteps,
-        ],
+        history,
+        index,
         tail,
         tools,
+        settings,
+        logFields,
       });
       const afterChars = requestChars({
         system: systemPrompt(texts, await store.currentSegment(), format),
@@ -1124,6 +1136,129 @@ export function createConversation({
       logger.warn({ ...logFields, error: summarizeError(error) }, 'context.estimate_failed');
       return undefined;
     }
+  }
+
+  /**
+   * history[index]（一条带 contextTokens 的助手消息，「那次回复」）最后一步的请求有多少字（见 requestChars）：
+   * system、那条之前的消息（照回复时的呈现，工具结果照历史的规矩截短）、那条里最后一个 step-start 之前的部分
+   * （前几步的思考、工具调用、工具结果；循环里模型看到的是全文，用存下的原文、不截短）、请求末尾的那几段、
+   * 工具定义。压缩前的字数（contextOf）和 /usage 的比例（contextUsage）都用它
+   */
+  function lastStepChars({
+    system,
+    history,
+    index,
+    tail,
+    tools,
+    settings,
+    logFields,
+  }: {
+    system: string;
+    history: readonly Message[];
+    index: number;
+    tail: readonly string[];
+    tools: readonly ToolSpec[];
+    settings: ConversationSettings;
+    logFields: object;
+  }): number {
+    const reply = history[index]!;
+    // 那次回复自己前几步的内容：最后一个 step-start 之前的部分（单步的回复没有）
+    const lastStep = reply.parts.findLastIndex((part) => part.type === 'step-start');
+    const earlierSteps: Message = { ...reply, parts: reply.parts.slice(0, Math.max(lastStep, 0)) };
+    return requestChars({
+      system,
+      history: [
+        ...history.slice(0, index).map((message) => presented(message, logFields, settings)),
+        earlierSteps,
+      ],
+      tail,
+      tools,
+    });
+  }
+
+  /**
+   * 现在的上下文占了多少（见 ContextUsage）：此刻的设置、提示词、记忆、工具清单，存储里此刻的当前段。只读，
+   * 不写任何东西、不请求模型；任何一步出错都抛出
+   */
+  async function contextUsage(): Promise<ContextUsage> {
+    const settings = current();
+    const format = replyFormat?.();
+    const texts = await prompts.load();
+    const segment = await store.currentSegment();
+    const history = await store.list({ from: segment.startSeq });
+    // 记忆的取法同回复：会话没有 id 时没有
+    const memories = conversationId === undefined ? [] : await store.memories();
+    const logFields = { conversationId, purpose: 'usage' };
+    // 请求末尾那一段：开关开着是记忆那一块，关着是关闭的说明（都只在有记忆时有）
+    const memoryText =
+      settings.memory && memories.length > 0 ? memoryPrompt(texts, memories) : undefined;
+    const offText =
+      !settings.memory && memories.length > 0 && texts.memoryOff ? texts.memoryOff : undefined;
+    const tail = [memoryText ?? offText ?? ''].filter((text) => text !== '');
+    const common = {
+      ...(settings.memory ? { memories: memories.length } : {}),
+      ...(history.length > 0 ? { lastMessageAt: history.at(-1)!.metadata?.createdAt } : {}),
+      idleMs: settings.segments.idleMs,
+    };
+    const userCount = (messages: readonly Message[]) =>
+      messages.filter((message) => message.role === 'user').length;
+    const noReply: ContextUsage = { kind: 'no-reply', ...common, newMessages: userCount(history) };
+
+    const index = history.findLastIndex(
+      (message) =>
+        message.role === 'assistant' && typeof message.metadata?.contextTokens === 'number',
+    );
+    if (index === -1) return noReply;
+    const reply = history[index]!;
+    const tools = await toolSpecs(toolsFor(settings));
+    const system = systemPrompt(texts, segment, format);
+    const beforeChars = lastStepChars({
+      system,
+      history,
+      index,
+      tail,
+      tools,
+      settings,
+      logFields,
+    });
+    if (!(beforeChars > 0)) return noReply;
+    const ratio = reply.metadata!.contextTokens! / beforeChars;
+
+    // 下一次回复的前缀里各部分的字数：当前段的全部消息照回复时的呈现
+    const { persona, summary } = systemParts(texts, segment, format);
+    const split = history.map((message) =>
+      messageCharsByKind(presented(message, logFields, settings)),
+    );
+    const chars = {
+      persona: persona.length,
+      builtin: system.length - persona.length - (summary?.length ?? 0) + (offText?.length ?? 0),
+      summary: summary?.length ?? 0,
+      tools: tools.reduce((total, tool) => total + toolSpecChars(tool), 0),
+      memory: memoryText?.length ?? 0,
+      dialogue: split.reduce((total, part) => total + part.dialogue, 0),
+      toolCalls: split.reduce((total, part) => total + part.toolCalls, 0),
+    };
+    const parts: ContextParts = {};
+    let total = 0;
+    for (const [name, count] of Object.entries(chars) as Array<[keyof typeof chars, number]>) {
+      if (count <= 0) continue;
+      parts[name] = Math.round(count * ratio);
+      total += parts[name];
+    }
+    return {
+      kind: 'estimated',
+      parts,
+      total,
+      threshold: settings.segments.compressTokens,
+      ...common,
+      messages: history.length,
+      toolCalls: history.reduce(
+        (count, message) => count + message.parts.filter((part) => isToolUIPart(part)).length,
+        0,
+      ),
+      repliedAt: reply.metadata!.createdAt,
+      newMessages: userCount(history.slice(index + 1)),
+    };
   }
 
   /** 一条用户消息。先存文件，再写消息：消息里的地址总能找到文件。已经存好的直接用它的地址 */
@@ -1761,6 +1896,8 @@ export function createConversation({
     },
 
     messages: () => store.list(),
+
+    contextUsage,
 
     close: () => segmenter.close(),
   };
