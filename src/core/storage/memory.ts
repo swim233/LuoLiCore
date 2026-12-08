@@ -1,6 +1,7 @@
 import { generateId } from 'ai';
 import type { Author, Message } from '../message.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
+import { emptyTokensByPurpose, replyTimingOf, type ReplyTimingTotals } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
 import { normalizeMemory } from './memories.js';
 import { isoTime, matchesTask, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
@@ -397,8 +398,16 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
         inputTokens: 0,
         cacheReadTokens: 0,
         outputTokens: 0,
+        tokensByPurpose: emptyTokensByPurpose(),
         repliesByConversation: [],
         replyStarts: [],
+      };
+      const timing: ReplyTimingTotals = {
+        replies: 0,
+        totalMs: 0,
+        maxMs: 0,
+        firstOutputReplies: 0,
+        firstOutputTotalMs: 0,
       };
       // Map 按插入顺序遍历，即会话建立先后
       for (const [conversationId, { data }] of conversations) {
@@ -408,11 +417,21 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
           if (call.purpose === 'reply' && call.outcome === 'completed') {
             replies++;
             summary.replyStarts.push(call.startedAt);
+            timing.replies++;
+            timing.totalMs += call.durationMs;
+            timing.maxMs = Math.max(timing.maxMs, call.durationMs);
+            if (call.firstOutputMs !== undefined) {
+              timing.firstOutputReplies++;
+              timing.firstOutputTotalMs += call.firstOutputMs;
+            }
           }
           if (call.purpose === 'reply' && call.outcome === 'failed') summary.failedReplies++;
-          summary.inputTokens += call.inputTokens ?? 0;
-          summary.cacheReadTokens += call.cacheReadTokens ?? 0;
-          summary.outputTokens += call.outputTokens ?? 0;
+          const byPurpose = summary.tokensByPurpose[call.purpose];
+          for (const totals of [summary, byPurpose]) {
+            totals.inputTokens += call.inputTokens ?? 0;
+            totals.cacheReadTokens += call.cacheReadTokens ?? 0;
+            totals.outputTokens += call.outputTokens ?? 0;
+          }
         }
         summary.replies += replies;
         if (replies > 0) {
@@ -423,6 +442,8 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       summary.repliesByConversation.sort((a, b) => b.replies - a.replies);
       // 按字面排，和 SQLite 的 ORDER BY started_at 一样（ISO 的写法相同，字面的先后就是时间的先后）
       summary.replyStarts.sort();
+      const replyTiming = replyTimingOf(timing);
+      if (replyTiming) summary.replyTiming = replyTiming;
       return summary;
     },
     async toolCallTotals(since) {

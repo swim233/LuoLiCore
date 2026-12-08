@@ -146,6 +146,7 @@ export type {
   ModelCall,
   ModelCallSummary,
   RecentReply,
+  ReplyTiming,
   NewConversation,
   NewMemory,
   NewSegment,
@@ -163,6 +164,7 @@ export type {
   TaskFilter,
   TaskSchedule,
   TaskStatus,
+  TokenTotals,
   ToolCall,
   ToolCallTotals,
 } from './storage/types.js';

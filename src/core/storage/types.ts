@@ -160,14 +160,38 @@ export type ModelCallSummary = {
   replies: number;
   /** 用途为回复、结果为 failed 的次数 */
   failedReplies: number;
-  /** 以下三项：全部用途（回复与摘要）、全部结果之和；服务端没报的按 0 计 */
+  /** 以下三项：全部用途（回复、摘要、整理记忆）、全部结果之和；服务端没报的按 0 计 */
   inputTokens: number;
   cacheReadTokens: number;
   outputTokens: number;
+  /**
+   * 同上面三项，按用途分开：三种用途总是都有，没有调用的全是 0；三种加起来等于上面三项
+   */
+  tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
+  /** 回复的耗时（口径同 replies）；没有回复时没有 */
+  replyTiming?: ReplyTiming;
   /** 每个会话的回复数（口径同 replies），多的在前，同样多时按会话建立先后；没有回复的会话不列 */
   repliesByConversation: Array<{ conversationId: string; title?: string; replies: number }>;
   /** 每次回复的开始时刻（ISO，UTC；口径同 replies，所以条数等于 replies），从早到晚 */
   replyStarts: string[];
+};
+
+/** 一组模型调用的 token 之和；服务端没报的按 0 计 */
+export type TokenTotals = {
+  inputTokens: number;
+  cacheReadTokens: number;
+  /** 含推理 */
+  outputTokens: number;
+};
+
+/** 一组回复的耗时，毫秒；平均都四舍五入到整数 */
+export type ReplyTiming = {
+  /** 平均耗时 */
+  averageMs: number;
+  /** 最长耗时 */
+  maxMs: number;
+  /** 首段输出的平均：只在记了首段输出时间的回复里平均；一个都没记时没有 */
+  firstOutputAverageMs?: number;
 };
 
 /** 最近一次正常完成的回复 */

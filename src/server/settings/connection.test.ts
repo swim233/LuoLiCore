@@ -243,12 +243,14 @@ describe('不保存任何东西', () => {
     expect(existsSync(path)).toBe(false);
     expect(await get()).toEqual(before);
     expect(await service.storage.overviews()).toEqual([]);
+    const zero = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
     expect(await service.storage.callSummary('2000-01-01T00:00:00.000Z')).toEqual({
       replies: 0,
       failedReplies: 0,
       inputTokens: 0,
       cacheReadTokens: 0,
       outputTokens: 0,
+      tokensByPurpose: { reply: zero, summary: zero, curate: zero },
       repliesByConversation: [],
       replyStarts: [],
     });

@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { generateId } from 'ai';
+import { emptyTokensByPurpose, replyTimingOf } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
 import { normalizeMemory } from './memories.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
@@ -357,6 +358,24 @@ export function openSqliteStorage(
        COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
        COALESCE(SUM(output_tokens), 0) AS output_tokens
      FROM model_calls WHERE started_at >= ?`,
+  );
+  // 下面两句也走 model_calls_time
+  const tokensByPurpose = db.prepare(
+    `SELECT purpose,
+       COALESCE(SUM(input_tokens), 0) AS input_tokens,
+       COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+       COALESCE(SUM(output_tokens), 0) AS output_tokens
+     FROM model_calls WHERE started_at >= ?
+     GROUP BY purpose`,
+  );
+  const replyDurations = db.prepare(
+    `SELECT COUNT(*) AS replies,
+       COALESCE(SUM(duration_ms), 0) AS total_ms,
+       COALESCE(MAX(duration_ms), 0) AS max_ms,
+       COUNT(first_output_ms) AS first_output_replies,
+       COALESCE(SUM(first_output_ms), 0) AS first_output_total_ms
+     FROM model_calls
+     WHERE started_at >= ? AND purpose = 'reply' AND outcome = 'completed'`,
   );
   const repliesByConversation = db.prepare(
     `SELECT m.conversation_id, c.title, COUNT(*) AS replies
@@ -723,12 +742,33 @@ export function openSqliteStorage(
     },
     async callSummary(since) {
       const totals = callTotals.get(since) ?? {};
+      const byPurpose = emptyTokensByPurpose();
+      for (const row of tokensByPurpose.all(since)) {
+        const purpose = String(row.purpose);
+        // 表里只有这三种用途；这一句只为让类型收窄
+        if (purpose !== 'reply' && purpose !== 'summary' && purpose !== 'curate') continue;
+        byPurpose[purpose] = {
+          inputTokens: Number(row.input_tokens),
+          cacheReadTokens: Number(row.cache_read_tokens),
+          outputTokens: Number(row.output_tokens),
+        };
+      }
+      const durations = replyDurations.get(since) ?? {};
+      const timing = replyTimingOf({
+        replies: Number(durations.replies ?? 0),
+        totalMs: Number(durations.total_ms ?? 0),
+        maxMs: Number(durations.max_ms ?? 0),
+        firstOutputReplies: Number(durations.first_output_replies ?? 0),
+        firstOutputTotalMs: Number(durations.first_output_total_ms ?? 0),
+      });
       return {
         replies: Number(totals.replies ?? 0),
         failedReplies: Number(totals.failed_replies ?? 0),
         inputTokens: Number(totals.input_tokens ?? 0),
         cacheReadTokens: Number(totals.cache_read_tokens ?? 0),
         outputTokens: Number(totals.output_tokens ?? 0),
+        tokensByPurpose: byPurpose,
+        ...(timing && { replyTiming: timing }),
         repliesByConversation: repliesByConversation.all(since).map((row) => ({
           conversationId: String(row.conversation_id),
           title: optional(row.title),

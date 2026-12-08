@@ -736,12 +736,96 @@ describe('今日概况', () => {
       inputTokens: 100 * 3 + 5 + 1000,
       cacheReadTokens: 60 * 3,
       outputTokens: 20 * 3 + 300,
+      tokensByPurpose: {
+        reply: { inputTokens: 100 * 3 + 5, cacheReadTokens: 60 * 3, outputTokens: 20 * 3 },
+        summary: { inputTokens: 1000, cacheReadTokens: 0, outputTokens: 300 },
+        curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+      },
+      // 默认的调用没有首段输出时间
+      replyTiming: { averageMs: 1000, maxMs: 1000 },
       conversations: [
         { id: group, title: '读书会', replies: 2 },
         { id: cli, replies: 1 },
       ],
       hours,
     });
+  });
+
+  it('token 按用途分、加起来等于总数；回复的耗时只算今天正常完成的回复', async () => {
+    const storage = createMemoryStorage();
+    const group = await conversation(storage, { platform: 'telegram', title: '读书会' });
+    const cli = await conversation(storage, { platform: 'cli' });
+    const storeGroup = await storage.openConversation(group);
+    const storeCli = await storage.openConversation(cli);
+    // 昨天（新加坡）的回复不算，耗时再长也不算
+    await storeGroup.recordCall(
+      call({ startedAt: '2026-11-07T15:59:59.999Z', durationMs: 99_000, firstOutputMs: 1 }),
+    );
+    await storeGroup.recordCall(call({ durationMs: 2000, firstOutputMs: 500 }));
+    await storeCli.recordCall(call({ durationMs: 3001, firstOutputMs: undefined }));
+    await storeCli.recordCall(call({ durationMs: 6000, firstOutputMs: 900 }));
+    // 失败、中止的回复不进耗时
+    await storeCli.recordCall(call({ outcome: 'failed', durationMs: 60_000, firstOutputMs: 1 }));
+    await storeCli.recordCall(call({ outcome: 'aborted', durationMs: 60_000, firstOutputMs: 1 }));
+    await storeGroup.recordCall(
+      call({
+        purpose: 'summary',
+        replyId: undefined,
+        inputTokens: 1000,
+        cacheReadTokens: 400,
+        outputTokens: 300,
+      }),
+    );
+    await storeGroup.recordCall(
+      call({ purpose: 'curate', inputTokens: 500, cacheReadTokens: 450, outputTokens: 50 }),
+    );
+    const { request } = await testService({
+      storage,
+      timeZone: 'Asia/Singapore',
+      now: () => new Date('2026-11-08T15:59:00.000Z'),
+    });
+
+    const today = await json<TodaySummary>(request('/api/today'));
+    expect(today.tokensByPurpose).toEqual({
+      reply: { inputTokens: 100 * 5, cacheReadTokens: 60 * 5, outputTokens: 20 * 5 },
+      summary: { inputTokens: 1000, cacheReadTokens: 400, outputTokens: 300 },
+      curate: { inputTokens: 500, cacheReadTokens: 450, outputTokens: 50 },
+    });
+    const purposes = Object.values(today.tokensByPurpose!);
+    expect(purposes.reduce((sum, t) => sum + t.inputTokens, 0)).toBe(today.inputTokens);
+    expect(purposes.reduce((sum, t) => sum + t.cacheReadTokens, 0)).toBe(today.cacheReadTokens);
+    expect(purposes.reduce((sum, t) => sum + t.outputTokens, 0)).toBe(today.outputTokens);
+    // 三次回复：平均 11001 / 3 = 3667，最长 6000；首段输出只平均记了的两次：(500 + 900) / 2
+    expect(today.replyTiming).toEqual({ averageMs: 3667, maxMs: 6000, firstOutputAverageMs: 700 });
+    // 现有的几项照旧
+    expect(today).toMatchObject({ replies: 3, failedReplies: 1 });
+  });
+
+  it('今天没有回复时没有回复的耗时；按用途的 token 三种都给、全是 0', async () => {
+    const storage = createMemoryStorage();
+    const id = await conversation(storage, { platform: 'cli' });
+    const store = await storage.openConversation(id);
+    // 昨天的回复、今天失败的回复都不算回复
+    await store.recordCall(call({ startedAt: '2026-11-07T10:00:00.000Z' }));
+    await store.recordCall(
+      call({
+        outcome: 'failed',
+        inputTokens: undefined,
+        cacheReadTokens: undefined,
+        outputTokens: undefined,
+      }),
+    );
+    const { request } = await testService({
+      storage,
+      timeZone: 'Asia/Singapore',
+      now: () => new Date('2026-11-08T15:59:00.000Z'),
+    });
+
+    const today = await json<TodaySummary>(request('/api/today'));
+    expect(today.replies).toBe(0);
+    expect('replyTiming' in today).toBe(false);
+    const zero = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
+    expect(today.tokensByPurpose).toEqual({ reply: zero, summary: zero, curate: zero });
   });
 
   it('每个钟点的回复数：24 项，按开始时刻在服务器时区的钟点分，和等于回复数', async () => {

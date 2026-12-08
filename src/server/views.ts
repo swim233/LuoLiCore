@@ -343,6 +343,8 @@ export function createViews({
         inputTokens: summary.inputTokens,
         cacheReadTokens: summary.cacheReadTokens,
         outputTokens: summary.outputTokens,
+        tokensByPurpose: summary.tokensByPurpose,
+        ...(summary.replyTiming && { replyTiming: summary.replyTiming }),
         conversations: summary.repliesByConversation.map(({ conversationId, title, replies }) => ({
           id: conversationId,
           // 网页会话没有核心的标题，用 web.db 里的
