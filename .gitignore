@@ -19,3 +19,6 @@ memory/*
 
 # 开发流程中 dev / QA 的 spec 与报告
 .handoff/
+
+# CodeGraph 的索引
+.codegraph/
