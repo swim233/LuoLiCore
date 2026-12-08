@@ -52,7 +52,8 @@ export type Avatars = ReturnType<typeof createAvatars>;
  * 头像的服务。规矩：
  * - 还没取过的对象，见到就取；人离上次取超过一天、群超过七天，又见到时重取；上次失败了的，隔一小时以后见到才再试。
  * - 平台说换了头像：不看时间，重取；说删了：直接记成没有，不发请求。
- * - 同一时刻只取一个，排队；同一个对象已经在队里、或者正在取，不再排（换了、删了照排，要在后面再来一次）。
+ * - 同一时刻只取一个，排队。同一个对象已经在队里时，再见到、再说换了都不再排（排着的那项取到的就是最新的）；
+ *   正在取时说换了，再排一次（这次可能取在换之前），再见到不排；删了总是排，并且先把它前面排着的拿掉。
  * - 唯一标识和上次的一样时不下载，只记下这次取过的时间。取失败只记日志，以前的头像留着。
  * - 显示的头像变了（有了、换了、没了）才调 onUpdate。
  * report 只做一次按主键的查找（web.db，同步）和几次内存里的查找，处理消息的路上不等取头像
@@ -100,6 +101,11 @@ export function createAvatars({
     try {
       const key = keyOf(platform, subject.id);
       if (change === 'removed') {
+        // 删了：它前面排着的（还没取）作废，拿掉；之后再说换了的排在它后面，取到的才是最新的
+        for (let at = queue.length - 1; at >= 0; at--) {
+          if (keyOf(queue[at]!.platform, queue[at]!.subject.id) === key) queue.splice(at, 1);
+        }
+        pending.delete(key);
         queue.push({ platform, subject, change });
       } else {
         if (pending.has(key) || (current === key && change === 'seen')) return;

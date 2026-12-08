@@ -201,6 +201,12 @@ export async function startFakeTelegram() {
           type: Number(chatId) < 0 ? 'supergroup' : 'private',
           accent_color_id: 0,
           max_reaction_count: 11,
+          accepted_gift_types: {
+            unlimited_gifts: true,
+            limited_gifts: true,
+            unique_gifts: true,
+            premium_subscription: true,
+          },
           ...(photo ? { photo } : {}),
         });
       }

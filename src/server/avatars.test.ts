@@ -609,3 +609,83 @@ describe('头像的接口', () => {
     expect(bob[1]!.data).toMatchObject({ id: privateId, avatar: (await rows())[privateId] });
   });
 });
+
+describe('排队的先后', () => {
+  /**
+   * 头像的服务接上一个假的「去平台取」：photos 里有的是有头像；Alice（11）的那次先扣着，等 release 才回，
+   * 好让后面报告的都排在队里。calls 记着每次去取的是谁
+   */
+  async function queued() {
+    const service = await testService();
+    const photos = new Map<string, string>();
+    const calls: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const report = service.avatars.connect('telegram', async (subject) => {
+      calls.push(subject.id);
+      if (subject.id === '11') await held;
+      const key = photos.get(subject.id);
+      if (key === undefined) return { kind: 'none' };
+      return {
+        kind: 'found',
+        key,
+        mediaType: 'image/jpeg',
+        download: async () => jpegBytes(`|${key}`),
+      };
+    });
+    cleanups.push(() => service.avatars.close());
+    // 先让 Alice 占着队列
+    report({ kind: 'person', id: '11' }, 'seen');
+    await waitUntil(() => calls.includes('11'));
+    return { service, photos, calls, report, release };
+  }
+
+  for (const first of ['seen', 'changed'] as const) {
+    it(`排着的「${first === 'seen' ? '见到' : '换了'}」后面跟「删了」「换了」：最后取的是平台上最新的`, async () => {
+      const { service, photos, calls, report, release } = await queued();
+      const group = { kind: 'group', id: '-1001' } as const;
+
+      report(group, first);
+      report(group, 'removed');
+      // 删了以后群又换上了新头像
+      photos.set('-1001', 'g2');
+      report(group, 'changed');
+      release();
+      await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined);
+      await service.avatars.settled();
+
+      expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g2' });
+      expect(service.avatars.src('telegram', '-1001')).toBeDefined();
+      // 删了之前排着的那项作废，只取了一次
+      expect(calls.filter((id) => id === '-1001')).toHaveLength(1);
+    });
+  }
+
+  it('排着的时候再见到、再说换了：不再排，只取一次', async () => {
+    const { service, photos, calls, report, release } = await queued();
+    const group = { kind: 'group', id: '-1001' } as const;
+    photos.set('-1001', 'g1');
+
+    report(group, 'seen');
+    report(group, 'seen');
+    report(group, 'changed');
+    release();
+    await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined);
+    await service.avatars.settled();
+    expect(calls.filter((id) => id === '-1001')).toHaveLength(1);
+    expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g1' });
+  });
+
+  it('正在取的时候说换了：再取一次；再见到不排', async () => {
+    const { service, photos, calls, report, release } = await queued();
+    const alice = { kind: 'person', id: '11' } as const;
+    photos.set('11', 'a1');
+
+    report(alice, 'seen');
+    report(alice, 'changed');
+    release();
+    await waitUntil(() => calls.filter((id) => id === '11').length === 2);
+    await service.avatars.settled();
+    expect(calls.filter((id) => id === '11')).toHaveLength(2);
+  });
+});
