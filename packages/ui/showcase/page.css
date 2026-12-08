@@ -832,8 +832,10 @@
   width: min(1280px, var(--sp-fit));
   height: 740px;
 }
-.sp-win-box > .ll-win {
+.sp-win-box > .ll-win,
+.sp-win-box > .sp-win-frame {
   flex: 1;
+  min-width: 0;
 }
 .sp-win-msgs {
   display: flex;

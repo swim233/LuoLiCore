@@ -1,4 +1,4 @@
-import { pad2 } from '@luoli/ui/util';
+import { formatTime } from '@luoli/ui/controls';
 import type { Memory, MemoryBackup, MemoryErrorResponse } from '../../server/types';
 
 /* 记忆的纯逻辑（ADR-0019）：入口的字、一条的小字、时间的写法、字数怎么数、保存之前自己先查的几条、
@@ -54,10 +54,7 @@ export function checkText(check: MemoryCheck, maxChars: number): string {
 export const sameContent = (text: string, memory: Memory): boolean =>
   tidyMemory(text) === memory.content;
 
-/* ---------- 入口、头 ---------- */
-
-/** 时间线头部的入口：有记忆写「14 条记忆」，没有写「记忆」 */
-export const entryLabel = (count: number): string => (count > 0 ? `${count} 条记忆` : '记忆');
+/* ---------- 头 ---------- */
 
 /** 头里的「14 / 100」 */
 export const countText = (count: number, limit: number): string => `${count} / ${limit}`;
@@ -72,12 +69,9 @@ export const backupsLabel = (count: number): string =>
 
 /* ---------- 时间 ---------- */
 
-/** 「11-20 14:02」；不是今年的带年份「2025-11-20 14:02」。按浏览器的时区 */
+/** 时间的写法：和全站一样（组件库的 formatTime：今天写「14:02」，昨天写「昨天」，更早的写「11-20 14:02」，不是今年的带年份）。按浏览器的时区；时间无效时是空串 */
 export function stamp(iso: string, now: Date = new Date()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const year = d.getFullYear() === now.getFullYear() ? '' : `${d.getFullYear()}-`;
-  return `${year}${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return formatTime(Date.parse(iso), now);
 }
 
 /** 谁：洛璃（助手的名字，可配置）、面板、整理（切段时的整理，ADR-0026：写的人仍是洛璃，在「洛璃」后面标「整理」，见 byline） */
@@ -85,7 +79,7 @@ export const whoOf = (by: Memory['createdBy'], assistant: string): string =>
   by === 'panel' ? '面板' : by === 'curate' ? '整理' : assistant;
 
 /**
- * 一条的小字：「洛璃 · 11-20 14:02」；整理写的是「洛璃 · 整理 · 11-20 14:02」；
+ * 一条的小字：「洛璃 · 11-20 14:02」；整理写的是「洛璃 · 整理 · 11-20 14:02」（时间的写法见 stamp）；
  * 改过的接「 · 面板于 11-22 09:10 更新」，整理改的是「 · 整理于 11-22 09:10 更新」。
  * 改过：最后改动的时间晚于新增的时间（没改过时两个相等）
  */
@@ -101,7 +95,7 @@ export const refText = (ref: string): string => `#${ref}`;
 
 /* ---------- 最近的改动 ---------- */
 
-/** 「删除 · 12-03 14:02」「更新 · 12-03 14:02」；切段时的整理改的写「删除 · 整理 · 12-03 14:02」（changedBy 是 curate；核心服务太旧没给这一项时按洛璃的算） */
+/** 「删除 · 11-30 14:02」「更新 · 11-30 14:02」；切段时的整理改的写「删除 · 整理 · 11-30 14:02」（changedBy 是 curate；核心服务太旧没给这一项时按洛璃的算） */
 export function backupTitle(b: MemoryBackup, now: Date = new Date()): string {
   const by = b.changedBy === 'curate' ? ' · 整理' : '';
   return `${b.kind === 'delete' ? '删除' : '更新'}${by} · ${stamp(b.changedAt, now)}`;

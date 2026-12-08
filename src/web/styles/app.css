@@ -10,7 +10,6 @@
   /* 全屏时盖在桌面上的暗层（另有固定半径的模糊） */
   --scrim: color-mix(in srgb, var(--ll-bg) 62%, transparent);
   /* 外壳的布局尺寸 */
-  --head-h: 44px; /* 全屏窗口标题栏的高度：窗格顶上先空出这么多 */
   --top-h: 56px;
 }
 
@@ -146,10 +145,10 @@ body::before {
   visibility: hidden !important;
 }
 
-/* ---------- 全屏窗口的外壳：光面（库的 .ll-lit）、标题栏 ----------
-   .w 是外层，.w-card 是里面的光面（桌面上的卡片见 desk.css，那里 .w 还负责位置和光的颜色）。全屏窗口里：光和抖动（库的 <LitLayers />，在内容下面）< 内容（.w-body，窗格铺满整块）
-   < 窗格的模糊（z 2）< 四周的细线（.w-vig，z 3）< 窗格的浮层（z 4）< 标题栏（.w-head，z 5，浮在最上面，没有底色和分隔线）。
-   .w-card 要 isolation: isolate，浮层的 z-index 才不会漏到全屏的暗层上面 */
+/* ---------- 全屏窗口的外壳：外框是光面（库的 .ll-lit），里面是库的窗口（Window bare）----------
+   .w 是外层，.w-card 是里面的光面（桌面上的卡片见 desk.css，那里 .w 还负责位置和光的颜色）。全屏窗口里：光和抖动（库的 <LitLayers />，在内容下面）< 窗口（库的 .ll-win：
+   标题栏一行，下面是内容）< 四周的细线（.w-vig，z 3）；窗格的模糊、浮层在窗口的内容里（各自的层次见 scroll/pane.css）。
+   .w-card 要 isolation: isolate（.ll-lit 带着），浮层的 z-index 才不会漏到全屏的暗层上面 */
 .w {
   position: relative;
   min-width: 0;
@@ -157,7 +156,6 @@ body::before {
   z-index: 1;
 }
 .w-card {
-  --ll-pane-head: var(--head-h);
   position: relative;
   height: 100%;
   box-sizing: border-box;
@@ -169,78 +167,27 @@ body::before {
   transition: --ll-lit-hue 0.9s ease;
 }
 
-/* 四周的细线（库的 .ll-lit-line 画）：画在窗格的模糊上面，不跟着被糊开，这里只定它在第几层 */
+/* 四周的细线（库的 .ll-lit-line 画）：画在内容上面，不跟着被糊开，这里只定它在第几层 */
 .w-vig {
   z-index: 3;
 }
 
-/* 标题栏：直接写在窗口上，浮在内容上面（内容滚到它下面时在窗格的模糊里） */
-.w-head {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  z-index: 5;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: var(--head-h);
-  padding: 6px 8px 0 18px;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: default;
-}
-.w-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ll-fg);
-  white-space: nowrap;
-}
-.w-sub {
-  font-size: 12px;
-  color: var(--ll-fg-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.w-btns {
-  margin-left: auto;
-  display: flex;
-  gap: 2px;
-  flex: none;
-}
-/* 光面卡片的标题：一颗部件色的点（带一点光）加一行小字，后面是小字（次要的，见下面「卡片的入场」） */
-.w-card.ll-lit .w-head {
-  padding-left: 20px;
-}
-.w-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--ll-lit-hue);
-  box-shadow: 0 0 10px var(--ll-lit-hue);
-}
-.w-card.ll-lit .w-title {
-  font-size: 12.5px;
-  color: var(--ll-fg-2);
-}
-
-/* 内容铺满整块：部件的视图（窗格，或几个窗格排成的栏）填满它。
+/* 窗口的内容（部件的视图）：占满标题栏下面的整块，里面是几栏（重排过的部件）或一整块窗格（还没重排的）。
    --ll-lit-hue 在这里接成 --w-hue（WidgetWindow 写在窗口上：部件自己的颜色，不看连接，不注册、不过渡）：窗口上的 --ll-lit-hue 换色
-   （「此刻」换档、连接断开和恢复）时逐帧变，内容里的值不跟着变（换了就是新颜色，连接断开、恢复时根本不变），整棵内容树不用逐帧重算样式、重画 */
-.w-body {
+   （「此刻」换档、连接断开和恢复）时逐帧变，内容里的值不跟着变（换了就是新颜色，连接断开、恢复时根本不变），整棵内容树不用逐帧重算样式、重画。
+   还没重排的部件原来是标题栏浮在窗格上面、窗格顶上空出标题栏的高度：现在标题栏是真的一行，窗格顶上不再空（--ll-pane-head 不写就是 0） */
+.w-view {
   --ll-lit-hue: var(--w-hue);
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
-  flex-direction: column;
 }
-.w-body > * {
+/* 还没重排的部件：一整块窗格撑满；重排过的部件是几栏（库的 .ll-col），栏自己定宽、定怎么伸 */
+.w-view > :not(.ll-col) {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -728,8 +675,8 @@ body::before {
 }
 
 /* ---------- 此刻 ----------
-   上面一块（大徽记、状态名、一行说明）贴在标题栏下面、和标题一起浮在终端上面；终端是窗格，顶上空出的高度（--ll-pane-head）
-   是标题栏加这一块，由 Now.tsx 量出来写在 .now 上。全屏时最多 3 栏并排，每栏一个窗格，各自的头部（会话名、状态、在会话中打开）也浮着 */
+   上面一块（大徽记、状态名、一行说明）贴在标题栏下面、浮在终端上面；终端是窗格，顶上空出的高度（--ll-pane-head）
+   是这一块的高度，由 Now.tsx 量出来写在 .now 上。全屏时最多 3 栏并排，每栏一个窗格，各自的头部（会话名、状态、在会话中打开）也浮着 */
 .now {
   position: relative;
   display: flex;
@@ -744,7 +691,7 @@ body::before {
   position: absolute;
   left: 0;
   right: 0;
-  top: var(--head-h);
+  top: 0;
   z-index: 5;
   box-sizing: border-box;
   display: flex;
@@ -1081,72 +1028,14 @@ body::before {
   background: center / cover no-repeat var(--img);
 }
 
-/* ---------- 会话 ---------- */
-/* 列表：窗格的滚动区。悬停高亮（.ll-glide）是列表的第一个子元素，行浮在它上面 */
+/* ---------- 会话的列表（还没重排的「对话」全屏里用）----------
+   会话的行、全屏「会话」的版面在 sessions.css；这里只留「对话」全屏的窗格里放会话列表要的：列表是窗格的滚动区、两栏的头部 */
 .list {
   --ll-pane-sc-pt: 4px;
   --ll-pane-sc-pb: 8px;
-  --ll-glide-radius: 12px;
   padding-inline: 8px;
   display: flex;
   flex-direction: column;
-}
-.li-wrap {
-  flex: none;
-  overflow: hidden;
-}
-/* 会话的一行是库的 RowButton：这里只留行与行的间隔 */
-.conv-item {
-  margin-bottom: 1px;
-}
-/* 键盘焦点环画在行里面（行外面一圈会被 .li-wrap 的 overflow: hidden 裁掉）；悬停高亮不替代它。
-   面板的全局焦点环写在层外，会盖过库层里 .ll-row:focus-visible 的偏移，所以这里要自己留一条 */
-.conv-item:focus-visible {
-  outline-offset: -2px;
-}
-.conv-ico {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ll-fg-2);
-  background: rgba(255, 255, 255, 0.07);
-  letter-spacing: 0;
-}
-.conv-ico[data-p='cli'] {
-  font-family: var(--ll-font-mono);
-}
-/* 事件那一行的预览（任务到点、超时）：暗一档 */
-.ll-row-sub .is-event {
-  color: var(--ll-fg-dim);
-}
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；桌面卡片里的行也一样（.dk-conv） */
-@keyframes lit {
-  0% {
-    background-color: color-mix(in srgb, var(--ll-accent) 20%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 45%, transparent);
-  }
-  100% {
-    background-color: transparent;
-    box-shadow: inset 0 0 0 1px transparent;
-  }
-}
-.conv-item.is-lit:not([aria-current='true']),
-.dk-conv.is-lit:not([aria-current='true']) {
-  animation: lit 1.4s ease-out;
-}
-
-.list > .ll-empty {
-  margin-block: auto;
-}
-
-/* 全屏：左边列表暗一档、不画分隔线，右边时间线；窗口标题浮在两栏上面，各栏的头部浮在各自的内容上面 */
-.sess {
-  display: grid;
-  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
 }
 .sess-side {
   background: var(--ll-side-bg);
@@ -1158,37 +1047,10 @@ body::before {
   display: flex;
   justify-content: space-between;
 }
-.sess-main-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 24px 8px;
-  min-width: 0;
-}
-.sess-main-head h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 0 1 auto;
-  max-width: 60%;
-}
-.sess-meta {
-  font-size: 12.5px;
-  color: var(--ll-fg-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
 .sess-back {
   display: none;
 }
 /* 标签（库的 Tag）放在标题那一行里不缩 */
-.sess-main-head .ll-tag,
 .task-gh .ll-tag {
   flex: none;
 }
@@ -1757,27 +1619,6 @@ body::before {
 .task-more:focus-visible {
   border-radius: 4px;
 }
-/* 全屏会话头部的「N 个任务」和它的浮层 */
-.task-chip {
-  position: relative;
-  flex: none;
-  margin-left: auto;
-}
-.task-pop {
-  --ll-popover-pad: 6px;
-  --ll-glide-radius: var(--ll-radius-md);
-  width: min(420px, calc(100vw - 48px));
-  max-width: min(420px, var(--available-width, 420px));
-}
-.task-pop .task-row {
-  border-radius: var(--ll-radius-md);
-}
-/* 内容多到出竖向滚动条时，浮层里悬停高亮的那一块（库的 ll-glide）还是按滚动条出现之前的宽度排的版，右边会超出几像素、
-   短暂撑出一条横向滚动条（鼠标一动、高亮重新量过就没了）：浮层里滚动的那一层不横向滚（里面真要横着滚的，比如描述原文，有自己的滚动） */
-.task-pop .ll-popover-body {
-  overflow-x: hidden;
-}
-
 /* 监听任务的一行：右边第一行是检查的情况加展开的小箭头（库的 Button，ghost、sm），「取消」在它下面；
    「查不到」是库的标签（soft），换成危险色用的是标签自己的颜色变量；展开后的内容整行宽，在行的下面 */
 .task-side-top {
@@ -1934,10 +1775,6 @@ body::before {
 
 /* ---------- 窄屏：单列 ---------- */
 @media (max-width: 719px) {
-  .sess-meta {
-    flex: 1 1 0;
-  }
-  .sess,
   .chat-full {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1949,21 +1786,19 @@ body::before {
     --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
     --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
   }
-  .sess.is-detail .sess-side,
   .chat-full.is-detail .sess-side {
     display: none;
   }
-  .sess:not(.is-detail) .sess-main,
   .chat-full:not(.is-detail) .sess-main {
     display: none;
   }
   .sess-back {
     display: inline-grid;
   }
-  /* 设置：分组导航是窗口标题下面横着的一条（标题加一行按钮那么高），下面是内容；导航那一栏带上面两个角，内容带下面两个 */
+  /* 设置：分组导航是窗口标题下面横着的一条（一行按钮那么高），下面是内容；导航那一栏带上面两个角，内容带下面两个 */
   .set-full {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: calc(var(--head-h) + 56px) minmax(0, 1fr);
+    grid-template-rows: 56px minmax(0, 1fr);
   }
   .set-nav-pane {
     --ll-pane-rbl: 0px;

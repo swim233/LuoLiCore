@@ -24,7 +24,7 @@ import { toLocalPx, zoomOf } from '../zoom';
    贴底时把 scrollTop 滚到底，这一帧画出来的就是对好的。React 之后渲染出的是同样的值。
    滑动（上推、发出后回到底部）正在进行时 scrollTop 由滑动写，这里只更新位置与高度，滑动的目标（每帧重取「最底下」）自己会跟上。
 
-   对外：VirtualLog 的 props（items、resetKey、label、live、children、anchorKey、topNotice、onScrollState、jumpKey、className，
+   对外：VirtualLog 的 props（items、resetKey、label、live、children、anchorKey、anchorTop、topNotice、onScrollState、jumpKey、className、underHead、gap，
    和两个回调 onRowsMoved、onPositioned）、类型 LogItem、ScrollState。DOM：滚动区带 class ll-pane-sc、ll-vlog，加 className；
    里面是 div.ll-vlog-top（topNotice，样式在 vlog.css）和绝对定位的各条（data-index、data-key，高度变了会被逐条观察）。
    滚动区的 display 在行内样式里写成 block（盖过用的地方给 className 带来的 flex 之类）。
@@ -44,6 +44,9 @@ export interface ScrollState {
   atBottom: boolean;
   /** 离顶部不到 160px */
   nearTop: boolean;
+  /** 现在看着的第一条（顶边在滚动区顶边下面的第一条，不在最底下时才有）和它的顶边离滚动区顶边多少 px：
+      用的地方记下来，下次打开时当 anchorKey、anchorTop 给回来，就停在原来看的地方 */
+  view?: { key: string; top: number };
 }
 /** 发出消息后滑回底部：最多从离底部这么多屏的地方开始滑 */
 const SEND_SLIDE_VIEWPORTS = 2;
@@ -110,10 +113,13 @@ export function VirtualLog({
   live,
   children,
   anchorKey,
+  anchorTop,
   topNotice,
   onScrollState,
   jumpKey,
   className,
+  underHead,
+  gap = 10,
   onRowsMoved,
   onPositioned,
 }: {
@@ -124,6 +130,8 @@ export function VirtualLog({
   children?: React.ReactNode;
   /** 切换到这个会话时停在这一条（如「以下是新消息」的分隔线）；不给就到底 */
   anchorKey?: string | null;
+  /** 停在 anchorKey 那一条时，它的顶边离滚动区顶边多少 px；不给是栏头（浮层）下沿再往下 40（ScrollState 的 view 报的就是这样的值） */
+  anchorTop?: number;
   /** 贴在顶上的小提示（「加载中」） */
   topNotice?: React.ReactNode;
   onScrollState?: (s: ScrollState) => void;
@@ -131,6 +139,11 @@ export function VirtualLog({
   jumpKey?: number;
   /** 加在滚动区上的类名（用的地方自己的版面：内边距变量、左右留白……） */
   className?: string;
+  /** 放在栏里（layout 的 Col、ColScroll）而不在窗格（Pane）里：滚动区自己就是栏的滚动区（带 ll-col-scroll、data-under-head，栏头盖在上面，内容从它下面滚过去），
+      不带 ll-pane-sc；上内边距里是栏头的高度加留白，位置的算法不变 */
+  underHead?: boolean;
+  /** 条目之间的空，px；不写是 10 */
+  gap?: number;
   /** 逐条行高同步完以后调（见上面「对外」） */
   onRowsMoved?: () => void;
   /** 每次定位的 layout effect 末尾调 */
@@ -143,7 +156,7 @@ export function VirtualLog({
     count: items.length,
     getScrollElement: () => scRef.current,
     estimateSize: (i) => items[i]?.est ?? 70,
-    gap: 10,
+    gap,
     overscan: 6,
     getItemKey: (i) => items[i]?.key ?? i,
     initialRect: { width: 600, height: 500 },
@@ -169,6 +182,10 @@ export function VirtualLog({
     virt.scrollOffset = c.scrollTop;
     redraw();
   };
+  /* 停在 anchorKey 时它的顶边离滚动区顶边多少：给了 anchorTop 用它，没给是浮层下沿再往下一点；定位、校正每次现读 */
+  const anchorTopRef = useRef(anchorTop);
+  anchorTopRef.current = anchorTop;
+  const wantOf = (c: HTMLElement) => () => anchorTopRef.current ?? anchorAt(c)();
   const stick = useRef(true);
   const sizer = useRef<HTMLDivElement>(null);
   /** 发出消息后的滑动正在进行（新条目进来时不换成上推的走法） */
@@ -276,10 +293,20 @@ export function VirtualLog({
     const c = scRef.current;
     if (!c || !onScrollState) return;
     const p = pads(c);
-    onScrollState({
-      atBottom: c.scrollHeight - c.scrollTop - c.clientHeight <= Math.max(0, p.bottom - p.hb) + 1,
-      nearTop: c.scrollTop < 160,
-    });
+    const atBottom =
+      c.scrollHeight - c.scrollTop - c.clientHeight <= Math.max(0, p.bottom - p.hb) + 1;
+    let view: ScrollState['view'];
+    if (!atBottom) {
+      const ct = c.getBoundingClientRect().top;
+      for (const el of c.querySelectorAll<HTMLElement>('[data-key]')) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom > ct + 1) {
+          view = { key: el.dataset.key!, top: toLocalPx(r.top - ct, zoomOf(c)) };
+          break;
+        }
+      }
+    }
+    onScrollState({ atBottom, nearTop: c.scrollTop < 160, view });
   };
   const reportRef = useRef(report);
   reportRef.current = report;
@@ -317,7 +344,7 @@ export function VirtualLog({
       if (anchorIdx >= 0) {
         stick.current = false;
         const m = virt.measurementsCache[anchorIdx];
-        const want = anchorAt(c);
+        const want = wantOf(c);
         if (m) c.scrollTop = Math.max(0, m.start + dm - want());
         syncOffset();
         fixup.current = { key: items[anchorIdx].key, skip: true, left: 3 };
@@ -391,10 +418,7 @@ export function VirtualLog({
       const idx = items.findIndex((it) => it.key === f.key);
       const m = idx >= 0 ? virt.measurementsCache[idx] : undefined;
       if (m)
-        c.scrollTop = Math.max(
-          0,
-          m.start + pads(c).top - virt.options.scrollMargin - anchorAt(c)(),
-        );
+        c.scrollTop = Math.max(0, m.start + pads(c).top - virt.options.scrollMargin - wantOf(c)());
     }
   });
   useEffect(() => () => stopSettle.current?.(), []);
@@ -445,7 +469,11 @@ export function VirtualLog({
   });
   return (
     <div
-      className={'ll-pane-sc ll-vlog' + (className ? ' ' + className : '')}
+      className={
+        (underHead ? 'll-col-scroll ll-vlog' : 'll-pane-sc ll-vlog') +
+        (className ? ' ' + className : '')
+      }
+      data-under-head={underHead ? '' : undefined}
       ref={scRef}
       role="log"
       aria-label={label}

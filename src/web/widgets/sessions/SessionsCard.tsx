@@ -1,18 +1,15 @@
 import { useEffect } from 'react';
-import { Avatar, Badge, Empty, IconButton, RowButton, Tag, Time } from '@luoli/ui/controls';
-import { colorOf } from '@luoli/ui/chat';
+import { Empty, IconButton, Tag } from '@luoli/ui/controls';
 import { IconMax } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
 import { bus } from '../../model/bus';
 import type { BusEventName } from '../../model/bus';
 import { db } from '../../model/db';
 import { useLinkPhase } from '../../model/link';
-import { status } from '../../model/status';
 import { useBusRev } from '../../model/rev';
 import { useAssistantName } from '../../model/who';
-import type { Conversation } from '../../model/types';
 import type { CardProps } from '../types';
-import { KIND_LABEL, lightUp } from './ConvList';
+import { ConvAvatar, ConvRowButton, KIND_LABEL, lightUp } from './ConvList';
 import { PreviewLog } from './PreviewLog';
 import { previewOf } from './preview-rules';
 import { pickPreview, sessState } from './sessionsState';
@@ -34,19 +31,6 @@ const EVENTS: BusEventName[] = [
   'data:reset',
   'link',
 ];
-
-/** 头像：命令行会话是 >_，别的是标题的第一个字（真图是以后的事）。颜色按会话 id 定 */
-function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
-  return (
-    <Avatar
-      size={size}
-      name={conv.title}
-      mark={conv.kind === 'cli' ? '>_' : undefined}
-      color={colorOf(conv.id)}
-      aria-hidden="true"
-    />
-  );
-}
 
 export function SessionsCard({ handle }: CardProps) {
   const rev = useBusRev(EVENTS);
@@ -92,40 +76,17 @@ export function SessionsCard({ handle }: CardProps) {
     <div className="dk-sess">
       <div className="dk-sess-left">
         <div className="dk-sess-list ll-scrollbar" role="list" aria-label="会话列表">
-          {convs.map((c) => {
-            const st = status.conv.get(c.id);
-            const last = db.previewOf(c) || '还没有消息';
-            return (
-              <div role="listitem" key={c.id}>
-                <RowButton
-                  className="dk-conv"
-                  data-conv={c.id}
-                  selected={c.id === cur}
-                  aria-label={`${c.title}，${c.unread ? c.unread + ' 条新消息，' : ''}${last}`}
-                  onClick={() => pickPreview(c.id)}
-                  onDoubleClick={() => open(c.id)}
-                  lead={<ConvAvatar conv={c} size={34} />}
-                  title={c.title}
-                  sub={c.last?.event ? <span className="dk-conv-event">{last}</span> : last}
-                  side={
-                    <>
-                      {st ? (
-                        <span
-                          className="ll-row-meta"
-                          data-tone={st.state === 'error' ? 'err' : 'run'}
-                        >
-                          {st.state === 'error' ? '出错' : '回复中…'}
-                        </span>
-                      ) : (
-                        <Time className="ll-row-meta" value={Date.parse(c.lastAt)} />
-                      )}
-                      <Badge>{c.unread ? (c.unread > 99 ? '99+' : String(c.unread)) : ''}</Badge>
-                    </>
-                  }
-                />
-              </div>
-            );
-          })}
+          {convs.map((c) => (
+            <div role="listitem" key={c.id}>
+              <ConvRowButton
+                conv={c}
+                className="dk-conv"
+                selected={c.id === cur}
+                onClick={() => pickPreview(c.id)}
+                onDoubleClick={() => open(c.id)}
+              />
+            </div>
+          ))}
         </div>
       </div>
       <div className="dk-pv">

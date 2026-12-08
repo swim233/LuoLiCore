@@ -58,13 +58,13 @@ describe('气泡上的引用行', () => {
     expect(q).not.toHaveProperty('text');
   });
 
-  it('转发的时间不给格式函数时用面板的写法（今天只写钟点，更早带日期）', () => {
+  it('转发的时间不给格式函数时用全站的写法（今天只写钟点，更早带日期，不是今年的带年份）', () => {
     const [q] = quotesOf(
       { forward: { ...forward, createdAt: '2020-03-04T10:20:00.000Z' } },
       '洛璃',
     )!;
     expect(q).toMatchObject({ kind: 'forward' });
-    expect((q as { text: string }).text).toMatch(/^转发自 某频道 · \d{1,2}-\d{2} \d{2}:\d{2}$/);
+    expect((q as { text: string }).text).toMatch(/^转发自 某频道 · 2020-\d{2}-\d{2} \d{2}:\d{2}$/);
   });
 
   it('用户 id 是空字符串时，名称的颜色退回取名称', () => {

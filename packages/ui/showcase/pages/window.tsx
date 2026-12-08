@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import {
   Avatar,
   Count,
@@ -13,6 +13,7 @@ import {
   Title,
 } from '../../src/controls';
 import { IconRestore } from '../../src/icons';
+import { LitLayers } from '../../src/lit';
 import { Col, ColHead, ColScroll, HeadLine, Kv, KvItem, Window } from '../../src/layout';
 import type { ColProps, ColScrollProps, WindowProps } from '../../src/layout';
 import { CATEGORY_HUE } from '../lib/stage-lit';
@@ -28,6 +29,7 @@ const controls = [
   { key: 'left', label: '左栏', kind: 'switch', init: true },
   { key: 'right', label: '右栏', kind: 'switch', init: true },
   { key: 'long', label: '内容很长', kind: 'switch', init: false },
+  { key: 'bare', label: '外框由外面画', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
 export type WindowValues = ValuesOf<typeof controls>;
 
@@ -67,10 +69,13 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000);
 /** 用法的几行：栏放不放看有没有；栏里的东西用 … 代替 */
 export function windowUsage(v: WindowValues): string {
   return [
+    v.bare ? '<div className="ll-lit">' : null,
+    v.bare ? '  <LitLayers />' : null,
     '<Window',
     '  title="会话"',
     '  count="14 个"',
     '  actions={restore}',
+    v.bare ? '  bare' : null,
     '>',
     v.left ? '  <Col side="left">…</Col>' : null,
     '  <Col side="main">',
@@ -81,6 +86,8 @@ export function windowUsage(v: WindowValues): string {
     '  </Col>',
     v.right ? '  <Col side="right">…</Col>' : null,
     '</Window>',
+    v.bare ? '  <i className="ll-lit-line" />' : null,
+    v.bare ? '</div>' : null,
   ]
     .filter((line) => line !== null)
     .join('\n');
@@ -89,92 +96,108 @@ export function windowUsage(v: WindowValues): string {
 export function WindowDemo({ v }: { v: WindowValues }) {
   const sessions = v.long ? SESSIONS : SESSIONS.slice(0, 5);
   const messages = v.long ? [...MESSAGES, ...MESSAGES, ...MESSAGES] : MESSAGES.slice(0, 5);
+  const frame = (win: ReactNode) =>
+    v.bare ? (
+      <div
+        className="ll-lit sp-win-frame"
+        style={{ '--ll-lit-hue': CATEGORY_HUE.layout } as CSSProperties}
+      >
+        <LitLayers />
+        {win}
+        <i className="ll-lit-line" aria-hidden="true" />
+      </div>
+    ) : (
+      win
+    );
   return (
     <div className="sp-win-box">
-      <Window
-        title="会话"
-        count="14 个"
-        hue={CATEGORY_HUE.layout}
-        actions={
-          <IconButton aria-label="还原" edge="end">
-            <IconRestore />
-          </IconButton>
-        }
-      >
-        {v.left && (
-          <Col side="left" aria-label="会话列表">
-            <ColHead>
-              <Title level="sec" count="14 个">
-                全部会话
-              </Title>
-            </ColHead>
-            <ColScroll style={{ '--ll-scroll-pt': '0px' } as CSSProperties}>
-              <RowList>
-                {sessions.map(([mark, name, last, ago, hue], i) => (
-                  <RowButton
-                    key={name}
-                    selected={i === 0}
-                    lead={<Avatar name={mark} size={34} color={hue} />}
-                    title={name}
-                    sub={last}
-                    side={<Time value={hoursAgo(ago)} now={NOW} />}
-                  />
-                ))}
-              </RowList>
-            </ColScroll>
-          </Col>
-        )}
-        <Col side="main" aria-label="消息">
-          <ColHead>
-            <HeadLine>
-              <Title level="page">读书会</Title>
-              <Tag>Telegram 群</Tag>
-              <Count>18 条消息 · 5 段</Count>
-            </HeadLine>
-          </ColHead>
-          <ColScroll underHead>
-            <div className="sp-win-msgs">
-              {messages.map(([who, text], i) => (
-                <p key={i} className="sp-win-msg" data-self={who === '洛璃' ? '' : undefined}>
-                  <b>{who}</b>
-                  {text}
-                </p>
-              ))}
-            </div>
-          </ColScroll>
-        </Col>
-        {v.right && (
-          <Col side="right" aria-label="这个会话相关">
-            <Tabs defaultValue="info">
-              <TabList variant="row" aria-label="右栏">
-                <Tab value="mem">
-                  记忆<Count>12</Count>
-                </Tab>
-                <Tab value="tasks">
-                  任务<Count>3</Count>
-                </Tab>
-                <Tab value="info">信息</Tab>
-              </TabList>
-            </Tabs>
-            <ColScroll>
-              <Kv>
-                <KvItem label="类型">Telegram 群</KvItem>
-                <KvItem label="成员">5 人</KvItem>
-                <KvItem label="最近发言">今天 02:58</KvItem>
-                <KvItem label="会话编号" mono>
-                  -1001288362002
-                </KvItem>
-                {v.long &&
-                  Array.from({ length: 24 }, (_, i) => (
-                    <KvItem key={i} label={`第 ${i + 1} 项`}>
-                      一段稍长的值，窄的时候会换行显示
-                    </KvItem>
+      {frame(
+        <Window
+          title="会话"
+          count="14 个"
+          hue={CATEGORY_HUE.layout}
+          bare={v.bare}
+          actions={
+            <IconButton aria-label="还原" edge="end">
+              <IconRestore />
+            </IconButton>
+          }
+        >
+          {v.left && (
+            <Col side="left" aria-label="会话列表">
+              <ColHead>
+                <Title level="sec" count="14 个">
+                  全部会话
+                </Title>
+              </ColHead>
+              <ColScroll style={{ '--ll-scroll-pt': '0px' } as CSSProperties}>
+                <RowList>
+                  {sessions.map(([mark, name, last, ago, hue], i) => (
+                    <RowButton
+                      key={name}
+                      selected={i === 0}
+                      lead={<Avatar name={mark} size={34} color={hue} />}
+                      title={name}
+                      sub={last}
+                      side={<Time value={hoursAgo(ago)} now={NOW} />}
+                    />
                   ))}
-              </Kv>
+                </RowList>
+              </ColScroll>
+            </Col>
+          )}
+          <Col side="main" aria-label="消息">
+            <ColHead>
+              <HeadLine>
+                <Title level="page">读书会</Title>
+                <Tag>Telegram 群</Tag>
+                <Count>18 条消息 · 5 段</Count>
+              </HeadLine>
+            </ColHead>
+            <ColScroll underHead>
+              <div className="sp-win-msgs">
+                {messages.map(([who, text], i) => (
+                  <p key={i} className="sp-win-msg" data-self={who === '洛璃' ? '' : undefined}>
+                    <b>{who}</b>
+                    {text}
+                  </p>
+                ))}
+              </div>
             </ColScroll>
           </Col>
-        )}
-      </Window>
+          {v.right && (
+            <Col side="right" aria-label="这个会话相关">
+              <Tabs defaultValue="info">
+                <TabList variant="row" aria-label="右栏">
+                  <Tab value="mem">
+                    记忆<Count>12</Count>
+                  </Tab>
+                  <Tab value="tasks">
+                    任务<Count>3</Count>
+                  </Tab>
+                  <Tab value="info">信息</Tab>
+                </TabList>
+              </Tabs>
+              <ColScroll>
+                <Kv>
+                  <KvItem label="类型">Telegram 群</KvItem>
+                  <KvItem label="成员">5 人</KvItem>
+                  <KvItem label="最近发言">今天 02:58</KvItem>
+                  <KvItem label="会话编号" mono>
+                    -1001288362002
+                  </KvItem>
+                  {v.long &&
+                    Array.from({ length: 24 }, (_, i) => (
+                      <KvItem key={i} label={`第 ${i + 1} 项`}>
+                        一段稍长的值，窄的时候会换行显示
+                      </KvItem>
+                    ))}
+                </Kv>
+              </ColScroll>
+            </Col>
+          )}
+        </Window>,
+      )}
     </div>
   );
 }
@@ -205,6 +228,7 @@ export const windowPage = definePage({
           { name: 'count', type: 'ReactNode' },
           { name: 'hue', type: 'string' },
           { name: 'actions', type: 'ReactNode' },
+          { name: 'bare', type: 'boolean' },
           { name: 'children', type: 'ReactNode' },
         ],
         `Omit<HTMLAttributes<HTMLElement>, 'title'>`,

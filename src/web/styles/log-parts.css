@@ -1,0 +1,49 @@
+/* ---------- 会话的消息的零件（widgets/sessions/LogParts.tsx） ----------
+   桌面卡片右边的预览（card-sessions.css）和全屏的时间线（sessions.css）共用：一条消息 .lm、群友的头像 .lm-av、「以下是新消息」.lm-new。
+   留白、滚不滚、淡出的边由放它们的地方定；两处各自写的只有：
+   - --lm-max：一条消息最宽多少（卡片 72cqw，时间线 62cqw，按放它们的栏的宽度算）；
+   - --lm-gap：消息之间的行距（同一个人连着说的靠得近一点：4，写在 .lm[data-cont] 上，要把这个行距抵掉）。 */
+/* 一条消息：外层是纵向的 flex（库的气泡靠 align-self 靠边）；群友的头像放在左边留出的那一条里，和气泡的顶对齐（名字一行的下面） */
+.lm {
+  --lm-meta: 11.5px; /* 库的气泡里名字一行的字号（头像的位置按它算） */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.lm .ll-msg {
+  max-width: var(--lm-max, min(72cqw, 640px));
+}
+.lm-av {
+  position: absolute;
+  top: calc(var(--lm-meta) * 1.55 + var(--ll-space-4));
+  right: 100%;
+  margin-right: var(--ll-space-8);
+}
+/* 同一个人连着说的：只有第一条带头像和名字，后面的靠得近一点 */
+.lm[data-cont] .ll-msg-meta {
+  display: none;
+}
+.lm[data-cont] {
+  margin-top: calc(var(--ll-space-4) - var(--lm-gap, var(--ll-space-14)));
+}
+.lm[data-kind='event'] {
+  align-items: center;
+}
+/* 「以下是新消息」：金色的字，两边各一道淡金的线 */
+.lm-new {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
+  font-size: var(--ll-text-sm);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ll-star);
+}
+.lm-new::before,
+.lm-new::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--ll-star) 30%, transparent);
+}

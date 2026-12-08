@@ -1,0 +1,81 @@
+/* ---------- 全屏「会话」（widgets/sessions/Sessions.tsx、ConvList.tsx、Timeline.tsx） ----------
+   三栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写会话自己的：会话的一行、时间线、栏头里的标题。 */
+
+/* 会话的一行（.conv-row，库的两行的行）：全屏的列表和桌面卡片的列表共用 */
+.conv-row {
+  cursor: pointer;
+}
+/* 键盘焦点的框画在行里面（列表会裁切行外面的一圈） */
+.conv-row:focus-visible {
+  outline-offset: -2px;
+}
+.conv-event {
+  color: var(--ll-fg-dim);
+}
+.conv-row .ll-row-meta[data-tone='run'] {
+  color: var(--ll-star);
+}
+.conv-row .ll-row-meta[data-tone='err'] {
+  color: var(--ll-danger);
+}
+/* 全屏的列表：行外面包一层做进入、收起的动画（高度 0 → 实际高度），要裁切 */
+.li-wrap {
+  flex: none;
+  overflow: hidden;
+}
+/* 没用库的 RowList 时（对话还没重排，放在窗格里）：一列紧挨着的行 */
+.conv-list:not(.ll-row-list) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-2);
+}
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出） */
+@keyframes lit {
+  0% {
+    background-color: color-mix(in srgb, var(--ll-accent) 20%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 45%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+.conv-row.is-lit:not([aria-current='true']) {
+  animation: lit 1.4s ease-out;
+}
+.conv-list > .ll-empty {
+  margin-block: auto;
+}
+
+/* 主栏的栏头：标题长了截断，标签和计数不缩 */
+.sx-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ll-head-line > :is(.ll-tag, .ll-count) {
+  flex: none;
+}
+
+/* 时间线：它自己就是主栏的滚动区（库的 ll-col-scroll），两边各留 60：气泡的边在这条线上，群友的头像（28）在左边留出的一条里。
+   右边留的 60 减去滚动条的宽度（预留的那一条在右边），出不出滚动条内容的右边缘都不动 */
+.sx-tl {
+  padding-left: var(--ll-timeline-inset);
+  padding-right: calc(var(--ll-timeline-inset) - var(--ll-sb));
+  --lm-max: 62cqw;
+  --lm-gap: 14px;
+}
+/* 没有内容时的一块：居中的 Empty，也是主栏的滚动区 */
+.sx-note {
+  display: flex;
+  flex-direction: column;
+}
+.sx-note > .ll-empty {
+  margin-block: auto;
+}
+/* 时间线顶上的小提示（「加载中」「重试」）要点得到 */
+.sx-tl .log-pill {
+  pointer-events: auto;
+}

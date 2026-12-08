@@ -667,8 +667,8 @@
   min-height: 0;
   display: flex;
   box-sizing: border-box;
-  /* 上面让开窗口的标题栏；窗口的圆角 26 减去外边距 14，里面这块是 12；左边 28 是中栏的滚动条到右栏的距离 */
-  padding: var(--head-h) 14px 14px 28px;
+  /* 窗口的圆角 26 减去外边距 14，里面这块是 12；左边 28 是中栏的滚动条到右栏的距离 */
+  padding: 0 var(--ll-space-14) var(--ll-space-14) calc(var(--ll-space-24) + var(--ll-space-4));
 }
 .st-dswap {
   flex: 1 1 auto;

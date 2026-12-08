@@ -13,7 +13,6 @@ import {
   clearDescription,
   countText,
   currentOf,
-  entryLabel,
   failedText,
   isEmptyMemory,
   memoryOn,
@@ -24,7 +23,7 @@ import {
   whoOf,
 } from './memory-rules';
 
-/* 记忆的纯逻辑：入口的字、小字那一行、时间的写法、字数怎么数、自己先查的几条、代号换成字、矮的窗口、开关 */
+/* 记忆的纯逻辑：头的字、小字那一行、时间的写法、字数怎么数、自己先查的几条、代号换成字、矮的窗口、开关 */
 
 const NOW = new Date(2026, 11, 4, 12, 0);
 const at = (y: number, mo: number, d: number, h: number, mi: number) =>
@@ -77,13 +76,7 @@ describe('内容的整理和字数', () => {
   });
 });
 
-describe('入口、头、修改框的字', () => {
-  it('入口：有记忆写条数，没有写「记忆」', () => {
-    expect(entryLabel(14)).toBe('14 条记忆');
-    expect(entryLabel(1)).toBe('1 条记忆');
-    expect(entryLabel(0)).toBe('记忆');
-  });
-
+describe('头、修改框的字', () => {
   it('头里的数、修改框下面的字数、「最近的改动」后面的数', () => {
     expect(countText(14, 100)).toBe('14 / 100');
     expect(charsText('  你好  世界 ', 200)).toBe('5 / 200');
@@ -94,7 +87,9 @@ describe('入口、头、修改框的字', () => {
 });
 
 describe('时间和一条的小字', () => {
-  it('今年的写月-日 时:分，补零；不是今年的带年份', () => {
+  it('时间和全站一样：今天写时分，昨天写「昨天」，更早的写月-日 时:分（补零），不是今年的带年份', () => {
+    expect(stamp(at(2026, 12, 4, 9, 7), NOW)).toBe('09:07');
+    expect(stamp(at(2026, 12, 3, 23, 59), NOW)).toBe('昨天');
     expect(stamp(at(2026, 1, 5, 9, 7), NOW)).toBe('01-05 09:07');
     expect(stamp(at(2025, 11, 20, 14, 2), NOW)).toBe('2025-11-20 14:02');
     expect(stamp('不是时间', NOW)).toBe('');
@@ -172,30 +167,30 @@ describe('最近的改动', () => {
   const backup = (kind: 'delete' | 'update', more: Partial<MemoryBackup> = {}): MemoryBackup => ({
     id: 1,
     kind,
-    changedAt: at(2026, 12, 3, 14, 2),
+    changedAt: at(2026, 11, 30, 14, 2),
     changedBy: 'assistant',
     memory: memory(),
     ...more,
   });
 
   it('标题：删除、更新加时间', () => {
-    expect(backupTitle(backup('delete'), NOW)).toBe('删除 · 12-03 14:02');
-    expect(backupTitle(backup('update'), NOW)).toBe('更新 · 12-03 14:02');
+    expect(backupTitle(backup('delete'), NOW)).toBe('删除 · 11-30 14:02');
+    expect(backupTitle(backup('update'), NOW)).toBe('更新 · 11-30 14:02');
   });
 
   it('整理改的（changedBy 是 curate）写「删除 · 整理 · 时间」「更新 · 整理 · 时间」', () => {
     expect(backupTitle(backup('delete', { changedBy: 'curate' }), NOW)).toBe(
-      '删除 · 整理 · 12-03 14:02',
+      '删除 · 整理 · 11-30 14:02',
     );
     expect(backupTitle(backup('update', { changedBy: 'curate' }), NOW)).toBe(
-      '更新 · 整理 · 12-03 14:02',
+      '更新 · 整理 · 11-30 14:02',
     );
   });
 
   it('核心服务太旧、没给 changedBy 时按洛璃改的写', () => {
     const old = { ...backup('delete') } as Partial<MemoryBackup>;
     delete old.changedBy;
-    expect(backupTitle(old as MemoryBackup, NOW)).toBe('删除 · 12-03 14:02');
+    expect(backupTitle(old as MemoryBackup, NOW)).toBe('删除 · 11-30 14:02');
   });
 
   it('最下面的说明：天数用接口给的，名字用助手的名字', () => {

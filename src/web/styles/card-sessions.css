@@ -1,6 +1,6 @@
 /* ---------- 会话的卡片：左边列表、右边预览 ----------
    标记在 widgets/sessions/SessionsCard.tsx、PreviewLog.tsx。左边一列宽 340，字对在 20 的线上；右边是预览，字和图形也离中间那道线 20。
-   预览里群友的气泡左边、洛璃的气泡右边各留 56：20 加头像 28 加间隔 8，群友的头像（28）在左边留出的那一条里。 */
+   预览里群友的气泡左边、洛璃的气泡右边各留 56：20 加头像 28 加间隔 8，群友的头像（28）在左边留出的那一条里（消息的零件 log-parts.css）。 */
 .dk-sess {
   --dk-av: 28px; /* 预览里群友头像的直径 */
   flex: 1;
@@ -31,22 +31,7 @@
 .dk-sess-list > [role='listitem'] {
   flex: none;
 }
-.dk-conv {
-  cursor: pointer;
-}
-/* 键盘焦点的框画在行里面（列表会裁切行外面的一圈） */
-.dk-conv:focus-visible {
-  outline-offset: -2px;
-}
-.dk-conv-event {
-  color: var(--ll-fg-dim);
-}
-.dk-conv .ll-row-meta[data-tone='run'] {
-  color: var(--ll-star);
-}
-.dk-conv .ll-row-meta[data-tone='err'] {
-  color: var(--ll-danger);
-}
+/* 会话的一行（.conv-row）共用的样式在 sessions.css */
 
 /* 右边：选中会话的预览 */
 .dk-pv {
@@ -57,6 +42,8 @@
   flex-direction: column;
   border-left: 1px solid var(--ll-line);
   container-type: inline-size;
+  /* 预览里一条消息的最大宽度（消息的零件在 log-parts.css，宽度由放它的地方定） */
+  --lm-max: min(72cqw, 640px);
 }
 .dk-pv-head {
   flex: none;
@@ -116,47 +103,4 @@
 }
 .dk-pv-list :is(button, a) {
   pointer-events: none;
-}
-/* 一条消息：外层是纵向的 flex（库的气泡靠 align-self 靠边）；群友的头像放在左边留出的那一条里，和气泡的顶对齐（名字一行的下面） */
-.dk-pv-msg {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.dk-pv-msg .ll-msg {
-  max-width: min(72cqw, 640px);
-}
-.dk-pv-av {
-  position: absolute;
-  top: calc(11.5px * 1.55 + var(--ll-space-4));
-  right: 100%;
-  margin-right: var(--ll-space-8);
-}
-/* 同一个人连着说的：只有第一条带头像和名字，后面的靠得近一点 */
-.dk-pv-msg[data-cont] .ll-msg-meta {
-  display: none;
-}
-.dk-pv-msg[data-cont] {
-  margin-top: calc(var(--ll-space-4) - var(--ll-space-14));
-}
-.dk-pv-msg[data-kind='event'] {
-  align-items: center;
-}
-/* 「以下是新消息」：金色的字，两边各一道淡金的线 */
-.dk-pv-new {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-12);
-  font-size: var(--ll-text-sm);
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--ll-star);
-}
-.dk-pv-new::before,
-.dk-pv-new::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: color-mix(in srgb, var(--ll-star) 30%, transparent);
 }

@@ -1,100 +1,22 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
-import { Avatar, Button, Empty } from '@luoli/ui/controls';
-import { colorOf } from '@luoli/ui/chat';
-import type { ChatRole, ChatSide } from '@luoli/ui/chat';
-import { MsgBubble } from '../../components/Bubble';
-import { EventLine } from '../../components/EventLine';
+import { useEffect, useRef } from 'react';
+import { Button, Empty } from '@luoli/ui/controls';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
 import { useClipTop } from '../../lib/clip-top';
 import { usePushUp } from '../../lib/push-up';
-import { fmtDay } from '../../lib/util';
-import { partsOfRow } from '../../model/bubble';
 import { db } from '../../model/db';
-import { eventOf } from '../../model/events';
 import { useLinkPhase } from '../../model/link';
-import { authorOf } from '../../model/parts';
-import { quotesOf } from '../../model/quote';
 import { useBusRev } from '../../model/rev';
 import { replyInfo } from '../../model/replyInfo';
 import { getSource } from '../../model/source';
-import type { MsgRow } from '../../model/types';
-import { useAssistantName } from '../../model/who';
+import { LogMsg, LogNew, peerOf } from './LogParts';
 import { headOf, previewEntries } from './preview-rules';
 
 /* 「会话」卡片右边预览里的消息：最近的几条，只读、不能滚，贴着底往上排（上边缘淡出在样式里，styles/card-sessions.css）。
-   气泡、事件行、引用行、文件块用的是全屏时间线同一套零件（库的气泡、components/EventLine）；这里自己排：
-   - 群友的气泡靠左、洛璃和自己的靠右；群友的头像（28）在气泡左边留出的一条里，同一个人连着说的只有第一条带头像和名字；
+   气泡、事件行、引用行、文件块、头像、「以下是新消息」用的是全屏时间线同一套零件（LogParts.tsx）；这里自己排：
    - 已读位置之后的第一条前面画「以下是新消息」（preview-rules.ts 的 previewEntries）；
    - 新来的消息淡入、整排往上推一下；打开时已有的、重连补进来的不放。
    看预览不算已读：这里不报「看过」，已读照旧只在全屏的时间线滚到最底下时前进。 */
-
-type Who = { id: string; name: string } | null;
-
-/** 一条消息的发言人：只有群友的（不是洛璃、不是事件，也不是网页会话里自己的）有，其余是 null */
-function peerOf(row: MsgRow, web: boolean): Who {
-  if (row.role === 'assistant' || eventOf(row) || web) return null;
-  const a = authorOf(row);
-  return a ? { id: a.id ?? '', name: a.name ?? '' } : { id: '', name: '' };
-}
-
-const PreviewMsg = memo(function PreviewMsg({
-  row,
-  web,
-  who,
-  head,
-  isNew,
-  failReason,
-}: {
-  row: MsgRow;
-  web: boolean;
-  who: Who;
-  /** 带头像和名字（群友连着说的第一条） */
-  head: boolean;
-  isNew: boolean;
-  failReason?: string;
-}) {
-  const luoli = useAssistantName();
-  const meta = row.message.metadata;
-  const quotes = useMemo(() => quotesOf(meta, luoli), [meta, luoli]);
-  if (eventOf(row))
-    return (
-      <div className="dk-pv-msg" data-kind="event">
-        <EventLine row={row} isNew={isNew} />
-      </div>
-    );
-  const isA = row.role === 'assistant';
-  const role: ChatRole = isA ? 'assistant' : web ? 'self' : 'other';
-  const side: ChatSide = isA || web ? 'end' : 'start';
-  const author = authorOf(row);
-  return (
-    <div className="dk-pv-msg" data-side={side} data-cont={who && !head ? '' : undefined}>
-      {who && head && (
-        <Avatar
-          className="dk-pv-av"
-          size={28}
-          name={who.name}
-          color={colorOf(who.id || who.name)}
-          aria-hidden="true"
-        />
-      )}
-      <MsgBubble
-        role={role}
-        side={side}
-        name={isA ? luoli : (author?.name ?? '')}
-        colorKey={author?.id || author?.name || ''}
-        label={fmtDay(Date.parse(row.createdAt))}
-        parts={partsOfRow(row)}
-        quotes={quotes}
-        aborted={meta?.aborted}
-        failed={meta?.failed}
-        failReason={failReason}
-        abortMark="（回复被中止）"
-        isNew={isNew}
-      />
-    </div>
-  );
-});
 
 function Note({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
@@ -167,16 +89,11 @@ export function PreviewLog({ convId }: { convId: string }) {
     <div className="dk-pv-log" role="log" aria-label="最近的消息" ref={box}>
       <div className="dk-pv-list" ref={list}>
         {entries.map((e) => {
-          if (e.kind === 'new')
-            return (
-              <div className="dk-pv-new" key="new">
-                <span>以下是新消息</span>
-              </div>
-            );
+          if (e.kind === 'new') return <LogNew key="new" />;
           const k = i++;
           const row = e.row;
           return (
-            <PreviewMsg
+            <LogMsg
               key={row.id}
               row={row}
               web={web}

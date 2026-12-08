@@ -1,5 +1,5 @@
 import type { ChatQuote } from '@luoli/ui/chat';
-import { fmtDay } from '../lib/util';
+import { formatTime } from '@luoli/ui/controls';
 import type { MsgRow } from './types';
 
 /* 转发自哪里、回复了哪一条（ADR-0020）：用户消息的 metadata.forward、metadata.replyTo，面板标出来的两处
@@ -33,7 +33,7 @@ export function quoteMetaOf(meta: Meta): QuoteMeta | undefined {
 export function quotesOf(
   meta: QuoteMeta | undefined,
   assistantName: string,
-  time: (ms: number) => string = fmtDay,
+  time: (ms: number) => string = (ms) => formatTime(ms),
 ): ChatQuote[] | undefined {
   const out: ChatQuote[] = [];
   const f = meta?.forward;

@@ -77,7 +77,7 @@ export function registerWidget(def: WidgetDef) {
 }
 
 /** 部件自己的颜色：定义里的 litHue（跟着状态变）有就用它，没有就是 lit.hue。不看连接。
-    内容里用部件色的地方（渐变字、标签、刻度、曲线）用它（卡片、全屏窗口写成 --w-hue，app.css 的 .w-body、desk.css 的 .dk-body 接成内容里的 --ll-lit-hue）：
+    内容里用部件色的地方（渐变字、标签、刻度、曲线）用它（卡片、全屏窗口写成 --w-hue，app.css 的 .w-view、desk.css 的 .dk-body 接成内容里的 --ll-lit-hue）：
     它不过渡，换了就是新颜色，连接断开、恢复时也不变（这几个部件断开时内容换成了提示，用不到它） */
 export const contentHueOf = (def: WidgetDef): string => def.litHue?.() ?? def.lit.hue;
 /** 部件此刻的光的颜色（光、点、亮边用，写成 --ll-lit-hue，换色走 0.9 秒的过渡）：和核心服务的连接断了（link 的 down）时

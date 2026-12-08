@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import type { CSSProperties } from 'react';
 import { IconSessions } from '../../components/icons';
-import { Pane } from '@luoli/ui/scroll';
-import { IconButton, Roll, Tag } from '@luoli/ui/controls';
-import { IconChevronLeft } from '@luoli/ui/icons';
+import { Count, Roll, Tag, Title } from '@luoli/ui/controls';
+import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
 import { useStore } from '@luoli/ui/store';
 import { bus } from '../../model/bus';
 import type { BusEventName } from '../../model/bus';
@@ -13,8 +13,9 @@ import { SessionsCard } from './SessionsCard';
 import { previewOf, unreadTotal } from './preview-rules';
 import { ConvList, emptyOf, KIND_LABEL, lightUp } from './ConvList';
 import { dropGone, pickConv, sessState } from './sessionsState';
-import { MemoryChips } from './MemoryEntry';
 import { Timeline } from './Timeline';
+import { RelatedCol } from '../related/RelatedCol';
+import { getDef, hueOf } from '../../state/desk';
 import type { ViewProps, WidgetDef } from '../types';
 
 const EVENTS: BusEventName[] = [
@@ -31,36 +32,30 @@ const EVENTS: BusEventName[] = [
   'link',
 ];
 
-/* 全屏：左边列表（宽 240–300px，标题「全部会话」加个数），右边选中会话的时间线；窄屏分两层。
-   两栏各是一个窗格：窗口标题浮在两栏上面，各栏自己的头部浮在各自的内容上面 */
+/* 全屏：三栏（库的 Col）：左边全部会话的列表，中间选中会话的时间线，右边这个会话的记忆、任务、信息（RelatedCol）。
+   - 选中哪个：「此刻」点「在会话中打开」、卡片上双击一行带着会话进来的先用它；其余是共用状态里选过的（窗口里开着、上次选过的）；
+     没选过或已经不在了，就是桌面卡片上预览着的那个（卡片预览哪个见 preview-rules.ts 的 previewOf），也就是排在最前面、有未读的，没有未读是最近有消息的；
+   - 选中一个会话只是打开它；算「看过」由时间线看有没有滚到最底下；
+   - 中间的栏头盖在时间线上面（内容从它下面滚过去）；窗口最小宽 1200，不为窄屏另排。 */
 function FullView({ params }: ViewProps) {
   const rev = useBusRev(EVENTS);
   const phase = useLinkPhase();
   const convs = phase === 'ready' ? db.sorted() : [];
   const st = useStore(sessState, (s) => s);
-  /* 窄屏的两层（列表、详情）：从会话列表点一行、「此刻」里「在会话中打开」带着会话进来时直接看详情，其余看列表 */
-  const [detail, setDetail] = useState(!!params?.convId);
   /* 从「此刻」点「在会话中打开」带来的会话：这一帧先照它显示，layout effect 里再写进共用的状态，之后以共用的状态为准 */
   const asked = params?.convId && db.conv(params.convId) ? params.convId : null;
   const applied = useRef<string | null>(null);
   const fromParams = asked && applied.current !== asked ? asked : null;
-  /* 选中哪个：共用状态里的（窗口里开着、上次选过的），不在了或没选过就第一个 */
-  const selected = fromParams ?? (db.conv(st.cur) ? st.cur : (convs[0]?.id ?? null));
+  const selected = fromParams ?? (db.conv(st.cur) ? st.cur : previewOf(convs, st.pv));
   useLayoutEffect(() => {
     if (fromParams) {
       applied.current = fromParams;
       pickConv(fromParams);
-      setDetail(true);
     } else if (selected && st.cur !== selected) {
-      /* 自动选的第一个也记下来，免得之后第一个换了、选中的跟着跳；不算「选过」，不改窗口停在哪一层 */
+      /* 自动选的也记下来，免得之后默认的换了、选中的跟着跳 */
       sessState.set({ cur: selected });
     }
   }, [fromParams, selected, st.cur]);
-  /* 选中一个会话只是打开它；算「看过」由时间线看有没有滚到最底下 */
-  const select = (id: string) => {
-    pickConv(id);
-    setDetail(true);
-  };
   useEffect(
     () =>
       bus.on('message', ({ convId, row }) => {
@@ -70,54 +65,46 @@ function FullView({ params }: ViewProps) {
     [selected],
   );
   const c = db.conv(selected);
+  const def = getDef('sessions');
   return (
-    <div className={'sess' + (detail ? ' is-detail' : '')}>
-      <Pane
-        className="sess-side is-side"
-        top={
-          <div className="sess-side-head">
-            <span>全部会话</span>
-            <span>{phase === 'ready' ? `${convs.length} 个` : ''}</span>
-          </div>
-        }
-      >
-        <ConvList
-          convs={convs}
-          selectedId={selected}
-          onPick={(id) => select(id)}
-          rev={rev}
-          label="会话列表"
-          empty={emptyOf(phase)}
-        />
-      </Pane>
-      <Pane
-        className="sess-main is-main"
-        top={
-          <div className="sess-main-head">
-            <IconButton
-              className="sess-back"
-              title="返回列表"
-              aria-label="返回列表"
-              onClick={() => {
-                setDetail(false);
-              }}
-            >
-              <IconChevronLeft />
-            </IconButton>
-            <h3>{c ? c.title : '没有选中的会话'}</h3>
+    <>
+      <Col side="left" aria-label="会话列表">
+        <ColHead>
+          <Title level="sec" count={phase === 'ready' ? `${convs.length} 个` : undefined}>
+            全部会话
+          </Title>
+        </ColHead>
+        <ColScroll style={{ '--ll-scroll-pt': '0px' } as CSSProperties}>
+          <ConvList
+            bleed
+            convs={convs}
+            selectedId={selected}
+            onPick={pickConv}
+            rev={rev}
+            label="会话列表"
+            empty={emptyOf(phase)}
+          />
+        </ColScroll>
+      </Col>
+      <Col side="main" aria-label="消息">
+        <ColHead>
+          <HeadLine>
+            <Title level="page" className="sx-title">
+              <span title={c?.title}>{c ? c.title : '没有选中的会话'}</span>
+            </Title>
             {c && <Tag>{KIND_LABEL[c.kind]}</Tag>}
-            <span className="sess-meta">
-              {c
-                ? `${c.messages} 条消息 · ${c.segments} 段${c.platformConversationId ? ' · id ' + c.platformConversationId : ''}`
-                : ''}
-            </span>
-            {c && <MemoryChips convId={c.id} />}
-          </div>
-        }
-      >
+            {c && <Count>{`${c.messages} 条消息 · ${c.segments} 段`}</Count>}
+          </HeadLine>
+        </ColHead>
         <Timeline convId={selected} />
-      </Pane>
-    </div>
+      </Col>
+      <RelatedCol
+        scope="sessions"
+        convId={selected}
+        hue={def ? hueOf(def) : undefined}
+        label="这个会话相关"
+      />
+    </>
   );
 }
 export const SESSIONS_DEF: WidgetDef = {

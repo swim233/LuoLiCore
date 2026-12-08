@@ -38,6 +38,30 @@ describe('Window 和栏', () => {
     expect(out).not.toContain('ll-win-actions');
     expect(out).not.toContain('--ll-lit-hue');
   });
+  it('bare：不画光面的外框（没有 .ll-lit、光和抖动、亮边），只留标题栏和栏；写在根上的类名、属性照给', () => {
+    const out = html(
+      h(
+        Window,
+        {
+          title: '会话',
+          count: '14 个',
+          hue: '#6fb6ff',
+          bare: true,
+          className: 'x',
+          'aria-label': '会话（全屏）',
+        },
+        h(Col, { side: 'main' }, '主栏'),
+      ),
+    );
+    expect(out.startsWith('<div class="ll-win x" data-bare=""')).toBe(true);
+    expect(out).not.toContain('ll-lit');
+    expect(out).not.toContain('--ll-lit-hue');
+    expect(out).toContain('aria-label="会话（全屏）"');
+    // 标题栏里点的颜色照给，栏照放在 .ll-win-body 里
+    expect(out).toContain('--ll-title-c:#6fb6ff');
+    expect(out.indexOf('ll-win-head')).toBeLessThan(out.indexOf('ll-win-body'));
+    expect(out.indexOf('ll-win-body')).toBeLessThan(out.indexOf('data-side="main"'));
+  });
   it('Col：左栏、右栏是 <aside>，主栏是 <section>，side 写成 data-side', () => {
     expect(html(h(Col, { side: 'left' }))).toBe('<aside class="ll-col" data-side="left"></aside>');
     expect(html(h(Col, { side: 'right', className: 'x' }))).toBe(

@@ -215,16 +215,18 @@ function ChatView() {
           </>
         }
       >
-        <ConvList
-          convs={convs}
-          selectedId={cur}
-          onPick={(id) => {
-            switchTo(id);
-            setDetail(true);
-          }}
-          rev={db.rev}
-          label="对话列表"
-        />
+        <div className="list ll-pane-sc">
+          <ConvList
+            convs={convs}
+            selectedId={cur}
+            onPick={(id) => {
+              switchTo(id);
+              setDetail(true);
+            }}
+            rev={db.rev}
+            label="对话列表"
+          />
+        </div>
       </Pane>
       <Pane
         className="chat sess-main is-main"

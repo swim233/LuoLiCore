@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { IconButton } from '@luoli/ui/controls';
 import { IconRestore } from '@luoli/ui/icons';
 import { LitLayers } from '@luoli/ui/lit';
+import { Window } from '@luoli/ui/layout';
 import { getDef, useWidgetRefresh } from '../state/desk';
 import { activate, closeFull } from '../state/actions';
 import { fsFace } from './faces';
@@ -14,10 +15,10 @@ interface Props {
   params: FullParams;
 }
 
-/* 全屏的窗口：光面（库的 .ll-lit，光和抖动两层由 <LitLayers /> 渲染，颜色和圆心来自部件的定义 def.lit，光按窗口放大，见 app.css 的 --ll-lit-scale），
-   没有入场、退场。部件的内容（.w-body，里面是窗格）铺满整块，标题栏（.w-head）浮在最上面，右边只有「还原」；
-   四周的细线（.w-vig，库的 .ll-lit-line）画在窗格的模糊上面、浮层下面，不跟着被糊开（层次见 @luoli/ui 的 scroll/pane.css、Pane.tsx）。
-   桌面上的卡片是另一个组件（DeskCard.tsx） */
+/* 全屏的窗口：外框是光面（库的 .ll-lit，光和抖动两层由 <LitLayers /> 渲染，颜色和圆心来自部件的定义 def.lit，光按窗口放大，见 app.css 的 --ll-lit-scale），
+   由这里画（形变要动它），没有入场、退场；里面是库的窗口（Window bare：只管标题栏和栏的排法）：标题栏是真的一行（高 48，「● 名字 计数」，右边只有「还原」），
+   下面是部件的内容（.w-view）。六个全屏都走这一个接法：重排过的部件的内容直接是几栏（Col），还没重排的是一整块窗格（窗格顶上不再空出标题栏的高度，见 .w-view）。
+   四周的细线（.w-vig，库的 .ll-lit-line）盖在内容上面。桌面上的卡片是另一个组件（DeskCard.tsx） */
 export const WidgetWindow = memo(function WidgetWindow({ id, winKey, params }: Props) {
   const def = getDef(id)!;
   useWidgetRefresh(def);
@@ -39,28 +40,29 @@ export const WidgetWindow = memo(function WidgetWindow({ id, winKey, params }: P
         style={litVarsOf(def)}
       >
         <LitLayers />
-        <header
-          className="w-head"
-          onDoubleClick={(ev) => {
-            if (!(ev.target as Element).closest('.w-btns')) void closeFull();
-          }}
-        >
-          <i className="w-dot" aria-hidden="true" />
-          <h2 className="w-title">{def.name}</h2>
-          <span className="w-sub">{sub}</span>
-          <div className="w-btns">
+        <Window
+          bare
+          title={def.name}
+          count={sub || undefined}
+          actions={
             <IconButton
+              edge="end"
               title="还原（双击标题栏、按 Esc 或点窗口外面）"
               aria-label="还原"
               onClick={() => void closeFull()}
             >
               <IconRestore />
             </IconButton>
+          }
+          onDoubleClick={(ev) => {
+            const t = ev.target as Element;
+            if (t.closest('.ll-win-head') && !t.closest('.ll-win-actions')) void closeFull();
+          }}
+        >
+          <div className="w-view">
+            <def.View params={params} handle={def._h!} />
           </div>
-        </header>
-        <div className="w-body">
-          <def.View params={params} handle={def._h!} />
-        </div>
+        </Window>
         <i className="w-vig ll-lit-line" aria-hidden="true" />
       </div>
     </section>

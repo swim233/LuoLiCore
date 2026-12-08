@@ -25,7 +25,7 @@ import { Terminal } from './Terminal';
 import type { ViewProps, WidgetDef } from '../types';
 
 /* 「此刻」有两处：全屏（NowFull，最多 3 栏并排）和顶栏状态钮点开的小窗（NowPop，桌面上浮出来；样式在 styles/now-pop.css）。「此刻」不是桌面上的部件，没有卡片。
-   窗口里上面一块（大徽记、状态名、一行说明）、下面是终端。全屏时上面那一块浮在终端上面；终端是窗格，它顶上空出的高度（--ll-pane-head）是标题栏加这一块，
+   窗口里上面一块（大徽记、状态名、一行说明）、下面是终端。全屏时上面那一块浮在终端上面；终端是窗格，它顶上空出的高度（--ll-pane-head）是这一块的高度，
    量出来写在 .now 上，几栏共用；小窗里上面一块是一块平的，终端在它下面 */
 function useNowSessions() {
   const [n, setN] = useState(0);
@@ -62,7 +62,7 @@ function useNowTop() {
     const now = el?.parentElement;
     if (!el || !now) return;
     const fit = () => {
-      const v = `calc(var(--head-h) + ${el.offsetHeight}px)`;
+      const v = `${el.offsetHeight}px`;
       if (now.style.getPropertyValue('--ll-pane-head') !== v)
         now.style.setProperty('--ll-pane-head', v);
     };
@@ -146,7 +146,7 @@ function BadgeSpot({ size }: { size: number }) {
 }
 
 /* ---------- 全屏：最多 3 栏并排（不分形态，样子没变） ----------
-   上面那一块和窗口标题一起浮在终端上面（贴在标题栏下面）；终端是窗格，它顶上空出的高度（--ll-pane-head）是标题栏加这一块，量出来写在 .now 上，几栏共用 */
+   上面那一块浮在终端上面（贴在标题栏下面）；终端是窗格，它顶上空出的高度（--ll-pane-head）是这一块的高度，量出来写在 .now 上，几栏共用 */
 function NowFull({ handle }: { handle: ViewProps['handle'] }) {
   const { snap, list, last, where } = useNowInfo();
   const topRef = useNowTop();

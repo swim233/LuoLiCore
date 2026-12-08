@@ -1,26 +1,18 @@
-import { memo } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
-import { Badge, Empty, RowButton } from '@luoli/ui/controls';
+import { AnimatePresence, motion } from 'motion/react';
+import { Avatar, Badge, Empty, RowButton, Time } from '@luoli/ui/controls';
+import { colorOf } from '@luoli/ui/chat';
 import { DUR_VANISH, EASE_OUT } from '@luoli/ui/easing';
 import { motionOn as motionNow, useMotionOn } from '@luoli/ui/motion';
 import { morphStore } from '../../shell/morph';
-import { fmtShort } from '../../lib/util';
 import { db } from '../../model/db';
 import type { LinkPhase } from '../../model/link';
 import { status } from '../../model/status';
 import { useAssistantName } from '../../model/who';
-import { useGlide } from '@luoli/ui/scroll';
 import type { Conversation, ConvKind } from '../../model/types';
 
-/* 会话行：左边 34px 的圆角方块图标，中间标题和最近一条消息预览，右边时间和未读数 */
-export const KIND_TEXT: Record<ConvKind, string> = {
-  group: '群',
-  private: '私',
-  cli: '>_',
-  web: '网',
-  other: '·',
-};
+/* 会话的列表：全屏「会话」的左栏、桌面上「会话」卡片的左边用同一种行（库的两行的行：头像 34、标题、最后一条的预览、右边时间和未读数）。
+   一行的写法在 ConvRowButton；全屏里的列表（ConvList）另外带新条目进入、删除收起、顺序变了位移的动画。 */
 export const KIND_LABEL: Record<ConvKind, string> = {
   group: 'Telegram 群',
   private: 'Telegram 私聊',
@@ -36,62 +28,63 @@ export function emptyOf(phase: LinkPhase) {
   return <Empty title="还没有会话">群里有人发言后，会话会出现在这里</Empty>;
 }
 
-/** 会话右边那一格写什么：正在回复、出错时是「回复中…」「出错」（tone 说是哪种），别的是最后一条消息的时间 */
-export function sideOf(conv: Conversation): { text: string; tone?: 'run' | 'err' } {
-  const st = status.conv.get(conv.id);
-  if (st)
-    return st.state === 'error' ? { text: '出错', tone: 'err' } : { text: '回复中…', tone: 'run' };
-  return { text: fmtShort(Date.parse(conv.lastAt)) };
+/** 头像：命令行会话是 >_，别的是标题的第一个字（真图是以后的事）。颜色按会话 id 定 */
+export function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
+  return (
+    <Avatar
+      size={size}
+      name={conv.title}
+      mark={conv.kind === 'cli' ? '>_' : undefined}
+      color={colorOf(conv.id)}
+      aria-hidden="true"
+    />
+  );
 }
 
-const ConvRow = memo(function ConvRow({
+/** 一行：整行是按钮。右边正在回复、出错时写「回复中…」「出错」，别的是最后一条消息的时间；未读数是徽标 */
+export function ConvRowButton({
   conv,
+  className,
   selected,
-  rev,
-  onPick,
+  onClick,
+  onDoubleClick,
 }: {
   conv: Conversation;
+  className?: string;
   selected?: boolean;
-  rev: number;
-  onPick: (id: string) => void;
+  onClick: () => void;
+  onDoubleClick?: () => void;
 }) {
-  void rev;
   useAssistantName(); // 助手的名字变了，预览里的名字跟着变
   const n = conv.unread;
   const last = db.previewOf(conv) || '还没有消息';
   const st = status.conv.get(conv.id);
-  const { text: time } = sideOf(conv);
   return (
     <RowButton
-      className={'conv-item' + (n > 0 ? ' has-new' : '')}
+      className={'conv-row' + (className ? ' ' + className : '')}
+      data-conv={conv.id}
       selected={selected}
       aria-label={`${conv.title}，${n ? n + ' 条新消息，' : ''}${last}`}
-      onClick={() => onPick(conv.id)}
-      lead={
-        <span className="conv-ico" data-p={conv.kind} aria-hidden="true">
-          {KIND_TEXT[conv.kind] || '群'}
-        </span>
-      }
+      onClick={onClick}
+      onDoubleClick={onDoubleClick}
+      lead={<ConvAvatar conv={conv} size={34} />}
       title={conv.title}
-      sub={conv.last?.event ? <span className="is-event">{last}</span> : last}
+      sub={conv.last?.event ? <span className="conv-event">{last}</span> : last}
       side={
         <>
-          <span
-            className="ll-row-meta"
-            style={
-              st
-                ? { color: st.state === 'error' ? 'var(--ll-danger)' : 'var(--ll-star)' }
-                : undefined
-            }
-          >
-            {time}
-          </span>
+          {st ? (
+            <span className="ll-row-meta" data-tone={st.state === 'error' ? 'err' : 'run'}>
+              {st.state === 'error' ? '出错' : '回复中…'}
+            </span>
+          ) : (
+            <Time className="ll-row-meta" value={Date.parse(conv.lastAt)} />
+          )}
           <Badge>{n ? (n > 99 ? '99+' : String(n)) : ''}</Badge>
         </>
       }
     />
   );
-});
+}
 
 /* 全屏窗口在放大的过程中，列表行的 layout 投影会让整个窗口每帧重新栅格（第一次进全屏的头 400 ms 掉到 12–20 ms 一帧）。
    所以挂载在全屏形变里的列表先不开 layout，形变结束后再开；平时（桌面、形变之外挂载）照常开 */
@@ -123,7 +116,8 @@ function useLayoutAfterMorph(motionOn: boolean) {
 
 /* 列表：新条目进入（高度 0 → 实际高度、淡入、从左 −16px 滑入，420 ms）；删掉的条目收起（高度 → 0、淡出、向右 16px，320 ms ease-in）；
    顺序变了位移 FLIP 420 ms；首次渲染和动画关掉时无动画。
-   列表自己是窗格的滚动区（.ll-pane-sc）；悬停时一块高亮跟着鼠标从一行滑到另一行（@luoli/ui/scroll 的 useGlide） */
+   rev 变了列表才重画（行里读的是数据层的当前值，行自己不订阅）。放在栏的滚动区（库的 ColScroll）里：用 bleed 时是库的 RowList 的样子
+   （字对在栏的线上、底往外多出 10），不用时是一列紧挨着的行（对话还没重排，放在窗格里） */
 export function ConvList({
   convs,
   selectedId,
@@ -131,6 +125,7 @@ export function ConvList({
   rev,
   label,
   empty,
+  bleed,
 }: {
   convs: Conversation[];
   selectedId?: string | null;
@@ -138,13 +133,18 @@ export function ConvList({
   rev: number;
   label: string;
   empty?: React.ReactNode;
+  bleed?: boolean;
 }) {
+  void rev;
   const motionOn = useMotionOn();
   const layoutOn = useLayoutAfterMorph(motionOn);
-  const g = useGlide<HTMLDivElement>('.conv-item');
   return (
-    <div className="list ll-pane-sc" role="list" aria-label={label} ref={g.list}>
-      <i className="ll-glide" ref={g.glide} aria-hidden="true" />
+    <div
+      className={bleed ? 'll-row-list conv-list' : 'conv-list'}
+      role="list"
+      aria-label={label}
+      data-bleed={bleed ? '' : undefined}
+    >
       <AnimatePresence initial={false}>
         {convs.map((c) => (
           <motion.div
@@ -171,11 +171,10 @@ export function ConvList({
               layout: { duration: 0.42, ease: EASE_OUT },
             }}
           >
-            <ConvRow
+            <ConvRowButton
               conv={c}
               selected={selectedId === undefined ? undefined : c.id === selectedId}
-              rev={rev}
-              onPick={onPick}
+              onClick={() => onPick(c.id)}
             />
           </motion.div>
         ))}
@@ -184,12 +183,10 @@ export function ConvList({
     </div>
   );
 }
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；桌面卡片里的行也一样（SessionsCard.tsx 的 data-conv） */
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；全屏列表、桌面卡片里的行都一样 */
 export function lightUp(convId: string) {
   if (!motionNow()) return;
-  for (const b of document.querySelectorAll(
-    `.li-wrap[data-id="${convId}"] > .conv-item, .dk-conv[data-conv="${convId}"]`,
-  )) {
+  for (const b of document.querySelectorAll(`.conv-row[data-conv="${convId}"]`)) {
     b.classList.remove('is-lit');
     void (b as HTMLElement).offsetWidth;
     b.classList.add('is-lit');
