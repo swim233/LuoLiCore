@@ -337,7 +337,7 @@ describe('整理的请求', () => {
       'delete_memory',
     ]);
     expect(curate!.toolChoice).toEqual({ type: 'auto' });
-    expect(summary!.toolChoice).toEqual({ type: 'none' });
+    expect(summary!.toolChoice).toEqual({ type: 'auto' });
   });
 
   it('记忆是空的：末尾不带记忆那一块，只有整理的指令', async () => {
@@ -422,7 +422,7 @@ describe('整理的请求', () => {
     ]);
     // 第 5 次是摘要请求
     expect(requestOf(model.doStreamCalls[4]).at(-1)).toMatch(/^user: （以下为系统指令/);
-    expect(model.doStreamCalls[4]!.toolChoice).toEqual({ type: 'none' });
+    expect(model.doStreamCalls[4]!.toolChoice).toEqual({ type: 'auto' });
     expect(done.result === 'compacted' && done.memory).toEqual({
       added: 3,
       updated: 0,
@@ -595,7 +595,7 @@ describe('不整理的情况', () => {
       expect(done.result).toBe('compacted');
       expect(done).not.toHaveProperty('memory');
       expect(model.doStreamCalls).toHaveLength(2);
-      expect(model.doStreamCalls[1]!.toolChoice?.type ?? 'none').toBe('none');
+      expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'auto' });
       expect((await s.store.calls()).map((call) => call.purpose)).toEqual(['reply', 'summary']);
     }
   });

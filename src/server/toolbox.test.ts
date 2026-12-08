@@ -821,7 +821,7 @@ describe('进行中的回复、摘要', () => {
     expect(await response.text()).toContain('compacted');
 
     const last = model.doStreamCalls.length - 1;
-    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'none' });
+    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'auto' });
     expect(namesOf(model, last)).toEqual(namesOf(model, last - 1));
     expect(namesOf(model, last)).toContain('call_service');
   });
@@ -908,7 +908,7 @@ describe('工具的开关', () => {
     expect(await response.text()).toContain('compacted');
 
     const last = model.doStreamCalls.length - 1;
-    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'none' });
+    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'auto' });
     expect(model.doStreamCalls[last]!.tools).toEqual(model.doStreamCalls[last - 1]!.tools);
     expect(namesOf(model, last)).not.toContain('read_feed');
     expect(namesOf(model, last)).toContain('try_monitor');

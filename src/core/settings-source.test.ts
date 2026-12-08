@@ -562,7 +562,7 @@ describe('这次回复不给的工具（disabledTools）', () => {
     expect((await conversation.compact({ by: { name: 'Alice' } })).result).toBe('compacted');
 
     expect(namesOf(model, 1)).toEqual(['beta']);
-    expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'none' });
+    expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'auto' });
   });
 });
 
@@ -715,7 +715,7 @@ describe('这次的工具清单（tools）', () => {
 
     expect(namesOf(model, 0)).toEqual(['alpha']);
     expect(namesOf(model, 1)).toEqual(['beta', 'gamma']);
-    expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'none' });
+    expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'auto' });
   });
 });
 

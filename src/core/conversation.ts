@@ -40,7 +40,7 @@ import {
   withUnreadable,
 } from './image-fallback.js';
 import { silentLogger, type Logger } from './logger.js';
-import { combineSteps, toCallTokens, toUsage } from './model.js';
+import { addUsage, combineSteps, toCallTokens, toUsage } from './model.js';
 import type {
   Author,
   ConversationEvent,
@@ -984,32 +984,25 @@ export function createConversation({
       notify: () => {},
       kind: { purpose: 'summary', summaryReason: reason },
     });
-    let text: string;
-    let usage: LanguageModelUsage;
-    let finishReason: string;
-    try {
-      const result = call.stream(
-        system,
-        [
-          ...(await prefix()),
-          ...(withMemory
-            ? [{ role: 'user' as const, content: memoryPrompt(texts, memories) }]
-            : []),
-          { role: 'user', content: summaryInstruction(texts, scope, maxChars, withMemory) },
-        ],
-        // 装了工具时带上同样的工具定义（去掉这次设置里不给的，和回复取法相同）：前缀与回复一致，缓存
-        // 照常命中；历史里的工具调用也有对应的定义。toolChoice 为 none，SDK 不执行工具
-        summaryTools.length > 0
-          ? {
-              tools: toToolSet(
-                summaryTools,
-                () => Promise.reject(new ToolError('摘要请求不执行工具')),
-                fileStore,
-              ),
-              toolChoice: 'none',
-            }
-          : undefined,
-      );
+    const messages: ModelMessage[] = [
+      ...(await prefix()),
+      ...(withMemory ? [{ role: 'user' as const, content: memoryPrompt(texts, memories) }] : []),
+      { role: 'user', content: summaryInstruction(texts, scope, maxChars, withMemory) },
+    ];
+    // 装了工具时带上同样的工具定义（去掉这次设置里不给的，和回复取法相同），历史里的工具调用也有对应的定义。
+    // 执行函数一律拒绝，SDK 默认只走 1 步，调了工具这一步也就结束了
+    const tools =
+      summaryTools.length > 0
+        ? toToolSet(
+            summaryTools,
+            () => Promise.reject(new ToolError('摘要请求不执行工具')),
+            fileStore,
+          )
+        : undefined;
+    const names = new Set(summaryTools.map((tool) => tool.definition.name));
+    /** 发一次摘要请求并读完；出错、超时、中止时抛出 */
+    const request = async (toolChoice: 'auto' | 'none') => {
+      const result = call.stream(system, messages, tools ? { tools, toolChoice } : undefined);
       // 流式重试时 result.text 只含成功那次的文本；出错、超时、中止都以流中的段告知
       let failure: { error: unknown } | undefined;
       for await (const part of result.stream) {
@@ -1023,13 +1016,59 @@ export function createConversation({
         }
       }
       if (failure) throw failure.error;
-      const [total, steps] = await Promise.all([result.totalUsage, result.steps]);
-      [text, finishReason] = await Promise.all([result.text, result.finishReason]);
-      // 与回复相同：缓存数、推理数按各步判断服务端报没报（摘要只有一步，结果与 total 一致）
-      usage = combineSteps(
+      const [total, steps, text, finishReason] = await Promise.all([
+        result.totalUsage,
+        result.steps,
+        result.text,
+        result.finishReason,
+      ]);
+      const toolCalls = steps.flatMap((step) => step.toolCalls);
+      return {
         total,
-        steps.map((step) => step.usage),
-      );
+        stepUsages: steps.map((step) => step.usage),
+        text,
+        finishReason,
+        toolCalls,
+        endedWithTools: finishReason === 'tool-calls' || toolCalls.length > 0,
+      };
+    };
+    let text: string;
+    let usage: LanguageModelUsage;
+    let finishReason: string;
+    try {
+      // toolChoice 用 auto（和回复相同），不用 none：DeepSeek 见到 tool_choice 为 none 时当作没有工具来拼提示，
+      // 工具定义（拼在 system 后面）和之前各轮的思考都不拼进去，前缀从 system 结束处起就和回复、整理记忆的
+      // 请求不一样了，只命中 system 那一截
+      const first = await request('auto');
+      let last = first;
+      let total = first.total;
+      let stepUsages = first.stepUsages;
+      if (first.endedWithTools) {
+        // 她在摘要里调了工具：这次的文字不当摘要（可能是空的，也可能是半截话），用 none 原样再发一次，用它
+        // 的结果（吃不到缓存，但结果正确）。两次算一次摘要：请求数、用量是两次之和，请求记录两次都记
+        logger.warn(
+          {
+            ...logFields,
+            finishReason: first.finishReason,
+            tools: first.toolCalls.map((toolCall) =>
+              names.has(toolCall.toolName) ? toolCall.toolName : '?',
+            ),
+          },
+          'summary.tool_call_retry',
+        );
+        abortSignal.throwIfAborted();
+        // 再发的那次从第 1 步数（模型调用表里摘要仍是 1 步）；请求记录里的尝试序号接着数
+        call.tracker.restart();
+        last = await request('none');
+        total = addUsage(first.total, last.total);
+        stepUsages = [...first.stepUsages, ...last.stepUsages];
+      }
+      // none 时她又调了工具（不该发生）：SDK 把它当作出错（ToolChoiceViolationError，流里的 error 段），上面照
+      // 摘要失败抛出；只报了 tool-calls、没有工具调用的，照摘要为空处理
+      text = last.endedWithTools ? '' : last.text;
+      finishReason = last.finishReason;
+      // 与回复相同：缓存数、推理数按各步判断服务端报没报
+      usage = combineSteps(total, stepUsages);
     } catch (error) {
       // 关闭会话时的中止不算失败，与 summary.aborted 的判断一致
       await call.record(
@@ -1608,7 +1647,9 @@ export function createConversation({
             if (!reason) return undefined;
             finalStep = true;
             logger.info({ ...logFields, reason, step: stepNumber + 1 }, 'reply.limit');
-            // 工具定义照旧发出（前缀不变，缓存不受影响），只是这一步不许调用。
+            // 工具定义照旧发出，只是这一步不许调用（SDK 只在 none 时不执行工具，所以不用 auto）。DeepSeek 见到
+            // tool_choice 为 none 时当作没有工具来拼提示（工具定义、之前各轮的思考都不拼进去），这一步只命中
+            // system 那一截；这一步几乎碰不到，不为它改。
             // 收尾提示不包标签，只加在这次请求的末尾，不写进历史
             return {
               toolChoice: 'none',

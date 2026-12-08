@@ -1194,7 +1194,7 @@ describe('日志', () => {
 });
 
 describe('摘要请求', () => {
-  it('装了工具时带上同样的工具定义与 system，toolChoice 为 none，历史里的工具调用照常发出，不执行工具', async () => {
+  it('装了工具时带上同样的工具定义与 system，toolChoice 为 auto（和回复相同），历史里的工具调用照常发出，不执行工具', async () => {
     const dice = diceTool();
     const model = scriptedModel(
       calls(call('dice', { sides: 6 })),
@@ -1213,7 +1213,7 @@ describe('摘要请求', () => {
 
     const summary = requestOf(model, 2);
     expect(summary.tools).toEqual(requestOf(model, 0).tools);
-    expect(summary.toolChoice).toEqual({ type: 'none' });
+    expect(summary.toolChoice).toEqual({ type: 'auto' });
     expect(summary.prompt[0]).toEqual(requestOf(model, 0).prompt[0]);
     expect(messagesOf(model, 2).slice(1, 3)).toEqual([
       'assistant: <call dice {"sides":6,"label":"d"}>',
@@ -1221,6 +1221,133 @@ describe('摘要请求', () => {
     ]);
     expect(dice.received).toHaveLength(1);
     expect((await store.currentSegment()).priorSummary).toBe('Alice 掷了骰子，得 4。');
+  });
+
+  it('她在摘要里调了工具：这次的文字不当摘要，用 none 原样再发一次、用它的文字；不执行工具；模型调用表仍是一行（请求数、用量是两次之和）；日志一行 summary.tool_call_retry', async () => {
+    const dice = diceTool();
+    const model = scriptedModel(
+      answer('你好'),
+      calls(text('我先掷一下'), call('dice', { sides: 6 })),
+      answer('Alice 打了招呼。'),
+    );
+    const { conversation, store, entries, round } = setup({
+      model,
+      definitions: [dice.definition],
+    });
+    await round('你好');
+
+    expect((await conversation.compact({ by: alice })).result).toBe('compacted');
+
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(requestOf(model, 1).toolChoice).toEqual({ type: 'auto' });
+    expect(requestOf(model, 2).toolChoice).toEqual({ type: 'none' });
+    // 原样再发：system、消息、工具定义都相同
+    expect(requestOf(model, 2).prompt).toEqual(requestOf(model, 1).prompt);
+    expect(requestOf(model, 2).tools).toEqual(requestOf(model, 1).tools);
+    expect(dice.received).toEqual([]);
+    expect((await store.currentSegment()).priorSummary).toBe('Alice 打了招呼。');
+    expect((await store.calls()).filter((row) => row.purpose === 'summary')).toEqual([
+      expect.objectContaining({
+        outcome: 'completed',
+        finishReason: 'stop',
+        attempts: 2,
+        steps: 1,
+        toolCalls: 0,
+        inputTokens: 2,
+        outputTokens: 2,
+      }),
+    ]);
+    expect(logsOf(entries, 'summary.tool_call_retry')).toEqual([
+      {
+        level: 'warn',
+        msg: 'summary.tool_call_retry',
+        fields: expect.objectContaining({
+          conversationId: 'c1',
+          purpose: 'summary',
+          reason: 'manual',
+          finishReason: 'tool-calls',
+          tools: ['dice'],
+        }),
+      },
+    ]);
+    // 没有文字的工具调用、不认识的工具同样再发；不认识的工具名不记原文
+    const quiet = scriptedModel(
+      answer('你好'),
+      calls(call('dice', { sides: 6 }), call('秘密工具', {}, 'call-x')),
+      answer('Alice 打了招呼。'),
+    );
+    const second = setup({ model: quiet, definitions: [dice.definition] });
+    await second.round('你好');
+    expect((await second.conversation.compact({ by: alice })).result).toBe('compacted');
+    expect((await second.store.currentSegment()).priorSummary).toBe('Alice 打了招呼。');
+    expect(logsOf(second.entries, 'summary.tool_call_retry')[0]!.fields.tools).toEqual([
+      'dice',
+      '?',
+    ]);
+  });
+
+  it('用 none 再发的那次她又调了工具：SDK 当作出错，摘要失败，段不变；模型调用表一行 failed', async () => {
+    const dice = diceTool();
+    const model = scriptedModel(
+      answer('你好'),
+      calls(call('dice', { sides: 6 })),
+      calls(text('还是要掷'), call('dice', { sides: 6 })),
+    );
+    const { conversation, store, entries, round } = setup({
+      model,
+      definitions: [dice.definition],
+    });
+    await round('你好');
+    const before = await store.segments();
+
+    await expect(conversation.compact({ by: alice })).rejects.toThrow(
+      'even though tool choice was none',
+    );
+
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(await store.segments()).toEqual(before);
+    expect(dice.received).toEqual([]);
+    expect((await store.calls()).filter((row) => row.purpose === 'summary')).toEqual([
+      expect.objectContaining({ outcome: 'failed', attempts: 2 }),
+    ]);
+    expect(logsOf(entries, 'summary.tool_call_retry')).toHaveLength(1);
+    expect(logsOf(entries, 'summary.failed')).toHaveLength(1);
+  });
+
+  it('用 none 再发的那次只报了 tool-calls、没有工具调用：照摘要为空失败', async () => {
+    const dice = diceTool();
+    const model = scriptedModel(answer('你好'), calls(call('dice', { sides: 6 })), [
+      ...text('半截'),
+      finish('tool-calls'),
+    ]);
+    const { conversation, store, round } = setup({ model, definitions: [dice.definition] });
+    await round('你好');
+    const before = await store.segments();
+
+    await expect(conversation.compact({ by: alice })).rejects.toThrow('摘要为空');
+
+    expect(await store.segments()).toEqual(before);
+    expect((await store.calls()).filter((row) => row.purpose === 'summary')).toEqual([
+      expect.objectContaining({ outcome: 'empty', attempts: 2 }),
+    ]);
+  });
+
+  it('没有调工具时只发一次', async () => {
+    const dice = diceTool();
+    const model = scriptedModel(answer('你好'), answer('Alice 打了招呼。'));
+    const { conversation, store, entries, round } = setup({
+      model,
+      definitions: [dice.definition],
+    });
+    await round('你好');
+
+    expect((await conversation.compact({ by: alice })).result).toBe('compacted');
+
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect((await store.calls()).filter((row) => row.purpose === 'summary')).toEqual([
+      expect.objectContaining({ outcome: 'completed', attempts: 1, inputTokens: 1 }),
+    ]);
+    expect(logsOf(entries, 'summary.tool_call_retry')).toEqual([]);
   });
 });
 

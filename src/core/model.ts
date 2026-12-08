@@ -85,6 +85,38 @@ export function combineSteps(
   };
 }
 
+/**
+ * 两次调用的合计用量相加（摘要以调工具结束、用 none 再发一次时，两次合成一份）：每一项是两边报了的之和，
+ * 两边都没报为 undefined。不带原始用量：缓存命中与推理数要区分「没报」时，再交给 combineSteps 按各步判断
+ */
+export function addUsage(a: LanguageModelUsage, b: LanguageModelUsage): LanguageModelUsage {
+  const add = (x: number | undefined, y: number | undefined) =>
+    x === undefined ? y : y === undefined ? x : x + y;
+  return {
+    inputTokens: add(a.inputTokens, b.inputTokens),
+    inputTokenDetails: {
+      noCacheTokens: add(a.inputTokenDetails.noCacheTokens, b.inputTokenDetails.noCacheTokens),
+      cacheReadTokens: add(
+        a.inputTokenDetails.cacheReadTokens,
+        b.inputTokenDetails.cacheReadTokens,
+      ),
+      cacheWriteTokens: add(
+        a.inputTokenDetails.cacheWriteTokens,
+        b.inputTokenDetails.cacheWriteTokens,
+      ),
+    },
+    outputTokens: add(a.outputTokens, b.outputTokens),
+    outputTokenDetails: {
+      textTokens: add(a.outputTokenDetails.textTokens, b.outputTokenDetails.textTokens),
+      reasoningTokens: add(
+        a.outputTokenDetails.reasoningTokens,
+        b.outputTokenDetails.reasoningTokens,
+      ),
+    },
+    totalTokens: add(a.totalTokens, b.totalTokens),
+  };
+}
+
 /** 模型调用表的 4 个 token 列（ADR-0005） */
 export type CallTokens = Pick<
   ModelCall,

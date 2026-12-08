@@ -763,6 +763,45 @@ describe('摘要请求', () => {
     expect(summary.response.text).toBe('Alice 打了招呼。');
     expect(JSON.stringify(summary.body)).toBe(t.server.bodies[1]);
   });
+
+  it('装了工具：请求体带 tools，tool_choice 是 auto；她调了工具时用 none 原样再发，两次都记（尝试 1、2），模型调用表一行', async () => {
+    const t = setup({
+      tools: [dice],
+      handlers: [
+        answer('好的'),
+        sse(
+          toolCall('dice', '{"sides":6}'),
+          chunk({}, 'tool_calls'),
+          usageChunk({ prompt_tokens: 40, completion_tokens: 3 }),
+        ),
+        sse(
+          chunk({ role: 'assistant', content: 'Alice 打了招呼。' }),
+          chunk({}, 'stop'),
+          usageChunk({ prompt_tokens: 40, completion_tokens: 6 }),
+        ),
+      ],
+    });
+
+    await t.round('早上好');
+    expect((await t.conversation.compact({ by: alice })).result).toBe('compacted');
+    await t.recorder.flush();
+
+    const bodies = t.server.bodies.map((body) => JSON.parse(body) as Record<string, unknown>);
+    expect(bodies.map((body) => body.tool_choice)).toEqual(['auto', 'auto', 'none']);
+    expect(bodies[1]!.tools).toEqual(bodies[0]!.tools);
+    // 原样再发：只差 tool_choice
+    expect({ ...bodies[2], tool_choice: 'auto' }).toEqual(bodies[1]);
+    const records = await t.records();
+    expect(labels(records).slice(1)).toEqual([
+      { purpose: 'summary', replyId: undefined, step: undefined, attempt: 1, outcome: 'completed' },
+      { purpose: 'summary', replyId: undefined, step: undefined, attempt: 2, outcome: 'completed' },
+    ]);
+    const summaries = (await t.store.calls()).filter((call) => call.purpose === 'summary');
+    expect(summaries).toEqual([
+      expect.objectContaining({ attempts: 2, steps: 1, inputTokens: 80, outputTokens: 9 }),
+    ]);
+    expect((await t.store.currentSegment()).priorSummary).toBe('Alice 打了招呼。');
+  });
 });
 
 describe('图片', () => {
