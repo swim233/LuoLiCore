@@ -88,9 +88,29 @@
     background: var(--ll-ctl-bg-hover);
     color: var(--ll-fg);
   }
-  /* 两步确认等待时：危险的样子加一圈红光 */
+  /* 两步确认等待时：危险的样子，底下一条 2 像素的细线从满走到空（时长是 --ll-confirm-ms，ConfirmButton 的 timeout，没写是 3 秒） */
   .ll-btn[data-armed] {
-    box-shadow: 0 0 14px -4px var(--ll-danger-glow);
+    position: relative;
+    overflow: hidden;
+  }
+  .ll-btn[data-armed]::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: var(--ll-space-2);
+    background: currentColor;
+    opacity: 0.5;
+    animation: ll-confirm-drain var(--ll-confirm-ms, 3s) linear forwards;
+  }
+  @keyframes ll-confirm-drain {
+    from {
+      width: 100%;
+    }
+    to {
+      width: 0;
+    }
   }
 
   /* 按下保持（所有样子都一样） */

@@ -61,3 +61,8 @@ export function Title({
     </Tag>
   );
 }
+
+/* 计数：跟在标题、名字后面的数（12、最淡、等宽数字）：窗口标题栏的「会话 14 个」、栏头、一行里的小字 */
+export function Count({ className, ...rest }: HTMLAttributes<HTMLSpanElement>) {
+  return <span className={cx('ll-count', className)} {...rest} />;
+}

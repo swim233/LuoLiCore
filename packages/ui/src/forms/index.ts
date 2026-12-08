@@ -4,6 +4,8 @@ export { Checkbox, CheckboxGroup, Radio, RadioGroup } from './Choice';
 export type { CheckboxGroupProps, CheckboxProps, RadioGroupProps, RadioProps } from './Choice';
 export { FormConfig, resolveFormConfig, useFormConfig } from './config';
 export type { FormConfigValue, FormLayout, FormSize, ResolvedFormConfig } from './config';
+export { Composer, MiniInput } from './Composer';
+export type { ComposerProps, MiniInputProps } from './Composer';
 export { Form, FormField } from './FormField';
 export type { FormFieldProps, FormProps } from './FormField';
 export { Input, PasswordInput } from './Input';

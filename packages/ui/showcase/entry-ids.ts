@@ -42,6 +42,10 @@ export const ENTRY_ID_LIST = [
   'form-field',
   'list-edit',
   'form-sample',
+  'composer',
+  'window',
+  'kv',
+  'setrow',
   'dropdown',
   'menu',
   'popover',
@@ -58,6 +62,7 @@ export const ENTRY_ID_LIST = [
   'markdown',
   'typing',
   'typed',
+  'term',
   'sky',
   'dust',
 ] as const;

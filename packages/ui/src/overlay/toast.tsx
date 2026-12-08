@@ -1,7 +1,6 @@
 import { Toast as BaseToast } from '@base-ui/react/toast';
 import { useEffect } from 'react';
 import { Dot } from '../controls/Dot';
-import { IconX } from '../icons';
 import { createToastBus } from './toast-bus';
 import type { ToastCommand } from './toast-bus';
 
@@ -86,7 +85,7 @@ function ToastList() {
       key={t.id}
       toast={t}
       className="ll-glass ll-toast"
-      data-block={t.title || t.actionProps ? '' : undefined}
+      data-block={t.title ? '' : undefined}
     >
       <BaseToast.Content className="ll-toast-content">
         {t.type === 'danger' && <Dot tone="danger" />}
@@ -101,9 +100,6 @@ function ToastList() {
             data-size="sm"
           />
         )}
-        <BaseToast.Close className="ll-icon-btn ll-toast-close" aria-label="关闭">
-          <IconX />
-        </BaseToast.Close>
       </BaseToast.Content>
     </BaseToast.Root>
   ));

@@ -824,3 +824,76 @@
 .sp-ovl-win {
   width: min(480px, var(--sp-fit));
 }
+
+/* ---------- 版面和终端、输入区几页的舞台里的内容 ---------- */
+/* 窗口骨架页：窗口按设计的大小排（舞台里再整体缩小），左栏、右栏的宽度是库的 */
+.sp-win-box {
+  display: flex;
+  width: min(1280px, var(--sp-fit));
+  height: 740px;
+}
+.sp-win-box > .ll-win {
+  flex: 1;
+}
+.sp-win-msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* 时间线是例外：两边各留 60（库的 --ll-timeline-inset） */
+  padding-inline: calc(var(--ll-timeline-inset) - var(--ll-col-inset));
+}
+.sp-win-msg {
+  box-sizing: border-box;
+  max-width: 62%;
+  margin: 0;
+  padding: var(--ll-space-8) var(--ll-space-14);
+  border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)
+    var(--ll-bubble-radius-tail);
+  background: var(--ll-raised);
+  color: var(--ll-fg);
+  font-size: var(--ll-text-md);
+  line-height: 1.6;
+}
+.sp-win-msg[data-self] {
+  align-self: flex-end;
+  border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius-tail)
+    var(--ll-bubble-radius);
+  background: color-mix(in srgb, var(--ll-accent) 30%, var(--ll-raised));
+}
+.sp-win-msg > b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  font-weight: 500;
+}
+.sp-kv-box {
+  width: min(320px, var(--sp-fit));
+}
+.sp-setrow-box {
+  box-sizing: border-box;
+  width: min(560px, var(--sp-fit));
+  padding-inline: 24px;
+}
+.sp-term-box {
+  box-sizing: border-box;
+  width: min(560px, var(--sp-fit));
+  padding-inline: 10px;
+}
+.sp-composer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(440px, var(--sp-fit));
+}
+.sp-composer-atts {
+  display: flex;
+  gap: 8px;
+}
+.sp-att {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--ll-radius-md);
+  background: var(--ll-cell-bg-hover);
+  box-shadow: inset 0 0 0 1px var(--ll-cell-line);
+}

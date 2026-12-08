@@ -1,0 +1,157 @@
+/* 窗口 .ll-win（Window）：光面（.ll-lit，圆角 26），里面是标题栏（.ll-win-head）和栏（.ll-win-body 里的 .ll-col）。
+   - 标题栏：高 48，左右离窗口边 24，下面一道细线；左边「● 名字 计数」（名字和计数对基线），右边放动作（.ll-win-actions，一个「还原」的图标钮写 edge="end"，图形对在右边 24 的线上）；
+   - 栏（data-side）：左栏宽 300、右栏宽 400，底是比窗口更暗的一层（--ll-veil），靠着主栏的一边一道细线（画在栏自己的框里，不占宽度：字离栏边正好 24）；主栏占满剩下的。左栏、右栏都可以没有；各栏自己滚，互不带动；
+     主栏是容器（container-type: inline-size），里面的东西可以按主栏的宽度（cqw）排；
+   - 栏头 .ll-col-head：三栏的第一行都是 56 高，内容竖直居中，左右离栏边 24。主栏的栏头盖在滚动的内容上面：绝对定位在栏的顶上、右边留 12（滚动条不被盖），
+     自己的底是窗口的底色渐变（上面实、往下 24 像素淡出），内容从它下面滚过去，上边缘淡出；左栏、右栏的栏头不盖；
+   - 滚动区 .ll-col-scroll：纵向滚，预留滚动条的位置（scrollbar-gutter: stable；滚动条宽 --ll-sb，自己画：8 像素宽的细条，没有轨道也没有箭头），
+     左右内边距 24，右边减掉滚动条的宽度，所以出不出滚动条内容右边缘都在离栏边 24。写了 data-under-head 的上面空出栏头的高度再加 8。
+   「滚动条宽 8」靠 ::webkit-scrollbar 定死，所以这里把 scrollbar-width、scrollbar-color 写成 auto（页面根上写了标准的两个属性会被继承下来、让它们失效）。 */
+@layer ll.controls {
+  .ll-win {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    color: var(--ll-fg-2);
+  }
+  /* 内容在光和抖动（z-index: -1）上面；亮边那一层自己是绝对定位，不动它 */
+  .ll-win > :not(.ll-lit-glow, .ll-lit-grain, .ll-lit-line) {
+    position: relative;
+  }
+  .ll-win-head {
+    box-sizing: border-box;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--ll-win-head-h);
+    padding: 0 var(--ll-col-inset);
+    border-bottom: 1px solid var(--ll-line);
+  }
+  .ll-win-title {
+    display: flex;
+    align-items: baseline;
+    gap: var(--ll-space-8);
+    min-width: 0;
+    margin: 0;
+    font: inherit;
+  }
+  .ll-win-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--ll-space-2);
+  }
+  .ll-win-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+
+  .ll-col {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ll-col[data-side='left'],
+  .ll-col[data-side='right'] {
+    flex: none;
+    background: var(--ll-veil);
+  }
+  .ll-col[data-side='left'] {
+    width: var(--ll-col-left-w);
+    box-shadow: inset -1px 0 0 var(--ll-line);
+  }
+  .ll-col[data-side='right'] {
+    width: var(--ll-col-right-w);
+    box-shadow: inset 1px 0 0 var(--ll-line);
+  }
+  .ll-col[data-side='main'] {
+    flex: 1 1 0;
+    container-type: inline-size;
+  }
+
+  .ll-col-head {
+    box-sizing: border-box;
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: var(--ll-col-head-h);
+    padding: 0 var(--ll-col-inset);
+  }
+  .ll-col-head > .ll-title[data-level='sec'] {
+    flex: 1;
+    min-width: 0;
+  }
+  .ll-head-line {
+    display: flex;
+    align-items: baseline;
+    gap: var(--ll-space-10);
+    min-width: 0;
+  }
+  .ll-head-line > .ll-tag {
+    align-self: center;
+  }
+  .ll-col[data-side='main'] > .ll-col-head {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    left: 0;
+    right: var(--ll-space-12);
+  }
+  .ll-col[data-side='main'] > .ll-col-head::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 calc(var(--ll-space-24) * -1) 0;
+    z-index: -1;
+    background: linear-gradient(
+      var(--ll-lit-base) 66%,
+      color-mix(in srgb, var(--ll-lit-base) 55%, transparent) 84%,
+      transparent
+    );
+    pointer-events: none;
+  }
+
+  .ll-col-scroll {
+    --ll-scroll-pt: var(--ll-space-8);
+    --ll-scroll-pb: var(--ll-space-16);
+    box-sizing: border-box;
+    flex: 1;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+    padding: var(--ll-scroll-pt) calc(var(--ll-col-inset) - var(--ll-sb)) var(--ll-scroll-pb)
+      var(--ll-col-inset);
+  }
+  .ll-col-scroll[data-under-head] {
+    --ll-scroll-pt: calc(var(--ll-col-head-h) + var(--ll-space-8));
+  }
+  .ll-col-scroll::-webkit-scrollbar {
+    width: var(--ll-sb);
+    height: var(--ll-sb);
+  }
+  .ll-col-scroll::-webkit-scrollbar-track,
+  .ll-col-scroll::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  .ll-col-scroll::-webkit-scrollbar-thumb {
+    border: 1px solid transparent;
+    border-radius: var(--ll-radius-full);
+    background: var(--ll-line-hi);
+    background-clip: content-box;
+  }
+  .ll-col-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--ll-fg-dim);
+    background-clip: content-box;
+  }
+  .ll-col-scroll::-webkit-scrollbar-button {
+    display: none;
+  }
+}

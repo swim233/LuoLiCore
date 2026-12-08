@@ -164,15 +164,23 @@ export function EmptyBlock() {
         <div className="sc-pill-row">
           {(
             [
-              ['title-text', '标题 + 说明', { title: '与核心服务的连接中断' }, '连接后自动恢复'],
-              ['title', '仅标题', { title: '加载中…' }, null],
+              [
+                'title-text',
+                '空的：现状 + 下一步',
+                { title: '这个会话还没有任务。' },
+                '对洛璃说「提醒我……」即可创建。',
+              ],
+              ['title', '仅一句话', { title: '加载中…' }, null],
               [
                 'action',
-                '带按钮',
-                { title: '消息读取失败', action: <Button size="sm">重试</Button> },
-                '请求超时',
+                '读取失败：一句话 + 重试',
+                {
+                  title: '读取记忆失败，请重试。',
+                  action: <Button size="sm">重试</Button>,
+                },
+                null,
               ],
-              ['text', '仅说明', {}, '尚无会话'],
+              ['text', '没有标题', {}, '尚无会话'],
             ] as const
           ).map(([id, name, props, text]) => (
             <div key={id} className="sc-env-col" style={{ width: 220 }} data-demo={`empty-${id}`}>

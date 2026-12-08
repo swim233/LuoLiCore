@@ -48,8 +48,12 @@
 @import './overlay/dialog.css';
 @import './overlay/toast.css';
 @import './overlay/still.css';
+@import './layout/window.css';
+@import './layout/kv.css';
+@import './layout/setrow.css';
 @import './forms/size.css';
 @import './forms/input.css';
+@import './forms/composer.css';
 @import './forms/select.css';
 @import './forms/choice.css';
 @import './forms/slider.css';

@@ -94,3 +94,14 @@
     white-space: nowrap;
   }
 }
+
+/* 计数 .ll-count（Count 组件）：12、最淡、等宽数字，跟在标题或名字后面 */
+@layer ll.controls {
+  .ll-count {
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-sm);
+    font-weight: 400;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+  }
+}

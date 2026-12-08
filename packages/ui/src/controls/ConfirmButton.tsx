@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { Button } from './Button';
 import type { ButtonProps } from './Button';
 
@@ -12,8 +12,9 @@ export interface ConfirmButtonProps extends Omit<ButtonProps, 'onClick' | 'press
   timeout?: number;
 }
 
-/* 两步确认的按钮：第一次点，变成等待确认的样子（danger，加 data-armed），字换成 armedLabel；
-   timeout 内再点才调用 onConfirm；超时、点了别处、焦点离开，按钮都恢复原样。样式是按钮的 danger 加 [data-armed]。 */
+/* 两步确认的按钮：第一次点，变成等待确认的样子（danger，加 data-armed，底下一条细线在 timeout 里走完），字换成 armedLabel；
+   timeout 内再点才调用 onConfirm；超时、点了别处、焦点离开，按钮都恢复原样。键盘一样：回车或空格点一下，再按一次确认。
+   样式是按钮的 danger 加 [data-armed]（controls/button.css）。 */
 export function ConfirmButton({
   onConfirm,
   armedLabel = '再点一次',
@@ -21,6 +22,7 @@ export function ConfirmButton({
   variant,
   children,
   onBlur,
+  style,
   ref,
   ...rest
 }: ConfirmButtonProps) {
@@ -53,6 +55,7 @@ export function ConfirmButton({
       ref={setRefs}
       variant={armed ? 'danger' : variant}
       data-armed={armed ? '' : undefined}
+      style={armed ? ({ '--ll-confirm-ms': `${timeout}ms`, ...style } as CSSProperties) : style}
       onBlur={(e) => {
         setArmed(false);
         onBlur?.(e);

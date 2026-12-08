@@ -25,6 +25,7 @@ export const CATEGORY_HUE: Readonly<Record<string, string>> = {
   scroll: '#6fb6ff',
   chat: '#f29fd0',
   fx: '#5eead4',
+  layout: '#6fb6ff',
 };
 export const FALLBACK_HUE = '#9fb0ff';
 

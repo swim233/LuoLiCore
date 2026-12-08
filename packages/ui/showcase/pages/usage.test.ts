@@ -447,19 +447,22 @@ describe('折叠的用法', () => {
 });
 
 describe('标签页的用法', () => {
-  const v: TabsValues = { tab: 'base', variant: 'row', size: 'sm' };
+  const v: TabsValues = { tab: 'base', variant: 'pill', size: 'md' };
   it('当前标签是状态里的初值；三个标签三个面板', () => {
     const usage = tabsUsage(v);
     expect(usage).toContain("useState('base')");
     expect(usage.match(/<Tab /g)?.length).toBe(3);
     expect(usage.match(/<TabPanel /g)?.length).toBe(3);
   });
-  it('side 给 TabList 写 variant、给 Tabs 写 orientation；md 给每个标签写 size', () => {
+  it('side 给 TabList 写 variant、给 Tabs 写 orientation；row 只写 variant；sm 给每个标签写 size', () => {
     const side = tabsUsage({ ...v, variant: 'side' });
     expect(side).toContain('orientation="vertical"');
     expect(side).toContain('  <TabList variant="side">');
+    expect(tabsUsage({ ...v, variant: 'row' })).toContain('  <TabList variant="row">');
+    expect(tabsUsage({ ...v, variant: 'row' })).not.toContain('orientation');
     expect(tabsUsage(v)).not.toContain('orientation');
-    expect(tabsUsage({ ...v, size: 'md' }).match(/size="md"/g)?.length).toBe(3);
+    expect(tabsUsage(v)).not.toContain('variant');
+    expect(tabsUsage({ ...v, size: 'sm' }).match(/size="sm"/g)?.length).toBe(3);
   });
 });
 

@@ -1190,7 +1190,7 @@ body::before {
 .fs-switch::-webkit-scrollbar {
   display: none;
 }
-/* 切换栏里的一项只换样子，用库的 .ll-tab（md）：平常、悬停、选中（aria-current）的底和字色都是库的 */
+/* 切换栏里的一项只换样子，用库的 .ll-tab（药丸）：平常、悬停、选中（aria-current）的底和字色都是库的 */
 .fs-tab {
   flex: none;
 }

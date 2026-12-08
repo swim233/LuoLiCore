@@ -1,6 +1,11 @@
 import type { ComponentType } from 'react';
 import type { EntryId } from './entry-ids';
 import { avatarPage } from './pages/avatar';
+import { composerPage } from './pages/composer';
+import { kvPage } from './pages/kv';
+import { setRowPage } from './pages/setrow';
+import { termPage } from './pages/term';
+import { windowPage } from './pages/window';
 import { badgePage } from './pages/badge';
 import { buttonPage } from './pages/button';
 import { chevronPage } from './pages/chevron';
@@ -83,7 +88,10 @@ import { MeterBlock, RollBlock, StatBlock } from './sections/controls/StatBlocks
 import { TabsBlock } from './sections/controls/TabBlocks';
 import { TimeBlock, TitleBlock } from './sections/controls/TitleBlocks';
 import { ConfirmBlock, SegBlock, SwitchBlock } from './sections/controls/ToggleBlocks';
+import { TermBlock } from './sections/chat/TermBlock';
 import { CheckBlock, RadioBlock, SliderBlock } from './sections/forms/ChoiceBlocks';
+import { ComposerBlock } from './sections/forms/ComposerBlock';
+import { KvBlock, SetRowBlock, WindowBlock as WinBlock } from './sections/layout/LayoutBlocks';
 import { FieldBlock as FormFieldBlock } from './sections/forms/FieldBlock';
 import {
   InputBlock,
@@ -111,7 +119,7 @@ import { WheelBlock } from './sections/scroll/WheelBlock';
 /* 展示页的全部条目：一个条目一页、一个地址（#button）。左边的列表、顶栏的导航、地址的识别都从这里来。
    条目分两种，类型上分开写（组件条目不写页面定义，类型检查报错）：
    - 整页的（变量、刻度、面，放在「基础」类里）：Whole 是整页的内容；
-   - 组件（其余 55 个）：page 是页面的定义（舞台、调节、用法、属性表……，写在 pages/ 下），States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态），放在「全部状态」标签里。
+   - 组件（其余 60 个）：page 是页面的定义（舞台、调节、用法、属性表……，写在 pages/ 下），States 是这个组件原来那一块状态演示（所有样子 × 尺寸 × 状态），放在「全部状态」标签里。
    id 的类型是 EntryId（entry-ids.ts 里的清单），写错了类型检查报错。 */
 interface EntryBase {
   /** 地址里 # 后面的那段，也是 data-entry 的值 */
@@ -260,6 +268,23 @@ export const CATEGORIES: readonly Category[] = [
         page: listEditPage,
       },
       { id: 'form-sample', title: '表单样例', States: SampleBlock, page: formSamplePage },
+      {
+        id: 'composer',
+        title: '输入区',
+        name: 'Composer',
+        States: ComposerBlock,
+        page: composerPage,
+      },
+    ],
+  },
+  {
+    id: 'layout',
+    title: '版面',
+    from: '@luoli/ui/layout',
+    entries: [
+      { id: 'window', title: '窗口骨架', name: 'Window', States: WinBlock, page: windowPage },
+      { id: 'kv', title: '名称和值', name: 'Kv', States: KvBlock, page: kvPage },
+      { id: 'setrow', title: '设置行', name: 'SetRow', States: SetRowBlock, page: setRowPage },
     ],
   },
   {
@@ -333,6 +358,7 @@ export const CATEGORIES: readonly Category[] = [
         page: typingPage,
       },
       { id: 'typed', title: '逐字输出', name: 'Typed', States: StreamBlock, page: typedPage },
+      { id: 'term', title: '终端', name: 'Term', States: TermBlock, page: termPage },
     ],
   },
   {

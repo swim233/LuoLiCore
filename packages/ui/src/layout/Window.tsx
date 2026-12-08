@@ -1,0 +1,92 @@
+import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import { cx } from '../controls/cx';
+import { Count } from '../controls/Title';
+import { Title } from '../controls/Title';
+import { LitLayers } from '../lit/LitLayers';
+
+export interface WindowProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
+  /** 标题栏左边的名字（前面一个部件色的点） */
+  title: ReactNode;
+  /** 名字后面的计数（最淡） */
+  count?: ReactNode;
+  /** 部件色（任何 CSS 颜色，也可以是 var(…)）：标题前的点和窗口的光、亮边都用它 */
+  hue?: string;
+  /** 标题栏右边放动作的地方（一个「还原」的图标钮写 edge="end"，图形对在离窗口右边 24 的线上） */
+  actions?: ReactNode;
+  /** 窗口里的栏：左栏、主栏、右栏（Col） */
+  children?: ReactNode;
+}
+
+/* 窗口：光面的框（surfaces/lit.css），里面从上到下是标题栏、栏。只管窗口里面的排法，不管窗口怎么从卡片变出来（形变、入场是用的地方的事）。
+   光和抖动、盖在上面的亮边都在里面了；入场、亮一下这些状态（data-lit-in 等）由用的地方加在窗口上。样式见 layout/window.css */
+export function Window({
+  title,
+  count,
+  hue,
+  actions,
+  className,
+  style,
+  children,
+  ...rest
+}: WindowProps) {
+  return (
+    <section
+      className={cx('ll-lit ll-win', className)}
+      style={hue != null ? ({ '--ll-lit-hue': hue, ...style } as CSSProperties) : style}
+      {...rest}
+    >
+      <LitLayers />
+      <header className="ll-win-head">
+        <h2 className="ll-win-title">
+          <Title level="card" as="span" hue={hue}>
+            {title}
+          </Title>
+          {count != null && <Count>{count}</Count>}
+        </h2>
+        {actions != null && <div className="ll-win-actions">{actions}</div>}
+      </header>
+      <div className="ll-win-body">{children}</div>
+      <i className="ll-lit-line" aria-hidden="true" />
+    </section>
+  );
+}
+
+export interface ColProps extends HTMLAttributes<HTMLElement> {
+  /** 哪一栏：left 左栏（宽 300，暗一档的底，右边一道细线）、main 主栏（占满剩下的）、right 右栏（宽 400，左边一道细线） */
+  side: 'left' | 'main' | 'right';
+}
+
+/* 一栏：左栏、右栏都可以没有（窗口里放不放这一栏就行，主栏自己占满剩下的）。栏里依次是栏头（ColHead）和滚动区（ColScroll），各栏自己滚、互不带动 */
+export function Col({ side, className, ...rest }: ColProps) {
+  const Tag = side === 'main' ? 'section' : 'aside';
+  return <Tag className={cx('ll-col', className)} data-side={side} {...rest} />;
+}
+
+/* 栏头：三栏的第一行都是 56 高、内容竖直居中，左右离栏边 24。只放短标题和一两个钮（会折行的标题放到栏头下面）。
+   主栏的栏头盖在滚动的内容上面（内容从它下面滚过去，上边缘淡出），所以主栏的滚动区要写 underHead */
+export function ColHead({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cx('ll-col-head', className)} {...rest} />;
+}
+
+/* 栏头里的一行：大小字挨着时对基线（页面标题加标签加计数）；标签自己竖直居中 */
+export function HeadLine({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cx('ll-head-line', className)} {...rest} />;
+}
+
+export interface ColScrollProps extends HTMLAttributes<HTMLDivElement> {
+  /** 内容从主栏的栏头下面滚过去：上面空出栏头的高度再加 8 */
+  underHead?: boolean;
+}
+
+/* 栏里的滚动区：给滚动条预留位置，出不出滚动条内容的右边缘都不动；左右的内边距是 24，右边把预留的滚动条宽度算进去，
+   内容右边到栏边仍是 24。里面的行（RowList）底往外多出 10，字对在这条线上。
+   上下的内边距默认 8、16，要别的值写 --ll-scroll-pt、--ll-scroll-pb */
+export function ColScroll({ underHead, className, ...rest }: ColScrollProps) {
+  return (
+    <div
+      className={cx('ll-col-scroll', className)}
+      data-under-head={underHead ? '' : undefined}
+      {...rest}
+    />
+  );
+}

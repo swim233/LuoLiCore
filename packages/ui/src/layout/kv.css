@@ -1,0 +1,28 @@
+/* 名称和值 .ll-kv：<dl> 排成两列，名称（<dt>）定宽 --ll-kv-w（默认 88，可改：Kv 的 labelWidth 或自己写这个变量），值（<dd>）占满剩下的、能换行；行距 6，同一行里名称和值对基线。
+   名称 12 最淡，值 13 第一档，行高都是 1.55；值写 data-mono 是等宽字（12，用在编号、环境变量、地址上）。 */
+@layer ll.controls {
+  .ll-kv {
+    display: grid;
+    grid-template-columns: var(--ll-kv-w) minmax(0, 1fr);
+    gap: var(--ll-space-6) 0;
+    align-items: baseline;
+    margin: 0;
+  }
+  .ll-kv > dt {
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-sm);
+    line-height: 1.55;
+  }
+  .ll-kv > dd {
+    min-width: 0;
+    margin: 0;
+    color: var(--ll-fg);
+    font-size: var(--ll-text-md);
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .ll-kv > dd[data-mono] {
+    font-family: var(--ll-font-mono);
+    font-size: var(--ll-text-sm);
+  }
+}

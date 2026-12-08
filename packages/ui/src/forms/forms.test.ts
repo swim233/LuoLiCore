@@ -322,3 +322,21 @@ describe('@luoli/ui/forms 在没有 DOM 的环境里', () => {
     }
   });
 });
+
+describe('输入区的框长高', () => {
+  /* 输入区（Composer）用同一个算法：最少一行，最多 maxHeight（默认 140），没有上下内边距 */
+  const lineHeight = 20.15;
+  const fit = (scrollHeight: number, maxHeight = 140) =>
+    autosize({ scrollHeight, lineHeight, padding: 0, minRows: 1, maxRows: maxHeight / lineHeight });
+  it('一行时是一行的高；多行跟着内容长；到上限停住，上限正好是 maxHeight', () => {
+    expect(fit(20.15).height).toBeCloseTo(20.15);
+    expect(fit(60.45).height).toBeCloseTo(60.45);
+    expect(fit(500).height).toBeCloseTo(140);
+    expect(fit(500, 200).height).toBeCloseTo(200);
+  });
+  it('超过上限才出滚动条；正好顶到上限不出', () => {
+    expect(fit(100).overflow).toBe(false);
+    expect(fit(140).overflow).toBe(false);
+    expect(fit(141).overflow).toBe(true);
+  });
+});

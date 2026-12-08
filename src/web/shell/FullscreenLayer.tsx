@@ -44,7 +44,6 @@ export function FullscreenLayer() {
               <button
                 key={id + (id === curId ? '*' : '')}
                 className="fs-tab ll-tab"
-                data-size="md"
                 type="button"
                 aria-current={id === curId}
                 title={def.name}

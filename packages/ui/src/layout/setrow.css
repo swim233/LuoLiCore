@@ -1,0 +1,102 @@
+/* 设置行 .ll-setrow（SetRow）：左边名称和说明（.ll-setrow-text），右边控件（.ll-setrow-ctl，靠右、竖直居中、隔 8）。
+   - 行：两列（名称那一列占满、控件贴身），列距 16，上下内边距 12，左右 10，圆角 10，往两边各挪 10（--ll-row-bleed）：底往外多出 10，名称对在栏的线上；
+   - 行和行之间一道细线（后一行的上沿），左右各缩进 10；选中的行（aria-current）是强调色 15% 的实底，它上面、下面的线不出；
+   - 名称 13/400 第一档；能点的名称（<button>）后面一个 12 的最淡的箭头，悬停时名称下面出一道细线、箭头变亮；
+   - 改过的点 .ll-mdot：6 像素的强调色圆点，在名称后面（箭头前面）；
+   - 说明 12 第三档，离名称 2；
+   - 右边的输入框（.ll-input 直接放在控件那一格里）宽 --ll-set-ctl-w（300）；别的控件（开关、数字框、分段）贴身，靠右对齐。 */
+@layer ll.controls {
+  .ll-setrow {
+    position: relative;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--ll-space-16);
+    margin-inline: calc(var(--ll-row-bleed) * -1);
+    padding: var(--ll-space-12) var(--ll-row-bleed);
+    border-radius: var(--ll-radius-md);
+    /* 名称那一行的行盒取这里的行高，不跟着外面走（外面是别的字号、行高时行高会变） */
+    font-size: var(--ll-text-md);
+    line-height: 1.55;
+  }
+  .ll-setrow + .ll-setrow::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: var(--ll-row-bleed);
+    left: var(--ll-row-bleed);
+    height: 1px;
+    background: var(--ll-line);
+  }
+  .ll-setrow[aria-current='true'] {
+    background: var(--ll-item-bg-on);
+  }
+  .ll-setrow[aria-current='true']::before,
+  .ll-setrow[aria-current='true'] + .ll-setrow::before {
+    opacity: 0;
+  }
+  .ll-setrow-text {
+    min-width: 0;
+  }
+  .ll-setname {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ll-space-6);
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ll-fg);
+    font: inherit;
+    font-size: var(--ll-text-md);
+    font-weight: 400;
+    line-height: 1.3;
+    text-align: left;
+    text-decoration: underline transparent;
+    text-decoration-thickness: 1px;
+    text-underline-offset: var(--ll-space-4);
+    transition: text-decoration-color var(--ll-dur-hover);
+  }
+  button.ll-setname {
+    cursor: pointer;
+  }
+  .ll-setname-chev {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    color: var(--ll-fg-dim);
+    transition: color var(--ll-dur-hover);
+  }
+  @media (hover: hover) {
+    button.ll-setname:hover {
+      text-decoration-color: var(--ll-fg-3);
+    }
+    button.ll-setname:hover > .ll-setname-chev {
+      color: var(--ll-fg);
+    }
+  }
+  .ll-mdot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ll-accent);
+  }
+  .ll-setdesc {
+    margin-top: var(--ll-space-2);
+    color: var(--ll-fg-3);
+    font-size: var(--ll-text-sm);
+    line-height: 1.55;
+  }
+  .ll-setrow-ctl {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--ll-space-8);
+  }
+  .ll-setrow-ctl > .ll-input {
+    width: var(--ll-set-ctl-w);
+  }
+}

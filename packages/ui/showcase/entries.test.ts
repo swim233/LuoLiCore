@@ -19,9 +19,9 @@ describe('条目清单', () => {
     expect(ENTRIES.map((e) => e.id)).not.toContain(HOME);
   });
 
-  it('整页的条目 3 个（变量、刻度、面），组件条目 55 个', () => {
+  it('整页的条目 3 个（变量、刻度、面），组件条目 60 个', () => {
     expect(wholes.map((e) => e.id)).toEqual(['tokens', 'scale', 'surfaces']);
-    expect(withPage).toHaveLength(55);
+    expect(withPage).toHaveLength(60);
     expect(ENTRIES).toHaveLength(wholes.length + withPage.length);
   });
 

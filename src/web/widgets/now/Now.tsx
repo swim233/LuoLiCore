@@ -338,7 +338,7 @@ function NowCard({ form }: { form: Form }) {
                   {list.map((ss) => {
                     const st = status.conv.get(ss.convId);
                     return (
-                      <Tab key={ss.convId} value={ss.convId}>
+                      <Tab key={ss.convId} value={ss.convId} size="sm">
                         <Dot tone={STATE_TONE[st ? st.state : 'idle']} />
                         {ss.title}
                       </Tab>

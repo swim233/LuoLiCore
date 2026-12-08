@@ -14,6 +14,7 @@ const {
   Button,
   Chevron,
   Code,
+  Count,
   ConfirmButton,
   Dot,
   Empty,
@@ -208,7 +209,7 @@ describe('提示条、空状态、骨架条', () => {
     expect(out).toContain('role="status"');
     expect(out).toContain('>重试</button>');
   });
-  it('Empty：标题、说明、按钮按这个顺序直接放在里面；没有标题就没有标题那一行；flat 写 data-flat', () => {
+  it('Empty：一句话、下一步一句、按钮按这个顺序；没有一句话时直接写的内容自己是那一句；flat 写 data-flat', () => {
     const out = html(
       h(
         Empty,
@@ -217,24 +218,25 @@ describe('提示条、空状态、骨架条', () => {
       ),
     );
     expect(out).toBe(
-      '<div class="ll-empty"><b class="ll-empty-title">连不上洛璃服务</b>连上后会自动恢复<button type="button" class="ll-btn" data-size="sm">重试</button></div>',
+      '<div class="ll-empty"><b class="ll-empty-title">连不上洛璃服务</b><div class="ll-empty-next">连上后会自动恢复</div><button type="button" class="ll-btn" data-size="sm">重试</button></div>',
     );
-    expect(html(h(Empty, null, '加载中…'))).toBe('<div class="ll-empty">加载中…</div>');
+    expect(html(h(Empty, null, '加载中…'))).toBe(
+      '<div class="ll-empty"><div class="ll-empty-main">加载中…</div></div>',
+    );
     expect(html(h(Empty, { flat: true }, '今天还没有回复'))).toContain('data-flat=""');
     expect(html(h(Empty, { flat: false }, 'x'))).not.toContain('data-flat');
   });
-  it('Empty：有标题、有按钮、没有说明时根上写 data-bare（说明是 null、undefined、布尔值、空字符串都算没有）；有说明、没有标题、没有按钮时不写', () => {
+  it('Empty：读取失败是一句话加按钮，没有下一步那一行（下一步是 null、undefined、布尔值、空字符串都算没有）', () => {
     const btn = h(Button, { size: 'sm' }, '重试');
     for (const none of [undefined, null, false, true, '', ['', null]])
-      expect(html(h(Empty, { title: '没取到', action: btn }, none))).toContain('data-bare=""');
-    expect(html(h(Empty, { title: '没取到', action: btn }))).toContain('data-bare=""');
-    expect(html(h(Empty, { title: '没取到', action: btn }, '请求超时'))).not.toContain('data-bare');
-    expect(
-      html(h(Empty, { title: '没取到', action: btn }, h('div', null, '请求超时'))),
-    ).not.toContain('data-bare');
-    expect(html(h(Empty, { action: btn }))).not.toContain('data-bare');
-    expect(html(h(Empty, { title: '加载中…' }))).not.toContain('data-bare');
-    expect(html(h(Empty, { title: '没取到', action: btn, flat: true }))).toContain('data-bare=""');
+      expect(html(h(Empty, { title: '没取到', action: btn }, none))).not.toContain('ll-empty-next');
+    expect(html(h(Empty, { title: '没取到', action: btn }))).toBe(
+      '<div class="ll-empty"><b class="ll-empty-title">没取到</b><button type="button" class="ll-btn" data-size="sm">重试</button></div>',
+    );
+    expect(html(h(Empty, { title: '加载中…' }))).not.toContain('ll-empty-main');
+    expect(html(h(Empty, { action: btn }))).toBe(
+      '<div class="ll-empty"><button type="button" class="ll-btn" data-size="sm">重试</button></div>',
+    );
   });
   it('Skeleton：是装饰（aria-hidden），不写形状是一条线，block 写 data-shape', () => {
     expect(html(h(Skeleton))).toBe('<span class="ll-skel" aria-hidden="true"></span>');
@@ -429,7 +431,7 @@ describe('折叠、标签页、列表行', () => {
           TabList,
           { 'aria-label': '会话' },
           h(Tab, { value: 'a' }, '甲'),
-          h(Tab, { value: 'b', size: 'md' }, '乙'),
+          h(Tab, { value: 'b', size: 'sm' }, '乙'),
         ),
         h(TabPanel, { value: 'a' }, '甲的内容'),
         h(TabPanel, { value: 'b' }, '乙的内容'),
@@ -440,7 +442,7 @@ describe('折叠、标签页、列表行', () => {
     expect(out).toContain('class="ll-tabs-list');
     expect(out).toMatch(/<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*>甲<\/button>/);
     expect(out).toMatch(/<button[^>]*role="tab"[^>]*aria-selected="false"[^>]*>乙<\/button>/);
-    expect(out).toContain('data-size="md"');
+    expect(out).toContain('data-size="sm"');
     expect(out).toContain('role="tabpanel"');
     expect(out).toContain('甲的内容');
     expect(out).not.toContain('乙的内容');
@@ -455,6 +457,22 @@ describe('折叠、标签页、列表行', () => {
     );
     expect(out).toContain('data-variant="side"');
     expect(out).toContain('aria-orientation="vertical"');
+  });
+  it('Tabs：右栏里的标签页写 data-variant="row"，标签后面可以带计数', () => {
+    const out = html(
+      h(
+        Tabs,
+        { defaultValue: 'mem' },
+        h(
+          TabList,
+          { variant: 'row' },
+          h(Tab, { value: 'mem' }, '记忆', h(Count, null, '12')),
+          h(Tab, { value: 'info' }, '信息'),
+        ),
+      ),
+    );
+    expect(out).toContain('data-variant="row"');
+    expect(out).toContain('<span class="ll-count">12</span>');
   });
   it('Row：头、标题、次要文字、右列按顺序；没给头就没有头那一格；wrap 写 data-wrap；selected 写 aria-current', () => {
     const out = html(

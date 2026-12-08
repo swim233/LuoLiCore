@@ -4,6 +4,7 @@
    - bubble.css：气泡（消息、名字一行、气泡外框与内层、毛玻璃、标记）、思考与工具的折叠、图片一排、打字的三个点；
    - markdown.css：Markdown 的排版（标题、列表、引用、代码、表格……）；
    - text.css：正文高亮、逐字落下的字、光标、图片；
+   - term.css：终端（「此刻」里一行一行的记录：时间、名字、记号、正文，洛璃和工具调用的行带抬起的面，出字时的光标）；
    - files.css：她发出的文件（相册、图片、视频、音频、文档卡片、没保存的卡片、说明文字、没发出去的）；
    - still.css：关动画时。 */
 @layer ll.tokens, ll.base, ll.controls;
@@ -12,4 +13,5 @@
 @import './markdown.css';
 @import './text.css';
 @import './files.css';
+@import './term.css';
 @import './still.css';
