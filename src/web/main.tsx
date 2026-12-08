@@ -13,6 +13,7 @@ import './styles/now-pop.css';
 import './styles/desk.css';
 import './styles/card-sessions.css';
 import './styles/card-chat.css';
+import './styles/chat.css';
 import './styles/card-today.css';
 import './styles/card-tasks.css';
 import './styles/log-parts.css';

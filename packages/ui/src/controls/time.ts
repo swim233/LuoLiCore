@@ -1,6 +1,7 @@
-/* 时间的写法：全库只有一种。今天的写时分（19:24），昨天的写「昨天」，更早的写月日和时分（12-06 16:48），
-   跨年的（不在今年）写年月日和时分（2025-12-06 16:48）。比今天晚的日子（还没到的）和更早的一样写月日和时分。
-   「今天」「昨天」按本地时间的日历算，不按过去了多少个小时。纯函数，不碰 DOM。 */
+/* 时间的写法，两种：
+   - 短的（formatTime，列表行右上角：地方小、要的是大概什么时候）：今天的写时分（19:24），昨天的写「昨天」，更早的写月日（12-06），跨年的（不在今年）写年月日（2025-12-06）；
+   - 带钟点的（formatTimeAt，时间线里的每一条：要看得出几点）：今天的写时分，昨天的写「昨天 21:05」，更早的写月日和时分（12-06 16:48），跨年的写年月日和时分（2025-12-06 16:48）。
+   比今天晚的日子（还没到的）和更早的一样写。「今天」「昨天」按本地时间的日历算，不按过去了多少个小时。纯函数，不碰 DOM。 */
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 两个日期之间隔了几个日历日（本地时间；a 比 b 早一天是 -1） */
@@ -20,7 +21,7 @@ export function formatTime(value: Date | number, now: Date | number = Date.now()
   return write(value, now, false);
 }
 
-/** 带钟点的写法（时间线里的消息、事件、分隔线用，每一条都要看得出几点）：和 formatTime 一样，只是昨天的写「昨天 21:05」，不丢钟点。时间无效时是空串 */
+/** 带钟点的写法（时间线里的消息、事件、分隔线用，每一条都要看得出几点）：和 formatTime 一样，只是昨天的写「昨天 21:05」、更早的写月日加时分、跨年的写年月日加时分，不丢钟点。时间无效时是空串 */
 export function formatTimeAt(value: Date | number, now: Date | number = Date.now()): string {
   return write(value, now, true);
 }
@@ -33,8 +34,9 @@ function write(value: Date | number, now: Date | number, clock: boolean): string
   const diff = dayDiff(t, n);
   if (diff === 0) return hm;
   if (diff === -1) return clock ? `昨天 ${hm}` : '昨天';
-  const md = `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${hm}`;
-  return t.getFullYear() === n.getFullYear() ? md : `${t.getFullYear()}-${md}`;
+  const md = `${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+  const date = t.getFullYear() === n.getFullYear() ? md : `${t.getFullYear()}-${md}`;
+  return clock ? `${date} ${hm}` : date;
 }
 
 /** 完整的写法（悬停时看）：年-月-日 时:分:秒。时间无效时是空串 */

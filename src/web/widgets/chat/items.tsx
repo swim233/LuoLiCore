@@ -3,10 +3,9 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { MsgBubble } from '../../components/Bubble';
 import { EventLine } from '../../components/EventLine';
 import type { LogItem } from '@luoli/ui/scroll';
-import { Button, Empty } from '@luoli/ui/controls';
+import { Button, Empty, formatTimeAt } from '@luoli/ui/controls';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
-import { fmtDay } from '../../lib/util';
 import { partsOfChat, partsOfRow } from '../../model/bubble';
 import { db } from '../../model/db';
 import { eventOf } from '../../model/events';
@@ -28,19 +27,34 @@ import { placeSlots } from './place';
 /* 输入框还没有任何对话时（新对话）用的占位：没有消息的 Chat */
 export const NO_CHAT = new Chat<ChatMessage>({ messages: [] });
 
-/** 出错的回复下面的「重试」：让洛璃对着同样的历史再回复一次，不用重新打字 */
-export function RetryBar({ convId, lastSeq }: { convId: string; lastSeq: number }) {
+/** 出错的回复下面的一行：「原因：…」（服务推来的那一句，没有就不出）和「重试」（让洛璃对着同样的历史再回复一次，不用重新打字；
+    只在最后一条是出错的回复、没有在生成时有）。两样都没有时没有这一行 */
+export function ReplyErr({
+  convId,
+  lastSeq,
+  reason,
+  retry,
+}: {
+  convId: string;
+  lastSeq: number;
+  reason?: string;
+  retry: boolean;
+}) {
   return (
-    <Button
-      size="sm"
-      className="chat-retry"
-      onClick={() => {
-        if (!isBusy(convId)) retryChat(convId);
-      }}
-      data-seq={lastSeq}
-    >
-      重试
-    </Button>
+    <div className="cx-err">
+      {reason && <span title={reason}>{'原因：' + reason}</span>}
+      {retry && (
+        <Button
+          size="sm"
+          onClick={() => {
+            if (!isBusy(convId)) retryChat(convId);
+          }}
+          data-seq={lastSeq}
+        >
+          重试
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -63,7 +77,7 @@ export const UserBubble = memo(function UserBubble({
       side="end"
       name={who?.name ?? me}
       colorKey={who?.id || who?.name || me}
-      label={fmtDay(Date.parse(row.createdAt))}
+      label={formatTimeAt(Date.parse(row.createdAt))}
       queued={queued}
       parts={partsOfRow(row)}
       abortMark=""
@@ -82,7 +96,7 @@ export function PendingBubble({ req }: { req: Req }) {
       side="end"
       name={me}
       colorKey={me}
-      label={fmtDay(req.startedAt)}
+      label={formatTimeAt(req.startedAt)}
       parts={[
         ...req.preview.images.map((src) => ({ kind: 'image' as const, info: { src } })),
         ...(req.preview.text ? [{ kind: 'text' as const, text: req.preview.text }] : []),
@@ -134,7 +148,7 @@ export const ReplyBubble = memo(function ReplyBubble({
       role="assistant"
       side="start"
       name={luoli}
-      label={streaming ? '正在回复' : fmtDay(at)}
+      label={streaming ? '正在回复' : formatTimeAt(at)}
       parts={parts}
       live={
         req
@@ -148,10 +162,13 @@ export const ReplyBubble = memo(function ReplyBubble({
       }
       aborted={aborted}
       failed={failed}
-      failReason={failReason}
       abortMark="（已中止）"
       isNew={isNew}
-      below={retry ? <RetryBar convId={convId} lastSeq={row?.seq ?? 0} /> : undefined}
+      below={
+        failed && (failReason || retry) ? (
+          <ReplyErr convId={convId} lastSeq={row?.seq ?? 0} reason={failReason} retry={retry} />
+        ) : undefined
+      }
     />
   );
 });
@@ -162,19 +179,12 @@ export function SegLine({ convId }: { convId: string }) {
   return (
     <div className="seg">
       <div className="seg-line">
-        <span>{`会话开始 · ${fmtDay(Date.parse(seg.createdAt))}`}</span>
+        <span>{`会话开始 · ${formatTimeAt(Date.parse(seg.createdAt))}`}</span>
       </div>
     </div>
   );
 }
 
-export const chatNote = (title: string, text?: string, action?: React.ReactNode) => (
-  <div className="tline ll-pane-sc" role="log" aria-live="polite" aria-label="对话">
-    <Empty title={title} action={action}>
-      {text}
-    </Empty>
-  </div>
-);
 export const emptyItem = (): LogItem => ({
   key: 'empty',
   node: <Empty title="还没有消息">在下面说点什么吧</Empty>,
@@ -192,7 +202,8 @@ export function startedItems(req: Req): LogItem[] {
 }
 
 /** 一个对话里要画的条目：会话开始的分隔线、历史里的消息和这个标签页正在出的回复（placeSlots 排好先后）、「正在回复」、最后一条出错时的「重试」。
-    窗口里的时间线（Chat.tsx，全屏）和桌面上的卡片（ChatCard.tsx）画的是同一份。seen 是「刚出现」的账（打开或重新取时换成新的，resetKey 变了就换） */
+    窗口里的时间线（Chat.tsx，全屏）和桌面上的卡片（ChatCard.tsx）画的是同一份。
+    seen 是「刚出现」的账（打开或重新取时换成新的，resetKey 变了就换） */
 export function chatItems(
   convId: string,
   rows: readonly MsgRow[],
@@ -218,7 +229,7 @@ export function chatItems(
   type Entry = { key: string; row?: MsgRow; req?: Req; typing?: boolean };
   // 这个标签页发的请求在等回复，可它的内容还没有（刚发出还没有第一段）：先显示「正在回复」，位置和有内容时一样。
   // 回复已经写进历史、请求的流还没收尾的那一小段不画（历史里已经有这条回复了，画出来会闪一下，时间线跟着跳）；
-  // 别的标签页发的、任务到点触发的（这个标签页没有请求）不画，输入框上方有「正在回复」那一行（ReplyingBar）。
+  // 别的标签页发的、任务到点触发的（这个标签页没有请求）不画，输入区上面有「正在回复」那一行（ChatInput）。
   // 留在原处的、已经中止的回复不算（它不是在等的那个）
   const typing = awaitingReply(convId, written) && !inflight.some((f) => !f.finished);
   const entries: Entry[] = placeSlots(rows, inflight, typing, queuedFrom).map((s) =>

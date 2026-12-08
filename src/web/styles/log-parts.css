@@ -1,5 +1,6 @@
 /* ---------- 会话的消息的零件（widgets/sessions/LogParts.tsx） ----------
-   桌面卡片右边的预览（card-sessions.css）和全屏的时间线（sessions.css）共用：一条消息 .lm、群友的头像 .lm-av、「以下是新消息」.lm-new。
+   桌面卡片右边的预览（card-sessions.css）和全屏的时间线共用：一条消息 .lm、群友的头像 .lm-av、「以下是新消息」.lm-new。
+   「会话」「对话」两个全屏的主栏也共用这里的：栏头里的标题 .lm-title、时间线 .lm-tl、没有内容时的一块 .lm-note。
    留白、滚不滚、淡出的边由放它们的地方定；两处各自写的只有：
    - --lm-max：一条消息最宽多少（卡片 72cqw，时间线 62cqw，按放它们的栏的宽度算）；
    - --lm-gap：消息之间的行距（同一个人连着说的靠得近一点：4，写在 .lm[data-cont] 上，要把这个行距抵掉）。 */
@@ -46,4 +47,36 @@
   flex: 1;
   height: 1px;
   background: color-mix(in srgb, var(--ll-star) 30%, transparent);
+}
+
+/* 主栏的栏头：标题长了截断，标签和计数不缩 */
+.lm-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ll-head-line > :is(.ll-tag, .ll-count) {
+  flex: none;
+}
+/* 全屏的时间线：它自己就是主栏的滚动区（库的 ll-col-scroll），两边各留 60：气泡的边在这条线上，头像（28）在左边留出的一条里。
+   右边留的 60 减去滚动条的宽度（预留的那一条在右边），出不出滚动条内容的右边缘都不动 */
+.lm-tl {
+  padding-left: var(--ll-timeline-inset);
+  padding-right: calc(var(--ll-timeline-inset) - var(--ll-sb));
+  --lm-max: 62cqw;
+  --lm-gap: 14px;
+}
+/* 时间线顶上的小提示（「加载中」「重试」）要点得到 */
+.lm-tl .log-pill {
+  pointer-events: auto;
+}
+/* 没有内容时的一块：居中的 Empty，也是主栏的滚动区 */
+.lm-note {
+  display: flex;
+  flex-direction: column;
+}
+.lm-note > .ll-empty {
+  margin-block: auto;
 }

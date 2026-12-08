@@ -1,0 +1,146 @@
+/* ---------- 对话（widgets/chat/） ----------
+   - 全屏（Chat.tsx）：三栏的骨架是库的 layout/window.css，时间线、栏头里的标题和没有内容时的一块和「会话」共用（log-parts.css 的 .lm-*），这里只写对话自己的（.cx-*）；
+   - 输入区（ChatInput.tsx，桌面卡片和全屏共用，.ci-*）：外框是库的输入区（forms/composer.css），这里是它周围的几样：提示、待发的图片、回复中的一行；
+   - 出错的回复下面一行（items.tsx 的 ReplyErr，.cx-err），卡片和全屏一样。
+   桌面卡片自己的排法在 card-chat.css。 */
+
+/* 左栏：「新对话」钮占栏头下面的一行（不随列表滚），离栏边 24、离列表 10；图标 12 */
+.cx-new {
+  flex: none;
+  display: flex;
+  padding: 0 var(--ll-col-inset) var(--ll-space-10);
+}
+.cx-new > .ll-btn > svg {
+  width: 12px;
+  height: 12px;
+  margin-left: calc(var(--ll-ink-l, 0) * -12px); /* 图形（不是方框）离钮的内边距 10 */
+}
+
+/* 主栏：自己的在右、洛璃在左（和「会话」里相反）；气泡最宽 62%（--lm-max，库的气泡默认 78%）；洛璃的框按内容收紧，不撑满 */
+.cx-tl {
+  --ll-scroll-pb: var(--ll-space-24);
+}
+.cx-tl .ll-msg {
+  max-width: var(--lm-max);
+}
+.cx-tl .ll-msg[data-side='start'] {
+  align-self: flex-start;
+}
+/* 输入区在主栏最下面：左右离栏边 24（和栏头的标题同一条线），离下面 16 */
+.cx-bottom {
+  flex: none;
+  padding: 0 var(--ll-col-inset) var(--ll-space-16);
+}
+
+/* 出错的回复下面一行：「原因：…」（出错色）和 22 高的「重试」 */
+.cx-err {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+  padding: 0 var(--ll-space-4);
+  font-size: var(--ll-text-sm);
+  line-height: 1.3;
+  color: var(--ll-danger);
+}
+.cx-err > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 输入区 ---- */
+.ci {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+}
+/* 面板的全局焦点环（app.css，不在层里）会盖过库的 outline: 0，画在输入区里面的 <textarea> 上，和外壳自己的焦点样子叠成两圈：这里只留外壳的 */
+.ci .ll-composer-el:focus-visible {
+  outline: none;
+}
+/* 拖着图片到输入区上面：同聚焦时的样子 */
+.ci[data-drop] .ll-composer {
+  box-shadow:
+    inset 0 0 0 1px var(--ll-accent),
+    0 0 0 2px color-mix(in srgb, var(--ll-accent) 30%, transparent);
+}
+/* 输入区上面的一行「洛璃正在回复…」加「中止」：这个会话在回复，但不是这个标签页发的请求（别的标签页、任务到点触发的） */
+.ci-live {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-4);
+  padding: 0 var(--ll-space-2);
+  font-size: var(--ll-text-sm);
+  color: var(--ll-fg-2);
+}
+.ci-live .ll-btn {
+  margin-left: auto;
+}
+.ci-warn {
+  padding: 0 var(--ll-space-2);
+  font-size: var(--ll-text-sm);
+  color: var(--ll-fg-2);
+}
+.ci-warn[data-err] {
+  color: var(--ll-danger);
+}
+/* 待发的图片：排成一行，多了横着滚，输入区的高度和一两张图时一样。右上角的 × 伸出缩略图，滚动容器会把伸出去的裁掉，所以上、右留出边 */
+.ci-atts {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--ll-space-6);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--ll-space-6) var(--ll-space-6) var(--ll-space-2) 0;
+  margin: calc(var(--ll-space-6) * -1) calc(var(--ll-space-6) * -1) 0 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ll-scrollbar) transparent;
+}
+.ci-att {
+  position: relative;
+  flex: none;
+}
+.ci-att .thumb {
+  --tw: 56px;
+  --th: 56px;
+  margin: 0;
+}
+.ci-att[data-bad] .thumb {
+  box-shadow: 0 0 0 2px var(--ll-danger);
+}
+/* 上传时盖一层转圈，失败时红底加感叹号 */
+.ci-att-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--ll-radius-sm);
+  background: color-mix(in srgb, var(--ll-black) 45%, transparent);
+  color: var(--ll-fg);
+  font-weight: 700;
+}
+.ci-att-state[data-bad] {
+  background: color-mix(in srgb, var(--ll-danger) 38%, transparent);
+  color: var(--ll-white);
+}
+.ci-att > button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ll-glass-bg);
+  box-shadow: var(--ll-glass-edge);
+  color: var(--ll-fg);
+  font-size: var(--ll-text-xs);
+  line-height: 1;
+  cursor: pointer;
+}

@@ -14,18 +14,21 @@ import { TasksTab } from './TasksTab';
    「会话」「对话」两个全屏共用这一个，里面的内容都按传进来的会话（convId）取，不认识是哪个全屏；两处各自记着停在哪一页（scope，related-state.ts），
    换会话时标签页不变。标签后面的数：记忆是会话行带的条数，任务是这个会话进行中的任务数。
    - 记忆（MemoryTab.tsx）、任务（TasksTab.tsx）、信息（InfoTab.tsx）各一个文件；
-   - hue：确认框（「清空」）窗体里光的颜色，用这个部件此刻的颜色。 */
+   - hue：确认框（「清空」）窗体里光的颜色，用这个部件此刻的颜色；none：没有会话时栏里写什么。 */
 export function RelatedCol({
   scope,
   convId,
   hue,
   label,
+  none = { title: '没有选中的会话' },
 }: {
   /** 记着标签页用的名字：用的地方自己定一个，不同的全屏不重名 */
   scope: string;
   convId: string | null;
   hue?: string;
   label: string;
+  /** 没有会话可看时（「对话」里还没建的新对话）栏里写什么：现状一句，可以再加一句下一步；不写是「没有选中的会话」 */
+  none?: { title: string; text?: string };
 }) {
   useBusRev(['conv:update', 'conv:add', 'conv:remove', 'tasks:update', 'data:reset', 'link']);
   const tab = useStore(relatedState, (s) => s.tabs[scope] ?? DEFAULT_TAB);
@@ -57,7 +60,7 @@ export function RelatedCol({
           </>
         ) : (
           <div className="rl-panel rl-none">
-            <Empty title="没有选中的会话" />
+            <Empty title={none.title}>{none.text}</Empty>
           </div>
         )}
       </Tabs>

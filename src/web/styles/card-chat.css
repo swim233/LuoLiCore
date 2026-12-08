@@ -1,6 +1,6 @@
 /* ---------- 对话的卡片：标题、最近的消息、输入区 ----------
    标记在 widgets/chat/ChatCard.tsx。从上到下：当前对话的标题（带向下的箭头，点了出菜单）、最近的消息（贴着底往上排，不能滚，上边缘淡出 40）、
-   输入区（库的 Composer）。左右都离卡片边 20。 */
+   输入区（ChatInput.tsx，和全屏同一个，见 chat.css）。左右都离卡片边 20。 */
 .dk-chat {
   flex: 1;
   min-height: 0;
@@ -78,95 +78,8 @@
   place-items: center;
 }
 
-/* 面板的全局焦点环（app.css，不在层里）会盖过库的 outline: 0，画在输入区里面的 <textarea> 上，和外壳自己的焦点样子叠成两圈：这里只留外壳的 */
-.dk-chat-in .ll-composer-el:focus-visible {
-  outline: none;
-}
-/* 输入区。库的框最少 22 高（比一行字 13 × 1.55 = 20.15 多 1.85，全屏里的输入区照这个）；设计稿的卡片里单行的输入区是 80.15（12 + 20.15 + 8 + 28 + 12），所以卡片里框的最小高取一行 */
+/* 输入区（ChatInput.tsx，和全屏同一个，样式在 chat.css）。库的框最少 22 高（比一行字 13 × 1.55 = 20.15 多 1.85，全屏里的输入区照这个）；
+   设计稿的卡片里单行的输入区是 80.15（12 + 20.15 + 8 + 28 + 12），所以卡片里框的最小高取一行 */
 .dk-chat-in .ll-composer-el {
   min-height: calc(var(--ll-text-md) * 1.55);
-}
-.dk-chat-in {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-6);
-}
-/* 拖着图片到输入区上面：同聚焦时的样子 */
-.dk-chat-in[data-drop] .ll-composer {
-  box-shadow:
-    inset 0 0 0 1px var(--ll-accent),
-    0 0 0 2px color-mix(in srgb, var(--ll-accent) 30%, transparent);
-}
-.dk-chat-in .chat-live {
-  margin: 0;
-}
-.dk-chat-warn {
-  padding: 0 var(--ll-space-2);
-  font-size: var(--ll-text-sm);
-  color: var(--ll-fg-2);
-}
-.dk-chat-warn[data-err] {
-  color: var(--ll-danger);
-}
-.dk-chat-busy {
-  margin-left: var(--ll-space-8);
-  white-space: nowrap;
-}
-/* 待发的图片：排成一行，多了横着滚，输入区的高度和一两张图时一样。右上角的 × 伸出缩略图，滚动容器会把伸出去的裁掉，所以上、右留出边 */
-.dk-chat-atts {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: var(--ll-space-6);
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: var(--ll-space-6) var(--ll-space-6) var(--ll-space-2) 0;
-  margin: calc(var(--ll-space-6) * -1) calc(var(--ll-space-6) * -1) 0 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ll-scrollbar) transparent;
-}
-.dk-att {
-  position: relative;
-  flex: none;
-}
-.dk-att .thumb {
-  --tw: 56px;
-  --th: 56px;
-  margin: 0;
-}
-.dk-att[data-bad] .thumb {
-  box-shadow: 0 0 0 2px var(--ll-danger);
-}
-/* 上传时盖一层转圈，失败时红底加感叹号 */
-.dk-att-state {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  border-radius: var(--ll-radius-sm);
-  background: color-mix(in srgb, var(--ll-black) 45%, transparent);
-  color: var(--ll-fg);
-  font-weight: 700;
-}
-.dk-att-state[data-bad] {
-  background: color-mix(in srgb, var(--ll-danger) 38%, transparent);
-  color: var(--ll-white);
-}
-.dk-att > button {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
-  color: var(--ll-fg);
-  font-size: var(--ll-text-xs);
-  line-height: 1;
-  cursor: pointer;
 }

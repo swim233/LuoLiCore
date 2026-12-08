@@ -1,4 +1,4 @@
-import { formatTime } from '@luoli/ui/controls';
+import { formatTime, formatTimeAt } from '@luoli/ui/controls';
 import { lastReplyText } from '../lib/util';
 import { tierOf } from './now-rules';
 import type { Tier } from './now-rules';
@@ -46,9 +46,9 @@ export function lastReplyHint(at: number, now: number): string | undefined {
     a.getMonth() === n.getMonth() &&
     a.getDate() === n.getDate();
   if (today) return lastReplyText(at, now);
-  /* 更早的：「上次回复于昨天」「上次回复于 12-03 09:05」（日期、时间前面空一格，「昨天」是字，不空） */
-  const when = formatTime(at, now);
-  return '上次回复于' + (when === '昨天' ? '' : ' ') + when;
+  /* 更早的：「上次回复于昨天」「上次回复于 12-03 09:05」（日期、时间前面空一格，「昨天」是字，不空；昨天只写「昨天」，再早的带钟点） */
+  const yesterday = formatTime(at, now) === '昨天';
+  return '上次回复于' + (yesterday ? '昨天' : ' ' + formatTimeAt(at, now));
 }
 
 export function barView({ snap, down, lastReplyAt, now }: BarInput): BarView {

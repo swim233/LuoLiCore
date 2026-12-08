@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react';
-import { Avatar, formatTimeAt } from '@luoli/ui/controls';
+import type { ReactNode } from 'react';
+import { Avatar, Empty, formatTimeAt } from '@luoli/ui/controls';
 import { colorOf } from '@luoli/ui/chat';
 import type { ChatRole, ChatSide } from '@luoli/ui/chat';
 import { MsgBubble } from '../../components/Bubble';
@@ -85,6 +86,30 @@ export const LogMsg = memo(function LogMsg({
     </div>
   );
 });
+
+/** 没有内容时的一块：居中的一句话（Empty），也是主栏的滚动区（栏头盖在上面）。不写 title 时什么也不画（连不上、还没取到的时候）。
+    「会话」「对话」两个全屏的主栏共用 */
+export function LogNote({
+  label,
+  title,
+  action,
+  children,
+}: {
+  label: string;
+  title?: string;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="ll-col-scroll lm-note" data-under-head="" role="log" aria-label={label}>
+      {title && (
+        <Empty title={title} action={action}>
+          {children}
+        </Empty>
+      )}
+    </div>
+  );
+}
 
 /** 「以下是新消息」：金色的字，两边各一道淡金的线 */
 export function LogNew() {

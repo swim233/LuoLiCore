@@ -23,48 +23,45 @@ describe('formatTime：短的写法（列表行右上角）', () => {
     expect(formatTime(at(2026, 12, 9, 0, 10), justAfterMidnight)).toBe('00:10');
   });
 
-  it('更早的写月日和时分', () => {
-    expect(formatTime(at(2026, 12, 6, 16, 48), now)).toBe('12-06 16:48');
-    expect(formatTime(at(2026, 1, 2, 3, 4), now)).toBe('01-02 03:04');
+  it('更早的只写月日，不带时分', () => {
+    expect(formatTime(at(2026, 12, 6, 16, 48), now)).toBe('12-06');
+    expect(formatTime(at(2026, 1, 2, 3, 4), now)).toBe('01-02');
   });
 
-  it('跨年的（不在今年）写年月日和时分', () => {
-    expect(formatTime(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31 23:59');
+  it('跨年的（不在今年）写年月日', () => {
+    expect(formatTime(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31');
     expect(formatTime(at(2025, 12, 31, 23, 59), at(2026, 1, 1, 0, 5))).toBe('昨天');
   });
 
-  it('还没到的日子和更早的一样写月日和时分（明天的也是）；今天晚些的写时分', () => {
-    expect(formatTime(at(2026, 12, 10, 8, 30), now)).toBe('12-10 08:30');
-    expect(formatTime(at(2027, 1, 3, 8, 30), now)).toBe('2027-01-03 08:30');
+  it('还没到的日子和更早的一样写月日（明天的也是）；今天晚些的写时分', () => {
+    expect(formatTime(at(2026, 12, 10, 8, 30), now)).toBe('12-10');
+    expect(formatTime(at(2027, 1, 3, 8, 30), now)).toBe('2027-01-03');
     expect(formatTime(at(2026, 12, 9, 22, 30), now)).toBe('22:30');
   });
 
   it('毫秒时间戳和 Date 一样；now 不写取当前时间（刚刚的是时分）', () => {
-    expect(formatTime(at(2026, 12, 6, 16, 48).getTime(), now.getTime())).toBe('12-06 16:48');
+    expect(formatTime(at(2026, 12, 6, 16, 48).getTime(), now.getTime())).toBe('12-06');
     expect(formatTime(Date.now())).toMatch(/^\d\d:\d\d$/);
   });
 });
 
 describe('formatTimeAt：带钟点的写法（时间线里每一条）', () => {
-  it('只有昨天和短的不一样：写「昨天 21:05」，不丢钟点', () => {
+  it('昨天写「昨天 21:05」，不丢钟点', () => {
     expect(formatTimeAt(at(2026, 12, 8, 16, 48), now)).toBe('昨天 16:48');
     expect(formatTimeAt(at(2026, 12, 8, 0, 0), now)).toBe('昨天 00:00');
     // 按日历算：刚过零点时，一小时前已经是昨天
     expect(formatTimeAt(at(2026, 12, 8, 23, 40), at(2026, 12, 9, 0, 20))).toBe('昨天 23:40');
   });
 
-  it('今天、更早、跨年、还没到的日子和短的写法一样', () => {
-    const cases = [
-      at(2026, 12, 9, 19, 24),
-      at(2026, 12, 9, 0, 5),
-      at(2026, 12, 6, 16, 48),
-      at(2025, 12, 31, 23, 59),
-      at(2026, 12, 10, 8, 30),
-      at(2027, 1, 3, 8, 30),
-    ];
-    for (const t of cases) expect(formatTimeAt(t, now)).toBe(formatTime(t, now));
+  it('今天和短的写法一样；更早的写月日加时分，跨年的写年月日加时分，还没到的日子和更早的一样', () => {
+    for (const t of [at(2026, 12, 9, 19, 24), at(2026, 12, 9, 0, 5), at(2026, 12, 9, 22, 30)])
+      expect(formatTimeAt(t, now)).toBe(formatTime(t, now));
     expect(formatTimeAt(at(2026, 12, 9, 19, 24), now)).toBe('19:24');
+    expect(formatTimeAt(at(2026, 12, 6, 16, 48), now)).toBe('12-06 16:48');
+    expect(formatTimeAt(at(2026, 1, 2, 3, 4), now)).toBe('01-02 03:04');
     expect(formatTimeAt(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31 23:59');
+    expect(formatTimeAt(at(2026, 12, 10, 8, 30), now)).toBe('12-10 08:30');
+    expect(formatTimeAt(at(2027, 1, 3, 8, 30), now)).toBe('2027-01-03 08:30');
     // 跨年的昨天（1 月 1 日看 12 月 31 日）也是「昨天 …」
     expect(formatTimeAt(at(2025, 12, 31, 23, 59), at(2026, 1, 1, 0, 5))).toBe('昨天 23:59');
   });

@@ -19,7 +19,7 @@ import { getSource } from '../../model/source';
 import { status } from '../../model/status';
 import type { MsgRow, Segment } from '../../model/types';
 import { useAssistantName } from '../../model/who';
-import { LogMsg, LogNew, peerOf } from './LogParts';
+import { LogMsg, LogNew, LogNote, peerOf } from './LogParts';
 import { headOf } from './preview-rules';
 
 /* 时间线：聊天气泡、段分隔与摘要、折叠的工具调用和思考内容。用 @tanstack/react-virtual 排（动态高度，贴底）。
@@ -223,13 +223,9 @@ export function Timeline({ convId }: { convId: string | null }) {
   /* 没有内容时：一块居中的 Empty，也是主栏的滚动区（栏头盖在上面）。连不上核心服务时主栏里不写「连接中断」（顶栏说过了）：
      已经取到的消息照样留着；还没取到的什么也不写 */
   const note = (title?: string, text?: string, action?: React.ReactNode) => (
-    <div className="ll-col-scroll sx-note" data-under-head="" role="log" aria-label="时间线">
-      {title && (
-        <Empty title={title} action={action}>
-          {text}
-        </Empty>
-      )}
-    </div>
+    <LogNote label="时间线" title={title} action={action}>
+      {text}
+    </LogNote>
   );
   if (!convId || !conv) return note('没有选中的会话', '从左边选一个');
   if (phase === 'down' && info?.state !== 'ready') return note();
@@ -298,7 +294,7 @@ export function Timeline({ convId }: { convId: string | null }) {
     ) : null;
   return (
     <VirtualLog
-      className="sx-tl"
+      className="lm-tl"
       underHead
       gap={14}
       {...skyLogHooks}

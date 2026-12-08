@@ -1,4 +1,4 @@
-import { Tag, formatTime } from '@luoli/ui/controls';
+import { Tag, formatTimeAt } from '@luoli/ui/controls';
 import { ColScroll, Kv, KvItem } from '@luoli/ui/layout';
 import { KIND_LABEL } from '../sessions/ConvList';
 import { db } from '../../model/db';
@@ -42,7 +42,7 @@ export function InfoTab({ convId }: { convId: string }) {
         <KvItem label="消息">{conv.messages} 条</KvItem>
         <KvItem label="段">{conv.segments} 段</KvItem>
         <KvItem label="今天的回复">{replies === null ? NONE : `${replies} 次`}</KvItem>
-        <KvItem label="最近一次回复">{last === null ? NONE : formatTime(last)}</KvItem>
+        <KvItem label="最近一次回复">{last === null ? NONE : formatTimeAt(last)}</KvItem>
       </Kv>
     </ColScroll>
   );

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { VirtualLog } from '@luoli/ui/scroll';
 import { skyLogHooks } from '../../components/bubble-sky';
-import { Pane } from '@luoli/ui/scroll';
 import type { ScrollState } from '@luoli/ui/scroll';
 import { IconChat } from '../../components/icons';
-import { Button, IconButton, Notice } from '@luoli/ui/controls';
-import { IconChevronLeft } from '@luoli/ui/icons';
+import { Button, Count, Notice, Tag, Title } from '@luoli/ui/controls';
+import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
+import { IconPlus } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
 import { openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
@@ -14,17 +15,25 @@ import { db } from '../../model/db';
 import { link, useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { getSource } from '../../model/source';
-import { ConvList } from '../sessions/ConvList';
+import { getDef, hueOf } from '../../state/desk';
+import { ConvList, convsOf, emptyOf, KIND_LABEL } from '../sessions/ConvList';
+import { LogNote } from '../sessions/LogParts';
+import { RelatedCol } from '../related/RelatedCol';
 import { creatingReq, startedFrom } from './chatCore';
-import { chatCur, chatState, newWebConv, switchTo, webConvs } from './chatState';
-import { Composer, ReplyingBar } from './ChatComposer';
+import { chatCur, chatState, newWebConv, switchTo } from './chatState';
+import { ChatInput } from './ChatInput';
 import { ChatCard, NewChatButton } from './ChatCard';
-import { chatItems, chatNote as note, emptyItem, startedItems } from './items';
+import { chatItems, startedItems } from './items';
 import type { WidgetDef } from '../types';
 
 /* 网页自己的会话：和洛璃服务的对话接口（POST /api/chat）聊天。
    对话里的历史消息和「会话」部件一样从服务取（分批，往上翻取更早的），别的标签页发的消息、写入历史的回复经 SSE 推来；
-   这个标签页发出的回复，逐字的过程用 useChat 接服务的流画（chatCore.ts），写入历史后同一个气泡改画历史里的。 */
+   这个标签页发出的回复，逐字的过程用 useChat 接服务的流画（chatCore.ts），写入历史后同一个气泡改画历史里的。
+   全屏：三栏（库的 Col）：左边网页对话的列表和「新对话」，中间这个对话的时间线和输入区，右边这个对话的记忆、任务、信息（RelatedCol，和「会话」的右栏是同一个）；
+   时间线和「会话」的是同一套：两边各留 60、栏头盖在上面，只是自己在右、洛璃在左（没有头像，左边留的 60 空着）。窗口最小宽 1200，不为窄屏另排。 */
+
+/* 时间线：和「会话」的一样放在主栏里（underHead），气泡按它的宽度算（cqw）；这里的是网页对话，自己在右、洛璃在左 */
+const TL = { className: 'lm-tl cx-tl', underHead: true, gap: 14, label: '对话' } as const;
 
 /* 这个会话里发出了消息、点了重试：时间线要滚到最底下（窗口里的和全屏里的两份都收到）。返回的数交给 VirtualLog 的 jumpKey */
 function useJumpOnSend(convId: string | null) {
@@ -45,13 +54,18 @@ function NewLog() {
   useStore(chatState, (s) => s.creating);
   const jump = useJumpOnSend(null);
   const req = creatingReq();
+  if (!req)
+    return (
+      <LogNote label="对话" title="还没有消息">
+        在下面说点什么吧
+      </LogNote>
+    );
   return (
     <VirtualLog
-      className="tline"
+      {...TL}
       {...skyLogHooks}
-      items={req ? startedItems(req) : [emptyItem()]}
+      items={startedItems(req)}
       resetKey="new"
-      label="对话"
       live
       jumpKey={jump}
     />
@@ -103,41 +117,42 @@ function ChatLog({ convId }: { convId: string }) {
       getSource().loadOlder(convId);
   };
 
-  if (!conv) return note('没有选中的对话');
+  if (!conv) return <LogNote label="对话" title="没有选中的对话" />;
   // 刚从新对话发出第一句、切过来，消息还没取到（服务的 SSE 不通时 phase 也是 down，但这个请求是通的）：先显示发出的那句和它的回复
   const started = !info || info.state === 'loading' ? startedFrom(convId) : undefined;
   if (started)
     return (
       <VirtualLog
-        className="tline"
+        {...TL}
         {...skyLogHooks}
         items={startedItems(started)}
         resetKey={'new:' + convId}
-        label="对话"
         live
         jumpKey={jump}
       />
     );
-  if (phase === 'down' && info?.state !== 'ready')
-    return note('与核心服务的连接中断', '自动重连中');
-  if (!info || info.state === 'loading') return note('加载中…');
+  /* 连不上核心服务时不写「连接中断」（顶栏说过了）：已经取到的消息照样留着；还没取到的什么也不写 */
+  if (phase === 'down' && info?.state !== 'ready') return <LogNote label="对话" />;
+  if (!info || info.state === 'loading') return <LogNote label="对话" title="加载中…" />;
   if (info.state === 'error')
-    return note(
-      '这个对话的消息没取到',
-      info.error,
-      <Button size="sm" onClick={() => getSource().openConversation(convId)}>
-        重试
-      </Button>,
+    return (
+      <LogNote
+        label="对话"
+        title="这个对话的消息没取到"
+        action={
+          <Button size="sm" onClick={() => getSource().openConversation(convId)}>
+            重试
+          </Button>
+        }
+      >
+        {info.error}
+      </LogNote>
     );
 
   const rows = db.msgs(convId);
   const items = chatItems(convId, rows, info.hasMore, resetKey, seen);
   const topNotice =
-    phase === 'down' ? (
-      <Notice tone="danger" className="log-pill">
-        与核心服务的连接中断，自动重连中
-      </Notice>
-    ) : info.older === 'loading' ? (
+    info.older === 'loading' ? (
       <Notice role="status" className="log-pill">
         加载更早的消息…
       </Notice>
@@ -151,11 +166,10 @@ function ChatLog({ convId }: { convId: string }) {
     ) : null;
   return (
     <VirtualLog
-      className="tline"
+      {...TL}
       {...skyLogHooks}
       items={items}
       resetKey={resetKey}
-      label="对话"
       live
       topNotice={topNotice}
       onScrollState={onScrollState}
@@ -175,79 +189,72 @@ function useInputKey(cur: string | null) {
   return 'input-' + s.current.n;
 }
 
+/* 左栏列表里没有网页对话时：现状一句、下一步一句 */
+const NO_WEB = { title: '还没有网页对话', text: '发出第一句后，对话会出现在这里' };
+
 function ChatView() {
   useBusRev(['chat:switch', 'conv:add', 'conv:update', 'conv:remove', 'data:reset', 'message']);
   useStore(chatState, (s) => s.cur + (s.isNew ? '*' : ''));
+  const phase = useLinkPhase();
   const cur = chatCur();
   const inputKey = useInputKey(cur);
   const c = db.conv(cur);
-  const [detail, setDetail] = useState(true);
-  const convs = webConvs();
-  const title = c ? c.title : '新对话';
-  const body = cur ? <ChatLog key={'log-' + cur} convId={cur} /> : <NewLog key="log-new" />;
-  const composer = <Composer key={inputKey} convId={cur} fullId="chat-input-full" />;
-  const bottom = (
-    <>
-      <ReplyingBar convId={cur} />
-      {composer}
-    </>
-  );
+  const convs = convsOf(phase).filter((x) => x.platform === 'web');
+  const def = getDef('chat');
   return (
-    <div className={'chat-full' + (detail ? ' is-detail' : '')}>
-      <Pane
-        className="sess-side is-side"
-        top={
-          <>
-            <div className="sess-side-head">
-              <span>网页对话</span>
-              <span>{convs.length} 个</span>
-            </div>
-            <Button
-              className="chat-new is-side"
-              onClick={() => {
-                newWebConv();
-                setDetail(true);
-                setTimeout(() => document.getElementById('chat-input-full')?.focus());
-              }}
-            >
-              ＋ 新对话
-            </Button>
-          </>
-        }
-      >
-        <div className="list ll-pane-sc">
+    <>
+      <Col side="left" aria-label="网页对话列表">
+        <ColHead>
+          <Title level="sec" count={convs.length ? `${convs.length} 个` : undefined}>
+            网页对话
+          </Title>
+        </ColHead>
+        <div className="cx-new">
+          <Button
+            size="sm"
+            onClick={() => {
+              newWebConv();
+              setTimeout(() => document.getElementById('chat-input-full')?.focus());
+            }}
+          >
+            <IconPlus />
+            新对话
+          </Button>
+        </div>
+        <ColScroll style={{ '--ll-scroll-pt': '0px' } as CSSProperties}>
           <ConvList
             convs={convs}
             selectedId={cur}
-            onPick={(id) => {
-              switchTo(id);
-              setDetail(true);
-            }}
+            onPick={switchTo}
             rev={db.rev}
             label="对话列表"
+            empty={emptyOf(phase, false, NO_WEB)}
           />
+        </ColScroll>
+      </Col>
+      <Col side="main" aria-label="消息">
+        <ColHead>
+          <HeadLine>
+            <Title level="page" className="lm-title">
+              <span title={c?.title}>{c ? c.title : '新对话'}</span>
+            </Title>
+            {c && <Tag>{KIND_LABEL[c.kind]}</Tag>}
+            {c && <Count>{`${c.messages} 条消息`}</Count>}
+          </HeadLine>
+        </ColHead>
+        {cur ? <ChatLog key={'log-' + cur} convId={cur} /> : <NewLog key="log-new" />}
+        <div className="cx-bottom">
+          <ChatInput key={inputKey} convId={cur} id="chat-input-full" />
         </div>
-      </Pane>
-      <Pane
-        className="chat sess-main is-main"
-        top={
-          <div className="chat-bar">
-            <IconButton
-              className="sess-back"
-              title="返回列表"
-              aria-label="返回列表"
-              onClick={() => setDetail(false)}
-            >
-              <IconChevronLeft />
-            </IconButton>
-            <h3 className="chat-title">{title}</h3>
-          </div>
-        }
-        bottom={bottom}
-      >
-        {body}
-      </Pane>
-    </div>
+      </Col>
+      <RelatedCol
+        scope="chat"
+        convId={cur}
+        hue={def ? hueOf(def) : undefined}
+        label="这个对话相关"
+        none={{ title: '对话尚未创建', text: '发出第一句后，才有记忆、任务和信息' }}
+      />
+    </>
   );
 }
 

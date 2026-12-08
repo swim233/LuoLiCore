@@ -15,7 +15,7 @@ import { useAssistantName } from '../../model/who';
 import type { Conversation, ConvKind } from '../../model/types';
 
 /* 会话的列表：全屏「会话」的左栏、桌面上「会话」卡片的左边用同一种行（库的两行的行：头像 34、标题、最后一条的预览、右边时间和未读数）。
-   一行的写法在 ConvRowButton；全屏里的列表（ConvList）另外带新条目进入、删除收起、顺序变了位移的动画。 */
+   一行的写法在 ConvRowButton；全屏里的列表（ConvList，「会话」「对话」两个全屏的左栏用）另外带新条目进入、删除收起、顺序变了位移的动画。 */
 export const KIND_LABEL: Record<ConvKind, string> = {
   group: 'Telegram 群',
   private: 'Telegram 私聊',
@@ -45,16 +45,23 @@ function RetryButton() {
   );
 }
 
-/** 列表没有内容时显示什么：第一次取还没到（加载中）、第一次取就连不上（读取失败，带「重试」）、确实没有会话。
+/** 列表没有内容时显示什么：第一次取还没到（加载中）、第一次取就连不上（读取失败，带「重试」）、确实没有会话（none：现状一句、下一步一句，不写时是全部会话的那一句）。
     取到过以后连不上不换成提示：列表留着 */
-export function emptyOf(phase: LinkPhase, flat?: boolean) {
+export function emptyOf(
+  phase: LinkPhase,
+  flat?: boolean,
+  none: { title: string; text: string } = {
+    title: '还没有会话',
+    text: '群里有人发言后，会话会出现在这里',
+  },
+) {
   if (!loaded(phase)) {
     if (phase === 'loading') return <Empty flat={flat} title="加载中…" />;
     return <Empty flat={flat} title="会话读取失败" action={<RetryButton />} />;
   }
   return (
-    <Empty flat={flat} title="还没有会话">
-      群里有人发言后，会话会出现在这里
+    <Empty flat={flat} title={none.title}>
+      {none.text}
     </Empty>
   );
 }
@@ -72,7 +79,7 @@ export function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }
   );
 }
 
-/** 一行：整行是按钮。右边正在回复、出错时写「回复中…」「出错」，别的是最后一条消息的时间；未读数是徽标 */
+/** 一行：整行是按钮。右边正在回复、出错时写「回复中」「出错」，别的是最后一条消息的时间；未读数是徽标 */
 export function ConvRowButton({
   conv,
   className,
@@ -105,7 +112,7 @@ export function ConvRowButton({
         <>
           {st ? (
             <span className="ll-row-meta" data-tone={st.state === 'error' ? 'err' : 'run'}>
-              {st.state === 'error' ? '出错' : '回复中…'}
+              {st.state === 'error' ? '出错' : '回复中'}
             </span>
           ) : (
             <Time className="ll-row-meta" value={Date.parse(conv.lastAt)} />
@@ -147,8 +154,7 @@ function useLayoutAfterMorph(motionOn: boolean) {
 
 /* 列表：新条目进入（高度 0 → 实际高度、淡入、从左 −16px 滑入，420 ms）；删掉的条目收起（高度 → 0、淡出、向右 16px，320 ms ease-in）；
    顺序变了位移 FLIP 420 ms；首次渲染和动画关掉时无动画。
-   rev 变了列表才重画（行里读的是数据层的当前值，行自己不订阅）。放在栏的滚动区（库的 ColScroll）里：用 bleed 时是库的 RowList 的样子
-   （字对在栏的线上、底往外多出 10），不用时是一列紧挨着的行（对话还没重排，放在窗格里） */
+   rev 变了列表才重画（行里读的是数据层的当前值，行自己不订阅）。放在栏的滚动区（库的 ColScroll）里，是库的 RowList 的样子（字对在栏的线上、底往外多出 10） */
 export function ConvList({
   convs,
   selectedId,
@@ -156,7 +162,6 @@ export function ConvList({
   rev,
   label,
   empty,
-  bleed,
 }: {
   convs: Conversation[];
   selectedId?: string | null;
@@ -164,18 +169,12 @@ export function ConvList({
   rev: number;
   label: string;
   empty?: React.ReactNode;
-  bleed?: boolean;
 }) {
   void rev;
   const motionOn = useMotionOn();
   const layoutOn = useLayoutAfterMorph(motionOn);
   return (
-    <div
-      className={bleed ? 'll-row-list conv-list' : 'conv-list'}
-      role="list"
-      aria-label={label}
-      data-bleed={bleed ? '' : undefined}
-    >
+    <div className="ll-row-list conv-list" role="list" aria-label={label}>
       <AnimatePresence initial={false}>
         {convs.map((c) => (
           <motion.div

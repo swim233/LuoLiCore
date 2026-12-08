@@ -76,7 +76,6 @@ function FullView({ params }: ViewProps) {
         </ColHead>
         <ColScroll style={{ '--ll-scroll-pt': '0px' } as CSSProperties}>
           <ConvList
-            bleed
             convs={convs}
             selectedId={selected}
             onPick={pickConv}
@@ -89,7 +88,7 @@ function FullView({ params }: ViewProps) {
       <Col side="main" aria-label="消息">
         <ColHead>
           <HeadLine>
-            <Title level="page" className="sx-title">
+            <Title level="page" className="lm-title">
               <span title={c?.title}>{c ? c.title : '没有选中的会话'}</span>
             </Title>
             {c && <Tag>{KIND_LABEL[c.kind]}</Tag>}
