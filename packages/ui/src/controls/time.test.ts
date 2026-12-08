@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatTime, fullTime } from './time';
+import { formatTime, fullTime, validTime } from './time';
 
 /* 本地时间的日历：测试里的时间都按本地时间构造，不依赖运行的机器在哪个时区 */
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi);
@@ -48,5 +48,22 @@ describe('formatTime：时间只有一种写法', () => {
 describe('fullTime：完整的年月日时分秒', () => {
   it('补零，秒也写', () => {
     expect(fullTime(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02 03:04:05');
+  });
+});
+
+describe('无效的时间写成空串，不抛错', () => {
+  it('NaN、无效的 Date：formatTime、fullTime 都是空串', () => {
+    for (const bad of [NaN, new Date(NaN), new Date('不是时间')]) {
+      expect(formatTime(bad, now)).toBe('');
+      expect(fullTime(bad)).toBe('');
+      expect(validTime(bad)).toBe(false);
+    }
+  });
+  it('「现在」无效时 formatTime 也是空串，不写成 NaN', () => {
+    expect(formatTime(at(2026, 12, 9, 19, 24), NaN)).toBe('');
+  });
+  it('有效的时间（含 0，1970 年）validTime 为真', () => {
+    expect(validTime(0)).toBe(true);
+    expect(validTime(now)).toBe(true);
   });
 });

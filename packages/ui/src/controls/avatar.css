@@ -48,7 +48,7 @@
     opacity: 0;
   }
   .ll-avatar[data-img] {
-    background: var(--ll-bg);
+    background: var(--ll-raised);
     box-shadow: none;
   }
   .ll-avatar[data-img] > .ll-avatar-text {

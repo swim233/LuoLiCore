@@ -78,6 +78,10 @@ body::before {
   outline: 2px solid var(--ll-accent);
   outline-offset: 2px;
 }
+/* 开关的键盘焦点框只围轨道（库的 switch.css 画）：这条全局的规则不在层里，会盖过库的，所以这里让开关的整个钮不画框 */
+.ll-switch:not([data-boxed]):focus-visible {
+  outline: none;
+}
 .fs-win:focus,
 .fs-win:focus-visible {
   outline: none;

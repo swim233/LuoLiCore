@@ -233,6 +233,11 @@
 .top-tabs-list {
   position: relative;
 }
+/* 「此刻」标签里的徽记（弯月）：同其他图标，图形的边缘对在内边距的线上（弯月离方框左边 0.0917，设计稿的值） */
+.top-badge {
+  display: inline-grid;
+  margin-left: calc(0.0917 * -14px);
+}
 .top-tabs-list > .ll-tab {
   position: relative;
   z-index: 1;

@@ -1,10 +1,10 @@
 /* 标签页 .ll-tabs-list（一排标签）和 .ll-tab（一个标签）；React 的 Tabs 用 Base UI 打底，也可以不用 React 直接写类名。
    选中认 aria-selected='true'，也认 aria-current='true'（给不是标签页的导航用，比如全屏时顶栏中间的部件切换条：<nav> 里的按钮）。
    选中的样子到处一样：强调色 15% 的实底、字变第一档（和列表行的选中是同一种）。
-   - 药丸（默认）：.ll-tabs-list 横排，隔 8；.ll-tab 高 32、字 13/500、左右内边距 14（最前面可以放 14 的图标，图标和字隔 6），平常的底是抬起的一层（--ll-raised）加 .14 的细线，
+   - 药丸（默认）：.ll-tabs-list 横排，隔 8；.ll-tab 高 32、字 13/500、左右内边距 14（最前面可以放 14 的图标，图标和字隔 6；图形的边缘、不是图标的方框，对在内边距的线上），平常的底是抬起的一层（--ll-raised）加 .14 的细线，
      悬停底亮一档。data-size='sm'（高 26、字 12）是更紧凑的一种（「此刻」里一行的会话标签）；
    - 行（.ll-tabs-list 写 data-variant='row'）：右栏里的标签页（记忆、任务、信息）：一行 56 高，下面一道细线，左右内边距 14（行的底往外多出 10，字对在 24 的线上），
-     标签是一行的列表行的样子（高 36、圆角 10、字 13/500），平常没有底，悬停是控件的底；后面可以带计数（.ll-count）；
+     标签是一行的列表行的样子（高 36、圆角 10、字 13/500），平常没有底，悬停是控件的底；后面可以带计数（.ll-count，名称右边到计数左边共 10：隔 8 加计数自己的 2）；
    - 侧栏（.ll-tabs-list 写 data-variant='side'）：竖排，一项一整行、靠左、圆角 --ll-radius-md、平常没有底，悬停 --ll-ctl-bg，选中 --ll-item-bg-on。
    换不换行、要不要横向滚动、窄屏怎么排（比如侧栏横过来）是版面，由用的地方定；方向键走哪个方向由 Tabs 的 orientation 定。 */
 @layer ll.controls {
@@ -45,6 +45,12 @@
     width: 14px;
     height: 14px;
   }
+  /* 最前面是图标：图形（不是方框）对在内边距的线上，照图标钮的办法把图标自己的留白（--ll-ink-l，icons/ink.css 里每个库的图标一份，
+     不是库里的图标由用的地方写在图标上）挪掉；药丸因此窄一点（设计稿「对话」72.14，不挪是 74）。
+     只管最前面的图标：文字不算子元素，选不出「最后一个是图标」（后面跟着字的图标也是 :last-child），图标在最后的标签由用的地方自己挪 */
+  .ll-tab > svg:first-child {
+    margin-left: calc(var(--ll-ink-l, 0) * -14px);
+  }
   @media (hover: hover) {
     .ll-tab:hover {
       color: var(--ll-fg);
@@ -68,7 +74,7 @@
   }
   .ll-tabs-list[data-variant='row'] > .ll-tab {
     height: var(--ll-row-h-1);
-    gap: var(--ll-space-2);
+    gap: var(--ll-space-8);
     padding: 0 var(--ll-row-bleed);
     border-radius: var(--ll-radius-md);
     background: transparent;

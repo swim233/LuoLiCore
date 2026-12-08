@@ -185,7 +185,6 @@
   {"file":"packages/ui/src/overlay/grow.css","prop":"border-radius","value":"calc( var(--ll-grow-r0) + (var(--ll-radius-xl) - var(--ll-grow-r0)) * var(--ll-grow-s) )","count":1},
   {"file":"packages/ui/src/overlay/menu.css","prop":"gap","value":"1px","count":3},
   {"file":"packages/ui/src/overlay/toast.css","prop":"border-radius","value":"clamp( var(--ll-radius-xl), calc((46px - var(--toast-height, 0px)) * 100), var(--ll-radius-full) )","count":1},
-  {"file":"packages/ui/src/overlay/toast.css","prop":"padding","value":"9px var(--ll-space-16)","count":1},
   {"file":"packages/ui/src/scroll/glide.css","prop":"border-radius","value":"var(--ll-glide-radius, 12px)","count":1},
   {"file":"packages/ui/src/scroll/glide.css","prop":"padding","value":"1px","count":1},
   {"file":"packages/ui/src/scroll/pane.css","prop":"border-radius","value":"0 0 var(--ll-pane-rbr) var(--ll-pane-rbl)","count":1},

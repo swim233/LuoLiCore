@@ -2,7 +2,7 @@
    多行的框（.ll-composer-el，透明、没有边、13/1.55，最少 22 高，高度由 JS 按内容定，不能手动拖）、附件的位置（.ll-composer-atts）、下面一行（.ll-composer-foot：左边提示 .ll-composer-hint 11 最淡，右边一个钮）。
    聚焦：框里有焦点（键盘焦点，鼠标点进去也算）时细线变强调色、外面一圈 2 像素的淡光（同输入框）。disabled：不能打字，光标是默认的。
    外边距（对话里离栏边 24、离下面 16）由用的地方写。
-   紧凑的一行 .ll-mini-input（MiniInput）：药丸、高 36、左 14 右 6 的内边距，字 13 最淡（一行、放不下省略），右边一个 22 高的主要钮；同样的凹面和细线。 */
+   紧凑的一行 .ll-mini-input（MiniInput）：药丸、高 36、左 14 右 6 的内边距，字 13 最淡（一行、放不下省略），右边一个 22 高的主要钮；同样的凹面和细线；里面放输入框时聚焦同输入区。 */
 @layer ll.controls {
   .ll-composer {
     box-sizing: border-box;
@@ -75,6 +75,13 @@
     box-shadow: inset 0 0 0 1px var(--ll-inset-line);
     color: var(--ll-fg-dim);
     font-size: var(--ll-text-md);
+    transition: box-shadow var(--ll-dur-hover);
+  }
+  /* 聚焦（里面的输入框在键盘焦点）：同输入区，细线变强调色、外面一圈 2 像素的淡光；里面的钮聚焦时是库统一的框，外层不动 */
+  .ll-mini-input:has(.ll-mini-input-el:focus-visible) {
+    box-shadow:
+      inset 0 0 0 1px var(--ll-accent),
+      0 0 0 2px color-mix(in srgb, var(--ll-accent) 20%, transparent);
   }
   .ll-mini-input > :first-child {
     flex: 1;

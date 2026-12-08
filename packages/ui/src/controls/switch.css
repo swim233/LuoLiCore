@@ -69,9 +69,18 @@
     padding: 0 var(--ll-space-14) 0 var(--ll-space-8);
     font-size: var(--ll-text-md);
   }
+  /* 键盘焦点的框只围轨道，不围文字（设计稿如此）；带底的（boxed）整个钮是一个框，仍围整个钮（库统一的框，base.css） */
+  .ll-switch:not([data-boxed]):focus-visible {
+    outline: none;
+  }
+  .ll-switch:not([data-boxed]):focus-visible > .ll-switch-track {
+    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline-offset: var(--ll-focus-gap);
+  }
+  /* 禁用：不透明度 .4（设计稿的 --dim，别的控件是 --ll-disabled-opacity .5） */
   .ll-switch:disabled,
   .ll-switch[aria-disabled='true'] {
-    opacity: var(--ll-disabled-opacity);
+    opacity: 0.4;
     cursor: default;
   }
   @media (hover: hover) {

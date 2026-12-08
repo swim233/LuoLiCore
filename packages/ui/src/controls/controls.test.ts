@@ -3,6 +3,9 @@ import type { ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import * as controls from './index';
+import { avatarStatus } from './Avatar';
+import type { AvatarRes } from './Avatar';
+import { CONFIRM_GUARD_MS, confirmAccepts } from './ConfirmButton';
 import * as icons from '../icons';
 
 /* React 这一层只是拼属性：用服务端渲染（不需要 DOM）看渲染出来的属性对不对。
@@ -182,7 +185,33 @@ describe('Spinner', () => {
   });
 });
 
+describe('Avatar 的图的状态', () => {
+  it('没有地址是 fail（显示首字）；有地址、还没有结果是 loading', () => {
+    expect(avatarStatus(undefined, null)).toBe('fail');
+    expect(avatarStatus('/a.png', null)).toBe('loading');
+  });
+  it('结果是这个地址的：ok 或 fail', () => {
+    expect(avatarStatus('/a.png', { src: '/a.png', ok: true })).toBe('ok');
+    expect(avatarStatus('/a.png', { src: '/a.png', ok: false })).toBe('fail');
+  });
+  it('地址换了（结果是旧地址的）又回到 loading；换回有结果的地址时不用重新加载', () => {
+    expect(avatarStatus('/b.png', { src: '/a.png', ok: true })).toBe('loading');
+    expect(avatarStatus('/a.png', { src: '/a.png', ok: true })).toBe('ok');
+  });
+  it('图在挂上之前就加载好了（load 事件先到）：状态只由结果定，没有 effect 把它改回 loading', () => {
+    // 老做法：挂上时 effect 把 state 设回 loading，load 事件已经发过，就卡在首字
+    const res: AvatarRes = { src: 'data:image/png;base64,AAAA', ok: true };
+    expect(avatarStatus('data:image/png;base64,AAAA', res)).toBe('ok');
+  });
+});
+
 describe('ConfirmButton', () => {
+  it('变样以后 300 毫秒内的点击不算确认（双击、连点），过了才算', () => {
+    expect(confirmAccepts(1000, 1000)).toBe(false);
+    expect(confirmAccepts(1000, 1000 + CONFIRM_GUARD_MS - 1)).toBe(false);
+    expect(confirmAccepts(1000, 1000 + CONFIRM_GUARD_MS)).toBe(true);
+    expect(confirmAccepts(1000, 3000)).toBe(true);
+  });
   it('一开始是平常的按钮，没有 data-armed，显示 children', () => {
     const out = html(h(ConfirmButton, { onConfirm: () => {}, armedLabel: '再点一次' }, '恢复'));
     expect(out).toContain('class="ll-btn"');
@@ -593,5 +622,14 @@ describe('时间', () => {
     expect(out).toContain(`dateTime="${t.toISOString()}"`);
     expect(out).toContain('title="2026-12-09 19:24:05"');
     expect(out).toContain('>19:24</time>');
+  });
+  it('Time 的时间无效（NaN、无效的 Date）时渲染空的 <time>，没有 dateTime 和 title，不抛错', () => {
+    for (const bad of [NaN, new Date(NaN)]) {
+      const out = html(h(Time, { value: bad }));
+      expect(out).toContain('class="ll-time"');
+      expect(out).toContain('></time>');
+      expect(out).not.toContain('dateTime');
+      expect(out).not.toContain('title=');
+    }
   });
 });

@@ -10,10 +10,16 @@ function dayDiff(a: Date, b: Date): number {
   return Math.round((da - db) / 86_400_000);
 }
 
-/** 把时间写成界面上的样子；now 是「现在」（测试里给定，不写取当前时间） */
+/** 无效的时间（NaN、无效的 Date）：写成空串，不抛错 */
+const invalid = (t: Date) => Number.isNaN(t.getTime());
+/** 是不是有效的时间 */
+export const validTime = (value: Date | number): boolean => !invalid(new Date(value));
+
+/** 把时间写成界面上的样子；now 是「现在」（测试里给定，不写取当前时间）。时间无效时是空串 */
 export function formatTime(value: Date | number, now: Date | number = Date.now()): string {
   const t = new Date(value);
   const n = new Date(now);
+  if (invalid(t) || invalid(n)) return '';
   const hm = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
   const diff = dayDiff(t, n);
   if (diff === 0) return hm;
@@ -22,8 +28,9 @@ export function formatTime(value: Date | number, now: Date | number = Date.now()
   return t.getFullYear() === n.getFullYear() ? md : `${t.getFullYear()}-${md}`;
 }
 
-/** 完整的写法（悬停时看）：年-月-日 时:分:秒 */
+/** 完整的写法（悬停时看）：年-月-日 时:分:秒。时间无效时是空串 */
 export function fullTime(value: Date | number): string {
   const t = new Date(value);
+  if (invalid(t)) return '';
   return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
 }

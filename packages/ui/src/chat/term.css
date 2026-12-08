@@ -3,7 +3,7 @@
    - 种类（data-kind）：user 群友（名字是 --ll-term-who，用的地方给）；luoli 洛璃、tool 工具调用：名字和记号是金色，带抬起的面（--ll-raised）；
      dim 状态、统计：没有名字，正文第三档；data-tone='danger' 的 dim 正文用危险色；
    - 时间、记号是最淡的；名字字重 500；
-   - 正文里的小件：.ll-term-tool 工具名（工具色、加粗）、.ll-term-sum 摘要（第三档）、.ll-term-result 结果（成功色，data-bad 是危险色，等宽字）；
+   - 正文里的小件：.ll-term-tool 工具名（工具色、加粗）、.ll-term-sum 摘要（第三档）、.ll-term-result 结果（成功色，data-bad 是危险色，界面字，不用等宽）；
    - 光标 .ll-term-cursor：0.5em 宽、1.05em 高的块（和字隔 2），跟着字色，一闪一灭（1.05 秒，两档）；关动画时不闪（still.css）。
    行之间的排法（间距）、整个终端的内边距由用的地方定：放在栏的滚动区里时，终端左右往外挪 10（带面的行底往外多出 10，字对在 24 的线上）。 */
 @layer ll.controls {
@@ -69,7 +69,7 @@
   }
   .ll-term-result {
     color: var(--ll-ok);
-    font-family: var(--ll-font-mono);
+    font-family: var(--ll-font-ui);
   }
   .ll-term-result[data-bad] {
     color: var(--ll-danger);

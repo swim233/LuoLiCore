@@ -94,7 +94,7 @@ export function WindowDemo({ v }: { v: WindowValues }) {
       <Window
         title="会话"
         count="14 个"
-        hue={CATEGORY_HUE.chat}
+        hue={CATEGORY_HUE.layout}
         actions={
           <IconButton aria-label="还原" edge="end">
             <IconRestore />

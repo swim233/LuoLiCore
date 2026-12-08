@@ -12,9 +12,15 @@ export interface ConfirmButtonProps extends Omit<ButtonProps, 'onClick' | 'press
   timeout?: number;
 }
 
+/** 变成等待确认的样子以后，这么久（毫秒）内的点击不算确认：双击、连点的第二下不会立刻执行 */
+export const CONFIRM_GUARD_MS = 300;
+/** 这一下点击算不算确认：变样（armedAt）以后过了 CONFIRM_GUARD_MS 才算 */
+export const confirmAccepts = (armedAt: number, now: number): boolean =>
+  now - armedAt >= CONFIRM_GUARD_MS;
+
 /* 两步确认的按钮：第一次点，变成等待确认的样子（danger，加 data-armed，底下一条细线在 timeout 里走完），字换成 armedLabel；
-   timeout 内再点才调用 onConfirm；超时、点了别处、焦点离开，按钮都恢复原样。键盘一样：回车或空格点一下，再按一次确认。
-   样式是按钮的 danger 加 [data-armed]（controls/button.css）。 */
+   变样以后 300 毫秒内的点击不算（双击、连点），之后到 timeout 内再点才调用 onConfirm；超时、点了别处、焦点离开，按钮都恢复原样。
+   键盘一样：回车或空格点一下，再按一次确认。样式是按钮的 danger 加 [data-armed]（controls/button.css）。 */
 export function ConfirmButton({
   onConfirm,
   armedLabel = '再点一次',
@@ -28,6 +34,7 @@ export function ConfirmButton({
 }: ConfirmButtonProps) {
   const [armed, setArmed] = useState(false);
   const own = useRef<HTMLButtonElement | null>(null);
+  const armedAt = useRef(0);
   useEffect(() => {
     if (!armed) return;
     const timer = setTimeout(() => setArmed(false), timeout);
@@ -62,9 +69,11 @@ export function ConfirmButton({
       }}
       onClick={() => {
         if (!armed) {
+          armedAt.current = Date.now();
           setArmed(true);
           return;
         }
+        if (!confirmAccepts(armedAt.current, Date.now())) return;
         setArmed(false);
         onConfirm();
       }}

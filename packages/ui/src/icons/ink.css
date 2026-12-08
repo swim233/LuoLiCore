@@ -2,141 +2,176 @@
    图标钮用它做两件事（controls/icon-button.css）：
    - 「图形居中」：上下或左右的留白不一样的图标（勾、播放），在图标钮里按差的一半挪回正中；
    - 「图形对在线上」：图标钮写了 data-edge 时，钮往外挪半个钮边的宽度再加上这里的留白，图形的边缘才落在栏的那条线上。
+   同一份留白也写在图标自己身上（svg[data-icon]），标签（.ll-tab）最前面是图标时用它把图形（不是方框）挪回内边距的线上（controls/tabs.css）。
    图标是库的（icons/ 里每个 svg 带 data-icon 写它的名字）；加了新图标、要放在图标钮里对线时，在这里补一行。 */
 @layer ll.controls {
-  .ll-icon-btn:has(> svg[data-icon='alert']) {
+  .ll-icon-btn:has(> svg[data-icon='alert']),
+  svg[data-icon='alert'] {
     --ll-ink-l: 0.0396;
     --ll-ink-r: 0.0417;
   }
-  .ll-icon-btn:has(> svg[data-icon='archive']) {
+  .ll-icon-btn:has(> svg[data-icon='archive']),
+  svg[data-icon='archive'] {
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='arrange']) {
+  .ll-icon-btn:has(> svg[data-icon='arrange']),
+  svg[data-icon='arrange'] {
     --ll-ink-l: 0.05;
     --ll-ink-r: 0.05;
   }
-  .ll-icon-btn:has(> svg[data-icon='check']) {
+  .ll-icon-btn:has(> svg[data-icon='check']),
+  svg[data-icon='check'] {
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='chevron-down']) {
+  .ll-icon-btn:has(> svg[data-icon='chevron-down']),
+  svg[data-icon='chevron-down'] {
     --ll-ink-l: 0.2083;
     --ll-ink-r: 0.2083;
   }
-  .ll-icon-btn:has(> svg[data-icon='chevron-left']) {
+  .ll-icon-btn:has(> svg[data-icon='chevron-left']),
+  svg[data-icon='chevron-left'] {
     --ll-ink-l: 0.3333;
     --ll-ink-r: 0.3333;
   }
-  .ll-icon-btn:has(> svg[data-icon='chevron-right']) {
+  .ll-icon-btn:has(> svg[data-icon='chevron-right']),
+  svg[data-icon='chevron-right'] {
     --ll-ink-l: 0.3333;
     --ll-ink-r: 0.3333;
   }
-  .ll-icon-btn:has(> svg[data-icon='chevron-up']) {
+  .ll-icon-btn:has(> svg[data-icon='chevron-up']),
+  svg[data-icon='chevron-up'] {
     --ll-ink-l: 0.2083;
     --ll-ink-r: 0.2083;
   }
-  .ll-icon-btn:has(> svg[data-icon='code']) {
+  .ll-icon-btn:has(> svg[data-icon='code']),
+  svg[data-icon='code'] {
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='download']) {
+  .ll-icon-btn:has(> svg[data-icon='download']),
+  svg[data-icon='download'] {
     --ll-ink-l: 0.0833;
     --ll-ink-r: 0.0833;
   }
-  .ll-icon-btn:has(> svg[data-icon='edit']) {
+  .ll-icon-btn:has(> svg[data-icon='edit']),
+  svg[data-icon='edit'] {
     --ll-ink-l: 0.0417;
     --ll-ink-r: 0.0417;
   }
-  .ll-icon-btn:has(> svg[data-icon='eye']) {
+  .ll-icon-btn:has(> svg[data-icon='eye']),
+  svg[data-icon='eye'] {
     --ll-ink-l: 0.0417;
     --ll-ink-r: 0.0417;
   }
-  .ll-icon-btn:has(> svg[data-icon='eye-off']) {
+  .ll-icon-btn:has(> svg[data-icon='eye-off']),
+  svg[data-icon='eye-off'] {
     --ll-ink-l: 0.0417;
     --ll-ink-r: 0.0417;
   }
-  .ll-icon-btn:has(> svg[data-icon='file']) {
+  .ll-icon-btn:has(> svg[data-icon='file']),
+  svg[data-icon='file'] {
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='file-text']) {
+  .ll-icon-btn:has(> svg[data-icon='file-text']),
+  svg[data-icon='file-text'] {
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='film']) {
+  .ll-icon-btn:has(> svg[data-icon='film']),
+  svg[data-icon='film'] {
     --ll-ink-l: 0.0833;
     --ll-ink-r: 0.0833;
   }
-  .ll-icon-btn:has(> svg[data-icon='grip']) {
+  .ll-icon-btn:has(> svg[data-icon='grip']),
+  svg[data-icon='grip'] {
     --ll-ink-l: 0.2562;
     --ll-ink-r: 0.2562;
   }
-  .ll-icon-btn:has(> svg[data-icon='image']) {
+  .ll-icon-btn:has(> svg[data-icon='image']),
+  svg[data-icon='image'] {
     --ll-ink-l: 0.0833;
     --ll-ink-r: 0.0833;
   }
-  .ll-icon-btn:has(> svg[data-icon='images']) {
+  .ll-icon-btn:has(> svg[data-icon='images']),
+  svg[data-icon='images'] {
     --ll-ink-l: 0.0417;
     --ll-ink-r: 0.0417;
   }
-  .ll-icon-btn:has(> svg[data-icon='info']) {
+  .ll-icon-btn:has(> svg[data-icon='info']),
+  svg[data-icon='info'] {
     --ll-ink-l: 0.0417;
     --ll-ink-r: 0.0417;
   }
-  .ll-icon-btn:has(> svg[data-icon='max']) {
+  .ll-icon-btn:has(> svg[data-icon='max']),
+  svg[data-icon='max'] {
     --ll-ink-l: 0.1125;
     --ll-ink-r: 0.1125;
   }
-  .ll-icon-btn:has(> svg[data-icon='min']) {
+  .ll-icon-btn:has(> svg[data-icon='min']),
+  svg[data-icon='min'] {
     --ll-ink-l: 0.1688;
     --ll-ink-r: 0.1688;
   }
-  .ll-icon-btn:has(> svg[data-icon='minus']) {
+  .ll-icon-btn:has(> svg[data-icon='minus']),
+  svg[data-icon='minus'] {
     --ll-ink-l: 0.1667;
     --ll-ink-r: 0.1667;
   }
-  .ll-icon-btn:has(> svg[data-icon='more']) {
+  .ll-icon-btn:has(> svg[data-icon='more']),
+  svg[data-icon='more'] {
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='music']) {
+  .ll-icon-btn:has(> svg[data-icon='music']),
+  svg[data-icon='music'] {
     --ll-ink-l: 0.0833;
     --ll-ink-r: 0.0833;
   }
-  .ll-icon-btn:has(> svg[data-icon='pause']) {
+  .ll-icon-btn:has(> svg[data-icon='pause']),
+  svg[data-icon='pause'] {
     --ll-ink-l: 0.25;
     --ll-ink-r: 0.25;
   }
-  .ll-icon-btn:has(> svg[data-icon='play']) {
+  .ll-icon-btn:has(> svg[data-icon='play']),
+  svg[data-icon='play'] {
     --ll-ink-l: 0.2917;
     --ll-ink-r: 0.1583;
   }
-  .ll-icon-btn:has(> svg[data-icon='plus']) {
+  .ll-icon-btn:has(> svg[data-icon='plus']),
+  svg[data-icon='plus'] {
     --ll-ink-l: 0.1667;
     --ll-ink-r: 0.1667;
   }
-  .ll-icon-btn:has(> svg[data-icon='restore']) {
+  .ll-icon-btn:has(> svg[data-icon='restore']),
+  svg[data-icon='restore'] {
     --ll-ink-l: 0.0813;
     --ll-ink-r: 0.0813;
   }
-  .ll-icon-btn:has(> svg[data-icon='search']) {
+  .ll-icon-btn:has(> svg[data-icon='search']),
+  svg[data-icon='search'] {
     --ll-ink-l: 0.0833;
     --ll-ink-r: 0.0833;
   }
-  .ll-icon-btn:has(> svg[data-icon='sheet']) {
+  .ll-icon-btn:has(> svg[data-icon='sheet']),
+  svg[data-icon='sheet'] {
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='star']) {
+  .ll-icon-btn:has(> svg[data-icon='star']),
+  svg[data-icon='star'] {
     --ll-ink-l: 0.0833;
     --ll-ink-r: 0.0833;
   }
-  .ll-icon-btn:has(> svg[data-icon='trash']) {
+  .ll-icon-btn:has(> svg[data-icon='trash']),
+  svg[data-icon='trash'] {
     --ll-ink-l: 0.0833;
     --ll-ink-r: 0.0833;
   }
-  .ll-icon-btn:has(> svg[data-icon='x']) {
+  .ll-icon-btn:has(> svg[data-icon='x']),
+  svg[data-icon='x'] {
     --ll-ink-l: 0.2083;
     --ll-ink-r: 0.2083;
   }

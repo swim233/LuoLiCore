@@ -36,7 +36,7 @@ export interface BarInput {
   now: number;
 }
 
-/** 空闲时名字后面那一句：今天之内写多久之前，更早的写时间（组件库的时间写法）；没有过回复时没有 */
+/** 空闲时名字后面那一句：今天之内写「上次回复在 20 分钟前」，更早的写时间（组件库的时间写法）：「上次回复于昨天」「上次回复于 12-03 09:05」；没有过回复时没有 */
 export function lastReplyHint(at: number, now: number): string | undefined {
   if (!at) return undefined;
   const a = new Date(at);
@@ -45,7 +45,10 @@ export function lastReplyHint(at: number, now: number): string | undefined {
     a.getFullYear() === n.getFullYear() &&
     a.getMonth() === n.getMonth() &&
     a.getDate() === n.getDate();
-  return today ? lastReplyText(at, now) : '上次回复 ' + formatTime(at, now);
+  if (today) return lastReplyText(at, now);
+  /* 更早的：「上次回复于昨天」「上次回复于 12-03 09:05」（日期、时间前面空一格，「昨天」是字，不空） */
+  const when = formatTime(at, now);
+  return '上次回复于' + (when === '昨天' ? '' : ' ') + when;
 }
 
 export function barView({ snap, down, lastReplyAt, now }: BarInput): BarView {

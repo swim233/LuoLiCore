@@ -91,14 +91,18 @@ describe('上次回复那一句', () => {
   });
   it('更早的写时间：昨天写「昨天」，再早写月日和时分', () => {
     const yesterday = new Date(2026, 11, 8, 23, 50).getTime();
-    expect(lastReplyHint(yesterday, NOW)).toBe('上次回复 昨天');
+    expect(lastReplyHint(yesterday, NOW)).toBe('上次回复于昨天');
     const earlier = new Date(2026, 11, 3, 9, 5).getTime();
-    expect(lastReplyHint(earlier, NOW)).toBe('上次回复 12-03 09:05');
+    expect(lastReplyHint(earlier, NOW)).toBe('上次回复于 12-03 09:05');
+  });
+  it('不在今年的带年：日期、时间前面空一格', () => {
+    const lastYear = new Date(2025, 11, 31, 23, 59).getTime();
+    expect(lastReplyHint(lastYear, NOW)).toBe('上次回复于 2025-12-31 23:59');
   });
   it('跨过零点：昨晚的回复哪怕只隔了半小时也写时间，不写「30 分钟前」', () => {
     const now = new Date(2026, 11, 9, 0, 10).getTime();
     const at = new Date(2026, 11, 8, 23, 40).getTime();
-    expect(lastReplyHint(at, now)).toBe('上次回复 昨天');
+    expect(lastReplyHint(at, now)).toBe('上次回复于昨天');
   });
 });
 
