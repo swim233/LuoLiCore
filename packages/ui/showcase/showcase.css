@@ -574,7 +574,6 @@ a:not(.ll-link) {
 }
 .sc-group > .sc-stage,
 .sc-group > .sc-glass-stage,
-.sc-group > .sc-sky-demo,
 .sc-group > .sc-win-demo {
   margin-bottom: 14px;
 }
@@ -747,102 +746,6 @@ a:not(.ll-link) {
   color: var(--ll-fg-3);
   font-size: var(--ll-text-sm);
   text-align: right;
-}
-.sc-sky-demo {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 18px;
-  padding: 18px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-line);
-}
-.sc-skywin {
-  position: relative;
-  display: grid;
-  grid-template-columns: 130px minmax(0, 1fr);
-  width: 440px;
-  max-width: 100%;
-  height: 210px;
-  border-radius: var(--ll-radius-window);
-  background: var(--ll-sky-bg);
-  box-shadow: var(--ll-sky-shadow);
-  overflow: hidden;
-  isolation: isolate;
-}
-.sc-skywin::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow:
-    inset 0 0 0 1px var(--ll-sky-line),
-    var(--ll-sky-vignette);
-}
-.sc-skywin-side {
-  padding: calc(var(--ll-space-20) * 2) 14px 14px;
-  background: var(--ll-side-bg);
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
-}
-.sc-skywin-main {
-  padding: 18px 20px;
-  font-size: 14px;
-}
-.sc-skywin-title {
-  margin-bottom: 4px;
-  font-size: 16px;
-  font-weight: 600;
-}
-.sc-skywin-tint {
-  position: absolute;
-  inset: auto 0 0 0;
-  z-index: 2;
-  padding: 26px 20px 12px;
-  background: linear-gradient(
-    transparent,
-    color-mix(in srgb, var(--ll-pane-tint) 78%, transparent)
-  );
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
-  text-align: right;
-}
-.sc-skycap {
-  display: flex;
-  align-items: center;
-  height: 40px;
-  padding: 0 22px;
-  border-radius: var(--ll-radius-full);
-  background: var(--ll-sky-bg);
-  box-shadow:
-    inset 0 0 0 1px var(--ll-sky-line-cap),
-    var(--ll-sky-shadow);
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
-}
-/* 「面」页夜空窗口一节里的胶囊：内容的排列、高、内边距；底、细线、阴影、圆角、裁切归库的 .ll-sky[data-shape='pill'] */
-.sc-m-cap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  height: 44px;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 0 18px 0 7px;
-  border: 0;
-  cursor: pointer;
-  text-align: left;
-  transition: box-shadow var(--ll-dur-hover);
-}
-.sc-pill-row {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  align-items: flex-start;
 }
 .sc-chat {
   display: flex;
@@ -1130,7 +1033,6 @@ a:not(.ll-link) {
   .sc-curve {
     flex-direction: column;
   }
-  .sc-skywin,
   .sc-win {
     grid-template-columns: 90px minmax(0, 1fr);
   }

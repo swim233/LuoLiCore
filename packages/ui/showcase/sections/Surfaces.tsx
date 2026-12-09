@@ -6,16 +6,14 @@ import { Stage } from '../components/Stage';
 import { LIT_PRESETS, LIT_SAMPLES } from '../data/lit-samples';
 import type { LitSample } from '../data/lit-samples';
 import { litDemoState } from '../lib/lit-demo';
-import { useSkyCheck } from '../lib/sky-check';
 import { Group } from './controls/shared';
 
-/* 「面」页：四种面（玻璃面板、半透明面板、夜空窗口的底、光面），主要是 CSS：前三种直接写类名；光面是类名加两层（库的 LitLayers）。
+/* 「面」页：三种面（玻璃面板、半透明面板、光面），主要是 CSS：前两种直接写类名；光面是类名加两层（库的 LitLayers）。
    玻璃要垫在有东西的底上才看得出模糊，所以摆在光面上（面板里玻璃面板、半透明面板也都落在光面窗口里）；光面自己有底，摆在页面底上。 */
 
 const INDEX: readonly (readonly [string, string])[] = [
   ['surf-glass', '玻璃面板'],
   ['surf-inset', '半透明面板'],
-  ['surf-sky', '夜空窗口的底'],
   ['surf-lit', '光面'],
 ];
 
@@ -62,54 +60,6 @@ function InsetBlock() {
             data-demo="inset-sm"
           >
             小一号：嵌在别的东西里面。
-          </div>
-        </div>
-      </Stage>
-    </Group>
-  );
-}
-
-function SkyBlock() {
-  return (
-    <Group id="surf-sky" title="夜空窗口的底" sub=".ll-sky · .ll-sky-vig">
-      <Stage kind="page">
-        <div className="sc-pill-row" style={{ alignItems: 'flex-start' }} data-demo="sky">
-          <div
-            className="ll-sky"
-            style={{
-              position: 'relative',
-              width: 280,
-              height: 150,
-              padding: 16,
-              boxSizing: 'border-box',
-            }}
-            data-demo="sky-window"
-          >
-            <div style={{ padding: 8 }}>窗口：夜空的底，加四周的暗边。</div>
-            <i className="ll-sky-vig" aria-hidden="true" style={{ zIndex: 3 }} />
-          </div>
-          <div
-            className="ll-sky"
-            style={{
-              position: 'relative',
-              width: 280,
-              height: 150,
-              padding: 16,
-              boxSizing: 'border-box',
-            }}
-            data-demo="sky-novig"
-          >
-            没有暗边的窗口：只有底和圆角。
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <button
-              type="button"
-              className="ll-sky sc-m-cap"
-              data-shape="pill"
-              data-demo="sky-pill"
-            >
-              <span style={{ fontSize: 13, color: 'var(--ll-fg-2)' }}>胶囊</span>
-            </button>
           </div>
         </div>
       </Stage>
@@ -242,20 +192,8 @@ function LitBlock() {
 }
 
 export function Surfaces() {
-  const check = useSkyCheck();
   return (
     <>
-      {!check.ok && (
-        <div className="sc-alert" role="alert" data-sky-alert="">
-          <b>星点贴图的参数两处对不上</b>（tokens.css 的 --ll-sky-bg 里静态写的一份，和 sky-stars.ts
-          的 SKY_TILES，按数值比）：
-          <ul>
-            {check.problems.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
-        </div>
-      )}
       <div className="sc-ctl-bar">
         <nav className="sc-ctl-index" aria-label="这一页里的块" data-index="">
           {INDEX.map(([id, name]) => (
@@ -273,7 +211,6 @@ export function Surfaces() {
       </div>
       <GlassBlock />
       <InsetBlock />
-      <SkyBlock />
       <LitBlock />
     </>
   );

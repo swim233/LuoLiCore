@@ -1,10 +1,10 @@
-/* 光面 .ll-lit：实的深色底，一种颜色的光从窗口的一个角漫进来，上面盖一层极淡的抖动。第四种「面」，和玻璃面板、半透明面板、夜空窗口的底并列。
+/* 光面 .ll-lit：实的深色底，一种颜色的光从窗口的一个角漫进来，上面盖一层极淡的抖动。第三种「面」，和玻璃面板、半透明面板并列。
    图形：底色 → 光（两团，各自慢慢挪）→ 抖动 → 内容 → 四周的细线。
    - .ll-lit：底（--ll-lit-base，平的）、亮边加外阴影（--ll-lit-halo、--ll-lit-shadow）、圆角（--ll-radius-lit）、内容贴着圆角裁掉（overflow: hidden）、自成一个层叠上下文（isolation: isolate），
      里面的毛玻璃以它为界。窗格 Pane 在里面时：渐变的底色（--ll-pane-tint）取窗口的底色，贴着窗口的圆角取 --ll-pane-r（pane.css）；
    - 光和抖动这两层用 @luoli/ui/lit 的 <LitLayers /> 渲染（也可以自己写：.ll-lit-glow 里两个 <i class="ll-lit-o1" />、<i class="ll-lit-o2" />，后面跟一个 <i class="ll-lit-grain" />）。
      都在内容下面（z-index: -1）、不挡鼠标；光只动 transform 和 opacity；
-   - .ll-lit-line：盖在内容上面的一层，画里面的亮边（上沿一道、四周一圈，都是光的颜色）。铺满父元素（父元素要有定位）、跟着圆角、不挡鼠标；它在第几层由用的地方定（和 .ll-sky-vig 一个用法）。
+   - .ll-lit-line：盖在内容上面的一层，画里面的亮边（上沿一道、四周一圈，都是光的颜色）。铺满父元素（父元素要有定位）、跟着圆角、不挡鼠标；它在第几层由用的地方定。
    亮边（霓虹配色的特点）：每个光面一圈自己颜色的线，颜色就是 --ll-lit-hue，浓淡在 tokens.css 的 --ll-lit-halo-*、--ll-lit-line-*。外面：.ll-lit 的阴影里 1 像素的一圈加一团光晕（--ll-lit-halo，
    写在 .ll-lit 自己身上而不是 tokens.css：它引用 --ll-lit-hue，写在根上会按根元素的颜色算）；里面：.ll-lit-line。
    用的地方要自己改 box-shadow（比如抬高阴影）时，写成 var(--ll-lit-halo), …，亮边才不丢。
