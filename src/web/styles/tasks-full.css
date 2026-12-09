@@ -1,12 +1,12 @@
 /* ---------- 全屏「任务」（widgets/tasks/Tasks.tsx 和它旁边的几个文件） ----------
    三栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写任务自己的：主栏的三节和行、右栏的详情。 */
 
-/* 主栏：三节之间 16；节标题的字对在 24 的线上（库的 RowList 往两边多出 10，行里的字也在这条线上），上下各 8 */
+/* 主栏：节和节之间 20（上一节最后一行的下沿到下一节标题的上沿）；节标题的字对在 24 的线上（库的 RowList 往两边多出 10，行里的字也在这条线上），上下各 8 */
 .tk-sec {
   display: flex;
   flex-direction: column;
   gap: var(--ll-space-2);
-  margin-bottom: var(--ll-space-16);
+  margin-bottom: var(--ll-space-20);
 }
 .tk-sec > .ll-title {
   padding-block: var(--ll-space-8);

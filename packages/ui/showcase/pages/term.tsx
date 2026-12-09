@@ -63,7 +63,7 @@ export const termPage = definePage({
   Stage: ({ v }) => (
     <div className="sp-term-box">
       <Term>
-        <TermRow kind="user" time="18:58" who="小明" whoColor="var(--ll-who-0)" mark="›">
+        <TermRow kind="user" time="18:58" who="小明" whoColor="var(--ll-who-0)">
           @洛璃 下周读书会读什么好呀？
         </TermRow>
         <TermRow kind="user" time="18:58" who="阿澈" whoColor="var(--ll-who-1)">

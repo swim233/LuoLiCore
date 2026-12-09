@@ -13,14 +13,17 @@ describe('终端的一行', () => {
       '<div class="ll-trow" data-kind="user"><span class="ll-trow-time">14:20</span><span class="ll-trow-who">小雨</span><span class="ll-trow-mark" aria-hidden="true">›</span><span class="ll-trow-body">你好</span></div>',
     );
   });
-  it('记号不写时按种类：user ›、luoli ✦、tool ◇、dim ·', () => {
-    const mark = (kind: 'user' | 'luoli' | 'tool' | 'dim') =>
-      /aria-hidden="true">([^<]*)</.exec(html(h(TermRow, { kind }, 'x')))?.[1];
-    expect(mark('user')).toBe('›');
-    expect(mark('luoli')).toBe('✦');
-    expect(mark('tool')).toBe('◇');
-    expect(mark('dim')).toBe('·');
-    expect(html(h(TermRow, { kind: 'luoli', mark: '★' }, 'x'))).toContain('>★<');
+  it('记号不写时按种类画内联的 SVG（不靠机器上的字体），写了照写', () => {
+    const glyph = (kind: 'user' | 'luoli' | 'tool' | 'dim') =>
+      /<svg class="ll-trow-glyph" data-glyph="(\w+)"/.exec(html(h(TermRow, { kind }, 'x')))?.[1];
+    expect(glyph('user')).toBe('user');
+    expect(glyph('luoli')).toBe('luoli');
+    expect(glyph('tool')).toBe('tool');
+    expect(glyph('dim')).toBe('dim');
+    const custom = html(h(TermRow, { kind: 'luoli', mark: '★' }, 'x'));
+    expect(custom).toContain('>★<');
+    expect(custom).not.toContain('<svg');
+    expect(html(h(TermRow, { kind: 'dim', mark: '' }, 'x'))).not.toContain('<svg');
   });
   it('名字的颜色写在 --ll-term-who 上，自己的 style 保留；出错写 data-tone', () => {
     const out = html(h(TermRow, { kind: 'user', whoColor: '#9fe0c8', style: { margin: 1 } }, 'x'));

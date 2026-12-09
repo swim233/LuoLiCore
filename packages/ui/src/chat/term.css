@@ -2,7 +2,7 @@
    时间（5 个字符宽）、名字（宽 --ll-term-who-w，默认 3.4em，不换行、超出截掉）、记号（1em 宽、居中）、正文（占满剩下的、能换行、界面字）；格间 8，左右内边距 10，圆角 4。
    - 种类（data-kind）：user 群友（名字是 --ll-term-who，用的地方给）；luoli 洛璃、tool 工具调用：名字和记号是金色，带抬起的面（--ll-raised）；
      dim 状态、统计：没有名字，正文第三档；data-tone='danger' 的 dim 正文用危险色；
-   - 时间、记号是最淡的；名字字重 500；
+   - 时间、记号是最淡的（记号是内联的 SVG，见下面）；名字字重 500；
    - 正文里的小件：.ll-term-tool 工具名（工具色、加粗）、.ll-term-sum 摘要（第三档）、.ll-term-result 结果（成功色，data-bad 是危险色，界面字，不用等宽）；
    - 光标 .ll-term-cursor：0.5em 宽、1.05em 高的块（和字隔 2），跟着字色，一闪一灭（1.05 秒，两档）；关动画时不闪（still.css）。
    行之间的排法（间距）、整个终端的内边距由用的地方定：放在栏的滚动区里时，终端左右往外挪 10（带面的行底往外多出 10，字对在 24 的线上）。 */
@@ -45,6 +45,32 @@
   .ll-trow-mark {
     color: var(--ll-fg-dim);
     text-align: center;
+  }
+  /* 默认的记号是内联的 SVG（Term.tsx）：大小和离基线的高度按 13 号字量的（› 4×6.25、✦ 9.4×9.6、◇ 8.1×8.1、· 2.1），写成 em 跟着字号走；
+     vertical-align 是图的下沿离基线多高，所以和同一行的字共用一条基线，不撑高行 */
+  .ll-trow-glyph {
+    display: inline-block;
+    fill: currentColor;
+    overflow: visible;
+  }
+  .ll-trow-glyph[data-glyph='user'] {
+    width: 0.308em;
+    height: 0.481em;
+    vertical-align: 0.038em;
+  }
+  .ll-trow-glyph[data-glyph='luoli'] {
+    width: 0.73em;
+    height: 0.73em;
+  }
+  .ll-trow-glyph[data-glyph='tool'] {
+    width: 0.625em;
+    height: 0.625em;
+    vertical-align: 0.048em;
+  }
+  .ll-trow-glyph[data-glyph='dim'] {
+    width: 0.163em;
+    height: 0.163em;
+    vertical-align: 0.26em;
   }
   .ll-trow:is([data-kind='luoli'], [data-kind='tool']) > :is(.ll-trow-who, .ll-trow-mark) {
     color: var(--ll-star);

@@ -29,8 +29,9 @@
 .tp-last > p[data-kind='dim'] {
   color: var(--ll-fg-3);
 }
-/* 描述原文：默认收着，展开是排好版的 JSON，最高 320 */
+/* 描述原文：默认收着，展开是排好版的 JSON，最高 320。头（summary）排成 flex：默认的行内 flex 落在 details 的行盒里，被基线顶低 4 */
 .tp-desc-head {
+  display: flex;
   padding: var(--ll-space-2) 0;
 }
 .tp-json {
@@ -44,7 +45,7 @@
   line-height: 1.5;
   color: var(--ll-fg-2);
 }
-/* 取消任务：钮在上，失败的原因在下面 */
+/* 取消任务：失败的原因在上面，钮在下面 */
 .tp-cancel {
   display: flex;
   flex-direction: column;

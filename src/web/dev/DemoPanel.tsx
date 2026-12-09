@@ -244,6 +244,15 @@ export function DemoPanel() {
               >
                 {`取任务失败：${mockServer.tasksFail ?? '正常'}（点一下切换）`}
               </button>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="cancel-fail"
+                id="demo-cancel-fail"
+                title="开着时，点「取消任务」报错（HTTP 500），原因写在按钮上面，6 秒后收掉；再点一下关掉"
+              >
+                {`取消任务失败：${mockServer.cancelFail ? '开' : '关'}（点一下切换）`}
+              </button>
             </div>
           </section>
           <section>

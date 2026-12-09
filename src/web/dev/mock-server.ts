@@ -166,6 +166,8 @@ export class MockServer implements Api {
   private taskSeq = 0;
   /** 演示：取任务失败时的 HTTP 状态码（演示面板切换），null 为正常 */
   tasksFail: number | null = null;
+  /** 演示：true 时取消任务的请求报错（演示面板切换），用来看「取消失败」的样子 */
+  cancelFail = false;
   private calls: ModelCall[] = [];
   hooks: MockHooks | null = null;
   /** true：写入不推事件（灌种子数据时） */
@@ -694,6 +696,7 @@ export class MockServer implements Api {
   }
   async cancelTask(id: number) {
     await delay(300);
+    if (this.cancelFail) throw new ApiError('请求失败（HTTP 500）', 500);
     const t = this.taskMap.get(id);
     if (!t) throw new ApiError('没有这个任务', 404);
     if (t.status !== 'active') throw new ApiError('任务已经结束了', 409);

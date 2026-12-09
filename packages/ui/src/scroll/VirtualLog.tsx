@@ -182,7 +182,12 @@ export function VirtualLog({
   /* 定位之后再校正几次：重画出来的那些条目挂上时量到了真实高度（之前只是估的），位置比估的差几 px。
      校正在随后的几次提交里做（skip：定位的那次提交自己不做；left：还要做几次，每次按虚拟器此刻的测量重算，几次就收敛），
      副本才和随后真正停下的位置一致，换成真窗口时不会挪。key 为 null：贴底；否则对齐到那一条 */
-  const fixup = useRef<{ key: string | null; skip: boolean; left: number } | null>(null);
+  const fixup = useRef<{ key: string | null; skip: boolean; left: number; top?: number } | null>(
+    null,
+  );
+  /* 取回更早的消息以后，盯着的那一条要停在原处：定好以后的几帧里，条目量到真实高度（顶上多出来的、之前没挂过的）都会让它挪位，
+     高度同步（syncRows，布局之后、绘制之前）里当场把它滚回去，这一帧画出来的就是对好的；settle 结束（稳了、用户动手、被别的定位顶掉）时放手 */
+  const hold = useRef<{ key: string; top: number } | null>(null);
   const syncOffset = () => {
     const c = scRef.current;
     if (!c) return;
@@ -225,6 +230,11 @@ export function VirtualLog({
     for (const el of box.children as HTMLCollectionOf<HTMLElement>) {
       const m = virt.measurementsCache[Number(el.dataset.index)];
       if (m) el.style.transform = `translateY(${m.start - pt}px)`;
+    }
+    const h = hold.current;
+    if (h && !isWheeling(c)) {
+      const d = offBy(c, h.key, () => h.top)();
+      if (d !== null && Math.abs(d) > 0.5) c.scrollTop += d;
     }
     if (stick.current) {
       /* 滑动的目标（最底下）这一帧又往下走了：当场按新目标算位置写进去（slide.sync），否则最后一条的下沿要晚一帧才跟上 */
@@ -380,9 +390,17 @@ export function VirtualLog({
           stopSettle.current?.();
           const m = virt.measurementsCache[idx];
           if (m) c.scrollTop = Math.max(0, m.start + dm - snap.top);
+          /* 虚拟器的位置要对到刚写的 scrollTop 并同步重画：不然这一次提交画的还是旧位置那一屏（顶上新插进来的、还没量过的条目），
+             滚动事件要到下一帧才来；这一帧里新挂上的条目量到真实高度时，虚拟器按陈旧的位置补偿 scrollTop，整条时间线就错开一帧 */
+          syncOffset();
+          fixup.current = { key: snap.key, skip: true, left: 3, top: snap.top };
+          hold.current = { key: snap.key, top: snap.top };
           stopSettle.current = settle(
             c,
             offBy(c, snap.key, () => snap.top),
+            () => {
+              hold.current = null;
+            },
           );
         }
       }
@@ -425,7 +443,10 @@ export function VirtualLog({
       const idx = items.findIndex((it) => it.key === f.key);
       const m = idx >= 0 ? virt.measurementsCache[idx] : undefined;
       if (m)
-        c.scrollTop = Math.max(0, m.start + pads(c).top - virt.options.scrollMargin - wantOf(c)());
+        c.scrollTop = Math.max(
+          0,
+          m.start + pads(c).top - virt.options.scrollMargin - (f.top ?? wantOf(c)()),
+        );
     }
   });
   useEffect(() => () => stopSettle.current?.(), []);

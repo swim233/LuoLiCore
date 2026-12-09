@@ -103,7 +103,7 @@ export function TaskDescription({ task }: { task: TaskRow }) {
 
 const ERR_MS = 6000;
 
-/** 「取消任务」：第一次点变成「再点一次确认」，3 秒内再点才取消；取消中钮不能点，失败时在下面写原因（6 秒后收掉）。
+/** 「取消任务」：第一次点变成「再点一次确认」，3 秒内再点才取消；取消中钮不能点，失败时在钮上面写原因（6 秒后收掉；全屏里钮在底栏，底栏往上长，钮的位置不动）。
     取消成功了任务换成结束的样子（数据层里），onCancelled 是用的地方想在这时做的事（出提示条之类） */
 export function CancelTask({ task, onCancelled }: { task: TaskRow; onCancelled?: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -136,6 +136,11 @@ export function CancelTask({ task, onCancelled }: { task: TaskRow; onCancelled?:
   if (task.status !== 'active') return null;
   return (
     <div className="tp-cancel">
+      {err && (
+        <div className="tp-err" role="status">
+          取消失败：{err}
+        </div>
+      )}
       <ConfirmButton
         variant="danger"
         armedLabel="再点一次确认"
@@ -144,11 +149,6 @@ export function CancelTask({ task, onCancelled }: { task: TaskRow; onCancelled?:
       >
         {busy ? '取消中…' : '取消任务'}
       </ConfirmButton>
-      {err && (
-        <div className="tp-err" role="status">
-          取消失败：{err}
-        </div>
-      )}
     </div>
   );
 }

@@ -286,6 +286,11 @@ export const ACTIONS: Record<string, () => void> = {
     toast(server.tasksFail ? `取任务失败：${server.tasksFail}` : '取任务恢复正常');
     void refreshTasks();
   },
+  /* 取消任务失败：开着时「取消任务」的请求报错（HTTP 500），用来看按钮上面写原因的样子；再点一下关掉 */
+  'cancel-fail'() {
+    server.cancelFail = !server.cancelFail;
+    toast(server.cancelFail ? '取消任务会失败' : '取消任务恢复正常');
+  },
   /* 任务超时：服务停着时错过的，只有事件消息和 task 事件，不回复 */
   'task-missed'() {
     const id = convFor('c-star');
