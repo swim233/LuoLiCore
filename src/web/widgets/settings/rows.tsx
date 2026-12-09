@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, IconButton, Spinner, Switch, Tag } from '@luoli/ui/controls';
+import { Button, Code, IconButton, Spinner, Switch, Tag } from '@luoli/ui/controls';
 import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
 import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
@@ -514,7 +514,7 @@ export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
         plain ? (
           <>
             {f.label}
-            <code className="st-code">{f.name}</code>
+            <Code>{f.name}</Code>
           </>
         ) : (
           f.label
@@ -634,7 +634,7 @@ export function DetailControl({ f }: { f: FieldDef }) {
   const problem = s.errors[f.name];
   return (
     <div className="st-dctl" data-key={f.name}>
-      {f.desc && <p className="st-desc">{f.desc}</p>}
+      {f.desc && <p className="set-about-desc">{f.desc}</p>}
       {item.kind === 'text' ? (
         <TextAreaCtl f={f} item={item} id={id} disabled={disabled} />
       ) : (

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { IconSettings } from '../../components/icons';
 import { ReadFailed } from '../../components/ReadFailed';
@@ -27,7 +27,7 @@ import { AboutDetail, TgDetail } from './Detail';
 import { EndpointSection, applyDrafts } from './Endpoint';
 import { AboutBody } from './Info';
 import { usePick } from './pick';
-import { PromptDetail, PromptList, savePrompt } from './Prompts';
+import { PromptAbout, PromptEditor, PromptList, savePrompt } from './Prompts';
 import { SecBlock } from './parts';
 import { PickRow, RowMark, SettingRow } from './rows';
 import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, groupOf } from './schema';
@@ -41,7 +41,7 @@ import { ToolsMiddle } from './Tools';
    「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
    服务的凭据是草稿、「保存」时一起送；「运行信息」是只读的（Info.tsx）。
    全屏是三栏（库的 Col）：左边分组，中栏是页面标题和一行行设置（库的设置行，内容列最宽 760、居中），右栏一直在：选中项的详情（Detail.tsx），
-   没有选中时写一句话。行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词的右栏是编辑器，Telegram 的四项（白名单、唤醒词、出错提示）
+   没有选中时写一句话。行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词是主栏换成编辑器（右栏是它的「关于此项」），Telegram 的四项（白名单、唤醒词、出错提示）
    中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，样式在 styles/settings.css。 */
 
 /** Telegram 里点开才能改的四项：中栏一行概况，编辑控件在右栏 */
@@ -165,7 +165,7 @@ function GroupBody({ g }: { g: GroupDef }) {
 function DetailView({ sel }: { sel: Sel }) {
   switch (sel.t) {
     case 'prompt':
-      return <PromptDetail id={sel.id} />;
+      return <PromptAbout id={sel.id} />;
     case 'tg':
       return <TgDetail name={sel.name} />;
     case 'about':
@@ -276,18 +276,43 @@ function SettingsNav({ group }: { group: string }) {
   );
 }
 
+/* 每个分组的主栏滚到哪了：从提示词的编辑器返回时，列表回到原来的位置（换到别的分组再回来也一样；只留在页面里） */
+const listTops = new Map<string, number>();
+
+/** 主栏里分组的内容：滚动区，记着、恢复滚动的位置 */
+function MainList({ g }: { g: GroupDef }) {
+  const el = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (el.current) el.current.scrollTop = listTops.get(g.id) ?? 0;
+  }, [g.id]);
+  return (
+    <ColScroll
+      ref={el}
+      underHead
+      className="set-main"
+      onScroll={(e) => listTops.set(g.id, e.currentTarget.scrollTop)}
+    >
+      <div className="set-col">
+        <GroupBody g={g} />
+      </div>
+    </ColScroll>
+  );
+}
+
 function SettingsFull() {
   const group = useStore(settingsNav, (s) => s.group) ?? GROUPS[0].id;
   const g = groupOf(group);
   const picked = useSel();
   const { ready, gone } = useSelState(picked);
   const sel = ready && !gone ? picked : null;
+  // 提示词里选中了一份：主栏换成它的编辑器（返回就是关掉选中）
+  const editing = g.custom === 'prompts' && sel?.t === 'prompt' ? sel.id : null;
   const body = useRef<HTMLDivElement>(null);
   // 选中的那一项不在了（核心服务没给这一项、提示词的 id 没了）：关右栏
   useEffect(() => {
     if (gone) closeDetail();
   }, [gone]);
-  // Ctrl+S：「模型」里是保存接口三项，「提示词」里右栏开着一份时是保存它，「工具与服务」里右栏开着一个服务时是保存它的凭据，
+  // Ctrl+S：「模型」里是保存接口三项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务时是保存它的凭据，
   // 别的什么都不存，只拦住浏览器的「另存为」
   const cur = useRef({ group: g.id, sel });
   cur.current = { group: g.id, sel };
@@ -341,16 +366,18 @@ function SettingsFull() {
     <>
       <SettingsNav group={g.id} />
       <Col side="main" aria-label={g.name} ref={body}>
-        <ColHead>
-          <div className="set-col">
-            <Title level="page">{g.name}</Title>
-          </div>
-        </ColHead>
-        <ColScroll underHead className="set-main" key={g.id}>
-          <div className="set-col">
-            <GroupBody g={g} />
-          </div>
-        </ColScroll>
+        {editing ? (
+          <PromptEditor id={editing} />
+        ) : (
+          <>
+            <ColHead>
+              <div className="set-col">
+                <Title level="page">{g.name}</Title>
+              </div>
+            </ColHead>
+            <MainList g={g} key={g.id} />
+          </>
+        )}
       </Col>
       <Col side="right" aria-label="详情">
         {sel ? (

@@ -1,7 +1,17 @@
-import { useEffect, useRef } from 'react';
-import { Button, Chevron, ConfirmButton, Dot, RowButton, Tag } from '@luoli/ui/controls';
+import { useEffect } from 'react';
+import {
+  Button,
+  Chevron,
+  ConfirmButton,
+  Dot,
+  RowButton,
+  RowList,
+  Tag,
+  Title,
+} from '@luoli/ui/controls';
 import { Textarea } from '@luoli/ui/forms';
-import { useGlide } from '@luoli/ui/scroll';
+import { IconChevronLeft } from '@luoli/ui/icons';
+import { ColHead, ColScroll, Kv, KvItem } from '@luoli/ui/layout';
 import type { PromptItem } from '../../../server/types';
 import { useLinkPhase } from '../../model/link';
 import {
@@ -17,10 +27,12 @@ import {
   checkPrompt,
   checkText,
   isPromptDraft,
+  promptOrigin,
   usedVariables,
   variableHint,
 } from '../../model/prompts-rules';
 import { problemText } from '../../model/settings-rules';
+import { closeDetail } from '../../model/settings-nav';
 import { toast } from '../../state/ui';
 import { DSection, DetailBar, DetailShell } from './Detail';
 import { SecBlock } from './parts';
@@ -28,9 +40,10 @@ import { usePick } from './pick';
 import { ErrLine } from './rows';
 import { PROMPT_COPY } from './schema';
 
-/* 提示词：中栏是列表（人设一节、内置提示词一节），点一行，右栏是编辑器（名称、路径、变量的小标签、编辑框，底下浮着「放弃 · 保存」）。
-   选中的是哪一份在 model/settings-nav.ts。编辑器里改了的全文是草稿，留在页面的状态里（model/prompts.ts）：关掉右栏、换到别的提示词、切分组都还在；
-   改了以后编辑器底下浮出操作条（放弃、保存，Ctrl+S 也行）。变量在编辑器里是能点了插入的小标签；
+/* 提示词：主栏是列表（人设一节、内置提示词一节），点一行，主栏换成这一份的编辑器：左上角「返回」、名字和标签，下面是编辑框（占满主栏的宽，最宽 960、居中），
+   改了以后底下升起「放弃 · 保存」一条（Ctrl+S 也行）；右栏是这一份的「关于此项」：说明、能点了插入的变量、来历。
+   选中的是哪一份在 model/settings-nav.ts（选中就是在编辑，返回、右栏的「×」、Esc 都是关掉选中）。编辑器里改了的全文是草稿，留在页面的状态里
+   （model/prompts.ts）：返回、换到别的提示词、切分组都还在，有草稿的那一份在列表里标「未保存」。
    保存前面板自己先查（内容是空的、缺必需的变量、有不认识的变量，人设不查变量），不过就不能保存。 */
 
 const copyOf = (item: PromptItem) => PROMPT_COPY[item.id] ?? { name: item.id, use: '' };
@@ -50,9 +63,8 @@ function PromptRow({ item }: { item: PromptItem }) {
   return (
     <RowButton
       role="listitem"
-      className="st-prow"
+      className="set-prow"
       data-pick={pick.mark}
-      selected={pick.picked}
       title={
         <>
           {copy.name}
@@ -72,14 +84,12 @@ function PromptRow({ item }: { item: PromptItem }) {
 }
 
 function PromptRows({ list, label }: { list: PromptItem[]; label: string }) {
-  const g = useGlide<HTMLDivElement>('.ll-row');
   return (
-    <div className="ll-row-list st-list" role="list" aria-label={label} ref={g.list}>
-      <i className="ll-glide" ref={g.glide} aria-hidden="true" />
+    <RowList role="list" aria-label={label}>
       {list.map((item) => (
         <PromptRow key={item.id} item={item} />
       ))}
-    </div>
+    </RowList>
   );
 }
 
@@ -104,30 +114,42 @@ export function PromptList({ items }: { items: PromptItem[] }) {
 
 /* ---------- 编辑器 ---------- */
 
-/** 变量的小标签：必需的缺了是红的，用上了是平常的；可选的一律淡一档（用没用上看前面的小点）。点一下在光标处插入 */
-function VarTag({
-  name,
-  optional,
-  used,
-  onInsert,
-}: {
-  name: string;
-  optional: boolean;
-  used: boolean;
-  onInsert: (v: string) => void;
-}) {
+/* 右栏的变量标签点了要插到主栏编辑框的光标处：编辑框挂上时把自己登记在这里（一次只有一个编辑器） */
+let target: { id: string; el: HTMLTextAreaElement } | null = null;
+
+/** 在这一份的编辑框光标处插入 {{变量}}（编辑器没开着时什么都不做） */
+function insertVariable(id: string, name: string) {
+  const el = target?.id === id ? target.el : null;
+  if (!el) return;
+  el.focus();
+  el.setRangeText(`{{${name}}}`, el.selectionStart, el.selectionEnd, 'end');
+  setPromptDraft(id, el.value);
+}
+
+/** 主栏的栏头：「返回」、名字、有草稿时标签「未保存」（文件在右栏的「来历」里） */
+function EditorHead({ item }: { item: PromptItem }) {
+  const p = usePrompts();
+  const copy = copyOf(item);
+  const dirty = item.id in p.drafts && isPromptDraft(item, p.drafts[item.id]!);
   return (
-    <Button
-      size="sm"
-      className="st-var"
-      variant={optional ? 'ghost' : used ? undefined : 'danger'}
-      data-optional={optional ? '' : undefined}
-      title={used ? '已使用。点击在光标处再插入一次' : '尚未使用。点击插入'}
-      onClick={() => onInsert(name)}
-    >
-      <Dot tone={used ? 'ok' : optional ? undefined : 'danger'} />
-      {`{{${name}}}`}
-    </Button>
+    <ColHead>
+      <div className="set-edhead">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="set-back"
+          title="返回（Esc）"
+          onClick={closeDetail}
+        >
+          <IconChevronLeft />
+          返回
+        </Button>
+        <Title level="page" className="set-ed-title">
+          <span title={copy.name}>{copy.name}</span>
+        </Title>
+        {dirty && <Tag tone="accent">未保存</Tag>}
+      </div>
+    </ColHead>
   );
 }
 
@@ -162,7 +184,12 @@ function PromptBar({ item }: { item: PromptItem }) {
     bad = true;
   }
   return (
-    <DetailBar on={dirty} label="未保存的修改" tone={bad ? 'danger' : undefined}>
+    <DetailBar
+      on={dirty}
+      label="未保存的修改"
+      tone={bad ? 'danger' : undefined}
+      className="set-ed-bar"
+    >
       <span className="st-bar-title">
         <Dot tone="accent" />
         未保存的修改
@@ -192,19 +219,23 @@ function PromptBar({ item }: { item: PromptItem }) {
   );
 }
 
-/** 右栏里的编辑器 */
-export function PromptDetail({ id }: { id: string }) {
+/** 主栏里的编辑器：栏头、编辑框（占满剩下的高度）和出错的话、底下的操作条 */
+export function PromptEditor({ id }: { id: string }) {
   const p = usePrompts();
   const down = useLinkPhase() === 'down';
-  const area = useRef<HTMLTextAreaElement>(null);
   const item = p.items.find((x) => x.id === id);
-  // 输入框带着焦点被拿掉（换了选中项、关了右栏、切分组、关全屏）时不会有失焦事件：补上，不然「正在输入」的标记留着
-  useEffect(() => () => focusPrompt(null), [id]);
+  // 输入框带着焦点被拿掉（返回、换了选中项、切分组、关全屏）时不会有失焦事件：补上，不然「正在输入」的标记留着
+  useEffect(
+    () => () => {
+      focusPrompt(null);
+      if (target?.id === id) target = null;
+    },
+    [id],
+  );
   if (!item) return null;
   const copy = copyOf(item);
   const text = textOf(p, id) ?? '';
   const saving = !!p.saving[id];
-  const used = usedVariables(text);
   const checks = checkPrompt(id, text, item.variables);
   const err = p.errors[id];
   // 核心服务没收时它给的话：400 带的各条（和面板自己查的相同的不重复）、别的 4xx（太长 413 等）说的那一句
@@ -216,24 +247,86 @@ export function PromptDetail({ id }: { id: string }) {
         : [];
   const shown = new Set(checks.map(checkText));
   const lines = [...checks.map(checkText), ...fromServer.filter((t) => !shown.has(t))];
+  return (
+    <>
+      <EditorHead item={item} />
+      <ColScroll underHead className="set-edit">
+        <div className="set-ed" data-key={'prompt.' + id}>
+          <Textarea
+            ref={(el) => {
+              if (el) target = { id, el };
+            }}
+            aria-label={copy.name}
+            className="set-ed-area"
+            value={text}
+            fill
+            count
+            spellCheck={false}
+            readOnly={down || saving}
+            invalid={lines.length > 0}
+            onChange={(e) => setPromptDraft(id, e.target.value)}
+            onFocus={() => focusPrompt(id)}
+            onBlur={() => focusPrompt(null)}
+          />
+          {lines.map((t) => (
+            <ErrLine key={t}>{t}</ErrLine>
+          ))}
+        </div>
+      </ColScroll>
+      <PromptBar item={item} />
+    </>
+  );
+}
+
+/* ---------- 右栏：关于这一份 ---------- */
+
+/** 变量的小标签：必需的缺了是红的，用上了是平常的；可选的一律淡一档（用没用上看前面的小点）。点一下在编辑框的光标处插入 */
+function VarTag({
+  name,
+  optional,
+  used,
+  onInsert,
+}: {
+  name: string;
+  optional: boolean;
+  used: boolean;
+  onInsert: (v: string) => void;
+}) {
+  return (
+    <Button
+      size="sm"
+      className="st-var"
+      variant={optional ? 'ghost' : used ? undefined : 'danger'}
+      data-optional={optional ? '' : undefined}
+      title={used ? '已使用。点击在光标处再插入一次' : '尚未使用。点击插入'}
+      onClick={() => onInsert(name)}
+    >
+      <Dot tone={used ? 'ok' : optional ? undefined : 'danger'} />
+      {`{{${name}}}`}
+    </Button>
+  );
+}
+
+/** 右栏：说明、变量（点了插到主栏编辑框的光标处）、来历 */
+export function PromptAbout({ id }: { id: string }) {
+  const p = usePrompts();
+  const down = useLinkPhase() === 'down';
+  const item = p.items.find((x) => x.id === id);
+  if (!item) return null;
+  const copy = copyOf(item);
+  const text = textOf(p, id) ?? '';
+  const used = usedVariables(text);
   const { required, optional } = item.variables;
   const insert = (v: string) => {
-    const el = area.current;
-    if (!el || down || saving) return;
-    el.focus();
-    el.setRangeText(`{{${v}}}`, el.selectionStart, el.selectionEnd, 'end');
-    setPromptDraft(id, el.value);
+    if (!down && !p.saving[id]) insertVariable(id, v);
   };
   return (
-    <DetailShell title={copy.name} bar={<PromptBar item={item} />} fill>
-      <div className="st-pmeta">
-        <p className="st-desc">{copy.use}</p>
-        <code className="st-path">{item.file}</code>
-      </div>
+    <DetailShell title={copy.name}>
+      <p className="set-about-desc">{copy.use}</p>
       <DSection title="变量">
-        <div className="st-vars">
-          {required.length + optional.length > 0 ? (
-            <>
+        {required.length + optional.length > 0 ? (
+          <div className="set-vars">
+            <div className="st-vars">
               {required.map((v) => (
                 <VarTag
                   key={v}
@@ -246,32 +339,21 @@ export function PromptDetail({ id }: { id: string }) {
               {optional.map((v) => (
                 <VarTag key={v} name={v} optional used={used.includes(v)} onInsert={insert} />
               ))}
-              <span className="st-vars-none">{variableHint(item.variables)}</span>
-            </>
-          ) : (
-            <span className="st-vars-none">此提示词没有变量。</span>
-          )}
-        </div>
+            </div>
+            <p className="set-about-foot">{variableHint(item.variables)}</p>
+          </div>
+        ) : (
+          <p className="set-about-foot">此提示词没有变量。</p>
+        )}
       </DSection>
-      <div className="st-editor" data-key={'prompt.' + id}>
-        <Textarea
-          ref={area}
-          aria-label={copy.name}
-          className="st-editor-area"
-          value={text}
-          fill
-          count
-          spellCheck={false}
-          readOnly={down || saving}
-          invalid={lines.length > 0}
-          onChange={(e) => setPromptDraft(id, e.target.value)}
-          onFocus={() => focusPrompt(id)}
-          onBlur={() => focusPrompt(null)}
-        />
-        {lines.map((t) => (
-          <ErrLine key={t}>{t}</ErrLine>
-        ))}
-      </div>
+      <DSection title="来历">
+        <Kv>
+          <KvItem label="文件" mono>
+            {item.file}
+          </KvItem>
+          <KvItem label="当前内容">{promptOrigin(item)}</KvItem>
+        </Kv>
+      </DSection>
     </DetailShell>
   );
 }

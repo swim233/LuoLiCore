@@ -158,7 +158,6 @@ function KeyRow({ f }: { f: FieldDef }) {
         {set && (
           <ConfirmButton
             size="sm"
-            variant="ghost"
             armedLabel="再点一次清除"
             disabled={disabled}
             onConfirm={() => setEndpointDraft(API_KEY, null)}

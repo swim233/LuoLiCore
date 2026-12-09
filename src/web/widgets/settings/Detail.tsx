@@ -27,7 +27,6 @@ export function DetailShell({
   tag,
   extra,
   bar,
-  fill,
   children,
 }: {
   title: ReactNode;
@@ -37,8 +36,6 @@ export function DetailShell({
   extra?: ReactNode;
   /** 最下面的操作条（DetailBar） */
   bar?: ReactNode;
-  /** 最后一块（提示词的编辑框）撑满剩下的高度 */
-  fill?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -55,32 +52,36 @@ export function DetailShell({
         </IconButton>
       </ColHead>
       <ColScroll className="set-dscroll">
-        <div className="set-dbody" data-fill={fill ? '' : undefined}>
-          {children}
-        </div>
+        <div className="set-dbody">{children}</div>
       </ColScroll>
       {bar}
     </>
   );
 }
 
-/** 底下的操作条：有内容要操作时升起 */
+/** 底下的操作条：有内容要操作时升起；里面的内容可以限宽居中（编辑器在主栏里，最宽 960，样式由 className 写） */
 export function DetailBar({
   on,
   label,
   tone,
+  className,
   children,
 }: {
   on: boolean;
   label: string;
   tone?: 'danger';
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="st-bar-wrap" data-on={on ? '' : undefined} inert={!on}>
+    <div
+      className={`st-bar-wrap${className ? ' ' + className : ''}`}
+      data-on={on ? '' : undefined}
+      inert={!on}
+    >
       <div className="st-bar-clip">
         <div className="st-bar" role="region" aria-label={label} data-tone={tone}>
-          {children}
+          <div className="st-bar-in">{children}</div>
         </div>
       </div>
     </div>

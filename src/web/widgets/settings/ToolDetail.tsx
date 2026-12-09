@@ -2,6 +2,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import {
   Button,
   Chevron,
+  Code,
   ConfirmButton,
   Dot,
   Fold,
@@ -77,6 +78,7 @@ import {
   toolSwitchName,
 } from '../../model/tools-rules';
 import type { QuotaView } from '../../model/tools-rules';
+import { SetRow } from '@luoli/ui/layout';
 import { toast } from '../../state/ui';
 import { DSection, DetailBar, DetailShell } from './Detail';
 import { RowShell, SettingRow } from './rows';
@@ -265,7 +267,7 @@ function SecretBox({
 const labelWithName = (item: SettingItem): ReactNode => (
   <>
     {item.title ?? item.name}
-    <code className="st-code">{item.name}</code>
+    <Code>{item.name}</Code>
   </>
 );
 
@@ -341,10 +343,9 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
   } else {
     body = (
       <div className="st-secret">
-        <span className="st-mask" aria-hidden="true">
+        <span className="set-mask" aria-hidden="true">
           ••••••••••••
         </span>
-        <Tag>已设置</Tag>
         <Button
           size="sm"
           id={id}
@@ -357,7 +358,6 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
         </Button>
         <ConfirmButton
           size="sm"
-          variant="ghost"
           armedLabel="再点一次清除"
           disabled={down}
           aria-disabled={busy || undefined}
@@ -371,10 +371,10 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
   return (
     <RowShell
       dataKey={name}
-      wide={input}
+      wide
       label={labelWithName(item)}
       foot={fileNote(item)}
-      state={!set ? <Tag>未设置</Tag> : undefined}
+      state={set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}
       error={c.errors[name]}
     >
       {body}
@@ -396,7 +396,7 @@ function ToolCreds({ g }: { g: SettingsToolGroup }) {
   const saving = creds.some((i) => c.busy[i.name]);
   return (
     <DSection title="凭据">
-      <div className="st-card">
+      <div className="set-rows">
         {creds.map((i) =>
           i.kind === 'secret' ? (
             <ToolSecretRow key={i.name} item={i} probeFor={probeT?.name} />
@@ -447,37 +447,43 @@ function ToolLine({
   const busy = !!ui.busy['t:' + tool.name];
   const hasSwitch = perItem && toolSwitchName(data.items, tool.name) !== undefined;
   return (
-    <div className="st-trow">
-      <div className="st-trow-h">
-        <span className="st-tname">{tool.title}</span>
-        <code className="st-code">{tool.name}</code>
-        {hasSwitch && (
-          <span className="st-sw">
-            {busy && <Spinner tone="dim" />}
-            <Switch
-              checked={sw.on}
-              disabled={sw.locked || down}
-              aria-disabled={busy || undefined}
-              aria-busy={busy || undefined}
-              aria-label={tool.title}
-              onChange={(on) => void toggleTool(tool.name, on).then(failToast)}
-            />
-          </span>
-        )}
-      </div>
-      {tool.description !== undefined && (
-        <Fold
-          headClassName="st-fold-h"
-          head={
-            <>
-              <Chevron edge="start" /> 发给模型的说明
-            </>
-          }
-        >
-          <pre className="st-prompt">{tool.description}</pre>
-        </Fold>
+    <SetRow
+      className="set-tline"
+      name={
+        <>
+          {tool.title}
+          <Code>{tool.name}</Code>
+        </>
+      }
+      desc={
+        tool.description !== undefined ? (
+          <Fold
+            headClassName="st-fold-h"
+            head={
+              <>
+                <Chevron edge="start" /> 发给模型的说明
+              </>
+            }
+          >
+            <pre className="st-prompt">{tool.description}</pre>
+          </Fold>
+        ) : undefined
+      }
+    >
+      {hasSwitch && (
+        <span className="st-sw">
+          {busy && <Spinner tone="dim" />}
+          <Switch
+            checked={sw.on}
+            disabled={sw.locked || down}
+            aria-disabled={busy || undefined}
+            aria-busy={busy || undefined}
+            aria-label={tool.title}
+            onChange={(on) => void toggleTool(tool.name, on).then(failToast)}
+          />
+        </span>
       )}
-    </div>
+    </SetRow>
   );
 }
 
@@ -495,7 +501,7 @@ export function ToolDetail({ id }: { id: string }) {
   return (
     <DetailShell
       title={g.title}
-      tag={<span className="st-from st-dtag">{fromText(g.plugin)}</span>}
+      tag={<span className="st-from">{fromText(g.plugin)}</span>}
       extra={
         <>
           <Mark text={st.text} warn={st.warn} />
@@ -505,7 +511,7 @@ export function ToolDetail({ id }: { id: string }) {
     >
       {g.master && <p className="set-about-desc">{MASTER_NOTE}</p>}
       <DSection title="工具">
-        <div className="st-card">
+        <div className="set-rows">
           {tools.map((t) => (
             <ToolLine key={t.name} g={g} tool={t} perItem={tools.length > 1} />
           ))}
@@ -514,7 +520,7 @@ export function ToolDetail({ id }: { id: string }) {
       <ToolCreds g={g} />
       {own.length + params.length > 0 && (
         <DSection title="参数">
-          <div className="st-card">
+          <div className="set-rows">
             {own.map((f) => (
               <SettingRow key={f.name} f={f} plain />
             ))}
@@ -561,7 +567,9 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
     refocus(id);
   };
   let body: ReactNode;
-  let wide = false;
+  // 右栏窄：名称在上、控件占满下面一行；密钥的「已设置」「未设置」在名称那一行的右边（输入、等着清除时不写）
+  const wide = true;
+  let shown = false;
   if (secret && draft === null) {
     body = (
       <div className="st-secret">
@@ -572,7 +580,6 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
       </div>
     );
   } else if (secret && typeof draft === 'string') {
-    wide = true;
     body = (
       <div className="st-credbox">
         <SecretBox
@@ -593,14 +600,14 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
       </div>
     );
   } else if (secret) {
+    shown = true;
     body = (
       <div className="st-secret">
         {set && (
-          <span className="st-mask" aria-hidden="true">
+          <span className="set-mask" aria-hidden="true">
             ••••••••••••
           </span>
         )}
-        {set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}
         <Button
           size="sm"
           id={id}
@@ -613,7 +620,6 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
         {set && (
           <ConfirmButton
             size="sm"
-            variant="ghost"
             armedLabel="再点一次清除"
             {...lock}
             onConfirm={() => setCredDraft(service, name, null)}
@@ -633,7 +639,6 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
       }
     };
     // 主机名、各种 ID 可能很长：名称在上，输入框占满一行（只有「已设置 · 替换 · 清除」那一行是名称在左、操作在右）
-    wide = true;
     body = item.multiline ? (
       <Textarea
         id={id}
@@ -675,7 +680,12 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
       wide={wide}
       label={labelWithName(item)}
       foot={fileNote(item)}
-      state={dirty ? <Tag tone="accent">未保存</Tag> : undefined}
+      state={
+        <>
+          {dirty && <Tag tone="accent">未保存</Tag>}
+          {shown && (set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>)}
+        </>
+      }
       error={problem ? credProblemText(problem, label) : undefined}
     >
       {body}
@@ -723,11 +733,11 @@ export function ServiceDetail({ name }: { name: string }) {
     <DetailShell
       title={s.title}
       tag={
-        <>
-          <code className="st-code">{s.name}</code>
-          <span className="st-from st-dtag">{fromText(s.plugin)}</span>
+        <span className="set-dtags">
+          <Code>{s.name}</Code>
+          <span className="st-from">{fromText(s.plugin)}</span>
           <Tag tone={status.tag === '已安装' ? 'accent' : undefined}>{status.tag}</Tag>
-        </>
+        </span>
       }
       extra={<ServiceSwitch s={s} />}
       bar={
@@ -778,7 +788,7 @@ export function ServiceDetail({ name }: { name: string }) {
       )}
       {limits.length > 0 && (
         <DSection title="限制">
-          <div className="st-card">
+          <div className="set-rows">
             {limits.map((i) => (
               <SettingRow key={i.name} f={fieldOfItem(i)} plain />
             ))}
@@ -804,7 +814,7 @@ export function ServiceDetail({ name }: { name: string }) {
             ) : undefined
           }
         >
-          <div className="st-card">
+          <div className="set-rows">
             {creds.map((i) => (
               <CredRow key={i.name} service={name} item={i} />
             ))}
@@ -817,7 +827,7 @@ export function ServiceDetail({ name }: { name: string }) {
             {endpoints.map((e) => (
               <li key={e.id}>
                 <span>{e.title}</span>
-                <code className="st-code">{e.id}</code>
+                <Code>{e.id}</Code>
               </li>
             ))}
           </ul>

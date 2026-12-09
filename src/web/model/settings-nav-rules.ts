@@ -4,7 +4,7 @@ import type { SettingItem, StartupItem } from '../../server/types';
    不碰界面；状态在 settings-nav.ts。选中的只留在页面的状态里，不进浏览器的存储。 */
 
 /**
- * 右栏里选中的项：提示词（编辑器）、Telegram 里点开才能改的四项、普通项的「关于此项」（「外观」的是 ap: 加键）、
+ * 右栏里选中的项：提示词（主栏换成编辑器，右栏是它的「关于此项」）、Telegram 里点开才能改的四项、普通项的「关于此项」（「外观」的是 ap: 加键）、
  * 「工具与服务」里的一组工具（组的 id）、一个服务（服务名）
  */
 export type Sel =

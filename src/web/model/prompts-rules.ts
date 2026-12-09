@@ -80,3 +80,9 @@ export function variableHint(variables: PromptItem['variables']): string {
 
 /** 这份编辑算不算草稿：整理（去掉首尾空白）以后和现在生效的内容不一样 */
 export const isPromptDraft = (item: PromptItem, text: string): boolean => text.trim() !== item.text;
+
+/** 内容的来历（编辑器右栏的「关于此项」）：不能恢复默认的（设了 LUOLI_PROMPT 的人设）是人设文件；改过的是在面板中修改；别的是默认内容 */
+export function promptOrigin(item: Pick<PromptItem, 'modified' | 'restorable'>): string {
+  if (!item.restorable) return '人设文件';
+  return item.modified ? '在面板中修改' : '默认内容';
+}
