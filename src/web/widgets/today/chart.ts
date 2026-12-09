@@ -1,6 +1,6 @@
-/* 今日概况里每小时回复数的画法：曲线（光带）。全是纯函数，不碰 DOM：输入是 24 项的每小时回复数、现在是几点、图的实际大小（CSS 像素），
-   输出是画图要用的坐标、路径、读数标签的位置。画图的组件（HourChart.tsx）只管把它们摆出来。
-   曲线图是跟着实际大小画的：1 个单位就是 1 个 CSS 像素，字和线宽不会跟着图拉伸。 */
+/* 今日概况里每小时回复数的画法：曲线。全是纯函数，不碰 DOM：输入是 24 项的每小时回复数、现在是几点、图的实际大小（CSS 像素），
+   输出是画图要用的坐标和路径。画图的组件只管把它们摆出来：桌面卡片里的光带（HourChart.tsx，chartGeometry）、全屏里带刻度的图（DayChart.tsx，dayChartGeometry）。
+   两种图都是跟着实际大小画的：1 个单位就是 1 个 CSS 像素，字和线宽不会跟着图拉伸；抹平、取点、曲线的算法是同一份。 */
 
 export interface Pt {
   x: number;
@@ -49,10 +49,11 @@ export function smoothedUpTo(hours: readonly number[], now: number): number[] {
   return smooth121(smooth121(hours.slice(0, now + 1)));
 }
 
-/** 过这几个点连成顺滑的线（Catmull-Rom 转三次贝塞尔，系数 1/6），控制点不低于底线（y 不超过 base）。少于两个点没有线，返回空串 */
-export function curvePath(pts: readonly Pt[], base: number): string {
+/** 过这几个点连成顺滑的线（Catmull-Rom 转三次贝塞尔，系数 1/6），控制点不低于底线（y 不超过 base）、不高过 top（写了才夹）。少于两个点没有线，返回空串 */
+export function curvePath(pts: readonly Pt[], base: number, top = -Infinity): string {
   if (pts.length < 2) return '';
   const f = (n: number) => String(Math.round(n * 10) / 10);
+  const cl = (y: number) => Math.max(top, Math.min(base, y));
   let d = `M${f(pts[0].x)} ${f(pts[0].y)}`;
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[i - 1] ?? pts[i],
@@ -60,62 +61,27 @@ export function curvePath(pts: readonly Pt[], base: number): string {
       p2 = pts[i + 1],
       p3 = pts[i + 2] ?? p2,
       t = 1 / 6;
-    const c1: Pt = { x: p1.x + (p2.x - p0.x) * t, y: Math.min(base, p1.y + (p2.y - p0.y) * t) };
-    const c2: Pt = { x: p2.x - (p3.x - p1.x) * t, y: Math.min(base, p2.y - (p3.y - p1.y) * t) };
+    const c1: Pt = { x: p1.x + (p2.x - p0.x) * t, y: cl(p1.y + (p2.y - p0.y) * t) };
+    const c2: Pt = { x: p2.x - (p3.x - p1.x) * t, y: cl(p2.y - (p3.y - p1.y) * t) };
     d += `C${f(c1.x)} ${f(c1.y)} ${f(c2.x)} ${f(c2.y)} ${f(p2.x)} ${f(p2.y)}`;
   }
   return d;
 }
 
-/* ---------- 曲线 ---------- */
-/** 读数的字（11.5px 加粗；刻度的字写在 card-today.css）；读数小标签的高、两头的内边距、标签离点的距离 */
-export const READOUT_FONT = 11.5;
-export const READOUT_H = 22;
-export const READOUT_PAD = 7;
-export const READOUT_GAP = 12;
-/** 「现在」的读数不居中：小标签的左边在点的左边这么远，往右伸出去（点在最右边，和「最多」的那个错开；demo 的摆法） */
-export const READOUT_NUDGE = 4;
-/** 标签和标签之间至少留这么宽的空 */
-const LABEL_GAP = 4;
-
-/** 一段字大概多宽（像素）：汉字一个字宽，数字 0.58，空格 0.28，间隔号 0.3，别的拉丁字母 0.6。画图的组件量得到真实的字宽时传 measure 进去，这个只是量不到时的估计（偏宽一点，宁可标签里多留白） */
-export function estimateTextWidth(text: string, fontSize: number): number {
-  let em = 0;
-  for (const ch of text) {
-    if (/[0-9]/.test(ch)) em += 0.58;
-    else if (ch === ' ') em += 0.28;
-    else if (ch === '·') em += 0.3;
-    else if (/[⺀-鿿＀-￯]/.test(ch)) em += 1;
-    else em += 0.6;
-  }
-  return em * fontSize;
+/* ---------- 桌面卡片：光带 ---------- */
+/** 桌面卡片上的小标签：「现在 19 点 · 1」，现在这一小时的回复数。今天一次回复都没有（画不出曲线）时没有 */
+export function nowTag(hoursIn: readonly number[], nowIn: number): string | null {
+  const hours = normalizeHours(hoursIn);
+  const now = clampHour(nowIn);
+  return maxUpTo(hours, now) > 0 ? `现在 ${now} 点 · ${hours[now]}` : null;
 }
 
-export interface Readout {
-  kind: 'now' | 'peak';
-  text: string;
-  /** 小标签的矩形（左上角和大小）和字的位置（水平居中） */
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  tx: number;
-  ty: number;
-}
-export interface Tick {
-  hour: number;
-  label: string;
-  x: number;
-  anchor: 'start' | 'middle' | 'end';
-}
 export interface ChartGeo {
   width: number;
   height: number;
-  /** 曲线最高能到的高度（纵轴的顶，读数的小标签在它上面）和底线 */
+  /** 曲线最高能到的高度（纵轴的顶）和底线 */
   top: number;
   base: number;
-  /** 横线：两道虚线的 y */
-  grid: number[];
   /** 底线：实的画到现在，往后虚的（现在是 23 点时没有虚的那一段，to 等于 from） */
   baseSolid: { from: number; to: number };
   baseFuture: { from: number; to: number };
@@ -127,87 +93,22 @@ export interface ChartGeo {
   now: Pt;
   /** 线上各小时的点（0 点到现在） */
   pts: Pt[];
-  ticks: Tick[];
-  /** 读数：现在这一小时、最多的那一小时。一次回复都没有时没有；两个是同一个小时只有「现在」 */
-  readouts: Readout[];
   /** 纵轴到今天最多的那一小时的回复数 */
   max: number;
 }
 
-const TICKS: Array<[number, string, Tick['anchor']]> = [
-  [0, '0 点', 'start'],
-  [6, '6', 'middle'],
-  [12, '12', 'middle'],
-  [18, '18', 'middle'],
-  [23, '24', 'end'],
-];
-
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-const overlaps = (a: Rect, b: Rect) =>
-  a.x < b.x + b.w + LABEL_GAP &&
-  b.x < a.x + a.w + LABEL_GAP &&
-  a.y < b.y + b.h + LABEL_GAP &&
-  b.y < a.y + a.h + LABEL_GAP;
-
-/** 放读数的小标签：先放第一个（在它的点上面，居中或照 align 的 start 从点往右排，左右不伸出图外；上面放不下就放点的下面），第二个和第一个压着时依次试：叠在第一个上面、挪到第一个的左边、右边、放在自己的点下面；都不行就留在原处。
-    返回的矩形都在 [0, width] × [0, base] 以内 */
-export function placeReadouts(
-  items: Array<{ pt: Pt; w: number; align?: 'center' | 'start' }>,
-  width: number,
-  base: number,
-  h = READOUT_H,
-): Rect[] {
-  const placed: Rect[] = [];
-  const inside = (r: Rect) => r.x >= 0 && r.x + r.w <= width && r.y >= 0 && r.y + r.h <= base;
-  const clampX = (x: number, w: number) => Math.max(0, Math.min(width - w, x));
-  for (const { pt, w, align } of items) {
-    const x = clampX(align === 'start' ? pt.x - READOUT_NUDGE : pt.x - w / 2, w);
-    const above: Rect = { x, y: pt.y - READOUT_GAP - h, w, h };
-    const below: Rect = { x, y: pt.y + READOUT_GAP, w, h };
-    const a = placed[0];
-    // 第二个：先试点的上面，再叠在第一个上面，再挪到第一个的左边、右边（还在上面那一排），实在不行才放点的下面（那里常压着线）
-    const cands: Rect[] = a
-      ? [
-          above,
-          { x, y: Math.min(a.y, above.y) - LABEL_GAP - h, w, h },
-          { x: clampX(a.x - LABEL_GAP - w, w), y: above.y, w, h },
-          { x: clampX(a.x + a.w + LABEL_GAP, w), y: above.y, w, h },
-          below,
-        ]
-      : [above, below];
-    const ok = cands.find((r) => inside(r) && placed.every((p) => !overlaps(r, p)));
-    placed.push(ok ?? { ...above, y: Math.max(0, above.y) });
-  }
-  return placed;
-}
-
-/** 桌面卡片上的小标签：「现在 19 点 · 1」，现在这一小时的回复数。今天一次回复都没有（画不出曲线）时没有 */
-export function nowTag(hoursIn: readonly number[], nowIn: number): string | null {
-  const hours = normalizeHours(hoursIn);
-  const now = clampHour(nowIn);
-  return maxUpTo(hours, now) > 0 ? `现在 ${now} 点 · ${hours[now]}` : null;
-}
-
-/** 曲线图的全部坐标。width、height 是图的实际大小（CSS 像素）；measure 量一段字的宽度（默认估计）；
-    top 是曲线最高能到的高度（不写按图高算，读数的小标签在它上面），footer 是底线下面留的高度（默认 40：底线下面是刻度的字，离底线 20，再往下留一点空；
-    桌面卡片不画刻度，写 8） */
+/** 卡片上光带的全部坐标。width、height 是图的实际大小（CSS 像素）；top 是曲线最高能到的高度（不写 30），footer 是底线下面留的高度（不写 8） */
 export function chartGeometry(
   hoursIn: readonly number[],
   nowIn: number,
   width: number,
   height: number,
-  measure: (text: string, fontSize: number) => number = estimateTextWidth,
   o: { top?: number; footer?: number } = {},
 ): ChartGeo {
   const hours = normalizeHours(hoursIn);
   const now = clampHour(nowIn);
-  const top = o.top ?? Math.min(36, Math.max(8, height * 0.175));
-  const base = Math.max(top + 8, height - (o.footer ?? 40));
+  const top = o.top ?? 30;
+  const base = Math.max(top + 8, height - (o.footer ?? 8));
   const x = (h: number) => (h / 23) * width;
   const max = maxUpTo(hours, now);
   const y = (v: number) => base - (max > 0 ? v / max : 0) * (base - top);
@@ -218,40 +119,11 @@ export function chartGeometry(
   const hasLine = max > 0 && pts.length >= 2;
   const line = hasLine ? curvePath(pts, base) : '';
   const area = hasLine ? `${line}L${nowPt.x.toFixed(1)} ${base}L0 ${base}Z` : '';
-
-  const readouts: Readout[] = [];
-  if (max > 0) {
-    const peak = peakHour(hours, now);
-    const specs: Array<{ kind: Readout['kind']; hour: number; text: string }> = [
-      { kind: 'now', hour: now, text: `${now} 点 · ${hours[now]}` },
-    ];
-    if (peak !== now)
-      specs.push({ kind: 'peak', hour: peak, text: `最多 ${peak} 点 · ${hours[peak]}` });
-    // 先放「现在」：它在最右边，位置最挤
-    const items = specs.map((s) => ({
-      pt: pts[s.hour],
-      w: measure(s.text, READOUT_FONT) + 2 * READOUT_PAD,
-      align: s.kind === 'now' ? ('start' as const) : ('center' as const),
-    }));
-    const rects = placeReadouts(items, width, base);
-    specs.forEach((s, i) => {
-      const r = rects[i];
-      readouts.push({
-        kind: s.kind,
-        text: s.text,
-        ...r,
-        tx: r.x + r.w / 2,
-        ty: r.y + r.h / 2 + READOUT_FONT * 0.35,
-      });
-    });
-  }
-
   return {
     width,
     height,
     top,
     base,
-    grid: [top, (top + base) / 2],
     baseSolid: { from: 0, to: x(now) },
     baseFuture: { from: x(now), to: width },
     hasLine,
@@ -259,8 +131,114 @@ export function chartGeometry(
     area,
     now: nowPt,
     pts,
-    ticks: TICKS.map(([hour, label, anchor]) => ({ hour, label, anchor, x: x(hour) })),
-    readouts,
     max,
   };
+}
+
+/* ---------- 全屏：带刻度的图 ---------- */
+/** 图里四周留的空（CSS 像素）：左边是纵轴的数字，上面放右上角的小标签，下面是钟点的刻度 */
+export const DAY_PAD = { l: 36, r: 8, t: 36, b: 26 } as const;
+
+/** 纵轴的顶：今天最多的那一小时的回复数向上取到偶数（至少 2），纵轴标 0、一半、顶，三个都是整数 */
+export const axisTop = (max: number) => Math.max(2, Math.ceil(max / 2) * 2);
+
+/** 虚线的 stroke-dasharray：线长 len，短划 dash、空 gap 按这个比例排，把空的宽度调一调，让两头正好都是短划（放不下两段时画实线） */
+export function dashFit(len: number, dash: number, gap: number): string {
+  const n = Math.round((len + gap) / (dash + gap));
+  if (n < 2) return 'none';
+  const g = (len - n * dash) / (n - 1);
+  return `${dash} ${Math.max(0, +g.toFixed(4))}`;
+}
+
+/** 全屏图上的小标签：「现在 19 点 · 1」，最多的那一小时「最多 17 点 · 6」（和现在是同一小时时只出「现在」）；今天一次回复都没有时没有 */
+export function readoutTags(
+  hoursIn: readonly number[],
+  nowIn: number,
+): Array<{ kind: 'now' | 'peak'; text: string }> {
+  const hours = normalizeHours(hoursIn);
+  const now = clampHour(nowIn);
+  if (maxUpTo(hours, now) <= 0) return [];
+  const out: Array<{ kind: 'now' | 'peak'; text: string }> = [
+    { kind: 'now', text: `现在 ${now} 点 · ${hours[now]}` },
+  ];
+  const peak = peakHour(hours, now);
+  if (peak !== now) out.push({ kind: 'peak', text: `最多 ${peak} 点 · ${hours[peak]}` });
+  return out;
+}
+
+export interface DayGeo {
+  width: number;
+  height: number;
+  /** 纵轴的顶和底线的 y，横向画线的范围 */
+  top: number;
+  base: number;
+  left: number;
+  right: number;
+  /** 纵轴的顶（回复数） */
+  axisMax: number;
+  /** 横着的两道虚线（一半、顶）和纵轴上的数字：y、数；0 在底线上 */
+  grid: Array<{ v: number; y: number }>;
+  /** 钟点的刻度：0、6、12、18、24，x 是钟面整点的位置 */
+  ticks: Array<{ hour: number; x: number }>;
+  baseSolid: { from: number; to: number };
+  baseFuture: { from: number; to: number };
+  hasLine: boolean;
+  line: string;
+  area: string;
+  /** 「现在」那一点 */
+  now: Pt;
+  /** 线上各小时的点（0 点到现在），每一点在这一小时的正中 */
+  pts: Pt[];
+}
+
+/** 全屏图的全部坐标（设计稿的画法）：钟面从 0 点到 24 点铺满左右留空之内的宽度，每一小时的点在这一小时的正中；
+    抹平、取点、只画到现在同卡片；纵轴的顶向上取到偶数。width、height 是图的实际大小（CSS 像素） */
+export function dayChartGeometry(
+  hoursIn: readonly number[],
+  nowIn: number,
+  width: number,
+  height: number,
+): DayGeo {
+  const hours = normalizeHours(hoursIn);
+  const now = clampHour(nowIn);
+  const { l, r, t, b } = DAY_PAD;
+  const inner = Math.max(1, width - l - r);
+  const x = (h: number) => l + inner * (h / 24);
+  const base = Math.max(t + 8, height - b);
+  const max = maxUpTo(hours, now);
+  const axisMax = axisTop(max);
+  const y = (v: number) => base - (v / axisMax) * (base - t);
+
+  const pts: Pt[] = smoothedUpTo(hours, now).map((v, h) => ({ x: x(h + 0.5), y: y(v) }));
+  const hasLine = max > 0 && pts.length >= 2;
+  const nowPt: Pt = max > 0 ? pts[now] : { x: x(now + 0.5), y: base };
+  const line = hasLine ? curvePath(pts, base, t) : '';
+  const area = hasLine
+    ? `${line}L${nowPt.x.toFixed(1)} ${base}L${pts[0].x.toFixed(1)} ${base}Z`
+    : '';
+  return {
+    width,
+    height,
+    top: t,
+    base,
+    left: l,
+    right: width - r,
+    axisMax,
+    grid: [axisMax / 2, axisMax].map((v) => ({ v, y: y(v) })),
+    ticks: [0, 6, 12, 18, 24].map((hour) => ({ hour, x: x(hour) })),
+    baseSolid: { from: l, to: nowPt.x },
+    baseFuture: { from: nowPt.x, to: width - r },
+    hasLine,
+    line,
+    area,
+    now: nowPt,
+    pts,
+  };
+}
+
+/** 鼠标在图里横向第 px 个像素对着哪一小时：0 到现在这一小时，超出的夹进去 */
+export function hourAtX(g: DayGeo, px: number, nowIn: number): number {
+  const inner = Math.max(1, g.right - g.left);
+  const h = Math.floor(((px - g.left) / inner) * 24);
+  return Math.max(0, Math.min(clampHour(nowIn), h));
 }

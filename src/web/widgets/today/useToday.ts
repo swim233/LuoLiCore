@@ -18,6 +18,11 @@ const zero = (): TodaySummary => ({
   inputTokens: 0,
   cacheReadTokens: 0,
   outputTokens: 0,
+  tokensByPurpose: {
+    reply: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+    summary: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+    curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+  },
   conversations: [],
   hours: Array.from({ length: 24 }, () => 0),
 });
@@ -36,31 +41,33 @@ function useNowHour(timeZone: string, rev: unknown) {
   return h;
 }
 
-/** 汇总、现在几点、连接的状态。打开 80 ms 后放进数字，数字从 0 滚上来；之后每次服务推来新的汇总就换。
+/** 汇总、现在几点、连接的状态、数字放进去了没有（landed）。打开 80 ms 后放进数字，数字从 0 滚上来；之后每次服务推来新的汇总就换。
     这个部件自己正在形变（打开全屏）时，形变期间看到的是挂上那一刻的画面，数字要等形变结束再放，用户才看得到从 0 滚完的整段；
     等的时候服务推来新的汇总不用记：放进去的那一刻读的就是最新的（db.today） */
 export function useToday(handle: WidgetHandle) {
   const phase = useLinkPhase();
   const [t, setT] = useState<TodaySummary>(zero);
+  const [landed, setLanded] = useState(false);
   const nowHour = useNowHour(t.timeZone, t);
   useEffect(() => {
-    let landed = false;
+    let arrived = false; // effect 里自己用的；画面用的是上面的 landed
     let offMorph: (() => void) | undefined;
     const take = () => {
       if (db.today) setT(db.today);
     };
     const timer = setTimeout(() => {
       offMorph = handle.afterMorph(() => {
-        landed = true;
+        arrived = true;
         take();
+        setLanded(true);
       });
     }, 80);
-    const off = bus.on('today:update', () => landed && take());
+    const off = bus.on('today:update', () => arrived && take());
     return () => {
       clearTimeout(timer);
       offMorph?.();
       off();
     };
   }, []);
-  return { phase, t, nowHour, ready: !!db.today || phase !== 'loading' };
+  return { phase, t, nowHour, landed, ready: !!db.today || phase !== 'loading' };
 }

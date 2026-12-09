@@ -12,10 +12,16 @@ const base: TodaySummary = {
   inputTokens: 200_000,
   cacheReadTokens: 150_000,
   outputTokens: 10_000,
+  tokensByPurpose: {
+    reply: { inputTokens: 150_000, cacheReadTokens: 120_000, outputTokens: 8_000 },
+    summary: { inputTokens: 40_000, cacheReadTokens: 30_000, outputTokens: 1_500 },
+    curate: { inputTokens: 10_000, cacheReadTokens: 0, outputTokens: 500 },
+  },
+  replyTiming: { averageMs: 4200, maxMs: 18600, firstOutputAverageMs: 1300 },
   conversations: [{ id: 'c1', title: '读书会', replies: 43 }],
   hours: Array.from({ length: 24 }, (_, h) => (h === 0 ? 43 : 0)),
 };
-const PRESETS: TodayPreset[] = ['sample', 'none', 'h0', 'h23'];
+const PRESETS: TodayPreset[] = ['sample', 'h0', 'h23'];
 
 describe('今日概况的数据档位', () => {
   it('「实际」原样返回，现在是几点照服务器的时区', () => {
@@ -36,8 +42,17 @@ describe('今日概况的数据档位', () => {
     expect(presetHour('sample')).toBe(19);
     expect(t.hours.slice(20).every((v) => v === 0)).toBe(true);
   });
-  it('无回复：一次都没有，现在几点照实际', () => {
-    expect(applyTodayPreset(base, 'none').replies).toBe(0);
+  it('无回复：新的一天刚开始，数全是 0（token 按用途也是），没有耗时、没有各会话，现在几点照实际', () => {
+    const t = applyTodayPreset(base, 'none');
+    expect(t.replies).toBe(0);
+    expect(t.failedReplies).toBe(0);
+    expect([t.inputTokens, t.cacheReadTokens, t.outputTokens]).toEqual([0, 0, 0]);
+    expect(Object.values(t.tokensByPurpose).every((v) => !v.inputTokens && !v.outputTokens)).toBe(
+      true,
+    );
+    expect(t.replyTiming).toBeUndefined();
+    expect(t.conversations).toEqual([]);
+    expect(t.hours.every((v) => v === 0)).toBe(true);
     expect(presetHour('none')).toBeNull();
   });
   it('0 点：现在是 0 点，这一小时 3 次', () => {

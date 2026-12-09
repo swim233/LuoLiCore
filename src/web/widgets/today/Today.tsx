@@ -1,80 +1,43 @@
-import { Empty, Meter, Roll, Stat } from '@luoli/ui/controls';
+import { Count, Empty, Title } from '@luoli/ui/controls';
+import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
 import { db } from '../../model/db';
 import { IconToday } from '../../components/icons';
-import { Pane } from '@luoli/ui/scroll';
 import { TodayCard } from './TodayCard';
+import { TodayMain } from './TodayMain';
+import { TodayRank } from './TodayRank';
+import { dateLine } from './format';
 import { useToday } from './useToday';
 import type { ViewProps, WidgetDef } from '../types';
 
-function Notice({ phase }: { phase: 'loading' | 'down' }) {
-  return (
-    <Pane>
-      <div className="today ll-pane-sc">
-        {phase === 'down' ? (
-          <Empty title="与核心服务的连接中断">自动重连中</Empty>
-        ) : (
-          <Empty title="加载中…" />
-        )}
-      </div>
-    </Pane>
-  );
-}
-
-/* 全屏：五项数字加各会话今天的回复；数据见 useToday.ts */
+/* 全屏：两栏（库的 Col）：主栏是「今天」（栏头写日期、星期、服务器的时区；下面八个数字格子、每小时的曲线、token 按用途），
+   右栏是各会话今天的回复（点一行去「会话」）。没有左栏。数据见 useToday.ts，卡片和全屏用同一份、同一套算法。
+   连接中断、还没取到时，主栏里写一句，栏头和右栏的栏头仍在（版面不变）。 */
 function TodayView({ handle }: ViewProps) {
-  const { phase, t } = useToday(handle);
-  if (phase === 'down') return <Notice phase="down" />;
-  if (!db.today && phase === 'loading') return <Notice phase="loading" />;
-  const s = {
-    replies: t.replies,
-    failed: t.failedReplies,
-    input: t.inputTokens,
-    cache: t.cacheReadTokens,
-    output: t.outputTokens,
-  };
-  const hit = s.input ? s.cache / s.input : 0;
-  const failRate = s.replies + s.failed ? s.failed / (s.replies + s.failed) : 0;
-  const rows = [...t.conversations].sort((a, b) => b.replies - a.replies).slice(0, 12);
-  const max = rows.length ? rows[0].replies : 1;
+  const { phase, t, nowHour, landed } = useToday(handle);
+  const down = phase === 'down' || (!db.today && phase === 'loading');
+  const info = db.today ?? t;
+  const line = down ? '' : dateLine(info.date, info.timeZone);
   return (
-    <Pane>
-      <div className="today is-full ll-pane-sc">
-        <div className="today-grid">
-          <Stat label="今天的回复" value={<Roll value={s.replies} />} />
-          <Stat label="输入 token" value={<Roll value={s.input} />} />
-          <Stat label="输出 token" value={<Roll value={s.output} />} />
-          <Stat
-            label="缓存命中率"
-            value={<Roll value={hit * 100} fmt={(v) => v.toFixed(1) + '%'} />}
-          >
-            <Meter value={hit} label="缓存命中率" />
-          </Stat>
-          <Stat label="失败" value={<Roll value={s.failed} />}>
-            <Meter value={failRate} tone="danger" label="失败率" />
-          </Stat>
-        </div>
-        <div className="stat">
-          <div className="ll-stat-line">
-            <b>各会话今天的回复</b>
-          </div>
-          <div className="per-conv">
-            {!rows.length && <Empty flat>今天还没有回复</Empty>}
-            {rows.map((c) => {
-              const title = c.title || db.conv(c.id)?.title || '会话';
-              return (
-                <div className="per-row" key={c.id}>
-                  <span>{title}</span>
-                  <Meter value={c.replies / max} label={title} />
-                  <span>
-                    <Roll value={c.replies} />
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </Pane>
+    <>
+      <Col side="main" aria-label="今天">
+        <ColHead>
+          <HeadLine>
+            <Title level="page">今天</Title>
+            {line && <Count>{line}</Count>}
+          </HeadLine>
+        </ColHead>
+        <ColScroll underHead className="tf-scroll">
+          {down ? (
+            <Empty title={phase === 'down' ? '与核心服务的连接中断' : '加载中…'}>
+              {phase === 'down' ? '自动重连中' : undefined}
+            </Empty>
+          ) : (
+            <TodayMain t={t} info={info} nowHour={nowHour} />
+          )}
+        </ColScroll>
+      </Col>
+      <TodayRank info={info} landed={landed} handle={handle} down={down} />
+    </>
   );
 }
 export const TODAY_DEF: WidgetDef = {

@@ -318,9 +318,8 @@ export type TodaySummary = {
   /**
    * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆。三种总是都给，没有调用的全是 0；
    * 三种加起来等于上面三项。
-   * 核心服务总是给；类型上可选，只是因为面板的模拟数据（src/web/dev）还没跟上，跟上以后改成必填
    */
-  tokensByPurpose?: Record<ModelCall['purpose'], TokenTotals>;
+  tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /**
    * 回复的耗时，毫秒，平均四舍五入到整数。口径同 replies（正常完成的回复；失败、中止的不算）。
    * 今天没有回复时没有。首段输出的平均只在记了首段输出时间的回复里平均，一个都没记时没有

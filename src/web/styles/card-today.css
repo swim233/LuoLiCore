@@ -89,12 +89,6 @@
   display: block;
   overflow: visible;
 }
-.td-grid {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.07);
-  stroke-dasharray: 1 5;
-  stroke-linecap: round;
-}
 .td-base {
   fill: none;
   stroke: rgba(255, 255, 255, 0.14);
@@ -141,18 +135,4 @@
 }
 .still .td-halo {
   animation: none !important;
-}
-.td-ticks text {
-  font-family: var(--ll-font-ui);
-  font-size: var(--ll-text-xs);
-  fill: var(--ll-fg-dim);
-}
-.td-rd rect {
-  fill: color-mix(in srgb, var(--ll-lit-base) 80%, transparent);
-  stroke: color-mix(in srgb, var(--ll-lit-hue) 45%, transparent);
-}
-.td-rd text {
-  font-family: var(--ll-font-ui);
-  font-weight: 600;
-  fill: var(--ll-fg);
 }

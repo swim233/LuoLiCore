@@ -236,6 +236,7 @@ export function A(convId: string, text: string, at: number, o: AOpts = {}) {
     reply_id: row.id,
     started_at: new Date(at - 3000).toISOString(),
     duration_ms: randi(1400, 4200),
+    first_output_ms: randi(500, 1300),
     outcome: o.failed ? 'failed' : o.aborted ? 'aborted' : 'completed',
     input_tokens: o.usage ? o.usage[0] : 1500,
     cache_read_tokens: o.usage ? o.usage[1] : 0,
@@ -1082,10 +1083,14 @@ function seedNormal() {
   for (const [cid, n] of weights)
     for (let i = 0; i < n; i++) {
       const inp = randi(2600, 5600);
+      const slot = k++;
+      // 有一次回复特别久（18.6 秒），平均耗时才不等于最长；首段输出是耗时的两成到四成
+      const dur = slot === 4 ? 18600 : randi(1200, 5200);
       server.addCall({
         conversation_id: cid,
-        started_at: new Date(t0 + (((k++ * 7919) % 44) / 44) * span).toISOString(),
-        duration_ms: randi(1200, 5200),
+        started_at: new Date(t0 + (((slot * 7919) % 44) / 44) * span).toISOString(),
+        duration_ms: dur,
+        first_output_ms: Math.round(dur * rand(0.2, 0.4)),
         outcome: 'completed',
         input_tokens: inp,
         cache_read_tokens: Math.floor((inp * rand(0.68, 0.9)) / 64) * 64,
@@ -1106,6 +1111,17 @@ function seedNormal() {
       cache_read_tokens: 6144,
       output_tokens: 310,
     });
+  // 整理记忆也是模型调用（切段前另发一次请求）：token 按用途里有它，回复数不算
+  server.addCall({
+    conversation_id: book,
+    started_at: new Date(t0 + span * 0.5).toISOString(),
+    duration_ms: 2600,
+    outcome: 'completed',
+    purpose: 'curate',
+    input_tokens: 5400,
+    cache_read_tokens: 4096,
+    output_tokens: 180,
+  });
   for (let i = 0; i < 2; i++)
     server.addCall({
       conversation_id: ball,

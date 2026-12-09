@@ -5,7 +5,7 @@ import { nf } from '@luoli/ui/util';
 import { db } from '../../model/db';
 import type { CardProps } from '../types';
 import { clampHour, normalizeHours, nowTag } from './chart';
-import { abbrCount, heroScale } from './format';
+import { abbrCount, cacheRatio, heroScale } from './format';
 import { HourChart } from './HourChart';
 import { useToday } from './useToday';
 
@@ -47,7 +47,7 @@ export function TodayCard({ handle }: CardProps) {
     );
   const hours = normalizeHours(t.hours ?? []);
   const now = clampHour(nowHour);
-  const hit = t.inputTokens ? t.cacheReadTokens / t.inputTokens : 0;
+  const hit = cacheRatio(t.cacheReadTokens, t.inputTokens);
   const rank = t.conversations
     .filter((c) => c.replies > 0)
     .sort((a, b) => b.replies - a.replies)
@@ -61,7 +61,7 @@ export function TodayCard({ handle }: CardProps) {
         <span className="dk-big-unit">次回复</span>
       </div>
       <div className="dk-td-curve">
-        <HourChart hours={hours} now={now} bare />
+        <HourChart hours={hours} now={now} />
         {tag && (
           <Tag className="dk-td-tag" hue="var(--ll-lit-hue)">
             {tag}
