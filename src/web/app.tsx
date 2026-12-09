@@ -12,7 +12,6 @@ import { FullscreenLayer } from './shell/FullscreenLayer';
 import { NowPopLayer } from './shell/NowPopLayer';
 import { motionBusy } from './shell/morph';
 import { Toaster } from '@luoli/ui/overlay';
-import { Pop } from './shell/Overlays';
 import { useDesk } from './state/desk';
 import { devSlot } from './lib/dev-slot';
 import { useAssistant } from './model/who';
@@ -118,7 +117,6 @@ export function App() {
         <NowPopLayer />
         <FullscreenLayer />
         <canvas id="fx" className="fx" ref={fxRef} aria-hidden="true" />
-        <Pop />
         {DevPanel && <DevPanel />}
         <Toaster duration={2600} />
       </ChatMentions>

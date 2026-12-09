@@ -625,37 +625,6 @@ body::before {
   animation: b-blink 0.8s ease-in-out infinite;
 }
 
-/* ---------- 弹出的各群状态 ----------
-   外壳（玻璃面、位置、翻面）是库的 Popover（Overlays.tsx 的 Pop）：这里只写最小宽度和里面的行 */
-.pop-body {
-  min-width: 224px;
-}
-
-.pop-title {
-  font-size: var(--ll-text-sm);
-  color: var(--ll-fg-3);
-  margin-bottom: 6px;
-  letter-spacing: 0.06em;
-}
-.pop-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 0;
-}
-.pop-row b {
-  font-weight: 500;
-  color: var(--ll-fg);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pop-row span:last-child {
-  margin-left: auto;
-  white-space: nowrap;
-}
-
 /* 「此刻」（全屏的三栏、小窗里的终端）的样式在 now-full.css、now-pop.css */
 /* 终端（now-full.css）里正文里的小件：转发自哪里的标记、转圈、摘要、缩略图、思考的展开，和洛璃的 Markdown 排版 */
 /* 用户消息转发自哪里、回复了哪一条：正文前面一小段淡的字（nowModel 的 quote，Terminal.tsx 的 markOf） */

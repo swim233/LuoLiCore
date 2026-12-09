@@ -138,7 +138,7 @@ export function DemoPanel() {
                 type="button"
                 data-act="tg"
                 id="demo-tg"
-                title="没设 token：徽记显示空闲，弹出框写 Telegram 服务未启动"
+                title="没设 token：徽记显示空闲"
               >
                 {mockStatus.enabled ? 'Telegram 未启动' : '启动 Telegram'}
               </button>

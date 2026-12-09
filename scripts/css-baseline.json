@@ -81,7 +81,6 @@
   {"file":"src/web/styles/app.css","prop":"padding","value":"0.04em 0.35em","count":1,"note":"按字号（em）排的间距，跟着文字大小一起放大缩小；刻度里只有 px 的档，换成 px 就失去这个比例。"},
   {"file":"src/web/styles/app.css","prop":"padding","value":"1px 14px 7px 8px","count":1,"note":"终端里代码块的内边距（上 1、下 7、右 14）：最近的档差 1–2px，代码块的大小会动，这一步不改样子。"},
   {"file":"src/web/styles/app.css","prop":"padding","value":"1px 4px 0 8px","count":1,"note":"终端里代码块顶栏的内边距（上 1、右 4）：最近的档差 1–2px，顶栏高度会动，这一步不改样子。"},
-  {"file":"src/web/styles/app.css","prop":"padding","value":"3px 0","count":1,"note":"「此刻」弹出框里一行的上下内边距 3：最近的档是 2 或 4，每一行高度差 2px，整个终端的行距会动，这一步不改样子。"},
   {"file":"src/web/styles/app.css","prop":"padding","value":"3px 6px","count":1,"note":"终端里「复制」小钮的内边距（上下 3）：最近的档是 2 或 4，小钮高度差 2px，这一步不改样子。"},
   {"file":"src/web/styles/app.css","prop":"padding-left","value":"1.2ch","count":2,"note":"按字宽（ch）排的缩进，跟着字体走；px 表达不了。"},
   {"file":"src/web/styles/app.css","prop":"padding-left","value":"2.4ch","count":1,"note":"按字宽（ch）排的缩进，跟着字体走；px 表达不了。"}

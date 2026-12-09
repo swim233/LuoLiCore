@@ -42,7 +42,7 @@ export interface Snap {
   tool?: string;
   count: number;
   list: { id: string; title: string; state: State; tool?: string }[];
-  /** 启动了 Telegram 前端。没启动时显示「空闲」，弹出框里写「Telegram 服务未启动」 */
+  /** 启动了 Telegram 前端。没启动时显示「空闲」 */
   tgEnabled: boolean;
   /** 最近一个离开进行中的会话是怎么结束的（徽记靠它判断：最后一个会话正常完成才闪一下）；还没有过为 null */
   ended: EndKind | null;

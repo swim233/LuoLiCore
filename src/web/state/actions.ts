@@ -6,7 +6,6 @@ import { edgeSkip, pulse } from '../lib/fx-dom';
 import { sky } from '@luoli/ui/fx';
 import { litFlash } from '@luoli/ui/lit';
 import { DESK_IDS, desk, getDef, hooks } from './desk';
-import { popHandle } from './ui';
 import {
   cloneFace,
   deskFace,
@@ -157,7 +156,6 @@ export function openFull(id: string, params?: FullParams): void {
     if (m.id !== id) afterFsMorph(() => openFull(id, params));
     return;
   }
-  popHandle.close();
   const seq = ++fsSeq;
   const anim = motionOn();
   const face = deskFace(id);

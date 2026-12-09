@@ -55,7 +55,7 @@ export type ServiceStatus = {
   /** 服务启动了多少秒 */
   uptimeSeconds: number;
   telegram: {
-    /** 设了 token、启动了 Telegram 前端。false 时面板显示「空闲」，弹出框写「Telegram 服务未启动」 */
+    /** 设了 token、启动了 Telegram 前端。false 时面板显示「空闲」 */
     enabled: boolean;
     /** 连得上 Telegram（最近一次拉取更新成功）；没启动时为 false。启动了但为 false 时显示「离线」 */
     connected: boolean;

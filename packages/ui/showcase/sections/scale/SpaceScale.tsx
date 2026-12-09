@@ -1,40 +1,10 @@
-import type { ReactNode } from 'react';
-import { Compare } from '../../components/Compare';
 import { CopyName } from '../../components/CopyName';
-import { ProposalCells, SpecialCells } from '../../components/Proposal';
-import { SPACE_KEEP, SPACE_OTHER, SPACE_STATS } from '../../data/scale-stats';
-import { nearestTier, spaceTiers } from '../../lib/tiers';
-import { ConvSample, TodaySample } from './samples';
+import { spaceTiers } from '../../lib/tiers';
 
-/* 间距：每档一个条块，一张对照表（gap 和内边距），几个对比块 */
-
-/* 对比块：面板里真实用到这个值的东西（照面板现在的样子画，样例在 samples.tsx）。[哪种间距, 现在的 px, 画什么, 在哪用到] */
-const PAIRS: {
-  kind: 'gap' | 'padding';
-  px: number;
-  what: string;
-  where: string;
-  render: (v: string) => ReactNode;
-}[] = [
-  {
-    kind: 'gap',
-    px: 22,
-    what: '今日概况各块之间',
-    where: '全屏的今日概况',
-    render: (v) => <TodaySample gap={v} />,
-  },
-  {
-    kind: 'padding',
-    px: 9,
-    what: '会话列表一行的上下内边距',
-    where: '会话列表的一行、任务的一行',
-    render: (v) => <ConvSample padV={v} />,
-  },
-];
+/* 间距：每档一个条块 */
 
 export function SpaceScale() {
   const tiers = spaceTiers();
-  const sum = (k: 'gap' | 'padding') => SPACE_STATS.reduce((n, s) => n + s[k], 0);
   return (
     <section className="sc-group" id="scale-space" data-group="scale-space">
       <h3 className="sc-h3">
@@ -70,79 +40,6 @@ export function SpaceScale() {
             </div>
           </div>
         ))}
-      </div>
-
-      <h4 className="sc-h4">现在的值并到哪一档</h4>
-      <div className="sc-scroll">
-        <table className="sc-table" data-table="space">
-          <thead>
-            <tr>
-              <th>现在的值</th>
-              <th className="sc-num">gap 处数</th>
-              <th className="sc-num">内边距处数</th>
-              <th className="sc-num">合计</th>
-              <th>并到</th>
-              <th className="sc-num">差</th>
-            </tr>
-          </thead>
-          <tbody>
-            {SPACE_STATS.map((s) => (
-              <tr key={s.px} data-row={s.px} data-gap={s.gap} data-padding={s.padding}>
-                <td className="sc-mono">{s.px}px</td>
-                <td className="sc-mono sc-num">{s.gap || '—'}</td>
-                <td className="sc-mono sc-num">{s.padding || '—'}</td>
-                <td className="sc-mono sc-num">{s.gap + s.padding}</td>
-                {SPACE_KEEP.has(s.px) ? (
-                  <SpecialCells>
-                    <span className="sc-tag is-keep">原样保留，不并</span>
-                  </SpecialCells>
-                ) : (
-                  <ProposalCells value={s.px} tiers={tiers} />
-                )}
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td>合计</td>
-              <td className="sc-mono sc-num" data-total-gap="">
-                {sum('gap')}
-              </td>
-              <td className="sc-mono sc-num" data-total-padding="">
-                {sum('padding')}
-              </td>
-              <td className="sc-mono sc-num">{sum('gap') + sum('padding')}</td>
-              <td colSpan={2} />
-            </tr>
-            <tr>
-              <td className="sc-dim">其他写法</td>
-              <td className="sc-mono sc-num sc-dim">{SPACE_OTHER.gap}</td>
-              <td className="sc-mono sc-num sc-dim">{SPACE_OTHER.padding}</td>
-              <td colSpan={3} className="sc-dim">
-                calc、var、max、env、em、ch
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <h4 className="sc-h4">不在档上的值</h4>
-      <div className="sc-cmps">
-        {PAIRS.map(({ kind, px, what, where, render }) => {
-          const t = nearestTier(px, tiers);
-          const n = SPACE_STATS.find((s) => s.px === px)?.[kind] ?? 0;
-          return (
-            <Compare
-              key={`${kind}-${px}`}
-              title={`${what} ${px}px → ${t.px}px`}
-              nowLabel={`现在 ${px}px（${kind === 'gap' ? 'gap' : '内边距'} ${n} 处）`}
-              mergedLabel={`并到 ${t.name} · ${t.px}px`}
-              now={render(`${px}px`)}
-              merged={render(`var(${t.name})`)}
-              note={where}
-            />
-          );
-        })}
       </div>
     </section>
   );

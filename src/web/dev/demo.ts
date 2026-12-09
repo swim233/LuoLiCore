@@ -332,7 +332,7 @@ export const ACTIONS: Record<string, () => void> = {
     bot.setOnline(!mockStatus.connected);
     toast(mockStatus.connected ? '连上 Telegram 了' : '连不上 Telegram 了：进行中的回复不受影响');
   },
-  /* 没启动 Telegram 前端（没设 token）：徽记显示「空闲」，弹出框写「Telegram 服务未启动」；进行中的 Telegram 回复中止 */
+  /* 没启动 Telegram 前端（没设 token）：徽记显示「空闲」；进行中的 Telegram 回复中止 */
   tg() {
     const on = !mockStatus.enabled;
     if (!on) bot.abortAll();

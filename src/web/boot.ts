@@ -14,7 +14,6 @@ import { TODAY_DEF } from './widgets/today/Today';
 import { desk, registerWidget } from './state/desk';
 import { closeFull } from './state/actions';
 import { closePop, nowPop } from './state/now-pop';
-import { popHandle } from './state/ui';
 import { installBubbleFrame } from '@luoli/ui/chat';
 import { hideGlides, installWheel } from '@luoli/ui/scroll';
 import { installDim } from './shell/dim';
@@ -75,7 +74,6 @@ export function boot() {
       closePop();
       return;
     }
-    popHandle.close();
   });
   status.emit();
   setTimeout(warmFs, 700);
