@@ -86,7 +86,7 @@ export const LogMsg = memo(function LogMsg({
         aborted={meta?.aborted}
         failed={meta?.failed}
         failReason={failReason}
-        abortMark="（回复被中止）"
+        abortMark="（已中止）"
         isNew={isNew}
       />
     </div>

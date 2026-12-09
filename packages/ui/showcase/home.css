@@ -120,7 +120,7 @@
   font-size: var(--ll-text-sm);
 }
 .sp-hero-code header {
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
 }
 .sp-hero-tune {
   right: 11%;

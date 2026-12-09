@@ -70,9 +70,6 @@
   line-height: 1.3;
   color: var(--ll-fg-dim);
 }
-.dk-tk-word {
-  font-family: var(--ll-font-ui);
-}
 .dk-tk-stamps > span:nth-child(2):not(:last-child) {
   position: absolute;
   top: 0;

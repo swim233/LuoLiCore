@@ -17,7 +17,7 @@ export function tasksProblem(): { title: string; detail?: string } | null {
   const load = db.taskLoad;
   if (load.state !== 'error') return null;
   if (load.status === 404) return { title: '核心服务版本过旧，请重启服务' };
-  return { title: '获取任务时出错', detail: load.message };
+  return { title: '任务读取失败', detail: load.message };
 }
 
 const due = (t: TaskRow) => (t.nextDueAt ? Date.parse(t.nextDueAt) : Infinity);

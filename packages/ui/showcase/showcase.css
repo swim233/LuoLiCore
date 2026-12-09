@@ -24,7 +24,7 @@ body {
 }
 code,
 pre {
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
 }
 /* 展示页自己的链接用强调色；库的链接（.ll-link）的颜色由库管（展示页的样式不在层里，写 a { color } 会盖过库的悬停变亮） */
 a:not(.ll-link) {
@@ -229,7 +229,7 @@ a:not(.ll-link) {
   color: var(--ll-fg-2);
 }
 .sc-summary b {
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   color: var(--ll-fg);
 }
 .sc-ok {
@@ -271,7 +271,7 @@ a:not(.ll-link) {
 .sc-alert ul {
   margin: 6px 0 0;
   padding-left: 20px;
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-md);
 }
 
@@ -302,7 +302,7 @@ a:not(.ll-link) {
   border: 0;
   background: none;
   color: var(--ll-fg);
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-md);
   text-align: left;
   overflow-wrap: anywhere;
@@ -459,7 +459,7 @@ a:not(.ll-link) {
   white-space: nowrap;
 }
 .sc-mono {
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
 }
 .sc-dim {
   color: var(--ll-fg-dim);
@@ -561,7 +561,7 @@ a:not(.ll-link) {
 .sc-stage-tag {
   margin-bottom: 8px;
   color: var(--ll-fg-dim);
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-sm);
 }
 
@@ -834,12 +834,12 @@ a:not(.ll-link) {
   gap: 8px;
 }
 .sc-curve-name {
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-md);
 }
 .sc-curve-nums {
   color: var(--ll-fg-3);
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-md);
   overflow-wrap: anywhere;
 }
@@ -930,7 +930,7 @@ a:not(.ll-link) {
 }
 .sc-px {
   color: var(--ll-fg-3);
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-md);
 }
 .sc-tier-samples {
@@ -1125,7 +1125,7 @@ a:not(.ll-link) {
 }
 .sc-ctl-rowlabel {
   color: var(--ll-fg-3);
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-md);
 }
 .sc-ctl-cell {
@@ -1627,7 +1627,7 @@ a:not(.ll-link) {
 .sc-lit-sub {
   display: block;
   margin-top: 6px;
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-sm);
   color: var(--ll-fg-dim);
 }

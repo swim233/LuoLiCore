@@ -74,10 +74,10 @@ export function ticksOf(dueMs: number, nowMs: number): Ticks {
   return { walked: TICKS - m, head: TICKS - m };
 }
 
-/** 刻度下面一行等宽的小字：那一小时开始的钟点、「现在 19:39」（「现在」是中文，用界面的字体，只有钟点是等宽字）、触发的钟点；离触发超过一小时时只有最后一个 */
+/** 刻度下面一行等宽的小字：那一小时开始的钟点、「现在 19:39」、触发的钟点；离触发超过一小时时只有最后一个 */
 interface Stamps {
   start?: string;
-  now?: { label: string; time: string };
+  now?: string;
   end: string;
 }
 export function stampsOf(dueMs: number, nowMs: number, tz?: string): Stamps {
@@ -85,7 +85,7 @@ export function stampsOf(dueMs: number, nowMs: number, tz?: string): Stamps {
   if (ticksOf(dueMs, nowMs).head === null) return { end };
   return {
     start: fmtClockIn(dueMs - HOUR, tz),
-    now: { label: '现在', time: fmtClockIn(nowMs, tz) },
+    now: `现在 ${fmtClockIn(nowMs, tz)}`,
     end,
   };
 }

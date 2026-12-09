@@ -199,6 +199,14 @@ export function FontDemo() {
           <p>数字：0123456789 · 12:30 · 3.14159 · 1,024 tokens</p>
         </div>
       </Stage>
+      <Stage kind="page">
+        <div className="sc-stage-tag">--ll-font-mono-ui</div>
+        <div className="sc-fontdemo" style={{ fontFamily: 'var(--ll-font-mono-ui)' }}>
+          <p>中文：星空观测站，今晚的英仙座流星雨很不错。</p>
+          <p>English: const stars = await fetch(&apos;/sky&apos;);</p>
+          <p>数字：0123456789 · 12:30 · 3.14159 · 1,024 tokens</p>
+        </div>
+      </Stage>
     </div>
   );
 }

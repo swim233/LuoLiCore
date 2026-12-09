@@ -62,7 +62,7 @@
 }
 .sc-fm-out {
   color: var(--ll-fg-dim);
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-mono-ui);
   font-size: var(--ll-text-sm);
   overflow-wrap: anywhere;
 }

@@ -271,10 +271,10 @@ describe('任务行的周期和取任务出错的说法', () => {
     ).toBe('每 10 分钟执行一次 · 和风天气 · 天气预警');
   });
 
-  it('取任务失败：404 说服务版本旧，别的错误说获取时出错并带原因', () => {
+  it('取任务失败：404 说服务版本旧，别的错误写任务读取失败并带原因', () => {
     db.taskLoad = { state: 'error', status: 404, message: '没有这个接口' };
     expect(tasksProblem()).toEqual({ title: '核心服务版本过旧，请重启服务' });
     db.taskLoad = { state: 'error', status: 500, message: '请求失败（HTTP 500）' };
-    expect(tasksProblem()).toEqual({ title: '获取任务时出错', detail: '请求失败（HTTP 500）' });
+    expect(tasksProblem()).toEqual({ title: '任务读取失败', detail: '请求失败（HTTP 500）' });
   });
 });

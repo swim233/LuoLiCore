@@ -158,7 +158,16 @@ function ToolFold({
           ) : (
             <span className={err ? 'll-cfold-bad' : 'll-cfold-ok'}>
               {err ? '×' : '✓'}
-              {p.ms !== undefined ? ' ' + fmtMs(p.ms) : err ? ' ' + L.errorShort : ''}
+              {p.ms !== undefined ? (
+                <>
+                  {' '}
+                  <span className="ll-cfold-ms">{fmtMs(p.ms)}</span>
+                </>
+              ) : err ? (
+                ' ' + L.errorShort
+              ) : (
+                ''
+              )}
             </span>
           )}
           <Chevron edge="end" />

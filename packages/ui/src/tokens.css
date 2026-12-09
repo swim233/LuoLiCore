@@ -149,7 +149,12 @@
     --ll-font-ui:
       -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC Variable',
       'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+    /* 等宽（终端、代码、读数）：英文数字用 JetBrains Mono，中文用 JetBrains Maple Mono（装了才有，一个汉字占 1.2 个字宽），没装的落到思源黑体 */
     --ll-font-mono:
+      'JetBrains Mono', 'JetBrains Maple Mono', 'Noto Sans SC Variable', 'Noto Sans SC',
+      ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+    /* 等宽的英文数字加界面字体的中文（没有 JetBrains Maple Mono 的那一份）：给要打中文、读中文的输入框、编辑框、小读数用，汉字的字形和宽度和界面字一样 */
+    --ll-font-mono-ui:
       'JetBrains Mono', 'Noto Sans SC Variable', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo,
       Consolas, 'DejaVu Sans Mono', monospace;
 

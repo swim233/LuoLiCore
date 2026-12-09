@@ -189,7 +189,7 @@ function linesFromRow(row: MsgRow): Line[] {
   }
   const t = textOf(row);
   if (t) out.push({ id: uid('l'), kind: 'luoli', at, text: t, rowId: row.id });
-  if (m.metadata?.aborted) out.push({ id: uid('l'), kind: 'status', at, text: '回复被中止' });
+  if (m.metadata?.aborted) out.push({ id: uid('l'), kind: 'status', at, text: '已中止' });
   if (m.metadata?.failed)
     out.push({ id: uid('l'), kind: 'status', at, err: true, text: '出错：回复中断' });
   return out;
@@ -531,7 +531,7 @@ bus.on('reply:abort', ({ convId }) => {
   endCur(s);
   settleOpen(s);
   noteResult(s, 'abort');
-  push(s, { kind: 'status', text: status.online ? '回复被中止' : '回复被中止：bot 离线' });
+  push(s, { kind: 'status', text: status.online ? '已中止' : '已中止：bot 离线' });
   finish(s);
 });
 /** 「自行决定」的回复里洛璃回了标记：这次回复没有发出，结束的状态这样写 */

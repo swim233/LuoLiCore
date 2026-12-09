@@ -112,11 +112,11 @@ describe('出错、中止的结束不受影响', () => {
     seq = 0;
   });
 
-  it('中止仍然是 abort，「此刻」写「回复被中止」', () => {
+  it('中止仍然是 abort，「此刻」写「已中止」', () => {
     push(0, { type: 'start', state: 'thinking' });
     push(2, { type: 'end', outcome: 'aborted', startedAt: iso(0) });
     expect(status.snapshot().ended).toBe('abort');
-    expect(lines().some((l) => l.text?.startsWith('回复被中止'))).toBe(true);
+    expect(lines().some((l) => l.text?.startsWith('已中止'))).toBe(true);
     expect(stats()).toBeUndefined();
   });
 });

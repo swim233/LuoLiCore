@@ -118,7 +118,7 @@ body::before {
   border-radius: var(--ll-radius-md);
   pointer-events: none;
   white-space: pre;
-  font: var(--ll-text-sm)/1.45 var(--ll-font-mono);
+  font: var(--ll-text-sm)/1.45 var(--ll-font-mono-ui);
   font-variant-numeric: tabular-nums;
   color: var(--ll-fg-2);
   background: var(--ll-glass-bg);
@@ -614,7 +614,7 @@ body::before {
   }
 }
 .badge-tool {
-  font: 500 var(--ll-text-sm)/1 var(--ll-font-mono);
+  font: 500 var(--ll-text-sm)/1 var(--ll-font-mono-ui);
   color: var(--ll-tool);
   white-space: nowrap;
 }

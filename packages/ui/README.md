@@ -26,7 +26,7 @@ import { Button } from '@luoli/ui/controls';
 - 提供 `react` 和 `react-dom`（19）。
 - 在入口引一次 `@luoli/ui/styles.css`，排在自己的样式前面。用到聊天内容、特效时，再引 `@luoli/ui/chat.css`、`@luoli/ui/fx.css`。
 - 自己的样式不要放进 `@layer`：库的样式都在层里，层外的规则天然盖过库的。
-- 字体：库只定了变量 `--ll-font-ui`、`--ll-font-mono`，不带字体文件。
+- 字体：库只定了变量 `--ll-font-ui`、`--ll-font-mono`、`--ll-font-mono-ui`（等宽的英文数字加界面字体的中文，给输入框、编辑框这类要打中文的地方），不带字体文件。
 - 动画开关：启动时、用户拨开关时调 `setMotionMode()`（`@luoli/ui/motion`），再按 `motionOn()` 给根元素加上 `motion` 或 `still` 类，库的样式靠这两个类决定关不关动画。库不存储用户的选择。
 - 用浮层时：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
 - 用对话框（`DialogContent`、`ConfirmDialog`）时：窗体是光面，库自己写好了，不用另外加光和细线；要有抖动，启动时同样调一次 `startLitGrain()`（没调时窗体没有抖动，其余照常）。光的颜色经 `hue` 传给 `DialogContent`、`ConfirmDialog`（任何 CSS 颜色）：窗体的颜色不跟外面走，窗体自己定了 `--ll-lit-hue`（没传 `hue` 时是 `--ll-dialog-hue`），所以不管它画在页面最外层，还是落在某个窗口的 DOM 里（从装在窗口里的弹出框里再开的对话框），都不继承窗口的颜色；要什么颜色由用的地方经 `hue` 给。光从左上角来，不挪、不入场。整页暗下去（根元素 `data-lit-dim`）时窗体的光也收到三成，颜色想褪成灰蓝就把 `hue` 传成 `var(--ll-lit-dim-hue)`。
