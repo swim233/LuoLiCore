@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Stage } from '../components/Stage';
 
-/* 「变量」页里几组需要「画成真的一小块面」的示例：文字四档、控件的底、嵌进去的面、玻璃、窗口、气泡、每人一色、字体。
+/* 「变量」页里几组需要「画成真的一小块面」的示例：文字四档、控件的底、嵌进去的面、玻璃、夜空窗口、窗口、气泡、每人一色、字体。
    全部引用库的变量，不另写一套数字；只是示意变量，不是控件、气泡组件 */
 
 const TEXT_LINES: [string, string, string][] = [
@@ -74,7 +74,7 @@ export function GlassDemo() {
       <i className="sc-blob" style={{ left: '34%', top: '48px', background: 'var(--ll-star)' }} />
       <i
         className="sc-blob"
-        style={{ left: '62%', top: '24px', background: 'var(--ll-warning)' }}
+        style={{ left: '62%', top: '24px', background: 'var(--ll-sky-glow-a)' }}
       />
       <i
         className="sc-blob"
@@ -86,6 +86,24 @@ export function GlassDemo() {
         <div className="sc-glass-item">读书会</div>
       </div>
       <div className="sc-glass is-toast">已复制</div>
+    </div>
+  );
+}
+
+export function SkyDemo() {
+  return (
+    <div className="sc-sky-demo">
+      <div className="sc-skywin">
+        <div className="sc-skywin-side">全屏会话左边的列表（--ll-side-bg）</div>
+        <div className="sc-skywin-main">
+          <div className="sc-skywin-title">夜空窗口</div>
+          <div className="sc-dim">
+            底、外阴影、四周的细线和暗边、两层星点贴图（startSkyStars() 画好写进变量）。
+          </div>
+        </div>
+        <div className="sc-skywin-tint">窗格渐变的底（--ll-pane-tint）</div>
+      </div>
+      <div className="sc-skycap">胶囊（--ll-sky-line-cap）</div>
     </div>
   );
 }

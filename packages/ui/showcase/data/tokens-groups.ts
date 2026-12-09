@@ -148,6 +148,23 @@ export const TOKEN_GROUPS: TokenGroup[] = [
     ],
   },
   {
+    id: 'sky',
+    title: '夜空窗口',
+    items: [
+      c('sky-base', '底色'),
+      c('sky-shade', '压暗层'),
+      c('sky-glow-a', '左上那团紫'),
+      c('sky-glow-b', '右下那团蓝'),
+      t('sky-stars-a', 'text', '星点贴图 A'),
+      t('sky-stars-b', 'text', '星点贴图 B'),
+      s('sky-shadow', '窗口的外阴影', '--ll-sky-base'),
+      c('sky-line', '窗口四周的细线'),
+      c('sky-line-cap', '胶囊四周的细线'),
+      s('sky-vignette', '窗口四周的暗边', '--ll-sky-base'),
+      f('sky-bg', '整个窗口的底'),
+    ],
+  },
+  {
     id: 'window',
     title: '窗口',
     items: [
