@@ -1,7 +1,7 @@
 /* 对话框 .ll-dialog（DialogContent、ConfirmDialog）：遮罩 .ll-dialog-dim、定位容器 .ll-dialog-view、窗体 .ll-dialog。
    - 层级：整个对话框（Portal 的那层 .ll-dialog-portal）是 --ll-z-dialog；嵌套的对话框的 Portal 排在后面，盖在上面；
    - 遮罩：只压暗（--ll-dim），不模糊。淡入淡出（--ll-dur-dim）是它自己的透明度；
-   - 定位容器：铺满视口、窗体居中、四周留 16（窄屏时窗体不超过视口减 32）；内容再多也不超出视口：窗体最高 100%，DialogBody 在里面滚；
+   - 定位容器：铺满视口、窗体居中、四周留 16（窗体不超过视口减 32）；内容再多也不超出视口：窗体最高 100%，DialogBody 在里面滚；
    - 窗体：宽度 sm 360、md 480、lg 640（data-size，上限视口减 32），内边距 24，标题 --ll-text-lg、说明 --ll-text-md --ll-fg-2，内容区和按钮区上面留 16；
      面是光面（.ll-lit，圆角 --ll-radius-lit）：Dialog.tsx 在窗体里放光和抖动两层（LitLayers）、最后放一个 .ll-lit-line 画四周的细线；
      光的参数写在窗体上：左上角（--ll-lit-x、--ll-lit-y 为 0%）、大小 --ll-lit-scale（lg 大一些）、亮度 --ll-lit-bright 0.3；

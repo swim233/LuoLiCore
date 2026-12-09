@@ -1,19 +1,18 @@
-/* 光面 .ll-lit：实的深色底，一种颜色的光从窗口的一个角漫进来，上面盖一层极淡的抖动。第四种「面」，和玻璃面板、半透明面板、夜空窗口的底并列。
+/* 光面 .ll-lit：实的深色底，一种颜色的光从窗口的一个角漫进来，上面盖一层极淡的抖动。第三种「面」，和玻璃面板、半透明面板并列。
    图形：底色 → 光（两团，各自慢慢挪）→ 抖动 → 内容 → 四周的细线。
    - .ll-lit：底（--ll-lit-base，平的）、亮边加外阴影（--ll-lit-halo、--ll-lit-shadow）、圆角（--ll-radius-lit）、内容贴着圆角裁掉（overflow: hidden）、自成一个层叠上下文（isolation: isolate），
      里面的毛玻璃以它为界。窗格 Pane 在里面时：渐变的底色（--ll-pane-tint）取窗口的底色，贴着窗口的圆角取 --ll-pane-r（pane.css）；
-     data-shape='pill'（胶囊）：全圆角，窗格的圆角同样取全圆角（--ll-pane-r）；
    - 光和抖动这两层用 @luoli/ui/lit 的 <LitLayers /> 渲染（也可以自己写：.ll-lit-glow 里两个 <i class="ll-lit-o1" />、<i class="ll-lit-o2" />，后面跟一个 <i class="ll-lit-grain" />）。
      都在内容下面（z-index: -1）、不挡鼠标；光只动 transform 和 opacity；
-   - .ll-lit-line：盖在内容上面的一层，画里面的亮边（上沿一道、四周一圈，都是光的颜色）。铺满父元素（父元素要有定位）、跟着圆角、不挡鼠标；它在第几层由用的地方定（和 .ll-sky-vig 一个用法）。
+   - .ll-lit-line：盖在内容上面的一层，画里面的亮边（上沿一道、四周一圈，都是光的颜色）。铺满父元素（父元素要有定位）、跟着圆角、不挡鼠标；它在第几层由用的地方定。
    亮边（霓虹配色的特点）：每个光面一圈自己颜色的线，颜色就是 --ll-lit-hue，浓淡在 tokens.css 的 --ll-lit-halo-*、--ll-lit-line-*。外面：.ll-lit 的阴影里 1 像素的一圈加一团光晕（--ll-lit-halo，
    写在 .ll-lit 自己身上而不是 tokens.css：它引用 --ll-lit-hue，写在根上会按根元素的颜色算）；里面：.ll-lit-line。
    用的地方要自己改 box-shadow（比如抬高阴影）时，写成 var(--ll-lit-halo), …，亮边才不丢。
    用的地方写在窗口（.ll-lit）上的变量：
    - --ll-lit-hue：光的颜色（注册成 <color>，所以换颜色能过渡；默认 #8a9cf0）；大的一团用它，小的一团掺 38% 的白、不透明度 0.4；
    - --ll-lit-x、--ll-lit-y：两团光的圆心，百分比，相对窗口（默认 0%、0%，左上角）；
-   - --ll-lit-scale：两团光的大小倍数（默认 1：大的一团直径 500px，小的 340px），窗口比卡片大很多（全屏）或小很多（胶囊）时按窗口的大小调，圆心的位置不变（跟着 --ll-lit-x、--ll-lit-y；
-     这两个写成像素也行，胶囊用）；挪动的幅度是光自己直径的百分比，所以跟着倍数一起放大、缩小；
+   - --ll-lit-scale：两团光的大小倍数（默认 1：大的一团直径 500px，小的 340px），窗口比卡片大很多（全屏）或小很多时按窗口的大小调，圆心的位置不变（跟着 --ll-lit-x、--ll-lit-y；
+     这两个写成像素也行）；挪动的幅度是光自己直径的百分比，所以跟着倍数一起放大、缩小；
    - --ll-lit-period：大的一团挪一个来回的时长（默认 11s，小的一团是它的 1.37 倍），--ll-lit-delay：挪动的延迟（默认 0s，负数是从中途开始），各个窗口错开用；
    - 亮度、入场放大的倍数、曲线、时长在 tokens.css 的 --ll-lit-*。
    状态（都由用的地方加在 .ll-lit 上，库不管什么时候加）。光和细线要是 .ll-lit 的直接子元素：状态只管自己的直接子元素，不往里传，
@@ -21,11 +20,11 @@
    只有写在页面根上的 data-lit-dim 是整页的光面都管：
    - data-lit-in：入场。光从圆心那个角放大（--ll-lit-grow 倍）、整层亮到上限，亮边各亮一档（外面的一圈和光晕、里面上沿一道和四周一圈，各自的 -in 值）。放大 1 秒、变亮 0.5 秒；退场（去掉属性）缩回 1.3 秒、变暗 1 秒；
      亮边的变化跟着光面自己的过渡走。窗口上移、外阴影加深是外壳的事，不在这里；
-   - data-lit-still：不挪。写在 .ll-lit 上，两团光停在起点；入场、亮一下、暗着照旧（小舞台、胶囊这类一页里有很多个、或者尺寸很小的光面用）；
+   - data-lit-still：不挪。写在 .ll-lit 上，两团光停在起点；入场、亮一下、暗着照旧（小舞台这类一页里有很多个、或者尺寸很小的光面用）；
    - data-lit-flash：亮一下。光亮起来、稍微涨开，再落回去（1.6 秒）；@luoli/ui/lit 的 litFlash() 负责加上、放完去掉、重新触发。
    - data-lit-dim：暗着。写在页面根上（也可以只写在某个 .ll-lit 上），整页的光面一起暗下去：光收到平时的 --ll-lit-dim-glow 倍（tokens.css，0.3）、不再挪
      （停在当时的位置，恢复时接着挪），用 --ll-lit-dur-dim（0.9 秒）过渡；入场（data-lit-in）加不加仍由用的地方决定，暗着时不加。
-     光的颜色、亮边的颜色不在这里换：用的地方把 --ll-lit-hue 写成 var(--ll-lit-dim-hue)（一个中性的灰蓝，tokens.css），点和亮边就跟着褪成灰（浓淡不变）；
+     光的颜色、亮边的颜色不在这里换：用的地方把 --ll-lit-hue 写成 var(--ll-lit-dim-hue)（一个中性的灰，tokens.css），点和亮边就跟着褪成灰（浓淡不变）；
    关动画：光不挪，入场、退场、亮一下都直接到位（surfaces/still.css）。
    不写 !important：窗口自己的阴影、变形写在层外，盖得过这里。 */
 @property --ll-lit-hue {
@@ -87,10 +86,6 @@
     --ll-lit-halo:
       0 0 0 1px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-ring-in), transparent),
       0 0 30px -6px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-glow-in), transparent);
-  }
-  .ll-lit[data-shape='pill'] {
-    --ll-pane-r: var(--ll-radius-full);
-    border-radius: var(--ll-radius-full);
   }
 
   /* 光：铺满整个窗口的一层，入场时整层从圆心那个角放大；两团光在里面各自挪 */

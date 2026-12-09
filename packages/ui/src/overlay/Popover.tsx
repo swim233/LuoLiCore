@@ -148,7 +148,7 @@ export function Popover<Payload = unknown>({
 }
 
 export type PopoverButtonProps = Omit<BasePopover.Trigger.Props, 'className' | 'children'> & {
-  /** pill 胶囊（默认）、slot 槽 */
+  /** pill 药丸（默认）、slot 槽 */
   kind?: DropdownKind;
   /** 尺寸，和库的按钮一样四档：xs 18、sm 22、md 28（默认）、lg 32 */
   size?: DropdownSize;

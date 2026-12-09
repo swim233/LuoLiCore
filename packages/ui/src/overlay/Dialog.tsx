@@ -27,7 +27,7 @@ import { LitLayers } from '../lit/LitLayers';
      （没给 hue 时是 --ll-dialog-hue，tokens.css），所以不管它画在页面最外层，还是落在某个窗口的 DOM 里（从装在窗口里的弹出框里再开的对话框），
      都不继承窗口的颜色；要什么颜色由用的地方经 hue 给；
    - 抖动的贴图要项目启动时调一次 startLitGrain()（@luoli/ui/lit）；没调时窗体没有抖动，其余照常；
-   - 页面根上有 data-lit-dim（整页的光面一起暗下去）时，窗体的光也收到三成、细线和光的颜色换成什么由 hue 决定（传 var(--ll-lit-dim-hue) 就褪成灰蓝）。
+   - 页面根上有 data-lit-dim（整页的光面一起暗下去）时，窗体的光也收到三成、细线和光的颜色换成什么由 hue 决定（传 var(--ll-lit-dim-hue) 就褪成灰）。
    样子见 dialog.css。入口加载时不碰 DOM。 */
 export const Dialog = BaseDialog.Root;
 export const DialogTrigger = BaseDialog.Trigger;

@@ -270,7 +270,7 @@ export function applyRemoved(id: string) {
 }
 
 /** 直接放进一个会话的全部消息（开发模式里网页对话的历史，对话部件一创建就要读） */
-export function preload(convId: string, rows: MsgRow[], segs: Segment[]) {
+function preload(convId: string, rows: MsgRow[], segs: Segment[]) {
   db.messages.set(convId, [...rows]);
   db.segments.set(convId, segs);
   db.msgInfo.set(convId, {

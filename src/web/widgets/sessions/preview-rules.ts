@@ -1,7 +1,7 @@
 /* 「会话」桌面卡片右边的预览：选中哪个会话、显示哪些消息、「以下是新消息」画在哪、哪些消息带头像和名字。纯逻辑，不碰界面（画法在 SessionsCard.tsx、PreviewLog.tsx）。 */
 
 /** 预览用到的会话字段（列表是 db.sorted()：按最后一条消息的时间，新的在前） */
-export interface PvConv {
+interface PvConv {
   id: string;
   unread: number;
 }
@@ -26,9 +26,9 @@ export function previewOf(convs: readonly PvConv[], picked: string | null): stri
 }
 
 /** 预览里最多放几条消息：卡片最高时也放得满，放不下的最上面一条被淡出的边缘盖住 */
-export const PREVIEW_ROWS = 16;
+const PREVIEW_ROWS = 16;
 
-export type PvEntry<R> = { kind: 'row'; row: R } | { kind: 'new' };
+type PvEntry<R> = { kind: 'row'; row: R } | { kind: 'new' };
 
 /** 预览里放哪些：最近的 limit 条消息，已读位置之后的第一条前面画「以下是新消息」。
     只在有未读（unread 大于 0）时画，不论谁发的；已读位置之后的第一条还没取到（更早的消息没取完）时不画；这一条不在显示的几条里也不画 */

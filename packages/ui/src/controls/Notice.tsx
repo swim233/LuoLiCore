@@ -4,7 +4,7 @@ import { cx } from './cx';
 export interface NoticeProps extends HTMLAttributes<HTMLSpanElement> {
   /** 色调：不写是平常的字；danger 是危险色的字 */
   tone?: 'danger';
-  /** sm（默认，小提示）或 lg（整理模式那样的提示条） */
+  /** sm（默认，小提示）或 lg（大一点的提示条） */
   size?: 'sm' | 'lg';
   ref?: Ref<HTMLSpanElement>;
 }

@@ -19,7 +19,7 @@ import { Stage } from '../../components/Stage';
 import { Group } from '../controls/shared';
 import './dropdown-demo.css';
 
-/* 「下拉菜单」一块：全用库的下拉钮（选值的用槽、操作菜单用胶囊、只有图标的「⋯ ˅」），点开长开；钮很宽菜单很窄、靠边往上往左长、三十项的长菜单、
+/* 「下拉菜单」一块：全用库的下拉钮（选值的用槽、操作菜单用药丸、只有图标的「⋯ ˅」），点开长开；钮很宽菜单很窄、靠边往上往左长、三十项的长菜单、
    自己给触发元素的（不长开）、各状态静态摆出来、键盘说明 */
 /* 槽的最小宽度（--ll-dd-min）：让选值的钮像一个格子 */
 const dd = (w: number) => ({ '--ll-dd-min': `${w}px` }) as CSSProperties;

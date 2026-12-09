@@ -14,7 +14,7 @@ import type { SentFile, SentFileFailure, SentFileGroup, SentFilesUi } from '../.
    形状不对、字段缺了的 ui 当作没有，调用方照旧画工具那一行，不让坏数据把气泡弄崩。 */
 
 /** 发送文件的两个工具的名字 */
-export const SEND_FILE_TOOLS: ReadonlySet<string> = new Set(['send_file', 'send_text_file']);
+const SEND_FILE_TOOLS: ReadonlySet<string> = new Set(['send_file', 'send_text_file']);
 
 const FILE_KINDS: ReadonlySet<string> = new Set<ChatFileKind>([
   'image',

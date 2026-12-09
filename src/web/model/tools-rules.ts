@@ -285,10 +285,10 @@ export function serviceQuota(
   return cap === undefined ? undefined : quotaView('今日请求', s.requestsToday ?? 0, cap);
 }
 
-/** 「{n} 个监听任务正在使用此服务」；0 个「没有监听任务使用此服务」；接口没给这个数时没有这一节 */
+/** 「{n} 个监听任务正在使用此服务」；0 个「无监听任务使用此服务」；接口没给这个数时没有这一节 */
 export function monitorLine(n: number | undefined): string | undefined {
   if (n === undefined) return undefined;
-  return n > 0 ? `${n} 个监听任务正在使用此服务` : '没有监听任务使用此服务';
+  return n > 0 ? `${n} 个监听任务正在使用此服务` : '无监听任务使用此服务';
 }
 
 /** 停用先过确认框：有监听任务正在使用（接口给的数大于 0）时才弹 */

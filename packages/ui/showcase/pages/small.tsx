@@ -1,5 +1,4 @@
 import { Badge, Button, Chevron, Tag } from '../../src/controls';
-import { IconSearch } from '../../src/icons';
 import { definePage } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -13,14 +12,6 @@ const ITEMS = [
   ['summary', '摘要', [`import { Button, Chevron } from '@luoli/ui/controls';`]],
   ['fresh', '新', [`import { Badge } from '@luoli/ui/controls';`]],
   ['queued', '排队中', [`import { Tag } from '@luoli/ui/controls';`]],
-  [
-    'tray',
-    '部件按钮',
-    [
-      `import { Button } from '@luoli/ui/controls';`,
-      `import { IconSearch } from '@luoli/ui/icons';`,
-    ],
-  ],
 ] as const;
 
 const controls = [
@@ -56,7 +47,6 @@ const USAGE: Readonly<Record<string, string>> = {
   ].join('\n'),
   fresh: '<Badge tone="accent">新</Badge>',
   queued: '<Tag>排队中</Tag>',
-  tray: ['<Button size="lg">', '  <IconSearch />', '  会话', '</Button>'].join('\n'),
 };
 
 /** 这一样用的引入（按选项里写的，没有的值当第一样） */
@@ -97,13 +87,6 @@ function SmallStage({ v }: { v: SmallValues }) {
           <Tag>排队中</Tag>
         </div>
       );
-    case 'tray':
-      return (
-        <Button size="lg">
-          <IconSearch />
-          会话
-        </Button>
-      );
     default:
       return (
         <Button aria-haspopup="true" aria-expanded="false">
@@ -121,12 +104,11 @@ export const smallPage = definePage({
   blurb: '面板里由基础控件拼成的小元素',
   related: ['button', 'badge', 'tag'],
   script: [
-    { wait: 1800, set: { which: 'new' } },
-    { wait: 1800, set: { which: 'summary' } },
-    { wait: 1800, set: { which: 'fresh' } },
-    { wait: 1800, set: { which: 'queued' } },
-    { wait: 1800, set: { which: 'tray' } },
-    { wait: 1800, set: { which: 'pick' } },
+    { wait: 2000, set: { which: 'new' } },
+    { wait: 2000, set: { which: 'summary' } },
+    { wait: 2000, set: { which: 'fresh' } },
+    { wait: 2000, set: { which: 'queued' } },
+    { wait: 2000, set: { which: 'pick' } },
     { wait: 800 },
   ],
   Stage: SmallStage,

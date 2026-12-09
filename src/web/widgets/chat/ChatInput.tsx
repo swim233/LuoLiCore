@@ -167,7 +167,7 @@ export function ChatInput({
               ? hasContent
                 ? '生成中 · 发出的会排队 · Esc 中止'
                 : '生成中 · Esc 中止'
-              : 'Enter 发送 · Shift+Enter 换行 · 可以粘贴或拖入图片'
+              : 'Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入图片'
         }
         action={
           <Button

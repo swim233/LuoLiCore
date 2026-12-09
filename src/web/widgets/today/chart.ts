@@ -117,7 +117,7 @@ export function nowTag(hoursIn: readonly number[], nowIn: number): string | null
   return maxUpTo(hours, now) > 0 ? `现在 ${now} 点 · ${hours[now]}` : null;
 }
 
-export interface ChartGeo {
+interface ChartGeo {
   width: number;
   height: number;
   /** 曲线最高能到的高度（纵轴的顶）和底线 */
@@ -207,7 +207,7 @@ export function readoutTags(
   return out;
 }
 
-export interface DayGeo {
+interface DayGeo {
   width: number;
   height: number;
   /** 纵轴的顶和底线的 y，横向画线的范围 */

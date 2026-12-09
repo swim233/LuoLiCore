@@ -24,7 +24,7 @@ export function Pop() {
             ? `${name}离线`
             : s.count
               ? `${s.count} 个会话在回复`
-              : '没有进行中的对话'}
+              : '无进行中的对话'}
         </div>
         {s.state === 'offline' && (
           <div className="pop-row">
@@ -35,7 +35,7 @@ export function Pop() {
         {s.state !== 'offline' && !s.count && (
           <div className="pop-row">
             <Dot tone={STATE_TONE.idle} />
-            <b>{status.lastReplyAt ? lastReplyText(status.lastReplyAt) : '今天还没有新的回复'}</b>
+            <b>{status.lastReplyAt ? lastReplyText(status.lastReplyAt) : '今天尚无新的回复'}</b>
           </div>
         )}
         {s.list.map((x) => (

@@ -7,7 +7,7 @@
    不是 .ll-row 的行（比如菜单里的按钮）自己加 .ll-glide-item，两样都有这两个伪元素。
    变量：--ll-glide-radius（高亮的圆角，写在列表上，要和行的圆角一样，不写是 12px）；--ll-glide-mx、--ll-glide-my（鼠标相对那一行的坐标，glide.ts 写）。
    用的地方的约定：行是 position: relative、自成一个层叠上下文、自己没有不透明的底（.ll-row 是这样）；
-   不想让高亮出现的时候（面板的整理模式）自己写 .ll-glide { opacity: 0 }：用的地方的样式不在层里，不带 important 标记也盖得过库的 .ll-on。 */
+   不想让高亮出现的时候（比如形变期间）自己写 .ll-glide { opacity: 0 }：用的地方的样式不在层里，不带 important 标记也盖得过库的 .ll-on。 */
 @layer ll.controls {
   .ll-glide {
     position: absolute;

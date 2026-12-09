@@ -343,7 +343,7 @@ export function PromptAbout({ id }: { id: string }) {
             <p className="set-about-foot">{variableHint(item.variables)}</p>
           </div>
         ) : (
-          <p className="set-about-foot">此提示词没有变量。</p>
+          <p className="set-about-foot">此提示词无变量。</p>
         )}
       </DSection>
       <DSection title="来历">

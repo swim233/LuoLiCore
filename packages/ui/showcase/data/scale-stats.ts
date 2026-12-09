@@ -79,7 +79,7 @@ export const SPACE_STATS: SpaceStat[] = [
 /** 整条声明记在「其他写法」里的条数 */
 export const SPACE_OTHER = { gap: 1, padding: 14 };
 /** 版面上个别的留白（共 4 处：28 是全屏的今日概况和设置的左右内边距 .today.is-full、.set-main，48 是桌面空了时的上下内边距 .desk-empty，
- *  112 是页面底部给收纳盒让的位置 .main），不做成变量，原样保留，不并 */
+ *  112 是页面底部的留白 .main），不做成变量，原样保留，不并 */
 export const SPACE_KEEP = new Set([28, 48, 112]);
 
 export interface RadiusStat {

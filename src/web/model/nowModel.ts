@@ -15,7 +15,7 @@ import type { ImageInfo, MsgRow } from './types';
    所以这里只认一种事件，时间（思考了几秒、工具用了多久）都来自事件的时间，没有兜底值。
    一个会话开头的几行是它最近的几条消息，向服务取（sync.ts 的 recentMessages），取到了排在最前面。
    「此刻」只列进行中的会话加最近结束的一个，别的被拿掉的会话（finish）的行不丢，收进 retained：同一个会话再回复时接着原来的行往下写 */
-export type LineKind = 'user' | 'luoli' | 'tool' | 'status' | 'think' | 'stats';
+type LineKind = 'user' | 'luoli' | 'tool' | 'status' | 'think' | 'stats';
 export interface Line {
   id: string;
   kind: LineKind;
@@ -64,7 +64,7 @@ export interface ReplyUsage {
   output?: number;
 }
 /** 这次回复是怎么结束的、用了多久、用量：结束的事件里记下，下一次回复开始时清掉（「此刻」右栏、左栏的状态用）。用时是从触发起算的 */
-export interface ReplyResult {
+interface ReplyResult {
   kind: EndKind;
   ms: number;
   usage?: ReplyUsage;
@@ -439,7 +439,7 @@ bus.on('reply:cancel', ({ convId }) => {
   endCur(s);
   settleOpen(s);
   noteResult(s, 'cancel');
-  push(s, { kind: 'status', text: '等待结束，没有回复' });
+  push(s, { kind: 'status', text: '等待结束，未回复' });
   finish(s);
 });
 bus.on('reply:think', ({ convId, part, at, step }) => {
@@ -535,8 +535,8 @@ bus.on('reply:abort', ({ convId }) => {
   finish(s);
 });
 /** 「自行决定」的回复里洛璃回了标记：这次回复没有发出，结束的状态这样写 */
-export const DISCARDED_TEXT = '未回复';
-export const DISCARDED_TITLE = '洛璃判断无需告知，此次回复未发出';
+const DISCARDED_TEXT = '未回复';
+const DISCARDED_TITLE = '洛璃判断无需告知，此次回复未发出';
 bus.on('reply:end', ({ convId, ms, usage, discarded }) => {
   replying.delete(convId);
   const s = get(convId);

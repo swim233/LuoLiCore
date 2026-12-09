@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barView, fmtElapsed, lastReplyHint, sameBar, streamTail } from './status-bar';
+import { barView, fmtElapsed, lastReplyHint, streamTail } from './status-bar';
 import type { Snap, State } from './status';
 
 const snap = (state: State, over: Partial<Snap> = {}): Snap => ({
@@ -131,14 +131,5 @@ describe('用时', () => {
   it('更长写 x 分 y 秒', () => {
     expect(fmtElapsed(60_000)).toBe('1 分 0 秒');
     expect(fmtElapsed(125_900)).toBe('2 分 5 秒');
-  });
-});
-
-describe('样子有没有变', () => {
-  it('种类、字、后面的小字、所在会话、颜色都一样才算没变', () => {
-    const a = barView(input(snap('idle')));
-    expect(sameBar(a, barView(input(snap('idle'))))).toBe(true);
-    expect(sameBar(a, barView(input(snap('idle'), { lastReplyAt: NOW - 1e6 })))).toBe(false);
-    expect(sameBar(a, barView(input(snap('offline'))))).toBe(false);
   });
 });

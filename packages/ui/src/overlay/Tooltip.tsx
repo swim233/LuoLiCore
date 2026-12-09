@@ -6,7 +6,7 @@ import { positionerInContainer } from './grow-math';
 /* 提示气泡：Base UI 的 Tooltip 打底（悬停和键盘焦点都能出、Esc 关、触屏上关闭都是它给的），这里只加类名和样子。
    - 它只是视觉上的补充说明：触屏上不出，读屏也念不到；触发的元素要自己带 aria-label（和气泡里的字对得上），重要的信息别只放在气泡里；
    - TooltipProvider：一个应用放一次（放在根上）。delay 默认 500 毫秒；timeout 是「一个刚关、这么久以内移到下一个就立即出现」（Base UI 默认 400）；
-   - Tooltip：简单用法 <Tooltip content="缩小到胶囊"><IconButton aria-label="缩小到胶囊" … /></Tooltip>。触发的元素就是那个子元素（不多包一层，
+   - Tooltip：简单用法 <Tooltip content="放大到全屏"><IconButton aria-label="放大到全屏" … /></Tooltip>。触发的元素就是那个子元素（不多包一层，
      用的是 Base UI 的 render）；
      side 默认 top、sideOffset 6；鼠标移不进气泡（它只是说明，disableHoverablePopup）；container 同别的浮层（给了元素时 Positioner 一开始就写成 absolute，
      第一次算位置就按那个元素算，见 grow-math.ts 的 positionerInContainer）；

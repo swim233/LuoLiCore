@@ -107,14 +107,10 @@ export function isBusyElsewhere(convId: string | null): boolean {
 /** 这个标签页发的请求在等回复（对话里要不要先画「正在回复」的气泡）：written 是历史里已有的消息 id。回复已经写进历史的不算（见 replyWait.ts） */
 export const awaitingReply = (convId: string | null, written: ReadonlySet<string>) =>
   awaitingOwnReply(reqs, convId, written);
-/** 有没有任何网页对话在生成（缩略文字用） */
-export const anyBusy = () =>
-  reqs.some((r) => !r.finished) ||
-  db.conversations.some((c) => c.platform === 'web' && replyInfo.active(c.id));
 
 /** 重试被服务拒绝的（最后一条不是出错的回复）：这个会话、这条最后的消息上不再给「重试」 */
 const retryDenied = new Set<string>();
-export const retryKey = (convId: string, lastSeq: number) => convId + ':' + lastSeq;
+const retryKey = (convId: string, lastSeq: number) => convId + ':' + lastSeq;
 export const retryIsDenied = (convId: string, lastSeq: number) =>
   retryDenied.has(retryKey(convId, lastSeq));
 
@@ -389,7 +385,7 @@ export async function sendChat(convId: string | null, rawText: string): Promise<
     const failed = d.atts.filter((a) => a.state === 'failed');
     if (failed.length) {
       setNote(key, {
-        text: `「${failed[0].name}」没传上去：${failed[0].error ?? '上传失败'}。去掉它，或者再点发送重试`,
+        text: `「${failed[0].name}」上传失败${failed[0].error ? `：${failed[0].error}` : ''}。移除该图片，或再次发送以重试`,
         err: true,
       });
       return false;
@@ -454,7 +450,7 @@ export async function abortChat(convId: string | null) {
 }
 
 /** 数据整批重置（重新连上服务、切换模拟数据）、会话没了：丢掉这个会话里发出的请求 */
-export function disposeChat(convId: string) {
+function disposeChat(convId: string) {
   for (const r of [...reqs]) {
     if (r.convId !== convId) continue;
     void r.chat.stop().catch(() => {});

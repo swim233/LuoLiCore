@@ -174,7 +174,7 @@ export function VirtualLog({
     return !c || c.scrollHeight - c.scrollTop - c.clientHeight < 80;
   };
   /* 把虚拟器的位置对到滚动区此刻真实的 scrollTop，并马上重画。
-     虚拟器的位置只靠滚动事件更新，事件要到下一帧才来：挂上这一刻（从胶囊展开、打开全屏时形变用的冻结副本就是这一刻的 DOM），
+     虚拟器的位置只靠滚动事件更新，事件要到下一帧才来：挂上这一刻（打开全屏时形变用的冻结副本就是这一刻的 DOM），
      它画的还是 scrollTop 为 0 的那一屏，滚动区却已经在底部或分隔线那里，副本里正文是空白的，要等到副本换成真窗口才出现。
      layout effect 里定好位置以后调它，重画在同一次提交里同步完成，副本拿到的就是最终要停的那一屏。
      不用派发滚动事件：虚拟器对滚动事件的通知会 flushSync，在提交阶段调用会报警告 */
@@ -439,7 +439,7 @@ export function VirtualLog({
     if (f.key === null) {
       if (stick.current) c.scrollTop = c.scrollHeight;
     } else {
-      /* 用虚拟器此刻的测量算（不量 DOM 的位置：从胶囊展开时挂上的窗口还带着缩放，量出来的距离不准） */
+      /* 用虚拟器此刻的测量算（不量 DOM 的位置：形变时挂上的窗口还带着缩放，量出来的距离不准） */
       const idx = items.findIndex((it) => it.key === f.key);
       const m = idx >= 0 ? virt.measurementsCache[idx] : undefined;
       if (m)

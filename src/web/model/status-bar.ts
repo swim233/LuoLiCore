@@ -12,7 +12,7 @@ import type { Snap } from './status';
    - error：出错的颜色，写「出错」（出错的状态只留 3.6 秒，见 model/status.ts）；
    - work：等待合并、思考、回复、调用工具、重试，变金、展开成一条：状态的说法照「此刻」的，所在的会话（几个会话同时在回复写「N 个会话」）；
    - idle：写「空闲」，后面一句最淡的小字「上次回复在 … 前」。 */
-export type BarKind = 'idle' | 'offline' | 'error' | 'work' | 'down';
+type BarKind = 'idle' | 'offline' | 'error' | 'work' | 'down';
 export interface BarView {
   kind: BarKind;
   /** 状态那一段的字 */
@@ -27,7 +27,7 @@ export interface BarView {
   convId?: string;
 }
 
-export interface BarInput {
+interface BarInput {
   snap: Snap;
   /** 面板连不上核心服务 */
   down: boolean;
@@ -67,14 +67,6 @@ export function barView({ snap, down, lastReplyAt, now }: BarInput): BarView {
     convId: snap.count === 1 ? snap.list[0]?.id : undefined,
   };
 }
-
-/** 两个视图是不是同一种样子（状态钮要不要重新量宽度、放过渡）：种类一样、字一样就不用 */
-export const sameBar = (a: BarView, b: BarView) =>
-  a.kind === b.kind &&
-  a.text === b.text &&
-  a.hint === b.hint &&
-  a.where === b.where &&
-  a.tone === b.tone;
 
 /** 正在输出的那一句：取最后一个非空的行，空白合成一个空格，只留最后 max 个字（放不下由样式截掉前面，这里只防文字太长） */
 export function streamTail(text: string, max = 160): string {

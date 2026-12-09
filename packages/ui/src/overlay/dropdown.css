@@ -1,6 +1,6 @@
 /* 下拉钮 .ll-dd（MenuButton、PopoverButton）和长开时浮层里画的「头」.ll-dd-head：专门用来打开菜单、弹出框的钮，和普通按钮 .ll-btn 分得开。
    两种样子（data-kind）：
-   - pill 胶囊：胶囊的底（--ll-ctl-bg）加右边的小箭头，打开着和悬停时底亮一档；操作菜单（「更多操作」）、任务数这种用；
+   - pill 药丸：药丸的底（--ll-ctl-bg）加右边的小箭头，打开着和悬停时底亮一档；操作菜单（「更多操作」）、任务数这种用；
    - slot 槽：凹进去的一格，--ll-inset-bg 的底加 --ll-inset-line 的细线（画在阴影里，不占版面），圆角按尺寸取，字靠左、箭头在最右；
      选值的（选会话那种，钮上写着「现在选的是哪个」）用。想让它像个格子，给它一个最小宽度：--ll-dd-min（写在钮上，默认不限）；
    - data-icon：钮上只有一个图标（「⋯」）：图标加紧挨着的小箭头，窄一点的圆角块，不用圆钮。
@@ -114,7 +114,7 @@
     cursor: default;
   }
 
-  /* pill 胶囊 */
+  /* pill 药丸 */
   :is(.ll-dd, .ll-dd-head)[data-kind='pill'] {
     padding: 0 calc(var(--ll-dd-px) - 2px) 0 var(--ll-dd-px);
     border-radius: var(--ll-radius-full);

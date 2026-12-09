@@ -23,7 +23,7 @@ export function saturateMatrix(s: number): number[] {
   ];
 }
 const SKY_SATURATE = 1.3;
-export type RGB = [number, number, number];
+type RGB = [number, number, number];
 const clamp255 = (v: number) => Math.max(0, Math.min(255, v));
 /** 一个颜色做 saturate */
 export function saturate(c: RGB, s = SKY_SATURATE): RGB {
@@ -35,7 +35,7 @@ export function saturate(c: RGB, s = SKY_SATURATE): RGB {
 const GLOW_STOPS = [44, 43.1, 40.6, 36.4, 31, 24.8, 18, 11.4, 5.7, 1.6, 0];
 
 /** 窗口里的一团光，位置、大小是窗口排版的像素（相对窗口左上角），alpha 是整团的不透明度（光层的 × 这一团自己的） */
-export interface LitOrb {
+interface LitOrb {
   cx: number;
   cy: number;
   d: number;

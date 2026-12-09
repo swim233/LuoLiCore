@@ -36,7 +36,7 @@ const EVENTS: BusEventName[] = [
    - 选中哪个：「此刻」点「在会话中打开」、卡片上双击一行带着会话进来的先用它；其余是共用状态里选过的（窗口里开着、上次选过的）；
      没选过或已经不在了，就是桌面卡片上预览着的那个（卡片预览哪个见 preview-rules.ts 的 previewOf），也就是排在最前面、有未读的，没有未读是最近有消息的；
    - 选中一个会话只是打开它；算「看过」由时间线看有没有滚到最底下；
-   - 中间的栏头盖在时间线上面（内容从它下面滚过去）；窗口最小宽 1200，不为窄屏另排。 */
+   - 中间的栏头盖在时间线上面（内容从它下面滚过去）；页面最小宽 1200，不另排更窄的版面。 */
 function FullView({ params }: ViewProps) {
   const rev = useBusRev(EVENTS);
   const phase = useLinkPhase();
@@ -89,7 +89,7 @@ function FullView({ params }: ViewProps) {
         <ColHead>
           <HeadLine>
             <Title level="page" className="lm-title">
-              <span title={c?.title}>{c ? c.title : '没有选中的会话'}</span>
+              <span title={c?.title}>{c ? c.title : '未选择会话'}</span>
             </Title>
             {c && <Tag>{KIND_LABEL[c.kind]}</Tag>}
             {c && <Count>{`${c.messages} 条消息 · ${c.segments} 段`}</Count>}

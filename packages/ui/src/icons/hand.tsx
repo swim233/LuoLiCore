@@ -1,6 +1,6 @@
 import type { SVGProps } from 'react';
 
-/* 面板里手写的通用图标：四角星、标题栏按钮（缩小、放大、还原）、整理、拖动的把手，加播放、暂停（24 格、实心）。
+/* 面板里手写的通用图标：四角星、标题栏按钮（缩小、放大、还原）、拖动的把手，加播放、暂停（24 格、实心）。
    和 Lucide 抄来的那批（lucide.tsx）画布不一样（这几个是 16 或 10×16 格、线宽 1.4~1.6），这里照原样搬过来，样子不变；
    大小默认 1em，用的地方自己指定（按钮里由按钮的样式定）。 */
 export type IconProps = SVGProps<SVGSVGElement>;
@@ -72,18 +72,6 @@ export function IconRestore(props: IconProps) {
       {...props}
     >
       <path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14" />
-    </svg>
-  );
-}
-
-/** 整理（四个方块） */
-export function IconArrange(props: IconProps) {
-  return (
-    <svg data-icon="arrange" {...box16} strokeWidth={1.4} {...props}>
-      <rect x="1.5" y="1.5" width="5" height="5" rx="1.2" />
-      <rect x="9.5" y="1.5" width="5" height="5" rx="1.2" />
-      <rect x="1.5" y="9.5" width="5" height="5" rx="1.2" />
-      <rect x="9.5" y="9.5" width="5" height="5" rx="1.2" />
     </svg>
   );
 }

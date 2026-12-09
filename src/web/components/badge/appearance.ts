@@ -19,7 +19,7 @@ export { desiredOf, isWork, MAX_COMPS, sameLook } from './look-rules';
 export type { Desired, Look, Main } from './look-rules';
 
 export const HOLD = 800;
-export const LINGER = 3000;
+const LINGER = 3000;
 
 /* 开发模式的实验台可以接管：手动给想要的样子，退出后回到实时 */
 let manual: Desired | null = null;

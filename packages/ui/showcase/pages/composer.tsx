@@ -79,7 +79,7 @@ export const composerPage = definePage({
               </div>
             ) : undefined
           }
-          hint={busy ? '生成中 · Esc 中止' : 'Enter 发送 · Shift+Enter 换行 · 可以粘贴或拖入图片'}
+          hint={busy ? '生成中 · Esc 中止' : 'Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入图片'}
           action={
             busy ? <Button variant="danger">中止</Button> : <Button variant="primary">发送</Button>
           }

@@ -23,7 +23,7 @@ export interface MsgInfo {
 }
 
 /** 取任务的结果（见 Db.taskLoad） */
-export type TaskLoad =
+type TaskLoad =
   { state: 'loading' | 'ready' } | { state: 'error'; status: number; message: string };
 
 /** 没有标题的会话（CLI）按种类给个说法 */
@@ -87,7 +87,7 @@ class Db {
     // 就是原样的文字，预览也不去符号，只把换行和多余的空白压成一个空格
     const text =
       (l.role === 'assistant' ? plainPreview(l.text) : l.text.replace(/\s+/g, ' ').trim()) ||
-      '（没有文字）';
+      '（无文字）';
     return name ? name + '：' + text : text;
   }
 

@@ -5,7 +5,7 @@ export function scheduledFirst<T extends { monitor?: unknown }>(tasks: readonly 
   return [...tasks.filter((t) => !t.monitor), ...tasks.filter((t) => t.monitor)];
 }
 
-export interface ReplyEvidence {
+interface ReplyEvidence {
   /** 这个会话最后一条消息的预览（会话那一行带的）；没有消息时没有 */
   last?: { role: 'user' | 'assistant'; createdAt: string; event?: unknown };
   /** 已经取到的消息（可能只是最近的一批） */

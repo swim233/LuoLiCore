@@ -12,7 +12,6 @@ const ICON_CHOICES = [
   ['IconMin', '缩小', 'minimize'],
   ['IconMax', '放大', 'maximize'],
   ['IconRestore', '还原', 'restore'],
-  ['IconArrange', '整理', 'arrange'],
   ['IconX', '关闭', 'close'],
   ['IconSearch', '搜索', 'search'],
   ['IconMore', '更多', 'openMenu'],

@@ -86,20 +86,20 @@ function ChatMessages({ convId }: { convId: string | null }) {
     const req = creatingReq();
     items = req ? startedItems(req) : [emptyItem()];
   } else {
-    if (!conv) return <Note title="没有选中的对话" />;
+    if (!conv) return <Note title="未选择对话" />;
     // 刚从新对话发出第一句、切过来，消息还没取到：先显示发出的那句和它的回复
     const started = !info || info.state === 'loading' ? startedFrom(convId) : undefined;
     if (started) items = startedItems(started);
     else if (phase === 'down' && info?.state !== 'ready')
       return (
-        <Note title="这个对话的消息没取到">
+        <Note title="消息读取失败">
           <RetryButton />
         </Note>
       );
     else if (!info || info.state === 'loading') return <Note title="加载中…" />;
     else if (info.state === 'error')
       return (
-        <Note title="这个对话的消息没取到">
+        <Note title="消息读取失败">
           <Button size="sm" onClick={() => getSource().openConversation(convId)}>
             重试
           </Button>

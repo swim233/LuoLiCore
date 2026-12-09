@@ -27,27 +27,27 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 
 下面各轮都已完成，提交在 `refactor`，没有推送。拷问记录在 `.grill/<目录>/`（结论在那里的 `final.md`），每步的 spec 和回报在 `.handoff/<目录>/step-N/`；各轮留下没做的小问题记在 `.handoff/ui-fixes/notes-for-later.md`，QA 的做法和改代码时的提醒在同目录的 `qa-tips.md`。
 
-| 轮次 | 做了什么 | ADR | `.grill/` | `.handoff/` |
-|---|---|---|---|---|
-| 第一到第七阶段 | CLI MVP、持久化与 Telegram、工具接口与多步循环、fetch 与工具结果里的图片、请求记录与导出、洛璃服务与网页面板、定时任务 | 0001–0010 | `kickoff/`、`phase-2/`、`tools/`、`fetch/`、`requests/`、`webui/`、`ui/`、`badge/`、`tasks/` | `step-N/`、`phase-N/`、`webui-demo/` |
-| 面板修复、打磨 | 网页面板的 11 个问题；模糊的曲线、平滑滚动、毛玻璃气泡、逐字输出时气泡的形变 | — | `ui-fixes/`、`ui-polish/` | `ui-fixes/`、`ui-polish/` |
-| 指令 | Telegram 和 CLI 的 `/compact`、`/clear` | 0011 | — | — |
-| Telegram 富文本 | 回复按 Markdown 用富文本消息发出、用量尾部、读别人的富文本消息；新建 `@luoli/markdown` | 0012 | — | — |
-| 组件库 | 面板的组件抽成 `@luoli/ui` | 0013 | `component-lib/` | `ui-lib/` |
-| 第八阶段 | 插件、外部服务、监听、动态；任务、监听在面板上和发给模型的字改过一轮 | 0014 | `phase-8/`、`copy-edit/` | `phase-8/` |
-| 监听引擎的改进 | 条件成立的触发、截止日期、警告 | 0015 | `monitor-engine/` | `monitor-engine/` |
-| 第十阶段：设置 | 面板里改配置，存进设置文件、盖过环境变量、运行中生效 | 0016 | `settings/` | `settings/` |
-| 展示页改版 | 组件库的展示页一页一个组件、大舞台、自动演示 | 0017 | `showcase/` | `showcase/` |
-| 面板卡片改版 | 六个部件换成光面，小、大两种形态，入场、退场 | 0018 | `cards/` | `cards/` |
-| 第十一阶段：记忆 | 会话的记忆和三个工具；任务和记忆的编号改成随机的 | 0019 | `memory/` | `memory/` |
-| Telegram 修补 | 转发相册加评论只回一次、转发的来源和被回复的消息、回复的排版说明、单个 `~` | 0020 | `forward-markdown/` | `forward/` |
-| 内置提示词的调整 | 监听字段的短说明、元文档精简、摘要里称她为「你」 | — | `prompt-tuning/` | `prompt-tuning/` |
-| 待办清理 | 四百多条待办逐条定去向；消息标签带星期、用户名，代发的群和频道当发言人 | 0021 | `backlog/` | `backlog/` |
-| 上下文变化的提示 | `/compact`、`/clear` 成功时画出前后的大小 | 0022 | — | `context-notice/` |
-| 第十二阶段：工具设置 | 「工具与服务」能设置、全屏设置三栏、Exa 在线搜索、凭据存进设置文件 | 0023 | `tool-settings/` | `tool-settings/` |
-| 发送文件 | `send_file`、`send_text_file`；Telegram 的请求改走自己的 HTTP/1.1 连接池 | 0024 | `send-files/` | `send-files/` |
-| 浏览器渲染 | 抓取网页先在 bwrap 里用 obscura 渲染，再交给 r.jina.ai | 0025 | `obscura/` | `obscura/` |
-| `/usage` 与整理记忆 | Telegram 的 `/usage`；切段前另发一次请求整理记忆；摘要请求改用 `auto` | 0026 | `usage-curate/` | `usage-curate/`、`summary-cache/` |
+| 轮次                 | 做了什么                                                                                                               | ADR       | `.grill/`                                                                                    | `.handoff/`                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------- | ------------------------------------ |
+| 第一到第七阶段       | CLI MVP、持久化与 Telegram、工具接口与多步循环、fetch 与工具结果里的图片、请求记录与导出、洛璃服务与网页面板、定时任务 | 0001–0010 | `kickoff/`、`phase-2/`、`tools/`、`fetch/`、`requests/`、`webui/`、`ui/`、`badge/`、`tasks/` | `step-N/`、`phase-N/`、`webui-demo/` |
+| 面板修复、打磨       | 网页面板的 11 个问题；模糊的曲线、平滑滚动、毛玻璃气泡、逐字输出时气泡的形变                                           | —         | `ui-fixes/`、`ui-polish/`                                                                    | `ui-fixes/`、`ui-polish/`            |
+| 指令                 | Telegram 和 CLI 的 `/compact`、`/clear`                                                                                | 0011      | —                                                                                            | —                                    |
+| Telegram 富文本      | 回复按 Markdown 用富文本消息发出、用量尾部、读别人的富文本消息；新建 `@luoli/markdown`                                 | 0012      | —                                                                                            | —                                    |
+| 组件库               | 面板的组件抽成 `@luoli/ui`                                                                                             | 0013      | `component-lib/`                                                                             | `ui-lib/`                            |
+| 第八阶段             | 插件、外部服务、监听、动态；任务、监听在面板上和发给模型的字改过一轮                                                   | 0014      | `phase-8/`、`copy-edit/`                                                                     | `phase-8/`                           |
+| 监听引擎的改进       | 条件成立的触发、截止日期、警告                                                                                         | 0015      | `monitor-engine/`                                                                            | `monitor-engine/`                    |
+| 第十阶段：设置       | 面板里改配置，存进设置文件、盖过环境变量、运行中生效                                                                   | 0016      | `settings/`                                                                                  | `settings/`                          |
+| 展示页改版           | 组件库的展示页一页一个组件、大舞台、自动演示                                                                           | 0017      | `showcase/`                                                                                  | `showcase/`                          |
+| 面板卡片改版         | 六个部件换成光面，小、大两种形态，入场、退场                                                                           | 0018      | `cards/`                                                                                     | `cards/`                             |
+| 第十一阶段：记忆     | 会话的记忆和三个工具；任务和记忆的编号改成随机的                                                                       | 0019      | `memory/`                                                                                    | `memory/`                            |
+| Telegram 修补        | 转发相册加评论只回一次、转发的来源和被回复的消息、回复的排版说明、单个 `~`                                             | 0020      | `forward-markdown/`                                                                          | `forward/`                           |
+| 内置提示词的调整     | 监听字段的短说明、元文档精简、摘要里称她为「你」                                                                       | —         | `prompt-tuning/`                                                                             | `prompt-tuning/`                     |
+| 待办清理             | 四百多条待办逐条定去向；消息标签带星期、用户名，代发的群和频道当发言人                                                 | 0021      | `backlog/`                                                                                   | `backlog/`                           |
+| 上下文变化的提示     | `/compact`、`/clear` 成功时画出前后的大小                                                                              | 0022      | —                                                                                            | `context-notice/`                    |
+| 第十二阶段：工具设置 | 「工具与服务」能设置、全屏设置三栏、Exa 在线搜索、凭据存进设置文件                                                     | 0023      | `tool-settings/`                                                                             | `tool-settings/`                     |
+| 发送文件             | `send_file`、`send_text_file`；Telegram 的请求改走自己的 HTTP/1.1 连接池                                               | 0024      | `send-files/`                                                                                | `send-files/`                        |
+| 浏览器渲染           | 抓取网页先在 bwrap 里用 obscura 渲染，再交给 r.jina.ai                                                                 | 0025      | `obscura/`                                                                                   | `obscura/`                           |
+| `/usage` 与整理记忆  | Telegram 的 `/usage`；切段前另发一次请求整理记忆；摘要请求改用 `auto`                                                  | 0026      | `usage-curate/`                                                                              | `usage-curate/`、`summary-cache/`    |
 
 登录与公网部署是第九阶段，开始前再拷问。上公网之前必须有登录：设置的接口（能改外部服务的凭据、能让核心服务往外发测试请求）、记忆的接口不能在没有登录的情况下暴露出去；要看的几条记在 `.handoff/phase-9/before-start.md`。
 

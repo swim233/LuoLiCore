@@ -2,13 +2,13 @@
    所以要把它相对气泡自己的左上角挪「窗口的左上角相对气泡的左上角」那么远，也就是气泡在窗口里的位置取负。
    位置用屏幕上量到的矩形算：窗口在形变里带着缩放（k）时，两个矩形都按 k 缩，差也按 k 缩，除回来就是排版的像素。
    cardW、cardH 是窗口排版的大小（offsetWidth、offsetHeight，不受缩放影响）；量不出来（窗口还没有大小）返回 null */
-export interface Box {
+interface Box {
   left: number;
   top: number;
   width: number;
   height: number;
 }
-export interface SkyShift {
+interface SkyShift {
   /** 背景相对气泡左上角的位移（排版像素） */
   x: number;
   y: number;

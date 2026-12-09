@@ -1,7 +1,7 @@
 /* 聊天气泡 ChatBubble / ChatTyping（Bubble.tsx）。
    一条消息 .ll-msg：data-role（other、self、assistant）决定底色和名字的颜色，data-side（start、end）决定靠哪边、哪个下角收尖，
    data-blur（实时模糊）、data-new（刚出现，放出现动画）。里面：名字一行 .ll-msg-meta，气泡 .ll-bubble，（出错时）下面的东西。
-   气泡：毛玻璃（气泡后面的画面被糊开），没有边，圆角 --ll-bubble-radius，靠近说话人的那个下角收尖（--ll-bubble-radius-tail）；
+   气泡：没有边，圆角 --ll-bubble-radius，靠近说话人的那个下角收尖（--ll-bubble-radius-tail）；只有助手的底是半透明的，毛玻璃（气泡后面的画面被糊开）只对它有用，别人、自己的底是实色，模糊半径取 0；
    实时模糊 backdrop-filter: var(--ll-bubble-blur)（和面板里「预先糊好」做法的那对数字 blur(20px) saturate(1.3) 一致，改了要一起改）。
    backdrop-filter 的坑：祖先带 opacity < 1、filter、mask、clip-path、mix-blend-mode（或 will-change 这些）时，那个祖先就是「背景根」，
    气泡只拿得到它里面的画面，拿不到它外面，模糊就没有了，那层效果去掉的一瞬又突然糊上。所以气泡和它后面那层背景之间的祖先上不能有这些，
@@ -19,12 +19,6 @@
   .ll-msg[data-side='end'] {
     align-self: flex-end;
     align-items: flex-end;
-  }
-  /* 窄屏：消息能占的宽度多一点 */
-  @media (max-width: 719px) {
-    .ll-msg {
-      max-width: 88%;
-    }
   }
   /* 名字一行：名字每人一色、调淡（颜色取自 --ll-msg-who，ChatBubble 按 colorKey 写在 .ll-msg 上），助手的名字是点睛色 */
   .ll-msg-meta {
@@ -79,6 +73,13 @@
   .ll-bubble[data-blur] {
     -webkit-backdrop-filter: var(--ll-bubble-blur);
     backdrop-filter: var(--ll-bubble-blur);
+  }
+  /* 别人、自己的气泡底是实色（只有助手的是半透明的）：后面糊开的画面被盖住，开关各截一张比过没有差别，所以模糊半径取 0，不再每帧做 20px 的模糊和加饱和。
+     backdrop-filter 本身留着：它让气泡成为单独的合成层，去掉以后 125% 缩放下气泡里的图片会在合成层的分块处多出一条 1 像素的接缝，文字的抗锯齿也和以前不一样 */
+  .ll-msg[data-role='other'] .ll-bubble[data-blur],
+  .ll-msg[data-role='self'] .ll-bubble[data-blur] {
+    -webkit-backdrop-filter: blur(0px);
+    backdrop-filter: blur(0px);
   }
   /* 气泡里面的一层：平时只是个普通的块（装下所有内容，外框的大小就是它的大小）。
      内容自己变大变小时外框在补间（bubble-frame.ts）：外框的宽高写死、裁住内容（data-tw），内容脱离排版流、
@@ -174,7 +175,7 @@
     gap: var(--ll-space-4);
     margin-bottom: var(--ll-space-6);
     contain: inline-size;
-    font-size: 12px; /* 气泡自己的尺寸 */
+    font-size: var(--ll-text-sm); /* 气泡自己的尺寸 */
     line-height: 1.45;
     white-space: nowrap;
     overflow-wrap: normal;
@@ -247,7 +248,7 @@
     color: var(--ll-fg-dim);
   }
 
-  /* 思考、工具调用：折叠（库的 Fold，展开收起时气泡外框每帧跟着内容变）。思考是一颗强调色的小胶囊（「思考了 3 秒」），工具是一行等宽字（「◇ fetch · 网址 ✓ 0.6s」） */
+  /* 思考、工具调用：折叠（库的 Fold，展开收起时气泡外框每帧跟着内容变）。思考是一颗强调色的小药丸（「思考了 3 秒」），工具是一行等宽字（「◇ fetch · 网址 ✓ 0.6s」） */
   .ll-cfold {
     margin: 0 0 5px;
     font-size: var(--ll-text-xs);
@@ -319,7 +320,7 @@
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font: 12px/1.5 var(--ll-font-mono);
+    font: var(--ll-text-sm)/1.5 var(--ll-font-mono);
     color: var(--ll-fg-2);
     scrollbar-width: thin;
   }

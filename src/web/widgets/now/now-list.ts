@@ -61,7 +61,7 @@ export function outcomeText(kind: EndKind | undefined): string {
 
 /** 左栏一行下面的那句状态：进行中的写现在的状态（金色，几秒在走的由行自己加）；出错的写「出错」（出错色）；
     正常回复完的写「刚刚回复过」「N 分钟前回复过」；别的写结果（未回复、已中止） */
-export interface RowStatus {
+interface RowStatus {
   text: string;
   tone?: 'run' | 'err';
   /** 进行中、已发出请求：后面要跟「· 用时」，从这个时间起算；还在等待合并时没有 */

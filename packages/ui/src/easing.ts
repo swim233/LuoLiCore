@@ -10,9 +10,9 @@ export type Bezier = [number, number, number, number];
 export const cssBezier = (b: Bezier) => `cubic-bezier(${b.join(',')})`;
 
 /* ---------- 曲线 ---------- */
-/* 形变、位移：外框形变（打开、退出、切换、缩成胶囊、胶囊变卡片、改大小）和其他卡片让位。慢起步、长尾 */
+/* 形变、位移：外框形变（打开、退出、切换）和其他卡片让位。慢起步、长尾 */
 export const EASE_MORPH: Bezier = [0.35, 0.2, 0.15, 1];
-/* 出现、进入、到位：很快到位再收尾。部件出现、新行淡入、新条目、整理模式和拖动的位移、数字滚动和能量条 */
+/* 出现、进入、到位：很快到位再收尾。部件出现、新行淡入、新条目、数字滚动和能量条 */
 export const EASE_OUT: Bezier = [0.2, 0.8, 0.2, 1];
 export const EASE_OUT_CSS = cssBezier(EASE_OUT);
 
@@ -64,7 +64,7 @@ export const GLIDE_OVERSHOOT = 4;
 /* ---------- 时长（毫秒） ---------- */
 /* 外框形变的基准时长（桌面上的形变比它略长，见 actions.ts） */
 export const DUR_MORPH = 500;
-/* 悬停：顶栏按钮、标题栏按钮、胶囊这类按钮的底色和边框过渡（曲线是 CSS 默认的 ease） */
+/* 悬停：顶栏按钮、标题栏按钮这类按钮的底色和边框过渡（曲线是 CSS 默认的 ease） */
 export const DUR_HOVER = 200;
 /* 卡片的边框、阴影和边缘发光的过渡（曲线是 ease） */
 export const DUR_CARD = 300;

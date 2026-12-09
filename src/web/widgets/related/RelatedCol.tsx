@@ -20,14 +20,14 @@ export function RelatedCol({
   convId,
   hue,
   label,
-  none = { title: '没有选中的会话' },
+  none = { title: '未选择会话' },
 }: {
   /** 记着标签页用的名字：用的地方自己定一个，不同的全屏不重名 */
   scope: string;
   convId: string | null;
   hue?: string;
   label: string;
-  /** 没有会话可看时（「对话」里还没建的新对话）栏里写什么：现状一句，可以再加一句下一步；不写是「没有选中的会话」 */
+  /** 没有会话可看时（「对话」里还没建的新对话）栏里写什么：现状一句，可以再加一句下一步；不写是「未选择会话」 */
   none?: { title: string; text?: string };
 }) {
   useBusRev(['conv:update', 'conv:add', 'conv:remove', 'tasks:update', 'data:reset', 'link']);

@@ -33,7 +33,7 @@ export interface SectionDef {
   fields: FieldDef[];
 }
 
-export type GroupId =
+type GroupId =
   'appearance' | 'general' | 'model' | 'prompts' | 'reply' | 'telegram' | 'tools' | 'about';
 
 export interface GroupDef {
@@ -343,7 +343,7 @@ export const APPEARANCE_KEYS = ['motion', 'fps'] as const;
 export type AppearanceKey = (typeof APPEARANCE_KEYS)[number];
 
 /** 右栏「关于此项」里写的较长说明：只有几项写了，没写的用行上现有的那一句（desc） */
-export const LONG_DESC: Record<string, string> = {
+const LONG_DESC: Record<string, string> = {
   LUOLI_COMPRESS_TOKENS:
     '上一次回复的输入超过此数时，在下一次回复前压缩上下文：较早的消息并入摘要，保留最近的若干条。',
   LUOLI_TOOL_HISTORY_CHARS:

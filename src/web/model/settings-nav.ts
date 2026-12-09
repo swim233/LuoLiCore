@@ -1,5 +1,5 @@
 import { createStore, useStore } from '@luoli/ui/store';
-import { sameSel, toggleSel, viewGroupState } from './settings-nav-rules';
+import { toggleSel, viewGroupState } from './settings-nav-rules';
 import type { NavState, Sel } from './settings-nav-rules';
 
 /* 设置全屏里上次看的分组、右栏里选中的项（只留在页面的状态里，不存进浏览器）：关掉全屏再打开、从桌面卡片点最上面的入口时用。
@@ -9,11 +9,6 @@ export const settingsNav = createStore<NavState>({ group: undefined, sel: null }
 export const viewGroup = (id: string) => settingsNav.set((s) => viewGroupState(s, id));
 
 export const useSel = (): Sel | null => useStore(settingsNav, (s) => s.sel);
-
-/** 右栏换成这一项 */
-export function openDetail(sel: Sel) {
-  if (!sameSel(settingsNav.get().sel, sel)) settingsNav.set({ sel });
-}
 
 /** 关右栏 */
 export function closeDetail() {

@@ -60,7 +60,7 @@ interface MockConv {
   nextSeq: number;
   readSeq: number;
 }
-export interface MockHooks {
+interface MockHooks {
   conversation(row: ConversationRow): void;
   message(ev: MessageEvent): void;
   today(t: TodaySummary): void;
@@ -113,7 +113,7 @@ const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 const mdOf = (d: Date) => `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 export const stampOf = (ms: number) =>
   `${mdOf(new Date(ms))} ${pad2(new Date(ms).getHours())}:${pad2(new Date(ms).getMinutes())}`;
-export function describeSchedule(s: TaskRow['schedule']): string {
+function describeSchedule(s: TaskRow['schedule']): string {
   if (s.kind === 'once') return '一次性';
   // 监听任务：真实的服务给的是带服务、接口名称的一行（monitor.line）；addTask 用它，这里只是没有它时的说法
   if (s.kind === 'monitor') return '监听任务';
@@ -128,7 +128,7 @@ export function describeSchedule(s: TaskRow['schedule']): string {
   return s.until ? `${base}，到 ${mdOf(new Date(s.until))} 为止` : base;
 }
 /** 在 after 之后第一次到点；一次性的 at 已经过了、周期的过了截止时没有 */
-export function nextDue(s: TaskRow['schedule'], after: number): number | undefined {
+function nextDue(s: TaskRow['schedule'], after: number): number | undefined {
   if (s.kind === 'once') return Date.parse(s.at) > after ? Date.parse(s.at) : undefined;
   if (s.kind === 'monitor') return undefined;
   const [hh, mm] = s.time.split(':').map(Number);
@@ -150,7 +150,7 @@ export function nextDue(s: TaskRow['schedule'], after: number): number | undefin
   }
   return undefined;
 }
-export interface NewMockTask {
+interface NewMockTask {
   convId: string;
   action: string;
   schedule: TaskRow['schedule'];
@@ -163,7 +163,7 @@ export interface NewMockTask {
 }
 const THIRTY_DAYS = 30 * 864e5;
 
-export class MockServer implements Api {
+class MockServer implements Api {
   private convs = new Map<string, MockConv>();
   private taskMap = new Map<number, TaskRow>();
   private taskSeq = 0;

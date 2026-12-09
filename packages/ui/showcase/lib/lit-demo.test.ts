@@ -16,7 +16,7 @@ describe('光面演示卡片的状态', () => {
       label: '入场',
     });
   });
-  it('暗着：颜色是灰蓝，鼠标在上面也不入场，换了预设色也还是灰蓝', () => {
+  it('暗着：颜色是库的暗着色，鼠标在上面也不入场，换了预设色也还是它', () => {
     for (const hover of [false, true]) {
       expect(litDemoState({ hover, dim: true, hue: '#f29fd0' })).toEqual({
         hue: LIT_DIM_HUE,

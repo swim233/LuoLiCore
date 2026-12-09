@@ -15,7 +15,7 @@ const dueOf = (t: TaskLike) => (t.nextDueAt ? Date.parse(t.nextDueAt) : Infinity
 /** 有约好的下次触发的（定时任务）；监听任务没有 */
 const isScheduled = (t: Omit<TaskLike, 'id'>) => !t.monitor && !!t.nextDueAt;
 
-export interface TaskSplit<T> {
+interface TaskSplit<T> {
   /** 下一个任务：进行中的定时任务里下次触发最近的；没有定时任务时是第一个监听任务；一个任务都没有是 null */
   next: T | null;
   /** next 是定时任务（有触发的时刻，大字是还有多久）；不是的时候大字是任务的个数 */
@@ -32,7 +32,7 @@ export function splitTasks<T extends TaskLike>(active: readonly T[]): TaskSplit<
 }
 
 /** 大字：还有多久（分钟、小时、天），或者没有定时任务时的任务个数 */
-export type HeroKind = 'min' | 'hour' | 'day' | 'count';
+type HeroKind = 'min' | 'hour' | 'day' | 'count';
 export interface HeroFace {
   kind: HeroKind;
   n: number;
@@ -75,7 +75,7 @@ export function ticksOf(dueMs: number, nowMs: number): Ticks {
 }
 
 /** 刻度下面一行等宽的小字：那一小时开始的钟点、「现在 19:39」、触发的钟点；离触发超过一小时时只有最后一个 */
-export interface Stamps {
+interface Stamps {
   start?: string;
   now?: string;
   end: string;
@@ -91,7 +91,7 @@ export function stampsOf(dueMs: number, nowMs: number, tz?: string): Stamps {
 }
 
 /** 下一个任务那一行的钟点：定时任务写触发的钟点（今天只写钟点，别的天带日期），监听任务写「监听」 */
-export const MONITOR_LABEL = '监听';
+const MONITOR_LABEL = '监听';
 export function nextLabel(
   next: { nextDueAt?: string; monitor?: unknown },
   nowMs: number,

@@ -35,7 +35,7 @@ export function emptyOf(
   phase: LinkPhase,
   flat?: boolean,
   none: { title: string; text: string } = {
-    title: '还没有会话',
+    title: '尚无会话',
     text: '群里有人发言后，会话会出现在这里',
   },
 ) {
@@ -104,7 +104,7 @@ export function ConvRowButton({
 }) {
   useAssistantName(); // 助手的名字变了，预览里的名字跟着变
   const n = conv.unread;
-  const last = db.previewOf(conv) || '还没有消息';
+  const last = db.previewOf(conv) || '尚无消息';
   const st = status.conv.get(conv.id);
   return (
     <RowButton

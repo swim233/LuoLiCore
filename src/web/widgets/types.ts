@@ -28,7 +28,7 @@ export interface ViewProps {
 export interface CardProps {
   handle: WidgetHandle;
 }
-export interface LitSpec {
+interface LitSpec {
   hue: string;
   x: string;
   y: string;

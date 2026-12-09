@@ -31,9 +31,9 @@ import {
   FontDemo,
   GlassDemo,
   InsetDemo,
-  SkyDemo,
   TextDemo,
   WhoDemo,
+  WindowDemo,
 } from './tokens-demos';
 
 /* 「变量」页：tokens.css 里的每个变量按组摆出来——样子、名字（点一下复制）、页面上实际读到的值。
@@ -47,7 +47,7 @@ const DEMOS: Record<string, () => ReactNode> = {
   ctl: CtlDemo,
   inset: InsetDemo,
   glass: GlassDemo,
-  sky: SkyDemo,
+  window: WindowDemo,
   bubble: BubbleDemo,
   who: WhoDemo,
   font: FontDemo,

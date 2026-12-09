@@ -3,11 +3,11 @@ import type { MsgRow, Part } from './types';
 
 /* 读 UI 消息里的段：文字、思考、图片、工具调用。不认识的段（step-start、data-* 等）调用方忽略就行 */
 
-export type TextPart = Extract<Part, { type: 'text' }>;
-export type ReasoningPart = Extract<Part, { type: 'reasoning' }>;
-export type FilePart = Extract<Part, { type: 'file' }>;
+type TextPart = Extract<Part, { type: 'text' }>;
+type ReasoningPart = Extract<Part, { type: 'reasoning' }>;
+type FilePart = Extract<Part, { type: 'file' }>;
 /** 工具调用的段（type 是 tool-<工具名>，或 dynamic-tool） */
-export type ToolPart = Extract<Part, { toolCallId: string }>;
+type ToolPart = Extract<Part, { toolCallId: string }>;
 
 export const isText = (p: Part): p is TextPart => p.type === 'text';
 export const isReasoning = (p: Part): p is ReasoningPart => p.type === 'reasoning';

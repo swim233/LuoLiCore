@@ -120,7 +120,7 @@ export function RowShell({
 }
 
 /** 这一行的状态：保存中、刚存好（能撤销）、没存进去（能重试、放弃）。值的来历不在行上标 */
-export function RowState({ name }: { name: string }) {
+function RowState({ name }: { name: string }) {
   const s = useSettings();
   if (s.busy[name]) {
     return (
@@ -200,7 +200,7 @@ const labelOfName = (name: string, item: { title?: string } | undefined) =>
   name;
 
 /**
- * 右栏里的项存好以后，底部出一条提示（「{名称} 已保存」带「撤销」，和恢复、服务凭据用的是同一种提示条）；主栏里的行仍在行上写「已保存 · 撤销」。
+ * 右栏里的项存好以后，底部出一条提示（「已保存：{名称}」带「撤销」，和恢复、服务凭据用的是同一种提示条）；主栏里的行仍在行上写「已保存 · 撤销」。
  * 整页挂一份：行在存好之前被换掉（点了别的项）时提示照出；同一项再存时换掉上一条；撤销送的是存之前记下的值，行上的撤销过了几秒不能用，提示条里的不受它限
  */
 export function SavedToasts() {
@@ -211,7 +211,7 @@ export function SavedToasts() {
       const item = settings.get().items[name];
       if (!inDetailColumn(name, item)) continue;
       const back = flash[name].undo;
-      toast(`${labelOfName(name, item)} 已保存`, {
+      toast(`已保存：${labelOfName(name, item)}`, {
         id: 'saved:' + name,
         action: {
           label: '撤销',
@@ -307,7 +307,7 @@ const sameList = (a: string[], b: string[]) =>
 
 /* ---------- 各种控件 ---------- */
 
-export interface CtlProps {
+interface CtlProps {
   f: FieldDef;
   item: ValueItem;
   id: string;
@@ -315,7 +315,7 @@ export interface CtlProps {
 }
 
 /** 文字：失焦或回车时存，Esc 放弃这次输入 */
-export function TextCtl({ f, item, id, disabled }: CtlProps) {
+function TextCtl({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
   const name = f.name;
   const c = useLocalCopy<string>((valueOf(s, name) as string | undefined) ?? '', Object.is);
@@ -428,7 +428,7 @@ function NumberCtl({ f, item, id, disabled }: CtlProps) {
 }
 
 /** 唤醒词：删一个马上存；加一个在回车或点「添加」时存（那时上一个填好的词算定下了）；别的改动在焦点离开整个列表时存 */
-export function WordList({ f, item, disabled }: Pick<CtlProps, 'f' | 'item' | 'disabled'>) {
+function WordList({ f, item, disabled }: Pick<CtlProps, 'f' | 'item' | 'disabled'>) {
   const s = useSettings();
   const name = f.name;
   const c = useLocalCopy<string[]>((valueOf(s, name) as string[] | undefined) ?? [], sameList);
@@ -466,7 +466,7 @@ export function WordList({ f, item, disabled }: Pick<CtlProps, 'f' | 'item' | 'd
 }
 
 /** 白名单：每行是 id 加核心服务认得的名称。添加、移除都马上存；移除后底部一条提示，能撤销 */
-export function IdList({ f, item, id, disabled }: CtlProps) {
+function IdList({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
   const name = f.name;
   const items = (valueOf(s, name) as string[] | undefined) ?? [];
@@ -548,7 +548,7 @@ export function IdList({ f, item, id, disabled }: CtlProps) {
   );
 }
 
-export function Control({ f, item, id, disabled }: CtlProps) {
+function Control({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
   switch (item.kind) {
     case 'int':

@@ -6,7 +6,7 @@ import type { MsgRow } from './types';
    - 会话的时间线：气泡最上面的引用行（库的 ChatBubble 的 quotes，字在这里算好）；
    - 「此刻」的终端：人说的话那一行，名字后面一小段淡的字（只写名称，不写时间和内容）。
    界面上的字都集中在 QUOTE_TEXT。 */
-export const QUOTE_TEXT = {
+const QUOTE_TEXT = {
   /** 转发：「转发自 某频道 · 12-01 10:00」 */
   forward: (name: string, time: string) => `转发自 ${name} · ${time}`,
   /** 回复：名称前面的字 */

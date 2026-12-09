@@ -36,7 +36,7 @@ export function isEmptyMemory(text: string): boolean {
   return tidyMemory(text).replace(JOINERS, '').trim() === '';
 }
 
-export type MemoryCheck = { code: 'empty' } | { code: 'too-long'; chars: number };
+type MemoryCheck = { code: 'empty' } | { code: 'too-long'; chars: number };
 
 /** 保存、新增之前自己先查：空的、超过上限（不过就不送，不截断输入） */
 export function checkMemory(text: string, maxChars: number): MemoryCheck | null {
@@ -118,7 +118,7 @@ export const backupNote = (days: number, assistant: string): string =>
 export type MemoryOp = 'add' | 'update' | 'delete' | 'clear' | 'undo' | 'restore';
 
 /** 接口出错时的样子：代号加一句话，另带用得上的数 */
-export type MemoryFailure = Pick<MemoryErrorResponse, 'error'> &
+type MemoryFailure = Pick<MemoryErrorResponse, 'error'> &
   Partial<Pick<MemoryErrorResponse, 'code' | 'chars' | 'ref'>>;
 
 /**

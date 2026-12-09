@@ -39,7 +39,7 @@
     box-sizing: border-box;
     width: 4px;
     height: calc(var(--_th) + 12px);
-    border-radius: 2px;
+    border-radius: var(--ll-radius-xs);
     background: var(--ll-fg);
     box-shadow:
       0 0 0 1px color-mix(in srgb, var(--ll-black) 35%, transparent),
@@ -57,10 +57,13 @@
       scale: 1.12;
     }
   }
-  /* 焦点（键盘）：库统一的焦点框 */
+  /* 焦点（键盘）：库统一的焦点框，画在把手上；把手里隐藏的 range 输入自己不画（浏览器默认给它一圈细框，会和这一圈叠成两圈） */
   .ll-slider-thumb:has(input:focus-visible) {
     outline: var(--ll-focus-w) solid var(--ll-accent);
     outline-offset: var(--ll-focus-gap);
+  }
+  .ll-slider-thumb input:focus-visible {
+    outline: 0;
   }
   .ll-slider-val {
     flex: none;

@@ -676,16 +676,30 @@ describe('排队的先后', () => {
     expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g1' });
   });
 
-  it('正在取的时候说换了：再取一次；再见到不排', async () => {
+  it('正在取的时候说换了：取完再取一次', async () => {
     const { service, photos, calls, report, release } = await queued();
     const alice = { kind: 'person', id: '11' } as const;
     photos.set('11', 'a1');
 
-    report(alice, 'seen');
     report(alice, 'changed');
     release();
     await waitUntil(() => calls.filter((id) => id === '11').length === 2);
     await service.avatars.settled();
     expect(calls.filter((id) => id === '11')).toHaveLength(2);
+  });
+
+  it('正在取的时候再见到：不再排，只取这一次', async () => {
+    const { service, photos, calls, report, release } = await queued();
+    const alice = { kind: 'person', id: '11' } as const;
+    photos.set('11', 'a1');
+
+    // 开头那次「见到」已经在取了：这几次是正在取的时候又见到
+    report(alice, 'seen');
+    report(alice, 'seen');
+    release();
+    await waitUntil(() => service.webState.avatar('telegram', '11') !== undefined);
+    await service.avatars.settled();
+    expect(calls.filter((id) => id === '11')).toHaveLength(1);
+    expect(service.webState.avatar('telegram', '11')).toMatchObject({ key: 'a1' });
   });
 });

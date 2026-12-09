@@ -24,7 +24,7 @@ const of = (el: HTMLElement) => {
 };
 
 /** 现在有没有什么挡着入场：全屏、形变 */
-export function litBlocked() {
+function litBlocked() {
   return !!desk.get().full || document.body.classList.contains('fs-open') || motionBusy();
 }
 

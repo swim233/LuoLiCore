@@ -19,7 +19,7 @@ import type { FormLayout } from '../../../src/forms';
 import { Stage } from '../../components/Stage';
 import { Block } from './shared';
 
-/* 「设置表单」样例：照面板里设置的样子拼一张表单（名称、说明、报错取自面板），让控件放在真实的场景里看。夜空窗口的底（Stage sky），半透明面板（.ll-inset）分组，
+/* 「设置表单」样例：照面板里设置的样子拼一张表单（名称、说明、报错取自面板），让控件放在真实的场景里看。光面的底（Stage lit），半透明面板（.ll-inset）分组，
    竖排和横排各摆一份。数据都是假的（没有真的 key、地址）。每一项离开时各自校验，底下的「保存」会把必填没填的、填错的一起标出来（Base UI 的 Form）。
    控件上不写原生的 required（表单项的 required 只画星号，读屏靠 Input、PasswordInput 上的 aria-required；Select、NumberInput 不收这个属性，没写）：
    写了原生 required 的话，空着时 Base UI 显示的是浏览器自己的「请填写此字段。」，不是 validate 里写的那句。 */

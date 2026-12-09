@@ -50,10 +50,10 @@ export function telegramLine(t: {
 /* ---------- 启动项 ---------- */
 
 /** 不在启动项那张表里的：Bot token（在「Telegram」里）、设置文件（在「核心服务」里） */
-export const SETTINGS_FILE = 'LUOLI_SETTINGS_FILE';
+const SETTINGS_FILE = 'LUOLI_SETTINGS_FILE';
 const NOT_IN_TABLE = new Set(['LUOLI_TELEGRAM_TOKEN', SETTINGS_FILE]);
 
-export interface StartupRow {
+interface StartupRow {
   name: string;
   label: string;
   value: string;

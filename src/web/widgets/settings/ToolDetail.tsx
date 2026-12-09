@@ -289,12 +289,12 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
   // 存完焦点还回来：成功后密码框换成「替换」钮、清除后换成密码框，原来的元素没了，焦点只能重新放
   const save = async () => {
     const ok = await saveToolCred(name, label, probeFor);
-    if (ok === true) toast(`${label} 已保存`);
+    if (ok === true) toast(`已保存：${label}`);
     if (ok !== undefined) refocusLost(id);
   };
   const clear = async () => {
     const ok = await clearToolCred(name, label, probeFor);
-    if (ok === true) toast(`${label} 已清除`);
+    if (ok === true) toast(`已清除：${label}`);
     if (ok !== undefined) refocusLost(id);
   };
   const cancel = () => {

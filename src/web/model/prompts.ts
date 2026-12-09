@@ -21,12 +21,12 @@ import { boundApi } from './sync';
  * 一份提示词没保存成的原因：核心服务没收（400，带各条原因）、核心服务回了别的 4xx 又没带原因（太长 413 等，message 是它说的那一句）、
  * 没响应（连不上、5xx）
  */
-export type PromptError =
+type PromptError =
   | { kind: 'rejected'; problems: PromptProblem[] }
   | { kind: 'refused'; message: string }
   | { kind: 'failed' };
 
-export interface PromptsState {
+interface PromptsState {
   /** 读的状态：loading（第一次的还没回来）、ready、error（第一次就没取到） */
   load: 'loading' | 'ready' | 'error';
   loadError: string;

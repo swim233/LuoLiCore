@@ -150,7 +150,7 @@ function NowMain({
       <ColHead>
         <HeadLine>
           <Title level="page" className="lm-title">
-            <span title={s?.title}>{s ? s.title : '没有选中的会话'}</span>
+            <span title={s?.title}>{s ? s.title : '未选择会话'}</span>
           </Title>
           {tag && <Tag tone={tag.tone}>{tag.text}</Tag>}
           {usage && <Count>{usage}</Count>}
@@ -163,8 +163,8 @@ function NowMain({
       ) : s ? (
         <Terminal key={sessKey(s)} session={s} host="col" />
       ) : status.online ? (
-        <LogNote label="实时对话" title="现在很安静">
-          {`有人叫${name}时，这里会实时显示那个会话的对话`}
+        <LogNote label="实时对话" title="无进行中的对话">
+          {`有人触发${name}时，这里会实时显示那个会话的对话`}
         </LogNote>
       ) : (
         <LogNote label="实时对话" title={`${name}离线了`}>

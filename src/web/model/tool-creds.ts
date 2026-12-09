@@ -8,7 +8,7 @@ import { problemText, rejectedProblem } from './settings-rules';
 import { getSource } from './source';
 
 /* 一组工具的凭据（现在只有在线搜索的 API key，ADR-0023）：和服务的凭据不同，不是草稿，保存、清除是马上送出（PATCH /api/settings），
-   成功后底部的提示说「{名称} 已保存」「{名称} 已清除」。密码框里没存的字只留在页面的状态里（edits：键在就是输入的地方开着）。
+   成功后底部的提示说「已保存：{名称}」「已清除：{名称}」。密码框里没存的字只留在页面的状态里（edits：键在就是输入的地方开着）。
    没存进去时原因写在这一项下面（写法同别的设置项，见 settings-rules.ts 的 problemText）。
    「测试」测存着的凭据，密码框里有字时测的是框里的（POST /api/settings/probe 的 values，不保存）；结果、没收的原因按工具名记。 */
 

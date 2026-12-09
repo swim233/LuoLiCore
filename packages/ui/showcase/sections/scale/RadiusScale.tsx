@@ -7,7 +7,7 @@ import { RADIUS_OTHER, RADIUS_STATS, RADIUS_WINDOW } from '../../data/scale-stat
 import { cssVar } from '../../lib/css-read';
 import { nearestTier, parsePx, radiusTiers } from '../../lib/tiers';
 import type { Tier } from '../../lib/tiers';
-import { MenuSample, SegSample, SmallSample, TraySample } from './samples';
+import { MenuSample, SegSample, SmallSample } from './samples';
 
 /* 圆角：每档一个方块，专用值单独一排，一张对照表，几个对比块 */
 
@@ -23,12 +23,6 @@ const PAIRS: {
     what: '会话菜单',
     where: '对话里选会话的菜单、弹出框、今日概况的数字格',
     render: (r) => <MenuSample radius={r} />,
-  },
-  {
-    px: 18,
-    what: '收纳盒',
-    where: '整理时从底部滑上来的收纳盒',
-    render: (r) => <TraySample radius={r} />,
   },
   {
     px: 9,
@@ -76,7 +70,10 @@ export function RadiusScale() {
       <div className="sc-tiers is-squares is-special">
         <div className="sc-tier" data-tier="--ll-radius-window">
           <Stage kind="page" className="sc-square-stage">
-            <div className="sc-square is-sky" style={{ borderRadius: 'var(--ll-radius-window)' }} />
+            <div
+              className="sc-square is-window"
+              style={{ borderRadius: 'var(--ll-radius-window)' }}
+            />
           </Stage>
           <div className="sc-tier-name">
             <CopyName name="--ll-radius-window" />

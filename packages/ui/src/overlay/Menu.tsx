@@ -22,7 +22,7 @@ import type { DropdownKind, DropdownSize } from './grow';
    这里加类名、样子、悬停的滑动高亮，和「长开」。
    - Menu：根。modal 默认改成 false（Base UI 默认 true，会锁页面滚动、让外面的东西不接指针；菜单不该这样）；自己管着 open（受控、不受控都认；
      长开时头要能点）。其余 props 原样给 Base UI；
-   - MenuButton：库的下拉钮，打开菜单用它：kind="pill"（胶囊加小箭头，默认；操作菜单用）、kind="slot"（槽；选值的、钮上写着「现在选的是哪个」的用）、size（xs、sm、md 默认、lg，和库的按钮同样的高、字号、内边距）、
+   - MenuButton：库的下拉钮，打开菜单用它：kind="pill"（药丸加小箭头，默认；操作菜单用）、kind="slot"（槽；选值的、钮上写着「现在选的是哪个」的用）、size（xs、sm、md 默认、lg，和库的按钮同样的高、字号、内边距）、
      icon（钮上只有一个图标：图标加小箭头）；children 是钮里的东西（字、图标），小箭头库自己加。样子见 dropdown.css。
      **用它打开的菜单会「长开」：钮自己的底长成菜单的底，然后项一项项落下来（见 grow.css）。**钮那一行在菜单里再画一份当「头」，画的是同一份 children
      的第二个实例，所以 children 应当是不带自己状态的东西（字、图标）；想让头画别的，MenuContent 的 head 整个换掉头里的内容（箭头也要自己画）。
@@ -71,7 +71,7 @@ export const MenuTrigger = BaseMenu.Trigger;
 export const createMenuHandle = BaseMenu.createHandle;
 
 export type MenuButtonProps = Omit<BaseMenu.Trigger.Props, 'className' | 'children'> & {
-  /** pill 胶囊（默认）、slot 槽 */
+  /** pill 药丸（默认）、slot 槽 */
   kind?: DropdownKind;
   /** 尺寸，和库的按钮一样四档：xs 18、sm 22、md 28（默认）、lg 32 */
   size?: DropdownSize;

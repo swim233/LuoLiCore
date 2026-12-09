@@ -10,7 +10,7 @@ import type { ImageInfo } from './types';
    出错的原因：回复出错时服务推来的「回复结束」里带的那一句（「请求失败（429）」，或错误说明的第一行，服务已经抹掉密钥）。
    按会话记最近一次，到这个会话的下一次回复开始就清掉；只留在页面的状态里，刷新以后没有；这一句没带时也不记（面板不自己拼）。
    对话里出错的气泡、时间线里出错的回复用它写「原因：…」（failureOfRow、failureOfReq）。 */
-export interface ToolLive {
+interface ToolLive {
   part?: number;
   /** 工具的显示名（没写显示名的工具没有，气泡里显示工具名） */
   title?: string;
@@ -34,7 +34,7 @@ export interface ReplyEntry {
 const entries = new Map<string, ReplyEntry>();
 
 /** 一个会话最近一次出错的原因：哪次回复（回复 id，事件里没带就是空字符串）、写好的一句话 */
-export interface ReplyFailure {
+interface ReplyFailure {
   replyId: string;
   text: string;
 }

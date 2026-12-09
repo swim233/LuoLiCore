@@ -11,7 +11,7 @@ import type { SentCaseName } from './seed-files';
 
 /* 模拟 bot 的剧本 */
 /** 这条消息转发自哪里、回复了哪一条（Telegram） */
-export type MsgMarks = Pick<NonNullable<NewMessage['meta']>, 'forward' | 'replyTo'>;
+type MsgMarks = Pick<NonNullable<NewMessage['meta']>, 'forward' | 'replyTo'>;
 export interface Script {
   convId?: string;
   msgs?: [number | string, string, MsgMarks?][];
@@ -44,7 +44,7 @@ export interface Script {
 }
 
 /* 可取消的流程：模拟数据的每一次回复都跑在一个 run 里，切换数据、离线、删会话时整体取消 */
-export function createRun() {
+function createRun() {
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let dead = false;
   return {
@@ -590,7 +590,7 @@ export const SCRIPTS: Record<'trigger' | 'tool' | 'error' | 'retry' | 'due', Scr
   ],
 };
 /* 转发与回复：「转发与回复」群里被转发、被回复的消息把洛璃叫来（「此刻」里看这几行名字后面的标记） */
-export const FORWARD_SCRIPTS: Script[] = [
+const FORWARD_SCRIPTS: Script[] = [
   {
     convId: 'c-fwd',
     msgs: [
@@ -642,7 +642,7 @@ export const FORWARD_SCRIPTS: Script[] = [
 ];
 /* 发送文件：「发送文件（群）」群里有人要文件，洛璃调一次发送文件的工具（「此刻」里先是调用中、四五秒后完成，工具那一行显示文件名），
    发完在群里说一句；文件发出就删，会话的时间线里画成「未保存」的卡片 */
-export const FILES_SCRIPTS: Script[] = [
+const FILES_SCRIPTS: Script[] = [
   {
     convId: 'c-files-tg',
     msgs: [[1001, '洛璃 把露营的照片发群里']],

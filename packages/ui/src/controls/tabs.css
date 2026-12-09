@@ -7,7 +7,7 @@
      标签是一行的列表行的样子（高 36、圆角 10、字 13/500），平常没有底，悬停是控件的底；后面可以带计数（.ll-count，名称右边到计数左边共 10：隔 8 加计数自己的 2）；
    - 侧栏（.ll-tabs-list 写 data-variant='side'）：竖排，一项一整行、靠左、圆角 --ll-radius-md、平常没有底，悬停 --ll-ctl-bg，选中 --ll-item-bg-on。
    - 面板 .ll-tab-panel：没有样式，内容怎么摆由用的地方定；键盘焦点框画在里面。
-   换不换行、要不要横向滚动、窄屏怎么排（比如侧栏横过来）是版面，由用的地方定；方向键走哪个方向由 Tabs 的 orientation 定。 */
+   换不换行、要不要横向滚动、侧栏要不要横过来是版面，由用的地方定；方向键走哪个方向由 Tabs 的 orientation 定。 */
 @layer ll.controls {
   .ll-tabs-list {
     display: flex;

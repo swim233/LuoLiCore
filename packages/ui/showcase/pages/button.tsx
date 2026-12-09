@@ -108,7 +108,7 @@ export const buttonPage = definePage({
   related: ['icon-button', 'confirm', 'link'],
   script: [
     { wait: 900, to: 'target' },
-    { wait: 1300, press: true, set: { variant: 'soft', text: '整理' } },
+    { wait: 1300, press: true, set: { variant: 'soft', text: '保存' } },
     { wait: 1500, press: true, set: { variant: 'danger', text: '中止', icon: 'none' } },
     { wait: 1500, press: true, set: { variant: 'glass', text: '回到最新', icon: 'chev' } },
     { wait: 1500, press: true, set: { variant: 'ghost', text: '返回', icon: 'none' } },

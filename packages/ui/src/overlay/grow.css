@@ -8,7 +8,7 @@
    - 面的两头：s=0 是钮此刻的样子（底、细线、圆角；钮有「鼠标在上面」和「鼠标不在」两种样子，弹出框上的 data-hot 说是哪种，样子的颜色写在
      --ll-grow-bg0、--ll-grow-edge0、--ll-grow-fg0 里，换的时候用过渡，所以也登记成了会过渡的颜色），s=1 是库的玻璃（--ll-glass-bg、--ll-glass-blur、
      --ll-glass-edge）。中间的底色用 color-mix 混，模糊的半径、饱和度跟着 s 算，玻璃的边光画在面的 ::after 上（box-shadow: var(--ll-glass-edge)，
-     透明度跟着 s、圆角 inherit），所以边光跟着真的宽高和圆角走（不用 clip-path）。胶囊的圆角起点取钮高的一半，不用 999（不然 999 过渡到 16，前一大半看不出变化）；
+     透明度跟着 s、圆角 inherit），所以边光跟着真的宽高和圆角走（不用 clip-path）。药丸形钮的圆角起点取钮高的一半，不用 999（不然 999 过渡到 16，前一大半看不出变化）；
      模糊半径从 0.2 起步而不是 0：backdrop-filter 一直在、从头到尾没有哪一帧是 none，层不会在 s 到 0 附近建了又拆；
    - 钮那一行在浮层里再画一份当「头」（.ll-dd-head，和钮共用排版）：文字和箭头不动，箭头随 s 转过去；钮自己在头加面画出来的同一帧藏起来
      （data-away，MenuButton、PopoverButton 由库在弹出框挂上、量好之后的同一个 requestAnimationFrame 里写，关到最后弹出框卸载时在同一次提交里撤掉），

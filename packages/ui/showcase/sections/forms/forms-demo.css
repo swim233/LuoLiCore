@@ -6,7 +6,7 @@
 .sc-fm-states {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 18px 20px;
+  gap: 16px 20px;
   align-items: start;
 }
 .sc-fm-cell {
@@ -18,7 +18,7 @@
 }
 .sc-fm-cell > figcaption {
   color: var(--ll-fg-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 /* 三档尺寸三行 */
 .sc-fm-sizes {
@@ -34,7 +34,7 @@
   flex: none;
   width: 150px;
   color: var(--ll-fg-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 .sc-fm-size-ctl {
   flex: 0 1 260px;
@@ -44,12 +44,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 18px;
+  gap: 10px 16px;
 }
 .sc-fm-live {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 18px 24px;
+  gap: 16px 24px;
   align-items: start;
 }
 .sc-fm-live > * {
@@ -58,12 +58,12 @@
 .sc-fm-cap {
   margin: 0 0 6px;
   color: var(--ll-fg-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 .sc-fm-out {
   color: var(--ll-fg-dim);
   font-family: var(--ll-font-mono);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
   overflow-wrap: anywhere;
 }
 .sc-fm-two {
@@ -74,11 +74,11 @@
 }
 /* 设置表单样例：光面的舞台里，半透明面板分组 */
 .sc-fm-win {
-  padding: 18px;
+  padding: 16px;
 }
 .sc-fm-win-title {
   margin: 0 0 14px;
-  font-size: 13px;
+  font-size: var(--ll-text-md);
   color: var(--ll-fg-3);
 }
 .sc-fm-group {
@@ -92,7 +92,7 @@
 }
 .sc-fm-group-title {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--ll-fg-3);
@@ -105,7 +105,7 @@
 }
 .sc-fm-saved {
   color: var(--ll-ok);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 @media (max-width: 520px) {
   .sc-fm-size-row {

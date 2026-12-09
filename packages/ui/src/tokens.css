@@ -69,30 +69,12 @@
     --ll-focus-gap: 2px;
     /* 禁用的控件：整个变淡 */
     --ll-disabled-opacity: 0.5;
-    /* 玻璃：菜单、弹出框、提示条、收纳盒 */
+    /* 玻璃：菜单、弹出框、提示条 */
     --ll-glass-bg: rgba(20, 22, 31, 0.9);
     --ll-glass-blur: blur(16px) saturate(1.2); /* 背后的模糊：整个库就这一档 */
     --ll-glass-edge:
       inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.1),
       0 18px 40px -10px rgba(0, 0, 0, 0.85);
-    /* 夜空窗口：底（压暗层、两层星点贴图、左上一团紫、右下一团蓝、底色）、外阴影、四周的细线和暗边 */
-    --ll-sky-base: #060a1d;
-    --ll-sky-shade: rgba(6, 9, 24, 0.66);
-    --ll-sky-glow-a: rgba(96, 82, 200, 0.6); /* 左上那团紫 */
-    --ll-sky-glow-b: rgba(40, 112, 196, 0.5); /* 右下那团蓝 */
-    --ll-sky-stars-a: none; /* 两层星点贴图：用的项目启动时画好、写进来（这里只是没有写时的默认） */
-    --ll-sky-stars-b: none;
-    --ll-sky-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
-    --ll-sky-line: rgba(255, 255, 255, 0.05);
-    --ll-sky-line-cap: rgba(255, 255, 255, 0.06); /* 胶囊四周的细线 */
-    --ll-sky-vignette: inset 0 0 46px rgba(0, 0, 0, 0.7);
-    --ll-sky-bg:
-      linear-gradient(var(--ll-sky-shade), var(--ll-sky-shade)),
-      var(--ll-sky-stars-a) -40px -30px / 640px 390px,
-      var(--ll-sky-stars-b) -200px -90px / 900px 548px,
-      radial-gradient(520px 320px at 25% 0%, var(--ll-sky-glow-a), transparent 70%),
-      radial-gradient(420px 320px at 100% 100%, var(--ll-sky-glow-b), transparent 70%),
-      var(--ll-sky-base);
     /* 光面（surfaces/lit.css、@luoli/ui/lit）：实的深色底，一种颜色的光从一个角漫进来，上面盖一层极淡的抖动。
        光的颜色、圆心、挪动的时长由用的地方写在窗口上（--ll-lit-hue、--ll-lit-x、--ll-lit-y、--ll-lit-period、--ll-lit-delay，见 lit.css 开头），不在这里；
        亮边（外面一圈加光晕、里面的细线）取这一种颜色；写了 var(--ll-lit-hue) 的变量只能写在窗口那一层里（写在这里会按根元素的颜色算），所以亮边的样子在 lit.css 里，这里只定浓淡 */
@@ -122,12 +104,12 @@
     --ll-lit-dur-grow-out: 1.3s;
     --ll-lit-dur-fade-out: 1s;
     --ll-lit-dur-line: 0.6s;
-    /* 暗着（lit.css 的 data-lit-dim，比如和后端的连接断了）：光的亮度是平时的几倍、过渡的时长、「暗着」的颜色（中性的灰蓝，由用的地方写给 --ll-lit-hue） */
+    /* 暗着（lit.css 的 data-lit-dim，比如和后端的连接断了）：光的亮度是平时的几倍、过渡的时长、「暗着」的颜色（中性的灰，取字色最淡的一档，由用的地方写给 --ll-lit-hue） */
     --ll-lit-dim-glow: 0.3;
     --ll-lit-dur-dim: 0.9s;
-    --ll-lit-dim-hue: #8c95b8;
-    /* 对话框窗体的光（DialogContent、ConfirmDialog 的 hue 没给时用）：不抢眼的灰蓝紫，比默认的 --ll-lit-hue 淡、比「暗着」的灰蓝亮一点 */
-    --ll-dialog-hue: #98a3d4;
+    --ll-lit-dim-hue: var(--ll-fg-dim);
+    /* 对话框窗体的光（DialogContent、ConfirmDialog 的 hue 没给时用）：不抢眼的中性灰（字色的第三档），比「暗着」的灰亮一点 */
+    --ll-dialog-hue: var(--ll-fg-3);
     /* 流光（@luoli/ui/fx 的 edgeRun，一道光绕窗口边缘一圈）的亮头 */
     --ll-sweep-hi: rgba(235, 240, 255, 0.95);
     /* 全屏会话左边的列表暗一档 */

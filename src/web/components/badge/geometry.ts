@@ -43,7 +43,7 @@ export interface Orbit {
   scales: number[];
   ops: number[];
 }
-export interface OrbitSpec {
+interface OrbitSpec {
   R: number;
   ry: number;
   tilt: number;
@@ -55,7 +55,7 @@ export interface OrbitSpec {
   opacity: [number, number];
 }
 const N = 24;
-export function orbitPoint(sp: Pick<OrbitSpec, 'R' | 'ry' | 'tilt'>, th: number) {
+function orbitPoint(sp: Pick<OrbitSpec, 'R' | 'ry' | 'tilt'>, th: number) {
   const x0 = sp.R * Math.cos(th),
     y0 = sp.R * sp.ry * Math.sin(th);
   return {

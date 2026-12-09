@@ -17,7 +17,7 @@ const FOLD_STATES: readonly (readonly [string, boolean, string])[] = [
   ['focus', false, 'sc-focus'],
 ];
 
-/** 思考的折叠：Fold，头是一枚 soft、accent 的 Tag（里面带 Chevron，箭头在胶囊里面），展开的框是 inset（sm） */
+/** 思考的折叠：Fold，头是一枚 soft、accent 的 Tag（里面带 Chevron，箭头在药丸里面），展开的框是 inset（sm） */
 function MergedThink({ open, cls }: { open: boolean; cls: string }) {
   return (
     <Fold

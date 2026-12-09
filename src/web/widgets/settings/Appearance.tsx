@@ -13,7 +13,7 @@ import type { AppearanceKey } from './schema';
    和别的设置一样用库的设置行；开和关一律是滑动开关。字照 .grill/settings/copy-final.json */
 
 /** 一行：键（右栏选中的是 ap: 加键）、名称、说明、默认值（「关于此项」里写；没有默认值的不写）、控件 */
-export interface AppearanceRow {
+interface AppearanceRow {
   key: AppearanceKey;
   label: string;
   hint?: string;

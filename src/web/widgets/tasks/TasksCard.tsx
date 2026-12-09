@@ -274,7 +274,7 @@ export function TasksCard({ handle }: CardProps) {
       />
     );
   const notice = tasksNotice(phase, true) ?? (
-    <Empty flat title="当前没有任务">
+    <Empty flat title="尚无任务">
       与{name}对话以创建任务
     </Empty>
   );

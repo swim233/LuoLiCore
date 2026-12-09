@@ -47,7 +47,7 @@
   max-width: none;
 }
 .sc-chat-cap {
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
   color: var(--ll-fg-dim);
 }
 .sc-chat-ctl {

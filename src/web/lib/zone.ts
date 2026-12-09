@@ -25,14 +25,14 @@ function formatOf(tz: string | undefined): Intl.DateTimeFormat {
   return f;
 }
 
-export interface Zoned {
+interface Zoned {
   y: number;
   m: number;
   d: number;
   hh: number;
   mm: number;
 }
-export function zoned(ms: number, tz?: string): Zoned {
+function zoned(ms: number, tz?: string): Zoned {
   const parts = formatOf(tz).formatToParts(ms);
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
   return { y: get('year'), m: get('month'), d: get('day'), hh: get('hour'), mm: get('minute') };

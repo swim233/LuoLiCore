@@ -86,7 +86,7 @@ function TasksView({ params, handle }: ViewProps) {
         activeCount={ready ? sections.timed.length + sections.monitors.length : null}
         sections={sections}
         notice={notice}
-        empty={<Empty title="当前没有任务">与{name}对话以创建任务</Empty>}
+        empty={<Empty title="尚无任务">与{name}对话以创建任务</Empty>}
         now={now}
         sel={st.sel}
         conv={conv}

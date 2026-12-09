@@ -22,8 +22,3 @@ export function dropGone() {
   if (s.cur && !db.conv(s.cur)) sessState.set({ cur: null });
   if (s.pv && !db.conv(s.pv)) sessState.set({ pv: null });
 }
-/** 全屏里选中的会话，还在才算；没选过或已经不在是 null */
-export const sessCur = (): string | null => {
-  const c = sessState.get().cur;
-  return c && db.conv(c) ? c : null;
-};

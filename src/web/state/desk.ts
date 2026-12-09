@@ -10,13 +10,13 @@ import { useEffect, useState } from 'react';
 /** 桌面上的四张卡片，按从上到下、从左到右的次序（位置见 styles/desk.css） */
 export const DESK_IDS = ['sessions', 'chat', 'today', 'tasks'] as const;
 
-export interface FullState {
+interface FullState {
   id: string;
   params: FullParams;
   /** 每次进入全屏加一，用来判断异步收尾是不是已经过期 */
   seq: number;
 }
-export interface DeskState {
+interface DeskState {
   /** 最后一次点过、焦点进过的卡片（对话的 Esc 中止看它，见 widgets/chat/chatEsc.ts） */
   activeId: string | null;
   full: FullState | null;
@@ -36,7 +36,7 @@ const defs = new Map<string, WidgetDef & { _offs?: (() => void)[]; _h?: WidgetHa
 export const getDef = (id: string) => defs.get(id);
 
 /* 总线订阅挂在部件上 */
-export type FlashFn = (id: string, kind: 'stream' | 'error') => void;
+type FlashFn = (id: string, kind: 'stream' | 'error') => void;
 export const hooks: {
   flash: FlashFn;
   openFull: (id: string, params?: FullParams) => void;
@@ -81,7 +81,7 @@ export function registerWidget(def: WidgetDef) {
     它不过渡，换了就是新颜色，连接断开、恢复时也不变（这几个部件断开时内容换成了提示，用不到它） */
 export const contentHueOf = (def: WidgetDef): string => def.litHue?.() ?? def.lit.hue;
 /** 部件此刻的光的颜色（光、点、亮边用，写成 --ll-lit-hue，换色走 0.9 秒的过渡）：和核心服务的连接断了（link 的 down）时
-    都是库的「暗着」的灰蓝（--ll-lit-dim-hue），不管原来是什么颜色，点、亮边的光随它变灰；别的时候就是部件自己的颜色 */
+    都是库的「暗着」的灰（--ll-lit-dim-hue），不管原来是什么颜色，点、亮边的光随它变灰；别的时候就是部件自己的颜色 */
 export const DIM_HUE = 'var(--ll-lit-dim-hue)';
 export const hueOf = (def: WidgetDef): string =>
   link.get().phase === 'down' ? DIM_HUE : contentHueOf(def);

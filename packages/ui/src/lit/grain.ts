@@ -1,7 +1,7 @@
 /* 光面的抖动贴图（surfaces/lit.css 的 .ll-lit-grain）：256 像素见方的白噪点，一个像素一颗，透明度在 0～3（/255）之间乱取，
    用来打散暗处光的色阶。贴图照屏幕的像素一比一铺：显示的大小是 256 ÷ devicePixelRatio 个 CSS 像素，不缩放、不做平滑（样式里 image-rendering: pixelated）。
    startLitGrain() 在主线程用 canvas 画一次（点用固定的种子，每次画出来一样），写成 :root 的 --ll-lit-grain（data: 地址，不请求外部地址）和 --ll-lit-grain-size，
-   写在 <head> 里一个 <style id="ll-lit-grain"> 里，和 sky-stars.ts 一样不写 <html> 的行内样式。DPR 变了（浏览器缩放、换屏幕）只重算显示的大小，不重画。
+   写在 <head> 里一个 <style id="ll-lit-grain"> 里，不写 <html> 的行内样式。DPR 变了（浏览器缩放、换屏幕）只重算显示的大小，不重画。
    tokens.css 里这两个变量默认是 none、256px，没有调用时窗口只是没有抖动。
    加载这个模块时不碰 DOM（纯计算和函数）；调 startLitGrain() 才碰。 */
 /** 贴图的边长（设备像素） */

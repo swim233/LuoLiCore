@@ -62,7 +62,7 @@ export function TodayRank({
             })}
           </RowList>
         ) : (
-          !empty && <Empty title="今天还没有回复" />
+          !empty && <Empty title="今天尚无回复" />
         )}
       </ColScroll>
     </Col>

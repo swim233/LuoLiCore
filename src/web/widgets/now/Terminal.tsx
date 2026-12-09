@@ -108,7 +108,7 @@ function ThinkBody({ line }: { line: Line }) {
 }
 
 /* 终端里的一行 */
-export const TermLine = memo(function TermLine({
+const TermLine = memo(function TermLine({
   line,
   ver,
   isNew,

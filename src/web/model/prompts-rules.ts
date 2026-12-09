@@ -25,7 +25,7 @@ export function promptTooLong(text: string): boolean {
   return new TextEncoder().encode(JSON.stringify({ text: body })).length > MAX_PROMPT_BODY;
 }
 
-export type PromptCheck =
+type PromptCheck =
   | { code: 'empty' }
   | { code: 'too-long' }
   | { code: 'missing'; variables: string[] }

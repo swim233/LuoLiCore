@@ -39,7 +39,7 @@ export function activate(id: string) {
   if (desk.get().activeId !== id) desk.set({ activeId: id });
 }
 
-export function flashWidget(id: string, kind: 'stream' | 'error') {
+function flashWidget(id: string, kind: 'stream' | 'error') {
   const f = faces(id);
   const targets: (HTMLElement | null | undefined)[] = [];
   if (f.wrap?.isConnected) targets.push(f.card);
@@ -75,7 +75,7 @@ let fsSeq = 0;
 let fsKey = 0;
 let fsMorph: MorphRec | null = null;
 let fsLifted: HTMLElement | null = null;
-export function setLifted(el: HTMLElement | null) {
+function setLifted(el: HTMLElement | null) {
   if (fsLifted === el) return;
   fsLifted?.removeAttribute('data-lifted');
   fsLifted = el;
@@ -320,7 +320,7 @@ export function closeFull() {
 }
 /* 全屏里用顶部图标切换：外框不动（底色在两个部件之间过渡），旧内容略微缩小、变糊淡出，新内容从略小一点长到原样、从模糊里淡入。
    形变还在走时再点图标：不先跳到终点，而是从此刻的状态改去新的目标（redirectFull） */
-export function switchFull(id: string, params?: FullParams): void {
+function switchFull(id: string, params?: FullParams): void {
   const old = desk.get().full;
   if (!old) return openFull(id, params);
   if (fsMorph && !fsMorph.dead && (fsMorph.kind === 'open' || fsMorph.kind === 'switch'))

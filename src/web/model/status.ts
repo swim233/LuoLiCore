@@ -175,11 +175,11 @@ bus.on('data:reset', () => status.asReplay(() => status.emit()));
 bus.on('conv:add', () => status.conv.size && status.emit());
 bus.on('conv:update', () => status.conv.size && status.emit());
 
-/** 离线时的说明：上次连上 Telegram 的时间；这次启动后还没连上过就这么说 */
+/** 离线时的说明：上次连上 Telegram 的时间；本次启动后尚未连上就这么说 */
 export function lastOnlineText(): string {
-  return status.lastOnlineAt ? '上次在线 ' + fmtTime(status.lastOnlineAt) : '这次启动后还没连上过';
+  return status.lastOnlineAt ? '上次在线 ' + fmtTime(status.lastOnlineAt) : '本次启动后尚未连上';
 }
 
 /* React：订阅汇总后的状态（快照在 emit 时才重算，引用稳定） */
-export const subscribeStatus = (fn: () => void) => bus.on('status', fn);
+const subscribeStatus = (fn: () => void) => bus.on('status', fn);
 export const useStatus = () => useSyncExternalStore(subscribeStatus, () => status.snapshot());

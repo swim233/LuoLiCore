@@ -34,7 +34,7 @@ import { boundApi } from './sync';
    - 自己这一页存好以后随后到的 settings 事件只换值，不再闪一次「已保存」（已保存只由自己的保存产生）。
    数据源是 source.ts 里的 saveSettings、loadSettings，正式构建连真的接口，开发模式在浏览器里模拟。 */
 
-export interface SettingsState {
+interface SettingsState {
   /** 读的状态：loading（第一次的还没回来）、ready、error（第一次就没取到） */
   load: 'loading' | 'ready' | 'error';
   loadError: string;

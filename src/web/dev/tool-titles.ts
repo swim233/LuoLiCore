@@ -1,7 +1,7 @@
 /* 开发模式的模拟数据用的工具显示名（ADR-0019）。正式的显示名写在核心服务各工具的定义里（defineTool 的 title），
    经接口和实时事件给面板；面板不认识工具，这一份只给模拟的服务用，照那边抄。 */
 
-export const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
+const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
   fetch: '抓取网页',
   read_docs: '读取文档',
   call_service: '调用服务',

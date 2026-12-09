@@ -31,7 +31,7 @@ import type { WidgetDef } from '../types';
    对话里的历史消息和「会话」部件一样从服务取（分批，往上翻取更早的），别的标签页发的消息、写入历史的回复经 SSE 推来；
    这个标签页发出的回复，逐字的过程用 useChat 接服务的流画（chatCore.ts），写入历史后同一个气泡改画历史里的。
    全屏：三栏（库的 Col）：左边网页对话的列表和「新对话」，中间这个对话的时间线和输入区，右边这个对话的记忆、任务、信息（RelatedCol，和「会话」的右栏是同一个）；
-   时间线和「会话」的是同一套：两边各留 60、栏头盖在上面，只是自己在右、洛璃在左（没有头像，左边留的 60 空着）。窗口最小宽 1200，不为窄屏另排。 */
+   时间线和「会话」的是同一套：两边各留 60、栏头盖在上面，只是自己在右、洛璃在左（没有头像，左边留的 60 空着）。页面最小宽 1200，不另排更窄的版面。 */
 
 /* 时间线：和「会话」的一样放在主栏里（underHead），气泡按它的宽度算（cqw）；这里的是网页对话，自己在右、洛璃在左 */
 const TL = { className: 'lm-tl cx-tl', underHead: true, gap: 14, label: '对话' } as const;
@@ -57,8 +57,8 @@ function NewLog() {
   const req = creatingReq();
   if (!req)
     return (
-      <LogNote label="对话" title="还没有消息">
-        在下面说点什么吧
+      <LogNote label="对话" title="尚无消息">
+        在下方输入消息以开始对话
       </LogNote>
     );
   return (
@@ -134,7 +134,7 @@ function ChatLog({ convId }: { convId: string }) {
       getSource().loadOlder(convId);
   };
 
-  if (!conv) return <LogNote label="对话" title="没有选中的对话" />;
+  if (!conv) return <LogNote label="对话" title="未选择对话" />;
   // 刚从新对话发出第一句、切过来，消息还没取到（服务的 SSE 不通时 phase 也是 down，但这个请求是通的）：先显示发出的那句和它的回复
   const started = !info || info.state === 'loading' ? startedFrom(convId) : undefined;
   if (started)
@@ -150,13 +150,13 @@ function ChatLog({ convId }: { convId: string }) {
     );
   /* 连不上核心服务时不写「连接中断」（顶栏说过了）：已经取到的消息照样留着；从来没取到过的和取失败同一种写法，「重试」等于「立即重连」（连上后消息自己会取） */
   if (phase === 'down' && info?.state !== 'ready')
-    return <LogNote label="对话" title="这个对话的消息没取到" action={<RetryButton />} />;
+    return <LogNote label="对话" title="消息读取失败" action={<RetryButton />} />;
   if (!info || info.state === 'loading') return <LogNote label="对话" title="加载中…" />;
   if (info.state === 'error')
     return (
       <LogNote
         label="对话"
-        title="这个对话的消息没取到"
+        title="消息读取失败"
         action={
           <Button size="sm" onClick={() => getSource().openConversation(convId)}>
             重试
@@ -182,7 +182,7 @@ function ChatLog({ convId }: { convId: string }) {
       </Notice>
     ) : info.older === 'error' ? (
       <Notice tone="danger" className="log-pill">
-        更早的消息没取到
+        更早的消息读取失败
         <Button size="xs" onClick={() => getSource().loadOlder(convId, true)}>
           重试
         </Button>
@@ -220,7 +220,7 @@ function useInputKey(cur: string | null) {
 }
 
 /* 左栏列表里没有网页对话时：现状一句、下一步一句 */
-const NO_WEB = { title: '还没有网页对话', text: '发出第一句后，对话会出现在这里' };
+const NO_WEB = { title: '尚无网页对话', text: '发出第一句后，对话会出现在这里' };
 
 function ChatView() {
   useBusRev(['chat:switch', 'conv:add', 'conv:update', 'conv:remove', 'data:reset', 'message']);

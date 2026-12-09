@@ -6,7 +6,7 @@
   max-width: 60ch;
   margin: 12px 0 0;
   color: var(--sh-fg2);
-  font-size: 16px;
+  font-size: var(--ll-text-lg);
 }
 .sp-tabs-row {
   display: flex;
@@ -168,15 +168,15 @@
 .sp-presets button {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 28px;
-  padding: 0 12px 0 9px;
+  padding: 0 12px 0 8px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--ll-radius-md);
   background: rgba(8, 10, 24, 0.7);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   color: var(--ll-fg-3);
-  font: 12px var(--ll-font-mono);
+  font: var(--ll-text-sm) var(--ll-font-mono);
   cursor: pointer;
   transition:
     box-shadow 0.25s,
@@ -214,13 +214,13 @@
 .sp-auto-tag {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
+  padding: 0 10px;
+  border-radius: var(--ll-radius-full);
   background: rgba(8, 10, 24, 0.7);
   color: var(--ll-fg-3);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 @keyframes sp-pulse {
   50% {
@@ -241,7 +241,7 @@
   width: 34px;
   height: 34px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--ll-radius-md);
   background: rgba(8, 10, 24, 0.7);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   cursor: pointer;
@@ -274,9 +274,9 @@
   font-variant-numeric: tabular-nums;
 }
 .sp-meter-num i {
-  margin-left: 3px;
+  margin-left: 2px;
   color: var(--ll-fg-dim);
-  font-size: 14px;
+  font-size: var(--ll-text-md);
   font-style: normal;
   font-weight: 400;
 }
@@ -322,7 +322,7 @@
   height: 240px;
   padding: 8px 14px;
   overflow-y: auto;
-  border-radius: 14px;
+  border-radius: var(--ll-radius-lg);
   background: var(--ll-glass-bg);
   box-shadow: var(--ll-glass-edge);
   color: var(--ll-fg-2);
@@ -352,9 +352,9 @@
   box-sizing: border-box;
   width: min(340px, var(--sp-fit));
   padding: 14px 16px;
-  border-radius: 14px;
+  border-radius: var(--ll-radius-lg);
   color: var(--ll-fg-2);
-  font-size: 14px;
+  font-size: var(--ll-text-md);
   line-height: 1.6;
 }
 .sp-md-line {
@@ -366,7 +366,7 @@
 .sp-typed {
   width: min(320px, var(--sp-fit));
   color: var(--ll-fg-2);
-  font-size: 14px;
+  font-size: var(--ll-text-md);
   line-height: 1.6;
 }
 /* 舞台里的内容：两步确认页（按钮加「已确认」）、状态点页（点加状态名）、转圈页、小箭头页、图标页 */
@@ -384,7 +384,7 @@
   gap: 4px;
   margin-left: 14px;
   color: var(--ll-ok);
-  font-size: 13px;
+  font-size: var(--ll-text-md);
   white-space: nowrap;
   opacity: 0;
   transform: translateY(-50%);
@@ -407,7 +407,7 @@
   align-items: center;
   gap: 8px;
   color: var(--ll-fg);
-  font-size: 15px;
+  font-size: var(--ll-text-lg);
 }
 .sp-spin-line {
   display: inline-flex;
@@ -442,13 +442,13 @@
   flex-direction: column;
   width: min(230px, var(--sp-fit));
   min-height: 160px;
-  border-radius: 10px;
+  border-radius: var(--ll-radius-md);
   outline: 1px dashed rgba(200, 210, 255, 0.24);
 }
 /* 骨架条：占满一行的框，宽度由骨架条自己的宽度调 */
 .sp-skel-row {
   width: min(280px, var(--sp-fit));
-  border-radius: 6px;
+  border-radius: var(--ll-radius-sm);
   outline: 1px dashed rgba(200, 210, 255, 0.2);
   outline-offset: 6px;
 }
@@ -526,7 +526,7 @@
 /* ---------- 卡片：调节、用法、相关、代码、属性表 ---------- */
 .sp-card {
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: var(--ll-radius-xl);
   background: var(--sh-card);
   box-shadow: inset 0 0 0 1px var(--sh-line);
 }
@@ -536,11 +536,11 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 48px;
-  padding: 0 10px 0 18px;
+  padding: 0 10px 0 16px;
 }
 .sp-card-head h3 {
   margin: 0;
-  font-size: 14.5px;
+  font-size: var(--ll-text-lg);
   font-weight: 600;
 }
 /* 几张表时，标题后面的组件名 */
@@ -548,13 +548,13 @@
   margin-left: 10px;
   color: var(--sh-dim);
   font-family: var(--ll-font-mono);
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   font-weight: 400;
 }
 .sp-count {
   padding-right: 8px;
   color: var(--sh-dim);
-  font-size: 13px;
+  font-size: var(--ll-text-md);
 }
 /* 调节的格子：按调节卡片自己的宽度排列，宽的时候三列（项不足三个时有几项排几列），窄了两列、一列。
    列数在 Tune.tsx 里按项数算好、经 --sp-tune-3、--sp-tune-2 传进来（repeat 的次数只能是整数，CSS 里算不了 min） */
@@ -584,14 +584,14 @@
   gap: 12px;
   min-height: 48px;
   padding: 6px 10px 6px 14px;
-  border-radius: 12px;
+  border-radius: var(--ll-radius-lg);
   background: var(--sh-cell);
   font-family: var(--ll-font-ui);
 }
 .sp-cell-label {
   flex: none;
   color: var(--sh-fg2);
-  font-size: 13.5px;
+  font-size: var(--ll-text-md);
 }
 .sp-cell-ctl {
   display: flex;
@@ -622,10 +622,10 @@
   gap: 10px;
   height: 46px;
   padding: 0 14px;
-  border-radius: 12px;
+  border-radius: var(--ll-radius-lg);
   background: var(--sh-cell);
   color: var(--sh-fg);
-  font-size: 13.5px;
+  font-size: var(--ll-text-md);
   text-decoration: none;
   transition: background-color var(--ll-dur-hover);
 }
@@ -634,7 +634,7 @@
 }
 .sp-related code {
   color: var(--sh-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 .sp-table-wrap {
   overflow-x: auto;
@@ -643,19 +643,19 @@
 .sp-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: var(--ll-text-md);
   line-height: 1.6;
 }
 .sp-table th {
-  padding: 9px 18px;
+  padding: 8px 16px;
   color: var(--sh-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
 }
 .sp-table td {
-  padding: 12px 18px;
+  padding: 12px 16px;
   border-top: 1px solid var(--sh-line);
   vertical-align: top;
 }
@@ -664,29 +664,29 @@
   width: 26%;
   color: var(--sh-fg);
   font-family: var(--ll-font-mono);
-  font-size: 13px;
+  font-size: var(--ll-text-md);
   white-space: nowrap;
 }
 .sp-table td[data-col='type'] {
   color: var(--ll-tool);
   font-family: var(--ll-font-mono);
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
 }
 .sp-table td[data-col='def'] {
   width: 22%;
   color: var(--sh-fg2);
   font-family: var(--ll-font-mono);
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   white-space: nowrap;
 }
 /* 着色的代码：横向超出时在卡片里滚，不顶出去 */
 .sp-pre {
   margin: 0;
-  padding: 2px 18px 16px;
+  padding: 2px 16px 16px;
   overflow-x: auto;
   color: var(--ll-fg-2);
   font-family: var(--ll-font-mono);
-  font-size: 12.5px;
+  font-size: var(--ll-text-sm);
   line-height: 1.75;
 }
 .sp-pre[data-numbers] {
@@ -811,7 +811,7 @@
 }
 .sp-toast-cap {
   color: var(--ll-fg-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 
 /* 提示气泡页的舞台：一排图标按钮 */

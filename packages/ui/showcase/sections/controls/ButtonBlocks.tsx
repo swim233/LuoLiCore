@@ -1,14 +1,6 @@
 import { useState } from 'react';
 import { Button, Chevron, IconButton } from '../../../src/controls';
-import {
-  IconArrange,
-  IconCheck,
-  IconEdit,
-  IconMax,
-  IconMin,
-  IconRestore,
-  IconX,
-} from '../../../src/icons';
+import { IconCheck, IconEdit, IconMax, IconMin, IconRestore, IconX } from '../../../src/icons';
 import { Stage } from '../../components/Stage';
 import { Group, Matrix, StateTable, useStageKind } from './shared';
 
@@ -72,8 +64,8 @@ export function ButtonBlock() {
       <Stage kind={kind}>
         <div className="sc-row" data-demo="button-icons">
           <Button size="lg">
-            <IconArrange />
-            整理
+            <IconEdit />
+            编辑
           </Button>
           <Button>
             <IconCheck />
@@ -154,8 +146,8 @@ export function IconButtonBlock() {
           <IconButton aria-label="放大">
             <IconMax />
           </IconButton>
-          <IconButton aria-label="整理">
-            <IconArrange />
+          <IconButton aria-label="编辑">
+            <IconEdit />
           </IconButton>
           <IconButton aria-label="关闭">
             <IconX />

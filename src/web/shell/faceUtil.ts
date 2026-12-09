@@ -185,7 +185,7 @@ function scrollDrivenOpacity(a: Animation): number | null {
 
 /* 复制一份桌面上的部件当形变用的内容层：滚动位置、正在跑的动画此刻的样子都照搬，第一帧和原来的一模一样 */
 /* 复制出来的内容层，带着形变要用的几个临时属性：起点的矩形、各处的滚动位置、挂上页面后补滚动位置的函数 */
-export type CloneEl = HTMLElement & {
+type CloneEl = HTMLElement & {
   _rect: Rect;
   _scrolls: [number, number, number][];
   _restore?: () => void;
@@ -244,7 +244,7 @@ export function cloneFace(face: Face): CloneEl {
 }
 /** 滚过的元素：里面哪些后代滚动过（按它们在 querySelectorAll('*') 里的位置记，复制出来的一份里位置一样）、滚到了哪里。
     复制整份窗口之前记下，复制出来的一份挂到页面上以后用 restoreScrolls 设回去：副本在挂上之前没有可滚的高度，设不进去 */
-export function scrollsOf(src: Element): [number, number, number][] {
+function scrollsOf(src: Element): [number, number, number][] {
   const all = src.querySelectorAll('*');
   const out: [number, number, number][] = [];
   for (let i = 0; i < all.length; i++)
@@ -252,7 +252,7 @@ export function scrollsOf(src: Element): [number, number, number][] {
   return out;
 }
 /** 复制出来的一份已经挂在页面上：把滚动位置设回去（scrollsOf 记下的） */
-export function restoreScrolls(clone: Element, scrolls: readonly [number, number, number][]) {
+function restoreScrolls(clone: Element, scrolls: readonly [number, number, number][]) {
   if (!scrolls.length) return;
   const all = clone.querySelectorAll('*');
   for (const [i, t, l] of scrolls)

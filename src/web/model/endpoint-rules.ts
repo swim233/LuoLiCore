@@ -8,7 +8,7 @@ export const BASE_URL = 'LUOLI_BASE_URL';
 export const API_KEY = 'LUOLI_API_KEY';
 export const MODEL = 'LUOLI_MODEL';
 /** 三项，照界面上的次序 */
-export const ENDPOINT = [BASE_URL, API_KEY, MODEL] as const;
+const ENDPOINT = [BASE_URL, API_KEY, MODEL] as const;
 export type EndpointName = (typeof ENDPOINT)[number];
 
 /**

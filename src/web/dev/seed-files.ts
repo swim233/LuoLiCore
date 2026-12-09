@@ -116,7 +116,7 @@ export type SentCaseName =
   | 'partial'
   | 'fail';
 
-export interface SentCase {
+interface SentCase {
   tool: 'send_file' | 'send_text_file';
   /** 工具的参数（给「此刻」、气泡展开时看） */
   input: unknown;

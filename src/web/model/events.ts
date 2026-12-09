@@ -4,7 +4,7 @@ import type { LiveTask } from '../../server/types';
 /* 事件：洛璃服务写进会话的、没有发言人的消息（任务触发、任务超时、监听触发、监听失败）。
    认它只看 message.metadata.event，不能按「没有 author」判断：网页会话里发言人没有 uid，但有名字。
    时间线里不画成气泡，是居中的一行灰字；会话列表的预览、「此刻」也用同一句 */
-export type EventType = NonNullable<MessagePreview['event']>;
+type EventType = NonNullable<MessagePreview['event']>;
 
 const LABEL: Record<EventType, string> = {
   task: '任务触发',

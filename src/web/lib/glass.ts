@@ -10,11 +10,9 @@ import { createStore, useStore } from '@luoli/ui/store';
 export type Glass = 'baked' | 'live';
 
 /** 默认用哪种（改默认值只改这一处） */
-export const GLASS_DEFAULT: Glass = 'live';
+const GLASS_DEFAULT: Glass = 'live';
 
 const glass = createStore<{ mode: Glass }>({ mode: GLASS_DEFAULT });
-/** 现在用哪种 */
-export const glassMode = (): Glass => glass.get().mode;
 /** 组件里订阅：改了就重新渲染，挂着的气泡当场换 */
 export const useGlassMode = (): Glass => useStore(glass, (s) => s.mode);
 export function setGlass(mode: Glass) {

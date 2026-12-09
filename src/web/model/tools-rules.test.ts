@@ -393,7 +393,7 @@ describe('服务的状态', () => {
 
   it('监听任务的一行：个数大于 0、等于 0、接口没给', () => {
     expect(monitorLine(3)).toBe('3 个监听任务正在使用此服务');
-    expect(monitorLine(0)).toBe('没有监听任务使用此服务');
+    expect(monitorLine(0)).toBe('无监听任务使用此服务');
     expect(monitorLine(undefined)).toBeUndefined();
   });
 

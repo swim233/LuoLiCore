@@ -38,21 +38,6 @@ export function endedTasks(now = Date.now()): TaskRow[] {
     .sort((a, b) => ended(b) - ended(a) || b.id - a.id);
 }
 
-export interface TaskGroup {
-  conv: TaskRow['conversation'];
-  tasks: TaskRow[];
-}
-/** 按会话分组：组按组里最近的下次到点排，组内也按下次到点排 */
-export function groupTasks(tasks: TaskRow[]): TaskGroup[] {
-  const groups = new Map<string, TaskGroup>();
-  for (const t of tasks) {
-    let g = groups.get(t.conversation.id);
-    if (!g) groups.set(t.conversation.id, (g = { conv: t.conversation, tasks: [] }));
-    g.tasks.push(t);
-  }
-  return [...groups.values()].sort((a, b) => due(a.tasks[0]) - due(b.tasks[0]));
-}
-
 /** 怎么结束的：一次性任务正常到点、超时都是 done，到点次数为 0、没有上次到点的是超时结束的。
     监听任务没有约好的时刻，不存在超时：它 done 就是过了截止日期，一次都没触发过也是「已完成」 */
 export type EndKind = 'done' | 'missed' | 'cancelled';
@@ -80,7 +65,7 @@ export function scheduleLine(t: TaskRow, tz = serverZone()): string {
 
 /** 上次检查的情况：还没查过、查得通（上次查通的时刻）、现在查不到（从什么时候起、最近一次的原因）。
     服务给的 failing 优先：查不到时 lastCheckedAt 也是最近那次失败的检查，不能当成「查得通」 */
-export type CheckState =
+type CheckState =
   | { kind: 'never' }
   | { kind: 'ok'; at: number }
   | { kind: 'failing'; since: number; reason: string };
@@ -124,7 +109,7 @@ function beforeFailure(m: TaskMonitor): string {
 }
 
 /** 展开里「上次执行」那一段的一行；failing 的那行标成出错的样子 */
-export type CheckLine = { text: string; failing?: true };
+type CheckLine = { text: string; failing?: true };
 
 /** 最近一次查通时 items 的路径不存在：不写「正常」，写明按 0 条处理 */
 const missingText = (at: string) => `${at}，items 的路径在返回数据中不存在，按 0 条处理`;

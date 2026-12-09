@@ -4,7 +4,7 @@
   grid-template-columns: auto repeat(5, max-content);
   justify-items: start;
   align-items: center;
-  gap: 12px 18px;
+  gap: 12px 16px;
   justify-content: start;
   /* 窄屏放不下五列时横向滚动，不被舞台裁掉 */
   max-width: 100%;
@@ -12,7 +12,7 @@
 }
 .sc-dd-states > span {
   color: var(--ll-fg-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
   white-space: nowrap;
 }
 /* 静态摆出来的状态：强制悬停、强制焦点环（真的悬停、焦点由库的样式给，这里只是同样的样子写成类名，好并排看） */
@@ -29,18 +29,7 @@
   outline: 2px solid var(--ll-accent);
   outline-offset: var(--ll-space-2);
 }
-.sc-dd-cells {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 22px 34px;
-}
-.sc-dd-cap {
-  max-width: 260px;
-  color: var(--ll-fg-dim);
-  font-size: 12px;
-  line-height: 1.5;
-}
+
 .sc-dd-bound {
   position: relative;
   box-sizing: border-box;
@@ -74,7 +63,7 @@
   top: 50%;
   translate: -50% -50%;
   color: var(--ll-fg-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
   text-align: center;
   pointer-events: none;
 }
@@ -91,5 +80,5 @@
 .sc-dd-sizes-row > span {
   width: 96px;
   color: var(--ll-fg-dim);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }

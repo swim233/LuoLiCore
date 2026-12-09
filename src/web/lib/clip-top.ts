@@ -22,7 +22,7 @@ export function firstShown(
   return Math.max(0, i);
 }
 
-export function clipTop(box: HTMLElement, list: HTMLElement, fade: number, noCont: boolean): void {
+function clipTop(box: HTMLElement, list: HTMLElement, fade: number, noCont: boolean): void {
   const kids = [...list.children] as HTMLElement[];
   for (const k of kids) k.removeAttribute('data-clip');
   if (!kids.length) return;

@@ -185,7 +185,7 @@ export function TaskMain({
                   onPick={onPick}
                 />
                 {!sections.timed.length && !sections.monitors.length && (
-                  <Empty flat title="没有进行中的任务" />
+                  <Empty flat title="无进行中的任务" />
                 )}
                 {sections.ended.length > 0 && (
                   <section className="tk-sec" aria-label="已结束">

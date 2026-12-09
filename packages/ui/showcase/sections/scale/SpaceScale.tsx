@@ -4,7 +4,7 @@ import { CopyName } from '../../components/CopyName';
 import { ProposalCells, SpecialCells } from '../../components/Proposal';
 import { SPACE_KEEP, SPACE_OTHER, SPACE_STATS } from '../../data/scale-stats';
 import { nearestTier, spaceTiers } from '../../lib/tiers';
-import { CapSample, ChipsSample, ConvSample, TodaySample } from './samples';
+import { ConvSample, TodaySample } from './samples';
 
 /* 间距：每档一个条块，一张对照表（gap 和内边距），几个对比块 */
 
@@ -16,13 +16,6 @@ const PAIRS: {
   where: string;
   render: (v: string) => ReactNode;
 }[] = [
-  {
-    kind: 'padding',
-    px: 18,
-    what: '胶囊的右内边距',
-    where: '收起来的部件、窗口标题栏、「此刻」的头部',
-    render: (v) => <CapSample right={v} />,
-  },
   {
     kind: 'gap',
     px: 22,
@@ -36,13 +29,6 @@ const PAIRS: {
     what: '会话列表一行的上下内边距',
     where: '会话列表的一行、任务的一行',
     render: (v) => <ConvSample padV={v} />,
-  },
-  {
-    kind: 'padding',
-    px: 11,
-    what: '尺寸按钮的左右内边距',
-    where: '窗口的尺寸按钮、「此刻」的标签、对话选会话的按钮',
-    render: (v) => <ChipsSample padX={v} />,
   },
 ];
 

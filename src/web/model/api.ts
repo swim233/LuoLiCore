@@ -71,10 +71,10 @@ export interface Api {
 }
 
 /** 核心服务回 400 时带的原因：改设置、测试连接给的是 SettingProblemItem（有 name），保存提示词给的是 PromptProblem */
-export type ApiProblem = SettingProblemItem | PromptProblem;
+type ApiProblem = SettingProblemItem | PromptProblem;
 
 /** 记忆的接口出错时带的代号和用得上的数（code、chars、ref）；别的接口没有 */
-export type ApiErrorExtra = Partial<Pick<MemoryErrorResponse, 'code' | 'chars' | 'ref'>>;
+type ApiErrorExtra = Partial<Pick<MemoryErrorResponse, 'code' | 'chars' | 'ref'>>;
 
 export class ApiError extends Error {
   constructor(

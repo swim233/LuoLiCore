@@ -40,7 +40,7 @@ export interface StateCell {
   node: ReactNode;
 }
 
-/** 各状态摆一格一格的（每格上面写状态名），舞台垫夜空 */
+/** 各状态摆一格一格的（每格上面写状态名），舞台垫光面 */
 export function StateGrid({
   name,
   cells,

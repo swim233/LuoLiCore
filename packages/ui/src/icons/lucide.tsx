@@ -173,7 +173,7 @@ export const IconTrash = make(
   </>,
 );
 
-/** 下载，一个向下的箭头落在托盘里（Lucide download） */
+/** 下载，一个向下的箭头落在一个浅盘里（Lucide download） */
 export const IconDownload = make(
   'IconDownload',
   <>

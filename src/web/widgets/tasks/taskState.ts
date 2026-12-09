@@ -11,4 +11,3 @@ export const taskState = createStore<{
 export const pickTaskConv = (conv: string | null) => taskState.set({ conv });
 export const pickTask = (sel: number | null) => taskState.set({ sel });
 export const toggleEnded = () => taskState.set({ endedOpen: !taskState.get().endedOpen });
-export const resetTaskState = () => taskState.set({ conv: null, sel: null, endedOpen: false });

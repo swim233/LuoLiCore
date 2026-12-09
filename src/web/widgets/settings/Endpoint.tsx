@@ -195,7 +195,7 @@ function ProbeNote({ drafted }: { drafted: boolean }) {
     case 'ok':
       return (
         <>
-          <Dot tone="ok" /> 连接正常 · {probe.model} · {probe.seconds} 秒
+          <Dot tone="ok" /> 连接成功 · {probe.model} · {probe.seconds} 秒
         </>
       );
     case 'fail':
@@ -226,7 +226,7 @@ export async function applyDrafts() {
     return;
   }
   toast('已保存，自下一次回复起生效');
-  if (out.key) toast(out.key === 'replaced' ? 'API key 已替换' : 'API key 已清除');
+  if (out.key) toast(out.key === 'replaced' ? '已替换：API key' : '已清除：API key');
 }
 
 /** 接口三项这一节（三行、底下一条） */

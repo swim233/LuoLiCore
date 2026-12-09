@@ -16,7 +16,7 @@ export const PIECES = FRAME_MODE === 'pieces';
 /* ?reverse=snap：反向用原来干脆折返的做法（整段时长、同一条缓动、不带速度），留给对比。默认是带着速度、按距离缩放时长的 glide */
 export const REVERSE_SNAP = new URLSearchParams(location.search).get('reverse') === 'snap';
 /* 反向的最短时长（毫秒）：按要走的距离缩放，但不短于这个 */
-export const REV_MIN = 180;
+const REV_MIN = 180;
 /* 往目标方向接着走时，起点斜率（以 d 为单位）的上限：超过 3，Hermite 会冲过目标 */
 const REV_FWD_SLOPE = 3;
 /* 往回折时，转折前外框多往原方向走的距离上限（占整段行程的比例）。开头就按 Esc 要马上收回，多走一截会让人觉得 Esc 没反应：
@@ -99,7 +99,7 @@ export interface MorphRec {
 }
 export const morphStore = createStore<{ list: MorphRec[]; rev: number }>({ list: [], rev: 0 });
 let keySeq = 0;
-export const sstep = (x: number, a: number, b: number) => {
+const sstep = (x: number, a: number, b: number) => {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -434,7 +434,7 @@ function runWaiters() {
   }
 }
 /* 到达一端：清理外框和内容层，回调收尾 */
-export function finishMorph(m: MorphRec, dir: 0 | 1 = m.dir) {
+function finishMorph(m: MorphRec, dir: 0 | 1 = m.dir) {
   if (m.dead) return;
   m.dead = true;
   clearTimeout(m.doneTimer);

@@ -18,7 +18,7 @@ import { useAssistantName } from '../../model/who';
    - 人（群里的、网页会话里的，都一样）的气泡靠左，洛璃的靠右；人的头像（28）在气泡左边留出的一条里，同一个人连着说的只有第一条带头像和名字；
    - 两处只差外面那一层：留白的宽度、滚不滚、淡出的边。 */
 
-export type Who = { id: string; name: string } | null;
+type Who = { id: string; name: string } | null;
 
 /** 一条消息的发言人：只有人说的（不是洛璃、不是事件）有，其余是 null */
 export function peerOf(row: MsgRow): Who {

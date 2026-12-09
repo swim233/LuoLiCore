@@ -15,7 +15,7 @@ import { getSource } from './source';
      提示词送原来的内容），不出行上的「已保存」；密钥没有撤销（面板不知道原来的值）；
    - 恢复的那一项正好有草稿（接口三项、提示词）时草稿不动：存着的值变了，草稿照旧，两边一样了就不再算草稿（见 endpoint.ts、prompts.ts）。 */
 
-export interface RestoreState {
+interface RestoreState {
   /** 正在恢复的行（ChangedRow.key） */
   busy: Record<string, true>;
   /** 没恢复成的原因 */
@@ -76,7 +76,7 @@ function fail(row: ChangedRow, e: unknown) {
   }));
 }
 
-export type RestoreOutcome =
+type RestoreOutcome =
   /** 恢复了；undo 是「撤销」要做的事（密钥没有） */
   { ok: true; undo?: () => Promise<boolean> } | { ok: false };
 

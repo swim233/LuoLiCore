@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Count, Dot, Tab, TabList, TabPanel, Tabs } from '../../../src/controls';
-import { IconArrange, IconEye, IconSearch } from '../../../src/icons';
+import { IconCheck, IconEye, IconSearch } from '../../../src/icons';
 import { Stage } from '../../components/Stage';
 import { Group, Matrix, useStageKind } from './shared';
 
@@ -15,7 +15,7 @@ const NAV = ['外观', '人设', '内置提示词', '白名单'] as const;
 const FS_TABS = [
   ['会话', IconSearch],
   ['对话', IconEye],
-  ['整理', IconArrange],
+  ['任务', IconCheck],
 ] as const;
 
 export function TabsBlock() {

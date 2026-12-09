@@ -116,7 +116,7 @@ function entriesOf(convId: string, unreadSeq: number | null): Entry[] {
   if (!list.length)
     out.push({
       key: 'empty',
-      node: <Empty title="还没有消息">有人发言后会出现在这里</Empty>,
+      node: <Empty title="尚无消息">有人发言后会出现在这里</Empty>,
     });
   if (status.conv.has(convId)) out.push({ key: 'typing', node: <TypingView side="end" /> });
   return out;
@@ -233,14 +233,14 @@ export function Timeline({ convId }: { convId: string | null }) {
       {text}
     </LogNote>
   );
-  if (!convId || !conv) return note('没有选中的会话', '从左边选一个');
+  if (!convId || !conv) return note('未选择会话', '在左栏选择一个会话');
   // 连不上、消息又没取到过：和取失败同一种写法，「重试」等于「立即重连」（连上后消息自己会取）
   if (phase === 'down' && info?.state !== 'ready')
-    return note('这个会话的消息没取到', undefined, <RetryButton />);
+    return note('消息读取失败', undefined, <RetryButton />);
   if (!info || info.state === 'loading') return note('加载中…');
   if (info.state === 'error')
     return note(
-      '这个会话的消息没取到',
+      '消息读取失败',
       info.error,
       <Button size="sm" onClick={() => getSource().openConversation(convId)}>
         重试
@@ -301,7 +301,7 @@ export function Timeline({ convId }: { convId: string | null }) {
       </Notice>
     ) : info.older === 'error' ? (
       <Notice tone="danger" className="log-pill">
-        更早的消息没取到
+        更早的消息读取失败
         <Button size="xs" onClick={() => getSource().loadOlder(convId, true)}>
           重试
         </Button>

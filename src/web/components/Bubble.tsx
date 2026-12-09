@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef } from 'react';
 import { ChatBubble } from '@luoli/ui/chat';
-import type { ChatBubbleProps } from '@luoli/ui/chat';
+import type { ChatBubbleProps, ChatRole } from '@luoli/ui/chat';
 import { attachBubbleSky } from './bubble-sky';
 import { useGlassMode } from '../lib/glass';
 
@@ -10,10 +10,11 @@ import { useGlassMode } from '../lib/glass';
    - 预先糊好：气泡里垫一层窗口光面此刻的样子（.bubble-sky，经库的 glass.layer 放进气泡里第一个子元素的位置，画法见 lib/winSky.ts），位置的对齐见 bubble-sky.ts。
      正式页面里不用它，只有开发模式的演示控制面板里能整个切过去（用来对比和验收）。
    每个气泡自己订阅这个选择，切换时当场换（同一次提交里换掉那个元素、挂上或摘掉对位）。
+   只有助手的气泡有毛玻璃（只有它的底是半透明的，别人、自己的是实色的渐变，糊开的画面被盖住，开关各截一张比过没有差别），别的角色不生成这一层。
    「正在回复」的气泡（sessions/Timeline.tsx 的 TypingView）也用它，和有内容的气泡一样糊。
    实时模糊有个限制：气泡的祖先（窗口那层星空以内、气泡以外）带 opacity < 1 时，气泡拿不到窗口的星空，模糊没有了，那层淡完的一瞬又突然糊上。
    气泡自己的出现动画已经放在气泡自己身上（库的 ll-msg-in-*），所以不会有整层淡入淡出盖在气泡上面。 */
-export function useGlass() {
+export function useGlass(role: ChatRole = 'assistant') {
   const blur = useGlassMode() === 'live';
   const sky = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -22,13 +23,16 @@ export function useGlass() {
   return {
     /** 实时模糊：库的气泡带 data-blur，自己糊 */
     blur,
-    /** 气泡里的第一个子元素：预先糊好时是那层星空，实时模糊时没有 */
-    layer: blur ? null : <span className="bubble-sky" ref={sky} aria-hidden="true" />,
+    /** 气泡里的第一个子元素：预先糊好时是那层星空，实时模糊时没有；只有助手的气泡有毛玻璃，别的角色不生成 */
+    layer:
+      blur || role !== 'assistant' ? null : (
+        <span className="bubble-sky" ref={sky} aria-hidden="true" />
+      ),
   };
 }
 
 /** 一条消息：库的气泡加上面板的毛玻璃做法（四处调用各自传角色 role 和靠哪边 side） */
 export const MsgBubble = memo(function MsgBubble(props: Omit<ChatBubbleProps, 'glass'>) {
-  const glass = useGlass();
+  const glass = useGlass(props.role);
   return <ChatBubble {...props} glass={glass} />;
 });

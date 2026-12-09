@@ -80,14 +80,14 @@ export const failRatio = (failed: number, replies: number) =>
 export const failRateLine = (failed: number, replies: number): string | null =>
   failed + replies > 0 ? `失败率 ${pctText(failRatio(failed, replies))}` : null;
 
-export type PurposeKey = 'reply' | 'summary' | 'curate';
+type PurposeKey = 'reply' | 'summary' | 'curate';
 /** 三种用途在界面上的叫法，按横条里的顺序 */
-export const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [
+const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [
   ['reply', '回复'],
   ['summary', '摘要'],
   ['curate', '整理记忆'],
 ];
-export interface PurposeRow {
+interface PurposeRow {
   key: PurposeKey;
   label: string;
   input: number;

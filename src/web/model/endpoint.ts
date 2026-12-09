@@ -30,7 +30,7 @@ export type ProbeState =
   | { phase: 'ok'; model: string; seconds: string }
   | { phase: 'fail'; error: string };
 
-export interface EndpointState {
+interface EndpointState {
   drafts: EndpointDrafts;
   /** 正在输入的那一项：它的草稿不被「和存着的一样」去掉 */
   focused: EndpointName | null;

@@ -2,7 +2,7 @@ import { checkLines, dueSentence } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
 
 /** 「上次执行」里的一行：failing 是出错色，dim 是最淡的（触发了几次） */
-export interface LastRunLine {
+interface LastRunLine {
   text: string;
   failing?: boolean;
   dim?: boolean;

@@ -25,11 +25,11 @@ import { placeSlots } from './place';
    以及把它们按先后排成一串条目（chatItems）。全屏的对话（Chat.tsx，用虚拟滚动的时间线）和桌面上的对话卡片（ChatCard.tsx）共用。 */
 
 /* 输入框还没有任何对话时（新对话）用的占位：没有消息的 Chat */
-export const NO_CHAT = new Chat<ChatMessage>({ messages: [] });
+const NO_CHAT = new Chat<ChatMessage>({ messages: [] });
 
 /** 出错的回复下面的一行：「原因：…」（服务推来的那一句，没有就不出）和「重试」（让洛璃对着同样的历史再回复一次，不用重新打字；
     只在最后一条是出错的回复、没有在生成时有）。两样都没有时没有这一行 */
-export function ReplyErr({
+function ReplyErr({
   convId,
   lastSeq,
   reason,
@@ -60,7 +60,7 @@ export function ReplyErr({
 
 /** 用户（自己）的一条消息：名字取这条消息自己存的发言人（和时间线一样，以后改了 LUOLI_WEB_NAME，旧消息照旧）；
     生成中发的、还没被回复看到的标「排队中」 */
-export const UserBubble = memo(function UserBubble({
+const UserBubble = memo(function UserBubble({
   row,
   queued,
   isNew,
@@ -88,7 +88,7 @@ export const UserBubble = memo(function UserBubble({
 
 /** 刚发出的那条消息：还没有历史里的行时（新对话切过来、消息还没取到）先显示它（只有预览）。
     名字取服务告诉的网页发言人（和写进历史后的 UserBubble 是同一个名字、同一个颜色，换过去不闪） */
-export function PendingBubble({ req }: { req: Req }) {
+function PendingBubble({ req }: { req: Req }) {
   const me = useWebAuthor();
   return (
     <MsgBubble
@@ -112,7 +112,7 @@ export function PendingBubble({ req }: { req: Req }) {
  * 同一个气泡（同一个键）从逐字出的样子变成历史里的样子，不重建：折叠的展开状态、逐字落下的字都留着。
  * 没有 req 时 useChat 接一个空的 Chat（hook 不能有条件地调用）
  */
-export const ReplyBubble = memo(function ReplyBubble({
+const ReplyBubble = memo(function ReplyBubble({
   convId,
   row,
   req,
@@ -174,7 +174,7 @@ export const ReplyBubble = memo(function ReplyBubble({
   );
 });
 
-export function SegLine({ convId }: { convId: string }) {
+function SegLine({ convId }: { convId: string }) {
   const seg = db.segs(convId)[0];
   if (!seg) return null;
   return (
@@ -190,7 +190,7 @@ export function SegLine({ convId }: { convId: string }) {
 
 export const emptyItem = (): LogItem => ({
   key: 'empty',
-  node: <Empty title="还没有消息">在下面说点什么吧</Empty>,
+  node: <Empty title="尚无消息">在下方输入消息以开始对话</Empty>,
 });
 
 /* 刚发出的第一句和它的回复：新对话发出以后，服务回应（收下）之前；收下后对话马上换成这个会话，但它的消息还没取到时也先这样显示 */

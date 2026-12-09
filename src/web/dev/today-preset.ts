@@ -23,7 +23,7 @@ interface PresetData {
 }
 
 /** 档位的数据；「实际」没有（照模拟的调用记录） */
-export function presetData(p: TodayPreset): PresetData | null {
+function presetData(p: TodayPreset): PresetData | null {
   switch (p) {
     case 'actual':
       return null;

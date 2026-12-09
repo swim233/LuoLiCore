@@ -505,7 +505,7 @@ describe('列表行的用法', () => {
 
 describe('小件的用法', () => {
   it('每一样都有用法和引入；没有的值当第一样', () => {
-    for (const which of ['pick', 'new', 'summary', 'fresh', 'queued', 'tray']) {
+    for (const which of ['pick', 'new', 'summary', 'fresh', 'queued']) {
       const v: SmallValues = { which };
       expect(smallUsage(v).length).toBeGreaterThan(0);
       expect(smallImports(v)).toContain('@luoli/ui/');
@@ -514,8 +514,8 @@ describe('小件的用法', () => {
   });
   it('用到哪个控件就引哪个', () => {
     expect(smallImports({ which: 'fresh' })).toBe(`import { Badge } from '@luoli/ui/controls';`);
-    expect(smallImports({ which: 'tray' })).toContain(
-      `import { IconSearch } from '@luoli/ui/icons';`,
+    expect(smallImports({ which: 'summary' })).toBe(
+      `import { Button, Chevron } from '@luoli/ui/controls';`,
     );
     expect(smallUsage({ which: 'queued' })).toBe('<Tag>排队中</Tag>');
   });

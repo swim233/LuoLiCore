@@ -16,7 +16,7 @@ import type { MsgRow } from './types';
    气泡里她调用工具的位置直接显示文件；还在调用、出错、没有 ui 的照旧是工具那一行。 */
 
 /** 思考用了几秒：毫秒四舍五入，至少 1 秒 */
-export const secOf = (ms: number | null | undefined) =>
+const secOf = (ms: number | null | undefined) =>
   typeof ms === 'number' ? Math.max(1, Math.round(ms / 1000)) : undefined;
 
 /** 历史消息 → 块 */

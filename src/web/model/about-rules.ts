@@ -8,7 +8,7 @@ import { isValueItem } from './settings-rules';
    密钥任何时候不显示值，只写「已设置」「未设置」。 */
 
 /** 一项设置在面板里的名称、说明、单位（照 schema.ts 的 FieldDef） */
-export interface AboutField {
+interface AboutField {
   name: string;
   label: string;
   desc?: string;
@@ -16,7 +16,7 @@ export interface AboutField {
 }
 
 /** 表的一行：名目在左、内容在右；mono 是内容用等宽字（环境变量名） */
-export interface AboutRow {
+interface AboutRow {
   k: string;
   v: string;
   mono?: boolean;

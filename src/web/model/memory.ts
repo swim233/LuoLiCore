@@ -35,7 +35,7 @@ export interface MemoryList {
   stale: boolean;
 }
 
-export interface MemoryState {
+interface MemoryState {
   lists: Record<string, MemoryList>;
   /** 进行中的操作，键见 opKey */
   busy: Record<string, true>;
@@ -84,7 +84,7 @@ function patchList(convId: string, patch: Partial<MemoryList>) {
   }));
 }
 
-export const limitsOf = (convId: string): MemoryLimits =>
+const limitsOf = (convId: string): MemoryLimits =>
   memory.get().lists[convId]?.limits ?? DEFAULT_LIMITS;
 
 /* ---------- 读 ---------- */
@@ -220,7 +220,7 @@ export function resyncMemories() {
 /* ---------- 操作 ---------- */
 
 /** 一个操作的结果：成功带接口的返回，没成功带面板的字 */
-export type OpResult<T> = { ok: true; value: T } | { ok: false; message: string };
+type OpResult<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /** 没成功的原因换成面板的字：有代号按代号；没有代号的 4xx（参数不对、请求体太大）写服务说的那一句；连不上、5xx 是「核心服务未响应」 */
 export function failureText(op: MemoryOp, e: unknown, limits: MemoryLimits): string {

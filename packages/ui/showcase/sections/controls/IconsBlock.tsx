@@ -2,7 +2,6 @@ import type { ComponentType, SVGProps } from 'react';
 import {
   IconAlert,
   IconArchive,
-  IconArrange,
   IconCheck,
   IconChevronDown,
   IconChevronLeft,
@@ -46,7 +45,6 @@ const HAND: readonly (readonly [string, string, Icon])[] = [
   ['IconMin', '缩小', IconMin],
   ['IconMax', '放大', IconMax],
   ['IconRestore', '还原', IconRestore],
-  ['IconArrange', '整理', IconArrange],
   ['IconGrip', '拖动的把手', IconGrip],
   ['IconPlay', '播放（实心三角）', IconPlay],
   ['IconPause', '暂停（两条竖）', IconPause],
@@ -135,7 +133,6 @@ export function IconsBlock() {
           {[
             ['手写', IconMax],
             ['手写', IconRestore],
-            ['手写', IconArrange],
             ['Lucide', IconPlus],
             ['Lucide', IconCheck],
             ['Lucide', IconChevronDown],

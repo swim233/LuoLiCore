@@ -15,7 +15,7 @@ import { toast } from '../../state/ui';
 const UNDO_MS = 6000;
 
 /** 撤销：成功一句「已撤销」，没成功写原因（凭据失效、编号被占、已满……） */
-export async function undoRemoval(convId: string, token: string) {
+async function undoRemoval(convId: string, token: string) {
   const res = await undoMemories(convId, token);
   if (!res) return;
   if (res.ok) toast(UNDONE_TOAST);

@@ -96,13 +96,13 @@ function frame() {
   raf = requestAnimationFrame(frame);
 }
 /** 位置可能变了（滚动、条目重新排、挂上了新的气泡）：接下来的几帧里每帧量一次 */
-export function touchSky(hold = HOLD) {
+function touchSky(hold = HOLD) {
   if (!skies.size) return;
   until = Math.max(until, performance.now() + hold);
   if (!raf) raf = requestAnimationFrame(frame);
 }
 /** 现在就量一次（调用的地方已经在布局之后、绘制之前：ResizeObserver 的回调里） */
-export function flushSky() {
+function flushSky() {
   if (skies.size) flush();
 }
 

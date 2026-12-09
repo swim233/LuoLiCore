@@ -170,7 +170,7 @@ export function toolPart(callId: string, t: ToolSpec) {
   };
 }
 /** 别的工具的一次调用（演示记忆等工具）：参数、结果的文字、核心服务给的摘要 */
-export interface CallSpec {
+interface CallSpec {
   name: string;
   input: Record<string, unknown>;
   output: string;
@@ -178,7 +178,7 @@ export interface CallSpec {
   ms?: number;
 }
 /** 别的工具的一次成功的调用：真实的 part，加结果长度、显示名、摘要、耗时 */
-export function callPart(callId: string, c: CallSpec) {
+function callPart(callId: string, c: CallSpec) {
   const info: ToolResultInfo = {
     chars: c.output.length,
     truncated: false,
@@ -200,7 +200,7 @@ export function callPart(callId: string, c: CallSpec) {
 /** fetch 给界面看的一句话：网址加页面标题（演示数据里标题就是 summary 的开头一段） */
 export const toolSummary = (t: { url: string; summary: string }) =>
   t.summary ? `${t.url} · ${t.summary}` : t.url;
-export interface AOpts {
+interface AOpts {
   think?: [string, number];
   tool?: ToolSpec;
   /** fetch 之后再调的工具（演示记忆等工具），按先后 */

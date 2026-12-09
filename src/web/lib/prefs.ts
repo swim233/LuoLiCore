@@ -8,7 +8,7 @@ import { getMotionMode, setMotionMode } from '@luoli/ui/motion';
 const PREFS_KEY = 'luoli-webui-demo-prefs-v2';
 const stored: Record<string, unknown> =
   storage.get<Record<string, unknown> | null>(PREFS_KEY, {}) || {};
-export interface Prefs {
+interface Prefs {
   fps: boolean;
 }
 export const prefs = createStore<Prefs>({

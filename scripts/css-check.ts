@@ -11,12 +11,13 @@ export interface Violation {
   reason: string;
 }
 
-/** 基线清单的一条：某个文件里某个属性写了某个值，现有几处 */
+/** 基线清单的一条：某个文件里某个属性写了某个值，现有几处；note 写为什么清不掉（改到刻度上会怎样） */
 export interface BaselineEntry {
   file: string;
   prop: string;
   value: string;
   count: number;
+  note?: string;
 }
 
 /* ---------- 刻度 ---------- */
@@ -52,6 +53,38 @@ const SPACING_PROPS = new Set([
   'gap',
   'row-gap',
   'column-gap',
+  'grid-gap',
+  'grid-row-gap',
+  'grid-column-gap',
+  'scroll-padding',
+  'scroll-padding-top',
+  'scroll-padding-right',
+  'scroll-padding-bottom',
+  'scroll-padding-left',
+  'scroll-padding-block',
+  'scroll-padding-inline',
+  'scroll-padding-block-start',
+  'scroll-padding-block-end',
+  'scroll-padding-inline-start',
+  'scroll-padding-inline-end',
+  'scroll-margin',
+  'scroll-margin-top',
+  'scroll-margin-right',
+  'scroll-margin-bottom',
+  'scroll-margin-left',
+  'scroll-margin-block',
+  'scroll-margin-inline',
+  'scroll-margin-block-start',
+  'scroll-margin-block-end',
+  'scroll-margin-inline-start',
+  'scroll-margin-inline-end',
+  'inset',
+  'inset-block',
+  'inset-inline',
+  'inset-block-start',
+  'inset-block-end',
+  'inset-inline-start',
+  'inset-inline-end',
 ]);
 const RADIUS_PROPS = new Set([
   'border-radius',
@@ -436,13 +469,32 @@ export interface UpdatePlan {
   additions: BaselineEntry[];
 }
 
-/** 重写清单：旧清单存在时，只许变小（不许多出条目、不许某条的处数变多）；没有旧清单（第一次生成）时照现状写 */
+/** 重写清单：旧清单存在时，只许变小（不许多出条目、不许某条的处数变多），留下的条目带着旧清单里的说明；没有旧清单（第一次生成）时照现状写 */
 export function planUpdate(violations: Violation[], old: BaselineEntry[] | null): UpdatePlan {
   const entries = toBaseline(violations);
   if (!old) return { entries, additions: [] };
-  const oldMap = new Map(old.map((e) => [keyOf(e), e.count]));
-  const additions = entries.filter((e) => e.count > (oldMap.get(keyOf(e)) ?? 0));
-  return { entries: additions.length ? null : entries, additions };
+  const oldMap = new Map(old.map((e) => [keyOf(e), e]));
+  const additions = entries.filter((e) => e.count > (oldMap.get(keyOf(e))?.count ?? 0));
+  if (additions.length) return { entries: null, additions };
+  return {
+    entries: entries.map((e) => {
+      const note = oldMap.get(keyOf(e))?.note;
+      return note ? { ...e, note } : e;
+    }),
+    additions,
+  };
+}
+
+/** 清单里没有写说明的条目：清不掉的每一条都要写明为什么清不掉 */
+export function unexplained(baseline: BaselineEntry[]): BaselineEntry[] {
+  return baseline.filter((e) => !e.note?.trim());
+}
+
+/** 没有说明的条目写成报错：一条一行 */
+export function formatUnexplained(entries: BaselineEntry[]): string[] {
+  return entries.map(
+    (e) => `清单里没有说明：${e.file} 的 ${e.prop}: ${e.value}（写上为什么清不掉，或者改到刻度上）`,
+  );
 }
 
 /** 清单的文件格式：一条一行，改动一眼看得出 */
@@ -460,9 +512,12 @@ export function parseBaseline(text: string): BaselineEntry[] {
       typeof o.file !== 'string' ||
       typeof o.prop !== 'string' ||
       typeof o.value !== 'string' ||
-      typeof o.count !== 'number'
+      typeof o.count !== 'number' ||
+      (o.note !== undefined && typeof o.note !== 'string')
     )
       throw new Error(`清单里有一条写得不对：${JSON.stringify(e)}`);
-    return { file: o.file, prop: o.prop, value: o.value, count: o.count };
+    const entry: BaselineEntry = { file: o.file, prop: o.prop, value: o.value, count: o.count };
+    if (o.note !== undefined) entry.note = o.note;
+    return entry;
   });
 }

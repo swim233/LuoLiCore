@@ -47,7 +47,7 @@ export function cleanValue(item: ValueItem, raw: SettingValue): SettingValue {
 /* ---------- 没存进去的原因 ---------- */
 
 /** 重试的做法：commit 是把控件里的值重新走一遍（校验、保存）；undo 是再送一次撤销的那个值（null 是恢复） */
-export type Retry = 'commit' | { undo: SettingValue | null };
+type Retry = 'commit' | { undo: SettingValue | null };
 
 /** 一项没存进去的原因：代号加核心服务给的原话（认不得的代号才用）；换成字在 problemText */
 export interface Problem {

@@ -80,7 +80,7 @@
     height: 28px;
     border-radius: var(--ll-radius-full);
     color: var(--ll-fg-dim);
-    font-size: 15px;
+    font-size: var(--ll-text-lg);
     text-decoration: none;
     transition:
       background-color var(--ll-dur-hover),
@@ -296,7 +296,7 @@
     -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     color: var(--ll-white);
-    font-size: 15px;
+    font-size: var(--ll-text-lg);
     cursor: pointer;
     transition:
       background-color var(--ll-dur-hover),
@@ -414,7 +414,7 @@
   }
   .ll-f-seek::-webkit-slider-runnable-track {
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--ll-radius-xs);
     background: linear-gradient(
       to right,
       var(--f-tone) var(--p),
@@ -433,12 +433,12 @@
   }
   .ll-f-seek::-moz-range-track {
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--ll-radius-xs);
     background: color-mix(in srgb, var(--ll-fg) 18%, transparent);
   }
   .ll-f-seek::-moz-range-progress {
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--ll-radius-xs);
     background: var(--f-tone);
   }
   .ll-f-seek::-moz-range-thumb {

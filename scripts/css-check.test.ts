@@ -4,10 +4,12 @@ import {
   compareBaseline,
   declarations,
   formatComparison,
+  formatUnexplained,
   parseBaseline,
   planUpdate,
   serializeBaseline,
   toBaseline,
+  unexplained,
 } from './css-check.js';
 import type { BaselineEntry } from './css-check.js';
 
@@ -180,6 +182,63 @@ describe('样式检查：间距', () => {
         row-gap: 5px; column-gap: 5px;
       }`),
     ).toHaveLength(14);
+  });
+
+  it('grid-gap 一类的旧写法也查：grid-gap、grid-row-gap、grid-column-gap', () => {
+    expect(
+      bad(`a { grid-gap: 18px; } b { grid-row-gap: 5px; } c { grid-column-gap: 7px; }
+        d { grid-gap: 8px 16px; grid-row-gap: var(--ll-space-8); grid-column-gap: 12px; }`),
+    ).toEqual(['grid-gap: 18px', 'grid-row-gap: 5px', 'grid-column-gap: 7px']);
+  });
+
+  it('scroll-padding、scroll-margin 的每个写法都查', () => {
+    expect(
+      bad(`a {
+        scroll-padding: 5px; scroll-padding-top: 5px; scroll-padding-right: 5px;
+        scroll-padding-bottom: 5px; scroll-padding-left: 5px;
+        scroll-padding-block: 5px; scroll-padding-inline: 5px;
+        scroll-padding-block-start: 5px; scroll-padding-block-end: 5px;
+        scroll-padding-inline-start: 5px; scroll-padding-inline-end: 5px;
+        scroll-margin: 5px; scroll-margin-top: 5px; scroll-margin-right: 5px;
+        scroll-margin-bottom: 5px; scroll-margin-left: 5px;
+        scroll-margin-block: 5px; scroll-margin-inline: 5px;
+        scroll-margin-block-start: 5px; scroll-margin-block-end: 5px;
+        scroll-margin-inline-start: 5px; scroll-margin-inline-end: 5px;
+      }`),
+    ).toHaveLength(22);
+  });
+
+  it('scroll-padding、scroll-margin 写刻度里的数、变量、auto、calc 都行', () => {
+    expect(
+      bad(`a {
+        scroll-padding: 0 16px; scroll-padding-top: var(--ll-space-12);
+        scroll-margin-block: calc(var(--ll-col-head-h) + var(--ll-space-8)) 24px;
+        scroll-margin-top: auto; scroll-padding-inline: 5%;
+      }`),
+    ).toEqual([]);
+  });
+
+  it('inset 一类的都查：inset 和四个逻辑方向的分写，写刻度里的数、变量、auto、百分比、负的刻度值行', () => {
+    expect(
+      bad(`a {
+        inset: 5px; inset-block: 5px; inset-inline: 5px;
+        inset-block-start: 5px; inset-block-end: 5px;
+        inset-inline-start: 5px; inset-inline-end: 5px;
+      }`),
+    ).toHaveLength(7);
+    expect(
+      bad(`a {
+        inset: 0; inset: auto 16px 16px 16px; inset: 0 0 auto; inset: 0 58%;
+        inset: 0 0 calc(var(--ll-space-24) * -1) 0; inset-block-start: -4px;
+        inset-inline: var(--ll-space-8) auto;
+      }`),
+    ).toEqual([]);
+  });
+
+  it('inset 里一条声明有一个不在刻度里就算；top、left 这样的单个方向不查', () => {
+    expect(
+      bad('a { inset: 0 7px 0 0; } b { top: 7px; left: 13px; right: 5px; bottom: 9px; }'),
+    ).toEqual(['inset: 0 7px 0 0']);
   });
 });
 
@@ -367,5 +426,57 @@ describe('重写清单', () => {
     expect(serializeBaseline([])).toBe('[]\n');
     expect(() => parseBaseline('{}')).toThrow();
     expect(() => parseBaseline('[{"file":"a.css"}]')).toThrow();
+  });
+});
+
+describe('清单里的说明', () => {
+  const css = 'a { font-size: 13px; }\nb { font-size: 13px; }\nc { padding: 5px; }';
+  const entry = (e: Partial<BaselineEntry>): BaselineEntry => ({
+    file: 'f.css',
+    prop: 'padding',
+    value: '5px',
+    count: 1,
+    ...e,
+  });
+
+  it('没有说明（或只有空白）的条目：每一条都报，写明文件、属性、值', () => {
+    const list = [
+      entry({ note: '按字宽排' }),
+      entry({ prop: 'gap' }),
+      entry({ prop: 'margin', note: '  ' }),
+    ];
+    expect(unexplained(list).map((e) => e.prop)).toEqual(['gap', 'margin']);
+    const lines = formatUnexplained(unexplained(list));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('清单里没有说明');
+    expect(lines[0]).toContain('f.css');
+    expect(lines[0]).toContain('gap: 5px');
+  });
+
+  it('条目都有说明：没有报错；清单是空的也没有', () => {
+    expect(unexplained([entry({ note: '改到刻度上会差 1px' })])).toEqual([]);
+    expect(formatUnexplained([])).toEqual([]);
+    expect(unexplained([])).toEqual([]);
+  });
+
+  it('说明能写进文件、读回来；不是字符串的报错；说明不影响和样式的比较', () => {
+    const list = [entry({ note: '按字宽排' }), entry({ prop: 'gap' })];
+    expect(parseBaseline(serializeBaseline(list))).toEqual(list);
+    expect(() =>
+      parseBaseline('[{"file":"a.css","prop":"gap","value":"5px","count":1,"note":3}]'),
+    ).toThrow();
+    const now = checkCss('f.css', 'a { padding: 5px; }');
+    expect(formatComparison(compareBaseline(now, [entry({ note: '按字宽排' })]))).toEqual([]);
+  });
+
+  it('重写清单：留下的条目带着旧清单里的说明，没有说明的照旧没有', () => {
+    const old = toBaseline(checkCss('f.css', css)).map((e) =>
+      e.prop === 'font-size' ? { ...e, note: '改到刻度上会差 1px' } : e,
+    );
+    const plan = planUpdate(checkCss('f.css', 'a { font-size: 13px; }\nc { padding: 5px; }'), old);
+    expect(plan.entries).toEqual([
+      { file: 'f.css', prop: 'font-size', value: '13px', count: 1, note: '改到刻度上会差 1px' },
+      { file: 'f.css', prop: 'padding', value: '5px', count: 1 },
+    ]);
   });
 });

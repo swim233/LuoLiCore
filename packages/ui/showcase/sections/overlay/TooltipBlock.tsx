@@ -1,12 +1,5 @@
 import { IconButton } from '../../../src/controls';
-import {
-  IconArrange,
-  IconEye,
-  IconMax,
-  IconMin,
-  IconRestore,
-  IconSearch,
-} from '../../../src/icons';
+import { IconEdit, IconEye, IconMax, IconMin, IconRestore, IconSearch } from '../../../src/icons';
 import { Tooltip } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
 import { Group } from '../controls/shared';
@@ -16,7 +9,7 @@ const ICONS: [typeof IconMin, string][] = [
   [IconMin, '缩小到缩略'],
   [IconMax, '放大到全屏'],
   [IconRestore, '还原'],
-  [IconArrange, '整理桌面（Esc 退出）'],
+  [IconEdit, '编辑'],
   [IconSearch, '搜索'],
   [IconEye, '显示'],
 ];

@@ -18,7 +18,7 @@ import { convTitleOf } from './where';
    样式在 styles/task-parts.css。 */
 
 /** 名称一列的宽：两处一样 */
-export const TASK_KV_W = 88;
+const TASK_KV_W = 88;
 
 export function TaskKv({
   task,

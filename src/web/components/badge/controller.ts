@@ -566,7 +566,7 @@ export class BadgeController {
     ]);
   }
 
-  /* ---------- 形态：弯月、星星 ---------- */
+  /* ---------- 两种造型：弯月、星星 ---------- */
   private dissolve(el: HTMLElement, target: number, over: HTMLElement, peak: number) {
     this.settle(el);
     const cur = parseFloat(getComputedStyle(el).opacity);

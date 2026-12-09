@@ -131,7 +131,7 @@ export function Tiles() {
       </Bento>
       <Bento tile="button" title="按钮" to="button">
         <div className="sp-zoomed">
-          <Button>整理</Button>
+          <Button>保存</Button>
           <Button variant="primary">
             <IconCheck />
             发送

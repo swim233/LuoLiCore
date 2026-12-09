@@ -13,11 +13,21 @@ export function StatBlock() {
     <Group id="ctl-stat">
       <Stage kind={kind}>
         <div className="sc-pill-row" style={{ alignItems: 'flex-start' }}>
-          <div className="sc-m-grid" style={{ width: 460 }} data-demo="stat-tiles">
-            <Stat label="今天的回复" value={<Roll value={128} />} />
-            <Stat label="缓存命中率" value={<Roll value={62.5} fmt={pct} />}>
-              <Meter value={0.625} label="缓存命中率" />
-            </Stat>
+          <div className="sc-env-stack" style={{ width: 460 }}>
+            <span className="sc-stage-tag">小（默认）：圆角 10</span>
+            <div className="sc-m-grid" data-demo="stat-tiles">
+              <Stat label="今天的回复" value={<Roll value={128} />} />
+              <Stat label="缓存命中率" value={<Roll value={62.5} fmt={pct} />}>
+                <Meter value={0.625} label="缓存命中率" />
+              </Stat>
+            </div>
+            <span className="sc-stage-tag">大（size="md"）：圆角 12</span>
+            <div className="sc-m-grid" data-demo="stat-tiles-md">
+              <Stat size="md" label="今天的回复" value={<Roll value={128} />} />
+              <Stat size="md" label="缓存命中率" value={<Roll value={62.5} fmt={pct} />}>
+                <Meter value={0.625} label="缓存命中率" />
+              </Stat>
+            </div>
           </div>
           <div className="sc-env-today" data-demo="stat-window">
             <Stat variant="hero" value={<Roll value={128} />} unit="次回复" />

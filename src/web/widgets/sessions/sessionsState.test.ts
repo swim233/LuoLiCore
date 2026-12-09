@@ -1,14 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../model/db';
 import type { Conversation } from '../../model/types';
-import {
-  dropGone,
-  pickConv,
-  pickPreview,
-  resetSessState,
-  sessCur,
-  sessState,
-} from './sessionsState';
+import { dropGone, pickConv, pickPreview, resetSessState, sessState } from './sessionsState';
 
 /* 会话部件的共用状态：全屏里选中哪个会话、卡片的预览里用户点过哪个 */
 const conv = (id: string) => ({ id, title: id, lastAt: new Date().toISOString() }) as Conversation;
@@ -25,7 +18,6 @@ describe('会话部件的共用状态', () => {
     expect(sessState.get()).toEqual({ cur: 'a', pv: null });
     pickPreview('b');
     expect(sessState.get()).toEqual({ cur: 'a', pv: 'b' });
-    expect(sessCur()).toBe('a');
   });
 
   it('选中的会话还在时，数据整批换了也留着', () => {
@@ -40,7 +32,6 @@ describe('会话部件的共用状态', () => {
     pickConv('a');
     pickPreview('b');
     db.remove('a');
-    expect(sessCur()).toBeNull();
     dropGone();
     expect(sessState.get()).toEqual({ cur: null, pv: 'b' });
     db.remove('b');

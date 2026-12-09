@@ -8,7 +8,5 @@ export const DEFAULT_TAB: RelatedTab = 'memory';
 
 export const relatedState = createStore<{ tabs: Record<string, RelatedTab> }>({ tabs: {} });
 
-export const tabOf = (scope: string): RelatedTab => relatedState.get().tabs[scope] ?? DEFAULT_TAB;
-
 export const pickTab = (scope: string, tab: RelatedTab) =>
   relatedState.set((s) => ({ tabs: { ...s.tabs, [scope]: tab } }));

@@ -44,7 +44,7 @@ describe('会话列表的预览', () => {
     );
   });
 
-  it('空白的文字：写「没有文字」', () => {
-    expect(db.previewOf(said(' \n '))).toBe('Alice：（没有文字）');
+  it('空白的文字：写「无文字」', () => {
+    expect(db.previewOf(said(' \n '))).toBe('Alice：（无文字）');
   });
 });

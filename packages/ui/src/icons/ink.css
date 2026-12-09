@@ -15,11 +15,6 @@
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
-  .ll-icon-btn:has(> svg[data-icon='arrange']),
-  svg[data-icon='arrange'] {
-    --ll-ink-l: 0.05;
-    --ll-ink-r: 0.05;
-  }
   .ll-icon-btn:has(> svg[data-icon='check']),
   svg[data-icon='check'] {
     --ll-ink-l: 0.125;

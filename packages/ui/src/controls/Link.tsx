@@ -9,7 +9,7 @@ export interface LinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>,
 }
 
 /* 链接：在新标签页打开（rel 带 noopener noreferrer）、悬停显示地址（title）。
-   点它、按下它、双击它都不会顺带触发外面的点击（会话列表打开会话、整理模式拖动部件……），所以这三个事件在这里停止冒泡，
+   点它、按下它、双击它都不会顺带触发外面的点击（会话列表打开会话……），所以这三个事件在这里停止冒泡，
    用的地方不用再管。用的地方自己传了 onClick、onPointerDown、onDoubleClick 也照常调（先调它的，再停止冒泡），不会被顶掉。
    还不能点的（比如逐字输出时还没写完的链接）不要用它，写成 <span className="ll-link">。样式见 controls/link.css */
 export function Link({

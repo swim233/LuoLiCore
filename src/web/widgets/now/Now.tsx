@@ -29,9 +29,9 @@ function NowEmpty() {
   const name = useAssistantName();
   return (
     <div className="now-empty ll-pane-sc">
-      <Empty flat title={status.online ? '现在很安静' : `${name}离线了`}>
+      <Empty flat title={status.online ? '无进行中的对话' : `${name}离线了`}>
         {status.online
-          ? `有人叫${name}时，这里会实时显示那个会话的对话`
+          ? `有人触发${name}时，这里会实时显示那个会话的对话`
           : '连上 Telegram 后，这里会实时显示进行中的对话'}
       </Empty>
     </div>
@@ -53,7 +53,7 @@ function whereOf(snap: Snap): string {
         ? `刚刚回复过 · ${title}`
         : `上次回复 · ${title} · ${relTime(status.lastReplyAt)}`;
   }
-  return '没有进行中的对话';
+  return '无进行中的对话';
 }
 /* 状态大字：「调用工具」后面的工具名另放（ToolName），不在字里 */
 const stateTextOf = (snap: Snap) => (snap.state === 'tool' ? '调用工具' : STATE_TEXT[snap.state]);
