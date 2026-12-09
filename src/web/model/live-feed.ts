@@ -63,7 +63,7 @@ function handle(ev: LiveEvent) {
       break;
     case 'reasoning-start':
       thoughtOf(convId).set(ev.part, '');
-      bus.emit('reply:think', { convId, replyId, part: ev.part, at });
+      bus.emit('reply:think', { convId, replyId, part: ev.part, at, step: ev.step });
       break;
     case 'reasoning-delta': {
       const m = thoughtOf(convId);
@@ -80,7 +80,7 @@ function handle(ev: LiveEvent) {
       break;
     }
     case 'text-delta':
-      bus.emit('reply:delta', { convId, replyId, text: ev.text, part: ev.part, at });
+      bus.emit('reply:delta', { convId, replyId, text: ev.text, part: ev.part, at, step: ev.step });
       break;
     case 'tool-start':
       bus.emit('tool:start', {
@@ -93,6 +93,7 @@ function handle(ev: LiveEvent) {
         summary: ev.summary,
         part: ev.part,
         at,
+        step: ev.step,
       });
       break;
     case 'tool-end':
@@ -180,7 +181,13 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
   const convId = r.conversationId;
   const replyId = r.replyId ?? '';
   if (part.type === 'reasoning') {
-    bus.emit('reply:think', { convId, replyId, part: index, at: ms(part.startedAt) });
+    bus.emit('reply:think', {
+      convId,
+      replyId,
+      part: index,
+      at: ms(part.startedAt),
+      step: part.step,
+    });
     if (part.endedAt)
       bus.emit('reply:thinkEnd', {
         convId,
@@ -190,7 +197,7 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
       });
     else thoughtOf(convId).set(index, part.text);
   } else if (part.type === 'text') {
-    bus.emit('reply:delta', { convId, replyId, text: part.text, part: index });
+    bus.emit('reply:delta', { convId, replyId, text: part.text, part: index, step: part.step });
   } else {
     bus.emit('tool:start', {
       convId,
@@ -202,6 +209,7 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
       summary: part.summary,
       part: index,
       at: ms(part.startedAt),
+      step: part.step,
     });
     if (part.endedAt)
       bus.emit('tool:end', {

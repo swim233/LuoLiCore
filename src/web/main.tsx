@@ -10,6 +10,7 @@ import './styles/settings.css';
 import './styles/swap.css';
 import './styles/top.css';
 import './styles/now-pop.css';
+import './styles/now-full.css';
 import './styles/desk.css';
 import './styles/card-sessions.css';
 import './styles/card-chat.css';

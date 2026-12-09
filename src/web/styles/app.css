@@ -668,238 +668,8 @@ body::before {
   white-space: nowrap;
 }
 
-/* ---------- 此刻 ----------
-   上面一块（大徽记、状态名、一行说明）贴在标题栏下面、浮在终端上面；终端是窗格，顶上空出的高度（--ll-pane-head）
-   是这一块的高度，由 Now.tsx 量出来写在 .now 上。全屏时最多 3 栏并排，每栏一个窗格，各自的头部（会话名、状态、在会话中打开）也浮着 */
-.now {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-}
-.now > .ll-pane,
-.now > .now-cols {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.now-top {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  z-index: 5;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 2px 18px 8px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.now-meta {
-  min-width: 0;
-  flex: 1 1 160px;
-}
-.now-state {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ll-fg);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.now-where {
-  font-size: 12px;
-  color: var(--ll-fg-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* 会话标签（库的 Tabs，药丸）：只留换行 */
-.now-tabs {
-  flex-wrap: wrap;
-}
-.now-empty {
-  display: grid;
-  place-items: center;
-  padding-inline: 16px;
-}
-.now-cols {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr));
-  gap: 0;
-}
-/* 几栏并排：只有最左、最右那栏带窗口的圆角；栏与栏之间一道淡线 */
-.now-col {
-  --ll-pane-rtl: 0px;
-  --ll-pane-rtr: 0px;
-  --ll-pane-rbl: 0px;
-  --ll-pane-rbr: 0px;
-}
-.now-col:first-child {
-  --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
-  --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
-}
-.now-col:last-child {
-  --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
-  --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
-}
-.now-col + .now-col {
-  box-shadow: inset 1px 0 0 var(--ll-line);
-}
-.now-col-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 18px 6px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.now-col-head b {
-  font-weight: 600;
-  color: var(--ll-fg);
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.now-col-head .st {
-  font-size: 12px;
-  color: var(--ll-fg-dim);
-  white-space: nowrap;
-}
-.now-open {
-  margin-left: auto;
-}
-
-/* ---------- 终端（「此刻」的样式，用户逐项拼出来的） ----------
-   终端自己是窗格的滚动区：停在底部时一直贴底，可以往上翻（滚动条和会话时间线一样，样式是库的窗格滚动区 .ll-pane > .ll-pane-sc，@luoli/ui 的 scroll/pane.css）；
-   滚到浮着的头部、底部下面的行在窗格的模糊里糊掉。滚动条的位置一直留着（scrollbar-gutter: stable，没有溢出时只是一条空的边），
-   有没有滚动条行宽都不变，折行不会因为它出现而变；右边的内边距减掉它的宽度，没有滚动条时文字右边缘和以前一样 */
-.term {
-  --ll-pane-sc-pt: 4px;
-  --ll-pane-sc-pb: 10px;
-  overflow-x: hidden;
-  scrollbar-gutter: stable;
-  padding-inline: 12px 2px;
-  font: 13px/1.6 var(--ll-font-mono);
-  color: var(--ll-fg);
-  font-synthesis: none;
-  font-variant-ligatures: none;
-}
-.term-rows {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.tl {
-  display: flex;
-  align-items: flex-start;
-  padding: 1px 6px;
-  border-radius: 4px;
-  overflow-wrap: anywhere;
-  word-break: normal;
-}
-/* 往上翻着、下面来了新内容时，窗格的下浮层里浮出来的「回到最新」：玻璃小药丸（样子和库的提示条 .ll-notice 一样），在内容和底部渐进模糊的上面 */
-.term-jump-wrap {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 12px;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-.term-jump {
-  pointer-events: auto;
-  animation: term-jump-in 0.22s var(--ll-ease-out) both;
-}
-@keyframes term-jump-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-@keyframes tl-in {
-  from {
-    opacity: 0;
-  }
-}
-.tl.is-new {
-  animation: tl-in 0.3s var(--ll-ease-out) both;
-}
-.tl.is-luoli {
-  background: rgba(255, 255, 255, 0.06);
-}
-.tl-head {
-  flex: none;
-  white-space: nowrap;
-  margin-right: 0.6ch;
-}
-.tl-time {
-  color: var(--ll-fg-dim);
-}
-.tl-name {
-  color: color-mix(in srgb, var(--who, var(--ll-fg-2)) 55%, var(--ll-fg-2));
-  margin-left: 1ch;
-}
-.tl-sym {
-  margin-left: 1ch;
-}
-.k-user .tl-sym {
-  color: var(--ll-fg-dim);
-}
-.k-luoli .tl-name {
-  color: var(--ll-star);
-}
-.k-luoli .tl-sym {
-  color: var(--ll-star);
-}
-.k-tool .tl-name {
-  color: var(--ll-star);
-}
-.k-tool .tl-sym {
-  color: var(--ll-tool);
-}
-.k-tool .tl-body {
-  color: var(--ll-tool);
-}
-.k-status .tl-sym {
-  color: var(--ll-fg-dim);
-}
-.k-status .tl-body {
-  color: var(--ll-fg-dim);
-  font-style: italic;
-}
-.k-status.is-err .tl-body {
-  color: var(--ll-danger);
-}
-/* 任务到点触发的回复：开头标出是哪个任务（几个都列出来） */
-.k-status.is-task .tl-sym,
-.k-status.is-task .tl-body {
-  color: var(--ll-tool);
-}
-.k-status.is-task .tl-body {
-  font-style: normal;
-}
-.k-status.is-retry .tl-body {
-  color: var(--ll-warning);
-}
-.k-stats .tl-body {
-  color: var(--ll-fg-dim);
-}
-.tl-body {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.tl-pad {
-  visibility: hidden;
-}
+/* 「此刻」（全屏的三栏、小窗里的终端）的样式在 now-full.css、now-pop.css */
+/* 终端（now-full.css）里正文里的小件：转发自哪里的标记、转圈、摘要、缩略图、思考的展开，和洛璃的 Markdown 排版 */
 /* 用户消息转发自哪里、回复了哪一条：正文前面一小段淡的字（nowModel 的 quote，Terminal.tsx 的 markOf） */
 .tl-mark {
   color: var(--ll-fg-dim);
@@ -908,22 +678,6 @@ body::before {
 .spin {
   margin-left: 0.6ch;
 }
-.tl-ok {
-  color: var(--ll-ok);
-  margin-left: 0.6ch;
-  white-space: nowrap;
-}
-.tl-ok.is-bad {
-  color: var(--ll-danger);
-}
-@keyframes ok-in {
-  from {
-    opacity: 0;
-  }
-}
-.tl-ok.is-new {
-  animation: ok-in 0.4s var(--ll-ease-out) both;
-}
 .tl-sum {
   display: block;
   color: var(--ll-fg-2);
@@ -931,18 +685,15 @@ body::before {
 .tl-sum.is-bad {
   color: var(--ll-danger);
 }
-.tl-tool {
-  font-weight: 600;
-}
 /* 终端里的真图：缩略图的大小与间距（宽高由 Pic 按原图比例算好） */
 .tl-pics {
   display: block;
 }
-.tl-body .ll-pic {
+.term .ll-trow-body .ll-pic {
   margin: 4px 6px 2px 0;
   border-radius: 6px;
 }
-.tl-body .ll-pic[data-lost] {
+.term .ll-trow-body .ll-pic[data-lost] {
   width: 84px;
   height: 58px;
   font-size: 11px;
@@ -951,7 +702,6 @@ body::before {
   all: unset;
   cursor: pointer;
   color: var(--ll-fg-dim);
-  font-style: italic;
 }
 .tl-think:hover {
   color: var(--ll-fg-2);
@@ -961,10 +711,7 @@ body::before {
   outline-offset: 1px;
   border-radius: 3px;
 }
-/* 文字按钮里的小箭头：和字之间的空隙是版面的事（库的 Chevron 自己不带 margin）；盒里左边有 4.1 的空，字和箭头的尖之间仍是 6 */
-.tl-think .ll-chev {
-  margin: 0 0 0 calc(var(--ll-space-6) - var(--ll-chev-ink));
-}
+/* 文字按钮里的小箭头：盒紧挨着字，图形（盒里左边空 4.1）离字约 4，同设计稿的「›」；库的 Chevron 自己不带 margin */
 .tl-think-text {
   display: block;
   margin: 2px 0 2px;
@@ -973,10 +720,73 @@ body::before {
   color: var(--ll-fg-dim);
   font-style: normal;
 }
-/* 「此刻」的统计行里的数字不加高亮色（正文高亮是库的，.ll-hi-num） */
-.k-stats .ll-hi-num {
-  color: inherit;
+/* 终端里的洛璃：等宽字、行距 1.6，排版跟着收紧 */
+.term .ll-trow-body .ll-md-p {
+  margin-bottom: 0.2em;
 }
+.term .ll-trow-body .ll-md-h {
+  margin: 0.3em 0 0.1em;
+  font-size: 1em;
+  font-weight: 700;
+}
+.term .ll-trow-body .ll-md-l {
+  margin: 0.1em 0 0.2em;
+  padding-left: 2.4ch;
+}
+.term .ll-trow-body .ll-md-l li {
+  margin: 0;
+}
+.term .ll-trow-body .ll-md-l li.ll-md-task {
+  margin-left: -2ch;
+}
+.term .ll-trow-body .ll-md-q {
+  margin: 0.2em 0;
+  padding-left: 1.2ch;
+}
+.term .ll-trow-body .ll-md-code {
+  margin: 0.25em 0 0.3em;
+  border-radius: 6px;
+}
+.term .ll-trow-body .ll-md-code-bar {
+  min-height: 20px;
+  padding: 1px 4px 0 8px;
+  font-size: var(--ll-text-xs);
+}
+.term .ll-trow-body .ll-md-copy {
+  padding: 3px 6px;
+  font-size: var(--ll-text-xs);
+}
+.term .ll-trow-body .ll-md-code pre {
+  padding: 1px 14px 7px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.term .ll-trow-body .ll-md-ic {
+  font-size: 0.95em;
+  padding: 0.04em 0.35em;
+}
+.term .ll-trow-body .ll-md-tw {
+  margin: 0.25em 0 0.3em;
+}
+.term .ll-trow-body .ll-md-t {
+  font-size: 12px;
+}
+.term .ll-trow-body .ll-md-t th,
+.term .ll-trow-body .ll-md-t td {
+  padding: 2px 8px;
+}
+.term .ll-trow-body .ll-md-hr {
+  margin: 0.4em 0;
+}
+/* 上面这些「此刻」的规则和 .ll-md > :first-child、:last-child 权重相同、写在后面，会把「第一块没有上边距、最后一块没有下边距」盖掉
+   （洛璃的每一行就多出 0.2em）；终端的虚拟列表按固定行高估算，行高变了第 3 步的贴底就失灵。这里再清一次，权重比它们高 */
+.term .ll-trow-body .ll-md > :first-child {
+  margin-top: 0;
+}
+.term .ll-trow-body .ll-md > :last-child {
+  margin-bottom: 0;
+}
+
 /* 四角星（内联 SVG），颜色跟随文字 */
 .st4 {
   display: inline-block;
@@ -985,11 +795,6 @@ body::before {
   fill: currentColor;
   vertical-align: -0.08em;
   flex: none;
-}
-.tl-sym .st4 {
-  width: 0.74em;
-  height: 0.74em;
-  vertical-align: -0.04em;
 }
 /* 缩略图（生成的色块代替图片） */
 .thumb {
@@ -1151,72 +956,6 @@ body::before {
   line-height: 1.55;
   color: var(--ll-fg-2);
 }
-/* 「此刻」里的洛璃：等宽字、行距 1.6，排版跟着收紧 */
-.tl-body .ll-md-p {
-  margin-bottom: 0.2em;
-}
-.tl-body .ll-md-h {
-  margin: 0.3em 0 0.1em;
-  font-size: 1em;
-  font-weight: 700;
-}
-.tl-body .ll-md-l {
-  margin: 0.1em 0 0.2em;
-  padding-left: 2.4ch;
-}
-.tl-body .ll-md-l li {
-  margin: 0;
-}
-.tl-body .ll-md-l li.ll-md-task {
-  margin-left: -2ch;
-}
-.tl-body .ll-md-q {
-  margin: 0.2em 0;
-  padding-left: 1.2ch;
-}
-.tl-body .ll-md-code {
-  margin: 0.25em 0 0.3em;
-  border-radius: 6px;
-}
-.tl-body .ll-md-code-bar {
-  min-height: 20px;
-  padding: 1px 4px 0 8px;
-  font-size: var(--ll-text-xs);
-}
-.tl-body .ll-md-copy {
-  padding: 3px 6px;
-  font-size: var(--ll-text-xs);
-}
-.tl-body .ll-md-code pre {
-  padding: 1px 14px 7px 8px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-.tl-body .ll-md-ic {
-  font-size: 0.95em;
-  padding: 0.04em 0.35em;
-}
-.tl-body .ll-md-tw {
-  margin: 0.25em 0 0.3em;
-}
-.tl-body .ll-md-t {
-  font-size: 12px;
-}
-.tl-body .ll-md-t th,
-.tl-body .ll-md-t td {
-  padding: 2px 8px;
-}
-.tl-body .ll-md-hr {
-  margin: 0.4em 0;
-}
-/* 上面这些「此刻」的规则和 .ll-md > :first-child、:last-child 权重相同、写在后面，会把「第一块没有上边距、最后一块没有下边距」盖掉
-   （洛璃的每一行就多出 0.2em）；终端的虚拟列表按固定行高估算，行高变了第 3 步的贴底就失灵。这里再清一次，权重比它们高 */
-.tl-body .ll-md > :first-child {
-  margin-top: 0;
-}
-.tl-body .ll-md > :last-child {
-  margin-bottom: 0;
-}
 /* 代码块「复制」钮的键盘焦点环（库的 .ll-md-copy 自己写的，画在钮里面的一圈）：上面那条全局的 :focus-visible 不在层里，会盖过库里的，所以这里留一条 */
 .ll-md-copy:focus-visible {
   outline: 2px solid var(--ll-accent);
@@ -1299,6 +1038,33 @@ body::before {
   margin-bottom: 2px;
   letter-spacing: 0.06em;
 }
+/* 全屏：左边分组导航（暗一档，不画分隔线），右边表单；两栏各是一个窗格 */
+.set-full {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.set-nav-pane {
+  background: var(--ll-side-bg);
+}
+.set-nav {
+  --ll-pane-sc-pt: 4px;
+  --ll-pane-sc-pb: 12px;
+  padding-inline: 10px;
+}
+.set-main {
+  --ll-pane-sc-pt: 6px;
+  --ll-pane-sc-pb: 24px;
+  padding-inline: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.set-main h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
 /* ---------- 窄屏：单列 ---------- */
 @media (max-width: 719px) {
   /* 窄屏的全屏：两栏变两层（列表、详情），各占满窗口，带全部四个角 */
@@ -1339,31 +1105,6 @@ body::before {
     --ll-pane-sc-pt: 14px;
     padding-inline: 16px;
   }
-  /* 「此刻」全屏的几栏上下叠：只有第一栏顶上空出标题，第一栏带上面两个角、最后一栏带下面两个 */
-  .now-cols {
-    grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: minmax(0, 1fr);
-  }
-  .now-col {
-    --ll-pane-rtl: 0px;
-    --ll-pane-rtr: 0px;
-    --ll-pane-rbl: 0px;
-    --ll-pane-rbr: 0px;
-  }
-  .now-col:first-child {
-    --ll-pane-rtl: var(--ll-pane-r, var(--ll-radius-window));
-    --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
-  }
-  .now-col:last-child {
-    --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
-    --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
-  }
-  .now-col + .now-col {
-    box-shadow: inset 0 1px 0 var(--ll-line);
-  }
-  .now-col + .now-col .ll-pane-hsp {
-    height: 0;
-  }
 }
 
 /* ---------- 动画关掉（含「减少动态效果」）：去掉装饰性的动画 ---------- */
@@ -1376,7 +1117,8 @@ body::before {
   transition-delay: 0s !important;
   animation-delay: 0s !important;
 }
-.still .tl.is-new,
+.still .term .ll-trow.is-new,
+.still .term .ll-term-result.is-new,
 .still .evt.is-new {
   animation: none !important;
 }

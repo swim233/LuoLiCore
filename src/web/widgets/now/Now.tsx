@@ -1,77 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Badge, ToolName } from '../../components/Badge';
+import { useEffect, useState } from 'react';
+import { ToolName } from '../../components/Badge';
 import { TierBadge } from '../../components/TierBadge';
 import { Pane } from '@luoli/ui/scroll';
 import { SwapStack, useFx, useSwap } from '../../components/Swap';
 import { IconNow } from '../../components/icons';
-import { Button, Dot, Empty, IconButton, Tab, TabList, Tabs } from '@luoli/ui/controls';
+import { Dot, Empty, IconButton, Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { IconMax, IconMin } from '@luoli/ui/icons';
 import { pulse } from '../../lib/fx-dom';
 import { lastReplyText, recentReply, relTime } from '../../lib/util';
-import { bus } from '../../model/bus';
 import { db } from '../../model/db';
 import { nowModel } from '../../model/nowModel';
-import type { Session } from '../../model/nowModel';
 import { hueOfState, TIER_TEXT, tierOf } from '../../model/now-rules';
 import { lastOnlineText, STATE_TEXT, STATE_TONE, status, useStatus } from '../../model/status';
 import type { Snap } from '../../model/status';
 import { useAssistantName } from '../../model/who';
 import { closePop } from '../../state/now-pop';
 import { openFull } from '../../state/actions';
-import { PopoverTrigger } from '@luoli/ui/overlay';
-import { popHandle } from '../../state/ui';
 import { stardustAtEnd, stardustStart } from './stardust';
+import { NowFull } from './NowFull';
+import { sessionFor, sessKey, useNowSessions } from './hooks';
 import { Terminal } from './Terminal';
 import type { ViewProps, WidgetDef } from '../types';
 
-/* 「此刻」有两处：全屏（NowFull，最多 3 栏并排）和顶栏状态钮点开的小窗（NowPop，桌面上浮出来；样式在 styles/now-pop.css）。「此刻」不是桌面上的部件，没有卡片。
-   窗口里上面一块（大徽记、状态名、一行说明）、下面是终端。全屏时上面那一块浮在终端上面；终端是窗格，它顶上空出的高度（--ll-pane-head）是这一块的高度，
-   量出来写在 .now 上，几栏共用；小窗里上面一块是一块平的，终端在它下面 */
-function useNowSessions() {
-  const [n, setN] = useState(0);
-  useEffect(
-    () =>
-      nowModel.sub((type) => {
-        if (type === 'sessions') setN((x) => x + 1);
-      }),
-    [],
-  );
-  useEffect(() => {
-    const off = bus.on('data:reset', () => setN((x) => x + 1));
-    return off;
-  }, []);
-  return n;
-}
-/* 终端的键：一个会话对象一个。会话被拿掉（空闲清理、缩回）后还在显示时对象没变，键也不变，终端不重建（滚动位置、贴底状态都在）；
-   同一个会话再回复时接着用原来的对象（nowModel 的 retained），也不重建；换成别的对象才重建（从底部开始） */
-const sessKeys = new WeakMap<Session, number>();
-let sessKeyN = 0;
-const sessKey = (s: Session) => {
-  let k = sessKeys.get(s);
-  if (k === undefined) sessKeys.set(s, (k = ++sessKeyN));
-  return s.convId + '#' + k;
-};
-const sessionFor = (id: string | null) =>
-  id
-    ? nowModel.get(id) || (nowModel.last && nowModel.last.convId === id ? nowModel.last : null)
-    : null;
-
-/* 量浮着的那一块：它排在终端前面，ref 比终端里的 layout effect 先执行 */
-function useNowTop() {
-  return useCallback((el: HTMLDivElement | null) => {
-    const now = el?.parentElement;
-    if (!el || !now) return;
-    const fit = () => {
-      const v = `${el.offsetHeight}px`;
-      if (now.style.getPropertyValue('--ll-pane-head') !== v)
-        now.style.setProperty('--ll-pane-head', v);
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-}
+/* 「此刻」有两处：全屏（NowFull.tsx，三栏）和顶栏状态钮点开的小窗（NowPop，桌面上浮出来；样式在 styles/now-pop.css）。「此刻」不是桌面上的部件，没有卡片。
+   小窗里上面一块（大徽记、状态名、一行说明）是一块平的，终端（Terminal.tsx，全屏的主栏也用它）在它下面，是窗格 */
 
 function NowEmpty() {
   const name = useAssistantName();
@@ -127,89 +79,6 @@ function useNowInfo() {
   return { snap, list, last, where: whereOf(snap), setSel, curId: pickSel() };
 }
 
-/* 大徽记只认悬停：不进 Tab 顺序、不写 role（Base UI 给 span 触发元素的默认是 tabindex=0 加 role=button，这里显式去掉，和换成库的浮层以前一样） */
-function BadgeSpot({ size }: { size: number }) {
-  return (
-    <PopoverTrigger
-      handle={popHandle}
-      openOnHover
-      delay={0}
-      closeDelay={0}
-      nativeButton={false}
-      tabIndex={undefined}
-      role={undefined}
-      render={<span style={{ display: 'inline-grid' }} />}
-    >
-      <Badge size={size} />
-    </PopoverTrigger>
-  );
-}
-
-/* ---------- 全屏：最多 3 栏并排（不分形态，样子没变） ----------
-   上面那一块浮在终端上面（贴在标题栏下面）；终端是窗格，它顶上空出的高度（--ll-pane-head）是这一块的高度，量出来写在 .now 上，几栏共用 */
-function NowFull({ handle }: { handle: ViewProps['handle'] }) {
-  const { snap, list, last, where } = useNowInfo();
-  const topRef = useNowTop();
-  let cols: Session[] = list.slice(-3);
-  if (!cols.length && last) cols = [last];
-  const host = (
-    <div className="now-cols" style={{ '--n': Math.max(1, cols.length) }}>
-      {!cols.length && (
-        <Pane className="now-col">
-          <NowEmpty />
-        </Pane>
-      )}
-      {cols.map((s) => {
-        const x = status.conv.get(s.convId);
-        return (
-          <Pane
-            className="now-col"
-            key={sessKey(s)}
-            top={
-              <div className="now-col-head">
-                <Dot tone={STATE_TONE[x ? x.state : 'idle']} />
-                <b>{s.title}</b>
-                <span className="st">
-                  {x
-                    ? x.state === 'tool'
-                      ? '调用 ' + (x.tool || '工具')
-                      : STATE_TEXT[x.state]
-                    : s.active
-                      ? ''
-                      : '已回复'}
-                </span>
-                <Button
-                  className="now-open"
-                  onClick={() => handle.openFull('sessions', { convId: s.convId })}
-                >
-                  在会话中打开
-                </Button>
-              </div>
-            }
-          >
-            <Terminal session={s} />
-          </Pane>
-        );
-      })}
-    </div>
-  );
-  return (
-    <div className="now is-full">
-      <div className="now-top" ref={topRef}>
-        <BadgeSpot size={52} />
-        <div className="now-meta">
-          <div className="now-state">
-            {snap.state === 'tool' ? '调用工具' : STATE_TEXT[snap.state]}
-            <ToolName />
-          </div>
-          <div className="now-where">{where}</div>
-        </div>
-      </div>
-      {host}
-    </div>
-  );
-}
-
 /* ---------- 小窗：点顶栏的状态钮浮出来 ----------
    上面是状态（徽记 56、状态大字、下面一行「在哪个会话」，右上两个图标钮「全屏」「收起」），下面是终端（正在回复的会话的；空闲时是最近结束的那个；窗格，在状态那一块下面）。
    两个以上会话在回复时终端上面多一行会话标签。换状态时大字、小字各自换：旧的下沉淡掉，新的浮上来（components/Swap.tsx）；档换了时徽记散一圈星尘。
@@ -256,7 +125,7 @@ export function NowPop() {
             title="全屏"
             onClick={() => {
               closePop();
-              openFull('now');
+              openFull('now', curId ? { convId: curId } : undefined);
             }}
           >
             <IconMax />
@@ -296,7 +165,7 @@ export function NowPop() {
 }
 
 /* 「此刻」只有全屏这一个视图（桌面上没有它的卡片） */
-const NowView = ({ handle }: ViewProps) => <NowFull handle={handle} />;
+const NowView = ({ params, handle }: ViewProps) => <NowFull params={params} handle={handle} />;
 
 export const NOW_DEF: WidgetDef = {
   id: 'now',

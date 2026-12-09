@@ -15,7 +15,7 @@ import type { LiveState, LiveTask } from '../../server/types';
      reply:dequeue  {convId}                     网页会话排队的补回复取消了（发消息的请求断开、中止）
      reply:info     {convId}                     这个会话进行中的回复的详情（思考秒数、工具摘要与耗时、排队）变了
      reply:cancel   {convId}                     等待合并被放弃，不回复了
-     reply:think    {convId, replyId, part?, at?}  开始一段思考
+     reply:think    {convId, replyId, part?, at?, step?}  开始一段思考（step：第几步，live 事件里的，没有时不记步数）
      reply:thinkEnd {convId, replyId, sec, text}   这段思考结束
      reply:delta    {convId, replyId, text, part?, at?}  输出片段（part：第几段，换了一段就是新的一行）
      tool:start     {convId, replyId, callId, name, title?, label?, summary?, part?, at?}  title：工具的显示名（没有时界面显示 name）
@@ -63,9 +63,16 @@ export interface BusEvents {
   'reply:dequeue': { convId: string };
   'reply:info': { convId: string };
   'reply:cancel': { convId: string };
-  'reply:think': { convId: string; replyId: string; part?: number; at?: number };
+  'reply:think': { convId: string; replyId: string; part?: number; at?: number; step?: number };
   'reply:thinkEnd': { convId: string; replyId: string; sec: number; text: string };
-  'reply:delta': { convId: string; replyId: string; text: string; part?: number; at?: number };
+  'reply:delta': {
+    convId: string;
+    replyId: string;
+    text: string;
+    part?: number;
+    at?: number;
+    step?: number;
+  };
   'tool:start': {
     convId: string;
     replyId: string;
@@ -77,6 +84,8 @@ export interface BusEvents {
     summary?: string;
     part?: number;
     at?: number;
+    /** 第几步（服务事件里的 step，一步是向模型发一次请求）：「此刻」右栏的步数 */
+    step?: number;
   };
   'tool:end': {
     convId: string;

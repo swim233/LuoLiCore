@@ -1,4 +1,4 @@
-import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
 import { cx } from '../controls/cx';
 
 export type TermKind = 'user' | 'luoli' | 'tool' | 'dim';
@@ -6,6 +6,8 @@ export type TermKind = 'user' | 'luoli' | 'tool' | 'dim';
 export interface TermProps extends HTMLAttributes<HTMLDivElement> {
   /** 名字一列的宽（任何 CSS 长度）；不写是 3.4em（三个汉字宽一点）。名字比这长的被截掉 */
   whoWidth?: string;
+  /** 终端的根（要量它、往里放绝对定位的行的地方用） */
+  ref?: Ref<HTMLDivElement>;
 }
 
 /* 终端：一行一行的记录。等宽字 13、行高 1.6；一行是一排四格：时间、名字、记号、正文。样式见 chat/term.css */

@@ -24,6 +24,7 @@ import type { TodayPreset } from './today-preset';
 import { devClock } from '../lib/dev-slot';
 import { chatCur, resetChatState } from '../widgets/chat/chatState';
 import { resetSessState, sessState } from '../widgets/sessions/sessionsState';
+import { resetNowState } from '../widgets/now/nowState';
 
 /* 演示控制的动作：用模拟事件检验自适应和动画 */
 const CONV_KEYS: Record<string, { title: string; kind: 'group' | 'private'; chat: string }> = {
@@ -458,6 +459,7 @@ export function setData(kind: Dataset) {
     mockLive.lastReply = server.lastAssistant();
     resetChatState();
     resetSessState();
+    resetNowState();
     mockSource.resync();
   });
   toast(

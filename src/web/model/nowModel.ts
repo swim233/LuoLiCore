@@ -7,6 +7,7 @@ import { quoteMetaOf } from './quote';
 import type { QuoteMeta } from './quote';
 import { cachedRecentMessages, recentMessages } from './sync';
 import { status } from './status';
+import type { EndKind } from './status';
 import type { ImageInfo, MsgRow } from './types';
 
 /* 「此刻」的数据：每个进行中的回复一份终端日志。只列正在回复的会话加上最近结束的一个。
@@ -35,6 +36,8 @@ export interface Line {
   part?: number;
   /** tool：显示的名字（服务给的显示名，没有时是工具名，ADR-0019），和参数的前一截 */
   toolName?: string;
+  /** tool：工具名（代码里的名字，如 fetch）：「此刻」右栏的工具调用写它 */
+  rawName?: string;
   label?: string;
   done?: boolean;
   ok?: boolean;
@@ -54,6 +57,18 @@ export interface Line {
   /** user：这一行对应哪条消息（防止同一条显示两次） */
   rowId?: string;
 }
+/** 一次回复的用量（结束的事件、历史消息里的 usage） */
+export interface ReplyUsage {
+  input?: number;
+  cache?: number;
+  output?: number;
+}
+/** 这次回复是怎么结束的、用了多久、用量：结束的事件里记下，下一次回复开始时清掉（「此刻」右栏、左栏的状态用）。用时是从触发起算的 */
+export interface ReplyResult {
+  kind: EndKind;
+  ms: number;
+  usage?: ReplyUsage;
+}
 export interface Session {
   convId: string;
   /** 会话的标题：读列表里的，改名后跟着变 */
@@ -71,6 +86,12 @@ export interface Session {
   tools: Map<string, Line>;
   /** 已经显示成行的消息 id */
   rows: Set<string>;
+  /** 这次回复里见到的最大的步数（服务事件里的 step）；没有事件带过时是 0（开发模式里对话部件自己发的事件不带） */
+  steps: number;
+  /** 这次回复是怎么结束的；进行中、还没有回复过（只有历史消息）时没有 */
+  result?: ReplyResult;
+  /** 只有历史消息时（没有回复过）：最后一条助手消息里的用量和步数（消息的 usage、step-start 段的个数），「此刻」右栏用 */
+  seedReply?: { usage?: ReplyUsage; steps?: number };
 }
 type Sub = (type: string, convId?: string, line?: Line, extra?: string) => void;
 
@@ -148,6 +169,7 @@ function linesFromRow(row: MsgRow): Line[] {
         id: uid('l'),
         kind: 'tool',
         at,
+        rawName: toolName(p),
         toolName: row.tools[p.toolCallId]?.title ?? toolName(p),
         label: row.tools[p.toolCallId]?.summary ?? argsLine((p as { input?: unknown }).input),
         done: true,
@@ -185,7 +207,21 @@ function newSession(convId: string, active: boolean): Session {
     think: null,
     tools: new Map(),
     rows: new Set(),
+    steps: 0,
   };
+}
+/** 历史消息里最后一条助手消息的用量和步数：用量是消息 metadata 里的 usage（input、cacheRead、output），步数是 step-start 段的个数；都没有时没有 */
+function seedReplyOf(rows: MsgRow[]): Session['seedReply'] {
+  const last = [...rows].reverse().find((r) => r.role === 'assistant');
+  if (!last) return undefined;
+  const u = last.message.metadata?.usage as
+    { input?: number; cacheRead?: number; output?: number } | undefined;
+  const usage =
+    u && (u.input !== undefined || u.output !== undefined)
+      ? { input: u.input, cache: u.cacheRead, output: u.output }
+      : undefined;
+  const n = last.message.parts.filter((p) => p.type === 'step-start').length;
+  return usage || n ? { usage, steps: n || undefined } : undefined;
 }
 /* 一个会话开头放几行：向服务取最近 SEED_MESSAGES 条消息，变成的行都放（总数受 MAX_LINES 限制） */
 const SEED_MESSAGES = 20;
@@ -195,6 +231,7 @@ function placeSeed(s: Session, rows: MsgRow[]): boolean {
   for (const r of rows) if (!s.rows.has(r.id)) lines.push(...linesFromRow(r));
   if (!lines.length) return false;
   for (const r of rows) s.rows.add(r.id);
+  s.seedReply = seedReplyOf(rows) ?? s.seedReply;
   s.lines.unshift(...lines);
   if (s.lines.length > MAX_LINES) s.lines.splice(0, s.lines.length - MAX_LINES);
   return true;
@@ -239,6 +276,9 @@ function ensure(convId: string) {
         replyId: undefined,
         cur: null,
         think: null,
+        steps: 0,
+        result: undefined,
+        seedReply: undefined,
       });
       s.tools.clear();
       sessions.set(convId, s);
@@ -251,6 +291,9 @@ function ensure(convId: string) {
   } else if (!s.active) {
     s.active = true;
     s.replyAt = undefined;
+    s.steps = 0;
+    s.result = undefined;
+    s.seedReply = undefined;
     emit('sessions');
   }
   return s;
@@ -290,6 +333,18 @@ function settleOpen(s: Session) {
       emit('update', s.convId, l);
     }
   });
+}
+/** 记下这次回复的步数：事件带来的第几步，只增不减 */
+function noteStep(s: Session, step?: number) {
+  if (step !== undefined && step > s.steps) s.steps = step;
+}
+/** 记下这次回复是怎么结束的：用时是正常完成的事件给的，别的结束方式从触发起算到现在 */
+function noteResult(s: Session, kind: EndKind, ms?: number, usage?: ReplyUsage) {
+  s.result = {
+    kind,
+    ms: ms ?? Math.max(0, Date.now() - (s.replyAt ?? s.started)),
+    ...(usage ? { usage } : {}),
+  };
 }
 function finish(s: Session) {
   if (replying.has(s.convId)) return;
@@ -362,11 +417,13 @@ bus.on('reply:cancel', ({ convId }) => {
   if (!s) return;
   endCur(s);
   settleOpen(s);
+  noteResult(s, 'cancel');
   push(s, { kind: 'status', text: '等待结束，没有回复' });
   finish(s);
 });
-bus.on('reply:think', ({ convId, part, at }) => {
+bus.on('reply:think', ({ convId, part, at, step }) => {
   const s = get(convId) || ensure(convId);
+  noteStep(s, step);
   endCur(s);
   s.think = push(s, { kind: 'think', done: false, part, at });
 });
@@ -377,12 +434,21 @@ bus.on('reply:thinkEnd', ({ convId, sec, text }) => {
   emit('update', convId, s.think);
   s.think = null;
 });
-bus.on('tool:start', ({ convId, name, title, label, part, at, callId }) => {
+bus.on('tool:start', ({ convId, name, title, label, part, at, callId, step }) => {
   const s = get(convId) || ensure(convId);
+  noteStep(s, step);
   endCur(s);
   s.tools.set(
     callId,
-    push(s, { kind: 'tool', toolName: title ?? name, label, part, done: false, at }),
+    push(s, {
+      kind: 'tool',
+      rawName: name,
+      toolName: title ?? name,
+      label,
+      part,
+      done: false,
+      at,
+    }),
   );
 });
 bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary }) => {
@@ -393,8 +459,9 @@ bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary }) => {
   Object.assign(l, { done: true, ok, ms, error, images, ...(summary ? { label: summary } : {}) });
   emit('update', convId, l);
 });
-bus.on('reply:delta', ({ convId, replyId, text, part, at }) => {
+bus.on('reply:delta', ({ convId, replyId, text, part, at, step }) => {
   const s = get(convId) || ensure(convId);
+  noteStep(s, step);
   if (!s.cur || s.cur.replyId !== replyId || s.cur.part !== part) {
     endCur(s);
     s.cur = push(s, { kind: 'luoli', text: '', streaming: true, replyId, part, at });
@@ -428,6 +495,7 @@ bus.on('reply:error', ({ convId, status: code, message }) => {
   if (!s) return;
   endCur(s);
   settleOpen(s);
+  noteResult(s, 'error');
   push(s, {
     kind: 'status',
     err: true,
@@ -441,6 +509,7 @@ bus.on('reply:abort', ({ convId }) => {
   if (!s) return;
   endCur(s);
   settleOpen(s);
+  noteResult(s, 'abort');
   push(s, { kind: 'status', text: status.online ? '回复被中止' : '回复被中止：bot 离线' });
   finish(s);
 });
@@ -454,6 +523,7 @@ bus.on('reply:end', ({ convId, ms, usage, discarded }) => {
   /* 丢掉的回复不标「正常完成」：这一行逐字放完不放星尘 */
   if (s.cur && !discarded) s.cur.completed = true;
   endCur(s);
+  noteResult(s, discarded ? 'discard' : 'end', ms, discarded ? undefined : usage);
   if (discarded) {
     /* 没有发出：用时留着，token 不写 */
     push(s, {
@@ -495,6 +565,17 @@ export const nowModel = {
   },
   list() {
     return [...sessions.values()];
+  },
+  /** 「此刻」全屏左栏列的全部会话：进行中的、最近结束的、页面里留着的（被拿掉的，最近回复过的 20 个），再加按服务说的上次回复所在的会话（页面开着还没有回复过时）。
+      没排序，顺序见 widgets/now/now-list.ts */
+  all(): Session[] {
+    /* 同一个会话只列一个：进行中、最近结束的优先，然后是页面里留着的，最后才是按服务说的上次回复所在的会话 */
+    const out = [...sessions.values()];
+    const has = (s: Session) => out.some((x) => x.convId === s.convId);
+    for (const s of retained.values()) if (!has(s)) out.push(s);
+    const l = nowModel.last;
+    if (l && !has(l)) out.push(l);
+    return out;
   },
   /** 这几个会话里最早的触发时间（顶栏状态钮的用时）；一个都没有时是 undefined */
   replyAt(ids: string[]): number | undefined {

@@ -1,10 +1,20 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { colorOf, Hl, Markdown, Pic, Typed } from '@luoli/ui/chat';
+import {
+  colorOf,
+  Hl,
+  Markdown,
+  Pic,
+  Term,
+  TermResult,
+  TermRow,
+  TermSum,
+  TermTool,
+  Typed,
+} from '@luoli/ui/chat';
 import { Button, Chevron, Spinner } from '@luoli/ui/controls';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
-import { Star4 } from '@luoli/ui/icons';
 import { motionOn } from '@luoli/ui/motion';
 import { cancelWheel, isWheeling } from '@luoli/ui/wheel';
 import { fmtTime } from '@luoli/ui/util';
@@ -15,13 +25,13 @@ import type { Line, Session } from '../../model/nowModel';
 import { pushAmount } from './push';
 import { stardustAt } from './stardust';
 
-/* 「此刻」的终端：用户逐项拼出来的样式。一行：23:37 小明 › 正文；洛璃的回复 ✦（内联 SVG 的四角星）、工具调用 ◇、状态行 ·；
-   洛璃的行带一层淡淡的底；新行进来时整体平滑上推，最上面的行滚到浮着的头部下面，在那里糊掉。
-   终端自己是窗格的滚动区（.ll-pane-sc），上下的内边距里是浮着的头部和底边的留白。
+/* 「此刻」的终端：一行是库的终端行（TermRow）：时间、名字、记号、正文四格；洛璃的回复 ✦、工具调用 ◇、状态和统计 ·，洛璃的行和工具的行带抬起的面。
+   名字一列宽 6 个字（--ll-term-who-w，样式在 now-full.css；库默认 3.4 只够三个汉字），超出的截掉，悬停看全名。新行进来时整体平滑上推，最上面的行滚到浮着的头部下面，在那里糊掉。
+   两处用它：全屏的主栏（host="col"：终端自己是栏的滚动区，栏头盖在上面）和顶栏小窗（host="pane"：窗格的滚动区）。
    行用 @tanstack/react-virtual 排（动态高度）；洛璃正在说的那一行是光标打字（库的 Typed）：按 Markdown 排版，高度随放出的字变。
    滚动：挂上时从底部开始；停在底部时（离底小于 STICK_PX）新内容贴底、照常上推；往上翻着时新内容不把人拉回底部、也不上推，
-   视野里的行不跳；下面来了新内容时底部浮出「回到最新」，点了平滑滚到底、恢复贴底 */
-const SYM: Record<string, string> = { user: '›', tool: '◇', status: '·', think: '·', stats: '' };
+   视野里的行不跳；下面来了新内容时底部浮出「回到最新」，点了平滑滚到底、恢复贴底。
+   换到别的全屏再回来：往上翻着的话，回来时停在原来看的那一行（每个会话各记一份，记在模块里，termMemory）。 */
 const animated = new Set<string>(); // 已经放过淡入的行：虚拟滚动把它重新挂上时不重放
 /* 上推（新行进来、末尾的行变长时整体往下挪回去再推回原位）的参数 */
 const PUSH_MS = 300;
@@ -35,26 +45,6 @@ const USER_MS = 250;
 const OVERSCAN = 12;
 /* 「回到最新」平滑滚到底的时长 */
 const JUMP_MS = 350;
-
-function Head({ line, pad }: { line: Line; pad?: boolean }) {
-  const luoli = useAssistantName();
-  return (
-    <span className={'tl-head' + (pad ? ' tl-pad' : '')} aria-hidden={pad || undefined}>
-      <span className="tl-time">{fmtTime(line.at)}</span>
-      {line.kind === 'user' && <span className="tl-name">{line.name}</span>}
-      {(line.kind === 'luoli' || line.kind === 'tool' || pad) && (
-        <span className="tl-name">{luoli}</span>
-      )}
-      {line.kind === 'luoli' || pad ? (
-        <span className="tl-sym">
-          <Star4 className="st4" />
-        </span>
-      ) : (
-        <span className="tl-sym">{SYM[line.kind]}</span>
-      )}
-    </span>
-  );
-}
 
 /* 洛璃正在说的一行。文字是 nowModel 里就地累加的（line.text），到一批来一次 delta：这里自己订阅，只重画这一行；
    同一行可能同时挂在两处（小窗和全屏里的列），各挂各的、各按全文放。流结束（streaming 变假）由外面的 TermLine 重画带进来 */
@@ -75,29 +65,26 @@ function StreamBody({
     });
   }, [line.id, convId]);
   return (
-    <span className="tl-body">
-      <Typed
-        streamId={convId}
-        text={text}
-        streaming={!!line.streaming}
-        lingerUntil={line.lingerUntil || 0}
-        onSettled={onSettled}
-        onRevealed={(cursor) => {
-          if (line.completed) stardustAt(convId, cursor);
-        }}
-      />
-    </span>
+    <Typed
+      streamId={convId}
+      text={text}
+      streaming={!!line.streaming}
+      lingerUntil={line.lingerUntil || 0}
+      onSettled={onSettled}
+      onRevealed={(cursor) => {
+        if (line.completed) stardustAt(convId, cursor);
+      }}
+    />
   );
 }
 
 function ThinkBody({ line }: { line: Line }) {
   const [open, setOpen] = useState(!!line.open);
-  if (!line.done) return <span className="tl-body">思考中…</span>;
-  if (line.aborted && !line.text)
-    return <span className="tl-body">思考被中止</span>; /* 没有内容：不给展开箭头 */
+  if (!line.done) return <>思考中…</>;
+  if (line.aborted && !line.text) return <>思考被中止</>; /* 没有内容：不给展开箭头 */
   const label = line.aborted ? '思考被中止' : line.sec ? `思考了 ${line.sec} 秒` : '思考过程';
   return (
-    <span className="tl-body">
+    <>
       <button
         className="tl-think"
         type="button"
@@ -113,7 +100,7 @@ function ThinkBody({ line }: { line: Line }) {
       <span className="tl-think-text" hidden={!open}>
         {line.text}
       </span>
-    </span>
+    </>
   );
 }
 
@@ -132,24 +119,26 @@ export const TermLine = memo(function TermLine({
   const [settled, setSettled] = useState(false);
   const assistantName = useAssistantName();
   void ver;
-  const luoli = line.kind === 'luoli' || line.kind === 'tool';
   const cls = [
-    'tl',
-    'k-' + line.kind,
-    luoli && 'is-luoli',
-    line.err && 'is-err',
-    line.retry && 'is-retry',
     line.task && 'is-task',
+    line.retry && 'is-retry',
+    line.kind === 'stats' && 'is-stats',
     isNew && motionOn() && 'is-new',
   ]
     .filter(Boolean)
     .join(' ');
-  let body: React.ReactNode;
+  const time = fmtTime(line.at);
   if (line.kind === 'user') {
     // 转发自、回复了哪一条：名字后面、正文前面一小段淡的字（只写名称）
     const mark = markOf(line.quote, assistantName);
-    body = (
-      <span className="tl-body">
+    return (
+      <TermRow
+        kind="user"
+        className={cls}
+        time={time}
+        who={<span title={line.name}>{line.name}</span>}
+        whoColor={colorOf(line.uid || line.name || '')}
+      >
         {mark && <span className="tl-mark">{mark}</span>}
         <Hl text={line.text || ''} hits />
         {line.images && line.images.length > 0 && (
@@ -161,69 +150,82 @@ export const TermLine = memo(function TermLine({
             ))}
           </>
         )}
-      </span>
-    );
-  } else if (line.kind === 'luoli') {
-    body =
-      line.streaming || (line.lingerUntil && !settled) ? (
-        <StreamBody line={line} convId={convId} onSettled={() => setSettled(true)} />
-      ) : (
-        <span className="tl-body">
-          <Markdown text={line.text || ''} hits={false} />
-        </span>
-      );
-  } else if (line.kind === 'tool') {
-    /* 工具按名字通用显示：进行中是工具名加参数的前一截；结束后是成功或出错、耗时，出错时再加错误的一句话，结果里有图就带缩略图 */
-    const bad = line.ok === false;
-    const name = <b className="tl-tool">{line.toolName || '工具'}</b>;
-    body = !line.done ? (
-      <span className="tl-body">
-        <span>
-          正在调用 {name} {line.label}…
-        </span>
-        <Spinner className="spin" />
-      </span>
-    ) : (
-      <span className="tl-body">
-        <span>
-          {bad ? '调用出错 ' : '调用了 '}
-          {name} {line.label}
-        </span>
-        <span className={'tl-ok' + (bad ? ' is-bad' : '') + ' is-new'}>
-          {bad ? '×' : '✓'}
-          {line.ms !== undefined && ` ${(line.ms / 1000).toFixed(1)}s`}
-        </span>
-        {bad && line.error && <span className="tl-sum is-bad">└ {line.error}</span>}
-        {line.images && line.images.length > 0 && (
-          <span className="tl-pics">
-            {line.images.map((img, i) => (
-              <Pic key={i} info={img} box={84} fallback={[84, 58]} />
-            ))}
-          </span>
-        )}
-      </span>
-    );
-  } else if (line.kind === 'think') {
-    body = <ThinkBody line={line} />;
-  } else {
-    body = (
-      <span className="tl-body" title={line.title}>
-        {line.text}
-      </span>
+      </TermRow>
     );
   }
+  const who = <span title={assistantName}>{assistantName}</span>;
+  if (line.kind === 'luoli')
+    return (
+      <TermRow kind="luoli" className={cls} time={time} who={who}>
+        {line.streaming || (line.lingerUntil && !settled) ? (
+          <StreamBody line={line} convId={convId} onSettled={() => setSettled(true)} />
+        ) : (
+          <Markdown text={line.text || ''} hits={false} />
+        )}
+      </TermRow>
+    );
+  if (line.kind === 'tool') {
+    /* 工具按名字通用显示：进行中是工具名加参数的前一截；结束后是成功或出错、耗时，出错时再加错误的一句话，结果里有图就带缩略图 */
+    const bad = line.ok === false;
+    const name = <TermTool>{line.toolName || '工具'}</TermTool>;
+    return (
+      <TermRow kind="tool" className={cls} time={time} who={who}>
+        {!line.done ? (
+          <>
+            正在调用 {name} <TermSum>{line.label}…</TermSum>
+            <Spinner className="spin" />
+          </>
+        ) : (
+          <>
+            {bad ? '调用出错 ' : '调用了 '}
+            {name} <TermSum>{line.label}</TermSum>{' '}
+            <TermResult bad={bad} className="is-new">
+              {bad ? '×' : '✓'}
+              {line.ms !== undefined && ` ${(line.ms / 1000).toFixed(1)}s`}
+            </TermResult>
+            {bad && line.error && <span className="tl-sum is-bad">└ {line.error}</span>}
+            {line.images && line.images.length > 0 && (
+              <span className="tl-pics">
+                {line.images.map((img, i) => (
+                  <Pic key={i} info={img} box={84} fallback={[84, 58]} />
+                ))}
+              </span>
+            )}
+          </>
+        )}
+      </TermRow>
+    );
+  }
+  if (line.kind === 'think')
+    return (
+      <TermRow kind="dim" className={cls} time={time}>
+        <ThinkBody line={line} />
+      </TermRow>
+    );
+  /* 状态（等待合并、重试、出错、任务触发……）和统计（用时、用量；没有时间和记号，字对在正文那一列） */
+  const stats = line.kind === 'stats';
   return (
-    <div
+    <TermRow
+      kind="dim"
       className={cls}
-      style={line.kind === 'user' ? { '--who': colorOf(line.uid || line.name || '') } : undefined}
+      tone={line.err ? 'danger' : undefined}
+      time={stats ? undefined : time}
+      mark={stats ? '' : undefined}
     >
-      <Head line={line} pad={line.kind === 'stats'} />
-      {body}
-    </div>
+      <span title={line.title}>{line.text}</span>
+    </TermRow>
   );
 });
 
-export function Terminal({ session }: { session: Session }) {
+/* 往上翻着离开时（换到别的全屏、换了选中的会话）记下视野里的第一行和最后一行是哪行，回来时停在原来看的那一行。每个会话一份，不存页面以外的地方 */
+interface TermMemory {
+  anchor: { id: string; off: number };
+  lastId: string | undefined;
+}
+const termMemory = new Map<string, TermMemory>();
+
+/** host：终端放在哪。col 是全屏的主栏（终端自己是栏的滚动区，栏头盖在上面，「回到最新」浮在栏的底上）；pane 是小窗里的窗格（滚动区是窗格的，「回到最新」浮在窗格的下浮层里） */
+export function Terminal({ session, host = 'pane' }: { session: Session; host?: 'col' | 'pane' }) {
   const clipRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const [, bump] = useState(0);
@@ -236,16 +238,24 @@ export function Terminal({ session }: { session: Session }) {
   const bornAt = useRef(new Map<string, number>());
   /* 滚动：停在底部（新内容贴底）还是往上翻着；往上翻着时离开底部那一刻行区域的高度（之后长高了就是来了新内容）；
      视野里第一行的位置（行 id 和它离视口顶边多远，保持它不动）；「回到最新」的平滑滚动 */
-  const stick = useRef(true);
+  const saved = useRef(termMemory.get(session.convId));
+  const stick = useRef(!saved.current);
   const leftAt = useRef<number | null>(null);
-  const anchor = useRef<{ id: string; off: number } | null>(null);
+  /* 回来时记着的最后一行：之后最后一行换了，说明下面来了新内容（那时还没有量过高度，不能靠高度） */
+  const leftLast = useRef<string | undefined>(saved.current ? saved.current.lastId : undefined);
+  const anchor = useRef<{ id: string; off: number } | null>(
+    saved.current ? saved.current.anchor : null,
+  );
   const jump = useRef<{ stop: () => void } | null>(null);
   const lastTop = useRef(0);
   const userAt = useRef(-1e9);
   const pressed = useRef(false);
-  const [away, setAway] = useState(false);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  const lines = session.lines;
+  /* 全屏里不写最后那行统计（用时、输入、输出）：栏头和右栏已经写了；小窗没有它们，留着 */
+  const lines = host === 'col' ? session.lines.filter((l) => l.kind !== 'stats') : session.lines;
+  const [away, setAway] = useState(
+    () => !!saved.current && saved.current.lastId !== lines[lines.length - 1]?.id,
+  );
+  const [pane, setPane] = useState<HTMLElement | null>(null);
   /* 可以放行的高度（去掉上下的内边距）和上内边距（虚拟器的 scrollMargin：行区域从这里开始） */
   const [view, setView] = useState({ h: 300, top: 0, bottom: 0 });
   const viewH = view.h;
@@ -254,8 +264,8 @@ export function Terminal({ session }: { session: Session }) {
   const virt = useVirtualizer({
     count: lines.length,
     getScrollElement: () => clipRef.current,
-    estimateSize: () => 22,
-    gap: 2,
+    estimateSize: () => 25,
+    gap: 0,
     /* 只画视野附近的行，多画 OVERSCAN 行。打开全屏时拿到的是挂上那一刻的画面：虚拟器的位置只靠滚动事件更新，
        事件要到下一帧才来，所以第一次渲染时就得把位置定在底部（initialOffset 给一个超过总高的数，它会画最后的那些行），
        不然副本里底部是空的，要等滚动事件来了才补上 */
@@ -295,14 +305,13 @@ export function Terminal({ session }: { session: Session }) {
        只画最后的 OVERSCAN 行。下一帧补发一次，让它读到真实的滚动位置 */
     const sync = requestAnimationFrame(() => clip.dispatchEvent(new Event('scroll')));
     /* 「回到最新」浮在窗格的下浮层里（在内容和底部的渐进模糊上面，@luoli/ui/scroll 的 Pane 的 .ll-pane-bot） */
-    setHost(clip.parentElement?.querySelector<HTMLElement>(':scope > .ll-pane-bot') ?? null);
+    setPane(clip.parentElement?.querySelector<HTMLElement>(':scope > .ll-pane-bot') ?? null);
     return () => {
       ro.disconnect();
       cancelAnimationFrame(sync);
     };
   }, []);
   const total = virt.getTotalSize();
-  const pad = Math.max(0, viewH - total);
   /* 能滚到的最底下：用行区域自己的高度算，不用 scrollHeight。上推动画正在进行时行区域带着 translateY，scrollHeight 把这段平移也算进去，
      再次渲染时会多滚下去一截，和上推抵消，看上去新行直接就到位了 */
   const bottomTop = () => {
@@ -350,9 +359,11 @@ export function Terminal({ session }: { session: Session }) {
         stick.current = next;
         if (next) {
           leftAt.current = null;
+          leftLast.current = undefined;
           setAway(false);
         } else {
           leftAt.current = rowsRef.current?.offsetHeight ?? 0;
+          leftLast.current = undefined;
           push.current?.cancel(); /* 往上翻了：还没推完的上推停下，行区域回到原位 */
         }
       }
@@ -380,6 +391,7 @@ export function Terminal({ session }: { session: Session }) {
     cancelWheel(clip); // 程序要自己滚了：没走完的滚轮距离清掉
     stick.current = true;
     leftAt.current = null;
+    leftLast.current = undefined;
     setAway(false);
     if (!motionOn()) {
       clip.scrollTop = bottomTop();
@@ -413,11 +425,23 @@ export function Terminal({ session }: { session: Session }) {
     raf = requestAnimationFrame(step);
   };
   useEffect(() => () => jump.current?.stop(), []);
+  /* 离开时往上翻着的：记下位置；停在底部的不用记，回来就是从底部开始 */
+  const lastLineId = useRef<string | undefined>(undefined);
+  lastLineId.current = lines[lines.length - 1]?.id;
+  useEffect(() => {
+    const convId = session.convId;
+    return () => {
+      if (!stick.current && anchor.current)
+        termMemory.set(convId, { anchor: anchor.current, lastId: lastLineId.current });
+      else termMemory.delete(convId);
+    };
+  }, [session.convId]);
   /* 末尾来了新行、末尾的行变长时，先把整体往下挪回去，再用 .3 秒推到原位（平滑上推）。
      总高变了不一定是它（挂载后第一次量出真实行高、开头补进较早的行、窗口宽度变化引起折行变化），这些不推：
      推多少按行算，规则和原因见 push.ts。窗口宽度变了以后 RESIZE_QUIET_MS 内的变高也不推（折行变化是分几次量出来的）。
      往上翻着时不推（新内容在看不到的地方） */
   const prevSizes = useRef(new Map<string, number>());
+  const prevTotal = useRef(0);
   const prevWidth = useRef(-1);
   const quietUntil = useRef(0);
   useLayoutEffect(() => {
@@ -425,10 +449,12 @@ export function Terminal({ session }: { session: Session }) {
     const rows = rowsRef.current;
     const stuck = stick.current;
     const before = clip.scrollTop;
+    /* 挂上的第一次提交里行区域的上留白还没量（view.top 是初值 0）：这时记下、补回视野里的行的位置都是错的（回来时停在原来看的那一行就差一个栏头），等量出来的下一次提交再做 */
+    const geomOk = Math.abs(view.top - (parseFloat(getComputedStyle(clip).paddingTop) || 0)) < 0.5;
     if (stuck) {
       /* 贴底（「回到最新」的平滑滚动途中由它自己滚） */
       if (!jump.current) clip.scrollTop = bottomTop();
-    } else if (anchor.current) {
+    } else if (anchor.current && geomOk) {
       /* 往上翻着：视野里的行不跳——开头补进来的行、最前面的行被挤掉、上面的行量出真实高度，都会让它的位置变，把滚动位置补回去 */
       const i = lines.findIndex((l) => l.id === anchor.current!.id);
       const m = i >= 0 ? virt.measurementsCache[i] : undefined;
@@ -457,10 +483,15 @@ export function Terminal({ session }: { session: Session }) {
       gap: virt.options.gap,
     });
     prevSizes.current = sizes;
+    /* 行不满一屏时从顶上排，不用滚，也不上推；这一次刚好排满（总高超过可放行的高度）时，只推超出的那一截 */
+    const totalNow = virt.getTotalSize();
+    const wasFull = prevTotal.current >= geom.current.h;
+    prevTotal.current = totalNow;
+    const pushDy = wasFull ? dy : Math.min(dy, Math.max(0, totalNow - geom.current.h));
     for (const k of bornAt.current.keys()) if (!sizes.has(k)) bornAt.current.delete(k);
     for (const k of live.current) if (!sizes.has(k)) live.current.delete(k);
     if (
-      dy > 0.5 &&
+      pushDy > 0.5 &&
       stuck &&
       now >= quietUntil.current &&
       motionOn() &&
@@ -473,21 +504,34 @@ export function Terminal({ session }: { session: Session }) {
       const cur = new DOMMatrixReadOnly(getComputedStyle(rows).transform).m42 || 0;
       push.current?.cancel();
       push.current = rows.animate(
-        [{ transform: `translateY(${cur + dy}px)` }, { transform: 'translateY(0px)' }],
+        [{ transform: `translateY(${cur + pushDy}px)` }, { transform: 'translateY(0px)' }],
         { duration: PUSH_MS, easing: EASE_OUT_CSS },
       );
     }
-    captureAnchor();
+    if (geomOk) captureAnchor();
     /* 下面有新内容：离开底部以后行区域长高了 */
     const grown =
-      !stuck && leftAt.current !== null && (rows?.offsetHeight ?? 0) - leftAt.current > 1;
+      !stuck &&
+      (leftAt.current !== null
+        ? (rows?.offsetHeight ?? 0) - leftAt.current > 1
+        : leftLast.current !== undefined && lastLineId.current !== leftLast.current);
     setAway((v) => (v === grown ? v : grown));
   });
   const items = virt.getVirtualItems();
+  const jumpBtn = (
+    <div className="term-jump-wrap">
+      <Button variant="glass" className="term-jump" onClick={toLatest}>
+        回到最新
+        <Chevron dir="down" edge="end" />
+      </Button>
+    </div>
+  );
   return (
     <>
       <div
-        className="term ll-pane-sc"
+        className={host === 'col' ? 'term ll-col-scroll' : 'term ll-pane-sc'}
+        data-host={host}
+        data-under-head={host === 'col' ? '' : undefined}
         ref={clipRef}
         role="log"
         aria-live="polite"
@@ -502,7 +546,7 @@ export function Terminal({ session }: { session: Session }) {
         }}
         onKeyDown={touch}
       >
-        <div
+        <Term
           className="term-rows"
           ref={rowsRef}
           style={{
@@ -530,7 +574,7 @@ export function Terminal({ session }: { session: Session }) {
                   top: 0,
                   left: 0,
                   right: 0,
-                  transform: `translateY(${v.start - view.top + pad}px)`,
+                  transform: `translateY(${v.start - view.top}px)`,
                 }}
               >
                 <TermLine
@@ -542,19 +586,9 @@ export function Terminal({ session }: { session: Session }) {
               </div>
             );
           })}
-        </div>
+        </Term>
       </div>
-      {host &&
-        away &&
-        createPortal(
-          <div className="term-jump-wrap">
-            <Button variant="glass" className="term-jump" onClick={toLatest}>
-              回到最新
-              <Chevron dir="down" />
-            </Button>
-          </div>,
-          host,
-        )}
+      {away && (host === 'col' ? jumpBtn : pane && createPortal(jumpBtn, pane))}
     </>
   );
 }

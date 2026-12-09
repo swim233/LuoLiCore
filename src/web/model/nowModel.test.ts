@@ -195,3 +195,90 @@ describe('nowModel：这次回复的触发时间（顶栏状态钮的用时从�
     expect(nowModel.get('a')!.replyAt).toBe(9000);
   });
 });
+
+describe('nowModel：这次回复的步数、结果、用量（「此刻」全屏右栏）', () => {
+  beforeEach(() => nowModel.reset());
+
+  it('步数是事件里见到的最大一步：思考、输出、工具调用都算；没有带步数的事件时是 0', () => {
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1' });
+    expect(nowModel.get('a')!.steps).toBe(0);
+    bus.emit('reply:think', { convId: 'a', replyId: 'r1', part: 0, step: 1 });
+    bus.emit('tool:start', { convId: 'a', replyId: 'r1', callId: 't1', name: 'fetch', step: 1 });
+    bus.emit('tool:end', { convId: 'a', replyId: 'r1', callId: 't1', ok: true, ms: 600 });
+    bus.emit('reply:delta', { convId: 'a', replyId: 'r1', text: '好', part: 2, step: 2 });
+    bus.emit('reply:delta', { convId: 'a', replyId: 'r1', text: '的', part: 2, step: 2 });
+    expect(nowModel.get('a')!.steps).toBe(2);
+  });
+
+  it('正常完成：记下用时和用量；丢掉的回复（自行决定）只有用时，没有用量', () => {
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1' });
+    bus.emit('reply:end', {
+      convId: 'a',
+      replyId: 'r1',
+      ms: 4200,
+      usage: { input: 1798, cache: 768, output: 75 },
+    });
+    expect(nowModel.get('a')!.result).toEqual({
+      kind: 'end',
+      ms: 4200,
+      usage: { input: 1798, cache: 768, output: 75 },
+    });
+    bus.emit('reply:start', { convId: 'b', replyId: 'r2' });
+    bus.emit('reply:end', {
+      convId: 'b',
+      replyId: 'r2',
+      ms: 900,
+      usage: { input: 5 },
+      discarded: true,
+    });
+    expect(nowModel.get('b')!.result).toEqual({ kind: 'discard', ms: 900 });
+  });
+
+  it('出错、中止、等待被放弃：记下是怎么结束的，用时从触发起算到现在', () => {
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: Date.now() - 3000 });
+    bus.emit('reply:error', { convId: 'a', replyId: 'r1', message: '请求失败（429）' });
+    const r = nowModel.get('a')!.result!;
+    expect(r.kind).toBe('error');
+    expect(r.ms).toBeGreaterThanOrEqual(3000);
+    expect(r.usage).toBeUndefined();
+    bus.emit('reply:wait', { convId: 'b', at: Date.now() - 1000 });
+    bus.emit('reply:cancel', { convId: 'b' });
+    expect(nowModel.get('b')!.result?.kind).toBe('cancel');
+    bus.emit('reply:start', { convId: 'c', replyId: 'r3' });
+    bus.emit('reply:abort', { convId: 'c', replyId: 'r3' });
+    expect(nowModel.get('c')!.result?.kind).toBe('abort');
+  });
+
+  it('同一个会话再回复一次：步数、结果重新来过', () => {
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1' });
+    bus.emit('reply:delta', { convId: 'a', replyId: 'r1', text: '一', part: 0, step: 3 });
+    bus.emit('reply:end', { convId: 'a', replyId: 'r1', ms: 10, usage: { input: 1 } });
+    expect(nowModel.get('a')!.steps).toBe(3);
+    bus.emit('reply:start', { convId: 'a', replyId: 'r2' });
+    expect(nowModel.get('a')!.steps).toBe(0);
+    expect(nowModel.get('a')!.result).toBeUndefined();
+  });
+
+  it('工具调用的行记着工具名（代码里的名字）和显示名', () => {
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1' });
+    bus.emit('tool:start', {
+      convId: 'a',
+      replyId: 'r1',
+      callId: 't1',
+      name: 'fetch',
+      title: '抓取网页',
+    });
+    const l = nowModel.get('a')!.lines.find((x) => x.kind === 'tool')!;
+    expect(l.rawName).toBe('fetch');
+    expect(l.toolName).toBe('抓取网页');
+  });
+
+  it('all()：进行中的、最近结束的、页面里留着的都列，同一个会话只列一个', () => {
+    reply('a', '一');
+    reply('b', '二'); // b 结束时 a 被拿掉，行留着
+    bus.emit('reply:start', { convId: 'c', replyId: 'rc' });
+    const ids = nowModel.all().map((s) => s.convId);
+    expect(ids.sort()).toEqual(['a', 'b', 'c']);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});

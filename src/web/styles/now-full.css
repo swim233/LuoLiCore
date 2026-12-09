@@ -1,0 +1,162 @@
+/* ---------- 「此刻」：全屏的三栏和终端 ----------
+   三栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写「此刻」自己的：左栏会话一行下面那句状态、右栏的「这次回复」（名称和值、工具调用、「在会话中打开」）、
+   终端（Terminal.tsx，全屏的主栏和顶栏的小窗共用；一行是库的终端行 chat/term.css，这里只写面板的：名字一列的宽、行的上下内边距、状态行的颜色、淡入、小件）。 */
+
+/* 会话一行下面那句状态：进行中的金色，出错的红色，别的是库的次要文字 */
+.nf-sub[data-tone='run'] {
+  color: var(--ll-star);
+}
+.nf-sub[data-tone='err'] {
+  color: var(--ll-danger);
+}
+
+/* 右栏：上面能滚的是「这次回复」的名称和值、工具调用，「在会话中打开」固定在最下面，上面一道细线（同「任务详情」） */
+.nf-det {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-14);
+}
+.nf-foot {
+  flex: none;
+  padding: var(--ll-space-12) var(--ll-col-inset);
+  border-top: 1px solid var(--ll-line);
+}
+/* 工具调用：工具名一列（取最宽的那个，最宽占一半）、摘要一列（占满剩下的、截掉）、耗时和结果的记号靠右；
+   每一行（36 高）是 subgrid，三列各行对齐；底往外多出 10，字对在栏的线上 */
+.nf-tools {
+  display: grid;
+  grid-template-columns: fit-content(50%) minmax(0, 1fr) auto;
+  column-gap: var(--ll-space-8);
+  row-gap: var(--ll-space-2);
+  margin: var(--ll-space-8) calc(var(--ll-row-bleed) * -1) 0;
+}
+.nf-tool {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  height: var(--ll-row-h-1);
+  padding: 0 var(--ll-row-bleed);
+  border-radius: var(--ll-radius-md);
+}
+.nf-tool > .ll-code {
+  justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nf-tool-sum {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-tool-dur {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-4);
+  color: var(--ll-fg-dim);
+  font: 400 var(--ll-text-xs) / 1 var(--ll-font-mono);
+}
+/* 结果的记号（12 的盒）：成功是成功色，失败是出错色；右边的盒往外挪，让记号的图形对在行的内边距线上 */
+.nf-tool-mark {
+  flex: none;
+  width: var(--ll-chev-size);
+  height: var(--ll-chev-size);
+  margin-right: calc(var(--ll-space-2) * -1);
+  color: var(--ll-ok);
+}
+.nf-tool-mark[data-bad] {
+  color: var(--ll-danger);
+}
+.nf-tool-spin {
+  margin-right: calc(var(--ll-space-2) * -1);
+}
+
+/* ---------- 终端 ----------
+   终端自己是滚动区（全屏的主栏里是栏的滚动区 .ll-col-scroll，栏头盖在上面；小窗里是窗格的滚动区 .ll-pane-sc）：停在底部时一直贴底，可以往上翻，
+   滚动条的位置一直留着（scrollbar-gutter: stable，没有溢出时只是一条空的边），有没有滚动条行宽都不变，折行不会因为它出现而变。 */
+.term {
+  overflow-x: hidden;
+  font-synthesis: none;
+  font-variant-ligatures: none;
+}
+/* 小窗里：字对在离窗口边 24 的线上（带面的行底往外多出 10），右边减掉滚动条的宽；上下留 8、16 */
+.term[data-host='pane'] {
+  --ll-pane-sc-pt: var(--ll-space-8);
+  --ll-pane-sc-pb: var(--ll-space-16);
+  scrollbar-gutter: stable;
+  padding-inline: var(--ll-col-inset) calc(var(--ll-col-inset) - var(--ll-sb));
+}
+/* 名字一列宽 6 个字（库默认 3.4 只够三个汉字），超出的截掉，悬停看全名；每行上下各 2，行之间挨着（洛璃的行连成一片底） */
+.term-rows {
+  --ll-term-who-w: 6em;
+}
+.term .ll-trow {
+  padding-block: var(--ll-space-2);
+}
+/* 任务到点触发的回复：开头标出是哪个任务（几个都列出来）；重试；统计 */
+.term .ll-trow.is-task > :is(.ll-trow-mark, .ll-trow-body) {
+  color: var(--ll-tool);
+}
+.term .ll-trow.is-retry > .ll-trow-body {
+  color: var(--ll-warning);
+}
+.term .ll-trow.is-stats > .ll-trow-body {
+  color: var(--ll-fg-dim);
+}
+@keyframes tl-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ok-in {
+  from {
+    opacity: 0;
+  }
+}
+.term .ll-trow.is-new {
+  animation: tl-in 0.3s var(--ll-ease-out) both;
+}
+.term .ll-term-result.is-new {
+  animation: ok-in 0.4s var(--ll-ease-out) both;
+}
+/* 统计行里的数字不加高亮色（正文高亮是库的，.ll-hi-num） */
+.term .ll-trow.is-stats .ll-hi-num {
+  color: inherit;
+}
+/* 往上翻着、下面来了新内容时浮出来的「回到最新」：玻璃小药丸（样子和库的提示条 .ll-notice 一样）；
+   全屏里浮在主栏的底上，小窗里在窗格的下浮层里（内容和底部渐进模糊的上面） */
+.term-jump-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--ll-space-12);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.term-jump {
+  pointer-events: auto;
+  animation: term-jump-in 0.22s var(--ll-ease-out) both;
+}
+@keyframes term-jump-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+/* 小窗里没有会话时：居中一句话 */
+.now-empty {
+  display: grid;
+  place-items: center;
+  padding-inline: 16px;
+}
+/* 会话标签（库的 Tabs，药丸）：只留换行 */
+.now-tabs {
+  flex-wrap: wrap;
+}
