@@ -21,7 +21,7 @@ import {
   ticksOf,
 } from './card-rules';
 import type { HeroFace, Ticks } from './card-rules';
-import { useClockTick } from './TaskItem';
+import { useClockTick } from './clock';
 import { convTitleOf } from './where';
 
 /* 「任务」在桌面上的卡片（第四列、下面两行）：从上到下是
@@ -187,7 +187,8 @@ function Body({
 }: {
   active: TaskRow[];
   now: number;
-  openTasks: () => void;
+  /** 进任务的全屏；taskId 是要选中的任务 */
+  openTasks: (taskId?: number) => void;
 }) {
   const split = splitTasks(active);
   const nextAt = split.scheduled && split.next?.nextDueAt ? Date.parse(split.next.nextDueAt) : null;
@@ -220,7 +221,12 @@ function Body({
         className="dk-tk-hs"
         render={(v, on) => <Hero face={faceOf(v, on)} on={on} />}
       />
-      <button type="button" className="dk-tk-next" title={next.action} onClick={openTasks}>
+      <button
+        type="button"
+        className="dk-tk-next"
+        title={next.action}
+        onClick={() => openTasks(next.id)}
+      >
         <b>{nextLabel(next, nowMs, tz)}</b>
         {' · '}
         {next.action}
@@ -258,7 +264,15 @@ export function TasksCard({ handle }: CardProps) {
   const ready = tasksReady();
   const active = ready ? activeTasks() : [];
   if (ready && active.length)
-    return <Body active={active} now={now} openTasks={() => handle.openFull('tasks')} />;
+    return (
+      <Body
+        active={active}
+        now={now}
+        openTasks={(taskId) =>
+          handle.openFull('tasks', taskId === undefined ? undefined : { taskId })
+        }
+      />
+    );
   const notice = tasksNotice(phase, true) ?? (
     <Empty flat title="当前没有任务">
       与{name}对话以创建任务

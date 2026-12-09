@@ -1,0 +1,58 @@
+/* ---------- 任务的零件（widgets/tasks/TaskParts.tsx）：任务全屏的详情和会话右栏里任务的展开共用 ---------- */
+
+/* 「所在会话」：点了去「会话」的全屏。字的样子是库的链接，这是个按钮：不是手型之外的东西都不带 */
+.tp-conv {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* 上次执行：一到两行，再加触发了几次（最淡）；执行失败是出错色 */
+.tp-last {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-4);
+  min-width: 0;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-md);
+  line-height: 1.55;
+}
+.tp-last > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tp-last > p[data-kind='failing'] {
+  color: var(--ll-danger);
+}
+.tp-last > p[data-kind='dim'] {
+  color: var(--ll-fg-3);
+}
+/* 描述原文：默认收着，展开是排好版的 JSON，最高 320 */
+.tp-desc-head {
+  padding: var(--ll-space-2) 0;
+}
+.tp-json {
+  max-width: 100%;
+  max-height: 320px;
+  margin: var(--ll-space-4) 0 0;
+  padding: var(--ll-space-6) 0 var(--ll-space-2);
+  overflow: auto;
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-xs);
+  line-height: 1.5;
+  color: var(--ll-fg-2);
+}
+/* 取消任务：钮在上，失败的原因在下面 */
+.tp-cancel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ll-space-6);
+}
+.tp-err {
+  color: var(--ll-danger);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+}

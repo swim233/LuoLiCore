@@ -48,8 +48,6 @@ class Db {
    * 其余部件照常。loading：还没取到；error：这次取失败了（status 是 HTTP 状态码，网络错误为 0）
    */
   taskLoad: TaskLoad = { state: 'loading' };
-  /** 刚整批到的任务（任务 id）和它们所在的会话（会话 id）：任务部件里这些行、组出现时不放进场动画，和会话列表的 bulk 一样 */
-  taskBulk = new Set<number | string>();
   /** 刚整批到的会话：列表里这些行出现时不放进场动画 */
   bulk = new Set<string>();
   /** 数据版本：列表类视图靠它判断要不要重画 */
@@ -123,7 +121,6 @@ class Db {
     this.today = null;
     this.tasks = new Map();
     this.taskLoad = { state: 'loading' };
-    this.taskBulk = new Set();
     this.bulk = new Set();
     this.rev++;
   }

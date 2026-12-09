@@ -16,6 +16,8 @@ import './styles/card-chat.css';
 import './styles/chat.css';
 import './styles/card-today.css';
 import './styles/today-full.css';
+import './styles/tasks-full.css';
+import './styles/task-parts.css';
 import './styles/card-tasks.css';
 import './styles/log-parts.css';
 import './styles/sessions.css';

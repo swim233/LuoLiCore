@@ -213,10 +213,6 @@ function putTasks(rows: TaskRow[]) {
 /** 任务整批换了（连上、重连后重新取到的）：取任务的状态也成了「取到了」 */
 export function applyTasks(rows: TaskRow[]) {
   putTasks(rows);
-  // 整批到的（第一次连上、重连后重新取的）直接出现，不放进场动画；之后新来的任务才放
-  const bulk = new Set<number | string>(rows.flatMap((r) => [r.id, r.conversation.id]));
-  db.taskBulk = bulk;
-  setTimeout(() => db.taskBulk === bulk && bulk.clear(), 800);
   db.taskLoad = { state: 'ready' };
   // 整批换的变化算按现场补发的：「任务」卡片不为它放换字的动画（model/task-fx.ts）
   taskFx.asReplay(() => bus.emit('tasks:update'));

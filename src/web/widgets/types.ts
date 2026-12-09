@@ -1,9 +1,10 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { BusEventName, BusEvents } from '../model/bus';
 
-/* 全屏时带给部件的参数：会话里要选中哪个会话 */
+/* 全屏时带给部件的参数：会话里要选中哪个会话（convId），任务里要选中哪个任务（taskId） */
 export interface FullParams {
   convId?: string;
+  taskId?: number;
 }
 
 /* 部件注册表：新增部件 = 注册一个定义。桌面上有卡片的部件（会话、对话、今日概况、任务）带 Card；

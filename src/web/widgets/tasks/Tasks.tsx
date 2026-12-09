@@ -1,28 +1,28 @@
-import { useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { useGlide } from '@luoli/ui/scroll';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Empty } from '@luoli/ui/controls';
+import { useStore } from '@luoli/ui/store';
 import { IconTasks } from '../../components/icons';
-import { Pane } from '@luoli/ui/scroll';
-import { Chevron, Empty, Fold, Tag } from '@luoli/ui/controls';
+import { db } from '../../model/db';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
-import { activeTasks, endedTasks, groupTasks, tasksReady } from '../../model/tasks';
-import type { TaskRow } from '../../model/types';
+import { activeTasks, endedTasks, tasksReady } from '../../model/tasks';
 import { useAssistantName } from '../../model/who';
+import type { ViewProps, WidgetDef } from '../types';
 import { titleCount } from './card-rules';
-import { useCollapse } from './collapse';
-import { TaskItem, useClockTick } from './TaskItem';
+import { useClockTick } from './clock';
+import { TaskDetail } from './TaskDetail';
+import { TaskLeft } from './TaskLeft';
+import { TaskMain } from './TaskMain';
 import { TasksCard } from './TasksCard';
 import { tasksNotice } from './TasksNotice';
+import { pickTask, pickTaskConv, taskState, toggleEnded } from './taskState';
+import { convCounts, resolveConv, resolveTask, sectionsOf } from './tasks-rules';
 import { convTitleOf } from './where';
-import { KIND_LABEL } from '../sessions/ConvList';
-import type { WidgetDef } from '../types';
 
-/* 任务部件：进行中的任务按会话分组（组按最近的下次到点排，组内也是），每一行能取消；
-   下面收着「已结束（N）」，默认折叠，展开后是最近 30 天里完成和取消的任务。
-   数据来自服务（GET /api/tasks，SSE 的 task 事件整行替换），取到过以后连不上时内容留着，从来没取到过写「任务读取失败」加「重试」，重连后自动恢复。
-   行的悬停高亮和会话列表是同一块（@luoli/ui/scroll 的 useGlide）；列表元素一直在，连不上、加载中也是它里面的提示（高亮挂在它上面）。
-   桌面上的卡片是另一个视图（TasksCard.tsx：还有多久的大字、刻度、之后的任务）。 */
+/* 任务部件：全屏是三栏（库的 Col）：左边按会话筛，中间是任务的列表（定时、监听、已结束三节），右边是选中的任务的详情和「取消任务」。
+   数据来自服务（GET /api/tasks，SSE 的 task 事件整行替换）：取到过以后连不上时内容留着，从来没取到过写「任务读取失败」加「重试」，重连后自动恢复。
+   选的会话、选中的任务、已结束展开没有，都在 taskState.ts（切到别的全屏再回来还在）。
+   桌面上的卡片是另一个视图（TasksCard.tsx：还有多久的大字、刻度、之后的任务），点「下一件」进来时选中那个任务并滚到看得见。 */
 const EVENTS = [
   'tasks:update',
   'data:reset',
@@ -32,96 +32,77 @@ const EVENTS = [
   'today:update',
 ] as const;
 
-function Ended({
-  list,
-  now,
-  open,
-  setOpen,
-}: {
-  list: TaskRow[];
-  now: number;
-  open: boolean;
-  setOpen: (v: boolean) => void;
-}) {
-  if (!list.length) return null;
-  return (
-    <Fold
-      className="task-ended"
-      headClassName="task-more"
-      open={open}
-      onOpenChange={setOpen}
-      head={
-        <>
-          {`已结束（${list.length}）`}
-          <Chevron />
-        </>
-      }
-    >
-      <div className="task-wrap" role="list" aria-label="已结束的任务">
-        {list.map((t) => (
-          <div role="listitem" key={t.id}>
-            <TaskItem task={t} now={now} where={convTitleOf(t.conversation)} />
-          </div>
-        ))}
-      </div>
-    </Fold>
-  );
-}
-
-function TasksView() {
-  const phase = useLinkPhase();
+function TasksView({ params, handle }: ViewProps) {
   useBusRev([...EVENTS]);
+  const phase = useLinkPhase();
   const now = useClockTick();
   const name = useAssistantName();
-  const g = useGlide<HTMLDivElement>('.task-row.is-live');
-  const c = useCollapse();
-  // 「已结束」展开着：连不上服务又恢复时列表换了提示再换回来，展开的状态留着
-  const [endedOpen, setEndedOpen] = useState(false);
-  // 取任务失败只影响这个部件（写原因），和连接状态分开；取到过以后连不上，内容留着
+  const st = useStore(taskState, (s) => s);
   const ready = tasksReady();
   const active = ready ? activeTasks() : [];
   const ended = ready ? endedTasks(now) : [];
-  const groups = groupTasks(active);
-  let notice: React.ReactNode = tasksNotice(phase);
-  if (ready && !active.length)
-    notice = ended.length ? (
-      <Empty flat>没有进行中的任务</Empty>
-    ) : (
-      <Empty title="当前没有任务">与{name}对话以创建任务</Empty>
-    );
+  const rows = convCounts(
+    active,
+    db.sorted().map((c) => c.id),
+  );
+  const conv = resolveConv(st.conv, rows);
+  const sections = sectionsOf(active, ended, conv);
+  const selTask = resolveTask(st.sel, [...active, ...ended]);
+
+  /* 「下一件」带来的任务：这一次进来选中它（筛的会话不是它的会话就回到全部），主栏滚到看得见（TaskMain 的 reveal）；
+     形变结束以后再滚一次（形变期间看到的是挂上那一刻的画面） */
+  const asked = params?.taskId !== undefined && db.tasks.has(params.taskId) ? params.taskId : null;
+  const applied = useRef<number | null>(null);
+  const [tick, setTick] = useState(0);
+  useLayoutEffect(() => {
+    if (asked === null || applied.current === asked) return;
+    applied.current = asked;
+    const t = db.tasks.get(asked)!;
+    pickTask(asked);
+    if (taskState.get().conv !== null && taskState.get().conv !== t.conversation.id)
+      pickTaskConv(null);
+    if (t.status !== 'active' && !taskState.get().endedOpen) toggleEnded();
+  }, [asked]);
+  useEffect(() => {
+    if (asked === null) return;
+    return handle.afterMorph(() => setTick((n) => n + 1));
+  }, [asked]);
+
+  const titles = new Map(active.map((t) => [t.conversation.id, t.conversation]));
+  const convTitle = conv !== null && titles.get(conv) ? convTitleOf(titles.get(conv)!) : null;
+  const notice = tasksNotice(phase);
   return (
-    <Pane>
-      <div className="tasks ll-pane-sc is-full" ref={g.list}>
-        <i className="ll-glide" ref={g.glide} aria-hidden="true" />
-        <AnimatePresence initial={false}>
-          {groups.map((grp) => (
-            <motion.section
-              key={grp.conv.id}
-              className="task-group"
-              role="group"
-              aria-label={convTitleOf(grp.conv)}
-              {...c(grp.conv.id)}
-            >
-              <div className="task-gh">
-                <span className="task-gt">{convTitleOf(grp.conv)}</span>
-                <Tag>{KIND_LABEL[grp.conv.kind]}</Tag>
-              </div>
-              <div role="list">
-                <AnimatePresence initial={false}>
-                  {grp.tasks.map((t) => (
-                    <motion.div key={t.id} className="task-wrap" role="listitem" {...c(t.id)}>
-                      <TaskItem task={t} now={now} />
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-              </div>
-            </motion.section>
-          ))}
-        </AnimatePresence>
-        {notice}
-        {ready && <Ended list={ended} now={now} open={endedOpen} setOpen={setEndedOpen} />}
-      </div>
-    </Pane>
+    <>
+      <TaskLeft
+        rows={rows}
+        total={active.length}
+        titles={titles}
+        selected={conv}
+        onPick={pickTaskConv}
+        idle={!ready}
+      />
+      <TaskMain
+        title={convTitle ?? '全部任务'}
+        activeCount={ready ? sections.timed.length + sections.monitors.length : null}
+        sections={sections}
+        notice={notice}
+        empty={<Empty title="当前没有任务">与{name}对话以创建任务</Empty>}
+        now={now}
+        sel={st.sel}
+        conv={conv}
+        endedOpen={st.endedOpen}
+        onToggleEnded={toggleEnded}
+        onPick={pickTask}
+        reveal={ready ? asked : null}
+        revealTick={tick}
+      />
+      <TaskDetail
+        task={ready ? selTask : null}
+        idle={!ready}
+        now={now}
+        onOpenConv={(id) => handle.openFull('sessions', { convId: id })}
+      />
+    </>
   );
 }
 
