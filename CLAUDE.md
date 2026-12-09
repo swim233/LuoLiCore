@@ -19,8 +19,8 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `send-files.md`：发送文件。两个工具、下载与认类型、投递、核心的支持、面板。
   - `fetch.md`：抓取网页（fetch 工具、安全请求、r.jina.ai）和浏览器渲染（obscura、沙箱）。
   - `telegram.md`：Telegram 前端。连接池、白名单、触发、等待合并、在路上的消息、发送、富文本、转发与回复、指令。
-  - `web.md`：网页面板。卡片改版的设计，各部件、外观、正文、徽记的行为。
-  - `ui-lib.md`：组件库 `@luoli/ui`（面、光面、滚动、浮层、表单、聊天内容、特效）和它的展示页，Markdown 解析 `@luoli/markdown`。
+  - `web.md`：网页面板。顶栏、桌面的四张卡片、全屏窗口、头像，各部件、外观、正文、徽记的行为。
+  - `ui-lib.md`：组件库 `@luoli/ui`（面、光面、窗口骨架和版面的零件、滚动、浮层、表单、聊天内容、特效）和它的展示页，Markdown 解析 `@luoli/markdown`。
   - `cli.md`：CLI。
 
 ## 现状
@@ -48,6 +48,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 | 发送文件             | `send_file`、`send_text_file`；Telegram 的请求改走自己的 HTTP/1.1 连接池                                               | 0024      | `send-files/`                                                                                | `send-files/`                        |
 | 浏览器渲染           | 抓取网页先在 bwrap 里用 obscura 渲染，再交给 r.jina.ai                                                                 | 0025      | `obscura/`                                                                                   | `obscura/`                           |
 | `/usage` 与整理记忆  | Telegram 的 `/usage`；切段前另发一次请求整理记忆；摘要请求改用 `auto`                                                  | 0026      | `usage-curate/`                                                                              | `usage-curate/`、`summary-cache/`    |
+| 面板的体验和美观     | 霓虹配色和刻度、样式检查；零件进组件库；顶栏的状态钮；桌面四张固定的卡片；六个全屏一副骨架；Telegram 的头像            | 0027      | `ux/`                                                                                        | `ux/`                                |
 
 登录与公网部署是第九阶段，开始前再拷问。上公网之前必须有登录：设置的接口（能改外部服务的凭据、能让核心服务往外发测试请求）、记忆的接口不能在没有登录的情况下暴露出去；要看的几条记在 `.handoff/phase-9/before-start.md`。
 
@@ -62,7 +63,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 组件库（`packages/ui/`）不 import 面板、核心、服务的代码，只 import 自己声明的依赖。
 - 插件（`plugins/`）只从入口文件 `src/plugin-api.ts` 引核心的东西，不 import `src/` 下别的代码，也不 import 别的插件。只有洛璃服务 import 插件的清单。
 - 安全请求（`src/net/`）只 import node 模块和 undici；核心、网页面板不 import 它。
-- 样式（`src/web/styles/`、`packages/ui/src/`、`packages/ui/showcase/` 下的 `.css`）里的字号、字重、圆角、间距只许用 `packages/ui/src/tokens.css` 的刻度；`pnpm lint` 在 eslint 之后跑 `scripts/check-css.ts` 查这四样。现有不合的记在基线清单 `scripts/css-baseline.json`（按文件、属性、值、处数记）：不许比清单多，某一条比清单少了也不过，须运行 `pnpm css:baseline` 更新（更新只许变小）。控件高度和版面尺寸没法按属性查，由组件库的零件保证。
+- 样式（`src/web/styles/`、`packages/ui/src/`、`packages/ui/showcase/` 下的 `.css`）里的字号、字重、圆角、间距只许用 `packages/ui/src/tokens.css` 的刻度；`pnpm lint` 在 eslint 之后跑 `scripts/check-css.ts` 查这四样。现有不合的记在基线清单 `scripts/css-baseline.json`（按文件、属性、值、处数记，每条写明为什么留着）：不许比清单多，某一条比清单少了也不过，须运行 `pnpm css:baseline` 更新（更新只许变小）。控件高度和版面尺寸没法按属性查，由组件库的零件保证。
 - 功能凭具体用例进入范围。非目标写进 `docs/non-goals.md`。
 - 文档轻量：`CONTEXT.md` 术语表、必要的 ADR、`docs/behavior/` 里现有的行为，不写多轮 review 文档。
 - 新增依赖需说明用途并经用户确认。
