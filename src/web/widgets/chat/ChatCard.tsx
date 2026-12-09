@@ -157,7 +157,7 @@ export function ChatCard() {
                 {x.title}
               </MenuItem>
             ))}
-            <MenuItem onClick={() => newWebConv()}>＋ 新对话</MenuItem>
+            <MenuItem onClick={() => newWebConv()}>新对话</MenuItem>
           </MenuContent>
         </Menu>
       </div>

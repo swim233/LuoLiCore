@@ -18,7 +18,7 @@ import { SecBlock } from './parts';
 import { DetailControl, DetailSpin, ErrLine } from './rows';
 import { descOf, fieldOf } from './schema';
 
-/* 右栏：选中项的详情，一直在（没有选中时写一句「点一项的名称，看它的说明和来历」，在 Settings.tsx）。栏头是名称（可带小标签）、右边是组或服务的开关、最右一个关闭钮；
+/* 右栏：选中项的详情，一直在（没有选中时写一句「点一项的名称，查看其说明和来历」，在 Settings.tsx）。栏头是名称（可带小标签）、右边是组或服务的开关、最右一个关闭钮；
    下面自己滚，最下面可以有一条操作条（服务的「放弃 · 保存」）。有两种短的详情：Telegram 四项的编辑控件，和普通项的「关于此项」（说明、名称和值、来历是「在面板中修改」时的「恢复为」）。
    选中的状态在 model/settings-nav.ts；表里写什么是纯逻辑（model/about-rules.ts）。 */
 

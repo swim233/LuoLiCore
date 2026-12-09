@@ -72,7 +72,7 @@ export function TaskDetail({
         </>
       ) : idle ? null : (
         <div className="tk-det-none">
-          <Empty flat title="点一个任务，看它的详情" />
+          <Empty flat title="点一个任务，查看其详情" />
         </div>
       )}
     </Col>

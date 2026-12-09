@@ -220,7 +220,7 @@ function useInputKey(cur: string | null) {
 }
 
 /* 左栏列表里没有网页对话时：现状一句、下一步一句 */
-const NO_WEB = { title: '尚无网页对话', text: '发出第一句后，对话会出现在这里' };
+const NO_WEB = { title: '尚无网页对话', text: '发送第一条消息后，对话会出现在这里' };
 
 function ChatView() {
   useBusRev(['chat:switch', 'conv:add', 'conv:update', 'conv:remove', 'data:reset', 'message']);
@@ -257,7 +257,7 @@ function ChatView() {
             selectedId={cur}
             onPick={switchTo}
             rev={db.rev}
-            label="对话列表"
+            label="网页对话列表"
             empty={emptyOf(phase, false, NO_WEB)}
           />
         </ColScroll>
@@ -282,7 +282,7 @@ function ChatView() {
         convId={cur}
         hue={def ? hueOf(def) : undefined}
         label="这个对话相关"
-        none={{ title: '对话尚未创建', text: '发出第一句后，才有记忆、任务和信息' }}
+        none={{ title: '对话尚未创建', text: '发送第一条消息后，才有记忆、任务和信息' }}
       />
     </>
   );

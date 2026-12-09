@@ -164,7 +164,7 @@ function NowMain({
         <Terminal key={sessKey(s)} session={s} host="col" />
       ) : status.online ? (
         <LogNote label="实时对话" title="无进行中的对话">
-          {`有人触发${name}时，这里会实时显示那个会话的对话`}
+          {`有人触发${name}时，这里会实时显示该会话的对话`}
         </LogNote>
       ) : (
         <LogNote label="实时对话" title={`${name}离线了`}>

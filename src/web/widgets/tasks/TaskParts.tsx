@@ -55,7 +55,7 @@ export function TaskKv({
           <button
             type="button"
             className="ll-link tp-conv"
-            title="在「会话」里打开"
+            title="在「会话」中打开"
             onClick={() => onOpenConv?.(task.conversation.id)}
           >
             {convTitleOf(task.conversation)}

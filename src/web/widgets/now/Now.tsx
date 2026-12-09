@@ -31,7 +31,7 @@ function NowEmpty() {
     <div className="now-empty ll-pane-sc">
       <Empty flat title={status.online ? '无进行中的对话' : `${name}离线了`}>
         {status.online
-          ? `有人触发${name}时，这里会实时显示那个会话的对话`
+          ? `有人触发${name}时，这里会实时显示该会话的对话`
           : '连上 Telegram 后，这里会实时显示进行中的对话'}
       </Empty>
     </div>

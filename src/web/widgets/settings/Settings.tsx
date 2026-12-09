@@ -378,7 +378,7 @@ function SettingsFull() {
           </div>
         ) : (
           <div className="set-dnone">
-            <Empty flat title="点一项的名称，看它的说明和来历" />
+            <Empty flat title="点一项的名称，查看其说明和来历" />
           </div>
         )}
       </Col>
