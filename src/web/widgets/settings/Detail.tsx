@@ -126,6 +126,7 @@ function Facts({ view, row }: { view: AboutView; row?: ChangedRow }) {
         <div className="st-restore">
           {/* 字太长（白名单恢复成一长串 id）时截成一行，悬停看全 */}
           <Button
+            size="sm"
             className="st-restore-btn"
             title={`恢复为 ${view.restoreTo}`}
             disabled={down || busy}

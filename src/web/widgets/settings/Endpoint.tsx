@@ -79,7 +79,7 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
   );
 }
 
-/** API key：只显示有没有设置；替换（粘贴后进草稿）、清除（点两次，应用后清除，能撤销） */
+/** API key：只显示有没有设置；替换（粘贴后进草稿）、清除（点两次，点了以后这一行写「保存后清除」，保存时才清除，能撤销） */
 function KeyRow({ f }: { f: FieldDef }) {
   const s = useSettings();
   const e = useEndpoint();
@@ -252,7 +252,7 @@ export function EndpointSection({ sec }: { sec: SectionDef }) {
       <div className="set-actions">
         <div className="set-actions-side">
           <Button
-            disabled={e.probe.phase === 'busy' || e.applying || down}
+            aria-disabled={e.probe.phase === 'busy' || e.applying || down || undefined}
             onClick={() => void probeEndpoint().then((bad) => bad && focusField(bad))}
           >
             测试连接
@@ -267,12 +267,16 @@ export function EndpointSection({ sec }: { sec: SectionDef }) {
         </div>
         {n > 0 && (
           <div className="set-actions-side">
-            <Button variant="ghost" disabled={e.applying} onClick={dropEndpointDrafts}>
+            <Button
+              variant="ghost"
+              aria-disabled={e.applying || undefined}
+              onClick={dropEndpointDrafts}
+            >
               放弃
             </Button>
             <Button
               variant="primary"
-              disabled={e.applying || down}
+              aria-disabled={e.applying || down || undefined}
               title="Ctrl+S"
               onClick={() => void applyDrafts()}
             >

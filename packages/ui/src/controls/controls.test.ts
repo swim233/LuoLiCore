@@ -6,6 +6,7 @@ import * as controls from './index';
 import { avatarStatus } from './Avatar';
 import type { AvatarRes } from './Avatar';
 import { CONFIRM_GUARD_MS, confirmAccepts } from './ConfirmButton';
+import { activatesOnFocus } from './Tabs';
 import * as icons from '../icons';
 
 /* React 这一层只是拼属性：用服务端渲染（不需要 DOM）看渲染出来的属性对不对。
@@ -475,6 +476,18 @@ describe('折叠、标签页、列表行', () => {
     expect(out).toContain('role="tabpanel"');
     expect(out).toContain('甲的内容');
     expect(out).not.toContain('乙的内容');
+  });
+  it('Tabs：activateOnFocus 只在方向键、Home、End 把焦点挪过来时选中；Tab 键把焦点带进标签条、程序把焦点放上来（没有按键）都不选中；没开时一律不选中', () => {
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'])
+      expect(activatesOnFocus(true, key)).toBe(true);
+    // 没有选中项时 Tab 键落到第一个标签：得到焦点，但不选中
+    expect(activatesOnFocus(true, 'Tab')).toBe(false);
+    expect(activatesOnFocus(true, null)).toBe(false);
+    expect(activatesOnFocus(true, 'Enter')).toBe(false);
+    for (const key of ['ArrowRight', 'Tab', null]) {
+      expect(activatesOnFocus(false, key)).toBe(false);
+      expect(activatesOnFocus(undefined, key)).toBe(false);
+    }
   });
   it('Tabs：侧栏写 data-variant="side"，orientation="vertical" 时 aria-orientation 是 vertical', () => {
     const out = html(
