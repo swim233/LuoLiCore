@@ -104,6 +104,7 @@ export function PreviewLog({ convId }: { convId: string }) {
               key={row.id}
               row={row}
               who={whos[k]}
+              platform={conv.platform}
               head={heads[k]}
               isNew={isFresh(seen.current, row.id, row.seq > seen.current.minSeq, now)}
               failReason={

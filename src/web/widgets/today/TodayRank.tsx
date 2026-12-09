@@ -1,9 +1,9 @@
 import type { CSSProperties } from 'react';
-import { Avatar, Chevron, Empty, Meter, Roll, RowButton, RowList, Title } from '@luoli/ui/controls';
-import { colorOf } from '@luoli/ui/chat';
+import { Chevron, Empty, Meter, Roll, RowButton, RowList, Title } from '@luoli/ui/controls';
 import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import { db } from '../../model/db';
 import type { TodaySummary } from '../../model/types';
+import { ConvIdAvatar } from '../sessions/ConvList';
 import type { WidgetHandle } from '../types';
 
 /* 全屏「今日概况」的右栏：各会话今天的回复（多的在前）。每行：头像（22，标题的第一个字；命令行会话是 >_）、会话的标题、回复数、行尾一个箭头，
@@ -45,15 +45,7 @@ export function TodayRank({
                   className="tf-rank"
                   aria-label={`${name}，今天 ${c.replies} 次回复，打开会话`}
                   onClick={() => handle.openFull('sessions', { convId: c.id })}
-                  lead={
-                    <Avatar
-                      size={22}
-                      name={name}
-                      mark={db.conv(c.id)?.kind === 'cli' ? '>_' : undefined}
-                      color={colorOf(c.id)}
-                      aria-hidden="true"
-                    />
-                  }
+                  lead={<ConvIdAvatar convId={c.id} name={name} size={22} />}
                   title={name}
                   side={
                     <>

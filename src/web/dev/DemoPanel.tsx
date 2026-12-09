@@ -254,6 +254,30 @@ export function DemoPanel() {
               >
                 {`取消任务失败：${cancelFail ? '开' : '关'}（点一下切换）`}
               </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="avatar-change"
+                title="读书会（会话的头像）和小明（发言人的头像）一起换成另一张：列表、预览、时间线、今日概况里同时变"
+              >
+                换头像
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="avatar-clear"
+                title="去掉读书会和小明的头像，退回首字"
+              >
+                去掉头像
+              </button>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="avatar-broken"
+                title="读书会和小明的头像地址换成取不到的：图加载失败，退回首字，不留破图"
+              >
+                头像地址取不到
+              </button>
             </div>
           </section>
           <section>

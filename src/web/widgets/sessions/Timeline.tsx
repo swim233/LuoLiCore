@@ -274,7 +274,14 @@ export function Timeline({ convId }: { convId: string | null }) {
     return {
       key: e.key,
       node: (
-        <LogMsg row={e.row} who={whos[i]} head={heads[i]} isNew={isNew} failReason={failReason} />
+        <LogMsg
+          row={e.row}
+          who={whos[i]}
+          platform={conv?.platform}
+          head={heads[i]}
+          isNew={isNew}
+          failReason={failReason}
+        />
       ),
     };
   });

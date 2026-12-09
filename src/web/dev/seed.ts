@@ -21,6 +21,8 @@ import {
   watchView,
 } from './mock-monitor';
 import { seedMemories } from './mock-memory';
+import { AVATAR_SHAPES, mockAvatar } from './mock-avatars';
+import type { AvatarShape } from './mock-avatars';
 import { seedFiles } from './seed-files';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
 import { mockTitleOf } from './tool-titles';
@@ -1305,6 +1307,37 @@ function seedBig() {
     });
 }
 
+/* 头像：有的有、有的没有（两种都看得到）。同一个人在几个群里是同一张（按发言人 id）；私聊的对方，会话的头像和他的头像是同一张 */
+const PERSON_AVATAR: [string, AvatarShape][] = [
+  ['1001', 'sun'],
+  ['1002', 'drop'],
+  ['1004', 'worm'],
+  ['2001', 'star'],
+  ['3001', 'ball'],
+];
+const GROUP_AVATAR: [string, AvatarShape][] = [
+  ['-1001288361001', 'book'], // 读书会
+  ['-1001288362002', 'moon'], // 星空观测站
+];
+function seedAvatars() {
+  for (const [p, shape] of PERSON_AVATAR) server.setAvatar('telegram', UIDS[p], mockAvatar(shape));
+  // 与 小雨 的私聊：平台里的会话编号就是对方的 id，头像和群里的小雨是同一张
+  server.setAvatar('telegram', '50001002', mockAvatar('drop'));
+  for (const [chat, shape] of GROUP_AVATAR) server.setAvatar('telegram', chat, mockAvatar(shape));
+  // 大批数据：每三个会话有一个头像
+  server
+    .all()
+    .filter((c) => c.platformConversationId?.startsWith('-100128837'))
+    .forEach((c, i) => {
+      if (i % 3 === 0)
+        server.setAvatar(
+          'telegram',
+          c.platformConversationId!,
+          mockAvatar(AVATAR_SHAPES[i % AVATAR_SHAPES.length]),
+        );
+    });
+}
+
 /** 灌模拟服务的数据（不推事件）。灌完要调用 mockSource 的 resync 把它交给客户端 */
 export function loadData(kind: Dataset) {
   server.reset();
@@ -1319,6 +1352,7 @@ export function loadData(kind: Dataset) {
       for (const r of server.rows()) if (r.platform === 'web') server.removeConv(r.id);
     }
     seedMemories(server.memoryMock, (id) => server.has(id));
+    seedAvatars();
     server.settle();
   } finally {
     server.silent = false;

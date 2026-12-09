@@ -8,6 +8,7 @@ import { motionOn as motionNow, useMotionOn } from '@luoli/ui/motion';
 import { morphStore } from '../../shell/morph';
 import { db } from '../../model/db';
 import type { LinkPhase } from '../../model/link';
+import { useBusRev } from '../../model/rev';
 import { status } from '../../model/status';
 import { convsLoaded } from './preview-rules';
 import { useAssistantName } from '../../model/who';
@@ -49,14 +50,39 @@ export function emptyOf(
   );
 }
 
-/** 头像：命令行会话是 >_，别的是标题的第一个字（真图是以后的事）。颜色按会话 id 定 */
+/** 头像：有图是会话那一行里的图（群的头像、私聊对方的头像），没有的时候命令行会话是 >_，别的是标题的第一个字。颜色按会话 id 定 */
 export function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
   return (
     <Avatar
       size={size}
       name={conv.title}
+      src={conv.avatar}
       mark={conv.kind === 'cli' ? '>_' : undefined}
       color={colorOf(conv.id)}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** 同上，只有会话的编号和名称的地方（「此刻」的左栏、任务的左栏、今日概况的排行）：头像按编号从会话列表里取，会话那一行变了（头像换了、没了）跟着变 */
+export function ConvIdAvatar({
+  convId,
+  name,
+  size,
+}: {
+  convId: string;
+  name: string;
+  size: 22 | 34;
+}) {
+  useBusRev(['conv:update', 'conv:add', 'data:reset']);
+  const conv = db.conv(convId);
+  return (
+    <Avatar
+      size={size}
+      name={name}
+      src={conv?.avatar}
+      mark={conv?.kind === 'cli' ? '>_' : undefined}
+      color={colorOf(convId)}
       aria-hidden="true"
     />
   );

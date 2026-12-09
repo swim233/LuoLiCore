@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import {
-  Avatar,
   Button,
   Code,
   Count,
@@ -15,7 +14,6 @@ import {
 } from '@luoli/ui/controls';
 import { Kv, KvItem } from '@luoli/ui/layout';
 import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
-import { colorOf } from '@luoli/ui/chat';
 import { IconCheck, IconX } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
 import { RetryButton } from '../../components/ReadFailed';
@@ -27,6 +25,7 @@ import type { Line, Session } from '../../model/nowModel';
 import { fmtElapsed } from '../../model/status-bar';
 import { status, useStatus } from '../../model/status';
 import { useAssistantName } from '../../model/who';
+import { ConvIdAvatar } from '../sessions/ConvList';
 import { LogNote } from '../sessions/LogParts';
 import { convsLoaded } from '../sessions/preview-rules';
 import type { ViewProps } from '../types';
@@ -66,13 +65,7 @@ function Elapsed({ since }: { since: number }) {
 }
 
 const SessAvatar = ({ s }: { s: Session }) => (
-  <Avatar
-    size={34}
-    name={s.title}
-    mark={db.conv(s.convId)?.kind === 'cli' ? '>_' : undefined}
-    color={colorOf(s.convId)}
-    aria-hidden="true"
-  />
+  <ConvIdAvatar convId={s.convId} name={s.title} size={34} />
 );
 
 function NowLeft({

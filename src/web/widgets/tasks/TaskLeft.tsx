@@ -1,9 +1,8 @@
-import { Avatar, Count, RowButton, RowList, Title } from '@luoli/ui/controls';
-import { colorOf } from '@luoli/ui/chat';
+import { Count, RowButton, RowList, Title } from '@luoli/ui/controls';
 import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import type { CSSProperties } from 'react';
-import { db } from '../../model/db';
 import type { TaskRow } from '../../model/types';
+import { ConvIdAvatar } from '../sessions/ConvList';
 import { convTitleOf } from './where';
 import type { ConvCount } from './tasks-rules';
 
@@ -50,15 +49,7 @@ export function TaskLeft({
                   lines={1}
                   selected={selected === r.id}
                   onClick={() => onPick(r.id)}
-                  lead={
-                    <Avatar
-                      size={22}
-                      name={title}
-                      mark={db.conv(r.id)?.kind === 'cli' ? '>_' : undefined}
-                      color={colorOf(r.id)}
-                      aria-hidden="true"
-                    />
-                  }
+                  lead={<ConvIdAvatar convId={r.id} name={title} size={22} />}
                   title={title}
                   side={<Count>{r.count}</Count>}
                 />

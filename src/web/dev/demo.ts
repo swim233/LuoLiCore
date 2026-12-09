@@ -11,6 +11,7 @@ import { settings } from '../model/settings';
 import { getSource } from '../model/source';
 import { refreshTasks } from '../model/sync';
 import { resetMockChat, webTasksDue } from './mock-chat';
+import { mockAvatar } from './mock-avatars';
 import { mockLive, mockStatus } from './mock-live';
 import { mockServer as server } from './mock-server';
 import { mockSource } from './mock-source';
@@ -35,6 +36,11 @@ const CONV_KEYS: Record<string, { title: string; kind: 'group' | 'private'; chat
   'c-fwd': { title: '转发与回复', kind: 'group', chat: '-1001288361777' },
   'c-files-tg': { title: '发送文件（群）', kind: 'group', chat: '-1001288361888' },
 };
+/** 演示里换头像的对象：读书会的平台会话编号，和一个换头像的次数 */
+const BOOK_CHAT = '-1001288361001';
+let avatarVariant = 0;
+/** 取不到的头像地址：浏览器取到的不是图，加载失败 */
+const BROKEN_AVATAR = '/api/files/avatar-missing.png';
 /* 找到剧本要用的会话；数据里没有时（空数据、被删掉了），群里第一条消息到来，会话随之出现 */
 function convFor(key: string) {
   if (server.has(key)) return key;
@@ -291,6 +297,25 @@ export const ACTIONS: Record<string, () => void> = {
     server.cancelFail = !server.cancelFail;
     devUi.set({ cancelFail: server.cancelFail });
     toast(server.cancelFail ? '取消任务会失败' : '取消任务恢复正常');
+  },
+  /* 头像：对象是读书会（群的头像：会话的列表行、今日概况的排行、任务和「此刻」的左栏）和小明（发言人的头像：时间线、预览里的气泡）。
+     换头像：两个一起换成另一张（形状和颜色都变）；去掉头像：两个都没了，退回首字；地址取不到：两个都指向一个取不到的地址，图加载失败退回首字。
+     和真实的服务一样，每次推 avatar 事件，对得上会话的再推那个会话的整行 */
+  'avatar-change'() {
+    avatarVariant++;
+    server.setAvatar('telegram', BOOK_CHAT, mockAvatar('book', avatarVariant));
+    server.setAvatar('telegram', UIDS[1001], mockAvatar('sun', avatarVariant));
+    toast('换了读书会和小明的头像');
+  },
+  'avatar-clear'() {
+    server.setAvatar('telegram', BOOK_CHAT);
+    server.setAvatar('telegram', UIDS[1001]);
+    toast('去掉了读书会和小明的头像');
+  },
+  'avatar-broken'() {
+    server.setAvatar('telegram', BOOK_CHAT, BROKEN_AVATAR);
+    server.setAvatar('telegram', UIDS[1001], BROKEN_AVATAR);
+    toast('读书会和小明的头像地址取不到了');
   },
   /* 任务超时：服务停着时错过的，只有事件消息和 task 事件，不回复 */
   'task-missed'() {

@@ -10,6 +10,7 @@ import { eventOf } from '../../model/events';
 import { authorOf } from '../../model/parts';
 import { quotesOf } from '../../model/quote';
 import type { MsgRow } from '../../model/types';
+import { useSpeakerAvatar } from '../../model/avatars';
 import { useAssistantName } from '../../model/who';
 
 /* 会话的消息的零件：桌面卡片右边的预览（PreviewLog.tsx，只读、不能滚）和全屏的时间线（Timeline.tsx，能滚）用同一套：
@@ -30,12 +31,15 @@ export function peerOf(row: MsgRow): Who {
 export const LogMsg = memo(function LogMsg({
   row,
   who,
+  platform,
   head,
   isNew,
   failReason,
 }: {
   row: MsgRow;
   who: Who;
+  /** 会话的平台：发言人的头像按它和发言人的 id 找 */
+  platform?: string;
   /** 带头像和名字（群友连着说的第一条） */
   head: boolean;
   isNew: boolean;
@@ -43,6 +47,7 @@ export const LogMsg = memo(function LogMsg({
   failReason?: string;
 }) {
   const luoli = useAssistantName();
+  const avatar = useSpeakerAvatar(platform, who?.id);
   const meta = row.message.metadata;
   // 转发自、回复了哪一条：气泡最上面的引用行（没有时是 undefined；消息的 metadata 不变就不重算）
   const quotes = useMemo(() => quotesOf(meta, luoli), [meta, luoli]);
@@ -65,6 +70,7 @@ export const LogMsg = memo(function LogMsg({
           className="lm-av"
           size={28}
           name={who.name}
+          src={avatar}
           color={colorOf(who.id || who.name)}
           aria-hidden="true"
         />

@@ -1,4 +1,5 @@
 import { httpApi } from './api';
+import { applyAvatarEvent, loadAvatars } from './avatars';
 import { httpChatApi } from './chat-api';
 import { db } from './db';
 import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
@@ -30,6 +31,7 @@ import {
   refreshToday,
 } from './sync';
 import type {
+  AvatarEvent,
   ConversationRow,
   Hello,
   LiveEvent,
@@ -48,6 +50,7 @@ import type {
      断线重连后合并（已经取到的消息和阅读位置留着，补取断线期间的新消息，见 sync.ts 的 applyResync）；
    - 之后的 conversation、message、today、task 事件增量放进 db，发部件在听的总线事件；
    - 设置、提示词另外取：每次收到 hello 取一次 GET /api/settings、GET /api/prompts（取不到只影响设置的分组，不算连不上，见 settings.ts、prompts.ts），settings 事件整份换掉各项，prompts 事件按 id 换掉一个提示词；
+   - 头像（avatars.ts）：每次收到 hello 取一次 GET /api/avatars（取不到不影响别的），avatar 事件改那一份；会话的头像在会话那一行里；
    - 记忆（ADR-0019）：会话行里的 memories 是条数，SSE 的 memory 事件只改条数；列表在弹出框开着时才取（memory.ts），收到 hello 时开着的重新取；
    - hello 里的现场、status 与 live 事件交给 live-feed.ts：「此刻」、徽记、顶栏、助手的名字都从那里来；
    - 连不上时（SSE 断了，或取数据失败）连接状态是 down，部件显示「与核心服务的连接中断」；EventSource 自己会重连，连上后自动恢复；
@@ -137,6 +140,7 @@ export const liveSource: DataSource = {
         void resync();
         void loadSettings();
         void loadPrompts();
+        void loadAvatars();
         resyncMemories();
       });
       on(source, 'status', (st: ServiceStatus) => applyStatus(st));
@@ -148,6 +152,7 @@ export const liveSource: DataSource = {
       on(source, 'settings', (ev: SettingsEvent) => applySettingsEvent(ev));
       on(source, 'prompts', (item: PromptItem) => applyPromptEvent(item));
       on(source, 'memory', (ev: MemoryEvent) => applyMemoryEvent(ev.conversationId, ev.count));
+      on(source, 'avatar', (ev: AvatarEvent) => applyAvatarEvent(ev));
       source.addEventListener('error', () => {
         if (stopped || es !== source) return;
         // 断了：显示连不上。EventSource 会自己重连；被服务拒绝（状态码不对）时它不再重连，这里补一次

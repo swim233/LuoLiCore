@@ -1,4 +1,5 @@
 import type { DataSource } from '../model/source';
+import { applyAvatarEvent, loadAvatars } from '../model/avatars';
 import { applyHello } from '../model/live-feed';
 import { applyMemoryEvent, resyncMemories } from '../model/memory';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from '../model/prompts';
@@ -49,6 +50,7 @@ export const mockSource: DataSource & { resync(): void } = {
       settings: applySettingsEvent,
       prompts: applyPromptEvent,
       memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count),
+      avatar: applyAvatarEvent,
     };
     loadData('normal');
     mockLive.lastReply = server.lastAssistant();
@@ -69,6 +71,7 @@ export const mockSource: DataSource & { resync(): void } = {
     else applyTasks(server.taskRows());
     void loadSettings();
     void loadPrompts();
+    void loadAvatars();
     resyncMemories();
   },
   /** 「立即重连」：模拟的核心服务在（演示控制里选的）就连上，不在就还是断着；和真实的一样隔一会儿才有结果 */

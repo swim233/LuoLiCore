@@ -18,6 +18,8 @@ import type {
   TodaySummary,
 } from '../model/types';
 import type {
+  AvatarEvent,
+  AvatarsResponse,
   ConversationRow,
   MemoriesResponse,
   Memory,
@@ -67,6 +69,7 @@ export interface MockHooks {
   settings(ev: SettingsEvent): void;
   prompts(item: PromptItem): void;
   memory(ev: MemoryEvent): void;
+  avatar(ev: AvatarEvent): void;
 }
 
 /** 模拟的网络延迟：能看到「加载中」 */
@@ -175,6 +178,8 @@ export class MockServer implements Api {
   private queue: (() => void)[] | null = null;
   private queuedRows = new Set<string>();
   private unreadPlan = new Map<string, number>();
+  /** 头像：平台 → 平台里的 id → 地址（演示里是现画的 data: 地址）；会话的头像按它和 platformConversationId 对出来 */
+  private avatarMap: Record<string, Record<string, string>> = {};
 
   /* ---------- 推事件 ---------- */
   private fire(fn: () => void) {
@@ -357,6 +362,7 @@ export class MockServer implements Api {
     this.calls = [];
     this.unreadPlan.clear();
     this.memoryMock.reset();
+    this.avatarMap = {};
   }
 
   /* ---------- 任务 ---------- */
@@ -567,6 +573,33 @@ export class MockServer implements Api {
       readSeq: c.readSeq,
       // 记忆的条数（ADR-0019）
       memories: this.memoryMock.count(id),
+      ...this.avatarOfConv(c),
+    };
+  }
+  /** 会话那一行的头像：群自己、私聊的对方（平台里的会话编号就是它的 id）；网页、CLI 没有 */
+  private avatarOfConv(c: MockConv): { avatar?: string } {
+    const src = c.platformConversationId
+      ? this.avatarMap[c.platform]?.[c.platformConversationId]
+      : undefined;
+    return src ? { avatar: src } : {};
+  }
+  /** 演示：一个对象的头像有了、换了、没了（src 不给）：推 avatar 事件，对得上某个会话的再推那个会话的整行（和真实的服务一样） */
+  setAvatar(platform: string, id: string, src?: string) {
+    const platformMap = { ...this.avatarMap[platform] };
+    if (src === undefined) delete platformMap[id];
+    else platformMap[id] = src;
+    this.avatarMap = { ...this.avatarMap, [platform]: platformMap };
+    this.fire(() => this.hooks!.avatar({ platform, id, ...(src === undefined ? {} : { src }) }));
+    for (const c of this.convs.values())
+      if (c.platform === platform && c.platformConversationId === id) this.pushRow(c.id);
+  }
+  /** GET /api/avatars：只列有头像的 */
+  async avatars(): Promise<AvatarsResponse> {
+    await delay();
+    return {
+      avatars: Object.fromEntries(
+        Object.entries(this.avatarMap).filter(([, m]) => Object.keys(m).length > 0),
+      ),
     };
   }
   rows(): ConversationRow[] {

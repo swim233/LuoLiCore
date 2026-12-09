@@ -1,4 +1,5 @@
 import type {
+  AvatarsResponse,
   CancelTaskResponse,
   ConversationResponse,
   ConversationRow,
@@ -51,6 +52,8 @@ export interface Api {
   savePrompt(id: string, text: string): Promise<PromptItem>;
   /** 恢复一个提示词的默认内容（删掉数据目录里覆盖的那一份）；不能恢复的（设了 LUOLI_PROMPT 的人设）409 */
   restorePrompt(id: string): Promise<PromptItem>;
+  /** 取到了头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
+  avatars(): Promise<AvatarsResponse>;
   /** 一个会话的全部记忆、最近的留底、三个上限 */
   memories(convId: string): Promise<MemoriesResponse>;
   /** 新增一条（内容由核心服务整理）；出错带代号：empty、too-long、duplicate、full、no-conversation */
@@ -192,6 +195,7 @@ export const httpApi: Api = {
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     }),
+  avatars: () => request('/api/avatars'),
   memories: (convId) => request(`/api/conversations/${seg(convId)}/memories`),
   addMemory: (convId, content) =>
     request(`/api/conversations/${seg(convId)}/memories`, {
