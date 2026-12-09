@@ -1038,33 +1038,6 @@ body::before {
   margin-bottom: 2px;
   letter-spacing: 0.06em;
 }
-/* 全屏：左边分组导航（暗一档，不画分隔线），右边表单；两栏各是一个窗格 */
-.set-full {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-}
-.set-nav-pane {
-  background: var(--ll-side-bg);
-}
-.set-nav {
-  --ll-pane-sc-pt: 4px;
-  --ll-pane-sc-pb: 12px;
-  padding-inline: 10px;
-}
-.set-main {
-  --ll-pane-sc-pt: 6px;
-  --ll-pane-sc-pb: 24px;
-  padding-inline: 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-.set-main h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
 /* ---------- 窄屏：单列 ---------- */
 @media (max-width: 719px) {
   /* 窄屏的全屏：两栏变两层（列表、详情），各占满窗口，带全部四个角 */
@@ -1074,36 +1047,6 @@ body::before {
     --ll-pane-rtr: var(--ll-pane-r, var(--ll-radius-window));
     --ll-pane-rbl: var(--ll-pane-r, var(--ll-radius-window));
     --ll-pane-rbr: var(--ll-pane-r, var(--ll-radius-window));
-  }
-  /* 设置：分组导航是窗口标题下面横着的一条（一行按钮那么高），下面是内容；导航那一栏带上面两个角，内容带下面两个 */
-  .set-full {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 56px minmax(0, 1fr);
-  }
-  .set-nav-pane {
-    --ll-pane-rbl: 0px;
-    --ll-pane-rbr: 0px;
-  }
-  .set-main-pane {
-    --ll-pane-rtl: 0px;
-    --ll-pane-rtr: 0px;
-  }
-  .set-main-pane .ll-pane-hsp {
-    height: 0;
-  }
-  /* 横着的一条：只横向滚（窗格的 overflow-y: auto 是库里层内的规则，这条不在层里，本来就盖得过；选择器照旧写长）；
-     高度留出横向滚动条，竖向不溢出，底下那组模糊也就不出现 */
-  .ll-pane > .set-nav.ll-pane-sc {
-    --ll-pane-sc-pt: 0px;
-    --ll-pane-sc-pb: 6px;
-    flex-direction: row;
-    align-items: center;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .set-main {
-    --ll-pane-sc-pt: 14px;
-    padding-inline: 16px;
   }
 }
 

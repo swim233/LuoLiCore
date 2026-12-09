@@ -1,4 +1,4 @@
-import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
 import { cx } from '../controls/cx';
 import { Count } from '../controls/Title';
 import { Title } from '../controls/Title';
@@ -71,6 +71,8 @@ export function Window({
 export interface ColProps extends HTMLAttributes<HTMLElement> {
   /** 哪一栏：left 左栏（宽 300，暗一档的底，右边一道细线）、main 主栏（占满剩下的）、right 右栏（宽 400，左边一道细线） */
   side: 'left' | 'main' | 'right';
+  /** 栏自己的元素 */
+  ref?: Ref<HTMLElement>;
 }
 
 /* 一栏：左栏、右栏都可以没有（窗口里放不放这一栏就行，主栏自己占满剩下的）。栏里依次是栏头（ColHead）和滚动区（ColScroll），各栏自己滚、互不带动 */
@@ -93,6 +95,8 @@ export function HeadLine({ className, ...rest }: HTMLAttributes<HTMLDivElement>)
 export interface ColScrollProps extends HTMLAttributes<HTMLDivElement> {
   /** 内容从主栏的栏头下面滚过去：上面空出栏头的高度再加 8 */
   underHead?: boolean;
+  /** 滚动区自己（要读、写 scrollTop 的地方用） */
+  ref?: Ref<HTMLDivElement>;
 }
 
 /* 栏里的滚动区：给滚动条预留位置，出不出滚动条内容的右边缘都不动；左右的内边距是 24，右边把预留的滚动条宽度算进去，

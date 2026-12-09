@@ -85,7 +85,7 @@ import { TOOL_GROUP_FIELDS } from './schema';
 /* 「工具与服务」的右栏：一组工具、一个服务（ADR-0023）。中栏的行在 Tools.tsx，数据和操作在 model/tools.ts、service-creds.ts、tool-creds.ts，
    纯逻辑在 tools-rules.ts、creds-rules.ts。一切照接口给的画：不认具体的插件名、服务名、工具名。
    开关一拨马上存（存的时候旁边转圈，没存进去时底部的提示写原因）；一组工具的凭据（在线搜索的 API key）保存、清除也是马上送出；
-   一个服务的凭据都是草稿，底下的操作条「应用」时一起送。 */
+   一个服务的凭据都是草稿，底下的操作条「保存」时一起送。 */
 
 /** 开关没存进去时底部的提示（返回的是原因；'confirm' 是停用的确认框开了，什么都不用说） */
 const failToast = (reason: string | null | undefined) => {
@@ -176,7 +176,7 @@ function ProbeNote({ p }: { p: ProbeState }) {
   );
 }
 
-/** 点完「取消」以后焦点回到那一行的钮（不然键盘用户的焦点落到页面上） */
+/** 点完「放弃」以后焦点回到那一行的钮（不然键盘用户的焦点落到页面上） */
 const refocus = (id: string) => window.setTimeout(() => document.getElementById(id)?.focus(), 0);
 
 /** 存完以后把焦点还回来：焦点落到 body（存的期间输入框、钮是禁用的，或者被换掉了）才还；用户已经去了别处的不抢 */
@@ -271,7 +271,7 @@ const labelWithName = (item: SettingItem): ReactNode => (
 
 /* ---------- 一组工具的凭据（保存、清除马上送出） ---------- */
 
-/** 一项密钥：未设置是密码框加「保存」；已设置是「已设置」「替换」「清除」，替换展开密码框加「保存」「取消」 */
+/** 一项密钥：未设置是密码框加「保存」；已设置是「已设置」「替换」「清除」，替换展开密码框加「保存」「放弃」 */
 function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string | undefined }) {
   const c = useToolCreds();
   const down = useLinkPhase() === 'down';
@@ -333,7 +333,7 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
             aria-disabled={busy || undefined}
             onClick={cancel}
           >
-            取消
+            放弃
           </Button>
         )}
       </div>
@@ -370,7 +370,6 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
   }
   return (
     <RowShell
-      id={input ? id : undefined}
       dataKey={name}
       wide={input}
       label={labelWithName(item)}
@@ -468,7 +467,6 @@ function ToolLine({
       </div>
       {tool.description !== undefined && (
         <Fold
-          className="st-fold"
           headClassName="st-fold-h"
           head={
             <>
@@ -505,7 +503,7 @@ export function ToolDetail({ id }: { id: string }) {
         </>
       }
     >
-      {g.master && <p className="st-desc st-about-desc">{MASTER_NOTE}</p>}
+      {g.master && <p className="set-about-desc">{MASTER_NOTE}</p>}
       <DSection title="工具">
         <div className="st-card">
           {tools.map((t) => (
@@ -541,13 +539,13 @@ export function ToolDetail({ id }: { id: string }) {
 /** 有总开关的组（记忆）标题下面的一句 */
 const MASTER_NOTE = '关闭后不再读取和修改记忆，已有的记忆保留。';
 
-/* ---------- 一个服务的凭据（草稿，应用时一起送） ---------- */
+/* ---------- 一个服务的凭据（草稿，保存时一起送） ---------- */
 
-/** 一项凭据：不是密钥的输入框里是存着的值，改了就是草稿；密钥「已设置」「未设置」加「替换」（展开输入）、「清除」（应用后清除） */
+/** 一项凭据：不是密钥的输入框里是存着的值，改了就是草稿；密钥「已设置」「未设置」加「替换」（展开输入）、「清除」（保存后清除） */
 function CredRow({ service, item }: { service: string; item: SettingItem }) {
   const st = useServiceCreds(service);
   const down = useLinkPhase() === 'down';
-  // 应用中：输入框只读、钮 aria-disabled（原生 disabled 会让带着焦点的元素丢焦点）
+  // 保存中：输入框只读、钮 aria-disabled（原生 disabled 会让带着焦点的元素丢焦点）
   const lock = { disabled: down, 'aria-disabled': st.applying || undefined } as const;
   const ro = { disabled: down, readOnly: st.applying } as const;
   const name = item.name;
@@ -567,7 +565,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
   if (secret && draft === null) {
     body = (
       <div className="st-secret">
-        <span className="st-secret-note">应用后清除</span>
+        <span className="st-secret-note">保存后清除</span>
         <Button size="sm" variant="ghost" {...lock} onClick={cancel}>
           撤销
         </Button>
@@ -590,7 +588,7 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
           onEscape={cancel}
         />
         <Button variant="ghost" size={item.multiline ? 'sm' : 'lg'} {...lock} onClick={cancel}>
-          取消
+          放弃
         </Button>
       </div>
     );
@@ -673,18 +671,11 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
   }
   return (
     <RowShell
-      id={typeof draft === 'string' || !secret ? id : undefined}
       dataKey={name}
       wide={wide}
       label={labelWithName(item)}
       foot={fileNote(item)}
-      state={
-        dirty ? (
-          <span className="st-state" data-tone="accent">
-            尚未应用
-          </span>
-        ) : undefined
-      }
+      state={dirty ? <Tag tone="accent">未保存</Tag> : undefined}
       error={problem ? credProblemText(problem, label) : undefined}
     >
       {body}
@@ -692,18 +683,20 @@ function CredRow({ service, item }: { service: string; item: SettingItem }) {
   );
 }
 
-/** 应用：成功后底部的提示；没成功时焦点带到有原因的那一项 */
+/** 保存：成功后底部的提示；没成功时焦点带到有原因的那一项 */
 export async function applyCreds(service: string) {
   const out = await applyService(service);
   if (!out) return;
   if (out.ok) {
-    toast(out.enabled ? '已应用' : '已应用，启用服务后生效');
+    toast(out.enabled ? '已保存' : '已保存，启用服务后生效');
     return;
   }
   const first = Object.keys(serviceCreds.get().by[service]?.errors ?? {})[0];
   if (first) {
     document
-      .querySelector<HTMLElement>(`[data-key="${first}"] .st-row-r :is(input, textarea, button)`)
+      .querySelector<HTMLElement>(
+        `[data-key="${first}"] .ll-setrow-ctl :is(input, textarea, button)`,
+      )
       ?.focus();
   }
 }
@@ -740,7 +733,7 @@ export function ServiceDetail({ name }: { name: string }) {
       bar={
         <DetailBar
           on={n > 0}
-          label="未应用的修改"
+          label="未保存的修改"
           tone={foot || probeBad(st.probe) ? 'danger' : undefined}
         >
           {testable && (
@@ -762,7 +755,7 @@ export function ServiceDetail({ name }: { name: string }) {
               aria-disabled={st.applying || undefined}
               onClick={() => dropCredDrafts(name)}
             >
-              取消
+              放弃
             </Button>
             <Button
               variant="primary"
@@ -771,13 +764,13 @@ export function ServiceDetail({ name }: { name: string }) {
               title="Ctrl+S"
               onClick={() => void applyCreds(name)}
             >
-              {st.applying ? '应用中…' : `应用 ${n} 项修改`}
+              {st.applying ? '保存中…' : `保存 ${n} 项修改`}
             </Button>
           </span>
         </DetailBar>
       }
     >
-      {s.summary && <p className="st-desc st-about-desc">{s.summary}</p>}
+      {s.summary && <p className="set-about-desc">{s.summary}</p>}
       {quota && (
         <DSection title="用量">
           <Usage q={quota} />

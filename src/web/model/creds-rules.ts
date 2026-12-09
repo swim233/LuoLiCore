@@ -123,7 +123,7 @@ export function credProblemText(p: CredProblem, label: string): string {
 export type CredFoot = { kind: 'failed' } | { kind: 'rejected'; text: string };
 
 export function footText(f: CredFoot): string {
-  return f.kind === 'failed' ? '未应用：核心服务未响应' : `未应用：${f.text}`;
+  return f.kind === 'failed' ? '未保存：核心服务未响应' : `未保存：${f.text}`;
 }
 
 /* ---------- 测试 ---------- */

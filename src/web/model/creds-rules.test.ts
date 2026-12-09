@@ -181,8 +181,8 @@ describe('核心服务回 400 时原因落在哪一项', () => {
   });
 
   it('认不出是哪一项的失败写在操作条上', () => {
-    expect(footText({ kind: 'failed' })).toBe('未应用：核心服务未响应');
-    expect(footText({ kind: 'rejected', text: '正在退出' })).toBe('未应用：正在退出');
+    expect(footText({ kind: 'failed' })).toBe('未保存：核心服务未响应');
+    expect(footText({ kind: 'rejected', text: '正在退出' })).toBe('未保存：正在退出');
   });
 });
 

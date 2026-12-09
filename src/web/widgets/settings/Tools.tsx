@@ -5,6 +5,7 @@ import type { SettingsService, SettingsToolGroup } from '../../../server/types';
 import { refreshInfo } from '../../model/settings';
 import { useToolsData } from '../../model/tools';
 import { groupStatus, serviceQuota, serviceStatus } from '../../model/tools-rules';
+import { SecBlock } from './parts';
 import { usePick } from './pick';
 import { GroupSwitch, Mark, ServiceSwitch } from './ToolDetail';
 
@@ -91,30 +92,24 @@ export function ToolsMiddle() {
   return (
     <>
       {data.groups.length > 0 && (
-        <section className="st-sec">
-          <header className="st-sec-h">
-            <h4>工具</h4>
-          </header>
-          <div className="st-card st-list" role="list" aria-label="工具" ref={groups.list}>
+        <SecBlock title="工具">
+          <div className="ll-row-list st-list" role="list" aria-label="工具" ref={groups.list}>
             <i className="ll-glide" ref={groups.glide} aria-hidden="true" />
             {data.groups.map((g) => (
               <GroupRow key={g.id} g={g} />
             ))}
           </div>
-        </section>
+        </SecBlock>
       )}
       {data.services.length > 0 && (
-        <section className="st-sec">
-          <header className="st-sec-h">
-            <h4>服务</h4>
-          </header>
-          <div className="st-card st-list" role="list" aria-label="服务" ref={services.list}>
+        <SecBlock title="服务">
+          <div className="ll-row-list st-list" role="list" aria-label="服务" ref={services.list}>
             <i className="ll-glide" ref={services.glide} aria-hidden="true" />
             {data.services.map((s) => (
               <ServiceRow key={s.name} s={s} />
             ))}
           </div>
-        </section>
+        </SecBlock>
       )}
     </>
   );

@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { Button, IconButton, Tag } from '@luoli/ui/controls';
-import { IconChevronLeft, IconX } from '@luoli/ui/icons';
-import { Pane } from '@luoli/ui/scroll';
+import { Button, IconButton, Tag, Title } from '@luoli/ui/controls';
+import { IconX } from '@luoli/ui/icons';
+import { ColHead, ColScroll, Kv, KvItem } from '@luoli/ui/layout';
 import { aboutAppearance, aboutSetting, aboutToken } from '../../model/about-rules';
 import type { AboutView } from '../../model/about-rules';
 import { restoreProblemText } from '../../model/changed-rules';
@@ -14,13 +14,13 @@ import { closeDetail } from '../../model/settings-nav';
 import { AP } from '../../model/settings-nav-rules';
 import { toast } from '../../state/ui';
 import { useAppearanceRows } from './Appearance';
+import { SecBlock } from './parts';
 import { DetailControl, ErrLine } from './rows';
 import { descOf, fieldOf } from './schema';
 
-/* 右栏：选中项的详情。一块安静的面（ll-inset），上面一行标题（名称、可选的小标签，最右一个关闭钮），中间自己滚动，
-   底下可以有一条浮着的操作条（提示词的「放弃 · 保存」）。放不下时（样式里按容器的宽度判断）整块换掉中栏，头上是「‹ 返回」。
-   这里还有两种短的详情：Telegram 四项的编辑控件，和普通项的「关于此项」（说明、一张表、来历是「在面板中修改」时的「恢复为」）。
-   版面见 styles/settings.css 的「三栏」；选中的状态在 model/settings-nav.ts；表里写什么是纯逻辑（model/about-rules.ts）。 */
+/* 右栏：选中项的详情，一直在（没有选中时写一句「点一项的名称，看它的说明和来历」，在 Settings.tsx）。栏头是名称（可带小标签）、右边是组或服务的开关、最右一个关闭钮；
+   下面自己滚，最下面可以有一条操作条（服务的「放弃 · 保存」）。有两种短的详情：Telegram 四项的编辑控件，和普通项的「关于此项」（说明、名称和值、来历是「在面板中修改」时的「恢复为」）。
+   选中的状态在 model/settings-nav.ts；表里写什么是纯逻辑（model/about-rules.ts）。 */
 
 export function DetailShell({
   title,
@@ -28,62 +28,43 @@ export function DetailShell({
   extra,
   bar,
   fill,
-  narrow,
   children,
 }: {
   title: ReactNode;
   /** 名称后面的小标签 */
   tag?: ReactNode;
-  /** 标题行右边、关闭钮前面的东西（组、服务的状态和开关） */
+  /** 栏头里、关闭钮前面的东西（组、服务的状态和开关） */
   extra?: ReactNode;
-  /** 底下浮着的操作条（DetailBar） */
+  /** 最下面的操作条（DetailBar） */
   bar?: ReactNode;
   /** 最后一块（提示词的编辑框）撑满剩下的高度 */
   fill?: boolean;
-  /** 短内容：内容列最宽 760、靠左 */
-  narrow?: boolean;
   children: ReactNode;
 }) {
   return (
-    <aside className="st-detail ll-inset" aria-label="详情">
-      <Pane
-        className="st-dpane"
-        top={
-          <header className="st-dh">
-            <Button variant="ghost" size="sm" className="st-dback" onClick={closeDetail}>
-              <IconChevronLeft /> 返回
-            </Button>
-            <h3 className="st-dtitle">{title}</h3>
-            {tag}
-            <span className="st-dh-sp" />
-            {extra}
-            <IconButton
-              className="st-dclose"
-              aria-label="关闭详情"
-              title="关闭（Esc）"
-              onClick={closeDetail}
-            >
-              <IconX />
-            </IconButton>
-          </header>
-        }
-        bottom={bar}
-      >
-        <div className="st-dscroll ll-pane-sc">
-          <div
-            className="st-dbody"
-            data-fill={fill ? '' : undefined}
-            data-narrow={narrow ? '' : undefined}
-          >
-            {children}
-          </div>
+    <>
+      <ColHead>
+        <Title level="col" className="set-dtitle">
+          {title}
+        </Title>
+        {tag}
+        <span className="set-dh-sp" />
+        {extra}
+        <IconButton edge="end" aria-label="关闭详情" title="关闭（Esc）" onClick={closeDetail}>
+          <IconX />
+        </IconButton>
+      </ColHead>
+      <ColScroll className="set-dscroll">
+        <div className="set-dbody" data-fill={fill ? '' : undefined}>
+          {children}
         </div>
-      </Pane>
-    </aside>
+      </ColScroll>
+      {bar}
+    </>
   );
 }
 
-/** 底下的操作条：浮在窗格底部，有内容要操作时升起（样式同提示词的保存条） */
+/** 底下的操作条：有内容要操作时升起 */
 export function DetailBar({
   on,
   label,
@@ -98,7 +79,7 @@ export function DetailBar({
   return (
     <div className="st-bar-wrap" data-on={on ? '' : undefined} inert={!on}>
       <div className="st-bar-clip">
-        <div className="st-bar ll-glass" role="region" aria-label={label} data-tone={tone}>
+        <div className="st-bar" role="region" aria-label={label} data-tone={tone}>
           {children}
         </div>
       </div>
@@ -106,30 +87,8 @@ export function DetailBar({
   );
 }
 
-/** 小节：小节名下面一道线 */
-export function DSection({
-  title,
-  note,
-  aside,
-  children,
-}: {
-  title: string;
-  note?: ReactNode;
-  /** 小节名旁边的控件（「凭据」旁的「测试」） */
-  aside?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="st-dsec">
-      <header className="st-sec-h">
-        <h4>{title}</h4>
-        {note && <span>{note}</span>}
-        {aside && <div className="st-sec-aside">{aside}</div>}
-      </header>
-      {children}
-    </section>
-  );
-}
+/** 小节：小节标题加下面的内容 */
+export const DSection = SecBlock;
 
 /* ---------- 关于此项的表 ---------- */
 
@@ -154,15 +113,14 @@ function Facts({ view, row }: { view: AboutView; row?: ChangedRow }) {
   };
   return (
     <>
-      <dl className="st-kv">
+      <Kv>
         {view.rows.map((x) => (
-          <div className="st-kv-row" key={x.k}>
-            <dt>{x.k}</dt>
-            <dd>{x.mono ? <code className="st-mono">{x.v}</code> : x.v}</dd>
-          </div>
+          <KvItem key={x.k} label={x.k} mono={x.mono}>
+            {x.v}
+          </KvItem>
         ))}
-      </dl>
-      {view.foot && <p className="st-desc">{view.foot}</p>}
+      </Kv>
+      {view.foot && <p className="set-about-foot">{view.foot}</p>}
       {row && view.restoreTo !== undefined && (
         <div className="st-restore">
           {/* 字太长（白名单恢复成一长串 id）时截成一行，悬停看全 */}
@@ -204,7 +162,7 @@ export function TgDetail({ name }: { name: string }) {
   const { f, group } = hit;
   const view = aboutSetting(f, item, undefined, { value: false });
   return (
-    <DetailShell title={f.label} narrow>
+    <DetailShell title={f.label}>
       <DetailControl f={f} />
       <Facts view={view} row={restoreRowOf(name, f.label, group, view)} />
     </DetailShell>
@@ -222,8 +180,8 @@ export function AboutDetail({ name }: { name: string }) {
     if (!a) return null;
     const view = aboutAppearance({ label: a.label, desc: a.hint, default: a.def });
     return (
-      <DetailShell title={view.title} narrow>
-        {view.desc && <p className="st-desc st-about-desc">{view.desc}</p>}
+      <DetailShell title={view.title}>
+        {view.desc && <p className="set-about-desc">{view.desc}</p>}
         <Facts view={view} />
       </DetailShell>
     );
@@ -236,8 +194,8 @@ export function AboutDetail({ name }: { name: string }) {
     const set = s.startup.some((x) => x.name === name && 'secret' in x && x.set);
     const view = aboutToken(f, set, desc);
     return (
-      <DetailShell title={view.title} tag={<Tag>只读</Tag>} narrow>
-        {view.desc && <p className="st-desc st-about-desc">{view.desc}</p>}
+      <DetailShell title={view.title} tag={<Tag>只读</Tag>}>
+        {view.desc && <p className="set-about-desc">{view.desc}</p>}
         <Facts view={view} />
       </DetailShell>
     );
@@ -246,8 +204,8 @@ export function AboutDetail({ name }: { name: string }) {
   if (!item) return null;
   const view = aboutSetting(f, item, desc);
   return (
-    <DetailShell title={view.title} narrow>
-      {view.desc && <p className="st-desc st-about-desc">{view.desc}</p>}
+    <DetailShell title={view.title}>
+      {view.desc && <p className="set-about-desc">{view.desc}</p>}
       <Facts view={view} row={restoreRowOf(name, f.label, group, view)} />
     </DetailShell>
   );

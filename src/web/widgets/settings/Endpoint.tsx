@@ -20,16 +20,17 @@ import { useSettings } from '../../model/settings';
 import { problemText } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
 import { usePick } from './pick';
+import { SecBlock } from './parts';
 import { ErrLine, RowShell } from './rows';
 import type { FieldDef, SectionDef } from './schema';
 
-/* 模型的接口三项（地址、API key、模型）：一张卡，三行加底下的一条。
-   三项不逐项保存：改了的先是草稿（那一行标「尚未应用」），底下一条的「应用」把有草稿的几项一次存下、一起生效；
-   「测试连接」用有草稿的几项（没改的用当前的）请求一次，不保存；「取消」丢掉三项的草稿。
-   API key 只显示已设置、未设置；「替换」展开密码框（粘贴的值进草稿），「清除」要再点一次，点了以后这一行写「应用后清除」。
+/* 模型的接口三项（地址、API key、模型）：一节，三行加底下的一条。
+   三项不逐项保存：改了的先是草稿（那一行标「未保存」），底下一条的「保存 n 项修改」把有草稿的几项一次存下、一起生效；
+   「测试连接」用有草稿的几项（没改的用当前的）请求一次，不保存；「放弃」丢掉三项的草稿。
+   API key 只显示已设置、未设置；「替换」展开密码框（粘贴的值进草稿），「清除」要再点一次，点了以后这一行写「保存后清除」。
    存下以后任何地方都不显示它。草稿和请求的状态在 model/endpoint.ts。 */
 
-/** 点完「取消」「撤销」以后，焦点回到那一行的钮（不然键盘用户的焦点落到页面上） */
+/** 点完「放弃」「撤销」以后，焦点回到那一行的钮（不然键盘用户的焦点落到页面上） */
 const refocus = (id: string) => window.setTimeout(() => document.getElementById(id)?.focus(), 0);
 
 /** 地址、模型：输入框里是草稿（没有草稿是存着的值） */
@@ -53,24 +54,17 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
   );
   return (
     <RowShell
-      id={id}
       dataKey={name}
+      changed={item?.source === 'file'}
       label={f.label}
       desc={f.desc}
       pick={pick}
-      state={
-        dirty ? (
-          <span className="st-state" data-tone="accent">
-            尚未应用
-          </span>
-        ) : null
-      }
+      state={dirty ? <Tag tone="accent">未保存</Tag> : null}
       error={problem ? problemText(problem, f.label) : undefined}
     >
       <Input
         id={id}
         aria-label={f.label}
-        className="st-text"
         inputClassName={f.mono ? 'st-mono' : undefined}
         value={text}
         disabled={disabled}
@@ -99,8 +93,8 @@ function KeyRow({ f }: { f: FieldDef }) {
   let body;
   if (draft === null) {
     body = (
-      <div className="st-secret">
-        <span className="st-secret-note">应用后清除</span>
+      <>
+        <span className="set-note">保存后清除</span>
         <Button
           size="sm"
           variant="ghost"
@@ -112,7 +106,7 @@ function KeyRow({ f }: { f: FieldDef }) {
         >
           撤销
         </Button>
-      </div>
+      </>
     );
   } else if (draft !== undefined) {
     const cancel = () => {
@@ -120,11 +114,10 @@ function KeyRow({ f }: { f: FieldDef }) {
       refocus(id);
     };
     body = (
-      <div className="st-secret" data-editing="">
+      <>
         <PasswordInput
           id={id}
           autoFocus
-          className="st-grow"
           value={draft}
           disabled={disabled}
           placeholder="粘贴新的值"
@@ -139,15 +132,15 @@ function KeyRow({ f }: { f: FieldDef }) {
           }}
         />
         <Button variant="ghost" size="lg" disabled={disabled} onClick={cancel}>
-          取消
+          放弃
         </Button>
-      </div>
+      </>
     );
   } else {
     body = (
-      <div className="st-secret">
+      <>
         {set && (
-          <span className="st-mask" aria-hidden="true">
+          <span className="set-mask" aria-hidden="true">
             ••••••••••••
           </span>
         )}
@@ -173,13 +166,13 @@ function KeyRow({ f }: { f: FieldDef }) {
             清除
           </ConfirmButton>
         )}
-      </div>
+      </>
     );
   }
   return (
     <RowShell
-      id={typeof draft === 'string' ? id : undefined}
       dataKey={API_KEY}
+      changed={s.items[API_KEY]?.source === 'file'}
       label={f.label}
       desc={f.desc}
       pick={pick}
@@ -221,9 +214,11 @@ function ProbeNote({ drafted }: { drafted: boolean }) {
 
 /** 把焦点放到某一项的输入框（自己先查不过时，带用户去改）；名称那个选中的按钮不算 */
 const focusField = (name: EndpointName) =>
-  document.querySelector<HTMLElement>(`[data-key="${name}"] .st-row-r :is(input, button)`)?.focus();
+  document
+    .querySelector<HTMLElement>(`[data-key="${name}"] .ll-setrow-ctl :is(input, button)`)
+    ?.focus();
 
-/** 应用：成功后底部的提示（密钥替换、清除另有一句） */
+/** 保存：成功后底部的提示（密钥替换、清除另有一句） */
 export async function applyDrafts() {
   const out = await applyEndpoint();
   if (!out) return;
@@ -231,11 +226,11 @@ export async function applyDrafts() {
     if (out.focus) focusField(out.focus);
     return;
   }
-  toast('已应用，自下一次回复起生效');
+  toast('已保存，自下一次回复起生效');
   if (out.key) toast(out.key === 'replaced' ? 'API key 已替换' : 'API key 已清除');
 }
 
-/** 接口三项这一节（卡片、底下一条） */
+/** 接口三项这一节（三行、底下一条） */
 export function EndpointSection({ sec }: { sec: SectionDef }) {
   const s = useSettings();
   const e = useEndpoint();
@@ -245,12 +240,8 @@ export function EndpointSection({ sec }: { sec: SectionDef }) {
   const fields = sec.fields.filter((f) => f.name in s.items);
   if (!fields.length) return null;
   return (
-    <section className="st-sec">
-      <header className="st-sec-h">
-        <h4>{sec.title}</h4>
-        {sec.note && <span>{sec.note}</span>}
-      </header>
-      <div className="st-card">
+    <SecBlock title={sec.title} note={sec.note}>
+      <div className="set-rows">
         {fields.map((f) =>
           f.name === API_KEY ? (
             <KeyRow key={f.name} f={f} />
@@ -258,44 +249,44 @@ export function EndpointSection({ sec }: { sec: SectionDef }) {
             <TextRow key={f.name} f={f} name={f.name as EndpointName} />
           ),
         )}
-        <div className="st-cardfoot">
+      </div>
+      <div className="set-actions">
+        <div className="set-actions-side">
           <Button
-            size="sm"
             disabled={e.probe.phase === 'busy' || e.applying || down}
             onClick={() => void probeEndpoint().then((bad) => bad && focusField(bad))}
           >
             测试连接
           </Button>
           <span
-            className="st-probe-note"
+            className="set-probe-note"
             data-tone={e.probe.phase === 'fail' ? 'danger' : undefined}
             role="status"
           >
             <ProbeNote drafted={n > 0} />
           </span>
-          {n > 0 && (
-            <>
-              <span className="st-bar-sp" />
-              <Button variant="ghost" disabled={e.applying} onClick={dropEndpointDrafts}>
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                disabled={e.applying || down}
-                title="Ctrl+S"
-                onClick={() => void applyDrafts()}
-              >
-                {e.applying ? '应用中…' : `应用 ${n} 项修改`}
-              </Button>
-            </>
-          )}
         </div>
-        {e.footError && (
-          <div className="st-footerr">
-            <ErrLine>{problemText(e.footError, '')}</ErrLine>
+        {n > 0 && (
+          <div className="set-actions-side">
+            <Button variant="ghost" disabled={e.applying} onClick={dropEndpointDrafts}>
+              放弃
+            </Button>
+            <Button
+              variant="primary"
+              disabled={e.applying || down}
+              title="Ctrl+S"
+              onClick={() => void applyDrafts()}
+            >
+              {e.applying ? '保存中…' : `保存 ${n} 项修改`}
+            </Button>
           </div>
         )}
       </div>
-    </section>
+      {e.footError && (
+        <div className="set-footerr">
+          <ErrLine>{problemText(e.footError, '')}</ErrLine>
+        </div>
+      )}
+    </SecBlock>
   );
 }

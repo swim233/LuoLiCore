@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, Chevron, IconButton, Spinner, Switch, Tag } from '@luoli/ui/controls';
+import { Button, IconButton, Spinner, Switch, Tag } from '@luoli/ui/controls';
 import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
 import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
+import { SetRow } from '@luoli/ui/layout';
 import { rowMark } from '../../model/about-rules';
 import { useLinkPhase } from '../../model/link';
 import { commit, retry, revert, undo, useSettings, valueOf } from '../../model/settings';
@@ -21,8 +22,8 @@ import { usePick } from './pick';
 import type { PickProps } from './pick';
 import type { FieldDef } from './schema';
 
-/* 设置的行：名称和说明在左，控件在右；这一行的状态（保存中、已保存）在控件旁边，出错的一句在控件下面。
-   行是无框的（样式在 styles/settings.css）。改一项存一项：开关一拨就存；输入框失焦或回车时存，Esc 放弃这次输入；
+/* 设置的行：用库的设置行（SetRow）：名称和说明在左，控件在右；这一行的状态（保存中、已保存）在控件旁边，出错的一句在控件下面。
+   名称能点（点了在右栏看「关于此项」），改过的（来历是设置文件）名称后面一个点。改一项存一项：开关一拨就存；输入框失焦或回车时存，Esc 放弃这次输入；
    数字框手打的失焦或回车时存，点加减钮的停手一会儿再存；唤醒词删一个马上存，加一个在回车或点「添加」时存；白名单点叉马上存。
    各项的值和保存状态在 model/settings.ts。 */
 
@@ -42,9 +43,8 @@ export function ErrLine({ children }: { children: ReactNode }) {
   );
 }
 
-/** 一行设置：名称和说明在左，控件在右；wide 的（列表）控件在名称下面占满一行。pick：名称是个按钮，点了选中这一行 */
+/** 一行设置：库的设置行。wide 的（列表、长的输入）控件在名称下面占满一行；pick：名称是个按钮，点了选中这一行；changed：来历是设置文件（名称后面一个点） */
 export function RowShell({
-  id,
   label,
   desc,
   status,
@@ -55,61 +55,56 @@ export function RowShell({
   dataKey,
   pick,
   foot,
+  changed,
+  className,
 }: {
-  id?: string;
   label: ReactNode;
   desc?: ReactNode;
   /** 插件报的一行状态（ADR-0025）：在说明下面，次要的小字，照原样显示 */
   status?: ReactNode;
   wide?: boolean;
   state?: ReactNode;
-  /** 整行宽的一句小字，在名称和控件下面（凭据「由 … 指向的文件提供」：放在名称下面的窄栏里会折得很碎） */
+  /** 整行宽的一句小字，在控件下面（凭据「由 … 指向的文件提供」：放在名称下面的窄栏里会折得很碎） */
   foot?: ReactNode;
   error?: string;
   children: ReactNode;
   dataKey?: string;
   pick?: PickProps;
+  changed?: boolean;
+  className?: string;
 }) {
+  const tail = [
+    foot ? (
+      <p key="foot" className="set-foot">
+        {foot}
+      </p>
+    ) : null,
+    error ? <ErrLine key="err">{error}</ErrLine> : null,
+  ].filter(Boolean);
   return (
-    <div
-      className="st-row"
-      data-wide={wide ? '' : undefined}
+    <SetRow
+      className={className}
+      name={label}
+      desc={
+        desc || status ? (
+          <>
+            {desc}
+            {status ? <div className="set-status">{status}</div> : null}
+          </>
+        ) : undefined
+      }
+      changed={changed}
+      selected={pick?.picked}
+      onName={pick?.onPick}
+      nameLabel={pick?.label ? `关于此项：${pick.label}` : undefined}
+      wide={wide}
+      state={state}
+      foot={tail.length ? tail : undefined}
       data-key={dataKey}
-      data-pickable={pick ? '' : undefined}
-      aria-current={pick?.picked ? 'true' : undefined}
+      data-pick={pick?.mark}
     >
-      <div className="st-row-l">
-        <div className="st-label-line">
-          {pick ? (
-            <button
-              type="button"
-              className="st-label st-pick"
-              data-pick={pick.mark}
-              aria-pressed={pick.picked}
-              aria-label={pick.label ? `关于此项：${pick.label}` : undefined}
-              onClick={pick.onPick}
-            >
-              {label}
-            </button>
-          ) : (
-            <label className="st-label" htmlFor={id}>
-              {label}
-            </label>
-          )}
-          {wide && state}
-        </div>
-        {desc ? <div className="st-desc">{desc}</div> : null}
-        {status ? <div className="st-status">{status}</div> : null}
-      </div>
-      <div className="st-row-r">
-        <div className="st-ctl">
-          {!wide && state}
-          {children}
-        </div>
-        {error && <ErrLine>{error}</ErrLine>}
-      </div>
-      {foot ? <p className="st-desc st-row-foot">{foot}</p> : null}
-    </div>
+      {children}
+    </SetRow>
   );
 }
 
@@ -247,7 +242,6 @@ export function TextCtl({ f, item, id, disabled }: CtlProps) {
   return (
     <Input
       id={id}
-      className="st-text"
       aria-label={f.label}
       value={c.local}
       disabled={disabled}
@@ -331,7 +325,6 @@ function NumberCtl({ f, item, id, disabled }: CtlProps) {
       <NumberInput
         id={id}
         aria-label={f.label}
-        className="st-num"
         value={c.local}
         min={item.kind === 'int' ? item.min : undefined}
         max={item.kind === 'int' ? item.max : undefined}
@@ -514,8 +507,8 @@ export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
   const problem = s.errors[f.name];
   return (
     <RowShell
-      id={item.kind === 'words' ? undefined : id}
       dataKey={f.name}
+      changed={item.source === 'file'}
       wide={f.wide}
       label={
         plain ? (
@@ -554,56 +547,43 @@ function TokenRow({ f }: { f: FieldDef }) {
       }
       desc={f.desc}
     >
-      <div className="st-secret">{set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}</div>
+      {set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}
     </RowShell>
   );
 }
 
-/* ---------- 点开才能改的项（Telegram 的四项）：中栏一行概况，末尾一个小箭头；编辑控件在右栏 ---------- */
+/* ---------- 点开才能改的项（Telegram 的四项）：中栏一行概况；编辑控件在右栏 ---------- */
 
-/** 中栏的一行：名称和说明在左，右边是概况加小箭头，整行能点（名称那个按钮的 ::after 盖满整行，行里别的东西不受影响） */
+/** 中栏的一行：名称和说明在左，右边是概况，整行能点（名称那个按钮的 ::after 盖满整行，样式里写），改过的名称后面一个点 */
 export function PickRow({
   label,
   desc,
   summary,
   state,
   pick,
+  changed,
 }: {
   label: ReactNode;
   desc?: ReactNode;
   summary: ReactNode;
-  /** 名称后面的记号（保存中、未保存） */
+  /** 概况前面的记号（保存中、未保存） */
   state?: ReactNode;
   pick: PickProps;
+  changed?: boolean;
 }) {
   return (
-    <div
-      className="st-row st-pickrow"
-      data-pickable=""
-      aria-current={pick.picked ? 'true' : undefined}
+    <SetRow
+      className="set-pickrow"
+      name={label}
+      desc={desc}
+      changed={changed}
+      selected={pick.picked}
+      onName={pick.onPick}
+      state={state}
+      data-pick={pick.mark}
     >
-      <div className="st-row-l">
-        <div className="st-label-line">
-          <button
-            type="button"
-            className="st-label st-hit"
-            data-pick={pick.mark}
-            aria-pressed={pick.picked}
-            onClick={pick.onPick}
-          >
-            {label}
-          </button>
-          {state}
-        </div>
-        {desc ? <div className="st-desc">{desc}</div> : null}
-      </div>
-      <div className="st-row-r">
-        <div className="st-ctl st-sumctl">
-          <span className="st-sum">{summary}</span>
-          <Chevron edge="end" />
-        </div>
-      </div>
-    </div>
+      <span className="set-sum">{summary}</span>
+    </SetRow>
   );
 }
 

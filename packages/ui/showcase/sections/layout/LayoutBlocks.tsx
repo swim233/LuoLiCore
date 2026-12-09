@@ -1,4 +1,4 @@
-import { Switch } from '../../../src/controls';
+import { Switch, Tag } from '../../../src/controls';
 import { Kv, KvItem, SetRow } from '../../../src/layout';
 import { Input, NumberInput } from '../../../src/forms';
 import { Stage } from '../../components/Stage';
@@ -81,19 +81,33 @@ export function SetRowBlock() {
           ['link', '名称能点'],
           ['changed', '改过的'],
           ['selected', '选中'],
+          ['wide', '控件占满一行'],
         ]}
         cols={[['row', '一行']]}
         render={(row) => (
           <div style={{ width: 480, padding: '0 10px' }} data-demo={`setrow-${row}`}>
-            <SetRow
-              name="重试次数"
-              desc="失败后再试几次。"
-              changed={row === 'changed'}
-              selected={row === 'selected'}
-              onName={row === 'plain' ? undefined : () => {}}
-            >
-              <NumberInput aria-label="重试次数" defaultValue={2} unit="次" size="lg" />
-            </SetRow>
+            {row === 'wide' ? (
+              <SetRow
+                name="唤醒词"
+                desc="消息里出现其中任何一个时触发回复。"
+                wide
+                state={<Tag tone="accent">未保存</Tag>}
+                foot="每行一个，大小写不分。"
+                onName={() => {}}
+              >
+                <Input aria-label="唤醒词" defaultValue="洛璃" />
+              </SetRow>
+            ) : (
+              <SetRow
+                name="重试次数"
+                desc="失败后再试几次。"
+                changed={row === 'changed'}
+                selected={row === 'selected'}
+                onName={row === 'plain' ? undefined : () => {}}
+              >
+                <NumberInput aria-label="重试次数" defaultValue={2} unit="次" size="lg" />
+              </SetRow>
+            )}
           </div>
         )}
       />

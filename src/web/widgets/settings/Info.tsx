@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Button, Dot } from '@luoli/ui/controls';
+import { Kv, KvItem } from '@luoli/ui/layout';
 import { changedRows, restoredText, restoreProblemText, rowName } from '../../model/changed-rules';
 import type { ChangedRow } from '../../model/changed-rules';
 import {
@@ -17,6 +18,7 @@ import { refreshInfo, useSettings } from '../../model/settings';
 import { status, useStatus } from '../../model/status';
 import { useAssistant } from '../../model/who';
 import { toast } from '../../state/ui';
+import { SecBlock } from './parts';
 import { ErrLine } from './rows';
 import { CHANGED_LAYOUT, PROMPT_COPY, STARTUP_LABELS } from './schema';
 
@@ -41,32 +43,20 @@ function Runtime() {
   });
   const file = settingsFilePath(s.startup);
   return (
-    <div className="st-card">
-      <div className="st-info-row">
-        <span>状态</span>
-        <span>
-          <Dot tone={down ? 'danger' : 'ok'} /> {stateText(startedAt, now, down)}
-        </span>
-      </div>
-      {startedAt !== null && (
-        <div className="st-info-row">
-          <span>启动时间</span>
-          <span>{dateTimeText(startedAt)}</span>
-        </div>
-      )}
-      <div className="st-info-row">
-        <span>Telegram</span>
-        <span>
-          <Dot tone={tg.tone} /> {tg.text}
-        </span>
-      </div>
+    <Kv>
+      <KvItem label="状态">
+        <Dot tone={down ? 'danger' : 'ok'} /> {stateText(startedAt, now, down)}
+      </KvItem>
+      {startedAt !== null && <KvItem label="启动时间">{dateTimeText(startedAt)}</KvItem>}
+      <KvItem label="Telegram">
+        <Dot tone={tg.tone} /> {tg.text}
+      </KvItem>
       {file !== undefined && (
-        <div className="st-info-row">
-          <span>面板的设置</span>
-          <span className="st-mono">{file}</span>
-        </div>
+        <KvItem label="面板的设置" mono>
+          {file}
+        </KvItem>
       )}
-    </div>
+    </Kv>
   );
 }
 
@@ -102,7 +92,7 @@ function Changed() {
     );
   }
   return (
-    <div className="st-card st-changed" role="table" aria-label="在面板中修改过的项">
+    <div className="st-card" role="table" aria-label="在面板中修改过的项">
       <div className="st-changed-row st-changed-head" role="row">
         <span role="columnheader">项</span>
         <span role="columnheader">当前的值</span>
@@ -168,25 +158,15 @@ export function AboutBody() {
   useEffect(() => clearRestoreErrors, []);
   return (
     <>
-      <section className="st-sec">
-        <header className="st-sec-h">
-          <h4>核心服务</h4>
-        </header>
+      <SecBlock title="核心服务">
         <Runtime />
-      </section>
-      <section className="st-sec">
-        <header className="st-sec-h">
-          <h4>在面板中修改过的项</h4>
-          <span>优先使用配置文件中的值</span>
-        </header>
+      </SecBlock>
+      <SecBlock title="在面板中修改过的项" note="优先使用配置文件中的值">
         <Changed />
-      </section>
-      <section className="st-sec">
-        <header className="st-sec-h">
-          <h4>启动项</h4>
-        </header>
+      </SecBlock>
+      <SecBlock title="启动项">
         <Startup />
-      </section>
+      </SecBlock>
     </>
   );
 }

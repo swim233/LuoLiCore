@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { IconSettings } from '../../components/icons';
-import { Pane } from '@luoli/ui/scroll';
-import { Badge, Button, Empty, Notice, Tab, TabList, Tabs } from '@luoli/ui/controls';
-import { useNarrow } from '@luoli/ui/env';
+import { ReadFailed } from '../../components/ReadFailed';
+import { Badge, Button, Empty, RowButton, RowList, Title } from '@luoli/ui/controls';
+import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import { ConfirmDialog } from '@luoli/ui/overlay';
 import { useStore } from '@luoli/ui/store';
 import { escHooks } from '../../lib/dev-slot';
@@ -28,6 +28,7 @@ import { EndpointSection, applyDrafts } from './Endpoint';
 import { AboutBody } from './Info';
 import { usePick } from './pick';
 import { PromptDetail, PromptList, savePrompt } from './Prompts';
+import { SecBlock } from './parts';
 import { PickRow, RowMark, SettingRow } from './rows';
 import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, groupOf } from './schema';
 import type { FieldDef, GroupDef, SectionDef } from './schema';
@@ -38,10 +39,10 @@ import { ToolsMiddle } from './Tools';
    改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里的接口三项和「提示词」点了钮才生效（草稿，
    接口三项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
    「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
-   服务的凭据是草稿、「应用」时一起送；「运行信息」是只读的（Info.tsx）。
-   全屏是三栏（ADR-0023）：左边分组，中栏是列表和一行行设置（无框的行），右栏是选中项的详情（Detail.tsx）。
-   行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词的右栏是编辑器，Telegram 的四项（白名单、唤醒词、出错提示）
-   中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，版面在 styles/settings.css 的「三栏」。 */
+   服务的凭据是草稿、「保存」时一起送；「运行信息」是只读的（Info.tsx）。
+   全屏是三栏（库的 Col）：左边分组，中栏是页面标题和一行行设置（库的设置行，内容列最宽 760、居中），右栏一直在：选中项的详情（Detail.tsx），
+   没有选中时写一句话。行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词的右栏是编辑器，Telegram 的四项（白名单、唤醒词、出错提示）
+   中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，样式在 styles/settings.css。 */
 
 /** Telegram 里点开才能改的四项：中栏一行概况，编辑控件在右栏 */
 const TG_PICK = new Set([
@@ -51,10 +52,10 @@ const TG_PICK = new Set([
   'LUOLI_TELEGRAM_ERROR_TEXT',
 ]);
 
-/** 概况一律写存着的值（没存进去的值不写）；这一项正在存、没存进去时名称后面标出来，原因在右栏里 */
+/** 概况一律写存着的值（没存进去的值不写）；这一项正在存、没存进去时概况前面标出来，原因在右栏里 */
 function TgRow({ f }: { f: FieldDef }) {
   const s = useSettings();
-  const pick = usePick({ t: 'tg', name: f.name });
+  const pick = usePick({ t: 'tg', name: f.name }, f.label);
   return (
     <PickRow
       label={f.label}
@@ -62,32 +63,29 @@ function TgRow({ f }: { f: FieldDef }) {
       summary={tgSummary(f.name, storedValue(s.items, f.name))}
       state={<RowMark name={f.name} />}
       pick={pick}
+      changed={s.items[f.name]?.source === 'file'}
     />
   );
 }
 
-/** 一节：小节名下面一道线，下面是一行行设置。核心服务没给的项（版本旧）不显示，一项都没有时整节不显示 */
+/** 一节：小节标题，下面是一行行设置。核心服务没给的项（版本旧）不显示，一项都没有时整节不显示 */
 function Section({ sec }: { sec: SectionDef }) {
   const s = useSettings();
   if (sec.kind === 'endpoint') return <EndpointSection sec={sec} />;
   const shown = sec.fields.filter((f) => f.locked || isValueItem(s.items[f.name]));
   if (!shown.length) return null;
   return (
-    <section className="st-sec">
-      <header className="st-sec-h">
-        <h4>{sec.title}</h4>
-        {sec.note && <span>{sec.note}</span>}
-      </header>
-      <div className="st-card">
+    <SecBlock title={sec.title} note={sec.note}>
+      <div className="set-rows">
         {shown.map((f) =>
           TG_PICK.has(f.name) ? <TgRow key={f.name} f={f} /> : <SettingRow key={f.name} f={f} />,
         )}
       </div>
-    </section>
+    </SecBlock>
   );
 }
 
-/** 读到了才显示内容；没读到时写加载中，或读取失败加「重试」（不影响别的部件）。连不上核心服务时由分组顶上的提示条说，这里什么都不写 */
+/** 读到了才显示内容；没读到时写加载中，或读取失败加「重试」（不影响别的部件）。连不上核心服务、从来没读到过时写「读取失败」加「重试」（等于顶栏的「立即重连」） */
 function Loaded({
   load,
   error,
@@ -103,10 +101,11 @@ function Loaded({
 }) {
   const down = useLinkPhase() === 'down';
   if (load === 'ready') return children;
-  if (down) return null;
+  if (down) return <ReadFailed flat title={title} />;
   if (load === 'error') {
     return (
       <Empty
+        flat
         title={title}
         action={
           <Button size="sm" onClick={onRetry}>
@@ -118,62 +117,44 @@ function Loaded({
       </Empty>
     );
   }
-  return <Empty title="加载中…" />;
+  return <Empty flat title="加载中…" />;
 }
 
-/** 核心服务里的设置和只读的两组：连不上时顶上一条提示、控件不能改；没读到时写加载中，或读取失败加「重试」（不影响别的部件） */
+/** 核心服务里的设置和只读的两组：连不上时控件不能改（草稿留着），不写提示条（顶栏说过了）；没读到时写加载中，或读取失败加「重试」（不影响别的部件） */
 function ServerBody({ g }: { g: GroupDef }) {
   const s = useSettings();
   const p = usePrompts();
-  const down = useLinkPhase() === 'down';
-  return (
-    <>
-      {down && (
-        <Notice tone="danger" size="lg" role="status" className="st-notice">
-          与核心服务的连接中断，自动重连中。重连前无法修改。
-        </Notice>
-      )}
-      {g.custom === 'prompts' ? (
-        <Loaded
-          load={p.load}
-          error={p.loadError}
-          title="提示词读取失败"
-          onRetry={() => getSource().loadPrompts()}
-        >
-          <PromptList items={p.items} />
-        </Loaded>
-      ) : g.custom === 'tools' || g.custom === 'about' ? (
-        <Loaded
-          load={s.load}
-          error={s.loadError}
-          title="设置读取失败"
-          onRetry={() => getSource().loadSettings()}
-        >
-          {g.custom === 'tools' ? <ToolsMiddle /> : <AboutBody />}
-        </Loaded>
+  return g.custom === 'prompts' ? (
+    <Loaded
+      load={p.load}
+      error={p.loadError}
+      title="提示词读取失败"
+      onRetry={() => getSource().loadPrompts()}
+    >
+      <PromptList items={p.items} />
+    </Loaded>
+  ) : (
+    <Loaded
+      load={s.load}
+      error={s.loadError}
+      title="设置读取失败"
+      onRetry={() => getSource().loadSettings()}
+    >
+      {g.custom === 'tools' ? (
+        <ToolsMiddle />
+      ) : g.custom === 'about' ? (
+        <AboutBody />
       ) : (
-        <Loaded
-          load={s.load}
-          error={s.loadError}
-          title="设置读取失败"
-          onRetry={() => getSource().loadSettings()}
-        >
-          {g.sections.map((sec) => (
-            <Section key={sec.id} sec={sec} />
-          ))}
-        </Loaded>
+        g.sections.map((sec) => <Section key={sec.id} sec={sec} />)
       )}
-    </>
+    </Loaded>
   );
 }
 
 function GroupBody({ g }: { g: GroupDef }) {
   return (
     <>
-      <header className="st-head">
-        <h3>{g.name}</h3>
-        {g.blurb && <p>{g.blurb}</p>}
-      </header>
+      {g.blurb && <p className="set-blurb">{g.blurb}</p>}
       {g.scope === 'browser' ? <Appearance /> : <ServerBody g={g} />}
     </>
   );
@@ -251,27 +232,52 @@ function StopDialog() {
 /* ---------- 全屏：左边分组，中栏，右栏 ---------- */
 
 /** 左边的一个分组：名字后面有没生效的草稿时标出数目（接口三项、提示词的编辑） */
-function NavTab({ g }: { g: GroupDef }) {
+function NavItem({ g, on }: { g: GroupDef; on: boolean }) {
   const n = useDraftCount(g.id);
   return (
-    <Tab
-      value={g.id}
-      className="st-tab"
+    <RowButton
+      lines={1}
+      selected={on}
+      title={g.name}
+      side={
+        n > 0 ? (
+          <Badge tone="accent" title={`${n} 项修改尚未保存`}>
+            {n}
+          </Badge>
+        ) : undefined
+      }
       aria-label={n > 0 ? `${g.name}，${n} 项修改尚未保存` : undefined}
-    >
-      <span>{g.name}</span>
-      {n > 0 && (
-        <Badge tone="accent" title={`${n} 项修改尚未保存`}>
-          {n}
-        </Badge>
-      )}
-    </Tab>
+      onClick={() => viewGroup(g.id)}
+    />
+  );
+}
+
+/** 左栏：分组的小字（每个 56 高，第一个和别的栏的栏头同高同中线）和下面各页的一行（36 高）；选中的是强调色 15% 的实底 */
+function SettingsNav({ group }: { group: string }) {
+  return (
+    <Col side="left" aria-label="设置分组">
+      <ColScroll className="set-nav">
+        {(['browser', 'server', 'info'] as const).map((scope) => (
+          <div key={scope} role="group" aria-label={NAV_CAPTIONS[scope]}>
+            <div className="set-navcap">
+              <Title level="nav" aria-hidden="true">
+                {NAV_CAPTIONS[scope]}
+              </Title>
+            </div>
+            <RowList>
+              {GROUPS.filter((x) => x.scope === scope).map((x) => (
+                <NavItem key={x.id} g={x} on={x.id === group} />
+              ))}
+            </RowList>
+          </div>
+        ))}
+      </ColScroll>
+    </Col>
   );
 }
 
 function SettingsFull() {
   const group = useStore(settingsNav, (s) => s.group) ?? GROUPS[0].id;
-  const narrow = useNarrow();
   const g = groupOf(group);
   const picked = useSel();
   const { ready, gone } = useSelState(picked);
@@ -281,7 +287,7 @@ function SettingsFull() {
   useEffect(() => {
     if (gone) closeDetail();
   }, [gone]);
-  // Ctrl+S：「模型」里是应用接口三项，「提示词」里右栏开着一份时是保存它，「工具与服务」里右栏开着一个服务时是应用它的凭据，
+  // Ctrl+S：「模型」里是保存接口三项，「提示词」里右栏开着一份时是保存它，「工具与服务」里右栏开着一个服务时是保存它的凭据，
   // 别的什么都不存，只拦住浏览器的「另存为」
   const cur = useRef({ group: g.id, sel });
   cur.current = { group: g.id, sel };
@@ -312,69 +318,53 @@ function SettingsFull() {
       if (at >= 0) escHooks.splice(at, 1);
     };
   }, []);
-  // 焦点：放不下、详情换掉中栏时，打开以后焦点进详情（「返回」钮）；关掉右栏以后焦点回到打开它的那一行的名称（用鼠标、键盘留在行上的不动）
+  // 焦点：关掉右栏以后，焦点回到打开它的那一行的名称（用鼠标、键盘留在行上的不动）
   const before = useRef<Sel | null>(null);
   useEffect(() => {
     const was = before.current;
     before.current = sel;
-    if (sel && !was) {
-      requestAnimationFrame(() => {
-        const back = body.current?.querySelector<HTMLElement>('.st-dback');
-        if (back && back.offsetParent !== null) back.focus();
-      });
-    } else if (!sel && was) {
+    if (!sel && was) {
       requestAnimationFrame(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
         const key = selKey(was);
         const row = [...(body.current?.querySelectorAll<HTMLElement>('[data-pick]') ?? [])].find(
           (el) => el.dataset.pick === key,
         );
-        row?.focus();
+        (row?.matches('button')
+          ? row
+          : row?.querySelector<HTMLElement>('button.ll-setname')
+        )?.focus();
       });
     }
   }, [sel]);
   return (
-    <Tabs
-      className="set-full"
-      orientation={narrow ? 'horizontal' : 'vertical'}
-      value={g.id}
-      onValueChange={(v) => viewGroup(String(v))}
-    >
-      <Pane className="set-nav-pane is-side">
-        <TabList
-          variant="side"
-          className="set-nav ll-pane-sc"
-          aria-label="设置分组"
-          activateOnFocus
-        >
-          {(['browser', 'server', 'info'] as const).map((scope) => (
-            <Fragment key={scope}>
-              <span className="st-nav-cap">{NAV_CAPTIONS[scope]}</span>
-              {GROUPS.filter((x) => x.scope === scope).map((x) => (
-                <NavTab key={x.id} g={x} />
-              ))}
-            </Fragment>
-          ))}
-        </TabList>
-      </Pane>
-      <div className="set-body" ref={body} data-open={sel ? '' : undefined}>
-        <div className="set-grid">
-          <Pane className="set-main-pane is-main">
-            <div className="set-main st-main ll-pane-sc" key={g.id}>
-              <GroupBody g={g} />
-            </div>
-          </Pane>
-          {sel && (
-            <div className="st-dwrap">
-              <div className="st-dswap" key={selKey(sel)}>
-                <DetailView sel={sel} />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+    <>
+      <SettingsNav group={g.id} />
+      <Col side="main" aria-label={g.name} ref={body}>
+        <ColHead>
+          <div className="set-col">
+            <Title level="page">{g.name}</Title>
+          </div>
+        </ColHead>
+        <ColScroll underHead className="set-main" key={g.id}>
+          <div className="set-col">
+            <GroupBody g={g} />
+          </div>
+        </ColScroll>
+      </Col>
+      <Col side="right" aria-label="详情">
+        {sel ? (
+          <div className="set-dswap" key={selKey(sel)}>
+            <DetailView sel={sel} />
+          </div>
+        ) : (
+          <div className="set-dnone">
+            <Empty flat title="点一项的名称，看它的说明和来历" />
+          </div>
+        )}
+      </Col>
       <StopDialog />
-    </Tabs>
+    </>
   );
 }
 

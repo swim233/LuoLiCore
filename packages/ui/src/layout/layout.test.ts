@@ -127,4 +127,19 @@ describe('SetRow：设置行', () => {
     expect(idle).not.toContain('aria-current');
     expect(idle).not.toContain('ll-mdot');
   });
+  it('状态：不 wide 时在控件那一格里、控件前面；wide 时在名称那一行的右边，控件另占一行；foot 在最后', () => {
+    const plain = html(h(SetRow, { name: 'x', state: h('b'), foot: h('u') }, h('i')));
+    expect(plain).not.toContain('data-wide');
+    expect(plain).toContain('<div class="ll-setrow-ctl"><b></b><i></i></div>');
+    expect(plain.endsWith('<div class="ll-setrow-foot"><u></u></div></div>')).toBe(true);
+    const wide = html(h(SetRow, { name: 'x', wide: true, state: h('b') }, h('i')));
+    expect(wide).toContain('data-wide=""');
+    expect(wide).toContain('<div class="ll-setrow-state"><b></b></div>');
+    expect(wide).toContain('<div class="ll-setrow-ctl"><i></i></div>');
+    expect(wide.indexOf('ll-setrow-state')).toBeLessThan(wide.indexOf('ll-setrow-ctl'));
+    // 没有控件、只有状态时，状态仍有地方放
+    expect(html(h(SetRow, { name: 'x', state: h('b') }))).toContain(
+      '<div class="ll-setrow-ctl"><b></b></div>',
+    );
+  });
 });

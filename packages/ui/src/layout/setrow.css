@@ -4,7 +4,9 @@
    - 名称 13/400 第一档；能点的名称（<button>）后面一个 12 的最淡的箭头，悬停时名称下面出一道细线、箭头变亮；
    - 改过的点 .ll-mdot：6 像素的强调色圆点，在名称后面（箭头前面）；
    - 说明 12 第三档，离名称 2；
-   - 右边的输入框（.ll-input 直接放在控件那一格里）宽 --ll-set-ctl-w（300）；别的控件（开关、数字框、分段）贴身，靠右对齐。 */
+   - 右边的输入框（.ll-input 直接放在控件那一格里）宽 --ll-set-ctl-w（300）；别的控件（开关、数字框、分段）贴身，靠右对齐；
+   - wide：控件（.ll-setrow-ctl）排到名称下面占满一行，状态（.ll-setrow-state）在名称那一行的右边；
+   - 整行宽的小字（.ll-setrow-foot）在控件下面：右边控件的行里靠右（字右对齐），wide 的行里靠左。 */
 @layer ll.controls {
   .ll-setrow {
     position: relative;
@@ -96,5 +98,39 @@
   }
   .ll-setrow-ctl > .ll-input {
     width: var(--ll-set-ctl-w);
+  }
+  .ll-setrow-state {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--ll-space-8);
+  }
+  .ll-setrow-foot {
+    grid-column: 1 / -1;
+    margin-top: var(--ll-space-6);
+    text-align: right;
+  }
+  .ll-setrow[data-wide] {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ll-setrow[data-wide] > .ll-setrow-text {
+    grid-column: 1;
+  }
+  .ll-setrow[data-wide] > .ll-setrow-state {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .ll-setrow[data-wide] > .ll-setrow-ctl {
+    grid-column: 1 / -1;
+    margin-top: var(--ll-space-10);
+    justify-content: stretch;
+  }
+  .ll-setrow[data-wide] > .ll-setrow-ctl > .ll-input {
+    width: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ll-setrow[data-wide] > .ll-setrow-foot {
+    text-align: left;
   }
 }

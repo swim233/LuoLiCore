@@ -105,7 +105,7 @@ export const GROUPS: GroupDef[] = [
         id: 'endpoint',
         title: '接口',
         kind: 'endpoint',
-        note: '三项一并应用，同时生效。',
+        note: '三项一并保存，同时生效。',
         fields: [
           {
             name: 'LUOLI_BASE_URL',

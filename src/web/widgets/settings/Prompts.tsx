@@ -23,6 +23,7 @@ import {
 import { problemText } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
 import { DSection, DetailBar, DetailShell } from './Detail';
+import { SecBlock } from './parts';
 import { usePick } from './pick';
 import { ErrLine } from './rows';
 import { PROMPT_COPY } from './schema';
@@ -73,7 +74,7 @@ function PromptRow({ item }: { item: PromptItem }) {
 function PromptRows({ list, label }: { list: PromptItem[]; label: string }) {
   const g = useGlide<HTMLDivElement>('.ll-row');
   return (
-    <div className="st-card st-list" role="list" aria-label={label} ref={g.list}>
+    <div className="ll-row-list st-list" role="list" aria-label={label} ref={g.list}>
       <i className="ll-glide" ref={g.glide} aria-hidden="true" />
       {list.map((item) => (
         <PromptRow key={item.id} item={item} />
@@ -88,21 +89,14 @@ export function PromptList({ items }: { items: PromptItem[] }) {
   return (
     <>
       {persona.length > 0 && (
-        <section className="st-sec">
-          <header className="st-sec-h">
-            <h4>人设</h4>
-          </header>
+        <SecBlock title="人设">
           <PromptRows list={persona} label="人设" />
-        </section>
+        </SecBlock>
       )}
       {builtin.length > 0 && (
-        <section className="st-sec">
-          <header className="st-sec-h">
-            <h4>内置提示词</h4>
-            <span>保存时检查变量，缺少必需的、存在未知的，均不能保存。</span>
-          </header>
+        <SecBlock title="内置提示词" note="保存时检查变量，缺少必需的、存在未知的，均不能保存。">
           <PromptRows list={builtin} label="内置提示词" />
-        </section>
+        </SecBlock>
       )}
     </>
   );
@@ -148,8 +142,7 @@ function PromptBar({ item }: { item: PromptItem }) {
   const checks = dirty ? checkPrompt(id, p.drafts[id]!, item.variables) : [];
   let note = '保存后，自下一次回复或摘要起生效';
   let bad = false;
-  if (down) note = '连接中断，重连后可保存';
-  else if (checks.some((c) => c.code === 'empty')) {
+  if (checks.some((c) => c.code === 'empty')) {
     note = checkText({ code: 'empty' });
     bad = true;
   } else if (checks.some((c) => c.code === 'missing' || c.code === 'unknown')) {
@@ -188,7 +181,8 @@ function PromptBar({ item }: { item: PromptItem }) {
       </ConfirmButton>
       <Button
         variant="primary"
-        disabled={saving || down || checks.length > 0}
+        disabled={checks.length > 0}
+        aria-disabled={saving || down || undefined}
         title="Ctrl+S"
         onClick={() => void savePrompt(id)}
       >

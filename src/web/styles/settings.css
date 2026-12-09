@@ -1,181 +1,134 @@
 /* 设置（第十阶段）的样式。不在层里：盖过组件库（层里）的规则，照面板 app.css 的做法。
-   颜色都用库的变量（--ll-*）；这里只写版面，和几样库里还没有的小东西（一行的状态）。
-   行的样子定的是「无框」：没有卡片，小节名下面一道线，行之间细线分隔；名称和说明在左，控件在右。 */
+   骨架是库的三栏（Col）：左栏分组、主栏（页面标题加一节节设置，内容列最宽 760、居中）、右栏（一直在：选中项的详情，或一句提示）；行是库的设置行（SetRow）。
+   颜色都用库的变量（--ll-*）；字号、间距、圆角都取库的刻度。这里只写版面，和几样库里还没有的小东西（一行的状态、操作条）。 */
 
 /* 面板的全局焦点环不在层里，会画在库的输入框里面那个 <input> 上，和外壳自己的焦点样子叠成两圈：这里留一条，只要外壳的。
    只管设置里的输入框（别处用到库的输入框时不动它们的焦点环） */
-.st-main .ll-input-el:focus-visible {
+.set-main .ll-input-el:focus-visible,
+.set-dscroll .ll-input-el:focus-visible,
+.set-main textarea:focus-visible,
+.set-dscroll textarea:focus-visible {
   outline: none;
 }
 
-/* ---------- 全屏：右边的内容 ---------- */
-.st-main {
-  --st-w: 760px;
-  --ll-pane-sc-pb: 28px;
-  gap: 26px;
+/* ---------- 左栏：分组 ---------- */
+/* 分组的小字 56 高（第一个和别的栏的栏头同高同中线），下面各页一行（库的 RowButton，36 高） */
+.set-nav {
+  --ll-scroll-pt: 0px;
+  --ll-scroll-pb: var(--ll-space-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-2);
 }
-.st-main > * {
+.set-nav > [role='group'] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-2);
+}
+.set-navcap {
+  display: flex;
+  align-items: center;
+  height: var(--ll-col-head-h);
+}
+
+/* ---------- 主栏 ---------- */
+/* 内容列：最宽 760、在主栏里居中（栏头里的标题也在这一列里，和下面的字左边对齐）；开不开右栏都不变 */
+.set-col {
   box-sizing: border-box;
-  width: 100%;
-  max-width: var(--st-w);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-24);
+  width: min(100%, 760px);
+  margin-inline: auto;
 }
-.st-head h3 {
+/* 标题在栏头里：栏头 56 高、竖直居中；下面第一节离栏头 24（设计稿里标题那一行 56、再隔 24）。
+   栏头右边比滚动区的内容多留 12（滚动条的位置不被盖住），居中的列在栏头里要往右挪一半（6），标题才和下面的字左边对齐 */
+.set-main {
+  --ll-scroll-pt: calc(var(--ll-col-head-h) + var(--ll-space-24));
+  --ll-scroll-pb: var(--ll-space-24);
+}
+.ll-col-head > .set-col {
+  translate: var(--ll-space-6) 0;
+}
+.set-blurb {
   margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-}
-.st-head p {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.55;
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
 }
-.st-path {
-  font: 11px/1.5 var(--ll-font-mono);
-  color: var(--ll-fg-dim);
-}
-.st-sec {
+.set-sec {
   display: flex;
   flex-direction: column;
 }
-/* 分组名：下面一道线 */
-.st-sec-h {
+/* 小节标题行：标题后面隔 10 一句最淡的说明（设计稿的 .set-sec-h），下面隔 8 */
+.set-sec-h {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 2px 10px;
-  padding: 0 4px 7px;
-  box-shadow: inset 0 -1px 0 var(--ll-line-hi);
+  gap: var(--ll-space-2) var(--ll-space-10);
+  padding-bottom: var(--ll-space-8);
 }
-.st-sec-h h4 {
-  margin: 0;
-  font-size: var(--ll-text-sm);
-  font-weight: 600;
-  color: var(--ll-fg-2);
-}
-.st-sec-h span {
-  font-size: 12px;
-  color: var(--ll-fg-dim);
-}
-.st-card {
-  display: flex;
-  flex-direction: column;
-}
-.st-card > * + * {
-  box-shadow: inset 0 1px 0 var(--ll-line);
-}
-/* 提示条：只写位置。.st-main 是纵向 flex，内容比窗口高时子项会被压扁，所以不让它收缩 */
-.st-notice {
+.set-sec-h > .ll-title {
   flex: none;
-  width: auto;
-  align-self: flex-start;
-  justify-content: flex-start;
 }
-/* ---------- 一行设置：名称和说明在左，控件在右 ---------- */
-.st-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
-  column-gap: 24px;
-  align-items: start;
-  padding: 11px 4px;
+.set-sec-note {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
 }
-.st-row[data-wide] {
-  grid-template-columns: minmax(0, 1fr);
-  row-gap: 10px;
-}
-.st-row-foot {
-  grid-column: 1 / -1;
-}
-.st-row-l {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  /* 名称那一行和右边 32 高的控件对齐 */
-  padding-top: 6px;
-}
-.st-row[data-wide] .st-row-l {
-  padding-top: 0;
-}
-.st-label-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 20px;
-}
-.st-label {
+/* 小节标题旁边的控件（「凭据」旁的「测试」和结果） */
+.set-sec-aside {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--ll-fg);
-}
-.st-desc {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--ll-fg-3);
-}
-.st-row-r {
+  gap: var(--ll-space-4) var(--ll-space-10);
   min-width: 0;
+}
+.set-rows {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
 }
-/* 插件报的一行状态（ADR-0025）：在说明下面，一个小标签（底同名称后面的 st-code）；太长时在标签里折行，不截断 */
-.st-status {
+/* 行里的小东西：说明下面的插件状态、整行宽的小字、密钥那一行的点和一句话 */
+.set-status {
   align-self: flex-start;
   max-width: 100%;
-  margin: 6px 0 0;
-  padding: 1px 8px;
+  margin-top: var(--ll-space-6);
+  padding: var(--ll-space-2) var(--ll-space-8);
   border-radius: var(--ll-radius-sm);
   background: var(--ll-ctl-bg);
-  font-size: 12px;
-  line-height: 1.55;
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.st-row[data-wide] .st-row-r {
-  align-items: stretch;
+.set-foot {
+  margin: 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
 }
-.st-ctl {
-  width: 100%;
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+.set-mask {
+  color: var(--ll-fg-dim);
+  font: var(--ll-text-sm) var(--ll-font-mono);
+  letter-spacing: var(--ll-space-2);
 }
-.st-row[data-wide] .st-ctl {
-  display: block;
-}
-.st-text {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.st-numwrap {
-  display: flex;
-}
-.st-num {
-  width: 168px;
-}
-.st-grow {
-  flex: 1 1 auto;
-  min-width: 0;
+.set-note {
+  color: var(--ll-warning);
+  font-size: var(--ll-text-sm);
 }
 .st-mono {
   font-family: var(--ll-font-mono);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
+/* 数字框外面包的一层（手打、点加减钮的存法要在它上面接事件）：不改数字框的样子，贴身靠右 */
+.st-numwrap {
+  display: flex;
+}
+/* 出错的一句：在控件下面，靠右（wide 的行靠左，库的 .ll-setrow-foot 管） */
 .st-err {
-  align-self: stretch;
   justify-content: flex-end;
   text-align: right;
 }
-.st-row[data-wide] .st-err {
+.ll-setrow[data-wide] .st-err {
   justify-content: flex-start;
   text-align: left;
 }
@@ -184,15 +137,15 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 20px;
+  gap: var(--ll-space-6);
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
   white-space: nowrap;
 }
 .st-state svg {
-  width: 12px;
-  height: 12px;
+  width: var(--ll-chev-size);
+  height: var(--ll-chev-size);
 }
 .st-state[data-tone='ok'] {
   color: var(--ll-ok);
@@ -203,37 +156,216 @@
 .st-state[data-tone='danger'] {
   color: var(--ll-danger);
 }
-.st-row[data-wide] .st-label-line > .st-state {
-  margin-left: auto;
+
+/* 整行能点（Telegram 的四项：右边只是一句概况）：名称那个按钮的 ::after 盖满整行，概况不接鼠标 */
+.set-pickrow .ll-setname::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ll-radius-md);
+}
+.set-pickrow .ll-setname:focus-visible {
+  outline: none;
+}
+.set-pickrow .ll-setname:focus-visible::after {
+  outline: 2px solid var(--ll-accent);
+  outline-offset: -2px;
+}
+.set-pickrow .ll-setrow-ctl {
+  min-width: 0;
+  max-width: 50cqw;
+  pointer-events: none;
+}
+.set-sum {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .set-pickrow:not([aria-current='true']):hover {
+    background: var(--ll-ctl-bg);
+  }
 }
 
-/* ---------- 只读的密钥（Bot token） ---------- */
-.st-secret {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 32px;
+/* ---------- 模型的接口：三行下面的一条（测试连接；有草稿时「放弃」「保存 n 项修改」） ---------- */
+.set-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+  justify-content: space-between;
+  gap: var(--ll-space-12);
+  padding-top: var(--ll-space-12);
+  border-top: 1px solid var(--ll-line);
+}
+.set-actions-side {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+  min-width: 0;
+}
+.set-probe-note,
+.st-probe-note {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  overflow-wrap: anywhere;
+}
+.set-probe-note[data-tone='danger'],
+.st-probe-note[data-tone='danger'] {
+  color: var(--ll-danger);
+}
+/* 保存没成功时底下一条的红字 */
+.set-footerr {
+  padding-top: var(--ll-space-8);
+}
+.set-footerr .st-err {
+  justify-content: flex-start;
+  text-align: left;
 }
 
-/* 密钥那一行里：存着的只显示一串点，不显示它；要清除时的一句 */
-.st-mask {
-  font: 12px var(--ll-font-mono);
-  letter-spacing: 2px;
+/* ---------- 右栏 ---------- */
+/* 换选中项时里面快速换掉；关动画时直接出现 */
+@keyframes set-dsw {
+  from {
+    opacity: 0;
+  }
+}
+.set-dswap {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.motion .set-dswap {
+  animation: set-dsw 0.14s ease-out;
+}
+/* 没有选中：一句话居中 */
+.set-dnone {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.set-dtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-dh-sp {
+  flex: 1 1 0;
+}
+.ll-col-head > .set-dtitle + * {
+  margin-left: var(--ll-space-8);
+}
+.set-dbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-14);
+}
+.set-dbody > .set-sec + .set-sec {
+  margin-top: var(--ll-space-6);
+}
+/* 最后一块（提示词的编辑框）撑满右栏剩下的高度 */
+.set-dbody[data-fill] {
+  min-height: 100%;
+}
+.set-dbody[data-fill] > .st-editor {
+  flex: 1 1 auto;
+  min-height: 240px;
+}
+.set-dbody[data-fill] > .st-editor > .ll-input {
+  flex: 1 1 auto;
+}
+.set-about-desc {
+  margin: 0;
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-md);
+  line-height: 1.55;
+}
+.set-about-foot {
+  margin: 0;
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
 }
-.st-secret-note {
-  font-size: 12px;
-  color: var(--ll-warning);
+/* 右栏里的行（工具、服务的参数和限制，Telegram 的编辑控件）：行不往两边多出、不画线 */
+.set-dscroll .ll-setrow {
+  margin-inline: 0;
+  padding-inline: 0;
+}
+.set-dscroll .ll-setrow + .ll-setrow::before {
+  right: 0;
+  left: 0;
+}
+.set-dscroll .ll-setname {
+  flex-wrap: wrap;
+  row-gap: var(--ll-space-4);
+}
+.set-dscroll .ll-setrow-ctl > .ll-input {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.st-dctl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-10);
+}
+.st-dctl .st-desc {
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-sm);
+}
+.st-dstate {
+  min-height: 20px;
+}
+.st-dctl .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}
+.st-desc {
+  margin: 0;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+}
+/* 「恢复为 …」：钮不比右栏的内容列宽，字太长时截成一行（悬停看全）；没恢复成的红字靠左，和钮对齐 */
+.st-restore {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ll-space-8);
+}
+.st-restore-btn {
+  max-width: 100%;
+  min-width: 0;
+}
+.st-restore-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-restore .st-err {
+  justify-content: flex-start;
+  text-align: left;
 }
 
-/* ---------- 白名单 ---------- */
+/* ---------- 白名单、唤醒词 ---------- */
+.st-words {
+  min-width: 0;
+}
 .st-ids {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ll-space-8);
 }
 .st-ids-list {
   list-style: none;
@@ -241,26 +373,26 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--ll-space-2);
 }
 .st-id {
   display: grid;
-  grid-template-columns: minmax(0, 170px) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 8em) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  min-height: 34px;
-  padding: 0 2px 0 12px;
+  gap: var(--ll-space-12);
+  min-height: var(--ll-ctl-h-lg);
+  padding: 0 var(--ll-space-2) 0 var(--ll-space-12);
 }
 .st-id code {
-  font: 12px var(--ll-font-mono);
-  color: var(--ll-fg-2);
   overflow: hidden;
+  color: var(--ll-fg-2);
+  font: var(--ll-text-sm) var(--ll-font-mono);
   text-overflow: ellipsis;
 }
 .st-id-name {
-  font-size: 13px;
-  color: var(--ll-fg);
   overflow: hidden;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -269,78 +401,88 @@
 }
 .st-ids-empty {
   margin: 0;
-  font-size: 12px;
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
 }
 .st-id-add {
   display: flex;
-  gap: 8px;
+  gap: var(--ll-space-8);
+}
+.st-id-add > .ll-input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-/* ---------- 工具与服务、运行信息（只读） ---------- */
+/* ---------- 工具与服务、运行信息 ---------- */
+.st-card {
+  display: flex;
+  flex-direction: column;
+}
+.st-card > * + * {
+  box-shadow: inset 0 1px 0 var(--ll-line);
+}
 .st-foot,
 .st-none {
   margin: 0;
-  padding: 10px 4px 0;
-  font-size: 12px;
-  line-height: 1.55;
+  padding: var(--ll-space-10) 0 0;
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
 }
 .st-from {
   display: block;
-  margin-top: 2px;
-  font-size: 11px;
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-xs);
 }
 /* 工具的名字：名称后面的等宽小标记 */
 .st-code {
-  padding: 1px 6px;
+  padding: var(--ll-space-2) var(--ll-space-6);
   border-radius: var(--ll-radius-sm);
   background: var(--ll-ctl-bg);
-  font: 11px/1.5 var(--ll-font-mono);
   color: var(--ll-fg-3);
+  font: var(--ll-text-xs) / 1.5 var(--ll-font-mono);
 }
 .st-usage {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  margin-top: 2px;
-  font-size: 12px;
+  gap: var(--ll-space-12);
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
 }
 .st-usage-n {
-  font-variant-numeric: tabular-nums;
   color: var(--ll-fg-2);
+  font-variant-numeric: tabular-nums;
 }
 .st-info-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) auto;
+  grid-template-columns: 8em minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 16px;
-  padding: 10px 4px;
-  font-size: 13px;
+  gap: var(--ll-space-16);
+  padding: var(--ll-space-10) 0;
+  font-size: var(--ll-text-md);
 }
 .st-info-row > span:first-child {
-  font-size: 12px;
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
 }
 .st-info-row > span:nth-child(2) {
-  display: flex;
-  align-items: center;
-  gap: 7px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.st-path {
+  color: var(--ll-fg-dim);
+  font: var(--ll-text-xs) / 1.5 var(--ll-font-mono);
 }
 /* 在面板中修改过的项：一张表（项、当前的值、恢复为、恢复钮） */
 .st-changed-row {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
-  min-height: 28px;
-  padding: 8px 4px;
-  font-size: 13px;
+  gap: var(--ll-space-16);
+  min-height: var(--ll-ctl-h-md);
+  padding: var(--ll-space-8) 0;
+  font-size: var(--ll-text-md);
 }
 .st-changed-row > span {
   min-width: 0;
@@ -353,78 +495,41 @@
 }
 .st-changed-head {
   min-height: 0;
-  padding-block: 8px 6px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  padding-block: var(--ll-space-8) var(--ll-space-6);
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-xs);
 }
 .st-changed-head > span:nth-child(3) {
   color: inherit;
 }
 .st-changed-head > span:last-child {
-  width: 44px;
+  width: 3em;
 }
 .st-changed-g {
-  margin-right: 8px;
-  font-size: 12px;
+  margin-right: var(--ll-space-8);
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
 }
 /* 恢复没成功的原因：在这一行下面 */
 .st-changed-item > .st-err {
-  padding: 0 4px 8px;
+  padding: 0 0 var(--ll-space-8);
   justify-content: flex-start;
   text-align: left;
 }
 
-/* ---------- 模型的接口：三项底下的一条（测试连接；有草稿时「取消」「应用」） ---------- */
-.st-cardfoot {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-height: 32px;
-  padding: 10px 4px;
-}
-.st-probe-note {
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--ll-fg-3);
-  overflow-wrap: anywhere;
-}
-.st-probe-note[data-tone='danger'] {
-  color: var(--ll-danger);
-}
-.st-bar-sp {
-  flex: 1 1 0;
-}
-/* 应用没成功时底下一条的红字 */
-.st-footerr {
-  padding: 0 4px 10px;
-}
-.st-footerr .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-
-/* ---------- 提示词：列表（点一行，编辑器在右栏） ---------- */
+/* ---------- 提示词：列表 ---------- */
 .st-list {
   position: relative;
-  padding-top: 4px;
-  --ll-glide-radius: 10px;
+  padding-top: var(--ll-space-4);
+  --ll-glide-radius: var(--ll-radius-md);
 }
 .st-list > * + * {
   box-shadow: none;
 }
-.st-prow {
-  border-radius: 10px;
-}
 .st-prow .ll-row-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ll-space-8);
   font-weight: 500;
 }
 .st-prow .ll-row-title .st-path {
@@ -433,17 +538,17 @@
 .st-prow .ll-row-side {
   flex-direction: row;
   align-items: center;
-  gap: 10px;
+  gap: var(--ll-space-10);
   color: var(--ll-fg-dim);
 }
 .st-vars {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  min-height: 24px;
-  font-size: 12px;
+  gap: var(--ll-space-8);
+  min-height: var(--ll-ctl-h-sm);
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
 }
 .st-vars-none {
   color: var(--ll-fg-dim);
@@ -451,12 +556,12 @@
 /* 变量的小标签：用库的按钮，这里只换成等宽字 */
 .st-var {
   font-family: var(--ll-font-mono);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
 }
 .st-editor {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--ll-space-6);
 }
 .st-editor .st-err {
   justify-content: flex-start;
@@ -467,12 +572,19 @@
   font-size: var(--ll-text-sm);
   line-height: 1.75;
 }
+.st-pmeta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+}
+.st-pmeta .st-desc {
+  color: var(--ll-fg-2);
+}
 
-/* ---------- 提示词编辑器底下浮着的操作条（右栏窗格底部浮着的那一层） ---------- */
+/* ---------- 右栏最下面的操作条（服务、提示词的「放弃 · 保存」）：改了以后升起 ---------- */
 .st-bar-wrap {
   display: grid;
   grid-template-rows: 0fr;
-  padding-inline: 10px;
   transition: grid-template-rows 0.34s var(--ll-ease-out);
 }
 .st-bar-wrap[data-on] {
@@ -481,21 +593,17 @@
 .st-bar-clip {
   min-height: 0;
   overflow: hidden;
-  /* 给阴影留出地方，收起时一起裁掉 */
-  margin-inline: -10px;
-  padding: 10px 10px 0;
 }
 .st-bar {
   box-sizing: border-box;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  margin-bottom: 10px;
-  padding: 8px 8px 8px 14px;
-  border-radius: var(--ll-radius-xl);
+  gap: var(--ll-space-8) var(--ll-space-12);
+  padding: var(--ll-space-12) var(--ll-col-inset);
+  border-top: 1px solid var(--ll-line);
   opacity: 0;
-  transform: translateY(14px);
+  transform: translateY(var(--ll-space-14));
   transition:
     transform 0.34s var(--ll-ease-out),
     opacity 0.2s;
@@ -507,24 +615,27 @@
 .st-bar-title {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--ll-space-8);
   color: var(--ll-fg);
+  font-size: var(--ll-text-md);
 }
 .st-bar-note {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 12px;
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
 }
 .st-bar[data-tone='danger'] .st-bar-note {
   color: var(--ll-danger);
+}
+.st-bar-sp {
+  flex: 1 1 0;
 }
 /* 操作条右边的几个钮：放不下时一起折到下一行，靠右 */
 .st-bar-btns {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ll-space-8);
   flex: none;
   margin-left: auto;
 }
@@ -533,283 +644,8 @@
   transition: none;
 }
 
-/* ---------- 全屏：左边的分组 ---------- */
-.st-nav-cap {
-  padding: 14px 12px 4px;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--ll-fg-dim);
-}
-.st-nav-cap:first-child {
-  padding-top: 4px;
-}
-.st-tab {
-  justify-content: space-between;
-}
-
-/* ---------- 窄屏：分组横过来，行折成上下 ---------- */
-@media (max-width: 719px) {
-  .st-nav-cap {
-    display: none;
-  }
-  .st-notice {
-    border-radius: var(--ll-radius-lg);
-  }
-  .st-row {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 8px;
-  }
-  .st-row-l {
-    padding-top: 0;
-  }
-  .st-row-r {
-    align-items: stretch;
-  }
-  .st-ctl {
-    flex-direction: row-reverse;
-    justify-content: flex-end;
-  }
-  .st-num {
-    width: 100%;
-  }
-  .st-numwrap {
-    flex: 1 1 auto;
-  }
-  .st-secret {
-    justify-content: flex-start;
-    flex-wrap: wrap;
-  }
-  .st-err {
-    justify-content: flex-start;
-    text-align: left;
-  }
-  /* 右栏换掉中栏时占满分组条下面的地方（桌面上让开窗口标题栏的那一截这里用不着） */
-  .set-body .st-dwrap {
-    padding: 10px 10px 12px;
-  }
-  .set-body[data-open] .st-dwrap {
-    padding-left: 10px;
-  }
-  .st-info-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
-  .st-changed-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 2px 12px;
-  }
-  .st-changed-head {
-    display: none;
-  }
-  .st-changed-row > span:nth-child(1),
-  .st-changed-row > span:nth-child(2),
-  .st-changed-row > span:nth-child(3) {
-    grid-column: 1;
-  }
-  .st-changed-row > span:nth-child(3)::before {
-    content: '恢复为 ';
-  }
-  .st-changed-row > span:nth-child(4) {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-  }
-  .st-id {
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding-block: 5px;
-  }
-  .st-id code {
-    grid-column: 1;
-  }
-  .st-id-name {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .st-id .ll-icon-btn {
-    grid-row: 1 / span 2;
-    grid-column: 2;
-  }
-}
-
-/* ---------- 三栏：分组 | 中栏 | 右栏（ADR-0023） ----------
-   中栏的内容一直是 760 宽（两边各留 28 的内边距），开不开右栏都不变（用户定的：不许挤压）：开着右栏时中栏这一列固定 816
-   （内容 760 加左边的 28 和右边的 28），右栏从 816 起、占满右边剩下的宽度，最宽 960；中栏的滚动条在这一列的右边缘，
-   所以它到右栏左边缘是 28。放不下右栏最窄的 360 加右边的 14 外边距（816 + 360 + 14 = 1190）时，详情换掉中栏。
-   按 .set-body 这个容器的宽度判断，不看视口（顶栏的缩放不影响，窗口里、全屏里都对）。 */
-.set-body {
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  container: setb / inline-size;
-}
-.set-grid {
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-.set-body[data-open] .set-grid {
-  grid-template-columns: 816px minmax(0, 1fr);
-}
-/* 右栏贴着中栏：中栏靠右的两个角不再贴着窗口 */
-.set-body[data-open] .ll-pane.is-main {
-  --ll-pane-rtr: 0px;
-  --ll-pane-rbr: 0px;
-}
-/* 开着右栏时中栏这一列是 816，滚动条（内容多时才有，最宽约 16）要占掉一块：这一列里右边的内边距从 28 收到 12，
-   内容的宽度才一直是 760。放不下、详情换掉中栏的时候这一条不管事（内容最宽 760、靠左） */
-@container setb (width >= 1218px) {
-  .set-body[data-open] .set-main {
-    padding-right: 12px;
-  }
-}
-.st-dwrap {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  box-sizing: border-box;
-  /* 窗口的圆角 26 减去外边距 14，里面这块是 12；左边 28 是中栏的滚动条到右栏的距离 */
-  padding: 0 var(--ll-space-14) var(--ll-space-14) calc(var(--ll-space-24) + var(--ll-space-4));
-}
-.st-dswap {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  /* 紧挨着中栏，占满右边剩下的宽度，最宽 960；宽了以后空出来的在它右边 */
-  max-width: 960px;
-  display: flex;
-}
-/* 右栏：一块半透明的面（ll-inset，库的类）。面板的全局焦点环会给库的输入框画两圈：这里留一条（中栏里 .st-main 开头已有） */
-.st-detail {
-  --ll-pane-head: 0px;
-  --ll-pane-r: var(--ll-radius-lg);
-  --ll-pane-sc-pt: 4px;
-  --ll-pane-sc-pb: 18px;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: var(--ll-radius-lg);
-}
-.st-detail .ll-input-el:focus-visible,
-.st-detail textarea:focus-visible {
-  outline: none;
-}
-.st-dpane {
-  flex: 1 1 auto;
-}
-.st-dh {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 46px;
-  padding: 7px 8px 7px 16px;
-}
-.st-dh-sp {
-  flex: 1 1 0;
-}
-.st-dtitle {
-  margin: 0;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.st-dback {
-  display: none;
-  margin-left: -8px;
-}
-.st-dbody {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  padding-inline: 16px;
-}
-/* 短内容（关于此项、白名单、唤醒词、出错提示）：右栏再宽，内容列也最宽 760、靠左（760 加两边的内边距 16） */
-.st-dbody[data-narrow] {
-  max-width: 792px;
-}
-.st-dsec {
-  display: flex;
-  flex-direction: column;
-}
-.st-about-desc {
-  font-size: var(--ll-text-sm);
-  color: var(--ll-fg-2);
-}
-
-/* 出现、消失：淡入、略微移入；换选中项时里面快速换掉。关动画时直接出现 */
-@keyframes st-din {
-  from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
-}
-@keyframes st-dsw {
-  from {
-    opacity: 0;
-  }
-}
-.motion .st-dwrap {
-  animation: st-din 0.2s var(--ll-ease-out);
-}
-.motion .st-dswap {
-  animation: st-dsw 0.14s ease-out;
-}
-
-/* 放不下：详情把中栏整个换掉（中栏留在原处、只是藏起来，返回后停在原来的位置），头上是「‹ 返回」 */
-@container setb (width < 1218px) {
-  .set-body[data-open] .set-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .set-body[data-open] .set-main-pane {
-    grid-area: 1 / 1;
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .set-body[data-open] .st-dwrap {
-    grid-area: 1 / 1;
-    padding-left: 14px;
-  }
-  .set-body[data-open] .st-dswap {
-    max-width: none;
-  }
-  /* 没有关闭钮时，标题行最右的东西和内容的右边缘对齐，不贴着滚动条 */
-  .st-dh {
-    padding-right: 26px;
-  }
-  .st-dback {
-    display: inline-flex;
-  }
-  .st-dclose {
-    display: none;
-  }
-}
-
-/* ---------- 选中的那一行：左边一道蓝光条（同全屏会话里选中的行） ---------- */
-.st-row[aria-current='true'] {
-  margin-inline: -8px;
-  padding-inline: 12px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--ll-accent) 20%, transparent),
-    transparent 75%
-  );
-  box-shadow:
-    inset 3px 0 0 var(--ll-accent),
-    inset 0 1px 0 var(--ll-line);
-  border-radius: var(--ll-radius-xs) var(--ll-radius-lg) var(--ll-radius-lg) var(--ll-radius-xs);
-}
-.st-card > .st-row[aria-current='true']:first-child {
-  box-shadow: inset 3px 0 0 var(--ll-accent);
-}
-/* 名称点了选中 */
-.st-pick,
+/* ---------- 工具与服务：中栏的行（库的 Row） ---------- */
+/* 整行能点：名称那个按钮的 ::after 盖满整行（.st-hit），行右边的状态和开关叠在它上面，只有开关接鼠标 */
 .st-hit {
   margin: 0;
   padding: 0;
@@ -820,32 +656,32 @@
   text-align: left;
   cursor: pointer;
 }
-.st-pick {
-  text-decoration: underline dotted transparent;
-  text-underline-offset: 4px;
-  transition: text-decoration-color var(--ll-dur-hover);
-}
-@media (hover: hover) {
-  .st-pick:hover {
-    text-decoration-color: var(--ll-fg-dim);
-  }
-}
-.st-row[aria-current='true'] .st-label {
-  color: var(--ll-white);
-}
-/* 动画关掉时选中的样子直接到位（面板统一的 0.12 秒过渡留给悬停，选中的行不要：它挪的是外边距和内边距） */
-.still .st-row {
-  transition: none;
-}
-
-/* 整行能点（Telegram 的四项）：名称那个按钮的 ::after 盖满整行 */
-.st-pickrow {
+.st-item {
   position: relative;
+  padding-block: var(--ll-space-8);
+  border-radius: var(--ll-radius-md);
+}
+.st-item .ll-row-title {
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+}
+.st-item .ll-row-side {
+  position: relative;
+  z-index: 2;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ll-space-12);
+  color: var(--ll-fg-dim);
+  pointer-events: none;
+}
+.st-item .ll-row-side .st-sw {
+  pointer-events: auto;
 }
 .st-hit {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ll-space-8);
   min-width: 0;
   max-width: 100%;
   font-weight: 500;
@@ -863,225 +699,44 @@
   outline: 2px solid var(--ll-accent);
   outline-offset: -2px;
 }
-.st-pickrow .st-label {
-  font-weight: 400;
-}
-.st-pickrow .st-row-r {
-  justify-content: center;
-}
-.st-sumctl {
-  justify-content: flex-end;
-  min-width: 0;
-  gap: 8px;
-  color: var(--ll-fg-dim);
-  pointer-events: none;
-}
-.st-sum {
-  min-width: 0;
-  font-size: var(--ll-text-sm);
-  color: var(--ll-fg-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@media (hover: hover) {
-  .st-pickrow:hover {
-    background: var(--ll-ctl-bg);
-  }
-  .st-pickrow:hover[aria-current='true'] {
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--ll-accent) 20%, transparent),
-      transparent 75%
-    );
-  }
-}
 /* 列表里选中的那一行：.st-list 把行间的细线去掉了（box-shadow: none，不在层里），连库给选中行画的蓝光条也盖掉了：补回来 */
 .st-list > .ll-row[aria-current='true'] {
   box-shadow: inset 3px 0 0 var(--ll-accent);
 }
-
-/* ---------- 右栏里的东西 ---------- */
-/* 设置的行放进窄一点的右栏：名称在左、控件在右，数字框窄一些；长的（列表、输入框）名称在上、控件占满一行 */
-.st-detail .st-row {
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 14px;
-  padding-inline: 2px;
-}
-.st-detail .st-row[data-wide] {
-  grid-template-columns: minmax(0, 1fr);
-}
-.st-detail .st-ctl {
-  width: auto;
-}
-.st-detail .st-row[data-wide] .st-ctl {
-  display: block;
-}
-.st-detail .st-num {
-  width: 136px;
-}
-.st-detail .st-row-r {
-  min-width: 0;
-}
-.st-detail .st-sec-h {
-  padding-inline: 2px;
-}
-.st-dctl {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.st-dctl .st-desc {
-  font-size: var(--ll-text-sm);
-  color: var(--ll-fg-2);
-}
-.st-dstate {
-  min-height: 20px;
-}
-.st-dctl .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-
-/* 提示词编辑器放进右栏：编辑框撑满右栏剩下的高度（到底下的操作条为止），字多了在编辑框里滚 */
-.st-dbody[data-fill] {
-  min-height: 100%;
-}
-.st-dbody[data-fill] > .st-editor {
-  flex: 1 1 auto;
-  min-height: 240px;
-}
-.st-dbody[data-fill] > .st-editor > .ll-input {
-  flex: 1 1 auto;
-}
-.st-pmeta {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.st-pmeta .st-desc {
-  font-size: var(--ll-text-sm);
-  color: var(--ll-fg-2);
-}
-.st-detail .st-vars {
-  padding-top: 8px;
-}
-
-/* 关于此项：一张表（名目在左、内容在右），下面可以有「恢复为」 */
-.st-kv {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-}
-.st-kv-row {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  align-items: baseline;
-  gap: 12px;
-  padding: 9px 2px;
-  font-size: 13px;
-}
-.st-kv-row + .st-kv-row {
-  box-shadow: inset 0 1px 0 var(--ll-line);
-}
-.st-kv dt {
-  font-size: 12px;
-  color: var(--ll-fg-3);
-}
-.st-kv dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.st-restore {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-/* 「恢复为 …」：钮不比右栏的内容列宽，字太长时截成一行（悬停看全）；没恢复成的红字靠左，和钮对齐 */
-.st-restore-btn {
-  max-width: 100%;
-  min-width: 0;
-}
-.st-restore-txt {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.st-restore .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-
-/* ---------- 工具与服务：中栏的行（库的 Row） ---------- */
-/* 整行能点：名称那个按钮的 ::after 盖满整行（.st-hit），行右边的状态和开关叠在它上面，只有开关接鼠标 */
-.st-item {
-  position: relative;
-  padding-block: 8px;
-  border-radius: 10px;
-}
-.st-item .ll-row-title {
-  display: flex;
-  align-items: center;
-  font-weight: 500;
-}
-.st-item .ll-row-side {
-  position: relative;
-  z-index: 2;
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-  color: var(--ll-fg-dim);
-  pointer-events: none;
-}
-.st-item .ll-row-side .st-sw {
-  pointer-events: auto;
-}
 .st-sw {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ll-space-8);
 }
 .st-mark {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: var(--ll-space-6);
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
   white-space: nowrap;
 }
 .st-reqs {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .st-item .st-code {
-  margin-left: 8px;
+  margin-left: var(--ll-space-8);
 }
 .st-item .st-code + .st-code {
-  margin-left: 4px;
+  margin-left: var(--ll-space-4);
 }
 
 /* ---------- 工具与服务：右栏 ---------- */
-/* 标题行里的来源、状态标签：不折行，不带上面的外边距 */
+/* 标题行里的来源、状态标签：不折行 */
 .st-dtag {
   margin: 0;
   white-space: nowrap;
 }
-/* 小节名旁边的控件（「凭据」旁的「测试」和结果） */
-.st-sec-aside {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-width: 0;
-  margin-left: 4px;
-}
 /* 一组工具里的一个工具 */
 .st-trow {
-  padding: 10px 2px 8px;
+  padding: var(--ll-space-10) 0 var(--ll-space-8);
 }
 .st-trow + .st-trow {
   box-shadow: inset 0 1px 0 var(--ll-line);
@@ -1089,11 +744,11 @@
 .st-trow-h {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
+  gap: var(--ll-space-8);
+  min-height: var(--ll-ctl-h-md);
 }
 .st-tname {
-  font-size: 13px;
+  font-size: var(--ll-text-md);
 }
 .st-trow-h .st-sw {
   margin-left: auto;
@@ -1101,21 +756,21 @@
 .st-fold-h {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 0;
-  font-size: 12px;
+  gap: var(--ll-space-6);
+  padding: var(--ll-space-2) 0;
   color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
   cursor: pointer;
 }
 .st-prompt {
-  margin: 8px 0 2px;
-  padding: 10px 12px;
+  margin: var(--ll-space-8) 0 var(--ll-space-2);
+  padding: var(--ll-space-10) var(--ll-space-12);
   border-radius: var(--ll-radius-md);
   background: var(--ll-ctl-bg);
+  color: var(--ll-fg-2);
   font-family: var(--ll-font-ui);
   font-size: var(--ll-text-sm);
   line-height: 1.75;
-  color: var(--ll-fg-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1123,34 +778,55 @@
 .st-credbox {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--ll-space-8);
 }
 .st-credbox > :first-child {
   flex: 1 1 auto;
   min-width: 0;
 }
+.st-secret {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ll-space-8);
+}
+.st-secret-note {
+  color: var(--ll-warning);
+  font-size: var(--ll-text-sm);
+}
+.st-mask {
+  color: var(--ll-fg-dim);
+  font: var(--ll-text-sm) var(--ll-font-mono);
+  letter-spacing: var(--ll-space-2);
+}
+.st-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .st-pk textarea {
   font-family: var(--ll-font-mono);
-  font-size: 12px;
+  font-size: var(--ll-text-sm);
   line-height: 1.6;
 }
 .st-testrow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 12px;
-  min-height: 32px;
-  padding: 10px 2px 0;
+  gap: var(--ll-space-10) var(--ll-space-12);
+  min-height: var(--ll-ctl-h-lg);
+  padding-top: var(--ll-space-10);
 }
 .st-quota-note {
-  font-size: 12px;
   color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
 }
 .st-dusage {
-  padding: 6px 2px 2px;
+  padding: var(--ll-space-6) 0 var(--ll-space-2);
 }
 .st-uline {
-  padding: 8px 2px 0;
+  padding: var(--ll-space-8) 0 0;
 }
 .st-eps {
   list-style: none;
@@ -1160,9 +836,9 @@
 .st-eps li {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 2px;
-  font-size: 13px;
+  gap: var(--ll-space-10);
+  padding: var(--ll-space-10) 0;
+  font-size: var(--ll-text-md);
 }
 .st-eps li + li {
   box-shadow: inset 0 1px 0 var(--ll-line);
