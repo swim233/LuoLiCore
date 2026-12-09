@@ -707,8 +707,8 @@ body::before {
   color: var(--ll-fg-2);
 }
 .tl-think:focus-visible {
-  outline: 2px solid var(--ll-accent);
-  outline-offset: 1px;
+  outline: var(--ll-focus-w) solid var(--ll-accent);
+  outline-offset: var(--ll-focus-gap);
   border-radius: 3px;
 }
 /* 文字按钮里的小箭头：盒紧挨着字，图形（盒里左边空 4.1）离字约 4，同设计稿的「›」；库的 Chevron 自己不带 margin */

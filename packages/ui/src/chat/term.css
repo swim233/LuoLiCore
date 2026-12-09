@@ -110,4 +110,26 @@
     vertical-align: text-bottom;
     animation: ll-term-blink 1.05s steps(1) infinite;
   }
+  /* 逐字输出（Typed）里的块光标：样子同上，但不占宽度（零宽的行内块，块浮在它右边），所以有没有光标折行都一样，结束时去掉它排版不动；
+     淡出（data-gone）：整个光标的透明度过渡到 0；颜色跟着字 */
+  .ll-cursor-block {
+    display: inline-block;
+    position: relative;
+    width: 0;
+    height: 1.05em;
+    vertical-align: text-bottom;
+    transition: opacity 0.5s;
+  }
+  .ll-cursor-bar {
+    position: absolute;
+    left: var(--ll-space-2);
+    top: 0;
+    width: 0.5em;
+    height: 100%;
+    background: currentColor;
+    animation: ll-term-blink 1.05s steps(1) infinite;
+  }
+  .ll-cursor-block[data-gone] {
+    opacity: 0;
+  }
 }

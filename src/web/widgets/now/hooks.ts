@@ -5,13 +5,13 @@ import type { Session } from '../../model/nowModel';
 
 /* 「此刻」的全屏、小窗共用的几样：会话变了重渲染、每个会话对象一个终端的键、按会话 id 找会话 */
 
-/** 「此刻」的会话（进行中的、最近结束的）变了、会话列表整批换了：返回一个变的数，当 rev 用 */
+/** 「此刻」的会话（进行中的、最近结束的）变了、会话列表整批换了、历史消息取到了（seed：右栏「这次回复」、左栏的时间都从行里算）：返回一个变的数，当 rev 用 */
 export function useNowSessions() {
   const [n, setN] = useState(0);
   useEffect(
     () =>
       nowModel.sub((type) => {
-        if (type === 'sessions') setN((x) => x + 1);
+        if (type === 'sessions' || type === 'seed') setN((x) => x + 1);
       }),
     [],
   );

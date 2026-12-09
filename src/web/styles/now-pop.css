@@ -81,8 +81,15 @@
 .pop-moon {
   flex: none;
   display: grid;
-  width: 56px;
-  height: 56px;
+  align-content: start;
+  justify-items: start;
+  /* 照设计稿量的：徽记 56 的盒挪到离内容边 5.12 的左边（图形的边才对在线上），占的宽 50.88；
+     高 60.95：设计稿里这一块是行内的图形，基线下面多出 4.95，状态一行因此 60.95 高、小窗头部 84.95，文字在这一行里居中 */
+  width: 50.88px;
+  height: 60.95px;
+}
+.pop-moon > * {
+  translate: -5.12px 0;
 }
 .pop-info {
   min-width: 0;

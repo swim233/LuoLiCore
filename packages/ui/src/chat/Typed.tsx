@@ -34,17 +34,35 @@ const MERGE_MS = 8;
 /** 取这一处现在的光标：最后一个字出现时，用的项目（面板的星尘）按它在页面上的位置放特效 */
 export type CursorRef = () => HTMLElement | null;
 
-/* 光标：<span class="ll-cursor" data-stream=这一处的标识><svg class="ll-cursor-star"/></span>。
-   用的项目要按「这一处看得见的光标」找它时，靠这三样（类名 ll-cursor、属性 data-stream、里面那颗星 ll-cursor-star）；gone（淡出中）时带 data-gone */
+/* 光标有两种样子：star 是一颗星（气泡里逐字输出用），block 是终端里那种一闪一灭的块（和终端行自带的 ll-term-cursor 同一个样子，终端里逐字输出用）。
+   star：<span class="ll-cursor" data-stream=这一处的标识><svg class="ll-cursor-star"/></span>。
+   用的项目要按「这一处看得见的光标」找它时，靠这三样（类名 ll-cursor、属性 data-stream、里面那颗星 ll-cursor-star）；gone（淡出中）时带 data-gone。
+   block：<span class="ll-cursor-block" data-stream=这一处的标识><i class="ll-cursor-bar"/></span>，找它靠类名 ll-cursor-block 和 data-stream，位置取里面那块 ll-cursor-bar */
+export type CursorShape = 'star' | 'block';
 export function Cursor({
   streamId,
   gone,
   elRef,
+  shape = 'star',
 }: {
   streamId: string;
   gone: boolean;
   elRef?: Ref<HTMLSpanElement>;
+  /** 光标的样子，默认一颗星 */
+  shape?: CursorShape;
 }) {
+  if (shape === 'block')
+    return (
+      <span
+        className="ll-cursor-block"
+        data-gone={gone ? '' : undefined}
+        data-stream={streamId}
+        aria-hidden="true"
+        ref={elRef}
+      >
+        <i className="ll-cursor-bar" />
+      </span>
+    );
   return (
     <span
       className="ll-cursor"
@@ -86,6 +104,7 @@ export function Typed({
   onSettled,
   onRevealed,
   labels,
+  cursor: shape,
 }: {
   /** 这一处逐字输出的标识（光标上的 data-stream） */
   streamId: string;
@@ -99,6 +118,8 @@ export function Typed({
   onRevealed?: (cursor: CursorRef) => void;
   /** 要换的话（复制、已复制……），传给里面的 Markdown，见 labels.ts */
   labels?: Partial<ChatLabels>;
+  /** 光标的样子：默认一颗星；终端里用 block（块） */
+  cursor?: CursorShape;
 }) {
   const run = useRef<Run | null>(null);
   if (!run.current) {
@@ -237,8 +258,8 @@ export function Typed({
 
   const shown = text.slice(0, Math.min(view.end, text.length));
   const cursor = useMemo(
-    () => <Cursor streamId={streamId} gone={phase === 'fade'} elRef={cursorEl} />,
-    [streamId, phase],
+    () => <Cursor streamId={streamId} gone={phase === 'fade'} elRef={cursorEl} shape={shape} />,
+    [streamId, phase, shape],
   );
   if (phase === 'done') return <Markdown text={text} labels={labels} />;
   // 回复结束、全部放完：用原文（和结束后的静态显示完全一样）；还在放的时候改一遍，排版只往前走

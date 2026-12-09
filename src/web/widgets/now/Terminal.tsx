@@ -23,6 +23,8 @@ import { markOf } from '../../model/quote';
 import { nowModel } from '../../model/nowModel';
 import type { Line, Session } from '../../model/nowModel';
 import { pushAmount } from './push';
+import { memoryToKeep } from './term-memory';
+import type { TermMemory } from './term-memory';
 import { stardustAt } from './stardust';
 
 /* 「此刻」的终端：一行是库的终端行（TermRow）：时间、名字、记号、正文四格；洛璃的回复 ✦、工具调用 ◇、状态和统计 ·，洛璃的行和工具的行带抬起的面。
@@ -67,6 +69,7 @@ function StreamBody({
   return (
     <Typed
       streamId={convId}
+      cursor="block"
       text={text}
       streaming={!!line.streaming}
       lingerUntil={line.lingerUntil || 0}
@@ -217,11 +220,7 @@ export const TermLine = memo(function TermLine({
   );
 });
 
-/* 往上翻着离开时（换到别的全屏、换了选中的会话）记下视野里的第一行和最后一行是哪行，回来时停在原来看的那一行。每个会话一份，不存页面以外的地方 */
-interface TermMemory {
-  anchor: { id: string; off: number };
-  lastId: string | undefined;
-}
+/* 往上翻着时（边翻边记）记下视野里的第一行和最后一行是哪行，换到别的全屏、会话的对象换了回来时停在原来看的那一行。每个会话一份，不存页面以外的地方 */
 const termMemory = new Map<string, TermMemory>();
 
 /** host：终端放在哪。col 是全屏的主栏（终端自己是栏的滚动区，栏头盖在上面，「回到最新」浮在栏的底上）；pane 是小窗里的窗格（滚动区是窗格的，「回到最新」浮在窗格的下浮层里） */
@@ -266,6 +265,9 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     getScrollElement: () => clipRef.current,
     estimateSize: () => 25,
     gap: 0,
+    /* 行高取量到的带小数的值（一行 25.6 或 21.6）：虚拟器默认取整，每行多 0.4，行越多后面的行越往下掉（19 行时最后一行低 7.2） */
+    measureElement: (el, entry) =>
+      entry?.borderBoxSize?.[0]?.blockSize ?? (el as HTMLElement).offsetHeight,
     /* 只画视野附近的行，多画 OVERSCAN 行。打开全屏时拿到的是挂上那一刻的画面：虚拟器的位置只靠滚动事件更新，
        事件要到下一帧才来，所以第一次渲染时就得把位置定在底部（initialOffset 给一个超过总高的数，它会画最后的那些行），
        不然副本里底部是空的，要等滚动事件来了才补上 */
@@ -341,6 +343,12 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       }
     }
   };
+  /* 边翻边记：卸掉时才记的话，会话从「服务说的上次回复」换成新来的回复时（对象换了，终端重建），新的终端先渲染、旧的才卸掉，新的读到的是空的 */
+  const remember = () => {
+    const m = memoryToKeep(stick.current, anchor.current, lastLineId.current);
+    if (m) termMemory.set(session.convId, m);
+    else termMemory.delete(session.convId);
+  };
   const onScroll = () => {
     const clip = clipRef.current!;
     const top = clip.scrollTop;
@@ -369,6 +377,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       }
     }
     captureAnchor();
+    remember();
   };
   const touch = () => {
     userAt.current = performance.now();
@@ -431,8 +440,8 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   useEffect(() => {
     const convId = session.convId;
     return () => {
-      if (!stick.current && anchor.current)
-        termMemory.set(convId, { anchor: anchor.current, lastId: lastLineId.current });
+      const m = memoryToKeep(stick.current, anchor.current, lastLineId.current);
+      if (m) termMemory.set(convId, m);
       else termMemory.delete(convId);
     };
   }, [session.convId]);
@@ -508,7 +517,10 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
         { duration: PUSH_MS, easing: EASE_OUT_CSS },
       );
     }
-    if (geomOk) captureAnchor();
+    if (geomOk) {
+      captureAnchor();
+      remember();
+    }
     /* 下面有新内容：离开底部以后行区域长高了 */
     const grown =
       !stuck &&

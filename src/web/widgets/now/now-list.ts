@@ -1,4 +1,5 @@
 import { relTime, recentReply } from '../../lib/util';
+import { lastActivity } from '../../model/nowModel';
 import type { Line, ReplyUsage, Session } from '../../model/nowModel';
 import { STATE_TEXT } from '../../model/status';
 import type { EndKind, State } from '../../model/status';
@@ -10,10 +11,7 @@ import { fmtElapsed } from '../../model/status-bar';
 /** 排序、取时间只用到的几项 */
 type Listed = Pick<Session, 'convId' | 'active' | 'replyAt' | 'started' | 'endedAt' | 'lines'>;
 
-/** 一个会话最近有动静的时间：结束的时间，没有就是最后一行的时间，再没有就是它开始被记下的时间 */
-export function lastActivity(s: Pick<Listed, 'endedAt' | 'lines' | 'started'>): number {
-  return s.endedAt ?? s.lines[s.lines.length - 1]?.at ?? s.started;
-}
+export { lastActivity };
 
 /** 左栏的顺序：进行中的排最前，按开始的先后（先开始的在上，同一时刻按原来的顺序）；然后是结束了的，最近结束的在前 */
 export function orderSessions<T extends Listed>(all: readonly T[]): T[] {
@@ -66,15 +64,15 @@ export function outcomeText(kind: EndKind | undefined): string {
 export interface RowStatus {
   text: string;
   tone?: 'run' | 'err';
-  /** 进行中：后面要跟「· 用时」 */
-  running?: boolean;
+  /** 进行中、已发出请求：后面要跟「· 用时」，从这个时间起算；还在等待合并时没有 */
+  since?: number;
 }
 export function rowStatus(
-  s: Pick<Session, 'active' | 'result' | 'endedAt' | 'lines' | 'started'>,
+  s: Pick<Session, 'active' | 'result' | 'endedAt' | 'lines' | 'started' | 'requestAt'>,
   live: { state: State; tool?: string } | undefined,
   now: number,
 ): RowStatus {
-  if (s.active) return { text: stateLabel(live), tone: 'run', running: true };
+  if (s.active) return { text: stateLabel(live), tone: 'run', since: s.requestAt };
   const kind = s.result?.kind;
   if (kind === 'error') return { text: '出错', tone: 'err' };
   if (kind === 'discard' || kind === 'cancel' || kind === 'abort')
@@ -106,7 +104,7 @@ export interface ReplyView {
   trigger: string | null;
   /** 开始：这次回复的触发时间 */
   startAt: number | null;
-  /** 用时：进行中是现在减触发时间，结束了是事件里的用时 */
+  /** 用时：进行中是现在减发出请求的时间（等待合并期间没有），结束了是事件里的用时 */
   durationMs: number | null;
   steps: number | null;
   usage: ReplyUsage | null;
@@ -115,7 +113,7 @@ export interface ReplyView {
 }
 
 export function replyOf(
-  s: Pick<Session, 'lines' | 'replyAt' | 'started' | 'active' | 'result' | 'steps' | 'seedReply'>,
+  s: Pick<Session, 'lines' | 'replyAt' | 'requestAt' | 'active' | 'result' | 'steps' | 'seedReply'>,
   now: number,
 ): ReplyView {
   const { from, trigger } = replySlice(s.lines, s.replyAt);
@@ -125,7 +123,11 @@ export function replyOf(
   return {
     trigger: tasks.length ? tasks.join('；') : (trigger?.name ?? null),
     startAt: s.replyAt ?? null,
-    durationMs: s.active ? Math.max(0, now - (s.replyAt ?? s.started)) : (s.result?.ms ?? null),
+    durationMs: s.active
+      ? s.requestAt !== undefined
+        ? Math.max(0, now - s.requestAt)
+        : null
+      : (s.result?.ms ?? null),
     steps: s.steps || (history ? (s.seedReply?.steps ?? null) : null) || null,
     usage: s.result?.usage ?? (history ? (s.seedReply?.usage ?? null) : null),
     tools: mine.filter((l) => l.kind === 'tool'),

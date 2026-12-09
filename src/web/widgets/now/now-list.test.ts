@@ -99,11 +99,11 @@ describe('状态怎么写', () => {
   });
   it('rowStatus：进行中是金色的现状；出错是出错色；回复完的按多久以前写', () => {
     const now = 10_000_000;
-    expect(rowStatus(sess('a', { active: true }), { state: 'replying' }, now)).toEqual({
-      text: '回复中',
-      tone: 'run',
-      running: true,
-    });
+    expect(
+      rowStatus(sess('a', { active: true, requestAt: now - 3000 }), { state: 'replying' }, now),
+    ).toEqual({ text: '回复中', tone: 'run', since: now - 3000 });
+    /* 还在等待合并：没有发出请求，不跟用时 */
+    expect(rowStatus(sess('a', { active: true }), { state: 'waiting' }, now).since).toBeUndefined();
     expect(
       rowStatus(sess('a', { result: { kind: 'error', ms: 1 }, endedAt: now }), undefined, now),
     ).toEqual({ text: '出错', tone: 'err' });
@@ -174,11 +174,15 @@ describe('replyOf：右栏「这次回复」的各项', () => {
     expect(v.usage).toEqual({ input: 1798, cache: 768, output: 75 });
     expect(v.tools.map((t) => t.toolName)).toEqual(['抓取网页', '新增记忆']);
   });
-  it('进行中：用时是现在减触发时间，用量还没有', () => {
-    const v = replyOf(base({ active: true, replyAt: 200, steps: 2 }), 3300);
-    expect(v.durationMs).toBe(3100);
+  it('进行中：用时是现在减发出请求的时间（不含等待合并），用量还没有', () => {
+    const v = replyOf(base({ active: true, replyAt: 200, requestAt: 2400, steps: 2 }), 3300);
+    expect(v.durationMs).toBe(900);
+    expect(v.startAt).toBe(200);
     expect(v.usage).toBeNull();
     expect(v.steps).toBe(2);
+  });
+  it('进行中、还在等待合并：没有发出请求，用时没有', () => {
+    expect(replyOf(base({ active: true, replyAt: 200 }), 3300).durationMs).toBeNull();
   });
   it('任务到点触发的：触发写那几个任务的一句话，不写谁发的消息', () => {
     const s = base({

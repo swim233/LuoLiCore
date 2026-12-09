@@ -8,7 +8,7 @@ import type { CursorRef } from '@luoli/ui/chat';
      那时队列里可能还有字没出现，光标还不在末尾；对话部件和「此刻」的逐字各按各的进度放，所以各自在自己放完的那一刻散；
    - 位置等排定了再量：放完的那一刻刚渲染完、还没画出来，页面上这一刻的排版还可能要变（对话里回复一结束，输入框上方多出「正在回复」
      一行、时间线滚到最底下都要隔一两帧才排定，光标跟着挪几十像素），所以从下一帧起每帧量，连着两帧一样才散。
-     光标不占宽度，位置取光标里那颗星（库的 .ll-cursor-star）；
+     光标不占宽度，位置取光标里那颗星（库的 .ll-cursor-star；终端里的是块光标，库的 .ll-cursor-block，取里面那块 .ll-cursor-bar）；
    - 哪些地方：只有看得见的光标才散：藏着的、形变中的、浮起前的副本（[data-lifted]、.fs-morph）不散，
      全屏时只有全屏里的散；一次回复最多两处（MAX_BURSTS）；
    - 没有看得见的光标（对话部件不在）：reply:end 时从顶栏的徽记散开（stardustAtEnd）；
@@ -49,7 +49,7 @@ function replyOf(convId: string): Reply {
 function visibleStar(c: Element): DOMRect | null {
   if (c.closest('[data-lifted], .fs-morph')) return null;
   if (desk.get().full && !c.closest('#fs')) return null;
-  const r = (c.querySelector('.ll-cursor-star') ?? c).getBoundingClientRect();
+  const r = (c.querySelector('.ll-cursor-star, .ll-cursor-bar') ?? c).getBoundingClientRect();
   const inView =
     r.width > 0 &&
     r.height > 0 &&
@@ -62,7 +62,7 @@ function visibleStar(c: Element): DOMRect | null {
 
 /** 这个会话现在看得见的光标里那颗星的范围，最多两处 */
 function visibleStars(convId: string): DOMRect[] {
-  return [...document.querySelectorAll<HTMLElement>('.ll-cursor')]
+  return [...document.querySelectorAll<HTMLElement>('.ll-cursor, .ll-cursor-block')]
     .filter((c) => c.dataset.stream === convId)
     .map(visibleStar)
     .filter((r): r is DOMRect => !!r)

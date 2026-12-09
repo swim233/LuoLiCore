@@ -1,5 +1,5 @@
 /* 动画关掉时（页面根上有 still 类，或系统开了「减少动态效果」而页面根上没有 motion 类）：聊天内容里装饰性的动画不放。
-   新消息的出现动画去掉（直接出现）；光标那颗星不一明一暗、终端的块光标不闪（光标淡出的过渡照旧，由项目统一缩成很短的淡入淡出）。
+   新消息的出现动画去掉（直接出现）；光标那颗星不一明一暗、终端的块光标（行自带的、逐字输出里的）不闪（光标淡出的过渡照旧，由项目统一缩成很短的淡入淡出）。
    打字的三个点只在页面根上有 motion 类时才动（bubble.css），这里不用管。 */
 @layer ll.controls {
   :root.still .ll-msg[data-new],
@@ -7,7 +7,8 @@
     animation: none;
   }
   :root.still .ll-cursor-star,
-  :root.still .ll-term-cursor {
+  :root.still .ll-term-cursor,
+  :root.still .ll-cursor-bar {
     animation: none;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -16,7 +17,8 @@
       animation: none;
     }
     :root:not(.motion) .ll-cursor-star,
-    :root:not(.motion) .ll-term-cursor {
+    :root:not(.motion) .ll-term-cursor,
+    :root:not(.motion) .ll-cursor-bar {
       animation: none;
     }
   }

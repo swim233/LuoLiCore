@@ -101,6 +101,7 @@ export const typedPage = definePage({
         { name: 'onSettled', type: '() => void' },
         { name: 'onRevealed', type: '(cursor: CursorRef) => void' },
         { name: 'labels', type: 'Partial<ChatLabels>' },
+        { name: 'cursor', type: "'star' | 'block'", def: "'star'" },
       ]),
     ),
     named(
@@ -109,6 +110,7 @@ export const typedPage = definePage({
         { name: 'streamId', type: 'string' },
         { name: 'gone', type: 'boolean' },
         { name: 'elRef', type: 'Ref<HTMLSpanElement>' },
+        { name: 'shape', type: "'star' | 'block'", def: "'star'" },
       ]),
     ),
   ],

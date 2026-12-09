@@ -25,6 +25,7 @@ export { Pic } from './Pic';
 export { Term, TermResult, TermRow, TermSum, TermTool } from './Term';
 export type { TermKind, TermProps, TermRowProps } from './Term';
 export { Cursor, Typed } from './Typed';
+export type { CursorShape } from './Typed';
 export type { CursorRef } from './Typed';
 export type {
   ChatEnded,

@@ -111,10 +111,10 @@ function NowLeft({
                     sub={
                       <span className="nf-sub" data-tone={st.tone}>
                         {st.text}
-                        {st.running && (
+                        {st.since !== undefined && (
                           <>
                             {' · '}
-                            <Elapsed since={s.replyAt ?? s.started} />
+                            <Elapsed since={st.since} />
                           </>
                         )}
                       </span>
@@ -240,8 +240,8 @@ function NowRight({
                 {val(reply.startAt !== null ? fmtClockSec(reply.startAt) : null)}
               </KvItem>
               <KvItem label="用时">
-                {s.active ? (
-                  <Elapsed since={s.replyAt ?? s.started} />
+                {s.active && s.requestAt !== undefined ? (
+                  <Elapsed since={s.requestAt} />
                 ) : (
                   val(reply.durationMs !== null ? fmtElapsed(reply.durationMs) : null)
                 )}

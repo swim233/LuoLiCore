@@ -76,8 +76,10 @@ export interface Session {
   web: boolean;
   lines: Line[];
   started: number;
-  /** 这次回复的触发时间（服务给的：等待合并或开始的事件的时间）；顶栏状态钮的「用时」从它算 */
+  /** 这次回复的触发时间（服务给的：等待合并或开始的事件的时间）；左栏的排序、右栏的「开始」用它 */
   replyAt?: number;
+  /** 这次回复发出请求的时间（服务给的：开始的事件的时间，等待合并之后）；进行中的「用时」从它算，和结束时服务给的用时同一个起点；等待合并期间没有 */
+  requestAt?: number;
   active: boolean;
   endedAt?: number;
   replyId?: string;
@@ -96,8 +98,9 @@ export interface Session {
 type Sub = (type: string, convId?: string, line?: Line, extra?: string) => void;
 
 const sessions = new Map<string, Session>();
-/* 被拿掉（不在「此刻」里列了）的会话，它已有的行留在这里，最近回复过的 RETAIN_SESSIONS 个；刷新页面后没有，只剩从服务取的那些 */
-const RETAIN_SESSIONS = 20;
+/* 左栏最多列这么多个会话（进行中的、最近结束的、被拿掉的合起来）；超出的去掉最久没有动静的 */
+const LIST_MAX = 20;
+/* 被拿掉（不在「此刻」里列了）的会话，它已有的行留在这里，合起来最多 LIST_MAX 个；刷新页面后没有，只剩从服务取的那些 */
 const retained = new Map<string, Session>();
 /* 每个会话最多留多少行（超出的从最前面丢） */
 const MAX_LINES = 140;
@@ -246,19 +249,31 @@ function seed(s: Session, fresh = false) {
     return;
   }
   void recentMessages(s.convId, SEED_MESSAGES, fresh).then((rows) => {
-    if (sessions.get(s.convId) !== s && last !== s) return;
+    if (sessions.get(s.convId) !== s && last !== s && retained.get(s.convId) !== s) return;
     if (placeSeed(s, rows)) emit('seed', s.convId);
   });
 }
-/** 一个会话不再在「此刻」里列了：它已有的行收进 retained，只留最近的 RETAIN_SESSIONS 个 */
+/** 一个会话最近有动静的时间：结束的时间，没有就是最后一行的时间，再没有就是它开始被记下的时间 */
+export function lastActivity(s: Pick<Session, 'endedAt' | 'lines' | 'started'>): number {
+  return s.endedAt ?? s.lines[s.lines.length - 1]?.at ?? s.started;
+}
+/** 一个会话不再在「此刻」里列了：它已有的行收进 retained；列的总数超过 LIST_MAX 时去掉最久没有动静的 */
 function retire(s: Session) {
-  if (!s.lines.length) return;
   retained.delete(s.convId);
   retained.set(s.convId, s);
-  for (const k of retained.keys()) {
-    if (retained.size <= RETAIN_SESSIONS) break;
-    retained.delete(k);
+  while (retained.size > 0 && sessions.size + retained.size > LIST_MAX) {
+    let oldest: Session | undefined;
+    for (const x of retained.values())
+      if (!oldest || lastActivity(x) < lastActivity(oldest)) oldest = x;
+    retained.delete(oldest!.convId);
   }
+}
+/** 手动展开用的「上次回复所在的会话」换了：原来那个（页面里没有它的回复，它不在列表里别的地方）收进 retained 留着，不能因为别的会话回复完就从左栏消失 */
+function setLast(next: Session | null) {
+  const prev = last;
+  last = next;
+  if (prev && prev !== next && !sessions.has(prev.convId) && !retained.has(prev.convId))
+    retire(prev);
 }
 function ensure(convId: string) {
   let s = sessions.get(convId);
@@ -273,6 +288,7 @@ function ensure(convId: string) {
         active: true,
         endedAt: undefined,
         replyAt: undefined,
+        requestAt: undefined,
         replyId: undefined,
         cur: null,
         think: null,
@@ -291,6 +307,7 @@ function ensure(convId: string) {
   } else if (!s.active) {
     s.active = true;
     s.replyAt = undefined;
+    s.requestAt = undefined;
     s.steps = 0;
     s.result = undefined;
     s.seedReply = undefined;
@@ -338,11 +355,11 @@ function settleOpen(s: Session) {
 function noteStep(s: Session, step?: number) {
   if (step !== undefined && step > s.steps) s.steps = step;
 }
-/** 记下这次回复是怎么结束的：用时是正常完成的事件给的，别的结束方式从触发起算到现在 */
+/** 记下这次回复是怎么结束的：用时是正常完成的事件给的，别的结束方式从发出请求（没有就从触发）起算到现在 */
 function noteResult(s: Session, kind: EndKind, ms?: number, usage?: ReplyUsage) {
   s.result = {
     kind,
-    ms: ms ?? Math.max(0, Date.now() - (s.replyAt ?? s.started)),
+    ms: ms ?? Math.max(0, Date.now() - (s.requestAt ?? s.replyAt ?? s.started)),
     ...(usage ? { usage } : {}),
   };
 }
@@ -350,7 +367,7 @@ function finish(s: Session) {
   if (replying.has(s.convId)) return;
   s.active = false;
   s.endedAt = Date.now();
-  last = s;
+  setLast(s);
   sessions.forEach((x, k) => {
     if (x !== s && !x.active) {
       sessions.delete(k);
@@ -396,8 +413,9 @@ bus.on('reply:start', ({ convId, replyId, at, tasks }) => {
   replying.add(convId);
   const s = ensure(convId);
   s.replyId = replyId;
-  // 等待合并之后开始的，用时接着等待的算；不等待、直接开始的从这里算
+  // 触发的时间：等待合并过的是等待开始的那一刻，不等待、直接开始的就是这里；用时从这里起算（发出请求），不含等待合并
   s.replyAt ??= at ?? Date.now();
+  s.requestAt ??= at ?? Date.now();
   s.cur = null;
   // 任务到点触发的回复：几个任务都列出来（监听任务按服务给的 event 写「监听触发」「监听失败」）
   for (const t of tasks ?? []) push(s, { kind: 'status', task: true, text: liveTaskLine(t), at });
@@ -566,7 +584,7 @@ export const nowModel = {
   list() {
     return [...sessions.values()];
   },
-  /** 「此刻」全屏左栏列的全部会话：进行中的、最近结束的、页面里留着的（被拿掉的，最近回复过的 20 个），再加按服务说的上次回复所在的会话（页面开着还没有回复过时）。
+  /** 「此刻」全屏左栏列的全部会话：进行中的、最近结束的、页面里留着的（被拿掉的，含刚打开时按服务说的上次回复列的那个；合起来最多 20 个），再加按服务说的上次回复所在的会话（页面开着还没有回复过时）。
       没排序，顺序见 widgets/now/now-list.ts */
   all(): Session[] {
     /* 同一个会话只列一个：进行中、最近结束的优先，然后是页面里留着的，最后才是按服务说的上次回复所在的会话 */
@@ -577,9 +595,9 @@ export const nowModel = {
     if (l && !has(l)) out.push(l);
     return out;
   },
-  /** 这几个会话里最早的触发时间（顶栏状态钮的用时）；一个都没有时是 undefined */
-  replyAt(ids: string[]): number | undefined {
-    const ts = ids.map((id) => sessions.get(id)?.replyAt).filter((t): t is number => t != null);
+  /** 这几个会话里最早的发出请求的时间（顶栏状态钮的用时）；都还在等待合并、一个都没有时是 undefined */
+  requestAt(ids: string[]): number | undefined {
+    const ts = ids.map((id) => sessions.get(id)?.requestAt).filter((t): t is number => t != null);
     return ts.length ? Math.min(...ts) : undefined;
   },
   /** 全部清掉（开发模式切换数据） */
@@ -592,7 +610,7 @@ export const nowModel = {
   },
   /** 上次回复变了：手动展开时要显示的会话重新按服务说的来 */
   resetLast() {
-    if (last && !last.active && !sessions.has(last.convId)) last = null;
+    if (last && !last.active && !sessions.has(last.convId)) setLast(null);
   },
   /**
    * 按现场重建：这些会话的进度从头来过。replay 里发的事件和平时一样处理，只是文字行不放光标停留的动画。

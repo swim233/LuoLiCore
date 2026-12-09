@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { bus } from './bus';
+import { db } from './db';
 import { nowModel } from './nowModel';
-import type { MsgRow } from './types';
+import { status } from './status';
+import type { Conversation, MsgRow } from './types';
 
 /* 「此刻」的会话：被拿掉（别的会话回复结束时清理）的会话，已有的行留着，同一个会话再回复时接着往下写 */
 function reply(convId: string, text: string) {
@@ -92,14 +94,45 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
     expect(texts('a')).not.toContain('第一轮');
   });
 
-  it('最多留最近回复过的 20 个会话', () => {
+  it('列出来的会话合起来最多 20 个，超出的去掉最久没有动静的', () => {
     for (let i = 0; i < 25; i++) reply('c' + i, '回复' + i);
+    expect(nowModel.all()).toHaveLength(20);
+    expect(nowModel.all().map((s) => s.convId)).not.toContain('c4');
+    expect(nowModel.all().map((s) => s.convId)).toContain('c5');
     // 最早的 5 个被挤掉：再回复时只有这一轮的行
     reply('c0', '再来');
     expect(texts('c0')).not.toContain('回复0');
     // 最近的 20 个还在
     reply('c24', '再来');
     expect(texts('c24')).toContain('回复24');
+  });
+
+  it('页面刚打开时列的上次回复所在的会话，别的会话回复完以后还在列表里', () => {
+    const conv = (id: string): Conversation => ({
+      id,
+      platform: 'telegram',
+      kind: 'group',
+      title: id,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      lastAt: '2026-11-01T00:00:00.000Z',
+      messages: 0,
+      segments: 1,
+      unread: 0,
+      readSeq: 0,
+      memories: 0,
+    });
+    db.setConversations([conv('first'), conv('a'), conv('b')]);
+    status.setLastReply('first', 1000);
+    expect(nowModel.all().map((s) => s.convId)).toEqual(['first']);
+    reply('a', '回复一');
+    expect(nowModel.all().map((s) => s.convId)).toEqual(['a', 'first']);
+    reply('b', '回复二');
+    expect(
+      nowModel
+        .all()
+        .map((s) => s.convId)
+        .sort(),
+    ).toEqual(['a', 'b', 'first']);
   });
 
   it('会话被删除（conv:remove）后不再保留', () => {
@@ -168,7 +201,7 @@ describe('「此刻」标出任务触发的回复', () => {
   });
 });
 
-describe('nowModel：这次回复的触发时间（顶栏状态钮的用时从它算）', () => {
+describe('nowModel：这次回复的触发时间和发出请求的时间（顶栏状态钮、左栏、右栏的用时从后者算）', () => {
   beforeEach(() => nowModel.reset());
 
   it('先等待合并再开始的，从等待合并的时间起算；直接开始的从开始的时间起算', () => {
@@ -179,13 +212,24 @@ describe('nowModel：这次回复的触发时间（顶栏状态钮的用时从�
     expect(nowModel.get('b')!.replyAt).toBe(4000);
   });
 
-  it('几个会话里取最早的；没有这个会话的忽略，一个都没有是 undefined', () => {
+  it('发出请求的时间是开始的事件的时间，不含等待合并：和结束时服务给的用时同一个起点', () => {
+    bus.emit('reply:wait', { convId: 'a', replyId: 'r1', at: 1000 });
+    expect(nowModel.get('a')!.requestAt).toBeUndefined();
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: 3400 });
+    expect(nowModel.get('a')!.requestAt).toBe(3400);
+    bus.emit('reply:start', { convId: 'b', replyId: 'r2', at: 4000 });
+    expect(nowModel.get('b')!.requestAt).toBe(4000);
+  });
+
+  it('几个会话里取最早发出请求的；还在等待合并的、没有这个会话的忽略，一个都没有是 undefined', () => {
     bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: 5000 });
     bus.emit('reply:start', { convId: 'b', replyId: 'r2', at: 3000 });
-    expect(nowModel.replyAt(['a', 'b'])).toBe(3000);
-    expect(nowModel.replyAt(['a', 'zzz'])).toBe(5000);
-    expect(nowModel.replyAt(['zzz'])).toBeUndefined();
-    expect(nowModel.replyAt([])).toBeUndefined();
+    bus.emit('reply:wait', { convId: 'c', at: 1000 });
+    expect(nowModel.requestAt(['a', 'b', 'c'])).toBe(3000);
+    expect(nowModel.requestAt(['a', 'zzz'])).toBe(5000);
+    expect(nowModel.requestAt(['c'])).toBeUndefined();
+    expect(nowModel.requestAt(['zzz'])).toBeUndefined();
+    expect(nowModel.requestAt([])).toBeUndefined();
   });
 
   it('同一个会话再回复一次，用时重新起算', () => {
@@ -193,6 +237,10 @@ describe('nowModel：这次回复的触发时间（顶栏状态钮的用时从�
     bus.emit('reply:end', { convId: 'a', replyId: 'r1', ms: 500, usage: {} });
     bus.emit('reply:start', { convId: 'a', replyId: 'r2', at: 9000 });
     expect(nowModel.get('a')!.replyAt).toBe(9000);
+    expect(nowModel.get('a')!.requestAt).toBe(9000);
+    bus.emit('reply:end', { convId: 'a', replyId: 'r2', ms: 500, usage: {} });
+    bus.emit('reply:wait', { convId: 'a', replyId: 'r3', at: 12000 });
+    expect(nowModel.get('a')!.requestAt).toBeUndefined();
   });
 });
 
@@ -234,7 +282,7 @@ describe('nowModel：这次回复的步数、结果、用量（「此刻」全�
     expect(nowModel.get('b')!.result).toEqual({ kind: 'discard', ms: 900 });
   });
 
-  it('出错、中止、等待被放弃：记下是怎么结束的，用时从触发起算到现在', () => {
+  it('出错、中止、等待被放弃：记下是怎么结束的，用时从发出请求起算到现在（等待被放弃的从触发起算）', () => {
     bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: Date.now() - 3000 });
     bus.emit('reply:error', { convId: 'a', replyId: 'r1', message: '请求失败（429）' });
     const r = nowModel.get('a')!.result!;

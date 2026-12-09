@@ -158,6 +158,9 @@
   height: 1.05em;
   margin-left: var(--ll-space-2);
   vertical-align: text-bottom;
+  /* 设计稿里字和光标在一个弹性行里垂直居中：光标比字的行盒低 1.2，往上挪回去（不占布局） */
+  position: relative;
+  top: -0.09em;
   background: currentColor;
   animation: sb-blink 1.05s steps(1) infinite;
 }

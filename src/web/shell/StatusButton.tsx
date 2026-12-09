@@ -162,15 +162,15 @@ function StreamText({ convId }: { convId?: string }) {
   );
 }
 
-/** 用时：从这次回复触发起（服务给的时间），每 0.1 秒更新；几个会话同时在回复时从最早的那个起算 */
+/** 用时：从这次回复发出请求起（服务给的时间），每 0.1 秒更新；几个会话同时在回复时从最早的那个起算；都还在等待合并时不显示 */
 function Elapsed({ ids }: { ids: string[] }) {
   const [, tick] = useReducer((n: number) => n + 1, 0);
-  const fallback = useRef(Date.now());
   useEffect(() => {
     const t = setInterval(tick, 100);
     return () => clearInterval(t);
   }, []);
-  const since = nowModel.replyAt(ids) ?? fallback.current;
+  const since = nowModel.requestAt(ids);
+  if (since === undefined) return null;
   return <span className="sb-time">{fmtElapsed(Date.now() - since)}</span>;
 }
 
