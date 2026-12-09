@@ -1,5 +1,5 @@
-import { Term, TermResult, TermRow, TermSum, TermTool } from '../../src/chat';
-import type { TermProps, TermRowProps } from '../../src/chat';
+import { Term, TermDay, TermResult, TermRow, TermSum, TermTool } from '../../src/chat';
+import type { TermDayProps, TermProps, TermRowProps } from '../../src/chat';
 import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -25,6 +25,9 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type TermValues = ValuesOf<typeof controls>;
 
+/** 舞台里换日的两条分隔用的时间：昨天、今天（按展示页打开的那一刻算，所以分隔上写的永远是「昨天」「今天」） */
+const DAY_MS = 864e5;
+
 /** 用法的几行：最后一行的写法；时间、名字、记号、正文由用的地方给 */
 export function termUsage(v: TermValues): string {
   const attrs = [
@@ -34,6 +37,7 @@ export function termUsage(v: TermValues): string {
   ].filter((a) => a !== null);
   return [
     '<Term>',
+    '  <TermDay value={t} />',
     '  <TermRow',
     ...attrs.map((a) => `    ${a}`),
     '    time="18:58"',
@@ -63,6 +67,11 @@ export const termPage = definePage({
   Stage: ({ v }) => (
     <div className="sp-term-box">
       <Term>
+        <TermDay value={Date.now() - DAY_MS} />
+        <TermRow kind="luoli" time="23:41" who="洛璃">
+          晚安～ 明天见
+        </TermRow>
+        <TermDay value={Date.now()} />
         <TermRow kind="user" time="18:58" who="小明" whoColor="var(--ll-who-0)">
           @洛璃 下周读书会读什么好呀？
         </TermRow>
@@ -104,7 +113,7 @@ export const termPage = definePage({
       </Term>
     </div>
   ),
-  imports: () => `import { Term, TermRow } from '@luoli/ui/chat';`,
+  imports: () => `import { Term, TermDay, TermRow } from '@luoli/ui/chat';`,
   usage: termUsage,
   tables: [
     named(
@@ -112,6 +121,16 @@ export const termPage = definePage({
       propsTable<TermProps>(
         [{ name: 'whoWidth', type: 'string', def: `'3.4em'` }],
         'HTMLAttributes<HTMLDivElement>',
+      ),
+    ),
+    named(
+      'TermDay',
+      propsTable<TermDayProps>(
+        [
+          { name: 'value', type: 'number | Date' },
+          { name: 'now', type: 'number | Date', def: 'Date.now()' },
+        ],
+        `Omit<HTMLAttributes<HTMLDivElement>, 'children'>`,
       ),
     ),
     named(

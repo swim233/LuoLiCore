@@ -1,5 +1,6 @@
 import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
 import { cx } from '../controls/cx';
+import { formatDay, fullDay, validTime } from '../controls/time';
 
 export type TermKind = 'user' | 'luoli' | 'tool' | 'dim';
 
@@ -112,6 +113,36 @@ export function TermRow({
         {children}
         {live && <i className="ll-term-cursor" aria-hidden="true" />}
       </span>
+    </div>
+  );
+}
+
+export interface TermDayProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
+  /** 那一天里的任意一个时间：毫秒时间戳或 Date */
+  value: number | Date;
+  /** 「现在」：不写取当前时间（页面上跨过零点要重画时由用的地方传） */
+  now?: number | Date;
+}
+
+/* 终端里换日的分隔：居中的一个日期（「今天」「昨天」「12-06」，写法见 controls/time.ts 的 formatDay），两边各一道细线；悬停看完整的年月日。
+   它不是一行记录：放在 Term 里、新一天的第一行上面。高度和普通的一行一样（用的地方给行加了上下内边距时，同一个内边距也给它），
+   靠里面两个零宽的占位撑出来：一个等宽、一个界面字，和一行里时间（等宽）、正文（界面字）基线对齐出的行盒一样。样式见 chat/term.css */
+const ZW = '\u200b';
+export function TermDay({ value, now, className, ...rest }: TermDayProps) {
+  const ok = validTime(value);
+  return (
+    <div className={cx('ll-term-day', className)} {...rest}>
+      <span className="ll-term-day-ph" aria-hidden="true">
+        <i data-font="mono">{ZW}</i>
+        <i data-font="ui">{ZW}</i>
+      </span>
+      <time
+        className="ll-term-day-text"
+        dateTime={ok ? fullDay(value) : undefined}
+        title={ok ? fullDay(value) : undefined}
+      >
+        {formatDay(value, now)}
+      </time>
     </div>
   );
 }

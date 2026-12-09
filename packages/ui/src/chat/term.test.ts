@@ -1,7 +1,7 @@
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Term, TermResult, TermRow, TermSum, TermTool } from './index';
+import { Term, TermDay, TermResult, TermRow, TermSum, TermTool } from './index';
 
 /* 终端的一行只是拼结构和属性：样子（列宽、抬起的面、光标闪）在展示页的真实浏览器里验 */
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -49,5 +49,33 @@ describe('终端的一行', () => {
     );
     expect(html(h(TermResult, null, '✓ 0.6s'))).toBe('<span class="ll-term-result">✓ 0.6s</span>');
     expect(html(h(TermResult, { bad: true }, '× 出错'))).toContain('data-bad=""');
+  });
+});
+
+describe('终端里换日的分隔', () => {
+  const now = new Date(2026, 11, 9, 15, 30);
+  it('居中写日期（写法同 formatDay），悬停和 dateTime 是完整的年月日；占位是装饰（aria-hidden）', () => {
+    const out = html(h(TermDay, { value: new Date(2026, 11, 6, 16, 48), now }));
+    expect(out).toContain('class="ll-term-day"');
+    expect(out).toContain('>12-06</time>');
+    expect(out).toContain('title="2026-12-06"');
+    expect(out).toContain('dateTime="2026-12-06"');
+    expect(out).toContain('<span class="ll-term-day-ph" aria-hidden="true">');
+  });
+  it('今天写「今天」、昨天写「昨天」，不在今年的带年；传进来的「现在」跨过零点它就跟着变', () => {
+    const text = (value: Date, at: Date) =>
+      />([^<]*)<\/time>/.exec(html(h(TermDay, { value, now: at })))?.[1];
+    expect(text(new Date(2026, 11, 9, 8, 0), now)).toBe('今天');
+    expect(text(new Date(2026, 11, 8, 8, 0), now)).toBe('昨天');
+    expect(text(new Date(2025, 11, 6, 8, 0), now)).toBe('2025-12-06');
+    expect(text(new Date(2026, 11, 9, 8, 0), new Date(2026, 11, 10, 0, 0, 1))).toBe('昨天');
+  });
+  it('时间无效时日期是空的，没有 title 和 dateTime，不抛错；自己的类名和属性保留', () => {
+    const out = html(h(TermDay, { value: NaN, className: 'x', 'data-k': 'v' } as never));
+    expect(out).toContain('class="ll-term-day x"');
+    expect(out).toContain('data-k="v"');
+    expect(out).toContain('></time>');
+    expect(out).not.toContain('title=');
+    expect(out).not.toContain('dateTime');
   });
 });

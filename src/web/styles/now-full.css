@@ -93,14 +93,14 @@
   padding-inline: var(--ll-col-inset) calc(var(--ll-col-inset) - var(--ll-sb));
 }
 /* 名字一列宽 6 个字（库默认 3.4 只够三个汉字），超出的截掉，悬停看全名；全屏里每行上下各 2（行高 25.6），行之间挨着（洛璃的行连成一片底）；
-   小窗里行上下不留（行高 21.6，设计稿两处本来就不一样） */
+   小窗里行上下不留（行高 21.6，设计稿两处本来就不一样）；换日的分隔（库的 TermDay）同样的上下内边距，高度和一行一样 */
 .term-rows {
   --ll-term-who-w: 6em;
 }
-.term .ll-trow {
+.term :is(.ll-trow, .ll-term-day) {
   padding-block: var(--ll-space-2);
 }
-.term[data-host='pane'] .ll-trow {
+.term[data-host='pane'] :is(.ll-trow, .ll-term-day) {
   padding-block: 0;
 }
 /* 任务到点触发的回复：开头标出是哪个任务（几个都列出来）；重试；统计 */

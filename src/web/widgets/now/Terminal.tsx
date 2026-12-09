@@ -7,6 +7,7 @@ import {
   Markdown,
   Pic,
   Term,
+  TermDay,
   TermResult,
   TermRow,
   TermSum,
@@ -22,9 +23,11 @@ import { useAssistantName } from '../../model/who';
 import { markOf } from '../../model/quote';
 import { nowModel } from '../../model/nowModel';
 import type { Line, Session } from '../../model/nowModel';
+import { useDayNow } from './hooks';
 import { pushAmount } from './push';
 import { memoryToKeep } from './term-memory';
 import type { TermMemory } from './term-memory';
+import { withDays } from './term-days';
 import { stardustAt } from './stardust';
 
 /* 「此刻」的终端：一行是库的终端行（TermRow）：时间、名字、记号、正文四格；洛璃的回复 ✦、工具调用 ◇、状态和统计 ·，洛璃的行和工具的行带抬起的面。
@@ -33,7 +36,9 @@ import { stardustAt } from './stardust';
    行用 @tanstack/react-virtual 排（动态高度）；洛璃正在说的那一行是光标打字（库的 Typed）：按 Markdown 排版，高度随放出的字变。
    滚动：挂上时从底部开始；停在底部时（离底小于 STICK_PX）新内容贴底、照常上推；往上翻着时新内容不把人拉回底部、也不上推，
    视野里的行不跳；下面来了新内容时底部浮出「回到最新」，点了平滑滚到底、恢复贴底。
-   换到别的全屏再回来：往上翻着的话，回来时停在原来看的那一行（每个会话各记一份，记在模块里，termMemory）。 */
+   换到别的全屏再回来：往上翻着的话，回来时停在原来看的那一行（每个会话各记一份，记在模块里，termMemory）。
+   换日的分隔（库的 TermDay，放在哪几行前面见 term-days.ts）和行一样是虚拟列表里的一项（排、量高度、认位置都用项的 id；分隔的 id 只由那一天决定），
+   但它不是消息：不算进行，「回到最新」、停在底部、记着的最后一行都只看行；上推时它跟着它那一天的第一行（那一行是新来的，它也算新来的）。 */
 const animated = new Set<string>(); // 已经放过淡入的行：虚拟滚动把它重新挂上时不重放
 /* 上推（新行进来、末尾的行变长时整体往下挪回去再推回原位）的参数 */
 const PUSH_MS = 300;
@@ -251,6 +256,10 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   const pressed = useRef(false);
   /* 全屏里不写最后那行统计（用时、输入、输出）：栏头和右栏已经写了；小窗没有它们，留着 */
   const lines = host === 'col' ? session.lines.filter((l) => l.kind !== 'stats') : session.lines;
+  /* 过了零点才变的「现在」：换日的分隔里「今天」「昨天」靠它 */
+  const dayNow = useDayNow();
+  /* 虚拟列表里排的是项：行，加行与行之间换日的分隔（每次提交重排一遍，最多 140 行）。最后一项总是一行 */
+  const items = withDays(lines, dayNow);
   const [away, setAway] = useState(
     () => !!saved.current && saved.current.lastId !== lines[lines.length - 1]?.id,
   );
@@ -261,7 +270,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   const geom = useRef(view);
   geom.current = view;
   const virt = useVirtualizer({
-    count: lines.length,
+    count: items.length,
     getScrollElement: () => clipRef.current,
     estimateSize: () => 25,
     gap: 0,
@@ -273,7 +282,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
        不然副本里底部是空的，要等滚动事件来了才补上 */
     overscan: OVERSCAN,
     initialOffset: () => 1e9,
-    getItemKey: (i) => lines[i]?.id ?? i,
+    getItemKey: (i) => items[i]?.id ?? i,
     initialRect: { width: 400, height: 300 },
     scrollMargin: view.top,
   });
@@ -314,6 +323,14 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     };
   }, []);
   const total = virt.getTotalSize();
+  /* 行区域的高度，去掉换日的分隔：「下面有新内容」按它比，分隔不是消息（过了零点最上面多出一条分隔时不能当成来了新内容） */
+  const linesHeight = () => {
+    let h = rowsRef.current?.offsetHeight ?? 0;
+    items.forEach((x, i) => {
+      if ('day' in x) h -= virt.measurementsCache[i]?.size ?? 0;
+    });
+    return h;
+  };
   /* 能滚到的最底下：用行区域自己的高度算，不用 scrollHeight。上推动画正在进行时行区域带着 translateY，scrollHeight 把这段平移也算进去，
      再次渲染时会多滚下去一截，和上推抵消，看上去新行直接就到位了 */
   const bottomTop = () => {
@@ -335,10 +352,10 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     anchor.current = null;
     if (!clip || stick.current) return;
     const edge = clip.scrollTop + geom.current.top;
-    for (let i = 0; i < lines.length; i++) {
+    for (let i = 0; i < items.length; i++) {
       const m = virt.measurementsCache[i];
       if (m && m.end > edge) {
-        anchor.current = { id: lines[i].id, off: m.start - clip.scrollTop };
+        anchor.current = { id: items[i].id, off: m.start - clip.scrollTop };
         return;
       }
     }
@@ -370,7 +387,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
           leftLast.current = undefined;
           setAway(false);
         } else {
-          leftAt.current = rowsRef.current?.offsetHeight ?? 0;
+          leftAt.current = linesHeight();
           leftLast.current = undefined;
           push.current?.cancel(); /* 往上翻了：还没推完的上推停下，行区域回到原位 */
         }
@@ -475,6 +492,8 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     const rows = rowsRef.current;
     const stuck = stick.current;
     const before = clip.scrollTop;
+    /* 这一次提交里把视野里的行补回了原位：它就是要保持不动的那一行，不重记（行高还在陆续量出来，重记会换成露出一小条的上一行，之后多挪一截） */
+    let corrected = false;
     /* 挂上的第一次提交里行区域的上留白还没量（view.top 是初值 0）：这时记下、补回视野里的行的位置都是错的（回来时停在原来看的那一行就差一个栏头），等量出来的下一次提交再做 */
     const geomOk = Math.abs(view.top - (parseFloat(getComputedStyle(clip).paddingTop) || 0)) < 0.5;
     if (stuck) {
@@ -482,11 +501,14 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       if (!jump.current) clip.scrollTop = bottomTop();
     } else if (anchor.current && geomOk) {
       /* 往上翻着：视野里的行不跳——开头补进来的行、最前面的行被挤掉、上面的行量出真实高度，都会让它的位置变，把滚动位置补回去 */
-      const i = lines.findIndex((l) => l.id === anchor.current!.id);
+      const i = items.findIndex((x) => x.id === anchor.current!.id);
       const m = i >= 0 ? virt.measurementsCache[i] : undefined;
       if (m) {
         const d = m.start - clip.scrollTop - anchor.current.off;
-        if (Math.abs(d) > 0.5) clip.scrollTop += d;
+        if (Math.abs(d) > 0.5) {
+          clip.scrollTop += d;
+          corrected = true;
+        }
       }
     }
     /* 程序自己改了滚动位置：记下，onScroll 里才不会把它当成用户往上滚（用户往上滚还没来得及处理的，不能记下来） */
@@ -498,12 +520,18 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       quietUntil.current = now + RESIZE_QUIET_MS;
     prevWidth.current = width;
     const sizes = new Map<string, number>();
-    lines.forEach((l, i) => sizes.set(l.id, virt.measurementsCache[i]?.size ?? 0));
+    items.forEach((x, i) => sizes.set(x.id, virt.measurementsCache[i]?.size ?? 0));
+    /* 换日的分隔和它后面那一行（那一天的第一行）一起算：那一行是挂上以后才来的，分隔也是 */
+    const pushLive = new Set(live.current);
+    items.forEach((x, i) => {
+      const next = items[i + 1];
+      if ('day' in x && next && live.current.has(next.id)) pushLive.add(x.id);
+    });
     const dy = pushAmount({
-      ids: lines.map((l) => l.id),
+      ids: items.map((x) => x.id),
       sizes,
       prev: prevSizes.current,
-      live: live.current,
+      live: pushLive,
       born: bornAt.current,
       no,
       gap: virt.options.gap,
@@ -535,18 +563,18 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       );
     }
     if (geomOk) {
-      captureAnchor();
+      if (!corrected) captureAnchor();
       remember();
     }
     /* 下面有新内容：离开底部以后行区域长高了 */
     const grown =
       !stuck &&
       (leftAt.current !== null
-        ? (rows?.offsetHeight ?? 0) - leftAt.current > 1
+        ? linesHeight() - leftAt.current > 1
         : leftLast.current !== undefined && lastLineId.current !== leftLast.current);
     setAway((v) => (v === grown ? v : grown));
   });
-  const items = virt.getVirtualItems();
+  const virtItems = virt.getVirtualItems();
   const jumpBtn = (
     <div className="term-jump-wrap">
       <Button variant="glass" className="term-jump" onClick={toLatest}>
@@ -587,12 +615,12 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
             display: 'block',
           }}
         >
-          {items.map((v) => {
-            const line = lines[v.index];
-            if (!line) return null;
-            const isNew = !animated.has(line.id) && mounted.current;
-            animated.add(line.id);
-            if (!bornAt.current.has(line.id)) bornAt.current.set(line.id, commitNo.current);
+          {virtItems.map((v) => {
+            const item = items[v.index];
+            if (!item) return null;
+            if (!bornAt.current.has(item.id)) bornAt.current.set(item.id, commitNo.current);
+            const isNew = 'line' in item && !animated.has(item.id) && mounted.current;
+            animated.add(item.id);
             return (
               <div
                 key={v.key}
@@ -606,12 +634,16 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
                   transform: `translateY(${v.start - view.top}px)`,
                 }}
               >
-                <TermLine
-                  line={line}
-                  ver={vers.current.get(line.id) || 0}
-                  isNew={isNew}
-                  convId={session.convId}
-                />
+                {'line' in item ? (
+                  <TermLine
+                    line={item.line}
+                    ver={vers.current.get(item.id) || 0}
+                    isNew={isNew}
+                    convId={session.convId}
+                  />
+                ) : (
+                  <TermDay value={item.day} now={dayNow} />
+                )}
               </div>
             );
           })}

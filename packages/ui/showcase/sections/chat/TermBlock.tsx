@@ -1,9 +1,10 @@
-import { Term, TermResult, TermRow, TermSum, TermTool } from '../../../src/chat';
+import { Term, TermDay, TermResult, TermRow, TermSum, TermTool } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
 import { Group } from '../controls/shared';
 import { useStageKind } from '../controls/shared';
 
-/* 「终端」一块：所有种类的行、出字时的光标、出错的状态行 */
+/* 「终端」一块：所有种类的行、出字时的光标、出错的状态行、换日的分隔（更早的日期、今天） */
+const DAY_MS = 864e5;
 export function TermBlock() {
   const kind = useStageKind();
   return (
@@ -11,6 +12,7 @@ export function TermBlock() {
       <Stage kind={kind}>
         <div className="sp-term-box" data-demo="term">
           <Term>
+            <TermDay value={Date.now() - 3 * DAY_MS} />
             <TermRow kind="user" time="14:00" who="小明" whoColor="var(--ll-who-0)">
               第 5 章看哭了
             </TermRow>
@@ -20,6 +22,7 @@ export function TermBlock() {
             <TermRow kind="luoli" time="14:21" who="洛璃">
               一周读到第 5 章就好，大概 60 页～ 周日晚上大家一起聊
             </TermRow>
+            <TermDay value={Date.now()} />
             <TermRow kind="tool" time="16:02" who="洛璃">
               调用了 <TermTool>抓取网页</TermTool>{' '}
               <TermSum>cafe.example.com/hours · 咖啡馆营业时间：周六 10:00-22:00</TermSum>{' '}

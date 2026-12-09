@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { bus } from '../../model/bus';
 import { nowModel } from '../../model/nowModel';
 import type { Session } from '../../model/nowModel';
+import { dayKey, msToNextDay } from './term-days';
 
 /* 「此刻」的全屏、小窗共用的几样：会话变了重渲染、每个会话对象一个终端的键、按会话 id 找会话 */
 
@@ -29,6 +30,31 @@ export function useTick(ms: number) {
     const t = setInterval(() => tick((n) => n + 1), ms);
     return () => clearInterval(t);
   }, [ms]);
+}
+
+/** 「现在」的时刻，只在过了本地零点后 1 秒更新一次（终端里换日的分隔：「今天」「昨天」跟着变）。页面在后台时定时器会被拖慢、电脑睡眠，回到前台时马上核对一次 */
+export function useDayNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    let timer = 0;
+    const arm = () => {
+      timer = window.setTimeout(() => {
+        setNow(Date.now());
+        arm();
+      }, msToNextDay(Date.now()));
+    };
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return;
+      setNow((prev) => (dayKey(prev) === dayKey(Date.now()) ? prev : Date.now()));
+    };
+    arm();
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', wake);
+    };
+  }, []);
+  return now;
 }
 
 /* 终端的键：一个会话对象一个。会话被拿掉（空闲清理、缩回）后还在显示时对象没变，键也不变，终端不重建（滚动位置、贴底状态都在）；

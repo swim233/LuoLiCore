@@ -5,6 +5,7 @@
    - 时间、记号是最淡的（记号是内联的 SVG，见下面）；名字字重 500；
    - 正文里的小件：.ll-term-tool 工具名（工具色、加粗）、.ll-term-sum 摘要（第三档）、.ll-term-result 结果（成功色，data-bad 是危险色，界面字，不用等宽）；
    - 光标 .ll-term-cursor：0.5em 宽、1.05em 高的块（和字隔 2），跟着字色，一闪一灭（1.05 秒，两档）；关动画时不闪（still.css）。
+   - 换日的分隔 .ll-term-day（TermDay）：不是一行记录，见下面；
    行之间的排法（间距）、整个终端的内边距由用的地方定：放在栏的滚动区里时，终端左右往外挪 10（带面的行底往外多出 10，字对在 24 的线上）。 */
 @layer ll.controls {
   @keyframes ll-term-blink {
@@ -86,6 +87,42 @@
   }
   .ll-trow[data-tone='danger'] > .ll-trow-body {
     color: var(--ll-danger);
+  }
+  /* 换日的分隔（TermDay）：一个日期居中，两边细线，字左右对在 24 的线上（和行一样的左右内边距）；日期 12、最淡、界面字，和线隔 12。
+     行高靠 .ll-term-day-ph 里两个零宽字撑成和普通一行一样（零宽的占位不占宽，里面的两个字一个等宽一个界面字） */
+  .ll-term-day {
+    display: flex;
+    align-items: center;
+    padding: 0 var(--ll-row-bleed);
+    color: var(--ll-fg-dim);
+  }
+  .ll-term-day::before,
+  .ll-term-day::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--ll-line);
+  }
+  .ll-term-day-ph {
+    flex: none;
+    width: 0;
+    overflow: hidden;
+  }
+  .ll-term-day-ph > i {
+    font-style: normal;
+  }
+  .ll-term-day-ph > i[data-font='mono'] {
+    font-family: var(--ll-font-mono);
+  }
+  .ll-term-day-ph > i[data-font='ui'] {
+    font-family: var(--ll-font-ui);
+  }
+  .ll-term-day-text {
+    flex: none;
+    margin-inline: var(--ll-space-12);
+    font-family: var(--ll-font-ui);
+    font-size: var(--ll-text-sm);
+    white-space: nowrap;
   }
   .ll-term-tool {
     color: var(--ll-tool);
