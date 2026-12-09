@@ -434,6 +434,23 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     raf = requestAnimationFrame(step);
   };
   useEffect(() => () => jump.current?.stop(), []);
+  /* 行区域的高度变了（行高量出来、折行变了）时，停在底部的跟着重新贴底。
+     关了动画（或系统「减少动态效果」）时窗口不形变，挂上以后的渲染次数少：量出真实行高后虚拟器不再触发渲染，
+     挂上时贴底用的是量之前的总高，终端停在最上面。开着动画时窗口的形变多触发了几次渲染，把这个问题盖住了 */
+  useEffect(() => {
+    const rows = rowsRef.current;
+    const clip = clipRef.current;
+    if (!rows || !clip) return;
+    const ro = new ResizeObserver(() => {
+      if (!stick.current || jump.current) return;
+      const to = bottomTop();
+      if (Math.abs(clip.scrollTop - to) < 0.5) return;
+      clip.scrollTop = to;
+      lastTop.current = clip.scrollTop; // 程序自己滚的：onScroll 里不当成用户的操作
+    });
+    ro.observe(rows);
+    return () => ro.disconnect();
+  }, []);
   /* 离开时往上翻着的：记下位置；停在底部的不用记，回来就是从底部开始 */
   const lastLineId = useRef<string | undefined>(undefined);
   lastLineId.current = lines[lines.length - 1]?.id;

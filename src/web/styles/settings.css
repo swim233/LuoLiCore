@@ -109,8 +109,8 @@
   line-height: 1.55;
 }
 .set-mask {
-  color: var(--ll-fg-dim);
-  font: var(--ll-text-sm) var(--ll-font-mono);
+  color: var(--ll-fg-3);
+  font: var(--ll-text-md) / 1 var(--ll-font-mono);
   letter-spacing: var(--ll-space-2);
 }
 .set-note {
@@ -120,6 +120,15 @@
 .st-mono {
   font-family: var(--ll-font-mono);
   font-size: var(--ll-text-sm);
+}
+/* 「已设置」「未设置」这样的状态字：界面的字体（等宽只给代码、编号、数字、环境变量名），字号同 .st-mono */
+.st-status {
+  font-size: var(--ll-text-sm);
+}
+/* 一个零宽的等宽字符：这一格的行高和同一行里别的等宽字的格一样，各行一样高 */
+.st-status::before {
+  content: '\200b';
+  font-family: var(--ll-font-mono);
 }
 /* 数字框外面包的一层（手打、点加减钮的存法要在它上面接事件）：不改数字框的样子，贴身靠右 */
 .st-numwrap {

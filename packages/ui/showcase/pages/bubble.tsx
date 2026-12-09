@@ -49,11 +49,11 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type BubbleValues = ValuesOf<typeof controls>;
 
-/** 每种角色一句话（取自「全部状态」里「角色和靠边」那一块） */
+/** 每种角色一句话，各带一个 @ 的小标签（取自「全部状态」里「角色和靠边」那一块） */
 const TEXT = {
-  other: '周末去植物园扫街，有人一起吗',
-  self: '我可以！几点出发',
-  assistant: '上午九点在门口见～',
+  other: '@洛璃 周末去植物园扫街，有人一起吗',
+  self: '@小明 我可以！几点出发',
+  assistant: '@小明 上午九点在门口见～',
 } as const;
 const roleOf = (role: string): 'other' | 'self' | 'assistant' =>
   role === 'other' || role === 'self' ? role : 'assistant';

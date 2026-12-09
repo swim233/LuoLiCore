@@ -57,6 +57,8 @@ interface StartupRow {
   name: string;
   label: string;
   value: string;
+  /** value 是「已设置」「未设置」这样的状态字（不是接口给的值）：用界面的字体，别的值用等宽字 */
+  status?: true;
 }
 
 /**
@@ -73,7 +75,9 @@ export function startupRows(
     .map((x) => ({
       name: x.name,
       label: labels[x.name] ?? x.name,
-      value: 'value' in x ? x.value : x.set ? '已设置' : '未设置',
+      ...('value' in x
+        ? { value: x.value }
+        : { value: x.set ? '已设置' : '未设置', status: true as const }),
     }));
   for (const item of Object.values(items)) {
     if (!item.file || rows.some((r) => r.name === item.file!.env)) continue;
@@ -81,6 +85,7 @@ export function startupRows(
       name: item.file.env,
       label: `${item.title ?? item.name}的文件`,
       value: item.file.set ? '已设置' : '未设置',
+      status: true,
     });
   }
   return rows;

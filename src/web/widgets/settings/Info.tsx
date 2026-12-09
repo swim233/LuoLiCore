@@ -142,7 +142,7 @@ function Startup() {
         {rows.map((x) => (
           <div className="st-info-row" key={x.name}>
             <span>{x.label}</span>
-            <span className="st-mono">{x.value}</span>
+            <span className={x.status ? 'st-status' : 'st-mono'}>{x.value}</span>
             <code className="st-path">{x.name}</code>
           </div>
         ))}

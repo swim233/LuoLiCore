@@ -1,14 +1,18 @@
 /* 正文里的几样：高亮（Hl.tsx）、逐字落下的字（Fresh.tsx）、光标（Typed.tsx 的 Cursor）、图片（Pic.tsx）。 */
 @layer ll.controls {
-  /* 正文高亮：网址（库的 .ll-link，auto）、数字用淡的强调色；@ 某人是强调色的底；引号里的话斜体；提到助手（名字、唤醒词、@bot）是点睛色 */
+  /* 正文高亮：网址（库的 .ll-link，auto）、数字用淡的强调色；@ 某人是强调色 16% 的底加强调色的字；引号里的话斜体；
+     提到助手（名字、唤醒词、@bot）是点睛色的字，@ 的是助手时底也换成点睛色 16%（和设计稿的 .mention、.mention.gold 一样） */
   .ll-hi-num {
     color: color-mix(in srgb, var(--ll-accent) 60%, var(--ll-fg));
   }
   .ll-hi-at {
-    background: var(--ll-accent-soft);
-    color: var(--ll-fg);
-    border-radius: 5px; /* 专用值：一小条的圆角 */
+    background: color-mix(in srgb, var(--ll-accent) 16%, transparent);
+    color: var(--ll-accent);
+    border-radius: var(--ll-radius-xs);
     padding: 0 var(--ll-space-4);
+  }
+  .ll-hi-at.ll-hi-hit {
+    background: color-mix(in srgb, var(--ll-star) 16%, transparent);
   }
   .ll-hi-q {
     color: var(--ll-quote);

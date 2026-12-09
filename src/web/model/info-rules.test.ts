@@ -92,8 +92,8 @@ describe('启动项', () => {
       ].map((i) => [i.name, i]),
     );
     expect(startupRows(startup, { LUOLI_WEB_PORT: '监听地址' }, items).slice(-2)).toEqual([
-      { name: 'PK_FILE', label: '私钥的文件', value: '已设置' },
-      { name: 'CERT_FILE', label: '证书的文件', value: '未设置' },
+      { name: 'PK_FILE', label: '私钥的文件', value: '已设置', status: true },
+      { name: 'CERT_FILE', label: '证书的文件', value: '未设置', status: true },
     ]);
     // 没有这样的项时和以前一样
     expect(startupRows(startup, {}, { KEY: items.KEY })).toHaveLength(
@@ -105,6 +105,21 @@ describe('启动项', () => {
         (r) => r.name === 'PK_FILE',
       ),
     ).toHaveLength(1);
+  });
+  it('接口只给了「设了没有」的（Bot token 这样的密钥）：值写已设置、未设置，标成状态字（界面的字体，别的值是等宽字）', () => {
+    const rows = startupRows(
+      [
+        { name: 'LUOLI_API_KEY', secret: true, set: true },
+        { name: 'LUOLI_SEARCH_KEY', secret: true, set: false },
+        { name: 'LUOLI_DB', value: '/srv/data/luoli.db' },
+      ],
+      {},
+    );
+    expect(rows).toEqual([
+      { name: 'LUOLI_API_KEY', label: 'LUOLI_API_KEY', value: '已设置', status: true },
+      { name: 'LUOLI_SEARCH_KEY', label: 'LUOLI_SEARCH_KEY', value: '未设置', status: true },
+      { name: 'LUOLI_DB', label: 'LUOLI_DB', value: '/srv/data/luoli.db' },
+    ]);
   });
   it('设置文件的路径单独取', () => {
     expect(settingsFilePath(startup)).toBe('/srv/data/settings.json');

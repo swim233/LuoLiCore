@@ -40,14 +40,16 @@ export interface TermRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chil
   children?: ReactNode;
 }
 
-/* 默认的记号：照设计稿里等宽字（JetBrains Maple Mono）的字形量出来的大小和粗细（13 号字：› 4×6.25、✦ 9.0×9.25、◇ 8.0×8.12 线宽 1、· 直径 2.1），
+/* 默认的记号：照设计稿里的字形量出来的大小和粗细（› 和 ◇ 是 JetBrains Maple Mono，✦ 是 DejaVu Sans；13 号字：› 4×6.25、✦ 9.0×9.25、◇ 8.0×8.12 线宽 1、· 直径 2.1），
    画成内联的 SVG，每台机器上都一样。画布的单位是 13 号字下的像素，大小用 em 写在 term.css 里，跟着字号走 */
 const GLYPH: Record<TermKind, { box: string; node: ReactNode }> = {
   user: { box: '0 0 4 6.25', node: <path d="M0 0H1.55L4 3.125L1.55 6.25H0L2.45 3.125Z" /> },
-  /* 四角星：比 icons 里的 Star4 胖一点（设计稿的 ✦ 字形：斜 45 度的腰宽 2.1，面积 22 平方像素） */
+  /* 四角星：比 icons 里的 Star4 胖一点，上下比左右长 2%（设计稿的 ✦ 字形 9.0×9.25，斜 45 度的腰宽 2.1，面积 22 平方像素） */
   luoli: {
-    box: '-42 -42 84 84',
-    node: <path d="M0-42C2-19 19-2 42 0C19 2 2 19 0 42C-2 19-19 2-42 0C-19-2-2-19 0-42Z" />,
+    box: '-42 -42.7 84 85.4',
+    node: (
+      <path d="M0-42.7C2-19.4 19-2.05 42 0C19 2.05 2 19.4 0 42.7C-2 19.4-19 2.05-42 0C-19-2.05-2-19.4 0-42.7Z" />
+    ),
   },
   tool: {
     box: '0 0 8.12 8.12',

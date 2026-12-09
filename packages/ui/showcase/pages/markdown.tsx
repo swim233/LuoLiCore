@@ -33,9 +33,9 @@ const QUOTE = `> 引用：一个回车就换行，
 > 不用空两行。
 
 网址 https://example.com/m42 能点，[Markdown 写的链接](https://example.com/doc) 悬停显示网址。nori 你觉得呢`;
-/** Hl 那一行：别人发的消息，原样文字，高亮数字、网址和提到助手 */
+/** Hl 那一行：别人发的消息，原样文字，高亮数字、网址、@ 某人的小标签和提到助手 */
 const LINE =
-  '@洛璃 帮我看看 https://example.com/m42 周六 3 点 2000 元 **不加粗**，nori 你觉得呢 @luoli_bot';
+  '@小明 @洛璃 帮我看看 https://example.com/m42 周六 3 点 2000 元 **不加粗**，nori 你觉得呢 @luoli_bot';
 
 const controls = [
   { key: 'text', label: '内容', kind: 'multiline', init: LIST },

@@ -16,10 +16,11 @@ const ROLES: readonly (readonly [ChatRole, string, string])[] = [
   ['assistant', '助手', '洛璃'],
 ];
 const SIDES: readonly ChatSide[] = ['start', 'end'];
+/* 每种角色一句话，各带一个 @ 的小标签：别人的提到洛璃（点睛色的底和字），自己的、助手的提到群友（强调色的底和字） */
 const TEXT: Record<ChatRole, string> = {
-  other: '周末去植物园扫街，有人一起吗',
-  self: '我可以！几点出发',
-  assistant: '上午九点在门口见～',
+  other: '@洛璃 周末去植物园扫街，有人一起吗',
+  self: '@小明 我可以！几点出发',
+  assistant: '@小明 上午九点在门口见～',
 };
 
 /* 引用行的各种状态：小标题和这条气泡收的属性（默认是别人的、靠左） */

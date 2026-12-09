@@ -236,7 +236,11 @@ function Body({
         {stamps && (
           <div className="dk-tk-stamps" aria-hidden="true">
             {stamps.start && <span>{stamps.start}</span>}
-            {stamps.now && <span>{stamps.now}</span>}
+            {stamps.now && (
+              <span>
+                <span className="dk-tk-word">{stamps.now.label}</span> {stamps.now.time}
+              </span>
+            )}
             <span>{stamps.end}</span>
           </div>
         )}

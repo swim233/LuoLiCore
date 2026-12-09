@@ -31,7 +31,7 @@ export function MarkdownBlock() {
                 parts={[
                   {
                     kind: 'text',
-                    text: '@洛璃 帮我看看 https://example.com/m42 周六 3 点 2000 元 **不加粗**，nori 你觉得呢 @luoli_bot',
+                    text: '@小明 @洛璃 帮我看看 https://example.com/m42 周六 3 点 2000 元 **不加粗**，nori 你觉得呢 @luoli_bot',
                   },
                 ]}
                 abortMark="（已中止）"

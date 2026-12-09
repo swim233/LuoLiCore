@@ -115,7 +115,7 @@ describe('刻度下面的钟点', () => {
   it('一小时以内：那一小时开始的钟点、现在、触发的钟点', () => {
     expect(stampsOf(NOW + 38 * MIN, NOW, TZ)).toEqual({
       start: '19:17',
-      now: '现在 19:39',
+      now: { label: '现在', time: '19:39' },
       end: '20:17',
     });
   });
