@@ -6,7 +6,7 @@ import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { setGlass, useGlassMode } from '../lib/glass';
 import type { Glass } from '../lib/glass';
 import { chooseMotion, usePrefs } from '../lib/prefs';
-import { setLink, useLinkPhase } from '../model/link';
+import { useLinkPhase } from '../model/link';
 import { reloadMemories } from '../model/memory';
 import { useBusRev } from '../model/rev';
 import { prompts } from '../model/prompts';
@@ -16,7 +16,8 @@ import { setFps } from '../state/appearance';
 import { BadgeLab } from './BadgeLab';
 import { mockStatus } from './mock-live';
 import { mockServer } from './mock-server';
-import { ACTIONS, setData, setTelegram, setTodayPreset } from './demo';
+import { ACTIONS, setConnection, setData, setTelegram, setTodayPreset } from './demo';
+import type { Connection } from './demo';
 import { devUi, toggleDemo, useDevUi } from './demo-state';
 import type { Dataset } from './demo-state';
 import type { TodayPreset } from './today-preset';
@@ -51,6 +52,7 @@ export function DemoPanel() {
   const scene = useDevUi((s) => s.scene);
   const phase = useLinkPhase();
   const serverUp = useDevUi((s) => s.serverUp);
+  const neverLoaded = useDevUi((s) => s.neverLoaded);
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
   const glass = useGlassMode();
@@ -419,24 +421,22 @@ export function DemoPanel() {
               <span>与核心服务的连接</span>
               <Seg
                 id="demo-settings-link"
-                value={phase !== 'down' ? 'ok' : serverUp ? 'back' : 'down'}
+                value={phase !== 'down' ? 'ok' : neverLoaded ? 'never' : serverUp ? 'back' : 'down'}
                 items={[
                   ['ok', '正常'],
                   [
                     'down',
                     '中断',
-                    '顶栏的状态钮写「连接中断」，各部件显示连接中断，设置的分组顶上出提示、控件不能改；点「立即重连」还是断着',
+                    '顶栏的状态钮写「连接中断」，各部件留着手上的内容，设置的分组顶上出提示、控件不能改；点「立即重连」还是断着',
                   ],
                   ['back', '中断（服务已恢复）', '连接断着，但点顶栏的「立即重连」能连上'],
+                  [
+                    'never',
+                    '刚打开就连不上',
+                    '从来没取到过数据：会话、今日概况、任务、设置各处写「读取失败」加「重试」；选「中断（服务已恢复）」点「立即重连」或选「正常」，数据才一次到位',
+                  ],
                 ]}
-                onPick={(v) => {
-                  devUi.set({ serverUp: v !== 'down' });
-                  setLink(v === 'ok' ? 'ready' : 'down');
-                  if (v === 'ok') {
-                    getSource().loadSettings();
-                    getSource().loadPrompts();
-                  }
-                }}
+                onPick={(v) => setConnection(v as Connection)}
               />
             </div>
             <div className="demo-grid" style={{ marginTop: 8 }}>
@@ -570,6 +570,7 @@ export function DemoPanel() {
                   ['empty', '空'],
                   ['normal', '正常'],
                   ['big', '大量'],
+                  ['noweb', '无网页对话', '有会话但一个网页对话都没有：「对话」全屏左栏空的状态'],
                 ]}
                 onPick={(v) => {
                   if (v !== dataset) setData(v as Dataset);

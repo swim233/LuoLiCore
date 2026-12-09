@@ -56,3 +56,17 @@ describe('立即重连', () => {
     expect(link.get().retrying).toBe(false);
   });
 });
+
+describe('loadViewOf：手上有没有数据决定显示什么', () => {
+  it('取到过：连上、没连上、重连中都显示手上的', async () => {
+    const { loadViewOf } = await load();
+    for (const phase of ['loading', 'ready', 'down'] as const)
+      expect(loadViewOf(phase, true)).toBe('data');
+  });
+  it('没取到过：第一次的数据在路上是加载中，连不上是读取失败', async () => {
+    const { loadViewOf } = await load();
+    expect(loadViewOf('loading', false)).toBe('loading');
+    expect(loadViewOf('ready', false)).toBe('loading');
+    expect(loadViewOf('down', false)).toBe('failed');
+  });
+});

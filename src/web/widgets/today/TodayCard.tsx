@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { Empty, Meter, Roll, Row, Tag, Title } from '@luoli/ui/controls';
 import { nf } from '@luoli/ui/util';
+import { ReadFailed } from '../../components/ReadFailed';
 import { db } from '../../model/db';
+import { loadViewOf } from '../../model/link';
 import type { CardProps } from '../types';
 import { clampHour, normalizeHours, nowTag } from './chart';
 import { abbrCount, cacheRatio, heroScale } from './format';
@@ -37,12 +39,16 @@ export function TodayCard({ handle }: CardProps) {
     ro.observe(el);
     return () => ro.disconnect();
   });
-  if (phase === 'down' || (!db.today && phase === 'loading'))
+  /* 取到过以后连不上：内容留着、不写连接中断（顶栏说过了）；从来没取到过：读取失败加「重试」 */
+  const view = loadViewOf(phase, !!db.today);
+  if (view !== 'data')
     return (
       <div className="dk-note">
-        <Empty flat title={phase === 'down' ? '与核心服务的连接中断' : '加载中…'}>
-          {phase === 'down' ? '自动重连中' : undefined}
-        </Empty>
+        {view === 'failed' ? (
+          <ReadFailed flat title="今日概况读取失败" />
+        ) : (
+          <Empty flat title="加载中…" />
+        )}
       </div>
     );
   const hours = normalizeHours(t.hours ?? []);

@@ -13,7 +13,7 @@ import { useAttsWheel } from './useAttsWheel';
    组件库的输入区（Composer）：多行的框、提示行、「发送」；回复中提示换成「生成中 · Esc 中止」、钮换成危险的「中止」。
    - Enter 发送、Shift+Enter 换行（输入法组词中不发送）；粘贴或拖入图片（最多 10 张、每张不超过 20 MB），图排在框和提示行之间；
    - 生成中也能发（服务把它排队，当前回复结束后再回复一次）；生成中按 Esc 或点「中止」中止并取消排队的回复；
-   - 连不上核心服务时不能发：钮变灰，提示行写「与核心服务的连接中断」，已经打的字和图留着（连上以后接着发）；
+   - 连不上核心服务时不能发：钮变淡（aria-disabled，点了、回车都不发，焦点不丢），提示行写「与核心服务的连接中断」，已经打的字和图留着（连上以后接着发）；
    - 草稿（文字、图片）按对话存在 chatState 里，卡片和全屏共用，所以打了一半的字带得过去。 */
 
 /** 输入区上面的一行「洛璃正在回复…」加「中止」：这个会话在回复，但不是这个标签页发的请求（别的标签页发的、任务到点触发的），
@@ -172,11 +172,15 @@ export function ChatInput({
         action={
           <Button
             variant={stop ? 'danger' : 'primary'}
-            disabled={down || d.sending}
+            aria-disabled={down || d.sending}
             title={
               stop ? '中止生成（Esc）' : busy ? '发送：排在当前回复后面（Enter）' : '发送（Enter）'
             }
-            onClick={() => (stop ? abort() : send())}
+            onClick={() => {
+              if (down || d.sending) return; // aria-disabled 的钮点了也不动，焦点不丢
+              if (stop) abort();
+              else send();
+            }}
           >
             {d.sending ? (uploading ? '上传中' : '发送中') : stop ? '中止' : '发送'}
           </Button>

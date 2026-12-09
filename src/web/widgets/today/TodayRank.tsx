@@ -13,14 +13,15 @@ export function TodayRank({
   info,
   landed,
   handle,
-  down,
+  empty,
 }: {
   info: TodaySummary;
   landed: boolean;
   handle: WidgetHandle;
-  down?: boolean;
+  /** 还没有数据（加载中、读取失败）：栏里什么都不写 */
+  empty?: boolean;
 }) {
-  const rows = down
+  const rows = empty
     ? []
     : info.conversations.filter((c) => c.replies > 0).sort((a, b) => b.replies - a.replies);
   const max = rows[0]?.replies ?? 1;
@@ -69,7 +70,7 @@ export function TodayRank({
             })}
           </RowList>
         ) : (
-          !down && <Empty flat title="今天还没有回复" />
+          !empty && <Empty flat title="今天还没有回复" />
         )}
       </ColScroll>
     </Col>

@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { Avatar, Empty, formatTimeAt } from '@luoli/ui/controls';
+import { Avatar, Empty } from '@luoli/ui/controls';
 import { colorOf } from '@luoli/ui/chat';
 import type { ChatRole, ChatSide } from '@luoli/ui/chat';
 import { MsgBubble } from '../../components/Bubble';
@@ -74,7 +74,7 @@ export const LogMsg = memo(function LogMsg({
         side={side}
         name={isA ? luoli : (author?.name ?? '')}
         colorKey={author?.id || author?.name || ''}
-        label={formatTimeAt(Date.parse(row.createdAt))}
+        at={Date.parse(row.createdAt)}
         parts={partsOfRow(row)}
         quotes={quotes}
         aborted={meta?.aborted}

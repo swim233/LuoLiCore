@@ -6,7 +6,7 @@ export const WEB_AUTHOR = '星河';
 
 /* 演示控制面板自己的状态：面板是否展开、当前的数据档位、模拟的设置接口怎么回（改设置、保存提示词成功、被拒、没响应；读设置、提示词成功、失败；
    测试连接和测试凭据通、不通、没响应；服务装上了、缺环境变量、一个都没有；在线搜索的 key 设没设） */
-export type Dataset = 'empty' | 'normal' | 'big';
+export type Dataset = 'empty' | 'normal' | 'big' | 'noweb';
 export const devUi = createStore<{
   open: boolean;
   dataset: Dataset;
@@ -31,6 +31,8 @@ export const devUi = createStore<{
   memoryRead: 'ok' | 'fail';
   /** 模拟的核心服务在不在：连接中断时点顶栏的「立即重连」，在就连上，不在就还是断着 */
   serverUp: boolean;
+  /** 刚打开就连不上：手上什么数据都没有（从来没取到过），各处写「读取失败」；连上后数据一次到位 */
+  neverLoaded: boolean;
 }>({
   open: false,
   dataset: 'normal',
@@ -46,6 +48,7 @@ export const devUi = createStore<{
   today: 'actual',
   memoryRead: 'ok',
   serverUp: true,
+  neverLoaded: false,
 });
 export const useDevUi = <R>(sel: (s: ReturnType<typeof devUi.get>) => R) => useStore(devUi, sel);
 export const toggleDemo = (open = !devUi.get().open) => devUi.set({ open });

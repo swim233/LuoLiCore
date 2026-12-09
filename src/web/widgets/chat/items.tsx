@@ -3,7 +3,7 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { MsgBubble } from '../../components/Bubble';
 import { EventLine } from '../../components/EventLine';
 import type { LogItem } from '@luoli/ui/scroll';
-import { Button, Empty, formatTimeAt } from '@luoli/ui/controls';
+import { Button, Empty, Time } from '@luoli/ui/controls';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
 import { partsOfChat, partsOfRow } from '../../model/bubble';
@@ -77,7 +77,7 @@ export const UserBubble = memo(function UserBubble({
       side="end"
       name={who?.name ?? me}
       colorKey={who?.id || who?.name || me}
-      label={formatTimeAt(Date.parse(row.createdAt))}
+      at={Date.parse(row.createdAt)}
       queued={queued}
       parts={partsOfRow(row)}
       abortMark=""
@@ -96,7 +96,7 @@ export function PendingBubble({ req }: { req: Req }) {
       side="end"
       name={me}
       colorKey={me}
-      label={formatTimeAt(req.startedAt)}
+      at={req.startedAt}
       parts={[
         ...req.preview.images.map((src) => ({ kind: 'image' as const, info: { src } })),
         ...(req.preview.text ? [{ kind: 'text' as const, text: req.preview.text }] : []),
@@ -148,7 +148,8 @@ export const ReplyBubble = memo(function ReplyBubble({
       role="assistant"
       side="start"
       name={luoli}
-      label={streaming ? '正在回复' : formatTimeAt(at)}
+      label={streaming ? '正在回复' : undefined}
+      at={streaming ? undefined : at}
       parts={parts}
       live={
         req
@@ -179,7 +180,9 @@ export function SegLine({ convId }: { convId: string }) {
   return (
     <div className="seg">
       <div className="seg-line">
-        <span>{`会话开始 · ${formatTimeAt(Date.parse(seg.createdAt))}`}</span>
+        <span>
+          会话开始 · <Time clock value={Date.parse(seg.createdAt)} />
+        </span>
       </div>
     </div>
   );

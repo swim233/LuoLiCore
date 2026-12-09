@@ -69,5 +69,5 @@ export function useToday(handle: WidgetHandle) {
       off();
     };
   }, []);
-  return { phase, t, nowHour, landed, ready: !!db.today || phase !== 'loading' };
+  return { phase, t, nowHour, landed };
 }

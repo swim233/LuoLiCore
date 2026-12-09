@@ -1313,6 +1313,11 @@ export function loadData(kind: Dataset) {
   try {
     if (kind === 'normal') seedNormal();
     else if (kind === 'big') seedBig();
+    else if (kind === 'noweb') {
+      // 有会话，但一个网页对话都没有（「对话」全屏左栏空的状态）：正常的数据去掉网页对话
+      seedNormal();
+      for (const r of server.rows()) if (r.platform === 'web') server.removeConv(r.id);
+    }
     seedMemories(server.memoryMock, (id) => server.has(id));
     server.settle();
   } finally {

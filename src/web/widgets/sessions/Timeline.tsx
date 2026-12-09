@@ -5,7 +5,8 @@ import type { LogItem, ScrollState } from '@luoli/ui/scroll';
 import { ChatTyping } from '@luoli/ui/chat';
 import type { ChatSide } from '@luoli/ui/chat';
 import { useGlass } from '../../components/Bubble';
-import { Button, Chevron, Empty, Notice, formatTimeAt } from '@luoli/ui/controls';
+import { Button, Chevron, Empty, Notice, Time } from '@luoli/ui/controls';
+import { RetryButton } from '../../components/ReadFailed';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
 import { isFresh, openFresh } from '../../lib/fresh';
@@ -59,10 +60,15 @@ function SegView({ seg }: { seg: Segment }) {
             <span className="seg-who" title={seg.startedBy.name}>
               {seg.startedBy.name}
             </span>
-            <span className="seg-time">{` · ${formatTimeAt(Date.parse(seg.createdAt))}`}</span>
+            <span className="seg-time">
+              {' · '}
+              <Time clock value={Date.parse(seg.createdAt)} />
+            </span>
           </span>
         ) : (
-          <span>{`${SEG_REASON[seg.startReason]} · ${formatTimeAt(Date.parse(seg.createdAt))}`}</span>
+          <span>
+            {SEG_REASON[seg.startReason]} · <Time clock value={Date.parse(seg.createdAt)} />
+          </span>
         )}
         {seg.priorSummary && (
           <Button size="xs" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -228,7 +234,9 @@ export function Timeline({ convId }: { convId: string | null }) {
     </LogNote>
   );
   if (!convId || !conv) return note('没有选中的会话', '从左边选一个');
-  if (phase === 'down' && info?.state !== 'ready') return note();
+  // 连不上、消息又没取到过：和取失败同一种写法，「重试」等于「立即重连」（连上后消息自己会取）
+  if (phase === 'down' && info?.state !== 'ready')
+    return note('这个会话的消息没取到', undefined, <RetryButton />);
   if (!info || info.state === 'loading') return note('加载中…');
   if (info.state === 'error')
     return note(

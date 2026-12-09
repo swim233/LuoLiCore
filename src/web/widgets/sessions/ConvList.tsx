@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Avatar, Badge, Button, Empty, RowButton, Time } from '@luoli/ui/controls';
+import { Avatar, Badge, Empty, RowButton, Time } from '@luoli/ui/controls';
+import { ReadFailed } from '../../components/ReadFailed';
 import { colorOf } from '@luoli/ui/chat';
 import { DUR_VANISH, EASE_OUT } from '@luoli/ui/easing';
 import { motionOn as motionNow, useMotionOn } from '@luoli/ui/motion';
 import { morphStore } from '../../shell/morph';
 import { db } from '../../model/db';
-import { beginRetry, useRetrying } from '../../model/link';
 import type { LinkPhase } from '../../model/link';
-import { getSource } from '../../model/source';
 import { status } from '../../model/status';
 import { convsLoaded } from './preview-rules';
 import { useAssistantName } from '../../model/who';
@@ -29,22 +28,6 @@ export const KIND_LABEL: Record<ConvKind, string> = {
 const loaded = (phase: LinkPhase): boolean => convsLoaded(phase, db.today !== null);
 export const convsOf = (phase: LinkPhase): Conversation[] => (loaded(phase) ? db.sorted() : []);
 
-/** 「重试」：等于顶栏的「立即重连」；这一次重连还没有结果时不能再点 */
-function RetryButton() {
-  const retrying = useRetrying();
-  return (
-    <Button
-      size="sm"
-      aria-disabled={retrying}
-      onClick={() => {
-        if (beginRetry()) getSource().reconnect();
-      }}
-    >
-      重试
-    </Button>
-  );
-}
-
 /** 列表没有内容时显示什么：第一次取还没到（加载中）、第一次取就连不上（读取失败，带「重试」）、确实没有会话（none：现状一句、下一步一句，不写时是全部会话的那一句）。
     取到过以后连不上不换成提示：列表留着 */
 export function emptyOf(
@@ -57,7 +40,7 @@ export function emptyOf(
 ) {
   if (!loaded(phase)) {
     if (phase === 'loading') return <Empty flat={flat} title="加载中…" />;
-    return <Empty flat={flat} title="会话读取失败" action={<RetryButton />} />;
+    return <ReadFailed flat={flat} title="会话读取失败" />;
   }
   return (
     <Empty flat={flat} title={none.title}>

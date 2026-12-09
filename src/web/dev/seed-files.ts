@@ -425,7 +425,8 @@ export function seedFiles(
     });
     reply(web, t0 + i * 2 * MIN + 30e3, c);
   });
-  void server.markRead(web, 9999);
+  // 「无网页对话」的数据档位会接着把网页会话去掉，这时它已经没有了：不当成出错
+  server.markRead(web, 9999).catch(() => {});
 
   const tg = server.addConv({
     platform: 'telegram',

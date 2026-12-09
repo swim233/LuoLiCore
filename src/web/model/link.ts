@@ -44,3 +44,9 @@ export function beginRetry(): boolean {
 }
 export const useLinkPhase = () => useStore(link, (s) => s.phase);
 export const useRetrying = () => useStore(link, (s) => s.retrying);
+
+/** 一个部件的数据现在怎么显示：手上有（取到过）就显示手上的，连不上时也一样（顶栏说过了，部件里不另写）；
+    没有时：第一次的数据还在路上写「加载中」，第一次取就连不上写「读取失败」加「重试」 */
+export type LoadView = 'data' | 'loading' | 'failed';
+export const loadViewOf = (phase: LinkPhase, hasData: boolean): LoadView =>
+  hasData ? 'data' : phase === 'down' ? 'failed' : 'loading';

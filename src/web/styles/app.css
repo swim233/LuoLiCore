@@ -1081,6 +1081,13 @@ body::before {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* 事件行、段的分隔线里的时间是库的 Time（悬停能看完整的时间），字号、颜色跟着这一行 */
+.evt-time .ll-time,
+.seg-line .ll-time {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
 /* 监听的两种事件（监听触发、监听失败）：这一行是个按钮（字和别的事件一样，悬停变亮，末尾一个小箭头），点一下在下面展开正文。
    外框固定成最宽，展开前后这一行不左右挪；正文的底是库的半透明面板（ll-inset），高度从 0 平滑地长出来（写法同库里折叠的高度过渡），
    正文最高 240 像素、超出的在里面滚（库的细滚动条 ll-scrollbar）。收着的时候 inert，Tab 走不进去 */
@@ -1118,10 +1125,13 @@ body::before {
     color: var(--ll-fg-2);
   }
 }
-/* 小箭头跟着时间走（时间不换行，箭头不会单独掉到下一行） */
+/* 小箭头跟着时间走（时间不换行，箭头不会单独掉到下一行）：和时间隔 8，箭头的尖对在按钮的内边距线上（设计稿的 12 宽图标右边伸出内边距 4） */
 .evt-head .ll-chev {
-  margin-left: 0.6em;
+  margin-inline: var(--ll-space-8) 0;
   vertical-align: 0.1em;
+}
+.evt-dot {
+  margin-inline: var(--ll-space-6);
 }
 .evt-body {
   interpolate-size: allow-keywords;

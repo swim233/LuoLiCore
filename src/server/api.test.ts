@@ -791,7 +791,7 @@ describe('今日概况', () => {
       summary: { inputTokens: 1000, cacheReadTokens: 400, outputTokens: 300 },
       curate: { inputTokens: 500, cacheReadTokens: 450, outputTokens: 50 },
     });
-    const purposes = Object.values(today.tokensByPurpose!);
+    const purposes = Object.values(today.tokensByPurpose);
     expect(purposes.reduce((sum, t) => sum + t.inputTokens, 0)).toBe(today.inputTokens);
     expect(purposes.reduce((sum, t) => sum + t.cacheReadTokens, 0)).toBe(today.cacheReadTokens);
     expect(purposes.reduce((sum, t) => sum + t.outputTokens, 0)).toBe(today.outputTokens);

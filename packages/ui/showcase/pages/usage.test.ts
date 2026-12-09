@@ -398,6 +398,7 @@ describe('链接的用法', () => {
 describe('统计格的用法', () => {
   const v: StatValues = {
     variant: 'tile',
+    size: 'sm',
     label: '今天的回复',
     value: 128,
     unit: '次回复',
@@ -405,6 +406,12 @@ describe('统计格的用法', () => {
   };
   it('默认样式不写 variant；没有能量槽时自闭合，数字放在 Roll 里', () => {
     expect(statUsage(v)).toBe('<Stat\n  label="今天的回复"\n  value={<Roll value={128} />}\n/>');
+  });
+  it('方格是大的才写 size="md"；hero、row 没有方格，不写', () => {
+    expect(statUsage({ ...v, size: 'md' })).toContain('  size="md"');
+    expect(statUsage({ ...v, size: 'sm' })).not.toContain('size=');
+    expect(statUsage({ ...v, size: 'md', variant: 'hero' })).not.toContain('size=');
+    expect(statUsage({ ...v, size: 'md', variant: 'row' })).not.toContain('size=');
   });
   it('hero 不写名称、写单位；row 不写单位', () => {
     const hero = statUsage({ ...v, variant: 'hero' });

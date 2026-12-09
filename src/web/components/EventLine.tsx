@@ -1,5 +1,5 @@
 import { memo, useId, useState } from 'react';
-import { Chevron, formatTimeAt } from '@luoli/ui/controls';
+import { Chevron, Time } from '@luoli/ui/controls';
 import { motionOn } from '@luoli/ui/motion';
 import { eventLine, eventOf, hasFoldedBody } from '../model/events';
 import { textOf } from '../model/parts';
@@ -20,8 +20,20 @@ export const EventLine = memo(function EventLine({ row, isNew }: { row: MsgRow; 
   const [open, setOpen] = useState(() => openBodies.has(row.id));
   if (!type) return null;
   const body = textOf(row);
-  const text = eventLine(type, row.task, body);
-  const time = formatTimeAt(Date.parse(row.createdAt));
+  const line = eventLine(type, row.task, body);
+  // 「触发 · 内容」中间的点两边各空 6（设计稿里是三个挨着的小块，间隔 6）；不用空格，免得宽度随字体变
+  const cut = line.indexOf(' · ');
+  const text =
+    cut < 0 ? (
+      line
+    ) : (
+      <>
+        {line.slice(0, cut)}
+        <span className="evt-dot">·</span>
+        {line.slice(cut + 3)}
+      </>
+    );
+  const time = <Time clock value={Date.parse(row.createdAt)} />;
   const cls = 'evt' + (isNew && motionOn() ? ' is-new' : '');
   if (!hasFoldedBody(type))
     return (

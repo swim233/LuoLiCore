@@ -1,5 +1,5 @@
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { cx } from './cx';
 
 /* 标签页：Base UI 的 Tabs 打底（键盘走法、roving tabindex、aria-selected / aria-controls / role 都是它给的），这里只加类名和样子。
@@ -48,11 +48,12 @@ export function hasTabbable(root: HTMLElement): boolean {
 }
 
 export function TabPanel({ className, ...rest }: TabPanelProps) {
-  const ref = useRef<HTMLDivElement>(null);
+  /* 没选中的面板挂载时 Base UI 不渲染它的元素（选中了才有）：用回调 ref 记着元素，元素出现、换掉时重新盯，
+     不能只在挂载时盯一次（那时拿不到元素，之后再选中也不会重跑） */
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [own, setOwn] = useState(true);
   /* 里面的东西会变（列表出来、按钮禁用）：盯着子树，变了重新看一次 */
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const check = () => setOwn(!hasTabbable(el));
     check();
@@ -64,10 +65,10 @@ export function TabPanel({ className, ...rest }: TabPanelProps) {
       attributeFilter: ['disabled', 'tabindex', 'hidden', 'inert', 'href'],
     });
     return () => mo.disconnect();
-  }, []);
+  }, [el]);
   return (
     <BaseTabs.Panel
-      ref={ref}
+      ref={setEl}
       className={cx('ll-tab-panel', className)}
       tabIndex={own ? 0 : -1}
       {...rest}

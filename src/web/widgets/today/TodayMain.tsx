@@ -27,7 +27,7 @@ function Cell({
   children?: ReactNode;
 }) {
   return (
-    <Stat className="tf-stat" label={label} value={value} data-bad={bad ? '' : undefined}>
+    <Stat className="tf-stat" size="md" label={label} value={value} data-bad={bad ? '' : undefined}>
       {children}
     </Stat>
   );

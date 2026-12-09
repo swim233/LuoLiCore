@@ -94,6 +94,12 @@ function settle(c: HTMLElement, find: () => number | null, onDone?: () => void) 
   requestAnimationFrame(step);
   return stop;
 }
+/** 一条的高度：ResizeObserver 报的 border-box（元素自己的 css 像素，带小数）；还没有报告时取 offsetHeight。
+    虚拟器默认把它四舍五入成整数，而 syncRows 把带小数的高度直接交给虚拟器：两边都在写同一份高度，谁后写谁的，
+    一条 61.5 高的消息一会儿是 61.5、一会儿是 62，各条的位置每条差 0.5，累积下来往上翻取回更早的消息时盯着的那条会挪几像素；
+    两边用同一个量法，高度就只有一个 */
+const rowSize = (el: Element, entry?: ResizeObserverEntry) =>
+  entry?.borderBoxSize?.[0]?.blockSize ?? (el as HTMLElement).offsetHeight;
 const elOf = (c: HTMLElement, key: string | number) =>
   c.querySelector<HTMLElement>(`[data-key="${CSS.escape(String(key))}"]`);
 /** 条目的顶边比「想要的位置」低多少（正数：要往下滚）。想要的位置每帧重读（浮层的高度可能刚量好）；
@@ -159,6 +165,7 @@ export function VirtualLog({
     gap,
     overscan: 6,
     getItemKey: (i) => items[i]?.key ?? i,
+    measureElement: rowSize,
     initialRect: { width: 600, height: 500 },
     scrollMargin: padTop,
   });
@@ -211,7 +218,7 @@ export function VirtualLog({
       const el = e.target as HTMLElement;
       const i = Number(el.dataset.index);
       if (!el.isConnected || !Number.isInteger(i)) continue;
-      virt.resizeItem(i, e.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight);
+      virt.resizeItem(i, rowSize(el, e));
     }
     box.style.height = `${virt.getTotalSize()}px`;
     const pt = padTopRef.current;

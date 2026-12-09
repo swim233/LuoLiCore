@@ -24,7 +24,6 @@
 }
 .tf-stat {
   height: 100px;
-  border-radius: var(--ll-radius-lg);
 }
 .tf-stat > .ll-stat-value {
   white-space: nowrap;

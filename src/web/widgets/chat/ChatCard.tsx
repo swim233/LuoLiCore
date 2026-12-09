@@ -3,6 +3,7 @@ import { Button, Empty, IconButton, formatTime } from '@luoli/ui/controls';
 import { IconChevronDown, IconChevronUp, IconPlus } from '@luoli/ui/icons';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@luoli/ui/overlay';
 import { useStore } from '@luoli/ui/store';
+import { RetryButton } from '../../components/ReadFailed';
 import { openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
 import { useClipTop } from '../../lib/clip-top';
@@ -90,7 +91,11 @@ function ChatMessages({ convId }: { convId: string | null }) {
     const started = !info || info.state === 'loading' ? startedFrom(convId) : undefined;
     if (started) items = startedItems(started);
     else if (phase === 'down' && info?.state !== 'ready')
-      return <Note title="与核心服务的连接中断">自动重连中</Note>;
+      return (
+        <Note title="这个对话的消息没取到">
+          <RetryButton />
+        </Note>
+      );
     else if (!info || info.state === 'loading') return <Note title="加载中…" />;
     else if (info.state === 'error')
       return (

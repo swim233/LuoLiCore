@@ -5,6 +5,7 @@ import { skyLogHooks } from '../../components/bubble-sky';
 import type { ScrollState } from '@luoli/ui/scroll';
 import { IconChat } from '../../components/icons';
 import { Button, Count, Notice, Tag, Title } from '@luoli/ui/controls';
+import { RetryButton } from '../../components/ReadFailed';
 import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
 import { IconPlus } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
@@ -15,7 +16,7 @@ import { db } from '../../model/db';
 import { link, useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { getSource } from '../../model/source';
-import { getDef, hueOf } from '../../state/desk';
+import { desk, getDef, hueOf } from '../../state/desk';
 import { ConvList, convsOf, emptyOf, KIND_LABEL } from '../sessions/ConvList';
 import { LogNote } from '../sessions/LogParts';
 import { RelatedCol } from '../related/RelatedCol';
@@ -72,6 +73,10 @@ function NewLog() {
   );
 }
 
+/* 切到别的全屏时看着的地方：每次滚动都记下（不在最底下才有），下次这个对话在新打开的窗口里第一次摆好时停在原处（和「会话」的时间线同一套，见 Timeline.tsx）；
+   窗口里换到别的对话再换回来不算，关回桌面再打开也不算（那时照打开的规矩：到最底下）。放在模块里，窗口每次打开都是新建的 */
+let leftAt: { conv: string; key: string; top: number } | null = null;
+
 /* 消息列表：虚拟滚动。历史消息分批取（打开时取最近一批，滚到顶取更早的），
    这个标签页正在出的回复放在它该在的位置：排队的消息（生成中又发的）在它后面 */
 function ChatLog({ convId }: { convId: string }) {
@@ -104,8 +109,20 @@ function ChatLog({ convId }: { convId: string }) {
     lastReset.current = resetKey;
     scroll.current = { atBottom: false, nearTop: false };
   }
+  /* 这个窗口里第一次摆好时用的位置：只对窗口一打开时选中的那个对话有效，摆好一次就作废 */
+  const resume = useRef<typeof leftAt>(undefined);
+  if (resume.current === undefined)
+    resume.current = leftAt && leftAt.conv === convId ? leftAt : null;
+  /* 窗口关回桌面时作废（切到别的全屏时窗口卸掉，这时 desk.full 已经是别的部件） */
+  useEffect(
+    () => () => {
+      if (!desk.get().full) leftAt = null;
+    },
+    [],
+  );
   const onScrollState = (s: ScrollState) => {
     scroll.current = s;
+    leftAt = s.view ? { conv: convId, ...s.view } : null;
     const i = db.msgInfo.get(convId);
     if (
       s.nearTop &&
@@ -131,8 +148,9 @@ function ChatLog({ convId }: { convId: string }) {
         jumpKey={jump}
       />
     );
-  /* 连不上核心服务时不写「连接中断」（顶栏说过了）：已经取到的消息照样留着；还没取到的什么也不写 */
-  if (phase === 'down' && info?.state !== 'ready') return <LogNote label="对话" />;
+  /* 连不上核心服务时不写「连接中断」（顶栏说过了）：已经取到的消息照样留着；从来没取到过的和取失败同一种写法，「重试」等于「立即重连」（连上后消息自己会取） */
+  if (phase === 'down' && info?.state !== 'ready')
+    return <LogNote label="对话" title="这个对话的消息没取到" action={<RetryButton />} />;
   if (!info || info.state === 'loading') return <LogNote label="对话" title="加载中…" />;
   if (info.state === 'error')
     return (
@@ -151,6 +169,12 @@ function ChatLog({ convId }: { convId: string }) {
 
   const rows = db.msgs(convId);
   const items = chatItems(convId, rows, info.hasMore, resetKey, seen);
+  const back =
+    resume.current &&
+    resume.current.conv === convId &&
+    items.some((it) => it.key === resume.current!.key)
+      ? resume.current
+      : null;
   const topNotice =
     info.older === 'loading' ? (
       <Notice role="status" className="log-pill">
@@ -171,6 +195,12 @@ function ChatLog({ convId }: { convId: string }) {
       items={items}
       resetKey={resetKey}
       live
+      anchorKey={back?.key}
+      anchorTop={back?.top}
+      onPositioned={() => {
+        skyLogHooks.onPositioned();
+        resume.current = null;
+      }}
       topNotice={topNotice}
       onScrollState={onScrollState}
       jumpKey={jump}
@@ -238,7 +268,7 @@ function ChatView() {
             <Title level="page" className="lm-title">
               <span title={c?.title}>{c ? c.title : '新对话'}</span>
             </Title>
-            {c && <Tag>{KIND_LABEL[c.kind]}</Tag>}
+            {(c || !cur) && <Tag>{KIND_LABEL[c?.kind ?? 'web']}</Tag>}
             {c && <Count>{`${c.messages} 条消息`}</Count>}
           </HeadLine>
         </ColHead>

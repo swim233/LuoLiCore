@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { Chevron, Fold, Spinner, Tag } from '../controls';
+import { Chevron, Fold, Spinner, Tag, Time } from '../controls';
 import { motionOn } from '../motion';
 import { isSliding, maxScrollTop, SLIDE_FOLLOW_TAU, sliderOf } from '../slide';
 import { WHEEL_EVENT, wheelDir } from '../wheel';
@@ -308,8 +308,10 @@ export interface ChatBubbleProps {
   name: string;
   /** 名字的颜色取自它（用户 id 或名字）；助手的名字是固定的颜色，不用它 */
   colorKey?: string;
-  /** 名字旁边的时间，或「正在回复」 */
-  label: string;
+  /** 名字旁边的字：「正在回复」这类；有时间（at）就不用写 */
+  label?: string;
+  /** 名字旁边的时间（毫秒时间戳或 Date）：用库的 Time（带钟点：昨天写「昨天 21:05」），悬停看完整的年月日时分秒；写了就不用 label */
+  at?: number | Date;
   /** 排队中：生成中又发的消息，还没被回复看到 */
   queued?: boolean;
   parts: ChatPart[];
@@ -336,6 +338,7 @@ export const ChatBubble = memo(function ChatBubble({
   name,
   colorKey,
   label,
+  at,
   queued,
   parts,
   quotes,
@@ -367,7 +370,13 @@ export const ChatBubble = memo(function ChatBubble({
     >
       <div className="ll-msg-meta">
         <b>{name}</b>
-        {queued ? <Tag title={L.queuedTip}>{L.queued}</Tag> : <time>{label}</time>}
+        {queued ? (
+          <Tag title={L.queuedTip}>{L.queued}</Tag>
+        ) : at !== undefined ? (
+          <Time clock value={at} />
+        ) : (
+          <time>{label}</time>
+        )}
       </div>
       <div
         className="ll-bubble"

@@ -3,24 +3,24 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useGlide } from '@luoli/ui/scroll';
 import { IconTasks } from '../../components/icons';
 import { Pane } from '@luoli/ui/scroll';
-import { Button, Chevron, Empty, Fold, Tag } from '@luoli/ui/controls';
-import { link, useLinkPhase } from '../../model/link';
+import { Chevron, Empty, Fold, Tag } from '@luoli/ui/controls';
+import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
-import { refreshTasks } from '../../model/sync';
-import { activeTasks, endedTasks, groupTasks, tasksProblem, tasksReady } from '../../model/tasks';
+import { activeTasks, endedTasks, groupTasks, tasksReady } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
 import { useAssistantName } from '../../model/who';
 import { titleCount } from './card-rules';
 import { useCollapse } from './collapse';
 import { TaskItem, useClockTick } from './TaskItem';
 import { TasksCard } from './TasksCard';
+import { tasksNotice } from './TasksNotice';
 import { convTitleOf } from './where';
 import { KIND_LABEL } from '../sessions/ConvList';
 import type { WidgetDef } from '../types';
 
 /* 任务部件：进行中的任务按会话分组（组按最近的下次到点排，组内也是），每一行能取消；
    下面收着「已结束（N）」，默认折叠，展开后是最近 30 天里完成和取消的任务。
-   数据来自服务（GET /api/tasks，SSE 的 task 事件整行替换），连不上服务时显示提示，重连后自动恢复。
+   数据来自服务（GET /api/tasks，SSE 的 task 事件整行替换），取到过以后连不上时内容留着，从来没取到过写「任务读取失败」加「重试」，重连后自动恢复。
    行的悬停高亮和会话列表是同一块（@luoli/ui/scroll 的 useGlide）；列表元素一直在，连不上、加载中也是它里面的提示（高亮挂在它上面）。
    桌面上的卡片是另一个视图（TasksCard.tsx：还有多久的大字、刻度、之后的任务）。 */
 const EVENTS = [
@@ -77,30 +77,13 @@ function TasksView() {
   const c = useCollapse();
   // 「已结束」展开着：连不上服务又恢复时列表换了提示再换回来，展开的状态留着
   const [endedOpen, setEndedOpen] = useState(false);
-  // 取任务失败只影响这个部件（写原因），和连接状态分开
-  const ready = phase === 'ready' && tasksReady();
-  const problem = phase === 'ready' ? tasksProblem() : null;
+  // 取任务失败只影响这个部件（写原因），和连接状态分开；取到过以后连不上，内容留着
+  const ready = tasksReady();
   const active = ready ? activeTasks() : [];
   const ended = ready ? endedTasks(now) : [];
   const groups = groupTasks(active);
-  let notice: React.ReactNode = null;
-  if (phase === 'loading' || (phase === 'ready' && !ready && !problem))
-    notice = <Empty title="加载中…" />;
-  else if (phase === 'down') notice = <Empty title="与核心服务的连接中断">自动重连中</Empty>;
-  else if (problem)
-    notice = (
-      <Empty
-        title={problem.title}
-        action={
-          <Button size="sm" onClick={() => void refreshTasks()}>
-            重试
-          </Button>
-        }
-      >
-        {problem.detail && <div>{problem.detail}</div>}
-      </Empty>
-    );
-  else if (!active.length)
+  let notice: React.ReactNode = tasksNotice(phase);
+  if (ready && !active.length)
     notice = ended.length ? (
       <Empty flat>没有进行中的任务</Empty>
     ) : (
@@ -150,7 +133,7 @@ export const TASKS_DEF: WidgetDef = {
   refreshOn: ['tasks:update', 'data:reset', 'link', 'today:update'],
   /* 标题后面的小字：进行中的任务数（卡片上大字就是个数时不写，见 card-rules.ts 的 titleCount） */
   sub(full) {
-    if (link.get().phase !== 'ready' || !tasksReady()) return '';
+    if (!tasksReady()) return '';
     const n = titleCount(activeTasks(), full);
     return n ? `${n} 个` : '';
   },

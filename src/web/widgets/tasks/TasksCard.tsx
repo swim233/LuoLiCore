@@ -1,22 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Empty, Roll, Tag } from '@luoli/ui/controls';
+import { Empty, Roll, Tag } from '@luoli/ui/controls';
 import { SwapStack, useFx, useSwap } from '../../components/Swap';
 import { fmtWhen } from '../../lib/zone';
 import { taskFx } from '../../model/task-fx';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
-import { refreshTasks } from '../../model/sync';
-import {
-  activeTasks,
-  checkBrief,
-  scheduleLine,
-  serverZone,
-  tasksProblem,
-  tasksReady,
-} from '../../model/tasks';
+import { activeTasks, checkBrief, scheduleLine, serverZone, tasksReady } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
 import { useAssistantName } from '../../model/who';
 import type { CardProps } from '../types';
+import { tasksNotice } from './TasksNotice';
 import {
   HERO_UNIT,
   TICKS,
@@ -261,40 +254,15 @@ export function TasksCard({ handle }: CardProps) {
   useBusRev([...EVENTS]);
   const now = useClockTick();
   const name = useAssistantName();
-  // 取任务失败只影响这个部件（写原因），和连接状态分开
-  const ready = phase === 'ready' && tasksReady();
-  const problem = phase === 'ready' ? tasksProblem() : null;
+  // 取任务失败只影响这个部件（写原因），和连接状态分开；取到过以后连不上，内容留着
+  const ready = tasksReady();
   const active = ready ? activeTasks() : [];
   if (ready && active.length)
     return <Body active={active} now={now} openTasks={() => handle.openFull('tasks')} />;
-  let notice: React.ReactNode;
-  if (phase === 'loading' || (phase === 'ready' && !ready && !problem))
-    notice = <Empty flat title="加载中…" />;
-  else if (phase === 'down')
-    notice = (
-      <Empty flat title="与核心服务的连接中断">
-        自动重连中
-      </Empty>
-    );
-  else if (problem)
-    notice = (
-      <Empty
-        flat
-        title={problem.title}
-        action={
-          <Button size="sm" onClick={() => void refreshTasks()}>
-            重试
-          </Button>
-        }
-      >
-        {problem.detail && <div>{problem.detail}</div>}
-      </Empty>
-    );
-  else
-    notice = (
-      <Empty flat title="当前没有任务">
-        与{name}对话以创建任务
-      </Empty>
-    );
+  const notice = tasksNotice(phase, true) ?? (
+    <Empty flat title="当前没有任务">
+      与{name}对话以创建任务
+    </Empty>
+  );
   return <div className="dk-note">{notice}</div>;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Button, Empty } from '@luoli/ui/controls';
+import { RetryButton } from '../../components/ReadFailed';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
 import { useClipTop } from '../../lib/clip-top';
@@ -58,8 +59,13 @@ export function PreviewLog({ convId }: { convId: string }) {
   usePushUp(list, resetKey ?? '', rows.length);
   useClipTop(box, list, 40, true);
   if (!conv) return <Note title="没有选中的会话" />;
-  // 连不上、消息又没取到：什么也不写（顶栏说过了）
-  if (phase === 'down' && info?.state !== 'ready') return <Note />;
+  // 连不上、消息又没取到过：和取失败同一种写法，「重试」等于「立即重连」（连上后消息自己会取）
+  if (phase === 'down' && info?.state !== 'ready')
+    return (
+      <Note title="这个会话的消息没取到">
+        <RetryButton />
+      </Note>
+    );
   if (!info || info.state === 'loading') return <Note title="加载中…" />;
   if (info.state === 'error')
     return (

@@ -59,6 +59,7 @@ export const mockSource: DataSource & { resync(): void } = {
   },
   /** 模拟服务的数据整批交给客户端（启动、切换数据档位）；「此刻」按现场重建，和真实的服务连上时一样 */
   resync() {
+    devUi.set({ neverLoaded: false });
     status.asReplay(() => {
       applyHello(mockStatus.hello());
       applyReset(server.rows(), server.todayNow());
@@ -72,7 +73,12 @@ export const mockSource: DataSource & { resync(): void } = {
   },
   /** 「立即重连」：模拟的核心服务在（演示控制里选的）就连上，不在就还是断着；和真实的一样隔一会儿才有结果 */
   reconnect() {
-    setTimeout(() => setLink(devUi.get().serverUp ? 'ready' : 'down'), 400);
+    setTimeout(() => {
+      const up = devUi.get().serverUp;
+      // 刚打开就连不上的：连上了数据才一次到位
+      if (up && devUi.get().neverLoaded) mockSource.resync();
+      setLink(up ? 'ready' : 'down');
+    }, 400);
   },
   openConversation: (id) => void openConversation(id),
   loadOlder: (id, manual) => void loadOlder(id, manual),

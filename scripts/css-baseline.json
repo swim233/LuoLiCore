@@ -212,7 +212,6 @@
   {"file":"src/web/styles/app.css","prop":"margin-bottom","value":"1px","count":1},
   {"file":"src/web/styles/app.css","prop":"margin-left","value":"-2ch","count":1},
   {"file":"src/web/styles/app.css","prop":"margin-left","value":"0.6ch","count":2},
-  {"file":"src/web/styles/app.css","prop":"margin-left","value":"0.6em","count":1},
   {"file":"src/web/styles/app.css","prop":"margin-left","value":"1ch","count":2},
   {"file":"src/web/styles/app.css","prop":"margin-right","value":"0.6ch","count":1},
   {"file":"src/web/styles/app.css","prop":"margin-right","value":"0.8ch","count":1},

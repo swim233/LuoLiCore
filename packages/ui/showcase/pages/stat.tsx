@@ -20,6 +20,16 @@ const controls = [
     ],
     init: 'tile',
   },
+  {
+    key: 'size',
+    label: '方格的大小',
+    kind: 'seg',
+    options: [
+      ['sm', '小 · 圆角 10'],
+      ['md', '大 · 圆角 12'],
+    ],
+    init: 'sm',
+  },
   { key: 'label', label: '名称', kind: 'text', init: '今天的回复' },
   { key: 'value', label: '数值', kind: 'slider', min: 0, max: 999, init: 128 },
   { key: 'unit', label: '单位', kind: 'text', init: '次回复' },
@@ -30,10 +40,11 @@ export type StatValues = ValuesOf<typeof controls>;
 /** 能量槽的值：数值对着 0 到 999 */
 const meterValue = (value: number) => Math.round((value / 999) * 100) / 100;
 
-/** 用法的几行：样式是默认（方格）的不写 variant；hero 不写名称、row 不写单位（它们显示不出来）；没有能量槽时自闭合 */
+/** 用法的几行：样式是默认（方格）的不写 variant，方格是大的才写 size="md"；hero 不写名称、row 不写单位（它们显示不出来）；没有能量槽时自闭合 */
 export function statUsage(v: StatValues): string {
   const attrs = [
     v.variant !== 'tile' ? `variant="${v.variant}"` : null,
+    v.variant === 'tile' && v.size === 'md' ? 'size="md"' : null,
     v.variant !== 'hero' ? `label="${v.label}"` : null,
     `value={<Roll value={${v.value}} />}`,
     v.variant === 'hero' && v.unit ? `unit="${v.unit}"` : null,
@@ -66,6 +77,7 @@ export const statPage = definePage({
     <div className="sp-stat-box">
       <Stat
         variant={v.variant === 'tile' ? undefined : (v.variant as 'hero' | 'row')}
+        size={v.variant === 'tile' && v.size === 'md' ? 'md' : undefined}
         label={v.label}
         value={<Roll value={v.value} />}
         unit={v.unit}
@@ -83,6 +95,7 @@ export const statPage = definePage({
     propsTable<StatProps>(
       [
         { name: 'variant', type: `'hero' | 'row'` },
+        { name: 'size', type: `'sm' | 'md'`, def: `'sm'` },
         { name: 'label', type: 'ReactNode' },
         { name: 'value', type: 'ReactNode' },
         { name: 'unit', type: 'ReactNode' },

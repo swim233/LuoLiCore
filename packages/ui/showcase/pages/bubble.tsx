@@ -5,7 +5,7 @@ import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 气泡的页面定义：摆在大舞台上（舞台是光面，气泡的毛玻璃糊开的是光），放大 2 倍；只摆着看，没有指针，隔一会儿换一个值。
-   能调：角色、靠边、名字、时间（label，名字旁边的一行）、结束的方式（正常、已中止、出错）、出错的原因（出错时写在标记下面，不写就没有那一行）、毛玻璃开不开。预设取角色。
+   能调：角色、靠边、名字、时间（label 写一句话，如「正在回复」；at 写时间戳，用库的 Time，悬停看完整的时间；都在名字旁边的一行）、结束的方式（正常、已中止、出错）、出错的原因（出错时写在标记下面，不写就没有那一行）、毛玻璃开不开。预设取角色。
    气泡里的块（图片、思考、工具）是「气泡里的块」页的事，逐字输出（live）是「逐字输出」页的事；这里文字就是一句话。
    脚本：换角色、靠边、名字（别人在左、自己在右，助手靠右再靠左），再换一遍「结束的方式」，一轮走完回到初始值。 */
 
@@ -130,6 +130,7 @@ export const bubblePage = definePage({
       { name: 'name', type: 'string' },
       { name: 'colorKey', type: 'string' },
       { name: 'label', type: 'string' },
+      { name: 'at', type: 'number | Date' },
       { name: 'queued', type: 'boolean' },
       { name: 'parts', type: 'ChatPart[]' },
       { name: 'quotes', type: 'ChatQuote[]' },

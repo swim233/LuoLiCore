@@ -4,6 +4,11 @@ import type { Script } from './bot';
 import { db } from '../model/db';
 import { resetLive } from '../model/live-feed';
 import { status } from '../model/status';
+import { bus } from '../model/bus';
+import { setLink } from '../model/link';
+import { prompts } from '../model/prompts';
+import { settings } from '../model/settings';
+import { getSource } from '../model/source';
 import { refreshTasks } from '../model/sync';
 import { resetMockChat, webTasksDue } from './mock-chat';
 import { mockLive, mockStatus } from './mock-live';
@@ -415,6 +420,31 @@ export function setTodayPreset(p: TodayPreset) {
   devClock.hour = presetHour(p);
   server.pushToday();
 }
+/* 与核心服务的连接（演示控制）：ok 正常；down 中断，点「立即重连」还是断着；back 中断，但「立即重连」能连上；
+   never 刚打开就连不上：手上什么数据都没有（会话、今日概况、任务、设置都没取到过），各处写「读取失败」，
+   选「中断（服务已恢复）」点顶栏的「立即重连」、或选「正常」，数据才一次到位 */
+export type Connection = 'ok' | 'down' | 'back' | 'never';
+export function setConnection(v: Connection) {
+  if (v === 'never') {
+    devUi.set({ serverUp: false, neverLoaded: true });
+    db.reset();
+    bus.emit('data:reset', {});
+    bus.emit('today:update');
+    bus.emit('tasks:update');
+    const failed = { load: 'error' as const, loadError: '与核心服务的连接中断' };
+    settings.set({ ...failed, items: {} });
+    prompts.set({ ...failed, items: [] });
+    setLink('down');
+    return;
+  }
+  devUi.set({ serverUp: v !== 'down' });
+  if (v === 'ok' && devUi.get().neverLoaded) mockSource.resync();
+  setLink(v === 'ok' ? 'ready' : 'down');
+  if (v === 'ok') {
+    getSource().loadSettings();
+    getSource().loadPrompts();
+  }
+}
 export function setData(kind: Dataset) {
   bot.reset();
   resetMockChat();
@@ -431,8 +461,11 @@ export function setData(kind: Dataset) {
     mockSource.resync();
   });
   toast(
-    { empty: '切换成空数据', normal: '切换成正常的数据', big: '切换成大量数据：30 个会话、长消息' }[
-      kind
-    ],
+    {
+      empty: '切换成空数据',
+      normal: '切换成正常的数据',
+      big: '切换成大量数据：30 个会话、长消息',
+      noweb: '切换成没有网页对话的数据',
+    }[kind],
   );
 }
