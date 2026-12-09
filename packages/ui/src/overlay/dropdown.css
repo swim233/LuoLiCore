@@ -107,7 +107,7 @@
     transition: transform 0.2s var(--ll-ease-out);
   }
   .ll-dd[aria-expanded='true'] .ll-dd-chev {
-    transform: translateY(0.18em) rotate(225deg);
+    transform: rotate(270deg);
   }
   .ll-dd:disabled {
     opacity: var(--ll-disabled-opacity);

@@ -49,11 +49,11 @@ export function smoothedUpTo(hours: readonly number[], now: number): number[] {
   return smooth121(smooth121(hours.slice(0, now + 1)));
 }
 
-/** 过这几个点连成顺滑的线（Catmull-Rom 转三次贝塞尔，系数 1/6），控制点不低于底线（y 不超过 base）、不高过 top（写了才夹）。少于两个点没有线，返回空串 */
-export function curvePath(pts: readonly Pt[], base: number, top = -Infinity): string {
+/** 过这几个点连成顺滑的线（Catmull-Rom 转三次贝塞尔，系数 1/6），控制点不低于底线（y 不超过 base）。少于两个点没有线，返回空串。卡片用：点是抹平过的，只是装饰 */
+export function curvePath(pts: readonly Pt[], base: number): string {
   if (pts.length < 2) return '';
   const f = (n: number) => String(Math.round(n * 10) / 10);
-  const cl = (y: number) => Math.max(top, Math.min(base, y));
+  const cl = (y: number) => Math.min(base, y);
   let d = `M${f(pts[0].x)} ${f(pts[0].y)}`;
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[i - 1] ?? pts[i],
@@ -64,6 +64,47 @@ export function curvePath(pts: readonly Pt[], base: number, top = -Infinity): st
     const c1: Pt = { x: p1.x + (p2.x - p0.x) * t, y: cl(p1.y + (p2.y - p0.y) * t) };
     const c2: Pt = { x: p2.x - (p3.x - p1.x) * t, y: cl(p2.y - (p3.y - p1.y) * t) };
     d += `C${f(c1.x)} ${f(c1.y)} ${f(c2.x)} ${f(c2.y)} ${f(p2.x)} ${f(p2.y)}`;
+  }
+  return d;
+}
+
+/** 过这几个点连成顺滑的线，保形：每一段的曲线都夹在两端的点之间，不冲高、不冲低，最高点和最低点就是数据里的点（全屏的图用，点就是真的回复数）。
+    每一点的斜率取两边斜率的调和平均（任何一边是平的，或两边一升一降时取 0），两头用单边的三点公式再限幅（Fritsch–Carlson 的保形法）。点的横坐标须递增。少于两个点没有线，返回空串 */
+export function monotonePath(pts: readonly Pt[]): string {
+  const n = pts.length;
+  if (n < 2) return '';
+  const f = (v: number) => String(Math.round(v * 10) / 10);
+  const dx = pts.slice(1).map((p, i) => p.x - pts[i].x);
+  const dy = pts.slice(1).map((p, i) => p.y - pts[i].y);
+  const sl = dy.map((v, i) => v / dx[i]);
+  const m: number[] = new Array(n);
+  if (n === 2) {
+    m[0] = m[1] = sl[0];
+  } else {
+    for (let i = 1; i < n - 1; i++) {
+      if (sl[i - 1] * sl[i] <= 0) m[i] = 0;
+      else {
+        const w1 = 2 * dx[i] + dx[i - 1],
+          w2 = dx[i] + 2 * dx[i - 1];
+        m[i] = (w1 + w2) / (w1 / sl[i - 1] + w2 / sl[i]);
+      }
+    }
+    const end = (h0: number, h1: number, d0: number, d1: number) => {
+      const e = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+      if (e * d0 <= 0) return 0;
+      if (d0 * d1 <= 0 && Math.abs(e) > 3 * Math.abs(d0)) return 3 * d0;
+      return e;
+    };
+    m[0] = end(dx[0], dx[1], sl[0], sl[1]);
+    m[n - 1] = end(dx[n - 2], dx[n - 3], sl[n - 2], sl[n - 3]);
+  }
+  let d = `M${f(pts[0].x)} ${f(pts[0].y)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d +=
+      `C${f(pts[i].x + h)} ${f(pts[i].y + m[i] * h)}` +
+      ` ${f(pts[i + 1].x - h)} ${f(pts[i + 1].y - m[i + 1] * h)}` +
+      ` ${f(pts[i + 1].x)} ${f(pts[i + 1].y)}`;
   }
   return d;
 }
@@ -192,7 +233,7 @@ export interface DayGeo {
 }
 
 /** 全屏图的全部坐标（设计稿的画法）：钟面从 0 点到 24 点铺满左右留空之内的宽度，每一小时的点在这一小时的正中；
-    抹平、取点、只画到现在同卡片；纵轴的顶向上取到偶数。width、height 是图的实际大小（CSS 像素） */
+    点就是每一小时真的回复数（不抹平，带纵轴要准），点之间用保形的曲线连；只画到现在；纵轴的顶向上取到偶数。width、height 是图的实际大小（CSS 像素） */
 export function dayChartGeometry(
   hoursIn: readonly number[],
   nowIn: number,
@@ -209,10 +250,10 @@ export function dayChartGeometry(
   const axisMax = axisTop(max);
   const y = (v: number) => base - (v / axisMax) * (base - t);
 
-  const pts: Pt[] = smoothedUpTo(hours, now).map((v, h) => ({ x: x(h + 0.5), y: y(v) }));
+  const pts: Pt[] = hours.slice(0, now + 1).map((v, h) => ({ x: x(h + 0.5), y: y(v) }));
   const hasLine = max > 0 && pts.length >= 2;
   const nowPt: Pt = max > 0 ? pts[now] : { x: x(now + 0.5), y: base };
-  const line = hasLine ? curvePath(pts, base, t) : '';
+  const line = hasLine ? monotonePath(pts) : '';
   const area = hasLine
     ? `${line}L${nowPt.x.toFixed(1)} ${base}L${pts[0].x.toFixed(1)} ${base}Z`
     : '';

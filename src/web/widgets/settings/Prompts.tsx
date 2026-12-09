@@ -62,7 +62,7 @@ function PromptRow({ item }: { item: PromptItem }) {
       side={
         <>
           {draft && <Tag tone="accent">未保存</Tag>}
-          <Chevron />
+          <Chevron edge="end" />
         </>
       }
       onClick={pick.onPick}

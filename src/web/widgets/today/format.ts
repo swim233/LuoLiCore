@@ -76,6 +76,10 @@ export const cacheRatio = (cacheRead: number, input: number) => (input > 0 ? cac
 export const failRatio = (failed: number, replies: number) =>
   failed + replies > 0 ? failed / (failed + replies) : 0;
 
+/** 失败格下面那一句：「失败率 5.7%」；今天没有回复也没有失败时（0 ÷ 0）没有 */
+export const failRateLine = (failed: number, replies: number): string | null =>
+  failed + replies > 0 ? `失败率 ${pctText(failRatio(failed, replies))}` : null;
+
 export type PurposeKey = 'reply' | 'summary' | 'curate';
 /** 三种用途在界面上的叫法，按横条里的顺序 */
 export const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [

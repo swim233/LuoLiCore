@@ -3,7 +3,7 @@ import { Meter, Roll, Stack, Stat, Title } from '@luoli/ui/controls';
 import type { TodaySummary } from '../../model/types';
 import { DayChart } from './DayChart';
 import { clampHour, normalizeHours } from './chart';
-import { cacheRatio, failRatio, fmtDuration, pctText, purposeRows } from './format';
+import { cacheRatio, failRateLine, fmtDuration, purposeRows } from './format';
 
 /* 全屏「今日概况」主栏的内容（栏头和滚动区在 Today.tsx）：从上到下是
    - 八个数字格子（4 列 × 2 行，每格固定高 100）：回复、失败（不是 0 时出错色，下面「失败率 x%」）、输入 token、输出 token、缓存命中（下面一道细条）、
@@ -43,7 +43,7 @@ export function TodayMain({
   nowHour: number;
 }) {
   const hit = cacheRatio(t.cacheReadTokens, t.inputTokens);
-  const failed = failRatio(t.failedReplies, t.replies);
+  const failLine = failRateLine(t.failedReplies, t.replies);
   const timing = info.replyTiming;
   const first = timing?.firstOutputAverageMs;
   const rows = purposeRows(t.tokensByPurpose);
@@ -53,7 +53,7 @@ export function TodayMain({
       <div className="tf-stats">
         <Cell label="回复" value={num(t.replies)} />
         <Cell label="失败" value={num(t.failedReplies)} bad={t.failedReplies > 0}>
-          <span className="tf-sub">{`失败率 ${pctText(failed)}`}</span>
+          {failLine && <span className="tf-sub">{failLine}</span>}
         </Cell>
         <Cell label="输入 token" value={num(t.inputTokens)} />
         <Cell label="输出 token" value={num(t.outputTokens)} />

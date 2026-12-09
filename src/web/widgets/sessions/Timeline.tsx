@@ -73,7 +73,7 @@ function SegView({ seg }: { seg: Segment }) {
         {seg.priorSummary && (
           <Button size="xs" aria-expanded={open} onClick={() => setOpen(!open)}>
             摘要
-            <Chevron />
+            <Chevron edge="end" />
           </Button>
         )}
       </div>

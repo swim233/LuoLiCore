@@ -177,16 +177,22 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+.tf-rank-scroll {
+  display: flex;
+  flex-direction: column;
+}
+/* 没有回复时的一句话居中在栏里（同右栏「尚无记忆」） */
+.tf-rank-scroll > .ll-empty {
+  margin-block: auto;
+}
 .tf-rank-list {
   gap: var(--ll-space-4);
 }
 .tf-rank > .ll-row-side {
   gap: var(--ll-space-8);
 }
-/* 箭头的尖对在栏的线上（比框多出 1 像素多一点，往里收 2） */
+/* 箭头的尖对在栏的线上（edge="end"：盒的右边往外挪 4.1），和回复数的盒隔 8（设计稿的行间隔 10 往回收 2） */
 .tf-go {
-  margin-right: var(--ll-space-2);
-  font-size: var(--ll-text-sm);
   color: var(--ll-fg-dim);
 }
 .tf-rank:hover .tf-go {

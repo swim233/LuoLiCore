@@ -961,9 +961,9 @@ body::before {
   outline-offset: 1px;
   border-radius: 3px;
 }
-/* 文字按钮里的小箭头：和字之间的空隙是版面的事（库的 Chevron 自己不带 margin） */
+/* 文字按钮里的小箭头：和字之间的空隙是版面的事（库的 Chevron 自己不带 margin）；盒里左边有 4.1 的空，字和箭头的尖之间仍是 6 */
 .tl-think .ll-chev {
-  margin: 0 0.2em 0 0.5em;
+  margin: 0 0 0 calc(var(--ll-space-6) - var(--ll-chev-ink));
 }
 .tl-think-text {
   display: block;
@@ -1120,10 +1120,11 @@ body::before {
     color: var(--ll-fg-2);
   }
 }
-/* 小箭头跟着时间走（时间不换行，箭头不会单独掉到下一行）：和时间隔 8，箭头的尖对在按钮的内边距线上（设计稿的 12 宽图标右边伸出内边距 4） */
-.evt-head .ll-chev {
-  margin-inline: var(--ll-space-8) 0;
-  vertical-align: 0.1em;
+/* 小箭头跟着时间走（时间不换行，箭头不会单独掉到下一行）：和时间的盒隔 6（同设计稿），箭头的尖对在按钮的内边距线上（Chevron 的 edge="end"） */
+.evt-head .evt-time {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-6);
 }
 .evt-dot {
   margin-inline: var(--ll-space-6);
@@ -1271,6 +1272,10 @@ body::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 分隔线上「摘要」钮里的小箭头：和字的盒隔 0（钮的间隔 4 收回去），箭头的尖离字 4，尖对在钮的内边距线上（edge="end"） */
+.seg-line .ll-btn > .ll-chev {
+  margin-left: calc(var(--ll-space-4) * -1);
 }
 /* 「以下是新消息」：金色的字和淡金的线 */
 .seg-line.is-new {

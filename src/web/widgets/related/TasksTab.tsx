@@ -44,7 +44,7 @@ function TaskItem({ task, now }: { task: TaskRow; now: number }) {
                 {next ? fmtWhen(next, tz, now) : ''}
               </span>
             )}
-            <Chevron dir={open ? 'down' : 'right'} />
+            <Chevron edge="end" dir={open ? 'down' : 'right'} />
           </span>
         }
       />

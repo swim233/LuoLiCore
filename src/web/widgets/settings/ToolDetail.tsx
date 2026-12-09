@@ -472,7 +472,7 @@ function ToolLine({
           headClassName="st-fold-h"
           head={
             <>
-              <Chevron /> 发给模型的说明
+              <Chevron edge="start" /> 发给模型的说明
             </>
           }
         >

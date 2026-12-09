@@ -254,12 +254,12 @@
     color: var(--ll-fg-3);
     white-space: normal;
   }
-  /* 思考的头是一颗标签（库的 Tag）：键盘焦点环跟着药丸的全圆角，里面字和箭头隔 6 */
+  /* 思考的头是一颗标签（库的 Tag）：键盘焦点环跟着药丸的全圆角，里面字和箭头的盒隔 4（箭头的尖离字 8），尖对在标签的内边距线上 */
   .ll-cfold[data-kind='think'] > summary {
     border-radius: var(--ll-radius-full);
   }
   .ll-cfold[data-kind='think'] .ll-tag {
-    gap: var(--ll-space-6);
+    gap: var(--ll-space-4);
   }
   .ll-cfold-tag {
     font-style: italic;

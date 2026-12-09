@@ -120,7 +120,7 @@ function ThinkFold({
       head={
         <Tag tone="accent">
           {p.streaming ? L.thinking : p.sec ? L.thought(p.sec) : L.thoughtPlain}
-          <Chevron />
+          <Chevron edge="end" />
         </Tag>
       }
     >
@@ -161,7 +161,7 @@ function ToolFold({
               {p.ms !== undefined ? ' ' + fmtMs(p.ms) : err ? ' ' + L.errorShort : ''}
             </span>
           )}
-          <Chevron />
+          <Chevron edge="end" />
         </>
       }
     >

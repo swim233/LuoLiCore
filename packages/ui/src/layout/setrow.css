@@ -62,10 +62,8 @@
   button.ll-setname {
     cursor: pointer;
   }
+  /* 名称后面的箭头是库的小箭头（.ll-chev，12 的盒），只管颜色：最淡，悬停时变亮 */
   .ll-setname-chev {
-    flex: none;
-    width: 12px;
-    height: 12px;
     color: var(--ll-fg-dim);
     transition: color var(--ll-dur-hover);
   }

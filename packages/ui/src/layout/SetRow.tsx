@@ -1,6 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { Chevron } from '../controls/Chevron';
 import { cx } from '../controls/cx';
-import { IconChevronRight } from '../icons';
 
 export interface SetRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'children'> {
   /** 名称（13、第一档） */
@@ -41,7 +41,7 @@ export function SetRow({
           <button type="button" className="ll-setname" aria-pressed={!!selected} onClick={onName}>
             {name}
             {mark}
-            <IconChevronRight className="ll-setname-chev" />
+            <Chevron className="ll-setname-chev" />
           </button>
         ) : (
           <span className="ll-setname">

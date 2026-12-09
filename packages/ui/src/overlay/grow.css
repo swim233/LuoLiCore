@@ -206,8 +206,7 @@
   }
   .ll-dd-head .ll-dd-chev {
     transition: none;
-    transform: translateY(calc(-0.18em + 0.36em * var(--ll-grow-s)))
-      rotate(calc(45deg + 180deg * var(--ll-grow-s)));
+    transform: rotate(calc(90deg + 180deg * var(--ll-grow-s)));
   }
 
   /* 钮：浮层画出来的同一帧藏起来（data-away，库写），关到最后浮层卸载的同一次提交里撤掉 */

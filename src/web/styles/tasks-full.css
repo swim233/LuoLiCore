@@ -11,9 +11,9 @@
 .tk-sec > .ll-title {
   padding-block: var(--ll-space-8);
 }
-/* 一行：任务内容（最多两行）、下面一行周期、创建者、所在会话；右边定时任务的时刻、监听任务的检查情况。主区和右边隔 16 */
+/* 一行：任务内容（最多两行）、下面一行周期、创建者、所在会话；右边定时任务的时刻、监听任务的检查情况。主区和右边隔 16。
+   主区顶对齐（行能折行，库的 wrap 就是顶对齐；设计稿里也是顶在内边距 8 的线上，两行的字比行矮 16 时下面多出一块），右边的自己居中 */
 .tk-row {
-  align-items: center;
   gap: var(--ll-space-16);
 }
 .tk-row .ll-row-title,
@@ -107,7 +107,7 @@
 }
 .tk-det .tp-desc-head > .ll-chev {
   position: absolute;
-  left: calc((0.38em + var(--ll-space-6)) * -1);
+  left: calc((var(--ll-chev-size) + var(--ll-space-6)) * -1);
   top: 50%;
   margin: 0;
   translate: 0 -50%;

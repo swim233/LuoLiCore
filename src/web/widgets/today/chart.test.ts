@@ -9,6 +9,7 @@ import {
   DAY_PAD,
   hourAtX,
   maxUpTo,
+  monotonePath,
   normalizeHours,
   nowTag,
   peakHour,
@@ -101,23 +102,74 @@ describe('curvePath：顺滑的线', () => {
   });
 });
 
-describe('curvePath：给了 top 时控制点也不高过它', () => {
-  it('尖峰两边的控制点夹在 top 和底线之间', () => {
+/** 路径里的各段：起点，以及每一段三次贝塞尔的两个控制点和终点 */
+const segmentsOf = (d: string) => {
+  const nums = (t: string) => (t.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+  const [start, ...rest] = d.split('C');
+  const [x0, y0] = nums(start);
+  return {
+    start: { x: x0, y: y0 },
+    segs: rest.map((t) => {
+      const [c1x, c1y, c2x, c2y, x, y] = nums(t);
+      return { c1: { x: c1x, y: c1y }, c2: { x: c2x, y: c2y }, to: { x, y } };
+    }),
+  };
+};
+
+describe('monotonePath：过每个点、不冲高也不冲低的线', () => {
+  it('少于两个点没有线', () => {
+    expect(monotonePath([])).toBe('');
+    expect(monotonePath([{ x: 0, y: 10 }])).toBe('');
+  });
+  it('过每个点：每一段是三次贝塞尔，终点是下一个点', () => {
     const pts = [
-      { x: 0, y: 100 },
-      { x: 10, y: 10 },
-      { x: 20, y: 10 },
-      { x: 30, y: 100 },
+      { x: 0, y: 50 },
+      { x: 10, y: 20 },
+      { x: 20, y: 40 },
     ];
-    const free = curvePath(pts, 100)
-      .match(/-?\d+(\.\d+)?/g)!
-      .map(Number);
-    const clamped = curvePath(pts, 100, 10)
-      .match(/-?\d+(\.\d+)?/g)!
-      .map(Number);
-    // 不夹时有控制点高过 10（y 比 10 小），夹了以后没有
-    expect(Math.min(...free.filter((_, k) => k % 2 === 1))).toBeLessThan(10);
-    expect(Math.min(...clamped.filter((_, k) => k % 2 === 1))).toBeGreaterThanOrEqual(10);
+    const { start, segs } = segmentsOf(monotonePath(pts));
+    expect(start).toEqual(pts[0]);
+    expect(segs.map((s) => s.to)).toEqual(pts.slice(1));
+  });
+  it('每一段的控制点都夹在这一段两端的点之间：尖峰、陡降、平台、突然的一个点都不冲出去', () => {
+    const series = [
+      [0, 0, 20, 0, 0],
+      [1, 20, 1, 1, 1],
+      [0, 3, 3, 3, 12, 0, 0, 9],
+      [5, 4, 3, 2, 1, 0],
+      [0, 0, 0, 0],
+      [7, 0, 7, 0, 7],
+    ];
+    for (const ys of series) {
+      const pts = ys.map((y, i) => ({ x: i * 10, y: 100 - y }));
+      const { segs } = segmentsOf(monotonePath(pts));
+      segs.forEach((s, i) => {
+        const lo = Math.min(pts[i].y, pts[i + 1].y);
+        const hi = Math.max(pts[i].y, pts[i + 1].y);
+        for (const c of [s.c1, s.c2]) {
+          expect(c.y).toBeGreaterThanOrEqual(lo - 0.06);
+          expect(c.y).toBeLessThanOrEqual(hi + 0.06);
+        }
+      });
+    }
+  });
+  it('平的地方是平的，不起伏', () => {
+    const pts = [0, 1, 2, 3].map((i) => ({ x: i * 10, y: 70 }));
+    const { segs } = segmentsOf(monotonePath(pts));
+    for (const s of segs) {
+      expect(s.c1.y).toBe(70);
+      expect(s.c2.y).toBe(70);
+    }
+  });
+  it('只有两个点：一条直线的斜率', () => {
+    const { segs } = segmentsOf(
+      monotonePath([
+        { x: 0, y: 0 },
+        { x: 30, y: 60 },
+      ]),
+    );
+    expect(segs[0].c1).toEqual({ x: 10, y: 20 });
+    expect(segs[0].c2).toEqual({ x: 20, y: 40 });
   });
 });
 
@@ -258,13 +310,38 @@ describe('dayChartGeometry：全屏图的坐标', () => {
       g.area.endsWith(`L${g.now.x.toFixed(1)} ${g.base}L${g.pts[0].x.toFixed(1)} ${g.base}Z`),
     ).toBe(true);
   });
-  it('控制点不高过顶：尖峰不画出图外', () => {
+  it('点就是每一小时真的回复数：曲线经过它们，悬停的点落在真的值上', () => {
+    const hours = demoHours();
+    const g = dayChartGeometry(hours, 19, 1000, 260);
+    g.pts.forEach((p, h) => {
+      expect(p.y).toBeCloseTo(g.base - (hours[h] / g.axisMax) * (g.base - g.top), 6);
+    });
+    const { start, segs } = segmentsOf(g.line);
+    expect(Math.abs(start.y - g.pts[0].y)).toBeLessThan(0.06);
+    segs.forEach((s, i) => {
+      expect(Math.abs(s.to.x - g.pts[i + 1].x)).toBeLessThan(0.06);
+      expect(Math.abs(s.to.y - g.pts[i + 1].y)).toBeLessThan(0.06);
+    });
+  });
+  it('最高的那一小时正好碰到它的值：纵轴的顶是它时曲线的最高处就在顶上，不低一截也不冲出去', () => {
     const g = dayChartGeometry(hoursOf({ 10: 1, 11: 20, 12: 1 }), 12, 800, 260);
+    expect(g.axisMax).toBe(20);
+    expect(g.pts[11].y).toBeCloseTo(g.top, 6);
     const ys = g.line
       .match(/-?\d+(\.\d+)?/g)!
       .map(Number)
       .filter((_, k) => k % 2 === 1);
-    expect(Math.min(...ys)).toBeGreaterThanOrEqual(g.top - 1e-9);
+    expect(Math.abs(Math.min(...ys) - g.top)).toBeLessThan(0.06);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(g.base + 1e-9);
+  });
+  it('回复数是 0 的小时在底线上，曲线在它们旁边也不画到底线下面', () => {
+    const g = dayChartGeometry(hoursOf({ 5: 9, 6: 0, 7: 0, 8: 9, 9: 0 }), 9, 800, 260);
+    expect(g.pts[6].y).toBe(g.base);
+    const ys = g.line
+      .match(/-?\d+(\.\d+)?/g)!
+      .map(Number)
+      .filter((_, k) => k % 2 === 1);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(g.base + 0.06);
   });
   it('一次回复都没有：没有线、没有面，纵轴顶是 2，「现在」那一点落在底线上', () => {
     const g = dayChartGeometry(hoursOf({}), 10, 800, 260);

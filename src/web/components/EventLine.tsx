@@ -61,7 +61,7 @@ export const EventLine = memo(function EventLine({ row, isNew }: { row: MsgRow; 
         <span className="evt-time">
           {time}
           {/* 箭头不是按钮的直接子元素（和时间放在一起，免得单独掉到下一行），库的 Chevron 不会自己跟着 aria-expanded 转向，方向用 dir 说 */}
-          <Chevron dir={open ? 'down' : 'right'} />
+          <Chevron edge="end" dir={open ? 'down' : 'right'} />
         </span>
       </button>
       <div id={bodyId} className="evt-body" data-open={open ? '' : undefined} inert={!open}>

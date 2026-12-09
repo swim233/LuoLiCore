@@ -3,6 +3,7 @@ import {
   abbrCount,
   cacheRatio,
   dateLine,
+  failRateLine,
   failRatio,
   fmtDuration,
   heroScale,
@@ -122,6 +123,17 @@ describe('cacheRatio、failRatio', () => {
     expect(pctText(failRatio(3, 52))).toBe('5.5%');
     expect(failRatio(0, 0)).toBe(0);
     expect(failRatio(2, 0)).toBe(1);
+  });
+});
+
+describe('failRateLine：失败格下面那一句', () => {
+  it('有回复或有失败时写失败率，一位小数', () => {
+    expect(failRateLine(3, 50)).toBe('失败率 5.7%');
+    expect(failRateLine(0, 12)).toBe('失败率 0.0%');
+    expect(failRateLine(2, 0)).toBe('失败率 100.0%');
+  });
+  it('今天没有回复也没有失败（0 ÷ 0）：不写', () => {
+    expect(failRateLine(0, 0)).toBeNull();
   });
 });
 

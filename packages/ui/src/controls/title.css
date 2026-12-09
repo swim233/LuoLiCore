@@ -2,7 +2,7 @@
    - page：页面的标题，17/600、第一档字色（全屏主栏最上面）；
    - col：栏的标题，15/600、第一档（右栏、对话框）；
    - sec：小节的标题，12/600、第三档字色；右边可带计数（.ll-title-count，12/400、最淡，靠右）；下面不带线；
-     能折叠的（里面是 .ll-title-fold 按钮，带库的小箭头 .ll-chev）箭头挂在线的外面：按钮往左挪一个箭头加间距的宽度，标题的字仍对在线上；
+     能折叠的（里面是 .ll-title-fold 按钮，带库的小箭头 .ll-chev）箭头挂在线的外面：按钮往左挪一个箭头的盒（12）加间距的宽度，标题的字仍对在线上；
    - nav：导航里分组的小字，11/500、最淡；
    - card：卡片和窗口标题栏的标题，13/600、第二档，前面一个 7 像素的部件色点（--ll-title-c，用的地方给，不写是 --ll-lit-hue）；
      有圆点时基线取文字的，圆点竖直居中。 */
@@ -59,8 +59,7 @@
     display: flex;
     align-items: baseline;
     gap: var(--ll-space-6);
-    --ll-fold-chev: calc(0.38em + 1.5px);
-    --ll-fold-w: calc(var(--ll-fold-chev) + var(--ll-space-6));
+    --ll-fold-w: calc(var(--ll-chev-size) + var(--ll-space-6));
     margin: 0 0 0 calc(var(--ll-fold-w) * -1);
     padding: 0;
     border: 0;
@@ -70,11 +69,9 @@
     cursor: pointer;
     text-align: left;
   }
-  /* 箭头的占位宽度固定（不随边框线被取整成设备像素而变），字才稳稳对在线上 */
+  /* 箭头的盒是 12（固定，不随字号变），字稳稳对在线上；盒竖直居中在这一行里（同设计稿） */
   .ll-title-fold > .ll-chev {
-    box-sizing: border-box;
-    width: var(--ll-fold-chev);
-    height: var(--ll-fold-chev);
+    align-self: center;
   }
   @media (hover: hover) {
     .ll-title-fold:hover {

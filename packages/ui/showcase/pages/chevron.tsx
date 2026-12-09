@@ -79,7 +79,10 @@ export const chevronPage = definePage({
   usage: chevronUsage,
   tables: [
     propsTable<ChevronProps>(
-      [{ name: 'dir', type: `'right' | 'down' | 'left' | 'up'`, def: `'right'` }],
+      [
+        { name: 'dir', type: `'right' | 'down' | 'left' | 'up'`, def: `'right'` },
+        { name: 'edge', type: `'start' | 'end'` },
+      ],
       'HTMLAttributes<HTMLSpanElement>',
     ),
   ],

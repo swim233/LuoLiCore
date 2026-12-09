@@ -413,7 +413,7 @@ function Unsent({ items, L }: { items: string[]; L: ChatLabels }) {
         <>
           <IconAlert className="ll-f-warn" />
           <span>{L.filesUnsent(items.length)}</span>
-          <Chevron />
+          <Chevron edge="end" />
         </>
       }
     >

@@ -1,4 +1,5 @@
 import type { ElementType, HTMLAttributes, ReactNode } from 'react';
+import { Chevron } from './Chevron';
 import { cx } from './cx';
 
 export type TitleLevel = 'page' | 'col' | 'sec' | 'nav' | 'card';
@@ -43,7 +44,7 @@ export function Title({
   const foldable = level === 'sec' && expanded !== undefined;
   const text = foldable ? (
     <button type="button" className="ll-title-fold" aria-expanded={expanded} onClick={onToggle}>
-      <span className="ll-chev" aria-hidden="true" />
+      <Chevron />
       <span>{children}</span>
     </button>
   ) : (

@@ -600,7 +600,7 @@ export function PickRow({
       <div className="st-row-r">
         <div className="st-ctl st-sumctl">
           <span className="st-sum">{summary}</span>
-          <Chevron />
+          <Chevron edge="end" />
         </div>
       </div>
     </div>
