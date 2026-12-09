@@ -6,11 +6,21 @@ import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
 import { rowMark } from '../../model/about-rules';
 import { useLinkPhase } from '../../model/link';
-import { commit, retry, revert, undo, useSettings, valueOf } from '../../model/settings';
+import {
+  commit,
+  putBack,
+  retry,
+  revert,
+  settings,
+  undo,
+  useSettings,
+  valueOf,
+} from '../../model/settings';
 import {
   addId,
   addIdText,
   cleanValue,
+  freshSaves,
   idName,
   isValueItem,
   problemText,
@@ -20,6 +30,7 @@ import type { ValueItem } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
 import { usePick } from './pick';
 import type { PickProps } from './pick';
+import { TOOL_GROUP_FIELDS, fieldOf, inDetailColumn } from './schema';
 import type { FieldDef } from './schema';
 
 /* 设置的行：用库的设置行（SetRow）：名称和说明在左，控件在右；这一行的状态（保存中、已保存）在控件旁边，出错的一句在控件下面。
@@ -66,7 +77,7 @@ export function RowShell({
   state?: ReactNode;
   /** 整行宽的一句小字，在控件下面（凭据「由 … 指向的文件提供」：放在名称下面的窄栏里会折得很碎） */
   foot?: ReactNode;
-  error?: string;
+  error?: ReactNode;
   children: ReactNode;
   dataKey?: string;
   pick?: PickProps;
@@ -142,6 +153,75 @@ export function RowState({ name }: { name: string }) {
       </span>
     );
   }
+  return null;
+}
+
+/**
+ * 右栏里存的时候的转圈：只有一个转圈，不写「保存中」；不占宽（宽 0，往回缩 8 抵掉和控件之间的间距），转圈挂在控件左边的空隙里，
+ * 出现、消失时下面和旁边的东西都不动。存好以后的提示在底部（SavedToasts）；没存进去的原因在这一行下面（ErrActions）
+ */
+export function DetailSpin({ name, bare }: { name: string; bare?: boolean }) {
+  const busy = !!useSettings().busy[name];
+  return (
+    <span
+      className={bare ? 'st-spin-bare' : 'st-spin'}
+      role="status"
+      aria-label={busy ? '保存中' : undefined}
+    >
+      {busy && <Spinner tone="dim" />}
+    </span>
+  );
+}
+
+/** 右栏里没存进去的红字后面的两个钮：重试（有办法重试的）、放弃修改 */
+function ErrActions({ name }: { name: string }) {
+  const s = useSettings();
+  if (!(name in s.pending) || !s.errors[name]) return null;
+  return (
+    <span className="st-err-acts">
+      {s.errors[name].retry && (
+        <Button variant="ghost" size="xs" onClick={() => retry(name)}>
+          重试
+        </Button>
+      )}
+      <Button variant="ghost" size="xs" onClick={() => revert(name)}>
+        放弃修改
+      </Button>
+    </span>
+  );
+}
+
+const labelOfName = (name: string, item: { title?: string } | undefined) =>
+  fieldOf(name)?.f.label ??
+  Object.values(TOOL_GROUP_FIELDS)
+    .flat()
+    .find((f) => f.name === name)?.label ??
+  item?.title ??
+  name;
+
+/**
+ * 右栏里的项存好以后，底部出一条提示（「{名称} 已保存」带「撤销」，和恢复、服务凭据用的是同一种提示条）；主栏里的行仍在行上写「已保存 · 撤销」。
+ * 整页挂一份：行在存好之前被换掉（点了别的项）时提示照出；同一项再存时换掉上一条；撤销送的是存之前记下的值，行上的撤销过了几秒不能用，提示条里的不受它限
+ */
+export function SavedToasts() {
+  const flash = useSettings().flash;
+  const seen = useRef(new Map<string, number>());
+  useEffect(() => {
+    for (const name of freshSaves(flash, seen.current)) {
+      const item = settings.get().items[name];
+      if (!inDetailColumn(name, item)) continue;
+      const back = flash[name].undo;
+      toast(`${labelOfName(name, item)} 已保存`, {
+        id: 'saved:' + name,
+        action: {
+          label: '撤销',
+          onClick: () => {
+            if (!settings.get().busy[name]) void putBack(name, back);
+          },
+        },
+      });
+    }
+  }, [flash]);
   return null;
 }
 
@@ -523,8 +603,15 @@ export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
       desc={f.desc}
       status={f.status}
       pick={plain ? undefined : pick}
-      state={<RowState name={f.name} />}
-      error={problem ? problemText(problem, f.label) : undefined}
+      state={plain ? <DetailSpin name={f.name} /> : <RowState name={f.name} />}
+      error={
+        problem ? (
+          <>
+            {problemText(problem, f.label)}
+            {plain && <ErrActions name={f.name} />}
+          </>
+        ) : undefined
+      }
     >
       <Control f={f} item={item} id={id} disabled={disabled} />
     </RowShell>
@@ -624,7 +711,7 @@ function TextAreaCtl({ f, item, id, disabled }: CtlProps) {
   );
 }
 
-/** 右栏里的编辑控件（Telegram 的四项）：说明、控件、这一项的保存状态和出错的一句 */
+/** 右栏里的编辑控件（Telegram 的四项）：说明、控件、出错的一句（存的时候的转圈在栏头里，存好的提示在底部，见 DetailSpin、SavedToasts） */
 export function DetailControl({ f }: { f: FieldDef }) {
   const s = useSettings();
   const disabled = useLinkPhase() === 'down';
@@ -640,10 +727,12 @@ export function DetailControl({ f }: { f: FieldDef }) {
       ) : (
         <Control f={f} item={item} id={id} disabled={disabled} />
       )}
-      <div className="st-dstate">
-        <RowState name={f.name} />
-      </div>
-      {problem && <ErrLine>{problemText(problem, f.label)}</ErrLine>}
+      {problem && (
+        <ErrLine>
+          {problemText(problem, f.label)}
+          <ErrActions name={f.name} />
+        </ErrLine>
+      )}
     </div>
   );
 }

@@ -29,10 +29,14 @@
 .tp-last > p[data-kind='dim'] {
   color: var(--ll-fg-3);
 }
-/* 描述原文：默认收着，展开是排好版的 JSON，最高 320。头（summary）排成 flex：默认的行内 flex 落在 details 的行盒里，被基线顶低 4 */
+/* 描述原文：默认收着，展开是排好版的 JSON，最高 320。头（summary）排成 flex：默认的行内 flex 落在 details 的行盒里，被基线顶低 4。
+   箭头在字的前面：框里放得下（会话右栏的任务页）就在框里（和字隔头的间距 6）；任务全屏里挂在线的外面（tasks-full.css） */
 .tp-desc-head {
   display: flex;
   padding: var(--ll-space-2) 0;
+}
+.tp-desc-head > .ll-chev {
+  order: -1;
 }
 .tp-json {
   max-width: 100%;

@@ -163,6 +163,24 @@ export function undoValue(before: SettingItem | undefined): SettingValue | null 
   return Array.isArray(before.value) ? [...before.value] : before.value;
 }
 
+/**
+ * 刚存好、还没出过提示条的项：flash 里每一项带一个递增的序号 n，和上次见到的不同就是新存好的一次（同一项连着存两次是两次）。
+ * seen 随之更新：flash 里没有了的项从 seen 里去掉，下次这一项再存好才会又出一次
+ */
+export function freshSaves(
+  flash: Record<string, { n: number }>,
+  seen: Map<string, number>,
+): string[] {
+  for (const name of [...seen.keys()]) if (!(name in flash)) seen.delete(name);
+  const out: string[] = [];
+  for (const [name, f] of Object.entries(flash)) {
+    if (seen.get(name) === f.n) continue;
+    seen.set(name, f.n);
+    out.push(name);
+  }
+  return out;
+}
+
 /** 恢复（送 null）以后这一项会是什么：服务给的 fallback，没有就用默认值。恢复没存进去时，控件里先显示它 */
 export function restoredValue(item: SettingItem | undefined): SettingValue | undefined {
   if (!isValueItem(item)) return undefined;

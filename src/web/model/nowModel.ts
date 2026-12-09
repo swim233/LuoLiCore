@@ -278,7 +278,10 @@ function setLast(next: Session | null) {
 function ensure(convId: string) {
   let s = sessions.get(convId);
   if (!s) {
-    const old = retained.get(convId);
+    /* 页面刚打开、手动展开「此刻」时按服务说的上次回复列出来的（last）也是这样：它就是这个会话，接着用它的对象。
+       另起一个新的会话对象，终端就跟着重建（按会话对象换的），重新取开头那几条以后窗口又错开一条，
+       终端记着的「往上翻到哪一行」找不到了，刚打开时往上翻的位置就丢了 */
+    const old = retained.get(convId) ?? (last?.convId === convId ? last : undefined);
     if (old) {
       /* 这个会话以前回复过、被拿掉了：接着原来的行往下写（上一轮的思考、工具、用量行都在），不重新取开头那几条 */
       retained.delete(convId);
@@ -393,7 +396,7 @@ const get = (id: string) => sessions.get(id);
 bus.on('message', ({ convId, row }) => {
   /* 被拿掉的会话（retained）也要收：空闲期别人说的话、触发下一次回复的那一条，都是在会话回复之前到的，
      那时它不在 sessions 里；下一轮回复接着它的行往下写，不重新取开头，这些消息只能在这里补上 */
-  const s = get(convId) ?? retained.get(convId);
+  const s = get(convId) ?? retained.get(convId) ?? (last?.convId === convId ? last : undefined);
   // 助手的消息写入时回复已经在这里逐行显示过了（reply:* 事件），只加别人发的
   if (s && row && row.role === 'user' && !s.rows.has(row.id)) {
     s.rows.add(row.id);

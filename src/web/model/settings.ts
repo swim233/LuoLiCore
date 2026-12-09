@@ -350,7 +350,7 @@ export function undo(name: string) {
  * 把一项存回原来的值（「运行信息」里恢复以后的「撤销」）：不出行上的「已保存」；没存进去时原因留在这一项的控件上，能重试。
  * 和 commit 不同，不比较「和存着的是不是一样」（恢复以后存着的可能正好和原来的值一样，但来历要回到设置文件）
  */
-export function putBack(name: string, value: SettingValue): Promise<boolean> {
+export function putBack(name: string, value: SettingValue | null): Promise<boolean> {
   if (link.get().phase === 'down') return Promise.resolve(false);
   return send(name, value, { quiet: true, retry: { undo: value } });
 }

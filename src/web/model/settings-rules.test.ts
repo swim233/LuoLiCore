@@ -9,6 +9,7 @@ import {
   idName,
   problemText,
   rejectedProblem,
+  freshSaves,
   removeId,
   restoredValue,
   sameValue,
@@ -171,5 +172,16 @@ describe('白名单', () => {
     expect(idName({ '1': '读书会' }, '1')).toBe('读书会');
     expect(idName({ '1': '读书会' }, '2')).toBe('尚无会话');
     expect(idName(undefined, '2')).toBe('尚无会话');
+  });
+});
+
+describe('freshSaves：哪几项是新存好的', () => {
+  it('序号和上次见到的不同的才算新的一次；同一项连着存两次是两次；没有了的项再存好时又算新的', () => {
+    const seen = new Map<string, number>();
+    expect(freshSaves({ A: { n: 1 } }, seen)).toEqual(['A']);
+    expect(freshSaves({ A: { n: 1 } }, seen)).toEqual([]);
+    expect(freshSaves({ A: { n: 2 }, B: { n: 3 } }, seen)).toEqual(['A', 'B']);
+    expect(freshSaves({}, seen)).toEqual([]);
+    expect(freshSaves({ B: { n: 3 } }, seen)).toEqual(['B']);
   });
 });

@@ -6,8 +6,10 @@
    只管设置里的输入框（别处用到库的输入框时不动它们的焦点环） */
 .set-main .ll-input-el:focus-visible,
 .set-dscroll .ll-input-el:focus-visible,
+.set-edit .ll-input-el:focus-visible,
 .set-main textarea:focus-visible,
-.set-dscroll textarea:focus-visible {
+.set-dscroll textarea:focus-visible,
+.set-edit textarea:focus-visible {
   outline: none;
 }
 
@@ -308,12 +310,36 @@
   flex-direction: column;
   gap: var(--ll-space-10);
 }
-/* 这一项的状态（保存中、已保存、没存进去）：没有时不占地方，有时在控件下面 */
-.st-dstate:empty {
-  display: none;
-}
 .set-dbody > .st-dctl {
   margin-bottom: var(--ll-space-10);
+}
+/* 右栏里存的时候的转圈：不占宽（宽 0，往回缩 8 抵掉和控件之间的间距），转圈挂在控件左边的空隙里，出现、消失时旁边下面都不动；
+   Telegram 的编辑控件的转圈在栏头里（不用挂） */
+.st-spin {
+  position: relative;
+  flex: none;
+  width: 0;
+  height: 0;
+  margin-right: -8px;
+}
+.st-spin > .ll-spin {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  translate: 0 -50%;
+}
+.st-spin-bare {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ll-fg-dim);
+}
+/* 右栏里红字后面的「重试」「放弃修改」 */
+.st-err-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-4);
+  margin-left: var(--ll-space-8);
+  vertical-align: middle;
 }
 .st-dctl .st-err {
   justify-content: flex-start;

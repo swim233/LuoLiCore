@@ -15,7 +15,7 @@ import { AP } from '../../model/settings-nav-rules';
 import { toast } from '../../state/ui';
 import { useAppearanceRows } from './Appearance';
 import { SecBlock } from './parts';
-import { DetailControl, ErrLine } from './rows';
+import { DetailControl, DetailSpin, ErrLine } from './rows';
 import { descOf, fieldOf } from './schema';
 
 /* 右栏：选中项的详情，一直在（没有选中时写一句「点一项的名称，看它的说明和来历」，在 Settings.tsx）。栏头是名称（可带小标签）、右边是组或服务的开关、最右一个关闭钮；
@@ -163,7 +163,7 @@ export function TgDetail({ name }: { name: string }) {
   const { f, group } = hit;
   const view = aboutSetting(f, item, undefined, { value: false });
   return (
-    <DetailShell title={f.label}>
+    <DetailShell title={f.label} extra={<DetailSpin name={name} bare />}>
       <DetailControl f={f} />
       <Facts view={view} row={restoreRowOf(name, f.label, group, view)} />
     </DetailShell>

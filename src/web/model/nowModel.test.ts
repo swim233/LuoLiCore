@@ -36,6 +36,20 @@ function say(convId: string, text: string, id = 'm' + ++seq, extra: Record<strin
 }
 const texts = (convId: string) => nowModel.get(convId)?.lines.map((l) => l.text ?? l.kind) ?? [];
 
+const conv = (id: string): Conversation => ({
+  id,
+  platform: 'telegram',
+  kind: 'group',
+  title: id,
+  createdAt: '2026-11-01T00:00:00.000Z',
+  lastAt: '2026-11-01T00:00:00.000Z',
+  messages: 0,
+  segments: 1,
+  unread: 0,
+  readSeq: 0,
+  memories: 0,
+});
+
 describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
   beforeEach(() => nowModel.reset());
 
@@ -108,19 +122,6 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
   });
 
   it('页面刚打开时列的上次回复所在的会话，别的会话回复完以后还在列表里', () => {
-    const conv = (id: string): Conversation => ({
-      id,
-      platform: 'telegram',
-      kind: 'group',
-      title: id,
-      createdAt: '2026-11-01T00:00:00.000Z',
-      lastAt: '2026-11-01T00:00:00.000Z',
-      messages: 0,
-      segments: 1,
-      unread: 0,
-      readSeq: 0,
-      memories: 0,
-    });
     db.setConversations([conv('first'), conv('a'), conv('b')]);
     status.setLastReply('first', 1000);
     expect(nowModel.all().map((s) => s.convId)).toEqual(['first']);
@@ -133,6 +134,18 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
         .map((s) => s.convId)
         .sort(),
     ).toEqual(['a', 'b', 'first']);
+  });
+
+  it('页面刚打开时列的上次回复所在的会话，自己回复起来时接着用同一个会话对象（终端挂在它上面，换了对象就重建），回复前别人说的话也在', () => {
+    db.setConversations([conv('first')]);
+    status.setLastReply('first', 1000);
+    const shown = nowModel.last!;
+    expect(shown.convId).toBe('first');
+    say('first', '回复前来的一句');
+    reply('first', '回复');
+    expect(nowModel.get('first')).toBe(shown);
+    expect(texts('first')).toEqual(expect.arrayContaining(['回复前来的一句', '回复']));
+    expect(nowModel.all().filter((s) => s.convId === 'first')).toHaveLength(1);
   });
 
   it('会话被删除（conv:remove）后不再保留', () => {

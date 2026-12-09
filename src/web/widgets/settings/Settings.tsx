@@ -29,8 +29,8 @@ import { AboutBody } from './Info';
 import { usePick } from './pick';
 import { PromptAbout, PromptEditor, PromptList, savePrompt } from './Prompts';
 import { SecBlock } from './parts';
-import { PickRow, RowMark, SettingRow } from './rows';
-import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, groupOf } from './schema';
+import { PickRow, RowMark, SavedToasts, SettingRow } from './rows';
+import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, TG_PICK, groupOf } from './schema';
 import type { FieldDef, GroupDef, SectionDef } from './schema';
 import { ServiceDetail, ToolDetail, applyCreds } from './ToolDetail';
 import { ToolsMiddle } from './Tools';
@@ -43,14 +43,6 @@ import { ToolsMiddle } from './Tools';
    全屏是三栏（库的 Col）：左边分组，中栏是页面标题和一行行设置（库的设置行，内容列最宽 760、居中），右栏一直在：选中项的详情（Detail.tsx），
    没有选中时写一句话。行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词是主栏换成编辑器（右栏是它的「关于此项」），Telegram 的四项（白名单、唤醒词、出错提示）
    中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，样式在 styles/settings.css。 */
-
-/** Telegram 里点开才能改的四项：中栏一行概况，编辑控件在右栏 */
-const TG_PICK = new Set([
-  'LUOLI_TELEGRAM_CHATS',
-  'LUOLI_TELEGRAM_USERS',
-  'LUOLI_WAKE_WORDS',
-  'LUOLI_TELEGRAM_ERROR_TEXT',
-]);
 
 /** 概况一律写存着的值（没存进去的值不写）；这一项正在存、没存进去时概况前面标出来，原因在右栏里 */
 function TgRow({ f }: { f: FieldDef }) {
@@ -391,6 +383,7 @@ function SettingsFull() {
         )}
       </Col>
       <StopDialog />
+      <SavedToasts />
     </>
   );
 }

@@ -53,6 +53,7 @@ export function DemoPanel() {
   const phase = useLinkPhase();
   const serverUp = useDevUi((s) => s.serverUp);
   const neverLoaded = useDevUi((s) => s.neverLoaded);
+  const cancelFail = useDevUi((s) => s.cancelFail);
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
   const glass = useGlassMode();
@@ -251,7 +252,7 @@ export function DemoPanel() {
                 id="demo-cancel-fail"
                 title="开着时，点「取消任务」报错（HTTP 500），原因写在按钮上面，6 秒后收掉；再点一下关掉"
               >
-                {`取消任务失败：${mockServer.cancelFail ? '开' : '关'}（点一下切换）`}
+                {`取消任务失败：${cancelFail ? '开' : '关'}（点一下切换）`}
               </button>
             </div>
           </section>

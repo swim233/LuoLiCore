@@ -369,6 +369,23 @@ export const TOOL_GROUP_FIELDS: Record<string, FieldDef[]> = {
   ],
 };
 
+/** Telegram 里点开才能改的四项：中栏一行概况，编辑控件在右栏 */
+export const TG_PICK = new Set([
+  'LUOLI_TELEGRAM_CHATS',
+  'LUOLI_TELEGRAM_USERS',
+  'LUOLI_WAKE_WORDS',
+  'LUOLI_TELEGRAM_ERROR_TEXT',
+]);
+
+/**
+ * 这一项的控件在右栏里（Telegram 的四项；工具、服务的参数和限制；核心服务自己的组带的设置项）：
+ * 存的时候控件旁边只有一个转圈，存好以后出底部的提示条（带撤销），没存进去的原因写在这一行下面，行上不写状态
+ */
+export const inDetailColumn = (name: string, item: { owner?: unknown } | undefined): boolean =>
+  TG_PICK.has(name) ||
+  item?.owner !== undefined ||
+  Object.values(TOOL_GROUP_FIELDS).some((fs) => fs.some((f) => f.name === name));
+
 /** 按设置的名字找它在面板里的字段和所在分组的名称 */
 export function fieldOf(name: string): { f: FieldDef; group: string } | undefined {
   for (const g of GROUPS) {
