@@ -49,6 +49,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 | 浏览器渲染           | 抓取网页先在 bwrap 里用 obscura 渲染，再交给 r.jina.ai                                                                 | 0025      | `obscura/`                                                                                   | `obscura/`                           |
 | `/usage` 与整理记忆  | Telegram 的 `/usage`；切段前另发一次请求整理记忆；摘要请求改用 `auto`                                                  | 0026      | `usage-curate/`                                                                              | `usage-curate/`、`summary-cache/`    |
 | 面板的体验和美观     | 霓虹配色和刻度、样式检查；零件进组件库；顶栏的状态钮；桌面四张固定的卡片；六个全屏一副骨架；Telegram 的头像            | 0027      | `ux/`                                                                                        | `ux/`                                |
+| 形变顺滑             | 卡片和全屏之间的形变：开头和结尾不跳、按画出的帧推进、收尾推后、外框的光；会话卡片的预览和已读                         | —         | —                                                                                            | `morph-smooth/`                      |
 
 登录与公网部署是第九阶段，开始前再拷问。上公网之前必须有登录：设置的接口（能改外部服务的凭据、能让核心服务往外发测试请求）、记忆的接口不能在没有登录的情况下暴露出去；要看的几条记在 `.handoff/phase-9/before-start.md`。
 
