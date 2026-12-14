@@ -81,15 +81,27 @@ function setLifted(el: HTMLElement | null) {
   fsLifted = el;
   fsLifted?.setAttribute('data-lifted', '');
 }
+/* 全屏期间，被暗层盖住的桌面（.app）上循环不停的 CSS 动画要停下（看不见，不用每帧重算样式和模糊）：
+   靠 styles/app.css 里按类名的 .fs-open .app :is(…) 规则，body 的 fs-open 类一加一去就停、就接着走，这里不管。
+   新加的循环动画要是出现在桌面卡片里，要把类名加进那条规则；开发模式下 dev/loop-anim-check.ts 会在全屏期间查漏。
+   不用通配（.fs-open .app *）：body 一加类，整棵桌面子树的每个元素、伪元素都要重算样式；
+   也不用接口的 pause()/play()：那样设置的暂停压得过样式里的 animation-play-state（比如断线压暗时光点本该停着，退出全屏后 play() 又让它们挪起来）。
+   一两秒的一次性动画不管，在暗层后面跑完 */
 export const fsBusy = () => !!fsMorph && !fsMorph.dead;
 /* 现在没有在走的全屏形变时再做 fn（全屏的形变就是全部的形变） */
 const afterFsMorph = (fn: () => void) => whenMorphsDone(() => true, fn);
+/* 滚动条的宽度（页面竖着滚时有，平时没有）。要在改任何样式之前读：写了以后再读，会强制把改过的样式重算一遍 */
+function scrollbarWidth() {
+  return window.innerWidth - document.documentElement.clientWidth;
+}
 /* 全屏时锁住页面滚动：把 overflow-y 换成 hidden。页面不预留滚动条的位置，平时桌面正好占满、没有滚动条；
-   窗口矮到桌面要竖着滚（有滚动条）时，锁的时候滚动条没了，桌面会变宽、卡片横移，所以按滚动条的宽度补一条右边的空（--lock-gutter，样式见 desk.css），桌面不动 */
-function lockScroll(on: boolean) {
+   窗口矮到桌面要竖着滚（有滚动条）时，锁的时候滚动条没了，桌面会变宽、卡片横移，所以按滚动条的宽度（gap，锁之前读好）补一条右边的空（--lock-gutter，样式见 desk.css），桌面不动。
+   没有滚动条（平时）就不写：--lock-gutter 是继承的自定义属性，哪怕写的是 0，整个文档的每个元素也都要重算样式 */
+function lockScroll(on: boolean, gap = 0) {
   const root = document.documentElement;
-  if (on) root.style.setProperty('--lock-gutter', window.innerWidth - root.clientWidth + 'px');
-  else root.style.removeProperty('--lock-gutter');
+  if (on) {
+    if (gap > 0) root.style.setProperty('--lock-gutter', gap + 'px');
+  } else root.style.removeProperty('--lock-gutter');
   root.style.overflowY = on ? 'hidden' : '';
 }
 function landingRect(face: Face | null) {
@@ -166,8 +178,9 @@ export function openFull(id: string, params?: FullParams): void {
   const from = S && face ? frameAt(face.inner, S) : null;
   const key = ++fsKey;
   const clone = S && anim && face ? cloneFace(face, S) : null;
+  const gap = scrollbarWidth();
   document.body.classList.add('fs-open');
-  lockScroll(true);
+  lockScroll(true, gap);
   sky.hold(true);
   flushSync(() =>
     desk.set({
@@ -428,7 +441,7 @@ function redirectFull(m: MorphRec, id: string, params?: FullParams) {
     setDir(m, 1);
     return;
   }
-  const p0 = Math.min(1, Math.max(0, m.pv!.get()));
+  const p0 = Math.min(1, Math.max(0, m.p));
   const key = ++fsKey;
   flushSync(() =>
     desk.set({

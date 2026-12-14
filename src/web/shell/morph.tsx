@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef } from 'react';
 import { motion } from 'motion/react';
-import { animate, cancelFrame, frame, motionValue, type MotionValue } from 'motion';
 import { realignSky } from '../components/bubble-sky';
 import { createStore, useStore } from '@luoli/ui/store';
 import { clamp } from '@luoli/ui/util';
-import { cssBezier, EASE_MORPH } from '@luoli/ui/easing';
+import { bezierAt, cssBezier, EASE_MORPH } from '@luoli/ui/easing';
 import { fpsMeter } from '../lib/fps';
 import { freezeAt, SLOW } from '../lib/debug';
 import { createShell } from './shell';
+import { advance, FrameMeter, startSeg, velocityOf, warmMeter, type Clock } from './clock';
 
 /* 外框的做法：?frame=layout 用 Motion 的 layout 动画（两个并列的 layout 元素，对比用）；?frame=pieces 用只动 transform、opacity 的小件（默认） */
 const DEFAULT_FRAME: 'layout' | 'pieces' = 'pieces';
@@ -15,6 +15,8 @@ const FRAME_MODE = new URLSearchParams(location.search).get('frame') || DEFAULT_
 export const PIECES = FRAME_MODE === 'pieces';
 /* ?reverse=snap：反向用原来干脆折返的做法（整段时长、同一条缓动、不带速度），留给对比。默认是带着速度、按距离缩放时长的 glide */
 export const REVERSE_SNAP = new URLSearchParams(location.search).get('reverse') === 'snap';
+/* ?clock=time：进度按回调里的 performance.now() 采样、一帧不设上限（原来的采样方式），留给对比；第一帧到第二帧只算一个帧间隔照旧。默认按 rAF 给的这一帧的时间推进，见下面「进度的时钟」 */
+const CLOCK_TIME = new URLSearchParams(location.search).get('clock') === 'time';
 /* 反向的最短时长（毫秒）：按要走的距离缩放，但不短于这个 */
 const REV_MIN = 180;
 /* 往目标方向接着走时，起点斜率（以 d 为单位）的上限：超过 3，Hermite 会冲过目标 */
@@ -67,7 +69,7 @@ export interface LayerSpec {
   /** 光面的层（接透明度的那一层是 .ll-lit）：直接子元素的分组和上一帧写下去的值，第一次用到时取，见 litKids */
   lit?: LitKids;
 }
-export interface MorphRec {
+export interface MorphRec extends Clock {
   key: number;
   id: string;
   dur: number;
@@ -85,15 +87,11 @@ export interface MorphRec {
   kind?: string;
   /** 外框的矩形不动（切换部件）：进度由计时给，不从矩形反推 */
   timeDriven?: boolean;
-  pv?: MotionValue<number>;
-  pAnim?: { stop: () => void };
-  pTarget?: number;
   shell?: { update: (p: number, R?: Rect) => void };
   frameEl?: HTMLElement | null;
   layersHost?: HTMLElement | null;
   dead?: boolean;
   g: number;
-  doneTimer?: ReturnType<typeof setTimeout>;
   startTimer?: number;
   go: boolean;
 }
@@ -256,50 +254,106 @@ function frameRectAt(m: MorphRec, p: number): Rect {
     height: lerp(m.A.height, m.B.height, p),
   };
 }
+/* ---------- 进度的时钟 ----------
+   形变走到哪了（m.p）由 clock.ts 的时钟给，外框、内容层、暗层都读它：按画出来的帧走，一帧最多推进帧间隔的两倍多一点，
+   卡住时画面停住、卡完接着走；第一帧画起点，终点那一帧画出来以后才交接（规矩和理由见 clock.ts）。这里管每一帧调它、画、交接和兜底 */
+/* 页面被藏起来（rAF 停了）超过这么久，形变直接收尾（没人看）：回来时不会停在半路 */
+const STALL_MS = 1000;
+const easeMorph = (u: number) => bezierAt(EASE_MORPH, u);
+/* 这台机器上的帧间隔：每次形变里画出来的帧都记进来，跨形变留着，上限和第一步按它定。
+   页面载入后先用一小段空的 rAF 攒够样本（攒完就停），第一次形变就用对的上限，不用先按 60 Hz 的走头几帧 */
+const meter = new FrameMeter();
+if (typeof requestAnimationFrame === 'function')
+  warmMeter(meter, (cb) => requestAnimationFrame(cb));
+const stepOf = (m: MorphRec, ts: number) =>
+  advance(m, CLOCK_TIME ? performance.now() : ts, {
+    auto: PIECES ? { to: m.dir, dur: m.dur / 1000, ease: easeMorph } : undefined,
+    freeze: freezeAt(),
+    uncapped: CLOCK_TIME,
+    meter,
+  });
+
 let loopOn = false;
+let watch: ReturnType<typeof setTimeout> | undefined;
 /* 立刻按此刻的进度把所有层的样式写一遍（新加的层要在浏览器画下一帧之前就位，不然会闪一帧） */
 export function applyNow() {
   tick();
 }
-function tick() {
-  const list = active();
-  let any = false;
-  for (const m of list) {
+/* 把每个形变此刻的进度写进外框、内容层、暗层 */
+function tick(ts?: number) {
+  for (const m of active()) {
     if (m.dead || !m.frameEl) continue;
-    any = true;
-    const g = clamp(m.pv!.get(), 0, 1);
+    const g = clamp(m.p, 0, 1);
     const R = frameRectAt(m, g);
     const dbg = (window as Window & { __morphDebug?: unknown[] }).__morphDebug;
-    if (dbg) dbg.push([performance.now(), g, progressOf(m, m.frameEl.getBoundingClientRect())]);
+    if (dbg) dbg.push([performance.now(), g, progressOf(m, m.frameEl.getBoundingClientRect()), ts]);
     m.g = g;
     const rr = R;
     for (const L of m.layers) applyLayer(L, rr, g);
     m.shell?.update(g, R);
     for (const d of m.drivers) d(g);
   }
-  if (!any && !list.some((m) => !m.dead)) stopLoop();
+}
+/* 每一帧：先让到了终点并且已经画出来的形变交接，其余的时钟走一步，再写样式。
+   兜底：形变没走完时每一帧都会再排下一帧；任何一步出错就把所有形变收尾，免得暗层和外框留在屏幕上；
+   页面被藏起来、rAF 停了超过 STALL_MS（计时器每画一帧就重排一次，只有帧停了才会走到）也收尾；
+   页面可见时不收尾：卡顿过后下一帧就会来，接着走，不会卡死 */
+function loop(ts: number) {
+  try {
+    for (const m of [...active()]) {
+      if (m.dead || !m.frameEl) continue;
+      if (m.ended) finishMorph(m, m.dir);
+      else stepOf(m, ts);
+    }
+    tick(ts);
+  } catch (e) {
+    console.error(e);
+    finishAll();
+  }
+  if (active().some((m) => !m.dead)) {
+    requestAnimationFrame(loop);
+    clearTimeout(watch);
+    watch = setTimeout(stalled, STALL_MS);
+  } else {
+    loopOn = false;
+    clearTimeout(watch);
+  }
+}
+/* 把所有形变收尾：一个出错不让其余的收不了尾（出错的那个留在 console 里） */
+function finishAll() {
+  for (const m of [...active()]) {
+    try {
+      finishMorph(m, m.dir);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+}
+function stalled() {
+  if (!loopOn) return;
+  if (document.hidden) finishAll();
+  else watch = setTimeout(stalled, STALL_MS);
 }
 function startLoop() {
   if (loopOn) return;
   loopOn = true;
-  frame.postRender(tick, true);
-}
-function stopLoop() {
-  if (!loopOn) return;
-  loopOn = false;
-  cancelFrame(tick);
+  requestAnimationFrame(loop);
+  clearTimeout(watch);
+  watch = setTimeout(stalled, STALL_MS);
 }
 
-export function startMorph(spec: Omit<MorphRec, 'key' | 'dir' | 'g' | 'go' | 'dead'>): MorphRec {
+export function startMorph(
+  spec: Omit<MorphRec, 'key' | 'dir' | 'g' | 'p' | 'go' | 'dead'>,
+): MorphRec {
   spec.dur *= SLOW;
   const m: MorphRec = Object.assign(spec, {
     key: ++keySeq,
     dir: 1 as 0 | 1,
     g: 0,
+    p: 0,
     go: false,
     dead: false,
   });
-  m.pv = motionValue(0);
   fpsMeter.begin();
   morphStore.set((s) => ({ list: [...s.list, m], rev: s.rev + 1 }));
   return m;
@@ -309,13 +363,11 @@ export function setDir(m: MorphRec, dir: 0 | 1) {
   if (m.dead || m.dir === dir) return;
   m.dir = dir;
   m.go = true;
-  clearTimeout(m.doneTimer);
   m.pTarget = undefined;
   if (PIECES) {
     if (REVERSE_SNAP) snap(m);
     else glide(m);
   } else {
-    m.doneTimer = setTimeout(() => finishMorph(m, m.dir), m.dur + 260);
     setTimeout(() => {
       if (!m.dead && m.pTarget !== m.dir) runTime(m);
     }, 100);
@@ -332,21 +384,15 @@ function hermite(s: number) {
   return (t: number) => s * (t * t * t - 2 * t * t + t) + (-2 * t * t * t + 3 * t * t);
 }
 export function glide(m: MorphRec) {
-  const pv = m.pv!;
   const target = m.dir;
-  const p0 = clamp(pv.get(), 0, 1);
-  const v = pv.getVelocity();
-  m.pAnim?.stop();
+  const p0 = clamp(m.p, 0, 1);
+  const v = velocityOf(m, freezeAt() >= 0);
   m.pTarget = target;
   const d = target - p0;
-  if (freezeAt() >= 0) {
-    clearTimeout(m.doneTimer);
-    pv.set(freezeAt());
-    return;
-  }
+  if (freezeAt() >= 0) return;
   if (Math.abs(d) < 0.003) {
-    m.pAnim = undefined;
-    requestAnimationFrame(() => finishMorph(m, target));
+    /* 已经在那一端：下一帧画到位，再交接 */
+    startSeg(m, target, 0, (u) => u);
     return;
   }
   let D = Math.max(REV_MIN * SLOW, m.dur * Math.abs(d)) / 1000;
@@ -369,48 +415,19 @@ export function glide(m: MorphRec) {
     D = Math.max(dMin, D * clamp((0.9 * cap) / over, 0.3, 0.9));
     sl = (v * D) / d;
   }
-  clearTimeout(m.doneTimer);
-  m.doneTimer = setTimeout(() => finishMorph(m, m.dir), D * 1000 + 260);
-  m.pAnim = animate(pv, target, {
-    duration: D,
-    ease: hermite(sl),
-    onComplete: () => finishMorph(m, target),
-  });
+  startSeg(m, target, D, hermite(sl));
 }
 /* 原来的反向：从此刻的值出发，整段时长、同一条缓动曲线，不带速度（起步斜率不是 0，转折那一帧速度突变） */
 function snap(m: MorphRec) {
-  const pv = m.pv!;
-  const target = m.dir;
-  m.pAnim?.stop();
-  m.pTarget = target;
-  if (freezeAt() >= 0) {
-    clearTimeout(m.doneTimer);
-    pv.set(freezeAt());
-    return;
-  }
-  clearTimeout(m.doneTimer);
-  m.doneTimer = setTimeout(() => finishMorph(m, m.dir), m.dur + 260);
-  m.pAnim = animate(pv, target, {
-    duration: m.dur / 1000,
-    ease: EASE_MORPH,
-    onComplete: () => finishMorph(m, target),
-  });
-}
-/* 进度的计时和外框的 layout 动画同一帧启动（外框动画开始时的回调里启动它；万一外框没有动画，100 ms 后兜底自己启动）。小件外框第一次直接启动 */
-function runTime(m: MorphRec, fromLayout = false) {
-  if (freezeAt() >= 0) {
-    clearTimeout(m.doneTimer);
-    m.pv!.set(freezeAt());
-    return;
-  }
-  if (m.pTarget === m.dir && m.pAnim && !fromLayout) return;
   m.pTarget = m.dir;
-  m.pAnim?.stop();
-  m.pAnim = animate(m.pv!, m.dir, {
-    duration: m.dur / 1000,
-    ease: EASE_MORPH,
-    onComplete: () => finishMorph(m, m.dir),
-  });
+  if (freezeAt() >= 0) return;
+  startSeg(m, m.dir, m.dur / 1000, easeMorph);
+}
+/* ?frame=layout：进度的计时和外框的 layout 动画同一帧启动（外框动画开始时的回调里启动它；万一外框没有动画，100 ms 后兜底自己启动）。小件外框（默认）由时钟在第一帧自己起算 */
+function runTime(m: MorphRec, fromLayout = false) {
+  if (freezeAt() >= 0) return;
+  if (m.pTarget === m.dir && m.started && !fromLayout) return;
+  startSeg(m, m.dir, m.dur / 1000, easeMorph);
 }
 
 /* 等某一类形变都结束了再做某件事（现在没有就马上做）。用来把「会让桌面重排的操作」排在形变后面，或者排在「先退回」后面 */
@@ -437,8 +454,7 @@ function runWaiters() {
 function finishMorph(m: MorphRec, dir: 0 | 1 = m.dir) {
   if (m.dead) return;
   m.dead = true;
-  clearTimeout(m.doneTimer);
-  m.pAnim?.stop();
+  m.seg = undefined;
   fpsMeter.end();
   for (const L of m.layers) {
     L.el.style.willChange = '';
@@ -479,7 +495,6 @@ function MorphFrame({ m }: { m: MorphRec }) {
       if (m.dead) return;
       m.go = true;
       m.dir = 1;
-      m.doneTimer = setTimeout(() => finishMorph(m, m.dir), m.dur + 260);
       setTimeout(() => {
         if (!m.dead && m.pTarget !== m.dir) runTime(m);
       }, 100);
@@ -543,14 +558,6 @@ function PieceFrame({ m }: { m: MorphRec }) {
     m.frameEl = ref.current;
     startLoop();
     tick();
-    const raf = requestAnimationFrame(() => {
-      if (m.dead) return;
-      m.go = true;
-      m.dir = 1;
-      m.doneTimer = setTimeout(() => finishMorph(m, m.dir), m.dur + 260);
-      runTime(m);
-    });
-    return () => cancelAnimationFrame(raf);
   }, [m]);
   return <div className="fs-shell" ref={ref} />;
 }
