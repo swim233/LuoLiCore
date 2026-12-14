@@ -38,9 +38,12 @@ function check() {
     const key = `${name}|${where}`;
     if (warned.has(key)) continue;
     warned.add(key);
+    const hint =
+      a instanceof CSSAnimation
+        ? '把它的类名加进 styles/app.css 里 .fs-open .app :is(…) 的清单（它盖着看不见，不用白白重算）。'
+        : '这是脚本建的网页动画，类名清单管不到：要在进全屏时自己暂停（或取消），退出时再接着走。';
     console.warn(
-      `[开发检查] 全屏期间桌面（.app）里有循环不停的动画在跑：${name}，在 ${where}。` +
-        '把它的类名加进 styles/app.css 里 .fs-open .app :is(…) 的清单（它盖着看不见，不用白白重算）。',
+      `[开发检查] 全屏期间桌面（.app）里有循环不停的动画在跑：${name}，在 ${where}。${hint}`,
       target,
     );
   }

@@ -281,3 +281,12 @@ export function unmorph(w: HTMLElement | null | undefined) {
   if (w.firstElementChild) void getComputedStyle(w.firstElementChild).borderTopColor;
   w.classList.remove('no-tr');
 }
+/* 同 unmorph，但不强制读样式（强制读会在交接那一帧里单独把整个窗口的样式重算一遍）：no-tr 留到样式重算过一遍以后再去掉，
+   这一帧的样式重算（带着 no-tr、没有 is-morphing）顺带做了，边框、阴影不会过渡。要等两个 rAF：从 rAF 里调，第一个 rAF 在下一帧的开头，
+   已经在它之前重算过；从别处调（页面藏起来时的收尾在计时器里），第一个 rAF 可能就在重算之前，第二个才稳妥 */
+export function unmorphSoft(w: HTMLElement | null | undefined) {
+  if (!w) return;
+  w.classList.add('no-tr');
+  w.classList.remove('is-morphing');
+  requestAnimationFrame(() => requestAnimationFrame(() => w.classList.remove('no-tr')));
+}

@@ -23,9 +23,15 @@ const of = (el: HTMLElement) => {
   return s;
 };
 
-/** 现在有没有什么挡着入场：全屏、形变 */
+/** 全屏层现在在不在显示着（关闭走完以后它先藏起来，卸载和去 fs-open 推后几帧，那几帧里桌面已经是看得见、点得到的） */
+function fsLayerShown() {
+  const fs = document.getElementById('fs');
+  return !!fs && !fs.inert;
+}
+
+/** 现在有没有什么挡着入场：全屏（含关动画时的淡出）、形变 */
 function litBlocked() {
-  return !!desk.get().full || document.body.classList.contains('fs-open') || motionBusy();
+  return !!desk.get().full || motionBusy() || fsLayerShown();
 }
 
 function flip(card: HTMLElement, attr: string, on: boolean) {
@@ -43,12 +49,13 @@ function apply(card: HTMLElement) {
 /** 带着入场状态直接出现，这一帧不走过渡。形变退回起点、副本拿掉、真卡片露出来的那一帧用：副本停在入场的样子，
     真卡片也要一样（形变一开始入场就被拿掉了，不处理的话露出来的是平时的样子，当场下沉 2 像素、光和亮边暗一档，过一会儿又自己升起来）。
     之后照常：挡着入场的事结束以后 reconcile 按鼠标此刻的位置重算，鼠标还在上面就保持，移开了就走平常的退场（有过渡）。
-    wrap 是外层 .w（它里面的东西这一帧都关过渡；它自己的 ::before 光晕不关：副本的最后一帧里没有入场时那一大团阴影，让它淡入，不当场冒出来），card 是里面的 .w-card */
+    wrap 是外层 .w（它里面的东西这一帧都关过渡；它自己的 ::before 光晕不关：副本的最后一帧里没有入场时那一大团阴影，让它淡入，不当场冒出来），card 是里面的 .w-card。
+    不强制读样式（那要在交接那一帧里单独重算一遍）：no-tr 等样式重算过一遍以后（两个 rAF，道理见 faceUtil 的 unmorphSoft）再去掉；
+    reconcile 在三帧以后才重算入场（scheduleReconcile），那时 no-tr 已经去掉，退场的过渡开着 */
 export function enterAtOnce(wrap: HTMLElement, card: HTMLElement) {
   wrap.classList.add('no-tr');
   card.setAttribute(ATTR, '');
-  void getComputedStyle(card).transform;
-  wrap.classList.remove('no-tr');
+  requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.remove('no-tr')));
 }
 
 type Ptr = ReactPointerEvent<HTMLElement>;
@@ -126,6 +133,12 @@ function scheduleReconcile() {
   settleTimer = requestAnimationFrame(step);
 }
 
+/** 全屏层藏起来的那一刻没有 store 通知，由全屏的收尾调一下：挡着的事都结束了，就按指针的位置重新算入场 */
+let resync = () => {};
+export function litFreed() {
+  resync();
+}
+
 /** 启动时调一次：有什么开始挡着入场（全屏、形变）时，已经入场的卡片全部退场；挡着的事都结束时，鼠标停着的那张卡片入场 */
 export function installLit() {
   let wasBlocked = false;
@@ -143,6 +156,7 @@ export function installLit() {
     for (const el of document.querySelectorAll<HTMLElement>(`.desk .w-card[${ATTR}]`))
       el.removeAttribute(ATTR);
   };
+  resync = sync;
   desk.subscribe(sync);
   morphStore.subscribe(sync);
   /* 连接断开、恢复：已经入场的退场，鼠标还停在上面的，恢复以后照常入场 */
@@ -150,11 +164,6 @@ export function installLit() {
     for (const card of document.querySelectorAll<HTMLElement>('.desk .w-card')) {
       apply(card);
     }
-  });
-  /* 全屏关闭的最后（去掉 body 的 fs-open）没有 store 通知 */
-  new MutationObserver(sync).observe(document.body, {
-    attributes: true,
-    attributeFilter: ['class'],
   });
   window.addEventListener(
     'pointermove',

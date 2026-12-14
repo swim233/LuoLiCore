@@ -15,10 +15,11 @@ import {
   rectOf,
   shrinkRect,
   unmorph,
+  unmorphSoft,
 } from '../shell/faceUtil';
 import type { Face } from '../shell/faceUtil';
 import { faces, fsFace } from '../shell/faces';
-import { enterAtOnce } from '../shell/lit';
+import { enterAtOnce, litFreed } from '../shell/lit';
 import type { LayerSpec, MorphRec } from '../shell/morph';
 import {
   applyNow,
@@ -56,12 +57,17 @@ hooks.openFull = (id, params) => openFull(id, params);
    没有就马上调。部件视图挂上时形变要么还没建（和挂上在同一个同步调用里，开始形变在它后面），要么就在眼前，所以视图要在挂上之后的下一拍再问 */
 hooks.afterMorph = (id, fn) => {
   let off = false;
+  let queued = false;
   whenMorphsDone(
     (m) => m.id === id,
     () => {
-      if (!off) fn();
+      if (off) return;
+      /* 等形变走完才调的，晚一帧：形变走完的那一帧只做看得见的事，部件接着做的重渲染不挤在里面 */
+      if (queued) requestAnimationFrame(() => !off && fn());
+      else fn();
     },
   );
+  queued = true;
   return () => {
     off = true;
   };
@@ -81,12 +87,6 @@ function setLifted(el: HTMLElement | null) {
   fsLifted = el;
   fsLifted?.setAttribute('data-lifted', '');
 }
-/* 全屏期间，被暗层盖住的桌面（.app）上循环不停的 CSS 动画要停下（看不见，不用每帧重算样式和模糊）：
-   靠 styles/app.css 里按类名的 .fs-open .app :is(…) 规则，body 的 fs-open 类一加一去就停、就接着走，这里不管。
-   新加的循环动画要是出现在桌面卡片里，要把类名加进那条规则；开发模式下 dev/loop-anim-check.ts 会在全屏期间查漏。
-   不用通配（.fs-open .app *）：body 一加类，整棵桌面子树的每个元素、伪元素都要重算样式；
-   也不用接口的 pause()/play()：那样设置的暂停压得过样式里的 animation-play-state（比如断线压暗时光点本该停着，退出全屏后 play() 又让它们挪起来）。
-   一两秒的一次性动画不管，在暗层后面跑完 */
 export const fsBusy = () => !!fsMorph && !fsMorph.dead;
 /* 现在没有在走的全屏形变时再做 fn（全屏的形变就是全部的形变） */
 const afterFsMorph = (fn: () => void) => whenMorphsDone(() => true, fn);
@@ -132,19 +132,87 @@ function startFade(to: 0 | 1, ms: number, done: () => void) {
   const a = animate([dim, win], { opacity: to ? [0, 1] : [1, 0] }, { duration: ms / 1000 });
   a.finished.then(done, done);
 }
+/* 藏起来：不画、点不到、Tab 走不进、不在无障碍树里，版面不动：里面所有东西的大小都不变。
+   不用 display: none：它让还没卸载的窗口里每个 ResizeObserver 都收到 0×0，时间线（VirtualLog）当场清掉位置记忆、把没看到的消息标成已读。
+   用 content-visibility: hidden 加 inert：前者只改这一个元素的样式，里面不排版、不画，交接那一帧不比 display: none 重；
+   visibility: hidden 是继承的，整棵子树的样式要重算一遍，交接那一帧更重，只在不支持前者的浏览器里退回用它。
+   藏的是整个全屏层或整个窗口；退回用 visibility 时，里面写了 visibility: visible 的子元素会在藏着的时候露出来，新加的别这样写（现在没有） */
+function hide(el: HTMLElement) {
+  if (CSS.supports('content-visibility', 'hidden')) el.style.contentVisibility = 'hidden';
+  else el.style.visibility = 'hidden';
+  el.inert = true;
+}
+/* 形变交接之后的尾巴：交接那一帧只做看得见的事，要走的窗口（关闭走完整个全屏层，切换、改道走旧的那个）藏起来代替卸载；
+   看不见的活一帧一块做完，每块都不挤在交接那一帧里。
+   关闭：卸载全屏层 → 去 fs-open（桌面卡片的入场、循环动画从这一块起）→ 解锁滚动 → 星空放开；切换：卸载旧窗口。
+   卸载排在前面：藏着的全屏层还挂着时去 fs-open，它里面的元素也要跟着重算一遍样式，那一帧的任务更大；
+   解锁排在卸载之后：页面有滚动条时，解锁会让全屏层变窄，没卸载的话藏着的窗口里的东西会跟着重排、重报一遍位置（退回 visibility 的浏览器里）。
+   新的形变（openFull、closeFull；切换经 openFull 进来）起头先 flushTail 同步做完（不然新窗口会挂进还藏着的窗口旁边，量窗口位置也会量到它）；
+   页面藏起来、rAF 停了也有计时器兜底 */
+let tail: (() => void)[] = [];
+let tailFrame = 0;
+let tailTimer: ReturnType<typeof setTimeout> | undefined;
+/* 每一块各自包起来：一块抛错，后面的照做（比如卸载抛错，星空不能因此一直停着） */
+function runStep(f: () => void) {
+  try {
+    f();
+  } catch (e) {
+    console.error(e);
+  }
+}
+function pumpTail() {
+  tailFrame = requestAnimationFrame(() => {
+    tailFrame = 0;
+    const f = tail.shift();
+    if (f) runStep(f);
+    if (tail.length) pumpTail();
+    else clearTimeout(tailTimer);
+  });
+}
+function flushTail() {
+  cancelAnimationFrame(tailFrame);
+  tailFrame = 0;
+  clearTimeout(tailTimer);
+  const q = tail;
+  tail = [];
+  for (const f of q) runStep(f);
+}
+function startTail(steps: (() => void)[]) {
+  flushTail();
+  tail = steps;
+  pumpTail();
+  tailTimer = setTimeout(flushTail, 400);
+}
 function finishClose(seq: number) {
   if (seq !== fsSeq || desk.get().full) return;
-  desk.set({ fsWins: [] });
-  document.body.classList.remove('fs-open');
-  document.getElementById('fs-dim')?.removeAttribute('style');
-  document.getElementById('fs-win')?.removeAttribute('style');
-  lockScroll(false);
+  const fs = document.getElementById('fs');
+  if (fs) hide(fs);
+  litFreed();
   setLifted(null);
-  sky.hold(false);
+  const ok = () => seq === fsSeq && !desk.get().full;
+  startTail([
+    () => ok() && flushSync(() => desk.set({ fsWins: [] })),
+    () => ok() && document.body.classList.remove('fs-open'),
+    () => ok() && lockScroll(false),
+    () => ok() && sky.hold(false),
+  ]);
+}
+/* 打开走完、切换走完：留下 keep 那个窗口，别的藏起来，卸载放进尾巴。没有要走的（普通的打开）就什么都不用做 */
+function keepOnly(keep: number) {
+  for (const w of winEls()) {
+    if (Number(w.dataset.key) === keep) unmorphSoft(w);
+    else hide(w);
+  }
+  stageEl().classList.remove('is-switching');
+  if (desk.get().fsWins.some((x) => x.key !== keep))
+    startTail([
+      () => flushSync(() => desk.set({ fsWins: desk.get().fsWins.filter((x) => x.key === keep) })),
+    ]);
 }
 
 export function openFull(id: string, params?: FullParams): void {
   if (!getDef(id)) return;
+  flushTail();
   const s = desk.get();
   if (s.full) {
     if (s.full.id === id) {
@@ -179,6 +247,7 @@ export function openFull(id: string, params?: FullParams): void {
   const key = ++fsKey;
   const clone = S && anim && face ? cloneFace(face, S) : null;
   const gap = scrollbarWidth();
+  /* fs-open 一加，styles/app.css 里按类名的那条规则就把桌面（.app）里循环不停的动画停下，一去就接着走（开发模式下 dev/loop-anim-check.ts 查漏） */
   document.body.classList.add('fs-open');
   lockScroll(true, gap);
   sky.hold(true);
@@ -228,7 +297,7 @@ export function openFull(id: string, params?: FullParams): void {
    副本带着入场的，真卡片也带着入场状态出现（这一帧不走过渡）；之后 lit.ts 按鼠标此刻的位置重算：还在上面就保持，移开了就平滑退场。
    在 settleFs 里调（副本还没拿掉，和露出真卡片是同一个任务，同一帧） */
 function revealLit(m: MorphRec) {
-  if (document.body.classList.contains('fs-open')) return; // 没有真的退出来（又打开了）
+  if (desk.get().full) return; // 没有真的退出来（又打开了）
   for (const L of m.layers) {
     if (L.el.dataset.clone !== '1' || !cardOf(L.el)?.hasAttribute('data-lit-in')) continue;
     const face = deskFace(L.el.dataset.id ?? '');
@@ -249,25 +318,21 @@ const stageEl = () => document.getElementById('fs-stage')!;
 /* 到达一端：dir 为 1 留下终点那个窗口，为 0 留下起点那个（打开的起点是「没有」，也就是整个关掉） */
 function settleFs(m: MorphRec, dir: 0 | 1) {
   const info = fsInfo.get(m)!;
-  for (const w of winEls()) unmorph(w);
+  /* 交接那一帧不强制读样式：留下的窗口去 is-morphing 用 unmorphSoft，要走的窗口（关闭走完、打开退回起点、切换里旧的那个）藏起来，不用管它的边框和阴影 */
   if (m.kind === 'close') {
     fsMorph = null;
     if (dir === 1) finishClose(fsSeq);
+    else for (const w of winEls()) unmorphSoft(w);
   } else if (m.kind === 'open') {
-    if (dir === 1) {
-      desk.set({ fsWins: desk.get().fsWins.filter((x) => x.key === info.endKey) });
-      stageEl().classList.remove('is-switching');
-      fsMorph = null;
-    } else {
-      fsMorph = null;
-      finishClose(fsSeq);
+    fsMorph = null;
+    if (dir === 1) keepOnly(info.endKey);
+    else {
       revealLit(m);
+      finishClose(fsSeq);
     }
   } else {
-    const keep = dir === 1 ? info.endKey : info.startKey;
-    desk.set({ fsWins: desk.get().fsWins.filter((x) => x.key === keep) });
-    stageEl().classList.remove('is-switching');
     fsMorph = null;
+    keepOnly(dir === 1 ? info.endKey : info.startKey!);
   }
   for (const f of info.waiters) f();
 }
@@ -299,6 +364,7 @@ export function closeFull() {
       }),
     );
   }
+  flushTail();
   desk.set({ full: null });
   const seq = ++fsSeq;
   if (!motionOn()) {
