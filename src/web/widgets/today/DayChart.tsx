@@ -17,7 +17,7 @@ import {
    - 鼠标移上去：这一小时一道竖线、一个点、一枚小标签「N 点 · M」（只到现在这一小时），右上角的两枚淡下去。
    坐标全由 chart.ts 的 dayChartGeometry 算，这里只管量图的实际大小、把它们摆成 SVG。图跟着容器的实际大小画（1 个单位 = 1 个 CSS 像素）；
    容器是 display: none 时量到 0，什么都不画。样式在 styles/today-full.css。
-   渐变的 id 用 useId 生成：形变的副本里 id 会被摘掉，引用仍然指向页面上真身的那一份，副本是静态的，不受影响。 */
+   渐变的 id 用 useId 生成：同一页上可以同时有几份。 */
 export function DayChart({
   hours: hoursIn,
   now: nowIn,

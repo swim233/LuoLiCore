@@ -19,13 +19,13 @@ interface Frame {
   step: number;
   ended: boolean;
 }
-function run(times: number[], o: { meter?: FrameMeter; uncapped?: boolean; freeze?: number } = {}) {
+function run(times: number[], o: { meter?: FrameMeter; freeze?: number } = {}) {
   const c: Clock = { p: 0 };
   const meter = o.meter ?? new FrameMeter();
   const out: Frame[] = [];
   for (const t of times) {
     const before = c.seg?.e ?? 0;
-    advance(c, t, { auto: AUTO, meter, uncapped: o.uncapped, freeze: o.freeze });
+    advance(c, t, { auto: AUTO, meter, freeze: o.freeze });
     out.push({ p: c.p, step: ((c.seg?.e ?? 0) - before) * 1000, ended: !!c.ended });
   }
   return { c, out, meter };
@@ -127,8 +127,7 @@ describe('时钟：卡住时画面停住，卡完接着走', () => {
     ];
     const { out } = run(t);
     const jump = out[8].p - out[7].p;
-    const uncapped = run(t, { uncapped: true }).out;
-    expect(uncapped[8].p - uncapped[7].p).toBeGreaterThan(3 * jump);
+    expect(out[8].step).toBeCloseTo(34, 6);
     expect(jump).toBeLessThan(0.2);
   });
 
@@ -138,12 +137,6 @@ describe('时钟：卡住时画面停住，卡完接着走', () => {
     expect(capOf(1000 / 240)).toBeCloseTo((2.2 * 1000) / 240, 9);
     expect(capOf(2)).toBe(8);
     expect(capOf(1000 / 30)).toBe(34);
-  });
-
-  it('?clock=time（uncapped）：一帧不设上限，按走过的时间推进', () => {
-    const t = [...beats(8, HZ60), 5000 + 7 * HZ60 + 150];
-    const { out } = run(t, { uncapped: true });
-    expect(out[8].step).toBeCloseTo(150, 6);
   });
 });
 

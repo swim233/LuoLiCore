@@ -1,6 +1,7 @@
 import { cssRGB } from '@luoli/ui/util';
 import { faces } from './faces';
 import type { FrameSpec, Halo, Rect } from './morph';
+import { CLONE_ID, refsOf, renameRefs } from './clone-ids';
 
 /* 部件在桌面上的卡片：.w 是外层（位置），.w-card 是里面的光面。没有卡片的部件（此刻、设置）是 null */
 export interface Face {
@@ -60,8 +61,8 @@ function litRing(cs: CSSStyleDeclaration): string {
   return `rgba(${hue[0]}, ${hue[1]}, ${hue[2]}, ${hue[3] * share})`;
 }
 
-/* 光面外面的亮边：一圈 1 像素的线（ring）加一团光晕（glow），颜色都是窗口此刻的光的颜色（--ll-lit-hue）占几成（库的 lit.css 里同样的算法）。
-   入场着的（鼠标在卡片里，data-lit-in）取 -in 的那一档。形变的外框带着它，两头的亮边才接得上 */
+/* 光面的亮边：外面一圈 1 像素的线（ring）加一团光晕（glow），里面上沿的一道高光（top），颜色都是窗口此刻的光的颜色（--ll-lit-hue）占几成（库的 lit.css 里同样的算法）。
+   入场着的（鼠标在卡片里，data-lit-in）取 -in 的那一档。形变的外框带着它们，两头的亮边才接得上 */
 function litHalo(inner: HTMLElement, cs: CSSStyleDeclaration): Halo | undefined {
   const hue = rgbaOf(cs.getPropertyValue('--ll-lit-hue').trim());
   if (!hue) return undefined;
@@ -71,6 +72,7 @@ function litHalo(inner: HTMLElement, cs: CSSStyleDeclaration): Halo | undefined 
   return {
     ring: at(share('--ll-lit-halo-ring' + lit)),
     glow: at(share('--ll-lit-halo-glow' + lit)),
+    top: at(share('--ll-lit-line-top-hue' + lit)),
   };
 }
 
@@ -93,6 +95,15 @@ export function frameAt(inner: HTMLElement, r: Rect, opacity = 1): FrameSpec {
     halo: litHalo(inner, cs),
     opacity,
   };
+}
+/* 入场着的卡片真正画在哪一行像素上（外框起点用它）：浏览器先把平时的位置吸附到设备像素（没有变换的元素这样画），入场的上移是 transform、不吸附，
+   画出来是「吸附后的平时位置 + 上移」。getBoundingClientRect 给的是「没吸附的平时位置 + 上移」，在小数缩放（125%）下差最多半个设备像素，
+   外框的上沿高光和亮边就和真卡片差半行像素。大小不动：复制层和外框起点一样大，内容不被缩放 */
+export function drawnRect(face: Face, r: Rect): Rect {
+  const R0 = face.el.getBoundingClientRect();
+  const d = window.devicePixelRatio || 1;
+  const q = (v: number) => Math.round(v * d) / d;
+  return { ...r, left: q(R0.left) + (r.left - R0.left), top: q(R0.top) + (r.top - R0.top) };
 }
 /* 至少一半在视口里，才从它那里长出来、落回它那里；否则从窗口中间淡入淡出 */
 export function onScreen(r: Rect | null) {
@@ -192,11 +203,33 @@ type CloneEl = HTMLElement & {
   _scrolls: [number, number, number][];
   _restore?: () => void;
 };
+/* 副本里的 id：被 url(#…)、href="#…" 引用的（SVG 的渐变、蒙版、图案）改成副本自己的，引用跟着改；其余摘掉，不和真身重复。
+   不改的话副本的引用指向真卡片里的那一份：形变时真卡片带着 data-lifted，里面每个元素都是 visibility: hidden !important，蒙版里的内容也看不见，整个蒙版是空的，被蒙住的面（今日概况曲线下面的点阵）就画不出来。
+   引用只出现在 SVG 里，只查 SVG 里的元素；点击那一刻在同步的路径上，卡片里没有 id 时什么都不查 */
+function ownIds(c: HTMLElement) {
+  const withId = [c, ...Array.from(c.querySelectorAll<Element>('[id]'))].filter((n) => n.id);
+  if (!withId.length) return;
+  const ids = new Set(withId.map((n) => n.id));
+  const svg = Array.from(c.querySelectorAll<Element>('svg, svg *'));
+  const refs = new Set<string>();
+  for (const n of svg)
+    for (const a of Array.from(n.attributes))
+      for (const id of refsOf(a.name, a.value)) refs.add(id);
+  for (const n of withId) {
+    if (refs.has(n.id)) n.id += CLONE_ID;
+    else n.removeAttribute('id');
+  }
+  for (const n of svg)
+    for (const a of Array.from(n.attributes)) {
+      if (a.name === 'id') continue;
+      const v = renameRefs(a.name, a.value, ids);
+      if (v !== a.value) n.setAttribute(a.name, v);
+    }
+}
 export function cloneFace(face: Face, r: Rect): CloneEl {
   const src = face.el;
   const c = src.cloneNode(true) as CloneEl;
-  c.removeAttribute('id');
-  c.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+  ownIds(c);
   c.removeAttribute('data-lifted');
   c.classList.add('is-frozen', 'is-morphing');
   /* 光面（卡片）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色、上移）。复制层留着 data-lit-in，

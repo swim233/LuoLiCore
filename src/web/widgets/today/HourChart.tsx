@@ -6,7 +6,7 @@ import { chartGeometry } from './chart';
    全屏里带刻度的图是 DayChart.tsx。坐标全由 chart.ts 的纯函数算，这里只管量图的实际大小、把它们摆成 SVG。
    图跟着容器的实际大小画（ResizeObserver 量，1 个单位 = 1 个 CSS 像素），不是拉伸一张定死尺寸的图：字、线宽、点的大小不变形。
    容器是 display: none 时量到 0，什么都不画。样式在 styles/card-today.css。
-   渐变、蒙版的 id 用 useId 生成：同一页上可以同时有几份（形变的副本里 id 会被摘掉，引用仍然指向页面上真身的那一份，副本是静态的，不受影响）。 */
+   渐变、蒙版的 id 用 useId 生成：同一页上可以同时有几份（形变的副本里这些 id 换成副本自己的、引用跟着改，见 shell/clone-ids.ts）。 */
 export function HourChart({ hours, now }: { hours: readonly number[]; now: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });

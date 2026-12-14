@@ -9,6 +9,7 @@ import { DESK_IDS, desk, getDef, hooks } from './desk';
 import {
   cloneFace,
   deskFace,
+  drawnRect,
   frameAt,
   onScreen,
   occluded,
@@ -244,6 +245,7 @@ export function openFull(id: string, params?: FullParams): void {
   let S = face ? rectOf(face.inner.getBoundingClientRect()) : null;
   if (!face || !onScreen(S) || occluded(face, S!)) S = null;
   const from = S && face ? frameAt(face.inner, S) : null;
+  if (from && face && face.inner.hasAttribute('data-lit-in')) from.drawn = drawnRect(face, S!);
   const key = ++fsKey;
   const clone = S && anim && face ? cloneFace(face, S) : null;
   const gap = scrollbarWidth();

@@ -110,8 +110,6 @@ export interface AdvanceOpts {
   auto?: { to: number; dur: number; ease: (u: number) => number };
   /** 冻住（?freeze）：大于等于 0 时进度停在这个值，时钟不走 */
   freeze?: number;
-  /** 一帧不设上限（?clock=time，留给对比） */
-  uncapped?: boolean;
   meter: FrameMeter;
 }
 /** 这一帧（时间 now，毫秒）时钟往前走一步，得到这一帧要画的进度 c.p；走到终点就标记 c.ended */
@@ -125,7 +123,7 @@ export function advance(c: Clock, now: number, o: AdvanceOpts) {
     return;
   }
   const interval = o.meter.interval();
-  let dt = o.uncapped ? raw : Math.min(raw, capOf(interval));
+  let dt = Math.min(raw, capOf(interval));
   if (o.auto && !c.started) {
     startSeg(c, o.auto.to, o.auto.dur, o.auto.ease);
     c.first = true;
