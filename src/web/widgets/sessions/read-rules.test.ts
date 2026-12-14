@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { readTarget } from './read-rules';
+import type { ReadState } from './read-rules';
+
+/** 满足全部条件的状态：停稳了、在前台、在最底下、最后一条 50、已读到 40、50 已经取到 */
+const ready: ReadState = {
+  atBottom: true,
+  lastSeq: 50,
+  readSeq: 40,
+  loadedSeq: 50,
+  visible: true,
+  settled: true,
+};
+const with_ = (over: Partial<ReadState>): ReadState => ({ ...ready, ...over });
+
+describe('什么时候把会话标成已读', () => {
+  it('停稳了、在前台、滚到最底下、已读位置落后：标到最后一条', () => {
+    expect(readTarget(ready)).toBe(50);
+  });
+
+  it('打开、切换过来、还原的形变还没走完（或这个窗口不是现在的全屏窗口）：不标，哪怕已经在最底下', () => {
+    expect(readTarget(with_({ settled: false }))).toBeNull();
+  });
+
+  it('标签页不在前台：不标', () => {
+    expect(readTarget(with_({ visible: false }))).toBeNull();
+  });
+
+  it('没滚到最底下：不标，只看了上面几条不算', () => {
+    expect(readTarget(with_({ atBottom: false }))).toBeNull();
+  });
+
+  it('会话里没有消息：不标', () => {
+    expect(readTarget(with_({ lastSeq: null, readSeq: 0, loadedSeq: 0 }))).toBeNull();
+  });
+
+  it('已读位置已经到了最后一条（或更后）：不标，已读只往前走', () => {
+    expect(readTarget(with_({ readSeq: 50 }))).toBeNull();
+    expect(readTarget(with_({ readSeq: 60 }))).toBeNull();
+  });
+
+  it('页面里还没取到最后一条：不标，没看到最后一条不能说读到了', () => {
+    expect(readTarget(with_({ loadedSeq: 49 }))).toBeNull();
+    expect(readTarget(with_({ loadedSeq: 0 }))).toBeNull();
+  });
+});

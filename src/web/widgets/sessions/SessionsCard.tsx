@@ -12,12 +12,13 @@ import type { CardProps } from '../types';
 import { ConvAvatar, ConvRowButton, KIND_LABEL, convsOf, emptyOf, lightUp } from './ConvList';
 import { PreviewLog } from './PreviewLog';
 import { previewOf } from './preview-rules';
-import { pickPreview, sessState } from './sessionsState';
+import { openFromCard, pickPreview, sessState } from './sessionsState';
 
 /* 「会话」在桌面上的卡片（左边两列、四行）：左边 340 是全部会话的列表（两行的行：头像、标题、最后一条的预览、时间、未读数；列表放不下时这一列自己滚），
    右边是选中会话的预览（最上面一行是头像、标题、种类、「在全屏中打开」，下面是最近的消息，PreviewLog.tsx）。样式在 styles/card-sessions.css。
    - 预览哪个：刚打开是排在最前面、有未读的，没有未读就是最近有消息的；之后是用户点过的（preview-rules.ts 的 previewOf）；
    - 单击一行：换预览；双击一行、点「在全屏中打开」：进会话全屏并选中它；点卡片的别处进全屏时选中预览着的这个；
+     从卡片进全屏的这几种都把预览定在这个会话上（sessionsState.ts 的 openFromCard），读完还原回来卡片还是它；
    - 看预览不算已读（已读只在全屏里滚到最底下时前进）；
    - 有新用户消息：那一行亮一下，选中的就是这个会话时预览里新消息淡入、上推。 */
 
@@ -50,7 +51,10 @@ export function SessionsCard({ handle }: CardProps) {
       }),
     [],
   );
-  const open = (id: string) => handle.openFull('sessions', { convId: id });
+  const open = (id: string) => {
+    openFromCard(id);
+    handle.openFull('sessions', { convId: id });
+  };
   if (!convs.length) return <div className="dk-note">{emptyOf(phase, true)}</div>;
   return (
     <div className="dk-sess">

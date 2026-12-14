@@ -12,6 +12,7 @@ import { motionOn } from '@luoli/ui/motion';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
 import { desk } from '../../state/desk';
+import { motionBusy, morphStore } from '../../shell/morph';
 import { useBusRev } from '../../model/rev';
 import { db } from '../../model/db';
 import { link, useLinkPhase } from '../../model/link';
@@ -22,11 +23,13 @@ import type { MsgRow, Segment } from '../../model/types';
 import { useAssistantName } from '../../model/who';
 import { LogMsg, LogNew, LogNote, peerOf } from './LogParts';
 import { headOf } from './preview-rules';
+import { readTarget } from './read-rules';
 
 /* 时间线：聊天气泡、段分隔与摘要、折叠的工具调用和思考内容。用 @tanstack/react-virtual 排（动态高度，贴底）。
    数据按需取：打开会话时取最近一批（有未读就一次取到分隔线那条），滚到顶部时取更早的一批。
    打开时：有未读（未读数大于 0）停在分隔线「以下是新消息」那里，它在已读位置之后的第一条消息前面，不管是谁发的；没有未读就到底，不画分隔线。
    滚到最底下才算看过：已读位置落后于最后一条消息就标已读，不管未读数是不是 0（只有洛璃新回复的会话，已读位置也要往前走）。
+   打开、切换过来的形变走完才算（判定见 read-rules.ts）：打开到一半退回的不算；形变走完的下一帧再查一次（那一刻没有滚动事件）。
    放在主栏里（库的 Col、ColScroll）：时间线自己就是主栏的滚动区，栏头盖在上面，内容从它下面滚过去（VirtualLog 的 underHead）。
    气泡、事件、头像、「以下是新消息」用的零件和桌面卡片的预览同一套（LogParts.tsx）。 */
 const SEG_REASON = {
@@ -206,20 +209,38 @@ export function Timeline({ convId }: { convId: string | null }) {
     if (!c || i?.state !== 'ready' || link.get().phase !== 'ready') return;
     const { atBottom, nearTop } = scroll.current;
     if (nearTop && i.hasMore && i.older === 'idle') getSource().loadOlder(convId);
-    const last = c.last;
-    if (
-      atBottom &&
-      last &&
-      c.readSeq < last.seq &&
-      (db.msgs(convId).at(-1)?.seq ?? 0) >= last.seq &&
-      document.visibilityState === 'visible'
-    )
-      getSource().markRead(convId, last.seq);
+    const seq = readTarget({
+      atBottom,
+      lastSeq: c.last?.seq ?? null,
+      readSeq: c.readSeq,
+      loadedSeq: db.msgs(convId).at(-1)?.seq ?? 0,
+      visible: document.visibilityState === 'visible',
+      settled: desk.get().full?.id === 'sessions' && !motionBusy(),
+    });
+    if (seq !== null) getSource().markRead(convId, seq);
   };
+  /* 形变（打开、切换过来、还原）走完以后主动再查一次：停稳的那一刻没有滚动事件。晚一帧：交接那一帧不挤别的活 */
+  const checkRef = useRef(check);
+  checkRef.current = check;
+  useEffect(() => {
+    let raf = 0;
+    const off = morphStore.subscribe(() => {
+      if (motionBusy() || raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        checkRef.current();
+      });
+    });
+    return () => {
+      off();
+      cancelAnimationFrame(raf);
+    };
+  }, []);
   const onScrollState = (s: ScrollState) => {
     scroll.current = s;
     if (convId) leftAt = s.view ? { conv: convId, ...s.view } : null;
-    check();
+    /* 放一拍再查：窗口挂上和起形变在同一个同步调用里（actions.ts 的 openFull、switchFull），挂上时的第一次报告早于形变，那时看不到形变 */
+    queueMicrotask(check);
   };
   useEffect(() => {
     document.addEventListener('visibilitychange', check);

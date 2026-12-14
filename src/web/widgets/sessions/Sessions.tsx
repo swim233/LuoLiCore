@@ -12,7 +12,7 @@ import { useBusRev } from '../../model/rev';
 import { SessionsCard } from './SessionsCard';
 import { previewOf, unreadTotal } from './preview-rules';
 import { ConvList, convsOf, emptyOf, KIND_LABEL, lightUp } from './ConvList';
-import { dropGone, pickConv, sessState } from './sessionsState';
+import { dropGone, openPreviewed, pickConv, sessState } from './sessionsState';
 import { Timeline } from './Timeline';
 import { RelatedCol } from '../related/RelatedCol';
 import { getDef, hueOf } from '../../state/desk';
@@ -132,11 +132,8 @@ export const SESSIONS_DEF: WidgetDef = {
       </Tag>
     ) : null;
   },
-  /* 点卡片进全屏：全屏里选中卡片上预览着的那个会话 */
-  beforeCardOpen() {
-    const id = previewOf(db.sorted(), sessState.get().pv);
-    if (id) pickConv(id);
-  },
+  /* 点卡片进全屏：全屏里选中卡片上预览着的那个会话，卡片的预览也定在它上面 */
+  beforeCardOpen: openPreviewed,
   Card: SessionsCard,
   View: FullView,
 };
