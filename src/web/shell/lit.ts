@@ -40,6 +40,17 @@ function apply(card: HTMLElement) {
   flip(card, ATTR, (s.ptr || s.focus) && !litBlocked() && !dimmed());
 }
 
+/** 带着入场状态直接出现，这一帧不走过渡。形变退回起点、副本拿掉、真卡片露出来的那一帧用：副本停在入场的样子，
+    真卡片也要一样（形变一开始入场就被拿掉了，不处理的话露出来的是平时的样子，当场下沉 2 像素、光和亮边暗一档，过一会儿又自己升起来）。
+    之后照常：挡着入场的事结束以后 reconcile 按鼠标此刻的位置重算，鼠标还在上面就保持，移开了就走平常的退场（有过渡）。
+    wrap 是外层 .w（它里面的东西这一帧都关过渡；它自己的 ::before 光晕不关：副本的最后一帧里没有入场时那一大团阴影，让它淡入，不当场冒出来），card 是里面的 .w-card */
+export function enterAtOnce(wrap: HTMLElement, card: HTMLElement) {
+  wrap.classList.add('no-tr');
+  card.setAttribute(ATTR, '');
+  void getComputedStyle(card).transform;
+  wrap.classList.remove('no-tr');
+}
+
 type Ptr = ReactPointerEvent<HTMLElement>;
 /* 处理函数挂在 .w（部件外层，位置不动）上，入场的状态加在它里面的 .w-card 上。
    不挂在 .w-card 上：入场时卡片上移 2 像素，鼠标停在卡片最下面那 1～2 像素时，卡片一上移鼠标就出去了，退场落回来又进来，来回抖；

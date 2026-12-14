@@ -18,6 +18,7 @@ import {
 } from '../shell/faceUtil';
 import type { Face } from '../shell/faceUtil';
 import { faces, fsFace } from '../shell/faces';
+import { enterAtOnce } from '../shell/lit';
 import type { LayerSpec, MorphRec } from '../shell/morph';
 import {
   applyNow,
@@ -159,11 +160,12 @@ export function openFull(id: string, params?: FullParams): void {
   const seq = ++fsSeq;
   const anim = motionOn();
   const face = deskFace(id);
-  let S = face ? rectOf(face.el.getBoundingClientRect()) : null;
+  /* 起点取卡片（.w-card）此刻的矩形，不取外层 .w 的：鼠标在卡片上时它已经入场、上移了 2 像素，外框和复制层都要落在它现在的位置 */
+  let S = face ? rectOf(face.inner.getBoundingClientRect()) : null;
   if (!face || !onScreen(S) || occluded(face, S!)) S = null;
   const from = S && face ? frameAt(face.inner, S) : null;
   const key = ++fsKey;
-  const clone = S && anim && face ? cloneFace(face) : null;
+  const clone = S && anim && face ? cloneFace(face, S) : null;
   document.body.classList.add('fs-open');
   lockScroll(true);
   sky.hold(true);
@@ -208,6 +210,19 @@ export function openFull(id: string, params?: FullParams): void {
   fsMorph = rec;
 }
 
+/* 打开的形变退回起点（打开到一半又关、一路退回），副本拿掉、桌面上的真卡片露出来：副本停在入场的样子（复制那一刻鼠标在卡片上），
+   而形变一开始真卡片的入场就被 lit.ts 拿掉了，露出来的是平时的样子，当场下沉 2 像素、光和亮边暗一档。
+   副本带着入场的，真卡片也带着入场状态出现（这一帧不走过渡）；之后 lit.ts 按鼠标此刻的位置重算：还在上面就保持，移开了就平滑退场。
+   在 settleFs 里调（副本还没拿掉，和露出真卡片是同一个任务，同一帧） */
+function revealLit(m: MorphRec) {
+  if (document.body.classList.contains('fs-open')) return; // 没有真的退出来（又打开了）
+  for (const L of m.layers) {
+    if (L.el.dataset.clone !== '1' || !cardOf(L.el)?.hasAttribute('data-lit-in')) continue;
+    const face = deskFace(L.el.dataset.id ?? '');
+    if (face) enterAtOnce(face.el, face.inner);
+  }
+}
+
 /* 一次全屏形变里涉及的窗口：起点那个（打开时没有）、终点那个。中途改道会有第三个，终点换成它 */
 interface FsInfo {
   startKey: number | null;
@@ -233,6 +248,7 @@ function settleFs(m: MorphRec, dir: 0 | 1) {
     } else {
       fsMorph = null;
       finishClose(fsSeq);
+      revealLit(m);
     }
   } else {
     const keep = dir === 1 ? info.endKey : info.startKey;
@@ -290,7 +306,7 @@ export function closeFull() {
   const F = rectOf(w.getBoundingClientRect());
   const A = frameAt(card, F);
   const B = T && face ? frameAt(face.inner, T) : frameAt(card, shrinkRect(F, 0.9), 0);
-  const clone = T && face ? cloneFace(face) : null;
+  const clone = T && face ? cloneFace(face, T) : null;
   w.classList.add('is-morphing');
   const layers: LayerSpec[] = [lay(w, F, 'out', { tgt: card, blur: T ? 12 : 8 })];
   if (clone && face) {

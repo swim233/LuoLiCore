@@ -12,10 +12,18 @@
   padding: var(--ll-space-12) max(var(--ll-space-24), env(safe-area-inset-right, 0px))
     var(--ll-space-24) max(var(--ll-space-24), env(safe-area-inset-left, 0px));
 }
-.desk {
-  --dk-gap: 16px;
+/* 卡片里面认的变量和版面，形变的复制层（.mf-layers，里面是 faceUtil.ts 的 cloneFace 复制出来的卡片）也要认：
+   复制层里的卡片和桌面上的一模一样，形变两头交接的那一帧才看不出换了东西。桌面格子自己的（位置、光晕、入场的过渡、手形光标）只在 .desk 里 */
+:is(.desk, .mf-layers) {
   --dk-head-h: 44px;
   --dk-ink: -0.028em; /* 大数字左边的字形空白的光学修正：字的墨迹贴在 20 的线上，不是字框 */
+}
+:is(.desk, .mf-layers) .w-card.ll-lit {
+  display: flex;
+  flex-direction: column;
+}
+.desk {
+  --dk-gap: 16px;
   isolation: isolate;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -69,8 +77,6 @@
     box-shadow 0.5s ease;
 }
 .desk .w-card.ll-lit {
-  display: flex;
-  flex-direction: column;
   cursor: pointer;
   --pulse-base: 0 0 0 1px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-ring), transparent);
   box-shadow: var(--pulse-base);

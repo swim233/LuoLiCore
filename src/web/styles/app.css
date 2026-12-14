@@ -289,6 +289,8 @@ body::before {
 .w.is-morphing {
   border-radius: var(--ll-radius-lit);
 }
+/* 复制层里的卡片：底色、边线、阴影交给外框画，自己不过渡、不动。复制那一刻卡片入场上移的 2 像素也不靠卡片自己的 transform（这里压成 none），
+   复制层本身放在上移以后的位置（faceUtil.ts 的 cloneFace） */
 .is-morphing > .w-card {
   background-color: transparent !important;
   border-color: transparent !important;
@@ -308,10 +310,7 @@ body::before {
 .is-morphing > .w-card > * {
   transition: none !important;
 }
-/* 复制那一刻卡片是入场的：上移的 2 像素也带着；外面的光晕在 .w::before 上，复制层不带（被 .is-morphing 的 overflow 裁掉），形变的外框自己画亮边（shell.ts） */
-.is-morphing > .w-card[data-lit-in] {
-  transform: translateY(-2px) !important;
-}
+/* 外面的光晕在 .w::before 上，复制层不带，形变的外框自己画亮边（shell.ts） */
 .is-morphing::before {
   display: none;
 }

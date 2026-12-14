@@ -183,30 +183,42 @@ function scrollDrivenOpacity(a: Animation): number | null {
   return null;
 }
 
-/* 复制一份桌面上的部件当形变用的内容层：滚动位置、正在跑的动画此刻的样子都照搬，第一帧和原来的一模一样 */
+/* 复制一份桌面上的部件当形变用的内容层：滚动位置、正在跑的动画此刻的样子都照搬，第一帧和原来的一模一样。
+   r 是复制层要放的位置：打开时是卡片（.w-card）此刻的矩形（入场上移的 2 像素已经算在里面，里面的卡片不再自己上移），
+   还原时是卡片平时的位置。外层 .w 的行内样式（光的颜色、圆心、周期，见 litVars.ts）原样留着，只改定位的几项 */
 /* 复制出来的内容层，带着形变要用的几个临时属性：起点的矩形、各处的滚动位置、挂上页面后补滚动位置的函数 */
 type CloneEl = HTMLElement & {
   _rect: Rect;
   _scrolls: [number, number, number][];
   _restore?: () => void;
 };
-export function cloneFace(face: Face): CloneEl {
-  const src = face.el,
-    r = src.getBoundingClientRect();
+export function cloneFace(face: Face, r: Rect): CloneEl {
+  const src = face.el;
   const c = src.cloneNode(true) as CloneEl;
   c.removeAttribute('id');
   c.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
   c.removeAttribute('data-lifted');
   c.classList.add('is-frozen', 'is-morphing');
   /* 光面（卡片）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色、上移）。复制层留着 data-lit-in，
-     复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光、位置都不跳；
+     复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光、位置都不跳
+     （上移的 2 像素不靠卡片自己的 transform，复制层本身就放在上移以后的位置，见上面的 r）；
      之后随内容层一起淡出，不再收回去，也不会再入场（复制层不响应鼠标，lit.ts 也不碰它）。亮一下是一段动画，复制层不带，停在平时的亮度 */
   c.querySelectorAll('[data-lit-flash]').forEach((n) => n.removeAttribute('data-lit-flash'));
   c.setAttribute('aria-hidden', 'true');
   c.inert = true;
   c.dataset.clone = '1';
-  c.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;z-index:auto;`;
-  c._rect = rectOf(r);
+  /* 光的颜色在桌面上过渡 0.9 秒：复制那一刻过渡到一半的话，复制层取此刻的值（复制层上的过渡都关着），不取过渡的终点 */
+  const hue = getComputedStyle(src).getPropertyValue('--ll-lit-hue');
+  if (hue) c.style.setProperty('--ll-lit-hue', hue);
+  Object.assign(c.style, {
+    position: 'fixed',
+    left: `${r.left}px`,
+    top: `${r.top}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+    zIndex: 'auto',
+  });
+  c._rect = { ...r };
   const pathOf = (n: Node | null) => {
     const p: number[] = [];
     while (n && n !== src) {
@@ -238,7 +250,7 @@ export function cloneFace(face: Face): CloneEl {
   });
   c._scrolls = scrollsOf(src);
   /* 滚动位置要等复制层挂到页面上之后才能设（MorphWrap 把它挂进内容层容器后调用）。
-     所有用复制层的形变（桌面重排、全屏打开、全屏关闭）都靠它，所以放在 cloneFace 里，不让哪一处漏调 */
+     所有用复制层的形变（全屏打开、全屏关闭）都靠它，所以放在 cloneFace 里，不让哪一处漏调 */
   c._restore = () => restoreScrolls(c, c._scrolls);
   return c;
 }
