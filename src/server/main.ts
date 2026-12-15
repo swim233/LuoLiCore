@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   builtinPromptsDir,
@@ -13,6 +13,7 @@ import {
   type Storage,
 } from '../core/index.js';
 import { createRequester, type Requester } from '../net/index.js';
+import { dataPaths } from '../shared/config.js';
 import { createLogger } from '../shared/logger.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import type { startTelegram } from '../telegram/app.js';
@@ -29,10 +30,11 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
-import { installPluginHooks } from './plugin-host/hooks.js';
+import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import { createPluginHost } from './plugin-host/host.js';
 import { listPluginDirs } from './plugin-host/modules.js';
 import { createToolkit } from './plugin-host/toolkit.js';
+import { watchPlugins } from './plugin-host/watch.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
@@ -45,6 +47,7 @@ import { createConnectionTest } from './settings/connection.js';
 import { createProbe } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
 import { keptKeyNotices } from './settings/layout.js';
+import type { DefineResult } from './settings/settings.js';
 import {
   conversationSource,
   followRequestLog,
@@ -96,16 +99,38 @@ const coreToolNames = coreCatalog.catalog
   })
   .map(({ name }) => name);
 
+// 日志要等设置合并好才建（每行带模型地址、要抹的秘密）：在那之前要记的（插件的宿主找插件时记的等）先排着，
+// 建好以后补记
+const earlyLogs: Array<(logger: Logger) => void> = [];
+
 /** 仓库的 plugins/：一个插件一个目录 */
 const repoPluginsDir = fileURLToPath(new URL('../../plugins/', import.meta.url));
-// 插件引的 @luoli/plugin-api 照这里的 ../plugin-api.js 解析（见 plugin-host/hooks.ts）
+/**
+ * 数据目录的 plugins/（ADR-0030）：数据库所在目录下（LUOLI_DB 是启动项，这时就定了），一个插件一个目录。没有就建
+ * （连同一份 type: module 的 package.json）；建不了时没有数据目录的插件（记日志；数据库多半也打不开，后面会报）
+ */
+const dataPluginsDir = resolve(join(dirname(dataPaths(process.env).dbPath), 'plugins'));
+const dataPluginsReady = (() => {
+  try {
+    prepareDataPluginsDir(dataPluginsDir);
+    return true;
+  } catch (error) {
+    earlyLogs.push((l) => l.error({ error: (error as Error).message }, 'plugins.data_dir_failed'));
+    return false;
+  }
+})();
+// 插件引的 @luoli/plugin-api、zod、cordis 照这里的解析：和核心服务用的是同一份（见 plugin-host/hooks.ts）。数据目录
+// 的插件改了文件以后带新的版本号重新导入，它引自己目录里的文件也跟着换。找插件、盯目录都用这里给的路径；路径里有
+// 符号链接时，钩子照给的路径和真实路径都认
 installPluginHooks({
-  roots: [new URL('../../plugins/', import.meta.url).href],
-  bare: { '@luoli/plugin-api': { specifier: '../plugin-api.js', parentURL: import.meta.url } },
+  roots: [repoPluginsDir, dataPluginsDir],
+  bare: {
+    '@luoli/plugin-api': { specifier: '../plugin-api.js', parentURL: import.meta.url },
+    zod: { specifier: 'zod', parentURL: import.meta.url },
+    cordis: { specifier: 'cordis', parentURL: import.meta.url },
+  },
 });
 
-// 日志要等设置合并好才建（每行带模型地址、要抹的秘密）：插件的宿主找插件时记的先排着，建好以后补记
-const earlyLogs: Array<(logger: Logger) => void> = [];
 const ready: { logger?: Logger } = {};
 const pluginLogger: Logger = {
   info: (fields, msg) =>
@@ -120,6 +145,18 @@ const pluginLogger: Logger = {
 // 一起在开始收请求之前打出
 const host = createPluginHost({
   dirs: listPluginDirs(repoPluginsDir),
+  ...(dataPluginsReady ? { dataRoot: dataPluginsDir } : {}),
+  // 数据目录的插件重新加载：排在设置的修改那一串里，换表照宿主此刻的插件和此刻的工具（见 definitionsWith）
+  reloading: (task) =>
+    settings.exclusive((define) =>
+      task(() => {
+        const { dropped, claimed } = define(definitionsWith(toolkit.catalog()));
+        reportDropped(dropped);
+        if (claimed.length > 0) {
+          void migrateSettingsFile(settings).then((line) => console.error(line));
+        }
+      }),
+    ),
   settings: () => settings,
   feeds: () => feeds,
   logger: pluginLogger,
@@ -214,11 +251,11 @@ for (const line of [...loadLines, ...startLines]) console.error(redact(line));
  * 从最外层认领了老的写法的项时照新的写法重写一次设置文件
  */
 const droppedReported = new Set<string>();
-async function syncSettings(catalog: ToolCatalog): Promise<void> {
-  const { dropped, claimed } = await settings.define([
-    ...host.settingDefinitions(),
-    ...toolSwitchDefinitions(catalog.switches),
-  ]);
+const definitionsWith = (catalog: ToolCatalog) => [
+  ...host.settingDefinitions(),
+  ...toolSwitchDefinitions(catalog.switches),
+];
+function reportDropped(dropped: DefineResult['dropped']): void {
   for (const { source, name, problem } of dropped) {
     if (droppedReported.has(`${source}:${name}`)) continue;
     droppedReported.add(`${source}:${name}`);
@@ -229,6 +266,10 @@ async function syncSettings(catalog: ToolCatalog): Promise<void> {
     );
     logger.warn({ source, name, code: problem.code }, 'settings.dropped');
   }
+}
+async function syncSettings(catalog: ToolCatalog): Promise<void> {
+  const { dropped, claimed } = await settings.define(definitionsWith(catalog));
+  reportDropped(dropped);
   if (claimed.length === 0) return;
   if (settingsReady) console.error(await migrateSettingsFile(settings));
   else claimedAtStart = true;
@@ -277,6 +318,11 @@ for (const line of [
 }
 if (parsed.migrate || claimedAtStart) console.error(await migrateSettingsFile(settings));
 settingsReady = true;
+
+// 数据目录的插件：文件变了就重新加载那一个插件（仓库的不盯，改了要重启）
+const pluginWatcher = dataPluginsReady
+  ? watchPlugins({ root: dataPluginsDir, reload: host.reloadDir, logger })
+  : undefined;
 
 // 设置的接口里列出的工具和服务（开关、装没装上、缺哪些凭据、今天的请求数），每次取此刻的
 const toolRows = () =>
@@ -718,7 +764,8 @@ const stop = async () => {
   await web?.listener.close();
   await avatars?.settled();
   webState?.close();
-  // 插件：会话都关了，不会再有工具调用；卸载全部插件（关掉它们的请求器等）
+  // 插件：会话都关了，不会再有工具调用；不再重新加载，卸载全部插件（关掉它们的请求器等）
+  pluginWatcher?.close();
   await host.dispose();
   // 服务层：会话都关了，不会再有调用
   await closeServices();

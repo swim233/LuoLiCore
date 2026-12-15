@@ -164,6 +164,91 @@ describe('定义表在运行中换', () => {
   });
 });
 
+describe('运行中多出一个插件（数据目录里新放进来的，ADR-0030）', () => {
+  /** 插件 extra 的项：「已安装」和一项整数设置 */
+  const extra: PluginSettingDefinition[] = [
+    {
+      name: 'LUOLI_PLUGIN_EXTRA',
+      group: 'tools',
+      kind: 'switch',
+      default: false,
+      title: '已安装',
+      owner: { plugin: 'extra', role: 'installed' },
+    },
+    {
+      name: 'EXTRA_COUNT',
+      group: 'tools',
+      kind: 'int',
+      default: 1,
+      min: 1,
+      max: 9,
+      title: '数',
+      owner: { plugin: 'extra', role: 'setting' },
+    },
+  ];
+
+  it('启动时整块留着的（没找到这个插件）：进了表就生效，块里没定义的键照旧留着；写文件时块接在启动时找到的后面', async () => {
+    const { settings, content } = load({
+      plugins: {
+        extra: { LUOLI_PLUGIN_EXTRA: 'on', EXTRA_COUNT: '4', EXTRA_GONE: 'x' },
+        demo: { DEMO_COUNT: '5' },
+      },
+    });
+    expect(settings.pluginValue('EXTRA_COUNT')).toBeUndefined();
+
+    await settings.define([...always, ...extra]);
+    expect(settings.pluginValue('LUOLI_PLUGIN_EXTRA')).toBe(true);
+    expect(settings.pluginValue('EXTRA_COUNT')).toBe(4);
+    expect(settings.kept().blocks).toEqual([]);
+    expect(settings.kept().keys.get('extra')).toEqual({ EXTRA_GONE: 'x' });
+
+    expect((await settings.update({ EXTRA_COUNT: 6 })).ok).toBe(true);
+    expect(JSON.stringify(content())).toBe(
+      JSON.stringify({
+        plugins: {
+          demo: { DEMO_COUNT: '5' },
+          extra: { LUOLI_PLUGIN_EXTRA: 'on', EXTRA_COUNT: '6', EXTRA_GONE: 'x' },
+        },
+      }),
+    );
+
+    // 又没了：值转回留着的
+    await settings.define(always);
+    expect(settings.pluginValue('EXTRA_COUNT')).toBeUndefined();
+    expect(settings.kept().keys.get('extra')).toEqual({
+      EXTRA_GONE: 'x',
+      LUOLI_PLUGIN_EXTRA: 'on',
+      EXTRA_COUNT: '6',
+    });
+  });
+
+  it('exclusive：排在修改的那一串里，不和一次修改交错；里面的 define 当场换表', async () => {
+    const { settings } = load({});
+    const order: string[] = [];
+    let release = () => {};
+    settings.addApplier(async () => {
+      order.push('修改：生效的步骤开始');
+      await new Promise<void>((resolve) => (release = resolve));
+      order.push('修改：生效的步骤做完');
+      return [];
+    });
+
+    const updating = settings.update({ DEMO_COUNT: 7 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const exclusive = settings.exclusive(async (define) => {
+      order.push('重新加载');
+      define([...always, ...extra]);
+      return settings.pluginValue('LUOLI_PLUGIN_EXTRA');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+
+    expect(await exclusive).toBe(false);
+    await updating;
+    expect(order).toEqual(['修改：生效的步骤开始', '修改：生效的步骤做完', '重新加载']);
+  });
+});
+
 describe('值不合规、当作没写的项', () => {
   it('块里的：不说「未定义」；存了新值以后文件里只留新值，重新读文件照新值', async () => {
     const first = load({ plugins: { demo: { LUOLI_TOOL_DEMO_TOOL: 'maybe' } } });

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { Context, Logger as CordisLogger, Service, type Fiber } from 'cordis';
 import {
@@ -22,14 +23,16 @@ import {
   defaultImporter,
   findEntry,
   importPlugin,
+  listPluginDirs,
   oneLine,
   type Importer,
   type PluginModule,
 } from './modules.js';
 
 // 插件的宿主（ADR-0030）：核心服务起一个 cordis 的 Context，挂上给插件用的几样（工具、服务、计数、设置项的状态），
-// 从仓库的 plugins/ 按目录找插件（只读静态导出，不跑 apply），按每个插件的「已安装」安装、卸载，设置改了按新的
-// 配置重新安装（失败时装回原来的配置，由设置把文件和内存改回去）。插件注册的东西记在这里，由 plugins() 整理成
+// 从仓库的 plugins/ 和数据目录的 plugins/ 按目录找插件（只读静态导出，不跑 apply），按每个插件的「已安装」安装、
+// 卸载，设置改了按新的配置重新安装（失败时装回原来的配置，由设置把文件和内存改回去），数据目录的插件改了文件时
+// 重新加载（见 reloadDir）。插件注册的东西记在这里，由 plugins() 整理成
 // 内部的声明（declaration.ts），交给工具箱、设置、面板的接口去算。
 // 一个插件出错只影响它自己：找插件时导入失败、Config 推不出项、名字不合规或和别的项重名的不进表；apply 抛错、注册
 // 时冲突、超时（1 分钟）的装不上，已注册的撤掉
@@ -57,8 +60,11 @@ const maxStatusChars = 100;
 /** 给插件的配置：Config 里每一项此刻的值（未设置的凭据不给） */
 type PluginConfig = Record<string, string | number | boolean>;
 
+/** 插件从哪来：仓库的 plugins/（默认安装）、数据目录的 plugins/（默认不装，能重新加载） */
+type Source = 'repo' | 'data';
+
 /** 找到的一个插件 */
-type Entry = { name: string; dir: string; module: PluginModule };
+type Entry = { name: string; dir: string; source: Source; module: PluginModule };
 
 /** 一次安装：一个 fiber 和交给它的配置。dead：已经撤掉（超时、卸载），它后来注册、撤销的都不算 */
 type Install = {
@@ -92,11 +98,12 @@ export type PluginHost = {
   /** cordis 的根 Context */
   readonly root: Context;
   /**
-   * 找插件：导入仓库 plugins/ 下的每个插件（不跑 apply），从 Config 推出它的项。导入失败、导出不对、Config 推不出
-   * 项、名字不合规、和前面的插件或核心服务的项重名的不进表，各给一行（「插件 {名字} 加载失败：{原因}」）
+   * 找插件：导入仓库 plugins/、数据目录 plugins/ 下的每个插件（不跑 apply），从 Config 推出它的项。导入失败、导出
+   * 不对、Config 推不出项、名字不合规、和前面的插件或核心服务的项重名的不进表，各给一行（「插件 {名字} 加载失败：
+   * {原因}」）
    */
   discover(): Promise<string[]>;
-  /** 找到的插件名，照插件名排 */
+  /** 找到的插件名：仓库的在前、数据目录的在后，各自照插件名排 */
   names(): string[];
   /**
    * 插件的项的定义（并进设置的那张表）：每个找到的插件的「已安装」和 Config 推出的凭据、设置项，正在运行的插件
@@ -105,9 +112,9 @@ export type PluginHost = {
   settingDefinitions(): PluginSettingDefinition[];
   /** 能由文件给出的凭据指的环境变量（启动项） */
   fileEnvNames(): string[];
-  /** 正在运行的插件（apply 做完、没撤掉），照插件名排 */
+  /** 正在运行的插件（apply 做完、没撤掉），照 names() 的次序 */
   running(): string[];
-  /** 正在运行的插件整理成的声明，照插件名排（交给工具箱等） */
+  /** 正在运行的插件整理成的声明，照 names() 的次序（交给工具箱等） */
   plugins(): PluginDeclaration[];
   /**
    * 启动：「已安装」开着的插件同时安装，最多等 startWaitMs。这期间没装上的各给一行（返回）；之后才没装上的直接
@@ -118,6 +125,11 @@ export type PluginHost = {
   readonly applier: SettingsApplier;
   /** 插件的设置项此刻的状态（插件经 ctx.statuses 报的） */
   readonly statuses: PluginStatuses;
+  /**
+   * 重新加载数据目录里的一个插件目录（文件变了、新放进来、删掉了；见 watch.ts）：重新导入、更新设置的表，开着的
+   * 按新的代码重新安装。改到一半的、新的装不上的，留着原来的那一份
+   */
+  reloadDir(dir: string): Promise<void>;
   /** 插件注册的东西变了（安装、卸载、重新安装）：合在一起通知一次 */
   onChange(listener: () => void | Promise<void>): () => void;
   /** 等已经排上的安装、卸载和通知都做完（测试用） */
@@ -128,6 +140,8 @@ export type PluginHost = {
 
 export function createPluginHost({
   dirs,
+  dataRoot,
+  reloading = (task) => task(() => {}),
   settings,
   feeds,
   logger,
@@ -136,8 +150,15 @@ export function createPluginHost({
   importer = defaultImporter,
   timing = {},
 }: {
-  /** 插件的目录（仓库的 plugins/ 下的各个插件目录，见 listPluginDirs），照这个次序找 */
+  /** 仓库的插件目录（仓库的 plugins/ 下的各个插件目录，见 listPluginDirs），照这个次序找 */
   dirs: readonly string[];
+  /** 数据目录的插件根目录（数据库目录下的 plugins/）；不给时没有数据目录的插件 */
+  dataRoot?: string;
+  /**
+   * 重新加载时在设置的修改那一串里做（不和一次修改交错，见 Settings 的 exclusive）；task 拿到的 redefine 照宿主
+   * 此刻的插件换设置的表（「已安装」、Config 推出的项进表、出表）。不给时不排、不换（测试）
+   */
+  reloading?: <T>(task: (redefine: () => void) => Promise<T>) => Promise<T>;
   /** 当前的设置（建宿主时还没有：discover 不用它） */
   settings: () => Settings;
   /** 计数记在这里（同服务的请求数） */
@@ -164,6 +185,12 @@ export function createPluginHost({
   const statusRecords: StatusRecord[] = [];
   const statuses = new Map<string, string>();
   const listeners = new Set<() => void | Promise<void>>();
+  /** 正在按新的代码重新加载的插件：这期间调它的工具的，等做完再转给新的一份 */
+  const pending = new Map<string, Promise<void>>();
+  /** 数据目录的插件导入时的版本号（每次导入一个新的，整个插件目录重新求值） */
+  let version = 0;
+  /** 开始退出了：不再重新加载 */
+  let closed = false;
 
   // cordis 自己的日志（插件 apply 出错等）记进核心服务的日志
   root.logger.exporter({
@@ -248,14 +275,14 @@ export function createPluginHost({
     return own ? own.problems.join('，') : result.error;
   }
 
-  /** 正在运行的插件名（apply 做完过，没撤掉），照插件名排 */
+  /** 正在运行的插件名（apply 做完过，没撤掉），照 names() 的次序 */
   const running = () =>
     names().filter((name) => {
       const record = installs.get(name);
       return record !== undefined && alive(record) && record.ready;
     });
 
-  /** 装着（含正在 apply）的插件名，照插件名排 */
+  /** 装着（含正在 apply）的插件名，照 names() 的次序 */
   const installed = () => names().filter((name) => installs.has(name));
 
   /** 加上 extra 以后，装着的插件的声明放在一起还对不对（照 checkPlugins）；不对时抛错 */
@@ -329,7 +356,8 @@ export function createPluginHost({
             let now = find();
             // 重新安装失败时接着按原来的配置装回去：再等一轮（最多三轮）
             for (let round = 0; !now && round < 3; round++) {
-              const settling = installs.get(install.plugin)?.settling;
+              const settling =
+                installs.get(install.plugin)?.settling ?? pending.get(install.plugin);
               if (!settling) break;
               await settling;
               now = find();
@@ -463,8 +491,45 @@ export function createPluginHost({
   /** 说起一个插件目录时写成「上一层/目录名」（如 plugins/fetch），不写整条路径 */
   const shownDir = (dir: string) => `${basename(dirname(dir))}/${basename(dir)}`;
 
+  /** 找到的插件名：仓库的在前、数据目录的在后，各自照插件名排 */
   function names(): string[] {
-    return [...entries.keys()].sort();
+    const of = (source: Source) =>
+      [...entries.values()]
+        .filter((entry) => entry.source === source)
+        .map(({ name }) => name)
+        .sort();
+    return [...of('repo'), ...of('data')];
+  }
+
+  /** 导入一个插件目录（数据目录的带一个新的版本号）；出错时给出一句原因 */
+  async function load(
+    dir: string,
+    source: Source,
+  ): Promise<{ ok: true; module: PluginModule } | { ok: false; error: string }> {
+    const entry = findEntry(dir);
+    if (!entry) return { ok: false, error: '未找到入口文件' };
+    return importPlugin(entry, {
+      importer,
+      known: hostServices,
+      ...(source === 'data' ? { version: ++version } : {}),
+    });
+  }
+
+  /**
+   * 放进表里对不对：插件名和别的目录里的插件重复（先找到的算数，仓库的先找）、名字的规矩、凭据和设置项的声明、
+   * 和别的插件、核心服务的项重名。不对时给出原因
+   */
+  function conflictOf(module: PluginModule, dir: string): string | undefined {
+    const other = entries.get(module.name);
+    if (other && other.dir !== dir) {
+      const where = other.source === 'repo' ? '仓库' : '数据目录';
+      return `插件名与${where}中 ${shownDir(other.dir)} 的插件冲突`;
+    }
+    const declarations = [...entries.values()]
+      .filter((entry) => entry.dir !== dir && entry.name !== module.name)
+      .map((entry) => declared(entry.module));
+    const checked = checkPlugins([...declarations, declared(module)]);
+    return checked.ok ? undefined : problemsOf(module.name, checked);
   }
 
   async function discover(): Promise<string[]> {
@@ -473,30 +538,23 @@ export function createPluginHost({
       lines.push(`插件 ${label} 加载失败：${error}`);
       logger.error({ plugin: label, error }, 'plugins.load_failed');
     };
-    for (const pluginDir of dirs) {
-      const entry = findEntry(pluginDir);
-      if (!entry) {
-        fail(basename(pluginDir), '未找到入口文件');
-        continue;
-      }
-      const imported = await importPlugin(entry, { importer, known: hostServices });
+    const found: Array<[string, Source]> = [
+      ...dirs.map((dir): [string, Source] => [dir, 'repo']),
+      ...(dataRoot ? listPluginDirs(dataRoot) : []).map((dir): [string, Source] => [dir, 'data']),
+    ];
+    for (const [pluginDir, source] of found) {
+      const imported = await load(pluginDir, source);
       if (!imported.ok) {
         fail(basename(pluginDir), imported.error);
         continue;
       }
       const { module } = imported;
-      if (entries.has(module.name)) {
-        fail(module.name, `插件名与 ${shownDir(entries.get(module.name)!.dir)} 中的插件冲突`);
+      const problem = conflictOf(module, pluginDir);
+      if (problem) {
+        fail(module.name, problem);
         continue;
       }
-      // 名字的规矩、凭据和设置项的声明、和前面的插件、核心服务的项重名
-      const declarations = [...entries.values()].map((entry) => declared(entry.module));
-      const checked = checkPlugins([...declarations, declared(module)]);
-      if (!checked.ok) {
-        fail(module.name, problemsOf(module.name, checked));
-        continue;
-      }
-      entries.set(module.name, { name: module.name, dir: pluginDir, module });
+      entries.set(module.name, { name: module.name, dir: pluginDir, source, module });
     }
     logger.info({ plugins: names() }, 'plugins.discovered');
     return lines;
@@ -608,13 +666,13 @@ export function createPluginHost({
    * 卸载：它注册的东西马上不算（再调它的工具以「工具已卸载」结束），等进行中的工具调用做完（最多 drainMs），再等
    * cordis 撤销（最多 applyMs）
    */
-  async function uninstall(name: string): Promise<void> {
+  async function uninstall(name: string, { quiet = false } = {}): Promise<void> {
     const record = installs.get(name);
     if (!record) return;
     record.dead = true;
     installs.delete(name);
     refreshStatuses();
-    changed();
+    if (!quiet) changed();
     await drain(record);
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
@@ -795,6 +853,106 @@ export function createPluginHost({
       return [];
     });
 
+  // ─── 重新加载（数据目录的插件） ───
+
+  /** 删掉的插件目录：卸载、出表（设置文件里它那一块原样留着） */
+  async function remove(entry: Entry, redefine: () => void): Promise<void> {
+    await uninstall(entry.name);
+    entries.delete(entry.name);
+    redefine();
+    changed();
+    logger.info({ plugin: entry.name }, 'plugins.removed');
+  }
+
+  async function reloadNow(dir: string, redefine: () => void): Promise<void> {
+    let before = [...entries.values()].find((entry) => entry.dir === dir);
+    // 改到一半的：留着原来的那一份；原来没有（新放进来的）就是加载失败
+    const keepOld = (reason: string, name = before?.name ?? basename(dir)) => {
+      if (before) {
+        report(`插件 ${name} 重新加载失败，已保留原版本：${reason}`);
+        logger.warn({ plugin: name, error: reason }, 'plugins.reload_failed');
+      } else {
+        report(`插件 ${name} 加载失败：${reason}`);
+        logger.error({ plugin: name, error: reason }, 'plugins.load_failed');
+      }
+    };
+    if (!existsSync(dir) || !findEntry(dir)) {
+      if (before) await remove(before, redefine);
+      return;
+    }
+    const loaded = await load(dir, 'data');
+    if (!loaded.ok) return keepOld(loaded.error);
+    const next = loaded.module;
+    const problem = conflictOf(next, dir);
+    if (problem) return keepOld(problem, next.name);
+    // 插件名换了：照删掉原来的、新放进来一个处理
+    if (before && before.name !== next.name) {
+      await remove(before, redefine);
+      before = undefined;
+    }
+    const { name } = next;
+    const previous = before;
+    const record = installs.get(name);
+    entries.set(name, { name, dir, source: 'data', module: next });
+    // Config 多了、少了的项进表、出表（值不丢）
+    redefine();
+    const restore = () => {
+      if (previous) entries.set(name, previous);
+      else entries.delete(name);
+      redefine();
+    };
+
+    if (!record) {
+      // 没在运行：「已安装」关着的只更新它的项
+      if (!isInstalled(name)) {
+        logger.info({ plugin: name }, previous ? 'plugins.reloaded' : 'plugins.added');
+        changed();
+        return;
+      }
+      // 开着却没在运行（原来装不上的；新放进来、设置文件里写着开的）：照新的代码装一次
+      const outcome = await install(name, configOf(name));
+      if (outcome.ok) {
+        logger.info({ plugin: name }, 'plugins.installed');
+        return;
+      }
+      if (previous) {
+        restore();
+        keepOld(outcome.reason);
+      } else report(failureLine(name, outcome));
+      changed();
+      return;
+    }
+
+    // 在运行：按新的代码重新安装。先等进行中的调用（见 uninstall）；这期间调它的工具的，等做完再转给新的一份
+    let finish = () => {};
+    const done = new Promise<void>((resolve) => (finish = resolve));
+    pending.set(name, done);
+    // 撤销原来那一份注册的东西时不通知（工具箱不照装到一半的样子重建），做完一起通知
+    record.settling = done;
+    try {
+      const config = record.config;
+      await uninstall(name, { quiet: true });
+      const outcome = await install(name, configOf(name));
+      if (outcome.ok) {
+        logger.info({ plugin: name }, 'plugins.reloaded');
+        return;
+      }
+      // 新的装不上：换回原来的代码，按原来的配置重新装上
+      restore();
+      const back = await install(name, config);
+      if (!back.ok) report(failureLine(name, back));
+      keepOld(outcome.reason);
+      changed();
+    } finally {
+      pending.delete(name);
+      finish();
+    }
+  }
+
+  /** 见 PluginHost 的 reloadDir：排在设置的修改那一串里，再排进宿主自己的那一串 */
+  const reloadDir = (dir: string): Promise<void> =>
+    reloading((redefine) => serial(async () => (closed ? undefined : reloadNow(dir, redefine))));
+
   return {
     root,
     discover,
@@ -806,7 +964,8 @@ export function createPluginHost({
           name: installedSettingName(name),
           group: 'tools',
           kind: 'switch',
-          default: true,
+          // 仓库的插件默认安装，数据目录的默认不装
+          default: entries.get(name)!.source === 'repo',
           title: '已安装',
           owner: { plugin: name, role: 'installed' },
         };
@@ -838,6 +997,7 @@ export function createPluginHost({
     plugins: () => running().map((name) => viewOf(name)),
     start,
     applier,
+    reloadDir,
     statuses,
     onChange(listener) {
       listeners.add(listener);
@@ -858,6 +1018,9 @@ export function createPluginHost({
       }
     },
     async dispose() {
+      // 不再重新加载；正在重新加载的做完再卸载（不然它会在卸载以后再装上）
+      closed = true;
+      await work;
       for (const name of installed().reverse()) await uninstall(name);
       if (scheduled) clearTimeout(scheduled);
       scheduled = undefined;

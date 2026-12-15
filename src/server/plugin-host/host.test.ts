@@ -154,7 +154,7 @@ describe('找插件', () => {
       '插件 c 加载失败：未导出 apply',
       '插件 d 加载失败：inject 中的 commands 不存在',
       '插件 e 加载失败：Config 有误：X_KEY 未填写名称（.meta({ title })）',
-      `插件 fine 加载失败：插件名与 ${basename(roots[0]!)}/f 中的插件冲突`,
+      `插件 fine 加载失败：插件名与仓库中 ${basename(roots[0]!)}/f 的插件冲突`,
       '插件 clash 加载失败：凭据名 LUOLI_MODEL 不可以 LUOLI_ 开头',
     ]);
   });

@@ -14,7 +14,7 @@ import type { Importer } from './modules.js';
 export type PluginTrial = {
   readonly host: PluginHost;
   readonly settings: Settings;
-  /** 正在运行的插件整理成的声明，照插件名排 */
+  /** 正在运行的插件整理成的声明（仓库的在前、数据目录的在后，各自照插件名排） */
   plugins(): PluginDeclaration[];
   /** 插件的设置项此刻的状态 */
   readonly statuses: PluginStatuses;
@@ -30,6 +30,7 @@ export type PluginTrial = {
  */
 export async function trialPlugins({
   dirs,
+  dataRoot,
   env = {},
   file = {},
   coreToolNames = [],
@@ -39,6 +40,8 @@ export async function trialPlugins({
   importer,
 }: {
   dirs: readonly string[];
+  /** 数据目录的插件根目录（见 createPluginHost） */
+  dataRoot?: string;
   env?: Env;
   file?: Readonly<Record<string, string>>;
   coreToolNames?: readonly string[];
@@ -53,6 +56,14 @@ export async function trialPlugins({
   const feeds = openFeedsDb(':memory:');
   const host = createPluginHost({
     dirs,
+    ...(dataRoot ? { dataRoot } : {}),
+    // 重新加载排在设置的修改那一串里，换表照宿主此刻的插件
+    reloading: (task) =>
+      state.settings!.exclusive((define) =>
+        task(() => {
+          define(host.settingDefinitions());
+        }),
+      ),
     settings: () => state.settings!,
     feeds: () => feeds,
     logger,

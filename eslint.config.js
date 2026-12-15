@@ -371,7 +371,8 @@ const markdownRules = (ext, deps, message) => [
 ];
 
 export default defineConfig(
-  globalIgnores(['node_modules', 'dist', '.grill', '.handoff', 'coverage']),
+  // data/：默认的数据目录（数据库、数据目录的插件等），不是仓库的代码
+  globalIgnores(['node_modules', 'dist', '.grill', '.handoff', 'coverage', 'data']),
   js.configs.recommended,
   tseslint.configs.recommended,
   // src/ 下除了网页面板的全部代码（含测试）：不得引用组件库，也不得绕路径进 packages/；不得引用插件、

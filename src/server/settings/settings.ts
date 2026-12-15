@@ -377,6 +377,13 @@ export type Settings = {
    * （dropped）；claimed 是这次从最外层认领的（老的写法，调用方照新的写法重写一次文件）。不通知订阅的人
    */
   define(plugin: readonly PluginSettingDefinition[]): Promise<DefineResult>;
+  /**
+   * 在修改的那一串里做一件事（ADR-0030：数据目录的插件重新加载），不和一次修改交错；task 拿到的 define 当场换定义
+   * （同上面的 define，不再排队）
+   */
+  exclusive<T>(
+    task: (define: (plugin: readonly PluginSettingDefinition[]) => DefineResult) => Promise<T>,
+  ): Promise<T>;
   /** 此刻原样留着的部分（启动时打提示用） */
   kept(): KeptSettings;
   /**
@@ -450,7 +457,11 @@ export function createSettings({
   const layoutOf = (keptNow: KeptSettings = kept): FileLayout => ({
     order: catalog.definitions.map((definition) => definition.name),
     blockOf: blockOfIn(catalog),
-    plugins: blockOrder,
+    // 运行中新找到的插件（数据目录里新放进来的）接在启动时找到的后面
+    plugins: [
+      ...blockOrder,
+      ...pluginOrderOf(catalog).filter((name) => !blockOrder.includes(name)),
+    ],
     kept: keptNow,
   });
   /** 留着的部分里有没有这一项（块里的、最外层的；换定义时值不合规转回留着的就在这里） */
@@ -685,6 +696,13 @@ export function createSettings({
     const keys = new Map<string, Array<[string, unknown]>>(
       [...kept.keys].map(([block, entries]) => [block, Object.entries(entries)]),
     );
+    // 整块留着的（启动时没找到的插件）这次有了这个插件（数据目录里新放进来的）：块里的键照留着的键处理
+    const present = new Set(pluginOrderOf(nextCatalog));
+    const blocks = kept.blocks.filter(([block, entries]) => {
+      if (!present.has(block)) return true;
+      keys.set(block, [...(keys.get(block) ?? []), ...Object.entries(entries)]);
+      return false;
+    });
     const keep = (block: string, name: string, value: unknown) =>
       keys.set(block, [...(keys.get(block) ?? []), [name, value]]);
     // 生效的项出表了：转成留着的（写回它的块里；不属于哪一块的留在最外层）
@@ -766,7 +784,7 @@ export function createSettings({
     catalog = nextCatalog;
     saved = nextSaved;
     kept = {
-      blocks: kept.blocks,
+      blocks,
       keys: new Map([...keys].map(([block, entries]) => [block, Object.fromEntries(entries)])),
       ...(top.length > 0 ? { top: Object.fromEntries(top) } : {}),
     };
@@ -819,6 +837,11 @@ export function createSettings({
     },
     define(plugin) {
       const run = queue.then(() => redefine(plugin));
+      queue = run.catch(() => {});
+      return run;
+    },
+    exclusive(task) {
+      const run = queue.then(() => task(redefine));
       queue = run.catch(() => {});
       return run;
     },
