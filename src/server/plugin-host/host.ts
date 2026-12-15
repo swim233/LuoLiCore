@@ -1,0 +1,867 @@
+import { basename, dirname } from 'node:path';
+import { Context, Logger as CordisLogger, Service, type Fiber } from 'cordis';
+import {
+  installTools,
+  ToolDefinitionError,
+  ToolError,
+  type Logger,
+  type ToolDefinition,
+  type ToolQuota,
+} from '../../core/index.js';
+import type { ServiceDefinition, ToolProbeRun } from '../../plugin-api.js';
+import type { FeedsDb } from '../feeds-db.js';
+import { monitorDocClash } from '../monitors/docs.js';
+import { createToolQuota } from '../plugin-tools.js';
+import { checkPlugins } from '../plugins.js';
+import type { PluginSettingDefinition } from '../settings/definitions.js';
+import { pluginSettingDefinitions } from '../settings/plugin-settings.js';
+import type { Settings, SettingsApplier, UpdateProblem } from '../settings/settings.js';
+import { configFrom } from './config-schema.js';
+import { declarePlugin, type PluginDeclaration, type PluginStatuses } from './declaration.js';
+import {
+  defaultImporter,
+  findEntry,
+  importPlugin,
+  oneLine,
+  type Importer,
+  type PluginModule,
+} from './modules.js';
+
+// 插件的宿主（ADR-0030）：核心服务起一个 cordis 的 Context，挂上给插件用的几样（工具、服务、计数、设置项的状态），
+// 从仓库的 plugins/ 按目录找插件（只读静态导出，不跑 apply），按每个插件的「已安装」安装、卸载，设置改了按新的
+// 配置重新安装（失败时装回原来的配置，由设置把文件和内存改回去）。插件注册的东西记在这里，由 plugins() 整理成
+// 内部的声明（declaration.ts），交给工具箱、设置、面板的接口去算。
+// 一个插件出错只影响它自己：找插件时导入失败、Config 推不出项、名字不合规或和别的项重名的不进表；apply 抛错、注册
+// 时冲突、超时（1 分钟）的装不上，已注册的撤掉
+
+/** 一个插件的「已安装」：LUOLI_PLUGIN_ 接插件名转大写 */
+export function installedSettingName(plugin: string): string {
+  return `LUOLI_PLUGIN_${plugin.toUpperCase()}`;
+}
+
+/** 核心服务挂在 ctx 上的几样（插件的 inject 只能写这些） */
+export const hostServices: readonly string[] = ['tools', 'services', 'quotas', 'statuses'];
+
+/** 一个插件安装（apply）最多多久；超过算安装失败，已注册的撤掉 */
+export const applyTimeoutMs = 60_000;
+
+/** 启动时最多等插件安装多久就开始收请求；没装好的装好以后再出现 */
+export const startWaitMs = 10_000;
+
+/** 卸载、重新安装时等进行中的工具调用做完最多多久 */
+export const drainMs = 30_000;
+
+/** 设置项的状态最多多少个字符（按码点数） */
+const maxStatusChars = 100;
+
+/** 给插件的配置：Config 里每一项此刻的值（未设置的凭据不给） */
+type PluginConfig = Record<string, string | number | boolean>;
+
+/** 找到的一个插件 */
+type Entry = { name: string; dir: string; module: PluginModule };
+
+/** 一次安装：一个 fiber 和交给它的配置。dead：已经撤掉（超时、卸载），它后来注册、撤销的都不算 */
+type Install = {
+  plugin: string;
+  fiber: Fiber;
+  config: PluginConfig;
+  dead: boolean;
+  /** apply 做完过（第一次安装成了）：从这以后才算正在运行，它的工具才交给工具箱；重新安装期间照旧算 */
+  ready: boolean;
+  /** 正在安装、按新的配置重新安装时，等它做完（这期间调它的工具的，等装好再转给新的一份） */
+  settling?: Promise<unknown>;
+};
+
+type ToolRecord = {
+  install: Install;
+  /** 交给工具箱的那一份：execute 包了一层（记进行中的调用；撤掉以后转给同名的新的那一份） */
+  definition: ToolDefinition;
+  probe?: ToolProbeRun;
+  live: boolean;
+  inflight: number;
+  idle: Array<() => void>;
+};
+type ServiceRecord = { install: Install; definition: ServiceDefinition };
+type QuotaRecord = { install: Install; tool: string; setting: string; title: string };
+type StatusRecord = { install: Install; setting: string; text: string };
+
+/** 安装的结果：失败时 reason 是给人看的一句原因，timedOut 是超时 */
+type InstallOutcome = { ok: true } | { ok: false; reason: string; timedOut: boolean };
+
+export type PluginHost = {
+  /** cordis 的根 Context */
+  readonly root: Context;
+  /**
+   * 找插件：导入仓库 plugins/ 下的每个插件（不跑 apply），从 Config 推出它的项。导入失败、导出不对、Config 推不出
+   * 项、名字不合规、和前面的插件或核心服务的项重名的不进表，各给一行（「插件 {名字} 加载失败：{原因}」）
+   */
+  discover(): Promise<string[]>;
+  /** 找到的插件名，照插件名排 */
+  names(): string[];
+  /**
+   * 插件的项的定义（并进设置的那张表）：每个找到的插件的「已安装」和 Config 推出的凭据、设置项，正在运行的插件
+   * 的服务的三项。插件的工具的开关另由工具的 catalog 推
+   */
+  settingDefinitions(): PluginSettingDefinition[];
+  /** 能由文件给出的凭据指的环境变量（启动项） */
+  fileEnvNames(): string[];
+  /** 正在运行的插件（apply 做完、没撤掉），照插件名排 */
+  running(): string[];
+  /** 正在运行的插件整理成的声明，照插件名排（交给工具箱等） */
+  plugins(): PluginDeclaration[];
+  /**
+   * 启动：「已安装」开着的插件同时安装，最多等 startWaitMs。这期间没装上的各给一行（返回）；之后才没装上的直接
+   * 经 report 打出
+   */
+  start(): Promise<string[]>;
+  /** 交给设置的 addApplier：改了「已安装」就安装、卸载，改了 Config 里的项就按新的配置重新安装 */
+  readonly applier: SettingsApplier;
+  /** 插件的设置项此刻的状态（插件经 ctx.statuses 报的） */
+  readonly statuses: PluginStatuses;
+  /** 插件注册的东西变了（安装、卸载、重新安装）：合在一起通知一次 */
+  onChange(listener: () => void | Promise<void>): () => void;
+  /** 等已经排上的安装、卸载和通知都做完（测试用） */
+  settled(): Promise<void>;
+  /** 退出：卸载全部插件 */
+  dispose(): Promise<void>;
+};
+
+export function createPluginHost({
+  dirs,
+  settings,
+  feeds,
+  logger,
+  report,
+  coreToolNames,
+  importer = defaultImporter,
+  timing = {},
+}: {
+  /** 插件的目录（仓库的 plugins/ 下的各个插件目录，见 listPluginDirs），照这个次序找 */
+  dirs: readonly string[];
+  /** 当前的设置（建宿主时还没有：discover 不用它） */
+  settings: () => Settings;
+  /** 计数记在这里（同服务的请求数） */
+  feeds: () => Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  logger: Logger;
+  /** 打到 stderr 的一行 */
+  report: (line: string) => void;
+  /** 核心服务自己的工具名（插件的工具不能和它们重名） */
+  coreToolNames: readonly string[];
+  importer?: Importer;
+  /** 几个时限；测试里换短的 */
+  timing?: { applyMs?: number; startWaitMs?: number; drainMs?: number };
+}): PluginHost {
+  const applyMs = timing.applyMs ?? applyTimeoutMs;
+  const waitMs = timing.startWaitMs ?? startWaitMs;
+  const drainLimitMs = timing.drainMs ?? drainMs;
+  const root = new Context();
+  const entries = new Map<string, Entry>();
+  const installs = new Map<string, Install>();
+  const fiberInstall = new WeakMap<Fiber, Install>();
+  const tools: ToolRecord[] = [];
+  const services: ServiceRecord[] = [];
+  const quotas: QuotaRecord[] = [];
+  const statusRecords: StatusRecord[] = [];
+  const statuses = new Map<string, string>();
+  const listeners = new Set<() => void | Promise<void>>();
+
+  // cordis 自己的日志（插件 apply 出错等）记进核心服务的日志
+  root.logger.exporter({
+    colors: false,
+    export(message) {
+      const text = oneLine(CordisLogger.format(this, message));
+      const fields = { plugin: message.name, text };
+      if (message.type === 'error') logger.error(fields, 'plugins.log');
+      else if (message.type === 'warn') logger.warn(fields, 'plugins.log');
+      else logger.info(fields, 'plugins.log');
+    },
+  });
+
+  // ─── 通知：注册的东西变了 ───
+  let scheduled: NodeJS.Timeout | undefined;
+  let chain: Promise<void> = Promise.resolve();
+  function changed(): void {
+    if (scheduled) return;
+    scheduled = setTimeout(() => {
+      scheduled = undefined;
+      chain = chain.then(async () => {
+        for (const listener of listeners) {
+          try {
+            await listener();
+          } catch (error) {
+            logger.error({ error: oneLine(error) }, 'plugins.listener_failed');
+          }
+        }
+      });
+    }, 0);
+  }
+
+  /** 调用方的 ctx 属于哪一次安装（插件自己再装的子插件也算它的）；不是插件时抛错 */
+  function installOf(ctx: Context): Install {
+    let fiber: Fiber | undefined = ctx.fiber;
+    while (fiber) {
+      const found = fiberInstall.get(fiber);
+      if (found) return found;
+      const parent: Context | undefined = fiber.parent;
+      if (!parent || parent.fiber === fiber) break;
+      fiber = parent.fiber;
+    }
+    throw new Error('仅插件可以注册');
+  }
+
+  /** 这一次安装此刻注册着的（撤掉了的不算） */
+  const alive = (install: Install) => !install.dead && installs.get(install.plugin) === install;
+
+  /** 一个插件此刻的声明；extra 是要试着加上的（注册前检查用） */
+  function viewOf(
+    name: string,
+    extra: Partial<Pick<PluginDeclaration, 'tools' | 'services'>> = {},
+  ): PluginDeclaration {
+    const { declaration } = entries.get(name)!.module;
+    const own = <T extends { install: Install }>(records: readonly T[]) =>
+      records.filter((record) => record.install.plugin === name && alive(record.install));
+    const ownTools = own(tools).filter((record) => record.live);
+    return declarePlugin({
+      name,
+      ...(declaration.title !== undefined ? { title: declaration.title } : {}),
+      ...(declaration.summary !== undefined ? { summary: declaration.summary } : {}),
+      tools: [...ownTools.map((record) => record.definition), ...(extra.tools ?? [])],
+      services: [...own(services).map((record) => record.definition), ...(extra.services ?? [])],
+      credentials: declaration.credentials,
+      settings: declaration.settings,
+      probes: ownTools.flatMap((record) =>
+        record.probe ? [{ tool: record.definition.name, run: record.probe }] : [],
+      ),
+      quotas: own(quotas).map(({ tool, setting, title }) => ({ tool, setting, title })),
+    });
+  }
+
+  /**
+   * checkPlugins 查出的问题里属于这个插件的，用逗号连成一句（前面已经写了是哪个插件，不再带「插件定义有误」和
+   * 插件名）；它自己没有问题时（如服务的声明有误）照原文
+   */
+  function problemsOf(
+    name: string,
+    result: Extract<ReturnType<typeof checkPlugins>, { ok: false }>,
+  ): string {
+    const own = result.problems.find((entry) => entry.plugin === name);
+    return own ? own.problems.join('，') : result.error;
+  }
+
+  /** 正在运行的插件名（apply 做完过，没撤掉），照插件名排 */
+  const running = () =>
+    names().filter((name) => {
+      const record = installs.get(name);
+      return record !== undefined && alive(record) && record.ready;
+    });
+
+  /** 装着（含正在 apply）的插件名，照插件名排 */
+  const installed = () => names().filter((name) => installs.has(name));
+
+  /** 加上 extra 以后，装着的插件的声明放在一起还对不对（照 checkPlugins）；不对时抛错 */
+  function assertDeclarations(
+    name: string,
+    extra: Partial<Pick<PluginDeclaration, 'tools' | 'services'>>,
+  ): void {
+    const others = installed().filter((other) => other !== name);
+    const result = checkPlugins([...others.map((other) => viewOf(other)), viewOf(name, extra)]);
+    if (!result.ok) throw new Error(problemsOf(name, result));
+  }
+
+  /**
+   * 登记一样注册的东西：撤销时从列表里拿掉（已经拿掉了就不管）。正在安装、重新安装的插件注册、撤销时不通知：
+   * 装好、装不上时另外通知一次（不然工具箱会照装到一半的样子重建）
+   */
+  function track<T extends { install: Install }>(list: T[], record: T): () => void {
+    const notify = () => {
+      if (record.install.settling === undefined) changed();
+    };
+    list.push(record);
+    notify();
+    return () => {
+      const index = list.indexOf(record);
+      if (index < 0) return;
+      list.splice(index, 1);
+      notify();
+    };
+  }
+
+  // ─── 挂在 ctx 上的几样 ───
+  class ToolsService extends Service {
+    constructor(ctx: Context) {
+      super(ctx, 'tools');
+    }
+    register(tool: ToolDefinition, options: { probe?: ToolProbeRun } = {}): () => void {
+      const caller = this.ctx;
+      const install = installOf(caller);
+      if (coreToolNames.includes(tool.name)) {
+        throw new Error(`工具 ${tool.name} 与核心服务的工具冲突`);
+      }
+      const taken = tools.find(
+        (record) => record.live && alive(record.install) && record.definition.name === tool.name,
+      );
+      if (taken) throw new Error(`工具 ${tool.name} 与插件 ${taken.install.plugin} 冲突`);
+      try {
+        installTools([tool], {});
+      } catch (error) {
+        if (error instanceof ToolDefinitionError) throw new Error(error.message, { cause: error });
+        throw error;
+      }
+      const record: ToolRecord = {
+        install,
+        definition: tool,
+        ...(options.probe ? { probe: options.probe } : {}),
+        live: true,
+        inflight: 0,
+        idle: [],
+      };
+      record.definition = {
+        ...tool,
+        execute: async (input, ctx) => {
+          if (!record.live || !alive(install)) {
+            // 这次回复开始时取的那一份已经撤掉：转给同名的新的那一份；这个插件正在安装、重新安装时等它做完再找
+            // （最多 applyMs，由安装自己的时限管）；没有了就不执行
+            const find = () =>
+              tools.find(
+                (other) =>
+                  other.live && alive(other.install) && other.definition.name === tool.name,
+              );
+            let now = find();
+            // 重新安装失败时接着按原来的配置装回去：再等一轮（最多三轮）
+            for (let round = 0; !now && round < 3; round++) {
+              const settling = installs.get(install.plugin)?.settling;
+              if (!settling) break;
+              await settling;
+              now = find();
+            }
+            if (!now) throw new ToolError('工具已卸载，操作未执行');
+            return now.definition.execute(input, ctx);
+          }
+          record.inflight++;
+          try {
+            return await tool.execute(input, ctx);
+          } finally {
+            record.inflight--;
+            if (record.inflight === 0) for (const resolve of record.idle.splice(0)) resolve();
+          }
+        },
+      };
+      assertDeclarations(install.plugin, { tools: [record.definition] });
+      return caller.effect(() => {
+        const untrack = track(tools, record);
+        return () => {
+          record.live = false;
+          untrack();
+        };
+      }, `tools.register(${tool.name})`);
+    }
+  }
+
+  class ServicesService extends Service {
+    constructor(ctx: Context) {
+      super(ctx, 'services');
+    }
+    register(service: ServiceDefinition): () => void {
+      const caller = this.ctx;
+      const install = installOf(caller);
+      const clash = monitorDocClash([service]);
+      if (clash) throw new Error(clash);
+      assertDeclarations(install.plugin, { services: [service] });
+      const record: ServiceRecord = { install, definition: service };
+      return caller.effect(() => track(services, record), `services.register(${service.name})`);
+    }
+  }
+
+  class QuotasService extends Service {
+    constructor(ctx: Context) {
+      super(ctx, 'quotas');
+    }
+    register(tool: string, options: { setting: string; title: string }): ToolQuota {
+      const caller = this.ctx;
+      const install = installOf(caller);
+      const own = tools.some(
+        (record) => record.install === install && record.live && record.definition.name === tool,
+      );
+      if (!own) throw new Error(`计数的工具 ${tool} 不是本插件注册的工具`);
+      if (quotas.some((record) => record.install === install && record.tool === tool)) {
+        throw new Error(`工具 ${tool} 的计数重复`);
+      }
+      const declared = entries
+        .get(install.plugin)!
+        .module.declaration.settings.find((setting) => setting.name === options.setting);
+      if (declared?.kind !== 'int') {
+        throw new Error(`计数的上限 ${options.setting} 不是本插件 Config 里的整数项`);
+      }
+      if (typeof options.title !== 'string' || !options.title.trim()) {
+        throw new Error(`工具 ${tool} 的计数未填写名称`);
+      }
+      const record: QuotaRecord = { install, tool, setting: options.setting, title: options.title };
+      caller.effect(() => track(quotas, record), `quotas.register(${tool})`);
+      return createToolQuota({
+        tool,
+        setting: options.setting,
+        fallback: declared.default,
+        settings: settings(),
+        feeds: feeds(),
+      });
+    }
+  }
+
+  class StatusesService extends Service {
+    constructor(ctx: Context) {
+      super(ctx, 'statuses');
+    }
+    set(setting: string, text: string): void {
+      const caller = this.ctx;
+      const install = installOf(caller);
+      const own = entries
+        .get(install.plugin)!
+        .module.declaration.settings.some((declared) => declared.name === setting);
+      const line =
+        typeof text === 'string'
+          ? [...text.replace(/\s+/g, ' ').trim()].slice(0, maxStatusChars).join('')
+          : '';
+      if (!own || !line) {
+        logger.warn({ plugin: install.plugin, setting: String(setting) }, 'plugins.status_dropped');
+        return;
+      }
+      const record: StatusRecord = { install, setting, text: line };
+      caller.effect(() => {
+        statusRecords.push(record);
+        refreshStatuses();
+        return () => {
+          const index = statusRecords.indexOf(record);
+          if (index >= 0) statusRecords.splice(index, 1);
+          refreshStatuses();
+        };
+      }, `statuses.set(${setting})`);
+    }
+    notice(text: string): void {
+      const install = installOf(this.ctx);
+      const line = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+      if (!line) return;
+      report(line);
+      logger.info({ plugin: install.plugin, notice: line }, 'plugins.notice');
+    }
+  }
+
+  /** 状态：每个设置项取最后报的那一条（撤掉了的不算） */
+  function refreshStatuses(): void {
+    statuses.clear();
+    for (const record of statusRecords) {
+      if (alive(record.install)) statuses.set(record.setting, record.text);
+    }
+  }
+
+  new ToolsService(root);
+  new ServicesService(root);
+  new QuotasService(root);
+  new StatusesService(root);
+
+  // ─── 找插件 ───
+
+  /** 说起一个插件目录时写成「上一层/目录名」（如 plugins/fetch），不写整条路径 */
+  const shownDir = (dir: string) => `${basename(dirname(dir))}/${basename(dir)}`;
+
+  function names(): string[] {
+    return [...entries.keys()].sort();
+  }
+
+  async function discover(): Promise<string[]> {
+    const lines: string[] = [];
+    const fail = (label: string, error: string) => {
+      lines.push(`插件 ${label} 加载失败：${error}`);
+      logger.error({ plugin: label, error }, 'plugins.load_failed');
+    };
+    for (const pluginDir of dirs) {
+      const entry = findEntry(pluginDir);
+      if (!entry) {
+        fail(basename(pluginDir), '未找到入口文件');
+        continue;
+      }
+      const imported = await importPlugin(entry, { importer, known: hostServices });
+      if (!imported.ok) {
+        fail(basename(pluginDir), imported.error);
+        continue;
+      }
+      const { module } = imported;
+      if (entries.has(module.name)) {
+        fail(module.name, `插件名与 ${shownDir(entries.get(module.name)!.dir)} 中的插件冲突`);
+        continue;
+      }
+      // 名字的规矩、凭据和设置项的声明、和前面的插件、核心服务的项重名
+      const declarations = [...entries.values()].map((entry) => declared(entry.module));
+      const checked = checkPlugins([...declarations, declared(module)]);
+      if (!checked.ok) {
+        fail(module.name, problemsOf(module.name, checked));
+        continue;
+      }
+      entries.set(module.name, { name: module.name, dir: pluginDir, module });
+    }
+    logger.info({ plugins: names() }, 'plugins.discovered');
+    return lines;
+  }
+
+  /** 只有 Config 推出的项的声明（找插件时查） */
+  function declared(module: PluginModule): PluginDeclaration {
+    return declarePlugin({
+      name: module.name,
+      credentials: module.declaration.credentials,
+      settings: module.declaration.settings,
+    });
+  }
+
+  // ─── 安装、卸载 ───
+
+  function configOf(name: string): PluginConfig {
+    const current = settings();
+    return configFrom(entries.get(name)!.module.declaration.keys, (key) =>
+      current.pluginValue(key),
+    );
+  }
+
+  const isInstalled = (name: string) => settings().pluginValue(installedSettingName(name)) === true;
+
+  /**
+   * 等一次安装的工具里进行中的调用做完（最多 drainMs）：卸载、重新安装之前先等，再让 cordis 撤销。cordis 撤销时
+   * 插件登记的各样东西同时撤（关请求器等），不等完会把进行中的调用打断
+   */
+  async function drain(install: Install): Promise<void> {
+    const busy = tools.filter((record) => record.install === install && record.inflight > 0);
+    if (busy.length === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(
+        busy.map(
+          (record) =>
+            new Promise<void>((resolve) => {
+              record.idle.push(resolve);
+            }),
+        ),
+      ),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, drainLimitMs);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+
+  /** 撤掉一次安装：它注册的东西马上不算，cordis 那边的撤销不等（apply 卡住时 fiber 撤不掉） */
+  function abandon(install: Install): void {
+    if (install.dead) return;
+    install.dead = true;
+    if (installs.get(install.plugin) === install) installs.delete(install.plugin);
+    refreshStatuses();
+    changed();
+    install.fiber.dispose().catch((error: unknown) => {
+      logger.warn({ plugin: install.plugin, error: oneLine(error) }, 'plugins.dispose_failed');
+    });
+  }
+
+  /** 等一次安装的 apply 做完：最多 applyMs */
+  async function settle(install: Install): Promise<InstallOutcome> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const outcome = await Promise.race([
+        Promise.resolve(install.fiber).then(
+          () => ({ ok: true }) as const,
+          (error: unknown) => ({ ok: false, reason: oneLine(error), timedOut: false }) as const,
+        ),
+        new Promise<InstallOutcome>((resolve) => {
+          timer = setTimeout(
+            () => resolve({ ok: false, reason: '安装超时（1 分钟）', timedOut: true }),
+            applyMs,
+          );
+        }),
+      ]);
+      return outcome;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 按 config 安装一个插件（跑 apply），最多等 applyMs；装不上时撤掉 */
+  async function install(name: string, config: PluginConfig): Promise<InstallOutcome> {
+    const { module } = entries.get(name)!;
+    let fiber: Fiber;
+    try {
+      fiber = root.use(module.component as never, config as never) as Fiber;
+    } catch (error) {
+      return { ok: false, reason: oneLine(error), timedOut: false };
+    }
+    const record: Install = { plugin: name, fiber, config, dead: false, ready: false };
+    installs.set(name, record);
+    fiberInstall.set(fiber, record);
+    const settling = settle(record);
+    record.settling = settling;
+    const outcome = await settling;
+    delete record.settling;
+    if (!outcome.ok) abandon(record);
+    else if (!record.dead) {
+      record.ready = true;
+      changed();
+    }
+    return outcome;
+  }
+
+  /**
+   * 卸载：它注册的东西马上不算（再调它的工具以「工具已卸载」结束），等进行中的工具调用做完（最多 drainMs），再等
+   * cordis 撤销（最多 applyMs）
+   */
+  async function uninstall(name: string): Promise<void> {
+    const record = installs.get(name);
+    if (!record) return;
+    record.dead = true;
+    installs.delete(name);
+    refreshStatuses();
+    changed();
+    await drain(record);
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      record.fiber.dispose().catch((error: unknown) => {
+        logger.warn({ plugin: name, error: oneLine(error) }, 'plugins.dispose_failed');
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, applyMs);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * 按新的配置重新安装（cordis 的 update：撤销再跑 apply；插件接了 internal/update 时就地换）。装不上时撤掉这一份，
+   * 按原来的配置重新安装
+   */
+  async function reinstall(name: string, config: PluginConfig): Promise<InstallOutcome> {
+    const record = installs.get(name)!;
+    const previous = record.config;
+    // 进行中的调用做完再撤（这期间再调照旧给它）
+    await drain(record);
+    // update 一开始就撤掉原来注册的：在这之前标成正在重新安装（撤销、重新注册时不通知，调它的工具的等装好）
+    let finish = () => {};
+    record.settling = new Promise<void>((resolve) => (finish = resolve));
+    let outcome: InstallOutcome;
+    try {
+      // 配置不合 Config 时 cordis 直接拒绝，插件照原来的配置运行着
+      record.fiber.update(config as never);
+      record.config = config;
+      outcome = await settle(record);
+    } catch (error) {
+      outcome = { ok: false, reason: oneLine(error), timedOut: false };
+      delete record.settling;
+      finish();
+      return outcome;
+    }
+    delete record.settling;
+    finish();
+    if (outcome.ok) {
+      changed();
+      return outcome;
+    }
+    abandon(record);
+    const restored = await install(name, previous);
+    if (!restored.ok) failed(name, restored);
+    return outcome;
+  }
+
+  /** 安装失败、超时：日志一行，返回打到 stderr 的一行 */
+  function failureLine(name: string, outcome: Extract<InstallOutcome, { ok: false }>): string {
+    logger.error(
+      outcome.timedOut ? { plugin: name, timedOut: true } : { plugin: name, error: outcome.reason },
+      'plugins.install_failed',
+    );
+    return outcome.timedOut
+      ? `插件 ${name} 安装超时（1 分钟）`
+      : `插件 ${name} 安装失败：${outcome.reason}`;
+  }
+
+  /** 安装失败、超时（不是经设置的接口触发的，没有别处告诉人）：stderr 与日志各一行 */
+  function failed(name: string, outcome: Extract<InstallOutcome, { ok: false }>): void {
+    report(failureLine(name, outcome));
+  }
+
+  // 设置的修改、启动时的安装排成一串里的修改：同一个插件不同时安装、卸载
+  let work: Promise<unknown> = Promise.resolve();
+  function serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = work.then(task);
+    work = run.catch(() => {});
+    return run;
+  }
+
+  async function start(): Promise<string[]> {
+    const lines: Array<{ name: string; line: string }> = [];
+    let waiting = true;
+    const all = Promise.all(
+      names()
+        .filter(isInstalled)
+        .map(async (name) => {
+          const outcome = await install(name, configOf(name));
+          if (outcome.ok) {
+            logger.info({ plugin: name }, 'plugins.installed');
+            return;
+          }
+          const line = failureLine(name, outcome);
+          if (waiting) lines.push({ name, line });
+          else report(line);
+        }),
+    );
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      all,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, waitMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    waiting = false;
+    work = work.then(() => all);
+    return lines.sort((a, b) => a.name.localeCompare(b.name)).map(({ line }) => line);
+  }
+
+  /** 改设置没成功时写在那一项上的原因 */
+  const rollbackProblem = (name: string, reason: string): UpdateProblem => ({
+    name,
+    problem: { code: 'config', text: `插件设置更新失败，已回滚：${reason}` },
+  });
+
+  const applier: SettingsApplier = (change) =>
+    serial(async () => {
+      const keys = [...change.changed, ...change.restored];
+      // 这一次动过的插件：出错时倒着改回去
+      const done: Array<() => Promise<void>> = [];
+      const undo = async () => {
+        for (const step of done.reverse()) await step();
+      };
+      for (const name of names()) {
+        const installedKey = installedSettingName(name);
+        const current = installs.get(name);
+        if (keys.includes(installedKey)) {
+          const want = isInstalled(name);
+          if (want && !current) {
+            const outcome = await install(name, configOf(name));
+            if (!outcome.ok) {
+              // 经设置的接口打开的：原因回给面板，只记日志
+              failureLine(name, outcome);
+              await undo();
+              return [rollbackProblem(installedKey, outcome.reason)];
+            }
+            logger.info({ plugin: name }, 'plugins.installed');
+            done.push(() => uninstall(name));
+          } else if (!want && current) {
+            const previous = current.config;
+            await uninstall(name);
+            logger.info({ plugin: name }, 'plugins.uninstalled');
+            done.push(async () => {
+              const outcome = await install(name, previous);
+              if (!outcome.ok) failed(name, outcome);
+            });
+          }
+          continue;
+        }
+        const own = entries.get(name)!.module.declaration.keys;
+        const touched = keys.filter((key) => own.includes(key));
+        if (touched.length === 0) continue;
+        if (!current) {
+          // 「已安装」开着、但没在运行（启动时、回滚时装不上）：照新的配置安装一次，装不上同样回滚
+          if (!isInstalled(name)) continue;
+          const outcome = await install(name, configOf(name));
+          if (!outcome.ok) {
+            failureLine(name, outcome);
+            await undo();
+            return [rollbackProblem(touched[0]!, outcome.reason)];
+          }
+          logger.info({ plugin: name }, 'plugins.installed');
+          done.push(() => uninstall(name));
+          continue;
+        }
+        const previous = current.config;
+        const outcome = await reinstall(name, configOf(name));
+        if (!outcome.ok) {
+          logger.warn(
+            outcome.timedOut
+              ? { plugin: name, timedOut: true }
+              : { plugin: name, error: outcome.reason },
+            'plugins.update_failed',
+          );
+          await undo();
+          return [rollbackProblem(touched[0]!, outcome.reason)];
+        }
+        logger.info({ plugin: name }, 'plugins.updated');
+        done.push(async () => {
+          const back = await reinstall(name, previous);
+          if (!back.ok) failed(name, back);
+        });
+      }
+      return [];
+    });
+
+  return {
+    root,
+    discover,
+    names,
+    settingDefinitions() {
+      return names().flatMap((name) => {
+        const { declaration } = entries.get(name)!.module;
+        const installedSwitch: PluginSettingDefinition = {
+          name: installedSettingName(name),
+          group: 'tools',
+          kind: 'switch',
+          default: true,
+          title: '已安装',
+          owner: { plugin: name, role: 'installed' },
+        };
+        const record = installs.get(name);
+        const view = declarePlugin({
+          name,
+          credentials: declaration.credentials,
+          settings: declaration.settings,
+          services:
+            record && alive(record)
+              ? services
+                  .filter((service) => service.install === record)
+                  .map((service) => service.definition)
+              : [],
+        });
+        return [installedSwitch, ...pluginSettingDefinitions([view])];
+      });
+    },
+    fileEnvNames() {
+      return names().flatMap((name) =>
+        entries
+          .get(name)!
+          .module.declaration.credentials.flatMap((credential) =>
+            credential.fileEnv ? [credential.fileEnv] : [],
+          ),
+      );
+    },
+    running,
+    plugins: () => running().map((name) => viewOf(name)),
+    start,
+    applier,
+    statuses,
+    onChange(listener) {
+      listeners.add(listener);
+      // 登记得晚（插件已经开始安装）时补一次通知，不漏掉登记之前装好的
+      changed();
+      return () => listeners.delete(listener);
+    },
+    async settled() {
+      for (;;) {
+        await work;
+        if (scheduled) {
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          continue;
+        }
+        const tail = chain;
+        await tail;
+        if (tail === chain && !scheduled) return;
+      }
+    },
+    async dispose() {
+      for (const name of installed().reverse()) await uninstall(name);
+      if (scheduled) clearTimeout(scheduled);
+      scheduled = undefined;
+      await chain;
+    },
+  };
+}

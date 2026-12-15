@@ -1,12 +1,7 @@
 import { gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createRequester,
-  defaultUserAgents,
-  TextAndImages,
-  ToolError,
-} from '../../src/plugin-api.js';
-import { createFetchTool, fetchPlugin, fetchTool } from './index.js';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createRequester, defaultUserAgents, TextAndImages, ToolError } from '@luoli/plugin-api';
+import { createFetchTool } from './index.js';
 import type { SiteHandler } from './sites.js';
 import {
   caller,
@@ -18,8 +13,10 @@ import {
   recorder,
   router,
   serve,
+  settingOptions,
   status,
   toolError,
+  trialPlugin,
   type Handler,
   type Log,
 } from './test-server.js';
@@ -55,9 +52,10 @@ async function fixture(
     jinaReader: `${reader.origin}/`,
     jinaTimeoutMs,
     sites,
+    ...settingOptions(settings),
   });
   const logs: Log[] = [];
-  const call = caller(tool, logs, settings);
+  const call = caller(tool, logs);
   return { web, reader, call, logs, url: (path: string) => `${web.origin}${path}` };
 }
 
@@ -111,11 +109,29 @@ const jinaOk: Handler = ok(
   { 'content-type': 'text/plain' },
 );
 
+/** 照核心服务的接法装上这个插件（ADR-0030），取它注册以后整理成的声明。PATH 清空：本机的浏览器渲染查不到 */
+async function installed() {
+  vi.stubEnv('PATH', '');
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const trial = await trialPlugin(new URL('.', import.meta.url));
+  onTestFinished(() => trial.dispose());
+  return { fetchPlugin: trial.plugin()!, trial };
+}
+
+const fetchTool = createFetchTool();
+
 describe('工具定义', () => {
-  // 插件清单里有 fetch、装配通过：见 src/server/plugins.test.ts（插件的测试不引 src/ 下别的东西）
-  it('fetch 插件里只有 fetch 这一个工具', () => {
+  // 装配通过：见 src/server/plugins.test.ts（插件的测试不引 src/ 下别的东西）
+  it('fetch 插件里只有 fetch 这一个工具；浏览器渲染查过一次，状态报给「浏览器渲染」那一项', async () => {
+    const { fetchPlugin, trial } = await installed();
     expect(fetchPlugin.name).toBe('fetch');
-    expect(fetchPlugin.tools).toEqual([fetchTool]);
+    expect(fetchPlugin.title).toBe('抓取网页');
+    expect(fetchPlugin.summary).toBe('读取网页、GitHub 与维基百科的内容，转换为 Markdown。');
+    expect(fetchPlugin.tools.map(({ name }) => name)).toEqual(['fetch']);
+    expect(trial.statuses.get('FETCH_RENDER')).toBe('未找到 obscura');
+    expect(trial.reported).toEqual(['抓取网页的浏览器渲染不可用：未找到 obscura']);
     expect(fetchTool.name).toBe('fetch');
     expect(fetchTool.env).toEqual([]);
     // 直接请求、浏览器渲染（最多 25 秒）、r.jina.ai（最多 20 秒）一路走下来（ADR-0025）
@@ -829,7 +845,8 @@ describe('分段', () => {
 });
 
 describe('设置项（ADR-0023）', () => {
-  it('插件声明三项：浏览器渲染、r.jina.ai 退路（开关，默认开）、单次返回的字数上限（2000 到 100000，默认 20000，步长 1000）', () => {
+  it('插件声明三项：浏览器渲染、r.jina.ai 退路（开关，默认开）、单次返回的字数上限（2000 到 100000，默认 20000，步长 1000）', async () => {
+    const { fetchPlugin } = await installed();
     expect(fetchPlugin.settings).toEqual([
       {
         name: 'FETCH_RENDER',

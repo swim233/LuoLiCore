@@ -1,5 +1,5 @@
 import { ToolError, type Logger } from '../../core/index.js';
-import type { Plugin, ToolProbe } from '../../plugin-api.js';
+import type { PluginDeclaration, ToolProbe } from '../plugin-host/declaration.js';
 import type { Env } from '../../shared/config.js';
 import { CredentialError, pluginCredentials, type CredentialSecrets } from '../credentials.js';
 import type { PluginToolExtras } from '../plugin-tools.js';
@@ -63,7 +63,7 @@ export function createProbe({
   extras,
   timeoutMs = probeMs,
 }: {
-  plugins: readonly Plugin[];
+  plugins: readonly PluginDeclaration[];
   /** 全部可能出现的工具的名字（认得的工具） */
   tools: readonly string[];
   settings: Pick<Settings, 'preview' | 'pluginValue' | 'catalog'>;

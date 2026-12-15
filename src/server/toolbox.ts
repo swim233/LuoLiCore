@@ -5,7 +5,8 @@ import {
   type Logger,
   type ToolDefinition,
 } from '../core/index.js';
-import type { Plugin, ServiceDefinition } from '../plugin-api.js';
+import type { ServiceDefinition } from '../plugin-api.js';
+import type { PluginDeclaration } from './plugin-host/declaration.js';
 import type { Env } from '../shared/config.js';
 import { setupTools } from '../shared/tools.js';
 import {
@@ -24,6 +25,7 @@ import {
   declaredLimits,
   installServices,
   prepareService,
+  serviceFailed,
   type InstalledService,
   type ServiceLimits,
 } from './services/install.js';
@@ -76,15 +78,22 @@ export type UninstalledReason = 'missing' | 'disabled' | 'config';
 export type ToolEntry = { readonly name: string; readonly title: string; readonly plugin?: string };
 
 /**
- * 全部可能出现的工具（启动时定下来，ADR-0023）：插件的全部工具，声明了服务时连同服务的四个工具、带监听的任务
- * 工具，加上记忆的三个工具、发送文件的两个工具。每个工具的开关、组照它；呈现历史里的工具调用、界面摘要和显示名用它：一个工具此刻
- * 卸下、停用了，历史里它的调用照旧呈现、照旧显示。服务的工具里的服务、接口名称照全部声明了的服务写
+ * 全部可能出现的工具（ADR-0023；插件运行中变了以后重新定，ADR-0030）：正在运行的插件的全部工具，注册了服务时
+ * 连同服务的四个工具、带监听的任务工具，加上记忆的三个工具、发送文件的两个工具。每个工具的开关、组照它；一个工具
+ * 此刻没安装、停用了，开关和组照旧在（呈现历史另用这次运行里见过的全部工具，见 plugin-host/toolkit.ts）。服务的
+ * 工具里的服务、接口名称照注册了的全部服务写
  */
 export type ToolCatalog = {
   /** 全部可能出现的工具，照发给模型的次序（交给核心呈现历史、交给界面摘要；不该发给模型） */
   readonly tools: readonly InstalledTool[];
   /** 同一组工具的名字、显示名、插件 */
   readonly entries: readonly ToolEntry[];
+  /**
+   * 有开关的工具（名字、显示名、插件）：entries 加上一个服务都没注册时也有的读文档、调服务、测试监听、查看动态。
+   * 这四个是核心服务的工具，它们的开关是核心服务的项，有没有服务都在设置的表里（ADR-0030：插件运行中装卸，
+   * 服务时有时无，开关不能跟着出表）
+   */
+  readonly switches: readonly ToolEntry[];
   /** 工具的组（见 SettingsToolGroup） */
   readonly groups: readonly SettingsToolGroup[];
   /** 至少一个服务安装着时才有的工具（读文档、调服务、试跑监听、查动态） */
@@ -143,10 +152,10 @@ const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: read
 export const coreGroupIds: readonly string[] = coreGroups.map(({ id }) => id);
 
 /**
- * 定下全部可能出现的工具（启动时，合并设置之前做：每个工具的开关要并进设置的那张表）。插件清单的声明要先查过
- * （checkPlugins）。声明了服务时元文档要读得了、不能有服务叫 monitor（运行中随时可能装上）；全部可能出现的
- * 工具照工具的规则查一遍（重名等），运行中换工具清单时不会再出这种错。有误时返回错误信息（服务打到 stderr 后
- * 退出）。服务层、任务服务、记忆的服务都在工具执行时才取
+ * 定下全部可能出现的工具：正在运行的插件注册的工具（ADR-0030；插件变了以后重新定）和核心服务自己的工具。每个
+ * 工具的开关要并进设置的那张表。插件的声明要先查过（checkPlugins）。元文档要读得了（checkDoc 时）、不能有服务叫
+ * monitor；工具照工具的规则查一遍（重名等）。有误时返回错误信息（启动时打到 stderr 后退出）。服务层、任务服务、
+ * 记忆的服务都在工具执行时才取
  */
 export function createToolCatalog({
   plugins,
@@ -155,8 +164,9 @@ export function createToolCatalog({
   memories,
   sendFiles,
   monitorDoc = createMonitorDoc(),
+  checkDoc = true,
 }: {
-  plugins: readonly Plugin[];
+  plugins: readonly PluginDeclaration[];
   /** 服务层（catalog 里的工具执行时才取） */
   layer: () => Pick<ServiceLayer, 'call' | 'check' | 'readDoc'>;
   tasks: () => Tasks;
@@ -165,15 +175,16 @@ export function createToolCatalog({
   sendFiles: () => SendFilesDeps;
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
+  /**
+   * 查不查元文档读得了（ADR-0030：启动时总是查，不管有没有服务；插件运行中变了以后重建时不再查）
+   */
+  checkDoc?: boolean;
 }): { ok: true; catalog: ToolCatalog } | { ok: false; error: string } {
   const declared = plugins.flatMap((plugin) => plugin.services);
   const pluginTools = plugins.flatMap((plugin) => plugin.tools);
 
-  // 声明了服务时，运行中随时可能装上：元文档和服务名现在就查
-  if (declared.length > 0) {
-    const problem = monitorDocClash(declared) ?? monitorDoc.check();
-    if (problem) return { ok: false, error: problem };
-  }
+  const problem = monitorDocClash(declared) ?? (checkDoc ? monitorDoc.check() : undefined);
+  if (problem) return { ok: false, error: problem };
 
   function definitions(serving: ServingLayer | undefined, monitors = true): ToolDefinition[] {
     if (!serving) {
@@ -218,16 +229,20 @@ export function createToolCatalog({
   const pluginOf = new Map(
     plugins.flatMap((plugin) => plugin.tools.map((tool) => [tool.name, plugin.name] as const)),
   );
-  const entries: ToolEntry[] = all.map(({ name, title }) => {
+  const entryOf = ({ name, title }: ToolDefinition): ToolEntry => {
     const plugin = pluginOf.get(name);
     return { name, title: title ?? name, ...(plugin !== undefined ? { plugin } : {}) };
-  });
+  };
+  const entries: ToolEntry[] = all.map(entryOf);
+  const switches =
+    declared.length > 0 ? entries : definitions({ ...every, services: [] }).map(entryOf);
   const withoutServices = new Set(definitions(undefined).map(({ name }) => name));
   return {
     ok: true,
     catalog: {
       tools: all.map((definition): InstalledTool => ({ definition, env: {} })),
       entries,
+      switches,
       groups: groupsOf(plugins, entries),
       needsService: new Set(
         entries.flatMap(({ name }) => (withoutServices.has(name) ? [] : [name])),
@@ -239,11 +254,14 @@ export function createToolCatalog({
 }
 
 /**
- * 工具的组：每个带工具的插件一组（照插件清单的先后；名称是插件声明的，没写时是第一个工具的显示名），然后是核心
+ * 工具的组：每个带工具的插件一组（照插件名的先后，ADR-0030；名称是插件声明的，没写时是第一个工具的显示名），然后是核心
  * 服务自己的几组，最后是落不进哪一组的工具各自一组（名称是显示名）。组里的工具照发给模型的次序；一个工具都
  * 没有的组不列（一个服务都没声明时没有外部服务、监听两组）
  */
-function groupsOf(plugins: readonly Plugin[], entries: readonly ToolEntry[]): SettingsToolGroup[] {
+function groupsOf(
+  plugins: readonly PluginDeclaration[],
+  entries: readonly ToolEntry[],
+): SettingsToolGroup[] {
   const titleOf = new Map(entries.map(({ name, title }) => [name, title]));
   const names = entries.map(({ name }) => name);
   const groups: SettingsToolGroup[] = [];
@@ -285,7 +303,7 @@ export type ToolBox = {
   /** 全部可能出现的工具（见 ToolCatalog） */
   readonly catalog: ToolCatalog;
   /**
-   * 此刻没装上的插件工具：工具名、缺的凭据（照插件清单的先后；运行中由文件给出的凭据读不了的也在这里，缺的是空的）
+   * 此刻没装上的插件工具：工具名、缺的凭据（照插件名的先后；运行中由文件给出的凭据读不了的也在这里，缺的是空的）
    */
   skippedTools(): ReadonlyArray<{ name: string; missing: string[] }>;
   /** 插件的凭据（当前的设置）：服务的情况里「设没设」照它 */
@@ -312,8 +330,9 @@ export type ToolBox = {
 };
 
 /**
- * 启动时建工具箱：照当前的设置装上服务（见 installServices：停用的、缺凭据的各提示一行，配置有误时返回错误
- * 信息）和工具（缺凭据的各提示一行；开关关着的不提示）。全部可能出现的工具先由 createToolCatalog 定下来
+ * 启动时建工具箱：照当前的设置装上服务（见 installServices：停用的、缺凭据的、配置有误的不装，各提示一行）和
+ * 工具（缺凭据的、凭据由文件给出而读不了的不装，各提示一行；开关关着的不提示）。全部可能出现的工具先由
+ * createToolCatalog 定下来
  */
 export function createToolBox({
   plugins,
@@ -325,8 +344,12 @@ export function createToolBox({
   logger,
   report,
   extras,
+  lenient = false,
+  previousTools = [],
+  failures = new Map<string, string>(),
+  toolFailures = new Map<string, string>(),
 }: {
-  plugins: readonly Plugin[];
+  plugins: readonly PluginDeclaration[];
   catalog: ToolCatalog;
   settings: Pick<Settings, 'pluginItems' | 'pluginValue' | 'catalog'>;
   /** 启动时的环境变量（能由文件给出的凭据的 fileEnv 只认它） */
@@ -340,6 +363,19 @@ export function createToolBox({
   report: (line: string) => void;
   /** 给插件的工具挂上设置项的值和每天的计数（见 plugin-tools.ts）；不给时不挂 */
   extras?: Pick<PluginToolExtras, 'attach'>;
+  /**
+   * 运行中插件变了以后重建（ADR-0030）时为真：不照启动时的规矩（缺凭据、停用打到 stderr），照运行中改了插件的项
+   * 那一套（见 refresh：没装上的只记日志，配置有误的服务、凭据文件读不了的工具提示一行）
+   */
+  lenient?: boolean;
+  /** 重建之前的那一份工具（lenient 时只用来记装上、卸下了哪些工具的日志） */
+  previousTools?: readonly InstalledTool[];
+  /**
+   * 凭据齐了、配置有误的服务提示过的原因（见 serviceFailed）：工具箱跟着插件重建时传同一份，同一个原因只说一次
+   */
+  failures?: Map<string, string>;
+  /** 同 failures，给凭据由文件给出、读不了的插件工具（见 toolFailed） */
+  toolFailures?: Map<string, string>;
 }): { ok: true; toolbox: ToolBox } | { ok: false; error: string } {
   const declared = plugins.flatMap((plugin) => plugin.services);
   const pluginTools = plugins.flatMap((plugin) => plugin.tools);
@@ -349,8 +385,8 @@ export function createToolBox({
   const toolEnabled = toolEnabledFrom(settings);
 
   /**
-   * 凭据齐了的插件工具取它们的值（由文件给出的这时才读）。读不了的工具记下问题（启动时报错退出，运行中照没装上
-   * 处理）；缺凭据的不取（之后不装）
+   * 凭据齐了的插件工具取它们的值（由文件给出的这时才读）。读不了的工具记下问题（照没装上处理，见 toolFailed）；
+   * 缺凭据的不取（之后不装）
    */
   function toolEnv(definitions: readonly ToolDefinition[]): {
     env: Record<string, string>;
@@ -374,6 +410,29 @@ export function createToolBox({
       else Object.assign(values, own);
     }
     return { env: values, failed };
+  }
+
+  /**
+   * 凭据由文件给出、读不了的工具（不装，ADR-0030，用户定的：同服务配置有误，不再整个启动报错退出）：提示一行
+   * 「工具 {名字} 安装失败：{原因}」（几处问题用「；」连起来），记一条 error tools.config_failed；同一个工具同一个
+   * 原因只说一次（toolFailures 记着说过的）。别的工具（装上的、缺凭据的、清单里没有了的）从 toolFailures 拿掉，
+   * 再坏时再说
+   */
+  function toolFailed(
+    definitions: readonly ToolDefinition[],
+    failed: ReadonlyMap<string, string[]>,
+  ): void {
+    const listed = new Set(definitions.map(({ name }) => name));
+    for (const name of toolFailures.keys()) {
+      if (!listed.has(name) || !failed.has(name)) toolFailures.delete(name);
+    }
+    for (const [tool, problems] of failed) {
+      const reason = problems.join('；');
+      if (toolFailures.get(tool) === reason) continue;
+      toolFailures.set(tool, reason);
+      report(`工具 ${tool} 安装失败：${reason}`);
+      logger.error({ tool, problems: problems.length }, 'tools.config_failed');
+    }
   }
 
   /** 装上的服务的凭据、由凭据算出的主机名记进 secrets，换进服务层 */
@@ -405,31 +464,41 @@ export function createToolBox({
     ).tools;
   }
 
-  // 启动时：服务
-  const startup = installServices(declared, credentials, { logger, report, limits, enabled });
-  if (!startup.ok) return startup;
-  serve(startup.services);
+  let current: readonly InstalledTool[] = previousTools;
+  let plain: readonly InstalledTool[] | undefined;
+  let skipped: ReadonlyArray<{ name: string; missing: string[] }> = [];
+  if (!lenient) {
+    // 启动时：服务
+    const startup = installServices(declared, credentials, {
+      logger,
+      report,
+      limits,
+      enabled,
+      failures,
+    });
+    if (!startup.ok) return startup;
+    serve(startup.services);
 
-  // 启动时：工具
-  const startDefinitions = catalog.definitions(serving());
-  const startEnv = toolEnv(startDefinitions);
-  if (startEnv.failed.size > 0) {
-    return {
-      ok: false,
-      error: [...startEnv.failed]
-        .flatMap(([tool, problems]) => problems.map((text) => `工具 ${tool} 的配置有误：${text}`))
-        .join('\n'),
-    };
+    // 启动时：工具
+    const startDefinitions = catalog.definitions(serving());
+    const startEnv = toolEnv(startDefinitions);
+    toolFailed(startDefinitions, startEnv.failed);
+    const setup = setupTools(
+      startDefinitions.filter(({ name }) => !startEnv.failed.has(name)),
+      startEnv.env,
+      { logger, report, has: credentials.has },
+    );
+    if (!setup.ok) return setup;
+    current = setup.tools;
+    plain = withoutMonitors(current);
+    // 照清单的先后；凭据文件读不了的也算没装上（凭据都设了，缺的是空的）
+    const startSkipped = new Map(setup.skipped.map((entry) => [entry.name, entry]));
+    skipped = startDefinitions.flatMap(({ name }) => {
+      if (startEnv.failed.has(name)) return [{ name, missing: [] }];
+      const entry = startSkipped.get(name);
+      return entry ? [entry] : [];
+    });
   }
-  const setup = setupTools(startDefinitions, startEnv.env, {
-    logger,
-    report,
-    has: credentials.has,
-  });
-  if (!setup.ok) return setup;
-  let current: readonly InstalledTool[] = setup.tools;
-  let plain = withoutMonitors(current);
-  let skipped = setup.skipped;
 
   function refresh(touched: readonly string[] = []): { installed: string[]; recheck: string[] } {
     const before = new Set(layer.services.map(({ name }) => name));
@@ -438,26 +507,26 @@ export function createToolBox({
     for (const definition of declared) {
       if (!enabled(definition)) {
         nextReasons.set(definition.name, 'disabled');
+        failures.delete(definition.name);
         continue;
       }
       const prepared = prepareService(definition, credentials, limits(definition), secrets.list());
       if (prepared.kind === 'installed') services.push(prepared.service);
       else nextReasons.set(definition.name, prepared.kind === 'missing' ? 'missing' : 'config');
-      // 保存之前检查过；这里还没过（如文件在那之后读不了了）只记日志，照没安装处理
+      // 配置有误：照没安装处理，提示一行（同一个原因只说一次）。改设置时保存之前检查过，到这里多半是启动以后才
+      // 装好的插件的服务、或凭据文件在那之后读不了了
       if (prepared.kind === 'invalid') {
-        logger.error(
-          { service: definition.name, problems: prepared.problems.length },
-          'services.config_failed',
-        );
-      }
+        serviceFailed(definition.name, prepared.problems, { logger, report, failures });
+      } else failures.delete(definition.name);
     }
+    // 没注册了的服务（插件卸载了）忘掉：装回来时还是配置有误，再说一次
+    const declaredNames = new Set(declared.map(({ name }) => name));
+    for (const name of failures.keys()) if (!declaredNames.has(name)) failures.delete(name);
     serve(services);
 
     const definitions = catalog.definitions(serving());
     const { env: values, failed } = toolEnv(definitions);
-    for (const [tool, problems] of failed) {
-      logger.error({ tool, problems: problems.length }, 'tools.config_failed');
-    }
+    toolFailed(definitions, failed);
     const usable = definitions.filter(({ name }) => !failed.has(name));
     const previous = current;
     try {
@@ -505,6 +574,9 @@ export function createToolBox({
       .map(({ name }) => name);
     return { installed, recheck };
   }
+
+  // 运行中重建：照运行中改了插件的项那一套装一遍
+  if (lenient) refresh();
 
   function check(next: SettingsNext, touched: readonly string[]): UpdateProblem[] {
     const valueOf = (name: string): PluginValue =>

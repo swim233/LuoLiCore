@@ -72,9 +72,9 @@ export function createMonitorDoc({ file = defaultFile }: { file?: string } = {})
   };
 }
 
-/** 有服务叫 monitor 时的说明（和元文档重名，服务启动时报错退出）；没有时 undefined */
+/** 有服务叫 monitor 时的说明（和元文档重名，注册它的插件装不上）；没有时 undefined */
 export function monitorDocClash(services: ReadonlyArray<{ name: string }>): string | undefined {
   return services.some(({ name }) => name === monitorDocName)
-    ? `服务名 ${monitorDocName} 和监听任务的文档重名，服务改个名字`
+    ? `服务名 ${monitorDocName} 与监听任务的文档冲突`
     : undefined;
 }

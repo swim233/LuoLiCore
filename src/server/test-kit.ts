@@ -22,7 +22,7 @@ import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
 import { createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
-import type { Plugin } from '../plugin-api.js';
+import type { PluginDeclaration } from './plugin-host/declaration.js';
 import type { Requester } from '../net/index.js';
 import type { Env } from '../shared/config.js';
 import {
@@ -37,7 +37,7 @@ import type { MonitorDoc } from './monitors/docs.js';
 import { checkPlugins } from './plugins.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
-import type { PluginStatuses } from './plugin-start.js';
+import type { PluginStatuses } from './plugin-host/declaration.js';
 import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from './toolbox.js';
 import { createLive } from './live.js';
 import { observeStorage } from './observed-storage.js';
@@ -158,7 +158,7 @@ export function emptyViews() {
  * plugins（ADR-0023，要同时给 settings）：照服务的接法由工具箱装上插件的服务和工具（服务层在这里建，凭据记进
  * 要抹掉的秘密），保存前一个服务的凭据一起检查，改了插件的项以后重新算安装情况；这时工具清单全由工具箱给
  * （tools、taskTools、memoryTools、monitors 不再用），每次回复经设置来源取此刻的清单和开关关着的工具。
- * 插件清单先经 testPlugins 定下全部可能出现的工具（设置要照它的 settings 合并：每个工具的开关在里面）
+ * 插件的声明先经 testPlugins 定下全部可能出现的工具（设置要照它的 settings 合并：每个工具的开关在里面）
  */
 export async function testService({
   storage = testStorage(),
@@ -258,7 +258,7 @@ export async function testService({
     connectionTimeoutMs?: number;
     /** 测试凭据的时限（默认 30 秒） */
     probeTimeoutMs?: number;
-    /** 插件的设置项的状态（插件的启动钩子报的，ADR-0025；见 plugin-start.ts） */
+    /** 插件的设置项的状态（插件经 ctx.statuses 报的，ADR-0030） */
     statuses?: PluginStatuses;
   };
 } = {}) {
@@ -680,9 +680,9 @@ export async function testService({
   };
 }
 
-/** testPlugins 的结果：插件清单、全部可能出现的工具、设置要并进去的插件的项（含工具的开关）、接上服务的口子 */
+/** testPlugins 的结果：插件的声明、全部可能出现的工具、设置要并进去的插件的项（含工具的开关）、接上服务的口子 */
 export type TestPlugins = {
-  list: readonly Plugin[];
+  list: readonly PluginDeclaration[];
   catalog: ToolCatalog;
   /** 插件的项加每个工具的开关（parseServerConfig 的 pluginSettings） */
   settings: PluginSettingDefinition[];
@@ -696,11 +696,11 @@ export type TestPlugins = {
 };
 
 /**
- * 照服务的接法先查插件清单、定下全部可能出现的工具（ADR-0023）：设置照返回的 settings 合并（每个工具的开关
+ * 照服务的接法先查插件的声明、定下全部可能出现的工具（ADR-0023）：设置照返回的 settings 合并（每个工具的开关
  * 在里面），再把结果交给 testService 的 plugins。声明有误、工具有误时抛错
  */
 export function testPlugins(
-  list: readonly Plugin[],
+  list: readonly PluginDeclaration[],
   { monitorDoc }: { monitorDoc?: MonitorDoc } = {},
 ): TestPlugins {
   const checked = checkPlugins(list);
@@ -722,7 +722,7 @@ export function testPlugins(
   return {
     list,
     catalog: built.catalog,
-    settings: [...checked.settings, ...toolSwitchDefinitions(built.catalog.entries)],
+    settings: [...checked.settings, ...toolSwitchDefinitions(built.catalog.switches)],
     bind: (next) => {
       parts = next;
     },

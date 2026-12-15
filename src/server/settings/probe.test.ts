@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { defineTool, ToolError, type ToolQuota, type ToolSettingValue } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../../net/test-server.js';
-import { definePlugin, ServiceConfigError } from '../../plugin-api.js';
+import { ServiceConfigError } from '../../plugin-api.js';
+import { declarePlugin } from '../plugin-host/declaration.js';
 import type { Env } from '../../shared/config.js';
 import { parseServerConfig } from '../config.js';
 import { openFeedsDb } from '../feeds-db.js';
@@ -66,7 +67,7 @@ function pluginsFor(
   tool: { behavior: ToolBehavior; calls: ToolCall[]; takes?: boolean },
 ) {
   return [
-    definePlugin({
+    declarePlugin({
       name: 'alpha',
       credentials: [
         { name: 'DEMO_TOKEN', title: '口令', secret: true },
@@ -113,7 +114,7 @@ function pluginsFor(
         },
       ],
     }),
-    definePlugin({
+    declarePlugin({
       name: 'beta',
       credentials: [
         {
@@ -146,8 +147,8 @@ function pluginsFor(
         }),
       ],
     }),
-    definePlugin({ name: 'gamma', services: [fakeService({ name: 'silent', baseUrl: origin })] }),
-    definePlugin({
+    declarePlugin({ name: 'gamma', services: [fakeService({ name: 'silent', baseUrl: origin })] }),
+    declarePlugin({
       name: 'delta',
       credentials: [
         { name: 'HOSTED_HOST', title: '主机名' },

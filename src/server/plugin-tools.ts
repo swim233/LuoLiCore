@@ -1,15 +1,17 @@
 import type { InstalledTool, ToolQuota, ToolSettingValue } from '../core/index.js';
-import type { Plugin } from '../plugin-api.js';
+import type { PluginDeclaration } from './plugin-host/declaration.js';
 import type { FeedsDb } from './feeds-db.js';
 import { localDay } from './services/layer.js';
 import type { Settings } from './settings/settings.js';
 
 // 插件的工具执行时拿到的设置项和每天的计数（ADR-0023）。核心只把它们原样放进工具的 ctx（ctx.settings、
-// ctx.quota），不认识插件和 feeds.db；这里由洛璃服务照插件的声明算：
+// ctx.quota），不认识插件和 feeds.db；这里由洛璃服务照插件的声明（宿主整理的，见 plugin-host/declaration.ts）算。
+// 插件改成 cordis 的插件（ADR-0030）以后，插件自己的设置项从 apply 的 config 拿，ctx.settings 照旧挂着：
 // - 设置项：工具所属插件声明的设置项，取设置此刻的值。挂在回复开始时取的那一份工具清单上，所以和凭据一样，保存后
 //   下一次回复生效，进行中的回复照它开始时的。
 // - 每天的计数：插件声明了 quotas 的工具。计数和服务的请求数记在 feeds.db 的同一张表里，按服务器的时区算一天，
-//   重启后接着算；键是 tool: 加工具名（服务名里不会有冒号，不和服务的请求数撞）。上限取那一项设置此刻的值
+//   重启后接着算；键是 tool: 加工具名（服务名里不会有冒号，不和服务的请求数撞），插件卸载、重新安装、换了插件都
+//   接着算。上限取那一项设置此刻的值
 
 /** 工具每天的计数在 feeds.db 里的键 */
 export function quotaKey(tool: string): string {
@@ -30,13 +32,44 @@ export type PluginToolExtras = {
   attach(tools: readonly InstalledTool[]): readonly InstalledTool[];
 };
 
+/**
+ * 一个工具每天的计数口子：计数记在 feeds.db（键见 quotaKey），上限取 setting 那一项此刻的值，设置里没有时用
+ * fallback。插件经 ctx.quotas 注册计数时也用它（ADR-0030）
+ */
+export function createToolQuota({
+  tool,
+  setting,
+  fallback,
+  settings,
+  feeds,
+  now = () => new Date(),
+}: {
+  tool: string;
+  setting: string;
+  fallback: number;
+  settings: Pick<Settings, 'pluginValue'>;
+  feeds: Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  now?: () => Date;
+}): ToolQuota {
+  const key = quotaKey(tool);
+  const limit = () => {
+    const value = settings.pluginValue(setting);
+    return typeof value === 'number' ? value : fallback;
+  };
+  return {
+    take: () => feeds.reserveRequest(key, localDay(now()), limit()) !== undefined,
+    used: () => feeds.requestsOn(key, localDay(now())),
+    limit,
+  };
+}
+
 export function createPluginToolExtras({
   plugins,
   settings,
   feeds,
   now = () => new Date(),
 }: {
-  plugins: readonly Plugin[];
+  plugins: readonly PluginDeclaration[];
   settings: Pick<Settings, 'pluginValue'>;
   /** 计数记在这里（和服务的请求数同一处） */
   feeds: Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
@@ -52,18 +85,9 @@ export function createPluginToolExtras({
     for (const { tool, setting, title } of plugin.quotas) {
       const declared = plugin.settings.find(({ name }) => name === setting);
       const fallback = declared?.kind === 'int' ? declared.default : 0;
-      const key = quotaKey(tool);
-      const limit = () => {
-        const value = settings.pluginValue(setting);
-        return typeof value === 'number' ? value : fallback;
-      };
       quotas.set(tool, {
         title,
-        quota: {
-          take: () => feeds.reserveRequest(key, localDay(now()), limit()) !== undefined,
-          used: () => feeds.requestsOn(key, localDay(now())),
-          limit,
-        },
+        quota: createToolQuota({ tool, setting, fallback, settings, feeds, now }),
       });
     }
   }

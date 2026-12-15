@@ -1,4 +1,5 @@
-import type { Plugin, ServiceDefinition } from '../../plugin-api.js';
+import type { ServiceDefinition } from '../../plugin-api.js';
+import type { PluginDeclaration } from '../plugin-host/declaration.js';
 import type { ServiceLimits } from '../services/install.js';
 import {
   maxMultilineChars,
@@ -38,8 +39,10 @@ export function minutesOf(seconds: number): number {
   return Math.ceil(seconds / 60);
 }
 
-/** 插件清单推出来的插件的项（照表里的次序）。插件的声明要先查过（checkPlugins） */
-export function pluginSettingDefinitions(plugins: readonly Plugin[]): PluginSettingDefinition[] {
+/** 插件的声明推出来的插件的项（照表里的次序）。插件的声明要先查过（checkPlugins） */
+export function pluginSettingDefinitions(
+  plugins: readonly PluginDeclaration[],
+): PluginSettingDefinition[] {
   return plugins.flatMap((plugin) => [
     ...plugin.credentials.map((credential): PluginSettingDefinition => {
       // 凭据属于哪个服务：它出现在哪个服务的 env 里（几个服务都有时取第一个）
@@ -122,6 +125,18 @@ export function pluginSettingDefinitions(plugins: readonly Plugin[]): PluginSett
       ];
     }),
   ]);
+}
+
+/**
+ * 这个名字看样子是插件运行时才定义的项（ADR-0030）：插件的工具的开关（LUOLI_TOOL_ 开头）、服务的三项（不以
+ * LUOLI_ 开头，以 _ENABLED、_MAX_REQUESTS_PER_DAY、_MIN_INTERVAL_MINUTES 结尾）。设置文件的最外层（老的写法）
+ * 出现这样的名字时先留着，等插件注册以后认领
+ */
+export function mayBeRuntimeItem(name: string): boolean {
+  if (name.startsWith('LUOLI_TOOL_')) return true;
+  return (
+    !name.startsWith('LUOLI_') && /_(ENABLED|MAX_REQUESTS_PER_DAY|MIN_INTERVAL_MINUTES)$/.test(name)
+  );
 }
 
 /** 工具的开关的名字（ADR-0023）：LUOLI_TOOL_ 接工具名转大写，如 LUOLI_TOOL_FETCH、LUOLI_TOOL_CREATE_TASK */

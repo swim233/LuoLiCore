@@ -211,6 +211,9 @@ importers:
       chat:
         specifier: 4.43.0
         version: 4.43.0(ai@7.0.156(zod@4.6.7))(zod@4.6.7)
+      cordis:
+        specifier: 4.0.0-rc.15
+        version: 4.0.0-rc.15
       hono:
         specifier: 4.13.17
         version: 4.13.17
@@ -1019,6 +1022,27 @@ packages:
         optional: true
       zod:
         optional: true
+
+  cordis@4.0.0-rc.15:
+    resolution: {integrity: sha512-D7pza5IUWDdwk5lPwCOm+xnd5HfDEDEfY8d58ap/bEG2+/FjeuvSa4+3yrLMPo3sJADGkNrEHvgq0sfsN/dnqg==}
+    hasBin: true
+    peerDependencies:
+      '@cordisjs/fs': ^2.0.0-rc.2
+      '@cordisjs/fs-node': ^1.0.0-rc.0
+      '@cordisjs/include': ^2.0.0-rc.2
+      '@cordisjs/spec': ^1.0.0-rc.0
+    peerDependenciesMeta:
+      '@cordisjs/fs':
+        optional: true
+      '@cordisjs/fs-node':
+        optional: true
+      '@cordisjs/include':
+        optional: true
+      '@cordisjs/spec':
+        optional: true
+
+  cosmokit@1.8.1:
+    resolution: {integrity: sha512-PDBv4l90xZKrUsZ0vtoycgZpO/j4iFsqJXrAxsyBDsnQRI7ZMJXIjgDJsKNjd5L8jnVnnlrDCdhkFbTncgCVjQ==}
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -2482,6 +2506,13 @@ snapshots:
       zod: 4.6.7
     transitivePeerDependencies:
       - supports-color
+
+  cordis@4.0.0-rc.15:
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      cosmokit: 1.8.1
+
+  cosmokit@1.8.1: {}
 
   cross-spawn@7.0.6:
     dependencies:

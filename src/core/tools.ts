@@ -116,8 +116,8 @@ export type ToolSummary<INPUT = unknown, OUTPUT = unknown> = (call: {
 }) => string | undefined;
 
 /**
- * 定义一个工具。通用工具放在插件里（plugins/<名字>/，经 src/plugin-api.ts 引用），列进插件的工具，
- * 插件再列进插件清单 plugins/index.ts；洛璃服务自己的工具（如任务）由服务装配
+ * 定义一个工具。通用工具放在插件里（plugins/<名字>/，经 @luoli/plugin-api 引用），插件安装时注册（ADR-0030）；
+ * 洛璃服务自己的工具（如任务）由服务装配
  */
 export function defineTool<SCHEMA extends z.ZodType, OUTPUT, ENV extends string = never>({
   env = [],

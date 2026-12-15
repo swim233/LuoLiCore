@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { decodeText, defaultUserAgents, type FetchResponse } from '../../src/plugin-api.js';
+import { decodeText, defaultUserAgents, type FetchResponse } from '@luoli/plugin-api';
 import { truncatedNote, type Page } from './page.js';
 import type { SiteContext, SiteHandler } from './sites.js';
 

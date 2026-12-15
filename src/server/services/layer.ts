@@ -42,7 +42,7 @@ export type ServiceInfo = {
 };
 
 export type ServiceLayer = {
-  /** 此刻安装着的服务，按插件清单的先后（安装着的服务变了以后是新的一份） */
+  /** 此刻安装着的服务，按插件名的先后（安装着的服务变了以后是新的一份） */
   readonly services: readonly ServiceInfo[];
   /**
    * 换成这一组安装着的服务（ADR-0023：运行中安装、卸下，凭据、护栏换了）。之后的调用、检查、读文档都照它；

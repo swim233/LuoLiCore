@@ -3,6 +3,7 @@ import type { SettingSource } from '../types.js';
 import {
   canonicalRaw,
   coreCatalog,
+  createCatalog,
   defaultFor,
   defaultOf,
   isSettingName,
@@ -10,6 +11,7 @@ import {
   parseValue,
   problemText,
   rawFromValue,
+  type PluginSettingDefinition,
   type SettingCatalog,
   type SettingName,
   type SettingProblem,
@@ -317,7 +319,10 @@ export type PreparedEffect = {
 export type Settings = {
   /** 设置文件的路径（照 LUOLI_SETTINGS_FILE，没设时在数据库所在目录下） */
   readonly path: string;
-  /** 定义表：原有的 29 项加上插件的项（ADR-0023） */
+  /**
+   * 定义表：原有的 29 项加上插件的项（ADR-0023）。插件的工具的开关、服务的三项在插件注册以后才进表、卸载以后
+   * 出表（ADR-0030，见 define），取的是此刻的
+   */
   readonly catalog: SettingCatalog;
   /** 原有的 29 项此刻的样子，照表里的次序 */
   items(): readonly SettingState[];
@@ -365,22 +370,47 @@ export type Settings = {
    * 排在修改的那一串里。写失败时抛 SettingsWriteError，内存里的不变
    */
   rewrite(): Promise<void>;
+  /**
+   * 换掉插件的项的定义（ADR-0030：插件注册、撤销了工具和服务以后），排在修改的那一串里。设置文件里的值不丢：
+   * 出表的项的值转成原样留着的（写回它的块里），留着的键这次进了表、写在它所属的块里（或在最外层等着认领）的
+   * 转成生效的。新进表的项在设置文件、环境变量里的值不合规时当作没写（文件里的原样留着），各给一条
+   * （dropped）；claimed 是这次从最外层认领的（老的写法，调用方照新的写法重写一次文件）。不通知订阅的人
+   */
+  define(plugin: readonly PluginSettingDefinition[]): Promise<DefineResult>;
+  /** 此刻原样留着的部分（启动时打提示用） */
+  kept(): KeptSettings;
+  /**
+   * 登记一个生效的步骤（ADR-0030：插件按新的配置重新安装）：每次有变化的修改在写好设置文件、换好内存以后、
+   * 副作用生效以前调用，等它做完。给出问题时这次修改作废：设置文件和内存改回去，准备好的副作用放弃，回这些问题
+   * （它自己负责把它那边改回去）。返回取消登记的函数
+   */
+  addApplier(applier: SettingsApplier): () => void;
   /** 等已经排上的修改都做完（退出时，关请求记录之前） */
   settled(): Promise<void>;
 };
+
+/** 见 Settings 的 addApplier */
+export type SettingsApplier = (change: SettingsChange) => Promise<readonly UpdateProblem[]>;
+
+/** 换定义时当作没写的一项：值从哪一层来、名字、原因（不带值） */
+export type DroppedSetting = { source: 'file' | 'env'; name: string; problem: SettingProblem };
+
+/** 见 Settings 的 define */
+export type DefineResult = { dropped: DroppedSetting[]; claimed: string[] };
 
 export function createSettings({
   path,
   items,
   plugin = [],
-  catalog = coreCatalog,
+  catalog: initialCatalog = coreCatalog,
   systemUser,
-  env = {},
+  env: startEnv = {},
   file = {},
   startupNames = [],
   plugins,
-  kept = noKept,
+  kept: initialKept = noKept,
   write = writeSettingsFile,
+  rollbackFailed = () => {},
 }: {
   path: string;
   /** resolveSettings 得出的原有的各项 */
@@ -396,7 +426,7 @@ export function createSettings({
    * 启动时设置文件里的内容，平的（块里的项已经拿出来；都是表里的项、值都是字符串）；没有设置文件时是空的
    */
   file?: Readonly<Record<string, string>>;
-  /** 插件清单的次序（写文件时块照它排）；不给时照定义表里插件出现的先后 */
+  /** 找到的插件，照插件名的次序（写文件时块照它排）；不给时照定义表里插件出现的先后 */
   plugins?: readonly string[];
   /** 启动时读到的、原样写回的部分（见 splitSettingsFile） */
   kept?: KeptSettings;
@@ -404,18 +434,47 @@ export function createSettings({
   startupNames?: readonly string[];
   /** 写设置文件；测试里可以换 */
   write?: typeof writeSettingsFile;
+  /** 修改作废、改回设置文件时写失败（见 addApplier）：记日志用 */
+  rollbackFailed?: (error: unknown) => void;
 }): Settings {
   let current = [...items];
   let values = valuesOf(current);
   let currentPlugin = [...plugin];
   let pluginValues = pluginValuesOf(currentPlugin);
-  // 设置文件的排法：键照定义表的次序，插件的项在各自的块里，块照插件清单的次序，留着的部分原样写回
-  const layout: FileLayout = {
+  let catalog = initialCatalog;
+  // 启动时的环境变量（恢复时退回它）；换定义时新进表的项在这里的值不合规的去掉（当作没设）
+  const env: Env = { ...startEnv };
+  let kept = initialKept;
+  const blockOrder = plugins ?? pluginOrderOf(catalog);
+  // 设置文件的排法：键照定义表的次序，插件的项在各自的块里，块照插件名的次序，留着的部分原样写回
+  const layoutOf = (keptNow: KeptSettings = kept): FileLayout => ({
     order: catalog.definitions.map((definition) => definition.name),
     blockOf: blockOfIn(catalog),
-    plugins: plugins ?? pluginOrderOf(catalog),
-    kept,
+    plugins: blockOrder,
+    kept: keptNow,
+  });
+  /** 留着的部分里有没有这一项（块里的、最外层的；换定义时值不合规转回留着的就在这里） */
+  const isKept = (name: string) =>
+    Object.hasOwn(kept.top ?? {}, name) ||
+    [...kept.keys.values()].some((entries) => Object.hasOwn(entries, name));
+  /** 去掉留着的这几项（存了新值、恢复了以后，文件里原来那个不合规的值不再写回） */
+  const withoutKept = (names: readonly string[]): KeptSettings => {
+    const drop = new Set(names);
+    const strip = (entries: Readonly<Record<string, unknown>>) =>
+      Object.fromEntries(Object.entries(entries).filter(([name]) => !drop.has(name)));
+    const keys = new Map(
+      [...kept.keys]
+        .map(([block, entries]) => [block, strip(entries)] as const)
+        .filter(([, entries]) => Object.keys(entries).length > 0),
+    );
+    const top = strip(kept.top ?? {});
+    return {
+      blocks: kept.blocks,
+      keys,
+      ...(Object.keys(top).length > 0 ? { top } : {}),
+    };
   };
+  let layout = layoutOf();
   // 设置文件里此刻的内容：表里的名字 → 原始值（写回文件时整份写，插件的项也在里面）
   let saved = new Map<string, string>(
     Object.entries(file).flatMap(([key, value]) => (catalog.get(key) ? [[key, value]] : [])),
@@ -423,6 +482,7 @@ export function createSettings({
   const listeners = new Set<(change: SettingsChange) => void>();
   const effects: SettingsEffect[] = [];
   const checks: SettingsCheck[] = [];
+  const appliers: SettingsApplier[] = [];
   // 修改排成一串
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -530,8 +590,12 @@ export function createSettings({
       (canonicalRaw(catalog.get(name)!, saved.get(name)) ?? '') ===
         (canonicalRaw(catalog.get(name)!, next.get(name)) ?? '');
     const changed = touched.filter((name) => next.has(name) && !same(name));
-    const restored = touched.filter((name) => !next.has(name) && saved.has(name));
+    // 恢复：文件里存着的；或者文件里写了、值不合规被当作没写的（留着的那一份也拿掉）
+    const restored = touched.filter((name) => !next.has(name) && (saved.has(name) || isKept(name)));
     if (changed.length === 0 && restored.length === 0) return { ok: true };
+    // 存了新值、恢复了的项，留着的同名的（值不合规、当作没写的）不再写回：不然重启以后又盖过存下的
+    const unkept = [...changed, ...restored].filter(isKept);
+    const nextKept = unkept.length > 0 ? withoutKept(unkept) : kept;
 
     // 先准备副作用（可能失败，如打开请求记录），再写文件，最后换内存、生效
     const after = valuesOf(checked.items);
@@ -555,18 +619,45 @@ export function createSettings({
       abortAll();
       throw error;
     }
+    const previous = { saved, current, values, currentPlugin, pluginValues, kept, layout };
+    const nextLayout = nextKept === kept ? layout : layoutOf(nextKept);
     try {
-      await write(path, Object.fromEntries(next), layout);
+      await write(path, Object.fromEntries(next), nextLayout);
     } catch (error) {
       abortAll();
       throw new SettingsWriteError(error);
     }
     const before = values;
+    kept = nextKept;
+    layout = nextLayout;
     saved = next;
     current = checked.items;
     values = after;
     currentPlugin = checked.plugin;
     pluginValues = pluginValuesOf(currentPlugin);
+    const change: SettingsChange = {
+      changed: [...new Set(changed)],
+      restored: [...new Set(restored)],
+      before,
+      after: values,
+    };
+    // 生效的步骤（插件按新的配置重新安装）：给出问题时设置文件和内存改回去，副作用放弃
+    const problems: UpdateProblem[] = [];
+    for (const applier of appliers) {
+      problems.push(...(await applier(change)));
+      if (problems.length > 0) break;
+    }
+    if (problems.length > 0) {
+      ({ saved, current, values, currentPlugin, pluginValues, kept, layout } = previous);
+      abortAll();
+      try {
+        await write(path, Object.fromEntries(saved), layout);
+      } catch (error) {
+        // 改不回去：内存里的已经是原来的，下次修改时整份写回；这次照样回这些问题
+        rollbackFailed(error);
+      }
+      return { ok: false, problems };
+    }
     for (const effect of prepared) {
       try {
         await effect.commit();
@@ -574,12 +665,6 @@ export function createSettings({
         // 生效不抛错（见 PreparedEffect）；万一抛了也不影响别的
       }
     }
-    const change: SettingsChange = {
-      changed: [...new Set(changed)],
-      restored: [...new Set(restored)],
-      before,
-      after: values,
-    };
     for (const listener of listeners) {
       try {
         listener(change);
@@ -590,9 +675,114 @@ export function createSettings({
     return { ok: true, change };
   }
 
+  /** 换定义（见 Settings 的 define）；在修改的那一串里 */
+  function redefine(plugin: readonly PluginSettingDefinition[]): DefineResult {
+    const nextCatalog = createCatalog(plugin);
+    const oldBlockOf = blockOfIn(catalog);
+    const newBlockOf = blockOfIn(nextCatalog);
+    const nextSaved = new Map<string, string>();
+    // 块 → 留着的键值对（照原来的次序，新转进来的接在后面）
+    const keys = new Map<string, Array<[string, unknown]>>(
+      [...kept.keys].map(([block, entries]) => [block, Object.entries(entries)]),
+    );
+    const keep = (block: string, name: string, value: unknown) =>
+      keys.set(block, [...(keys.get(block) ?? []), [name, value]]);
+    // 生效的项出表了：转成留着的（写回它的块里；不属于哪一块的留在最外层）
+    const leftTop: Array<[string, unknown]> = [];
+    for (const [name, value] of saved) {
+      if (nextCatalog.get(name)) nextSaved.set(name, value);
+      else {
+        const block = oldBlockOf(name);
+        if (block !== undefined) keep(block, name, value);
+        else leftTop.push([name, value]);
+      }
+    }
+    // 留着的键这次进了表、写在它所属的块里：转成生效的（值不是字符串的照旧留着，当作没写）
+    const dropped: DroppedSetting[] = [];
+    const activate = (name: string, value: unknown): boolean => {
+      if (typeof value === 'string') {
+        nextSaved.set(name, value);
+        return true;
+      }
+      dropped.push({ source: 'file', name, problem: { code: 'type' } });
+      return false;
+    };
+    for (const [block, entries] of keys) {
+      const rest = entries.filter(
+        ([name, value]) =>
+          !(nextCatalog.get(name) && newBlockOf(name) === block && activate(name, value)),
+      );
+      if (rest.length > 0) keys.set(block, rest);
+      else keys.delete(block);
+    }
+    // 最外层等着认领的（老的写法）：进了表就认领；归插件的块的才算认领（要照新的写法写进块里），不属于哪一块的
+    // （核心服务的项出表又回来）只是生效
+    const claimed: string[] = [];
+    const top: Array<[string, unknown]> = [];
+    for (const [name, value] of [...Object.entries(kept.top ?? {}), ...leftTop]) {
+      if (nextCatalog.get(name) && activate(name, value)) {
+        if (newBlockOf(name) !== undefined) claimed.push(name);
+      } else top.push([name, value]);
+    }
+
+    // 新进表的项的值不合规：文件里的转回留着的，环境变量里的去掉（当作没设），各给一条；再合并一次
+    let resolved = resolveSettings({
+      env,
+      file: Object.fromEntries(nextSaved),
+      systemUser,
+      startupNames,
+      catalog: nextCatalog,
+    });
+    if (!resolved.ok) {
+      for (const issue of resolved.env) {
+        delete env[issue.name];
+        dropped.push({ source: 'env', ...issue });
+      }
+      for (const issue of resolved.file) {
+        if ('kind' in issue) continue;
+        const value = nextSaved.get(issue.name);
+        nextSaved.delete(issue.name);
+        const claimedAt = claimed.indexOf(issue.name);
+        if (claimedAt >= 0) {
+          claimed.splice(claimedAt, 1);
+          top.push([issue.name, value]);
+        } else {
+          const block = newBlockOf(issue.name);
+          if (block !== undefined) keep(block, issue.name, value);
+        }
+        dropped.push({ source: 'file', ...issue });
+      }
+      resolved = resolveSettings({
+        env,
+        file: Object.fromEntries(nextSaved),
+        systemUser,
+        startupNames,
+        catalog: nextCatalog,
+      });
+      // 原有的项、启动时就在表里的项启动时查过，这里只会是新进表的项，上面都去掉了
+      if (!resolved.ok) throw new Error('换定义以后设置仍不合规');
+    }
+
+    catalog = nextCatalog;
+    saved = nextSaved;
+    kept = {
+      blocks: kept.blocks,
+      keys: new Map([...keys].map(([block, entries]) => [block, Object.fromEntries(entries)])),
+      ...(top.length > 0 ? { top: Object.fromEntries(top) } : {}),
+    };
+    layout = layoutOf();
+    current = resolved.items;
+    values = valuesOf(current);
+    currentPlugin = resolved.plugin;
+    pluginValues = pluginValuesOf(currentPlugin);
+    return { dropped, claimed };
+  }
+
   return {
     path,
-    catalog,
+    get catalog() {
+      return catalog;
+    },
     items: () => current,
     values: () => values,
     pluginItems: () => currentPlugin,
@@ -626,6 +816,19 @@ export function createSettings({
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    define(plugin) {
+      const run = queue.then(() => redefine(plugin));
+      queue = run.catch(() => {});
+      return run;
+    },
+    kept: () => kept,
+    addApplier(applier) {
+      appliers.push(applier);
+      return () => {
+        const index = appliers.indexOf(applier);
+        if (index >= 0) appliers.splice(index, 1);
+      };
     },
     rewrite() {
       const run = queue.then(async () => {

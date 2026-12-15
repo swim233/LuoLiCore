@@ -4,7 +4,6 @@ import {
   type Conversation,
   type ConversationSettingsSource,
   type FileStore,
-  type InstalledTool,
   type Logger,
   type MessageChunk,
   type PromptSource,
@@ -12,6 +11,7 @@ import {
   type ReplyOptions,
   type SegmentOptions,
   type Storage,
+  type ToolsSource,
 } from '../core/index.js';
 import { endsWithMarker } from './monitors/rules.js';
 import type { LiveTask } from './types.js';
@@ -22,7 +22,11 @@ import type { LiveTask } from './types.js';
  */
 export type SessionOptions = {
   prompts: PromptSource;
-  tools?: readonly InstalledTool[];
+  /**
+   * 呈现历史里的工具调用用的工具（见核心 createConversation 的 tools）：可以是取值函数，插件运行中安装、卸载时
+   * 给的是此刻的
+   */
+  tools?: ToolsSource;
   storage: Storage;
   fileStore: FileStore;
   logger: Logger;

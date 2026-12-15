@@ -6,7 +6,7 @@ import {
   ToolError,
   type FetchResponse,
   type Requester,
-} from '../../src/plugin-api.js';
+} from '@luoli/plugin-api';
 import { convertHtml, isPoorConversion, type Converted, type FetchMode } from './convert.js';
 import { readViaJina, type JinaOptions } from './jina.js';
 import { truncatedNote, type Page } from './page.js';

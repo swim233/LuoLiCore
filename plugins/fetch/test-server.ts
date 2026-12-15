@@ -1,13 +1,9 @@
 import { expect } from 'vitest';
-import {
-  ToolError,
-  type Logger,
-  type ToolDefinition,
-  type ToolSettingValue,
-} from '../../src/plugin-api.js';
+import { ToolError, type Logger, type ToolDefinition } from '@luoli/plugin-api';
+import type { FetchToolOptions } from './index.js';
 
-// fetch 测试用的东西：本地 HTTP 服务（不访问外网）是通用的那一半，从插件测试的入口文件转出；
-// 下面是 fetch 自己的那一半（记日志、像核心那样调用工具、拆开结果）
+// fetch 测试用的东西：本地 HTTP 服务（不访问外网）、照核心服务的接法装上插件是通用的那一半，从插件测试的入口
+// 文件转出；下面是 fetch 自己的那一半（记日志、像核心那样调用工具、设置项换成造工具的参数、拆开结果）
 export {
   closeAll,
   ok,
@@ -16,6 +12,7 @@ export {
   router,
   serve,
   status,
+  trialPlugin,
   type Handler,
   type TestServer,
 } from '../../src/plugin-test-api.js';
@@ -32,15 +29,8 @@ export function recorder(logs: Log[]): Logger {
   return { info: record('info'), warn: record('warn'), error: record('error') };
 }
 
-/**
- * 像核心那样调用工具：参数按结构解析，ctx 带上中止信号与日志；给了 settings 时带上插件的设置项（ADR-0023，
- * 洛璃服务给的是这次回复开始时的值）
- */
-export function caller(
-  tool: ToolDefinition,
-  logs: Log[],
-  settings?: Readonly<Record<string, ToolSettingValue>>,
-) {
+/** 像核心那样调用工具：参数按结构解析，ctx 带上中止信号与日志 */
+export function caller(tool: ToolDefinition, logs: Log[]) {
   return (input: Record<string, unknown>, signal = new AbortController().signal) =>
     Promise.resolve(
       tool.execute(tool.input.parse(input), {
@@ -50,9 +40,22 @@ export function caller(
         abortSignal: signal,
         logger: recorder(logs),
         env: {},
-        ...(settings ? { settings } : {}),
       }),
     ) as Promise<string>;
+}
+
+/**
+ * 插件的三项设置（ADR-0023）换成造工具的参数（插件的 apply 照 config 造工具，ADR-0030）；没给的项不带（用默认值）
+ */
+export function settingOptions(
+  settings: Readonly<Record<string, boolean | number>> = {},
+): Pick<FetchToolOptions, 'render' | 'jina' | 'maxChars'> {
+  const { FETCH_RENDER: render, FETCH_JINA: jina, FETCH_MAX_CHARS: maxChars } = settings;
+  return {
+    ...(typeof render === 'boolean' ? { render } : {}),
+    ...(typeof jina === 'boolean' ? { jina } : {}),
+    ...(typeof maxChars === 'number' ? { maxChars } : {}),
+  };
 }
 
 /** 拆开 fetch 的结果：头部各行、`名称：值` 的表、`---` 之后的正文 */

@@ -37,6 +37,7 @@
     "@tanstack/react-virtual": "^3.14.26",
     "ai": "7.0.156",
     "chat": "4.43.0",
+    "cordis": "4.0.0-rc.15",
     "hono": "4.13.17",
     "linkedom": "^0.18.15",
     "marked": "^18.1.3",

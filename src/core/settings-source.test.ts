@@ -227,7 +227,8 @@ function setup({
   store = createMemoryStore(),
 }: {
   settings: ConversationSettings;
-  definitions?: ToolDefinition[];
+  /** 创建时给的工具；给函数时创建时给的是取值函数，每次取此刻它给的 */
+  definitions?: ToolDefinition[] | (() => ToolDefinition[]);
   store?: ReturnType<typeof createMemoryStore>;
 }) {
   const { logger, entries } = recordingLogger();
@@ -246,7 +247,10 @@ function setup({
     store,
     logger,
     conversationId: 'c1',
-    tools: installTools(definitions, {}).tools,
+    tools:
+      typeof definitions === 'function'
+        ? () => installTools(definitions(), {}).tools
+        : installTools(definitions, {}).tools,
   });
   opened.push(conversation);
   const change = (changes: Parameters<typeof settingsWith>[1]) => {
@@ -700,6 +704,49 @@ describe('这次的工具清单（tools）', () => {
       'call-added': { type: 'text', value: '清单里的声明' },
       'call-both': { type: 'text', value: '清单里的声明' },
     });
+  });
+
+  it('创建时给的工具是取值函数（ADR-0030）：每次回复开始时取此刻的，历史里以前的调用照它呈现；同一次回复里只取一次', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt, tools }) => {
+        const names = (tools ?? []).map((tool) => tool.name);
+        const fresh = prompt.at(-1)?.role !== 'tool';
+        const first = fresh && names.includes('gone');
+        return {
+          stream: simulateReadableStream({
+            chunks: first
+              ? [...call('gone', 'call-gone'), finish('tool-calls')]
+              : [...text('好'), finish('stop')],
+          }),
+        };
+      },
+    });
+    const declared = (name: string, history: () => string) =>
+      defineTool({ name, description: name, input: z.object({}), history, execute: () => '原文' });
+    // 取值函数此刻给的：插件卸载了，gone 换成了另一份声明（这次运行里见过的工具）
+    const seen = { current: [declared('gone', () => '起初的声明')], reads: 0 };
+    const { change, round } = setup({
+      settings: settingsWith(model, { tools: listOf(declared('gone', () => '起初的声明')) }),
+      definitions: () => {
+        seen.reads++;
+        return seen.current;
+      },
+    });
+
+    await round('一');
+    const readsAfterFirst = seen.reads;
+    seen.current = [declared('gone', () => '后来的声明')];
+    change({ tools: listOf(noop('other')) });
+    const chunks = await round('二');
+
+    expect(errorTextOf(chunks)).toBeUndefined();
+    const last = model.doStreamCalls.length - 1;
+    expect(toolResultsOf(model, last)).toEqual({
+      'call-gone': { type: 'text', value: '后来的声明' },
+    });
+    // 第一次回复（两步）只取了一次，第二次回复又取一次
+    expect(readsAfterFirst).toBe(1);
+    expect(seen.reads).toBe(2);
   });
 
   it('摘要请求用开始时取到的清单，和同一时刻的回复相同', async () => {

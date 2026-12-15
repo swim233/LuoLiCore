@@ -1,9 +1,6 @@
-import {
-  definePlugin,
-  defineService,
-  ServiceConfigError,
-  type ServiceEnv,
-} from '../../src/plugin-api.js';
+import { defineService, ServiceConfigError, type ServiceEnv } from '@luoli/plugin-api';
+import type { Context } from 'cordis';
+import { z } from 'zod';
 import { qweatherAuth } from './jwt.js';
 
 // 和风天气（ADR-0014）：第一个服务。查天气和天气预警，都按经纬度查；地名先用城市查询换成经纬度。
@@ -87,21 +84,28 @@ export const qweatherService = defineService({
   docs: new URL('./docs/', import.meta.url),
 });
 
-/** 和风天气插件：只有这一个服务，没有自己的工具 */
-export const qweatherPlugin = definePlugin({
-  name: 'qweather',
-  credentials: [
-    { name: 'QWEATHER_API_HOST', title: '主机名' },
-    { name: 'QWEATHER_DEVELOPER_ID', title: '开发者 ID' },
-    { name: 'QWEATHER_PROJECT_ID', title: '项目 ID' },
-    { name: 'QWEATHER_KEY_ID', title: '凭据 ID' },
-    {
-      name: 'QWEATHER_PRIVATE_KEY',
+// ─── 插件（ADR-0030）：只有这一个服务，没有自己的工具 ───
+
+export const name = 'qweather';
+
+/** 凭据五项：服务要的，由核心服务经 env 交给服务层（由文件给出的私钥也是），插件自己不读 */
+export const Config = z
+  .object({
+    QWEATHER_API_HOST: z.string().optional().meta({ title: '主机名' }),
+    QWEATHER_DEVELOPER_ID: z.string().optional().meta({ title: '开发者 ID' }),
+    QWEATHER_PROJECT_ID: z.string().optional().meta({ title: '项目 ID' }),
+    QWEATHER_KEY_ID: z.string().optional().meta({ title: '凭据 ID' }),
+    QWEATHER_PRIVATE_KEY: z.string().optional().meta({
       title: '私钥',
       secret: true,
       multiline: true,
       fileEnv: 'QWEATHER_PRIVATE_KEY_FILE',
-    },
-  ],
-  services: [qweatherService],
-});
+    }),
+  })
+  .meta({ title: '和风天气' });
+
+export const inject = ['services'];
+
+export function apply(ctx: Context): void {
+  ctx.services.register(qweatherService);
+}

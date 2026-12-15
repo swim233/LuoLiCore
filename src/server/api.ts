@@ -33,7 +33,7 @@ import type {
   TasksResponse,
   TodaySummary,
 } from './types.js';
-import type { PluginStatuses } from './plugin-start.js';
+import type { PluginStatuses } from './plugin-host/declaration.js';
 import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.js';
 import type { ConnectionTest } from './settings/connection.js';
 import type { Probe, ProbeTarget } from './settings/probe.js';
@@ -286,7 +286,7 @@ export type SettingsApi = {
   read: () => Promise<SettingsResponse>;
   /** 白名单里 id 的名称（PATCH 的返回带上；见 view.ts 的 telegramNames） */
   names: () => Promise<TelegramNames | undefined>;
-  /** 插件的设置项的状态（启动钩子报的，ADR-0025；PATCH 的返回带上） */
+  /** 插件的设置项的状态（插件安装时报的，ADR-0025、ADR-0030；PATCH 的返回带上） */
   statuses?: PluginStatuses;
   /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推。测试连接只看不存 */
   current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>;

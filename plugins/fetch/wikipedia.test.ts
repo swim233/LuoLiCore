@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createRequester, defaultUserAgents, type Requester } from '../../src/plugin-api.js';
+import { createRequester, defaultUserAgents, type Requester } from '@luoli/plugin-api';
 import { createFetchTool } from './index.js';
 import {
   caller,

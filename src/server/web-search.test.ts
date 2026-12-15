@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { plugins } from '../../plugins/index.js';
 import type { Message } from '../core/index.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose, onlyLoopback } from '../net/test-server.js';
@@ -13,6 +12,10 @@ import { tempDir } from './services/test-services.js';
 import { readSettingsFile } from './settings/file.js';
 import { testPlugins, testService } from './test-kit.js';
 import type { SettingsPatchError, SettingsResponse } from './types.js';
+import { repoPlugins } from './test-plugins.js';
+
+// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
+const plugins = await repoPlugins();
 
 // 在线搜索和抓取网页的设置项（ADR-0023），用真的插件清单走一遍：不调用工具，不访问外网（请求器只放行本机）
 
@@ -131,7 +134,8 @@ describe('在线搜索（真的 exa 插件）', () => {
       step: 1000,
     });
     expect(item('LUOLI_TOOL_WEB_SEARCH')).toMatchObject({ value: true, title: '在线搜索' });
-    expect(body.toolGroups.slice(0, 2).map(({ id }) => id)).toEqual(['fetch', 'exa']);
+    // ADR-0030：插件照插件名排
+    expect(body.toolGroups.slice(0, 2).map(({ id }) => id)).toEqual(['exa', 'fetch']);
     expect(body.tools.find((row) => row.name === 'web_search')).toEqual({
       name: 'web_search',
       title: '在线搜索',
@@ -146,15 +150,15 @@ describe('在线搜索（真的 exa 插件）', () => {
     });
   });
 
-  it('运行中填上 key：下一次回复的工具里有在线搜索（排在 fetch 后面），不用重启；清掉又没有', async () => {
+  it('运行中填上 key：下一次回复的工具里有在线搜索（排在 fetch 前面，ADR-0030），不用重启；清掉又没有', async () => {
     const { chat, namesOf, patch, model, get } = await setup();
     const id = await chat('一');
 
     expect((await patch({ EXA_API_KEY: exaKey })).status).toBe(200);
     await chat('二', id);
     expect(namesOf(1)).toEqual([
-      'fetch',
       'web_search',
+      'fetch',
       ...taskToolNames,
       ...memoryToolNames,
       ...fileToolNames,

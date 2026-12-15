@@ -140,7 +140,7 @@ describe('元文档', () => {
   it('有服务叫 monitor 时和元文档重名', () => {
     expect(monitorDocClash([{ name: 'qweather' }])).toBeUndefined();
     expect(monitorDocClash([{ name: 'qweather' }, { name: 'monitor' }])).toBe(
-      '服务名 monitor 和监听任务的文档重名，服务改个名字',
+      '服务名 monitor 与监听任务的文档冲突',
     );
   });
 });

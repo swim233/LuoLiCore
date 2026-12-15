@@ -1,6 +1,6 @@
 import type { Logger } from '../../core/index.js';
 import type { Events } from '../events.js';
-import type { PluginStatuses } from '../plugin-start.js';
+import type { PluginStatuses } from '../plugin-host/declaration.js';
 import type { ServiceStatus, SettingsService, SettingsTool } from '../types.js';
 import type { Settings } from './settings.js';
 import { settingItems, type TelegramNames } from './view.js';
@@ -35,7 +35,7 @@ export function announceSettings({
   tools?: () => SettingsTool[];
   /** 服务此刻的情况（见 describeServices） */
   services?: () => SettingsService[];
-  /** 插件的设置项的状态（启动钩子报的，ADR-0025） */
+  /** 插件的设置项的状态（插件安装时报的，ADR-0025、ADR-0030） */
   statuses?: PluginStatuses;
   logger: Logger;
 }): () => void {

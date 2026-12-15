@@ -284,6 +284,9 @@ export type ConversationSettings = {
 /** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
 export type ConversationSettingsSource = () => ConversationSettings;
 
+/** 创建会话时给的工具：一份定下的，或者取值函数（见 createConversation 的 tools） */
+export type ToolsSource = readonly InstalledTool[] | (() => readonly InstalledTool[]);
+
 /**
  * 回复的排版说明的来源（ADR-0020）：同步地给出这个会话此刻用哪一种，undefined 是不带。
  * 核心不认识平台，用哪一种由调用方定。见 createConversation 的 replyFormat
@@ -306,9 +309,12 @@ type ConversationOptions = {
   /**
    * 装好的工具（installTools 的结果），按这个顺序发给模型。没有工具时请求里没有工具定义，
    * 与不传这一项时逐字相同。设置来源给了这次的工具清单（ConversationSettings.tools）时，发给模型的是那一份，
-   * 这里的只用来呈现历史里的工具调用（可以包括此刻没装上的工具）
+   * 这里的只用来呈现历史里的工具调用（可以包括此刻没装上的工具）。
+   * 可以是取值函数：跟着设置走，设置来源每给出一份设置（一次回复、一次摘要开始时）取一次，这一次从头到尾用它
+   * （设置来源给的是同一个对象时用上次取的；设置是定死的、没给设置来源时只取一次）；给出的数组换了（不是同一个）
+   * 才重建呈现历史的函数。调用方的工具会在运行中变时用它（如插件运行中安装、卸载）
    */
-  tools?: readonly InstalledTool[];
+  tools?: ToolsSource;
   /**
    * 创建时按现在的时间检查一次空闲，补做停机期间漏掉的切段（默认）。
    * 前端还有离线积压要写入时传 false：积压的消息带着平台时间，写入时按消息之间的间隔判断
@@ -437,30 +443,49 @@ export function createConversation({
   }
   let replying = false;
 
-  // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给。用创建时的全部工具，再加上这次的工具
-  // 清单（设置来源给了时，同名的以它为准），不看这次去掉了哪些：历史里以前的调用照旧按工具的声明呈现
-  const presentCreated = toolHistory(tools);
-  let presentCurrent:
-    { tools: readonly InstalledTool[]; present: typeof presentCreated } | undefined;
+  // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给。用创建时给的全部工具（给的是取值函数时取
+  // 此刻的），再加上这次的工具清单（设置来源给了时，同名的以它为准），不看这次去掉了哪些：历史里以前的调用
+  // 照旧按工具的声明呈现
+  const readTools = typeof tools === 'function' ? tools : () => tools;
+  const createdFor = new WeakMap<ConversationSettings, readonly InstalledTool[]>();
+  /** 这一份设置对应的创建时的工具：同一份设置（同一次回复、摘要）里只取一次 */
+  function createdTools(settings: ConversationSettings): readonly InstalledTool[] {
+    let created = createdFor.get(settings);
+    if (!created) {
+      created = readTools();
+      createdFor.set(settings, created);
+    }
+    return created;
+  }
+  let presentCached:
+    | {
+        created: readonly InstalledTool[];
+        current: readonly InstalledTool[] | undefined;
+        present: ReturnType<typeof toolHistory>;
+      }
+    | undefined;
 
-  /** 这次的呈现函数：设置来源没给工具清单时是创建时的；给了时按清单建一个（清单没换时用上次建的） */
-  function presenterFor(settings: ConversationSettings): typeof presentCreated {
-    if (!settings.tools) return presentCreated;
-    if (presentCurrent?.tools !== settings.tools) {
-      presentCurrent = {
-        tools: settings.tools,
-        present: toolHistory([...tools, ...settings.tools]),
+  /**
+   * 这次的呈现函数：照创建时给的工具（此刻的）和设置来源给的工具清单建一个；两份都没换时用上次建的
+   */
+  function presenterFor(settings: ConversationSettings): ReturnType<typeof toolHistory> {
+    const created = createdTools(settings);
+    if (presentCached?.created !== created || presentCached.current !== settings.tools) {
+      presentCached = {
+        created,
+        current: settings.tools,
+        present: toolHistory(settings.tools ? [...created, ...settings.tools] : created),
       };
     }
-    return presentCurrent.present;
+    return presentCached.present;
   }
 
   /**
-   * 这次回复、摘要发给模型的工具：这次的工具清单（设置来源没给时是创建时的工具）去掉设置里的
-   * disabledTools，次序不变
+   * 这次回复、摘要发给模型的工具：这次的工具清单（设置来源没给时是创建时给的工具，取值函数取此刻的）去掉
+   * 设置里的 disabledTools，次序不变
    */
   function toolsFor(settings: ConversationSettings): readonly InstalledTool[] {
-    const base = settings.tools ?? tools;
+    const base = settings.tools ?? createdTools(settings);
     if (settings.disabledTools.length === 0) return base;
     const disabled = new Set(settings.disabledTools);
     return base.filter((tool) => !disabled.has(tool.definition.name));

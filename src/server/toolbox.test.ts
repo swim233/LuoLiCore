@@ -13,7 +13,8 @@ import {
 } from '../core/index.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../net/test-server.js';
-import { definePlugin, ServiceConfigError } from '../plugin-api.js';
+import { ServiceConfigError } from '../plugin-api.js';
+import { declarePlugin } from './plugin-host/declaration.js';
 import type { Env } from '../shared/config.js';
 import { parseServerConfig } from './config.js';
 import { openFeedsDb } from './feeds-db.js';
@@ -128,7 +129,7 @@ function hasField(model: MockLanguageModelV4, index: number, tool: string, field
  */
 function pluginsFor(origin: string) {
   return [
-    definePlugin({
+    declarePlugin({
       name: 'alpha',
       credentials: [
         { name: 'DEMO_TOKEN', title: '口令', secret: true },
@@ -151,7 +152,7 @@ function pluginsFor(origin: string) {
         }),
       ],
     }),
-    definePlugin({
+    declarePlugin({
       name: 'beta',
       credentials: [
         {

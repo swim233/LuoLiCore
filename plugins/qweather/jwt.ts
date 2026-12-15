@@ -1,5 +1,5 @@
 import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
-import { ServiceConfigError, type ServiceEnv } from '../../src/plugin-api.js';
+import { ServiceConfigError, type ServiceEnv } from '@luoli/plugin-api';
 
 // 和风天气的 JWT 认证（Ed25519）：只用 Node 自带的 node:crypto。
 // 头 {"alg":"EdDSA","kid":凭据 ID}，内容 {"iss":开发者 ID,"sub":项目 ID,"iat","exp"}，不带别的字段

@@ -5,12 +5,12 @@ import { z } from 'zod';
 import { defaultPersonaPath, defineTool } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
 import { closeAll, ok, onClose, onlyLoopback, serve } from '../../net/test-server.js';
-import { definePlugin } from '../../plugin-api.js';
+import { declarePlugin } from '../plugin-host/declaration.js';
 import { parseServerConfig } from '../config.js';
 import { openFeedsDb } from '../feeds-db.js';
 import { fakeService, tempDir } from '../services/test-services.js';
 import { testPlugins, testService } from '../test-kit.js';
-import type { PluginStatuses } from '../plugin-start.js';
+import type { PluginStatuses } from '../plugin-host/declaration.js';
 import type {
   SettingItem,
   SettingsEvent,
@@ -49,7 +49,7 @@ async function setup({
 } = {}) {
   const server = await serve(ok('{"ok":true}', { 'content-type': 'application/json' }));
   const plugins = [
-    definePlugin({
+    declarePlugin({
       name: 'alpha',
       credentials: [
         { name: 'DEMO_TOKEN', title: '示例口令', secret: true },
@@ -79,7 +79,7 @@ async function setup({
         }),
       ],
     }),
-    definePlugin({
+    declarePlugin({
       name: 'beta',
       credentials: [
         {

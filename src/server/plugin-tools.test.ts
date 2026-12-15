@@ -13,7 +13,7 @@ import {
 } from '../core/index.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../net/test-server.js';
-import { definePlugin } from '../plugin-api.js';
+import { declarePlugin } from './plugin-host/declaration.js';
 import type { Env } from '../shared/config.js';
 import { parseServerConfig } from './config.js';
 import { openFeedsDb } from './feeds-db.js';
@@ -112,7 +112,7 @@ function pluginsFor(origin: string, seen: Map<string, Seen[]>) {
       },
     });
   return [
-    definePlugin({
+    declarePlugin({
       name: 'gizmo',
       settings: [
         { name: 'GIZMO_COUNT', title: '条数', kind: 'int', default: 3, min: 1, max: 10 },
@@ -123,7 +123,7 @@ function pluginsFor(origin: string, seen: Map<string, Seen[]>) {
       services: [fakeService({ name: 'lookup', baseUrl: origin })],
       quotas: [{ tool: 'lookup', setting: 'GIZMO_LIMIT', title: '今日查询' }],
     }),
-    definePlugin({ name: 'bare', tools: [tool('bare')] }),
+    declarePlugin({ name: 'bare', tools: [tool('bare')] }),
   ];
 }
 

@@ -5,6 +5,7 @@ export {
   type Conversation,
   type ConversationSettings,
   type ConversationSettingsSource,
+  type ToolsSource,
   type EventInput,
   type ReplyFormatSource,
   type ReplyOptions,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { definePlugin } from '../../plugin-api.js';
+import { declarePlugin } from '../plugin-host/declaration.js';
 import { fakeService } from '../services/test-services.js';
 import { describeServices } from './view.js';
 
@@ -15,7 +15,7 @@ describe('describeServices', () => {
       ],
     });
     const [row] = describeServices({
-      plugins: [definePlugin({ name: 'p', services: [service] })],
+      plugins: [declarePlugin({ name: 'p', services: [service] })],
       installed: [],
       credentials: { has: () => true },
       limits: (definition) => definition.limits,

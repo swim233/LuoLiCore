@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '../../core/index.js';
-import { definePlugin, defineService, type Plugin } from '../../plugin-api.js';
+import { defineService } from '../../plugin-api.js';
+import { declarePlugin, type PluginDeclaration } from '../plugin-host/declaration.js';
 import { loadServerConfig, parseServerConfig } from '../config.js';
 import { checkPlugins } from '../plugins.js';
 import { fakeDocs } from '../services/test-services.js';
@@ -33,8 +34,8 @@ const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-
  * 一个插件：两项凭据（主机名、多行的私钥，私钥能由 ACME_KEY_FILE 指的文件给出）、两个设置项、一个服务 acme
  * （它自动有两项限制）、一个用主机名的工具
  */
-function acme(): Plugin {
-  return definePlugin({
+function acme(): PluginDeclaration {
+  return declarePlugin({
     name: 'acme',
     credentials: [
       { name: 'ACME_HOST', title: '主机名' },

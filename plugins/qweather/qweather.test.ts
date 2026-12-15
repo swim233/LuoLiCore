@@ -1,7 +1,8 @@
 import { generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import { ServiceConfigError, type ServiceEnv } from '../../src/plugin-api.js';
-import { qweatherPlugin, qweatherService } from './index.js';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { ServiceConfigError, type ServiceEnv } from '@luoli/plugin-api';
+import { trialPlugin } from '../../src/plugin-test-api.js';
+import { qweatherService } from './index.js';
 import { backdateSeconds, qweatherAuth, renewSeconds, tokenSeconds } from './jwt.js';
 
 /** 现生成一对 Ed25519 密钥，私钥写成 PEM */
@@ -118,14 +119,24 @@ describe('JWT', () => {
 });
 
 describe('和风天气的声明', () => {
-  it('插件只有这一个服务，没有自己的工具和设置项', () => {
+  /** 照核心服务的接法装上这个插件，取它注册以后整理成的声明 */
+  async function installed() {
+    const trial = await trialPlugin(new URL('.', import.meta.url));
+    onTestFinished(() => trial.dispose());
+    return trial.plugin()!;
+  }
+
+  it('插件只有这一个服务，没有自己的工具和设置项', async () => {
+    const qweatherPlugin = await installed();
     expect(qweatherPlugin.name).toBe('qweather');
+    expect(qweatherPlugin.title).toBe('和风天气');
     expect(qweatherPlugin.tools).toEqual([]);
     expect(qweatherPlugin.settings).toEqual([]);
     expect(qweatherPlugin.services).toEqual([qweatherService]);
   });
 
-  it('五项凭据：私钥是密钥、多行，也可以由 QWEATHER_PRIVATE_KEY_FILE 指的文件给出；服务的 env 就是这五个', () => {
+  it('五项凭据：私钥是密钥、多行，也可以由 QWEATHER_PRIVATE_KEY_FILE 指的文件给出；服务的 env 就是这五个', async () => {
+    const qweatherPlugin = await installed();
     expect(qweatherPlugin.credentials).toEqual([
       { name: 'QWEATHER_API_HOST', title: '主机名' },
       { name: 'QWEATHER_DEVELOPER_ID', title: '开发者 ID' },

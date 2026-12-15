@@ -1,6 +1,7 @@
 import type { InstalledTool, Logger, Storage } from '../../core/index.js';
-import type { Plugin, ServiceDefinition } from '../../plugin-api.js';
-import type { PluginStatuses } from '../plugin-start.js';
+import type { ServiceDefinition } from '../../plugin-api.js';
+import type { PluginDeclaration } from '../plugin-host/declaration.js';
+import type { PluginStatuses } from '../plugin-host/declaration.js';
 import type { ToolCatalog } from '../toolbox.js';
 import type { CredentialSource } from '../credentials.js';
 import type { ServiceLimits } from '../services/install.js';
@@ -73,7 +74,7 @@ export function describeServices({
   enabled,
   requestsToday,
 }: {
-  plugins: readonly Plugin[];
+  plugins: readonly PluginDeclaration[];
   /** 此刻安装着的服务（服务层里的） */
   installed: readonly ServiceInfo[];
   credentials: Pick<CredentialSource, 'has'>;
@@ -266,7 +267,7 @@ export async function settingsResponse({
   descriptions?: () => ReadonlyMap<string, string>;
   /** 每个服务有几个进行中的监听任务在用（见 monitorTaskCounts；undefined 是读不出） */
   monitorTasks?: () => Promise<ReadonlyMap<string, number> | undefined>;
-  /** 插件的设置项的状态（启动钩子报的，ADR-0025；见 plugin-start.ts） */
+  /** 插件的设置项的状态（插件经 ctx.statuses 报的，ADR-0030） */
   statuses?: PluginStatuses;
 }): Promise<SettingsResponse> {
   const known = await names();
@@ -295,7 +296,7 @@ export async function settingsResponse({
  * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的 29 项照表里的次序，
  * 后面是插件的项（ADR-0023）。密钥只给有没有设置。给了 names 时两个白名单各带当前值里认得的 id 的名称；
  * 没给（读不出来）时不带。插件的项另带名称、属于谁，设置项有说明、单位时带上（服务的两项限制带单位「次」「分钟」），多行的凭据带 multiline，
- * 能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件的启动钩子给它报了状态时带 status
+ * 能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件安装时给它报了状态时带 status
  * （ADR-0025）
  */
 export function settingItems(

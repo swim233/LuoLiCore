@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createRequester, FetchError, ToolError, type Requester } from '../../src/plugin-api.js';
-import { createFetchTool, fetchTool } from './index.js';
+import { createRequester, FetchError, ToolError, type Requester } from '@luoli/plugin-api';
+import { createFetchTool } from './index.js';
 import type { RenderOutcome, Renderer } from './render.js';
 import type { SiteHandler } from './sites.js';
 import {
   caller,
+  settingOptions,
   closeAll,
   ok,
   onClose,
@@ -113,9 +114,10 @@ async function fixture(
     ...(renderer ? { renderer: () => renderer } : {}),
     ...(sites ? { sites } : {}),
     ...(now ? { now } : {}),
+    ...settingOptions(settings),
   });
   const logs: Log[] = [];
-  const call = caller(tool, logs, settings);
+  const call = caller(tool, logs);
   return {
     web,
     reader,
@@ -127,6 +129,8 @@ async function fixture(
 }
 
 const done = (logs: Log[]) => logs.find((log) => log.msg === 'fetch.done')!.fields;
+
+const fetchTool = createFetchTool();
 
 describe('工具定义（ADR-0025 的原文）', () => {
   it('工具说明的第二段、第四段，参数 render 的说明', () => {

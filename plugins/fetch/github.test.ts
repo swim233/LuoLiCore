@@ -4,7 +4,7 @@ import {
   defaultUserAgents,
   TextAndImages,
   type Requester,
-} from '../../src/plugin-api.js';
+} from '@luoli/plugin-api';
 import { createGitHubHandler } from './github.js';
 import { createFetchTool } from './index.js';
 import {

@@ -1,17 +1,15 @@
-import { z } from 'zod';
 import {
   createRequester,
-  definePlugin,
   defineTool,
   FetchError,
   ToolError,
   type FetchResponse,
-  type Plugin,
   type Requester,
   type ToolDefinition,
-  type ToolProbe,
-  type ToolSettingValue,
-} from '../../src/plugin-api.js';
+  type ToolProbeRun,
+} from '@luoli/plugin-api';
+import type { Context } from 'cordis';
+import { z } from 'zod';
 import {
   formatResults,
   historyOf,
@@ -24,8 +22,8 @@ import {
 } from './search.js';
 
 // 在线搜索（ADR-0023）：经 Exa 的搜索接口（POST /search）搜网页，结果每条带标题、网址、发布日期和摘录。
-// 搜索类型固定 auto；结果条数、每日搜索上限是插件的两项设置。给模型看的字是用户逐段审过的（.grill/tool-settings/
-// final.md），改之前先问
+// 搜索类型固定 auto；结果条数、每日搜索上限是插件的两项设置（ADR-0030：结果条数从 apply 的 config 拿，改了以后
+// 插件重新安装）。给模型看的字是用户逐段审过的（.grill/tool-settings/final.md），改之前先问
 
 /** Exa 的搜索接口 */
 export const defaultEndpoint = 'https://api.exa.ai/search';
@@ -71,6 +69,8 @@ export type ExaOptions = {
   requester?: Requester;
   /** Exa 的搜索接口的地址。测试里指向本地服务 */
   endpoint?: string;
+  /** 每次搜索返回的条数（设置项「结果条数」）；不给时是默认值 */
+  results?: number;
 };
 
 /** 发一次搜索：POST，带 key，不跟随跳转 */
@@ -92,18 +92,14 @@ function post(
   });
 }
 
-/** 设置项「结果条数」此刻的值；没有时（测试直接调用）用默认值 */
-function resultsOf(settings: Readonly<Record<string, ToolSettingValue>> | undefined): number {
-  const value = settings?.[resultsSetting];
-  return typeof value === 'number' ? value : defaultResults;
-}
-
-/**
- * 造在线搜索的工具和它的测试办法（共用请求器和地址）。exa 插件里用的是默认参数造的那一份（exaPlugin）
- */
-export function createExaParts({ requester, endpoint = defaultEndpoint }: ExaOptions = {}): {
+/** 造在线搜索的工具和它的测试凭据的办法（共用请求器和地址）。插件的 apply 照 config 造 */
+export function createExaParts({
+  requester,
+  endpoint = defaultEndpoint,
+  results = defaultResults,
+}: ExaOptions = {}): {
   tool: ToolDefinition;
-  probe: ToolProbe;
+  probe: ToolProbeRun;
 } {
   let shared = requester;
   const requesterOf = () => (shared ??= createRequester());
@@ -124,7 +120,7 @@ export function createExaParts({ requester, endpoint = defaultEndpoint }: ExaOpt
         : collapse(query),
     async execute(raw, ctx) {
       // 先查她填的（填错了不占计数、不发请求），再占计数，再发请求
-      const body = searchRequest(raw, resultsOf(ctx.settings));
+      const body = searchRequest(raw, results);
       const key = ctx.env[keyName];
       const started = performance.now();
       // 每次搜索一行：成没成、用时、几条、花费、状态码或错误的类别、requestId；不记查询内容、域名、结果
@@ -183,30 +179,27 @@ export function createExaParts({ requester, endpoint = defaultEndpoint }: ExaOpt
   });
 
   // 测试凭据：发一次最小的搜索（只要 1 条、不带摘录），占一次计数
-  const probe: ToolProbe = {
-    tool: 'web_search',
-    async run({ env, signal, quota }) {
-      if (quota && !quota.take()) throw new ToolError('今日搜索次数已用完');
-      let response: FetchResponse;
-      try {
-        response = await post(
-          requesterOf(),
-          endpoint,
-          env[keyName]!,
-          { query: 'test', type: 'auto', numResults: 1 },
-          signal,
-        );
-        await response.discard();
-      } catch (error) {
-        if (signal.aborted) throw error;
-        throw new ToolError(
-          error instanceof FetchError && error.kind === 'timeout' ? '请求超时' : '网络错误',
-        );
-      }
-      if (response.status < 200 || response.status > 299) {
-        throw new ToolError(`请求失败（${response.status}）`);
-      }
-    },
+  const probe: ToolProbeRun = async ({ env, signal, quota }) => {
+    if (quota && !quota.take()) throw new ToolError('今日搜索次数已用完');
+    let response: FetchResponse;
+    try {
+      response = await post(
+        requesterOf(),
+        endpoint,
+        env[keyName]!,
+        { query: 'test', type: 'auto', numResults: 1 },
+        signal,
+      );
+      await response.discard();
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new ToolError(
+        error instanceof FetchError && error.kind === 'timeout' ? '请求超时' : '网络错误',
+      );
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new ToolError(`请求失败（${response.status}）`);
+    }
   };
 
   return { tool, probe };
@@ -226,40 +219,40 @@ function requestIdOf(text: string, header: string | null): { requestId?: string 
   return header ? { requestId: header } : {};
 }
 
-/** 照选项造 exa 插件（测试里换请求器和地址） */
-export function createExaPlugin(options: ExaOptions = {}): Plugin {
-  const { tool, probe } = createExaParts(options);
-  return definePlugin({
-    name: 'exa',
-    title: '在线搜索',
-    summary: '经 Exa 搜索网页，返回标题、网址与摘录。',
-    credentials: [{ name: keyName, title: 'API key', secret: true }],
-    settings: [
-      {
-        name: resultsSetting,
-        title: '结果条数',
-        desc: '每次搜索返回的条数。',
-        kind: 'int',
-        default: defaultResults,
-        min: 1,
-        max: 10,
-      },
-      {
-        name: maxSearchesSetting,
-        title: '每日搜索上限',
-        desc: '到达后当天不再搜索。',
-        kind: 'int',
-        default: 50,
-        min: 1,
-        max: 100_000,
-        unit: '次',
-      },
-    ],
-    tools: [tool],
-    quotas: [{ tool: 'web_search', setting: maxSearchesSetting, title: '今日搜索' }],
-    probes: [probe],
-  });
-}
+// ─── 插件（ADR-0030）───
 
-/** exa 插件：只有在线搜索这一个工具。列进插件清单 plugins/index.ts */
-export const exaPlugin = createExaPlugin();
+export const name = 'exa';
+
+/** 凭据一项、设置两项；整个对象的 meta 是面板里这一组的名称和简介 */
+export const Config = z
+  .object({
+    [keyName]: z.string().optional().meta({ title: 'API key', secret: true }),
+    [resultsSetting]: z
+      .int()
+      .min(1)
+      .max(10)
+      .default(defaultResults)
+      .meta({ title: '结果条数', description: '每次搜索返回的条数。' }),
+    [maxSearchesSetting]: z
+      .int()
+      .min(1)
+      .max(100_000)
+      .default(50)
+      .meta({ title: '每日搜索上限', description: '到达后当天不再搜索。', unit: '次' }),
+  })
+  .meta({ title: '在线搜索', description: '经 Exa 搜索网页，返回标题、网址与摘录。' });
+
+export type Config = z.output<typeof Config>;
+
+export const inject = ['tools', 'quotas'];
+
+/**
+ * 注册在线搜索（连同测试凭据的办法）和它每天的上限。请求器安装时建、卸载时关（宿主先等进行中的搜索做完再撤销）
+ */
+export function apply(ctx: Context, config: Config): void {
+  const requester = createRequester();
+  ctx.effect(() => () => void requester.close(), 'exa.requester');
+  const { tool, probe } = createExaParts({ requester, results: config[resultsSetting] });
+  ctx.tools.register(tool, { probe });
+  ctx.quotas.register(tool.name, { setting: maxSearchesSetting, title: '今日搜索' });
+}

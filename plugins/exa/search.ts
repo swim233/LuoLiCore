@@ -1,4 +1,4 @@
-import { ToolError } from '../../src/plugin-api.js';
+import { ToolError } from '@luoli/plugin-api';
 
 // 在线搜索的纯逻辑（ADR-0023）：检查参数、拼 Exa 的请求体、读响应、写给模型的结果、以后的回复里的样子、出错时的话。
 // 给模型看的字是用户逐段审过的（.grill/tool-settings/final.md），改之前先问

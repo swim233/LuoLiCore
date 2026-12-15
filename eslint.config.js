@@ -149,17 +149,16 @@ const viaPackageName = rule(
   '工作区的包（组件库 @luoli/ui/…、@luoli/markdown）只能按包名引用，不能用相对路径或含 packages/、node_modules/@luoli/ 的路径绕进去',
 );
 
-// 插件和插件的入口文件只有洛璃服务（src/server/）能引用，插件只引清单 plugins/index.js：src/ 下别的代码
-// （前端、导出脚本、共用代码，CLI 的测试与非测试文件）都不能，import type 也不行。
-// core、网页面板另有自己的一份
+// 插件的入口文件只有洛璃服务（src/server/）能引用，插件谁都不引：src/ 下别的代码（前端、导出脚本、共用代码，
+// CLI 的测试与非测试文件）都不能，import type 也不行。core、网页面板另有自己的一份
 const noPlugins = rule(
   [pluginsDir, pluginApiFile],
-  '插件（plugins/）和插件的入口文件（src/plugin-api.ts）只有洛璃服务（src/server/）能引用，插件只引清单 plugins/index.js',
+  '插件（plugins/）不能引用，插件的入口文件（src/plugin-api.ts）只有洛璃服务（src/server/）能引用',
 );
-// 洛璃服务只引插件清单，不引插件里的文件（插件的东西都经清单交给服务）
-const onlyPluginList = rule(
-  ['(^|[/#])plugins(/(?!index\\.js$)|$)'],
-  '洛璃服务只引插件清单 plugins/index.js，不引插件里的文件',
+// 洛璃服务不引插件里的文件（ADR-0030）：插件由插件的宿主在仓库的 plugins/ 下按目录找，运行时导入
+const noPluginFiles = rule(
+  [pluginsDir],
+  '洛璃服务不引插件（plugins/）：插件由插件的宿主按目录找，在运行时导入',
 );
 // 插件的测试用的入口文件只给插件的测试文件用：src/ 下的代码（含洛璃服务、测试）都不能引
 const noPluginTestApi = rule(
@@ -189,20 +188,23 @@ const WEB_MESSAGE = '网页面板不得引用服务端、core、前端的代码�
 const WEB_STRICT_MESSAGE =
   '网页面板不得引用插件（plugins/）、插件的两个入口文件（src/plugin-api.ts、src/plugin-test-api.ts）和安全请求（src/net/），import type 也不行';
 
-// 插件的入口文件（src/plugin-api.ts）：只引核心（./core/…）和安全请求（./net/…），别的一律拦：
-// 不以这两个开头的（别的相对路径、npm 包、node 模块、绝对路径、#子路径）、任何含 .. 路径段的写法、
-// 测试用的文件（test-*.*、*.test.*，如 ./net/test-server.js：插件的测试另走 src/plugin-test-api.ts）
+// 插件的入口文件（src/plugin-api.ts）：只引核心（./core/…）、安全请求（./net/…）和 cordis（给 Context 挂上核心
+// 服务提供的几样的类型），别的一律拦：不以这几个开头的（别的相对路径、别的 npm 包、node 模块、绝对路径、#子路径）、
+// 任何含 .. 路径段的写法、测试用的文件（test-*.*、*.test.*，如 ./net/test-server.js：插件的测试另走
+// src/plugin-test-api.ts）
 const pluginApiPatterns = [
-  '^(?!\\./(core|net)/)',
+  '^(?!\\./(core|net)/|cordis$)',
   '(^|/)\\.\\.(/|$)',
   '(^|/)test-[^/]*$',
   '\\.test(\\.[cm]?[jt]s)?$',
 ];
 const PLUGIN_API_MESSAGE =
-  '插件的入口文件只引核心（./core/…）和安全请求（./net/…，测试用的文件除外），不引 npm 包、node 模块和前端、服务、网页的代码与插件';
-// 插件的测试用的入口文件（src/plugin-test-api.ts）：只引测试用的本地 HTTP 服务 ./net/test-server.js
-const pluginTestApiPatterns = ['^(?!\\./net/test-server\\.js$)'];
-const PLUGIN_TEST_API_MESSAGE = '插件测试的入口文件只引 ./net/test-server.js';
+  '插件的入口文件只引核心（./core/…）、安全请求（./net/…，测试用的文件除外）和 cordis，不引别的 npm 包、node 模块和前端、服务、网页的代码与插件';
+// 插件的测试用的入口文件（src/plugin-test-api.ts）：只引测试用的本地 HTTP 服务 ./net/test-server.js 和照核心服务的
+// 接法装上插件的 ./server/plugin-host/trial.js
+const pluginTestApiPatterns = ['^(?!\\./net/test-server\\.js$|\\./server/plugin-host/trial\\.js$)'];
+const PLUGIN_TEST_API_MESSAGE =
+  '插件测试的入口文件只引 ./net/test-server.js 和 ./server/plugin-host/trial.js';
 
 // 安全请求（src/net/）：插件（经入口文件）和洛璃服务都用，所以自成一块，只许引用自己目录里的文件、
 // node 内置模块和 undici；测试文件（*.test.*、test-*.*）另外可以引 vitest。import type 也一样。
@@ -221,14 +223,15 @@ const netPatterns = (d, deps, { tests = false } = {}) => [
 const NET_MESSAGE =
   '安全请求（src/net/）只许引用自己目录里的文件、node 模块和 undici，不得引用 src/ 下别的代码、插件和别的包';
 
-// 插件（plugins/<名字>/）：只许引用自己这个插件目录里的文件、src/plugin-api.js（插件要用的东西都从这里引）、
-// node 内置模块和根 package.json 里声明的依赖；不得引用 src/ 下别的代码、别的插件、工作区的包（@luoli/…），
-// import type 也不行。测试文件（*.test.*、test-*.*）另外可以引 vitest 和 src/plugin-test-api.js。
+// 插件（plugins/<名字>/，ADR-0030）：只许引用自己这个插件目录里的文件、@luoli/plugin-api（tsconfig 的路径别名，
+// 指向 src/plugin-api.ts；插件要用的核心服务的东西都从这里引）、node 内置模块和根 package.json 里声明的依赖
+// （cordis、zod 等）；不得引用 src/ 下别的代码、别的插件、工作区的包（@luoli/…），import type 也不行。
+// 测试文件（*.test.*、test-*.*）另外可以引 vitest 和 src/plugin-test-api.js。
 // 按文件所在的深度（d = 插件目录到文件之间隔了几层目录）分别写：走出插件目录要 d+1 个 ../
-// （中间夹着 ./ 也算），只放过正好 d+2 个 ../ 走到的入口文件；先进目录再往上退的写法（a/../../x）
-// 一律拦；不以 . 开头的（裸模块名、绝对路径、#子路径）只放过 node 模块与声明了的依赖。
-// d 达到 PLUGIN_DEPTHS 的文件用最宽的写法：开头有 PLUGIN_DEPTHS+1 个以上 ../ 的都拦，
-// 任意个 ../ 接入口文件都放过
+// （中间夹着 ./ 也算），测试文件只放过正好 d+2 个 ../ 走到的 src/plugin-test-api.js；先进目录再往上退的写法
+// （a/../../x）一律拦；不以 . 开头的（裸模块名、绝对路径、#子路径）只放过 @luoli/plugin-api、node 模块与声明了的
+// 依赖。d 达到 PLUGIN_DEPTHS 的文件用最宽的写法：开头有 PLUGIN_DEPTHS+1 个以上 ../ 的都拦，任意个 ../ 接入口文件
+// 都放过
 const pluginDeps = Object.keys({
   ...rootManifest.dependencies,
   ...rootManifest.peerDependencies,
@@ -236,14 +239,15 @@ const pluginDeps = Object.keys({
 }).filter((name) => !name.startsWith('@luoli/'));
 const PLUGIN_DEPTHS = 5;
 const PLUGIN_EXT = '{ts,tsx,js,mjs,mts,cts,cjs,jsx}';
-// entries：能走到的入口文件（src/ 下的文件名，正则），非测试文件是 plugin-api，测试文件多一个 plugin-test-api
+// entries：能经相对路径走到的入口文件（src/ 下的文件名，正则）：非测试文件没有（经 @luoli/plugin-api 引），
+// 测试文件是 plugin-test-api
 const pluginPatterns = (deps, entries) => (d) => [
-  `^(?!(\\.\\./)${d < PLUGIN_DEPTHS ? `{${d + 2}}` : '+'}src/(${entries})\\.js$)(\\./)*(\\.\\.(/|$)(\\./)*){${Math.min(d, PLUGIN_DEPTHS) + 1}}`,
+  `^${entries ? `(?!(\\.\\./)${d < PLUGIN_DEPTHS ? `{${d + 2}}` : '+'}src/(${entries})\\.js$)` : ''}(\\./)*(\\.\\.(/|$)(\\./)*){${Math.min(d, PLUGIN_DEPTHS) + 1}}`,
   '(^|/)[^/.][^/]*/\\.\\.(/|$)',
-  `^(?!\\.|node:|(${[...nodeModuleNames, ...deps].map(escapeRe).join('|')})(/|$))`,
+  `^(?!\\.|node:|@luoli/plugin-api$|(${[...nodeModuleNames, ...deps].map(escapeRe).join('|')})(/|$))`,
 ];
 const PLUGIN_MESSAGE =
-  '插件只许引用自己这个插件目录里的文件、src/plugin-api.js、node 模块和根 package.json 里声明的依赖，不得引用 src/ 下别的代码、别的插件和工作区的包（@luoli/…）';
+  '插件只许引用自己这个插件目录里的文件、@luoli/plugin-api、node 模块和根 package.json 里声明的依赖，不得引用 src/ 下别的代码、别的插件和工作区的包（@luoli/plugin-api 以外的 @luoli/…）';
 
 /**
  * 自成一块的目录（插件、安全请求）的引用规则：按文件在 base 下的深度 d 分别写，
@@ -261,11 +265,6 @@ const dirRules = (base, names, depths, patterns, message) => [
     rule(patterns(depths), message),
   ),
 ];
-// 插件清单（plugins/index.ts 等 plugins/ 下直接放的文件）：只许引各插件的入口（./<名字>/index.js）
-// 和 ../src/plugin-api.js（插件的类型），别的一律拦
-const pluginListPatterns = ['^(?!\\./[^/.][^/]*/index\\.js$|\\.\\./src/plugin-api\\.js$)'];
-const PLUGIN_LIST_MESSAGE = '插件清单只引各插件的入口（./<名字>/index.js）和 ../src/plugin-api.js';
-
 // 组件库（packages/ui）：只许引用包里自己的文件，和它自己 package.json 里声明的依赖。
 // 根目录的 node_modules 里解析得到的别的包（hono、ai、marked……）不能靠这个引到；import type 也不行。
 const uiDeps = Object.keys({
@@ -396,10 +395,10 @@ export default defineConfig(
     noUi,
     viaPackageName,
   ),
-  // 洛璃服务：只引插件清单，不引插件里的文件；不引插件测试的入口文件；非测试文件不引测试用的本地服务
+  // 洛璃服务：不引插件；不引插件测试的入口文件；非测试文件不引测试用的本地服务
   restrictImports(
     ['src/server/**'],
-    onlyPluginList,
+    noPluginFiles,
     noPluginTestApi,
     noNetTestServer,
     noUi,
@@ -408,14 +407,14 @@ export default defineConfig(
   // 洛璃服务的测试文件另外可以引测试用的本地服务（写在后面，对测试文件覆盖上面那一份）
   restrictImports(
     ['src/server/**/*.test.*', 'src/server/**/test-*.*'],
-    onlyPluginList,
+    noPluginFiles,
     noPluginTestApi,
     noUi,
     viaPackageName,
   ),
-  // 插件的入口文件：只引核心和安全请求
+  // 插件的入口文件：只引核心、安全请求和 cordis
   restrictImports(['src/plugin-api.ts'], rule(pluginApiPatterns, PLUGIN_API_MESSAGE)),
-  // 插件测试的入口文件：只引测试用的本地 HTTP 服务
+  // 插件测试的入口文件：只引测试用的本地 HTTP 服务和装上插件的办法
   restrictImports(['src/plugin-test-api.ts'], rule(pluginTestApiPatterns, PLUGIN_TEST_API_MESSAGE)),
   // 安全请求：只引自己目录里的文件、node 模块和 undici
   ...dirRules(
@@ -433,12 +432,12 @@ export default defineConfig(
     (d) => netPatterns(d, [...netDeps, 'vitest'], { tests: true }),
     NET_MESSAGE + '；测试文件（*.test.*、test-*.*）另外可以引 vitest',
   ),
-  // 插件：只引自己目录里的文件、src/plugin-api.js、node 模块和声明了的依赖
+  // 插件：只引自己目录里的文件、@luoli/plugin-api、node 模块和声明了的依赖
   ...dirRules(
     'plugins/*/',
     [`*.${PLUGIN_EXT}`],
     PLUGIN_DEPTHS,
-    pluginPatterns(pluginDeps, 'plugin-api'),
+    pluginPatterns(pluginDeps, ''),
     PLUGIN_MESSAGE,
   ),
   // 测试文件另外可以引 vitest 和 src/plugin-test-api.js（写在后面，对测试文件覆盖上面那一组）
@@ -446,11 +445,9 @@ export default defineConfig(
     'plugins/*/',
     [`*.test.${PLUGIN_EXT}`, `test-*.${PLUGIN_EXT}`],
     PLUGIN_DEPTHS,
-    pluginPatterns([...pluginDeps, 'vitest'], 'plugin-api|plugin-test-api'),
+    pluginPatterns([...pluginDeps, 'vitest'], 'plugin-test-api'),
     PLUGIN_MESSAGE + '；测试文件（*.test.*、test-*.*）另外可以引 vitest 和 src/plugin-test-api.js',
   ),
-  // 插件清单：只引各插件的入口和 ../src/plugin-api.js
-  restrictImports([`plugins/*.${PLUGIN_EXT}`], rule(pluginListPatterns, PLUGIN_LIST_MESSAGE)),
   // 组件库：不得引用包外面的文件、node 模块和没声明的依赖
   ...uiRules('{ts,tsx,js,mjs,mts,cts,cjs,jsx}', uiDeps, UI_MESSAGE),
   // 测试文件另外可以引 vitest（写在后面，对测试文件覆盖上面那一组）

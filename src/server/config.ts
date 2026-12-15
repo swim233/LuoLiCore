@@ -14,13 +14,13 @@ import {
 import { createCatalog, type PluginSettingDefinition } from './settings/definitions.js';
 import {
   blockOfIn,
-  keptNotices,
+  keptBlockNotices,
   layoutIssueLine,
   noKept,
   pluginOrderOf,
   splitSettingsFile,
 } from './settings/layout.js';
-import { fileEnvNames } from './settings/plugin-settings.js';
+import { fileEnvNames, mayBeRuntimeItem } from './settings/plugin-settings.js';
 import { telegramSettings } from './settings/runtime.js';
 import { createSettings, issueLine, resolveSettings, type Settings } from './settings/settings.js';
 import type { StartupItem } from './types.js';
@@ -89,11 +89,14 @@ export type ParsedServerConfig =
       /** 只读的启动项，显示用（路径都是绝对路径，Bot token 只给有没有设置） */
       startup: StartupItem[];
       /**
-       * 启动时打到终端的几行（ADR-0030）：设置文件里原样留着的部分，每个未安装的插件一行、每个插件未定义的键
-       * 一行。没有时是空的
+       * 启动时打到终端的几行（ADR-0030）：设置文件里原样留着的、没找到的插件的块，每个插件一行。块里插件没定义的
+       * 键要等插件安装好以后才说得准（见 keptKeyNotices）。没有时是空的
        */
       notices: string[];
-      /** 设置文件是老的写法（最外层有插件的项）：启动时照新的写法写一次（见 migrateSettingsFile） */
+      /**
+       * 设置文件是老的写法（最外层有插件的项）：插件安装好以后照新的写法写一次（见 migrateSettingsFile；插件
+       * 运行时才定义的项要等插件认领）
+       */
       migrate: boolean;
     }
   | { ok: false; error: string };
@@ -122,6 +125,7 @@ export function loadServerConfig(
     startupNames?: readonly string[];
     pluginSettings?: readonly PluginSettingDefinition[];
     plugins?: readonly string[];
+    rollbackFailed?: (error: unknown) => void;
   } = {},
 ): ParsedServerConfig {
   const path = settingsFilePath(env);
@@ -133,9 +137,9 @@ export function loadServerConfig(
  * 解析洛璃服务的配置：设置由默认值、环境变量、设置文件（file，读好的；不给时当作没有设置文件）三层合并，
  * 启动项只看环境变量。问题一次列全、不带任何值，按「环境变量有误」「设置文件有误」「配置有误」三块写，
  * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。pluginSettings：插件的项（ADR-0023，
- * 由 checkPlugins 推出来），接在原有的 29 项后面一起合并、校验，它们的 fileEnv 算启动项。plugins：插件清单
- * 里的插件名（照清单的次序；设置文件里这些插件的块参与合并、校验，别的块原样留着；不给时照 pluginSettings 里
- * 插件出现的先后）。startupNames：
+ * 由插件的配置结构推出来，ADR-0030），接在原有的 29 项后面一起合并、校验，它们的 fileEnv 算启动项。plugins：
+ * 找到的插件名（照插件名的次序；设置文件里这些插件的块参与合并、校验，别的块原样留着；不给时照 pluginSettings
+ * 里插件出现的先后）。startupNames：
  * 另外算启动项的名字（写进设置文件时报「是启动项」）。builtinDir：仓库的 prompts/（内置提示词），
  * 默认照核心的；测试里换成临时目录。
  * LUOLI_PROMPT 指向的就是内置目录里的 system.md（链接也认）时当作没设：人设和内置提示词一样对待，
@@ -150,6 +154,7 @@ export function parseServerConfig(
     pluginSettings = [],
     plugins,
     builtinDir = builtinPromptsDir,
+    rollbackFailed,
   }: {
     systemUser?: () => string;
     file?: SettingsFileRead;
@@ -157,6 +162,8 @@ export function parseServerConfig(
     pluginSettings?: readonly PluginSettingDefinition[];
     plugins?: readonly string[];
     builtinDir?: string;
+    /** 修改作废、改回设置文件时写失败（记日志用，见 Settings 的 addApplier） */
+    rollbackFailed?: (error: unknown) => void;
   } = {},
 ): ParsedServerConfig {
   const settingsPath = settingsFilePath(env);
@@ -171,6 +178,7 @@ export function parseServerConfig(
           blockOf: blockOfIn(catalog),
           plugins: pluginNames,
           startupNames: allStartupNames,
+          runtime: mayBeRuntimeItem,
         })
       : undefined;
   const fileContent = split?.flat;
@@ -236,6 +244,7 @@ export function parseServerConfig(
     startupNames: allStartupNames,
     plugins: pluginNames,
     kept: split?.kept ?? noKept,
+    ...(rollbackFailed ? { rollbackFailed } : {}),
   });
   const values = settings.values();
   const telegram: TelegramConfig | undefined = token
@@ -285,7 +294,7 @@ export function parseServerConfig(
     config,
     settings,
     startup,
-    notices: keptNotices(split?.kept ?? noKept),
+    notices: keptBlockNotices(split?.kept ?? noKept),
     migrate: (split?.legacy.length ?? 0) > 0,
   };
 }

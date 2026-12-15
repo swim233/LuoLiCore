@@ -2,13 +2,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { FetchError, type PluginStart } from '../../src/plugin-api.js';
+import { FetchError } from '@luoli/plugin-api';
 
 // 浏览器渲染（ADR-0025）：用本机的 obscura 打开网页、执行页面的脚本，取渲染后的 HTML。每次起一个
 // `obscura fetch` 进程，关在 bwrap 里（系统目录只读、自己的临时目录、看不到家目录、清掉环境变量）。沙箱有自己的
 // 网络，经 slirp4netns 出网：连不到主机的回环地址（核心服务的端口）和主机的抽象 Unix 套接字。
-// 启动时（插件的启动钩子）在 PATH 里找 obscura、bwrap、slirp4netns，把整条路跑一遍（bwrap 起沙箱、slirp4netns
-// 接上网络、沙箱里跑 `obscura --version`），能用才渲染。进程的运行方式（Sandbox）能替换：测试里不经 bwrap 和
+// 插件第一次安装时（模块里只查一次，ADR-0030）在 PATH 里找 obscura、bwrap、slirp4netns，把整条路跑一遍（bwrap
+// 起沙箱、slirp4netns 接上网络、沙箱里跑 `obscura --version`），能用才渲染。进程的运行方式（Sandbox）能替换：测试里不经 bwrap 和
 // slirp4netns，直接运行假的程序
 
 /** 渲染出来的页面 */
@@ -605,40 +605,41 @@ export function bwrapSandbox({
   });
 }
 
+/** 浏览器渲染查下来的结果：能用时有渲染器；status 是「浏览器渲染」那一项的状态，不能用时另带一句提示 */
+export type RenderingCheck = { renderer?: Renderer; status: string; notice?: string };
+
+/** 查本机的浏览器渲染最多多久 */
+export const renderingCheckMs = 10_000;
+
 /**
- * 抓取网页的启动钩子：查一次（checkRenderer），能用时把渲染器交给 ready；返回设置项 setting 的状态（版本那一行，
- * 或者缺了什么），不能用时另带一句提示
+ * 查一次本机的 obscura 和 bwrap（checkRenderer）：能用时交出渲染器，状态是版本那一行；不能用时状态是缺了什么，
+ * 另带一句提示。查的时候出错、超时（timeoutMs）算「无法在 bwrap 中运行 obscura」
  */
-export function renderingStart({
-  setting,
-  ready,
-  path = () => process.env.PATH ?? '',
-  timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+export async function checkRendering({
+  path = process.env.PATH ?? '',
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
   sandbox,
+  timeoutMs = renderingCheckMs,
 }: {
-  /** 「浏览器渲染」开关的名字 */
-  setting: string;
-  ready: (renderer: Renderer) => void;
-  path?: () => string;
-  timeZone?: () => string | undefined;
+  path?: string;
+  timeZone?: string | undefined;
   sandbox?: (programs: Programs) => Sandbox;
-}): PluginStart {
-  return async ({ signal }) => {
-    const zone = timeZone();
-    const check = await checkRenderer({
-      path: path(),
-      ...(zone ? { timeZone: zone } : {}),
-      signal,
+  timeoutMs?: number;
+} = {}): Promise<RenderingCheck> {
+  let check: RendererCheck;
+  try {
+    check = await checkRenderer({
+      path,
+      ...(timeZone ? { timeZone } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
       ...(sandbox ? { sandbox } : {}),
     });
-    if (check.ok) {
-      ready(createRenderer({ sandbox: check.sandbox }));
-      return { statuses: { [setting]: check.version } };
-    }
-    const text = unavailableTexts[check.reason];
-    return {
-      statuses: { [setting]: text },
-      notices: [`抓取网页的浏览器渲染不可用：${text}`],
-    };
-  };
+  } catch {
+    check = { ok: false, reason: 'cannot-run' };
+  }
+  if (check.ok) {
+    return { renderer: createRenderer({ sandbox: check.sandbox }), status: check.version };
+  }
+  const text = unavailableTexts[check.reason];
+  return { status: text, notice: `抓取网页的浏览器渲染不可用：${text}` };
 }

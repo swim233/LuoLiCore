@@ -6,7 +6,7 @@ import type { SettingGroup, SettingOwner } from '../types.js';
 // 值的写法都是字符串（和 .env 里一样）：先去掉首尾空白，空的算「未设置」，用默认值。
 // 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值）；
 // int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号隔开的词（转小写）。
-// 插件的项（ADR-0023）接在原有的 29 项后面：由插件清单在启动时推出来（见 plugin-settings.ts），和原有的项
+// 插件的项（ADR-0023）接在原有的 29 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
 // 一起组成定义表（SettingCatalog）。原有 29 项的名字和值有静态的类型（SettingName、SettingValues）；
 // 插件的项按名字取，值的类型是运行时的
 
@@ -249,7 +249,7 @@ export function definitionOf(name: SettingName): SettingDefinition {
 
 /**
  * 插件的一项的定义（ADR-0023）：定义表里的一项（分组是 tools，都不是必填），加上给人看的名称、说明，
- * 属于哪个插件、哪个服务。由插件清单推出来（见 plugin-settings.ts）
+ * 属于哪个插件、哪个服务。由插件的声明推出来（见 plugin-settings.ts）
  */
 export type PluginSettingDefinition = SettingDefinition & {
   readonly group: 'tools';
@@ -270,8 +270,8 @@ export type PluginSettingDefinition = SettingDefinition & {
 };
 
 /**
- * 定义表（ADR-0023）：原有的 29 项在前，插件的项在后（照插件清单的先后）。启动时由插件清单建一次；
- * 解析、校验、写设置文件、接口里列出各项都照它
+ * 定义表（ADR-0023）：原有的 29 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
+ * 卸载工具和服务时换一份（ADR-0030）；解析、校验、写设置文件、接口里列出各项都照它
  */
 export type SettingCatalog = {
   /** 全部的项，照表里的次序 */

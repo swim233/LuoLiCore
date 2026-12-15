@@ -1,7 +1,5 @@
-import { z } from 'zod';
 import {
   createRequester,
-  definePlugin,
   defineTool,
   FetchError,
   ToolError,
@@ -9,16 +7,18 @@ import {
   type Logger,
   type Requester,
   type ToolDefinition,
-} from '../../src/plugin-api.js';
+} from '@luoli/plugin-api';
+import type { Context } from 'cordis';
+import { z } from 'zod';
 import { defaultJina } from './jina.js';
 import { defaultMaxChars, fetchSummary, renderPage, truncatedNote } from './page.js';
 import { readGeneric, type ReadOptions, type ReadResult, type RenderTrace } from './read.js';
-import { renderingStart, type Renderer } from './render.js';
+import { checkRendering, type Renderer, type RenderingCheck } from './render.js';
 import { siteHandlers, type SiteHandler } from './sites.js';
 
 // fetch：读一个网址，转成 Markdown 交给模型（ADR-0007）。三项设置（ADR-0023、ADR-0025）：浏览器渲染的开关、
-// r.jina.ai 退路的开关、单次返回的字数上限，经 ctx.settings 拿到这次回复开始时的值；没有时（测试直接调用）用默认值。
-// 浏览器渲染（ADR-0025）：插件的启动钩子查本机有没有 obscura 和 bwrap，能用时才有渲染器
+// r.jina.ai 退路的开关、单次返回的字数上限，插件从 apply 的 config 拿（ADR-0030：改了以后插件重新安装）。
+// 浏览器渲染（ADR-0025）：本机有没有 obscura 和 bwrap 在模块里只查一次（第一次安装时），能用时才有渲染器
 
 const description = [
   '此工具用于访问网址（http、https），工具会把网页转成 Markdown 返回给你。会话中有人发了链接、问到网页上的内容，或者需要某个网页上的信息时可以使用此工具。此工具不能搜索，只能读给定的网址；此工具无法访问内网地址。',
@@ -69,8 +69,14 @@ export type FetchToolOptions = {
   jinaTimeoutMs?: number;
   /** 站点处理器清单，默认 sites.ts 里的 */
   sites?: readonly SiteHandler[];
-  /** 此刻的浏览器渲染器（ADR-0025）；没有时（启动时没查到、测试里没给）不渲染 */
+  /** 此刻的浏览器渲染器（ADR-0025）；没有时（没查到、测试里没给）不渲染 */
   renderer?: () => Renderer | undefined;
+  /** 设置项「浏览器渲染」：关着时不渲染。默认开 */
+  render?: boolean;
+  /** 设置项「r.jina.ai 退路」：关着时不交给 r.jina.ai。默认开 */
+  jina?: boolean;
+  /** 设置项「单次返回的字数上限」，默认 defaultMaxChars */
+  maxChars?: number;
   /**
    * 工具的时间限制（毫秒），默认 60 秒。渲染、交给 r.jina.ai 都看它剩下多少（见 read.ts 的 deadline）。测试里改短
    */
@@ -89,13 +95,16 @@ export const jinaSetting = 'FETCH_JINA';
 /** 单次返回的字数上限（设置项） */
 export const maxCharsSetting = 'FETCH_MAX_CHARS';
 
-/** 造一个 fetch 工具。fetch 插件里用的是默认参数造的那一份（fetchTool） */
+/** 造一个 fetch 工具。插件的 apply 照 config 造 */
 export function createFetchTool({
   requester,
   jinaReader = defaultJina.reader,
   jinaTimeoutMs = defaultJina.timeoutMs,
   sites = siteHandlers,
   renderer = () => undefined,
+  render: renderOn = true,
+  jina: jinaOn = true,
+  maxChars = defaultMaxChars,
   timeoutMs = fetchTimeoutMs,
   now = Date.now,
 }: FetchToolOptions = {}): ToolDefinition {
@@ -112,9 +121,6 @@ export function createFetchTool({
     async execute({ url: raw, offset, mode, render }, ctx) {
       // 到这个时刻核心就以超时中止这次调用：渲染、r.jina.ai 都只用剩下的时间
       const deadline = now() + timeoutMs;
-      const renderOn = ctx.settings?.[renderSetting] !== false;
-      const jinaOn = ctx.settings?.[jinaSetting] !== false;
-      const maxChars = ctx.settings?.[maxCharsSetting];
       const currentRenderer = renderOn ? renderer() : undefined;
       const trace: RenderTrace = {};
       const options: ReadOptions = {
@@ -136,11 +142,7 @@ export function createFetchTool({
         result =
           (render ? undefined : await fromSites(url, sites, options, ctx.logger)) ??
           (await readGeneric(url, options));
-        output = renderPage(
-          result.page,
-          offset,
-          typeof maxChars === 'number' ? maxChars : defaultMaxChars,
-        );
+        output = renderPage(result.page, offset, maxChars);
       } catch (error) {
         const failure =
           error instanceof FetchError && error.kind !== 'aborted'
@@ -172,52 +174,62 @@ export function createFetchTool({
   });
 }
 
-// 启动钩子查到的渲染器（ADR-0025）；没查、查不到时没有，fetch 工具就不渲染
-const rendering: { renderer?: Renderer } = {};
+// ─── 插件（ADR-0030）───
 
-export const fetchTool = createFetchTool({ renderer: () => rendering.renderer });
+export const name = 'fetch';
 
-/** fetch 插件：只有 fetch 这一个工具，三项设置，一个启动钩子。列进插件清单 plugins/index.ts */
-export const fetchPlugin = definePlugin({
-  name: 'fetch',
-  title: '抓取网页',
-  summary: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
-  settings: [
-    {
-      name: renderSetting,
+/** 三项设置；整个对象的 meta 是面板里这一组的名称和简介 */
+export const Config = z
+  .object({
+    [renderSetting]: z.boolean().default(true).meta({
       title: '浏览器渲染',
-      desc: '页面须执行 JavaScript 才显示内容时，用 obscura 在本机渲染后再读取。须安装 obscura 和 bwrap。',
-      kind: 'switch',
-      default: true,
-    },
-    {
-      name: jinaSetting,
+      description:
+        '页面须执行 JavaScript 才显示内容时，用 obscura 在本机渲染后再读取。须安装 obscura 和 bwrap。',
+    }),
+    [jinaSetting]: z.boolean().default(true).meta({
       title: 'r.jina.ai 退路',
-      desc: '浏览器渲染失败或不可用时，将网址交给 r.jina.ai 读取。',
-      kind: 'switch',
-      default: true,
-    },
-    {
-      name: maxCharsSetting,
+      description: '浏览器渲染失败或不可用时，将网址交给 r.jina.ai 读取。',
+    }),
+    [maxCharsSetting]: z.int().min(2000).max(100_000).default(defaultMaxChars).meta({
       title: '单次返回的字数上限',
-      desc: '正文超过此长度时分段返回。',
-      kind: 'int',
-      default: defaultMaxChars,
-      min: 2000,
-      max: 100_000,
+      description: '正文超过此长度时分段返回。',
       unit: '字符',
       step: 1000,
-    },
-  ],
-  tools: [fetchTool],
-  // 查本机的 obscura 和 bwrap；状态写在「浏览器渲染」开关下面，不能用时启动时提示一行
-  start: renderingStart({
-    setting: renderSetting,
-    ready: (renderer) => {
-      rendering.renderer = renderer;
-    },
-  }),
-});
+    }),
+  })
+  .meta({ title: '抓取网页', description: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。' });
+
+export type Config = z.output<typeof Config>;
+
+export const inject = ['tools', 'statuses'];
+
+// 本机的浏览器渲染在模块里只查一次（第一次安装时开始；按新的配置重新安装时直接用结果）。不能用时的提示只打一次
+let rendering: Promise<RenderingCheck> | undefined;
+let noticed = false;
+
+/**
+ * 查过浏览器渲染（状态报给「浏览器渲染」那一项），注册 fetch 工具。请求器安装时建、卸载时关（宿主先等进行中的
+ * 抓取做完再撤销）
+ */
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  const check = await (rendering ??= checkRendering());
+  ctx.statuses.set(renderSetting, check.status);
+  if (check.notice && !noticed) {
+    noticed = true;
+    ctx.statuses.notice(check.notice);
+  }
+  const requester = createRequester();
+  ctx.effect(() => () => void requester.close(), 'fetch.requester');
+  ctx.tools.register(
+    createFetchTool({
+      requester,
+      renderer: () => check.renderer,
+      render: config[renderSetting],
+      jina: config[jinaSetting],
+      maxChars: config[maxCharsSetting],
+    }),
+  );
+}
 
 /** 去掉首尾空白；没写协议的（example.com/a、www.example.com）补成 https */
 function normalizeUrl(raw: string): URL {

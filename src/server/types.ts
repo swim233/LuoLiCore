@@ -861,7 +861,8 @@ export type SettingOwner =
   | {
       plugin: string;
       service?: string;
-      role: 'credential' | 'setting' | 'enabled' | 'max-requests' | 'min-interval';
+      /** installed 是插件的「已安装」（LUOLI_PLUGIN_<插件名转大写>，ADR-0030） */
+      role: 'credential' | 'setting' | 'enabled' | 'max-requests' | 'min-interval' | 'installed';
     }
   | {
       /** 工具的开关（LUOLI_TOOL_<工具名转大写>）：哪个工具；插件的工具另带插件名 */
@@ -913,8 +914,8 @@ type SettingItemCommon = {
    */
   file?: { env: string; set: boolean };
   /**
-   * 插件的设置项才可能有（ADR-0025）：插件的启动钩子报的一行状态（给人看的字，最多 100 个字符），如「浏览器渲染」
-   * 开关下面的「obscura 0.2.8」「未找到 obscura」。核心服务启动时算好，这次运行里不变；钩子没报、出错时没有
+   * 插件的设置项才可能有（ADR-0025）：插件安装时报的一行状态（给人看的字，最多 100 个字符），如「浏览器渲染」
+   * 开关下面的「obscura 0.2.8」「未找到 obscura」。插件卸载时撤掉（ADR-0030）；没报时没有
    */
   status?: string;
 };
@@ -991,7 +992,7 @@ export type SettingsTool = {
 };
 
 /**
- * 一组工具（ADR-0023）：每个带工具的插件一组（照插件清单的先后），然后是核心服务自己的几组（外部服务、任务、
+ * 一组工具（ADR-0023）：每个正在运行、带工具的插件一组（照插件名，ADR-0030），然后是核心服务自己的几组（外部服务、任务、
  * 监听、记忆），落不进哪一组的工具各自成一组。启动时定下来。组没有自己的开关：拨组的开关就是一次送这一组
  * 全部工具的开关
  */
@@ -1010,7 +1011,7 @@ export type SettingsToolGroup = {
   needsService?: true;
 };
 
-/** 插件声明的一个服务（装上的、没装上的都列，照插件清单的先后） */
+/** 插件注册的一个服务（装上的、没装上的都列，照插件名的先后） */
 export type SettingsService = {
   name: string;
   /** 给人看的名称，如「和风天气」 */

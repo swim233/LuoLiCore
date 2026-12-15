@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { plugins } from '../../plugins/index.js';
+import { fileURLToPath } from 'node:url';
 import {
   builtinPromptsDir,
   createModel,
@@ -8,6 +8,7 @@ import {
   createSecrets,
   openFileStore,
   openSqliteStorage,
+  type Logger,
   type RecentReply,
   type Storage,
 } from '../core/index.js';
@@ -28,8 +29,10 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
-import { startPlugins } from './plugin-start.js';
-import { checkPlugins } from './plugins.js';
+import { installPluginHooks } from './plugin-host/hooks.js';
+import { createPluginHost } from './plugin-host/host.js';
+import { listPluginDirs } from './plugin-host/modules.js';
+import { createToolkit } from './plugin-host/toolkit.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
@@ -40,7 +43,8 @@ import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createConnectionTest } from './settings/connection.js';
 import { createProbe } from './settings/probe.js';
-import { createPluginToolExtras } from './plugin-tools.js';
+import { problemText } from './settings/definitions.js';
+import { keptKeyNotices } from './settings/layout.js';
 import {
   conversationSource,
   followRequestLog,
@@ -52,6 +56,7 @@ import {
   describeServices,
   describeTools,
   monitorTaskCounts,
+  settingItems,
   settingsResponse,
   toolDescriptions,
   telegramNames,
@@ -60,52 +65,86 @@ import {
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
-import { createToolBox, createToolCatalog } from './toolbox.js';
+import { createToolCatalog, type ToolCatalog } from './toolbox.js';
 import { serverTimeZone, startOfDay } from './today.js';
-import { toolSummaries } from './tool-summary.js';
 import { createViews } from './views.js';
 import { openWebState, type WebState } from './web-state.js';
 
 // 洛璃服务（ADR-0009）：一个进程里有核心的各个会话、Telegram 前端（设了 token 时）与网页服务
 
-// 插件清单的声明（ADR-0014、ADR-0023）：插件名、凭据和设置项、服务的声明。有误时一次列全，退出。
-// 插件的项（凭据、插件的设置项、服务自动有的三项：开关和两项限制）并进设置的那张表
-const pluginCheck = checkPlugins(plugins);
-if (!pluginCheck.ok) {
-  console.error(pluginCheck.error);
-  process.exit(1);
-}
-
-// 全部可能出现的工具（ADR-0023）：每个工具一个开关（LUOLI_TOOL_*），也并进设置的那张表；工具的组、历史的
-// 呈现、显示名都照它。工具有误、监听的元文档有误时退出。服务层、任务服务、记忆的服务、发送文件要的东西都在
-// 工具执行时才取
-const builtCatalog = createToolCatalog({
-  plugins,
+// 插件（ADR-0030）：cordis 的插件，从仓库的 plugins/ 按目录找，按设置里每个插件的「已安装」安装，运行中能安装、
+// 卸载、按新的配置重新安装（见 plugin-host/）。核心服务自己的工具先定下来：插件的工具不能和它们重名，它们的开关
+// 一开始就在设置的那张表里（读文档、调服务、试跑监听、查动态四个要等有插件注册了服务才出现）
+const coreCatalog = createToolCatalog({
+  plugins: [],
   layer: () => services.layer,
   tasks: () => taskService,
   memories: () => memoryService,
   sendFiles: () => sendFiles,
+  checkDoc: false,
 });
-if (!builtCatalog.ok) {
-  console.error(builtCatalog.error);
+if (!coreCatalog.ok) {
+  console.error(coreCatalog.error);
   process.exit(1);
 }
-const toolCatalog = builtCatalog.catalog;
+const coreToolNames = coreCatalog.catalog
+  .definitions({
+    services: [],
+    call: () => Promise.reject(new Error('不会调用')),
+    check: () => {},
+    readDoc: () => Promise.reject(new Error('不会调用')),
+  })
+  .map(({ name }) => name);
+
+/** 仓库的 plugins/：一个插件一个目录 */
+const repoPluginsDir = fileURLToPath(new URL('../../plugins/', import.meta.url));
+// 插件引的 @luoli/plugin-api 照这里的 ../plugin-api.js 解析（见 plugin-host/hooks.ts）
+installPluginHooks({
+  roots: [new URL('../../plugins/', import.meta.url).href],
+  bare: { '@luoli/plugin-api': { specifier: '../plugin-api.js', parentURL: import.meta.url } },
+});
+
+// 日志要等设置合并好才建（每行带模型地址、要抹的秘密）：插件的宿主找插件时记的先排着，建好以后补记
+const earlyLogs: Array<(logger: Logger) => void> = [];
+const ready: { logger?: Logger } = {};
+const pluginLogger: Logger = {
+  info: (fields, msg) =>
+    ready.logger ? ready.logger.info(fields, msg) : earlyLogs.push((l) => l.info(fields, msg)),
+  warn: (fields, msg) =>
+    ready.logger ? ready.logger.warn(fields, msg) : earlyLogs.push((l) => l.warn(fields, msg)),
+  error: (fields, msg) =>
+    ready.logger ? ready.logger.error(fields, msg) : earlyLogs.push((l) => l.error(fields, msg)),
+};
+
+// 插件的宿主：先找插件（导入模块、从 Config 推出插件的项，不跑 apply）。加载失败的不进表，各一行，和安装失败的
+// 一起在开始收请求之前打出
+const host = createPluginHost({
+  dirs: listPluginDirs(repoPluginsDir),
+  settings: () => settings,
+  feeds: () => feeds,
+  logger: pluginLogger,
+  report: (line) => console.error(redact(line)),
+  coreToolNames,
+});
+const loadLines = await host.discover();
 
 // 配置：设置（ADR-0016）由默认值、环境变量、设置文件三层合并（插件的项、工具的开关也是），启动项只来自
-// 环境变量。有误时一次列全、不带任何值，退出。设置文件里插件的项在各自的块里（ADR-0030），清单里没有的插件的块
-// 原样留着；文件是老的写法时照新的写法写一次
+// 环境变量。有误时一次列全、不带任何值，退出。设置文件里插件的项在各自的块里（ADR-0030），没找到的插件的块
+// 原样留着。插件的项先只有「已安装」和 Config 推出的；插件的工具的开关、服务的三项等插件安装、注册以后再并进来
 const parsed = loadServerConfig(process.env, {
-  pluginSettings: [...pluginCheck.settings, ...toolSwitchDefinitions(toolCatalog.entries)],
-  plugins: plugins.map((plugin) => plugin.name),
+  pluginSettings: [
+    ...host.settingDefinitions(),
+    ...toolSwitchDefinitions(coreCatalog.catalog.switches),
+  ],
+  plugins: host.names(),
+  rollbackFailed: (error) =>
+    logger.error({ error: redact((error as Error).message) }, 'settings.rollback_write_failed'),
 });
 if (!parsed.ok) {
   console.error(parsed.error);
   process.exit(1);
 }
 const { config, settings, startup } = parsed;
-for (const line of parsed.notices) console.error(line);
-if (parsed.migrate) console.error(await migrateSettingsFile(settings));
 const startedAt = new Date();
 // 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，加上这次运行里见过的每一把 API key（启动时设置文件里、
 // 环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
@@ -119,20 +158,10 @@ trackCredentials(settings, credentialSecrets);
 const redact = secrets.redact;
 // 日志每行带的 host 跟着当前的模型地址
 const logger = createLogger({ baseURL: () => settings.values().LUOLI_BASE_URL!, redact });
+ready.logger = logger;
+for (const write of earlyLogs.splice(0)) write(logger);
 
 if (!config.telegram) console.error('没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram');
-
-// 插件的启动钩子（ADR-0025）：每个插件查自己运行要的东西（抓取网页查本机的 obscura 和 bwrap），给自己的设置项报
-// 一行状态（经设置的接口带给面板），要提示的话 stderr 与日志各一行；钩子出错、超时只是这个插件没有状态。
-// 退出时中止
-const pluginsStopping = new AbortController();
-const pluginStatuses = await startPlugins({
-  plugins,
-  logger,
-  signal: pluginsStopping.signal,
-  report: (line) => console.error(line),
-  redact,
-});
 
 // 人设与内置提示文件：启动时读一遍并检查，有错就退出；之后每次回复、每次摘要开始时重读。
 // 所有会话共用这一个来源
@@ -174,48 +203,96 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
   requester,
 };
 
-// 工具箱（ADR-0014、ADR-0023）：照合并好的设置装上插件声明的服务（开关关着的、缺凭据的不装，各提示一行；
-// 凭据齐了检查不过时退出）和工具：插件的工具（缺凭据的不装，各提示一行）、读文档与调服务（安装着服务时）、
+// 插件：「已安装」开着的同时安装（跑 apply），最多等 10 秒就往下走，没装好的装好以后再出现。加载失败、这期间
+// 安装失败的一次列全
+const startLines = await host.start();
+for (const line of [...loadLines, ...startLines]) console.error(redact(line));
+
+/**
+ * 插件注册的东西变了以后，照宿主此刻的插件和工具的 catalog 重新定插件的项（「已安装」、Config 推出的、服务的
+ * 三项、工具的开关），设置文件里的值跟着转（见 settings 的 define）。新进表的项的值不合规的当作没写，各说一次；
+ * 从最外层认领了老的写法的项时照新的写法重写一次设置文件
+ */
+const droppedReported = new Set<string>();
+async function syncSettings(catalog: ToolCatalog): Promise<void> {
+  const { dropped, claimed } = await settings.define([
+    ...host.settingDefinitions(),
+    ...toolSwitchDefinitions(catalog.switches),
+  ]);
+  for (const { source, name, problem } of dropped) {
+    if (droppedReported.has(`${source}:${name}`)) continue;
+    droppedReported.add(`${source}:${name}`);
+    console.error(
+      source === 'file'
+        ? `设置文件中的 ${name} ${problemText(problem)}，已忽略`
+        : `环境变量 ${name} ${problemText(problem)}，已忽略`,
+    );
+    logger.warn({ source, name, code: problem.code }, 'settings.dropped');
+  }
+  if (claimed.length === 0) return;
+  if (settingsReady) console.error(await migrateSettingsFile(settings));
+  else claimedAtStart = true;
+}
+// 启动时的那一次迁移在下面统一做（老的写法，或者启动时认领了最外层的项）；这之后才在认领时重写
+let settingsReady = false;
+let claimedAtStart = false;
+
+// 工具箱（ADR-0014、ADR-0023）：照合并好的设置装上插件注册的服务（开关关着的、缺凭据的、凭据齐了检查不过的
+// 不装，各提示一行）和工具：插件的工具（缺凭据的不装，各提示一行）、读文档与调服务（安装着服务时）、
 // 任务工具（ADR-0010）、试跑监听与查动态（安装着服务时，ADR-0014）、记忆的三个工具（ADR-0019）、发送文件的
-// 两个工具（ADR-0024），按这个顺序。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经设置来源取此刻的清单；
-// 开关关着的工具、记忆的开关关着时的三个工具这次回复不给（见 conversationSource）。任务服务、记忆的服务
-// 要等包过一层的存储建好才有（见下文），工具执行时才取它
-// 插件的工具执行时拿到的设置项此刻的值和每天的计数（ADR-0023；计数和服务的请求数同记在 feeds.db）
-const toolExtras = createPluginToolExtras({ plugins, settings, feeds });
-const built = createToolBox({
-  plugins,
-  catalog: toolCatalog,
+// 两个工具（ADR-0024），按这个顺序。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经
+// 设置来源取此刻的清单；开关关着的工具、记忆的开关关着时的三个工具这次回复不给（见 conversationSource）。
+// 任务服务、记忆的服务要等包过一层的存储建好才有（见下文），工具执行时才取它。
+// 插件运行中会变（ADR-0030）：工具箱跟着宿主重建（见 plugin-host/toolkit.ts）。插件的工具执行时拿到的设置项此刻
+// 的值和每天的计数（ADR-0023；计数和服务的请求数同记在 feeds.db）也跟着重建。启动时这一次查元文档（不管有没有
+// 服务）
+const toolkit = createToolkit({
   settings,
-  extras: toolExtras,
   env: process.env,
   layer: services.layer,
   secrets: credentialSecrets,
+  feeds,
   logger,
-  report: (line) => console.error(line),
+  report: (line) => console.error(redact(line)),
+  tasks: () => taskService,
+  memories: () => memoryService,
+  sendFiles: () => sendFiles,
+  define: (catalog) => syncSettings(catalog),
 });
-if (!built.ok) {
-  console.error(redact(built.error));
+const firstBuild = await toolkit.rebuild(host.plugins(), { strict: true });
+if (!firstBuild.ok) {
+  console.error(redact(firstBuild.error));
   process.exit(1);
 }
-const toolbox = built.toolbox;
-// 保存之前一个服务的凭据一起检查（ADR-0023）：检查不过整个修改不存
-settings.addCheck(toolbox.check);
+// 保存之前一个服务的凭据一起检查（ADR-0023）：检查不过整个修改不存。存了以后插件按新的配置重新安装、打开
+// 「已安装」时安装（ADR-0030）：装不上就把设置改回去
+settings.addCheck(toolkit.check);
+settings.addApplier(host.applier);
+// 设置文件里原样留着的、老的写法（插件都安装好以后才说得准）
+for (const line of [
+  ...parsed.notices,
+  ...keptKeyNotices(settings.kept(), host.running(), (name) => !!settings.catalog.get(name)),
+]) {
+  console.error(line);
+}
+if (parsed.migrate || claimedAtStart) console.error(await migrateSettingsFile(settings));
+settingsReady = true;
 
 // 设置的接口里列出的工具和服务（开关、装没装上、缺哪些凭据、今天的请求数），每次取此刻的
 const toolRows = () =>
   describeTools({
-    catalog: toolCatalog,
-    installed: toolbox.installed(),
-    skipped: toolbox.skippedTools(),
-    enabled: toolbox.toolEnabled,
+    catalog: toolkit.catalog(),
+    installed: toolkit.toolbox().installed(),
+    skipped: toolkit.toolbox().skippedTools(),
+    enabled: toolkit.toolbox().toolEnabled,
   });
 const serviceRows = () =>
   describeServices({
-    plugins,
+    plugins: toolkit.plugins(),
     installed: services.layer.services,
-    credentials: toolbox.credentials,
-    limits: toolbox.limits,
-    enabled: toolbox.enabled,
+    credentials: toolkit.toolbox().credentials,
+    limits: toolkit.toolbox().limits,
+    enabled: toolkit.toolbox().enabled,
     requestsToday: (name) => services.layer.requestsToday(name),
   });
 
@@ -293,8 +370,8 @@ try {
 
 // 「此刻」：旁听会话管理里的每次回复，转成 live 事件；记着进行中回复的现场
 // 工具调用给界面看的一句话（工具定义里的摘要），整理消息与推实时事件时用
-// 照全部可能出现的工具：卸下、停用的工具，历史里它的调用照旧显示
-const summarize = toolSummaries(toolCatalog.tools);
+// 照这次运行里见过的全部工具（ADR-0030）：卸载、停用的工具，历史里它的调用照旧显示
+const { summarize } = toolkit;
 
 const live = createLive({
   broadcast: (event) => events?.broadcast('live', event),
@@ -323,12 +400,20 @@ const names = () => telegramNames(storage, logger);
 // 改了插件的项（ADR-0023）：工具箱照当时的设置重新算服务和工具的安装情况，监听的引擎把刚装上的服务的
 // 来源马上查一次；只改了工具的开关时不用重算（开关在每次回复开始时现取）。要登记在推 settings 事件之前
 // （事件里带的工具、服务的情况要是新的）
+// 改了「已安装」、Config 里的项时插件已经重新安装过（见 settings.addApplier），工具箱等它通知以后重建（见下文）
 settings.subscribe(({ changed, restored }) => {
   const keys = [...changed, ...restored];
   const touched = keys.map((name) => settings.catalog.pluginOf(name));
-  if (!touched.some((definition) => definition && definition.owner.role !== 'tool')) return;
+  if (
+    !touched.some(
+      (definition) =>
+        definition && definition.owner.role !== 'tool' && definition.owner.role !== 'installed',
+    )
+  ) {
+    return;
+  }
   try {
-    const { installed, recheck } = toolbox.refresh(keys);
+    const { installed, recheck } = toolkit.toolbox().refresh(keys);
     if (installed.length > 0 || recheck.length > 0) {
       taskService
         .servicesChanged(recheck)
@@ -351,10 +436,31 @@ if (events) {
     telegram: config.telegram !== undefined,
     tools: toolRows,
     services: serviceRows,
-    statuses: pluginStatuses,
+    statuses: host.statuses,
     logger,
   });
 }
+// 插件注册的东西变了（ADR-0030：安装、卸载、按新的配置重新安装，启动时晚装好的）：工具箱重建；有服务新装上时
+// 监听的引擎马上查一次；推一次 settings 事件（各项、工具、服务都是新的）
+host.onChange(async () => {
+  const result = await toolkit.rebuild(host.plugins(), { strict: false });
+  if (!result.ok) {
+    logger.error({ error: redact(result.error) }, 'plugins.rebuild_failed');
+    return;
+  }
+  if (result.installed.length > 0) {
+    taskService
+      .servicesChanged([])
+      .catch((error: unknown) =>
+        logger.error({ error: (error as Error).message }, 'monitor.services_changed_failed'),
+      );
+  }
+  events?.broadcast('settings', {
+    items: settingItems(settings, await names(), host.statuses),
+    tools: toolRows(),
+    services: serviceRows(),
+  });
+});
 // 头像（面板用）：只在开着网页服务时有（记在 web.db 里）。Telegram 前端见到群、人时报告给它，它照规矩排队去取，
 // 存进文件存储；显示的头像变了时推 avatar 事件（和对得上的会话的 conversation 事件）
 const avatars =
@@ -408,13 +514,14 @@ const sessions = createSessions({
   settings: conversationSource(
     settings,
     modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch })),
-    toolbox.forReply,
+    () => toolkit.toolbox().forReply(),
   ),
   replyFormat: replyFormats(settings),
   prompts,
-  // 注意：这里给的是全部可能出现的工具（catalog），只用来呈现历史里的工具调用、算显示名。核心在设置来源没给
-  // 「这次用的工具清单」时会把它发给模型，所以上面的设置来源总是给清单（conversationSource 的 toolsOf 是必填的）
-  tools: toolCatalog.tools,
+  // 注意：这里给的是这次运行里见过的全部工具（取值函数，ADR-0030），只用来呈现历史里的工具调用、算显示名。核心在
+  // 设置来源没给「这次用的工具清单」时会把它发给模型，所以上面的设置来源总是给清单（conversationSource 的 toolsOf
+  // 是必填的）
+  tools: toolkit.historyTools,
   storage: observed,
   fileStore,
   logger,
@@ -490,7 +597,7 @@ if (config.web && events && views) {
           settings,
           startup,
           tools: toolRows,
-          toolGroups: toolCatalog.groups,
+          toolGroups: toolkit.catalog().groups,
           services: serviceRows,
           names,
           // 工具今天的用量：调用表里今天的次数（只经核心存储的读取接口），每天的上限和今天的数
@@ -498,36 +605,38 @@ if (config.web && events && views) {
             toolUsage({
               storage,
               since: startOfDay(new Date(), serverTimeZone()).since.toISOString(),
-              tools: toolCatalog.entries.map(({ name }) => name),
-              quotaRow: toolExtras.quotaRow,
+              tools: toolkit.catalog().entries.map(({ name }) => name),
+              quotaRow: toolkit.extras().quotaRow,
               logger,
             }),
           // 工具此刻发给模型的说明，服务有几个进行中的监听任务在用（只经核心存储的读取接口）
           descriptions: () =>
             toolDescriptions({
-              forReply: toolbox.forReply().tools,
-              installed: toolbox.installed(),
-              catalog: toolCatalog.tools,
+              forReply: toolkit.toolbox().forReply().tools,
+              installed: toolkit.toolbox().installed(),
+              catalog: toolkit.catalog().tools,
             }),
           monitorTasks: () => monitorTaskCounts(storage, logger),
-          statuses: pluginStatuses,
+          statuses: host.statuses,
         }),
       names,
-      statuses: pluginStatuses,
+      statuses: host.statuses,
       current: settings,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
       // 测试凭据（ADR-0023）：服务照送来的凭据临时准备一个，经服务层请求它声明的测试接口；工具调它声明的 run
-      probe: createProbe({
-        plugins,
-        tools: toolCatalog.entries.map(({ name }) => name),
-        settings,
-        env: process.env,
-        layer: services.layer,
-        secrets: credentialSecrets,
-        logger,
-        extras: toolExtras,
-      }),
+      // 插件会变（ADR-0030）：每次照此刻的插件建
+      probe: (request) =>
+        createProbe({
+          plugins: toolkit.plugins(),
+          tools: toolkit.catalog().entries.map(({ name }) => name),
+          settings,
+          env: process.env,
+          layer: services.layer,
+          secrets: credentialSecrets,
+          logger,
+          extras: toolkit.extras(),
+        })(request),
       closing: () => stopping,
     },
     prompts: {
@@ -587,7 +696,6 @@ const stop = async () => {
   if (stopping) process.exit(1);
   stopping = true;
   console.log('正在退出……');
-  pluginsStopping.abort();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db 在后面关
   await taskService.stop();
@@ -610,6 +718,8 @@ const stop = async () => {
   await web?.listener.close();
   await avatars?.settled();
   webState?.close();
+  // 插件：会话都关了，不会再有工具调用；卸载全部插件（关掉它们的请求器等）
+  await host.dispose();
   // 服务层：会话都关了，不会再有调用
   await closeServices();
   // 进行中的设置修改做完（可能正在开、关请求记录），再等已经开始的请求记录写完、关掉

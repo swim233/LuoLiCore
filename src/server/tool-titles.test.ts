@@ -1,6 +1,5 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { plugins } from '../../plugins/index.js';
 import {
   createConversation,
   createMemoryStore,
@@ -11,7 +10,7 @@ import {
 import { testPrompts } from '../core/test-prompts.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose } from '../net/test-server.js';
-import { definePlugin } from '../plugin-api.js';
+import { declarePlugin } from './plugin-host/declaration.js';
 import { parseServerConfig } from './config.js';
 import { createCredentialSecrets } from './credentials.js';
 import { openFeedsDb } from './feeds-db.js';
@@ -21,6 +20,10 @@ import { fakeService, recording } from './services/test-services.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createToolBox, createToolCatalog } from './toolbox.js';
 import { toolSummaries } from './tool-summary.js';
+import { repoPlugins } from './test-plugins.js';
+
+// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
+const plugins = await repoPlugins();
 
 // 工具的显示名（ADR-0019）：十四个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」；
 // 发送文件的两个见 .grill/send-files/brief-r5.md），
@@ -34,7 +37,7 @@ afterEach(closeAll);
  */
 function assembleAll(): InstalledTool[] {
   const { logger, report } = recording();
-  const weather = definePlugin({
+  const weather = declarePlugin({
     name: 'weather',
     services: [
       fakeService({
@@ -75,7 +78,7 @@ function assembleAll(): InstalledTool[] {
   const env = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
   const parsed = parseServerConfig(env, {
     systemUser: () => 'alice',
-    pluginSettings: [...checked.settings, ...toolSwitchDefinitions(catalog.entries)],
+    pluginSettings: [...checked.settings, ...toolSwitchDefinitions(catalog.switches)],
   });
   if (!parsed.ok) throw new Error(parsed.error);
   const built = createToolBox({

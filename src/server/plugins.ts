@@ -1,4 +1,4 @@
-import type { Plugin, PluginSetting } from '../plugin-api.js';
+import type { PluginDeclaration, PluginSetting } from './plugin-host/declaration.js';
 import { startupItemNames } from './config.js';
 import { checkServices, ServiceDefinitionError } from './services/install.js';
 import { coreGroupIds } from './toolbox.js';
@@ -9,11 +9,11 @@ import {
   toolSwitchName,
 } from './settings/plugin-settings.js';
 
-// 插件（ADR-0014）：服务启动时先检查插件清单（plugins/index.ts）的声明（checkPlugins），得出插件的项
-// （凭据、设置项、服务自动有的三项，ADR-0023），并进设置的那张表（每个工具的开关由工具箱的 catalog 推出，
-// 也并进去）。设置合并好以后由工具箱（toolbox.ts）照设置装上服务和工具，运行中跟着设置安装、卸下
+// 插件的声明的检查（ADR-0014、ADR-0023）：插件的宿主（plugin-host/）找插件时拿 Config 推出的凭据和设置项查一遍
+// （名字、重名、和核心服务的项重名），插件运行时注册工具、服务时再拿整理好的整份声明查一遍（不过就是注册失败，
+// 这个插件安装失败）。得出的插件的项（凭据、设置项、服务自动有的三项）并进设置的那张表
 
-/** 插件清单有误（名字不合规、重名、凭据和设置项的声明有误……）。信息里列出每个插件与它的问题 */
+/** 插件的声明有误（名字不合规、重名、凭据和设置项的声明有误……）。信息里列出每个插件与它的问题 */
 export class PluginDefinitionError extends Error {
   constructor(readonly problems: Array<{ plugin: string; problems: string[] }>) {
     const list = problems.map(
@@ -32,15 +32,20 @@ const variableName = /^[A-Z][A-Z0-9_]*$/;
 const reservedPrefix = 'LUOLI_';
 
 /**
- * 检查插件清单的声明（启动时最先做，不看环境变量和设置文件）：插件名（规则同工具名）与重名；凭据和设置项
+ * 检查插件的声明（不看环境变量和设置文件）：插件名（规则同工具名）与重名；凭据和设置项
  * 的声明；服务、工具的 env 里的名字都在凭据里声明过；名字（凭据、设置项、fileEnv，和服务自动有的三项）全部
  * 插件里不重复，不以 LUOLI_ 开头，不和核心服务的项重名；再检查服务的声明（见 checkServices）。
- * 有误时返回错误信息（服务打到 stderr 后退出），问题一次列全：插件的问题一行，服务的问题一行。
+ * 有误时返回错误信息，问题一次列全：插件的问题一行，服务的问题一行。
  * 没有问题时给出插件的项（照表里的次序，见 pluginSettingDefinitions）
  */
-export function checkPlugins(
-  plugins: readonly Plugin[],
-): { ok: true; settings: PluginSettingDefinition[] } | { ok: false; error: string } {
+export function checkPlugins(plugins: readonly PluginDeclaration[]):
+  | { ok: true; settings: PluginSettingDefinition[] }
+  | {
+      ok: false;
+      error: string;
+      /** 各插件自己的问题（不含服务的声明有误；宿主说一个插件为什么装不上时用） */
+      problems: ReadonlyArray<{ plugin: string; problems: readonly string[] }>;
+    } {
   // 按名字归并问题，按清单里第一次出现的顺序列出
   const problems = new Map<string, string[]>();
   const report = (name: string, problem: string) => {
@@ -71,10 +76,6 @@ export function checkPlugins(
     }
     if (plugin.summary !== undefined && typeof plugin.summary !== 'string') {
       problem('简介须为字符串');
-    }
-    // 启动钩子（ADR-0025）：钩子运行时出错不让启动失败，声明本身写错了照别的声明报
-    if (plugin.start !== undefined && typeof plugin.start !== 'function') {
-      problem('启动钩子须为函数');
     }
 
     // 名字的规矩；合规的记下来，最后查重名
@@ -191,7 +192,13 @@ export function checkPlugins(
     if (!(error instanceof ServiceDefinitionError)) throw error;
     lines.push(error.message);
   }
-  if (lines.length > 0) return { ok: false, error: lines.join('\n') };
+  if (lines.length > 0) {
+    return {
+      ok: false,
+      error: lines.join('\n'),
+      problems: [...problems].map(([plugin, list]) => ({ plugin, problems: list })),
+    };
+  }
   return { ok: true, settings: pluginSettingDefinitions(plugins) };
 }
 

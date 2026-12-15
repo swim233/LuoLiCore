@@ -12,7 +12,7 @@ import { createServiceRedactor } from './redact.js';
 export { pathParams } from './params.js';
 
 // 服务（ADR-0014）：启动时检查插件声明的服务，按凭据装上。检查声明不看凭据，有误时把问题列全；
-// 缺凭据的服务不装、提示一行；装上的服务再检查配置（地址、认证），有误时报错退出。
+// 缺凭据的服务不装、提示一行；装上的服务再检查配置（地址、认证），有误时不装、提示一行（ADR-0030）。
 // 凭据取合并以后的设置（ADR-0023，见 credentials.ts）；每天的上限、监听的最短间隔取服务的两项设置
 
 /** 一个服务的护栏：每天最多发多少次请求、监听最短多久执行一次（秒） */
@@ -230,9 +230,11 @@ export function prepareService(
  * 启动时装上服务：先检查声明（有误时返回错误信息，服务打到 stderr 后退出）；开关关着的不装（ADR-0023，停用），
  * 各提示一行、记一条 info services.skipped（服务名与 reason: disabled）；缺凭据的不装，各提示一行、
  * 记一条 warn services.skipped（只有服务名与缺的凭据名）；凭据齐了的再检查配置（见 prepareService），有误时
- * 返回错误信息（说清哪个服务的哪一项，不带凭据的值、文件的路径）；最后记一条 info services.installed。
- * 每天的上限、监听的最短间隔照 limits（核心服务给的是两项设置的值；不给时用声明里的），开关照 enabled
- * （不给时都开着）。返回装上的服务，和没装上的（服务名与缺的凭据名，按声明的先后；停用的 missing 是空的）
+ * 这个服务不装（ADR-0030，用户定的：不再整个启动报错退出），提示一行（说清哪一项，不带凭据的值、文件的路径）、
+ * 记一条 error services.config_failed，记进 failures（服务名 → 原因；之后重建时同一个原因不再说）；最后记一条
+ * info services.installed。每天的上限、监听的最短间隔照 limits（核心服务给的是两项设置的值；不给时用声明里的），
+ * 开关照 enabled（不给时都开着）。返回装上的服务，和缺凭据、停用的（服务名与缺的凭据名，按声明的先后；停用的
+ * missing 是空的）
  */
 export function installServices(
   definitions: readonly ServiceDefinition[],
@@ -242,11 +244,14 @@ export function installServices(
     report,
     limits = declaredLimits,
     enabled = () => true,
+    failures = new Map<string, string>(),
   }: {
     logger: Logger;
     report: (line: string) => void;
     limits?: (definition: ServiceDefinition) => ServiceLimits;
     enabled?: (definition: ServiceDefinition) => boolean;
+    /** 配置有误、提示过的服务和原因（见 serviceFailed） */
+    failures?: Map<string, string>;
   },
 ):
   | { ok: true; services: InstalledService[]; skipped: SkippedService[] }
@@ -260,34 +265,53 @@ export function installServices(
 
   const services: InstalledService[] = [];
   const skipped: SkippedService[] = [];
-  const problems: string[] = [];
   for (const definition of definitions) {
     if (!enabled(definition)) {
+      failures.delete(definition.name);
       report(`服务 ${definition.name} 已停用`);
       logger.info({ service: definition.name, reason: 'disabled' }, 'services.skipped');
       skipped.push({ name: definition.name, missing: [] });
       continue;
     }
     const prepared = prepareService(definition, credentials, limits(definition));
+    if (prepared.kind !== 'invalid') failures.delete(definition.name);
     if (prepared.kind === 'missing') {
       const { missing } = prepared;
       report(`服务 ${definition.name} 未安装：缺少凭据 ${missing.join('、')}`);
       logger.warn({ service: definition.name, missing }, 'services.skipped');
       skipped.push({ name: definition.name, missing });
     } else if (prepared.kind === 'invalid') {
-      problems.push(
-        ...prepared.problems.map(({ text }) => `服务 ${definition.name} 的配置有误：${text}`),
-      );
+      serviceFailed(definition.name, prepared.problems, { logger, report, failures });
     } else {
       services.push(prepared.service);
     }
   }
-  if (problems.length > 0) return { ok: false, error: problems.join('\n') };
   logger.info(
     { services: services.map((service) => service.definition.name) },
     'services.installed',
   );
   return { ok: true, services, skipped };
+}
+
+/**
+ * 凭据齐了、配置有误的服务（不装）：提示一行「服务 {名字} 安装失败：{原因}」（几处问题用「；」连起来），记一条
+ * error services.config_failed。failures 记着提示过的服务和原因：同一个服务同一个原因只说一次（插件运行中装卸、
+ * 工具箱重建时不重复说）；装上了、不再是配置有误时由调用方拿掉
+ */
+export function serviceFailed(
+  name: string,
+  problems: readonly ServiceProblem[],
+  {
+    logger,
+    report,
+    failures,
+  }: { logger: Logger; report: (line: string) => void; failures: Map<string, string> },
+): void {
+  const reason = problems.map(({ text }) => text).join('；');
+  if (failures.get(name) === reason) return;
+  failures.set(name, reason);
+  report(`服务 ${name} 安装失败：${reason}`);
+  logger.error({ service: name, problems: problems.length }, 'services.config_failed');
 }
 
 function configure(

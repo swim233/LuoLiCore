@@ -1,4 +1,4 @@
-import type { Logger, Requester } from '../../src/plugin-api.js';
+import type { Logger, Requester } from '@luoli/plugin-api';
 import type { FetchMode } from './convert.js';
 import { createGitHubHandler } from './github.js';
 import type { Page } from './page.js';

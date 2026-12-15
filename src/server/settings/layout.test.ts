@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '../../core/index.js';
-import { definePlugin, defineService, type Plugin } from '../../plugin-api.js';
+import { defineService } from '../../plugin-api.js';
+import { declarePlugin, type PluginDeclaration } from '../plugin-host/declaration.js';
 import { loadServerConfig, migrateSettingsFile, parseServerConfig } from '../config.js';
 import { checkPlugins } from '../plugins.js';
 import { fakeDocs } from '../services/test-services.js';
+import { keptKeyNotices } from './layout.js';
 import { toolSwitchDefinitions } from './plugin-settings.js';
 
 // 设置文件分块（ADR-0030）：插件的项写在 plugins.<插件名> 那一块里；老的写法读进来以后迁移；没装的插件的块、
@@ -30,8 +32,8 @@ function tempDir(): string {
 const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
 
 /** 插件 acme：两项凭据（私钥能由 ACME_KEY_FILE 指的文件给出）、一个设置项、一个服务 acme（自动有三项）、一个工具 */
-function acme(): Plugin {
-  return definePlugin({
+function acme(): PluginDeclaration {
+  return declarePlugin({
     name: 'acme',
     credentials: [
       { name: 'ACME_HOST', title: '主机名' },
@@ -63,8 +65,8 @@ function acme(): Plugin {
 }
 
 /** 插件 beta：一项凭据、一个工具 */
-function beta(): Plugin {
-  return definePlugin({
+function beta(): PluginDeclaration {
+  return declarePlugin({
     name: 'beta',
     credentials: [{ name: 'BETA_ID', title: '账号 ID' }],
     tools: [
@@ -327,13 +329,18 @@ describe('原样留着的部分', () => {
     }
     expect(result.settings.pluginValue('ACME_HOST')).toBe('h.example');
     expect(result.migrate).toBe(false);
-    // 空的块不算留着的
-    expect(result.notices).toEqual([
+    // 空的块不算留着的。块里没定义的键要等插件安装好才说（ADR-0030：插件的工具的开关、服务的三项要等插件
+    // 注册以后才进表），只说正在运行的插件的
+    const lines = [...result.notices, ...keptKeyNotices(result.settings.kept(), ['acme', 'beta'])];
+    expect(lines).toEqual([
       '设置文件中保留了未安装插件 gone 的 3 项设置',
       '设置文件中保留了插件 acme 未定义的 2 项设置',
       '设置文件中保留了插件 beta 未定义的 1 项设置',
     ]);
-    expect(result.notices.join('\n')).not.toMatch(/k-1|old-1|ACME_OLD|GONE_KEY/);
+    expect(lines.join('\n')).not.toMatch(/k-1|old-1|ACME_OLD|GONE_KEY/);
+    expect(keptKeyNotices(result.settings.kept(), ['beta'])).toEqual([
+      '设置文件中保留了插件 beta 未定义的 1 项设置',
+    ]);
   });
 
   it('写文件时原样写回：没定义的键接在插件的块的后面，没装的插件的块接在清单里的插件后面；块里别的项都恢复了也留着', async () => {
@@ -388,7 +395,7 @@ describe('原样留着的部分', () => {
       '{"plugins": {"__proto__": {"OLD_KEY": "k-1"}, "acme": {"__proto__": "old-1"}}}',
     ) as Record<string, unknown>;
     const { settings, notices, text } = load(odd);
-    expect(notices).toEqual([
+    expect([...notices, ...keptKeyNotices(settings.kept(), ['acme'])]).toEqual([
       '设置文件中保留了未安装插件 __proto__ 的 1 项设置',
       '设置文件中保留了插件 acme 未定义的 1 项设置',
     ]);

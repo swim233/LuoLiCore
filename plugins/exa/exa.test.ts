@@ -1,14 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import {
   createRequester,
   FetchError,
   ToolError,
   type Logger,
   type ToolQuota,
-  type ToolSettingValue,
-} from '../../src/plugin-api.js';
-import { closeAll, onClose, onlyLoopback, serve } from '../../src/plugin-test-api.js';
-import { createExaPlugin, exaPlugin } from './index.js';
+} from '@luoli/plugin-api';
+import { closeAll, onClose, onlyLoopback, serve, trialPlugin } from '../../src/plugin-test-api.js';
+import { createExaParts } from './index.js';
 
 // 在线搜索（ADR-0023）：Exa 的搜索接口用本地 HTTP 服务模拟，不访问外网
 
@@ -46,8 +45,11 @@ function fakeQuota(max: number) {
 type Reply =
   { status?: number; body?: unknown; headers?: Record<string, string> } | 'drop' | 'hang';
 
-/** 假的 Exa（收到的请求记下方法、路径、请求头、解析过的请求体）和在线搜索的工具、测试办法 */
-async function fixture() {
+/**
+ * 假的 Exa（收到的请求记下方法、路径、请求头、解析过的请求体）和在线搜索的工具、测试办法。results 是设置项
+ * 「结果条数」（插件的 apply 从 config 拿到的）；不给时是默认值
+ */
+async function fixture({ results }: { results?: number } = {}) {
   const state: { reply: Reply } = { reply: { body: { requestId: 'req-1', results: [] } } };
   const received: Array<{
     method: string;
@@ -80,18 +82,19 @@ async function fixture() {
   });
   const requester = createRequester({ isBlocked: onlyLoopback });
   onClose(() => requester.close());
-  const plugin = createExaPlugin({ requester, endpoint: `${server.origin}/search` });
-  const tool = plugin.tools[0]!;
-  const probe = plugin.probes[0]!;
+  const { tool, probe: run } = createExaParts({
+    requester,
+    endpoint: `${server.origin}/search`,
+    ...(results !== undefined ? { results } : {}),
+  });
+  const probe = { run };
   const logs: Log[] = [];
   const call = (
     input: Record<string, unknown>,
     {
-      settings,
       quota,
       signal = new AbortController().signal,
     }: {
-      settings?: Record<string, ToolSettingValue>;
       quota?: ToolQuota;
       signal?: AbortSignal;
     } = {},
@@ -104,7 +107,6 @@ async function fixture() {
         abortSignal: signal,
         logger: recorder(logs),
         env: { EXA_API_KEY: key },
-        ...(settings ? { settings } : {}),
         ...(quota ? { quota } : {}),
       }),
     ) as Promise<string>;
@@ -163,7 +165,15 @@ const sampleOutput = [
 ].join('\n');
 
 describe('插件的声明', () => {
-  it('名称、简介、凭据、两项设置、每天的上限、测试办法；工具是 web_search（在线搜索），时间限制 30 秒', () => {
+  /** 照核心服务的接法装上这个插件（ADR-0030），取它注册以后整理成的声明 */
+  async function installed() {
+    const trial = await trialPlugin(new URL('.', import.meta.url));
+    onTestFinished(() => trial.dispose());
+    return trial.plugin()!;
+  }
+
+  it('名称、简介、凭据、两项设置、每天的上限、测试办法；工具是 web_search（在线搜索），时间限制 30 秒', async () => {
+    const exaPlugin = await installed();
     expect(exaPlugin).toMatchObject({
       name: 'exa',
       title: '在线搜索',
@@ -202,8 +212,8 @@ describe('插件的声明', () => {
     });
   });
 
-  it('说明和参数的说明', () => {
-    const [tool] = exaPlugin.tools;
+  it('说明和参数的说明', async () => {
+    const [tool] = (await installed()).tools;
     expect(tool!.description).toBe(
       [
         '此工具用于在线搜索网页。需要新近的信息、需要查证，或有人要求查找资料时使用；已知网址时用 fetch 直接读取。',
@@ -234,19 +244,16 @@ describe('插件的声明', () => {
 
 describe('请求', () => {
   it('POST，请求头带 key；请求体：查询（去掉首尾空白）、目的、auto、结果条数照设置项、摘录每条最多 2000 字，填了才带的域名、日期、国家', async () => {
-    const { call, received } = await fixture();
-    await call(
-      {
-        query: '  AI SDK 7 有哪些改动  ',
-        objective: ' 官方文档优先 ',
-        domains: [' GitHub.com', 'docs.github.com', 'github.com '],
-        exclude_domains: ['zhihu.com'],
-        after: '2026-10-01',
-        before: '2026-10-31',
-        country: 'cn',
-      },
-      { settings: { EXA_RESULTS: 3, EXA_MAX_SEARCHES_PER_DAY: 50 } },
-    );
+    const { call, received } = await fixture({ results: 3 });
+    await call({
+      query: '  AI SDK 7 有哪些改动  ',
+      objective: ' 官方文档优先 ',
+      domains: [' GitHub.com', 'docs.github.com', 'github.com '],
+      exclude_domains: ['zhihu.com'],
+      after: '2026-10-01',
+      before: '2026-10-31',
+      country: 'cn',
+    });
 
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({ method: 'POST', path: '/search' });

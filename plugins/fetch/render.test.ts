@@ -2,18 +2,16 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { FetchError } from '../../src/plugin-api.js';
+import { FetchError } from '@luoli/plugin-api';
 import {
   bwrapSandbox,
   checkRenderer,
+  checkRendering,
   createRenderer,
   findProgram,
-  renderingStart,
   type Programs,
-  type Renderer,
   type Sandbox,
 } from './render.js';
-import { recorder, type Log } from './test-server.js';
 
 // 浏览器渲染器（ADR-0025）的进程部分：不调真的 obscura、不用 bwrap、不访问外网。运行方式换成直接用 node 运行
 // 一个假的 obscura（下面写进临时目录的小脚本），它照第一个参数（模式）行事，把自己的 pid 和收到的参数记进日志文件
@@ -553,18 +551,11 @@ describe('启动时查程序', () => {
   });
 });
 
-describe('插件的启动钩子', () => {
+describe('插件安装时查一次浏览器渲染（ADR-0030）', () => {
   const run = async (path: string, mode: string, helperMode = 'ok') => {
-    const ready: Renderer[] = [];
-    const logs: Log[] = [];
     const { sandbox } = networkSandbox(mode, helperMode);
-    const result = await renderingStart({
-      setting: 'FETCH_RENDER',
-      ready: (renderer) => ready.push(renderer),
-      path: () => path,
-      sandbox: () => sandbox,
-    })({ logger: recorder(logs), signal: signal() });
-    return { result, ready };
+    const { renderer, ...result } = await checkRendering({ path, sandbox: () => sandbox });
+    return { result, ready: renderer ? [renderer] : [] };
   };
   const bin = (...names: string[]) => {
     const path = mkdtempSync(join(dir, 'bin-'));
@@ -577,7 +568,7 @@ describe('插件的启动钩子', () => {
 
   it('能用：交出渲染器，状态是版本那一行，没有提示', async () => {
     const { result, ready } = await run(bin('obscura', 'bwrap', 'slirp4netns'), 'version-ok');
-    expect(result).toEqual({ statuses: { FETCH_RENDER: 'obscura 0.2.8' } });
+    expect(result).toEqual({ status: 'obscura 0.2.8' });
     expect(ready).toHaveLength(1);
   });
 
@@ -591,10 +582,7 @@ describe('插件的启动钩子', () => {
     '不能用（PATH 里有 %j）：状态是原因，提示一句，不交出渲染器',
     async (names, mode, helperMode, text) => {
       const { result, ready } = await run(bin(...names), mode, helperMode);
-      expect(result).toEqual({
-        statuses: { FETCH_RENDER: text },
-        notices: [`抓取网页的浏览器渲染不可用：${text}`],
-      });
+      expect(result).toEqual({ status: text, notice: `抓取网页的浏览器渲染不可用：${text}` });
       expect(ready).toHaveLength(0);
     },
   );

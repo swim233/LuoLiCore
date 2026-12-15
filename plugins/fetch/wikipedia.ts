@@ -1,6 +1,6 @@
 import { parseHTML } from 'linkedom';
 import { z } from 'zod';
-import { defaultUserAgents } from '../../src/plugin-api.js';
+import { defaultUserAgents } from '@luoli/plugin-api';
 import { bodyToMarkdown, type HtmlDocument } from './convert.js';
 import { truncatedNote, type Page } from './page.js';
 import type { SiteContext, SiteHandler } from './sites.js';
