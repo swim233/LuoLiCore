@@ -12,6 +12,14 @@ import {
   type SettingsFileRead,
 } from './settings/file.js';
 import { createCatalog, type PluginSettingDefinition } from './settings/definitions.js';
+import {
+  blockOfIn,
+  keptNotices,
+  layoutIssueLine,
+  noKept,
+  pluginOrderOf,
+  splitSettingsFile,
+} from './settings/layout.js';
 import { fileEnvNames } from './settings/plugin-settings.js';
 import { telegramSettings } from './settings/runtime.js';
 import { createSettings, issueLine, resolveSettings, type Settings } from './settings/settings.js';
@@ -80,8 +88,29 @@ export type ParsedServerConfig =
       settings: Settings;
       /** 只读的启动项，显示用（路径都是绝对路径，Bot token 只给有没有设置） */
       startup: StartupItem[];
+      /**
+       * 启动时打到终端的几行（ADR-0030）：设置文件里原样留着的部分，每个未安装的插件一行、每个插件未定义的键
+       * 一行。没有时是空的
+       */
+      notices: string[];
+      /** 设置文件是老的写法（最外层有插件的项）：启动时照新的写法写一次（见 migrateSettingsFile） */
+      migrate: boolean;
     }
   | { ok: false; error: string };
+
+/**
+ * 启动时迁移设置文件（ADR-0030）：照新的写法整份写一次（内容不变，插件的项移进各自的块）。返回打到终端的一行。
+ * 写失败时照常启动，文件保持原样，下次修改设置时照新的写法写
+ */
+export async function migrateSettingsFile(settings: Settings): Promise<string> {
+  try {
+    await settings.rewrite();
+    return '设置文件已迁移：插件设置已移入各插件的分块';
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return `设置文件迁移失败，已保持原样：${reason}`;
+  }
+}
 
 /**
  * 启动时：清掉写设置文件时崩溃留下的临时文件，读设置文件（路径见 settingsFilePath；不存在时当作空的），
@@ -92,6 +121,7 @@ export function loadServerConfig(
   options: {
     startupNames?: readonly string[];
     pluginSettings?: readonly PluginSettingDefinition[];
+    plugins?: readonly string[];
   } = {},
 ): ParsedServerConfig {
   const path = settingsFilePath(env);
@@ -103,7 +133,9 @@ export function loadServerConfig(
  * 解析洛璃服务的配置：设置由默认值、环境变量、设置文件（file，读好的；不给时当作没有设置文件）三层合并，
  * 启动项只看环境变量。问题一次列全、不带任何值，按「环境变量有误」「设置文件有误」「配置有误」三块写，
  * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。pluginSettings：插件的项（ADR-0023，
- * 由 checkPlugins 推出来），接在原有的 29 项后面一起合并、校验，它们的 fileEnv 算启动项。startupNames：
+ * 由 checkPlugins 推出来），接在原有的 29 项后面一起合并、校验，它们的 fileEnv 算启动项。plugins：插件清单
+ * 里的插件名（照清单的次序；设置文件里这些插件的块参与合并、校验，别的块原样留着；不给时照 pluginSettings 里
+ * 插件出现的先后）。startupNames：
  * 另外算启动项的名字（写进设置文件时报「是启动项」）。builtinDir：仓库的 prompts/（内置提示词），
  * 默认照核心的；测试里换成临时目录。
  * LUOLI_PROMPT 指向的就是内置目录里的 system.md（链接也认）时当作没设：人设和内置提示词一样对待，
@@ -116,19 +148,32 @@ export function parseServerConfig(
     file,
     startupNames = [],
     pluginSettings = [],
+    plugins,
     builtinDir = builtinPromptsDir,
   }: {
     systemUser?: () => string;
     file?: SettingsFileRead;
     startupNames?: readonly string[];
     pluginSettings?: readonly PluginSettingDefinition[];
+    plugins?: readonly string[];
     builtinDir?: string;
   } = {},
 ): ParsedServerConfig {
   const settingsPath = settingsFilePath(env);
   const catalog = createCatalog(pluginSettings);
+  const pluginNames = plugins ?? pluginOrderOf(catalog);
   const allStartupNames = [...startupItemNames, ...fileEnvNames(pluginSettings), ...startupNames];
-  const fileContent = file?.ok ? file.content : undefined;
+  // 设置文件分块（ADR-0030）：拆成平的一份（交给合并、校验）、原样留着的部分、结构上的问题
+  const split =
+    file?.ok && file.content
+      ? splitSettingsFile(file.content, {
+          defined: (name) => catalog.get(name) !== undefined,
+          blockOf: blockOfIn(catalog),
+          plugins: pluginNames,
+          startupNames: allStartupNames,
+        })
+      : undefined;
+  const fileContent = split?.flat;
   const resolved = resolveSettings({
     env,
     file: fileContent,
@@ -140,7 +185,12 @@ export function parseServerConfig(
   // 设置文件整个读不了时那一块只有一行；合并以后的检查要看文件里的值，这时不报（不知道文件里写了什么）
   const unreadable = file !== undefined && !file.ok;
   const envLines = resolved.ok ? [] : resolved.env.map(issueLine);
-  const fileLines = unreadable ? [file.problem] : resolved.ok ? [] : resolved.file.map(issueLine);
+  const fileLines = unreadable
+    ? [file.problem]
+    : [
+        ...(resolved.ok ? [] : resolved.file.map(issueLine)),
+        ...(split?.issues ?? []).map(layoutIssueLine),
+      ];
   const mergedLines = unreadable || resolved.ok ? [] : resolved.merged.map(issueLine);
 
   // 启动项：照旧只看环境变量
@@ -184,6 +234,8 @@ export function parseServerConfig(
     env,
     file: (fileContent ?? {}) as Record<string, string>,
     startupNames: allStartupNames,
+    plugins: pluginNames,
+    kept: split?.kept ?? noKept,
   });
   const values = settings.values();
   const telegram: TelegramConfig | undefined = token
@@ -228,7 +280,14 @@ export function parseServerConfig(
     { name: 'LUOLI_SETTINGS_FILE', value: resolve(settingsPath) },
   ];
 
-  return { ok: true, config, settings, startup };
+  return {
+    ok: true,
+    config,
+    settings,
+    startup,
+    notices: keptNotices(split?.kept ?? noKept),
+    migrate: (split?.legacy.length ?? 0) > 0,
+  };
 }
 
 /** 核心服务的启动项的名字：写进设置文件时报「是启动项」；插件的项不能和它们重名 */

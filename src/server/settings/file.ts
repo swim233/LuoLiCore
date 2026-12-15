@@ -4,12 +4,18 @@ import { basename, dirname, join } from 'node:path';
 import { dataPaths, type Env } from '../../shared/config.js';
 import { writeFileAtomic } from '../atomic-file.js';
 import { settingDefinitions } from './definitions.js';
+import { layoutSettingsFile, type FileLayout } from './layout.js';
 
-/** 原有的 29 项的名字（写设置文件时键的默认次序） */
-const coreOrder = settingDefinitions.map((definition) => definition.name);
+/** 没有插件时的排法：原有的 29 项照表里的次序，都在最外层 */
+const coreLayout: FileLayout = {
+  order: settingDefinitions.map((definition) => definition.name),
+  blockOf: () => undefined,
+  plugins: [],
+};
 
 // 设置文件（ADR-0016）：洛璃服务自己的一个 JSON 对象，键是设置的名字（环境变量名），值是字符串，
-// 写法和 .env 里一样。启动时读一次，叠在环境变量上面；不盯着文件，手改以后重启才生效。
+// 写法和 .env 里一样；插件的项写在 plugins.<插件名> 那一块里（ADR-0030，见 layout.ts）。启动时读一次，
+// 叠在环境变量上面；不盯着文件，手改以后重启才生效。
 // 只有洛璃服务写它：先写同目录下的临时文件（权限只有自己能读写），再改名盖过去
 
 /** 设置文件的路径：LUOLI_SETTINGS_FILE，没设（或为空）时是数据库所在目录下的 settings.json */
@@ -69,23 +75,17 @@ export function removeStaleTemps(path: string): void {
 }
 
 /**
- * 写设置文件：values 是完整的一份（没写的项就是不在文件里），键照 order 的次序（定义表的次序：原有的 29 项
- * 在前，插件的项在后；不给时是原有的 29 项），order 里没有的键接在最后、不丢，两个空格缩进、结尾一个换行；
- * 空对象也照写（不删文件）。先写同目录下的临时文件（权限 0600）、再改名盖过去，原来的文件权限更宽时
- * 写完也是 0600；目录不存在时创建。改名以后对所在目录 fsync 一次（改名本身也落盘；做不到的平台不管）。
- * 写失败时抛错，临时文件不留下，原来的文件不动
+ * 写设置文件：values 是完整的一份平的（没写的项就是不在文件里），照 layout 分块排好（见 layoutSettingsFile；
+ * 不给时是原有的 29 项、都在最外层），两个空格缩进、结尾一个换行；空对象也照写（不删文件）。先写同目录下的
+ * 临时文件（权限 0600）、再改名盖过去，原来的文件权限更宽时写完也是 0600；目录不存在时创建。改名以后对所在
+ * 目录 fsync 一次（改名本身也落盘；做不到的平台不管）。写失败时抛错，临时文件不留下，原来的文件不动
  */
 export async function writeSettingsFile(
   path: string,
   values: Readonly<Partial<Record<string, string>>>,
-  order: readonly string[] = coreOrder,
+  layout: FileLayout = coreLayout,
 ): Promise<void> {
-  const ordered: Record<string, string> = {};
-  for (const name of [...order, ...Object.keys(values)]) {
-    const value = values[name];
-    if (value !== undefined && !Object.hasOwn(ordered, name)) ordered[name] = value;
-  }
-  const text = `${JSON.stringify(ordered, null, 2)}\n`;
+  const text = `${JSON.stringify(layoutSettingsFile(values, layout), null, 2)}\n`;
 
   await mkdir(dirname(path), { recursive: true });
   await writeFileAtomic(path, text, 0o600);

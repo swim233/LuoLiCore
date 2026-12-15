@@ -344,7 +344,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 
 const settingsFile = (path: string) => {
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>;
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
   } catch {
     return undefined;
   }
@@ -369,10 +369,10 @@ describe('改设置的接口收插件的项', () => {
       OTHER_ID: 'acct-1',
     });
     expect(saved.status).toBe(200);
+    // 插件的项写在各自的块里（ADR-0030）
     expect(settingsFile(path)).toEqual({
       LUOLI_MAX_STEPS: '90',
-      OTHER_ID: 'acct-1',
-      DEMO_MAX_REQUESTS_PER_DAY: '20',
+      plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' }, beta: { OTHER_ID: 'acct-1' } },
     });
     const items = (await get()).body.items;
     expect(items.find((item) => item.name === 'OTHER_ID')).toMatchObject({
@@ -382,7 +382,7 @@ describe('改设置的接口收插件的项', () => {
 
     // 清空：设置文件里写成 ""，不退回环境变量
     expect((await patch({ DEMO_TOKEN: '' })).status).toBe(200);
-    expect(settingsFile(path)).toMatchObject({ DEMO_TOKEN: '' });
+    expect(settingsFile(path)).toMatchObject({ plugins: { alpha: { DEMO_TOKEN: '' } } });
     expect((await get()).body.items.find((item) => item.name === 'DEMO_TOKEN')).toMatchObject({
       source: 'file',
       set: false,
@@ -391,7 +391,11 @@ describe('改设置的接口收插件的项', () => {
 
     // 恢复：从设置文件里拿掉，退回环境变量
     expect((await patch({ DEMO_TOKEN: null, OTHER_ID: null })).status).toBe(200);
-    expect(settingsFile(path)).toEqual({ LUOLI_MAX_STEPS: '90', DEMO_MAX_REQUESTS_PER_DAY: '20' });
+    // 块空了就去掉这一块
+    expect(settingsFile(path)).toEqual({
+      LUOLI_MAX_STEPS: '90',
+      plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' } },
+    });
     expect((await get()).body.items.find((item) => item.name === 'DEMO_TOKEN')).toMatchObject({
       source: 'env',
       set: true,

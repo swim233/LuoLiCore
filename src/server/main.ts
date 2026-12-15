@@ -18,7 +18,7 @@ import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
 import { createAvatars } from './avatars.js';
 import { createChats, type Chats } from './chat.js';
-import { loadServerConfig } from './config.js';
+import { loadServerConfig, migrateSettingsFile } from './config.js';
 import { createCredentialSecrets, trackCredentials } from './credentials.js';
 import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
@@ -93,15 +93,19 @@ if (!builtCatalog.ok) {
 const toolCatalog = builtCatalog.catalog;
 
 // 配置：设置（ADR-0016）由默认值、环境变量、设置文件三层合并（插件的项、工具的开关也是），启动项只来自
-// 环境变量。有误时一次列全、不带任何值，退出
+// 环境变量。有误时一次列全、不带任何值，退出。设置文件里插件的项在各自的块里（ADR-0030），清单里没有的插件的块
+// 原样留着；文件是老的写法时照新的写法写一次
 const parsed = loadServerConfig(process.env, {
   pluginSettings: [...pluginCheck.settings, ...toolSwitchDefinitions(toolCatalog.entries)],
+  plugins: plugins.map((plugin) => plugin.name),
 });
 if (!parsed.ok) {
   console.error(parsed.error);
   process.exit(1);
 }
 const { config, settings, startup } = parsed;
+for (const line of parsed.notices) console.error(line);
+if (parsed.migrate) console.error(await migrateSettingsFile(settings));
 const startedAt = new Date();
 // 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，加上这次运行里见过的每一把 API key（启动时设置文件里、
 // 环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、

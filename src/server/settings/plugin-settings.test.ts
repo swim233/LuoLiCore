@@ -187,17 +187,15 @@ describe('插件的项和原有的项同样合并', () => {
 });
 
 describe('写回设置文件', () => {
-  it('从面板改别的项时整份写回：插件的项照原样保留（多行的私钥也是），键照表里的次序；读回来能用', async () => {
+  it('从面板改别的项时整份写回：插件的项照原样保留在它的块里（多行的私钥也是），键照表里的次序；读回来能用', async () => {
     const dir = tempDir();
     const path = join(dir, 'settings.json');
     const key = pem().trim();
     writeFileSync(
       path,
       JSON.stringify({
-        ACME_COUNT: '7',
-        ACME_KEY: key,
+        plugins: { acme: { ACME_COUNT: '7', ACME_KEY: key, ACME_HOST: 'h.example' } },
         LUOLI_NAME: '小璃',
-        ACME_HOST: 'h.example',
       }),
     );
     const env = { ...base, LUOLI_DB: join(dir, 'luoli.db') };
@@ -207,15 +205,13 @@ describe('写回设置文件', () => {
     const result = await first.settings.update({ LUOLI_MAX_STEPS: 90 });
     expect(result.ok && result.change?.changed).toEqual(['LUOLI_MAX_STEPS']);
 
-    const written = JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>;
-    expect(Object.keys(written)).toEqual([
-      'LUOLI_NAME',
-      'LUOLI_MAX_STEPS',
-      'ACME_HOST',
-      'ACME_KEY',
-      'ACME_COUNT',
-    ]);
-    expect(written.ACME_KEY).toBe(key);
+    const written = JSON.parse(readFileSync(path, 'utf8')) as {
+      plugins: { acme: Record<string, string> };
+    };
+    expect(Object.keys(written)).toEqual(['LUOLI_NAME', 'LUOLI_MAX_STEPS', 'plugins']);
+    expect(Object.keys(written.plugins)).toEqual(['acme']);
+    expect(Object.keys(written.plugins.acme)).toEqual(['ACME_HOST', 'ACME_KEY', 'ACME_COUNT']);
+    expect(written.plugins.acme.ACME_KEY).toBe(key);
     expect(first.settings.pluginValue('ACME_COUNT')).toBe(7);
 
     const again = loadServerConfig(env, { pluginSettings: pluginSettings() });

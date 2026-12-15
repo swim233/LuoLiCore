@@ -16,6 +16,7 @@ import {
   type SettingValues,
 } from './definitions.js';
 import { writeSettingsFile } from './file.js';
+import { blockOfIn, noKept, pluginOrderOf, type FileLayout, type KeptSettings } from './layout.js';
 
 // 三层（ADR-0016）：默认值、环境变量、设置文件，后面的盖过前面的。
 // 一项的原始值：设置文件里有这个键就用设置文件里的（值是空字符串时就是「未设置」，用默认值，不退回环境变量），
@@ -359,6 +360,11 @@ export type Settings = {
    * 它抛的错这里忽略，不影响修改本身和别的订阅者。返回取消订阅的函数
    */
   subscribe(listener: (change: SettingsChange) => void): () => void;
+  /**
+   * 照现在的写法（插件的项在各自的块里，ADR-0030）把设置文件整份写一次，内容不变（启动时迁移老的写法用）。
+   * 排在修改的那一串里。写失败时抛 SettingsWriteError，内存里的不变
+   */
+  rewrite(): Promise<void>;
   /** 等已经排上的修改都做完（退出时，关请求记录之前） */
   settled(): Promise<void>;
 };
@@ -372,6 +378,8 @@ export function createSettings({
   env = {},
   file = {},
   startupNames = [],
+  plugins,
+  kept = noKept,
   write = writeSettingsFile,
 }: {
   path: string;
@@ -384,8 +392,14 @@ export function createSettings({
   systemUser: () => string;
   /** 启动时的环境变量（恢复时退回它） */
   env?: Env;
-  /** 启动时设置文件里的内容（都是表里的项、值都是字符串）；没有设置文件时是空的 */
+  /**
+   * 启动时设置文件里的内容，平的（块里的项已经拿出来；都是表里的项、值都是字符串）；没有设置文件时是空的
+   */
   file?: Readonly<Record<string, string>>;
+  /** 插件清单的次序（写文件时块照它排）；不给时照定义表里插件出现的先后 */
+  plugins?: readonly string[];
+  /** 启动时读到的、原样写回的部分（见 splitSettingsFile） */
+  kept?: KeptSettings;
   /** 启动项的名字（含能由文件给出的凭据的 fileEnv）：改它们时回 startup */
   startupNames?: readonly string[];
   /** 写设置文件；测试里可以换 */
@@ -395,8 +409,13 @@ export function createSettings({
   let values = valuesOf(current);
   let currentPlugin = [...plugin];
   let pluginValues = pluginValuesOf(currentPlugin);
-  // 设置文件里键的次序：照定义表
-  const order = catalog.definitions.map((definition) => definition.name);
+  // 设置文件的排法：键照定义表的次序，插件的项在各自的块里，块照插件清单的次序，留着的部分原样写回
+  const layout: FileLayout = {
+    order: catalog.definitions.map((definition) => definition.name),
+    blockOf: blockOfIn(catalog),
+    plugins: plugins ?? pluginOrderOf(catalog),
+    kept,
+  };
   // 设置文件里此刻的内容：表里的名字 → 原始值（写回文件时整份写，插件的项也在里面）
   let saved = new Map<string, string>(
     Object.entries(file).flatMap(([key, value]) => (catalog.get(key) ? [[key, value]] : [])),
@@ -537,7 +556,7 @@ export function createSettings({
       throw error;
     }
     try {
-      await write(path, Object.fromEntries(next), order);
+      await write(path, Object.fromEntries(next), layout);
     } catch (error) {
       abortAll();
       throw new SettingsWriteError(error);
@@ -607,6 +626,17 @@ export function createSettings({
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    rewrite() {
+      const run = queue.then(async () => {
+        try {
+          await write(path, Object.fromEntries(saved), layout);
+        } catch (error) {
+          throw new SettingsWriteError(error);
+        }
+      });
+      queue = run.catch(() => {});
+      return run;
     },
     async settled() {
       // 等的时候又排上了新的修改：接着等，直到排着的都做完

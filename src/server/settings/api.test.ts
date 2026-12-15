@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -39,7 +39,14 @@ const tool = (name: string, env?: string[]) =>
  * 缺凭据的服务 other，它的三个凭据一个能由文件给出、一个不是密钥），配置有环境变量也有设置文件，
  * GET /api/settings 照服务里的接法
  */
-async function setup({ statuses }: { statuses?: PluginStatuses } = {}) {
+async function setup({
+  statuses,
+  file,
+}: {
+  statuses?: PluginStatuses;
+  /** 设置文件的内容；不给时是下面那一份 */
+  file?: Record<string, unknown>;
+} = {}) {
   const server = await serve(ok('{"ok":true}', { 'content-type': 'application/json' }));
   const plugins = [
     definePlugin({
@@ -98,13 +105,15 @@ async function setup({ statuses }: { statuses?: PluginStatuses } = {}) {
   const settingsPath = join(tempDir(), 'settings.json');
   writeFileSync(
     settingsPath,
-    JSON.stringify({
-      LUOLI_NAME: '小璃',
-      LUOLI_API_KEY: apiKeyInFile,
-      LUOLI_MAX_STEPS: '80',
-      LUOLI_TELEGRAM_CHATS: '-1003',
-      ALPHA_COUNT: '7',
-    }),
+    JSON.stringify(
+      file ?? {
+        LUOLI_NAME: '小璃',
+        LUOLI_API_KEY: apiKeyInFile,
+        LUOLI_MAX_STEPS: '80',
+        LUOLI_TELEGRAM_CHATS: '-1003',
+        ALPHA_COUNT: '7',
+      },
+    ),
   );
   const env = {
     LUOLI_BASE_URL: 'https://api.example.com/v1',
@@ -652,6 +661,34 @@ describe('GET /api/settings', () => {
       headers: { host: 'evil.example:7310' },
     });
     expect(response.status).toBe(403);
+  });
+});
+
+describe('设置文件里原样留着的部分（ADR-0030）', () => {
+  it('没装的插件的块、块里插件没定义的键不在接口里；改别的项时原样写回', async () => {
+    const { get, send, settingsPath } = await setup({
+      file: {
+        LUOLI_NAME: '小璃',
+        plugins: {
+          gone: { GONE_KEY: 'gone-value' },
+          alpha: { ALPHA_COUNT: '7', ALPHA_OLD: 'old-value' },
+        },
+      },
+    });
+
+    const { text, body } = await get();
+    expect(text).not.toMatch(/GONE_KEY|gone-value|ALPHA_OLD|old-value|"gone"/);
+    expect(itemOf(body, 'ALPHA_COUNT')).toMatchObject({ source: 'file', value: 7 });
+
+    expect((await send('/api/settings', 'PATCH', { ALPHA_COUNT: 8 })).status).toBe(200);
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({
+      LUOLI_NAME: '小璃',
+      plugins: {
+        alpha: { ALPHA_COUNT: '8', ALPHA_OLD: 'old-value' },
+        gone: { GONE_KEY: 'gone-value' },
+      },
+    });
+    expect((await get()).text).not.toMatch(/GONE_KEY|ALPHA_OLD/);
   });
 });
 
