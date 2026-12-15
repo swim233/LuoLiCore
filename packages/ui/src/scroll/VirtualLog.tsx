@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { motionOn } from '../motion';
-import { isSliding, maxScrollTop, SLIDE_PUSH_TAU, slideSendMs, sliderOf } from '../slide';
+import {
+  isSliding,
+  maxScrollTop,
+  SLIDE_DONE_EVENT,
+  SLIDE_PUSH_TAU,
+  slideSendMs,
+  sliderOf,
+} from '../slide';
+import { decayPush, leadOf } from './bottom-align';
 import { isWheeling, WHEEL_EVENT, wheelDir } from '../wheel';
 import { toLocalPx, zoomOf } from '../zoom';
 
@@ -15,7 +23,8 @@ import { toLocalPx, zoomOf } from '../zoom';
      （ease-out，最长 0.45 秒），滑的途中新内容长出来、目标跟着往下走；用户自己滚动、点按就放手；
    - onScrollState：滚动、内容变了之后报告「在不在最底下」「是不是快到顶了」（时间线据此标已读、取更早的消息）。
      「在最底下」是最后一条完整露在输入框（没有输入框时是窗口底边）上面；
-   - 输入框变高（多行、加图片）、窗格变高变矮：原本贴底的继续贴底，最后一条不被盖住。
+   - 输入框变高（多行、加图片）、窗格变高变矮：原本贴底的继续贴底，最后一条不被盖住；
+   - bottomAlign：内容不满一屏时贴着底排，空在上面（见下面「贴底排」）；不给时从顶上排。
    定位用 DOM 的真实位置逐帧校正：条目高度是估的，量到真实高度以前，只靠估算位置会偏。
 
    同一帧：条目是绝对定位的，容器高度和各条的位置原本要等虚拟器的 ResizeObserver、再等 React 重渲染才更新，贴底的 scrollTop 在 useEffect 里改，
@@ -24,9 +33,24 @@ import { toLocalPx, zoomOf } from '../zoom';
    贴底时把 scrollTop 滚到底，这一帧画出来的就是对好的。React 之后渲染出的是同样的值。
    滑动（上推、发出后回到底部）正在进行时 scrollTop 由滑动写，这里只更新位置与高度，滑动的目标（每帧重取「最底下」）自己会跟上。
 
-   对外：VirtualLog 的 props（items、resetKey、label、live、children、anchorKey、anchorTop、topNotice、onScrollState、jumpKey、className、underHead、gap，
+   贴底排（bottomAlign）：内容框（滚动区的高度减去上下的内边距）比内容高时，空出来的那一段（lead）放在内容上面，内容和最后一条一起贴着下面的浮层（输入框）。
+   lead 作为内容外面那层的上外边距，在每次渲染提交后、各条高度变了、滚动区大小变了、窗格的浮层变高变矮时重算，当场写进去（不经 React，和各条的高度同一帧）；向下取整，加起来不会比滚动区多出 1px 而冒出滚动范围。
+   浮层变了要自己盯着浮层（窗格的 ResizeObserver 先把留白变量改好，同一轮回调里再重算）：只盯滚动区的话，它的大小变化比留白晚一帧才送到，贴着输入框的最后一条会错开一帧。
+   内容排满以后 lead 是 0，和不给 bottomAlign 完全一样。新条目进来（贴着底）的两帧里 lead 的变化（内容变高、输入框同时变矮）内容都不跳：
+   和排满时的上推一样按指数（SLIDE_PUSH_TAU），但这时没有可滚的范围，布局上直接放在终点，再用一个从原位置（差 res px）逐帧缩到 0 的位移画回去；
+   往上推（res 为正）时外面那层裁切（overflow: clip，留滚动区的下内边距那么多，裁切线就是滚动区自己的下沿，新来的一条从那里冒出来），
+   免得位移出去的部分撑出滚动范围；输入框变矮得比新条目长出的还多时 res 为负，内容往下沉一小段，不裁。条目长高（逐字、折叠展开）、窗口大小变了、
+   输入框单独变高变矮（不在那两帧里）引起的 lead 变化不做动画，当场到位。
+   排满时（lead 是 0）新条目来的那两帧里滚动区可见的高度变大（输入框跟着变矮）：正在滑的上推（上推、发出后回到底部）把这一段从目标的变化里扣掉（absorbView、Slider.skipTarget），
+   已有的内容留在原处、和新条目的上推一起滑到位，不往下跳；这两帧以外的变化当场到位。
+   新条目贴着底挂上时当场量高度（虚拟器在滚动中挂上时不量，要等下一帧的 ResizeObserver），这一次提交里位置和 lead 用的就是真实高度，不会有一帧按估的摆。
+   切换（resetKey 变）时：用的地方给了 keepPush（还是同一条时间线，占位换成真的、重新取了一遍）位移接着放完，不给就当场清掉。
+   bottomAlign 从关变开（只有分隔线的会话来了第一条消息）当场换到位，不做位移。
+   从短到排满的那一次：lead 变成 0，位移从原来的 lead 缩到 0，同时照常滑动 scrollTop。children 的高度不算在内容里。算式（lead、推多少、位移逐帧缩小）在 bottom-align.ts。
+
+   对外：VirtualLog 的 props（items、resetKey、label、live、children、anchorKey、anchorTop、topNotice、onScrollState、jumpKey、className、underHead、gap、bottomAlign、keepPush，
    和两个回调 onRowsMoved、onPositioned）、类型 LogItem、ScrollState。DOM：滚动区带 class ll-pane-sc、ll-vlog，加 className；
-   里面是 div.ll-vlog-top（topNotice，样式在 vlog.css）和绝对定位的各条（data-index、data-key，高度变了会被逐条观察）。
+   里面是 div.ll-vlog-top（topNotice，样式在 vlog.css）、一层包着内容的 div（贴底排的上外边距、位移时的裁切在它上）和绝对定位的各条（data-index、data-key，高度变了会被逐条观察）。
    滚动区的 display 在行内样式里写成 block（盖过用的地方给 className 带来的 flex 之类）。
    用的地方的约定：滚动区要放在 Pane 里（浮层的高度、留白变量都从 .ll-pane 来）；气泡等条目里的东西高度变了，不用通知，行高会被观察到。
    - onScrollState：滚动时、每次渲染之后都会调（没有滚动事件时，内容变了、取回了更早的条目也要报位置）：在里面设 React 状态时，值没变就别设，不然会循环渲染；
@@ -44,6 +68,9 @@ export interface ScrollState {
   atBottom: boolean;
   /** 离顶部不到 160px */
   nearTop: boolean;
+  /** 离最底下还差多少 px（滚动区的内容到底、再算上下面浮层的那一段），和滚动区可见的高度（px）：用的地方据此决定「到底部」的钮出不出现 */
+  fromBottom: number;
+  viewH: number;
   /** 现在看着的第一条（顶边在滚动区顶边下面的第一条，不在最底下时才有）和它的顶边离滚动区顶边多少 px：
       用的地方记下来，下次打开时当 anchorKey、anchorTop 给回来，就停在原来看的地方 */
   view?: { key: string; top: number };
@@ -112,6 +139,28 @@ const offBy = (c: HTMLElement, key: string | number, want: () => number) => () =
   return (el.getBoundingClientRect().top - r.top) / (k || 1) - want();
 };
 
+/** 滚动区此刻的缩放（量到的视口像素除以它是排版的像素）：平时是 CSS zoom；全屏打开、还原的形变期间窗口带着 transform 缩放，
+    量到的和 zoom 差 1% 以上时按量到的算（offBy 也是这样量）。形变期间报出去的位置不换回来的话，用的地方记下的就是缩放后的值，
+    窗口停稳以后没有新的滚动或渲染来更正它，下次按它摆位置会差几像素 */
+const scaleOf = (c: HTMLElement) => {
+  const z = zoomOf(c);
+  const h = c.offsetHeight;
+  if (!h) return z;
+  const k = c.getBoundingClientRect().height / h;
+  return Math.abs(k / z - 1) < 0.01 ? z : k;
+};
+
+/* 新条目来的那两帧里滚动区可见的高度变大（发出多行草稿，输入框跟着变矮）：「最底下」往上走了，正在滑的上推不能把这一段当成内容变短、
+   原样扣在 scrollTop 上（内容会往下跳一截），位置留在原处，差距按新的最底下接着滑。last 记着上一次看到的可见高度（滚动区的高度减下内边距：
+   输入框是浮层时变的是下内边距，在滚动区外面时变的是滚动区自己的高度）。变化什么时候被看到不定（提交后、浮层的观察、行的观察、滑动的下一帧），
+   所以滑动的目标函数、fit 里都先过这里，谁先看到谁扣 */
+function absorbView(c: HTMLElement, last: { current: number }, arm: boolean) {
+  const v = c.clientHeight - pads(c).bottom;
+  const grew = v - last.current;
+  last.current = v;
+  if (arm && grew > 0.5) sliderOf(c).skipTarget(-grew);
+}
+
 export function VirtualLog({
   items,
   resetKey,
@@ -126,6 +175,8 @@ export function VirtualLog({
   className,
   underHead,
   gap = 10,
+  bottomAlign = false,
+  keepPush = false,
   onRowsMoved,
   onPositioned,
 }: {
@@ -150,6 +201,10 @@ export function VirtualLog({
   underHead?: boolean;
   /** 条目之间的空，px；不写是 10 */
   gap?: number;
+  /** 内容不满一屏时贴着底排（空在上面），新条目来了往上推；不写从顶上排。排满以后没有区别 */
+  bottomAlign?: boolean;
+  /** resetKey 变了、但还是同一条时间线（占位换成真的、重新取了一遍）：推到一半的位移接着放完；不给是当场清掉（换了会话） */
+  keepPush?: boolean;
   /** 逐条行高同步完以后调（见上面「对外」） */
   onRowsMoved?: () => void;
   /** 每次定位的 layout effect 末尾调 */
@@ -204,6 +259,68 @@ export function VirtualLog({
   const sendSlide = useRef(false);
   const padTopRef = useRef(padTop);
   padTopRef.current = padTop;
+  /* 贴底排（见开头）：lead 是内容上面空出的 px，total 是上一次算 lead 时内容的高度，res 是新条目进来后还没推完的位移（px，往下偏，逐帧缩到 0），arm 是「刚来了新条目」的窗口（两帧，
+     期间量到真实高度引起的 lead 变化也算进推里），raf、t 是缩位移的逐帧循环 */
+  const wrap = useRef<HTMLDivElement>(null);
+  const align = useRef({ lead: 0, clip: 0, res: 0, arm: false, tok: 0, raf: 0, t: 0 });
+  /** 上一次提交时有没有贴着底排 */
+  const alignOn = useRef(false);
+  /** 上一次看到的可见高度（见 absorbView） */
+  const viewH = useRef(0);
+  const paintRes = () => {
+    const a = align.current;
+    const w = wrap.current;
+    const box = sizer.current;
+    if (!w || !box) return;
+    box.style.transform = a.res ? `translateY(${a.res}px)` : '';
+    // 往上推（位移为正，内容比终点低）时裁切，裁切的线就是滚动区自己的下沿（留出下内边距那么多）；往下沉（负）时内容在终点上面，不用裁
+    w.style.overflow = a.res > 0 ? 'clip' : '';
+    w.style.overflowClipMargin = a.res > 0 ? `${a.clip}px` : '';
+  };
+  const tickRes = () => {
+    const a = align.current;
+    a.raf = 0;
+    const now = performance.now();
+    const dt = now - a.t;
+    a.t = now;
+    a.res = decayPush(a.res, dt);
+    paintRes();
+    if (a.res) a.raf = requestAnimationFrame(tickRes);
+  };
+  const stopRes = () => {
+    const a = align.current;
+    if (a.raf) cancelAnimationFrame(a.raf);
+    a.raf = 0;
+    a.res = 0;
+    paintRes();
+  };
+  const pushRes = (d: number) => {
+    const a = align.current;
+    a.res += d;
+    if (a.res && !a.raf) {
+      a.t = performance.now();
+      a.raf = requestAnimationFrame(tickRes);
+    }
+    paintRes();
+  };
+  /* 重算 lead 并写进去。push（新条目来了的那两帧）：lead 的变化记成位移，画面不跳：新条目把内容往上顶（lead 变小），
+     输入框同一时刻变矮变高（那一帧里输入框的高度比窗格量到的晚一帧，所以也算在这两帧里）。不在这两帧里的变化当场到位 */
+  const applyLead = (push: boolean) => {
+    const c = scRef.current;
+    const w = wrap.current;
+    if (!c || !w) return;
+    const a = align.current;
+    let next = 0;
+    if (bottomAlign) {
+      const p = pads(c);
+      next = leadOf(c.clientHeight - p.top - p.bottom, virt.getTotalSize());
+      a.clip = p.bottom;
+    }
+    if (next === a.lead) return;
+    if (push && motionOn()) pushRes(a.lead - next);
+    a.lead = next;
+    w.style.marginTop = `${next}px`;
+  };
   /* 条目量到新高度时虚拟器默认会补偿 scrollTop（让看着的那一屏不动）：第一次量到、顶边在可视范围上面的，补偿估算和真实的差；
      之后再量到的，只补偿整条都在上面的。这里原样保留，只加一条：贴着底部时不补偿。贴底的由 syncRows 在同一帧里滚到底；
      补偿的写入会被浏览器夹住（容器的高度还没跟上），虚拟器把它记下来，之后每次内容变高都重发一遍旧的目标位置，和贴底、滑动拉扯 */
@@ -226,6 +343,7 @@ export function VirtualLog({
       virt.resizeItem(i, rowSize(el, e));
     }
     box.style.height = `${virt.getTotalSize()}px`;
+    applyLead(align.current.arm);
     const pt = padTopRef.current;
     for (const el of box.children as HTMLCollectionOf<HTMLElement>) {
       const m = virt.measurementsCache[Number(el.dataset.index)];
@@ -247,6 +365,8 @@ export function VirtualLog({
   };
   const syncRef = useRef(syncRows);
   syncRef.current = syncRows;
+  const applyLeadRef = useRef(applyLead);
+  applyLeadRef.current = applyLead;
   const rowRo = useRef<ResizeObserver | null>(null);
   const watchRow = useCallback(
     (el: HTMLDivElement) => {
@@ -278,6 +398,17 @@ export function VirtualLog({
     c.addEventListener(WHEEL_EVENT, on);
     return () => c.removeEventListener(WHEEL_EVENT, on);
   }, []);
+  /* 程序的滑动滑到位（点「到底部」、发出消息后回到底部）：滑动中滚动事件不改「贴底」，末尾几帧写进去的 scrollTop 不变时也不会再有滚动事件，
+     「贴底」要在这里按真实位置定下来：滑到了底部就恢复贴底，之后新来的内容照常跟到底 */
+  useEffect(() => {
+    const c = scRef.current;
+    if (!c) return;
+    const on = () => {
+      stick.current = nearBottom();
+    };
+    c.addEventListener(SLIDE_DONE_EVENT, on);
+    return () => c.removeEventListener(SLIDE_DONE_EVENT, on);
+  }, []);
   const lastKey = useRef<string | null | undefined>(undefined);
   const prevCount = useRef(0);
   /** 上一次渲染时最后一条的 key：条数没变、最后一条换了（「正在回复」换成回复的气泡）也算新来了一条 */
@@ -300,7 +431,7 @@ export function VirtualLog({
       const r = el.getBoundingClientRect();
       if (r.bottom > ct + 1) {
         /* 离滚动区顶边的距离，换成滚动区自己的 css 像素（后面和 scrollTop、虚拟器的位置一起算）：滚动区在 CSS zoom 里时量出来的是视口像素，除以缩放；没有 zoom 时是 1 */
-        topSnap.current = { key: el.dataset.key!, top: toLocalPx(r.top - ct, zoomOf(c)) };
+        topSnap.current = { key: el.dataset.key!, top: toLocalPx(r.top - ct, scaleOf(c)) };
         break;
       }
     }
@@ -318,12 +449,18 @@ export function VirtualLog({
       for (const el of c.querySelectorAll<HTMLElement>('[data-key]')) {
         const r = el.getBoundingClientRect();
         if (r.bottom > ct + 1) {
-          view = { key: el.dataset.key!, top: toLocalPx(r.top - ct, zoomOf(c)) };
+          view = { key: el.dataset.key!, top: toLocalPx(r.top - ct, scaleOf(c)) };
           break;
         }
       }
     }
-    onScrollState({ atBottom, nearTop: c.scrollTop < 160, view });
+    onScrollState({
+      atBottom,
+      nearTop: c.scrollTop < 160,
+      fromBottom: Math.max(0, c.scrollHeight - c.scrollTop - c.clientHeight),
+      viewH: c.clientHeight,
+      view,
+    });
   };
   const reportRef = useRef(report);
   reportRef.current = report;
@@ -335,6 +472,8 @@ export function VirtualLog({
     const fit = (first: boolean) => {
       const t = pads(c).top;
       setPadTop((v) => (Math.abs(v - t) < 0.5 ? v : t));
+      absorbView(c, viewH, !first && align.current.arm);
+      applyLeadRef.current(!first && align.current.arm);
       if (first) return;
       if (stick.current && !isSliding(c)) c.scrollTop = c.scrollHeight;
       reportRef.current();
@@ -342,8 +481,86 @@ export function VirtualLog({
     fit(true);
     const ro = new ResizeObserver(() => fit(false));
     ro.observe(c);
+    /* 窗格里的浮层（标题、输入框）变高变矮：窗格的 ResizeObserver 在同一轮回调里先把留白变量改好（它比这个先建），滚动区自己的大小变化
+       要晚一轮（同一深度的，下一帧才送到），所以也直接盯着浮层，当场按新的留白重算：贴着输入框的最后一条这一帧就对，不晚一帧 */
+    for (const ov of c.parentElement?.querySelectorAll(
+      ':scope > .ll-pane-top, :scope > .ll-pane-bot',
+    ) ?? [])
+      ro.observe(ov);
     return () => ro.disconnect();
   }, []);
+  /* 每次提交后先定 lead（下面的定位、滚动都要在它写好的版面上算）：换了会话不动画；贴着底、末尾来了新条目、顶上没有补回更早的消息时，
+     开两帧的窗口（arm），窗口里 lead 因内容变高变小算推（量到真实高度以前先按估的，也在这两帧里改回来） */
+  useLayoutEffect(() => {
+    const a = align.current;
+    /* 贴着底时新挂上的条目当场量：虚拟器在滚动中（滑动、定位期间）挂上时不量，要等下一帧的 ResizeObserver，
+       这一次提交里内容的高度、位置、lead 用的还是估的，估的和真实的差几 px 的那一帧能被读到。这里先量好、摆好 */
+    const box = sizer.current;
+    const sc = scRef.current;
+    if (bottomAlign && stick.current && box && sc) {
+      let fresh = false;
+      for (const el of box.children as HTMLCollectionOf<HTMLElement>) {
+        const i = Number(el.dataset.index);
+        const key = items[i]?.key;
+        if (key === undefined || virt.itemSizeCache.has(key)) continue;
+        const h = rowSize(el);
+        // 高度是 0 的（容器还没显示出来）不量，等 ResizeObserver 报真的
+        if (!h) continue;
+        virt.resizeItem(i, h);
+        fresh = true;
+      }
+      if (fresh) {
+        box.style.height = `${virt.getTotalSize()}px`;
+        const pt = padTopRef.current;
+        for (const el of box.children as HTMLCollectionOf<HTMLElement>) {
+          const m = virt.measurementsCache[Number(el.dataset.index)];
+          if (m) el.style.transform = `translateY(${m.start - pt}px)`;
+        }
+      }
+    }
+    const turnedOn = bottomAlign && !alignOn.current;
+    alignOn.current = bottomAlign;
+    if (!bottomAlign) {
+      // 没开（或刚关掉）：lead 是 0，位移清掉
+      if (a.lead || a.res) {
+        stopRes();
+        applyLead(false);
+      }
+      return;
+    }
+    const lastNow = items[items.length - 1]?.key;
+    if (turnedOn) {
+      // 刚从不贴底变成贴底（只有分隔线的会话来了第一条消息）：内容从顶上直接换到底部的位置，不做位移
+      stopRes();
+      a.arm = false;
+    } else if (lastKey.current !== resetKey) {
+      // 同一条时间线换了内容（占位换成真的、重新取了一遍）：推到一半的位移接着放完，不跳；换了会话就清掉
+      if (!keepPush) stopRes();
+      a.arm = false;
+    } else if (
+      stick.current &&
+      !topSnap.current &&
+      items.length &&
+      (items.length !== prevCount.current || lastNow !== prevLastKey.current)
+    ) {
+      a.arm = true;
+      const tok = ++a.tok;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (a.tok === tok) a.arm = false;
+        }),
+      );
+    }
+    applyLead(a.arm);
+  });
+  useEffect(
+    () => () => {
+      const a = align.current;
+      if (a.raf) cancelAnimationFrame(a.raf);
+      a.raf = 0;
+    },
+    [],
+  );
   useLayoutEffect(() => {
     const c = scRef.current;
     if (!c) return;
@@ -414,11 +631,13 @@ export function VirtualLog({
         /* 新条目：贴着底部就往上推。滑的目标每帧重取（最底下会随内容变高往下走）；已经在滑（发出消息后的滑动）就让它继续，不换走法 */
         if (!motionOn()) c.scrollTop = c.scrollHeight;
         else if (!sendSlide.current)
-          sliderOf(c).to(() => maxScrollTop(c), {
-            kind: 'exp',
-            tau: SLIDE_PUSH_TAU,
-            passthrough: true,
-          });
+          sliderOf(c).to(
+            () => {
+              absorbView(c, viewH, align.current.arm);
+              return maxScrollTop(c);
+            },
+            { kind: 'exp', tau: SLIDE_PUSH_TAU, passthrough: true },
+          );
       }
     }
     prevCount.current = items.length;
@@ -478,7 +697,10 @@ export function VirtualLog({
     }
     sendSlide.current = true;
     sl.to(
-      () => maxScrollTop(c),
+      () => {
+        absorbView(c, viewH, align.current.arm);
+        return maxScrollTop(c);
+      },
       { kind: 'ease', ms: slideSendMs(dist) },
       (r) => {
         if (r !== 'replace') sendSlide.current = false;
@@ -515,30 +737,32 @@ export function VirtualLog({
       style={{ display: 'block' }}
     >
       {topNotice && <div className="ll-vlog-top">{topNotice}</div>}
-      <div ref={sizer} style={{ position: 'relative', height: total, width: '100%' }}>
-        {virt.getVirtualItems().map((v) => {
-          const it = items[v.index];
-          if (!it) return null;
-          return (
-            <div
-              key={v.key}
-              data-index={v.index}
-              data-key={String(v.key)}
-              ref={watchRow}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                transform: `translateY(${v.start - padTop}px)`,
-                display: 'flex',
-                flexDirection: 'column',
-              }}
-            >
-              {it.node}
-            </div>
-          );
-        })}
+      <div ref={wrap} className="ll-vlog-wrap">
+        <div ref={sizer} style={{ position: 'relative', height: total, width: '100%' }}>
+          {virt.getVirtualItems().map((v) => {
+            const it = items[v.index];
+            if (!it) return null;
+            return (
+              <div
+                key={v.key}
+                data-index={v.index}
+                data-key={String(v.key)}
+                ref={watchRow}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  transform: `translateY(${v.start - padTop}px)`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
+                {it.node}
+              </div>
+            );
+          })}
+        </div>
       </div>
       {children}
     </div>

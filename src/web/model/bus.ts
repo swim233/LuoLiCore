@@ -34,7 +34,6 @@ import type { LiveState, LiveTask } from '../../server/types';
      today:update             今日概况有了新数据
      tasks:update             任务有了变化（整批换了、新建、到点、完成、取消）
      link                     和洛璃服务的连接状态变了
-     chat:switch
      chat:flight    网页对话里发给服务的请求有了变化（发出、有了回复、结束）
      chat:sent      网页对话里发出了一次请求（发消息、重试）：convId 是它发给的会话，新对话（还没建）是 null；时间线收到后滚到最底下
      chat:draft     输入框的草稿（文字、待发的图片、上传状态）变了
@@ -137,7 +136,6 @@ export interface BusEvents {
   'today:update': Empty;
   'tasks:update': Empty;
   link: Empty;
-  'chat:switch': Empty;
   'chat:flight': Empty;
   'chat:sent': { convId: string | null };
   'chat:draft': Empty;

@@ -9,7 +9,7 @@ import { ReplayCounter } from './replay';
 
 /* 状态汇总：八种状态。几个会话同时在回复时显示最忙的状态，并给出会话数（数字只由事件推出来，UI 不自己猜）。
    每个会话的状态以服务给的为准（reply:state，数据源按 live 事件里的 state 发）；wait、think、delta 这些事件里也各自带着，
-   给「对话」部件在开发模式里自己发的事件用 */
+   给网页会话在开发模式里自己发的事件用 */
 export type State =
   'offline' | 'idle' | 'waiting' | 'thinking' | 'replying' | 'tool' | 'retry' | 'error';
 export const STATE_TEXT: Record<State, string> = {

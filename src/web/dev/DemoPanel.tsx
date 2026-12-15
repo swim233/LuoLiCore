@@ -258,7 +258,7 @@ export function DemoPanel() {
                 className="dbtn"
                 type="button"
                 data-act="avatar-change"
-                title="读书会（会话的头像）和小明（发言人的头像）一起换成另一张：列表、预览、时间线、今日概况里同时变"
+                title="读书会（会话的头像）和小明（发言人的头像）一起换成另一张：列表、时间线、今日概况里同时变"
               >
                 换头像
               </button>
@@ -604,7 +604,7 @@ export function DemoPanel() {
                   ['empty', '空'],
                   ['normal', '正常'],
                   ['big', '大量'],
-                  ['noweb', '无网页对话', '有会话但一个网页对话都没有：「对话」全屏左栏空的状态'],
+                  ['noweb', '无网页对话', '有会话但一个网页会话都没有'],
                 ]}
                 onPick={(v) => {
                   if (v !== dataset) setData(v as Dataset);

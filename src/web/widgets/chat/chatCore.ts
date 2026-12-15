@@ -5,30 +5,31 @@ import { bus } from '../../model/bus';
 import { chatErrorStatus, chatErrorText } from '../../model/chat-api';
 import type { SendMeta } from '../../model/chat-api';
 import { db } from '../../model/db';
+import { eventOf } from '../../model/events';
 import { replyInfo } from '../../model/replyInfo';
 import { getSource } from '../../model/source';
 import { ensureConversation } from '../../model/sync';
 import type { ChatChunk, ChatMessage } from '../../../server/types';
 import { toast } from '../../state/ui';
 import { awaitingOwnReply, busyElsewhere } from './replyWait';
+import { isNewConv, pickConv } from '../sessions/sessionsState';
 import {
-  chatCur,
   chatState,
   draftChanged,
   draftKey,
   draftOf,
+  drafts,
   IMAGE_TYPES,
   MAX_BYTES,
   MAX_IMAGES,
   NEW_KEY,
-  switchTo,
 } from './chatState';
-import type { Att } from './chatState';
+import type { Att, Draft } from './chatState';
 
-/* 「对话」的核心：怎么把消息发给洛璃服务、怎么看到回复。
-   - 会话的正本在服务里：对话里的历史消息、别的标签页发的消息、写入历史的回复，都和「会话」部件一样从服务取、经 SSE 的 message 事件推来（db）；
+/* 「会话」里网页会话的核心：怎么把消息发给洛璃服务、怎么看到回复。
+   - 会话的正本在服务里：网页会话里的历史消息、别的标签页发的消息、写入历史的回复，都和「会话」部件一样从服务取、经 SSE 的 message 事件推来（db）；
    - 这个标签页发的每个请求（一次发消息、一次重试）是一个 Req，各用一个 @ai-sdk/react 的 Chat 接服务的 /api/chat（只发新消息）：
-     它的流里是这次回复逐字出的内容，对话里这条回复先画它（FlightBubble），回复写入历史（同一个消息 id）后改画历史里的，气泡不重建。
+     它的流里是这次回复逐字出的内容，时间线里这条回复先画它（FlightBubble），回复写入历史（同一个消息 id）后改画历史里的，气泡不重建。
    - 生成中又发一条：服务把它排队，请求一直开着等补的那次回复。每个请求各有一个 Chat，所以几个请求互不干扰：
      第一个请求断开就是中止当前回复，所以排队的消息不能复用第一个请求的 Chat（见 ai 的 AbstractChat.sendMessage：生成中再调用会换掉 activeResponse）；
      补回复的流由发出最后一条排队消息的那个请求带，它的 Chat 里就是补回复的内容。
@@ -49,7 +50,7 @@ export interface Req {
   fromNew: boolean;
   /** 从哪个草稿发出的 */
   draftKey: string;
-  /** 发出的文字与图片的预览（新会话还不在历史里时，对话里先显示它） */
+  /** 发出的文字与图片的预览（新会话还不在历史里时，时间线里先显示它） */
   preview: { text: string; images: string[] };
   /** 发出去的图片（出错时放回输入框） */
   atts: Att[];
@@ -60,11 +61,13 @@ export interface Req {
   seq?: number;
   /** 这条消息在排队（data-queued） */
   queued: boolean;
+  /** 排队等着补回复、服务已经说不补了（中止取消了排队）：这个请求的流晚几毫秒才断开，期间不算在等回复 */
+  cancelled: boolean;
   /** 回复 id（start 段的 messageId）：回复写入历史后就是那条助手消息的 id */
   replyId?: string;
   /** 流里出现了真正的内容（思考、文字、工具、图片） */
   content: boolean;
-  /** 对话里要显示这条回复：有内容，或者结束时是出错、中止 */
+  /** 时间线里要显示这条回复：有内容，或者结束时是出错、中止 */
   shown: boolean;
   sawAbort: boolean;
   finished: boolean;
@@ -80,9 +83,12 @@ export interface Req {
 const reqs: Req[] = [];
 const flight = () => bus.emit('chat:flight');
 
-/** 这个会话里这个标签页发出的、对话里要显示的回复 */
+/** 这个会话里这个标签页发出的、时间线里要显示的回复 */
 export const flightsOf = (convId: string | null) =>
   reqs.filter((r) => r.convId === convId && r.shown);
+/** 这个会话里这个标签页发的、已经在显示（有内容）、还没收尾也还没写进历史的回复（written 是历史里的消息 id）：有的话不画「正在回复」 */
+export const hasOpenFlight = (convId: string | null, written: ReadonlySet<string>) =>
+  flightsOf(convId).some((f) => !written.has(flightKey(f)) && !f.finished);
 /** 回复的键：回复 id（写入历史后就是那条助手消息的 id）；一开始就失败、没有 start 段的回复没有，用请求 id */
 export const flightKey = (r: Req) => r.replyId ?? r.id;
 /** 从新对话发出、服务还没回应（还不知道会话 id）的请求 */
@@ -90,7 +96,7 @@ export const creatingReq = () => {
   const id = chatState.get().creating;
   return id ? reqs.find((r) => r.id === id) : undefined;
 };
-/** 对话刚从新对话切到这个会话、它的消息还没取到时，先显示的那条请求（发出的那句和它的回复） */
+/** 刚从新对话切到这个会话、它的消息还没取到时，先显示的那条请求（发出的那句和它的回复） */
 export const startedFrom = (convId: string) => reqs.find((r) => r.fromNew && r.convId === convId);
 
 /** 这个会话在生成：这个标签页发的请求还开着（含排队等着补回复的），或者服务说有进行中的回复（别的标签页发的） */
@@ -99,12 +105,12 @@ export function isBusy(convId: string | null): boolean {
   return convId !== null && replyInfo.active(convId);
 }
 /** 这个会话在生成，但不是这个标签页发出的请求：别的标签页发的，或者任务到点触发的（没有哪个页面的请求接着它的流）。
-    这个标签页看不到逐字的过程（那在「此刻」里），对话里在输入框上方写一行「正在回复」，带「中止」。
+    这个标签页看不到逐字的过程（那在「此刻」里），网页会话里在输入框上方写一行「正在回复」，带「中止」。
     这个标签页自己的请求刚收尾、服务的「回复结束」还没到时不算（回复 id 一样，见 replyWait.ts） */
 export function isBusyElsewhere(convId: string | null): boolean {
   return busyElsewhere(reqs, convId, replyInfo.active(convId), replyInfo.details(convId)?.replyId);
 }
-/** 这个标签页发的请求在等回复（对话里要不要先画「正在回复」的气泡）：written 是历史里已有的消息 id。回复已经写进历史的不算（见 replyWait.ts） */
+/** 这个标签页发的请求在等回复（时间线里要不要先画「正在回复」的气泡）：written 是历史里已有的消息 id。回复已经写进历史的不算（见 replyWait.ts） */
 export const awaitingReply = (convId: string | null, written: ReadonlySet<string>) =>
   awaitingOwnReply(reqs, convId, written);
 
@@ -126,11 +132,11 @@ function onChunk(req: Req, c: ChatChunk) {
         // 新对话发出的第一句：不等服务的 SSE 把新会话推来（SSE 不通、被代理缓冲时它不来），收到就切到这个会话。
         // 列表里还没有这一行时先放一行占位，消息、段由 openConversation 取；SSE 的行到了照常整行换掉
         if (chatState.get().creating === req.id) chatState.set({ creating: null });
-        if (chatCur() === null) {
+        if (isNewConv()) {
           ensureConversation(req.convId, c.data.title);
           getSource().openConversation(req.convId);
           carryNewDraft(req.convId);
-          switchTo(req.convId);
+          pickConv(req.convId);
         }
       }
       flight();
@@ -243,6 +249,7 @@ function forgetFinished(except: Req) {
 
 function restoreDraft(req: Req) {
   const d = draftOf(req.draftKey);
+  d.hold = undefined;
   if (!d.text) d.text = req.preview.text;
   for (const a of req.atts) if (d.atts.length < MAX_IMAGES) d.atts.push(a);
   draftChanged();
@@ -269,6 +276,7 @@ function newReq(
     startedAt: Date.now(),
     accepted: false,
     queued: false,
+    cancelled: false,
     content: false,
     shown: false,
     sawAbort: false,
@@ -368,6 +376,39 @@ async function uploadOne(a: Att) {
 
 /* ---------- 发送、重试、中止 ---------- */
 
+/* 发出以后输入框里的字当场清掉。规矩：发出那一刻时间线里同帧多出新条目的（没有请求在等回复：马上画出「正在回复」的气泡），
+   输入框当场缩，和它同一帧，时间线把两件事一起算；同帧不会多出新条目的，高度先留着。后一种是这个标签页已经有请求在等回复：
+   「正在回复」已经画着（回复还没出第一个字），或者回复已经在出、不画「正在回复」。这时新条目只有发出的那条消息，要等服务收下、推来
+   （几十毫秒到几百毫秒）才进时间线；输入框要是当场缩，贴着底的时间线会先跟着往下沉、等新消息来了再顶回去（多行的草稿沉得多）。
+   所以这时（ChatInput 给文字框一个最矮的高度、图片那一行留一块同高的空）先留着，等这个会话的历史里多了用户发的新消息，在同一次更新里放开：
+   输入框缩、新消息进来在同一帧。带图片发出的、别处在回复（输入框上面那一行「正在回复…」当场没了）的也留：输入区缩得比「正在回复」的气泡长出的还多，内容会往下沉几 px。
+   服务没收下、没有等到的，最多留 HOLD_MS */
+const HOLD_MS = 1500;
+function holdInput(convId: string, d: Draft) {
+  const h = { seq: db.msgs(convId).reduce((m, r) => Math.max(m, r.seq), 0) };
+  d.hold = h;
+  setTimeout(() => {
+    if (d.hold !== h) return;
+    d.hold = undefined;
+    draftChanged();
+  }, HOLD_MS);
+}
+/* 只认用户发的消息：正在出的那条回复也会先写进历史（助手的消息），输入框不能在发出的那条消息到达之前就缩；
+   事件（任务触发等，也是用户一侧的行）不算，往上翻取回的更早的消息序号小，也不算 */
+const arrived = (key: string, seq: number) =>
+  db.msgs(key).some((r) => r.seq > seq && r.role === 'user' && !eventOf(r));
+function releaseHolds() {
+  let any = false;
+  for (const [key, d] of drafts)
+    if (d.hold && key !== NEW_KEY && arrived(key, d.hold.seq)) {
+      d.hold = undefined;
+      any = true;
+    }
+  if (any) draftChanged();
+}
+bus.on('message', releaseHolds);
+bus.on('conv:messages', releaseHolds);
+
 /**
  * 发送：先把还没传的图片传上去（有一张失败就不发，留着文字和图片，提示哪张怎么了），再发出请求。
  * 生成中也能发：服务把它排队。返回有没有发出去
@@ -394,6 +435,15 @@ export async function sendChat(convId: string | null, rawText: string): Promise<
     const atts = d.atts.splice(0);
     if (!atts.length && !text) return false;
     d.text = '';
+    // 发出那一刻时间线里不会同帧多出新条目的：「正在回复」已经画着（回复还没出第一个字），或不画（有回复在出）。有请求在等回复就是这两种。
+    // 别处（别的标签页、任务触发）在回复时没有这个标签页的请求，「正在回复」的气泡会同帧出现，但输入框上面那一行「正在回复…」同时没了，缩得比气泡长出的还多
+    if (
+      convId &&
+      (atts.length ||
+        isBusyElsewhere(convId) ||
+        awaitingReply(convId, new Set(db.msgs(convId).map((r) => r.id))))
+    )
+      holdInput(convId, d);
     const files: FileUIPart[] = atts.map((a) => ({
       type: 'file',
       mediaType: a.ref!.mediaType,
@@ -436,15 +486,32 @@ export function retryChat(convId: string) {
   bus.emit('chat:sent', { convId });
 }
 
+/* 排队的补回复被取消（这个标签页中止，或者服务说排队取消了：别的标签页中止、发消息的请求断开）：这个会话里还在排队、没开始补的请求
+   一知道就不再算在等回复。它们的流晚几毫秒才断开，而中止的那条回复先写进历史、不再算在等，这几帧里「正在回复」的占位会画出来，再没了；
+   返回被标记的请求（这个标签页中止的请求没成功时，要放回去） */
+function cancelQueued(convId: string): Req[] {
+  const hit = reqs.filter(
+    (r) => r.convId === convId && !r.finished && r.queued && !r.replyId && !r.cancelled,
+  );
+  for (const r of hit) r.cancelled = true;
+  if (hit.length) flight();
+  return hit;
+}
+bus.on('reply:dequeue', ({ convId }) => void cancelQueued(convId));
+bus.on('reply:cancel', ({ convId }) => void cancelQueued(convId));
+
 /** 中止这个会话进行中的回复，同时取消排队的补回复（排队的消息留在历史里）。还没建好的新会话，直接断开请求 */
 export async function abortChat(convId: string | null) {
   if (convId === null) {
     for (const r of reqs) if (r.convId === null && !r.finished) void r.chat.stop();
     return;
   }
+  const cancelled = cancelQueued(convId);
   try {
     await getSource().chat.abort(convId);
   } catch (e) {
+    for (const r of cancelled) r.cancelled = false;
+    if (cancelled.length) flight();
     toast(chatErrorText(e));
   }
 }

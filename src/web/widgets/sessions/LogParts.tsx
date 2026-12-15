@@ -13,7 +13,7 @@ import type { MsgRow } from '../../model/types';
 import { useSpeakerAvatar } from '../../model/avatars';
 import { useAssistantName } from '../../model/who';
 
-/* 会话的消息的零件：桌面卡片右边的预览（PreviewLog.tsx，只读、不能滚）和全屏的时间线（Timeline.tsx，能滚）用同一套：
+/* 会话的消息的零件：桌面卡片里的时间线和全屏的时间线（Timeline.tsx）用同一套：
    气泡、事件行、引用行、文件块（库的气泡、components/EventLine）、群友的头像和「以下是新消息」的分隔线都在这里；样式在 styles/log-parts.css。
    - 人（群里的、网页会话里的，都一样）的气泡靠左，洛璃的靠右；人的头像（28）在气泡左边留出的一条里，同一个人连着说的只有第一条带头像和名字；
    - 两处只差外面那一层：留白的宽度、滚不滚、淡出的边。 */
@@ -59,7 +59,7 @@ export const LogMsg = memo(function LogMsg({
       </div>
     );
   const isA = row.role === 'assistant';
-  /* 人在左，洛璃在右（「对话」那个部件里才是自己在右） */
+  /* 人在左，洛璃在右（网页会话里才是自己在右，见 chat/items.tsx） */
   const role: ChatRole = isA ? 'assistant' : 'other';
   const side: ChatSide = isA ? 'end' : 'start';
   const author = authorOf(row);
@@ -94,20 +94,28 @@ export const LogMsg = memo(function LogMsg({
 });
 
 /** 没有内容时的一块：居中的一句话（Empty），也是主栏的滚动区（栏头盖在上面）。不写 title 时什么也不画（连不上、还没取到的时候）。
-    「会话」「对话」两个全屏的主栏共用 */
+    全屏的主栏和桌面卡片里（窗格）共用 */
 export function LogNote({
   label,
   title,
   action,
   children,
+  host = 'full',
 }: {
   label: string;
   title?: string;
   action?: ReactNode;
   children?: ReactNode;
+  /** 放在哪：全屏的主栏里（栏的滚动区），还是桌面卡片的窗格里（窗格的滚动区） */
+  host?: 'card' | 'full';
 }) {
   return (
-    <div className="ll-col-scroll lm-note" data-under-head="" role="log" aria-label={label}>
+    <div
+      className={host === 'card' ? 'll-pane-sc lm-note' : 'll-col-scroll lm-note'}
+      data-under-head={host === 'full' ? '' : undefined}
+      role="log"
+      aria-label={label}
+    >
       {title && (
         <Empty title={title} action={action}>
           {children}

@@ -6,7 +6,6 @@ import {
   failRateLine,
   failRatio,
   fmtDuration,
-  heroScale,
   pctText,
   purposeRows,
   sharesOf,
@@ -36,24 +35,6 @@ describe('abbrCount：token 数的缩写（同 Telegram 回复尾部的写法）
     expect(abbrCount(-5)).toBe('0');
     expect(abbrCount(1499.4)).toBe('1.5k');
     expect(abbrCount(Number.NaN)).toBe('0');
-  });
-});
-
-describe('heroScale：回复数的大字按位数缩一点', () => {
-  it('4 位以内不缩', () => {
-    for (const n of [0, 7, 52, 999, 1000, 1234, 9999]) expect(heroScale(n)).toBe(1);
-  });
-  it('5 位起缩（逗号也占宽度）', () => {
-    expect(heroScale(12345)).toBe(0.82);
-    expect(heroScale(99999)).toBe(0.82);
-    expect(heroScale(123456)).toBe(0.69);
-    expect(heroScale(1234567)).toBe(0.56);
-  });
-  it('位数越多越小、有下限；不是有限的数、负数当 0', () => {
-    expect(heroScale(10 ** 12)).toBe(0.4);
-    expect(heroScale(12345)).toBeGreaterThan(heroScale(123456));
-    expect(heroScale(NaN)).toBe(1);
-    expect(heroScale(-50000)).toBe(1);
   });
 });
 

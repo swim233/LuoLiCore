@@ -15,7 +15,7 @@ export function TopBar() {
   const tabsOn = useDesk((s) => !!s.full);
   const settings = getDef('settings');
   const ref = useRef<HTMLElement>(null);
-  /* 量标签条有多宽（五个标签的字不变，一般只量一次；字体加载完、窗口缩放时再量） */
+  /* 量标签条有多宽（四个标签的字不变，一般只量一次；字体加载完、窗口缩放时再量） */
   useLayoutEffect(() => {
     const bar = ref.current!;
     const list = bar.querySelector<HTMLElement>('.top-tabs-list');

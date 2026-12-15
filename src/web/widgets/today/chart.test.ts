@@ -1,28 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
+  axisGutter,
   axisTop,
-  chartGeometry,
   clampHour,
-  curvePath,
   dashFit,
   dayChartGeometry,
   DAY_PAD,
   hourAtX,
+  hourBars,
   maxUpTo,
   monotonePath,
   normalizeHours,
   nowTag,
   peakHour,
   readoutTags,
-  smooth121,
-  smoothedUpTo,
 } from './chart';
 
 const hoursOf = (pairs: Record<number, number>) =>
   Array.from({ length: 24 }, (_, h) => pairs[h] ?? 0);
-/* demo 里的那一天：0～19 点，合计 51 */
-const DEMO = [0, 0, 0, 0, 0, 0, 1, 1, 3, 4, 5, 4, 3, 4, 5, 6, 4, 3, 4, 4];
-const demoHours = () => [...DEMO, 0, 0, 0, 0];
+/* 例子里的一天：0～19 点，合计 51 */
+const SAMPLE = [0, 0, 0, 0, 0, 0, 1, 1, 3, 4, 5, 4, 3, 4, 5, 6, 4, 3, 4, 4];
+const sampleHours = () => [...SAMPLE, 0, 0, 0, 0];
 
 describe('normalizeHours、clampHour', () => {
   it('补成 24 项，负数、小数、NaN 当 0 或取整', () => {
@@ -40,65 +38,14 @@ describe('normalizeHours、clampHour', () => {
 
 describe('最多的那一小时', () => {
   it('maxUpTo 只看到现在这一小时', () => {
-    expect(maxUpTo(demoHours(), 19)).toBe(6);
-    expect(maxUpTo(demoHours(), 12)).toBe(5);
+    expect(maxUpTo(sampleHours(), 19)).toBe(6);
+    expect(maxUpTo(sampleHours(), 12)).toBe(5);
     expect(maxUpTo(hoursOf({ 22: 9 }), 19)).toBe(0);
   });
   it('peakHour：并列取最晚的，一次回复都没有是 −1', () => {
-    expect(peakHour(demoHours(), 19)).toBe(15);
+    expect(peakHour(sampleHours(), 19)).toBe(15);
     expect(peakHour(hoursOf({ 3: 5, 9: 5, 12: 2 }), 19)).toBe(9);
     expect(peakHour(hoursOf({}), 19)).toBe(-1);
-  });
-});
-
-describe('1-2-1 抹平', () => {
-  it('一遍：单独一个尖变成 1、2、1（除以 4 的权重），两头用自己顶上', () => {
-    expect(smooth121([0, 0, 4, 0, 0])).toEqual([0, 1, 2, 1, 0]);
-    expect(smooth121([4, 0, 0])).toEqual([3, 1, 0]);
-  });
-  it('常数不变，总高度在中间不变', () => {
-    expect(smooth121([3, 3, 3, 3])).toEqual([3, 3, 3, 3]);
-  });
-  it('smoothedUpTo：抹两遍，只用到现在这一小时，未来的数不参与', () => {
-    const a = smoothedUpTo(hoursOf({ 2: 4, 20: 100 }), 5);
-    expect(a).toHaveLength(6);
-    expect(a[2]).toBeCloseTo(1.5, 9); // 0 0 4 0 0 0 → 一遍 0 1 2 1 0 0 → 两遍的第 2 项 (1+4+1)/4
-    expect(Math.max(...a)).toBeLessThan(4);
-  });
-});
-
-describe('curvePath：顺滑的线', () => {
-  it('少于两个点没有线', () => {
-    expect(curvePath([], 100)).toBe('');
-    expect(curvePath([{ x: 0, y: 10 }], 100)).toBe('');
-  });
-  it('过每个点：每一段都是三次贝塞尔，终点是下一个点', () => {
-    const d = curvePath(
-      [
-        { x: 0, y: 50 },
-        { x: 10, y: 20 },
-        { x: 20, y: 40 },
-      ],
-      100,
-    );
-    expect(d.startsWith('M0 50')).toBe(true);
-    expect(d.match(/C/g)).toHaveLength(2);
-    expect(d.endsWith('20 40')).toBe(true);
-  });
-  it('控制点不低于底线：陡降的地方也不会画到底线下面', () => {
-    const base = 100;
-    const pts = [
-      { x: 0, y: 0 },
-      { x: 10, y: 100 },
-      { x: 20, y: 100 },
-      { x: 30, y: 100 },
-    ];
-    const nums = curvePath(pts, base)
-      .split(/[MCL]/)
-      .filter(Boolean)
-      .map((seg) => seg.trim().split(' ').map(Number));
-    for (const seg of nums)
-      for (let i = 1; i < seg.length; i += 2) expect(seg[i]).toBeLessThanOrEqual(base);
   });
 });
 
@@ -175,56 +122,14 @@ describe('monotonePath：过每个点、不冲高也不冲低的线', () => {
 
 describe('nowTag：卡片上的小标签', () => {
   it('现在这一小时和它的回复数', () => {
-    expect(nowTag(demoHours(), 19)).toBe('现在 19 点 · 4');
-    expect(nowTag(demoHours(), 21)).toBe('现在 21 点 · 0');
+    expect(nowTag(sampleHours(), 19)).toBe('现在 19 点 · 4');
+    expect(nowTag(sampleHours(), 21)).toBe('现在 21 点 · 0');
   });
   it('今天一次回复都没有：没有', () => {
     expect(nowTag(hoursOf({}), 10)).toBeNull();
   });
   it('现在之后的小时不算：现在之前没有回复时也没有', () => {
     expect(nowTag(hoursOf({ 15: 3 }), 10)).toBeNull();
-  });
-});
-
-describe('chartGeometry：卡片上的光带', () => {
-  it('demo 的那一天：有线、有面，线从最左边画到「现在」那一点，面封到底线', () => {
-    const g = chartGeometry(demoHours(), 19, 318, 172);
-    expect(g.hasLine).toBe(true);
-    expect(g.line.startsWith('M0 ')).toBe(true);
-    expect(g.area.endsWith(`L0 ${g.base}Z`)).toBe(true);
-    expect(g.pts).toHaveLength(20);
-    expect(g.now).toEqual(g.pts[19]);
-  });
-  it('top、footer 能指定：底线离图底 footer，曲线最高到 top；不写是 30 和 8', () => {
-    const g = chartGeometry(demoHours(), 19, 400, 200, { top: 40, footer: 20 });
-    expect(g.top).toBe(40);
-    expect(g.base).toBe(180);
-    const ys = g.pts.map((p) => p.y);
-    expect(Math.min(...ys)).toBeGreaterThanOrEqual(40 - 1e-9);
-    expect(Math.max(...ys)).toBeLessThanOrEqual(180 + 1e-9);
-    const d = chartGeometry(demoHours(), 19, 400, 200);
-    expect([d.top, d.base]).toEqual([30, 192]);
-  });
-  it('一次回复都没有：没有线、没有面，「现在」那一点落在底线上', () => {
-    const g = chartGeometry(hoursOf({}), 10, 300, 160);
-    expect(g.hasLine).toBe(false);
-    expect(g.line).toBe('');
-    expect(g.area).toBe('');
-    expect(g.now.y).toBe(g.base);
-  });
-  it('现在是 0 点：只有一个点，没有线；现在是 23 点：线画满，底线全是实的', () => {
-    const a = chartGeometry(hoursOf({ 0: 3 }), 0, 300, 160);
-    expect(a.hasLine).toBe(false);
-    expect(a.pts).toHaveLength(1);
-    const b = chartGeometry(hoursOf({ 20: 6, 23: 2 }), 23, 300, 160);
-    expect(b.hasLine).toBe(true);
-    expect(b.now.x).toBe(300);
-    expect(b.baseFuture.to).toBe(b.baseFuture.from);
-  });
-  it('跟着图的实际大小画：宽变了，点的横坐标按比例走', () => {
-    const a = chartGeometry(demoHours(), 19, 200, 160);
-    const b = chartGeometry(demoHours(), 19, 400, 160);
-    a.pts.forEach((p, i) => expect(b.pts[i].x).toBeCloseTo(p.x * 2, 6));
   });
 });
 
@@ -261,7 +166,7 @@ describe('dashFit：虚线两头都是短划', () => {
 
 describe('readoutTags：全屏图上的小标签', () => {
   it('现在和最多的那一小时各一个', () => {
-    expect(readoutTags(demoHours(), 19)).toEqual([
+    expect(readoutTags(sampleHours(), 19)).toEqual([
       { kind: 'now', text: '现在 19 点 · 4' },
       { kind: 'peak', text: '最多 15 点 · 6' },
     ]);
@@ -280,7 +185,7 @@ describe('readoutTags：全屏图上的小标签', () => {
 
 describe('dayChartGeometry：全屏图的坐标', () => {
   it('钟面铺满左右留空之内：0 点的刻度在左留空上，24 点的刻度在右留空前；每个点在这一小时的正中', () => {
-    const g = dayChartGeometry(demoHours(), 19, 1000, 260);
+    const g = dayChartGeometry(sampleHours(), 19, 1000, 260);
     const inner = 1000 - DAY_PAD.l - DAY_PAD.r;
     expect(g.ticks.map((t) => t.hour)).toEqual([0, 6, 12, 18, 24]);
     expect(g.ticks[0].x).toBe(DAY_PAD.l);
@@ -291,7 +196,7 @@ describe('dayChartGeometry：全屏图的坐标', () => {
     expect(g.pts[19].x).toBeCloseTo(DAY_PAD.l + (inner * 19.5) / 24, 6);
   });
   it('纵轴：顶是最多那一小时向上取偶数，横线在一半和顶，线上的点都在顶和底线之间', () => {
-    const g = dayChartGeometry(demoHours(), 19, 1000, 260);
+    const g = dayChartGeometry(sampleHours(), 19, 1000, 260);
     expect(g.axisMax).toBe(6);
     expect(g.grid.map((l) => l.v)).toEqual([3, 6]);
     expect(g.grid[1].y).toBe(g.top);
@@ -303,7 +208,7 @@ describe('dayChartGeometry：全屏图的坐标', () => {
     }
   });
   it('线只画到现在：底线实的到「现在」，往后虚的到右边；面封到底线，从第一个点到现在', () => {
-    const g = dayChartGeometry(demoHours(), 19, 1000, 260);
+    const g = dayChartGeometry(sampleHours(), 19, 1000, 260);
     expect(g.baseSolid).toEqual({ from: DAY_PAD.l, to: g.now.x });
     expect(g.baseFuture).toEqual({ from: g.now.x, to: 1000 - DAY_PAD.r });
     expect(
@@ -311,7 +216,7 @@ describe('dayChartGeometry：全屏图的坐标', () => {
     ).toBe(true);
   });
   it('点就是每一小时真的回复数：曲线经过它们，悬停的点落在真的值上', () => {
-    const hours = demoHours();
+    const hours = sampleHours();
     const g = dayChartGeometry(hours, 19, 1000, 260);
     g.pts.forEach((p, h) => {
       expect(p.y).toBeCloseTo(g.base - (hours[h] / g.axisMax) * (g.base - g.top), 6);
@@ -352,9 +257,114 @@ describe('dayChartGeometry：全屏图的坐标', () => {
   });
 });
 
+describe('桌面卡片里图的留白', () => {
+  it('纵轴最宽的那个数的左边缘落在图的左边：左边按位数留，每位 6.11（11 的字）加右边隔开的 8', () => {
+    expect(axisGutter(2)).toBe(14);
+    expect(axisGutter(6)).toBe(14);
+    expect(axisGutter(10)).toBe(20);
+    expect(axisGutter(120)).toBe(26);
+  });
+  it('纵轴的顶是 10 以上时留的空比个位数宽一位', () => {
+    expect(axisGutter(axisTop(9))).toBe(20); // 9 向上取偶是 10
+    expect(axisGutter(axisTop(5))).toBe(14); // 5 向上取偶是 6
+  });
+  it('按给的留白排：钟面从左边留空画到右边留空，0 点在左边、24 点在右边，底线、顶线跟着上下的留空', () => {
+    const pad = { l: 14, r: 7, t: 24, b: 22 };
+    const g = dayChartGeometry(sampleHours(), 19, 600, 300, pad);
+    expect(g.left).toBe(14);
+    expect(g.right).toBe(593);
+    expect(g.ticks[0].x).toBe(14);
+    expect(g.ticks[4].x).toBe(593);
+    expect(g.base).toBe(278);
+    expect(g.top).toBe(24);
+    const top = g.grid[g.grid.length - 1];
+    expect(top.y).toBe(24); // 纵轴的顶画在上面留空的下沿
+    expect(g.grid[0].y).toBeCloseTo((24 + 278) / 2, 5); // 一半在正中
+  });
+  it('不给留白就是全屏的那一份，和以前一样', () => {
+    const a = dayChartGeometry(sampleHours(), 19, 1000, 260);
+    const b = dayChartGeometry(sampleHours(), 19, 1000, 260, DAY_PAD);
+    expect(a).toEqual(b);
+  });
+  it('悬停的小时按给的留白算：图左边留空以内是 0 点，右边留空以外是现在这一小时', () => {
+    const g = dayChartGeometry(sampleHours(), 19, 600, 300, { l: 14, r: 7, t: 24, b: 22 });
+    expect(hourAtX(g, 0, 19)).toBe(0);
+    expect(hourAtX(g, 599, 19)).toBe(19);
+    expect(hourAtX(g, 14 + (593 - 14) * (9.5 / 24), 19)).toBe(9);
+  });
+});
+
+describe('hourBars：桌面卡片里的柱子', () => {
+  const pad = { l: 14, r: 7, t: 24, b: 22 };
+  const geo = (hours: number[], now: number) => dayChartGeometry(hours, now, 600, 300, pad);
+
+  it('只画到现在这一小时，一次回复也没有的小时没有柱子', () => {
+    const hours = hoursOf({ 2: 3, 5: 0, 8: 6, 12: 4 });
+    const { bars } = hourBars(geo(hours, 9), hours, 9);
+    expect(bars.map((b) => b.hour)).toEqual([2, 8]);
+  });
+  it('高度是这一小时真的回复数，按纵轴的顶算：顶是 6 时 6 次占满，3 次占一半', () => {
+    const hours = hoursOf({ 2: 3, 8: 6 });
+    const g = geo(hours, 9);
+    const { bars } = hourBars(g, hours, 9);
+    const span = g.base - g.top;
+    expect(bars[1].h).toBeCloseTo(span, 5);
+    expect(bars[0].h).toBeCloseTo(span / 2, 5);
+    expect(bars[1].y).toBeCloseTo(g.top, 5);
+  });
+  it('一次回复的小时在纵轴很高时也有最小的高度，看得见', () => {
+    const hours = hoursOf({ 3: 1, 4: 200 });
+    const { bars } = hourBars(geo(hours, 5), hours, 5);
+    expect(bars[0].h).toBe(2);
+  });
+  it('每根在自己那一格（钟面的一小时）的正中，比一格窄，柱子之间有空', () => {
+    const hours = hoursOf({ 0: 1, 1: 2, 23: 3 });
+    const g = geo(hours, 23);
+    const { slot, bars } = hourBars(g, hours, 23);
+    expect(slot).toBeCloseTo((g.right - g.left) / 24, 5);
+    for (const b of bars) {
+      expect(b.w).toBeLessThan(slot);
+      expect(b.x + b.w / 2).toBeCloseTo(g.left + slot * (b.hour + 0.5), 5);
+    }
+    expect(bars[1].x - (bars[0].x + bars[0].w)).toBeGreaterThan(0);
+    expect(bars[2].x + bars[2].w).toBeLessThanOrEqual(g.right);
+  });
+  it('每根的位置和曲线的点同一个 x：悬停对着的小时在两种图里一样', () => {
+    const hours = hoursOf({ 4: 2, 5: 5 });
+    const g = geo(hours, 6);
+    const { bars } = hourBars(g, hours, 6);
+    for (const b of bars) expect(b.x + b.w / 2).toBeCloseTo(g.pts[b.hour].x, 5);
+    const mid = bars[0].x + bars[0].w / 2;
+    expect(hourAtX(g, mid, 6)).toBe(bars[0].hour);
+  });
+  it('底线的实线画到现在这一格的右边，往后是虚线；现在是 23 点时没有虚线', () => {
+    const hours = hoursOf({ 3: 2 });
+    const g = geo(hours, 10);
+    const r = hourBars(g, hours, 10);
+    expect(r.baseSolid.from).toBe(g.left);
+    expect(r.baseSolid.to).toBeCloseTo(g.left + r.slot * 11, 5);
+    expect(r.baseFuture.from).toBe(r.baseSolid.to);
+    expect(r.baseFuture.to).toBe(g.right);
+    const end = hourBars(geo(hours, 23), hours, 23);
+    expect(end.baseFuture.to - end.baseFuture.from).toBeCloseTo(0, 5);
+  });
+  it('今天一次回复都没有：没有柱子', () => {
+    const hours = hoursOf({});
+    expect(hourBars(geo(hours, 12), hours, 12).bars).toEqual([]);
+  });
+  it('轮廓的底边落在底线上，顶在柱子的顶', () => {
+    const hours = hoursOf({ 6: 4 });
+    const g = geo(hours, 7);
+    const { bars } = hourBars(g, hours, 7);
+    expect(bars[0].d.startsWith('M')).toBe(true);
+    expect(bars[0].d).toContain(`${+g.base.toFixed(2)}`);
+    expect(bars[0].y + bars[0].h).toBeCloseTo(g.base, 5);
+  });
+});
+
 describe('hourAtX：鼠标对着哪一小时', () => {
   it('按钟面分：每一小时占 inner/24 的宽；超出的夹到 0 到现在', () => {
-    const g = dayChartGeometry(demoHours(), 19, 1000, 260);
+    const g = dayChartGeometry(sampleHours(), 19, 1000, 260);
     const w = (g.right - g.left) / 24;
     expect(hourAtX(g, g.left + w * 3.5, 19)).toBe(3);
     expect(hourAtX(g, g.left + w * 10.01, 19)).toBe(10);

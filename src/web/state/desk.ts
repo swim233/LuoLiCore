@@ -4,11 +4,11 @@ import { link } from '../model/link';
 import type { FullParams, WidgetDef, WidgetHandle } from '../widgets/types';
 import { useEffect, useState } from 'react';
 
-/* 桌面的状态层：部件定义（注册表）、全屏。桌面上四张卡片的位置和大小是固定的（shell/Desk.tsx、styles/desk.css），没有布局可存。
+/* 桌面的状态层：部件定义（注册表）、全屏。桌面上三张卡片的位置和大小是固定的（shell/Desk.tsx、styles/desk.css），没有布局可存。
    外部 store + 动作（见 actions.ts）；组件用 useDesk(selector) 订阅 */
 
-/** 桌面上的四张卡片，按从上到下、从左到右的次序（位置见 styles/desk.css） */
-export const DESK_IDS = ['sessions', 'chat', 'today', 'tasks'] as const;
+/** 桌面上的三张卡片，按从上到下、从左到右的次序（位置见 styles/desk.css）。「对话」并进了「会话」，没有自己的卡片 */
+export const DESK_IDS = ['sessions', 'today', 'tasks'] as const;
 
 interface FullState {
   id: string;
@@ -17,7 +17,7 @@ interface FullState {
   seq: number;
 }
 interface DeskState {
-  /** 最后一次点过、焦点进过的卡片（对话的 Esc 中止看它，见 widgets/chat/chatEsc.ts） */
+  /** 最后一次点过、焦点进过的卡片（「会话」的 Esc 中止看它，见 widgets/chat/chatEsc.ts） */
   activeId: string | null;
   full: FullState | null;
   /** 全屏层里现在有的窗口（切换、关闭的过渡期间，旧窗口还要留着，直到过渡结束） */

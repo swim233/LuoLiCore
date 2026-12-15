@@ -7,7 +7,6 @@ import { getSource } from './model/source';
 import { status } from './model/status';
 import { NOW_DEF } from './widgets/now/Now';
 import { SESSIONS_DEF } from './widgets/sessions/Sessions';
-import { CHAT_DEF } from './widgets/chat/Chat';
 import { SETTINGS_DEF } from './widgets/settings/Settings';
 import { TASKS_DEF } from './widgets/tasks/Tasks';
 import { TODAY_DEF } from './widgets/today/Today';
@@ -35,7 +34,6 @@ export function boot() {
   getSource().start();
   registerWidget(NOW_DEF);
   registerWidget(SESSIONS_DEF);
-  registerWidget(CHAT_DEF);
   registerWidget(SETTINGS_DEF);
   registerWidget(TODAY_DEF);
   registerWidget(TASKS_DEF);

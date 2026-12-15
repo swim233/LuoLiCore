@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import { checkBrief, END_TEXT, endKind, serverZone } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
-import { toast } from '../../state/ui';
 import { lastRunLines } from './last-run';
 import { CancelTask, TaskDescription, TaskKv, TaskLastRun } from './TaskParts';
 
@@ -66,7 +65,7 @@ export function TaskDetail({
           </ColScroll>
           {task.status === 'active' && (
             <div className="tk-foot">
-              <CancelTask task={task} onCancelled={() => toast('已取消任务')} />
+              <CancelTask task={task} />
             </div>
           )}
         </>

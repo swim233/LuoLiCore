@@ -1,9 +1,8 @@
 import { createStore } from '@luoli/ui/store';
 import { bus } from '../../model/bus';
-import { db } from '../../model/db';
 import type { UploadResponse } from '../../../server/types';
 
-/* 网页自己的状态：当前对话、每个对话的草稿（文字、待发的图片和上传状态，只存内存） */
+/* 网页会话的输入区的状态：每个会话的草稿（文字、待发的图片和上传状态，只存内存）、新对话发出第一句以后的请求 */
 
 /** 一条消息最多这么多张图，每张不超过这么多字节，只收这几种格式（和服务端一致；动图服务端会拒收） */
 export const MAX_IMAGES = 10;
@@ -32,6 +31,8 @@ export interface Draft {
   note?: { text: string; err: boolean };
   /** 正在上传、发出（这时不能再发） */
   sending: boolean;
+  /** 发出以后、新消息还没进时间线：输入框（文字框和图片那一行）留着发出前的高度，seq 是这时历史里最大的序号（出现比它大的、用户发的消息就是进来了），见 chatCore 的 holdInput */
+  hold?: { seq: number };
 }
 
 /** 还没建的新对话的草稿用这个键 */
@@ -47,35 +48,14 @@ export const draftOf = (key: string): Draft => {
 export const draftChanged = () => bus.emit('chat:draft');
 
 /**
- * cur：选中的对话；isNew：正在写一个还没建的新对话（点了「＋ 新对话」，发出第一句时服务才建）；
- * creating：从新对话里发出的那个请求的 id，服务还没回应（不知道会话 id）时，对话里先显示它；
- *   服务一回应（收下）就切到新建的会话，不等 SSE 把会话推来
+ * creating：从新对话里发出的那个请求的 id，服务还没回应（不知道会话 id）时，时间线里先显示它；
+ *   服务一回应（收下）就选中新建的会话，不等 SSE 把会话推来。
+ * 当前会话是哪个、是不是正在写新对话在 sessions/sessionsState.ts（卡片和全屏共用）
  */
-export const chatState = createStore<{
-  cur: string | null;
-  isNew: boolean;
-  creating: string | null;
-}>({ cur: null, isNew: false, creating: null });
+export const chatState = createStore<{ creating: string | null }>({ creating: null });
 
-export const webConvs = () => db.sorted().filter((c) => c.platform === 'web');
-/** 当前显示的对话；null 是新对话（还没建） */
-export function chatCur(): string | null {
-  const s = chatState.get();
-  if (s.isNew) return null;
-  if (s.cur && db.conv(s.cur)) return s.cur;
-  return webConvs()[0]?.id ?? null;
-}
-/** 写一个新对话：现在不写数据库，发出第一句时才建 */
-export function newWebConv() {
-  chatState.set({ isNew: true, cur: null });
-  bus.emit('chat:switch', {});
-}
-export function switchTo(id: string) {
-  chatState.set({ cur: id, isNew: false });
-  bus.emit('chat:switch', {});
-}
 export function resetChatState() {
-  chatState.set({ cur: null, isNew: false, creating: null });
+  chatState.set({ creating: null });
   for (const d of drafts.values()) for (const a of d.atts) URL.revokeObjectURL(a.url);
   drafts.clear();
 }

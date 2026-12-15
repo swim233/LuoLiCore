@@ -1,0 +1,53 @@
+/* ---------- 「到底部」的钮（components/JumpDown.tsx） ----------
+   往上翻离开底部时浮在滚动区右下角的玻璃钮（库的 Button 的 glass 样子）：会话卡片的时间线、会话全屏的时间线、「此刻」的终端（小窗和全屏）共用。
+   这里只有钮自己的样子（圆钮）和出现、消失；放在哪（离右边、下边的距离）由用它的地方写在下面「位置」里，都是按刻度的间距：
+   卡片里右边离卡片边 20（--ll-card-inset），全屏的栏里离栏边 24（--ll-col-inset），离下面的东西（输入区、栏的底）12。
+   钮是绝对定位的，浮在滚动区上面；不出现时不接鼠标（样式里 pointer-events: none，元素上还有 inert，Tab 走不到）。 */
+.jump-down {
+  position: absolute;
+  z-index: 3;
+  width: var(--ll-ctl-h-lg);
+  height: var(--ll-ctl-h-lg);
+  padding: 0;
+  opacity: 0;
+  transform: translateY(var(--ll-space-6));
+  pointer-events: none;
+  transition:
+    opacity var(--ll-dur-card) var(--ll-ease-out),
+    transform var(--ll-dur-card) var(--ll-ease-out),
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+.jump-down[data-shown] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+/* 圆钮：控件的高度（lg）见方，中间一个向下的箭头；数字是右上角的一枚小圆标 */
+.jump-down > svg {
+  width: 16px;
+  height: 16px;
+}
+.jump-down > .jump-badge {
+  position: absolute;
+  top: calc(var(--ll-space-6) * -1);
+  right: calc(var(--ll-space-6) * -1);
+}
+
+/* ---------- 位置 ---------- */
+/* 会话卡片：时间线的右下角，网页会话里在输入区上面（挂在卡片右边下浮层 .dk-pv-bot 的上沿） */
+.dk-pv-bot > .jump-down {
+  right: var(--ll-card-inset);
+  bottom: calc(100% + var(--ll-space-12));
+}
+/* 会话全屏：时间线的右下角，网页会话里在输入区上面（输入区在时间线下面一块，钮挂在时间线这一块的右下角） */
+.lm-wrap > .jump-down {
+  right: var(--ll-col-inset);
+  bottom: var(--ll-space-12);
+}
+/* 「此刻」：全屏里浮在主栏的底上，小窗里在窗格的下浮层里 */
+.ll-col > .jump-down,
+.ll-pane-bot > .jump-down {
+  right: var(--ll-col-inset);
+  bottom: var(--ll-space-12);
+}

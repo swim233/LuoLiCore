@@ -10,12 +10,12 @@ import { db } from '../../model/db';
 import type { LinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { status } from '../../model/status';
-import { convsLoaded } from './preview-rules';
+import { convsLoaded } from './conv-rules';
 import { useAssistantName } from '../../model/who';
 import type { Conversation, ConvKind } from '../../model/types';
 
 /* 会话的列表：全屏「会话」的左栏、桌面上「会话」卡片的左边用同一种行（库的两行的行：头像 34、标题、最后一条的预览、右边时间和未读数）。
-   一行的写法在 ConvRowButton；全屏里的列表（ConvList，「会话」「对话」两个全屏的左栏用）另外带新条目进入、删除收起、顺序变了位移的动画。 */
+   一行的写法在 ConvRowButton；全屏里的列表（ConvList，全屏左栏用）另外带新条目进入、删除收起、顺序变了位移的动画。 */
 export const KIND_LABEL: Record<ConvKind, string> = {
   group: 'Telegram 群',
   private: 'Telegram 私聊',

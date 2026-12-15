@@ -17,16 +17,6 @@ const trimmed = (tenths: number) => {
   return frac ? `${whole}.${frac}` : String(whole);
 };
 
-/** 今日概况回复数的大字按位数缩一点：4 位以内（含 1,234）不缩；5 位起按「写出来的宽度」（数字加千分位的逗号，逗号算 0.55 个数字宽）和 1,234 的宽度比缩，
-    12,345 缩到 0.82、123,456 缩到 0.69、1,234,567 缩到 0.56；再多的缩到下限 0.4 为止；不是有限的数、负数当 0 */
-export function heroScale(replies: number): number {
-  const n = Number.isFinite(replies) ? Math.max(0, Math.floor(replies)) : 0;
-  const digits = String(n).length;
-  if (digits <= 4) return 1;
-  const width = (d: number) => d + 0.55 * Math.floor((d - 1) / 3);
-  return Math.max(0.4, Math.round(Math.min(1, width(4) / width(digits)) * 100) / 100);
-}
-
 /** 耗时的写法：不到 60 秒写「4.2 秒」（一位小数），更长写「1 分 5 秒」（四舍五入到秒；59.95 秒以上也算一分钟）。不是有限的数、负数当 0 */
 export function fmtDuration(ms: number): string {
   const v = Number.isFinite(ms) ? Math.max(0, ms) : 0;

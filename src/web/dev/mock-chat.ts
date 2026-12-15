@@ -638,7 +638,7 @@ function handle(body: ChatRequest): ReadableStream<UIMessageChunk> {
 }
 
 /**
- * 网页会话里任务到点：服务写事件消息、改任务，再回复一次，回复由服务读完（没有请求接这个流，对话部件看不到逐字的过程，
+ * 网页会话里任务到点：服务写事件消息、改任务，再回复一次，回复由服务读完（没有请求接这个流，网页会话的时间线看不到逐字的过程，
  * 「此刻」里看）。空闲时直接开始；正在回复就排一次补回复（又被触发，queuedFrom 是事件消息的序号），补的那次带任务
  */
 export function webTasksDue(convId: string, ids: number[]) {

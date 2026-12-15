@@ -14,11 +14,14 @@ import {
   TermTool,
   Typed,
 } from '@luoli/ui/chat';
-import { Button, Chevron, Spinner } from '@luoli/ui/controls';
+import { Chevron, Spinner } from '@luoli/ui/controls';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
-import { cancelWheel, isWheeling } from '@luoli/ui/wheel';
+import { isSliding } from '@luoli/ui/slide';
+import { isWheeling } from '@luoli/ui/wheel';
 import { fmtTime } from '@luoli/ui/util';
+import { JumpDown, jumpToBottom } from '../../components/JumpDown';
+import { jumpShown } from '../../components/jump-rules';
 import { useAssistantName } from '../../model/who';
 import { markOf } from '../../model/quote';
 import { nowModel } from '../../model/nowModel';
@@ -35,10 +38,10 @@ import { stardustAt } from './stardust';
    两处用它：全屏的主栏（host="col"：终端自己是栏的滚动区，栏头盖在上面）和顶栏小窗（host="pane"：窗格的滚动区）。
    行用 @tanstack/react-virtual 排（动态高度）；洛璃正在说的那一行是光标打字（库的 Typed）：按 Markdown 排版，高度随放出的字变。
    滚动：挂上时从底部开始；停在底部时（离底小于 STICK_PX）新内容贴底、照常上推；往上翻着时新内容不把人拉回底部、也不上推，
-   视野里的行不跳；下面来了新内容时底部浮出「回到最新」，点了平滑滚到底、恢复贴底。
+   视野里的行不跳；离底超过可见高度的三分之一时右下角浮出「到底部」的钮（components/JumpDown.tsx，会话的时间线也用它），点了回到最底下、恢复贴底。
    换到别的全屏再回来：往上翻着的话，回来时停在原来看的那一行（每个会话各记一份，记在模块里，termMemory）。
    换日的分隔（库的 TermDay，放在哪几行前面见 term-days.ts）和行一样是虚拟列表里的一项（排、量高度、认位置都用项的 id；分隔的 id 只由那一天决定），
-   但它不是消息：不算进行，「回到最新」、停在底部、记着的最后一行都只看行；上推时它跟着它那一天的第一行（那一行是新来的，它也算新来的）。 */
+   但它不是消息：不算进行，「到底部」的钮、停在底部、记着的最后一行都只看行；上推时它跟着它那一天的第一行（那一行是新来的，它也算新来的）。 */
 const animated = new Set<string>(); // 已经放过淡入的行：虚拟滚动把它重新挂上时不重放
 /* 上推（新行进来、末尾的行变长时整体往下挪回去再推回原位）的参数 */
 const PUSH_MS = 300;
@@ -50,8 +53,6 @@ const STICK_PX = 40;
 const USER_MS = 250;
 /* 视野上下多画多少行（再往外的行往上翻时才画出来）。画得越多展开时越卡：140 行全画出来（overscan 200）展开时最长的一帧比 12 多约 100ms */
 const OVERSCAN = 12;
-/* 「回到最新」平滑滚到底的时长 */
-const JUMP_MS = 350;
 
 /* 洛璃正在说的一行。文字是 nowModel 里就地累加的（line.text），到一批来一次 delta：这里自己订阅，只重画这一行；
    同一行可能同时挂在两处（小窗和全屏里的列），各挂各的、各按全文放。流结束（streaming 变假）由外面的 TermLine 重画带进来 */
@@ -228,7 +229,7 @@ const TermLine = memo(function TermLine({
 /* 往上翻着时（边翻边记）记下视野里的第一行和最后一行是哪行，换到别的全屏、会话的对象换了回来时停在原来看的那一行。每个会话一份，不存页面以外的地方 */
 const termMemory = new Map<string, TermMemory>();
 
-/** host：终端放在哪。col 是全屏的主栏（终端自己是栏的滚动区，栏头盖在上面，「回到最新」浮在栏的底上）；pane 是小窗里的窗格（滚动区是窗格的，「回到最新」浮在窗格的下浮层里） */
+/** host：终端放在哪。col 是全屏的主栏（终端自己是栏的滚动区，栏头盖在上面，「到底部」的钮浮在栏的右下角）；pane 是小窗里的窗格（滚动区是窗格的，钮浮在窗格的下浮层里） */
 export function Terminal({ session, host = 'pane' }: { session: Session; host?: 'col' | 'pane' }) {
   const clipRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -240,17 +241,13 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   /* 提交的序号，和每一行第一次画出来是第几次提交（见下面的上推） */
   const commitNo = useRef(0);
   const bornAt = useRef(new Map<string, number>());
-  /* 滚动：停在底部（新内容贴底）还是往上翻着；往上翻着时离开底部那一刻行区域的高度（之后长高了就是来了新内容）；
-     视野里第一行的位置（行 id 和它离视口顶边多远，保持它不动）；「回到最新」的平滑滚动 */
+  /* 滚动：停在底部（新内容贴底）还是往上翻着；视野里第一行的位置（行 id 和它离视口顶边多远，保持它不动）；
+     「到底部」的平滑滚动由库的滑动（@luoli/ui/slide）做，滑的途中 isSliding 为真 */
   const saved = useRef(termMemory.get(session.convId));
   const stick = useRef(!saved.current);
-  const leftAt = useRef<number | null>(null);
-  /* 回来时记着的最后一行：之后最后一行换了，说明下面来了新内容（那时还没有量过高度，不能靠高度） */
-  const leftLast = useRef<string | undefined>(saved.current ? saved.current.lastId : undefined);
   const anchor = useRef<{ id: string; off: number } | null>(
     saved.current ? saved.current.anchor : null,
   );
-  const jump = useRef<{ stop: () => void } | null>(null);
   const lastTop = useRef(0);
   const userAt = useRef(-1e9);
   const pressed = useRef(false);
@@ -260,9 +257,8 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   const dayNow = useDayNow();
   /* 虚拟列表里排的是项：行，加行与行之间换日的分隔（每次提交重排一遍，最多 140 行）。最后一项总是一行 */
   const items = withDays(lines, dayNow);
-  const [away, setAway] = useState(
-    () => !!saved.current && saved.current.lastId !== lines[lines.length - 1]?.id,
-  );
+  /* 离底超过可见高度的三分之一：「到底部」的钮出现（jump-rules.ts） */
+  const [far, setFar] = useState(false);
   const [pane, setPane] = useState<HTMLElement | null>(null);
   /* 可以放行的高度（去掉上下的内边距）和上内边距（虚拟器的 scrollMargin：行区域从这里开始） */
   const [view, setView] = useState({ h: 300, top: 0, bottom: 0 });
@@ -315,7 +311,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     /* 虚拟器的位置只靠滚动事件更新：滚动范围是 0（内容放得下）时挂上以后不会有滚动事件，它还停在 initialOffset 那个超过总高的数上，
        只画最后的 OVERSCAN 行。下一帧补发一次，让它读到真实的滚动位置 */
     const sync = requestAnimationFrame(() => clip.dispatchEvent(new Event('scroll')));
-    /* 「回到最新」浮在窗格的下浮层里（在内容和底部的渐进模糊上面，@luoli/ui/scroll 的 Pane 的 .ll-pane-bot） */
+    /* 「到底部」的钮浮在窗格的下浮层里（在内容和底部的渐进模糊上面，@luoli/ui/scroll 的 Pane 的 .ll-pane-bot） */
     setPane(clip.parentElement?.querySelector<HTMLElement>(':scope > .ll-pane-bot') ?? null);
     return () => {
       ro.disconnect();
@@ -323,14 +319,6 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     };
   }, []);
   const total = virt.getTotalSize();
-  /* 行区域的高度，去掉换日的分隔：「下面有新内容」按它比，分隔不是消息（过了零点最上面多出一条分隔时不能当成来了新内容） */
-  const linesHeight = () => {
-    let h = rowsRef.current?.offsetHeight ?? 0;
-    items.forEach((x, i) => {
-      if ('day' in x) h -= virt.measurementsCache[i]?.size ?? 0;
-    });
-    return h;
-  };
   /* 能滚到的最底下：用行区域自己的高度算，不用 scrollHeight。上推动画正在进行时行区域带着 translateY，scrollHeight 把这段平移也算进去，
      再次渲染时会多滚下去一截，和上推抵消，看上去新行直接就到位了 */
   const bottomTop = () => {
@@ -341,6 +329,13 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       ? rows.offsetHeight + geom.current.top + geom.current.bottom
       : clip.scrollHeight;
     return Math.max(0, content - clip.clientHeight);
+  };
+  /* 「到底部」的钮出不出现：滚动、每次提交（来了新内容、行高量出来）、窗口大小变了都要重算 */
+  const updateFar = () => {
+    const clip = clipRef.current;
+    if (!clip) return;
+    const f = jumpShown(bottomTop() - clip.scrollTop, clip.clientHeight);
+    setFar((v) => (v === f ? v : f));
   };
   const push = useRef<Animation | null>(null);
   /* 滚动：停在底部还是往上翻着，只由用户的操作改（滚轮、触摸、按键、拖滚动条：操作后 USER_MS 内，或者鼠标还按着）：
@@ -373,7 +368,10 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     if (Math.abs(top - lastTop.current) < 0.5) return;
     const up = top < lastTop.current;
     lastTop.current = top;
-    if (jump.current) return;
+    if (isSliding(clip)) {
+      updateFar();
+      return;
+    }
     /* 用户的鼠标滚轮缓动在走也算用户在滚：滑行要 0.3 秒以上，最后一个滚轮事件过了 USER_MS 以后的滚动事件不能当成程序自己滚的 */
     const byUser =
       pressed.current || performance.now() - userAt.current < USER_MS || isWheeling(clip);
@@ -382,19 +380,12 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       const next = up ? false : near ? true : stick.current;
       if (next !== stick.current) {
         stick.current = next;
-        if (next) {
-          leftAt.current = null;
-          leftLast.current = undefined;
-          setAway(false);
-        } else {
-          leftAt.current = linesHeight();
-          leftLast.current = undefined;
-          push.current?.cancel(); /* 往上翻了：还没推完的上推停下，行区域回到原位 */
-        }
+        if (!next) push.current?.cancel(); /* 往上翻了：还没推完的上推停下，行区域回到原位 */
       }
     }
     captureAnchor();
     remember();
+    updateFar();
   };
   const touch = () => {
     userAt.current = performance.now();
@@ -410,47 +401,12 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       window.removeEventListener('pointercancel', up);
     };
   }, []);
-  /* 点「回到最新」：平滑滚到底，恢复贴底。滚的途中内容还在长，每一帧重算目标；用户自己操作（滚轮、点按、触摸、按键）就放手 */
+  /* 点「到底部」：回到最底下，恢复贴底。近的平滑滚过去，远的先跳到离底一屏的地方再滑完；滚的途中内容还在长，每一帧重算目标；用户自己操作（滚轮、点按、触摸、按键）就放手 */
   const toLatest = () => {
     const clip = clipRef.current!;
-    jump.current?.stop();
-    cancelWheel(clip); // 程序要自己滚了：没走完的滚轮距离清掉
     stick.current = true;
-    leftAt.current = null;
-    leftLast.current = undefined;
-    setAway(false);
-    if (!motionOn()) {
-      clip.scrollTop = bottomTop();
-      return;
-    }
-    const from = clip.scrollTop;
-    const t0 = performance.now();
-    let raf = 0;
-    const events = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
-    const stop = () => {
-      cancelAnimationFrame(raf);
-      for (const e of events) clip.removeEventListener(e, onUser);
-      if (jump.current?.stop === stop) jump.current = null;
-    };
-    const onUser = () => {
-      stop();
-      onScroll();
-    };
-    for (const e of events) clip.addEventListener(e, onUser, { passive: true });
-    const step = (now: number) => {
-      const k = Math.min(1, (now - t0) / JUMP_MS);
-      const ease = 1 - (1 - k) ** 3;
-      clip.scrollTop = from + (bottomTop() - from) * ease;
-      if (k < 1) raf = requestAnimationFrame(step);
-      else {
-        stop();
-        clip.scrollTop = bottomTop();
-      }
-    };
-    jump.current = { stop };
-    raf = requestAnimationFrame(step);
+    jumpToBottom(clip, { bottom: bottomTop });
   };
-  useEffect(() => () => jump.current?.stop(), []);
   /* 行区域的高度变了（行高量出来、折行变了）时，停在底部的跟着重新贴底。
      关了动画（或系统「减少动态效果」）时窗口不形变，挂上以后的渲染次数少：量出真实行高后虚拟器不再触发渲染，
      挂上时贴底用的是量之前的总高，终端停在最上面。开着动画时窗口的形变多触发了几次渲染，把这个问题盖住了 */
@@ -459,7 +415,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     const clip = clipRef.current;
     if (!rows || !clip) return;
     const ro = new ResizeObserver(() => {
-      if (!stick.current || jump.current) return;
+      if (!stick.current || isSliding(clip)) return;
       const to = bottomTop();
       if (Math.abs(clip.scrollTop - to) < 0.5) return;
       clip.scrollTop = to;
@@ -497,8 +453,8 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     /* 挂上的第一次提交里行区域的上留白还没量（view.top 是初值 0）：这时记下、补回视野里的行的位置都是错的（回来时停在原来看的那一行就差一个栏头），等量出来的下一次提交再做 */
     const geomOk = Math.abs(view.top - (parseFloat(getComputedStyle(clip).paddingTop) || 0)) < 0.5;
     if (stuck) {
-      /* 贴底（「回到最新」的平滑滚动途中由它自己滚） */
-      if (!jump.current) clip.scrollTop = bottomTop();
+      /* 贴底（「到底部」的平滑滚动途中由它自己滚） */
+      if (!isSliding(clip)) clip.scrollTop = bottomTop();
     } else if (anchor.current && geomOk) {
       /* 往上翻着：视野里的行不跳——开头补进来的行、最前面的行被挤掉、上面的行量出真实高度，都会让它的位置变，把滚动位置补回去 */
       const i = items.findIndex((x) => x.id === anchor.current!.id);
@@ -566,23 +522,10 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       if (!corrected) captureAnchor();
       remember();
     }
-    /* 下面有新内容：离开底部以后行区域长高了 */
-    const grown =
-      !stuck &&
-      (leftAt.current !== null
-        ? linesHeight() - leftAt.current > 1
-        : leftLast.current !== undefined && lastLineId.current !== leftLast.current);
-    setAway((v) => (v === grown ? v : grown));
+    updateFar();
   });
   const virtItems = virt.getVirtualItems();
-  const jumpBtn = (
-    <div className="term-jump-wrap">
-      <Button variant="glass" className="term-jump" onClick={toLatest}>
-        回到最新
-        <Chevron dir="down" edge="end" />
-      </Button>
-    </div>
-  );
+  const jumpBtn = <JumpDown shown={far} onClick={toLatest} />;
   return (
     <>
       <div
@@ -649,7 +592,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
           })}
         </Term>
       </div>
-      {away && (host === 'col' ? jumpBtn : pane && createPortal(jumpBtn, pane))}
+      {host === 'col' ? jumpBtn : pane && createPortal(jumpBtn, pane)}
     </>
   );
 }

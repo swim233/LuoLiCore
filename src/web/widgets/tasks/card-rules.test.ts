@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  HERO_UNIT,
-  heroOf,
-  nextLabel,
-  splitTasks,
-  stampsOf,
-  ticksOf,
-  fitRows,
-  titleCount,
-  untilOf,
-} from './card-rules';
+import { UNTIL_UNIT, chipEdges, splitTasks, titleCount, untilOf, untilText } from './card-rules';
 import type { TaskLike } from './card-rules';
 
 const MIN = 60_000;
@@ -17,7 +7,6 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 /* 假时钟：2026-12-02 19:39:00（东八区，UTC 11:39），任务的时刻都从它往后推 */
 const NOW = Date.UTC(2026, 11, 2, 11, 39, 0);
-const TZ = 'Asia/Shanghai';
 const sched = (id: number, afterMs: number): TaskLike => ({
   id,
   nextDueAt: new Date(NOW + afterMs).toISOString(),
@@ -25,8 +14,8 @@ const sched = (id: number, afterMs: number): TaskLike => ({
 const mon = (id: number): TaskLike => ({ id, monitor: {} });
 const ids = (list: TaskLike[]) => list.map((t) => t.id);
 
-describe('下一个任务和之后的任务', () => {
-  it('下一个是定时任务里下次触发最近的；之后先是定时任务（从近到远），再是监听任务（照原来的先后）', () => {
+describe('下一个任务和其余的任务', () => {
+  it('下一个是定时任务里下次触发最近的；其余先是定时任务（从近到远），再是监听任务（照原来的先后）', () => {
     const s = splitTasks([mon(1), sched(2, 3 * HOUR), sched(3, HOUR), mon(4), sched(5, 2 * HOUR)]);
     expect(s.next?.id).toBe(3);
     expect(s.scheduled).toBe(true);
@@ -37,12 +26,11 @@ describe('下一个任务和之后的任务', () => {
     expect(s.next?.id).toBe(4);
     expect(ids(s.after)).toEqual([9]);
   });
-  it('监听任务没有下次触发，不当下一个；只有监听任务时第一个监听任务是下一个、大字是个数', () => {
+  it('监听任务没有下次触发，不当下一个；只有监听任务时第一个监听任务排在最前，但不是「定时」的下一个', () => {
     const s = splitTasks([mon(7), mon(8), mon(9)]);
     expect(s.next?.id).toBe(7);
     expect(s.scheduled).toBe(false);
     expect(ids(s.after)).toEqual([8, 9]);
-    expect(heroOf(s, 3, NOW)).toEqual({ kind: 'count', n: 3 });
   });
   it('一个任务都没有：没有下一个', () => {
     expect(splitTasks([])).toEqual({ next: null, scheduled: false, after: [] });
@@ -75,96 +63,59 @@ describe('还有多久', () => {
     expect(at(5 * DAY)).toEqual({ kind: 'day', n: 5 });
     expect(at(5 * DAY + 23 * HOUR)).toEqual({ kind: 'day', n: 5 });
   });
-  it('大字的单位', () => {
-    expect(HERO_UNIT).toEqual({ min: '分钟后', hour: '小时后', day: '天后', count: '个任务' });
-  });
-  it('有定时任务时大字是还有多久，不是个数', () => {
-    const s = splitTasks([sched(1, 38 * MIN), mon(2)]);
-    expect(heroOf(s, 2, NOW)).toEqual({ kind: 'min', n: 38 });
+  it('单位', () => {
+    expect(UNTIL_UNIT).toEqual({ min: '分钟后', hour: '小时后', day: '天后' });
   });
 });
 
-describe('刻度', () => {
-  const at = (ms: number) => ticksOf(NOW + ms, NOW);
-  it('38 分钟：走过 22 格，第 23 格（序号 22）是现在', () => {
-    expect(at(38 * MIN)).toEqual({ walked: 22, head: 22 });
+describe('下一个任务身上的小标签', () => {
+  const text = (ms: number) => untilText(NOW + ms, NOW);
+  it('写成数加单位：「23 分钟后」「3 小时后」「5 天后」', () => {
+    expect(text(23 * MIN)).toBe('23 分钟后');
+    expect(text(3 * HOUR)).toBe('3 小时后');
+    expect(text(5 * DAY)).toBe('5 天后');
   });
-  it('往上取整：37 分钟零 1 毫秒也算 38 分钟', () => {
-    expect(at(37 * MIN + 1)).toEqual({ walked: 22, head: 22 });
+  it('分钟、小时、天的分界在 60 分钟和 48 小时', () => {
+    expect(text(59 * MIN)).toBe('59 分钟后');
+    expect(text(60 * MIN)).toBe('1 小时后');
+    expect(text(47 * HOUR + 59 * MIN)).toBe('47 小时后');
+    expect(text(48 * HOUR)).toBe('2 天后');
   });
-  it('1 分钟：走过 59 格，最后一格是现在', () => {
-    expect(at(MIN)).toEqual({ walked: 59, head: 59 });
-    expect(at(0)).toEqual({ walked: 59, head: 59 });
-  });
-  it('60 分钟：一格都没走，第一格是现在', () => {
-    expect(at(60 * MIN)).toEqual({ walked: 0, head: 0 });
-  });
-  it('超过一小时：全是暗的，没有「现在」那一格', () => {
-    expect(at(61 * MIN)).toEqual({ walked: 0, head: null });
-    expect(at(3 * HOUR)).toEqual({ walked: 0, head: null });
-  });
-  it('每过一分钟往前走一格', () => {
+  it('每过一分钟少一分钟，不到 1 分钟也写 1 分钟', () => {
     const due = NOW + 38 * MIN;
-    expect(ticksOf(due, NOW).walked).toBe(22);
-    expect(ticksOf(due, NOW + MIN).walked).toBe(23);
-    expect(ticksOf(due, NOW + 2 * MIN).walked).toBe(24);
-  });
-});
-
-describe('刻度下面的钟点', () => {
-  it('一小时以内：那一小时开始的钟点、现在、触发的钟点', () => {
-    expect(stampsOf(NOW + 38 * MIN, NOW, TZ)).toEqual({
-      start: '19:17',
-      now: '现在 19:39',
-      end: '20:17',
-    });
-  });
-  it('超过一小时只有触发的钟点；不在今天的带日期', () => {
-    expect(stampsOf(NOW + 3 * HOUR, NOW, TZ)).toEqual({ end: '22:39' });
-    expect(stampsOf(NOW + 6 * HOUR, NOW, TZ)).toEqual({ end: '12-03 01:39' });
-  });
-});
-
-describe('下一个任务那一行的钟点', () => {
-  it('定时任务写触发的钟点，今天只写钟点，别的天带日期', () => {
-    expect(nextLabel(sched(1, 38 * MIN), NOW, TZ)).toBe('20:17');
-    expect(nextLabel(sched(1, 2 * DAY), NOW, TZ)).toBe('12-04 19:39');
-  });
-  it('监听任务写「监听」', () => {
-    expect(nextLabel(mon(1), NOW, TZ)).toBe('监听');
+    expect(untilText(due, NOW)).toBe('38 分钟后');
+    expect(untilText(due, NOW + MIN)).toBe('37 分钟后');
+    expect(untilText(due, due - 10_000)).toBe('1 分钟后');
   });
 });
 
 describe('标题后面的小字里的数', () => {
-  const list = [sched(1, 38 * MIN), sched(2, 3 * HOUR), mon(3)];
-  it('卡片上大字是还有多久：写进行中的任务数', () => {
-    expect(titleCount(list, false)).toBe(3);
-  });
-  it('大字就是个数（只有监听任务）时不写，免得同一个数说两遍', () => {
-    expect(titleCount([mon(1), mon(2)], false)).toBeNull();
-  });
-  it('全屏照旧写，不看有没有定时任务', () => {
-    expect(titleCount(list, true)).toBe(3);
-    expect(titleCount([mon(1), mon(2)], true)).toBe(2);
+  it('写进行中的任务数，有没有定时任务都写（大字没有了，不会说两遍）', () => {
+    expect(titleCount([sched(1, 38 * MIN), sched(2, 3 * HOUR), mon(3)])).toBe(3);
+    expect(titleCount([mon(1), mon(2)])).toBe(2);
   });
   it('没有任务：没有', () => {
-    expect(titleCount([], false)).toBeNull();
-    expect(titleCount([], true)).toBeNull();
+    expect(titleCount([])).toBeNull();
   });
 });
 
-describe('之后的任务放得下几个', () => {
-  it('从上往下放，项之间隔 gap，放不下的整项藏掉', () => {
-    expect(fitRows([30, 30, 30], 10, 110)).toBe(3);
-    expect(fitRows([30, 30, 30], 10, 109)).toBe(2);
-    expect(fitRows([30, 30, 30], 10, 70)).toBe(2);
-    expect(fitRows([30, 30, 30], 10, 69)).toBe(1);
+describe('chipEdges：一排小标签两头还有没有被滚走的', () => {
+  it('在最左边：左边没有，右边还有（放不下时）', () => {
+    expect(chipEdges(0, 400, 900)).toEqual({ start: false, end: true });
   });
-  it('一项都放不下是 0；没有项也是 0', () => {
-    expect(fitRows([30], 10, 20)).toBe(0);
-    expect(fitRows([], 10, 100)).toBe(0);
+  it('滚到中间：两头都有', () => {
+    expect(chipEdges(200, 400, 900)).toEqual({ start: true, end: true });
   });
-  it('各项高度不同', () => {
-    expect(fitRows([40, 20, 60], 8, 70)).toBe(2);
+  it('滚到最右边：左边有，右边没有', () => {
+    expect(chipEdges(500, 400, 900)).toEqual({ start: true, end: false });
+  });
+  it('放得下：两头都没有', () => {
+    expect(chipEdges(0, 400, 400)).toEqual({ start: false, end: false });
+  });
+  it('差不到 1 像素算到头（缩放下滚动位置是小数）', () => {
+    expect(chipEdges(0.6, 400, 900).start).toBe(false);
+    expect(chipEdges(499.4, 400, 900).end).toBe(false);
+    expect(chipEdges(1.5, 400, 900).start).toBe(true);
+    expect(chipEdges(498.5, 400, 900).end).toBe(true);
   });
 });

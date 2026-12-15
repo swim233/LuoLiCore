@@ -1,4 +1,4 @@
-/* 各部件的图标（此刻、会话、对话、设置、今日概况、任务）：内联 SVG，各平台长得一样，不靠字体里的 ✦。
+/* 各部件的图标（此刻、会话、设置、今日概况、任务）：内联 SVG，各平台长得一样，不靠字体里的 ✦。
    四角星、标题栏按钮这些通用图标在组件库（@luoli/ui/icons） */
 import type { CSSProperties } from 'react';
 import { STAR_PATH } from '@luoli/ui/icons';
@@ -20,17 +20,6 @@ export const IconSessions = (
   <svg {...lineIcon} strokeLinejoin="round" style={ink(0.1042, 0.1042)}>
     <path d="M2.8 5.3A2.3 2.3 0 0 1 5.1 3h6.3a2.3 2.3 0 0 1 2.3 2.3v3.4a2.3 2.3 0 0 1-2.3 2.3H6.8l-3 2.4v-2.6a2.3 2.3 0 0 1-1-1.9z" />
     <path d="M13.7 7.4h1.2a2.3 2.3 0 0 1 2.3 2.3v3.2a2.3 2.3 0 0 1-1 1.9v2.4l-2.8-1.9H9.9a2.3 2.3 0 0 1-2.2-1.6" />
-  </svg>
-);
-export const IconChat = (
-  <svg {...lineIcon} strokeLinecap="round" strokeLinejoin="round" style={ink(0.1396, 0.1313)}>
-    <path d="M3.5 4h13v9.5H9.2L5.5 16.5v-3H3.5z" />
-    <path d="M7 7.6h6M7 10.2h3.8" />
-    <path
-      d="M15.6 1.4l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5z"
-      fill="currentColor"
-      stroke="none"
-    />
   </svg>
 );
 export const IconSettings = (

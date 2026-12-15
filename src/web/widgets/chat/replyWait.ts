@@ -1,4 +1,4 @@
-/* 对话里「在等回复」的两个判断（纯函数；chatCore.ts 把这个标签页发的请求交给它们，Chat.tsx 画界面时用）。
+/* 网页会话里「在等回复」的两个判断（纯函数；chatCore.ts 把这个标签页发的请求交给它们，sessions/Timeline.tsx、chat/items.tsx 画界面时用）。
    真实的服务里「回复写进历史（SSE 的 message 事件）」「服务说回复结束（SSE 的 live 事件）」「这个标签页的请求的流收尾（POST /api/chat）」
    是三个来源，先后不定、前后差几毫秒到几百毫秒。判断按「这次回复是不是这个标签页自己发起的」来，不按谁先到：
    自己发起的回复已经写进历史、或者它的请求刚收尾，都不能再当成「还在等」「别处在回复」，否则会闪一下「正在回复」。 */
@@ -10,13 +10,15 @@ export interface ReqLike {
   finished: boolean;
   /** 回复 id：流里的 start 段带来，回复写入历史后就是那条助手消息的 id */
   replyId?: string;
+  /** 排队等着补回复、而服务已经说不补了（中止取消了排队）：不会再有回复，不算在等 */
+  cancelled?: boolean;
 }
 
 /**
- * 对话里要不要画「正在回复」的气泡（这个标签页发的、还没有内容的回复）：
+ * 时间线里要不要画「正在回复」的气泡（这个标签页发的、还没有内容的回复）：
  * 这个会话里有这个标签页发的请求还开着，并且它的回复还没写进历史（written 是历史里的消息 id）。
  * 回复已经写进历史、请求的流还没收尾的那一小段不算：历史里已经有这条回复了，
- * 排队的补回复（另一个请求，还没有回复 id）照常算
+ * 排队的补回复（另一个请求，还没有回复 id）照常算，被取消的不算（它的流晚几毫秒才断开，这几帧里不能画出占位）
  */
 export function awaitingOwnReply(
   reqs: readonly ReqLike[],
@@ -25,7 +27,10 @@ export function awaitingOwnReply(
 ): boolean {
   return reqs.some(
     (r) =>
-      r.convId === convId && !r.finished && !(r.replyId !== undefined && written.has(r.replyId)),
+      r.convId === convId &&
+      !r.finished &&
+      !r.cancelled &&
+      !(r.replyId !== undefined && written.has(r.replyId)),
   );
 }
 

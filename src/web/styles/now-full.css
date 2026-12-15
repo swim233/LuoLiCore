@@ -133,27 +133,6 @@
 .term .ll-trow.is-stats .ll-hi-num {
   color: inherit;
 }
-/* 往上翻着、下面来了新内容时浮出来的「回到最新」：玻璃小药丸（样子和库的提示条 .ll-notice 一样）；
-   全屏里浮在主栏的底上，小窗里在窗格的下浮层里（内容和底部渐进模糊的上面） */
-.term-jump-wrap {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: var(--ll-space-12);
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-.term-jump {
-  pointer-events: auto;
-  animation: term-jump-in 0.22s var(--ll-ease-out) both;
-}
-@keyframes term-jump-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
 /* 小窗里没有会话时：居中一句话 */
 .now-empty {
   display: grid;

@@ -27,7 +27,7 @@ import { status, useStatus } from '../../model/status';
 import { useAssistantName } from '../../model/who';
 import { ConvIdAvatar } from '../sessions/ConvList';
 import { LogNote } from '../sessions/LogParts';
-import { convsLoaded } from '../sessions/preview-rules';
+import { convsLoaded } from '../sessions/conv-rules';
 import type { ViewProps } from '../types';
 import { sessKey, useNowSessions, useTick } from './hooks';
 import {

@@ -88,7 +88,7 @@ export interface Session {
   tools: Map<string, Line>;
   /** 已经显示成行的消息 id */
   rows: Set<string>;
-  /** 这次回复里见到的最大的步数（服务事件里的 step）；没有事件带过时是 0（开发模式里对话部件自己发的事件不带） */
+  /** 这次回复里见到的最大的步数（服务事件里的 step）；没有事件带过时是 0（开发模式里网页会话自己发的事件不带） */
   steps: number;
   /** 这次回复是怎么结束的；进行中、还没有回复过（只有历史消息）时没有 */
   result?: ReplyResult;
@@ -335,7 +335,7 @@ function endCur(s: Session) {
   }
   s.cur = null;
 }
-/** 没有结束的思考、工具调用：补成结束（服务会先推结束事件再推回复的结束；对话部件在开发模式里自己发的事件靠这里收尾） */
+/** 没有结束的思考、工具调用：补成结束（服务会先推结束事件再推回复的结束；网页会话在开发模式里自己发的事件靠这里收尾） */
 function settleOpen(s: Session) {
   if (s.think) {
     Object.assign(s.think, {

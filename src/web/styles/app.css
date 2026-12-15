@@ -137,8 +137,8 @@ body::before {
 }
 
 /* 全屏期间，桌面（.app）里循环不停的动画要停下（暗层盖着看不见，不用白白每帧重算）：按类名列，退出全屏（去掉 fs-open）就接着走。
-   清单是「会出现在桌面四张卡片里的循环动画」：卡片的光点（库的 .ll-lit-o1、.ll-lit-o2）、今日概况曲线上「现在」那一点的光圈（.td-halo，
-   窗口改大小、重新载入时会换成新的元素）、对话卡片里「正在输入」的三个点（.ll-typing i）和逐字输出的光标星（.ll-cursor-star）。
+   清单是「会出现在桌面三张卡片里的循环动画」：卡片的光点（库的 .ll-lit-o1、.ll-lit-o2）、今日概况曲线上「现在」那一点的光圈（.td-halo，
+   窗口改大小、重新载入时会换成新的元素）、会话卡片里「正在输入」的三个点（.ll-typing i）和逐字输出的光标星（.ll-cursor-star）。
    别处的循环动画（顶栏状态钮的光标 .sb-cursor、「此刻」里的工具名 .badge-tool 和终端的块光标）不在 .app 里，不需要。
    新加的循环动画出现在桌面卡片里，要把类名加进来；开发模式下 dev/loop-anim-check.ts 在全屏期间查漏，漏了会在控制台报。
    不用通配（.fs-open .app *）：那样 body 一加类，整棵桌面子树的每个元素都要重算样式；一两秒的一次性动画不管，在暗层后面跑完 */
@@ -209,7 +209,7 @@ body::before {
     .ll-menu,
     .ll-popover,
     .ll-grow-surf,
-    .term-jump
+    .jump-down
   ) {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
@@ -1020,6 +1020,10 @@ body::before {
 }
 /* 监听事件展开的正文：高度是排版，关动画时直接到位，不用上面统一的 0.12 秒过渡 */
 .still .evt-body {
+  transition: none !important;
+}
+/* 「到底部」的钮：出现、消失直接到位，不用上面统一的 0.12 秒过渡 */
+.still .jump-down {
   transition: none !important;
 }
 /* 部件色跟着状态变（「此刻」）：关动画时直接换，不过渡 --ll-lit-hue（全屏窗口的、桌面卡片外层的） */

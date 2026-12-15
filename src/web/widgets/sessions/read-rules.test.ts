@@ -1,29 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { readTarget } from './read-rules';
+import { readTarget, settledOf } from './read-rules';
 import type { ReadState } from './read-rules';
 
-/** 满足全部条件的状态：停稳了、在前台、在最底下、最后一条 50、已读到 40、50 已经取到 */
+/** 满足全部条件的状态：停稳了、有人在看、在最底下、最后一条 50、已读到 40、50 已经取到 */
 const ready: ReadState = {
   atBottom: true,
   lastSeq: 50,
   readSeq: 40,
   loadedSeq: 50,
-  visible: true,
+  active: true,
   settled: true,
 };
 const with_ = (over: Partial<ReadState>): ReadState => ({ ...ready, ...over });
 
 describe('什么时候把会话标成已读', () => {
-  it('停稳了、在前台、滚到最底下、已读位置落后：标到最后一条', () => {
+  it('停稳了、有人在看、滚到最底下、已读位置落后：标到最后一条', () => {
     expect(readTarget(ready)).toBe(50);
   });
 
-  it('打开、切换过来、还原的形变还没走完（或这个窗口不是现在的全屏窗口）：不标，哪怕已经在最底下', () => {
+  it('打开、切换过来、还原的形变还没走完（或这个时间线不是现在看得见的那个）：不标，哪怕已经在最底下', () => {
     expect(readTarget(with_({ settled: false }))).toBeNull();
   });
 
-  it('标签页不在前台：不标', () => {
-    expect(readTarget(with_({ visible: false }))).toBeNull();
+  it('标签页不在前台，或浏览器窗口没有焦点：不标', () => {
+    expect(readTarget(with_({ active: false }))).toBeNull();
   });
 
   it('没滚到最底下：不标，只看了上面几条不算', () => {
@@ -42,5 +42,26 @@ describe('什么时候把会话标成已读', () => {
   it('页面里还没取到最后一条：不标，没看到最后一条不能说读到了', () => {
     expect(readTarget(with_({ loadedSeq: 49 }))).toBeNull();
     expect(readTarget(with_({ loadedSeq: 0 }))).toBeNull();
+  });
+});
+
+describe('时间线停稳了没有', () => {
+  it('卡片的：桌面上没有开着的全屏，形变也走完了', () => {
+    expect(settledOf('card', null, false)).toBe(true);
+  });
+  it('卡片的：开着全屏时被盖在下面，不算，不论开着的是哪个全屏', () => {
+    expect(settledOf('card', 'sessions', false)).toBe(false);
+    expect(settledOf('card', 'now', false)).toBe(false);
+  });
+  it('卡片的：还原的形变没走完时不算（真卡片还没露出来）', () => {
+    expect(settledOf('card', null, true)).toBe(false);
+  });
+  it('全屏的：开着的是「会话」，形变走完了', () => {
+    expect(settledOf('full', 'sessions', false)).toBe(true);
+  });
+  it('全屏的：形变没走完、换到了别的全屏、已经还原回桌面，都不算', () => {
+    expect(settledOf('full', 'sessions', true)).toBe(false);
+    expect(settledOf('full', 'today', false)).toBe(false);
+    expect(settledOf('full', null, false)).toBe(false);
   });
 });

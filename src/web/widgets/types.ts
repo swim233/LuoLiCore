@@ -1,13 +1,12 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { BusEventName, BusEvents } from '../model/bus';
 
-/* 全屏时带给部件的参数：会话里要选中哪个会话（convId），任务里要选中哪个任务（taskId） */
+/* 全屏时带给部件的参数：会话里要选中哪个会话（convId） */
 export interface FullParams {
   convId?: string;
-  taskId?: number;
 }
 
-/* 部件注册表：新增部件 = 注册一个定义。桌面上有卡片的部件（会话、对话、今日概况、任务）带 Card；
+/* 部件注册表：新增部件 = 注册一个定义。桌面上有卡片的部件（会话、今日概况、任务）带 Card；
    只有全屏的部件（此刻、设置）没有 Card，顶栏的标签条和全屏都照注册表走 */
 export interface WidgetHandle {
   id: string;
@@ -54,13 +53,11 @@ export interface WidgetDef {
   init?(w: WidgetHandle): void | (() => void);
   /** 标题栏里，标题旁边的小字（如个数）；full 为真是全屏的标题栏，否则是桌面卡片的。返回空字符串就没有 */
   sub?(full: boolean): string;
-  /** 桌面卡片的标题栏右边的按钮（如「对话」的「新对话」）；返回 null 就没有。用库的图标钮（size="sm"） */
+  /** 桌面卡片的标题栏右边的按钮（如「会话」的「新对话」），在外壳加的「全屏」钮前面；返回 null 就没有。用库的图标钮（size="sm"） */
   headBtns?(): ReactNode;
   /** 桌面卡片的标题栏里，小字后面的一枚小标签（如「会话」有未读时的「6 条未读」）；返回 null 就没有。数据变了靠 refreshOn 重算 */
   headTag?(): ReactNode;
-  /** 点卡片（按钮、链接、输入框、列表的行以外的地方）进全屏之前先做的事，如「会话」先选好进哪个会话 */
-  beforeCardOpen?(): void;
-  /** 桌面上的卡片：固定的四个位置，只有这一种大小，内容铺满标题栏下面的整块 */
+  /** 桌面上的卡片：固定的三个位置，只有这一种大小，内容铺满标题栏下面的整块 */
   Card?: ComponentType<CardProps>;
   /** 全屏的内容，每次进全屏新建 */
   View: ComponentType<ViewProps>;

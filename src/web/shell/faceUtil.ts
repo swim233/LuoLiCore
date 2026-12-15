@@ -204,7 +204,7 @@ type CloneEl = HTMLElement & {
   _restore?: () => void;
 };
 /* 副本里的 id：被 url(#…)、href="#…" 引用的（SVG 的渐变、蒙版、图案）改成副本自己的，引用跟着改；其余摘掉，不和真身重复。
-   不改的话副本的引用指向真卡片里的那一份：形变时真卡片带着 data-lifted，里面每个元素都是 visibility: hidden !important，蒙版里的内容也看不见，整个蒙版是空的，被蒙住的面（今日概况曲线下面的点阵）就画不出来。
+   不改的话副本的引用指向真卡片里的那一份：形变时真卡片带着 data-lifted，里面每个元素都是 visibility: hidden !important，蒙版里的内容也看不见，整个蒙版是空的，被蒙住的面就画不出来。
    引用只出现在 SVG 里，只查 SVG 里的元素；点击那一刻在同步的路径上，卡片里没有 id 时什么都不查 */
 function ownIds(c: HTMLElement) {
   const withId = [c, ...Array.from(c.querySelectorAll<Element>('[id]'))].filter((n) => n.id);

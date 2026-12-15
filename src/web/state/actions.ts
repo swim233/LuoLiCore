@@ -33,8 +33,18 @@ import {
   whenMorphsDone,
 } from '../shell/morph';
 import type { FullParams } from '../widgets/types';
+import { pickConv } from '../widgets/sessions/sessionsState';
+import { handFullPlaceToCard } from '../widgets/sessions/timeline-state';
+import { closePop } from './now-pop';
 
-/* 桌面上的动作：卡片的亮一下、全屏的打开、关闭、切换。桌面上四张卡片的位置固定，没有重排。 */
+/* 桌面上的动作：卡片的亮一下、全屏的打开、关闭、切换。桌面上三张卡片的位置固定，没有重排。 */
+
+/** 在桌面上看某个会话：在「会话」卡片里选中它，不进全屏；「此刻」的小窗开着就收起。
+    从桌面这一层点出来的（「此刻」小窗的「在会话中打开」、今日概况和任务卡片里点到的会话）用它；在全屏里点的照旧走 openFull('sessions', { convId })。 */
+export function showConvOnDesk(convId: string) {
+  closePop();
+  pickConv(convId);
+}
 
 /* 激活：最后一次点过、焦点进过的卡片 */
 export function activate(id: string) {
@@ -345,8 +355,10 @@ export function closeFull() {
     return fsMorph && !fsMorph.dead && fsMorph.kind === 'close'
       ? new Promise<void>((res) => fsInfo.get(fsMorph!)!.waiters.push(res))
       : Promise.resolve();
-  /* 打开到一半（含中途改道过的）又关：外框从此刻的位置退回桌面（反向），不跳 */
+  /* 打开到一半（含中途改道过的）又关：外框从此刻的位置退回桌面（反向），不跳。
+     全屏里的时间线刚挂上、位置就是卡片的，不用交给卡片（交了反而可能让卡片动一下）：只把它记的位置作废，免得下次打开用了过期的 */
   if (fsMorph && !fsMorph.dead && fsMorph.kind === 'open') {
+    handFullPlaceToCard(false);
     desk.set({ full: null });
     ++fsSeq;
     const m = fsMorph;
@@ -367,6 +379,9 @@ export function closeFull() {
     );
   }
   flushTail();
+  /* 「会话」的时间线：全屏里看着的位置交给卡片，卡片的时间线在这一次提交里摆过去；形变复制卡片是在后面，复制的就是摆好的样子。
+     要在 desk.set 前面做：这时桌面上还有全屏，卡片的时间线不算看得见的那个，摆的过程中不会标已读 */
+  flushSync(() => handFullPlaceToCard());
   desk.set({ full: null });
   const seq = ++fsSeq;
   if (!motionOn()) {
@@ -547,18 +562,19 @@ function redirectFull(m: MorphRec, id: string, params?: FullParams) {
 }
 
 /* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面；过渡进行中不算。
-   关到一半（暗层还在、桌面的卡片被盖着）点在某张卡片原来的位置：和点卡片一样，掉头往那张卡片的全屏走（openFull 管反向）；点在卡片以外的地方不理 */
+   关到一半（暗层还在、桌面的卡片被盖着）点在某张卡片的「全屏」钮原来的位置：和点这个钮一样，掉头往那张卡片的全屏走（openFull 管反向）；点在别的地方不理 */
 let fsPress: number | null = null;
 let fsReopen = false;
 const fsOutside = (t: Element | null) =>
   !!(t && t.closest && t.closest('#fs') && !t.closest('#fs-stage > .w'));
 const fsClosing = () => !desk.get().full && !!fsMorph && !fsMorph.dead && fsMorph.kind === 'close';
-/** 点的位置落在哪张桌面卡片上；不在任何一张上是 null */
-function cardAt(x: number, y: number): string | null {
+/** 点的位置落在哪张桌面卡片的「全屏」钮上（标题栏最右边的那个钮）；不在任何一张的钮上是 null。
+    点卡片的其他地方不进全屏，关到一半掉头也一样只认这个钮 */
+function fullButtonAt(x: number, y: number): string | null {
   for (const id of DESK_IDS) {
-    const f = deskFace(id);
-    if (!f) continue;
-    const r = f.el.getBoundingClientRect();
+    const btn = deskFace(id)?.el.querySelector('.dk-btns > button:last-child');
+    if (!btn) continue;
+    const r = btn.getBoundingClientRect();
     if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return id;
   }
   return null;
@@ -579,11 +595,8 @@ export const fsPointer = {
     fsReopen = false;
     if (p === null || p !== e.pointerId) return;
     if (reopen) {
-      const id = fsClosing() ? cardAt(e.clientX, e.clientY) : null;
-      if (id) {
-        getDef(id)?.beforeCardOpen?.();
-        openFull(id);
-      }
+      const id = fsClosing() ? fullButtonAt(e.clientX, e.clientY) : null;
+      if (id) openFull(id);
       return;
     }
     if (!desk.get().full || fsBusy()) return;

@@ -1,6 +1,6 @@
-/* 今日概况里每小时回复数的画法：曲线。全是纯函数，不碰 DOM：输入是 24 项的每小时回复数、现在是几点、图的实际大小（CSS 像素），
-   输出是画图要用的坐标和路径。画图的组件只管把它们摆出来：桌面卡片里的光带（HourChart.tsx，chartGeometry）、全屏里带刻度的图（DayChart.tsx，dayChartGeometry）。
-   两种图都是跟着实际大小画的：1 个单位就是 1 个 CSS 像素，字和线宽不会跟着图拉伸；抹平、取点、曲线的算法是同一份。 */
+/* 今日概况里每小时回复数的画法。全是纯函数，不碰 DOM：输入是 24 项的每小时回复数、现在是几点、图的实际大小（CSS 像素），
+   输出是画图要用的坐标和路径。画图的组件只管把它们摆出来：全屏里带刻度的曲线图（DayChart.tsx，dayChartGeometry）和桌面卡片里的柱子图（CardChart.tsx，同一套刻度加 hourBars）。
+   两种图都是跟着实际大小画的：1 个单位就是 1 个 CSS 像素，字和线宽不会跟着图拉伸；点就是每一小时真的回复数，不抹平。 */
 
 export interface Pt {
   x: number;
@@ -34,38 +34,6 @@ export function peakHour(hours: readonly number[], now: number): number {
       best = h;
     }
   return best;
-}
-
-/** 1-2-1 抹平一遍：每一项取（左 + 2 × 自己 + 右）/ 4，两头没有邻居时用自己顶上 */
-export function smooth121(a: readonly number[]): number[] {
-  return a.map((v, i) => {
-    const l = i > 0 ? a[i - 1] : v,
-      r = i < a.length - 1 ? a[i + 1] : v;
-    return (l + 2 * v + r) / 4;
-  });
-}
-/** 画曲线用的数：0 点到现在这一小时，抹平两遍（只用画出来的那几个小时，未来的不参与） */
-export function smoothedUpTo(hours: readonly number[], now: number): number[] {
-  return smooth121(smooth121(hours.slice(0, now + 1)));
-}
-
-/** 过这几个点连成顺滑的线（Catmull-Rom 转三次贝塞尔，系数 1/6），控制点不低于底线（y 不超过 base）。少于两个点没有线，返回空串。卡片用：点是抹平过的，只是装饰 */
-export function curvePath(pts: readonly Pt[], base: number): string {
-  if (pts.length < 2) return '';
-  const f = (n: number) => String(Math.round(n * 10) / 10);
-  const cl = (y: number) => Math.min(base, y);
-  let d = `M${f(pts[0].x)} ${f(pts[0].y)}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i - 1] ?? pts[i],
-      p1 = pts[i],
-      p2 = pts[i + 1],
-      p3 = pts[i + 2] ?? p2,
-      t = 1 / 6;
-    const c1: Pt = { x: p1.x + (p2.x - p0.x) * t, y: cl(p1.y + (p2.y - p0.y) * t) };
-    const c2: Pt = { x: p2.x - (p3.x - p1.x) * t, y: cl(p2.y - (p3.y - p1.y) * t) };
-    d += `C${f(c1.x)} ${f(c1.y)} ${f(c2.x)} ${f(c2.y)} ${f(p2.x)} ${f(p2.y)}`;
-  }
-  return d;
 }
 
 /** 过这几个点连成顺滑的线，保形：每一段的曲线都夹在两端的点之间，不冲高、不冲低，最高点和最低点就是数据里的点（全屏的图用，点就是真的回复数）。
@@ -109,76 +77,28 @@ export function monotonePath(pts: readonly Pt[]): string {
   return d;
 }
 
-/* ---------- 桌面卡片：光带 ---------- */
-/** 桌面卡片上的小标签：「现在 19 点 · 1」，现在这一小时的回复数。今天一次回复都没有（画不出曲线）时没有 */
+/* ---------- 桌面卡片 ---------- */
+/** 桌面卡片上的小标签：「现在 19 点 · 1」，现在这一小时的回复数。今天一次回复都没有时没有 */
 export function nowTag(hoursIn: readonly number[], nowIn: number): string | null {
   const hours = normalizeHours(hoursIn);
   const now = clampHour(nowIn);
   return maxUpTo(hours, now) > 0 ? `现在 ${now} 点 · ${hours[now]}` : null;
 }
 
-interface ChartGeo {
-  width: number;
-  height: number;
-  /** 曲线最高能到的高度（纵轴的顶）和底线 */
-  top: number;
-  base: number;
-  /** 底线：实的画到现在，往后虚的（现在是 23 点时没有虚的那一段，to 等于 from） */
-  baseSolid: { from: number; to: number };
-  baseFuture: { from: number; to: number };
-  /** 有没有线（至少两个小时、今天有回复才有）；line 是线的路径，area 是线下面的面（封到底线） */
-  hasLine: boolean;
-  line: string;
-  area: string;
-  /** 「现在」那一点 */
-  now: Pt;
-  /** 线上各小时的点（0 点到现在） */
-  pts: Pt[];
-  /** 纵轴到今天最多的那一小时的回复数 */
-  max: number;
-}
-
-/** 卡片上光带的全部坐标。width、height 是图的实际大小（CSS 像素）；top 是曲线最高能到的高度（不写 30），footer 是底线下面留的高度（不写 8） */
-export function chartGeometry(
-  hoursIn: readonly number[],
-  nowIn: number,
-  width: number,
-  height: number,
-  o: { top?: number; footer?: number } = {},
-): ChartGeo {
-  const hours = normalizeHours(hoursIn);
-  const now = clampHour(nowIn);
-  const top = o.top ?? 30;
-  const base = Math.max(top + 8, height - (o.footer ?? 8));
-  const x = (h: number) => (h / 23) * width;
-  const max = maxUpTo(hours, now);
-  const y = (v: number) => base - (max > 0 ? v / max : 0) * (base - top);
-
-  const sm = smoothedUpTo(hours, now);
-  const pts: Pt[] = sm.map((v, h) => ({ x: x(h), y: y(v) }));
-  const nowPt: Pt = max > 0 ? pts[now] : { x: x(now), y: base };
-  const hasLine = max > 0 && pts.length >= 2;
-  const line = hasLine ? curvePath(pts, base) : '';
-  const area = hasLine ? `${line}L${nowPt.x.toFixed(1)} ${base}L0 ${base}Z` : '';
-  return {
-    width,
-    height,
-    top,
-    base,
-    baseSolid: { from: 0, to: x(now) },
-    baseFuture: { from: x(now), to: width },
-    hasLine,
-    line,
-    area,
-    now: nowPt,
-    pts,
-    max,
-  };
-}
-
 /* ---------- 全屏：带刻度的图 ---------- */
 /** 图里四周留的空（CSS 像素）：左边是纵轴的数字，上面放右上角的小标签，下面是钟点的刻度 */
-export const DAY_PAD = { l: 36, r: 8, t: 36, b: 26 } as const;
+export interface DayPad {
+  l: number;
+  r: number;
+  t: number;
+  b: number;
+}
+export const DAY_PAD: DayPad = { l: 36, r: 8, t: 36, b: 26 };
+
+/** 纵轴的数字右对齐在纵轴左边 8 的地方，最宽的那个数（纵轴的顶）的左边缘正好落在图的左边，所以左边留的空随位数变：位数 × 数字宽加 8（11 的字，一位数字宽 6.11，四舍五入取整）。
+    桌面卡片用：字对在卡片的 20 的线上，不像全屏里固定留 36 */
+export const axisGutter = (axisMax: number) =>
+  Math.round(String(Math.max(0, Math.round(axisMax))).length * 6.11) + 8;
 
 /** 纵轴的顶：今天最多的那一小时的回复数向上取到偶数（至少 2），纵轴标 0、一半、顶，三个都是整数 */
 export const axisTop = (max: number) => Math.max(2, Math.ceil(max / 2) * 2);
@@ -239,10 +159,11 @@ export function dayChartGeometry(
   nowIn: number,
   width: number,
   height: number,
+  pad: DayPad = DAY_PAD,
 ): DayGeo {
   const hours = normalizeHours(hoursIn);
   const now = clampHour(nowIn);
-  const { l, r, t, b } = DAY_PAD;
+  const { l, r, t, b } = pad;
   const inner = Math.max(1, width - l - r);
   const x = (h: number) => l + inner * (h / 24);
   const base = Math.max(t + 8, height - b);
@@ -282,4 +203,64 @@ export function hourAtX(g: DayGeo, px: number, nowIn: number): number {
   const inner = Math.max(1, g.right - g.left);
   const h = Math.floor(((px - g.left) / inner) * 24);
   return Math.max(0, Math.min(clampHour(nowIn), h));
+}
+
+/* ---------- 桌面卡片：柱子 ---------- */
+/** 柱子占一小时那一格宽的比例，余下的是柱子之间的空 */
+export const BAR_FILL = 0.66;
+/** 有回复的小时，柱子至少这么高（CSS 像素），不然 1 次回复在纵轴 50 次的图里看不见 */
+export const BAR_MIN = 2;
+/** 柱子顶上两个角的圆角半径（CSS 像素） */
+const BAR_R = 2;
+
+export interface Bar {
+  hour: number;
+  v: number;
+  /** 柱子的左边和宽、顶的 y、高（CSS 像素） */
+  x: number;
+  w: number;
+  y: number;
+  h: number;
+  /** 顶上两个角带圆角、底边落在底线上的轮廓 */
+  d: string;
+}
+
+/** 24 根柱子里的前 now + 1 根（每小时一根，只画到现在这一小时）：每根在自己那一格（钟面的一小时，和曲线的点同一个位置）的正中，高度是这一小时真的回复数
+    按纵轴算（顶是 g.axisMax）；一次回复也没有的小时没有柱子；底线的实线画到现在这一格的右边，往后是虚线 */
+export function hourBars(
+  g: DayGeo,
+  hoursIn: readonly number[],
+  nowIn: number,
+): {
+  slot: number;
+  bars: Bar[];
+  baseSolid: { from: number; to: number };
+  baseFuture: { from: number; to: number };
+} {
+  const hours = normalizeHours(hoursIn);
+  const now = clampHour(nowIn);
+  const slot = Math.max(1, g.right - g.left) / 24;
+  const w = Math.max(2, +(slot * BAR_FILL).toFixed(2));
+  const span = g.base - g.top;
+  const bars: Bar[] = [];
+  for (let hour = 0; hour <= now; hour++) {
+    const v = hours[hour];
+    if (v <= 0) continue;
+    const x = g.left + slot * hour + (slot - w) / 2;
+    const h = Math.max(BAR_MIN, (v / g.axisMax) * span);
+    const y = g.base - h;
+    const r = Math.min(BAR_R, w / 2, h);
+    const f = (n: number) => +n.toFixed(2);
+    const d =
+      `M${f(x)} ${f(g.base)}V${f(y + r)}A${r} ${r} 0 0 1 ${f(x + r)} ${f(y)}` +
+      `H${f(x + w - r)}A${r} ${r} 0 0 1 ${f(x + w)} ${f(y + r)}V${f(g.base)}Z`;
+    bars.push({ hour, v, x, w, y, h, d });
+  }
+  const edge = g.left + slot * (now + 1);
+  return {
+    slot,
+    bars,
+    baseSolid: { from: g.left, to: edge },
+    baseFuture: { from: edge, to: g.right },
+  };
 }

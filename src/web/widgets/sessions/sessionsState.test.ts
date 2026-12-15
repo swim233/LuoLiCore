@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../model/db';
 import type { Conversation } from '../../model/types';
-import { previewOf } from './preview-rules';
+import { currentOf } from './conv-rules';
 import {
+  currentConv,
   dropGone,
-  openFromCard,
-  openPreviewed,
+  newConv,
   pickConv,
-  pickPreview,
+  recordCurrent,
   resetSessState,
   sessState,
 } from './sessionsState';
 
-/* 会话部件的共用状态：全屏里选中哪个会话、卡片的预览定在哪个 */
+/* 「会话」部件的共用状态：卡片和全屏共用的当前会话 */
 const NOW = Date.parse('2026-12-14T08:00:00Z');
 /** ago：最后一条消息在几分钟前（列表按它排，新的在前） */
 const conv = (id: string, unread = 0, ago = 0) =>
@@ -22,108 +22,107 @@ const conv = (id: string, unread = 0, ago = 0) =>
     unread,
     lastAt: new Date(NOW - ago * 60_000).toISOString(),
   }) as Conversation;
-/** 卡片此刻预览哪个 */
-const previewed = () => previewOf(db.sorted(), sessState.get().pv);
+/** 此刻选中哪个：界面读到的就是它 */
+const current = () => currentOf(db.sorted(), sessState.get());
 
-describe('会话部件的共用状态', () => {
+describe('当前会话', () => {
   beforeEach(() => {
     db.reset();
-    db.setConversations([conv('a'), conv('b')]);
     resetSessState();
   });
 
-  it('全屏里选中的和卡片预览里点过的各记各的', () => {
-    pickConv('a');
-    expect(sessState.get()).toEqual({ cur: 'a', pv: null });
-    pickPreview('b');
-    expect(sessState.get()).toEqual({ cur: 'a', pv: 'b' });
-  });
-
-  it('选中的会话还在时，数据整批换了也留着', () => {
-    pickConv('b');
-    pickPreview('b');
-    db.setConversations([conv('b'), conv('c')]);
-    dropGone();
-    expect(sessState.get()).toEqual({ cur: 'b', pv: 'b' });
-  });
-
-  it('选中的会话不在了：各自忘掉，另一个不受影响', () => {
-    pickConv('a');
-    pickPreview('b');
-    db.remove('a');
-    dropGone();
-    expect(sessState.get()).toEqual({ cur: null, pv: 'b' });
-    db.remove('b');
-    dropGone();
-    expect(sessState.get()).toEqual({ cur: null, pv: null });
-  });
-
-  it('没选过会话时 dropGone 什么都不改', () => {
-    dropGone();
-    expect(sessState.get()).toEqual({ cur: null, pv: null });
-  });
-
-  describe('从卡片进全屏：预览定在这个会话上', () => {
-    /* a 最近但已读，b、c 有未读，b 排在前面：默认预览 b */
+  describe('页面刚打开时选中哪个，之后只随用户的选择变', () => {
+    /* a 最近但已读，b、c 有未读，b 排在前面 */
     beforeEach(() => {
       db.setConversations([conv('a', 0, 1), conv('b', 2, 5), conv('c', 4, 9)]);
     });
 
-    it('双击一行、点预览上的「在全屏中打开」：全屏选中它，预览也定在它上面', () => {
-      openFromCard('c');
-      expect(sessState.get()).toEqual({ cur: 'c', pv: 'c' });
+    it('排在最前面、有未读的；没有未读就是最近有消息的', () => {
+      expect(current()).toBe('b');
+      db.setConversations([conv('a', 0, 1), conv('b', 0, 5)]);
+      expect(current()).toBe('a');
     });
 
-    it('点卡片的别处：全屏选中、预览也定在此刻预览着的那个（没点过行就是有未读的第一个）', () => {
-      expect(previewed()).toBe('b');
-      openPreviewed();
-      expect(sessState.get()).toEqual({ cur: 'b', pv: 'b' });
+    it('选出来以后记进状态：别的会话来了新消息、排序变了，选中的不跟着换', () => {
+      recordCurrent(db.sorted());
+      expect(sessState.get().cur).toBe('b');
+      db.setConversations([conv('a', 3, 0), conv('b', 2, 5), conv('c', 4, 9)]);
+      expect(current()).toBe('b');
     });
 
-    it('点卡片的别处：用户单击过的行优先于默认的', () => {
-      pickPreview('c');
-      openPreviewed();
-      expect(sessState.get()).toEqual({ cur: 'c', pv: 'c' });
-    });
-
-    it('在全屏里读完以后，卡片仍预览刚才那个，不会换成下一个有未读的', () => {
-      openPreviewed();
+    it('读完（未读没了）也不换成下一个有未读的', () => {
+      recordCurrent(db.sorted());
       db.setConversations([conv('a', 0, 1), conv('b', 0, 5), conv('c', 4, 9)]);
-      expect(previewed()).toBe('b');
+      expect(current()).toBe('b');
     });
 
-    it('不从卡片进的（标签条、此刻的「在会话中打开」、今日概况的排行）只选全屏里的，预览按默认的走', () => {
+    it('用户选了别的会话：以用户的为准，之后也不换', () => {
+      recordCurrent(db.sorted());
       pickConv('c');
-      expect(sessState.get()).toEqual({ cur: 'c', pv: null });
-      expect(previewed()).toBe('b');
-      db.setConversations([conv('a', 0, 1), conv('b', 0, 5), conv('c', 0, 9)]);
-      expect(previewed()).toBe('a');
+      expect(current()).toBe('c');
+      db.setConversations([conv('a', 5, 0), conv('b', 2, 5), conv('c', 0, 9)]);
+      expect(current()).toBe('c');
     });
 
-    it('全屏里自己选别的会话，不改卡片的预览', () => {
-      openFromCard('b');
-      pickConv('c');
-      expect(sessState.get()).toEqual({ cur: 'c', pv: 'b' });
-    });
-
-    it('之后单击别的行能换预览', () => {
-      openFromCard('b');
-      pickPreview('c');
-      expect(previewed()).toBe('c');
-    });
-
-    it('定住的会话被删了：预览回到默认的', () => {
-      openFromCard('b');
-      db.remove('b');
-      dropGone();
-      expect(sessState.get().pv).toBeNull();
-      expect(previewed()).toBe('c');
-    });
-
-    it('没有会话时点卡片什么都不改', () => {
+    it('没有会话时什么都不记', () => {
       db.setConversations([]);
-      openPreviewed();
-      expect(sessState.get()).toEqual({ cur: null, pv: null });
+      recordCurrent(db.sorted());
+      expect(sessState.get()).toEqual({ cur: null, isNew: false });
+    });
+  });
+
+  describe('新对话', () => {
+    beforeEach(() => {
+      db.setConversations([conv('a', 0, 1), conv('b', 2, 5)]);
+      recordCurrent(db.sorted());
+    });
+
+    it('点「新对话」：没有当前会话，列表里没有选中的行；选过的会话记着，但不算选中', () => {
+      newConv();
+      expect(current()).toBeNull();
+      expect(currentConv()).toBeNull();
+      expect(sessState.get().cur).toBe('b');
+    });
+
+    it('写新对话时不把默认的记进状态', () => {
+      resetSessState();
+      newConv();
+      recordCurrent(db.sorted());
+      expect(sessState.get()).toEqual({ cur: null, isNew: true });
+    });
+
+    it('点列表里的一行、或发出第一句建好了会话：选中它，不再是新对话', () => {
+      newConv();
+      pickConv('a');
+      expect(current()).toBe('a');
+      expect(sessState.get().isNew).toBe(false);
+    });
+  });
+
+  describe('选中的会话不在了', () => {
+    it('忘掉，当前会话回到默认的', () => {
+      db.setConversations([conv('a', 0, 1), conv('b', 2, 5)]);
+      pickConv('a');
+      db.remove('a');
+      dropGone();
+      expect(sessState.get().cur).toBeNull();
+      expect(current()).toBe('b');
+    });
+
+    it('选中的还在时，数据整批换了也留着', () => {
+      db.setConversations([conv('a'), conv('b')]);
+      pickConv('b');
+      db.setConversations([conv('b'), conv('c')]);
+      dropGone();
+      expect(sessState.get().cur).toBe('b');
+    });
+
+    it('没选过会话时什么都不改，写新对话时也不动', () => {
+      dropGone();
+      expect(sessState.get()).toEqual({ cur: null, isNew: false });
+      newConv();
+      dropGone();
+      expect(sessState.get()).toEqual({ cur: null, isNew: true });
     });
   });
 });
