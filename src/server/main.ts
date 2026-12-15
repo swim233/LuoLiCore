@@ -31,6 +31,7 @@ import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
+import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
 import { createPluginHost } from './plugin-host/host.js';
 import { listPluginDirs } from './plugin-host/modules.js';
 import { createToolkit } from './plugin-host/toolkit.js';
@@ -40,7 +41,7 @@ import { relayChanges } from './relay.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
 import type { SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
-import { createSessions } from './sessions.js';
+import { createSessions, type Sessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createConnectionTest } from './settings/connection.js';
@@ -141,6 +142,12 @@ const pluginLogger: Logger = {
     ready.logger ? ready.logger.error(fields, msg) : earlyLogs.push((l) => l.error(fields, msg)),
 };
 
+// 挂到 ctx 上的核心服务模块（ADR-0030）底下的存储、任务、记忆比插件安装晚准备好：准备好时兑现（插件这之前调用的
+// 等它）。Telegram 前端启动以后才有
+let coreReady!: (access: CoreAccess) => void;
+const coreAccess = new Promise<CoreAccess>((resolve) => (coreReady = resolve));
+const pluginTelegram: { bot?: TelegramAccess } = {};
+
 // 插件的宿主：先找插件（导入模块、从 Config 推出插件的项，不跑 apply）。加载失败的不进表，各一行，和安装失败的
 // 一起在开始收请求之前打出
 const host = createPluginHost({
@@ -162,6 +169,8 @@ const host = createPluginHost({
   logger: pluginLogger,
   report: (line) => console.error(redact(line)),
   coreToolNames,
+  core: coreAccess,
+  telegram: () => pluginTelegram.bot,
 });
 const loadLines = await host.discover();
 
@@ -239,6 +248,60 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
   feeds,
   requester,
 };
+
+// 数据库、任务、记忆在插件安装之前准备好（ADR-0030）：插件的 apply 里就能经 ctx 读写会话、建任务、记记忆，不用等
+let storage: Storage;
+try {
+  mkdirSync(dirname(config.dbPath), { recursive: true });
+  storage = openSqliteStorage(config.dbPath);
+} catch (error) {
+  console.error(`打开数据库失败（${config.dbPath}）：${(error as Error).message}`);
+  process.exit(1);
+}
+
+// 网页面板自己的状态（下面打开）、把存储的写入推给面板的那一层（下面建）：都在插件安装以后才有。这之前的写入
+// 不推（还没有面板连着）
+let webState: WebState | undefined;
+const panel: { relay?: ReturnType<typeof relayChanges> } = {};
+// 包过一层的存储：写入以后经 relay 推给面板。Telegram 前端、会话管理、任务、记忆都用这一份
+const observed = observeStorage(storage, (change) => panel.relay?.onChange(change));
+
+// 会话管理要等工具箱（插件装好以后）才建：任务服务写事件时等它
+let sessionsReady!: (sessions: Sessions) => void;
+const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolve));
+
+// 任务（ADR-0010）：建、列出、改、取消，定时器。事件写进会话管理里的会话，任务的写入经包过的存储推给面板。
+// 到点交给会话所在平台的前端（网页会话在下面登记，Telegram 在它启动时登记）；定时器在所有前端都起来
+// 之后才开始。监听的引擎（ADR-0014）总是有：来源、动态存在 feeds.db，每次检查以后把监听任务的新样子
+// 推给面板；没有监听任务时它什么都不做
+const taskService = createTaskService({
+  storage: observed,
+  open: async (conversationId) => (await sessionsBuilt).open(conversationId),
+  openReady: sessionsBuilt,
+  logger,
+  monitors: {
+    layer: services.layer,
+    feeds: services.feeds,
+    notify: (task) =>
+      panel.relay?.onChange({
+        type: 'task',
+        conversationId: task.conversationId,
+        taskId: task.id,
+      }),
+  },
+});
+
+// 记忆（ADR-0019）：洛璃的三个工具和面板的接口都经过它，规矩（上限、重复、留底、撤销）在它里面。
+// 写入经包过的存储，记忆变了推 memory 事件
+const memoryService = createMemoryService({ storage: observed, logger });
+
+// 插件经 ctx 用的存储、任务、记忆（ADR-0030）。网页会话的标题在网页状态打开以后才有
+coreReady({
+  storage: observed,
+  tasks: taskService,
+  memories: memoryService,
+  webTitle: (conversationId) => webState?.title(conversationId),
+});
 
 // 插件：「已安装」开着的同时安装（跑 apply），最多等 10 秒就往下走，没装好的装好以后再出现。加载失败、这期间
 // 安装失败的一次列全
@@ -342,15 +405,6 @@ const serviceRows = () =>
     requestsToday: (name) => services.layer.requestsToday(name),
   });
 
-let storage: Storage;
-try {
-  mkdirSync(dirname(config.dbPath), { recursive: true });
-  storage = openSqliteStorage(config.dbPath);
-} catch (error) {
-  console.error(`打开数据库失败（${config.dbPath}）：${(error as Error).message}`);
-  process.exit(1);
-}
-
 const fileStore = openFileStore(config.filesDir);
 
 // 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），投递按会话所在的平台交给登记的投递方。
@@ -386,7 +440,6 @@ followRequestLog(settings, requestLogging);
 
 // 网页面板自己的状态（已读位置），只在开网页服务时打开。第一次建立时，现有会话以当时最后一条
 // 消息为已读；打不开时退出
-let webState: WebState | undefined;
 if (config.web) {
   const { dbPath } = config.web;
   try {
@@ -530,28 +583,8 @@ const views =
     monitorView: (task) => taskService.monitorView(task),
     ...(avatars ? { avatars } : {}),
   });
-const relay = views && events && relayChanges({ views, events, logger });
-const observed = relay ? observeStorage(storage, relay.onChange) : storage;
-
-// 任务（ADR-0010）：建、列出、改、取消，定时器。事件写进会话管理里的会话，任务的写入经包过的存储推给面板。
-// 到点交给会话所在平台的前端（网页会话在下面登记，Telegram 在它启动时登记）；定时器在所有前端都起来
-// 之后才开始。监听的引擎（ADR-0014）总是有：来源、动态存在 feeds.db，每次检查以后把监听任务的新样子
-// 推给面板；没有监听任务时它什么都不做
-const taskService = createTaskService({
-  storage: observed,
-  open: (conversationId) => sessions.open(conversationId),
-  logger,
-  monitors: {
-    layer: services.layer,
-    feeds: services.feeds,
-    notify: (task) =>
-      relay?.onChange({ type: 'task', conversationId: task.conversationId, taskId: task.id }),
-  },
-});
-
-// 记忆（ADR-0019）：洛璃的三个工具和面板的接口都经过它，规矩（上限、重复、留底、撤销）在它里面。
-// 写入经包过的存储，记忆变了推 memory 事件
-const memoryService = createMemoryService({ storage: observed, logger });
+const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
+panel.relay = relay;
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
 // 一次摘要开始时取当时的一份（连同此刻的工具清单，ADR-0023），分段的四项用到时现取（ADR-0016）。模型
@@ -575,6 +608,7 @@ const sessions = createSessions({
   logger,
 });
 sessions.onReply(live.listener);
+sessionsReady(sessions);
 
 // 网页会话与 CLI 会话的对话：发消息、排队与补回复、重试（只有网页）、中止。只在开网页服务时有
 const chats: Chats | undefined =
@@ -698,7 +732,12 @@ if (config.web && events && views) {
       closing: () => stopping,
     },
     // 插件的指令（CLI 用）
-    commands: { commands: host.commands, closing: () => stopping },
+    commands: {
+      commands: host.commands,
+      closing: () => stopping,
+      platformOf: async (conversationId) =>
+        (await storage.overview(conversationId, { textChars: 0 }))?.platform,
+    },
   });
   try {
     web = { events, listener: await listen(app, port), port };
@@ -723,6 +762,8 @@ if (config.telegram) {
       ...(avatars ? { avatars } : {}),
       commands: host.commands,
     });
+    // 插件经 ctx.telegram 发消息（ADR-0030）
+    pluginTelegram.bot = telegram.bot;
   } catch (error) {
     await fail(`Telegram 启动失败：${(error as Error).message}`, web);
   }

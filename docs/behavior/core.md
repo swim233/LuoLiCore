@@ -1,6 +1,6 @@
 # 核心
 
-格式说明里解释标签的那几行、三种回复排版的原文在 `.grill/forward-markdown/final.md`，`time` 带星期和三个用户名的四行在 `.grill/backlog/final.md`，用户逐字看过，要改先问。
+格式说明里解释标签的那几行、三种回复排版的原文在 `.grill/forward-markdown/final.md`，`time` 带星期和三个用户名的四行在 `.grill/backlog/final.md`，事件说明里和插件有关的三处（task 由你或插件创建、task-missed 由插件创建的告诉会话里的人、plugin 一种）在 `.handoff/cordis/step-6/dev-report.md`，用户逐字看过，要改先问。
 
 ## 回复
 

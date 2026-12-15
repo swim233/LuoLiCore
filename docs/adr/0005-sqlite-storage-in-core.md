@@ -102,7 +102,8 @@ CREATE TABLE tasks (
   created_at                 TEXT NOT NULL,     -- 建立时间（ISO，UTC）
   ended_at                   TEXT,              -- 完成或取消的时间（ISO，UTC）；进行中为空
   ref                        TEXT,              -- 表结构版本 7 加入：编号，6 位小写十六进制，全库不重复；每行都有，由程序保证
-  old_ref                    TEXT               -- 表结构版本 7 加入：升到版本 7 时已有的任务原来的编号（'t' 加 id）；之后新建的为空
+  old_ref                    TEXT,              -- 表结构版本 7 加入：升到版本 7 时已有的任务原来的编号（'t' 加 id）；之后新建的为空
+  source_plugin              TEXT               -- 表结构版本 9 加入（ADR-0030）：插件建的任务是插件名；别的为空
 );
 CREATE INDEX tasks_due          ON tasks(status, next_due_at); -- 要到点的、最近的到点
 CREATE INDEX tasks_conversation ON tasks(conversation_id, status);
@@ -116,7 +117,7 @@ CREATE TABLE memories (
   content         TEXT NOT NULL,        -- 内容
   created_at      TEXT NOT NULL,        -- 新增的时间（ISO，UTC）
   updated_at      TEXT NOT NULL,        -- 最后改动的时间（ISO，UTC）
-  created_by      TEXT NOT NULL,        -- 是谁写的：'assistant'（洛璃）| 'panel'（面板）| 'curate'（切段时的整理，ADR-0026）
+  created_by      TEXT NOT NULL,        -- 是谁写的：'assistant'（洛璃）| 'panel'（面板）| 'curate'（切段时的整理，ADR-0026）| 'plugin:插件名'（ADR-0030）
   updated_by      TEXT NOT NULL         -- 谁最后改的，取值同上
 );
 CREATE UNIQUE INDEX memories_ref ON memories(conversation_id, ref);
@@ -151,7 +152,7 @@ CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
 - 任务一个一行（ADR-0010），核心只存取：不调度、不检查限额与平台、不计算下次到点，这些在洛璃服务里。取消、完成的任务不删。
   - `schedule` 整条存 JSON，和消息的做法一样：时间有几种形状（一次性的 `{ kind: 'once', at }`；周期的 `daily`、`weekdays`、`weekly`（加 `weekday`，1 是周一，7 是周日）、`monthly`（加 `day`，1–31），都带 `time`（`HH:mm`，按服务器所在时区），可以带截止时刻 `until`），SQL 不按其中任何一项筛选，只有服务算下次到点时读它。第八阶段的监听任务（ADR-0014）是另一种 `kind`：`{ kind: 'monitor', monitor }`，`monitor` 是洛璃写的那份描述，整份放在这段 JSON 里（间隔、条件、处理方式都在里面），核心只当它是数据，校验在洛璃服务里。所以那一次没有加迁移。监听任务没有下次到点，`next_due_at` 为空，定时器取不到它；上次到点、到点次数照常记。来源、动态、每个监听任务看到了哪里不在这个库里，在洛璃服务的 `feeds.db`。
   - 要查的、会改的拆成列：状态、下次到点、上次到点、到点次数、结束时间。定时器只按「进行中 + 下次到点」查（`tasks_due`），面板与工具按会话查。
-  - 来源是建任务那次回复的触发者：发言人的 id 与名字（快照，和消息里的名字一样）、核心的消息 id 与平台消息 id。
+  - 来源是建任务那次回复的触发者：发言人的 id 与名字（快照，和消息里的名字一样）、核心的消息 id 与平台消息 id。插件经 `ctx.tasks` 建的（ADR-0030，版本 9）没有这样的消息：发言人的名字写插件名、消息 id 为空字符串（两列都是 NOT NULL，不为它改表），另在 `source_plugin` 记插件名。
   - 时间都是 ISO 的 UTC，写入时统一成 `toISOString` 的写法（含 `schedule` 里的 `at`、`until`）：到点按字符串比较，写法不一会比错。`schedule` 里的 `time` 是墙上时间，不换。
   - 编号（ADR-0019，版本 7）：新建时由存储随机生成，撞上已有的就重新生成，唯一索引兜底。升到版本 7 时给已有的每个任务（不管什么状态）各生成一个，并在 `old_ref` 记下它原来的写法；这一步迁移是一个函数，不是一句 SQL，和别的步一样在同一个事务里，中途出错整个不生效。整数 `id` 照旧是主键，日志、面板的接口、`feeds.db` 继续用它。
 - 记忆一条一行（ADR-0019），核心只存取：不检查条数的上限、内容的长度、有没有重复的内容，这些规矩在洛璃服务里。

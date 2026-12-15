@@ -84,9 +84,16 @@ export type DueTask = {
   ref: string;
   action: string;
   platformMessageId?: string;
-  event?: 'monitor' | 'monitor-failed';
+  /**
+   * plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030，见 pluginEvent）：id 是 0、ref 是空的，action 是
+   * 正文的开头
+   */
+  event?: 'monitor' | 'monitor-failed' | 'plugin';
   decide?: true;
 };
+
+/** 插件写的事件正文最多多少个字（按码点数） */
+export const maxPluginEventChars = 4000;
 
 /**
  * 交给前端的一次到点：这个会话有任务到点了，事件已经写进去，前端当作一次触发。同一个会话同时到点的
@@ -184,10 +191,16 @@ export function createTaskService({
   waitMs = maxWaitMs,
   maxActive = maxActiveTasks,
   monitors,
+  openReady,
 }: {
   storage: Storage;
   /** 打开会话（会话管理的 open），写事件用 */
   open: (conversationId: string) => Promise<Pick<Conversation, 'append'>>;
+  /**
+   * open 能用了时兑现（核心服务里会话管理在插件装好以后才建，ADR-0030）。插件写事件先在那一串外面等它，不让排在
+   * 后面的建任务、取消任务跟着等。不给时当作已经能用
+   */
+  openReady?: Promise<unknown>;
   logger: Logger;
   clock?: Clock;
   lateMs?: number;
@@ -568,6 +581,108 @@ export function createTaskService({
       });
     },
 
+    /**
+     * 插件建定时任务（ADR-0030，ctx.tasks）：会话、做什么、时间、限额的检查同 create（CLI 会话不能建），只是没有
+     * 触发的人：记作由这个插件创建（plugin；source 的发言人写插件名，消息 id 为空）。不建监听任务。
+     * 另照到点的规矩先问前端收不收（移出白名单的群不收）；开始盯着到点以后（前端都起来了），这个平台没有到点的入口
+     * （没启动的 Telegram、没开网页服务时的网页会话）也不建：建了也触发不了。启动过程中（插件的 apply 里）前端还没
+     * 起来，到点入口和白名单都不查：问收不收的那一步本身就回「收」（没登记入口的平台算收）。这样建下的任务到点时照
+     * 到点的规矩再问一次，不收的那时取消
+     */
+    createByPlugin(
+      input: ScheduleInput & { conversationId: string; plugin: string; action: string },
+    ): Promise<Created | Failure> {
+      return exclusive(async () => {
+        const rejected = await checkConversation(input.conversationId);
+        if (rejected) return rejected;
+        const { conversationId, plugin } = input;
+        const platform = (await storage.overview(conversationId))?.platform;
+        if (started && (platform === undefined || !entrances.has(platform))) {
+          return fail('此会话不接收任务');
+        }
+        if (!(await accepts(conversationId))) return fail('此会话不接收任务');
+        const action = checkAction(input.action);
+        if (!action.ok) return action;
+        const timing = scheduleFrom(input, clock.now());
+        if (!timing.ok) return timing;
+        const active = await storage.listTasks({ conversationId, status: 'active' });
+        if (active.length >= maxActive) return fail('此会话的任务已达上限，请先取消几个');
+        const task = await storage.createTask({
+          conversationId,
+          action: action.text,
+          schedule: timing.schedule,
+          source: { author: { name: plugin }, messageId: '' },
+          plugin,
+          nextDueAt: timing.next.toISOString(),
+          createdAt: clock.now().toISOString(),
+        });
+        logger.info(
+          { taskId: task.id, conversationId, kind: task.schedule.kind, plugin },
+          'task.created',
+        );
+        rearm();
+        return { ok: true, task };
+      });
+    },
+
+    /** 插件取消任务（ADR-0030）：找的规矩同 cancelIn，日志记是哪个插件 */
+    cancelByPlugin(
+      conversationId: string,
+      ref: string,
+      plugin: string,
+    ): Promise<{ ok: true; task: Task } | Failure> {
+      return exclusive(async () => {
+        const found = await findIn(conversationId, ref);
+        if (!found.ok) return found;
+        return { ok: true, task: await end(found.task, `plugin:${plugin}`) };
+      });
+    },
+
+    /**
+     * 插件往会话里写一条事件（ADR-0030，ctx.sessions）：正文开头写明来自哪个插件。照到点的规矩先问会话所在平台的
+     * 前端收不收（不收的不写）；reply 时写完交给前端当作一次触发（和任务到点走同一条路），这个平台没有入口（CLI
+     * 会话、没启动的 Telegram）时不写。text 已经去掉首尾空白、不为空
+     */
+    async pluginEvent({
+      conversationId,
+      plugin,
+      text,
+      reply,
+    }: {
+      conversationId: string;
+      plugin: string;
+      text: string;
+      reply: boolean;
+    }): Promise<{ ok: true } | Failure> {
+      // 会话管理还没建好时在串外等：串里等会把后面的建任务、取消任务一起拖住
+      await openReady;
+      return exclusive(async () => {
+        const overview = await storage.overview(conversationId);
+        if (!overview) return fail('会话不存在');
+        if (reply && !entrances.has(overview.platform)) return fail('此会话无法触发回复');
+        if (!(await accepts(conversationId))) return fail('此会话不接收事件');
+        let seq: number | undefined;
+        try {
+          const message = await (
+            await open(conversationId)
+          ).append({ event: { type: 'plugin', plugin }, text: `来自插件 ${plugin}：${text}` });
+          seq = (await (await storage.openConversation(conversationId)).entry(message.id))?.seq;
+        } catch (error) {
+          logger.error(
+            { conversationId, plugin, error: describeError(error) },
+            'task.plugin_event_failed',
+          );
+          return fail('事件写入失败');
+        }
+        logger.info({ conversationId, plugin, reply }, 'task.plugin_event');
+        if (reply) {
+          const head = [...text.split('\n', 1)[0]!].slice(0, maxActionChars).join('');
+          await deliver(conversationId, [{ id: 0, ref: '', action: head, event: 'plugin' }], seq);
+        }
+        return { ok: true };
+      });
+    },
+
     /** 这个会话进行中的任务，按建立先后 */
     async list(conversationId: string | undefined): Promise<{ ok: true; tasks: Task[] } | Failure> {
       const rejected = await checkConversation(conversationId);
@@ -763,7 +878,7 @@ export function createTaskService({
    */
   async function end(
     task: Task,
-    by: 'tool' | 'panel' | 'timer',
+    by: 'tool' | 'panel' | 'timer' | `plugin:${string}`,
     reason?: 'not_accepted',
   ): Promise<Task> {
     const ended = await storage.updateTask(task.id, {
@@ -1116,6 +1231,14 @@ export function personOf(author: Trigger['author']): string {
 }
 
 /**
+ * 任务是谁让建的，接在「由」后面：人是 personOf，插件建的（ADR-0030）是「插件 {插件名} 」（后面带一个空格，
+ * 接「于」「创建」时和拉丁字母的插件名隔开）
+ */
+export function creatorOf(task: Pick<Task, 'source' | 'plugin'>): string {
+  return task.plugin === undefined ? personOf(task.source.author) : `插件 ${task.plugin} `;
+}
+
+/**
  * 谁让建的：触发这次回复的消息里挑一条。只有一个人时就是他最后那条；几个人一起触发时看 requestedBy
  * （uid，没有 uid 时写名字），没写或对不上时说明怎么写
  */
@@ -1157,7 +1280,7 @@ export function dueText(task: Task, now: Date): string {
     task.schedule.kind === 'once'
       ? '一次性任务'
       : `周期任务（${describeSchedule(task.schedule, now)}）`;
-  return `任务触发：${clause(task.action)}。由${personOf(task.source.author)}于 ${formatShort(new Date(task.createdAt))} 创建，${kind}。`;
+  return `任务触发：${clause(task.action)}。由${creatorOf(task)}于 ${formatShort(new Date(task.createdAt))} 创建，${kind}。`;
 }
 
 /**

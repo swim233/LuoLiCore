@@ -6,6 +6,7 @@
 // src/plugin-test-api.ts
 import type {} from 'cordis';
 import type { Logger, ToolDefinition, ToolQuota, ToolSettingValue } from './core/index.js';
+import type { Requester } from './net/index.js';
 
 export {
   defineTool,
@@ -266,6 +267,218 @@ export interface CommandRegistry {
   register(name: string, command: PluginCommand): () => void;
 }
 
+// ─── 核心服务的模块（ADR-0030）───────────────────────────────────────────────────
+// 核心服务把自己的八个模块各包一层薄的接口挂在 ctx 上：插件在 inject 里写了模块名才能用（没写时调用抛错）。规矩
+// 同底下的模块（上限、白名单、CLI 会话不能创建任务等），不为插件放宽。没成的返回 { ok: false, error }，error 是
+// 一句原因；参数的类型不对时也是（「time 须为字符串」），没有返回失败的口子的方法（只读的）抛错。不是插件、未在
+// inject 中声明时抛错；插件卸载、重新加载时，宿主等着做完的调用照常能用，撤掉以后再调抛错。经模块写下的事件、
+// 任务、记忆记明来自哪个插件，日志带插件名。插件读不到密钥（模型的 API key、Bot token、插件和服务的凭据）。
+// 插件安装时存储、任务、记忆已经准备好；会话管理（写事件要用）在插件装好以后才建，这之前写事件的等它，Telegram
+// 也在插件装好以后才启动
+
+/** 经模块做的一件事的结果：没成时 error 是一句原因 */
+export type ModuleResult<T extends object = object> =
+  ({ ok: true } & T) | { ok: false; error: string };
+
+/** 一个会话的概况 */
+export type ConversationInfo = {
+  readonly id: string;
+  /** telegram、web、cli */
+  readonly platform: string;
+  /** 标题：Telegram 群的群名、网页会话的标题；没有时没有 */
+  readonly title?: string;
+  /** Telegram 的聊天 id（群是负数，私聊是对方的用户 id）；别的平台没有 */
+  readonly chatId?: string;
+  /** 消息条数（含事件） */
+  readonly messages: number;
+  /** 段数 */
+  readonly segments: number;
+  /** 建立的时间（ISO） */
+  readonly createdAt: string;
+  /** 最后一条消息的时间（ISO）；没有消息时没有 */
+  readonly lastMessageAt?: string;
+};
+
+/** 会话里的一条消息（给插件看的样子） */
+export type ConversationMessage = {
+  /** 序号：往前翻时 before 填最早那条的序号 */
+  readonly seq: number;
+  /** user：人发的；assistant：她的回复；event：事件（任务触发、插件写的等） */
+  readonly kind: 'user' | 'assistant' | 'event';
+  /** 人发的才有：发言人当时的显示名，有时有 id（不变）、用户名 */
+  readonly author?: { readonly name: string; readonly id?: string; readonly username?: string };
+  /** 事件才有：事件的类型（task、task-missed、monitor、monitor-failed、plugin） */
+  readonly event?: string;
+  /**
+   * 文字：各段按顺序用换行连起来。图片写成「[图片]」、别的文件写成「[文件]」；她的回复只有文字，工具调用不给
+   */
+  readonly text: string;
+  /** 时间（ISO） */
+  readonly createdAt: string;
+};
+
+/** 一页消息：按序号升序；hasMore 说明更早的还有没有 */
+export type ConversationMessages = {
+  readonly messages: readonly ConversationMessage[];
+  readonly hasMore: boolean;
+};
+
+/** ctx.conversations：读会话（只读） */
+export interface ConversationsModule {
+  /** 一个会话的概况；没有这个会话时是 undefined */
+  get(conversationId: string): Promise<ConversationInfo | undefined>;
+  /** 全部会话的概况，按建立的先后；给了 platform 时只要这个平台的 */
+  list(options?: { platform?: string }): Promise<ConversationInfo[]>;
+  /**
+   * 一个会话的消息，从最新的往前翻：before 给了时只要序号小于它的；limit 默认 50，最多 200（超出按 200，小于 1
+   * 按 1）。没有这个会话时是 undefined
+   */
+  messages(
+    conversationId: string,
+    options?: { before?: number; limit?: number },
+  ): Promise<ConversationMessages | undefined>;
+}
+
+/** ctx.sessions：往会话里写事件 */
+export interface SessionsModule {
+  /**
+   * 往会话里写一条事件（同任务触发的事件，正文开头是「来自插件 {插件名}：」），text 去掉首尾空白以后不能为空，
+   * 最多 4000 个字。reply 时写完让她回一次（和任务触发走同一条路）。会话所在平台的前端不收（如 Telegram 的群
+   * 已移出白名单）时不写；reply 时会话所在的平台须能触发回复（CLI 会话、未启动的 Telegram 不能）。
+   * 核心服务启动时会话管理在插件装好以后才建：apply 里等它会拖住启动
+   */
+  event(conversationId: string, text: string, options?: { reply?: boolean }): Promise<ModuleResult>;
+}
+
+/** 给插件看的一个任务 */
+export type PluginTask = {
+  /** 编号，如 #a3f9c2 */
+  readonly ref: string;
+  /** 触发时做什么 */
+  readonly action: string;
+  readonly kind: 'once' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'monitor';
+  /** 时间写成的人话（同列出任务），如「每天 08:00」 */
+  readonly schedule: string;
+  /** 下次触发的时间（ISO）；监听任务没有 */
+  readonly nextDueAt?: string;
+  /** 由谁创建：发言人的显示名，插件创建的是「插件 {插件名}」 */
+  readonly createdBy: string;
+  /** 由插件创建时是插件名 */
+  readonly plugin?: string;
+  readonly createdAt: string;
+};
+
+/** 创建定时任务：写法同创建任务的工具 */
+export type PluginTaskInput = {
+  /** 触发时做什么，一句话，最多 200 个字 */
+  readonly action: string;
+  readonly kind: 'once' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
+  /** once：本地时刻 YYYY-MM-DD HH:mm */
+  readonly at?: string;
+  /** 周期的：HH:mm */
+  readonly time?: string;
+  /** weekly：1–7，1 是周一 */
+  readonly weekday?: number;
+  /** monthly：1–31 */
+  readonly day?: number;
+  /** 周期的，可选：截止的日期 YYYY-MM-DD，含这一天 */
+  readonly until?: string;
+};
+
+/** ctx.tasks：一个会话的任务 */
+export interface TasksModule {
+  /** 这个会话进行中的任务，按创建的先后（CLI 会话照常列出，没有任务） */
+  list(conversationId: string): Promise<ModuleResult<{ tasks: PluginTask[] }>>;
+  /**
+   * 创建定时任务，记作由本插件创建。检查同创建任务的工具：会话须存在、不是 CLI 会话，每个会话最多 20 个进行中的
+   * 任务，时间的写法。另照触发的规矩问会话所在平台的前端收不收（移出白名单的群、未启动的 Telegram 不建）。不能
+   * 创建监听任务
+   */
+  create(
+    conversationId: string,
+    input: PluginTaskInput,
+  ): Promise<ModuleResult<{ task: PluginTask }>>;
+  /** 取消这个会话进行中的一个任务（ref 如 #a3f9c2）。别的会话的任务算不存在 */
+  cancel(conversationId: string, ref: string): Promise<ModuleResult<{ task: PluginTask }>>;
+}
+
+/** 给插件看的一条记忆 */
+export type PluginMemory = {
+  /** 编号，如 #a3f9c2 */
+  readonly ref: string;
+  readonly content: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** 是谁写的：assistant（她）、panel（面板）、curate（切段时的整理）、plugin:插件名 */
+  readonly createdBy: string;
+};
+
+/** ctx.memories：一个会话的记忆。记忆功能关着（LUOLI_MEMORY）时都返回失败 */
+export interface MemoriesModule {
+  /** 这个会话的全部记忆，按新增的先后 */
+  list(conversationId: string): Promise<ModuleResult<{ memories: PluginMemory[] }>>;
+  /**
+   * 新增一条，记作由本插件新增。检查同记忆的工具：内容整理以后不能为空、最多 200 个字，每个会话最多 100 条，内容
+   * 相同的不重复记，成对的日期和星期要对得上
+   */
+  add(conversationId: string, content: string): Promise<ModuleResult<{ memory: PluginMemory }>>;
+}
+
+/** ctx.feeds：读监听任务保存的条目（只读，不发请求） */
+export interface FeedsModule {
+  /**
+   * 读这个会话的一个监听任务（task 如 #a3f9c2）保存的条目，结果同 read_feed 的文字（由新到旧，按任务现在的监听
+   * 范围过滤）。limit 是 1 到 20 条，默认 10；before 给了时只要序号小于它的。别的会话的任务算不存在
+   */
+  read(
+    conversationId: string,
+    task: string,
+    options?: { limit?: number; before?: number },
+  ): Promise<ModuleResult<{ text: string }>>;
+}
+
+/** 核心服务自己的一项设置的值 */
+export type CoreSettingValue = string | number | boolean | readonly string[] | undefined;
+
+/** ctx.settings：读核心服务自己的设置（只读）。密钥（LUOLI_API_KEY）读不到；插件自己的项从 apply 的 config 拿 */
+export interface SettingsModule {
+  /** 一项此刻的值；密钥、不是核心服务自己的项是 undefined */
+  get(name: string): CoreSettingValue;
+  /** 能读的各项此刻的值 */
+  values(): Readonly<Record<string, CoreSettingValue>>;
+  /**
+   * 设置修改成功以后调用 listener，changed 是值变了的、能读的项；只有密钥、插件的项变了时不调用。插件卸载时自动
+   * 撤掉。返回撤销的函数
+   */
+  subscribe(listener: (change: { readonly changed: readonly string[] }) => void): () => void;
+}
+
+/** ctx.http：安全请求 */
+export interface HttpModule {
+  /**
+   * 创建一个请求器（同 createRequester：不连内网、本机的地址）。插件卸载时自动关闭。每调一次新建一个（连接池各自
+   * 一份，卸载时才关）：在 apply 里建一个，反复用
+   */
+  requester(): Requester;
+}
+
+/** ctx.telegram：经 bot 往白名单里的群、私聊发消息。发出的消息不进历史，她看不到 */
+export interface TelegramModule {
+  /**
+   * 发一段文字，排版同她的回复（富文本的开关照旧，长的分成几条）；replyTo 是这个聊天里要回复（引用）的那条
+   * 消息的 id。返回发出的各条消息的 id。chatId 是群的 id（负数）或私聊对方的用户 id，须在白名单中
+   */
+  send(
+    chatId: string | number,
+    text: string,
+    options?: { replyTo?: number },
+  ): Promise<ModuleResult<{ messageIds: number[] }>>;
+  /** 把本插件经 send 发出的一条消息换成 text（纯文本）。仅本次启动后发出的 */
+  edit(chatId: string | number, messageId: number, text: string): Promise<ModuleResult>;
+  /** 删掉本插件经 send 发出的一条消息。仅本次启动后发出的 */
+  delete(chatId: string | number, messageId: number): Promise<ModuleResult>;
+}
+
 declare module 'cordis' {
   interface Context {
     tools: ToolRegistry;
@@ -273,5 +486,13 @@ declare module 'cordis' {
     quotas: QuotaRegistry;
     statuses: StatusRegistry;
     commands: CommandRegistry;
+    conversations: ConversationsModule;
+    sessions: SessionsModule;
+    tasks: TasksModule;
+    memories: MemoriesModule;
+    feeds: FeedsModule;
+    settings: SettingsModule;
+    http: HttpModule;
+    telegram: TelegramModule;
   }
 }

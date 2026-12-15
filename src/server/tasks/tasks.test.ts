@@ -1195,11 +1195,11 @@ describe('定时器', () => {
     await sleep(50);
 
     expect(model.doStreamCalls).toHaveLength(1);
-    expect((await s.messages(id)).map((m) => m.metadata?.event?.taskId ?? m.role)).toEqual([
-      1,
-      2,
-      'assistant',
-    ]);
+    const taskOf = (m: Awaited<ReturnType<typeof s.messages>>[number]) => {
+      const event = m.metadata?.event;
+      return event && event.type !== 'plugin' ? event.taskId : m.role;
+    };
+    expect((await s.messages(id)).map(taskOf)).toEqual([1, 2, 'assistant']);
     expect(s.lives().find((event) => event.type === 'start')).toMatchObject({
       tasks: [
         { id: 1, ref: '#a00001' },

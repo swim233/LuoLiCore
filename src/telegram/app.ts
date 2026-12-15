@@ -141,9 +141,12 @@ export async function startTelegram({
       // 斜体，压缩、清空提示的格式）的另走 postTextMessage：文字原样发出，offset 才对得上
       send: async (target, text, replyTo, entities) => {
         const quoted = replyTo === undefined ? undefined : String(replyTo);
-        if (entities) await adapter.postTextMessage(threadId(target), text, entities, quoted);
-        else if (quoted === undefined) await adapter.postMessage(threadId(target), text);
-        else await adapter.reply(threadId(target), quoted, text);
+        if (entities) return adapter.postTextMessage(threadId(target), text, entities, quoted);
+        const sent =
+          quoted === undefined
+            ? await adapter.postMessage(threadId(target), text)
+            : await adapter.reply(threadId(target), quoted, text);
+        return sent.raw.message_id;
       },
       sendRich: (target, message, replyTo) =>
         adapter.postRichMessage(
@@ -157,6 +160,8 @@ export async function startTelegram({
           ...(replyTo === undefined ? {} : { replyTo: String(replyTo) }),
           ...(signal ? { signal } : {}),
         }),
+      editText: (chatId, messageId, text) => adapter.editText(chatId, messageId, text),
+      remove: (chatId, messageId) => adapter.deleteOwn(chatId, messageId),
       chatAction: (target, action) =>
         action === 'typing'
           ? adapter.startTyping(threadId(target))

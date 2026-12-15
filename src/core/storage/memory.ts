@@ -474,7 +474,7 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       const { conversationId, call, endedMs } = latest;
       return { conversationId, replyId: call.replyId, endedAt: new Date(endedMs).toISOString() };
     },
-    async createTask({ conversationId, action, schedule, source, nextDueAt, createdAt }) {
+    async createTask({ conversationId, action, schedule, source, plugin, nextDueAt, createdAt }) {
       if (!conversations.has(conversationId)) throw new Error(`会话 ${conversationId} 不存在`);
       // 与 SQLite 一样：时间先换成同一种写法，schedule 经过一次 JSON；都合法了才生成编号
       const normalized = {
@@ -492,6 +492,7 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
         conversationId,
         action,
         source: taskSource(source),
+        ...(plugin === undefined ? {} : { plugin }),
         status: 'active',
         dueCount: 0,
         ...normalized,

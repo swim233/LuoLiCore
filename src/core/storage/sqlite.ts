@@ -219,6 +219,10 @@ CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
   `
 ALTER TABLE memory_backups ADD COLUMN changed_by TEXT NOT NULL DEFAULT 'assistant';
 `,
+  // 插件建的任务（ADR-0030）：记下是哪个插件
+  `
+ALTER TABLE tasks ADD COLUMN source_plugin TEXT;
+`,
 ];
 
 const schemaVersion = migrations.length;
@@ -410,8 +414,9 @@ export function openSqliteStorage(
   const insertTask = db.prepare(
     `INSERT INTO tasks
        (conversation_id, action, schedule, source_author_id, source_author_name,
-        source_message_id, source_platform_message_id, status, next_due_at, created_at, ref)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+        source_message_id, source_platform_message_id, status, next_due_at, created_at, ref,
+        source_plugin)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
      RETURNING *`,
   );
   const taskById = db.prepare('SELECT * FROM tasks WHERE id = ?');
@@ -793,7 +798,7 @@ export function openSqliteStorage(
         endedAt: endOf(String(row.started_at), Number(row.duration_ms)),
       };
     },
-    async createTask({ conversationId, action, schedule, source, nextDueAt, createdAt }) {
+    async createTask({ conversationId, action, schedule, source, plugin, nextDueAt, createdAt }) {
       // 外键也会拦，这里先查，报错与内存存储一致
       ensureConversation(conversationId);
       const scheduleJson = JSON.stringify(normalizeSchedule(schedule));
@@ -815,6 +820,7 @@ export function openSqliteStorage(
         next,
         created,
         ref,
+        plugin ?? null,
       );
       return task(row!);
     },
@@ -1154,6 +1160,7 @@ function task(row: Record<string, unknown>): Task {
   const lastDueAt = optional(row.last_due_at);
   const endedAt = optional(row.ended_at);
   const oldRef = optional(row.old_ref);
+  const plugin = optional(row.source_plugin);
   return {
     id: Number(row.id),
     ref: String(row.ref),
@@ -1166,6 +1173,7 @@ function task(row: Record<string, unknown>): Task {
       messageId: String(row.source_message_id),
       platformMessageId: optional(row.source_platform_message_id),
     }),
+    ...(plugin === undefined ? {} : { plugin }),
     status: String(row.status) as TaskStatus,
     ...(nextDueAt === undefined ? {} : { nextDueAt }),
     ...(lastDueAt === undefined ? {} : { lastDueAt }),

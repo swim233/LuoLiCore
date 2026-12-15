@@ -640,7 +640,16 @@ export async function testService({
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => leaving,
     },
-    ...(commands ? { commands: { commands, closing: () => leaving } } : {}),
+    ...(commands
+      ? {
+          commands: {
+            commands,
+            closing: () => leaving,
+            platformOf: async (conversationId: string) =>
+              (await storage.overview(conversationId, { textChars: 0 }))?.platform,
+          },
+        }
+      : {}),
     chatHeartbeat: heartbeat,
   });
   const request = (path: string, init: RequestInit = {}) =>

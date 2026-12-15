@@ -60,19 +60,25 @@ export type Sender = {
    * 发一条纯文本的普通消息；replyTo 为被引用消息的 id。被引用的消息不在了（删了、id 不对）时
    * 照样发出，只是不带引用（适配器带上 allow_sending_without_reply）。
    * entities 是文字里的格式标记（尾部的斜体；压缩、清空提示里的加粗、行内代码、斜体），offset、length
-   * 对着 text 原样算；有它时文字要原样发出，不能被改动。没有时和以前一样
+   * 对着 text 原样算；有它时文字要原样发出，不能被改动。没有时和以前一样。
+   * 返回发出的那条消息的 id（拿得到时；插件经 ctx.telegram 发的要靠它编辑、删除）
    */
   send(
     target: ChatTarget,
     text: string,
     replyTo?: number,
     entities?: readonly MessageEntity[],
-  ): Promise<void>;
+  ): Promise<number | void>;
   /**
    * 发一条富文本消息（sendRichMessage），引用的规则同 send。服务端不认识这个接口、Telegram 拒收
-   * 这一条时抛 RichMessageError（unsupported、rejected），由调用方改发普通消息；别的失败原样抛出
+   * 这一条时抛 RichMessageError（unsupported、rejected），由调用方改发普通消息；别的失败原样抛出。
+   * 返回同 send
    */
-  sendRich(target: ChatTarget, message: InputRichMessage, replyTo?: number): Promise<void>;
+  sendRich(target: ChatTarget, message: InputRichMessage, replyTo?: number): Promise<number | void>;
+  /** 把 bot 发过的一条消息的文字换成 text（纯文本，插件用，ADR-0030）；失败时抛错 */
+  editText?(chatId: string, messageId: number, text: string): Promise<void>;
+  /** 删掉 bot 发过的一条消息（插件用，ADR-0030）；失败时抛错 */
+  remove?(chatId: string, messageId: number): Promise<void>;
   /**
    * 显示发送的状态（sendChatAction），如发文件时的 upload_photo（ADR-0024）。没有时只显示「正在输入」
    */
@@ -112,7 +118,8 @@ export type RoundTask = {
   id: number;
   ref: string;
   action: string;
-  event?: 'monitor' | 'monitor-failed';
+  /** plugin：插件写了一条事件、要她回一次（ADR-0030），不是任务 */
+  event?: 'monitor' | 'monitor-failed' | 'plugin';
   decide?: true;
 };
 
@@ -296,6 +303,9 @@ type Session = {
   /** 正在执行的那条指令结束时兑现 */
   running?: Promise<void>;
 };
+
+/** 插件经 ctx.telegram 发、编辑、删除没成的原因：正在关闭、不在白名单、Telegram 那边失败（ADR-0030） */
+export type PluginSendFailure = 'closing' | 'not-allowed' | 'failed';
 
 /** 插件的指令（ADR-0030，核心服务的插件宿主给；见 parsePluginCommand） */
 export type TelegramPluginCommands = {
@@ -1368,14 +1378,19 @@ export function createTelegramBot({
   async function deliver(
     target: ChatTarget,
     piece: RichPiece,
-    { replyTo, footer, fields }: { replyTo?: number; footer?: string; fields: object },
+    {
+      replyTo,
+      footer,
+      fields,
+      ids,
+    }: { replyTo?: number; footer?: string; fields: object; ids?: number[] },
   ): Promise<boolean> {
     const blocks = piece.rich;
     if (blocks) {
-      const tried = await tryRich(target, () => richMessage(blocks, footer), replyTo, fields);
+      const tried = await tryRich(target, () => richMessage(blocks, footer), replyTo, fields, ids);
       if (tried !== 'plain') return tried === 'sent';
     }
-    return sendPlain(target, piece.raw, { replyTo, footer, fields });
+    return sendPlain(target, piece.raw, { replyTo, footer, fields, ids });
   }
 
   /**
@@ -1391,10 +1406,12 @@ export function createTelegramBot({
     message: () => InputRichMessage,
     replyTo: number | undefined,
     fields: object,
+    ids?: number[],
   ): Promise<'sent' | 'failed' | 'plain'> {
     if (!richAvailable()) return 'plain';
     try {
-      await sender.sendRich(target, message(), replyTo);
+      const id = await sender.sendRich(target, message(), replyTo);
+      if (ids && typeof id === 'number') ids.push(id);
       return 'sent';
     } catch (error) {
       if (!(error instanceof RichMessageError)) {
@@ -1438,14 +1455,19 @@ export function createTelegramBot({
   async function sendPlain(
     target: ChatTarget,
     text: string,
-    { replyTo, footer, fields }: { replyTo?: number; footer?: string; fields: object },
+    {
+      replyTo,
+      footer,
+      fields,
+      ids,
+    }: { replyTo?: number; footer?: string; fields: object; ids?: number[] },
   ): Promise<boolean> {
     const chunks = splitMessage(text).filter((chunk) => chunk.trim());
     for (const [index, chunk] of chunks.entries()) {
       const quoted = index === 0 ? replyTo : undefined;
       const last = index === chunks.length - 1;
       if (!last || footer === undefined) {
-        if (!(await send(target, chunk, quoted, fields))) return false;
+        if (!(await send(target, chunk, quoted, fields, undefined, ids))) return false;
         continue;
       }
       const withFooter = plainWithFooter(chunk, footer);
@@ -1469,10 +1491,13 @@ export function createTelegramBot({
     replyTo: number | undefined,
     fields: object,
     entities?: readonly MessageEntity[],
+    ids?: number[],
   ): Promise<boolean> {
     try {
-      if (entities) await sender.send(target, text, replyTo, entities);
-      else await sender.send(target, text, replyTo);
+      const id = entities
+        ? await sender.send(target, text, replyTo, entities)
+        : await sender.send(target, text, replyTo);
+      if (ids && typeof id === 'number') ids.push(id);
       return true;
     } catch (error) {
       sendFailed('sendMessage', error, fields);
@@ -1724,6 +1749,68 @@ export function createTelegramBot({
      */
     settingsChanged(): void {
       current();
+    },
+
+    /**
+     * 插件经 ctx.telegram 发一段文字（ADR-0030）：照她的回复排版（见 piecesOf，富文本的开关照旧），第一条引用
+     * replyTo。只对白名单里的群和私聊（照此刻的设置）；正在关闭时不发。不进历史，她看不到。返回发出的消息 id
+     * （按先后；拿不到 id 的不在里面）；第一条就没发出时失败。日志同发送失败，不记正文
+     */
+    async post(
+      chatId: string,
+      text: string,
+      replyTo?: number,
+    ): Promise<{ ok: true; messageIds: number[] } | { ok: false; reason: PluginSendFailure }> {
+      if (closing) return { ok: false, reason: 'closing' };
+      if (!isAllowedChat(chatId, current())) return { ok: false, reason: 'not-allowed' };
+      const ids: number[] = [];
+      const fields = { chatId, from: 'plugin' };
+      let sent = 0;
+      for (const [index, piece] of piecesOf(text).entries()) {
+        const done = await deliver({ chatId: Number(chatId) }, piece, {
+          replyTo: index === 0 ? replyTo : undefined,
+          fields,
+          ids,
+        });
+        if (!done) break;
+        sent++;
+      }
+      return sent > 0 ? { ok: true, messageIds: ids } : { ok: false, reason: 'failed' };
+    },
+
+    /** 插件经 ctx.telegram 编辑 bot 发过的一条消息（纯文本，ADR-0030）：白名单、关闭的规矩同 post */
+    async editText(
+      chatId: string,
+      messageId: number,
+      text: string,
+    ): Promise<{ ok: true } | { ok: false; reason: PluginSendFailure }> {
+      if (closing) return { ok: false, reason: 'closing' };
+      if (!isAllowedChat(chatId, current())) return { ok: false, reason: 'not-allowed' };
+      if (!sender.editText) return { ok: false, reason: 'failed' };
+      try {
+        await sender.editText(chatId, messageId, text);
+        return { ok: true };
+      } catch (error) {
+        sendFailed('editMessageText', error, { chatId, from: 'plugin' });
+        return { ok: false, reason: 'failed' };
+      }
+    },
+
+    /** 插件经 ctx.telegram 删掉 bot 发过的一条消息（ADR-0030）：白名单、关闭的规矩同 post */
+    async remove(
+      chatId: string,
+      messageId: number,
+    ): Promise<{ ok: true } | { ok: false; reason: PluginSendFailure }> {
+      if (closing) return { ok: false, reason: 'closing' };
+      if (!isAllowedChat(chatId, current())) return { ok: false, reason: 'not-allowed' };
+      if (!sender.remove) return { ok: false, reason: 'failed' };
+      try {
+        await sender.remove(chatId, messageId);
+        return { ok: true };
+      } catch (error) {
+        sendFailed('deleteMessage', error, { chatId, from: 'plugin' });
+        return { ok: false, reason: 'failed' };
+      }
     },
 
     /** 等待中与回复中的、排着的指令都结束（测试用） */

@@ -8,7 +8,14 @@ import {
   type Storage,
 } from '../../core/index.js';
 import { dateMismatches, type DateMismatch } from './dates.js';
-import { backupDays, checksDates, keepsBackup, limitsPerReply, memoryLimits } from './rules.js';
+import {
+  actorKind,
+  backupDays,
+  checksDates,
+  keepsBackup,
+  limitsPerReply,
+  memoryLimits,
+} from './rules.js';
 import { createUndoTokens } from './undo.js';
 
 // 记忆的服务（ADR-0019）：记忆的规矩都在这里，洛璃的三个工具和面板的接口都经过它。它在核心的存储上面
@@ -115,6 +122,11 @@ export type MemoryService = {
    * 日志）。signal 同 assistant
    */
   curate(run: { replyId: string; signal?: AbortSignal }): MemoryEditor;
+  /**
+   * 插件经 ctx.memories 新增（ADR-0030）：是谁写的记成 `plugin:插件名`；日期和星期照样核对、内容相同的照样拒绝；
+   * 不在回复里，不受一次回复的上限管，只受每个会话的条数上限管。只能新增
+   */
+  plugin(name: string): Pick<MemoryEditor, 'add'>;
   /** 面板的操作：不留底，不受一次回复的上限管 */
   readonly panel: PanelMemories;
 };
@@ -215,15 +227,16 @@ export function createMemoryService({
    * 回复 id 记进日志、按它数一次回复的条数，中止信号让排队期间已经中止的不再做；面板没有
    */
   function editor(by: MemoryActor, run?: { replyId: string; signal?: AbortSignal }) {
-    const backup = keepsBackup[by];
+    const kind = actorKind(by);
+    const backup = keepsBackup[kind];
     // 一次回复的条数只数受上限管的那种（回复里的工具）
-    const reply = limitsPerReply[by] ? run : undefined;
+    const reply = limitsPerReply[kind] ? run : undefined;
     /**
      * 洛璃的新增、更新：整理完内容、查完空和长度以后，核对成对的日期和星期；对不上时以错误结束，
      * 什么都不写、不留底、不计入一次回复的条数。面板的不查
      */
     const datesOf = (content: string): MemoryProblem | undefined => {
-      if (!checksDates[by]) return undefined;
+      if (!checksDates[kind]) return undefined;
       const mismatches = dateMismatches(content);
       return mismatches.length > 0 ? { code: 'date-mismatch', mismatches } : undefined;
     };
@@ -402,6 +415,7 @@ export function createMemoryService({
   return {
     assistant: (reply) => editor('assistant', reply),
     curate: (run) => editor('curate', run),
+    plugin: (name) => ({ add: editor(`plugin:${name}`).add }),
     panel,
   };
 }

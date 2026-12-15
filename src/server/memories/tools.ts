@@ -53,7 +53,7 @@ const deleteDescription = [
 const noConversation = '当前不在任何会话中，无法使用记忆';
 
 /** 不成的原因写成给模型看的一句话。missing 在删除时多半句「未删除任何记忆」 */
-function problemText(problem: MemoryProblem, action: 'add' | 'update' | 'delete'): string {
+export function problemText(problem: MemoryProblem, action: 'add' | 'update' | 'delete'): string {
   switch (problem.code) {
     case 'empty':
       return '记忆内容不能为空';

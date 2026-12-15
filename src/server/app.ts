@@ -72,7 +72,12 @@ export function createApp({
   /** 记忆的接口（ADR-0019）；不给时没有 */
   memories?: MemoriesApi;
   /** 插件的指令（ADR-0030）和核心服务是不是正在退出；不给时没有指令的接口 */
-  commands?: { commands: PluginCommands; closing: () => boolean };
+  commands?: {
+    commands: PluginCommands;
+    closing: () => boolean;
+    /** 会话所在的平台；没有这个会话时 undefined（指令的接口只收 CLI 的会话） */
+    platformOf: (conversationId: string) => Promise<string | undefined>;
+  };
   /** 对话的流里心跳的间隔（毫秒），默认 25 秒（测试里改短） */
   chatHeartbeat?: number;
 }) {

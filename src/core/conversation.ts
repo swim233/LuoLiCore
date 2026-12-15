@@ -1371,11 +1371,14 @@ export function createConversation({
       id: generateId(),
       role: 'user',
       metadata: {
-        event: {
-          type: event.type,
-          taskId: event.taskId,
-          ...(event.ref === undefined ? {} : { ref: event.ref }),
-        },
+        event:
+          event.type === 'plugin'
+            ? { type: 'plugin', plugin: event.plugin }
+            : {
+                type: event.type,
+                taskId: event.taskId,
+                ...(event.ref === undefined ? {} : { ref: event.ref }),
+              },
         createdAt: createdAt ?? new Date().toISOString(),
       },
       parts: [{ type: 'text', text }],

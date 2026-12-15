@@ -10,6 +10,7 @@ import {
   type ToolQuota,
 } from '../../core/index.js';
 import type { PluginCommand, ServiceDefinition, ToolProbeRun } from '../../plugin-api.js';
+import type { Requester } from '../../net/index.js';
 import type { FeedsDb } from '../feeds-db.js';
 import { monitorDocClash } from '../monitors/docs.js';
 import { createToolQuota } from '../plugin-tools.js';
@@ -18,6 +19,12 @@ import type { PluginSettingDefinition } from '../settings/definitions.js';
 import { pluginSettingDefinitions } from '../settings/plugin-settings.js';
 import type { Settings, SettingsApplier, UpdateProblem } from '../settings/settings.js';
 import { createCommandTable, type PluginCommands } from './commands.js';
+import {
+  coreModuleNames,
+  registerCoreModules,
+  type CoreAccess,
+  type TelegramAccess,
+} from './core-modules.js';
 import { configFrom } from './config-schema.js';
 import { declarePlugin, type PluginDeclaration, type PluginStatuses } from './declaration.js';
 import {
@@ -43,13 +50,16 @@ export function installedSettingName(plugin: string): string {
   return `LUOLI_PLUGIN_${plugin.toUpperCase()}`;
 }
 
-/** 核心服务挂在 ctx 上的几样（插件的 inject 只能写这些） */
+/**
+ * 核心服务挂在 ctx 上的几样（插件的 inject 只能写这些）：注册用的五样，和核心服务的八个模块（见 core-modules.ts）
+ */
 export const hostServices: readonly string[] = [
   'tools',
   'services',
   'quotas',
   'statuses',
   'commands',
+  ...coreModuleNames,
 ];
 
 /** 一个插件安装（apply）最多多久；超过算安装失败，已注册的撤掉 */
@@ -78,6 +88,13 @@ type Install = {
   plugin: string;
   fiber: Fiber;
   config: PluginConfig;
+  /** 插件的 inject（核心服务的模块只给写了的插件用） */
+  inject: readonly string[];
+  /**
+   * cordis 开始撤掉它了（卸载、重新加载时等进行中的调用做完以后，装不上时马上）：从这时起经核心服务的模块的调用
+   * 抛错。dead 早一步（卸载一开始就置上），这之间还在执行的调用照常能用模块
+   */
+  disposed: boolean;
   dead: boolean;
   /** apply 做完过（第一次安装成了）：从这以后才算正在运行，它的工具才交给工具箱；重新安装期间照旧算 */
   ready: boolean;
@@ -158,6 +175,9 @@ export function createPluginHost({
   coreToolNames,
   importer = defaultImporter,
   timing = {},
+  core,
+  telegram = () => undefined,
+  createRequester,
 }: {
   /** 仓库的插件目录（仓库的 plugins/ 下的各个插件目录，见 listPluginDirs），照这个次序找 */
   dirs: readonly string[];
@@ -180,6 +200,15 @@ export function createPluginHost({
   importer?: Importer;
   /** 几个时限；测试里换短的 */
   timing?: { applyMs?: number; startWaitMs?: number; drainMs?: number; commandMs?: number };
+  /**
+   * 核心服务的模块底下的存储、任务、记忆：准备好时兑现（核心服务启动时比插件安装晚，插件这之前调用的等它）。
+   * 不给时用到它们的模块调用抛错（测试）
+   */
+  core?: Promise<CoreAccess>;
+  /** Telegram 前端（ctx.telegram 用）；没启动时 undefined */
+  telegram?: () => TelegramAccess | undefined;
+  /** ctx.http 建请求器的办法；默认是安全请求的 createRequester（测试里换） */
+  createRequester?: () => Requester;
 }): PluginHost {
   const applyMs = timing.applyMs ?? applyTimeoutMs;
   const waitMs = timing.startWaitMs ?? startWaitMs;
@@ -526,6 +555,23 @@ export function createPluginHost({
   new QuotasService(root);
   new StatusesService(root);
   new CommandsService(root);
+  registerCoreModules(root, {
+    callerOf: (ctx) => {
+      let install: Install;
+      try {
+        install = installOf(ctx);
+      } catch {
+        throw new Error('仅插件可以调用核心服务的模块');
+      }
+      // 卸载、重新加载时等着做完的调用照常能用模块：按 cordis 真的撤掉它算，不按卸载开始算
+      return { plugin: install.plugin, inject: install.inject, alive: () => !install.disposed };
+    },
+    ...(core ? { core } : {}),
+    telegram,
+    settings,
+    ...(createRequester ? { createRequester } : {}),
+    logger,
+  });
 
   // ─── 找插件 ───
 
@@ -655,6 +701,7 @@ export function createPluginHost({
     if (installs.get(install.plugin) === install) installs.delete(install.plugin);
     refreshStatuses();
     changed();
+    install.disposed = true;
     install.fiber.dispose().catch((error: unknown) => {
       logger.warn({ plugin: install.plugin, error: oneLine(error) }, 'plugins.dispose_failed');
     });
@@ -691,7 +738,15 @@ export function createPluginHost({
     } catch (error) {
       return { ok: false, reason: oneLine(error), timedOut: false };
     }
-    const record: Install = { plugin: name, fiber, config, dead: false, ready: false };
+    const record: Install = {
+      plugin: name,
+      fiber,
+      config,
+      inject: module.component.inject ?? [],
+      disposed: false,
+      dead: false,
+      ready: false,
+    };
     installs.set(name, record);
     fiberInstall.set(fiber, record);
     const settling = settle(record);
@@ -718,6 +773,7 @@ export function createPluginHost({
     refreshStatuses();
     if (!quiet) changed();
     await drain(record);
+    record.disposed = true;
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
       record.fiber.dispose().catch((error: unknown) => {

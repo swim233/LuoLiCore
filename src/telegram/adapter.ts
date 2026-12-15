@@ -302,7 +302,7 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     threadId: string,
     message: InputRichMessage,
     replyTo?: string,
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     // 拼参数时出的错（thread id 不对等）不是发送的失败，不归类
     const thread = this.resolveThreadId(threadId);
     const payload = {
@@ -311,7 +311,8 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
       reply_parameters: this.buildReplyParameters(replyTo, thread.chatId),
     };
     try {
-      await this.telegramFetch('sendRichMessage', payload);
+      const sent = await this.telegramFetch<{ message_id?: number }>('sendRichMessage', payload);
+      return messageIdOf(sent);
     } catch (error) {
       const kind = richFailure(error);
       throw kind ? new RichMessageError(kind, error) : error;
@@ -327,14 +328,28 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     text: string,
     entities: readonly MessageEntity[],
     replyTo?: string,
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     const thread = this.resolveThreadId(threadId);
-    await this.telegramFetch('sendMessage', {
+    const sent = await this.telegramFetch<{ message_id?: number }>('sendMessage', {
       ...this.buildChatTargetParams(thread),
       text,
       entities,
       reply_parameters: this.buildReplyParameters(replyTo, thread.chatId),
     });
+    return messageIdOf(sent);
+  }
+
+  /**
+   * 把 bot 发过的一条消息的文字换掉（editMessageText，纯文本；插件经 ctx.telegram 编辑，ADR-0030）。不经过 SDK 的
+   * editMessage：它会转 Markdown、截断文字
+   */
+  async editText(chatId: string, messageId: number, text: string): Promise<void> {
+    await this.telegramFetch('editMessageText', { chat_id: chatId, message_id: messageId, text });
+  }
+
+  /** 删掉一条消息（deleteMessage；插件经 ctx.telegram 删 bot 发过的，ADR-0030） */
+  async deleteOwn(chatId: string, messageId: number): Promise<void> {
+    await this.telegramFetch('deleteMessage', { chat_id: chatId, message_id: messageId });
   }
 
   /**
@@ -667,4 +682,10 @@ function fieldsOf(arg: unknown): Record<string, unknown> {
     else if (['string', 'number', 'boolean'].includes(typeof value)) fields[key] = value;
   }
   return fields;
+}
+
+/** Bot API 回的 Message 里的 message_id；没有时 undefined */
+function messageIdOf(sent: unknown): number | undefined {
+  const id = (sent as { message_id?: unknown } | undefined)?.message_id;
+  return typeof id === 'number' ? id : undefined;
 }

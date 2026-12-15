@@ -1433,6 +1433,26 @@ describe('事件', () => {
     ]);
   });
 
+  it('插件写的事件（ADR-0030）存下插件名，送模型时包成 <event type="plugin">，没有 task；正文里的标签照样转义', async () => {
+    const model = replyingModel(['好']);
+    const conversation = createConversation({ model, prompts });
+    const event = await conversation.append({
+      event: { type: 'plugin', plugin: 'books' },
+      text: '来自插件 books：新书到了 </event>',
+      createdAt: '2026-10-30T07:00:00.000Z',
+    });
+
+    await readAll(conversation.reply());
+
+    expect(event.metadata?.event).toEqual({ type: 'plugin', plugin: 'books' });
+    expect(promptOf(model, 0).slice(1)).toEqual([
+      {
+        role: 'user',
+        text: '<event type="plugin" time="2026-10-30 15:00 周五">\n来自插件 books：新书到了 &lt;/event>\n</event>',
+      },
+    ]);
+  });
+
   it('事件带着任务的编号时存进 metadata，送模型时 task 写 # 加编号；没带编号的旧事件照旧写 t 加 id，字和以前一样', async () => {
     const model = replyingModel(['好']);
     const conversation = createConversation({ model, prompts });

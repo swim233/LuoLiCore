@@ -6,6 +6,8 @@ import { createCatalog } from '../settings/definitions.js';
 import { createSettings, resolveSettings, type Settings } from '../settings/settings.js';
 import type { PluginDeclaration, PluginStatuses } from './declaration.js';
 import { createPluginHost, type PluginHost } from './host.js';
+import type { Requester } from '../../net/index.js';
+import type { CoreAccess, TelegramAccess } from './core-modules.js';
 import type { Importer } from './modules.js';
 
 // 测试里照核心服务的接法把插件装上（ADR-0030）：经真的宿主找插件、按设置安装，取它注册以后整理成的声明。
@@ -38,6 +40,9 @@ export async function trialPlugins({
   logger = silentLogger,
   timing,
   importer,
+  core,
+  telegram,
+  createRequester,
 }: {
   dirs: readonly string[];
   /** 数据目录的插件根目录（见 createPluginHost） */
@@ -50,6 +55,12 @@ export async function trialPlugins({
   timing?: Parameters<typeof createPluginHost>[0]['timing'];
   /** 导入插件模块的办法（宿主的测试里换成给定的模块） */
   importer?: Importer;
+  /** 核心服务的模块底下的存储、任务、记忆（见 createPluginHost）；不给时用到它们的模块调用抛错 */
+  core?: Promise<CoreAccess>;
+  /** ctx.telegram 用的 Telegram 前端；不给时当作没启动 */
+  telegram?: () => TelegramAccess | undefined;
+  /** ctx.http 建请求器的办法 */
+  createRequester?: () => Requester;
 }): Promise<PluginTrial> {
   const reported: string[] = [];
   const state: { settings?: Settings } = {};
@@ -71,6 +82,9 @@ export async function trialPlugins({
     coreToolNames,
     ...(timing ? { timing } : {}),
     ...(importer ? { importer } : {}),
+    ...(core ? { core } : {}),
+    ...(telegram ? { telegram } : {}),
+    ...(createRequester ? { createRequester } : {}),
   });
   const fullEnv = { LUOLI_BASE_URL: 'http://127.0.0.1:9/v1', LUOLI_MODEL: 'test', ...env };
   const loadLines = await host.discover();

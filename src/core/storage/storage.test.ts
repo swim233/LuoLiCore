@@ -161,6 +161,7 @@ const taskColumns = [
   'ended_at',
   'ref',
   'old_ref',
+  'source_plugin',
 ];
 
 // ADR-0019 里 memories 的列，按顺序
@@ -1493,6 +1494,26 @@ describe.each([
       expect(await storage.getTask(task.id)).toStrictEqual(task);
     });
 
+    it('新建：插件建的任务（ADR-0030）记下插件名，原样往返；别的没有这一项', async () => {
+      const storage = await open();
+      const c = await storage.createConversation({ platform: 'web' });
+
+      const task = await storage.createTask({
+        conversationId: c,
+        action: '提醒喝水',
+        schedule: { kind: 'daily', time: '08:00' },
+        source: { author: { name: 'helper' }, messageId: '' },
+        plugin: 'helper',
+        nextDueAt: '2026-11-10T00:00:00.000Z',
+      });
+
+      expect(task.plugin).toBe('helper');
+      expect(task.source).toStrictEqual({ author: { name: 'helper' }, messageId: '' });
+      expect(await storage.getTask(task.id)).toStrictEqual(task);
+      expect(await storage.listTasks({ conversationId: c })).toStrictEqual([task]);
+      expect(await storage.createTask(newTask(c))).not.toHaveProperty('plugin');
+    });
+
     it('新建：每种时间原样往返（截止时刻、星期几、几号都在）', async () => {
       const storage = await open();
       const c = await storage.createConversation({ platform: 'web' });
@@ -2724,7 +2745,7 @@ describe('SQLite 存储', () => {
     expect(await store.reserve()).toBe(2);
   });
 
-  it('新库：WAL 模式、user_version 为 8、八张表与索引按 ADR-0005、ADR-0019 建好', async () => {
+  it('新库：WAL 模式、user_version 为 9、八张表与索引按 ADR-0005、ADR-0019 建好', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -2733,7 +2754,7 @@ describe('SQLite 存储', () => {
     const db = new DatabaseSync(path);
     try {
       expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       const objects = db
         .prepare(
           "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
@@ -2976,12 +2997,12 @@ describe('SQLite 存储', () => {
     expect(await store.calls()).toEqual([summary]);
   });
 
-  it('user_version 大于 8 时打开报错', async () => {
+  it('user_version 大于 9 时打开报错', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
     const db = new DatabaseSync(path);
-    db.exec('PRAGMA user_version = 9');
+    db.exec('PRAGMA user_version = 10');
     db.close();
 
     expect(() => openSqliteStorage(path)).toThrow('数据库版本比程序新');
@@ -3248,6 +3269,7 @@ describe('SQLite 存储', () => {
           ended_at: null,
           ref: expect.stringMatching(/^[0-9a-f]{6}$/),
           old_ref: null,
+          source_plugin: null,
         },
         {
           id: 2,
@@ -3266,6 +3288,7 @@ describe('SQLite 存储', () => {
           ended_at: '2026-11-10T02:00:00.000Z',
           ref: expect.stringMatching(/^[0-9a-f]{6}$/),
           old_ref: null,
+          source_plugin: null,
         },
       ]);
       expect(JSON.parse(String(rows[0]!.schedule))).toEqual({
@@ -3299,7 +3322,7 @@ describe('SQLite 存储', () => {
     expect((await storage.createTask(newTask(id))).id).toBe(3);
   });
 
-  it('版本 5 的库：打开时升到版本 8，段多了执行人两列，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
+  it('版本 5 的库：打开时升到版本 9，段多了执行人两列，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3372,7 +3395,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       expect(dump(db)).toEqual(
         withTaskRefs(
           withSegmentAuthors(before, tables.indexOf('segments')),
@@ -3382,7 +3405,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 8 的库
+    // 只读打开（导出脚本用）认得版本 9 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -3404,7 +3427,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 4 的库：打开时升到版本 8，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
+  it('版本 4 的库：打开时升到版本 9，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3463,7 +3486,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       expect(dump(db)).toEqual(withSegmentAuthors(before, tables.indexOf('segments')));
       expect(
         db
@@ -3474,7 +3497,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 8 的库
+    // 只读打开（导出脚本用）认得版本 9 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -3508,7 +3531,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 3 的库：打开时升到版本 8，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
+  it('版本 3 的库：打开时升到版本 9，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3536,7 +3559,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       expect(
         db
           .prepare('SELECT tool_call_id FROM tool_calls ORDER BY id')
@@ -3554,7 +3577,7 @@ describe('SQLite 存储', () => {
     expect(rows[0]!.toolCallId).toBeUndefined();
   });
 
-  it('版本 2 的库：打开时升到版本 8，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
+  it('版本 2 的库：打开时升到版本 9，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3588,7 +3611,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       const rows = db
         .prepare('SELECT * FROM model_calls ORDER BY id')
         .all()
@@ -3607,7 +3630,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).toolCalls()).toEqual([toolCall()]);
   });
 
-  it('版本 1 的库：打开时升到版本 8，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
+  it('版本 1 的库：打开时升到版本 9，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3664,7 +3687,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       expect(dump(db)).toEqual(withSegmentAuthors(before, 2));
       expect(
         db
@@ -3681,7 +3704,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).calls()).toEqual([call()]);
   });
 
-  it('版本 6 的库：打开时升到版本 8，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
+  it('版本 6 的库：打开时升到版本 9，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3701,7 +3724,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       expect(dumpVersion6Tables(db)).toEqual(withTaskRefs(before, version6Tables.indexOf('tasks')));
       expect(db.prepare('SELECT COUNT(*) AS n FROM memories').get()?.n).toBe(0);
       expect(db.prepare('SELECT COUNT(*) AS n FROM memory_backups').get()?.n).toBe(0);
@@ -3719,18 +3742,18 @@ describe('SQLite 存储', () => {
     expect(created.id).toBe(13);
     expect(created).not.toHaveProperty('oldRef');
     expect(migrated.map((task) => task.ref)).not.toContain(created.ref);
-    // 只读打开（导出脚本用）认得版本 8 的库
+    // 只读打开（导出脚本用）认得版本 9 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
   });
 
-  it('版本 7 的库：打开时升到版本 8，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
+  it('版本 7 的库：打开时升到版本 9，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 版本 7 的库（记忆那一轮的程序建的）：留底没有 changed_by 这一列。用现在的程序建好、写进数据，再去掉那一列、
-    // 版本号改回 7
+    // 版本 7 的库（记忆那一轮的程序建的）：留底没有 changed_by 这一列，任务没有 source_plugin。用现在的程序建好、
+    // 写进数据，再去掉这两列、版本号改回 7
     const storage = openSqliteStorage(path, { newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc') });
     const c = await storage.createConversation({ platform: 'web' });
     await storage.addMemory({ conversationId: c, content: '一', by: 'assistant', at: at(9) });
@@ -3754,6 +3777,7 @@ describe('SQLite 存储', () => {
     storage.close();
     const old = new DatabaseSync(path);
     old.exec('ALTER TABLE memory_backups DROP COLUMN changed_by');
+    old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
     old.exec('PRAGMA user_version = 7');
     old.close();
 
@@ -3786,13 +3810,51 @@ describe('SQLite 存储', () => {
     });
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
       expect(
         db
           .prepare('PRAGMA table_info(memory_backups)')
           .all()
           .map((row) => row.name),
       ).toEqual(memoryBackupColumns);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('版本 8 的库：打开时升到版本 9，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
+    const dir = await tempDir();
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'luoli.db');
+    // 版本 8 的库（插件的模块之前的程序建的）：任务没有 source_plugin。用现在的程序建好、写进任务，再去掉那一列、
+    // 版本号改回 8
+    const storage = openSqliteStorage(path);
+    const c = await storage.createConversation({ platform: 'web' });
+    const before = await storage.createTask(newTask(c));
+    storage.close();
+    const old = new DatabaseSync(path);
+    old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
+    old.exec('PRAGMA user_version = 8');
+    old.close();
+
+    const migrated = openSqliteStorage(path);
+    cleanups.push(async () => migrated.close());
+    expect(await migrated.getTask(before.id)).toStrictEqual(before);
+    const created = await migrated.createTask({
+      ...newTask(c),
+      source: { author: { name: 'helper' }, messageId: '' },
+      plugin: 'helper',
+    });
+    expect((await migrated.getTask(created.id))?.plugin).toBe('helper');
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9);
+      expect(
+        db
+          .prepare('PRAGMA table_info(tasks)')
+          .all()
+          .map((row) => row.name),
+      ).toEqual(taskColumns);
     } finally {
       db.close();
     }
@@ -4138,8 +4200,8 @@ function withSegmentAuthors(
 }
 
 /**
- * 升到版本 7 之后，dump 出来的各表里，任务那张表（第 index 张）的每一行多了编号两列：编号是
- * 6 位小写十六进制，旧编号是 t 加 id；其余照旧
+ * 升到现在的版本之后，dump 出来的各表里，任务那张表（第 index 张）的每一行多了编号两列（版本 7）：编号是
+ * 6 位小写十六进制，旧编号是 t 加 id；还多了插件名一列（版本 9），以前的任务都是空的；其余照旧
  */
 function withTaskRefs(
   tables: Array<Array<Record<string, unknown>>>,
@@ -4151,6 +4213,7 @@ function withTaskRefs(
           ...row,
           ref: expect.stringMatching(/^[0-9a-f]{6}$/),
           old_ref: `t${String(row.id)}`,
+          source_plugin: null,
         }))
       : rows,
   );

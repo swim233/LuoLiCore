@@ -47,7 +47,8 @@ type ChatPlatform = 'web' | 'cli';
 
 /** 平台在提示里的叫法 */
 const platformNames: Record<string, string> = { web: '网页', cli: 'CLI', telegram: 'Telegram' };
-const platformName = (platform: string) => platformNames[platform] ?? platform;
+/** 平台的叫法（报错里用） */
+export const platformName = (platform: string) => platformNames[platform] ?? platform;
 
 /** 对话接口的结果：回复的流（ChatChunk），或拒绝的原因 */
 export type ChatResult =

@@ -18,30 +18,44 @@ export const backupDays = 30;
  */
 export const memoryUndo = { seconds: 60, maxTokens: 100 } as const;
 
+/** 记忆是哪一种身份改的：插件（`plugin:插件名`）都算 plugin */
+export type MemoryActorKind = 'assistant' | 'panel' | 'curate' | 'plugin';
+
+export const actorKind = (by: MemoryActor): MemoryActorKind =>
+  by.startsWith('plugin:') ? 'plugin' : (by as MemoryActorKind);
+
 /**
  * 留底：谁更新、删除时留底。洛璃（回复里的工具、切段时的整理，ADR-0026）的留，面板的不留；新增都不留
  */
-export const keepsBackup: Readonly<Record<MemoryActor, boolean>> = {
+export const keepsBackup: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: true,
+  // 插件只能新增，新增不留底
+  plugin: false,
 };
 
-/** 新增、更新时核对内容里成对的日期和星期：洛璃（回复里的工具、切段时的整理）的查，面板的不查 */
-export const checksDates: Readonly<Record<MemoryActor, boolean>> = {
+/**
+ * 新增、更新时核对内容里成对的日期和星期：洛璃（回复里的工具、切段时的整理）的查，插件的同记忆工具也查，面板的
+ * 不查
+ */
+export const checksDates: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: true,
+  plugin: true,
 };
 
 /**
  * 受「一次回复最多改动几条」（memoryLimits.perReply）管的：只有回复里的工具。面板、切段时的整理
  * （ADR-0026，用户定的）不受限，只受每个会话的条数上限管
  */
-export const limitsPerReply: Readonly<Record<MemoryActor, boolean>> = {
+export const limitsPerReply: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: false,
+  // 插件不在回复里
+  plugin: false,
 };
 
 /** 记忆的三个工具，照发给模型的次序。设置里的记忆开关关着时，这次回复不给它们 */

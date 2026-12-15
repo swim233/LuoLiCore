@@ -27,7 +27,7 @@ import { describeSchedule, formatDue, formatShort, scheduleKinds, untilText } fr
 import {
   maxActionChars,
   maxActiveTasks,
-  personOf,
+  creatorOf,
   typedTaskRef,
   type Created,
   type TaskService,
@@ -445,7 +445,7 @@ function taskLine(
   titles: ServiceTitles,
   status: MonitorStatus | undefined,
 ): string {
-  const who = `由${personOf(task.source.author)}创建`;
+  const who = `由${creatorOf(task)}创建`;
   const monitor = monitorOf(task);
   if (monitor) {
     const words = monitorWords(monitor, titles, status, task, now);

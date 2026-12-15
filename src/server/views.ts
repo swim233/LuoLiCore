@@ -244,7 +244,11 @@ export function createViews({
       ...(task.nextDueAt === undefined ? {} : { nextDueAt: task.nextDueAt }),
       ...(task.lastDueAt === undefined ? {} : { lastDueAt: task.lastDueAt }),
       dueCount: task.dueCount,
-      requestedBy: { ...(author.id === undefined ? {} : { id: author.id }), name: author.name },
+      requestedBy:
+        task.plugin === undefined
+          ? { ...(author.id === undefined ? {} : { id: author.id }), name: author.name }
+          : { name: `插件 ${task.plugin}` },
+      ...(task.plugin === undefined ? {} : { plugin: task.plugin }),
       createdAt: task.createdAt,
       ...(task.endedAt === undefined ? {} : { endedAt: task.endedAt }),
       ...(monitor ? { monitor } : {}),

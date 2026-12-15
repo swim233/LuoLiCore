@@ -91,7 +91,7 @@ type PhotoSizeIds = {
 
 /**
  * 只实现前端用到的方法：getMe、deleteWebhook、getUpdates（长轮询）、
- * sendMessage、sendRichMessage、sendChatAction、getFile、setMyCommands，取头像的 getChat、getUserProfilePhotos，发文件的 sendPhoto、sendVideo、
+ * sendMessage、sendRichMessage、sendChatAction、getFile、setMyCommands，插件编辑、删除 bot 发过的消息用的 editMessageText（只收纯文本）、deleteMessage，取头像的 getChat、getUserProfilePhotos，发文件的 sendPhoto、sendVideo、
  * sendAudio、sendAnimation、sendDocument、sendMediaGroup（只收 multipart 上传，见 sendMedia），以及文件下载
  * （/file/bot<token>/<路径>）。其他返回 404（真的 Bot API 对不认识的方法也是 404）。
  * 两种发送的引用照真的 Bot API：被引用的消息不在这个聊天里（没发过、被删了）时，
@@ -142,6 +142,9 @@ export async function startFakeTelegram() {
   };
   // bot 发出、群里看得到的消息
   const delivered: Delivered[] = [];
+  // 编辑过的、删掉的消息（editMessageText、deleteMessage），按先后
+  const edits: Array<{ chatId: string; messageId: number; text: string }> = [];
+  const deleted: Array<{ chatId: string; messageId: number }> = [];
   // 每个 Bot API 请求（含 getUpdates）用的是第几条连接：看超时以后换没换新的连接
   const requests: Array<{ method: string; connection: number }> = [];
   const connections = new WeakMap<object, number>();
@@ -254,6 +257,42 @@ export async function startFakeTelegram() {
         if (!richSupported) return notFound(response);
         if (sendDelayMs) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
         return send(response, 'rich', body);
+      case 'editMessageText': {
+        // 只收纯文本的编辑（插件经 ctx.telegram 编辑 bot 发过的消息，ADR-0030）；改 delivered 里那一条的文字
+        const chatId = String(body.chat_id);
+        const messageId = Number(body.message_id);
+        if (!exists(chatId, messageId)) {
+          return fail(response, 400, 'Bad Request: message to edit not found');
+        }
+        const text = String(body.text ?? '');
+        if (!text.trim()) return fail(response, 400, 'Bad Request: message text is empty');
+        const found = delivered.find(
+          (entry) => entry.chatId === chatId && entry.messageId === messageId,
+        );
+        if (found) {
+          Object.assign(found, plainParts(text, undefined), { kind: 'plain' as const });
+          delete found.rich;
+        }
+        edits.push({ chatId, messageId, text });
+        return ok(response, {
+          message_id: messageId,
+          chat: { id: Number(chatId), type: Number(chatId) < 0 ? 'supergroup' : 'private' },
+          date: Math.floor(Date.now() / 1000),
+          edit_date: Math.floor(Date.now() / 1000),
+          from: fakeBot,
+          text,
+        });
+      }
+      case 'deleteMessage': {
+        const chatId = String(body.chat_id);
+        const messageId = Number(body.message_id);
+        if (!exists(chatId, messageId)) {
+          return fail(response, 400, 'Bad Request: message to delete not found');
+        }
+        existing.get(chatId)!.delete(messageId);
+        deleted.push({ chatId, messageId });
+        return ok(response, true);
+      }
       case 'sendPhoto':
       case 'sendVideo':
       case 'sendAudio':
@@ -473,8 +512,12 @@ export async function startFakeTelegram() {
     calls,
     polls,
     downloads,
-    /** bot 发出、群里看得到的消息，按发出先后 */
+    /** bot 发出、群里看得到的消息，按发出先后（编辑过的是编辑以后的文字） */
     delivered,
+    /** 编辑过的消息（editMessageText），按先后 */
+    edits,
+    /** 删掉的消息（deleteMessage），按先后 */
+    deleted,
     /** 每个 Bot API 请求（含 getUpdates）的方法和它用的是第几条连接，按收到的先后 */
     requests,
     /**

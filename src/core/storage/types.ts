@@ -326,8 +326,13 @@ export type Task = {
   /** 做什么：洛璃建任务时写的一句话 */
   action: string;
   schedule: TaskSchedule;
-  /** 谁让建的：触发建任务那次回复的那条消息，连同发言人 */
+  /**
+   * 谁让建的：触发建任务那次回复的那条消息，连同发言人。插件建的（见 plugin）没有这样的消息：发言人的名字写
+   * 插件名，消息 id 为空
+   */
   source: Trigger;
+  /** 由插件经 ctx.tasks 创建（ADR-0030）时是插件名；别的没有 */
+  plugin?: string;
   status: TaskStatus;
   /** 下次到点；进行中的任务才有（结束时由调用方清掉，查询只看进行中的） */
   nextDueAt?: string;
@@ -346,6 +351,8 @@ export type NewTask = {
   action: string;
   schedule: TaskSchedule;
   source: Trigger;
+  /** 由插件创建时是插件名（见 Task.plugin） */
+  plugin?: string;
   nextDueAt?: string;
   /** 默认为写入时间 */
   createdAt?: string;
@@ -375,9 +382,10 @@ export type TaskFilter = {
 
 /**
  * 记忆是谁写的、谁最后改的（ADR-0019）：assistant 是洛璃（在回复里用工具），panel 是面板，curate 是切段时
- * 的整理（ADR-0026：洛璃在写摘要之前的那次请求里用工具）
+ * 的整理（ADR-0026：洛璃在写摘要之前的那次请求里用工具），`plugin:插件名` 是插件经 ctx.memories 新增的
+ * （ADR-0030）
  */
-export type MemoryActor = 'assistant' | 'panel' | 'curate';
+export type MemoryActor = 'assistant' | 'panel' | 'curate' | `plugin:${string}`;
 
 /**
  * 一条记忆，对应 memories 的一行（ADR-0019）。属于一个会话，不带会话 id（存取都按会话）。

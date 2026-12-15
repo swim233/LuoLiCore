@@ -64,7 +64,7 @@ async function setup() {
 }
 
 it('执行插件的指令：平台是 cli，参数去掉首尾空白，名字不分大小写；带了会话就交给插件', async () => {
-  const { post } = await setup();
+  const { post, service } = await setup();
 
   const first = await post('hello', { author: 'Bob', args: '  世界 ' });
   expect(first.status).toBe(200);
@@ -72,8 +72,30 @@ it('执行插件的指令：平台是 cli，参数去掉首尾空白，名字不
     ok: true,
     text: '你好，世界（cli，Bob，没有会话）',
   });
-  const second = await post('HELLO', { author: 'Bob', conversationId: 'c1' });
-  expect(await second.json()).toEqual({ ok: true, text: '你好，（cli，Bob，c1）' });
+  const cli = await service.storage.createConversation({ platform: 'cli' });
+  const second = await post('HELLO', { author: 'Bob', conversationId: cli });
+  expect(await second.json()).toEqual({ ok: true, text: `你好，（cli，Bob，${cli}）` });
+});
+
+it('带的会话要在、要是 CLI 的会话，不然 400（CLI 收到 404 会改发普通消息）：不让 CLI 冒充别的平台的会话', async () => {
+  const { post, service } = await setup();
+  const group = await service.storage.createConversation({
+    platform: 'telegram',
+    platformConversationId: '-100',
+  });
+  const web = await service.storage.createConversation({ platform: 'web' });
+
+  const missing = await post('hello', { author: 'Bob', conversationId: 'nosuch' });
+  expect(missing.status).toBe(400);
+  expect(await missing.json()).toEqual<ErrorResponse>({ error: '没有这个会话' });
+  const telegram = await post('hello', { author: 'Bob', conversationId: group });
+  expect(telegram.status).toBe(400);
+  expect(await telegram.json()).toEqual<ErrorResponse>({
+    error: '这是Telegram的会话，不能从CLI执行指令',
+  });
+  const page = await post('hello', { author: 'Bob', conversationId: web });
+  expect(page.status).toBe(400);
+  expect(await page.json()).toEqual<ErrorResponse>({ error: '这是网页的会话，不能从CLI执行指令' });
 });
 
 it('没有这条指令 404（先于请求体：参数超长也是 404）；出错回那一句；有这条指令而请求体不对 400；正在退出 503', async () => {

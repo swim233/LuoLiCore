@@ -11,6 +11,8 @@ const LABEL: Record<EventType, string> = {
   'task-missed': '任务超时',
   monitor: '监听触发',
   'monitor-failed': '监听失败',
+  // 插件写进会话的（ADR-0030）；面板上怎么显示在第 8 步定
+  plugin: '插件消息',
 };
 
 /** 这条消息是事件的话，它的类型 */
