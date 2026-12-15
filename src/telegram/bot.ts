@@ -17,7 +17,12 @@ import {
 } from '../core/index.js';
 import type { InFlight } from './arrivals.js';
 import { avatarReports, type AvatarReport } from './avatars.js';
-import { parseCommand, type TelegramCommand } from './command.js';
+import {
+  parseCommand,
+  parsePluginCommand,
+  type PluginCommandMessage,
+  type TelegramCommand,
+} from './command.js';
 import type { TelegramSettings } from './config.js';
 import { editedText, toAppendInput } from './content.js';
 import {
@@ -292,6 +297,24 @@ type Session = {
   running?: Promise<void>;
 };
 
+/** 插件的指令（ADR-0030，核心服务的插件宿主给；见 parsePluginCommand） */
+export type TelegramPluginCommands = {
+  has(name: string): boolean;
+  /** 执行一条指令；失败时 error 是回给发指令的人的那一句，aborted（中止了）时不回 */
+  run(
+    name: string,
+    request: {
+      conversationId?: string;
+      platform: 'telegram';
+      args: string;
+      author: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<
+    { ok: true; text?: string } | { ok: false; error: string; aborted?: true; timedOut?: true }
+  >;
+};
+
 /**
  * Telegram 前端的会话与回复逻辑，不依赖 Chat SDK：收到一条原始消息（或一组相册）时
  * 判断白名单、记录（编辑则改历史）、判断触发；被触发后等待合并，再在后台回复。
@@ -312,6 +335,7 @@ export function createTelegramBot({
   onRound,
   redact = (text) => text,
   avatars,
+  commands,
 }: {
   storage: Storage;
   /** 为存储里的会话取核心的会话对象，每个聊天只取一次 */
@@ -352,6 +376,11 @@ export function createTelegramBot({
    * 只是报告一声，马上返回；取不取由核心服务定。没有时（关着网页服务）不报告
    */
   avatars?: AvatarReport;
+  /**
+   * 插件的指令（见 parsePluginCommand）：认得的不记录、不触发、不排队，马上执行，执行完引用指令那条消息回一句。
+   * 没有时只认内置的三条
+   */
+  commands?: TelegramPluginCommands;
 }) {
   // 按 chat id；正在打开的也在这里，同一个聊天不会建两个会话
   const sessions = new Map<string, Promise<Session>>();
@@ -359,6 +388,8 @@ export function createTelegramBot({
   const byConversation = new Map<string, Session>();
   // 关闭时中止还没完成的回复
   const stopping = new AbortController();
+  // 一开始关闭就中止正在执行的插件指令（回复要等宽限期，指令不等）
+  const commandsStopping = new AbortController();
   // 一开始关闭就置位：之后不再打开会话、不再开始新的一轮
   let closing = false;
   // 发现服务端不认识富文本接口以后，这次运行里之后都发普通消息；富文本由关改成开时清掉，再试一次
@@ -939,6 +970,69 @@ export function createTelegramBot({
     );
   }
 
+  /**
+   * 插件的一条指令（已过白名单、不是编辑）：过期的、正在关闭时的不执行，只记日志。不排队（不等这个会话的回复），
+   * 马上在后台执行；这个聊天有会话时带上会话 id。执行完引用指令那条消息回一句：插件回的文字排版同她的回复，出错、
+   * 到时回固定的一句（普通消息）；中止了、正在关闭时不回。记一行 telegram.plugin_command：会话 id（没有会话时
+   * 是 chat id）、哪条指令、执行人的 id、结果、执行了多久；不记参数和回的字
+   */
+  function onPluginCommand(
+    { name, args }: PluginCommandMessage,
+    raw: TelegramRaw,
+    run: TelegramPluginCommands['run'],
+  ): void {
+    const chatId = String(raw.chat.id);
+    const by = senderOf(raw)!;
+    const log = (fields: object, result: string, ranMs?: number) =>
+      logger.info(
+        {
+          ...fields,
+          command: name,
+          byId: by.id,
+          result,
+          ...(ranMs === undefined ? {} : { ranMs }),
+        },
+        'telegram.plugin_command',
+      );
+    const ageMs = Date.now() - raw.date * 1000;
+    if (ageMs > current().staleMs) {
+      log({ chatId, ageMinutes: Math.floor(ageMs / 60_000) }, 'stale');
+      return;
+    }
+    if (closing) return log({ chatId }, 'closing');
+    track(
+      (async () => {
+        const found = await storage.findConversation('telegram', chatId);
+        const fields = found ? { conversationId: found.id } : { chatId };
+        if (closing) return log(fields, 'closing');
+        const startedAt = Date.now();
+        const result = await run(name, {
+          ...(found ? { conversationId: found.id } : {}),
+          platform: 'telegram',
+          args,
+          author: by.name,
+          signal: commandsStopping.signal,
+        });
+        const ranMs = Date.now() - startedAt;
+        const outcome = result.ok
+          ? 'done'
+          : result.aborted
+            ? 'aborted'
+            : result.timedOut
+              ? 'timeout'
+              : 'failed';
+        if (!closing && !(!result.ok && result.aborted)) {
+          const target = targetOf(raw);
+          if (!result.ok) await send(target, result.error, raw.message_id, fields);
+          else if (result.text !== undefined) {
+            await sendText(target, result.text, raw.message_id, fields);
+          }
+        }
+        log(fields, outcome, ranMs);
+      })(),
+    );
+  }
+
   /** 从会话的指令队列里拿掉这一条（已经不在时什么都不做） */
   function dequeue(session: Session, command: QueuedCommand): void {
     const index = session.commands.indexOf(command);
@@ -1321,6 +1415,22 @@ export function createTelegramBot({
     }
   }
 
+  /** 一段文字照她的回复排版发出（见 piecesOf、deliver），第一条引用 replyTo；有一条没发出就不再发后面的 */
+  async function sendText(
+    target: ChatTarget,
+    text: string,
+    replyTo: number,
+    fields: object,
+  ): Promise<void> {
+    for (const [index, piece] of piecesOf(text).entries()) {
+      const sent = await deliver(target, piece, {
+        replyTo: index === 0 ? replyTo : undefined,
+        fields,
+      });
+      if (!sent) break;
+    }
+  }
+
   /**
    * 原文发普通消息：满 4096 拆成几段，第一段引用 replyTo，尾部是最后一段末尾斜体的一行（加上尾部超过
    * 上限时，尾部单独成一条，不引用）。全是空白的段不发。返回是否都发出了
@@ -1383,7 +1493,8 @@ export function createTelegramBot({
      * 等到记录完成才返回，等待与回复在后台进行；从不抛错。
      * 指令（`/compact`、`/clear`、`/usage`，见 parseCommand）不记录：等这个会话一整轮回复（等待合并、
      * 回复中、补回复）结束再执行，同一个会话的按先后一个个执行，结束后引用指令发一句提示。
-     * 排进队列就返回，不等执行完（适配器按聊天排队处理，压缩期间这个群的消息照常记录）
+     * 排进队列就返回，不等执行完（适配器按聊天排队处理，压缩期间这个群的消息照常记录）。
+     * 插件的指令（见 parsePluginCommand）同样不记录、不触发，不排队，在后台马上执行（见 onPluginCommand）
      */
     async handle(raw: TelegramRaw): Promise<void> {
       try {
@@ -1411,6 +1522,12 @@ export function createTelegramBot({
         const command = parseCommand(raw, bot());
         if (command) {
           await onCommand(command, raw);
+          return;
+        }
+        // 插件的指令（ADR-0030）：同样不记录、不触发；不排队，马上执行
+        const pluginCommand = commands && parsePluginCommand(raw, bot(), commands.has);
+        if (pluginCommand) {
+          onPluginCommand(pluginCommand, raw, commands.run);
           return;
         }
         const session = await sessionFor(raw);
@@ -1627,6 +1744,7 @@ export function createTelegramBot({
      */
     async close(graceMs = 10_000): Promise<void> {
       closing = true;
+      commandsStopping.abort();
       stopListening?.();
       const opened = await openedSessions();
       for (const session of opened) {

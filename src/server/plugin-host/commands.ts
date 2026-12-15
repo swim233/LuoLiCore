@@ -1,0 +1,230 @@
+import type { Logger } from '../../core/index.js';
+import type { PluginCommand, PluginCommandRequest } from '../../plugin-api.js';
+import { oneLine } from './modules.js';
+
+// 插件的指令（ADR-0030）：插件在 apply 里经 ctx.commands 注册 `/名字`，Telegram 和 CLI 都能用（见 PluginCommands）。
+// 和内置的、别的插件已注册的重名时只有这一条不生效，插件照常安装。执行最多 30 秒，核心服务退出时中止；卸载、
+// 重新安装时先等正在执行的做完（同工具调用，由宿主的 drain 等）
+
+/** 内置的指令（Telegram、CLI 自己的）：插件的指令不能用这些名字 */
+export const builtinCommands: readonly string[] = ['compact', 'clear', 'usage', 'exit'];
+
+/** 指令名：小写字母、数字、下划线，字母开头，最多 32 个字符（Telegram 指令菜单的规矩） */
+export const commandNamePattern = /^[a-z][a-z0-9_]{0,31}$/;
+
+/** 一条指令最多执行多久 */
+export const commandTimeoutMs = 30_000;
+
+/** 执行出错、到时的那一句（Telegram 引用指令回它，CLI 照内置指令的样子显示它） */
+export const commandFailedText = '指令执行失败';
+export const commandTimedOutText = '指令执行超时';
+
+/** 一条指令执行的结果：text 是要回的文字（插件没回、回的是空白时没有）；失败时 error 是给人看的那一句 */
+export type CommandOutcome =
+  | { ok: true; text?: string }
+  | {
+      ok: false;
+      error: string;
+      /** 没有这条指令（CLI 照普通消息发出去） */
+      missing?: true;
+      /** 被中止（核心服务退出、调用方断开）：不用回 */
+      aborted?: true;
+      /** 到时了（error 是「指令执行超时」） */
+      timedOut?: true;
+    };
+
+/** 插件的指令（给 Telegram、CLI 的接口用） */
+export type PluginCommands = {
+  /** 此刻有没有这条指令（插件正在重新安装、重新加载时也算有：run 等它做完） */
+  has(name: string): boolean;
+  /** 此刻的全部指令：照插件的次序，插件里照注册的先后 */
+  list(): Array<{ name: string; description: string; plugin: string }>;
+  /** 执行一条指令（最多 30 秒）。signal：调用方的中止（Telegram 关闭、CLI 断开） */
+  run(
+    name: string,
+    request: Omit<PluginCommandRequest, 'signal'> & { signal?: AbortSignal },
+  ): Promise<CommandOutcome>;
+  /** 核心服务开始退出：正在执行的中止，之后的不再执行 */
+  close(): void;
+};
+
+/** 一条注册着的指令。install 是哪一次安装（宿主的 Install） */
+export type CommandRecord<O extends { plugin: string }> = {
+  install: O;
+  name: string;
+  description: string;
+  run: PluginCommand['run'];
+  /** 还注册着（撤掉以后为 false） */
+  live: boolean;
+  /** 正在执行的次数；降到 0 时叫醒 idle 里等着的（卸载前的 drain） */
+  inflight: number;
+  idle: Array<() => void>;
+};
+
+/**
+ * 指令的表。active：这次安装此刻还算数（没撤掉，含正在 apply 的）；usable：此刻能用（还算数、apply 做完过）；
+ * settlingOf：这个插件正在安装、重新安装、重新加载时等它做完；order：插件的次序
+ */
+export function createCommandTable<O extends { plugin: string }>({
+  logger,
+  report,
+  active,
+  usable,
+  settlingOf,
+  order,
+  timeoutMs = commandTimeoutMs,
+}: {
+  logger: Logger;
+  /** 打到 stderr 的一行 */
+  report: (line: string) => void;
+  active: (install: O) => boolean;
+  usable: (install: O) => boolean;
+  settlingOf: (plugin: string) => Promise<unknown> | undefined;
+  order: () => readonly string[];
+  timeoutMs?: number;
+}) {
+  const records: Array<CommandRecord<O>> = [];
+  /** 每个名字最后是哪个插件的（它正在重新安装时，这个名字的指令等它做完） */
+  const owners = new Map<string, string>();
+  const stopping = new AbortController();
+
+  const find = (name: string) =>
+    records.find((record) => record.name === name && record.live && usable(record.install));
+
+  /**
+   * 注册前检查：名字、说明、run 不对时抛错（这个插件安装失败）；和内置的、别的插件此刻注册着的重名时打一行、
+   * 记日志，返回 undefined（只有这一条不生效）。都没问题时返回要登记的那一条（还没登记，见 claim）
+   */
+  function prepare(owner: O, name: unknown, command: unknown): CommandRecord<O> | undefined {
+    const { plugin } = owner;
+    if (typeof name !== 'string' || !commandNamePattern.test(name)) {
+      throw new Error(
+        `指令名 ${String(name)} 须由小写字母、数字、下划线组成，以字母开头，最多 32 个字符`,
+      );
+    }
+    const given = (command ?? {}) as Partial<PluginCommand>;
+    if (typeof given.description !== 'string' || !given.description.trim()) {
+      throw new Error(`指令 /${name} 未填写说明（description）`);
+    }
+    if (typeof given.run !== 'function') throw new Error(`指令 /${name} 未填写 run`);
+    const ignore = (line: string, clash: string) => {
+      report(line);
+      logger.warn({ plugin, command: name, clash }, 'plugins.command_ignored');
+      return undefined;
+    };
+    if (builtinCommands.includes(name)) {
+      return ignore(`插件 ${plugin} 的指令 /${name} 与内置指令冲突，已忽略`, 'builtin');
+    }
+    const taken = records.find(
+      (record) => record.name === name && record.live && active(record.install),
+    );
+    if (taken?.install === owner) throw new Error(`指令 /${name} 重复注册`);
+    if (taken) {
+      return ignore(
+        `插件 ${plugin} 的指令 /${name} 与插件 ${taken.install.plugin} 冲突，已忽略`,
+        taken.install.plugin,
+      );
+    }
+    return {
+      install: owner,
+      name,
+      description: given.description,
+      run: given.run,
+      live: true,
+      inflight: 0,
+      idle: [],
+    };
+  }
+
+  /** 登记好了（宿主放进 records 以后）：这个名字归它 */
+  function claim(record: CommandRecord<O>): void {
+    owners.set(record.name, record.install.plugin);
+  }
+
+  /** 这次安装正在执行的指令 */
+  const busy = (owner: O) =>
+    records.filter((record) => record.install === owner && record.inflight > 0);
+
+  const done = (record: CommandRecord<O>) => {
+    record.inflight--;
+    if (record.inflight === 0) for (const resolve of record.idle.splice(0)) resolve();
+  };
+
+  const aborted = Symbol('aborted');
+
+  const commands: PluginCommands = {
+    has(name) {
+      if (find(name)) return true;
+      const plugin = owners.get(name);
+      return plugin !== undefined && settlingOf(plugin) !== undefined;
+    },
+    list() {
+      return order().flatMap((plugin) =>
+        records
+          .filter(
+            (record) => record.install.plugin === plugin && record.live && usable(record.install),
+          )
+          .map(({ name, description }) => ({ name, description, plugin })),
+      );
+    },
+    async run(name, { signal: caller, ...request }) {
+      let record = find(name);
+      // 插件正在重新安装、重新加载：等它做完再找（最多三轮，同工具调用）
+      for (let round = 0; !record && round < 3; round++) {
+        const plugin = owners.get(name);
+        const settling = plugin === undefined ? undefined : settlingOf(plugin);
+        if (!settling) break;
+        await settling;
+        record = find(name);
+      }
+      if (!record) return { ok: false, error: commandFailedText, missing: true };
+      const { plugin } = record.install;
+      if (stopping.signal.aborted) return { ok: false, error: commandFailedText, aborted: true };
+      const timer = new AbortController();
+      const timeout = setTimeout(() => timer.abort(new Error('timeout')), timeoutMs);
+      const signal = AbortSignal.any([stopping.signal, timer.signal, ...(caller ? [caller] : [])]);
+      const startedAt = Date.now();
+      const log = (result: string, extra: object = {}) =>
+        logger[result === 'done' ? 'info' : 'warn'](
+          { plugin, command: name, result, durationMs: Date.now() - startedAt, ...extra },
+          'plugins.command',
+        );
+      const current = record;
+      current.inflight++;
+      const running = (async () => current.run({ ...request, signal }))();
+      void running.then(
+        () => done(current),
+        () => done(current),
+      );
+      try {
+        const value = await Promise.race([
+          running,
+          new Promise<typeof aborted>((resolve) => {
+            if (signal.aborted) resolve(aborted);
+            signal.addEventListener('abort', () => resolve(aborted), { once: true });
+          }),
+        ]);
+        if (value === aborted) {
+          if (timer.signal.aborted) {
+            log('timeout');
+            return { ok: false, error: commandTimedOutText, timedOut: true };
+          }
+          log('aborted');
+          return { ok: false, error: commandFailedText, aborted: true };
+        }
+        log('done');
+        return typeof value === 'string' && value.trim() ? { ok: true, text: value } : { ok: true };
+      } catch (error) {
+        log('failed', { error: oneLine(error) });
+        return { ok: false, error: commandFailedText };
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    close() {
+      stopping.abort(new Error('closing'));
+    },
+  };
+
+  return { records, prepare, claim, busy, commands };
+}

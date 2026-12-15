@@ -9,7 +9,7 @@ import {
   type ToolDefinition,
   type ToolQuota,
 } from '../../core/index.js';
-import type { ServiceDefinition, ToolProbeRun } from '../../plugin-api.js';
+import type { PluginCommand, ServiceDefinition, ToolProbeRun } from '../../plugin-api.js';
 import type { FeedsDb } from '../feeds-db.js';
 import { monitorDocClash } from '../monitors/docs.js';
 import { createToolQuota } from '../plugin-tools.js';
@@ -17,6 +17,7 @@ import { checkPlugins } from '../plugins.js';
 import type { PluginSettingDefinition } from '../settings/definitions.js';
 import { pluginSettingDefinitions } from '../settings/plugin-settings.js';
 import type { Settings, SettingsApplier, UpdateProblem } from '../settings/settings.js';
+import { createCommandTable, type PluginCommands } from './commands.js';
 import { configFrom } from './config-schema.js';
 import { declarePlugin, type PluginDeclaration, type PluginStatuses } from './declaration.js';
 import {
@@ -29,7 +30,7 @@ import {
   type PluginModule,
 } from './modules.js';
 
-// 插件的宿主（ADR-0030）：核心服务起一个 cordis 的 Context，挂上给插件用的几样（工具、服务、计数、设置项的状态），
+// 插件的宿主（ADR-0030）：核心服务起一个 cordis 的 Context，挂上给插件用的几样（工具、服务、计数、设置项的状态、指令），
 // 从仓库的 plugins/ 和数据目录的 plugins/ 按目录找插件（只读静态导出，不跑 apply），按每个插件的「已安装」安装、
 // 卸载，设置改了按新的配置重新安装（失败时装回原来的配置，由设置把文件和内存改回去），数据目录的插件改了文件时
 // 重新加载（见 reloadDir）。插件注册的东西记在这里，由 plugins() 整理成
@@ -43,7 +44,13 @@ export function installedSettingName(plugin: string): string {
 }
 
 /** 核心服务挂在 ctx 上的几样（插件的 inject 只能写这些） */
-export const hostServices: readonly string[] = ['tools', 'services', 'quotas', 'statuses'];
+export const hostServices: readonly string[] = [
+  'tools',
+  'services',
+  'quotas',
+  'statuses',
+  'commands',
+];
 
 /** 一个插件安装（apply）最多多久；超过算安装失败，已注册的撤掉 */
 export const applyTimeoutMs = 60_000;
@@ -51,7 +58,7 @@ export const applyTimeoutMs = 60_000;
 /** 启动时最多等插件安装多久就开始收请求；没装好的装好以后再出现 */
 export const startWaitMs = 10_000;
 
-/** 卸载、重新安装时等进行中的工具调用做完最多多久 */
+/** 卸载、重新安装时等进行中的工具调用、指令做完最多多久 */
 export const drainMs = 30_000;
 
 /** 设置项的状态最多多少个字符（按码点数） */
@@ -125,6 +132,8 @@ export type PluginHost = {
   readonly applier: SettingsApplier;
   /** 插件的设置项此刻的状态（插件经 ctx.statuses 报的） */
   readonly statuses: PluginStatuses;
+  /** 插件注册的指令（Telegram、CLI 用，见 commands.ts） */
+  readonly commands: PluginCommands;
   /**
    * 重新加载数据目录里的一个插件目录（文件变了、新放进来、删掉了；见 watch.ts）：重新导入、更新设置的表，开着的
    * 按新的代码重新安装。改到一半的、新的装不上的，留着原来的那一份
@@ -170,7 +179,7 @@ export function createPluginHost({
   coreToolNames: readonly string[];
   importer?: Importer;
   /** 几个时限；测试里换短的 */
-  timing?: { applyMs?: number; startWaitMs?: number; drainMs?: number };
+  timing?: { applyMs?: number; startWaitMs?: number; drainMs?: number; commandMs?: number };
 }): PluginHost {
   const applyMs = timing.applyMs ?? applyTimeoutMs;
   const waitMs = timing.startWaitMs ?? startWaitMs;
@@ -238,6 +247,17 @@ export function createPluginHost({
 
   /** 这一次安装此刻注册着的（撤掉了的不算） */
   const alive = (install: Install) => !install.dead && installs.get(install.plugin) === install;
+
+  /** 插件注册的指令：apply 做完过的才能用；插件正在安装、重新安装、重新加载时等它做完 */
+  const commandTable = createCommandTable<Install>({
+    logger,
+    report,
+    active: alive,
+    usable: (install) => alive(install) && install.ready,
+    settlingOf: (plugin) => installs.get(plugin)?.settling ?? pending.get(plugin),
+    order: () => names(),
+    ...(timing.commandMs !== undefined ? { timeoutMs: timing.commandMs } : {}),
+  });
 
   /** 一个插件此刻的声明；extra 是要试着加上的（注册前检查用） */
   function viewOf(
@@ -473,6 +493,26 @@ export function createPluginHost({
     }
   }
 
+  class CommandsService extends Service {
+    constructor(ctx: Context) {
+      super(ctx, 'commands');
+    }
+    register(name: string, command: PluginCommand): () => void {
+      const caller = this.ctx;
+      const record = commandTable.prepare(installOf(caller), name, command);
+      // 和内置的、别的插件的重名：只有这一条不生效（已经打了一行）
+      if (!record) return () => {};
+      return caller.effect(() => {
+        const untrack = track(commandTable.records, record);
+        commandTable.claim(record);
+        return () => {
+          record.live = false;
+          untrack();
+        };
+      }, `commands.register(${name})`);
+    }
+  }
+
   /** 状态：每个设置项取最后报的那一条（撤掉了的不算） */
   function refreshStatuses(): void {
     statuses.clear();
@@ -485,6 +525,7 @@ export function createPluginHost({
   new ServicesService(root);
   new QuotasService(root);
   new StatusesService(root);
+  new CommandsService(root);
 
   // ─── 找插件 ───
 
@@ -585,7 +626,10 @@ export function createPluginHost({
    * 插件登记的各样东西同时撤（关请求器等），不等完会把进行中的调用打断
    */
   async function drain(install: Install): Promise<void> {
-    const busy = tools.filter((record) => record.install === install && record.inflight > 0);
+    const busy = [
+      ...tools.filter((record) => record.install === install && record.inflight > 0),
+      ...commandTable.busy(install),
+    ];
     if (busy.length === 0) return;
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
@@ -999,6 +1043,7 @@ export function createPluginHost({
     applier,
     reloadDir,
     statuses,
+    commands: commandTable.commands,
     onChange(listener) {
       listeners.add(listener);
       // 登记得晚（插件已经开始安装）时补一次通知，不漏掉登记之前装好的
@@ -1018,10 +1063,12 @@ export function createPluginHost({
       }
     },
     async dispose() {
-      // 不再重新加载；正在重新加载的做完再卸载（不然它会在卸载以后再装上）
+      // 不再重新加载；正在重新加载的做完再卸载（不然它会在卸载以后再装上）。正在执行的指令中止
       closed = true;
+      commandTable.commands.close();
       await work;
-      for (const name of installed().reverse()) await uninstall(name);
+      // 各插件同时卸载：等正在执行的工具调用、指令做完的那一步一起等（合计最多 drainMs），不一个一个等
+      await Promise.all(installed().map((name) => uninstall(name)));
       if (scheduled) clearTimeout(scheduled);
       scheduled = undefined;
       await chain;

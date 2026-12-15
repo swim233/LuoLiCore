@@ -2,6 +2,7 @@ import type { Logger, Storage } from '../core/index.js';
 import { startTelegram } from '../telegram/app.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import type { Avatars } from './avatars.js';
+import type { PluginCommands } from './plugin-host/commands.js';
 import type { Events } from './events.js';
 import type { Live } from './live.js';
 import { deliveryReasons, type Deliveries, type FileOutcome } from './send-files/deliver.js';
@@ -19,6 +20,7 @@ import type { TaskService } from './tasks/service.js';
  * 那次回复的聊天；没发出的组照 bot 给的原因换成给模型看的那一句（Telegram 返回的状态码，或连不上）。开始下载时
  * 由 bot 显示上传的状态。
  * 给了头像的服务时，Telegram 前端接上它（见 avatars.ts）。
+ * 给了插件的指令时，bot 认它们、指令菜单里有它们；插件的指令变了由调用方调返回的 commandsChanged()。
  * 其余参数原样交给 startTelegram（测试里调小轮询的时长）
  */
 export async function startTelegramFrontend({
@@ -32,6 +34,7 @@ export async function startTelegramFrontend({
   tasks,
   deliveries,
   avatars,
+  commands,
   ...options
 }: {
   config: TelegramConfig;
@@ -49,6 +52,8 @@ export async function startTelegramFrontend({
   deliveries?: Pick<Deliveries, 'register'>;
   /** 头像的服务（只在开着网页服务时有）：Telegram 前端接上它，见到谁报告给它，它要取时经 Bot API 取 */
   avatars?: Pick<Avatars, 'connect'>;
+  /** 插件的指令（ADR-0030） */
+  commands?: Pick<PluginCommands, 'has' | 'run' | 'list'>;
 } & Pick<
   Parameters<typeof startTelegram>[0],
   'pollTimeoutSeconds' | 'typingIntervalMs' | 'state'
@@ -65,6 +70,7 @@ export async function startTelegramFrontend({
       if (started) announce();
     },
     ...(avatars ? { avatars: (fetch) => avatars.connect('telegram', fetch) } : {}),
+    ...(commands ? { commands } : {}),
     ...options,
   });
   status.attachTelegram(() => telegram.link());

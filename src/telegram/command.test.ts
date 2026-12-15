@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
-import { parseCommand } from './command.js';
+import { parseCommand, parsePluginCommand } from './command.js';
 import type { TelegramRaw } from './message.js';
 
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
@@ -74,5 +74,54 @@ describe('认指令（Telegram）', () => {
         bot,
       ),
     ).toBe('clear');
+  });
+});
+
+describe('认插件的指令（Telegram，ADR-0030）', () => {
+  /** 此刻注册着的插件指令 */
+  const has = (name: string) => ['hello', 'weather_now'].includes(name);
+  const parse = (
+    fields: Partial<TelegramRaw>,
+    identity: { id?: string; username?: string } = bot,
+  ) => parsePluginCommand(message(fields), identity, has);
+
+  it.each([
+    ['/hello', 'hello', ''],
+    [' /HELLO ', 'hello', ''],
+    ['/hello 世界', 'hello', '世界'],
+    ['/Hello   世界  你好 ', 'hello', '世界  你好'],
+    ['/hello\n第一行\n第二行', 'hello', '第一行\n第二行'],
+    ['/hello@nori_bot', 'hello', ''],
+    ['/hello@NORI_BOT 北京', 'hello', '北京'],
+    ['/weather_now 北京', 'weather_now', '北京'],
+  ] as const)('%j 是插件的指令 %s，参数 %j', (text, name, args) => {
+    expect(parse({ text })).toEqual({ name, args });
+  });
+
+  it.each([
+    '/hello@other_bot',
+    '/hello@other_bot 世界',
+    '/hello,世界',
+    '/hello-world',
+    '/helloworld',
+    '/nosuch',
+    '请 /hello',
+    '/ hello',
+    '/clear 现在',
+    '/compact 重点',
+    '/usage 详细',
+    '/1hello',
+    `/${'h'.repeat(33)}`,
+  ])('%j 不是插件的指令', (text) => {
+    expect(parse({ text })).toBeUndefined();
+  });
+
+  it('还不知道自己的用户名时带 @ 的不算；写在图片说明里的、相册、没有发送者的都不是', () => {
+    expect(parse({ text: '/hello@nori_bot' }, {})).toBeUndefined();
+    expect(parse({ text: '/hello' }, {})).toEqual({ name: 'hello', args: '' });
+    const photo = [{ file_id: 'p', width: 8, height: 8 }];
+    expect(parse({ photo, caption: '/hello' })).toBeUndefined();
+    expect(parse({ text: '/hello', media_group_id: 'g' })).toBeUndefined();
+    expect(parse({ text: '/hello', from: undefined })).toBeUndefined();
   });
 });

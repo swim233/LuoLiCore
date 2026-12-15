@@ -207,9 +207,57 @@ export function createChatSession({
     }
   }
 
+  /**
+   * 插件的一条指令（ADR-0030，`/名字 参数`）：交给服务；服务没有这条指令（404）时把这一行 text 当普通消息发出去。
+   * 照内置指令的样子打：插件回的文字、「（指令执行失败）」「（指令执行超时）」是提示类的输出，插件没回时不打；
+   * 核心服务开始退出、中止了这条指令时打「（已中止）」；服务拒绝时照发消息被拒的样子打。会话还没建立时不带会话 id。Ctrl+C 断开请求（服务中止这条指令），打「（已中止）」
+   */
+  async function pluginCommand(
+    name: string,
+    args: string,
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<'done' | 'unreachable'> {
+    const connection = new AbortController();
+    const stop = () => connection.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      if (signal?.aborted) stop();
+      let sent;
+      try {
+        sent = await client.pluginCommand(
+          name,
+          { ...(conversationId !== undefined ? { conversationId } : {}), author, args },
+          connection.signal,
+        );
+      } catch (error) {
+        if (connection.signal.aborted) {
+          notice('（已中止）');
+          return 'done';
+        }
+        if (!(error instanceof ServiceUnreachable)) throw error;
+        errorLine(unreachableText(client.address));
+        return 'unreachable';
+      }
+      if (!sent.ok) {
+        if (sent.status === 404) return say(text, signal);
+        errorLine(`发送失败：${sent.error}`);
+        return 'done';
+      }
+      const { result } = sent;
+      // 核心服务开始退出时被中止：同回复被中止
+      if (!result.ok) notice(result.aborted ? '（已中止）' : `（${result.error}）`);
+      else if (result.text !== undefined) notice(result.text);
+      return 'done';
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+  }
+
   return {
     say,
     command,
+    pluginCommand,
     /** 现在的会话 id；还没建时 undefined */
     get conversationId() {
       return conversationId;

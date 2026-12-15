@@ -15,6 +15,8 @@ import type { Chats } from './chat.js';
 import type { Events } from './events.js';
 import { memoryRoutes, type MemoriesApi } from './memories/api.js';
 import { webPages } from './pages.js';
+import type { PluginCommands } from './plugin-host/commands.js';
+import { commandRoutes } from './plugin-host/routes.js';
 import type { TaskService } from './tasks/service.js';
 import type { ErrorResponse, ServiceStatus } from './types.js';
 import { uploadRoutes } from './upload.js';
@@ -28,6 +30,7 @@ import type { Views } from './views.js';
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
  * - 记忆：见 memories/api.ts；
+ * - 插件的指令（CLI 用）：见 plugin-host/routes.ts；
  * - /api/ 下其余的路径：404 与 JSON；
  * - 其余 GET：网页面板的静态文件，不认识的路径回退到 index.html。
  */
@@ -44,6 +47,7 @@ export function createApp({
   settings,
   prompts,
   memories,
+  commands,
   chatHeartbeat,
 }: {
   /** 监听的端口：访问控制按它核对 Host 与 Origin */
@@ -67,6 +71,8 @@ export function createApp({
   prompts?: PromptsApi;
   /** 记忆的接口（ADR-0019）；不给时没有 */
   memories?: MemoriesApi;
+  /** 插件的指令（ADR-0030）和核心服务是不是正在退出；不给时没有指令的接口 */
+  commands?: { commands: PluginCommands; closing: () => boolean };
   /** 对话的流里心跳的间隔（毫秒），默认 25 秒（测试里改短） */
   chatHeartbeat?: number;
 }) {
@@ -83,6 +89,7 @@ export function createApp({
   if (settings) app.route('/api', settingsRoutes(settings, logger));
   if (prompts) app.route('/api', promptRoutes(prompts, logger));
   if (memories) app.route('/api', memoryRoutes(memories));
+  if (commands) app.route('/api', commandRoutes(commands));
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));
   app.all('/api/*', (c) => c.json({ error: '没有这个接口' }, 404));
 

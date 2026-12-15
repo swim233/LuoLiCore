@@ -489,6 +489,8 @@ if (events) {
 // 插件注册的东西变了（ADR-0030：安装、卸载、按新的配置重新安装，启动时晚装好的）：工具箱重建；有服务新装上时
 // 监听的引擎马上查一次；推一次 settings 事件（各项、工具、服务都是新的）
 host.onChange(async () => {
+  // 插件的指令可能变了：Telegram 的指令菜单 1 秒内没再变就重新登记（和上次一样时不登记）
+  telegram?.commandsChanged();
   const result = await toolkit.rebuild(host.plugins(), { strict: false });
   if (!result.ok) {
     logger.error({ error: redact(result.error) }, 'plugins.rebuild_failed');
@@ -695,6 +697,8 @@ if (config.web && events && views) {
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => stopping,
     },
+    // 插件的指令（CLI 用）
+    commands: { commands: host.commands, closing: () => stopping },
   });
   try {
     web = { events, listener: await listen(app, port), port };
@@ -717,6 +721,7 @@ if (config.telegram) {
       tasks: taskService,
       deliveries,
       ...(avatars ? { avatars } : {}),
+      commands: host.commands,
     });
   } catch (error) {
     await fail(`Telegram 启动失败：${(error as Error).message}`, web);
@@ -742,6 +747,8 @@ const stop = async () => {
   if (stopping) process.exit(1);
   stopping = true;
   console.log('正在退出……');
+  // 正在执行的插件指令中止，之后的不再执行
+  host.commands.close();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db 在后面关
   await taskService.stop();

@@ -9,6 +9,7 @@ import {
   type ChatTarget,
   type OpenConversation,
   type RoundNotice,
+  type TelegramPluginCommands,
 } from './bot.js';
 import type { TelegramConfig } from './config.js';
 import { fileRequest } from './files.js';
@@ -25,7 +26,10 @@ export type TelegramLink = {
   username?: string;
 };
 
-/** 启动时登记的指令菜单（setMyCommands） */
+/** 插件的指令变了以后多久没再变就重新登记指令菜单 */
+export const menuDelayMs = 1000;
+
+/** 启动时登记的指令菜单（setMyCommands）：内置的三条，后面接着插件的指令 */
 export const menuCommands = [
   { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
   { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
@@ -53,6 +57,8 @@ export async function startTelegram({
   arrivalLimit = arrivalLimitMs,
   timeouts,
   avatars,
+  commands,
+  menuDelay = menuDelayMs,
 }: {
   config: TelegramConfig;
   /** 按会话 id 取核心的会话对象，见 createTelegramBot */
@@ -80,6 +86,15 @@ export async function startTelegram({
    * 没有时（关着网页服务）不取
    */
   avatars?: AvatarHookup;
+  /**
+   * 插件的指令（ADR-0030）：bot 认它们（见 parsePluginCommand），指令菜单里接在内置的三条后面；变了以后调返回的
+   * commandsChanged() 重新登记菜单
+   */
+  commands?: TelegramPluginCommands & {
+    list(): ReadonlyArray<{ name: string; description: string }>;
+  };
+  /** 插件的指令变了以后多久没再变就重新登记指令菜单（毫秒）；测试里调小 */
+  menuDelay?: number;
 }) {
   // 在路上的更新（ADR-0020）：适配器照先后处理，bot 等触发者在路上的消息
   const arrivals = createArrivals({
@@ -160,12 +175,13 @@ export async function startTelegram({
     // 底层错误的说法截短之前先抹掉 token（见 failure.ts）
     redact: createRedactor([config.token]),
     ...(avatars ? { avatars: avatars((subject) => adapter.fetchAvatar(subject)) } : {}),
+    ...(commands ? { commands } : {}),
   });
 
   // 不订阅任何线程：私聊进 onDirectMessage，@bot 进 onNewMention，其余进不带模式的
   // onNewMessage，每条消息恰好到其中一个。/命令 由适配器单独派发（开头是 bot_command 实体、没有
   // @ 或 @ 的是本 bot 时只走 onSlashCommand，不再进上面三个），同样交给 handle：/compact、/clear
-  // 由 bot 认成指令，其余照普通消息处理
+  // 由 bot 认成指令（插件的指令也由 bot 认，见 parsePluginCommand），其余照普通消息处理
   const handle = (raw: unknown) => bot.handle(raw as TelegramRaw);
   chat.onDirectMessage((_thread, message) => handle(message.raw));
   chat.onNewMention((_thread, message) => handle(message.raw));
@@ -180,16 +196,37 @@ export async function startTelegram({
     { botUserId: adapter.botUserId, chats: chats.size, users: users.size },
     'telegram.start',
   );
-  // 登记指令菜单：每次启动一次，不拖住启动；失败（网络、token）只记日志，不重试
-  const commandsRegistered = adapter.setCommands(menuCommands).then(
-    () => logger.info({ commands: menuCommands.length }, 'telegram.commands_registered'),
-    (error: unknown) => {
+  // 登记指令菜单：启动时一次，不拖住启动；失败（网络、token）只记日志，不重试。插件的指令接在内置的后面（说明压成
+  // 一行、最多 256 个字符，最多 100 条，Telegram 的上限）；插件的指令变了，menuDelay 内没再变就再登记一次（和上次
+  // 登记成了的一样时不登记）。一次一次排着登记，后变的后登记
+  const menu = () =>
+    [
+      ...menuCommands,
+      ...(commands?.list() ?? []).map(({ name, description }) => ({
+        command: name,
+        description: [...description.replace(/\s+/g, ' ').trim()].slice(0, 256).join(''),
+      })),
+    ].slice(0, 100);
+  let registered: string | undefined;
+  const registerMenu = async (): Promise<void> => {
+    const list = menu();
+    const key = JSON.stringify(list);
+    if (key === registered) return;
+    try {
+      await adapter.setCommands(list);
+      registered = key;
+      logger.info({ commands: list.length }, 'telegram.commands_registered');
+    } catch (error) {
       logger.warn(
         { error: error instanceof Error ? error.message : String(error) },
         'telegram.commands_failed',
       );
-    },
-  );
+    }
+  };
+  let menuChain = registerMenu();
+  const commandsRegistered = menuChain;
+  let menuTimer: NodeJS.Timeout | undefined;
+  let stopped = false;
   // 离线积压（含相册）处理完之后，再打开其余的已知会话补做空闲切段。积压里的会话在收到消息时
   // 已经打开，按消息之间的间隔判断；先补做的话会按「距今」在停机前最后一条与积压之间多切一段
   const caughtUp = adapter.caughtUp
@@ -207,8 +244,19 @@ export async function startTelegram({
     adapter,
     /** 离线积压处理完、其余会话也已打开（测试用） */
     caughtUp,
-    /** 指令菜单登记完（成功或失败都算，测试用） */
+    /** 启动时的那次指令菜单登记完（成功或失败都算，测试用） */
     commandsRegistered,
+    /** 插件的指令变了：menuDelay 内没再变就重新登记指令菜单 */
+    commandsChanged(): void {
+      if (stopped) return;
+      clearTimeout(menuTimer);
+      menuTimer = setTimeout(() => {
+        menuTimer = undefined;
+        menuChain = menuChain.then(registerMenu);
+      }, menuDelay);
+    },
+    /** 排着的指令菜单登记都做完（测试用） */
+    menuSettled: () => menuChain,
     link(): TelegramLink {
       return {
         connected: adapter.connected,
@@ -218,6 +266,8 @@ export async function startTelegram({
     },
     async stop(): Promise<void> {
       unwatch?.();
+      stopped = true;
+      clearTimeout(menuTimer);
       await chat.shutdown();
       await bot.close();
       // 回复都收尾了：关掉连接池（还在路上的，如登记指令菜单，以出错结束）

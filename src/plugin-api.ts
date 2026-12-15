@@ -235,11 +235,43 @@ export interface StatusRegistry {
   notice(text: string): void;
 }
 
+/** 插件的指令执行时拿到的 */
+export type PluginCommandRequest = {
+  /** 指令所在的会话；Telegram 里这个聊天还没有会话、CLI 还没发过第一句时没有 */
+  readonly conversationId?: string;
+  readonly platform: 'telegram' | 'cli';
+  /** 指令后面的文字（去掉首尾空白）；没有时是空字符串 */
+  readonly args: string;
+  /** 发指令的人（显示名） */
+  readonly author: string;
+  /** 30 秒到时、核心服务退出时中止 */
+  readonly signal: AbortSignal;
+};
+
+/** 插件的一条指令 */
+export type PluginCommand = {
+  /** 一句说明（Telegram 的指令菜单里显示，最多 256 个字符，多的截掉） */
+  readonly description: string;
+  /** 返回的文字作为回复发出（Telegram 里引用指令那条消息，排版同她的回复）；不返回、返回空白时不回复 */
+  readonly run: (request: PluginCommandRequest) => Promise<string | void> | string | void;
+};
+
+/** ctx.commands：注册 `/名字` 指令，Telegram 和 CLI 都能用 */
+export interface CommandRegistry {
+  /**
+   * 名字：小写字母、数字、下划线，字母开头，最多 32 个字符；不合规时抛错，这个插件安装失败。和内置的指令
+   * （compact、clear、usage、exit）、别的插件已注册的指令重名时，只有这一条不生效（插件照常安装，核心服务的终端
+   * 打一行）。返回撤销的函数（卸载时自动撤销）
+   */
+  register(name: string, command: PluginCommand): () => void;
+}
+
 declare module 'cordis' {
   interface Context {
     tools: ToolRegistry;
     services: ServiceRegistry;
     quotas: QuotaRegistry;
     statuses: StatusRegistry;
+    commands: CommandRegistry;
   }
 }

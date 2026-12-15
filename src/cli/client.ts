@@ -8,6 +8,8 @@ import type {
   ConversationRow,
   ConversationsResponse,
   ErrorResponse,
+  PluginCommandBody,
+  PluginCommandResponse,
 } from '../server/types.js';
 import { readChatStream, readEventStream } from './chat-stream.js';
 
@@ -151,6 +153,27 @@ export function createClient({ port, fetch }: { port: number; fetch?: Fetch }) {
       );
       if (!response.ok || !response.body) return refused(response);
       return { ok: true, events: readEventStream<CommandEvent>(response.body) };
+    },
+
+    /**
+     * 执行插件的一条指令：POST /api/commands/:name。没有这条指令时 status 是 404（调用方照普通消息发出去）。
+     * signal 中止时断开请求（服务把断开当作中止）。连不上抛 ServiceUnreachable
+     */
+    async pluginCommand(
+      name: string,
+      body: PluginCommandBody,
+      signal?: AbortSignal,
+    ): Promise<
+      { ok: true; result: PluginCommandResponse } | { ok: false; status: number; error: string }
+    > {
+      const response = await request(`/api/commands/${encodeURIComponent(name)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (!response.ok) return refused(response);
+      return { ok: true, result: (await response.json()) as PluginCommandResponse };
     },
 
     /** 中止这个会话的回复：POST /api/chat/:id/abort（JSON {}）。出错不抛 */

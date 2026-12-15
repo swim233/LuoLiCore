@@ -25,3 +25,37 @@ export function parseCommand(raw: TelegramRaw, bot: BotIdentity): TelegramComman
   }
   return name.toLowerCase() as TelegramCommand;
 }
+
+/** 一条插件的指令：指令名（小写）和后面的文字（去掉首尾空白，没有时是空字符串） */
+export type PluginCommandMessage = { name: string; args: string };
+
+// 插件的指令：/名字，可以紧跟 @用户名，后面要么没有字、要么隔着空白是参数
+const pluginPattern = /^\/([A-Za-z][A-Za-z0-9_]{0,31})(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/;
+
+/**
+ * 一条消息是不是插件的指令（ADR-0030）：有发送者的文字消息（不是图片说明、不是相册），去掉首尾空白后以 `/名字`
+ * 开头，名字不分大小写、是此刻注册着的插件指令（has），可以紧跟本 bot 的 `@用户名`（带了别的 bot 的、还不知道
+ * 自己的用户名时不算），名字后面要么没有字、要么隔着空白是参数。内置的三条照 parseCommand 先认；内置的带了参数
+ * 的，has 认不得（插件不能用内置的名字），照普通消息处理
+ */
+export function parsePluginCommand(
+  raw: TelegramRaw,
+  bot: BotIdentity,
+  has: (name: string) => boolean,
+): PluginCommandMessage | undefined {
+  if (!raw.from || raw.text === undefined || raw.media_group_id !== undefined) return undefined;
+  const match = pluginPattern.exec(raw.text.trim());
+  if (!match) return undefined;
+  const [, rawName, username, args] = match as unknown as [
+    string,
+    string,
+    string | undefined,
+    string | undefined,
+  ];
+  if (username !== undefined && username.toLowerCase() !== bot.username?.toLowerCase()) {
+    return undefined;
+  }
+  const name = rawName.toLowerCase();
+  if (!has(name)) return undefined;
+  return { name, args: (args ?? '').trim() };
+}

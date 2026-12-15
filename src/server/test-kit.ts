@@ -61,6 +61,7 @@ import {
   type Model,
   type ModelOptions,
 } from './settings/runtime.js';
+import type { PluginCommands } from './plugin-host/commands.js';
 import type { Settings } from './settings/settings.js';
 import {
   describeServices,
@@ -186,6 +187,7 @@ export async function testService({
   prompts,
   plugins,
   avatarClock,
+  commands,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -240,6 +242,8 @@ export async function testService({
   prompts?: { dir: string; overrideDir: string; personaPath?: string };
   /** 头像的服务的「现在」（测试里用假的）；不给时是真的时间 */
   avatarClock?: () => Date;
+  /** 插件的指令（ADR-0030）：给了时有指令的接口（CLI 用），和别的接口一样看「正在退出」 */
+  commands?: PluginCommands;
   /** 插件（见上）：testPlugins 的结果、启动时的环境变量、服务层用的 feeds.db 和请求器、服务层的「现在」 */
   plugins?: {
     prepared: TestPlugins;
@@ -636,6 +640,7 @@ export async function testService({
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => leaving,
     },
+    ...(commands ? { commands: { commands, closing: () => leaving } } : {}),
     chatHeartbeat: heartbeat,
   });
   const request = (path: string, init: RequestInit = {}) =>

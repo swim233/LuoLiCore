@@ -728,6 +728,20 @@ export type CommandEvent =
   | { type: 'error'; error: string };
 
 /**
+ * POST /api/commands/:name（ADR-0030，CLI 用）：执行插件的一条指令。conversationId 是指令所在的会话（CLI 还没发过
+ * 第一句时没有），author 是发指令的人，args 是指令后面的文字。没有这条指令时回 404（CLI 照普通消息发出去），
+ * 核心服务正在退出时回 503。客户端断开就中止这条指令
+ */
+export type PluginCommandBody = { conversationId?: string; author: string; args?: string };
+
+/**
+ * 插件的指令的结果：text 是要回的文字（插件没回时没有）；执行出错、到时时 error 是那一句；aborted 是被中止了
+ * （核心服务开始退出），CLI 照回复被中止时的样子显示
+ */
+export type PluginCommandResponse =
+  { ok: true; text?: string } | { ok: false; error: string; aborted?: true };
+
+/**
  * POST /api/files：上传一张图片。请求体就是图片的原始字节，Content-Type 是图片的类型
  * （image/png、image/jpeg、image/webp、image/gif，不收动图），这是「只收 JSON 请求体」的例外。
  * 每张不超过 20 MB（超过 413，不读完）；内容与声明的类型不符 400；类型不收 415。
