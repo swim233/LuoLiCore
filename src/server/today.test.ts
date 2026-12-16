@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { startOfDay, wallHour } from './today.js';
+import { startOfDay, wallHour, wallSlot } from './today.js';
 
 const at = (iso: string) => new Date(iso);
 const day = (iso: string, timeZone: string) => {
@@ -99,5 +99,50 @@ describe('钟面小时按时区算', () => {
     const counts = countHours('2026-03-08T20:00:00.000Z', 'America/New_York');
     expect(counts[2]).toBe(0);
     expect(counts.filter((n, h) => h !== 2 && n !== 12)).toEqual([]);
+  });
+});
+
+describe('钟面 5 分钟段按时区算', () => {
+  const slot = (iso: string, timeZone: string) => wallSlot(at(iso), timeZone);
+
+  it('UTC+8：段的边界在 5 分钟的整点上', () => {
+    expect(slot('2026-11-07T16:00:00.000Z', 'Asia/Singapore')).toBe(0);
+    expect(slot('2026-11-07T16:04:59.999Z', 'Asia/Singapore')).toBe(0);
+    expect(slot('2026-11-07T16:05:00.000Z', 'Asia/Singapore')).toBe(1);
+    // 9:30 是 9 × 12 + 6
+    expect(slot('2026-11-08T01:30:00.000Z', 'Asia/Singapore')).toBe(114);
+    expect(slot('2026-11-08T01:34:59.999Z', 'Asia/Singapore')).toBe(114);
+    expect(slot('2026-11-08T01:35:00.000Z', 'Asia/Singapore')).toBe(115);
+    expect(slot('2026-11-07T15:59:59.999Z', 'Asia/Singapore')).toBe(287);
+  });
+
+  it('差半小时的时区：按当地的钟面分', () => {
+    // 加尔各答 UTC+5:30：当地 07:00 是 84，UTC 01:30
+    expect(slot('2026-11-08T01:29:59.999Z', 'Asia/Kolkata')).toBe(83);
+    expect(slot('2026-11-08T01:30:00.000Z', 'Asia/Kolkata')).toBe(84);
+  });
+
+  /** 从 since 起一整天（到下一个当地 0 点），每 5 分钟取一次，数每一段出现几次 */
+  function countSlots(dayIso: string, timeZone: string): number[] {
+    const { since } = startOfDay(at(dayIso), timeZone);
+    const next = startOfDay(new Date(since.getTime() + 26 * 3_600_000), timeZone).since;
+    const counts = Array.from({ length: 288 }, () => 0);
+    for (let t = since.getTime(); t < next.getTime(); t += 5 * 60_000) {
+      const i = wallSlot(new Date(t), timeZone);
+      counts[i] = (counts[i] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  it('夏令时结束：凌晨 1 点那一小时的 12 段各出现两次', () => {
+    const counts = countSlots('2026-11-01T20:00:00.000Z', 'America/New_York');
+    expect(counts.slice(12, 24)).toEqual(Array.from({ length: 12 }, () => 2));
+    expect(counts.filter((n, i) => (i < 12 || i >= 24) && n !== 1)).toEqual([]);
+  });
+
+  it('夏令时开始：凌晨 2 点那一小时的 12 段一次都不出现', () => {
+    const counts = countSlots('2026-03-08T20:00:00.000Z', 'America/New_York');
+    expect(counts.slice(24, 36)).toEqual(Array.from({ length: 12 }, () => 0));
+    expect(counts.filter((n, i) => (i < 24 || i >= 36) && n !== 1)).toEqual([]);
   });
 });

@@ -192,6 +192,9 @@ describe('写入转成 SSE 事件', () => {
     expect(today.hours).toHaveLength(24);
     expect(today.hours.reduce((a, b) => a + b, 0)).toBe(1);
     expect([hourBefore, hourAfter]).toContain(today.hours.indexOf(1));
+    expect(today.slots).toHaveLength(288);
+    expect(today.slots.reduce((a, b) => a + b, 0)).toBe(1);
+    expect([hourBefore, hourAfter]).toContain(Math.floor(today.slots.indexOf(1) / 12));
 
     // 改名：推这一行
     await observed.updateTitle(id, '新群名');

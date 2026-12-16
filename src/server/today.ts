@@ -31,6 +31,15 @@ export function wallHour(at: Date, timeZone: string): number {
   return wallClock(at, timeZone).hour;
 }
 
+/**
+ * at 在 timeZone 里的钟面 5 分钟段（0～287）：钟面小时 × 12 加钟面分钟 ÷ 5 取整。夏令时的规矩同 wallHour：
+ * 钟面时间出现两次的那一段给出同样的数，被跳过的那一段不会出现
+ */
+export function wallSlot(at: Date, timeZone: string): number {
+  const { hour, minute } = wallClock(at, timeZone);
+  return hour * 12 + Math.floor(minute / 5);
+}
+
 type WallClock = {
   year: number;
   month: number;
