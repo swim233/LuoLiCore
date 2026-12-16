@@ -32,6 +32,7 @@ import { SecBlock } from './parts';
 import { PickRow, RowMark, SavedToasts, SettingRow } from './rows';
 import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, TG_PICK, groupOf } from './schema';
 import type { FieldDef, GroupDef, SectionDef } from './schema';
+import { KeptDetail, PluginDetail, PluginDialogs, savePluginCreds } from './Plugins';
 import { ServiceDetail, ToolDetail, applyCreds } from './ToolDetail';
 import { ToolsMiddle } from './Tools';
 
@@ -166,6 +167,10 @@ function DetailView({ sel }: { sel: Sel }) {
       return <ToolDetail id={sel.id} />;
     case 'service':
       return <ServiceDetail name={sel.name} />;
+    case 'plugin':
+      return <PluginDetail id={sel.id} />;
+    case 'kept':
+      return <KeptDetail />;
   }
 }
 
@@ -182,6 +187,8 @@ function useSelState(sel: Sel | null): { ready: boolean; gone: boolean } {
     promptIds: p.items.map((x) => x.id),
     toolGroups: s.toolGroups.map((x) => x.id),
     services: s.services.map((x) => x.name),
+    plugins: s.plugins.map((x) => x.id),
+    keptCount: s.kept.length,
     appearanceKeys: APPEARANCE_KEYS,
   };
   return { ready: selReady(sel, c), gone: selGone(sel, c) };
@@ -304,7 +311,7 @@ function SettingsFull() {
   useEffect(() => {
     if (gone) closeDetail();
   }, [gone]);
-  // Ctrl+S：「模型」里是保存接口三项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务时是保存它的凭据，
+  // Ctrl+S：「模型」里是保存接口三项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务、一个插件时是保存它的凭据，
   // 别的什么都不存，只拦住浏览器的「另存为」
   const cur = useRef({ group: g.id, sel });
   cur.current = { group: g.id, sel };
@@ -316,6 +323,7 @@ function SettingsFull() {
       if (gid === 'model') void applyDrafts();
       else if (gid === 'prompts' && now?.t === 'prompt') void savePrompt(now.id);
       else if (gid === 'tools' && now?.t === 'service') void applyCreds(now.name);
+      else if (gid === 'tools' && now?.t === 'plugin') void savePluginCreds(now.id);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -335,7 +343,9 @@ function SettingsFull() {
       if (at >= 0) escHooks.splice(at, 1);
     };
   }, []);
-  // 焦点：关掉右栏以后，焦点回到打开它的那一行的名称（用鼠标、键盘留在行上的不动）
+  // 焦点：关掉右栏以后，焦点回到打开它的那一行的名称（用鼠标、键盘留在行上的不动）；
+  // 右栏直接换成另一项（点栏头的「插件 xxx」、点插件里列的工具和服务）时，被点的钮跟着旧内容卸掉了，焦点掉到 body，这时带到新右栏的关闭钮
+  const right = useRef<HTMLDivElement>(null);
   const before = useRef<Sel | null>(null);
   useEffect(() => {
     const was = before.current;
@@ -351,6 +361,11 @@ function SettingsFull() {
           ? row
           : row?.querySelector<HTMLElement>('button.ll-setname')
         )?.focus();
+      });
+    } else if (sel && was && selKey(sel) !== selKey(was)) {
+      requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        right.current?.querySelector<HTMLElement>('[aria-label="关闭详情"]')?.focus();
       });
     }
   }, [sel]);
@@ -371,7 +386,7 @@ function SettingsFull() {
           </>
         )}
       </Col>
-      <Col side="right" aria-label="详情">
+      <Col side="right" aria-label="详情" ref={right}>
         {sel ? (
           <div className="set-dswap" key={selKey(sel)}>
             <DetailView sel={sel} />
@@ -383,6 +398,7 @@ function SettingsFull() {
         )}
       </Col>
       <StopDialog />
+      <PluginDialogs />
       <SavedToasts />
     </>
   );

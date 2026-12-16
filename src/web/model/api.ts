@@ -17,6 +17,8 @@ import type {
   PromptsResponse,
   SettingProblemItem,
   SettingValue,
+  SettingsKeptDeleteRequest,
+  SettingsKeptDeleteResponse,
   SettingsPatchResponse,
   SettingsProbeRequest,
   SettingsProbeResponse,
@@ -46,6 +48,8 @@ export interface Api {
   testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse>;
   /** 测试凭据：服务或工具（给一个），用这些凭据（没送的用当前的）测一次，不保存；通没通都回 200，凭据不合规或不齐时抛 400（problems） */
   probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse>;
+  /** 删设置文件里原样留着的设置（一次一处）：成功回删完以后留着的；没有这一处、键不在列出的里面 404 */
+  deleteKept(req: SettingsKeptDeleteRequest): Promise<SettingsKeptDeleteResponse>;
   /** 十七个提示词：人设在最前 */
   prompts(): Promise<PromptsResponse>;
   /** 保存一个提示词的内容；检查不过抛 400（problems 是 PromptProblem） */
@@ -179,6 +183,12 @@ export const httpApi: Api = {
   probeSettings: (req) =>
     request('/api/settings/probe', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    }),
+  deleteKept: (req) =>
+    request('/api/settings/kept', {
+      method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
     }),

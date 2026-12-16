@@ -6,10 +6,11 @@ import { refreshInfo } from '../../model/settings';
 import { useToolsData } from '../../model/tools';
 import { groupStatus, serviceQuota, serviceStatus } from '../../model/tools-rules';
 import { SecBlock } from './parts';
+import { PluginsSection } from './Plugins';
 import { usePick } from './pick';
 import { GroupSwitch, Mark, ServiceSwitch } from './ToolDetail';
 
-/* 「工具与服务」的中栏：两节。工具一组一行（照接口的 toolGroups），服务一个一行（照接口的 services）：库的设置行，名称后面跟工具名、服务名的代码标签，
+/* 「工具与服务」的中栏：三节，最前面是「插件」（Plugins.tsx），然后是工具和服务两节。工具一组一行（照接口的 toolGroups），服务一个一行（照接口的 services）：库的设置行，名称后面跟工具名、服务名的代码标签，
    下面是说明，右边是状态和开关（一律靠右）；整行能点（点了选中、开右栏），开关除外。
    整行能点的做法同 Telegram 的四项：名称是一个按钮，它的 ::after 盖满整行；右边的状态和开关叠在它上面，只有开关接鼠标（样式里 .set-swrow）。
    一切照接口画，不认具体的插件名、服务名、工具名。右栏在 ToolDetail.tsx。 */
@@ -74,6 +75,7 @@ export function ToolsMiddle() {
   useEffect(() => void refreshInfo(), []);
   return (
     <>
+      <PluginsSection />
       {data.groups.length > 0 && (
         <SecBlock title="工具">
           <div className="set-rows" role="list" aria-label="工具">

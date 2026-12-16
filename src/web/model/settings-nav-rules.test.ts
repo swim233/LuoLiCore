@@ -25,6 +25,8 @@ const ctx = (over: Partial<SelContext> = {}): SelContext => ({
   promptIds: ['persona', 'summary'],
   toolGroups: ['fetch', 'memory'],
   services: ['qweather'],
+  plugins: ['repo/fetch', 'data/demo'],
+  keptCount: 2,
   appearanceKeys: ['motion', 'fps'],
   ...over,
 });
@@ -72,8 +74,10 @@ describe('点名称', () => {
       selKey({ t: 'prompt', id: 'A' }),
       selKey({ t: 'tool', id: 'A' }),
       selKey({ t: 'service', name: 'A' }),
+      selKey({ t: 'plugin', id: 'A' }),
+      selKey({ t: 'kept' }),
     ];
-    expect(new Set(keys).size).toBe(5);
+    expect(new Set(keys).size).toBe(7);
   });
 });
 
@@ -102,6 +106,19 @@ describe('选中的项不在了', () => {
     const waiting = ctx({ settingsReady: false, toolGroups: [], services: [] });
     expect(selGone({ t: 'tool', id: 'fetch' }, waiting)).toBe(false);
     expect(selGone({ t: 'service', name: 'qweather' }, waiting)).toBe(false);
+  });
+
+  it('一个插件、留着的设置：插件清单里没有、留着的一处都没有了就不在了', () => {
+    expect(selGone({ t: 'plugin', id: 'repo/fetch' }, ctx())).toBe(false);
+    expect(selGone({ t: 'plugin', id: 'data/gone' }, ctx())).toBe(true);
+    expect(selGone({ t: 'kept' }, ctx())).toBe(false);
+    expect(selGone({ t: 'kept' }, ctx({ keptCount: 0 }))).toBe(true);
+    const waiting = ctx({ settingsReady: false, plugins: [], keptCount: 0 });
+    expect(selGone({ t: 'plugin', id: 'repo/fetch' }, waiting)).toBe(false);
+    expect(selGone({ t: 'kept' }, waiting)).toBe(false);
+    expect(
+      selReady({ t: 'plugin', id: 'repo/fetch' }, { settingsReady: false, promptsReady: true }),
+    ).toBe(false);
   });
 
   it('「外观」的项看浏览器里有没有这个键', () => {

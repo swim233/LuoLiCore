@@ -102,6 +102,13 @@ describe('时间和一条的小字', () => {
     );
     expect(byline(memory(), '诺里', NOW)).toBe('诺里 · 11-20 14:02');
     expect(whoOf('panel', '洛璃')).toBe('面板');
+    expect(whoOf('plugin:demo', '洛璃')).toBe('插件 demo');
+  });
+
+  it('插件新增的：写「插件 {插件名}」，不用助手的名字', () => {
+    const m = memory({ createdBy: 'plugin:demo', updatedBy: 'plugin:demo' });
+    expect(byline(m, '洛璃', NOW)).toBe('插件 demo · 11-20 14:02');
+    expect(byline(m, '诺里', NOW)).toBe('插件 demo · 11-20 14:02');
   });
 
   it('改过的（最后改动晚于新增）接「 · 面板于 … 更新」，洛璃改的写助手的名字', () => {

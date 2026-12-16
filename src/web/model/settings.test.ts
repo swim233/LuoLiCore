@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SettingItem, SettingValue } from '../../server/types';
+import type {
+  SettingItem,
+  SettingValue,
+  SettingsKept,
+  SettingsPlugin,
+  SettingsResponse,
+} from '../../server/types';
 import { ApiError } from './api';
 import type { Api } from './api';
 import { link } from './link';
@@ -8,6 +14,7 @@ import {
   applySettingsEvent,
   commit,
   loadSettings,
+  markPluginInstalled,
   retry,
   revert,
   settings,
@@ -492,5 +499,81 @@ describe('读', () => {
     await loading;
     expect(settings.get().load).toBe('ready');
     expect(settings.get().items['LUOLI_MAX_STEPS']).toMatchObject({ value: 90 });
+  });
+});
+
+describe('插件、留着的设置', () => {
+  const api = (over: Partial<Api>) => over as Api;
+  const plugin = (over: Partial<SettingsPlugin> = {}): SettingsPlugin => ({
+    name: 'demo',
+    id: 'data/demo',
+    source: 'data',
+    status: 'not-installed',
+    reason: '原来的原因',
+    settings: [],
+    ...over,
+  });
+  const kept: SettingsKept[] = [{ block: 'gone', reason: 'missing', keys: ['A'] }];
+  const response = (extra: Partial<SettingsResponse>): SettingsResponse => ({
+    items: fixtures(),
+    startup: [],
+    tools: [],
+    toolGroups: [],
+    services: [],
+    ...extra,
+  });
+
+  beforeEach(() => settings.set({ plugins: [], kept: [] }));
+
+  it('取到以后换成接口给的；老的核心服务没给就是空的', async () => {
+    settings.set({ load: 'loading', items: {} });
+    bindApi(api({ settings: async () => response({ plugins: [plugin()], kept }) }));
+    await loadSettings();
+    expect(settings.get().plugins).toEqual([plugin()]);
+    expect(settings.get().kept).toEqual(kept);
+    bindApi(api({ settings: async () => response({}) }));
+    await loadSettings();
+    expect(settings.get().plugins).toEqual([]);
+    expect(settings.get().kept).toEqual([]);
+  });
+
+  it('settings 事件每次整份换掉；事件里没带的（老的核心服务）不动', () => {
+    applySettingsEvent({ items: fixtures(), plugins: [plugin()], kept });
+    expect(settings.get().plugins).toEqual([plugin()]);
+    expect(settings.get().kept).toEqual(kept);
+    applySettingsEvent({ items: fixtures(), plugins: [plugin({ status: 'running' })], kept: [] });
+    expect(settings.get().plugins[0].status).toBe('running');
+    expect(settings.get().kept).toEqual([]);
+    applySettingsEvent({ items: fixtures() });
+    expect(settings.get().plugins).toHaveLength(1);
+  });
+
+  it('取的期间有事件到了：事件的比取回来的新', async () => {
+    settings.set({ load: 'loading', items: {} });
+    let finish: (res: SettingsResponse) => void = () => {};
+    bindApi(api({ settings: () => new Promise((res) => (finish = res)) }));
+    const loading = loadSettings();
+    applySettingsEvent({ items: fixtures(), plugins: [plugin({ status: 'running' })], kept: [] });
+    finish(response({ plugins: [plugin()], kept }));
+    await loading;
+    expect(settings.get().plugins[0].status).toBe('running');
+    expect(settings.get().kept).toEqual([]);
+  });
+
+  it('开关送成功以后先把这个插件换成装好、卸掉的样子（带走失败的原因），别的插件不动', () => {
+    settings.set({
+      plugins: [plugin(), plugin({ name: 'other', id: 'repo/other', status: 'running' })],
+    });
+    markPluginInstalled('data/demo', true);
+    expect(settings.get().plugins[0]).toEqual({
+      name: 'demo',
+      id: 'data/demo',
+      source: 'data',
+      status: 'running',
+      settings: [],
+    });
+    markPluginInstalled('data/demo', false);
+    expect(settings.get().plugins[0].status).toBe('not-installed');
+    expect(settings.get().plugins[1].status).toBe('running');
   });
 });

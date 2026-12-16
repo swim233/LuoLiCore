@@ -63,7 +63,6 @@ import {
 import {
   callsLine,
   fieldOfItem,
-  fromText,
   groupCredentials,
   groupParams,
   groupProbeTool,
@@ -81,6 +80,7 @@ import type { QuotaView } from '../../model/tools-rules';
 import { SetRow } from '@luoli/ui/layout';
 import { toast } from '../../state/ui';
 import { DSection, DetailBar, DetailShell } from './Detail';
+import { FromPlugin } from './FromPlugin';
 import { RowShell, SettingRow } from './rows';
 import { TOOL_GROUP_FIELDS } from './schema';
 
@@ -163,7 +163,7 @@ function Usage({ q }: { q: QuotaView }) {
 }
 
 /** 测试的结果：请求中转圈，通、不通带点 */
-function ProbeNote({ p }: { p: ProbeState }) {
+export function ProbeNote({ p }: { p: ProbeState }) {
   const text = probeNote(p);
   if (!text) return null;
   return (
@@ -382,26 +382,35 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
   );
 }
 
-/** 这一组工具的凭据一节：一项一行，下面是「测试」和结果（工具声明了测试办法才有） */
-function ToolCreds({ g }: { g: SettingsToolGroup }) {
-  const data = useToolsData();
+/**
+ * 一节凭据：一项一行（保存、清除马上送出），下面是「测试」和结果（有可测试的工具才有）。一组工具的右栏、
+ * 插件的右栏（插件自己的、不属于哪个服务的凭据）共用
+ */
+export function CredsSection({
+  title = '凭据',
+  creds,
+  probeT,
+}: {
+  title?: string;
+  creds: SettingItem[];
+  probeT: SettingsTool | undefined;
+}) {
   const c = useToolCreds();
   const down = useLinkPhase() === 'down';
-  const creds = groupCredentials(g, data);
-  const probeT = groupProbeTool(g, data);
   if (!creds.length) return null;
   const probe: ProbeState = (probeT && c.probe[probeT.name]) || { phase: 'idle' };
   // 必需的凭据要么存着、要么密码框里有字才能测（测的是框里的）
   const ready = creds.every((i) => credIsSet(i) || (c.edits[i.name] ?? '').trim() !== '');
   const saving = creds.some((i) => c.busy[i.name]);
   return (
-    <DSection title="凭据">
+    <DSection title={title}>
       <div className="set-rows">
         {creds.map((i) =>
           i.kind === 'secret' ? (
             <ToolSecretRow key={i.name} item={i} probeFor={probeT?.name} />
           ) : (
-            <SettingRow key={i.name} f={fieldOfItem(i)} plain />
+            // 主机名、各种 ID 可能很长：输入框占满名称下面一行（同服务右栏里的凭据）
+            <SettingRow key={i.name} f={{ ...fieldOfItem(i), wide: true }} plain />
           ),
         )}
       </div>
@@ -426,6 +435,12 @@ function ToolCreds({ g }: { g: SettingsToolGroup }) {
       )}
     </DSection>
   );
+}
+
+/** 这一组工具的凭据一节 */
+function ToolCreds({ g }: { g: SettingsToolGroup }) {
+  const data = useToolsData();
+  return <CredsSection creds={groupCredentials(g, data)} probeT={groupProbeTool(g, data)} />;
 }
 
 /* ---------- 一组工具 ---------- */
@@ -501,7 +516,7 @@ export function ToolDetail({ id }: { id: string }) {
   return (
     <DetailShell
       title={g.title}
-      tag={<span className="st-from">{fromText(g.plugin)}</span>}
+      tag={<FromPlugin plugin={g.plugin} />}
       extra={
         <>
           <Mark text={st.text} warn={st.warn} />
@@ -548,7 +563,7 @@ const MASTER_NOTE = '关闭后不再读取和修改记忆，已有的记忆保�
 /* ---------- 一个服务的凭据（草稿，保存时一起送） ---------- */
 
 /** 一项凭据：不是密钥的输入框里是存着的值，改了就是草稿；密钥「已设置」「未设置」加「替换」（展开输入）、「清除」（保存后清除） */
-function CredRow({ service, item }: { service: string; item: SettingItem }) {
+export function CredRow({ service, item }: { service: string; item: SettingItem }) {
   const st = useServiceCreds(service);
   const down = useLinkPhase() === 'down';
   // 保存中：输入框只读、钮 aria-disabled（原生 disabled 会让带着焦点的元素丢焦点）
@@ -711,6 +726,50 @@ export async function applyCreds(service: string) {
   }
 }
 
+/**
+ * 一个服务的凭据一节（草稿，保存在底部的操作条里）：服务的右栏、属于这个服务的插件的右栏共用，同一项在哪里改都是同一份草稿。
+ * 服务能测试、没有草稿时，标题右边是「测试」和结果；title 不写是「凭据」
+ */
+export function ServiceCredsSection({
+  service: s,
+  title = '凭据',
+}: {
+  service: Pick<SettingsService, 'name' | 'testable'>;
+  title?: string;
+}) {
+  const st = useServiceCreds(s.name);
+  const down = useLinkPhase() === 'down';
+  const creds = credItems(s.name);
+  if (!creds.length) return null;
+  const n = svcDraftCount(s.name);
+  return (
+    <DSection
+      title={title}
+      aside={
+        s.testable && n === 0 ? (
+          <>
+            <Button
+              size="sm"
+              disabled={down}
+              aria-disabled={st.probe.phase === 'busy' || st.applying || undefined}
+              onClick={() => void probeService(s.name)}
+            >
+              测试
+            </Button>
+            <ProbeNote p={st.probe} />
+          </>
+        ) : undefined
+      }
+    >
+      <div className="set-rows">
+        {creds.map((i) => (
+          <CredRow key={i.name} service={s.name} item={i} />
+        ))}
+      </div>
+    </DSection>
+  );
+}
+
 export function ServiceDetail({ name }: { name: string }) {
   const data = useToolsData();
   const s = data.services.find((x) => x.name === name);
@@ -718,7 +777,6 @@ export function ServiceDetail({ name }: { name: string }) {
   const down = useLinkPhase() === 'down';
   if (!s) return null;
   const status = serviceStatus(s, data);
-  const creds = credItems(name);
   const n = svcDraftCount(name);
   const quota = serviceQuota(s, data);
   const limits = [
@@ -735,7 +793,7 @@ export function ServiceDetail({ name }: { name: string }) {
       tag={
         <span className="set-dtags">
           <Code>{s.name}</Code>
-          <span className="st-from">{fromText(s.plugin)}</span>
+          <FromPlugin plugin={s.plugin} />
           <Tag tone={status.tag === '已安装' ? 'accent' : undefined}>{status.tag}</Tag>
         </span>
       }
@@ -795,32 +853,7 @@ export function ServiceDetail({ name }: { name: string }) {
           </div>
         </DSection>
       )}
-      {creds.length > 0 && (
-        <DSection
-          title="凭据"
-          aside={
-            testable && n === 0 ? (
-              <>
-                <Button
-                  size="sm"
-                  disabled={down}
-                  aria-disabled={st.probe.phase === 'busy' || st.applying || undefined}
-                  onClick={() => void probeService(name)}
-                >
-                  测试
-                </Button>
-                <ProbeNote p={st.probe} />
-              </>
-            ) : undefined
-          }
-        >
-          <div className="set-rows">
-            {creds.map((i) => (
-              <CredRow key={i.name} service={name} item={i} />
-            ))}
-          </div>
-        </DSection>
-      )}
+      <ServiceCredsSection service={s} />
       {endpoints.length > 0 && (
         <DSection title="接口">
           <ul className="st-eps">

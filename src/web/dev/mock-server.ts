@@ -31,6 +31,7 @@ import type {
   PromptsResponse,
   SettingValue,
   SettingsEvent,
+  SettingsKeptDeleteResponse,
   SettingsPatchResponse,
   SettingsProbeRequest,
   SettingsProbeResponse,
@@ -752,6 +753,10 @@ class MockServer implements Api {
   }
   probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
     return this.settingsMock.probe(req);
+  }
+  /** 演示的设置里没有留着的设置：任何一处都是「没有这一处」 */
+  async deleteKept(): Promise<SettingsKeptDeleteResponse> {
+    throw new ApiError('未找到这项保留的设置', 404);
   }
   /** 演示：另一个标签页改了一项设置 */
   externalSettings() {

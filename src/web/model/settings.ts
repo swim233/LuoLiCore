@@ -3,6 +3,8 @@ import type {
   SettingItem,
   SettingValue,
   SettingsEvent,
+  SettingsKept,
+  SettingsPlugin,
   SettingsProbeRequest,
   SettingsProbeResponse,
   SettingsService,
@@ -48,6 +50,10 @@ interface SettingsState {
   toolGroups: SettingsToolGroup[];
   /** 插件声明的服务，加今天的请求数 */
   services: SettingsService[];
+  /** 插件（ADR-0030）：状态、注册的东西；settings 事件每次都整份带来 */
+  plugins: SettingsPlugin[];
+  /** 设置文件里原样留着的（只有块名、键名、为什么留着） */
+  kept: SettingsKept[];
   /** 没存进去的值（校验没过、核心服务没收）：控件里还显示着它。送出去等回复时也在这里 */
   pending: Record<string, SettingValue>;
   /** 没存进去的原因 */
@@ -66,6 +72,8 @@ export const settings = createStore<SettingsState>({
   tools: [],
   toolGroups: [],
   services: [],
+  plugins: [],
+  kept: [],
   pending: {},
   errors: {},
   busy: {},
@@ -112,6 +120,7 @@ export async function loadSettings(): Promise<void> {
       tools: res.tools,
       toolGroups: res.toolGroups ?? [],
       services: res.services,
+      ...(eventN === seen ? { plugins: res.plugins ?? [], kept: res.kept ?? [] } : {}),
     }));
   } catch (e) {
     if (gen !== loadGen || had) return;
@@ -127,6 +136,7 @@ let refreshGen = 0;
 export async function refreshInfo(): Promise<void> {
   if (settings.get().load !== 'ready') return;
   const gen = ++refreshGen;
+  const seen = eventN;
   try {
     const res = await boundApi().settings();
     if (gen !== refreshGen) return;
@@ -135,6 +145,8 @@ export async function refreshInfo(): Promise<void> {
       tools: res.tools,
       toolGroups: res.toolGroups ?? [],
       services: res.services,
+      // 插件、留着的设置每个 settings 事件都带，取的期间有事件到了，事件的比取回来的新
+      ...(eventN === seen ? { plugins: res.plugins ?? [], kept: res.kept ?? [] } : {}),
     });
   } catch {
     /* 用原来的 */
@@ -160,8 +172,28 @@ export function applySettingsEvent(ev: SettingsEvent) {
     items: { ...s.items, ...byName(ev.items) },
     ...(ev.tools ? { tools: mergeRows(s.tools, ev.tools) } : {}),
     ...(ev.services ? { services: mergeRows(s.services, ev.services) } : {}),
+    ...(ev.plugins ? { plugins: ev.plugins } : {}),
+    ...(ev.kept ? { kept: ev.kept } : {}),
   }));
   if (ev.tools || ev.services) void refreshInfo();
+}
+
+function withoutReason(p: SettingsPlugin): SettingsPlugin {
+  const copy = { ...p };
+  delete copy.reason;
+  return copy;
+}
+
+/**
+ * 打开、关掉「已安装」成功以后，先把这个插件的状态换成装好、卸掉的样子：请求是等装好才回的，紧接着推的 settings 事件才带新的清单，
+ * 不先换这一下，开关和状态会在两者之间闪一次旧的
+ */
+export function markPluginInstalled(id: string, installed: boolean) {
+  settings.set((s) => ({
+    plugins: s.plugins.map((p) =>
+      p.id === id ? { ...withoutReason(p), status: installed ? 'running' : 'not-installed' } : p,
+    ),
+  }));
 }
 
 /** 一次修改成功以后，把响应里自己送的那几项换进来（别的项的新样子由 settings 事件带来，先到的新事件不被这份响应盖掉） */

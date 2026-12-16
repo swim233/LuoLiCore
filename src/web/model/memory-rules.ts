@@ -74,9 +74,18 @@ export function stamp(iso: string, now: Date = new Date()): string {
   return formatTimeAt(Date.parse(iso), now);
 }
 
-/** 谁：洛璃（助手的名字，可配置）、面板、整理（切段时的整理，ADR-0026：写的人仍是洛璃，在「洛璃」后面标「整理」，见 byline） */
+/** 插件新增的记忆，谁写的是 `plugin:插件名` */
+const PLUGIN_BY = 'plugin:';
+
+/** 谁：洛璃（助手的名字，可配置）、面板、整理（切段时的整理，ADR-0026：写的人仍是洛璃，在「洛璃」后面标「整理」，见 byline）、插件（「插件 demo」） */
 export const whoOf = (by: Memory['createdBy'], assistant: string): string =>
-  by === 'panel' ? '面板' : by === 'curate' ? '整理' : assistant;
+  by === 'panel'
+    ? '面板'
+    : by === 'curate'
+      ? '整理'
+      : by.startsWith(PLUGIN_BY)
+        ? `插件 ${by.slice(PLUGIN_BY.length)}`
+        : assistant;
 
 /**
  * 一条的小字：「洛璃 · 11-20 14:02」；整理写的是「洛璃 · 整理 · 11-20 14:02」（时间的写法见 stamp）；

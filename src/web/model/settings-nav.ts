@@ -15,6 +15,11 @@ export function closeDetail() {
   if (settingsNav.get().sel) settingsNav.set({ sel: null });
 }
 
+/** 右栏直接换成这一项（点「来自 插件 xxx」跳到插件、点插件里的工具跳到那一组）：不像点名称那样再点关掉 */
+export function openDetail(sel: Sel) {
+  settingsNav.set({ sel });
+}
+
 /** 点一行的名称：再点一次已选中的就关右栏 */
 export function pickDetail(sel: Sel) {
   settingsNav.set((s) => ({ sel: toggleSel(s.sel, sel) }));

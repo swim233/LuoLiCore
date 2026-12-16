@@ -273,6 +273,8 @@
 }
 .set-dh-sp {
   flex: 1 1 0;
+  /* 名称长时它被挤成 0 宽，来源和状态两段小字就连成一串，留一个最小宽 */
+  min-width: var(--ll-space-16);
 }
 .ll-col-head > .set-dtitle + * {
   margin-left: var(--ll-space-8);
@@ -835,4 +837,59 @@
 }
 .st-eps li + li {
   box-shadow: inset 0 1px 0 var(--ll-line);
+}
+
+/* ---------- 工具与服务：插件 ---------- */
+/* 中栏的行里，失败的原因在说明下面：靠左，最多两行（全文在右栏）；长的路径、报错照字折行 */
+.st-prow-reason {
+  margin-top: var(--ll-space-4);
+}
+.st-prow-reason .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}
+.st-prow-reason .st-err > span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* 右栏里失败的原因：全文，靠左 */
+.st-reason .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}
+.st-reason .st-err > span {
+  overflow-wrap: anywhere;
+}
+/* 一排代码标签（用到的核心服务模块、留着的设置的键名）：放不下折行 */
+.st-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ll-space-6);
+}
+.st-chips-keys {
+  margin-top: var(--ll-space-6);
+}
+/* 栏头里的「插件 xxx」是钮时：样子同旁边的小字，悬停下面出一道线；键盘焦点框用 app.css 里全局的那一条，圆角跟着钮 */
+.st-from-link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-xs);
+  background: none;
+  font: inherit;
+  font-size: var(--ll-text-xs);
+  text-decoration: underline transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: var(--ll-space-2);
+  cursor: pointer;
+  transition: text-decoration-color var(--ll-dur-hover);
+}
+@media (hover: hover) {
+  .st-from-link:hover {
+    color: var(--ll-fg-3);
+    text-decoration-color: var(--ll-fg-3);
+  }
 }
