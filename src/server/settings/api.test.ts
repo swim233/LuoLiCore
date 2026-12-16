@@ -210,7 +210,7 @@ const pluginItemNames = [
 ];
 
 describe('GET /api/settings', () => {
-  it('29 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
+  it('30 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
     const { get } = await setup();
     const { body } = await get();
 
@@ -700,7 +700,11 @@ describe('测试连接与插件的项', () => {
 
     expect(status).toBe(400);
     expect(body.problems).toEqual([
-      { name: 'DEMO_TOKEN', code: 'not-testable', text: '测试连接仅可指定接口地址、API key、模型' },
+      {
+        name: 'DEMO_TOKEN',
+        code: 'not-testable',
+        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
+      },
     ]);
   });
 

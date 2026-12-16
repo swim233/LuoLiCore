@@ -64,7 +64,7 @@ import {
   modelCache,
   replyFormatOf,
   replyFormats,
-  trackApiKeys,
+  trackModelSecrets,
   type Model,
   type ModelOptions,
 } from './settings/runtime.js';
@@ -239,7 +239,7 @@ export async function testService({
    * 另推 status）；助手名称、发言人名称取它当时的值（name、author 不再用）；设置里的 API key 记进要抹掉的
    * 秘密（和 secrets 同一份）。给了 model 或 endpoint 时会话的回复类设置也从它取（经设置来源，maxRetries
    * 不再用）。
-   * endpoint 是假的模型服务（fetch）：给了时模型对象照服务的接法按当前的接口三项用 createModel 建（按三样
+   * endpoint 是假的模型服务（fetch）：给了时模型对象照服务的接法按当前的接口四项用 createModel 建（按四样
    * 缓存），测试连接也发给它；没给时模型对象总是 model，测试连接不能用。requestLog 给了时照服务的接法打开
    * 请求记录（开关、保留天数取设置，跟着设置切换），回复的请求经它那一层。connectionTimeoutMs 是测试连接的
    * 时限（默认 30 秒）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
@@ -310,7 +310,7 @@ export async function testService({
   const memory: { service?: MemoryService } = {};
   // 要抹掉的秘密：照服务的接法只有一份，设置里的 API key 也记进去
   const secretSet = createSecrets(secrets);
-  if (settings) trackApiKeys(settings.current, secretSet);
+  if (settings) trackModelSecrets(settings.current, secretSet);
   const redact = secretSet.redact;
   // 插件：照服务的接法由工具箱装（服务层在这里建）
   let toolbox: ToolBox | undefined;
@@ -400,7 +400,7 @@ export async function testService({
     });
     followRequestLog(settings.current, requestLogging);
   }
-  // 建过几个模型对象（按接口三项缓存，三样都没变时不重建）
+  // 建过几个模型对象（按接口四项缓存，四样都没变时不重建）
   let modelsBuilt = 0;
   const endpoint = settings?.endpoint;
   const models =
@@ -728,7 +728,7 @@ export async function testService({
     secrets: secretSet,
     /** 给了 settings.requestLog 时的请求记录（测试结束时关掉） */
     requestLogging,
-    /** 按接口三项建过几个模型对象 */
+    /** 按接口四项建过几个模型对象 */
     modelsBuilt: () => modelsBuilt,
     /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆的写入回 503） */
     closing: () => {

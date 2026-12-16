@@ -1,15 +1,18 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { installTools, type ToolDefinition } from '../../core/index.js';
+import { serve } from '../../net/test-server.js';
 import type { Env } from '../../shared/config.js';
 import { parseServerConfig } from '../config.js';
 import { testService } from '../test-kit.js';
 import type { SettingsResponse, SettingsTestResponse } from '../types.js';
 import { readSettingsFile } from './file.js';
 
-// 测试用：假的 openai-compatible 模型服务（按主机名分），和照服务的接法装好的一套（设置文件在临时目录里，
-// 模型对象按当前的接口三项建、发给假的服务）。模型、请求记录、测试连接的测试共用
+// 测试用：假的 openai-compatible 模型服务（按主机名分；或者真的本地 HTTP 服务，见 httpEndpoint），和照服务的接法
+// 装好的一套（设置文件在临时目录里，模型对象按当前的接口四项建、发给假的服务）。模型、请求记录、测试连接的测试共用
 
 /** 假的服务收到的一次请求 */
 export type EndpointCall = {
@@ -17,6 +20,8 @@ export type EndpointCall = {
   path: string;
   /** Authorization 请求头（没有 key 时为 null） */
   authorization: string | null;
+  /** 全部请求头 */
+  headers: Headers;
   /** 请求体里的 model */
   model: string;
   body: Record<string, unknown>;
@@ -32,10 +37,12 @@ export function fakeEndpoints(routes: Record<string, Route>) {
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const headers = new Headers(init?.headers);
     const call: EndpointCall = {
       host: url.host,
       path: url.pathname,
-      authorization: new Headers(init?.headers).get('authorization'),
+      authorization: headers.get('authorization'),
+      headers,
       model: String(body.model),
       body,
       signal: init?.signal ?? undefined,
@@ -48,6 +55,46 @@ export function fakeEndpoints(routes: Record<string, Route>) {
     return route(call);
   };
   return { fetch: fetch as typeof globalThis.fetch, calls, routes };
+}
+
+/**
+ * 真的本地 HTTP 服务当模型服务端（请求真的经 fetch 发出去）：每个请求照 route 回，记下收到的请求（请求头是服务端
+ * 收到的）。baseURL 填进 LUOLI_BASE_URL，模型对象的 fetch 用全局的（modelService 的 endpoint 给 globalThis.fetch）。
+ * 测试结束时由 test-server 的 closeAll 关掉
+ */
+export async function httpEndpoint(route: Route) {
+  const calls: EndpointCall[] = [];
+  const server = await serve((request, response) => {
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(request.headers)) {
+        if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+      }
+      // 客户端断开时中止（挂着的回应靠它结束）
+      const aborted = new AbortController();
+      response.on('close', () => aborted.abort(new Error('客户端断开')));
+      const call: EndpointCall = {
+        host: headers.get('host') ?? '',
+        path: new URL(request.url ?? '/', 'http://localhost').pathname,
+        authorization: headers.get('authorization'),
+        headers,
+        model: String(body.model),
+        body,
+        signal: aborted.signal,
+      };
+      calls.push(call);
+      const answer = await route(call);
+      response.writeHead(answer.status, Object.fromEntries(answer.headers));
+      if (!answer.body) return response.end();
+      Readable.fromWeb(answer.body as NodeReadableStream<Uint8Array>)
+        .on('error', () => response.destroy())
+        .pipe(response);
+    })().catch(() => response.destroy());
+  });
+  return { baseURL: `${server.origin}/v1`, calls };
 }
 
 const sseHeaders = { 'content-type': 'text/event-stream' };
@@ -156,6 +203,8 @@ export async function modelService({
   tools = [],
   connectionTimeoutMs,
   keyA = 'sk-key-a-0123456789',
+  endpoint,
+  memoryTools = false,
 }: {
   env?: Env;
   routes: Record<string, Route>;
@@ -163,6 +212,10 @@ export async function modelService({
   tools?: ToolDefinition[];
   connectionTimeoutMs?: number;
   keyA?: string;
+  /** 模型对象、测试连接用的 fetch：默认是按 routes 回的假服务；真的本地 HTTP 服务（httpEndpoint）给全局的 fetch */
+  endpoint?: typeof globalThis.fetch;
+  /** 装上记忆的三个工具（切段时整理记忆要它们） */
+  memoryTools?: boolean;
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-model-'));
   const settingsDir = join(dir, 'settings');
@@ -184,9 +237,10 @@ export async function modelService({
   const endpoints = fakeEndpoints(routes);
   const service = await testService({
     tools: installTools(tools, {}).tools,
+    memoryTools,
     settings: {
       current: parsed.settings,
-      endpoint: endpoints.fetch,
+      endpoint: endpoint ?? endpoints.fetch,
       ...(requestLog ? { requestLog: { path: requestsPath } } : {}),
       connectionTimeoutMs,
     },

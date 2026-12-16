@@ -9,6 +9,7 @@ import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import { memoryToolNames } from '../memories/rules.js';
 import { unitMs, type SettingValues } from './definitions.js';
+import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
 import { SettingsApplyError, type Settings } from './settings.js';
 
 /** 交给核心的模型对象 */
@@ -37,20 +38,27 @@ function curateToolsOf(
   return memoryToolNames.filter((name) => !disabled.includes(name));
 }
 
-/** 建模型对象要的三样：地址、key、模型 */
-export type ModelOptions = { baseURL: string; apiKey?: string; modelId: string };
+/** 建模型对象要的四样：地址、key、模型、附加的请求头（没设置时没有） */
+export type ModelOptions = {
+  baseURL: string;
+  apiKey?: string;
+  modelId: string;
+  headers?: Readonly<Record<string, string>>;
+};
 
-/** 当前的接口三项（必填的两项合并以后一定有值） */
+/** 当前的接口四项（必填的两项合并以后一定有值；附加请求头是校验过的） */
 export function modelOptionsOf(values: SettingValues): ModelOptions {
+  const headers = modelHeadersOf(values.LUOLI_MODEL_HEADERS);
   return {
     baseURL: values.LUOLI_BASE_URL!,
     apiKey: values.LUOLI_API_KEY,
     modelId: values.LUOLI_MODEL!,
+    ...(headers ? { headers } : {}),
   };
 }
 
 /**
- * 模型对象按地址、key、模型缓存（ADR-0016）：三样都没变时给同一个对象；有一样变了，下一次要的时候
+ * 模型对象按地址、key、模型、附加请求头缓存（ADR-0016）：四样都没变时给同一个对象；有一样变了，下一次要的时候
  * 用 create 建新的。只留最近的一个：旧的不专门清，正在用它的回复用到结束
  */
 export function modelCache(
@@ -59,7 +67,12 @@ export function modelCache(
   let last: { key: string; model: Model } | undefined;
   return (values) => {
     const options = modelOptionsOf(values);
-    const key = JSON.stringify([options.baseURL, options.apiKey ?? null, options.modelId]);
+    const key = JSON.stringify([
+      options.baseURL,
+      options.apiKey ?? null,
+      options.modelId,
+      values.LUOLI_MODEL_HEADERS ?? null,
+    ]);
     if (last?.key !== key) last = { key, model: create(options) };
     return last.model;
   };
@@ -72,7 +85,7 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
 
 /**
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
- * 当前的接口三项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
+ * 当前的接口四项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
@@ -170,20 +183,34 @@ export function telegramSettings(settings: Pick<Settings, 'values'>): () => Tele
 }
 
 /**
- * 设置里出现过的 API key 都记进秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件盖住的
+ * 连模型的密钥要记进秘密的：API key，附加请求头的整份文字和每个请求头的值（见 modelHeaderSecrets）
+ */
+export function modelSecretsOf(
+  apiKey: string | undefined,
+  headers: string | undefined,
+): Array<string | undefined> {
+  return [apiKey, ...modelHeaderSecrets(headers)];
+}
+
+/**
+ * 设置里出现过的 API key、附加请求头都记进秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件盖住的
  * 也记），以后每次改成的在写设置文件、生效之前记
  */
-export function trackApiKeys(
+export function trackModelSecrets(
   settings: Pick<Settings, 'items' | 'addEffect'>,
   secrets: Pick<Secrets, 'add'>,
 ): void {
+  const add = (values: ReadonlyArray<string | undefined>) =>
+    values.forEach((value) => secrets.add(value));
   for (const item of settings.items()) {
-    if (item.name !== 'LUOLI_API_KEY') continue;
-    secrets.add(item.raw);
-    secrets.add(item.fallback?.raw);
+    if (item.name === 'LUOLI_API_KEY') add([item.raw, item.fallback?.raw]);
+    if (item.name === 'LUOLI_MODEL_HEADERS') {
+      add(modelSecretsOf(undefined, item.raw));
+      add(modelSecretsOf(undefined, item.fallback?.raw));
+    }
   }
   settings.addEffect((after) => {
-    secrets.add(after.LUOLI_API_KEY);
+    add(modelSecretsOf(after.LUOLI_API_KEY, after.LUOLI_MODEL_HEADERS));
     return undefined;
   });
 }

@@ -349,6 +349,7 @@ const DEFS: Def[] = [
     kind: 'secret',
     initial: { value: 'set', source: 'env' },
   },
+  { name: 'LUOLI_MODEL_HEADERS', group: 'model', kind: 'secret', multiline: true },
   {
     name: 'LUOLI_MODEL',
     group: 'model',
@@ -1218,7 +1219,7 @@ export class MockSettings {
   }
 
   /**
-   * 测试连接：只收接口三项，规矩同改设置（叠到当前的值上看）；结果由演示面板里「测试连接的结果」定：
+   * 测试连接：只收接口四项，规矩同改设置（叠到当前的值上看）；结果由演示面板里「测试连接的结果」定：
    * 通、不通（接口回了错）、核心服务没响应。不保存，不推事件
    */
   async test(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse> {
@@ -1227,7 +1228,10 @@ export class MockSettings {
     if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
     const entries = Object.entries(values);
     const problems: SettingProblemItem[] = entries
-      .filter(([name]) => !['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL'].includes(name))
+      .filter(
+        ([name]) =>
+          !['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL_HEADERS', 'LUOLI_MODEL'].includes(name),
+      )
       .map(([name]) => ({ name, code: 'not-testable', text: '不能用于测试连接' }));
     const merged = (name: string) => {
       const v = name in values ? values[name] : undefined;

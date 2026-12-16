@@ -2,6 +2,7 @@ import { createStore, useStore } from '@luoli/ui/store';
 import { ApiError, settingProblems } from './api';
 import {
   API_KEY,
+  HEADERS,
   checkEndpointValue,
   endpointDrafted,
   endpointRejection,
@@ -10,16 +11,17 @@ import {
   pruneEndpointDrafts,
   secondsText,
 } from './endpoint-rules';
-import type { EndpointDrafts, EndpointName } from './endpoint-rules';
+import type { EndpointDrafts, EndpointName, EndpointSecret } from './endpoint-rules';
 import { link } from './link';
 import { mergeSaved, settings } from './settings';
 import type { Problem } from './settings-rules';
 import { getSource } from './source';
 
-/* 模型的接口三项（地址、API key、模型）的草稿、测试连接和应用（ADR-0016）。
-   和别的设置不同，这三项不是改一项存一项：改了的先是草稿，点「应用」才一起存、一起生效（一次 PATCH，一起成败）；
+/* 模型的接口四项（地址、API key、附加请求头、模型）的草稿、测试连接和应用（ADR-0016）。
+   和别的设置不同，这四项不是改一项存一项：改了的先是草稿，点「应用」才一起存、一起生效（一次 PATCH，一起成败）；
    「测试连接」把有草稿的几项送去试一次，不保存。
-   草稿只留在页面的状态里（这个 store），不进浏览器的存储，刷新就没了；API key 的草稿不显示（输入框是密码框）、不写日志。
+   草稿只留在页面的状态里（这个 store），不进浏览器的存储，刷新就没了；两项密钥的草稿不写日志，API key 的不显示（输入框是
+   密码框）。
    应用成功后草稿清掉；没成功时草稿留着，原因写在对应的行下面（核心服务说了是哪一项）或底下一条里。
    和核心服务断开时不能应用、不能测试，草稿留着，重连后接着用。
    数据源是 source.ts 里的 saveSettings、testSettings。 */
@@ -36,7 +38,7 @@ interface EndpointState {
   focused: EndpointName | null;
   /** 这一行下面的红字：校验没过、核心服务没收 */
   errors: Partial<Record<EndpointName, Problem>>;
-  /** 不挂在某一行的失败（核心服务没响应、没收但原因里没有这三项）：写在底下一条里 */
+  /** 不挂在某一行的失败（核心服务没响应、没收但原因里没有这四项）：写在底下一条里 */
   footError: Problem | null;
   applying: boolean;
   probe: ProbeState;
@@ -75,7 +77,7 @@ function touched(name: EndpointName) {
 
 /* ---------- 草稿 ---------- */
 
-/** 输入框里改了一项。API key 的 null 是「应用后清除」，字符串是粘贴的新值（空字符串是输入框开着、还没粘贴） */
+/** 输入框里改了一项。密钥的 null 是「应用后清除」，字符串是粘贴的新值（空字符串是输入框开着、还没粘贴） */
 export function setEndpointDraft(name: EndpointName, v: string | null) {
   endpoint.set((s) => ({
     drafts: { ...s.drafts, [name]: v } as EndpointDrafts,
@@ -83,16 +85,16 @@ export function setEndpointDraft(name: EndpointName, v: string | null) {
   }));
 }
 
-/** 替换密钥：打开输入框 */
-export function startKeyEdit() {
-  setEndpointDraft(API_KEY, '');
+/** 替换密钥（不给时是 API key）：打开输入框 */
+export function startKeyEdit(name: EndpointSecret = API_KEY) {
+  setEndpointDraft(name, '');
 }
 
-/** 去掉密钥的草稿（取消替换、撤销清除） */
-export function dropKeyDraft() {
+/** 去掉密钥（不给时是 API key）的草稿（取消替换、撤销清除） */
+export function dropKeyDraft(name: EndpointSecret = API_KEY) {
   endpoint.set((s) => ({
-    drafts: without(s.drafts, API_KEY) as EndpointDrafts,
-    ...touched(API_KEY),
+    drafts: without(s.drafts, name) as EndpointDrafts,
+    ...touched(name),
   }));
 }
 
@@ -120,7 +122,7 @@ function checkEndpointRow(name: EndpointName) {
   endpoint.set({ errors: problem ? { ...s.errors, [name]: problem } : without(s.errors, name) });
 }
 
-/** 丢掉三项的全部草稿（「取消」） */
+/** 丢掉四项的全部草稿（「取消」） */
 export function dropEndpointDrafts() {
   endpoint.set({ drafts: {}, errors: {}, footError: null, probe: resetProbe() });
 }
@@ -189,9 +191,12 @@ export async function probeEndpoint(): Promise<EndpointName | undefined> {
 
 /* ---------- 应用 ---------- */
 
+/** 一项密钥存下的是替换还是清除 */
+type SecretChange = 'replaced' | 'cleared';
+
 export type ApplyOutcome =
-  /** 存下了：key 是密钥替换了还是清除了（界面另给一句提示） */
-  | { ok: true; key?: 'replaced' | 'cleared' }
+  /** 存下了：key、headers 是 API key、附加请求头替换了还是清除了（界面另给一句提示） */
+  | { ok: true; key?: SecretChange; headers?: SecretChange }
   /** 没存：focus 是自己先查没过的第一项 */
   | { ok: false; focus?: EndpointName };
 
@@ -207,11 +212,10 @@ export async function applyEndpoint(): Promise<ApplyOutcome | undefined> {
     return { ok: false, focus: bad.name };
   }
   const values = endpointValues(s.drafts, items);
-  const key = names.includes(API_KEY)
-    ? s.drafts[API_KEY] === null
-      ? ('cleared' as const)
-      : ('replaced' as const)
-    : undefined;
+  const change = (name: EndpointSecret): SecretChange | undefined =>
+    names.includes(name) ? (s.drafts[name] === null ? 'cleared' : 'replaced') : undefined;
+  const key = change(API_KEY);
+  const headers = change(HEADERS);
   endpoint.set({ applying: true, errors: {}, footError: null, probe: resetProbe() });
   try {
     const saved = await getSource().saveSettings(values);
@@ -225,7 +229,7 @@ export async function applyEndpoint(): Promise<ApplyOutcome | undefined> {
       }
       return { applying: false, drafts, errors, footError: null };
     });
-    return { ok: true, key };
+    return { ok: true, ...(key ? { key } : {}), ...(headers ? { headers } : {}) };
   } catch (e) {
     endpoint.set({ applying: false });
     if (!rejectedByServer(e, names)) endpoint.set({ footError: { code: 'failed' } });

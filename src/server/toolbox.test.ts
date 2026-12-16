@@ -524,7 +524,11 @@ describe('改设置的接口收插件的项', () => {
     });
     expect(response.status).toBe(400);
     expect(((await response.json()) as SettingsPatchError).problems).toEqual([
-      { name: 'OTHER_ID', code: 'not-testable', text: '测试连接仅可指定接口地址、API key、模型' },
+      {
+        name: 'OTHER_ID',
+        code: 'not-testable',
+        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
+      },
     ]);
   });
 });

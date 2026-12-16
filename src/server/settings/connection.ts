@@ -1,7 +1,7 @@
 import { APICallError, RetryError, streamText } from 'ai';
 import { errorKind, type Secrets } from '../../core/index.js';
 import { errorLine } from '../error-line.js';
-import type { Model, ModelOptions } from './runtime.js';
+import { modelSecretsOf, type Model, type ModelOptions } from './runtime.js';
 
 /** 测试连接最长等多久 */
 export const connectionTestMs = 30_000;
@@ -25,16 +25,18 @@ export type ConnectionTestResult =
 
 export type ConnectionTest = (
   request: ModelOptions & {
+    /** 附加请求头的整份文字（headers 是拆好的）：只用来记进秘密 */
+    headersText?: string;
     /** 客户端断开时中止 */
     signal: AbortSignal;
   },
 ) => Promise<ConnectionTestResult>;
 
 /**
- * 测试连接（ADR-0016）：拿送来的地址、key、模型发一次最小的请求，和回复用同一种（流式）：一条用户消息
+ * 测试连接（ADR-0016）：拿送来的地址、key、模型、附加请求头发一次最小的请求，和回复用同一种（流式）：一条用户消息
  * `ping`，没有 system、工具，输出最多 16 个 token，不重试，等它结束；最长 timeoutMs，客户端断开就中止。
  * 不经过核心：不写模型调用表、会话历史；createModel 建的模型对象不经请求记录的那一层。
- * 送来的 key 先记进秘密，再用（出错文字里回显它时抹成 ***）
+ * 送来的 key、附加请求头先记进秘密，再用（出错文字里回显它们时抹成 ***）
  */
 export function createConnectionTest({
   secrets,
@@ -46,8 +48,8 @@ export function createConnectionTest({
   /** 测试里改短 */
   timeoutMs?: number;
 }): ConnectionTest {
-  return async ({ baseURL, apiKey, modelId, signal }) => {
-    secrets.add(apiKey);
+  return async ({ baseURL, apiKey, modelId, headers, headersText, signal }) => {
+    for (const secret of modelSecretsOf(apiKey, headersText)) secrets.add(secret);
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
     const startedAt = Date.now();
@@ -56,7 +58,7 @@ export function createConnectionTest({
     let answered: string | undefined;
     try {
       const result = streamText({
-        model: createModel({ baseURL, apiKey, modelId }),
+        model: createModel({ baseURL, apiKey, modelId, ...(headers ? { headers } : {}) }),
         messages: [{ role: 'user', content: pingText }],
         maxOutputTokens: 16,
         maxRetries: 0,

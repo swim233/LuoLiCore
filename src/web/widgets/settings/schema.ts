@@ -105,7 +105,7 @@ export const GROUPS: GroupDef[] = [
         id: 'endpoint',
         title: '接口',
         kind: 'endpoint',
-        note: '三项一并保存，同时生效。',
+        note: '四项一并保存，同时生效。',
         fields: [
           {
             name: 'LUOLI_BASE_URL',
@@ -118,6 +118,11 @@ export const GROUPS: GroupDef[] = [
             name: 'LUOLI_API_KEY',
             label: 'API key',
             desc: '仅可替换，保存后不再显示。',
+          },
+          {
+            name: 'LUOLI_MODEL_HEADERS',
+            label: '附加请求头',
+            desc: '连接模型时附加的请求头，每行一个，写作「名称: 值」。',
           },
           {
             name: 'LUOLI_MODEL',

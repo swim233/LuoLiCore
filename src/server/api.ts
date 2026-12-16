@@ -299,7 +299,7 @@ export type SettingsApi = {
   >;
   /** 插件、留着的设置（ADR-0030，见 pluginRows）：不给时 DELETE /settings/kept 回 404 */
   plugins?: () => PluginRows;
-  /** 测试连接：拿这三样发一次最小的请求 */
+  /** 测试连接：拿这四样发一次最小的请求 */
   test: ConnectionTest;
   /** 测试凭据（ADR-0023）：不给时 POST /settings/probe 回 404 */
   probe?: Probe;
@@ -336,8 +336,13 @@ function keptTargetOf(
   };
 }
 
-/** 测试连接能送的三项 */
-const connectionNames = ['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL'] as const;
+/** 测试连接能送的四项 */
+const connectionNames = [
+  'LUOLI_BASE_URL',
+  'LUOLI_API_KEY',
+  'LUOLI_MODEL',
+  'LUOLI_MODEL_HEADERS',
+] as const;
 
 /** 不过的项写成接口里的样子：代号、说法和代号带的数 */
 function problemItems(problems: readonly UpdateProblem[]): SettingProblemItem[] {
@@ -476,6 +481,9 @@ export function settingsRoutes(
       }
       const result = await test({
         ...modelOptionsOf(checked.values),
+        ...(checked.values.LUOLI_MODEL_HEADERS !== undefined
+          ? { headersText: checked.values.LUOLI_MODEL_HEADERS }
+          : {}),
         signal: c.req.raw.signal,
       });
       if (result.ok) {

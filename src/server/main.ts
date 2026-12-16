@@ -54,7 +54,7 @@ import {
   followRequestLog,
   modelCache,
   replyFormats,
-  trackApiKeys,
+  trackModelSecrets,
 } from './settings/runtime.js';
 import {
   describeServices,
@@ -200,7 +200,7 @@ const startedAt = new Date();
 // 环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
 // 请求记录里的错误体、测试连接的失败原因、打到终端的话都按它此刻记着的抹
 const secrets = createSecrets([config.telegram?.token]);
-trackApiKeys(settings, secrets);
+trackModelSecrets(settings, secrets);
 // 插件的凭据（ADR-0023）同样只增不减：启动时的、运行中改成的（写设置文件之前就记）、换掉的旧值、由文件读来的
 // 内容、由凭据算出的主机名。服务层交出去的文字照全部抹；够长的另记进上面那一份，日志、出错文字里也抹
 const credentialSecrets = createCredentialSecrets((value) => secrets.add(value));

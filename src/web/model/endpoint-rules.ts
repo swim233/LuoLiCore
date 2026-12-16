@@ -1,22 +1,33 @@
 import type { SettingItem, SettingProblemItem, SettingValue } from '../../server/types';
 import type { Problem } from './settings-rules';
 
-/* 模型的接口三项（地址、API key、模型）的纯逻辑：哪几项算草稿、送之前自己先查哪几条、核心服务回 400 时换成什么字、
+/* 模型的接口四项（地址、API key、附加请求头、模型）的纯逻辑：哪几项算草稿、送之前自己先查哪几条、核心服务回 400 时换成什么字、
    应用和测试连接各送什么。不碰界面和网络；状态与操作在 endpoint.ts。界面上的字照 .grill/settings/copy-final.json。 */
 
 export const BASE_URL = 'LUOLI_BASE_URL';
 export const API_KEY = 'LUOLI_API_KEY';
+/** 附加请求头：多行的密钥，和 API key 一样只显示有没有设置 */
+export const HEADERS = 'LUOLI_MODEL_HEADERS';
 export const MODEL = 'LUOLI_MODEL';
-/** 三项，照界面上的次序 */
-const ENDPOINT = [BASE_URL, API_KEY, MODEL] as const;
+/** 四项，照界面上的次序 */
+const ENDPOINT = [BASE_URL, API_KEY, HEADERS, MODEL] as const;
 export type EndpointName = (typeof ENDPOINT)[number];
+/** 两项密钥 */
+export type EndpointSecret = typeof API_KEY | typeof HEADERS;
+export const isEndpointSecret = (name: EndpointName): name is EndpointSecret =>
+  name === API_KEY || name === HEADERS;
 
 /**
- * 三项里改过、还没应用的：地址和模型是输入框里此刻的字；API key 是粘贴的新值，null 是「应用后清除」。
- * API key 的键在，就是替换的输入框开着（值可能还是空的）或要清除。
+ * 四项里改过、还没应用的：地址和模型是输入框里此刻的字；两项密钥是粘贴的新值，null 是「应用后清除」。
+ * 密钥的键在，就是替换的输入框开着（值可能还是空的）或要清除。
  * 键在，不一定算草稿：和存着的一样（改回去了）、密钥的输入框是空的，都不算（见 endpointDrafted）
  */
-export type EndpointDrafts = { [BASE_URL]?: string; [MODEL]?: string; [API_KEY]?: string | null };
+export type EndpointDrafts = {
+  [BASE_URL]?: string;
+  [MODEL]?: string;
+  [API_KEY]?: string | null;
+  [HEADERS]?: string | null;
+};
 
 /** 存着的文字项的值（核心服务读出来的，没有就是空） */
 function storedText(item: SettingItem | undefined): string {
@@ -35,7 +46,7 @@ export function isEndpointDraft(
 ): boolean {
   if (!(name in drafts)) return false;
   const v = drafts[name];
-  if (name === API_KEY) return v === null || (typeof v === 'string' && v.trim() !== '');
+  if (isEndpointSecret(name)) return v === null || (typeof v === 'string' && v.trim() !== '');
   return typeof v === 'string' && v.trim() !== storedText(items[name]);
 }
 
@@ -47,7 +58,10 @@ export function endpointDrafted(
   return ENDPOINT.filter((name) => name in items && isEndpointDraft(name, drafts, items));
 }
 
-/** 整理过的草稿值：文字去掉首尾空白，密钥清除送空字符串（和 PATCH 的写法一致：空字符串是清空） */
+/**
+ * 整理过的草稿值：文字去掉首尾空白，密钥清除送空字符串（和 PATCH 的写法一致：空字符串是清空）。附加请求头照原样送
+ * （核心服务自己去首尾空白；报的行号照输入框里的实际行，面板先去掉开头的空行就对不上了）
+ */
 export function endpointValues(
   drafts: EndpointDrafts,
   items: Readonly<Record<string, SettingItem>>,
@@ -55,7 +69,7 @@ export function endpointValues(
   const values: Record<string, SettingValue> = {};
   for (const name of endpointDrafted(drafts, items)) {
     const v = drafts[name];
-    values[name] = v === null || v === undefined ? '' : v.trim();
+    values[name] = v === null || v === undefined ? '' : name === HEADERS ? v : v.trim();
   }
   return values;
 }
@@ -71,7 +85,7 @@ export function pruneEndpointDrafts(
   for (const name of ENDPOINT) {
     if (!(name in drafts)) continue;
     // 密钥的键在就是输入框开着（值是字符串，可能还是空的）或要清除（null），由「取消」「撤销」去掉，这里不动它
-    const keep = name === focused || name === API_KEY || isEndpointDraft(name, drafts, items);
+    const keep = name === focused || isEndpointSecret(name) || isEndpointDraft(name, drafts, items);
     if (keep) (next as Record<string, unknown>)[name] = drafts[name];
     else changed = true;
   }

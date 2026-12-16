@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Button, ConfirmButton, Dot, Spinner, Tag } from '@luoli/ui/controls';
-import { Input, PasswordInput } from '@luoli/ui/forms';
+import { Input, PasswordInput, Textarea } from '@luoli/ui/forms';
 import { useLinkPhase } from '../../model/link';
 import {
   applyEndpoint,
@@ -14,8 +14,13 @@ import {
   startKeyEdit,
   useEndpoint,
 } from '../../model/endpoint';
-import { API_KEY, endpointDrafted, isEndpointDraft, keyIsSet } from '../../model/endpoint-rules';
-import type { EndpointName } from '../../model/endpoint-rules';
+import {
+  endpointDrafted,
+  isEndpointDraft,
+  isEndpointSecret,
+  keyIsSet,
+} from '../../model/endpoint-rules';
+import type { EndpointName, EndpointSecret } from '../../model/endpoint-rules';
 import { useSettings } from '../../model/settings';
 import { problemText } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
@@ -24,11 +29,12 @@ import { SecBlock } from './parts';
 import { ErrLine, RowShell } from './rows';
 import type { FieldDef, SectionDef } from './schema';
 
-/* 模型的接口三项（地址、API key、模型）：一节，三行加底下的一条。
-   三项不逐项保存：改了的先是草稿（那一行标「未保存」），底下一条的「保存 n 项修改」把有草稿的几项一次存下、一起生效；
-   「测试连接」用有草稿的几项（没改的用当前的）请求一次，不保存；「放弃」丢掉三项的草稿。
-   API key 只显示已设置、未设置；「替换」展开密码框（粘贴的值进草稿），「清除」要再点一次，点了以后这一行写「保存后清除」。
-   存下以后任何地方都不显示它。草稿和请求的状态在 model/endpoint.ts。 */
+/* 模型的接口四项（地址、API key、附加请求头、模型）：一节，四行加底下的一条。
+   四项不逐项保存：改了的先是草稿（那一行标「未保存」），底下一条的「保存 n 项修改」把有草稿的几项一次存下、一起生效；
+   「测试连接」用有草稿的几项（没改的用当前的）请求一次，不保存；「放弃」丢掉四项的草稿。
+   两项密钥（API key、附加请求头）只显示已设置、未设置；「替换」展开输入框（API key 是密码框，附加请求头是多行的，这一行
+   改成控件占满名称下面一整行），输入的值进草稿；「清除」要再点一次，点了以后这一行写「保存后清除」。
+   存下以后任何地方都不显示它们。草稿和请求的状态在 model/endpoint.ts。 */
 
 /** 点完「放弃」「撤销」以后，焦点回到那一行的钮（不然键盘用户的焦点落到页面上） */
 const refocus = (id: string) => window.setTimeout(() => document.getElementById(id)?.focus(), 0);
@@ -79,17 +85,23 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
   );
 }
 
-/** API key：只显示有没有设置；替换（粘贴后进草稿）、清除（点两次，点了以后这一行写「保存后清除」，保存时才清除，能撤销） */
-function KeyRow({ f }: { f: FieldDef }) {
+/**
+ * 两项密钥（API key、附加请求头）：只显示有没有设置；替换（输入后进草稿）、清除（点两次，点了以后这一行写「保存后清除」，
+ * 保存时才清除，能撤销）。多行的（附加请求头）替换时是多行的输入框，控件占满名称下面一整行
+ */
+function SecretRow({ f, name }: { f: FieldDef; name: EndpointSecret }) {
   const s = useSettings();
   const e = useEndpoint();
   const disabled = useLinkPhase() === 'down' || e.applying;
-  const set = keyIsSet(s.items[API_KEY]);
-  const draft = e.drafts[API_KEY];
-  const id = 'st-' + API_KEY;
+  const item = s.items[name];
+  const set = keyIsSet(item);
+  const multiline = !!item?.multiline;
+  const draft = e.drafts[name];
+  const id = 'st-' + name;
   // 核心服务不收这一项（400）的原因：画在这一行下面，和地址、模型两行一样（替换、清除两种草稿都可能被拒）
-  const problem = e.errors[API_KEY];
-  const pick = usePick({ t: 'about', name: API_KEY }, f.label);
+  const problem = e.errors[name];
+  const pick = usePick({ t: 'about', name }, f.label);
+  const editing = typeof draft === 'string';
   let body;
   if (draft === null) {
     body = (
@@ -100,7 +112,7 @@ function KeyRow({ f }: { f: FieldDef }) {
           variant="ghost"
           disabled={disabled}
           onClick={() => {
-            dropKeyDraft();
+            dropKeyDraft(name);
             refocus(id);
           }}
         >
@@ -110,10 +122,37 @@ function KeyRow({ f }: { f: FieldDef }) {
     );
   } else if (draft !== undefined) {
     const cancel = () => {
-      dropKeyDraft();
+      dropKeyDraft(name);
       refocus(id);
     };
-    body = (
+    const onKeyDown = (ev: { key: string; stopPropagation: () => void }) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        cancel();
+      }
+    };
+    body = multiline ? (
+      <div className="st-credbox st-grow">
+        <Textarea
+          id={id}
+          autoFocus
+          className="st-pk"
+          aria-label={f.label}
+          value={draft}
+          minRows={4}
+          maxRows={8}
+          spellCheck={false}
+          disabled={disabled}
+          invalid={!!problem}
+          placeholder="粘贴内容"
+          onChange={(ev) => setEndpointDraft(name, ev.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <Button variant="ghost" size="sm" disabled={disabled} onClick={cancel}>
+          放弃
+        </Button>
+      </div>
+    ) : (
       <>
         <PasswordInput
           id={id}
@@ -123,13 +162,8 @@ function KeyRow({ f }: { f: FieldDef }) {
           placeholder="粘贴新的值"
           invalid={!!problem}
           aria-label={f.label}
-          onValueChange={(t) => setEndpointDraft(API_KEY, t)}
-          onKeyDown={(ev) => {
-            if (ev.key === 'Escape') {
-              ev.stopPropagation();
-              cancel();
-            }
-          }}
+          onValueChange={(t) => setEndpointDraft(name, t)}
+          onKeyDown={onKeyDown}
         />
         <Button variant="ghost" size="lg" disabled={disabled} onClick={cancel}>
           放弃
@@ -151,7 +185,7 @@ function KeyRow({ f }: { f: FieldDef }) {
           id={id}
           aria-label={`${set ? '替换' : '设置'} ${f.label}`}
           disabled={disabled}
-          onClick={startKeyEdit}
+          onClick={() => startKeyEdit(name)}
         >
           {set ? '替换' : '设置'}
         </Button>
@@ -160,7 +194,7 @@ function KeyRow({ f }: { f: FieldDef }) {
             size="sm"
             armedLabel="再点一次清除"
             disabled={disabled}
-            onConfirm={() => setEndpointDraft(API_KEY, null)}
+            onConfirm={() => setEndpointDraft(name, null)}
           >
             清除
           </ConfirmButton>
@@ -170,11 +204,12 @@ function KeyRow({ f }: { f: FieldDef }) {
   }
   return (
     <RowShell
-      dataKey={API_KEY}
-      changed={s.items[API_KEY]?.source === 'file'}
+      dataKey={name}
+      changed={item?.source === 'file'}
       label={f.label}
       desc={f.desc}
       pick={pick}
+      wide={multiline && editing}
       error={problem ? problemText(problem, f.label) : undefined}
     >
       {body}
@@ -214,7 +249,7 @@ function ProbeNote({ drafted }: { drafted: boolean }) {
 /** 把焦点放到某一项的输入框（自己先查不过时，带用户去改）；名称那个选中的按钮不算 */
 const focusField = (name: EndpointName) =>
   document
-    .querySelector<HTMLElement>(`[data-key="${name}"] .ll-setrow-ctl :is(input, button)`)
+    .querySelector<HTMLElement>(`[data-key="${name}"] .ll-setrow-ctl :is(input, textarea, button)`)
     ?.focus();
 
 /** 保存：成功后底部的提示（密钥替换、清除另有一句） */
@@ -227,9 +262,12 @@ export async function applyDrafts() {
   }
   toast('已保存，自下一次回复起生效');
   if (out.key) toast(out.key === 'replaced' ? '已替换：API key' : '已清除：API key');
+  if (out.headers) {
+    toast(out.headers === 'replaced' ? '已替换：附加请求头' : '已清除：附加请求头');
+  }
 }
 
-/** 接口三项这一节（三行、底下一条） */
+/** 接口四项这一节（四行、底下一条） */
 export function EndpointSection({ sec }: { sec: SectionDef }) {
   const s = useSettings();
   const e = useEndpoint();
@@ -241,13 +279,14 @@ export function EndpointSection({ sec }: { sec: SectionDef }) {
   return (
     <SecBlock title={sec.title} note={sec.note}>
       <div className="set-rows">
-        {fields.map((f) =>
-          f.name === API_KEY ? (
-            <KeyRow key={f.name} f={f} />
+        {fields.map((f) => {
+          const name = f.name as EndpointName;
+          return isEndpointSecret(name) ? (
+            <SecretRow key={name} f={f} name={name} />
           ) : (
-            <TextRow key={f.name} f={f} name={f.name as EndpointName} />
-          ),
-        )}
+            <TextRow key={name} f={f} name={name} />
+          );
+        })}
       </div>
       <div className="set-actions">
         <div className="set-actions-side">

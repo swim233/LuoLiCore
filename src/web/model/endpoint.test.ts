@@ -13,13 +13,13 @@ import {
   setEndpointDraft,
   startKeyEdit,
 } from './endpoint';
-import { API_KEY, BASE_URL, MODEL } from './endpoint-rules';
+import { API_KEY, BASE_URL, HEADERS, MODEL } from './endpoint-rules';
 import { link } from './link';
 import { settings } from './settings';
 import { setSource } from './source';
 import type { DataSource } from './source';
 
-/* 接口三项的草稿、测试连接和应用：草稿怎么记、测试送什么、应用送什么、成败以后草稿怎么样、别处改了同一项草稿不动。
+/* 接口四项的草稿、测试连接和应用：草稿怎么记、测试送什么、应用送什么、成败以后草稿怎么样、别处改了同一项草稿不动。
    数据源换成假的，结果由测试里的 deferred 控制 */
 
 const item = (name: string, kind: 'url' | 'text', value: string) =>
@@ -27,6 +27,15 @@ const item = (name: string, kind: 'url' | 'text', value: string) =>
 const fixtures = (): SettingItem[] => [
   item(BASE_URL, 'url', 'https://llm.example.invalid/v1'),
   { name: API_KEY, group: 'model', kind: 'secret', source: 'env', required: false, set: true },
+  {
+    name: HEADERS,
+    group: 'model',
+    kind: 'secret',
+    source: 'default',
+    required: false,
+    multiline: true,
+    set: false,
+  },
   item(MODEL, 'text', 'demo-chat'),
 ];
 
@@ -112,6 +121,17 @@ describe('草稿', () => {
     expect(API_KEY in endpoint.get().drafts).toBe(false);
   });
 
+  it('附加请求头同密钥：开输入框不算，写了算；放弃去掉', () => {
+    startKeyEdit(HEADERS);
+    expect(HEADERS in endpoint.get().drafts).toBe(true);
+    expect(draftCount('model')).toBe(0);
+    setEndpointDraft(HEADERS, 'X-Demo-Team: t1');
+    expect(draftCount('model')).toBe(1);
+    dropKeyDraft(HEADERS);
+    expect(draftCount('model')).toBe(0);
+    expect(HEADERS in endpoint.get().drafts).toBe(false);
+  });
+
   it('别处把同一项改成了和草稿一样的值：不再算草稿，键也去掉', () => {
     setEndpointDraft(MODEL, 'demo-chat-pro');
     settings.set((s) => ({
@@ -166,7 +186,7 @@ describe('测试连接', () => {
     });
   });
 
-  it('没有草稿时送空的（测当前的三项）；要清除的密钥送空字符串', async () => {
+  it('没有草稿时送空的（测当前的四项）；要清除的密钥送空字符串；附加请求头的草稿照送', async () => {
     void probeEndpoint();
     await tick();
     expect(tests[0].values).toEqual({});
@@ -176,6 +196,12 @@ describe('测试连接', () => {
     void probeEndpoint();
     await tick();
     expect(tests[1].values).toEqual({ [API_KEY]: '' });
+    tests[1].ok({ ok: true, model: 'demo-chat', durationMs: 100 });
+    await tick();
+    setEndpointDraft(HEADERS, 'X-Demo-Team: t1\n');
+    void probeEndpoint();
+    await tick();
+    expect(tests[2].values).toEqual({ [API_KEY]: '', [HEADERS]: 'X-Demo-Team: t1\n' });
   });
 
   it('不通：写核心服务报的那一行', async () => {
@@ -282,6 +308,27 @@ describe('应用', () => {
     expect(items[MODEL]).toMatchObject({ value: 'demo-chat-pro', source: 'file' });
     expect(items[API_KEY]).toMatchObject({ set: true });
     expect(draftCount('model')).toBe(0);
+  });
+
+  it('附加请求头和 key 一起存：照原样送整份文字，结果说两项各是替换还是清除', async () => {
+    setEndpointDraft(HEADERS, ' X-Demo-Team: t1\nX-Demo-Region: r1 ');
+    setEndpointDraft(API_KEY, null);
+    const done = applyEndpoint();
+    await tick();
+    expect(saves[0].values).toEqual({
+      [API_KEY]: '',
+      [HEADERS]: ' X-Demo-Team: t1\nX-Demo-Region: r1 ',
+    });
+    saves[0].ok(applied(saves[0].values));
+    expect(await done).toEqual({ ok: true, key: 'cleared', headers: 'replaced' });
+    expect(settings.get().items[HEADERS]).toMatchObject({ set: true });
+
+    setEndpointDraft(HEADERS, null);
+    const again = applyEndpoint();
+    await tick();
+    expect(saves[1].values).toEqual({ [HEADERS]: '' });
+    saves[1].ok(applied(saves[1].values));
+    expect(await again).toEqual({ ok: true, headers: 'cleared' });
   });
 
   it('清除密钥送空字符串，成功后密钥是没设置', async () => {

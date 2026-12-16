@@ -7,6 +7,10 @@ export type ModelOptions = {
   baseURL: string;
   apiKey?: string;
   modelId: string;
+  /**
+   * 每个请求都附加的请求头（名称 → 值）。不含 Authorization、Content-Type 这些 provider 自己会带的（由调用方保证）
+   */
+  headers?: Readonly<Record<string, string>>;
   /** 发请求用的 fetch，默认全局的；测试里换成假的服务端 */
   fetch?: typeof globalThis.fetch;
 };
@@ -15,12 +19,14 @@ export function createModel({
   baseURL,
   apiKey,
   modelId,
+  headers,
   fetch,
 }: ModelOptions): Exclude<LanguageModel, string> {
   const provider = createOpenAICompatible({
     name: 'openai-compatible',
     baseURL,
     apiKey,
+    ...(headers ? { headers: { ...headers } } : {}),
     fetch,
     // 流式响应默认不带用量，要显式请求（stream_options.include_usage）
     includeUsage: true,

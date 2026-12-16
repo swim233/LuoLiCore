@@ -3,6 +3,7 @@ import type { SettingItem, SettingProblemItem } from '../../server/types';
 import {
   API_KEY,
   BASE_URL,
+  HEADERS,
   MODEL,
   checkEndpointValue,
   endpointDrafted,
@@ -13,9 +14,9 @@ import {
   secondsText,
 } from './endpoint-rules';
 
-/* 接口三项的纯逻辑：哪几项算草稿、送什么、送之前自己先查哪几条、核心服务不收时换成什么字 */
+/* 接口四项的纯逻辑：哪几项算草稿、送什么、送之前自己先查哪几条、核心服务不收时换成什么字 */
 
-const items = (key = true): Record<string, SettingItem> => ({
+const items = (key = true, headers = false): Record<string, SettingItem> => ({
   [BASE_URL]: {
     name: BASE_URL,
     group: 'model',
@@ -32,6 +33,15 @@ const items = (key = true): Record<string, SettingItem> => ({
     required: false,
     set: key,
   },
+  [HEADERS]: {
+    name: HEADERS,
+    group: 'model',
+    kind: 'secret',
+    source: 'default',
+    required: false,
+    multiline: true,
+    set: headers,
+  },
   [MODEL]: {
     name: MODEL,
     group: 'model',
@@ -43,12 +53,15 @@ const items = (key = true): Record<string, SettingItem> => ({
 });
 
 describe('endpointDrafted', () => {
-  it('和存着的一样（整理以后）的不算，改了的算，次序是地址、密钥、模型', () => {
+  it('和存着的一样（整理以后）的不算，改了的算，次序是地址、密钥、附加请求头、模型', () => {
     expect(endpointDrafted({}, items())).toEqual([]);
     expect(endpointDrafted({ [MODEL]: ' demo-chat ' }, items())).toEqual([]);
     expect(
-      endpointDrafted({ [MODEL]: 'other', [API_KEY]: 'k-1', [BASE_URL]: 'http://a' }, items()),
-    ).toEqual([BASE_URL, API_KEY, MODEL]);
+      endpointDrafted(
+        { [MODEL]: 'other', [HEADERS]: 'X-A: 1', [API_KEY]: 'k-1', [BASE_URL]: 'http://a' },
+        items(),
+      ),
+    ).toEqual([BASE_URL, API_KEY, HEADERS, MODEL]);
   });
   it('清空了也算草稿（它不能应用，红字写在下面）', () => {
     expect(endpointDrafted({ [BASE_URL]: '' }, items())).toEqual([BASE_URL]);
@@ -58,6 +71,12 @@ describe('endpointDrafted', () => {
     expect(endpointDrafted({ [API_KEY]: '   ' }, items())).toEqual([]);
     expect(endpointDrafted({ [API_KEY]: 'k-1' }, items(false))).toEqual([API_KEY]);
     expect(endpointDrafted({ [API_KEY]: null }, items())).toEqual([API_KEY]);
+  });
+  it('附加请求头同密钥：输入框开着、只有空白的不算，写了的、要清除的算', () => {
+    expect(endpointDrafted({ [HEADERS]: '' }, items())).toEqual([]);
+    expect(endpointDrafted({ [HEADERS]: ' \n ' }, items())).toEqual([]);
+    expect(endpointDrafted({ [HEADERS]: 'X-A: 1' }, items())).toEqual([HEADERS]);
+    expect(endpointDrafted({ [HEADERS]: null }, items(true, true))).toEqual([HEADERS]);
   });
   it('核心服务没有这一项（版本旧）的不算', () => {
     const old = items();
@@ -76,6 +95,12 @@ describe('endpointValues：应用、测试连接送什么', () => {
     expect(endpointValues({ [API_KEY]: ' k-2 ' }, items())).toEqual({ [API_KEY]: 'k-2' });
     expect(endpointValues({ [API_KEY]: null }, items())).toEqual({ [API_KEY]: '' });
   });
+  it('附加请求头照原样送整份文字（开头的空行留着，核心服务报的行号才对得上），清除送空字符串', () => {
+    expect(endpointValues({ [HEADERS]: '\n X-A: 1\nX-B: 2 \n' }, items())).toEqual({
+      [HEADERS]: '\n X-A: 1\nX-B: 2 \n',
+    });
+    expect(endpointValues({ [HEADERS]: null }, items(true, true))).toEqual({ [HEADERS]: '' });
+  });
   it('没有草稿时什么都不送', () => {
     expect(endpointValues({}, items())).toEqual({});
   });
@@ -87,11 +112,13 @@ describe('pruneEndpointDrafts', () => {
       [BASE_URL]: 'https://llm.example.invalid/v1',
       [MODEL]: 'demo-chat',
       [API_KEY]: '',
+      [HEADERS]: '',
     };
-    expect(pruneEndpointDrafts(drafts, items(), null)).toEqual({ [API_KEY]: '' });
+    expect(pruneEndpointDrafts(drafts, items(), null)).toEqual({ [API_KEY]: '', [HEADERS]: '' });
     expect(pruneEndpointDrafts(drafts, items(), MODEL)).toEqual({
       [MODEL]: 'demo-chat',
       [API_KEY]: '',
+      [HEADERS]: '',
     });
   });
   it('没有要去的就是原来那个对象', () => {
@@ -145,6 +172,11 @@ describe('endpointRejection：核心服务回 400', () => {
       code: 'rejected',
       detail: '不可含控制字符',
     });
+  });
+  it('附加请求头被拒：「未接受」加核心服务的原话（第几行、哪个请求头）', () => {
+    expect(
+      endpointRejection(HEADERS, [p(HEADERS, 'header-line', '第 2 行须写作「名称: 值」')]),
+    ).toEqual({ code: 'rejected', detail: '第 2 行须写作「名称: 值」' });
   });
   it('不认得的代号写「未接受」加核心服务的原话；原因里没有这一项的是 undefined', () => {
     expect(endpointRejection(MODEL, [p(MODEL, 'too-long')])).toEqual({

@@ -202,9 +202,13 @@ describe('校验', () => {
       {
         name: 'LUOLI_MAX_STEPS',
         code: 'not-testable',
-        text: '测试连接仅可指定接口地址、API key、模型',
+        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
       },
-      { name: 'LUOLI_FOO', code: 'not-testable', text: '测试连接仅可指定接口地址、API key、模型' },
+      {
+        name: 'LUOLI_FOO',
+        code: 'not-testable',
+        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
+      },
     ]);
     expect(endpoints.calls).toEqual([]);
   });

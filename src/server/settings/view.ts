@@ -298,10 +298,10 @@ export async function settingsResponse({
 }
 
 /**
- * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的 29 项照表里的次序，
+ * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的 30 项照表里的次序，
  * 后面是插件的项（ADR-0023）。密钥只给有没有设置。给了 names 时两个白名单各带当前值里认得的 id 的名称；
- * 没给（读不出来）时不带。插件的项另带名称、属于谁，设置项有说明、单位时带上（服务的两项限制带单位「次」「分钟」），多行的凭据带 multiline，
- * 能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件安装时给它报了状态时带 status
+ * 没给（读不出来）时不带。多行的项（附加请求头、插件的多行凭据）带 multiline。插件的项另带名称、属于谁，设置项有
+ * 说明、单位时带上（服务的两项限制带单位「次」「分钟」），能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件安装时给它报了状态时带 status
  * （ADR-0025）
  */
 export function settingItems(
@@ -328,7 +328,6 @@ export function settingItems(
         ...(definition.desc ? { desc: definition.desc } : {}),
         ...(definition.displayUnit ? { unit: definition.displayUnit } : {}),
         ...(definition.step !== undefined ? { step: definition.step } : {}),
-        ...(isMultiline(definition) ? { multiline: true as const } : {}),
         ...(state.file ? { file: { ...state.file } } : {}),
         ...(status !== undefined ? { status } : {}),
       },
@@ -346,6 +345,7 @@ function itemOf(
 ): SettingItem {
   const { group, kind } = definition;
   const required = definition.required === true;
+  const multiline = isMultiline(definition) ? { multiline: true as const } : {};
   if (kind === 'secret') {
     return {
       name: state.name,
@@ -353,6 +353,7 @@ function itemOf(
       kind,
       source: state.source,
       required,
+      ...multiline,
       set: state.raw !== undefined,
       ...(state.fallback
         ? { fallback: { source: state.fallback.source, set: state.fallback.raw !== undefined } }
@@ -368,6 +369,7 @@ function itemOf(
     kind,
     source: state.source,
     required,
+    ...multiline,
     ...(value !== undefined ? { value } : {}),
     ...(defaultApi !== undefined ? { default: defaultApi } : {}),
     ...(definition.kind === 'int'

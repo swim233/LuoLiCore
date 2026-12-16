@@ -925,7 +925,7 @@ type SettingItemCommon = {
   unit?: string;
   /** 插件的整数设置项声明了步长时才有：数字框的加减钮一次加减多少（不写时是 1；不参与校验） */
   step?: number;
-  /** 多行的凭据（如私钥的 PEM）才有：值可以有换行 */
+  /** 多行的项（附加请求头 LUOLI_MODEL_HEADERS、私钥的 PEM 这样的凭据）才有：值可以有换行 */
   multiline?: true;
   /**
    * 能由文件给出的凭据才有：那个环境变量（启动项）的名字、设没设。自己没有值、那个环境变量设了时，
@@ -1132,8 +1132,8 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 29 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
- * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、Bot token、标了密钥的凭据）；不是密钥的
+ * GET /api/settings 的返回：各项设置（原有的 30 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
 export type SettingsResponse = {
@@ -1173,10 +1173,11 @@ export type SettingsPatchRequest = { values: Record<string, SettingValue | null>
 export type SettingsPatchResponse = { items: SettingItem[] };
 
 /**
- * POST /api/settings/test 的请求体（测试连接）：写法同 PATCH，只收 LUOLI_BASE_URL、LUOLI_API_KEY、LUOLI_MODEL；
- * 没送的项用当前的值，values 可以是空的（测当前的三项）。照 PATCH 的规矩校验（叠到当前的设置上看），不过的回
- * 400 和 SettingsPatchError（带 problems；送了别的名字是 not-testable）。然后拿这三样发一次最小的请求（流式，
- * 一条用户消息，没有 system、工具，不重试，最长 30 秒，客户端断开就中止），回 200 和 SettingsTestResponse。
+ * POST /api/settings/test 的请求体（测试连接）：写法同 PATCH，只收 LUOLI_BASE_URL、LUOLI_API_KEY、LUOLI_MODEL、
+ * LUOLI_MODEL_HEADERS；没送的项用当前的值，values 可以是空的（测当前的四项）。照 PATCH 的规矩校验（叠到当前的设置
+ * 上看），不过的回 400 和 SettingsPatchError（带 problems；送了别的名字是 not-testable）。然后拿这四样发一次最小的
+ * 请求（流式，一条用户消息，没有 system、工具，不重试，最长 30 秒，客户端断开就中止），回 200 和
+ * SettingsTestResponse。
  * 不保存任何东西，不推事件。核心服务正在退出：503
  */
 export type SettingsTestRequest = { values: Record<string, SettingValue | null> };
@@ -1218,8 +1219,10 @@ export type SettingsProbeResponse =
  * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
  * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接、测试凭据时出现：
- * not-testable（送了接口三项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
- * 不带值、路径）；control-multiline：多行的项里有换行以外的控制字符（启动时也用）
+ * not-testable（送了接口四项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
+ * 不带值、路径）；control-multiline：多行的项里有换行以外的控制字符（启动时也用）；header-line、header-escape、
+ * header-ascii、header-reserved、header-duplicate：附加请求头（LUOLI_MODEL_HEADERS）的一行不是「名称: 值」、值里有
+ * 字面的 \n、值里有可见的 ASCII 以外的字、写了程序自己会带的请求头、请求头重复（启动时也用）
  */
 export type SettingProblemCode =
   | 'required'
@@ -1233,6 +1236,11 @@ export type SettingProblemCode =
   | 'too-long'
   | 'control'
   | 'control-multiline'
+  | 'header-line'
+  | 'header-escape'
+  | 'header-ascii'
+  | 'header-reserved'
+  | 'header-duplicate'
   | 'wait-order'
   | 'unknown'
   | 'startup'
@@ -1244,7 +1252,8 @@ export type SettingProblemCode =
 
 /**
  * 一项不过：名字（请求里的原样）、代号、一句说法（不带名字、不带值），以及代号带的数：int-range 有 min、max，
- * int-min 有 min，too-long 有 max（最多几个字符），ids 有 item（第几项）
+ * int-min 有 min，too-long 有 max（最多几个字符），ids 有 item（第几项），header-line、header-escape、header-ascii
+ * 有 line（输入里的第几行，空行也算），header-reserved、header-duplicate 有 header（请求头的名称，照写的原样）
  */
 export type SettingProblemItem = {
   name: string;
@@ -1253,6 +1262,8 @@ export type SettingProblemItem = {
   min?: number;
   max?: number;
   item?: number;
+  line?: number;
+  header?: string;
 };
 
 /** PATCH /api/settings 出错：error 是一句说明；有项不合规时（400）带 problems，一项一条 */

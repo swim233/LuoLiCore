@@ -582,6 +582,8 @@ describe('只看不存（测试连接）', () => {
       'LUOLI_WEB_PORT not-testable',
       'LUOLI_MODEL required',
     ]);
-    expect(problemText({ code: 'not-testable' })).toBe('测试连接仅可指定接口地址、API key、模型');
+    expect(problemText({ code: 'not-testable' })).toBe(
+      '测试连接仅可指定接口地址、API key、附加请求头、模型',
+    );
   });
 });

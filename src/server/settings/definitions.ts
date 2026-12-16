@@ -1,13 +1,15 @@
 import { conversationDefaults, segmentDefaults } from '../../core/index.js';
 import type { SettingGroup, SettingOwner } from '../types.js';
+import { checkModelHeaders, leadingBlankLines } from './model-headers.js';
 
 // 设置的定义（ADR-0016）：每项设置的名字（就是环境变量名）、分组、类型、默认值、范围只写在这一张表里。
 // 启动时解析环境变量和设置文件、以后保存时校验面板送来的值、接口里列出各项，都用它。
 // 值的写法都是字符串（和 .env 里一样）：先去掉首尾空白，空的算「未设置」，用默认值。
-// 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值）；
-// int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号隔开的词（转小写）。
-// 插件的项（ADR-0023）接在原有的 29 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
-// 一起组成定义表（SettingCatalog）。原有 29 项的名字和值有静态的类型（SettingName、SettingValues）；
+// 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值；format 为 headers
+// 的另照请求头的写法查，见 model-headers.ts）；int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号
+// 隔开的词（转小写）。
+// 插件的项（ADR-0023）接在原有的 30 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
+// 一起组成定义表（SettingCatalog）。原有 30 项的名字和值有静态的类型（SettingName、SettingValues）；
 // 插件的项按名字取，值的类型是运行时的
 
 type Common = {
@@ -29,7 +31,12 @@ export type SettingDefinition =
       readonly multiline?: true;
     })
   | (Common & { readonly kind: 'url' })
-  | (Common & { readonly kind: 'secret'; readonly multiline?: true })
+  | (Common & {
+      readonly kind: 'secret';
+      readonly multiline?: true;
+      /** 值是附加的请求头，每行一个「名称: 值」（只有 LUOLI_MODEL_HEADERS，见 model-headers.ts） */
+      readonly format?: 'headers';
+    })
   | (Common & {
       readonly kind: 'int';
       readonly default: number;
@@ -45,7 +52,7 @@ export type SettingDefinition =
 /** 一个值最多多少个字符（表里另写了的除外） */
 export const maxValueChars = 4000;
 
-/** 多行的值（插件的多行凭据）最多多少个字符 */
+/** 多行的值（插件的多行凭据、附加请求头）最多多少个字符 */
 export const maxMultilineChars = 16_000;
 
 /** 超时的上限（秒）：setTimeout 超过 2^31-1 毫秒会被当成 1 毫秒，立刻超时 */
@@ -80,6 +87,15 @@ export const settingDefinitions = [
   // 模型
   { name: 'LUOLI_BASE_URL', group: 'model', kind: 'url', required: true },
   { name: 'LUOLI_API_KEY', group: 'model', kind: 'secret' },
+  // 连模型时附加的请求头：整项是密钥，每行一个「名称: 值」
+  {
+    name: 'LUOLI_MODEL_HEADERS',
+    group: 'model',
+    kind: 'secret',
+    multiline: true,
+    format: 'headers',
+    maxChars: maxMultilineChars,
+  },
   { name: 'LUOLI_MODEL', group: 'model', kind: 'text', required: true },
   {
     name: 'LUOLI_MAX_RETRIES',
@@ -231,14 +247,14 @@ type ValueOf<D> = D extends { kind: 'int' }
         ? string
         : string | undefined;
 
-/** 全部设置解析好的值。必填的两项合并以后一定有值；API key 未设置时是 undefined */
+/** 全部设置解析好的值。必填的两项合并以后一定有值；API key、附加请求头未设置时是 undefined */
 export type SettingValues = { [D in Definitions as D['name']]: ValueOf<D> };
 
 const byName = new Map<string, SettingDefinition>(
   settingDefinitions.map((definition) => [definition.name, definition]),
 );
 
-/** 是原有 29 项之一（插件的项不算） */
+/** 是原有 30 项之一（插件的项不算） */
 export function isSettingName(name: string): name is SettingName {
   return byName.has(name);
 }
@@ -270,7 +286,7 @@ export type PluginSettingDefinition = SettingDefinition & {
 };
 
 /**
- * 定义表（ADR-0023）：原有的 29 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
+ * 定义表（ADR-0023）：原有的 30 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
  * 卸载工具和服务时换一份（ADR-0030）；解析、校验、写设置文件、接口里列出各项都照它
  */
 export type SettingCatalog = {
@@ -285,7 +301,7 @@ export type SettingCatalog = {
 };
 
 /**
- * 建定义表：原有的 29 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
+ * 建定义表：原有的 30 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
  * 走到这里不该重名）
  */
 export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): SettingCatalog {
@@ -301,7 +317,7 @@ export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): 
   };
 }
 
-/** 只有原有 29 项的定义表（没有插件时） */
+/** 只有原有 30 项的定义表（没有插件时） */
 export const coreCatalog: SettingCatalog = createCatalog();
 
 /**
@@ -311,7 +327,8 @@ export const coreCatalog: SettingCatalog = createCatalog();
  * （测试凭据时带 text：不是这个服务、工具的凭据，没有声明测试方法；unknown 带 text 时是没有这个服务、工具）；
  * config（一个服务的
  * 凭据一起检查没过，ADR-0023；text 是检查给的那句话，不带值、路径）只出在修改时；control-multiline 是多行的
- * 项里有换行以外的控制字符（别的项是 control）
+ * 项里有换行以外的控制字符（别的项是 control）。header-line、header-escape、header-ascii、header-reserved、
+ * header-duplicate 只出在附加请求头（见 model-headers.ts）：带第几行或请求头的名称，不带值
  */
 export type SettingProblem =
   | { code: 'unknown'; text?: string }
@@ -332,6 +349,11 @@ export type SettingProblem =
   | { code: 'too-long'; max: number }
   | { code: 'control' }
   | { code: 'control-multiline' }
+  | { code: 'header-line'; line: number }
+  | { code: 'header-escape'; line: number }
+  | { code: 'header-ascii'; line: number }
+  | { code: 'header-reserved'; header: string }
+  | { code: 'header-duplicate'; header: string }
   | { code: 'wait-order' };
 
 /** 原因的说法（不带变量名；启动时前面接变量名和一个空格）。不回显值 */
@@ -342,7 +364,7 @@ export function problemText(problem: SettingProblem): string {
     case 'startup':
       return '是启动项，不可在运行中修改';
     case 'not-testable':
-      return problem.text ?? '测试连接仅可指定接口地址、API key、模型';
+      return problem.text ?? '测试连接仅可指定接口地址、API key、附加请求头、模型';
     case 'config':
       return problem.text;
     case 'type':
@@ -373,6 +395,16 @@ export function problemText(problem: SettingProblem): string {
       return '不可包含换行等控制字符';
     case 'control-multiline':
       return '不可包含换行以外的控制字符';
+    case 'header-line':
+      return `第 ${problem.line} 行须写作「名称: 值」`;
+    case 'header-escape':
+      return `第 ${problem.line} 行的值含有 \\n；分行须换行，.env 中须写在双引号里`;
+    case 'header-ascii':
+      return `第 ${problem.line} 行的值仅可包含 ASCII 字符`;
+    case 'header-reserved':
+      return `${problem.header} 不可写在附加请求头中`;
+    case 'header-duplicate':
+      return `请求头 ${problem.header} 重复`;
     case 'wait-order':
       return '不可大于 LUOLI_TELEGRAM_MAX_WAIT_SECONDS';
   }
@@ -461,9 +493,13 @@ export function parseSetting<N extends SettingName>(
 
 /**
  * 照一项的定义解析（插件的项也用它），规矩同 parseSetting。多行的先把 \r\n、\r 换成 \n，换行可以有，
- * 解析好的值是换过的
+ * 解析好的值是换过的。original 是规整之前的原文（附加请求头报的行号照它数，见 leadingBlankLines）；不给时照 raw 数
  */
-export function parseValue(definition: SettingDefinition, raw: string): ParseResult<unknown> {
+export function parseValue(
+  definition: SettingDefinition,
+  raw: string,
+  original?: string,
+): ParseResult<unknown> {
   const multiline = isMultiline(definition);
   const text = multiline ? normalizeNewlines(raw) : raw;
   // 多行的值里换行（\n）可以有，别的控制字符照旧不许
@@ -475,8 +511,14 @@ export function parseValue(definition: SettingDefinition, raw: string): ParseRes
     return { ok: false, problem: { code: 'too-long', max: maxChars } };
   switch (definition.kind) {
     case 'text':
-    case 'secret':
       return { ok: true, value: text };
+    case 'secret': {
+      const problem =
+        definition.format === 'headers'
+          ? checkModelHeaders(text, leadingBlankLines(original))
+          : undefined;
+      return problem ? { ok: false, problem } : { ok: true, value: text };
+    }
     case 'url': {
       if (!URL.canParse(raw)) return { ok: false, problem: { code: 'url' } };
       const { protocol } = new URL(raw);
@@ -526,7 +568,7 @@ export function parseValue(definition: SettingDefinition, raw: string): ParseRes
   }
 }
 
-/** 一项的默认值；没有默认值的（必填的两项、API key）是 undefined */
+/** 一项的默认值；没有默认值的（必填的两项、API key、附加请求头）是 undefined */
 export function defaultOf<N extends SettingName>(
   name: N,
   systemUser: () => string,
