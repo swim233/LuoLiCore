@@ -15,6 +15,12 @@ describe('「此刻」里标出触发的任务', () => {
       '监听失败 · 盯着天气预警',
     );
   });
+
+  it('插件写的事件（服务给的 action 是正文的开头，不带插件名）写「插件事件」', () => {
+    expect(liveTaskLine({ action: '请提醒大家喝水', event: 'plugin' })).toBe(
+      '插件事件 · 请提醒大家喝水',
+    );
+  });
 });
 
 describe('事件的正文', () => {
@@ -23,6 +29,38 @@ describe('事件的正文', () => {
     expect(hasFoldedBody('monitor-failed')).toBe(true);
     expect(hasFoldedBody('task')).toBe(false);
     expect(hasFoldedBody('task-missed')).toBe(false);
+    expect(hasFoldedBody('plugin')).toBe(false);
+  });
+
+  it('插件写的事件：开头的「来自插件 xx：」换成「插件 xx · 」，和任务触发一个写法，取第一句', () => {
+    expect(firstSentence('plugin', '来自插件 qa9：请提醒大家喝水')).toBe(
+      '插件 qa9 · 请提醒大家喝水',
+    );
+    expect(firstSentence('plugin', '来自插件 qa9：请提醒大家喝水。顺便说一下今天的天气。')).toBe(
+      '插件 qa9 · 请提醒大家喝水',
+    );
+    expect(firstSentence('plugin', '来自插件 weather_alerts：有新的预警\n详情：……')).toBe(
+      '插件 weather_alerts · 有新的预警',
+    );
+    // 半角冒号、插件名带连字符
+    expect(firstSentence('plugin', '来自插件 my-plugin: hello')).toBe('插件 my-plugin · hello');
+    // 正文自己带冒号时只去开头的前缀
+    expect(firstSentence('plugin', '来自插件 qa9：提醒：喝水')).toBe('插件 qa9 · 提醒：喝水');
+    // 正文自己写得像别的事件的前缀，也不当前缀去
+    expect(firstSentence('plugin', '来自插件 qa9：任务触发：喝水')).toBe(
+      '插件 qa9 · 任务触发：喝水',
+    );
+  });
+
+  it('插件写的事件：开头不是「来自插件」的（不该出现）写「插件事件 · 第一句」', () => {
+    expect(firstSentence('plugin', '请提醒大家喝水。顺便说一下天气。')).toBe(
+      '插件事件 · 请提醒大家喝水',
+    );
+    expect(firstSentence('plugin', '任务触发：喝水')).toBe('插件事件 · 任务触发：喝水');
+  });
+
+  it('插件写的事件：预览只有开头一截、冒号后面还没有字时只写插件名', () => {
+    expect(firstSentence('plugin', '来自插件 qa9：')).toBe('插件 qa9');
   });
 
   it('任务已经不在时，一行字取正文的第一句（去掉开头的前缀）：旧写下的前缀和新写的前缀都认', () => {
@@ -108,5 +146,11 @@ describe('事件的正文', () => {
       '任务超时 · 每天 08:00 说说天气',
     );
     expect(eventLine('task-missed', brief('一次性'), '')).toBe('任务超时 · 说说天气');
+  });
+
+  it('插件写的事件没有任务，一行字取正文的第一句', () => {
+    expect(eventLine('plugin', undefined, '来自插件 qa9：请提醒大家喝水。')).toBe(
+      '插件 qa9 · 请提醒大家喝水',
+    );
   });
 });

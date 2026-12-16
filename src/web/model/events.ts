@@ -11,8 +11,8 @@ const LABEL: Record<EventType, string> = {
   'task-missed': '任务超时',
   monitor: '监听触发',
   'monitor-failed': '监听失败',
-  // 插件写进会话的（ADR-0030）；面板上怎么显示在第 8 步定
-  plugin: '插件消息',
+  // 插件写进会话的（ADR-0030）：只有类型、没有正文可拆的地方（「此刻」里标出触发的回复）写这个；有正文的一行字写「插件 {插件名} · …」，见 firstSentence
+  plugin: '插件事件',
 };
 
 /** 这条消息是事件的话，它的类型 */
@@ -32,12 +32,21 @@ export function liveTaskLine(t: Pick<LiveTask, 'action' | 'event'>): string {
 /* 事件正文开头的前缀。数据库里以前写下的事件正文永远是旧的前缀（任务到点、监视到点、监视查不到），
    新写的是新的（任务触发、监听触发、监听失败），所以两套都认 */
 const BODY_PREFIX = /^(任务到点|任务触发|任务超时|监视到点|监听触发|监视查不到|监听失败)[:：]\s*/;
+/* 插件写的事件的正文开头：「来自插件 {插件名}：」。一行字里换成「插件 {插件名} · 」，和任务触发的写法一样 */
+const PLUGIN_PREFIX = /^来自插件 (\S+?)[:：]\s*/;
 /* 任务超时的正文在做什么后面跟一句括号里的说明，开头的写法旧的是「（本该」「（每」「（周期任务」，新的是「（原定」，同样两套都认 */
 const MISSED_NOTE = /^（(本该|原定|每|周期任务)/;
 
-/** 事件正文的第一句，开头的「任务触发：」换成「任务触发 · 」。任务已经不在了、预览里只有正文开头一截时用它 */
+/** 事件正文的第一句，开头的「任务触发：」换成「任务触发 · 」。任务已经不在了、预览里只有正文开头一截时用它。
+    插件的：开头的「来自插件 qa9：」换成「插件 qa9 · 」；开头不是这个前缀的（不该出现）写「插件事件 · 第一句」 */
 export function firstSentence(type: EventType, body: string): string {
   const head = body.split(/[。！？\n]/)[0].trim();
+  if (type === 'plugin') {
+    const m = PLUGIN_PREFIX.exec(head);
+    if (!m) return `${LABEL.plugin} · ${head}`;
+    const what = head.slice(m[0].length);
+    return what ? `插件 ${m[1]} · ${what}` : `插件 ${m[1]}`;
+  }
   let rest = head.replace(BODY_PREFIX, '');
   // 任务超时的正文在做什么后面跟一句括号里的说明（「（原定 11-15 09:00 触发，当时核心服务未运行）」「（每天 08:00；超时 3 次，……）」），
   // 预览、一行字只要做什么。预览只有开头一截时括号可能没写完，所以从这一句最后一个「（」起去掉，且只认说明开头的写法
