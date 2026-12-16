@@ -300,7 +300,20 @@ export type ConversationSettings = {
    * 服务、凭据齐了的插件工具给）
    */
   tools?: readonly InstalledTool[];
+  /**
+   * 会话请求头（见 SessionHeaders）：不给时请求不附加 session id。和模型对象在同一份设置里给，两者总是一致（调用方
+   * 据此决定模型对象自带的请求头里要不要去掉同名的一项）
+   */
+  sessionHeaders?: SessionHeaders;
 };
+
+/**
+ * 拿 session id 换出一次模型调用要附加的请求头（和模型对象自带的请求头一起发）；给出 undefined 时不附加。
+ * 回复、摘要、整理记忆各在拿到所用的那一段时换一次，这一次的每一步、每次重试（含拒收图片后重发的那次）都用它：
+ * 回复用读历史时的当前段，摘要、整理记忆用被总结的那一段（它们沿用那一段的前缀）。
+ * 核心不认识请求头的名称和开关，由调用方定（如洛璃服务按设置给 X-Session-Id 或不给）
+ */
+export type SessionHeaders = (sessionId: string) => Readonly<Record<string, string>> | undefined;
 
 /** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
 export type ConversationSettingsSource = () => ConversationSettings;
@@ -382,6 +395,8 @@ type FixedSettings = {
   disabledTools?: readonly string[];
   /** 整理记忆时允许执行的工具（按名字），默认没有（不整理），见 ConversationSettings.curateTools */
   curateTools?: readonly string[];
+  /** 会话请求头，默认没有（不附加），见 ConversationSettings.sessionHeaders */
+  sessionHeaders?: SessionHeaders;
   settings?: undefined;
 };
 
@@ -405,6 +420,7 @@ type SourcedSettings = {
   memory?: undefined;
   disabledTools?: undefined;
   curateTools?: undefined;
+  sessionHeaders?: undefined;
 };
 
 export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;
@@ -426,6 +442,7 @@ export function createConversation({
   memory = conversationDefaults.memory,
   disabledTools = [],
   curateTools = [],
+  sessionHeaders,
   checkIdleOnCreate = true,
   replyFormat,
 }: ConversationOptions &
@@ -459,6 +476,7 @@ export function createConversation({
       memory,
       disabledTools,
       curateTools,
+      ...(sessionHeaders ? { sessionHeaders } : {}),
     };
     current = () => fixed;
   }
@@ -699,8 +717,16 @@ export function createConversation({
       timeoutText,
       /** 这次调用里被拒收、换成占位的工具图片的地址；回复写入历史时记进 metadata */
       unreadableToolImages: imageFallback.unreadable,
-      /** 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步 */
-      stream: (system: string, messages: ModelMessage[], loop?: ToolLoop) => {
+      /**
+       * 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步。headers 是这次调用附加的
+       * 请求头（session id 换出来的，见 SessionHeaders），每一步、每次重试都带；不给时不附加
+       */
+      stream: (
+        system: string,
+        messages: ModelMessage[],
+        loop?: ToolLoop,
+        headers?: Readonly<Record<string, string>>,
+      ) => {
         startedAt ??= Date.now();
         return streamText({
           // SDK 的每次请求（含两类重试、多步的每一步）都重新调用 doStream，中间件能逐次观察。
@@ -715,6 +741,7 @@ export function createConversation({
           streamRetries: maxRetries,
           timeout: { firstChunkMs, chunkMs },
           abortSignal: signal,
+          ...(headers ? { headers: { ...headers } } : {}),
           // 错误经 stream 交给调用方；不传时 SDK 默认把整个错误对象打到 stderr。
           // 不返回 { retry: true }，不额外请求重试
           onError: () => {},
@@ -778,11 +805,12 @@ export function createConversation({
    * 记一行（用途 curate）。
    * 成功时给出整理之后的记忆和改了几条（前后各取一次，按编号比），记一行 memory_curate.end；失败（取记忆出错、
    * 请求出错、超时）时记一行 memory_curate.failed，为 undefined，摘要照常；被中止时以中止的错误抛出（摘要也不做）。
-   * 已经做了的记忆改动不撤回
+   * 已经做了的记忆改动不撤回。请求带被总结的那一段的 session id（同摘要，见 SessionHeaders），这几行日志也带上它
    */
   async function curate({
     reason,
     settings,
+    sessionId,
     tools: curateTools,
     allowed,
     texts,
@@ -794,6 +822,8 @@ export function createConversation({
   }: {
     reason: 'idle' | 'compress' | 'manual';
     settings: ConversationSettings;
+    /** 被总结的那一段的 session id */
+    sessionId: string;
     /** 这次发给模型的全部工具（和摘要请求的相同） */
     tools: readonly InstalledTool[];
     /** 允许执行的工具名 */
@@ -815,7 +845,10 @@ export function createConversation({
       modelId: settings.model.modelId,
       purpose: 'curate',
       reason,
+      sessionId,
     };
+    // 这次调用附加的请求头：开始时换一次，每一步、每次重试都用它
+    const headers = settings.sessionHeaders?.(sessionId);
     const failed = (error: unknown) =>
       logger.warn(
         {
@@ -903,6 +936,7 @@ export function createConversation({
             return undefined;
           },
         },
+        headers,
       );
       // 出错、超时、中止都以流中的段告知（同摘要）
       let failure: { error: unknown } | undefined;
@@ -991,7 +1025,10 @@ export function createConversation({
       modelId: settings.model.modelId,
       purpose: 'summary',
       reason,
+      sessionId: segment.sessionId,
     };
+    // 摘要请求附加的请求头：带被总结的那一段的 session id（沿用那一段的前缀），再发的那次（见下）也用它
+    const headers = settings.sessionHeaders?.(segment.sessionId);
     const system = systemPrompt(texts, segment, format);
     // 这一段的历史换成发给模型的消息：整理和摘要的请求共用一份（前缀相同）
     let prefixMessages: Promise<ModelMessage[]> | undefined;
@@ -1004,6 +1041,7 @@ export function createConversation({
         ? await curate({
             reason,
             settings,
+            sessionId: segment.sessionId,
             tools: summaryTools,
             allowed,
             texts,
@@ -1048,7 +1086,12 @@ export function createConversation({
     const names = new Set(summaryTools.map((tool) => tool.definition.name));
     /** 发一次摘要请求并读完；出错、超时、中止时抛出 */
     const request = async (toolChoice: 'auto' | 'none') => {
-      const result = call.stream(system, messages, tools ? { tools, toolChoice } : undefined);
+      const result = call.stream(
+        system,
+        messages,
+        tools ? { tools, toolChoice } : undefined,
+        headers,
+      );
       // 流式重试时 result.text 只含成功那次的文本；出错、超时、中止都以流中的段告知
       let failure: { error: unknown } | undefined;
       for await (const part of result.stream) {
@@ -1786,6 +1829,8 @@ export function createConversation({
           const texts = await prompts.load();
           const currentSegment = await store.currentSegment();
           segment = currentSegment;
+          // 这次回复附加的请求头：带读历史时的当前段的 session id，每一步、每次重试、拒收图片后重发的那次都用它
+          const headers = settings.sessionHeaders?.(currentSegment.sessionId);
           seq = await store.reserve();
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
           const history = await store.list({ from: currentSegment.startSeq, before: seq });
@@ -1807,6 +1852,7 @@ export function createConversation({
             system,
             [...(await toModelMessages(history, logFields, settings)), ...memory, ...tail],
             loop(),
+            headers,
           ).stream;
           // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）
           const stream = withFallback(first, async (error) => {
@@ -1831,6 +1877,7 @@ export function createConversation({
               system,
               [...(await toModelMessages(marked, logFields, settings)), ...memory, ...tail],
               loop(),
+              headers,
             ).stream;
           });
           let createdAt: string | undefined;
@@ -1876,6 +1923,8 @@ export function createConversation({
           try {
             const summary = {
               ...logFields,
+              // 这次回复所用的那一段的 session id；读到当前段之前就结束了（等切段时被中止等）时没有
+              ...(segment ? { sessionId: segment.sessionId } : {}),
               durationMs: Date.now() - startedAt,
               ...tracker.stats,
               steps: tracker.steps(),

@@ -120,10 +120,15 @@ export type MessagePage = {
   hasMore: boolean;
 };
 
-/** 段连同它开始的时间 */
+/** 段连同它开始的时间和 session id */
 export type StoredSegment = Segment & {
-  /** 这一段写入的时间（ISO）。没有段的旧会话视为一段，时间取会话的建立时间 */
+  /** 这一段写入的时间（ISO）。第 2 步建的会话升到版本 10 时补上的第一段，时间取会话的建立时间 */
   createdAt: string;
+  /**
+   * session id：随机的 UUID v4，一段一个，由存储在写入这一段时生成（开新的一段、清空改写这一段时都换新的），之后
+   * 不变。发给模型的请求按它标明属于同一段对话（见 ConversationSettings.sessionHeaders）
+   */
+  sessionId: string;
 };
 
 /** 一条消息的要点，不含整条消息 */
@@ -148,7 +153,7 @@ export type ConversationOverview = StoredConversation & {
   createdAt: string;
   /** 消息条数 */
   messages: number;
-  /** 段数；没有段的旧会话算一段 */
+  /** 段数；至少是一段 */
   segments: number;
   /** 序号最大的那条消息；没有消息时没有 */
   last?: MessageGlance;
@@ -237,20 +242,20 @@ export type ConversationStore = {
   /** 预留一个序号。之后写入的消息排在它后面；预留了没写入时序号空着 */
   reserve(): Promise<number>;
   /**
-   * 当前段（startSeq 最大的一段），连同它写入的时间。会话还没有段（第 2 步建的库）时，
-   * 视为从序号 1 开始、标题取会话标题、没有摘要的第一段，时间取会话的建立时间
+   * 当前段（startSeq 最大的一段），连同它写入的时间和 session id。每个会话至少有一段：建会话时写进第一段，第 2 步
+   * 建的会话升到版本 10 时补上。只读，不写库；一段都没有（库被手改过）时抛错
    */
   currentSegment(): Promise<StoredSegment>;
-  /** 全部段，按开始的序号升序。会话还没有段时同 currentSegment，视为一段 */
+  /** 全部段，按开始的序号升序。只读；一段都没有时抛错，同 currentSegment */
   segments(): Promise<StoredSegment[]>;
   /**
-   * 开始新的一段；标题取会话此刻的标题。
+   * 开始新的一段；标题取会话此刻的标题，生成新的 session id。
    * 这个序号已经有一段时（如另一个进程刚切过）不写入，返回 false
    */
   addSegment(segment: NewSegment): Promise<boolean>;
   /**
    * 把还没有消息的当前段改成清空的段：原因改成 clear，去掉摘要，记下执行人，时间改成现在，
-   * 标题取会话此刻的标题（与在这个序号新开一段清空的段相同）；段数不变。一次原子的写入。
+   * 标题取会话此刻的标题，换一个新的 session id（与在这个序号新开一段清空的段相同）；段数不变。一次原子的写入。
    * startSeq 不是当前段的起点（期间切过段）、或这一段里已经有消息时不写入，返回 false
    */
   clearSegment(segment: { startSeq: number; startedBy: Author }): Promise<boolean>;

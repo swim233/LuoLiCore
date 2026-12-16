@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { generateId } from 'ai';
 import { emptyTokensByPurpose, replyTimingOf } from './call-summary.js';
@@ -223,6 +224,26 @@ ALTER TABLE memory_backups ADD COLUMN changed_by TEXT NOT NULL DEFAULT 'assistan
   `
 ALTER TABLE tasks ADD COLUMN source_plugin TEXT;
 `,
+  // session id：一段一个，发给模型的请求带上它。已有的段各生成一个；第 2 步建的会话没有段，这时写进第一段（从 1
+  // 开始、标题取此刻的会话标题、时间取会话的建立时间），之后每个会话都至少有一段，读的时候不用再补
+  (db) => {
+    db.exec('ALTER TABLE segments ADD COLUMN session_id TEXT');
+    const setId = db.prepare('UPDATE segments SET session_id = ? WHERE id = ?');
+    for (const row of db.prepare('SELECT id FROM segments').all()) {
+      setId.run(randomUUID(), String(row.id));
+    }
+    const addFirst = db.prepare(
+      `INSERT INTO segments
+         (id, conversation_id, start_seq, start_reason, conversation_title, created_at, session_id)
+       SELECT ?, id, 1, 'first', title, created_at, ? FROM conversations WHERE id = ?`,
+    );
+    const segmentless = db.prepare(
+      `SELECT id FROM conversations c
+       WHERE NOT EXISTS (SELECT 1 FROM segments s WHERE s.conversation_id = c.id)
+       ORDER BY rowid`,
+    );
+    for (const row of segmentless.all()) addFirst.run(generateId(), randomUUID(), String(row.id));
+  },
 ];
 
 const schemaVersion = migrations.length;
@@ -271,7 +292,7 @@ export function openSqliteStorage(
     'SELECT seq, created_at FROM messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 1',
   );
   const segmentColumns =
-    'start_seq, start_reason, conversation_title, prior_summary, started_by, started_by_id, created_at';
+    'start_seq, start_reason, conversation_title, prior_summary, started_by, started_by_id, created_at, session_id';
   const currentSegment = db.prepare(
     `SELECT ${segmentColumns} FROM segments
      WHERE conversation_id = ? ORDER BY start_seq DESC LIMIT 1`,
@@ -280,16 +301,16 @@ export function openSqliteStorage(
   const insertSegment = db.prepare(
     `INSERT INTO segments
        (id, conversation_id, start_seq, start_reason, conversation_title, prior_summary,
-        started_by, started_by_id, created_at)
-     SELECT ?, id, ?, ?, title, ?, ?, ?, ? FROM conversations WHERE id = ?
+        started_by, started_by_id, created_at, session_id)
+     SELECT ?, id, ?, ?, title, ?, ?, ?, ?, ? FROM conversations WHERE id = ?
      ON CONFLICT (conversation_id, start_seq) DO NOTHING`,
   );
   // 把还没有消息的当前段改成清空的段。条件与改写在同一条语句里，是一次原子的写入：
-  // 这一段还是当前段（startSeq 最大），而且序号不小于它的消息一条都没有
+  // 这一段还是当前段（startSeq 最大），而且序号不小于它的消息一条都没有。session id 换新的
   const clearSegment = db.prepare(
     `UPDATE segments
      SET start_reason = 'clear', prior_summary = NULL, started_by = :name, started_by_id = :authorId,
-         created_at = :at,
+         created_at = :at, session_id = :sessionId,
          conversation_title = (SELECT title FROM conversations WHERE id = :conversation)
      WHERE conversation_id = :conversation AND start_seq = :start
        AND start_seq = (SELECT MAX(start_seq) FROM segments WHERE conversation_id = :conversation)
@@ -351,7 +372,6 @@ export function openSqliteStorage(
   const listSegments = db.prepare(
     `SELECT ${segmentColumns} FROM segments WHERE conversation_id = ? ORDER BY start_seq`,
   );
-  const conversationRow = db.prepare('SELECT title, created_at FROM conversations WHERE id = ?');
   const allOverviews = db.prepare(`${overviewSelect} ORDER BY c.created_at, c.rowid`);
   const oneOverview = db.prepare(`${overviewSelect} WHERE c.id = :id`);
   const callTotals = db.prepare(
@@ -543,21 +563,17 @@ export function openSqliteStorage(
       startedBy?.name ?? null,
       startedBy?.id ?? null,
       new Date().toISOString(),
+      randomUUID(),
       conversationId,
     );
     return Number(changes) > 0;
   };
 
-  /** 第 2 步建的会话没有段时，视为一段：从 1 开始、标题取会话标题、时间取会话的建立时间 */
-  const implicitFirstSegment = (conversationId: string): StoredSegment => {
-    const conversation = conversationRow.get(conversationId);
-    return {
-      startSeq: 1,
-      startReason: 'first',
-      conversationTitle: optional(conversation?.title),
-      createdAt: String(conversation?.created_at),
-    };
-  };
+  /**
+   * 会话一段都没有：建会话时就写进第一段，升到版本 10 时给以前没有段的会话补上了，只在库被手改过时出现。
+   * 读的时候不补写（补写会生成新的 session id），当作出错
+   */
+  const noSegment = (conversationId: string) => new Error(`会话 ${conversationId} 没有段`);
 
   const storedMessage = (row: Record<string, unknown>): StoredMessage => ({
     seq: Number(row.seq),
@@ -636,13 +652,12 @@ export function openSqliteStorage(
     },
     async currentSegment() {
       const row = currentSegment.get(conversationId);
-      // 第 2 步建的会话没有段：整个会话算第一段
-      return row ? storedSegment(row) : implicitFirstSegment(conversationId);
+      if (!row) throw noSegment(conversationId);
+      return storedSegment(row);
     },
     async segments() {
       const rows = listSegments.all(conversationId);
-      // 第 2 步建的会话没有段：整个会话算第一段，同 currentSegment
-      if (rows.length === 0) return [implicitFirstSegment(conversationId)];
+      if (rows.length === 0) throw noSegment(conversationId);
       return rows.map(storedSegment);
     },
     async addSegment(segment) {
@@ -655,6 +670,7 @@ export function openSqliteStorage(
         name: startedBy.name,
         authorId: startedBy.id ?? null,
         at: new Date().toISOString(),
+        sessionId: randomUUID(),
       });
       return Number(changes) > 0;
     },
@@ -1091,6 +1107,8 @@ function storedSegment(row: Record<string, unknown>): StoredSegment {
       ? {}
       : { startedBy: authorId === undefined ? { name } : { id: authorId, name } }),
     createdAt: String(row.created_at),
+    // 每一行都有：升到版本 10 时补上，之后写入、改写时生成
+    sessionId: String(row.session_id),
   };
 }
 

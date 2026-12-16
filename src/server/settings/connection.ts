@@ -27,6 +27,8 @@ export type ConnectionTest = (
   request: ModelOptions & {
     /** 附加请求头的整份文字（headers 是拆好的）：只用来记进秘密 */
     headersText?: string;
+    /** 这次请求另附的请求头（会话请求头开着时是一个现生成的 session id，见 runtime.ts 的 sessionHeadersOf） */
+    requestHeaders?: Readonly<Record<string, string>>;
     /** 客户端断开时中止 */
     signal: AbortSignal;
   },
@@ -35,6 +37,7 @@ export type ConnectionTest = (
 /**
  * 测试连接（ADR-0016）：拿送来的地址、key、模型、附加请求头发一次最小的请求，和回复用同一种（流式）：一条用户消息
  * `ping`，没有 system、工具，输出最多 16 个 token，不重试，等它结束；最长 timeoutMs，客户端断开就中止。
+ * 和回复一样另附 requestHeaders（会话请求头）。
  * 不经过核心：不写模型调用表、会话历史；createModel 建的模型对象不经请求记录的那一层。
  * 送来的 key、附加请求头先记进秘密，再用（出错文字里回显它们时抹成 ***）
  */
@@ -48,7 +51,7 @@ export function createConnectionTest({
   /** 测试里改短 */
   timeoutMs?: number;
 }): ConnectionTest {
-  return async ({ baseURL, apiKey, modelId, headers, headersText, signal }) => {
+  return async ({ baseURL, apiKey, modelId, headers, headersText, requestHeaders, signal }) => {
     for (const secret of modelSecretsOf(apiKey, headersText)) secrets.add(secret);
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
@@ -63,6 +66,7 @@ export function createConnectionTest({
         maxOutputTokens: 16,
         maxRetries: 0,
         abortSignal: AbortSignal.any([signal, timeout.signal]),
+        ...(requestHeaders ? { headers: { ...requestHeaders } } : {}),
         // 错误经 stream 交出；不传时 SDK 把整个错误对象打到 stderr
         onError: () => {},
       });

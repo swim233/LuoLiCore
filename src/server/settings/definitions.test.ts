@@ -20,10 +20,10 @@ function check(name: SettingName, raw: string) {
 }
 
 describe('设置的定义表', () => {
-  it('30 项，名字不重复，分组照通用、模型、回复、Telegram 的次序', () => {
+  it('31 项，名字不重复，分组照通用、模型、回复、Telegram 的次序', () => {
     const names = settingDefinitions.map((definition) => definition.name);
-    expect(names).toHaveLength(30);
-    expect(new Set(names).size).toBe(30);
+    expect(names).toHaveLength(31);
+    expect(new Set(names).size).toBe(31);
     const groups = settingDefinitions.map((definition) => definition.group);
     expect([...new Set(groups)]).toEqual(['general', 'model', 'reply', 'telegram']);
   });
@@ -39,6 +39,7 @@ describe('设置的定义表', () => {
       ['LUOLI_API_KEY', 'model', 'secret', undefined],
       ['LUOLI_MODEL_HEADERS', 'model', 'secret', undefined],
       ['LUOLI_MODEL', 'model', 'text', undefined],
+      ['LUOLI_SESSION_HEADER', 'model', 'switch', true],
       ['LUOLI_MAX_RETRIES', 'model', 'int', 2, 0],
       ['LUOLI_FIRST_CHUNK_TIMEOUT', 'model', 'int', 60, 1, 2147483],
       ['LUOLI_CHUNK_TIMEOUT', 'model', 'int', 30, 1, 2147483],

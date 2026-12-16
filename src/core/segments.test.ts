@@ -253,6 +253,7 @@ describe('请求的组成', () => {
       startSeq: 1,
       startReason: 'first',
       createdAt: start,
+      sessionId: expect.any(String),
     });
 
     await round('你好');
@@ -300,6 +301,7 @@ describe('空闲切段', () => {
       conversationTitle: '读书会',
       priorSummary: 'Alice 打了招呼。',
       createdAt: '2026-10-30T06:03:00.000Z',
+      sessionId: expect.any(String),
     });
     expect(logsOf(entries, 'summary.end')[0]?.fields).toMatchObject({
       conversationId: 'c1',
@@ -707,6 +709,7 @@ describe('压缩', () => {
         startReason: 'compress',
         priorSummary: '压缩后的摘要',
         createdAt: '2026-10-30T06:08:00.000Z',
+        sessionId: expect.any(String),
       });
       expect(logsOf(entries, 'summary.end')[0]?.fields).toMatchObject({
         modelId: model.modelId,
@@ -1007,17 +1010,23 @@ describe('多个进程', () => {
 });
 
 describe('旧会话', () => {
-  it('第 2 步建的会话没有段：按从序号 1 开始、标题取会话标题的第一段处理', async () => {
+  it('第 2 步建的会话没有段：升级时补上从序号 1 开始、标题取会话标题的第一段，照它处理', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
-    const storage = openSqliteStorage(join(dir, 'luoli.db'));
+    const path = join(dir, 'luoli.db');
+    const old = openSqliteStorage(path);
+    const id = await old.createConversation({ platform: 'cli', title: '老群' });
+    old.close();
+    // 版本 9 的库里一段都没有的会话（第 2 步建的）
+    const db = new DatabaseSync(path);
+    db.exec('DELETE FROM segments');
+    db.exec('ALTER TABLE segments DROP COLUMN session_id');
+    db.exec('PRAGMA user_version = 9');
+    db.close();
+    const storage = openSqliteStorage(path);
     cleanups.push(async () => {
       storage.close();
       await rm(dir, { recursive: true, force: true });
     });
-    const id = await storage.createConversation({ platform: 'cli', title: '老群' });
-    const db = new DatabaseSync(join(dir, 'luoli.db'));
-    db.exec('DELETE FROM segments');
-    db.close();
     const store = await storage.openConversation(id);
     await store.add({
       id: 'u1',

@@ -357,6 +357,7 @@ const DEFS: Def[] = [
     required: true,
     initial: { value: 'demo-chat', source: 'env' },
   },
+  { name: 'LUOLI_SESSION_HEADER', group: 'model', kind: 'switch', default: true },
   { name: 'LUOLI_MAX_RETRIES', group: 'model', kind: 'int', default: 2, min: 0 },
   {
     name: 'LUOLI_FIRST_CHUNK_TIMEOUT',

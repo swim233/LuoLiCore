@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { zValidator } from '@hono/zod-validator';
 import { createUIMessageStreamResponse } from 'ai';
 import { Hono, type Context } from 'hono';
@@ -40,7 +41,7 @@ import type { ConnectionTest } from './settings/connection.js';
 import type { Probe, ProbeTarget } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
 import type { PluginRows } from './settings/plugins-view.js';
-import { modelOptionsOf } from './settings/runtime.js';
+import { modelOptionsOf, sessionHeadersOf } from './settings/runtime.js';
 import {
   SettingsApplyError,
   SettingsWriteError,
@@ -479,11 +480,14 @@ export function settingsRoutes(
           400,
         );
       }
+      // 会话请求头照存着的开关（测试连接不收这一项）：开着时带一个现生成的 session id，附加请求头里同名的一行不发
+      const sessionHeaders = sessionHeadersOf(checked.values);
       const result = await test({
         ...modelOptionsOf(checked.values),
         ...(checked.values.LUOLI_MODEL_HEADERS !== undefined
           ? { headersText: checked.values.LUOLI_MODEL_HEADERS }
           : {}),
+        ...(sessionHeaders ? { requestHeaders: sessionHeaders(randomUUID()) } : {}),
         signal: c.req.raw.signal,
       });
       if (result.ok) {

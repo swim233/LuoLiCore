@@ -134,6 +134,17 @@ export const GROUPS: GroupDef[] = [
         ],
       },
       {
+        id: 'session',
+        title: '会话 id',
+        fields: [
+          {
+            name: 'LUOLI_SESSION_HEADER',
+            label: '附加会话请求头',
+            desc: '开启时，连接模型的请求附加请求头 X-Session-Id，值为会话 id：同一会话内相同，会话压缩、清空或空闲过久后更换。',
+          },
+        ],
+      },
+      {
         id: 'retry',
         title: '重试与超时',
         fields: [

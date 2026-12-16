@@ -373,6 +373,7 @@ describe('手动压缩', () => {
       priorSummary: 'Alice 打了招呼。',
       startedBy: bob,
       createdAt: '2026-10-30T06:03:00.000Z',
+      sessionId: expect.any(String),
     });
     expect(await segmentsOf(store)).toEqual([
       [1, 'first'],
@@ -1233,6 +1234,7 @@ describe('清空', () => {
       conversationTitle: '读书会',
       startedBy: carol,
       createdAt: '2026-10-30T06:10:00.000Z',
+      sessionId: expect.any(String),
     });
     expect(await segmentsOf(store)).toEqual([
       [1, 'first'],
@@ -1309,6 +1311,7 @@ describe('清空', () => {
         conversationTitle: '读书会',
         startedBy: carol,
         createdAt: '2026-10-30T06:08:00.000Z',
+        sessionId: expect.any(String),
       });
       expect(logsOf(entries, 'clear.end')[0]?.fields).toMatchObject({
         result: 'cleared',

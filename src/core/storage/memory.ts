@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { generateId } from 'ai';
 import type { Author, Message } from '../message.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
@@ -65,7 +66,15 @@ function newData(title: string | undefined): Data {
     title,
     createdAt,
     rows: [],
-    segments: [{ startSeq: 1, startReason: 'first', conversationTitle: title, createdAt }],
+    segments: [
+      {
+        startSeq: 1,
+        startReason: 'first',
+        conversationTitle: title,
+        createdAt,
+        sessionId: randomUUID(),
+      },
+    ],
     calls: [],
     toolCalls: [],
     memories: [],
@@ -162,17 +171,12 @@ function memoryStore(data: Data): ConversationStore {
     },
     async currentSegment() {
       const current = currentOf(segments);
-      if (!current) {
-        return {
-          startSeq: 1,
-          startReason: 'first',
-          conversationTitle: data.title,
-          createdAt: data.createdAt,
-        };
-      }
+      // 同 SQLite：建会话时就有第一段；一段都没有时出错，不补写
+      if (!current) throw new Error('会话没有段');
       return structuredClone(current);
     },
     async segments() {
+      if (segments.length === 0) throw new Error('会话没有段');
       return structuredClone([...segments].sort((a, b) => a.startSeq - b.startSeq));
     },
     async addSegment(segment) {
@@ -220,7 +224,7 @@ function currentOf(segments: StoredSegment[]): StoredSegment | undefined {
   );
 }
 
-/** 新的一段存成的样子：没有的项不写（与 SQLite 读出的形状一致），执行人复制一份 */
+/** 新的一段存成的样子：没有的项不写（与 SQLite 读出的形状一致），执行人复制一份，session id 现生成 */
 function storedSegment(
   segment: NewSegment,
   { title, createdAt }: { title: string | undefined; createdAt: string },
@@ -232,6 +236,7 @@ function storedSegment(
     ...('priorSummary' in segment ? { priorSummary: segment.priorSummary } : {}),
     ...('startedBy' in segment ? { startedBy: author(segment.startedBy) } : {}),
     createdAt,
+    sessionId: randomUUID(),
   };
 }
 

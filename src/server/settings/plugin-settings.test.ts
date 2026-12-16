@@ -133,8 +133,8 @@ describe('插件的项和原有的项同样合并', () => {
       value: 5,
       fallback: { source: 'env', raw: '3', value: 3 },
     });
-    // 原有的 30 项照旧
-    expect(settings.items()).toHaveLength(30);
+    // 原有的 31 项照旧
+    expect(settings.items()).toHaveLength(31);
     expect(settings.values().LUOLI_MAX_STEPS).toBe(50);
   });
 

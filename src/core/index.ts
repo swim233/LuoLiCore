@@ -10,6 +10,7 @@ export {
   type ReplyFormatSource,
   type ReplyOptions,
   type ReplyPreparation,
+  type SessionHeaders,
 } from './conversation.js';
 export type {
   ContextParts,

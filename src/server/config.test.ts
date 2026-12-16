@@ -91,7 +91,10 @@ describe('洛璃服务的配置', () => {
       disabledTools: [],
       curateTools: ['add_memory', 'update_memory', 'delete_memory'],
       tools: [],
+      sessionHeaders: expect.any(Function),
     });
+    // 会话请求头默认开：拿 session id 换出 X-Session-Id
+    expect(coreSettingsOf(result).sessionHeaders?.('s-1')).toEqual({ 'X-Session-Id': 's-1' });
     expect(result.ok && result.config).toEqual({
       dbPath: 'data/luoli.db',
       filesDir: 'data/files',

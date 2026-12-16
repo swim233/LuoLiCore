@@ -64,13 +64,20 @@ export function checkModelHeaders(text: string, skipped = 0): SettingProblem | u
   return undefined;
 }
 
-/** 拆成请求头（名称 → 值）。text 是校验过的；未设置、拆出来一个都没有时 undefined */
+/**
+ * 拆成请求头（名称 → 值）。text 是校验过的；未设置、拆出来一个都没有时 undefined。给了 without 时名称是它的那一行
+ * （不分大小写）不要：会话请求头开着时由它带 X-Session-Id，同名的一行不发（见 runtime.ts 的 modelOptionsOf）
+ */
 export function modelHeadersOf(
   text: string | undefined,
+  without?: string,
 ): Readonly<Record<string, string>> | undefined {
   if (text === undefined) return undefined;
+  const skipped = without?.toLowerCase();
   const headers: Record<string, string> = {};
-  for (const { name, value } of linesOf(text)) headers[name] = value;
+  for (const { name, value } of linesOf(text)) {
+    if (name.toLowerCase() !== skipped) headers[name] = value;
+  }
   return Object.keys(headers).length > 0 ? headers : undefined;
 }
 

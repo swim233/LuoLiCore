@@ -27,7 +27,8 @@ export type MemoryChanges = { added: number; updated: number; deleted: number };
 /**
  * 生成摘要：沿用这一段的前缀（system 与 history），末尾追加摘要指令。
  * 指令按 scope 与 maxChars 填好，与 system 用同一次读到的提示词。
- * 写摘要之前可能先整理一次记忆（ADR-0026）：做了、成功结束时结果里有 memory（改了几条）
+ * 写摘要之前可能先整理一次记忆（ADR-0026）：做了、成功结束时结果里有 memory（改了几条）。
+ * 摘要、整理记忆的请求都带这一段（segment）的 session id
  */
 export type Summarize = (request: {
   reason: SummaryReason;
@@ -276,7 +277,14 @@ export function createSegmenter({
       const planned = await plan();
       if (!planned) return { outcome: 'skipped' };
       const { segment, history, toSeq, startSeq, scope } = planned;
-      fields = { ...fields, fromSeq: segment.startSeq, toSeq, startSeq };
+      // session id 是被摘要的那一段的：摘要、整理记忆的请求带的也是它
+      fields = {
+        ...fields,
+        sessionId: segment.sessionId,
+        fromSeq: segment.startSeq,
+        toSeq,
+        startSeq,
+      };
       signal.throwIfAborted();
       const result = await summarize({
         reason,

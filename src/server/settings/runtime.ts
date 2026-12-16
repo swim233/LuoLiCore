@@ -4,6 +4,7 @@ import type {
   InstalledTool,
   ReplyFormat,
   Secrets,
+  SessionHeaders,
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
@@ -46,9 +47,20 @@ export type ModelOptions = {
   headers?: Readonly<Record<string, string>>;
 };
 
-/** 当前的接口四项（必填的两项合并以后一定有值；附加请求头是校验过的） */
+/** 会话请求头的名称：值是 session id（见 sessionHeadersOf） */
+export const sessionHeaderName = 'X-Session-Id';
+
+/**
+ * 当前的接口四项（必填的两项合并以后一定有值；附加请求头是校验过的）。会话请求头（LUOLI_SESSION_HEADER）开着时，
+ * 附加请求头里名称是 X-Session-Id 的那一行（不分大小写）不要：以开关为准，每次调用另带 session id（见 sessionHeadersOf）。
+ * 在这里就去掉，不靠 SDK 合并两份请求头的做法来保证线上只有一个 X-Session-Id（现在的版本先都转成小写、每次调用的
+ * 盖过建模型时的；要是大小写不同的同名键两个都留下，发出去会合成「值1, 值2」）
+ */
 export function modelOptionsOf(values: SettingValues): ModelOptions {
-  const headers = modelHeadersOf(values.LUOLI_MODEL_HEADERS);
+  const headers = modelHeadersOf(
+    values.LUOLI_MODEL_HEADERS,
+    values.LUOLI_SESSION_HEADER ? sessionHeaderName : undefined,
+  );
   return {
     baseURL: values.LUOLI_BASE_URL!,
     apiKey: values.LUOLI_API_KEY,
@@ -58,8 +70,18 @@ export function modelOptionsOf(values: SettingValues): ModelOptions {
 }
 
 /**
+ * 会话请求头（交给核心的 sessionHeaders）：开关开着时，拿 session id 换出 `X-Session-Id: <session id>`；关着时没有，
+ * 请求不带它（附加请求头里写了同名的一行时照发那一行）
+ */
+export function sessionHeadersOf(values: SettingValues): SessionHeaders | undefined {
+  if (!values.LUOLI_SESSION_HEADER) return undefined;
+  return (sessionId) => ({ [sessionHeaderName]: sessionId });
+}
+
+/**
  * 模型对象按地址、key、模型、附加请求头缓存（ADR-0016）：四样都没变时给同一个对象；有一样变了，下一次要的时候
- * 用 create 建新的。只留最近的一个：旧的不专门清，正在用它的回复用到结束
+ * 用 create 建新的。附加请求头按拆好、去掉同名的一行以后的比（见 modelOptionsOf）：会话请求头的开关变了，要不要
+ * 去掉那一行跟着变。只留最近的一个：旧的不专门清，正在用它的回复用到结束
  */
 export function modelCache(
   create: (options: ModelOptions) => Model,
@@ -71,7 +93,7 @@ export function modelCache(
       options.baseURL,
       options.apiKey ?? null,
       options.modelId,
-      values.LUOLI_MODEL_HEADERS ?? null,
+      options.headers ? Object.entries(options.headers) : null,
     ]);
     if (last?.key !== key) last = { key, model: create(options) };
     return last.model;
@@ -89,8 +111,8 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
- * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。核心在一次回复、一次摘要开始时调用它，
- * 分段的四项用到时调用它
+ * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。核心在一次回复、
+ * 一次摘要开始时调用它，分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
@@ -100,6 +122,7 @@ export function conversationSource(
   return () => {
     const values = settings.values();
     const { tools, disabled } = toolsOf();
+    const sessionHeaders = sessionHeadersOf(values);
     return {
       model: modelOf(values),
       maxRetries: values.LUOLI_MAX_RETRIES,
@@ -121,6 +144,8 @@ export function conversationSource(
       disabledTools: disabledOf(values.LUOLI_MEMORY, disabled),
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
+      // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行
+      ...(sessionHeaders ? { sessionHeaders } : {}),
     };
   };
 }
