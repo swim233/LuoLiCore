@@ -120,6 +120,8 @@ export type RoundTask = {
   action: string;
   /** plugin：插件写了一条事件、要她回一次（ADR-0030），不是任务 */
   event?: 'monitor' | 'monitor-failed' | 'plugin';
+  /** event 为 plugin 时：是哪个插件写的 */
+  plugin?: string;
   decide?: true;
 };
 
@@ -1701,11 +1703,12 @@ export function createTelegramBot({
         onMessage(session, {
           kind: 'due',
           target: { chatId: Number(chatId) },
-          tasks: tasks.map(({ id, ref, action, event, decide }) => ({
+          tasks: tasks.map(({ id, ref, action, event, plugin, decide }) => ({
             id,
             ref,
             action,
             ...(event ? { event } : {}),
+            ...(plugin !== undefined ? { plugin } : {}),
             ...(decide ? { decide } : {}),
           })),
           quote: source !== undefined && /^\d+$/.test(source) ? Number(source) : undefined,

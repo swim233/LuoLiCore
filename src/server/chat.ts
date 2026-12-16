@@ -660,11 +660,12 @@ export function createChats({
      */
     async due({ conversationId, tasks, fromSeq }: TaskDue): Promise<void> {
       if (closing) return;
-      const refs: LiveTask[] = tasks.map(({ id, ref, action, event, decide }) => ({
+      const refs: LiveTask[] = tasks.map(({ id, ref, action, event, plugin, decide }) => ({
         id,
         ref,
         action,
         ...(event ? { event } : {}),
+        ...(plugin !== undefined ? { plugin } : {}),
         ...(decide ? { decide } : {}),
       }));
       const conversation = await sessions.open(conversationId);

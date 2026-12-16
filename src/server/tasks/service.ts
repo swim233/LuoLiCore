@@ -86,10 +86,12 @@ export type DueTask = {
   action: string;
   platformMessageId?: string;
   /**
-   * plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030，见 pluginEvent）：id 是 0、ref 是空的，action 是
-   * 正文的开头
+   * plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030，见 pluginEvent）：id 是负数（这次运行里每条不同，
+   * 不会和任务的 id 撞），ref 是空的，action 是正文的开头（不带「来自插件 …：」）
    */
   event?: 'monitor' | 'monitor-failed' | 'plugin';
+  /** event 为 plugin 时：是哪个插件写的 */
+  plugin?: string;
   decide?: true;
 };
 
@@ -226,6 +228,8 @@ export function createTaskService({
 }) {
   const entrances = new Map<string, TaskEntrance>();
   let chain: Promise<unknown> = Promise.resolve();
+  // 插件写的、要她回一次的事件交给前端时的 id：从 -1 往下数，这次运行里不重复（任务的 id 都是正的）
+  let pluginEventId = 0;
   let timer: unknown;
   let started = false;
   let stopped = false;
@@ -692,7 +696,11 @@ export function createTaskService({
         logger.info({ conversationId, plugin, reply }, 'task.plugin_event');
         if (reply) {
           const head = [...text.split('\n', 1)[0]!].slice(0, maxActionChars).join('');
-          await deliver(conversationId, [{ id: 0, ref: '', action: head, event: 'plugin' }], seq);
+          await deliver(
+            conversationId,
+            [{ id: --pluginEventId, ref: '', action: head, event: 'plugin', plugin }],
+            seq,
+          );
         }
         return { ok: true };
       });

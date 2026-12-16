@@ -16,7 +16,21 @@ describe('「此刻」里标出触发的任务', () => {
     );
   });
 
-  it('插件写的事件（服务给的 action 是正文的开头，不带插件名）写「插件事件」', () => {
+  it('插件写的事件引起的回复写「插件 {插件名} · 正文第一句」，和时间线一致', () => {
+    expect(liveTaskLine({ action: '请提醒大家喝水', event: 'plugin', plugin: 'qa9' })).toBe(
+      '插件 qa9 · 请提醒大家喝水',
+    );
+    // action 是正文第一行，一行里有几句时只取第一句
+    expect(
+      liveTaskLine({
+        action: '有新的预警：暴雨橙色。详情见链接。',
+        event: 'plugin',
+        plugin: 'qa9',
+      }),
+    ).toBe('插件 qa9 · 有新的预警：暴雨橙色');
+  });
+
+  it('服务没给插件名时写「插件事件 · …」', () => {
     expect(liveTaskLine({ action: '请提醒大家喝水', event: 'plugin' })).toBe(
       '插件事件 · 请提醒大家喝水',
     );

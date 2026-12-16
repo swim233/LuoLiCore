@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { TelegramChat } from '@chat-adapter/telegram';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { Context } from 'cordis';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { silentLogger, type Message } from '../../core/index.js';
 import { FetchError, type Requester } from '../../net/index.js';
 import { closeAll, serve } from '../../net/test-server.js';
@@ -14,7 +14,7 @@ import { layerFor } from '../monitors/test-monitors.js';
 import { createTaskService } from '../tasks/service.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testService } from '../test-kit.js';
-import type { MemoriesResponse, TasksResponse } from '../types.js';
+import type { LiveEvent, LiveTask, MemoriesResponse, TasksResponse } from '../types.js';
 import { coreModuleNames, type CoreAccess, type TelegramAccess } from './core-modules.js';
 import { trialPlugins, type PluginTrial } from './trial.js';
 
@@ -577,6 +577,56 @@ describe('sessions', () => {
     expect(sent).not.toContain('task=');
   });
 
+  it('让她回的事件在「此刻」里标出是哪个插件写的，id 是负数、每条不同；正文不带前缀', async () => {
+    const { ctx, service, messages } = await setup();
+    const web = await service.storage.createConversation({ platform: 'web' });
+    // 回复开始的实时事件里的 tasks，和那一刻现场里这条回复的 tasks
+    const started: (LiveTask[] | undefined)[] = [];
+    const inSnapshot: (LiveTask[] | undefined)[] = [];
+    const broadcast = service.events.broadcast.bind(service.events);
+    vi.spyOn(service.events, 'broadcast').mockImplementation((name, data) => {
+      broadcast(name, data);
+      const event = data as LiveEvent;
+      if (name !== 'live' || event.type !== 'start') return;
+      started.push(event.tasks);
+      inSnapshot.push(service.live.snapshot().replies.find((r) => r.conversationId === web)?.tasks);
+    });
+    const replies = async () =>
+      (await messages(web)).filter((message) => message.role === 'assistant').length;
+
+    for (const [index, text] of ['提醒大家交书评\n第二行', '今天有新书到了'].entries()) {
+      expect(await ctx().sessions.event(web, text, { reply: true })).toEqual({ ok: true });
+      await until(async () => (await replies()) === index + 1, '她的回复');
+    }
+
+    const expected = [
+      [
+        {
+          id: expect.any(Number),
+          ref: '',
+          action: '提醒大家交书评',
+          event: 'plugin',
+          plugin: 'helper',
+        },
+      ],
+      [
+        {
+          id: expect.any(Number),
+          ref: '',
+          action: '今天有新书到了',
+          event: 'plugin',
+          plugin: 'helper',
+        },
+      ],
+    ];
+    expect(started).toEqual(expected);
+    expect(inSnapshot).toEqual(started);
+    const [first, second] = started.map((tasks) => tasks![0]!.id);
+    expect(first).toBeLessThan(0);
+    expect(second).toBeLessThan(0);
+    expect(first).not.toBe(second);
+  });
+
   it('会话不存在、正文为空或过长时失败，不写；CLI 会话能写，不能让她回', async () => {
     const { ctx, service, messages } = await setup();
     const cli = await service.storage.createConversation({ platform: 'cli' });
@@ -1063,11 +1113,20 @@ describe('telegram', () => {
       platformConversationId: String(group.id),
       title: group.title,
     });
+    const broadcast = vi.spyOn(s.service.events, 'broadcast');
 
     expect(await s.ctx().sessions.event(id, '新书到了', { reply: true })).toEqual({ ok: true });
     await until(() => api.delivered.length > 0, 'bot 的回复');
     expect(api.delivered[0]).toMatchObject({ chatId: String(group.id), text: '好的' });
     expect(promptText(s.model, 0)).toContain('来自插件 helper：新书到了');
+    // 「此刻」里这次回复标出是哪个插件写的（Telegram 这条路也带着插件名）
+    const started = broadcast.mock.calls.flatMap(([name, data]) => {
+      const event = data as LiveEvent;
+      return name === 'live' && event.type === 'start' ? [event.tasks] : [];
+    });
+    expect(started).toEqual([
+      [{ id: expect.any(Number), ref: '', action: '新书到了', event: 'plugin', plugin: 'helper' }],
+    ]);
 
     settings.chats = new Set();
     const before = (await s.messages(id)).length;

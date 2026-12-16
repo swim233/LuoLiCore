@@ -397,10 +397,12 @@ export type LiveTask = {
   action: string;
   /**
    * 监听任务触发的：monitor 是查到了新的东西，monitor-failed 是连续 6 小时查不到（在会话里说一次）。
-   * 定时任务到点时没有。plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030）：id 是 0、ref 是空的，
-   * action 是正文的开头
+   * 定时任务到点时没有。plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030）：id 是负数（这次运行里每条
+   * 不同，不会和任务的 id 撞，可以当 key；重启以后从头数），ref 是空的，action 是正文的开头（不带「来自插件 …：」）
    */
   event?: 'monitor' | 'monitor-failed' | 'plugin';
+  /** event 为 plugin 时才有：是哪个插件写的 */
+  plugin?: string;
   /**
    * 这个任务的处理方式是「自行决定」（只有监听触发的、event 为 monitor 的才可能有）：由洛璃判断
    * 值不值得告知，不值得时只回约定的标记，这次回复不发出、不写入（结束事件带 discarded）
@@ -806,10 +808,7 @@ export type TaskRow = TaskBrief & {
   dueCount: number;
   /** 谁让建的：发言人当时的名字，平台提供时还有 uid */
   requestedBy: { id?: string; name: string };
-  /**
-   * 由插件经 ctx.tasks 创建（ADR-0030）时是插件名；这时 requestedBy 的名字写「插件 {插件名}」。面板上另外怎么显示
-   * 在第 8 步定
-   */
+  /** 由插件经 ctx.tasks 创建（ADR-0030）时是插件名；这时 requestedBy 的名字写「插件 {插件名}」，面板照它显示 */
   plugin?: string;
   createdAt: string;
   /** 完成或取消的时间；进行中的没有 */

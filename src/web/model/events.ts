@@ -1,7 +1,7 @@
 import type { ApiMessage, MessagePreview, TaskBrief } from './types';
 import type { LiveTask } from '../../server/types';
 
-/* 事件：洛璃服务写进会话的、没有发言人的消息（任务触发、任务超时、监听触发、监听失败）。
+/* 事件：洛璃服务写进会话的、没有发言人的消息（任务触发、任务超时、监听触发、监听失败，插件写的）。
    认它只看 message.metadata.event，不能按「没有 author」判断：网页会话里发言人没有 uid，但有名字。
    时间线里不画成气泡，是居中的一行灰字；会话列表的预览、「此刻」也用同一句 */
 type EventType = NonNullable<MessagePreview['event']>;
@@ -11,7 +11,7 @@ const LABEL: Record<EventType, string> = {
   'task-missed': '任务超时',
   monitor: '监听触发',
   'monitor-failed': '监听失败',
-  // 插件写进会话的（ADR-0030）：只有类型、没有正文可拆的地方（「此刻」里标出触发的回复）写这个；有正文的一行字写「插件 {插件名} · …」，见 firstSentence
+  // 插件写进会话的（ADR-0030）：只有类型、没有插件名可写的地方写这个；知道插件名的一行字写「插件 {插件名} · …」（见 pluginLine）
   plugin: '插件事件',
 };
 
@@ -24,8 +24,19 @@ export const eventOf = (row: ApiMessage): EventType | undefined =>
 export const hasFoldedBody = (type: EventType): boolean =>
   type === 'monitor' || type === 'monitor-failed';
 
-/** 「此刻」里标出一个触发的任务：「任务触发 · 做什么」；监听任务按服务给的 event 写「监听触发 · …」「监听失败 · …」 */
-export function liveTaskLine(t: Pick<LiveTask, 'action' | 'event'>): string {
+/** 一句话里第一句 */
+const firstOf = (text: string): string => text.split(/[。！？\n]/)[0].trim();
+
+/** 插件写的事件的一行字：「插件 qa9 · 请提醒大家喝水」；不知道插件名时「插件事件 · …」；没有内容时只写前面那一段 */
+function pluginLine(plugin: string | undefined, what: string): string {
+  const head = plugin ? `插件 ${plugin}` : LABEL.plugin;
+  return what ? `${head} · ${what}` : head;
+}
+
+/** 「此刻」里标出一个触发的任务：「任务触发 · 做什么」；监听任务按服务给的 event 写「监听触发 · …」「监听失败 · …」；
+    插件写的事件引起的回复写「插件 {插件名} · 正文第一句」（和时间线一致），服务没给插件名时写「插件事件 · …」 */
+export function liveTaskLine(t: Pick<LiveTask, 'action' | 'event' | 'plugin'>): string {
+  if (t.event === 'plugin') return pluginLine(t.plugin, firstOf(t.action));
   return `${LABEL[t.event ?? 'task']} · ${t.action}`;
 }
 
@@ -40,12 +51,10 @@ const MISSED_NOTE = /^（(本该|原定|每|周期任务)/;
 /** 事件正文的第一句，开头的「任务触发：」换成「任务触发 · 」。任务已经不在了、预览里只有正文开头一截时用它。
     插件的：开头的「来自插件 qa9：」换成「插件 qa9 · 」；开头不是这个前缀的（不该出现）写「插件事件 · 第一句」 */
 export function firstSentence(type: EventType, body: string): string {
-  const head = body.split(/[。！？\n]/)[0].trim();
+  const head = firstOf(body);
   if (type === 'plugin') {
     const m = PLUGIN_PREFIX.exec(head);
-    if (!m) return `${LABEL.plugin} · ${head}`;
-    const what = head.slice(m[0].length);
-    return what ? `插件 ${m[1]} · ${what}` : `插件 ${m[1]}`;
+    return m ? pluginLine(m[1], head.slice(m[0].length)) : pluginLine(undefined, head);
   }
   let rest = head.replace(BODY_PREFIX, '');
   // 任务超时的正文在做什么后面跟一句括号里的说明（「（原定 11-15 09:00 触发，当时核心服务未运行）」「（每天 08:00；超时 3 次，……）」），
