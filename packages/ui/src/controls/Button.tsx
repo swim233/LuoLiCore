@@ -16,7 +16,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 /* 按钮：渲染成 <button type="button" class="ll-btn">，样子和尺寸写成 data- 属性（不写就是 soft、md），其余属性原样传给 <button>。
    五种样子各用在哪：soft（默认）大多数按钮用；primary 给页面上主要的那一个动作；danger 给危险的动作，两步确认等待时也是它；
-   glass 给浮在内容上的（带毛玻璃，如「回到最新」）；ghost 给不抢眼的、像链接的（没有底，悬停才亮）。
+   glass 给浮在内容上的（带毛玻璃，如「到底部」的钮，它的悬停说明是「回到最新」）；ghost 给不抢眼的、像链接的（没有底，悬停才亮）。
    暂时不能点又不想丢焦点时（正在保存）用 aria-disabled，不用原生的 disabled：原生 disabled 的按钮带着焦点时 Chrome 把焦点交给 body，
    存完也不会还回来。aria-disabled 为真时点击、回车、空格都不触发 onClick（仍可聚焦），样子同 disabled。
    样式见 controls/button.css；只靠样式也能用：<button class="ll-btn" data-variant="primary">。 */

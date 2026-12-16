@@ -1,8 +1,9 @@
-/* ---------- 会话的卡片：左边列表、右边预览 ----------
-   标记在 widgets/sessions/SessionsCard.tsx、PreviewLog.tsx。左边一列宽 340，字对在 20 的线上；右边是预览，字和图形也离中间那道线 20。
-   预览里群友的气泡左边、洛璃的气泡右边各留 56：20 加头像 28 加间隔 8，群友的头像（28）在左边留出的那一条里（消息的零件 log-parts.css）。 */
+/* ---------- 会话的卡片：左边列表、右边当前会话的时间线 ----------
+   标记在 widgets/sessions/SessionsCard.tsx。左边一列宽 340，字对在 20 的线上；右边是当前会话：最上面一行（头像、标题、种类）和网页会话的输入区浮在时间线上下（库的窗格 Pane），
+   时间线是能滚动的完整的历史（Timeline.tsx），字和图形也离中间那道线 20。
+   时间线两边各留 56：20 加头像 28 加间隔 8，别人的头像（28）在左边留出的那一条里（消息的零件 log-parts.css）；网页会话里洛璃没有头像，左边留的空着。 */
 .dk-sess {
-  --dk-av: 28px; /* 预览里群友头像的直径 */
+  --dk-av: 28px; /* 时间线里群友头像的直径 */
   flex: 1;
   min-height: 0;
   display: flex;
@@ -30,7 +31,7 @@
 }
 /* 会话的一行（.conv-row）共用的样式在 sessions.css */
 
-/* 右边：选中会话的预览 */
+/* 右边：当前会话 */
 .dk-pv {
   flex: 1;
   min-width: 0;
@@ -39,11 +40,16 @@
   flex-direction: column;
   border-left: 1px solid var(--ll-line);
   container-type: inline-size;
-  /* 预览里一条消息的最大宽度（消息的零件在 log-parts.css，宽度由放它的地方定） */
+  /* 一条消息的最大宽度（消息的零件在 log-parts.css，宽度由放它的地方定） */
   --lm-max: min(72cqw, 640px);
 }
+/* 窗格：时间线是它的滚动区，标题行和输入区浮在上下。贴着中间那道线的两个角是直的，贴着卡片的两个角跟卡片的圆角（--ll-pane-r，光面写的） */
+.dk-pane {
+  flex: 1;
+  --ll-pane-rtl: 0px;
+  --ll-pane-rbl: 0px;
+}
 .dk-pv-head {
-  flex: none;
   height: var(--dk-head-h);
   display: flex;
   align-items: center;
@@ -64,40 +70,32 @@
 .dk-pv-head .ll-tag {
   flex: none;
 }
-.dk-pv-open {
-  margin-left: auto;
+/* 下浮层：网页会话（和新对话）的输入区，左右、下面离卡片边 20；别的会话没有输入区，这一层没有高度，「到底部」的钮（jump-down.css）挂在它的上沿 */
+.dk-pv-bot {
+  position: relative;
 }
-.dk-pv-note {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  place-items: center;
+.dk-pv-bot[data-input] {
   padding: 0 var(--ll-card-inset) var(--ll-card-inset);
 }
+/* 输入区（ChatInput.tsx，和全屏同一个，样式在 chat.css）。库的框最少 22 高（比一行字 13 × 1.55 = 20.15 多 1.85，全屏里的输入区照这个）；
+   设计稿的卡片里单行的输入区是 80.15（12 + 20.15 + 8 + 28 + 12），所以卡片里框的最小高取一行 */
+.dk-chat-in .ll-composer-el {
+  min-height: calc(var(--ll-text-md) * 1.55);
+}
 
-/* 消息：只读、不能滚，贴着底往上排，上边缘淡出 40，放不下的最上面几条整条藏起来（lib/clip-top.ts）；里面的按钮、链接不接鼠标（点了进全屏） */
-.dk-pv-log {
-  --dk-fade: 40px;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  padding: 0 calc(var(--ll-card-inset) + var(--dk-av) + var(--ll-space-8)) var(--ll-card-inset);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--dk-fade));
-  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--dk-fade));
+/* 时间线（滚动区）：两边各留 56，上面空出标题行的高度（窗格量出来写的）再加 8；下面：有输入区时（cx-tl，网页会话和新对话）空出输入区的高度再加 12，
+   没有输入区时留 20（卡片的边距） */
+.dk-tl {
+  --ll-pane-sc-pt: var(--ll-space-8);
+  --ll-pane-sc-pb: var(--ll-card-inset);
+  padding-left: calc(var(--ll-card-inset) + var(--dk-av) + var(--ll-space-8));
+  padding-right: calc(var(--ll-card-inset) + var(--dk-av) + var(--ll-space-8));
+  --lm-gap: 14px;
 }
-.dk-pv-list {
-  position: relative;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-14);
+.dk-tl.cx-tl {
+  --ll-pane-sc-pb: var(--ll-space-12);
 }
-.dk-pv-list > [data-clip] {
-  visibility: hidden;
-}
-.dk-pv-list :is(button, a) {
-  pointer-events: none;
+/* 时间线顶上的小提示（「加载中」「重试」）要点得到 */
+.dk-tl .log-pill {
+  pointer-events: auto;
 }

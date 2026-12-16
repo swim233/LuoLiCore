@@ -1,33 +1,38 @@
 import { createStore } from '@luoli/ui/store';
 import { db } from '../../model/db';
-import { previewOf } from './preview-rules';
+import { currentOf } from './conv-rules';
 
-/* 会话部件的共用状态：
-   - cur：全屏里选中的（最后选中的）会话。全屏里点了一行、「此刻」里「在会话中打开」、卡片上双击一行或点「在全屏中打开」、点卡片进全屏都会写它；
-   - pv：卡片预览定在哪个会话：用户单击过左边的一行，或从卡片进了全屏（openFromCard）；没有是 null，预览用默认的（preview-rules.ts 的 previewOf）。
-   两个是分开的：全屏里自己选了会话（pickConv）不改卡片的预览；从卡片进全屏则两个一起写：不然全屏里读完，预览着的会话不再是「有未读的第一个」，
-   还原回来卡片上已经是另一个会话。
-   卡片会在进全屏时卸载，所以状态放在模块里，不放组件的 useState。 */
-export const sessState = createStore<{ cur: string | null; pv: string | null }>({
+/* 「会话」部件的共用状态：当前会话只有一个，桌面卡片和全屏共用。
+   - cur：选中的会话。页面刚打开时是默认的（排在最前面、有未读的，没有未读是最近有消息的），界面把默认的选出来以后记进这里（recordCurrent），
+     之后只随用户的选择变：点列表的行、从别处去某个会话（pickConv）、发出第一句建好新会话；别的会话来了新消息不换；
+   - isNew：正在写一个新对话（点了「新对话」）：没有当前会话，列表里没有选中的行；发出第一句时核心服务才建会话，建好就选中它。
+   卡片和全屏里的时间线、输入区、列表都读这一份。放在模块里，不放组件的 useState：全屏每次打开都是新建的。 */
+export const sessState = createStore<{ cur: string | null; isNew: boolean }>({
   cur: null,
-  pv: null,
+  isNew: false,
 });
 
-/** 全屏里选中这个会话 */
-export const pickConv = (id: string) => sessState.set({ cur: id });
-/** 卡片的预览换成这个会话 */
-export const pickPreview = (id: string) => sessState.set({ pv: id });
-/** 从卡片进全屏（双击一行、点预览上的「在全屏中打开」）：全屏选中这个会话，卡片的预览也定在它上面，和单击那一行一样 */
-export const openFromCard = (id: string) => sessState.set({ cur: id, pv: id });
-/** 点卡片的别处进全屏：全屏选中、预览也定在卡片上此刻预览着的那个会话（没有会话时什么都不做） */
-export function openPreviewed() {
-  const id = previewOf(db.sorted(), sessState.get().pv);
-  if (id) openFromCard(id);
+/** 选中这个会话（点列表的行、从别处去这个会话、新对话建好）；不再是写新对话 */
+export const pickConv = (id: string) => sessState.set({ cur: id, isNew: false });
+/** 写一个新对话：现在不建会话，发出第一句时才建 */
+export const newConv = () => sessState.set({ isNew: true });
+export const resetSessState = () => sessState.set({ cur: null, isNew: false });
+
+/** 此刻的当前会话（在界面之外用）；写新对话时、没有会话时是 null */
+export const currentConv = (): string | null => currentOf(db.sorted(), sessState.get());
+/** 当前会话是不是正在写的新对话 */
+export const isNewConv = () => sessState.get().isNew;
+
+/** 把默认选出来的会话记进状态：没有选过、选过的不在了，当前会话是默认的，记下来，免得之后默认的变了（别的会话来了新消息）选中的跟着跳。
+    写新对话时、没有会话时什么都不做 */
+export function recordCurrent(convs: readonly { id: string; unread: number }[]) {
+  const s = sessState.get();
+  const id = currentOf(convs, s);
+  if (!s.isNew && id && s.cur !== id) sessState.set({ cur: id });
 }
-export const resetSessState = () => sessState.set({ cur: null, pv: null });
-/** 选中的会话不在了（被删、数据整批换了以后找不到）：全屏、预览里点过的各自忘掉 */
+
+/** 选中的会话不在了（被删、数据整批换了以后找不到）：忘掉，当前会话回到默认的 */
 export function dropGone() {
   const s = sessState.get();
   if (s.cur && !db.conv(s.cur)) sessState.set({ cur: null });
-  if (s.pv && !db.conv(s.pv)) sessState.set({ pv: null });
 }

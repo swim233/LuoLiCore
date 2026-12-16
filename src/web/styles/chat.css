@@ -1,10 +1,10 @@
-/* ---------- 对话（widgets/chat/） ----------
-   - 全屏（Chat.tsx）：三栏的骨架是库的 layout/window.css，时间线、栏头里的标题和没有内容时的一块和「会话」共用（log-parts.css 的 .lm-*），这里只写对话自己的（.cx-*）；
+/* ---------- 网页会话（widgets/chat/） ----------
+   - 「会话」里网页会话的时间线（sessions/Timeline.tsx、chat/items.tsx）：卡片和全屏一样，自己在右、洛璃在左（.cx-*）；
    - 输入区（ChatInput.tsx，桌面卡片和全屏共用，.ci-*）：外框是库的输入区（forms/composer.css），这里是它周围的几样：提示、待发的图片、回复中的一行；
    - 出错的回复下面一行（items.tsx 的 ReplyErr，.cx-err），卡片和全屏一样。
-   桌面卡片自己的排法在 card-chat.css。 */
+   桌面卡片自己的排法在 card-sessions.css。 */
 
-/* 左栏：「新对话」钮占栏头下面的一行（不随列表滚），离栏边 24、离列表 10；图标 12 */
+/* 全屏「会话」的左栏：「新对话」钮占栏头下面的一行（不随列表滚），离栏边 24、离列表 10；图标 12 */
 .cx-new {
   flex: none;
   display: flex;
@@ -16,14 +16,14 @@
   margin-left: calc(var(--ll-ink-l, 0) * -12px); /* 图形（不是方框）离钮的内边距 10 */
 }
 
-/* 主栏：自己的在右、洛璃在左（和「会话」里相反）；气泡最宽 62%（--lm-max，库的气泡默认 78%）；洛璃的框按内容收紧，不撑满 */
+/* 网页会话的时间线：自己的在右、洛璃在左（别的会话里相反）；气泡最宽按放它的地方定（--lm-max，库的气泡默认 78%）；洛璃的框按内容收紧，不撑满 */
 .cx-tl .ll-msg {
   max-width: var(--lm-max);
 }
 .cx-tl .ll-msg[data-side='start'] {
   align-self: flex-start;
 }
-/* 输入区在主栏最下面：左右离栏边 24（和栏头的标题同一条线），离下面 16 */
+/* 全屏里输入区在主栏最下面：左右离栏边 24（和栏头的标题同一条线），离下面 16 */
 .cx-bottom {
   flex: none;
   padding: 0 var(--ll-col-inset) var(--ll-space-16);

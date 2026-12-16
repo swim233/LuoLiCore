@@ -3,7 +3,7 @@ import { ToolName } from '../../components/Badge';
 import { TierBadge } from '../../components/TierBadge';
 import { Pane } from '@luoli/ui/scroll';
 import { SwapStack, useFx, useSwap } from '../../components/Swap';
-import { IconNow } from '../../components/icons';
+import { IconNow, IconSessions } from '../../components/icons';
 import { Dot, Empty, IconButton, Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { IconMax, IconMin } from '@luoli/ui/icons';
 import { pulse } from '../../lib/fx-dom';
@@ -15,7 +15,7 @@ import { lastOnlineText, STATE_TEXT, STATE_TONE, status, useStatus } from '../..
 import type { Snap } from '../../model/status';
 import { useAssistantName } from '../../model/who';
 import { closePop } from '../../state/now-pop';
-import { openFull } from '../../state/actions';
+import { openFull, showConvOnDesk } from '../../state/actions';
 import { stardustAtEnd, stardustStart } from './stardust';
 import { NowFull } from './NowFull';
 import { sessionFor, sessKey, useNowSessions } from './hooks';
@@ -80,9 +80,9 @@ function useNowInfo() {
 }
 
 /* ---------- 小窗：点顶栏的状态钮浮出来 ----------
-   上面是状态（徽记 56、状态大字、下面一行「在哪个会话」，右上两个图标钮「全屏」「收起」），下面是终端（正在回复的会话的；空闲时是最近结束的那个；窗格，在状态那一块下面）。
+   上面是状态（徽记 56、状态大字、下面一行「在哪个会话」，右上三个图标钮「在会话中打开」「全屏」「收起」），下面是终端（正在回复的会话的；空闲时是最近结束的那个；窗格，在状态那一块下面）。
    两个以上会话在回复时终端上面多一行会话标签。换状态时大字、小字各自换：旧的下沉淡掉，新的浮上来（components/Swap.tsx）；档换了时徽记散一圈星尘。
-   小窗开着时「全屏」先收起小窗再进「此刻」的全屏 */
+   小窗开着时「全屏」先收起小窗再进「此刻」的全屏；「在会话中打开」收起小窗，在桌面的会话卡片里选中这个会话 */
 export function NowPop() {
   const { snap, list, where, setSel, curId } = useNowInfo();
   const fx = useFx(() => status.fxMark());
@@ -120,6 +120,16 @@ export function NowPop() {
           </div>
         </div>
         <div className="pop-actions">
+          {/* 在桌面的会话卡片里选中这个会话（不进全屏），小窗收起 */}
+          {s && (
+            <IconButton
+              aria-label="在会话中打开"
+              title="在会话中打开"
+              onClick={() => showConvOnDesk(s.convId)}
+            >
+              {IconSessions}
+            </IconButton>
+          )}
           <IconButton
             aria-label="全屏"
             title="全屏"

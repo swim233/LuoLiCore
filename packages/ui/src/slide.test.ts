@@ -312,6 +312,76 @@ describe('Slider：passthrough（目标一直在长）', () => {
     expect(q.st.top).toBe(5);
   });
 
+  it('skipTarget：目标变了但不是内容的变化，位置不跟着动，差距按新的目标滑完', () => {
+    const r = rig(0);
+    let bottom = 200;
+    r.slider.to(() => bottom, { kind: 'exp', tau: 40, passthrough: true });
+    r.run(20);
+    const before = r.st.top;
+    // 可见的高度变大 60，「最底下」往上走了 60：位置不该因此往回退
+    bottom -= 60;
+    r.slider.skipTarget(-60);
+    r.run(1000 / 144);
+    expect(r.st.top).toBeGreaterThanOrEqual(before);
+    r.run(500);
+    expect(r.st.top).toBe(140);
+    expect(r.slider.active).toBe(false);
+
+    // 不扣的话，这一段会原样加到位置上：位置往回退
+    const q = rig(0);
+    let b2 = 200;
+    q.slider.to(() => b2, { kind: 'exp', tau: 40, passthrough: true });
+    q.run(20);
+    const before2 = q.st.top;
+    b2 -= 60;
+    q.run(1000 / 144);
+    expect(q.st.top).toBeLessThan(before2);
+
+    // ease：位置同样不动，目标的新位置到了就停在那里，不先超过再退回来
+    const e = rig(0);
+    let b3 = 200;
+    e.slider.to(() => b3, { kind: 'ease', ms: 300 });
+    e.run(60);
+    const before3 = e.st.top;
+    b3 -= 60;
+    e.slider.skipTarget(-60);
+    const seen: number[] = [];
+    for (let i = 0; i < 80; i++) {
+      e.run(1000 / 144);
+      seen.push(e.st.top);
+    }
+    expect(seen[0]).toBeGreaterThanOrEqual(before3 - 1e-6);
+    for (let i = 1; i < seen.length; i++)
+      expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1] - 1e-6);
+    expect(e.st.top).toBe(140);
+
+    // 没在滑、不带 passthrough 时什么也不做
+    const n = rig(5);
+    n.slider.skipTarget(-60);
+    expect(n.st.top).toBe(5);
+  });
+
+  it('skipTarget：ease 里 main 不够扣时，不够的从 extra 里扣，位置不先退一截再上来', () => {
+    const r = rig(0);
+    let bottom = 100;
+    r.slider.to(() => bottom, { kind: 'ease', ms: 300 });
+    r.run(250); // main 已经剩不多
+    bottom += 142; // 新条目把底部推下去
+    r.run(1000 / 144);
+    const before = r.st.top;
+    bottom -= 86; // 同时可见的高度变大 86，「最底下」往上走
+    r.slider.skipTarget(-86);
+    const seen: number[] = [];
+    for (let i = 0; i < 120; i++) {
+      r.run(1000 / 144);
+      seen.push(r.st.top);
+    }
+    expect(seen[0]).toBeGreaterThanOrEqual(before - 1e-6);
+    for (let i = 1; i < seen.length; i++)
+      expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1] - 1e-6);
+    expect(r.st.top).toBe(bottom);
+  });
+
   it('别处也写了 scrollTop（被夹住、别的代码在写）：差按原样算进位置，不被旧的内部位置盖回去', () => {
     const r = rig(0);
     r.slider.to(2000, { kind: 'exp', tau: 200 });
@@ -350,5 +420,52 @@ describe('Slider：onStart（程序要自己滚了，别处要让位）', () => 
     s.cancel();
     expect(starts).toBe(4);
     expect(pending).toBeNull();
+  });
+});
+
+describe('Slider：onDone（滑到位才调）', () => {
+  const make = () => {
+    let now = 0;
+    let top = 0;
+    const frames: (() => void)[] = [];
+    const host: SlideHost = {
+      get: () => top,
+      set: (v) => (top = v),
+      now: () => now,
+      raf: (cb) => frames.push(cb),
+      caf: () => frames.splice(0, frames.length),
+    };
+    let done = 0;
+    const s = new Slider(host, { onDone: () => done++ });
+    const run = (ms: number) => {
+      for (let t = 0; t < ms; t += 16) {
+        now += 16;
+        frames.splice(0, frames.length).forEach((f) => f());
+      }
+    };
+    return { s, run, done: () => done, top: () => top };
+  };
+  it('滑到位调一次，在 onEnd 之后', () => {
+    const { s, run, done } = make();
+    const order: string[] = [];
+    s.to(300, { kind: 'ease', ms: 200 }, (r) => order.push('end:' + r));
+    run(600);
+    expect(done()).toBe(1);
+    expect(order).toEqual(['end:done']);
+  });
+  it('放手、被别的滑动接走时不调，接走的那一次滑完才调', () => {
+    const { s, run, done, top } = make();
+    s.to(500, { kind: 'ease', ms: 300 });
+    run(100);
+    s.to(800, { kind: 'ease', ms: 300 });
+    expect(done()).toBe(0);
+    run(600);
+    expect(done()).toBe(1);
+    expect(top()).toBe(800);
+    s.to(1000, { kind: 'ease', ms: 300 });
+    run(50);
+    s.cancel();
+    run(600);
+    expect(done()).toBe(1);
   });
 });

@@ -11,7 +11,7 @@ import type { RelatedTab } from './related-state';
 import { TasksTab } from './TasksTab';
 
 /* 会话的右栏：「记忆」「任务」「信息」三个标签页（库的 Tabs，行的样子），宽 400。
-   「会话」「对话」两个全屏共用这一个，里面的内容都按传进来的会话（convId）取，不认识是哪个全屏；两处各自记着停在哪一页（scope，related-state.ts），
+   「会话」「此刻」两个全屏共用这一个，里面的内容都按传进来的会话（convId）取，不认识是哪个全屏；两处各自记着停在哪一页（scope，related-state.ts），
    换会话时标签页不变。标签后面的数：记忆是会话行带的条数，任务是这个会话进行中的任务数。
    - 记忆（MemoryTab.tsx）、任务（TasksTab.tsx）、信息（InfoTab.tsx）各一个文件；
    - hue：确认框（「清空」）窗体里光的颜色，用这个部件此刻的颜色；none：没有会话时栏里写什么。 */
@@ -27,7 +27,7 @@ export function RelatedCol({
   convId: string | null;
   hue?: string;
   label: string;
-  /** 没有会话可看时（「对话」里还没建的新对话）栏里写什么：现状一句，可以再加一句下一步；不写是「未选择会话」 */
+  /** 没有会话可看时（「会话」里还没建的新对话）栏里写什么：现状一句，可以再加一句下一步；不写是「未选择会话」 */
   none?: { title: string; text?: string };
 }) {
   useBusRev(['conv:update', 'conv:add', 'conv:remove', 'tasks:update', 'data:reset', 'link']);

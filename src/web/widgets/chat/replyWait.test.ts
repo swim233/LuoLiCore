@@ -40,6 +40,13 @@ describe('awaitingOwnReply', () => {
     expect(awaitingOwnReply([first, refill], 'c1', new Set(['r1', 'r2']))).toBe(false);
   });
 
+  it('排队的补回复被取消了（中止）：不在等，哪怕中止的那条回复已经写进历史、它的流还没断开', () => {
+    const first = req({ replyId: 'r1' });
+    const queued = req({ cancelled: true });
+    expect(awaitingOwnReply([first, queued], 'c1', new Set(['r1']))).toBe(false);
+    expect(awaitingOwnReply([first, queued], 'c1', none)).toBe(true);
+  });
+
   it('别的会话的请求不算；没有请求时不在等', () => {
     expect(awaitingOwnReply([req({ convId: 'c2' })], 'c1', none)).toBe(false);
     expect(awaitingOwnReply([], 'c1', none)).toBe(false);

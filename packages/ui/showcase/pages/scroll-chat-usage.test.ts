@@ -77,19 +77,22 @@ describe('长列表的用法', () => {
     rows: 200,
     live: false,
     notice: false,
+    align: false,
     conv: 'a',
     added: 0,
     up: 0,
     jump: 0,
   };
-  it('行数写在注释里；读屏播报、顶部提示开了才传', () => {
+  it('行数写在注释里；读屏播报、顶部提示、贴底排开了才传', () => {
     const usage = vlogUsage(base);
     expect(usage).toContain('// items 共 200 条');
     expect(usage).not.toContain('live');
     expect(usage).not.toContain('topNotice');
-    const on = vlogUsage({ ...base, live: true, notice: true });
+    expect(usage).not.toContain('bottomAlign');
+    const on = vlogUsage({ ...base, live: true, notice: true, align: true });
     expect(on).toContain('live');
     expect(on).toContain('topNotice=');
+    expect(on).toContain('bottomAlign');
   });
   it('演示用的会话、新增、上翻、回到最新不进用法', () => {
     expect(vlogUsage({ ...base, conv: 'b', added: 6, up: 2, jump: 1 })).toBe(vlogUsage(base));
@@ -97,7 +100,8 @@ describe('长列表的用法', () => {
   it('每一种组合都放得进那一栏', () => {
     for (const live of [false, true])
       for (const notice of [false, true])
-        expect(wide(vlogUsage({ ...base, live, notice }))).toEqual([]);
+        for (const align of [false, true])
+          expect(wide(vlogUsage({ ...base, live, notice, align }))).toEqual([]);
   });
 });
 

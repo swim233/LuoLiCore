@@ -1,49 +1,78 @@
-/* ---------- 今日概况的卡片：大数字、曲线、四个读数、排行 ----------
-   标记在 widgets/today/TodayCard.tsx（曲线在 HourChart.tsx）。从上到下：渐变的大数字加「次回复」；每小时的曲线（占满剩下的高，最矮 100，右上角一个小标签）；
-   四个读数（第一个的左边和最后一个的右边在 20 的线上，中间等距）；各会话今天的回复前三名。左右都离卡片边 20。 */
-.dk-td {
-  --dk-ink: calc(-0.028em + 0.25px);
+/* ---------- 今日概况的卡片（1 列 × 2 行） ----------
+   标记在 widgets/today/TodayCard.tsx，柱子图在 CardChart.tsx，排行在 card-parts.tsx。
+   左右都离卡片边 20，字和图形对在这条线上；排行的行看不见边，底往外多出 10（库的 .ll-row-list）。
+   高度放不下的整块、整行藏掉（widgets/today/card-parts.tsx 的 fitHide 标 data-clip），不出滚动条。
+   字号：读数 15（卡片标题大一档）、名字和小字 11、12，排行 13。 */
+.tc {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--ll-space-10);
   padding: 0 var(--ll-card-inset) var(--ll-card-inset);
+  /* 容器：图的最大高度看容器的宽（cqw） */
+  container: tc / size;
 }
-.dk-td .dk-big {
-  flex: none;
-}
-.dk-td-curve {
-  position: relative;
+/* 有定高的竖排：里面东西的自然高度加起来超过它就是放不下（fitHide 量它） */
+.tc-in {
   flex: 1;
-  min-height: 100px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-14);
 }
-.dk-td-tag {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 1;
+.tc [data-clip] {
+  display: none;
 }
-.dk-td-read {
+/* 失败不是 0 时，这一格的数用出错的颜色（要比 .tc-cell dd 的颜色重） */
+.tc-cell[data-bad] dd {
+  color: var(--ll-danger);
+}
+
+/* 小节标题：卡片里的都一样高（18，和右边的小标签一样），字竖直居中，排行的标题和图的标题才同样高 */
+.tc .ll-title[data-level='sec'] {
+  flex: none;
+  align-items: center;
+  min-height: 18px;
+}
+/* 小节标题一行：左边标题，右边一枚小标签 */
+.tc-sec {
   flex: none;
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: var(--ll-space-8);
+  min-height: 18px;
+}
+
+/* ---- 一排读数：每格名字（11）在上、数（15/600）在下；排成两行三格，格子之间一道细线，每行第一格贴在 20 的线上 ---- */
+.tc-grid {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 0;
 }
-.dk-td-read > div {
+.tc-cell {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--ll-space-2);
+  padding: var(--ll-space-10) 0 var(--ll-space-10) var(--ll-space-16);
+  border-left: 1px solid var(--ll-line);
 }
-.dk-td-read dt {
+.tc-cell:nth-child(3n + 1) {
+  padding-left: 0;
+  border-left: 0;
+}
+.tc-cell:nth-child(n + 4) {
+  border-top: 1px solid var(--ll-line);
+}
+.tc-cell dt {
   font-size: var(--ll-text-xs);
   line-height: 1.3;
   color: var(--ll-fg-dim);
   white-space: nowrap;
 }
-.dk-td-read dd {
+.tc-cell dd {
   margin: 0;
   font-size: var(--ll-text-lg);
   font-weight: 600;
@@ -52,87 +81,79 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.dk-td-read dd[data-bad] {
-  color: var(--ll-danger);
-}
-/* 排行：行是库的一行的行（不接鼠标，点了进全屏），底往外多出 10，字对在线上 */
-.dk-td-rank {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-4);
-}
-.dk-td-rank > .ll-title {
-  padding-bottom: var(--ll-space-2);
-}
-.dk-td-rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-4);
-  margin-inline: calc(var(--ll-row-bleed) * -1);
-}
-.dk-td-rows > [data-clip] {
-  display: none;
-}
-.dk-td-rows .ll-row {
-  pointer-events: none;
-}
 
-/* ---- 曲线：画法见 HourChart.tsx，颜色取部件色 ---- */
-.td-chart {
-  position: absolute;
-  inset: 0;
+/* ---- 图和排行：图占剩下的高，排行在图下面 ---- */
+.tc-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-14);
 }
-.td-svg {
+.tc-chart-sec {
+  flex: 1 1 0;
+  min-width: 0;
+  /* 卡片很高时图不无限拉高：图不高过宽的 62%（再加上标题行 18 和间隔 6），余下的地方给排行，排行也放满了就空在最下面 */
+  max-height: calc(62cqw + 24px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+}
+/* 图：画法见 widgets/today/CardChart.tsx，刻度用全屏的 .tf-*；容器的大小由 flex 给 */
+.tc-chart {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 150px;
+  /* 图的内容不带动外面的滚动高度（图按量到的大小重画，容器变了的那一拍里会短暂伸出去几像素，fitHide 会当成放不下） */
+  overflow: clip;
+}
+.tc-chart svg {
   position: absolute;
   inset: 0;
   display: block;
   overflow: visible;
 }
-.td-base {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.14);
-}
-.td-fut {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.16);
-  stroke-dasharray: 2 5;
-}
-.td-ln {
-  fill: none;
-  stroke-width: 2.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--ll-lit-hue) 70%, transparent));
-}
-.td-ln2 {
-  fill: none;
-  stroke: var(--ll-lit-hue);
-  stroke-width: 8;
-  stroke-linecap: round;
-  opacity: 0.14;
-}
-.td-area {
-  opacity: 0.82;
-}
-/* 「现在」那一点：白点加一圈往外散的光（关动画时不散） */
-.td-halo {
+/* 柱子：每小时一根；现在这一根亮一档，悬停的那一根最亮，整格有一层淡的底 */
+.tc-bar {
   fill: var(--ll-lit-hue);
-  opacity: 0.3;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: td-halo 2.4s ease-out infinite;
+  fill-opacity: 0.42;
+  transition: fill-opacity 0.12s;
 }
-@keyframes td-halo {
-  0% {
-    transform: scale(0.5);
-    opacity: 0.5;
-  }
-  100% {
-    transform: scale(2.3);
-    opacity: 0;
-  }
+.tc-bar[data-now] {
+  fill-opacity: 0.8;
 }
-.still .td-halo {
-  animation: none !important;
+.tc-bar[data-hover] {
+  fill-opacity: 1;
+}
+.tc-slot {
+  fill: var(--ll-lit-hue);
+  fill-opacity: 0.08;
+}
+.tc-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* ---- 排行：每行头像、标题、回复数，下面一道细条 ---- */
+.tc-rank {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-4);
+}
+.tc-rank > .ll-title {
+  padding-bottom: var(--ll-space-2);
+}
+.tc-rank-row {
+  gap: var(--ll-space-10);
+  padding-bottom: var(--ll-space-2);
+}
+.tc-rank-n {
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-md);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }

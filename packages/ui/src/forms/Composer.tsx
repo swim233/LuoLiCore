@@ -15,6 +15,8 @@ export interface ComposerProps extends Omit<
   attachments?: ReactNode;
   /** 框里的字最高多少像素（再多就停在上限、里面滚）；默认 140 */
   maxHeight?: number;
+  /** 框最矮多少像素（默认一行高）。用的地方想让框暂时不缩时给（比如发出消息后，等新消息进了时间线再缩）；内容比它高时还是跟着内容 */
+  minHeight?: number;
   /** 外层的类名 */
   className?: string;
   ref?: Ref<HTMLTextAreaElement>;
@@ -30,6 +32,7 @@ export function Composer({
   action,
   attachments,
   maxHeight = 140,
+  minHeight,
   className,
   ref,
   value,
@@ -60,9 +63,9 @@ export function Composer({
       minRows: 1,
       maxRows: maxHeight / lineHeight,
     });
-    t.style.height = `${height}px`;
+    t.style.height = `${Math.max(height, minHeight ?? 0)}px`;
     t.style.overflowY = overflow ? 'auto' : 'hidden';
-  }, [maxHeight]);
+  }, [maxHeight, minHeight]);
   useLayoutEffect(fit, [fit, value]);
   /* 宽度变了折行跟着变：只在宽度真的变了时重新量 */
   useLayoutEffect(() => {

@@ -1,18 +1,21 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { IconSessions } from '../../components/icons';
-import { Count, Roll, Tag, Title } from '@luoli/ui/controls';
+import { Button, Count, Roll, Tag, Title } from '@luoli/ui/controls';
+import { IconPlus } from '@luoli/ui/icons';
 import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
 import { useStore } from '@luoli/ui/store';
+import { JumpDown } from '../../components/JumpDown';
 import { bus } from '../../model/bus';
 import type { BusEventName } from '../../model/bus';
 import { db } from '../../model/db';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
+import { unreadTotal, currentOf } from './conv-rules';
+import { ConvList, convsOf, emptyOf, lightUp } from './ConvList';
 import { SessionsCard } from './SessionsCard';
-import { previewOf, unreadTotal } from './preview-rules';
-import { ConvList, convsOf, emptyOf, KIND_LABEL, lightUp } from './ConvList';
-import { dropGone, openPreviewed, pickConv, sessState } from './sessionsState';
+import { ConvInput, convKindOf, convTitleOf, NewChatButton, useJumpClick } from './ConvPane';
+import { dropGone, newConv, pickConv, recordCurrent, sessState } from './sessionsState';
 import { Timeline } from './Timeline';
 import { RelatedCol } from '../related/RelatedCol';
 import { getDef, hueOf } from '../../state/desk';
@@ -32,30 +35,28 @@ const EVENTS: BusEventName[] = [
   'link',
 ];
 
-/* 全屏：三栏（库的 Col）：左边全部会话的列表，中间选中会话的时间线，右边这个会话的记忆、任务、信息（RelatedCol）。
-   - 选中哪个：「此刻」点「在会话中打开」、卡片上双击一行带着会话进来的先用它；其余是共用状态里选过的（窗口里开着、上次选过的）；
-     没选过或已经不在了，就是桌面卡片上预览着的那个（卡片预览哪个见 preview-rules.ts 的 previewOf），也就是排在最前面、有未读的，没有未读是最近有消息的；
-   - 选中一个会话只是打开它；算「看过」由时间线看有没有滚到最底下；
+/* 全屏：三栏（库的 Col）：左边全部会话的列表（上面一个「新对话」钮，不随列表滚），中间当前会话的时间线（网页会话下面是输入区），
+   右边这个会话的记忆、任务、信息（RelatedCol）。
+   - 当前会话和桌面卡片共用（sessionsState.ts）：卡片里选的就是全屏打开的那个，全屏里换了，还原回来卡片也换；
+     「此刻」点「在会话中打开」、今日概况的排行、任务详情里的「所在会话」带着会话进来（params.convId）的先用它；
+   - 选中一个会话只是打开它；算「看过」由时间线看有没有滚到最底下、浏览器窗口有没有焦点（Timeline.tsx）；
    - 中间的栏头盖在时间线上面（内容从它下面滚过去）；页面最小宽 1200，不另排更窄的版面。 */
 function FullView({ params }: ViewProps) {
   const rev = useBusRev(EVENTS);
   const phase = useLinkPhase();
   const convs = convsOf(phase);
   const st = useStore(sessState, (s) => s);
-  /* 从「此刻」点「在会话中打开」带来的会话：这一帧先照它显示，layout effect 里再写进共用的状态，之后以共用的状态为准 */
+  /* 别处带来的会话：这一帧先照它显示，layout effect 里再写进共用的状态，之后以共用的状态为准 */
   const asked = params?.convId && db.conv(params.convId) ? params.convId : null;
   const applied = useRef<string | null>(null);
   const fromParams = asked && applied.current !== asked ? asked : null;
-  const selected = fromParams ?? (db.conv(st.cur) ? st.cur : previewOf(convs, st.pv));
+  const selected = fromParams ?? currentOf(convs, st);
   useLayoutEffect(() => {
     if (fromParams) {
       applied.current = fromParams;
       pickConv(fromParams);
-    } else if (selected && st.cur !== selected) {
-      /* 自动选的也记下来，免得之后默认的换了、选中的跟着跳 */
-      sessState.set({ cur: selected });
-    }
-  }, [fromParams, selected, st.cur]);
+    } else recordCurrent(convs);
+  });
   useEffect(
     () =>
       bus.on('message', ({ convId, row }) => {
@@ -65,7 +66,13 @@ function FullView({ params }: ViewProps) {
     [selected],
   );
   const c = db.conv(selected);
+  const isNew = st.isNew && !fromParams;
   const def = getDef('sessions');
+  /* 「到底部」的钮：离底够不够远（Timeline 报），点了回到最底下；数字是这个会话的未读数（网页会话没有未读） */
+  const [far, setFar] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const jump = useJumpClick(wrap);
+  const onFar = useCallback((f: boolean) => setFar(f), []);
   return (
     <>
       <Col side="left" aria-label="会话列表">
@@ -74,10 +81,22 @@ function FullView({ params }: ViewProps) {
             全部会话
           </Title>
         </ColHead>
+        <div className="cx-new">
+          <Button
+            size="sm"
+            onClick={() => {
+              newConv();
+              setTimeout(() => document.getElementById('chat-input-full')?.focus());
+            }}
+          >
+            <IconPlus />
+            新对话
+          </Button>
+        </div>
         <ColScroll style={{ '--ll-scroll-pt': '0px' } as CSSProperties}>
           <ConvList
             convs={convs}
-            selectedId={selected}
+            selectedId={isNew ? null : selected}
             onPick={pickConv}
             rev={rev}
             label="会话列表"
@@ -89,19 +108,32 @@ function FullView({ params }: ViewProps) {
         <ColHead>
           <HeadLine>
             <Title level="page" className="lm-title">
-              <span title={c?.title}>{c ? c.title : '未选择会话'}</span>
+              <span title={c?.title}>{c ? c.title : isNew ? convTitleOf(c) : '未选择会话'}</span>
             </Title>
-            {c && <Tag>{KIND_LABEL[c.kind]}</Tag>}
+            {(c || isNew) && <Tag>{convKindOf(c)}</Tag>}
             {c && <Count>{`${c.messages} 条消息 · ${c.segments} 段`}</Count>}
           </HeadLine>
         </ColHead>
-        <Timeline convId={selected} />
+        <div className="lm-wrap" ref={wrap}>
+          <Timeline convId={isNew ? null : selected} host="full" onFar={onFar} />
+          <JumpDown shown={far} count={c && c.platform !== 'web' ? c.unread : 0} onClick={jump} />
+        </div>
+        {(isNew || c?.platform === 'web') && (
+          <div className="cx-bottom">
+            <ConvInput conv={c} isNew={isNew} id="chat-input-full" />
+          </div>
+        )}
       </Col>
       <RelatedCol
         scope="sessions"
-        convId={selected}
+        convId={isNew ? null : selected}
         hue={def ? hueOf(def) : undefined}
         label="这个会话相关"
+        none={
+          isNew
+            ? { title: '对话尚未创建', text: '发送第一条消息后，才有记忆、任务和信息' }
+            : undefined
+        }
       />
     </>
   );
@@ -116,7 +148,7 @@ export const SESSIONS_DEF: WidgetDef = {
     w.on('message', ({ row }) => {
       if (row && row.role === 'user') w.flash('stream');
     });
-    /* 选中的会话被删、整批换了数据以后找不到：各自忘掉（部件没挂在页面上时也要管） */
+    /* 选中的会话被删、整批换了数据以后找不到：忘掉（部件没挂在页面上时也要管） */
     w.on('conv:remove', dropGone);
     w.on('data:reset', dropGone);
   },
@@ -128,12 +160,12 @@ export const SESSIONS_DEF: WidgetDef = {
     return n > 0 ? (
       <Tag tone="star" size="md">
         <Roll value={n} />
-        {'\u00a0条未读'}
+        {' 条未读'}
       </Tag>
     ) : null;
   },
-  /* 点卡片进全屏：全屏里选中卡片上预览着的那个会话，卡片的预览也定在它上面 */
-  beforeCardOpen: openPreviewed,
+  /* 标题栏右边的「新对话」，在「全屏」钮前面（卡片外壳 shell/DeskCard.tsx 加「全屏」钮） */
+  headBtns: () => <NewChatButton id="chat-input" />,
   Card: SessionsCard,
   View: FullView,
 };

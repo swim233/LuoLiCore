@@ -269,7 +269,7 @@ export function applyRemoved(id: string) {
   bus.emit('conv:remove', { id });
 }
 
-/** 直接放进一个会话的全部消息（开发模式里网页对话的历史，对话部件一创建就要读） */
+/** 直接放进一个会话的全部消息（开发模式里网页会话的历史，网页会话一建好就要读） */
 function preload(convId: string, rows: MsgRow[], segs: Segment[]) {
   db.messages.set(convId, [...rows]);
   db.segments.set(convId, segs);

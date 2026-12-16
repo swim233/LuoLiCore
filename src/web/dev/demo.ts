@@ -23,8 +23,9 @@ import type { Dataset } from './demo-state';
 import { presetHour } from './today-preset';
 import type { TodayPreset } from './today-preset';
 import { devClock } from '../lib/dev-slot';
-import { chatCur, resetChatState } from '../widgets/chat/chatState';
-import { resetSessState, sessState } from '../widgets/sessions/sessionsState';
+import { resetChatState } from '../widgets/chat/chatState';
+import { currentConv, resetSessState } from '../widgets/sessions/sessionsState';
+import { resetTimelineState } from '../widgets/sessions/timeline-state';
 import { resetNowState } from '../widgets/now/nowState';
 
 /* 演示控制的动作：用模拟事件检验自适应和动画 */
@@ -77,16 +78,16 @@ function runScript(sc: Script, key?: string) {
 /* ---------- 记忆（演示） ---------- */
 /** 演示按钮改的是哪个会话的记忆：会话部件里选中的那个（在模拟服务里的），没有就读书会 */
 function memoryConv() {
-  const cur = sessState.get().cur;
+  const cur = currentConv();
   return cur && server.has(cur) ? cur : 'c-book';
 }
 let memoryAdds = 0;
 
 /* ---------- 任务（演示） ---------- */
-/** 网页会话：对话部件里正开着的那个（在那里看得到变化），没有就用数据里第一个，再没有就建一个 */
+/** 网页会话：会话部件里正开着的那个（在那里看得到变化；开着的不是网页会话就不用），没有就用数据里第一个，再没有就建一个 */
 function webConv() {
-  const cur = chatCur();
-  if (cur && server.has(cur)) return cur;
+  const cur = currentConv();
+  if (cur && server.has(cur) && server.conv(cur)?.platform === 'web') return cur;
   const found = server.all().find((c) => c.platform === 'web');
   if (found) return found.id;
   let id = '';
@@ -233,7 +234,7 @@ export const ACTIONS: Record<string, () => void> = {
           : 'Telegram 服务未启动：只写了事件，没有回复',
       );
   },
-  /* 网页会话里任务到点：没有请求接这个流，对话部件看不到逐字的过程（「此刻」里看），输入框上方写「正在回复」 */
+  /* 网页会话里任务到点：没有请求接这个流，网页会话的时间线看不到逐字的过程（「此刻」里看），输入框上方写「正在回复」 */
   'task-due-web'() {
     const id = webConv();
     webTasksDue(id, tasksFor(id, 1));
@@ -298,7 +299,7 @@ export const ACTIONS: Record<string, () => void> = {
     devUi.set({ cancelFail: server.cancelFail });
     toast(server.cancelFail ? '取消任务会失败' : '取消任务恢复正常');
   },
-  /* 头像：对象是读书会（群的头像：会话的列表行、今日概况的排行、任务和「此刻」的左栏）和小明（发言人的头像：时间线、预览里的气泡）。
+  /* 头像：对象是读书会（群的头像：会话的列表行、今日概况的排行、任务和「此刻」的左栏）和小明（发言人的头像：时间线里的气泡）。
      换头像：两个一起换成另一张（形状和颜色都变）；去掉头像：两个都没了，退回首字；地址取不到：两个都指向一个取不到的地址，图加载失败退回首字。
      和真实的服务一样，每次推 avatar 事件，对得上会话的再推那个会话的整行 */
   'avatar-change'() {
@@ -490,6 +491,7 @@ export function setData(kind: Dataset) {
     mockLive.lastReply = server.lastAssistant();
     resetChatState();
     resetSessState();
+    resetTimelineState();
     resetNowState();
     mockSource.resync();
   });

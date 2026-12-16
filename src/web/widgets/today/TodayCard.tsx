@@ -1,45 +1,91 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { CSSProperties } from 'react';
-import { Empty, Meter, Roll, Row, Tag, Title } from '@luoli/ui/controls';
+import { useRef } from 'react';
+import type { ReactNode } from 'react';
+import { Empty, Roll, Tag, Title } from '@luoli/ui/controls';
 import { nf } from '@luoli/ui/util';
 import { ReadFailed } from '../../components/ReadFailed';
 import { db } from '../../model/db';
 import { loadViewOf } from '../../model/link';
+import type { TodaySummary } from '../../model/types';
 import type { CardProps } from '../types';
+import { CardChart } from './CardChart';
+import { CardRank, useFitHide } from './card-parts';
 import { clampHour, normalizeHours, nowTag } from './chart';
-import { abbrCount, cacheRatio, heroScale } from './format';
-import { HourChart } from './HourChart';
+import { abbrCount, cacheRatio, fmtDuration } from './format';
 import { useToday } from './useToday';
 
-/* 「今日概况」在桌面上的卡片（第三列、下面两行）：从上到下是
-   - 很大的渐变数字（今天的回复数，从 0 滚上来；5 位起按位数缩小）加「次回复」；
-   - 每小时的回复画成面积曲线（抹平、只画到现在），右上角一个小标签「现在 19 点 · 1」（今天没有回复时没有）；
-   - 四个读数：输入、输出、缓存命中、失败（token 数缩写，悬停看全；失败不是 0 时用出错色），第一个的左边和最后一个的右边在 20 的线上，中间等距；
-   - 各会话今天的回复前三名：名字、数、下面一道按比例的细条（最多的是满的）；没有回复时这一块不出。
-   数据见 useToday.ts，样式在 styles/card-today.css。 */
-/* 放不下时从最后一名起整行藏掉（至少留一行），不出滚动条、不留半截 */
-function fitRank(card: HTMLElement) {
-  const rows = [...(card.querySelector('.dk-td-rows')?.children ?? [])] as HTMLElement[];
-  for (const r of rows) r.removeAttribute('data-clip');
-  let n = rows.length;
-  while (n > 1 && card.scrollHeight > card.clientHeight + 0.5)
-    rows[--n].setAttribute('data-clip', '');
+/* 「今日概况」在桌面上的卡片：1 列 × 2 行。没有渐变的大数字，和会话卡片一个路子（行、头像、小标签、小节标题）。从上到下是
+   - 一排读数格：回复、失败、输入、输出、缓存命中、平均耗时，每格一个小字的名字（11）加一个数（15/600，不超过卡片标题大一档），等宽，格子之间一道细线（不是一格一格的框）；排成两行三格；
+   - 每小时的回复（小节标题、右边「现在 N 点 · M」、柱子图，CardChart.tsx；全屏里的图仍是曲线）；
+   - 各会话今天的回复（排行，card-parts.tsx）：放不下的整行藏掉，一行都放不下就整块藏掉。
+   数据见 useToday.ts，卡片和全屏用同一份；样式在 styles/card-today.css。
+   取到过以后连不上：内容留着、不写连接中断（顶栏说过了）；从来没取到过：读取失败加「重试」。 */
+function Cell({
+  label,
+  title,
+  bad,
+  children,
+}: {
+  label: string;
+  title?: string;
+  bad?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="tc-cell" title={title} data-bad={bad ? '' : undefined}>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function Readout({ t, info, nowHour }: { t: TodaySummary; info: TodaySummary; nowHour: number }) {
+  const inner = useRef<HTMLDivElement>(null);
+  useFitHide(inner);
+  const hours = normalizeHours(t.hours ?? []);
+  const now = clampHour(nowHour);
+  const hit = cacheRatio(t.cacheReadTokens, t.inputTokens);
+  const timing = info.replyTiming;
+  const tag = nowTag(hours, now);
+  return (
+    <div className="tc">
+      <div className="tc-in" ref={inner}>
+        <dl className="tc-grid">
+          <Cell label="回复">
+            <Roll value={t.replies} />
+          </Cell>
+          <Cell label="失败" bad={t.failedReplies > 0}>
+            <Roll value={t.failedReplies} />
+          </Cell>
+          <Cell label="输入" title={nf(t.inputTokens)}>
+            <Roll value={t.inputTokens} fmt={abbrCount} />
+          </Cell>
+          <Cell label="输出" title={nf(t.outputTokens)}>
+            <Roll value={t.outputTokens} fmt={abbrCount} />
+          </Cell>
+          <Cell label="缓存命中">
+            <Roll value={hit * 100} fmt={(v) => v.toFixed(1) + '%'} />
+          </Cell>
+          <Cell label="平均耗时">
+            {timing ? <Roll value={t.replyTiming?.averageMs ?? 0} fmt={fmtDuration} /> : '—'}
+          </Cell>
+        </dl>
+        <div className="tc-main">
+          <section className="tc-chart-sec" aria-label="每小时的回复">
+            <div className="tc-sec">
+              <Title level="sec">每小时的回复</Title>
+              {tag && <Tag hue="var(--ll-lit-hue)">{tag}</Tag>}
+            </div>
+            <CardChart hours={hours} now={now} />
+          </section>
+          <CardRank t={t} />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function TodayCard({ handle }: CardProps) {
   const { phase, t, nowHour } = useToday(handle);
-  const card = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (card.current) fitRank(card.current);
-  });
-  useEffect(() => {
-    const el = card.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => fitRank(el));
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
-  /* 取到过以后连不上：内容留着、不写连接中断（顶栏说过了）；从来没取到过：读取失败加「重试」 */
   const view = loadViewOf(phase, !!db.today);
   if (view !== 'data')
     return (
@@ -51,70 +97,5 @@ export function TodayCard({ handle }: CardProps) {
         )}
       </div>
     );
-  const hours = normalizeHours(t.hours ?? []);
-  const now = clampHour(nowHour);
-  const hit = cacheRatio(t.cacheReadTokens, t.inputTokens);
-  const rank = t.conversations
-    .filter((c) => c.replies > 0)
-    .sort((a, b) => b.replies - a.replies)
-    .slice(0, 3);
-  const max = rank[0]?.replies ?? 1;
-  const tag = nowTag(hours, now);
-  return (
-    <div className="dk-td" ref={card}>
-      <div className="dk-big" style={{ '--dk-big-k': heroScale(t.replies) } as CSSProperties}>
-        <Roll className="dk-big-n" value={t.replies} />
-        <span className="dk-big-unit">次回复</span>
-      </div>
-      <div className="dk-td-curve">
-        <HourChart hours={hours} now={now} />
-        {tag && (
-          <Tag className="dk-td-tag" hue="var(--ll-lit-hue)">
-            {tag}
-          </Tag>
-        )}
-      </div>
-      <dl className="dk-td-read">
-        <div title={nf(t.inputTokens)}>
-          <dt>输入</dt>
-          <dd>
-            <Roll value={t.inputTokens} fmt={abbrCount} />
-          </dd>
-        </div>
-        <div title={nf(t.outputTokens)}>
-          <dt>输出</dt>
-          <dd>
-            <Roll value={t.outputTokens} fmt={abbrCount} />
-          </dd>
-        </div>
-        <div>
-          <dt>缓存命中</dt>
-          <dd>
-            <Roll value={hit * 100} fmt={(v) => v.toFixed(1) + '%'} />
-          </dd>
-        </div>
-        <div>
-          <dt>失败</dt>
-          <dd data-bad={t.failedReplies > 0 ? '' : undefined}>
-            <Roll value={t.failedReplies} />
-          </dd>
-        </div>
-      </dl>
-      {rank.length > 0 && (
-        <div className="dk-td-rank">
-          <Title level="sec">各会话今天的回复</Title>
-          <div className="dk-td-rows">
-            {rank.map((c) => {
-              const name = c.title || db.conv(c.id)?.title || '会话';
-              return (
-                <Row key={c.id} lines={1} title={name} side={<span>{c.replies}</span>}>
-                  <Meter size="xs" className="ll-row-bar" value={c.replies / max} label={name} />
-                </Row>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  return <Readout t={t} info={db.today ?? t} nowHour={nowHour} />;
 }

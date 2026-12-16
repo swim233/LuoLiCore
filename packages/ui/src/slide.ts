@@ -63,10 +63,11 @@ export class Slider {
   private id = 0;
   /** 用户做了这些事就放手（事件名）。DOM 一侧的 sliderOf 照它挂监听 */
   interruptOn: string[] = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
-  /** onStart：每次 to() 开头调一次（程序要自己滚了：滚轮缓动没走完的距离要清掉，见 @luoli/ui/wheel） */
+  /** onStart：每次 to() 开头调一次（程序要自己滚了：滚轮缓动没走完的距离要清掉，见 @luoli/ui/wheel）。
+      onDone：滑到位（'done'）时调，在 to() 的 onEnd 之后；放手（'cancel'）、被别的滑动接走（'replace'）不调 */
   constructor(
     private host: SlideHost,
-    private opts: { onStart?: () => void } = {},
+    private opts: { onStart?: () => void; onDone?: () => void } = {},
   ) {}
 
   /** 正在滑 */
@@ -118,6 +119,23 @@ export class Slider {
     this.lastSet = this.pos;
   }
 
+  /** 目标变了 d，但不是内容的变化、位置不该跟着动（滚动区可见的高度变大，「最底下」跟着往上走了）：这一段从下一帧要原样加的变化里扣掉，
+      位置留在原处，差距按目标的新位置接着滑。没在滑、exp 不带 passthrough 时什么也不做 */
+  skipTarget(d: number) {
+    const m = this.motion;
+    if (!m) return;
+    if (m.kind === 'exp') {
+      if (m.passthrough) this.prevTarget += d;
+    } else {
+      // ease：位置 = 目标 − main − extra。目标变了 d、位置不动，就是 main + extra 跟着变 d；不扣的话 extra 会记下这一段、再慢慢滑回去（往回退）。
+      // 先扣 main，不够的从 extra 里扣：main 变成负的，之后它按曲线缩回 0 时位置会先退一截再上来
+      const left = this.main + d;
+      this.main = Math.max(0, left);
+      this.extra += Math.min(0, left);
+      this.prevTarget += d;
+    }
+  }
+
   /** 放手：停在此刻的位置 */
   cancel() {
     if (!this.motion) return;
@@ -138,6 +156,7 @@ export class Slider {
       this.id = 0;
     }
     end?.(reason);
+    if (reason === 'done') this.opts.onDone?.();
   }
 
   /* 每帧：位置 = 目标 − 还没滑完的距离 rest，rest 按走法变小。
@@ -189,6 +208,9 @@ export class Slider {
 }
 
 const sliders = new WeakMap<HTMLElement, Slider>();
+/** 程序的滑动滑到位时在滚动区上派发的事件（不冒泡）：用的地方据此定下「现在在不在底部」。
+    滑动末尾几帧写进去的 scrollTop 没变时没有滚动事件，滚动事件里管着的状态（长列表的「贴底」）要靠它才知道滑完了 */
+export const SLIDE_DONE_EVENT = 'slidedone';
 const EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
 /** 这个滚动区的 Slider（第一次取时建好，并挂上用户动手就放手的监听） */
 export function sliderOf(el: HTMLElement): Slider {
@@ -204,7 +226,10 @@ export function sliderOf(el: HTMLElement): Slider {
       raf: (cb) => requestAnimationFrame(cb),
       caf: (id) => cancelAnimationFrame(id),
     },
-    { onStart: () => cancelWheel(el) },
+    {
+      onStart: () => cancelWheel(el),
+      onDone: () => el.dispatchEvent(new Event(SLIDE_DONE_EVENT)),
+    },
   );
   for (const e of EVENTS)
     el.addEventListener(

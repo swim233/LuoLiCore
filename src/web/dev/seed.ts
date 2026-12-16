@@ -104,7 +104,7 @@ export interface ToolSpec {
   image?: ImagePart | null;
 }
 /** 一次 fetch 工具调用：真实的 part（结果文字最多 2000 个字符，带图片的是 luoli-content），加图片与结果长度的信息；
-    summary、ms、image 是「此刻」「对话」还在读的演示字段 */
+    summary、ms、image 是「此刻」还在读的演示字段 */
 export function toolPart(callId: string, t: ToolSpec) {
   const images: Record<string, ImageInfo | null> = {};
   const tools: Record<string, ToolResultInfo> = {};
@@ -1272,7 +1272,7 @@ function seedBig() {
       A(c, '好的！' + LONG_LINES[2] + LONG_LINES[1], now - HOUR + MIN, { usage: [1800, 0, 260] });
     }
   });
-  // 一个很长的网页对话（520 条）：看对话里往上翻、分批取更早的消息
+  // 一个很长的网页会话（520 条）：看会话里往上翻、分批取更早的消息
   const long = server.addConv({
     platform: 'web',
     kind: 'web',
@@ -1347,7 +1347,7 @@ export function loadData(kind: Dataset) {
     if (kind === 'normal') seedNormal();
     else if (kind === 'big') seedBig();
     else if (kind === 'noweb') {
-      // 有会话，但一个网页对话都没有（「对话」全屏左栏空的状态）：正常的数据去掉网页对话
+      // 有会话，但一个网页会话都没有：正常的数据去掉网页会话
       seedNormal();
       for (const r of server.rows()) if (r.platform === 'web') server.removeConv(r.id);
     }

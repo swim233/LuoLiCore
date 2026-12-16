@@ -9,19 +9,27 @@ import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../controls/shared';
 
 /* 「长列表」一块：能加条目、贴底时上推、往上翻着时不被拉回、滚到底（jumpKey）、停在某一条（会话 B，anchorKey 是第 20 条）、顶部补条目后位置不动；
+   会话 C 只有 1 条，开着 bottomAlign：不满一屏时贴着底，空在上面，新增的条目往上推（第 3 条起排满）；
    「在底部」「靠近顶部」是 onScrollState 报的（离顶不到 160px 算靠近） */
 const msg = logRow;
-const base = (conv: 'a' | 'b') =>
-  Array.from({ length: 40 }, (_, i) => msg(`${conv}${i + 1}`, i + 1));
+type Conv = 'a' | 'b' | 'c';
+const count = (conv: Conv) => (conv === 'c' ? 1 : 40);
+const base = (conv: Conv) =>
+  Array.from({ length: count(conv) }, (_, i) => msg(`${conv}${i + 1}`, i + 1));
 
 export function LogBlock() {
-  const [conv, setConv] = useState<'a' | 'b'>('a');
+  const [conv, setConv] = useState<Conv>('a');
   const [epoch, setEpoch] = useState(0);
   const [items, setItems] = useState(() => base('a'));
   const [next, setNext] = useState(41);
   const [older, setOlder] = useState(0);
   const [jump, setJump] = useState(0);
-  const [st, setSt] = useState<ScrollState>({ atBottom: true, nearTop: false });
+  const [st, setSt] = useState<ScrollState>({
+    atBottom: true,
+    nearTop: false,
+    fromBottom: 0,
+    viewH: 0,
+  });
   const add = (k: number) => {
     setItems((v) => [
       ...v,
@@ -34,23 +42,24 @@ export function LogBlock() {
     setItems((v) => [...[3, 2, 1].map((i) => msg(`${conv}old${older + i}`, -(older + i))), ...v]);
     setOlder(k);
   };
-  const choose = (c: 'a' | 'b') => {
+  const choose = (c: Conv) => {
     setConv(c);
     setEpoch((e) => e + 1);
     setItems(base(c));
-    setNext(41);
+    setNext(count(c) + 1);
     setOlder(0);
   };
   return (
     <Group id="scr-log">
       <div className="sc-pill-row sc-scr-ctl">
-        <Seg<'a' | 'b'>
+        <Seg<Conv>
           label="会话"
           value={conv}
           onPick={choose}
           items={[
             ['a', 'A · 到底'],
             ['b', 'B · 第 20 条'],
+            ['c', 'C · 1 条贴底'],
           ]}
         />
         <Button onClick={() => add(1)} data-demo="log-add">
@@ -81,6 +90,7 @@ export function LogBlock() {
               items={items}
               resetKey={`${conv}${epoch}`}
               label="时间线"
+              bottomAlign={conv === 'c'}
               anchorKey={conv === 'b' ? 'b20' : null}
               jumpKey={jump}
               onScrollState={(n) =>

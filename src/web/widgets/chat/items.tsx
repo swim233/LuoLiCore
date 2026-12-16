@@ -3,7 +3,7 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { MsgBubble } from '../../components/Bubble';
 import { EventLine } from '../../components/EventLine';
 import type { LogItem } from '@luoli/ui/scroll';
-import { Button, Empty, Time } from '@luoli/ui/controls';
+import { Button, Empty } from '@luoli/ui/controls';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
 import { partsOfChat, partsOfRow } from '../../model/bubble';
@@ -15,14 +15,22 @@ import { replyInfo } from '../../model/replyInfo';
 import type { MsgRow } from '../../model/types';
 import { useAssistantName, useWebAuthor } from '../../model/who';
 import type { ChatMessage } from '../../../server/types';
-import { TypingView } from '../sessions/Timeline';
+import { SegView, TypingView } from '../sessions/SegView';
 import { stardustAt } from '../now/stardust';
-import { awaitingReply, flightKey, flightsOf, isBusy, retryChat, retryIsDenied } from './chatCore';
+import {
+  awaitingReply,
+  flightKey,
+  flightsOf,
+  hasOpenFlight,
+  isBusy,
+  retryChat,
+  retryIsDenied,
+} from './chatCore';
 import type { Req } from './chatCore';
 import { placeSlots } from './place';
 
-/* 对话里的消息怎么画：自己的气泡、洛璃的回复（历史里的行、正在逐字出的回复、两者之间换手）、刚发出还没有历史行的那条、「重试」、会话开始的分隔线，
-   以及把它们按先后排成一串条目（chatItems）。全屏的对话（Chat.tsx，用虚拟滚动的时间线）和桌面上的对话卡片（ChatCard.tsx）共用。 */
+/* 网页会话里的消息怎么画：自己的气泡、洛璃的回复（历史里的行、正在逐字出的回复、两者之间换手）、刚发出还没有历史行的那条、「重试」、会话开始的分隔线，
+   以及把它们按先后排成一串条目（chatItems）。「会话」的时间线（sessions/Timeline.tsx）里，网页会话用这一套（自己在右、洛璃在左），卡片和全屏一样。 */
 
 /* 输入框还没有任何对话时（新对话）用的占位：没有消息的 Chat */
 const NO_CHAT = new Chat<ChatMessage>({ messages: [] });
@@ -174,23 +182,11 @@ const ReplyBubble = memo(function ReplyBubble({
   );
 });
 
-function SegLine({ convId }: { convId: string }) {
-  const seg = db.segs(convId)[0];
-  if (!seg) return null;
-  return (
-    <div className="seg">
-      <div className="seg-line">
-        <span>
-          会话开始 · <Time clock value={Date.parse(seg.createdAt)} />
-        </span>
-      </div>
-    </div>
-  );
-}
-
+/** 网页会话、新对话没有消息时那块的一句话（下一步）；别的会话没有消息时写 EMPTY_OTHER（sessions/Timeline.tsx） */
+export const EMPTY_WEB = '在下方输入消息以开始对话';
 export const emptyItem = (): LogItem => ({
   key: 'empty',
-  node: <Empty title="尚无消息">在下方输入消息以开始对话</Empty>,
+  node: <Empty title="尚无消息">{EMPTY_WEB}</Empty>,
 });
 
 /* 刚发出的第一句和它的回复：新对话发出以后，服务回应（收下）之前；收下后对话马上换成这个会话，但它的消息还没取到时也先这样显示 */
@@ -204,8 +200,8 @@ export function startedItems(req: Req): LogItem[] {
   return items;
 }
 
-/** 一个对话里要画的条目：会话开始的分隔线、历史里的消息和这个标签页正在出的回复（placeSlots 排好先后）、「正在回复」、最后一条出错时的「重试」。
-    窗口里的时间线（Chat.tsx，全屏）和桌面上的卡片（ChatCard.tsx）画的是同一份。
+/** 一个网页会话里要画的条目：段的分隔线、历史里的消息和这个标签页正在出的回复（placeSlots 排好先后）、「正在回复」、最后一条出错时的「重试」。
+    段的分隔线和别的会话的一样（SegView，带「摘要」钮）：开始在已取到的最早一条之前的段，它的分隔线在更上面，不画。
     seen 是「刚出现」的账（打开或重新取时换成新的，resetKey 变了就换） */
 export function chatItems(
   convId: string,
@@ -234,7 +230,7 @@ export function chatItems(
   // 回复已经写进历史、请求的流还没收尾的那一小段不画（历史里已经有这条回复了，画出来会闪一下，时间线跟着跳）；
   // 别的标签页发的、任务到点触发的（这个标签页没有请求）不画，输入区上面有「正在回复」那一行（ChatInput）。
   // 留在原处的、已经中止的回复不算（它不是在等的那个）
-  const typing = awaitingReply(convId, written) && !inflight.some((f) => !f.finished);
+  const typing = awaitingReply(convId, written) && !hasOpenFlight(convId, written);
   const entries: Entry[] = placeSlots(rows, inflight, typing, queuedFrom).map((s) =>
     s.kind === 'row'
       ? { key: s.row.id, row: s.row, req: flightOf.get(s.row.id) }
@@ -252,9 +248,19 @@ export function chatItems(
   const lastSeq = rows.at(-1)?.seq ?? 0;
   const canRetry = lastFailed && !busy && !retryIsDenied(convId, lastSeq);
   const items: LogItem[] = [];
-  if (!hasMore) items.push({ key: 'seg', est: 40, node: <SegLine convId={convId} /> });
-  if (!entries.length) items.push(emptyItem());
+  const segs = db.segs(convId);
+  const firstSeq = rows[0]?.seq ?? 0;
+  let si = 0;
+  const segLine = (seg: (typeof segs)[number]) => {
+    if (hasMore && seg.startSeq < firstSeq) return;
+    items.push({ key: 'seg-' + seg.startSeq, est: 40, node: <SegView seg={seg} /> });
+  };
+  if (!entries.length) {
+    while (si < segs.length) segLine(segs[si++]);
+    items.push(emptyItem());
+  }
   entries.forEach((e, i) => {
+    if (e.row) while (si < segs.length && segs[si].startSeq <= e.row.seq) segLine(segs[si++]);
     if (e.typing) {
       items.push({ key: e.key, node: <TypingView side="start" /> });
       return;
@@ -282,5 +288,6 @@ export function chatItems(
         node: <ReplyBubble convId={convId} row={row} req={e.req} isNew={isNew} retry={retry} />,
       });
   });
+  while (si < segs.length) segLine(segs[si++]);
   return items;
 }

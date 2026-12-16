@@ -107,6 +107,7 @@ export const composerPage = definePage({
           { name: 'action', type: 'ReactNode' },
           { name: 'attachments', type: 'ReactNode' },
           { name: 'maxHeight', type: 'number', def: '140' },
+          { name: 'minHeight', type: 'number' },
           { name: 'className', type: 'string' },
           { name: 'ref', type: 'Ref<HTMLTextAreaElement>' },
         ],
