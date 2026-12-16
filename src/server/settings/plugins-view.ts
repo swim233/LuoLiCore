@@ -58,6 +58,8 @@ export function pluginRows({
  * - 表里有的项（值不合规、当作没写而留着的）不算：存了新值、恢复以后自然拿掉，不该经这里删。
  * - 没在运行的插件的块里，像是工具开关、服务三项的键不算：它装上以后才定义这些项，值要留着（同启动时的提示，
  *   没在运行的插件不说）
+ * - 运行中删掉的插件（数据目录里拿走了目录）：它的值转成留着的时候记在块里的键那一份（块写回原处），但插件已经
+ *   不在了，照整块留着的算（插件不存在；名字在加载失败的里面时是加载失败），键全列
  */
 export function keptRows(
   kept: KeptSettings,
@@ -77,7 +79,9 @@ export function keptRows(
     const index = order.indexOf(block);
     return index < 0 ? Infinity : index;
   };
-  const undefinedRows = [...kept.keys]
+  const found = [...kept.keys].filter(([block]) => order.includes(block));
+  const gone = [...kept.keys].filter(([block]) => !order.includes(block));
+  const undefinedRows = found
     .map(([block, entries]): SettingsKept => {
       const keys = Object.keys(entries).filter(
         (name) => !defined(name) && (running.includes(block) || !mayBeRuntimeItem(name)),
@@ -86,7 +90,7 @@ export function keptRows(
     })
     .filter((row) => row.keys.length > 0)
     .sort((a, b) => rank(a.block!) - rank(b.block!));
-  const blockRows = kept.blocks.map(([block, entries]): SettingsKept => ({
+  const blockRows = [...kept.blocks, ...gone].map(([block, entries]): SettingsKept => ({
     block,
     reason: loadFailed.includes(block) ? 'load-failed' : 'missing',
     keys: Object.keys(entries),
