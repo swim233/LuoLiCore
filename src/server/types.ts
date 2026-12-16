@@ -1070,8 +1070,72 @@ export type SettingsService = {
 };
 
 /**
+ * 插件此刻的状态（ADR-0030）：running 运行中；installing 安装中（正在安装、按新的配置重新安装、重新加载）；
+ * not-installed 未安装（「已安装」关着，或开着但还没装）；load-failed 加载失败（代码没载入，「已安装」拨了也装不上）；
+ * install-failed 安装失败（「已安装」开着，上一次安装失败或超时）
+ */
+export type SettingsPluginStatus =
+  'running' | 'installing' | 'not-installed' | 'load-failed' | 'install-failed';
+
+/** 一个插件（ADR-0030）：找到的和加载失败的都列 */
+export type SettingsPlugin = {
+  /** 插件名；加载失败、读不到插件名的是目录名 */
+  name: string;
+  /**
+   * 清单里唯一的 id：来源和目录名，如 repo/fetch、data/demo。加载失败的插件可能和别的插件同名（如数据目录里放了
+   * 一个和仓库里同名的），用它当 key
+   */
+  id: string;
+  /** 仓库的 plugins/，或数据目录的 plugins/ */
+  source: 'repo' | 'data';
+  /** 「已安装」那一项的名字（LUOLI_PLUGIN_<插件名转大写>，值在 items 里）；加载失败的没有（不在设置的表里） */
+  installedSetting?: string;
+  status: SettingsPluginStatus;
+  /**
+   * 加载失败、安装失败时的原因：同核心服务的终端那一行冒号后面的部分（如「未找到入口文件」「插件名与仓库中
+   * plugins/fetch 的插件冲突」）；超时是「安装超时（1 分钟）」。和终端一样抹掉了密钥
+   */
+  reason?: string;
+  /** Config 顶层的 .meta() 里的名称、说明；没写的不给，加载失败的没有 */
+  title?: string;
+  description?: string;
+  /** Config 推出的凭据和设置项的名字，照声明的次序（值在 items 里）；加载失败的是空的 */
+  settings: string[];
+  /** 运行中才有：此刻注册着的 */
+  registered?: {
+    /** 工具名（工具的情况在 tools 里） */
+    tools: string[];
+    /** 服务名（服务的情况在 services 里） */
+    services: string[];
+    /** 生效的指令（和内置的、别的插件的重名而没生效的不在里面）：名字（不带 /）和说明 */
+    commands: Array<{ name: string; description: string }>;
+    /** inject 里写的核心服务的模块（conversations、sessions、tasks、memories、feeds、settings、http、telegram） */
+    modules: string[];
+  };
+};
+
+/**
+ * 设置文件里原样留着的一处（ADR-0030）：不校验、不生效、接口的 items 里没有，写文件时原样写回。只给键名，不给值
+ * （里面可能有密钥）
+ */
+export type SettingsKept = {
+  /** 块名（设置文件里 plugins 下的键，就是插件名）；最外层的（reason 是 unclaimed）没有 */
+  block?: string;
+  /**
+   * 为什么留着：missing 插件不存在（插件删掉了，整块留着）；load-failed 插件加载失败（整块留着）；undefined 插件
+   * 未定义此项（找到的插件的块里它此刻没有的键：去掉了某一项、某个工具没了）；unclaimed 无法归入插件（老的写法写在
+   * 最外层的工具开关、服务的三项，没有插件认领）。
+   * 没在运行的插件的块里，像是工具开关、服务三项的键不算：它装上以后才定义这些项，值要留着
+   */
+  reason: 'missing' | 'load-failed' | 'undefined' | 'unclaimed';
+  /** 留着的键名，照设置文件里的次序 */
+  keys: string[];
+};
+
+/**
  * GET /api/settings 的返回：各项设置（原有的 29 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
- * 工具、服务。任何密钥的值、文件的路径都不在里面（API key、Bot token、标了密钥的凭据）；不是密钥的凭据给值
+ * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、Bot token、标了密钥的凭据）；不是密钥的
+ * 凭据给值
  */
 export type SettingsResponse = {
   items: SettingItem[];
@@ -1080,6 +1144,16 @@ export type SettingsResponse = {
   /** 工具的组（启动时定下来，不在 settings 事件里） */
   toolGroups: SettingsToolGroup[];
   services: SettingsService[];
+  /**
+   * 插件（ADR-0030）：照插件的次序（仓库的在前、数据目录的在后，各自照插件名）。核心服务总是给；类型上可选，是为了
+   * 不带插件的测试和面板的假数据不用跟着改
+   */
+  plugins?: SettingsPlugin[];
+  /**
+   * 设置文件里原样留着的（ADR-0030）：找到的插件的块里未定义的键（照插件的次序），然后是整块留着的（照设置文件里的
+   * 次序），最后是最外层的；没有时是空的。核心服务总是给（同 plugins）
+   */
+  kept?: SettingsKept[];
 };
 
 /**
@@ -1185,14 +1259,34 @@ export type SettingProblemItem = {
 /** PATCH /api/settings 出错：error 是一句说明；有项不合规时（400）带 problems，一项一条 */
 export type SettingsPatchError = ErrorResponse & { problems?: SettingProblemItem[] };
 
-/** SSE 的 settings 事件：一次成功的修改之后，各项的新样子（整份，同 GET 的 items） */
+/**
+ * SSE 的 settings 事件：一次成功的修改之后，各项的新样子（整份，同 GET 的 items）。插件安装、卸载、重新安装、
+ * 重新加载、加载失败以后（ADR-0030），删了留着的设置以后，也推一次。有插件进入安装中时（开始安装、按新的配置重新
+ * 安装、重新加载）也推一次，只带 items、plugins、kept
+ */
 export type SettingsEvent = {
   items: SettingItem[];
-  /** 这次修改动了插件的项时（ADR-0023）：工具此刻的情况（同 GET 的 tools） */
+  /** 这次修改动了插件的项时（ADR-0023）、插件变了以后：工具此刻的情况（同 GET 的 tools） */
   tools?: SettingsTool[];
-  /** 这次修改动了插件的项时：服务此刻的情况（同 GET 的 services） */
+  /** 这次修改动了插件的项时、插件变了以后：服务此刻的情况（同 GET 的 services） */
   services?: SettingsService[];
+  /** 插件此刻的情况（同 GET 的 plugins）：核心服务每次都给 */
+  plugins?: SettingsPlugin[];
+  /** 留着的设置此刻的样子（同 GET 的 kept）：核心服务每次都给 */
+  kept?: SettingsKept[];
 };
+
+/**
+ * DELETE /api/settings/kept 的请求体（ADR-0030，删留着的设置）：block 是 kept 里那一处的块名（最外层的那一处不写），
+ * keys 是要删的键（都要在那一处的 keys 里；不写时那一处列出的全删）。请求体最多 64 KB。
+ * 删成了：从设置文件里拿掉、整份写回，推一次 settings 事件，回 200 和 SettingsKeptDeleteResponse。只删列出来的，
+ * 生效的项删不了。请求体不对 400；没有这一处、给的键不在那一处 404（都是 ErrorResponse）；写设置文件失败 500，
+ * 什么都没删；核心服务正在退出 503
+ */
+export type SettingsKeptDeleteRequest = { block?: string; keys?: string[] };
+
+/** 删留着的设置成了：删完以后留着的（同 GET 的 kept） */
+export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
@@ -1247,7 +1341,8 @@ export type Hello = ServiceStatus & { live: LiveSnapshot };
 
 /**
  * 一条记忆、一条留底：就是核心的类型（面板从这里引）。是谁写的、谁最后改的、留底的「谁动的」（changedBy）
- * 是 MemoryActor：assistant 洛璃在回复里、curate 切段时的整理（ADR-0026）、panel 面板
+ * 是 MemoryActor：assistant 洛璃在回复里、curate 切段时的整理（ADR-0026）、panel 面板、`plugin:<插件名>` 插件经
+ * ctx.memories 新增的（ADR-0030；插件只能新增，所以不会是留底的 changedBy）
  */
 export type { Memory, MemoryActor, MemoryBackup };
 

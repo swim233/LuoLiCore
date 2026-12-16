@@ -384,8 +384,19 @@ export type Settings = {
   exclusive<T>(
     task: (define: (plugin: readonly PluginSettingDefinition[]) => DefineResult) => Promise<T>,
   ): Promise<T>;
-  /** 此刻原样留着的部分（启动时打提示用） */
+  /** 此刻原样留着的部分（启动时打提示用，面板列出留着的设置） */
   kept(): KeptSettings;
+  /**
+   * 删掉原样留着的一处（ADR-0030，面板删留着的设置）：block 是块名（最外层等着认领的是 undefined），keys 是要删的
+   * 键（不给时这一处留着的全删）。只动留着的部分：给的键里不是留着的不管，生效的项删不了。排在修改的那一串里，
+   * 删完整份写回；写失败抛 SettingsWriteError，内存里的不变。删了的返回 true 并通知 subscribeKept 的订阅者；
+   * 一个都没删到时返回 false，什么都不做
+   */
+  forget(target: { block?: string; keys?: readonly string[] }): Promise<boolean>;
+  /**
+   * 订阅留着的部分被删（forget 删成以后，在修改的那一串里调用；订阅者自己处理出错）。返回取消订阅的函数
+   */
+  subscribeKept(listener: () => void): () => void;
   /**
    * 登记一个生效的步骤（ADR-0030：插件按新的配置重新安装）：每次有变化的修改在写好设置文件、换好内存以后、
    * 副作用生效以前调用，等它做完。给出问题时这次修改作废：设置文件和内存改回去，准备好的副作用放弃，回这些问题
@@ -491,6 +502,7 @@ export function createSettings({
     Object.entries(file).flatMap(([key, value]) => (catalog.get(key) ? [[key, value]] : [])),
   );
   const listeners = new Set<(change: SettingsChange) => void>();
+  const keptListeners = new Set<() => void>();
   const effects: SettingsEffect[] = [];
   const checks: SettingsCheck[] = [];
   const appliers: SettingsApplier[] = [];
@@ -686,6 +698,66 @@ export function createSettings({
     return { ok: true, change };
   }
 
+  /** 删掉留着的一处（见 Settings 的 forget）；在修改的那一串里 */
+  async function forgetKept({
+    block,
+    keys,
+  }: {
+    block?: string;
+    keys?: readonly string[];
+  }): Promise<boolean> {
+    const wanted = keys === undefined ? undefined : new Set(keys);
+    const drop = (entries: Readonly<Record<string, unknown>>) => {
+      const rest = Object.entries(entries).filter(([name]) => wanted && !wanted.has(name));
+      return { rest: Object.fromEntries(rest), removed: Object.keys(entries).length - rest.length };
+    };
+    let removed = 0;
+    let next: KeptSettings;
+    if (block === undefined) {
+      const { rest, removed: count } = drop(kept.top ?? {});
+      removed = count;
+      next = {
+        blocks: kept.blocks,
+        keys: kept.keys,
+        ...(Object.keys(rest).length > 0 ? { top: rest } : {}),
+      };
+    } else if (kept.blocks.some(([name]) => name === block)) {
+      const blocks = kept.blocks.flatMap(([name, entries]) => {
+        if (name !== block) return [[name, entries] as const];
+        const { rest, removed: count } = drop(entries);
+        removed = count;
+        return Object.keys(rest).length > 0 ? [[name, rest] as const] : [];
+      });
+      next = { ...kept, blocks };
+    } else {
+      const entries = kept.keys.get(block);
+      if (!entries) return false;
+      const { rest, removed: count } = drop(entries);
+      removed = count;
+      const map = new Map(kept.keys);
+      if (Object.keys(rest).length > 0) map.set(block, rest);
+      else map.delete(block);
+      next = { ...kept, keys: map };
+    }
+    if (removed === 0) return false;
+    const nextLayout = layoutOf(next);
+    try {
+      await write(path, Object.fromEntries(saved), nextLayout);
+    } catch (error) {
+      throw new SettingsWriteError(error);
+    }
+    kept = next;
+    layout = nextLayout;
+    for (const listener of keptListeners) {
+      try {
+        listener();
+      } catch {
+        // 订阅者自己处理出错
+      }
+    }
+    return true;
+  }
+
   /** 换定义（见 Settings 的 define）；在修改的那一串里 */
   function redefine(plugin: readonly PluginSettingDefinition[]): DefineResult {
     const nextCatalog = createCatalog(plugin);
@@ -846,6 +918,15 @@ export function createSettings({
       return run;
     },
     kept: () => kept,
+    forget(target) {
+      const run = queue.then(() => forgetKept(target));
+      queue = run.catch(() => {});
+      return run;
+    },
+    subscribeKept(listener) {
+      keptListeners.add(listener);
+      return () => keptListeners.delete(listener);
+    },
     addApplier(applier) {
       appliers.push(applier);
       return () => {

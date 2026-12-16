@@ -252,12 +252,17 @@ export function layoutIssueLine(issue: LayoutIssue): string {
   }
 }
 
-/** 启动时打到终端的行：每个没找到的插件留着的块一行（只说几项，不带键和值） */
-export function keptBlockNotices(kept: KeptSettings): string[] {
-  return kept.blocks.map(
-    ([plugin, block]) =>
-      `设置文件中保留了未安装插件 ${plugin} 的 ${Object.keys(block).length} 项设置`,
-  );
+/**
+ * 启动时打到终端的行：每个没找到的插件留着的块一行（只说几项，不带键和值）。loadFailed：加载失败的插件名，它们的块
+ * 说加载失败，不说未安装
+ */
+export function keptBlockNotices(kept: KeptSettings, loadFailed: readonly string[] = []): string[] {
+  return kept.blocks.map(([plugin, block]) => {
+    const count = Object.keys(block).length;
+    return loadFailed.includes(plugin)
+      ? `设置文件中保留了加载失败的插件 ${plugin} 的 ${count} 项设置`
+      : `设置文件中保留了未安装插件 ${plugin} 的 ${count} 项设置`;
+  });
 }
 
 /**

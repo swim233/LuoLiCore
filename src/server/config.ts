@@ -125,6 +125,7 @@ export function loadServerConfig(
     startupNames?: readonly string[];
     pluginSettings?: readonly PluginSettingDefinition[];
     plugins?: readonly string[];
+    loadFailed?: readonly string[];
     rollbackFailed?: (error: unknown) => void;
   } = {},
 ): ParsedServerConfig {
@@ -153,6 +154,7 @@ export function parseServerConfig(
     startupNames = [],
     pluginSettings = [],
     plugins,
+    loadFailed = [],
     builtinDir = builtinPromptsDir,
     rollbackFailed,
   }: {
@@ -161,6 +163,8 @@ export function parseServerConfig(
     startupNames?: readonly string[];
     pluginSettings?: readonly PluginSettingDefinition[];
     plugins?: readonly string[];
+    /** 加载失败的插件名（启动时没找到的插件的块，是这些插件的说加载失败，不说未安装） */
+    loadFailed?: readonly string[];
     builtinDir?: string;
     /** 修改作废、改回设置文件时写失败（记日志用，见 Settings 的 addApplier） */
     rollbackFailed?: (error: unknown) => void;
@@ -294,7 +298,7 @@ export function parseServerConfig(
     config,
     settings,
     startup,
-    notices: keptBlockNotices(split?.kept ?? noKept),
+    notices: keptBlockNotices(split?.kept ?? noKept, loadFailed),
     migrate: (split?.legacy.length ?? 0) > 0,
   };
 }

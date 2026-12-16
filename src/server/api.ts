@@ -25,6 +25,7 @@ import type {
   PromptSaveError,
   PromptsResponse,
   SettingProblemItem,
+  SettingsKeptDeleteResponse,
   SettingsPatchError,
   SettingsPatchResponse,
   SettingsResponse,
@@ -38,6 +39,7 @@ import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.j
 import type { ConnectionTest } from './settings/connection.js';
 import type { Probe, ProbeTarget } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
+import type { PluginRows } from './settings/plugins-view.js';
 import { modelOptionsOf } from './settings/runtime.js';
 import {
   SettingsApplyError,
@@ -288,8 +290,15 @@ export type SettingsApi = {
   names: () => Promise<TelegramNames | undefined>;
   /** 插件的设置项的状态（插件安装时报的，ADR-0025、ADR-0030；PATCH 的返回带上） */
   statuses?: PluginStatuses;
-  /** 当前的设置：PATCH 改它；改成以后 settings 事件由它的订阅者推。测试连接只看不存 */
-  current: Pick<Settings, 'update' | 'preview' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>;
+  /**
+   * 当前的设置：PATCH 改它，DELETE /settings/kept 删它留着的；改成以后 settings 事件由它的订阅者推。测试连接只看不存
+   */
+  current: Pick<
+    Settings,
+    'update' | 'preview' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog' | 'forget'
+  >;
+  /** 插件、留着的设置（ADR-0030，见 pluginRows）：不给时 DELETE /settings/kept 回 404 */
+  plugins?: () => PluginRows;
   /** 测试连接：拿这三样发一次最小的请求 */
   test: ConnectionTest;
   /** 测试凭据（ADR-0023）：不给时 POST /settings/probe 回 404 */
@@ -304,6 +313,28 @@ export const maxSettingsBody = 64 * 1024;
 const settingsBodyShape = '请求体有误，应为 { "values": { 名称: 值 } }';
 
 const probeBodyShape = '请求体有误，应为 { "service" 或 "tool": 名称, "values": { 名称: 值 } }';
+
+const keptBodyShape = '请求体有误，应为 { "block": 块名, "keys": [键名] }';
+
+/**
+ * 删留着的设置的请求体：block 不写或是字符串，keys 不写或是不空的字符串数组（去重）；不是这样时 undefined
+ */
+function keptTargetOf(
+  body: Record<string, unknown>,
+): { block?: string; keys?: string[] } | undefined {
+  const { block, keys } = body;
+  if (block !== undefined && typeof block !== 'string') return undefined;
+  if (
+    keys !== undefined &&
+    (!Array.isArray(keys) || keys.length === 0 || keys.some((key) => typeof key !== 'string'))
+  ) {
+    return undefined;
+  }
+  return {
+    ...(block === undefined ? {} : { block }),
+    ...(keys === undefined ? {} : { keys: [...new Set(keys as string[])] }),
+  };
+}
 
 /** 测试连接能送的三项 */
 const connectionNames = ['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL'] as const;
@@ -332,9 +363,11 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  *   记一行 settings.test：通没通、用了多久、状态码或错误的类别；不记地址、模型、值
  * - POST  /settings/probe  SettingsProbeRequest → SettingsProbeResponse（测试凭据，ADR-0023），见 types.ts。
  *   测了的记一行 settings.probe：目标是服务还是工具、名字、通没通、用了多久、状态码或错误的类别；不记值
+ * - DELETE /settings/kept  SettingsKeptDeleteRequest → SettingsKeptDeleteResponse（删留着的设置，ADR-0030），见
+ *   types.ts。删成了记一行 settings.kept_removed：块名、删了的键名，不记值
  */
 export function settingsRoutes(
-  { read, names, statuses, current, test, probe, closing }: SettingsApi,
+  { read, names, statuses, current, plugins, test, probe, closing }: SettingsApi,
   logger: Logger,
 ) {
   const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -393,6 +426,41 @@ export function settingsRoutes(
       return c.json<SettingsPatchResponse>({
         items: settingItems(current, await names(), statuses),
       });
+    })
+    .delete('/settings/kept', tooLarge, async (c) => {
+      if (!plugins) return c.json<ErrorResponse>({ error: '未找到' }, 404);
+      if (closing()) return leaving(c);
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        body = undefined;
+      }
+      const target = isObject(body) ? keptTargetOf(body) : undefined;
+      if (!target) return c.json<ErrorResponse>({ error: keptBodyShape }, 400);
+      if (closing()) return leaving(c);
+      // 只删列出来的那一处里列出来的键（表里有的、没在运行的插件要用的不在里面）
+      const row = plugins().kept.find((entry) => entry.block === target.block);
+      const keys = target.keys ?? row?.keys ?? [];
+      if (!row || keys.length === 0 || keys.some((key) => !row.keys.includes(key))) {
+        return c.json<ErrorResponse>({ error: '未找到这项保留的设置' }, 404);
+      }
+      let removed: boolean;
+      try {
+        removed = await current.forget({
+          ...(target.block === undefined ? {} : { block: target.block }),
+          keys,
+        });
+      } catch (error) {
+        if (error instanceof SettingsWriteError) {
+          logger.error({ error: error.message }, 'settings.write_failed');
+          return c.json<ErrorResponse>({ error: '未删除：设置文件写入失败' }, 500);
+        }
+        throw error;
+      }
+      if (!removed) return c.json<ErrorResponse>({ error: '未找到这项保留的设置' }, 404);
+      logger.info({ block: target.block, keys }, 'settings.kept_removed');
+      return c.json<SettingsKeptDeleteResponse>({ kept: plugins().kept });
     })
     .post('/settings/test', tooLarge, async (c) => {
       if (closing()) return leaving(c);

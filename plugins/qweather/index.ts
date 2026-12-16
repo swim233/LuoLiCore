@@ -102,7 +102,7 @@ export const Config = z
       fileEnv: 'QWEATHER_PRIVATE_KEY_FILE',
     }),
   })
-  .meta({ title: '和风天气' });
+  .meta({ title: '和风天气', description: '经和风天气查询实时天气、预报与天气预警。' });
 
 export const inject = ['services'];
 

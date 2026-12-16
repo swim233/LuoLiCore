@@ -70,6 +70,7 @@ import {
 } from './settings/runtime.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import type { HostExtensions } from './plugin-host/extensions.js';
+import type { PluginRows } from './settings/plugins-view.js';
 import type { Settings } from './settings/settings.js';
 import {
   describeServices,
@@ -278,6 +279,12 @@ export async function testService({
     probeTimeoutMs?: number;
     /** 插件的设置项的状态（插件经 ctx.statuses 报的，ADR-0030） */
     statuses?: PluginStatuses;
+    /**
+     * 插件、留着的设置（ADR-0030，见 pluginRows）：给了时 GET、settings 事件里有这两样，能删留着的设置（照服务的接法）
+     */
+    plugins?: () => PluginRows;
+    /** 订阅「有插件进入安装中」（宿主的 onInstalling，ADR-0030）：给了时那一刻推一次 settings 事件 */
+    installing?: (listener: () => void) => () => void;
   };
 } = {}) {
   const { logger, entries } = recordingLogger();
@@ -583,6 +590,8 @@ export async function testService({
       telegram: telegram !== undefined,
       ...(toolbox ? { tools: toolRows, services: serviceRows } : {}),
       ...(settings.statuses ? { statuses: settings.statuses } : {}),
+      ...(settings.plugins ? { plugins: settings.plugins } : {}),
+      ...(settings.installing ? { installing: settings.installing } : {}),
       logger,
     });
   }
@@ -628,10 +637,12 @@ export async function testService({
               }
             : {}),
           ...(settings.statuses ? { statuses: settings.statuses } : {}),
+          ...(settings.plugins ? { plugins: settings.plugins } : {}),
         }),
       names,
       ...(settings.statuses ? { statuses: settings.statuses } : {}),
       current: settings.current,
+      ...(settings.plugins ? { plugins: settings.plugins } : {}),
       // 测试连接不经请求记录
       test: createConnectionTest({
         secrets: secretSet,

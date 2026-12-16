@@ -66,6 +66,7 @@ import {
   telegramNames,
   toolUsage,
 } from './settings/view.js';
+import { pluginRows } from './settings/plugins-view.js';
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
@@ -168,6 +169,8 @@ const host = createPluginHost({
   feeds: () => feeds,
   logger: pluginLogger,
   report: (line) => console.error(redact(line)),
+  // 安装失败、加载失败的原因给面板之前同样抹掉（redact 在下面才建好，用到时再取）
+  redact: (text) => redact(text),
   coreToolNames,
   core: coreAccess,
   telegram: () => pluginTelegram.bot,
@@ -183,6 +186,7 @@ const parsed = loadServerConfig(process.env, {
     ...toolSwitchDefinitions(coreCatalog.catalog.switches),
   ],
   plugins: host.names(),
+  loadFailed: host.loadFailed(),
   rollbackFailed: (error) =>
     logger.error({ error: redact((error as Error).message) }, 'settings.rollback_write_failed'),
 });
@@ -397,6 +401,8 @@ const toolRows = () =>
     skipped: toolkit.toolbox().skippedTools(),
     enabled: toolkit.toolbox().toolEnabled,
   });
+// 插件和设置文件里留着的（ADR-0030）：每次取此刻的
+const pluginsNow = () => pluginRows({ host, settings });
 const serviceRows = () =>
   describeServices({
     plugins: toolkit.plugins(),
@@ -538,6 +544,8 @@ if (events) {
     tools: toolRows,
     services: serviceRows,
     statuses: host.statuses,
+    plugins: pluginsNow,
+    installing: host.onInstalling,
     logger,
   });
 }
@@ -562,6 +570,7 @@ host.onChange(async () => {
     items: settingItems(settings, await names(), host.statuses),
     tools: toolRows(),
     services: serviceRows(),
+    ...pluginsNow(),
   });
 });
 // 头像（面板用）：只在开着网页服务时有（记在 web.db 里）。Telegram 前端见到群、人时报告给它，它照规矩排队去取，
@@ -706,10 +715,12 @@ if (config.web && events && views) {
             }),
           monitorTasks: () => monitorTaskCounts(storage, logger),
           statuses: host.statuses,
+          plugins: pluginsNow,
         }),
       names,
       statuses: host.statuses,
       current: settings,
+      plugins: pluginsNow,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
       // 测试凭据（ADR-0023）：服务照送来的凭据临时准备一个，经服务层请求它声明的测试接口；工具调它声明的 run

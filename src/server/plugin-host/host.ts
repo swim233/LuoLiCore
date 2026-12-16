@@ -82,7 +82,8 @@ const maxStatusChars = 100;
 type PluginConfig = Record<string, string | number | boolean>;
 
 /** 插件从哪来：仓库的 plugins/（默认安装）、数据目录的 plugins/（默认不装，能重新加载） */
-type Source = 'repo' | 'data';
+export type PluginSource = 'repo' | 'data';
+type Source = PluginSource;
 
 /** 找到的一个插件 */
 type Entry = { name: string; dir: string; source: Source; module: PluginModule };
@@ -122,6 +123,38 @@ type StatusRecord = { install: Install; setting: string; text: string };
 /** 安装的结果：失败时 reason 是给人看的一句原因，timedOut 是超时 */
 type InstallOutcome = { ok: true } | { ok: false; reason: string; timedOut: boolean };
 
+/**
+ * 一个插件此刻的状态（设置的接口里的「插件」，ADR-0030）：运行中（apply 做完、没在重新安装）、安装中（正在安装、
+ * 按新的配置重新安装、重新加载）、未安装（「已安装」关着，或开着但还没装）、加载失败（导入失败、导出不对、
+ * 和别的插件冲突等，没进表）、安装失败（「已安装」开着，上一次安装失败、超时）
+ */
+export type PluginStatus =
+  'running' | 'installing' | 'not-installed' | 'load-failed' | 'install-failed';
+
+/** 一个插件此刻的情况（见 PluginHost 的 states） */
+export type PluginState = {
+  /** 插件名；加载失败、读不到插件名的是目录名 */
+  name: string;
+  /** 来源和目录名，如 repo/fetch、data/demo：加载失败的插件可能和别的插件同名，靠它区分 */
+  id: string;
+  source: PluginSource;
+  status: PluginStatus;
+  /** 加载失败、安装失败的原因：同终端那一行冒号后面的部分（超时是「安装超时（1 分钟）」） */
+  reason?: string;
+  /** Config 顶层的 .meta() 里的 title、description；没写的不给，加载失败的没有 */
+  title?: string;
+  description?: string;
+  /** Config 推出的凭据、设置项的名字（照声明的次序）；加载失败的是空的 */
+  settings: string[];
+  /** 正在运行时：它此刻注册着的工具、服务（名字），生效的指令（名字和说明），inject 里写的核心服务的模块 */
+  registered?: {
+    tools: string[];
+    services: string[];
+    commands: Array<{ name: string; description: string }>;
+    modules: string[];
+  };
+};
+
 export type PluginHost = {
   /** cordis 的根 Context */
   readonly root: Context;
@@ -155,6 +188,13 @@ export type PluginHost = {
   readonly statuses: PluginStatuses;
   /** 插件注册的指令（Telegram、CLI 用，见 commands.ts） */
   readonly commands: PluginCommands;
+  /**
+   * 每个插件此刻的情况（设置的接口用）：找到的和加载失败的，照插件的次序（仓库的在前、数据目录的在后，各自照插件名，
+   * 同名的照目录名）
+   */
+  states(): PluginState[];
+  /** 加载失败的插件名（读不到插件名的是目录名） */
+  loadFailed(): string[];
   /** 回复前的钩子、事件、定时器（见 extensions.ts）：会话管理、任务服务、退出时用 */
   readonly extensions: HostExtensions;
   /**
@@ -164,6 +204,11 @@ export type PluginHost = {
   reloadDir(dir: string): Promise<void>;
   /** 插件注册的东西变了（安装、卸载、重新安装）：合在一起通知一次 */
   onChange(listener: () => void | Promise<void>): () => void;
+  /**
+   * 有插件进入「安装中」（开始安装、按新的配置重新安装、重新加载）：合在一起通知一次，到时已经都装完了就不通知（装完的
+   * 由 onChange 通知）。只给面板看状态用：这时不重建工具箱（插件撤到一半，工具不全）。listener 出错只记日志
+   */
+  onInstalling(listener: () => void): () => void;
   /** 等已经排上的安装、卸载和通知都做完（测试用） */
   settled(): Promise<void>;
   /** 退出：卸载全部插件 */
@@ -178,6 +223,7 @@ export function createPluginHost({
   feeds,
   logger,
   report,
+  redact = (text) => text,
   coreToolNames,
   importer = defaultImporter,
   timing = {},
@@ -201,6 +247,11 @@ export function createPluginHost({
   logger: Logger;
   /** 打到 stderr 的一行 */
   report: (line: string) => void;
+  /**
+   * 抹掉密钥（同打到终端的那一份）：安装失败、加载失败的原因给面板（读设置的接口、settings 事件、改设置的返回）之前
+   * 先过它。插件抛的错里可能带着它自己的凭据。不给时原样
+   */
+  redact?: (text: string) => string;
   /** 核心服务自己的工具名（插件的工具不能和它们重名） */
   coreToolNames: readonly string[];
   importer?: Importer;
@@ -237,6 +288,10 @@ export function createPluginHost({
   const listeners = new Set<() => void | Promise<void>>();
   /** 正在按新的代码重新加载的插件：这期间调它的工具的，等做完再转给新的一份 */
   const pending = new Map<string, Promise<void>>();
+  /** 加载失败的插件目录（启动时找到的、运行中放进数据目录的）：目录 → 名字（读不到时是目录名）、来源、原因 */
+  const loadFailures = new Map<string, { name: string; source: Source; reason: string }>();
+  /** 上一次安装失败、超时的原因（按插件名；装上了就去掉） */
+  const installFailures = new Map<string, string>();
   /** 数据目录的插件导入时的版本号（每次导入一个新的，整个插件目录重新求值） */
   let version = 0;
   /** 开始退出了：不再重新加载 */
@@ -270,6 +325,24 @@ export function createPluginHost({
           }
         }
       });
+    }, 0);
+  }
+
+  // ─── 通知：有插件进入「安装中」 ───
+  const installingListeners = new Set<() => void>();
+  let installingScheduled: NodeJS.Timeout | undefined;
+  function installing(): void {
+    if (installingScheduled || closed) return;
+    installingScheduled = setTimeout(() => {
+      installingScheduled = undefined;
+      if (!names().some((name) => statusOf(name).status === 'installing')) return;
+      for (const listener of installingListeners) {
+        try {
+          listener();
+        } catch (error) {
+          logger.error({ error: oneLine(error) }, 'plugins.listener_failed');
+        }
+      }
     }, 0);
   }
 
@@ -644,9 +717,10 @@ export function createPluginHost({
 
   async function discover(): Promise<string[]> {
     const lines: string[] = [];
-    const fail = (label: string, error: string) => {
+    const fail = (label: string, error: string, dir: string, source: Source) => {
       lines.push(`插件 ${label} 加载失败：${error}`);
       logger.error({ plugin: label, error }, 'plugins.load_failed');
+      loadFailures.set(dir, { name: label, source, reason: error });
     };
     const found: Array<[string, Source]> = [
       ...dirs.map((dir): [string, Source] => [dir, 'repo']),
@@ -655,13 +729,13 @@ export function createPluginHost({
     for (const [pluginDir, source] of found) {
       const imported = await load(pluginDir, source);
       if (!imported.ok) {
-        fail(basename(pluginDir), imported.error);
+        fail(basename(pluginDir), imported.error, pluginDir, source);
         continue;
       }
       const { module } = imported;
       const problem = conflictOf(module, pluginDir);
       if (problem) {
-        fail(module.name, problem);
+        fail(module.name, problem, pluginDir, source);
         continue;
       }
       entries.set(module.name, { name: module.name, dir: pluginDir, source, module });
@@ -772,11 +846,14 @@ export function createPluginHost({
       ready: false,
     };
     installs.set(name, record);
+    installing();
     fiberInstall.set(fiber, record);
     const settling = settle(record);
     record.settling = settling;
     const outcome = await settling;
     delete record.settling;
+    if (outcome.ok) installFailures.delete(name);
+    else installFailures.set(name, outcome.reason);
     if (!outcome.ok) abandon(record);
     else if (!record.dead) {
       record.ready = true;
@@ -822,6 +899,7 @@ export function createPluginHost({
     // update 一开始就撤掉原来注册的：在这之前标成正在重新安装（撤销、重新注册时不通知，调它的工具的等装好）
     let finish = () => {};
     record.settling = new Promise<void>((resolve) => (finish = resolve));
+    installing();
     let outcome: InstallOutcome;
     try {
       // 配置不合 Config 时 cordis 直接拒绝，插件照原来的配置运行着
@@ -903,7 +981,7 @@ export function createPluginHost({
   /** 改设置没成功时写在那一项上的原因 */
   const rollbackProblem = (name: string, reason: string): UpdateProblem => ({
     name,
-    problem: { code: 'config', text: `插件设置更新失败，已回滚：${reason}` },
+    problem: { code: 'config', text: `插件设置更新失败，已回滚：${redact(reason)}` },
   });
 
   const applier: SettingsApplier = (change) =>
@@ -983,6 +1061,7 @@ export function createPluginHost({
   async function remove(entry: Entry, redefine: () => void): Promise<void> {
     await uninstall(entry.name);
     entries.delete(entry.name);
+    installFailures.delete(entry.name);
     redefine();
     changed();
     logger.info({ plugin: entry.name }, 'plugins.removed');
@@ -998,8 +1077,13 @@ export function createPluginHost({
       } else {
         report(`插件 ${name} 加载失败：${reason}`);
         logger.error({ plugin: name, error: reason }, 'plugins.load_failed');
+        // 面板的插件清单里多一个加载失败的
+        loadFailures.set(dir, { name, source: 'data', reason });
+        changed();
       }
     };
+    // 原来加载失败的目录：这次删掉了、加载成了，都不再算（加载又失败的在 keepOld 里记上新的原因）
+    if (loadFailures.delete(dir)) changed();
     if (!existsSync(dir) || !findEntry(dir)) {
       if (before) await remove(before, redefine);
       return;
@@ -1051,6 +1135,7 @@ export function createPluginHost({
     let finish = () => {};
     const done = new Promise<void>((resolve) => (finish = resolve));
     pending.set(name, done);
+    installing();
     // 撤销原来那一份注册的东西时不通知（工具箱不照装到一半的样子重建），做完一起通知
     record.settling = done;
     try {
@@ -1071,6 +1156,70 @@ export function createPluginHost({
       pending.delete(name);
       finish();
     }
+  }
+
+  /** 一个找到的插件此刻的状态（见 PluginStatus） */
+  function statusOf(name: string): { status: PluginStatus; reason?: string } {
+    const record = installs.get(name);
+    if (pending.has(name)) return { status: 'installing' };
+    if (record && alive(record)) {
+      return { status: record.ready && !record.settling ? 'running' : 'installing' };
+    }
+    const failure = installFailures.get(name);
+    if (isInstalled(name) && failure !== undefined) {
+      return { status: 'install-failed', reason: failure };
+    }
+    return { status: 'not-installed' };
+  }
+
+  /** 见 PluginHost 的 states */
+  function states(): PluginState[] {
+    const commands = commandTable.commands.list();
+    const found = [...entries.values()].map((entry): PluginState => {
+      const { name, dir, source, module } = entry;
+      const { declaration } = module;
+      const { status, reason } = statusOf(name);
+      const view = status === 'running' ? viewOf(name) : undefined;
+      return {
+        name,
+        id: `${source}/${basename(dir)}`,
+        source,
+        status,
+        ...(reason === undefined ? {} : { reason: redact(reason) }),
+        ...(declaration.title !== undefined ? { title: declaration.title } : {}),
+        ...(declaration.summary !== undefined ? { description: declaration.summary } : {}),
+        settings: [...declaration.keys],
+        ...(view
+          ? {
+              registered: {
+                tools: view.tools.map((tool) => tool.name),
+                services: view.services.map((service) => service.name),
+                commands: commands
+                  .filter((command) => command.plugin === name)
+                  .map(({ name: command, description }) => ({ name: command, description })),
+                modules: (module.component.inject ?? []).filter((item) =>
+                  (coreModuleNames as readonly string[]).includes(item),
+                ),
+              },
+            }
+          : {}),
+      };
+    });
+    const failed = [...loadFailures].map(([dir, { name, source, reason }]): PluginState => ({
+      name,
+      id: `${source}/${basename(dir)}`,
+      source,
+      status: 'load-failed',
+      reason: redact(reason),
+      settings: [],
+    }));
+    const rank = (state: PluginState) => (state.source === 'repo' ? 0 : 1);
+    return [...found, ...failed].sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
   }
 
   /** 见 PluginHost 的 reloadDir：排在设置的修改那一串里，再排进宿主自己的那一串 */
@@ -1124,7 +1273,13 @@ export function createPluginHost({
     reloadDir,
     statuses,
     commands: commandTable.commands,
+    states,
+    loadFailed: () => [...loadFailures.values()].map(({ name }) => name),
     extensions,
+    onInstalling(listener) {
+      installingListeners.add(listener);
+      return () => installingListeners.delete(listener);
+    },
     onChange(listener) {
       listeners.add(listener);
       // 登记得晚（插件已经开始安装）时补一次通知，不漏掉登记之前装好的
@@ -1153,6 +1308,8 @@ export function createPluginHost({
       await Promise.all(installed().map((name) => uninstall(name)));
       if (scheduled) clearTimeout(scheduled);
       scheduled = undefined;
+      if (installingScheduled) clearTimeout(installingScheduled);
+      installingScheduled = undefined;
       await chain;
     },
   };

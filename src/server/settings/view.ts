@@ -17,6 +17,7 @@ import type {
   StartupItem,
 } from '../types.js';
 import { defaultFor, definitionOf, isMultiline, type SettingDefinition } from './definitions.js';
+import type { PluginRows } from './plugins-view.js';
 import type { PluginSettingState, Settings, SettingState } from './settings.js';
 
 // GET /api/settings 的内容（ADR-0016）：各项设置的值和来历（密钥只给有没有设置），只读的启动项，
@@ -250,6 +251,7 @@ export async function settingsResponse({
   descriptions,
   monitorTasks,
   statuses,
+  plugins,
 }: {
   settings: Settings;
   startup: readonly StartupItem[];
@@ -269,6 +271,8 @@ export async function settingsResponse({
   monitorTasks?: () => Promise<ReadonlyMap<string, number> | undefined>;
   /** 插件的设置项的状态（插件经 ctx.statuses 报的，ADR-0030） */
   statuses?: PluginStatuses;
+  /** 插件、留着的设置（见 pluginRows，ADR-0030）；不给时没有这两样 */
+  plugins?: () => PluginRows;
 }): Promise<SettingsResponse> {
   const known = await names();
   const used = await usage?.();
@@ -289,6 +293,7 @@ export async function settingsResponse({
     services: services().map((row) =>
       counts ? { ...row, monitorTasks: counts.get(row.name) ?? 0 } : row,
     ),
+    ...plugins?.(),
   };
 }
 
