@@ -20,7 +20,7 @@ import { PEOPLE, UIDS, imgPart, loadData } from './seed';
 import { toast } from '../state/ui';
 import { WEB_AUTHOR, devUi } from './demo-state';
 import type { Dataset } from './demo-state';
-import { presetHour } from './today-preset';
+import { presetNow } from './today-preset';
 import type { TodayPreset } from './today-preset';
 import { devClock } from '../lib/dev-slot';
 import { resetChatState } from '../widgets/chat/chatState';
@@ -447,10 +447,10 @@ export const ACTIONS: Record<string, () => void> = {
     toast('删掉了' + victims.map((c) => '「' + c.title + '」').join(''));
   },
 };
-/* 今日概况换数据档位：固定的每小时回复数和「现在是几点」一起换（汇总推出去以后卡片、全屏跟着变），之后模拟的回复再触发时档位不变 */
+/* 今日概况换数据档位：固定的每小时回复数和「现在是几点几分」一起换（汇总推出去以后卡片、全屏跟着变），之后模拟的回复再触发时档位不变 */
 export function setTodayPreset(p: TodayPreset) {
   devUi.set({ today: p });
-  devClock.hour = presetHour(p);
+  devClock.now = presetNow(p);
   server.pushToday();
 }
 /* 与核心服务的连接（演示控制）：ok 正常；down 中断，点「立即重连」还是断着；back 中断，但「立即重连」能连上；

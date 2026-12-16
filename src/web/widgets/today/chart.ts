@@ -1,6 +1,7 @@
 /* 今日概况里每小时回复数的画法。全是纯函数，不碰 DOM：输入是 24 项的每小时回复数、现在是几点、图的实际大小（CSS 像素），
-   输出是画图要用的坐标和路径。画图的组件只管把它们摆出来：全屏里带刻度的曲线图（DayChart.tsx，dayChartGeometry）和桌面卡片里的柱子图（CardChart.tsx，同一套刻度加 hourBars）。
-   两种图都是跟着实际大小画的：1 个单位就是 1 个 CSS 像素，字和线宽不会跟着图拉伸；点就是每一小时真的回复数，不抹平。 */
+   输出是画图要用的坐标和路径。画图的组件只管把它们摆出来：全屏里带刻度的曲线图（DayChart.tsx，dayChartGeometry）。
+   桌面卡片里的竖条图用每 5 分钟的回复数，自己的一套在 ticks.ts，纵轴的刻度（axisTop、axisGutter、dashFit）和这里共用。
+   图是跟着实际大小画的：1 个单位就是 1 个 CSS 像素，字和线宽不会跟着图拉伸；点就是每一小时真的回复数，不抹平。 */
 
 export interface Pt {
   x: number;
@@ -86,17 +87,11 @@ export function nowTag(hoursIn: readonly number[], nowIn: number): string | null
 }
 
 /* ---------- 全屏：带刻度的图 ---------- */
-/** 图里四周留的空（CSS 像素）：左边是纵轴的数字，上面放右上角的小标签，下面是钟点的刻度 */
-export interface DayPad {
-  l: number;
-  r: number;
-  t: number;
-  b: number;
-}
-export const DAY_PAD: DayPad = { l: 36, r: 8, t: 36, b: 26 };
+/** 全屏的图里四周留的空（CSS 像素）：左边是纵轴的数字，上面放右上角的小标签，下面是钟点的刻度 */
+export const DAY_PAD = { l: 36, r: 8, t: 36, b: 26 };
 
 /** 纵轴的数字右对齐在纵轴左边 8 的地方，最宽的那个数（纵轴的顶）的左边缘正好落在图的左边，所以左边留的空随位数变：位数 × 数字宽加 8（11 的字，一位数字宽 6.11，四舍五入取整）。
-    桌面卡片用：字对在卡片的 20 的线上，不像全屏里固定留 36 */
+    桌面卡片的图用（ticks.ts）：字对在卡片的 20 的线上，不像全屏里固定留 36 */
 export const axisGutter = (axisMax: number) =>
   Math.round(String(Math.max(0, Math.round(axisMax))).length * 6.11) + 8;
 
@@ -159,11 +154,10 @@ export function dayChartGeometry(
   nowIn: number,
   width: number,
   height: number,
-  pad: DayPad = DAY_PAD,
 ): DayGeo {
   const hours = normalizeHours(hoursIn);
   const now = clampHour(nowIn);
-  const { l, r, t, b } = pad;
+  const { l, r, t, b } = DAY_PAD;
   const inner = Math.max(1, width - l - r);
   const x = (h: number) => l + inner * (h / 24);
   const base = Math.max(t + 8, height - b);
@@ -203,64 +197,4 @@ export function hourAtX(g: DayGeo, px: number, nowIn: number): number {
   const inner = Math.max(1, g.right - g.left);
   const h = Math.floor(((px - g.left) / inner) * 24);
   return Math.max(0, Math.min(clampHour(nowIn), h));
-}
-
-/* ---------- 桌面卡片：柱子 ---------- */
-/** 柱子占一小时那一格宽的比例，余下的是柱子之间的空 */
-export const BAR_FILL = 0.66;
-/** 有回复的小时，柱子至少这么高（CSS 像素），不然 1 次回复在纵轴 50 次的图里看不见 */
-export const BAR_MIN = 2;
-/** 柱子顶上两个角的圆角半径（CSS 像素） */
-const BAR_R = 2;
-
-export interface Bar {
-  hour: number;
-  v: number;
-  /** 柱子的左边和宽、顶的 y、高（CSS 像素） */
-  x: number;
-  w: number;
-  y: number;
-  h: number;
-  /** 顶上两个角带圆角、底边落在底线上的轮廓 */
-  d: string;
-}
-
-/** 24 根柱子里的前 now + 1 根（每小时一根，只画到现在这一小时）：每根在自己那一格（钟面的一小时，和曲线的点同一个位置）的正中，高度是这一小时真的回复数
-    按纵轴算（顶是 g.axisMax）；一次回复也没有的小时没有柱子；底线的实线画到现在这一格的右边，往后是虚线 */
-export function hourBars(
-  g: DayGeo,
-  hoursIn: readonly number[],
-  nowIn: number,
-): {
-  slot: number;
-  bars: Bar[];
-  baseSolid: { from: number; to: number };
-  baseFuture: { from: number; to: number };
-} {
-  const hours = normalizeHours(hoursIn);
-  const now = clampHour(nowIn);
-  const slot = Math.max(1, g.right - g.left) / 24;
-  const w = Math.max(2, +(slot * BAR_FILL).toFixed(2));
-  const span = g.base - g.top;
-  const bars: Bar[] = [];
-  for (let hour = 0; hour <= now; hour++) {
-    const v = hours[hour];
-    if (v <= 0) continue;
-    const x = g.left + slot * hour + (slot - w) / 2;
-    const h = Math.max(BAR_MIN, (v / g.axisMax) * span);
-    const y = g.base - h;
-    const r = Math.min(BAR_R, w / 2, h);
-    const f = (n: number) => +n.toFixed(2);
-    const d =
-      `M${f(x)} ${f(g.base)}V${f(y + r)}A${r} ${r} 0 0 1 ${f(x + r)} ${f(y)}` +
-      `H${f(x + w - r)}A${r} ${r} 0 0 1 ${f(x + w)} ${f(y + r)}V${f(g.base)}Z`;
-    bars.push({ hour, v, x, w, y, h, d });
-  }
-  const edge = g.left + slot * (now + 1);
-  return {
-    slot,
-    bars,
-    baseSolid: { from: g.left, to: edge },
-    baseFuture: { from: edge, to: g.right },
-  };
 }

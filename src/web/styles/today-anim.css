@@ -1,0 +1,77 @@
+/* ---------- 今日概况的动画：widgets/today/anim/ 和 CardChart.tsx 用到的几条样式 ----------
+   数字 .ta-num：先写一份最终的字（.ta-num-size，看不见，只用来撑宽），数字（.ta-num-live）叠在它上面，靠左，右对齐的数字（data-align='end'）靠右；
+   所以数字空着、位数变了的时候，旁边的东西都不动。滚动期间字是白的、等宽数字、inline-block 由库的 .ll-roll 给。 */
+.ta-num {
+  display: inline-grid;
+}
+.ta-num > * {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+.ta-num-size {
+  visibility: hidden;
+}
+.ta-num-live {
+  justify-self: start;
+}
+.ta-num[data-align='end'] > .ta-num-live {
+  justify-self: end;
+}
+/* token 按用途那一行的数：.tf-use-nums 里直接的 span 是「输入」「输出」两个字的样式（淡、小），数字不要它 */
+.tf-use-nums > .ta-num {
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+}
+.tf-use-nums > .ta-num[data-rolling] {
+  color: var(--ll-white);
+}
+.ta-num[data-rolling] {
+  color: var(--ll-white);
+}
+/* 光圈扩一下（全屏曲线图上「现在」那一点出现时） */
+.ta-ring {
+  fill: none;
+  stroke: var(--ll-lit-hue);
+  stroke-width: 1.5;
+}
+
+/* ---------- 鼠标移进卡片时，过去的竖条一根接一根长高（照以前任务卡片刻度的悬停；数怎么来的见 widgets/today/ticks.ts 里 WAVE_*、liftFactor）----------
+   .w-card[data-lit-in] 是卡片入场（鼠标移进来、键盘焦点进来，触屏点按不算，由 shell/lit.ts 加、去掉）；有回复的竖条（data-up，含「现在」那一根）长高，
+   延迟是各自的 --tk-n（行内写，毫秒）加 80 毫秒，曲线 --ll-lit-ease-out 会冲过头再回来；移走（去掉 data-lit-in）一起缩回，0.5 秒不错开。
+   长到多高是 --tk-k（svg 上写的，一张图一个倍数）：竖条按它从底线往上长，纵轴的横线和数（每条一个 <g data-lift>，--tk-dy 是它离底线的距离，往上为负）
+   和悬停那一格的底按同一个倍数挪，读起来仍对得上；底线、横轴的钟点不动。
+   用 transform（竖条是 scaleY、原点在底，横线和数是 translateY）：不动版面，形变复制时能带上走到一半的值。--tk-slow 是调试用的放慢倍数（地址上的 ?slow=）。 */
+.tc-bar,
+.tc-slot,
+.tc-chart g[data-lift] {
+  transition: transform calc(0.5s * var(--tk-slow, 1)) var(--ll-lit-ease-out);
+}
+.tc-bar,
+.tc-slot {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.w-card[data-lit-in] .tc-bar[data-up] {
+  transition: transform calc(0.6s * var(--tk-slow, 1)) var(--ll-lit-ease-out)
+    calc((var(--tk-n, 0ms) + 80ms) * var(--tk-slow, 1));
+  transform: scaleY(var(--tk-k, 1));
+}
+/* 横线、数和悬停那一格的底不错开：同样晚 80 毫秒起步（比最前面的竖条早到，它们是整体挪），0.6 秒，同一条曲线 */
+.w-card[data-lit-in] .tc-slot,
+.w-card[data-lit-in] .tc-chart g[data-lift] {
+  transition: transform calc(0.6s * var(--tk-slow, 1)) var(--ll-lit-ease-out)
+    calc(80ms * var(--tk-slow, 1));
+}
+.w-card[data-lit-in] .tc-slot {
+  transform: scaleY(var(--tk-k, 1));
+}
+.w-card[data-lit-in] .tc-chart g[data-lift] {
+  transform: translateY(calc(var(--tk-dy, 0px) * (var(--tk-k, 1) - 1)));
+}
+/* 动画关掉：直接到位（app.css 里统一的 0.12 秒过渡不适用） */
+.still .tc-bar,
+.still .tc-slot,
+.still .tc-chart g[data-lift] {
+  transition: none !important;
+}

@@ -1,5 +1,5 @@
 /* ---------- 今日概况的卡片（1 列 × 2 行） ----------
-   标记在 widgets/today/TodayCard.tsx，柱子图在 CardChart.tsx，排行在 card-parts.tsx。
+   标记在 widgets/today/TodayCard.tsx，竖条图在 CardChart.tsx，排行在 TodayRank.tsx。竖条悬停长高的样式在 today-anim.css。
    左右都离卡片边 20，字和图形对在这条线上；排行的行看不见边，底往外多出 10（库的 .ll-row-list）。
    高度放不下的整块、整行藏掉（widgets/today/card-parts.tsx 的 fitHide 标 data-clip），不出滚动条。
    字号：读数 15（卡片标题大一档）、名字和小字 11、12，排行 13。 */
@@ -113,17 +113,9 @@
   display: block;
   overflow: visible;
 }
-/* 柱子：每小时一根；现在这一根亮一档，悬停的那一根最亮，整格有一层淡的底 */
+/* 竖条：颜色、不透明度、光由 CardChart.tsx 按回复数逐根写（数越大越亮，「现在」那一根白，悬停的最亮）；整格的底是淡的一层 */
 .tc-bar {
   fill: var(--ll-lit-hue);
-  fill-opacity: 0.42;
-  transition: fill-opacity 0.12s;
-}
-.tc-bar[data-now] {
-  fill-opacity: 0.8;
-}
-.tc-bar[data-hover] {
-  fill-opacity: 1;
 }
 .tc-slot {
   fill: var(--ll-lit-hue);

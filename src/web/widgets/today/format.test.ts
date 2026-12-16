@@ -3,10 +3,8 @@ import {
   abbrCount,
   cacheRatio,
   dateLine,
-  failRateLine,
   failRatio,
   fmtDuration,
-  pctText,
   purposeRows,
   sharesOf,
 } from './format';
@@ -73,15 +71,6 @@ describe('sharesOf：占比', () => {
   });
 });
 
-describe('pctText', () => {
-  it('一位小数的百分数', () => {
-    expect(pctText(0.0545)).toBe('5.5%');
-    expect(pctText(0.753)).toBe('75.3%');
-    expect(pctText(0)).toBe('0.0%');
-    expect(pctText(NaN)).toBe('0.0%');
-  });
-});
-
 describe('dateLine：栏头里的日期', () => {
   it('月日、星期、服务器的时区', () => {
     expect(dateLine('2026-12-08', 'Asia/Singapore')).toBe(
@@ -101,20 +90,8 @@ describe('cacheRatio、failRatio', () => {
     expect(cacheRatio(150, 200)).toBe(0.75);
     expect(cacheRatio(0, 0)).toBe(0);
     expect(failRatio(3, 52)).toBeCloseTo(3 / 55, 10);
-    expect(pctText(failRatio(3, 52))).toBe('5.5%');
     expect(failRatio(0, 0)).toBe(0);
     expect(failRatio(2, 0)).toBe(1);
-  });
-});
-
-describe('failRateLine：失败格下面那一句', () => {
-  it('有回复或有失败时写失败率，一位小数', () => {
-    expect(failRateLine(3, 50)).toBe('失败率 5.7%');
-    expect(failRateLine(0, 12)).toBe('失败率 0.0%');
-    expect(failRateLine(2, 0)).toBe('失败率 100.0%');
-  });
-  it('今天没有回复也没有失败（0 ÷ 0）：不写', () => {
-    expect(failRateLine(0, 0)).toBeNull();
   });
 });
 

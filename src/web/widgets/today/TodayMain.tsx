@@ -1,19 +1,28 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { Meter, Roll, Stack, Stat, Title } from '@luoli/ui/controls';
+import { Stat, Title } from '@luoli/ui/controls';
 import type { TodaySummary } from '../../model/types';
+import { AnimMeter, AnimStack } from './anim/AnimMeter';
+import { AnimNum } from './anim/AnimNum';
+import { useAnim } from './anim/engine';
 import { DayChart } from './DayChart';
 import { clampHour, normalizeHours } from './chart';
-import { cacheRatio, failRateLine, fmtDuration, purposeRows } from './format';
+import { cacheRatio, failRatio, fmtDuration, purposeRows } from './format';
 
 /* 全屏「今日概况」主栏的内容（栏头和滚动区在 Today.tsx）：从上到下是
    - 八个数字格子（4 列 × 2 行，每格固定高 100）：回复、失败（不是 0 时出错色，下面「失败率 x%」）、输入 token、输出 token、缓存命中（下面一道细条）、
      平均耗时、最长耗时、首段输出；token 写全数、带千分位（卡片里才缩写）；耗时不到 60 秒写「x.x 秒」，更长写「x 分 y 秒」；今天还没有回复时三项耗时写「—」；
    - 「每小时的回复」：嵌进去的一块面，里面是曲线（DayChart.tsx）；
    - 「token 按用途」：一条拼起来的横条（回复、摘要、整理记忆三段，按各自输入加输出占的比例），下面三行：名字、输入和输出各多少、占比。
-   数据（t）是数字滚上来的那一份（形变结束前是 0），info 是服务给的真数据：有没有耗时这类「有没有」的事看 info，免得形变期间先写「—」再换成数。
-   两种宽度：主栏窄了（窗口最窄时）八个格子排成 2 列 × 4 行，免得大数字放不下；样式在 styles/today-full.css。 */
-const num = (v: number) => <Roll value={v} />;
-const dur = (v: number) => <Roll value={v} fmt={fmtDuration} />;
+   两种宽度：主栏窄了（窗口最窄时）八个格子排成 2 列 × 4 行，免得大数字放不下；样式在 styles/today-full.css。
+   数字、横条、图是逐帧走的（入场、更新的动画，见 anim/）：t 是服务给的真数据，入场以前数字的地方空着（占的地方不变），
+   「有没有耗时」这类「有没有」的事照真数据，形变期间不会先写「—」再换成数。
+   读数格的次序：回复、失败、输入、输出、缓存命中、平均耗时、最长耗时、首段输出。 */
+const tokens = (n: number) => Math.round(n).toLocaleString('en-US');
+const pct1 = (v: number) => v.toFixed(1) + '%';
+const depth = (p: number) =>
+  `color-mix(in srgb, var(--ll-meter-c, var(--ll-lit-hue)) ${p}%, transparent)`;
+const SEG_COLORS = [depth(100), depth(58), depth(30)];
+const SWATCH = ['var(--ll-lit-hue)', depth(58), depth(30)];
 
 function Cell({
   label,
@@ -33,42 +42,61 @@ function Cell({
   );
 }
 
-export function TodayMain({
-  t,
-  info,
-  nowHour,
-}: {
-  t: TodaySummary;
-  info: TodaySummary;
-  nowHour: number;
-}) {
+export function TodayMain({ t, nowHour }: { t: TodaySummary; nowHour: number }) {
+  const { tl } = useAnim();
+  const cell = tl.cell.count;
   const hit = cacheRatio(t.cacheReadTokens, t.inputTokens);
-  const failLine = failRateLine(t.failedReplies, t.replies);
-  const timing = info.replyTiming;
-  const first = timing?.firstOutputAverageMs;
+  const hasFail = t.failedReplies + t.replies > 0;
+  const timing = t.replyTiming;
   const rows = purposeRows(t.tokensByPurpose);
-  const swatch = ['var(--ll-lit-hue)', ...[58, 30].map((p) => depth(p))];
   return (
     <div className="tf-body">
       <div className="tf-stats">
-        <Cell label="回复" value={num(t.replies)} />
-        <Cell label="失败" value={num(t.failedReplies)} bad={t.failedReplies > 0}>
-          {failLine && <span className="tf-sub">{failLine}</span>}
+        <Cell label="回复" value={<AnimNum value={t.replies} cue={cell} />} />
+        <Cell
+          label="失败"
+          value={<AnimNum value={t.failedReplies} cue={cell} />}
+          bad={t.failedReplies > 0}
+        >
+          {hasFail && (
+            <span className="tf-sub">
+              <AnimNum
+                value={failRatio(t.failedReplies, t.replies) * 100}
+                fmt={(v) => `失败率 ${pct1(v)}`}
+                cue={cell}
+              />
+            </span>
+          )}
         </Cell>
-        <Cell label="输入 token" value={num(t.inputTokens)} />
-        <Cell label="输出 token" value={num(t.outputTokens)} />
-        <Cell label="缓存命中" value={<Roll value={hit * 100} fmt={(v) => v.toFixed(1) + '%'} />}>
-          <Meter value={hit} label="缓存命中" />
+        <Cell label="输入 token" value={<AnimNum value={t.inputTokens} cue={cell} />} />
+        <Cell label="输出 token" value={<AnimNum value={t.outputTokens} cue={cell} />} />
+        <Cell label="缓存命中" value={<AnimNum value={hit * 100} fmt={pct1} cue={cell} />}>
+          <AnimMeter value={hit} cue={tl.cell.bar} label="缓存命中" />
         </Cell>
         <Cell
           label="平均耗时"
-          value={timing ? dur(t.replyTiming?.averageMs ?? 0) : <span>—</span>}
+          value={
+            timing ? (
+              <AnimNum value={timing.averageMs} fmt={fmtDuration} cue={cell} />
+            ) : (
+              <span>—</span>
+            )
+          }
         />
-        <Cell label="最长耗时" value={timing ? dur(t.replyTiming?.maxMs ?? 0) : <span>—</span>} />
+        <Cell
+          label="最长耗时"
+          value={
+            timing ? <AnimNum value={timing.maxMs} fmt={fmtDuration} cue={cell} /> : <span>—</span>
+          }
+        />
         <Cell
           label="首段输出"
           value={
-            first !== undefined ? dur(t.replyTiming?.firstOutputAverageMs ?? 0) : <span>—</span>
+            timing?.firstOutputAverageMs !== undefined ? (
+              <AnimNum value={timing.firstOutputAverageMs} fmt={fmtDuration} cue={cell} />
+            ) : (
+              <span>—</span>
+            )
           }
         />
       </div>
@@ -79,24 +107,32 @@ export function TodayMain({
       <section className="tf-block" aria-label="token 按用途">
         <Title level="sec">token 按用途</Title>
         <div className="ll-inset">
-          <Stack
-            className="tf-stack"
+          <AnimStack
             label="token 按用途"
-            segments={rows.map((r) => ({ value: r.input + r.output, label: r.label }))}
+            segments={rows.map((r, j) => ({
+              value: r.input + r.output,
+              label: r.label,
+              color: SEG_COLORS[j],
+              seg: tl.use.seg,
+            }))}
           />
           <div className="tf-use">
-            {rows.map((r, i) => (
+            {rows.map((r, j) => (
               <div
                 className="tf-use-row"
                 key={r.key}
-                style={{ '--sw': swatch[i] } as CSSProperties}
+                style={{ '--sw': SWATCH[j] } as CSSProperties}
               >
                 <span className="tf-use-name">{r.label}</span>
                 <span className="tf-use-nums">
-                  <span>输入</span> {r.input.toLocaleString('en-US')} <span>输出</span>{' '}
-                  {r.output.toLocaleString('en-US')}
+                  <span>输入</span>{' '}
+                  <AnimNum value={r.input} fmt={tokens} cue={tl.use.count} align="end" />{' '}
+                  <span>输出</span>{' '}
+                  <AnimNum value={r.output} fmt={tokens} cue={tl.use.count} align="end" />
                 </span>
-                <span className="tf-use-pct">{r.share.toFixed(1)}%</span>
+                <span className="tf-use-pct">
+                  <AnimNum value={r.share} fmt={pct1} cue={tl.use.count} align="end" />
+                </span>
               </div>
             ))}
           </div>
@@ -105,6 +141,3 @@ export function TodayMain({
     </div>
   );
 }
-
-/** 横条里第 n 段那种深浅（部件色掺透明，库的 Stack 默认就是 100、58、30） */
-const depth = (pct: number) => `color-mix(in srgb, var(--ll-lit-hue) ${pct}%, transparent)`;

@@ -618,6 +618,8 @@ class MockServer implements Api {
     const per = new Map<string, number>();
     // 每个钟点的回复数，按浏览器本地的钟点分（模拟里浏览器的时区就是「服务器」的时区）
     const hours = Array.from({ length: 24 }, () => 0);
+    // 每 5 分钟的回复数（288 段），同样按浏览器本地的钟面分
+    const slots = Array.from({ length: 288 }, () => 0);
     // token 按用途分（和服务一样：三种都给，加起来等于总数），回复的耗时只算正常完成的回复
     const zeroTokens = () => ({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 });
     const tokensByPurpose = { reply: zeroTokens(), summary: zeroTokens(), curate: zeroTokens() };
@@ -639,8 +641,11 @@ class MockServer implements Api {
       if (c.outcome === 'completed') {
         replies++;
         per.set(c.conversation_id, (per.get(c.conversation_id) || 0) + 1);
-        const hour = new Date(c.started_at).getHours();
+        const at = new Date(c.started_at);
+        const hour = at.getHours();
         hours[hour] = (hours[hour] ?? 0) + 1;
+        const slot = hour * 12 + Math.floor(at.getMinutes() / 5);
+        slots[slot] = (slots[slot] ?? 0) + 1;
         durSum += c.duration_ms;
         durMax = Math.max(durMax, c.duration_ms);
         if (c.first_output_ms !== undefined) {
@@ -679,8 +684,9 @@ class MockServer implements Api {
         })
         .sort((a, b) => b.replies - a.replies),
       hours,
+      slots,
     };
-    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每小时的回复数和回复数用档位的，「实际」原样
+    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每小时、每 5 分钟的回复数和回复数用档位的，「实际」原样
     return applyTodayPreset(actual, devUi.get().today);
   }
 

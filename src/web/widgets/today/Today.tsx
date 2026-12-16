@@ -2,25 +2,31 @@ import { Count, Empty, Title } from '@luoli/ui/controls';
 import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
 import { ReadFailed } from '../../components/ReadFailed';
 import { db } from '../../model/db';
-import { loadViewOf } from '../../model/link';
+import { loadViewOf, useLinkPhase } from '../../model/link';
 import { IconToday } from '../../components/icons';
+import { AnimCtx } from './anim/engine';
+import { useEntrance } from './anim/entrance';
 import { TodayCard } from './TodayCard';
 import { TodayMain } from './TodayMain';
 import { TodayRank } from './TodayRank';
 import { dateLine } from './format';
-import { useToday } from './useToday';
+import { useLiveToday, useNowClock, zero } from './useToday';
 import type { ViewProps, WidgetDef } from '../types';
 
 /* 全屏：两栏（库的 Col）：主栏是「今天」（栏头写日期、星期、服务器的时区；下面八个数字格子、每小时的曲线、token 按用途），
    右栏是各会话今天的回复（点一行去「会话」）。没有左栏。数据见 useToday.ts，卡片和全屏用同一份、同一套算法。
-   取到过以后连不上：内容留着、不写连接中断（顶栏说过了）；从来没取到过：主栏里写「今日概况读取失败」加「重试」（或「加载中…」），栏头和右栏的栏头仍在（版面不变）。 */
+   取到过以后连不上：内容留着、不写连接中断（顶栏说过了）；从来没取到过：主栏里写「今日概况读取失败」加「重试」（或「加载中…」），栏头和右栏的栏头仍在（版面不变）。
+   入场的动画（见 anim/）：数据到了、形变走完（没有形变就马上）才开始，两栏共用一份钟、一起开始；形变期间数的地方空着、图里没有线和点。 */
 function TodayView({ handle }: ViewProps) {
-  const { phase, t, nowHour, landed } = useToday(handle);
+  const phase = useLinkPhase();
+  const live = useLiveToday();
+  const t = live ?? zero();
+  const { hour } = useNowClock(t.timeZone, live);
   const view = loadViewOf(phase, !!db.today);
-  const info = db.today ?? t;
-  const line = view === 'data' ? dateLine(info.date, info.timeZone) : '';
+  const clock = useEntrance(handle, 'full', view === 'data');
+  const line = view === 'data' ? dateLine(t.date, t.timeZone) : '';
   return (
-    <>
+    <AnimCtx.Provider value={clock}>
       <Col side="main" aria-label="今天">
         <ColHead>
           <HeadLine>
@@ -30,7 +36,7 @@ function TodayView({ handle }: ViewProps) {
         </ColHead>
         <ColScroll underHead className="tf-scroll">
           {view === 'data' ? (
-            <TodayMain t={t} info={info} nowHour={nowHour} />
+            <TodayMain t={t} nowHour={hour} />
           ) : view === 'failed' ? (
             <ReadFailed title="今日概况读取失败" />
           ) : (
@@ -38,8 +44,8 @@ function TodayView({ handle }: ViewProps) {
           )}
         </ColScroll>
       </Col>
-      <TodayRank info={info} landed={landed} handle={handle} empty={view !== 'data'} />
-    </>
+      <TodayRank info={t} handle={handle} empty={view !== 'data'} />
+    </AnimCtx.Provider>
   );
 }
 export const TODAY_DEF: WidgetDef = {

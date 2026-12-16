@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { hourInZone } from './clock';
+import { clockInZone } from './clock';
+
+const hourInZone = (ms: number, timeZone: string) => clockInZone(ms, timeZone).hour;
 
 /* 这些时区都不是测试机的时区（测试机的时区是什么都一样）：同一个时刻在不同的时区钟面不同 */
-describe('hourInZone：按指定时区算现在是几点', () => {
+describe('clockInZone 的钟点：按指定时区算现在是几点', () => {
   const t = Date.UTC(2026, 10, 27, 18, 45); // 2026-11-27 18:45 UTC
   it('东八区、东九区、西五区', () => {
     expect(hourInZone(t, 'Asia/Singapore')).toBe(2); // 11-28 02:45
@@ -28,5 +30,24 @@ describe('hourInZone：按指定时区算现在是几点', () => {
     const local = new Date(t).getHours();
     expect(hourInZone(t, '')).toBe(local);
     expect(hourInZone(t, 'Not/AZone')).toBe(local);
+  });
+});
+
+describe('clockInZone：按指定时区算现在是几点几分', () => {
+  const t = Date.UTC(2026, 10, 27, 18, 45); // 2026-11-27 18:45 UTC
+  it('分钟照钟面：整点偏移的时区分钟不变，印度（UTC+5:30）差半小时', () => {
+    expect(clockInZone(t, 'Asia/Singapore')).toEqual({ hour: 2, minute: 45 });
+    expect(clockInZone(t, 'Asia/Kolkata')).toEqual({ hour: 0, minute: 15 });
+  });
+  it('过了整点、过了 0 点时和分一起走', () => {
+    const tokyo = (h: number, m: number) =>
+      clockInZone(Date.UTC(2026, 10, 27, h - 9, m), 'Asia/Tokyo');
+    expect(tokyo(23, 59)).toEqual({ hour: 23, minute: 59 });
+    expect(tokyo(24, 0)).toEqual({ hour: 0, minute: 0 });
+  });
+  it('时区名认不出、是空的：退回浏览器的本地时区，不出错', () => {
+    const d = new Date(t);
+    expect(clockInZone(t, '')).toEqual({ hour: d.getHours(), minute: d.getMinutes() });
+    expect(clockInZone(t, 'Not/AZone')).toEqual({ hour: d.getHours(), minute: d.getMinutes() });
   });
 });

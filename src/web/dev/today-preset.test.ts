@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TodaySummary } from '../model/types';
-import { applyTodayPreset, presetHour } from './today-preset';
+import { applyTodayPreset, presetNow, splitHour } from './today-preset';
 import type { TodayPreset } from './today-preset';
 
 const base: TodaySummary = {
@@ -20,26 +20,32 @@ const base: TodaySummary = {
   replyTiming: { averageMs: 4200, maxMs: 18600, firstOutputAverageMs: 1300 },
   conversations: [{ id: 'c1', title: '读书会', replies: 43 }],
   hours: Array.from({ length: 24 }, (_, h) => (h === 0 ? 43 : 0)),
+  slots: Array.from({ length: 288 }, (_, i) => (i === 0 ? 43 : 0)),
 };
 const PRESETS: TodayPreset[] = ['sample', 'h0', 'h23'];
 
 describe('今日概况的数据档位', () => {
   it('「实际」原样返回，现在是几点照服务器的时区', () => {
     expect(applyTodayPreset(base, 'actual')).toBe(base);
-    expect(presetHour('actual')).toBeNull();
+    expect(presetNow('actual')).toBeNull();
   });
   it('别的档位：24 项每小时的回复数，回复数等于各小时之和，别的项照原样', () => {
     for (const p of PRESETS) {
       const t = applyTodayPreset(base, p);
       expect(t.hours).toHaveLength(24);
       expect(t.replies).toBe(t.hours.reduce((a, b) => a + b, 0));
-      expect({ ...t, hours: 0, replies: 0 }).toEqual({ ...base, hours: 0, replies: 0 });
+      expect({ ...t, hours: 0, slots: 0, replies: 0 }).toEqual({
+        ...base,
+        hours: 0,
+        slots: 0,
+        replies: 0,
+      });
     }
   });
   it('示例是 demo 里的那一天：现在 19 点，合计 51', () => {
     const t = applyTodayPreset(base, 'sample');
     expect(t.replies).toBe(51);
-    expect(presetHour('sample')).toBe(19);
+    expect(presetNow('sample')).toEqual({ hour: 19, minute: 40 });
     expect(t.hours.slice(20).every((v) => v === 0)).toBe(true);
   });
   it('无回复：新的一天刚开始，数全是 0（token 按用途也是），没有耗时、没有各会话，现在几点照实际', () => {
@@ -53,25 +59,75 @@ describe('今日概况的数据档位', () => {
     expect(t.replyTiming).toBeUndefined();
     expect(t.conversations).toEqual([]);
     expect(t.hours.every((v) => v === 0)).toBe(true);
-    expect(presetHour('none')).toBeNull();
+    expect(presetNow('none')).toBeNull();
+    expect(t.slots).toHaveLength(288);
+    expect(t.slots.every((v) => v === 0)).toBe(true);
   });
   it('0 点：现在是 0 点，这一小时 3 次', () => {
     const t = applyTodayPreset(base, 'h0');
-    expect(presetHour('h0')).toBe(0);
+    expect(presetNow('h0')).toEqual({ hour: 0, minute: 40 });
     expect(t.hours[0]).toBe(3);
     expect(t.replies).toBe(3);
   });
   it('23 点：现在是 23 点，最多的在 21、22 点', () => {
     const t = applyTodayPreset(base, 'h23');
-    expect(presetHour('h23')).toBe(23);
+    expect(presetNow('h23')).toEqual({ hour: 23, minute: 40 });
     const max = Math.max(...t.hours);
     expect([21, 22]).toContain(t.hours.indexOf(max));
     expect(t.hours.slice(0, 23).every((v) => v <= max)).toBe(true);
     expect(t.hours[23]).toBeGreaterThan(0);
   });
+  it('每 5 分钟的回复数：288 项，每个钟点的 12 段加起来正好是这一小时的数，各档位都是', () => {
+    for (const p of PRESETS) {
+      const t = applyTodayPreset(base, p);
+      expect(t.slots).toHaveLength(288);
+      expect(t.slots.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
+      t.hours.forEach((n, h) => {
+        expect(t.slots.slice(h * 12, h * 12 + 12).reduce((a, b) => a + b, 0)).toBe(n);
+      });
+    }
+  });
+  it('「现在」那一小时只分到现在的分钟为止：40 分落在第 8 段，后面的段是 0', () => {
+    for (const p of PRESETS) {
+      const now = presetNow(p)!;
+      const t = applyTodayPreset(base, p);
+      const rest = t.slots.slice(now.hour * 12 + 9, now.hour * 12 + 12);
+      expect(rest).toEqual([0, 0, 0]);
+      // 现在之后的钟点没有数
+      expect(t.slots.slice((now.hour + 1) * 12).every((v) => v === 0)).toBe(true);
+    }
+  });
+  it('分得不是每段一样，且是确定的：同样的档位每次分出一样的', () => {
+    const a = applyTodayPreset(base, 'sample').slots;
+    expect(applyTodayPreset(base, 'sample').slots).toEqual(a);
+    const hour = a.slice(15 * 12, 15 * 12 + 12);
+    expect(new Set(hour).size).toBeGreaterThan(1);
+  });
   it('返回的是新数组：改它不会动档位的数据', () => {
     const a = applyTodayPreset(base, 'sample');
     a.hours[0] = 99;
     expect(applyTodayPreset(base, 'sample').hours[0]).toBe(0);
+  });
+});
+
+describe('splitHour：把一小时的回复分到 5 分钟段里', () => {
+  it('合计正好是 n，长度是段数，都是非负整数', () => {
+    for (const n of [0, 1, 2, 5, 9, 23]) {
+      for (const count of [1, 9, 12]) {
+        for (const hour of [0, 7, 19]) {
+          const s = splitHour(n, count, hour);
+          expect(s).toHaveLength(count);
+          expect(s.reduce((a, b) => a + b, 0)).toBe(n);
+          expect(s.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
+        }
+      }
+    }
+  });
+  it('确定的：同样的输入同样的输出；不同的钟点分法不同', () => {
+    expect(splitHour(6, 12, 8)).toEqual(splitHour(6, 12, 8));
+    expect(splitHour(6, 12, 8)).not.toEqual(splitHour(6, 12, 9));
+  });
+  it('一段也没有（count 是 0）时没有东西可分', () => {
+    expect(splitHour(5, 0, 3)).toEqual([]);
   });
 });

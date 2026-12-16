@@ -7,7 +7,6 @@ import {
   dayChartGeometry,
   DAY_PAD,
   hourAtX,
-  hourBars,
   maxUpTo,
   monotonePath,
   normalizeHours,
@@ -257,7 +256,7 @@ describe('dayChartGeometry：全屏图的坐标', () => {
   });
 });
 
-describe('桌面卡片里图的留白', () => {
+describe('纵轴的数字的留白', () => {
   it('纵轴最宽的那个数的左边缘落在图的左边：左边按位数留，每位 6.11（11 的字）加右边隔开的 8', () => {
     expect(axisGutter(2)).toBe(14);
     expect(axisGutter(6)).toBe(14);
@@ -267,98 +266,6 @@ describe('桌面卡片里图的留白', () => {
   it('纵轴的顶是 10 以上时留的空比个位数宽一位', () => {
     expect(axisGutter(axisTop(9))).toBe(20); // 9 向上取偶是 10
     expect(axisGutter(axisTop(5))).toBe(14); // 5 向上取偶是 6
-  });
-  it('按给的留白排：钟面从左边留空画到右边留空，0 点在左边、24 点在右边，底线、顶线跟着上下的留空', () => {
-    const pad = { l: 14, r: 7, t: 24, b: 22 };
-    const g = dayChartGeometry(sampleHours(), 19, 600, 300, pad);
-    expect(g.left).toBe(14);
-    expect(g.right).toBe(593);
-    expect(g.ticks[0].x).toBe(14);
-    expect(g.ticks[4].x).toBe(593);
-    expect(g.base).toBe(278);
-    expect(g.top).toBe(24);
-    const top = g.grid[g.grid.length - 1];
-    expect(top.y).toBe(24); // 纵轴的顶画在上面留空的下沿
-    expect(g.grid[0].y).toBeCloseTo((24 + 278) / 2, 5); // 一半在正中
-  });
-  it('不给留白就是全屏的那一份，和以前一样', () => {
-    const a = dayChartGeometry(sampleHours(), 19, 1000, 260);
-    const b = dayChartGeometry(sampleHours(), 19, 1000, 260, DAY_PAD);
-    expect(a).toEqual(b);
-  });
-  it('悬停的小时按给的留白算：图左边留空以内是 0 点，右边留空以外是现在这一小时', () => {
-    const g = dayChartGeometry(sampleHours(), 19, 600, 300, { l: 14, r: 7, t: 24, b: 22 });
-    expect(hourAtX(g, 0, 19)).toBe(0);
-    expect(hourAtX(g, 599, 19)).toBe(19);
-    expect(hourAtX(g, 14 + (593 - 14) * (9.5 / 24), 19)).toBe(9);
-  });
-});
-
-describe('hourBars：桌面卡片里的柱子', () => {
-  const pad = { l: 14, r: 7, t: 24, b: 22 };
-  const geo = (hours: number[], now: number) => dayChartGeometry(hours, now, 600, 300, pad);
-
-  it('只画到现在这一小时，一次回复也没有的小时没有柱子', () => {
-    const hours = hoursOf({ 2: 3, 5: 0, 8: 6, 12: 4 });
-    const { bars } = hourBars(geo(hours, 9), hours, 9);
-    expect(bars.map((b) => b.hour)).toEqual([2, 8]);
-  });
-  it('高度是这一小时真的回复数，按纵轴的顶算：顶是 6 时 6 次占满，3 次占一半', () => {
-    const hours = hoursOf({ 2: 3, 8: 6 });
-    const g = geo(hours, 9);
-    const { bars } = hourBars(g, hours, 9);
-    const span = g.base - g.top;
-    expect(bars[1].h).toBeCloseTo(span, 5);
-    expect(bars[0].h).toBeCloseTo(span / 2, 5);
-    expect(bars[1].y).toBeCloseTo(g.top, 5);
-  });
-  it('一次回复的小时在纵轴很高时也有最小的高度，看得见', () => {
-    const hours = hoursOf({ 3: 1, 4: 200 });
-    const { bars } = hourBars(geo(hours, 5), hours, 5);
-    expect(bars[0].h).toBe(2);
-  });
-  it('每根在自己那一格（钟面的一小时）的正中，比一格窄，柱子之间有空', () => {
-    const hours = hoursOf({ 0: 1, 1: 2, 23: 3 });
-    const g = geo(hours, 23);
-    const { slot, bars } = hourBars(g, hours, 23);
-    expect(slot).toBeCloseTo((g.right - g.left) / 24, 5);
-    for (const b of bars) {
-      expect(b.w).toBeLessThan(slot);
-      expect(b.x + b.w / 2).toBeCloseTo(g.left + slot * (b.hour + 0.5), 5);
-    }
-    expect(bars[1].x - (bars[0].x + bars[0].w)).toBeGreaterThan(0);
-    expect(bars[2].x + bars[2].w).toBeLessThanOrEqual(g.right);
-  });
-  it('每根的位置和曲线的点同一个 x：悬停对着的小时在两种图里一样', () => {
-    const hours = hoursOf({ 4: 2, 5: 5 });
-    const g = geo(hours, 6);
-    const { bars } = hourBars(g, hours, 6);
-    for (const b of bars) expect(b.x + b.w / 2).toBeCloseTo(g.pts[b.hour].x, 5);
-    const mid = bars[0].x + bars[0].w / 2;
-    expect(hourAtX(g, mid, 6)).toBe(bars[0].hour);
-  });
-  it('底线的实线画到现在这一格的右边，往后是虚线；现在是 23 点时没有虚线', () => {
-    const hours = hoursOf({ 3: 2 });
-    const g = geo(hours, 10);
-    const r = hourBars(g, hours, 10);
-    expect(r.baseSolid.from).toBe(g.left);
-    expect(r.baseSolid.to).toBeCloseTo(g.left + r.slot * 11, 5);
-    expect(r.baseFuture.from).toBe(r.baseSolid.to);
-    expect(r.baseFuture.to).toBe(g.right);
-    const end = hourBars(geo(hours, 23), hours, 23);
-    expect(end.baseFuture.to - end.baseFuture.from).toBeCloseTo(0, 5);
-  });
-  it('今天一次回复都没有：没有柱子', () => {
-    const hours = hoursOf({});
-    expect(hourBars(geo(hours, 12), hours, 12).bars).toEqual([]);
-  });
-  it('轮廓的底边落在底线上，顶在柱子的顶', () => {
-    const hours = hoursOf({ 6: 4 });
-    const g = geo(hours, 7);
-    const { bars } = hourBars(g, hours, 7);
-    expect(bars[0].d.startsWith('M')).toBe(true);
-    expect(bars[0].d).toContain(`${+g.base.toFixed(2)}`);
-    expect(bars[0].y + bars[0].h).toBeCloseTo(g.base, 5);
   });
 });
 

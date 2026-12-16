@@ -44,10 +44,6 @@ export function sharesOf(values: readonly number[]): number[] {
   return tenths.map((t) => t / 10);
 }
 
-/** 比例写成百分数：一位小数（0.0545 是「5.5%」） */
-export const pctText = (ratio: number) =>
-  `${((Number.isFinite(ratio) ? Math.max(0, ratio) : 0) * 100).toFixed(1)}%`;
-
 /** 栏头里「今天」后面那句：「12 月 8 日 · 周二 · 服务器时区 Asia/Singapore」。date 是 YYYY-MM-DD（服务器时区的今天）；认不出日期时是空串，没有时区时不写后一段 */
 export function dateLine(date: string, timeZone: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -65,10 +61,6 @@ export const cacheRatio = (cacheRead: number, input: number) => (input > 0 ? cac
 /** 失败率：失败 ÷（回复 + 失败）（都是 0 时是 0） */
 export const failRatio = (failed: number, replies: number) =>
   failed + replies > 0 ? failed / (failed + replies) : 0;
-
-/** 失败格下面那一句：「失败率 5.7%」；今天没有回复也没有失败时（0 ÷ 0）没有 */
-export const failRateLine = (failed: number, replies: number): string | null =>
-  failed + replies > 0 ? `失败率 ${pctText(failRatio(failed, replies))}` : null;
 
 type PurposeKey = 'reply' | 'summary' | 'curate';
 /** 三种用途在界面上的叫法，按横条里的顺序 */
