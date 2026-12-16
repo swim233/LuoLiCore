@@ -361,7 +361,7 @@ export type PluginTask = {
   readonly schedule: string;
   /** 下次触发的时间（ISO）；监听任务没有 */
   readonly nextDueAt?: string;
-  /** 由谁创建：发言人的显示名，插件创建的是「插件 {插件名}」 */
+  /** 由谁创建：发言人的显示名（有 uid 时后面括号里写上，如「小明（uid 42）」），插件创建的是「插件 {插件名}」 */
   readonly createdBy: string;
   /** 由插件创建时是插件名 */
   readonly plugin?: string;
@@ -479,6 +479,150 @@ export interface TelegramModule {
   delete(chatId: string | number, messageId: number): Promise<ModuleResult>;
 }
 
+// ─── 回复前后的钩子、事件、定时器（ADR-0030）──────────────────────────────────────────
+// 插件卸载、重新加载、按新的配置重新安装时：回复前的钩子当场不再问、事件不再送到、没到的定时器不再触发；正在跑的
+// 钩子、事件的回调、定时器的回调先等它们做完（同工具调用、指令，合计最多 30 秒），再撤掉
+
+/** 这次回复是什么引起的：有人发的消息（含合并回复里夹着任务的）、任务（定时、监听）、插件写的事件 */
+export type ReplyCause = 'message' | 'task' | 'plugin';
+
+/** 回复前的钩子拿到的：这一次回复的概况（只读） */
+export type BeforeReplyContext = {
+  /** 会话的概况（同 ctx.conversations.get），平台在里面 */
+  readonly conversation: ConversationInfo;
+  readonly cause: ReplyCause;
+  /** 这一次清单里的工具名（关掉的不在里面） */
+  readonly tools: readonly string[];
+  /** 5 秒到时、这次回复被中止时中止 */
+  readonly signal: AbortSignal;
+};
+
+/** 回复前的钩子对这一次回复的要求；什么都不要时不返回 */
+export type BeforeReplyResult = {
+  /** 这一次不带的工具：只能去掉 tools 里有的，不能加；各插件的合在一起 */
+  readonly removeTools?: readonly string[];
+  /**
+   * 请求末尾加的一块文字，最多 4000 个字（超了这一块不加）：包在 <plugin name="插件名"> 标签里，排在记忆那一块
+   * 后面，几个插件的照插件的次序。不进历史、不进给前端的流、不改 system，这一次的每一步、每次重试都带同一块
+   */
+  readonly tail?: string;
+};
+
+/** ctx.hooks：回复前的钩子 */
+export interface HookRegistry {
+  /**
+   * 每次回复（不含摘要、整理记忆）读完历史、发第一步之前问一次。各插件同时问，每个最多等 5 秒；抛错、到时的
+   * 这一次什么都不加，回复照常。核心服务正在退出时不问。返回撤销的函数（卸载时自动撤销）
+   */
+  beforeReply(
+    handler: (
+      context: BeforeReplyContext,
+    ) => BeforeReplyResult | void | Promise<BeforeReplyResult | void>,
+  ): () => void;
+}
+
+/** 事件里的发言人（同 ConversationMessage 的 author） */
+export type EventAuthor = {
+  readonly name: string;
+  readonly id?: string;
+  readonly username?: string;
+};
+
+/** luoli/message：一条人发的消息记进会话以后（白名单外的、插件的指令不记，也就没有） */
+export type IncomingMessageEvent = {
+  readonly conversationId: string;
+  readonly platform: string;
+  readonly author?: EventAuthor;
+  /** 文字段按顺序用换行连起来 */
+  readonly text: string;
+  readonly hasImages: boolean;
+  /** 回复了某一条时：被回复的人（assistant 是回复了她） */
+  readonly replyTo?: { readonly name: string; readonly id?: string; readonly assistant: boolean };
+  readonly createdAt: string;
+};
+
+/** luoli/reply-end：一次回复结束（就是回复后的钩子） */
+export type ReplyEndEvent = {
+  readonly conversationId: string;
+  readonly platform: string;
+  /** completed：正常完成；aborted：被中止（含前端不再读）；failed：出错 */
+  readonly outcome: 'completed' | 'aborted' | 'failed';
+  /** 正常完成，但「自行决定」的回复回了约定的标记：没有发出、没有写进历史 */
+  readonly discarded?: true;
+  /**
+   * 她回的文字：各步的合起来（段与段之间换行），不含思考；流中途重新生成时作废的那一截不算。出错、中止时是出错、
+   * 中止之前已经输出的
+   */
+  readonly text: string;
+  /** 调用了的工具，按先后；ok 是有没有成功拿到结果 */
+  readonly tools: readonly { readonly name: string; readonly ok: boolean }[];
+  /** 用量（各步之和，项同消息的用量）；正常完成、服务端报了时才有 */
+  readonly usage?: {
+    readonly input?: number;
+    readonly output?: number;
+    readonly total?: number;
+    readonly cacheRead?: number;
+    readonly reasoning?: number;
+  };
+};
+
+/** 事件里的任务 */
+export type EventTask = {
+  /** 编号，如 #a3f9c2 */
+  readonly ref: string;
+  readonly action: string;
+  /** 由谁创建：发言人的显示名（有 uid 时后面括号里写上，如「小明（uid 42）」），插件创建的是「插件 {插件名}」 */
+  readonly createdBy: string;
+  readonly plugin?: string;
+};
+
+/** luoli/task：任务的事件写进会话以后 */
+export type TaskEvent = {
+  readonly conversationId: string;
+  readonly task: EventTask;
+  /** 错过了（触发时核心服务没在运行）：写的是任务超时的事件，不会触发回复 */
+  readonly missed: boolean;
+};
+
+/** luoli/monitor：监听的事件写进会话以后。不给获取到的数据 */
+export type MonitorEvent = {
+  readonly conversationId: string;
+  /** description 是监听任务的描述（她写的那一份） */
+  readonly task: EventTask & { readonly description: Readonly<Record<string, unknown>> };
+  /** 连续执行失败（写的是监听失败的事件）；不是时是触发了 */
+  readonly failed: boolean;
+};
+
+/** luoli/conversation-open：会话在这次运行里第一次被载入或新建 */
+export type ConversationOpenEvent = {
+  readonly conversation: ConversationInfo;
+};
+
+/** ctx.timer：插件卸载、重新加载、核心服务退出时自动停 */
+export interface TimerService {
+  /** ms 毫秒后调一次 callback（抛错只记日志）。返回取消的函数 */
+  setTimeout(callback: () => unknown, ms: number): () => void;
+  /** 每 ms 毫秒调一次 callback（抛错只记日志，照常接着走）。返回停掉的函数 */
+  setInterval(callback: () => unknown, ms: number): () => void;
+  /** 等 ms 毫秒。插件卸载、重新加载、核心服务退出时以中止的错误（AbortError）结束 */
+  sleep(ms: number): Promise<void>;
+}
+
+declare module 'cordis' {
+  interface Events {
+    /** 一条人发的消息记进会话以后（ADR-0030） */
+    'luoli/message'(event: IncomingMessageEvent): void;
+    /** 一次回复结束（ADR-0030） */
+    'luoli/reply-end'(event: ReplyEndEvent): void;
+    /** 任务的事件写进会话以后（ADR-0030） */
+    'luoli/task'(event: TaskEvent): void;
+    /** 监听的事件写进会话以后（ADR-0030） */
+    'luoli/monitor'(event: MonitorEvent): void;
+    /** 会话在这次运行里第一次被载入或新建（ADR-0030） */
+    'luoli/conversation-open'(event: ConversationOpenEvent): void;
+  }
+}
+
 declare module 'cordis' {
   interface Context {
     tools: ToolRegistry;
@@ -494,5 +638,7 @@ declare module 'cordis' {
     settings: SettingsModule;
     http: HttpModule;
     telegram: TelegramModule;
+    hooks: HookRegistry;
+    timer: TimerService;
   }
 }

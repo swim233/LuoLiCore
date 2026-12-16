@@ -127,6 +127,20 @@ function telegramFailure(reason: PluginSendFailure, failedText: string): string 
   }
 }
 
+/**
+ * 一个会话的概况（给插件看的样子，ctx.conversations 和回复前的钩子、事件共用）；没有这个会话时 undefined。网页会话的
+ * 标题在 web.db 里
+ */
+export async function conversationInfo(
+  access: Pick<CoreAccess, 'storage' | 'webTitle'>,
+  conversationId: string,
+): Promise<ConversationInfo | undefined> {
+  if (conversationId === '') return undefined;
+  const overview = await access.storage.overview(conversationId, { textChars: 0 });
+  if (!overview) return undefined;
+  return infoOf(overview, overview.platform === 'web' ? access.webTitle?.(overview.id) : undefined);
+}
+
 /** 一个会话的概况（给插件看的样子） */
 function infoOf(overview: ConversationOverview, webTitle?: string): ConversationInfo {
   const title = webTitle ?? overview.title;

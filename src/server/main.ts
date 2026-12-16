@@ -278,6 +278,8 @@ const taskService = createTaskService({
   storage: observed,
   open: async (conversationId) => (await sessionsBuilt).open(conversationId),
   openReady: sessionsBuilt,
+  // 任务、监听的事件写进会话以后通知插件（ADR-0030）
+  onEvent: (task, event) => host.extensions.eventWritten(task, event),
   logger,
   monitors: {
     layer: services.layer,
@@ -606,8 +608,12 @@ const sessions = createSessions({
   storage: observed,
   fileStore,
   logger,
+  // 回复前问插件，记了人发的消息、第一次打开会话时通知插件（ADR-0030）
+  plugins: host.extensions,
 });
 sessions.onReply(live.listener);
+// 回复结束时通知插件
+sessions.onReply(host.extensions.replyListener);
 sessionsReady(sessions);
 
 // 网页会话与 CLI 会话的对话：发消息、排队与补回复、重试（只有网页）、中止。只在开网页服务时有
@@ -788,8 +794,9 @@ const stop = async () => {
   if (stopping) process.exit(1);
   stopping = true;
   console.log('正在退出……');
-  // 正在执行的插件指令中止，之后的不再执行
+  // 正在执行的插件指令中止，之后的不再执行；回复前不再问插件，插件的定时器不再触发、正在 sleep 的中止
   host.commands.close();
+  host.extensions.close();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db 在后面关
   await taskService.stop();

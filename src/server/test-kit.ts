@@ -5,10 +5,12 @@ import {
   createPromptFiles,
   createSecrets,
   installTools,
+  type ConversationEvent,
   type FileStore,
   type InstalledTool,
   type Logger,
   type Storage,
+  type Task,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
@@ -43,7 +45,12 @@ import { createLive } from './live.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
-import { createSessions, type SessionOptions, type Sessions } from './sessions.js';
+import {
+  createSessions,
+  type SessionOptions,
+  type SessionPlugins,
+  type Sessions,
+} from './sessions.js';
 import { createStatus } from './status.js';
 import { createTaskService, type Clock, type TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
@@ -62,6 +69,7 @@ import {
   type ModelOptions,
 } from './settings/runtime.js';
 import type { PluginCommands } from './plugin-host/commands.js';
+import type { HostExtensions } from './plugin-host/extensions.js';
 import type { Settings } from './settings/settings.js';
 import {
   describeServices,
@@ -188,6 +196,7 @@ export async function testService({
   plugins,
   avatarClock,
   commands,
+  extensions,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -244,6 +253,11 @@ export async function testService({
   avatarClock?: () => Date;
   /** 插件的指令（ADR-0030）：给了时有指令的接口（CLI 用），和别的接口一样看「正在退出」 */
   commands?: PluginCommands;
+  /**
+   * 插件的回复前的钩子、事件（ADR-0030）：照服务的接法接到会话管理和任务服务上。是取值函数（宿主比测试服务建得晚），
+   * 用到时才取，取到 undefined 时什么都不做
+   */
+  extensions?: () => HostExtensions | undefined;
   /** 插件（见上）：testPlugins 的结果、启动时的环境变量、服务层用的 feeds.db 和请求器、服务层的「现在」 */
   plugins?: {
     prepared: TestPlugins;
@@ -452,6 +466,12 @@ export async function testService({
     tasks = createTaskService({
       storage: observed,
       open: (conversationId) => opened().open(conversationId),
+      ...(extensions
+        ? {
+            onEvent: (task: Task, event: ConversationEvent) =>
+              extensions()?.eventWritten(task, event),
+          }
+        : {}),
       logger,
       clock,
       ...(monitors
@@ -478,6 +498,17 @@ export async function testService({
       replyFormat: settings
         ? replyFormats(settings.current)
         : (platform: string) => replyFormatOf(platform, true),
+      ...(extensions
+        ? {
+            plugins: {
+              beforeReply: async (request) => (await extensions()?.beforeReply(request)) ?? {},
+              messageAdded: (conversationId, message) =>
+                extensions()?.messageAdded(conversationId, message),
+              conversationOpened: (conversationId) =>
+                extensions()?.conversationOpened(conversationId),
+            } satisfies SessionPlugins,
+          }
+        : {}),
     };
     const fixed = model;
     sessions = settings
@@ -491,6 +522,7 @@ export async function testService({
         })
       : createSessions({ ...shared, model: fixed!, maxRetries });
     sessions.onReply(live.listener);
+    if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
     chats = createChats({
       sessions,
       storage: observed,

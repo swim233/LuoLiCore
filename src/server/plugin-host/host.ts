@@ -26,6 +26,7 @@ import {
   type TelegramAccess,
 } from './core-modules.js';
 import { configFrom } from './config-schema.js';
+import { createExtensions, type HostExtensions } from './extensions.js';
 import { declarePlugin, type PluginDeclaration, type PluginStatuses } from './declaration.js';
 import {
   defaultImporter,
@@ -51,7 +52,8 @@ export function installedSettingName(plugin: string): string {
 }
 
 /**
- * 核心服务挂在 ctx 上的几样（插件的 inject 只能写这些）：注册用的五样，和核心服务的八个模块（见 core-modules.ts）
+ * 核心服务挂在 ctx 上的几样（插件的 inject 只能写这些）：注册用的五样、回复前的钩子和定时器（见 extensions.ts），和
+ * 核心服务的八个模块（见 core-modules.ts）
  */
 export const hostServices: readonly string[] = [
   'tools',
@@ -59,6 +61,8 @@ export const hostServices: readonly string[] = [
   'quotas',
   'statuses',
   'commands',
+  'hooks',
+  'timer',
   ...coreModuleNames,
 ];
 
@@ -68,7 +72,7 @@ export const applyTimeoutMs = 60_000;
 /** 启动时最多等插件安装多久就开始收请求；没装好的装好以后再出现 */
 export const startWaitMs = 10_000;
 
-/** 卸载、重新安装时等进行中的工具调用、指令做完最多多久 */
+/** 卸载、重新安装时等进行中的工具调用、指令、钩子、事件和定时器的回调做完最多多久 */
 export const drainMs = 30_000;
 
 /** 设置项的状态最多多少个字符（按码点数） */
@@ -151,6 +155,8 @@ export type PluginHost = {
   readonly statuses: PluginStatuses;
   /** 插件注册的指令（Telegram、CLI 用，见 commands.ts） */
   readonly commands: PluginCommands;
+  /** 回复前的钩子、事件、定时器（见 extensions.ts）：会话管理、任务服务、退出时用 */
+  readonly extensions: HostExtensions;
   /**
    * 重新加载数据目录里的一个插件目录（文件变了、新放进来、删掉了；见 watch.ts）：重新导入、更新设置的表，开着的
    * 按新的代码重新安装。改到一半的、新的装不上的，留着原来的那一份
@@ -199,7 +205,13 @@ export function createPluginHost({
   coreToolNames: readonly string[];
   importer?: Importer;
   /** 几个时限；测试里换短的 */
-  timing?: { applyMs?: number; startWaitMs?: number; drainMs?: number; commandMs?: number };
+  timing?: {
+    applyMs?: number;
+    startWaitMs?: number;
+    drainMs?: number;
+    commandMs?: number;
+    hookMs?: number;
+  };
   /**
    * 核心服务的模块底下的存储、任务、记忆：准备好时兑现（核心服务启动时比插件安装晚，插件这之前调用的等它）。
    * 不给时用到它们的模块调用抛错（测试）
@@ -572,6 +584,17 @@ export function createPluginHost({
     ...(createRequester ? { createRequester } : {}),
     logger,
   });
+  const extensions = createExtensions<Install>({
+    root,
+    ownerOf: installOf,
+    pluginOf: (install) => install.plugin,
+    active: alive,
+    ready: (install) => alive(install) && install.ready,
+    order: () => names(),
+    ...(core ? { core } : {}),
+    ...(timing.hookMs !== undefined ? { hookMs: timing.hookMs } : {}),
+    logger,
+  });
 
   // ─── 找插件 ───
 
@@ -668,13 +691,14 @@ export function createPluginHost({
   const isInstalled = (name: string) => settings().pluginValue(installedSettingName(name)) === true;
 
   /**
-   * 等一次安装的工具里进行中的调用做完（最多 drainMs）：卸载、重新安装之前先等，再让 cordis 撤销。cordis 撤销时
-   * 插件登记的各样东西同时撤（关请求器等），不等完会把进行中的调用打断
+   * 等一次安装进行中的工具调用、指令、钩子、事件和定时器的回调做完（合计最多 drainMs）：卸载、重新安装之前先等，再让
+   * cordis 撤销。cordis 撤销时插件登记的各样东西同时撤（关请求器等），不等完会把进行中的调用打断
    */
   async function drain(install: Install): Promise<void> {
     const busy = [
       ...tools.filter((record) => record.install === install && record.inflight > 0),
       ...commandTable.busy(install),
+      ...extensions.busy(install),
     ];
     if (busy.length === 0) return;
     let timer: NodeJS.Timeout | undefined;
@@ -1100,6 +1124,7 @@ export function createPluginHost({
     reloadDir,
     statuses,
     commands: commandTable.commands,
+    extensions,
     onChange(listener) {
       listeners.add(listener);
       // 登记得晚（插件已经开始安装）时补一次通知，不漏掉登记之前装好的
@@ -1122,6 +1147,7 @@ export function createPluginHost({
       // 不再重新加载；正在重新加载的做完再卸载（不然它会在卸载以后再装上）。正在执行的指令中止
       closed = true;
       commandTable.commands.close();
+      extensions.close();
       await work;
       // 各插件同时卸载：等正在执行的工具调用、指令做完的那一步一起等（合计最多 drainMs），不一个一个等
       await Promise.all(installed().map((name) => uninstall(name)));

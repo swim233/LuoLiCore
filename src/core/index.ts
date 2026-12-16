@@ -9,6 +9,7 @@ export {
   type EventInput,
   type ReplyFormatSource,
   type ReplyOptions,
+  type ReplyPreparation,
 } from './conversation.js';
 export type {
   ContextParts,

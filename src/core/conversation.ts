@@ -214,6 +214,27 @@ export type ReplyOptions = {
    * 核心不认识问的是什么（洛璃服务拿它认「自行决定」的回复里约定的标记）
    */
   discard?: (text: string) => boolean;
+  /**
+   * 回复前问一次（ADR-0030）：读完历史、取了记忆之后、发第一步之前调用，给它这一次清单里的工具名（去掉设置里
+   * 不给的以后）和中止信号，拿到这一次的两样要求（见 ReplyPreparation）。这一次从头到尾照它（多步、重试都是）。
+   * 抛错时当作没有要求，记一行日志；中止时不等它。核心不认识这些要求从哪里来（洛璃服务问插件）
+   */
+  prepare?: (context: {
+    tools: readonly string[];
+    abortSignal?: AbortSignal;
+  }) => Promise<ReplyPreparation | undefined>;
+};
+
+/**
+ * 回复前问到的要求（见 ReplyOptions.prepare）：
+ * - removeTools：这一次不发给模型的工具（按名字），同设置里的 disabledTools，只能去掉这一次清单里有的；
+ * - tail：请求末尾另加的几块文字，各是一条 user 消息，按给的先后排在记忆那一块后面。和记忆那一块一样：
+ *   不进历史、不进给前端的流、不改 system，这一次的每一步、每次重试内容和位置都不变。核心原样放进去，不加标签、
+ *   不转义（由调用方做）
+ */
+export type ReplyPreparation = {
+  removeTools?: readonly string[];
+  tail?: readonly string[];
 };
 
 /** 装了工具时传给 streamText 的几项：工具集与多步的控制 */
@@ -1398,13 +1419,14 @@ export function createConversation({
       return message;
     },
 
-    reply({ abortSignal, triggers = [], discard }: ReplyOptions = {}) {
+    reply({ abortSignal, triggers = [], discard, prepare }: ReplyOptions = {}) {
       if (replying) throw new Error('上一个回复还没结束');
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
       // 期间再改也不影响这一次
       const settings = current();
-      // 这次回复发给模型的工具：同样在这里定下，这次回复从头到尾都是它们（期间设置再变也不影响）
-      const replyTools = toolsFor(settings);
+      // 这次回复发给模型的工具：同样在这里定下，这次回复从头到尾都是它们（期间设置再变也不影响）。回复前问到的
+      // 要求（prepare）还会从里面去掉几个，之后不再变
+      let replyTools = toolsFor(settings);
       // 回复的排版说明同样在这里取一份，这次回复从头到尾用它
       const format = replyFormat?.();
       replying = true;
@@ -1443,7 +1465,7 @@ export function createConversation({
       // 最后一步的输入 token（finish-step 段带着这一步的用量）：压缩按它判断，
       // 各步之和会把同一段上下文重复计算（ADR-0004）
       let lastStepInput: number | undefined;
-      // 等切段时就被中止了：一个请求都没发
+      // 发请求之前就被中止了（等切段时、回复前问的时候）：一个请求都没发
       let abortedWaiting = false;
 
       // onEnd 的 outcome 判断不了是否出错：外层流没声明 outcome 时正常结束也是 unknown，
@@ -1688,6 +1710,33 @@ export function createConversation({
       };
 
       /**
+       * 回复前问一次（ReplyOptions.prepare）：去掉要求去掉的工具（只认这一次清单里有的），返回末尾另加的几块（各一条
+       * user 消息）。抛错、给的不是要求的样子时当作没有要求，记一行日志（不记内容）。已经中止时不问；问的时候中止了
+       * 不等它，这一次照没有要求走（随后以中止结束）
+       */
+      async function prepared(): Promise<ModelMessage[]> {
+        if (!prepare || abortSignal?.aborted) return [];
+        let result: ReplyPreparation | undefined;
+        try {
+          const asked = prepare({
+            tools: replyTools.map((tool) => tool.definition.name),
+            ...(abortSignal ? { abortSignal } : {}),
+          });
+          result = await (abortSignal ? untilAborted(asked, abortSignal) : asked);
+        } catch (error) {
+          logger.warn({ ...logFields, error: summarizeError(error) }, 'reply.prepare_failed');
+          return [];
+        }
+        const removed = new Set(result?.removeTools ?? []);
+        if (removed.size > 0) {
+          replyTools = replyTools.filter((tool) => !removed.has(tool.definition.name));
+        }
+        return (result?.tail ?? [])
+          .filter((text) => typeof text === 'string' && text !== '')
+          .map((text): ModelMessage => ({ role: 'user', content: text }));
+      }
+
+      /**
        * 拒收图片后的重试没有失败：把换掉的图片标记写进那些消息，之后的请求都用占位。
        * 以存储里的最新版本为基础（生成期间可能被编辑过），只加标记。出错只记日志
        */
@@ -1719,7 +1768,7 @@ export function createConversation({
           // 正在空闲切段、手动压缩或清空时先等它们结束，读到的才是之后的当前段
           // （自动压缩不等，见 settled）。等的时候被中止：马上以中止结束，不等摘要做完、不发请求，
           // 不写进历史；没发出请求，不记模型调用
-          if (!(await segmenter.settled(abortSignal))) {
+          const abortBeforeRequest = () => {
             abortedWaiting = true;
             writer.write({
               type: 'start',
@@ -1727,6 +1776,9 @@ export function createConversation({
               messageMetadata: { createdAt: new Date().toISOString() },
             });
             writer.write({ type: 'abort' });
+          };
+          if (!(await segmenter.settled(abortSignal))) {
+            abortBeforeRequest();
             return;
           }
           // 读一次提示词：这次的重试（SDK 内部的两类）与拒收图片后的恢复都用这一份，
@@ -1743,10 +1795,17 @@ export function createConversation({
           // 之后各步的助手消息和工具结果由 SDK 接在它后面，收尾步的提示加在整个请求的最末尾，
           // 所以前一步请求的消息总是后一步的前缀。不写进历史，不出现在给前端的流里
           const memory = await memoryMessages(texts, settings, logFields);
+          // 回复前问到的要求（ADR-0030）：去掉几个工具，记忆后面另加几块。同记忆那一块，这一次从头到尾不变
+          const tail = await prepared();
+          // 问的时候被中止：同等切段时被中止，不发请求（预留的序号空着）
+          if (abortSignal?.aborted) {
+            abortBeforeRequest();
+            return;
+          }
           const loop = () => toolLoop(texts.toolLimit, currentSegment.conversationTitle);
           const first = call.stream(
             system,
-            [...(await toModelMessages(history, logFields, settings)), ...memory],
+            [...(await toModelMessages(history, logFields, settings)), ...memory, ...tail],
             loop(),
           ).stream;
           // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）
@@ -1770,7 +1829,7 @@ export function createConversation({
             });
             return call.stream(
               system,
-              [...(await toModelMessages(marked, logFields, settings)), ...memory],
+              [...(await toModelMessages(marked, logFields, settings)), ...memory, ...tail],
               loop(),
             ).stream;
           });
@@ -1825,7 +1884,7 @@ export function createConversation({
               ...(call.unreadableToolImages().length > 0 ? { toolImageFallback: true } : {}),
             };
             // 先记模型调用：之后写历史出错也不影响这一行。没有发出请求时不记：提示词文件有误、
-            // 等切段时就被中止
+            // 发请求之前就被中止
             if (!(failure?.error instanceof PromptFileError) && !abortedWaiting) {
               await call.record({
                 outcome,
@@ -2065,4 +2124,23 @@ function firstSteps(parts: Message['parts'], count: number): Message['parts'] {
   let starts = 0;
   const end = parts.findIndex((part) => part.type === 'step-start' && ++starts > count);
   return end === -1 ? parts : parts.slice(0, end);
+}
+
+/** 等 promise；中止信号先到时以 undefined 结束（不等它，它后来的结果、出错都不管） */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise<T | undefined>((resolve, reject) => {
+    const onAbort = () => resolve(undefined);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }

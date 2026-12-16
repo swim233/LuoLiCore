@@ -2,6 +2,7 @@ import {
   formatRef,
   parseRef,
   type Conversation,
+  type ConversationEvent,
   type EventInput,
   type Logger,
   type Message,
@@ -192,6 +193,7 @@ export function createTaskService({
   maxActive = maxActiveTasks,
   monitors,
   openReady,
+  onEvent,
 }: {
   storage: Storage;
   /** 打开会话（会话管理的 open），写事件用 */
@@ -201,6 +203,11 @@ export function createTaskService({
    * 后面的建任务、取消任务跟着等。不给时当作已经能用
    */
   openReady?: Promise<unknown>;
+  /**
+   * 任务、监听的事件（task、task-missed、monitor、monitor-failed）写进会话以后调（核心服务拿它通知插件，ADR-0030）。
+   * 不等它，它抛错只记日志
+   */
+  onEvent?: (task: Task, event: ConversationEvent) => void;
   logger: Logger;
   clock?: Clock;
   lateMs?: number;
@@ -309,6 +316,14 @@ export function createTaskService({
     try {
       const message: Message = await (await open(task.conversationId)).append(input);
       const entry = await (await storage.openConversation(task.conversationId)).entry(message.id);
+      try {
+        onEvent?.(task, input.event);
+      } catch (error) {
+        logger.error(
+          { taskId: task.id, conversationId: task.conversationId, error: describeError(error) },
+          'task.notify_failed',
+        );
+      }
       return { seq: entry?.seq };
     } catch (error) {
       logger.error(

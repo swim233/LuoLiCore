@@ -5,10 +5,12 @@ import {
   type ConversationSettingsSource,
   type FileStore,
   type Logger,
+  type Message,
   type MessageChunk,
   type PromptSource,
   type ReplyFormat,
   type ReplyOptions,
+  type ReplyPreparation,
   type SegmentOptions,
   type Storage,
   type ToolsSource,
@@ -36,6 +38,8 @@ export type SessionOptions = {
    * 查平台出错时不带，会话照常打开（见 createSessions 里的 platformOf）
    */
   replyFormat?: (platform: string) => ReplyFormat | undefined;
+  /** 插件的扩展点（ADR-0030）：回复前问插件，记了人发的消息、第一次打开会话时通知。不给时没有 */
+  plugins?: SessionPlugins;
 } & (
   | {
       /** 设置来源：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取 */
@@ -80,6 +84,35 @@ export function decideRound(
     (triggers?.length ?? 0) === 0
   );
 }
+
+/** 这次回复是什么引起的：有人发的消息（含合并回复里夹着任务的）、任务（定时、监听）、插件写的事件 */
+export type ReplyCause = 'message' | 'task' | 'plugin';
+
+/** 这次回复是什么引起的（见 ReplyCause）：有人的触发算消息；只有任务时，全是插件写的事件算插件，否则算任务 */
+export function replyCause(
+  tasks: readonly { event?: string }[] | undefined,
+  triggers: readonly unknown[] | undefined,
+): ReplyCause {
+  if ((triggers?.length ?? 0) > 0 || !tasks || tasks.length === 0) return 'message';
+  return tasks.every((task) => task.event === 'plugin') ? 'plugin' : 'task';
+}
+
+/**
+ * 会话管理里插件的扩展点（ADR-0030，见 plugin-host/extensions.ts）。通知的两样不等、不抛错；beforeReply 不抛错
+ */
+export type SessionPlugins = {
+  /** 回复前问插件：这一次去掉哪些工具、请求末尾加哪几块（核心在读完历史、发第一步之前调） */
+  beforeReply(request: {
+    conversationId: string;
+    cause: ReplyCause;
+    tools: readonly string[];
+    abortSignal?: AbortSignal;
+  }): Promise<ReplyPreparation>;
+  /** 一条人发的消息记进会话以后（事件不算） */
+  messageAdded(conversationId: string, message: Message): void;
+  /** 会话在这次运行里第一次打开以后 */
+  conversationOpened(conversationId: string): void;
+};
 
 /** 会话管理给出的会话对象：reply 多收一个 tasks（见 SessionReplyOptions） */
 export type SharedConversation = Omit<Conversation, 'reply'> & {
@@ -158,7 +191,11 @@ export function createSessions(options: SessionOptions) {
   /** 包一层：reply 经过会话管理，close 留给会话管理；压缩、清空、上下文的占用原样交给核心 */
   function share(conversationId: string, core: Conversation): SharedConversation {
     return {
-      append: (input) => core.append(input),
+      append: async (input) => {
+        const message = await core.append(input);
+        if (!('event' in input)) options.plugins?.messageAdded(conversationId, message);
+        return message;
+      },
       reply: (replyOptions) => reply(conversationId, core, replyOptions),
       compact: (compactOptions) => core.compact(compactOptions),
       clear: (clearOptions) => core.clear(clearOptions),
@@ -179,9 +216,25 @@ export function createSessions(options: SessionOptions) {
     if (decide) {
       logger.info({ conversationId, tasks: tasks!.map(({ id }) => id) }, 'sessions.decide_reply');
     }
+    const { plugins } = options;
+    const cause = replyCause(tasks, replyOptions.triggers);
     const source = core.reply({
       ...replyOptions,
       ...(decide ? { discard: endsWithMarker } : {}),
+      // 回复前问插件（ADR-0030）；开始退出以后不问
+      ...(plugins
+        ? {
+            prepare: async ({ tools, abortSignal: signal }) =>
+              closing
+                ? undefined
+                : plugins.beforeReply({
+                    conversationId,
+                    cause,
+                    tools,
+                    ...(signal ? { abortSignal: signal } : {}),
+                  }),
+          }
+        : {}),
       abortSignal: abortSignal ? AbortSignal.any([abortSignal, stopping.signal]) : stopping.signal,
     });
     const watchers = watch(conversationId, tasks);
@@ -336,6 +389,7 @@ export function createSessions(options: SessionOptions) {
                 segments: options.segments,
               });
           logger.info({ conversationId }, 'sessions.open');
+          options.plugins?.conversationOpened(conversationId);
           return { core, shared: share(conversationId, core) };
         })();
         created.catch(() => {
