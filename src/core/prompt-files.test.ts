@@ -801,7 +801,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('二十个提示词的清单、检查变量', () => {
+describe('二十二个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
@@ -824,8 +824,15 @@ describe('二十个提示词的清单、检查变量', () => {
       ['image-caption', 'image-caption.md'],
       ['sticker-caption', 'sticker-caption.md'],
       ['sticker-emoji', 'sticker-emoji.md'],
+      ['image-caption-note', 'image-caption-note.md'],
+      ['reply-caption-note', 'reply-caption-note.md'],
     ]);
     expect(promptDefinitions[0]!.variables).toBeUndefined();
+    // 消息格式说明认两个可选的：图像描述生成开着时填的两句
+    expect(promptDefinitions.find((entry) => entry.id === 'message-format')!.variables).toEqual({
+      required: [],
+      optional: ['imageCaptionNote', 'replyCaptionNote'],
+    });
     expect(promptDefinitions.find((entry) => entry.id === 'summary')!.variables).toEqual({
       required: ['scope'],
       optional: ['maxChars', 'memoryNote'],
@@ -850,8 +857,13 @@ describe('二十个提示词的清单、检查变量', () => {
       required: ['scope'],
       optional: [],
     });
-    // 图片的描述：照片和图片、贴纸两份没有变量；贴纸的 emoji 那一行必需 {{emoji}}
-    for (const id of ['image-caption', 'sticker-caption']) {
+    // 图片的描述：照片和图片、贴纸两份没有变量；贴纸的 emoji 那一行必需 {{emoji}}；消息格式说明里的两句没有变量
+    for (const id of [
+      'image-caption',
+      'sticker-caption',
+      'image-caption-note',
+      'reply-caption-note',
+    ]) {
       expect(promptDefinitions.find((entry) => entry.id === id)!.variables).toEqual({
         required: [],
         optional: [],

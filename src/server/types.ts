@@ -1313,7 +1313,7 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或十九个内置提示词之一。
+ * 一个提示词：人设或二十一个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、reply-format-markdown-math、reply-format-markdown、
  * reply-format-plain、conversation、prior-summary、cleared、summary、summary-memory、summary-scope-idle、
  * summary-scope-before、summary-scope-recent、tool-limit、memory、memory-off、memory-curate、image-caption、
@@ -1332,7 +1332,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：二十个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：二十二个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**

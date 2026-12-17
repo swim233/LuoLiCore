@@ -8,7 +8,13 @@ import { silentLogger, type Logger } from './logger.js';
  * 其他 {{…}} 都算写错
  */
 const builtins = {
-  messageFormat: { file: 'message-format.md', required: [], optional: [] },
+  // imageCaptionNote、replyCaptionNote：图像描述生成开着时填 image-caption-note.md、reply-caption-note.md 的内容，
+  // 关着时是空的（见 prompt.ts 的 systemParts）
+  messageFormat: {
+    file: 'message-format.md',
+    required: [],
+    optional: ['imageCaptionNote', 'replyCaptionNote'],
+  },
   // 回复的排版（ADR-0020）：回复会怎么显示，三种各一个文件，一个会话的 system 里只带其中一种
   // （由调用方告诉核心，见 createConversation 的 replyFormat）
   replyFormatMarkdownMath: { file: 'reply-format-markdown-math.md', required: [], optional: [] },
@@ -39,13 +45,17 @@ const builtins = {
   imageCaption: { file: 'image-caption.md', required: [], optional: [] },
   stickerCaption: { file: 'sticker-caption.md', required: [], optional: [] },
   stickerEmoji: { file: 'sticker-emoji.md', required: ['emoji'], optional: [] },
+  // 图像描述生成开着时消息格式说明里多的两句（见 messageFormat）：图片以描述代替的说明，接在「标签之间的图片」那一条
+  // 后面；被回复的消息里的图片的写法，接在 reply_text 那一条末尾
+  imageCaptionNote: { file: 'image-caption-note.md', required: [], optional: [] },
+  replyCaptionNote: { file: 'reply-caption-note.md', required: [], optional: [] },
 } as const satisfies Record<string, PromptVariables & { file: string }>;
 
 /** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 二十个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述）：人设在最前，其余照上面的次序。id 是对外的
+ * 二十二个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述）：人设在最前，其余照上面的次序。id 是对外的
  * 叫法（人设是 persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
@@ -56,7 +66,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 二十个提示词的清单（人设加十九个内置），只写在这里：读、检查、对外的接口都照它 */
+/** 二十二个提示词的清单（人设加二十一个内置），只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({

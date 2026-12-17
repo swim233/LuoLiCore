@@ -42,9 +42,10 @@ export type SessionOptions = {
   /** 插件的扩展点（ADR-0030）：回复前问插件，记了人发的消息、第一次打开会话时通知。不给时没有 */
   plugins?: SessionPlugins;
   /**
-   * 图片的描述的队列（核心的 captions.ts，所有会话共用一个）：各会话记下的图、工具结果里的图放进去。不给时不写描述
+   * 图片的描述的队列（核心的 captions.ts，所有会话共用一个）：各会话记下的图、工具结果里的图放进去；开关开着时各会话
+   * 的请求里的图换成描述（核心的 caption-view.ts）。不给时不写描述
    */
-  captions?: Pick<Captioner, 'request'>;
+  captions?: Pick<Captioner, 'enabled' | 'request' | 'lookup' | 'wait'>;
 } & (
   | {
       /** 设置来源：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取 */

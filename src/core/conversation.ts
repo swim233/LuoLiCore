@@ -13,6 +13,14 @@ import {
   type ToolSet,
 } from 'ai';
 import { trackAttempts } from './attempts.js';
+import {
+  describeImages,
+  originalsOf,
+  storedView,
+  viewImages,
+  type ImageView,
+  type ViewedImages,
+} from './caption-view.js';
 import { captionImagesOf, type Captioner, type CaptionTarget } from './captions.js';
 import {
   estimateTokens,
@@ -113,7 +121,11 @@ export type Conversation = {
    * 开始时读一次提示词，这次的重试与拒收图片后的恢复都用这一份；提示词文件有误时按失败处理
    * （流里一个 error 段，不发请求，不记模型调用）。
    * 请求还没有输出就被拒收（400、413、422），且上一条助手消息之后有新图片时，把这些图片换成
-   * 「[图片无法读取]」重试一次，流里只出现重试的输出；重试没有失败时把标记写进那些消息。
+   * 「[图片无法读取]」重试一次，流里只出现重试的输出；重试没有失败时把标记写进那些消息。开着图片的描述时（见
+   * ConversationOptions 的 captions）可疑的换成这一次真的以原图发出去的历史里的图，不管在最后一条助手消息前后；
+   * 描述是文字，不算。
+   * 开着图片的描述时，拼请求之前定下历史里的图怎么给（触发的消息和它们回复的那条给原图，别的换成描述，还没写好的
+   * 最多等 30 秒），这一次的每一步、每次重试、拒收后的重发都用这一份；等的时候被中止，同等切段时被中止。
    * 工具结果可以带图片（TextAndImages）：图片存进文件存储，当次回复里交给模型看，以后的回复里
    * 照样发。某一步的请求因为这次回复工具结果里的图片被拒收时，换成占位重试这一步，余下的步也用
    * 占位，回复写入历史时把这些图片记进 metadata 的 unreadableFiles，以后的请求都用占位。
@@ -209,7 +221,8 @@ export type ReplyOptions = {
   abortSignal?: AbortSignal;
   /**
    * 触发这次回复的消息，一项一条；合并回复时可能有几项，按先后排。不给时为空。
-   * 核心不读它，只原样交给工具（ctx.triggers）
+   * 原样交给工具（ctx.triggers）；开着图片的描述时，核心按其中的消息 id 认出触发的消息，它们和它们回复的那条里的图
+   * 在这次回复里给原图（见 caption-view.ts）
    */
   triggers?: readonly Trigger[];
   /**
@@ -362,9 +375,13 @@ type ConversationOptions = {
   checkIdleOnCreate?: boolean;
   /**
    * 图片的描述的队列（见 captions.ts，所有会话共用一个）：给了时，记下的用户消息里的图、回复里工具结果存进文件存储的
-   * 图放进它的队列（不等），记在这个会话下。不给时不写描述
+   * 图放进它的队列（不等），记在这个会话下。
+   * 一次回复、一次摘要开始时（和设置同时）看一次它的开关：开着时请求里的图换成描述（见 caption-view.ts，触发这次
+   * 回复的消息和它回复的那条里的图给原图），拼请求之前等还没写好的描述最多 30 秒，格式说明里多两句（见
+   * systemPrompt）；估算上下文（/usage、压缩和清空前后的大小）照此刻存着的描述算字数。
+   * 不给、开关关着时不写描述（关着时队列自己不收），请求和以前逐字节相同
    */
-  captions?: Pick<Captioner, 'request'>;
+  captions?: Pick<Captioner, 'enabled' | 'request' | 'lookup' | 'wait'>;
   /**
    * 回复的排版说明（ADR-0020）：system 里格式说明之后、会话标题之前的那一节用哪一种。一次回复在 reply()
    * 同步的那一段（和设置来源同时）、一次摘要在开始时（第一个 await 之前）各取一次，这一次从头到尾用它：
@@ -572,19 +589,30 @@ export function createConversation({
    * 历史消息换成发给模型的消息：工具结果按工具的声明呈现、标签格式、中途结束的标记、
    * 图片换成 data URL，工具结果里的图片与当次回复一样以图片部件交出。读不到的图片换成文字，
    * 记一条 warn（只记地址）；
-   * 呈现函数出错时按默认处理，记一条 warn（只记工具名与错误类型；同一个调用在这个会话对象里只记一次）
+   * 呈现函数出错时按默认处理，记一条 warn（只记工具名与错误类型；同一个调用在这个会话对象里只记一次）。
+   * 给了 view（开着图片的描述时）：图照它换成描述（见 describeImages），这一次给原图的按消息 id 记进 sent
    */
   async function toModelMessages(
     history: Message[],
     logFields: object,
     settings: ConversationSettings,
+    view?: ImageView,
+    sent?: Map<string, string[]>,
   ): Promise<ModelMessage[]> {
     const onMissing = (url: string) => logger.warn({ ...logFields, url }, 'file.missing');
+    const onOriginal = sent
+      ? (id: string, url: string) => sent.set(id, [...(sent.get(id) ?? []), url])
+      : undefined;
     const messages = await convertToModelMessages(
       await Promise.all(
-        history.map((message) =>
-          inlineFiles(presented(message, logFields, settings), fileStore, onMissing),
-        ),
+        history.map((message) => {
+          const shown = presented(message, logFields, settings);
+          return inlineFiles(
+            view ? describeImages(shown, view, onOriginal) : shown,
+            fileStore,
+            onMissing,
+          );
+        }),
       ),
     );
     // 带图片的工具结果被 SDK 当成 JSON：换成文字加图片的内容部件
@@ -606,6 +634,39 @@ export function createConversation({
         return { ...message, content };
       }),
     );
+  }
+
+  /**
+   * 拼请求之前定下这一次历史里的图怎么给（开着图片的描述时，见 viewImages）：triggers 是触发的消息（回复的），它们和
+   * 它们回复的那条里的图给原图，别的换成描述，还没写好的最多等 30 秒。等的时候 abortSignal 中止了，结果是 aborted
+   */
+  async function imageViewOf({
+    captioner,
+    history,
+    triggers,
+    settings,
+    logFields,
+    abortSignal,
+  }: {
+    captioner: NonNullable<typeof captions>;
+    history: Message[];
+    triggers: readonly Trigger[];
+    settings: ConversationSettings;
+    logFields: object;
+    abortSignal: AbortSignal | undefined;
+  }): Promise<ViewedImages | 'aborted'> {
+    return viewImages({
+      captions: captioner,
+      history: history.map((message) => presented(message, logFields, settings)),
+      originals: originalsOf(history, triggers),
+      target: captionTarget,
+      ...(abortSignal ? { signal: abortSignal } : {}),
+    });
+  }
+
+  /** 此刻开没开图片的描述：给了描述的队列、它的开关开着 */
+  function describing(): boolean {
+    return captions?.enabled() ?? false;
   }
 
   /**
@@ -1043,6 +1104,8 @@ export function createConversation({
     started({ modelId: settings.model.modelId });
     // 排版说明同样在开始时取一份：同一时刻的摘要与回复，system 相同
     const format = replyFormat?.();
+    // 图片的描述的开关同样在开始时看一次（见 ConversationOptions 的 captions）
+    const captioner = describing() ? captions : undefined;
     // 一次摘要读一次提示词，system、摘要指令、整理的指令来自同一份。读到有错时直接抛出：
     // 切段那边按摘要失败处理；还没有发出请求，不记模型调用
     const texts = await prompts.load();
@@ -1055,10 +1118,30 @@ export function createConversation({
     };
     // 摘要请求附加的请求头：带被总结的那一段的 session id（沿用那一段的前缀），再发的那次（见下）也用它
     const headers = settings.sessionHeaders?.(segment.sessionId);
-    const system = systemPrompt(texts, segment, format);
+    const system = systemPrompt(texts, segment, format, captioner !== undefined);
+    // 开着图片的描述时：图全部给描述（摘要没有触发的消息），还没写好的最多等 30 秒；整理和摘要的请求共用这一份。
+    // 等的时候被中止：不整理、不发摘要请求
+    let view: ImageView | undefined;
+    if (captioner) {
+      const viewed = await imageViewOf({
+        captioner,
+        history,
+        triggers: [],
+        settings,
+        logFields,
+        abortSignal,
+      });
+      if (viewed === 'aborted') {
+        abortSignal.throwIfAborted();
+        throw new DOMException('摘要被中止', 'AbortError');
+      }
+      view = viewed.view;
+      if (viewed.waited)
+        logger.info({ ...logFields, ...waitFields(viewed) }, 'summary.caption_wait');
+    }
     // 这一段的历史换成发给模型的消息：整理和摘要的请求共用一份（前缀相同）
     let prefixMessages: Promise<ModelMessage[]> | undefined;
-    const prefix = () => (prefixMessages ??= toModelMessages(history, logFields, settings));
+    const prefix = () => (prefixMessages ??= toModelMessages(history, logFields, settings, view));
 
     // 整理记忆（ADR-0026）：会话有 id、记忆开着、允许的工具这次发给模型时
     const allowed = curateToolsOf(settings, summaryTools);
@@ -1264,22 +1347,24 @@ export function createConversation({
     try {
       const settings = current();
       const format = replyFormat?.();
+      const captioner = describing() ? captions : undefined;
       const texts = await prompts.load();
       const tail = (await memoryMessages(texts, settings, logFields, 'context.memory_failed')).map(
         (message) => (typeof message.content === 'string' ? message.content : ''),
       );
       const tools = await toolSpecs(toolsFor(settings));
       const beforeChars = lastStepChars({
-        system: systemPrompt(texts, segment, format),
+        system: systemPrompt(texts, segment, format, captioner !== undefined),
         history,
         index,
         tail,
         tools,
         settings,
         logFields,
+        view: captioner ? await storedView(captioner, history) : undefined,
       });
       const afterChars = requestChars({
-        system: systemPrompt(texts, await store.currentSegment(), format),
+        system: systemPrompt(texts, await store.currentSegment(), format, captioner !== undefined),
         history: [],
         tail,
         tools,
@@ -1296,7 +1381,9 @@ export function createConversation({
    * history[index]（一条带 contextTokens 的助手消息，「那次回复」）最后一步的请求有多少字（见 requestChars）：
    * system、那条之前的消息（照回复时的呈现，工具结果照历史的规矩截短）、那条里最后一个 step-start 之前的部分
    * （前几步的思考、工具调用、工具结果；循环里模型看到的是全文，用存下的原文、不截短）、请求末尾的那几段、
-   * 工具定义。压缩前的字数（contextOf）和 /usage 的比例（contextUsage）都用它
+   * 工具定义。压缩前的字数（contextOf）和 /usage 的比例（contextUsage）都用它。
+   * 给了 view（开着图片的描述时，只有存着的描述）：那条之前的消息里的图照它换成描述再数（那次回复里给原图的认不出，
+   * 也按描述数）；那条自己前几步的工具结果是那次回复里的，给的是原图，不换
    */
   function lastStepChars({
     system,
@@ -1306,6 +1393,7 @@ export function createConversation({
     tools,
     settings,
     logFields,
+    view,
   }: {
     system: string;
     history: readonly Message[];
@@ -1314,6 +1402,7 @@ export function createConversation({
     tools: readonly ToolSpec[];
     settings: ConversationSettings;
     logFields: object;
+    view: ImageView | undefined;
   }): number {
     const reply = history[index]!;
     // 那次回复自己前几步的内容：最后一个 step-start 之前的部分（单步的回复没有）
@@ -1322,7 +1411,10 @@ export function createConversation({
     return requestChars({
       system,
       history: [
-        ...history.slice(0, index).map((message) => presented(message, logFields, settings)),
+        ...history.slice(0, index).map((message) => {
+          const shown = presented(message, logFields, settings);
+          return view ? describeImages(shown, view) : shown;
+        }),
         earlierSteps,
       ],
       tail,
@@ -1337,6 +1429,7 @@ export function createConversation({
   async function contextUsage(): Promise<ContextUsage> {
     const settings = current();
     const format = replyFormat?.();
+    const captioner = describing() ? captions : undefined;
     const texts = await prompts.load();
     const segment = await store.currentSegment();
     const history = await store.list({ from: segment.startSeq });
@@ -1365,7 +1458,9 @@ export function createConversation({
     if (index === -1) return noReply;
     const reply = history[index]!;
     const tools = await toolSpecs(toolsFor(settings));
-    const system = systemPrompt(texts, segment, format);
+    const system = systemPrompt(texts, segment, format, captioner !== undefined);
+    // 开着图片的描述时：图按此刻存着的描述数字数（下一次回复里，触发的消息以外的图都是描述）
+    const view = captioner ? await storedView(captioner, history) : undefined;
     const beforeChars = lastStepChars({
       system,
       history,
@@ -1374,15 +1469,17 @@ export function createConversation({
       tools,
       settings,
       logFields,
+      view,
     });
     if (!(beforeChars > 0)) return noReply;
     const ratio = reply.metadata!.contextTokens! / beforeChars;
 
     // 下一次回复的前缀里各部分的字数：当前段的全部消息照回复时的呈现
-    const { persona, summary } = systemParts(texts, segment, format);
-    const split = history.map((message) =>
-      messageCharsByKind(presented(message, logFields, settings)),
-    );
+    const { persona, summary } = systemParts(texts, segment, format, captioner !== undefined);
+    const split = history.map((message) => {
+      const shown = presented(message, logFields, settings);
+      return messageCharsByKind(view ? describeImages(shown, view) : shown);
+    });
     const chars = {
       persona: persona.length,
       builtin: system.length - persona.length - (summary?.length ?? 0) + (offText?.length ?? 0),
@@ -1510,6 +1607,8 @@ export function createConversation({
       let replyTools = toolsFor(settings);
       // 回复的排版说明同样在这里取一份，这次回复从头到尾用它
       const format = replyFormat?.();
+      // 图片的描述的开关同样在这里看一次（见 ConversationOptions 的 captions）
+      const captioner = describing() ? captions : undefined;
       replying = true;
 
       // 回复 id 也是写入历史的助手消息 id，日志与历史可以对上
@@ -1546,8 +1645,10 @@ export function createConversation({
       // 最后一步的输入 token（finish-step 段带着这一步的用量）：压缩按它判断，
       // 各步之和会把同一段上下文重复计算（ADR-0004）
       let lastStepInput: number | undefined;
-      // 发请求之前就被中止了（等切段时、回复前问的时候）：一个请求都没发
+      // 发请求之前就被中止了（等切段时、回复前问的时候、等描述时）：一个请求都没发
       let abortedWaiting = false;
+      // 拼请求之前等描述（开着图片的描述、有还没写好的图时）：等了几张、多久、结果，记进 reply.end
+      let captionWait: ViewedImages['waited'];
 
       // onEnd 的 outcome 判断不了是否出错：外层流没声明 outcome 时正常结束也是 unknown，
       // 内层在错误事件之后收到 finish 又会记成 completed。所以自己记下出过的错。
@@ -1872,7 +1973,7 @@ export function createConversation({
           seq = await store.reserve();
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
           const history = await store.list({ from: currentSegment.startSeq, before: seq });
-          const system = systemPrompt(texts, currentSegment, format);
+          const system = systemPrompt(texts, currentSegment, format, captioner !== undefined);
           // 记忆（ADR-0019）：读历史的这一刻取一次，作为一条消息放在这次请求的最末尾（历史的后面）。
           // 这次回复的每一步、每次重试（SDK 的两类、拒收图片后的那次）都用这一份，内容和位置都不变：
           // 之后各步的助手消息和工具结果由 SDK 接在它后面，收尾步的提示加在整个请求的最末尾，
@@ -1880,24 +1981,49 @@ export function createConversation({
           const memory = await memoryMessages(texts, settings, logFields);
           // 回复前问到的要求（ADR-0030）：去掉几个工具，记忆后面另加几块。同记忆那一块，这一次从头到尾不变
           const tail = await prepared();
-          // 问的时候被中止：同等切段时被中止，不发请求（预留的序号空着）
+          // 开着图片的描述时，历史里的图怎么给（见 caption-view.ts）：触发的消息和它们回复的那条给原图，别的换成描述，
+          // 还没写好的最多等 30 秒。这一次（每一步、每次重试、拒收后的重发）从头到尾用这一份
+          let view: ImageView | undefined;
+          if (captioner && !abortSignal?.aborted) {
+            const viewed = await imageViewOf({
+              captioner,
+              history,
+              triggers: toolTriggers,
+              settings,
+              logFields,
+              abortSignal,
+            });
+            if (viewed !== 'aborted') {
+              view = viewed.view;
+              captionWait = viewed.waited;
+            }
+          }
+          // 问的时候、等描述的时候被中止：同等切段时被中止，不发请求（预留的序号空着）
           if (abortSignal?.aborted) {
             abortBeforeRequest();
             return;
           }
           const loop = () => toolLoop(texts.toolLimit, currentSegment.conversationTitle);
+          // 这一次以原图发出去的历史里的图（开着图片的描述时），按消息 id：拒收时只有它们可疑
+          const sent = new Map<string, string[]>();
           const first = call.stream(
             system,
-            [...(await toModelMessages(history, logFields, settings)), ...memory, ...tail],
+            [
+              ...(await toModelMessages(history, logFields, settings, view, sent)),
+              ...memory,
+              ...tail,
+            ],
             loop(),
             headers,
           ).stream;
-          // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）
+          // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）。
+          // 开着图片的描述时，可疑的是这一次真的以原图发出去的图（不管在最后一条助手消息前后）
           const stream = withFallback(first, async (error) => {
             if (!isRejectedRequest(error)) return undefined;
             const suspects = await suspectImages(
               history,
               async (url) => (await fileStore.read(url)) !== undefined,
+              view ? sent : undefined,
             );
             if (suspects.size === 0) return undefined;
             const urls = [...suspects.values()].flat();
@@ -1913,7 +2039,7 @@ export function createConversation({
             });
             return call.stream(
               system,
-              [...(await toModelMessages(marked, logFields, settings)), ...memory, ...tail],
+              [...(await toModelMessages(marked, logFields, settings, view)), ...memory, ...tail],
               loop(),
               headers,
             ).stream;
@@ -1969,6 +2095,7 @@ export function createConversation({
               toolCalls: toolCalls.count(),
               ...(fallback ? { imageFallback: true } : {}),
               ...(call.unreadableToolImages().length > 0 ? { toolImageFallback: true } : {}),
+              ...(captionWait ? waitFields({ waited: captionWait }) : {}),
             };
             // 先记模型调用：之后写历史出错也不影响这一行。没有发出请求时不记：提示词文件有误、
             // 发请求之前就被中止
@@ -2116,6 +2243,13 @@ export function createConversation({
 
     close: () => segmenter.close(),
   };
+}
+
+/** 拼请求之前等描述的日志字段：等了几张、多久（毫秒）、结果（settled 都有了结果，timeout 到了 30 秒） */
+function waitFields({ waited }: Pick<ViewedImages, 'waited'>): object {
+  return waited
+    ? { captionWaitImages: waited.images, captionWaitMs: waited.ms, captionWait: waited.result }
+    : {};
 }
 
 /** 整理记忆（ADR-0026）：整次最多多久（毫秒）、最多几步 */

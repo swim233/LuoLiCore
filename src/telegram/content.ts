@@ -437,7 +437,9 @@ export function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
  *   消息；时间取 origin 的 date；内容只有引用的那一段。在别的聊天里时标明；同一个聊天里别的话题（chat
  *   就是这个聊天）不算别的聊天。
  * 用户名（带 @）跟着被回复者取：同一个聊天里照发言人的，别的聊天里照来源的；被回复的是 bot 自己的消息时
- * 不带。取不到被回复者的名称时没有。内容的整理（一行、最多 100 个字）由核心做
+ * 不带。取不到被回复者的名称时没有。内容的整理（一行、最多 100 个字）由核心做。
+ * 同一个聊天里的另记被回复消息的 message_id（核心在当前段里认出那条，开着图片的描述时那条里的图给原图）；
+ * 外部回复不记
  */
 export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | undefined {
   const quote = quoteText(raw.quote);
@@ -450,6 +452,7 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
     const assistant = bot.id !== undefined && sender.id === bot.id;
     const createdAt = isoOf(replied.date);
     const text = quote ?? (assistant ? ownText(replied) : messageText(replied));
+    const id = replied.message_id;
     return {
       name: sender.name,
       uid: sender.id,
@@ -458,6 +461,7 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
       ...(assistant ? { assistant: true as const } : {}),
       ...(createdAt === undefined ? {} : { createdAt }),
       ...(text ? { text } : {}),
+      ...(typeof id === 'number' && Number.isInteger(id) ? { platformMessageId: String(id) } : {}),
     };
   }
   if (!isRecord(raw.external_reply)) return undefined;

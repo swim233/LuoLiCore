@@ -409,6 +409,49 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     });
   });
 
+  it('回复一条消息：存下被回复消息的 id（开着图片的描述时据此认出那条）；外部回复不存', async () => {
+    const { api, storage } = await start(replying());
+    const date = Math.floor(Date.parse('2026-10-30T06:02:00.000Z') / 1000);
+    const [first] = api.push({ chat: group, from: alice, text: '看这张', date });
+    api.push(
+      {
+        chat: group,
+        from: bob,
+        text: '哪里拍的',
+        date,
+        reply_to_message: { message_id: first!, chat: group, from: alice, date, text: '看这张' },
+      },
+      {
+        chat: group,
+        from: bob,
+        text: '别处的',
+        date,
+        external_reply: {
+          origin: { type: 'user', date, sender_user: alice },
+          chat: { id: -1002, type: 'supergroup', title: '别的群' },
+          message_id: first!,
+        },
+      } as Omit<TelegramRaw, 'message_id' | 'date'>,
+      { chat: group, from: bob, text: '再说一句', date },
+    );
+    await waitUntil(async () => (await historyOf(storage, group.id)).length === 4);
+
+    const info = await storage.findConversation('telegram', String(group.id));
+    const messages = await (await storage.openConversation(info!.id)).list();
+    expect(messages.map((message) => message.metadata?.replyTo)).toEqual([
+      undefined,
+      {
+        name: 'Alice Liddell',
+        uid: '11',
+        createdAt: '2026-10-30T06:02:00.000Z',
+        text: '看这张',
+        platformMessageId: String(first),
+      },
+      { name: 'Alice Liddell', uid: '11', createdAt: '2026-10-30T06:02:00.000Z', external: true },
+      undefined,
+    ]);
+  });
+
   it.each([
     ['@bot', { chat: group, from: alice, text: '@nori_test_bot 你好' }],
     ['@bot（不分大小写）', { chat: group, from: bob, text: '问问 @Nori_Test_Bot' }],

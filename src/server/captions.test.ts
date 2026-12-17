@@ -189,6 +189,48 @@ describe('照服务的接法', () => {
     }
     expect(logged.map(({ purpose }) => purpose)).toEqual(['reply', 'caption', 'caption']);
   });
+
+  it('回复的请求：别人记下的图换成描述（整条消息是一段文字），格式说明里多两句；开关关着时照旧发原图', async () => {
+    const t = await setup();
+    const conversationId = await t.conversation();
+    const photo = png(6);
+    const [url] = urlsOf(await t.append(conversationId, photo));
+    expect(await t.service.captioner!.wait([url!])).toBe('settled');
+    const ref = `#${contentHashOf(url!)!.slice(0, 8)}`;
+    /** 最近一次回复的请求里的 system 和带着这张图的那条用户消息 */
+    const lastReply = () => {
+      const messages = t.server.calls.filter((call) => !isCaption(call.body)).at(-1)!.body
+        .messages as Array<{ role: string; content: unknown }>;
+      const withImage = messages.find(
+        (message) =>
+          message.role === 'user' &&
+          JSON.stringify(message.content).includes(
+            typeof message.content === 'string' ? ref : 'image_url',
+          ),
+      );
+      return { system: messages[0]!.content as string, withImage };
+    };
+
+    await t.send('二', conversationId);
+    const on = lastReply();
+    expect(on.system).toContain(fixture('image-caption-note.md'));
+    expect(on.system).toContain(fixture('reply-caption-note.md'));
+    expect(on.withImage?.content).toEqual(
+      expect.stringMatching(
+        new RegExp(`^<message [^>]*>\\n\\[图片 ${ref}：一张测试图\\]\\n</message>$`),
+      ),
+    );
+
+    expect((await t.patch({ LUOLI_IMAGE_CAPTIONS: false })).status).toBe(200);
+    await t.send('三', conversationId);
+    const off = lastReply();
+    expect(off.system).not.toContain(fixture('image-caption-note.md'));
+    expect(off.withImage?.content).toEqual([
+      { type: 'text', text: expect.stringMatching(/^<message [^>]*>$/) },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${base64(photo)}` } },
+      { type: 'text', text: '</message>' },
+    ]);
+  });
 });
 
 describe('开关 LUOLI_IMAGE_CAPTIONS', () => {

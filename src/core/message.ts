@@ -82,6 +82,12 @@ export type ReplyTarget = {
   text?: string;
   /** 被回复的消息在别的聊天里 */
   external?: true;
+  /**
+   * 被回复的消息在平台里的 id（如 Telegram 的 message_id），同一个聊天里的才有（别的聊天里的、外部回复没有），以前
+   * 存的也没有。不写进标签：核心据此在当前段里认出被回复的那条（对上它的 platformMessageId），开着图片的描述时那条
+   * 里的图在这次回复里给原图（见 caption-view.ts）
+   */
+  platformMessageId?: string;
 };
 
 export type MessageMetadata = {

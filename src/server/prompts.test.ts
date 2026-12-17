@@ -47,6 +47,8 @@ const builtin: Record<string, string> = {
   'image-caption.md': '假的描述图片',
   'sticker-caption.md': '假的描述贴纸',
   'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',
+  'image-caption-note.md': '假的图片描述的说明',
+  'reply-caption-note.md': '假的被回复的图片的说明',
 };
 
 const ids = [
@@ -70,6 +72,8 @@ const ids = [
   'image-caption',
   'sticker-caption',
   'sticker-emoji',
+  'image-caption-note',
+  'reply-caption-note',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -228,7 +232,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：二十项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的三个之后是图片的描述的三个；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：二十二项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的三个之后是图片的描述的三个，再是消息格式说明里图片描述的两句；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -323,7 +327,7 @@ describe('保存内置的提示词', () => {
       id: 'message-format',
       file: 'prompts/message-format.md',
       text: '改过的格式说明',
-      variables: { required: [], optional: [] },
+      variables: { required: [], optional: ['imageCaptionNote', 'replyCaptionNote'] },
       modified: true,
       restorable: true,
     } satisfies PromptItem);

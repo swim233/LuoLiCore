@@ -704,6 +704,7 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         uid: '22',
         createdAt: iso,
         text: '明天几点开会？',
+        platformMessageId: '3',
       });
     });
 
@@ -716,7 +717,13 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
             } as Partial<TelegramRaw>),
           )
         )?.replyTo,
-      ).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, text: '在哪里？' });
+      ).toEqual({
+        name: 'Bob Lee',
+        uid: '22',
+        createdAt: iso,
+        text: '在哪里？',
+        platformMessageId: '3',
+      });
     });
 
     it('被回复的是图片、语音、富文本消息：照记录时会写成的文字（图片写「[图片]」），不下载', async () => {
@@ -751,6 +758,7 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         assistant: true,
         createdAt: iso,
         text: '今晚有雨',
+        platformMessageId: '3',
       });
     });
 
@@ -806,13 +814,25 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
     it('被回复的消息带 sender_chat：名称取它的标题，uid 取它的 chat id（不管有没有发送者）；都没有时不带', async () => {
       expect(
         (await input(replying({ sender_chat: channel, text: '频道的帖子' })))?.replyTo,
-      ).toEqual({ name: '某频道', uid: '-1009', createdAt: iso, text: '频道的帖子' });
+      ).toEqual({
+        name: '某频道',
+        uid: '-1009',
+        createdAt: iso,
+        text: '频道的帖子',
+        platformMessageId: '3',
+      });
       // 频道自动转进讨论群的帖子：发送者是 Telegram 给的假用户，不用它
       const telegram: TelegramUser = { id: 777000, is_bot: false, first_name: 'Telegram' };
       expect(
         (await input(replying({ from: telegram, sender_chat: channel, text: '频道的帖子' })))
           ?.replyTo,
-      ).toEqual({ name: '某频道', uid: '-1009', createdAt: iso, text: '频道的帖子' });
+      ).toEqual({
+        name: '某频道',
+        uid: '-1009',
+        createdAt: iso,
+        text: '频道的帖子',
+        platformMessageId: '3',
+      });
       // 匿名管理员：sender_chat 是这个群自己
       const anonymous: TelegramUser = {
         id: 1087968824,
@@ -822,7 +842,13 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       };
       expect(
         (await input(replying({ from: anonymous, sender_chat: group, text: '群公告' })))?.replyTo,
-      ).toEqual({ name: '读书会', uid: '-1001', createdAt: iso, text: '群公告' });
+      ).toEqual({
+        name: '读书会',
+        uid: '-1001',
+        createdAt: iso,
+        text: '群公告',
+        platformMessageId: '3',
+      });
       // 标题读不出来：照发送者写
       expect(
         (
@@ -830,7 +856,13 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
             replying({ from: bob, sender_chat: { ...channel, title: ' ' }, text: '那条' }),
           )
         )?.replyTo,
-      ).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, text: '那条' });
+      ).toEqual({
+        name: 'Bob Lee',
+        uid: '22',
+        createdAt: iso,
+        text: '那条',
+        platformMessageId: '3',
+      });
       const nobody = await input(replying({ text: '谁发的' }));
       expect(nobody).toMatchObject({ text: '我的回复' });
       expect(nobody).not.toHaveProperty('replyTo');
@@ -840,10 +872,10 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       expect(
         (await input(replying({ from: bob, new_chat_members: [bob] } as Partial<TelegramRaw>)))
           ?.replyTo,
-      ).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso });
+      ).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, platformMessageId: '3' });
       expect(
         (await input(replying({ from: bob, photo: [null] as never, date: 'x' as never })))?.replyTo,
-      ).toEqual({ name: 'Bob Lee', uid: '22' });
+      ).toEqual({ name: 'Bob Lee', uid: '22', platformMessageId: '3' });
     });
 
     it('话题群里「回复」话题第一条的不带；话题里真的回复某条消息的带', async () => {
@@ -863,7 +895,13 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
           reply_to_message: repliedTo({ message_id: 105, from: bob, text: '那条' }),
         }),
       );
-      expect(real?.replyTo).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, text: '那条' });
+      expect(real?.replyTo).toEqual({
+        name: 'Bob Lee',
+        uid: '22',
+        createdAt: iso,
+        text: '那条',
+        platformMessageId: '105',
+      });
     });
 
     it('别的聊天里的消息（external_reply）：被回复者照来源的四种写；内容只有引用的一段；标明在别的聊天里', async () => {
@@ -920,6 +958,7 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         uid: '999',
         createdAt: iso,
         text: '今晚有雨',
+        platformMessageId: '3',
       });
     });
 
@@ -942,6 +981,7 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         uid: '22',
         createdAt: iso,
         text: '第一个回复',
+        platformMessageId: '3',
       });
     });
   });
@@ -968,12 +1008,14 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         assistant: true,
         createdAt: iso,
         text: '今晚有雨，记得带伞',
+        platformMessageId: '3',
       });
       expect((await reply({ from: botUser, ...plainWithFooter('', footer) }))?.replyTo).toEqual({
         name: 'Nori',
         uid: '999',
         assistant: true,
         createdAt: iso,
+        platformMessageId: '3',
       });
     });
 
@@ -993,7 +1035,13 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
             rich_message: richMessage([], footer),
           } as unknown as Partial<TelegramRaw>)
         )?.replyTo,
-      ).toEqual({ name: 'Nori', uid: '999', assistant: true, createdAt: iso });
+      ).toEqual({
+        name: 'Nori',
+        uid: '999',
+        assistant: true,
+        createdAt: iso,
+        platformMessageId: '3',
+      });
     });
 
     it('没有尾部的（不是最后一条、尾部关着）：原样', async () => {
@@ -1354,6 +1402,7 @@ describe('用户名（记成带 @ 的）', () => {
       username: '@carol_c',
       createdAt: iso,
       text: '那条',
+      platformMessageId: '3',
     });
     expect(
       (await replying({ from: { ...carol, id: 7 }, sender_chat: publicChannel, text: '帖子' }))
@@ -1364,6 +1413,7 @@ describe('用户名（记成带 @ 的）', () => {
       username: '@luoli_channel',
       createdAt: iso,
       text: '帖子',
+      platformMessageId: '3',
     });
     expect((await replying({ from: botUser, text: '今晚有雨' }))?.replyTo).toEqual({
       name: 'Nori',
@@ -1371,6 +1421,7 @@ describe('用户名（记成带 @ 的）', () => {
       assistant: true,
       createdAt: iso,
       text: '今晚有雨',
+      platformMessageId: '3',
     });
     const external = await input(
       message({

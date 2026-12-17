@@ -23,16 +23,17 @@ import type {
 } from './storage/types.js';
 import { isStoredToolContent, toolContentImages } from './tool-content.js';
 
-// 图片的描述：另一个模型看过原图写的一段文字，按图的内容（SHA-256）存一份，所有会话共用。这一步只写、只存，
-// 还不进回复的请求。
+// 图片的描述：另一个模型看过原图写的一段文字，按图的内容（SHA-256）存一份，所有会话共用。这里只管写和存；
+// 请求里怎么换成描述见 caption-view.ts。
 //
 // 写描述是另开的一次模型调用：instructions 是提示词（照片和图片一份，贴纸一份，贴纸带着 emoji 时末尾多一行），消息里
 // 只有一条 user 消息、只有这张图，不带聊天记录、记忆、工具。用回复所用的模型对象（带着附加请求头），不带会话请求头；
 // 关掉思考（被拒收时去掉这个参数再发一次），最多输出 1000 token，整次最多 60 秒。
 //
-// 一个进程一个队列，所有会话共用：同时最多写 2 张，先来先写；同一张图排着、正在写时不再排，存着「写好了、读不了、
-// 写不出」的不再写。失败（出错、超时、写出来是空的）不自动重试：连着失败的次数加一，下次有人要它时再写，连着 3 次
-// 就记成写不出；模型服务拒收（400、413、422，同拒收图片的判断），去掉关思考的参数再发一次仍被拒收，记成读不了。
+// 一个进程一个队列，所有会话共用：同时最多写 2 张，先来先写（回复、摘要要等的插到最前面）；同一张图排着、正在写时
+// 不再排，存着「写好了、读不了、写不出」的不再写。失败（出错、超时、写出来是空的）不自动重试：连着失败的次数加一，
+// 下次有人要它时再写，连着 3 次就记成写不出；模型服务拒收（400、413、422，同拒收图片的判断），去掉关思考的参数再发
+// 一次仍被拒收，记成读不了。
 
 /** 几个定死的数：同时写几张、一次最多多久、最多输出多少 token、连着失败几次算写不出、等描述最多等多久（毫秒） */
 export const captionDefaults = {
@@ -77,10 +78,21 @@ export type CaptionWait = 'settled' | 'timeout' | 'aborted';
 
 export type Captioner = {
   /**
-   * 放进队列，不等。开关关着、已经关闭时什么都不放。不是文件存储里的图片的地址不放；同一张图已经排着、正在写的
-   * 不再放（记在先要它的会话下）。存着的描述到开始写时再看：写好了、读不了、写不出的不写。返回这次新放进去几张
+   * 此刻图像描述生成的开关开没开（设置来源出错时当作关着）。会话在一次回复、一次摘要开始时看一次：开着时请求里
+   * 的图换成描述（见 caption-view.ts），关着时一切照旧
    */
-  request(images: readonly CaptionImage[], target: CaptionTarget): number;
+  enabled(): boolean;
+  /**
+   * 放进队列，不等。开关关着、已经关闭时什么都不放。不是文件存储里的图片的地址不放；同一张图已经排着、正在写的
+   * 不再放（记在先要它的会话下）。存着的描述到开始写时再看：写好了、读不了、写不出的不写。返回这次新放进去几张。
+   * urgent（回复、摘要拼请求之前要等它们）：这几张排到队列的最前面，照给的次序，已经排着、还没开始写的也挪过去；
+   * 正在写的不打断。启动补写排了一长串时，等描述的回复因此不用等满 30 秒
+   */
+  request(
+    images: readonly CaptionImage[],
+    target: CaptionTarget,
+    options?: { urgent?: boolean },
+  ): number;
   /**
    * 补写一个会话当前段里还缺描述的图（消息里的、工具结果里的，见 captionImagesOf）：没有描述、或者失败过还不到
    * 3 次的放进队列，记在这个会话下。返回放进去几张
@@ -461,21 +473,32 @@ export function createCaptioner({
   }
 
   const captioner: Captioner = {
-    request(images, target) {
+    enabled,
+
+    request(images, target, { urgent = false } = {}) {
       if (closed || images.length === 0 || !enabled()) return 0;
       let added = 0;
+      // 插队的几张，照给的次序，最后一起排到最前面
+      const front: Job[] = [];
       for (const image of images) {
         const hash = contentHashOf(image.url);
-        if (hash === undefined || imageMediaTypeOf(image.url) === undefined || jobs.has(hash)) {
+        if (hash === undefined || imageMediaTypeOf(image.url) === undefined) continue;
+        const existing = jobs.get(hash);
+        if (existing) {
+          // 已经排着、还没开始写的挪到前面；正在写的（不在 queue 里）不管
+          const at = urgent ? queue.indexOf(existing) : -1;
+          if (at !== -1) front.push(...queue.splice(at, 1));
           continue;
         }
         let settle!: () => void;
         const settled = new Promise<void>((resolve) => (settle = resolve));
         const job: Job = { ...image, hash, target, settled, settle };
         jobs.set(hash, job);
-        queue.push(job);
+        if (urgent) front.push(job);
+        else queue.push(job);
         added++;
       }
+      queue.unshift(...front);
       pump();
       return added;
     },

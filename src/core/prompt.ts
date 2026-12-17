@@ -21,6 +21,9 @@ const replyFormatTexts = {
  * 一段的 system：人设、格式说明、回复的排版、当前会话、之前的对话摘要，依次用空行隔开。
  * 越稳定的越靠前（ADR-0004）；后两节一段之内不变，没有内容时整节省略。
  * 回复的排版只在给了 replyFormat 时有（三种里的一种），没给时 system 里没有这一节。
+ * imageCaptions：图像描述生成开着（请求里的图换成描述，见 caption-view.ts），格式说明里多两句（image-caption-note.md
+ * 接在「标签之间的图片」那一条后面，reply-caption-note.md 接在 reply_text 那一条末尾）；关着时不带，system 和以前
+ * 逐字节相同。
  * 清空的段没有摘要，在摘要的位置写「更早的对话已在某时被清空」，时间是这一段写入的时刻。
  * 各节的文字来自这次读到的提示词文件
  */
@@ -28,8 +31,9 @@ export function systemPrompt(
   texts: PromptTexts,
   segment: StoredSegment,
   replyFormat?: ReplyFormat,
+  imageCaptions = false,
 ): string {
-  const { persona, builtin, summary } = systemParts(texts, segment, replyFormat);
+  const { persona, builtin, summary } = systemParts(texts, segment, replyFormat, imageCaptions);
   return [persona, ...builtin, ...(summary === undefined ? [] : [summary])].join('\n\n');
 }
 
@@ -42,8 +46,14 @@ export function systemParts(
   texts: PromptTexts,
   segment: StoredSegment,
   replyFormat?: ReplyFormat,
+  imageCaptions = false,
 ): { persona: string; builtin: string[]; summary?: string } {
-  const builtin = [texts.messageFormat];
+  const builtin = [
+    fill(texts.messageFormat, {
+      imageCaptionNote: imageCaptions ? texts.imageCaptionNote : '',
+      replyCaptionNote: imageCaptions ? texts.replyCaptionNote : '',
+    }),
+  ];
   // 不认识的值（调用方不是 TypeScript 时）、内容是空的：不带这一节
   const formatText =
     replyFormat !== undefined && Object.hasOwn(replyFormatTexts, replyFormat)
@@ -315,8 +325,11 @@ function escapeAttribute(value: string): string {
     .replaceAll('>', '&gt;');
 }
 
-// 正文只处理会被当成标签的部分：<message、</message、<event、</event 开头的 <（不分大小写），
-// 用户消息与事件的正文都这样转，谁也冒充不了另一种。代码里的 a < b、<div> 等保持原样
-function escapeBody(text: string): string {
+/**
+ * 正文只处理会被当成标签的部分：<message、</message、<event、</event 开头的 <（不分大小写），
+ * 用户消息与事件的正文都这样转，谁也冒充不了另一种。代码里的 a < b、<div> 等保持原样。
+ * 图片的描述换进消息时同样这样转（见 caption-view.ts）
+ */
+export function escapeBody(text: string): string {
   return text.replace(/<(?=\/?(?:message|event))/gi, '&lt;');
 }
