@@ -78,6 +78,9 @@ export const termPage = definePage({
         <TermRow kind="user" time="18:58" who="阿澈" whoColor="var(--ll-who-1)">
           我投“小王子”一票
         </TermRow>
+        <TermRow kind="user" time="18:58" who="フィリア クロイツ" whoColor="var(--ll-who-2)">
+          我选《沙丘》
+        </TermRow>
         <TermRow kind="dim" time="18:58">
           等待合并
         </TermRow>

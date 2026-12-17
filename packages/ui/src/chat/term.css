@@ -1,5 +1,5 @@
 /* 终端 .ll-term 和终端的一行 .ll-trow（Term、TermRow）：等宽字（--ll-font-mono，后面跟界面字）13、行高 1.6，一行是一排四格：
-   时间（5 个字符宽）、名字（宽 --ll-term-who-w，默认 3.4em，不换行、超出截掉）、记号（1em 宽、居中）、正文（占满剩下的、能换行、界面字）；格间 8，左右内边距 10，圆角 4。
+   时间（5 个字符宽）、名字（宽 --ll-term-who-w，默认 3.4em，不换行，超出时末尾带省略号、截在整字上；字体是等宽加界面字的中文，见下面）、记号（1em 宽、居中）、正文（占满剩下的、能换行、界面字）；格间 8，左右内边距 10，圆角 4。
    - 种类（data-kind）：user 群友（名字是 --ll-term-who，用的地方给）；luoli 洛璃、tool 工具调用：名字和记号是金色，带抬起的面（--ll-raised）；
      dim 状态、统计：没有名字，正文第三档；data-tone='danger' 的 dim 正文用危险色；
    - 时间、记号是最淡的（记号是内联的 SVG，见下面）；名字字重 500；
@@ -37,10 +37,15 @@
   .ll-trow-time {
     color: var(--ll-fg-dim);
   }
+  /* 名字一格宽是定的，不换行，放不下时末尾带省略号，截在整字上（浏览器按字素截，emoji 的组合、国旗、键帽不拆开，省略号前面没有半个字）。
+     字体用等宽加界面字的中文（英文数字仍是等宽，中文、假名是界面字）：Maple 的中文、假名一个字占 1.2 个字宽、字形约 0.88，
+     名字一格里字间距太大（用户定的）；换了以后一个汉字占 1 个字宽，6 个字的一格放得下 6 个汉字。只管名字一格，时间一格仍是等宽 */
   .ll-trow-who {
     overflow: hidden;
     color: var(--ll-term-who, inherit);
+    font-family: var(--ll-font-mono-ui);
     font-weight: 500;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
   .ll-trow-mark {

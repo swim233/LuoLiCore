@@ -226,8 +226,12 @@ export const TOKEN_GROUPS: TokenGroup[] = [
     title: '字体',
     items: [
       t('font-ui', 'font', '界面'),
-      t('font-mono', 'font', '等宽：终端、代码、读数；中文用 JetBrains Maple Mono（装了才有）'),
-      t('font-mono-ui', 'font', '等宽的英文数字加界面字的中文：输入框、编辑框、小读数'),
+      t(
+        'font-mono',
+        'font',
+        '等宽：终端的时间、代码、读数；中文用 JetBrains Maple Mono（装了才有）',
+      ),
+      t('font-mono-ui', 'font', '等宽的英文数字加界面字的中文：终端的名字、输入框、编辑框、小读数'),
     ],
   },
   {

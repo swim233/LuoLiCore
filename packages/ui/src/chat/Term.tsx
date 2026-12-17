@@ -5,7 +5,7 @@ import { formatDay, fullDay, validTime } from '../controls/time';
 export type TermKind = 'user' | 'luoli' | 'tool' | 'dim';
 
 export interface TermProps extends HTMLAttributes<HTMLDivElement> {
-  /** 名字一列的宽（任何 CSS 长度）；不写是 3.4em（三个汉字宽一点）。名字比这长的被截掉 */
+  /** 名字一列的宽（任何 CSS 长度）；不写是 3.4em（三个汉字宽一点）。名字比这长的末尾带省略号、截在整字上 */
   whoWidth?: string;
   /** 终端的根（要量它、往里放绝对定位的行的地方用） */
   ref?: Ref<HTMLDivElement>;
