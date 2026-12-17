@@ -26,6 +26,12 @@
      （停在当时的位置，恢复时接着挪），用 --ll-lit-dur-dim（0.9 秒）过渡；入场（data-lit-in）加不加仍由用的地方决定，暗着时不加。
      光的颜色、亮边的颜色不在这里换：用的地方把 --ll-lit-hue 写成 var(--ll-lit-dim-hue)（一个中性的灰，tokens.css），点和亮边就跟着褪成灰（浓淡不变）；
    关动画：光不挪，入场、退场、亮一下都直接到位（surfaces/still.css）。
+   触屏设备（主指针是触屏，@media (pointer: coarse)）上，光不挪（同 data-lit-still，两团光停在起点）、不画抖动贴图：
+   这类设备屏幕的像素密度高（安卓平板的 DPR 2.75），Chrome 给一个页面的贴片内存有上限（安卓上 256 MB），光面的光一层占一个大的合成层：
+   两团光一直在挪，所以单独成层；压在光上面的抖动贴图、亮边，也被迫单独成层；这些层把上限顶满，开、还原全屏时（桌面、形变的副本、全屏窗口三份同时在屏上）
+   Chrome 画不下眼前的贴片，内容会整块时有时无。光不挪就不用单独成层，压在上面的也不用；抖动贴图是一个设备像素一颗、透明度不到 3/255 的噪点，在这样的屏上看不出来。
+   光仍照样画，只是不动。不要给光团加 will-change 或别的常驻的动画，不然它又单独成层，这一条就白做了。电脑（鼠标，pointer: coarse 不成立）不受影响。
+   判断只用 pointer: coarse：不用 any-pointer（带触屏的笔记本也会命中），不用 hover: none（语义不同），不另按 DPR。
    不写 !important：窗口自己的阴影、变形写在层外，盖得过这里。 */
 @property --ll-lit-hue {
   syntax: '<color>';
@@ -190,5 +196,15 @@
       inset 0 1px 0 color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-top-hue-in), transparent),
       inset 0 0 0 1px
         color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-ring-hue-in), transparent);
+  }
+
+  /* 触屏设备：光不挪、不画抖动贴图（原因见开头的说明）。权重比 .ll-lit-o1、.ll-lit-o2 高，不靠写的先后 */
+  @media (pointer: coarse) {
+    .ll-lit-glow > i {
+      animation: none;
+    }
+    .ll-lit-grain {
+      display: none;
+    }
   }
 }

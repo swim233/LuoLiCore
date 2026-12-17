@@ -145,6 +145,16 @@ body::before {
 .fs-open .app :is(.ll-lit-o1, .ll-lit-o2, .td-halo, .ll-typing i, .ll-cursor-star) {
   animation-play-state: paused !important;
 }
+/* 触屏设备（平板）上，全屏开着时（从开始打开到还原走完）不画桌面卡片的光团和亮边：它们在暗层和模糊后面，看不见。
+   高 DPR 的触屏设备上，Chrome 给一个页面的贴片内存有上限，光面的几层把它顶满（库的光面在触屏上已经不挪、不画抖动贴图，见组件库 surfaces/lit.css）；
+   形变时桌面、形变的副本、全屏窗口三份东西同时在屏上，最容易超，超了开、还原全屏时内容会整块丢失。
+   不能等形变走完再不画，形变那一下照样闪，所以从 fs-open 一加就不画。用 visibility，不用 display: none：
+   后者会让光团的动画从头开始（电脑上光团有暂停着的动画；触屏上光团不动，写法两边一致）。电脑（鼠标）不受影响。 */
+@media (pointer: coarse) {
+  .fs-open .app :is(.ll-lit-o1, .ll-lit-o2, .ll-lit-line) {
+    visibility: hidden;
+  }
+}
 
 /* ---------- 全屏窗口的外壳：外框是光面（库的 .ll-lit），里面是库的窗口（Window bare）----------
    .w 是外层，.w-card 是里面的光面（桌面上的卡片见 desk.css，那里 .w 还负责位置和光的颜色）。全屏窗口里：光和抖动（库的 <LitLayers />，在内容下面）< 窗口（库的 .ll-win：
@@ -384,6 +394,9 @@ body::before {
   height: var(--s, 22px);
   flex: none;
   isolation: isolate;
+  /* 徽记自己常驻一层（不分设备）：冒 z、碎成星尘时不再临时新建、拆掉合成层。
+     没有它，冒 z 的那一下会新建一个整屏大的层，平板上贴片内存本来就紧（见上面的 pointer: coarse），开关全屏时更容易整块丢内容 */
+  will-change: transform;
   --zc: var(--ll-quote);
   --zg: color-mix(in srgb, #6e82d2 85%, transparent); /* 徽记照旧：z 的光晕用改版前的蓝 */
 }
