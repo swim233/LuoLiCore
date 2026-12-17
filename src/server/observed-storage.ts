@@ -41,6 +41,7 @@ export function observeStorage(
     count: (options) => store.count(options),
     findByPlatformMessageId: (platformMessageId) =>
       store.findByPlatformMessageId(platformMessageId),
+    findContaining: (texts) => store.findContaining(texts),
     reserve: () => store.reserve(),
     currentSegment: () => store.currentSegment(),
     segments: () => store.segments(),

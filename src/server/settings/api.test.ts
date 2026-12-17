@@ -187,6 +187,7 @@ const coreToolTitles = [
   ['delete_memory', '删除记忆'],
   ['send_file', '发送文件'],
   ['send_text_file', '发送文本文件'],
+  ['get_original_image', '查看原图'],
 ] as const;
 
 /** 插件的项的名字，照表里的次序（每个工具的开关接在最后，照发给模型的次序） */
@@ -555,6 +556,7 @@ describe('GET /api/settings', () => {
         desc: '把网上的文件或写好的文本文件发到会话中。',
         tools: ['send_file', 'send_text_file'],
       },
+      { id: 'tool:get_original_image', title: '查看原图', tools: ['get_original_image'] },
     ]);
   });
 

@@ -713,9 +713,12 @@ describe('拼请求之前等描述', () => {
 
     /** 写描述的请求里是哪张图 */
     const captioned = (call: Call) => usersOf(call)[0];
-    expect(captionModel.doStreamCalls.slice(0, 4).map(captioned)).toEqual([
-      `«原图 ${refOf(backlog[0]!.data)}»`,
-      `«原图 ${refOf(backlog[1]!.data)}»`,
+    // 先开始写的两张谁先到模型不一定（各自读提示词文件），只比是哪两张
+    const started = captionModel.doStreamCalls.slice(0, 2).map(captioned);
+    expect(started.sort()).toEqual(
+      [`«原图 ${refOf(backlog[0]!.data)}»`, `«原图 ${refOf(backlog[1]!.data)}»`].sort(),
+    );
+    expect(captionModel.doStreamCalls.slice(2, 4).map(captioned)).toEqual([
       `«原图 ${refOf(unqueued.data)}»`,
       `«原图 ${refOf(queued.data)}»`,
     ]);

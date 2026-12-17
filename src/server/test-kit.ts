@@ -26,6 +26,11 @@ import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
 import { createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
+import {
+  createOriginalImageTool,
+  createViewedImages,
+  type OriginalImageDeps,
+} from './original-image.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import type { PluginDeclaration } from './plugin-host/declaration.js';
 import type { Requester } from '../net/index.js';
@@ -194,6 +199,7 @@ export async function testService({
   taskTools = false,
   memoryTools = false,
   sendFiles,
+  originalImages = false,
   clock,
   monitors,
   settings,
@@ -235,6 +241,8 @@ export async function testService({
    * 投递方照服务的接法登记了网页会话的（存进 fileStore），别的平台的由测试经返回的 deliveries 登记
    */
   sendFiles?: { requester: Requester };
+  /** 装上查看原图（接在最后；给了 plugins 时工具清单里本来就有）：照服务的接法找图、读原图 */
+  originalImages?: boolean;
   /** 任务服务的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
@@ -312,6 +320,8 @@ export async function testService({
         (await storage.overview(conversationId, { textChars: 0 }))?.platform,
     };
   };
+  // 查看原图：照服务的接法，一次回复看过几张记在这一份里
+  const imageDeps: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
   const webState = await openWebState(':memory:', async () =>
     (await storage.overviews({ textChars: 0 })).flatMap((overview) =>
       overview.last ? [[overview.id, overview.last.seq] as const] : [],
@@ -346,6 +356,7 @@ export async function testService({
       tasks: () => tasks!,
       memories: () => memory.service!,
       sendFiles: sendFileDeps,
+      images: () => imageDeps,
     });
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
@@ -391,6 +402,7 @@ export async function testService({
       : []),
     ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
     ...(sendFiles ? createSendFileTools(sendFileDeps) : []),
+    ...(originalImages ? [createOriginalImageTool(() => imageDeps)] : []),
   ];
   const installed = toolbox
     ? toolbox.catalog.tools
@@ -783,6 +795,7 @@ export type TestPlugins = {
     tasks: () => TaskService;
     memories: () => MemoryService;
     sendFiles: () => SendFilesDeps;
+    images: () => OriginalImageDeps;
   }): void;
 };
 
@@ -807,6 +820,7 @@ export function testPlugins(
     tasks: () => bound().tasks(),
     memories: () => bound().memories(),
     sendFiles: () => bound().sendFiles(),
+    images: () => bound().images(),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!built.ok) throw new Error(built.error);

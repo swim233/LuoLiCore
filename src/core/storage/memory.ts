@@ -165,6 +165,15 @@ function memoryStore(data: Data): ConversationStore {
       const row = rows.find((r) => r.message.metadata?.platformMessageId === platformMessageId);
       return row && structuredClone(row.message);
     },
+    async findContaining(texts) {
+      return rows
+        .filter((row) => {
+          const json = JSON.stringify(row.message);
+          return texts.some((text) => json.includes(text));
+        })
+        .sort((a, b) => b.seq - a.seq)
+        .map((row) => structuredClone(row.message));
+    },
     async update(message) {
       const row = rows.find((r) => r.message.id === message.id);
       if (!row) throw new Error(`消息 ${message.id} 不存在`);

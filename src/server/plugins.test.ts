@@ -55,6 +55,8 @@ const monitorToolNames = ['try_monitor', 'read_feed'];
 /** 最后总是记忆的三个（ADR-0019） */
 const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 const fileToolNames = ['send_file', 'send_text_file'];
+/** 最后是查看原图 */
+const imageToolNames = ['get_original_image'];
 
 /** 合并设置要的两项必填 */
 const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
@@ -88,6 +90,9 @@ function assemble(
     memories,
     sendFiles: () => {
       throw new Error('不该取发送文件要的东西');
+    },
+    images: () => {
+      throw new Error('不该取查看原图要的东西');
     },
     ...(monitorDoc ? { monitorDoc } : {}),
   });
@@ -164,7 +169,13 @@ describe('服务启动时装配插件与工具', () => {
   it('插件清单（没配和风天气、没有 Exa 的 key）：工具是 fetch 加任务的四个；和风天气、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
     const { names, entries, lines } = assemble(plugins);
 
-    expect(names).toEqual(['fetch', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(names).toEqual([
+      'fetch',
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
     const missing = [
       'QWEATHER_API_HOST',
       'QWEATHER_DEVELOPER_ID',
@@ -187,7 +198,15 @@ describe('服务启动时装配插件与工具', () => {
       {
         level: 'info',
         msg: 'tools.installed',
-        fields: { tools: ['fetch', ...taskToolNames, ...memoryToolNames, ...fileToolNames] },
+        fields: {
+          tools: [
+            'fetch',
+            ...taskToolNames,
+            ...memoryToolNames,
+            ...fileToolNames,
+            ...imageToolNames,
+          ],
+        },
       },
     ]);
   });
@@ -202,6 +221,7 @@ describe('服务启动时装配插件与工具', () => {
       ...taskToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(lines).toEqual([expect.stringMatching(/^服务 qweather 未安装/)]);
   });
@@ -218,6 +238,7 @@ describe('服务启动时装配插件与工具', () => {
       ...monitorToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ];
     expect(names).toEqual(all);
     expect(lines).toEqual(['工具 web_search 未安装：缺少凭据 EXA_API_KEY']);
@@ -241,6 +262,7 @@ describe('服务启动时装配插件与工具', () => {
       ...taskToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
   });
 
@@ -260,6 +282,7 @@ describe('服务启动时装配插件与工具', () => {
       ...monitorToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
   });
 
@@ -340,7 +363,13 @@ describe('服务启动时装配插件与工具', () => {
       }),
     ]);
 
-    expect(names).toEqual(['free', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(names).toEqual([
+      'free',
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
     expect(lines).toEqual(['工具 needs_key 未安装：缺少凭据 TEST_KEY']);
     expect(entries).toEqual([
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
@@ -352,7 +381,15 @@ describe('服务启动时装配插件与工具', () => {
       {
         level: 'info',
         msg: 'tools.installed',
-        fields: { tools: ['free', ...taskToolNames, ...memoryToolNames, ...fileToolNames] },
+        fields: {
+          tools: [
+            'free',
+            ...taskToolNames,
+            ...memoryToolNames,
+            ...fileToolNames,
+            ...imageToolNames,
+          ],
+        },
       },
     ]);
   });
@@ -646,6 +683,7 @@ describe('装配服务', () => {
       ...monitorToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(lines).toEqual(['服务 needs 未安装：缺少凭据 TEST_B']);
     expect(entries.slice(0, 2)).toEqual([
@@ -827,7 +865,13 @@ describe('装配服务', () => {
     );
 
     expect(error).toBeUndefined();
-    expect(names).toEqual(['free', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(names).toEqual([
+      'free',
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
     expect(lines).toEqual(['工具 needs_key 安装失败：TOOL_KEY_FILE 指向的文件读不了（ENOENT）']);
     expect(lines.join('\n')).not.toContain(missing);
     expect(skipped).toEqual([{ name: 'needs_key', missing: [] }]);
@@ -1167,6 +1211,8 @@ describe('工具的组（ADR-0023）', () => {
         desc: '把网上的文件或写好的文本文件发到会话中。',
         tools: ['send_file', 'send_text_file'],
       },
+      // 查看原图落不进哪一组，单独成组（名称是显示名）
+      { id: 'tool:get_original_image', title: '查看原图', tools: ['get_original_image'] },
     ]);
   });
 
@@ -1189,6 +1235,7 @@ describe('工具的组（ADR-0023）', () => {
       ['tasks', '任务', ['create_task', 'list_tasks', 'cancel_task', 'update_task']],
       ['memory', '记忆', ['add_memory', 'update_memory', 'delete_memory']],
       ['files', '发送文件', ['send_file', 'send_text_file']],
+      ['tool:get_original_image', '查看原图', ['get_original_image']],
     ]);
     expect(catalog!.entries.slice(0, 2)).toEqual([
       { name: 'lookup', title: '查一查', plugin: 'a' },
@@ -1218,6 +1265,7 @@ describe('工具的组（ADR-0023）', () => {
       ['LUOLI_TOOL_DELETE_MEMORY', '删除记忆'],
       ['LUOLI_TOOL_SEND_FILE', '发送文件'],
       ['LUOLI_TOOL_SEND_TEXT_FILE', '发送文本文件'],
+      ['LUOLI_TOOL_GET_ORIGINAL_IMAGE', '查看原图'],
     ]);
     expect(switches[1]).toMatchObject({
       kind: 'switch',
@@ -1225,7 +1273,7 @@ describe('工具的组（ADR-0023）', () => {
       group: 'tools',
       owner: { role: 'tool', tool: 'fetch', plugin: 'fetch' },
     });
-    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_SEND_TEXT_FILE');
+    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_GET_ORIGINAL_IMAGE');
   });
 
   it('一个服务都没注册时：读文档、调服务、测试监听、查看动态不在工具里，开关照样有（核心服务的项，写在最外层；ADR-0030）', () => {

@@ -30,6 +30,8 @@ const exaKey = 'exa-key-0123456789abcdef';
 const taskToolNames = ['create_task', 'list_tasks', 'cancel_task', 'update_task'];
 const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 const fileToolNames = ['send_file', 'send_text_file'];
+/** 最后是查看原图 */
+const imageToolNames = ['get_original_image'];
 
 const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -111,7 +113,13 @@ describe('在线搜索（真的 exa 插件）', () => {
     const { chat, namesOf, get, service } = await setup();
     await chat('一');
 
-    expect(namesOf(0)).toEqual(['fetch', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(namesOf(0)).toEqual([
+      'fetch',
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
     expect(service.reports).toContain('工具 web_search 未安装：缺少凭据 EXA_API_KEY');
 
     const body = await get();
@@ -162,6 +170,7 @@ describe('在线搜索（真的 exa 插件）', () => {
       ...taskToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     const definition = model.doStreamCalls[1]!.tools!.find((tool) => tool.name === 'web_search');
     expect(definition && 'description' in definition && definition.description).toMatch(
@@ -173,7 +182,13 @@ describe('在线搜索（真的 exa 插件）', () => {
 
     await patch({ EXA_API_KEY: null });
     await chat('三', id);
-    expect(namesOf(2)).toEqual(['fetch', ...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(namesOf(2)).toEqual([
+      'fetch',
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
   });
 
   it('以后的回复里：以前的搜索结果经核心的历史呈现，每条只留标题和网址', async () => {

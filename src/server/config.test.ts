@@ -443,6 +443,21 @@ describe('请求记录', () => {
     expect(envProblem({ LUOLI_MEMORY_CURATE: 'no' })).toBe('LUOLI_MEMORY_CURATE 仅可为 on 或 off');
   });
 
+  it('LUOLI_IMAGE_CAPTIONS：off 时交给核心的设置里去掉查看原图（记忆关着时排在记忆的三个后面）；整理记忆允许的工具里从来没有它', () => {
+    const memoryTools = ['add_memory', 'update_memory', 'delete_memory'];
+    expect(coreSettingsOf(parse({}))).toMatchObject({
+      disabledTools: [],
+      curateTools: memoryTools,
+    });
+    expect(coreSettingsOf(parse({ LUOLI_IMAGE_CAPTIONS: 'off' }))).toMatchObject({
+      disabledTools: ['get_original_image'],
+      curateTools: memoryTools,
+    });
+    expect(
+      coreSettingsOf(parse({ LUOLI_IMAGE_CAPTIONS: 'off', LUOLI_MEMORY: 'off' })),
+    ).toMatchObject({ disabledTools: [...memoryTools, 'get_original_image'], curateTools: [] });
+  });
+
   it('LUOLI_REQUEST_LOG=off 时关闭', () => {
     const result = parse({ LUOLI_REQUEST_LOG: 'off' });
     expect(requestLogOf(result)).toBeUndefined();

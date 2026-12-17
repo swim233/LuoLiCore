@@ -52,6 +52,7 @@ export function createToolkit({
   tasks,
   memories,
   sendFiles,
+  images,
   monitorDoc,
   define,
 }: {
@@ -65,6 +66,7 @@ export function createToolkit({
   tasks: Parameters<typeof createToolCatalog>[0]['tasks'];
   memories: () => Pick<MemoryService, 'assistant' | 'curate'>;
   sendFiles: () => SendFilesDeps;
+  images: Parameters<typeof createToolCatalog>[0]['images'];
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
   define: (catalog: ToolCatalog) => Promise<void>;
@@ -120,6 +122,7 @@ export function createToolkit({
         tasks,
         memories,
         sendFiles,
+        images,
         ...(monitorDoc ? { monitorDoc } : {}),
         checkDoc: strict,
       });

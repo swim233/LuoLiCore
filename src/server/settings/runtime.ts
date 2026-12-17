@@ -10,6 +10,7 @@ import type {
 import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import { memoryToolNames } from '../memories/rules.js';
+import { originalImageToolName } from '../original-image.js';
 import { unitMs, type SettingValues } from './definitions.js';
 import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
 import { SettingsApplyError, type Settings } from './settings.js';
@@ -18,13 +19,16 @@ import { SettingsApplyError, type Settings } from './settings.js';
 export type Model = ConversationSettings['model'];
 
 /**
- * 这次不带的工具：记忆的开关关着时记忆的三个（在前），加上开关关着的工具（去掉重复）。都没有时是空的，
- * 发给模型的请求和没有工具开关时相同
+ * 这次不带的工具：记忆的开关关着时记忆的三个（在前），图像描述生成关着时查看原图，加上开关关着的工具（去掉重复）。
+ * 都没有时是空的，发给模型的请求和没有工具开关时相同
  */
-function disabledOf(memory: boolean, disabled: readonly string[]): readonly string[] {
-  if (memory) return disabled;
-  const memoryNames: readonly string[] = memoryToolNames;
-  return [...memoryNames, ...disabled.filter((name) => !memoryNames.includes(name))];
+function disabledOf(values: SettingValues, disabled: readonly string[]): readonly string[] {
+  const off: readonly string[] = [
+    ...(values.LUOLI_MEMORY ? [] : memoryToolNames),
+    ...(values.LUOLI_IMAGE_CAPTIONS ? [] : [originalImageToolName]),
+  ];
+  if (off.length === 0) return disabled;
+  return [...off, ...disabled.filter((name) => !off.includes(name))];
 }
 
 /**
@@ -109,7 +113,8 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
 /**
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
  * 当前的接口四项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
- * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）。
+ * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）；图像描述生成
+ * 关着时不给查看原图。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
  * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。核心在一次回复、
@@ -142,7 +147,7 @@ export function conversationSource(
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
       },
       memory: values.LUOLI_MEMORY,
-      disabledTools: disabledOf(values.LUOLI_MEMORY, disabled),
+      disabledTools: disabledOf(values, disabled),
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
       // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行

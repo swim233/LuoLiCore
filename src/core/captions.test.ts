@@ -361,8 +361,13 @@ describe('队列', () => {
   });
 
   it('同时最多 2 张，先来先写；记下消息不等描述', async () => {
-    const gates = [gate(), gate(), gate()];
-    const model = captionModel(async (call, index) => {
+    const sent = (call: Call) =>
+      (call.prompt[1]!.content as Array<{ data: { data: string } }>)[0]!.data.data;
+    // 按图开闸：同时开始写的两张谁先到模型不一定（各自读提示词文件），不按请求的先后
+    const seeds = [7, 8, 9];
+    const gates = seeds.map(() => gate());
+    const model = captionModel(async (call) => {
+      const index = seeds.findIndex((seed) => base64(png(seed)) === sent(call));
       await gates[index]!.wait();
       return answer(`第 ${index + 1} 张`);
     });
@@ -370,15 +375,13 @@ describe('队列', () => {
     const { conversation } = await t.conversation();
     const messages: Message[] = [];
     // 记下消息就返回，不等描述（这时三个请求都还没回）
-    for (const seed of [7, 8, 9]) {
+    for (const seed of seeds) {
       messages.push(await conversation.append({ author: alice, files: [png(seed)] }));
     }
     await until(() => model.doStreamCalls.length === 2);
     await sleep(30);
     expect(model.doStreamCalls).toHaveLength(2);
-    const sent = (call: Call) =>
-      (call.prompt[1]!.content as Array<{ data: { data: string } }>)[0]!.data.data;
-    expect(model.doStreamCalls.map(sent)).toEqual([base64(png(7)), base64(png(8))]);
+    expect(model.doStreamCalls.map(sent).sort()).toEqual([base64(png(7)), base64(png(8))].sort());
 
     gates[1]!.open();
     await until(() => model.doStreamCalls.length === 3);
@@ -636,14 +639,18 @@ describe('失败、写不出、读不了', () => {
 
 describe('等描述', () => {
   it('都写好时马上返回；几张一起等，按最晚的算；本来就没在写的不等', async () => {
-    const gates = [gate(), gate()];
-    const model = captionModel(async (call, index) => {
+    // 按图开闸：两张同时开始写，谁先到模型不一定
+    const seeds = [16, 17];
+    const gates = seeds.map(() => gate());
+    const model = captionModel(async (call) => {
+      const data = (call.prompt[1]!.content as Array<{ data: { data: string } }>)[0]!.data.data;
+      const index = seeds.findIndex((seed) => base64(png(seed)) === data);
       await gates[index]!.wait();
       return answer(`第 ${index + 1} 张`);
     });
     const t = setup(model);
     const { id, store } = await t.conversation();
-    const urls = [await t.save(png(16)), await t.save(png(17))];
+    const urls = [await t.save(png(seeds[0]!)), await t.save(png(seeds[1]!))];
     t.captioner.request(
       urls.map((url) => ({ url, kind: 'image' as const })),
       { conversationId: id, store },

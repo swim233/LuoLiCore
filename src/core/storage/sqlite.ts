@@ -299,6 +299,20 @@ export function openSqliteStorage(
   const messageByPlatformId = db.prepare(
     'SELECT ui_message FROM messages WHERE conversation_id = ? AND platform_message_id = ?',
   );
+  // 在存下的 JSON 里按字面找（instr 区分大小写，不把 % _ 当通配符）；按会话走 messages_order 索引，几串字一起找时
+  // 只扫一遍。按要找几串字各准备一条
+  const containing = new Map<number, ReturnType<typeof db.prepare>>();
+  const messagesContaining = (count: number) => {
+    let statement = containing.get(count);
+    if (statement === undefined) {
+      const any = Array.from({ length: count }, () => 'instr(ui_message, ?) > 0').join(' OR ');
+      statement = db.prepare(
+        `SELECT ui_message FROM messages WHERE conversation_id = ? AND (${any}) ORDER BY seq DESC`,
+      );
+      containing.set(count, statement);
+    }
+    return statement;
+  };
   const updateMessage = db.prepare(
     'UPDATE messages SET ui_message = ? WHERE conversation_id = ? AND id = ?',
   );
@@ -643,6 +657,12 @@ export function openSqliteStorage(
     async findByPlatformMessageId(platformMessageId) {
       const row = messageByPlatformId.get(conversationId, platformMessageId);
       return row && (JSON.parse(String(row.ui_message)) as Message);
+    },
+    async findContaining(texts) {
+      if (texts.length === 0) return [];
+      return messagesContaining(texts.length)
+        .all(conversationId, ...texts)
+        .map((row) => JSON.parse(String(row.ui_message)) as Message);
     },
     async update(message) {
       const { changes } = updateMessage.run(JSON.stringify(message), conversationId, message.id);

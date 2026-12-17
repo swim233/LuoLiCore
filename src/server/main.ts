@@ -31,6 +31,7 @@ import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
+import { createViewedImages, type OriginalImageDeps } from './original-image.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
@@ -89,6 +90,7 @@ const coreCatalog = createToolCatalog({
   tasks: () => taskService,
   memories: () => memoryService,
   sendFiles: () => sendFiles,
+  images: () => originalImages,
   checkDoc: false,
 });
 if (!coreCatalog.ok) {
@@ -370,6 +372,7 @@ const toolkit = createToolkit({
   tasks: () => taskService,
   memories: () => memoryService,
   sendFiles: () => sendFiles,
+  images: () => originalImages,
   define: (catalog) => syncSettings(catalog),
 });
 const firstBuild = await toolkit.rebuild(host.plugins(), { strict: true });
@@ -429,6 +432,9 @@ const sendFiles: SendFilesDeps = {
   platformOf: async (conversationId) =>
     (await storage.overview(conversationId, { textChars: 0 }))?.platform,
 };
+
+// 查看原图：按编号在会话里找图、读原图；一次回复看过几张记在这一份里（工具清单重建了也接着用）
+const originalImages: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
 
 // 请求记录：每次发给模型的请求原样记下（ADR-0008）；启动时打不开就退出。运行中跟着设置开、关、改保留
 // 天数（ADR-0016）：要打开时先打开再存设置，打不开就不存

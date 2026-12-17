@@ -272,6 +272,43 @@ describe.each([
     expect(await store.findByPlatformMessageId('7')).toEqual(forwarded);
   });
 
+  it('按字面在存下的整条消息里找（findContaining）：含有任何一串的，最近的在前，只在本会话里找；% _ 不是通配符；返回的是副本', async () => {
+    const storage = await open();
+    const store = await storage.openConversation(
+      await storage.createConversation({ platform: 'web' }),
+    );
+    const other = await storage.openConversation(
+      await storage.createConversation({ platform: 'web' }),
+    );
+    const withImage = (text: string, url: string): Message => ({
+      ...message('user', text, { author: alice }),
+      parts: [
+        { type: 'text', text },
+        { type: 'file', mediaType: 'image/png', url },
+      ],
+    });
+    const first = withImage('一', 'luoli-file:3f9c2a7b00.png');
+    const second = message('user', '提到 luoli-file:3f9c2a7b 的文字', { author: alice });
+    const third = withImage('三', 'luoli-file:5e1d0c4400.png');
+    const fourth = withImage('四', 'luoli-file:3f9c2a7b11.png');
+    for (const one of [first, second, third, fourth]) await store.add(one);
+    await other.add(withImage('别的会话', 'luoli-file:3f9c2a7b00.png'));
+
+    expect(await store.findContaining(['luoli-file:3f9c2a7b'])).toEqual([fourth, second, first]);
+    expect(await store.findContaining(['luoli-file:5e1d0c44'])).toEqual([third]);
+    expect(
+      await store.findContaining(['luoli-file:5e1d0c44', 'luoli-file:00000000', '3f9c2a7b00']),
+    ).toEqual([third, first]);
+    expect(await store.findContaining(['luoli-file:00000000'])).toEqual([]);
+    expect(await store.findContaining(['LUOLI-FILE:3F9C2A7B'])).toEqual([]);
+    expect(await store.findContaining(['luoli-file:%'])).toEqual([]);
+    expect(await store.findContaining(['luoli_file'])).toEqual([]);
+    expect(await store.findContaining([])).toEqual([]);
+    const [found] = await store.findContaining(['luoli-file:5e1d0c44']);
+    found!.parts = [];
+    expect(await store.findContaining(['luoli-file:5e1d0c44'])).toEqual([third]);
+  });
+
   it('按平台消息 id 找消息；update 按 id 换掉整条，序号不变、副本列不变；只在本会话里找', async () => {
     const storage = await open();
     const store = await storage.openConversation(

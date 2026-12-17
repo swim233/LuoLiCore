@@ -58,6 +58,8 @@ const taskToolNames = ['create_task', 'list_tasks', 'cancel_task', 'update_task'
 const monitorToolNames = ['try_monitor', 'read_feed'];
 const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 const fileToolNames = ['send_file', 'send_text_file'];
+/** 最后是查看原图 */
+const imageToolNames = ['get_original_image'];
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
 
@@ -541,7 +543,12 @@ describe('运行中安装', () => {
     expect(service.reports).toContain('服务 demo 未安装：缺少凭据 DEMO_TOKEN');
 
     const id = await chat('一');
-    expect(namesOf(model, 0)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(namesOf(model, 0)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
     expect(hasField(model, 0, 'create_task', 'monitor')).toBe(false);
 
     expect((await patch({ DEMO_TOKEN: tokenOne })).status).toBe(200);
@@ -553,6 +560,7 @@ describe('运行中安装', () => {
       ...monitorToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(hasField(model, 1, 'create_task', 'monitor')).toBe(true);
     await layer.call('demo', 'search', { q: '天气' });
@@ -618,7 +626,12 @@ describe('运行中卸下', () => {
     expect(await serviceRow('demo')).toMatchObject({ installed: false, missing: ['DEMO_TOKEN'] });
 
     await chat('二', id);
-    expect(namesOf(model, calls)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(namesOf(model, calls)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
     const history = model.doStreamCalls[calls]!.prompt;
     expect(
       history.some(
@@ -655,7 +668,12 @@ describe('运行中卸下', () => {
     });
     await expect(layer.call('demo', 'search')).rejects.toThrow('服务不存在：demo');
     const id = await chat('一');
-    expect(namesOf(model, 0)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(namesOf(model, 0)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
 
     expect((await patch({ DEMO_ENABLED: null })).status).toBe(200);
     expect(await serviceRow('demo')).toMatchObject({ enabled: true, installed: true });
@@ -848,11 +866,13 @@ describe('工具箱：全部可能出现的工具', () => {
       ...monitorToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(names(toolbox.installed())).toEqual([
       ...taskToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
   });
 });
@@ -963,12 +983,13 @@ describe('工具的开关', () => {
       'add_memory',
       'update_memory',
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(userTextOf(model, 1)).toContain('小明喜欢被叫作明哥');
 
     await patch({ LUOLI_TOOL_ADD_MEMORY: false, LUOLI_TOOL_UPDATE_MEMORY: false });
     await chat('三', id);
-    expect(namesOf(model, 2)).toEqual([...taskToolNames, ...fileToolNames]);
+    expect(namesOf(model, 2)).toEqual([...taskToolNames, ...fileToolNames, ...imageToolNames]);
     expect(userTextOf(model, 2)).toContain('小明喜欢被叫作明哥');
 
     await patch({
@@ -978,25 +999,54 @@ describe('工具的开关', () => {
       LUOLI_TOOL_DELETE_MEMORY: null,
     });
     await chat('四', id);
-    expect(namesOf(model, 3)).toEqual([...taskToolNames, ...fileToolNames]);
+    expect(namesOf(model, 3)).toEqual([...taskToolNames, ...fileToolNames, ...imageToolNames]);
     expect(userTextOf(model, 3)).not.toContain('小明喜欢被叫作明哥');
+  });
+
+  it('查看原图：在最后，有没有服务都有；图像描述生成关着时这一次回复不给（不管它自己的开关），拨开以后下一次回复有', async () => {
+    const { patch, chat, model } = await setup();
+    const id = await chat('一');
+    expect(namesOf(model, 0).at(-1)).toBe('get_original_image');
+
+    expect((await patch({ LUOLI_IMAGE_CAPTIONS: false })).status).toBe(200);
+    await chat('二', id);
+    expect(namesOf(model, 1)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+
+    expect((await patch({ LUOLI_IMAGE_CAPTIONS: null })).status).toBe(200);
+    await chat('三', id);
+    expect(namesOf(model, 2).at(-1)).toBe('get_original_image');
+
+    // 它自己的开关只管它给不给
+    expect((await patch({ LUOLI_TOOL_GET_ORIGINAL_IMAGE: false })).status).toBe(200);
+    await chat('四', id);
+    expect(namesOf(model, 3)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
   });
 
   it('发送文件（ADR-0024）：两个工具在最后，有没有服务都有；各自的开关关着时不带，别的不动', async () => {
     const { patch, chat, model, get } = await setup();
     const id = await chat('一');
-    expect(namesOf(model, 0).slice(-2)).toEqual(fileToolNames);
+    expect(namesOf(model, 0).slice(-3)).toEqual([...fileToolNames, ...imageToolNames]);
 
     await patch({ LUOLI_TOOL_SEND_FILE: false });
     await chat('二', id);
-    expect(namesOf(model, 1)).toEqual([...taskToolNames, ...memoryToolNames, 'send_text_file']);
+    expect(namesOf(model, 1)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      'send_text_file',
+      ...imageToolNames,
+    ]);
 
     await patch({ LUOLI_TOOL_SEND_FILE: null, LUOLI_TOOL_SEND_TEXT_FILE: false });
     await chat('三', id);
-    expect(namesOf(model, 2)).toEqual([...taskToolNames, ...memoryToolNames, 'send_file']);
+    expect(namesOf(model, 2)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      'send_file',
+      ...imageToolNames,
+    ]);
 
     const body = (await get()).body;
-    expect(body.toolGroups.at(-1)).toEqual({
+    expect(body.toolGroups.at(-2)).toEqual({
       id: 'files',
       title: '发送文件',
       desc: '把网上的文件或写好的文本文件发到会话中。',
@@ -1032,6 +1082,7 @@ describe('工具的开关', () => {
       'read_feed',
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(definitionsOf(model, 1, ['create_task', 'update_task'])).toEqual(plain);
 
@@ -1087,6 +1138,7 @@ describe('工具的开关', () => {
       ...monitorToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(hasField(model, 0, 'create_task', 'monitor')).toBe(true);
   });
@@ -1110,6 +1162,7 @@ describe('工具的开关', () => {
       'update_task',
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
 
     await patch({ LUOLI_TOOL_CREATE_TASK: true, LUOLI_TOOL_LIST_TASKS: null });
@@ -1120,7 +1173,12 @@ describe('工具的开关', () => {
       fallback: { source: 'env', value: false },
     });
     await chat('二', id);
-    expect(namesOf(model, 1)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+    expect(namesOf(model, 1)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
 
     await patch({ LUOLI_TOOL_CREATE_TASK: null });
     expect(await item('LUOLI_TOOL_CREATE_TASK')).toMatchObject({ source: 'env', value: false });
@@ -1139,6 +1197,7 @@ describe('工具的开关', () => {
       ...monitorToolNames,
       ...memoryToolNames,
       ...fileToolNames,
+      ...imageToolNames,
     ]);
     expect(row('search')).toEqual({
       name: 'search',
@@ -1251,7 +1310,12 @@ describe('给面板的数据（第 8 步）', () => {
         .description;
 
     // 装着的（核心服务的任务工具、记忆）：和这次回复发给模型的逐字相同
-    for (const name of [...taskToolNames, ...memoryToolNames, ...fileToolNames]) {
+    for (const name of [
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]) {
       expect(description(name)).toBe(sentDescription(model, 0, name));
     }
     // 没装上的：缺凭据的插件工具，一个服务都没安装时的四个工具

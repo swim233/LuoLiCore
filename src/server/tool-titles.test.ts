@@ -25,15 +25,15 @@ import { repoPlugins } from './test-plugins.js';
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
 const plugins = await repoPlugins();
 
-// 工具的显示名（ADR-0019）：十四个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」；
-// 发送文件的两个见 .grill/send-files/brief-r5.md），
+// 工具的显示名（ADR-0019）：十五个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」；
+// 发送文件的两个见 .grill/send-files/brief-r5.md，查看原图见 .grill/image-caption/final.md），
 // 照服务的装配（main.ts）装出全部工具来对；显示名只给人看，发给模型的工具定义里没有它
 
 afterEach(closeAll);
 
 /**
- * 照 main.ts 装配全部十四个工具：插件清单（fetch；和风天气缺环境变量不装）加一个装上了的假服务（名称、
- * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件都有。装配时不取任务、记忆的服务
+ * 照 main.ts 装配全部十五个工具：插件清单（fetch；和风天气缺环境变量不装）加一个装上了的假服务（名称、
+ * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图都有。装配时不取任务、记忆的服务
  */
 function assembleAll(): InstalledTool[] {
   const { logger, report } = recording();
@@ -72,6 +72,9 @@ function assembleAll(): InstalledTool[] {
     sendFiles: () => {
       throw new Error('不该取发送文件要的东西');
     },
+    images: () => {
+      throw new Error('不该取查看原图要的东西');
+    },
   });
   if (!builtCatalog.ok) throw new Error(builtCatalog.error);
   const { catalog } = builtCatalog;
@@ -95,7 +98,7 @@ function assembleAll(): InstalledTool[] {
   return [...built.toolbox.installed()];
 }
 
-describe('十四个工具的显示名', () => {
+describe('十五个工具的显示名', () => {
   it('和用户审过的表逐字相同，照发给模型的次序', () => {
     const tools = assembleAll();
     const summarize = toolSummaries(tools);
@@ -116,6 +119,7 @@ describe('十四个工具的显示名', () => {
         ['delete_memory', '删除记忆'],
         ['send_file', '发送文件'],
         ['send_text_file', '发送文本文件'],
+        ['get_original_image', '查看原图'],
       ],
     );
   });
@@ -194,6 +198,14 @@ describe('十四个工具的显示名', () => {
         '已删除 3 条记忆：\n- #a3f9c2：小红下周出差\n- #0b71de：周末聚餐定在周六晚上\n- #1c2d3e：一',
       ),
     ).toBe('小红下周出差等 3 条');
+    // 查看原图：她填的编号，整理成 #小写 8 位，重复的去掉
+    expect(
+      summarize(
+        'get_original_image',
+        { ids: ['3F9C2A7B', '#5e1d0c44', '#3f9c2a7b'] },
+        '已附上 2 张原图：#3f9c2a7b、#5e1d0c44',
+      ),
+    ).toBe('#3f9c2a7b、#5e1d0c44');
   });
 
   it('还没有结果、出错时的摘要：去掉动词和编号；和显示名说同一句话的没有摘要', () => {
@@ -254,13 +266,13 @@ describe('十四个工具的显示名', () => {
 });
 
 describe('显示名不进发给模型的工具定义', () => {
-  it('十四个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
+  it('十五个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
     const tools = assembleAll();
     const untitled = installTools(
       tools.map(({ definition }) => ({ ...definition, title: undefined })),
       {},
     ).tools;
-    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(14).fill(undefined));
+    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(15).fill(undefined));
 
     const sent = async (installed: readonly InstalledTool[]) => {
       const model = new MockLanguageModelV4({
