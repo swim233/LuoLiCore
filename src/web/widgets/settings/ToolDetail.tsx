@@ -168,11 +168,7 @@ export function ProbeNote({ p }: { p: ProbeState }) {
   if (!text) return null;
   return (
     <span className="st-probe-note" data-tone={probeBad(p) ? 'danger' : undefined} role="status">
-      {p.phase === 'busy' ? (
-        <Spinner tone="accent" />
-      ) : (
-        <Dot tone={probeBad(p) ? 'danger' : 'ok'} />
-      )}
+      {p.phase === 'busy' ? <Spinner tone="state" /> : <Dot tone={probeBad(p) ? 'danger' : 'ok'} />}
       {text}
     </span>
   );
@@ -697,7 +693,7 @@ export function CredRow({ service, item }: { service: string; item: SettingItem 
       foot={fileNote(item)}
       state={
         <>
-          {dirty && <Tag tone="accent">未保存</Tag>}
+          {dirty && <Tag tone="state">未保存</Tag>}
           {shown && (set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>)}
         </>
       }
@@ -794,7 +790,7 @@ export function ServiceDetail({ name }: { name: string }) {
         <span className="set-dtags">
           <Code>{s.name}</Code>
           <FromPlugin plugin={s.plugin} />
-          <Tag tone={status.tag === '已安装' ? 'accent' : undefined}>{status.tag}</Tag>
+          <Tag tone={status.tag === '已安装' ? 'state' : undefined}>{status.tag}</Tag>
         </span>
       }
       extra={<ServiceSwitch s={s} />}

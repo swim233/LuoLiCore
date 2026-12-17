@@ -2,8 +2,9 @@ import type { CSSProperties, HTMLAttributes } from 'react';
 import { cx } from './cx';
 
 export interface TagProps extends HTMLAttributes<HTMLSpanElement> {
-  /** 色调：不写是无底、一圈细线；带色的 accent、star、ok、danger；part 是部件色（颜色由 hue 给） */
-  tone?: 'accent' | 'star' | 'ok' | 'danger' | 'part';
+  /** 色调：不写是无底、一圈细线；带色的 accent（强调色）、state（状态色）、star、ok、danger；part 是部件色（颜色由 hue 给）。
+      说「现在是什么情况」的（条件成立、未保存）用 state，别的要带点颜色的用 accent */
+  tone?: 'accent' | 'state' | 'star' | 'ok' | 'danger' | 'part';
   /** 部件色（任何 CSS 颜色，也可以是 var(…)）；写了就是 part 色调 */
   hue?: string;
   /** sm（默认）或 md */

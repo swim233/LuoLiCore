@@ -1,9 +1,10 @@
 /* 标签 .ll-tag（不能点的一小条字）、代码标签 .ll-code、数字徽标 .ll-badge。
    Tag：data-size 是 sm（默认，高 18、字 11）或 md（高 22、字 12）；默认无底、一圈 .16 的细线；
-   data-tone 是 accent、star、ok、danger、part：带色的，底是那个颜色的 14%、没有线，字是那个颜色掺 20% 的白；
+   data-tone 是 accent、state、star、ok、danger、part：带色的，底是那个颜色的 14%、没有线，字是那个颜色掺 20% 的白；
+   accent 是强调色，state 是状态色（--ll-state）：「条件成立」「未保存」这类说现在是什么情况的标签用 state，别的带色的小条用 accent（在窗口里换了强调色，两个才分得出来）；
    part（部件色）的颜色由用的地方写在 --ll-tag-c 上（Tag 的 hue 属性），别的色调这个变量由色调定。
    Code：等宽 11、高 18，凹下去的面加细线，放工具名、参数名。
-   Badge：数字徽标；data-tone 是 star（默认）、accent、neutral；没有内容时留着位置、不显示（:empty）。
+   Badge：数字徽标；data-tone 是 star（默认）、accent、state、neutral（accent、state 的分别同 Tag）；没有内容时留着位置、不显示（:empty）。
    三样都不会被网格、弹性盒拉伸：宽度贴身、高度写死。 */
 @layer ll.controls {
   .ll-tag {
@@ -36,6 +37,9 @@
   }
   .ll-tag[data-tone='accent'] {
     --ll-tag-c: var(--ll-accent);
+  }
+  .ll-tag[data-tone='state'] {
+    --ll-tag-c: var(--ll-state);
   }
   .ll-tag[data-tone='star'] {
     --ll-tag-c: var(--ll-star);
@@ -92,6 +96,10 @@
   }
   .ll-badge[data-tone='accent'] {
     background: var(--ll-accent);
+    color: var(--ll-on-accent);
+  }
+  .ll-badge[data-tone='state'] {
+    background: var(--ll-state);
     color: var(--ll-on-accent);
   }
   .ll-badge[data-tone='neutral'] {

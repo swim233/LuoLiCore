@@ -240,7 +240,7 @@ function NavItem({ g, on }: { g: GroupDef; on: boolean }) {
       title={g.name}
       side={
         n > 0 ? (
-          <Badge tone="accent" title={`${n} 项修改尚未保存`}>
+          <Badge tone="state" title={`${n} 项修改尚未保存`}>
             {n}
           </Badge>
         ) : undefined

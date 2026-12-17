@@ -215,6 +215,7 @@ describe('标签的用法', () => {
     const v = { kind: 'tag', tone: 'default', size: 'sm', text: '未设置' } as const;
     expect(tagUsage(v)).toBe('<Tag>未设置</Tag>');
     expect(tagUsage({ ...v, tone: 'accent' })).toBe('<Tag tone="accent">未设置</Tag>');
+    expect(tagUsage({ ...v, tone: 'state' })).toBe('<Tag tone="state">未设置</Tag>');
     /* 一行写不下（预览右边那一栏窄）就一个属性一行 */
     expect(tagUsage({ ...v, tone: 'accent', size: 'md', text: '未保存' })).toBe(
       '<Tag\n  tone="accent"\n  size="md"\n>\n  未保存\n</Tag>',
@@ -238,17 +239,29 @@ describe('数字徽标的用法', () => {
     expect(badgeText(0)).toBe('');
     expect(badgeUsage(v)).toBe('<Badge>3</Badge>');
     expect(badgeUsage({ tone: 'accent', n: 120 })).toBe('<Badge tone="accent">99+</Badge>');
+    expect(badgeUsage({ tone: 'state', n: 5 })).toBe('<Badge tone="state">5</Badge>');
     expect(badgeUsage({ tone: 'neutral', n: 0 })).toBe('<Badge tone="neutral" />');
     expect(badgeUsage({ tone: 'neutral', n: 12 })).toBe('<Badge tone="neutral">12</Badge>');
   });
 });
 
 describe('状态点的用法', () => {
-  it('八个色调各对一个面板里的状态名；默认色调不写 tone', () => {
+  it('九个色调各对一个状态名（强调色的点面板里没有用到，写「强调色」）；默认色调不写 tone', () => {
     expect(dotUsage({ tone: 'default' })).toBe('<Dot /> 离线');
     expect(dotUsage({ tone: 'quote' })).toBe('<Dot tone="quote" /> 思考中');
-    const tones = ['default', 'accent', 'quote', 'star', 'tool', 'warning', 'danger', 'ok'];
-    expect(new Set(tones.map(stateName)).size).toBe(8);
+    expect(dotUsage({ tone: 'state' })).toBe('<Dot tone="state" /> 等待合并');
+    const tones = [
+      'default',
+      'accent',
+      'state',
+      'quote',
+      'star',
+      'tool',
+      'warning',
+      'danger',
+      'ok',
+    ];
+    expect(new Set(tones.map(stateName)).size).toBe(9);
   });
 });
 
@@ -258,6 +271,7 @@ describe('转圈的用法', () => {
     expect(spinnerUsage({ tone: 'accent', size: 20 })).toBe(
       '<Spinner\n  tone="accent"\n  style={{ fontSize: 20 }}\n/> 正在请求…',
     );
+    expect(spinnerUsage({ tone: 'state', size: 14 })).toBe('<Spinner tone="state" /> 正在请求…');
     expect(spinnerUsage({ tone: 'default', size: 24 })).toBe(
       '<Spinner\n  style={{ fontSize: 24 }}\n/> 正在请求…',
     );

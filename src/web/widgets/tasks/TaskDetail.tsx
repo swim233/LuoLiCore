@@ -18,7 +18,7 @@ function statusTag(task: TaskRow, now: number): ReactNode {
   if (mon) {
     const b = checkBrief(mon, serverZone(), now);
     if (b.kind === 'failing') return <Tag tone="danger">{b.text}</Tag>;
-    if (b.kind === 'matching') return <Tag tone="accent">{b.text}</Tag>;
+    if (b.kind === 'matching') return <Tag tone="state">{b.text}</Tag>;
   }
   return <Tag tone="ok">进行中</Tag>;
 }

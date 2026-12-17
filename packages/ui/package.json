@@ -8,6 +8,7 @@
     "./src/**/*.css"
   ],
   "exports": {
+    "./accent": "./src/accent.tsx",
     "./chat": "./src/chat/index.ts",
     "./chat.css": "./src/chat/chat.css",
     "./controls": "./src/controls/index.ts",

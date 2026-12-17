@@ -1,10 +1,10 @@
 import type { HTMLAttributes } from 'react';
 import { cx } from './cx';
 
-export type DotTone = 'accent' | 'quote' | 'star' | 'tool' | 'warning' | 'danger' | 'ok';
+export type DotTone = 'accent' | 'state' | 'quote' | 'star' | 'tool' | 'warning' | 'danger' | 'ok';
 
 export interface DotProps extends HTMLAttributes<HTMLSpanElement> {
-  /** 色调：不写是灰；star 和 danger 带光晕 */
+  /** 色调：不写是灰；star 和 danger 带光晕；state 是状态色（表示「现在是什么情况」的圆点用它），accent 是强调色 */
   tone?: DotTone;
 }
 

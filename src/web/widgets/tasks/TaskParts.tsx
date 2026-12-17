@@ -15,7 +15,7 @@ import { convTitleOf } from './where';
    - TaskLastRun：监听任务「上次执行」的情况：检查的一到两行（执行失败的是出错色）、触发过几次（结束了的任务也写）；
    - TaskDescription：监听任务的描述原文（默认收着）；
    - CancelTask：「取消任务」，危险的样子、要点两次，失败时在下面写原因；
-   - CheckBrief：行右边那一小格：监听任务检查的情况（「上次执行 21:38」、「尚未执行」、红色的「执行失败」、蓝色的「条件成立」）。
+   - CheckBrief：行右边那一小格：监听任务检查的情况（「上次执行 21:38」、「尚未执行」、红色的「执行失败」、状态色的「条件成立」）。
    样式在 styles/task-parts.css。 */
 
 /** 名称一列的宽：两处一样 */
@@ -155,7 +155,7 @@ export function CancelTask({ task }: { task: TaskRow }) {
   );
 }
 
-/** 行右边监听任务检查的那一小格：执行失败是红色标签、条件成立是蓝色标签，别的是一小行最淡的字；悬停有说明 */
+/** 行右边监听任务检查的那一小格：执行失败是红色标签、条件成立是状态色的标签（窗口自己的状态色，见 state/win-colors.ts），别的是一小行最淡的字；悬停有说明 */
 export function CheckBrief({ task, now }: { task: TaskRow; now: number }) {
   const mon = task.monitor;
   if (!mon) return null;
@@ -168,7 +168,7 @@ export function CheckBrief({ task, now }: { task: TaskRow; now: number }) {
     );
   if (brief.kind === 'matching')
     return (
-      <Tag tone="accent" title={brief.hint}>
+      <Tag tone="state" title={brief.hint}>
         {brief.text}
       </Tag>
     );

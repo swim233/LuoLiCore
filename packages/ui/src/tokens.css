@@ -16,9 +16,14 @@
     --ll-fg-2: #d2d7e0;
     --ll-fg-3: #adb3c0;
     --ll-fg-dim: #8d94a3;
-    /* 强调（现在是青）与上面的字；点睛色（现在是金）只给主角用 */
+    /* 强调（现在是青）与上面的字；点睛色（现在是金）只给主角用。
+       强调色是「点中的、能操作的」：选中的底、按钮、开关、勾选、滑块、链接、聚焦的框、光标。上面的字（--ll-on-accent）一直是深色：换成的强调色都得是浅色。
+       某个窗口想用自己的强调色，在那一层元素上换，见下面「换强调色」。
+       状态色（--ll-state）是「现在是什么情况」：条件成立、未保存、正在请求、等待合并，由标签（Tag）、圆点（Dot）、转圈（Spinner）的 state 色调用。
+       和强调色分开，是因为一个窗口的强调色是窗口的颜色，用在每个控件上，状态得另有一种颜色才分得出来。默认就是强调色；出错的红、成功的绿、点睛的金各是各的，不归它 */
     --ll-accent: #53e9f1;
     --ll-on-accent: #031527;
+    --ll-state: var(--ll-accent);
     --ll-star: #e9c987;
     --ll-on-star: #1d1608;
     --ll-ok: #86cfa2;
@@ -56,14 +61,15 @@
     /* 按钮、开关、分段控件的底：实色；默认的按钮另有一圈细线 --ll-ctl-line */
     --ll-ctl-bg: #161a28;
     --ll-ctl-bg-hover: #1f2435;
-    --ll-ctl-bg-on: color-mix(in srgb, var(--ll-accent) 42%, #161a28);
+    /* --ll-ctl-bg-on（选中的按钮、开着的图标钮的底）在下面「换强调色」那一条规则里：它由强调色算出来 */
     --ll-ctl-line: rgba(255, 255, 255, 0.16);
     /* 格子（会话的卡片格子这类抬起的小块）：淡白的底加一圈细线，悬停时底亮一档；--ll-cell-line 也是嵌进去的面、统计方格、代码标签的细线 */
     --ll-cell-bg: rgba(255, 255, 255, 0.03);
     --ll-cell-bg-hover: rgba(255, 255, 255, 0.07);
     --ll-cell-line: rgba(255, 255, 255, 0.14);
-    /* 选中的样子，到处一种：强调色 15% 的实底，叠在没有底的项上（列表行、设置行、标签页、侧栏的项） */
-    --ll-item-bg-on: color-mix(in srgb, var(--ll-accent) 15%, transparent);
+    /* 选中的样子，到处一种：强调色 15% 的实底，叠在没有底的项上（列表行、设置行、标签页、侧栏的项）；底本身（--ll-item-bg-on）在下面「换强调色」那一条规则里，
+       这里是占的成数：不在窗口里、不能换强调色的地方（顶栏的标签条）要从别的颜色算同样的底，用同一个数 */
+    --ll-item-on-mix: 15%;
     /* 键盘焦点的框：2 像素强调色，离元素 2 像素，圆角跟着元素（base.css；输入框有自己的聚焦样子：强调色的线加一圈淡光） */
     --ll-focus-w: 2px;
     --ll-focus-gap: 2px;
@@ -120,10 +126,7 @@
        主角是紫色的底配接近白色的字 */
     --ll-bubble-other-bg: linear-gradient(#141826, #10131e);
     --ll-bubble-other-fg: var(--ll-fg);
-    --ll-bubble-self-bg: linear-gradient(
-      color-mix(in srgb, var(--ll-accent) 34%, #10131e),
-      color-mix(in srgb, var(--ll-accent) 26%, #10131e)
-    );
+    /* --ll-bubble-self-bg（自己的气泡的底）在下面「换强调色」那一条规则里：它由强调色算出来 */
     --ll-bubble-self-fg: var(--ll-fg);
     --ll-bubble-assistant-bg: linear-gradient(
       160deg,
@@ -137,7 +140,6 @@
     /* 派生的语义色 */
     --ll-tool: #74ecf3;
     --ll-star-glow: color-mix(in srgb, var(--ll-star) 70%, transparent);
-    --ll-accent-soft: color-mix(in srgb, var(--ll-accent) 22%, transparent);
     --ll-danger-glow: color-mix(in srgb, var(--ll-danger) 55%, transparent);
     --ll-danger-soft: color-mix(in srgb, var(--ll-danger) 24%, transparent);
     --ll-danger-tint: color-mix(in srgb, var(--ll-danger) 10%, transparent);
@@ -264,5 +266,21 @@
     /* 专门调过的值：统计数字（今日概况里的大数字）：数字格里的 28px、头条的 42px */
     --ll-text-figure: 28px;
     --ll-text-figure-lg: 42px;
+  }
+
+  /* ---------- 换强调色 ----------
+     在一个元素上写 --ll-accent（和 --ll-state），加上类 ll-accent-scope，它里面的东西就都用这个强调色（和状态色）：
+     直接写 var(--ll-accent) 的样式自己会跟着变；下面这几个是由强调色算出来的，写在 :root 上会按根元素的强调色算死，所以在这一层重新算一遍。
+     字（--ll-on-accent）不换，一直是深色。@luoli/ui/accent 里的 accentStyle() 给出要写的变量，AccentProvider 让挂在页面最外层的浮层
+     （选择框的下拉、菜单、弹出框、对话框）也用打开它的地方的颜色。提示气泡和提示条不跟，不在任何窗口里的东西也不跟。 */
+  :root,
+  .ll-accent-scope {
+    --ll-ctl-bg-on: color-mix(in srgb, var(--ll-accent) 42%, #161a28);
+    --ll-item-bg-on: color-mix(in srgb, var(--ll-accent) var(--ll-item-on-mix), transparent);
+    --ll-bubble-self-bg: linear-gradient(
+      color-mix(in srgb, var(--ll-accent) 34%, #10131e),
+      color-mix(in srgb, var(--ll-accent) 26%, #10131e)
+    );
+    --ll-accent-soft: color-mix(in srgb, var(--ll-accent) 22%, transparent);
   }
 }

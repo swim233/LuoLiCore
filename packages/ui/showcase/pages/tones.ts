@@ -1,10 +1,12 @@
 import type { PresetDot } from './types';
 
 /* 色调的两样东西，标签、数字徽标、状态点、转圈几页共用：预设按钮前面的小圆点，舞台里光的颜色（页面定义里的 glow）。
+   state（状态色）在页面上同强调色：没有换过颜色的地方状态色默认就是强调色，换了颜色的窗口里才不同（「变量」页的「强调色」一组有演示）。
    键是调节里的选项值（default 是不写 tone 的样子）；每页只取自己有的那几个 */
 const DOTS: Readonly<Record<string, PresetDot>> = {
   default: 'var(--ll-fg-dim)',
   accent: 'var(--ll-accent)',
+  state: 'var(--ll-state)',
   quote: 'var(--ll-quote)',
   star: 'var(--ll-star)',
   tool: 'var(--ll-tool)',
@@ -17,6 +19,7 @@ const DOTS: Readonly<Record<string, PresetDot>> = {
 const GLOWS: Readonly<Record<string, string>> = {
   default: 'rgba(210, 215, 224, 0.14)',
   accent: 'rgba(83, 233, 241, 0.34)',
+  state: 'rgba(83, 233, 241, 0.34)',
   quote: 'rgba(156, 240, 246, 0.26)',
   star: 'rgba(233, 201, 135, 0.28)',
   tool: 'rgba(116, 236, 243, 0.3)',

@@ -1,5 +1,5 @@
 /* 转圈 .ll-spin：一个字符轮着换（React 的 Spinner 管，所有转圈共用一个定时器；动画关掉时显示「⋯」）。
-   颜色默认点睛色，data-tone 换：accent、tool、dim。左边的空隙（margin）是版面的事，不在这里。 */
+   颜色默认点睛色，data-tone 换：accent（强调色）、state（状态色：「正在请求」这类说现在是什么情况的转圈）、tool、dim。左边的空隙（margin）是版面的事，不在这里。 */
 @layer ll.controls {
   .ll-spin {
     display: inline-block;
@@ -8,6 +8,9 @@
   }
   .ll-spin[data-tone='accent'] {
     color: var(--ll-accent);
+  }
+  .ll-spin[data-tone='state'] {
+    color: var(--ll-state);
   }
   .ll-spin[data-tone='tool'] {
     color: var(--ll-tool);

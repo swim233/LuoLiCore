@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { ACCENT_SCOPE, AccentProvider, accentStyle } from '@luoli/ui/accent';
 import { LitLayers } from '@luoli/ui/lit';
 import { motionOn } from '@luoli/ui/motion';
 import { link, useLinkPhase } from '../model/link';
@@ -8,6 +9,7 @@ import { status, useStatus } from '../model/status';
 import { NOW_DEF, NowPop } from '../widgets/now/Now';
 import { DIM_HUE } from '../state/desk';
 import { closePop, useNowPop } from '../state/now-pop';
+import { winAccent } from '../state/win-colors';
 
 /* 「此刻」的小窗和后面压暗桌面的一层：点顶栏的状态钮浮出来，再点状态钮、点小窗外面（暗层）、按 Esc 收起。
    小窗是光面（库的 .ll-lit），颜色跟着「此刻」的状态（空闲淡蓝、工作中金、出错红；连接断了褪成灰，同卡片）；暗层是整个窗口那么大的一层半透明的底，
@@ -71,7 +73,8 @@ export function NowPopLayer() {
   );
 }
 
-/* 小窗自己：光面的颜色在这里算（跟着状态，换色走样式里的 0.9 秒过渡） */
+/* 小窗自己：光面的颜色在这里算（跟着状态，换色走样式里的 0.9 秒过渡）。里面的控件用「此刻」固定的强调色和状态色（不跟状态变），
+   同全屏的「此刻」窗口（state/win-colors.ts） */
 function NowPopWindow({
   popRef,
   shown,
@@ -82,10 +85,11 @@ function NowPopWindow({
   useStatus();
   const hue = link.get().phase === 'down' ? DIM_HUE : hueOfState(status.snapshot().state);
   const lit = NOW_DEF.lit;
+  const accent = winAccent(NOW_DEF.id, lit.hue);
   return (
     <div
       ref={popRef}
-      className="now-pop ll-lit"
+      className={`now-pop ll-lit ${ACCENT_SCOPE}`}
       id="now-pop"
       role="dialog"
       aria-label="此刻"
@@ -98,13 +102,16 @@ function NowPopWindow({
           '--ll-lit-y': lit.y,
           '--ll-lit-period': lit.period,
           '--ll-lit-delay': lit.delay,
+          ...accentStyle(accent),
         } as CSSProperties
       }
     >
       <LitLayers />
-      <div className="now-pop-in">
-        <NowPop />
-      </div>
+      <AccentProvider value={accent}>
+        <div className="now-pop-in">
+          <NowPop />
+        </div>
+      </AccentProvider>
       <i className="ll-lit-line" aria-hidden="true" />
     </div>
   );

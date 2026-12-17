@@ -1,5 +1,12 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
+import { ACCENT_SCOPE, AccentProvider, accentStyle } from '../../src/accent';
+import type { Accent } from '../../src/accent';
+import { Button, Dot, Link, RowButton, Seg, Spinner, Switch, Tag } from '../../src/controls';
+import { Checkbox, Input, Select, Slider } from '../../src/forms';
+import { Menu, MenuButton, MenuContent, MenuItem } from '../../src/overlay';
 import { Stage } from '../components/Stage';
+import { CodeLines } from '../shell/CodeBlock';
 
 /* 「变量」页里几组需要「画成真的一小块面」的示例：文字四档、控件的底、嵌进去的面、玻璃、窗口、气泡、每人一色、字体。
    全部引用库的变量，不另写一套数字；只是示意变量，不是控件、气泡组件 */
@@ -207,6 +214,120 @@ export function FontDemo() {
           <p>数字：0123456789 · 12:30 · 3.14159 · 1,024 tokens</p>
         </div>
       </Stage>
+    </div>
+  );
+}
+
+/* 换强调色：一个窗口（这里是舞台里的一块）换了强调色和状态色，里面的控件、选中的底、链接、聚焦的框都跟着变，
+   挂在页面最外层的浮层（选择框的下拉、菜单）也用打开它的这一块的颜色。做法见 tokens.css 的「换强调色」和 @luoli/ui/accent。
+   下面的说明和代码是用法：什么时候用强调色、什么时候用状态色，怎么换，浮层为什么要另外包一层 */
+const ACCENTS = {
+  cyan: { accent: '#53e9f1', label: '青（全局的）' },
+  blue: { accent: '#6fb6ff', state: '#31cbee', label: '蓝' },
+  pink: { accent: '#f29fd0', state: '#d69afd', label: '粉' },
+  lavender: { accent: '#b4bfe6', state: '#7ac4f3', label: '灰蓝' },
+} as const satisfies Record<string, Accent & { label: string }>;
+type AccentKey = keyof typeof ACCENTS;
+const PEOPLE = [
+  { value: 'book', label: '读书会' },
+  { value: 'star', label: '星空观测站' },
+  { value: 'ball', label: '周末打球' },
+];
+
+/** 说明：什么时候用强调色、什么时候用状态色；怎么换，浮层为什么要另外包一层 */
+const ACCENT_NOTES = [
+  '强调色用在「点中的、能操作的」：选中的底、按钮、开关、链接、聚焦的框。状态色用在「现在是什么情况」：Tag、Badge、Dot、Spinner 的 tone="state"（条件成立、未保存、正在请求、等待合并）。窗口的强调色已经用在每个控件上，状态得另有一种颜色才看得出来；不给状态色时同强调色。压在强调色上的字不换，所以强调色须是浅色。',
+  '在窗口最外层的元素上写 accentStyle(…) 的变量、加类 ll-accent-scope，里面的东西全跟着变（由强调色算出来的变量在这一层重新算）。选择框的下拉、菜单这样的浮层画在页面最外层，继承不到这一层的变量：用 AccentProvider 包住窗口，浮层从上下文取打开它的地方的颜色（嵌套的浮层同样）。提示气泡、提示条不属于哪个窗口，不跟。',
+] as const;
+
+/** 用法的几行：当前挑的这一组颜色 */
+function accentCode(a: Accent): string {
+  const win = a.state
+    ? `{ accent: '${a.accent}', state: '${a.state}' }`
+    : `{ accent: '${a.accent}' }`;
+  return [
+    `import { ACCENT_SCOPE, AccentProvider, accentStyle } from '@luoli/ui/accent';`,
+    '',
+    `const win = ${win};`,
+    '',
+    '<AccentProvider value={win}>',
+    '  <div className={ACCENT_SCOPE} style={accentStyle(win)}>',
+    '    …',
+    '  </div>',
+    '</AccentProvider>',
+  ].join('\n');
+}
+
+export function AccentDemo() {
+  const [which, setWhich] = useState<AccentKey>('pink');
+  const [on, setOn] = useState(true);
+  const [checked, setChecked] = useState(true);
+  const [vol, setVol] = useState(60);
+  const [who, setWho] = useState<string | null>('star');
+  const a: Accent = ACCENTS[which];
+  return (
+    <div className="sc-accent-demo">
+      <div className="sc-accent-pick">
+        <Seg
+          label="强调色"
+          value={which}
+          items={(Object.keys(ACCENTS) as AccentKey[]).map((k) => [k, ACCENTS[k].label] as const)}
+          onPick={setWhich}
+        />
+      </div>
+      <Stage kind="lit">
+        <AccentProvider value={a}>
+          <div className={`sc-accent-box ${ACCENT_SCOPE}`} style={accentStyle(a)}>
+            <div className="sc-accent-row">
+              <Button variant="primary">主要按钮</Button>
+              <Button>次要按钮</Button>
+              <Switch checked={on} onChange={setOn} aria-label="开关" />
+              <Checkbox checked={checked} onCheckedChange={setChecked}>
+                勾选
+              </Checkbox>
+              <Link href="#accent" onClick={(e) => e.preventDefault()}>
+                链接
+              </Link>
+            </div>
+            <div className="sc-accent-row">
+              <Slider aria-label="音量" value={vol} onValueChange={setVol} />
+              <Input aria-label="输入框" placeholder="点进来看聚焦的框" />
+              <Select
+                className="sc-accent-select"
+                aria-label="会话"
+                options={PEOPLE}
+                value={who}
+                onValueChange={setWho}
+                placeholder="选一个会话"
+              />
+              <Menu>
+                <MenuButton>菜单</MenuButton>
+                <MenuContent>
+                  <MenuItem>新建对话</MenuItem>
+                  <MenuItem>搜索</MenuItem>
+                </MenuContent>
+              </Menu>
+            </div>
+            <div className="sc-accent-row">
+              <RowButton title="选中的一行" selected lines={1} />
+              <Tag tone="accent">强调色的标签</Tag>
+              <Tag tone="state">状态色的标签</Tag>
+              <span className="sc-accent-state">
+                <Dot tone="state" /> 等待合并
+              </span>
+              <span className="sc-accent-state">
+                <Spinner tone="state" /> 正在请求
+              </span>
+            </div>
+          </div>
+        </AccentProvider>
+      </Stage>
+      <div className="sc-note">
+        {ACCENT_NOTES[0]}
+        <br />
+        {ACCENT_NOTES[1]}
+      </div>
+      <CodeLines code={accentCode(a)} />
     </div>
   );
 }

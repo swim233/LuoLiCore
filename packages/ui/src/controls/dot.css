@@ -1,4 +1,5 @@
-/* 状态点 .ll-dot：7px 的圆点。data-tone：默认（灰）、accent、quote、star（带光晕）、tool、warning、danger（带光晕）、ok。
+/* 状态点 .ll-dot：7px 的圆点。data-tone：默认（灰）、accent、state、quote、star（带光晕）、tool、warning、danger（带光晕）、ok。
+   state 是状态色（--ll-state）：圆点表示一种「现在是什么情况」（等待合并、未保存的修改）时用它；accent 是强调色，装饰、强调用。在窗口里换了强调色，两个才分得出来。
    这里只认色调，洛璃的状态名（等待、思考、回复……）由用它的项目对到色调上。 */
 @layer ll.controls {
   .ll-dot {
@@ -12,6 +13,9 @@
   }
   .ll-dot[data-tone='accent'] {
     background: var(--ll-accent);
+  }
+  .ll-dot[data-tone='state'] {
+    background: var(--ll-state);
   }
   .ll-dot[data-tone='quote'] {
     background: var(--ll-quote);

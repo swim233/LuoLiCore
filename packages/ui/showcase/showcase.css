@@ -590,6 +590,45 @@ a:not(.ll-link) {
   color: var(--ll-fg-dim);
   font-size: var(--ll-text-sm);
 }
+.sc-accent-demo {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.sc-accent-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.sc-accent-box {
+  display: grid;
+  gap: 16px;
+  max-width: 760px;
+}
+.sc-accent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.sc-accent-row > .ll-slider,
+.sc-accent-row > .ll-input {
+  width: 180px;
+}
+.sc-accent-select {
+  width: 200px;
+}
+.sc-accent-row > .ll-row {
+  width: 220px;
+}
+.sc-accent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-md);
+}
 .sc-faces {
   display: flex;
   flex-wrap: wrap;

@@ -4,8 +4,8 @@ import { useMotionOn } from '../motion';
 import { cx } from './cx';
 
 export interface SpinnerProps extends HTMLAttributes<HTMLSpanElement> {
-  /** 色调：不写是点睛色；accent、tool、dim */
-  tone?: 'accent' | 'tool' | 'dim';
+  /** 色调：不写是点睛色；accent（强调色）、state（状态色：说「正在请求」这类现在是什么情况的转圈）、tool、dim */
+  tone?: 'accent' | 'state' | 'tool' | 'dim';
 }
 
 /* 转圈的符号：一个字符轮着换，所有转圈共用一个定时器。动画关掉时显示「⋯」。样式见 controls/spin.css */

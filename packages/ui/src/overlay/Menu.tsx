@@ -1,6 +1,7 @@
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { useCallback, useContext, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useAccentAttrs } from '../accent';
 import { cx } from '../controls/cx';
 import { IconCheck } from '../icons';
 import { useGlide } from '../scroll/glide';
@@ -247,6 +248,7 @@ export function MenuContent({
   ...rest
 }: MenuContentProps) {
   const live = useContext(GrowLiveCtx);
+  const accent = useAccentAttrs();
   /* 长开只管往下、往上开、锚点就是钮的：往左右开、给了别的 anchor 时照老样子 */
   const grow =
     live.enabled &&
@@ -256,7 +258,7 @@ export function MenuContent({
   return (
     <BaseMenu.Portal container={container}>
       <BaseMenu.Positioner
-        className="ll-menu-pos"
+        className={cx('ll-menu-pos', accent.className)}
         side={side}
         align={align}
         sideOffset={grow ? overlapAnchor : sideOffset}
@@ -268,7 +270,7 @@ export function MenuContent({
         sticky={sticky}
         positionMethod={positionMethod}
         disableAnchorTracking={disableAnchorTracking}
-        style={positionerInContainer(container, positionMethod)}
+        style={{ ...positionerInContainer(container, positionMethod), ...accent.style }}
       >
         <MenuPopup growOk={grow} {...rest} />
       </BaseMenu.Positioner>

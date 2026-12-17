@@ -65,7 +65,7 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
       label={f.label}
       desc={f.desc}
       pick={pick}
-      state={dirty ? <Tag tone="accent">未保存</Tag> : null}
+      state={dirty ? <Tag tone="state">未保存</Tag> : null}
       error={problem ? problemText(problem, f.label) : undefined}
     >
       <Input
@@ -224,7 +224,7 @@ function ProbeNote({ drafted }: { drafted: boolean }) {
     case 'busy':
       return (
         <>
-          <Spinner tone="accent" /> 正在请求…
+          <Spinner tone="state" /> 正在请求…
         </>
       );
     case 'ok':

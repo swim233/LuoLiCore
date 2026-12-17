@@ -6,13 +6,14 @@ import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 状态点的页面定义：只是摆着看的，没有指针。库里只认色调；舞台里的状态名是面板里洛璃的八种状态（离线灰点、空闲 ok……），
-   意思写在点旁边的字里。自动演示照一次回复的顺序一个个换：空闲、等待合并、思考中、回复中、调用工具、重试中、出错，最后离线（有的色调自己会动，库里就是这样） */
+   意思写在点旁边的字里；强调色的点面板里没有用到，写「强调色」。自动演示照一次回复的顺序一个个换：空闲、等待合并（状态色）、思考中、回复中、调用工具、重试中、出错，最后离线、强调色（有的色调自己会动，库里就是这样） */
 
 /** [色调的选项值, 面板里这个色调对的状态名] */
 const STATES = [
   ['default', '离线'],
   ['ok', '空闲'],
-  ['accent', '等待合并'],
+  ['state', '等待合并'],
+  ['accent', '强调色'],
   ['quote', '思考中'],
   ['star', '回复中'],
   ['tool', '调用工具'],
@@ -28,6 +29,7 @@ const controls = [
     options: [
       ['default', '默认'],
       ['accent', 'accent'],
+      ['state', 'state'],
       ['quote', 'quote'],
       ['star', 'star'],
       ['tool', 'tool'],
@@ -55,17 +57,28 @@ export const dotPage = definePage({
   zoom: 3,
   controls,
   preset: 'tone',
-  dots: toneDots(['default', 'accent', 'quote', 'star', 'tool', 'warning', 'danger', 'ok']),
+  dots: toneDots([
+    'default',
+    'accent',
+    'state',
+    'quote',
+    'star',
+    'tool',
+    'warning',
+    'danger',
+    'ok',
+  ]),
   related: ['tag', 'badge', 'spinner'],
   glow: (v) => toneGlow(v.tone),
   script: [
-    { wait: 1400, set: { tone: 'accent' } },
+    { wait: 1400, set: { tone: 'state' } },
     { wait: 1400, set: { tone: 'quote' } },
     { wait: 1400, set: { tone: 'star' } },
     { wait: 1400, set: { tone: 'tool' } },
     { wait: 1400, set: { tone: 'warning' } },
     { wait: 1400, set: { tone: 'danger' } },
     { wait: 1600, set: { tone: 'default' } },
+    { wait: 1400, set: { tone: 'accent' } },
     { wait: 1600, set: { tone: 'ok' } },
     { wait: 1000 },
   ],
@@ -82,7 +95,7 @@ export const dotPage = definePage({
       [
         {
           name: 'tone',
-          type: `'accent' | 'quote' | 'star' | 'tool' | 'warning' | 'danger' | 'ok'`,
+          type: `'accent' | 'state' | 'quote' | 'star' | 'tool' | 'warning' | 'danger' | 'ok'`,
         },
       ],
       'HTMLAttributes<HTMLSpanElement>',

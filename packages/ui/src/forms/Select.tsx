@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import type { ReactNode, Ref } from 'react';
+import { useAccentAttrs } from '../accent';
 import { cx } from '../controls/cx';
 import { IconCheck } from '../icons';
 import {
@@ -222,6 +223,7 @@ export function Select({
     },
     enabled: true,
   });
+  const accent = useAccentAttrs();
   return (
     <GrowProviders root={grow}>
       <BaseSelect.Root
@@ -247,14 +249,14 @@ export function Select({
         />
         <BaseSelect.Portal container={container}>
           <BaseSelect.Positioner
-            className="ll-menu-pos"
+            className={cx('ll-menu-pos', accent.className)}
             alignItemWithTrigger={false}
             side="bottom"
             align="start"
             sideOffset={overlapAnchor}
             collisionPadding={8}
             collisionAvoidance={COLLISION}
-            style={positionerInContainer(container)}
+            style={{ ...positionerInContainer(container), ...accent.style }}
           >
             <SelectPopup active={active || grow.live.open}>
               {options.map((x, i) =>

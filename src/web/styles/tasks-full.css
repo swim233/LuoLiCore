@@ -42,7 +42,7 @@
 .tk-row {
   scroll-margin-block: calc(var(--ll-col-head-h) + var(--ll-space-8)) var(--ll-space-24);
 }
-/* 下次触发的时刻：强调色（蓝），任务不是洛璃本人，不用金色 */
+/* 下次触发的时刻：强调色（任务窗口的粉），任务不是洛璃本人，不用金色 */
 .tk-next {
   color: var(--ll-accent);
   font-size: var(--ll-text-md);

@@ -15,6 +15,7 @@ const controls = [
     options: [
       ['star', 'star'],
       ['accent', 'accent'],
+      ['state', 'state'],
       ['neutral', 'neutral'],
     ],
     init: 'star',
@@ -38,12 +39,13 @@ export const badgePage = definePage({
   zoom: 4.4,
   controls,
   preset: 'tone',
-  dots: toneDots(['star', 'accent', 'neutral']),
+  dots: toneDots(['star', 'accent', 'state', 'neutral']),
   related: ['tag', 'dot', 'stat'],
   glow: (v) => toneGlow(v.tone),
   script: [
     { wait: 1200, set: { n: 12 } },
     { wait: 1500, set: { tone: 'accent' } },
+    { wait: 1500, set: { tone: 'state' } },
     { wait: 1500, set: { n: 99 } },
     { wait: 1500, set: { n: 120 } },
     { wait: 1500, set: { tone: 'neutral', n: 7 } },
@@ -53,7 +55,7 @@ export const badgePage = definePage({
     { wait: 1200 },
   ],
   Stage: ({ v }) => (
-    <Badge tone={v.tone === 'star' ? undefined : (v.tone as 'accent' | 'neutral')}>
+    <Badge tone={v.tone === 'star' ? undefined : (v.tone as 'accent' | 'state' | 'neutral')}>
       {badgeText(v.n)}
     </Badge>
   ),
@@ -61,7 +63,7 @@ export const badgePage = definePage({
   usage: badgeUsage,
   tables: [
     propsTable<BadgeProps>(
-      [{ name: 'tone', type: `'star' | 'accent' | 'neutral'`, def: `'star'` }],
+      [{ name: 'tone', type: `'star' | 'accent' | 'state' | 'neutral'`, def: `'star'` }],
       'HTMLAttributes<HTMLSpanElement>',
     ),
   ],

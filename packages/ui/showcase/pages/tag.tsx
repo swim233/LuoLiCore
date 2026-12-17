@@ -25,6 +25,7 @@ const controls = [
     options: [
       ['default', '默认'],
       ['accent', 'accent'],
+      ['state', 'state'],
       ['star', 'star'],
       ['ok', 'ok'],
       ['danger', 'danger'],
@@ -63,7 +64,7 @@ export const tagPage = definePage({
   zoom: 3.2,
   controls,
   preset: 'tone',
-  dots: toneDots(['default', 'accent', 'star', 'ok', 'danger', 'part'], {
+  dots: toneDots(['default', 'accent', 'state', 'star', 'ok', 'danger', 'part'], {
     default: 'var(--ll-fg-2)',
     part: PART_HUE,
   }),
@@ -71,6 +72,7 @@ export const tagPage = definePage({
   glow: (v) => toneGlow(v.kind === 'code' ? 'accent' : v.tone === 'part' ? 'ok' : v.tone),
   script: [
     { wait: 1200, set: { tone: 'accent' } },
+    { wait: 1500, set: { tone: 'state', text: '条件成立' } },
     { wait: 1500, set: { tone: 'star', text: '6 条未读' } },
     { wait: 1500, set: { size: 'md' } },
     { wait: 1500, set: { tone: 'ok', text: '成功' } },
@@ -78,7 +80,7 @@ export const tagPage = definePage({
     { wait: 1500, set: { tone: 'part', text: '今日概况' } },
     { wait: 1500, set: { tone: 'default', text: '只读', size: 'sm' } },
     { wait: 1500, set: { kind: 'code', text: 'web_search' } },
-    { wait: 1500, set: { kind: 'tag', tone: 'accent', text: '未保存' } },
+    { wait: 1500, set: { kind: 'tag', tone: 'state', text: '未保存' } },
     { wait: 1000, set: { tone: 'default', text: '未设置' } },
   ],
   Stage: ({ v }) =>
@@ -100,7 +102,7 @@ export const tagPage = definePage({
       'Tag',
       propsTable<TagProps>(
         [
-          { name: 'tone', type: `'accent' | 'star' | 'ok' | 'danger' | 'part'` },
+          { name: 'tone', type: `'accent' | 'state' | 'star' | 'ok' | 'danger' | 'part'` },
           { name: 'hue', type: 'string' },
           { name: 'size', type: `'sm' | 'md'`, def: `'sm'` },
         ],

@@ -26,6 +26,7 @@ import { cssVar, useCssRev } from '../lib/css-read';
 import { describeDiff, diffTokens } from '../lib/token-diff';
 import { tokenNames } from '../lib/tokens-src';
 import {
+  AccentDemo,
   BubbleDemo,
   CtlDemo,
   FontDemo,
@@ -44,6 +45,7 @@ import {
 
 const DEMOS: Record<string, () => ReactNode> = {
   text: TextDemo,
+  accent: AccentDemo,
   ctl: CtlDemo,
   inset: InsetDemo,
   glass: GlassDemo,

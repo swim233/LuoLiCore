@@ -18,6 +18,7 @@ export function TagBlock() {
         cols={[
           ['default', '默认'],
           ['accent', 'accent'],
+          ['state', 'state'],
           ['star', 'star'],
           ['ok', 'ok'],
           ['danger', 'danger'],
@@ -58,6 +59,7 @@ export function BadgeBlock() {
         cols={[
           ['star', 'star'],
           ['accent', 'accent'],
+          ['state', 'state'],
           ['neutral', 'neutral'],
           ['many', '三位数'],
           ['empty', '没有内容'],
@@ -68,7 +70,7 @@ export function BadgeBlock() {
           ) : c === 'empty' ? (
             <Badge />
           ) : (
-            <Badge tone={c === 'star' ? undefined : (c as 'accent' | 'neutral')}>3</Badge>
+            <Badge tone={c === 'star' ? undefined : (c as 'accent' | 'state' | 'neutral')}>3</Badge>
           )
         }
       />
@@ -85,6 +87,7 @@ export function DotBlock() {
         cols={[
           ['', '默认'],
           ['accent', 'accent'],
+          ['state', 'state'],
           ['quote', 'quote'],
           ['star', 'star'],
           ['tool', 'tool'],
@@ -109,6 +112,9 @@ export function SpinnerBlock() {
           </span>
           <span>
             accent <Spinner tone="accent" />
+          </span>
+          <span>
+            state <Spinner tone="state" />
           </span>
           <span>
             tool <Spinner tone="tool" />

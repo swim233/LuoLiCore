@@ -67,9 +67,10 @@ export const TOKEN_GROUPS: TokenGroup[] = [
     id: 'accent',
     title: '强调色',
     items: [
-      c('accent', '强调色'),
-      c('on-accent', '压在强调色上的字'),
+      c('accent', '强调色：点中的、能操作的；窗口里可以换，见下面的演示'),
+      c('on-accent', '压在强调色上的字（不跟着换）'),
       c('accent-soft', '强调色的淡底'),
+      c('state', '状态色：条件成立、未保存、正在请求这类「现在是什么情况」；默认同强调色'),
     ],
   },
   {
@@ -124,6 +125,11 @@ export const TOKEN_GROUPS: TokenGroup[] = [
       c('ctl-bg-on', '选中'),
       c('ctl-line', '默认按钮的细线'),
       c('item-bg-on', '选中的一项：列表行、设置行、标签页、侧栏的项'),
+      t(
+        'item-on-mix',
+        'text',
+        '选中的一项的底占强调色的几成；不在窗口里的地方从别的颜色算同样的底用它',
+      ),
       t('disabled-opacity', 'number', '禁用时的不透明度'),
     ],
   },

@@ -1,6 +1,7 @@
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { useCallback, useContext, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { useAccentAttrs } from '../accent';
 import { cx } from '../controls/cx';
 import { useGlide } from '../scroll/glide';
 import {
@@ -313,6 +314,7 @@ export function PopoverContent({
   ...rest
 }: PopoverContentProps) {
   const live = useContext(GrowLiveCtx);
+  const accent = useAccentAttrs();
   /* 长开只管往下、往上开、锚点就是钮的、接鼠标的：往左右开、给了别的 anchor、不接鼠标的照老样子 */
   const grow =
     live.enabled &&
@@ -323,7 +325,7 @@ export function PopoverContent({
   return (
     <BasePopover.Portal container={container}>
       <BasePopover.Positioner
-        className="ll-popover-pos"
+        className={cx('ll-popover-pos', accent.className)}
         data-passive={passive ? '' : undefined}
         side={side}
         align={grow ? (align ?? 'start') : align}
@@ -336,7 +338,7 @@ export function PopoverContent({
         sticky={sticky}
         positionMethod={positionMethod}
         disableAnchorTracking={disableAnchorTracking}
-        style={positionerInContainer(container, positionMethod)}
+        style={{ ...positionerInContainer(container, positionMethod), ...accent.style }}
       >
         <PopoverPopup passive={passive} growOk={grow} {...rest} />
       </BasePopover.Positioner>

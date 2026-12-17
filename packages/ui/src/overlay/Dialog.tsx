@@ -1,6 +1,7 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, HTMLAttributes } from 'react';
+import { useAccentAttrs } from '../accent';
 import { cx } from '../controls/cx';
 import { IconButton } from '../controls/IconButton';
 import { IconX } from '../icons';
@@ -66,10 +67,11 @@ export function DialogContent({
   children,
   ...rest
 }: DialogContentProps) {
+  const accent = useAccentAttrs();
   return (
     <BaseDialog.Portal container={container} className="ll-dialog-portal">
       <BaseDialog.Backdrop className="ll-dialog-dim" />
-      <BaseDialog.Viewport className="ll-dialog-view">
+      <BaseDialog.Viewport className={cx('ll-dialog-view', accent.className)} style={accent.style}>
         <BaseDialog.Popup
           className={cx('ll-lit ll-dialog', className)}
           data-size={size}

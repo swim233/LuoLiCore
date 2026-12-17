@@ -102,6 +102,14 @@ export function DemoPanel() {
               >
                 洛璃被触发
               </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="trigger-hold"
+                title="读书会：等待合并停 20 秒，「此刻」里「等待合并」的小圆点一直在"
+              >
+                触发并停在等待合并
+              </button>
               <button className="dbtn" type="button" data-act="tool" title="工具结果带一张图">
                 调用工具（带图）
               </button>

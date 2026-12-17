@@ -260,13 +260,15 @@
   height: 100%;
   width: var(--sl-w, 0);
   border-radius: var(--ll-radius-full);
-  background: var(--ll-item-bg-on);
+  /* 选中的底：颜色由选中那个标签的部件色算出（--sl-bg，TopTabs 写，算法见 state/win-colors.ts）：这条在窗口外面，不能换强调色。还没选过标签时没写，是全局强调色的 15%（同库的选中的底）。颜色同位置一起过渡 */
+  background: var(--sl-bg, color-mix(in srgb, var(--ll-accent) var(--ll-item-on-mix), transparent));
   transform: translateX(var(--sl-x, 0));
   opacity: 0;
   pointer-events: none;
   transition:
     transform 0.32s var(--ll-ease-out),
     width 0.32s var(--ll-ease-out),
+    background-color 0.32s var(--ll-ease-out),
     opacity 0.2s ease;
 }
 .top-slider[data-on] {
@@ -275,6 +277,14 @@
 /* 从没有选中到有：直接出现在那个标签上，不从别处滑来 */
 .top-slider[data-snap] {
   transition: opacity 0.2s ease;
+}
+
+/* 「设置」钮开着时的底：同滑块（--top-bg 由设置的部件色算出，TopBar 写） */
+.top-set[aria-current='true'] {
+  background: var(
+    --top-bg,
+    color-mix(in srgb, var(--ll-accent) var(--ll-item-on-mix), transparent)
+  );
 }
 
 /* 关了动画：直接到位（app.css 里统一的 0.12 秒过渡在这里也不要） */

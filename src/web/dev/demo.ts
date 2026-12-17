@@ -187,6 +187,10 @@ export const ACTIONS: Record<string, () => void> = {
   trigger() {
     if (needOnline()) runScript(nextScript('trigger'), 'c-book');
   },
+  /* 等待合并停 20 秒：「此刻」里「等待合并」的小圆点一直在，看它的状态色用 */
+  'trigger-hold'() {
+    if (needOnline()) runScript({ ...nextScript('trigger'), wait: 20000 }, 'c-book');
+  },
   tool() {
     if (needOnline()) runScript(nextScript('tool'));
   },

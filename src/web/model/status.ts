@@ -26,7 +26,7 @@ export const STATE_TEXT: Record<State, string> = {
 export const STATE_TONE: Record<State, DotTone | undefined> = {
   offline: undefined,
   idle: 'ok',
-  waiting: 'accent',
+  waiting: 'state',
   thinking: 'quote',
   replying: 'star',
   tool: 'tool',
