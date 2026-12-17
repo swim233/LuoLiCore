@@ -30,12 +30,13 @@ export type NewSegment =
   | { startSeq: number; startReason: 'clear'; startedBy: Author };
 
 /**
- * 一次模型调用（一次回复、一次摘要或一次整理记忆，期间的重试都合在一起）的结果，对应 model_calls 的一行
- * （ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
- * curate 是切段时写摘要之前的那次整理记忆（ADR-0026）
+ * 一次模型调用（一次回复、一次摘要、一次整理记忆或一次描述图片，期间的重试都合在一起）的结果，对应 model_calls
+ * 的一行（ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
+ * curate 是切段时写摘要之前的那次整理记忆（ADR-0026）；caption 是给一张图写描述（见 captions.ts），记在要这张图的
+ * 那个会话下
  */
 export type ModelCall = {
-  purpose: 'reply' | 'summary' | 'curate';
+  purpose: 'reply' | 'summary' | 'curate' | 'caption';
   /** 摘要、整理记忆才有：切段的原因。manual：有人手动压缩 */
   summaryReason?: 'idle' | 'compress' | 'manual';
   /**
@@ -165,12 +166,12 @@ export type ModelCallSummary = {
   replies: number;
   /** 用途为回复、结果为 failed 的次数 */
   failedReplies: number;
-  /** 以下三项：全部用途（回复、摘要、整理记忆）、全部结果之和；服务端没报的按 0 计 */
+  /** 以下三项：全部用途（回复、摘要、整理记忆、描述图片）、全部结果之和；服务端没报的按 0 计 */
   inputTokens: number;
   cacheReadTokens: number;
   outputTokens: number;
   /**
-   * 同上面三项，按用途分开：三种用途总是都有，没有调用的全是 0；三种加起来等于上面三项
+   * 同上面三项，按用途分开：四种用途总是都有，没有调用的全是 0；四种加起来等于上面三项
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /** 回复的耗时（口径同 replies）；没有回复时没有 */
@@ -480,6 +481,34 @@ export type MemoryBackup = {
 export type MemoryBackupRestore =
   { restored: Memory } | { failed: 'backup-missing' | 'memory-missing' | 'ref-taken' };
 
+/** 图片的种类（写描述用哪一份提示词）：image 是照片和图片，sticker 是贴纸 */
+export type CaptionKind = 'image' | 'sticker';
+
+/**
+ * 一张图的描述，对应 image_captions 的一行：另一个模型看过原图写的文字，按图的内容存一份，所有会话共用（见
+ * captions.ts）。状态：
+ * - done：写好了，有 text；
+ * - pending：失败过（出错、超时、写出来是空的），还不到 3 次，下次有人要它时再写；
+ * - failed：连着 3 次写不出，以后不再写；
+ * - unreadable：模型服务拒收这张图（400、413、422），读不了，以后不再写。
+ * 还没写过的图没有这一行
+ */
+export type ImageCaption = {
+  /** 图的内容的 SHA-256（64 位小写十六进制）：文件存储里的文件名去掉扩展名 */
+  hash: string;
+  /** 第一次写时的种类，之后不变 */
+  kind: CaptionKind;
+  status: 'done' | 'pending' | 'failed' | 'unreadable';
+  /** 描述的文字（去掉了首尾空白）：写好了的才有 */
+  text?: string;
+  /** 连着失败了几次（出错、超时、写出来是空的；拒收不算）；写好时清零 */
+  failures: number;
+  /** 最后一次写用的模型 id */
+  model?: string;
+  /** 最后一次写完的时间（ISO，UTC） */
+  updatedAt: string;
+};
+
 /** 打开存储时的选项 */
 export type StorageOptions = {
   /**
@@ -583,5 +612,13 @@ export type Storage = {
   restoreMemoryBackup(conversationId: string, backupId: number): Promise<MemoryBackupRestore>;
   /** 清掉早于 before 的留底（所有会话的），返回清了几条 */
   pruneMemoryBackups(before: string): Promise<number>;
+  // 以下是图片的描述的存取（见 captions.ts）：按图的内容哈希，所有会话共用。核心的描述队列决定什么时候写、写成什么
+  /** 这几张图（按内容哈希）存着的描述；没有的不在结果里，次序不定。读出的是副本 */
+  imageCaptions(hashes: readonly string[]): Promise<ImageCaption[]>;
+  /**
+   * 写一张图的描述：还没有这一行时照给的新增；已经有时改状态、文字、失败次数、模型、时间，种类不变（以第一次写的
+   * 为准）。时间不合法时抛错，什么都不改
+   */
+  putImageCaption(caption: ImageCaption): Promise<void>;
   close(): void;
 };

@@ -1,10 +1,12 @@
 import {
+  createCaptioner,
   createMemoryFileStore,
   createMemoryStorage,
   createModel,
   createPromptFiles,
   createSecrets,
   installTools,
+  type Captioner,
   type ConversationEvent,
   type FileStore,
   type InstalledTool,
@@ -15,6 +17,7 @@ import {
 import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
 import { createAvatars } from './avatars.js';
+import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
@@ -59,6 +62,7 @@ import { openRequestLogging, type RequestLogging } from '../shared/request-log.j
 import { announceSettings } from './settings/announce.js';
 import { createConnectionTest } from './settings/connection.js';
 import {
+  captionSource,
   conversationSource,
   followRequestLog,
   modelCache,
@@ -198,6 +202,7 @@ export async function testService({
   avatarClock,
   commands,
   extensions,
+  captions = false,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -254,6 +259,13 @@ export async function testService({
   avatarClock?: () => Date;
   /** 插件的指令（ADR-0030）：给了时有指令的接口（CLI 用），和别的接口一样看「正在退出」 */
   commands?: PluginCommands;
+  /**
+   * 图片的描述（核心的 captions.ts）：给了 model 或 settings.endpoint 时照服务的接法建一个描述的队列，接到会话管理上；
+   * 给了 settings 时开关、模型、重试次数从设置取（同 main.ts），开关从关拨到开时补写一遍；没给 settings 时一直开着、
+   * 模型是 model、重试次数是 maxRetries。默认不建（别的测试里发的图不另请求模型）。返回的 captioner、
+   * backfillCaptions（照启动时的做法补写全部会话）给测试用
+   */
+  captions?: boolean;
   /**
    * 插件的回复前的钩子、事件（ADR-0030）：照服务的接法接到会话管理和任务服务上。是取值函数（宿主比测试服务建得晚），
    * 用到时才取，取到 undefined 时什么都不做
@@ -468,6 +480,8 @@ export async function testService({
   memory.service = memories;
   let sessions: Sessions | undefined;
   let chats: Chats | undefined;
+  let captioner: Captioner | undefined;
+  let backfillAll: (() => Promise<void>) | undefined;
   if (model || models) {
     const opened = (): Sessions => sessions!;
     tasks = createTaskService({
@@ -518,16 +532,32 @@ export async function testService({
         : {}),
     };
     const fixed = model;
+    if (captions) {
+      captioner = createCaptioner({
+        storage: observed,
+        fileStore,
+        prompts: shared.prompts,
+        settings: settings
+          ? captionSource(settings.current, models ?? (() => fixed!))
+          : () => ({ enabled: true, model: fixed!, maxRetries }),
+        logger,
+      });
+      const backfill = (reason: 'startup' | 'switch') =>
+        backfillCaptions({ storage: observed, captioner: captioner!, logger, reason });
+      backfillAll = () => backfill('startup');
+      if (settings) followCaptionSwitch(settings.current, () => backfill('switch'));
+    }
+    const sharedWithCaptions = { ...shared, ...(captioner ? { captions: captioner } : {}) };
     sessions = settings
       ? createSessions({
-          ...shared,
+          ...sharedWithCaptions,
           settings: conversationSource(
             settings.current,
             models ?? (() => fixed!),
             toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
           ),
         })
-      : createSessions({ ...shared, model: fixed!, maxRetries });
+      : createSessions({ ...sharedWithCaptions, model: fixed!, maxRetries });
     sessions.onReply(live.listener);
     if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
     chats = createChats({
@@ -730,6 +760,10 @@ export async function testService({
     requestLogging,
     /** 按接口四项建过几个模型对象 */
     modelsBuilt: () => modelsBuilt,
+    /** 给了 captions 时的描述的队列（测试结束时关掉） */
+    captioner,
+    /** 给了 captions 时：照启动时的做法补写全部会话当前段里缺描述的图 */
+    backfillCaptions: backfillAll,
     /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆的写入回 503） */
     closing: () => {
       leaving = true;

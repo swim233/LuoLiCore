@@ -13,6 +13,7 @@ import {
   type ToolSet,
 } from 'ai';
 import { trackAttempts } from './attempts.js';
+import { captionImagesOf, type Captioner, type CaptionTarget } from './captions.js';
 import {
   estimateTokens,
   messageCharsByKind,
@@ -49,6 +50,7 @@ import type {
   MessageChunk,
   MessageMetadata,
   ReplyTarget,
+  StickerMark,
   Trigger,
 } from './message.js';
 import {
@@ -80,6 +82,7 @@ import {
   createTransientImages,
   isStoredToolContent,
   isTransientImageKey,
+  toolContentImages,
   toolContentOutput,
 } from './tool-content.js';
 import { hasToolCalls, settleToolParts, toolHistory } from './tool-history.js';
@@ -173,9 +176,9 @@ export type AppendInput = {
   text?: string;
   /**
    * 图片：新的（带数据，先存进文件存储），或已经在文件存储里的（只有地址，直接引用，
-   * 调用方保证文件在）
+   * 调用方保证文件在）。平台标明是贴纸的带 sticker（贴纸自带的 emoji，平台给了才有），存进 metadata 的 stickers
    */
-  files?: Array<NewFile | FileRef>;
+  files?: AppendFile[];
   /** 消息发出的时间（ISO），平台给出时用它；默认为写入时间 */
   createdAt?: string;
   /** 平台里的消息 id，存进 metadata 与 platform_message_id 列 */
@@ -188,6 +191,9 @@ export type AppendInput = {
    */
   replyTo?: ReplyTarget;
 };
+
+/** 用户消息附带的一张图（见 AppendInput 的 files）：sticker 标明它是贴纸，连同贴纸自带的 emoji（可以没有） */
+export type AppendFile = (NewFile | FileRef) & { sticker?: { emoji?: string } };
 
 /** 一条事件：由洛璃服务写，正文原样放进 `<event>` 标签（照样转义） */
 export type EventInput = {
@@ -355,6 +361,11 @@ type ConversationOptions = {
    */
   checkIdleOnCreate?: boolean;
   /**
+   * 图片的描述的队列（见 captions.ts，所有会话共用一个）：给了时，记下的用户消息里的图、回复里工具结果存进文件存储的
+   * 图放进它的队列（不等），记在这个会话下。不给时不写描述
+   */
+  captions?: Pick<Captioner, 'request'>;
+  /**
    * 回复的排版说明（ADR-0020）：system 里格式说明之后、会话标题之前的那一节用哪一种。一次回复在 reply()
    * 同步的那一段（和设置来源同时）、一次摘要在开始时（第一个 await 之前）各取一次，这一次从头到尾用它：
    * 每一步、每次重试、拒收图片后的重试都是。抛错时和设置来源一样：reply() 照样抛出，摘要按失败处理。
@@ -445,6 +456,7 @@ export function createConversation({
   sessionHeaders,
   checkIdleOnCreate = true,
   replyFormat,
+  captions,
 }: ConversationOptions &
   (Omit<FixedSettings, 'model' | 'settings'> & {
     model?: Exclude<LanguageModel, string>;
@@ -481,6 +493,20 @@ export function createConversation({
     current = () => fixed;
   }
   let replying = false;
+
+  // 图片的描述：记在这个会话下
+  const captionTarget: CaptionTarget = {
+    ...(conversationId === undefined ? {} : { conversationId }),
+    store,
+  };
+  /** 工具结果里存进文件存储的图放进描述的队列（只在这一次回复交给模型的不放）；原样交回结果 */
+  const captionToolImages = (output: unknown): unknown => {
+    if (captions && isStoredToolContent(output)) {
+      const images = toolContentImages(output).map(({ url }) => ({ url, kind: 'image' as const }));
+      if (images.length > 0) captions.request(images, captionTarget);
+    }
+    return output;
+  };
 
   // 工具结果在历史里的呈现：保留长度由每次回复、摘要取到的设置给。用创建时给的全部工具（给的是取值函数时取
   // 此刻的），再加上这次的工具清单（设置来源给了时，同名的以它为准），不看这次去掉了哪些：历史里以前的调用
@@ -924,7 +950,7 @@ export function createConversation({
                 files: fileStore,
                 transient,
                 purpose: 'curate',
-              });
+              }).then(captionToolImages);
             },
             fileStore,
             transient,
@@ -1407,6 +1433,12 @@ export function createConversation({
         return fileStore.save(file);
       }),
     );
+    // 平台标明的贴纸：按地址记下，连同贴纸自带的 emoji
+    const stickers = files.flatMap((file, index): StickerMark[] => {
+      if (!file.sticker) return [];
+      const emoji = typeof file.sticker.emoji === 'string' ? file.sticker.emoji.trim() : '';
+      return [{ url: urls[index]!, ...(emoji ? { emoji } : {}) }];
+    });
     return {
       id: generateId(),
       role: 'user',
@@ -1416,6 +1448,7 @@ export function createConversation({
         ...(platformMessageId === undefined ? {} : { platformMessageId }),
         ...(forward === undefined ? {} : { forward: tidyUsername({ ...forward }) }),
         ...(replyTo === undefined ? {} : { replyTo: tidyUsername(tidyReplyTarget(replyTo)) }),
+        ...(stickers.length > 0 ? { stickers } : {}),
       },
       parts: [
         // 有图片时文字可以省略；只有文字时照旧（空文字也写一个 text part）
@@ -1459,6 +1492,11 @@ export function createConversation({
       await segmenter.checkIdle(createdAt === undefined ? undefined : Date.parse(createdAt));
       await store.add(message);
       segmenter.wrote();
+      // 消息里的图放进描述的队列，不等
+      if (captions) {
+        const images = captionImagesOf(message);
+        if (images.length > 0) captions.request(images, captionTarget);
+      }
       return message;
     },
 
@@ -1723,7 +1761,7 @@ export function createConversation({
                 files: fileStore,
                 transient,
                 purpose: 'reply',
-              }),
+              }).then(captionToolImages),
             fileStore,
             transient,
           ),

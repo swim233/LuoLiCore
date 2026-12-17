@@ -1,6 +1,18 @@
 export {
+  captionDefaults,
+  captionImagesOf,
+  createCaptioner,
+  type CaptionImage,
+  type CaptionLookup,
+  type Captioner,
+  type CaptionSettings,
+  type CaptionTarget,
+  type CaptionWait,
+} from './captions.js';
+export {
   conversationDefaults,
   createConversation,
+  type AppendFile,
   type AppendInput,
   type Conversation,
   type ConversationSettings,
@@ -21,6 +33,7 @@ export type {
 export { editMessage } from './edit.js';
 export { errorKind } from './errors.js';
 export {
+  contentHashOf,
   createMemoryFileStore,
   fileTypeOf,
   fileTypeOfUrl,
@@ -52,6 +65,7 @@ export type {
   MessageData,
   MessageMetadata,
   ReplyTarget,
+  StickerMark,
   Trigger,
   Usage,
 } from './message.js';
@@ -133,9 +147,11 @@ export {
   type ToolSummary,
 } from './tools.js';
 export type {
+  CaptionKind,
   ConversationInfo,
   ConversationOverview,
   ConversationStore,
+  ImageCaption,
   Memory,
   MemoryActor,
   MemoryBackup,

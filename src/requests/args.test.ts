@@ -215,6 +215,9 @@ describe('参数', () => {
       '最近 24 小时',
       'missingImages',
       'conversation',
+      // 四种用途都写着
+      'reply、summary、curate',
+      'caption（描述图片）',
     ]) {
       expect(usage).toContain(text);
     }

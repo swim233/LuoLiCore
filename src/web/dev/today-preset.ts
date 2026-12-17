@@ -116,7 +116,12 @@ export function applyTodayPreset(base: TodaySummary, p: TodayPreset): TodaySumma
       replies: 0,
       failedReplies: 0,
       ...zero,
-      tokensByPurpose: { reply: { ...zero }, summary: { ...zero }, curate: { ...zero } },
+      tokensByPurpose: {
+        reply: { ...zero },
+        summary: { ...zero },
+        curate: { ...zero },
+        caption: { ...zero },
+      },
       conversations: [],
       hours: [...d.hours],
       slots,

@@ -48,9 +48,9 @@ CREATE UNIQUE INDEX segments_order ON segments(conversation_id, start_seq);
 CREATE TABLE model_calls (
   id                INTEGER PRIMARY KEY,
   conversation_id   TEXT NOT NULL REFERENCES conversations(id),
-  purpose           TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate'（切段时的整理记忆，ADR-0026）
+  purpose           TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate'（切段时的整理记忆，ADR-0026）| 'caption'（写图片的描述）
   summary_reason    TEXT,              -- 摘要、整理记忆：'idle' | 'compress' | 'manual'（手动压缩）；回复为空
-  reply_id          TEXT,              -- 回复 id：与写入历史的助手消息 id、日志里的 replyId 相同；整理记忆是这次整理的 id；摘要为空
+  reply_id          TEXT,              -- 回复 id：与写入历史的助手消息 id、日志里的 replyId 相同；整理记忆是这次整理的 id；摘要、描述图片为空
   model             TEXT NOT NULL,     -- 模型 id
   started_at        TEXT NOT NULL,     -- 开始时间（ISO，UTC，与其他表一致）
   duration_ms       INTEGER NOT NULL,  -- 从开始到结束
@@ -139,6 +139,17 @@ CREATE TABLE memory_backups (
 );
 CREATE INDEX memory_backups_conversation ON memory_backups(conversation_id, changed_at);
 CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
+
+-- 表结构版本 11 加入
+CREATE TABLE image_captions (
+  hash       TEXT PRIMARY KEY,  -- 图的内容的 SHA-256（64 位小写十六进制），即文件存储里的文件名去掉扩展名
+  kind       TEXT NOT NULL,     -- 'image'（照片和图片）| 'sticker'（贴纸）：第一次写时的，之后不改
+  status     TEXT NOT NULL,     -- 'done'（写好了）| 'pending'（失败过，还不到 3 次）| 'failed'（写不出）| 'unreadable'（读不了）
+  text       TEXT,              -- 描述，去掉了首尾空白；写好了的才有
+  failures   INTEGER NOT NULL,  -- 连着失败了几次（拒收不算）；写好时清零
+  model      TEXT,              -- 最后一次写用的模型 id
+  updated_at TEXT NOT NULL      -- 最后一次写完的时间（ISO，UTC）
+);
 ```
 
 - 消息一条一行，整条 `UIMessage` 存在 `ui_message` 里（ADR-0001）。查询要用的几列是它的副本，写入时一起写，读取以 JSON 为准。消息结构以后加工具调用、图片，不用改表。
@@ -161,6 +172,7 @@ CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
   - 编号在一个会话之内不重复：生成时避开这个会话现有的记忆和留底里的编号（恢复被删的记忆要拿回原来的编号，所以留底里的也占着）。面板里删掉的、留底过期以后的编号以后可能再被用到，一千六百多万分之几的事。
   - 删除是真删。删除几条是全有或全无：有一个编号不存在就什么都不删。
   - 留底：更新、删除时可以要求在同一个事务里把动之前的样子记一行（洛璃服务只在洛璃自己动、切段时的整理动的时候要求，留底记着是哪一种，ADR-0026）。恢复一条留底也是一个事务：被删的照原样放回，被改的把内容换回去，成功以后这一行留底删掉；那条记忆已经不在了、编号被占了时不能恢复，什么都不动。清空和「原样放回」（面板的撤销用）不产生留底。
+- 图片的描述（版本 11）一张图一行，按内容哈希，不属于哪个会话：同一张图在哪个会话里出现都是同一份。还没写过的图没有这一行；写的模型调用记在要这张图的会话下（`model_calls` 的 `purpose` 为 `caption`）。核心只存取，什么时候写、写成什么由核心的描述队列定（见 `docs/behavior/core.md`）。消息上哪几张图是贴纸、带什么 emoji 记在 `ui_message` 的 metadata 里，不另存列。
 - 原文永久保留。开 WAL 模式，表结构版本记在 `PRAGMA user_version`。
 - 每次发给模型的请求原文不在这个库里，存在单独的 `data/requests.db`（ADR-0008）。
 

@@ -127,6 +127,9 @@ export function observeStorage(
       return result;
     },
     pruneMemoryBackups: (before) => storage.pruneMemoryBackups(before),
+    // 图片的描述：所有会话共用，不属于哪个会话，不通知（面板要看时再加）
+    imageCaptions: (hashes) => storage.imageCaptions(hashes),
+    putImageCaption: (caption) => storage.putImageCaption(caption),
     async createTask(input) {
       const task = await storage.createTask(input);
       notify({ type: 'task', conversationId: task.conversationId, taskId: task.id });

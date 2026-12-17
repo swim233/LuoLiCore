@@ -1,4 +1,5 @@
 import type {
+  CaptionSettings,
   ConversationSettings,
   ConversationSettingsSource,
   InstalledTool,
@@ -146,6 +147,25 @@ export function conversationSource(
       tools,
       // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行
       ...(sessionHeaders ? { sessionHeaders } : {}),
+    };
+  };
+}
+
+/**
+ * 交给核心的描述队列的设置来源（见核心的 captions.ts）：每次调用都从当前的设置里取图像描述生成的开关
+ * （LUOLI_IMAGE_CAPTIONS）、回复所用的模型对象（modelOf，和会话的设置来源用同一个缓存，带着附加请求头）、重试
+ * 次数。不给会话请求头：写描述的请求不属于哪一段对话。核心在放进队列时看开关，开始写一张图时取一份
+ */
+export function captionSource(
+  settings: Pick<Settings, 'values'>,
+  modelOf: (values: SettingValues) => Model,
+): () => CaptionSettings {
+  return () => {
+    const values = settings.values();
+    return {
+      enabled: values.LUOLI_IMAGE_CAPTIONS,
+      model: modelOf(values),
+      maxRetries: values.LUOLI_MAX_RETRIES,
     };
   };
 }

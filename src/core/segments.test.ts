@@ -1020,6 +1020,7 @@ describe('旧会话', () => {
     const db = new DatabaseSync(path);
     db.exec('DELETE FROM segments');
     db.exec('ALTER TABLE segments DROP COLUMN session_id');
+    db.exec('DROP TABLE image_captions');
     db.exec('PRAGMA user_version = 9');
     db.close();
     const storage = openSqliteStorage(path);

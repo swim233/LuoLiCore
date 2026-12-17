@@ -147,6 +147,24 @@ describe('Telegram 消息转成核心的输入', () => {
     });
   });
 
+  it('静态贴纸的附件标明是贴纸，带着自带的 emoji（没有时不带）；照片、图片文件不标', async () => {
+    const stickerOf = async (raw: TelegramRaw) =>
+      (
+        await toAppendInput(
+          [raw],
+          downloader({ types: { st: 'image/webp', doc: 'image/png' } }).options,
+        )
+      )?.files.map((file) => file.sticker);
+    expect(await stickerOf(message({ sticker: { file_id: 'st', emoji: '😀' } }))).toEqual([
+      { emoji: '😀' },
+    ]);
+    expect(await stickerOf(message({ sticker: { file_id: 'st' } }))).toEqual([{}]);
+    expect(await stickerOf(message({ photo: [photo('p', 90, 51)] }))).toEqual([undefined]);
+    expect(
+      await stickerOf(message({ document: { file_id: 'doc', mime_type: 'image/png' } })),
+    ).toEqual([undefined]);
+  });
+
   it('图片文件：jpeg/png/webp/gif 且不超过 10 MB 的作为图片；其他文件记文件名', async () => {
     const document = (mime_type: string | undefined, file_size?: number, file_name?: string) =>
       message({ document: { file_id: 'doc', mime_type, file_size, file_name } });

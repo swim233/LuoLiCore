@@ -219,6 +219,15 @@ export function imageMediaTypeOf(url: string): string | undefined {
   return type?.category === 'image' ? type.mediaType : undefined;
 }
 
+/**
+ * 文件存储地址里内容的 SHA-256（64 位小写十六进制，文件名去掉扩展名）；不是文件存储的地址时返回 undefined。
+ * 图片的描述按它存（见 captions.ts）
+ */
+export function contentHashOf(url: string): string | undefined {
+  const name = nameIn(url);
+  return name === undefined ? undefined : name.slice(0, name.indexOf('.'));
+}
+
 // ---- 核对内容 ----
 
 const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));

@@ -1144,7 +1144,7 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 31 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 32 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
  * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
@@ -1313,10 +1313,11 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或十六个内置提示词之一。
+ * 一个提示词：人设或十九个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、reply-format-markdown-math、reply-format-markdown、
  * reply-format-plain、conversation、prior-summary、cleared、summary、summary-memory、summary-scope-idle、
- * summary-scope-before、summary-scope-recent、tool-limit、memory、memory-off、memory-curate）。
+ * summary-scope-before、summary-scope-recent、tool-limit、memory、memory-off、memory-curate、image-caption、
+ * sticker-caption、sticker-emoji）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -1331,7 +1332,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：十七个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：二十个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**

@@ -8,9 +8,11 @@ import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './task
 import { newRef as randomRef, pickRef } from '../refs.js';
 import type { Author, Message } from '../message.js';
 import type {
+  CaptionKind,
   ConversationInfo,
   ConversationOverview,
   ConversationStore,
+  ImageCaption,
   Memory,
   MemoryActor,
   MemoryBackup,
@@ -244,6 +246,18 @@ ALTER TABLE tasks ADD COLUMN source_plugin TEXT;
     );
     for (const row of segmentless.all()) addFirst.run(generateId(), randomUUID(), String(row.id));
   },
+  // 图片的描述：按图的内容哈希一行，所有会话共用（见 captions.ts）
+  `
+CREATE TABLE image_captions (
+  hash       TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  status     TEXT NOT NULL,
+  text       TEXT,
+  failures   INTEGER NOT NULL,
+  model      TEXT,
+  updated_at TEXT NOT NULL
+);
+`,
 ];
 
 const schemaVersion = migrations.length;
@@ -498,6 +512,19 @@ export function openSqliteStorage(
   );
   const deleteBackup = db.prepare('DELETE FROM memory_backups WHERE id = ?');
   const pruneBackups = db.prepare('DELETE FROM memory_backups WHERE changed_at < ?');
+
+  // 图片的描述：按主键取；几张一起取时哈希放进一个 JSON 数组
+  const captionsByHash = db.prepare(
+    'SELECT * FROM image_captions WHERE hash IN (SELECT value FROM json_each(?))',
+  );
+  // 种类以第一次写的为准：已经有这一行时不改它
+  const putCaption = db.prepare(
+    `INSERT INTO image_captions (hash, kind, status, text, failures, model, updated_at)
+     VALUES (:hash, :kind, :status, :text, :failures, :model, :at)
+     ON CONFLICT (hash) DO UPDATE SET
+       status = excluded.status, text = excluded.text, failures = excluded.failures,
+       model = excluded.model, updated_at = excluded.updated_at`,
+  );
 
   const ensureConversation = (conversationId: string): void => {
     if (!conversationExists.get(conversationId)) throw new Error(`会话 ${conversationId} 不存在`);
@@ -766,8 +793,15 @@ export function openSqliteStorage(
       const byPurpose = emptyTokensByPurpose();
       for (const row of tokensByPurpose.all(since)) {
         const purpose = String(row.purpose);
-        // 表里只有这三种用途；这一句只为让类型收窄
-        if (purpose !== 'reply' && purpose !== 'summary' && purpose !== 'curate') continue;
+        // 表里只有这四种用途；这一句只为让类型收窄
+        if (
+          purpose !== 'reply' &&
+          purpose !== 'summary' &&
+          purpose !== 'curate' &&
+          purpose !== 'caption'
+        ) {
+          continue;
+        }
         byPurpose[purpose] = {
           inputTokens: Number(row.input_tokens),
           cacheReadTokens: Number(row.cache_read_tokens),
@@ -1012,6 +1046,21 @@ export function openSqliteStorage(
     async pruneMemoryBackups(before) {
       return Number(pruneBackups.run(isoTime(before)).changes);
     },
+    async imageCaptions(hashes) {
+      if (hashes.length === 0) return [];
+      return captionsByHash.all(JSON.stringify([...new Set(hashes)])).map(imageCaption);
+    },
+    async putImageCaption(caption) {
+      putCaption.run({
+        hash: caption.hash,
+        kind: caption.kind,
+        status: caption.status,
+        text: caption.text ?? null,
+        failures: caption.failures,
+        model: caption.model ?? null,
+        at: isoTime(caption.updatedAt),
+      });
+    },
     close() {
       if (db.isOpen) db.close();
     },
@@ -1210,6 +1259,21 @@ function memory(row: Record<string, unknown>): Memory {
     updatedAt: String(row.updated_at),
     createdBy: String(row.created_by) as MemoryActor,
     updatedBy: String(row.updated_by) as MemoryActor,
+  };
+}
+
+/** image_captions 的一行；为 NULL 的项不写（与内存存储的形状一致） */
+function imageCaption(row: Record<string, unknown>): ImageCaption {
+  const text = optional(row.text);
+  const model = optional(row.model);
+  return {
+    hash: String(row.hash),
+    kind: String(row.kind) as CaptionKind,
+    status: String(row.status) as ImageCaption['status'],
+    ...(text === undefined ? {} : { text }),
+    failures: Number(row.failures),
+    ...(model === undefined ? {} : { model }),
+    updatedAt: String(row.updated_at),
   };
 }
 

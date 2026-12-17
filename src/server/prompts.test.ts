@@ -44,6 +44,9 @@ const builtin: Record<string, string> = {
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
   'memory-off.md': '假的记忆已关闭',
   'memory-curate.md': '假的整理记忆：{{scope}}',
+  'image-caption.md': '假的描述图片',
+  'sticker-caption.md': '假的描述贴纸',
+  'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',
 };
 
 const ids = [
@@ -64,6 +67,9 @@ const ids = [
   'memory',
   'memory-off',
   'memory-curate',
+  'image-caption',
+  'sticker-caption',
+  'sticker-emoji',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -222,7 +228,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：十七项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的三个在最后；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：二十项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的三个之后是图片的描述的三个；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();

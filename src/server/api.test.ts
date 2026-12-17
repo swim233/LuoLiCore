@@ -744,6 +744,7 @@ describe('今日概况', () => {
         reply: { inputTokens: 100 * 3 + 5, cacheReadTokens: 60 * 3, outputTokens: 20 * 3 },
         summary: { inputTokens: 1000, cacheReadTokens: 0, outputTokens: 300 },
         curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+        caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       },
       // 默认的调用没有首段输出时间
       replyTiming: { averageMs: 1000, maxMs: 1000 },
@@ -795,6 +796,7 @@ describe('今日概况', () => {
       reply: { inputTokens: 100 * 5, cacheReadTokens: 60 * 5, outputTokens: 20 * 5 },
       summary: { inputTokens: 1000, cacheReadTokens: 400, outputTokens: 300 },
       curate: { inputTokens: 500, cacheReadTokens: 450, outputTokens: 50 },
+      caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
     });
     const purposes = Object.values(today.tokensByPurpose);
     expect(purposes.reduce((sum, t) => sum + t.inputTokens, 0)).toBe(today.inputTokens);
@@ -806,7 +808,7 @@ describe('今日概况', () => {
     expect(today).toMatchObject({ replies: 3, failedReplies: 1 });
   });
 
-  it('今天没有回复时没有回复的耗时；按用途的 token 三种都给、全是 0', async () => {
+  it('今天没有回复时没有回复的耗时；按用途的 token 四种都给、全是 0', async () => {
     const storage = createMemoryStorage();
     const id = await conversation(storage, { platform: 'cli' });
     const store = await storage.openConversation(id);
@@ -830,7 +832,12 @@ describe('今日概况', () => {
     expect(today.replies).toBe(0);
     expect('replyTiming' in today).toBe(false);
     const zero = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
-    expect(today.tokensByPurpose).toEqual({ reply: zero, summary: zero, curate: zero });
+    expect(today.tokensByPurpose).toEqual({
+      reply: zero,
+      summary: zero,
+      curate: zero,
+      caption: zero,
+    });
   });
 
   it('每个钟点的回复数：24 项，按开始时刻在服务器时区的钟点分，和等于回复数', async () => {

@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createMemoryState } from '@chat-adapter/state-memory';
@@ -8,6 +11,7 @@ import {
   createConversation,
   createMemoryFileStore,
   createMemoryStorage,
+  openSqliteStorage,
   type Logger,
   type Storage,
 } from '../core/index.js';
@@ -1505,6 +1509,51 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       { role: 'assistant', text: '看到了' },
     ]);
     expect(await filesOf(storage, group.id)).toEqual([1, 1, 0, 0, 0, 0]);
+  });
+
+  it('静态贴纸交给核心时标明是贴纸，连同自带的 emoji（没有时不带），存在消息上、重开库读得到；动的贴纸照旧记占位', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'luoli-telegram-sticker-'));
+    running.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'luoli.db');
+    const storage = openSqliteStorage(path);
+    running.push(async () => storage.close());
+    const { api } = await start(replying('不该回复'), { storage });
+    api.addFile('laugh', imageBytes('image/webp', 'laugh'));
+    api.addFile('plain', imageBytes('image/webp', 'plain'));
+    api.addFile('photo', imageBytes('image/jpeg', 'photo'));
+    api.push(
+      { chat: group, from: alice, sticker: { file_id: 'laugh', emoji: '😂' } },
+      { chat: group, from: bob, sticker: { file_id: 'plain' } },
+      { chat: group, from: bob, sticker: { file_id: 'anim', emoji: '😀', is_animated: true } },
+      {
+        chat: group,
+        from: alice,
+        caption: '照片',
+        photo: [{ file_id: 'photo', width: 90, height: 68 }],
+      },
+    );
+    await waitUntil(async () => (await historyOf(storage, group.id)).length === 4);
+
+    const reopened = openSqliteStorage(path);
+    running.push(async () => reopened.close());
+    const info = await reopened.findConversation('telegram', String(group.id));
+    const messages = await (await reopened.openConversation(info!.id)).list();
+    const urls = messages.map((message) =>
+      message.parts.flatMap((part) => (part.type === 'file' ? [part.url] : [])),
+    );
+    expect(messages.map((message) => message.metadata?.stickers)).toEqual([
+      [{ url: urls[0]![0], emoji: '😂' }],
+      [{ url: urls[1]![0] }],
+      undefined,
+      undefined,
+    ]);
+    expect(urls.map((list) => list.length)).toEqual([1, 1, 0, 1]);
+    expect(await historyOf(reopened, group.id)).toEqual([
+      { role: 'user', text: '' },
+      { role: 'user', text: '' },
+      { role: 'user', text: '[贴纸 😀]' },
+      { role: 'user', text: '照片' },
+    ]);
   });
 
   describe('收到的富文本消息', () => {

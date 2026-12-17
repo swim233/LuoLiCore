@@ -104,6 +104,11 @@ export type MessageMetadata = {
    * 文件与 parts 不变，发给模型时换成「[图片无法读取]」
    */
   unreadableFiles?: string[];
+  /**
+   * 用户消息里哪几张图是贴纸（平台交给核心时标明的，如 Telegram 的静态贴纸），按 `luoli-file:` 地址，连同贴纸
+   * 自带的 emoji（平台给了才有）。没有贴纸时不出现。写图片的描述时贴纸用贴纸的提示词（见 captions.ts）
+   */
+  stickers?: StickerMark[];
   /** 助手回复被中止，正文是中止前已输出的部分 */
   aborted?: true;
   /** 助手回复因出错中断，正文是出错前已完成的步（失败那一步自己的输出不在其中） */
@@ -127,6 +132,9 @@ export type MessageMetadata = {
    */
   discarded?: true;
 };
+
+/** 消息里的一张贴纸（MessageMetadata 的 stickers 的一项）：它的地址，和贴纸自带的 emoji（平台给了才有） */
+export type StickerMark = { url: string; emoji?: string };
 
 /** 一次回复的 token 用量。服务端没报的项为 undefined（报了 0 就是 0） */
 export type Usage = {

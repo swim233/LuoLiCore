@@ -42,6 +42,9 @@ const builtin: Record<string, string> = {
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
   'memory-off.md': '假的记忆已关闭',
   'memory-curate.md': '假的整理记忆：{{scope}}',
+  'image-caption.md': '假的描述图片',
+  'sticker-caption.md': '假的描述贴纸',
+  'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',
 };
 
 /** 照这几节拼出来的 system */

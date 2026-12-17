@@ -5,11 +5,11 @@ import { embedImages, fileToDataUrl, joinBody, splitBody } from './body.js';
 /** 一次实际发出的请求：写入时的说明与内容（ADR-0008） */
 export type NewRequest = {
   conversationId: string;
-  /** curate 是切段时写摘要之前的那次整理记忆（ADR-0026） */
-  purpose: 'reply' | 'summary' | 'curate';
-  /** 回复 id（整理记忆是这次整理的 id）；摘要没有 */
+  /** curate 是切段时写摘要之前的那次整理记忆（ADR-0026），caption 是给一张图写描述 */
+  purpose: 'reply' | 'summary' | 'curate' | 'caption';
+  /** 回复 id（整理记忆是这次整理的 id）；摘要、描述图片没有 */
   replyId?: string;
-  /** 回复（整理记忆）的第几步，从 1 开始；摘要没有 */
+  /** 回复（整理记忆）的第几步，从 1 开始；摘要、描述图片没有 */
   step?: number;
   /** 这一步的第几次尝试，从 1 开始 */
   attempt: number;
@@ -114,9 +114,9 @@ const migrations = [
 CREATE TABLE requests (
   id              INTEGER PRIMARY KEY,
   conversation_id TEXT NOT NULL,     -- 会话 id，对应 data/luoli.db 的 conversations.id
-  purpose         TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate'
-  reply_id        TEXT,              -- 回复 id，整理记忆是这次整理的 id；摘要为空
-  step            INTEGER,           -- 回复、整理记忆的第几步，从 1 开始；摘要为空
+  purpose         TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate' | 'caption'（描述图片）
+  reply_id        TEXT,              -- 回复 id，整理记忆是这次整理的 id；摘要、描述图片为空
+  step            INTEGER,           -- 回复、整理记忆的第几步，从 1 开始；摘要、描述图片为空
   attempt         INTEGER NOT NULL,  -- 这一步的第几次尝试，从 1 开始
   started_at      TEXT NOT NULL,     -- 开始时间（ISO，UTC）
   duration_ms     INTEGER NOT NULL,

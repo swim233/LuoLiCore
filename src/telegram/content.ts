@@ -38,7 +38,12 @@ export type ImageRef = {
   size?: number;
   /** 下载到的内容不是这种图片（伪造或损坏）时记的占位 */
   fallback: string;
+  /** 静态贴纸自带的 emoji（Telegram 给了才有） */
+  emoji?: string;
 };
+
+/** 下载好的一张图：静态贴纸带上 sticker（连同自带的 emoji），交给核心时标明是贴纸 */
+export type LoadedImage = NewFile & { sticker?: { emoji?: string } };
 
 /**
  * 一条 Telegram 消息的内容：图片、占位文字（不能交给模型的内容）、正文（文字或说明文字）。
@@ -194,6 +199,7 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
           mediaType: 'image/webp',
           size: sticker.file_size,
           fallback: unreadable,
+          ...(sticker.emoji ? { emoji: sticker.emoji } : {}),
         },
       };
     }
@@ -245,8 +251,9 @@ export function selectPhoto(sizes: PhotoSize[]): PhotoSize {
  * 转发的来源取第一条的，被回复的消息取第一条带着回复信息的（见 forwardOf、replyOf；bot 是 bot 自己的
  * 身份，认出回复的是不是它的消息）。
  * 下载失败的图片记成「[图片下载失败]」；下载到的内容与声明的类型不符（伪造或损坏）时不作为图片，
- * 记成它的 fallback 占位。富文本消息是转出来的文字，照片在文字里自己的位置上，失败的照片那里换成
- * 对应的占位；转换出错的报告给 onRichUnreadable。全是服务消息或没有发送者时返回 undefined
+ * 记成它的 fallback 占位。静态贴纸的附件标明是贴纸，连同它自带的 emoji（有时才有）。富文本消息是转出来的
+ * 文字，照片在文字里自己的位置上，失败的照片那里换成对应的占位；转换出错的报告给 onRichUnreadable。
+ * 全是服务消息或没有发送者时返回 undefined
  */
 export async function toAppendInput(
   raws: TelegramRaw[],
@@ -256,7 +263,7 @@ export async function toAppendInput(
     /** bot 自己的身份（id 拿到之前为空）：认出被回复的是不是它的消息 */
     bot?: { id?: string };
   },
-): Promise<(Omit<AppendInput, 'files'> & { files: NewFile[] }) | undefined> {
+): Promise<(Omit<AppendInput, 'files'> & { files: LoadedImage[] }) | undefined> {
   const [first] = raws;
   // 发言人取第一条的（见 senderOf：代发的群、频道是它自己）；没有发送者（from）时照旧不记录
   const author = first?.from && senderOf(first);
@@ -277,14 +284,17 @@ export async function toAppendInput(
   );
 
   const lines: string[] = [];
-  const files: NewFile[] = [];
+  const files: LoadedImage[] = [];
   for (const [index, item] of items.entries()) {
     const { image, rich } = loaded[index]!;
     if (item?.richError) loader.onRichUnreadable?.(item.richError.error);
     if (item?.placeholder) lines.push(item.placeholder);
     if (image !== undefined) {
       if (typeof image === 'string') lines.push(image);
-      else files.push(image);
+      else if (item?.image?.kind === 'sticker') {
+        const { emoji } = item.image;
+        files.push({ ...image, sticker: emoji === undefined ? {} : { emoji } });
+      } else files.push(image);
     }
     if (item?.rich && rich) {
       // 附件的顺序和文字里占位的顺序一致（照片在文字里出现的顺序）

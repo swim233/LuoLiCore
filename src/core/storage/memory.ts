@@ -9,6 +9,7 @@ import { isoTime, matchesTask, normalizeChanges, normalizeSchedule, taskSource }
 import type {
   ConversationOverview,
   ConversationStore,
+  ImageCaption,
   Memory,
   MemoryActor,
   MemoryBackup,
@@ -279,6 +280,8 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
   let lastTaskId = 0;
   // 留底的 id，全部会话一起从 1 起，不重用（同 SQLite 的 AUTOINCREMENT）
   let lastBackupId = 0;
+  // 图片的描述：按图的内容哈希，所有会话共用
+  const captions = new Map<string, ImageCaption>();
   const findTask = (id: number) => tasks.find((task) => task.id === id);
   /** 会话的数据；会话不存在时抛错 */
   const dataOf = (conversationId: string): Data => {
@@ -670,6 +673,26 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
         data.backups = kept;
       }
       return pruned;
+    },
+    async imageCaptions(hashes) {
+      return [...new Set(hashes)].flatMap((hash) => {
+        const caption = captions.get(hash);
+        return caption ? [structuredClone(caption)] : [];
+      });
+    },
+    async putImageCaption(caption) {
+      const updatedAt = isoTime(caption.updatedAt);
+      // 种类以第一次写的为准（同 SQLite 的 ON CONFLICT 不改 kind）；没有的项不写
+      const { text, model } = caption;
+      captions.set(caption.hash, {
+        hash: caption.hash,
+        kind: captions.get(caption.hash)?.kind ?? caption.kind,
+        status: caption.status,
+        ...(text === undefined ? {} : { text }),
+        failures: caption.failures,
+        ...(model === undefined ? {} : { model }),
+        updatedAt,
+      });
     },
     close() {},
   };

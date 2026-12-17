@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   builtinPromptsDir,
+  createCaptioner,
   createModel,
   createPromptFiles,
   createSecrets,
@@ -19,6 +20,7 @@ import { openRequestLogging, type RequestLogging } from '../shared/request-log.j
 import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
 import { createAvatars } from './avatars.js';
+import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { loadServerConfig, migrateSettingsFile } from './config.js';
 import { createCredentialSecrets, trackCredentials } from './credentials.js';
@@ -50,6 +52,7 @@ import { problemText } from './settings/definitions.js';
 import { keptKeyNotices } from './settings/layout.js';
 import type { DefineResult } from './settings/settings.js';
 import {
+  captionSource,
   conversationSource,
   followRequestLog,
   modelCache,
@@ -602,12 +605,22 @@ panel.relay = relay;
 // 对象按地址、key、模型缓存，变了才重建；provider 的 fetch 是请求记录那固定的一层，每次请求时看请求记录
 // 此刻开没开。
 // 回复的排版说明按会话所在的平台给，Telegram 的富文本开关同样用到时现取（ADR-0020）
+const modelOf = modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch }));
+// 图片的描述（核心的 captions.ts）：一个进程一个队列，所有会话共用。用回复所用的模型对象（同一个缓存），开关、重试
+// 次数用到时现取；描述存在主库里（经包过的存储：模型调用记在要这张图的会话下，推给面板）
+const captioner = createCaptioner({
+  storage: observed,
+  fileStore,
+  prompts,
+  settings: captionSource(settings, modelOf),
+  logger,
+});
+const backfill = (reason: 'startup' | 'switch') =>
+  backfillCaptions({ storage: observed, captioner, logger, reason });
+// 图像描述生成从关拨到开：照启动时的做法补写一遍
+followCaptionSwitch(settings, () => backfill('switch'));
 const sessions = createSessions({
-  settings: conversationSource(
-    settings,
-    modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch })),
-    () => toolkit.toolbox().forReply(),
-  ),
+  settings: conversationSource(settings, modelOf, () => toolkit.toolbox().forReply()),
   replyFormat: replyFormats(settings),
   prompts,
   // 注意：这里给的是这次运行里见过的全部工具（取值函数，ADR-0030），只用来呈现历史里的工具调用、算显示名。核心在
@@ -619,6 +632,8 @@ const sessions = createSessions({
   logger,
   // 回复前问插件，记了人发的消息、第一次打开会话时通知插件（ADR-0030）
   plugins: host.extensions,
+  // 各会话记下的图、工具结果里的图放进描述的队列
+  captions: captioner,
 });
 sessions.onReply(live.listener);
 // 回复结束时通知插件
@@ -653,6 +668,7 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   await web?.events.close();
   await web?.listener.close();
   await sessions.close(0);
+  await captioner.close();
   avatars?.close();
   webState?.close();
   await closeServices();
@@ -789,6 +805,9 @@ if (config.telegram) {
 // 前端都起来了：先处理停机期间错过的、正好到点的任务，再盯着最近的下次到点；监听的引擎对账、开始查
 taskService.start();
 
+// 各会话当前段里还缺描述的图放进描述的队列（每次启动都查一遍），不等
+void backfill('startup');
+
 // 记忆的留底满 30 天清掉（ADR-0019）：现在清一次，之后每 24 小时清一次；开关关着时照样清
 const backupPruning = startBackupPruning({ storage, logger });
 
@@ -820,8 +839,8 @@ const stop = async () => {
   // 不再取头像：清掉排队的；正在取的那一个在 Telegram 关掉连接池时以出错结束、不记（web.db 关之前等它）
   avatars?.close();
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
-  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒
-  await Promise.all([telegram?.stop(), sessions.close()]);
+  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止
+  await Promise.all([telegram?.stop(), sessions.close(), captioner.close()]);
   // 网页里中止的回复：abort 段写进响应再断开，网页显示「已中止」
   await chats?.settled();
   // 已经发生的写入，事件推完再断开面板

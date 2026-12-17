@@ -34,14 +34,19 @@ const builtins = {
   memoryOff: { file: 'memory-off.md', required: [], optional: [] },
   // 切段时写摘要之前，整理记忆那次请求末尾的指令（ADR-0026）：scope 是和摘要相同的范围说明
   memoryCurate: { file: 'memory-curate.md', required: ['scope'], optional: [] },
+  // 图片的描述（见 captions.ts）：另开的请求的 instructions。照片和图片一份，贴纸一份；贴纸带着 emoji 时贴纸那一份
+  // 后面另起一行接 sticker-emoji.md（emoji 是贴纸自带的 emoji），没有 emoji 时不接
+  imageCaption: { file: 'image-caption.md', required: [], optional: [] },
+  stickerCaption: { file: 'sticker-caption.md', required: [], optional: [] },
+  stickerEmoji: { file: 'sticker-emoji.md', required: ['emoji'], optional: [] },
 } as const satisfies Record<string, PromptVariables & { file: string }>;
 
 /** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 十七个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026）：人设在最前，其余照上面的次序。id 是对外的叫法（人设是
- * persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
+ * 二十个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述）：人设在最前，其余照上面的次序。id 是对外的
+ * 叫法（人设是 persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
 export type PromptDefinition = {
@@ -51,7 +56,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 十七个提示词的清单（人设加十六个内置），只写在这里：读、检查、对外的接口都照它 */
+/** 二十个提示词的清单（人设加十九个内置），只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({

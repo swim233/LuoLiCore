@@ -205,6 +205,7 @@ export async function modelService({
   keyA = 'sk-key-a-0123456789',
   endpoint,
   memoryTools = false,
+  captions = false,
 }: {
   env?: Env;
   routes: Record<string, Route>;
@@ -216,6 +217,8 @@ export async function modelService({
   endpoint?: typeof globalThis.fetch;
   /** 装上记忆的三个工具（切段时整理记忆要它们） */
   memoryTools?: boolean;
+  /** 照服务的接法建描述的队列（见 testService 的 captions） */
+  captions?: boolean;
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-model-'));
   const settingsDir = join(dir, 'settings');
@@ -238,6 +241,7 @@ export async function modelService({
   const service = await testService({
     tools: installTools(tools, {}).tools,
     memoryTools,
+    captions,
     settings: {
       current: parsed.settings,
       endpoint: endpoint ?? endpoints.fetch,
@@ -279,6 +283,7 @@ export async function modelService({
   const fileContent = () => readSettingsFile(path);
   const cleanup = async () => {
     await events.close();
+    await service.captioner?.close();
     await service.requestLogging?.close();
     chmodSync(settingsDir, 0o700);
     rmSync(dir, { recursive: true, force: true });

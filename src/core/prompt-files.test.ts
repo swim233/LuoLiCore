@@ -801,7 +801,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('十七个提示词的清单、检查变量', () => {
+describe('二十个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
@@ -821,6 +821,9 @@ describe('十七个提示词的清单、检查变量', () => {
       ['memory', 'memory.md'],
       ['memory-off', 'memory-off.md'],
       ['memory-curate', 'memory-curate.md'],
+      ['image-caption', 'image-caption.md'],
+      ['sticker-caption', 'sticker-caption.md'],
+      ['sticker-emoji', 'sticker-emoji.md'],
     ]);
     expect(promptDefinitions[0]!.variables).toBeUndefined();
     expect(promptDefinitions.find((entry) => entry.id === 'summary')!.variables).toEqual({
@@ -845,6 +848,17 @@ describe('十七个提示词的清单、检查变量', () => {
     });
     expect(promptDefinitions.find((entry) => entry.id === 'memory-curate')!.variables).toEqual({
       required: ['scope'],
+      optional: [],
+    });
+    // 图片的描述：照片和图片、贴纸两份没有变量；贴纸的 emoji 那一行必需 {{emoji}}
+    for (const id of ['image-caption', 'sticker-caption']) {
+      expect(promptDefinitions.find((entry) => entry.id === id)!.variables).toEqual({
+        required: [],
+        optional: [],
+      });
+    }
+    expect(promptDefinitions.find((entry) => entry.id === 'sticker-emoji')!.variables).toEqual({
+      required: ['emoji'],
       optional: [],
     });
   });

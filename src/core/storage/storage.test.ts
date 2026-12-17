@@ -8,6 +8,7 @@ import {
   DuplicateMessageError,
   openSqliteStorage,
   readConversations,
+  type ImageCaption,
   type Message,
   type MessageMetadata,
   type ModelCall,
@@ -1142,6 +1143,7 @@ describe.each([
           },
           summary: { inputTokens: 1000, cacheReadTokens: 800, outputTokens: 200 },
           curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+          caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         },
         replyTiming: { averageMs: 1500, maxMs: 1500, firstOutputAverageMs: 400 },
         repliesByConversation: [
@@ -1166,7 +1168,7 @@ describe.each([
         inputTokens: 0,
         cacheReadTokens: 0,
         outputTokens: 0,
-        tokensByPurpose: { reply: zero, summary: zero, curate: zero },
+        tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero },
         repliesByConversation: [],
         replyStarts: [],
       });
@@ -1219,7 +1221,7 @@ describe.each([
       expect(summary.replyStarts).toHaveLength(summary.replies);
     });
 
-    it('callSummary：token 按用途分，三种用途加起来等于总数；昨天的不算', async () => {
+    it('callSummary：token 按用途分，四种用途加起来等于总数；昨天的不算', async () => {
       const storage = await open();
       const a = await storage.openConversation(
         await storage.createConversation({ platform: 'telegram' }),
@@ -1235,7 +1237,7 @@ describe.each([
       });
 
       // 昨天的各种用途都不算
-      for (const purpose of ['reply', 'summary', 'curate'] as const) {
+      for (const purpose of ['reply', 'summary', 'curate', 'caption'] as const) {
         await a.recordCall(
           call({ purpose, startedAt: '2026-10-29T23:59:59.999Z', ...tokens(9, 9, 9) }),
         );
@@ -1293,12 +1295,33 @@ describe.each([
           ...tokens(30, 0, 4),
         }),
       );
+      // 描述图片：记在要这张图的会话下，一次写好、一次失败没报用量
+      await b.recordCall(
+        call({
+          purpose: 'caption',
+          replyId: undefined,
+          startedAt: '2026-10-30T08:00:00.000Z',
+          ...tokens(600, 0, 80),
+        }),
+      );
+      await a.recordCall(
+        call({
+          purpose: 'caption',
+          replyId: undefined,
+          startedAt: '2026-10-30T09:00:00.000Z',
+          outcome: 'failed',
+          inputTokens: undefined,
+          cacheReadTokens: undefined,
+          outputTokens: undefined,
+        }),
+      );
 
       const summary = await storage.callSummary(since);
       expect(summary.tokensByPurpose).toEqual({
         reply: { inputTokens: 112, cacheReadTokens: 83, outputTokens: 11 },
         summary: { inputTokens: 1000, cacheReadTokens: 900, outputTokens: 200 },
         curate: { inputTokens: 330, cacheReadTokens: 250, outputTokens: 44 },
+        caption: { inputTokens: 600, cacheReadTokens: 0, outputTokens: 80 },
       });
       const purposes = Object.values(summary.tokensByPurpose);
       const sum = (key: 'inputTokens' | 'cacheReadTokens' | 'outputTokens') =>
@@ -2743,9 +2766,173 @@ describe.each([
       expect(await storage.pruneMemoryBackups(at(12))).toBe(0);
     });
   });
+
+  describe('图片的描述', () => {
+    const hashA = 'a'.repeat(64);
+    const hashB = 'b'.repeat(64);
+
+    it('按图的内容哈希存一份、所有会话共用；没写过的不在结果里，重复的哈希算一个', async () => {
+      const storage = await open();
+      expect(await storage.imageCaptions([hashA])).toEqual([]);
+      expect(await storage.imageCaptions([])).toEqual([]);
+      const done: ImageCaption = {
+        hash: hashA,
+        kind: 'image',
+        status: 'done',
+        text: '一只猫',
+        failures: 0,
+        model: 'model-a',
+        updatedAt: at(10),
+      };
+      await storage.putImageCaption(done);
+      expect(await storage.imageCaptions([hashA, hashB, hashA])).toEqual([done]);
+      // 读出的是副本
+      (await storage.imageCaptions([hashA]))[0]!.text = '改了';
+      expect(await storage.imageCaptions([hashA])).toEqual([done]);
+    });
+
+    it('再写时改状态、文字、失败次数、模型、时间，种类以第一次写的为准；没有的项不写；时间换成 UTC 的写法', async () => {
+      const storage = await open();
+      await storage.putImageCaption({
+        hash: hashB,
+        kind: 'sticker',
+        status: 'pending',
+        failures: 1,
+        model: 'model-a',
+        updatedAt: '2026-12-01T18:00:00+08:00',
+      });
+      expect(await storage.imageCaptions([hashB])).toEqual([
+        {
+          hash: hashB,
+          kind: 'sticker',
+          status: 'pending',
+          failures: 1,
+          model: 'model-a',
+          updatedAt: at(10),
+        },
+      ]);
+      await storage.putImageCaption({
+        hash: hashB,
+        kind: 'image',
+        status: 'done',
+        text: '一张笑脸贴纸',
+        failures: 0,
+        model: 'model-b',
+        updatedAt: at(11),
+      });
+      expect(await storage.imageCaptions([hashB])).toEqual([
+        {
+          hash: hashB,
+          kind: 'sticker',
+          status: 'done',
+          text: '一张笑脸贴纸',
+          failures: 0,
+          model: 'model-b',
+          updatedAt: at(11),
+        },
+      ]);
+      await storage.putImageCaption({
+        hash: hashB,
+        kind: 'sticker',
+        status: 'unreadable',
+        failures: 0,
+        updatedAt: at(12),
+      });
+      expect(await storage.imageCaptions([hashB])).toEqual([
+        { hash: hashB, kind: 'sticker', status: 'unreadable', failures: 0, updatedAt: at(12) },
+      ]);
+      await expect(
+        storage.putImageCaption({
+          hash: hashB,
+          kind: 'image',
+          status: 'done',
+          failures: 0,
+          updatedAt: 'x',
+        }),
+      ).rejects.toThrow('不是合法的时间');
+      expect((await storage.imageCaptions([hashB]))[0]?.status).toBe('unreadable');
+    });
+
+    it('消息上记的贴纸（metadata 的 stickers，连同 emoji）原样往返', async () => {
+      const storage = await open();
+      const store = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram' }),
+      );
+      const url = `luoli-file:${hashA}.webp`;
+      const sticker: Message = {
+        ...message('user', '', {
+          author: alice,
+          stickers: [{ url, emoji: '😂' }, { url: `luoli-file:${hashB}.webp` }],
+        }),
+        parts: [
+          { type: 'file', mediaType: 'image/webp', url },
+          { type: 'file', mediaType: 'image/webp', url: `luoli-file:${hashB}.webp` },
+        ],
+      };
+      await store.add(sticker);
+      expect(await store.list()).toEqual([sticker]);
+    });
+  });
 });
 
 describe('SQLite 存储', () => {
+  it('版本 10 的库：打开时升到版本 11，多了图片的描述一张表，别的数据不变；重新打开读得到描述和消息上的贴纸', async () => {
+    const dir = await tempDir();
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'luoli.db');
+    // 版本 10 的库（session id 那一轮到图片的描述之前的程序建的）：没有 image_captions。用现在的程序建好会话、写进
+    // 消息和模型调用，再去掉这张表、版本号改回 10
+    const storage = openSqliteStorage(path);
+    const id = await storage.createConversation({ platform: 'telegram', title: '群' });
+    const store = await storage.openConversation(id);
+    const url = `luoli-file:${'c'.repeat(64)}.webp`;
+    const sticker: Message = {
+      ...message('user', '', { author: alice, stickers: [{ url, emoji: '👍' }] }),
+      parts: [{ type: 'file', mediaType: 'image/webp', url }],
+    };
+    await store.add(sticker);
+    await store.recordCall(call());
+    storage.close();
+    const old = new DatabaseSync(path);
+    old.exec('DROP TABLE image_captions');
+    old.exec('PRAGMA user_version = 10');
+    const dump = (db: DatabaseSync) =>
+      ['conversations', 'messages', 'segments', 'model_calls'].map((table) =>
+        db
+          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
+          .all()
+          .map((row) => ({ ...row })),
+      );
+    const before = dump(old);
+    old.close();
+
+    const migrated = openSqliteStorage(path);
+    expect(await migrated.imageCaptions(['c'.repeat(64)])).toEqual([]);
+    const caption: ImageCaption = {
+      hash: 'c'.repeat(64),
+      kind: 'sticker',
+      status: 'done',
+      text: '竖大拇指',
+      failures: 0,
+      model: 'model-a',
+      updatedAt: at(9),
+    };
+    await migrated.putImageCaption(caption);
+    migrated.close();
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(dump(db)).toEqual(before);
+    } finally {
+      db.close();
+    }
+
+    const reopened = openSqliteStorage(path);
+    cleanups.push(async () => reopened.close());
+    expect(await reopened.imageCaptions([caption.hash])).toEqual([caption]);
+    expect(await (await reopened.openConversation(id)).list()).toEqual([sticker]);
+  });
+
   it('会话一段都没有（库被手改过）：currentSegment、segments 出错，不往库里补写；概览照旧算一段', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -2788,7 +2975,7 @@ describe('SQLite 存储', () => {
     expect(await store.reserve()).toBe(2);
   });
 
-  it('新库：WAL 模式、user_version 为 10、八张表与索引按 ADR-0005、ADR-0019 建好', async () => {
+  it('新库：WAL 模式、user_version 为 11、九张表与索引按 ADR-0005、ADR-0019 和图片的描述建好', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -2797,7 +2984,7 @@ describe('SQLite 存储', () => {
     const db = new DatabaseSync(path);
     try {
       expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       const objects = db
         .prepare(
           "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
@@ -2820,6 +3007,7 @@ describe('SQLite 存储', () => {
         'index:tool_calls_time',
         'index:tool_calls_tool',
         'table:conversations',
+        'table:image_captions',
         'table:memories',
         'table:memory_backups',
         'table:messages',
@@ -2868,6 +3056,15 @@ describe('SQLite 存储', () => {
       expect(columns('tasks')).toEqual(taskColumns);
       expect(columns('memories')).toEqual(memoryColumns);
       expect(columns('memory_backups')).toEqual(memoryBackupColumns);
+      expect(columns('image_captions')).toEqual([
+        'hash',
+        'kind',
+        'status',
+        'text',
+        'failures',
+        'model',
+        'updated_at',
+      ]);
       const indexed = (index: string) =>
         db
           .prepare(`PRAGMA index_info(${index})`)
@@ -2913,6 +3110,7 @@ describe('SQLite 存储', () => {
     old.prepare('DELETE FROM segments WHERE conversation_id = ?').run(id);
     old.prepare('UPDATE conversations SET title = ? WHERE id = ?').run('老群', id);
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
+    old.exec('DROP TABLE image_captions');
     old.exec('PRAGMA user_version = 9');
     const createdAt = String(
       old.prepare('SELECT created_at FROM conversations WHERE id = ?').get(id)?.created_at,
@@ -3002,7 +3200,7 @@ describe('SQLite 存储', () => {
     expect(after[1]!.sessionId).not.toBe(before[1]!.sessionId);
   });
 
-  it('版本 9 的库：打开时升到版本 10，已有的每一段都有了 session id（UUID v4，互不相同），别的数据不变；重新打开不再变', async () => {
+  it('版本 9 的库：打开时升到版本 11，已有的每一段都有了 session id（UUID v4，互不相同），别的数据不变；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3018,6 +3216,7 @@ describe('SQLite 存储', () => {
     storage.close();
     const old = new DatabaseSync(path);
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
+    old.exec('DROP TABLE image_captions');
     old.exec('PRAGMA user_version = 9');
     const dump = (db: DatabaseSync) =>
       ['conversations', 'messages', 'segments'].map((table) =>
@@ -3040,7 +3239,7 @@ describe('SQLite 存储', () => {
     expect(new Set(segments.map((segment) => segment.sessionId)).size).toBe(4);
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(dump(db)).toEqual(withSessionIds(before, 2));
     } finally {
       db.close();
@@ -3179,12 +3378,12 @@ describe('SQLite 存储', () => {
     expect(await store.calls()).toEqual([summary]);
   });
 
-  it('user_version 大于 10 时打开报错', async () => {
+  it('user_version 大于 11 时打开报错', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
     const db = new DatabaseSync(path);
-    db.exec('PRAGMA user_version = 11');
+    db.exec('PRAGMA user_version = 12');
     db.close();
 
     expect(() => openSqliteStorage(path)).toThrow('数据库版本比程序新');
@@ -3504,7 +3703,7 @@ describe('SQLite 存储', () => {
     expect((await storage.createTask(newTask(id))).id).toBe(3);
   });
 
-  it('版本 5 的库：打开时升到版本 10，段多了执行人两列和 session id，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
+  it('版本 5 的库：打开时升到版本 11，段多了执行人两列和 session id，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3579,7 +3778,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(dump(db)).toEqual(
         withTaskRefs(
           withSegmentAuthors(before, tables.indexOf('segments')),
@@ -3589,7 +3788,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 10 的库
+    // 只读打开（导出脚本用）认得版本 11 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -3611,7 +3810,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 4 的库：打开时升到版本 10，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
+  it('版本 4 的库：打开时升到版本 11，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3670,7 +3869,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(dump(db)).toEqual(withSegmentAuthors(before, tables.indexOf('segments')));
       expect(
         db
@@ -3681,7 +3880,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 10 的库
+    // 只读打开（导出脚本用）认得版本 11 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -3715,7 +3914,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 3 的库：打开时升到版本 10，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
+  it('版本 3 的库：打开时升到版本 11，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3743,7 +3942,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(
         db
           .prepare('SELECT tool_call_id FROM tool_calls ORDER BY id')
@@ -3761,7 +3960,7 @@ describe('SQLite 存储', () => {
     expect(rows[0]!.toolCallId).toBeUndefined();
   });
 
-  it('版本 2 的库：打开时升到版本 10，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
+  it('版本 2 的库：打开时升到版本 11，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3795,7 +3994,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       const rows = db
         .prepare('SELECT * FROM model_calls ORDER BY id')
         .all()
@@ -3814,7 +4013,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).toolCalls()).toEqual([toolCall()]);
   });
 
-  it('版本 1 的库：打开时升到版本 10，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
+  it('版本 1 的库：打开时升到版本 11，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3871,7 +4070,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(dump(db)).toEqual(withSegmentAuthors(before, 2));
       expect(
         db
@@ -3888,7 +4087,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).calls()).toEqual([call()]);
   });
 
-  it('版本 6 的库：打开时升到版本 10，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
+  it('版本 6 的库：打开时升到版本 11，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3908,7 +4107,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(dumpVersion6Tables(db)).toEqual(
         withSessionIds(
           withTaskRefs(before, version6Tables.indexOf('tasks')),
@@ -3931,13 +4130,13 @@ describe('SQLite 存储', () => {
     expect(created.id).toBe(13);
     expect(created).not.toHaveProperty('oldRef');
     expect(migrated.map((task) => task.ref)).not.toContain(created.ref);
-    // 只读打开（导出脚本用）认得版本 10 的库
+    // 只读打开（导出脚本用）认得版本 11 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
   });
 
-  it('版本 7 的库：打开时升到版本 10，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
+  it('版本 7 的库：打开时升到版本 11，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3968,6 +4167,7 @@ describe('SQLite 存储', () => {
     old.exec('ALTER TABLE memory_backups DROP COLUMN changed_by');
     old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
+    old.exec('DROP TABLE image_captions');
     old.exec('PRAGMA user_version = 7');
     old.close();
 
@@ -4000,7 +4200,7 @@ describe('SQLite 存储', () => {
     });
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(
         db
           .prepare('PRAGMA table_info(memory_backups)')
@@ -4012,7 +4212,7 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('版本 8 的库：打开时升到版本 10，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
+  it('版本 8 的库：打开时升到版本 11，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4025,6 +4225,7 @@ describe('SQLite 存储', () => {
     const old = new DatabaseSync(path);
     old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
+    old.exec('DROP TABLE image_captions');
     old.exec('PRAGMA user_version = 8');
     old.close();
 
@@ -4039,7 +4240,7 @@ describe('SQLite 存储', () => {
     expect((await migrated.getTask(created.id))?.plugin).toBe('helper');
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
       expect(
         db
           .prepare('PRAGMA table_info(tasks)')
