@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { errorKind } from '../errors.js';
 import type { Logger } from '../logger.js';
 import { createRedactor, type Secrets } from '../redact.js';
+import type { FileRefImage } from './body.js';
 import type { NewRequest, RequestLog, RequestResponse } from './log.js';
 import {
   collectResponse,
@@ -39,6 +40,14 @@ const requestContext = new AsyncLocalStorage<RequestContext>();
 /** 在 run 的调用链里发起的 fetch 都带着这次请求的说明 */
 export function withRequestContext<T>(context: RequestContext, run: () => T): T {
   return requestContext.run(context, run);
+}
+
+// 这次请求里按文件 id 引用的图（Files API）：由引用图的中间件（file-refs.ts）带给 fetch，写入时文件 id 换回地址
+const fileRefContext = new AsyncLocalStorage<ReadonlyMap<string, FileRefImage>>();
+
+/** 在 run 的调用链里发起的 fetch 都带着这次请求里按文件 id 引用的图（文件 id → 图） */
+export function withFileRefs<T>(fileRefs: ReadonlyMap<string, FileRefImage>, run: () => T): T {
+  return fileRefContext.run(fileRefs, run);
 }
 
 export type RequestRecorder = {
@@ -98,8 +107,17 @@ export function createRequestRecorder({
     if (stopped || !context || typeof body !== 'string') return baseFetch(input, init);
 
     let capture: Capture | undefined;
+    const fileRefs = fileRefContext.getStore();
     try {
-      capture = startCapture({ context, body, signal: init?.signal, redact, logger, write });
+      capture = startCapture({
+        context,
+        body,
+        fileRefs,
+        signal: init?.signal,
+        redact,
+        logger,
+        write,
+      });
     } catch (error) {
       captureFailed(logger, context, error);
     }
@@ -136,6 +154,7 @@ type Capture = {
 function startCapture({
   context,
   body,
+  fileRefs,
   signal,
   redact,
   logger,
@@ -143,6 +162,7 @@ function startCapture({
 }: {
   context: RequestContext;
   body: string;
+  fileRefs: ReadonlyMap<string, FileRefImage> | undefined;
   signal: AbortSignal | null | undefined;
   redact: (text: string) => string;
   logger: Logger;
@@ -191,6 +211,7 @@ function startCapture({
         body,
         response,
         ...(context.unsavedImages ? { unsavedImages: context.unsavedImages } : {}),
+        ...(fileRefs ? { fileRefs } : {}),
       });
     });
 

@@ -73,6 +73,16 @@ export type {
   Usage,
 } from './message.js';
 export { createModel, type ModelOptions } from './model.js';
+export {
+  accountOf,
+  createFileUploads,
+  expiryMarginMs,
+  fileRefsMiddleware,
+  isFileIdError,
+  uploadTimeoutMs,
+  type FileUploads,
+  type UploadImage,
+} from './file-refs.js';
 export { type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
 export {
@@ -154,6 +164,7 @@ export type {
   ConversationInfo,
   ConversationOverview,
   ConversationStore,
+  FileUpload,
   ImageCaption,
   Memory,
   MemoryActor,

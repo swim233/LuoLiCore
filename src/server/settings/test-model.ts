@@ -22,9 +22,12 @@ export type EndpointCall = {
   authorization: string | null;
   /** 全部请求头 */
   headers: Headers;
-  /** 请求体里的 model */
+  /** 请求体里的 model（multipart 的请求是空的） */
   model: string;
+  /** JSON 的请求体（multipart 的请求是空对象） */
   body: Record<string, unknown>;
+  /** multipart/form-data 的请求（上传文件）才有：拆好的表单（只有 httpEndpoint 拆） */
+  form?: FormData;
   signal?: AbortSignal;
 };
 
@@ -68,11 +71,17 @@ export async function httpEndpoint(route: Route) {
     void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+      const raw = Buffer.concat(chunks);
       const headers = new Headers();
       for (const [name, value] of Object.entries(request.headers)) {
         if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
       }
+      // 上传文件（Files API）是 multipart：拆成表单；别的照 JSON
+      const contentType = headers.get('content-type') ?? '';
+      const form = contentType.startsWith('multipart/form-data')
+        ? await new Response(raw, { headers: { 'content-type': contentType } }).formData()
+        : undefined;
+      const body = form ? {} : (JSON.parse(raw.toString('utf8')) as Record<string, unknown>);
       // 客户端断开时中止（挂着的回应靠它结束）
       const aborted = new AbortController();
       response.on('close', () => aborted.abort(new Error('客户端断开')));
@@ -81,8 +90,9 @@ export async function httpEndpoint(route: Route) {
         path: new URL(request.url ?? '/', 'http://localhost').pathname,
         authorization: headers.get('authorization'),
         headers,
-        model: String(body.model),
+        model: form ? '' : String(body.model),
         body,
+        ...(form ? { form } : {}),
         signal: aborted.signal,
       };
       calls.push(call);
@@ -206,6 +216,7 @@ export async function modelService({
   endpoint,
   memoryTools = false,
   captions = false,
+  originalImages = false,
 }: {
   env?: Env;
   routes: Record<string, Route>;
@@ -219,6 +230,8 @@ export async function modelService({
   memoryTools?: boolean;
   /** 照服务的接法建描述的队列（见 testService 的 captions） */
   captions?: boolean;
+  /** 装上查看原图（见 testService 的 originalImages） */
+  originalImages?: boolean;
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-model-'));
   const settingsDir = join(dir, 'settings');
@@ -242,6 +255,7 @@ export async function modelService({
     tools: installTools(tools, {}).tools,
     memoryTools,
     captions,
+    originalImages,
     settings: {
       current: parsed.settings,
       endpoint: endpoint ?? endpoints.fetch,

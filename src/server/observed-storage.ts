@@ -131,6 +131,9 @@ export function observeStorage(
     // 图片的描述：所有会话共用，不属于哪个会话，不通知（面板要看时再加）
     imageCaptions: (hashes) => storage.imageCaptions(hashes),
     putImageCaption: (caption) => storage.putImageCaption(caption),
+    fileUpload: (account, hash) => storage.fileUpload(account, hash),
+    putFileUpload: (upload) => storage.putFileUpload(upload),
+    deleteFileUploads: (account, fileIds) => storage.deleteFileUploads(account, fileIds),
     async createTask(input) {
       const task = await storage.createTask(input);
       notify({ type: 'task', conversationId: task.conversationId, taskId: task.id });

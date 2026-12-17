@@ -15,6 +15,12 @@ import { imageMediaTypeOf, imageUrlOf, type FileStore } from '../files.js';
 // 不是 JSON、不是对象、或不是紧凑格式（多了空格、数字写法不同……）的请求体原样存整个字符串：
 // 拆开再拼回会变样（不留数据的图片照样换成标记）。
 
+/**
+ * 按文件 id 引用的一张图（Files API，见 file-refs.ts）：文件存储的地址（图片支持的格式才有）、媒体类型、字节数。请求
+ * 记录里文件 id 换回地址（见 splitBody）
+ */
+export type FileRefImage = { url?: string; mediaType: string; bytes: number };
+
 /** 拆开后的请求体（format 为 'raw' 时就是原来的请求体）与它引用的内容（哈希 → 内容） */
 export type SplitBody = {
   format: 'raw' | 'split';
@@ -27,12 +33,15 @@ const fileScheme = 'luoli-file:';
 /**
  * 拆开请求体。消息里 `image_url.url` 位置的 base64 图片，文件存储里有同一张图时换成它的
  * `luoli-file:` 地址；文件存储里没有、而它是不留数据的图片（unsaved 里有它的内容的 SHA-256，如工具结果里
- * 只在这一次回复交给模型的图片）时换成不含图片数据的标记（见 unsavedImageMarker），再算内容的哈希
+ * 只在这一次回复交给模型的图片）时换成不含图片数据的标记（见 unsavedImageMarker），再算内容的哈希。
+ * 按文件 id 引用的图（`{"type":"file","file_id":…}`，fileRefs 里有这个 id）：文件 id 换成文件存储的地址，文件存储里
+ * 没有时换成不含图片数据的标记（文件 id 过期以后也取不回图）；fileRefs 里没有的 id 照旧
  */
 export async function splitBody(
   body: string,
   files: FileStore,
   unsaved: ReadonlySet<string> = new Set(),
+  fileRefs: ReadonlyMap<string, FileRefImage> = new Map(),
 ): Promise<SplitBody> {
   const parsed = parseCompactObject(body);
   if (!parsed) {
@@ -54,6 +63,7 @@ export async function splitBody(
     const hashes: string[] = [];
     for (const message of parsed.messages) {
       await replaceImages(message, files, unsaved);
+      if (fileRefs.size > 0) await replaceFileRefs(message, files, fileRefs);
       hashes.push(store(message));
     }
     skeleton.messages = hashes;
@@ -76,8 +86,9 @@ export function joinBody(
 }
 
 /**
- * 把拼回的请求体里 `image_url.url` 位置的 `luoli-file:` 地址换回 data URL（就地修改）。
- * read 读文件；读不到的照旧是地址，返回这些地址（去重，按出现的顺序）
+ * 把拼回的请求体里 `image_url.url` 位置的 `luoli-file:` 地址换回 data URL（就地修改）。按文件 id 引用、记录时换成
+ * 地址的图（`{"type":"file","file_id":"luoli-file:…"}`）换成 base64 的 `image_url` 部件：文件 id 可能早已过期，换成
+ * 关着 Files API 时的写法，请求体照样能重放。read 读文件；读不到的照旧是地址，返回这些地址（去重，按出现的顺序）
  */
 export async function embedImages(
   body: Record<string, unknown>,
@@ -92,8 +103,42 @@ export async function embedImages(
       if (dataUrl === undefined) missing.add(holder.url);
       else holder.url = dataUrl;
     }
+    if (!isObject(message) || !Array.isArray(message.content)) continue;
+    const content = message.content as unknown[];
+    for (const [index, part] of content.entries()) {
+      const url = fileRefOf(part);
+      if (url === undefined || !url.startsWith(fileScheme)) continue;
+      const dataUrl = await read(url);
+      if (dataUrl === undefined) missing.add(url);
+      else content[index] = { type: 'image_url', image_url: { url: dataUrl } };
+    }
   }
   return [...missing];
+}
+
+/** 按文件 id 引用的部件（`{"type":"file","file_id":…}`）的文件 id；别的部件为 undefined */
+function fileRefOf(part: unknown): string | undefined {
+  return isObject(part) && part.type === 'file' && typeof part.file_id === 'string'
+    ? part.file_id
+    : undefined;
+}
+
+/** 消息里按文件 id 引用的图：fileRefs 里有的 id 换成文件存储的地址，文件存储里没有时换成标记（就地修改） */
+async function replaceFileRefs(
+  message: unknown,
+  files: FileStore,
+  fileRefs: ReadonlyMap<string, FileRefImage>,
+): Promise<void> {
+  if (!isObject(message) || !Array.isArray(message.content)) return;
+  for (const part of message.content as unknown[]) {
+    const id = fileRefOf(part);
+    const image = id === undefined ? undefined : fileRefs.get(id);
+    if (!image) continue;
+    (part as { file_id: string }).file_id =
+      image.url !== undefined && (await files.has(image.url))
+        ? image.url
+        : `${unsavedImageScheme}${image.mediaType};${image.bytes}`;
+  }
 }
 
 /** 文件存储里的一张图换成 data URL；读不到、不是文件存储的地址时返回 undefined */

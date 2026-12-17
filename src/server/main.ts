@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   builtinPromptsDir,
   createCaptioner,
+  createFileUploads,
   createModel,
   createPromptFiles,
   createSecrets,
@@ -55,6 +56,7 @@ import type { DefineResult } from './settings/settings.js';
 import {
   captionSource,
   conversationSource,
+  fileUploadsCache,
   followRequestLog,
   modelCache,
   replyFormats,
@@ -612,13 +614,18 @@ panel.relay = relay;
 // 此刻开没开。
 // 回复的排版说明按会话所在的平台给，Telegram 的富文本开关同样用到时现取（ADR-0020）
 const modelOf = modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch }));
+// 通过 Files API 发送图片（核心的 file-refs.ts）：开关开着时按当前的接口、保留时间建上传，回复和写描述共用；文件 id
+// 记在主库里。上传的请求不进请求记录（不在一次请求的说明里，请求体也不是文字）
+const uploadsOf = fileUploadsCache((options) =>
+  createFileUploads({ ...options, storage: observed, fetch: requestLogging.fetch, logger }),
+);
 // 图片的描述（核心的 captions.ts）：一个进程一个队列，所有会话共用。用回复所用的模型对象（同一个缓存），开关、重试
 // 次数用到时现取；描述存在主库里（经包过的存储：模型调用记在要这张图的会话下，推给面板）
 const captioner = createCaptioner({
   storage: observed,
   fileStore,
   prompts,
-  settings: captionSource(settings, modelOf),
+  settings: captionSource(settings, modelOf, uploadsOf),
   logger,
 });
 const backfill = (reason: 'startup' | 'switch') =>
@@ -626,7 +633,7 @@ const backfill = (reason: 'startup' | 'switch') =>
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
 followCaptionSwitch(settings, () => backfill('switch'));
 const sessions = createSessions({
-  settings: conversationSource(settings, modelOf, () => toolkit.toolbox().forReply()),
+  settings: conversationSource(settings, modelOf, () => toolkit.toolbox().forReply(), uploadsOf),
   replyFormat: replyFormats(settings),
   prompts,
   // 注意：这里给的是这次运行里见过的全部工具（取值函数，ADR-0030），只用来呈现历史里的工具调用、算显示名。核心在

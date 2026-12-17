@@ -6,7 +6,7 @@ import { writeFileAtomic } from '../atomic-file.js';
 import { settingDefinitions } from './definitions.js';
 import { layoutSettingsFile, type FileLayout } from './layout.js';
 
-/** 没有插件时的排法：原有的 32 项照表里的次序，都在最外层 */
+/** 没有插件时的排法：原有的 34 项照表里的次序，都在最外层 */
 const coreLayout: FileLayout = {
   order: settingDefinitions.map((definition) => definition.name),
   blockOf: () => undefined,
@@ -76,7 +76,7 @@ export function removeStaleTemps(path: string): void {
 
 /**
  * 写设置文件：values 是完整的一份平的（没写的项就是不在文件里），照 layout 分块排好（见 layoutSettingsFile；
- * 不给时是原有的 32 项、都在最外层），两个空格缩进、结尾一个换行；空对象也照写（不删文件）。先写同目录下的
+ * 不给时是原有的 34 项、都在最外层），两个空格缩进、结尾一个换行；空对象也照写（不删文件）。先写同目录下的
  * 临时文件（权限 0600）、再改名盖过去，原来的文件权限更宽时写完也是 0600；目录不存在时创建。改名以后对所在
  * 目录 fsync 一次（改名本身也落盘；做不到的平台不管）。写失败时抛错，临时文件不留下，原来的文件不动
  */

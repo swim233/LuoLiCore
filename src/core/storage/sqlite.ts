@@ -257,6 +257,15 @@ CREATE TABLE image_captions (
   model      TEXT,
   updated_at TEXT NOT NULL
 );
+
+-- 上传到模型服务的 Files API 的图（见 file-refs.ts）：按账号（base URL 加 API key 的哈希）和图的内容哈希一行
+CREATE TABLE file_uploads (
+  account    TEXT NOT NULL,
+  hash       TEXT NOT NULL,
+  file_id    TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  PRIMARY KEY (account, hash)
+);
 `,
 ];
 
@@ -526,6 +535,17 @@ export function openSqliteStorage(
   );
   const deleteBackup = db.prepare('DELETE FROM memory_backups WHERE id = ?');
   const pruneBackups = db.prepare('DELETE FROM memory_backups WHERE changed_at < ?');
+
+  // 上传到 Files API 的图：按主键取、写；按文件 id 删时 id 放进一个 JSON 数组
+  const uploadByHash = db.prepare('SELECT * FROM file_uploads WHERE account = ? AND hash = ?');
+  const putUpload = db.prepare(
+    `INSERT INTO file_uploads (account, hash, file_id, expires_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (account, hash) DO UPDATE SET
+       file_id = excluded.file_id, expires_at = excluded.expires_at`,
+  );
+  const deleteUploads = db.prepare(
+    'DELETE FROM file_uploads WHERE account = ? AND file_id IN (SELECT value FROM json_each(?))',
+  );
 
   // 图片的描述：按主键取；几张一起取时哈希放进一个 JSON 数组
   const captionsByHash = db.prepare(
@@ -1080,6 +1100,23 @@ export function openSqliteStorage(
         model: caption.model ?? null,
         at: isoTime(caption.updatedAt),
       });
+    },
+    async fileUpload(account, hash) {
+      const row = uploadByHash.get(account, hash);
+      return (
+        row && {
+          account: String(row.account),
+          hash: String(row.hash),
+          fileId: String(row.file_id),
+          expiresAt: String(row.expires_at),
+        }
+      );
+    },
+    async putFileUpload(upload) {
+      putUpload.run(upload.account, upload.hash, upload.fileId, isoTime(upload.expiresAt));
+    },
+    async deleteFileUploads(account, fileIds) {
+      if (fileIds.length > 0) deleteUploads.run(account, JSON.stringify([...new Set(fileIds)]));
     },
     close() {
       if (db.isOpen) db.close();

@@ -1,5 +1,6 @@
 import {
   createCaptioner,
+  createFileUploads,
   createMemoryFileStore,
   createMemoryStorage,
   createModel,
@@ -69,6 +70,7 @@ import { createConnectionTest } from './settings/connection.js';
 import {
   captionSource,
   conversationSource,
+  fileUploadsCache,
   followRequestLog,
   modelCache,
   replyFormatOf,
@@ -433,6 +435,17 @@ export async function testService({
       modelsBuilt++;
       return createModel({ ...options, fetch: requestLogging?.fetch ?? endpoint });
     });
+  // 通过 Files API 发送图片：照服务的接法，开关开着时上传到同一个假的模型服务（storage 在下面包好以后才取）
+  const uploadsOf =
+    endpoint &&
+    fileUploadsCache((options) =>
+      createFileUploads({
+        ...options,
+        storage: observed,
+        fetch: requestLogging?.fetch ?? endpoint,
+        logger,
+      }),
+    );
   // 头像：照服务的接法记在 web.db 里，变了经 relay 推事件（relay 在下面建，用到时才取）
   const avatars = createAvatars({
     webState,
@@ -550,7 +563,7 @@ export async function testService({
         fileStore,
         prompts: shared.prompts,
         settings: settings
-          ? captionSource(settings.current, models ?? (() => fixed!))
+          ? captionSource(settings.current, models ?? (() => fixed!), uploadsOf)
           : () => ({ enabled: true, model: fixed!, maxRetries }),
         logger,
       });
@@ -567,6 +580,7 @@ export async function testService({
             settings.current,
             models ?? (() => fixed!),
             toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
+            uploadsOf,
           ),
         })
       : createSessions({ ...sharedWithCaptions, model: fixed!, maxRetries });

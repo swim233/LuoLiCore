@@ -970,6 +970,8 @@ export type SettingItem =
       /** 整数项的下限、上限（有的才给） */
       min?: number;
       max?: number;
+      /** 只许这几个值的整数项才有（Files API 文件保留时间的 1、7、30 天）：面板上是几个选项 */
+      options?: number[];
       /**
        * 两个白名单（LUOLI_TELEGRAM_CHATS、LUOLI_TELEGRAM_USERS）：当前值里核心服务认得的 id → 名称（Telegram
        * 会话的标题：群是群名，私聊是对方的显示名）。没有会话、会话没有标题的 id 不列；读会话出错时没有这一样。
@@ -1144,7 +1146,7 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 32 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 34 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
  * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
@@ -1228,7 +1230,7 @@ export type SettingsProbeResponse =
 
 /**
  * 一项设置校验不过的原因的代号。面板认得的换成自己的说法，不认得的显示 text。
- * 启动时也用：required、url、url-scheme、int-range、int-min、switch、words、ids、too-long、control、wait-order；
+ * 启动时也用：required、url、url-scheme、int-range、int-min、int-options、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
  * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接、测试凭据时出现：
  * not-testable（送了接口四项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
@@ -1242,6 +1244,7 @@ export type SettingProblemCode =
   | 'url-scheme'
   | 'int-range'
   | 'int-min'
+  | 'int-options'
   | 'switch'
   | 'words'
   | 'ids'
@@ -1264,8 +1267,9 @@ export type SettingProblemCode =
 
 /**
  * 一项不过：名字（请求里的原样）、代号、一句说法（不带名字、不带值），以及代号带的数：int-range 有 min、max，
- * int-min 有 min，too-long 有 max（最多几个字符），ids 有 item（第几项），header-line、header-escape、header-ascii
- * 有 line（输入里的第几行，空行也算），header-reserved、header-duplicate 有 header（请求头的名称，照写的原样）
+ * int-min 有 min，int-options 有 options（只许的几个值），too-long 有 max（最多几个字符），ids 有 item（第几项），
+ * header-line、header-escape、header-ascii 有 line（输入里的第几行，空行也算），header-reserved、header-duplicate 有
+ * header（请求头的名称，照写的原样）
  */
 export type SettingProblemItem = {
   name: string;
@@ -1273,6 +1277,7 @@ export type SettingProblemItem = {
   text: string;
   min?: number;
   max?: number;
+  options?: number[];
   item?: number;
   line?: number;
   header?: string;

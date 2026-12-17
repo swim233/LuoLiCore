@@ -150,6 +150,13 @@ CREATE TABLE image_captions (
   model      TEXT,              -- 最后一次写用的模型 id
   updated_at TEXT NOT NULL      -- 最后一次写完的时间（ISO，UTC）
 );
+CREATE TABLE file_uploads (
+  account    TEXT NOT NULL,     -- 账号：接口地址加 API key 的 SHA-256（不存 key）
+  hash       TEXT NOT NULL,     -- 图的内容的 SHA-256，同 image_captions
+  file_id    TEXT NOT NULL,     -- 模型服务的 Files API 给的文件 id
+  expires_at TEXT NOT NULL,     -- 过期的时间（ISO，UTC）：开始上传时加上保留时间
+  PRIMARY KEY (account, hash)
+);
 ```
 
 - 消息一条一行，整条 `UIMessage` 存在 `ui_message` 里（ADR-0001）。查询要用的几列是它的副本，写入时一起写，读取以 JSON 为准。消息结构以后加工具调用、图片，不用改表。
@@ -173,6 +180,7 @@ CREATE TABLE image_captions (
   - 删除是真删。删除几条是全有或全无：有一个编号不存在就什么都不删。
   - 留底：更新、删除时可以要求在同一个事务里把动之前的样子记一行（洛璃服务只在洛璃自己动、切段时的整理动的时候要求，留底记着是哪一种，ADR-0026）。恢复一条留底也是一个事务：被删的照原样放回，被改的把内容换回去，成功以后这一行留底删掉；那条记忆已经不在了、编号被占了时不能恢复，什么都不动。清空和「原样放回」（面板的撤销用）不产生留底。
 - 图片的描述（版本 11）一张图一行，按内容哈希，不属于哪个会话：同一张图在哪个会话里出现都是同一份。还没写过的图没有这一行；写的模型调用记在要这张图的会话下（`model_calls` 的 `purpose` 为 `caption`）。核心只存取，什么时候写、写成什么由核心的描述队列定（见 `docs/behavior/core.md`）。消息上哪几张图是贴纸、带什么 emoji 记在 `ui_message` 的 metadata 里，不另存列。
+- 上传到 Files API 的图（版本 11，和图片的描述同一次迁移）按账号和内容哈希一行，不属于哪个会话：同一张图在哪里出现都引用同一个文件 id。核心只存取，什么时候上传、失效时删哪几行由核心的上传定（见 `docs/behavior/core.md`「通过 Files API 发送图片」）。
 - 原文永久保留。开 WAL 模式，表结构版本记在 `PRAGMA user_version`。
 - 每次发给模型的请求原文不在这个库里，存在单独的 `data/requests.db`（ADR-0008）。
 

@@ -9,6 +9,7 @@ import {
 import { trackAttempts } from './attempts.js';
 import { errorKind, summarizeError } from './errors.js';
 import { contentHashOf, imageMediaTypeOf, inlineFiles, type FileStore } from './files.js';
+import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
 import { isRejectedRequest } from './image-fallback.js';
 import { silentLogger, type Logger } from './logger.js';
 import type { Message, ReplyImage } from './message.js';
@@ -59,6 +60,11 @@ export type CaptionSettings = {
   model: Exclude<LanguageModel, string>;
   /** 重试次数，同回复：请求阶段与流中的错误事件各自最多这么多次（AI SDK 自带的重试） */
   maxRetries: number;
+  /**
+   * 通过 Files API 发送图片（见 file-refs.ts）：给了时这张图先上传，请求里只引用文件 id（和回复用同一个上传的文件）；
+   * 不给时照发数据
+   */
+  fileUploads?: FileUploads;
 };
 
 /** 要这张图的那个会话：模型调用表写在它下面，请求记录、日志带它的 id（没有 id 时请求记录不记） */
@@ -308,7 +314,7 @@ export function createCaptioner({
     }
     if (closing.signal.aborted) return;
 
-    const { model, maxRetries } = current;
+    const { model, maxRetries, fileUploads } = current;
     const logFields = { ...fields, kind, modelId: model.modelId };
     const startedAt = Date.now();
     logger.info(logFields, 'caption.start');
@@ -334,10 +340,26 @@ export function createCaptioner({
     let finishReason: string | undefined;
     // 被拒收以后去掉了关思考的参数再发过一次
     let withoutThinking = false;
+    // 通过 Files API 发送图片：文件 id 失效时用数据重发一次，被接住的那次失败不算（同回复）
+    const fileRefs =
+      fileUploads &&
+      fileRefsMiddleware({
+        uploads: fileUploads,
+        onExpired: (ids, error) => {
+          tracker.discountFailure();
+          logger.warn(
+            { ...logFields, fileIds: ids.length, error: summarizeError(error) },
+            'caption.file_refs_expired',
+          );
+        },
+      });
     /** 发一次请求并读完：成功时给出文字、用量、结束原因；出错、超时、中止时抛出 */
     const send = async (thinkingOff: boolean) => {
       const stream = streamText({
-        model: wrapLanguageModel({ model, middleware: [tracker.middleware] }),
+        model: wrapLanguageModel({
+          model,
+          middleware: [...(fileRefs ? [fileRefs] : []), tracker.middleware],
+        }),
         instructions: captionInstructions(texts, kind, job.emoji),
         messages: await convertToModelMessages([image]),
         maxRetries,

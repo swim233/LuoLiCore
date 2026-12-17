@@ -9,6 +9,7 @@ import { isoTime, matchesTask, normalizeChanges, normalizeSchedule, taskSource }
 import type {
   ConversationOverview,
   ConversationStore,
+  FileUpload,
   ImageCaption,
   Memory,
   MemoryActor,
@@ -291,6 +292,9 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
   let lastBackupId = 0;
   // 图片的描述：按图的内容哈希，所有会话共用
   const captions = new Map<string, ImageCaption>();
+  // 上传到 Files API 的图：键是账号和内容哈希（中间隔一个换行）
+  const uploads = new Map<string, FileUpload>();
+  const uploadKey = (account: string, hash: string) => `${account}\n${hash}`;
   const findTask = (id: number) => tasks.find((task) => task.id === id);
   /** 会话的数据；会话不存在时抛错 */
   const dataOf = (conversationId: string): Data => {
@@ -702,6 +706,25 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
         ...(model === undefined ? {} : { model }),
         updatedAt,
       });
+    },
+    async fileUpload(account, hash) {
+      const upload = uploads.get(uploadKey(account, hash));
+      return upload && { ...upload };
+    },
+    async putFileUpload(upload) {
+      const expiresAt = isoTime(upload.expiresAt);
+      uploads.set(uploadKey(upload.account, upload.hash), {
+        account: upload.account,
+        hash: upload.hash,
+        fileId: upload.fileId,
+        expiresAt,
+      });
+    },
+    async deleteFileUploads(account, fileIds) {
+      const ids = new Set(fileIds);
+      for (const [key, upload] of uploads) {
+        if (upload.account === account && ids.has(upload.fileId)) uploads.delete(key);
+      }
     },
     close() {},
   };

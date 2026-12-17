@@ -35,6 +35,7 @@ import {
   type ToolSpec,
 } from './context-size.js';
 import { errorKind, summarizeError } from './errors.js';
+import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
 import {
   assertImage,
   createMemoryFileStore,
@@ -341,6 +342,11 @@ export type ConversationSettings = {
    * 据此决定模型对象自带的请求头里要不要去掉同名的一项）
    */
   sessionHeaders?: SessionHeaders;
+  /**
+   * 通过 Files API 发送图片（见 file-refs.ts）：给了时回复、摘要、整理记忆的请求里以原图发出的图先上传，请求里只引用
+   * 文件 id。和模型对象在同一份设置里给（同一个账号）。不给时照发图片的数据，请求和以前逐字节相同
+   */
+  fileUploads?: FileUploads;
 };
 
 /**
@@ -442,6 +448,8 @@ type FixedSettings = {
   curateTools?: readonly string[];
   /** 会话请求头，默认没有（不附加），见 ConversationSettings.sessionHeaders */
   sessionHeaders?: SessionHeaders;
+  /** 通过 Files API 发送图片，默认没有（照发数据），见 ConversationSettings.fileUploads */
+  fileUploads?: FileUploads;
   settings?: undefined;
 };
 
@@ -466,6 +474,7 @@ type SourcedSettings = {
   disabledTools?: undefined;
   curateTools?: undefined;
   sessionHeaders?: undefined;
+  fileUploads?: undefined;
 };
 
 export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;
@@ -488,6 +497,7 @@ export function createConversation({
   disabledTools = [],
   curateTools = [],
   sessionHeaders,
+  fileUploads,
   checkIdleOnCreate = true,
   replyFormat,
   captions,
@@ -523,6 +533,7 @@ export function createConversation({
       disabledTools,
       curateTools,
       ...(sessionHeaders ? { sessionHeaders } : {}),
+      ...(fileUploads ? { fileUploads } : {}),
     };
     current = () => fixed;
   }
@@ -822,6 +833,20 @@ export function createConversation({
         'reply.tool_image_fallback',
       );
     });
+    // 通过 Files API 发送图片（见 file-refs.ts）：排在两层拒收兜底和 tracker 之间，文件 id 失效的 400 在拒收兜底之前
+    // 接住、用数据重发；重发的请求照常计数，被接住的那次失败不算（同拒收后的重发）
+    const fileRefs =
+      settings.fileUploads &&
+      fileRefsMiddleware({
+        uploads: settings.fileUploads,
+        onExpired: (ids, error) => {
+          tracker.discountFailure();
+          logger.warn(
+            { ...logFields, fileIds: ids.length, error: summarizeError(error) },
+            'reply.file_refs_expired',
+          );
+        },
+      });
     return {
       tracker,
       timeoutText,
@@ -843,7 +868,11 @@ export function createConversation({
           // 排在前面的中间件在外层
           model: wrapLanguageModel({
             model,
-            middleware: [imageFallback.middleware, tracker.middleware],
+            middleware: [
+              imageFallback.middleware,
+              ...(fileRefs ? [fileRefs] : []),
+              tracker.middleware,
+            ],
           }),
           instructions: system,
           messages,

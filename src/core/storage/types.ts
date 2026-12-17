@@ -515,6 +515,21 @@ export type ImageCaption = {
   updatedAt: string;
 };
 
+/**
+ * 一张图上传到模型服务的 Files API 以后的文件 id（见 file-refs.ts）：按图的内容哈希和账号，账号是 base URL 加 API key
+ * 的哈希（不存 key），换了地址或 key 旧的就不用了
+ */
+export type FileUpload = {
+  /** 账号的标识（base URL 加 API key 的 SHA-256） */
+  account: string;
+  /** 图的内容的 SHA-256（64 位小写十六进制）：文件存储里的文件名去掉扩展名 */
+  hash: string;
+  /** 模型服务给的文件 id */
+  fileId: string;
+  /** 过期的时间（ISO，UTC）：上传开始的时间加上保留时间 */
+  expiresAt: string;
+};
+
 /** 打开存储时的选项 */
 export type StorageOptions = {
   /**
@@ -626,5 +641,12 @@ export type Storage = {
    * 为准）。时间不合法时抛错，什么都不改
    */
   putImageCaption(caption: ImageCaption): Promise<void>;
+  // 以下是上传到 Files API 的图的文件 id（见 file-refs.ts）：按账号和图的内容哈希一行。核心的上传决定什么时候写、删
+  /** 这个账号下这张图（内容哈希）的文件 id；没有时为 undefined。读出的是副本 */
+  fileUpload(account: string, hash: string): Promise<FileUpload | undefined>;
+  /** 记下一张图的文件 id：没有这一行时新增，有时换成新的 id 和过期时间。时间不合法时抛错，什么都不改 */
+  putFileUpload(upload: FileUpload): Promise<void>;
+  /** 这个账号下的这几个文件 id 不再用了（模型服务说不存在、过期）：删掉那几行；没有的不管 */
+  deleteFileUploads(account: string, fileIds: readonly string[]): Promise<void>;
   close(): void;
 };

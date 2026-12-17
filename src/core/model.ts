@@ -15,6 +15,12 @@ export type ModelOptions = {
   fetch?: typeof globalThis.fetch;
 };
 
+/**
+ * provider 的名字：模型消息里按文件 id 引用一张图时，引用写在它下面（`{ type: 'reference', reference: { [providerName]:
+ * 文件 id } }`，见 file-refs.ts）
+ */
+export const providerName = 'openai-compatible';
+
 export function createModel({
   baseURL,
   apiKey,
@@ -23,7 +29,7 @@ export function createModel({
   fetch,
 }: ModelOptions): Exclude<LanguageModel, string> {
   const provider = createOpenAICompatible({
-    name: 'openai-compatible',
+    name: providerName,
     baseURL,
     apiKey,
     ...(headers ? { headers: { ...headers } } : {}),
@@ -33,8 +39,34 @@ export function createModel({
     // 工具结果带图片时，tool 消息的内容是文字加 image_url 部件（ADR-0006）。不是 Chat Completions
     // 的标准，用户的服务端实测可用。只影响以内容部件交出的结果，普通结果照旧是字符串
     supportsMultiPartToolContent: true,
+    // 按文件 id 引用的图（Files API，见 file-refs.ts）：SDK 写成嵌套的 {"type":"file","file":{"file_id":…}}，DeepSeek 只认
+    // 扁平的 {"type":"file","file_id":…}。没有这种部件时（Files API 关着时总是这样）一样都不改，请求体逐字节相同
+    transformRequestBody: flattenFileRefs,
   });
   return provider(modelId);
+}
+
+/**
+ * 请求体里按文件 id 引用的部件（只有 file_id 的 file）改成扁平的写法（就地修改，返回同一个对象）。别的部件（图片的
+ * image_url、PDF 的 file_data）不动
+ */
+function flattenFileRefs(args: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(args.messages)) return args;
+  for (const message of args.messages as unknown[]) {
+    if (!isRecord(message) || !Array.isArray(message.content)) continue;
+    message.content = (message.content as unknown[]).map((part) => {
+      if (!isRecord(part) || part.type !== 'file' || !isRecord(part.file)) return part;
+      const { file, ...rest } = part;
+      const keys = Object.keys(file);
+      if (keys.length !== 1 || typeof file.file_id !== 'string') return part;
+      return { ...rest, file_id: file.file_id };
+    });
+  }
+  return args;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

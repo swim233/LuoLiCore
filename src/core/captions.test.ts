@@ -212,6 +212,13 @@ const systemOf = (call: Call) => {
   return first?.role === 'system' ? first.content : undefined;
 };
 
+/** 这次请求里那张图的数据（base64） */
+const imageIn = (call: Call) => {
+  const user = call.prompt.find((message) => message.role === 'user');
+  const part = user?.role === 'user' ? user.content[0] : undefined;
+  return part?.type === 'file' && part.data.type === 'data' ? part.data.data : undefined;
+};
+
 /** 消息里的图片地址 */
 const urlsOf = (message: Message) =>
   message.parts.flatMap((part) => (part.type === 'file' ? [part.url] : []));
@@ -282,10 +289,16 @@ describe('写描述的请求', () => {
     const second = await conversation.append({ author: alice, files: [{ ...plain, sticker: {} }] });
     await t.captioner.wait([...urlsOf(first), ...urlsOf(second)]);
 
-    expect(model.doStreamCalls.map(systemOf)).toEqual([
-      `${fixture('sticker-caption.md')}\n${fixture('sticker-emoji.md').replace('{{emoji}}', '😂')}`,
-      fixture('sticker-caption.md'),
-    ]);
+    // 两张同时写，谁的请求先发出不定：按图对上提示词
+    expect(new Map(model.doStreamCalls.map((call) => [imageIn(call), systemOf(call)]))).toEqual(
+      new Map([
+        [
+          base64(laughing),
+          `${fixture('sticker-caption.md')}\n${fixture('sticker-emoji.md').replace('{{emoji}}', '😂')}`,
+        ],
+        [base64(plain), fixture('sticker-caption.md')],
+      ]),
+    );
     expect(await t.captionOf(urlsOf(first)[0]!)).toMatchObject({
       kind: 'sticker',
       status: 'done',

@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { FileStore } from '../files.js';
-import { embedImages, fileToDataUrl, joinBody, splitBody } from './body.js';
+import { embedImages, fileToDataUrl, joinBody, splitBody, type FileRefImage } from './body.js';
 
 /** 一次实际发出的请求：写入时的说明与内容（ADR-0008） */
 export type NewRequest = {
@@ -25,6 +25,11 @@ export type NewRequest = {
    * 图片不在文件存储里，写入时换成不含图片数据的标记（见 body.ts 的 splitBody）；不存这一项
    */
   unsavedImages?: ReadonlySet<string>;
+  /**
+   * 这次请求里按文件 id 引用的图（Files API，见 file-refs.ts）：文件 id → 图。写入时文件 id 换回文件存储的地址（见
+   * body.ts 的 splitBody）；不存这一项
+   */
+  fileRefs?: ReadonlyMap<string, FileRefImage>;
 };
 
 /** 整理过的响应。存储只原样存取，不解读 */
@@ -41,7 +46,7 @@ export type RequestResponse = {
 };
 
 /** 读出的一次请求 */
-export type LoggedRequest = Omit<NewRequest, 'body' | 'unsavedImages'> & {
+export type LoggedRequest = Omit<NewRequest, 'body' | 'unsavedImages' | 'fileRefs'> & {
   /** 读出用的 id，按写入先后递增 */
   id: number;
   /** 拼回的完整请求体；原样存的（不是紧凑的 JSON 对象）是写入时的字符串 */
@@ -64,7 +69,10 @@ export type RequestFilter = {
 };
 
 export type RequestListOptions = {
-  /** 把图片的 `luoli-file:` 地址换回 data URL，请求体与发出时一字不差 */
+  /**
+   * 把图片的 `luoli-file:` 地址换回 data URL，请求体与发出时一字不差。按文件 id 引用的图（Files API）换成 base64 的
+   * image_url 部件，和关着 Files API 时发的一样（文件 id 可能早已过期，见 body.ts 的 embedImages）
+   */
   embedImages?: boolean;
 };
 
@@ -204,6 +212,7 @@ export function openRequestLog(options: RequestLogOptions): RequestLog {
         request.body,
         fileStore,
         request.unsavedImages,
+        request.fileRefs,
       );
       transaction(db, 'IMMEDIATE', () => {
         for (const [hash, content] of contents) insertContent.run(hash, content);

@@ -20,10 +20,10 @@ function check(name: SettingName, raw: string) {
 }
 
 describe('设置的定义表', () => {
-  it('32 项，名字不重复，分组照通用、模型、回复、Telegram 的次序', () => {
+  it('34 项，名字不重复，分组照通用、模型、回复、Telegram 的次序', () => {
     const names = settingDefinitions.map((definition) => definition.name);
-    expect(names).toHaveLength(32);
-    expect(new Set(names).size).toBe(32);
+    expect(names).toHaveLength(34);
+    expect(new Set(names).size).toBe(34);
     const groups = settingDefinitions.map((definition) => definition.group);
     expect([...new Set(groups)]).toEqual(['general', 'model', 'reply', 'telegram']);
   });
@@ -40,6 +40,8 @@ describe('设置的定义表', () => {
       ['LUOLI_MODEL_HEADERS', 'model', 'secret', undefined],
       ['LUOLI_MODEL', 'model', 'text', undefined],
       ['LUOLI_SESSION_HEADER', 'model', 'switch', true],
+      ['LUOLI_FILES_API', 'model', 'switch', false],
+      ['LUOLI_FILES_API_DAYS', 'model', 'int', 7, 1, 30],
       ['LUOLI_MAX_RETRIES', 'model', 'int', 2, 0],
       ['LUOLI_FIRST_CHUNK_TIMEOUT', 'model', 'int', 60, 1, 2147483],
       ['LUOLI_CHUNK_TIMEOUT', 'model', 'int', 30, 1, 2147483],
@@ -171,6 +173,16 @@ describe('每种类型的值', () => {
     expect(check('LUOLI_COMPRESS_TOKENS', '99999999999999999999')).toEqual({
       problem: '须为不小于 1 的整数',
     });
+  });
+
+  it('只许几个值的整数（Files API 文件保留时间）：1、7、30 以外的，范围内外都是同一句', () => {
+    for (const days of [1, 7, 30]) {
+      expect(check('LUOLI_FILES_API_DAYS', String(days))).toEqual({ value: days });
+    }
+    expect(check('LUOLI_FILES_API_DAYS', '007')).toEqual({ value: 7 });
+    for (const raw of ['2', '14', '0', '31', '-1', '7.0', 'abc']) {
+      expect(check('LUOLI_FILES_API_DAYS', raw)).toEqual({ problem: '仅可为 1、7 或 30' });
+    }
   });
 
   it('开关：on 是开，off 是关；别的写法（大写、true、0）不认', () => {

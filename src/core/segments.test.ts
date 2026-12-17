@@ -1021,6 +1021,7 @@ describe('旧会话', () => {
     db.exec('DELETE FROM segments');
     db.exec('ALTER TABLE segments DROP COLUMN session_id');
     db.exec('DROP TABLE image_captions');
+    db.exec('DROP TABLE file_uploads');
     db.exec('PRAGMA user_version = 9');
     db.close();
     const storage = openSqliteStorage(path);

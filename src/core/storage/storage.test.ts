@@ -2910,15 +2910,92 @@ describe.each([
       expect(await store.list()).toEqual([sticker]);
     });
   });
+
+  describe('上传到 Files API 的图', () => {
+    const hashA = 'a'.repeat(64);
+    const hashB = 'b'.repeat(64);
+
+    it('按账号和图的内容哈希一行：别的账号读不到；再写时换成新的 id 和过期时间，时间换成 UTC 的写法；读出的是副本', async () => {
+      const storage = await open();
+      expect(await storage.fileUpload('acct-1', hashA)).toBeUndefined();
+      await storage.putFileUpload({
+        account: 'acct-1',
+        hash: hashA,
+        fileId: 'file-1',
+        expiresAt: '2026-12-01T18:00:00+08:00',
+      });
+      expect(await storage.fileUpload('acct-1', hashA)).toEqual({
+        account: 'acct-1',
+        hash: hashA,
+        fileId: 'file-1',
+        expiresAt: at(10),
+      });
+      expect(await storage.fileUpload('acct-2', hashA)).toBeUndefined();
+      expect(await storage.fileUpload('acct-1', hashB)).toBeUndefined();
+      await storage.putFileUpload({
+        account: 'acct-2',
+        hash: hashA,
+        fileId: 'file-2',
+        expiresAt: at(11),
+      });
+      await storage.putFileUpload({
+        account: 'acct-1',
+        hash: hashA,
+        fileId: 'file-3',
+        expiresAt: at(12),
+      });
+      expect(await storage.fileUpload('acct-1', hashA)).toEqual({
+        account: 'acct-1',
+        hash: hashA,
+        fileId: 'file-3',
+        expiresAt: at(12),
+      });
+      expect((await storage.fileUpload('acct-2', hashA))?.fileId).toBe('file-2');
+      (await storage.fileUpload('acct-1', hashA))!.fileId = '改了';
+      expect((await storage.fileUpload('acct-1', hashA))?.fileId).toBe('file-3');
+      await expect(
+        storage.putFileUpload({ account: 'acct-1', hash: hashA, fileId: 'file-4', expiresAt: 'x' }),
+      ).rejects.toThrow('不是合法的时间');
+      expect((await storage.fileUpload('acct-1', hashA))?.fileId).toBe('file-3');
+    });
+
+    it('按文件 id 删：只删这个账号下的那几行，没有的 id 不管，一个 id 都没给时什么都不做', async () => {
+      const storage = await open();
+      await storage.putFileUpload({
+        account: 'acct-1',
+        hash: hashA,
+        fileId: 'file-a',
+        expiresAt: at(10),
+      });
+      await storage.putFileUpload({
+        account: 'acct-1',
+        hash: hashB,
+        fileId: 'file-b',
+        expiresAt: at(10),
+      });
+      await storage.putFileUpload({
+        account: 'acct-2',
+        hash: hashA,
+        fileId: 'file-a',
+        expiresAt: at(10),
+      });
+      await storage.deleteFileUploads('acct-1', []);
+      expect((await storage.fileUpload('acct-1', hashA))?.fileId).toBe('file-a');
+      await storage.deleteFileUploads('acct-1', ['file-a', 'file-a', 'file-x']);
+      expect(await storage.fileUpload('acct-1', hashA)).toBeUndefined();
+      expect((await storage.fileUpload('acct-1', hashB))?.fileId).toBe('file-b');
+      expect((await storage.fileUpload('acct-2', hashA))?.fileId).toBe('file-a');
+    });
+  });
 });
 
 describe('SQLite 存储', () => {
-  it('版本 10 的库：打开时升到版本 11，多了图片的描述一张表，别的数据不变；重新打开读得到描述和消息上的贴纸', async () => {
+  it('版本 10 的库：打开时升到版本 11，多了图片的描述、上传到 Files API 的图两张表，别的数据不变；重新打开读得到描述、文件 id 和消息上的贴纸', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 版本 10 的库（session id 那一轮到图片的描述之前的程序建的）：没有 image_captions。用现在的程序建好会话、写进
-    // 消息和模型调用，再去掉这张表、版本号改回 10
+    // 版本 10 的库（session id 那一轮到图片的描述之前的程序建的）：没有 image_captions、file_uploads。用现在的程序建好
+    // 会话、写进消息和模型调用，再去掉这两张表、版本号改回 10
     const storage = openSqliteStorage(path);
     const id = await storage.createConversation({ platform: 'telegram', title: '群' });
     const store = await storage.openConversation(id);
@@ -2932,6 +3009,7 @@ describe('SQLite 存储', () => {
     storage.close();
     const old = new DatabaseSync(path);
     old.exec('DROP TABLE image_captions');
+    old.exec('DROP TABLE file_uploads');
     old.exec('PRAGMA user_version = 10');
     const dump = (db: DatabaseSync) =>
       ['conversations', 'messages', 'segments', 'model_calls'].map((table) =>
@@ -2955,6 +3033,9 @@ describe('SQLite 存储', () => {
       updatedAt: at(9),
     };
     await migrated.putImageCaption(caption);
+    expect(await migrated.fileUpload('acct', caption.hash)).toBeUndefined();
+    const upload = { account: 'acct', hash: caption.hash, fileId: 'file-1', expiresAt: at(10) };
+    await migrated.putFileUpload(upload);
     migrated.close();
     const db = new DatabaseSync(path, { readOnly: true });
     try {
@@ -2967,6 +3048,7 @@ describe('SQLite 存储', () => {
     const reopened = openSqliteStorage(path);
     cleanups.push(async () => reopened.close());
     expect(await reopened.imageCaptions([caption.hash])).toEqual([caption]);
+    expect(await reopened.fileUpload('acct', caption.hash)).toEqual(upload);
     expect(await (await reopened.openConversation(id)).list()).toEqual([sticker]);
   });
 
@@ -3012,7 +3094,7 @@ describe('SQLite 存储', () => {
     expect(await store.reserve()).toBe(2);
   });
 
-  it('新库：WAL 模式、user_version 为 11、九张表与索引按 ADR-0005、ADR-0019 和图片的描述建好', async () => {
+  it('新库：WAL 模式、user_version 为 11、十张表与索引按 ADR-0005、ADR-0019、图片的描述和上传到 Files API 的图建好', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3044,6 +3126,7 @@ describe('SQLite 存储', () => {
         'index:tool_calls_time',
         'index:tool_calls_tool',
         'table:conversations',
+        'table:file_uploads',
         'table:image_captions',
         'table:memories',
         'table:memory_backups',
@@ -3093,6 +3176,7 @@ describe('SQLite 存储', () => {
       expect(columns('tasks')).toEqual(taskColumns);
       expect(columns('memories')).toEqual(memoryColumns);
       expect(columns('memory_backups')).toEqual(memoryBackupColumns);
+      expect(columns('file_uploads')).toEqual(['account', 'hash', 'file_id', 'expires_at']);
       expect(columns('image_captions')).toEqual([
         'hash',
         'kind',
@@ -3148,6 +3232,7 @@ describe('SQLite 存储', () => {
     old.prepare('UPDATE conversations SET title = ? WHERE id = ?').run('老群', id);
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
+    old.exec('DROP TABLE file_uploads');
     old.exec('PRAGMA user_version = 9');
     const createdAt = String(
       old.prepare('SELECT created_at FROM conversations WHERE id = ?').get(id)?.created_at,
@@ -3254,6 +3339,7 @@ describe('SQLite 存储', () => {
     const old = new DatabaseSync(path);
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
+    old.exec('DROP TABLE file_uploads');
     old.exec('PRAGMA user_version = 9');
     const dump = (db: DatabaseSync) =>
       ['conversations', 'messages', 'segments'].map((table) =>
@@ -4205,6 +4291,7 @@ describe('SQLite 存储', () => {
     old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
+    old.exec('DROP TABLE file_uploads');
     old.exec('PRAGMA user_version = 7');
     old.close();
 
@@ -4263,6 +4350,7 @@ describe('SQLite 存储', () => {
     old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
+    old.exec('DROP TABLE file_uploads');
     old.exec('PRAGMA user_version = 8');
     old.close();
 

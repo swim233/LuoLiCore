@@ -2,6 +2,7 @@ import type {
   CaptionSettings,
   ConversationSettings,
   ConversationSettingsSource,
+  FileUploads,
   InstalledTool,
   ReplyFormat,
   Secrets,
@@ -106,6 +107,30 @@ export function modelCache(
 }
 
 /**
+ * 通过 Files API 发送图片（LUOLI_FILES_API）：开关关着时没有（照发图片的数据）；开着时给当前的接口（地址、key、
+ * 附加请求头，同模型对象，见 modelOptionsOf）和保留时间（LUOLI_FILES_API_DAYS）对应的上传，按这几样缓存，有一样
+ * 变了下一次要的时候用 create 建新的。只留最近的一个，同 modelCache。上传记在主库里按账号（地址加 key）分，换了
+ * 附加请求头、保留时间，已经上传的照样用
+ */
+export function fileUploadsCache(
+  create: (options: ModelOptions & { days: number }) => FileUploads,
+): (values: SettingValues) => FileUploads | undefined {
+  let last: { key: string; uploads: FileUploads } | undefined;
+  return (values) => {
+    if (!values.LUOLI_FILES_API) return undefined;
+    const options = { ...modelOptionsOf(values), days: values.LUOLI_FILES_API_DAYS };
+    const key = JSON.stringify([
+      options.baseURL,
+      options.apiKey ?? null,
+      options.headers ? Object.entries(options.headers) : null,
+      options.days,
+    ]);
+    if (last?.key !== key) last = { key, uploads: create(options) };
+    return last.uploads;
+  };
+}
+
+/**
  * 这次回复、摘要用的工具（ADR-0023，见工具箱的 forReply）：tools 是此刻的工具清单，disabled 是开关关着的工具
  */
 export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly string[] };
@@ -117,18 +142,21 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
  * 关着时不给查看原图。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
- * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。核心在一次回复、
- * 一次摘要开始时调用它，分段的四项用到时调用它
+ * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。通过 Files API
+ * 发送图片开着时给上传（uploadsOf，见 fileUploadsCache；不给 uploadsOf 时总是没有）。核心在一次回复、一次摘要开始时
+ * 调用它，分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
   modelOf: (values: SettingValues) => Model,
   toolsOf: () => ReplyTools,
+  uploadsOf: (values: SettingValues) => FileUploads | undefined = () => undefined,
 ): ConversationSettingsSource {
   return () => {
     const values = settings.values();
     const { tools, disabled } = toolsOf();
     const sessionHeaders = sessionHeadersOf(values);
+    const fileUploads = uploadsOf(values);
     return {
       model: modelOf(values),
       maxRetries: values.LUOLI_MAX_RETRIES,
@@ -152,6 +180,7 @@ export function conversationSource(
       tools,
       // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行
       ...(sessionHeaders ? { sessionHeaders } : {}),
+      ...(fileUploads ? { fileUploads } : {}),
     };
   };
 }
@@ -159,18 +188,22 @@ export function conversationSource(
 /**
  * 交给核心的描述队列的设置来源（见核心的 captions.ts）：每次调用都从当前的设置里取图像描述生成的开关
  * （LUOLI_IMAGE_CAPTIONS）、回复所用的模型对象（modelOf，和会话的设置来源用同一个缓存，带着附加请求头）、重试
- * 次数。不给会话请求头：写描述的请求不属于哪一段对话。核心在放进队列时看开关，开始写一张图时取一份
+ * 次数，通过 Files API 发送图片开着时的上传（uploadsOf，和会话的设置来源用同一个缓存：同一张图回复和写描述只传
+ * 一次）。不给会话请求头：写描述的请求不属于哪一段对话。核心在放进队列时看开关，开始写一张图时取一份
  */
 export function captionSource(
   settings: Pick<Settings, 'values'>,
   modelOf: (values: SettingValues) => Model,
+  uploadsOf: (values: SettingValues) => FileUploads | undefined = () => undefined,
 ): () => CaptionSettings {
   return () => {
     const values = settings.values();
+    const fileUploads = uploadsOf(values);
     return {
       enabled: values.LUOLI_IMAGE_CAPTIONS,
       model: modelOf(values),
       maxRetries: values.LUOLI_MAX_RETRIES,
+      ...(fileUploads ? { fileUploads } : {}),
     };
   };
 }

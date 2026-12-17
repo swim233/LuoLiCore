@@ -358,6 +358,8 @@ const DEFS: Def[] = [
     initial: { value: 'demo-chat', source: 'env' },
   },
   { name: 'LUOLI_SESSION_HEADER', group: 'model', kind: 'switch', default: true },
+  { name: 'LUOLI_FILES_API', group: 'model', kind: 'switch', default: false },
+  { name: 'LUOLI_FILES_API_DAYS', group: 'model', kind: 'int', default: 7, min: 1, max: 30 },
   { name: 'LUOLI_MAX_RETRIES', group: 'model', kind: 'int', default: 2, min: 0 },
   {
     name: 'LUOLI_FIRST_CHUNK_TIMEOUT',

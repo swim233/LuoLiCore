@@ -8,8 +8,8 @@ import { checkModelHeaders, leadingBlankLines } from './model-headers.js';
 // 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值；format 为 headers
 // 的另照请求头的写法查，见 model-headers.ts）；int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号
 // 隔开的词（转小写）。
-// 插件的项（ADR-0023）接在原有的 32 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
-// 一起组成定义表（SettingCatalog）。原有 32 项的名字和值有静态的类型（SettingName、SettingValues）；
+// 插件的项（ADR-0023）接在原有的 34 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
+// 一起组成定义表（SettingCatalog）。原有 34 项的名字和值有静态的类型（SettingName、SettingValues）；
 // 插件的项按名字取，值的类型是运行时的
 
 type Common = {
@@ -45,6 +45,8 @@ export type SettingDefinition =
       readonly max?: number;
       /** 单位：秒、分钟（环境变量的单位；交给代码时换成毫秒）；没有单位的不写 */
       readonly unit?: 'seconds' | 'minutes';
+      /** 只许这几个值（从小到大，都在范围内）：面板上是几个选项；没写时范围内的整数都行 */
+      readonly options?: readonly number[];
     })
   | (Common & { readonly kind: 'switch'; readonly default: boolean })
   | (Common & { readonly kind: 'ids' | 'words'; readonly default: readonly string[] });
@@ -99,6 +101,17 @@ export const settingDefinitions = [
   { name: 'LUOLI_MODEL', group: 'model', kind: 'text', required: true },
   // 连模型的请求附加 session id（X-Session-Id，见 runtime.ts 的 sessionHeadersOf）
   { name: 'LUOLI_SESSION_HEADER', group: 'model', kind: 'switch', default: true },
+  // 通过 Files API 发送图片（见核心的 file-refs.ts）和上传的文件保留几天
+  { name: 'LUOLI_FILES_API', group: 'model', kind: 'switch', default: false },
+  {
+    name: 'LUOLI_FILES_API_DAYS',
+    group: 'model',
+    kind: 'int',
+    default: 7,
+    min: 1,
+    max: 30,
+    options: [1, 7, 30],
+  },
   {
     name: 'LUOLI_MAX_RETRIES',
     group: 'model',
@@ -258,7 +271,7 @@ const byName = new Map<string, SettingDefinition>(
   settingDefinitions.map((definition) => [definition.name, definition]),
 );
 
-/** 是原有 32 项之一（插件的项不算） */
+/** 是原有 34 项之一（插件的项不算） */
 export function isSettingName(name: string): name is SettingName {
   return byName.has(name);
 }
@@ -290,7 +303,7 @@ export type PluginSettingDefinition = SettingDefinition & {
 };
 
 /**
- * 定义表（ADR-0023）：原有的 32 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
+ * 定义表（ADR-0023）：原有的 34 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
  * 卸载工具和服务时换一份（ADR-0030）；解析、校验、写设置文件、接口里列出各项都照它
  */
 export type SettingCatalog = {
@@ -305,7 +318,7 @@ export type SettingCatalog = {
 };
 
 /**
- * 建定义表：原有的 32 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
+ * 建定义表：原有的 34 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
  * 走到这里不该重名）
  */
 export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): SettingCatalog {
@@ -321,7 +334,7 @@ export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): 
   };
 }
 
-/** 只有原有 32 项的定义表（没有插件时） */
+/** 只有原有 34 项的定义表（没有插件时） */
 export const coreCatalog: SettingCatalog = createCatalog();
 
 /**
@@ -347,6 +360,7 @@ export type SettingProblem =
   | { code: 'url-scheme' }
   | { code: 'int-range'; min: number; max: number }
   | { code: 'int-min'; min: number }
+  | { code: 'int-options'; options: number[] }
   | { code: 'switch' }
   | { code: 'words' }
   | { code: 'ids'; item: number }
@@ -387,6 +401,8 @@ export function problemText(problem: SettingProblem): string {
       return `须为 ${problem.min} 至 ${problem.max} 之间的整数`;
     case 'int-min':
       return `须为不小于 ${problem.min} 的整数`;
+    case 'int-options':
+      return `仅可为 ${problem.options.slice(0, -1).join('、')} 或 ${problem.options.at(-1)}`;
     case 'switch':
       return '仅可为 on 或 off';
     case 'words':
@@ -532,7 +548,7 @@ export function parseValue(
       return { ok: true, value: raw };
     }
     case 'int': {
-      const { min, max, unit } = definition;
+      const { min, max, unit, options } = definition;
       const value = Number(raw);
       const scaled = value * (unit ? unitMs[unit] : 1);
       const inRange =
@@ -540,7 +556,11 @@ export function parseValue(
         value >= min &&
         (max === undefined || value <= max) &&
         Number.isSafeInteger(scaled);
+      if (inRange && options && !options.includes(value)) {
+        return { ok: false, problem: { code: 'int-options', options: [...options] } };
+      }
       if (inRange) return { ok: true, value };
+      if (options) return { ok: false, problem: { code: 'int-options', options: [...options] } };
       return {
         ok: false,
         problem: max === undefined ? { code: 'int-min', min } : { code: 'int-range', min, max },
