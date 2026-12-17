@@ -596,6 +596,14 @@ function seedNormal() {
     by: byPerson(1001),
     createdAt: now - 2 * DAY,
   });
+  // 处理方式为自行决定的定时任务：任务详情里「下次触发」下面多一行「处理方式」
+  server.addTask({
+    convId: book,
+    action: '每天晚上看看大家有没有聊到读书进度，有人落下了就提醒一句',
+    schedule: { kind: 'daily', time: '21:30', mode: 'decide' },
+    by: byPerson(1002),
+    createdAt: now - DAY,
+  });
   const tBring = server.addTask({
     convId: book,
     action: '提醒小明带书',

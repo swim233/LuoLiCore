@@ -3296,6 +3296,59 @@ describe('定时任务的处理方式', () => {
     expect(s.lives().find((e) => e.type === 'end')).not.toHaveProperty('discarded');
   });
 
+  it('任务的接口：自行决定的定时任务带 modeText「自行决定」；触发回复的定时任务、监听任务（自行决定的也是）没有；改处理方式时推给面板的任务行跟着变', async () => {
+    const outside = await serving('{"list":[]}');
+    cleanups.push(() => closeAll());
+    const s = await setup(scripted(), { monitors: outside });
+    const { id, by } = await withTask(s, { kind: 'daily', time: '20:00', mode: 'decide' });
+    await s.run(
+      'create_task',
+      { action: '提醒 Alice 交周报', kind: 'once', at: '2026-11-10 09:00' },
+      by,
+    );
+    const watched = await s.tasks.create({
+      conversationId: id,
+      triggers: [trigger(alice, 'm-src')],
+      action: '有新的就说一声',
+      kind: 'monitor',
+      monitor: {
+        service: 'demo',
+        endpoint: 'search',
+        interval_minutes: 1,
+        items: 'list',
+        key: 'id',
+        title: 'title',
+        show: ['id'],
+        mode: 'decide',
+      },
+    });
+    expect(watched.ok).toBe(true);
+
+    const rows = async () =>
+      ((await (await s.request('/api/tasks')).json()) as TasksResponse).tasks;
+    const [decided, replied, monitor] = await rows();
+    expect(decided).toMatchObject({
+      ref: '#a00001',
+      schedule: { kind: 'daily', time: '20:00', mode: 'decide' },
+      modeText: '自行决定',
+    });
+    expect(replied!.ref).toBe('#a00002');
+    expect(replied).not.toHaveProperty('modeText');
+    expect(monitor!.ref).toBe('#a00003');
+    expect(monitor).not.toHaveProperty('modeText');
+    expect(monitor!.monitor!.facts).toContainEqual({ label: '处理方式', text: '自行决定' });
+
+    // 改处理方式：推给面板的任务行跟着变
+    const listening = await panel(s);
+    await s.run('update_task', { task: '#a00002', mode: 'decide' }, by);
+    await s.run('update_task', { task: '#a00001', mode: 'reply' }, by);
+    const pushed = await listening.tasks(2);
+    expect(pushed[0]).toMatchObject({ ref: '#a00002', modeText: '自行决定' });
+    expect(pushed[1]!.ref).toBe('#a00001');
+    expect(pushed[1]).not.toHaveProperty('modeText');
+    expect((await rows()).map((row) => row.modeText)).toEqual([undefined, '自行决定', undefined]);
+  });
+
   it('任务超时的事件不变：自行决定的任务也没有那一句，不回复', async () => {
     const model = scripted();
     const s = await setup(model);

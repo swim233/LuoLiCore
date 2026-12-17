@@ -4,7 +4,7 @@ import { nowModel } from './nowModel';
 import { status } from './status';
 import type { LiveEvent } from '../../server/types';
 
-/* 「自行决定」的监听回复：洛璃只回了约定的标记，什么都没发出。服务在结束事件里带 discarded，
+/* 「自行决定」的回复（监听的或定时的）：洛璃只回了约定的标记，什么都没发出。服务在结束事件里带 discarded，
    「此刻」写「未回复」（悬停说明原因）、不放星尘，状态汇总里的结束方式和正常完成分开（徽记靠它决定闪不闪） */
 
 let seq = 0;

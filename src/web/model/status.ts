@@ -34,7 +34,7 @@ export const STATE_TONE: Record<State, DotTone | undefined> = {
   error: 'danger',
 };
 const BUSY_ORDER: State[] = ['error', 'retry', 'tool', 'replying', 'thinking', 'waiting'];
-/** 一个会话是怎么离开「进行中」的：正常完成、正常完成但回复被丢掉（自行决定的监听回复里洛璃回了标记，什么都没发）、
+/** 一个会话是怎么离开「进行中」的：正常完成、正常完成但回复被丢掉（自行决定的回复里洛璃回了标记，什么都没发；监听的或定时的都有）、
     中止、等待被放弃、出错后的 3.6 秒到了、别的原因（会话被删） */
 export type EndKind = 'end' | 'discard' | 'abort' | 'cancel' | 'error' | 'removed';
 export interface Snap {

@@ -809,6 +809,11 @@ export type TaskRow = TaskBrief & {
   status: TaskStatus;
   /** 下次到点；进行中的才有 */
   nextDueAt?: string;
+  /**
+   * 定时任务的处理方式写成的字，只在自行决定时有（「自行决定」，说法同 list_tasks、建任务的结果，由服务给，
+   * 面板照它显示）；触发回复的定时任务没有。监听任务也没有：它的处理方式在 monitor 的 facts 里
+   */
+  modeText?: string;
   /** 上次到点（按约好的时刻）；还没到过点时没有 */
   lastDueAt?: string;
   /** 到点了几次（错过的不算） */

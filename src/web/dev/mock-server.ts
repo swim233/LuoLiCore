@@ -114,6 +114,8 @@ const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 const mdOf = (d: Date) => `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 export const stampOf = (ms: number) =>
   `${mdOf(new Date(ms))} ${pad2(new Date(ms).getHours())}:${pad2(new Date(ms).getMinutes())}`;
+/** 定时任务处理方式为自行决定时的那几个字（服务里是 modeText('decide')，TaskRow 的 modeText 带它；监听任务的在 monitor.facts 里） */
+export const DECIDE_TEXT = '自行决定';
 function describeSchedule(s: TaskRow['schedule']): string {
   if (s.kind === 'once') return '一次性';
   // 监听任务：真实的服务给的是带服务、接口名称的一行（monitor.line）；addTask 用它，这里只是没有它时的说法
@@ -413,6 +415,10 @@ class MockServer implements Api {
       status,
       ...(status === 'active'
         ? { nextDueAt: n.state?.nextDueAt ?? (next ? new Date(next).toISOString() : undefined) }
+        : {}),
+      // 和真的服务一样：只有处理方式为自行决定的定时任务带这一项，触发回复的、监听任务都没有
+      ...(n.schedule.kind !== 'monitor' && n.schedule.mode === 'decide'
+        ? { modeText: DECIDE_TEXT }
         : {}),
       ...(n.state?.lastDueAt ? { lastDueAt: n.state.lastDueAt } : {}),
       dueCount: n.state?.dueCount ?? 0,

@@ -17,7 +17,8 @@ import {
   type ToolCall,
 } from '../core/index.js';
 import { contentImages, contentText, isRecord, isToolPart, toolNameOf } from './parts.js';
-import { describeSchedule } from './tasks/schedule.js';
+import { modeText } from './monitors/format.js';
+import { describeSchedule, modeOf } from './tasks/schedule.js';
 import { serverTimeZone, startOfDay, wallHour, wallSlot } from './today.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import type {
@@ -242,6 +243,8 @@ export function createViews({
       schedule: task.schedule,
       status: task.status,
       ...(task.nextDueAt === undefined ? {} : { nextDueAt: task.nextDueAt }),
+      // 定时任务自行决定时才写（监听任务的 modeOf 一律是 reply）
+      ...(modeOf(task.schedule) === 'decide' ? { modeText: modeText('decide') } : {}),
       ...(task.lastDueAt === undefined ? {} : { lastDueAt: task.lastDueAt }),
       dueCount: task.dueCount,
       requestedBy:

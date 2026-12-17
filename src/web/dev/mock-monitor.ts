@@ -1,6 +1,6 @@
 import { fmtDateTime } from '../lib/zone';
 import type { TaskMonitor, TaskRow } from '../model/types';
-import { stampOf } from './mock-server';
+import { DECIDE_TEXT, stampOf } from './mock-server';
 
 /* 开发模式里的监听任务样本：描述、写成人话的几行（facts）、事件的正文，写法照服务（src/server/monitors/format.ts 的 monitorFactList、
    monitorEventText、monitorFailedText），只供演示。用的都是和风天气的天气预警接口（真实的服务里只有它）。
@@ -59,7 +59,7 @@ export function matchView(
 /** 「自行决定」的回复里洛璃回的约定标记：不值得告知时只回它，这次回复不发出、不进历史（服务里是 rules.ts 的常量） */
 export const DECIDE_MARKER = '[不回复]';
 /** 处理方式写成人话（服务里是 modeText） */
-const MODE_TEXT = { reply: '触发回复', record: '仅记录', decide: '自行决定' } as const;
+const MODE_TEXT = { reply: '触发回复', record: '仅记录', decide: DECIDE_TEXT } as const;
 
 /** 一个监听任务在任务列表里的样子（不含检查的状态，由调用方补） */
 export function watchView(w: WatchSpec): TaskMonitor {

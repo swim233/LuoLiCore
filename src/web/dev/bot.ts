@@ -39,7 +39,7 @@ export interface Script {
   restreamAt?: number;
   /** 任务到点触发的回复：是哪几个任务（开始时带给「此刻」） */
   tasks?: LiveTask[];
-  /** 「自行决定」的监听回复里洛璃回了标记：说完以后什么都没发出，不写进历史（结束事件带 discarded） */
+  /** 「自行决定」的回复（监听的或定时的）里洛璃回了标记：说完以后什么都没发出，不写进历史（结束事件带 discarded） */
   discard?: boolean;
 }
 
