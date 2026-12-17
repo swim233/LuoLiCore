@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 /* 换强调色（样式在 tokens.css 的「换强调色」）：在一个元素上写 accentStyle(…) 给出的变量、再加类 ACCENT_SCOPE，
-   它里面的东西就都用这个强调色和状态色，包括由强调色算出来的几个变量（选中的底、选中的按钮的底、自己的气泡的底）。
+   它里面的东西就都用这个强调色和状态色，包括由强调色算出来的几个变量（选中的底、选中的按钮的底、强调色的淡底）。
    字（--ll-on-accent）不换，一直是深色：换成的强调色都得是浅色。
 
    浮层（选择框的下拉、菜单、弹出框、对话框、确认对话框）画在页面最外层，继承不到窗口上的变量。办法是用 React 的上下文：

@@ -98,14 +98,28 @@
     border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius-tail)
       var(--ll-bubble-radius);
   }
-  /* 助手：淡的星紫配接近白色的字。气泡里的 Markdown 在这层底上的调整：行内代码、代码块的底，加粗用白 */
+  /* 助手：半透明的靛蓝配白字；自己：实色的靛蓝加一圈很淡的边。气泡里的 Markdown 在这层底上的调整：行内代码、代码块的底，加粗用白。
+     气泡里字的几档和强调色（链接、@、数字、引用的竖线、思考的标签）换成这层底上读得清的颜色（定值在 tokens.css） */
   .ll-msg[data-role='assistant'] .ll-bubble {
     --ll-bubble-tint: var(--ll-bubble-assistant-bg);
+    --ll-fg: var(--ll-bubble-assistant-fg);
+    --ll-fg-2: var(--ll-bubble-assistant-fg-2);
+    --ll-fg-3: var(--ll-bubble-assistant-fg-3);
+    --ll-fg-dim: var(--ll-bubble-assistant-fg-dim);
+    --ll-accent: var(--ll-bubble-assistant-link);
     color: var(--ll-bubble-assistant-fg);
   }
   .ll-msg[data-role='self'] .ll-bubble {
     --ll-bubble-tint: var(--ll-bubble-self-bg);
+    --ll-fg: var(--ll-bubble-self-fg);
+    --ll-fg-2: var(--ll-bubble-self-fg-2);
+    --ll-fg-3: var(--ll-bubble-self-fg-3);
+    --ll-fg-dim: var(--ll-bubble-self-fg-3);
+    --ll-accent: var(--ll-bubble-self-link);
     color: var(--ll-bubble-self-fg);
+  }
+  .ll-msg[data-role='self'] .ll-bubble::after {
+    box-shadow: inset 0 0 0 1px var(--ll-bubble-self-edge);
   }
   .ll-bubble .ll-md strong {
     color: var(--ll-white);
@@ -116,7 +130,7 @@
   .ll-bubble .ll-md-code {
     background: var(--ll-bubble-code-block);
   }
-  /* 淡紫的底上线要看得清：引用的竖线、表格的线、分隔线比平时（没有气泡时）亮一点 */
+  /* 气泡的底上线要看得清：引用的竖线、表格的线、分隔线比平时（没有气泡时）亮一点 */
   .ll-bubble .ll-md-q {
     border-left-color: color-mix(in srgb, var(--ll-accent) 75%, transparent);
   }

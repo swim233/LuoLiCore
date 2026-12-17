@@ -122,18 +122,26 @@
     --ll-side-bg: rgba(4, 5, 11, 0.6);
     /* 窗格的渐变的底 */
     --ll-pane-tint: #080a13;
-    /* 气泡：群友、自己、洛璃（主角）。没有边，只靠底色（实色的渐变）；
-       主角是紫色的底配接近白色的字 */
+    /* 气泡：群友、自己、洛璃（主角）。
+       群友的是实色的渐变灰，没有边；自己的是实色的靛蓝，一圈很淡的边（--ll-bubble-self-edge）；洛璃的是半透明的靛蓝配白字，没有边，
+       后面的画面被糊开（毛玻璃只给它用）。三种都是定值，不跟窗口的强调色变。
+       自己的、洛璃的气泡里，字的几档（次要的、说明的、最淡的）和链接、@、数字、引用的竖线用的强调色，换成在这层底上读得清的颜色
+       （由底和字色算出来、写成定值，对比度都在 4.5 以上；洛璃的底半透明，按它叠在深色的窗口底上算）；
+       工具行、引号里的话、点睛色（提到洛璃）用全局的语义色，在这两层底上也读得清 */
     --ll-bubble-other-bg: linear-gradient(#141826, #10131e);
     --ll-bubble-other-fg: var(--ll-fg);
-    /* --ll-bubble-self-bg（自己的气泡的底）在下面「换强调色」那一条规则里：它由强调色算出来 */
-    --ll-bubble-self-fg: var(--ll-fg);
-    --ll-bubble-assistant-bg: linear-gradient(
-      160deg,
-      rgba(127, 54, 188, 0.42),
-      rgba(127, 54, 188, 0.2)
-    );
-    --ll-bubble-assistant-fg: #f6f3fd;
+    --ll-bubble-self-bg: #2a4279;
+    --ll-bubble-self-fg: #e4e9f4;
+    --ll-bubble-self-fg-2: #c6cee0;
+    --ll-bubble-self-fg-3: #a8b4cd;
+    --ll-bubble-self-link: #fcfdfe;
+    --ll-bubble-self-edge: #2c3550;
+    --ll-bubble-assistant-bg: rgba(65, 69, 124, 0.4);
+    --ll-bubble-assistant-fg: #ffffff;
+    --ll-bubble-assistant-fg-2: #dbdce1;
+    --ll-bubble-assistant-fg-3: #b8b9c3;
+    --ll-bubble-assistant-fg-dim: #9d9fad;
+    --ll-bubble-assistant-link: #ffffff;
     /* 气泡里的代码：比气泡更深一点的底（黑加透明度） */
     --ll-bubble-code-inline: rgba(0, 0, 0, 0.34);
     --ll-bubble-code-block: rgba(0, 0, 0, 0.38);
@@ -277,10 +285,6 @@
   .ll-accent-scope {
     --ll-ctl-bg-on: color-mix(in srgb, var(--ll-accent) 42%, #161a28);
     --ll-item-bg-on: color-mix(in srgb, var(--ll-accent) var(--ll-item-on-mix), transparent);
-    --ll-bubble-self-bg: linear-gradient(
-      color-mix(in srgb, var(--ll-accent) 34%, #10131e),
-      color-mix(in srgb, var(--ll-accent) 26%, #10131e)
-    );
     --ll-accent-soft: color-mix(in srgb, var(--ll-accent) 22%, transparent);
   }
 }
