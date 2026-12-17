@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, Code, IconButton, Spinner, Switch, Tag } from '@luoli/ui/controls';
+import { Button, Code, IconButton, Seg, Spinner, Switch, Tag } from '@luoli/ui/controls';
 import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
 import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
@@ -548,11 +548,36 @@ function IdList({ f, item, id, disabled }: CtlProps) {
   );
 }
 
+/** 只许几个值的整数项（Files API 文件保留时间）：一排互斥的按钮，点哪个存哪个；按钮上写数加单位 */
+function OptionsCtl({
+  f,
+  options,
+  disabled,
+}: Pick<CtlProps, 'f' | 'disabled'> & { options: number[] }) {
+  const s = useSettings();
+  const value = valueOf(s, f.name) as number;
+  return (
+    <Seg
+      label={f.label}
+      value={String(value)}
+      items={options.map((n) => [String(n), f.unit ? `${n} ${f.unit}` : String(n)] as const)}
+      disabled={disabled}
+      onPick={(v) => {
+        if (Number(v) !== value) void commit(f.name, Number(v));
+      }}
+    />
+  );
+}
+
 function Control({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
   switch (item.kind) {
     case 'int':
-      return <NumberCtl f={f} item={item} id={id} disabled={disabled} />;
+      return item.options ? (
+        <OptionsCtl f={f} options={item.options} disabled={disabled} />
+      ) : (
+        <NumberCtl f={f} item={item} id={id} disabled={disabled} />
+      );
     case 'switch':
       return (
         <Switch

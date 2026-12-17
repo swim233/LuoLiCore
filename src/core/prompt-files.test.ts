@@ -806,6 +806,8 @@ describe('二十二个提示词的清单、检查变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
       ['message-format', 'message-format.md'],
+      ['image-caption-note', 'image-caption-note.md'],
+      ['reply-caption-note', 'reply-caption-note.md'],
       ['reply-format-markdown-math', 'reply-format-markdown-math.md'],
       ['reply-format-markdown', 'reply-format-markdown.md'],
       ['reply-format-plain', 'reply-format-plain.md'],
@@ -824,8 +826,6 @@ describe('二十二个提示词的清单、检查变量', () => {
       ['image-caption', 'image-caption.md'],
       ['sticker-caption', 'sticker-caption.md'],
       ['sticker-emoji', 'sticker-emoji.md'],
-      ['image-caption-note', 'image-caption-note.md'],
-      ['reply-caption-note', 'reply-caption-note.md'],
     ]);
     expect(promptDefinitions[0]!.variables).toBeUndefined();
     // 消息格式说明认两个可选的：图像描述生成开着时填的两句

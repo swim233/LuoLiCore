@@ -294,6 +294,40 @@ describe('一组工具的状态和开关', () => {
   });
 });
 
+describe('只有一个工具、带总开关的组（图像描述生成：总开关加查看原图）', () => {
+  const one = (d: ToolsData) => ({
+    ...d,
+    groups: [...d.groups, group('c', ['m1'], { master: 'LUOLI_MASTER' })],
+  });
+
+  it('状态只看总开关：总开关关着写「已关闭」、工具的开关显示关且不能拨；单独关掉这个工具，组不写「已关闭」、开关仍是开，工具的开关可以拨', () => {
+    const d = one(data());
+    const c = g(d, 'c');
+    expect(groupStatus(c, d)).toEqual({ on: true, locked: false });
+    expect(toolSwitch(c, d, d.tools[3])).toEqual({ on: true, locked: false });
+    const master = withSwitch(d, 'LUOLI_MASTER', false);
+    expect(groupStatus(c, master)).toEqual({ on: false, locked: false, text: '已关闭' });
+    expect(toolSwitch(c, master, d.tools[3])).toEqual({ on: false, locked: true });
+    const tool = withSwitch(d, 'LUOLI_TOOL_M1', false);
+    expect(groupStatus(c, tool)).toEqual({ on: true, locked: false });
+    expect(toolSwitch(c, tool, d.tools[3])).toEqual({ on: false, locked: false });
+  });
+
+  it('几个工具的组（记忆）照旧：总开关开着、工具全关着写「已关闭」', () => {
+    const d = data();
+    const none = withSwitch(withSwitch(d, 'LUOLI_TOOL_M1', false), 'LUOLI_TOOL_M2', false);
+    expect(groupStatus(g(d, 'm'), none)).toEqual({ on: false, locked: false, text: '已关闭' });
+  });
+
+  it('组的开关：关只送总开关，开送总开关和这个工具的开关；工具自己的开关只送它', () => {
+    const d = one(data());
+    const c = g(d, 'c');
+    expect(groupToggleValues(c, d, false)).toEqual({ LUOLI_MASTER: false });
+    expect(groupToggleValues(c, d, true)).toEqual({ LUOLI_MASTER: true, LUOLI_TOOL_M1: true });
+    expect(toolToggleValues(d, 'm1', false)).toEqual({ LUOLI_TOOL_M1: false });
+  });
+});
+
 describe('拨开关送什么', () => {
   it('没有总开关的组：关送这一组全部工具的开关为关，开送全开', () => {
     const d = data();

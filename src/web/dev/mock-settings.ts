@@ -35,6 +35,8 @@ interface Def {
   default?: SettingValue;
   min?: number;
   max?: number;
+  /** 只许这几个值的整数项（Files API 文件保留时间） */
+  options?: number[];
   /** 一开始的值和来历（不写：用默认值） */
   initial?: { value: SettingValue; source: 'env' | 'file' };
   /** 插件的项（ADR-0023）才有 */
@@ -197,6 +199,13 @@ const CATALOG: ToolSpec[] = [
       '此工具用于把你写的内容存成文本文件发到当前会话。有人要求以文件发送，或内容较长、需要保存和转发时使用。一次最多 10 个，多个文件合成一组发出。',
     calls: { total: 2, failed: 0 },
   },
+  {
+    name: 'get_original_image',
+    title: '查看原图',
+    description:
+      '此工具用于查看会话中图片的原图。消息中的图片多以文字描述代替，需要描述中没有的细节时使用。填写图片的编号，一次最多 5 张；原图仅在本次回复中可见，本次回复合计最多查看 10 张。',
+    calls: { total: 3, failed: 0 },
+  },
 ];
 
 /** 核心服务自己的几组（字照服务的 coreGroups） */
@@ -233,6 +242,13 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
     title: '发送文件',
     desc: '把网上的文件或写好的文本文件发到会话中。',
     tools: ['send_file', 'send_text_file'],
+  },
+  {
+    id: 'captions',
+    title: '图像描述生成',
+    desc: '开启时，图片以文字描述代替，减少每次请求上传的数据。仅触发回复的消息及其回复的消息中的图片附上原图，且仅在这次回复中；描述由回复所用的模型生成，同一张图仅生成一次。',
+    tools: ['get_original_image'],
+    master: 'LUOLI_IMAGE_CAPTIONS',
   },
 ];
 
@@ -359,7 +375,15 @@ const DEFS: Def[] = [
   },
   { name: 'LUOLI_SESSION_HEADER', group: 'model', kind: 'switch', default: true },
   { name: 'LUOLI_FILES_API', group: 'model', kind: 'switch', default: false },
-  { name: 'LUOLI_FILES_API_DAYS', group: 'model', kind: 'int', default: 7, min: 1, max: 30 },
+  {
+    name: 'LUOLI_FILES_API_DAYS',
+    group: 'model',
+    kind: 'int',
+    default: 7,
+    min: 1,
+    max: 30,
+    options: [1, 7, 30],
+  },
   { name: 'LUOLI_MAX_RETRIES', group: 'model', kind: 'int', default: 2, min: 0 },
   {
     name: 'LUOLI_FIRST_CHUNK_TIMEOUT',
@@ -771,7 +795,11 @@ export class MockSettings {
           ...(value !== undefined ? { value: copy(value) } : {}),
           ...(def.default !== undefined ? { default: copy(def.default) } : {}),
           ...(def.kind === 'int'
-            ? { min: def.min, ...(def.max !== undefined ? { max: def.max } : {}) }
+            ? {
+                min: def.min,
+                ...(def.max !== undefined ? { max: def.max } : {}),
+                ...(def.options ? { options: [...def.options] } : {}),
+              }
             : {}),
           ...(def.kind === 'ids'
             ? {
@@ -984,6 +1012,12 @@ export class MockSettings {
       case 'int': {
         if (typeof v !== 'number' || !Number.isInteger(v)) return bad('type', '值的类型有误');
         const min = def.min ?? 0;
+        if (def.options && !def.options.includes(v)) {
+          const last = def.options[def.options.length - 1];
+          return bad('int-options', `仅可为 ${def.options.slice(0, -1).join('、')} 或 ${last}`, {
+            options: [...def.options],
+          });
+        }
         if (v < min || (def.max !== undefined && v > def.max)) {
           return def.max === undefined
             ? bad('int-min', `须为不小于 ${min} 的整数`, { min })

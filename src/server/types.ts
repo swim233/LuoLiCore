@@ -1030,7 +1030,7 @@ export type SettingsTool = {
  * 全部工具的开关
  */
 export type SettingsToolGroup = {
-  /** 插件的组是插件名；核心服务的组是 services、tasks、monitors、memory；单独成组的是 tool:<工具名> */
+  /** 插件的组是插件名；核心服务的组是 services、tasks、monitors、memory、files、captions；单独成组的是 tool:<工具名> */
   id: string;
   title: string;
   desc?: string;
@@ -1038,7 +1038,7 @@ export type SettingsToolGroup = {
   plugin?: string;
   /** 组里的工具名，照发给模型的次序 */
   tools: string[];
-  /** 这一组的总开关是哪一项设置（只有记忆：LUOLI_MEMORY） */
+  /** 这一组的总开关是哪一项设置（记忆：LUOLI_MEMORY；图像描述生成：LUOLI_IMAGE_CAPTIONS） */
   master?: string;
   /** 至少安装一个服务才有的组（外部服务、监听） */
   needsService?: true;
@@ -1319,10 +1319,10 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 
 /**
  * 一个提示词：人设或二十一个内置提示词之一。
- * id：人设是 persona，其余是文件名去掉 .md（message-format、reply-format-markdown-math、reply-format-markdown、
- * reply-format-plain、conversation、prior-summary、cleared、summary、summary-memory、summary-scope-idle、
- * summary-scope-before、summary-scope-recent、tool-limit、memory、memory-off、memory-curate、image-caption、
- * sticker-caption、sticker-emoji）。
+ * id：人设是 persona，其余是文件名去掉 .md（message-format、image-caption-note、reply-caption-note、
+ * reply-format-markdown-math、reply-format-markdown、reply-format-plain、conversation、prior-summary、cleared、
+ * summary、summary-memory、summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory、
+ * memory-off、memory-curate、image-caption、sticker-caption、sticker-emoji）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认

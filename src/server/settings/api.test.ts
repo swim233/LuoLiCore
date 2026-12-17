@@ -556,7 +556,13 @@ describe('GET /api/settings', () => {
         desc: '把网上的文件或写好的文本文件发到会话中。',
         tools: ['send_file', 'send_text_file'],
       },
-      { id: 'tool:get_original_image', title: '查看原图', tools: ['get_original_image'] },
+      {
+        id: 'captions',
+        title: '图像描述生成',
+        desc: '开启时，图片以文字描述代替，减少每次请求上传的数据。仅触发回复的消息及其回复的消息中的图片附上原图，且仅在这次回复中；描述由回复所用的模型生成，同一张图仅生成一次。',
+        tools: ['get_original_image'],
+        master: 'LUOLI_IMAGE_CAPTIONS',
+      },
     ]);
   });
 

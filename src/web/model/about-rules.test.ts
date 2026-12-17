@@ -6,6 +6,7 @@ import {
   aboutAppearance,
   aboutSetting,
   aboutToken,
+  optionsText,
   rangeText,
   rowMark,
   storedValue,
@@ -94,6 +95,33 @@ describe('aboutSetting', () => {
       undefined,
     );
     expect(none.restoreTo).toBe('未设置');
+  });
+
+  it('只许几个值的整数项（Files API 文件保留时间）：写选项，不写取值范围', () => {
+    const days = { name: 'LUOLI_FILES_API_DAYS', label: 'Files API 文件保留时间', unit: '天' };
+    const v = aboutSetting(
+      days,
+      int({
+        name: days.name,
+        value: 30,
+        default: 7,
+        min: 1,
+        max: 30,
+        options: [1, 7, 30],
+        source: 'file',
+        fallback: { source: 'default', value: 7 },
+      }),
+      undefined,
+    );
+    expect(v.rows).toEqual([
+      { k: '当前的值', v: '30 天' },
+      { k: '默认值', v: '7 天' },
+      { k: '选项', v: '1、7、30 天' },
+      { k: '值的来历', v: '在面板中修改' },
+      { k: '环境变量', v: 'LUOLI_FILES_API_DAYS', mono: true },
+    ]);
+    expect(v.restoreTo).toBe('7 天（默认）');
+    expect(optionsText([1, 7, 30])).toBe('1、7、30');
   });
 
   it('超时项的上限是技术上的大数：取值范围只写不小于', () => {

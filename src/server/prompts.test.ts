@@ -54,6 +54,8 @@ const builtin: Record<string, string> = {
 const ids = [
   'persona',
   'message-format',
+  'image-caption-note',
+  'reply-caption-note',
   'reply-format-markdown-math',
   'reply-format-markdown',
   'reply-format-plain',
@@ -72,8 +74,6 @@ const ids = [
   'image-caption',
   'sticker-caption',
   'sticker-emoji',
-  'image-caption-note',
-  'reply-caption-note',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];

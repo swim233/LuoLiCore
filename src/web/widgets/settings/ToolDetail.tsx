@@ -509,6 +509,7 @@ export function ToolDetail({ id }: { id: string }) {
   const params = groupParams(g, data);
   const quotas = groupQuotas(g, data);
   const calls = callsLine(g, data);
+  const masterNote = g.master ? MASTER_NOTES[g.master] : undefined;
   return (
     <DetailShell
       title={g.title}
@@ -520,11 +521,11 @@ export function ToolDetail({ id }: { id: string }) {
         </>
       }
     >
-      {g.master && <p className="set-about-desc">{MASTER_NOTE}</p>}
+      {masterNote && <p className="set-about-desc">{masterNote}</p>}
       <DSection title="工具">
         <div className="set-rows">
           {tools.map((t) => (
-            <ToolLine key={t.name} g={g} tool={t} perItem={tools.length > 1} />
+            <ToolLine key={t.name} g={g} tool={t} perItem={tools.length > 1 || !!g.master} />
           ))}
         </div>
       </DSection>
@@ -553,8 +554,12 @@ export function ToolDetail({ id }: { id: string }) {
   );
 }
 
-/** 有总开关的组（记忆）标题下面的一句 */
-const MASTER_NOTE = '关闭后不再读取和修改记忆，已有的记忆保留。';
+/** 有总开关的组（记忆、图像描述生成）标题下面的一句：关掉总开关以后怎样；键是总开关的设置名 */
+const MASTER_NOTES: Record<string, string> = {
+  LUOLI_MEMORY: '关闭后不再读取和修改记忆，已有的记忆保留。',
+  LUOLI_IMAGE_CAPTIONS:
+    '关闭后，每次请求都发送图片的原图，不再生成描述，也不提供「查看原图」；已有的描述保留。',
+};
 
 /* ---------- 一个服务的凭据（草稿，保存时一起送） ---------- */
 

@@ -10,6 +10,8 @@ export interface SegProps<T extends string> extends Omit<
   /** [值, 按钮文字, 悬停说明] */
   items: readonly (readonly [T, ReactNode, string?])[];
   onPick: (value: T) => void;
+  /** 整排按钮不能点（样式在 seg.css） */
+  disabled?: boolean;
   /** 给读屏用的名字（直接写文字），或者用 labelledBy 指到页面上的一个标题 */
   label?: string;
   labelledBy?: string;
@@ -21,6 +23,7 @@ export function Seg<T extends string>({
   value,
   items,
   onPick,
+  disabled,
   label,
   labelledBy,
   className,
@@ -41,6 +44,7 @@ export function Seg<T extends string>({
           data-v={v}
           title={title}
           aria-pressed={value === v}
+          disabled={disabled}
           onClick={() => onPick(v)}
         >
           {text}

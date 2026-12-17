@@ -57,8 +57,12 @@ export function rangeText(min?: number, max?: number): string | null {
   return `${min ?? 0} 至 ${top}`;
 }
 
+/** 只许几个值的整数项的选项：「1、7、30 天」 */
+export const optionsText = (options: readonly number[], unit?: string): string =>
+  options.join('、') + (unit ? ` ${unit}` : '');
+
 /**
- * 普通项（含接口三项、密钥）：当前的值（存着的，不是草稿）、默认值（有才写）、取值范围（整数项）、值的来历、环境变量。
+ * 普通项（含接口三项、密钥）：当前的值（存着的，不是草稿）、默认值（有才写）、取值范围（整数项；只许几个值的写选项）、值的来历、环境变量。
  * value 写 false 时不列「当前的值」（Telegram 四项的右栏里，控件自己就是当前的值）
  */
 export function aboutSetting(
@@ -78,7 +82,10 @@ export function aboutSetting(
   if (item.kind !== 'secret' && item.default !== undefined) {
     rows.push({ k: '默认值', v: showValue(item.default, f.unit) });
   }
-  const range = item.kind === 'int' ? rangeText(item.min, item.max) : null;
+  // 只许几个值的整数项（Files API 文件保留时间）写选项，不写范围：范围里的值不都能选
+  const options = item.kind === 'int' ? item.options : undefined;
+  const range = item.kind === 'int' && !options ? rangeText(item.min, item.max) : null;
+  if (options) rows.push({ k: '选项', v: optionsText(options, f.unit) });
   if (range) rows.push({ k: '取值范围', v: range });
   rows.push({ k: '值的来历', v: SOURCE_TEXT[item.source] });
   rows.push({ k: '环境变量', v: f.name, mono: true });

@@ -20,7 +20,11 @@ import { memoryToolNames } from './memories/rules.js';
 import type { MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createMonitorDoc, monitorDocClash, type MonitorDoc } from './monitors/docs.js';
-import { createOriginalImageTool, type OriginalImageDeps } from './original-image.js';
+import {
+  createOriginalImageTool,
+  originalImageToolName,
+  type OriginalImageDeps,
+} from './original-image.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import {
   declaredLimits,
@@ -146,6 +150,15 @@ const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: read
     title: '发送文件',
     desc: '把网上的文件或写好的文本文件发到会话中。',
     tools: sendFileToolNames,
+  },
+  // 图像描述生成：总开关 LUOLI_IMAGE_CAPTIONS 是这一组的开关（同记忆），关着时不给查看原图；说明是设置的说明
+  // （用户逐字审过，.grill/image-caption/final.md）
+  {
+    id: 'captions',
+    title: '图像描述生成',
+    desc: '开启时，图片以文字描述代替，减少每次请求上传的数据。仅触发回复的消息及其回复的消息中的图片附上原图，且仅在这次回复中；描述由回复所用的模型生成，同一张图仅生成一次。',
+    tools: [originalImageToolName],
+    master: 'LUOLI_IMAGE_CAPTIONS',
   },
 ];
 

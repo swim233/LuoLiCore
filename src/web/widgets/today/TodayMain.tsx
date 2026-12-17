@@ -12,7 +12,7 @@ import { cacheRatio, failRatio, fmtDuration, purposeRows } from './format';
    - 八个数字格子（4 列 × 2 行，每格固定高 100）：回复、失败（不是 0 时出错色，下面「失败率 x%」）、输入 token、输出 token、缓存命中（下面一道细条）、
      平均耗时、最长耗时、首段输出；token 写全数、带千分位（卡片里才缩写）；耗时不到 60 秒写「x.x 秒」，更长写「x 分 y 秒」；今天还没有回复时三项耗时写「—」；
    - 「每小时的回复」：嵌进去的一块面，里面是曲线（DayChart.tsx）；
-   - 「token 按用途」：一条拼起来的横条（回复、摘要、整理记忆三段，按各自输入加输出占的比例），下面三行：名字、输入和输出各多少、占比。
+   - 「token 按用途」：一条拼起来的横条（回复、摘要、整理记忆、描述图片四段，按各自输入加输出占的比例），下面四行：名字、输入和输出各多少、占比。
    两种宽度：主栏窄了（窗口最窄时）八个格子排成 2 列 × 4 行，免得大数字放不下；样式在 styles/today-full.css。
    数字、横条、图是逐帧走的（入场、更新的动画，见 anim/）：t 是服务给的真数据，入场以前数字的地方空着（占的地方不变），
    「有没有耗时」这类「有没有」的事照真数据，形变期间不会先写「—」再换成数。
@@ -21,8 +21,9 @@ const tokens = (n: number) => Math.round(n).toLocaleString('en-US');
 const pct1 = (v: number) => v.toFixed(1) + '%';
 const depth = (p: number) =>
   `color-mix(in srgb, var(--ll-meter-c, var(--ll-lit-hue)) ${p}%, transparent)`;
-const SEG_COLORS = [depth(100), depth(58), depth(30)];
-const SWATCH = ['var(--ll-lit-hue)', depth(58), depth(30)];
+// 前三段取部件色的三档深浅；第四段（描述图片）用中性的灰（字色里最淡的一档）：再淡一档的部件色（18%）和 30% 的那一段分不开
+const SEG_COLORS = [depth(100), depth(58), depth(30), 'var(--ll-fg-dim)'];
+const SWATCH = ['var(--ll-lit-hue)', depth(58), depth(30), 'var(--ll-fg-dim)'];
 
 function Cell({
   label,

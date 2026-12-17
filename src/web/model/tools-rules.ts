@@ -94,7 +94,8 @@ export function masterOn(g: SettingsToolGroup, data: Pick<ToolsData, 'items'>): 
  * 一组的状态和开关：
  * - 组里的工具缺凭据没装上：「未安装：尚未填写 {凭据的名称}」，缺几项时「未安装：缺少 n 项凭据」，有警示的点，开关不能拨；
  * - 要服务的组、一个服务都没安装：有服务凭据齐了但停用着时「服务均已停用」，否则「未安装：请至少安装一个服务」，开关不能拨；
- * - 总开关（master）关着、组里的工具全关着：「已关闭」，开关显示关；关了一部分：「部分关闭」。
+ * - 总开关（master）关着、组里的工具全关着：「已关闭」，开关显示关；关了一部分：「部分关闭」；
+ *   有总开关、只有一个工具的组（图像描述生成）只看总开关：单独关掉那个工具不写「已关闭」，开关仍是开。
  * 开关：组里有工具开着就是开
  */
 export function groupStatus(g: SettingsToolGroup, data: ToolsData): GroupStatus {
@@ -118,6 +119,7 @@ export function groupStatus(g: SettingsToolGroup, data: ToolsData): GroupStatus 
       : { on: false, locked: true, warn: true, text: '未安装：请至少安装一个服务' };
   }
   if (!masterOn(g, data)) return { on: false, locked: false, text: '已关闭' };
+  if (g.master && tools.length === 1) return { on: true, locked: false };
   const off = tools.filter((t) => !toolOn(data, t)).length;
   if (off === tools.length) return { on: false, locked: false, text: '已关闭' };
   if (off > 0) return { on: true, locked: false, text: '部分关闭' };

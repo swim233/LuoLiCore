@@ -15,6 +15,11 @@ const builtins = {
     required: [],
     optional: ['imageCaptionNote', 'replyCaptionNote'],
   },
+  // 图像描述生成开着时消息格式说明里多的两句（上面的 imageCaptionNote、replyCaptionNote）：图片以描述代替的说明，接在
+  // 「标签之间的图片」那一条后面；被回复的消息里的图片的写法，接在 reply_text 那一条末尾。排在消息格式说明后面，面板的
+  // 提示词列表照这里的次序
+  imageCaptionNote: { file: 'image-caption-note.md', required: [], optional: [] },
+  replyCaptionNote: { file: 'reply-caption-note.md', required: [], optional: [] },
   // 回复的排版（ADR-0020）：回复会怎么显示，三种各一个文件，一个会话的 system 里只带其中一种
   // （由调用方告诉核心，见 createConversation 的 replyFormat）
   replyFormatMarkdownMath: { file: 'reply-format-markdown-math.md', required: [], optional: [] },
@@ -45,10 +50,6 @@ const builtins = {
   imageCaption: { file: 'image-caption.md', required: [], optional: [] },
   stickerCaption: { file: 'sticker-caption.md', required: [], optional: [] },
   stickerEmoji: { file: 'sticker-emoji.md', required: ['emoji'], optional: [] },
-  // 图像描述生成开着时消息格式说明里多的两句（见 messageFormat）：图片以描述代替的说明，接在「标签之间的图片」那一条
-  // 后面；被回复的消息里的图片的写法，接在 reply_text 那一条末尾
-  imageCaptionNote: { file: 'image-caption-note.md', required: [], optional: [] },
-  replyCaptionNote: { file: 'reply-caption-note.md', required: [], optional: [] },
 } as const satisfies Record<string, PromptVariables & { file: string }>;
 
 /** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */

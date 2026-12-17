@@ -120,6 +120,7 @@ export const segPage = definePage({
         { name: 'value', type: 'T' },
         { name: 'items', type: 'readonly (readonly [T, ReactNode, string?])[]' },
         { name: 'onPick', type: '(value: T) => void' },
+        { name: 'disabled', type: 'boolean' },
         { name: 'label', type: 'string' },
         { name: 'labelledBy', type: 'string' },
         { name: 'ref', type: 'Ref<HTMLDivElement>' },

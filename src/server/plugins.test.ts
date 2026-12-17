@@ -1211,8 +1211,13 @@ describe('工具的组（ADR-0023）', () => {
         desc: '把网上的文件或写好的文本文件发到会话中。',
         tools: ['send_file', 'send_text_file'],
       },
-      // 查看原图落不进哪一组，单独成组（名称是显示名）
-      { id: 'tool:get_original_image', title: '查看原图', tools: ['get_original_image'] },
+      {
+        id: 'captions',
+        title: '图像描述生成',
+        desc: '开启时，图片以文字描述代替，减少每次请求上传的数据。仅触发回复的消息及其回复的消息中的图片附上原图，且仅在这次回复中；描述由回复所用的模型生成，同一张图仅生成一次。',
+        tools: ['get_original_image'],
+        master: 'LUOLI_IMAGE_CAPTIONS',
+      },
     ]);
   });
 
@@ -1235,7 +1240,7 @@ describe('工具的组（ADR-0023）', () => {
       ['tasks', '任务', ['create_task', 'list_tasks', 'cancel_task', 'update_task']],
       ['memory', '记忆', ['add_memory', 'update_memory', 'delete_memory']],
       ['files', '发送文件', ['send_file', 'send_text_file']],
-      ['tool:get_original_image', '查看原图', ['get_original_image']],
+      ['captions', '图像描述生成', ['get_original_image']],
     ]);
     expect(catalog!.entries.slice(0, 2)).toEqual([
       { name: 'lookup', title: '查一查', plugin: 'a' },

@@ -470,6 +470,45 @@ describe('切段时整理记忆（ADR-0026）：记忆那一组的设置项', ()
   });
 });
 
+describe('图像描述生成：「工具与服务」里这一组的总开关，Files API 两项在「模型」里', () => {
+  const captions = item('LUOLI_IMAGE_CAPTIONS', 'switch', false, 'file', {
+    source: 'default',
+    value: true,
+  });
+  const memory = item('LUOLI_MEMORY', 'switch', false, 'file', { source: 'default', value: true });
+  const curate = item('LUOLI_MEMORY_CURATE', 'switch', false, 'file', {
+    source: 'default',
+    value: true,
+  });
+  const filesApi = item('LUOLI_FILES_API', 'switch', true, 'file', {
+    source: 'default',
+    value: false,
+  });
+  const days = item('LUOLI_FILES_API_DAYS', 'int', 30, 'file', { source: 'default', value: 7 });
+
+  it('总开关列在「工具与服务」下，排在记忆的几项后面；「回复」里没有它', () => {
+    const items = Object.fromEntries([captions, memory, curate].map((i) => [i.name, i]));
+    const r = changedRows(CHANGED_LAYOUT, items, [], names);
+    expect(r.map((x) => [x.key, x.group, x.label])).toEqual([
+      ['LUOLI_MEMORY', '工具与服务', '记忆'],
+      ['LUOLI_MEMORY_CURATE', '记忆', '切段时整理记忆'],
+      ['LUOLI_IMAGE_CAPTIONS', '工具与服务', '图像描述生成'],
+    ]);
+    expect(r[2]).toMatchObject({ now: '关', to: '开（默认）', secret: false });
+    const reply = CHANGED_LAYOUT.find((x) => x.id === 'reply');
+    expect(reply?.fields.map((f) => f.name)).not.toContain('LUOLI_IMAGE_CAPTIONS');
+  });
+
+  it('Files API 两项列在「模型」下，带单位', () => {
+    const items = Object.fromEntries([filesApi, days].map((i) => [i.name, i]));
+    const r = changedRows(CHANGED_LAYOUT, items, [], names);
+    expect(r.map((x) => [x.key, x.group, x.label, x.now, x.to])).toEqual([
+      ['LUOLI_FILES_API', '模型', '通过 Files API 发送图片', '开', '关（默认）'],
+      ['LUOLI_FILES_API_DAYS', '模型', 'Files API 文件保留时间', '30 天', '7 天（默认）'],
+    ]);
+  });
+});
+
 describe('restoreTo：由文件给出的密钥', () => {
   it('没有 .env 的值时，指向文件的环境变量设了就写「{变量名} 指向的文件」；.env 里有值时仍写 .env 中的值', () => {
     const file = { env: 'PK_FILE', set: true };

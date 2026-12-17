@@ -204,7 +204,7 @@ export const settingDefinitions = [
   // 切段时整理记忆（ADR-0026）：空闲切段、压缩时写摘要之前先整理一次记忆。记忆的总开关关着、三个记忆工具都关着
   // 时不整理
   { name: 'LUOLI_MEMORY_CURATE', group: 'reply', kind: 'switch', default: true },
-  // 图像描述生成：开着时图片放进描述的队列，由回复所用的模型另写一段描述（核心的 captions.ts）。面板上的这一项以后再加
+  // 图像描述生成：开着时图片放进描述的队列，由回复所用的模型另写一段描述（核心的 captions.ts）
   { name: 'LUOLI_IMAGE_CAPTIONS', group: 'reply', kind: 'switch', default: true },
   // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
   { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },

@@ -1132,6 +1132,18 @@ function seedNormal() {
     cache_read_tokens: 4096,
     output_tokens: 180,
   });
+  // 描述图片也是模型调用（收到图片后另发的请求，一张图一次，记在发图的那个会话下）：token 按用途里有它，回复数不算
+  for (let i = 0; i < 4; i++)
+    server.addCall({
+      conversation_id: i < 3 ? book : ball,
+      started_at: new Date(t0 + span * (0.15 + i * 0.2)).toISOString(),
+      duration_ms: 1900,
+      outcome: 'completed',
+      purpose: 'caption',
+      input_tokens: 1280,
+      cache_read_tokens: 0,
+      output_tokens: 140 + i * 18,
+    });
   for (let i = 0; i < 2; i++)
     server.addCall({
       conversation_id: ball,
