@@ -21,6 +21,7 @@ import {
 import { closeAll } from '../../net/test-server.js';
 import { startFakeTelegram, type Delivered } from '../../telegram/fake-api.js';
 import type { TelegramSettings } from '../../telegram/config.js';
+import { discardMarker } from '../monitors/rules.js';
 import { createReadFeedTool } from '../monitors/tools.js';
 import { layerFor, serving } from '../monitors/test-monitors.js';
 import { startTelegramFrontend } from '../telegram.js';
@@ -335,7 +336,9 @@ describe('任务工具', () => {
       { conversationId: id, triggers: [trigger(alice, 'm-1')] },
     );
 
-    expect(output).toBe('已创建任务 #a00001。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性');
+    expect(output).toBe(
+      '已创建任务 #a00001。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性\n处理方式：触发回复',
+    );
     expect(await storage.getTask(1)).toStrictEqual({
       id: 1,
       ref: expect.stringMatching(/^[0-9a-f]{6}$/),
@@ -362,7 +365,7 @@ describe('任务工具', () => {
     );
 
     expect(output).toBe(
-      '已创建任务 #a00001。\n下次触发：2026-11-10 08:00（周二）\n周期：每个工作日 08:00，到 12-31 为止',
+      '已创建任务 #a00001。\n下次触发：2026-11-10 08:00（周二）\n周期：每个工作日 08:00，到 12-31 为止\n处理方式：触发回复',
     );
   });
 
@@ -471,7 +474,8 @@ describe('任务工具', () => {
   it('界面摘要（ADR-0019）：建任务的是「11-10 09:00 · 做什么」，不写编号；列出、取消的照这个意思；历史里旧的结果（t1、已建、到点）照样认得出', async () => {
     const { tools, tasks } = await setup();
     const input = { action: '提醒交周报', kind: 'once', at: '2026-11-10 09:00' };
-    const created = '已创建任务 #a3f9c2。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性';
+    const created =
+      '已创建任务 #a3f9c2。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性\n处理方式：触发回复';
     const summary = (name: keyof typeof tools, args: unknown, output?: unknown) =>
       tools[name].summary!({ input: tools[name].input.parse(args), output });
 
@@ -720,7 +724,7 @@ describe('改任务', () => {
     );
 
     expect(output).toBe(
-      '已修改任务 #a00001。\n任务内容：提醒 Alice 交月报\n下次触发：2026-11-10 09:00（周二）\n周期：一次性',
+      '已修改任务 #a00001。\n任务内容：提醒 Alice 交月报\n下次触发：2026-11-10 09:00（周二）\n周期：一次性\n处理方式：触发回复',
     );
     expect(await s.storage.getTask(1)).toStrictEqual({ ...before!, action: '提醒 Alice 交月报' });
     expect((await s.storage.getTask(1))?.source).toEqual({
@@ -745,7 +749,7 @@ describe('改任务', () => {
     );
 
     expect(output).toBe(
-      '已修改任务 #a00001。\n任务内容：提醒 Alice 交周报\n下次触发：2026-11-10 07:30（周二）\n周期：一次性',
+      '已修改任务 #a00001。\n任务内容：提醒 Alice 交周报\n下次触发：2026-11-10 07:30（周二）\n周期：一次性\n处理方式：触发回复',
     );
     expect(await s.storage.getTask(1)).toMatchObject({
       action: '提醒 Alice 交周报',
@@ -773,7 +777,7 @@ describe('改任务', () => {
         by,
       ),
     ).toBe(
-      '已修改任务 #a00001。\n任务内容：说说天气\n下次触发：2026-11-11 08:00（周三）\n周期：每周三 08:00，到 12-31 为止',
+      '已修改任务 #a00001。\n任务内容：说说天气\n下次触发：2026-11-11 08:00（周三）\n周期：每周三 08:00，到 12-31 为止\n处理方式：触发回复',
     );
     expect(await s.storage.getTask(1)).toMatchObject({
       action: '说说天气',
@@ -790,7 +794,7 @@ describe('改任务', () => {
     expect(
       await s.run('update_task', { task: '#a00001', kind: 'once', at: '2026-11-20 10:00' }, by),
     ).toBe(
-      '已修改任务 #a00001。\n任务内容：说说天气\n下次触发：2026-11-20 10:00（周五）\n周期：一次性',
+      '已修改任务 #a00001。\n任务内容：说说天气\n下次触发：2026-11-20 10:00（周五）\n周期：一次性\n处理方式：触发回复',
     );
     const once = await s.storage.getTask(1);
     expect(once?.schedule).toStrictEqual({ kind: 'once', at: '2026-11-20T02:00:00.000Z' });
@@ -839,7 +843,7 @@ describe('改任务', () => {
     const s = await setup();
     const { by } = await withTask(s, { kind: 'daily', time: '08:00' });
     const before = await s.storage.getTask(1);
-    const message = '至少修改一项：填写新的 action，或者新的时间（kind 及其需要的参数）';
+    const message = '至少修改一项：填写新的 action、新的时间（kind 及其需要的参数），或者新的 mode';
 
     expect(await s.refused('update_task', { task: '#a00001' }, by)).toBe(message);
     expect(
@@ -885,7 +889,7 @@ describe('改任务', () => {
 
     // 2026-11-14 是周六、11-15 是周日
     expect(await s.run('create_task', create('2026-11-14 09:00 周六'), by)).toBe(
-      '已创建任务 #a00001。\n下次触发：2026-11-14 09:00（周六）\n周期：一次性',
+      '已创建任务 #a00001。\n下次触发：2026-11-14 09:00（周六）\n周期：一次性\n处理方式：触发回复',
     );
     expect(await s.refused('create_task', create('2026-11-15 09:00（星期六）'), by)).toBe(
       'at 的日期与星期不一致：2026-11-15 是周日，不是星期六，请核对后重新填写',
@@ -908,7 +912,7 @@ describe('改任务', () => {
         by,
       ),
     ).toBe(
-      '已修改任务 #a00001。\n任务内容：提醒开会\n下次触发：2026-11-15 10:00（周日）\n周期：一次性',
+      '已修改任务 #a00001。\n任务内容：提醒开会\n下次触发：2026-11-15 10:00（周日）\n周期：一次性\n处理方式：触发回复',
     );
   });
 
@@ -997,7 +1001,7 @@ describe('改任务', () => {
     held.open();
 
     expect(await updated).toBe(
-      '已修改任务 #a00001。\n任务内容：提醒 Alice 交月报\n下次触发：2026-11-09 21:45（周一）\n周期：每天 21:45',
+      '已修改任务 #a00001。\n任务内容：提醒 Alice 交月报\n下次触发：2026-11-09 21:45（周一）\n周期：每天 21:45\n处理方式：触发回复',
     );
     await s.tasks.settled();
     await waitUntil(() => model.doStreamCalls.length === 1 && !s.chats!.busy(id), '到点的回复');
@@ -1047,7 +1051,7 @@ describe('改任务', () => {
     const summary = (args: unknown, output?: unknown) =>
       tools.update_task.summary!({ input: tools.update_task.input.parse(args), output });
     const done =
-      '已修改任务 #a3f9c2。\n任务内容：提醒交月报\n下次触发：2026-11-10 09:00（周二）\n周期：一次性';
+      '已修改任务 #a3f9c2。\n任务内容：提醒交月报\n下次触发：2026-11-10 09:00（周二）\n周期：一次性\n处理方式：触发回复';
 
     expect(summary({ task: '#a3f9c2', action: '提醒交月报' })).toBe('提醒交月报');
     expect(summary({ task: '#a3f9c2', kind: 'daily', time: '08:00' })).toBe('每天 08:00');
@@ -2940,6 +2944,35 @@ describe('「自行决定」进 Telegram', () => {
     expect(reply && textOf(reply)).toBe('我查一下。');
   });
 
+  it('自行决定的定时任务和监听任务合在同一轮：两条事件的那一行相同，回了标记就一条都不发', async () => {
+    const model = scripted(answer('[不回复]'));
+    const { s, t, id, source, fresh, ends } = await decideIn(model);
+    await s.run(
+      'create_task',
+      { action: '看看会员购有没有货', kind: 'once', at: '2026-11-09 21:31', mode: 'decide' },
+      { conversationId: id, triggers: [await t.triggerOf(id, source)] },
+    );
+
+    await fresh();
+    await waitUntil(() => ends().length === 1, '回复结束');
+    await t.telegram.bot.idle();
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(t.api.delivered).toEqual([]);
+    const events = (await s.messages(id)).slice(1);
+    expect(events.map((m) => m.metadata?.event?.type).sort()).toEqual(['monitor', 'task']);
+    const [one, two] = events.map((m) => textOf(m).split('\n')[1]);
+    expect(one).toBe(two);
+    expect(one).toContain('此任务的处理方式为自行决定');
+    expect(ends()[0]).toMatchObject({ outcome: 'completed', discarded: true });
+    const started = s.lives().find((event) => event.type === 'start') as Extract<
+      LiveEvent,
+      { type: 'start' }
+    >;
+    expect(started.tasks).toHaveLength(2);
+    for (const task of started.tasks!) expect(task).toMatchObject({ decide: true });
+  });
+
   it('等待合并期间有人触发：这一轮照普通回复，一步一步发，不认标记', async () => {
     const hold = gate();
     const model = scripted(
@@ -2960,6 +2993,390 @@ describe('「自行决定」进 Telegram', () => {
     expect(t.api.delivered.map(({ text }) => text)).toEqual(['我查一下。', '[不回复]']);
     expect(await kinds(s, id)).toEqual(['user', 'monitor', 'user', 'assistant']);
     expect(ends()[0]).not.toHaveProperty('discarded');
+  });
+});
+
+// ─── 定时任务的处理方式（自行决定） ─────────────────────────────────────
+
+describe('定时任务的处理方式', () => {
+  /** 自行决定的事件那一行（和监听的相同） */
+  const decideLine = `此任务的处理方式为自行决定：值得告知时照任务内容去做；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
+
+  /** 一个网页会话里 Alice 让建的任务；by 是之后 Bob 在这个会话里说话 */
+  async function withTask(s: Awaited<ReturnType<typeof setup>>, input: Record<string, unknown>) {
+    const id = await s.observed.createConversation({ platform: 'web' });
+    const created = await s.run(
+      'create_task',
+      { action: '有货时告诉 Alice', ...input },
+      { conversationId: id, triggers: [trigger(alice, 'm-src')] },
+    );
+    return { id, created, by: { conversationId: id, triggers: [trigger(bob, 'm-bob')] } };
+  }
+
+  it('发给模型的工具定义：create_task、update_task 多一个可选的 mode；说明里处理方式的几行，装了服务时多说监听任务的处理方式在 monitor 里', async () => {
+    const modeLine = `- mode：定时任务的处理方式，可选，未填写时为 reply。reply 触发你回复一次，照 action 去做，回复一律发出；decide 触发你回复一次，由你判断是否值得告知，不值得时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。适用于「有货再告诉我」「下雨才提醒我」这类要求，判断标准写进 action，标记无需写进 action。`;
+    for (const monitors of [undefined, await serving('{"list":[]}')]) {
+      const model = scripted(answer('好'));
+      const s = await setup(model, monitors ? { monitors } : {});
+      const sent = await s.chat({ text: '你好' });
+      await sent.until((chunks) => chunks.some((chunk) => chunk.type === 'finish'));
+      const tools = (model.doStreamCalls[0]?.tools ?? []) as Array<{
+        name: string;
+        description?: string;
+        inputSchema: {
+          properties?: Record<string, { description?: string; enum?: string[] }>;
+          required?: string[];
+        };
+      }>;
+      const byName = new Map(tools.map((tool) => [tool.name, tool]));
+      const lines = (name: string) => byName.get(name)!.description!.split('\n');
+
+      const create = lines('create_task');
+      const timeLine = create.indexOf(
+        '  - 周期任务都要填 time（HH:mm），可选 until（YYYY-MM-DD，截止日期，含当天）。',
+      );
+      expect(create[timeLine + 1]).toBe(
+        monitors ? `${modeLine}监听任务的处理方式写在 monitor 里。` : modeLine,
+      );
+      expect(byName.get('create_task')!.inputSchema.properties!.mode).toEqual({
+        type: 'string',
+        enum: ['reply', 'decide'],
+        description: '定时任务的处理方式：reply 或 decide，未填写时为 reply',
+      });
+      expect(byName.get('create_task')!.inputSchema.required).not.toContain('mode');
+
+      const update = lines('update_task');
+      expect(update[0]).toMatch(
+        /^此工具用于修改此会话中一个进行中的任务：修改任务内容、时间或处理方式。有人要调整/,
+      );
+      const timeChange = update.findIndex((line) => line.startsWith('- 修改时间：'));
+      expect(update[timeChange + 1]).toBe(
+        monitors
+          ? '- 修改处理方式：填 mode，写法同 create_task；监听任务的处理方式在 monitor 里修改。'
+          : '- 修改处理方式：填 mode，写法同 create_task。',
+      );
+      expect(update).toContain(
+        '- 任务内容、时间和处理方式至少修改一项。创建人、触发时引用的消息不变。',
+      );
+      expect(byName.get('update_task')!.inputSchema.properties!.mode).toEqual({
+        type: 'string',
+        enum: ['reply', 'decide'],
+        description: '修改后的处理方式（仅定时任务）：reply 或 decide，不修改时无需填写',
+      });
+    }
+  });
+
+  it('建：mode 为 decide 时存下、结果里写「处理方式：自行决定」；未填写、填 reply 时结果写「触发回复」，库里不写 mode', async () => {
+    const s = await setup();
+    const { id, created } = await withTask(s, { kind: 'daily', time: '20:00', mode: 'decide' });
+    expect(created).toBe(
+      '已创建任务 #a00001。\n下次触发：2026-11-10 20:00（周二）\n周期：每天 20:00\n处理方式：自行决定',
+    );
+    expect((await s.storage.getTask(1))!.schedule).toStrictEqual({
+      kind: 'daily',
+      time: '20:00',
+      mode: 'decide',
+    });
+
+    const by = { conversationId: id, triggers: [trigger(alice, 'm-src')] };
+    expect(
+      await s.run(
+        'create_task',
+        { action: '提醒交周报', kind: 'once', at: '2026-11-10 09:00' },
+        by,
+      ),
+    ).toBe(
+      '已创建任务 #a00002。\n下次触发：2026-11-10 09:00（周二）\n周期：一次性\n处理方式：触发回复',
+    );
+    await s.run(
+      'create_task',
+      { action: '提醒交月报', kind: 'once', at: '2026-11-10 10:00', mode: 'reply' },
+      by,
+    );
+    expect((await s.storage.getTask(2))!.schedule).toStrictEqual({
+      kind: 'once',
+      at: '2026-11-10T01:00:00.000Z',
+    });
+    expect((await s.storage.getTask(3))!.schedule).not.toHaveProperty('mode');
+    // 一次性的也能选
+    await s.run(
+      'create_task',
+      { action: '看看有没有货', kind: 'once', at: '2026-11-10 11:00', mode: 'decide' },
+      by,
+    );
+    expect((await s.storage.getTask(4))!.schedule).toMatchObject({ kind: 'once', mode: 'decide' });
+  });
+
+  it('改：只填 mode 也算一次修改，时间和下次触发不变；mode 为 reply 时去掉自行决定', async () => {
+    const s = await setup();
+    const { by } = await withTask(s, { kind: 'once', at: '2026-11-10 09:00' });
+    const before = (await s.storage.getTask(1))!;
+
+    expect(await s.run('update_task', { task: '#a00001', mode: 'decide' }, by)).toBe(
+      '已修改任务 #a00001。\n任务内容：有货时告诉 Alice\n下次触发：2026-11-10 09:00（周二）\n周期：一次性\n处理方式：自行决定',
+    );
+    expect(await s.storage.getTask(1)).toStrictEqual({
+      ...before,
+      schedule: { ...before.schedule, mode: 'decide' },
+    });
+    expect(s.entries.find((entry) => entry.msg === 'task.updated')?.fields).toStrictEqual({
+      taskId: 1,
+      conversationId: by.conversationId,
+      changed: ['schedule'],
+      kind: 'once',
+      mode: 'decide',
+    });
+
+    expect(await s.run('update_task', { task: '#a00001', mode: 'reply' }, by)).toContain(
+      '\n处理方式：触发回复',
+    );
+    expect(await s.storage.getTask(1)).toStrictEqual(before);
+  });
+
+  it('改：只改任务内容、换时间（一次性和周期的互相转换也一样）时处理方式照旧；同时填了 mode 时换成新的', async () => {
+    const s = await setup();
+    const { by } = await withTask(s, { kind: 'daily', time: '20:00', mode: 'decide' });
+    const mode = async () => (await s.storage.getTask(1))!.schedule;
+
+    await s.run('update_task', { task: '#a00001', action: '有货时告诉 Bob' }, by);
+    expect(await mode()).toStrictEqual({ kind: 'daily', time: '20:00', mode: 'decide' });
+
+    expect(
+      await s.run('update_task', { task: '#a00001', kind: 'daily', time: '21:00' }, by),
+    ).toContain('\n周期：每天 21:00\n处理方式：自行决定');
+    expect(await mode()).toStrictEqual({ kind: 'daily', time: '21:00', mode: 'decide' });
+
+    await s.run('update_task', { task: '#a00001', kind: 'once', at: '2026-11-12 09:00' }, by);
+    expect(await mode()).toStrictEqual({
+      kind: 'once',
+      at: '2026-11-12T01:00:00.000Z',
+      mode: 'decide',
+    });
+
+    await s.run(
+      'update_task',
+      { task: '#a00001', kind: 'weekly', weekday: 5, time: '20:00', until: '2026-12-31' },
+      by,
+    );
+    expect(await mode()).toStrictEqual({
+      kind: 'weekly',
+      weekday: 5,
+      time: '20:00',
+      until: '2026-12-31T15:59:59.999Z',
+      mode: 'decide',
+    });
+
+    expect(
+      await s.run(
+        'update_task',
+        { task: '#a00001', kind: 'daily', time: '20:00', mode: 'reply' },
+        by,
+      ),
+    ).toContain('\n处理方式：触发回复');
+    expect(await mode()).toStrictEqual({ kind: 'daily', time: '20:00' });
+  });
+
+  it('改：什么都不填时以错误结束，说明里带上处理方式', async () => {
+    const s = await setup();
+    const { by } = await withTask(s, { kind: 'daily', time: '20:00', mode: 'decide' });
+    const before = await s.storage.getTask(1);
+
+    expect(await s.refused('update_task', { task: '#a00001', action: ' ' }, by)).toBe(
+      '至少修改一项：填写新的 action、新的时间（kind 及其需要的参数），或者新的 mode',
+    );
+    expect(await s.storage.getTask(1)).toStrictEqual(before);
+  });
+
+  it('列出：自行决定的在下次触发后面多一项「自行决定」，触发回复的照旧', async () => {
+    const s = await setup();
+    const { by } = await withTask(s, { kind: 'daily', time: '20:00', mode: 'decide' });
+    await s.run(
+      'create_task',
+      { action: '提醒 Alice 交周报', kind: 'once', at: '2026-11-10 09:00' },
+      by,
+    );
+
+    expect(await s.run('list_tasks', {}, by)).toBe(
+      [
+        '此会话有 2 个进行中的任务：',
+        '- #a00001：有货时告诉 Alice（每天 20:00，下次触发 2026-11-10 20:00（周二），自行决定，由Alice（uid u-alice）创建）',
+        '- #a00002：提醒 Alice 交周报（一次性，下次触发 2026-11-10 09:00（周二），由Bob（uid u-bob）创建）',
+      ].join('\n'),
+    );
+  });
+
+  it('到点（网页会话）：事件的第二行是自行决定的那一句；「此刻」的任务带 decide；回了标记时回复不写入，结束事件带 discarded，模型调用表照常一行', async () => {
+    const model = scripted(answer(`看过了，还是没货。\n${discardMarker}`));
+    const s = await setup(model);
+    const { id } = await withTask(s, { kind: 'once', at: '2026-11-09 21:31', mode: 'decide' });
+    s.tasks.start();
+    await s.tasks.settled();
+
+    await s.advance(minute);
+    await waitUntil(
+      () => s.lives().some((event) => event.type === 'end') && !s.chats!.busy(id),
+      '回复结束',
+    );
+    await s.relay.settled();
+
+    expect(await kinds(s, id)).toEqual(['task']);
+    const [event] = await s.messages(id);
+    expect(textOf(event!).split('\n')).toEqual([
+      '任务触发：有货时告诉 Alice。由Alice（uid u-alice）于 11-09 21:30 创建，一次性任务。',
+      decideLine,
+    ]);
+    const started = s.lives().find((e) => e.type === 'start') as Extract<
+      LiveEvent,
+      { type: 'start' }
+    >;
+    expect(started.tasks).toEqual([
+      { id: 1, ref: '#a00001', action: '有货时告诉 Alice', decide: true },
+    ]);
+    expect(s.lives().filter((e) => e.type === 'end')).toEqual([
+      expect.objectContaining({ outcome: 'completed', discarded: true, conversationId: id }),
+    ]);
+    expect((await s.storage.callSummary(start)).replies).toBe(1);
+    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 1 });
+  });
+
+  it('到点（网页会话）：没回标记时照普通回复写入；触发回复的任务事件只有一行，回了标记也照常写入', async () => {
+    const model = scripted(answer('到货了，M 码 99 元。'), answer(discardMarker));
+    const s = await setup(model);
+    const { id } = await withTask(s, { kind: 'daily', time: '21:31', mode: 'decide' });
+    const other = await withTask(s, { kind: 'once', at: '2026-11-09 21:32' });
+    s.tasks.start();
+    await s.tasks.settled();
+
+    await s.advance(minute);
+    await waitUntil(() => model.doStreamCalls.length === 1 && !s.chats!.busy(id), '第一次回复');
+    await s.advance(minute);
+    await waitUntil(
+      () => model.doStreamCalls.length === 2 && !s.chats!.busy(other.id),
+      '第二次回复',
+    );
+    await s.relay.settled();
+
+    expect(await kinds(s, id)).toEqual(['task', 'assistant']);
+    expect(textOf((await s.messages(id))[1]!)).toBe('到货了，M 码 99 元。');
+    expect(await kinds(s, other.id)).toEqual(['task', 'assistant']);
+    const [event, reply] = await s.messages(other.id);
+    expect(textOf(event!)).toBe(
+      '任务触发：有货时告诉 Alice。由Alice（uid u-alice）于 11-09 21:30 创建，一次性任务。',
+    );
+    expect(textOf(reply!)).toBe(discardMarker);
+    const ends = s.lives().filter((e) => e.type === 'end');
+    expect(ends).toHaveLength(2);
+    for (const end of ends) expect(end).not.toHaveProperty('discarded');
+    const starts = s.lives().filter((e) => e.type === 'start') as Array<
+      Extract<LiveEvent, { type: 'start' }>
+    >;
+    expect(starts[1]!.tasks).toEqual([expect.not.objectContaining({ decide: true })]);
+  });
+
+  it('到点（网页会话）：同一轮里混着触发回复的任务时照普通回复，回了标记也照常写入', async () => {
+    const model = scripted(answer(discardMarker));
+    const s = await setup(model);
+    const { id, by } = await withTask(s, { kind: 'once', at: '2026-11-09 21:31', mode: 'decide' });
+    await s.run(
+      'create_task',
+      { action: '提醒 Bob 喝水', kind: 'once', at: '2026-11-09 21:31' },
+      by,
+    );
+    s.tasks.start();
+    await s.tasks.settled();
+
+    await s.advance(minute);
+    await waitUntil(() => s.lives().some((e) => e.type === 'end') && !s.chats!.busy(id), '回复');
+    await s.relay.settled();
+
+    const events = await s.messages(id);
+    expect(textOf(events[0]!)).toContain(decideLine);
+    expect(textOf(events[1]!)).not.toContain('自行决定');
+    expect(await kinds(s, id)).toEqual(['task', 'task', 'assistant']);
+    expect(s.lives().find((e) => e.type === 'end')).not.toHaveProperty('discarded');
+  });
+
+  it('任务超时的事件不变：自行决定的任务也没有那一句，不回复', async () => {
+    const model = scripted();
+    const s = await setup(model);
+    const { id } = await withTask(s, { kind: 'once', at: '2026-11-09 21:32', mode: 'decide' });
+    s.clock.advance(10 * minute);
+    s.tasks.start();
+    await s.tasks.settled();
+    await sleep(30);
+
+    expect(model.doStreamCalls).toHaveLength(0);
+    const [event] = await s.messages(id);
+    expect(textOf(event!)).toBe(
+      '任务超时：有货时告诉 Alice（原定 11-09 21:32 触发，当时核心服务未运行）。此一次性任务已结束。',
+    );
+  });
+
+  describe('进 Telegram', () => {
+    /** 群里 Alice 的一条消息让建的、自行决定的一次性任务（21:31 触发） */
+    async function decideIn(model: MockLanguageModelV4, wait?: { idleMs: number; maxMs: number }) {
+      const s = await setup(model);
+      const t = await withTelegram(s, wait);
+      const [source] = t.api.push({ chat: group, from: aliceUser, text: '有货再告诉我' });
+      const id = await t.conversationOf(group);
+      await taskFrom(s, t, id, source!, { action: '有货时告诉 Alice', mode: 'decide' });
+      s.tasks.start();
+      await s.tasks.settled();
+      const ends = () => s.lives().filter((event) => event.type === 'end');
+      return { s, t, id, source: source!, ends };
+    }
+
+    it('回了标记：一条都不发，回复不进历史；结束事件带 discarded', async () => {
+      const model = scripted(answer('还是没货。', `\n${discardMarker}`));
+      const { s, t, id, ends } = await decideIn(model);
+
+      await s.advance(minute);
+      await waitUntil(() => ends().length === 1, '回复结束');
+      await t.telegram.bot.idle();
+
+      expect(t.api.delivered).toEqual([]);
+      expect(await kinds(s, id)).toEqual(['user', 'task']);
+      expect(ends()[0]).toMatchObject({ outcome: 'completed', discarded: true });
+      expect(s.lives().find((event) => event.type === 'start')).toMatchObject({
+        tasks: [{ id: 1, decide: true }],
+      });
+    });
+
+    it('没回标记：照常发出，引用任务的来源消息', async () => {
+      const model = scripted(answer('Alice，M 码到货了。'));
+      const { s, t, id, source, ends } = await decideIn(model);
+
+      await s.advance(minute);
+      await waitUntil(() => ends().length === 1, '回复结束');
+      await waitUntil(() => t.api.delivered.length === 1, '回复发出');
+      await t.telegram.bot.idle();
+
+      expect(t.api.delivered.map(visible)).toEqual([
+        {
+          chatId: String(group.id),
+          messageId: expect.any(Number),
+          text: 'Alice，M 码到货了。',
+          replyTo: source,
+        },
+      ]);
+      expect(await kinds(s, id)).toEqual(['user', 'task', 'assistant']);
+      expect(ends()[0]).not.toHaveProperty('discarded');
+    });
+
+    it('等待合并期间有人触发：这一轮照普通回复，回了标记也照常发出', async () => {
+      const model = scripted(answer(discardMarker));
+      const { s, t, id, ends } = await decideIn(model, { idleMs: 300, maxMs: 3000 });
+
+      await s.advance(minute);
+      const [asked] = t.api.push({ chat: group, from: bobUser, text: 'nori 在吗' });
+      await waitUntil(() => ends().length === 1, '回复结束');
+      await waitUntil(() => t.api.delivered.length === 1, '回复发出');
+      await t.telegram.bot.idle();
+
+      expect(t.api.delivered).toMatchObject([{ text: discardMarker, replyTo: asked }]);
+      expect(await kinds(s, id)).toEqual(['user', 'task', 'user', 'assistant']);
+      expect(ends()[0]).not.toHaveProperty('discarded');
+    });
   });
 });
 
@@ -3057,7 +3474,7 @@ describe('任务的编号', () => {
       ]);
       expect(param('cancel_task', 'task')).toBe('任务的编号，如 #a3f9c2');
       expect(lines('update_task')[0]).toBe(
-        '此工具用于修改此会话中一个进行中的任务：修改任务内容、修改时间，或两者都改。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
+        '此工具用于修改此会话中一个进行中的任务：修改任务内容、时间或处理方式。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
       );
       expect(lines('update_task').at(-2)).toBe(
         '结果给出修改后的任务：编号、任务内容、下次触发的时间和周期，把任务内容、时间和周期告诉要求修改的人。',
@@ -3110,10 +3527,10 @@ describe('任务的编号', () => {
     expect((await storage.getTask(1))?.oldRef).toBe('t1');
 
     expect(await s.run('update_task', { task: 't1', action: '提醒交月报' }, by)).toBe(
-      '已修改任务 #a00001。\n任务内容：提醒交月报\n下次触发：2026-11-10 08:00（周二）\n周期：每天 08:00',
+      '已修改任务 #a00001。\n任务内容：提醒交月报\n下次触发：2026-11-10 08:00（周二）\n周期：每天 08:00\n处理方式：触发回复',
     );
     expect(await s.run('update_task', { task: '1', kind: 'daily', time: '08:30' }, by)).toBe(
-      '已修改任务 #a00001。\n任务内容：提醒交月报\n下次触发：2026-11-10 08:30（周二）\n周期：每天 08:30',
+      '已修改任务 #a00001。\n任务内容：提醒交月报\n下次触发：2026-11-10 08:30（周二）\n周期：每天 08:30\n处理方式：触发回复',
     );
     expect(await s.run('cancel_task', { task: ' T2 ' }, by)).toBe('已取消任务 #a00002：说天气');
     // 已经取消的：旧编号照样认得出，照状态说

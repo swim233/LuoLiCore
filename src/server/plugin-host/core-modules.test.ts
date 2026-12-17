@@ -15,6 +15,7 @@ import { createTaskService } from '../tasks/service.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testService } from '../test-kit.js';
 import type { LiveEvent, LiveTask, MemoriesResponse, TasksResponse } from '../types.js';
+import type { PluginTaskInput } from '../../plugin-api.js';
 import { coreModuleNames, type CoreAccess, type TelegramAccess } from './core-modules.js';
 import { trialPlugins, type PluginTrial } from './trial.js';
 
@@ -699,6 +700,24 @@ describe('tasks', () => {
     const ref = daily.ok ? daily.task.ref : '';
     expect(await ctx().tasks.cancel(web, ref)).toMatchObject({ ok: true, task: { ref } });
     expect(await ctx().tasks.cancel(web, ref)).toEqual({ ok: false, error: '此任务已取消' });
+  });
+
+  it('插件建的任务只有触发回复：给了 mode 也不存，触发时的事件里没有自行决定的那一句', async () => {
+    const { ctx, service, advance, messages } = await setup();
+    const web = await service.storage.createConversation({ platform: 'web' });
+
+    const input = { action: '提醒大家喝水', kind: 'once', at: '2026-11-09 21:31', mode: 'decide' };
+    const created = await ctx().tasks.create(web, input as PluginTaskInput);
+    expect(created.ok).toBe(true);
+    const [stored] = await service.storage.listTasks({ conversationId: web });
+    expect(stored!.schedule).toStrictEqual({ kind: 'once', at: '2026-11-09T13:31:00.000Z' });
+
+    service.tasks!.start();
+    await advance(minute);
+    const [event] = await messages(web);
+    const text = event!.parts[0]!.type === 'text' ? event!.parts[0]!.text : '';
+    expect(text.split('\n')).toHaveLength(1);
+    expect(text).not.toContain('自行决定');
   });
 
   it('检查同任务工具：CLI 会话不能建、时间的写法、每个会话 20 个；不能建监听任务；别的会话的任务算不存在', async () => {

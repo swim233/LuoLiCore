@@ -20,10 +20,19 @@ import {
   triggerWords,
   type ServiceTitles,
 } from '../monitors/format.js';
+import { discardMarker } from '../monitors/rules.js';
 import { monitorInput, warningLines } from '../monitors/tools.js';
 import type { ServiceInfo } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
-import { describeSchedule, formatDue, formatShort, scheduleKinds, untilText } from './schedule.js';
+import {
+  describeSchedule,
+  formatDue,
+  formatShort,
+  modeOf,
+  scheduleKinds,
+  taskModes,
+  untilText,
+} from './schedule.js';
 import {
   maxActionChars,
   maxActiveTasks,
@@ -80,6 +89,15 @@ const resultRef = String.raw`(#[0-9a-f]{6}|t\d+)`;
 /** 结果里的下次触发（历史里旧的结果是「下次到点」）：取「11-21 08:30」 */
 const resultDue = /下次(?:到点|触发)：\d{4}-(\d{2}-\d{2} \d{2}:\d{2})/;
 
+/**
+ * 建任务的说明里讲处理方式的一行，接在「周期任务都要填 time」那一行后面（标记取 rules.ts 的那一处）。
+ * 装上了服务时末尾多 createModeMonitorTail
+ */
+const createModeLine = `- mode：定时任务的处理方式，可选，未填写时为 reply。reply 触发你回复一次，照 action 去做，回复一律发出；decide 触发你回复一次，由你判断是否值得告知，不值得时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。适用于「有货再告诉我」「下雨才提醒我」这类要求，判断标准写进 action，标记无需写进 action。`;
+
+/** 装上了服务时，建任务说明里处理方式那一行末尾多的一句 */
+const createModeMonitorTail = '监听任务的处理方式写在 monitor 里。';
+
 /** 建任务的说明里讲结果的那一句（倒数第二行）：一个服务都没装上时，只有定时任务 */
 const createResultLine =
   '结果给出任务的编号、下次触发的时间和周期，把时间和周期告诉要求创建任务的人。';
@@ -95,6 +113,7 @@ const createDescription = [
   '  - once：一次性，at 填触发的时刻，如 2026-11-10 09:00；不能是已过的时刻，最长为一年后。',
   '  - daily：每天；weekdays：每个工作日（周一到周五）；weekly：每周几，weekday 填 1–7（1 是周一，7 是周日）；monthly：每月几号，day 填 1–31，当月没有这一天时（如 31 号碰上 2 月）在当月的最后一天触发。',
   '  - 周期任务都要填 time（HH:mm），可选 until（YYYY-MM-DD，截止日期，含当天）。',
+  createModeLine,
   '- 本次回复由多人的消息共同触发时，用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字。',
   `- 每个会话最多 ${maxActiveTasks} 个进行中的任务；CLI 会话不能创建任务。修改任务时间或目的时请使用 update_task，不用取消再建。`,
   createResultLine,
@@ -123,6 +142,11 @@ const timeFields = {
 /** 装上了服务时 until 的说明：监听任务也能填（ADR-0015） */
 const monitorUntilText = '周期任务、监听任务可选：截止日期（含当天），格式 YYYY-MM-DD';
 
+const createModeInput = z
+  .enum(taskModes)
+  .optional()
+  .describe('定时任务的处理方式：reply 或 decide，未填写时为 reply');
+
 const actionInput = z
   .string()
   .describe(
@@ -139,6 +163,7 @@ const createInput = z.object({
   action: actionInput,
   kind: z.enum(scheduleKinds).describe(kindText),
   ...timeFields,
+  mode: createModeInput,
   requested_by: requestedByInput,
 });
 
@@ -150,6 +175,7 @@ const createMonitorInput = z.object({
     .describe(`${kindText}；monitor 监听任务（填写 monitor，时间相关的参数仅可选填 until）`),
   ...timeFields,
   until: z.string().optional().describe(monitorUntilText),
+  mode: createModeInput,
   monitor: monitorInput('task').optional(),
   requested_by: requestedByInput,
 });
@@ -163,6 +189,7 @@ function createTaskTool(
 ): ToolDefinition {
   const description = monitors
     ? createDescription
+        .replace(`\n${createModeLine}\n`, `\n${createModeLine}${createModeMonitorTail}\n`)
         .replace('\n- 每个会话最多', `\n${createMonitorLine}\n- 每个会话最多`)
         .replace(`\n${createResultLine}\n`, `\n${createMonitorResultLine}\n`)
     : createDescription;
@@ -189,6 +216,7 @@ function createTaskTool(
         weekday: input.weekday,
         day: input.day,
         until: input.until,
+        ...(input.mode === undefined ? {} : { mode: input.mode }),
         ...(input.monitor === undefined ? {} : { monitor: input.monitor }),
         requestedBy: input.requested_by,
         signal: ctx.abortSignal,
@@ -209,6 +237,7 @@ function createTaskTool(
         `已创建任务 ${formatRef(task.ref)}。`,
         `下次触发：${formatDue(new Date(task.nextDueAt!))}`,
         `周期：${describeSchedule(task.schedule, service().now())}`,
+        `处理方式：${modeText(modeOf(task.schedule))}`,
       ].join('\n');
     },
   });
@@ -319,16 +348,26 @@ function cancelTaskTool(service: () => Service): ToolDefinition {
   });
 }
 
+/**
+ * 改任务的说明里讲处理方式的一行（一个服务都没装上时）：说明里不提监听，同建任务的说明
+ */
+const updateModeLine = '- 修改处理方式：填 mode，写法同 create_task。';
+
+/** 装上了服务时换成这一行：多说监听任务的处理方式在哪里改 */
+const updateModeMonitorLine =
+  '- 修改处理方式：填 mode，写法同 create_task；监听任务的处理方式在 monitor 里修改。';
+
 const updateDescription = [
-  '此工具用于修改此会话中一个进行中的任务：修改任务内容、修改时间，或两者都改。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
+  '此工具用于修改此会话中一个进行中的任务：修改任务内容、时间或处理方式。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
   '- 仅修改任务内容：只填 action，时间和下次触发的时间不变。',
   '- 修改时间：时间整体替换，kind 必填，并填写该类型需要的参数，写法同 create_task（once 填 at；周期任务填 time，weekly 另填 weekday，monthly 另填 day，可选 until）；下次触发的时间从当前时刻重新计算。一次性任务和周期任务可以互相转换。',
-  '- 任务内容和时间至少修改一项。创建人、触发时引用的消息不变。',
+  updateModeLine,
+  '- 任务内容、时间和处理方式至少修改一项。创建人、触发时引用的消息不变。',
   '结果给出修改后的任务：编号、任务内容、下次触发的时间和周期，把任务内容、时间和周期告诉要求修改的人。',
   refOnlyForTools,
 ].join('\n');
 
-/** 装上了服务时，改任务的说明在「任务内容和时间至少修改一项」那一行前面多这一行 */
+/** 装上了服务时，改任务的说明在「任务内容、时间和处理方式至少修改一项」那一行前面多这一行 */
 const updateMonitorLine =
   '- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。';
 
@@ -345,6 +384,10 @@ const updateFields = {
     .optional()
     .describe(`修改时间时必填，不修改时间时无需填写。${kindText}`),
   ...timeFields,
+  mode: z
+    .enum(taskModes)
+    .optional()
+    .describe('修改后的处理方式（仅定时任务）：reply 或 decide，不修改时无需填写'),
 };
 
 const updateInput = z.object(updateFields);
@@ -368,10 +411,12 @@ function updateTaskTool(
   titles: ServiceTitles,
 ): ToolDefinition {
   const description = monitors
-    ? updateDescription.replace(
-        '\n- 任务内容和时间至少修改一项',
-        `\n${updateMonitorLine}\n- 任务内容和时间至少修改一项`,
-      )
+    ? updateDescription
+        .replace(`\n${updateModeLine}\n`, `\n${updateModeMonitorLine}\n`)
+        .replace(
+          '\n- 任务内容、时间和处理方式至少修改一项',
+          `\n${updateMonitorLine}\n- 任务内容、时间和处理方式至少修改一项`,
+        )
     : updateDescription;
   return defineTool({
     name: 'update_task',
@@ -408,6 +453,7 @@ function updateTaskTool(
         weekday: input.weekday,
         day: input.day,
         until: input.until,
+        ...(input.mode === undefined ? {} : { mode: input.mode }),
         ...(input.monitor === undefined ? {} : { monitor: input.monitor }),
         signal: ctx.abortSignal,
       });
@@ -433,12 +479,16 @@ function updateTaskTool(
         `任务内容：${task.action}`,
         `下次触发：${formatDue(new Date(task.nextDueAt!))}`,
         `周期：${describeSchedule(task.schedule, service().now())}`,
+        `处理方式：${modeText(modeOf(task.schedule))}`,
       ].join('\n');
     },
   });
 }
 
-/** 列出任务时的一行；监听任务写出盯的是什么、多久查一次、只要哪些、处理方式、截止日期、上次检查 */
+/**
+ * 列出任务时的一行；监听任务写出盯的是什么、多久查一次、只要哪些、处理方式、截止日期、上次检查。
+ * 定时任务自行决定时在下次触发后面多一项「自行决定」，触发回复的不写
+ */
 function taskLine(
   task: Task,
   now: Date,
@@ -453,7 +503,8 @@ function taskLine(
   }
   const next =
     task.nextDueAt === undefined ? '' : `，下次触发 ${formatDue(new Date(task.nextDueAt))}`;
-  return `${formatRef(task.ref)}：${task.action}（${describeSchedule(task.schedule, now)}${next}，${who}）`;
+  const mode = modeOf(task.schedule) === 'decide' ? `，${modeText('decide')}` : '';
+  return `${formatRef(task.ref)}：${task.action}（${describeSchedule(task.schedule, now)}${next}${mode}，${who}）`;
 }
 
 /**

@@ -242,6 +242,39 @@ describe('「自行决定」的描述与说法', () => {
     expect((await s.storage.getTask(1))!.schedule).toMatchObject({ monitor: { mode: 'decide' } });
   });
 
+  it('监听任务填了 mode（定时任务的处理方式）：建、改都以错误结束，不建、不改', async () => {
+    const s = await setup(answering('好的'));
+    const id = await s.observed.createConversation({ platform: 'web' });
+    const refused = async (name: string, input: unknown) =>
+      s.run(name, input, id).then(
+        () => {
+          throw new Error('应当以错误结束');
+        },
+        (error: unknown) => (error as Error).message,
+      );
+    const message = 'mode 仅用于定时任务；监听任务的处理方式写在 monitor 里。';
+
+    for (const mode of ['decide', 'reply']) {
+      expect(
+        await refused('create_task', {
+          action: '有新的就说一声',
+          kind: 'monitor',
+          mode,
+          monitor: description,
+        }),
+      ).toBe(message);
+    }
+    expect(await s.storage.listTasks()).toEqual([]);
+
+    await s.watch(id);
+    const before = await s.storage.getTask(1);
+    expect(await refused('update_task', { task: '#a00001', mode: 'reply' })).toBe(message);
+    expect(
+      await refused('update_task', { task: '#a00001', action: '有新的就提醒', mode: 'decide' }),
+    ).toBe(message);
+    expect(await s.storage.getTask(1)).toStrictEqual(before);
+  });
+
   it('字段表里 mode 的短说明列出 decide；约定的标记由元文档告诉她，工具参数里不写', async () => {
     const mode = monitorFields.find(({ name }) => name === 'mode')!;
     expect(mode.text).toContain('decide');

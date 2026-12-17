@@ -35,6 +35,11 @@ const limits = monitorLimits;
  */
 export const discardMarker = '[不回复]';
 
+/**
+ * 处理方式是自行决定的任务触发时，事件正文第一行后面的那一行。监听任务和定时任务共用这一处
+ */
+export const decideEventLine = `此任务的处理方式为自行决定：值得告知时照任务内容去做；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
+
 /** 标记后面可以去掉的一个字符：空白、句号、反引号、星号 */
 const trailing = /^[\s。.`*]$/u;
 

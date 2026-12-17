@@ -2114,7 +2114,7 @@ describe('截止日期', () => {
     await s.run('update_task', { task: '#a00001', action: '提醒交月报', until: null }, id);
     expect(await s.storage.getTask(1)).toMatchObject({ action: '提醒交月报', schedule: before });
     expect(await s.refused('update_task', { task: '#a00001', until: null }, id)).toBe(
-      '至少修改一项：填写新的 action，或者新的时间（kind 及其需要的参数）',
+      '至少修改一项：填写新的 action、新的时间（kind 及其需要的参数），或者新的 mode',
     );
   });
 
@@ -2215,7 +2215,7 @@ describe('截止日期', () => {
     );
     // 监听任务的修改规则只写在元文档「创建之后」一节，说明里指过去：那一节要在
     expect(full.update_task.description).toContain(
-      '\n- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。\n- 任务内容和时间至少修改一项',
+      '\n- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。\n- 任务内容、时间和处理方式至少修改一项',
     );
     expect(plain.update_task.description).not.toContain('创建之后');
     expect(await createMonitorDoc().read()).toContain('\n## 创建之后\n');

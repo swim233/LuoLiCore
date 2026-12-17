@@ -32,6 +32,7 @@ import {
   serviceTitles,
   type MatchSnapshot,
 } from '../monitors/format.js';
+import { decideEventLine } from '../monitors/rules.js';
 import { matches } from '../monitors/where.js';
 import type { TaskMonitor } from '../types.js';
 import { fetchFailureText, fetchItems, type Fetched } from '../monitors/trial.js';
@@ -41,11 +42,14 @@ import {
   describeSchedule,
   formatDue,
   formatShort,
+  modeOf,
   nextDue,
   scheduleFrom,
   untilFrom,
+  withMode,
   type ScheduleInput,
   type ScheduleKind,
+  type TaskMode,
 } from './schedule.js';
 
 /** 晚了不超过这么久算到点，再晚算错过（服务停着、电脑睡着的那段时间） */
@@ -76,8 +80,9 @@ export const systemClock: Clock = {
 /**
  * 到点的一个任务：前端据此在「此刻」标出。platformMessageId 是任务来源消息在平台上的 id
  * （Telegram 的回复引用它）；来源没有时没有。event：监听任务写的是哪种事件（monitor 查到了新的东西，
- * monitor-failed 连续查不到）；定时任务没有。decide：处理方式是自行决定的监听任务查到了新的东西（只在
- * event 为 monitor 时可能有）；一轮回复的触发全是这样的任务时，这一轮是「自行决定」的回复
+ * monitor-failed 连续查不到）；定时任务没有。decide：处理方式是自行决定的任务触发了：监听任务查到了新的
+ * 东西（event 为 monitor），或者定时任务到点（没有 event）；监听失败、插件写的事件不会有。一轮回复的触发
+ * 全是这样的任务时，这一轮是「自行决定」的回复
  */
 export type DueTask = {
   id: number;
@@ -129,6 +134,8 @@ export type TaskEntrance = {
 export type CreateTaskInput = Omit<ScheduleInput, 'kind'> & {
   kind: ScheduleKind | 'monitor';
   monitor?: unknown;
+  /** 定时任务的处理方式，不给时是触发回复；监听任务给了是错误（处理方式写在描述里） */
+  mode?: TaskMode;
   conversationId: string | undefined;
   triggers: readonly Trigger[];
   action: string;
@@ -162,6 +169,10 @@ export type UpdateTaskInput = Partial<Omit<ScheduleInput, 'kind' | 'until'>> & {
   conversationId: string | undefined;
   ref: string;
   action?: string;
+  /**
+   * 定时任务新的处理方式：不给时不变（换时间时也照旧保留）。监听任务给了是错误（处理方式在描述里改）
+   */
+  mode?: TaskMode;
   /** 监听任务：只写要改的字段，和原来的描述合起来再检查；null 是去掉这个字段 */
   monitor?: Readonly<Record<string, unknown>>;
   /** 改监听任务的来源时要真的查一次：工具的中止信号 */
@@ -170,6 +181,9 @@ export type UpdateTaskInput = Partial<Omit<ScheduleInput, 'kind' | 'until'>> & {
 
 /** 时间的几项：改任务时给了其中任何一项，就是要换时间 */
 const scheduleKeys = ['kind', 'at', 'time', 'weekday', 'day', 'until'] as const;
+
+/** 建、改监听任务时填了 mode */
+const modeOnMonitor = 'mode 仅用于定时任务；监听任务的处理方式写在 monitor 里。';
 
 type Failure = { ok: false; error: string };
 const fail = (error: string): Failure => ({ ok: false, error });
@@ -411,6 +425,7 @@ export function createTaskService({
           ref: formatRef(task.ref),
           action: task.action,
           ...(platformMessageId === undefined ? {} : { platformMessageId }),
+          ...(modeOf(task.schedule) === 'decide' ? { decide: true as const } : {}),
         });
       }
       const next = task.schedule.kind === 'once' ? undefined : nextDue(task.schedule, now);
@@ -589,12 +604,20 @@ export function createTaskService({
         const task = await storage.createTask({
           conversationId,
           action: action.text,
-          schedule: timing.schedule,
+          schedule: withMode(timing.schedule, input.mode ?? 'reply'),
           source: source.trigger,
           nextDueAt: timing.next.toISOString(),
           createdAt: clock.now().toISOString(),
         });
-        logger.info({ taskId: task.id, conversationId, kind: task.schedule.kind }, 'task.created');
+        logger.info(
+          {
+            taskId: task.id,
+            conversationId,
+            kind: task.schedule.kind,
+            mode: modeOf(task.schedule),
+          },
+          'task.created',
+        );
         rearm();
         return { ok: true, task };
       });
@@ -602,7 +625,8 @@ export function createTaskService({
 
     /**
      * 插件建定时任务（ADR-0030，ctx.tasks）：会话、做什么、时间、限额的检查同 create（CLI 会话不能建），只是没有
-     * 触发的人：记作由这个插件创建（plugin；source 的发言人写插件名，消息 id 为空）。不建监听任务。
+     * 触发的人：记作由这个插件创建（plugin；source 的发言人写插件名，消息 id 为空）。不建监听任务；处理方式只有
+     * 触发回复（不存 mode，插件给了别的字段也不看）。
      * 另照到点的规矩先问前端收不收（移出白名单的群不收）；开始盯着到点以后（前端都起来了），这个平台没有到点的入口
      * （没启动的 Telegram、没开网页服务时的网页会话）也不建：建了也触发不了。启动过程中（插件的 apply 里）前端还没
      * 起来，到点入口和白名单都不查：问收不收的那一步本身就回「收」（没登记入口的平台算收）。这样建下的任务到点时照
@@ -731,8 +755,9 @@ export function createTaskService({
     /**
      * 工具改任务：只能改这个会话进行中的任务（找的规矩同 cancelIn，见 findIn）。只给 action
      * 时只换「做什么」，下次到点不变；给了时间的任何一项时整个时间换成新的，照建任务的规则检查，
-     * 下次到点从现在重新算。谁让建的、来源消息、到点次数不变。改完定时器重排。
-     * 监听任务另走 updateMonitor；定时任务和监听任务不能互相改
+     * 下次到点从现在重新算。处理方式（mode）给了就换（reply 是去掉自行决定），只给它也算一次修改；
+     * 没给时照旧，换时间（一次性和周期的互相转换也一样）时保留。谁让建的、来源消息、到点次数不变。
+     * 改完定时器重排。监听任务另走 updateMonitor；定时任务和监听任务不能互相改
      */
     async update(input: UpdateTaskInput): Promise<Created | Failure> {
       // 先看一眼是哪种任务（改定时任务的检查都在那一串里重做一遍）
@@ -750,8 +775,11 @@ export function createTaskService({
         }
         const action = input.action?.trim();
         const timed = scheduleKeys.some((key) => given(input[key]));
-        if (!action && !timed) {
-          return fail('至少修改一项：填写新的 action，或者新的时间（kind 及其需要的参数）');
+        const mode = given(input.mode) ? input.mode : undefined;
+        if (!action && !timed && !mode) {
+          return fail(
+            '至少修改一项：填写新的 action、新的时间（kind 及其需要的参数），或者新的 mode',
+          );
         }
         const changes: TaskChanges = {};
         if (action) {
@@ -769,11 +797,15 @@ export function createTaskService({
             clock.now(),
           );
           if (!timing.ok) return timing;
-          changes.schedule = timing.schedule;
+          // 处理方式照旧，除非这次也给了
+          changes.schedule = withMode(timing.schedule, mode ?? modeOf(task.schedule));
           changes.nextDueAt = timing.next.toISOString();
+        } else if (mode && task.schedule.kind !== 'monitor') {
+          // 只换处理方式：时间原样，下次到点不变
+          changes.schedule = withMode(task.schedule, mode);
         }
         const updated = await storage.updateTask(task.id, changes);
-        logUpdated(updated, changes);
+        logUpdated(updated, changes, mode);
         rearm();
         return { ok: true, task: updated };
       });
@@ -964,14 +996,17 @@ export function createTaskService({
     return { ok: true, task };
   }
 
-  /** 改任务的日志：只记改了哪几样（和新时间的种类），不记「做什么」、不记描述 */
-  function logUpdated(task: Task, changes: TaskChanges): void {
+  /**
+   * 改任务的日志：只记改了哪几样（和新时间的种类、这次给的处理方式），不记「做什么」、不记描述
+   */
+  function logUpdated(task: Task, changes: TaskChanges, mode?: TaskMode): void {
     logger.info(
       {
         taskId: task.id,
         conversationId: task.conversationId,
         changed: Object.keys(changes).filter((key) => key !== 'nextDueAt'),
         ...(changes.schedule ? { kind: changes.schedule.kind } : {}),
+        ...(mode === undefined ? {} : { mode }),
       },
       'task.updated',
     );
@@ -1012,6 +1047,7 @@ export function createTaskService({
         `监听任务无需填写时间相关的参数（${extra.join('、')}）：监听间隔填在 monitor 的 interval_minutes 里`,
       );
     }
+    if (given(input.mode)) return fail(modeOnMonitor);
     // 截止日期（ADR-0015）：写法、检查同周期任务的 until
     const until = given(input.until) ? untilFrom(input.until!, clock.now()) : undefined;
     if (until && !until.ok) return until;
@@ -1070,6 +1106,7 @@ export function createTaskService({
         '此任务为监听任务，不能改为定时任务，也无需填写时间相关的参数（监听间隔填在 monitor 的 interval_minutes 里）；需要定时任务时，取消此任务后另行创建',
       );
     }
+    if (given(input.mode)) return fail(modeOnMonitor);
     const action = input.action?.trim();
     const patch = input.monitor;
     const patched = patch !== undefined && Object.keys(patch).length > 0;
@@ -1297,13 +1334,17 @@ function clause(text: string): string {
   return text.replace(/[。.！!？?；;，,\s]+$/u, '');
 }
 
-/** 到点的事件：做什么、谁什么时候让建的、是一次性的还是周期的 */
+/**
+ * 到点的事件：做什么、谁什么时候让建的、是一次性的还是周期的。处理方式是自行决定时多第二行，和监听
+ * 「自行决定」的事件那一行相同（decideEventLine）
+ */
 export function dueText(task: Task, now: Date): string {
   const kind =
     task.schedule.kind === 'once'
       ? '一次性任务'
       : `周期任务（${describeSchedule(task.schedule, now)}）`;
-  return `任务触发：${clause(task.action)}。由${creatorOf(task)}于 ${formatShort(new Date(task.createdAt))} 创建，${kind}。`;
+  const head = `任务触发：${clause(task.action)}。由${creatorOf(task)}于 ${formatShort(new Date(task.createdAt))} 创建，${kind}。`;
+  return modeOf(task.schedule) === 'decide' ? `${head}\n${decideEventLine}` : head;
 }
 
 /**

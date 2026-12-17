@@ -154,6 +154,28 @@ function isoWeekday(date: Date): number {
 /** 按时间到点的任务（一次性的、周期的）；监听任务没有约好的时刻 */
 export type TimedSchedule = Exclude<TaskSchedule, { kind: 'monitor' }>;
 
+/**
+ * 定时任务的处理方式（工具的 mode）：reply 触发回复（回复一律发出），decide 自行决定（回了约定的标记时
+ * 不发出、不写入，同「自行决定」的监听任务）
+ */
+export const taskModes = ['reply', 'decide'] as const;
+export type TaskMode = (typeof taskModes)[number];
+
+/**
+ * 定时任务存着的处理方式：只在自行决定时存 mode，没有时是触发回复（库里以前的任务都没有）。监听任务的
+ * 处理方式写在描述里，不看这里，一律当 reply
+ */
+export function modeOf(schedule: TaskSchedule): TaskMode {
+  return schedule.kind !== 'monitor' && schedule.mode === 'decide' ? 'decide' : 'reply';
+}
+
+/** 定时任务换上处理方式：decide 时写上 mode，reply 时去掉 */
+export function withMode(schedule: TimedSchedule, mode: TaskMode): TimedSchedule {
+  const copy = { ...schedule };
+  delete copy.mode;
+  return mode === 'decide' ? { ...copy, mode: 'decide' } : copy;
+}
+
 /** 周期任务在这一天（本地日期）到不到点 */
 function onDay(schedule: Exclude<TimedSchedule, { kind: 'once' }>, day: Date): boolean {
   switch (schedule.kind) {
@@ -240,12 +262,13 @@ export function describeSchedule(schedule: TaskSchedule, now: Date): string {
 
 /**
  * 建任务工具给的时间换成要存的 schedule，连同第一次到点。组合不对、超出范围、at 带的星期和日期对不上、
- * 时刻已经过了、晚于一年后、截止日期已经过了时，error 说明哪里不对（给模型看）
+ * 时刻已经过了、晚于一年后、截止日期已经过了时，error 说明哪里不对（给模型看）。处理方式不在这里，
+ * 由调用方另外换上（withMode）
  */
 export function scheduleFrom(
   input: ScheduleInput,
   now: Date,
-): { ok: true; schedule: TaskSchedule; next: Date } | { ok: false; error: string } {
+): { ok: true; schedule: TimedSchedule; next: Date } | { ok: false; error: string } {
   const fail = (error: string) => ({ ok: false as const, error });
   const given = (value: string | number | undefined) => value !== undefined && value !== '';
   const nowText = `当前时间 ${formatDue(now)}`;
@@ -294,7 +317,7 @@ export function scheduleFrom(
   }
   const limit = until === undefined ? {} : { until };
 
-  let schedule: TaskSchedule;
+  let schedule: TimedSchedule;
   switch (input.kind) {
     case 'daily':
     case 'weekdays':

@@ -13,7 +13,7 @@ export function isoTime(value: string): string {
 
 /**
  * 要存的 schedule：经过一次 JSON（与 SQLite 存的相同），已知种类里的时刻（一次性的 at、
- * 周期的 until）换成 isoTime 的写法；time、weekday、day 与不认识的种类原样
+ * 周期的 until）换成 isoTime 的写法；time、weekday、day、mode 与不认识的种类原样
  */
 export function normalizeSchedule(schedule: TaskSchedule): TaskSchedule {
   const copy = JSON.parse(JSON.stringify(schedule)) as TaskSchedule;

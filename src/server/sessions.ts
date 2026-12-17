@@ -69,9 +69,10 @@ export type SessionOptions = {
 export type SessionReplyOptions = ReplyOptions & { tasks?: readonly LiveTask[] };
 
 /**
- * 这一轮是不是「自行决定」的回复（ADR-0014）：触发全是处理方式为自行决定的监听任务查到了新的
- * （tasks 都带 decide），没有人的触发（triggers 是空的）。混着别的触发（有人找她、定时任务、
- * reply 的监听任务、监听失败）时照普通回复处理。Telegram 前端照同样的规则决定攒着发
+ * 这一轮是不是「自行决定」的回复（ADR-0014）：触发全是处理方式为自行决定的任务（监听任务查到了新的，
+ * 或者定时任务到点；tasks 都带 decide），没有人的触发（triggers 是空的）。混着别的触发（有人找她、
+ * 触发回复的定时任务或监听任务、监听失败、插件写的事件）时照普通回复处理。Telegram 前端照同样的规则
+ * 决定攒着发
  */
 export function decideRound(
   tasks: readonly { decide?: true }[] | undefined,

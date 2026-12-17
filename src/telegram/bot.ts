@@ -112,7 +112,7 @@ export type FileDelivery = {
 /**
  * 任务到点触发的回复带上的任务：「此刻」据此标出是哪个任务到点。event：监听任务写的是哪种事件
  * （monitor 查到了新的东西，monitor-failed 连续查不到）；定时任务没有。decide：处理方式是自行决定的
- * 监听任务查到了新的（见 decideRound）
+ * 任务触发了：监听任务查到了新的，或者定时任务到点（见 decideRound）
  */
 export type RoundTask = {
   id: number;

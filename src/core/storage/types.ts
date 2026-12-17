@@ -297,17 +297,19 @@ export type StoredConversation = ConversationInfo & { platform: string };
  * 一次性的是一个时刻（ISO，UTC）；周期的是种类加时刻 time（`HH:mm`，按服务器所在时区），
  * 每周的加星期几 weekday（1 是周一，7 是周日），每月的加几号 day（1–31）；
  * until 是截止的时刻（ISO，UTC），下一次到点晚于它就算完成，不给时不截止。
+ * 一次性的、周期的可以带 mode：处理方式，只在自行决定时写 decide，没有时是触发回复；核心不解读，
+ * 由洛璃服务处理。
  * 新建时 at、until 换成 toISOString 的写法，其余原样。
  * monitor 是监听任务（ADR-0014）：没有约好的时刻（也就没有下次到点），带着洛璃写的一份描述
  * （monitor），核心只当它是数据，不解读里面的字段，校验和定时去查都在洛璃服务里；可以带 until
- * （截止的时刻，写法同周期的，ADR-0015），过了就结束，也由洛璃服务处理
+ * （截止的时刻，写法同周期的，ADR-0015），过了就结束，也由洛璃服务处理。监听任务的处理方式写在描述里
  */
 export type TaskSchedule =
-  | { kind: 'once'; at: string }
-  | { kind: 'daily'; time: string; until?: string }
-  | { kind: 'weekdays'; time: string; until?: string }
-  | { kind: 'weekly'; weekday: number; time: string; until?: string }
-  | { kind: 'monthly'; day: number; time: string; until?: string }
+  | { kind: 'once'; at: string; mode?: 'decide' }
+  | { kind: 'daily'; time: string; until?: string; mode?: 'decide' }
+  | { kind: 'weekdays'; time: string; until?: string; mode?: 'decide' }
+  | { kind: 'weekly'; weekday: number; time: string; until?: string; mode?: 'decide' }
+  | { kind: 'monthly'; day: number; time: string; until?: string; mode?: 'decide' }
   | { kind: 'monitor'; monitor: Readonly<Record<string, unknown>>; until?: string };
 
 /** active：进行中；done：已完成（一次性的到点了，周期的过了截止）；cancelled：已取消（不删） */
