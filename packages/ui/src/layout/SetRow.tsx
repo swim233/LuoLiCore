@@ -7,7 +7,7 @@ export interface SetRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title
   name: ReactNode;
   /** 名称下面的说明（12、第三档） */
   desc?: ReactNode;
-  /** 在这里改过：名称后面一个 6 像素的强调色点 */
+  /** 在这里改过：名称后面一个 6 像素的状态色点 */
   changed?: boolean;
   /** 选中（右栏正在看这一项）：强调色 15% 的实底，上下的线不出 */
   selected?: boolean;
