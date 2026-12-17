@@ -59,12 +59,13 @@ const calls = (...list: Array<{ tool?: string; input: unknown }>): StreamPart[] 
 /** 调一次查看原图 */
 const view = (...ids: string[]) => calls({ input: { ids } });
 
-/** 依次回应每次请求（错误就抛出），用完了回答「好」 */
+/** 依次回应每次请求（错误就抛出），用完了回答「好」；写描述的请求（最多输出 1000 token）另外回答「图的描述」 */
 function scripted(...steps: Array<StreamPart[] | Error>): MockLanguageModelV4 {
   let index = 0;
   return new MockLanguageModelV4({
-    doStream: async () => {
-      const step = steps[index++] ?? answer('好');
+    doStream: async (options) => {
+      const step =
+        options.maxOutputTokens === 1000 ? answer('图的描述') : (steps[index++] ?? answer('好'));
       if (step instanceof Error) throw step;
       return {
         stream: new ReadableStream<StreamPart>({
@@ -158,7 +159,7 @@ function defaultSettings() {
 
 /**
  * 照服务的装配：查看原图接在最后（extra 是排在它前面的工具）。settings 时照服务的接法有设置（默认值；回复类的设置
- * 经设置来源），装上记忆的三个工具。建好一个网页会话；append 记一条带图的消息，round 记一句话并回复（触发的是
+ * 经设置来源），装上记忆的三个工具；captions 时有描述的队列（写描述也用 model）。建好一个网页会话；append 记一条带图的消息，round 记一句话并回复（触发的是
  * 这句话）
  */
 async function setup(
@@ -166,12 +167,14 @@ async function setup(
   {
     extra = [],
     settings = false,
-  }: { extra?: Parameters<typeof installTools>[0]; settings?: boolean } = {},
+    captions = false,
+  }: { extra?: Parameters<typeof installTools>[0]; settings?: boolean; captions?: boolean } = {},
 ) {
   const fileStore = createMemoryFileStore();
   const service = await testService({
     model,
     fileStore,
+    captions,
     originalImages: true,
     tools: installTools(extra, {}).tools,
     ...(settings ? { memoryTools: true, settings: { current: defaultSettings() } } : {}),
@@ -326,6 +329,24 @@ describe('取回原图', () => {
         ].join('\n'),
       },
     ]);
+  });
+});
+
+describe('被回复的图', () => {
+  it('记下的被回复的图（库里没有、现下载的）算本会话里出现过的图', async () => {
+    const old = png(5);
+    const model = scripted(view(refOf(old)), answer('看到了'));
+    const { open, round } = await setup(model, { captions: true });
+    await (
+      await open()
+    ).append({
+      author: alice,
+      text: '这张是哪',
+      replyTo: { name: 'Bob', text: '[图片]', platformMessageId: '99' },
+      downloadReplied: async () => [old],
+    });
+
+    expect(resultsOf(await round())).toEqual([`已附上 1 张原图：${refOf(old)}`]);
   });
 });
 

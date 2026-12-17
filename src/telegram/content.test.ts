@@ -8,6 +8,7 @@ import {
   toAppendInput,
   type ImageRef,
 } from './content.js';
+import type { NewFile } from '../core/index.js';
 import { imageBytes, tagOf } from './fake-api.js';
 import { plainWithFooter, usageFooter } from './footer.js';
 import { markdownBlocks } from './markdown.js';
@@ -321,7 +322,7 @@ describe('Telegram 消息转成核心的输入', () => {
     ]);
   });
 
-  it('相册合成一条：附件按原顺序，说明文字取有说明的那一条，发言人、时间与消息 id 取第一条', async () => {
+  it('相册合成一条：附件按原顺序，说明文字取有说明的那一条，发言人、时间与消息 id 取第一条；每张图记下来自哪一条', async () => {
     const { options } = downloader({ types: { p2: 'image/png' } });
     const album = [
       message({ message_id: 31, date: 1793340120, photo: [photo('p1', 800, 600)] }),
@@ -343,11 +344,16 @@ describe('Telegram 消息转成核心的输入', () => {
       createdAt: new Date(1793340120 * 1000).toISOString(),
       platformMessageId: '31',
     });
-    expect(input?.files?.map((file) => [file.mediaType, tagOf(file.data)])).toEqual([
-      ['image/jpeg', 'p1'],
-      ['image/png', 'p2'],
-      ['image/jpeg', 'p3'],
+    expect(
+      input?.files?.map((file) => [file.mediaType, tagOf(file.data), file.platformMessageId]),
+    ).toEqual([
+      ['image/jpeg', 'p1', '31'],
+      ['image/png', 'p2', '32'],
+      ['image/jpeg', 'p3', '34'],
     ]);
+    // 不是相册的不记
+    const single = await toAppendInput([message({ photo: [photo('p1', 800, 600)] })], options);
+    expect(single?.files?.[0]).not.toHaveProperty('platformMessageId');
   });
 
   it('相册的几张图片同时下载：3 张各要 300 毫秒，一共不到 600 毫秒；附件、占位照原来的顺序（先下完的不排到前面）', async () => {
@@ -749,6 +755,78 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         '看看**这个**\n\n[图片] 说明',
       );
       expect(downloads).toEqual([]);
+    });
+
+    it('现下载被回复的图（核心找不到那条时才调用）：别人的照片（长边不超过 1280 的那一档）、静态贴纸（带 emoji）有；调用时才下载，失败、不是图片时给空的', async () => {
+      const loader = downloader({
+        failing: ['broken'],
+        types: { fake: new Uint8Array([1, 2]), laugh: 'image/webp', plain: 'image/webp' },
+      });
+      const withLoader = (raw: TelegramRaw) =>
+        toAppendInput([raw], { ...loader.options, bot: { id: '999' } });
+      const viaPhoto = await withLoader(
+        replying({
+          from: bob,
+          photo: [photo('small', 90, 68), photo('big', 2560, 1920), photo('mid', 1280, 960)],
+        }),
+      );
+      const viaSticker = await withLoader(
+        replying({ from: bob, sticker: { file_id: 'laugh', emoji: '😂' } as never }),
+      );
+      const plainSticker = await withLoader(
+        replying({ from: bob, sticker: { file_id: 'plain' } as never }),
+      );
+      expect(loader.downloads).toEqual([]);
+
+      const photoFiles = await viaPhoto!.downloadReplied!();
+      expect(photoFiles.map((file) => [file.mediaType, tagOf((file as NewFile).data)])).toEqual([
+        ['image/jpeg', 'mid'],
+      ]);
+      expect(photoFiles[0]).not.toHaveProperty('sticker');
+      const stickerFiles = await viaSticker!.downloadReplied!();
+      expect(stickerFiles.map((file) => [file.mediaType, file.sticker])).toEqual([
+        ['image/webp', { emoji: '😂' }],
+      ]);
+      expect((await plainSticker!.downloadReplied!())[0]?.sticker).toEqual({});
+      expect(loader.downloads).toEqual(['mid', 'laugh', 'plain']);
+
+      // 下载失败、下载到的不是图片：给空的，照收图片报告
+      const failed = await withLoader(replying({ from: bob, photo: [photo('broken', 80, 60)] }));
+      const fake = await withLoader(replying({ from: bob, photo: [photo('fake', 80, 60)] }));
+      expect(await failed!.downloadReplied!()).toEqual([]);
+      expect(await fake!.downloadReplied!()).toEqual([]);
+      expect(loader.failures.map((image) => image.fileId)).toEqual(['broken']);
+      expect(loader.rejected.map(({ image }) => image.fileId)).toEqual(['fake']);
+    });
+
+    it('现下载被回复的图：洛璃自己的、外部回复、文字、语音、动的贴纸、图片文件、富文本消息没有', async () => {
+      const without = [
+        replying({ from: botUser, photo: [photo('own', 80, 60)] }),
+        replying({ from: bob, text: '文字' }),
+        replying({ from: bob, voice: { file_id: 'v', duration: 3 } as never }),
+        replying({
+          from: bob,
+          sticker: { file_id: 'anim', emoji: '😀', is_animated: true } as never,
+        }),
+        replying({ from: bob, document: { file_id: 'd', mime_type: 'image/png' } as never }),
+        replying({
+          from: bob,
+          rich_message: { blocks: [{ type: 'photo', photo: [photo('rp', 800, 600)] }] },
+        } as unknown as Partial<TelegramRaw>),
+        message({
+          text: '别处的',
+          external_reply: {
+            origin: { type: 'user', date, sender_user: bob },
+            chat: otherGroup,
+            photo: [photo('ext', 80, 60)],
+          },
+        } as Partial<TelegramRaw>),
+      ];
+      for (const raw of without) {
+        const result = await input(raw);
+        expect(result?.replyTo).toBeDefined();
+        expect(result).not.toHaveProperty('downloadReplied');
+      }
     });
 
     it('被回复的是洛璃自己的消息：标成助手自己的（名字、id 照样记下）', async () => {

@@ -56,7 +56,9 @@ export {
 } from './files.js';
 export { imageSize, type ImageSize } from './image-size.js';
 export { silentLogger, type Logger } from './logger.js';
+export { imageMark } from './message.js';
 export type {
+  AlbumImage,
   Author,
   ConversationEvent,
   ForwardOrigin,
@@ -64,6 +66,7 @@ export type {
   MessageChunk,
   MessageData,
   MessageMetadata,
+  ReplyImage,
   ReplyTarget,
   StickerMark,
   Trigger,

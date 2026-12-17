@@ -15,13 +15,15 @@ import {
 import { trackAttempts } from './attempts.js';
 import {
   describeImages,
+  describeReply,
   originalsOf,
+  repliesOf,
   storedView,
   viewImages,
   type ImageView,
   type ViewedImages,
 } from './caption-view.js';
-import { captionImagesOf, type Captioner, type CaptionTarget } from './captions.js';
+import { captionImagesOf, replyImagesOf, type Captioner, type CaptionTarget } from './captions.js';
 import {
   estimateTokens,
   messageCharsByKind,
@@ -51,12 +53,14 @@ import {
 import { silentLogger, type Logger } from './logger.js';
 import { addUsage, combineSteps, toCallTokens, toUsage } from './model.js';
 import type {
+  AlbumImage,
   Author,
   ConversationEvent,
   ForwardOrigin,
   Message,
   MessageChunk,
   MessageMetadata,
+  ReplyImage,
   ReplyTarget,
   StickerMark,
   Trigger,
@@ -72,6 +76,7 @@ import {
   type SummaryScope,
 } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
+import { findRepliedImages } from './replied.js';
 import {
   createSegmenter,
   segmentDefaults,
@@ -199,13 +204,25 @@ export type AppendInput = {
   forward?: ForwardOrigin;
   /**
    * 回复了某条消息：被回复的那一条，存进 metadata（ADR-0020）。内容（text）存的时候整理成一行、
-   * 最多 100 个字，见 ReplyTarget
+   * 最多 100 个字，见 ReplyTarget。images 由核心记下（开着图片的描述时，见 ReplyTarget），给了也不用
    */
-  replyTo?: ReplyTarget;
+  replyTo?: Omit<ReplyTarget, 'images'>;
+  /**
+   * 被回复的那条在会话里找不到时（如加入以前的消息），取它的图（平台现下载；下载失败的不给，不抛错）。开着图片的
+   * 描述、被回复的不是助手自己的消息、不是外部回复、记了平台消息 id 时核心才调用，取到的存进文件存储，记进
+   * ReplyTarget 的 images，放进描述的队列。没有时不取
+   */
+  downloadReplied?: () => Promise<AppendFile[]>;
 };
 
-/** 用户消息附带的一张图（见 AppendInput 的 files）：sticker 标明它是贴纸，连同贴纸自带的 emoji（可以没有） */
-export type AppendFile = (NewFile | FileRef) & { sticker?: { emoji?: string } };
+/**
+ * 用户消息附带的一张图（见 AppendInput 的 files）：sticker 标明它是贴纸，连同贴纸自带的 emoji（可以没有）；
+ * platformMessageId 是几条平台消息合成一条时（Telegram 的相册）它来自哪一条，记进 metadata 的 albumImages
+ */
+export type AppendFile = (NewFile | FileRef) & {
+  sticker?: { emoji?: string };
+  platformMessageId?: string;
+};
 
 /** 一条事件：由洛璃服务写，正文原样放进 `<event>` 标签（照样转义） */
 export type EventInput = {
@@ -590,7 +607,8 @@ export function createConversation({
    * 图片换成 data URL，工具结果里的图片与当次回复一样以图片部件交出。读不到的图片换成文字，
    * 记一条 warn（只记地址）；
    * 呈现函数出错时按默认处理，记一条 warn（只记工具名与错误类型；同一个调用在这个会话对象里只记一次）。
-   * 给了 view（开着图片的描述时）：图照它换成描述（见 describeImages），这一次给原图的按消息 id 记进 sent
+   * 给了 view（开着图片的描述时）：图照它换成描述（见 describeImages），被回复的那条不在当前段里时 reply_text 里的图
+   * 也换（见 describeReply），这一次给原图的按消息 id 记进 sent
    */
   async function toModelMessages(
     history: Message[],
@@ -606,7 +624,11 @@ export function createConversation({
     const messages = await convertToModelMessages(
       await Promise.all(
         history.map((message) => {
-          const shown = presented(message, logFields, settings);
+          const shown = presented(
+            view ? describeReply(message, view) : message,
+            logFields,
+            settings,
+          );
           return inlineFiles(
             view ? describeImages(shown, view, onOriginal) : shown,
             fileStore,
@@ -659,6 +681,7 @@ export function createConversation({
       captions: captioner,
       history: history.map((message) => presented(message, logFields, settings)),
       originals: originalsOf(history, triggers),
+      replies: repliesOf(history),
       target: captionTarget,
       ...(abortSignal ? { signal: abortSignal } : {}),
     });
@@ -1412,8 +1435,8 @@ export function createConversation({
       system,
       history: [
         ...history.slice(0, index).map((message) => {
-          const shown = presented(message, logFields, settings);
-          return view ? describeImages(shown, view) : shown;
+          if (!view) return presented(message, logFields, settings);
+          return describeImages(presented(describeReply(message, view), logFields, settings), view);
         }),
         earlierSteps,
       ],
@@ -1477,8 +1500,10 @@ export function createConversation({
     // 下一次回复的前缀里各部分的字数：当前段的全部消息照回复时的呈现
     const { persona, summary } = systemParts(texts, segment, format, captioner !== undefined);
     const split = history.map((message) => {
-      const shown = presented(message, logFields, settings);
-      return messageCharsByKind(view ? describeImages(shown, view) : shown);
+      if (!view) return messageCharsByKind(presented(message, logFields, settings));
+      return messageCharsByKind(
+        describeImages(presented(describeReply(message, view), logFields, settings), view),
+      );
     });
     const chars = {
       persona: persona.length,
@@ -1512,7 +1537,40 @@ export function createConversation({
     };
   }
 
-  /** 一条用户消息。先存文件，再写消息：消息里的地址总能找到文件。已经存好的直接用它的地址 */
+  /**
+   * 回复了某条消息时记下被回复的图（ReplyTarget 的 images）。只在开着图片的描述、被回复的不是助手自己的消息、不是
+   * 外部回复、记了平台消息 id 时：先在这个会话里找存下的那条（相册只取被回复的那一张，见 findRepliedImages）；找不到
+   * 时由平台现取（download），存进文件存储。别的情况不记；出错时记一行 warn，不记，消息照常写
+   */
+  async function repliedImages(
+    target: Omit<ReplyTarget, 'images'>,
+    download: (() => Promise<AppendFile[]>) | undefined,
+  ): Promise<ReplyImage[]> {
+    const id = target.platformMessageId;
+    if (!describing() || target.assistant || target.external || id === undefined) return [];
+    try {
+      const found = await findRepliedImages(store, id);
+      if (found) return found;
+      if (!download) return [];
+      const images: ReplyImage[] = [];
+      for (const file of await download()) {
+        if (!('url' in file)) assertImage(file);
+        const url = 'url' in file ? file.url : await fileStore.save(file);
+        const emoji = stickerEmoji(file);
+        images.push({ url, ...(emoji === undefined ? {} : { sticker: emoji ? { emoji } : {} }) });
+      }
+      logger.info({ conversationId, images: images.length }, 'replied.downloaded');
+      return images;
+    } catch (error) {
+      logger.warn({ conversationId, error: summarizeError(error) }, 'replied.failed');
+      return [];
+    }
+  }
+
+  /**
+   * 一条用户消息。先存文件，再写消息：消息里的地址总能找到文件。已经存好的直接用它的地址。回复了某条消息时记下
+   * 被回复的图（见 repliedImages）
+   */
   async function userMessage({
     author,
     text,
@@ -1521,6 +1579,7 @@ export function createConversation({
     platformMessageId,
     forward,
     replyTo,
+    downloadReplied,
   }: AppendInput): Promise<Message> {
     // 只收图片：文件存储也收别的类型，用户消息里的文件照旧只能是图片（不是时报错，说明同文件存储）
     const urls = await Promise.all(
@@ -1532,10 +1591,16 @@ export function createConversation({
     );
     // 平台标明的贴纸：按地址记下，连同贴纸自带的 emoji
     const stickers = files.flatMap((file, index): StickerMark[] => {
-      if (!file.sticker) return [];
-      const emoji = typeof file.sticker.emoji === 'string' ? file.sticker.emoji.trim() : '';
-      return [{ url: urls[index]!, ...(emoji ? { emoji } : {}) }];
+      const emoji = stickerEmoji(file);
+      return emoji === undefined ? [] : [{ url: urls[index]!, ...(emoji ? { emoji } : {}) }];
     });
+    // 相册：每张图来自哪一条平台消息
+    const albumImages = files.flatMap((file, index): AlbumImage[] =>
+      typeof file.platformMessageId === 'string'
+        ? [{ url: urls[index]!, platformMessageId: file.platformMessageId }]
+        : [],
+    );
+    const replyImages = replyTo && (await repliedImages(replyTo, downloadReplied));
     return {
       id: generateId(),
       role: 'user',
@@ -1544,8 +1609,16 @@ export function createConversation({
         createdAt: createdAt ?? new Date().toISOString(),
         ...(platformMessageId === undefined ? {} : { platformMessageId }),
         ...(forward === undefined ? {} : { forward: tidyUsername({ ...forward }) }),
-        ...(replyTo === undefined ? {} : { replyTo: tidyUsername(tidyReplyTarget(replyTo)) }),
+        ...(replyTo === undefined
+          ? {}
+          : {
+              replyTo: {
+                ...tidyUsername(tidyReplyTarget(replyTo)),
+                ...(replyImages && replyImages.length > 0 ? { images: replyImages } : {}),
+              },
+            }),
         ...(stickers.length > 0 ? { stickers } : {}),
+        ...(albumImages.length > 0 ? { albumImages } : {}),
       },
       parts: [
         // 有图片时文字可以省略；只有文字时照旧（空文字也写一个 text part）
@@ -1589,9 +1662,9 @@ export function createConversation({
       await segmenter.checkIdle(createdAt === undefined ? undefined : Date.parse(createdAt));
       await store.add(message);
       segmenter.wrote();
-      // 消息里的图放进描述的队列，不等
+      // 消息里的图、记下的被回复的图放进描述的队列，不等
       if (captions) {
-        const images = captionImagesOf(message);
+        const images = [...replyImagesOf(message), ...captionImagesOf(message)];
         if (images.length > 0) captions.request(images, captionTarget);
       }
       return message;
@@ -2302,6 +2375,12 @@ function hasText(message: Message): boolean {
   return message.parts.some((part) => part.type === 'text' && part.text.trim() !== '');
 }
 
+/** 平台标明是贴纸时它自带的 emoji（去掉首尾空白，没有时是空字符串）；不是贴纸时为 undefined */
+function stickerEmoji(file: AppendFile): string | undefined {
+  if (!file.sticker) return undefined;
+  return typeof file.sticker.emoji === 'string' ? file.sticker.emoji.trim() : '';
+}
+
 /** 被回复消息的内容最多存多少个字（按码点数），超出的截短、末尾加「…」 */
 const replyTextMaxChars = 100;
 
@@ -2309,7 +2388,10 @@ const replyTextMaxChars = 100;
  * 存之前整理被回复的消息：内容里的空白（换行等）压成一个空格、去掉首尾空白，超过 replyTextMaxChars
  * 个字时截到这么多个字、末尾加「…」；整理完是空的就去掉这一项。各平台因此是同一个规矩
  */
-function tidyReplyTarget({ text, ...rest }: ReplyTarget): ReplyTarget {
+function tidyReplyTarget(target: Omit<ReplyTarget, 'images'>): ReplyTarget {
+  const { text, ...rest }: ReplyTarget = target;
+  // 被回复的图由核心记下（见 repliedImages），调用方给的不用
+  delete rest.images;
   const tidy = text?.replace(/\s+/g, ' ').trim();
   if (!tidy) return { ...rest };
   const chars = Array.from(tidy);

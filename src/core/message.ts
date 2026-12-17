@@ -84,11 +84,35 @@ export type ReplyTarget = {
   external?: true;
   /**
    * 被回复的消息在平台里的 id（如 Telegram 的 message_id），同一个聊天里的才有（别的聊天里的、外部回复没有），以前
-   * 存的也没有。不写进标签：核心据此在当前段里认出被回复的那条（对上它的 platformMessageId），开着图片的描述时那条
-   * 里的图在这次回复里给原图（见 caption-view.ts）
+   * 存的也没有。不写进标签：核心据此在当前段里认出被回复的那条（对上它的 platformMessageId，相册里每一张的也算，见
+   * MessageMetadata 的 albumImages），开着图片的描述时那条里的图在这次回复里给原图（见 caption-view.ts）
    */
   platformMessageId?: string;
+  /**
+   * 被回复的那条里的图（相册只算被回复的那一张），核心存的时候记下（开着图片的描述时；助手自己的消息、外部回复、没有
+   * platformMessageId 的不记）：先在这个会话里按 platformMessageId 找存下的那条，找不到时由平台现取（下载）。一张都
+   * 没有时没有这一项。不写进标签：被回复的那条不在当前段里时，reply_text 里的图换成它们的描述（见 caption-view.ts）
+   */
+  images?: ReplyImage[];
 };
+
+/**
+ * 被回复的消息里的一张图（ReplyTarget 的 images 的一项）：文件存储的地址；是贴纸时带 sticker，连同贴纸自带的 emoji
+ * （有时才有）
+ */
+export type ReplyImage = { url: string; sticker?: { emoji?: string } };
+
+/**
+ * 平台写消息的文字时，图片所在的位置写它（Telegram 写被回复的消息的内容时，图片写成它）。核心据此把被回复的图的
+ * 描述换到 reply_text 里图片的位置上（见 caption-view.ts 的 replyTextWith）
+ */
+export const imageMark = '[图片]';
+
+/**
+ * 几条平台消息合成的一条（Telegram 的相册）里的一张图：它的地址和它来自哪一条平台消息。被回复的是相册里的某一张时，
+ * 核心据此认出是哪条消息、哪一张图（见 MessageMetadata 的 albumImages）
+ */
+export type AlbumImage = { url: string; platformMessageId: string };
 
 export type MessageMetadata = {
   /** 用户消息的发言人。事件没有 */
@@ -105,6 +129,11 @@ export type MessageMetadata = {
   forward?: ForwardOrigin;
   /** 用户消息回复了某条消息：被回复的那一条。编辑不改它 */
   replyTo?: ReplyTarget;
+  /**
+   * 几条平台消息合成的一条（Telegram 的相册）：每张图来自哪一条（platformMessageId 只记第一条的），平台给了才有。
+   * 别人回复相册里的某一张时，按它认出这条消息和那一张图（见 replied.ts）
+   */
+  albumImages?: AlbumImage[];
   /**
    * 模型服务拒收过的图片（`luoli-file:` 地址）：用户消息里的图片，或助手消息里工具结果的图片。
    * 文件与 parts 不变，发给模型时换成「[图片无法读取]」

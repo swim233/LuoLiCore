@@ -1,6 +1,8 @@
 import {
+  imageMark,
   isSupportedImage,
   isSupportedImageType,
+  type AppendFile,
   type AppendInput,
   type ForwardOrigin,
   type NewFile,
@@ -42,8 +44,11 @@ export type ImageRef = {
   emoji?: string;
 };
 
-/** 下载好的一张图：静态贴纸带上 sticker（连同自带的 emoji），交给核心时标明是贴纸 */
-export type LoadedImage = NewFile & { sticker?: { emoji?: string } };
+/**
+ * 下载好的一张图：静态贴纸带上 sticker（连同自带的 emoji），交给核心时标明是贴纸；相册里的带上 platformMessageId
+ * （它来自哪一条），核心据此认出别人回复的是相册里的哪一张
+ */
+export type LoadedImage = NewFile & { sticker?: { emoji?: string }; platformMessageId?: string };
 
 /**
  * 一条 Telegram 消息的内容：图片、占位文字（不能交给模型的内容）、正文（文字或说明文字）。
@@ -68,8 +73,9 @@ export type RichItem = { images: Array<ImageRef | undefined>; text: ReceivedRich
 const unreadable = '[图片无法读取]';
 const unsupported = '[不支持的消息]';
 const downloadFailed = '[图片下载失败]';
-// 富文本消息里照片的占位（交给模型的、没下载的、编辑后的都是它）
-const photoMark = '[图片]';
+// 富文本消息里照片的占位（交给模型的、没下载的、编辑后的都是它）；被回复的内容里的图片同样写它，核心按它把被回复的
+// 图的描述换到那里（核心的 imageMark）
+const photoMark = imageMark;
 
 /** 一条富文本消息里最多交给模型看几张照片，多出来的只记占位 */
 export const maxRichPhotos = 10;
@@ -247,9 +253,11 @@ export function selectPhoto(sizes: PhotoSize[]): PhotoSize {
 /**
  * 一条消息（或一组相册）记成核心的输入：占位文字与正文各占一行（占位在前），图片下载后作为附件，
  * 几张图片同时下载，附件照原来的顺序。
- * 相册按原顺序合成一条，正文取有说明文字的那一条，发言人、时间与消息 id 取第一条。
+ * 相册按原顺序合成一条，正文取有说明文字的那一条，发言人、时间与消息 id 取第一条；每张图另记它来自哪一条
+ * （platformMessageId）。
  * 转发的来源取第一条的，被回复的消息取第一条带着回复信息的（见 forwardOf、replyOf；bot 是 bot 自己的
- * 身份，认出回复的是不是它的消息）。
+ * 身份，认出回复的是不是它的消息）。被回复的是别人的照片、静态贴纸时，另给核心一个现下载它的办法
+ * （downloadReplied，核心在会话里找不到那条时才用，见 repliedDownload）。
  * 下载失败的图片记成「[图片下载失败]」；下载到的内容与声明的类型不符（伪造或损坏）时不作为图片，
  * 记成它的 fallback 占位。静态贴纸的附件标明是贴纸，连同它自带的 emoji（有时才有）。富文本消息是转出来的
  * 文字，照片在文字里自己的位置上，失败的照片那里换成对应的占位；转换出错的报告给 onRichUnreadable。
@@ -289,12 +297,14 @@ export async function toAppendInput(
     const { image, rich } = loaded[index]!;
     if (item?.richError) loader.onRichUnreadable?.(item.richError.error);
     if (item?.placeholder) lines.push(item.placeholder);
+    // 相册：每张图记下它来自哪一条
+    const source = raws.length > 1 ? { platformMessageId: String(raws[index]!.message_id) } : {};
     if (image !== undefined) {
       if (typeof image === 'string') lines.push(image);
       else if (item?.image?.kind === 'sticker') {
         const { emoji } = item.image;
-        files.push({ ...image, sticker: emoji === undefined ? {} : { emoji } });
-      } else files.push(image);
+        files.push({ ...image, ...source, sticker: emoji === undefined ? {} : { emoji } });
+      } else files.push({ ...image, ...source });
     }
     if (item?.rich && rich) {
       // 附件的顺序和文字里占位的顺序一致（照片在文字里出现的顺序）
@@ -303,7 +313,7 @@ export async function toAppendInput(
         if (one === undefined || typeof one === 'string') {
           marks.push(one ?? photoMark);
         } else {
-          files.push(one);
+          files.push({ ...one, ...source });
           marks.push(photoMark);
         }
       }
@@ -314,7 +324,11 @@ export async function toAppendInput(
   if (body) lines.push(body);
 
   const forward = forwardOf(first);
-  const replyTo = raws.map((raw) => replyOf(raw, loader.bot ?? {})).find(Boolean);
+  const replying = raws
+    .map((raw) => ({ raw, target: replyOf(raw, loader.bot ?? {}) }))
+    .find(({ target }) => target !== undefined);
+  const replyTo = replying?.target;
+  const downloadReplied = replying && repliedDownload(replying.raw, replying.target!, loader);
   return {
     author,
     text: lines.join('\n'),
@@ -323,6 +337,37 @@ export async function toAppendInput(
     platformMessageId: String(first.message_id),
     ...(forward ? { forward } : {}),
     ...(replyTo ? { replyTo } : {}),
+    ...(downloadReplied ? { downloadReplied } : {}),
+  };
+}
+
+/**
+ * 现下载被回复的图（交给核心的 downloadReplied）：同一个聊天里的、别人的消息（不是 bot 自己的）带着照片（取长边不超过
+ * maxPhotoSide 的那一档）或静态贴纸（连同 emoji）时才有；图片文件、富文本消息里的照片、动的贴纸不管。下载照收图片的
+ * 时限和做法（失败、不是图片时报告给 loader），失败时给空的
+ */
+function repliedDownload(
+  raw: TelegramRaw,
+  target: ReplyTarget,
+  loader: Loader,
+): (() => Promise<AppendFile[]>) | undefined {
+  if (target.assistant || target.platformMessageId === undefined) return undefined;
+  const replied = raw.reply_to_message;
+  if (!isRecord(replied)) return undefined;
+  let image: ImageRef | undefined;
+  try {
+    image = describeContent(replied as TelegramRaw)?.image;
+  } catch {
+    // 外面来的数据长得不对：当没有图
+    return undefined;
+  }
+  if (!image || image.kind === 'document') return undefined;
+  const found = image;
+  return async () => {
+    const loaded = await load(found, loader);
+    if (typeof loaded === 'string') return [];
+    if (found.kind !== 'sticker') return [loaded];
+    return [{ ...loaded, sticker: found.emoji === undefined ? {} : { emoji: found.emoji } }];
   };
 }
 

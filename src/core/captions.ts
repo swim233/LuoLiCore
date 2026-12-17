@@ -11,7 +11,7 @@ import { errorKind, summarizeError } from './errors.js';
 import { contentHashOf, imageMediaTypeOf, inlineFiles, type FileStore } from './files.js';
 import { isRejectedRequest } from './image-fallback.js';
 import { silentLogger, type Logger } from './logger.js';
-import type { Message } from './message.js';
+import type { Message, ReplyImage } from './message.js';
 import { combineSteps, toCallTokens, toUsage } from './model.js';
 import { fill, type PromptSource, type PromptTexts } from './prompt-files.js';
 import type {
@@ -94,8 +94,8 @@ export type Captioner = {
     options?: { urgent?: boolean },
   ): number;
   /**
-   * 补写一个会话当前段里还缺描述的图（消息里的、工具结果里的，见 captionImagesOf）：没有描述、或者失败过还不到
-   * 3 次的放进队列，记在这个会话下。返回放进去几张
+   * 补写一个会话当前段里还缺描述的图（消息里的、工具结果里的、记下的被回复的，见 captionImagesOf、replyImagesOf）：
+   * 没有描述、或者失败过还不到 3 次的放进队列，记在这个会话下。返回放进去几张
    */
   backfill(
     target: CaptionTarget & { store: Pick<ConversationStore, 'currentSegment' | 'list'> },
@@ -147,6 +147,31 @@ export function captionImagesOf(message: Message): CaptionImage[] {
     );
   }
   return [...images.values()];
+}
+
+/**
+ * 用户消息里记下的被回复的图（ReplyTarget 的 images，见 replied.ts）要写的描述：贴纸带着 emoji；同一条里重复的只算
+ * 一次。记消息时、启动补写时和消息自己的图一起放进队列；拼请求时只有被回复的那条不在当前段里的才要（见
+ * caption-view.ts）
+ */
+export function replyImagesOf(message: Message): CaptionImage[] {
+  if (message.role !== 'user') return [];
+  return captionImagesFrom(message.metadata?.replyTo?.images ?? []);
+}
+
+/** 被回复的几张图要写的描述（见 replyImagesOf）：不是文件存储里的图片的不算，重复的只算一次 */
+export function captionImagesFrom(images: readonly ReplyImage[]): CaptionImage[] {
+  const found = new Map<string, CaptionImage>();
+  for (const { url, sticker } of images) {
+    if (found.has(url) || imageMediaTypeOf(url) === undefined) continue;
+    found.set(
+      url,
+      sticker
+        ? { url, kind: 'sticker', ...(sticker.emoji === undefined ? {} : { emoji: sticker.emoji }) }
+        : { url, kind: 'image' },
+    );
+  }
+  return [...found.values()];
 }
 
 /**
@@ -509,7 +534,7 @@ export function createCaptioner({
       const history = await target.store.list({ from: segment.startSeq });
       const images = new Map<string, CaptionImage>();
       for (const message of history) {
-        for (const image of captionImagesOf(message)) {
+        for (const image of [...captionImagesOf(message), ...replyImagesOf(message)]) {
           if (!images.has(image.url)) images.set(image.url, image);
         }
       }

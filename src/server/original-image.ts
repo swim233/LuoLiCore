@@ -73,15 +73,20 @@ export type OriginalImageDeps = {
 type Found = { url: string; rejected: boolean };
 
 /**
- * 在会话里找内容哈希以 prefix 开头的图：用户消息里的图、存进历史的工具结果里的图（哪一段的都行）。messages 是存下的
- * JSON 里含有这串地址开头的消息（几个编号的一起），最近的在前（见 ConversationStore 的 findContaining）；在这些消息的
- * 图里取最近出现的那一张（同一条里取靠后的）。只在文字里提到、metadata 里有的不算。没有时为 undefined
+ * 在会话里找内容哈希以 prefix 开头的图：用户消息里的图、用户消息记下的被回复的图（含现下载的）、存进历史的工具结果
+ * 里的图（哪一段的都行）。messages 是存下的 JSON 里含有这串地址开头的消息（几个编号的一起），最近的在前（见
+ * ConversationStore 的 findContaining）；在这些消息的图里取最近出现的那一张（同一条里取靠后的）。只在文字里提到、
+ * 别的 metadata 里有的不算。没有时为 undefined
  */
 function findImage(messages: readonly Message[], prefix: string): Found | undefined {
   const matches = (url: string) =>
     contentHashOf(url)?.startsWith(prefix) === true && imageMediaTypeOf(url) !== undefined;
   for (const message of messages) {
-    const urls: string[] = [];
+    // 被回复的图（记在 replyTo 里的，见核心的 replied.ts）算在这条消息自己的图前面
+    const urls: string[] =
+      message.role === 'user'
+        ? (message.metadata?.replyTo?.images ?? []).map(({ url }) => url)
+        : [];
     for (const part of message.parts) {
       if (part.type === 'file' && message.role === 'user') urls.push(part.url);
       if (

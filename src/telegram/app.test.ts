@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import type { StateAdapter } from 'chat';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
+  createCaptioner,
   createConversation,
   createMemoryFileStore,
   createMemoryStorage,
@@ -23,6 +25,7 @@ import {
   imageBytes,
   plainParts,
   startFakeTelegram,
+  tagOf,
   type FakeTelegram,
 } from './fake-api.js';
 import { depthProbes } from './fake-rich.js';
@@ -117,6 +120,7 @@ async function start(
     usage = true,
     clock = { ms: 0 },
     timeouts,
+    captions,
   }: {
     storage?: Storage;
     state?: StateAdapter;
@@ -132,6 +136,8 @@ async function start(
     backlog?: (api: FakeTelegram) => void;
     /** 到 Telegram 的请求的时限（见 transport.ts）；没给的照默认 */
     timeouts?: Partial<TelegramTimeouts>;
+    /** 图片的描述（核心的 captions.ts）：给了时会话带上描述的队列（开关开着），写描述用这个模型 */
+    captions?: MockLanguageModelV4;
   } = {},
 ) {
   const api = await startFakeTelegram();
@@ -139,6 +145,16 @@ async function start(
   backlog?.(api);
   const { logger, entries } = recordingLogger();
   const fileStore = createMemoryFileStore();
+  const captioner =
+    captions &&
+    createCaptioner({
+      storage,
+      fileStore,
+      prompts: testPrompts('你是测试助手'),
+      settings: () => ({ enabled: true, model: captions, maxRetries: 0 }),
+      logger,
+    });
+  if (captioner) running.push(() => captioner.close());
   // 运行中能改的设置：测试改 settings 的字段就是「改设置」，改完调 changed() 当作设置改了的通知
   const settings: TelegramSettings = {
     chats: new Set([String(group.id)]),
@@ -174,6 +190,7 @@ async function start(
         maxRetries: 0,
         conversationId,
         checkIdleOnCreate,
+        ...(captioner ? { captions: captioner } : {}),
       }),
     storage,
     logger,
@@ -2543,4 +2560,197 @@ describe('设置在运行中改了（ADR-0016）：用到时现取', () => {
     await waitUntil(() => model.doStreamCalls.length === 2);
     expect(performance.now() - secondAt).toBeLessThan(600);
   });
+});
+
+describe('被回复的旧图（开着图片的描述）', () => {
+  // 现在的时间：太久以前的触发只记录、不回复
+  const date = Math.floor(Date.now() / 1000);
+  const jpeg = (tag: string) => imageBytes('image/jpeg', tag);
+  /** 图的编号：#加内容哈希的前 8 位 */
+  const refOf = (data: Uint8Array) =>
+    `#${createHash('sha256').update(data).digest('hex').slice(0, 8)}`;
+  /** 请求里一个文件部件的图：照内容的 tag 写成「«原图 tag»」 */
+  const imageTag = (part: { data: unknown }) => {
+    const data = (part.data as { data: string | Uint8Array }).data;
+    return tagOf(typeof data === 'string' ? Buffer.from(data, 'base64') : data);
+  };
+  /** 写描述的模型：照图的 tag 回答「tag 的描述」 */
+  const captionWriter = () =>
+    new MockLanguageModelV4({
+      doStream: async (options) => {
+        const user = options.prompt.find((message) => message.role === 'user');
+        const part = Array.isArray(user?.content)
+          ? user.content.find((one) => one.type === 'file')
+          : undefined;
+        const text = `${part ? imageTag(part) : '?'} 的描述`;
+        const parts: StreamPart[] = [
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: text },
+          { type: 'text-end', id: 't' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: {
+              inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+              outputTokens: { total: 1, text: 1, reasoning: undefined },
+            },
+          },
+        ];
+        return { stream: simulateReadableStream({ chunks: parts }) };
+      },
+    });
+  /** 第 index 次请求里的用户消息：文字部件原样，图写成「«原图 tag»」，部件之间写「|」 */
+  const usersOf = (model: MockLanguageModelV4, index: number) =>
+    (model.doStreamCalls[index]?.prompt ?? []).flatMap((message) =>
+      message.role === 'user' && Array.isArray(message.content)
+        ? [
+            message.content
+              .map((part) =>
+                part.type === 'text'
+                  ? part.text
+                  : part.type === 'file'
+                    ? `«原图 ${imageTag(part)}»`
+                    : '',
+              )
+              .join('|'),
+          ]
+        : [],
+    );
+  const replyTextOf = (text: string) => / reply_text="([^"]*)"/.exec(text)?.[1];
+  /** 这个群的会话里各条消息 */
+  async function messagesOf(storage: Storage) {
+    const info = await storage.findConversation('telegram', String(group.id));
+    return (await storage.openConversation(info!.id)).list();
+  }
+
+  it('相册：每张图记下来自哪一条；回复第 1、2、3 张各认得出是哪一张，只有那一张给原图，reply_text 照旧', async () => {
+    const model = replying('一', '二', '三');
+    const { api, app, storage } = await start(model, { captions: captionWriter() });
+    for (const tag of ['a1', 'a2', 'a3']) api.addFile(tag, jpeg(tag));
+    const item = (tag: string) => ({
+      chat: group,
+      from: alice,
+      date,
+      media_group_id: 'album-r',
+      photo: [{ file_id: tag, width: 8, height: 8 }],
+    });
+    const ids = api.push({ ...item('a1'), caption: '三张' }, item('a2'), item('a3'));
+    await waitUntil(async () => (await historyOf(storage, group.id)).length === 1, 8000);
+    const [album] = await messagesOf(storage);
+    const urls = album!.parts.flatMap((part) => (part.type === 'file' ? [part.url] : []));
+    expect(album!.metadata?.albumImages).toEqual(
+      urls.map((url, index) => ({ url, platformMessageId: String(ids[index]) })),
+    );
+
+    for (const [index, tag] of ['a1', 'a2', 'a3'].entries()) {
+      api.push({
+        chat: group,
+        from: bob,
+        date,
+        text: `nori 第 ${index + 1} 张是哪`,
+        reply_to_message: { ...item(tag), message_id: ids[index]! },
+      } as Omit<TelegramRaw, 'message_id' | 'date'>);
+      await delivered(api, index + 1);
+      await app.bot.idle();
+      const users = usersOf(model, index);
+      const originals = users[0]!.match(/«原图 [^»]+»/g);
+      expect(originals).toEqual([`«原图 ${tag}»`]);
+      expect(replyTextOf(users.at(-1)!)).toBe('[图片]');
+      const replied = (await messagesOf(storage)).filter((m) => m.role === 'user').at(-1);
+      expect(replied!.metadata?.replyTo?.images).toEqual([{ url: urls[index] }]);
+    }
+    // 被回复的都在库里：没有另外下载（相册的几张同时下载，先后不定）
+    expect([...api.downloads].sort()).toEqual(['files/a1', 'files/a2', 'files/a3']);
+  }, 15_000);
+
+  it('回复库里没有的照片、贴纸：现下载（照片取 1280 那档），存进文件存储、写描述，reply_text 里是编号和描述；下载失败时照旧；她自己的不下载', async () => {
+    const model = replying('一', '二', '三');
+    const { api, app, storage, entries } = await start(model, { captions: captionWriter() });
+    api.addFile('old-m', jpeg('old-m'));
+    api.addFile('old-l', jpeg('old-l'));
+    api.addFile('laugh', imageBytes('image/webp', 'laugh'));
+    api.addFile('mine', jpeg('mine'));
+
+    api.push({
+      chat: group,
+      from: bob,
+      date,
+      text: 'nori 这是哪',
+      reply_to_message: {
+        message_id: 42,
+        chat: group,
+        from: alice,
+        date,
+        caption: '海边',
+        photo: [
+          { file_id: 'old-m', width: 1280, height: 960 },
+          { file_id: 'old-l', width: 2560, height: 1920 },
+        ],
+      },
+    } as Omit<TelegramRaw, 'message_id' | 'date'>);
+    await delivered(api, 1);
+    await app.bot.idle();
+    expect(api.downloads).toEqual(['files/old-m']);
+    expect(replyTextOf(usersOf(model, 0).at(-1)!)).toBe(
+      `[图片 ${refOf(jpeg('old-m'))}：old-m 的描述] 海边`,
+    );
+
+    api.push(
+      {
+        chat: group,
+        from: bob,
+        date,
+        text: '这个表情',
+        reply_to_message: {
+          message_id: 43,
+          chat: group,
+          from: alice,
+          date,
+          sticker: { file_id: 'laugh', emoji: '😂', width: 8, height: 8 },
+        },
+      } as Omit<TelegramRaw, 'message_id' | 'date'>,
+      {
+        chat: group,
+        from: bob,
+        date,
+        text: '这张呢',
+        reply_to_message: {
+          message_id: 44,
+          chat: group,
+          from: alice,
+          date,
+          photo: [{ file_id: 'gone', width: 8, height: 8 }],
+        },
+      } as Omit<TelegramRaw, 'message_id' | 'date'>,
+      {
+        chat: group,
+        from: bob,
+        date,
+        text: 'nori 你发的这张',
+        reply_to_message: {
+          message_id: 45,
+          chat: group,
+          from: fakeBot,
+          date,
+          photo: [{ file_id: 'mine', width: 8, height: 8 }],
+        },
+      } as Omit<TelegramRaw, 'message_id' | 'date'>,
+    );
+    await delivered(api, 2);
+    await app.bot.idle();
+    expect(api.downloads).toEqual(['files/old-m', 'files/laugh']);
+    expect(entries.filter((entry) => entry.msg === 'telegram.download_failed')).toHaveLength(1);
+    expect(usersOf(model, 1).slice(-3).map(replyTextOf)).toEqual([
+      `[贴纸 😂 ${refOf(imageBytes('image/webp', 'laugh'))}：laugh 的描述]`,
+      '[图片]',
+      '[图片]',
+    ]);
+    const messages = (await messagesOf(storage)).filter((m) => m.role === 'user');
+    expect(messages.map((m) => m.metadata?.replyTo?.images?.length)).toEqual([
+      1,
+      1,
+      undefined,
+      undefined,
+    ]);
+  }, 15_000);
 });
