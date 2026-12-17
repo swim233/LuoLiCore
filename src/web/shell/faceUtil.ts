@@ -96,15 +96,6 @@ export function frameAt(inner: HTMLElement, r: Rect, opacity = 1): FrameSpec {
     opacity,
   };
 }
-/* 入场着的卡片真正画在哪一行像素上（外框起点用它）：浏览器先把平时的位置吸附到设备像素（没有变换的元素这样画），入场的上移是 transform、不吸附，
-   画出来是「吸附后的平时位置 + 上移」。getBoundingClientRect 给的是「没吸附的平时位置 + 上移」，在小数缩放（125%）下差最多半个设备像素，
-   外框的上沿高光和亮边就和真卡片差半行像素。大小不动：复制层和外框起点一样大，内容不被缩放 */
-export function drawnRect(face: Face, r: Rect): Rect {
-  const R0 = face.el.getBoundingClientRect();
-  const d = window.devicePixelRatio || 1;
-  const q = (v: number) => Math.round(v * d) / d;
-  return { ...r, left: q(R0.left) + (r.left - R0.left), top: q(R0.top) + (r.top - R0.top) };
-}
 /* 至少一半在视口里，才从它那里长出来、落回它那里；否则从窗口中间淡入淡出 */
 export function onScreen(r: Rect | null) {
   if (!r || r.width < 4 || r.height < 4) return false;
@@ -195,8 +186,7 @@ function scrollDrivenOpacity(a: Animation): number | null {
 }
 
 /* 复制一份桌面上的部件当形变用的内容层：滚动位置、正在跑的动画此刻的样子都照搬，第一帧和原来的一模一样。
-   r 是复制层要放的位置：打开时是卡片（.w-card）此刻的矩形（入场上移的 2 像素已经算在里面，里面的卡片不再自己上移），
-   还原时是卡片平时的位置。外层 .w 的行内样式（光的颜色、圆心、周期，见 litVars.ts）原样留着，只改定位的几项 */
+   r 是复制层要放的位置：打开时是卡片（.w-card）此刻的矩形，还原时是卡片的位置。外层 .w 的行内样式（光的颜色、圆心、周期，见 litVars.ts）原样留着，只改定位的几项 */
 /* 复制出来的内容层，带着形变要用的几个临时属性：起点的矩形、各处的滚动位置、挂上页面后补滚动位置的函数 */
 type CloneEl = HTMLElement & {
   _rect: Rect;
@@ -232,9 +222,8 @@ export function cloneFace(face: Face, r: Rect): CloneEl {
   ownIds(c);
   c.removeAttribute('data-lifted');
   c.classList.add('is-frozen', 'is-morphing');
-  /* 光面（卡片）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色、上移）。复制层留着 data-lit-in，
-     复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光、位置都不跳
-     （上移的 2 像素不靠卡片自己的 transform，复制层本身就放在上移以后的位置，见上面的 r）；
+  /* 光面（卡片）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色）。复制层留着 data-lit-in，
+     复制层上的过渡都是关着的（is-frozen），所以停在入场的终点，和真身一模一样，交接的那一帧光不跳；
      之后随内容层一起淡出，不再收回去，也不会再入场（复制层不响应鼠标，lit.ts 也不碰它）。亮一下是一段动画，复制层不带，停在平时的亮度 */
   c.querySelectorAll('[data-lit-flash]').forEach((n) => n.removeAttribute('data-lit-flash'));
   c.setAttribute('aria-hidden', 'true');

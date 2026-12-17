@@ -98,7 +98,7 @@ function FormControls() {
 }
 
 /* 第一张格子「光面」：一张小的光面卡片（面板窗口的样子：标题前一颗部件色的点、圆角 26、细线），
-   鼠标移上去入场并上移 2 像素（样式在 home.css 的 .sp-lit-tile），「亮一下」钮放一次 litFlash。关动画时入场、亮一下直接到位（库的 still.css） */
+   鼠标移上去入场（光涨开、亮边亮一档，不挪位置；样式在 home.css 的 .sp-lit-tile），「亮一下」钮放一次 litFlash。关动画时入场、亮一下直接到位（库的 still.css） */
 function LitTile() {
   const card = useRef<HTMLDivElement>(null);
   return (

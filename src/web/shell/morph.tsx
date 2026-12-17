@@ -51,8 +51,6 @@ export interface FrameSpec extends Rect {
   bd: string; // 不透明的边线色（半透明的边线色事先压在底色上）
   /** 外面的亮边；没有就不画（两头都有时随进度从起点的颜色换到终点的） */
   halo?: Halo;
-  /** 入场着的卡片（靠 transform 上移，不在像素格上）真正画在的位置，和上面的 left、top 差半个设备像素以内：外框的边在起点附近不吸附，画在这里，见 shellRectAt */
-  drawn?: Rect;
   opacity: number;
 }
 export interface LayerSpec {
@@ -247,22 +245,15 @@ function applyLayer(L: LayerSpec, R: Rect, g: number) {
   t.style.filter = bl > 0.08 ? `blur(${(bl / s).toFixed(2)}px)` : 'none';
 }
 
-/* 起点是入场着的卡片时，吸附从进度 0 起到这里渐渐加上去（不是一帧就跳到格子上） */
-const SNAP_RAMP = 0.04;
 /* 复制层、暗层此刻的矩形：两头正好是起点、终点的矩形（交接那一帧里面的东西和真元素一模一样），不吸附 */
 function frameRectAt(m: MorphRec, p: number): Rect {
   return mixRect(m.A, m.B, p);
 }
 /* 外框（shell）此刻的矩形。四条边各自吸附到设备像素（和浏览器画真元素时一样：边落在整数的设备像素上）：
    不吸附时边落在小数位上，一像素宽的边线逐帧在「一条亮线」和「两条淡线」之间换，亮度在 124 到 280 之间来回闪（形变中段每帧位移大时是一闪一闪，尾段是在爬）。
-   终点（真窗口、平时的卡片）吸附以后正好是真元素画出来的位置。复制层不吸附：里面是内容，两头要和真元素的矩形一模一样，中间的差不到半个设备像素，看不出。
-   例外：起点是入场着的卡片（FrameSpec.drawn）时，真卡片靠 transform 上移，不在像素格上，起点附近不吸附（第一帧和真卡片一样），随进度渐渐吸附上去；
-   外框从真卡片画出来的位置起步，复制层仍从卡片的矩形起步，两者差不到半个设备像素，真卡片自己也是这样（边画在这里，里面的字照卡片的矩形排） */
+   起点、终点（卡片、全屏窗口）吸附以后正好是真元素画出来的位置。复制层不吸附：里面是内容，两头要和真元素的矩形一模一样，中间的差不到半个设备像素，看不出。 */
 function shellRectAt(m: MorphRec, p: number): Rect {
-  const raw = mixRect(m.A.drawn ?? m.A, m.B, p);
-  const snapped = snapRect(raw, window.devicePixelRatio || 1);
-  const k = m.A.drawn ? sstep(p, 0, SNAP_RAMP) : 1;
-  return k >= 1 ? snapped : mixRect(raw, snapped, k);
+  return snapRect(mixRect(m.A, m.B, p), window.devicePixelRatio || 1);
 }
 /* ---------- 进度的时钟 ----------
    形变走到哪了（m.p）由 clock.ts 的时钟给，外框、内容层、暗层都读它：按画出来的帧走，一帧最多推进帧间隔的两倍多一点，

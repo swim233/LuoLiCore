@@ -9,7 +9,6 @@ import { DESK_IDS, desk, getDef, hooks } from './desk';
 import {
   cloneFace,
   deskFace,
-  drawnRect,
   frameAt,
   onScreen,
   occluded,
@@ -251,11 +250,10 @@ export function openFull(id: string, params?: FullParams): void {
   const seq = ++fsSeq;
   const anim = motionOn();
   const face = deskFace(id);
-  /* 起点取卡片（.w-card）此刻的矩形，不取外层 .w 的：鼠标在卡片上时它已经入场、上移了 2 像素，外框和复制层都要落在它现在的位置 */
+  /* 起点取卡片（.w-card）此刻的矩形 */
   let S = face ? rectOf(face.inner.getBoundingClientRect()) : null;
   if (!face || !onScreen(S) || occluded(face, S!)) S = null;
   const from = S && face ? frameAt(face.inner, S) : null;
-  if (from && face && face.inner.hasAttribute('data-lit-in')) from.drawn = drawnRect(face, S!);
   const key = ++fsKey;
   const clone = S && anim && face ? cloneFace(face, S) : null;
   const gap = scrollbarWidth();
@@ -305,7 +303,7 @@ export function openFull(id: string, params?: FullParams): void {
 }
 
 /* 打开的形变退回起点（打开到一半又关、一路退回），副本拿掉、桌面上的真卡片露出来：副本停在入场的样子（复制那一刻鼠标在卡片上），
-   而形变一开始真卡片的入场就被 lit.ts 拿掉了，露出来的是平时的样子，当场下沉 2 像素、光和亮边暗一档。
+   而形变一开始真卡片的入场就被 lit.ts 拿掉了，露出来的是平时的样子，光和亮边当场暗一档。
    副本带着入场的，真卡片也带着入场状态出现（这一帧不走过渡）；之后 lit.ts 按鼠标此刻的位置重算：还在上面就保持，移开了就平滑退场。
    在 settleFs 里调（副本还没拿掉，和露出真卡片是同一个任务，同一帧） */
 function revealLit(m: MorphRec) {

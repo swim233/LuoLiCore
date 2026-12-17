@@ -5,8 +5,8 @@
    页面不给滚动条预留位置（app.css 的 html），宽度按窗口的全宽排；窗口窄于 1200 时 .app 的最小宽度让页面横着滚，不另排。
 
    卡片是光面（库的 .ll-lit）：亮边（外面的一圈 1 像素的线、里面的细线）在卡片自己身上，外面的一团光晕不在卡片上，在外层的 ::before 上，
-   排在所有卡片的下面（.desk 自成一个层叠上下文、.w 不建层叠上下文，::before 的 z-index 是 -1）：邻居的光晕、入场时上移的阴影都落在邻居的卡片下面，
-   盖不到邻居的亮边，相邻卡片的亮边一样亮。入场只改光、亮边、位置，不改内容。
+   排在所有卡片的下面（.desk 自成一个层叠上下文、.w 不建层叠上下文，::before 的 z-index 是 -1）：邻居的光晕落在邻居的卡片下面，
+   盖不到邻居的亮边，相邻卡片的亮边一样亮。入场只改光、亮边，不改位置、不改内容。
    光的颜色（--ll-lit-hue）写在外层 .w 上，过渡 0.9 秒也在外层，里面的卡片和光晕都继承它。 */
 .main {
   padding: var(--ll-space-12) max(var(--ll-space-24), env(safe-area-inset-right, 0px))
@@ -59,34 +59,23 @@
   pointer-events: none;
   box-shadow: 0 0 30px -6px
     color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-glow), transparent);
-  transition:
-    transform 0.6s var(--ll-lit-ease-out),
-    box-shadow 0.6s ease;
+  transition: box-shadow 0.6s ease;
 }
 .desk > .w:has(> .w-card[data-lit-in])::before {
-  transform: translateY(-2px);
-  box-shadow:
-    0 26px 54px rgba(0, 0, 0, 0.78),
-    0 0 30px -6px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-glow-in), transparent);
-  transition:
-    transform 0.6s var(--ll-lit-ease-in),
-    box-shadow 0.5s ease;
+  box-shadow: 0 0 30px -6px
+    color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-glow-in), transparent);
+  transition: box-shadow 0.5s ease;
 }
 .desk .w-card.ll-lit {
   --pulse-base: 0 0 0 1px color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-ring), transparent);
   box-shadow: var(--pulse-base);
-  transition:
-    transform 0.6s var(--ll-lit-ease-out),
-    box-shadow 0.6s ease;
+  transition: box-shadow 0.6s ease;
 }
 .desk .w-card.ll-lit[data-lit-in] {
-  transform: translateY(-2px);
   --pulse-base: 0 0 0 1px
     color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-halo-ring-in), transparent);
   box-shadow: var(--pulse-base);
-  transition:
-    transform 0.6s var(--ll-lit-ease-in),
-    box-shadow 0.5s ease;
+  transition: box-shadow 0.5s ease;
 }
 
 /* 标题栏：库的卡片标题（前面一个部件色的点）、后面的个数和小标签、最右边的按钮（部件自己的，然后是「全屏」）；双击标题栏进全屏 */
