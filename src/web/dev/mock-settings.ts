@@ -18,6 +18,7 @@ import type {
   SettingsToolGroup,
   StartupItem,
 } from '../../server/types';
+import { isTimeZone } from '../model/settings-rules';
 import { devUi } from './demo-state';
 
 /* 模拟的设置（开发模式）：形状和洛璃服务的 GET、PATCH /api/settings 一致（28 项、值和来历、恢复以后是什么、白名单的名称），
@@ -39,6 +40,8 @@ interface Def {
   options?: number[];
   /** 一开始的值和来历（不写：用默认值） */
   initial?: { value: SettingValue; source: 'env' | 'file' };
+  /** 没填写时值是空串，default 只是给输入框写提示用（时区：系统时区） */
+  unset?: true;
   /** 插件的项（ADR-0023）才有 */
   title?: string;
   owner?: SettingOwner;
@@ -334,6 +337,9 @@ const qweatherOwner = (role: 'credential' | 'enabled' | 'max-requests' | 'min-in
 const newsOwner = (role: 'credential' | 'enabled' | 'max-requests' | 'min-interval') =>
   ({ plugin: 'news', service: 'demo_news', role }) as const;
 
+/** 演示里的系统时区（真的服务由接口给） */
+const SYSTEM_TIMEZONE = 'Asia/Singapore';
+
 const DEFS: Def[] = [
   { name: 'LUOLI_NAME', group: 'general', kind: 'text', default: '洛璃' },
   {
@@ -352,6 +358,8 @@ const DEFS: Def[] = [
     min: 0,
     max: 36500,
   },
+  // 时区（ADR-0034）：没填写时值是空串，default 是系统时区（接口给）
+  { name: 'LUOLI_TIMEZONE', group: 'general', kind: 'text', default: SYSTEM_TIMEZONE, unset: true },
   {
     name: 'LUOLI_BASE_URL',
     group: 'model',
@@ -426,6 +434,8 @@ const DEFS: Def[] = [
     default: [],
     initial: { value: ['700000001', '700000009'], source: 'env' },
   },
+  // 登录通知（ADR-0034）：bot 私聊通知的用户 id，须在上面的私聊白名单里；没填写时不发
+  { name: 'LUOLI_LOGIN_NOTIFY', group: 'telegram', kind: 'text', default: '', unset: true },
   {
     name: 'LUOLI_WAKE_WORDS',
     group: 'telegram',
@@ -742,13 +752,13 @@ export class MockSettings {
       this.states.set(def.name, {
         def,
         ...(def.file ? { file: { ...def.file } } : {}),
-        value: copy(init ? init.value : def.default),
+        value: copy(init ? init.value : def.unset ? '' : def.default),
         source: init ? init.source : 'default',
-        // 去掉设置文件里的值以后：来历是环境变量的退回它，其余退回默认值
+        // 去掉设置文件里的值以后：来历是环境变量的退回它，其余退回默认值（没填写的退回空串）
         base:
           init?.source === 'env'
             ? { source: 'env', value: copy(init.value) }
-            : { source: 'default', value: copy(def.default) },
+            : { source: 'default', value: copy(def.unset ? '' : def.default) },
       });
     }
   }
@@ -1000,6 +1010,11 @@ export class MockSettings {
         if (typeof v !== 'string') return bad('type', '值的类型有误');
         const t = v.trim();
         if (!t) return def.required ? bad('required', '须填写') : null;
+        if (name === 'LUOLI_TIMEZONE' && !isTimeZone(t)) return bad('type', '时区无效');
+        if (name === 'LUOLI_LOGIN_NOTIFY') {
+          const users = merged('LUOLI_TELEGRAM_USERS');
+          if (!Array.isArray(users) || !users.includes(t)) return bad('ids', '须为允许私聊的用户');
+        }
         if (def.kind === 'url') {
           if (!URL.canParse(t)) return bad('url', '不是合法的 URL');
           if (!/^https?:$/.test(new URL(t).protocol))
@@ -1098,7 +1113,8 @@ export class MockSettings {
       const next = this.canonical(st.def, v);
       if (same(next, st.value)) continue;
       st.value = next;
-      st.source = 'file';
+      // 没填写的项存成空串就是回到没填写（设置文件里不留）
+      st.source = st.def.unset && next === '' ? st.base.source : 'file';
       changed = true;
     }
     if (changed) {
@@ -1135,6 +1151,14 @@ export class MockSettings {
     const st = this.states.get('LUOLI_MODEL')!;
     st.value = value;
     st.source = 'file';
+    onChange(this.event(false));
+  }
+
+  /** 演示：时区填成 value（空串是未填写）；推 settings 事件 */
+  setTimezone(value: string, onChange: (ev: SettingsEvent) => void) {
+    const st = this.states.get('LUOLI_TIMEZONE')!;
+    st.value = value;
+    st.source = value === '' ? 'default' : 'file';
     onChange(this.event(false));
   }
 

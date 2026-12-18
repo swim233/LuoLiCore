@@ -13,7 +13,7 @@ export interface FieldDef {
   step?: number;
   /** 插件给这一项报的一行状态（ADR-0025）：照原样显示在说明下面；只有插件的项可能有 */
   status?: string;
-  /** 白名单、唤醒词输入框里的提示字 */
+  /** 输入框里的提示字（白名单、唤醒词、文字项）；文字项里写 {default} 的地方换成接口给的默认值 */
   placeholder?: string;
   /** 控件占满一行（列表） */
   wide?: boolean;
@@ -34,7 +34,15 @@ export interface SectionDef {
 }
 
 type GroupId =
-  'appearance' | 'general' | 'model' | 'prompts' | 'reply' | 'telegram' | 'tools' | 'about';
+  | 'appearance'
+  | 'general'
+  | 'model'
+  | 'prompts'
+  | 'reply'
+  | 'telegram'
+  | 'tools'
+  | 'account'
+  | 'about';
 
 export interface GroupDef {
   id: GroupId;
@@ -43,8 +51,9 @@ export interface GroupDef {
   blurb?: string;
   /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口三项、提示词、服务的凭据除外，见 SectionDef.kind）；info：只读 */
   scope: 'browser' | 'server' | 'info';
-  /** 整个分组是自己的版面（提示词：列表，编辑器在右栏；工具与服务：工具的组和服务的列表；运行信息：只读的几节），不是一节节的行 */
-  custom?: 'prompts' | 'tools' | 'about';
+  /** 整个分组是自己的版面（提示词：列表，编辑器在右栏；工具与服务：工具的组和服务的列表；账号：改密码、通行密钥、登录通知、退出登录；运行信息：只读的几节），不是一节节的行；
+   自己有版面的分组里 sections 只给版面里要用的设置项（账号里是登录通知） */
+  custom?: 'prompts' | 'tools' | 'account' | 'about';
   sections: SectionDef[];
 }
 
@@ -91,6 +100,18 @@ export const GROUPS: GroupDef[] = [
             label: '保留天数',
             desc: '超过此天数的记录在每日清理时删除。0 为永久保留。',
             unit: '天',
+          },
+        ],
+      },
+      {
+        id: 'time',
+        title: '时间',
+        fields: [
+          {
+            name: 'LUOLI_TIMEZONE',
+            label: '时区',
+            desc: '任务、今日概况与发给模型的时间所用的时区，如 Asia/Singapore。未填写时为系统时区。',
+            placeholder: '系统时区 {default}',
           },
         ],
       },
@@ -361,6 +382,26 @@ export const GROUPS: GroupDef[] = [
     scope: 'server',
     custom: 'tools',
     sections: [],
+  },
+  {
+    id: 'account',
+    name: '账号',
+    scope: 'server',
+    custom: 'account',
+    sections: [
+      {
+        id: 'notify',
+        title: '通知',
+        fields: [
+          {
+            name: 'LUOLI_LOGIN_NOTIFY',
+            label: '登录通知',
+            desc: '登录成功、尝试次数过多、密码或通行密钥变更时，由 bot 私聊通知此用户。',
+            placeholder: '用户 id，例如 700000002',
+          },
+        ],
+      },
+    ],
   },
   {
     id: 'about',

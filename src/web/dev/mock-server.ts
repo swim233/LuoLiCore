@@ -803,6 +803,10 @@ class MockServer implements Api {
   externalStatus() {
     this.settingsMock.externalStatus((ev) => this.fire(() => this.hooks!.settings(ev)));
   }
+  /** 演示：时区填成 value（空串是未填写） */
+  setTimezone(value: string) {
+    this.settingsMock.setTimezone(value, (ev) => this.fire(() => this.hooks!.settings(ev)));
+  }
   /** 演示：另一个标签页设置、清除了在线搜索的 API key */
   externalExaKey(set: boolean) {
     this.settingsMock.externalExaKey(set, (ev) => this.fire(() => this.hooks!.settings(ev)));

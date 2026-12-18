@@ -76,6 +76,21 @@ export function Badge({ size }: { size: number }) {
     </span>
   );
 }
+/* 静止的徽记（登录页用）：同一副骨架，但不接控制器：待机的弯月停在那里，不冒 z、不散成星尘，也不跟状态、动画开关变。
+   静态的样子由 .bd 上的 data-look 等定（styles/app.css），弯月、渐变都是现成的；装饰用，不进读屏。 */
+export function StaticBadge({ size }: { size: number }) {
+  return (
+    <span
+      className="bd"
+      data-look="idle"
+      data-comps="0"
+      style={{ '--s': size + 'px' }}
+      aria-hidden="true"
+    >
+      <Skeleton />
+    </span>
+  );
+}
 /* 调用工具时显示的工具名（等宽 12px，闪烁） */
 export function ToolName() {
   const snap = useStatus();

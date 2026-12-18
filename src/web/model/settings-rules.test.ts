@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem, SettingProblemItem } from '../../server/types';
 import {
+  LOGIN_NOTIFY,
   MAX_WAIT,
+  PRIVATE_USERS,
+  TIMEZONE,
   WAIT,
   addId,
   checkValue,
   cleanValue,
   idName,
+  isTimeZone,
   problemText,
   rejectedProblem,
   freshSaves,
@@ -183,5 +187,41 @@ describe('freshSaves：哪几项是新存好的', () => {
     expect(freshSaves({ A: { n: 2 }, B: { n: 3 } }, seen)).toEqual(['A', 'B']);
     expect(freshSaves({}, seen)).toEqual([]);
     expect(freshSaves({ B: { n: 3 } }, seen)).toEqual(['B']);
+  });
+});
+
+describe('时区、登录通知（ADR-0034）：面板自己先查的两条', () => {
+  const zone = text({ name: TIMEZONE, value: '' });
+  const notify = text({ name: LOGIN_NOTIFY, value: '' });
+  const other = (name: string) => (name === PRIVATE_USERS ? ['700000001', '700000009'] : undefined);
+
+  it('时区：空的（未填写）和浏览器认得的名字、UTC 都过，别的写「时区无效」', () => {
+    const zones = new Set(['Asia/Singapore', 'UTC']);
+    expect(isTimeZone('Asia/Singapore', zones)).toBe(true);
+    expect(isTimeZone('Mars/Phobos', zones)).toBe(false);
+    expect(isTimeZone('asia/singapore', zones)).toBe(false);
+    expect(checkValue(zone, '', other)).toBeNull();
+    expect(checkValue(zone, 'Asia/Tokyo', other)).toBeNull();
+    const bad = checkValue(zone, 'Mars/Phobos', other);
+    expect(bad).toEqual({ code: 'tz-bad' });
+    expect(problemText(bad!, '时区')).toBe('时区无效');
+  });
+  it('时区：浏览器给不出名字表时不查，由核心服务最后查', () => {
+    expect(isTimeZone('Mars/Phobos', new Set())).toBe(true);
+  });
+  it('登录通知：空的过；不是数字写 id 须为数字；不在私聊白名单里写「须为允许私聊的用户」', () => {
+    expect(checkValue(notify, '', other)).toBeNull();
+    expect(checkValue(notify, '700000009', other)).toBeNull();
+    expect(checkValue(notify, 'abc', other)).toEqual({ code: 'nan' });
+    const bad = checkValue(notify, '700000002', other);
+    expect(bad).toEqual({ code: 'not-allowed' });
+    expect(problemText(bad!, '登录通知')).toBe('须为允许私聊的用户');
+  });
+  it('核心服务不收这两项时也写同样的字', () => {
+    const hit = (name: string): SettingProblemItem => ({ name, code: 'unknown', text: '别的说法' });
+    expect(problemText(rejectedProblem(TIMEZONE, [hit(TIMEZONE)], ''), '时区')).toBe('时区无效');
+    expect(problemText(rejectedProblem(LOGIN_NOTIFY, [hit(LOGIN_NOTIFY)], ''), '登录通知')).toBe(
+      '须为允许私聊的用户',
+    );
   });
 });

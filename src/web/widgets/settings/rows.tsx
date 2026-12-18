@@ -307,6 +307,12 @@ interface CtlProps {
   disabled: boolean;
 }
 
+/** 文字项输入框里的提示字：字段里写了的用它（{default} 换成接口给的默认值，如时区的「系统时区 Asia/Singapore」），没写的是默认值 */
+function textPlaceholder(f: FieldDef, item: ValueItem): string | undefined {
+  const dflt = typeof item.default === 'string' ? item.default : undefined;
+  return f.placeholder === undefined ? dflt : f.placeholder.replace('{default}', dflt ?? '').trim();
+}
+
 /** 文字：失焦或回车时存，Esc 放弃这次输入 */
 function TextCtl({ f, item, id, disabled }: CtlProps) {
   const s = useSettings();
@@ -318,7 +324,7 @@ function TextCtl({ f, item, id, disabled }: CtlProps) {
       aria-label={f.label}
       value={c.local}
       disabled={disabled}
-      placeholder={typeof item.default === 'string' ? item.default : undefined}
+      placeholder={textPlaceholder(f, item)}
       invalid={!!s.errors[name]}
       spellCheck={false}
       onValueChange={c.edit}

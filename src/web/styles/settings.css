@@ -893,3 +893,71 @@
     text-decoration-color: var(--ll-fg-3);
   }
 }
+
+/* ---------- 账号（widgets/settings/Account.tsx） ----------
+   通行密钥的列表在 .st-card 里：一把一行，名字和小字在左，状态和「重命名」「删除」在右；改名时名字原地换成输入框；
+   没存进去的原因占满下面一整行。最下面的「退出登录」和上面的节隔一道线 */
+.ac-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ll-space-6) var(--ll-space-12);
+  padding: var(--ll-space-10) 0;
+}
+.ac-key-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-2);
+  min-width: 0;
+}
+.ac-key-main > .ll-input {
+  max-width: 300px;
+}
+.ac-key-name {
+  overflow: hidden;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-md);
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-key-meta {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.ac-key-side {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-4);
+}
+.ac-key-side > .st-state {
+  margin-right: var(--ll-space-8);
+}
+.ac-key > .st-err {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  text-align: left;
+}
+.ac-logout {
+  padding-top: var(--ll-space-12);
+  border-top: 1px solid var(--ll-line);
+}
+/* 添加通行密钥前输密码的小对话框：框在标题下面，出错的一句在框下面；对话框的窗体在 Portal 里，不在 .set-main 里，焦点环要自己留一条 */
+.ac-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-8);
+  margin-top: var(--ll-space-16);
+}
+.ac-dialog-form .ll-input-el:focus-visible {
+  outline: none;
+}
+.ac-dialog-form .ll-dialog-footer {
+  margin-top: var(--ll-space-8);
+}
+.ac-dialog-form .st-err {
+  justify-content: flex-start;
+  text-align: left;
+}

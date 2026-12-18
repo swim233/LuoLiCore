@@ -13,6 +13,8 @@ import { NowPopLayer } from './shell/NowPopLayer';
 import { motionBusy } from './shell/morph';
 import { Toaster } from '@luoli/ui/overlay';
 import { useDesk } from './state/desk';
+import { LoginPage } from './shell/LoginPage';
+import { useAuth } from './model/auth';
 import { devSlot } from './lib/dev-slot';
 import { useAssistant } from './model/who';
 
@@ -37,6 +39,17 @@ export function App() {
   const assistant = useAssistant();
   /* 全屏开着时桌面在暗层后面：Tab 走不进去、读屏也不念（顶栏之后直接是全屏的窗口） */
   const fullOpen = useDesk((d) => d.full !== null);
+  /* 没登录时整个面板换成登录页（顶栏、桌面、全屏都不挂）。登录成功时面板马上出来，登录页留着淡出，走完再拿掉 */
+  const phase = useAuth((s) => s.phase);
+  const [loginShown, setLoginShown] = useState(phase === 'login');
+  useEffect(() => {
+    if (phase === 'login') {
+      setLoginShown(true);
+      return;
+    }
+    const t = setTimeout(() => setLoginShown(false), 320);
+    return () => clearTimeout(t);
+  }, [phase]);
   const skyRef = useRef<HTMLCanvasElement>(null);
   const fxRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -104,18 +117,23 @@ export function App() {
           </defs>
         </svg>
         <canvas id="sky" className="sky" ref={skyRef} aria-hidden="true" />
-        {/* 顶栏是 fixed 的，版面不受位置影响：放在最前面，Tab 的顺序是状态钮、（全屏时）标签条、「设置」钮、页面的内容 */}
-        <TopBar />
-        <div className="app" id="app" inert={fullOpen}>
-          <h1 className="sr-only">
-            {import.meta.env.DEV ? 'LuoLi 星夜桌面（开发模式，模拟数据）' : 'LuoLi 星夜桌面'}
-          </h1>
-          <main className="main" id="main">
-            <Desk />
-          </main>
-        </div>
-        <NowPopLayer />
-        <FullscreenLayer />
+        {phase === 'panel' && (
+          <>
+            {/* 顶栏是 fixed 的，版面不受位置影响：放在最前面，Tab 的顺序是状态钮、（全屏时）标签条、「设置」钮、页面的内容 */}
+            <TopBar />
+            <div className="app" id="app" inert={fullOpen}>
+              <h1 className="sr-only">
+                {import.meta.env.DEV ? 'LuoLi 星夜桌面（开发模式，模拟数据）' : 'LuoLi 星夜桌面'}
+              </h1>
+              <main className="main" id="main">
+                <Desk />
+              </main>
+            </div>
+            <NowPopLayer />
+            <FullscreenLayer />
+          </>
+        )}
+        {loginShown && <LoginPage leaving={phase !== 'login'} />}
         <canvas id="fx" className="fx" ref={fxRef} aria-hidden="true" />
         {DevPanel && <DevPanel />}
         <Toaster duration={2600} />

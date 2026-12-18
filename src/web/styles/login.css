@@ -1,0 +1,107 @@
+/* ---------- 登录页（shell/LoginPage.tsx） ----------
+   盖在背景的夜空上面（夜空是 z-index 0 的画布，面板的东西这时都没有挂上）；顶栏、桌面都不在。
+   窗口很矮、很窄时 .lg 自己滚：面用 margin: auto 居中，放不下时从上面排起、能滚到，不被切掉。 */
+.lg {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  box-sizing: border-box;
+  display: flex;
+  padding: var(--ll-space-16);
+  overflow: auto;
+}
+.lg[data-leaving] {
+  pointer-events: none;
+}
+/* 玻璃面：360 宽、里面一列；下面留着提示的一行（出错时才有字），所以下边距比上边小一点，免得没有提示时看着偏空 */
+.lg-face {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: min(360px, 100%);
+  margin: auto;
+  padding: var(--ll-space-24) var(--ll-space-24) var(--ll-space-12);
+  color: var(--ll-fg-2);
+}
+/* 面板的全局焦点环不在层里，会画在库的输入框里面那个 <input> 上，和外壳自己的焦点样子叠成两圈：这里留一条，只要外壳的 */
+.lg .ll-input-el:focus-visible {
+  outline: none;
+}
+
+/* 徽记在最上面居中，标题在徽记下面 */
+.lg-badge {
+  display: flex;
+  justify-content: center;
+  padding: var(--ll-space-4) 0 var(--ll-space-12);
+}
+.lg-title {
+  margin: 0;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-lg);
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.lg-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-12);
+  margin-top: var(--ll-space-16);
+}
+.lg-form > .ll-input {
+  width: 100%;
+}
+.lg-btn {
+  width: 100%;
+}
+/* 「登录」是主要的钮，转圈的颜色跟着钮上的字走（压在强调色上的字是深色） */
+.lg-btn[data-variant='primary'] .ll-spin {
+  color: currentColor;
+}
+/* 提示：留一行的位置，出现、消失时面不变高 */
+.lg-hint-slot {
+  min-height: calc(var(--ll-text-sm) * 1.5);
+}
+.lg-hint-slot .ll-form-err {
+  justify-content: center;
+}
+.lg-hint-note,
+.lg-note {
+  margin: 0;
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-sm);
+  line-height: 1.5;
+  text-align: center;
+}
+.lg-note {
+  margin-top: var(--ll-space-12);
+  font-size: var(--ll-text-md);
+  line-height: 1.6;
+}
+
+/* 出现、退场：和对话框一样，透明度加缩放、从下面上来 8；关动画时直接出现、直接没有。
+   只动面自己，不动 .lg（玻璃面背后的模糊要求祖先没有半透明） */
+@keyframes lg-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.96;
+  }
+}
+@keyframes lg-out {
+  to {
+    opacity: 0;
+    scale: 1.03;
+  }
+}
+.motion .lg-face {
+  animation: lg-in var(--ll-dur-dialog-in) var(--ll-ease-out) both;
+}
+.motion .lg[data-leaving] .lg-face {
+  animation: lg-out 0.28s var(--ll-ease-out) forwards;
+}
+.still .lg[data-leaving] .lg-face {
+  display: none;
+}

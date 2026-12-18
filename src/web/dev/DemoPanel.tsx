@@ -14,6 +14,7 @@ import { settings } from '../model/settings';
 import { getSource } from '../model/source';
 import { setFps } from '../state/appearance';
 import { BadgeLab } from './BadgeLab';
+import { LoginLab } from './DemoLogin';
 import { mockStatus } from './mock-live';
 import { mockServer } from './mock-server';
 import { ACTIONS, setConnection, setData, setTelegram, setTodayPreset } from './demo';
@@ -288,6 +289,7 @@ export function DemoPanel() {
               </button>
             </div>
           </section>
+          <LoginLab />
           <section>
             <h4>设置</h4>
             <div className="demo-row">

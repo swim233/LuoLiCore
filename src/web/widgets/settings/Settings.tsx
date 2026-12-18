@@ -25,6 +25,7 @@ import type { WidgetDef } from '../types';
 import { Appearance } from './Appearance';
 import { TgDetail } from './Detail';
 import { EndpointSection, applyDrafts } from './Endpoint';
+import { AccountBody } from './Account';
 import { AboutBody } from './Info';
 import { usePick } from './pick';
 import { PromptAbout, PromptEditor, PromptList, savePrompt } from './Prompts';
@@ -138,6 +139,8 @@ function ServerBody({ g }: { g: GroupDef }) {
         <ToolsMiddle />
       ) : g.custom === 'about' ? (
         <AboutBody />
+      ) : g.custom === 'account' ? (
+        <AccountBody />
       ) : (
         g.sections.map((sec) => <Section key={sec.id} sec={sec} />)
       )}

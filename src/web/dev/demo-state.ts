@@ -33,6 +33,12 @@ export const devUi = createStore<{
   serverUp: boolean;
   /** 刚打开就连不上：手上什么数据都没有（从来没取到过），各处写「读取失败」；连上后数据一次到位 */
   neverLoaded: boolean;
+  /** 登录与账号（第 9 阶段第 7 步）：点登录（任意密码）的结果、点通行密钥登录的结果、账号里通行密钥有几把、改密码的结果、添加通行密钥的结果 */
+  loginResult: 'ok' | 'wrong' | 'locked' | 'paused' | 'down';
+  passkeyResult: 'ok' | 'fail' | 'cancel' | 'down';
+  keyCount: 0 | 1 | 3;
+  pwResult: 'ok' | 'wrong' | 'down';
+  keyAddResult: 'ok' | 'wrong' | 'exists' | 'fail' | 'cancel';
   /** 「取消任务」会不会失败（演示控制的钮上写开、关，点了马上刷新；模拟服务里的 cancelFail 跟着它） */
   cancelFail: boolean;
 }>({
@@ -51,6 +57,11 @@ export const devUi = createStore<{
   memoryRead: 'ok',
   serverUp: true,
   neverLoaded: false,
+  loginResult: 'ok',
+  passkeyResult: 'ok',
+  keyCount: 3,
+  pwResult: 'ok',
+  keyAddResult: 'ok',
   cancelFail: false,
 });
 export const useDevUi = <R>(sel: (s: ReturnType<typeof devUi.get>) => R) => useStore(devUi, sel);

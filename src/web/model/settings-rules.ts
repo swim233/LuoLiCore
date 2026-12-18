@@ -8,6 +8,12 @@ export type ValueItem = Exclude<SettingItem, { kind: 'secret' }>;
 export const isValueItem = (item: SettingItem | undefined): item is ValueItem =>
   item !== undefined && item.kind !== 'secret';
 
+/** 时区（ADR-0034）、登录通知（要通知的 Telegram 用户 id）这两项的名字：面板自己多查一条 */
+export const TIMEZONE = 'LUOLI_TIMEZONE';
+export const LOGIN_NOTIFY = 'LUOLI_LOGIN_NOTIFY';
+/** 登录通知的用户须在这一项（允许私聊的用户）里 */
+export const PRIVATE_USERS = 'LUOLI_TELEGRAM_USERS';
+
 /** 两项之间有先后约束的设置：等待合并不能大于最长等待 */
 export const WAIT = 'LUOLI_TELEGRAM_WAIT_SECONDS';
 export const MAX_WAIT = 'LUOLI_TELEGRAM_MAX_WAIT_SECONDS';
@@ -61,6 +67,8 @@ export interface Problem {
     | 'url-scheme'
     | 'url-bad'
     | 'model-empty'
+    | 'tz-bad'
+    | 'not-allowed'
     | 'failed'
     | 'rejected';
   /** rejected 时核心服务给的原因 */
@@ -91,6 +99,10 @@ export function problemText(problem: Problem, label: string): string {
       return '不是合法的 URL';
     case 'model-empty':
       return '请填写模型 id';
+    case 'tz-bad':
+      return '时区无效';
+    case 'not-allowed':
+      return '须为允许私聊的用户';
     case 'failed':
       return '未保存：核心服务未响应';
     case 'rejected':
@@ -98,6 +110,19 @@ export function problemText(problem: Problem, label: string): string {
         ? `未保存：核心服务未接受此值（${problem.detail}）`
         : '未保存：核心服务未接受此值';
   }
+}
+
+/** 浏览器认得的时区名（IANA）加 UTC；浏览器不给这张表时是空的 */
+export function supportedZones(): ReadonlySet<string> {
+  const names = (Intl as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.(
+    'timeZone',
+  );
+  return new Set(names?.length ? [...names, 'UTC'] : []);
+}
+
+/** 是不是有效的时区名（浏览器的表里有，或是 UTC）；浏览器给不出表时不查，一律算有效，由核心服务最后查 */
+export function isTimeZone(name: string, zones: ReadonlySet<string> = supportedZones()): boolean {
+  return zones.size === 0 || zones.has(name);
 }
 
 /**
@@ -109,6 +134,14 @@ export function checkValue(
   v: SettingValue,
   other: (name: string) => SettingValue | undefined,
 ): Problem | null {
+  if (item.name === TIMEZONE)
+    return v === '' || isTimeZone(v as string) ? null : { code: 'tz-bad' };
+  if (item.name === LOGIN_NOTIFY) {
+    if (v === '') return null;
+    if (!/^\d+$/.test(v as string)) return { code: 'nan' };
+    const users = other(PRIVATE_USERS);
+    return Array.isArray(users) && users.includes(v as string) ? null : { code: 'not-allowed' };
+  }
   switch (item.kind) {
     case 'text':
     case 'url':
@@ -141,6 +174,9 @@ export function rejectedProblem(
 ): Problem {
   const hit = problems?.find((p) => p.name === name);
   const retry: Retry = 'commit';
+  // 时区、登录通知：核心服务不收时也写面板自己的那句（接口最后还会查，面板先查过的是同一条）
+  if (hit && name === TIMEZONE) return { code: 'tz-bad', retry };
+  if (hit && name === LOGIN_NOTIFY) return { code: 'not-allowed', retry };
   switch (hit?.code) {
     case 'required':
       return { code: 'required', retry };

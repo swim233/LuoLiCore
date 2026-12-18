@@ -8,6 +8,7 @@ import '@luoli/ui/fx.css';
 import './styles/app.css';
 import './styles/settings.css';
 import './styles/swap.css';
+import './styles/login.css';
 import './styles/top.css';
 import './styles/now-pop.css';
 import './styles/now-full.css';
