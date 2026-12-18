@@ -1,6 +1,7 @@
 import { APICallError, RetryError, streamText } from 'ai';
 import { errorKind, type Secrets } from '../../core/index.js';
 import { errorLine } from '../error-line.js';
+import { urlSecretsOf } from './mask-url.js';
 import { modelSecretsOf, type Model, type ModelOptions } from './runtime.js';
 
 /** 测试连接最长等多久 */
@@ -39,7 +40,7 @@ export type ConnectionTest = (
  * `ping`，没有 system、工具，输出最多 16 个 token，不重试，等它结束；最长 timeoutMs，客户端断开就中止。
  * 和回复一样另附 requestHeaders（会话请求头）。
  * 不经过核心：不写模型调用表、会话历史；createModel 建的模型对象不经请求记录的那一层。
- * 送来的 key、附加请求头先记进秘密，再用（出错文字里回显它们时抹成 ***）
+ * 送来的 key、附加请求头、地址里的凭据（见 urlSecretsOf）先记进秘密，再用（出错文字里回显它们时抹成 ***）
  */
 export function createConnectionTest({
   secrets,
@@ -52,7 +53,9 @@ export function createConnectionTest({
   timeoutMs?: number;
 }): ConnectionTest {
   return async ({ baseURL, apiKey, modelId, headers, headersText, requestHeaders, signal }) => {
-    for (const secret of modelSecretsOf(apiKey, headersText)) secrets.add(secret);
+    for (const secret of [...modelSecretsOf(apiKey, headersText), ...urlSecretsOf(baseURL)]) {
+      secrets.add(secret);
+    }
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
     const startedAt = Date.now();

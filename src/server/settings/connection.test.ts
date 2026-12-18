@@ -188,6 +188,35 @@ describe('校验', () => {
     expect(endpoints.calls).toEqual([]);
   });
 
+  it('地址原样送回抹过的样子：用当前的（原值）；照着它改了别处、留着 *** 的：400 masked-url，不发请求', async () => {
+    const { testConnection, endpoints, get } = await setup({
+      env: { LUOLI_BASE_URL: 'http://user:pw@a.test/v1?key=k1' },
+      routes: { 'a.test': (call) => answer(call, 'pong') },
+    });
+    const shown = (await get()).items.find((item) => item.name === 'LUOLI_BASE_URL');
+    expect(shown).toMatchObject({ value: 'http://***:***@a.test/v1?key=***' });
+
+    const same = await testConnection({
+      LUOLI_BASE_URL: 'http://***:***@a.test/v1?key=***',
+      LUOLI_MODEL: 'model-x',
+    });
+    expect(same.body).toMatchObject({ ok: true });
+    expect(endpoints.calls.map((call) => [call.url, call.model])).toEqual([
+      ['http://user:pw@a.test/v1?key=k1/chat/completions', 'model-x'],
+    ]);
+
+    const edited = await testConnection({ LUOLI_BASE_URL: 'http://***:***@b.test/v1?key=***' });
+    expect(edited.status).toBe(400);
+    expect((edited.body as unknown as SettingsPatchError).problems).toEqual([
+      {
+        name: 'LUOLI_BASE_URL',
+        code: 'masked-url',
+        text: '地址中的 *** 是隐藏的原值，请填写完整的地址',
+      },
+    ]);
+    expect(endpoints.calls).toHaveLength(1);
+  });
+
   it('送了三项以外的名字：not-testable', async () => {
     const { testConnection, endpoints } = await setup({ routes: {} });
 

@@ -1009,7 +1009,7 @@ describe('文件', () => {
     const response = await request(`/api/files/${url.slice('luoli-file:'.length)}`);
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/png');
-    expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(data);
   });
 

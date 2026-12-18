@@ -18,6 +18,7 @@ import {
   type SettingValues,
 } from './definitions.js';
 import { writeSettingsFile } from './file.js';
+import { hasMaskMark, maskUrl } from './mask-url.js';
 import { blockOfIn, noKept, pluginOrderOf, type FileLayout, type KeptSettings } from './layout.js';
 
 // 三层（ADR-0016）：默认值、环境变量、设置文件，后面的盖过前面的。
@@ -546,6 +547,18 @@ export function createSettings({
         next.delete(key);
         touched.push(key);
         continue;
+      }
+      // 地址（ADR-0034）：接口里只给抹过凭据的样子。原样送回那个样子（面板的接口三项一起送，没动地址也会送）
+      // 算没改，这一项不动；照着它改了别处、留着 *** 的，不知道 *** 该是什么，拒收
+      if (definition.kind === 'url' && typeof value === 'string') {
+        const currentRaw = current.find((state) => state.name === key)?.raw;
+        const shown = currentRaw === undefined ? undefined : maskUrl(currentRaw);
+        const sent = normalizeRaw(value);
+        if (shown !== undefined && shown !== currentRaw && sent === shown) continue;
+        if (sent !== undefined && sent !== shown && hasMaskMark(sent)) {
+          problems.push({ name: key, problem: { code: 'masked-url' } });
+          continue;
+        }
       }
       const converted = rawFromValue(definition, value);
       if (!converted.ok) {

@@ -56,6 +56,7 @@ import { createConnectionTest } from './settings/connection.js';
 import { createProbe } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
 import { keptKeyNotices } from './settings/layout.js';
+import { urlSecretsOf } from './settings/mask-url.js';
 import type { DefineResult } from './settings/settings.js';
 import {
   captionSource,
@@ -207,10 +208,10 @@ if (!parsed.ok) {
 }
 const { config, settings, startup } = parsed;
 const startedAt = new Date();
-// 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，加上这次运行里见过的每一把 API key（启动时设置文件里、
-// 环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
+// 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，Bot API 地址里的凭据，加上这次运行里见过的每一把 API key 和
+// 模型地址里的凭据（ADR-0034；启动时设置文件里、环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
 // 请求记录里的错误体、测试连接的失败原因、打到终端的话都按它此刻记着的抹
-const secrets = createSecrets([config.telegram?.token]);
+const secrets = createSecrets([config.telegram?.token, ...urlSecretsOf(config.telegram?.apiUrl)]);
 trackModelSecrets(settings, secrets);
 // 插件的凭据（ADR-0023）同样只增不减：启动时的、运行中改成的（写设置文件之前就记）、换掉的旧值、由文件读来的
 // 内容、由凭据算出的主机名。服务层交出去的文字照全部抹；够长的另记进上面那一份，日志、出错文字里也抹

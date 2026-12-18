@@ -777,8 +777,8 @@ export type UploadResponse = {
 // - 图片、视频、音频内联（<img>、<video>、<audio> 直接引用）；别的类型下载（Content-Disposition: attachment）；
 // - 查询参数 download（文件名，编码后）：不管什么类型都下载，存成这个名字（去掉路径、控制字符、引号；扩展名
 //   不是这种类型常见的就换成、补上标准的，如 PNG 的 evil.exe 存成 evil.png）；面板的下载钮都走这个；
-// - 都带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox allow-same-origin`，长缓存
-//   （按内容命名，内容不会变）；
+// - 都带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox allow-same-origin`（别的响应的
+//   CSP 不盖掉它）；长缓存，但只许浏览器存（`private`：按内容命名，内容不会变；中间的缓存不留）；
 // - 视频拖进度：认单个范围的 Range（`bytes=a-b`、`bytes=a-`、`bytes=-n`），回 206 和 Content-Range；范围不成立
 //   416（`Content-Range: bytes */<大小>`）；几个范围的、写法不对的照没有 Range 回整个文件；都带
 //   `Accept-Ranges: bytes`。
@@ -952,7 +952,9 @@ type SettingItemCommon = {
 };
 
 /**
- * GET /api/settings 里的一项设置。密钥（secret）不给值，只给有没有设置；其余给当前的值。
+ * GET /api/settings 里的一项设置。密钥（secret）不给值，只给有没有设置；其余给当前的值。地址（url）的值、
+ * 默认值、退回的值都是抹过的：用户名、密码和查询参数的值（没有 = 的整项算值）换成 ***（ADR-0034；PATCH 时原样
+ * 送回抹过的样子算没改）。
  * fallback 只在来历是 file 时有：从设置文件里拿掉（恢复）以后是什么
  */
 export type SettingItem =
@@ -983,8 +985,8 @@ export type SettingItem =
     });
 
 /**
- * 只读的启动项（只来自环境变量，改了要重启）：名字加一个显示用的值，路径都是绝对路径。
- * Bot token 不给值，只给有没有设置
+ * 只读的启动项（只来自环境变量，改了要重启）：名字加一个显示用的值，路径都是绝对路径，Bot API 地址里的用户名、
+ * 密码和查询值换成 ***（ADR-0034）。Bot token 不给值，只给有没有设置
  */
 export type StartupItem =
   { name: string; value: string } | { name: string; secret: true; set: boolean };
@@ -1232,7 +1234,8 @@ export type SettingsProbeResponse =
  * 一项设置校验不过的原因的代号。面板认得的换成自己的说法，不认得的显示 text。
  * 启动时也用：required、url、url-scheme、int-range、int-min、int-options、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
- * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）；只在测试连接、测试凭据时出现：
+ * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）、masked-url（送来的地址里有写成 *** 的
+ * 用户名、密码或查询值，又不是原样送回的抹过的样子，ADR-0034；测试连接时也会有）；只在测试连接、测试凭据时出现：
  * not-testable（送了接口四项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
  * 不带值、路径）；control-multiline：多行的项里有换行以外的控制字符（启动时也用）；header-line、header-escape、
  * header-ascii、header-reserved、header-duplicate：附加请求头（LUOLI_MODEL_HEADERS）的一行不是「名称: 值」、值里有
@@ -1264,6 +1267,7 @@ export type SettingProblemCode =
   | 'comma'
   | 'max-wait-order'
   | 'not-private-user'
+  | 'masked-url'
   | 'config';
 
 /**

@@ -250,8 +250,8 @@ async function serveFile(c: Context, views: Views, name: string): Promise<Respon
   const headers = {
     ...common,
     ...contentHeaders(file.type, c.req.query('download')),
-    // 按内容的哈希命名，内容不会变
-    'Cache-Control': 'public, max-age=31536000, immutable',
+    // 按内容的哈希命名，内容不会变：浏览器长缓存；private，中间的缓存（代理、CDN）不留
+    'Cache-Control': 'private, max-age=31536000, immutable',
     'Content-Length': String(range ? range.end - range.start + 1 : file.size),
     ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${file.size}` } : {}),
   };

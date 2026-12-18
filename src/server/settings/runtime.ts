@@ -12,7 +12,8 @@ import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import { memoryToolNames } from '../memories/rules.js';
 import { originalImageToolName } from '../original-image.js';
-import { unitMs, type SettingValues } from './definitions.js';
+import { coreCatalog, unitMs, type SettingValues } from './definitions.js';
+import { urlSecretsOf } from './mask-url.js';
 import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
 import { SettingsApplyError, type Settings } from './settings.js';
 
@@ -275,9 +276,15 @@ export function modelSecretsOf(
   return [apiKey, ...modelHeaderSecrets(headers)];
 }
 
+/** 地址类（url）的项的名字：它们里面的凭据也记进秘密（ADR-0034，见 urlSecretsOf） */
+const urlItemNames = coreCatalog.definitions
+  .filter((definition) => definition.kind === 'url')
+  .map((definition) => definition.name);
+
 /**
- * 设置里出现过的 API key、附加请求头都记进秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件盖住的
- * 也记），以后每次改成的在写设置文件、生效之前记
+ * 设置里出现过的 API key、附加请求头，地址类的项里的凭据（ADR-0034：用户名、密码、查询值，见 urlSecretsOf）都记进
+ * 秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件盖住的也记），以后每次改成的在写设置文件、生效
+ * 之前记
  */
 export function trackModelSecrets(
   settings: Pick<Settings, 'items' | 'addEffect'>,
@@ -291,9 +298,17 @@ export function trackModelSecrets(
       add(modelSecretsOf(undefined, item.raw));
       add(modelSecretsOf(undefined, item.fallback?.raw));
     }
+    if (urlItemNames.includes(item.name)) {
+      add(urlSecretsOf(item.raw));
+      add(urlSecretsOf(item.fallback?.raw));
+    }
   }
   settings.addEffect((after) => {
     add(modelSecretsOf(after.LUOLI_API_KEY, after.LUOLI_MODEL_HEADERS));
+    for (const name of urlItemNames) {
+      const value: unknown = after[name as keyof SettingValues];
+      if (typeof value === 'string') add(urlSecretsOf(value));
+    }
     return undefined;
   });
 }

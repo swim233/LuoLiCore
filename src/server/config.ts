@@ -21,6 +21,7 @@ import {
   pluginOrderOf,
   splitSettingsFile,
 } from './settings/layout.js';
+import { maskUrl } from './settings/mask-url.js';
 import { fileEnvNames, mayBeRuntimeItem } from './settings/plugin-settings.js';
 import { telegramSettings } from './settings/runtime.js';
 import { createSettings, issueLine, resolveSettings, type Settings } from './settings/settings.js';
@@ -308,7 +309,8 @@ export function parseServerConfig(
       ? [{ name: 'LUOLI_PUBLIC_URL', value: config.web.publicUrl.origin }]
       : []),
     { name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: token !== undefined },
-    { name: 'LUOLI_TELEGRAM_API_URL', value: apiUrl },
+    // 只是给面板看的：地址里的用户名、密码和查询值抹掉（ADR-0034）
+    { name: 'LUOLI_TELEGRAM_API_URL', value: maskUrl(apiUrl) },
     {
       name: 'LUOLI_PROMPT',
       value: config.promptPath ? resolve(config.promptPath) : defaultPersona,

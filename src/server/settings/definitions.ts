@@ -351,7 +351,8 @@ export const coreCatalog: SettingCatalog = createCatalog();
  * config（一个服务的
  * 凭据一起检查没过，ADR-0023；text 是检查给的那句话，不带值、路径）只出在修改时；control-multiline 是多行的
  * 项里有换行以外的控制字符（别的项是 control）。header-line、header-escape、header-ascii、header-reserved、
- * header-duplicate 只出在附加请求头（见 model-headers.ts）：带第几行或请求头的名称，不带值
+ * header-duplicate 只出在附加请求头（见 model-headers.ts）：带第几行或请求头的名称，不带值。masked-url 只出在
+ * 修改和测试连接：地址里有写成 *** 的部分、又不是原样送回的抹过的样子（见 mask-url.ts）
  */
 export type SettingProblem =
   | { code: 'unknown'; text?: string }
@@ -364,6 +365,7 @@ export type SettingProblem =
   | { code: 'required' }
   | { code: 'url' }
   | { code: 'url-scheme' }
+  | { code: 'masked-url' }
   | { code: 'int-range'; min: number; max: number }
   | { code: 'int-min'; min: number }
   | { code: 'int-options'; options: number[] }
@@ -404,6 +406,8 @@ export function problemText(problem: SettingProblem): string {
       return '不是合法的 URL';
     case 'url-scheme':
       return '须以 http:// 或 https:// 开头';
+    case 'masked-url':
+      return '地址中的 *** 是隐藏的原值，请填写完整的地址';
     case 'int-range':
       return `须为 ${problem.min} 至 ${problem.max} 之间的整数`;
     case 'int-min':

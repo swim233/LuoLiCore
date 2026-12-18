@@ -18,6 +18,8 @@ import { readSettingsFile } from './file.js';
 export type EndpointCall = {
   host: string;
   path: string;
+  /** 请求的完整地址（只有 fakeEndpoints 记：真的本地 HTTP 服务收不到用户名、密码） */
+  url?: string;
   /** Authorization 请求头（没有 key 时为 null） */
   authorization: string | null;
   /** 全部请求头 */
@@ -44,6 +46,7 @@ export function fakeEndpoints(routes: Record<string, Route>) {
     const call: EndpointCall = {
       host: url.host,
       path: url.pathname,
+      url: url.href,
       authorization: headers.get('authorization'),
       headers,
       model: String(body.model),

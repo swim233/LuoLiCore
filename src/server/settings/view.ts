@@ -17,11 +17,13 @@ import type {
   StartupItem,
 } from '../types.js';
 import { defaultFor, definitionOf, isMultiline, type SettingDefinition } from './definitions.js';
+import { maskUrl } from './mask-url.js';
 import type { PluginRows } from './plugins-view.js';
 import type { PluginSettingState, Settings, SettingState } from './settings.js';
 
 // GET /api/settings 的内容（ADR-0016）：各项设置的值和来历（密钥只给有没有设置），只读的启动项，
-// 工具和服务的情况。任何密钥的值、文件的路径都不出现在这里；不是密钥的凭据给值（ADR-0023）
+// 工具和服务的情况。任何密钥的值、文件的路径都不出现在这里；不是密钥的凭据给值（ADR-0023）；地址里的用户名、
+// 密码和查询值抹掉（ADR-0034）
 
 /**
  * 工具（ADR-0023）：全部可能出现的工具都列，照发给模型的次序：显示名、插件、开关、此刻装没装上（不看开关）；
@@ -360,9 +362,12 @@ function itemOf(
         : {}),
     };
   }
-  const value = apiValue(state.value);
-  const fallback = state.fallback && apiValue(state.fallback.value);
-  const defaultApi = apiValue(defaultValue);
+  // 地址（ADR-0034）：值、退回的值、默认值都只给抹过凭据的样子（见 mask-url.ts）
+  const shown = (raw: unknown) =>
+    kind === 'url' && typeof raw === 'string' ? maskUrl(raw) : apiValue(raw);
+  const value = shown(state.value);
+  const fallback = state.fallback && shown(state.fallback.value);
+  const defaultApi = shown(defaultValue);
   return {
     name: state.name,
     group,

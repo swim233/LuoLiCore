@@ -21,6 +21,7 @@ import { webPages } from './pages.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import { commandRoutes } from './plugin-host/routes.js';
 import type { PublicUrl } from './public-url.js';
+import { securityHeaders } from './security-headers.js';
 import type { TaskService } from './tasks/service.js';
 import type { ErrorResponse, ServiceStatus } from './types.js';
 import { uploadRoutes } from './upload.js';
@@ -94,6 +95,8 @@ export function createApp({
   chatHeartbeat?: number;
 }) {
   const app = new Hono<AppEnv>();
+  // 最外面一层：访问控制、登录挡下来的，出错、404 的响应也带上
+  app.use(securityHeaders);
   app.use(requestLog(logger));
   app.use(accessControl({ port, publicUrl, logger }));
   app.use(auth.guard);

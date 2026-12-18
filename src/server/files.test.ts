@@ -107,7 +107,7 @@ describe('取文件：类型、内联还是下载、安全的响应头', () => {
       );
       expect(response.headers.get('accept-ranges'), label).toBe('bytes');
       expect(response.headers.get('cache-control'), label).toBe(
-        'public, max-age=31536000, immutable',
+        'private, max-age=31536000, immutable',
       );
       expect(response.headers.get('content-length'), label).toBe(String(data.length));
       expect(await bytesOf(response), label).toEqual(data);
