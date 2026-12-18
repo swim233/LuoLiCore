@@ -13,7 +13,7 @@ import { useLinkPhase } from '../../model/link';
 import { usePrompts } from '../../model/prompts';
 import { useSettings } from '../../model/settings';
 import { closeDetail, settingsNav, useSel, viewGroup } from '../../model/settings-nav';
-import { selGone, selKey, selReady } from '../../model/settings-nav-rules';
+import { groupHasPick, selGone, selKey, selReady } from '../../model/settings-nav-rules';
 import type { Sel } from '../../model/settings-nav-rules';
 import { isValueItem } from '../../model/settings-rules';
 import { getSource } from '../../model/source';
@@ -23,14 +23,14 @@ import { getDef, hueOf } from '../../state/desk';
 import { toast } from '../../state/ui';
 import type { WidgetDef } from '../types';
 import { Appearance } from './Appearance';
-import { AboutDetail, TgDetail } from './Detail';
+import { TgDetail } from './Detail';
 import { EndpointSection, applyDrafts } from './Endpoint';
 import { AboutBody } from './Info';
 import { usePick } from './pick';
 import { PromptAbout, PromptEditor, PromptList, savePrompt } from './Prompts';
 import { SecBlock } from './parts';
 import { PickRow, RowMark, SavedToasts, SettingRow } from './rows';
-import { APPEARANCE_KEYS, GROUPS, NAV_CAPTIONS, TG_PICK, groupOf } from './schema';
+import { GROUPS, NAV_CAPTIONS, TG_PICK, groupOf } from './schema';
 import type { FieldDef, GroupDef, SectionDef } from './schema';
 import { KeptDetail, PluginDetail, PluginDialogs, savePluginCreds } from './Plugins';
 import { ServiceDetail, ToolDetail, applyCreds } from './ToolDetail';
@@ -42,13 +42,14 @@ import { ToolsMiddle } from './Tools';
    「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
    服务的凭据是草稿、「保存」时一起送；「运行信息」是只读的（Info.tsx）。
    全屏是三栏（库的 Col）：左边分组，中栏是页面标题和一行行设置（库的设置行，内容列最宽 760、居中），右栏一直在：选中项的详情（Detail.tsx），
-   没有选中时写一句话。行的名称是个按钮，点了选中这一行：普通项的右栏是「关于此项」，提示词是主栏换成编辑器（右栏是它的「关于此项」），Telegram 的四项（白名单、唤醒词、出错提示）
-   中栏只留一行概况、编辑控件在右栏。选中的状态在 model/settings-nav.ts，样式在 styles/settings.css。 */
+   没有选中时，有能点的行的分组写一句话，别的分组空着。普通设置行的名称不能点；能点的行（名称后面有箭头）是提示词、Telegram 的四项（白名单、唤醒词、出错提示）和「工具与服务」里的：
+   点了选中这一行，提示词是主栏换成编辑器（右栏是它的说明、变量和来历），Telegram 的四项中栏只留一行概况、编辑控件在右栏。
+   选中的状态在 model/settings-nav.ts，样式在 styles/settings.css。 */
 
 /** 概况一律写存着的值（没存进去的值不写）；这一项正在存、没存进去时概况前面标出来，原因在右栏里 */
 function TgRow({ f }: { f: FieldDef }) {
   const s = useSettings();
-  const pick = usePick({ t: 'tg', name: f.name }, f.label);
+  const pick = usePick({ t: 'tg', name: f.name });
   return (
     <PickRow
       label={f.label}
@@ -161,8 +162,6 @@ function DetailView({ sel }: { sel: Sel }) {
       return <PromptAbout id={sel.id} />;
     case 'tg':
       return <TgDetail name={sel.name} />;
-    case 'about':
-      return <AboutDetail name={sel.name} />;
     case 'tool':
       return <ToolDetail id={sel.id} />;
     case 'service':
@@ -182,14 +181,12 @@ function useSelState(sel: Sel | null): { ready: boolean; gone: boolean } {
   const c = {
     settingsReady: s.load === 'ready',
     items: s.items,
-    startup: s.startup,
     promptsReady: p.load === 'ready',
     promptIds: p.items.map((x) => x.id),
     toolGroups: s.toolGroups.map((x) => x.id),
     services: s.services.map((x) => x.name),
     plugins: s.plugins.map((x) => x.id),
     keptCount: s.kept.length,
-    appearanceKeys: APPEARANCE_KEYS,
   };
   return { ready: selReady(sel, c), gone: selGone(sel, c) };
 }
@@ -393,7 +390,7 @@ function SettingsFull() {
           </div>
         ) : (
           <div className="set-dnone">
-            <Empty flat title="点一项的名称，查看其说明和来历" />
+            {groupHasPick(g, TG_PICK) && <Empty flat title="点带箭头的项，查看其详情" />}
           </div>
         )}
       </Col>

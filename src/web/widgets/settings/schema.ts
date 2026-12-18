@@ -371,26 +371,10 @@ export const GROUPS: GroupDef[] = [
   },
 ];
 
-/** 「外观」里各项的键（右栏选中的「外观」项是 ap: 加键，见 model/settings-nav-rules.ts） */
-export const APPEARANCE_KEYS = ['motion', 'fps'] as const;
-export type AppearanceKey = (typeof APPEARANCE_KEYS)[number];
-
-/** 右栏「关于此项」里写的较长说明：只有几项写了，没写的用行上现有的那一句（desc） */
-const LONG_DESC: Record<string, string> = {
-  LUOLI_COMPRESS_TOKENS:
-    '上一次回复的输入超过此数时，在下一次回复前压缩上下文：较早的消息并入摘要，保留最近的若干条。',
-  LUOLI_TOOL_HISTORY_CHARS:
-    '以前的回复中的工具结果，再次发给模型时保留的字符数。修改后各会话的缓存失效一次。',
-  LUOLI_IDLE_MINUTES: '会话空闲超过此时长后，下一条消息到来前先将之前的对话压缩为摘要。',
-  LUOLI_MAX_STEPS: '一次回复最多向模型请求的次数。到达后模型须直接作答，不可再调用工具。',
-  LUOLI_TELEGRAM_WAIT_SECONDS: '触发后等待的秒数。期间有新消息则重新计时，直至到达最长等待。',
-  LUOLI_REQUEST_LOG: '保存每一次发给模型的请求与响应，供导出排查。关闭后已有的记录保留。',
-};
-
 /**
  * 「工具与服务」里核心服务自己的组带的设置项（右栏「参数」一节，排在插件的设置项前面；组的 id 同接口的 toolGroups）。
  * 记忆的几项不在「回复」里，只在这里出现（ADR-0026：切段时整理记忆；总开关 LUOLI_MEMORY 是这一组标题行的开关）。
- * 行上写变量名，不是「关于此项」的按钮（右栏已经开着），照右栏里别的设置项的写法
+ * 行上写变量名，照右栏里别的设置项的写法
  */
 export const TOOL_GROUP_FIELDS: Record<string, FieldDef[]> = {
   memory: [
@@ -429,9 +413,6 @@ export function fieldOf(name: string): { f: FieldDef; group: string } | undefine
   }
   return undefined;
 }
-
-/** 右栏里写的说明：有长说明用长说明，没有用行上的那一句；行上没有说明的不写 */
-export const descOf = (f: FieldDef): string | undefined => LONG_DESC[f.name] ?? f.desc;
 
 /** 全屏左边的小标题（小标题下面是这一段的分组） */
 export const NAV_CAPTIONS: Record<GroupDef['scope'], string> = {

@@ -24,7 +24,6 @@ import type { EndpointName, EndpointSecret } from '../../model/endpoint-rules';
 import { useSettings } from '../../model/settings';
 import { problemText } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
-import { usePick } from './pick';
 import { SecBlock } from './parts';
 import { ErrLine, RowShell } from './rows';
 import type { FieldDef, SectionDef } from './schema';
@@ -50,7 +49,6 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
   const dirty = isEndpointDraft(name, e.drafts, s.items);
   const problem = e.errors[name];
   const id = 'st-' + name;
-  const pick = usePick({ t: 'about', name }, f.label);
   // 输入框带着焦点被拿掉（切分组、关全屏）时不会有失焦事件：补上，不然「正在输入」的标记留着
   useEffect(
     () => () => {
@@ -64,7 +62,6 @@ function TextRow({ f, name }: { f: FieldDef; name: EndpointName }) {
       changed={item?.source === 'file'}
       label={f.label}
       desc={f.desc}
-      pick={pick}
       state={dirty ? <Tag tone="state">未保存</Tag> : null}
       error={problem ? problemText(problem, f.label) : undefined}
     >
@@ -100,7 +97,6 @@ function SecretRow({ f, name }: { f: FieldDef; name: EndpointSecret }) {
   const id = 'st-' + name;
   // 核心服务不收这一项（400）的原因：画在这一行下面，和地址、模型两行一样（替换、清除两种草稿都可能被拒）
   const problem = e.errors[name];
-  const pick = usePick({ t: 'about', name }, f.label);
   const editing = typeof draft === 'string';
   let body;
   if (draft === null) {
@@ -208,7 +204,6 @@ function SecretRow({ f, name }: { f: FieldDef; name: EndpointSecret }) {
       changed={item?.source === 'file'}
       label={f.label}
       desc={f.desc}
-      pick={pick}
       wide={multiline && editing}
       error={problem ? problemText(problem, f.label) : undefined}
     >

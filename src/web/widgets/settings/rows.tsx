@@ -28,13 +28,12 @@ import {
 } from '../../model/settings-rules';
 import type { ValueItem } from '../../model/settings-rules';
 import { toast } from '../../state/ui';
-import { usePick } from './pick';
 import type { PickProps } from './pick';
 import { TOOL_GROUP_FIELDS, fieldOf, inDetailColumn } from './schema';
 import type { FieldDef } from './schema';
 
 /* 设置的行：用库的设置行（SetRow）：名称和说明在左，控件在右；这一行的状态（保存中、已保存）在控件旁边，出错的一句在控件下面。
-   名称能点（点了在右栏看「关于此项」），改过的（来历是设置文件）名称后面一个点。改一项存一项：开关一拨就存；输入框失焦或回车时存，Esc 放弃这次输入；
+   名称是一段字，不能点（能点的是 Telegram 的四项，见 PickRow），改过的（来历是设置文件）名称后面一个点。改一项存一项：开关一拨就存；输入框失焦或回车时存，Esc 放弃这次输入；
    数字框手打的失焦或回车时存，点加减钮的停手一会儿再存；唤醒词删一个马上存，加一个在回车或点「添加」时存；白名单点叉马上存。
    各项的值和保存状态在 model/settings.ts。 */
 
@@ -54,7 +53,7 @@ export function ErrLine({ children }: { children: ReactNode }) {
   );
 }
 
-/** 一行设置：库的设置行。wide 的（列表、长的输入）控件在名称下面占满一行；pick：名称是个按钮，点了选中这一行；changed：来历是设置文件（名称后面一个点） */
+/** 一行设置：库的设置行。wide 的（列表、长的输入）控件在名称下面占满一行；changed：来历是设置文件（名称后面一个点） */
 export function RowShell({
   label,
   desc,
@@ -64,7 +63,6 @@ export function RowShell({
   error,
   children,
   dataKey,
-  pick,
   foot,
   changed,
   className,
@@ -80,7 +78,6 @@ export function RowShell({
   error?: ReactNode;
   children: ReactNode;
   dataKey?: string;
-  pick?: PickProps;
   changed?: boolean;
   className?: string;
 }) {
@@ -105,14 +102,10 @@ export function RowShell({
         ) : undefined
       }
       changed={changed}
-      selected={pick?.picked}
-      onName={pick?.onPick}
-      nameLabel={pick?.label ? `关于此项：${pick.label}` : undefined}
       wide={wide}
       state={state}
       foot={tail.length ? tail : undefined}
       data-key={dataKey}
-      data-pick={pick?.mark}
     >
       {children}
     </SetRow>
@@ -598,13 +591,12 @@ function Control({ f, item, id, disabled }: CtlProps) {
 }
 
 /**
- * 一行设置。核心服务没有这一项（版本旧）时不显示。名称点了选中这一行（「关于此项」）。
- * plain：放在右栏里的（工具、服务的参数和限制）：名称不是按钮（右栏已经开着，没有再往里的详情），名称后面写变量名（等宽的小字）
+ * 一行设置。核心服务没有这一项（版本旧）时不显示。
+ * plain：放在右栏里的（工具、服务的参数和限制）：名称后面写变量名（等宽的小字），存的时候只有一个转圈，没存进去的红字后面带「重试」「放弃修改」
  */
 export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
   const s = useSettings();
   const disabled = useLinkPhase() === 'down';
-  const pick = usePick({ t: 'about', name: f.name }, f.label);
   if (f.locked) return <TokenRow f={f} />;
   const item = s.items[f.name];
   if (!isValueItem(item)) return null;
@@ -627,7 +619,6 @@ export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
       }
       desc={f.desc}
       status={f.status}
-      pick={plain ? undefined : pick}
       state={plain ? <DetailSpin name={f.name} /> : <RowState name={f.name} />}
       error={
         problem ? (
@@ -643,14 +634,12 @@ export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
   );
 }
 
-/** Bot token：只读，写已设置还是未设置（看启动项），不能改；名称点了在右栏看「关于此项」 */
+/** Bot token：只读，写已设置还是未设置（看启动项），不能改 */
 function TokenRow({ f }: { f: FieldDef }) {
   const s = useSettings();
-  const pick = usePick({ t: 'about', name: f.name }, f.label);
   const set = s.startup.some((x) => x.name === f.name && 'secret' in x && x.set);
   return (
     <RowShell
-      pick={pick}
       label={
         <>
           {f.label}

@@ -1,16 +1,15 @@
-import type { SettingItem, StartupItem } from '../../server/types';
+import type { SettingItem } from '../../server/types';
 
 /* 全屏设置里「看哪个分组、右栏选中了谁」的纯逻辑：换分组清掉选中、再点一次已选中的名称关右栏、选中的项不在了。
    不碰界面；状态在 settings-nav.ts。选中的只留在页面的状态里，不进浏览器的存储。 */
 
 /**
- * 右栏里选中的项：提示词（主栏换成编辑器，右栏是它的「关于此项」）、Telegram 里点开才能改的四项、普通项的「关于此项」（「外观」的是 ap: 加键）、
+ * 右栏里选中的项：提示词（主栏换成编辑器，右栏是它的说明、变量和来历）、Telegram 里点开才能改的四项、
  * 「工具与服务」里的一组工具（组的 id）、一个服务（服务名）、一个插件（插件清单里的 id，如 repo/fetch）、设置文件里留着的设置（只有一处）
  */
 export type Sel =
   | { t: 'prompt'; id: string }
   | { t: 'tg'; name: string }
-  | { t: 'about'; name: string }
   | { t: 'tool'; id: string }
   | { t: 'service'; name: string }
   | { t: 'plugin'; id: string }
@@ -45,7 +44,6 @@ export function toggleSel(cur: Sel | null, next: Sel): Sel | null {
 export interface SelContext {
   settingsReady: boolean;
   items: Readonly<Record<string, SettingItem>>;
-  startup: readonly StartupItem[];
   promptsReady: boolean;
   promptIds: readonly string[];
   /** 工具的组的 id、服务名（「工具与服务」里选中的） */
@@ -54,15 +52,11 @@ export interface SelContext {
   /** 插件清单里的 id（「工具与服务」里选中的插件）、设置文件里留着的设置有几处 */
   plugins: readonly string[];
   keptCount: number;
-  /** 「外观」里各项的键 */
-  appearanceKeys: readonly string[];
 }
 
-/** 右栏要用的数据读到了没有：没读到（还在读、被清空）时右栏先不显示，读到以后选中的项还在就照旧显示。「外观」的项存在浏览器里，不看这个 */
+/** 右栏要用的数据读到了没有：没读到（还在读、被清空）时右栏先不显示，读到以后选中的项还在就照旧显示 */
 export function selReady(sel: Sel, c: Pick<SelContext, 'settingsReady' | 'promptsReady'>): boolean {
-  if (sel.t === 'prompt') return c.promptsReady;
-  if (sel.t === 'about' && sel.name.startsWith(AP)) return true;
-  return c.settingsReady;
+  return sel.t === 'prompt' ? c.promptsReady : c.settingsReady;
 }
 
 /** 选中的那一项不在了（核心服务没给这一项、提示词的 id 没了）：右栏要关 */
@@ -80,14 +74,28 @@ export function selGone(sel: Sel, c: SelContext): boolean {
       return c.settingsReady && !c.plugins.includes(sel.id);
     case 'kept':
       return c.settingsReady && c.keptCount === 0;
-    case 'about':
-      if (sel.name.startsWith(AP)) return !c.appearanceKeys.includes(sel.name.slice(AP.length));
-      return c.settingsReady && !c.items[sel.name] && !c.startup.some((x) => x.name === sel.name);
   }
 }
 
-/** 「外观」里的项在 Sel.name 里的前缀（它们存在浏览器里，没有设置的名字） */
-export const AP = 'ap:';
+/** 分组里判断「有没有能点的行」用得到的那一部分定义 */
+export interface PickGroup {
+  /** 整个分组是自己的版面（提示词、工具与服务的列表，运行信息的只读几节） */
+  custom?: string;
+  /** 一节节的行；每个字段只看名字 */
+  sections: readonly { fields: readonly { name: string }[] }[];
+}
+
+/** 自己有版面的分组里，行能点的版面（运行信息是只读的几节，没有能点的行） */
+const PICKABLE_LAYOUTS: readonly string[] = ['prompts', 'tools'];
+
+/**
+ * 分组的主栏里有没有名称能点（带箭头、点了在右栏看详情）的行：自己有版面的看版面是哪一种；一节节的行里看有没有 picks 里的字段
+ * （Telegram 四项那样点开才能改的）。没有的分组，右栏没有选中时不写提示
+ */
+export function groupHasPick(g: PickGroup, picks: ReadonlySet<string>): boolean {
+  if (g.custom !== undefined) return PICKABLE_LAYOUTS.includes(g.custom);
+  return g.sections.some((sec) => sec.fields.some((f) => picks.has(f.name)));
+}
 
 /**
  * 点顶栏的「设置」进哪个分组：有草稿的第一个分组（order 是分组在左边的先后）；没有草稿时进上次看的分组，
