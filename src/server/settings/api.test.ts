@@ -475,6 +475,7 @@ describe('GET /api/settings', () => {
       { name: 'LUOLI_REQUESTS_DB', value: '/srv/luoli/requests.db' },
       { name: 'LUOLI_WEB_DB', value: '/srv/luoli/web.db' },
       { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/feeds.db' },
+      { name: 'LUOLI_SEARCH_DB', value: '/srv/luoli/search.db' },
       { name: 'LUOLI_SETTINGS_FILE', value: settingsPath },
     ]);
   });

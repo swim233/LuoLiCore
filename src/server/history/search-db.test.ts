@@ -1,0 +1,393 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { HistoryRow } from './rows.js';
+import { openSearchDb, schemaVersion, type SearchDb } from './search-db.js';
+import { matchQueryOf, termsOf } from './terms.js';
+
+const dirs: string[] = [];
+const opened: SearchDb[] = [];
+afterEach(() => {
+  for (const db of opened.splice(0)) db.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function tempPath(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'luoli-search-'));
+  dirs.push(dir);
+  return join(dir, 'search.db');
+}
+function open(path = tempPath()): SearchDb {
+  const db = openSearchDb(path);
+  opened.push(db);
+  return db;
+}
+
+function row(
+  conversationId: string,
+  seq: number,
+  text: string,
+  extra: Partial<HistoryRow> = {},
+): HistoryRow {
+  return {
+    conversationId,
+    messageId: `${conversationId}-${seq}`,
+    seq,
+    at: 1_000 * seq,
+    kind: 'user',
+    text,
+    ...extra,
+  };
+}
+
+/** 固定种子的随机数（mulberry32） */
+function random(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 混合语料：中文的词和单字、英文（大小写混着）、数字、时间、网址、标点、表情、全角字、假名、谚文 */
+function corpus(next: () => number, count: number): string[] {
+  const pick = <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!;
+  const pieces = [
+    '女朋友',
+    '朋友',
+    '爬山',
+    '香山',
+    '周六',
+    '地铁站',
+    '吃饭',
+    '火锅',
+    '谁推荐',
+    '餐馆',
+    '新赛季',
+    '今晚',
+    '山',
+    '女',
+    '友',
+    '吃',
+    '的',
+    '了',
+    '去',
+    '看',
+    'B站',
+    'b站',
+    '番剧',
+    '东京',
+    'カー',
+    'ラーメン',
+    'ひらがな',
+    '한국어',
+    '안녕',
+    'GitHub',
+    'github',
+    'GITHUB',
+    'TypeScript',
+    'typescript',
+    'iPhone',
+    'hello',
+    'Hello',
+    'world',
+    'ithub',
+    'example.com',
+    'https://example.com/abc?x=1',
+    'b23.tv/AbC',
+    '22:00',
+    '21:30',
+    '2026-12-03',
+    '42',
+    '007',
+    '3.14',
+    'v2',
+    'C++',
+    'a_b',
+    '#tag',
+    '@ming',
+    '，',
+    '。',
+    '！',
+    '？',
+    '、',
+    '「',
+    '」',
+    '…',
+    ',',
+    '.',
+    '!',
+    '?',
+    ':',
+    '/',
+    '-',
+    '(',
+    ')',
+    '😂',
+    '🙂',
+    '👍',
+    'café',
+    'CAFÉ',
+    'ｘ',
+    '２２',
+    '⺀',
+    '㈠',
+    'ー',
+    '々',
+    ' ',
+    ' ',
+    '\n',
+  ];
+  return Array.from({ length: count }, () => {
+    const length = 1 + Math.floor(next() * 12);
+    return Array.from({ length }, () => pick(pieces)).join('');
+  });
+}
+
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/** 逐条暴力比对：序号小于 before 的、文字里出现这个词（只折 A–Z）的，最新的在前，取前 limit 条 */
+function bruteForce(
+  rows: HistoryRow[],
+  word: string,
+  before: number | undefined,
+  limit: number,
+): number[] {
+  return rows
+    .filter(
+      (r) =>
+        (before === undefined || r.seq < before) && asciiLower(r.text).includes(asciiLower(word)),
+    )
+    .map((r) => r.seq)
+    .sort((a, b) => b - a)
+    .slice(0, limit);
+}
+
+describe('切字', () => {
+  it('汉字类的一串切成相邻两字一组，只有一个字时就是它；前后加空格，其余原样', () => {
+    expect(termsOf('女朋友')).toBe(' 女朋 朋友 ');
+    expect(termsOf('去B站看看 GitHub')).toBe(' 去 B 站看 看看  GitHub');
+    expect(termsOf('ラーメン한국어')).toBe(' ラー ーメ メン ン한 한국 국어 ');
+  });
+
+  it('交给全文索引的条件：两字以上的汉字按短语；前面挨着分隔的英文按整词或前缀；取不出时没有', () => {
+    expect(matchQueryOf('女朋友')).toBe('"女朋 朋友"');
+    expect(matchQueryOf('example.com/abc')).toBe('"com" AND "abc"*');
+    expect(matchQueryOf('iphone手机壳')).toBe('"手机 机壳"');
+    expect(matchQueryOf('22:00')).toBe('"00"*');
+    for (const word of ['山', 'github', 'ithu', 'b站', 'café', '😂', '', '  ']) {
+      expect(matchQueryOf(word)).toBeUndefined();
+    }
+  });
+});
+
+describe('search.db', () => {
+  it('找含某个词的消息：和逐条暴力比对的结果一模一样（随机的混合语料、各种词）；序号上限、条数上限、最新的在前', () => {
+    const next = random(20261218);
+    const db = open();
+    const texts = corpus(next, 3000);
+    const rows: HistoryRow[] = texts.map((text, i) => row('c1', i + 1, text));
+    // 另一个会话用同样的字：查找不越过会话
+    const other = texts.slice(0, 500).map((text, i) => row('c2', i + 1, text));
+    db.transaction(() => {
+      for (const r of [...rows, ...other]) db.put(r);
+    });
+
+    const words = [
+      '女朋友',
+      '朋友',
+      '爬山',
+      '香山',
+      '地铁站',
+      '谁推荐过',
+      '山',
+      '女',
+      '的',
+      'B站',
+      'b站',
+      '站番',
+      'ラーメン',
+      'ー',
+      'ーメ',
+      '한국',
+      '국',
+      'github',
+      'GitHub',
+      'GITHUB',
+      'ithu',
+      'hub',
+      'Script',
+      'typescript',
+      'iphone',
+      'example.com',
+      'com/abc',
+      '.com/',
+      'https://example.com',
+      'b23.tv/abc',
+      '22:00',
+      ':00',
+      '00',
+      '2026-12',
+      '12-03',
+      '3.14',
+      'C++',
+      'a_b',
+      '#tag',
+      '@ming',
+      '，',
+      '…',
+      '😂',
+      '😂👍',
+      'café',
+      'CAFÉ',
+      'É',
+      'ｘ',
+      '２２',
+      '⺀',
+      '㈠',
+      '々',
+      '女朋 友',
+      'hello world',
+      'Helloworld',
+      '不存在的词',
+      'zzzz',
+      'q',
+      '\n',
+      '',
+    ];
+    // 再从语料里随机截一批子串
+    for (let i = 0; i < 200; i++) {
+      const text = texts[Math.floor(next() * texts.length)]!;
+      const chars = [...text];
+      const start = Math.floor(next() * chars.length);
+      words.push(chars.slice(start, start + 1 + Math.floor(next() * 6)).join(''));
+    }
+
+    for (const word of words) {
+      for (const [before, limit] of [
+        [undefined, 5],
+        [undefined, 10_000],
+        [1500, 20],
+        [2, 10],
+      ] as const) {
+        const found = db.find('c1', word, { before, limit }).map((r) => r.seq);
+        expect(found, `${JSON.stringify(word)} before ${before} limit ${limit}`).toEqual(
+          bruteForce(rows, word, before, limit),
+        );
+      }
+    }
+    expect(db.find('c2', '女朋友', { limit: 10_000 }).every((r) => r.seq <= 500)).toBe(true);
+    expect(db.find('nobody', '女朋友', { limit: 10 })).toEqual([]);
+    expect(db.find('c1', '女朋友', { limit: 0 })).toEqual([]);
+    expect(db.find('c1', '女朋友', { before: 1, limit: 10 })).toEqual([]);
+  });
+
+  it('查到的行带着各列：时间、类别、事件、发言人、被回复者、转发的来源', () => {
+    const db = open();
+    const full: HistoryRow = {
+      conversationId: 'c1',
+      messageId: 'm9',
+      seq: 9,
+      at: Date.parse('2026-12-03T13:02:00.000Z'),
+      kind: 'user',
+      author: { name: '小红', uid: '1' },
+      replyTo: { name: '洛璃', assistant: true },
+      forwardFrom: '游戏资讯',
+      text: '去哪座',
+    };
+    const event: HistoryRow = {
+      conversationId: 'c1',
+      messageId: 'm10',
+      seq: 10,
+      kind: 'event',
+      event: { type: 'plugin', plugin: 'echo' },
+      text: '来自插件 echo：去哪',
+    };
+    db.put(full);
+    db.put(event);
+    expect(db.find('c1', '去哪', { limit: 10 })).toEqual([event, full]);
+    expect(db.row('c1', 9)).toEqual(full);
+    expect(db.rows('c1', { from: 0 })).toEqual([event, full]);
+  });
+
+  it('增、改、删、重开以后全文索引和检索表逐行对得上；数得出各会话和全部已索引了多少条', () => {
+    const path = tempPath();
+    const db = open(path);
+    db.transaction(() => {
+      for (let seq = 1; seq <= 50; seq++) db.put(row('c1', seq, `第 ${seq} 条 女朋友 GitHub`));
+      for (let seq = 1; seq <= 20; seq++) db.put(row('c2', seq, '朋友'));
+    });
+    db.check();
+    db.put(row('c1', 3, '改成了 爬山'));
+    db.put({ ...row('c1', 4, '第 4 条 女朋友 GitHub'), author: { name: '小明' } });
+    db.remove('c1', 5);
+    db.remove('c1', 999);
+    db.check();
+    expect(db.find('c1', '女朋友', { limit: 100 }).map((r) => r.seq)).not.toContain(3);
+    expect(db.find('c1', '爬山', { limit: 100 }).map((r) => r.seq)).toEqual([3]);
+    expect(db.count('c1')).toBe(49);
+    expect(db.count('c2')).toBe(20);
+    expect(db.count('nobody')).toBe(0);
+    expect(db.count()).toBe(69);
+    db.close();
+
+    const reopened = open(path);
+    reopened.check();
+    expect(reopened.count()).toBe(69);
+    expect(reopened.conversations()).toEqual(['c1', 'c2']);
+    for (let seq = 1; seq <= 20; seq++) reopened.remove('c2', seq);
+    reopened.forget('c2');
+    reopened.forget('c1');
+    expect(reopened.conversations()).toEqual(['c1']);
+    reopened.check();
+  });
+
+  it('表结构的版本和程序的不一样（旧的、新的都算）：清掉重建', () => {
+    for (const version of [schemaVersion - 1, schemaVersion + 1]) {
+      const path = tempPath();
+      const db = open(path);
+      db.put(row('c1', 1, '女朋友'));
+      db.close();
+      const raw = new DatabaseSync(path);
+      raw.exec(`PRAGMA user_version = ${version}`);
+      raw.exec('CREATE TABLE leftover (x)');
+      raw.close();
+
+      const rebuilt = open(path);
+      expect(rebuilt.cleared).toBe(version);
+      expect(rebuilt.count()).toBe(0);
+      expect(rebuilt.conversations()).toEqual([]);
+      rebuilt.put(row('c1', 1, '女朋友'));
+      rebuilt.check();
+      expect(rebuilt.find('c1', '女朋友', { limit: 5 }).map((r) => r.seq)).toEqual([1]);
+      rebuilt.close();
+      const check = new DatabaseSync(path, { readOnly: true });
+      const tables = check.prepare("SELECT name FROM sqlite_schema WHERE name = 'leftover'").all();
+      expect(tables).toEqual([]);
+      check.close();
+      expect(open(path).cleared).toBeUndefined();
+    }
+  });
+
+  it('打不开的文件（不是 SQLite 文件、别的程序的库）：抛错，文件不动', () => {
+    const notSqlite = tempPath();
+    writeFileSync(notSqlite, 'hello, this is not a database at all'.repeat(100));
+    expect(() => openSearchDb(notSqlite)).toThrow();
+
+    const foreign = tempPath();
+    const raw = new DatabaseSync(foreign);
+    raw.exec('CREATE TABLE messages (id TEXT PRIMARY KEY); PRAGMA user_version = 10');
+    raw.close();
+    expect(() => openSearchDb(foreign)).toThrow('不是检索库');
+    const after = new DatabaseSync(foreign, { readOnly: true });
+    expect(after.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
+    expect(after.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()).toEqual([
+      { name: 'messages' },
+    ]);
+    after.close();
+  });
+});

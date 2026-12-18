@@ -78,6 +78,11 @@ export type ServerConfig = {
    * LUOLI_FEEDS_DB，默认为数据库所在目录下的 feeds.db。总是打开（一个服务都没装上时也是）
    */
   feedsDbPath: string;
+  /**
+   * 检索历史消息用的库（search.db）：检索表和它的全文索引，能从核心的消息完全重建。LUOLI_SEARCH_DB，默认为数据库
+   * 所在目录下的 search.db。打不开时照常启动，这次运行没有索引
+   */
+  searchDbPath: string;
 };
 
 export type ParsedServerConfig =
@@ -263,6 +268,7 @@ export function parseServerConfig(
   const defaultPersona = join(builtinDir, 'system.md');
   const webDbPath = env.LUOLI_WEB_DB || join(dirname(dbPath), 'web.db');
   const feedsDbPath = env.LUOLI_FEEDS_DB || join(dirname(dbPath), 'feeds.db');
+  const searchDbPath = env.LUOLI_SEARCH_DB || join(dirname(dbPath), 'search.db');
   const config: ServerConfig = {
     dbPath,
     filesDir,
@@ -275,6 +281,7 @@ export function parseServerConfig(
       ? { port: web.port, dbPath: webDbPath, author: values.LUOLI_WEB_NAME }
       : undefined,
     feedsDbPath,
+    searchDbPath,
   };
 
   const startup: StartupItem[] = [
@@ -290,6 +297,7 @@ export function parseServerConfig(
     { name: 'LUOLI_REQUESTS_DB', value: resolve(requestsDbPath) },
     ...(config.web ? [{ name: 'LUOLI_WEB_DB', value: resolve(webDbPath) }] : []),
     { name: 'LUOLI_FEEDS_DB', value: resolve(feedsDbPath) },
+    { name: 'LUOLI_SEARCH_DB', value: resolve(searchDbPath) },
     { name: 'LUOLI_SETTINGS_FILE', value: resolve(settingsPath) },
   ];
 
@@ -315,6 +323,7 @@ export const startupItemNames: readonly string[] = [
   'LUOLI_REQUESTS_DB',
   'LUOLI_WEB_DB',
   'LUOLI_FEEDS_DB',
+  'LUOLI_SEARCH_DB',
   'LUOLI_SETTINGS_FILE',
 ];
 

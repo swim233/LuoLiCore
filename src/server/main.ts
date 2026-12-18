@@ -33,6 +33,7 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
+import { openHistoryIndex, type HistoryIndex } from './history/indexer.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
@@ -270,12 +271,26 @@ try {
   process.exit(1);
 }
 
+// 检索历史消息的索引（search.db）：消息写入、编辑时经下面那一层的通知同步，启动以后在后台对账。打不开时照常
+// 启动，这次运行没有索引
+const opened = openHistoryIndex({ path: config.searchDbPath, storage, logger });
+const history: HistoryIndex | undefined = opened.ok ? opened.index : undefined;
+if (!opened.ok) {
+  console.error(
+    `打开 search.db 失败（${config.searchDbPath}）：${opened.error}。本次运行不提供历史消息的检索`,
+  );
+}
+
 // 网页面板自己的状态（下面打开）、把存储的写入推给面板的那一层（下面建）：都在插件安装以后才有。这之前的写入
 // 不推（还没有面板连着）
 let webState: WebState | undefined;
 const panel: { relay?: ReturnType<typeof relayChanges> } = {};
-// 包过一层的存储：写入以后经 relay 推给面板。Telegram 前端、会话管理、任务、记忆都用这一份
-const observed = observeStorage(storage, (change) => panel.relay?.onChange(change));
+// 包过一层的存储：写入以后经 relay 推给面板，同时交给检索历史消息的索引。Telegram 前端、会话管理、任务、记忆都用
+// 这一份
+const observed = observeStorage(storage, (change) => {
+  panel.relay?.onChange(change);
+  history?.onChange(change);
+});
 
 // 会话管理要等工具箱（插件装好以后）才建：任务服务写事件时等它
 let sessionsReady!: (sessions: Sessions) => void;
@@ -690,10 +705,11 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   process.exit(1);
 }
 
-/** 关掉服务层用的请求器和 feeds.db */
+/** 关掉服务层用的请求器和 feeds.db，连同 search.db（还没做完的对账、之后到来的同步都放弃） */
 async function closeServices(): Promise<void> {
   await services.requester.close();
   services.feeds.close();
+  history?.close();
 }
 
 // 开始退出以后为 true（见 stop）；先在这里声明：网页服务开起来以后就可能有请求要读它
@@ -821,6 +837,9 @@ taskService.start();
 // 各会话当前段里还缺描述的图放进描述的队列（每次启动都查一遍），不等
 void backfill('startup');
 
+// 检索历史消息的索引和存储对一遍账（缺的补上、错的改掉、多余的删掉），在后台分批做，不等
+void history?.reconcile();
+
 // 记忆的留底满 30 天清掉（ADR-0019）：现在清一次，之后每 24 小时清一次；开关关着时照样清
 const backupPruning = startBackupPruning({ storage, logger });
 
@@ -841,7 +860,7 @@ const stop = async () => {
   host.commands.close();
   host.extensions.close();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
-  // feeds.db 在后面关
+  // feeds.db、search.db 在后面关
   await taskService.stop();
   // 不再清留底（正在清的那一次做完）
   await backupPruning.stop();
@@ -865,7 +884,7 @@ const stop = async () => {
   // 插件：会话都关了，不会再有工具调用；不再重新加载，卸载全部插件（关掉它们的请求器等）
   pluginWatcher?.close();
   await host.dispose();
-  // 服务层：会话都关了，不会再有调用
+  // 服务层：会话都关了，不会再有调用。search.db 一起关
   await closeServices();
   // 进行中的设置修改做完（可能正在开、关请求记录），再等已经开始的请求记录写完、关掉
   await settings.settled();

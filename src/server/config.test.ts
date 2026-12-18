@@ -105,6 +105,7 @@ describe('洛璃服务的配置', () => {
       telegram: undefined,
       web: { port: 7310, dbPath: 'data/web.db', author: 'alice' },
       feedsDbPath: 'data/feeds.db',
+      searchDbPath: 'data/search.db',
     });
     expect(modelOf(result)).toEqual({
       baseURL: 'https://api.example.com/v1',
@@ -122,6 +123,16 @@ describe('洛璃服务的配置', () => {
     expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/feeds.db');
     expect(pathOf({ LUOLI_FEEDS_DB: '/tmp/feeds.db' })).toBe('/tmp/feeds.db');
     expect(pathOf({ LUOLI_FEEDS_DB: '' })).toBe('data/feeds.db');
+  });
+
+  it('LUOLI_SEARCH_DB：检索历史消息用的 search.db 的路径，默认在数据库所在目录下；空的按没设', () => {
+    const pathOf = (env: Record<string, string>) => {
+      const result = parse(env);
+      return result.ok ? result.config.searchDbPath : undefined;
+    };
+    expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/search.db');
+    expect(pathOf({ LUOLI_SEARCH_DB: '/tmp/search.db' })).toBe('/tmp/search.db');
+    expect(pathOf({ LUOLI_SEARCH_DB: '' })).toBe('data/search.db');
   });
 
   it('LUOLI_WEB_NAME：网页会话里发言人的名字，去掉首尾空白；没设或只有空白时取系统用户名', () => {
@@ -855,6 +866,7 @@ describe('启动时读设置文件', () => {
       { name: 'LUOLI_REQUESTS_DB', value: join(dir, 'requests.db') },
       { name: 'LUOLI_WEB_DB', value: join(dir, 'web.db') },
       { name: 'LUOLI_FEEDS_DB', value: join(dir, 'feeds.db') },
+      { name: 'LUOLI_SEARCH_DB', value: join(dir, 'search.db') },
       { name: 'LUOLI_SETTINGS_FILE', value: join(dir, 'settings.json') },
     ]);
     expect(JSON.stringify(result.ok && result.startup)).not.toContain('ABC-def');
