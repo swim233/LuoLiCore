@@ -115,18 +115,74 @@ export function sameRow(a: HistoryRow, b: HistoryRow): boolean {
 /** 找含某个词的消息：在序号小于 before（不给时不限）的消息里，最新的在前，取前 limit 条 */
 export type FindOptions = { before?: number; limit: number };
 
-export type SearchDb = {
+/**
+ * 筛哪些行：序号在 [from, before)（不给的一端不限），时间（毫秒）在 [since, until)（给了时没有时间的行不算），
+ * 发言人（见 AuthorFilter）
+ */
+export type RowFilter = {
+  from?: number;
+  before?: number;
+  since?: number;
+  until?: number;
+  author?: AuthorFilter;
+};
+
+/** 按发言人筛：她的回复；或这几个 uid 的消息，加上没有 uid、显示名是这几个之一的消息 */
+export type AuthorFilter = 'assistant' | { uids: readonly string[]; names: readonly string[] };
+
+/** 检索命中的一条：这一行，和给的词里有几个出现在它的文字里 */
+export type SearchHit = { row: HistoryRow; matched: number };
+
+/** 一个会话里某个序号之前的行的大概：第一条、最后一条的序号，最早、最晚的时间（毫秒）；一行都没有时都没有 */
+export type HistorySpan = {
+  firstSeq?: number;
+  lastSeq?: number;
+  earliest?: number;
+  latest?: number;
+};
+
+/** 检索历史消息的两个工具读 search.db 用的（只读） */
+export type HistoryReader = {
+  /** 一个会话里序号在 before 之前的行的大概 */
+  span(conversationId: string, before: number): HistorySpan;
+  /**
+   * 认发言人：先按 uid（和某条消息的发言人 uid 相同），再按显示名（和某条消息的发言人当时的显示名相同）。按名字认
+   * 出的是用过这个名字的那几个 uid，加上没有 uid、用这个名字的消息（如 CLI）。只看序号在 before 之前的消息；
+   * 认不出时为 undefined
+   */
+  author(
+    conversationId: string,
+    text: string,
+    before: number,
+  ): Exclude<AuthorFilter, 'assistant'> | undefined;
+  /** 照 filter 筛出的行，按序号 order（asc 从小到大，desc 从大到小），最多 limit 条（不给时不限） */
+  rows(
+    conversationId: string,
+    filter: RowFilter,
+    order: 'asc' | 'desc',
+    limit?: number,
+  ): HistoryRow[];
+  /** 照 filter 筛出的行有几条 */
+  count(conversationId: string, filter: RowFilter): number;
+  /**
+   * 检索：照 filter 筛出的行里，文字里出现给的词（任何一个；含义见 terms.ts）的，出现的词多的在前，同样多时新的在前，
+   * 最多 limit 条。词按 A–Z 折叠以后相同的算一个；没有词时没有结果
+   */
+  search(
+    conversationId: string,
+    words: readonly string[],
+    filter: RowFilter,
+    limit: number,
+  ): SearchHit[];
+};
+
+export type SearchDb = HistoryReader & {
   /**
    * 打开时表结构的版本和程序的不一样（旧的、新的都算）、清掉重建了：文件里原来的版本。新建的、版本相同的没有
    */
   readonly cleared?: number;
   /** 一个会话里某个序号的那一行；没有时为 undefined */
   row(conversationId: string, seq: number): HistoryRow | undefined;
-  /** 一个会话里序号在 [from, before) 的行，序号从大到小；给了 limit 时最多取这么多 */
-  rows(
-    conversationId: string,
-    range: { from: number; before?: number; limit?: number },
-  ): HistoryRow[];
   /** 写一行：没有时新增，有时整行换掉（文字变了全文索引跟着变） */
   put(row: HistoryRow): void;
   /** 删掉一个会话里某个序号的那一行；没有时什么都不做 */
@@ -140,7 +196,7 @@ export type SearchDb = {
   /** 在一个会话里找文字里出现某个词的消息（见 terms.ts 的含义），最新的在前 */
   find(conversationId: string, word: string, options: FindOptions): HistoryRow[];
   /** 已索引了多少条消息：给了会话时只数它的 */
-  count(conversationId?: string): number;
+  indexed(conversationId?: string): number;
   /**
    * 全文索引合并一点：最多写约 pages 页（FTS5 的 merge）。每次写入以后调：自动合并关着（见建表），全靠它把一次次
    * 写入留下的小块并起来；写得多时给得多
@@ -198,9 +254,6 @@ export function openSearchDb(path: string): SearchDb {
      WHERE key = :key AND NOT EXISTS (SELECT 1 FROM messages WHERE id >= :low AND id < :high)`,
   );
   const rowById = db.prepare('SELECT * FROM messages WHERE id = ?');
-  const rowsBetween = db.prepare(
-    'SELECT * FROM messages WHERE id >= ? AND id < ? ORDER BY id DESC LIMIT ?',
-  );
   const upsert = db.prepare(
     `INSERT INTO messages (id, conversation, seq, message_id, at, kind, event, plugin, author_name,
        author_uid, reply_name, reply_uid, reply_assistant, forward_name, text)
@@ -213,20 +266,88 @@ export function openSearchDb(path: string): SearchDb {
        forward_name = excluded.forward_name, text = excluded.text`,
   );
   const deleteById = db.prepare('DELETE FROM messages WHERE id = ?');
-  // 逐条比对：在这个会话的那一段里从新到旧走，够数就停
-  const scan = db.prepare(
-    `SELECT * FROM messages WHERE id >= ? AND id < ? AND instr(lower(text), ?) > 0
-     ORDER BY id DESC LIMIT ?`,
-  );
-  // 全文索引缩小范围再核对原文。全文检索连表再加条件时 SQLite 会先走检索表、逐行去问全文索引（很慢），
-  // 所以用 CROSS JOIN 让全文索引在外层；主键的区间和倒序由全文索引自己处理
-  const indexed = db.prepare(
-    `SELECT m.* FROM messages_fts f CROSS JOIN messages m ON m.id = f.rowid
-     WHERE messages_fts MATCH ? AND f.rowid >= ? AND f.rowid < ? AND instr(lower(m.text), ?) > 0
-     ORDER BY f.rowid DESC LIMIT ?`,
-  );
   const countBetween = db.prepare('SELECT count(*) AS n FROM messages WHERE id >= ? AND id < ?');
   const countAll = db.prepare('SELECT count(*) AS n FROM messages');
+  // 核对原文用 LIKE：只折 A–Z，和 terms.ts 的含义一样，比 instr(lower(text)) 快（不用每行另造一份小写）
+  const filtered = `m.id >= :low AND m.id < :high
+     AND (:since IS NULL OR m.at >= :since) AND (:until IS NULL OR m.at < :until)
+     AND (:assistant = 0 OR m.kind = 'assistant')
+     AND (:people = 0 OR m.author_uid IN (SELECT value FROM json_each(:uids))
+       OR (m.author_uid IS NULL AND m.author_name IN (SELECT value FROM json_each(:names))))`;
+  const rowsAsc = db.prepare(
+    `SELECT m.* FROM messages m WHERE ${filtered} ORDER BY m.id ASC LIMIT :limit`,
+  );
+  const rowsDesc = db.prepare(
+    `SELECT m.* FROM messages m WHERE ${filtered} ORDER BY m.id DESC LIMIT :limit`,
+  );
+  const countWhere = db.prepare(`SELECT count(*) AS n FROM messages m WHERE ${filtered}`);
+  // 一个词，逐条比对：在这个会话的那一段里从新到旧走，够数就停
+  const scanOne = db.prepare(
+    `SELECT m.* FROM messages m WHERE ${filtered} AND m.text LIKE :w0 ESCAPE '\\'
+     ORDER BY m.id DESC LIMIT :limit`,
+  );
+  // 一个词，全文索引缩小范围再核对原文。全文检索连表再加条件时 SQLite 会先走检索表、逐行去问全文索引（很慢），
+  // 所以用 CROSS JOIN 让全文索引在外层；主键的区间和倒序由全文索引自己处理
+  const indexedOne = db.prepare(
+    `SELECT m.* FROM messages_fts f CROSS JOIN messages m ON m.id = f.rowid
+     WHERE messages_fts MATCH :match AND f.rowid >= :low AND f.rowid < :high AND ${filtered}
+       AND m.text LIKE :w0 ESCAPE '\\'
+     ORDER BY f.rowid DESC LIMIT :limit`,
+  );
+  // 几个词，两步：先从新到旧找全部词都出现的，够数就停（词都常见时很快）；不够时逐条数出现了几个，按词数、新旧排。
+  // 排序只带主键和词数，排完再取整行（带着整行排要多花一倍的时间）。词数不同 SQL 不同，用到时再准备
+  const prepared = new Map<string, StatementSync>();
+  const preparedOf = (key: string, sql: () => string): StatementSync => {
+    let statement = prepared.get(key);
+    if (!statement) {
+      statement = db.prepare(sql());
+      prepared.set(key, statement);
+    }
+    return statement;
+  };
+  const likes = (words: number) =>
+    Array.from({ length: words }, (_, i) => `(m.text LIKE :w${i} ESCAPE '\\')`);
+  const allOf = (words: number) =>
+    preparedOf(
+      `all:${words}`,
+      () =>
+        `SELECT m.* FROM messages m WHERE ${filtered} AND ${likes(words).join(' AND ')}
+         ORDER BY m.id DESC LIMIT :limit`,
+    );
+  const rankedOf = (words: number) =>
+    preparedOf(
+      `ranked:${words}`,
+      () =>
+        `SELECT m.*, r.matched FROM (
+           SELECT m.id AS id, ${likes(words).join(' + ')} AS matched FROM messages m
+           WHERE ${filtered} AND (${likes(words).join(' OR ')})
+           ORDER BY matched DESC, m.id DESC LIMIT :limit
+         ) r CROSS JOIN messages m ON m.id = r.id
+         ORDER BY r.matched DESC, r.id DESC`,
+    );
+  const firstRow = db.prepare(
+    'SELECT seq FROM messages WHERE id >= :low AND id < :high ORDER BY id ASC LIMIT 1',
+  );
+  const lastRow = db.prepare(
+    'SELECT seq FROM messages WHERE id >= :low AND id < :high ORDER BY id DESC LIMIT 1',
+  );
+  // 最早、最晚的时间：走（会话，时间）的索引，从一头往里找第一条序号在范围里的
+  const earliestAt = db.prepare(
+    `SELECT at FROM messages WHERE conversation = :key AND at IS NOT NULL AND id < :high
+     ORDER BY at ASC LIMIT 1`,
+  );
+  const latestAt = db.prepare(
+    `SELECT at FROM messages WHERE conversation = :key AND at IS NOT NULL AND id < :high
+     ORDER BY at DESC LIMIT 1`,
+  );
+  const authorByUid = db.prepare(
+    `SELECT 1 AS found FROM messages WHERE conversation = :key AND author_uid = :uid AND id < :high
+     LIMIT 1`,
+  );
+  const authorsByName = db.prepare(
+    `SELECT DISTINCT author_uid AS uid FROM messages
+     WHERE conversation = :key AND author_name = :name AND id < :high`,
+  );
   const mergeSome = db.prepare("INSERT INTO messages_fts (messages_fts, rank) VALUES ('merge', ?)");
 
   // 会话 id → 编号：查过、给过的记在这里（编号给了就不变，只在 forget 时去掉）
@@ -297,11 +418,56 @@ export function openSearchDb(path: string): SearchDb {
       text: String(row.text),
     };
   };
-  const historyRows = (
-    conversationId: string,
-    statement: StatementSync,
-    ...args: Array<string | number>
-  ) => statement.all(...args).map((row) => historyRow(conversationId, row));
+
+  /** filter 换成 SQL 的参数（见 filtered）；会话没有编号时为 undefined（一行都没有） */
+  const filterParams = (conversationId: string, filter: RowFilter) => {
+    const key = existingKey(conversationId);
+    if (key === undefined) return undefined;
+    const [low, high] = idRange(key, filter.from ?? 0, filter.before);
+    if (high <= low) return undefined;
+    const { author } = filter;
+    const people = author !== undefined && author !== 'assistant' ? author : undefined;
+    return {
+      low,
+      high,
+      since: filter.since ?? null,
+      until: filter.until ?? null,
+      assistant: author === 'assistant' ? 1 : 0,
+      people: people ? 1 : 0,
+      uids: JSON.stringify(people?.uids ?? []),
+      names: JSON.stringify(people?.names ?? []),
+    };
+  };
+
+  /** LIKE 的模式：子串，词里的 \、%、_ 照原样比 */
+  const likePattern = (word: string) => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+  const search: HistoryReader['search'] = (conversationId, words, filter, limit) => {
+    const params = filterParams(conversationId, filter);
+    if (!params || limit <= 0) return [];
+    // 只折 A–Z 以后相同的词算一个
+    const needles = [...new Set(words.map(foldCase))];
+    if (needles.length === 0) return [];
+    const toHits = (rows: Array<Record<string, SQLOutputValue>>, matched?: number) =>
+      rows.map((row) => ({
+        row: historyRow(conversationId, row),
+        matched: matched ?? Number(row.matched),
+      }));
+    if (needles.length === 1) {
+      const needle = needles[0]!;
+      const match = matchQueryOf(needle);
+      const args = { ...params, w0: likePattern(needle), limit };
+      return toHits(
+        match === undefined ? scanOne.all(args) : indexedOne.all({ ...args, match }),
+        1,
+      );
+    }
+    const args: Record<string, string | number | null> = { ...params, limit };
+    needles.forEach((needle, i) => (args[`w${i}`] = likePattern(needle)));
+    const full = allOf(needles.length).all(args);
+    if (full.length >= limit) return toHits(full, needles.length);
+    return toHits(rankedOf(needles.length).all(args));
+  };
 
   return {
     ...(cleared === undefined ? {} : { cleared }),
@@ -310,12 +476,6 @@ export function openSearchDb(path: string): SearchDb {
       if (key === undefined) return undefined;
       const row = rowById.get(key * seqSpan + seq);
       return row && historyRow(conversationId, row);
-    },
-    rows(conversationId, { from, before, limit = -1 }) {
-      const key = existingKey(conversationId);
-      if (key === undefined) return [];
-      const [low, high] = idRange(key, from, before);
-      return historyRows(conversationId, rowsBetween, low, high, limit);
     },
     put(row) {
       if (!Number.isInteger(row.seq) || row.seq < 0 || row.seq >= seqSpan) {
@@ -339,17 +499,51 @@ export function openSearchDb(path: string): SearchDb {
     },
     transaction: (run) => transaction(db, run),
     find(conversationId, word, { before, limit }) {
-      const key = existingKey(conversationId);
-      if (key === undefined || limit <= 0) return [];
-      const [low, high] = idRange(key, 0, before);
-      if (high <= low) return [];
-      const needle = foldCase(word);
-      const match = matchQueryOf(needle);
-      return match === undefined
-        ? historyRows(conversationId, scan, low, high, needle, limit)
-        : historyRows(conversationId, indexed, match, low, high, needle, limit);
+      return search(conversationId, [word], before === undefined ? {} : { before }, limit).map(
+        ({ row }) => row,
+      );
     },
-    count(conversationId) {
+    search,
+    rows(conversationId, filter, order, limit = -1) {
+      const params = filterParams(conversationId, filter);
+      if (!params) return [];
+      const statement = order === 'asc' ? rowsAsc : rowsDesc;
+      return statement.all({ ...params, limit }).map((row) => historyRow(conversationId, row));
+    },
+    count(conversationId, filter) {
+      const params = filterParams(conversationId, filter);
+      return params ? Number(countWhere.get(params)?.n ?? 0) : 0;
+    },
+    span(conversationId, before) {
+      const params = filterParams(conversationId, { before });
+      if (!params) return {};
+      const { low, high } = params;
+      const key = existingKey(conversationId)!;
+      const first = firstRow.get({ low, high });
+      if (!first) return {};
+      const earliest = earliestAt.get({ key, high })?.at;
+      const latest = latestAt.get({ key, high })?.at;
+      return {
+        firstSeq: Number(first.seq),
+        lastSeq: Number(lastRow.get({ low, high })!.seq),
+        ...(earliest === undefined || earliest === null ? {} : { earliest: Number(earliest) }),
+        ...(latest === undefined || latest === null ? {} : { latest: Number(latest) }),
+      };
+    },
+    author(conversationId, text, before) {
+      const params = filterParams(conversationId, { before });
+      if (!params) return undefined;
+      const key = existingKey(conversationId)!;
+      const { high } = params;
+      if (authorByUid.get({ key, uid: text, high })) return { uids: [text], names: [] };
+      const found = authorsByName.all({ key, name: text, high });
+      if (found.length === 0) return undefined;
+      return {
+        uids: found.flatMap(({ uid }) => (uid === null ? [] : [String(uid)])),
+        names: found.some(({ uid }) => uid === null) ? [text] : [],
+      };
+    },
+    indexed(conversationId) {
       if (conversationId === undefined) return Number(countAll.get()?.n ?? 0);
       const key = existingKey(conversationId);
       if (key === undefined) return 0;

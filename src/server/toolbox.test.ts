@@ -21,7 +21,9 @@ import { openFeedsDb } from './feeds-db.js';
 import { fakeService, tempDir } from './services/test-services.js';
 import { readSettingsFile } from './settings/file.js';
 import { conversationSource } from './settings/runtime.js';
-import { testPlugins, testService } from './test-kit.js';
+import { createHistoryIndex, type HistoryIndex } from './history/indexer.js';
+import { openSearchDb } from './history/search-db.js';
+import { testPlugins, testService, testStorage } from './test-kit.js';
 import type {
   MessagesResponse,
   SettingsEvent,
@@ -57,6 +59,8 @@ const serviceToolNames = ['read_docs', 'call_service'];
 const taskToolNames = ['create_task', 'list_tasks', 'cancel_task', 'update_task'];
 const monitorToolNames = ['try_monitor', 'read_feed'];
 const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
+/** 检索、读取历史消息：接在记忆的工具后面；没给检索的索引时（search.db 打不开）这次运行不发给模型 */
+const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
 /** 最后是查看原图 */
 const imageToolNames = ['get_original_image'];
@@ -195,12 +199,15 @@ function pluginsFor(origin: string) {
  * 照 main.ts 装一套：设置文件在临时目录里（file 给了时先写进去），环境变量是 env；外部服务的每个接口回
  * { list: [], echo: … }（echo 里有两把口令，看服务层抹没抹）；连着一个 SSE 的面板
  */
+/** history 时照服务的接法给检索历史消息的索引（临时目录里的 search.db）；不给时同 search.db 打不开 */
 async function setup({
   env = {},
   file,
+  history = false,
 }: {
   env?: Env;
   file?: Record<string, string>;
+  history?: boolean;
 } = {}) {
   const server = await serve((request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' });
@@ -236,10 +243,22 @@ async function setup({
     feeds.close();
   });
   const { model, control } = scripted();
+  const storage = testStorage();
+  let index: HistoryIndex | undefined;
+  if (history) {
+    index = createHistoryIndex({
+      db: openSearchDb(join(dir, 'search.db')),
+      storage,
+      logger: silentLogger,
+    });
+    cleanups.push(() => index!.close());
+  }
   const service = await testService({
     model,
+    storage,
     settings: { current: parsed.settings, startup: parsed.startup },
     plugins: { prepared, env: fullEnv, feeds, requester },
+    ...(index ? { history: { index } } : {}),
   });
   cleanups.push(() => service.sessions!.close(0, 300));
   cleanups.push(() => service.tasks!.stop());
@@ -865,12 +884,14 @@ describe('工具箱：全部可能出现的工具', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
     expect(names(toolbox.installed())).toEqual([
       ...taskToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -1020,6 +1041,75 @@ describe('工具的开关', () => {
     expect((await patch({ LUOLI_TOOL_GET_ORIGINAL_IMAGE: false })).status).toBe(200);
     await chat('四', id);
     expect(namesOf(model, 3)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
+  });
+
+  it('检索、读取历史消息：在记忆的工具后面，各自的开关只管那个工具；search.db 打不开时这次运行都不给（不管开关），面板照常列出', async () => {
+    const { patch, chat, model, get } = await setup({ history: true });
+    const id = await chat('一');
+    expect(namesOf(model, 0)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...historyToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
+
+    await patch({ LUOLI_TOOL_SEARCH_HISTORY: false });
+    await chat('二', id);
+    expect(namesOf(model, 1)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      'read_history',
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
+
+    await patch({ LUOLI_TOOL_SEARCH_HISTORY: null, LUOLI_TOOL_READ_HISTORY: false });
+    await chat('三', id);
+    expect(namesOf(model, 2)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      'search_history',
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
+
+    const body = (await get()).body;
+    expect(body.toolGroups.find((group) => group.id === 'history')).toEqual({
+      id: 'history',
+      title: '历史消息',
+      desc: '检索、读取此会话中更早的消息。',
+      tools: historyToolNames,
+    });
+    expect(
+      body.tools
+        .filter((row) => historyToolNames.includes(row.name))
+        .map(({ name, title, enabled, installed }) => [name, title, enabled, installed]),
+    ).toEqual([
+      ['search_history', '检索历史消息', true, true],
+      ['read_history', '读取历史消息', false, true],
+    ]);
+
+    // 没有索引（search.db 打不开）：开关开着也不给
+    const unavailable = await setup();
+    const other = await unavailable.chat('一');
+    expect(namesOf(unavailable.model, 0)).toEqual([
+      ...taskToolNames,
+      ...memoryToolNames,
+      ...fileToolNames,
+      ...imageToolNames,
+    ]);
+    await unavailable.patch({ LUOLI_TOOL_SEARCH_HISTORY: true, LUOLI_TOOL_READ_HISTORY: true });
+    await unavailable.chat('二', other);
+    expect(namesOf(unavailable.model, 1)).not.toContain('search_history');
+    expect(
+      (await unavailable.get()).body.tools
+        .filter((row) => historyToolNames.includes(row.name))
+        .map(({ name, enabled, installed }) => [name, enabled, installed]),
+    ).toEqual([
+      ['search_history', true, true],
+      ['read_history', true, true],
+    ]);
   });
 
   it('发送文件（ADR-0024）：两个工具在最后，有没有服务都有；各自的开关关着时不带，别的不动', async () => {
@@ -1196,6 +1286,7 @@ describe('工具的开关', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);

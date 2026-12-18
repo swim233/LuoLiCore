@@ -51,6 +51,7 @@ function setup(report: (line: string) => void = () => {}) {
     memories: unused,
     sendFiles: unused,
     images: unused,
+    history: unused,
     define: async (catalog) => {
       await settings.define(toolSwitchDefinitions(catalog.switches));
     },

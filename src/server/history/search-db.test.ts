@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HistoryRow } from './rows.js';
-import { openSearchDb, schemaVersion, type SearchDb } from './search-db.js';
+import { openSearchDb, schemaVersion, type RowFilter, type SearchDb } from './search-db.js';
 import { matchQueryOf, termsOf } from './terms.js';
 
 const dirs: string[] = [];
@@ -108,6 +108,8 @@ function corpus(next: () => number, count: number): string[] {
     'v2',
     'C++',
     'a_b',
+    '100%',
+    'C:\\temp',
     '#tag',
     '@ming',
     '，',
@@ -184,6 +186,38 @@ describe('切字', () => {
     }
   });
 });
+
+/** 逐条暴力比对几个词：照 filter 筛，出现的词（只折 A–Z，重复的算一个）多的在前，同样多时新的在前，取前 limit 条 */
+function bruteRanked(
+  rows: HistoryRow[],
+  words: readonly string[],
+  filter: RowFilter,
+  limit: number,
+): Array<[number, number]> {
+  const needles = [...new Set(words.map(asciiLower))];
+  const { author } = filter;
+  return rows
+    .filter(
+      (r) =>
+        r.seq >= (filter.from ?? 0) &&
+        (filter.before === undefined || r.seq < filter.before) &&
+        (filter.since === undefined || (r.at !== undefined && r.at >= filter.since)) &&
+        (filter.until === undefined || (r.at !== undefined && r.at < filter.until)) &&
+        (author === undefined ||
+          (author === 'assistant'
+            ? r.kind === 'assistant'
+            : r.author?.uid !== undefined
+              ? author.uids.includes(r.author.uid)
+              : r.author !== undefined && author.names.includes(r.author.name))),
+    )
+    .map((r): [number, number] => [
+      r.seq,
+      needles.filter((needle) => asciiLower(r.text).includes(needle)).length,
+    ])
+    .filter(([, matched]) => matched > 0)
+    .sort((a, b) => b[1] - a[1] || b[0] - a[0])
+    .slice(0, limit);
+}
 
 describe('search.db', () => {
   it('找含某个词的消息：和逐条暴力比对的结果一模一样（随机的混合语料、各种词）；序号上限、条数上限、最新的在前', () => {
@@ -286,6 +320,138 @@ describe('search.db', () => {
     expect(db.find('c1', '女朋友', { before: 1, limit: 10 })).toEqual([]);
   });
 
+  it('检索几个词：和逐条暴力比对一样（出现的词多的在前，同样多时新的在前）；按序号、时间、发言人筛；LIKE 的特殊字符照原样比', () => {
+    const next = random(20261219);
+    const db = open();
+    const texts = corpus(next, 3000);
+    const people: Array<HistoryRow['author']> = [
+      { name: '小明', uid: '1' },
+      { name: '小明', uid: '2' },
+      { name: '小红', uid: '3' },
+      { name: '小明' },
+      undefined,
+    ];
+    const rows = texts.map((text, i) => {
+      const author = people[i % people.length];
+      return row('c1', i + 1, text, author ? { author } : { kind: 'assistant' });
+    });
+    db.transaction(() => {
+      for (const r of rows) db.put(r);
+    });
+
+    const queries: string[][] = [
+      ['女朋友', '爬山'],
+      ['GitHub', 'github'],
+      ['GITHUB', 'hello', 'World'],
+      ['山', '的', 'B站'],
+      ['%', '_', '\\'],
+      ['a_b', '100%', 'C:\\temp'],
+      ['a%b', 'a\\_b'],
+      ['.com/', '22:00', 'example.com', '😂', 'ー'],
+      ['不存在的词', 'zzzz'],
+      ['女朋友'],
+      ['%'],
+    ];
+    const pieces = [
+      '女朋友',
+      '爬山',
+      '香山',
+      '山',
+      'GitHub',
+      'hello',
+      '22:00',
+      'example.com',
+      '的',
+      'ラーメン',
+    ];
+    for (let i = 0; i < 40; i++) {
+      const count = 2 + Math.floor(next() * 4);
+      queries.push(
+        Array.from({ length: count }, () => {
+          if (next() < 0.5) return pieces[Math.floor(next() * pieces.length)]!;
+          const chars = [...texts[Math.floor(next() * texts.length)]!];
+          const start = Math.floor(next() * chars.length);
+          return chars.slice(start, start + 1 + Math.floor(next() * 4)).join('');
+        }),
+      );
+    }
+    const filters: RowFilter[] = [
+      {},
+      { from: 100, before: 2000 },
+      { since: 500_000, until: 1_500_000 },
+      { author: 'assistant' },
+      { author: { uids: ['1', '2'], names: ['小明'] } },
+      { author: { uids: ['3'], names: [] }, before: 2500 },
+    ];
+    for (const words of queries) {
+      for (const filter of filters) {
+        for (const limit of [7, 10_000]) {
+          const found = db
+            .search('c1', words, filter, limit)
+            .map(({ row: r, matched }) => [r.seq, matched]);
+          expect(
+            found,
+            `${JSON.stringify(words)} ${JSON.stringify(filter)} limit ${limit}`,
+          ).toEqual(bruteRanked(rows, words, filter, limit));
+        }
+      }
+    }
+    expect(db.search('c1', [], {}, 10)).toEqual([]);
+    expect(db.search('nobody', ['女朋友'], {}, 10)).toEqual([]);
+  });
+
+  it('按序号、时间、发言人取行和数行；一段的头尾和最早、最晚的时间；认发言人', () => {
+    const db = open();
+    const people: Array<HistoryRow['author']> = [
+      { name: '小明', uid: '1' },
+      { name: '明哥', uid: '1' },
+      { name: '小明', uid: '2' },
+      { name: '小明' },
+      undefined,
+    ];
+    db.transaction(() => {
+      for (let seq = 1; seq <= 20; seq++) {
+        const author = people[seq % people.length];
+        // 第 7 条没有时间；时间不按序号的先后
+        const at = seq === 7 ? undefined : 1_000 * (seq === 3 ? 50 : seq);
+        db.put(
+          row('c1', seq, `第${seq}条`, { ...(author ? { author } : { kind: 'assistant' }), at }),
+        );
+      }
+    });
+    const seqs = (rows: HistoryRow[]) => rows.map((r) => r.seq);
+
+    expect(seqs(db.rows('c1', { from: 5, before: 9 }, 'asc'))).toEqual([5, 6, 7, 8]);
+    expect(seqs(db.rows('c1', { from: 5, before: 9 }, 'desc', 2))).toEqual([8, 7]);
+    expect(seqs(db.rows('c1', { since: 4_000, until: 9_000 }, 'asc'))).toEqual([4, 5, 6, 8]);
+    expect(seqs(db.rows('c1', { author: 'assistant' }, 'asc'))).toEqual([4, 9, 14, 19]);
+    expect(db.count('c1', { author: { uids: ['1'], names: [] } })).toBe(8);
+    expect(db.count('c1', {})).toBe(20);
+    expect(db.count('nobody', {})).toBe(0);
+
+    expect(db.span('c1', 15)).toEqual({
+      firstSeq: 1,
+      lastSeq: 14,
+      earliest: 1_000,
+      latest: 50_000,
+    });
+    expect(db.span('c1', 1)).toEqual({});
+    expect(db.span('nobody', 15)).toEqual({});
+
+    // 先按 uid；再按名字：用过这个名字的 uid，加上没有 uid、用这个名字的
+    expect(db.author('c1', '1', 21)).toEqual({ uids: ['1'], names: [] });
+    expect(db.author('c1', '小明', 21)).toEqual({
+      uids: expect.arrayContaining(['1', '2']),
+      names: ['小明'],
+    });
+    expect(db.author('c1', '小明', 21)!.uids).toHaveLength(2);
+    expect(db.author('c1', '明哥', 21)).toEqual({ uids: ['1'], names: [] });
+    // 只看 before 之前的
+    expect(db.author('c1', '2', 2)).toBeUndefined();
+    expect(db.author('c1', '2', 3)).toEqual({ uids: ['2'], names: [] });
+    expect(db.author('c1', '小张', 21)).toBeUndefined();
+  });
+
   it('查到的行带着各列：时间、类别、事件、发言人、被回复者、转发的来源', () => {
     const db = open();
     const full: HistoryRow = {
@@ -311,7 +477,7 @@ describe('search.db', () => {
     db.put(event);
     expect(db.find('c1', '去哪', { limit: 10 })).toEqual([event, full]);
     expect(db.row('c1', 9)).toEqual(full);
-    expect(db.rows('c1', { from: 0 })).toEqual([event, full]);
+    expect(db.rows('c1', { from: 0 }, 'desc')).toEqual([event, full]);
   });
 
   it('增、改、删、重开以后全文索引和检索表逐行对得上；数得出各会话和全部已索引了多少条', () => {
@@ -329,15 +495,15 @@ describe('search.db', () => {
     db.check();
     expect(db.find('c1', '女朋友', { limit: 100 }).map((r) => r.seq)).not.toContain(3);
     expect(db.find('c1', '爬山', { limit: 100 }).map((r) => r.seq)).toEqual([3]);
-    expect(db.count('c1')).toBe(49);
-    expect(db.count('c2')).toBe(20);
-    expect(db.count('nobody')).toBe(0);
-    expect(db.count()).toBe(69);
+    expect(db.indexed('c1')).toBe(49);
+    expect(db.indexed('c2')).toBe(20);
+    expect(db.indexed('nobody')).toBe(0);
+    expect(db.indexed()).toBe(69);
     db.close();
 
     const reopened = open(path);
     reopened.check();
-    expect(reopened.count()).toBe(69);
+    expect(reopened.indexed()).toBe(69);
     expect(reopened.conversations()).toEqual(['c1', 'c2']);
     for (let seq = 1; seq <= 20; seq++) reopened.remove('c2', seq);
     reopened.forget('c2');
@@ -359,7 +525,7 @@ describe('search.db', () => {
 
       const rebuilt = open(path);
       expect(rebuilt.cleared).toBe(version);
-      expect(rebuilt.count()).toBe(0);
+      expect(rebuilt.indexed()).toBe(0);
       expect(rebuilt.conversations()).toEqual([]);
       rebuilt.put(row('c1', 1, '女朋友'));
       rebuilt.check();

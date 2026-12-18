@@ -54,6 +54,8 @@ const serviceToolNames = ['read_docs', 'call_service'];
 const monitorToolNames = ['try_monitor', 'read_feed'];
 /** 最后总是记忆的三个（ADR-0019） */
 const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
+/** 检索、读取历史消息：接在记忆的工具后面 */
+const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
 /** 最后是查看原图 */
 const imageToolNames = ['get_original_image'];
@@ -93,6 +95,9 @@ function assemble(
     },
     images: () => {
       throw new Error('不该取查看原图要的东西');
+    },
+    history: () => {
+      throw new Error('不该取检索历史消息要的东西');
     },
     ...(monitorDoc ? { monitorDoc } : {}),
   });
@@ -173,6 +178,7 @@ describe('服务启动时装配插件与工具', () => {
       'fetch',
       ...taskToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -203,6 +209,7 @@ describe('服务启动时装配插件与工具', () => {
             'fetch',
             ...taskToolNames,
             ...memoryToolNames,
+            ...historyToolNames,
             ...fileToolNames,
             ...imageToolNames,
           ],
@@ -220,6 +227,7 @@ describe('服务启动时装配插件与工具', () => {
       'fetch',
       ...taskToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -237,6 +245,7 @@ describe('服务启动时装配插件与工具', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ];
@@ -261,6 +270,7 @@ describe('服务启动时装配插件与工具', () => {
       'a1',
       ...taskToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -281,6 +291,7 @@ describe('服务启动时装配插件与工具', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -367,6 +378,7 @@ describe('服务启动时装配插件与工具', () => {
       'free',
       ...taskToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -386,6 +398,7 @@ describe('服务启动时装配插件与工具', () => {
             'free',
             ...taskToolNames,
             ...memoryToolNames,
+            ...historyToolNames,
             ...fileToolNames,
             ...imageToolNames,
           ],
@@ -682,6 +695,7 @@ describe('装配服务', () => {
       ...taskToolNames,
       ...monitorToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -869,6 +883,7 @@ describe('装配服务', () => {
       'free',
       ...taskToolNames,
       ...memoryToolNames,
+      ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
     ]);
@@ -1206,6 +1221,12 @@ describe('工具的组（ADR-0023）', () => {
         master: 'LUOLI_MEMORY',
       },
       {
+        id: 'history',
+        title: '历史消息',
+        desc: '检索、读取此会话中更早的消息。',
+        tools: ['search_history', 'read_history'],
+      },
+      {
         id: 'files',
         title: '发送文件',
         desc: '把网上的文件或写好的文本文件发到会话中。',
@@ -1239,6 +1260,7 @@ describe('工具的组（ADR-0023）', () => {
       ['b', 'b1', ['b1']],
       ['tasks', '任务', ['create_task', 'list_tasks', 'cancel_task', 'update_task']],
       ['memory', '记忆', ['add_memory', 'update_memory', 'delete_memory']],
+      ['history', '历史消息', ['search_history', 'read_history']],
       ['files', '发送文件', ['send_file', 'send_text_file']],
       ['captions', '图像描述生成', ['get_original_image']],
     ]);
@@ -1268,6 +1290,8 @@ describe('工具的组（ADR-0023）', () => {
       ['LUOLI_TOOL_ADD_MEMORY', '新增记忆'],
       ['LUOLI_TOOL_UPDATE_MEMORY', '更新记忆'],
       ['LUOLI_TOOL_DELETE_MEMORY', '删除记忆'],
+      ['LUOLI_TOOL_SEARCH_HISTORY', '检索历史消息'],
+      ['LUOLI_TOOL_READ_HISTORY', '读取历史消息'],
       ['LUOLI_TOOL_SEND_FILE', '发送文件'],
       ['LUOLI_TOOL_SEND_TEXT_FILE', '发送文本文件'],
       ['LUOLI_TOOL_GET_ORIGINAL_IMAGE', '查看原图'],

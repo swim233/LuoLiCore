@@ -185,6 +185,8 @@ const coreToolTitles = [
   ['add_memory', '新增记忆'],
   ['update_memory', '更新记忆'],
   ['delete_memory', '删除记忆'],
+  ['search_history', '检索历史消息'],
+  ['read_history', '读取历史消息'],
   ['send_file', '发送文件'],
   ['send_text_file', '发送文本文件'],
   ['get_original_image', '查看原图'],
@@ -550,6 +552,12 @@ describe('GET /api/settings', () => {
         desc: '新增、更新、删除会话的记忆。',
         tools: ['add_memory', 'update_memory', 'delete_memory'],
         master: 'LUOLI_MEMORY',
+      },
+      {
+        id: 'history',
+        title: '历史消息',
+        desc: '检索、读取此会话中更早的消息。',
+        tools: ['search_history', 'read_history'],
       },
       {
         id: 'files',

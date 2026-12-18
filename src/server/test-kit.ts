@@ -22,6 +22,13 @@ import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
+import type { HistoryIndex } from './history/indexer.js';
+import {
+  createHistoryCalls,
+  createHistoryTools,
+  historyToolNames,
+  type HistoryToolDeps,
+} from './history/tools.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
@@ -211,6 +218,7 @@ export async function testService({
   commands,
   extensions,
   captions = false,
+  history,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -245,6 +253,12 @@ export async function testService({
   sendFiles?: { requester: Requester };
   /** 装上查看原图（接在最后；给了 plugins 时工具清单里本来就有）：照服务的接法找图、读原图 */
   originalImages?: boolean;
+  /**
+   * 检索、读取历史消息：给了时照服务的接法读这个索引（index 是 search.db 上建的索引）。没给 plugins 时给了才装上两个
+   * 工具（接在记忆的工具后面）；给了 plugins 时工具清单里本来就有，没给 index（包括没给 history）时照 search.db 打不开
+   * 处理：这次运行不给这两个工具
+   */
+  history?: { index?: HistoryIndex };
   /** 任务服务的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
@@ -324,6 +338,12 @@ export async function testService({
   };
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
   const imageDeps: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
+  // 检索、读取历史消息：照服务的接法，一次回复调用了几次记在这一份里
+  const historyDeps: HistoryToolDeps = {
+    storage,
+    index: history?.index,
+    calls: createHistoryCalls(),
+  };
   const webState = await openWebState(':memory:', async () =>
     (await storage.overviews({ textChars: 0 })).flatMap((overview) =>
       overview.last ? [[overview.id, overview.last.seq] as const] : [],
@@ -359,6 +379,7 @@ export async function testService({
       memories: () => memory.service!,
       sendFiles: sendFileDeps,
       images: () => imageDeps,
+      history: () => historyDeps,
     });
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
@@ -403,6 +424,7 @@ export async function testService({
         ]
       : []),
     ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
+    ...(history ? createHistoryTools(() => historyDeps) : []),
     ...(sendFiles ? createSendFileTools(sendFileDeps) : []),
     ...(originalImages ? [createOriginalImageTool(() => imageDeps)] : []),
   ];
@@ -581,6 +603,7 @@ export async function testService({
             models ?? (() => fixed!),
             toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
             uploadsOf,
+            historyDeps.index ? [] : historyToolNames,
           ),
         })
       : createSessions({ ...sharedWithCaptions, model: fixed!, maxRetries });
@@ -810,6 +833,7 @@ export type TestPlugins = {
     memories: () => MemoryService;
     sendFiles: () => SendFilesDeps;
     images: () => OriginalImageDeps;
+    history: () => HistoryToolDeps;
   }): void;
 };
 
@@ -835,6 +859,7 @@ export function testPlugins(
     memories: () => bound().memories(),
     sendFiles: () => bound().sendFiles(),
     images: () => bound().images(),
+    history: () => bound().history(),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!built.ok) throw new Error(built.error);

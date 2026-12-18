@@ -4,7 +4,13 @@ import { performance } from 'node:perf_hooks';
 import type { Logger, Storage } from '../../core/index.js';
 import type { StorageChange } from '../observed-storage.js';
 import { rowOf, type HistoryRow } from './rows.js';
-import { openSearchDb, sameRow, type FindOptions, type SearchDb } from './search-db.js';
+import {
+  openSearchDb,
+  sameRow,
+  type FindOptions,
+  type HistoryReader,
+  type SearchDb,
+} from './search-db.js';
 
 // 检索历史消息的索引（search.db）怎么跟着核心的消息走：
 // - 同步：核心服务包存储的那一层通知（消息的写入、编辑）也交给这里。按收到的先后一条一条做，每次读出那条消息此刻
@@ -26,6 +32,8 @@ export type HistoryIndex = {
   find(conversationId: string, word: string, options: FindOptions): HistoryRow[];
   /** 已索引了多少条消息：给了会话时只数它的；关了以后为 0 */
   count(conversationId?: string): number;
+  /** 检索历史消息的两个工具读检索表用的；关了以后为 undefined */
+  reader(): HistoryReader | undefined;
   /** 已经收到的通知都同步完（测试用） */
   settled(): Promise<void>;
   /** 关掉 search.db。之后的通知不做，进行中的对账在下一次读完、写之前停下 */
@@ -147,7 +155,12 @@ export function createHistoryIndex({
     for (;;) {
       await yieldNow();
       if (closed) return;
-      const rows = db.rows(conversationId, { from: range.from, before, limit: clearChunk });
+      const rows = db.rows(
+        conversationId,
+        { from: range.from, ...(before === undefined ? {} : { before }) },
+        'desc',
+        clearChunk,
+      );
       if (rows.length === 0) return;
       let removed = 0;
       db.transaction(() => {
@@ -200,7 +213,7 @@ export function createHistoryIndex({
       const newest = entries.at(-1)!.seq;
       const before = upper ?? newest + 1;
       const current = new Map(
-        db.rows(conversationId, { from: lower, before }).map((row) => [row.seq, row]),
+        db.rows(conversationId, { from: lower, before }, 'desc').map((row) => [row.seq, row]),
       );
       let written = 0;
       db.transaction(() => {
@@ -304,8 +317,9 @@ export function createHistoryIndex({
       return closed ? [] : db.find(conversationId, word, options);
     },
     count(conversationId) {
-      return closed ? 0 : db.count(conversationId);
+      return closed ? 0 : db.indexed(conversationId);
     },
+    reader: () => (closed ? undefined : db),
     settled: () => queue,
     close() {
       if (closed) return;

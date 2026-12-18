@@ -25,14 +25,14 @@ import { repoPlugins } from './test-plugins.js';
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
 const plugins = await repoPlugins();
 
-// 工具的显示名（ADR-0019）：十五个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」；
+// 工具的显示名（ADR-0019）：十七个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」；
 // 发送文件的两个见 .grill/send-files/brief-r5.md，查看原图见 .grill/image-caption/final.md），
 // 照服务的装配（main.ts）装出全部工具来对；显示名只给人看，发给模型的工具定义里没有它
 
 afterEach(closeAll);
 
 /**
- * 照 main.ts 装配全部十五个工具：插件清单（fetch；和风天气缺环境变量不装）加一个装上了的假服务（名称、
+ * 照 main.ts 装配全部十七个工具：插件清单（fetch；和风天气缺环境变量不装）加一个装上了的假服务（名称、
  * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图都有。装配时不取任务、记忆的服务
  */
 function assembleAll(): InstalledTool[] {
@@ -75,6 +75,9 @@ function assembleAll(): InstalledTool[] {
     images: () => {
       throw new Error('不该取查看原图要的东西');
     },
+    history: () => {
+      throw new Error('不该取检索历史消息要的东西');
+    },
   });
   if (!builtCatalog.ok) throw new Error(builtCatalog.error);
   const { catalog } = builtCatalog;
@@ -98,7 +101,7 @@ function assembleAll(): InstalledTool[] {
   return [...built.toolbox.installed()];
 }
 
-describe('十五个工具的显示名', () => {
+describe('十七个工具的显示名', () => {
   it('和用户审过的表逐字相同，照发给模型的次序', () => {
     const tools = assembleAll();
     const summarize = toolSummaries(tools);
@@ -117,6 +120,8 @@ describe('十五个工具的显示名', () => {
         ['add_memory', '新增记忆'],
         ['update_memory', '更新记忆'],
         ['delete_memory', '删除记忆'],
+        ['search_history', '检索历史消息'],
+        ['read_history', '读取历史消息'],
         ['send_file', '发送文件'],
         ['send_text_file', '发送文本文件'],
         ['get_original_image', '查看原图'],
@@ -266,13 +271,13 @@ describe('十五个工具的显示名', () => {
 });
 
 describe('显示名不进发给模型的工具定义', () => {
-  it('十五个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
+  it('十七个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
     const tools = assembleAll();
     const untitled = installTools(
       tools.map(({ definition }) => ({ ...definition, title: undefined })),
       {},
     ).tools;
-    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(15).fill(undefined));
+    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(17).fill(undefined));
 
     const sent = async (installed: readonly InstalledTool[]) => {
       const model = new MockLanguageModelV4({

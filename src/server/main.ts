@@ -34,6 +34,7 @@ import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
 import { openHistoryIndex, type HistoryIndex } from './history/indexer.js';
+import { createHistoryCalls, historyToolNames, type HistoryToolDeps } from './history/tools.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
@@ -94,6 +95,7 @@ const coreCatalog = createToolCatalog({
   memories: () => memoryService,
   sendFiles: () => sendFiles,
   images: () => originalImages,
+  history: () => historyTools,
   checkDoc: false,
 });
 if (!coreCatalog.ok) {
@@ -390,6 +392,7 @@ const toolkit = createToolkit({
   memories: () => memoryService,
   sendFiles: () => sendFiles,
   images: () => originalImages,
+  history: () => historyTools,
   define: (catalog) => syncSettings(catalog),
 });
 const firstBuild = await toolkit.rebuild(host.plugins(), { strict: true });
@@ -452,6 +455,10 @@ const sendFiles: SendFilesDeps = {
 
 // 查看原图：按编号在会话里找图、读原图；一次回复看过几张记在这一份里（工具清单重建了也接着用）
 const originalImages: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
+
+// 检索、读取历史消息：读检索表（search.db 打不开时没有，这次运行不给这两个工具，见下面的设置来源）；一次回复调用了
+// 几次记在这一份里
+const historyTools: HistoryToolDeps = { storage, index: history, calls: createHistoryCalls() };
 
 // 请求记录：每次发给模型的请求原样记下（ADR-0008）；启动时打不开就退出。运行中跟着设置开、关、改保留
 // 天数（ADR-0016）：要打开时先打开再存设置，打不开就不存
@@ -648,7 +655,13 @@ const backfill = (reason: 'startup' | 'switch') =>
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
 followCaptionSwitch(settings, () => backfill('switch'));
 const sessions = createSessions({
-  settings: conversationSource(settings, modelOf, () => toolkit.toolbox().forReply(), uploadsOf),
+  settings: conversationSource(
+    settings,
+    modelOf,
+    () => toolkit.toolbox().forReply(),
+    uploadsOf,
+    history ? [] : historyToolNames,
+  ),
   replyFormat: replyFormats(settings),
   prompts,
   // 注意：这里给的是这次运行里见过的全部工具（取值函数，ADR-0030），只用来呈现历史里的工具调用、算显示名。核心在
