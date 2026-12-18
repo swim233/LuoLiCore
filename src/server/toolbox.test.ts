@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -14,6 +14,7 @@ import {
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../net/test-server.js';
 import { ServiceConfigError } from '../plugin-api.js';
+import { fixturePrompts } from '../core/test-prompts.js';
 import { declarePlugin } from './plugin-host/declaration.js';
 import type { Env } from '../shared/config.js';
 import { parseServerConfig } from './config.js';
@@ -199,15 +200,20 @@ function pluginsFor(origin: string) {
  * 照 main.ts 装一套：设置文件在临时目录里（file 给了时先写进去），环境变量是 env；外部服务的每个接口回
  * { list: [], echo: … }（echo 里有两把口令，看服务层抹没抹）；连着一个 SSE 的面板
  */
-/** history 时照服务的接法给检索历史消息的索引（临时目录里的 search.db）；不给时同 search.db 打不开 */
+/**
+ * history 时照服务的接法给检索历史消息的索引（临时目录里的 search.db）；不给时同 search.db 打不开。notePrompts 时
+ * 提示词用测试的固定副本，「之前的对话」的两个文件由覆盖目录换成带附注变量的假内容
+ */
 async function setup({
   env = {},
   file,
   history = false,
+  notePrompts = false,
 }: {
   env?: Env;
   file?: Record<string, string>;
   history?: boolean;
+  notePrompts?: boolean;
 } = {}) {
   const server = await serve((request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' });
@@ -253,12 +259,20 @@ async function setup({
     });
     cleanups.push(() => index!.close());
   }
+  let overrideDir: string | undefined;
+  if (notePrompts) {
+    overrideDir = join(dir, 'prompts');
+    mkdirSync(overrideDir);
+    writeFileSync(join(overrideDir, 'prior-summary.md'), '假的摘要说明{{note}}。\n\n{{summary}}\n');
+    writeFileSync(join(overrideDir, 'cleared.md'), '假的清空于 {{time}}{{note}}。\n');
+  }
   const service = await testService({
     model,
     storage,
     settings: { current: parsed.settings, startup: parsed.startup },
     plugins: { prepared, env: fullEnv, feeds, requester },
     ...(index ? { history: { index } } : {}),
+    ...(overrideDir ? { prompts: { dir: fixturePrompts, overrideDir } } : {}),
   });
   cleanups.push(() => service.sessions!.close(0, 300));
   cleanups.push(() => service.tasks!.stop());
@@ -1110,6 +1124,60 @@ describe('工具的开关', () => {
       ['search_history', true, true],
       ['read_history', true, true],
     ]);
+  });
+
+  it('「之前的对话」的附注：两个工具这一次都给时带上；关掉任一个、search.db 打不开时不带；拨回来以后下一次回复又有', async () => {
+    const summaryNote = '假的摘要说明，需要时用 search_history、read_history 检索。';
+    const plainSummary = '假的摘要说明。';
+    /** 发一个指令（压缩、清空；只有 CLI 的会话能用），返回事件流的原文 */
+    const command = async (kit: Awaited<ReturnType<typeof setup>>, id: string, name: string) => {
+      const response = await kit.service.request(`/api/conversations/${id}/${name}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ author: 'Bob' }),
+      });
+      return response.text();
+    };
+    /** 最后一次请求的 system */
+    const lastSystem = (kit: Awaited<ReturnType<typeof setup>>) => {
+      const first = kit.model.doStreamCalls.at(-1)!.prompt[0];
+      return first?.role === 'system' ? first.content : '';
+    };
+
+    const kit = await setup({ history: true, notePrompts: true });
+    const id = await kit.chat('一', undefined, 'Bob');
+    expect(await command(kit, id, 'compact')).toContain('compacted');
+    await kit.chat('二', id, 'Bob');
+    expect(lastSystem(kit)).toContain(summaryNote);
+
+    await kit.patch({ LUOLI_TOOL_READ_HISTORY: false });
+    await kit.chat('三', id, 'Bob');
+    expect(lastSystem(kit)).toContain(plainSummary);
+    expect(lastSystem(kit)).not.toContain('search_history');
+
+    await kit.patch({ LUOLI_TOOL_READ_HISTORY: null, LUOLI_TOOL_SEARCH_HISTORY: false });
+    await kit.chat('四', id, 'Bob');
+    expect(lastSystem(kit)).toContain(plainSummary);
+
+    await kit.patch({ LUOLI_TOOL_SEARCH_HISTORY: null });
+    await kit.chat('五', id, 'Bob');
+    expect(lastSystem(kit)).toContain(summaryNote);
+
+    expect(await command(kit, id, 'clear')).toContain('cleared');
+    await kit.chat('六', id, 'Bob');
+    expect(lastSystem(kit)).toMatch(
+      /\n\n假的清空于 [^\n]+，原文仍可用 search_history、read_history 检索。$/,
+    );
+
+    // 没有索引（search.db 打不开）：两个开关都开着也不带
+    const unavailable = await setup({ notePrompts: true });
+    const other = await unavailable.chat('一', undefined, 'Bob');
+    expect(await command(unavailable, other, 'compact')).toContain('compacted');
+    await unavailable.chat('二', other, 'Bob');
+    expect(lastSystem(unavailable)).toContain(plainSummary);
+    expect(await command(unavailable, other, 'clear')).toContain('cleared');
+    await unavailable.chat('三', other, 'Bob');
+    expect(lastSystem(unavailable)).toMatch(/\n\n假的清空于 [^\n，]+。$/);
   });
 
   it('发送文件（ADR-0024）：两个工具在最后，有没有服务都有；各自的开关关着时不带，别的不动', async () => {

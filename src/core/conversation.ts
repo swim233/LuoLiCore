@@ -73,8 +73,10 @@ import {
   summaryInstruction,
   systemParts,
   systemPrompt,
+  type PriorNotes,
   type ReplyFormat,
   type SummaryScope,
+  type SystemOptions,
 } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
 import { findRepliedImages } from './replied.js';
@@ -347,6 +349,12 @@ export type ConversationSettings = {
    * 文件 id。和模型对象在同一份设置里给（同一个账号）。不给时照发图片的数据，请求和以前逐字节相同
    */
   fileUploads?: FileUploads;
+  /**
+   * system 里「之前的对话」那一节的附注（见 PriorNotes）。随设置在回复、摘要（整理记忆沿用摘要的 system）、估算上下文
+   * （/usage、压缩和清空前后的大小）开始时取一次，所以同一时刻几者的 system 相同，也和这次的工具清单取自同一份
+   * 设置。不给、是空的时 system 和以前逐字节相同
+   */
+  priorNotes?: PriorNotes;
 };
 
 /**
@@ -359,6 +367,18 @@ export type SessionHeaders = (sessionId: string) => Readonly<Record<string, stri
 
 /** 设置来源：同步地给出当时的设置（核心不认识设置从哪里来） */
 export type ConversationSettingsSource = () => ConversationSettings;
+
+/**
+ * 拼 system 的几项，都是这一次开始时取好的：设置里的附注、回复的排版、图片的描述开没开（captioner 是这一次用的
+ * 描述队列，关着时没有）
+ */
+function systemOptions(
+  settings: ConversationSettings,
+  replyFormat: ReplyFormat | undefined,
+  captioner: unknown,
+): SystemOptions {
+  return { replyFormat, imageCaptions: captioner !== undefined, priorNotes: settings.priorNotes };
+}
 
 /** 创建会话时给的工具：一份定下的，或者取值函数（见 createConversation 的 tools） */
 export type ToolsSource = readonly InstalledTool[] | (() => readonly InstalledTool[]);
@@ -450,6 +470,8 @@ type FixedSettings = {
   sessionHeaders?: SessionHeaders;
   /** 通过 Files API 发送图片，默认没有（照发数据），见 ConversationSettings.fileUploads */
   fileUploads?: FileUploads;
+  /** 「之前的对话」那一节的附注，默认没有，见 ConversationSettings.priorNotes */
+  priorNotes?: PriorNotes;
   settings?: undefined;
 };
 
@@ -498,6 +520,7 @@ export function createConversation({
   curateTools = [],
   sessionHeaders,
   fileUploads,
+  priorNotes,
   checkIdleOnCreate = true,
   replyFormat,
   captions,
@@ -534,6 +557,7 @@ export function createConversation({
       curateTools,
       ...(sessionHeaders ? { sessionHeaders } : {}),
       ...(fileUploads ? { fileUploads } : {}),
+      ...(priorNotes ? { priorNotes } : {}),
     };
     current = () => fixed;
   }
@@ -1170,7 +1194,7 @@ export function createConversation({
     };
     // 摘要请求附加的请求头：带被总结的那一段的 session id（沿用那一段的前缀），再发的那次（见下）也用它
     const headers = settings.sessionHeaders?.(segment.sessionId);
-    const system = systemPrompt(texts, segment, format, captioner !== undefined);
+    const system = systemPrompt(texts, segment, systemOptions(settings, format, captioner));
     // 开着图片的描述时：图全部给描述（摘要没有触发的消息），还没写好的最多等 30 秒；整理和摘要的请求共用这一份。
     // 等的时候被中止：不整理、不发摘要请求
     let view: ImageView | undefined;
@@ -1406,7 +1430,7 @@ export function createConversation({
       );
       const tools = await toolSpecs(toolsFor(settings));
       const beforeChars = lastStepChars({
-        system: systemPrompt(texts, segment, format, captioner !== undefined),
+        system: systemPrompt(texts, segment, systemOptions(settings, format, captioner)),
         history,
         index,
         tail,
@@ -1416,7 +1440,11 @@ export function createConversation({
         view: captioner ? await storedView(captioner, history) : undefined,
       });
       const afterChars = requestChars({
-        system: systemPrompt(texts, await store.currentSegment(), format, captioner !== undefined),
+        system: systemPrompt(
+          texts,
+          await store.currentSegment(),
+          systemOptions(settings, format, captioner),
+        ),
         history: [],
         tail,
         tools,
@@ -1510,7 +1538,7 @@ export function createConversation({
     if (index === -1) return noReply;
     const reply = history[index]!;
     const tools = await toolSpecs(toolsFor(settings));
-    const system = systemPrompt(texts, segment, format, captioner !== undefined);
+    const system = systemPrompt(texts, segment, systemOptions(settings, format, captioner));
     // 开着图片的描述时：图按此刻存着的描述数字数（下一次回复里，触发的消息以外的图都是描述）
     const view = captioner ? await storedView(captioner, history) : undefined;
     const beforeChars = lastStepChars({
@@ -1527,7 +1555,11 @@ export function createConversation({
     const ratio = reply.metadata!.contextTokens! / beforeChars;
 
     // 下一次回复的前缀里各部分的字数：当前段的全部消息照回复时的呈现
-    const { persona, summary } = systemParts(texts, segment, format, captioner !== undefined);
+    const { persona, summary } = systemParts(
+      texts,
+      segment,
+      systemOptions(settings, format, captioner),
+    );
     const split = history.map((message) => {
       if (!view) return messageCharsByKind(presented(message, logFields, settings));
       return messageCharsByKind(
@@ -2075,7 +2107,11 @@ export function createConversation({
           seq = await store.reserve();
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
           const history = await store.list({ from: currentSegment.startSeq, before: seq });
-          const system = systemPrompt(texts, currentSegment, format, captioner !== undefined);
+          const system = systemPrompt(
+            texts,
+            currentSegment,
+            systemOptions(settings, format, captioner),
+          );
           // 记忆（ADR-0019）：读历史的这一刻取一次，作为一条消息放在这次请求的最末尾（历史的后面）。
           // 这次回复的每一步、每次重试（SDK 的两类、拒收图片后的那次）都用这一份，内容和位置都不变：
           // 之后各步的助手消息和工具结果由 SDK 接在它后面，收尾步的提示加在整个请求的最末尾，

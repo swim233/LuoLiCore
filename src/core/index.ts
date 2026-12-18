@@ -83,7 +83,7 @@ export {
   type FileUploads,
   type UploadImage,
 } from './file-refs.js';
-export { type ReplyFormat, weekdayNames } from './prompt.js';
+export { type PriorNotes, type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
 export {
   builtinPromptsDir,

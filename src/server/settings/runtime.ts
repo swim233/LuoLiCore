@@ -10,6 +10,7 @@ import type {
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
+import { historyNotesFor } from '../history/tools.js';
 import { memoryToolNames } from '../memories/rules.js';
 import { originalImageToolName } from '../original-image.js';
 import { unitMs, type SettingValues } from './definitions.js';
@@ -150,8 +151,9 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
  * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。通过 Files API
  * 发送图片开着时给上传（uploadsOf，见 fileUploadsCache；不给 uploadsOf 时总是没有）。unavailable 是这次运行用不了的
- * 工具（search.db 打不开时检索、读取历史消息），不管它们的开关都不给。核心在一次回复、一次摘要开始时调用它，分段的
- * 四项用到时调用它
+ * 工具（search.db 打不开时检索、读取历史消息），不管它们的开关都不给。检索、读取历史消息这一次都给时，「之前的对话」
+ * 那一节带上说明原文能查的附注（priorNotes），和工具清单取自同一份设置。核心在一次回复、一次摘要、一次估算上下文
+ * 开始时调用它，分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
@@ -165,6 +167,8 @@ export function conversationSource(
     const { tools, disabled } = toolsOf();
     const sessionHeaders = sessionHeadersOf(values);
     const fileUploads = uploadsOf(values);
+    const disabledTools = disabledOf(values, disabled, unavailable);
+    const priorNotes = historyNotesFor(tools, disabledTools);
     return {
       model: modelOf(values),
       maxRetries: values.LUOLI_MAX_RETRIES,
@@ -183,12 +187,13 @@ export function conversationSource(
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
       },
       memory: values.LUOLI_MEMORY,
-      disabledTools: disabledOf(values, disabled, unavailable),
+      disabledTools,
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
       // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行
       ...(sessionHeaders ? { sessionHeaders } : {}),
       ...(fileUploads ? { fileUploads } : {}),
+      ...(priorNotes ? { priorNotes } : {}),
     };
   };
 }
