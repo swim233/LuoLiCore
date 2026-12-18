@@ -3,13 +3,15 @@ import type { ReactNode } from 'react';
 import { Link } from '../controls';
 import { linkHref, splitUrlTail } from '../url';
 import { freshNodes } from './Fresh';
-import { ChatMentions } from './mentions';
+import { ChatMentionLink, ChatMentions } from './mentions';
+import { mentionUsername } from './mention-user';
 import { cpLen, makeCuts } from './typing';
 import type { Batch } from './typing';
 import type { ChatMentionsValue } from './types';
 
 /* 正文高亮：网址、@提及、引号里的话、提到助手（名字、唤醒词，由用的项目经 ChatMentions 告诉库；没有就不高亮「提到」，别的照常）、数字。
-   @提及里认名字、唤醒词和 bot 的 @用户名：提到她的 @ 加亮 */
+   @提及里认名字、唤醒词和 bot 的 @用户名：提到她的 @ 加亮。
+   能点的 @用户名（mention-user.ts：5 到 32 位英文字母、数字、下划线，不是邮箱里的，不是提到助手的）：用的项目经 ChatMentionLink 给了画法就交给它画（类名、被高亮的字），没给照旧只是高亮 */
 const URL_RE = String.raw`https?:\/\/[^\s，。！？、；：（）()《》“”"'‘’「」<>]+|\b(?:[a-z0-9-]+\.)+(?:com|org|net|cn|io|dev|me|jp|edu|gov|info)(?:\/[^\s，。！？、；：（）()《》“”"'‘’「」<>]*)?`;
 const QUOTE_RE = String.raw`“[^”]*”|「[^」]*」|"[^"\n]*"|‘[^’]*’`;
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -42,6 +44,8 @@ function matcher(a: ChatMentionsValue | null): Matcher {
 export interface Tok {
   t: string;
   c: string;
+  /** 能点的 @用户名（不带 @，见 mention-user.ts）；提到助手的、中文的、邮箱里的、plain 的没有 */
+  user?: string;
 }
 /* plain：只认网址，别的（@提及、引号里的话、提到她、数字）都当普通文字、不高亮；相邻的普通文字并成一段。
    网址的认法和平常一样，只是引号不再圈成一段，所以引号里的网址（「https://…」、"https://…"）也认；
@@ -66,13 +70,18 @@ export function hlTokens(
   while ((m = re.exec(text))) {
     if (m.index > last) push({ t: text.slice(last, m.index), c: '' });
     let c = '';
+    let user: string | undefined;
     if (m[1]) c = 'll-hi-url';
     else if (plain) c = '';
-    else if (m[2]) c = 'll-hi-at' + (hits && at?.test(m[2]) ? ' ll-hi-hit' : '');
-    else if (m[3]) c = 'll-hi-q';
+    else if (m[2]) {
+      const hit = at?.test(m[2]) ?? false;
+      c = 'll-hi-at' + (hits && hit ? ' ll-hi-hit' : '');
+      // 能点：像用户名，前面不是字母数字下划线（不是邮箱），而且不是提到助手的（不论是谁在说，提到她自己的 @ 都不能点）
+      if (!hit) user = mentionUsername(m[2], text[m.index - 1]) ?? undefined;
+    } else if (m[3]) c = 'll-hi-q';
     else if (m[4]) c = hits ? 'll-hi-hit' : '';
     else if (m[5]) c = 'll-hi-num';
-    push({ t: m[0], c });
+    push(user ? { t: m[0], c, user } : { t: m[0], c });
     last = m.index + m[0].length;
   }
   if (last < text.length) push({ t: text.slice(last), c: '' });
@@ -96,6 +105,7 @@ export const Hl = memo(function Hl({
   fresh?: readonly Batch[];
 }) {
   const mentions = useContext(ChatMentions); // 名字、唤醒词变了（context 的值换了）要重新高亮
+  const mentionLink = useContext(ChatMentionLink); // 用的项目要画能点的 @ 时给的函数；没给就只是高亮
   const cuts = fresh?.length ? makeCuts(cpLen(text), fresh) : null;
   let pos = 0; // 已经处理到第几个字，按文字的顺序往后数
   const piece = (str: string): ReactNode => {
@@ -121,6 +131,12 @@ export const Hl = memo(function Hl({
             );
           return <Fragment key={i}>{piece(x.t)}</Fragment>;
         }
+        if (x.user && mentionLink)
+          return (
+            <Fragment key={i}>
+              {mentionLink({ username: x.user, className: x.c, children: piece(x.t) })}
+            </Fragment>
+          );
         return x.c ? (
           <span key={i} className={x.c}>
             {piece(x.t)}

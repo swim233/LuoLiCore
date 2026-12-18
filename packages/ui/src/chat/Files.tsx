@@ -30,9 +30,16 @@ import type { ChatFile, ChatFileGroup } from './types';
    - 文档、压缩包：紧凑的一行卡片（图标、文件名、「PDF · 2.4 MB」、下载钮），窄了排成两行；
    - 没保存的（没有 src，发出以后已经删了）：同一张卡片，右边是「未保存」标签，悬停是整句；相册里有没保存的，整个相册逐个画，没保存的每个一张卡片，有 src 的仍按自己的种类画。
    图片、视频的角上悬停才出下载的小钮（没有鼠标的设备上一直在）；图片上不显示文件名。
+   点开看大图（open 给了才有）：单张的图片、动图（Pic 变成按钮）和相册里的图片格子（格子上盖一个透明的按钮，下载钮、播放钮压在它上面）能点，视频照旧原地播放；
    说明文字（纯文字，只有网址能点，由气泡画好传进来）紧贴在第一组下面；部分失败时最下面一行「n 个未发送」，展开看每个的原因。
    同一时刻只放一个：音频、视频一开始放，别的就暂停。
    库不认识发送方的数据：名称、一行类型和大小、地址、没发出去的那几行都由用的项目写好（types.ts 的 ChatFile）。 */
+
+/** 一个文件块里能点开的图：第几组第几个文件 → 小图的标记和点了做什么；没有（不是能点的图、没给 open）是 undefined */
+export type FileOpener = (
+  group: number,
+  file: number,
+) => { mark: string; open: () => void } | undefined;
 
 /* ---------- 同一时刻只放一个 ---------- */
 let current: HTMLMediaElement | null = null;
@@ -131,7 +138,15 @@ function VideoPlayer({
 }
 
 /** 单独的图片（动图）或视频：最大 300 的方框里按原来的比例，角上悬停出下载钮 */
-function SingleMedia({ f, L }: { f: ChatFile; L: ChatLabels }) {
+function SingleMedia({
+  f,
+  L,
+  opener,
+}: {
+  f: ChatFile;
+  L: ChatLabels;
+  opener?: { mark: string; open: () => void };
+}) {
   if (f.kind !== 'video')
     return (
       <span className="ll-f-media">
@@ -140,6 +155,8 @@ function SingleMedia({ f, L }: { f: ChatFile; L: ChatLabels }) {
           name={f.name}
           box={300}
           labels={L}
+          onOpen={opener?.open}
+          openMark={opener?.mark}
         />
         <Dl f={f} over L={L} />
       </span>
@@ -163,6 +180,7 @@ function Cell({
   onPlay,
   inert,
   L,
+  opener,
 }: {
   f: ChatFile;
   style: CSSProperties;
@@ -170,6 +188,8 @@ function Cell({
   /** 放大播放时格子被盖住：不能再被键盘走到 */
   inert: boolean;
   L: ChatLabels;
+  /** 图片格子点开看大图：透明的按钮盖满格子（读不到的格子没有）。小图的标记（data-ll-open）写在格子上，不在按钮上：看图层开着时藏的是整个格子，不只是上面的按钮 */
+  opener?: { mark: string; open: () => void };
 }) {
   const [lost, setLost] = useState(false);
   const isVideo = f.kind === 'video';
@@ -179,6 +199,7 @@ function Cell({
       style={style}
       data-kind={f.kind}
       data-lost={lost ? '' : undefined}
+      data-ll-open={!lost && !isVideo && opener ? opener.mark : undefined}
       inert={inert || undefined}
     >
       {lost ? (
@@ -200,6 +221,14 @@ function Cell({
           decoding="async"
           draggable={false}
           onError={() => setLost(true)}
+        />
+      )}
+      {!lost && !isVideo && opener && (
+        <button
+          type="button"
+          className="ll-f-open"
+          aria-label={`${L.imageOpen}：${f.name}`}
+          onClick={opener.open}
         />
       )}
       {isVideo && (
@@ -232,7 +261,16 @@ function newCloseWatcher(): CloseWatcherLike | null {
 }
 
 /** 相册：一行 6 份宽，每行几格、多高按张数定（file-rules.ts）。视频点播放：整个相册的位置上放大播放（焦点进到视频里，空格播放、暂停），右上角「关闭」或 Esc 回到相册，焦点回到那个播放钮 */
-function Grid({ files, L }: { files: ChatFile[]; L: ChatLabels }) {
+function Grid({
+  files,
+  L,
+  openAt,
+}: {
+  files: ChatFile[];
+  L: ChatLabels;
+  /** 第几个文件的开图方式 */
+  openAt?: (file: number) => { mark: string; open: () => void } | undefined;
+}) {
   const rows = albumRows(files.length);
   const [theater, setTheater] = useState<ChatFile | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -262,12 +300,14 @@ function Grid({ files, L }: { files: ChatFile[]; L: ChatLabels }) {
     >
       {rows.flatMap((k) =>
         Array.from({ length: k }, () => {
+          const at = i;
           const f = files[i++];
           return f ? (
             <Cell
               key={i}
               f={f}
               L={L}
+              opener={openAt?.(at)}
               inert={!!theater}
               style={{ gridColumn: `span ${6 / k}` }}
               onPlay={(button) => {
@@ -376,13 +416,21 @@ function AudioPlayer({ f, L }: { f: ChatFile; L: ChatLabels }) {
 
 /* ---------- 一组 ---------- */
 /** 逐个画的一个文件：没保存的是卡片；留着的按种类（图片、动图、视频、音频、卡片） */
-function FileItem({ f, L }: { f: ChatFile; L: ChatLabels }) {
+function FileItem({
+  f,
+  L,
+  opener,
+}: {
+  f: ChatFile;
+  L: ChatLabels;
+  opener?: { mark: string; open: () => void };
+}) {
   if (!f.src) return <FileCard f={f} L={L} />;
   switch (f.kind) {
     case 'image':
     case 'animation':
     case 'video':
-      return <SingleMedia f={f} L={L} />;
+      return <SingleMedia f={f} L={L} opener={opener} />;
     case 'audio':
       return <AudioPlayer f={f} L={L} />;
     default:
@@ -390,14 +438,23 @@ function FileItem({ f, L }: { f: ChatFile; L: ChatLabels }) {
   }
 }
 
-function FileGroup({ g, L }: { g: ChatFileGroup; L: ChatLabels }) {
+function FileGroup({
+  g,
+  L,
+  opener,
+}: {
+  g: ChatFileGroup;
+  L: ChatLabels;
+  /** 这一组里第几个文件的开图方式 */
+  opener?: (file: number) => { mark: string; open: () => void } | undefined;
+}) {
   const grid = g.kind === 'album' && g.files.length > 1 && g.files.every((f) => !!f.src);
-  if (grid) return <Grid files={g.files} L={L} />;
-  if (g.files.length === 1) return <FileItem f={g.files[0]!} L={L} />;
+  if (grid) return <Grid files={g.files} L={L} openAt={opener} />;
+  if (g.files.length === 1) return <FileItem f={g.files[0]!} L={L} opener={opener?.(0)} />;
   return (
     <div className="ll-f-stack">
       {g.files.map((f, i) => (
-        <FileItem key={i} f={f} L={L} />
+        <FileItem key={i} f={f} L={L} opener={opener?.(i)} />
       ))}
     </div>
   );
@@ -432,18 +489,21 @@ export function FilesBlock({
   unsent,
   caption,
   L,
+  opener,
 }: {
   groups: ChatFileGroup[];
   unsent?: string[];
   caption?: ReactNode;
   L: ChatLabels;
+  /** 点开看大图：第几组第几个文件的开图方式（Bubble 给）；不给就都不能点 */
+  opener?: FileOpener;
 }) {
   const cap = caption ? <div className="ll-f-cap">{caption}</div> : null;
   return (
     <div className="ll-files">
       {groups.map((g, i) => (
         <Fragment key={i}>
-          <FileGroup g={g} L={L} />
+          <FileGroup g={g} L={L} opener={opener && ((fi) => opener(i, fi))} />
           {i === 0 && cap}
         </Fragment>
       ))}

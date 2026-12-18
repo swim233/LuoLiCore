@@ -70,3 +70,14 @@ export { ConfirmDialog } from './ConfirmDialog';
 export type { ConfirmDialogProps } from './ConfirmDialog';
 export { Toaster, toast } from './toast';
 export type { ToastOptions, ToasterProps } from './toast';
+export { ImageViewer } from './ImageViewer';
+export { DEFAULT_VIEWER_LABELS } from './viewer/labels';
+export type {
+  ImageViewerProps,
+  ViewerDescription,
+  ViewerImage,
+  ViewerLabels,
+  ViewerWho,
+} from './viewer/types';
+export { DEFAULT_PROFILE_LABELS, ProfileCard } from './ProfileCard';
+export type { ProfileCardProps, ProfileLabels, ProfileRow, ProfileStatus } from './profile-types';

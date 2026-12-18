@@ -9,8 +9,8 @@ export interface AvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'chil
   src?: string;
   /** 颜色（任何 CSS 颜色，也可以是 var(…)）：首字和圈的颜色；怎么来由用的地方定，不写是 --ll-who-0 */
   color?: string;
-  /** 直径：22、28、34（默认） */
-  size?: 22 | 28 | 34;
+  /** 直径：22、28、34（默认）、80（资料卡的头部） */
+  size?: 22 | 28 | 34 | 80;
   /** 不用名字的第一个字，写这几个字（比如命令行会话的 >_） */
   mark?: string;
 }

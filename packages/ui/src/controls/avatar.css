@@ -1,4 +1,4 @@
-/* 头像 .ll-avatar：圆的，三种直径（data-size）：22（字 11）、28（字 12）、34（默认，字 13）。
+/* 头像 .ll-avatar：圆的，四种直径（data-size）：22（字 11）、28（字 12）、34（默认，字 13）、80（资料卡的头部，首字用统计数字那一档 --ll-text-figure）。
    没有图：首字（.ll-avatar-text，字母、数字用等宽）加颜色 --ll-av-c（用的地方写在头像上，默认 --ll-who-0）：16% 的底、50% 的圈、字是这个颜色；
    有图（data-img）：图（.ll-avatar-img）铺满圆，首字藏起来，外面一圈 .16 的细线。 */
 @layer ll.controls {
@@ -28,6 +28,10 @@
   .ll-avatar[data-size='28'] {
     --ll-av-size: 28px;
     font-size: var(--ll-text-sm);
+  }
+  .ll-avatar[data-size='80'] {
+    --ll-av-size: 80px;
+    font-size: var(--ll-text-figure);
   }
   .ll-avatar-text[data-mono] {
     font-family: var(--ll-font-mono);

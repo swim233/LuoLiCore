@@ -45,6 +45,11 @@
     --ll-ink-l: 0.125;
     --ll-ink-r: 0.125;
   }
+  .ll-icon-btn:has(> svg[data-icon='copy']),
+  svg[data-icon='copy'] {
+    --ll-ink-l: 0.0417;
+    --ll-ink-r: 0.0417;
+  }
   .ll-icon-btn:has(> svg[data-icon='download']),
   svg[data-icon='download'] {
     --ll-ink-l: 0.0833;

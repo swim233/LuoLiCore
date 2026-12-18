@@ -52,6 +52,8 @@ export const ENTRY_ID_LIST = [
   'in-window',
   'tooltip',
   'dialog',
+  'image-viewer',
+  'profile-card',
   'toast',
   'pane',
   'vlog',

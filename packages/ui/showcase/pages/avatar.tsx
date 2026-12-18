@@ -5,7 +5,7 @@ import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 头像的页面定义：只是摆着看的，没有指针。颜色由用的地方给（面板里按会话算），所以这里给几个预设的名字和各自的颜色；
-   自动演示换名字（汉字、字母、命令行的 >_）、换三种直径、再换成一张图（图加载失败退回首字，在「全部状态」里看） */
+   自动演示换名字（汉字、字母、命令行的 >_）、换四种直径（80 是资料卡的头部）、再换成一张图（图加载失败退回首字，在「全部状态」里看） */
 
 /** [选项值, 选项上的字, 名字, 颜色, 光的颜色（颜色的 rgb，透明度 0.3）] */
 export const WHO = [
@@ -35,6 +35,7 @@ const controls = [
       ['22', '22'],
       ['28', '28'],
       ['34', '34'],
+      ['80', '80'],
     ],
     init: '34',
   },
@@ -77,6 +78,7 @@ export const avatarPage = definePage({
     { wait: 1300, set: { who: '3' } },
     { wait: 1200, set: { size: '28' } },
     { wait: 1200, set: { size: '22' } },
+    { wait: 1200, set: { size: '80' } },
     { wait: 1200, set: { size: '34', image: true } },
     { wait: 1800, set: { image: false, who: '0' } },
     { wait: 1000 },
@@ -87,7 +89,7 @@ export const avatarPage = definePage({
       <Avatar
         name={name}
         color={color}
-        size={Number(v.size) as 22 | 28 | 34}
+        size={Number(v.size) as 22 | 28 | 34 | 80}
         src={v.image ? DEMO_SRC : undefined}
       />
     );
@@ -100,7 +102,7 @@ export const avatarPage = definePage({
         { name: 'name', type: 'string' },
         { name: 'src', type: 'string' },
         { name: 'color', type: 'string', def: `'var(--ll-who-0)'` },
-        { name: 'size', type: '22 | 28 | 34', def: '34' },
+        { name: 'size', type: '22 | 28 | 34 | 80', def: '34' },
         { name: 'mark', type: 'string' },
       ],
       `Omit<HTMLAttributes<HTMLSpanElement>, 'children'>`,

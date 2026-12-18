@@ -1721,3 +1721,59 @@ a:not(.ll-link) {
     0 0 0 2px var(--ll-bg),
     0 0 0 4px var(--sw);
 }
+
+/* ---------- 看图层 ---------- */
+/* 每一格是一个非模态的看图层，画在格子里（container）；isolation 让看图层的 z-index 只在格子里排，不盖到页面的顶栏上 */
+.sc-iv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 16px 24px;
+}
+.sc-iv-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sc-iv-box {
+  position: relative;
+  isolation: isolate;
+  height: 440px;
+  overflow: hidden;
+  border: 1px solid var(--ll-line);
+  border-radius: var(--ll-radius-lg);
+}
+.sc-iv-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-10);
+}
+
+/* ---------- 资料卡 ---------- */
+.sc-pc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px 24px;
+}
+.sc-pc-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sc-pc-box {
+  position: relative;
+  isolation: isolate;
+  height: 350px;
+  padding: var(--ll-space-12);
+  overflow: hidden;
+  border: 1px solid var(--ll-line);
+  border-radius: var(--ll-radius-lg);
+}
+.sc-pc-anchor {
+  display: flex;
+}
+.sc-iv-bubble {
+  max-width: 420px;
+}

@@ -1,0 +1,102 @@
+/* 资料卡 .ll-profile（ProfileCard.tsx）：画在库的 Popover 的窗体（.ll-popover，玻璃面）上。
+   - 宽 320（再宽也不超过 .ll-popover 的上限和可用宽度），内边距 16（--ll-popover-pad）；
+   - 头部：头像（80，.ll-profile-av）在左，右边名字（15、600、最多换两行）和标签竖着排，整体竖直居中；
+   - 头部下面几行（.ll-profile-row）：名称（12、最淡）、值（13、第一档；等宽的 12）、22 高的复制钮；值长了在自己这一格里折行，复制钮不被挤走；
+   - 统计（.ll-profile-stats）：上面一道细线，几行字 13、第二档；加载中是三条骨架线；读取失败是一句话加 22 高的「重试」；
+   - 找不到（missing）：只有名字（标题）和一句 13、第三档的话；
+   - 进出场：透明度加从触发元素那一侧起（--transform-origin）的缩放 0.86→1，比普通弹出框（0.97）大，看得出是从那个东西里长出来的；进 --ll-dur-dialog-in，出 --ll-dur-pop-out。
+   关动画时的规则：缩放去掉，只剩透明度（overlay/still.css 对 .ll-popover 的规则同样管它）。 */
+@layer ll.controls {
+  .ll-popover.ll-profile:not(.ll-grow) {
+    --ll-popover-pad: var(--ll-space-16);
+    width: 320px;
+    transition-duration: var(--ll-dur-dialog-in);
+  }
+  .ll-popover.ll-profile:not(.ll-grow)[data-starting-style],
+  .ll-popover.ll-profile:not(.ll-grow)[data-ending-style] {
+    transform: scale(0.86);
+  }
+  .ll-popover.ll-profile:not(.ll-grow)[data-ending-style] {
+    transition-duration: var(--ll-dur-pop-out);
+  }
+  .ll-profile-head {
+    display: flex;
+    align-items: center;
+    gap: var(--ll-space-14);
+  }
+  .ll-profile-av {
+    flex: none;
+    display: flex;
+  }
+  .ll-profile-who {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ll-space-6);
+    min-width: 0;
+  }
+  .ll-profile-name {
+    margin: 0;
+    color: var(--ll-fg);
+    font-size: var(--ll-text-lg);
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .ll-profile-missing {
+    margin: var(--ll-space-6) 0 0;
+    color: var(--ll-fg-3);
+    font-size: var(--ll-text-md);
+  }
+  .ll-profile-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ll-space-4);
+    margin-top: var(--ll-space-14);
+  }
+  .ll-profile-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ll-space-8);
+    min-height: var(--ll-ctl-h-sm);
+  }
+  .ll-profile-row-name {
+    flex: none;
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-sm);
+  }
+  .ll-profile-row-value {
+    min-width: 0;
+    color: var(--ll-fg);
+    font-size: var(--ll-text-md);
+    overflow-wrap: anywhere;
+  }
+  .ll-profile-row-value[data-mono] {
+    font-family: var(--ll-font-mono-ui);
+    font-size: var(--ll-text-sm);
+  }
+  .ll-profile-copy {
+    flex: none;
+  }
+  .ll-profile-stats {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ll-space-4);
+    margin-top: var(--ll-space-14);
+    padding-top: var(--ll-space-12);
+    border-top: 1px solid var(--ll-line);
+    color: var(--ll-fg-2);
+    font-size: var(--ll-text-md);
+    line-height: 1.5;
+  }
+  .ll-profile-stats[aria-busy='true'] {
+    gap: var(--ll-space-12);
+    padding-block: var(--ll-space-14) var(--ll-space-6);
+  }
+  .ll-profile-stats[data-state='error'] {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ll-space-10);
+  }
+}
