@@ -7,6 +7,8 @@ export const GHOST_MS = 4000;
 export interface Ghost {
   /** 被删的记忆的编号 */
   ref: string;
+  /** 被删的是往事：占位写「已删除往事」，不写编号 */
+  digest?: true;
   /** 占位排在谁后面：前一格（记忆，或另一条占位）的编号；排在最前面是 null */
   after: string | null;
   /** 原来那一行的高度（px） */

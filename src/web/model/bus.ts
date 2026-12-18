@@ -1,6 +1,6 @@
 import type { Conversation, ImageInfo, MsgRow } from './types';
 import type { Snap } from './status';
-import type { LiveState, LiveTask } from '../../server/types';
+import type { LiveState, LiveTask, MemoryMergeResult } from '../../server/types';
 
 /* 事件总线：数据层（db、status、nowModel）和部件之间的事件。服务端推来的事件由数据源转成这里的事件（live-feed.ts、sync.ts），部件不直接认服务的事件。
    事件：
@@ -30,6 +30,7 @@ import type { LiveState, LiveTask } from '../../server/types';
      assistant                                   助手的名字、唤醒词变了
      conv:add {conv} / conv:remove {id} / conv:update {id} / unread {convId} / data:reset {}
      memory:update {convId}   这个会话的记忆条数变了
+     memory:merged {convId, result}  本页点的立即合并做完了（merge_end 到了）；定时的合并、别处点的不发
      conv:messages {convId}   某个会话已取到的消息、段或加载状态变了
      today:update             今日概况有了新数据
      tasks:update             任务有了变化（整批换了、新建、到点、完成、取消）
@@ -130,6 +131,7 @@ export interface BusEvents {
   'conv:update': { id: string };
   /** 一个会话的记忆条数变了（会话行里的 memories）；记忆列表的变化在 memory.ts 自己的状态里 */
   'memory:update': { convId: string };
+  'memory:merged': { convId: string; result: MemoryMergeResult };
   unread: { convId: string };
   'data:reset': Empty;
   'conv:messages': { convId: string };

@@ -11,6 +11,7 @@ import type {
   MemoryClearResponse,
   MemoryDeleteResponse,
   MemoryErrorResponse,
+  MemoryMergeStartResponse,
   MemoryResponse,
   MemoryUndoResponse,
   MessagesResponse,
@@ -69,11 +70,11 @@ export interface Api {
   personByUsername(convId: string, username: string): Promise<PersonCard>;
   /** 群的资料卡（只有群） */
   groupCard(convId: string): Promise<GroupCard>;
-  /** 一个会话的全部记忆、最近的留底、三个上限 */
+  /** 一个会话的全部记忆、往事、最近的留底、四个上限 */
   memories(convId: string): Promise<MemoriesResponse>;
   /** 新增一条（内容由核心服务整理）；出错带代号：empty、too-long、duplicate、full、no-conversation */
   addMemory(convId: string, content: string): Promise<MemoryResponse>;
-  /** 更新一条（ref 不带 #）；出错另有 missing */
+  /** 更新一条（ref 不带 #；往事的编号改的是往事，上限另算）；出错另有 missing */
   updateMemory(convId: string, ref: string, content: string): Promise<MemoryResponse>;
   /** 删除一条，返回撤销的凭据（60 秒内、只能用一次） */
   deleteMemory(convId: string, ref: string): Promise<MemoryDeleteResponse>;
@@ -83,6 +84,11 @@ export interface Api {
   undoMemories(convId: string, undo: string): Promise<MemoryUndoResponse>;
   /** 恢复一条留底：出错代号 backup-missing、memory-missing、ref-taken、full */
   restoreMemory(convId: string, backupId: number): Promise<MemoryResponse>;
+  /**
+   * 立即合并：马上回 202「已开始」，不等合并做完（做完由 merge_end 事件告知）；这个会话已经有一次在合并（定时的、别处点的）
+   * 回 409，出错代号 merging
+   */
+  mergeMemories(convId: string): Promise<MemoryMergeStartResponse>;
 }
 
 /** 核心服务回 400 时带的原因：改设置、测试连接给的是 SettingProblemItem（有 name），保存提示词给的是 PromptProblem */
@@ -256,6 +262,12 @@ export const httpApi: Api = {
     }),
   restoreMemory: (convId, backupId) =>
     request(`/api/conversations/${seg(convId)}/memory-backups/${backupId}/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  mergeMemories: (convId) =>
+    request(`/api/conversations/${seg(convId)}/memories/merge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',

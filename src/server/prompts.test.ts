@@ -44,6 +44,9 @@ const builtin: Record<string, string> = {
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
   'memory-off.md': '假的记忆已关闭',
   'memory-curate.md': '假的整理记忆：{{scope}}',
+  'memory-digest.md': '假的往事：{{digest}}',
+  'memory-merge.md': '假的合并记忆：今天 {{today}}，早于 {{cutoff}}',
+  'memory-merge-input.md': '假的合并请求里的记忆：{{digest}}\n{{memories}}',
   'image-caption.md': '假的描述图片',
   'sticker-caption.md': '假的描述贴纸',
   'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',
@@ -69,8 +72,11 @@ const ids = [
   'summary-scope-recent',
   'tool-limit',
   'memory',
+  'memory-digest',
   'memory-off',
   'memory-curate',
+  'memory-merge',
+  'memory-merge-input',
   'image-caption',
   'sticker-caption',
   'sticker-emoji',
@@ -232,7 +238,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：二十二项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的三个之后是图片的描述的三个，再是消息格式说明里图片描述的两句；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：二十五项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的六个（往事那一行紧跟记忆那一块，合并的两个在整理之后）之后是图片的描述的三个，再是消息格式说明里图片描述的两句；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -266,7 +272,15 @@ describe('GET /api/prompts', () => {
       id: 'memory',
       file: 'prompts/memory.md',
       text: '假的记忆，{{count}} 条：\n{{memories}}',
-      variables: { required: ['memories'], optional: ['count'] },
+      variables: { required: ['memories'], optional: ['count', 'digest'] },
+      modified: false,
+      restorable: true,
+    } satisfies PromptItem);
+    expect(prompts.find((item) => item.id === 'memory-merge')).toEqual({
+      id: 'memory-merge',
+      file: 'prompts/memory-merge.md',
+      text: '假的合并记忆：今天 {{today}}，早于 {{cutoff}}',
+      variables: { required: ['today', 'cutoff'], optional: [] },
       modified: false,
       restorable: true,
     } satisfies PromptItem);

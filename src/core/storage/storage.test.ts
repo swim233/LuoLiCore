@@ -178,6 +178,8 @@ const memoryColumns = [
   'updated_at',
   'created_by',
   'updated_by',
+  // 合并记忆：是不是往事
+  'digest',
 ];
 
 // ADR-0019 里 memory_backups 的列，按顺序
@@ -193,7 +195,19 @@ const memoryBackupColumns = [
   'updated_by',
   'changed_at',
   'changed_by',
+  // 合并记忆：动的是不是往事
+  'digest',
 ];
+
+/** 去掉第 12 版（合并记忆）加的列、索引、表：用现在的程序建好的库改回更早的版本时用 */
+function undoMergeMigration(db: DatabaseSync): void {
+  db.exec(`
+    DROP INDEX memories_digest;
+    ALTER TABLE memories DROP COLUMN digest;
+    ALTER TABLE memory_backups DROP COLUMN digest;
+    DROP TABLE memory_merge_schedule;
+  `);
+}
 
 async function tempDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'luolicore-db-'));
@@ -1181,6 +1195,7 @@ describe.each([
           summary: { inputTokens: 1000, cacheReadTokens: 800, outputTokens: 200 },
           curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
           caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+          merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         },
         replyTiming: { averageMs: 1500, maxMs: 1500, firstOutputAverageMs: 400 },
         repliesByConversation: [
@@ -1205,7 +1220,7 @@ describe.each([
         inputTokens: 0,
         cacheReadTokens: 0,
         outputTokens: 0,
-        tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero },
+        tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero, merge: zero },
         repliesByConversation: [],
         replyStarts: [],
       });
@@ -1258,7 +1273,7 @@ describe.each([
       expect(summary.replyStarts).toHaveLength(summary.replies);
     });
 
-    it('callSummary：token 按用途分，四种用途加起来等于总数；昨天的不算', async () => {
+    it('callSummary：token 按用途分，五种用途加起来等于总数；昨天的不算', async () => {
       const storage = await open();
       const a = await storage.openConversation(
         await storage.createConversation({ platform: 'telegram' }),
@@ -1353,12 +1368,23 @@ describe.each([
         }),
       );
 
+      // 合并记忆：记在合并的那个会话下
+      await a.recordCall(
+        call({
+          purpose: 'merge',
+          replyId: 'm1',
+          startedAt: '2026-10-30T10:00:00.000Z',
+          ...tokens(900, 0, 120),
+        }),
+      );
+
       const summary = await storage.callSummary(since);
       expect(summary.tokensByPurpose).toEqual({
         reply: { inputTokens: 112, cacheReadTokens: 83, outputTokens: 11 },
         summary: { inputTokens: 1000, cacheReadTokens: 900, outputTokens: 200 },
         curate: { inputTokens: 330, cacheReadTokens: 250, outputTokens: 44 },
         caption: { inputTokens: 600, cacheReadTokens: 0, outputTokens: 80 },
+        merge: { inputTokens: 900, cacheReadTokens: 0, outputTokens: 120 },
       });
       const purposes = Object.values(summary.tokensByPurpose);
       const sum = (key: 'inputTokens' | 'cacheReadTokens' | 'outputTokens') =>
@@ -2804,6 +2830,335 @@ describe.each([
     });
   });
 
+  describe('往事与合并', () => {
+    /** 一个会话：三条普通记忆（aaaaaa、bbbbbb、cccccc，9 点新增），编号再要时依次给 dddddd、eeeeee */
+    async function seeded() {
+      const storage = await open({
+        newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc', 'dddddd', 'eeeeee'),
+      });
+      const c = await storage.createConversation({ platform: 'web' });
+      for (const content of ['一', '二', '三']) {
+        await storage.addMemory({ conversationId: c, content, by: 'assistant', at: at(9) });
+      }
+      const [a, b, third] = await storage.listMemories(c);
+      return { storage, c, a: a!, b: b!, third: third! };
+    }
+
+    it('合并新增往事：谁写的是 merge、带 digest、编号同样随机；普通记忆的列出、条数、会话的 memories 都不含它', async () => {
+      const { storage, c, a, b, third } = await seeded();
+      const result = await storage.mergeMemories({
+        conversationId: c,
+        digest: '十二月上旬去了上海。',
+        updates: [],
+        deletes: [],
+        expected: { memories: [], digest: undefined },
+        by: 'merge',
+        at: at(10),
+      });
+      const digest: Memory = {
+        ref: 'dddddd',
+        content: '十二月上旬去了上海。',
+        createdAt: at(10),
+        updatedAt: at(10),
+        createdBy: 'merge',
+        updatedBy: 'merge',
+        digest: true,
+      };
+      expect(result).toStrictEqual({ merged: { digest, updated: [], deleted: [] } });
+      expect(await storage.memoryDigest(c)).toStrictEqual(digest);
+      expect(await storage.listMemories(c)).toStrictEqual([a, b, third]);
+      expect(await storage.countMemories(c)).toBe(3);
+      const store = await storage.openConversation(c);
+      expect(await store.memories()).toStrictEqual([a, b, third]);
+      expect(await store.memoryDigest()).toStrictEqual(digest);
+      // 新增往事不留底
+      expect(await storage.listMemoryBackups(c)).toEqual([]);
+    });
+
+    it('合并：往事整条替换、更新几条、删除几条，一次写完；被改的、被删的、往事的旧版都进留底（谁动的是 merge）', async () => {
+      const { storage, c, a, b, third } = await seeded();
+      const first = await storage.mergeMemories({
+        conversationId: c,
+        digest: '旧的往事',
+        updates: [],
+        deletes: [],
+        expected: { memories: [], digest: undefined },
+        by: 'merge',
+        at: at(10),
+      });
+      const oldDigest = 'merged' in first ? first.merged.digest! : undefined;
+
+      const result = await storage.mergeMemories({
+        conversationId: c,
+        digest: '新的往事',
+        updates: [{ ref: a.ref, content: '一（删去了事件）' }],
+        deletes: [b.ref],
+        expected: { memories: [a, b], digest: oldDigest },
+        by: 'merge',
+        at: at(11),
+      });
+
+      expect(result).toStrictEqual({
+        merged: {
+          digest: { ...oldDigest!, content: '新的往事', updatedAt: at(11) },
+          updated: [{ ...a, content: '一（删去了事件）', updatedAt: at(11), updatedBy: 'merge' }],
+          deleted: [b],
+        },
+      });
+      expect(await storage.listMemories(c)).toStrictEqual([
+        { ...a, content: '一（删去了事件）', updatedAt: at(11), updatedBy: 'merge' },
+        third,
+      ]);
+      expect((await storage.memoryDigest(c))?.content).toBe('新的往事');
+      // 由新到旧，同一时刻后写的在前：往事、更新、删除依次写进留底
+      const backups = await storage.listMemoryBackups(c);
+      expect(
+        backups.map(({ kind, changedAt, changedBy, memory }) => ({
+          kind,
+          changedAt,
+          changedBy,
+          memory,
+        })),
+      ).toStrictEqual([
+        { kind: 'delete', changedAt: at(11), changedBy: 'merge', memory: b },
+        { kind: 'update', changedAt: at(11), changedBy: 'merge', memory: a },
+        { kind: 'update', changedAt: at(11), changedBy: 'merge', memory: oldDigest },
+      ]);
+      expect(backups.find((backup) => backup.memory.digest)?.memory).toStrictEqual(oldDigest);
+    });
+
+    it('合并写之前核对：要动的记忆被改过、删了，往事被改、删了或者有了，都整次不写', async () => {
+      const { storage, c, a, b } = await seeded();
+      const merge = (expected: { memories: Memory[]; digest: Memory | undefined }) =>
+        storage.mergeMemories({
+          conversationId: c,
+          digest: '往事',
+          updates: [{ ref: a.ref, content: '一改' }],
+          deletes: [b.ref],
+          expected,
+          by: 'merge',
+          at: at(12),
+        });
+      const snapshot = { memories: [a, b], digest: undefined };
+
+      // 要更新的那一条被别人改过
+      await storage.updateMemory({
+        conversationId: c,
+        ref: a.ref,
+        content: '一（面板改）',
+        by: 'panel',
+        at: at(10),
+      });
+      expect(await merge(snapshot)).toEqual({ conflict: true });
+      expect((await storage.listMemories(c)).map((m) => m.content)).toEqual([
+        '一（面板改）',
+        '二',
+        '三',
+      ]);
+      expect(await storage.memoryDigest(c)).toBeUndefined();
+      expect(await storage.listMemoryBackups(c)).toEqual([]);
+
+      // 要删的那一条已经被删了
+      const fresh = await storage.listMemories(c);
+      await storage.deleteMemories({ conversationId: c, refs: [b.ref], by: 'panel' });
+      expect(await merge({ memories: [fresh[0]!, b], digest: undefined })).toEqual({
+        conflict: true,
+      });
+
+      // 快照时没有往事，现在有了（期间合并过）
+      const now = await storage.listMemories(c);
+      await storage.mergeMemories({
+        conversationId: c,
+        digest: '别人合并的往事',
+        updates: [],
+        deletes: [],
+        expected: { memories: [], digest: undefined },
+        by: 'merge',
+        at: at(13),
+      });
+      const merged = await storage.memoryDigest(c);
+      expect(
+        await storage.mergeMemories({
+          conversationId: c,
+          digest: '往事',
+          updates: [{ ref: now[0]!.ref, content: '一改' }],
+          deletes: [],
+          expected: { memories: [now[0]!], digest: undefined },
+          by: 'merge',
+        }),
+      ).toEqual({ conflict: true });
+
+      // 往事被面板改过
+      await storage.updateMemory({
+        conversationId: c,
+        ref: merged!.ref,
+        content: '面板改的往事',
+        by: 'panel',
+        digest: true,
+        at: at(14),
+      });
+      expect(
+        await storage.mergeMemories({
+          conversationId: c,
+          digest: '往事',
+          updates: [],
+          deletes: [],
+          expected: { memories: [], digest: merged },
+          by: 'merge',
+        }),
+      ).toEqual({ conflict: true });
+      expect((await storage.memoryDigest(c))?.content).toBe('面板改的往事');
+      expect((await storage.listMemories(c)).map((m) => m.content)).toEqual(['一（面板改）', '三']);
+    });
+
+    it('按编号更新、删除：不打开 digest 时找不到往事；打开时只动往事', async () => {
+      const { storage, c, a } = await seeded();
+      await storage.mergeMemories({
+        conversationId: c,
+        digest: '往事',
+        updates: [],
+        deletes: [],
+        expected: { memories: [], digest: undefined },
+        by: 'merge',
+        at: at(10),
+      });
+      const digest = (await storage.memoryDigest(c))!;
+
+      expect(
+        await storage.updateMemory({
+          conversationId: c,
+          ref: digest.ref,
+          content: 'x',
+          by: 'assistant',
+        }),
+      ).toBeUndefined();
+      expect(
+        await storage.deleteMemories({ conversationId: c, refs: [digest.ref], by: 'assistant' }),
+      ).toEqual({ missing: [digest.ref] });
+      expect(
+        await storage.updateMemory({
+          conversationId: c,
+          ref: a.ref,
+          content: 'x',
+          by: 'panel',
+          digest: true,
+        }),
+      ).toBeUndefined();
+      expect(await storage.memoryDigest(c)).toStrictEqual(digest);
+
+      const updated = await storage.updateMemory({
+        conversationId: c,
+        ref: digest.ref,
+        content: '面板改的往事',
+        by: 'panel',
+        digest: true,
+        at: at(11),
+      });
+      expect(updated).toStrictEqual({
+        ...digest,
+        content: '面板改的往事',
+        updatedAt: at(11),
+        updatedBy: 'panel',
+      });
+      expect(
+        await storage.deleteMemories({
+          conversationId: c,
+          refs: [digest.ref],
+          by: 'panel',
+          digest: true,
+        }),
+      ).toEqual({ deleted: [updated] });
+      expect(await storage.memoryDigest(c)).toBeUndefined();
+      expect(await storage.countMemories(c)).toBe(3);
+    });
+
+    it('清空连往事一起清（往事在最后）；原样放回时往事放回成往事；已经有了往事时那一条不放回', async () => {
+      const { storage, c, a, b, third } = await seeded();
+      await storage.mergeMemories({
+        conversationId: c,
+        digest: '往事',
+        updates: [],
+        deletes: [],
+        expected: { memories: [], digest: undefined },
+        by: 'merge',
+        at: at(10),
+      });
+      const digest = (await storage.memoryDigest(c))!;
+
+      const cleared = await storage.clearMemories(c);
+      expect(cleared).toStrictEqual([a, b, third, digest]);
+      expect(await storage.memoryDigest(c)).toBeUndefined();
+
+      expect(await storage.putBackMemories(c, cleared)).toStrictEqual({
+        restored: cleared,
+        taken: [],
+      });
+      expect(await storage.memoryDigest(c)).toStrictEqual(digest);
+      expect(await storage.listMemories(c)).toStrictEqual([a, b, third]);
+
+      // 已经有了另一条往事：放回的往事不放（算编号已被占用），别的照放
+      await storage.clearMemories(c);
+      await storage.mergeMemories({
+        conversationId: c,
+        digest: '另一条往事',
+        updates: [],
+        deletes: [],
+        expected: { memories: [], digest: undefined },
+        by: 'merge',
+        at: at(11),
+      });
+      expect(await storage.putBackMemories(c, cleared)).toStrictEqual({
+        restored: [a, b, third],
+        taken: [digest.ref],
+      });
+      expect((await storage.memoryDigest(c))?.content).toBe('另一条往事');
+    });
+
+    it('恢复往事的「更新」留底：内容放回往事；往事已经不在时 memory-missing', async () => {
+      const { storage, c } = await seeded();
+      const first = async (digest: string, expected: Memory | undefined, hour: number) =>
+        storage.mergeMemories({
+          conversationId: c,
+          digest,
+          updates: [],
+          deletes: [],
+          expected: { memories: [], digest: expected },
+          by: 'merge',
+          at: at(hour),
+        });
+      await first('第一版', undefined, 10);
+      const v1 = (await storage.memoryDigest(c))!;
+      await first('第二版', v1, 11);
+      const [backup] = await storage.listMemoryBackups(c);
+      expect(backup).toMatchObject({ kind: 'update', changedBy: 'merge', memory: v1 });
+
+      expect(await storage.restoreMemoryBackup(c, backup!.id)).toStrictEqual({ restored: v1 });
+      expect(await storage.memoryDigest(c)).toStrictEqual(v1);
+      expect(await storage.countMemories(c)).toBe(3);
+
+      await first('第三版', v1, 12);
+      const [again] = await storage.listMemoryBackups(c);
+      await storage.deleteMemories({
+        conversationId: c,
+        refs: [v1.ref],
+        by: 'panel',
+        digest: true,
+      });
+      expect(await storage.restoreMemoryBackup(c, again!.id)).toEqual({ failed: 'memory-missing' });
+      expect(await storage.memoryDigest(c)).toBeUndefined();
+    });
+
+    it('上一次定时合并的时间：从没做过时没有；记下以后读得到（换成 UTC 的写法）；不合法的时间报错', async () => {
+      const storage = await open();
+      expect(await storage.lastScheduledMerge()).toBeUndefined();
+      await storage.setLastScheduledMerge('2026-12-01T12:00:00+08:00');
+      expect(await storage.lastScheduledMerge()).toBe(at(4));
+      await storage.setLastScheduledMerge(at(20));
+      expect(await storage.lastScheduledMerge()).toBe(at(20));
+      await expect(storage.setLastScheduledMerge('x')).rejects.toThrow('不是合法的时间');
+    });
+  });
+
   describe('图片的描述', () => {
     const hashA = 'a'.repeat(64);
     const hashB = 'b'.repeat(64);
@@ -3145,7 +3500,86 @@ describe.each([
 });
 
 describe('SQLite 存储', () => {
-  it('版本 10 的库：打开时升到版本 11，多了图片的描述、上传到 Files API 的图两张表，别的数据不变；重新打开读得到描述、文件 id 和消息上的贴纸', async () => {
+  it('版本 11 的库：打开时升到版本 12，原有的记忆、留底都是普通的，别的数据不变；之后能合并出往事，每个会话至多一条往事（库里保证）', async () => {
+    const dir = await tempDir();
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'luoli.db');
+    // 版本 11 的库（图片的描述那一轮建的）：记忆、留底没有 digest 列，没有上一次定时合并的表
+    const storage = openSqliteStorage(path, { newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc') });
+    const c = await storage.createConversation({ platform: 'web' });
+    await storage.addMemory({ conversationId: c, content: '一', by: 'panel', at: at(9) });
+    await storage.addMemory({ conversationId: c, content: '二', by: 'assistant', at: at(9) });
+    await storage.updateMemory({
+      conversationId: c,
+      ref: 'aaaaaa',
+      content: '一改',
+      by: 'assistant',
+      backup: true,
+      at: at(10),
+    });
+    storage.close();
+    const old = new DatabaseSync(path);
+    undoMergeMigration(old);
+    old.exec('PRAGMA user_version = 11');
+    const dump = (db: DatabaseSync) =>
+      ['conversations', 'segments', 'memories', 'memory_backups'].map((table) =>
+        db
+          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
+          .all()
+          .map((row) => ({ ...row })),
+      );
+    const before = dump(old);
+    old.close();
+
+    const migrated = openSqliteStorage(path, { newRef: refsFrom('cccccc') });
+    cleanups.push(async () => migrated.close());
+    expect((await migrated.listMemories(c)).map((m) => [m.ref, m.content, m.digest])).toEqual([
+      ['aaaaaa', '一改', undefined],
+      ['bbbbbb', '二', undefined],
+    ]);
+    expect(await migrated.memoryDigest(c)).toBeUndefined();
+    expect((await migrated.listMemoryBackups(c))[0]!.memory.digest).toBeUndefined();
+    expect(await migrated.lastScheduledMerge()).toBeUndefined();
+    const db = new DatabaseSync(path);
+    try {
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
+      // 原有的行多了一列 digest，都是 0；别的照旧
+      const withDigest = before.map((rows, index) =>
+        index >= 2 ? rows.map((row) => ({ ...row, digest: 0 })) : rows,
+      );
+      expect(dump(db)).toEqual(withDigest);
+    } finally {
+      db.close();
+    }
+
+    await migrated.mergeMemories({
+      conversationId: c,
+      digest: '往事',
+      updates: [],
+      deletes: [],
+      expected: { memories: [], digest: undefined },
+      by: 'merge',
+      at: at(11),
+    });
+    expect((await migrated.memoryDigest(c))?.ref).toBe('cccccc');
+    // 第二条往事写不进去（唯一索引）
+    const raw = new DatabaseSync(path);
+    try {
+      expect(() =>
+        raw
+          .prepare(
+            `INSERT INTO memories
+               (conversation_id, ref, content, created_at, updated_at, created_by, updated_by, digest)
+             VALUES (?, 'dddddd', '另一条往事', ?, ?, 'merge', 'merge', 1)`,
+          )
+          .run(c, at(12), at(12)),
+      ).toThrow('UNIQUE');
+    } finally {
+      raw.close();
+    }
+  });
+
+  it('版本 10 的库：打开时升到版本 12，多了图片的描述、上传到 Files API 的图两张表，别的数据不变；重新打开读得到描述、文件 id 和消息上的贴纸', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3165,6 +3599,7 @@ describe('SQLite 存储', () => {
     const old = new DatabaseSync(path);
     old.exec('DROP TABLE image_captions');
     old.exec('DROP TABLE file_uploads');
+    undoMergeMigration(old);
     old.exec('PRAGMA user_version = 10');
     const dump = (db: DatabaseSync) =>
       ['conversations', 'messages', 'segments', 'model_calls'].map((table) =>
@@ -3194,7 +3629,7 @@ describe('SQLite 存储', () => {
     migrated.close();
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(dump(db)).toEqual(before);
     } finally {
       db.close();
@@ -3249,7 +3684,7 @@ describe('SQLite 存储', () => {
     expect(await store.reserve()).toBe(2);
   });
 
-  it('新库：WAL 模式、user_version 为 11、十张表与索引按 ADR-0005、ADR-0019、图片的描述和上传到 Files API 的图建好', async () => {
+  it('新库：WAL 模式、user_version 为 12、十一张表与索引按 ADR-0005、ADR-0019、图片的描述和上传到 Files API 的图、合并记忆建好', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3258,7 +3693,7 @@ describe('SQLite 存储', () => {
     const db = new DatabaseSync(path);
     try {
       expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       const objects = db
         .prepare(
           "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
@@ -3267,6 +3702,7 @@ describe('SQLite 存储', () => {
         .map((row) => `${row.type}:${row.name}`);
       expect(objects).toEqual([
         'index:conversations_platform',
+        'index:memories_digest',
         'index:memories_ref',
         'index:memory_backups_conversation',
         'index:memory_backups_time',
@@ -3285,6 +3721,7 @@ describe('SQLite 存储', () => {
         'table:image_captions',
         'table:memories',
         'table:memory_backups',
+        'table:memory_merge_schedule',
         'table:messages',
         'table:model_calls',
         'table:segments',
@@ -3354,9 +3791,11 @@ describe('SQLite 存储', () => {
       expect(indexed('tasks_conversation')).toEqual(['conversation_id', 'status']);
       expect(indexed('tasks_ref')).toEqual(['ref']);
       expect(indexed('memories_ref')).toEqual(['conversation_id', 'ref']);
+      expect(indexed('memories_digest')).toEqual(['conversation_id']);
+      expect(columns('memory_merge_schedule')).toEqual(['id', 'last_run_at']);
       expect(indexed('memory_backups_conversation')).toEqual(['conversation_id', 'changed_at']);
       expect(indexed('memory_backups_time')).toEqual(['changed_at']);
-      // 编号的两个索引是唯一的
+      // 编号的两个索引是唯一的；往事每个会话至多一条，也是唯一的
       const unique = (table: string) =>
         db
           .prepare(`PRAGMA index_list(${table})`)
@@ -3364,7 +3803,7 @@ describe('SQLite 存储', () => {
           .filter((row) => row.unique === 1)
           .map((row) => row.name);
       expect(unique('tasks')).toEqual(['tasks_ref']);
-      expect(unique('memories')).toEqual(['memories_ref']);
+      expect(unique('memories').sort()).toEqual(['memories_digest', 'memories_ref']);
     } finally {
       db.close();
     }
@@ -3388,6 +3827,7 @@ describe('SQLite 存储', () => {
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
     old.exec('DROP TABLE file_uploads');
+    undoMergeMigration(old);
     old.exec('PRAGMA user_version = 9');
     const createdAt = String(
       old.prepare('SELECT created_at FROM conversations WHERE id = ?').get(id)?.created_at,
@@ -3477,7 +3917,7 @@ describe('SQLite 存储', () => {
     expect(after[1]!.sessionId).not.toBe(before[1]!.sessionId);
   });
 
-  it('版本 9 的库：打开时升到版本 11，已有的每一段都有了 session id（UUID v4，互不相同），别的数据不变；重新打开不再变', async () => {
+  it('版本 9 的库：打开时升到版本 12，已有的每一段都有了 session id（UUID v4，互不相同），别的数据不变；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -3495,6 +3935,7 @@ describe('SQLite 存储', () => {
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
     old.exec('DROP TABLE file_uploads');
+    undoMergeMigration(old);
     old.exec('PRAGMA user_version = 9');
     const dump = (db: DatabaseSync) =>
       ['conversations', 'messages', 'segments'].map((table) =>
@@ -3517,7 +3958,7 @@ describe('SQLite 存储', () => {
     expect(new Set(segments.map((segment) => segment.sessionId)).size).toBe(4);
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(dump(db)).toEqual(withSessionIds(before, 2));
     } finally {
       db.close();
@@ -3656,12 +4097,12 @@ describe('SQLite 存储', () => {
     expect(await store.calls()).toEqual([summary]);
   });
 
-  it('user_version 大于 11 时打开报错', async () => {
+  it('user_version 大于 12 时打开报错', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
     const db = new DatabaseSync(path);
-    db.exec('PRAGMA user_version = 12');
+    db.exec('PRAGMA user_version = 13');
     db.close();
 
     expect(() => openSqliteStorage(path)).toThrow('数据库版本比程序新');
@@ -3981,7 +4422,7 @@ describe('SQLite 存储', () => {
     expect((await storage.createTask(newTask(id))).id).toBe(3);
   });
 
-  it('版本 5 的库：打开时升到版本 11，段多了执行人两列和 session id，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
+  it('版本 5 的库：打开时升到版本 12，段多了执行人两列和 session id，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4056,7 +4497,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(dump(db)).toEqual(
         withTaskRefs(
           withSegmentAuthors(before, tables.indexOf('segments')),
@@ -4066,7 +4507,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 11 的库
+    // 只读打开（导出脚本用）认得版本 12 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -4088,7 +4529,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 4 的库：打开时升到版本 11，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
+  it('版本 4 的库：打开时升到版本 12，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4147,7 +4588,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(dump(db)).toEqual(withSegmentAuthors(before, tables.indexOf('segments')));
       expect(
         db
@@ -4158,7 +4599,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 11 的库
+    // 只读打开（导出脚本用）认得版本 12 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -4192,7 +4633,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 3 的库：打开时升到版本 11，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
+  it('版本 3 的库：打开时升到版本 12，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4220,7 +4661,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(
         db
           .prepare('SELECT tool_call_id FROM tool_calls ORDER BY id')
@@ -4238,7 +4679,7 @@ describe('SQLite 存储', () => {
     expect(rows[0]!.toolCallId).toBeUndefined();
   });
 
-  it('版本 2 的库：打开时升到版本 11，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
+  it('版本 2 的库：打开时升到版本 12，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4272,7 +4713,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       const rows = db
         .prepare('SELECT * FROM model_calls ORDER BY id')
         .all()
@@ -4291,7 +4732,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).toolCalls()).toEqual([toolCall()]);
   });
 
-  it('版本 1 的库：打开时升到版本 11，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
+  it('版本 1 的库：打开时升到版本 12，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4348,7 +4789,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(dump(db)).toEqual(withSegmentAuthors(before, 2));
       expect(
         db
@@ -4365,7 +4806,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).calls()).toEqual([call()]);
   });
 
-  it('版本 6 的库：打开时升到版本 11，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
+  it('版本 6 的库：打开时升到版本 12，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4385,7 +4826,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(dumpVersion6Tables(db)).toEqual(
         withSessionIds(
           withTaskRefs(before, version6Tables.indexOf('tasks')),
@@ -4408,13 +4849,13 @@ describe('SQLite 存储', () => {
     expect(created.id).toBe(13);
     expect(created).not.toHaveProperty('oldRef');
     expect(migrated.map((task) => task.ref)).not.toContain(created.ref);
-    // 只读打开（导出脚本用）认得版本 11 的库
+    // 只读打开（导出脚本用）认得版本 12 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
   });
 
-  it('版本 7 的库：打开时升到版本 11，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
+  it('版本 7 的库：打开时升到版本 12，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4447,6 +4888,7 @@ describe('SQLite 存储', () => {
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
     old.exec('DROP TABLE file_uploads');
+    undoMergeMigration(old);
     old.exec('PRAGMA user_version = 7');
     old.close();
 
@@ -4479,7 +4921,7 @@ describe('SQLite 存储', () => {
     });
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(
         db
           .prepare('PRAGMA table_info(memory_backups)')
@@ -4491,7 +4933,7 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('版本 8 的库：打开时升到版本 11，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
+  it('版本 8 的库：打开时升到版本 12，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4506,6 +4948,7 @@ describe('SQLite 存储', () => {
     old.exec('ALTER TABLE segments DROP COLUMN session_id');
     old.exec('DROP TABLE image_captions');
     old.exec('DROP TABLE file_uploads');
+    undoMergeMigration(old);
     old.exec('PRAGMA user_version = 8');
     old.close();
 
@@ -4520,7 +4963,7 @@ describe('SQLite 存储', () => {
     expect((await migrated.getTask(created.id))?.plugin).toBe('helper');
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(12);
       expect(
         db
           .prepare('PRAGMA table_info(tasks)')
@@ -4607,6 +5050,7 @@ describe('SQLite 存储', () => {
           updated_at: at(10),
           created_by: 'panel',
           updated_by: 'assistant',
+          digest: 0,
         },
         {
           id: 2,
@@ -4617,6 +5061,7 @@ describe('SQLite 存储', () => {
           updated_at: at(9),
           created_by: 'assistant',
           updated_by: 'assistant',
+          digest: 0,
         },
       ]);
       expect(rows('memory_backups')).toEqual([
@@ -4632,6 +5077,7 @@ describe('SQLite 存储', () => {
           updated_by: 'panel',
           changed_at: at(10),
           changed_by: 'assistant',
+          digest: 0,
         },
       ]);
     } finally {

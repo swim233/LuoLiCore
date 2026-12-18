@@ -48,6 +48,7 @@ export function DemoPanel() {
   const settingsRead = useDevUi((s) => s.settingsRead);
   const settingsProbe = useDevUi((s) => s.settingsProbe);
   const memoryRead = useDevUi((s) => s.memoryRead);
+  const memoryMerge = useDevUi((s) => s.memoryMerge);
   const service = useDevUi((s) => s.service);
   const exaKey = useDevUi((s) => s.exaKey);
   const credProbe = useDevUi((s) => s.credProbe);
@@ -576,13 +577,56 @@ export function DemoPanel() {
                 下一次操作出错
               </button>
               <button
-                className="dbtn is-wide"
+                className="dbtn"
                 type="button"
                 data-act="memory-fill"
                 title="把当前会话的记忆加到满 100 条：新增框不能用，恢复、撤销会报已达上限"
               >
                 满 100 条
               </button>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="memory-merge"
+                title="模拟每天 04:00 的定时合并：对当前会话合并一次，不经面板的按钮（等几秒；这几秒里记忆页的按钮写「合并中…」、点不了，做完不出提示条，只有按钮恢复、列表刷新）。种子里只有读书会、周末打球有可合并的，合并过一次就没有了，切一下数据档位重来"
+              >
+                定时合并一次
+              </button>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="memory-refresh"
+                title="模拟刷新页面：页面这边记的「正在合并」「是我点的」忘掉，列表重新取（模拟的核心服务在浏览器里，刷新真页面它就没了）。合并在跑时点它：按钮靠列表里的「正在合并」仍写「合并中…」，结束时不出提示条"
+              >
+                模拟刷新页面
+              </button>
+            </div>
+            <div className="demo-row is-stack" style={{ marginTop: 6 }}>
+              <span>立即合并</span>
+              <Seg
+                id="demo-memory-merge"
+                value={memoryMerge}
+                items={[
+                  [
+                    'real',
+                    '真合并',
+                    '马上回「已开始」，3 秒后推结果：照种子里的计划动记忆、写往事；没有可合并的随即推「无需合并」',
+                  ],
+                  ['nothing', '无需合并', '马上回「已开始」，3 秒后推「无需合并」'],
+                  [
+                    'busy',
+                    '正在合并',
+                    '让一次定时的合并在跑、马上回 409：提示条写「正在合并，请稍后」，按钮写「合并中…」，几秒后恢复',
+                  ],
+                  ['fail', '失败', '马上回「已开始」，3 秒后推失败：提示条写「合并失败」'],
+                  [
+                    'slow',
+                    '很慢',
+                    '照「真合并」，但 20 秒后才推结果：换会话、关掉全屏、刷新页面再回来，按钮仍写「合并中…」',
+                  ],
+                ]}
+                onPick={(v) => devUi.set({ memoryMerge: v })}
+              />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>
               <span>读取记忆</span>

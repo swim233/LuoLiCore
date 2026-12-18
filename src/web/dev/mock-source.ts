@@ -1,7 +1,7 @@
 import type { DataSource } from '../model/source';
 import { applyAvatarEvent, loadAvatars } from '../model/avatars';
 import { applyHello } from '../model/live-feed';
-import { applyMemoryEvent, resyncMemories } from '../model/memory';
+import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from '../model/memory';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from '../model/prompts';
 import {
   applySettingsEvent,
@@ -51,6 +51,8 @@ export const mockSource: DataSource & { resync(): void } = {
       settings: applySettingsEvent,
       prompts: applyPromptEvent,
       memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count),
+      mergeStart: applyMergeStart,
+      mergeEnd: applyMergeEnd,
       avatar: applyAvatarEvent,
       imageDescription: applyImageDescription,
     };

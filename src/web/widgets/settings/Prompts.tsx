@@ -28,6 +28,8 @@ import {
   checkText,
   isPromptDraft,
   promptOrigin,
+  savedNote,
+  savedToast,
   usedVariables,
   variableHint,
 } from '../../model/prompts-rules';
@@ -50,7 +52,7 @@ const copyOf = (item: PromptItem) => PROMPT_COPY[item.id] ?? { name: item.id, us
 
 /** 保存一份：成功后底部的提示 */
 export async function savePrompt(id: string) {
-  if ((await savePromptDraft(id)) === true) toast('已保存，自下一次回复起生效');
+  if ((await savePromptDraft(id)) === true) toast(savedToast(id));
 }
 
 /* ---------- 列表 ---------- */
@@ -162,7 +164,7 @@ function PromptBar({ item }: { item: PromptItem }) {
   const saving = !!p.saving[id];
   const err = p.errors[id];
   const checks = dirty ? checkPrompt(id, p.drafts[id]!, item.variables) : [];
-  let note = '保存后，自下一次回复或摘要起生效';
+  let note = savedNote(id);
   let bad = false;
   if (checks.some((c) => c.code === 'empty')) {
     note = checkText({ code: 'empty' });

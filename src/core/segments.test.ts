@@ -1022,6 +1022,10 @@ describe('旧会话', () => {
     db.exec('ALTER TABLE segments DROP COLUMN session_id');
     db.exec('DROP TABLE image_captions');
     db.exec('DROP TABLE file_uploads');
+    db.exec('DROP INDEX memories_digest');
+    db.exec('ALTER TABLE memories DROP COLUMN digest');
+    db.exec('ALTER TABLE memory_backups DROP COLUMN digest');
+    db.exec('DROP TABLE memory_merge_schedule');
     db.exec('PRAGMA user_version = 9');
     db.close();
     const storage = openSqliteStorage(path);

@@ -29,6 +29,8 @@ export const devUi = createStore<{
   today: TodayPreset;
   /** 模拟的记忆接口：读取成功、失败 */
   memoryRead: 'ok' | 'fail';
+  /** 模拟的立即合并怎么回：真合并（照种子里的计划动，没有可动的回无需合并）、无需合并、正在合并（409）、失败（500）、很慢（20 秒） */
+  memoryMerge: 'real' | 'nothing' | 'busy' | 'fail' | 'slow';
   /** 模拟的核心服务在不在：连接中断时点顶栏的「立即重连」，在就连上，不在就还是断着 */
   serverUp: boolean;
   /** 刚打开就连不上：手上什么数据都没有（从来没取到过），各处写「读取失败」；连上后数据一次到位 */
@@ -59,6 +61,7 @@ export const devUi = createStore<{
   scene: 'default',
   today: 'actual',
   memoryRead: 'ok',
+  memoryMerge: 'real',
   serverUp: true,
   neverLoaded: false,
   loginResult: 'ok',

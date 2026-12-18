@@ -238,36 +238,95 @@ function replyAttributes(replyTo: ReplyTarget | undefined): Record<string, strin
 }
 
 /**
- * 请求末尾的记忆那一块（ADR-0019）：填好 prompts/memory.md，count 是条数，memories 是各条，一条一行
- * （见 memoryLine），次序照给的（存储列出的次序，新增的先后）。不包 <message>，不写进历史；
- * 没有记忆时调用方不带这一块，不调用它
+ * 请求末尾的记忆那一块（ADR-0019）：填好 prompts/memory.md，count 是普通记忆的条数，memories 是各条，一条一行
+ * （见 memoryLine），次序照给的（存储列出的次序，新增的先后）。有往事时在各条之前多一行（prompts/memory-digest.md，
+ * 往事的内容同各条的写法压成一行、转义）；没有往事时那一行整行去掉，和没有往事这回事时逐字节相同。普通记忆一条都
+ * 没有时（只有往事）各条那一行同样去掉。不包 <message>，不写进历史；普通记忆和往事都没有时调用方不带这一块，
+ * 不调用它
  */
 export function memoryPrompt(
-  texts: Pick<PromptTexts, 'memory'>,
+  texts: Pick<PromptTexts, 'memory' | 'memoryDigest'>,
   memories: readonly Memory[],
+  digest?: Pick<Memory, 'content'>,
 ): string {
   return fill(texts.memory, {
     count: String(memories.length),
+    digest: digest ? fill(texts.memoryDigest, { digest: memoryText(digest.content) }) : '',
     memories: memories.map(memoryLine).join('\n'),
   });
 }
 
 /**
  * 一条记忆在那一块里的写法：`#` 加编号、全角括号里的最后改动的日期（按本机时区，和 <message> 的 time
- * 同一个时区）、内容，如 `#a3f9c2（2026-11-20）小明希望被称为「明哥」`。内容里的换行等空白压成一个
- * 空格（一条只占一行），以 <memory、</memory 开头的 < 转义（不分大小写），内容关不上这一块
+ * 同一个时区）、内容，如 `#a3f9c2（2026-11-20）小明希望被称为「明哥」`。内容的写法见 memoryText
  */
 export function memoryLine({
   ref,
   updatedAt,
   content,
 }: Pick<Memory, 'ref' | 'updatedAt' | 'content'>): string {
-  const date = formatTime(updatedAt)?.slice(0, 10) ?? '';
-  const text = content
+  return `${formatRef(ref)}（${localDay(updatedAt)}）${memoryText(content)}`;
+}
+
+/**
+ * 记忆的内容在请求里的写法（记忆那一块、合并请求里的记忆都是）：换行等空白压成一个空格（一条只占一行），以
+ * <memory、</memory 开头的 < 转义（不分大小写），内容关不上这一块
+ */
+function memoryText(content: string): string {
+  return content
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/<(?=\/?memory)/gi, '&lt;');
-  return `${formatRef(ref)}（${date}）${text}`;
+}
+
+/** ISO 时间按本机时区的日期 `YYYY-MM-DD`；无法解析时是空的 */
+export function localDay(iso: string): string {
+  return formatTime(iso)?.slice(0, 10) ?? '';
+}
+
+/** 日期加星期：`2026-12-19（周六）`，按本机时区（合并记忆的指令里的今天、cutoff） */
+export function dayWithWeekday(date: Date): string {
+  return `${localDay(date.toISOString())}（${weekdayNames[date.getDay()]}）`;
+}
+
+/** 合并记忆的指令（prompts/memory-merge.md）：today 是今天，cutoff 是早于它的才合并的那一天，都按本机时区 */
+export function mergeInstruction(
+  texts: Pick<PromptTexts, 'memoryMerge'>,
+  today: Date,
+  cutoff: Date,
+): string {
+  return fill(texts.memoryMerge, { today: dayWithWeekday(today), cutoff: dayWithWeekday(cutoff) });
+}
+
+/** 合并请求里还没有往事时，往事那里写的字 */
+const noDigest = '尚无';
+
+/**
+ * 合并请求里唯一的一条 user 消息（prompts/memory-merge-input.md）：往事（没有时写「尚无」）和各条（见 mergeLine，
+ * 次序照给的）。往事和各条的内容写法同记忆那一块（见 memoryText）
+ */
+export function mergeInput(
+  texts: Pick<PromptTexts, 'memoryMergeInput'>,
+  digest: Pick<Memory, 'content'> | undefined,
+  memories: readonly Memory[],
+): string {
+  return fill(texts.memoryMergeInput, {
+    digest: digest ? memoryText(digest.content) : noDigest,
+    memories: memories.map(mergeLine).join('\n'),
+  });
+}
+
+/**
+ * 合并请求里一条记忆的写法：`#` 加编号、全角括号里的新增和最后改动的日期（按本机时区）、内容，如
+ * `#d81031（新增 2026-12-08，改动 2026-12-14）小明（uid 123）：……`
+ */
+export function mergeLine({
+  ref,
+  createdAt,
+  updatedAt,
+  content,
+}: Pick<Memory, 'ref' | 'createdAt' | 'updatedAt' | 'content'>): string {
+  return `${formatRef(ref)}（新增 ${localDay(createdAt)}，改动 ${localDay(updatedAt)}）${memoryText(content)}`;
 }
 
 /**

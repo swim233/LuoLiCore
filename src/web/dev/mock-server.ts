@@ -30,6 +30,9 @@ import type {
   MemoryClearResponse,
   MemoryDeleteResponse,
   MemoryEvent,
+  MemoryMergeEndEvent,
+  MemoryMergeStartEvent,
+  MemoryMergeStartResponse,
   MemoryUndoResponse,
   PromptItem,
   PromptsResponse,
@@ -76,6 +79,8 @@ interface MockHooks {
   settings(ev: SettingsEvent): void;
   prompts(item: PromptItem): void;
   memory(ev: MemoryEvent): void;
+  mergeStart(ev: MemoryMergeStartEvent): void;
+  mergeEnd(ev: MemoryMergeEndEvent): void;
   avatar(ev: AvatarEvent): void;
   imageDescription(ev: ImageDescriptionEvent): void;
 }
@@ -633,13 +638,14 @@ class MockServer implements Api {
     const hours = Array.from({ length: 24 }, () => 0);
     // 每 5 分钟的回复数（288 段），同样按浏览器本地的钟面分
     const slots = Array.from({ length: 288 }, () => 0);
-    // token 按用途分（和服务一样：四种都给，加起来等于总数），回复的耗时只算正常完成的回复
+    // token 按用途分（和服务一样：五种都给，加起来等于总数），回复的耗时只算正常完成的回复
     const zeroTokens = () => ({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 });
     const tokensByPurpose = {
       reply: zeroTokens(),
       summary: zeroTokens(),
       curate: zeroTokens(),
       caption: zeroTokens(),
+      merge: zeroTokens(),
     };
     let durSum = 0,
       durMax = 0,
@@ -652,7 +658,10 @@ class MockServer implements Api {
       output += c.output_tokens || 0;
       const by =
         tokensByPurpose[
-          c.purpose === 'summary' || c.purpose === 'curate' || c.purpose === 'caption'
+          c.purpose === 'summary' ||
+          c.purpose === 'curate' ||
+          c.purpose === 'caption' ||
+          c.purpose === 'merge'
             ? c.purpose
             : 'reply'
         ];
@@ -863,6 +872,10 @@ class MockServer implements Api {
         // 真的服务也会推这个会话的更新（行上带记忆的条数），右栏标签上的「记忆 N」靠它变
         if (this.convs.has(conversationId)) this.hooks!.conversation(this.rowOf(conversationId));
       }),
+    {
+      start: (ev) => this.fire(() => this.hooks!.mergeStart(ev)),
+      end: (ev) => this.fire(() => this.hooks!.mergeEnd(ev)),
+    },
   );
   memories(convId: string): Promise<MemoriesResponse> {
     return this.memoryMock.memories(convId);
@@ -881,6 +894,13 @@ class MockServer implements Api {
   }
   undoMemories(convId: string, undo: string): Promise<MemoryUndoResponse> {
     return this.memoryMock.undo(convId, undo);
+  }
+  mergeMemories(convId: string): Promise<MemoryMergeStartResponse> {
+    return this.memoryMock.merge(convId);
+  }
+  /** 演示：每天定时的那次合并（不经面板的按钮，推的事件里 by 是 schedule）；返回开始了没有（这个会话已在合并时没有） */
+  scheduleMerge(convId: string): boolean {
+    return this.memoryMock.scheduleMerge(convId);
   }
   restoreMemory(convId: string, backupId: number): Promise<{ memory: Memory }> {
     return this.memoryMock.restore(convId, backupId);

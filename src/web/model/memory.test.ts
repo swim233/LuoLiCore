@@ -1,16 +1,20 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { MemoriesResponse, Memory, MemoryBackup } from '../../server/types';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MemoriesResponse, Memory, MemoryBackup, MemoryMergeResult } from '../../server/types';
 import { ApiError } from './api';
 import type { Api } from './api';
+import { bus } from './bus';
 import { db } from './db';
 import { link } from './link';
 import {
   addMemory,
   applyMemoryEvent,
+  applyMergeEnd,
+  applyMergeStart,
   clearMemories,
   deleteMemory,
   failureText,
   memory,
+  mergeMemories,
   opKey,
   resetMemory,
   resyncMemories,
@@ -40,6 +44,9 @@ const mem = (ref: string, content: string, more: Partial<Memory> = {}): Memory =
   updatedBy: 'assistant',
   ...more,
 });
+/** 往事：编号、内容、是谁写的都和平时的记忆一样，多一个 digest 标记 */
+const past = (content: string, more: Partial<Memory> = {}): Memory =>
+  mem('d1', content, { createdBy: 'merge', updatedBy: 'merge', digest: true, ...more });
 const backup = (id: number, kind: 'delete' | 'update', m: Memory): MemoryBackup => ({
   id,
   kind,
@@ -47,10 +54,15 @@ const backup = (id: number, kind: 'delete' | 'update', m: Memory): MemoryBackup 
   changedBy: 'assistant',
   memory: m,
 });
-const listOf = (memories: Memory[], backups: MemoryBackup[] = []): MemoriesResponse => ({
+const listOf = (
+  memories: Memory[],
+  backups: MemoryBackup[] = [],
+  digest?: Memory,
+): MemoriesResponse => ({
   memories,
+  ...(digest ? { digest } : {}),
   backups,
-  limits: { perConversation: 3, maxChars: 20, backupDays: 30 },
+  limits: { perConversation: 3, maxChars: 20, digestMaxChars: 100, backupDays: 30 },
 });
 
 interface Call {
@@ -72,6 +84,7 @@ const api = {
   clearMemories: ask('clear'),
   undoMemories: ask('undo'),
   restoreMemory: ask('restore'),
+  mergeMemories: ask('merge'),
 } as unknown as Api;
 /** 取走最早一个还没回的某种调用 */
 const take = (name: string) => {
@@ -106,9 +119,9 @@ beforeEach(() => {
 });
 
 /** 打开弹出框、把列表取回来 */
-async function open(memories: Memory[], backups: MemoryBackup[] = [], id = 'c1') {
+async function open(memories: Memory[], backups: MemoryBackup[] = [], digest?: Memory, id = 'c1') {
   const off = watchMemories(id);
-  take('memories').ok(listOf(memories, backups));
+  take('memories').ok(listOf(memories, backups, digest));
   await tick();
   return off;
 }
@@ -135,7 +148,12 @@ describe('取列表', () => {
     expect(list().load).toBe('ready');
     expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
     expect(list().backups.map((b) => b.id)).toEqual([1]);
-    expect(list().limits).toEqual({ perConversation: 3, maxChars: 20, backupDays: 30 });
+    expect(list().limits).toEqual({
+      perConversation: 3,
+      maxChars: 20,
+      digestMaxChars: 100,
+      backupDays: 30,
+    });
   });
 
   it('没取到：读取失败带原因，「重试」再取', async () => {
@@ -188,7 +206,7 @@ describe('取列表', () => {
 
   it('重连以后：开着的重新取，关着的标过期', async () => {
     await open([mem('a1', '甲')]);
-    const off2 = await open([mem('b1', '乙')], [], 'c2');
+    const off2 = await open([mem('b1', '乙')], [], undefined, 'c2');
     off2();
     resyncMemories();
     expect(calls.map((c) => c.name)).toEqual(['memories']);
@@ -387,12 +405,12 @@ describe('删除、清空、撤销', () => {
     startEdit('c1', 'a1', '甲');
     const p = clearMemories('c1');
     take('clear').ok({ deleted: [mem('a1', '甲'), mem('a2', '乙')], undo: 'tok2' });
-    expect(await p).toEqual({ ok: true, value: { count: 2, undo: 'tok2' } });
+    expect(await p).toEqual({ ok: true, value: { count: 2, digest: false, undo: 'tok2' } });
     expect(list().memories).toEqual([]);
     expect(memory.get().editing.c1).toBeUndefined();
     const q = clearMemories('c1');
     take('clear').ok({ deleted: [] });
-    expect(await q).toEqual({ ok: true, value: { count: 0 } });
+    expect(await q).toEqual({ ok: true, value: { count: 0, digest: false } });
   });
 
   it('撤销：放回来的几条按新增的先后并进列表；凭据失效、编号被占、已满各有说法，不记在行上', async () => {
@@ -472,5 +490,463 @@ describe('出错的字', () => {
     ).toBe('新来的原因');
     expect(failureText('add', new ApiError('请求体过大', 413), DEFAULT_LIMITS)).toBe('请求体过大');
     expect(failureText('delete', new Error('boom'), DEFAULT_LIMITS)).toBe('未删除：核心服务未响应');
+  });
+});
+
+describe('往事', () => {
+  it('取列表：往事单独放，不混进普通的记忆；字数上限用接口给的；没有往事时是没有', async () => {
+    await open([mem('a1', '甲')], [], past('十一月：聚会了两次'));
+    expect(list().digest).toEqual(past('十一月：聚会了两次'));
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
+    expect(list().limits.digestMaxChars).toBe(100);
+    applyMemoryEvent('c1', 1);
+    take('memories').ok(listOf([mem('a1', '甲')]));
+    await tick();
+    expect(list().digest).toBeUndefined();
+  });
+
+  it('核心服务没给往事的字数上限（旧的）：按默认的 1500 字算', async () => {
+    watchMemories('c1');
+    take('memories').ok({
+      memories: [],
+      backups: [],
+      limits: { perConversation: 3, maxChars: 20, backupDays: 30 },
+    } as unknown as MemoriesResponse);
+    await tick();
+    expect(list().limits.digestMaxChars).toBe(1500);
+  });
+
+  it('取回来时正在修改的往事已经不在了（被删了）：修改和草稿一起去掉', async () => {
+    await open([mem('a1', '甲')], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    setEditDraft('c1', 'd1', '旧改');
+    applyMemoryEvent('c1', 1);
+    take('memories').ok(listOf([mem('a1', '甲')]));
+    await tick();
+    expect(memory.get().editing.c1).toBeUndefined();
+    expect(memory.get().editDrafts.c1).toEqual({});
+  });
+
+  it('修改往事：上限是往事的（普通的 20 字，往事 100 字），不送出超过的；成功后换掉往事，不动普通的记忆', async () => {
+    await open([mem('a1', '甲')], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    expect(await updateMemory('c1', 'd1', '字'.repeat(101))).toEqual({
+      ok: false,
+      message: '记忆内容超过 100 字',
+    });
+    expect(calls).toEqual([]);
+    const p = updateMemory('c1', 'd1', '字'.repeat(50));
+    const call = take('update');
+    expect(call.args).toEqual(['c1', 'd1', '字'.repeat(50)]);
+    call.ok({ memory: past('字'.repeat(50), { updatedBy: 'panel' }) });
+    await p;
+    expect(list().digest).toMatchObject({ content: '字'.repeat(50), updatedBy: 'panel' });
+    expect(list().memories.map((m) => m.content)).toEqual(['甲']);
+    expect(memory.get().editing.c1).toBeUndefined();
+  });
+
+  it('修改往事：内容没变等于放弃，不发请求；核心服务说超过上限时写的也是往事的数', async () => {
+    await open([], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    expect(await updateMemory('c1', 'd1', ' 旧 ')).toEqual({ ok: true, value: null });
+    expect(calls).toEqual([]);
+    startEdit('c1', 'd1', '旧');
+    const p = updateMemory('c1', 'd1', '新');
+    take('update').fail(new ApiError('x', 400, undefined, { code: 'too-long', chars: 120 }));
+    expect(await p).toEqual({ ok: false, message: '记忆内容超过 100 字' });
+  });
+
+  it('删除往事：成功后往事去掉、普通的记忆不动，给撤销的凭据', async () => {
+    await open([mem('a1', '甲')], [], past('旧'));
+    const p = deleteMemory('c1', 'd1');
+    expect(list().digest).toBeDefined();
+    take('delete').ok({ deleted: past('旧'), undo: 'tok9' });
+    expect(await p).toEqual({ ok: true, value: { undo: 'tok9' } });
+    expect(list().digest).toBeUndefined();
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
+  });
+
+  it('清空连往事一起清：条数只数普通的，往事清了写在 digest 里；只有往事时条数是 0', async () => {
+    await open([mem('a1', '甲'), mem('a2', '乙')], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    const p = clearMemories('c1');
+    take('clear').ok({
+      deleted: [mem('a1', '甲'), mem('a2', '乙'), past('旧')],
+      undo: 'tok3',
+    });
+    expect(await p).toEqual({ ok: true, value: { count: 2, digest: true, undo: 'tok3' } });
+    expect(list().memories).toEqual([]);
+    expect(list().digest).toBeUndefined();
+    expect(memory.get().editing.c1).toBeUndefined();
+
+    // 撤销以后只剩往事（落地以后悄悄对的那一次取回来）
+    take('memories').ok(listOf([], [], past('旧')));
+    await tick();
+    const q = clearMemories('c1');
+    take('clear').ok({ deleted: [past('旧')], undo: 'tok4' });
+    expect(await q).toEqual({ ok: true, value: { count: 0, digest: true, undo: 'tok4' } });
+  });
+
+  it('撤销：放回来的往事放回 digest，普通的并进列表', async () => {
+    await open([mem('a2', '乙', { createdAt: '2026-11-21T06:00:00.000Z' })]);
+    const p = undoMemories('c1', 'tok');
+    take('undo').ok({ memories: [mem('a1', '甲'), past('旧')] });
+    await p;
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1', 'a2']);
+    expect(list().digest).toEqual(past('旧'));
+  });
+
+  it('恢复往事的留底：删除的放回往事，更新的换回更新前的内容；留底消失，不动普通的记忆', async () => {
+    const was = past('旧版', { updatedAt: '2026-12-01T20:00:00.000Z' });
+    await open(
+      [mem('a1', '甲')],
+      [backup(7, 'update', was), backup(6, 'delete', past('删前'))],
+      past('新版'),
+    );
+    const p = restoreMemory('c1', 7);
+    take('restore').ok({ memory: was });
+    await p;
+    expect(list().digest).toEqual(was);
+    expect(list().backups.map((b) => b.id)).toEqual([6]);
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
+
+    applyMemoryEvent('c1', 1);
+    take('memories').ok(listOf([mem('a1', '甲')], [backup(6, 'delete', past('删前'))]));
+    await tick();
+    expect(list().digest).toBeUndefined();
+    const q = restoreMemory('c1', 6);
+    take('restore').ok({ memory: past('删前') });
+    await q;
+    expect(list().digest).toEqual(past('删前'));
+  });
+});
+
+describe('立即合并', () => {
+  /** 记下发出来的 memory:merged（本页点的那一次做完了）；每个用例结束时取消 */
+  let merged: Array<{ convId: string; result: MemoryMergeResult }> = [];
+  let off = () => {};
+  beforeEach(() => {
+    merged = [];
+    off = bus.on('memory:merged', (ev) => merged.push(ev));
+  });
+  afterEach(() => off());
+
+  const started = (convId: string, by: 'panel' | 'schedule' = 'panel') =>
+    applyMergeStart({ conversationId: convId, by });
+  const ended = (convId: string, result: MemoryMergeResult, by: 'panel' | 'schedule' = 'panel') =>
+    applyMergeEnd({ conversationId: convId, by, ...result });
+  const isMerging = (id: string) => !!memory.get().merging[id];
+
+  it('点了发请求（期间 busy，按会话记）；回了「已开始」以后这个会话在合并、是本页点的；不自己取列表，也还没有结果', async () => {
+    await open([mem('a1', '甲')]);
+    const p = mergeMemories('c1');
+    expect(memory.get().busy[opKey('c1', 'merge')]).toBe(true);
+    expect(memory.get().busy[opKey('c2', 'merge')]).toBeUndefined();
+    const call = take('merge');
+    expect(call.args).toEqual(['c1']);
+    call.ok({ result: 'started' });
+    expect(await p).toEqual({ ok: true, value: { result: 'started' } });
+    expect(memory.get().busy).toEqual({});
+    expect(isMerging('c1')).toBe(true);
+    expect(isMerging('c2')).toBe(false);
+    expect(memory.get().mine).toEqual({ c1: true });
+    expect(merged).toEqual([]);
+    // 列表靠 memory 事件刷新，不自己再取
+    expect(calls).toEqual([]);
+  });
+
+  it('请求在路上时不重复发', async () => {
+    await open([]);
+    const p = mergeMemories('c1');
+    expect(await mergeMemories('c1')).toBeUndefined();
+    take('merge').ok({ result: 'started' });
+    await p;
+    expect(calls).toEqual([]);
+  });
+
+  it('merge_end 到了：按钮恢复，本页点的那一次发结果（合并了、不用合并、失败），之后又能点', async () => {
+    await open([]);
+    const results: MemoryMergeResult[] = [
+      { result: 'merged', digest: true, updated: 2, deleted: 5 },
+      { result: 'nothing', reason: 'declined' },
+      { result: 'failed', reason: 'conflict' },
+    ];
+    for (const result of results) {
+      const p = mergeMemories('c1');
+      take('merge').ok({ result: 'started' });
+      await p;
+      started('c1');
+      expect(isMerging('c1')).toBe(true);
+      ended('c1', result);
+      expect(isMerging('c1')).toBe(false);
+      expect(memory.get().mine).toEqual({});
+    }
+    expect(merged).toEqual(results.map((result) => ({ convId: 'c1', result })));
+  });
+
+  it('换会话、关掉记忆页再回来：没有开着列表也一样，结果到了照样发', async () => {
+    const p = mergeMemories('c1');
+    take('merge').ok({ result: 'started' });
+    await p;
+    started('c1');
+    // 这时没有人开着 c1 的记忆列表（没取过）
+    ended('c1', { result: 'merged', digest: false, updated: 1, deleted: 0 });
+    expect(merged).toEqual([
+      { convId: 'c1', result: { result: 'merged', digest: false, updated: 1, deleted: 0 } },
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  it('定时的合并：按钮跟着变，做完不发结果', () => {
+    started('c1', 'schedule');
+    expect(isMerging('c1')).toBe(true);
+    expect(isMerging('c2')).toBe(false);
+    ended('c1', { result: 'merged', digest: true, updated: 0, deleted: 3 }, 'schedule');
+    expect(isMerging('c1')).toBe(false);
+    expect(merged).toEqual([]);
+  });
+
+  it('别处点的立即合并做完：本页没点过，不发结果', () => {
+    started('c1');
+    expect(isMerging('c1')).toBe(true);
+    ended('c1', { result: 'nothing', reason: 'unchanged' });
+    expect(isMerging('c1')).toBe(false);
+    expect(merged).toEqual([]);
+  });
+
+  it('接口回 409（定时的、别处点的在合并）：照服务说的记为在合并，写「正在合并，请稍后」，不是本页点的', async () => {
+    await open([]);
+    const p = mergeMemories('c1');
+    take('merge').fail(new ApiError('正在合并，请稍后', 409, undefined, { code: 'merging' }));
+    expect(await p).toEqual({ ok: false, message: '正在合并，请稍后' });
+    expect(isMerging('c1')).toBe(true);
+    expect(memory.get().mine).toEqual({});
+    expect(memory.get().busy).toEqual({});
+    ended('c1', { result: 'nothing', reason: 'unchanged' }, 'schedule');
+    expect(isMerging('c1')).toBe(false);
+    expect(merged).toEqual([]);
+  });
+
+  it('请求没发出去、没回来（连不上、5xx）：写「未合并：核心服务未响应」，不在合并，不记哪一行', async () => {
+    await open([]);
+    const cases: Array<[ApiError, string]> = [
+      [new ApiError('与核心服务的连接中断', 0), '未合并：核心服务未响应'],
+      [new ApiError('内部错误', 500), '未合并：核心服务未响应'],
+    ];
+    for (const [err, text] of cases) {
+      const p = mergeMemories('c1');
+      take('merge').fail(err);
+      expect(await p).toEqual({ ok: false, message: text });
+      expect(memory.get().busy).toEqual({});
+      expect(isMerging('c1')).toBe(false);
+      expect(memory.get().mine).toEqual({});
+    }
+    expect(memory.get().errors).toEqual({});
+  });
+
+  it('核心服务连接中断时不发，报没响应', async () => {
+    await open([]);
+    link.set({ phase: 'down' });
+    expect(await mergeMemories('c1')).toEqual({ ok: false, message: '未合并：核心服务未响应' });
+    expect(calls).toEqual([]);
+    expect(memory.get().busy).toEqual({});
+    expect(isMerging('c1')).toBe(false);
+  });
+
+  it('合并秒完（没有够格的记忆）时事件比回应先到：回应到了补发结果，不留在合并里', async () => {
+    await open([]);
+    const p = mergeMemories('c1');
+    const call = take('merge');
+    started('c1');
+    ended('c1', { result: 'nothing', reason: 'no-candidates' });
+    // 回应还没到：不是本页的结果，先不发
+    expect(merged).toEqual([]);
+    call.ok({ result: 'started' });
+    await p;
+    expect(merged).toEqual([
+      { convId: 'c1', result: { result: 'nothing', reason: 'no-candidates' } },
+    ]);
+    expect(isMerging('c1')).toBe(false);
+    expect(memory.get().mine).toEqual({});
+  });
+
+  it('回应先到、事件后到（含秒完的）也是同一个结果', async () => {
+    await open([]);
+    const p = mergeMemories('c1');
+    take('merge').ok({ result: 'started' });
+    await p;
+    started('c1');
+    ended('c1', { result: 'nothing', reason: 'no-candidates' });
+    expect(merged).toEqual([
+      { convId: 'c1', result: { result: 'nothing', reason: 'no-candidates' } },
+    ]);
+    expect(isMerging('c1')).toBe(false);
+  });
+
+  it('merge_start 比回应先到（合并还在跑）：先到的那条已经进了合并中，回应到了不弄乱，结束时照样发结果', async () => {
+    await open([]);
+    const p = mergeMemories('c1');
+    const call = take('merge');
+    started('c1');
+    expect(isMerging('c1')).toBe(true);
+    call.ok({ result: 'started' });
+    await p;
+    expect(isMerging('c1')).toBe(true);
+    expect(memory.get().mine).toEqual({ c1: true });
+    expect(memory.get().busy).toEqual({});
+    expect(merged).toEqual([]);
+    ended('c1', { result: 'merged', digest: true, updated: 1, deleted: 0 });
+    expect(isMerging('c1')).toBe(false);
+    expect(merged).toHaveLength(1);
+  });
+
+  it('核心服务退出时进行中的合并被中止（merge_end 失败、aborted）：本页点的那次照失败发结果，按钮恢复', async () => {
+    const p = mergeMemories('c1');
+    take('merge').ok({ result: 'started' });
+    await p;
+    started('c1');
+    ended('c1', { result: 'failed', reason: 'aborted' });
+    expect(isMerging('c1')).toBe(false);
+    expect(merged).toEqual([{ convId: 'c1', result: { result: 'failed', reason: 'aborted' } }]);
+  });
+
+  it('请求在路上时碰上别人的合并做完：不当成这一次的结果', async () => {
+    await open([]);
+    const p = mergeMemories('c1');
+    const call = take('merge');
+    // 别处的合并在这一次的请求发出以后才结束，这一次的开始还没到
+    ended('c1', { result: 'nothing', reason: 'unchanged' });
+    call.ok({ result: 'started' });
+    await p;
+    expect(merged).toEqual([]);
+    expect(isMerging('c1')).toBe(true);
+    started('c1');
+    ended('c1', { result: 'merged', digest: true, updated: 1, deleted: 1 });
+    expect(merged).toHaveLength(1);
+    expect(isMerging('c1')).toBe(false);
+  });
+
+  it('本页点的合并还没完，定时的合并开始了：之前「是我点的」不再作数', async () => {
+    const p = mergeMemories('c1');
+    take('merge').ok({ result: 'started' });
+    await p;
+    expect(memory.get().mine).toEqual({ c1: true });
+    started('c1', 'schedule');
+    expect(memory.get().mine).toEqual({});
+    ended('c1', { result: 'nothing', reason: 'unchanged' }, 'schedule');
+    expect(merged).toEqual([]);
+  });
+
+  it('合并着的时候这个会话的列表照常能改：别的操作不受影响', async () => {
+    await open([mem('a1', '甲')]);
+    const p = mergeMemories('c1');
+    take('merge').ok({ result: 'started' });
+    await p;
+    const q = deleteMemory('c1', 'a1');
+    take('delete').ok({ deleted: mem('a1', '甲'), undo: 'tok' });
+    await q;
+    expect(list().memories).toEqual([]);
+    expect(isMerging('c1')).toBe(true);
+  });
+
+  describe('列出记忆时带的「正在合并」', () => {
+    const merging = (res: MemoriesResponse): MemoriesResponse => ({ ...res, merging: true });
+
+    it('刷新页面以后打开：列表带着「正在合并」就是在合并（定时的、别处点的也一样）；不是本页点的，结束时不发结果', async () => {
+      const off = watchMemories('c1');
+      take('memories').ok(merging(listOf([mem('a1', '甲')])));
+      await tick();
+      expect(isMerging('c1')).toBe(true);
+      expect(memory.get().mine).toEqual({});
+      ended('c1', { result: 'merged', digest: true, updated: 1, deleted: 0 });
+      expect(isMerging('c1')).toBe(false);
+      expect(merged).toEqual([]);
+      off();
+    });
+
+    it('再取到的列表没带了：合并做完了，按钮恢复（比如断线期间错过了结束）', async () => {
+      started('c1', 'schedule');
+      const off = await open([mem('a1', '甲')]);
+      expect(isMerging('c1')).toBe(false);
+      off();
+    });
+
+    it('取回来的列表说没在合并：这个会话的「是我点的」一并清掉（断线期间错过了结束），以后别处点的合并做完不出结果', async () => {
+      const p = mergeMemories('c1');
+      take('merge').ok({ result: 'started' });
+      await p;
+      expect(memory.get().mine).toEqual({ c1: true });
+      // 断线期间合并做完了，merge_end 没收到；重新连上取回来的列表没带「正在合并」
+      resyncMemories();
+      take('memories').ok(listOf([]));
+      await tick();
+      expect(isMerging('c1')).toBe(false);
+      expect(memory.get().mine).toEqual({});
+      // 之后别的标签页点的合并做完：不是本页点的，不出
+      started('c1');
+      ended('c1', { result: 'merged', digest: true, updated: 1, deleted: 0 });
+      expect(merged).toEqual([]);
+    });
+
+    it('回应到之前就发出去的列表请求，取回来说没在合并（旧的）：不采用，按钮和「是我点的」都留着', async () => {
+      const off = await open([]);
+      applyMemoryEvent('c1', 0);
+      const stale = take('memories');
+      const p = mergeMemories('c1');
+      take('merge').ok({ result: 'started' });
+      await p;
+      stale.ok(listOf([]));
+      await tick();
+      expect(isMerging('c1')).toBe(true);
+      expect(memory.get().mine).toEqual({ c1: true });
+      started('c1');
+      ended('c1', { result: 'nothing', reason: 'unchanged' });
+      expect(merged).toHaveLength(1);
+      off();
+    });
+
+    it('取列表的期间来过合并的事件：事件比这份列表新，以事件为准', async () => {
+      const off = watchMemories('c1');
+      const call = take('memories');
+      // 服务取列表时这个会话还没开始合并，回来之前 merge_start 先到了
+      started('c1', 'schedule');
+      call.ok(listOf([]));
+      await tick();
+      expect(isMerging('c1')).toBe(true);
+      off();
+    });
+
+    it('合并做完又来一次 memory 事件让列表重新取，取回来的不带「正在合并」：按钮保持恢复', async () => {
+      const off = await open([mem('a1', '甲')]);
+      started('c1', 'schedule');
+      applyMemoryEvent('c1', 0);
+      take('memories').ok(merging(listOf([])));
+      await tick();
+      expect(isMerging('c1')).toBe(true);
+      ended('c1', { result: 'merged', digest: true, updated: 0, deleted: 1 }, 'schedule');
+      applyMemoryEvent('c1', 0);
+      take('memories').ok(listOf([]));
+      await tick();
+      expect(isMerging('c1')).toBe(false);
+      off();
+    });
+
+    it('重新连上核心服务：记着在合并的会话不论开没开着都重新取一次，按列表改过来', async () => {
+      started('c1', 'schedule');
+      resyncMemories();
+      expect(take('memories').args).toEqual(['c1']);
+      // 断线期间合并做完了：取回来的不带「正在合并」
+      expect(isMerging('c1')).toBe(true);
+    });
+
+    it('重新连上核心服务：取回来的不带「正在合并」时按钮恢复；没在合并的、没开着的不取', async () => {
+      started('c1', 'schedule');
+      resyncMemories();
+      take('memories').ok(listOf([]));
+      await tick();
+      expect(isMerging('c1')).toBe(false);
+      resyncMemories();
+      expect(calls).toEqual([]);
+    });
   });
 });

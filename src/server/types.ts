@@ -311,13 +311,13 @@ export type TodaySummary = {
   replies: number;
   /** 失败的回复数 */
   failedReplies: number;
-  /** 以下三项：全部模型调用（回复、摘要、整理记忆，不论结果）之和 */
+  /** 以下三项：全部模型调用（回复、摘要、整理记忆、描述图片、合并记忆，不论结果）之和 */
   inputTokens: number;
   cacheReadTokens: number;
   outputTokens: number;
   /**
-   * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆。三种总是都给，没有调用的全是 0；
-   * 三种加起来等于上面三项。
+   * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆、caption 描述图片、merge 合并记忆。五种总是都给，
+   * 没有调用的全是 0；五种加起来等于上面三项。
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /**
@@ -1148,7 +1148,7 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 40 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 41 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
  * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
@@ -1361,11 +1361,12 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或二十一个内置提示词之一。
+ * 一个提示词：人设或二十四个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、image-caption-note、reply-caption-note、
  * reply-format-markdown-math、reply-format-markdown、reply-format-plain、conversation、prior-summary、cleared、
  * summary、summary-memory、summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory、
- * memory-off、memory-curate、image-caption、sticker-caption、sticker-emoji）。
+ * memory-digest、memory-off、memory-curate、memory-merge、memory-merge-input、image-caption、sticker-caption、
+ * sticker-emoji）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -1380,7 +1381,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：二十二个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：二十五个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**
@@ -1412,8 +1413,9 @@ export type Hello = ServiceStatus & { live: LiveSnapshot };
 
 /**
  * 一条记忆、一条留底：就是核心的类型（面板从这里引）。是谁写的、谁最后改的、留底的「谁动的」（changedBy）
- * 是 MemoryActor：assistant 洛璃在回复里、curate 切段时的整理（ADR-0026）、panel 面板、`plugin:<插件名>` 插件经
- * ctx.memories 新增的（ADR-0030；插件只能新增，所以不会是留底的 changedBy）
+ * 是 MemoryActor：assistant 洛璃在回复里、curate 切段时的整理（ADR-0026）、merge 合并记忆、panel 面板、
+ * `plugin:<插件名>` 插件经 ctx.memories 新增的（ADR-0030；插件只能新增，所以不会是留底的 changedBy）。
+ * 往事（合并成的较早事件的概要，每个会话至多一条）也是一条 Memory，带 digest: true；留底里往事的旧版同样带着
  */
 export type { Memory, MemoryActor, MemoryBackup };
 
@@ -1421,6 +1423,8 @@ export type { Memory, MemoryActor, MemoryBackup };
  * 记忆的接口（挂在 /api 下，访问控制同别的接口；记忆的开关关着时照常用）。请求体都是 JSON，最多 16 KB；
  * 没有内容要带的也写 {}。:ref 是记忆的编号（不带 `#`，大小写都认），认不出的当作没有这一条。
  * 面板的操作不留底、不受一次回复的上限管；改成了推 memory 事件。
+ * 往事：PUT、DELETE 填往事的编号时改、删的是往事（PUT 的上限是 limits.digestMaxChars；删了能撤销）；POST 新增的
+ * 总是普通记忆；清空连往事一起清，撤销时原样放回。
  * - GET    /conversations/:id/memories                         MemoriesResponse
  * - POST   /conversations/:id/memories  MemoryContentRequest   MemoryResponse（新增的那一条）
  * - PUT    /conversations/:id/memories/:ref  MemoryContentRequest  MemoryResponse（更新以后的那一条）
@@ -1428,20 +1432,59 @@ export type { Memory, MemoryActor, MemoryBackup };
  * - DELETE /conversations/:id/memories  {}                    MemoryClearResponse（清空）
  * - POST   /conversations/:id/memories/undo  MemoryUndoRequest  MemoryUndoResponse
  * - POST   /conversations/:id/memory-backups/:backupId/restore  {}  MemoryResponse（恢复以后的那一条）
+ * - POST   /conversations/:id/memories/merge  {}               MemoryMergeStartResponse（立即合并，202）
  * 出错是 MemoryErrorResponse（有代号的那些），或 ErrorResponse（参数不对 400、请求体太大 413、
  * 核心服务正在退出 503：写的那几个）
  */
 export type MemoriesResponse = {
-  /** 全部记忆，按新增的先后 */
+  /** 全部普通记忆，按新增的先后（不含往事） */
   memories: Memory[];
+  /** 往事（带 digest: true）；没有时没有这一项 */
+  digest?: Memory;
+  /**
+   * 这个会话此刻正在合并（推过 merge_start、还没推 merge_end；定时的、立即合并的都算）；不在合并时没有这一项。
+   * 刷新以后的页面靠它知道要等 merge_end
+   */
+  merging?: true;
   /**
    * 最近 backupDays 天的留底（洛璃更新、删除之前的样子，changedBy 是回复里的工具还是切段时的整理），由新到旧；
    * 满 backupDays 天的不给
    */
   backups: MemoryBackup[];
-  /** 每个会话最多几条、每条最多几个字（按码点数）、留底留几天 */
-  limits: { perConversation: number; maxChars: number; backupDays: number };
+  /** 每个会话最多几条（不算往事）、每条最多几个字（按码点数）、往事最多几个字、留底留几天 */
+  limits: { perConversation: number; maxChars: number; digestMaxChars: number; backupDays: number };
 };
+
+/**
+ * 立即合并（POST /conversations/:id/memories/merge，请求体 {}）：对这个会话合并一次，规矩同定时的那次（同样按
+ * 14 天算，没有够格的记忆时不发请求），不看记忆的开关和定期合并的开关。马上回，不等合并做完：
+ * - 202 MemoryMergeStartResponse：开始了。随即推 merge_start，做完推 merge_end（带结果）；没有够格的记忆时也是这样，
+ *   merge_end 是 nothing、no-candidates；
+ * - 409 MemoryErrorResponse（code 为 merging）：这个会话已经有一次合并在跑（定时的、别的面板点的），不排队，不推事件
+ */
+export type MemoryMergeStartResponse = { result: 'started' };
+
+/**
+ * 一次合并的结果（merge_end 事件里的）：
+ * - merged：写了；digest 往事变没变，updated、deleted 更新、删除了几条；
+ * - nothing：不用合并（reason：no-candidates 没有新增日期早于 14 天前的记忆，declined 她回了文字，unchanged
+ *   她交来的和现在一样）；
+ * - failed：没合并成（reason：error 出错或超时，exhausted 请求了 3 次都没交成，conflict 合并期间要动的记忆被改了，
+ *   aborted 核心服务退出时中止了），详情只进日志
+ */
+export type MemoryMergeResult =
+  | { result: 'merged'; digest: boolean; updated: number; deleted: number }
+  | { result: 'nothing'; reason: 'no-candidates' | 'declined' | 'unchanged' }
+  | { result: 'failed'; reason: 'error' | 'exhausted' | 'conflict' | 'aborted' };
+
+/**
+ * SSE 的 merge_start 事件：一个会话开始合并记忆。by 是谁发起的：panel 立即合并（接口回 202 的同时推），schedule
+ * 每天的定时合并（取过快照、有够格的记忆才推；没有的会话不推）
+ */
+export type MemoryMergeStartEvent = { conversationId: string; by: 'panel' | 'schedule' };
+
+/** SSE 的 merge_end 事件：推过 merge_start 的那次合并做完了，带结果。合并改了记忆时另推 memory 事件 */
+export type MemoryMergeEndEvent = MemoryMergeStartEvent & MemoryMergeResult;
 
 /** 新增、更新一条记忆的请求体 */
 export type MemoryContentRequest = { content: string };
@@ -1464,14 +1507,16 @@ export type MemoryUndoResponse = { memories: Memory[] };
 /**
  * 记忆接口出错的代号（面板按代号换成自己的字，不认得时显示 error）：
  * - no-conversation（404）：没有这个会话；
- * - empty（400）：内容整理以后是空的；too-long（400）：整理以后超过上限，带 chars（整理以后的码点数）；
+ * - empty（400）：内容整理以后是空的；too-long（400）：整理以后超过上限（往事的另算），带 chars（整理以后的码点数）；
  * - full（409）：已有上限那么多条（新增、撤销、恢复删除的留底）；
  * - duplicate（409）：已有内容相同的记忆（新增、更新），带 ref（那一条的编号，不带 `#`）；
  * - missing（404）：没有这一条（更新、删除）；
  * - undo-expired（409）：撤销的凭据不对、用过了、过期了；
- * - ref-taken（409）：编号已被占用（撤销、恢复删除的留底；error 撤销时是「…无法撤销」，恢复时是「…无法恢复」）；
+ * - ref-taken（409）：编号已被占用（撤销、恢复删除的留底；要放回往事时已经有了另一条往事也算；error 撤销时是
+ *   「…无法撤销」，恢复时是「…无法恢复」）；
  * - backup-missing（404）：没有这条留底（别的会话的、满 backupDays 天的也算）；
- * - memory-missing（409）：更新的留底，那条记忆已经不在了
+ * - memory-missing（409）：更新的留底，那条记忆已经不在了（往事的，往事已经不在了）；
+ * - merging（409）：立即合并时这个会话已经有一次合并在跑
  */
 export type MemoryErrorCode =
   | 'no-conversation'
@@ -1483,7 +1528,8 @@ export type MemoryErrorCode =
   | 'undo-expired'
   | 'ref-taken'
   | 'backup-missing'
-  | 'memory-missing';
+  | 'memory-missing'
+  | 'merging';
 
 /** 记忆接口出错：error 是一句说法，code 是代号，另带用得上的数 */
 export type MemoryErrorResponse = ErrorResponse & {
@@ -1612,6 +1658,10 @@ export type ServerEvents = {
    * 没改成的、清留底不推。hello 不带记忆，开着记忆列表时收到以后自己再取一次
    */
   memory: MemoryEvent;
+  /** 一个会话开始合并记忆（立即合并的、定时的），见 MemoryMergeStartEvent */
+  merge_start: MemoryMergeStartEvent;
+  /** 推过 merge_start 的那次合并做完了，带结果，见 MemoryMergeEndEvent */
+  merge_end: MemoryMergeEndEvent;
   /**
    * 一个对象（群、人）显示的头像变了：按 platform、id 替换或去掉。对得上某个会话的（群自己、私聊的对方），
    * 另推那个会话的 conversation 事件

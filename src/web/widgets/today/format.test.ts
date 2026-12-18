@@ -96,35 +96,37 @@ describe('cacheRatio、failRatio', () => {
 });
 
 describe('purposeRows：token 按用途', () => {
-  it('回复、摘要、整理记忆、描述图片四行，占比是各自的输入加输出，加起来正好 100', () => {
+  it('回复、摘要、整理记忆、描述图片、合并记忆五行，占比是各自的输入加输出，加起来正好 100', () => {
     const rows = purposeRows({
       reply: { inputTokens: 150_201, outputTokens: 8_023 },
       summary: { inputTokens: 42_880, outputTokens: 1_610 },
       curate: { inputTokens: 17_548, outputTokens: 658 },
       caption: { inputTokens: 9_320, outputTokens: 1_184 },
+      merge: { inputTokens: 6_300, outputTokens: 940 },
     });
-    expect(rows.map((r) => r.label)).toEqual(['回复', '摘要', '整理记忆', '描述图片']);
+    expect(rows.map((r) => r.label)).toEqual(['回复', '摘要', '整理记忆', '描述图片', '合并记忆']);
     expect(rows.map((r) => [r.input, r.output])).toEqual([
       [150_201, 8_023],
       [42_880, 1_610],
       [17_548, 658],
       [9_320, 1_184],
+      [6_300, 940],
     ]);
-    expect(rows.map((r) => r.share)).toEqual([68.4, 19.2, 7.9, 4.5]);
+    expect(rows.map((r) => r.share)).toEqual([66.3, 18.7, 7.6, 4.4, 3]);
     expect(Math.round(rows.reduce((n, r) => n + r.share, 0) * 10)).toBe(1000);
   });
-  it('今天没有调用（或没给）：四行都是 0，占比都是 0', () => {
+  it('今天没有调用（或没给）：五行都是 0，占比都是 0', () => {
     for (const by of [undefined, {}, { reply: { inputTokens: 0, outputTokens: 0 } }]) {
       const rows = purposeRows(by);
-      expect(rows).toHaveLength(4);
+      expect(rows).toHaveLength(5);
       expect(rows.every((r) => r.input === 0 && r.output === 0 && r.share === 0)).toBe(true);
     }
   });
   it('只有一种用途有调用：它是 100', () => {
     const rows = purposeRows({ summary: { inputTokens: 5, outputTokens: 1 } });
-    expect(rows.map((r) => r.share)).toEqual([0, 100, 0, 0]);
+    expect(rows.map((r) => r.share)).toEqual([0, 100, 0, 0, 0]);
   });
-  it('旧的核心服务没给描述图片：这一行按 0 算，别的三种照旧', () => {
+  it('旧的核心服务没给描述图片、合并记忆：这两行按 0 算，别的三种照旧', () => {
     const rows = purposeRows({
       reply: { inputTokens: 90, outputTokens: 10 },
       summary: { inputTokens: 40, outputTokens: 10 },
@@ -135,7 +137,8 @@ describe('purposeRows：token 按用途', () => {
       ['摘要', 50],
       ['整理记忆', 50],
       ['描述图片', 0],
+      ['合并记忆', 0],
     ]);
-    expect(rows.map((r) => r.share)).toEqual([50, 25, 25, 0]);
+    expect(rows.map((r) => r.share)).toEqual([50, 25, 25, 0, 0]);
   });
 });

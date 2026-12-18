@@ -5,11 +5,13 @@ import { embedImages, fileToDataUrl, joinBody, splitBody, type FileRefImage } fr
 /** 一次实际发出的请求：写入时的说明与内容（ADR-0008） */
 export type NewRequest = {
   conversationId: string;
-  /** curate 是切段时写摘要之前的那次整理记忆（ADR-0026），caption 是给一张图写描述 */
-  purpose: 'reply' | 'summary' | 'curate' | 'caption';
-  /** 回复 id（整理记忆是这次整理的 id）；摘要、描述图片没有 */
+  /**
+   * curate 是切段时写摘要之前的那次整理记忆（ADR-0026），caption 是给一张图写描述，merge 是把久远的记忆合并成往事
+   */
+  purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge';
+  /** 回复 id（整理记忆、合并记忆是这一次的 id）；摘要、描述图片没有 */
   replyId?: string;
-  /** 回复（整理记忆）的第几步，从 1 开始；摘要、描述图片没有 */
+  /** 回复（整理记忆、合并记忆）的第几步，从 1 开始；摘要、描述图片没有 */
   step?: number;
   /** 这一步的第几次尝试，从 1 开始 */
   attempt: number;
@@ -122,7 +124,7 @@ const migrations = [
 CREATE TABLE requests (
   id              INTEGER PRIMARY KEY,
   conversation_id TEXT NOT NULL,     -- 会话 id，对应 data/luoli.db 的 conversations.id
-  purpose         TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate' | 'caption'（描述图片）
+  purpose         TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate' | 'caption'（描述图片）| 'merge'（合并记忆）
   reply_id        TEXT,              -- 回复 id，整理记忆是这次整理的 id；摘要、描述图片为空
   step            INTEGER,           -- 回复、整理记忆的第几步，从 1 开始；摘要、描述图片为空
   attempt         INTEGER NOT NULL,  -- 这一步的第几次尝试，从 1 开始

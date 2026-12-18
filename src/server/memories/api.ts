@@ -11,16 +11,23 @@ import type {
   MemoryContentRequest,
   MemoryDeleteResponse,
   MemoryErrorResponse,
+  MemoryMergeStartResponse,
   MemoryResponse,
   MemoryUndoRequest,
   MemoryUndoResponse,
 } from '../types.js';
-import { backupDays, memoryLimits } from './rules.js';
+import type { MemoryMerging } from './merge.js';
+import { backupDays, digestLimits, memoryLimits } from './rules.js';
 import type { PanelMemories, PanelProblem } from './service.js';
 
-/** 记忆的接口要用的：面板的操作、有没有这个会话、核心服务是不是正在退出 */
+/** 记忆的接口要用的：面板的操作、立即合并、有没有这个会话、核心服务是不是正在退出 */
 export type MemoriesApi = {
   panel: PanelMemories;
+  /**
+   * 合并：begin 开始对一个会话合并一次（同定时的那次，不看记忆和定期合并的开关；这个会话已经在合并时为 undefined），
+   * merging 是这个会话此刻是不是正在合并（列出时带上）
+   */
+  merging: Pick<MemoryMerging, 'begin' | 'merging'>;
   /** 有没有这个会话（没有时 404 no-conversation；存储对不存在的会话会抛错，所以先查） */
   exists: (conversationId: string) => Promise<boolean>;
   /** 核心服务正在退出：写的那几个回 503 */
@@ -49,7 +56,7 @@ function problemResponse(
         status: 400,
         body: {
           code: 'too-long',
-          error: `记忆内容超过 ${memoryLimits.maxChars} 字（当前 ${problem.chars} 字）`,
+          error: `记忆内容超过 ${problem.limit} 字（当前 ${problem.chars} 字）`,
           chars: problem.chars,
         },
       };
@@ -99,7 +106,7 @@ function problemResponse(
  * 写的那几个先看请求体大小（413）、正在退出（503），再看参数和请求体（400）、有没有这个会话（404）。
  * 记忆的开关关着时照常用。日志照别的接口（每个请求一行，不记请求体）；清空、放回、恢复的日志由记忆的服务记
  */
-export function memoryRoutes({ panel, exists, closing }: MemoriesApi) {
+export function memoryRoutes({ panel, merging, exists, closing }: MemoriesApi) {
   const conversation = z.object({ id: z.string().min(1).max(200) });
   const memory = conversation.extend({ ref: z.string().min(1).max(200) });
   const backup = conversation.extend({
@@ -143,17 +150,38 @@ export function memoryRoutes({ panel, exists, closing }: MemoriesApi) {
     .get('/conversations/:id/memories', zValidator('param', conversation, invalid), async (c) => {
       const { id } = c.req.valid('param');
       if (!(await exists(id))) return noConversation(c);
-      const { memories, backups } = await panel.read(id);
+      const { memories, digest, backups } = await panel.read(id);
       return c.json<MemoriesResponse>({
         memories,
+        ...(digest ? { digest } : {}),
+        ...(merging.merging(id) ? { merging: true as const } : {}),
         backups,
         limits: {
           perConversation: memoryLimits.perConversation,
           maxChars: memoryLimits.maxChars,
+          digestMaxChars: digestLimits.maxChars,
           backupDays,
         },
       });
     })
+    .post(
+      '/conversations/:id/memories/merge',
+      tooLarge,
+      writable,
+      zValidator('param', conversation, invalid),
+      zValidator('json', emptyBody, invalid),
+      async (c) => {
+        // 立即合并：开始了就回 202，结果由 merge_start、merge_end 事件推（合并在后台做完，不看这个请求）；这个会话
+        // 已经有一次在跑 409 merging
+        const { id } = c.req.valid('param');
+        const refused = await refuse(c, id);
+        if (refused) return refused;
+        if (!merging.begin(id, 'panel')) {
+          return c.json<MemoryErrorResponse>({ code: 'merging', error: '正在合并，请稍后' }, 409);
+        }
+        return c.json<MemoryMergeStartResponse>({ result: 'started' }, 202);
+      },
+    )
     .post(
       '/conversations/:id/memories/undo',
       tooLarge,

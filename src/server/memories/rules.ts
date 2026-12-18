@@ -9,6 +9,15 @@ import type { MemoryActor } from '../../core/index.js';
 export const memoryLimits = { perConversation: 100, maxChars: 200, perReply: 10 } as const;
 
 /**
+ * 往事（合并成的较早事件的概要，每个会话至多一条）最多几个字（按码点数）：合并、面板修改时查。往事不算在每个会话的
+ * 条数里
+ */
+export const digestLimits = { maxChars: 1500 } as const;
+
+/** 合并记忆的工具：只在合并的请求里有，不在回复的工具清单里 */
+export const mergeToolName = 'merge_memories';
+
+/**
  * 留底留几天：满这么多天的不给面板、不能恢复；洛璃服务启动时和之后每天清掉早于「现在减这么多天」的
  */
 export const backupDays = 30;
@@ -19,30 +28,33 @@ export const backupDays = 30;
 export const memoryUndo = { seconds: 60, maxTokens: 100 } as const;
 
 /** 记忆是哪一种身份改的：插件（`plugin:插件名`）都算 plugin */
-export type MemoryActorKind = 'assistant' | 'panel' | 'curate' | 'plugin';
+export type MemoryActorKind = 'assistant' | 'panel' | 'curate' | 'merge' | 'plugin';
 
 export const actorKind = (by: MemoryActor): MemoryActorKind =>
   by.startsWith('plugin:') ? 'plugin' : (by as MemoryActorKind);
 
 /**
- * 留底：谁更新、删除时留底。洛璃（回复里的工具、切段时的整理，ADR-0026）的留，面板的不留；新增都不留
+ * 留底：谁更新、删除时留底。洛璃（回复里的工具、切段时的整理，ADR-0026，合并记忆）的留，面板的不留；新增都不留
  */
 export const keepsBackup: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: true,
+  // 合并改的、删的，往事的旧版都留（由存储在合并的那个事务里写）
+  merge: true,
   // 插件只能新增，新增不留底
   plugin: false,
 };
 
 /**
- * 新增、更新时核对内容里成对的日期和星期：洛璃（回复里的工具、切段时的整理）的查，插件的同记忆工具也查，面板的
- * 不查
+ * 新增、更新时核对内容里成对的日期和星期：洛璃（回复里的工具、切段时的整理、合并的往事和更新）的查，插件的同记忆
+ * 工具也查，面板的不查
  */
 export const checksDates: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: true,
+  merge: true,
   plugin: true,
 };
 
@@ -54,6 +66,8 @@ export const limitsPerReply: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: false,
+  // 合并不在回复里
+  merge: false,
   // 插件不在回复里
   plugin: false,
 };

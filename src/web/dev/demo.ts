@@ -7,6 +7,7 @@ import { status } from '../model/status';
 import { bus } from '../model/bus';
 import { setLink } from '../model/link';
 import { prompts } from '../model/prompts';
+import { reloadMemories } from '../model/memory';
 import { settings } from '../model/settings';
 import { getSource } from '../model/source';
 import { refreshTasks } from '../model/sync';
@@ -406,6 +407,17 @@ export const ACTIONS: Record<string, () => void> = {
   'memory-fill'() {
     server.memoryMock.fill(memoryConv());
     toast('已加到满 100 条');
+  },
+  /* 定时合并（04:00 那次）：对当前会话合并一次，不经面板（事件里 by 是 schedule）；等几秒（期间面板的「立即合并」写「合并中…」、
+     点不了），做完面板不出提示条，只有按钮恢复、列表刷新。这个会话已在合并时没有动作，说一声 */
+  'memory-merge'() {
+    if (!server.scheduleMerge(memoryConv())) toast('这个会话已在合并');
+  },
+  /* 模拟刷新页面：页面这边记的合并状态（正在合并、是我点的）忘掉，列表重新取；模拟的核心服务（在浏览器里）不动，合并照样在跑。
+     真的刷新要靠列表里的「正在合并」认出还在合并的会话，结束时不出提示条 */
+  'memory-refresh'() {
+    reloadMemories(true);
+    toast('已忘掉页面这边记的合并状态');
   },
   'conv-add'() {
     if (!needOnline()) return;

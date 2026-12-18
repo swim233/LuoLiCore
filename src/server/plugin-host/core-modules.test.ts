@@ -844,6 +844,26 @@ describe('memories', () => {
     });
   });
 
+  it('往事（合并成的）不在列出的里面，不占 100 条', async () => {
+    const { ctx, service } = await setup();
+    const web = await service.storage.createConversation({ platform: 'web' });
+    await service.storage.mergeMemories({
+      conversationId: web,
+      digest: '往事',
+      updates: [],
+      deletes: [],
+      expected: { memories: [], digest: undefined },
+      by: 'merge',
+    });
+    expect(await ctx().memories.list(web)).toEqual({ ok: true, memories: [] });
+    for (let index = 0; index < 100; index++) {
+      expect((await ctx().memories.add(web, `第 ${index} 条`)).ok).toBe(true);
+    }
+    const listed = await ctx().memories.list(web);
+    expect(listed.ok && listed.memories.length).toBe(100);
+    expect((await service.storage.memoryDigest(web))?.content).toBe('往事');
+  });
+
   it('记忆功能关着时列出、新增都失败', async () => {
     const { ctx, service } = await setup({ env: { LUOLI_MEMORY: 'off' } });
     const web = await service.storage.createConversation({ platform: 'web' });

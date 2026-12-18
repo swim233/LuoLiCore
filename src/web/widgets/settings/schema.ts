@@ -414,7 +414,7 @@ export const GROUPS: GroupDef[] = [
 
 /**
  * 「工具与服务」里核心服务自己的组带的设置项（右栏「参数」一节，排在插件的设置项前面；组的 id 同接口的 toolGroups）。
- * 记忆的几项不在「回复」里，只在这里出现（ADR-0026：切段时整理记忆；总开关 LUOLI_MEMORY 是这一组标题行的开关）。
+ * 记忆的几项不在「回复」里，只在这里出现（ADR-0026：切段时整理记忆；定期合并久远的记忆；总开关 LUOLI_MEMORY 是这一组标题行的开关）。
  * 行上写变量名，照右栏里别的设置项的写法
  */
 export const TOOL_GROUP_FIELDS: Record<string, FieldDef[]> = {
@@ -423,6 +423,11 @@ export const TOOL_GROUP_FIELDS: Record<string, FieldDef[]> = {
       name: 'LUOLI_MEMORY_CURATE',
       label: '切段时整理记忆',
       desc: '空闲切段、压缩上下文时，先整理记忆，再生成摘要。',
+    },
+    {
+      name: 'LUOLI_MEMORY_MERGE',
+      label: '定期合并久远的记忆',
+      desc: '每天 04:00 将 14 天前的事件合并为往事，仅保留大概。',
     },
   ],
 };
@@ -521,6 +526,18 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     name: '整理记忆指令',
     use: '切段时、生成摘要之前，追加在整理记忆请求的末尾。',
   },
+  'memory-digest': {
+    name: '记忆 · 往事',
+    use: '会话存在往事时，填入记忆的 digest。',
+  },
+  'memory-merge': {
+    name: '合并记忆指令',
+    use: '定时或立即合并记忆时，作为合并请求的指令。',
+  },
+  'memory-merge-input': {
+    name: '合并记忆 · 记忆列表',
+    use: '合并请求中的 user 消息，列出往事与各条记忆。',
+  },
   'image-caption': {
     name: '图片描述指令',
     use: '另行请求为照片和图片生成描述时使用。',
@@ -550,7 +567,7 @@ export const STARTUP_LABELS: Record<string, string> = {
 /**
  * 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面）。
  * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面；
- * 「切段时整理记忆」（记忆那一组的设置项）列在它后面，「项」那一栏写「记忆 切段时整理记忆」；
+ * 「切段时整理记忆」「定期合并久远的记忆」（记忆那一组的设置项）列在它后面，「项」那一栏写「记忆 切段时整理记忆」「记忆 定期合并久远的记忆」；
  * 图像描述生成的总开关同样是「工具与服务」里「图像描述生成」那一组的开关，列在这些后面；
  * 那一组后面接插件的项（凭据、设置项、服务的三项、工具的开关，由接口的 owner 认，见 changed-rules.ts 的 pluginRows）
  */

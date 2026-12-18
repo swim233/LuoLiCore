@@ -7,6 +7,8 @@ import {
   isPromptDraft,
   promptOrigin,
   promptTooLong,
+  savedNote,
+  savedToast,
   usedVariables,
   variableHint,
 } from './prompts-rules';
@@ -121,5 +123,20 @@ describe('promptOrigin', () => {
   it('能恢复的：改过的是在面板中修改，没改过的是默认内容', () => {
     expect(promptOrigin({ modified: true, restorable: true })).toBe('在面板中修改');
     expect(promptOrigin({ modified: false, restorable: true })).toBe('默认内容');
+  });
+});
+
+describe('保存以后从什么时候起生效', () => {
+  it('合并用的两份（合并的指令、合并请求里的记忆）只在合并时读：自下一次合并起生效', () => {
+    for (const id of ['memory-merge', 'memory-merge-input']) {
+      expect(savedNote(id)).toBe('保存后，自下一次合并起生效');
+      expect(savedToast(id)).toBe('已保存，自下一次合并起生效');
+    }
+  });
+  it('别的提示词照旧', () => {
+    for (const id of ['persona', 'summary', 'memory-digest']) {
+      expect(savedNote(id)).toBe('保存后，自下一次回复或摘要起生效');
+      expect(savedToast(id)).toBe('已保存，自下一次回复起生效');
+    }
   });
 });

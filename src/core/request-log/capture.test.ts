@@ -10,6 +10,7 @@ import {
   defineTool,
   installTools,
   openRequestLog,
+  runMemoryMerge,
   TextAndImages,
   type Conversation,
   type FileStore,
@@ -739,6 +740,78 @@ describe('流式请求没有正常结束的响应', () => {
 
     expect(record!.outcome).toBe('completed');
     expect(record!.response).toEqual({ status: 200, text: '好', finishReason: 'stop' });
+  });
+});
+
+describe('合并记忆的请求', () => {
+  it('purpose 为 merge，回复 id 是这次合并的 id，按步数：工具报错后重交，两条（步 1、2）', async () => {
+    const { logger } = recordingLogger();
+    const fileStore = createMemoryFileStore();
+    const store = createMemoryStore();
+    const requestLog = openRequestLog({ path: ':memory:', fileStore, retentionDays: 0 });
+    opened.push(requestLog);
+    const server = fakeServer(
+      sse(
+        toolCall('merge_memories', '{"digest":""}'),
+        chunk({}, 'tool_calls'),
+        usageChunk({ prompt_tokens: 50, completion_tokens: 5 }),
+      ),
+      sse(
+        toolCall('merge_memories', '{"digest":"往事"}'),
+        chunk({}, 'tool_calls'),
+        usageChunk({ prompt_tokens: 60, completion_tokens: 5 }),
+      ),
+    );
+    const recorder = createRequestRecorder({
+      log: requestLog,
+      logger,
+      secrets: [apiKey],
+      fetch: server.fetch,
+    });
+    const model = createModel({
+      baseURL: 'http://fake.test/v1',
+      apiKey,
+      modelId: 'm',
+      fetch: recorder.fetch,
+    });
+    let calls = 0;
+    const merge = defineTool({
+      name: 'merge_memories',
+      description: '合并',
+      input: z.object({ digest: z.string() }),
+      execute: async ({ digest }) => {
+        calls++;
+        if (digest === '') throw new Error('往事为空');
+        return '已合并：往事已更新。';
+      },
+    });
+
+    const result = await runMemoryMerge({
+      conversationId: 'c1',
+      store,
+      settings: {
+        model,
+        maxRetries: 0,
+        timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, toolMs: 60_000 },
+      },
+      prompts,
+      digest: undefined,
+      memories: [],
+      tool: installTools([merge], {}).tools[0]!,
+      logger,
+      mergeId: 'merge-9',
+    });
+    await recorder.flush();
+
+    expect(result.outcome).toBe('submitted');
+    expect(calls).toBe(2);
+    expect(labels(await requestLog.list({}, {}))).toEqual([
+      { purpose: 'merge', replyId: 'merge-9', step: 1, attempt: 1, outcome: 'completed' },
+      { purpose: 'merge', replyId: 'merge-9', step: 2, attempt: 1, outcome: 'completed' },
+    ]);
+    expect(await store.calls()).toMatchObject([
+      { purpose: 'merge', replyId: 'merge-9', attempts: 2, steps: 2, toolCalls: 2 },
+    ]);
   });
 });
 

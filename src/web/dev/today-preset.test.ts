@@ -17,6 +17,7 @@ const base: TodaySummary = {
     summary: { inputTokens: 40_000, cacheReadTokens: 30_000, outputTokens: 1_500 },
     curate: { inputTokens: 10_000, cacheReadTokens: 0, outputTokens: 500 },
     caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+    merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   },
   replyTiming: { averageMs: 4200, maxMs: 18600, firstOutputAverageMs: 1300 },
   conversations: [{ id: 'c1', title: '读书会', replies: 43 }],

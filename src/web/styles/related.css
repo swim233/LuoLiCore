@@ -47,7 +47,7 @@
   display: flex;
   flex-direction: column;
 }
-/* 顶上一行：条数，右边「清空」（「记忆」「最近的改动」两页都在，内容不变；数据还没到时没有内容，高度留着，分段选择不跳） */
+/* 顶上一行：条数（不含往事），右边「立即合并」「清空」（「记忆」「最近的改动」两页都在，内容不变；数据还没到时没有内容，高度留着，分段选择不跳） */
 .rl-top {
   box-sizing: border-box;
   flex: none;
@@ -63,7 +63,10 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.rl-clear {
+.rl-top-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-4);
   margin-right: calc(var(--ll-space-10) * -1);
 }
 .rl-seg {
@@ -110,6 +113,9 @@
   font-size: var(--ll-text-xs);
   line-height: 1.55;
   color: var(--ll-fg-dim);
+}
+.rl-id[data-digest] {
+  font-family: var(--ll-font-ui);
 }
 .rl-row .ll-row-lead {
   align-self: flex-start;

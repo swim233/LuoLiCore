@@ -5,7 +5,7 @@ import { httpChatApi } from './chat-api';
 import { db } from './db';
 import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
 import { setLink } from './link';
-import { applyMemoryEvent, resyncMemories } from './memory';
+import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from './memory';
 import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from './prompts';
 import {
   applySettingsEvent,
@@ -38,6 +38,8 @@ import type {
   ImageDescriptionEvent,
   LiveEvent,
   MemoryEvent,
+  MemoryMergeEndEvent,
+  MemoryMergeStartEvent,
   MessageEvent,
   PromptItem,
   ServerEvents,
@@ -55,6 +57,7 @@ import type {
    - 头像（avatars.ts）：每次收到 hello 取一次 GET /api/avatars（取不到不影响别的），avatar 事件改那一份；会话的头像在会话那一行里；
    - 看图层（viewer.ts）：image-description 事件换掉开着的看图层里那张图的描述；
    - 记忆（ADR-0019）：会话行里的 memories 是条数，SSE 的 memory 事件只改条数；列表在弹出框开着时才取（memory.ts），收到 hello 时开着的重新取；
+     合并记忆的 merge_start、merge_end 事件告知哪个会话在合并（memory.ts）；
    - hello 里的现场、status 与 live 事件交给 live-feed.ts：「此刻」、徽记、顶栏、助手的名字都从那里来；
    - 连不上时（SSE 断了，或取数据失败）连接状态是 down，部件显示「与核心服务的连接中断」；EventSource 自己会重连，连上后自动恢复；
    - 今天的日期（服务器时区）变了就重新取今日概况。 */
@@ -155,6 +158,8 @@ export const liveSource: DataSource = {
       on(source, 'settings', (ev: SettingsEvent) => applySettingsEvent(ev));
       on(source, 'prompts', (item: PromptItem) => applyPromptEvent(item));
       on(source, 'memory', (ev: MemoryEvent) => applyMemoryEvent(ev.conversationId, ev.count));
+      on(source, 'merge_start', (ev: MemoryMergeStartEvent) => applyMergeStart(ev));
+      on(source, 'merge_end', (ev: MemoryMergeEndEvent) => applyMergeEnd(ev));
       on(source, 'avatar', (ev: AvatarEvent) => applyAvatarEvent(ev));
       on(source, 'image-description', (ev: ImageDescriptionEvent) => applyImageDescription(ev));
       source.addEventListener('error', () => {

@@ -283,7 +283,7 @@ describe('不保存任何东西', () => {
       inputTokens: 0,
       cacheReadTokens: 0,
       outputTokens: 0,
-      tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero },
+      tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero, merge: zero },
       repliesByConversation: [],
       replyStarts: [],
     });
