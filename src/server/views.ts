@@ -22,7 +22,8 @@ import {
 import { contentImages, contentText, isRecord, isToolPart, toolNameOf } from './parts.js';
 import { modeText } from './monitors/format.js';
 import { describeSchedule, modeOf } from './tasks/schedule.js';
-import { serverTimeZone, startOfDay, wallHour, wallSlot } from './today.js';
+import { serverTimeZone } from './time-zone.js';
+import { startOfDay, wallHour, wallSlot } from './today.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import type {
   ApiMessage,
@@ -69,7 +70,7 @@ export function createViews({
   storage,
   fileStore,
   webState,
-  timeZone = serverTimeZone(),
+  timeZone = serverTimeZone,
   now = () => new Date(),
   summarize = noSummaries,
   monitorView = () => undefined,
@@ -83,8 +84,8 @@ export function createViews({
   avatars?: Pick<Avatars, 'src' | 'all'>;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
   summarize?: Summarize;
-  /** 「今天」按这个时区算，默认服务器的时区 */
-  timeZone?: string;
+  /** 「今天」按它给的时区算（每次现取），默认核心服务此刻的时区（进程的时区，ADR-0034） */
+  timeZone?: () => string;
   /** 测试里换掉 */
   now?: () => Date;
   /** 监听任务在任务列表里的样子（描述、人话的一行、检查的状态）；不是监听任务时没有 */
@@ -380,22 +381,23 @@ export function createViews({
       return task && taskRow(task, new Map());
     },
 
-    /** 今天（服务器时区）0 点以来的模型调用汇总 */
+    /** 今天（核心服务此刻的时区）0 点以来的模型调用汇总 */
     async today(): Promise<TodaySummary> {
-      const { date, since } = startOfDay(now(), timeZone);
+      const zone = timeZone();
+      const { date, since } = startOfDay(now(), zone);
       const summary = await storage.callSummary(since.toISOString());
       const hours = Array.from({ length: 24 }, () => 0);
       const slots = Array.from({ length: 288 }, () => 0);
       for (const start of summary.replyStarts) {
         const at = new Date(start);
-        const hour = wallHour(at, timeZone);
+        const hour = wallHour(at, zone);
         hours[hour] = (hours[hour] ?? 0) + 1;
-        const slot = wallSlot(at, timeZone);
+        const slot = wallSlot(at, zone);
         slots[slot] = (slots[slot] ?? 0) + 1;
       }
       return {
         date,
-        timeZone,
+        timeZone: zone,
         since: since.toISOString(),
         replies: summary.replies,
         failedReplies: summary.failedReplies,

@@ -194,8 +194,9 @@ const fail = (error: string): Failure => ({ ok: false, error });
  *   平台的前端（setEntrance 登记）还收不收这个会话，不收的取消（ADR-0014）。收的：晚了不超过 lateMs
  *   的算到点，写一条 task 事件，交给前端当作一次触发；再晚的算错过：写一条 task-missed 事件，不触发，
  *   周期任务错过几次也只写一条，然后从现在起算下一次。
- * - 建任务、改任务、取消、到点的处理排成一串（一次只做一件），免得同时改同一个任务、超过限额，
+ * - 建任务、改任务、取消、到点的处理、改了时区以后的重算排成一串（一次只做一件），免得同时改同一个任务、超过限额，
  *   也不会刚改好的下次到点被到点的处理拿旧的算出来的盖掉。
+ * - 钟点、日子都按进程的时区（核心服务的时区，ADR-0034）现算。
  * - 存储用包过一层的那份：任务的写入经它推给面板。
  * 日志只记任务 id、会话 id、晚了多久，不记「做什么」
  */
@@ -885,12 +886,14 @@ export function createTaskService({
     },
 
     /**
-     * 开始：先看一眼（处理停机期间错过的、正好到点的），再盯着最近的下次到点；监听的引擎对账、
-     * 开始查
+     * 开始：先按此刻的时区重算一遍周期任务（见 rezone；时区和上次运行时一样时什么都不改），再看一眼（处理停机期间
+     * 错过的、正好到点的），再盯着最近的下次到点；监听的引擎对账、开始查
      */
     start(): void {
       if (started || stopped) return;
       started = true;
+      // 停机时改了时区（设置文件、环境变量、系统时区）：周期任务的下次到点先按此刻的时区重算一遍（ADR-0034）
+      void exclusive(() => rezone('startup'));
       void exclusive(tick);
       rearm();
       if (engine) {
@@ -915,6 +918,13 @@ export function createTaskService({
       return exclusive(async () => running.servicesChanged(recheck));
     },
 
+    /**
+     * 核心服务的时区改了（ADR-0034；进程的时区已经换好）：见 rezone。排进那一串；已经退出时什么都不做
+     */
+    timeZoneChanged(): Promise<void> {
+      return exclusive(() => rezone('changed'));
+    },
+
     /** 退出：停掉定时器和监听的引擎（中止进行中的请求），等正在处理的做完。之后不再到点 */
     async stop(): Promise<void> {
       stopped = true;
@@ -926,6 +936,63 @@ export function createTaskService({
     /** 排着的都做完（测试用） */
     settled: settle,
   };
+
+  /**
+   * 按进程此刻的时区重算（ADR-0034）：进行中的周期任务（每天、工作日、每周、每月）的下次到点从现在起按此刻时区的钟点
+   * 重算，晚于截止（截止是绝对的时刻，不动）时算已完成；改了的重排定时器。一次性任务的时刻、监听任务（按间隔的绝对
+   * 时刻）不动。下次到点已经到了、还没处理的也不动：照常到点（下一次由到点的处理按此刻的时区算），所以和到点同时
+   * 发生时不重复、不漏。周期任务存着的下次到点总是「某一刻之后的第一个钟点」，时区没变时重算出来的和存着的一样，
+   * 什么都不改。reason：changed 是运行中改了时区，startup 是启动时（停机时可能改了时区）。在那一串里调；出错只记日志
+   */
+  async function rezone(reason: 'changed' | 'startup'): Promise<void> {
+    if (stopped) return;
+    const now = clock.now();
+    let active: Task[];
+    try {
+      active = await storage.listTasks({ status: 'active' });
+    } catch (error) {
+      logger.error({ reason, error: describeError(error) }, 'task.rezone_failed');
+      return;
+    }
+    let changed = false;
+    for (const task of active) {
+      const { kind } = task.schedule;
+      if (kind === 'once' || kind === 'monitor' || task.nextDueAt === undefined) continue;
+      if (Date.parse(task.nextDueAt) <= now.getTime()) continue;
+      const next = nextDue(task.schedule, now);
+      if (next?.toISOString() === task.nextDueAt) continue;
+      try {
+        await storage.updateTask(
+          task.id,
+          next
+            ? { nextDueAt: next.toISOString() }
+            : { status: 'done', nextDueAt: null, endedAt: now.toISOString() },
+        );
+        handled.delete(task.id);
+        changed = true;
+        logger.info(
+          {
+            taskId: task.id,
+            conversationId: task.conversationId,
+            reason,
+            done: next === undefined,
+          },
+          'task.rezoned',
+        );
+      } catch (error) {
+        logger.error(
+          {
+            taskId: task.id,
+            conversationId: task.conversationId,
+            reason,
+            error: describeError(error),
+          },
+          'task.rezone_failed',
+        );
+      }
+    }
+    if (changed) rearm();
+  }
 
   /**
    * 取消：状态改为已取消，记下结束时间，定时器重排。by 是谁取消的：工具、面板，或者定时器

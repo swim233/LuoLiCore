@@ -1,8 +1,3 @@
-/** 服务器所在的时区（IANA 名字，如 Asia/Singapore） */
-export function serverTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
 /**
  * now 在 timeZone 里是哪一天（YYYY-MM-DD），以及那一天 0 点的时刻。
  * 0 点因夏令时不存在时（少数时区在 0 点拨钟），取那天最早的时刻。

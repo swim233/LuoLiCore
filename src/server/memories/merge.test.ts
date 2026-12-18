@@ -1109,6 +1109,25 @@ describe('定时合并', () => {
     expect(s.merged).toHaveLength(4);
   });
 
+  it('改了进程的时区（ADR-0034，设置里的时区）：04:00 按此刻的时区算，下一次检查就跟着变', async () => {
+    // 上海 12-19 03:30，是东京的 04:30；昨天做过
+    const s = await scheduleSetup({
+      start: '2026-12-18T19:30:00.000Z',
+      last: '2026-12-17T20:00:00.000Z',
+    });
+    await s.advance(0);
+    expect(s.merged).toEqual([]);
+
+    process.env.TZ = 'Asia/Tokyo';
+    try {
+      await s.advance(minute);
+      expect(s.merged).toEqual(s.conversations);
+      expect(await s.storage.lastScheduledMerge()).toBe('2026-12-18T19:31:00.000Z');
+    } finally {
+      process.env.TZ = 'Asia/Shanghai';
+    }
+  });
+
   it('开关关着：不合并（不发请求），这一次照样记下，当天拨开也不补', async () => {
     let on = false;
     const s = await scheduleSetup({

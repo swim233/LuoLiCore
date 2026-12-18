@@ -87,7 +87,8 @@ import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
 import { createToolCatalog, type ToolCatalog } from './toolbox.js';
-import { serverTimeZone, startOfDay } from './today.js';
+import { createTimeZoneControl, followTimeZone, serverTimeZone } from './time-zone.js';
+import { startOfDay } from './today.js';
 import { createViews } from './views.js';
 import { lastSeqs, openWebState, type WebState } from './web-state.js';
 
@@ -118,6 +119,9 @@ const coreToolNames = coreCatalog.catalog
     readDoc: () => Promise.reject(new Error('不会调用')),
   })
   .map(({ name }) => name);
+
+// 系统时区（ADR-0034）：启动时进程的时区，在照设置改之前记下（设置里的时区清空时恢复成它）
+const timeZone = createTimeZoneControl();
 
 // 日志要等设置合并好才建（每行带模型地址、要抹的秘密）：在那之前要记的（插件的宿主找插件时记的等）先排着，
 // 建好以后补记
@@ -213,6 +217,8 @@ if (!parsed.ok) {
   process.exit(1);
 }
 const { config, settings, startup } = parsed;
+// 核心服务的时区（ADR-0034）：设置里有时，在任何用到时间的东西（任务、监听、Telegram、插件）开始之前设好
+timeZone.apply(settings.values().LUOLI_TIMEZONE);
 const startedAt = new Date();
 // 要抹掉的秘密只记在这一处（ADR-0016）：Bot token，Bot API 地址里的凭据，加上这次运行里见过的每一把 API key 和
 // 模型地址里的凭据（ADR-0034；启动时设置文件里、环境变量里的，运行中每次改成的、测试连接时送来的），只增不减。写日志之前、发给面板和 CLI 的出错文字、
@@ -647,6 +653,16 @@ const views =
   });
 const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
 panel.relay = relay;
+// 改了时区（ADR-0034）：修改生效时设进程的时区、记一行日志，再让任务服务在它那一串里重算周期任务的下次到点，之后推一次
+// 今日概况和任务
+followTimeZone({
+  settings,
+  control: timeZone,
+  logger,
+  changed: () => {
+    void taskService.timeZoneChanged().then(() => relay?.timeZoneChanged());
+  },
+});
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
 // 一次摘要开始时取当时的一份（连同此刻的工具清单，ADR-0023），分段的四项用到时现取（ADR-0016）。模型
@@ -826,6 +842,7 @@ if (config.web && events && views && webState) {
           monitorTasks: () => monitorTaskCounts(storage, logger),
           statuses: host.statuses,
           plugins: pluginsNow,
+          systemTimeZone: timeZone.system,
         }),
       names,
       statuses: host.statuses,
@@ -937,7 +954,11 @@ const mergeSchedule = startMemoryMergeSchedule({
 });
 
 logger.info(
-  { web: web ? { port: web.port } : false, telegram: telegram !== undefined },
+  {
+    web: web ? { port: web.port } : false,
+    telegram: telegram !== undefined,
+    timeZone: serverTimeZone(),
+  },
   'service.start',
 );
 if (web) console.log(`网页面板：http://${hostname}:${web.port}/`);

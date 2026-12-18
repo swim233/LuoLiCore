@@ -370,6 +370,34 @@ describe('检索', () => {
     expect(await search({ query: '爬山', from: '2026-12-05' })).toBe(notFound);
   });
 
+  it('改了进程的时区（ADR-0034，设置里的时区）：from、to 和结果里的日期、钟点都按此刻的时区', async () => {
+    const entries: Entry[] = [];
+    // 上海的 21:00、23:30 是东京的 22:00、次日 00:30
+    for (const [at, word] of [
+      ['2026-12-03 21:00', '三'],
+      ['2026-12-03 23:30', '四'],
+    ] as const) {
+      startAt(at);
+      entries.push(user('小明', `爬山${word}`), ...filler(5));
+    }
+    const { search, read } = await setup([...entries, 'segment']);
+    const hits = async (input: Record<string, unknown>) =>
+      seqsWith(await search({ query: '爬山', ...input }), '爬山');
+    expect(await hits({ from: '2026-12-03 21:00', to: '2026-12-03 21:00' })).toEqual([1]);
+
+    process.env.TZ = 'Asia/Tokyo';
+    try {
+      expect(await hits({ from: '2026-12-03 21:00', to: '2026-12-03 21:00' })).toEqual([]);
+      expect(await hits({ from: '2026-12-03 22:00', to: '2026-12-03 22:00' })).toEqual([1]);
+      expect(await hits({ from: '2026-12-04' })).toEqual([7]);
+      const lines = (await read({ around: 7, limit: 1 })).split('\n');
+      expect(lines).toContain('2026-12-04（周五）');
+      expect(lines.some((line) => line.startsWith('[7] 00:30 小明'))).toBe(true);
+    } finally {
+      process.env.TZ = 'Asia/Shanghai';
+    }
+  });
+
   it('时间的报错：格式不对（按参数说是哪一个）、日期不存在、from 不早于 to', async () => {
     startAt('2026-12-03 10:00');
     const { search } = await setup([user('小明', '爬山'), 'segment']);

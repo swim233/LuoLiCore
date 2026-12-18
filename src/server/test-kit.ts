@@ -53,6 +53,7 @@ import {
 } from './credentials.js';
 import { createProbe } from './settings/probe.js';
 import { createPluginToolExtras, type PluginToolExtras } from './plugin-tools.js';
+import { createTimeZoneControl, followTimeZone } from './time-zone.js';
 import { startOfDay } from './today.js';
 import type { MonitorDoc } from './monitors/docs.js';
 import { checkPlugins } from './plugins.js';
@@ -256,7 +257,8 @@ export async function testService({
   dist?: string;
   heartbeat?: number;
   backlogLimit?: number;
-  timeZone?: string;
+  /** 今日概况、工具今天的用量按哪个时区算：给名字时固定是它，给函数时每次现取（如 serverTimeZone：照服务，跟着进程的时区） */
+  timeZone?: string | (() => string);
   now?: () => Date;
   status?: () => ServiceStatus;
   /** 助手的显示名 */
@@ -515,11 +517,12 @@ export async function testService({
     onUpdate: (update) => relay.onAvatar(update),
     ...(avatarClock ? { now: avatarClock } : {}),
   });
+  const zone = typeof timeZone === 'string' ? () => timeZone : timeZone;
   const views = createViews({
     storage,
     fileStore,
     webState,
-    timeZone,
+    timeZone: zone,
     now,
     summarize,
     monitorView: (task) => tasks?.monitorView(task),
@@ -666,6 +669,20 @@ export async function testService({
     const webChats = chats;
     tasks.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
   }
+  // 时区（ADR-0034）：给了设置时照服务的接法，此刻进程的时区记作系统时区，照设置设一次；改了以后周期任务重算下次
+  // 触发（有任务服务时），再推一次今日概况和任务
+  const timeZoneControl = settings ? createTimeZoneControl() : undefined;
+  if (settings && timeZoneControl) {
+    timeZoneControl.apply(settings.current.values().LUOLI_TIMEZONE);
+    followTimeZone({
+      settings: settings.current,
+      control: timeZoneControl,
+      logger,
+      changed: () => {
+        void (tasks?.timeZoneChanged() ?? Promise.resolve()).then(() => relay.timeZoneChanged());
+      },
+    });
+  }
   // 合并记忆（立即合并的接口用）：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
   // 「现在」同记忆的服务。没给模型时合并以失败结束
   const mergeModel = models ?? (model ? () => model : undefined);
@@ -790,7 +807,7 @@ export async function testService({
                     storage,
                     since: startOfDay(
                       (plugins?.now ?? now ?? (() => new Date()))(),
-                      timeZone,
+                      zone(),
                     ).since.toISOString(),
                     tools: toolbox!.catalog.entries.map(({ name }) => name),
                     quotaRow: toolExtras!.quotaRow,
@@ -807,6 +824,7 @@ export async function testService({
             : {}),
           ...(settings.statuses ? { statuses: settings.statuses } : {}),
           ...(settings.plugins ? { plugins: settings.plugins } : {}),
+          systemTimeZone: timeZoneControl!.system,
         }),
       names,
       ...(settings.statuses ? { statuses: settings.statuses } : {}),

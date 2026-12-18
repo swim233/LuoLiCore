@@ -1,5 +1,6 @@
 import { conversationDefaults, segmentDefaults } from '../../core/index.js';
 import type { SettingGroup, SettingOwner } from '../types.js';
+import { timeZoneName } from '../time-zone.js';
 import { checkModelHeaders, leadingBlankLines } from './model-headers.js';
 
 // 设置的定义（ADR-0016）：每项设置的名字（就是环境变量名）、分组、类型、默认值、范围只写在这一张表里。
@@ -8,8 +9,8 @@ import { checkModelHeaders, leadingBlankLines } from './model-headers.js';
 // 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值；format 为 headers
 // 的另照请求头的写法查，见 model-headers.ts）；int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号
 // 隔开的词（转小写）。
-// 插件的项（ADR-0023）接在原有的 41 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
-// 一起组成定义表（SettingCatalog）。原有 41 项的名字和值有静态的类型（SettingName、SettingValues）；
+// 插件的项（ADR-0023）接在原有的 42 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
+// 一起组成定义表（SettingCatalog）。原有 42 项的名字和值有静态的类型（SettingName、SettingValues）；
 // 插件的项按名字取，值的类型是运行时的
 
 type Common = {
@@ -29,8 +30,11 @@ export type SettingDefinition =
       readonly systemUserDefault?: true;
       /** 值可以有换行（\r\n、\r 规整成 \n）；别的控制字符照旧不许 */
       readonly multiline?: true;
-      /** 值是一个 Telegram 用户 id（正整数；只有 LUOLI_LOGIN_NOTIFY）：解析好的值去掉前导零 */
-      readonly format?: 'user-id';
+      /**
+       * user-id：值是一个 Telegram 用户 id（正整数；只有 LUOLI_LOGIN_NOTIFY），解析好的值去掉前导零。timezone：值是一个
+       * 时区（只有 LUOLI_TIMEZONE，见 time-zone.ts 的 timeZoneName），解析好的值是规范的写法
+       */
+      readonly format?: 'user-id' | 'timezone';
       /**
        * 设置文件里写成空的（""）就是空的，不换成默认值（只有向量服务的两个前缀：空的是不要前缀）；恢复（从文件里
        * 拿掉）才回到默认值，环境变量写空的照旧算未设置
@@ -93,6 +97,8 @@ export const settingDefinitions = [
     min: 0,
     max: 36_500,
   },
+  // 核心服务的时区（ADR-0034，见 time-zone.ts）：未设置时是系统时区
+  { name: 'LUOLI_TIMEZONE', group: 'general', kind: 'text', format: 'timezone' },
   // 模型
   { name: 'LUOLI_BASE_URL', group: 'model', kind: 'url', required: true },
   { name: 'LUOLI_API_KEY', group: 'model', kind: 'secret' },
@@ -306,7 +312,7 @@ const byName = new Map<string, SettingDefinition>(
   settingDefinitions.map((definition) => [definition.name, definition]),
 );
 
-/** 是原有 41 项之一（插件的项不算） */
+/** 是原有 42 项之一（插件的项不算） */
 export function isSettingName(name: string): name is SettingName {
   return byName.has(name);
 }
@@ -338,7 +344,7 @@ export type PluginSettingDefinition = SettingDefinition & {
 };
 
 /**
- * 定义表（ADR-0023）：原有的 41 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
+ * 定义表（ADR-0023）：原有的 42 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
  * 卸载工具和服务时换一份（ADR-0030）；解析、校验、写设置文件、接口里列出各项都照它
  */
 export type SettingCatalog = {
@@ -353,7 +359,7 @@ export type SettingCatalog = {
 };
 
 /**
- * 建定义表：原有的 41 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
+ * 建定义表：原有的 42 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
  * 走到这里不该重名）
  */
 export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): SettingCatalog {
@@ -369,7 +375,7 @@ export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): 
   };
 }
 
-/** 只有原有 41 项的定义表（没有插件时） */
+/** 只有原有 42 项的定义表（没有插件时） */
 export const coreCatalog: SettingCatalog = createCatalog();
 
 /**
@@ -382,7 +388,8 @@ export const coreCatalog: SettingCatalog = createCatalog();
  * 凭据一起检查没过，ADR-0023；text 是检查给的那句话，不带值、路径）只出在修改时；control-multiline 是多行的
  * 项里有换行以外的控制字符（别的项是 control）。header-line、header-escape、header-ascii、header-reserved、
  * header-duplicate 只出在附加请求头（见 model-headers.ts）：带第几行或请求头的名称，不带值。masked-url 只出在
- * 修改和测试连接：地址里有写成 *** 的部分、又不是原样送回的抹过的样子（见 mask-url.ts）
+ * 修改和测试连接：地址里有写成 *** 的部分、又不是原样送回的抹过的样子（见 mask-url.ts）。timezone 是 LUOLI_TIMEZONE
+ * 不是认得的时区（见 time-zone.ts 的 timeZoneName）
  */
 export type SettingProblem =
   | { code: 'unknown'; text?: string }
@@ -403,6 +410,7 @@ export type SettingProblem =
   | { code: 'words' }
   | { code: 'ids'; item?: number }
   | { code: 'not-private-user' }
+  | { code: 'timezone' }
   | { code: 'too-long'; max: number }
   | { code: 'control' }
   | { code: 'control-multiline' }
@@ -452,6 +460,8 @@ export function problemText(problem: SettingProblem): string {
       return problem.item === undefined ? '不是数字 id' : `第 ${problem.item} 项不是数字 id`;
     case 'not-private-user':
       return '须为允许私聊的用户';
+    case 'timezone':
+      return '时区无效';
     case 'too-long':
       return `不可超过 ${problem.max} 个字符`;
     case 'control':
@@ -514,7 +524,8 @@ export function normalizeRaw(raw: string | undefined): string | undefined {
 
 /**
  * 规范的写法（写进设置文件、比较有没有变化时用）：先规整（见 normalizeRaw）；多行的再把 \r\n、\r 换成 \n；
- * 两种列表再换成解析以后的样子（id 去掉前导零等、去重；唤醒词去掉首尾空白、转小写、去掉空的），用逗号连起来。
+ * 两种列表再换成解析以后的样子（id 去掉前导零等、去重；唤醒词去掉首尾空白、转小写、去掉空的），用逗号连起来；
+ * 一个用户 id、时区换成解析以后的样子（去掉前导零；时区的规范写法）。
  * 未设置（空的，含规范以后一项都没有的列表）是 undefined；不合规的照规整过的原样
  */
 export function canonicalRaw(
@@ -524,8 +535,8 @@ export function canonicalRaw(
   const normalized = normalizeRaw(raw);
   if (normalized === undefined) return undefined;
   if (isMultiline(definition)) return normalizeNewlines(normalized);
-  if (definition.kind === 'text' && definition.format === 'user-id') {
-    const parsed = parseUserId(normalized);
+  if (definition.kind === 'text' && definition.format !== undefined) {
+    const parsed = parseValue(definition, normalized);
     return parsed.ok ? (parsed.value as string) : normalized;
   }
   const { kind } = definition;
@@ -579,6 +590,12 @@ export function parseValue(
   switch (definition.kind) {
     case 'text':
       if (definition.format === 'user-id') return parseUserId(text);
+      if (definition.format === 'timezone') {
+        const name = timeZoneName(text);
+        return name === undefined
+          ? { ok: false, problem: { code: 'timezone' } }
+          : { ok: true, value: name };
+      }
       return { ok: true, value: text };
     case 'secret': {
       const problem =

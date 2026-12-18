@@ -654,9 +654,12 @@ describe('bwrap 和 slirp4netns 的参数', () => {
   };
   const seccomp = seccompProgram('x64');
   const launch = (overrides: Partial<Programs> = {}, timeZone?: string) =>
-    bwrapSandbox({ ...programs, ...overrides, seccomp, ...(timeZone ? { timeZone } : {}) })([
-      '--version',
-    ]);
+    bwrapSandbox({
+      ...programs,
+      ...overrides,
+      seccomp,
+      ...(timeZone ? { timeZone: () => timeZone } : {}),
+    })(['--version']);
 
   it('系统目录只读，自己的 /tmp、空的 /home，命名空间都不共享（网络也是），跟着父进程死，新会话，清空环境变量后只设 PATH、HOME、TZ', () => {
     const { file, args: list } = launch({}, 'Asia/Singapore');
@@ -676,6 +679,20 @@ describe('bwrap 和 slirp4netns 的参数', () => {
     expect(list).not.toContain('/etc');
     expect(list.some((arg) => arg.startsWith('/home/'))).toBe(false);
     expect(list.slice(-3)).toEqual(['--', '/usr/lib/obscura/obscura', '--version']);
+  });
+
+  it('TZ 每次启动时现取（ADR-0034：核心服务的时区运行中会变）：同一个沙箱先后两次启动，各用当时的时区', () => {
+    let zone: string | undefined = 'Asia/Singapore';
+    const sandbox = bwrapSandbox({ ...programs, seccomp, timeZone: () => zone });
+    const tzOf = (args: readonly string[]) => args[args.indexOf('TZ') + 1];
+    expect(tzOf(sandbox(['--version']).args)).toBe('Asia/Singapore');
+    zone = 'America/New_York';
+    const second = sandbox(['--version']).args;
+    expect(tzOf(second)).toBe('America/New_York');
+    expect(second.filter((arg) => arg === 'TZ')).toHaveLength(1);
+    expect(second.slice(-3)).toEqual(['--', '/usr/lib/obscura/obscura', '--version']);
+    zone = undefined;
+    expect(sandbox(['--version']).args).not.toContain('TZ');
   });
 
   it('seccomp 规则交给进程（6 号），bwrap 在运行 obscura 之前装上', () => {

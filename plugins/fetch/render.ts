@@ -447,6 +447,9 @@ export type Programs = { obscura: string; bwrap: string; slirp4netns: string };
 /** 在 bwrap 里跑 `obscura --version` 最多等多久 */
 const defaultVersionTimeoutMs = 5_000;
 
+/** 核心服务此刻的时区（进程的时区；设置里改了时区时跟着变，ADR-0034） */
+const processTimeZone = (): string | undefined => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 /**
  * 启动时查一次：先看本机的架构有没有 seccomp 规则（没有时 unsupported-arch，不渲染：沙箱少了这一道不用），再在 PATH
  * 里依次找 obscura、bwrap、slirp4netns，都在时照运行方式（默认 bwrapSandbox，带上规则）把整条路跑一遍：
@@ -455,7 +458,7 @@ const defaultVersionTimeoutMs = 5_000;
  */
 export async function checkRenderer({
   path,
-  timeZone,
+  timeZone = processTimeZone,
   signal,
   arch = process.arch,
   sandbox = (programs) => bwrapSandbox({ ...programs, timeZone }),
@@ -463,8 +466,11 @@ export async function checkRenderer({
 }: {
   /** PATH 的值 */
   path: string;
-  /** 页面脚本的时区（IANA 名字）；没有时不设 */
-  timeZone?: string;
+  /**
+   * 页面脚本的时区（IANA 名字，每次启动沙箱时现取；给出 undefined 时不设）。默认核心服务此刻的时区（进程的时区，设置里
+   * 改了时区时跟着变，ADR-0034）
+   */
+  timeZone?: () => string | undefined;
   signal: AbortSignal;
   /** 本机的架构（process.arch 的叫法）；测试里换 */
   arch?: string;
@@ -548,7 +554,8 @@ const rootDirs = ['/bin', '/sbin', '/lib', '/lib64', '/lib32'];
  * 空的 /home，新的 /proc、/dev；命名空间都不共享（网络也是，沙箱里只有经 slirp4netns 出去的 tap0）；
  * 装上 seccomp 规则（6 号文件描述符给，bwrap 在运行 obscura 之前装上，只管沙箱里的进程）；
  * bwrap 的父进程（核心服务）死了它跟着死；新的会话（页面拿不到终端）；环境变量清空，只设 PATH、HOME（临时目录）、
- * TZ（核心服务的时区）。obscura 不在 /usr 下时把它这一个文件只读挂进去。
+ * TZ（timeZone 每次启动时现取：核心服务此刻的时区，运行中会变，ADR-0034）。obscura 不在 /usr 下时把它这一个文件
+ * 只读挂进去。
  * 沙箱里的用户是 0（--uid 0 --gid 0，没有任何能力）：这样 bwrap 只建一层用户命名空间，slirp4netns 照
  * /proc/<pid>/ns/user 接进去的就是网络命名空间所属的那一层（用户不是 0 时 bwrap 为挂 devpts 会再套一层，接进去的
  * 那层管不了网络），slirp4netns 的 --enable-sandbox 也要它
@@ -560,7 +567,8 @@ export function bwrapSandbox({
   timeZone,
   seccomp = hostSeccomp(),
 }: Programs & {
-  timeZone?: string;
+  /** 页面脚本的时区（IANA 名字）：每次启动时调一次；不给、给出 undefined 时不设 TZ */
+  timeZone?: () => string | undefined;
   /** 编好的 seccomp 规则；默认是本机架构的（没有规则的架构上抛错：不建少了这一道的沙箱） */
   seccomp?: Uint8Array;
 }): Sandbox {
@@ -601,32 +609,32 @@ export function bwrapSandbox({
     '--setenv',
     'HOME',
     '/tmp',
-    ...(timeZone ? ['--setenv', 'TZ', timeZone] : []),
-    '--',
-    obscura,
   );
-  return (obscuraArgs) => ({
-    file: bwrap,
-    args: [...fixed, ...obscuraArgs],
-    seccomp,
-    network: {
-      data: resolvConf,
-      helper: (pid) => ({
-        file: slirp4netns,
-        args: [
-          ...slirpOptions,
-          '--userns-path',
-          `/proc/${pid}/ns/user`,
-          '--ready-fd',
-          '3',
-          '--exit-fd',
-          '4',
-          String(pid),
-          'tap0',
-        ],
-      }),
-    },
-  });
+  return (obscuraArgs) => {
+    const zone = timeZone?.();
+    return {
+      file: bwrap,
+      args: [...fixed, ...(zone ? ['--setenv', 'TZ', zone] : []), '--', obscura, ...obscuraArgs],
+      seccomp,
+      network: {
+        data: resolvConf,
+        helper: (pid) => ({
+          file: slirp4netns,
+          args: [
+            ...slirpOptions,
+            '--userns-path',
+            `/proc/${pid}/ns/user`,
+            '--ready-fd',
+            '3',
+            '--exit-fd',
+            '4',
+            String(pid),
+            'tap0',
+          ],
+        }),
+      },
+    };
+  };
 }
 
 /** 本机架构的 seccomp 规则；没有规则的架构上抛错（启动时的检查先看架构，到不了这里） */
@@ -648,13 +656,14 @@ export const renderingCheckMs = 10_000;
  */
 export async function checkRendering({
   path = process.env.PATH ?? '',
-  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  timeZone,
   arch,
   sandbox,
   timeoutMs = renderingCheckMs,
 }: {
   path?: string;
-  timeZone?: string | undefined;
+  /** 页面脚本的时区（见 checkRenderer）；默认核心服务此刻的时区 */
+  timeZone?: () => string | undefined;
   /** 本机的架构；测试里换 */
   arch?: string;
   sandbox?: (programs: Programs) => Sandbox;

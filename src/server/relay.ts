@@ -16,6 +16,8 @@ import { fileScheme, type Views } from './views.js';
  * conversation 事件（行里的头像变了）。
  * 另有一张图离开了写描述的队列（onDescription，接在核心描述队列的 onSettled 上）→ image-description 事件，带着它
  * 此刻的描述（同 GET /api/images/:name；没有描述时不带，如失败了还不到 3 次、排着时开关关了、读不到文件）。
+ * 另有核心服务的时区改了（timeZoneChanged，ADR-0034）→ 一次 today 事件，再给任务列表（GET /api/tasks 的那些）里的
+ * 每一个推一次 task 事件：「今天」、周期任务的下次到点、截止日期的说法跟着时区变。
  * 按写入的先后一个个处理，事件的顺序与写入的顺序相同；没有面板连着时不做事。
  * 出错只记日志（只有事件种类与会话 id）
  */
@@ -31,6 +33,7 @@ export function relayChanges({
   onChange: (change: StorageChange) => void;
   onAvatar: (update: AvatarEvent) => void;
   onDescription: (url: string) => void;
+  timeZoneChanged: () => void;
   settled: () => Promise<void>;
 } {
   let queue = Promise.resolve();
@@ -98,6 +101,23 @@ export function relayChanges({
             {
               change: 'avatar',
               platform: update.platform,
+              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+            },
+            'web.relay_failed',
+          );
+        });
+    },
+    timeZoneChanged() {
+      queue = queue
+        .then(async () => {
+          if (events.size === 0) return;
+          events.broadcast('today', await views.today());
+          for (const task of await views.tasks()) events.broadcast('task', task);
+        })
+        .catch((error: unknown) => {
+          logger.error(
+            {
+              change: 'time-zone',
               error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
             },
             'web.relay_failed',

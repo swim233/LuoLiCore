@@ -297,13 +297,13 @@ export type MarkReadRequest = { seq: number };
 // ─── 今日概况 ───────────────────────────────────────────────────────────
 
 /**
- * 今日概况：服务器所在时区今天 0 点以来开始的模型调用。GET /api/today 返回，
- * 有模型调用写入时 SSE 的 today 事件推新的一份
+ * 今日概况：核心服务的时区（设置里的时区，未填写时是系统时区，ADR-0034）今天 0 点以来开始的模型调用。
+ * GET /api/today 返回，有模型调用写入、改了时区时 SSE 的 today 事件推新的一份
  */
 export type TodaySummary = {
-  /** 「今天」是哪一天（服务器时区），YYYY-MM-DD。日期变了（过了 0 点）要重新取 */
+  /** 「今天」是哪一天（核心服务的时区），YYYY-MM-DD。日期变了（过了 0 点）要重新取 */
   date: string;
-  /** 服务器的时区，如 Asia/Singapore */
+  /** 核心服务的时区，如 Asia/Singapore */
   timeZone: string;
   /** 今天 0 点，ISO（UTC） */
   since: string;
@@ -328,13 +328,13 @@ export type TodaySummary = {
   /** 各会话今天的回复数（口径同 replies），多的在前；没有回复的会话不列 */
   conversations: Array<{ id: string; title?: string; replies: number }>;
   /**
-   * 今天每个钟点的回复数（口径同 replies），固定 24 项：第 h 项是开始时刻在服务器时区的钟面小时为 h
+   * 今天每个钟点的回复数（口径同 replies），固定 24 项：第 h 项是开始时刻在核心服务的时区的钟面小时为 h
    * 的回复数，各项之和等于 replies。夏令时结束、钟面小时出现两次的那一天，两段并进同一项；
    * 夏令时开始时被跳过的那一小时是 0
    */
   hours: number[];
   /**
-   * 今天每 5 分钟的回复数（口径同 hours），固定 288 项：第 i 项是开始时刻在服务器时区的钟面时间落在
+   * 今天每 5 分钟的回复数（口径同 hours），固定 288 项：第 i 项是开始时刻在核心服务的时区的钟面时间落在
    * [i × 5 分, (i + 1) × 5 分) 的回复数，各项之和等于 replies。夏令时的规矩同 hours：钟面时间出现两次的
    * 那一段并进同一项，被跳过的那一段是 0
    */
@@ -787,7 +787,7 @@ export type UploadResponse = {
 
 /**
  * 一个任务（ADR-0010）。GET /api/tasks 返回进行中的与最近 30 天里结束的，SSE 的 task 事件推一个
- * （新建、到点、完成、取消时，这一行的新样子）。时间都是 ISO（UTC）
+ * （新建、到点、完成、取消时，这一行的新样子；改了时区时列表里的每一个都推一次，ADR-0034）。时间都是 ISO（UTC）
  */
 export type TaskRow = TaskBrief & {
   /** 任务所在的会话 */
@@ -799,7 +799,7 @@ export type TaskRow = TaskBrief & {
     title?: string;
   };
   /**
-   * 什么时候到点（与核心存的相同）：once 带 at（ISO）；周期的带 time（HH:mm，服务器的时区），
+   * 什么时候到点（与核心存的相同）：once 带 at（ISO）；周期的带 time（HH:mm，核心服务的时区），
    * weekly 带 weekday（1 是周一，7 是周日），monthly 带 day（1–31，那个月没有这一天时在最后一天），
    * 可以带 until（截止的时刻，ISO，截止那天本地的 23:59:59.999）。监听任务是 monitor 带描述，
    * 同样可以带 until（ADR-0015）。一句人话见 scheduleText
@@ -1011,7 +1011,7 @@ export type SettingsTool = {
   /** 能不能测试凭据（插件声明了它的测试方法，见 POST /api/settings/probe） */
   testable: boolean;
   /**
-   * 今天（服务器的时区）被调用了几次、其中没成功的几次（工具调用表里结果不是 completed 的）。只在
+   * 今天（核心服务的时区）被调用了几次、其中没成功的几次（工具调用表里结果不是 completed 的）。只在
    * GET /api/settings 里有（取的时候现算），settings 事件里没有
    */
   callsToday?: { total: number; failed: number };
@@ -1080,7 +1080,7 @@ export type SettingsService = {
   env: Array<{ name: string; set: boolean }>;
   /** 每天最多发多少次请求（设置里的值，<服务名>_MAX_REQUESTS_PER_DAY）。核心服务总是给（没安装的也给） */
   maxRequestsPerDay?: number;
-  /** 今天（服务器的时区）已经发了多少次。核心服务总是给（没安装的也给） */
+  /** 今天（核心服务的时区）已经发了多少次。核心服务总是给（没安装的也给） */
   requestsToday?: number;
 };
 
@@ -1148,8 +1148,8 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 41 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
- * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
+ * GET /api/settings 的返回：各项设置（原有的 42 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * 工具、服务、插件、留着的设置、系统时区。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
 export type SettingsResponse = {
@@ -1169,6 +1169,12 @@ export type SettingsResponse = {
    * 次序），最后是最外层的；没有时是空的。核心服务总是给（同 plugins）
    */
   kept?: SettingsKept[];
+  /**
+   * 系统时区（ADR-0034）：核心服务启动时进程的时区的名字（启动时环境里有 TZ 就是它），如 Asia/Singapore。时区
+   * （LUOLI_TIMEZONE）未填写时用它，填写了又恢复时退回它；运行中不变，只在 GET 里有（settings 事件、PATCH 的返回里
+   * 没有）。核心服务总是给（同 plugins）
+   */
+  systemTimeZone?: string;
 };
 
 /**
@@ -1277,7 +1283,9 @@ export type SettingsProbeResponse =
  * not-testable（送了接口四项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
  * 不带值、路径）；control-multiline：多行的项里有换行以外的控制字符（启动时也用）；header-line、header-escape、
  * header-ascii、header-reserved、header-duplicate：附加请求头（LUOLI_MODEL_HEADERS）的一行不是「名称: 值」、值里有
- * 字面的 \n、值里有可见的 ASCII 以外的字、写了程序自己会带的请求头、请求头重复（启动时也用）
+ * 字面的 \n、值里有可见的 ASCII 以外的字、写了程序自己会带的请求头、请求头重复（启动时也用）；timezone：时区
+ * （LUOLI_TIMEZONE）不是 Intl.DateTimeFormat 当 timeZone 认的名字，或者是 UTC 偏移量（+08:00 这样的，ADR-0034；
+ * 启动时也用）
  */
 export type SettingProblemCode =
   | 'required'
@@ -1305,6 +1313,7 @@ export type SettingProblemCode =
   | 'comma'
   | 'max-wait-order'
   | 'not-private-user'
+  | 'timezone'
   | 'masked-url'
   | 'config';
 
@@ -1635,13 +1644,15 @@ export type ServerEvents = {
   conversation: ConversationRow;
   /** 一条消息写入或被编辑；之后紧跟着这个会话的 conversation 事件 */
   message: MessageEvent;
-  /** 有模型调用写入（回复或摘要结束）：新的今日概况 */
+  /** 有模型调用写入（回复或摘要结束）、改了时区（ADR-0034）：新的今日概况 */
   today: TodaySummary;
   /** 服务的状态变了：Telegram 连上、断开，拿到了 bot 的用户名。整份替换 */
   status: ServiceStatus;
   /** 「此刻」：进行中的回复的一步进展，见 LiveEvent */
   live: LiveEvent;
-  /** 一个任务新建或变了（到点、完成、取消）：这一行的新样子，按 id 整行替换 */
+  /**
+   * 一个任务新建或变了（到点、完成、取消；改了时区时任务列表里的每一个，ADR-0034）：这一行的新样子，按 id 整行替换
+   */
   task: TaskRow;
   /**
    * 设置改了（ADR-0016）：各项的新样子，整份替换。hello 不带设置，连上（含重连）以后自己 GET 一次
