@@ -11,11 +11,15 @@ import {
   checkMemory,
   checkText,
   clearDescription,
+  clearedToast,
   countText,
   currentOf,
   failedText,
   isEmptyMemory,
+  labelOf,
+  maxCharsOf,
   memoryOn,
+  mergedToast,
   problemText,
   sameContent,
   stamp,
@@ -83,6 +87,120 @@ describe('头、修改框的字', () => {
     expect(backupsLabel(4)).toBe('最近的改动 4');
     expect(backupsLabel(0)).toBe('最近的改动');
     expect(clearDescription(14)).toBe('共 14 条。清空后数秒内可以撤销。');
+  });
+});
+
+describe('往事（合并成的较早事件的概要）', () => {
+  it('编号的位置写「往事」，普通的写编号；字数上限往事用自己的', () => {
+    expect(labelOf(memory())).toBe('#a3f9c2');
+    expect(labelOf(memory({ digest: true }))).toBe('往事');
+    expect(maxCharsOf(memory(), DEFAULT_LIMITS)).toBe(200);
+    expect(maxCharsOf(memory({ digest: true }), DEFAULT_LIMITS)).toBe(1000);
+    expect(maxCharsOf(memory({ digest: true }), { ...DEFAULT_LIMITS, digestMaxChars: 80 })).toBe(
+      80,
+    );
+  });
+
+  it('清空前确认框的话：没有往事时同以前；有往事写「共 N 条记忆和往事」；只有往事写「仅有往事」', () => {
+    expect(clearDescription(14, false)).toBe('共 14 条。清空后数秒内可以撤销。');
+    expect(clearDescription(14, true)).toBe('共 14 条记忆和往事。清空后数秒内可以撤销。');
+    expect(clearDescription(0, true)).toBe('仅有往事。清空后数秒内可以撤销。');
+  });
+
+  it('清空以后的提示：同上三种', () => {
+    expect(clearedToast(14)).toBe('已清空 14 条记忆');
+    expect(clearedToast(14, true)).toBe('已清空 14 条记忆和往事');
+    expect(clearedToast(0, true)).toBe('已清空往事');
+  });
+});
+
+describe('合并写的、改的', () => {
+  it('合并写的：「洛璃 · 合并 · 时间」，用助手的名字（同整理）', () => {
+    const m = memory({ createdBy: 'merge', updatedBy: 'merge', digest: true });
+    expect(byline(m, '洛璃', NOW)).toBe('洛璃 · 合并 · 11-20 14:02');
+    expect(byline(m, '诺里', NOW)).toBe('诺里 · 合并 · 11-20 14:02');
+    expect(whoOf('merge', '洛璃')).toBe('合并');
+  });
+
+  it('合并改过的：接「 · 合并于 … 更新」；面板改过的接「 · 面板于 … 更新」', () => {
+    const merged = memory({
+      createdBy: 'merge',
+      updatedAt: at(2026, 11, 22, 4, 0),
+      updatedBy: 'merge',
+    });
+    expect(byline(merged, '洛璃', NOW)).toBe('洛璃 · 合并 · 11-20 14:02 · 合并于 11-22 04:00 更新');
+    const edited = memory({
+      createdBy: 'merge',
+      updatedAt: at(2026, 11, 22, 9, 10),
+      updatedBy: 'panel',
+    });
+    expect(byline(edited, '洛璃', NOW)).toBe('洛璃 · 合并 · 11-20 14:02 · 面板于 11-22 09:10 更新');
+    // 普通的记忆被合并改短了
+    const trimmed = memory({ updatedAt: at(2026, 11, 22, 4, 0), updatedBy: 'merge' });
+    expect(byline(trimmed, '洛璃', NOW)).toBe('洛璃 · 11-20 14:02 · 合并于 11-22 04:00 更新');
+  });
+
+  it('最近的改动的标题：「删除 · 合并 · 时间」「更新 · 合并 · 时间」', () => {
+    const b = (kind: 'delete' | 'update'): MemoryBackup => ({
+      id: 1,
+      kind,
+      changedAt: at(2026, 11, 30, 14, 2),
+      changedBy: 'merge',
+      memory: memory(),
+    });
+    expect(backupTitle(b('delete'), NOW)).toBe('删除 · 合并 · 11-30 14:02');
+    expect(backupTitle(b('update'), NOW)).toBe('更新 · 合并 · 11-30 14:02');
+  });
+
+  it('往事的更新留底：往事还在时下面一行写现在的往事，往事没了没有这一行；不去普通的记忆里找', () => {
+    const old: MemoryBackup = {
+      id: 2,
+      kind: 'update',
+      changedAt: at(2026, 11, 30, 4, 0),
+      changedBy: 'merge',
+      memory: memory({ ref: 'd1d1d1', digest: true, content: '旧版' }),
+    };
+    const now = memory({ ref: 'd1d1d1', digest: true, content: '新版' });
+    expect(currentOf(old, [], now)).toBe('当前内容：新版');
+    expect(currentOf(old, [], undefined)).toBeNull();
+    // 同编号的普通记忆不算
+    expect(currentOf(old, [memory({ ref: 'd1d1d1', content: '别的' })], undefined)).toBeNull();
+  });
+});
+
+describe('立即合并的提示', () => {
+  it('合并了：往事更新了写「往事已更新，」，更新、删除的条数为 0 的省掉', () => {
+    expect(mergedToast({ digest: true, updated: 2, deleted: 5 })).toBe(
+      '已合并：往事已更新，更新 2 条、删除 5 条',
+    );
+    expect(mergedToast({ digest: true, updated: 0, deleted: 5 })).toBe(
+      '已合并：往事已更新，删除 5 条',
+    );
+    expect(mergedToast({ digest: true, updated: 3, deleted: 0 })).toBe(
+      '已合并：往事已更新，更新 3 条',
+    );
+    expect(mergedToast({ digest: true, updated: 0, deleted: 0 })).toBe('已合并：往事已更新');
+  });
+
+  it('往事没变：去掉「往事已更新，」', () => {
+    expect(mergedToast({ digest: false, updated: 2, deleted: 5 })).toBe(
+      '已合并：更新 2 条、删除 5 条',
+    );
+    expect(mergedToast({ digest: false, updated: 0, deleted: 1 })).toBe('已合并：删除 1 条');
+  });
+
+  it('三样都是 0 不会出现；万一来了按「无需合并」说', () => {
+    expect(mergedToast({ digest: false, updated: 0, deleted: 0 })).toBe('无需合并');
+  });
+
+  it('出错的字：正在合并、合并失败，连不上写「未合并：核心服务未响应」', () => {
+    expect(problemText('merge', { error: 'x', code: 'merging' }, DEFAULT_LIMITS)).toBe(
+      '正在合并，请稍后',
+    );
+    expect(problemText('merge', { error: 'x', code: 'merge-failed' }, DEFAULT_LIMITS)).toBe(
+      '合并失败',
+    );
+    expect(failedText('merge')).toBe('未合并：核心服务未响应');
   });
 });
 

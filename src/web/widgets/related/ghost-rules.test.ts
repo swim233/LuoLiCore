@@ -30,6 +30,17 @@ describe('删除后的占位', () => {
     expect(show(placeGhosts(it_('a', 'd'), ghosts))).toEqual(['a', '~b', '~c', 'd']);
   });
 
+  it('往事排在列表最前面：删了往事，它的占位在最前（带着「往事」的标记）；接着删后面那条，占位排在往事的占位后面', () => {
+    // 往事（编号 d1）和两条普通的记忆 a、b：先删往事、再删 a
+    const gone: Ghost = { ...g('d1', null), digest: true };
+    const slots = placeGhosts(it_('b'), [gone, g('a', 'd1')]);
+    expect(show(slots)).toEqual(['~d1', '~a', 'b']);
+    const first = slots[0];
+    expect(first?.kind === 'ghost' && first.ghost.digest).toBe(true);
+    // 往事撤销回来了：它的占位清掉，后面那条的占位仍在往事后面
+    expect(show(placeGhosts(it_('d1', 'b'), [gone, g('a', 'd1')]))).toEqual(['d1', '~a', 'b']);
+  });
+
   it('前一格找不到了（被别处删掉）：不显示这一条占位', () => {
     expect(show(placeGhosts(it_('c'), [g('b', 'a')]))).toEqual(['c']);
   });

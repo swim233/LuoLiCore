@@ -111,7 +111,7 @@
   pointer-events: none;
 }
 
-/* token 按用途：拼起来的横条（空的时候也有底；扫光那一层铺在上面），下面四行 */
+/* token 按用途：拼起来的横条（空的时候也有底；扫光那一层铺在上面），下面五行 */
 .tf-stack {
   position: relative;
   background: var(--ll-line);

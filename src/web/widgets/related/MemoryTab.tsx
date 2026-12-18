@@ -20,6 +20,9 @@ import {
 } from '../../model/memory';
 import type { MemoryList } from '../../model/memory';
 import {
+  DEFAULT_LIMITS,
+  MERGE_LABEL,
+  MERGING_LABEL,
   OFF_NOTICE,
   backupNote,
   backupTitle,
@@ -32,6 +35,8 @@ import {
   clearTitle,
   countText,
   currentOf,
+  labelOf,
+  maxCharsOf,
   memoryOn,
   refText,
   sameContent,
@@ -40,15 +45,23 @@ import { useSettings } from '../../model/settings';
 import { useAssistantName } from '../../model/who';
 import { GHOST_MS, addGhost, dropGhost, placeGhosts, pruneGhosts } from './ghost-rules';
 import type { Ghost } from './ghost-rules';
-import { clearRestoreErrors, emptyMemories, removeMemory, restoreBackup } from './memory-actions';
+import {
+  clearRestoreErrors,
+  emptyMemories,
+  mergeNow,
+  removeMemory,
+  restoreBackup,
+} from './memory-actions';
 
-/* 右栏「记忆」页的整套（ADR-0019）：条数和「清空」、分段选择（「记忆」「最近的改动」）、能滚的列表、底部的新增，竖着排；样式在 styles/related.css。
+/* 右栏「记忆」页的整套（ADR-0019）：条数和「立即合并」「清空」、分段选择（「记忆」「最近的改动」）、能滚的列表、底部的新增，竖着排；样式在 styles/related.css。
    - 数据和操作在 model/memory.ts：这一页开着时取列表、洛璃改了以后跟着变；这里只管画和把按键交给它；
    - 一条（库的 Row）：编号、内容、小字（谁写的、什么时候、改过的写谁什么时候更新）；右边「修改」「删除」两个淡淡的图标钮一直在；
+   - 往事（合并成的较早事件的概要，每个会话至多一条）排在列表最上面，样子同别的条，编号的位置写「往事」，修改、删除、撤销都一样，字数上限另算；「清空」连它一起清；
    - 修改：这一行变成多行输入框，回车保存、Shift+回车换行、Esc 放弃（只放弃这次修改）；字数自己数（整理以后的码点数），超过上限不能保存、不截断输入；
      失焦不保存也不放弃；同时只改一条，换到别的条时这一条的草稿留着；
    - 删除：马上删（提示条带「撤销」）；这一行变成同样高的一行淡淡的「已删除 #编号」，留到鼠标移开它或过了 4 秒（ghost-rules.ts），连着删几条手不用挪；
    - 开关关着（设置里的 LUOLI_MEMORY）时顶上一条提示，记忆照常能看、能改；连不上核心服务时按钮不能点，已有的内容留着（连接的状态顶栏说过了，这里不再写）；
+   - 「立即合并」：点了等合并做完，期间按钮写「合并中…」（按会话记着，关掉再开还在），结果由底部的提示条说；列表靠洛璃服务推的 memory 事件刷新；
    - 清空前的确认框、「撤销」的提示条在页面之上（确认框是模态的，提示条在页面底部）。 */
 
 type View = 'memories' | 'backups';
@@ -80,10 +93,19 @@ function focusAction(list: HTMLElement | null, ref: string, which: 'edit' | 'del
   });
 }
 
+/* 编号的位置：普通的写编号（等宽小字），往事写「往事」（两个汉字用界面的字体，等宽字体里它们之间会空出一截） */
+function Id({ m }: { m: Pick<Memory, 'ref' | 'digest'> }) {
+  return (
+    <span className="rl-id" data-digest={m.digest ? '' : undefined}>
+      {labelOf(m)}
+    </span>
+  );
+}
+
 /* ---------- 一条的修改 ---------- */
 function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boolean }) {
   const draft = useMemory((s) => s.editDrafts[convId]?.[m.ref]);
-  const maxChars = useMemory((s) => s.lists[convId]?.limits.maxChars) ?? 200;
+  const maxChars = useMemory((s) => maxCharsOf(m, s.lists[convId]?.limits ?? DEFAULT_LIMITS));
   const failure = useMemory((s) => s.errors[opKey(convId, 'update', m.ref)]);
   const busy = useMemory((s) => !!s.busy[opKey(convId, 'update', m.ref)]);
   const text = draft ?? m.content;
@@ -117,7 +139,7 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
       aria-busy={busy || undefined}
       ref={box}
     >
-      <span className="rl-id">{refText(m.ref)}</span>
+      <Id m={m} />
       <div className="rl-edit-main">
         <Textarea
           autoFocus
@@ -126,7 +148,7 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
           value={text}
           invalid={!!problem}
           readOnly={busy || down}
-          aria-label={`修改 ${refText(m.ref)}`}
+          aria-label={`修改 ${labelOf(m)}`}
           onChange={(e) => setEditDraft(convId, m.ref, e.target.value)}
           onFocus={(e) => {
             const t = e.currentTarget;
@@ -196,7 +218,7 @@ function MemRow({
       data-ref={m.ref}
       data-busy={busy ? '' : undefined}
       aria-busy={busy || undefined}
-      lead={<span className="rl-id">{refText(m.ref)}</span>}
+      lead={<Id m={m} />}
       title={m.content}
       sub={byline(m, assistant)}
       actions={
@@ -204,7 +226,7 @@ function MemRow({
           <IconButton
             size="sm"
             data-act="edit"
-            aria-label={`修改 ${refText(m.ref)}`}
+            aria-label={`修改 ${labelOf(m)}`}
             title="修改"
             disabled={busy}
             aria-disabled={down || undefined}
@@ -218,7 +240,7 @@ function MemRow({
             size="sm"
             edge="end"
             data-act="delete"
-            aria-label={`删除 ${refText(m.ref)}`}
+            aria-label={`删除 ${labelOf(m)}`}
             title="删除"
             disabled={busy}
             aria-disabled={down || undefined}
@@ -249,7 +271,7 @@ function GhostRow({ ghost, onLeave }: { ghost: Ghost; onLeave: () => void }) {
       style={{ height: ghost.height }}
       onPointerLeave={onLeave}
     >
-      <span>已删除 {refText(ghost.ref)}</span>
+      <span>{ghost.digest ? '已删除往事' : `已删除 ${refText(ghost.ref)}`}</span>
     </div>
   );
 }
@@ -259,16 +281,18 @@ function BackupRow({
   convId,
   b,
   memories,
+  digest,
   down,
 }: {
   convId: string;
   b: MemoryBackup;
   memories: readonly Memory[];
+  digest: Memory | undefined;
   down: boolean;
 }) {
   const busy = useMemory((s) => !!s.busy[opKey(convId, 'restore', b.id)]);
   const failure = useMemory((s) => s.errors[opKey(convId, 'restore', b.id)]);
-  const current = currentOf(b, memories);
+  const current = currentOf(b, memories, digest);
   const note = useRef<HTMLSpanElement>(null);
   useEffect(() => (failure ? reveal(note.current) : undefined), [failure]);
   return (
@@ -279,7 +303,7 @@ function BackupRow({
       data-backup={b.id}
       data-busy={busy ? '' : undefined}
       aria-busy={busy || undefined}
-      lead={<span className="rl-id">{refText(b.memory.ref)}</span>}
+      lead={<Id m={b.memory} />}
       title={b.memory.content}
       sub={
         <>
@@ -292,7 +316,7 @@ function BackupRow({
           size="sm"
           disabled={busy}
           aria-disabled={down || undefined}
-          aria-label={`恢复 ${refText(b.memory.ref)}`}
+          aria-label={`恢复 ${labelOf(b.memory)}`}
           onClick={() => {
             if (!down) void restoreBackup(convId, b.id);
           }}
@@ -361,8 +385,10 @@ function Rows({
 }) {
   const editing = useMemory((s) => s.editing[convId]);
   const isMem = view === 'memories';
-  const ghosts = useGhosts(list.memories.map((m) => m.ref));
-  const slots = placeGhosts(list.memories, ghosts.ghosts);
+  // 往事排在最上面，同普通的一条一样可以删、留占位
+  const all = list.digest ? [list.digest, ...list.memories] : list.memories;
+  const ghosts = useGhosts(all.map((m) => m.ref));
+  const slots = placeGhosts(all, ghosts.ghosts);
   // 删掉的占位还在时不算空（它们收掉以后才出「尚无记忆」）
   const empty = isMem ? slots.length === 0 : !list.backups.length;
   // 切「记忆」「最近的改动」：列表回到顶上，不带着上一页的滚动位置
@@ -373,10 +399,16 @@ function Rows({
     const at = slots.findIndex((s) => s.kind === 'item' && s.item.ref === m.ref);
     const prev = slots[at - 1];
     const after = prev ? (prev.kind === 'item' ? prev.item.ref : prev.ghost.ref) : null;
-    ghosts.hold({ ref: m.ref, after, height: row.getBoundingClientRect().height, done: false });
+    ghosts.hold({
+      ref: m.ref,
+      ...(m.digest ? { digest: true as const } : {}),
+      after,
+      height: row.getBoundingClientRect().height,
+      done: false,
+    });
     // 删掉了：这一行换成占位，焦点放回列表；没删成：这一行还在，焦点放回按钮
     const btn = row.querySelector<HTMLElement>('[data-act="delete"]');
-    void removeMemory(convId, m.ref).then((gone) => {
+    void removeMemory(convId, m.ref, !!m.digest).then((gone) => {
       if (gone) ghosts.done(m.ref);
       else ghosts.drop(m.ref);
       requestAnimationFrame(() => (gone ? scroller.current : btn)?.focus({ preventScroll: true }));
@@ -409,7 +441,14 @@ function Rows({
             )}
           {!isMem &&
             list.backups.map((b) => (
-              <BackupRow key={b.id} convId={convId} b={b} memories={list.memories} down={down} />
+              <BackupRow
+                key={b.id}
+                convId={convId}
+                b={b}
+                memories={list.memories}
+                digest={list.digest}
+                down={down}
+              />
             ))}
         </RowList>
       )}
@@ -499,8 +538,11 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
   const [asking, setAsking] = useState(false);
   const scroller = useRef<HTMLDivElement | null>(null);
   const count = list?.memories.length ?? 0;
-  const lastCount = useRef(0);
-  if (asking) lastCount.current = count;
+  const hasDigest = !!list?.digest;
+  const merging = useMemory((s) => !!s.busy[opKey(convId, 'merge')]);
+  /* 确认框里的话按问的那一刻的样子写（框收起的动画里别跟着变） */
+  const lastAsk = useRef({ count: 0, digest: false });
+  if (asking) lastAsk.current = { count, digest: hasDigest };
   useEffect(() => watchMemories(convId), [convId]);
   /* 离开「最近的改动」（切回去、这一页关了）把没成功的恢复的原因清掉 */
   const backupIds = useRef<number[]>([]);
@@ -528,18 +570,31 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
         {ready && (
           <>
             <span className="rl-count">{countText(count, list.limits.perConversation)}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="rl-clear"
-              disabled={!count}
-              aria-disabled={down || undefined}
-              onClick={() => {
-                if (!down) setAsking(true);
-              }}
-            >
-              清空
-            </Button>
+            <div className="rl-top-acts">
+              {/* 合并中和连不上核心服务一样：样子同禁用、焦点留着、点了不起作用（原生 disabled 会让带着焦点的钮丢焦点） */}
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-disabled={down || merging || undefined}
+                aria-busy={merging || undefined}
+                onClick={() => {
+                  if (!down && !merging) void mergeNow(convId);
+                }}
+              >
+                {merging ? MERGING_LABEL : MERGE_LABEL}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!count && !hasDigest}
+                aria-disabled={down || undefined}
+                onClick={() => {
+                  if (!down) setAsking(true);
+                }}
+              >
+                清空
+              </Button>
+            </div>
           </>
         )}
       </div>
@@ -611,7 +666,7 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
           if (!o) setAsking(false);
         }}
         title={clearTitle}
-        description={clearDescription(lastCount.current)}
+        description={clearDescription(lastAsk.current.count, lastAsk.current.digest)}
         confirmLabel="清空"
         cancelLabel="返回"
         tone="danger"

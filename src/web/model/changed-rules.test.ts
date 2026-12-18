@@ -468,6 +468,24 @@ describe('切段时整理记忆（ADR-0026）：记忆那一组的设置项', ()
     const keys = changedRows(CHANGED_LAYOUT, items, [], names, ctx).map((x) => x.key);
     expect(keys.slice(0, 3)).toEqual(['LUOLI_MEMORY', 'LUOLI_MEMORY_CURATE', 'HOST']);
   });
+
+  it('定期合并久远的记忆：列在切段时整理记忆后面，「项」那一栏写「记忆 定期合并久远的记忆」，「回复」里没有这一项', () => {
+    const merge = item('LUOLI_MEMORY_MERGE', 'switch', false, 'file', {
+      source: 'default',
+      value: true,
+    });
+    const items = Object.fromEntries([memory, merge, curate].map((i) => [i.name, i]));
+    const r = changedRows(CHANGED_LAYOUT, items, [], names);
+    expect(r.map((x) => [x.key, x.group, x.label])).toEqual([
+      ['LUOLI_MEMORY', '工具与服务', '记忆'],
+      ['LUOLI_MEMORY_CURATE', '记忆', '切段时整理记忆'],
+      ['LUOLI_MEMORY_MERGE', '记忆', '定期合并久远的记忆'],
+    ]);
+    expect(r[2]).toMatchObject({ now: '关', to: '开（默认）', secret: false });
+    expect(restoredText(r[2])).toBe('已恢复：定期合并久远的记忆');
+    const reply = CHANGED_LAYOUT.find((g) => g.id === 'reply');
+    expect(reply?.fields.map((f) => f.name)).not.toContain('LUOLI_MEMORY_MERGE');
+  });
 });
 
 describe('图像描述生成：「工具与服务」里这一组的总开关，Files API 两项在「模型」里', () => {

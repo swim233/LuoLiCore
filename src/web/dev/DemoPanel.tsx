@@ -44,6 +44,7 @@ export function DemoPanel() {
   const settingsRead = useDevUi((s) => s.settingsRead);
   const settingsProbe = useDevUi((s) => s.settingsProbe);
   const memoryRead = useDevUi((s) => s.memoryRead);
+  const memoryMerge = useDevUi((s) => s.memoryMerge);
   const service = useDevUi((s) => s.service);
   const exaKey = useDevUi((s) => s.exaKey);
   const credProbe = useDevUi((s) => s.credProbe);
@@ -568,13 +569,44 @@ export function DemoPanel() {
                 下一次操作出错
               </button>
               <button
-                className="dbtn is-wide"
+                className="dbtn"
                 type="button"
                 data-act="memory-fill"
                 title="把当前会话的记忆加到满 100 条：新增框不能用，恢复、撤销会报已达上限"
               >
                 满 100 条
               </button>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="memory-merge"
+                title="模拟每天 04:00 的定时合并：对当前会话合并一次（等几秒；这几秒里点面板上的「立即合并」会回「正在合并，请稍后」）。种子里只有读书会、周末打球有可合并的，合并过一次就没有了，切一下数据档位重来"
+              >
+                定时合并一次
+              </button>
+            </div>
+            <div className="demo-row is-stack" style={{ marginTop: 6 }}>
+              <span>立即合并</span>
+              <Seg
+                id="demo-memory-merge"
+                value={memoryMerge}
+                items={[
+                  [
+                    'real',
+                    '真合并',
+                    '等 3 秒，照种子里的计划动记忆、写往事；没有可合并的回「无需合并」',
+                  ],
+                  ['nothing', '无需合并', '等 3 秒，回「无需合并」'],
+                  ['busy', '正在合并', '马上回 409：提示条写「正在合并，请稍后」'],
+                  ['fail', '失败', '等 3 秒，回 500：提示条写「合并失败」'],
+                  [
+                    'slow',
+                    '很慢',
+                    '照「合并」，但等 20 秒：换会话、关掉全屏再回来，按钮仍写「合并中…」',
+                  ],
+                ]}
+                onPick={(v) => devUi.set({ memoryMerge: v })}
+              />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>
               <span>读取记忆</span>

@@ -62,23 +62,24 @@ export const cacheRatio = (cacheRead: number, input: number) => (input > 0 ? cac
 export const failRatio = (failed: number, replies: number) =>
   failed + replies > 0 ? failed / (failed + replies) : 0;
 
-type PurposeKey = 'reply' | 'summary' | 'curate' | 'caption';
-/** 四种用途在界面上的叫法，按横条里的顺序 */
+type PurposeKey = 'reply' | 'summary' | 'curate' | 'caption' | 'merge';
+/** 五种用途在界面上的叫法，按横条里的顺序 */
 const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [
   ['reply', '回复'],
   ['summary', '摘要'],
   ['curate', '整理记忆'],
   ['caption', '描述图片'],
+  ['merge', '合并记忆'],
 ];
 interface PurposeRow {
   key: PurposeKey;
   label: string;
   input: number;
   output: number;
-  /** 占百分之几（一位小数）：四种各自的输入加输出占四种加起来的；四个加起来正好 100，今天没有调用时都是 0 */
+  /** 占百分之几（一位小数）：五种各自的输入加输出占五种加起来的；五个加起来正好 100，今天没有调用时都是 0 */
   share: number;
 }
-/** 「token 按用途」的四行：回复、摘要、整理记忆、描述图片；缺的用途（旧的核心服务没给的）按 0 算 */
+/** 「token 按用途」的五行：回复、摘要、整理记忆、描述图片、合并记忆；缺的用途（旧的核心服务没给的）按 0 算 */
 export function purposeRows(
   by: Partial<Record<PurposeKey, { inputTokens: number; outputTokens: number }>> | undefined,
 ): PurposeRow[] {

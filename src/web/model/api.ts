@@ -9,6 +9,7 @@ import type {
   MemoryClearResponse,
   MemoryDeleteResponse,
   MemoryErrorResponse,
+  MemoryMergeResponse,
   MemoryResponse,
   MemoryUndoResponse,
   MessagesResponse,
@@ -58,11 +59,11 @@ export interface Api {
   restorePrompt(id: string): Promise<PromptItem>;
   /** 取到了头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
   avatars(): Promise<AvatarsResponse>;
-  /** 一个会话的全部记忆、最近的留底、三个上限 */
+  /** 一个会话的全部记忆、往事、最近的留底、四个上限 */
   memories(convId: string): Promise<MemoriesResponse>;
   /** 新增一条（内容由核心服务整理）；出错带代号：empty、too-long、duplicate、full、no-conversation */
   addMemory(convId: string, content: string): Promise<MemoryResponse>;
-  /** 更新一条（ref 不带 #）；出错另有 missing */
+  /** 更新一条（ref 不带 #；往事的编号改的是往事，上限另算）；出错另有 missing */
   updateMemory(convId: string, ref: string, content: string): Promise<MemoryResponse>;
   /** 删除一条，返回撤销的凭据（60 秒内、只能用一次） */
   deleteMemory(convId: string, ref: string): Promise<MemoryDeleteResponse>;
@@ -72,6 +73,8 @@ export interface Api {
   undoMemories(convId: string, undo: string): Promise<MemoryUndoResponse>;
   /** 恢复一条留底：出错代号 backup-missing、memory-missing、ref-taken、full */
   restoreMemory(convId: string, backupId: number): Promise<MemoryResponse>;
+  /** 立即合并：等合并做完才回（可能一两分钟）；出错代号 merging（409，这个会话已经有一次在合并）、merge-failed（500） */
+  mergeMemories(convId: string): Promise<MemoryMergeResponse>;
 }
 
 /** 核心服务回 400 时带的原因：改设置、测试连接给的是 SettingProblemItem（有 name），保存提示词给的是 PromptProblem */
@@ -239,6 +242,12 @@ export const httpApi: Api = {
     }),
   restoreMemory: (convId, backupId) =>
     request(`/api/conversations/${seg(convId)}/memory-backups/${backupId}/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  mergeMemories: (convId) =>
+    request(`/api/conversations/${seg(convId)}/memories/merge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',

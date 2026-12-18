@@ -407,6 +407,20 @@ export const ACTIONS: Record<string, () => void> = {
     server.memoryMock.fill(memoryConv());
     toast('已加到满 100 条');
   },
+  /* 定时合并（04:00 那次）：对当前会话合并一次，不经面板；等几秒（期间面板的「立即合并」回「正在合并」），做完报结果 */
+  'memory-merge'() {
+    const id = memoryConv();
+    toast('开始合并，几秒后出结果');
+    server.memoryMock.merge(id).then(
+      (r) =>
+        toast(
+          r.result === 'merged'
+            ? `定时合并完成：往事${r.digest ? '已' : '未'}更新，更新 ${r.updated} 条、删除 ${r.deleted} 条`
+            : '定时合并：无需合并',
+        ),
+      (e: unknown) => toast(`定时合并没做成：${e instanceof Error ? e.message : String(e)}`),
+    );
+  },
   'conv-add'() {
     if (!needOnline()) return;
     const n = randi(1, 2);

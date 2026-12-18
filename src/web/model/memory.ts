@@ -1,5 +1,10 @@
 import { createStore, useStore } from '@luoli/ui/store';
-import type { MemoriesResponse, Memory, MemoryBackup } from '../../server/types';
+import type {
+  MemoriesResponse,
+  Memory,
+  MemoryBackup,
+  MemoryMergeResponse,
+} from '../../server/types';
 import { ApiError } from './api';
 import { link } from './link';
 import {
@@ -7,6 +12,7 @@ import {
   checkMemory,
   checkText,
   failedText,
+  maxCharsOf,
   problemText,
   sameContent,
 } from './memory-rules';
@@ -17,7 +23,10 @@ import { applyMemoryCount, boundApi } from './sync';
 /* 记忆的数据层（ADR-0019）：每个会话的记忆列表、最近的留底、三个上限，和面板上的操作与草稿。
    - 条数来自会话行（sync.ts 的 applyMemoryCount：SSE 的 memory 事件只改条数）；列表只在弹出框开着时取：
      打开时取一次（watchMemories），开着的时候这个会话来了 memory 事件就重新取，重连以后开着的重新取；关着时来的事件只标「过期」，下次打开重新取；
-   - 操作（新增、更新、删除、清空、撤销、恢复）各调一个接口，等接口回来再改列表（不先改再回滚）；进行中的那一条有「处理中」的样子（busy），同一条不重复发；
+   - 往事（合并成的较早事件的概要，每个会话至多一条）单独放在列表的 digest 里，不混进 memories（条数、上限、新增都不含它）；
+     修改、删除它和普通的一样，用它的编号，只是字数上限另算；清空连它一起清，撤销、恢复时放回它；
+   - 操作（新增、更新、删除、清空、撤销、恢复、立即合并）各调一个接口，等接口回来再改列表（不先改再回滚）；进行中的那一条有「处理中」的样子（busy），同一条不重复发；
+     立即合并按会话记 busy（页面关了再开还在），做完的结果由提示条说，列表靠 memory 事件刷新、不自己再取；
      出错时接口给的是代号加一句话，换成面板自己的字（memory-rules.ts 的 problemText）；
    - 草稿：新增框里打了一半的字、正在修改的那一条和它的草稿，按会话留在这个 store 里：弹出框关了再开还在，刷新就没了，不进浏览器的存储；
    - 这里不碰界面（提示条在 widgets/sessions/memory-actions.ts）。接口来自 boundApi()：正式构建连真的接口，开发模式是模拟的服务。 */
@@ -26,8 +35,10 @@ export interface MemoryList {
   /** loading：第一次的还没回来（或过期了要重新取）；ready；error：没取到（还没有取到过） */
   load: 'loading' | 'ready' | 'error';
   error: string;
-  /** 全部记忆，按新增的先后 */
+  /** 全部普通记忆，按新增的先后（不含往事） */
   memories: Memory[];
+  /** 往事；没有时是 undefined */
+  digest: Memory | undefined;
   /** 最近的留底，由新到旧 */
   backups: MemoryBackup[];
   limits: MemoryLimits;
@@ -73,6 +84,7 @@ const emptyList = (): MemoryList => ({
   load: 'loading',
   error: '',
   memories: [],
+  digest: undefined,
   backups: [],
   limits: DEFAULT_LIMITS,
   stale: false,
@@ -97,10 +109,10 @@ const fetching = new Map<string, { again: boolean }>();
 /** 弹出框开着的会话（数：窗口里和全屏里可能各开一个） */
 const watching = new Map<string, number>();
 
-/** 取回来的列表放进去；正在修改的那一条已经不在了（洛璃删了）时，修改和它的草稿一起去掉 */
+/** 取回来的列表放进去；正在修改的那一条（含往事）已经不在了（洛璃删了、合并了）时，修改和它的草稿一起去掉 */
 function applyList(convId: string, res: MemoriesResponse) {
   memory.set((s) => {
-    const refs = new Set(res.memories.map((m) => m.ref));
+    const refs = new Set([...res.memories, ...(res.digest ? [res.digest] : [])].map((m) => m.ref));
     const next: Partial<MemoryState> = {
       lists: {
         ...s.lists,
@@ -108,8 +120,10 @@ function applyList(convId: string, res: MemoriesResponse) {
           load: 'ready',
           error: '',
           memories: res.memories,
+          digest: res.digest,
           backups: res.backups,
-          limits: res.limits,
+          // 旧的核心服务没给的上限（往事的字数）按默认的算
+          limits: { ...DEFAULT_LIMITS, ...res.limits },
           stale: false,
         },
       },
@@ -240,6 +254,7 @@ async function run<T>(
   target: string | number,
   call: () => Promise<T>,
   record = true,
+  limits: MemoryLimits = limitsOf(convId),
 ): Promise<OpResult<T> | undefined> {
   const key = opKey(convId, op, target);
   const s = memory.get();
@@ -256,7 +271,7 @@ async function run<T>(
     memory.set((cur) => ({ busy: without(cur.busy, key) }));
     return { ok: true, value };
   } catch (e) {
-    const message = failureText(op, e, limitsOf(convId));
+    const message = failureText(op, e, limits);
     memory.set((cur) => ({
       busy: without(cur.busy, key),
       ...(record ? { errors: { ...cur.errors, [key]: message } } : {}),
@@ -290,6 +305,16 @@ const upsertAll = (list: readonly Memory[], put: readonly Memory[]): Memory[] =>
     : [...merged].sort(byCreated);
 };
 
+/** 把放回来、换回来的几条放进列表：往事（digest）放回往事的位置，别的照 upsertAll 并进普通记忆 */
+function putInto(l: MemoryList, put: readonly Memory[]): Partial<MemoryList> {
+  const back = put.find((m) => m.digest);
+  const rest = put.filter((m) => !m.digest);
+  return {
+    ...(rest.length ? { memories: upsertAll(l.memories, rest) } : {}),
+    ...(back ? { digest: back } : {}),
+  };
+}
+
 /** 新增：自己先查（空的、太长），不过不送；成功后列表加上这一条、输入框的草稿清掉 */
 export async function addMemory(
   convId: string,
@@ -307,32 +332,48 @@ export async function addMemory(
   return { ok: true, value: added };
 }
 
-/** 更新：内容没变（整理以后）等于放弃，不送；自己先查；成功后这一条换成新的，修改和它的草稿去掉 */
+/**
+ * 更新：内容没变（整理以后）等于放弃，不送；自己先查（往事的上限另算）；成功后这一条换成新的，修改和它的草稿去掉
+ */
 export async function updateMemory(
   convId: string,
   ref: string,
   text: string,
 ): Promise<OpResult<Memory | null> | undefined> {
   const list = memory.get().lists[convId];
-  const current = list?.memories.find((m) => m.ref === ref);
+  const current =
+    list?.digest?.ref === ref ? list.digest : list?.memories.find((m) => m.ref === ref);
   if (!current) return undefined;
   if (sameContent(text, current)) {
     stopEdit(convId, ref, true);
     return { ok: true, value: null };
   }
   const limits = limitsOf(convId);
-  const bad = checkMemory(text, limits.maxChars);
-  if (bad) return refuse(convId, 'update', ref, checkText(bad, limits.maxChars));
-  const res = await run(convId, 'update', ref, () => boundApi().updateMemory(convId, ref, text));
+  const max = maxCharsOf(current, limits);
+  const bad = checkMemory(text, max);
+  if (bad) return refuse(convId, 'update', ref, checkText(bad, max));
+  // 报错里的「超过 N 字」也按这一条的上限写
+  const res = await run(
+    convId,
+    'update',
+    ref,
+    () => boundApi().updateMemory(convId, ref, text),
+    true,
+    { ...limits, maxChars: max },
+  );
   if (!res) return undefined;
   if (!res.ok) return res;
   const updated = res.value.memory;
-  landed(convId, (l) => ({ memories: l.memories.map((m) => (m.ref === ref ? updated : m)) }));
+  landed(convId, (l) =>
+    current.digest
+      ? { digest: updated }
+      : { memories: l.memories.map((m) => (m.ref === ref ? updated : m)) },
+  );
   stopEdit(convId, ref, true);
   return { ok: true, value: updated };
 }
 
-/** 删除：成功后这一条从列表里去掉，返回撤销的凭据（提示条的「撤销」用） */
+/** 删除：成功后这一条（含往事）从列表里去掉，返回撤销的凭据（提示条的「撤销」用） */
 export async function deleteMemory(
   convId: string,
   ref: string,
@@ -340,28 +381,41 @@ export async function deleteMemory(
   const res = await run(convId, 'delete', ref, () => boundApi().deleteMemory(convId, ref));
   if (!res) return undefined;
   if (!res.ok) return res;
-  landed(convId, (l) => ({ memories: l.memories.filter((m) => m.ref !== ref) }));
+  landed(convId, (l) =>
+    l.digest?.ref === ref
+      ? { digest: undefined }
+      : { memories: l.memories.filter((m) => m.ref !== ref) },
+  );
   stopEdit(convId, ref, true);
   return { ok: true, value: { undo: res.value.undo } };
 }
 
-/** 清空：成功后列表清空，返回删了几条和撤销的凭据（一条都没删时没有） */
+/**
+ * 清空（连往事一起）：成功后列表清空，返回删了几条普通记忆、往事有没有一起清、撤销的凭据（什么都没删时没有）
+ */
 export async function clearMemories(
   convId: string,
-): Promise<OpResult<{ count: number; undo?: string }> | undefined> {
+): Promise<OpResult<{ count: number; digest: boolean; undo?: string }> | undefined> {
   const res = await run(convId, 'clear', '', () => boundApi().clearMemories(convId), false);
   if (!res) return undefined;
   if (!res.ok) return res;
-  landed(convId, () => ({ memories: [] }));
+  landed(convId, () => ({ memories: [], digest: undefined }));
   memory.set((s) => ({
     editing: without(s.editing, convId),
     editDrafts: without(s.editDrafts, convId),
   }));
   const { deleted, undo } = res.value;
-  return { ok: true, value: { count: deleted.length, ...(undo ? { undo } : {}) } };
+  return {
+    ok: true,
+    value: {
+      count: deleted.filter((m) => !m.digest).length,
+      digest: deleted.some((m) => m.digest),
+      ...(undo ? { undo } : {}),
+    },
+  };
 }
 
-/** 撤销删除、清空：成功后放回来的几条并进列表 */
+/** 撤销删除、清空：成功后放回来的几条并进列表（往事放回往事） */
 export async function undoMemories(
   convId: string,
   undo: string,
@@ -370,11 +424,11 @@ export async function undoMemories(
   if (!res) return undefined;
   if (!res.ok) return res;
   const put = res.value.memories;
-  landed(convId, (l) => ({ memories: upsertAll(l.memories, put) }));
+  landed(convId, (l) => putInto(l, put));
   return { ok: true, value: put };
 }
 
-/** 恢复一条留底：成功后这一条留底消失，那条记忆放回（删除的）或换回更新前的内容（更新的） */
+/** 恢复一条留底：成功后这一条留底消失，那条记忆放回（删除的）或换回更新前的内容（更新的）；往事的留底恢复的是往事 */
 export async function restoreMemory(
   convId: string,
   backupId: number,
@@ -386,10 +440,20 @@ export async function restoreMemory(
   if (!res.ok) return res;
   const back = res.value.memory;
   landed(convId, (l) => ({
-    memories: upsertAll(l.memories, [back]),
+    ...putInto(l, [back]),
     backups: l.backups.filter((b) => b.id !== backupId),
   }));
   return { ok: true, value: back };
+}
+
+/**
+ * 立即合并：按会话记「处理中」（merge 这一项），等接口回来（可能一两分钟）；结果交给调用的人说（提示条）。
+ * 合并改了记忆以后列表靠 memory 事件刷新，这里不动列表。已经在合并时什么都不做（undefined）；连不上核心服务时不发、报「没响应」
+ */
+export async function mergeMemories(
+  convId: string,
+): Promise<OpResult<MemoryMergeResponse> | undefined> {
+  return run(convId, 'merge', '', () => boundApi().mergeMemories(convId), false);
 }
 
 /* ---------- 草稿 ---------- */

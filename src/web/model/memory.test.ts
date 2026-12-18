@@ -11,6 +11,7 @@ import {
   deleteMemory,
   failureText,
   memory,
+  mergeMemories,
   opKey,
   resetMemory,
   resyncMemories,
@@ -40,6 +41,9 @@ const mem = (ref: string, content: string, more: Partial<Memory> = {}): Memory =
   updatedBy: 'assistant',
   ...more,
 });
+/** 往事：编号、内容、是谁写的都和平时的记忆一样，多一个 digest 标记 */
+const past = (content: string, more: Partial<Memory> = {}): Memory =>
+  mem('d1', content, { createdBy: 'merge', updatedBy: 'merge', digest: true, ...more });
 const backup = (id: number, kind: 'delete' | 'update', m: Memory): MemoryBackup => ({
   id,
   kind,
@@ -47,8 +51,13 @@ const backup = (id: number, kind: 'delete' | 'update', m: Memory): MemoryBackup 
   changedBy: 'assistant',
   memory: m,
 });
-const listOf = (memories: Memory[], backups: MemoryBackup[] = []): MemoriesResponse => ({
+const listOf = (
+  memories: Memory[],
+  backups: MemoryBackup[] = [],
+  digest?: Memory,
+): MemoriesResponse => ({
   memories,
+  ...(digest ? { digest } : {}),
   backups,
   limits: { perConversation: 3, maxChars: 20, digestMaxChars: 100, backupDays: 30 },
 });
@@ -72,6 +81,7 @@ const api = {
   clearMemories: ask('clear'),
   undoMemories: ask('undo'),
   restoreMemory: ask('restore'),
+  mergeMemories: ask('merge'),
 } as unknown as Api;
 /** 取走最早一个还没回的某种调用 */
 const take = (name: string) => {
@@ -106,9 +116,9 @@ beforeEach(() => {
 });
 
 /** 打开弹出框、把列表取回来 */
-async function open(memories: Memory[], backups: MemoryBackup[] = [], id = 'c1') {
+async function open(memories: Memory[], backups: MemoryBackup[] = [], digest?: Memory, id = 'c1') {
   const off = watchMemories(id);
-  take('memories').ok(listOf(memories, backups));
+  take('memories').ok(listOf(memories, backups, digest));
   await tick();
   return off;
 }
@@ -193,7 +203,7 @@ describe('取列表', () => {
 
   it('重连以后：开着的重新取，关着的标过期', async () => {
     await open([mem('a1', '甲')]);
-    const off2 = await open([mem('b1', '乙')], [], 'c2');
+    const off2 = await open([mem('b1', '乙')], [], undefined, 'c2');
     off2();
     resyncMemories();
     expect(calls.map((c) => c.name)).toEqual(['memories']);
@@ -392,12 +402,12 @@ describe('删除、清空、撤销', () => {
     startEdit('c1', 'a1', '甲');
     const p = clearMemories('c1');
     take('clear').ok({ deleted: [mem('a1', '甲'), mem('a2', '乙')], undo: 'tok2' });
-    expect(await p).toEqual({ ok: true, value: { count: 2, undo: 'tok2' } });
+    expect(await p).toEqual({ ok: true, value: { count: 2, digest: false, undo: 'tok2' } });
     expect(list().memories).toEqual([]);
     expect(memory.get().editing.c1).toBeUndefined();
     const q = clearMemories('c1');
     take('clear').ok({ deleted: [] });
-    expect(await q).toEqual({ ok: true, value: { count: 0 } });
+    expect(await q).toEqual({ ok: true, value: { count: 0, digest: false } });
   });
 
   it('撤销：放回来的几条按新增的先后并进列表；凭据失效、编号被占、已满各有说法，不记在行上', async () => {
@@ -477,5 +487,200 @@ describe('出错的字', () => {
     ).toBe('新来的原因');
     expect(failureText('add', new ApiError('请求体过大', 413), DEFAULT_LIMITS)).toBe('请求体过大');
     expect(failureText('delete', new Error('boom'), DEFAULT_LIMITS)).toBe('未删除：核心服务未响应');
+  });
+});
+
+describe('往事', () => {
+  it('取列表：往事单独放，不混进普通的记忆；字数上限用接口给的；没有往事时是没有', async () => {
+    await open([mem('a1', '甲')], [], past('十一月：聚会了两次'));
+    expect(list().digest).toEqual(past('十一月：聚会了两次'));
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
+    expect(list().limits.digestMaxChars).toBe(100);
+    applyMemoryEvent('c1', 1);
+    take('memories').ok(listOf([mem('a1', '甲')]));
+    await tick();
+    expect(list().digest).toBeUndefined();
+  });
+
+  it('核心服务没给往事的字数上限（旧的）：按默认的 1000 字算', async () => {
+    watchMemories('c1');
+    take('memories').ok({
+      memories: [],
+      backups: [],
+      limits: { perConversation: 3, maxChars: 20, backupDays: 30 },
+    } as unknown as MemoriesResponse);
+    await tick();
+    expect(list().limits.digestMaxChars).toBe(1000);
+  });
+
+  it('取回来时正在修改的往事已经不在了（被删了）：修改和草稿一起去掉', async () => {
+    await open([mem('a1', '甲')], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    setEditDraft('c1', 'd1', '旧改');
+    applyMemoryEvent('c1', 1);
+    take('memories').ok(listOf([mem('a1', '甲')]));
+    await tick();
+    expect(memory.get().editing.c1).toBeUndefined();
+    expect(memory.get().editDrafts.c1).toEqual({});
+  });
+
+  it('修改往事：上限是往事的（普通的 20 字，往事 100 字），不送出超过的；成功后换掉往事，不动普通的记忆', async () => {
+    await open([mem('a1', '甲')], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    expect(await updateMemory('c1', 'd1', '字'.repeat(101))).toEqual({
+      ok: false,
+      message: '记忆内容超过 100 字',
+    });
+    expect(calls).toEqual([]);
+    const p = updateMemory('c1', 'd1', '字'.repeat(50));
+    const call = take('update');
+    expect(call.args).toEqual(['c1', 'd1', '字'.repeat(50)]);
+    call.ok({ memory: past('字'.repeat(50), { updatedBy: 'panel' }) });
+    await p;
+    expect(list().digest).toMatchObject({ content: '字'.repeat(50), updatedBy: 'panel' });
+    expect(list().memories.map((m) => m.content)).toEqual(['甲']);
+    expect(memory.get().editing.c1).toBeUndefined();
+  });
+
+  it('修改往事：内容没变等于放弃，不发请求；核心服务说超过上限时写的也是往事的数', async () => {
+    await open([], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    expect(await updateMemory('c1', 'd1', ' 旧 ')).toEqual({ ok: true, value: null });
+    expect(calls).toEqual([]);
+    startEdit('c1', 'd1', '旧');
+    const p = updateMemory('c1', 'd1', '新');
+    take('update').fail(new ApiError('x', 400, undefined, { code: 'too-long', chars: 120 }));
+    expect(await p).toEqual({ ok: false, message: '记忆内容超过 100 字' });
+  });
+
+  it('删除往事：成功后往事去掉、普通的记忆不动，给撤销的凭据', async () => {
+    await open([mem('a1', '甲')], [], past('旧'));
+    const p = deleteMemory('c1', 'd1');
+    expect(list().digest).toBeDefined();
+    take('delete').ok({ deleted: past('旧'), undo: 'tok9' });
+    expect(await p).toEqual({ ok: true, value: { undo: 'tok9' } });
+    expect(list().digest).toBeUndefined();
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
+  });
+
+  it('清空连往事一起清：条数只数普通的，往事清了写在 digest 里；只有往事时条数是 0', async () => {
+    await open([mem('a1', '甲'), mem('a2', '乙')], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    const p = clearMemories('c1');
+    take('clear').ok({
+      deleted: [mem('a1', '甲'), mem('a2', '乙'), past('旧')],
+      undo: 'tok3',
+    });
+    expect(await p).toEqual({ ok: true, value: { count: 2, digest: true, undo: 'tok3' } });
+    expect(list().memories).toEqual([]);
+    expect(list().digest).toBeUndefined();
+    expect(memory.get().editing.c1).toBeUndefined();
+
+    // 撤销以后只剩往事（落地以后悄悄对的那一次取回来）
+    take('memories').ok(listOf([], [], past('旧')));
+    await tick();
+    const q = clearMemories('c1');
+    take('clear').ok({ deleted: [past('旧')], undo: 'tok4' });
+    expect(await q).toEqual({ ok: true, value: { count: 0, digest: true, undo: 'tok4' } });
+  });
+
+  it('撤销：放回来的往事放回 digest，普通的并进列表', async () => {
+    await open([mem('a2', '乙', { createdAt: '2026-11-21T06:00:00.000Z' })]);
+    const p = undoMemories('c1', 'tok');
+    take('undo').ok({ memories: [mem('a1', '甲'), past('旧')] });
+    await p;
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1', 'a2']);
+    expect(list().digest).toEqual(past('旧'));
+  });
+
+  it('恢复往事的留底：删除的放回往事，更新的换回更新前的内容；留底消失，不动普通的记忆', async () => {
+    const was = past('旧版', { updatedAt: '2026-12-01T20:00:00.000Z' });
+    await open(
+      [mem('a1', '甲')],
+      [backup(7, 'update', was), backup(6, 'delete', past('删前'))],
+      past('新版'),
+    );
+    const p = restoreMemory('c1', 7);
+    take('restore').ok({ memory: was });
+    await p;
+    expect(list().digest).toEqual(was);
+    expect(list().backups.map((b) => b.id)).toEqual([6]);
+    expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
+
+    applyMemoryEvent('c1', 1);
+    take('memories').ok(listOf([mem('a1', '甲')], [backup(6, 'delete', past('删前'))]));
+    await tick();
+    expect(list().digest).toBeUndefined();
+    const q = restoreMemory('c1', 6);
+    take('restore').ok({ memory: past('删前') });
+    await q;
+    expect(list().digest).toEqual(past('删前'));
+  });
+});
+
+describe('立即合并', () => {
+  it('做的时候这个会话是 busy（按会话记，别的会话不受影响），回来以后结果原样交给调用的人；不自己取列表', async () => {
+    await open([mem('a1', '甲')]);
+    const p = mergeMemories('c1');
+    expect(memory.get().busy[opKey('c1', 'merge')]).toBe(true);
+    expect(memory.get().busy[opKey('c2', 'merge')]).toBeUndefined();
+    const call = take('merge');
+    expect(call.args).toEqual(['c1']);
+    call.ok({ result: 'merged', digest: true, updated: 2, deleted: 5 });
+    expect(await p).toEqual({
+      ok: true,
+      value: { result: 'merged', digest: true, updated: 2, deleted: 5 },
+    });
+    expect(memory.get().busy).toEqual({});
+    // 列表靠 memory 事件刷新，不自己再取
+    expect(calls).toEqual([]);
+  });
+
+  it('已经在合并时不重复发；做完以后又能点', async () => {
+    await open([]);
+    const p = mergeMemories('c1');
+    expect(await mergeMemories('c1')).toBeUndefined();
+    take('merge').ok({ result: 'nothing', reason: 'no-candidates' });
+    expect(await p).toEqual({ ok: true, value: { result: 'nothing', reason: 'no-candidates' } });
+    const q = mergeMemories('c1');
+    take('merge').ok({ result: 'nothing', reason: 'declined' });
+    await q;
+    expect(calls).toEqual([]);
+  });
+
+  it('合并着的时候这个会话的列表照常能改：别的操作不受 busy 影响', async () => {
+    await open([mem('a1', '甲')]);
+    const p = mergeMemories('c1');
+    const q = deleteMemory('c1', 'a1');
+    take('delete').ok({ deleted: mem('a1', '甲'), undo: 'tok' });
+    await q;
+    expect(list().memories).toEqual([]);
+    take('merge').ok({ result: 'nothing', reason: 'unchanged' });
+    await p;
+  });
+
+  it('出错：正在合并（409）、合并失败（500）、连不上；不记在哪一行上；busy 去掉', async () => {
+    await open([]);
+    const cases: Array<[ApiError, string]> = [
+      [new ApiError('正在合并，请稍后', 409, undefined, { code: 'merging' }), '正在合并，请稍后'],
+      [new ApiError('合并失败', 500, undefined, { code: 'merge-failed' }), '合并失败'],
+      [new ApiError('与核心服务的连接中断', 0), '未合并：核心服务未响应'],
+      [new ApiError('内部错误', 500), '未合并：核心服务未响应'],
+    ];
+    for (const [err, text] of cases) {
+      const p = mergeMemories('c1');
+      take('merge').fail(err);
+      expect(await p).toEqual({ ok: false, message: text });
+      expect(memory.get().busy).toEqual({});
+    }
+    expect(memory.get().errors).toEqual({});
+  });
+
+  it('核心服务连接中断时不发，报没响应', async () => {
+    await open([]);
+    link.set({ phase: 'down' });
+    expect(await mergeMemories('c1')).toEqual({ ok: false, message: '未合并：核心服务未响应' });
+    expect(calls).toEqual([]);
+    expect(memory.get().busy).toEqual({});
   });
 });
