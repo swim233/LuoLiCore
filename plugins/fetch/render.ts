@@ -3,9 +3,11 @@ import type { Readable, Writable } from 'node:stream';
 import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { FetchError } from '@luoli/plugin-api';
+import { seccompProgramFor } from './seccomp.js';
 
 // 浏览器渲染（ADR-0025）：用本机的 obscura 打开网页、执行页面的脚本，取渲染后的 HTML。每次起一个
-// `obscura fetch` 进程，关在 bwrap 里（系统目录只读、自己的临时目录、看不到家目录、清掉环境变量）。沙箱有自己的
+// `obscura fetch` 进程，关在 bwrap 里（系统目录只读、自己的临时目录、看不到家目录、清掉环境变量），装上 seccomp
+// 规则挡住再建用户命名空间（ADR-0034，见 seccomp.ts；只有 x86_64、ARM64 有规则，别的架构上不渲染）。沙箱有自己的
 // 网络，经 slirp4netns 出网：连不到主机的回环地址（核心服务的端口）和主机的抽象 Unix 套接字。
 // 插件第一次安装时（模块里只查一次，ADR-0030）在 PATH 里找 obscura、bwrap、slirp4netns，把整条路跑一遍（bwrap
 // 起沙箱、slirp4netns 接上网络、沙箱里跑 `obscura --version`），能用才渲染。进程的运行方式（Sandbox）能替换：测试里不经 bwrap 和
@@ -54,10 +56,13 @@ export type Sandbox = (obscuraArgs: readonly string[]) => Launch;
  *   给了 data 时 5 号读 data（--ro-bind-data 5 …）
  * - helper：3 号在网络准备好时写一个字节（slirp4netns 的 --ready-fd 3）；4 号被关上时退出（--exit-fd 4，
  *   核心服务被 kill -9 时它也跟着退出）
+ * 给了 seccomp 时（和 network 无关），这个进程从 6 号读到它（bwrap 的 --seccomp 6）
  */
 export type Launch = {
   file: string;
   args: string[];
+  /** 编好的 seccomp 规则（见 seccomp.ts），从 6 号文件描述符给 */
+  seccomp?: Uint8Array;
   network?: {
     data?: string;
     /** 给沙箱接网络的程序；childPid 是沙箱里第一个进程在核心服务这边的 pid */
@@ -247,24 +252,22 @@ export function runProcess(
       reject(aborted(signal));
       return;
     }
-    const { network } = command;
-    const child = spawn(command.file, command.args, {
-      stdio: network
-        ? [
-            'ignore',
-            'pipe',
-            'ignore',
-            'pipe',
-            'pipe',
-            network.data !== undefined ? 'pipe' : 'ignore',
-          ]
-        : ['ignore', 'pipe', 'ignore'],
-      detached: true,
-    });
-    // 沙箱写 child-pid 的、等放行的、读 data 的（没有 network 时都没有）
+    const { network, seccomp } = command;
+    const stdio: Array<'ignore' | 'pipe'> = ['ignore', 'pipe', 'ignore'];
+    if (network || seccomp) {
+      stdio.push(
+        network ? 'pipe' : 'ignore',
+        network ? 'pipe' : 'ignore',
+        network?.data !== undefined ? 'pipe' : 'ignore',
+      );
+    }
+    if (seccomp) stdio.push('pipe');
+    const child = spawn(command.file, command.args, { stdio, detached: true });
+    // 沙箱写 child-pid 的、等放行的、读 data 的（没有 network 时都没有）、读 seccomp 规则的
     const info = child.stdio[3] as Readable | null | undefined;
     const block = child.stdio[4] as Writable | null | undefined;
     const data = (child.stdio as unknown[])[5] as Writable | null | undefined;
+    const filter = (child.stdio as unknown[])[6] as Writable | null | undefined;
     let helper: ChildProcess | undefined;
     let helperClosed = false;
     // starting：等沙箱报 child-pid；network：等 helper 接好网络；running：沙箱放行以后
@@ -278,7 +281,8 @@ export function runProcess(
     let fallback: NodeJS.Timeout | undefined;
 
     // 对方先关了、先死了时写、读会出错：只等进程的结果，这些错误不管
-    for (const stream of [info, block, data]) stream?.on('error', () => {});
+    for (const stream of [info, block, data, filter]) stream?.on('error', () => {});
+    if (filter && seccomp) filter.end(seccomp);
 
     const finish = (outcome: RunResult | Error) => {
       if (settled) return;
@@ -286,7 +290,7 @@ export function runProcess(
       clearTimeout(timer);
       clearTimeout(fallback);
       signal.removeEventListener('abort', onAbort);
-      for (const stream of [info, block, data]) stream?.destroy();
+      for (const stream of [info, block, data, filter]) stream?.destroy();
       if (outcome instanceof Error) reject(outcome);
       else resolve(outcome);
     };
@@ -411,13 +415,19 @@ function aborted(signal: AbortSignal): FetchError {
 
 /** 启动时查不到的原因（照这个先后查） */
 export type UnavailableReason =
-  'no-obscura' | 'no-bwrap' | 'no-slirp4netns' | 'cannot-network' | 'cannot-run';
+  | 'unsupported-arch'
+  | 'no-obscura'
+  | 'no-bwrap'
+  | 'no-slirp4netns'
+  | 'cannot-network'
+  | 'cannot-run';
 
 /**
  * 面板上「浏览器渲染」开关下面的状态、启动时提示里的原因（.grill/obscura/final.md 的原文；slirp4netns 的两句见
- * .handoff/obscura/step-2/spec-b.md）
+ * .handoff/obscura/step-2/spec-b.md；架构那一句在 .grill/phase-9/final.md）
  */
 export const unavailableTexts: Record<UnavailableReason, string> = {
+  'unsupported-arch': '沙箱仅支持 x86_64 和 ARM64',
   'no-obscura': '未找到 obscura',
   'no-bwrap': '未找到 bwrap',
   'no-slirp4netns': '未找到 slirp4netns',
@@ -438,14 +448,16 @@ export type Programs = { obscura: string; bwrap: string; slirp4netns: string };
 const defaultVersionTimeoutMs = 5_000;
 
 /**
- * 启动时查一次：在 PATH 里依次找 obscura、bwrap、slirp4netns，都在时照运行方式（默认 bwrapSandbox）把整条路跑一遍：
+ * 启动时查一次：先看本机的架构有没有 seccomp 规则（没有时 unsupported-arch，不渲染：沙箱少了这一道不用），再在 PATH
+ * 里依次找 obscura、bwrap、slirp4netns，都在时照运行方式（默认 bwrapSandbox，带上规则）把整条路跑一遍：
  * 起沙箱、接网络、沙箱里跑 `obscura --version`。网络没接上是 cannot-network；输出的第一行是 `obscura <版本>`
- * 才算能用，否则是 cannot-run。sandbox 能换（测试里不经 bwrap 和 slirp4netns）
+ * 才算能用，否则是 cannot-run（规则让 obscura 起不来时也是）。sandbox 能换（测试里不经 bwrap 和 slirp4netns）
  */
 export async function checkRenderer({
   path,
   timeZone,
   signal,
+  arch = process.arch,
   sandbox = (programs) => bwrapSandbox({ ...programs, timeZone }),
   versionTimeoutMs = defaultVersionTimeoutMs,
 }: {
@@ -454,10 +466,13 @@ export async function checkRenderer({
   /** 页面脚本的时区（IANA 名字）；没有时不设 */
   timeZone?: string;
   signal: AbortSignal;
+  /** 本机的架构（process.arch 的叫法）；测试里换 */
+  arch?: string;
   sandbox?: (programs: Programs) => Sandbox;
   /** 跑 `obscura --version` 最多等多久，默认 5 秒 */
   versionTimeoutMs?: number;
 }): Promise<RendererCheck> {
+  if (!seccompProgramFor(arch)) return { ok: false, reason: 'unsupported-arch' };
   const obscura = findProgram('obscura', path);
   if (!obscura) return { ok: false, reason: 'no-obscura' };
   const bwrap = findProgram('bwrap', path);
@@ -531,6 +546,7 @@ const rootDirs = ['/bin', '/sbin', '/lib', '/lib64', '/lib32'];
 /**
  * 关进 bwrap 运行 obscura：/usr 只读，根下的几个链接照原样，/etc 只挂上面那几个、resolv.conf 另写；自己的 /tmp、
  * 空的 /home，新的 /proc、/dev；命名空间都不共享（网络也是，沙箱里只有经 slirp4netns 出去的 tap0）；
+ * 装上 seccomp 规则（6 号文件描述符给，bwrap 在运行 obscura 之前装上，只管沙箱里的进程）；
  * bwrap 的父进程（核心服务）死了它跟着死；新的会话（页面拿不到终端）；环境变量清空，只设 PATH、HOME（临时目录）、
  * TZ（核心服务的时区）。obscura 不在 /usr 下时把它这一个文件只读挂进去。
  * 沙箱里的用户是 0（--uid 0 --gid 0，没有任何能力）：这样 bwrap 只建一层用户命名空间，slirp4netns 照
@@ -542,7 +558,12 @@ export function bwrapSandbox({
   obscura,
   slirp4netns,
   timeZone,
-}: Programs & { timeZone?: string }): Sandbox {
+  seccomp = hostSeccomp(),
+}: Programs & {
+  timeZone?: string;
+  /** 编好的 seccomp 规则；默认是本机架构的（没有规则的架构上抛错：不建少了这一道的沙箱） */
+  seccomp?: Uint8Array;
+}): Sandbox {
   const fixed = ['--ro-bind', '/usr', '/usr'];
   for (const dir of rootDirs) {
     try {
@@ -571,6 +592,8 @@ export function bwrapSandbox({
     '4',
     '--die-with-parent',
     '--new-session',
+    '--seccomp',
+    '6',
     '--clearenv',
     '--setenv',
     'PATH',
@@ -585,6 +608,7 @@ export function bwrapSandbox({
   return (obscuraArgs) => ({
     file: bwrap,
     args: [...fixed, ...obscuraArgs],
+    seccomp,
     network: {
       data: resolvConf,
       helper: (pid) => ({
@@ -605,6 +629,13 @@ export function bwrapSandbox({
   });
 }
 
+/** 本机架构的 seccomp 规则；没有规则的架构上抛错（启动时的检查先看架构，到不了这里） */
+function hostSeccomp(): Uint8Array {
+  const program = seccompProgramFor();
+  if (!program) throw new Error(`没有 ${process.arch} 的 seccomp 规则`);
+  return program;
+}
+
 /** 浏览器渲染查下来的结果：能用时有渲染器；status 是「浏览器渲染」那一项的状态，不能用时另带一句提示 */
 export type RenderingCheck = { renderer?: Renderer; status: string; notice?: string };
 
@@ -618,11 +649,14 @@ export const renderingCheckMs = 10_000;
 export async function checkRendering({
   path = process.env.PATH ?? '',
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  arch,
   sandbox,
   timeoutMs = renderingCheckMs,
 }: {
   path?: string;
   timeZone?: string | undefined;
+  /** 本机的架构；测试里换 */
+  arch?: string;
   sandbox?: (programs: Programs) => Sandbox;
   timeoutMs?: number;
 } = {}): Promise<RenderingCheck> {
@@ -632,6 +666,7 @@ export async function checkRendering({
       path,
       ...(timeZone ? { timeZone } : {}),
       signal: AbortSignal.timeout(timeoutMs),
+      ...(arch ? { arch } : {}),
       ...(sandbox ? { sandbox } : {}),
     });
   } catch {

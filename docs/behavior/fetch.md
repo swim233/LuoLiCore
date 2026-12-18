@@ -48,13 +48,16 @@
 - 不和主机共用网络：原来是共用的，QA 查出沙箱里的代码能经主机回环（7310 上没有登录的核心服务）和抽象套接字（能在沙箱外起进程）逃出去，用户定了改用 slirp4netns。现在连不到主机的 127.0.0.1，能连外网和局域网（局域网靠 obscura 自己拦）。
 - 用 `--uid 0`：带 `--dev` 时 bwrap 会再套一层用户命名空间，slirp4netns 接进的是里面那层，管不了网络。沙箱里的 0 没有任何能力。以后的 bwrap 改了这个做法，结果是联网失败、不渲染，不会退回共用网络。
 - 网络接不上时这次渲染算不可用。核心服务被 `kill -9` 时 slirp4netns 自己退出。
-- 没做的：沙箱里还能再建用户命名空间，要挡得另写 seccomp 规则（bwrap 自带的挡法和 slirp4netns 冲突）；用户定了上公网之前做，记在 `.handoff/phase-9/before-start.md`。
-- 测试不调真的 obscura、bwrap、slirp4netns，不访问外网，用假脚本扮它们。
+- 沙箱里不能再建用户命名空间（ADR-0034）：近几年常见的内核提权多从「建一个自己说了算的用户命名空间」进，攻破 obscura 的 V8 再接一个内核漏洞就是主机的 root，而群里谁都能让她打开任意网页。bwrap 自带的挡法和 slirp4netns 接网络的方式冲突，所以照 flatpak 的做法手写一段 seccomp 规则，经 bwrap 装上：只管沙箱里的进程，bwrap 自己建命名空间、slirp4netns 接进来不受影响。不用 libseccomp。
+- 规则按先后：架构不是本机的（x86_64 上走 i386 的、ARM64 上走 32 位 ARM 的）、x86_64 上走 x32 的（号带 `0x40000000`，-1 除外），杀掉进程：obscura 只用本机的那一种，走别的的只能是攻进来的代码，杀掉比回错误让它接着试别的路稳，libseccomp 对外来架构默认也是杀掉；`unshare` 一律回 EPERM（沙箱里用不着，别的命名空间没有能力本来也建不了）；另几类常见的提权入口一律回 EPERM（用户定的，照 Docker 默认规则：io_uring 的三个、`userfaultfd`、`bpf`、`perf_event_open`、内核密钥环的 `keyctl`、`add_key`、`request_key`；obscura 用不着，内核漏洞常从这几处进）；`clone3` 一律回 ENOSYS（参数在内存里，规则看不到 flags；glibc 拿到 ENOSYS 会退回 `clone`）；`clone` 的 flags（第一个参数的低 32 位）带 `CLONE_NEWUSER` 时回 EPERM，别的照常（建线程、fork 要用）；其余放行。
+- 只有 x86_64 和 ARM64（小端）有规则，两种只差架构号和系统调用号；别的架构上不渲染，状态是「沙箱仅支持 x86_64 和 ARM64」（原文在 `.grill/phase-9/final.md`）（和没有 bwrap 一样，抓取照旧走直接请求和 r.jina.ai），不建少了这一道的沙箱。
+- 实测装上规则以后渲染照常，耗时看不出差别（同一页交替装、不装，差别在网络的波动之内）。
+- 测试不调真的 obscura，不访问外网，用假脚本扮 obscura、bwrap、slirp4netns；规则用测试里写的 BPF 解释器跑。另有一组用真的 bwrap、slirp4netns 建沙箱（obscura 换成 sh），看再建用户命名空间、另挡的那几样被挡住，子进程和线程照常，并对照不装规则时挡不住；缺了哪样就跳过。
 
 ## 启动检查
 
 - 抓取网页插件第一次安装时在 PATH 里找 obscura、bwrap、slirp4netns，再把整条路跑一遍（跑 `--version` 最多 5 秒，整个查最多 10 秒，超时算 bwrap 里跑不了）；不行就这次运行里不渲染，stderr 和日志各提示一行。这次运行里只查这一次：插件卸载再装上、按新的配置重新安装都用这次的结果，不再提示。开关关着照样查。之后装上的程序要重启才认；没有路径的设置。
-- 状态五种，先后是：未找到 obscura、bwrap、slirp4netns，联网失败，bwrap 里跑不了；能用时是版本那一行。
+- 状态六种，先后是：架构没有规则，未找到 obscura、bwrap、slirp4netns，联网失败，bwrap 里跑不了（规则让 obscura 起不来时也算这个）；能用时是版本那一行。跑 `--version` 的那一次同样装着规则。
 - 查的结果作为「浏览器渲染」那一项的状态（插件经宿主报上来，规矩见 `plugins.md`）；查这一下算在插件的安装里（安装最多 1 分钟）。
 
 ## 设置和面板

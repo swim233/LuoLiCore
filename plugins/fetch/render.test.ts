@@ -9,9 +9,11 @@ import {
   checkRendering,
   createRenderer,
   findProgram,
+  runProcess,
   type Programs,
   type Sandbox,
 } from './render.js';
+import { seccompProgram } from './seccomp.js';
 
 // 浏览器渲染器（ADR-0025）的进程部分：不调真的 obscura、不用 bwrap、不访问外网。运行方式换成直接用 node 运行
 // 一个假的 obscura（下面写进临时目录的小脚本），它照第一个参数（模式）行事，把自己的 pid 和收到的参数记进日志文件
@@ -459,6 +461,8 @@ describe('启动时查程序', () => {
       result: checkRenderer({
         path,
         signal: signal(),
+        // 照 x86_64 查（别的架构上跑这些测试也一样）
+        arch: 'x64',
         sandbox: (programs) => {
           seen.push(programs);
           return sandbox;
@@ -485,6 +489,23 @@ describe('启动时查程序', () => {
     expect(list.find((entry) => entry.role === 'obscura')!.args).toEqual(['--version']);
     expect(list.some((entry) => entry.role === 'helper')).toBe(true);
     expect(await gone(list.map((entry) => entry.pid))).toBe(true);
+  });
+
+  it('本机的架构没有 seccomp 规则：先报这个（程序都在、都不在时都是），不起进程', async () => {
+    for (const path of [all(), pathWith()]) {
+      const seen: Programs[] = [];
+      const result = await checkRenderer({
+        path,
+        signal: signal(),
+        arch: 'riscv64',
+        sandbox: (programs) => {
+          seen.push(programs);
+          return fakeSandbox('version-ok').sandbox;
+        },
+      });
+      expect(result).toEqual({ ok: false, reason: 'unsupported-arch' });
+      expect(seen).toEqual([]);
+    }
   });
 
   it('PATH 里没有 obscura：未找到 obscura（都没有时也是它）', async () => {
@@ -554,7 +575,11 @@ describe('启动时查程序', () => {
 describe('插件安装时查一次浏览器渲染（ADR-0030）', () => {
   const run = async (path: string, mode: string, helperMode = 'ok') => {
     const { sandbox } = networkSandbox(mode, helperMode);
-    const { renderer, ...result } = await checkRendering({ path, sandbox: () => sandbox });
+    const { renderer, ...result } = await checkRendering({
+      path,
+      arch: 'x64',
+      sandbox: () => sandbox,
+    });
     return { result, ready: renderer ? [renderer] : [] };
   };
   const bin = (...names: string[]) => {
@@ -586,6 +611,39 @@ describe('插件安装时查一次浏览器渲染（ADR-0030）', () => {
       expect(ready).toHaveLength(0);
     },
   );
+
+  it('别的架构：状态是「沙箱仅支持 x86_64 和 ARM64」，提示一句，不交出渲染器', async () => {
+    const { renderer, ...result } = await checkRendering({
+      path: bin('obscura', 'bwrap', 'slirp4netns'),
+      arch: 'ppc64',
+      sandbox: () => networkSandbox('version-ok', 'ok').sandbox,
+    });
+    expect(result).toEqual({
+      status: '沙箱仅支持 x86_64 和 ARM64',
+      notice: '抓取网页的浏览器渲染不可用：沙箱仅支持 x86_64 和 ARM64',
+    });
+    expect(renderer).toBeUndefined();
+  });
+});
+
+describe('seccomp 规则经 6 号文件描述符交给进程', () => {
+  it('给了规则时进程从 6 号读到的就是那些字节（没接网络、接网络时都一样）；没给时没有 6 号', async () => {
+    const program = seccompProgram('x64');
+    const read6 =
+      "let out='none';try{out=require('fs').readFileSync(6).toString('hex')}catch(e){out=e.code}process.stdout.write(out)";
+    const result = await runProcess(
+      { file: process.execPath, args: ['-e', read6], seccomp: program },
+      { signal: signal(), timeoutMs: 5000, maxOutputBytes: 1 << 16 },
+    );
+    expect(result).toMatchObject({ kind: 'exited', code: 0 });
+    expect(result.kind === 'exited' && result.stdout.toString()).toBe(program.toString('hex'));
+
+    const without = await runProcess(
+      { file: process.execPath, args: ['-e', read6] },
+      { signal: signal(), timeoutMs: 5000, maxOutputBytes: 1 << 16 },
+    );
+    expect(without.kind === 'exited' && without.stdout.toString()).toBe('EBADF');
+  });
 });
 
 describe('bwrap 和 slirp4netns 的参数', () => {
@@ -594,8 +652,11 @@ describe('bwrap 和 slirp4netns 的参数', () => {
     obscura: '/usr/lib/obscura/obscura',
     slirp4netns: '/usr/bin/slirp4netns',
   };
+  const seccomp = seccompProgram('x64');
   const launch = (overrides: Partial<Programs> = {}, timeZone?: string) =>
-    bwrapSandbox({ ...programs, ...overrides, ...(timeZone ? { timeZone } : {}) })(['--version']);
+    bwrapSandbox({ ...programs, ...overrides, seccomp, ...(timeZone ? { timeZone } : {}) })([
+      '--version',
+    ]);
 
   it('系统目录只读，自己的 /tmp、空的 /home，命名空间都不共享（网络也是），跟着父进程死，新会话，清空环境变量后只设 PATH、HOME、TZ', () => {
     const { file, args: list } = launch({}, 'Asia/Singapore');
@@ -606,7 +667,7 @@ describe('bwrap 和 slirp4netns 的参数', () => {
     expect(text).toContain('--unshare-all --unshare-user --uid 0 --gid 0');
     expect(list).not.toContain('--share-net');
     expect(text).toContain('--info-fd 3 --block-fd 4');
-    expect(text).toContain('--die-with-parent --new-session --clearenv');
+    expect(text).toContain('--die-with-parent --new-session --seccomp 6 --clearenv');
     expect(text).toContain('--setenv PATH /usr/bin --setenv HOME /tmp --setenv TZ Asia/Singapore');
     // resolv.conf 不用主机的，用 5 号文件描述符给的那份
     expect(text).toContain('--ro-bind-data 5 /etc/resolv.conf');
@@ -615,6 +676,13 @@ describe('bwrap 和 slirp4netns 的参数', () => {
     expect(list).not.toContain('/etc');
     expect(list.some((arg) => arg.startsWith('/home/'))).toBe(false);
     expect(list.slice(-3)).toEqual(['--', '/usr/lib/obscura/obscura', '--version']);
+  });
+
+  it('seccomp 规则交给进程（6 号），bwrap 在运行 obscura 之前装上', () => {
+    const run = launch();
+    expect(run.seccomp).toEqual(seccomp);
+    expect(run.args.join(' ')).toContain('--seccomp 6');
+    expect(run.args.indexOf('--seccomp')).toBeLessThan(run.args.indexOf('--'));
   });
 
   it('沙箱的 /etc/resolv.conf 只有 slirp4netns 的域名解析转发；slirp4netns 主机回环不通、自己也关进沙箱、限制系统调用，接进沙箱的用户命名空间', () => {
