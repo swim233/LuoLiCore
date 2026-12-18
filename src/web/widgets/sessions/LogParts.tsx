@@ -1,16 +1,16 @@
 import { memo, useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { Avatar, Empty } from '@luoli/ui/controls';
-import { colorOf } from '@luoli/ui/chat';
+import { Empty } from '@luoli/ui/controls';
 import type { ChatRole, ChatSide } from '@luoli/ui/chat';
 import { MsgBubble } from '../../components/Bubble';
 import { EventLine } from '../../components/EventLine';
+import { PersonAvatar } from '../../components/Profile';
 import { partsOfRow } from '../../model/bubble';
+import { useImageOpener } from '../../model/open-image';
 import { eventOf } from '../../model/events';
 import { authorOf } from '../../model/parts';
 import { quotesOf } from '../../model/quote';
 import type { MsgRow } from '../../model/types';
-import { useSpeakerAvatar } from '../../model/avatars';
 import { useAssistantName } from '../../model/who';
 
 /* 会话的消息的零件：桌面卡片里的时间线和全屏的时间线（Timeline.tsx）用同一套：
@@ -31,6 +31,7 @@ export function peerOf(row: MsgRow): Who {
 export const LogMsg = memo(function LogMsg({
   row,
   who,
+  convId,
   platform,
   head,
   isNew,
@@ -38,6 +39,8 @@ export const LogMsg = memo(function LogMsg({
 }: {
   row: MsgRow;
   who: Who;
+  /** 会话的编号：点头像弹出的资料卡里的统计按它算 */
+  convId: string;
   /** 会话的平台：发言人的头像按它和发言人的 id 找 */
   platform?: string;
   /** 带头像和名字（群友连着说的第一条） */
@@ -47,7 +50,7 @@ export const LogMsg = memo(function LogMsg({
   failReason?: string;
 }) {
   const luoli = useAssistantName();
-  const avatar = useSpeakerAvatar(platform, who?.id);
+  const openImage = useImageOpener(row, platform);
   const meta = row.message.metadata;
   // 转发自、回复了哪一条：气泡最上面的引用行（没有时是 undefined；消息的 metadata 不变就不重算）
   const quotes = useMemo(() => quotesOf(meta, luoli), [meta, luoli]);
@@ -66,13 +69,12 @@ export const LogMsg = memo(function LogMsg({
   return (
     <div className="lm" data-side={side} data-cont={who && !head ? '' : undefined}>
       {who && head && (
-        <Avatar
+        <PersonAvatar
           className="lm-av"
-          size={28}
-          name={who.name}
-          src={avatar}
-          color={colorOf(who.id || who.name)}
-          aria-hidden="true"
+          convId={convId}
+          platform={platform ?? ''}
+          who={who}
+          username={author?.username}
         />
       )}
       <MsgBubble
@@ -88,6 +90,7 @@ export const LogMsg = memo(function LogMsg({
         failReason={failReason}
         abortMark="（已中止）"
         isNew={isNew}
+        onOpenImage={openImage}
       />
     </div>
   );

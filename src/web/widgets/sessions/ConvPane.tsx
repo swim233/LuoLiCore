@@ -7,7 +7,8 @@ import { jumpToBottom } from '../../components/JumpDown';
 import type { Conversation } from '../../model/types';
 import { ChatInput } from '../chat/ChatInput';
 import { startedFrom } from '../chat/chatCore';
-import { ConvAvatar, KIND_LABEL } from './ConvList';
+import { ConvProfileAvatar } from '../../components/Profile';
+import { KIND_LABEL } from './ConvList';
 import { newConv } from './sessionsState';
 
 /* 当前会话那一块里卡片和全屏共用的几样：「新对话」钮、标题行（头像、标题、种类）、输入区、「到底部」钮的点击。 */
@@ -37,7 +38,7 @@ export function ConvHeadTitle({ conv, isNew }: { conv: Conversation | undefined;
   return (
     <>
       {conv ? (
-        <ConvAvatar conv={conv} size={22} />
+        <ConvProfileAvatar conv={conv} size={22} />
       ) : (
         isNew && <Avatar size={22} name="新对话" color={colorOf('new-conv')} aria-hidden="true" />
       )}

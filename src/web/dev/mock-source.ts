@@ -11,6 +11,7 @@ import {
   testSettings,
 } from '../model/settings';
 import { setLink } from '../model/link';
+import { applyImageDescription } from '../model/viewer';
 import { status } from '../model/status';
 import {
   applyMessage,
@@ -51,6 +52,7 @@ export const mockSource: DataSource & { resync(): void } = {
       prompts: applyPromptEvent,
       memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count),
       avatar: applyAvatarEvent,
+      imageDescription: applyImageDescription,
     };
     loadData('normal');
     mockLive.lastReply = server.lastAssistant();

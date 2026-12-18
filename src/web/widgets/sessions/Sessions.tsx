@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { IconSessions } from '../../components/icons';
+import { ConvProfileAvatar } from '../../components/Profile';
 import { Button, Count, Roll, Tag, Title } from '@luoli/ui/controls';
 import { IconPlus } from '@luoli/ui/icons';
 import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
@@ -107,6 +108,7 @@ function FullView({ params }: ViewProps) {
       <Col side="main" aria-label="消息">
         <ColHead>
           <HeadLine>
+            {c && <ConvProfileAvatar conv={c} size={28} className="lm-head-av" />}
             <Title level="page" className="lm-title">
               <span title={c?.title}>{c ? c.title : isNew ? convTitleOf(c) : '未选择会话'}</span>
             </Title>

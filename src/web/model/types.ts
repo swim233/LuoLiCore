@@ -43,7 +43,15 @@ export interface ImagePart {
   type: 'file';
   mediaType: string;
   url: string;
-  demo?: { h1: number; h2: number; label: string; w: number; h: number };
+  demo?: {
+    h1: number;
+    h2: number;
+    label: string;
+    w: number;
+    h: number;
+    /** 画什么（dev/mock-pics.ts 的种类）；不写是渐变加一行字 */
+    kind?: 'grad' | 'wide' | 'tall' | 'shot' | 'tiny' | 'sticker';
+  };
   blob?: string;
   name?: string;
 }

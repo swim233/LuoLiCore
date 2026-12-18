@@ -49,6 +49,29 @@
   background: color-mix(in srgb, var(--ll-star) 30%, transparent);
 }
 
+/* 能点的头像和 @（资料卡的触发，components/Profile.tsx）：头像包在一个没有样子的按钮里，悬停手形，焦点环用全局的；@ 悬停有下划线 */
+.pf-av {
+  display: inline-grid;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.pf-at {
+  cursor: pointer;
+}
+.pf-at:hover {
+  text-decoration: underline;
+}
+/* 全屏主栏栏头里的会话头像：栏头里的字对基线，头像自己竖直居中 */
+.ll-head-line > .lm-head-av {
+  flex: none;
+  align-self: center;
+}
 /* 主栏的栏头：标题长了截断，标签和计数不缩 */
 .lm-title {
   flex: 0 1 auto;

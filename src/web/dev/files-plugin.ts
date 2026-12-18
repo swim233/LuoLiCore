@@ -1,8 +1,10 @@
 import type { Plugin } from 'vite';
+import { parsePicName, picSvg } from './mock-pics.ts';
 
 /* 开发模式里模拟 GET /api/files/:名字（取文件的接口，ADR-0024）：只给 vite 的开发服务用（apply: 'serve'），正式构建里没有。
    真实的服务从文件存储里取；这里认几种模拟数据（dev/seed-files.ts）用的名字：
    - mock-img-<色相 1>-<色相 2>-<宽>x<高>.svg：现画的渐变（图片上没有字，同真的图片）；
+   - mock-pic-<种类>-<色相 1>-<色相 2>-<宽>x<高>-<字>.svg：时间线里各种图（渐变加一行字、横的大图、竖的长图、有小字的截图、小图、贴纸，见 mock-pics.ts）；
    - mock-doc-<名目>.txt：一小段演示用的文字；
    - mock-clip.mp4、mock-tone.mp3：dev/media/ 里的小文件，交给 vite 自己的静态服务（支持 Range，视频能拖进度）。
    带 ?download=<文件名> 时和真实的接口一样作为附件下载、名字是这个文件名。别的名字不管，交给后面的处理。 */
@@ -38,6 +40,12 @@ export function mockFiles(): Plugin {
         if (media) {
           req.url = media;
           return next();
+        }
+        const pic = parsePicName(name);
+        if (pic) {
+          res.setHeader('Content-Type', 'image/svg+xml');
+          res.end(picSvg(pic));
+          return;
         }
         const img = IMG.exec(name);
         const doc = DOC.exec(name);
