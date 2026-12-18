@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Chevron, Fold, Spinner, Tag, Time } from '../controls';
 import { motionOn } from '../motion';
@@ -11,6 +11,8 @@ import { Hl } from './Hl';
 import { useLabels } from './labels';
 import type { ChatLabels } from './labels';
 import { Markdown } from './Markdown';
+import { openMark, openPlan, slotOf } from './open-groups';
+import type { OpenPlan } from './open-groups';
 import { Pic } from './Pic';
 import { ChatQuotes } from './Quote';
 import { Typed } from './Typed';
@@ -18,6 +20,7 @@ import type {
   ChatEnded,
   ChatGlass,
   ChatLive,
+  ChatOpenRequest,
   ChatPart,
   ChatQuote,
   ChatRole,
@@ -39,6 +42,36 @@ import type {
    放不下截成一行、悬停看全，不撑宽气泡；不给、或者不是出错的回复就没有这一行；
    写死的话（排队中、思考中……）都能经 labels 换，见 labels.ts。 */
 const fmtMs = (ms: number) => (ms / 1000).toFixed(1) + 's';
+
+/** 点开看大图：气泡里某个位置（open-groups.ts 的 slotOf）的图怎么开；这个位置不是能点的图、气泡没给 onOpenImage 是 undefined */
+type OpenAt = (slot: string) => { mark: string; open: () => void } | undefined;
+
+/** 点开一张图：算出它在哪一组、第几张，把整组、点的是第几张、取某张小图元素的办法交给用的项目。小图按 data-ll-open 找（找不到、已经不在页面上是 null） */
+function makeOpenAt(
+  plan: OpenPlan,
+  root: { current: HTMLElement | null },
+  onOpenImage: (req: ChatOpenRequest) => void,
+): OpenAt {
+  return (slot) => {
+    const at = plan.at.get(slot);
+    if (!at) return undefined;
+    const [group, index] = at;
+    return {
+      mark: openMark(group, index),
+      open: () =>
+        onOpenImage({
+          images: plan.groups[group]!,
+          index,
+          thumb: (i) => {
+            const el = root.current?.querySelector<HTMLElement>(
+              `[data-ll-open="${openMark(group, i)}"]`,
+            );
+            return el?.isConnected ? el : null;
+          },
+        }),
+    };
+  };
+}
 
 /** 工具参数的全文（太长截短） */
 function prettyInput(input: unknown) {
@@ -133,10 +166,13 @@ function ToolFold({
   p,
   ended,
   L,
+  at,
 }: {
   p: Extract<ChatPart, { kind: 'tool' }>;
   ended: boolean;
   L: ChatLabels;
+  /** 这一行结果里第几张图怎么点开 */
+  at?: (image: number) => { mark: string; open: () => void } | undefined;
 }) {
   const running = p.state === 'running';
   const err = p.state === 'error';
@@ -183,9 +219,10 @@ function ToolFold({
             {p.outText && <pre className="ll-cfold-pre">{p.outText}</pre>}
             {p.images.length > 0 && (
               <div className="ll-msg-imgs" data-out="">
-                {p.images.map((info, i) => (
-                  <Pic key={i} info={info} labels={L} />
-                ))}
+                {p.images.map((info, i) => {
+                  const o = at?.(i);
+                  return <Pic key={i} info={info} labels={L} onOpen={o?.open} openMark={o?.mark} />;
+                })}
               </div>
             )}
           </>
@@ -211,6 +248,7 @@ function Blocks({
   live,
   ended,
   L,
+  openAt,
 }: {
   parts: ChatPart[];
   hits: boolean;
@@ -220,18 +258,29 @@ function Blocks({
   /** 这条消息已经结束的方式：中止、出错；还在进行或正常结束为 null */
   ended: ChatEnded;
   L: ChatLabels;
+  openAt?: OpenAt;
 }) {
   const blocks: ReactNode[] = [];
-  let imgs: Extract<ChatPart, { kind: 'image' }>[] = [];
+  let imgs: { p: Extract<ChatPart, { kind: 'image' }>; at: number }[] = [];
   const flush = () => {
     if (!imgs.length) return;
     const group = imgs;
     imgs = [];
     blocks.push(
       <div className="ll-msg-imgs" key={'i' + blocks.length}>
-        {group.map((f, j) => (
-          <Pic key={j} info={f.info} name={f.name} labels={L} />
-        ))}
+        {group.map(({ p: f, at }, j) => {
+          const o = openAt?.(slotOf(at));
+          return (
+            <Pic
+              key={j}
+              info={f.info}
+              name={f.name}
+              labels={L}
+              onOpen={o?.open}
+              openMark={o?.mark}
+            />
+          );
+        })}
       </div>,
     );
   };
@@ -240,7 +289,7 @@ function Blocks({
   if (live) parts.forEach((p, i) => p.kind === 'text' && p.text && (liveAt = i));
   parts.forEach((p, i) => {
     if (p.kind === 'image') {
-      imgs.push(p);
+      imgs.push({ p, at: i });
       return;
     }
     flush();
@@ -253,12 +302,22 @@ function Blocks({
           unsent={p.unsent}
           L={L}
           caption={p.caption ? <Hl text={p.caption} hits={false} plain /> : undefined}
+          opener={openAt && ((g, f) => openAt(slotOf(i, g, f)))}
         />,
       );
       return;
     }
     if (p.kind === 'think') blocks.push(<ThinkFold p={p} ended={ended} L={L} key={i} />);
-    else if (p.kind === 'tool') blocks.push(<ToolFold p={p} ended={!!ended} L={L} key={i} />);
+    else if (p.kind === 'tool')
+      blocks.push(
+        <ToolFold
+          p={p}
+          ended={!!ended}
+          L={L}
+          key={i}
+          at={openAt && ((k) => openAt(slotOf(i, k)))}
+        />,
+      );
     else if (p.text) {
       blocks.push(
         i === liveAt && live ? (
@@ -338,6 +397,8 @@ export interface ChatBubbleProps {
   below?: ReactNode;
   glass?: ChatGlass;
   labels?: Partial<ChatLabels>;
+  /** 点开看大图：给了，气泡里能点开的图（图片块、工具结果里的图、她发出的图片和动图；读不到的「图片已丢失」不算）就是按钮，点了调它，交出整组图、点的是第几张和取各张小图元素的办法（types.ts 的 ChatOpenRequest）；不给图和以前一样不能点 */
+  onOpenImage?: (req: ChatOpenRequest) => void;
 }
 
 /** 一条消息：名字与时间一行，气泡，标记，（出错时）下面的东西 */
@@ -360,8 +421,13 @@ export const ChatBubble = memo(function ChatBubble({
   below,
   glass,
   labels,
+  onOpenImage,
 }: ChatBubbleProps) {
   const L = useLabels(labels);
+  /* 点开看大图：给了 onOpenImage 才算每张图在哪一组；小图按 data-ll-open 在气泡根元素里找 */
+  const root = useRef<HTMLDivElement>(null);
+  const plan = useMemo(() => (onOpenImage ? openPlan(parts) : null), [onOpenImage, parts]);
+  const openAt = plan && onOpenImage ? makeOpenAt(plan, root, onOpenImage) : undefined;
   const { blur, layer } = glassOf(glass);
   const isA = role === 'assistant';
   const ended: ChatEnded = failed ? 'fail' : aborted ? 'abort' : null;
@@ -371,6 +437,7 @@ export const ChatBubble = memo(function ChatBubble({
   return (
     <div
       className="ll-msg"
+      ref={root}
       data-role={role}
       data-side={side}
       data-blur={blur ? '' : undefined}
@@ -397,7 +464,15 @@ export const ChatBubble = memo(function ChatBubble({
         {layer}
         <div className="ll-bubble-in" ref={inner}>
           {quoted && <ChatQuotes quotes={quotes} />}
-          <Blocks parts={parts} hits={!isA} md={isA} live={live} ended={ended} L={L} />
+          <Blocks
+            parts={parts}
+            hits={!isA}
+            md={isA}
+            live={live}
+            ended={ended}
+            L={L}
+            openAt={openAt}
+          />
           {aborted && <span className="ll-mark">{abortMark}</span>}
           {failed && (
             <span className="ll-mark" data-err="">

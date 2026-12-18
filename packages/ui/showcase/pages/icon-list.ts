@@ -8,6 +8,7 @@ import {
   IconChevronRight,
   IconChevronUp,
   IconCode,
+  IconCopy,
   IconDownload,
   IconEdit,
   IconEye,
@@ -36,7 +37,7 @@ import {
 } from '../../src/icons';
 import type { IconProps } from '../../src/icons';
 
-/* 图标页、图标按钮页用的图标清单：和 @luoli/ui/icons 的 33 个一一对应（测试里对着库的转出核对），键就是组件名 */
+/* 图标页、图标按钮页用的图标清单：和 @luoli/ui/icons 的 34 个一一对应（测试里对着库的转出核对），键就是组件名 */
 export const ICON_LIST = [
   ['Star4', Star4],
   ['IconMin', IconMin],
@@ -64,6 +65,7 @@ export const ICON_LIST = [
   ['IconFileText', IconFileText],
   ['IconSheet', IconSheet],
   ['IconCode', IconCode],
+  ['IconCopy', IconCopy],
   ['IconArchive', IconArchive],
   ['IconMusic', IconMusic],
   ['IconFilm', IconFilm],

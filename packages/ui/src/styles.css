@@ -42,6 +42,8 @@
 @import './overlay/dropdown.css';
 @import './overlay/grow.css';
 @import './overlay/popover.css';
+@import './overlay/profile.css';
+@import './overlay/viewer.css';
 @import './overlay/menu.css';
 @import './overlay/tooltip.css';
 @import './overlay/dialog.css';

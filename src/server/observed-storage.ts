@@ -35,6 +35,9 @@ export function observeStorage(
     list: (range) => store.list(range),
     entries: (range) => store.entries(range),
     last: () => store.last(),
+    first: () => store.first(),
+    speakerActivity: (authorId) => store.speakerActivity(authorId),
+    speakerCount: () => store.speakerCount(),
     get: (id) => store.get(id),
     entry: (id) => store.entry(id),
     page: (options) => store.page(options),
@@ -80,6 +83,7 @@ export function observeStorage(
     findConversation: (platform, platformConversationId) =>
       storage.findConversation(platform, platformConversationId),
     listConversations: (platform) => storage.listConversations(platform),
+    latestSpeaker: (platform, query) => storage.latestSpeaker(platform, query),
     overviews: (options) => storage.overviews(options),
     overview: (id, options) => storage.overview(id, options),
     callSummary: (since) => storage.callSummary(since),

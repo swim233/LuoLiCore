@@ -183,6 +183,15 @@ export const IconDownload = make(
   </>,
 );
 
+/** 复制（Lucide copy）：两张叠着的纸 */
+export const IconCopy = make(
+  'IconCopy',
+  <>
+    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+  </>,
+);
+
 /* 文件图标共用的纸张轮廓（Lucide file）：折角在右上 */
 const FILE = (
   <>

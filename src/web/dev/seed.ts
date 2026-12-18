@@ -27,6 +27,9 @@ import { seedFiles } from './seed-files';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
 import { mockTitleOf } from './tool-titles';
 
+/** 「看图与资料」群在平台里的编号（以群的身份发的消息，发言人的 id 就是它） */
+const GROUP_DETAIL = '-1001288369001';
+
 export const PEOPLE: Record<string, string> = {
   1001: '小明',
   1002: '小雨',
@@ -49,13 +52,28 @@ export const UIDS: Record<string, string> = {
   3002: '5210046009',
 };
 
-export function imgPart(h1: number, h2: number, label: string, w = 1280, ht = 960): ImagePart {
-  const hash = (hashStr(label + h1 + h2) >>> 0).toString(16).padStart(8, '0');
+/* 有的人有用户名（Telegram 的，记成带 @ 的）、有的没有：资料卡里「@用户名」那一行有或没有 */
+export const USERNAMES: Record<string, string> = {
+  1001: '@xiaoming',
+  1002: '@xiaoyu_rain',
+  1004: '@bookworm_2020',
+  2001: '@stargazer_zhou',
+};
+
+export function imgPart(
+  h1: number,
+  h2: number,
+  label: string,
+  w = 1280,
+  ht = 960,
+  kind?: NonNullable<ImagePart['demo']>['kind'],
+): ImagePart {
+  const hash = (hashStr(label + h1 + h2 + (kind ?? '')) >>> 0).toString(16).padStart(8, '0');
   return {
     type: 'file',
-    mediaType: 'image/jpeg',
-    url: 'luoli-file:' + hash + '.jpg',
-    demo: { h1, h2, label, w, h: ht },
+    mediaType: kind === 'sticker' ? 'image/webp' : 'image/jpeg',
+    url: 'luoli-file:' + hash + (kind === 'sticker' ? '.webp' : '.jpg'),
+    demo: { h1, h2, label, w, h: ht, ...(kind ? { kind } : {}) },
   };
 }
 
@@ -70,10 +88,12 @@ export function U(
   uidv: number | string,
   text: string,
   at: number,
-  extra?: { image?: ImagePart; images?: ImagePart[] } & Pick<
-    NonNullable<NewMessage['meta']>,
-    'forward' | 'replyTo'
-  >,
+  extra?: {
+    image?: ImagePart;
+    images?: ImagePart[];
+    /** 文件已经不在了的图（消息里还有这个部分，取不到图：画成「图片已丢失」，不能点开） */
+    lost?: ImagePart[];
+  } & Pick<NonNullable<NewMessage['meta']>, 'forward' | 'replyTo'>,
 ) {
   const name = PEOPLE[uidv] || String(uidv);
   const parts: Part[] = [];
@@ -82,13 +102,21 @@ export function U(
     parts.push(filePart(img));
     images[img.url] = svgImage(img);
   }
+  for (const img of extra?.lost ?? []) {
+    parts.push(filePart(img));
+    images[img.url] = null;
+  }
   if (text) parts.push({ type: 'text', text });
   const meta: NewMessage['meta'] = {};
   if (extra?.forward) meta.forward = extra.forward;
   if (extra?.replyTo) meta.replyTo = extra.replyTo;
   return server.addMsg(convId, {
     role: 'user',
-    author: { id: UIDS[uidv] || (PEOPLE[uidv] ? String(uidv) : undefined), name },
+    author: {
+      id: UIDS[uidv] || (PEOPLE[uidv] ? String(uidv) : undefined),
+      name,
+      ...(USERNAMES[uidv] ? { username: USERNAMES[uidv] } : {}),
+    },
     parts,
     images,
     at,
@@ -544,6 +572,122 @@ const LONG_SAY = [
   '这个链接里的方法我试过，确实好用',
   '收到，等一下我把图发过来',
 ];
+/* 点开看详情（看图层、资料卡）：一个 Telegram 群和一个网页会话。
+   群里有：群友发的单张、一条几张、贴纸、横的大图、竖的长图、小图、有小字的截图；有用户名和没有用户名的人（阿澈没有）；一条以群的身份发的；
+   正文里的 @：找得到的、找不到的、中文的、提到她的（名字和 bot 的 @luoli_bot）、邮箱；她的回复里带 @ 和一张工具结果里的图。
+   网页会话里：自己发的两张图、她的回复里工具结果里的图。她发出的相册（图片加视频）在「发送文件（对话）」那个会话里。
+   几个人和这个群另加一笔消息数（演示的数太小，看不出千分位）。 */
+function seedDetail(now: number) {
+  const g = server.addConv({
+    platform: 'telegram',
+    kind: 'group',
+    title: '看图与资料',
+    chatId: GROUP_DETAIL,
+    at: now - 2 * DAY,
+    id: 'c-detail',
+  }).id;
+  server.addSeg(g, 'first', now - 3 * HOUR, null);
+  const t = (min: number) => now - min * MIN;
+  U(g, 1001, '刚拍的，傍晚的湖边，放大能看到底下的刻度尺', t(118), {
+    image: imgPart(215, 28, '湖边傍晚', 1600, 1000, 'wide'),
+  });
+  U(g, 1002, '这周的三张打卡', t(116), {
+    images: [
+      imgPart(200, 30, '周一', 1280, 960),
+      imgPart(150, 60, '周三', 1280, 960),
+      imgPart(300, 20, '周五', 1280, 960),
+    ],
+  });
+  U(g, 1003, '', t(112), { image: imgPart(340, 300, '晚安', 512, 512, 'sticker') });
+  U(g, 1004, '长图攻略，慢慢看', t(108), {
+    image: imgPart(230, 290, '攻略长图', 600, 2400, 'tall'),
+  });
+  U(g, 1001, '这个图标是不是做小了', t(100), {
+    image: imgPart(210, 260, '图标', 320, 200, 'tiny'),
+  });
+  U(g, 1002, '代码里这几行读不清，你们帮我放大看看', t(96), {
+    image: imgPart(205, 140, 'ImageViewer.tsx — detail-popup', 1280, 720, 'shot'),
+  });
+  U(g, 1001, '@xiaoyu_rain 周末的图你看了吗', t(80));
+  U(g, 1003, '@nobody_here 还在吗？上次的链接打不开', t(78));
+  U(g, 1002, '@小明 你到哪了', t(76));
+  U(g, 1004, '@洛璃 帮我总结一下今天大家发的图，或者 @luoli_bot 也行', t(74));
+  U(g, 1001, '联系我 xiaoming@example.com，别 @ 错人', t(72));
+  // 以群的身份发的（匿名管理员）：发言人的 id 是群的 id
+  server.addMsg(g, {
+    role: 'user',
+    author: { id: GROUP_DETAIL, name: '看图与资料' },
+    parts: [{ type: 'text', text: '【群公告】本群只聊读书和看图，不发广告' }],
+    at: t(70),
+  });
+  A(
+    g,
+    '我看了一圈：湖边那张的倒影最好看；@xiaoming 的小图标确实偏小，@xiaoyu_rain 的截图里第 8 行有个类型对不上～',
+    t(66),
+    {
+      tool: {
+        url: 'https://example.com/design-guide',
+        summary: '设计规范页面，附一张示意图',
+        ms: 900,
+        chars: 640,
+        image: imgPart(160, 40, '示意图', 1280, 800, 'wide'),
+      },
+      usage: [2310, 768, 64],
+    },
+  );
+  // 文件已经不在了：一条只有一张丢了的，一条两张里丢了一张（翻页时跳过丢了的）
+  U(g, 1004, '这张发出来就丢了', t(64), { lost: [imgPart(0, 0, '丢失', 800, 600)] });
+  U(g, 1002, '两张里丢了第一张', t(62), {
+    lost: [imgPart(10, 10, '丢失2', 800, 600)],
+    image: imgPart(120, 80, '只剩这一张', 1280, 960),
+  });
+  U(g, 1003, '这个呢', t(60), { image: imgPart(20, 330, '阿澈的猫', 1280, 960) });
+  // 演示的数太小，看不出千分位：几个人和这个群另加一笔
+  server.detailMock.setExtra('person:' + UIDS[1001], {
+    messages: 1180,
+    firstAt: new Date(2025, 10, 2, 20, 13).toISOString(),
+  });
+  server.detailMock.setExtra('person:' + UIDS[1002], {
+    messages: 40,
+    firstAt: new Date(2026, 5, 9, 9, 30).toISOString(),
+  });
+  server.detailMock.setExtra('group:' + g, {
+    messages: 9060,
+    speakers: 29,
+    firstAt: new Date(new Date().getFullYear(), 11, 2, 8, 41).toISOString(),
+  });
+
+  const w = server.addConv({
+    platform: 'web',
+    kind: 'web',
+    title: '帮我看看这两张图',
+    at: now - 2 * HOUR,
+    id: 'c-detail-web',
+  }).id;
+  server.addSeg(w, 'first', now - 2 * HOUR, null);
+  U(w, WEB_AUTHOR, '帮我看看这两张图，一张风景、一张是代码截图', t(50), {
+    images: [
+      imgPart(200, 25, '山湖', 1600, 1000, 'wide'),
+      imgPart(205, 140, 'ImageViewer.tsx', 1280, 720, 'shot'),
+    ],
+  });
+  A(
+    w,
+    '第一张是傍晚的湖边，山的轮廓压得很低；第二张是一段 TypeScript 代码，截图里的字很小，放大看更清楚～',
+    t(49),
+    {
+      tool: {
+        url: 'https://example.com/lake',
+        summary: '湖边风景的页面，附一张照片',
+        ms: 740,
+        chars: 420,
+        image: imgPart(180, 35, '页面里的图', 1280, 800, 'wide'),
+      },
+      usage: [1900, 768, 52],
+    },
+  );
+}
+
 function seedLong(now: number) {
   const id = server.addConv({
     platform: 'telegram',
@@ -1076,6 +1220,7 @@ function seedNormal() {
   seedMarkdown(now);
   seedForward(now);
   seedFiles(now, U);
+  seedDetail(now);
   seedLong(now);
 
   /* 今天的模型调用（模拟）：42 次完成，2 次失败 */
@@ -1350,6 +1495,7 @@ const PERSON_AVATAR: [string, AvatarShape][] = [
 const GROUP_AVATAR: [string, AvatarShape][] = [
   ['-1001288361001', 'book'], // 读书会
   ['-1001288362002', 'moon'], // 星空观测站
+  [GROUP_DETAIL, 'sun'], // 看图与资料
 ];
 function seedAvatars() {
   for (const [p, shape] of PERSON_AVATAR) server.setAvatar('telegram', UIDS[p], mockAvatar(shape));

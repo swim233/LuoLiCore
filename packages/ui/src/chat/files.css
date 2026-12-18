@@ -271,6 +271,22 @@
   .ll-f-thumb {
     pointer-events: none;
   }
+  /* 相册里图片格子点开看大图：透明的按钮盖满格子，下载钮（z-index 2）压在它上面；焦点环画在格子里面 */
+  .ll-f-open {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+  }
+  .ll-f-open:focus-visible {
+    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline-offset: calc(var(--ll-focus-gap) * -1);
+  }
   .ll-f-lost {
     position: absolute;
     inset: 0;

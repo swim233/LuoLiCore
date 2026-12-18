@@ -5,11 +5,14 @@ import {
   imageMediaTypeOf,
   isStoredToolContent,
   type ByteRange,
+  type CaptionLookup,
+  type Captioner,
   type ConversationOverview,
   type ConversationStore,
   type FileStore,
   type FileType,
   type Message,
+  type SpeakerQuery,
   type Storage,
   type StoredMessage,
   type StoredToolContent,
@@ -28,9 +31,13 @@ import type {
   ConversationKind,
   ConversationResponse,
   ConversationRow,
+  GroupCard,
+  ImageDescription,
+  ImageDetail,
   ImageInfo,
   MessagePreview,
   MessagesResponse,
+  PersonCard,
   TaskBrief,
   TaskMonitor,
   TaskRow,
@@ -67,6 +74,7 @@ export function createViews({
   summarize = noSummaries,
   monitorView = () => undefined,
   avatars,
+  captions,
 }: {
   storage: Storage;
   fileStore: FileStore;
@@ -81,9 +89,17 @@ export function createViews({
   now?: () => Date;
   /** 监听任务在任务列表里的样子（描述、人话的一行、检查的状态）；不是监听任务时没有 */
   monitorView?: (task: Task) => TaskMonitor | undefined;
+  /** 图片的描述此刻的样子（核心的描述队列，看图层的描述那一块）；不给时图片的详情里都没有描述 */
+  captions?: Pick<Captioner, 'lookup'>;
 }) {
   // 图片按内容存，同一个地址的内容不会变：宽高读过一次就记下
   const imageInfos = new Map<string, ImageInfo>();
+
+  /** 一张图此刻的描述（见 imageDescription）；没有描述的队列时没有 */
+  async function describe(url: string): Promise<ImageDescription | undefined> {
+    const found = (await captions?.lookup([url]))?.get(url);
+    return found && imageDescription(found);
+  }
 
   /** 打开会话；不存在时为 undefined（核心只在会话不存在时抛错） */
   async function open(conversationId: string): Promise<ConversationStore | undefined> {
@@ -418,7 +434,101 @@ export function createViews({
       if (size === undefined) return undefined;
       return { type, size, stream: (range) => fileStore.stream(url, range) };
     },
+
+    /**
+     * 看图层要的一张图的详情：大小，宽高（同消息里的图片，读文件头），描述（见 imageDescription）。不是图片、文件
+     * 不存在时为 undefined
+     */
+    async imageDetail(name: string): Promise<ImageDetail | undefined> {
+      const url = fileScheme + name;
+      if (imageMediaTypeOf(url) === undefined) return undefined;
+      const bytes = await fileStore.size(url);
+      if (bytes === undefined) return undefined;
+      const info = await imageInfo(url, undefined);
+      if (!info) return undefined;
+      const description = await describe(url);
+      return {
+        bytes,
+        ...definedSize(info),
+        ...(description ? { description } : {}),
+      };
+    },
+
+    /** 一张图（文件存储的地址）此刻的描述，见 imageDescription；没有描述的队列时没有 */
+    description: describe,
+
+    /**
+     * 人的资料卡：按平台里的 id 或用户名，在和这个会话同一个平台的全部会话里找这个人最近一条消息上的名字、用户名
+     * （按用户名找时，先找最近一次用这个用户名发言的人，再取他最近的）；here 按这个会话算。会话不存在、这个平台里
+     * 找不到这个人时说明是哪一种。例外：按 id 取私聊的对方（id 就是这段私聊在平台里的编号），他在平台里一条消息都
+     * 没有时也给一张卡，名字取会话存着的标题（Telegram 的是「与 {显示名} 的私聊」），没有用户名
+     */
+    async personCard(
+      conversationId: string,
+      query: SpeakerQuery,
+    ): Promise<{ card: PersonCard } | { missing: 'conversation' | 'person' }> {
+      const overview = await storage.overview(conversationId, { textChars: 0 });
+      if (!overview) return { missing: 'conversation' };
+      const { platform } = overview;
+      const named = 'username' in query ? await storage.latestSpeaker(platform, query) : undefined;
+      const id = 'id' in query ? query.id : named?.id;
+      if (id === undefined) return { missing: 'person' };
+      const latest = (await storage.latestSpeaker(platform, { id })) ?? named;
+      if (!latest) {
+        const peer =
+          'id' in query &&
+          kindOf(platform, overview.platformConversationId) === 'private' &&
+          overview.platformConversationId === id;
+        return peer
+          ? { card: { id, name: overview.title ?? id, here: { messages: 0 } } }
+          : { missing: 'person' };
+      }
+      const store = await storage.openConversation(conversationId);
+      const here = await store.speakerActivity(id);
+      return {
+        card: {
+          id,
+          name: latest.name,
+          ...(latest.username === undefined ? {} : { username: latest.username }),
+          here,
+        },
+      };
+    },
+
+    /**
+     * 群的资料卡：消息条数（同会话列表那一行的条数）、说过话的人数、最早一条消息的时间。不是群、会话不存在时为
+     * undefined
+     */
+    async groupCard(conversationId: string): Promise<GroupCard | undefined> {
+      const overview = await storage.overview(conversationId, { textChars: 0 });
+      if (!overview || kindOf(overview.platform, overview.platformConversationId) !== 'group') {
+        return undefined;
+      }
+      const store = await storage.openConversation(conversationId);
+      const [speakers, first] = await Promise.all([store.speakerCount(), store.first()]);
+      return {
+        messages: overview.messages,
+        speakers,
+        ...(first ? { firstAt: first.createdAt } : {}),
+      };
+    },
   };
+}
+
+/**
+ * 一张图此刻的描述给面板的样子（看图层的描述那一块、image-description 事件）：
+ * - 写好了：原文；写不出、读不了：failed。这两种以后不再写，即使此刻又排进了队列（核心开始写时看到存着的就不写，
+ *   不会再有结果），也照存着的说；
+ * - 排着、正在写：pending（「描述生成中」）；
+ * - 别的（没有记录、失败过还不到 3 次的，此刻又没在排、在写）：不给，看图层不出描述那一块。只有真的在排、在写时才说
+ *   「生成中」，免得一直挂着
+ */
+export function imageDescription({ caption, queued }: CaptionLookup): ImageDescription | undefined {
+  if (caption?.status === 'done' && caption.text !== undefined) {
+    return { state: 'done', text: caption.text };
+  }
+  if (caption?.status === 'failed' || caption?.status === 'unreadable') return { state: 'failed' };
+  return queued ? { state: 'pending' } : undefined;
 }
 
 /** 种类：Telegram 的群的 chat id 是负数，私聊的是对方的用户 id（正数） */

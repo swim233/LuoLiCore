@@ -3342,6 +3342,161 @@ describe.each([
       expect((await storage.fileUpload('acct-2', hashA))?.fileId).toBe('file-a');
     });
   });
+
+  describe('发言人（资料卡）', () => {
+    /** 一条事件（任务到点），照核心的写法：不带发言人 */
+    const event = (text: string, metadata: Partial<MessageMetadata> = {}): Message =>
+      message('user', text, { event: { type: 'task', taskId: 1 }, ...metadata });
+
+    it('first：序号最小的那条的序号与时间；没有消息时为 undefined', async () => {
+      const storage = await open();
+      const store = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram', platformConversationId: '-1' }),
+      );
+      expect(await store.first()).toBeUndefined();
+      const seq = await store.reserve();
+      await store.add(message('user', '二', { author: alice, createdAt: at(9) }));
+      await store.add(message('user', '一', { author: alice, createdAt: at(8) }), seq);
+      expect(await store.first()).toEqual({ seq: 1, createdAt: at(8) });
+    });
+
+    it('speakerActivity：这个会话里这个人发的条数、最早和最晚的时间；事件、助手的、别人的、别的会话的不算；没说过话时条数为 0、没有时间', async () => {
+      const storage = await open();
+      const id = await storage.createConversation({
+        platform: 'telegram',
+        platformConversationId: '-1',
+      });
+      const store = await storage.openConversation(id);
+      const other = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram', platformConversationId: '-2' }),
+      );
+      await store.add(message('user', '一', { author: alice, createdAt: at(10) }));
+      await store.add(message('user', '二', { author: bob, createdAt: at(11) }));
+      // 后写的时间更早：最早、最晚按时间算
+      await store.add(message('user', '三', { author: alice, createdAt: at(8) }));
+      await store.add(message('user', '四', { author: alice, createdAt: at(12) }));
+      await store.add(event('到点了', { createdAt: at(13) }));
+      await store.add(message('assistant', '好', { author: alice, createdAt: at(14) }));
+      await other.add(message('user', '别处', { author: alice, createdAt: at(15) }));
+
+      expect(await store.speakerActivity(alice.id)).toEqual({
+        messages: 3,
+        firstAt: at(8),
+        lastAt: at(12),
+      });
+      expect(await store.speakerActivity(bob.id)).toEqual({
+        messages: 1,
+        firstAt: at(11),
+        lastAt: at(11),
+      });
+      expect(await store.speakerActivity('u-nobody')).toEqual({ messages: 0 });
+    });
+
+    it('speakerCount：说过话的人数，按发言人的 id 去重；没有 id 的、事件（不带发言人）、助手的不算', async () => {
+      const storage = await open();
+      const store = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram', platformConversationId: '-1' }),
+      );
+      expect(await store.speakerCount()).toBe(0);
+      await store.add(message('user', '一', { author: alice }));
+      await store.add(message('user', '二', { author: alice }));
+      await store.add(message('user', '三', { author: { name: '没有 id 的人' } }));
+      await store.add(event('到点了'));
+      await store.add(message('assistant', '好'));
+      expect(await store.speakerCount()).toBe(1);
+      await store.add(message('user', '四', { author: bob }));
+      expect(await store.speakerCount()).toBe(2);
+    });
+
+    it('latestSpeaker 按 id：同一个平台的全部会话里最近写入的那一条上的显示名、用户名；别的平台、事件、助手的不算；找不到时为 undefined；读出的是副本', async () => {
+      const storage = await open();
+      const group = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram', platformConversationId: '-1' }),
+      );
+      const dm = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram', platformConversationId: '7' }),
+      );
+      const web = await storage.openConversation(
+        await storage.createConversation({ platform: 'web' }),
+      );
+      await group.add(
+        message('user', '一', { author: { ...alice, name: '旧名字', username: '@old' } }),
+      );
+      await dm.add(
+        message('user', '二', { author: { ...alice, name: 'Alice', username: '@alice' } }),
+      );
+      // 后写的：没有用户名了
+      await group.add(message('user', '三', { author: { ...alice, name: 'Alice L' } }));
+      await group.add(event('到点了'));
+      await group.add(message('assistant', '好', { author: { ...alice, name: '助手里的名字' } }));
+      await web.add(message('user', '四', { author: { ...alice, name: '网页里的名字' } }));
+
+      expect(await storage.latestSpeaker('telegram', { id: alice.id })).toEqual({
+        id: alice.id,
+        name: 'Alice L',
+      });
+      expect(await storage.latestSpeaker('web', { id: alice.id })).toEqual({
+        id: alice.id,
+        name: '网页里的名字',
+      });
+      expect(await storage.latestSpeaker('telegram', { id: 'u-nobody' })).toBeUndefined();
+      expect(await storage.latestSpeaker('cli', { id: alice.id })).toBeUndefined();
+
+      await dm.add(
+        message('user', '五', { author: { ...alice, name: 'Alice', username: '@alice' } }),
+      );
+      const found = await storage.latestSpeaker('telegram', { id: alice.id });
+      expect(found).toEqual({ id: alice.id, name: 'Alice', username: '@alice' });
+      found!.name = '改了';
+      expect((await storage.latestSpeaker('telegram', { id: alice.id }))?.name).toBe('Alice');
+    });
+
+    it('latestSpeaker 按用户名：不分大小写、带不带 @ 都认，只认发言人自己的用户名；同一个用户名换了人时取最近写入的那个；下划线不是通配符；没有 id 的、别的平台的不算', async () => {
+      const storage = await open();
+      const group = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram', platformConversationId: '-1' }),
+      );
+      const web = await storage.openConversation(
+        await storage.createConversation({ platform: 'web' }),
+      );
+      await group.add(message('user', '一', { author: { ...alice, username: '@Xiao_Ming' } }));
+      // 正文、被回复的人里提到这个用户名的不算
+      await group.add(
+        message('user', '@xiao_ming 你好', {
+          author: { id: 'u-carol', name: 'Carol' },
+          replyTo: { name: 'Alice', uid: alice.id, username: '@xiao_ming' },
+        }),
+      );
+      await group.add(
+        message('user', '二', { author: { name: '没有 id', username: '@nameless' } }),
+      );
+      await web.add(message('user', '三', { author: { ...bob, username: '@xiao_ming' } }));
+
+      for (const username of ['xiao_ming', '@xiao_ming', 'XIAO_MING', '@Xiao_Ming']) {
+        expect(await storage.latestSpeaker('telegram', { username })).toEqual({
+          ...alice,
+          username: '@Xiao_Ming',
+        });
+      }
+      expect(await storage.latestSpeaker('telegram', { username: 'xiaoXming' })).toBeUndefined();
+      expect(await storage.latestSpeaker('telegram', { username: 'xiao' })).toBeUndefined();
+      expect(await storage.latestSpeaker('telegram', { username: 'nameless' })).toBeUndefined();
+      expect(await storage.latestSpeaker('telegram', { username: '@' })).toBeUndefined();
+      expect(await storage.latestSpeaker('web', { username: 'xiao_ming' })).toEqual({
+        ...bob,
+        username: '@xiao_ming',
+      });
+
+      // 用户名给了别人：取最近用它发言的那个
+      await group.add(
+        message('user', '四', { author: { ...bob, name: 'Bob', username: '@xiao_ming' } }),
+      );
+      expect(await storage.latestSpeaker('telegram', { username: 'xiao_ming' })).toEqual({
+        ...bob,
+        username: '@xiao_ming',
+      });
+    });
+  });
 });
 
 describe('SQLite 存储', () => {

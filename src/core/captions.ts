@@ -214,7 +214,9 @@ type CallResult =
 /**
  * 图片的描述的队列（一个进程一个，所有会话共用）。storage 存描述（按图的内容哈希），fileStore 读图，prompts 每次
  * 开始写时读一次提示词（同别的提示词：覆盖目录、读到有错时这一次不写、不记模型调用），settings 给开关、模型、
- * 重试次数。timeoutMs 是整次调用的时限（默认 60 秒，测试里调小）
+ * 重试次数。timeoutMs 是整次调用的时限（默认 60 秒，测试里调小）。onSettled：一张图离开队列时通知，带着它的地址
+ * （先要它的那次给的）：写完了（结果已经存下）、没写就离开了（开关关了、读不到文件、提示词有误、存着的已经写好或
+ * 不再写）都算；关闭时丢掉的、被中止的不通知。通知时它已经不算排着；出错只记一行 error，不影响写描述
  */
 export function createCaptioner({
   storage,
@@ -223,6 +225,7 @@ export function createCaptioner({
   settings,
   logger = silentLogger,
   timeoutMs = captionDefaults.timeoutMs,
+  onSettled,
 }: {
   storage: Pick<Storage, 'imageCaptions' | 'putImageCaption'>;
   fileStore: FileStore;
@@ -230,6 +233,7 @@ export function createCaptioner({
   settings: () => CaptionSettings;
   logger?: Logger;
   timeoutMs?: number;
+  onSettled?: (url: string) => void;
 }): Captioner {
   // 排着、正在写的，按图的内容哈希
   const jobs = new Map<string, Job>();
@@ -259,9 +263,19 @@ export function createCaptioner({
           running.delete(done);
           jobs.delete(job.hash);
           job.settle();
+          if (!closed) notifySettled(job);
           pump();
         });
       running.add(done);
+    }
+  }
+
+  /** 一张图离开了队列：通知（出错只记一行） */
+  function notifySettled(job: Job): void {
+    try {
+      onSettled?.(job.url);
+    } catch (error) {
+      logger.error({ ...fieldsOf(job), error: summarizeError(error) }, 'caption.notify_failed');
     }
   }
 

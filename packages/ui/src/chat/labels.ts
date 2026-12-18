@@ -37,6 +37,8 @@ export interface ChatLabels {
   /** 图片读不到、图片没有名字时的说明 */
   imageLost: string;
   image: string;
+  /** 能点开的图（点了看大图）的读屏名字 */
+  imageOpen: string;
   /** 她发出的文件：下载钮（读屏名字和悬停）、播放、暂停、播放某个视频、关闭放大播放的视频 */
   fileDownload: (name: string) => string;
   filePlay: string;
@@ -76,6 +78,7 @@ export const DEFAULT_LABELS: ChatLabels = {
   taskTodo: '未完成',
   imageLost: '图片已丢失',
   image: '图片',
+  imageOpen: '查看大图',
   fileDownload: (name) => `下载 ${name}`,
   filePlay: '播放',
   filePause: '暂停',

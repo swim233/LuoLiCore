@@ -5,6 +5,8 @@ import type {
   ConversationRow,
   ConversationsResponse,
   ErrorResponse,
+  GroupCard,
+  ImageDetail,
   MemoriesResponse,
   MemoryClearResponse,
   MemoryDeleteResponse,
@@ -13,6 +15,7 @@ import type {
   MemoryResponse,
   MemoryUndoResponse,
   MessagesResponse,
+  PersonCard,
   PromptItem,
   PromptProblem,
   PromptsResponse,
@@ -59,6 +62,14 @@ export interface Api {
   restorePrompt(id: string): Promise<PromptItem>;
   /** 取到了头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
   avatars(): Promise<AvatarsResponse>;
+  /** 看图层要的一张图的详情（大小、宽高、描述）；name 是文件存储里的名字；没有这个文件 404 */
+  imageDetail(name: string): Promise<ImageDetail>;
+  /** 人的资料卡：按平台里的 id 取（convId 是看着的会话，统计按它算） */
+  person(convId: string, personId: string): Promise<PersonCard>;
+  /** 按用户名找人（不带 @，不分大小写，所有会话里找）；找不到 404 */
+  personByUsername(convId: string, username: string): Promise<PersonCard>;
+  /** 群的资料卡（只有群） */
+  groupCard(convId: string): Promise<GroupCard>;
   /** 一个会话的全部记忆、往事、最近的留底、四个上限 */
   memories(convId: string): Promise<MemoriesResponse>;
   /** 新增一条（内容由核心服务整理）；出错带代号：empty、too-long、duplicate、full、no-conversation */
@@ -212,6 +223,12 @@ export const httpApi: Api = {
       body: '{}',
     }),
   avatars: () => request('/api/avatars'),
+  imageDetail: (name) => request(`/api/images/${seg(name)}`),
+  person: (convId, personId) =>
+    request(`/api/conversations/${seg(convId)}/people/${seg(personId)}`),
+  personByUsername: (convId, username) =>
+    request(`/api/conversations/${seg(convId)}/people?username=${seg(username)}`),
+  groupCard: (convId) => request(`/api/conversations/${seg(convId)}/card`),
   memories: (convId) => request(`/api/conversations/${seg(convId)}/memories`),
   addMemory: (convId, content) =>
     request(`/api/conversations/${seg(convId)}/memories`, {

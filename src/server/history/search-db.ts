@@ -12,10 +12,14 @@ import { foldCase, matchQueryOf, termsOf } from './terms.js';
 //
 // 全文索引是 FTS5 的外部内容表，内容是一个视图：检索表的文字经 search_terms()（JS 里切两字一组，见 terms.ts）
 // 换出来的那份。所以切好的字不另存；增、删、改由检索表上的触发器同步，FTS5 的 integrity-check 能逐行对上。
+//
+// 语义检索的块（见 chunks.ts）和它们的向量也在这里：块只存位置和文字的指纹（文字随时能从检索表算出来），向量一块、
+// 一份配置一行，存归一化以后的 float32（普通表的 BLOB 列；不建成 WITHOUT ROWID，那样每行都溢出一页）。服务拒了
+// 内容的块按配置另记一张表，这份配置不再试。
 // search_terms() 每次打开时注册，没注册时写不了这个库
 
 /** 程序的表结构版本，存在 user_version；和文件里的不一样就清掉重建。改了表、索引、切字的办法都要加一 */
-export const schemaVersion = 1;
+export const schemaVersion = 2;
 
 /** 认得出是检索库：application_id（'LLSH'）。不是 0 又不是它、或者不是空库却没有它的文件，不认、不动 */
 const applicationId = 0x4c4c5348;
@@ -70,6 +74,40 @@ CREATE TRIGGER messages_update AFTER UPDATE OF text ON messages WHEN old.text IS
     VALUES ('delete', old.id, search_terms(old.text));
   INSERT INTO messages_fts (rowid, terms) VALUES (new.id, search_terms(new.text));
 END;
+-- 语义检索的块：一段（会话的段）里切出来的一小段对话
+CREATE TABLE chunks (
+  id           INTEGER PRIMARY KEY,
+  conversation INTEGER NOT NULL,            -- conversations.key
+  segment      INTEGER NOT NULL,            -- 所在的段开始的序号
+  first_seq    INTEGER NOT NULL,            -- 覆盖的第一条
+  last_seq     INTEGER NOT NULL,            -- 覆盖的最后一条
+  assistant    INTEGER NOT NULL,            -- 她的回复块为 1
+  hash         TEXT NOT NULL                -- 块的文字的指纹
+);
+CREATE INDEX chunks_segment ON chunks(conversation, segment);
+-- 块的向量：一块、一份配置一行
+CREATE TABLE vectors (
+  id     INTEGER PRIMARY KEY,
+  chunk  INTEGER NOT NULL,                  -- chunks.id
+  config TEXT NOT NULL,                     -- 算它的那一份配置的指纹（地址、模型、文档前缀）
+  dims   INTEGER NOT NULL,
+  vector BLOB NOT NULL                      -- 归一化以后的 float32
+);
+CREATE UNIQUE INDEX vectors_chunk ON vectors(chunk, config);
+CREATE INDEX vectors_config ON vectors(config);
+-- 用过的配置和最后一次用的时间：最近的两份的向量留着（改回来直接用），更早的删掉
+CREATE TABLE vector_configs (
+  config  TEXT PRIMARY KEY,
+  used_at INTEGER NOT NULL
+);
+-- 跳过的块：这份配置下单独发还被服务拒了（内容上的 4xx），这份配置不再试
+CREATE TABLE skipped (
+  chunk  INTEGER NOT NULL,                  -- chunks.id
+  config TEXT NOT NULL,
+  status INTEGER NOT NULL,                  -- 拒的时候的状态码
+  PRIMARY KEY (chunk, config)
+);
+CREATE INDEX skipped_config ON skipped(config);
 `;
 
 /** 一行在库里的样子（比对用）：除了会话、序号以外的各列，按固定的先后 */
@@ -115,23 +153,123 @@ export function sameRow(a: HistoryRow, b: HistoryRow): boolean {
 /** 找含某个词的消息：在序号小于 before（不给时不限）的消息里，最新的在前，取前 limit 条 */
 export type FindOptions = { before?: number; limit: number };
 
-export type SearchDb = {
+/**
+ * 筛哪些行：序号在 [from, before)（不给的一端不限），时间（毫秒）在 [since, until)（给了时没有时间的行不算），
+ * 发言人（见 AuthorFilter）
+ */
+export type RowFilter = {
+  from?: number;
+  before?: number;
+  since?: number;
+  until?: number;
+  author?: AuthorFilter;
+};
+
+/** 按发言人筛：她的回复；或这几个 uid 的消息，加上没有 uid、显示名是这几个之一的消息 */
+export type AuthorFilter = 'assistant' | { uids: readonly string[]; names: readonly string[] };
+
+/** 检索命中的一条：这一行，和给的词里有几个出现在它的文字里 */
+export type SearchHit = { row: HistoryRow; matched: number };
+
+/** 一个会话里某个序号之前的行的大概：第一条、最后一条的序号，最早、最晚的时间（毫秒）；一行都没有时都没有 */
+export type HistorySpan = {
+  firstSeq?: number;
+  lastSeq?: number;
+  earliest?: number;
+  latest?: number;
+};
+
+/** 检索历史消息的两个工具读 search.db 用的（只读） */
+export type HistoryReader = {
+  /** 一个会话里序号在 before 之前的行的大概 */
+  span(conversationId: string, before: number): HistorySpan;
+  /**
+   * 认发言人：先按 uid（和某条消息的发言人 uid 相同），再按显示名（和某条消息的发言人当时的显示名相同）。按名字认
+   * 出的是用过这个名字的那几个 uid，加上没有 uid、用这个名字的消息（如 CLI）。只看序号在 before 之前的消息；
+   * 认不出时为 undefined
+   */
+  author(
+    conversationId: string,
+    text: string,
+    before: number,
+  ): Exclude<AuthorFilter, 'assistant'> | undefined;
+  /** 照 filter 筛出的行，按序号 order（asc 从小到大，desc 从大到小），最多 limit 条（不给时不限） */
+  rows(
+    conversationId: string,
+    filter: RowFilter,
+    order: 'asc' | 'desc',
+    limit?: number,
+  ): HistoryRow[];
+  /** 照 filter 筛出的行有几条 */
+  count(conversationId: string, filter: RowFilter): number;
+  /**
+   * 检索：照 filter 筛出的行里，文字里出现给的词（任何一个；含义见 terms.ts）的，出现的词多的在前，同样多时新的在前，
+   * 最多 limit 条。词按 A–Z 折叠以后相同的算一个；没有词时没有结果
+   */
+  search(
+    conversationId: string,
+    words: readonly string[],
+    filter: RowFilter,
+    limit: number,
+  ): SearchHit[];
+};
+
+/** 存着的一块（见 chunks.ts）：编号、所在的段、覆盖的序号区间、是不是她的回复块、文字的指纹 */
+export type StoredChunk = {
+  id: number;
+  segment: number;
+  first: number;
+  last: number;
+  assistant: boolean;
+  hash: string;
+};
+
+/** 语义检索的块和向量（见文件开头） */
+export type ChunkStore = {
+  /** 一个会话里的块（给了 segment 时只要那一段的），照编号 */
+  chunks(conversationId: string, segment?: number): StoredChunk[];
+  /** 一个会话里有块的段（开始的序号），从小到大 */
+  segments(conversationId: string): number[];
+  /** 在一个会话的一段里加几块 */
+  add(
+    conversationId: string,
+    segment: number,
+    chunks: ReadonlyArray<Omit<StoredChunk, 'id' | 'segment'>>,
+  ): void;
+  /** 删掉几块，连同它们的向量、跳过的记录 */
+  remove(ids: readonly number[]): void;
+  /** 编号大于 after、还没有这份配置的向量、也没有被跳过的块，照编号，最多 limit 块；带着所在的会话 */
+  pending(
+    config: string,
+    after: number,
+    limit: number,
+  ): Array<StoredChunk & { conversationId: string }>;
+  /** 存一块的向量（这份配置的已有时换掉）。vector 要已经归一化 */
+  put(chunk: number, config: string, vector: Float32Array): void;
+  /** 记下这份配置下跳过一块（服务拒了它的内容）：status 是拒的时候的状态码 */
+  skip(chunk: number, config: string, status: number): void;
+  /** 这份配置下：要算的有几块（跳过的不算）、其中几块有向量、跳过了几块 */
+  counts(config: string): { total: number; done: number; skipped: number };
+  /** 记下这份配置此刻在用；返回该删的配置（最近用的两份以外的） */
+  use(config: string, at: number): string[];
+  /** 删掉一份配置的向量，一次最多 limit 行；删完时连配置、它跳过的记录也去掉。返回这次删了几行 */
+  drop(config: string, limit: number): number;
+};
+
+export type SearchDb = HistoryReader & {
   /**
    * 打开时表结构的版本和程序的不一样（旧的、新的都算）、清掉重建了：文件里原来的版本。新建的、版本相同的没有
    */
   readonly cleared?: number;
+  /** 语义检索的块和向量 */
+  readonly vectors: ChunkStore;
   /** 一个会话里某个序号的那一行；没有时为 undefined */
   row(conversationId: string, seq: number): HistoryRow | undefined;
-  /** 一个会话里序号在 [from, before) 的行，序号从大到小；给了 limit 时最多取这么多 */
-  rows(
-    conversationId: string,
-    range: { from: number; before?: number; limit?: number },
-  ): HistoryRow[];
   /** 写一行：没有时新增，有时整行换掉（文字变了全文索引跟着变） */
   put(row: HistoryRow): void;
   /** 删掉一个会话里某个序号的那一行；没有时什么都不做 */
   remove(conversationId: string, seq: number): void;
-  /** 一个会话一行都没有时，连它的编号也去掉；还有行时什么都不做 */
+  /** 一个会话一行都没有时，连它的编号也去掉（它的块、向量一起去掉）；还有行时什么都不做 */
   forget(conversationId: string): void;
   /** 库里有行（或记着编号）的会话 */
   conversations(): string[];
@@ -140,7 +278,7 @@ export type SearchDb = {
   /** 在一个会话里找文字里出现某个词的消息（见 terms.ts 的含义），最新的在前 */
   find(conversationId: string, word: string, options: FindOptions): HistoryRow[];
   /** 已索引了多少条消息：给了会话时只数它的 */
-  count(conversationId?: string): number;
+  indexed(conversationId?: string): number;
   /**
    * 全文索引合并一点：最多写约 pages 页（FTS5 的 merge）。每次写入以后调：自动合并关着（见建表），全靠它把一次次
    * 写入留下的小块并起来；写得多时给得多
@@ -197,10 +335,14 @@ export function openSearchDb(path: string): SearchDb {
     `DELETE FROM conversations
      WHERE key = :key AND NOT EXISTS (SELECT 1 FROM messages WHERE id >= :low AND id < :high)`,
   );
-  const rowById = db.prepare('SELECT * FROM messages WHERE id = ?');
-  const rowsBetween = db.prepare(
-    'SELECT * FROM messages WHERE id >= ? AND id < ? ORDER BY id DESC LIMIT ?',
+  const dropConversationVectors = db.prepare(
+    'DELETE FROM vectors WHERE chunk IN (SELECT id FROM chunks WHERE conversation = ?)',
   );
+  const dropConversationSkipped = db.prepare(
+    'DELETE FROM skipped WHERE chunk IN (SELECT id FROM chunks WHERE conversation = ?)',
+  );
+  const dropConversationChunks = db.prepare('DELETE FROM chunks WHERE conversation = ?');
+  const rowById = db.prepare('SELECT * FROM messages WHERE id = ?');
   const upsert = db.prepare(
     `INSERT INTO messages (id, conversation, seq, message_id, at, kind, event, plugin, author_name,
        author_uid, reply_name, reply_uid, reply_assistant, forward_name, text)
@@ -213,20 +355,88 @@ export function openSearchDb(path: string): SearchDb {
        forward_name = excluded.forward_name, text = excluded.text`,
   );
   const deleteById = db.prepare('DELETE FROM messages WHERE id = ?');
-  // 逐条比对：在这个会话的那一段里从新到旧走，够数就停
-  const scan = db.prepare(
-    `SELECT * FROM messages WHERE id >= ? AND id < ? AND instr(lower(text), ?) > 0
-     ORDER BY id DESC LIMIT ?`,
-  );
-  // 全文索引缩小范围再核对原文。全文检索连表再加条件时 SQLite 会先走检索表、逐行去问全文索引（很慢），
-  // 所以用 CROSS JOIN 让全文索引在外层；主键的区间和倒序由全文索引自己处理
-  const indexed = db.prepare(
-    `SELECT m.* FROM messages_fts f CROSS JOIN messages m ON m.id = f.rowid
-     WHERE messages_fts MATCH ? AND f.rowid >= ? AND f.rowid < ? AND instr(lower(m.text), ?) > 0
-     ORDER BY f.rowid DESC LIMIT ?`,
-  );
   const countBetween = db.prepare('SELECT count(*) AS n FROM messages WHERE id >= ? AND id < ?');
   const countAll = db.prepare('SELECT count(*) AS n FROM messages');
+  // 核对原文用 LIKE：只折 A–Z，和 terms.ts 的含义一样，比 instr(lower(text)) 快（不用每行另造一份小写）
+  const filtered = `m.id >= :low AND m.id < :high
+     AND (:since IS NULL OR m.at >= :since) AND (:until IS NULL OR m.at < :until)
+     AND (:assistant = 0 OR m.kind = 'assistant')
+     AND (:people = 0 OR m.author_uid IN (SELECT value FROM json_each(:uids))
+       OR (m.author_uid IS NULL AND m.author_name IN (SELECT value FROM json_each(:names))))`;
+  const rowsAsc = db.prepare(
+    `SELECT m.* FROM messages m WHERE ${filtered} ORDER BY m.id ASC LIMIT :limit`,
+  );
+  const rowsDesc = db.prepare(
+    `SELECT m.* FROM messages m WHERE ${filtered} ORDER BY m.id DESC LIMIT :limit`,
+  );
+  const countWhere = db.prepare(`SELECT count(*) AS n FROM messages m WHERE ${filtered}`);
+  // 一个词，逐条比对：在这个会话的那一段里从新到旧走，够数就停
+  const scanOne = db.prepare(
+    `SELECT m.* FROM messages m WHERE ${filtered} AND m.text LIKE :w0 ESCAPE '\\'
+     ORDER BY m.id DESC LIMIT :limit`,
+  );
+  // 一个词，全文索引缩小范围再核对原文。全文检索连表再加条件时 SQLite 会先走检索表、逐行去问全文索引（很慢），
+  // 所以用 CROSS JOIN 让全文索引在外层；主键的区间和倒序由全文索引自己处理
+  const indexedOne = db.prepare(
+    `SELECT m.* FROM messages_fts f CROSS JOIN messages m ON m.id = f.rowid
+     WHERE messages_fts MATCH :match AND f.rowid >= :low AND f.rowid < :high AND ${filtered}
+       AND m.text LIKE :w0 ESCAPE '\\'
+     ORDER BY f.rowid DESC LIMIT :limit`,
+  );
+  // 几个词，两步：先从新到旧找全部词都出现的，够数就停（词都常见时很快）；不够时逐条数出现了几个，按词数、新旧排。
+  // 排序只带主键和词数，排完再取整行（带着整行排要多花一倍的时间）。词数不同 SQL 不同，用到时再准备
+  const prepared = new Map<string, StatementSync>();
+  const preparedOf = (key: string, sql: () => string): StatementSync => {
+    let statement = prepared.get(key);
+    if (!statement) {
+      statement = db.prepare(sql());
+      prepared.set(key, statement);
+    }
+    return statement;
+  };
+  const likes = (words: number) =>
+    Array.from({ length: words }, (_, i) => `(m.text LIKE :w${i} ESCAPE '\\')`);
+  const allOf = (words: number) =>
+    preparedOf(
+      `all:${words}`,
+      () =>
+        `SELECT m.* FROM messages m WHERE ${filtered} AND ${likes(words).join(' AND ')}
+         ORDER BY m.id DESC LIMIT :limit`,
+    );
+  const rankedOf = (words: number) =>
+    preparedOf(
+      `ranked:${words}`,
+      () =>
+        `SELECT m.*, r.matched FROM (
+           SELECT m.id AS id, ${likes(words).join(' + ')} AS matched FROM messages m
+           WHERE ${filtered} AND (${likes(words).join(' OR ')})
+           ORDER BY matched DESC, m.id DESC LIMIT :limit
+         ) r CROSS JOIN messages m ON m.id = r.id
+         ORDER BY r.matched DESC, r.id DESC`,
+    );
+  const firstRow = db.prepare(
+    'SELECT seq FROM messages WHERE id >= :low AND id < :high ORDER BY id ASC LIMIT 1',
+  );
+  const lastRow = db.prepare(
+    'SELECT seq FROM messages WHERE id >= :low AND id < :high ORDER BY id DESC LIMIT 1',
+  );
+  // 最早、最晚的时间：走（会话，时间）的索引，从一头往里找第一条序号在范围里的
+  const earliestAt = db.prepare(
+    `SELECT at FROM messages WHERE conversation = :key AND at IS NOT NULL AND id < :high
+     ORDER BY at ASC LIMIT 1`,
+  );
+  const latestAt = db.prepare(
+    `SELECT at FROM messages WHERE conversation = :key AND at IS NOT NULL AND id < :high
+     ORDER BY at DESC LIMIT 1`,
+  );
+  const authorByUid = db.prepare(
+    `SELECT 1 AS found FROM messages WHERE conversation = :key AND author_uid = :uid AND id < :high
+     LIMIT 1`,
+  );
+  const authorsByName = db.prepare(
+    `SELECT DISTINCT author_uid AS uid FROM messages
+     WHERE conversation = :key AND author_name = :name AND id < :high`,
+  );
   const mergeSome = db.prepare("INSERT INTO messages_fts (messages_fts, rank) VALUES ('merge', ?)");
 
   // 会话 id → 编号：查过、给过的记在这里（编号给了就不变，只在 forget 时去掉）
@@ -297,11 +507,195 @@ export function openSearchDb(path: string): SearchDb {
       text: String(row.text),
     };
   };
-  const historyRows = (
-    conversationId: string,
-    statement: StatementSync,
-    ...args: Array<string | number>
-  ) => statement.all(...args).map((row) => historyRow(conversationId, row));
+
+  /** filter 换成 SQL 的参数（见 filtered）；会话没有编号时为 undefined（一行都没有） */
+  const filterParams = (conversationId: string, filter: RowFilter) => {
+    const key = existingKey(conversationId);
+    if (key === undefined) return undefined;
+    const [low, high] = idRange(key, filter.from ?? 0, filter.before);
+    if (high <= low) return undefined;
+    const { author } = filter;
+    const people = author !== undefined && author !== 'assistant' ? author : undefined;
+    return {
+      low,
+      high,
+      since: filter.since ?? null,
+      until: filter.until ?? null,
+      assistant: author === 'assistant' ? 1 : 0,
+      people: people ? 1 : 0,
+      uids: JSON.stringify(people?.uids ?? []),
+      names: JSON.stringify(people?.names ?? []),
+    };
+  };
+
+  /** LIKE 的模式：子串，词里的 \、%、_ 照原样比 */
+  const likePattern = (word: string) => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+  const search: HistoryReader['search'] = (conversationId, words, filter, limit) => {
+    const params = filterParams(conversationId, filter);
+    if (!params || limit <= 0) return [];
+    // 只折 A–Z 以后相同的词算一个
+    const needles = [...new Set(words.map(foldCase))];
+    if (needles.length === 0) return [];
+    const toHits = (rows: Array<Record<string, SQLOutputValue>>, matched?: number) =>
+      rows.map((row) => ({
+        row: historyRow(conversationId, row),
+        matched: matched ?? Number(row.matched),
+      }));
+    if (needles.length === 1) {
+      const needle = needles[0]!;
+      const match = matchQueryOf(needle);
+      const args = { ...params, w0: likePattern(needle), limit };
+      return toHits(
+        match === undefined ? scanOne.all(args) : indexedOne.all({ ...args, match }),
+        1,
+      );
+    }
+    const args: Record<string, string | number | null> = { ...params, limit };
+    needles.forEach((needle, i) => (args[`w${i}`] = likePattern(needle)));
+    const full = allOf(needles.length).all(args);
+    if (full.length >= limit) return toHits(full, needles.length);
+    return toHits(rankedOf(needles.length).all(args));
+  };
+
+  const chunkColumns = 'c.id, c.segment, c.first_seq, c.last_seq, c.assistant, c.hash';
+  const chunksOfConversation = db.prepare(
+    `SELECT ${chunkColumns} FROM chunks c WHERE c.conversation = ? ORDER BY c.id`,
+  );
+  const chunksOfSegment = db.prepare(
+    `SELECT ${chunkColumns} FROM chunks c WHERE c.conversation = ? AND c.segment = ? ORDER BY c.id`,
+  );
+  const chunkSegments = db.prepare(
+    'SELECT DISTINCT segment FROM chunks WHERE conversation = ? ORDER BY segment',
+  );
+  const insertChunk = db.prepare(
+    `INSERT INTO chunks (conversation, segment, first_seq, last_seq, assistant, hash)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  const deleteChunkVectors = db.prepare('DELETE FROM vectors WHERE chunk = ?');
+  const deleteChunkSkipped = db.prepare('DELETE FROM skipped WHERE chunk = ?');
+  const deleteChunk = db.prepare('DELETE FROM chunks WHERE id = ?');
+  const pendingChunks = db.prepare(
+    `SELECT ${chunkColumns}, k.id AS conversation_id FROM chunks c
+     JOIN conversations k ON k.key = c.conversation
+     WHERE c.id > :after
+       AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.chunk = c.id AND v.config = :config)
+       AND NOT EXISTS (SELECT 1 FROM skipped s WHERE s.chunk = c.id AND s.config = :config)
+     ORDER BY c.id LIMIT :limit`,
+  );
+  const upsertVector = db.prepare(
+    `INSERT INTO vectors (chunk, config, dims, vector) VALUES (?, ?, ?, ?)
+     ON CONFLICT (chunk, config) DO UPDATE SET dims = excluded.dims, vector = excluded.vector`,
+  );
+  const countChunks = db.prepare('SELECT count(*) AS n FROM chunks');
+  const countVectors = db.prepare('SELECT count(*) AS n FROM vectors WHERE config = ?');
+  const countSkipped = db.prepare('SELECT count(*) AS n FROM skipped WHERE config = ?');
+  const insertSkipped = db.prepare(
+    `INSERT INTO skipped (chunk, config, status) VALUES (?, ?, ?)
+     ON CONFLICT (chunk, config) DO UPDATE SET status = excluded.status`,
+  );
+  const dropSkipped = db.prepare('DELETE FROM skipped WHERE config = ?');
+  const useConfig = db.prepare(
+    `INSERT INTO vector_configs (config, used_at) VALUES (?, ?)
+     ON CONFLICT (config) DO UPDATE SET used_at = excluded.used_at`,
+  );
+  const staleConfigs = db.prepare(
+    'SELECT config FROM vector_configs ORDER BY used_at DESC, config LIMIT -1 OFFSET 2',
+  );
+  const dropVectors = db.prepare(
+    'DELETE FROM vectors WHERE id IN (SELECT id FROM vectors WHERE config = ? LIMIT ?)',
+  );
+  const dropConfig = db.prepare(
+    'DELETE FROM vector_configs WHERE config = :config AND NOT EXISTS (SELECT 1 FROM vectors WHERE config = :config)',
+  );
+  const storedChunk = (row: Record<string, SQLOutputValue>): StoredChunk => ({
+    id: Number(row.id),
+    segment: Number(row.segment),
+    first: Number(row.first_seq),
+    last: Number(row.last_seq),
+    assistant: Number(row.assistant) === 1,
+    hash: String(row.hash),
+  });
+
+  const vectors: ChunkStore = {
+    chunks(conversationId, segment) {
+      const key = existingKey(conversationId);
+      if (key === undefined) return [];
+      const rows =
+        segment === undefined ? chunksOfConversation.all(key) : chunksOfSegment.all(key, segment);
+      return rows.map(storedChunk);
+    },
+    segments(conversationId) {
+      const key = existingKey(conversationId);
+      if (key === undefined) return [];
+      return chunkSegments.all(key).map((row) => Number(row.segment));
+    },
+    add(conversationId, segment, chunks) {
+      if (chunks.length === 0) return;
+      const key = keyFor(conversationId);
+      transaction(db, () => {
+        for (const chunk of chunks) {
+          insertChunk.run(
+            key,
+            segment,
+            chunk.first,
+            chunk.last,
+            chunk.assistant ? 1 : 0,
+            chunk.hash,
+          );
+        }
+      });
+    },
+    remove(ids) {
+      if (ids.length === 0) return;
+      transaction(db, () => {
+        for (const id of ids) {
+          deleteChunkVectors.run(id);
+          deleteChunkSkipped.run(id);
+          deleteChunk.run(id);
+        }
+      });
+    },
+    pending(config, after, limit) {
+      return pendingChunks.all({ config, after, limit }).map((row) => ({
+        ...storedChunk(row),
+        conversationId: String(row.conversation_id),
+      }));
+    },
+    put(chunk, config, vector) {
+      upsertVector.run(
+        chunk,
+        config,
+        vector.length,
+        new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength),
+      );
+    },
+    skip(chunk, config, status) {
+      insertSkipped.run(chunk, config, status);
+    },
+    counts(config) {
+      const skipped = Number(countSkipped.get(config)?.n ?? 0);
+      return {
+        total: Number(countChunks.get()?.n ?? 0) - skipped,
+        done: Number(countVectors.get(config)?.n ?? 0),
+        skipped,
+      };
+    },
+    use(config, at) {
+      useConfig.run(config, at);
+      return staleConfigs.all().map((row) => String(row.config));
+    },
+    drop(config, limit) {
+      const removed = Number(dropVectors.run(config, limit).changes);
+      if (removed < limit) {
+        transaction(db, () => {
+          dropSkipped.run(config);
+          dropConfig.run({ config });
+        });
+      }
+      return removed;
+    },
+  };
 
   return {
     ...(cleared === undefined ? {} : { cleared }),
@@ -310,12 +704,6 @@ export function openSearchDb(path: string): SearchDb {
       if (key === undefined) return undefined;
       const row = rowById.get(key * seqSpan + seq);
       return row && historyRow(conversationId, row);
-    },
-    rows(conversationId, { from, before, limit = -1 }) {
-      const key = existingKey(conversationId);
-      if (key === undefined) return [];
-      const [low, high] = idRange(key, from, before);
-      return historyRows(conversationId, rowsBetween, low, high, limit);
     },
     put(row) {
       if (!Number.isInteger(row.seq) || row.seq < 0 || row.seq >= seqSpan) {
@@ -332,24 +720,65 @@ export function openSearchDb(path: string): SearchDb {
       const key = existingKey(conversationId);
       if (key === undefined) return;
       const [low, high] = idRange(key, 0);
-      if (Number(dropConversation.run({ key, low, high }).changes) > 0) keys.delete(conversationId);
+      transaction(db, () => {
+        if (Number(dropConversation.run({ key, low, high }).changes) === 0) return;
+        dropConversationVectors.run(key);
+        dropConversationSkipped.run(key);
+        dropConversationChunks.run(key);
+        keys.delete(conversationId);
+      });
     },
+    vectors,
     conversations() {
       return allConversations.all().map((row) => String(row.id));
     },
     transaction: (run) => transaction(db, run),
     find(conversationId, word, { before, limit }) {
-      const key = existingKey(conversationId);
-      if (key === undefined || limit <= 0) return [];
-      const [low, high] = idRange(key, 0, before);
-      if (high <= low) return [];
-      const needle = foldCase(word);
-      const match = matchQueryOf(needle);
-      return match === undefined
-        ? historyRows(conversationId, scan, low, high, needle, limit)
-        : historyRows(conversationId, indexed, match, low, high, needle, limit);
+      return search(conversationId, [word], before === undefined ? {} : { before }, limit).map(
+        ({ row }) => row,
+      );
     },
-    count(conversationId) {
+    search,
+    rows(conversationId, filter, order, limit = -1) {
+      const params = filterParams(conversationId, filter);
+      if (!params) return [];
+      const statement = order === 'asc' ? rowsAsc : rowsDesc;
+      return statement.all({ ...params, limit }).map((row) => historyRow(conversationId, row));
+    },
+    count(conversationId, filter) {
+      const params = filterParams(conversationId, filter);
+      return params ? Number(countWhere.get(params)?.n ?? 0) : 0;
+    },
+    span(conversationId, before) {
+      const params = filterParams(conversationId, { before });
+      if (!params) return {};
+      const { low, high } = params;
+      const key = existingKey(conversationId)!;
+      const first = firstRow.get({ low, high });
+      if (!first) return {};
+      const earliest = earliestAt.get({ key, high })?.at;
+      const latest = latestAt.get({ key, high })?.at;
+      return {
+        firstSeq: Number(first.seq),
+        lastSeq: Number(lastRow.get({ low, high })!.seq),
+        ...(earliest === undefined || earliest === null ? {} : { earliest: Number(earliest) }),
+        ...(latest === undefined || latest === null ? {} : { latest: Number(latest) }),
+      };
+    },
+    author(conversationId, text, before) {
+      const params = filterParams(conversationId, { before });
+      if (!params) return undefined;
+      const key = existingKey(conversationId)!;
+      const { high } = params;
+      if (authorByUid.get({ key, uid: text, high })) return { uids: [text], names: [] };
+      const found = authorsByName.all({ key, name: text, high });
+      if (found.length === 0) return undefined;
+      return {
+        uids: found.flatMap(({ uid }) => (uid === null ? [] : [String(uid)])),
+        names: found.some(({ uid }) => uid === null) ? [text] : [],
+      };
+    },
+    indexed(conversationId) {
       if (conversationId === undefined) return Number(countAll.get()?.n ?? 0);
       const key = existingKey(conversationId);
       if (key === undefined) return 0;

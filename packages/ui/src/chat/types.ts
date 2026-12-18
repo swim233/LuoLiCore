@@ -134,3 +134,40 @@ export interface ChatMentionsValue {
   wakeWords: readonly string[];
   username?: string;
 }
+
+/**
+ * 点开看大图：气泡里能点开的一张图（群友、自己发的图片，工具结果里的图，她发出的图片、动图；坏了的「图片已丢失」不算）。
+ * 库不认识消息的来源、发言人、文件存储：只给出图自己的信息，由用的项目补上发图的人、时间、尺寸大小、下载地址
+ */
+export interface ChatOpenImage {
+  /** 显示的地址 */
+  src: string;
+  width?: number;
+  height?: number;
+  /** 她发出的文件：文件名（带扩展名）；别的没有 */
+  name?: string;
+  /** 她发出的文件：下载地址（同 ChatFile.download）；别的没有 */
+  download?: string;
+  /** 工具结果里的图：那一行写的工具显示名；别的没有 */
+  tool?: string;
+  /** 她发出的文件：这一块的说明文字（纯文字）；别的没有 */
+  caption?: string;
+}
+
+/**
+ * 点开一张图时气泡交给用的项目的东西：一组图（同一条消息里的图：图片块、工具结果里的图，按在气泡里的先后；
+ * 她发出的文件按那一个文件块里的图片和动图，视频跳过）、点的是第几张、取某一张的小图此刻的元素（翻页后关闭要缩回那一张的小图；没有或已经不在页面上是 null）
+ */
+export interface ChatOpenRequest {
+  images: ChatOpenImage[];
+  index: number;
+  thumb: (index: number) => HTMLElement | null;
+}
+
+/** 正文里一个能点的 @用户名（5 到 32 位英文字母、数字、下划线，前面不是字母数字下划线；提到助手的不算）交给用的项目画：children 是 @ 那一段该显示的东西，className 是高亮的类名 */
+export interface MentionLinkProps {
+  /** 不带 @ */
+  username: string;
+  className: string;
+  children: ReactNode;
+}

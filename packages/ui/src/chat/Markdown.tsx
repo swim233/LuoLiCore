@@ -1,6 +1,7 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Token } from 'marked';
+import { copyText } from '../clipboard';
 import { Link } from '../controls';
 import { linkHref } from '../url';
 import { freshNodes } from './Fresh';
@@ -138,27 +139,6 @@ function inlines(tokens: Tk[] | undefined, c: Ctx, inLink: boolean, tail?: Tail)
   return out;
 }
 
-/* 复制：优先用剪贴板接口，不行（不是安全上下文、没有权限）退回老办法 */
-async function copyText(s: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(s);
-    return true;
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = s;
-    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
-    document.body.append(ta);
-    ta.select();
-    let ok: boolean;
-    try {
-      ok = document.execCommand('copy');
-    } catch {
-      ok = false;
-    }
-    ta.remove();
-    return ok;
-  }
-}
 const COPIED_MS = 1600;
 const stopEv = (e: React.SyntheticEvent) => e.stopPropagation();
 

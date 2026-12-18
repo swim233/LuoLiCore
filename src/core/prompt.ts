@@ -18,22 +18,39 @@ const replyFormatTexts = {
 } as const satisfies Record<ReplyFormat, keyof PromptTexts>;
 
 /**
+ * system 里「之前的对话」那一节的附注：summary 接在摘要那一节的头一句末尾，cleared 接在「已被清空」那一句末尾，都在
+ * 句号之前（提示词文件里的 {{note}}）。核心不认识写的是什么，由调用方给（如核心服务在检索、读取历史消息的两个工具
+ * 都给时，说明原文仍能查到）。不给、是空的时那里什么都不加，system 和没有这一项时逐字节相同
+ */
+export type PriorNotes = { summary?: string; cleared?: string };
+
+/** 拼 system 时除了提示词和段以外的几项（见 systemPrompt） */
+export type SystemOptions = {
+  /** 回复的排版（三种里的一种）；不给时 system 里没有这一节 */
+  replyFormat?: ReplyFormat | undefined;
+  /** 图像描述生成开着时为 true，格式说明里多两句 */
+  imageCaptions?: boolean;
+  /** 「之前的对话」那一节的附注 */
+  priorNotes?: PriorNotes | undefined;
+};
+
+/**
  * 一段的 system：人设、格式说明、回复的排版、当前会话、之前的对话摘要，依次用空行隔开。
  * 越稳定的越靠前（ADR-0004）；后两节一段之内不变，没有内容时整节省略。
  * 回复的排版只在给了 replyFormat 时有（三种里的一种），没给时 system 里没有这一节。
  * imageCaptions：图像描述生成开着（请求里的图换成描述，见 caption-view.ts），格式说明里多两句（image-caption-note.md
  * 接在「标签之间的图片」那一条后面，reply-caption-note.md 接在 reply_text 那一条末尾）；关着时不带，system 和以前
  * 逐字节相同。
- * 清空的段没有摘要，在摘要的位置写「更早的对话已在某时被清空」，时间是这一段写入的时刻。
+ * 清空的段没有摘要，在摘要的位置写「更早的对话已在某时被清空」，时间是这一段写入的时刻。摘要那一节的头一句、
+ * 清空的那一句末尾可以接调用方给的附注（priorNotes，见 PriorNotes）。
  * 各节的文字来自这次读到的提示词文件
  */
 export function systemPrompt(
   texts: PromptTexts,
   segment: StoredSegment,
-  replyFormat?: ReplyFormat,
-  imageCaptions = false,
+  options: SystemOptions = {},
 ): string {
-  const { persona, builtin, summary } = systemParts(texts, segment, replyFormat, imageCaptions);
+  const { persona, builtin, summary } = systemParts(texts, segment, options);
   return [persona, ...builtin, ...(summary === undefined ? [] : [summary])].join('\n\n');
 }
 
@@ -45,8 +62,7 @@ export function systemPrompt(
 export function systemParts(
   texts: PromptTexts,
   segment: StoredSegment,
-  replyFormat?: ReplyFormat,
-  imageCaptions = false,
+  { replyFormat, imageCaptions = false, priorNotes }: SystemOptions = {},
 ): { persona: string; builtin: string[]; summary?: string } {
   const builtin = [
     fill(texts.messageFormat, {
@@ -65,12 +81,15 @@ export function systemParts(
   }
   if (segment.startReason === 'clear') {
     const time = formatTime(segment.createdAt) ?? segment.createdAt;
-    builtin.push(fill(texts.cleared, { time }));
+    builtin.push(fill(texts.cleared, { time, note: priorNotes?.cleared ?? '' }));
   } else if (segment.priorSummary) {
     return {
       persona: texts.persona,
       builtin,
-      summary: fill(texts.priorSummary, { summary: segment.priorSummary }),
+      summary: fill(texts.priorSummary, {
+        summary: segment.priorSummary,
+        note: priorNotes?.summary ?? '',
+      }),
     };
   }
   return { persona: texts.persona, builtin };

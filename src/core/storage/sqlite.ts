@@ -4,6 +4,7 @@ import { generateId } from 'ai';
 import { emptyTokensByPurpose, replyTimingOf } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
 import { normalizeMemory, sameMemory } from './memories.js';
+import { speakerOf, speakerUsername } from './speakers.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
 import type { Author, Message } from '../message.js';
@@ -339,6 +340,35 @@ export function openSqliteStorage(
   );
   const lastMessage = db.prepare(
     'SELECT seq, created_at FROM messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 1',
+  );
+  const firstMessage = db.prepare(
+    'SELECT seq, created_at FROM messages WHERE conversation_id = ? ORDER BY seq LIMIT 1',
+  );
+  // 发言人：按 author_id 列（发言人 id 的副本）找。人发的消息 = 有发言人 id 的用户消息：这个口径靠的是事件不带发言人
+  // （核心写事件时只有事件和时间，author_id 总是空的），助手的回复也没有；所以只看列，不逐行解析 ui_message 看是不是
+  // 事件（20 万条的群里要多一倍的时间）。author_id 没有索引，每次现查：一个会话的走 messages_order 看遍这个会话的消息
+  const humanMessage = `role = 'user' AND author_id IS NOT NULL`;
+  const speakerActivity = db.prepare(
+    `SELECT COUNT(*) AS n, MIN(created_at) AS first_at, MAX(created_at) AS last_at FROM messages
+     WHERE conversation_id = ? AND author_id = ? AND ${humanMessage}`,
+  );
+  const speakerCount = db.prepare(
+    `SELECT COUNT(DISTINCT author_id) AS n FROM messages WHERE conversation_id = ? AND ${humanMessage}`,
+  );
+  // 一个平台里最近的一条：按写入的先后（rowid）从后往前看，找到就停，说话多的人很快找到；找不到时看遍整张表。
+  // 会话那一项前面的 + 让 SQLite 不走 messages_order（走它要按会话分批取出再排序，总要看遍）
+  const latestOf = (condition: string) =>
+    db.prepare(
+      `SELECT json_extract(ui_message, '$.metadata.author') AS author FROM messages
+       WHERE +conversation_id IN (SELECT id FROM conversations WHERE platform = :platform)
+         AND ${humanMessage} AND ${condition}
+       ORDER BY rowid DESC LIMIT 1`,
+    );
+  const latestSpeakerById = latestOf('author_id = :id');
+  // 用户名：先在整条 JSON 里按字面粗筛（LIKE 不分 ASCII 的大小写，比逐条解析 JSON 快），再核对发言人的用户名
+  const latestSpeakerByUsername = latestOf(
+    `ui_message LIKE :pattern ESCAPE '\\'
+         AND ltrim(lower(json_extract(ui_message, '$.metadata.author.username')), '@') = :username`,
   );
   const segmentColumns =
     'start_seq, start_reason, conversation_title, prior_summary, started_by, started_by_id, created_at, session_id';
@@ -730,6 +760,20 @@ export function openSqliteStorage(
       const row = lastMessage.get(conversationId);
       return row && { seq: Number(row.seq), createdAt: String(row.created_at) };
     },
+    async first() {
+      const row = firstMessage.get(conversationId);
+      return row && { seq: Number(row.seq), createdAt: String(row.created_at) };
+    },
+    async speakerActivity(authorId) {
+      const row = speakerActivity.get(conversationId, authorId);
+      const messages = Number(row?.n ?? 0);
+      return messages === 0
+        ? { messages }
+        : { messages, firstAt: String(row!.first_at), lastAt: String(row!.last_at) };
+    },
+    async speakerCount() {
+      return Number(speakerCount.get(conversationId)?.n ?? 0);
+    },
     async add(message, seq = reserve(conversationId)) {
       const platformMessageId = message.metadata?.platformMessageId;
       try {
@@ -859,6 +903,18 @@ export function openSqliteStorage(
     },
     async listConversations(platform) {
       return listConversations.all(platform).map(conversationInfo);
+    },
+    async latestSpeaker(platform, query) {
+      let row: Record<string, unknown> | undefined;
+      if ('id' in query) {
+        row = latestSpeakerById.get({ platform, id: query.id });
+      } else {
+        const username = speakerUsername(query.username);
+        if (username === '') return undefined;
+        const pattern = `%${username.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        row = latestSpeakerByUsername.get({ platform, pattern, username });
+      }
+      return row && speakerOf(String(row.author));
     },
     async updateTitle(id, title) {
       if (updateTitle.run(title ?? null, id).changes === 0) throw new Error(`会话 ${id} 不存在`);

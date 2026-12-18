@@ -93,7 +93,7 @@ export {
   type FileUploads,
   type UploadImage,
 } from './file-refs.js';
-export { localDay, type ReplyFormat, weekdayNames } from './prompt.js';
+export { localDay, type PriorNotes, type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
 export {
   builtinPromptsDir,
@@ -200,6 +200,8 @@ export type {
   Segment,
   SegmentReason,
   SeqRange,
+  SpeakerActivity,
+  SpeakerQuery,
   Storage,
   StorageOptions,
   StoredConversation,

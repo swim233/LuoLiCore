@@ -35,6 +35,10 @@ export const devUi = createStore<{
   serverUp: boolean;
   /** 刚打开就连不上：手上什么数据都没有（从来没取到过），各处写「读取失败」；连上后数据一次到位 */
   neverLoaded: boolean;
+  /** 看图层里描述的状态（点开看详情）：有描述、生成中、生成中几秒后写好、写不出、没有这一块 */
+  viewerDesc: 'done' | 'pending' | 'later' | 'failed' | 'none';
+  /** 资料卡的接口（人和群的资料、按用户名找人）：正常、慢 2 秒、出错 */
+  profileApi: 'ok' | 'slow' | 'error';
   /** 「取消任务」会不会失败（演示控制的钮上写开、关，点了马上刷新；模拟服务里的 cancelFail 跟着它） */
   cancelFail: boolean;
 }>({
@@ -54,6 +58,8 @@ export const devUi = createStore<{
   memoryMerge: 'real',
   serverUp: true,
   neverLoaded: false,
+  viewerDesc: 'done',
+  profileApi: 'ok',
   cancelFail: false,
 });
 export const useDevUi = <R>(sel: (s: ReturnType<typeof devUi.get>) => R) => useStore(devUi, sel);

@@ -94,7 +94,7 @@ async function conversation(
 
 const texts = (db: SearchDb, conversationId: string) =>
   db
-    .rows(conversationId, { from: 0 })
+    .rows(conversationId, { from: 0 }, 'desc')
     .map((row) => [row.seq, row.text])
     .reverse();
 const reconciled = (entries: LogEntry[]) =>
@@ -237,7 +237,7 @@ describe('检索历史消息的索引：启动时对账', () => {
     for (let i = 1; i <= 3000; i++)
       await c.store.add(said(`u${i % 7}`, `第 ${i} 条，女朋友 GitHub ${i}`));
     await index.reconcile();
-    expect(db.count(c.id)).toBe(3000);
+    expect(db.indexed(c.id)).toBe(3000);
     expect(index.find(c.id, '女朋友', { limit: 3 }).map((r) => r.seq)).toEqual([3000, 2999, 2998]);
     db.check();
   });
@@ -274,7 +274,7 @@ describe('检索历史消息的索引：启动时对账', () => {
     expect(reconciled(entries)).toMatchObject([{ added: 2 }]);
 
     const check = openSearchDb(path);
-    expect(check.count(c.id)).toBe(2);
+    expect(check.indexed(c.id)).toBe(2);
     check.check();
     check.close();
     storage.close();
@@ -421,7 +421,7 @@ describe('检索历史消息的索引：对账和同步交错', () => {
     expect(s.index.count()).toBe(0);
     expect(s.entries).toEqual([]);
     const reopened = openSearchDb(join(dir, 'search.db'));
-    expect(reopened.count()).toBe(0);
+    expect(reopened.indexed()).toBe(0);
     reopened.close();
   });
 });

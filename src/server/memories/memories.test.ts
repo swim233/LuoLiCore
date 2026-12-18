@@ -943,13 +943,13 @@ describe('切段时整理记忆（ADR-0026）', () => {
 });
 
 describe('设置', () => {
-  it('GET 有 35 项，记忆、整理记忆（ADR-0026）和定期合并在「回复」组、默认开；PATCH 能改，设置文件里是 off', async () => {
+  it('GET 有 40 项，记忆、整理记忆（ADR-0026）和定期合并在「回复」组、默认开；PATCH 能改，设置文件里是 off', async () => {
     const { service, patch, path } = await setup(scripted());
     const get = async () =>
       (await (await service.request('/api/settings')).json()) as SettingsResponse;
 
     const before = await get();
-    expect(before.items).toHaveLength(35);
+    expect(before.items).toHaveLength(40);
     const names = before.items.map((item) => item.name);
     expect(names.indexOf('LUOLI_MEMORY_CURATE')).toBe(names.indexOf('LUOLI_MEMORY') + 1);
     expect(names.indexOf('LUOLI_MEMORY_MERGE')).toBe(names.indexOf('LUOLI_MEMORY') + 2);

@@ -9,6 +9,7 @@ import type { Fresh } from '../../lib/fresh';
 import { partsOfChat, partsOfRow } from '../../model/bubble';
 import { db } from '../../model/db';
 import { eventOf } from '../../model/events';
+import { useImageOpener } from '../../model/open-image';
 import { authorOf } from '../../model/parts';
 import { useBusRev } from '../../model/rev';
 import { replyInfo } from '../../model/replyInfo';
@@ -79,6 +80,7 @@ const UserBubble = memo(function UserBubble({
 }) {
   const me = useWebAuthor();
   const who = authorOf(row);
+  const openImage = useImageOpener(row, 'web');
   return (
     <MsgBubble
       role="self"
@@ -90,6 +92,7 @@ const UserBubble = memo(function UserBubble({
       parts={partsOfRow(row)}
       abortMark=""
       isNew={isNew}
+      onOpenImage={openImage}
     />
   );
 });
@@ -134,6 +137,7 @@ const ReplyBubble = memo(function ReplyBubble({
   retry: boolean;
 }) {
   const luoli = useAssistantName();
+  const openImage = useImageOpener(row, 'web');
   const { messages } = useChat<ChatMessage>({ chat: req?.chat ?? NO_CHAT, throttle: 30 });
   useBusRev(['reply:info', 'chat:flight']);
   const m = messages.findLast((x) => x.role === 'assistant');
@@ -173,6 +177,7 @@ const ReplyBubble = memo(function ReplyBubble({
       failed={failed}
       abortMark="（已中止）"
       isNew={isNew}
+      onOpenImage={openImage}
       below={
         failed && (failReason || retry) ? (
           <ReplyErr convId={convId} lastSeq={row?.seq ?? 0} reason={failReason} retry={retry} />
