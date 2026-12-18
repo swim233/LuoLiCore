@@ -13,7 +13,7 @@ export interface FieldDef {
   step?: number;
   /** 插件给这一项报的一行状态（ADR-0025）：照原样显示在说明下面；只有插件的项可能有 */
   status?: string;
-  /** 输入框里的提示字（白名单、唤醒词、文字项）；文字项里写 {default} 的地方换成接口给的默认值 */
+  /** 输入框里的提示字（白名单、唤醒词、文字项）；文字项里写 {systemTimeZone} 的地方换成接口给的系统时区（时区一项的「系统时区 Asia/Singapore」） */
   placeholder?: string;
   /** 控件占满一行（列表） */
   wide?: boolean;
@@ -111,7 +111,7 @@ export const GROUPS: GroupDef[] = [
             name: 'LUOLI_TIMEZONE',
             label: '时区',
             desc: '任务、今日概况与发给模型的时间所用的时区，如 Asia/Singapore。未填写时为系统时区。',
-            placeholder: '系统时区 {default}',
+            placeholder: '系统时区 {systemTimeZone}',
           },
         ],
       },
@@ -555,6 +555,7 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
 /** 启动项的名目（照 startup.*）；没有名目的写环境变量名 */
 export const STARTUP_LABELS: Record<string, string> = {
   LUOLI_WEB_PORT: '监听地址',
+  LUOLI_PUBLIC_URL: '公网地址',
   LUOLI_PROMPT: '人设文件',
   LUOLI_DB: '主库',
   LUOLI_FILES_DIR: '文件目录',

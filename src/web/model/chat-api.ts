@@ -1,6 +1,7 @@
 import { DefaultChatTransport } from 'ai';
 import type { ChatTransport } from 'ai';
 import { request } from './api';
+import { guardedFetch } from './guard';
 import type {
   AbortResponse,
   ChatChunk,
@@ -114,6 +115,8 @@ export const httpChatApi: ChatApi = {
     return new ObservedTransport(
       new DefaultChatTransport<ChatMessage>({
         api: '/api/chat',
+        // 收到 401 时报警（见 guard.ts），其余照常
+        fetch: guardedFetch,
         prepareSendMessagesRequest: ({ messages, trigger, requestMetadata }) => ({
           body: chatRequestBody({ trigger, messages, metadata: requestMetadata }),
         }),

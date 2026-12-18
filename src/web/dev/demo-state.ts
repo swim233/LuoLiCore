@@ -39,6 +39,8 @@ export const devUi = createStore<{
   loginResult: 'ok' | 'wrong' | 'locked' | 'paused' | 'down';
   passkeyResult: 'ok' | 'fail' | 'cancel' | 'down';
   keyCount: 0 | 1 | 3;
+  /** 这个地址能不能用通行密钥（真实的服务里经 127.0.0.1 打开时不能）：登录页的通行密钥钮、账号里添加通行密钥的钮跟着变 */
+  passkeyAvailable: boolean;
   pwResult: 'ok' | 'wrong' | 'down';
   keyAddResult: 'ok' | 'wrong' | 'exists' | 'fail' | 'cancel';
   /** 看图层里描述的状态（点开看详情）：有描述、生成中、生成中几秒后写好、写不出、没有这一块 */
@@ -67,6 +69,7 @@ export const devUi = createStore<{
   loginResult: 'ok',
   passkeyResult: 'ok',
   keyCount: 3,
+  passkeyAvailable: true,
   pwResult: 'ok',
   keyAddResult: 'ok',
   viewerDesc: 'done',

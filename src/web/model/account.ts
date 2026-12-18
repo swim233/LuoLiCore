@@ -2,6 +2,7 @@ import { createStore, useStore } from '@luoli/ui/store';
 import { AuthError, authApi } from './auth-api';
 import type { Passkey } from './auth-api';
 import { HINT_TEXT, accountErrorText, addPasskeyErrorText, renamedTo } from './auth-rules';
+import { loginMaybeLost } from './guard';
 
 /* 设置里「账号」一组的数据：通行密钥的列表、每一把的保存状态。改密码的三个框是表单，状态留在界面里（离开这一组就没了，密码不该留着）。
    登录通知是普通的设置项，走 model/settings.ts。
@@ -11,6 +12,8 @@ interface AccountState {
   /** 读的状态；读取的失败写在列表的位置上 */
   load: 'loading' | 'ready' | 'error';
   keys: Passkey[];
+  /** 这个地址能用通行密钥（经 127.0.0.1 打开时不能：「添加通行密钥」变淡，写明原因）；读到之前当作能 */
+  available: boolean;
   /** 正在存的（改名、删除）：id → true */
   busy: Record<string, true>;
   /** 刚改好名的：几秒内能撤销。n 区分这一次和下一次，undo 是原来的名字 */
@@ -26,6 +29,7 @@ interface AccountState {
 export const account = createStore<AccountState>({
   load: 'loading',
   keys: [],
+  available: true,
   busy: {},
   flash: {},
   adding: false,
@@ -42,6 +46,9 @@ const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
 /** 改名、删除没成时写的字（连不上核心服务） */
 const UNREACHABLE = HINT_TEXT.down;
 const codeOf = (e: unknown) => (e instanceof AuthError ? e.code : 'unreachable');
+/** 改名、删除没存进去时写的字：核心服务拒绝的写它的原话（名称不合规、这一把已经不在了），别的写连不上核心服务 */
+const failText = (e: unknown) =>
+  e instanceof AuthError && e.code === 'rejected' && e.reason ? e.reason : UNREACHABLE;
 const sorted = (keys: Passkey[]) => [...keys].sort((a, b) => a.createdAt - b.createdAt);
 
 /**
@@ -59,21 +66,31 @@ export async function changePassword(
     const code = codeOf(e);
     return {
       ok: false,
-      text: accountErrorText(code) ?? UNREACHABLE,
+      text: accountErrorText(code) ?? failText(e),
       wrong: code === 'wrong-password',
     };
   }
 }
 
 let loadGen = 0;
-/** 读一次列表（打开「账号」时）；读过的再读失败就照旧 */
+/** 读一次列表（打开「账号」时），同时问一下这个地址能不能用通行密钥；读过的再读失败就照旧 */
 export async function loadPasskeys(): Promise<void> {
   const gen = ++loadGen;
   if (account.get().load !== 'ready') account.set({ load: 'loading' });
   try {
-    const keys = await authApi().passkeys();
+    const [keys, st] = await Promise.all([
+      authApi().passkeys(),
+      // 问不到能不能用不影响列表：按能用算，真不能用时添加那一步核心服务会拒
+      authApi()
+        .status()
+        .catch(() => null),
+    ]);
     if (gen !== loadGen) return;
-    account.set({ load: 'ready', keys: sorted(keys) });
+    account.set({
+      load: 'ready',
+      keys: sorted(keys),
+      ...(st ? { available: st.passkeyAvailable } : {}),
+    });
   } catch {
     if (gen !== loadGen) return;
     if (account.get().load !== 'ready') account.set({ load: 'error' });
@@ -99,7 +116,7 @@ export async function addPasskey(
     account.set((s) => ({ adding: false, keys: sorted([...s.keys, pk]) }));
   } catch (e) {
     const code = codeOf(e);
-    if (!verified) return accountErrorText(code) ?? UNREACHABLE;
+    if (!verified) return accountErrorText(code) ?? failText(e);
     account.set({
       adding: false,
       addError: addPasskeyErrorText(code, e instanceof AuthError ? e.reason : undefined),
@@ -134,16 +151,18 @@ async function send(id: string, name: string, undoTo: string, quiet = false): Pr
   }));
   let saved: Passkey | undefined;
   let failed = false;
+  let reason = UNREACHABLE;
   try {
     saved = await authApi().renamePasskey(id, name);
-  } catch {
+  } catch (e) {
     failed = true;
+    reason = failText(e);
   }
   let n = 0;
   account.set((s) => ({
     busy: without(s.busy, id),
     ...(failed || !saved
-      ? { errors: { ...s.errors, [id]: UNREACHABLE } }
+      ? { errors: { ...s.errors, [id]: reason } }
       : {
           keys: s.keys.map((k) => (k.id === id ? saved! : k)),
           flash: quiet ? s.flash : { ...s.flash, [id]: { n: (n = ++flashSeq), undo: undoTo } },
@@ -163,10 +182,10 @@ export async function deletePasskey(id: string): Promise<boolean> {
   account.set((s) => ({ busy: { ...s.busy, [id]: true }, errors: without(s.errors, id) }));
   try {
     await authApi().deletePasskey(id);
-  } catch {
+  } catch (e) {
     account.set((s) => ({
       busy: without(s.busy, id),
-      errors: { ...s.errors, [id]: UNREACHABLE },
+      errors: { ...s.errors, [id]: failText(e) },
     }));
     return false;
   }
@@ -175,5 +194,7 @@ export async function deletePasskey(id: string): Promise<boolean> {
     flash: without(s.flash, id),
     keys: s.keys.filter((k) => k.id !== id),
   }));
+  // 删的若正是这一次登录用的那一把，核心服务连这个登录一起撤了：马上查一次，不等实时事件断开
+  loginMaybeLost();
   return true;
 }

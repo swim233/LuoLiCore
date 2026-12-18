@@ -35,10 +35,16 @@ function subscribeAll(fn: () => void): () => void {
 export const useDraftCount = (group: string): number =>
   useSyncExternalStore(subscribeAll, () => draftCount(group));
 
+/** 页面是我们自己要重新加载的（退出登录、登录被撤掉后清掉面板里的数据，见 session.ts）：这一次不问。草稿本来就跟着登录一起丢 */
+let skipGuard = false;
+export function skipDraftGuard() {
+  skipGuard = true;
+}
+
 /** 有草稿时刷新或关页面前，浏览器问一次；没有草稿时不问。返回取消的函数 */
 export function installDraftGuard(): () => void {
   const onBeforeUnload = (e: BeforeUnloadEvent) => {
-    if (draftTotal() > 0) e.preventDefault();
+    if (!skipGuard && draftTotal() > 0) e.preventDefault();
   };
   window.addEventListener('beforeunload', onBeforeUnload);
   return () => window.removeEventListener('beforeunload', onBeforeUnload);

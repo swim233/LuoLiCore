@@ -1,3 +1,4 @@
+import { guardedFetch } from './guard';
 import type {
   AvatarsResponse,
   CancelTaskResponse,
@@ -124,7 +125,8 @@ export function promptProblems(e: unknown): PromptProblem[] {
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, init);
+    // 收到 401 时报警（登录可能被撤掉了），由会话层查一次再定回不回登录页
+    res = await guardedFetch(path, init);
   } catch {
     // 网络错误（服务没运行、连接断了）：浏览器给的是英文原文，换成中文的说法
     throw new ApiError('与核心服务的连接中断', 0);

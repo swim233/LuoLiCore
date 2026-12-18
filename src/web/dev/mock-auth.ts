@@ -1,3 +1,4 @@
+import { auth } from '../model/auth';
 import { AuthError } from '../model/auth-api';
 import type { AuthApi, Passkey } from '../model/auth-api';
 import { devUi } from './demo-state';
@@ -64,7 +65,21 @@ function defaultName(): string {
 export const mockAuth: AuthApi = {
   async status() {
     await delay(150);
-    return { loggedIn: false, passwordSet: true };
+    return {
+      loggedIn: auth.get().phase === 'panel',
+      passwordSet: true,
+      passkeyAvailable: devUi.get().passkeyAvailable,
+      passkeyAdded: keys.length > 0,
+    };
+  },
+  async autofillSupported() {
+    return false;
+  },
+  async loginPasskeyAutofill(signal) {
+    // 演示里不真走浏览器的自动填充：等到被中止
+    await new Promise<void>((_res, rej) =>
+      signal.addEventListener('abort', () => rej(new AuthError('cancelled')), { once: true }),
+    );
   },
   async loginPassword() {
     await delay(700);

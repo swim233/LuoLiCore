@@ -102,6 +102,10 @@
 .motion .lg[data-leaving] .lg-face {
   animation: lg-out 0.28s var(--ll-ease-out) forwards;
 }
+/* 整页重新加载后接着上一页的登录页：不放进场动画（上一页刚放过） */
+.motion .lg[data-intro='none']:not([data-leaving]) .lg-face {
+  animation: none;
+}
 .still .lg[data-leaving] .lg-face {
   display: none;
 }

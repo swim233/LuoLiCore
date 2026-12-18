@@ -3,7 +3,6 @@ import { startLitGrain } from '@luoli/ui/lit';
 import { motionOn } from '@luoli/ui/motion';
 import { prefs } from './lib/prefs';
 import { installDraftGuard } from './model/drafts';
-import { getSource } from './model/source';
 import { status } from './model/status';
 import { NOW_DEF } from './widgets/now/Now';
 import { SESSIONS_DEF } from './widgets/sessions/Sessions';
@@ -21,7 +20,7 @@ import { morphStore, motionBusy } from './shell/morph';
 import { chatEscAbort } from './widgets/chat/chatEsc';
 import { escHooks } from './lib/dev-slot';
 
-/* 启动：数据源、部件注册、全局的键盘与窗口事件 */
+/* 启动：部件注册、全局的键盘与窗口事件。数据源不在这里启动：登录着才启动（session.ts 的 initSession、enterPanel） */
 export function boot() {
   {
     const r = document.documentElement;
@@ -31,7 +30,6 @@ export function boot() {
   fpsMeter.set(prefs.get().fps);
   // 桌面卡片的光面：抖动的噪点贴图，写进 --ll-lit-grain，按 devicePixelRatio 铺成和屏幕像素一比一
   startLitGrain();
-  getSource().start();
   registerWidget(NOW_DEF);
   registerWidget(SESSIONS_DEF);
   registerWidget(SETTINGS_DEF);

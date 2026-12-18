@@ -456,6 +456,29 @@ describe('读', () => {
     expect(s.startup).toEqual([{ name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: true }]);
   });
 
+  it('系统时区只在取设置时给：取到了记下，之后取到的没给就沿用，settings 事件和保存的返回不动它', async () => {
+    const res = (extra: Partial<SettingsResponse>): SettingsResponse => ({
+      items: fixtures(),
+      startup: [],
+      tools: [],
+      toolGroups: [],
+      services: [],
+      ...extra,
+    });
+    settings.set({ load: 'loading', items: {}, systemTimeZone: '' });
+    bindApi(api({ settings: async () => res({ systemTimeZone: 'Asia/Singapore' }) }));
+    await loadSettings();
+    expect(settings.get().systemTimeZone).toBe('Asia/Singapore');
+    applySettingsEvent({ items: fixtures() });
+    expect(settings.get().systemTimeZone).toBe('Asia/Singapore');
+    bindApi(api({ settings: async () => res({}) }));
+    await loadSettings();
+    expect(settings.get().systemTimeZone).toBe('Asia/Singapore');
+    bindApi(api({ settings: async () => res({ systemTimeZone: 'Europe/Berlin' }) }));
+    await loadSettings();
+    expect(settings.get().systemTimeZone).toBe('Europe/Berlin');
+  });
+
   it('第一次就取不到：读取失败，带原因；已经取到过的，重连后再取失败照旧', async () => {
     settings.set({ load: 'loading', items: {} });
     bindApi(

@@ -29,7 +29,7 @@ export function passwordHint(code: AuthCode): LoginHint | null {
       return 'locked';
     case 'paused':
       return 'paused';
-    case 'unset':
+    case 'no-password':
       return 'unset';
     case 'unreachable':
       return 'down';
@@ -104,6 +104,8 @@ export function addPasskeyErrorText(code: AuthCode, reason?: string): string | n
       return null;
     case 'exists':
       return '此设备已添加通行密钥';
+    case 'unauthorized':
+      return null;
     case 'unreachable':
       return HINT_TEXT.down;
     default:

@@ -5,20 +5,27 @@ import { Input } from '@luoli/ui/forms';
 import { IconAlert } from '@luoli/ui/icons';
 import { StaticBadge } from '../components/Badge';
 import { HINT_TEXT, hintIsError } from '../model/auth-rules';
-import { loginWithPasskey, loginWithPassword, useAuth } from '../model/auth';
+import { useAuth } from '../model/auth';
+import { loginWithPasskey, loginWithPassword, startAutofill, stopAutofill } from '../model/session';
 
 /* 登录页：没登录时整个面板换成它，不出顶栏和桌面（它们要的数据都在登录后面），只留背景的夜空，中间一块登录的面。
    内容：标题、密码框、「登录」「使用通行密钥登录」两个钮、一行提示（出错时）。拿不到助手的名字，标题只写「登录」。
    状态在 model/auth.ts：请求中（钮转圈、不能重复点）、各种提示、密码登录暂停（密码那一半变淡、不能用，通行密钥照常）、
    还没设密码（整块只剩标题和一句话）。登录被撤掉回来时提示是「登录已失效，请重新登录」。通行密钥的弹窗被用户自己取消时不提示。
    样子：玻璃面，居中，360 宽，上面是顶栏状态钮里那枚徽记（静止的，不冒 z、不碎星尘），面下面没有别的字（用户定的，2026-12）。
+   「使用通行密钥登录」只在这个地址能用通行密钥、而且添加过至少一把时出（model/auth.ts 的 passkey）；密码框的自动填充里也列出通行密钥（浏览器支持时，见 session.ts 的 startAutofill）。
    键盘：打开时焦点在密码框（密码登录暂停时在「使用通行密钥登录」上）；Tab 的顺序是密码框、「登录」、「使用通行密钥登录」。
    窗口很矮、很窄时页面自己滚，面不出界。样式在 styles/login.css。 */
 
 export function LoginPage({ leaving }: { leaving: boolean }) {
   const unset = useAuth((s) => s.unset);
+  const intro = useAuth((s) => s.intro);
   return (
-    <div className="lg" data-leaving={leaving ? '' : undefined}>
+    <div
+      className="lg"
+      data-leaving={leaving ? '' : undefined}
+      data-intro={intro ? undefined : 'none'}
+    >
       <section className="lg-face ll-glass" aria-labelledby="lg-title">
         <div className="lg-badge">
           <StaticBadge size={44} />
@@ -41,6 +48,7 @@ function LoginForm() {
   const busy = useAuth((s) => s.busy);
   const paused = useAuth((s) => s.paused);
   const hint = useAuth((s) => s.hint);
+  const passkey = useAuth((s) => s.passkey);
   const [password, setPassword] = useState('');
   const pwRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<HTMLButtonElement>(null);
@@ -48,6 +56,11 @@ function LoginForm() {
   useEffect(() => {
     (paused ? keyRef : pwRef).current?.focus();
   }, [paused]);
+  // 密码框的自动填充里列出通行密钥；离开登录页时中止
+  useEffect(() => {
+    if (passkey) void startAutofill();
+    return stopAutofill;
+  }, [passkey]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!password || busy || paused) return;
@@ -64,7 +77,7 @@ function LoginForm() {
         ref={pwRef}
         type="password"
         name="password"
-        autoComplete="current-password"
+        autoComplete="current-password webauthn"
         aria-label="密码"
         placeholder="密码"
         value={password}
@@ -83,15 +96,17 @@ function LoginForm() {
       >
         {busy === 'password' && <Spinner />}登录
       </Button>
-      <Button
-        ref={keyRef}
-        size="lg"
-        className="lg-btn"
-        aria-disabled={busy !== null || undefined}
-        onClick={() => void loginWithPasskey()}
-      >
-        {busy === 'passkey' && <Spinner tone="state" />}使用通行密钥登录
-      </Button>
+      {passkey && (
+        <Button
+          ref={keyRef}
+          size="lg"
+          className="lg-btn"
+          aria-disabled={busy !== null || undefined}
+          onClick={() => void loginWithPasskey()}
+        >
+          {busy === 'passkey' && <Spinner tone="state" />}使用通行密钥登录
+        </Button>
+      )}
       <div className="lg-hint-slot">
         {hint &&
           (hintIsError(hint) ? (

@@ -112,17 +112,17 @@ export function problemText(problem: Problem, label: string): string {
   }
 }
 
-/** 浏览器认得的时区名（IANA）加 UTC；浏览器不给这张表时是空的 */
-export function supportedZones(): ReadonlySet<string> {
-  const names = (Intl as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.(
-    'timeZone',
-  );
-  return new Set(names?.length ? [...names, 'UTC'] : []);
-}
-
-/** 是不是有效的时区名（浏览器的表里有，或是 UTC）；浏览器给不出表时不查，一律算有效，由核心服务最后查 */
-export function isTimeZone(name: string, zones: ReadonlySet<string> = supportedZones()): boolean {
-  return zones.size === 0 || zones.has(name);
+/**
+ * 是不是有效的时区名：照核心服务的认法（ADR-0034）——`Intl.DateTimeFormat` 建得出来（不抛错，大小写、别名都认），并且它给出的规范写法
+ * 不是 UTC 偏移量（`+08:00` 这样的 Intl 认、进程的 TZ 不认，会悄悄退回系统时区）。空的（未填写）不归这里管，由调用的人先判
+ */
+export function isTimeZone(name: string): boolean {
+  try {
+    const zone = new Intl.DateTimeFormat('en', { timeZone: name }).resolvedOptions().timeZone;
+    return !/^[+-]/.test(zone);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -174,9 +174,10 @@ export function rejectedProblem(
 ): Problem {
   const hit = problems?.find((p) => p.name === name);
   const retry: Retry = 'commit';
-  // 时区、登录通知：核心服务不收时也写面板自己的那句（接口最后还会查，面板先查过的是同一条）
-  if (hit && name === TIMEZONE) return { code: 'tz-bad', retry };
-  if (hit && name === LOGIN_NOTIFY) return { code: 'not-allowed', retry };
+  // 时区：核心服务不收时（代号 timezone）写面板自己的那句，面板先查过的是同一条
+  if (hit?.code === 'timezone') return { code: 'tz-bad', retry };
+  // 登录通知：不在允许私聊的用户里，写面板自己查过的那句（同核心服务的原话）；别的（不是数字 id 等）照下面的写法
+  if (hit?.code === 'not-private-user') return { code: 'not-allowed', retry };
   switch (hit?.code) {
     case 'required':
       return { code: 'required', retry };

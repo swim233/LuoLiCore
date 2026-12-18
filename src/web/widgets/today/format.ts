@@ -44,15 +44,13 @@ export function sharesOf(values: readonly number[]): number[] {
   return tenths.map((t) => t / 10);
 }
 
-/** 栏头里「今天」后面那句：「12 月 8 日 · 周二 · 服务器时区 Asia/Singapore」。date 是 YYYY-MM-DD（服务器时区的今天）；认不出日期时是空串，没有时区时不写后一段 */
+/** 栏头里「今天」后面那句：「12 月 8 日 · 周二 · 时区 Asia/Singapore」。date 是 YYYY-MM-DD（核心服务的时区的今天）；认不出日期时是空串，没有时区时不写后一段 */
 export function dateLine(date: string, timeZone: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m) return '';
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const week = '日一二三四五六'[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()];
-  return [`${mo} 月 ${d} 日`, `周${week}`, ...(timeZone ? [`服务器时区 ${timeZone}`] : [])].join(
-    ' · ',
-  );
+  return [`${mo} 月 ${d} 日`, `周${week}`, ...(timeZone ? [`时区 ${timeZone}`] : [])].join(' · ');
 }
 
 /** 缓存命中：命中的 token ÷ 输入 token（没有输入时是 0） */

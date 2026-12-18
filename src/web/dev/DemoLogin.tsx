@@ -1,13 +1,13 @@
 import { Seg } from '@luoli/ui/controls';
 import { useStore } from '@luoli/ui/store';
 import { loadPasskeys } from '../model/account';
-import { auth, setLoginView, showPanel, useAuth } from '../model/auth';
+import { auth, setLoginView, useAuth } from '../model/auth';
+import { enterPanel, leave } from '../model/session';
 import { settings, useSettings } from '../model/settings';
 import { viewGroup } from '../model/settings-nav';
 import { TIMEZONE } from '../model/settings-rules';
 import { openFull } from '../state/actions';
 import { desk } from '../state/desk';
-import { leavePanel } from '../state/leave';
 import { devUi, useDevUi } from './demo-state';
 import { resetKeys } from './mock-auth';
 import { mockServer } from './mock-server';
@@ -60,7 +60,7 @@ function currentView(s: ReturnType<typeof auth.get>): View | null {
 function pickView(v: View) {
   const apply = () => setLoginView(viewOf(v));
   if (auth.get().phase === 'login') apply();
-  else void leavePanel().then(apply);
+  else void leave(null).then(apply);
 }
 
 /** 打开设置的某个分组（面板开着时）：挑了时区、账号的开关以后顺手带过去看 */
@@ -101,6 +101,7 @@ export function LoginLab() {
   const loginResult = useDevUi((s) => s.loginResult);
   const passkeyResult = useDevUi((s) => s.passkeyResult);
   const keyCount = useDevUi((s) => s.keyCount);
+  const passkeyAvailable = useDevUi((s) => s.passkeyAvailable);
   const pwResult = useDevUi((s) => s.pwResult);
   const keyAddResult = useDevUi((s) => s.keyAddResult);
   const zone = useZoneView();
@@ -116,7 +117,7 @@ export function LoginLab() {
             ['login', '登录页', '退出登录，面板整个换成登录页（全屏开着时先收回去）'],
             ['panel', '面板', '回到面板（登录页淡出）'],
           ]}
-          onPick={(v) => (v === 'login' ? void leavePanel() : showPanel())}
+          onPick={(v) => (v === 'login' ? void leave(null) : enterPanel())}
         />
       </div>
       <div className="demo-row is-stack" style={{ marginTop: 6 }}>
@@ -185,6 +186,27 @@ export function LoginLab() {
           }}
         />
       </div>
+      <div className="demo-row" style={{ marginTop: 6 }}>
+        <span>这个地址能用通行密钥</span>
+        <Seg
+          id="demo-passkey-available"
+          value={passkeyAvailable ? 'yes' : 'no'}
+          items={[
+            ['yes', '能', '经域名或 localhost 打开'],
+            [
+              'no',
+              '不能',
+              '经 127.0.0.1 打开：登录页不出「使用通行密钥登录」，账号里「添加通行密钥」变淡并写明原因',
+            ],
+          ]}
+          onPick={(v) => {
+            const ok = v === 'yes';
+            devUi.set({ passkeyAvailable: ok });
+            if (auth.get().phase === 'login') auth.set({ passkey: ok && keyCount > 0 });
+            void loadPasskeys();
+          }}
+        />
+      </div>
       <div className="demo-row is-stack" style={{ marginTop: 6 }}>
         <span>改密码的结果</span>
         <Seg
@@ -230,7 +252,7 @@ export function LoginLab() {
         <button
           className="dbtn is-wide"
           type="button"
-          onClick={() => void leavePanel('expired')}
+          onClick={() => void leave('expired')}
           title="模拟别处改了密码：开着的面板被撤掉登录，回到登录页，提示「登录已失效，请重新登录」"
         >
           登录被撤掉（别处改了密码）

@@ -54,6 +54,8 @@ interface SettingsState {
   plugins: SettingsPlugin[];
   /** 设置文件里原样留着的（只有块名、键名、为什么留着） */
   kept: SettingsKept[];
+  /** 核心服务启动时进程的时区（时区未填写时用它）：只在 GET 里有，事件和保存的返回里没有，取到过就沿用上次的；还没取到是空串 */
+  systemTimeZone: string;
   /** 没存进去的值（校验没过、核心服务没收）：控件里还显示着它。送出去等回复时也在这里 */
   pending: Record<string, SettingValue>;
   /** 没存进去的原因 */
@@ -74,6 +76,7 @@ export const settings = createStore<SettingsState>({
   services: [],
   plugins: [],
   kept: [],
+  systemTimeZone: '',
   pending: {},
   errors: {},
   busy: {},
@@ -120,6 +123,7 @@ export async function loadSettings(): Promise<void> {
       tools: res.tools,
       toolGroups: res.toolGroups ?? [],
       services: res.services,
+      systemTimeZone: res.systemTimeZone ?? s.systemTimeZone,
       ...(eventN === seen ? { plugins: res.plugins ?? [], kept: res.kept ?? [] } : {}),
     }));
   } catch (e) {
@@ -140,14 +144,15 @@ export async function refreshInfo(): Promise<void> {
   try {
     const res = await boundApi().settings();
     if (gen !== refreshGen) return;
-    settings.set({
+    settings.set((s) => ({
       startup: res.startup,
       tools: res.tools,
       toolGroups: res.toolGroups ?? [],
       services: res.services,
+      systemTimeZone: res.systemTimeZone ?? s.systemTimeZone,
       // 插件、留着的设置每个 settings 事件都带，取的期间有事件到了，事件的比取回来的新
       ...(eventN === seen ? { plugins: res.plugins ?? [], kept: res.kept ?? [] } : {}),
-    });
+    }));
   } catch {
     /* 用原来的 */
   }

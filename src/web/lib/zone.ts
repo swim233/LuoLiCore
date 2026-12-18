@@ -1,6 +1,6 @@
 import { pad2 } from '@luoli/ui/util';
 
-/* 服务器时区里的日期与时刻：任务的时间都是 ISO（UTC），「今天、明天」「09:00」要按服务器的时区算
+/* 核心服务的时区里的日期与时刻：任务的时间都是 ISO（UTC），「今天、明天」「09:00」要按核心服务的时区算
    （今日概况里的 timeZone），不是浏览器本机的。时区读不出来（还没取到、写法不认识）时用本机的 */
 const formats = new Map<string, Intl.DateTimeFormat>();
 function formatOf(tz: string | undefined): Intl.DateTimeFormat {
@@ -44,7 +44,7 @@ const clockOf = (z: Zoned) => `${pad2(z.hh)}:${pad2(z.mm)}`;
 const dateOf = (z: Zoned, now: Zoned) =>
   `${z.y === now.y ? '' : z.y + '-'}${pad2(z.m)}-${pad2(z.d)}`;
 
-/** 这个时刻比今天晚几天（服务器时区的日历天），过去的为负 */
+/** 这个时刻比今天晚几天（核心服务的时区的日历天），过去的为负 */
 export function daysFromToday(ms: number, tz?: string, now = Date.now()): number {
   return dayNo(zoned(ms, tz)) - dayNo(zoned(now, tz));
 }

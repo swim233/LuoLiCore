@@ -19,7 +19,7 @@ describe('登录页的提示', () => {
     expect(passwordHint('wrong-password')).toBe('wrong');
     expect(passwordHint('locked')).toBe('locked');
     expect(passwordHint('paused')).toBe('paused');
-    expect(passwordHint('unset')).toBe('unset');
+    expect(passwordHint('no-password')).toBe('unset');
     expect(passwordHint('unreachable')).toBe('down');
     expect(passwordHint('passkey-failed')).toBeNull();
   });

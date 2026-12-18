@@ -74,9 +74,9 @@ describe('sharesOf：占比', () => {
 describe('dateLine：栏头里的日期', () => {
   it('月日、星期、服务器的时区', () => {
     expect(dateLine('2026-12-08', 'Asia/Singapore')).toBe(
-      '12 月 8 日 · 周二 · 服务器时区 Asia/Singapore',
+      '12 月 8 日 · 周二 · 时区 Asia/Singapore',
     );
-    expect(dateLine('2026-12-06', 'UTC')).toBe('12 月 6 日 · 周日 · 服务器时区 UTC');
+    expect(dateLine('2026-12-06', 'UTC')).toBe('12 月 6 日 · 周日 · 时区 UTC');
   });
   it('没有时区时不写后一段；认不出日期是空串', () => {
     expect(dateLine('2026-12-08', '')).toBe('12 月 8 日 · 周二');

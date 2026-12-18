@@ -2,7 +2,7 @@ import type { TodaySummary } from '../model/types';
 
 /* 开发模式：今日概况的数据档位（演示控制面板里「今日概况的数据」）。
    模拟的数据按浏览器的钟点分，半夜里看今天只有 0 点一个小时有数，曲线只剩一个点；这里造几组固定的每小时回复数，
-   连同「现在是几点几分」（经 lib/dev-slot.ts 的 devClock 盖掉卡片里按服务器时区算的钟面时间）一起换。
+   连同「现在是几点几分」（经 lib/dev-slot.ts 的 devClock 盖掉卡片里按核心服务的时区算的钟面时间）一起换。
    每 5 分钟的回复数（slots）从每小时的数里按固定的规矩分出来（splitHour）。
    token、失败数、各会话的数照模拟的原样，不另造（「无回复」除外：一次都没有时 token、失败、各会话的数也都是 0）。只在开发模式里用，正式构建里没有这个文件。 */
 export type TodayPreset = 'actual' | 'sample' | 'none' | 'h0' | 'h23';

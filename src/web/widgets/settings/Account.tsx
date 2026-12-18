@@ -21,11 +21,15 @@ import {
   useAccount,
 } from '../../model/account';
 import type { Passkey } from '../../model/auth-api';
-import { authApi } from '../../model/auth-api';
-import { NEW_PASSWORD_TEXT, newPasswordProblem, passkeyMeta } from '../../model/auth-rules';
+import {
+  HINT_TEXT,
+  NEW_PASSWORD_TEXT,
+  newPasswordProblem,
+  passkeyMeta,
+} from '../../model/auth-rules';
 import { useLinkPhase } from '../../model/link';
+import { logout } from '../../model/session';
 import { getDef, hueOf } from '../../state/desk';
-import { leavePanel } from '../../state/leave';
 import { toast } from '../../state/ui';
 import { SecBlock } from './parts';
 import { ErrLine, RowShell, SettingRow } from './rows';
@@ -308,10 +312,12 @@ function PasskeySection() {
   return (
     <SecBlock
       title="通行密钥"
+      // 经 127.0.0.1 打开时不能用通行密钥（IP 不能当它绑的域名）：钮变淡，小节标题旁写明原因（核心服务接口回的那句）
+      note={a.available ? undefined : '此地址不可使用通行密钥'}
       aside={
         <Button
           size="sm"
-          disabled={down}
+          disabled={down || !a.available}
           aria-disabled={a.adding || undefined}
           onClick={() => setAsking(true)}
         >
@@ -329,6 +335,11 @@ function PasskeySection() {
       {a.load === 'ready' && a.keys.length === 0 && (
         <div className="st-card">
           <p className="st-none">尚未添加通行密钥</p>
+        </div>
+      )}
+      {a.load === 'error' && (
+        <div className="set-footerr">
+          <ErrLine>{HINT_TEXT.down}</ErrLine>
         </div>
       )}
       {a.addError && (
@@ -383,13 +394,10 @@ function LogoutSection() {
         onClick={() => {
           if (busy) return;
           setBusy(true);
-          authApi()
-            .logout()
-            .then(() => leavePanel())
-            .catch(() => {
-              setBusy(false);
-              toast('无法连接核心服务');
-            });
+          logout().catch(() => {
+            setBusy(false);
+            toast('无法连接核心服务');
+          });
         }}
       >
         {busy && <Spinner tone="dim" />}退出登录

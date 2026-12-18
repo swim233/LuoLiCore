@@ -195,19 +195,25 @@ describe('时区、登录通知（ADR-0034）：面板自己先查的两条', ()
   const notify = text({ name: LOGIN_NOTIFY, value: '' });
   const other = (name: string) => (name === PRIVATE_USERS ? ['700000001', '700000009'] : undefined);
 
-  it('时区：空的（未填写）和浏览器认得的名字、UTC 都过，别的写「时区无效」', () => {
-    const zones = new Set(['Asia/Singapore', 'UTC']);
-    expect(isTimeZone('Asia/Singapore', zones)).toBe(true);
-    expect(isTimeZone('Mars/Phobos', zones)).toBe(false);
-    expect(isTimeZone('asia/singapore', zones)).toBe(false);
+  it('时区：照核心服务的认法——Intl 建得出来的都收（大小写、别名也收），UTC 偏移量不收', () => {
+    for (const ok of [
+      'Asia/Singapore',
+      'asia/tokyo',
+      'UTC',
+      'US/Eastern',
+      'Asia/Calcutta',
+      'Etc/GMT+8',
+    ])
+      expect(isTimeZone(ok), ok).toBe(true);
+    for (const bad of ['Mars/Phobos', '+08:00', '-0500', 'Asia', 'Asia Tokyo'])
+      expect(isTimeZone(bad), bad).toBe(false);
+  });
+  it('时区：空的（未填写）过，不认得的写「时区无效」', () => {
     expect(checkValue(zone, '', other)).toBeNull();
-    expect(checkValue(zone, 'Asia/Tokyo', other)).toBeNull();
+    expect(checkValue(zone, 'asia/tokyo', other)).toBeNull();
     const bad = checkValue(zone, 'Mars/Phobos', other);
     expect(bad).toEqual({ code: 'tz-bad' });
     expect(problemText(bad!, '时区')).toBe('时区无效');
-  });
-  it('时区：浏览器给不出名字表时不查，由核心服务最后查', () => {
-    expect(isTimeZone('Mars/Phobos', new Set())).toBe(true);
   });
   it('登录通知：空的过；不是数字写 id 须为数字；不在私聊白名单里写「须为允许私聊的用户」', () => {
     expect(checkValue(notify, '', other)).toBeNull();
@@ -217,11 +223,20 @@ describe('时区、登录通知（ADR-0034）：面板自己先查的两条', ()
     expect(bad).toEqual({ code: 'not-allowed' });
     expect(problemText(bad!, '登录通知')).toBe('须为允许私聊的用户');
   });
-  it('核心服务不收这两项时也写同样的字', () => {
-    const hit = (name: string): SettingProblemItem => ({ name, code: 'unknown', text: '别的说法' });
-    expect(problemText(rejectedProblem(TIMEZONE, [hit(TIMEZONE)], ''), '时区')).toBe('时区无效');
-    expect(problemText(rejectedProblem(LOGIN_NOTIFY, [hit(LOGIN_NOTIFY)], ''), '登录通知')).toBe(
-      '须为允许私聊的用户',
-    );
+  it('核心服务不收时区（代号 timezone）：也写「时区无效」', () => {
+    const hit: SettingProblemItem = { name: TIMEZONE, code: 'timezone', text: '时区无效' };
+    expect(problemText(rejectedProblem(TIMEZONE, [hit], ''), '时区')).toBe('时区无效');
+  });
+  it('核心服务不收登录通知：不在允许私聊的用户里写同一句，不是数字写 id 须为数字，别的照写核心服务的原话', () => {
+    const hit = (code: SettingProblemItem['code']): SettingProblemItem => ({
+      name: LOGIN_NOTIFY,
+      code,
+      text: '核心服务的原话',
+    });
+    const text = (code: SettingProblemItem['code']) =>
+      problemText(rejectedProblem(LOGIN_NOTIFY, [hit(code)], ''), '登录通知');
+    expect(text('not-private-user')).toBe('须为允许私聊的用户');
+    expect(text('ids')).toBe('id 须为数字');
+    expect(text('unknown')).toBe('未保存：核心服务未接受此值（核心服务的原话）');
   });
 });

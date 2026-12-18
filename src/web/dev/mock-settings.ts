@@ -40,7 +40,7 @@ interface Def {
   options?: number[];
   /** 一开始的值和来历（不写：用默认值） */
   initial?: { value: SettingValue; source: 'env' | 'file' };
-  /** 没填写时值是空串，default 只是给输入框写提示用（时区：系统时区） */
+  /** 没填写时没有值也没有默认值（时区、登录通知；接口里这一项没有 value、default） */
   unset?: true;
   /** 插件的项（ADR-0023）才有 */
   title?: string;
@@ -338,7 +338,8 @@ const newsOwner = (role: 'credential' | 'enabled' | 'max-requests' | 'min-interv
   ({ plugin: 'news', service: 'demo_news', role }) as const;
 
 /** 演示里的系统时区（真的服务由接口给） */
-const SYSTEM_TIMEZONE = 'Asia/Singapore';
+/** 模拟的核心服务启动时的系统时区（GET /api/settings 的 systemTimeZone） */
+export const SYSTEM_TIMEZONE = 'Asia/Singapore';
 
 const DEFS: Def[] = [
   { name: 'LUOLI_NAME', group: 'general', kind: 'text', default: '洛璃' },
@@ -359,7 +360,7 @@ const DEFS: Def[] = [
     max: 36500,
   },
   // 时区（ADR-0034）：没填写时值是空串，default 是系统时区（接口给）
-  { name: 'LUOLI_TIMEZONE', group: 'general', kind: 'text', default: SYSTEM_TIMEZONE, unset: true },
+  { name: 'LUOLI_TIMEZONE', group: 'general', kind: 'text', unset: true },
   {
     name: 'LUOLI_BASE_URL',
     group: 'model',
@@ -436,7 +437,7 @@ const DEFS: Def[] = [
     initial: { value: ['700000001', '700000009'], source: 'env' },
   },
   // 登录通知（ADR-0034）：bot 私聊通知的用户 id，须在上面的私聊白名单里；没填写时不发
-  { name: 'LUOLI_LOGIN_NOTIFY', group: 'telegram', kind: 'text', default: '', unset: true },
+  { name: 'LUOLI_LOGIN_NOTIFY', group: 'account', kind: 'text', unset: true },
   {
     name: 'LUOLI_WAKE_WORDS',
     group: 'telegram',
@@ -803,7 +804,7 @@ export class MockSettings {
         return {
           ...common,
           kind: def.kind as Exclude<SettingKind, 'secret'>,
-          ...(value !== undefined ? { value: copy(value) } : {}),
+          ...(value !== undefined && !(def.unset && value === '') ? { value: copy(value) } : {}),
           ...(def.default !== undefined ? { default: copy(def.default) } : {}),
           ...(def.kind === 'int'
             ? {
@@ -987,6 +988,7 @@ export class MockSettings {
       tools: this.tools(),
       toolGroups: this.groups(),
       services: this.services(),
+      systemTimeZone: SYSTEM_TIMEZONE,
     };
   }
 
@@ -1011,10 +1013,11 @@ export class MockSettings {
         if (typeof v !== 'string') return bad('type', '值的类型有误');
         const t = v.trim();
         if (!t) return def.required ? bad('required', '须填写') : null;
-        if (name === 'LUOLI_TIMEZONE' && !isTimeZone(t)) return bad('type', '时区无效');
+        if (name === 'LUOLI_TIMEZONE' && !isTimeZone(t)) return bad('timezone', '时区无效');
         if (name === 'LUOLI_LOGIN_NOTIFY') {
           const users = merged('LUOLI_TELEGRAM_USERS');
-          if (!Array.isArray(users) || !users.includes(t)) return bad('ids', '须为允许私聊的用户');
+          if (!Array.isArray(users) || !users.includes(t))
+            return bad('not-private-user', '须为允许私聊的用户');
         }
         if (def.kind === 'url') {
           if (!URL.canParse(t)) return bad('url', '不是合法的 URL');
@@ -1128,6 +1131,10 @@ export class MockSettings {
   /** 规范的写法：文字去掉首尾空白，唤醒词转小写去重；密钥不留原文（只有有没有设置），每次替换换一个标记，才分得出「换了一把」 */
   private canonical(def: Def, v: SettingValue): SettingValue {
     if (def.kind === 'secret') return String(v).trim() === '' ? '' : `set-${++this.keyN}`;
+    if (def.name === 'LUOLI_TIMEZONE' && typeof v === 'string' && v.trim() !== '') {
+      // 核心服务存规范的写法（asia/tokyo 存成 Asia/Tokyo）
+      return new Intl.DateTimeFormat('en', { timeZone: v.trim() }).resolvedOptions().timeZone;
+    }
     if (typeof v === 'string') return v.trim();
     if (!Array.isArray(v)) return v;
     const xs = v.map((x) => x.trim()).filter(Boolean);
