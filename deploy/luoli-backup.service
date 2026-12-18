@@ -7,7 +7,7 @@
 # 文件，核心服务打不开库）。
 
 [Unit]
-Description=洛璃：备份数据库和设置文件
+Description=洛璃：备份数据
 
 [Service]
 Type=oneshot
