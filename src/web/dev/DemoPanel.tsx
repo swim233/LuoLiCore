@@ -8,7 +8,10 @@ import type { Glass } from '../lib/glass';
 import { chooseMotion, usePrefs } from '../lib/prefs';
 import { useLinkPhase } from '../model/link';
 import { reloadMemories } from '../model/memory';
+import { resetProfileCache } from '../model/profile';
+import { resetDetails, viewerPrefs } from '../model/viewer';
 import { useBusRev } from '../model/rev';
+import { useStore } from '@luoli/ui/store';
 import { prompts } from '../model/prompts';
 import { settings } from '../model/settings';
 import { getSource } from '../model/source';
@@ -55,6 +58,9 @@ export function DemoPanel() {
   const serverUp = useDevUi((s) => s.serverUp);
   const neverLoaded = useDevUi((s) => s.neverLoaded);
   const cancelFail = useDevUi((s) => s.cancelFail);
+  const viewerDesc = useDevUi((s) => s.viewerDesc);
+  const profileApi = useDevUi((s) => s.profileApi);
+  const viewerCopy = useStore(viewerPrefs, (v) => v.copyImage);
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
   const glass = useGlassMode();
@@ -591,6 +597,59 @@ export function DemoPanel() {
                   devUi.set({ memoryRead: v });
                   reloadMemories();
                 }}
+              />
+            </div>
+          </section>
+          <section>
+            <h4>点开看详情</h4>
+            <div className="demo-row is-stack">
+              <span>图片的描述</span>
+              <Seg
+                id="demo-viewer-desc"
+                value={viewerDesc}
+                items={[
+                  ['done', '有'],
+                  ['pending', '生成中', '一直停在「描述生成中」'],
+                  [
+                    'later',
+                    '几秒后写好',
+                    '先显示「描述生成中」，约 5 秒后核心服务推送描述，看图层里的文字原地换上',
+                  ],
+                  ['failed', '写不出'],
+                  ['none', '没有', '详情里没有描述这一块：看图层里不显示描述'],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ viewerDesc: v });
+                  resetDetails();
+                }}
+              />
+            </div>
+            <div className="demo-row is-stack" style={{ marginTop: 6 }}>
+              <span>资料卡的接口</span>
+              <Seg
+                id="demo-profile-api"
+                value={profileApi}
+                items={[
+                  ['ok', '正常'],
+                  ['slow', '慢 2 秒', '卡片里统计那一块先显示加载中，2 秒后才出结果'],
+                  ['error', '出错', '回 500：卡片里写「读取失败」加「重试」'],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ profileApi: v });
+                  resetProfileCache();
+                }}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>复制图片</span>
+              <Seg
+                id="demo-viewer-copy"
+                value={viewerCopy ? 'on' : 'off'}
+                items={[
+                  ['on', '支持'],
+                  ['off', '不支持', '当作浏览器不能把图写进剪贴板：看图层里没有「复制图片」钮'],
+                ]}
+                onPick={(v) => viewerPrefs.set({ copyImage: v === 'on' })}
               />
             </div>
           </section>

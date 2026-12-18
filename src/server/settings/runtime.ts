@@ -10,6 +10,7 @@ import type {
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
+import { historyNotesFor } from '../history/tools.js';
 import { memoryToolNames } from '../memories/rules.js';
 import { originalImageToolName } from '../original-image.js';
 import { coreCatalog, unitMs, type SettingValues } from './definitions.js';
@@ -21,16 +22,22 @@ import { SettingsApplyError, type Settings } from './settings.js';
 export type Model = ConversationSettings['model'];
 
 /**
- * 这次不带的工具：记忆的开关关着时记忆的三个（在前），图像描述生成关着时查看原图，加上开关关着的工具（去掉重复）。
- * 都没有时是空的，发给模型的请求和没有工具开关时相同
+ * 这次不带的工具：记忆的开关关着时记忆的三个（在前），图像描述生成关着时查看原图，这次运行用不了的（unavailable，
+ * 如 search.db 打不开时检索、读取历史消息），加上开关关着的工具（去掉重复）。都没有时是空的，发给模型的请求和没有
+ * 工具开关时相同
  */
-function disabledOf(values: SettingValues, disabled: readonly string[]): readonly string[] {
+function disabledOf(
+  values: SettingValues,
+  disabled: readonly string[],
+  unavailable: readonly string[],
+): readonly string[] {
   const off: readonly string[] = [
     ...(values.LUOLI_MEMORY ? [] : memoryToolNames),
     ...(values.LUOLI_IMAGE_CAPTIONS ? [] : [originalImageToolName]),
+    ...unavailable,
   ];
   if (off.length === 0) return disabled;
-  return [...off, ...disabled.filter((name) => !off.includes(name))];
+  return [...new Set(off), ...disabled.filter((name) => !off.includes(name))];
 }
 
 /**
@@ -144,20 +151,25 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
  * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。通过 Files API
- * 发送图片开着时给上传（uploadsOf，见 fileUploadsCache；不给 uploadsOf 时总是没有）。核心在一次回复、一次摘要开始时
- * 调用它，分段的四项用到时调用它
+ * 发送图片开着时给上传（uploadsOf，见 fileUploadsCache；不给 uploadsOf 时总是没有）。unavailable 是这次运行用不了的
+ * 工具（search.db 打不开时检索、读取历史消息），不管它们的开关都不给。检索、读取历史消息这一次都给时，「之前的对话」
+ * 那一节带上说明原文能查的附注（priorNotes），和工具清单取自同一份设置。核心在一次回复、一次摘要、一次估算上下文
+ * 开始时调用它，分段的四项用到时调用它
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
   modelOf: (values: SettingValues) => Model,
   toolsOf: () => ReplyTools,
   uploadsOf: (values: SettingValues) => FileUploads | undefined = () => undefined,
+  unavailable: readonly string[] = [],
 ): ConversationSettingsSource {
   return () => {
     const values = settings.values();
     const { tools, disabled } = toolsOf();
     const sessionHeaders = sessionHeadersOf(values);
     const fileUploads = uploadsOf(values);
+    const disabledTools = disabledOf(values, disabled, unavailable);
+    const priorNotes = historyNotesFor(tools, disabledTools);
     return {
       model: modelOf(values),
       maxRetries: values.LUOLI_MAX_RETRIES,
@@ -176,12 +188,13 @@ export function conversationSource(
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
       },
       memory: values.LUOLI_MEMORY,
-      disabledTools: disabledOf(values, disabled),
+      disabledTools,
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
       // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行
       ...(sessionHeaders ? { sessionHeaders } : {}),
       ...(fileUploads ? { fileUploads } : {}),
+      ...(priorNotes ? { priorNotes } : {}),
     };
   };
 }
@@ -282,9 +295,9 @@ const urlItemNames = coreCatalog.definitions
   .map((definition) => definition.name);
 
 /**
- * 设置里出现过的 API key、附加请求头，地址类的项里的凭据（ADR-0034：用户名、密码、查询值，见 urlSecretsOf）都记进
- * 秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件盖住的也记），以后每次改成的在写设置文件、生效
- * 之前记
+ * 设置里出现过的 API key（模型的、向量服务的）、附加请求头，地址类的项（模型的、向量服务的）里的凭据（ADR-0034：
+ * 用户名、密码、查询值，见 urlSecretsOf）都记进秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件
+ * 盖住的也记），以后每次改成的在写设置文件、生效之前记
  */
 export function trackModelSecrets(
   settings: Pick<Settings, 'items' | 'addEffect'>,
@@ -293,7 +306,9 @@ export function trackModelSecrets(
   const add = (values: ReadonlyArray<string | undefined>) =>
     values.forEach((value) => secrets.add(value));
   for (const item of settings.items()) {
-    if (item.name === 'LUOLI_API_KEY') add([item.raw, item.fallback?.raw]);
+    if (item.name === 'LUOLI_API_KEY' || item.name === 'LUOLI_EMBEDDING_API_KEY') {
+      add([item.raw, item.fallback?.raw]);
+    }
     if (item.name === 'LUOLI_MODEL_HEADERS') {
       add(modelSecretsOf(undefined, item.raw));
       add(modelSecretsOf(undefined, item.fallback?.raw));
@@ -305,6 +320,7 @@ export function trackModelSecrets(
   }
   settings.addEffect((after) => {
     add(modelSecretsOf(after.LUOLI_API_KEY, after.LUOLI_MODEL_HEADERS));
+    add([after.LUOLI_EMBEDDING_API_KEY]);
     for (const name of urlItemNames) {
       const value: unknown = after[name as keyof SettingValues];
       if (typeof value === 'string') add(urlSecretsOf(value));

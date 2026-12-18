@@ -3,8 +3,16 @@ import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { Logger, Storage } from '../../core/index.js';
 import type { StorageChange } from '../observed-storage.js';
+import { createEmbed, type Embed, type EmbeddingConfig } from './embedding.js';
 import { rowOf, type HistoryRow } from './rows.js';
-import { openSearchDb, sameRow, type FindOptions, type SearchDb } from './search-db.js';
+import {
+  openSearchDb,
+  sameRow,
+  type FindOptions,
+  type HistoryReader,
+  type SearchDb,
+} from './search-db.js';
+import { createVectorWorker, type VectorStatus, type VectorTiming } from './vectors.js';
 
 // 检索历史消息的索引（search.db）怎么跟着核心的消息走：
 // - 同步：核心服务包存储的那一层通知（消息的写入、编辑）也交给这里。按收到的先后一条一条做，每次读出那条消息此刻
@@ -15,6 +23,7 @@ import { openSearchDb, sameRow, type FindOptions, type SearchDb } from './search
 //   才读，所以对账期间记下每条消息最后一次收到通知的时刻：读这一批之前之后通知过的消息，对账不写、不删，由同步
 //   去写（它读到的是新的）。整个会话也是：对账开始以后有通知的会话，不当作已经没有了的会话删掉。
 // - 关了以后到来的同步、还没做完的对账静静放弃，不抛错，下次启动对账补上
+// - 语义检索的向量（vectors.ts）：同步写了一行、会话切了新段时交给它，对账做完以后它在后台切、算一遍
 
 /** 检索历史消息的索引 */
 export type HistoryIndex = {
@@ -26,6 +35,16 @@ export type HistoryIndex = {
   find(conversationId: string, word: string, options: FindOptions): HistoryRow[];
   /** 已索引了多少条消息：给了会话时只数它的；关了以后为 0 */
   count(conversationId?: string): number;
+  /** 检索历史消息的两个工具读检索表用的；关了以后为 undefined */
+  reader(): HistoryReader | undefined;
+  /** 语义检索的向量：设置改了、测试连接成功时叫它重来；面板要的状态；测试里等它做完 */
+  vectors: {
+    configChanged(): void;
+    retryNow(): void;
+    /** 已索引多少条消息、向量的状态；关了以后为 undefined */
+    status(): { messages: number; vectors: VectorStatus } | undefined;
+    idle(): Promise<void>;
+  };
   /** 已经收到的通知都同步完（测试用） */
   settled(): Promise<void>;
   /** 关掉 search.db。之后的通知不做，进行中的对账在下一次读完、写之前停下 */
@@ -53,6 +72,7 @@ export function openHistoryIndex(options: {
   path: string;
   storage: Storage;
   logger: Logger;
+  embedding?: EmbeddingOptions;
 }): { ok: true; index: HistoryIndex } | { ok: false; error: string } {
   const { path, logger } = options;
   let db: SearchDb;
@@ -70,17 +90,36 @@ export function openHistoryIndex(options: {
   return { ok: true, index: createHistoryIndex({ ...options, db }) };
 }
 
-/** 在打开了的 search.db 上建索引：同步与对账（见文件开头） */
+/** 语义检索的向量服务：此刻的配置（没有时未启用）；请求的办法、失败原因里抹密钥、几个数，测试里换 */
+export type EmbeddingOptions = {
+  config: () => EmbeddingConfig | undefined;
+  embed?: Embed;
+  redact?: (text: string) => string;
+  timing?: VectorTiming;
+};
+
+/** 在打开了的 search.db 上建索引：同步与对账（见文件开头），语义检索的向量（不给 embedding 时未启用） */
 export function createHistoryIndex({
   db,
   storage,
   logger,
+  embedding,
 }: {
   db: SearchDb;
   storage: Storage;
   logger: Logger;
+  embedding?: EmbeddingOptions;
 }): HistoryIndex {
   let closed = false;
+  const vectors = createVectorWorker({
+    db,
+    storage,
+    logger,
+    config: embedding?.config ?? (() => undefined),
+    embed: embedding?.embed ?? createEmbed(),
+    ...(embedding?.redact ? { redact: embedding.redact } : {}),
+    ...(embedding?.timing ? { timing: embedding.timing } : {}),
+  });
   let queue: Promise<void> = Promise.resolve();
   // 通知的计数：对账期间每条消息、每个会话最后一次收到通知时的计数
   let tick = 0;
@@ -117,8 +156,10 @@ export function createHistoryIndex({
       const entry = await store.entry(messageId);
       // 读完到写之间不让出：这里写的就是此刻存储里的样子
       if (closed || !entry) return;
-      if (apply(conversationId, entry.seq, rowOf(conversationId, entry)))
+      if (apply(conversationId, entry.seq, rowOf(conversationId, entry))) {
         db.merge(mergePagesFor(1));
+        vectors.rowChanged(conversationId, entry.seq);
+      }
     } catch (error) {
       if (closed) return;
       logger.warn(
@@ -147,7 +188,12 @@ export function createHistoryIndex({
     for (;;) {
       await yieldNow();
       if (closed) return;
-      const rows = db.rows(conversationId, { from: range.from, before, limit: clearChunk });
+      const rows = db.rows(
+        conversationId,
+        { from: range.from, ...(before === undefined ? {} : { before }) },
+        'desc',
+        clearChunk,
+      );
       if (rows.length === 0) return;
       let removed = 0;
       db.transaction(() => {
@@ -200,7 +246,7 @@ export function createHistoryIndex({
       const newest = entries.at(-1)!.seq;
       const before = upper ?? newest + 1;
       const current = new Map(
-        db.rows(conversationId, { from: lower, before }).map((row) => [row.seq, row]),
+        db.rows(conversationId, { from: lower, before }, 'desc').map((row) => [row.seq, row]),
       );
       let written = 0;
       db.transaction(() => {
@@ -282,7 +328,9 @@ export function createHistoryIndex({
 
   return {
     onChange(change) {
-      if (closed || change.type !== 'message') return;
+      if (closed) return;
+      if (change.type === 'conversation') vectors.conversationChanged(change.conversationId);
+      if (change.type !== 'message') return;
       const { conversationId, messageId } = change;
       tick++;
       if (reconciling) {
@@ -297,6 +345,7 @@ export function createHistoryIndex({
         reconciling = undefined;
         touchedMessages.clear();
         touchedConversations.clear();
+        vectors.start();
       });
       return reconciling;
     },
@@ -304,12 +353,20 @@ export function createHistoryIndex({
       return closed ? [] : db.find(conversationId, word, options);
     },
     count(conversationId) {
-      return closed ? 0 : db.count(conversationId);
+      return closed ? 0 : db.indexed(conversationId);
+    },
+    reader: () => (closed ? undefined : db),
+    vectors: {
+      configChanged: () => vectors.configChanged(),
+      retryNow: () => vectors.retryNow(),
+      status: () => (closed ? undefined : { messages: db.indexed(), vectors: vectors.status() }),
+      idle: () => vectors.idle(),
     },
     settled: () => queue,
     close() {
       if (closed) return;
       closed = true;
+      vectors.close();
       db.close();
     },
   };

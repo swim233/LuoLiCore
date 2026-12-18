@@ -78,6 +78,34 @@ describe('地址里的凭据（ADR-0034）', () => {
     expectClean(writtenLogs(), '日志');
   });
 
+  it('向量服务的地址同样：读设置只给抹过的，它的测试连接的结果里没有原值', async () => {
+    const embeddingUrl = `http://eu:${password}@127.0.0.1:1/v1?key=${token}`;
+    const server = await httpEndpoint((call) => answer(call, 'pong'));
+    const t = await modelService({
+      env: { LUOLI_BASE_URL: server.baseURL, LUOLI_EMBEDDING_BASE_URL: embeddingUrl },
+      routes: {},
+      endpoint: globalThis.fetch,
+    });
+    cleanups.push(t.cleanup);
+
+    const item = (await t.get()).items.find((entry) => entry.name === 'LUOLI_EMBEDDING_BASE_URL');
+    expect(item).toMatchObject({ value: 'http://***:***@127.0.0.1:1/v1?key=***' });
+    expect(t.service.secrets.redact(embeddingUrl)).toBe('***');
+
+    const sent = `http://eu:${password}@127.0.0.1:1/v2?${bareKey}`;
+    const response = await t.service.request('/api/settings/history/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        values: { LUOLI_EMBEDDING_BASE_URL: sent, LUOLI_EMBEDDING_MODEL: 'embed-model' },
+      }),
+    });
+    const text = await response.text();
+    expect(response.status).toBe(200);
+    expect(JSON.parse(text)).toMatchObject({ ok: false });
+    expectClean(text, '向量服务的测试连接');
+  });
+
   it('没有凭据的地址不记进秘密：出错文字、日志里的地址照原样', async () => {
     const { testConnection, origin, service } = await setup((base) => `${base}/v9`);
 

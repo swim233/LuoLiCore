@@ -2,7 +2,7 @@ import type { Logger } from '../core/index.js';
 import type { Events } from './events.js';
 import type { StorageChange } from './observed-storage.js';
 import type { AvatarEvent } from './types.js';
-import type { Views } from './views.js';
+import { fileScheme, type Views } from './views.js';
 
 /**
  * 把存储的写入通知转成 SSE 事件，推给连着的面板：
@@ -14,6 +14,8 @@ import type { Views } from './views.js';
  * - memory → memory 事件（这个会话此刻有几条记忆，ADR-0019）。
  * 另有头像变了（onAvatar，见 avatars.ts）→ avatar 事件，对得上某个会话（群自己、私聊的对方）时再推那个会话的
  * conversation 事件（行里的头像变了）。
+ * 另有一张图离开了写描述的队列（onDescription，接在核心描述队列的 onSettled 上）→ image-description 事件，带着它
+ * 此刻的描述（同 GET /api/images/:name；没有描述时不带，如失败了还不到 3 次、排着时开关关了、读不到文件）。
  * 按写入的先后一个个处理，事件的顺序与写入的顺序相同；没有面板连着时不做事。
  * 出错只记日志（只有事件种类与会话 id）
  */
@@ -28,6 +30,7 @@ export function relayChanges({
 }): {
   onChange: (change: StorageChange) => void;
   onAvatar: (update: AvatarEvent) => void;
+  onDescription: (url: string) => void;
   settled: () => Promise<void>;
 } {
   let queue = Promise.resolve();
@@ -95,6 +98,26 @@ export function relayChanges({
             {
               change: 'avatar',
               platform: update.platform,
+              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+            },
+            'web.relay_failed',
+          );
+        });
+    },
+    onDescription(url) {
+      queue = queue
+        .then(async () => {
+          if (events.size === 0) return;
+          const description = await views.description(url);
+          events.broadcast('image-description', {
+            name: url.slice(fileScheme.length),
+            ...(description ? { description } : {}),
+          });
+        })
+        .catch((error: unknown) => {
+          logger.error(
+            {
+              change: 'image-description',
               error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
             },
             'web.relay_failed',

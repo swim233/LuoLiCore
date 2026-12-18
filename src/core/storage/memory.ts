@@ -5,6 +5,7 @@ import { newRef as randomRef, pickRef } from '../refs.js';
 import { emptyTokensByPurpose, replyTimingOf, type ReplyTimingTotals } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
 import { normalizeMemory } from './memories.js';
+import { speakerOf, speakerUsername } from './speakers.js';
 import { isoTime, matchesTask, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import type {
   ConversationOverview,
@@ -120,6 +121,29 @@ function memoryStore(data: Data): ConversationStore {
     async last() {
       const last = lastRow(rows);
       return last && { seq: last.seq, createdAt: last.createdAt };
+    },
+    async first() {
+      const first = rows.reduce<Row | undefined>((a, b) => (a && a.seq < b.seq ? a : b), undefined);
+      return first && { seq: first.seq, createdAt: first.createdAt };
+    },
+    async speakerActivity(authorId) {
+      const times = rows
+        .filter(
+          (row) => row.message.role === 'user' && row.message.metadata?.author?.id === authorId,
+        )
+        .map((row) => row.createdAt)
+        .sort();
+      return times.length === 0
+        ? { messages: 0 }
+        : { messages: times.length, firstAt: times[0]!, lastAt: times.at(-1)! };
+    },
+    async speakerCount() {
+      const ids = new Set<string>();
+      for (const { message } of rows) {
+        const id = message.metadata?.author?.id;
+        if (id !== undefined && message.role === 'user') ids.add(id);
+      }
+      return ids.size;
     },
     async add(message, seq = nextSeq++) {
       if (rows.some((row) => row.seq === seq)) throw new Error(`序号 ${seq} 已被使用`);
@@ -400,6 +424,28 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
           platformConversationId,
           title: data.title,
         }));
+    },
+    async latestSpeaker(platform, query) {
+      const username = 'username' in query ? speakerUsername(query.username) : undefined;
+      if (username === '') return undefined;
+      let latest: Row | undefined;
+      for (const conversation of conversations.values()) {
+        if (conversation.platform !== platform) continue;
+        for (const row of conversation.data.rows) {
+          const author = row.message.metadata?.author;
+          if (author?.id === undefined || row.message.role !== 'user') continue;
+          if (
+            'id' in query
+              ? author.id !== query.id
+              : author.username === undefined || speakerUsername(author.username) !== username
+          ) {
+            continue;
+          }
+          // 按写入的先后，同 SQLite 的 rowid
+          if (!latest || row.addedAt > latest.addedAt) latest = row;
+        }
+      }
+      return latest && speakerOf(JSON.stringify(latest.message.metadata!.author));
     },
     async updateTitle(id, title) {
       const conversation = conversations.get(id);

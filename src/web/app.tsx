@@ -6,6 +6,7 @@ import { fxWorker } from './fx/client';
 import { MotionConfig } from 'motion/react';
 import { ChatMentions } from '@luoli/ui/chat';
 import { useMotionOn } from '@luoli/ui/motion';
+import { ViewerHost } from './components/ViewerHost';
 import { Desk } from './shell/Desk';
 import { TopBar } from './shell/TopBar';
 import { FullscreenLayer } from './shell/FullscreenLayer';
@@ -136,6 +137,7 @@ export function App() {
         {loginShown && <LoginPage leaving={phase !== 'login'} />}
         <canvas id="fx" className="fx" ref={fxRef} aria-hidden="true" />
         {DevPanel && <DevPanel />}
+        <ViewerHost />
         <Toaster duration={2600} />
       </ChatMentions>
     </MotionConfig>

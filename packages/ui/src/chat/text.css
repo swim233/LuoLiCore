@@ -86,6 +86,18 @@
     height: 100%;
     object-fit: cover;
   }
+  /* 能点开看大图的（Pic.tsx 的 onOpen）：整个小图是一个按钮，手形；焦点环画在里面（小图裁着圆角和溢出） */
+  .ll-pic[data-open] {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    cursor: pointer;
+    appearance: none;
+  }
+  .ll-pic[data-open]:focus-visible {
+    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline-offset: calc(var(--ll-focus-gap) * -1);
+  }
   .ll-pic[data-lost] {
     display: inline-flex;
     align-items: center;

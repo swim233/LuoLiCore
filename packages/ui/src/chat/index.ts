@@ -20,7 +20,10 @@ export { DEFAULT_LABELS, resolveLabels } from './labels';
 export type { ChatLabels } from './labels';
 export { Markdown } from './Markdown';
 export { plainPreview } from './markdown';
-export { ChatMentions } from './mentions';
+export { ChatMentionLink, ChatMentions } from './mentions';
+export { mentionUsername } from './mention-user';
+export { openMark, openPlan, slotOf } from './open-groups';
+export type { OpenPlan } from './open-groups';
 export { Pic } from './Pic';
 export { Term, TermDay, TermResult, TermRow, TermSum, TermTool } from './Term';
 export type { TermDayProps, TermKind, TermProps, TermRowProps } from './Term';
@@ -36,8 +39,11 @@ export type {
   ChatImage,
   ChatLive,
   ChatMentionsValue,
+  ChatOpenImage,
+  ChatOpenRequest,
   ChatPart,
   ChatQuote,
   ChatRole,
   ChatSide,
+  MentionLinkProps,
 } from './types';

@@ -24,6 +24,13 @@ import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
+import type { HistoryIndex } from './history/indexer.js';
+import {
+  createHistoryCalls,
+  createHistoryTools,
+  historyToolNames,
+  type HistoryToolDeps,
+} from './history/tools.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
@@ -68,7 +75,8 @@ import { createTaskTools } from './tasks/tools.js';
 import { toolSummaries } from './tool-summary.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import { announceSettings } from './settings/announce.js';
-import { createConnectionTest } from './settings/connection.js';
+import { createConnectionTest, describeFailure } from './settings/connection.js';
+import { createEmbed, createEmbeddingTest } from './history/embedding.js';
 import {
   captionSource,
   conversationSource,
@@ -239,6 +247,7 @@ export async function testService({
   captions = false,
   webDbPath = ':memory:',
   auth: authOptions = {},
+  history,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -273,6 +282,12 @@ export async function testService({
   sendFiles?: { requester: Requester };
   /** 装上查看原图（接在最后；给了 plugins 时工具清单里本来就有）：照服务的接法找图、读原图 */
   originalImages?: boolean;
+  /**
+   * 检索、读取历史消息：给了时照服务的接法读这个索引（index 是 search.db 上建的索引）。没给 plugins 时给了才装上两个
+   * 工具（接在记忆的工具后面）；给了 plugins 时工具清单里本来就有，没给 index（包括没给 history）时照 search.db 打不开
+   * 处理：这次运行不给这两个工具
+   */
+  history?: { index?: HistoryIndex };
   /** 任务服务的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
@@ -364,6 +379,12 @@ export async function testService({
   };
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
   const imageDeps: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
+  // 检索、读取历史消息：照服务的接法，一次回复调用了几次记在这一份里
+  const historyDeps: HistoryToolDeps = {
+    storage,
+    index: history?.index,
+    calls: createHistoryCalls(),
+  };
   const webState = await openWebState(webDbPath, () => lastSeqs(storage));
   let tasks: TaskService | undefined;
   // 记忆的服务要等包过一层的存储建好才有，工具执行时才取（同 main.ts）
@@ -395,6 +416,7 @@ export async function testService({
       memories: () => memory.service!,
       sendFiles: sendFileDeps,
       images: () => imageDeps,
+      history: () => historyDeps,
     });
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
@@ -439,6 +461,7 @@ export async function testService({
         ]
       : []),
     ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
+    ...(history ? createHistoryTools(() => historyDeps) : []),
     ...(sendFiles ? createSendFileTools(sendFileDeps) : []),
     ...(originalImages ? [createOriginalImageTool(() => imageDeps)] : []),
   ];
@@ -499,6 +522,8 @@ export async function testService({
     summarize,
     monitorView: (task) => tasks?.monitorView(task),
     avatars,
+    // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
+    captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
   });
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
   const lastReply = await storage.lastReply();
@@ -602,6 +627,7 @@ export async function testService({
           ? captionSource(settings.current, models ?? (() => fixed!), uploadsOf)
           : () => ({ enabled: true, model: fixed!, maxRetries }),
         logger,
+        onSettled: (url) => relay.onDescription(url),
       });
       const backfill = (reason: 'startup' | 'switch') =>
         backfillCaptions({ storage: observed, captioner: captioner!, logger, reason });
@@ -617,6 +643,7 @@ export async function testService({
             models ?? (() => fixed!),
             toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
             uploadsOf,
+            historyDeps.index ? [] : historyToolNames,
           ),
         })
       : createSessions({ ...sharedWithCaptions, model: fixed!, maxRetries });
@@ -671,6 +698,15 @@ export async function testService({
       if (!touched.some((definition) => definition && definition.owner.role !== 'tool')) return;
       const { installed: added, recheck } = box.refresh(keys);
       if (added.length > 0 || recheck.length > 0) void tasks?.servicesChanged(recheck);
+    });
+  }
+  if (settings && history?.index) {
+    // 照服务的接法：改了向量服务的设置，后台的计算照新的配置重来
+    const index = history.index;
+    settings.current.subscribe(({ changed, restored }) => {
+      if ([...changed, ...restored].some((name) => name.startsWith('LUOLI_EMBEDDING_'))) {
+        index.vectors.configChanged();
+      }
     });
   }
   if (settings) {
@@ -760,6 +796,22 @@ export async function testService({
         },
         timeoutMs: settings.connectionTimeoutMs,
       }),
+      // 检索历史消息：照服务的接法，索引的状态、向量服务的测试连接（假的向量服务是本地的 HTTP 服务，用全局的 fetch）
+      history: {
+        status: () => {
+          const now = history?.index?.vectors.status();
+          return now ? { available: true, ...now } : { available: false };
+        },
+        test: createEmbeddingTest({
+          secrets: secretSet,
+          embed: createEmbed(),
+          describe: describeFailure,
+          ...(settings.connectionTimeoutMs === undefined
+            ? {}
+            : { timeoutMs: settings.connectionTimeoutMs }),
+        }),
+        tested: () => history?.index?.vectors.retryNow(),
+      },
       // 测试凭据（ADR-0023）：给了 plugins 时照服务的接法装上
       ...(plugins && toolbox && monitors && credentialSecrets
         ? {
@@ -874,6 +926,7 @@ export type TestPlugins = {
     memories: () => MemoryService;
     sendFiles: () => SendFilesDeps;
     images: () => OriginalImageDeps;
+    history: () => HistoryToolDeps;
   }): void;
 };
 
@@ -899,6 +952,7 @@ export function testPlugins(
     memories: () => bound().memories(),
     sendFiles: () => bound().sendFiles(),
     images: () => bound().images(),
+    history: () => bound().history(),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!built.ok) throw new Error(built.error);

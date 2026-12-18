@@ -54,7 +54,7 @@ export interface NewMessage {
   id?: string;
   role: 'user' | 'assistant';
   /** 用户消息的发言人 */
-  author?: { id?: string; name: string };
+  author?: { id?: string; name: string; username?: string };
   parts: Part[];
   /** 消息里的图片：luoli-file: 地址 → 信息 */
   images?: Record<string, ImageInfo | null>;

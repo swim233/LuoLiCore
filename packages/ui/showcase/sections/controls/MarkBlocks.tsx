@@ -163,6 +163,7 @@ export function AvatarBlock() {
       <Matrix
         name="avatar"
         rows={[
+          ['80', '80'],
           ['34', '34'],
           ['28', '28'],
           ['22', '22'],
@@ -177,7 +178,7 @@ export function AvatarBlock() {
         ]}
         render={(r, c) => (
           <Avatar
-            size={Number(r) as 22 | 28 | 34}
+            size={Number(r) as 22 | 28 | 34 | 80}
             color={`var(--ll-who-${c === '1' ? 1 : c === 'mono' ? 2 : 0})`}
             name={c === '1' ? '读书会' : c === 'mono' ? 'Nori' : '星空观测站'}
             mark={c === 'mark' ? '>_' : undefined}

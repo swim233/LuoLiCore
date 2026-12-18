@@ -95,15 +95,16 @@ export function createConnectionTest({
       };
     }
     const error = failure?.error;
-    return { ok: false, durationMs, ...describe(error, secrets.redact) };
+    return { ok: false, durationMs, ...describeFailure(error, secrets.redact) };
   };
 }
 
 /**
  * 出错写成一句话：照「此刻」的写法（error-line.ts，认出状态码时是「请求失败（401）」，否则是说明的第一行），
- * 抹掉秘密。错误带着状态码、说明里又没认出来时（服务说了原因），写成「请求失败（401）：原因」
+ * 抹掉秘密。错误带着状态码、说明里又没认出来时（服务说了原因），写成「请求失败（401）：原因」。向量服务的测试连接、
+ * 后台计算失败的原因也用它
  */
-function describe(
+export function describeFailure(
   error: unknown,
   redact: (text: string) => string,
 ): { error: string; statusCode?: number; errorType: string } {

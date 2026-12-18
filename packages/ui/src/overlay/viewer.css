@@ -1,0 +1,243 @@
+/* 看图层 .ll-viewer（ImageViewer.tsx、viewer/ViewerInfo.tsx）：整页的一层，压暗页面，图放到放得下的最大，信息在下面一条。
+   - 层级：Portal 那层（.ll-viewer-portal）是 --ll-z-dialog，盖住面板的顶栏（90）和所有窗口；提示气泡（1300）、toast（1200）在它上面；
+     窗体 .ll-viewer 铺满视口（position: fixed）。给了 container 时（data-contained）改成铺满那个元素（absolute），不锁页面、不挡别处（非模态）；
+   - 四层，后面的盖在前面的上面：
+     .ll-viewer-dim 暗层（--ll-dim，只压暗不模糊）；.ll-viewer-box 图（JS 摆位置和缩放，见 ImageViewer.tsx）；
+     .ll-viewer-main 信息和翻页钮的版面（不接鼠标，里面能点的自己接，所以图上的点击、拖动、双击、滚轮落在图和暗层上）；
+   - 淡入淡出：暗层、版面的透明度都取 --ll-vp（JS 每帧写，0 是还在小图、1 是打开好了，和图的形变同一条进度），所以中途反向、关动画都对得上；
+     这几层都是 JS 每帧写的，不靠 CSS 过渡：位置、缩放的各层写 transition-property: none、透明度的两层只留 opacity（关动画时要的是位置直接到位，淡一下无妨），页面另有「给所有元素加过渡时长」的规则（面板关动画时的 .still *）也不会让它们滑一下；
+   - 图：.ll-viewer-box 在窗体的左上角（transform 摆放），transform-origin 在左上，用 clip-path 裁出小图的样子和圆角，不用 will-change；
+     能拖时（data-pan）手形光标，拖着时（窗体上 data-drag）抓着的手；
+   - 版面：舞台在上、信息在下，信息是一条，上沿一道细线。
+     信息的底是比暗层更实的一层页面底色（--ll-viewer-info-bg）：后面的页面不透到字里；
+     文字和描述各最多 3 行（长了出「展开」），文字块最宽 760，免得宽屏上一行拉太长；
+   - 舞台（.ll-viewer-stage）：版面里剩下的地方，四周留 16；图放到放得下的最大就是这一块（JS 量它），翻页钮、计数画在它上面；
+   - 翻页钮（.ll-viewer-nav）：舞台左右两边竖直居中，圆的，半透明底；到头的那个变淡（aria-disabled）；「2 / 5」在舞台上沿居中；
+   - 图读不到（.ll-viewer-lost）：舞台中间一格细线框的「图片已丢失」。
+   关动画时的规则见 still.css（JS 驱动的几层本来就没有 CSS 过渡，不需要）。 */
+@layer ll.controls {
+  .ll-viewer-portal {
+    position: relative;
+    z-index: var(--ll-z-dialog);
+  }
+  .ll-viewer-portal:has(> .ll-viewer[data-contained]) {
+    position: absolute;
+    inset: 0;
+  }
+  .ll-viewer {
+    --ll-viewer-info-bg: color-mix(in srgb, var(--ll-bg) 94%, transparent);
+    --ll-viewer-chip-bg: color-mix(in srgb, var(--ll-bg) 60%, transparent);
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    color: var(--ll-fg-2);
+    font-size: var(--ll-text-md);
+    outline: 0;
+    user-select: none;
+  }
+  .ll-viewer[data-contained] {
+    position: absolute;
+  }
+  .ll-viewer-dim {
+    position: absolute;
+    inset: 0;
+    background: var(--ll-dim);
+    opacity: var(--ll-vp, 0);
+    transition-property: opacity;
+  }
+  .ll-viewer-box {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    opacity: 0;
+    touch-action: none;
+    transition-property: none;
+  }
+  .ll-viewer-box > img {
+    display: block;
+    transition-property: none;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  .ll-viewer-box[data-pan] {
+    cursor: grab;
+  }
+  .ll-viewer[data-drag] .ll-viewer-box {
+    cursor: grabbing;
+  }
+  .ll-viewer-main {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    pointer-events: none;
+    opacity: var(--ll-vp, 0);
+    transition-property: opacity;
+  }
+  .ll-viewer-stage {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    margin: var(--ll-space-16);
+  }
+
+  /* 翻页钮、计数 */
+  .ll-viewer-nav {
+    position: absolute;
+    top: 50%;
+    translate: 0 -50%;
+    border-radius: var(--ll-radius-full);
+    background: var(--ll-viewer-chip-bg);
+    color: var(--ll-fg);
+    pointer-events: auto;
+    transition:
+      background-color var(--ll-dur-hover),
+      opacity var(--ll-dur-hover);
+  }
+  .ll-viewer-nav:hover {
+    background: var(--ll-ctl-bg-hover);
+  }
+  .ll-viewer-nav[data-dir='prev'] {
+    left: var(--ll-space-12);
+  }
+  .ll-viewer-nav[data-dir='next'] {
+    right: var(--ll-space-12);
+  }
+  .ll-viewer-nav[aria-disabled='true'] {
+    opacity: 0.3;
+    cursor: default;
+  }
+  .ll-viewer-count {
+    position: absolute;
+    top: var(--ll-space-12);
+    left: 50%;
+    translate: -50% 0;
+    padding: var(--ll-space-2) var(--ll-space-10);
+    border-radius: var(--ll-radius-full);
+    background: var(--ll-viewer-chip-bg);
+    color: var(--ll-fg-2);
+    font-size: var(--ll-text-sm);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .ll-viewer-lost {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: min(240px, 80%);
+    height: min(160px, 60%);
+    border: 1px solid var(--ll-line);
+    border-radius: var(--ll-radius-lg);
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-md);
+  }
+
+  /* 信息 */
+  .ll-viewer-info {
+    box-sizing: border-box;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    background: var(--ll-viewer-info-bg);
+    pointer-events: auto;
+    max-height: 60%;
+    border-top: 1px solid var(--ll-line);
+    user-select: text;
+    cursor: default;
+  }
+  .ll-viewer-secs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ll-space-8);
+    min-height: 0;
+    max-width: 760px;
+    padding: var(--ll-space-12) var(--ll-space-16) 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .ll-viewer-sec {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ll-space-2);
+  }
+  .ll-viewer-sec-title {
+    margin: 0;
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-xs);
+    font-weight: 600;
+  }
+  .ll-viewer-clamp {
+    margin: 0;
+    color: var(--ll-fg-2);
+    font-size: var(--ll-text-md);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  .ll-viewer-clamp[data-open] {
+    display: block;
+    overflow: visible;
+  }
+  .ll-viewer-clamp[data-tone='dim'] {
+    color: var(--ll-fg-dim);
+  }
+  .ll-viewer-more {
+    margin-top: var(--ll-space-2);
+  }
+  .ll-viewer-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ll-space-12);
+    padding: var(--ll-space-8) var(--ll-space-16);
+  }
+  .ll-viewer-id {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ll-space-6) var(--ll-space-12);
+    min-width: 0;
+  }
+  .ll-viewer-who {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ll-space-8);
+    min-width: 0;
+  }
+  .ll-viewer-name {
+    color: var(--ll-fg);
+    font-size: var(--ll-text-md);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .ll-viewer-meta {
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .ll-viewer-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--ll-space-4);
+  }
+  .ll-viewer-actions > a {
+    text-decoration: none;
+  }
+}

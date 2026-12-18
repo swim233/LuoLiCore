@@ -21,6 +21,10 @@ import type {
   AvatarEvent,
   AvatarsResponse,
   ConversationRow,
+  GroupCard,
+  ImageDescriptionEvent,
+  ImageDetail,
+  PersonCard,
   MemoriesResponse,
   Memory,
   MemoryClearResponse,
@@ -39,9 +43,11 @@ import type {
   SettingsTestResponse,
 } from '../../server/types';
 import { devUi } from './demo-state';
+import { MockDetail } from './mock-detail';
 import { MockMemory } from './mock-memory';
 import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
+import { picName } from './mock-pics';
 import { applyTodayPreset } from './today-preset';
 
 /* 模拟的洛璃服务：开发模式里「服务端」的数据都在这里，结构和接口返回的一样（ConversationRow、ApiMessage、ApiSegment、TodaySummary）。
@@ -71,6 +77,7 @@ interface MockHooks {
   prompts(item: PromptItem): void;
   memory(ev: MemoryEvent): void;
   avatar(ev: AvatarEvent): void;
+  imageDescription(ev: ImageDescriptionEvent): void;
 }
 
 /** 模拟的网络延迟：能看到「加载中」 */
@@ -78,18 +85,18 @@ const LATENCY = 160;
 const delay = (ms = LATENCY) => new Promise<void>((res) => setTimeout(res, ms));
 const PREVIEW_CHARS = 80;
 
-/** 开发模式里图片用色块：画成 SVG 的数据地址，页面里就是一张普通的图 */
+/** 开发模式里的图：现画的 SVG，地址和真的一样是 /api/files/<名字>（取文件的模拟接口在 files-plugin.ts，名字里带着画什么，见 mock-pics.ts） */
 export function svgImage(img: ImagePart): ImageInfo {
   const d = img.demo ?? { h1: 230, h2: 40, label: '图片', w: 1280, h: 960 };
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}">` +
-    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">` +
-    `<stop offset="0" stop-color="hsl(${d.h1},45%,22%)"/><stop offset="1" stop-color="hsl(${d.h2},50%,35%)"/></linearGradient>` +
-    `<radialGradient id="a" cx=".7" cy=".3" r=".6"><stop offset="0" stop-color="hsl(${d.h2},80%,75%)" stop-opacity=".9"/><stop offset="1" stop-color="hsl(${d.h2},80%,75%)" stop-opacity="0"/></radialGradient>` +
-    `<radialGradient id="b" cx=".2" cy=".8" r=".7"><stop offset="0" stop-color="hsl(${d.h1},60%,45%)" stop-opacity=".95"/><stop offset="1" stop-color="hsl(${d.h1},60%,45%)" stop-opacity="0"/></radialGradient></defs>` +
-    `<rect width="100%" height="100%" fill="url(#g)"/><rect width="100%" height="100%" fill="url(#b)"/><rect width="100%" height="100%" fill="url(#a)"/>` +
-    `<text x="${d.w * 0.03}" y="${d.h * 0.96}" font-family="sans-serif" font-size="${Math.round(d.h / 14)}" fill="rgba(255,255,255,.8)">${d.label.replace(/[<&>]/g, '')}</text></svg>`;
-  return { src: 'data:image/svg+xml;utf8,' + encodeURIComponent(svg), width: d.w, height: d.h };
+  const name = picName({
+    kind: d.kind ?? 'grad',
+    h1: d.h1,
+    h2: d.h2,
+    w: d.w,
+    h: d.h,
+    label: d.label,
+  });
+  return { src: `/api/files/${name}`, width: d.w, height: d.h };
 }
 
 /** 工具结果的文字：开头是摘要，补到大约 chars 个字符 */
@@ -759,6 +766,25 @@ class MockServer implements Api {
     delete row.nextDueAt;
     this.putTask(row);
     return row;
+  }
+
+  /* ---------- 点开看详情（mock-detail.ts） ---------- */
+  readonly detailMock = new MockDetail({
+    convs: () => this.convs.values(),
+    conv: (id) => this.convs.get(id),
+    describe: (ev) => this.fire(() => this.hooks!.imageDescription(ev)),
+  });
+  imageDetail(name: string): Promise<ImageDetail> {
+    return this.detailMock.imageDetail(name);
+  }
+  person(convId: string, personId: string): Promise<PersonCard> {
+    return this.detailMock.person(convId, personId);
+  }
+  personByUsername(convId: string, username: string): Promise<PersonCard> {
+    return this.detailMock.personByUsername(convId, username);
+  }
+  groupCard(convId: string): Promise<GroupCard> {
+    return this.detailMock.groupCard(convId);
   }
 
   /* ---------- 设置（mock-settings.ts） ---------- */

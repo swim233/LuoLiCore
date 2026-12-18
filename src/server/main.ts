@@ -36,7 +36,9 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
+import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
 import { openHistoryIndex, type HistoryIndex } from './history/indexer.js';
+import { createHistoryCalls, historyToolNames, type HistoryToolDeps } from './history/tools.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
@@ -52,7 +54,7 @@ import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions, type Sessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
-import { createConnectionTest } from './settings/connection.js';
+import { createConnectionTest, describeFailure } from './settings/connection.js';
 import { createProbe } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
 import { keptKeyNotices } from './settings/layout.js';
@@ -98,6 +100,7 @@ const coreCatalog = createToolCatalog({
   memories: () => memoryService,
   sendFiles: () => sendFiles,
   images: () => originalImages,
+  history: () => historyTools,
   checkDoc: false,
 });
 if (!coreCatalog.ok) {
@@ -276,8 +279,14 @@ try {
 }
 
 // 检索历史消息的索引（search.db）：消息写入、编辑时经下面那一层的通知同步，启动以后在后台对账。打不开时照常
-// 启动，这次运行没有索引
-const opened = openHistoryIndex({ path: config.searchDbPath, storage, logger });
+// 启动，这次运行没有索引。语义检索的向量照此刻的设置里的向量服务在后台算（地址、模型没填时未启用）
+const embed = createEmbed();
+const opened = openHistoryIndex({
+  path: config.searchDbPath,
+  storage,
+  logger,
+  embedding: { config: () => embeddingConfigOf(settings.values()), embed, redact },
+});
 const history: HistoryIndex | undefined = opened.ok ? opened.index : undefined;
 if (!opened.ok) {
   console.error(
@@ -394,6 +403,7 @@ const toolkit = createToolkit({
   memories: () => memoryService,
   sendFiles: () => sendFiles,
   images: () => originalImages,
+  history: () => historyTools,
   define: (catalog) => syncSettings(catalog),
 });
 const firstBuild = await toolkit.rebuild(host.plugins(), { strict: true });
@@ -456,6 +466,10 @@ const sendFiles: SendFilesDeps = {
 
 // 查看原图：按编号在会话里找图、读原图；一次回复看过几张记在这一份里（工具清单重建了也接着用）
 const originalImages: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
+
+// 检索、读取历史消息：读检索表（search.db 打不开时没有，这次运行不给这两个工具，见下面的设置来源）；一次回复调用了
+// 几次记在这一份里
+const historyTools: HistoryToolDeps = { storage, index: history, calls: createHistoryCalls() };
 
 // 请求记录：每次发给模型的请求原样记下（ADR-0008）；启动时打不开就退出。运行中跟着设置开、关、改保留
 // 天数（ADR-0016）：要打开时先打开再存设置，打不开就不存
@@ -534,6 +548,12 @@ const names = () => telegramNames(storage, logger);
 // 来源马上查一次；只改了工具的开关时不用重算（开关在每次回复开始时现取）。要登记在推 settings 事件之前
 // （事件里带的工具、服务的情况要是新的）
 // 改了「已安装」、Config 里的项时插件已经重新安装过（见 settings.addApplier），工具箱等它通知以后重建（见下文）
+// 向量服务的设置改了：在路上的请求作废，照新的配置立刻重来（只改了查询前缀时什么都不做）
+settings.subscribe(({ changed, restored }) => {
+  if ([...changed, ...restored].some((name) => name.startsWith('LUOLI_EMBEDDING_'))) {
+    history?.vectors.configChanged();
+  }
+});
 settings.subscribe(({ changed, restored }) => {
   const keys = [...changed, ...restored];
   const touched = keys.map((name) => settings.catalog.pluginOf(name));
@@ -619,6 +639,8 @@ const views =
     // 监听任务的描述、检查的状态（任务服务建好以后才用到）
     monitorView: (task) => taskService.monitorView(task),
     ...(avatars ? { avatars } : {}),
+    // 看图层的描述：描述的队列在下面建好，用到时才取
+    captions: { lookup: (urls) => captioner.lookup(urls) },
   });
 const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
 panel.relay = relay;
@@ -642,13 +664,21 @@ const captioner = createCaptioner({
   prompts,
   settings: captionSource(settings, modelOf, uploadsOf),
   logger,
+  // 一张图离开了队列（写好、写不出，或没有结果）：推它此刻的描述给面板（看图层开着时当场换上）
+  onSettled: (url) => relay?.onDescription(url),
 });
 const backfill = (reason: 'startup' | 'switch') =>
   backfillCaptions({ storage: observed, captioner, logger, reason });
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
 followCaptionSwitch(settings, () => backfill('switch'));
 const sessions = createSessions({
-  settings: conversationSource(settings, modelOf, () => toolkit.toolbox().forReply(), uploadsOf),
+  settings: conversationSource(
+    settings,
+    modelOf,
+    () => toolkit.toolbox().forReply(),
+    uploadsOf,
+    history ? [] : historyToolNames,
+  ),
   replyFormat: replyFormats(settings),
   prompts,
   // 注意：这里给的是这次运行里见过的全部工具（取值函数，ADR-0030），只用来呈现历史里的工具调用、算显示名。核心在
@@ -788,6 +818,15 @@ if (config.web && events && views && webState) {
       plugins: pluginsNow,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
+      // 检索历史消息：索引的状态（search.db 打不开时没有）、向量服务的测试连接（通了时后台的计算立刻重来）
+      history: {
+        status: () => {
+          const now = history?.vectors.status();
+          return now ? { available: true, ...now } : { available: false };
+        },
+        test: createEmbeddingTest({ secrets, embed, describe: describeFailure }),
+        tested: () => history?.vectors.retryNow(),
+      },
       // 测试凭据（ADR-0023）：服务照送来的凭据临时准备一个，经服务层请求它声明的测试接口；工具调它声明的 run
       // 插件会变（ADR-0030）：每次照此刻的插件建
       probe: (request) =>

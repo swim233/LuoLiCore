@@ -11,6 +11,7 @@ import { buttonPage } from './pages/button';
 import { chevronPage } from './pages/chevron';
 import { confirmPage } from './pages/confirm';
 import { dialogPage } from './pages/dialog';
+import { imageViewerPage } from './pages/image-viewer';
 import { dotPage } from './pages/dot';
 import { dropdownPage } from './pages/dropdown';
 import { dustPage } from './pages/dust';
@@ -25,6 +26,7 @@ import { menuPage } from './pages/menu';
 import { numberPage } from './pages/number';
 import { passwordPage } from './pages/password';
 import { popoverPage } from './pages/popover';
+import { profileCardPage } from './pages/profile-card';
 import { selectPage } from './pages/select';
 import { textareaPage } from './pages/textarea';
 import { toastPage } from './pages/toast';
@@ -105,9 +107,11 @@ import { SelectBlock } from './sections/forms/SelectBlock';
 import { DustBlock } from './sections/fx/DustBlock';
 import { SkyBlock } from './sections/fx/SkyBlock';
 import { DialogBlock } from './sections/overlay/DialogBlock';
+import { ImageViewerBlock } from './sections/overlay/ImageViewerBlock';
 import { DropdownBlock } from './sections/overlay/DropdownBlock';
 import { MenuBlock } from './sections/overlay/MenuBlock';
 import { PopoverBlock } from './sections/overlay/PopoverBlock';
+import { ProfileCardBlock } from './sections/overlay/ProfileCardBlock';
 import { ToastBlock } from './sections/overlay/ToastBlock';
 import { TooltipBlock } from './sections/overlay/TooltipBlock';
 import { WindowBlock } from './sections/overlay/WindowBlock';
@@ -321,6 +325,20 @@ export const CATEGORIES: readonly Category[] = [
         name: 'Dialog',
         States: DialogBlock,
         page: dialogPage,
+      },
+      {
+        id: 'image-viewer',
+        title: '看图层',
+        name: 'ImageViewer',
+        States: ImageViewerBlock,
+        page: imageViewerPage,
+      },
+      {
+        id: 'profile-card',
+        title: '资料卡',
+        name: 'ProfileCard',
+        States: ProfileCardBlock,
+        page: profileCardPage,
       },
       { id: 'toast', title: 'toast', name: 'toast()', States: ToastBlock, page: toastPage },
     ],

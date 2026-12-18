@@ -1148,7 +1148,7 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 35 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 40 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
  * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
@@ -1204,6 +1204,44 @@ export type SettingsTestRequest = { values: Record<string, SettingValue | null> 
  */
 export type SettingsTestResponse =
   | { ok: true; model: string; durationMs: number }
+  | { ok: false; durationMs: number; error: string };
+
+/**
+ * 语义检索的向量此刻的情况（检索历史消息，docs/behavior/history.md「向量」）：
+ * - disabled：向量服务的地址、模型没填全，什么都不算；
+ * - computing：正在切或算，done 是已算的块数，total 是共多少块（启动时、刚切了新段时还在切，total 还会变）；
+ * - ready：都算好了，共 total 块；
+ * - failed：最近一次请求失败了，等着再试（从 1 分钟起翻倍，最长 30 分钟）：error 是原因（一句话，写法同测试连接，
+ *   密钥抹成 ***），另带已算、共多少块。
+ * 块数都只算当前的配置（地址、模型、文档前缀）的。服务拒了内容、跳过的块不算在 total 里，有跳过的时另带 skipped
+ * （几块）
+ */
+export type HistoryVectorStatus =
+  | { state: 'disabled' }
+  | { state: 'computing'; done: number; total: number; skipped?: number }
+  | { state: 'ready'; total: number; skipped?: number }
+  | { state: 'failed'; error: string; done: number; total: number; skipped?: number };
+
+/**
+ * GET /api/settings/history 的返回（面板「工具与服务」里「历史消息」那一组的状态一行）：这次运行有没有检索的索引
+ * （search.db 打不开时没有：两个工具也不给）；有时另带已索引了多少条消息、向量的情况。不推实时事件，面板打开时重取
+ */
+export type HistoryStatusResponse =
+  { available: false } | { available: true; messages: number; vectors: HistoryVectorStatus };
+
+/**
+ * POST /api/settings/history/test 的请求体（向量服务的测试连接）：写法同 PATCH，只收 LUOLI_EMBEDDING_BASE_URL、
+ * LUOLI_EMBEDDING_MODEL、LUOLI_EMBEDDING_API_KEY；没送的用当前的值，values 可以是空的。照 PATCH 的规矩校验（叠到
+ * 当前的设置上看；送了别的名字是 not-testable），合起来地址、模型有一项没有时那一项是 required；不过的回 400 和
+ * SettingsPatchError。然后拿这三样发一次最小的 embedding 请求（一段很短的文字，不重试，最长 10 秒，客户端断开就
+ * 中止），回 200 和 EmbeddingTestResponse。不保存任何东西，不写请求记录，不推事件；通了时后台的计算（等着再试的）
+ * 立刻重来。核心服务正在退出：503
+ */
+export type EmbeddingTestRequest = { values: Record<string, SettingValue | null> };
+
+/** 向量服务的测试连接的结果：通了给返回的向量的维数；不通给一句原因（写法同 SettingsTestResponse） */
+export type EmbeddingTestResponse =
+  | { ok: true; dimensions: number; durationMs: number }
   | { ok: false; durationMs: number; error: string };
 
 /**
@@ -1470,6 +1508,61 @@ export type AvatarsResponse = { avatars: Record<string, Record<string, string>> 
 /** SSE 的 avatar 事件：一个对象显示的头像变了。有 src 是新的地址（有了、换了），没有 src 是没了 */
 export type AvatarEvent = { platform: string; id: string; src?: string };
 
+// ─── 点开看详情：图片的详情、人和群的资料 ─────────────────────────────────
+
+/**
+ * GET /api/images/:name：看图层要的一张图的详情。:name 同 GET /api/files/:name（`luoli-file:` 后面的那一段）；
+ * 名字不是文件存储的格式 400，文件不存在 404，都是 ErrorResponse
+ */
+export type ImageDetail = {
+  /** 文件大小（字节） */
+  bytes: number;
+  /** 宽高（像素），读不出时没有 */
+  width?: number;
+  height?: number;
+  /** 描述；没有这一项是此刻没有描述（不在写描述的范围里的、失败过还不到 3 次而此刻没在排的），看图层不出描述那一块 */
+  description?: ImageDescription;
+};
+
+/** 一张图的描述：写好了有原文；还排着或正在写时是 pending（面板写「描述生成中」）；写不出是 failed（「无法生成描述」） */
+export type ImageDescription =
+  { state: 'done'; text: string } | { state: 'pending' } | { state: 'failed' };
+
+/**
+ * SSE 的 image-description 事件：一张图离开了写描述的队列，description 是它此刻的样子（同 ImageDetail 的 description）：
+ * 写好了、写不出时有；没有这一项是此刻没有描述（失败了还不到 3 次、排着时开关关了、读不到文件等），看图层收起描述
+ * 那一块。name 同 ImageDetail 的 :name
+ */
+export type ImageDescriptionEvent = { name: string; description?: ImageDescription };
+
+/**
+ * 人的资料卡。GET /api/conversations/:id/people/:personId（personId 是平台里的 id，同消息里发言人的 id）；
+ * GET /api/conversations/:id/people?username=xiaoming 按用户名找（带不带 @ 都认、不分大小写，在和 :id 同一个平台的
+ * 会话里找，取最近一次用这个用户名发过言的人；返回里的 here 仍是 :id 这个会话里的）。找不到 404（ErrorResponse）。
+ * 按 id 取时这个人在同一个平台的哪条消息里都没有：404；只有一个例外，:id 是私聊、personId 就是对方（这段私聊在平台里
+ * 的编号）时给一张卡：name 取这个会话存着的标题（Telegram 存的是「与 {显示名} 的私聊」），没有 username，here.messages 为 0
+ */
+export type PersonCard = {
+  /** 平台里的 id */
+  id: string;
+  /** 最近一次发言时的显示名 */
+  name: string;
+  /** 最近一次发言时的用户名（带 @，同消息里存的）；没有时不给 */
+  username?: string;
+  /** 在这个会话里：消息条数、首次和最近发言（ISO）；没说过话时 messages 为 0、没有两个时间 */
+  here: { messages: number; firstAt?: string; lastAt?: string };
+};
+
+/** 群的资料卡：GET /api/conversations/:id/card（只有群，别的种类 404） */
+export type GroupCard = {
+  /** 这个群里的消息条数 */
+  messages: number;
+  /** 说过话的人数（按发言人的 id） */
+  speakers: number;
+  /** 最早一条消息的时间（ISO）；一条都没有时不给 */
+  firstAt?: string;
+};
+
 // ─── SSE ────────────────────────────────────────────────────────────────
 
 /** SSE 的 message 事件 */
@@ -1524,6 +1617,11 @@ export type ServerEvents = {
    * 另推那个会话的 conversation 事件
    */
   avatar: AvatarEvent;
+  /**
+   * 一张图离开了写描述的队列（写好了、写不出，或没有结果就离开了）：它此刻的描述，没有时不带；看图层开着这张图时当场
+   * 换上。hello 不带，看图层打开时取的 ImageDetail 里有当时的状态
+   */
+  'image-description': ImageDescriptionEvent;
 };
 
 /**

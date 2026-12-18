@@ -26,9 +26,11 @@ const builtins = {
   replyFormatMarkdown: { file: 'reply-format-markdown.md', required: [], optional: [] },
   replyFormatPlain: { file: 'reply-format-plain.md', required: [], optional: [] },
   conversation: { file: 'conversation.md', required: ['title'], optional: [] },
-  priorSummary: { file: 'prior-summary.md', required: ['summary'], optional: [] },
-  // 清空的段：在原来放摘要的位置说明更早的对话已被清空，time 是清空的时刻
-  cleared: { file: 'cleared.md', required: ['time'], optional: [] },
+  // note：调用方给的附注（见 prompt.ts 的 PriorNotes），接在头一句的句号之前；没给时是空的。是可选的：没有它的旧文件
+  // 照样能用，只是没有附注
+  priorSummary: { file: 'prior-summary.md', required: ['summary'], optional: ['note'] },
+  // 清空的段：在原来放摘要的位置说明更早的对话已被清空，time 是清空的时刻；note 同上
+  cleared: { file: 'cleared.md', required: ['time'], optional: ['note'] },
   // memoryNote：摘要请求带着记忆时（ADR-0026）填 summary-memory.md 的内容，不带时是空的（它独占一行时整行去掉，
   // 见 fill）
   summary: { file: 'summary.md', required: ['scope'], optional: ['maxChars', 'memoryNote'] },

@@ -18,10 +18,15 @@ import type {
   CommandEvent,
   CommandRequest,
   ConversationResponse,
+  EmbeddingTestResponse,
+  HistoryStatusResponse,
   ConversationRow,
   ConversationsResponse,
   ErrorResponse,
+  GroupCard,
+  ImageDetail,
   MessagesResponse,
+  PersonCard,
   PromptItem,
   PromptSaveError,
   PromptsResponse,
@@ -37,6 +42,7 @@ import type {
 } from './types.js';
 import type { PluginStatuses } from './plugin-host/declaration.js';
 import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.js';
+import type { EmbeddingTest } from './history/embedding.js';
 import type { ConnectionTest } from './settings/connection.js';
 import type { Probe, ProbeTarget } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
@@ -175,6 +181,11 @@ function eventStream(events: ReadableStream<CommandEvent>): ReadableStream<Uint8
  * - GET  /avatars                              AvatarsResponse
  * - GET  /tasks                                TasksResponse
  * - GET  /files/:name?download=                文件存储里的文件本身（各种类型；见下面路由前的说明）
+ * - GET  /images/:name                         ImageDetail（看图层：大小、宽高、描述）；不是图片、文件不存在 404
+ * - GET  /conversations/:id/people/:personId   PersonCard（人的资料卡，按平台里的 id）
+ * - GET  /conversations/:id/people?username=   PersonCard（按用户名找人，带不带 @ 都认、不分大小写）
+ * - GET  /conversations/:id/card               GroupCard（群的资料卡；不是群 404）
+ * 资料卡在和这个会话同一个平台的会话里找人，找不到 404（见 views.ts 的 personCard）。
  * 参数不对返回 400，会话不存在返回 404，都是 ErrorResponse
  */
 export function apiRoutes({ views, events }: { views: Views; events: Events }) {
@@ -192,7 +203,19 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
       .refine((name) => fileTypeOfUrl(fileScheme + name) !== undefined, '不是文件存储的文件名'),
   });
 
+  // 人的资料卡：平台里的 id；按用户名找时的用户名（英文字母、数字、下划线，开头可以带一个 @）
+  const person = conversationId.extend({ personId: z.string().min(1).max(100) });
+  const usernameQuery = z.object({
+    username: z.string().regex(/^@?[A-Za-z0-9_]{1,64}$/, '不是用户名'),
+  });
+
   const notFound = (c: Context) => c.json<ErrorResponse>({ error: '没有这个会话' }, 404);
+  const cardOf = (c: Context, result: Awaited<ReturnType<Views['personCard']>>) =>
+    'card' in result
+      ? c.json<PersonCard>(result.card)
+      : result.missing === 'conversation'
+        ? notFound(c)
+        : c.json<ErrorResponse>({ error: '没有这个人' }, 404);
 
   return new Hono()
     .get('/conversations', async (c) =>
@@ -227,7 +250,33 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
     .get('/tasks', async (c) => c.json<TasksResponse>({ tasks: await views.tasks() }))
     .get('/files/:name', zValidator('param', fileName, invalid), (c) =>
       serveFile(c, views, c.req.valid('param').name),
-    );
+    )
+    .get('/images/:name', zValidator('param', fileName, invalid), async (c) => {
+      const detail = await views.imageDetail(c.req.valid('param').name);
+      return detail
+        ? c.json<ImageDetail>(detail)
+        : c.json<ErrorResponse>({ error: '没有这张图片' }, 404);
+    })
+    .get(
+      '/conversations/:id/people',
+      zValidator('param', conversationId, invalid),
+      zValidator('query', usernameQuery, invalid),
+      async (c) =>
+        cardOf(
+          c,
+          await views.personCard(c.req.valid('param').id, {
+            username: c.req.valid('query').username,
+          }),
+        ),
+    )
+    .get('/conversations/:id/people/:personId', zValidator('param', person, invalid), async (c) => {
+      const { id, personId } = c.req.valid('param');
+      return cardOf(c, await views.personCard(id, { id: personId }));
+    })
+    .get('/conversations/:id/card', zValidator('param', conversationId, invalid), async (c) => {
+      const card = await views.groupCard(c.req.valid('param').id);
+      return card ? c.json<GroupCard>(card) : c.json<ErrorResponse>({ error: '没有这个群' }, 404);
+    });
 }
 
 /**
@@ -304,6 +353,15 @@ export type SettingsApi = {
   test: ConnectionTest;
   /** 测试凭据（ADR-0023）：不给时 POST /settings/probe 回 404 */
   probe?: Probe;
+  /**
+   * 检索历史消息：索引此刻的状态、向量服务的测试连接，测试连接通了以后叫后台的计算重来（tested）。不给时
+   * GET /settings/history、POST /settings/history/test 回 404
+   */
+  history?: {
+    status: () => HistoryStatusResponse;
+    test: EmbeddingTest;
+    tested: () => void;
+  };
   /** 核心服务正在退出：PATCH、测试连接、测试凭据回 503 */
   closing: () => boolean;
 };
@@ -345,6 +403,13 @@ const connectionNames = [
   'LUOLI_MODEL_HEADERS',
 ] as const;
 
+/** 向量服务的测试连接能送的三项 */
+const embeddingTestNames = [
+  'LUOLI_EMBEDDING_BASE_URL',
+  'LUOLI_EMBEDDING_MODEL',
+  'LUOLI_EMBEDDING_API_KEY',
+] as const;
+
 /** 不过的项写成接口里的样子：代号、说法和代号带的数 */
 function problemItems(problems: readonly UpdateProblem[]): SettingProblemItem[] {
   return problems.map(({ name, problem }): SettingProblemItem => {
@@ -371,9 +436,12 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  *   测了的记一行 settings.probe：目标是服务还是工具、名字、通没通、用了多久、状态码或错误的类别；不记值
  * - DELETE /settings/kept  SettingsKeptDeleteRequest → SettingsKeptDeleteResponse（删留着的设置，ADR-0030），见
  *   types.ts。删成了记一行 settings.kept_removed：块名、删了的键名，不记值
+ * - GET   /settings/history  HistoryStatusResponse（检索历史消息的索引此刻的状态），见 types.ts
+ * - POST  /settings/history/test  EmbeddingTestRequest → EmbeddingTestResponse（向量服务的测试连接），见 types.ts。
+ *   记一行 settings.embedding_test：通没通、用了多久、状态码或错误的类别；不记地址、模型、值
  */
 export function settingsRoutes(
-  { read, names, statuses, current, plugins, test, probe, closing }: SettingsApi,
+  { read, names, statuses, current, plugins, test, probe, history, closing }: SettingsApi,
   logger: Logger,
 ) {
   const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -530,8 +598,55 @@ export function settingsRoutes(
       const { error, statusCode, errorType } = result;
       logger.info({ ...logged, ok: false, statusCode, errorType }, 'settings.probe');
       return c.json<SettingsProbeResponse>({ ok: false, durationMs: result.durationMs, error });
+    })
+    .get('/settings/history', (c) => {
+      if (!history) return c.json<ErrorResponse>({ error: '未找到' }, 404);
+      return c.json<HistoryStatusResponse>(history.status());
+    })
+    .post('/settings/history/test', tooLarge, async (c) => {
+      if (!history) return c.json<ErrorResponse>({ error: '未找到' }, 404);
+      if (closing()) return leaving(c);
+      const values = await valuesOf(c);
+      if (!values) return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
+      const checked = current.preview(values, embeddingTestNames);
+      const problems: UpdateProblem[] = checked.ok
+        ? (['LUOLI_EMBEDDING_BASE_URL', 'LUOLI_EMBEDDING_MODEL'] as const)
+            .filter((name) => checked.values[name] === undefined)
+            .map((name) => ({ name, problem: { code: 'required' } }))
+        : checked.problems.map((item) =>
+            item.problem.code === 'not-testable'
+              ? { ...item, problem: { code: 'not-testable', text: embeddingNotTestable } }
+              : item,
+          );
+      if (!checked.ok || problems.length > 0) {
+        const items = problemItems(problems);
+        return c.json<SettingsPatchError>(
+          { error: `未进行测试：${problemCount(items)} 项有误`, problems: items },
+          400,
+        );
+      }
+      const { values: merged } = checked;
+      const result = await history.test({
+        baseURL: merged.LUOLI_EMBEDDING_BASE_URL!,
+        modelId: merged.LUOLI_EMBEDDING_MODEL!,
+        ...(merged.LUOLI_EMBEDDING_API_KEY === undefined
+          ? {}
+          : { apiKey: merged.LUOLI_EMBEDDING_API_KEY }),
+        signal: c.req.raw.signal,
+      });
+      if (result.ok) {
+        logger.info({ ok: true, durationMs: result.durationMs }, 'settings.embedding_test');
+        history.tested();
+        return c.json<EmbeddingTestResponse>(result);
+      }
+      const { durationMs, error, statusCode, errorType } = result;
+      logger.info({ ok: false, durationMs, statusCode, errorType }, 'settings.embedding_test');
+      return c.json<EmbeddingTestResponse>({ ok: false, durationMs, error });
     });
 }
+
+/** 向量服务的测试连接送了别的项时的说法 */
+const embeddingNotTestable = '测试连接仅可指定接口地址、模型、API key';
 
 /** 测试凭据的目标：service、tool 给且只给一个，是字符串；不是时 undefined */
 function probeTargetOf(body: Record<string, unknown>): ProbeTarget | undefined {

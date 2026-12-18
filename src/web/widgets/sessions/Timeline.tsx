@@ -4,7 +4,10 @@ import { useStore } from '@luoli/ui/store';
 import { VirtualLog } from '@luoli/ui/scroll';
 import type { LogItem, ScrollState } from '@luoli/ui/scroll';
 import { skyLogHooks } from '../../components/bubble-sky';
+import { ChatMentionLink } from '@luoli/ui/chat';
+import type { MentionLinkProps } from '@luoli/ui/chat';
 import { Button, Empty, Notice } from '@luoli/ui/controls';
+import { MentionLink } from '../../components/Profile';
 import { jumpShown } from '../../components/jump-rules';
 import { RetryButton } from '../../components/ReadFailed';
 import { isFresh, openFresh } from '../../lib/fresh';
@@ -364,6 +367,7 @@ function ConvTimeline({
           <LogMsg
             row={e.row}
             who={whos[i]}
+            convId={convId}
             platform={conv.platform}
             head={heads[i]}
             isNew={isNew}
@@ -419,6 +423,15 @@ function ConvTimeline({
   );
 }
 
+/* 正文里能点的 @用户名（库的 Hl 认出来、交给这里画）：点了弹出资料卡（components/Profile.tsx）。时间线里的气泡（人的、洛璃的）都算 */
+function Mentions({ convId, children }: { convId: string; children: ReactNode }) {
+  const link = useCallback(
+    (p: MentionLinkProps) => <MentionLink convId={convId} {...p} />,
+    [convId],
+  );
+  return <ChatMentionLink value={link}>{children}</ChatMentionLink>;
+}
+
 /** 当前会话的时间线（convId 是 null 时是还没建的新对话）。onFar：离底够不够远（「到底部」的钮出不出现） */
 export const Timeline = memo(function Timeline({
   convId,
@@ -430,7 +443,9 @@ export const Timeline = memo(function Timeline({
   onFar: (far: boolean) => void;
 }) {
   return convId ? (
-    <ConvTimeline key={convId} convId={convId} host={host} onFar={onFar} />
+    <Mentions key={convId} convId={convId}>
+      <ConvTimeline convId={convId} host={host} onFar={onFar} />
+    </Mentions>
   ) : (
     <NewTimeline key="new" host={host} onFar={onFar} />
   );

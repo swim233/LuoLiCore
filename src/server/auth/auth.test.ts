@@ -203,6 +203,13 @@ describe('全部接口挡在登录后', () => {
     ['POST', '/api/tasks/1/cancel', { headers: json, body: '{}' }],
     ['GET', '/api/settings'],
     ['PATCH', '/api/settings', { headers: json, body: '{"values":{"LUOLI_NAME":"x"}}' }],
+    // 检索历史消息的设置（状态、向量服务的测试连接）、点开看详情（看图层、资料卡）
+    ['GET', '/api/settings/history'],
+    ['POST', '/api/settings/history/test', { headers: json, body: '{"values":{}}' }],
+    ['GET', '/api/images/abc.png'],
+    ['GET', '/api/conversations/c1/people/123'],
+    ['GET', '/api/conversations/c1/people?username=someone'],
+    ['GET', '/api/conversations/c1/card'],
     ['GET', '/api/prompts'],
     ['GET', '/api/conversations/c1/memories'],
     ['POST', '/api/commands/ping', { headers: json, body: '{}' }],
