@@ -1530,3 +1530,46 @@ export type CancelTaskResponse = TaskRow;
 
 /** 接口出错时的返回（400、403、404、409、415、500） */
 export type ErrorResponse = { error: string };
+
+// ---- 登录（ADR-0034）：接口都在 /api/auth 下 ----
+
+/**
+ * GET /api/auth：此刻登录着没有、设过密码没有（不要登录）。面板据此显示登录页、「尚未设置密码」。带着的 cookie
+ * 有效时照常顺延（见 POST /api/auth/login）
+ */
+export type AuthStatus = {
+  /** 带着有效的登录 cookie（或 CLI 的令牌） */
+  loggedIn: boolean;
+  /** 设过密码（pnpm passwd） */
+  passwordSet: boolean;
+};
+
+/**
+ * POST /api/auth/login：用密码登录（不要登录）。成功 204 加 Set-Cookie（HttpOnly、SameSite=Strict、Path=/、
+ * Max-Age 30 天；经公网地址来的名字带 __Host-、带 Secure）。不成时是 AuthErrorResponse：没设过密码 409
+ * no-password；请求体不对 400；密码错 401 wrong-password；被锁 429 locked、合计那一道停了 429 paused（带
+ * Retry-After，秒）。这一次输错正好让 IP 被锁、让合计那一道停下时，回的就是 429
+ */
+export type LoginRequest = { password: string };
+
+/**
+ * POST /api/auth/password：改密码（要登录）。成功 200 PasswordChangeResponse：别的登录都删掉，当前这个留着（用 CLI
+ * 的令牌改时全部删掉）。不成时是 AuthErrorResponse：新密码太短 400 too-short；当前密码错 403 wrong-password（算
+ * 一次失败，进限速；不用 401，免得面板当成登录失效）；被锁 429 locked、paused；没设过密码 409 no-password。
+ * 「两次输入的新密码不一致」由面板自己查
+ */
+export type PasswordChangeRequest = { currentPassword: string; newPassword: string };
+
+/** 改密码成功：给面板显示的那一句 */
+export type PasswordChangeResponse = { message: string };
+
+/**
+ * 登录的接口不成时的代号：no-password 没设过密码；wrong-password 密码（改密码时是当前密码）错；locked 这个 IP
+ * 被锁；paused 密码登录整个停了；too-short 新密码太短
+ */
+export type AuthErrorCode = 'no-password' | 'wrong-password' | 'locked' | 'paused' | 'too-short';
+
+export type AuthErrorResponse = ErrorResponse & { code: AuthErrorCode };
+
+// POST /api/auth/logout：退出登录（要登录），请求体写 {}。删掉当前这个登录、清掉 cookie，204。用 CLI 的令牌时
+// 什么都不删。没登录的请求（接口都一样）：401 ErrorResponse

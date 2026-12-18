@@ -2,9 +2,10 @@ import { realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { builtinPromptsDir } from '../core/index.js';
-import { dataPaths, type Env } from '../shared/config.js';
+import { cliTokenPathOf, dataPaths, webDbPathOf, type Env } from '../shared/config.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import { hostname } from './listen.js';
+import { parsePublicUrl, publicUrlProblem, type PublicUrl } from './public-url.js';
 import {
   readSettingsFile,
   removeStaleTemps,
@@ -33,7 +34,7 @@ const defaultTelegramApiUrl = 'https://api.telegram.org';
 
 /**
  * 洛璃服务的配置。设置（ADR-0016，见 settings/definitions.ts）由默认值、环境变量、设置文件三层合并而来，
- * 插件的项（凭据、插件的设置项、服务的两项限制，ADR-0023）也是；启动项（端口、各个路径、LUOLI_WEB、
+ * 插件的项（凭据、插件的设置项、服务的两项限制，ADR-0023）也是；启动项（端口、公网地址、各个路径、LUOLI_WEB、
  * Bot token、Bot API 地址、人设文件、能由文件给出的凭据的 fileEnv）只来自环境变量。
  * 设置都能在运行中改，不在这里：用到它们的地方都在用到时从当前的设置（settings）取。Telegram 前端的
  * 九样也是，经 telegram.settings 现取
@@ -70,9 +71,17 @@ export type ServerConfig = {
    * port：LUOLI_WEB_PORT，默认 7310。只监听 127.0.0.1。
    * dbPath：网页面板自己的状态（已读位置、网页会话的标题）存在这个 SQLite 文件里，LUOLI_WEB_DB，
    * 默认为数据库所在目录下的 web.db。
-   * author：网页会话里发言人的名字，LUOLI_WEB_NAME，默认系统用户名，启动时的值（运行中以 settings 为准）
+   * author：网页会话里发言人的名字，LUOLI_WEB_NAME，默认系统用户名，启动时的值（运行中以 settings 为准）。
+   * publicUrl：公网地址（ADR-0034），LUOLI_PUBLIC_URL；没设时没有，只认本机来的请求。
+   * cliTokenPath：CLI 的令牌文件，数据库所在目录下的 cli-token（ADR-0034），每次启动时写一个新的
    */
-  web?: { port: number; dbPath: string; author: string };
+  web?: {
+    port: number;
+    dbPath: string;
+    author: string;
+    publicUrl?: PublicUrl;
+    cliTokenPath: string;
+  };
   /**
    * 洛璃服务自己的 SQLite 文件（ADR-0014）：外部服务每天发了多少次请求，监听的来源、动态、谁在盯。
    * LUOLI_FEEDS_DB，默认为数据库所在目录下的 feeds.db。总是打开（一个服务都没装上时也是）
@@ -213,6 +222,9 @@ export function parseServerConfig(
   // 启动项：照旧只看环境变量
   const web = parseWeb(env);
   if (!web.ok) envLines.push(web.error);
+  // 公网地址（ADR-0034）：空的按没设
+  const publicUrl = env.LUOLI_PUBLIC_URL ? parsePublicUrl(env.LUOLI_PUBLIC_URL) : undefined;
+  if (env.LUOLI_PUBLIC_URL && !publicUrl) envLines.push(publicUrlProblem);
   const token = env.LUOLI_TELEGRAM_TOKEN || undefined;
   const apiUrl = env.LUOLI_TELEGRAM_API_URL || defaultTelegramApiUrl;
   if (token) {
@@ -266,7 +278,7 @@ export function parseServerConfig(
     : undefined;
 
   const defaultPersona = join(builtinDir, 'system.md');
-  const webDbPath = env.LUOLI_WEB_DB || join(dirname(dbPath), 'web.db');
+  const webDbPath = webDbPathOf(env);
   const feedsDbPath = env.LUOLI_FEEDS_DB || join(dirname(dbPath), 'feeds.db');
   const searchDbPath = env.LUOLI_SEARCH_DB || join(dirname(dbPath), 'search.db');
   const config: ServerConfig = {
@@ -278,7 +290,13 @@ export function parseServerConfig(
     name: values.LUOLI_NAME,
     telegram,
     web: web.port
-      ? { port: web.port, dbPath: webDbPath, author: values.LUOLI_WEB_NAME }
+      ? {
+          port: web.port,
+          dbPath: webDbPath,
+          author: values.LUOLI_WEB_NAME,
+          ...(publicUrl ? { publicUrl } : {}),
+          cliTokenPath: cliTokenPathOf(env),
+        }
       : undefined,
     feedsDbPath,
     searchDbPath,
@@ -286,6 +304,9 @@ export function parseServerConfig(
 
   const startup: StartupItem[] = [
     ...(config.web ? [{ name: 'LUOLI_WEB_PORT', value: `${hostname}:${config.web.port}` }] : []),
+    ...(config.web?.publicUrl
+      ? [{ name: 'LUOLI_PUBLIC_URL', value: config.web.publicUrl.origin }]
+      : []),
     { name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: token !== undefined },
     { name: 'LUOLI_TELEGRAM_API_URL', value: apiUrl },
     {
@@ -315,6 +336,7 @@ export function parseServerConfig(
 export const startupItemNames: readonly string[] = [
   'LUOLI_WEB',
   'LUOLI_WEB_PORT',
+  'LUOLI_PUBLIC_URL',
   'LUOLI_TELEGRAM_TOKEN',
   'LUOLI_TELEGRAM_API_URL',
   'LUOLI_PROMPT',

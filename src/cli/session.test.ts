@@ -115,7 +115,8 @@ async function setup(
     if (net.down) throw new TypeError('fetch failed');
     const path = new URL(url).pathname;
     if (net.ignoreAbort && path.endsWith('/abort')) return Response.json({ aborted: false });
-    const response = await service.request(path, init);
+    // 不带测试的凭证：令牌由 CLI 自己读、自己带
+    const response = await service.bare(path, init);
     const breakAfter = net.breakAfter;
     if (!breakAfter || !response.body) return response;
     const reader = response.body.getReader();
@@ -135,7 +136,12 @@ async function setup(
       { status: response.status, headers: response.headers },
     );
   };
-  const client = createClient({ port: testPort, fetch });
+  const client = createClient({
+    port: testPort,
+    fetch,
+    tokenPath: 'data/cli-token',
+    readToken: async () => service.cliToken,
+  });
   const history = async (id: string) =>
     (
       (await (
@@ -359,19 +365,26 @@ describe('CLI 的客户端', () => {
     const { client } = await setup(scripted());
     expect(await client.healthy()).toBe(true);
 
+    const token = { tokenPath: 'data/cli-token', readToken: async () => 'token' };
     const down = createClient({
       port: testPort,
       fetch: async () => {
         throw new TypeError('fetch failed');
       },
+      ...token,
     });
     expect(await down.healthy()).toBe(false);
     const other = createClient({
       port: testPort,
       fetch: async () => new Response('<html>别的服务</html>', { status: 200 }),
+      ...token,
     });
     expect(await other.healthy()).toBe(false);
-    const json = createClient({ port: testPort, fetch: async () => Response.json({ ok: true }) });
+    const json = createClient({
+      port: testPort,
+      fetch: async () => Response.json({ ok: true }),
+      ...token,
+    });
     expect(await json.healthy()).toBe(false);
   });
 

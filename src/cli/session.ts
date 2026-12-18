@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Usage } from '../core/message.js';
 import type { CommandKind, CommandResult } from '../server/types.js';
 import { StreamBroken } from './chat-stream.js';
-import { ServiceUnreachable, unreachableText, type Client } from './client.js';
+import { ServiceUnreachable, TokenProblem, unreachableText, type Client } from './client.js';
 import { errorLine, notice } from './notice.js';
 import { printReply } from './print-reply.js';
 
@@ -42,6 +42,17 @@ export function createChatSession({
   clientId?: string;
 }) {
   let conversationId = resumed;
+
+  /**
+   * 发不出去：连不上服务时打「无法连接核心服务」，令牌的问题（ADR-0034）打它的那一句，都算连不上（管道输入时不再
+   * 处理后面的行）。别的错误照常抛出
+   */
+  function connectionFailed(error: unknown): 'unreachable' {
+    if (error instanceof TokenProblem) errorLine(error.message);
+    else if (error instanceof ServiceUnreachable) errorLine(unreachableText(client.address));
+    else throw error;
+    return 'unreachable';
+  }
 
   /**
    * 发一句并打印回复，等回复结束才返回；连不上服务（发不出去、流中途断了、超时）时返回
@@ -84,9 +95,7 @@ export function createChatSession({
           notice('（已中止）');
           return 'done';
         }
-        if (!(error instanceof ServiceUnreachable)) throw error;
-        errorLine(unreachableText(client.address));
-        return 'unreachable';
+        return connectionFailed(error);
       }
       if (!sent.ok) {
         errorLine(`发送失败：${sent.error}`);
@@ -167,9 +176,7 @@ export function createChatSession({
           notice('（已中止）');
           return 'done';
         }
-        if (!(error instanceof ServiceUnreachable)) throw error;
-        errorLine(unreachableText(client.address));
-        return 'unreachable';
+        return connectionFailed(error);
       }
       if (!sent.ok) {
         errorLine(`发送失败：${sent.error}`);
@@ -235,9 +242,7 @@ export function createChatSession({
           notice('（已中止）');
           return 'done';
         }
-        if (!(error instanceof ServiceUnreachable)) throw error;
-        errorLine(unreachableText(client.address));
-        return 'unreachable';
+        return connectionFailed(error);
       }
       if (!sent.ok) {
         if (sent.status === 404) return say(text, signal);

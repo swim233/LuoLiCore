@@ -1,8 +1,8 @@
 import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
-import type { Hono } from 'hono';
+import type { Env, Hono } from 'hono';
 
-/** 只监听本机：第六阶段不做登录 */
+/** 只监听本机：对外经反向代理（ADR-0034） */
 export const hostname = '127.0.0.1';
 
 export type Listener = {
@@ -16,7 +16,7 @@ export type Listener = {
  * 在 127.0.0.1 的端口上跑 Hono 应用，开始监听后兑现。端口被占用等监听失败时抛错，
  * 消息可以直接给用户看。不替换全局的 Request、Response（同一进程里还有模型请求与 Telegram）
  */
-export async function listen(app: Hono, port: number): Promise<Listener> {
+export async function listen<E extends Env>(app: Hono<E>, port: number): Promise<Listener> {
   const server = serve({
     fetch: app.fetch,
     port,

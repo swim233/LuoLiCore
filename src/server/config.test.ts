@@ -103,7 +103,7 @@ describe('洛璃服务的配置', () => {
       requestsDbPath: 'data/requests.db',
       name: '洛璃',
       telegram: undefined,
-      web: { port: 7310, dbPath: 'data/web.db', author: 'alice' },
+      web: { port: 7310, dbPath: 'data/web.db', author: 'alice', cliTokenPath: 'data/cli-token' },
       feedsDbPath: 'data/feeds.db',
       searchDbPath: 'data/search.db',
     });
@@ -198,7 +198,62 @@ describe('洛璃服务的配置', () => {
       port: 8080,
       dbPath: 'data/web.db',
       author: 'alice',
+      cliTokenPath: 'data/cli-token',
     });
+  });
+
+  it('LUOLI_PUBLIC_URL（ADR-0034）：只许 https://主机[:端口]，末尾的 / 可以有；空的按没设', () => {
+    const publicOf = (value: string | undefined) => {
+      const result = parse({ LUOLI_PUBLIC_URL: value });
+      if (!result.ok) throw new Error(result.error);
+      return result.config.web?.publicUrl;
+    };
+    expect(publicOf(undefined)).toBeUndefined();
+    expect(publicOf('')).toBeUndefined();
+    expect(publicOf('https://luoli.example.com')).toEqual({
+      origin: 'https://luoli.example.com',
+      host: 'luoli.example.com',
+    });
+    // 大写换成小写，443 不带（浏览器发的 Host、Origin 就是这样），别的端口带着
+    expect(publicOf('HTTPS://Luoli.Example.com:443/')).toEqual({
+      origin: 'https://luoli.example.com',
+      host: 'luoli.example.com',
+    });
+    expect(publicOf('https://luoli.example.com:8443')).toEqual({
+      origin: 'https://luoli.example.com:8443',
+      host: 'luoli.example.com:8443',
+    });
+
+    for (const bad of [
+      'http://luoli.example.com',
+      'luoli.example.com',
+      'https://luoli.example.com/panel',
+      'https://luoli.example.com/?a=1',
+      'https://luoli.example.com?',
+      'https://luoli.example.com#top',
+      'https://user:pass@luoli.example.com',
+      'https://@luoli.example.com',
+      'https://',
+      'https://luoli.example.com//',
+      'https://luoli.example.com:99999',
+    ]) {
+      expect(envProblem({ LUOLI_PUBLIC_URL: bad })).toBe(
+        'LUOLI_PUBLIC_URL 须为 https://主机 或 https://主机:端口，不可带路径、查询参数、用户名和密码',
+      );
+    }
+  });
+
+  it('LUOLI_PUBLIC_URL 是启动项：设了时在启动项里（紧跟监听地址），写进设置文件报错', () => {
+    const set = parse({ LUOLI_PUBLIC_URL: 'https://luoli.example.com/' });
+    expect(set.ok && set.startup.slice(0, 2)).toEqual([
+      { name: 'LUOLI_WEB_PORT', value: '127.0.0.1:7310' },
+      { name: 'LUOLI_PUBLIC_URL', value: 'https://luoli.example.com' },
+    ]);
+    const unset = parse({});
+    expect(unset.ok && unset.startup.some((item) => item.name === 'LUOLI_PUBLIC_URL')).toBe(false);
+    expect(errorOf({}, { LUOLI_PUBLIC_URL: 'https://luoli.example.com' })).toContain(
+      '- LUOLI_PUBLIC_URL 是启动项，不可写在设置文件中',
+    );
   });
 
   it('web.db 默认在数据库所在目录下；LUOLI_WEB_DB 改路径，空字符串按没设处理', () => {

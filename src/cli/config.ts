@@ -1,6 +1,7 @@
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-/** 环境变量（只读 LUOLI_WEB_PORT） */
+/** 环境变量（只读 LUOLI_WEB_PORT、LUOLI_DB） */
 export type Env = Record<string, string | undefined>;
 
 export type CliConfig = {
@@ -10,6 +11,8 @@ export type CliConfig = {
   resume: boolean;
   /** 洛璃服务的端口（LUOLI_WEB_PORT，默认 7310），只连 127.0.0.1 */
   port: number;
+  /** 核心服务写的令牌文件（ADR-0034），见 cliTokenPath */
+  tokenPath: string;
 };
 
 export type ConfigResult =
@@ -24,7 +27,15 @@ export const defaultPort = 7310;
 export const maxNameChars = 100;
 
 /**
- * CLI 是洛璃服务的客户端，配置只有发言人名字、--resume 与服务的端口。模型、key 等都在服务那边，
+ * 核心服务写的令牌文件（ADR-0034）：数据目录（LUOLI_DB 所在目录，默认 data/）下的 cli-token。CLI 不能引服务的代码，
+ * 照服务的规矩自己算（空字符串按未设置处理；测试守着两边一致）
+ */
+export function cliTokenPath(env: Env): string {
+  return join(dirname(env.LUOLI_DB || 'data/luoli.db'), 'cli-token');
+}
+
+/**
+ * CLI 是洛璃服务的客户端，配置只有发言人名字、--resume、服务的端口与令牌文件的位置。模型、key 等都在服务那边，
  * 这里一概不读。空字符串按未设置处理；名字去掉首尾空白
  */
 export function parseConfig(argv: string[], env: Env): ConfigResult {
@@ -62,5 +73,5 @@ export function parseConfig(argv: string[], env: Env): ConfigResult {
       showUsage: true,
     };
   }
-  return { ok: true, config: { name, resume: values.resume, port } };
+  return { ok: true, config: { name, resume: values.resume, port, tokenPath: cliTokenPath(env) } };
 }

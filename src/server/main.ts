@@ -20,6 +20,8 @@ import { createLogger } from '../shared/logger.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
+import { newToken, writeCliToken } from './auth/cli-token.js';
+import { createAuth } from './auth/service.js';
 import { createAvatars } from './avatars.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
@@ -80,7 +82,7 @@ import { startTelegramFrontend } from './telegram.js';
 import { createToolCatalog, type ToolCatalog } from './toolbox.js';
 import { serverTimeZone, startOfDay } from './today.js';
 import { createViews } from './views.js';
-import { openWebState, type WebState } from './web-state.js';
+import { lastSeqs, openWebState, type WebState } from './web-state.js';
 
 // 洛璃服务（ADR-0009）：一个进程里有核心的各个会话、Telegram 前端（设了 token 时）与网页服务
 
@@ -478,11 +480,7 @@ if (config.web) {
   const { dbPath } = config.web;
   try {
     mkdirSync(dirname(dbPath), { recursive: true });
-    webState = await openWebState(dbPath, async () =>
-      (await storage.overviews({ textChars: 0 })).flatMap((overview) =>
-        overview.last ? [[overview.id, overview.last.seq] as const] : [],
-      ),
-    );
+    webState = await openWebState(dbPath, () => lastSeqs(storage));
   } catch (error) {
     console.error(`打开网页状态库失败（${dbPath}）：${(error as Error).message}`);
     await requestLogging.close();
@@ -717,14 +715,20 @@ let stopping = false;
 
 // 先开网页服务：端口被占用时，在连 Telegram 之前就退出
 let web: { events: Events; listener: Listener; port: number } | undefined;
-if (config.web && events && views) {
-  const { port } = config.web;
+if (config.web && events && views && webState) {
+  const { port, publicUrl, cliTokenPath } = config.web;
   if (!isBuilt(webDist)) {
     console.error(notBuiltText);
     logger.warn({ dist: webDist }, 'web.not_built');
   }
+  // CLI 的令牌（ADR-0034）：每次启动换一个新的，开始监听以后写进数据目录（见下）
+  const cliToken = newToken();
+  // 登录（ADR-0034）：密码、登录在 web.db；登录通知的口子第 3 步接上，这一步只记日志
+  const auth = createAuth({ store: webState.auth, cliToken, logger });
   const app = createApp({
     port,
+    publicUrl,
+    auth,
     dist: webDist,
     events,
     views,
@@ -805,6 +809,15 @@ if (config.web && events && views) {
     web = { events, listener: await listen(app, port), port };
   } catch (error) {
     await fail((error as Error).message);
+  }
+  // 令牌文件在开始监听以后才写（权限 600）：端口被占用时（如又起了一个）不盖掉正在运行的那个的令牌。写不了时退出
+  try {
+    await writeCliToken(cliTokenPath, cliToken);
+  } catch (error) {
+    await fail(
+      `写入 CLI 的令牌文件失败（${resolve(cliTokenPath)}）：${(error as Error).message}`,
+      web,
+    );
   }
   logger.info({ port }, 'web.start');
 }

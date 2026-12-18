@@ -100,9 +100,15 @@ async function setup() {
   const net = { down: false };
   const fetch: Fetch = async (url, init = {}) => {
     if (net.down) throw new TypeError('fetch failed');
-    return service.request(new URL(url).pathname, init);
+    // 不带测试的凭证：令牌由 CLI 自己读、自己带
+    return service.bare(new URL(url).pathname, init);
   };
-  const client = createClient({ port: testPort, fetch });
+  const client = createClient({
+    port: testPort,
+    fetch,
+    tokenPath: 'data/cli-token',
+    readToken: async () => service.cliToken,
+  });
   const session = createChatSession({ client, author: 'Bob' });
   const history = async (id: string) =>
     (

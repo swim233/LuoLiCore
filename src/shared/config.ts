@@ -15,3 +15,19 @@ export function dataPaths(env: Env): { dbPath: string; filesDir: string; request
     requestsDbPath: env.LUOLI_REQUESTS_DB || join(dirname(dbPath), 'requests.db'),
   };
 }
+
+/**
+ * 网页面板的状态库 web.db：LUOLI_WEB_DB，默认在主库所在目录下。核心服务和 pnpm passwd 共用这一份算法（空字符串按
+ * 未设置处理）
+ */
+export function webDbPathOf(env: Env): string {
+  return env.LUOLI_WEB_DB || join(dirname(dataPaths(env).dbPath), 'web.db');
+}
+
+/**
+ * CLI 的令牌文件（ADR-0034）：主库所在目录（数据目录）下的 cli-token，核心服务每次启动时写。CLI 不能引这里，
+ * 自己照同样的规矩算一份（测试守着两边一致）
+ */
+export function cliTokenPathOf(env: Env): string {
+  return join(dirname(dataPaths(env).dbPath), 'cli-token');
+}

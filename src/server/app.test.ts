@@ -6,7 +6,7 @@ import type { Logger } from '../core/index.js';
 import { createApp } from './app.js';
 import { createEvents } from './events.js';
 import type { ServiceStatus } from './types.js';
-import { emptyLive, emptyViews } from './test-kit.js';
+import { emptyLive, emptyViews, testAuth } from './test-kit.js';
 
 const port = 7310;
 const self = `127.0.0.1:${port}`;
@@ -51,19 +51,28 @@ const status: ServiceStatus = {
   web: { author: 'Alice' },
 };
 
-function setup({ dist = fakeDist(), heartbeat }: { dist?: string; heartbeat?: number } = {}) {
+async function setup({ dist = fakeDist(), heartbeat }: { dist?: string; heartbeat?: number } = {}) {
   const { logger, entries } = recordingLogger();
   const events = createEvents({ hello: () => ({ ...status, live: emptyLive }), logger, heartbeat });
-  const app = createApp({ port, dist, events, views: emptyViews(), status: () => status, logger });
-  /** 发一个请求，默认带上本机的 Host */
+  const { auth, headers } = await testAuth(logger);
+  const app = createApp({
+    port,
+    auth,
+    dist,
+    events,
+    views: emptyViews(),
+    status: () => status,
+    logger,
+  });
+  /** 发一个请求，默认带上本机的 Host 和 CLI 的令牌 */
   const request = (path: string, init: RequestInit = {}) =>
-    app.request(path, { ...init, headers: { host: self, ...init.headers } });
+    app.request(path, { ...init, headers: { host: self, ...headers, ...init.headers } });
   return { app, events, request, entries, dist };
 }
 
 describe('访问控制', () => {
   it('Host 是 127.0.0.1:端口 或 localhost:端口 时通过（不分大小写）', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     for (const host of [self, `localhost:${port}`, `LOCALHOST:${port}`]) {
       expect((await request('/api/health', { headers: { host } })).status).toBe(200);
@@ -71,7 +80,7 @@ describe('访问控制', () => {
   });
 
   it('Host 不对返回 403：别的域名（DNS 重绑定）、别的端口、没有端口、没有 Host', async () => {
-    const { app, request, entries } = setup();
+    const { app, request, entries } = await setup();
 
     for (const host of [`evil.example:${port}`, '127.0.0.1:8080', '127.0.0.1', `[::1]:${port}`]) {
       const response = await request('/api/health', { headers: { host } });
@@ -83,12 +92,12 @@ describe('访问控制', () => {
     expect(entries.find((entry) => entry.msg === 'web.rejected')).toEqual({
       level: 'warn',
       msg: 'web.rejected',
-      fields: { method: 'GET', path: '/api/health', reason: 'host' },
+      fields: { method: 'GET', path: '/api/health', ip: '127.0.0.1', reason: 'host' },
     });
   });
 
   it('带 Origin 时必须与这次请求的地址相同，否则 403；不带 Origin 的照常', async () => {
-    const { request, entries } = setup();
+    const { request, entries } = await setup();
     const withOrigin = (origin: string, host = self) =>
       request('/api/health', { headers: { host, origin } });
 
@@ -108,7 +117,7 @@ describe('访问控制', () => {
   });
 
   it('GET、HEAD 以外的请求必须是 JSON，否则 415；是 JSON 的通过（这一步还没有这类接口，到 404）', async () => {
-    const { request, entries } = setup();
+    const { request, entries } = await setup();
     const post = (contentType?: string) =>
       request('/api/anything', {
         method: 'POST',
@@ -132,6 +141,7 @@ describe('访问控制', () => {
     expect(entries.find((entry) => entry.fields.reason === 'content-type')?.fields).toEqual({
       method: 'POST',
       path: '/api/anything',
+      ip: '127.0.0.1',
       reason: 'content-type',
     });
     // 被拒的请求不记请求体
@@ -139,7 +149,7 @@ describe('访问控制', () => {
   });
 
   it('先查 Host 与 Origin：跨站的 JSON 请求是 403 而不是 404', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     const response = await request('/api/anything', {
       method: 'POST',
@@ -153,7 +163,7 @@ describe('访问控制', () => {
 
 describe('接口', () => {
   it('/api/health 返回服务的状态', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     const response = await request('/api/health');
 
@@ -162,7 +172,7 @@ describe('接口', () => {
   });
 
   it('/api/ 下不认识的路径返回 404 与 JSON，不回退到页面', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     for (const path of ['/api', '/api/', '/api/nope', '/api/nope/deeper']) {
       const response = await request(path);
@@ -171,8 +181,8 @@ describe('接口', () => {
     }
   });
 
-  it('每个请求记一行：方法、路径（不含查询参数）、状态码、耗时', async () => {
-    const { request, entries } = setup();
+  it('每个请求记一行：方法、路径（不含查询参数）、状态码、耗时、来源 IP', async () => {
+    const { request, entries } = await setup();
 
     await request('/api/health?token=secret');
 
@@ -181,7 +191,13 @@ describe('接口', () => {
       {
         level: 'info',
         msg: 'web.request',
-        fields: { method: 'GET', path: '/api/health', status: 200, ms: expect.any(Number) },
+        fields: {
+          method: 'GET',
+          path: '/api/health',
+          status: 200,
+          ms: expect.any(Number),
+          ip: '127.0.0.1',
+        },
       },
     ]);
     expect(JSON.stringify(entries)).not.toContain('secret');
@@ -190,7 +206,7 @@ describe('接口', () => {
 
 describe('网页面板的页面', () => {
   it('/ 与 index.html：页面本身，不缓存', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     for (const path of ['/', '/index.html']) {
       const response = await request(path);
@@ -202,7 +218,7 @@ describe('网页面板的页面', () => {
   });
 
   it('带哈希的资源：长缓存', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     const response = await request('/assets/index-abc123.js');
 
@@ -213,7 +229,7 @@ describe('网页面板的页面', () => {
   });
 
   it('HEAD 也可以', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     const response = await request('/assets/index-abc123.js', { method: 'HEAD' });
 
@@ -222,7 +238,7 @@ describe('网页面板的页面', () => {
   });
 
   it('不认识的路径回退到 index.html；/assets/ 下没有的返回 404', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     for (const path of ['/conversations/42', '/some/deep/path', '/favicon.ico']) {
       const response = await request(path);
@@ -234,7 +250,7 @@ describe('网页面板的页面', () => {
   });
 
   it('读不到构建目录以外的文件', async () => {
-    const { request, dist } = setup();
+    const { request, dist } = await setup();
     writeFileSync(join(dist, '..', 'secret-luoli.txt'), '机密');
 
     for (const path of [
@@ -250,7 +266,7 @@ describe('网页面板的页面', () => {
 
   it('还没有构建：页面返回提示，资源 404；构建好之后不用重启就能打开', async () => {
     const dist = fakeDist({ built: false });
-    const { request } = setup({ dist });
+    const { request } = await setup({ dist });
 
     const page = await request('/');
     expect(page.status).toBe(503);
@@ -263,7 +279,7 @@ describe('网页面板的页面', () => {
   });
 
   it('页面只回应 GET、HEAD：别的方法 404', async () => {
-    const { request } = setup();
+    const { request } = await setup();
 
     const response = await request('/', {
       method: 'POST',

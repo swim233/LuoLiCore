@@ -2,6 +2,9 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { FileStore, Logger } from '../core/index.js';
 import { accessControl } from './access.js';
+import { clientIp } from './auth/client-ip.js';
+import type { AppEnv } from './auth/context.js';
+import type { Auth } from './auth/service.js';
 import {
   apiRoutes,
   chatRoutes,
@@ -17,13 +20,16 @@ import { memoryRoutes, type MemoriesApi } from './memories/api.js';
 import { webPages } from './pages.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import { commandRoutes } from './plugin-host/routes.js';
+import type { PublicUrl } from './public-url.js';
 import type { TaskService } from './tasks/service.js';
 import type { ErrorResponse, ServiceStatus } from './types.js';
 import { uploadRoutes } from './upload.js';
 import type { Views } from './views.js';
 
 /**
- * 洛璃服务对外的 HTTP 接口（Hono）。按顺序：每个请求记一行日志；访问控制；接口；网页面板。
+ * 洛璃服务对外的 HTTP 接口（Hono）。按顺序：每个请求记一行日志（同时取来源 IP）；访问控制；登录（ADR-0034，
+ * 除了查登录状态、用密码登录和页面文件都要登录）；接口；网页面板。
+ * - /api/auth：查登录状态、登录、退出登录、改密码，见 auth/service.ts；
  * - GET /api/health：服务此刻的状态（JSON）；
  * - GET /api/events：SSE，见 events.ts；
  * - 会话、消息、已读、今日概况、文件：见 api.ts；
@@ -36,6 +42,8 @@ import type { Views } from './views.js';
  */
 export function createApp({
   port,
+  publicUrl,
+  auth,
   dist,
   events,
   views,
@@ -52,6 +60,10 @@ export function createApp({
 }: {
   /** 监听的端口：访问控制按它核对 Host 与 Origin */
   port: number;
+  /** 公网地址（LUOLI_PUBLIC_URL）：设了时访问控制另认它，经它来的请求按 https 处理（cookie 的名字、Secure） */
+  publicUrl?: PublicUrl;
+  /** 登录（ADR-0034） */
+  auth: Auth;
   /** 构建好的网页面板所在的目录 */
   dist: string;
   events: Events;
@@ -81,12 +93,16 @@ export function createApp({
   /** 对话的流里心跳的间隔（毫秒），默认 25 秒（测试里改短） */
   chatHeartbeat?: number;
 }) {
-  const app = new Hono();
+  const app = new Hono<AppEnv>();
   app.use(requestLog(logger));
-  app.use(accessControl({ port, logger }));
+  app.use(accessControl({ port, publicUrl, logger }));
+  app.use(auth.guard);
+  // 本进程里撤掉了登录（改密码、退出登录）：开着的 SSE 马上重查
+  auth.onRevoked(() => events.recheck());
 
+  app.route('/api', auth.routes);
   app.get('/api/health', (c) => c.json(status()));
-  app.get('/api/events', (c) => events.handle(c));
+  app.get('/api/events', (c) => events.handle(c, auth.watchOf(c)));
   app.route('/api', apiRoutes({ views, events }));
   if (chats) app.route('/api', chatRoutes({ chats, heartbeat: chatHeartbeat }));
   if (tasks) app.route('/api', taskRoutes({ tasks, views }));
@@ -120,11 +136,14 @@ export function createApp({
 
 /**
  * 每个请求记一行 web.request：方法、路径（不含查询参数）、状态码、耗时（毫秒，到响应头发出为止；
- * SSE 是连上的那一刻）。不记请求体与响应体
+ * SSE 是连上的那一刻）、来源 IP（见 auth/client-ip.ts；后面几层从请求上取）。不记请求体与响应体。
+ * 字段不叫 host：日志每行的 host 是模型服务的主机名
  */
-function requestLog(logger: Logger): MiddlewareHandler {
+function requestLog(logger: Logger): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const started = performance.now();
+    const ip = clientIp(c);
+    c.set('ip', ip);
     await next();
     logger.info(
       {
@@ -132,6 +151,7 @@ function requestLog(logger: Logger): MiddlewareHandler {
         path: c.req.path,
         status: c.res.status,
         ms: Math.round(performance.now() - started),
+        ip,
       },
       'web.request',
     );

@@ -24,11 +24,19 @@ type Client = {
   dropped: boolean;
   /** 让处理函数返回、关掉这个连接 */
   release: () => void;
+  /** 这个连接的登录还在不在（ADR-0034）；CLI 令牌连的没有，不查 */
+  valid?: () => boolean;
 };
 
 /**
+ * 一个连接的登录的重查（ADR-0034）：每 every 毫秒调一次 valid，不成就断开；recheck 时也查
+ */
+export type ConnectionWatch = { valid: () => boolean; every: number };
+
+/**
  * SSE 的连接与广播。handle 是 GET /api/events 的处理函数：连上先发 hello，之后定时发心跳注释，
- * 断开时清理；broadcast 给所有连着的面板发一个事件；close 在退出时结束所有连接。
+ * 断开时清理；给了 watch 时定时重查这个连接的登录，没了就断开（面板重连时就是 401）；recheck 马上重查全部连接
+ * （本进程里撤掉了登录时）；broadcast 给所有连着的面板发一个事件；close 在退出时结束所有连接。
  * 连上的那一刻，hello 与加入广播名单在同一个同步步骤里完成：之前推过的事件都已包含在 hello 里，
  * 之后推的都排在 hello 后面，一个不缺、不重。事件在推的那一刻就转成 JSON，之后数据再变也不影响
  */
@@ -80,8 +88,25 @@ export function createEvents({
     enqueue(client, () => client.stream.writeSSE({ event, data: text }));
   }
 
+  /** 登录没了的连接：断开（处理函数随之收尾） */
+  function check(client: Client): void {
+    if (!client.valid || client.dropped) return;
+    let ok: boolean;
+    try {
+      ok = client.valid();
+    } catch (error) {
+      // 查不了（库出错）时不断开：下次再查
+      logger.error({ error: (error as Error).message }, 'web.events.recheck_failed');
+      return;
+    }
+    if (ok) return;
+    client.dropped = true;
+    logger.info({ clients: clients.size }, 'web.events.revoked');
+    client.release();
+  }
+
   return {
-    handle(c: Context): Response {
+    handle(c: Context, watch?: ConnectionWatch): Response {
       const headers = {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
@@ -103,6 +128,7 @@ export function createEvents({
             backlog: 0,
             dropped: false,
             release,
+            ...(watch ? { valid: watch.valid } : {}),
           };
           let finish!: () => void;
           const finished = new Promise<void>((resolve) => (finish = resolve));
@@ -117,10 +143,12 @@ export function createEvents({
             () => enqueue(client, () => stream.write(': ping\n\n')),
             heartbeat,
           );
+          const watching = watch && setInterval(() => check(client), watch.every);
           try {
             await gone;
           } finally {
             clearInterval(timer);
+            clearInterval(watching);
             clients.delete(client);
             logger.info({ clients: clients.size }, 'web.events.close');
             // 已经排上的事件写完再结束；面板已断开时写入立即失败，不会卡住
@@ -141,6 +169,11 @@ export function createEvents({
       if (clients.size === 0) return;
       const text = JSON.stringify(data);
       for (const client of clients) send(client, event, text);
+    },
+
+    /** 马上重查全部连接的登录（本进程里撤掉了登录：改密码、退出登录），没了的断开 */
+    recheck(): void {
+      for (const client of clients) check(client);
     },
 
     /** 连着的面板有几个 */

@@ -1,6 +1,6 @@
 import { userInfo } from 'node:os';
 import { createInterface } from 'node:readline/promises';
-import { createClient, ServiceUnreachable, unreachableText } from './client.js';
+import { createClient, ServiceUnreachable, TokenProblem, unreachableText } from './client.js';
 import { parseConfig, usage } from './config.js';
 import { handleLine, runLines } from './lines.js';
 import { errorLine, flushed, notice } from './notice.js';
@@ -8,7 +8,7 @@ import { createChatSession } from './session.js';
 import { runTerminal } from './terminal.js';
 
 // CLI 是洛璃服务的客户端（ADR-0009）：经服务的 HTTP 接口发消息、收流式回复。
-// 不带核心，不读数据库、提示词与 key，不写日志与请求记录，这些都由服务做
+// 不带核心，不读数据库、提示词与 key，不写日志与请求记录，这些都由服务做。连接时带核心服务写的令牌（ADR-0034）
 
 const parsed = parseConfig(process.argv.slice(2), process.env);
 if (!parsed.ok) {
@@ -16,10 +16,11 @@ if (!parsed.ok) {
   if (parsed.showUsage) console.error(usage);
   process.exit(1);
 }
-const { port, resume } = parsed.config;
+const { port, resume, tokenPath } = parsed.config;
 const name = parsed.config.name ?? systemUserName();
 
-const client = createClient({ port });
+// 每次连接时读核心服务写的令牌文件（ADR-0034）
+const client = createClient({ port, tokenPath });
 
 /**
  * 结束程序：关掉连接（最多等 1 秒），等 stdout、stderr 把输出都写出去（管道里的要等下游读走），
@@ -44,14 +45,19 @@ process.stdout.on('error', (error: NodeJS.ErrnoException) => {
 });
 process.stderr.on('error', () => {});
 
-/** 连不上服务：打印提示，退出码 1 */
-async function unreachable(): Promise<never> {
-  errorLine(unreachableText(client.address));
+/** 连不上服务：打印提示，退出码 1。令牌的问题（读不了令牌文件、服务说令牌不对）打它的那一句 */
+async function unreachable(problem?: TokenProblem): Promise<never> {
+  errorLine(problem ? problem.message : unreachableText(client.address));
   return exit(1);
 }
 
-// 先确认服务在运行，回的是洛璃服务的状态
-if (!(await client.healthy())) await unreachable();
+// 先确认服务在运行，回的是洛璃服务的状态，令牌也对
+try {
+  if (!(await client.healthy())) await unreachable();
+} catch (error) {
+  if (!(error instanceof TokenProblem)) throw error;
+  await unreachable(error);
+}
 
 // 默认每次新开会话（发第一句时才建）；--resume 接着最后消息最新的 CLI 会话
 let conversationId: string | undefined;
@@ -60,6 +66,7 @@ if (resume) {
   try {
     latest = await client.latestCliConversation();
   } catch (error) {
+    if (error instanceof TokenProblem) await unreachable(error);
     if (!(error instanceof ServiceUnreachable)) throw error;
     await unreachable();
   }

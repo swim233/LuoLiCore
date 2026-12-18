@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { cliTokenPathOf } from '../shared/config.js';
 import { maxAuthorChars } from '../server/chat.js';
-import { maxNameChars, parseConfig } from './config.js';
+import { cliTokenPath, maxNameChars, parseConfig } from './config.js';
 
 describe('CLI 的参数', () => {
-  it('默认：新开会话、名字由调用方取、端口 7310', () => {
-    expect(parseConfig([], {})).toEqual({ ok: true, config: { resume: false, port: 7310 } });
+  it('默认：新开会话、名字由调用方取、端口 7310、令牌文件在 data/ 下', () => {
+    expect(parseConfig([], {})).toEqual({
+      ok: true,
+      config: { resume: false, port: 7310, tokenPath: 'data/cli-token' },
+    });
   });
 
   it('--name（去掉首尾空白，空的按没给）、--resume', () => {
     expect(parseConfig(['--name', '  Bob ', '--resume'], {})).toEqual({
       ok: true,
-      config: { name: 'Bob', resume: true, port: 7310 },
+      config: { name: 'Bob', resume: true, port: 7310, tokenPath: 'data/cli-token' },
     });
     expect(parseConfig(['--name', '   '], {})).toMatchObject({
       ok: true,
@@ -35,8 +39,26 @@ describe('CLI 的参数', () => {
     expect(parseConfig(['hello'], {})).toMatchObject({ ok: false, showUsage: true });
     expect(parseConfig([], { LUOLI_MODEL: 'm', LUOLI_API_KEY: 'k', LUOLI_BASE_URL: 'u' })).toEqual({
       ok: true,
-      config: { resume: false, port: 7310 },
+      config: { resume: false, port: 7310, tokenPath: 'data/cli-token' },
     });
+  });
+});
+
+describe('CLI 的令牌文件（ADR-0034）', () => {
+  it('和核心服务写的是同一个：数据目录（LUOLI_DB 所在目录）下的 cli-token，空的 LUOLI_DB 按没设', () => {
+    for (const env of [
+      {},
+      { LUOLI_DB: '' },
+      { LUOLI_DB: '/srv/luoli/main.db' },
+      { LUOLI_DB: 'relative/dir/luoli.db' },
+      { LUOLI_DB: 'luoli.db' },
+      // 别的几个路径（web.db、文件目录）不影响它
+      { LUOLI_DB: '/srv/a/luoli.db', LUOLI_WEB_DB: '/srv/b/web.db', LUOLI_FILES_DIR: '/x' },
+    ]) {
+      expect(cliTokenPath(env)).toBe(cliTokenPathOf(env));
+      expect(parseConfig([], env)).toMatchObject({ config: { tokenPath: cliTokenPathOf(env) } });
+    }
+    expect(cliTokenPath({ LUOLI_DB: '/srv/luoli/main.db' })).toBe('/srv/luoli/cli-token');
   });
 });
 

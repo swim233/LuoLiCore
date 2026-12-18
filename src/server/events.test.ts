@@ -6,7 +6,7 @@ import type { Logger } from '../core/index.js';
 import { createApp } from './app.js';
 import { createEvents } from './events.js';
 import type { ServiceStatus } from './types.js';
-import { emptyLive, emptyViews } from './test-kit.js';
+import { emptyLive, emptyViews, testAuth } from './test-kit.js';
 
 const port = 7310;
 
@@ -19,7 +19,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function setup({
+async function setup({
   heartbeat = 60_000,
   backlogLimit,
 }: { heartbeat?: number; backlogLimit?: number } = {}) {
@@ -37,11 +37,22 @@ function setup({
   });
   const dist = mkdtempSync(join(tmpdir(), 'luoli-web-'));
   dirs.push(dist);
-  const app = createApp({ port, dist, events, views: emptyViews(), status: () => status, logger });
+  const { auth, headers } = await testAuth(logger);
+  const app = createApp({
+    port,
+    auth,
+    dist,
+    events,
+    views: emptyViews(),
+    status: () => status,
+    logger,
+  });
 
   /** 连上 SSE，返回响应与一个按需读文字的读取器 */
   async function connect() {
-    const response = await app.request('/api/events', { headers: { host: `127.0.0.1:${port}` } });
+    const response = await app.request('/api/events', {
+      headers: { host: `127.0.0.1:${port}`, ...headers },
+    });
     const reader = response.body!.getReader();
     readers.push(reader);
     const decoder = new TextDecoder();
@@ -75,7 +86,10 @@ function setup({
     entries,
     connect,
     head: () =>
-      app.request('/api/events', { method: 'HEAD', headers: { host: `127.0.0.1:${port}` } }),
+      app.request('/api/events', {
+        method: 'HEAD',
+        headers: { host: `127.0.0.1:${port}`, ...headers },
+      }),
     setStatus: (next: ServiceStatus) => (status = next),
   };
 }
@@ -116,7 +130,7 @@ const waitUntil = async (check: () => boolean, timeoutMs = 2000) => {
 
 describe('SSE：GET /api/events', () => {
   it('连上先收到 hello，带服务的状态与现场；响应头是 SSE、不缓存、不让反向代理攒着', async () => {
-    const { connect, setStatus } = setup();
+    const { connect, setStatus } = await setup();
     const status: ServiceStatus = { ...statusAt(7), startedAt: '2026-11-08T01:02:03.000Z' };
     setStatus(status);
 
@@ -131,7 +145,7 @@ describe('SSE：GET /api/events', () => {
   });
 
   it('之后按间隔发心跳注释', async () => {
-    const { connect } = setup({ heartbeat: 20 });
+    const { connect } = await setup({ heartbeat: 20 });
 
     const { readUntil } = await connect();
     const text = await readUntil((t) => t.split(': ping\n\n').length > 2);
@@ -142,7 +156,7 @@ describe('SSE：GET /api/events', () => {
   });
 
   it('broadcast 发给每个连着的面板', async () => {
-    const { connect, events } = setup();
+    const { connect, events } = await setup();
     const first = await connect();
     const second = await connect();
     await first.readUntil((t) => t.includes('\n\n'));
@@ -158,7 +172,7 @@ describe('SSE：GET /api/events', () => {
   });
 
   it('断开后清理：连接数归零，日志记连上与断开各一行', async () => {
-    const { connect, events, entries } = setup({ heartbeat: 10 });
+    const { connect, events, entries } = await setup({ heartbeat: 10 });
 
     const { reader, readUntil } = await connect();
     await readUntil((t) => t.includes('\n\n'));
@@ -177,7 +191,7 @@ describe('SSE：GET /api/events', () => {
   });
 
   it('退出时 close 结束所有连接；之后新连上的收到 hello 后立即结束', async () => {
-    const { connect, events } = setup();
+    const { connect, events } = await setup();
     const { reader, readUntil } = await connect();
     await readUntil((t) => t.includes('\n\n'));
 
@@ -196,7 +210,7 @@ describe('SSE：GET /api/events', () => {
   });
 
   it('退出时不读数据的连接不会卡住：最多等 timeoutMs', async () => {
-    const { connect, events } = setup();
+    const { connect, events } = await setup();
     // 连上之后一直不读：hello 与之后的事件都写不出去
     await connect();
     for (let i = 0; i < 5; i++) events.broadcast('status', statusAt(i));
@@ -208,7 +222,7 @@ describe('SSE：GET /api/events', () => {
   });
 
   it('积压：不读数据的连接攒到上限后被断开（流正常结束），别的连接照常收到全部事件', async () => {
-    const { connect, events, entries } = setup({ backlogLimit: 5 });
+    const { connect, events, entries } = await setup({ backlogLimit: 5 });
     const reading = await connect();
     await reading.readUntil((t) => t.includes('\n\n'));
     // 连上之后一直不读
@@ -244,7 +258,7 @@ describe('SSE：GET /api/events', () => {
   });
 
   it('HEAD 只给响应头：不登记连接、不起心跳，退出不用等', async () => {
-    const { head, events, entries } = setup({ heartbeat: 10 });
+    const { head, events, entries } = await setup({ heartbeat: 10 });
 
     for (let i = 0; i < 3; i++) {
       const response = await head();

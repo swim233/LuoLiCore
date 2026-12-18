@@ -70,7 +70,7 @@ export function createViews({
 }: {
   storage: Storage;
   fileStore: FileStore;
-  webState: WebState;
+  webState: Omit<WebState, 'auth'>;
   /** 头像（见 avatars.ts）：会话行的头像、GET /api/avatars；不给时都没有 */
   avatars?: Pick<Avatars, 'src' | 'all'>;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */

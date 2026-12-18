@@ -174,6 +174,49 @@ describe('网页状态库（web.db）', () => {
     expect(state.avatars()).toEqual([]);
   });
 
+  it('第三版的旧文件（加了头像）：升级加上密码和登录的表，原来的照旧，没有密码、没有登录', async () => {
+    const path = await tempPath();
+    const raw = new DatabaseSync(path);
+    raw.exec(`CREATE TABLE read_marks (
+      conversation_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, updated_at TEXT NOT NULL)`);
+    raw.exec(`CREATE TABLE titles (
+      conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL)`);
+    raw.exec(`CREATE TABLE avatars (
+      platform TEXT NOT NULL, subject_id TEXT NOT NULL, kind TEXT NOT NULL, file TEXT, file_key TEXT,
+      checked_at TEXT NOT NULL, failed INTEGER NOT NULL, PRIMARY KEY (platform, subject_id))`);
+    raw.exec("INSERT INTO read_marks VALUES ('a', 7, '2026-11-08T00:00:00.000Z')");
+    raw.exec('PRAGMA user_version = 3');
+    raw.close();
+
+    const { state, asked } = await open(path, [['a', 100]]);
+    expect(asked()).toBe(0);
+    expect(state.readSeq('a')).toBe(7);
+    expect(state.auth.passwordHash()).toBeUndefined();
+    expect(state.auth.login('x')).toBeUndefined();
+
+    const at = new Date('2026-12-18T08:00:00.000Z');
+    state.auth.setPassword('scrypt$N=1024,r=8,p=1$c2FsdHNhbHQ$a2V5a2V5a2V5a2V5a2V5a2V5', at);
+    state.auth.addLogin({
+      tokenHash: 'h1',
+      method: 'password',
+      createdAt: at,
+      usedAt: at,
+      ip: '203.0.113.5',
+      userAgent: 'UA',
+    });
+    state.close();
+    const again = await open(path);
+    expect(again.state.auth.passwordHash()).toMatch(/^scrypt\$/);
+    expect(again.state.auth.login('h1')).toEqual({
+      tokenHash: 'h1',
+      method: 'password',
+      createdAt: at,
+      usedAt: at,
+      ip: '203.0.113.5',
+      userAgent: 'UA',
+    });
+  });
+
   it('文件的版本比程序新时报错，不动文件', async () => {
     const path = await tempPath();
     const raw = new DatabaseSync(path);

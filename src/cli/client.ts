@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { getSystemErrorMessage } from 'node:util';
 import { Agent, fetch as undiciFetch } from 'undici';
 import type {
   ChatChunk,
@@ -24,6 +27,31 @@ export class ServiceUnreachable extends Error {
   }
 }
 
+/**
+ * 令牌的问题（ADR-0034）：服务回了 401。读不了令牌文件时是读不了的原因，读到了却不对时是「令牌无效」。message 是
+ * 给人看的那一句（原文在 .grill/phase-9/final.md）
+ */
+export class TokenProblem extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TokenProblem';
+  }
+}
+
+/** 令牌被服务拒绝时的那一句 */
+export const tokenRejectedText = '令牌无效，请确认 CLI 与核心服务使用同一数据目录';
+
+/** 读不了令牌文件时的那一句：权限不足时叫人换用户，别的写原因 */
+export function tokenUnreadableText(path: string, error: unknown): string {
+  const { code, errno } = error as NodeJS.ErrnoException;
+  if (code === 'EACCES' || code === 'EPERM') {
+    return `无法读取令牌文件 ${path}，请以运行核心服务的用户执行`;
+  }
+  const reason =
+    typeof errno === 'number' ? getSystemErrorMessage(errno) : (error as Error).message;
+  return `无法读取令牌文件 ${path}：${reason}`;
+}
+
 /** 发出去了：回复的流（会话 id 取自响应头），或者服务拒绝的原因 */
 export type Sent =
   | { ok: true; conversationId?: string; chunks: AsyncGenerator<ChatChunk, void, undefined> }
@@ -46,9 +74,22 @@ export const readTimeoutMs = 60_000;
 /**
  * 洛璃服务的客户端：只连 127.0.0.1:port，用服务的 HTTP 接口（访问控制要求非 GET 请求都是 JSON）。
  * 默认用 undici 的 fetch：等响应头、两段数据之间最多等 readTimeoutMs（Node 自带的 fetch 默认
- * 300 秒），超时按连接断了处理
+ * 300 秒），超时按连接断了处理。
+ * 每次连接都读一遍令牌文件（ADR-0034，核心服务每次启动换一个），带 Authorization: Bearer。读不了时照样发出去、
+ * 不带令牌：服务没在运行时照旧是「无法连接核心服务」，连上了（401）才说读不了的原因。readToken 读文件，测试里换掉
  */
-export function createClient({ port, fetch }: { port: number; fetch?: Fetch }) {
+export function createClient({
+  port,
+  fetch,
+  tokenPath,
+  readToken = (path) => readFile(path, 'utf8'),
+}: {
+  port: number;
+  fetch?: Fetch;
+  /** 令牌文件（见 config.ts 的 cliTokenPath） */
+  tokenPath: string;
+  readToken?: (path: string) => Promise<string>;
+}) {
   const address = `127.0.0.1:${port}`;
   const base = `http://${address}`;
   const agent = fetch
@@ -62,21 +103,42 @@ export function createClient({ port, fetch }: { port: number; fetch?: Fetch }) {
         dispatcher: agent,
       }) as unknown as Promise<Response>);
 
-  /** 发请求；连不上（不是自己中止的）抛 ServiceUnreachable */
+  /**
+   * 发请求，带上令牌；连不上（不是自己中止的）抛 ServiceUnreachable，服务回 401 抛 TokenProblem。init.headers 只用
+   * 普通对象
+   */
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
+    const shown = resolve(tokenPath);
+    let token: string | undefined;
+    let unreadable: string | undefined;
     try {
-      return await send(`${base}${path}`, init);
+      token = (await readToken(tokenPath)).trim() || undefined;
+    } catch (error) {
+      unreadable = tokenUnreadableText(shown, error);
+    }
+    const headers = {
+      ...(init.headers as Record<string, string> | undefined),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    };
+    let response: Response;
+    try {
+      response = await send(`${base}${path}`, { ...init, headers });
     } catch (error) {
       if (init.signal?.aborted) throw error;
       throw new ServiceUnreachable(error);
     }
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => {});
+      throw new TokenProblem(unreadable ?? tokenRejectedText);
+    }
+    return response;
   }
 
   return {
     /** 显示在提示里的地址，如 127.0.0.1:7310 */
     address,
 
-    /** 服务在运行：GET /api/health 回的是洛璃服务的状态 */
+    /** 服务在运行：GET /api/health 回的是洛璃服务的状态。令牌的问题（401）抛 TokenProblem */
     async healthy(): Promise<boolean> {
       try {
         const response = await request('/api/health', {
@@ -90,17 +152,23 @@ export function createClient({ port, fetch }: { port: number; fetch?: Fetch }) {
           typeof status.telegram === 'object' &&
           status.telegram !== null
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof TokenProblem) throw error;
         return false;
       }
     },
 
-    /** 最后消息最新的 CLI 会话（--resume 用）；没有时 undefined。连不上抛 ServiceUnreachable */
+    /**
+     * 最后消息最新的 CLI 会话（--resume 用）；没有时 undefined。连不上抛 ServiceUnreachable，令牌的问题抛
+     * TokenProblem
+     */
     async latestCliConversation(): Promise<ConversationRow | undefined> {
       const response = await request('/api/conversations', {
         signal: AbortSignal.timeout(requestTimeoutMs),
       }).catch((error: unknown) => {
-        throw error instanceof ServiceUnreachable ? error : new ServiceUnreachable(error);
+        throw error instanceof ServiceUnreachable || error instanceof TokenProblem
+          ? error
+          : new ServiceUnreachable(error);
       });
       if (!response.ok) throw new ServiceUnreachable(`HTTP ${response.status}`);
       const { conversations } = (await response.json()) as ConversationsResponse;
@@ -114,7 +182,7 @@ export function createClient({ port, fetch }: { port: number; fetch?: Fetch }) {
 
     /**
      * 发一条消息：POST /api/chat。signal 中止时断开请求（服务把断开当作中止）。连不上抛
-     * ServiceUnreachable；signal 已中止时照样抛出中止的错误
+     * ServiceUnreachable，令牌的问题抛 TokenProblem；signal 已中止时照样抛出中止的错误
      */
     async chat(body: ChatRequest, signal?: AbortSignal): Promise<Sent> {
       const response = await request('/api/chat', {

@@ -17,6 +17,8 @@ import {
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
+import { newToken } from './auth/cli-token.js';
+import { createAuth, type AuthEvent } from './auth/service.js';
 import { createAvatars } from './avatars.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
@@ -100,7 +102,8 @@ import type {
   StartupItem,
 } from './types.js';
 import { createViews } from './views.js';
-import { openWebState } from './web-state.js';
+import type { PublicUrl } from './public-url.js';
+import { lastSeqs, openWebState } from './web-state.js';
 
 // 测试用：把服务的网页部分（存储包一层、已读、数据、事件、接口）装起来，不起端口
 
@@ -148,6 +151,17 @@ export function testStorage(): Storage {
 /** 没有进行中的回复的现场 */
 export const emptyLive: LiveSnapshot = { seq: 0, replies: [] };
 
+/**
+ * 登录（ADR-0034），给直接用 createApp 的测试：内存里的 web.db、现生成的 CLI 令牌。headers 是带着这个令牌的
+ * Authorization
+ */
+export async function testAuth(logger: Logger) {
+  const webState = await openWebState(':memory:', async () => []);
+  const cliToken = newToken();
+  const auth = createAuth({ store: webState.auth, cliToken, logger });
+  return { auth, cliToken, webState, headers: { authorization: `Bearer ${cliToken}` } };
+}
+
 /** 空的数据（内存存储里没有会话），给只测页面、访问控制、SSE 连接的测试用 */
 export function emptyViews() {
   return createViews({
@@ -175,7 +189,7 @@ export function emptyViews() {
  * 任务工具还能建、改监听任务，最后多试跑监听、查动态两个工具。memoryTools 时记忆的三个工具接在最后（照
  * 服务的次序）；记忆的服务和记忆的接口总是有（经包过的存储），返回的 memories 就是它，它的「现在」取 clock
  * （没给时取 now）。定时器不自己开始（测试里调
- * tasks.start()）。request 默认带上本机的 Host。
+ * tasks.start()）。request 默认带上本机的 Host 和这次的 CLI 令牌（ADR-0034），bare 只带 Host。
  * plugins（ADR-0023，要同时给 settings）：照服务的接法由工具箱装上插件的服务和工具（服务层在这里建，凭据记进
  * 要抹掉的秘密），保存前一个服务的凭据一起检查，改了插件的项以后重新算安装情况；这时工具清单全由工具箱给
  * （tools、taskTools、memoryTools、monitors 不再用），每次回复经设置来源取此刻的清单和开关关着的工具。
@@ -211,6 +225,8 @@ export async function testService({
   commands,
   extensions,
   captions = false,
+  webDbPath = ':memory:',
+  auth: authOptions = {},
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -281,6 +297,18 @@ export async function testService({
    * 用到时才取，取到 undefined 时什么都不做
    */
   extensions?: () => HostExtensions | undefined;
+  /** web.db 的路径；默认在内存里（要另开一个连接模拟别的进程时给临时文件） */
+  webDbPath?: string;
+  /**
+   * 登录（ADR-0034）：公网地址、登录的「现在」（测试里用假时钟）、SSE 重查的间隔、登录通知的口子。request 默认带着
+   * 这次的 CLI 令牌，bare 什么凭证都不带
+   */
+  auth?: {
+    publicUrl?: PublicUrl;
+    now?: () => Date;
+    recheckMs?: number;
+    notify?: (event: AuthEvent) => void;
+  };
   /** 插件（见上）：testPlugins 的结果、启动时的环境变量、服务层用的 feeds.db 和请求器、服务层的「现在」 */
   plugins?: {
     prepared: TestPlugins;
@@ -324,11 +352,7 @@ export async function testService({
   };
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
   const imageDeps: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
-  const webState = await openWebState(':memory:', async () =>
-    (await storage.overviews({ textChars: 0 })).flatMap((overview) =>
-      overview.last ? [[overview.id, overview.last.seq] as const] : [],
-    ),
-  );
+  const webState = await openWebState(webDbPath, () => lastSeqs(storage));
   let tasks: TaskService | undefined;
   // 记忆的服务要等包过一层的存储建好才有，工具执行时才取（同 main.ts）
   const memory: { service?: MemoryService } = {};
@@ -651,8 +675,20 @@ export async function testService({
       logger,
     });
   }
+  // 登录（ADR-0034）：照服务的接法，CLI 令牌是现生成的
+  const cliToken = newToken();
+  const auth = createAuth({
+    store: webState.auth,
+    cliToken,
+    logger,
+    ...(authOptions.now ? { now: authOptions.now } : {}),
+    ...(authOptions.recheckMs !== undefined ? { recheckMs: authOptions.recheckMs } : {}),
+    ...(authOptions.notify ? { notify: authOptions.notify } : {}),
+  });
   const app = createApp({
     port: testPort,
+    ...(authOptions.publicUrl ? { publicUrl: authOptions.publicUrl } : {}),
+    auth,
     dist,
     events,
     views,
@@ -752,7 +788,12 @@ export async function testService({
     chatHeartbeat: heartbeat,
   });
   const request = (path: string, init: RequestInit = {}) =>
-    app.request(path, { ...init, headers: { host: testHost, ...init.headers } });
+    app.request(path, {
+      ...init,
+      headers: { host: testHost, authorization: `Bearer ${cliToken}`, ...init.headers },
+    });
+  const bare = (path: string, init: RequestInit = {}, env?: unknown) =>
+    app.request(path, { ...init, headers: { host: testHost, ...init.headers } }, env);
   return {
     app,
     events,
@@ -779,7 +820,14 @@ export async function testService({
     /** 给了 plugins 时工具箱启动时打到 stderr 的话 */
     reports,
     entries,
+    /** 发一个请求：带上本机的 Host 和这次的 CLI 令牌 */
     request,
+    /** 发一个请求：只带本机的 Host，不带凭证（测登录）；env 给 app.request 的第三个参数（模拟对端的地址） */
+    bare,
+    /** 这次的 CLI 令牌 */
+    cliToken,
+    /** 登录的那一套 */
+    auth,
     /** 要抹掉的秘密（和服务里一样只有一份） */
     secrets: secretSet,
     /** 给了 settings.requestLog 时的请求记录（测试结束时关掉） */

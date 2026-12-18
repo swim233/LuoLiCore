@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { Storage } from '../core/index.js';
+import { createAuthStore, type AuthStore } from './auth/store.js';
 
 // 网页面板自己的状态，存在服务自己的 SQLite 文件（默认 data/web.db，LUOLI_WEB_DB）里，不进核心的表
 // （ADR-0009）。第 i 项把版本 i 的库升到 i + 1
@@ -28,6 +30,23 @@ CREATE TABLE avatars (
   failed     INTEGER NOT NULL,  -- 最近一次取失败了：1；失败时 file 留着以前的
   PRIMARY KEY (platform, subject_id)
 );
+`,
+  // 登录（ADR-0034）：密码只有一行；登录的令牌只存哈希
+  `
+CREATE TABLE password (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  hash       TEXT NOT NULL,     -- scrypt 的哈希，带参数（见 auth/password.ts）
+  updated_at TEXT NOT NULL      -- 最近一次设、改的时间（ISO）
+);
+CREATE TABLE logins (
+  token_hash TEXT PRIMARY KEY,  -- 登录令牌（cookie 的值）的 SHA-256，十六进制
+  method     TEXT NOT NULL,     -- 登录的方式：password
+  created_at TEXT NOT NULL,     -- 登录的时间（ISO）
+  used_at    TEXT NOT NULL,     -- 最近一次使用（ISO，最多每小时写一次）；30 天没用就过期
+  ip         TEXT NOT NULL,     -- 登录时的来源 IP
+  user_agent TEXT NOT NULL      -- 登录时的 User-Agent（截短）
+);
+CREATE INDEX logins_used_at ON logins (used_at);
 `,
 ];
 
@@ -66,8 +85,21 @@ export type WebState = {
   avatars(): AvatarRecord[];
   /** 记下一个对象的头像（已有的整行覆盖） */
   putAvatar(record: AvatarRecord): void;
+  /** 登录用的密码和登录（ADR-0034） */
+  auth: AuthStore;
   close(): void;
 };
+
+/**
+ * 第一次建 web.db 时的已读位置：现有会话各自最后一条消息的序号（没有消息的会话不算）。核心服务和 pnpm passwd 共用
+ */
+export async function lastSeqs(
+  storage: Pick<Storage, 'overviews'>,
+): Promise<Array<readonly [string, number]>> {
+  return (await storage.overviews({ textChars: 0 })).flatMap((overview) =>
+    overview.last ? [[overview.id, overview.last.seq] as const] : [],
+  );
+}
 
 /**
  * 打开（不存在时新建）网页面板的状态库。目录须已存在。
@@ -155,6 +187,7 @@ export async function openWebState(
     putAvatar({ platform, id, kind, file, key, checkedAt, failed }) {
       writeAvatar.run(platform, id, kind, file ?? null, key ?? null, checkedAt, failed ? 1 : 0);
     },
+    auth: createAuthStore(db),
     close() {
       if (db.isOpen) db.close();
     },
