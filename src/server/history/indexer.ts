@@ -12,6 +12,7 @@ import {
   type HistoryReader,
   type SearchDb,
 } from './search-db.js';
+import { createSemanticSearch, type SemanticSearch, type SemanticTiming } from './semantic.js';
 import { createVectorWorker, type VectorStatus, type VectorTiming } from './vectors.js';
 
 // 检索历史消息的索引（search.db）怎么跟着核心的消息走：
@@ -37,6 +38,8 @@ export type HistoryIndex = {
   count(conversationId?: string): number;
   /** 检索历史消息的两个工具读检索表用的；关了以后为 undefined */
   reader(): HistoryReader | undefined;
+  /** 检索的语义这一路（search_history 用）：算查询的向量、和这个会话的片段比 */
+  semantic: SemanticSearch;
   /** 语义检索的向量：设置改了、测试连接成功时叫它重来；面板要的状态；测试里等它做完 */
   vectors: {
     configChanged(): void;
@@ -96,6 +99,7 @@ export type EmbeddingOptions = {
   embed?: Embed;
   redact?: (text: string) => string;
   timing?: VectorTiming;
+  semanticTiming?: SemanticTiming;
 };
 
 /** 在打开了的 search.db 上建索引：同步与对账（见文件开头），语义检索的向量（不给 embedding 时未启用） */
@@ -111,14 +115,23 @@ export function createHistoryIndex({
   embedding?: EmbeddingOptions;
 }): HistoryIndex {
   let closed = false;
+  const config = embedding?.config ?? (() => undefined);
+  const embed = embedding?.embed ?? createEmbed();
   const vectors = createVectorWorker({
     db,
     storage,
     logger,
-    config: embedding?.config ?? (() => undefined),
-    embed: embedding?.embed ?? createEmbed(),
+    config,
+    embed,
     ...(embedding?.redact ? { redact: embedding.redact } : {}),
     ...(embedding?.timing ? { timing: embedding.timing } : {}),
+  });
+  const semantic = createSemanticSearch({
+    db,
+    config,
+    embed,
+    ...(embedding?.redact ? { redact: embedding.redact } : {}),
+    ...(embedding?.semanticTiming ? { timing: embedding.semanticTiming } : {}),
   });
   let queue: Promise<void> = Promise.resolve();
   // 通知的计数：对账期间每条消息、每个会话最后一次收到通知时的计数
@@ -356,6 +369,7 @@ export function createHistoryIndex({
       return closed ? 0 : db.indexed(conversationId);
     },
     reader: () => (closed ? undefined : db),
+    semantic,
     vectors: {
       configChanged: () => vectors.configChanged(),
       retryNow: () => vectors.retryNow(),
@@ -367,6 +381,7 @@ export function createHistoryIndex({
       if (closed) return;
       closed = true;
       vectors.close();
+      semantic.clear();
       db.close();
     },
   };
