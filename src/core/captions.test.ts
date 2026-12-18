@@ -148,11 +148,11 @@ function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
 
 /**
  * 装一套：内存的存储和文件存储、写描述的队列（模型是 model，开关 enabled 能拨，不重试）、会话由 conversation()
- * 新建（回复用另一个模型）。timeoutMs 给了时是写描述的时限
+ * 新建（回复用另一个模型）。timeoutMs 给了时是写描述的时限，onSettled 给了时接在队列上
  */
 function setup(
   model: MockLanguageModelV4 = captionModel(),
-  { timeoutMs }: { timeoutMs?: number } = {},
+  { timeoutMs, onSettled }: { timeoutMs?: number; onSettled?: (url: string) => void } = {},
 ) {
   const storage: Storage = createMemoryStorage();
   const fileStore: FileStore = createMemoryFileStore();
@@ -166,6 +166,7 @@ function setup(
     settings,
     logger,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(onSettled ? { onSettled } : {}),
   });
   cleanups.push(() => captioner.close());
 
@@ -922,5 +923,116 @@ describe('记账', () => {
       'aborted',
     ]);
     expect(t.captioner.request([{ url: urls[0]!, kind: 'image' }], { store })).toBe(0);
+  });
+});
+
+describe('离开队列时通知（onSettled）', () => {
+  it('每张图离开队列时通知一次，带着地址：写好、失败、读不了，开关关了没写、读不到文件、存着的已经写好没写的都算；通知时已经不算排着', async () => {
+    const photo = png(40);
+    const rejected = png(41);
+    const done = png(42);
+    const open = gate();
+    const model = captionModel(async (call) => {
+      const sent = imageIn(call);
+      if (sent === base64(photo)) return httpError(500);
+      if (sent === base64(rejected)) return httpError(400);
+      await open.wait();
+      return answer('一只猫');
+    });
+    const settled: Array<{ url: string; queued: boolean | undefined }> = [];
+    const t = setup(model, {
+      onSettled: (url) => {
+        // 通知是同步的：此刻看队列
+        void t.captioner
+          .lookup([url])
+          .then((found) => settled.push({ url, queued: found.get(url)?.queued }));
+      },
+    });
+    const { id, store, conversation } = await t.conversation();
+    const want = async (file: NewFile) => {
+      const message = await conversation.append({ author: alice, files: [file] });
+      const [url] = urlsOf(message);
+      await t.captioner.wait([url!]);
+      return url!;
+    };
+
+    const failedUrl = await want(photo);
+    const rejectedUrl = await want(rejected);
+    open.open();
+    const doneUrl = await want(done);
+    // 写好了的又发了一次：排进去，开始写时看到存着的，不写就离开
+    await want(done);
+    // 文件存储里读不到
+    const elsewhere = await createMemoryFileStore().save(png(43));
+    t.captioner.request([{ url: elsewhere, kind: 'image' }], { conversationId: id, store });
+    await t.captioner.wait([elsewhere]);
+    await until(() => settled.length === 5);
+    expect(settled).toEqual([
+      { url: failedUrl, queued: false },
+      { url: rejectedUrl, queued: false },
+      { url: doneUrl, queued: false },
+      { url: doneUrl, queued: false },
+      { url: elsewhere, queued: false },
+    ]);
+    expect(model.doStreamCalls).toHaveLength(4);
+
+    // 排着的时候开关关了：不写，离开时照样通知
+    const blocked = gate();
+    const slow = captionModel(async () => {
+      await blocked.wait();
+      return answer('慢');
+    });
+    const urls: string[] = [];
+    const s = setup(slow, { onSettled: (url) => urls.push(url) });
+    const c = await s.conversation();
+    const queued = [png(44), png(45), png(46)];
+    const sent: string[] = [];
+    for (const file of queued) {
+      sent.push(...urlsOf(await c.conversation.append({ author: alice, files: [file] })));
+    }
+    await until(() => slow.doStreamCalls.length === 2);
+    s.switches.enabled = false;
+    blocked.open();
+    await s.captioner.wait(sent);
+    expect(urls.sort()).toEqual([...sent].sort());
+    expect(slow.doStreamCalls).toHaveLength(2);
+    expect(await s.captionOf(sent[2]!)).toBeUndefined();
+  });
+
+  it('通知出错只记一行 error，描述照常存下；关闭时丢掉的、被中止的不通知', async () => {
+    const t = setup(captionModel(), {
+      onSettled: () => {
+        throw new Error('面板那边坏了');
+      },
+    });
+    const { id, conversation } = await t.conversation();
+    const message = await conversation.append({ author: alice, files: [png(47)] });
+    const [url] = urlsOf(message);
+    await t.captioner.wait([url!]);
+    expect(await t.captionOf(url!)).toMatchObject({ status: 'done', text: '一张测试图' });
+    expect(t.logs('caption.notify_failed')).toEqual([
+      {
+        level: 'error',
+        msg: 'caption.notify_failed',
+        fields: {
+          conversationId: id,
+          image: contentHashOf(url!)!.slice(0, 8),
+          error: { type: 'Error', message: '面板那边坏了', cause: undefined },
+        },
+      },
+    ]);
+
+    const model = captionModel((call) => hanging(call));
+    const urls: string[] = [];
+    const s = setup(model, { onSettled: (settled) => urls.push(settled) });
+    const c = await s.conversation();
+    const files = [await s.save(png(48)), await s.save(png(49)), await s.save(png(50))];
+    s.captioner.request(
+      files.map((file) => ({ url: file, kind: 'image' as const })),
+      { conversationId: c.id, store: c.store },
+    );
+    await until(() => model.doStreamCalls.length === 2);
+    await s.captioner.close();
+    expect(urls).toEqual([]);
   });
 });

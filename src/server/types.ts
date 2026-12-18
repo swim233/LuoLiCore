@@ -1465,6 +1465,61 @@ export type AvatarsResponse = { avatars: Record<string, Record<string, string>> 
 /** SSE 的 avatar 事件：一个对象显示的头像变了。有 src 是新的地址（有了、换了），没有 src 是没了 */
 export type AvatarEvent = { platform: string; id: string; src?: string };
 
+// ─── 点开看详情：图片的详情、人和群的资料 ─────────────────────────────────
+
+/**
+ * GET /api/images/:name：看图层要的一张图的详情。:name 同 GET /api/files/:name（`luoli-file:` 后面的那一段）；
+ * 名字不是文件存储的格式 400，文件不存在 404，都是 ErrorResponse
+ */
+export type ImageDetail = {
+  /** 文件大小（字节） */
+  bytes: number;
+  /** 宽高（像素），读不出时没有 */
+  width?: number;
+  height?: number;
+  /** 描述；没有这一项是此刻没有描述（不在写描述的范围里的、失败过还不到 3 次而此刻没在排的），看图层不出描述那一块 */
+  description?: ImageDescription;
+};
+
+/** 一张图的描述：写好了有原文；还排着或正在写时是 pending（面板写「描述生成中」）；写不出是 failed（「无法生成描述」） */
+export type ImageDescription =
+  { state: 'done'; text: string } | { state: 'pending' } | { state: 'failed' };
+
+/**
+ * SSE 的 image-description 事件：一张图离开了写描述的队列，description 是它此刻的样子（同 ImageDetail 的 description）：
+ * 写好了、写不出时有；没有这一项是此刻没有描述（失败了还不到 3 次、排着时开关关了、读不到文件等），看图层收起描述
+ * 那一块。name 同 ImageDetail 的 :name
+ */
+export type ImageDescriptionEvent = { name: string; description?: ImageDescription };
+
+/**
+ * 人的资料卡。GET /api/conversations/:id/people/:personId（personId 是平台里的 id，同消息里发言人的 id）；
+ * GET /api/conversations/:id/people?username=xiaoming 按用户名找（带不带 @ 都认、不分大小写，在和 :id 同一个平台的
+ * 会话里找，取最近一次用这个用户名发过言的人；返回里的 here 仍是 :id 这个会话里的）。找不到 404（ErrorResponse）。
+ * 按 id 取时这个人在同一个平台的哪条消息里都没有：404；只有一个例外，:id 是私聊、personId 就是对方（这段私聊在平台里
+ * 的编号）时给一张卡：name 取这个会话存着的标题（Telegram 存的是「与 {显示名} 的私聊」），没有 username，here.messages 为 0
+ */
+export type PersonCard = {
+  /** 平台里的 id */
+  id: string;
+  /** 最近一次发言时的显示名 */
+  name: string;
+  /** 最近一次发言时的用户名（带 @，同消息里存的）；没有时不给 */
+  username?: string;
+  /** 在这个会话里：消息条数、首次和最近发言（ISO）；没说过话时 messages 为 0、没有两个时间 */
+  here: { messages: number; firstAt?: string; lastAt?: string };
+};
+
+/** 群的资料卡：GET /api/conversations/:id/card（只有群，别的种类 404） */
+export type GroupCard = {
+  /** 这个群里的消息条数 */
+  messages: number;
+  /** 说过话的人数（按发言人的 id） */
+  speakers: number;
+  /** 最早一条消息的时间（ISO）；一条都没有时不给 */
+  firstAt?: string;
+};
+
 // ─── SSE ────────────────────────────────────────────────────────────────
 
 /** SSE 的 message 事件 */
@@ -1519,6 +1574,11 @@ export type ServerEvents = {
    * 另推那个会话的 conversation 事件
    */
   avatar: AvatarEvent;
+  /**
+   * 一张图离开了写描述的队列（写好了、写不出，或没有结果就离开了）：它此刻的描述，没有时不带；看图层开着这张图时当场
+   * 换上。hello 不带，看图层打开时取的 ImageDetail 里有当时的状态
+   */
+  'image-description': ImageDescriptionEvent;
 };
 
 /**

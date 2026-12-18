@@ -485,6 +485,8 @@ export async function testService({
     summarize,
     monitorView: (task) => tasks?.monitorView(task),
     avatars,
+    // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
+    captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
   });
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
   const lastReply = await storage.lastReply();
@@ -588,6 +590,7 @@ export async function testService({
           ? captionSource(settings.current, models ?? (() => fixed!), uploadsOf)
           : () => ({ enabled: true, model: fixed!, maxRetries }),
         logger,
+        onSettled: (url) => relay.onDescription(url),
       });
       const backfill = (reason: 'startup' | 'switch') =>
         backfillCaptions({ storage: observed, captioner: captioner!, logger, reason });

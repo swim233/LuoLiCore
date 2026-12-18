@@ -208,6 +208,19 @@ export type RecentReply = {
   endedAt: string;
 };
 
+/**
+ * 一个发言人在一个会话里发的消息：条数，最早和最晚一条的时间（ISO；没有消息时不给）。
+ * 下面几个查发言人的方法里，人发的消息 = 有发言人 id 的用户消息：这个口径靠的是事件不带发言人（核心写事件时只有事件和
+ * 时间），助手的回复也没有，所以不另看是不是事件
+ */
+export type SpeakerActivity = { messages: number; firstAt?: string; lastAt?: string };
+
+/**
+ * 在一个平台的全部会话里找一个发言人：按 Author.id，或按用户名（不分大小写，开头的 @ 不算，同 Author.username
+ * 的写法；只找带 id 的发言人）
+ */
+export type SpeakerQuery = { id: string } | { username: string };
+
 /** 一个会话的消息与段的存取。消息按序号排列；序号由存储分配，可以先预留再写入 */
 export type ConversationStore = {
   /** 按序号升序返回区间内的整条消息 */
@@ -216,6 +229,15 @@ export type ConversationStore = {
   entries(range?: SeqRange): Promise<Array<{ seq: number; message: Message }>>;
   /** 序号最大的那条消息的序号与时间；没有消息时为 undefined */
   last(): Promise<{ seq: number; createdAt: string } | undefined>;
+  /** 序号最小的那条消息的序号与时间；没有消息时为 undefined */
+  first(): Promise<{ seq: number; createdAt: string } | undefined>;
+  /**
+   * 这个会话里一个发言人（按 Author.id）发的消息：条数、最早和最晚一条的时间。只算人发的（见 SpeakerActivity）；
+   * 一条都没有时条数为 0、没有两个时间
+   */
+  speakerActivity(authorId: string): Promise<SpeakerActivity>;
+  /** 这个会话里说过话的人数：人发的消息（见 SpeakerActivity）按 Author.id 去重 */
+  speakerCount(): Promise<number>;
   /** 写入一条消息：不给 seq 时取下一个序号，给了 seq 时用之前预留的序号 */
   add(message: Message, seq?: number): Promise<void>;
   /** 按 id 读一条消息；没有时为 undefined */
@@ -554,6 +576,12 @@ export type Storage = {
   ): Promise<ConversationInfo | undefined>;
   /** 某平台的全部会话，按创建先后 */
   listConversations(platform: string): Promise<ConversationInfo[]>;
+  /**
+   * 某平台的全部会话里，符合条件的发言人最近一条人发的消息（见 SpeakerActivity）上存的发言人（id、显示名、用户名照
+   * 那一条）。最近按写入的先后（消息按到达的先后写入，和消息的时间一致；这样找到就能停，不用看遍）；没有时为
+   * undefined。读出的是副本
+   */
+  latestSpeaker(platform: string, query: SpeakerQuery): Promise<Author | undefined>;
   /** 改会话标题；已有的段保留各自开始时的快照，新段用新标题 */
   updateTitle(id: string, title: string | undefined): Promise<void>;
   /**

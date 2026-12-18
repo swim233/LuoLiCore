@@ -187,6 +187,8 @@ export type {
   Segment,
   SegmentReason,
   SeqRange,
+  SpeakerActivity,
+  SpeakerQuery,
   Storage,
   StorageOptions,
   StoredConversation,

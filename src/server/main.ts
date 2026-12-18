@@ -626,6 +626,8 @@ const views =
     // 监听任务的描述、检查的状态（任务服务建好以后才用到）
     monitorView: (task) => taskService.monitorView(task),
     ...(avatars ? { avatars } : {}),
+    // 看图层的描述：描述的队列在下面建好，用到时才取
+    captions: { lookup: (urls) => captioner.lookup(urls) },
   });
 const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
 panel.relay = relay;
@@ -649,6 +651,8 @@ const captioner = createCaptioner({
   prompts,
   settings: captionSource(settings, modelOf, uploadsOf),
   logger,
+  // 一张图离开了队列（写好、写不出，或没有结果）：推它此刻的描述给面板（看图层开着时当场换上）
+  onSettled: (url) => relay?.onDescription(url),
 });
 const backfill = (reason: 'startup' | 'switch') =>
   backfillCaptions({ storage: observed, captioner, logger, reason });

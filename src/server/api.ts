@@ -21,7 +21,10 @@ import type {
   ConversationRow,
   ConversationsResponse,
   ErrorResponse,
+  GroupCard,
+  ImageDetail,
   MessagesResponse,
+  PersonCard,
   PromptItem,
   PromptSaveError,
   PromptsResponse,
@@ -175,6 +178,11 @@ function eventStream(events: ReadableStream<CommandEvent>): ReadableStream<Uint8
  * - GET  /avatars                              AvatarsResponse
  * - GET  /tasks                                TasksResponse
  * - GET  /files/:name?download=                文件存储里的文件本身（各种类型；见下面路由前的说明）
+ * - GET  /images/:name                         ImageDetail（看图层：大小、宽高、描述）；不是图片、文件不存在 404
+ * - GET  /conversations/:id/people/:personId   PersonCard（人的资料卡，按平台里的 id）
+ * - GET  /conversations/:id/people?username=   PersonCard（按用户名找人，带不带 @ 都认、不分大小写）
+ * - GET  /conversations/:id/card               GroupCard（群的资料卡；不是群 404）
+ * 资料卡在和这个会话同一个平台的会话里找人，找不到 404（见 views.ts 的 personCard）。
  * 参数不对返回 400，会话不存在返回 404，都是 ErrorResponse
  */
 export function apiRoutes({ views, events }: { views: Views; events: Events }) {
@@ -192,7 +200,19 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
       .refine((name) => fileTypeOfUrl(fileScheme + name) !== undefined, '不是文件存储的文件名'),
   });
 
+  // 人的资料卡：平台里的 id；按用户名找时的用户名（英文字母、数字、下划线，开头可以带一个 @）
+  const person = conversationId.extend({ personId: z.string().min(1).max(100) });
+  const usernameQuery = z.object({
+    username: z.string().regex(/^@?[A-Za-z0-9_]{1,64}$/, '不是用户名'),
+  });
+
   const notFound = (c: Context) => c.json<ErrorResponse>({ error: '没有这个会话' }, 404);
+  const cardOf = (c: Context, result: Awaited<ReturnType<Views['personCard']>>) =>
+    'card' in result
+      ? c.json<PersonCard>(result.card)
+      : result.missing === 'conversation'
+        ? notFound(c)
+        : c.json<ErrorResponse>({ error: '没有这个人' }, 404);
 
   return new Hono()
     .get('/conversations', async (c) =>
@@ -227,7 +247,33 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
     .get('/tasks', async (c) => c.json<TasksResponse>({ tasks: await views.tasks() }))
     .get('/files/:name', zValidator('param', fileName, invalid), (c) =>
       serveFile(c, views, c.req.valid('param').name),
-    );
+    )
+    .get('/images/:name', zValidator('param', fileName, invalid), async (c) => {
+      const detail = await views.imageDetail(c.req.valid('param').name);
+      return detail
+        ? c.json<ImageDetail>(detail)
+        : c.json<ErrorResponse>({ error: '没有这张图片' }, 404);
+    })
+    .get(
+      '/conversations/:id/people',
+      zValidator('param', conversationId, invalid),
+      zValidator('query', usernameQuery, invalid),
+      async (c) =>
+        cardOf(
+          c,
+          await views.personCard(c.req.valid('param').id, {
+            username: c.req.valid('query').username,
+          }),
+        ),
+    )
+    .get('/conversations/:id/people/:personId', zValidator('param', person, invalid), async (c) => {
+      const { id, personId } = c.req.valid('param');
+      return cardOf(c, await views.personCard(id, { id: personId }));
+    })
+    .get('/conversations/:id/card', zValidator('param', conversationId, invalid), async (c) => {
+      const card = await views.groupCard(c.req.valid('param').id);
+      return card ? c.json<GroupCard>(card) : c.json<ErrorResponse>({ error: '没有这个群' }, 404);
+    });
 }
 
 /**
