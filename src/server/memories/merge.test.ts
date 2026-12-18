@@ -131,8 +131,8 @@ describe('merge_memories：不合格的', () => {
     ],
     [
       '更新后的内容超过 200 字',
-      { digest: '往事', update: [{ ref: 'b00001', content: '字'.repeat(201) }] },
-      '记忆 #b00001 的内容超过 200 字（当前 201 字），请缩短',
+      { digest: '往事', update: [{ ref: 'b00003', content: '字'.repeat(201) }] },
+      '记忆 #b00003 的内容超过 200 字（当前 201 字），请缩短',
     ],
     [
       '更新后的内容为空',
@@ -141,19 +141,27 @@ describe('merge_memories：不合格的', () => {
     ],
     [
       '更新后的内容和别的普通记忆相同',
-      { digest: '往事', update: [{ ref: 'b00001', content: '回答尽量简短' }] },
-      '记忆 #b00001 与 #b00003 内容相同',
+      {
+        digest: '往事',
+        update: [{ ref: 'b00003', content: 'Alice（uid 1）喜欢猫；2026-11-21（周六）去了杭州' }],
+      },
+      '记忆 #b00003 与 #b00001 内容相同',
     ],
     [
       '两条更新后的内容相同',
       {
         digest: '往事',
         update: [
-          { ref: 'b00001', content: 'Alice（uid 1）喜欢猫' },
-          { ref: 'b00002', content: 'Alice（uid 1）喜欢猫' },
+          { ref: 'b00001', content: 'Alice（uid 1）和 Bob（uid 2）都喜欢猫' },
+          { ref: 'b00002', content: 'Alice（uid 1）和 Bob（uid 2）都喜欢猫' },
         ],
       },
       '记忆 #b00001 与 #b00002 内容相同',
+    ],
+    [
+      '更新后丢了原来写着的 uid（删事件片段时把开头的名字一起删了）',
+      { digest: '往事', update: [{ ref: 'b00001', content: '喜欢猫' }] },
+      '记忆 #b00001 更新后缺少 uid 1，须照原文保留',
     ],
     [
       '往事、更新后的内容里日期和星期对不上',
@@ -172,7 +180,7 @@ describe('merge_memories：不合格的', () => {
     expect(await s.state()).toEqual(before);
   });
 
-  it('几种同时不合格：全部列出（编号、同时更新和删除、各条内容、内容相同、日期），什么都没写', async () => {
+  it('几种同时不合格：全部列出（编号、同时更新和删除、各条内容和 uid、内容相同、日期），什么都没写', async () => {
     const s = await serviceSetup();
     const before = await s.state();
     const submit = await s.merge();
@@ -181,7 +189,7 @@ describe('merge_memories：不合格的', () => {
       digest: '2026-12-12（周日）开了读书会',
       update: [
         { ref: 'b00001', content: '' },
-        // 和 b00001 此刻的内容相同（b00001 的更新不合格，照此刻的算）
+        // 和 b00001 此刻的内容相同（b00001 的更新不合格，照此刻的算），也丢了自己的 uid 2
         { ref: 'b00002', content: 'Alice（uid 1）喜欢猫；2026-11-21（周六）去了杭州' },
         { ref: 'nope', content: '一' },
         { ref: 'b00003', content: '三' },
@@ -195,6 +203,7 @@ describe('merge_memories：不合格的', () => {
         '- 此会话没有记忆 nope、#a00009',
         '- 记忆 #b00003 不能同时更新和删除',
         '- 记忆 #b00001 的内容为空；须删除时填写在 delete 中',
+        '- 记忆 #b00002 更新后缺少 uid 2，须照原文保留',
         '- 记忆 #b00002 与 #b00001 内容相同',
         '- 内容中的日期与星期不一致：2026-12-12 是周六，不是周日，请核对后重新填写',
       ].join('\n'),
@@ -213,10 +222,58 @@ describe('merge_memories：不合格的', () => {
     expect(
       await submit({
         digest: '往事',
-        update: [{ ref: 'b00001', content: '回答尽量简短' }],
-        delete: ['b00003'],
+        update: [{ ref: 'b00003', content: 'Bob（uid 2）问过显卡的价格' }],
+        delete: ['b00002'],
       }),
     ).toBe('已合并：往事已更新，更新 1 条、删除 1 条记忆。');
+  });
+
+  it('uid 的认法：只查原来的第一个 uid（这条讲的那个人）；「uid」后面跟数字，大小写、冒号、空白都认，前面紧挨着英文字母的不算', async () => {
+    const s = await serviceSetup();
+    const add = (content: string) =>
+      s.storage.addMemory({
+        conversationId: s.conversationId,
+        content,
+        by: 'assistant',
+        at: '2026-11-20T03:00:00.000Z',
+      });
+    const carol = await add('Carol（UID：3，@carol）和 Dave（uid 4）一起买了礼物');
+    // fluid 5 不是 uid，第一个 uid 是 6
+    const erin = await add('fluid 5 号是 Erin（uid 6）的');
+    const before = await s.state();
+    const submit = await s.merge();
+    const update = (ref: string, content: string) =>
+      submit({ digest: '往事', update: [{ ref, content }] });
+
+    expect(await update(carol.ref, 'Carol 和 Dave（uid 4）')).toEqual({
+      error: `${head}\n- 记忆 #${carol.ref} 更新后缺少 uid 3，须照原文保留`,
+    });
+    expect(await update(erin.ref, 'fluid 5 号')).toEqual({
+      error: `${head}\n- 记忆 #${erin.ref} 更新后缺少 uid 6，须照原文保留`,
+    });
+    expect(await s.state()).toEqual(before);
+    // 写法换了也算还在；后面 Dave 的 uid 删了不报
+    expect(await update(carol.ref, 'Carol（uid3）买了礼物')).toBe(
+      '已合并：往事已更新，更新 1 条记忆。',
+    );
+  });
+
+  it('后面别人的 uid 随事件片段删了不报', async () => {
+    const s = await serviceSetup();
+    const alice = await s.storage.addMemory({
+      conversationId: s.conversationId,
+      content: 'Alice（uid 1）：喜欢猫；2026-11-21（周六）和 Bob（uid 2）去了杭州',
+      by: 'assistant',
+      at: '2026-11-20T03:00:00.000Z',
+    });
+    const submit = await s.merge();
+
+    expect(
+      await submit({
+        digest: '11-21 Alice 和 Bob 去了杭州。',
+        update: [{ ref: alice.ref, content: 'Alice（uid 1）：喜欢猫' }],
+      }),
+    ).toBe('已合并：往事已更新，更新 1 条记忆。');
   });
 });
 
@@ -342,24 +399,30 @@ describe('merge_memories：写入', () => {
   it('同一次合并里再交（先后、同时）：照前一次写完的样子核对，不算冲突', async () => {
     const s = await serviceSetup();
     const submit = await s.merge();
-    expect(await submit({ digest: '往事', update: [{ ref: 'b00001', content: '一' }] })).toBe(
-      '已合并：往事已更新，更新 1 条记忆。',
-    );
-    expect(await submit({ digest: '往事又改', update: [{ ref: 'b00001', content: '一改' }] })).toBe(
-      '已合并：往事已更新，更新 1 条记忆。',
-    );
+    expect(
+      await submit({ digest: '往事', update: [{ ref: 'b00001', content: 'Alice（uid 1）一' }] }),
+    ).toBe('已合并：往事已更新，更新 1 条记忆。');
+    expect(
+      await submit({
+        digest: '往事又改',
+        update: [{ ref: 'b00001', content: 'Alice（uid 1）一改' }],
+      }),
+    ).toBe('已合并：往事已更新，更新 1 条记忆。');
 
     // 同时交（同一步里的两次调用）：排成先后
     const again = await s.merge();
     expect(
       await Promise.all([
         again({ digest: '第三版', delete: ['b00002'] }),
-        again({ digest: '第四版', update: [{ ref: 'b00001', content: '一又改' }] }),
+        again({ digest: '第四版', update: [{ ref: 'b00001', content: 'Alice（uid 1）一又改' }] }),
       ]),
     ).toEqual(['已合并：往事已更新，删除 1 条记忆。', '已合并：往事已更新，更新 1 条记忆。']);
     const after = await s.state();
     expect(after.digest?.content).toBe('第四版');
-    expect(after.memories.map((memory) => memory.content)).toEqual(['一又改', '回答尽量简短']);
+    expect(after.memories.map((memory) => memory.content)).toEqual([
+      'Alice（uid 1）一又改',
+      '回答尽量简短',
+    ]);
     expect(s.entries.filter((entry) => entry.msg === 'memory.merge_conflict')).toEqual([]);
   });
 });
@@ -826,6 +889,28 @@ describe('立即合并', () => {
     expect(
       s.service.entries.find((entry) => entry.msg === 'memory_merge.end')?.fields,
     ).toMatchObject({ outcome: 'submitted', toolCalls: 2 });
+  });
+
+  it('交来的更新丢了 uid：工具报错、什么都没写，她照报错重交以后合并了', async () => {
+    const model = scripted(
+      submitCall({ digest: '往事', update: [{ ref: 'b00001', content: '喜欢猫' }] }),
+      submitCall({ digest: '往事', update: [{ ref: 'b00001', content: 'Alice（uid 1）喜欢猫' }] }),
+    );
+    const s = await apiSetup({ model });
+    await s.seed('Alice（uid 1）喜欢猫；2026-11-21（周六）去了杭州', '2026-11-20T02:00:00.000Z');
+    const events = await listen(s.service);
+
+    expect(await s.api.merge()).toEqual(started);
+    await events.ended();
+
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain(
+      '记忆 #b00001 更新后缺少 uid 1，须照原文保留',
+    );
+    expect(events.merges().at(-1)!.data).toMatchObject({ result: 'merged', updated: 1 });
+    expect((await s.api.get()).body.memories.map((memory) => memory.content)).toEqual([
+      'Alice（uid 1）喜欢猫',
+    ]);
   });
 
   it('不用合并：没有新增日期早于 14 天前的记忆时照样 202、推开始和结束（no-candidates），不发请求；她回了文字；交来的和现在一样', async () => {

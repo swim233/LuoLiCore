@@ -137,6 +137,7 @@ export type MergeInput = {
  * - missing：快照里没有这几条（认不出的编号也算；更新的在前，删除的在后，不重复）；
  * - both：同一条既要更新又要删除；
  * - empty、too-long：更新后的内容整理以后是空的、超过上限；
+ * - uid-missing：原来的内容里写着的第一个 uid（这条讲的那个人，见 uidsIn），更新后的内容里没有了；
  * - duplicate：更新后的内容和另一条（别的普通记忆此刻的内容、另一条更新后的内容）相同；
  * - date-mismatch：往事和更新后的内容里成对的日期和星期对不上的（全部，按往事、各条更新的先后）
  */
@@ -147,6 +148,7 @@ export type MergeProblem =
   | { code: 'both'; ref: string }
   | { code: 'empty'; ref: string }
   | { code: 'too-long'; ref: string; chars: number }
+  | { code: 'uid-missing'; ref: string; uid: string }
   | { code: 'duplicate'; ref: string; other: string }
   | { code: 'date-mismatch'; mismatches: DateMismatch[] };
 
@@ -214,6 +216,14 @@ const dayMs = 86_400_000;
  */
 export function backupsSince(now: Date): string {
   return new Date(now.getTime() - backupDays * dayMs + 1).toISOString();
+}
+
+/**
+ * 内容里写着的 uid（Telegram 的用户 id）：「uid」（大小写都认，前面不能紧挨着英文字母）后面跟数字，中间可以有空白和
+ * 一个冒号（半角、全角），如「uid 5568996608」「（uid 5278607717，@DogeNull）」「UID：123」。按出现的先后，不重复
+ */
+export function uidsIn(text: string): string[] {
+  return [...new Set([...text.matchAll(/(?<![A-Za-z])uid\s*[:：]?\s*(\d+)/gi)].map((m) => m[1]!))];
 }
 
 /**
@@ -644,7 +654,16 @@ export function createMemoryService({
             if (tidy.ok) tidied.set(ref, tidy.content);
             else if (tidy.problem.code === 'too-long') {
               problems.push({ code: 'too-long', ref: formatRef(ref), chars: tidy.problem.chars });
-            } else problems.push({ code: 'empty', ref: formatRef(ref) });
+            } else {
+              problems.push({ code: 'empty', ref: formatRef(ref) });
+              continue;
+            }
+            // 原来写着的第一个 uid（这条讲的那个人）更新后要还在：删事件片段时她曾把开头的「名字（uid …）：」一起删掉，
+            // 记忆就不知道是谁的了。后面别人的 uid 不查：事件片段里提到的人（「11-21 和 Bob（uid 2）去了杭州」）删了是对的
+            const [subject] = uidsIn(known.get(ref)!.content);
+            if (subject !== undefined && !uidsIn(text).includes(subject)) {
+              problems.push({ code: 'uid-missing', ref: formatRef(ref), uid: subject });
+            }
           }
           // 内容相同：和写完以后还在的别的记忆比（没更新的用此刻的内容，更新的用更新后的），每一对只报一次
           const after = current

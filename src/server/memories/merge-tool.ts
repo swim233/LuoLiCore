@@ -36,6 +36,8 @@ export function mergeProblemText(problem: MergeProblem): string {
       return `记忆 ${problem.ref} 的内容超过 ${memoryLimits.maxChars} 字（当前 ${problem.chars} 字），请缩短`;
     case 'empty':
       return `记忆 ${problem.ref} 的内容为空；须删除时填写在 delete 中`;
+    case 'uid-missing':
+      return `记忆 ${problem.ref} 更新后缺少 uid ${problem.uid}，须照原文保留`;
     case 'duplicate':
       return `记忆 ${problem.ref} 与 ${problem.other} 内容相同`;
     case 'date-mismatch': {
