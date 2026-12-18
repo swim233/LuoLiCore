@@ -12,7 +12,7 @@ export const memoryLimits = { perConversation: 100, maxChars: 200, perReply: 10 
  * 往事（合并成的较早事件的概要，每个会话至多一条）最多几个字（按码点数）：合并、面板修改时查。往事不算在每个会话的
  * 条数里
  */
-export const digestLimits = { maxChars: 1000 } as const;
+export const digestLimits = { maxChars: 1500 } as const;
 
 /** 合并记忆的工具：只在合并的请求里有，不在回复的工具清单里 */
 export const mergeToolName = 'merge_memories';

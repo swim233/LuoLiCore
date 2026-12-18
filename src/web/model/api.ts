@@ -9,7 +9,7 @@ import type {
   MemoryClearResponse,
   MemoryDeleteResponse,
   MemoryErrorResponse,
-  MemoryMergeResponse,
+  MemoryMergeStartResponse,
   MemoryResponse,
   MemoryUndoResponse,
   MessagesResponse,
@@ -73,8 +73,11 @@ export interface Api {
   undoMemories(convId: string, undo: string): Promise<MemoryUndoResponse>;
   /** 恢复一条留底：出错代号 backup-missing、memory-missing、ref-taken、full */
   restoreMemory(convId: string, backupId: number): Promise<MemoryResponse>;
-  /** 立即合并：等合并做完才回（可能一两分钟）；出错代号 merging（409，这个会话已经有一次在合并）、merge-failed（500） */
-  mergeMemories(convId: string): Promise<MemoryMergeResponse>;
+  /**
+   * 立即合并：马上回 202「已开始」，不等合并做完（做完由 merge_end 事件告知）；这个会话已经有一次在合并（定时的、别处点的）
+   * 回 409，出错代号 merging
+   */
+  mergeMemories(convId: string): Promise<MemoryMergeStartResponse>;
 }
 
 /** 核心服务回 400 时带的原因：改设置、测试连接给的是 SettingProblemItem（有 name），保存提示词给的是 PromptProblem */

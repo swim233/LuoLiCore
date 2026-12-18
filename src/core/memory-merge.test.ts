@@ -114,6 +114,7 @@ async function setup({
   responses = ['已合并：往事已更新。'],
   promptSource = testPrompts('不该出现的人设'),
   timeoutMs,
+  firstChunkMs = 60_000,
   abortSignal,
 }: {
   model: MockLanguageModelV4;
@@ -121,6 +122,8 @@ async function setup({
   responses?: Array<string | Error>;
   promptSource?: PromptSource;
   timeoutMs?: number;
+  /** 首段输出的超时（测整次的时限时调大） */
+  firstChunkMs?: number;
   abortSignal?: AbortSignal;
 }) {
   let memoryRefs = 0;
@@ -184,7 +187,7 @@ async function setup({
     settings: {
       model,
       maxRetries: 0,
-      timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, toolMs: 60_000 },
+      timeouts: { firstChunkMs, chunkMs: 30_000, toolMs: 60_000 },
     },
     prompts: promptSource,
     digest,
@@ -368,6 +371,25 @@ describe('合并的请求', () => {
       errorType: 'TimeoutError',
     });
     expect(await store.calls()).toMatchObject([{ purpose: 'merge', outcome: 'failed' }]);
+  });
+
+  it('整次的时限默认 10 分钟：差 1 毫秒时还在等，到了以超时失败', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+    const model = scripted('hang');
+    let settled = false;
+    const pending = setup({ model, firstChunkMs: 3_600_000 }).finally(() => (settled = true));
+    while (model.doStreamCalls.length === 0) await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const { result, entries } = await pending;
+
+    expect(result.outcome).toBe('failed');
+    expect(logsOf(entries, 'memory_merge.failed')[0]!.fields).toMatchObject({
+      errorType: 'TimeoutError',
+      durationMs: 10 * 60_000,
+    });
   });
 
   it('被中止（退出）：以中止结束，模型调用表记 aborted', async () => {

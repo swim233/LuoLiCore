@@ -23,11 +23,12 @@ import { runTool, toToolSet, watchToolCalls, type InstalledTool } from './tools.
 // 另开的一次模型调用：instructions 是合并的指令（prompts/memory-merge.md，今天和 cutoff 写成「2026-12-19（周六）」），
 // 消息里只有一条 user 消息，是往事和各条记忆（prompts/memory-merge-input.md）。不带人设、历史、system 里别的东西，
 // 不带会话请求头（不属于哪一段对话；模型对象自带的附加请求头照常）。工具只有调用方给的那一个，toolChoice 是 auto；
-// 最多请求 3 次，工具执行成功（含什么都没改）以后不再请求；她不调工具、只回文字，算不用合并。整次最多 2 分钟，
-// 重试、首段和段间超时同回复。记账：模型调用表一行、请求记录、工具调用表照常（用途都是 merge）。
+// 最多请求 3 次，工具执行成功（含什么都没改）以后不再请求；她不调工具、只回文字，算不用合并。整次最多 10 分钟（开着
+// 思考时一步就要两三分钟），重试、首段和段间超时同回复。记账：模型调用表一行、请求记录、工具调用表照常（用途都是
+// merge）。
 
 /** 几个定死的数：早于今天减几天的才合并、最多请求几次、整次最多多久（毫秒） */
-export const memoryMergeDefaults = { days: 14, maxSteps: 3, timeoutMs: 120_000 } as const;
+export const memoryMergeDefaults = { days: 14, maxSteps: 3, timeoutMs: 600_000 } as const;
 
 /**
  * 合并的两个日期，按本机时区：today 是今天的 0 点，cutoff 是今天减 14 天的 0 点（日期早于它的才合并）
@@ -126,7 +127,7 @@ export async function runMemoryMerge({
   logger?: Logger;
   /** 退出时中止 */
   abortSignal?: AbortSignal;
-  /** 整次的时限，默认 2 分钟 */
+  /** 整次的时限，默认 10 分钟 */
   timeoutMs?: number;
   /** 这次合并的 id，默认现生成 */
   mergeId?: string;

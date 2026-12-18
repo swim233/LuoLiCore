@@ -19,6 +19,7 @@ import {
   labelOf,
   maxCharsOf,
   memoryOn,
+  mergeEndToast,
   mergedToast,
   problemText,
   sameContent,
@@ -95,7 +96,7 @@ describe('往事（合并成的较早事件的概要）', () => {
     expect(labelOf(memory())).toBe('#a3f9c2');
     expect(labelOf(memory({ digest: true }))).toBe('往事');
     expect(maxCharsOf(memory(), DEFAULT_LIMITS)).toBe(200);
-    expect(maxCharsOf(memory({ digest: true }), DEFAULT_LIMITS)).toBe(1000);
+    expect(maxCharsOf(memory({ digest: true }), DEFAULT_LIMITS)).toBe(1500);
     expect(maxCharsOf(memory({ digest: true }), { ...DEFAULT_LIMITS, digestMaxChars: 80 })).toBe(
       80,
     );
@@ -193,14 +194,30 @@ describe('立即合并的提示', () => {
     expect(mergedToast({ digest: false, updated: 0, deleted: 0 })).toBe('无需合并');
   });
 
-  it('出错的字：正在合并、合并失败，连不上写「未合并：核心服务未响应」', () => {
+  it('出错的字：正在合并，连不上写「未合并：核心服务未响应」', () => {
     expect(problemText('merge', { error: 'x', code: 'merging' }, DEFAULT_LIMITS)).toBe(
       '正在合并，请稍后',
     );
-    expect(problemText('merge', { error: 'x', code: 'merge-failed' }, DEFAULT_LIMITS)).toBe(
-      '合并失败',
-    );
     expect(failedText('merge')).toBe('未合并：核心服务未响应');
+  });
+
+  it('合并做完的提示条：合并了、不用合并（各种原因同一句）是普通的，失败（各种原因同一句）是红色的', () => {
+    expect(mergeEndToast({ result: 'merged', digest: true, updated: 2, deleted: 5 })).toEqual({
+      text: '已合并：往事已更新，更新 2 条、删除 5 条',
+      danger: false,
+    });
+    for (const reason of ['no-candidates', 'declined', 'unchanged'] as const) {
+      expect(mergeEndToast({ result: 'nothing', reason })).toEqual({
+        text: '无需合并',
+        danger: false,
+      });
+    }
+    for (const reason of ['error', 'exhausted', 'conflict', 'aborted'] as const) {
+      expect(mergeEndToast({ result: 'failed', reason })).toEqual({
+        text: '合并失败',
+        danger: true,
+      });
+    }
   });
 });
 

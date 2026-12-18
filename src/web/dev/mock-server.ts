@@ -26,7 +26,9 @@ import type {
   MemoryClearResponse,
   MemoryDeleteResponse,
   MemoryEvent,
-  MemoryMergeResponse,
+  MemoryMergeEndEvent,
+  MemoryMergeStartEvent,
+  MemoryMergeStartResponse,
   MemoryUndoResponse,
   PromptItem,
   PromptsResponse,
@@ -71,6 +73,8 @@ interface MockHooks {
   settings(ev: SettingsEvent): void;
   prompts(item: PromptItem): void;
   memory(ev: MemoryEvent): void;
+  mergeStart(ev: MemoryMergeStartEvent): void;
+  mergeEnd(ev: MemoryMergeEndEvent): void;
   avatar(ev: AvatarEvent): void;
 }
 
@@ -838,6 +842,10 @@ class MockServer implements Api {
         // 真的服务也会推这个会话的更新（行上带记忆的条数），右栏标签上的「记忆 N」靠它变
         if (this.convs.has(conversationId)) this.hooks!.conversation(this.rowOf(conversationId));
       }),
+    {
+      start: (ev) => this.fire(() => this.hooks!.mergeStart(ev)),
+      end: (ev) => this.fire(() => this.hooks!.mergeEnd(ev)),
+    },
   );
   memories(convId: string): Promise<MemoriesResponse> {
     return this.memoryMock.memories(convId);
@@ -857,8 +865,12 @@ class MockServer implements Api {
   undoMemories(convId: string, undo: string): Promise<MemoryUndoResponse> {
     return this.memoryMock.undo(convId, undo);
   }
-  mergeMemories(convId: string): Promise<MemoryMergeResponse> {
+  mergeMemories(convId: string): Promise<MemoryMergeStartResponse> {
     return this.memoryMock.merge(convId);
+  }
+  /** 演示：每天定时的那次合并（不经面板的按钮，推的事件里 by 是 schedule）；返回开始了没有（这个会话已在合并时没有） */
+  scheduleMerge(convId: string): boolean {
+    return this.memoryMock.scheduleMerge(convId);
   }
   restoreMemory(convId: string, backupId: number): Promise<{ memory: Memory }> {
     return this.memoryMock.restore(convId, backupId);

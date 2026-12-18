@@ -61,7 +61,8 @@ import {
      失焦不保存也不放弃；同时只改一条，换到别的条时这一条的草稿留着；
    - 删除：马上删（提示条带「撤销」）；这一行变成同样高的一行淡淡的「已删除 #编号」，留到鼠标移开它或过了 4 秒（ghost-rules.ts），连着删几条手不用挪；
    - 开关关着（设置里的 LUOLI_MEMORY）时顶上一条提示，记忆照常能看、能改；连不上核心服务时按钮不能点，已有的内容留着（连接的状态顶栏说过了，这里不再写）；
-   - 「立即合并」：点了等合并做完，期间按钮写「合并中…」（按会话记着，关掉再开还在），结果由底部的提示条说；列表靠洛璃服务推的 memory 事件刷新；
+   - 「立即合并」：点了发请求，核心服务马上回「已开始」，之后按钮写「合并中…」（以核心服务说的「正在合并」为准，含定时的合并；按会话记着，关掉再开还在），
+     结果由 merge_end 事件告知，本页点的那一次才有底部的提示条；列表靠洛璃服务推的 memory 事件刷新；
    - 清空前的确认框、「撤销」的提示条在页面之上（确认框是模态的，提示条在页面底部）。 */
 
 type View = 'memories' | 'backups';
@@ -539,7 +540,8 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const count = list?.memories.length ?? 0;
   const hasDigest = !!list?.digest;
-  const merging = useMemory((s) => !!s.busy[opKey(convId, 'merge')]);
+  // 在合并：核心服务说的（含定时的合并），或者本页的请求在路上
+  const merging = useMemory((s) => !!s.merging[convId] || !!s.busy[opKey(convId, 'merge')]);
   /* 确认框里的话按问的那一刻的样子写（框收起的动画里别跟着变） */
   const lastAsk = useRef({ count: 0, digest: false });
   if (asking) lastAsk.current = { count, digest: hasDigest };

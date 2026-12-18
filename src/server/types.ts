@@ -1389,7 +1389,7 @@ export type { Memory, MemoryActor, MemoryBackup };
  * - DELETE /conversations/:id/memories  {}                    MemoryClearResponse（清空）
  * - POST   /conversations/:id/memories/undo  MemoryUndoRequest  MemoryUndoResponse
  * - POST   /conversations/:id/memory-backups/:backupId/restore  {}  MemoryResponse（恢复以后的那一条）
- * - POST   /conversations/:id/memories/merge  {}               MemoryMergeResponse（立即合并）
+ * - POST   /conversations/:id/memories/merge  {}               MemoryMergeStartResponse（立即合并，202）
  * 出错是 MemoryErrorResponse（有代号的那些），或 ErrorResponse（参数不对 400、请求体太大 413、
  * 核心服务正在退出 503：写的那几个）
  */
@@ -1398,6 +1398,11 @@ export type MemoriesResponse = {
   memories: Memory[];
   /** 往事（带 digest: true）；没有时没有这一项 */
   digest?: Memory;
+  /**
+   * 这个会话此刻正在合并（推过 merge_start、还没推 merge_end；定时的、立即合并的都算）；不在合并时没有这一项。
+   * 刷新以后的页面靠它知道要等 merge_end
+   */
+  merging?: true;
   /**
    * 最近 backupDays 天的留底（洛璃更新、删除之前的样子，changedBy 是回复里的工具还是切段时的整理），由新到旧；
    * 满 backupDays 天的不给
@@ -1409,17 +1414,34 @@ export type MemoriesResponse = {
 
 /**
  * 立即合并（POST /conversations/:id/memories/merge，请求体 {}）：对这个会话合并一次，规矩同定时的那次（同样按
- * 14 天算，没有够格的记忆时不发请求），不看记忆的开关和定期合并的开关。等合并做完再回（最长约 2 分钟），客户端断开
- * 时合并照样做完。
- * - 200 merged：写了；digest 往事变没变，updated、deleted 更新、删除了几条；
- * - 200 nothing：不用合并（reason：no-candidates 没有新增日期早于 14 天前的记忆，declined 她回了文字，unchanged
- *   她交来的和现在一样）；
- * - 409 MemoryErrorResponse（code 为 merging）：这个会话已经有一次合并在跑（定时的、别的面板点的），不排队；
- * - 500 MemoryErrorResponse（code 为 merge-failed）：出错、超时、冲突（合并期间记忆被改了），详情只进日志
+ * 14 天算，没有够格的记忆时不发请求），不看记忆的开关和定期合并的开关。马上回，不等合并做完：
+ * - 202 MemoryMergeStartResponse：开始了。随即推 merge_start，做完推 merge_end（带结果）；没有够格的记忆时也是这样，
+ *   merge_end 是 nothing、no-candidates；
+ * - 409 MemoryErrorResponse（code 为 merging）：这个会话已经有一次合并在跑（定时的、别的面板点的），不排队，不推事件
  */
-export type MemoryMergeResponse =
+export type MemoryMergeStartResponse = { result: 'started' };
+
+/**
+ * 一次合并的结果（merge_end 事件里的）：
+ * - merged：写了；digest 往事变没变，updated、deleted 更新、删除了几条；
+ * - nothing：不用合并（reason：no-candidates 没有新增日期早于 14 天前的记忆，declined 她回了文字，unchanged
+ *   她交来的和现在一样）；
+ * - failed：没合并成（reason：error 出错或超时，exhausted 请求了 3 次都没交成，conflict 合并期间要动的记忆被改了，
+ *   aborted 核心服务退出时中止了），详情只进日志
+ */
+export type MemoryMergeResult =
   | { result: 'merged'; digest: boolean; updated: number; deleted: number }
-  | { result: 'nothing'; reason: 'no-candidates' | 'declined' | 'unchanged' };
+  | { result: 'nothing'; reason: 'no-candidates' | 'declined' | 'unchanged' }
+  | { result: 'failed'; reason: 'error' | 'exhausted' | 'conflict' | 'aborted' };
+
+/**
+ * SSE 的 merge_start 事件：一个会话开始合并记忆。by 是谁发起的：panel 立即合并（接口回 202 的同时推），schedule
+ * 每天的定时合并（取过快照、有够格的记忆才推；没有的会话不推）
+ */
+export type MemoryMergeStartEvent = { conversationId: string; by: 'panel' | 'schedule' };
+
+/** SSE 的 merge_end 事件：推过 merge_start 的那次合并做完了，带结果。合并改了记忆时另推 memory 事件 */
+export type MemoryMergeEndEvent = MemoryMergeStartEvent & MemoryMergeResult;
 
 /** 新增、更新一条记忆的请求体 */
 export type MemoryContentRequest = { content: string };
@@ -1451,7 +1473,7 @@ export type MemoryUndoResponse = { memories: Memory[] };
  *   「…无法撤销」，恢复时是「…无法恢复」）；
  * - backup-missing（404）：没有这条留底（别的会话的、满 backupDays 天的也算）；
  * - memory-missing（409）：更新的留底，那条记忆已经不在了（往事的，往事已经不在了）；
- * - merging（409）：立即合并时这个会话已经有一次合并在跑；merge-failed（500）：立即合并失败
+ * - merging（409）：立即合并时这个会话已经有一次合并在跑
  */
 export type MemoryErrorCode =
   | 'no-conversation'
@@ -1464,8 +1486,7 @@ export type MemoryErrorCode =
   | 'ref-taken'
   | 'backup-missing'
   | 'memory-missing'
-  | 'merging'
-  | 'merge-failed';
+  | 'merging';
 
 /** 记忆接口出错：error 是一句说法，code 是代号，另带用得上的数 */
 export type MemoryErrorResponse = ErrorResponse & {
@@ -1539,6 +1560,10 @@ export type ServerEvents = {
    * 没改成的、清留底不推。hello 不带记忆，开着记忆列表时收到以后自己再取一次
    */
   memory: MemoryEvent;
+  /** 一个会话开始合并记忆（立即合并的、定时的），见 MemoryMergeStartEvent */
+  merge_start: MemoryMergeStartEvent;
+  /** 推过 merge_start 的那次合并做完了，带结果，见 MemoryMergeEndEvent */
+  merge_end: MemoryMergeEndEvent;
   /**
    * 一个对象（群、人）显示的头像变了：按 platform、id 替换或去掉。对得上某个会话的（群自己、私聊的对方），
    * 另推那个会话的 conversation 事件

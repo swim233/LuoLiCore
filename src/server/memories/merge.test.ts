@@ -22,7 +22,9 @@ import type {
   MemoryClearResponse,
   MemoryDeleteResponse,
   MemoryErrorResponse,
-  MemoryMergeResponse,
+  MemoryMergeEndEvent,
+  MemoryMergeStartEvent,
+  MemoryMergeStartResponse,
   MemoryResponse,
   MemoryUndoResponse,
 } from '../types.js';
@@ -111,7 +113,7 @@ const head = '未执行任何改动：';
 
 describe('merge_memories：不合格的', () => {
   it.each([
-    ['往事超过 1000 字', { digest: '字'.repeat(1001) }, '往事超过 1000 字（当前 1001 字），请缩短'],
+    ['往事超过 1500 字', { digest: '字'.repeat(1501) }, '往事超过 1500 字（当前 1501 字），请缩短'],
     ['往事为空（整理以后）', { digest: ' \n​ ' }, '往事为空'],
     [
       '编号不在快照里、认不出（更新的在前，删除的在后，不重复）',
@@ -513,12 +515,21 @@ function scripted(...steps: Script[]): MockLanguageModelV4 {
   });
 }
 
-/** 连上 SSE，记下收到的 memory 事件；memory() 等推完以后取走 */
+type MergeEvent =
+  | { event: 'merge_start'; data: MemoryMergeStartEvent }
+  | { event: 'merge_end'; data: MemoryMergeEndEvent };
+
+/**
+ * 连上 SSE，记下收到的 memory、merge_start、merge_end 事件。memory() 等推完以后取走 memory 事件；merges() 取走
+ * 合并的两种事件（按收到的先后）；ended(n) 等收到第 n 个 merge_end
+ */
 async function listen(service: Awaited<ReturnType<typeof testService>>) {
   const response = await service.request('/api/events');
   const reader = response.body!.getReader();
   cleanups.push(() => reader.cancel());
   const received: MemoryEvent[] = [];
+  const merges: MergeEvent[] = [];
+  let ends = 0;
   let buffer = '';
   const decoder = new TextDecoder();
   void (async () => {
@@ -530,7 +541,12 @@ async function listen(service: Awaited<ReturnType<typeof testService>>) {
         const lines = block.split('\n');
         const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
         const data = lines.find((line) => line.startsWith('data: '))?.slice(6);
-        if (event === 'memory' && data) received.push(JSON.parse(data) as MemoryEvent);
+        if (!data) continue;
+        if (event === 'memory') received.push(JSON.parse(data) as MemoryEvent);
+        if (event === 'merge_start' || event === 'merge_end') {
+          merges.push({ event, data: JSON.parse(data) } as MergeEvent);
+          if (event === 'merge_end') ends++;
+        }
       }
     }
   })().catch(() => {});
@@ -540,6 +556,14 @@ async function listen(service: Awaited<ReturnType<typeof testService>>) {
       await service.relay.settled();
       await new Promise((r) => setTimeout(r, 30));
       return received.splice(0);
+    },
+    merges: () => merges.splice(0),
+    async ended(count = 1): Promise<void> {
+      const deadline = performance.now() + 5000;
+      while (ends < count) {
+        if (performance.now() > deadline) throw new Error('等 merge_end 超时');
+        await new Promise((r) => setTimeout(r, 5));
+      }
     },
   };
 }
@@ -575,7 +599,7 @@ async function apiSetup({
     clear: () => call<MemoryClearResponse>('DELETE', path, {}),
     undo: (token: string) =>
       call<MemoryUndoResponse | MemoryErrorResponse>('POST', `${path}/undo`, { undo: token }),
-    merge: () => call<MemoryMergeResponse | MemoryErrorResponse>('POST', `${path}/merge`, {}),
+    merge: () => call<MemoryMergeStartResponse | MemoryErrorResponse>('POST', `${path}/merge`, {}),
     restore: (backupId: number) =>
       call<MemoryResponse | MemoryErrorResponse>(
         'POST',
@@ -620,22 +644,22 @@ describe('面板的接口：往事', () => {
       expect.objectContaining({ kind: 'update', changedBy: 'merge', memory: first }),
     ]);
     expect(body.backups[0]!.memory.digest).toBe(true);
-    expect(body.limits.digestMaxChars).toBe(1000);
+    expect(body.limits.digestMaxChars).toBe(1500);
   });
 
-  it('面板改往事走更新：上限 1000 字，不查日期；普通的仍是 200', async () => {
+  it('面板改往事走更新：上限 1500 字，不查日期；普通的仍是 200', async () => {
     const s = await apiSetup();
     const memory = await s.seed('回答尽量简短', '2026-11-20T02:00:00.000Z');
     const digest = await s.digestOf('往事');
 
-    const long = await s.api.update(digest.ref, '字'.repeat(1001));
+    const long = await s.api.update(digest.ref, '字'.repeat(1501));
     expect(long).toEqual({
       status: 400,
-      body: { code: 'too-long', error: '记忆内容超过 1000 字（当前 1001 字）', chars: 1001 },
+      body: { code: 'too-long', error: '记忆内容超过 1500 字（当前 1501 字）', chars: 1501 },
     });
     const ok = await s.api.update(
       digest.ref.toUpperCase(),
-      `${'字'.repeat(980)} 2026-12-12（周日）`,
+      `${'字'.repeat(1480)} 2026-12-12（周日）`,
     );
     expect(ok.status).toBe(200);
     expect((ok.body as MemoryResponse).memory).toMatchObject({
@@ -710,7 +734,9 @@ describe('面板的接口：往事', () => {
 });
 
 describe('立即合并', () => {
-  it('合并了：200，往事变没变、更新几条、删除几条；请求里是全部记忆；记忆变了推了 memory 事件的条数只数普通的', async () => {
+  const started = { status: 202, body: { result: 'started' } };
+
+  it('马上回 202 已开始；随即推 merge_start（by panel），做完推 merge_end 带结果；请求里是全部记忆；memory 事件的条数只数普通的', async () => {
     const model = scripted(
       submitCall({
         digest: '十一月 Alice 去了杭州。',
@@ -724,30 +750,44 @@ describe('立即合并', () => {
     await s.seed('回答尽量简短', '2026-12-18T02:00:00.000Z');
     const events = await listen(s.service);
 
-    expect(await s.api.merge()).toEqual({
-      status: 200,
-      body: { result: 'merged', digest: true, updated: 1, deleted: 1 },
-    });
+    expect(await s.api.merge()).toEqual(started);
+    await events.ended();
+
+    const id = s.conversationId;
+    expect(events.merges()).toEqual([
+      { event: 'merge_start', data: { conversationId: id, by: 'panel' } },
+      {
+        event: 'merge_end',
+        data: {
+          conversationId: id,
+          by: 'panel',
+          result: 'merged',
+          digest: true,
+          updated: 1,
+          deleted: 1,
+        },
+      },
+    ]);
     expect(model.doStreamCalls).toHaveLength(1);
     expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).toContain('#b00003（新增 2026-12-18');
     const { body } = await s.api.get();
+    expect(body).not.toHaveProperty('merging');
     expect(body.memories.map((memory) => memory.content)).toEqual([
       'Alice（uid 1）喜欢猫',
       '回答尽量简短',
     ]);
     expect(body.digest?.content).toBe('十一月 Alice 去了杭州。');
-    expect(await s.service.storage.countMemories(s.conversationId)).toBe(2);
     // 会话的行、memory 事件带的条数只数普通的
-    expect(await events.memory()).toEqual([{ conversationId: s.conversationId, count: 2 }]);
+    expect(await events.memory()).toEqual([{ conversationId: id, count: 2 }]);
     const row = (await (
-      await s.service.request(`/api/conversations/${s.conversationId}`)
+      await s.service.request(`/api/conversations/${id}`)
     ).json()) as ConversationResponse;
     expect(row.conversation.memories).toBe(2);
-    const calls = await (await s.service.storage.openConversation(s.conversationId)).calls();
+    const calls = await (await s.service.storage.openConversation(id)).calls();
     expect(calls).toMatchObject([{ purpose: 'merge', outcome: 'completed' }]);
   });
 
-  it('同一步里调了两次 merge_memories：两次都写，结果是合并了、条数是两次之和，不记冲突', async () => {
+  it('同一步里调了两次 merge_memories：两次都写，merge_end 是合并了、条数是两次之和，不记冲突', async () => {
     const model = scripted([
       ...submitCall({ digest: '往事甲', delete: ['b00002'] }).slice(0, -1),
       ...submitCall({
@@ -761,10 +801,16 @@ describe('立即合并', () => {
     await s.seed('Bob（uid 2）问过显卡的价格', '2026-11-25T02:00:00.000Z');
     await s.seed('Carol（uid 3）去过上海', '2026-11-26T02:00:00.000Z');
     await s.seed('回答尽量简短', '2026-12-18T02:00:00.000Z');
+    const events = await listen(s.service);
 
-    expect(await s.api.merge()).toEqual({
-      status: 200,
-      body: { result: 'merged', digest: true, updated: 1, deleted: 2 },
+    expect(await s.api.merge()).toEqual(started);
+    await events.ended();
+
+    expect(events.merges().at(-1)!.data).toMatchObject({
+      result: 'merged',
+      digest: true,
+      updated: 1,
+      deleted: 2,
     });
     expect(model.doStreamCalls).toHaveLength(1);
     const { body } = await s.api.get();
@@ -782,49 +828,85 @@ describe('立即合并', () => {
     ).toMatchObject({ outcome: 'submitted', toolCalls: 2 });
   });
 
-  it('不用合并：没有新增日期早于 14 天前的记忆时不发请求；她回了文字；交来的和现在一样', async () => {
+  it('不用合并：没有新增日期早于 14 天前的记忆时照样 202、推开始和结束（no-candidates），不发请求；她回了文字；交来的和现在一样', async () => {
     const recent = await apiSetup();
     await recent.seed('回答尽量简短', '2026-12-05T02:00:00.000Z');
-    expect(await recent.api.merge()).toEqual({
-      status: 200,
-      body: { result: 'nothing', reason: 'no-candidates' },
-    });
+    const recentEvents = await listen(recent.service);
+    expect(await recent.api.merge()).toEqual(started);
+    await recentEvents.ended();
+    expect(recentEvents.merges().map(({ event, data }) => [event, data])).toEqual([
+      ['merge_start', { conversationId: recent.conversationId, by: 'panel' }],
+      [
+        'merge_end',
+        {
+          conversationId: recent.conversationId,
+          by: 'panel',
+          result: 'nothing',
+          reason: 'no-candidates',
+        },
+      ],
+    ]);
     expect(recent.model.doStreamCalls).toEqual([]);
 
     const declined = await apiSetup({ model: scripted(answer('无需合并')) });
     await declined.seed('Alice（uid 1）喜欢猫', '2026-11-20T02:00:00.000Z');
-    expect((await declined.api.merge()).body).toEqual({ result: 'nothing', reason: 'declined' });
+    const declinedEvents = await listen(declined.service);
+    expect(await declined.api.merge()).toEqual(started);
+    await declinedEvents.ended();
+    expect(declinedEvents.merges().at(-1)!.data).toMatchObject({
+      result: 'nothing',
+      reason: 'declined',
+    });
 
     const unchanged = await apiSetup({ model: scripted(submitCall({ digest: '往事' })) });
     await unchanged.seed('Alice（uid 1）喜欢猫', '2026-11-20T02:00:00.000Z');
     await unchanged.digestOf('往事');
-    expect((await unchanged.api.merge()).body).toEqual({ result: 'nothing', reason: 'unchanged' });
+    const unchangedEvents = await listen(unchanged.service);
+    expect(await unchanged.api.merge()).toEqual(started);
+    await unchangedEvents.ended();
+    expect(unchangedEvents.merges().at(-1)!.data).toMatchObject({
+      result: 'nothing',
+      reason: 'unchanged',
+    });
   });
 
-  it('正在合并：这个会话已经有一次在跑时 409「正在合并，请稍后」，不排队', async () => {
+  it('正在合并：列出时带 merging；再点 409「正在合并，请稍后」，不排队、不推事件；结束以后 merging 没了，能再点', async () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
-    const model = scripted({ gate, then: answer('无需合并') });
+    const model = scripted({ gate, then: answer('无需合并') }, answer('无需合并'));
     const s = await apiSetup({ model });
     await s.seed('Alice（uid 1）喜欢猫', '2026-11-20T02:00:00.000Z');
+    const events = await listen(s.service);
 
-    const first = s.api.merge();
+    expect(await s.api.merge()).toEqual(started);
+    expect((await s.api.get()).body.merging).toBe(true);
     while (model.doStreamCalls.length === 0) await new Promise((r) => setTimeout(r, 5));
     expect(await s.api.merge()).toEqual({
       status: 409,
       body: { code: 'merging', error: '正在合并，请稍后' },
     });
     open();
-    expect((await first).body).toEqual({ result: 'nothing', reason: 'declined' });
+    await events.ended();
+    expect(events.merges().map(({ event }) => event)).toEqual(['merge_start', 'merge_end']);
     expect(model.doStreamCalls).toHaveLength(1);
+    expect((await s.api.get()).body).not.toHaveProperty('merging');
+
+    expect(await s.api.merge()).toEqual(started);
+    await events.ended(2);
+    expect(model.doStreamCalls).toHaveLength(2);
   });
 
-  it('失败：请求出错、冲突都是 500「合并失败」，详情只进日志', async () => {
+  it('失败：请求出错、冲突时 merge_end 是 failed（error、conflict），详情只进日志', async () => {
     const failing = await apiSetup({ model: scripted(new Error('连不上')) });
     await failing.seed('Alice（uid 1）喜欢猫', '2026-11-20T02:00:00.000Z');
-    expect(await failing.api.merge()).toEqual({
-      status: 500,
-      body: { code: 'merge-failed', error: '合并失败' },
+    const failingEvents = await listen(failing.service);
+    expect(await failing.api.merge()).toEqual(started);
+    await failingEvents.ended();
+    expect(failingEvents.merges().at(-1)!.data).toEqual({
+      conversationId: failing.conversationId,
+      by: 'panel',
+      result: 'failed',
+      reason: 'error',
     });
     expect(failing.service.entries.some((entry) => entry.msg === 'memory_merge.failed')).toBe(true);
 
@@ -837,13 +919,15 @@ describe('立即合并', () => {
     });
     const conflict = await apiSetup({ model });
     await conflict.seed('Alice（uid 1）喜欢猫', '2026-11-20T02:00:00.000Z');
-    const pending = conflict.api.merge();
+    const conflictEvents = await listen(conflict.service);
+    expect(await conflict.api.merge()).toEqual(started);
     while (model.doStreamCalls.length === 0) await new Promise((r) => setTimeout(r, 5));
     await conflict.api.update('b00001', '面板改的');
     open();
-    expect(await pending).toEqual({
-      status: 500,
-      body: { code: 'merge-failed', error: '合并失败' },
+    await conflictEvents.ended();
+    expect(conflictEvents.merges().at(-1)!.data).toMatchObject({
+      result: 'failed',
+      reason: 'conflict',
     });
     expect(conflict.service.entries.some((entry) => entry.msg === 'memory_merge.conflict')).toBe(
       true,
@@ -867,8 +951,11 @@ describe('立即合并', () => {
     if (!parsed.ok) throw new Error(parsed.error);
     const s = await apiSetup({ model: scripted(answer('无需合并')), settings: parsed.settings });
     await s.seed('Alice（uid 1）喜欢猫', '2026-11-20T02:00:00.000Z');
+    const events = await listen(s.service);
 
-    expect((await s.api.merge()).body).toEqual({ result: 'nothing', reason: 'declined' });
+    expect(await s.api.merge()).toEqual(started);
+    await events.ended();
+    expect(events.merges().at(-1)!.data).toMatchObject({ result: 'nothing', reason: 'declined' });
   });
 });
 
@@ -889,10 +976,10 @@ async function scheduleSetup({
   const clock = fakeClock(start);
   const { logger, entries } = recordingLogger();
   const merged: string[] = [];
-  const merging: Pick<MemoryMerging, 'merge'> = {
-    async merge(conversationId) {
+  const merging: Pick<MemoryMerging, 'begin'> = {
+    begin(conversationId) {
       merged.push(conversationId);
-      return { kind: 'nothing', reason: 'no-candidates' };
+      return Promise.resolve({ kind: 'nothing', reason: 'no-candidates' });
     },
   };
   const a = await storage.createConversation({ platform: 'web' });
@@ -991,6 +1078,36 @@ describe('定时合并', () => {
 });
 
 describe('定时合并经真的合并', () => {
+  it('定时合并在跑时：列出时带 merging，面板点立即合并回 409', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const model = scripted({ gate, then: answer('无需合并') });
+    const s = await apiSetup({ model });
+    await s.seed('Alice（uid 1）喜欢猫', '2026-11-20T02:00:00.000Z');
+    const events = await listen(s.service);
+    const schedule = startMemoryMergeSchedule({
+      storage: s.service.storage,
+      merging: s.service.merging,
+      enabled: () => true,
+      logger: recordingLogger().logger,
+      clock: s.clock,
+    });
+    cleanups.push(() => schedule.stop());
+
+    s.clock.advance(0);
+    while (model.doStreamCalls.length === 0) await new Promise((r) => setTimeout(r, 5));
+    expect((await s.api.get()).body.merging).toBe(true);
+    expect((await s.api.merge()).status).toBe(409);
+    open();
+    await events.ended();
+    await schedule.settled();
+    expect((await s.api.get()).body).not.toHaveProperty('merging');
+    expect(events.merges().map(({ event, data }) => [event, data.by])).toEqual([
+      ['merge_start', 'schedule'],
+      ['merge_end', 'schedule'],
+    ]);
+  });
+
   it('不够格的会话不发请求；够格的逐个合并，一个失败不影响别的', async () => {
     const model = scripted(new Error('连不上'), answer('无需合并'));
     const s = await apiSetup({ model });
@@ -1011,6 +1128,7 @@ describe('定时合并经真的合并', () => {
       at: '2026-12-15T02:00:00.000Z',
     });
     const { logger, entries } = recordingLogger();
+    const events = await listen(s.service);
     const schedule = startMemoryMergeSchedule({
       storage: s.service.storage,
       merging: s.service.merging,
@@ -1023,8 +1141,22 @@ describe('定时合并经真的合并', () => {
     s.clock.advance(0);
     await schedule.settled();
     await schedule.settled();
+    await events.ended(2);
 
     expect(model.doStreamCalls).toHaveLength(2);
+    // 够格的两个会话各推开始、结束（by schedule），不够格的不推
+    expect(events.merges().map(({ event, data }) => [event, data])).toEqual([
+      ['merge_start', { conversationId: s.conversationId, by: 'schedule' }],
+      [
+        'merge_end',
+        { conversationId: s.conversationId, by: 'schedule', result: 'failed', reason: 'error' },
+      ],
+      ['merge_start', { conversationId: second, by: 'schedule' }],
+      [
+        'merge_end',
+        { conversationId: second, by: 'schedule', result: 'nothing', reason: 'declined' },
+      ],
+    ]);
     expect(entries.find((entry) => entry.msg === 'memory_merge.schedule_end')?.fields).toEqual({
       merged: 0,
       nothing: 2,

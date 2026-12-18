@@ -8,7 +8,9 @@ import {
   type PromptSource,
   type Storage,
 } from '../../core/index.js';
+import type { Events } from '../events.js';
 import { systemClock, type Clock } from '../tasks/service.js';
+import type { MemoryMergeResult } from '../types.js';
 import { createMergeTool } from './merge-tool.js';
 import type { MergeChanges, MemoryService } from './service.js';
 
@@ -21,26 +23,39 @@ import type { MergeChanges, MemoryService } from './service.js';
  * - merged：写了，往事变没变、更新几条、删除几条；
  * - nothing：不用合并（no-candidates 没有新增日期早于 cutoff 的普通记忆，不发请求；declined 她回了文字；unchanged
  *   她交来的和现在一样）；
- * - busy：这个会话已经有一次合并在跑（不排队）；
  * - failed：出错、超时、请求了 3 次都没交成、冲突（conflict）、被中止（aborted）；详情只进日志
  */
 export type MergeRun =
   | ({ kind: 'merged' } & MergeChanges)
   | { kind: 'nothing'; reason: 'no-candidates' | 'declined' | 'unchanged' }
-  | { kind: 'busy' }
   | { kind: 'failed'; reason: 'conflict' | 'error' | 'exhausted' | 'aborted' };
 
+/** 谁发起的合并：面板的「立即合并」、每天的定时合并 */
+export type MergeTrigger = 'panel' | 'schedule';
+
+/** 合并开始、结束的通知（核心服务推成 merge_start、merge_end 事件，见 mergeNotifier） */
+export type MergeNotice =
+  | { type: 'start'; conversationId: string; by: MergeTrigger }
+  | { type: 'end'; conversationId: string; by: MergeTrigger; run: MergeRun };
+
 export type MemoryMerging = {
-  /** 合并一个会话（定时的和立即合并的都走这里）；等它做完。会话要存在 */
-  merge(conversationId: string): Promise<MergeRun>;
-  /** 中止进行中的合并并等它们结束；之后的合并都以 aborted 结束 */
+  /**
+   * 开始合并一个会话（会话要存在）：这个会话已经有一次合并在跑（定时的、立即合并的）时返回 undefined，不排队；
+   * 否则返回做完时兑现的 promise。开始的通知：面板发起的马上发；定时的取过快照、有够格的记忆才发（不够格的会话
+   * 不发请求，也不发通知）。发过开始的，做完时发结束的
+   */
+  begin(conversationId: string, by: MergeTrigger): Promise<MergeRun> | undefined;
+  /** 这个会话此刻是不是正在合并：发过开始的通知、还没发结束的 */
+  merging(conversationId: string): boolean;
+  /** 中止进行中的合并并等它们结束；之后开始的合并都以 aborted 结束 */
   close(): Promise<void>;
 };
 
 /**
- * 合并的执行：一个会话同时只有一次（定时的和立即合并的共用，后来的回 busy，不排队）。每次开始时取快照（排在这个会话
- * 的那一串里）、看够不够格，读设置（settings）和提示词（核心读），工具每次现造（交改动时照这次合并当前的快照核对，见
- * MemoryMerger）；同一次合并里交成几次时改动累加。不看记忆的开关（立即合并不看；定时的由调度看）
+ * 合并的执行：一个会话同时只有一次（定时的和立即合并的共用，后来的不排队）。每次开始时取快照（排在这个会话的那一串
+ * 里）、看够不够格，读设置（settings）和提示词（核心读），工具每次现造（交改动时照这次合并当前的快照核对，见
+ * MemoryMerger）；同一次合并里交成几次时改动累加。不看记忆的开关（立即合并不看；定时的由调度看）。开始、结束经 notify
+ * 告知（见 MemoryMerging.begin）
  */
 export function createMemoryMerging({
   storage,
@@ -49,6 +64,7 @@ export function createMemoryMerging({
   settings,
   fileStore,
   logger,
+  notify = () => {},
   now = () => new Date(),
 }: {
   storage: Pick<Storage, 'openConversation'>;
@@ -58,13 +74,33 @@ export function createMemoryMerging({
   settings: () => MemoryMergeSettings;
   fileStore?: FileStore;
   logger: Logger;
+  /** 合并开始、结束时调用（推给面板）；出错只记日志 */
+  notify?: (notice: MergeNotice) => void;
   /** 现在：够不够格、请求里的今天和 cutoff 都按它（测试里换掉） */
   now?: () => Date;
 }): MemoryMerging {
-  const running = new Map<string, Promise<MergeRun>>();
+  const running = new Set<string>();
+  const tasks = new Set<Promise<MergeRun>>();
+  // 发过开始的通知、还没发结束的
+  const announced = new Set<string>();
   const closing = new AbortController();
 
-  async function run(conversationId: string): Promise<MergeRun> {
+  const tell = (notice: MergeNotice) => {
+    try {
+      notify(notice);
+    } catch (error) {
+      logger.warn(
+        {
+          conversationId: notice.conversationId,
+          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+        },
+        'memory_merge.notify_failed',
+      );
+    }
+  };
+
+  /** eligible：取过快照、有够格的记忆，要发请求了 */
+  async function run(conversationId: string, eligible: () => void): Promise<MergeRun> {
     const mergeId = generateId();
     const editor = service.merge({ replyId: mergeId, signal: closing.signal });
     const at = now();
@@ -72,6 +108,7 @@ export function createMemoryMerging({
     if (!snapshot.memories.some((memory) => mergeable(memory, at))) {
       return { kind: 'nothing', reason: 'no-candidates' };
     }
+    eligible();
     const current = settings();
     const store = await storage.openConversation(conversationId);
     // 这次合并交成的改动：同一次合并里交了几次（同一步里调了两次）时累加，往事有一次变了就算变了
@@ -118,32 +155,71 @@ export function createMemoryMerging({
   }
 
   return {
-    async merge(conversationId) {
-      if (closing.signal.aborted) return { kind: 'failed', reason: 'aborted' };
-      if (running.has(conversationId)) return { kind: 'busy' };
-      const task = run(conversationId).catch((error: unknown): MergeRun => {
-        // 取快照、读设置、打开会话出错（核心那一段从不抛错）
-        if (closing.signal.aborted) return { kind: 'failed', reason: 'aborted' };
-        logger.warn(
-          {
-            conversationId,
-            error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-          },
-          'memory_merge.failed',
-        );
-        return { kind: 'failed', reason: 'error' };
-      });
-      running.set(conversationId, task);
-      try {
-        return await task;
-      } finally {
-        running.delete(conversationId);
-      }
+    begin(conversationId, by) {
+      if (closing.signal.aborted) return Promise.resolve({ kind: 'failed', reason: 'aborted' });
+      if (running.has(conversationId)) return undefined;
+      running.add(conversationId);
+      const announce = () => {
+        announced.add(conversationId);
+        tell({ type: 'start', conversationId, by });
+      };
+      if (by === 'panel') announce();
+      const task = run(conversationId, () => {
+        if (by === 'schedule') announce();
+      })
+        .catch((error: unknown): MergeRun => {
+          // 取快照、读设置、打开会话出错（核心那一段从不抛错）
+          if (closing.signal.aborted) return { kind: 'failed', reason: 'aborted' };
+          logger.warn(
+            {
+              conversationId,
+              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+            },
+            'memory_merge.failed',
+          );
+          return { kind: 'failed', reason: 'error' };
+        })
+        .then((result) => {
+          // 先放开（收到结束的事件马上再点不会撞上「正在合并」），再发结束的通知
+          running.delete(conversationId);
+          tasks.delete(task);
+          if (announced.delete(conversationId)) {
+            tell({ type: 'end', conversationId, by, run: result });
+          }
+          return result;
+        });
+      tasks.add(task);
+      return task;
     },
+    merging: (conversationId) => announced.has(conversationId),
     async close() {
       closing.abort();
-      await Promise.all(running.values());
+      await Promise.all(tasks);
     },
+  };
+}
+
+/** 合并的结果写成接口、事件里的样子（MemoryMergeResult） */
+export function mergeResultOf(run: MergeRun): MemoryMergeResult {
+  switch (run.kind) {
+    case 'merged':
+      return { result: 'merged', digest: run.digest, updated: run.updated, deleted: run.deleted };
+    case 'nothing':
+      return { result: 'nothing', reason: run.reason };
+    case 'failed':
+      return { result: 'failed', reason: run.reason };
+  }
+}
+
+/** 合并的通知推给面板：开始的推 merge_start，结束的推 merge_end（带结果）。没开网页服务时不推 */
+export function mergeNotifier(
+  events: Pick<Events, 'broadcast'> | undefined,
+): (notice: MergeNotice) => void {
+  return (notice) => {
+    if (!events) return;
+    const { conversationId, by } = notice;
+    if (notice.type === 'start') events.broadcast('merge_start', { conversationId, by });
+    else events.broadcast('merge_end', { conversationId, by, ...mergeResultOf(notice.run) });
   };
 }
 
@@ -174,7 +250,7 @@ export function startMemoryMergeSchedule({
   clock = systemClock,
 }: {
   storage: Pick<Storage, 'overviews' | 'lastScheduledMerge' | 'setLastScheduledMerge'>;
-  merging: Pick<MemoryMerging, 'merge'>;
+  merging: Pick<MemoryMerging, 'begin'>;
   enabled: () => boolean;
   logger: Logger;
   clock?: Clock;
@@ -202,8 +278,9 @@ export function startMemoryMergeSchedule({
     logger.info({ conversations: conversations.length }, 'memory_merge.schedule_start');
     for (const { id } of conversations) {
       if (stopped) break;
-      const result = await merging.merge(id);
-      counts[result.kind]++;
+      const merge = merging.begin(id, 'schedule');
+      if (merge) counts[(await merge).kind]++;
+      else counts.busy++;
     }
     logger.info({ ...counts, ...(stopped ? { stopped: true } : {}) }, 'memory_merge.schedule_end');
   }

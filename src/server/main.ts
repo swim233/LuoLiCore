@@ -29,7 +29,7 @@ import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
-import { createMemoryMerging, startMemoryMergeSchedule } from './memories/merge.js';
+import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
@@ -651,7 +651,8 @@ const backfill = (reason: 'startup' | 'switch') =>
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
 followCaptionSwitch(settings, () => backfill('switch'));
 // 合并久远的记忆：一个会话同时只有一次（定时的和面板的「立即合并」共用）。用回复所用的模型对象（同一个缓存），
-// 每次合并开始时取设置、读提示词；模型调用、工具调用记在那个会话下（经包过的存储，推给面板）
+// 每次合并开始时取设置、读提示词；模型调用、工具调用记在那个会话下（经包过的存储，推给面板）。开始、结束推
+// merge_start、merge_end（面板据此显示「合并中…」）
 const memoryMerging = createMemoryMerging({
   storage: observed,
   service: memoryService,
@@ -659,6 +660,7 @@ const memoryMerging = createMemoryMerging({
   settings: mergeSource(settings, modelOf),
   fileStore,
   logger,
+  notify: mergeNotifier(events),
 });
 const sessions = createSessions({
   settings: conversationSource(settings, modelOf, () => toolkit.toolbox().forReply(), uploadsOf),
@@ -803,7 +805,7 @@ if (config.web && events && views) {
     },
     memories: {
       panel: memoryService.panel,
-      merge: (conversationId) => memoryMerging.merge(conversationId),
+      merging: memoryMerging,
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => stopping,
     },

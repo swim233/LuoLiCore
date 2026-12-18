@@ -3,7 +3,9 @@ import type {
   MemoriesResponse,
   Memory,
   MemoryBackup,
-  MemoryMergeResponse,
+  MemoryMergeEndEvent,
+  MemoryMergeResult,
+  MemoryMergeStartEvent,
 } from '../../server/types';
 import { ApiError } from './api';
 import { link } from './link';
@@ -25,8 +27,10 @@ import { applyMemoryCount, boundApi } from './sync';
      打开时取一次（watchMemories），开着的时候这个会话来了 memory 事件就重新取，重连以后开着的重新取；关着时来的事件只标「过期」，下次打开重新取；
    - 往事（合并成的较早事件的概要，每个会话至多一条）单独放在列表的 digest 里，不混进 memories（条数、上限、新增都不含它）；
      修改、删除它和普通的一样，用它的编号，只是字数上限另算；清空连它一起清，撤销、恢复时放回它；
-   - 操作（新增、更新、删除、清空、撤销、恢复、立即合并）各调一个接口，等接口回来再改列表（不先改再回滚）；进行中的那一条有「处理中」的样子（busy），同一条不重复发；
-     立即合并按会话记 busy（页面关了再开还在），做完的结果由提示条说，列表靠 memory 事件刷新、不自己再取；
+   - 操作（新增、更新、删除、清空、撤销、恢复）各调一个接口，等接口回来再改列表（不先改再回滚）；进行中的那一条有「处理中」的样子（busy），同一条不重复发；
+   - 合并（立即合并的、每天定时的）：「正在合并」以核心服务说的为准，按会话记在 merging 里：列出记忆时带的、merge_start、merge_end；
+     立即合并的接口马上回「已开始」，结果由 merge_end 告知，列表靠 memory 事件刷新、不自己再取。提示条只给本页点的那一次出：回了「已开始」的会话记在 mine 里
+     （换会话、关全屏再回来结果到了照样出；刷新页面就没了，之前点的那次结束时不出），结果到了发 bus 的 memory:merged，提示条在 widgets 里接；
      出错时接口给的是代号加一句话，换成面板自己的字（memory-rules.ts 的 problemText）；
    - 草稿：新增框里打了一半的字、正在修改的那一条和它的草稿，按会话留在这个 store 里：弹出框关了再开还在，刷新就没了，不进浏览器的存储；
    - 这里不碰界面（提示条在 widgets/sessions/memory-actions.ts）。接口来自 boundApi()：正式构建连真的接口，开发模式是模拟的服务。 */
@@ -52,6 +56,10 @@ interface MemoryState {
   busy: Record<string, true>;
   /** 没成功的原因（面板的字），键见 opKey */
   errors: Record<string, string>;
+  /** 正在合并的会话（核心服务说的，定时的合并也算） */
+  merging: Record<string, true>;
+  /** 本页点的立即合并，接口回了「已开始」、结果（merge_end）还没到的会话：结果到了给提示条 */
+  mine: Record<string, true>;
   /** 新增框里的草稿，按会话 */
   addDrafts: Record<string, string>;
   /** 正在修改哪一条（编号，不带 #），按会话 */
@@ -64,6 +72,8 @@ export const memory = createStore<MemoryState>({
   lists: {},
   busy: {},
   errors: {},
+  merging: {},
+  mine: {},
   addDrafts: {},
   editing: {},
   editDrafts: {},
@@ -109,6 +119,11 @@ const fetching = new Map<string, { again: boolean }>();
 /** 弹出框开着的会话（数：窗口里和全屏里可能各开一个） */
 const watching = new Map<string, number>();
 
+/** 每个会话里合并的事件（merge_start、merge_end）来过的次数：取列表期间来过，列表里的「正在合并」就是旧的，不采用 */
+const mergeGens = new Map<string, number>();
+/** 立即合并的请求在路上的会话：回应到之前就来了的 merge_start、merge_end 记在这里（见 mergeMemories） */
+const asking = new Map<string, { started: boolean; result?: MemoryMergeResult }>();
+
 /** 取回来的列表放进去；正在修改的那一条（含往事）已经不在了（洛璃删了、合并了）时，修改和它的草稿一起去掉 */
 function applyList(convId: string, res: MemoriesResponse) {
   memory.set((s) => {
@@ -153,6 +168,7 @@ async function refresh(convId: string): Promise<void> {
     do {
       job.again = false;
       const gen = gens.get(convId) ?? 0;
+      const mergeGen = mergeGens.get(convId) ?? 0;
       try {
         const res = await boundApi().memories(convId);
         if ((gens.get(convId) ?? 0) !== gen) {
@@ -160,6 +176,8 @@ async function refresh(convId: string): Promise<void> {
           continue;
         }
         applyList(convId, res);
+        // 取的期间来过合并的事件（含本页的「已开始」回应）时，那些比这份列表新，「正在合并」以它们为准
+        if ((mergeGens.get(convId) ?? 0) === mergeGen) syncMerging(convId, !!res.merging);
       } catch (e) {
         // 已经取到过的，再取失败就照旧（连接状态由 link 管）；还没有的写读取失败，能重试
         const cur = memory.get().lists[convId];
@@ -213,22 +231,105 @@ export function resetMemory() {
   gens.clear();
   fetching.clear();
   watching.clear();
-  memory.set({ lists: {}, busy: {}, errors: {}, addDrafts: {}, editing: {}, editDrafts: {} });
+  mergeGens.clear();
+  asking.clear();
+  memory.set({
+    lists: {},
+    busy: {},
+    errors: {},
+    merging: {},
+    mine: {},
+    addDrafts: {},
+    editing: {},
+    editDrafts: {},
+  });
 }
 
-/** 整个重新来过（开发模式的演示面板切换读取成败用）：列表都丢掉，开着的重新取（先显示加载中） */
-export function reloadMemories() {
+/**
+ * 整个重新来过（开发模式的演示面板用：切换读取成败、模拟刷新页面）：列表都丢掉，开着的重新取（先显示加载中）；
+ * page 为真时像刷新了页面：连「正在合并」「是我点的」也忘掉，要等列表取回来才知道
+ */
+export function reloadMemories(page = false) {
   const open = new Set(watching.keys());
-  memory.set({ lists: {} });
+  memory.set({ lists: {}, ...(page ? { merging: {}, mine: {} } : {}) });
   for (const convId of open) retryMemories(convId);
 }
 
-/** 重新连上核心服务（收到 hello）、整批换了数据：开着的重新取，别的有列表的标过期 */
+/**
+ * 重新连上核心服务（收到 hello）、整批换了数据：开着的重新取，别的有列表的标过期；断开期间可能错过了 merge_end，
+ * 记着在合并的会话不论开没开着都重新取一次，「正在合并」按列表里的改过来
+ */
 export function resyncMemories() {
-  for (const convId of Object.keys(memory.get().lists)) {
-    if (watching.has(convId)) void refresh(convId);
+  const s = memory.get();
+  const ids = new Set([...Object.keys(s.lists), ...Object.keys(s.merging), ...Object.keys(s.mine)]);
+  for (const convId of ids) {
+    if (watching.has(convId) || s.merging[convId] || s.mine[convId]) void refresh(convId);
     else markStale(convId);
   }
+}
+
+/* ---------- 合并 ---------- */
+
+function setMerging(convId: string, on: boolean) {
+  if (!!memory.get().merging[convId] === on) return;
+  memory.set((s) => ({
+    merging: on ? { ...s.merging, [convId]: true } : without(s.merging, convId),
+  }));
+}
+
+/**
+ * 按取回来的列表定「正在合并」。列表说没在合并时，这个会话的「是我点的」一并清掉：那次合并已经做完了
+ * （断线期间错过了 merge_end），留着的话以后别的标签页点的合并做完，本页会多出一条提示条
+ */
+function syncMerging(convId: string, on: boolean) {
+  setMerging(convId, on);
+  if (!on && memory.get().mine[convId]) memory.set((s) => ({ mine: without(s.mine, convId) }));
+}
+
+/**
+ * SSE 的 merge_start：这个会话开始合并（立即合并的、定时的）。定时的合并不是本页点的，之前留下的「是我点的」不再作数；
+ * 本页的请求还在路上时记下「开始了」（merge_end 比回应先到时靠它认出是这一次的）
+ */
+export function applyMergeStart(ev: MemoryMergeStartEvent) {
+  const convId = ev.conversationId;
+  mergeGens.set(convId, (mergeGens.get(convId) ?? 0) + 1);
+  const ask = asking.get(convId);
+  if (ask) {
+    ask.started = true;
+    delete ask.result;
+  }
+  memory.set((s) => ({
+    merging: { ...s.merging, [convId]: true },
+    ...(ev.by === 'schedule' && s.mine[convId] ? { mine: without(s.mine, convId) } : {}),
+  }));
+}
+
+/** merge_end 事件里的结果（去掉会话和谁发起的） */
+function resultOf(ev: MemoryMergeEndEvent): MemoryMergeResult {
+  switch (ev.result) {
+    case 'merged':
+      return { result: 'merged', digest: ev.digest, updated: ev.updated, deleted: ev.deleted };
+    case 'nothing':
+      return { result: 'nothing', reason: ev.reason };
+    case 'failed':
+      return { result: 'failed', reason: ev.reason };
+  }
+}
+
+/**
+ * SSE 的 merge_end：这个会话的合并做完了，按钮恢复；本页点的那一次发 memory:merged（提示条在 widgets 里接）。
+ * 列表靠合并另推的 memory 事件刷新
+ */
+export function applyMergeEnd(ev: MemoryMergeEndEvent) {
+  const convId = ev.conversationId;
+  const result = resultOf(ev);
+  mergeGens.set(convId, (mergeGens.get(convId) ?? 0) + 1);
+  const ask = asking.get(convId);
+  // 本页的请求还在路上、它的开始已经到了：结果先记下，回应到了再说（mergeMemories）
+  if (ask?.started) ask.result = result;
+  const mine = !!memory.get().mine[convId];
+  memory.set((s) => ({ merging: without(s.merging, convId), mine: without(s.mine, convId) }));
+  if (mine) bus.emit('memory:merged', { convId, result });
 }
 
 /* ---------- 操作 ---------- */
@@ -447,13 +548,42 @@ export async function restoreMemory(
 }
 
 /**
- * 立即合并：按会话记「处理中」（merge 这一项），等接口回来（可能一两分钟）；结果交给调用的人说（提示条）。
- * 合并改了记忆以后列表靠 memory 事件刷新，这里不动列表。已经在合并时什么都不做（undefined）；连不上核心服务时不发、报「没响应」
+ * 立即合并：接口马上回「已开始」，这个会话记为在合并、记为是本页点的，结果由 merge_end 告知（applyMergeEnd）；
+ * 请求在路上时（merge 这一项 busy）再点不重复发。这个会话已经在合并（定时的、别处点的）时接口回 409，同样记为在合并
+ * （没收到 merge_start 也认），原因是「正在合并，请稍后」；连不上核心服务时不发、别的出错同别的操作（「核心服务未响应」）。
+ * 回应比 merge_end 晚到（合并秒完，如没有够格的记忆）时，结果已经记在 asking 里，这里补发
  */
 export async function mergeMemories(
   convId: string,
-): Promise<OpResult<MemoryMergeResponse> | undefined> {
-  return run(convId, 'merge', '', () => boundApi().mergeMemories(convId), false);
+): Promise<OpResult<{ result: 'started' }> | undefined> {
+  return run(
+    convId,
+    'merge',
+    '',
+    async () => {
+      const ask: { started: boolean; result?: MemoryMergeResult } = { started: false };
+      asking.set(convId, ask);
+      try {
+        const res = await boundApi().mergeMemories(convId);
+        if (ask.result) bus.emit('memory:merged', { convId, result: ask.result });
+        else {
+          // 回应到之前就发出去的列表请求，取回来的「正在合并」是旧的：算一次合并的事件，让它不采用
+          mergeGens.set(convId, (mergeGens.get(convId) ?? 0) + 1);
+          memory.set((s) => ({
+            merging: { ...s.merging, [convId]: true },
+            mine: { ...s.mine, [convId]: true },
+          }));
+        }
+        return res;
+      } catch (e) {
+        if (e instanceof ApiError && e.extra?.code === 'merging') setMerging(convId, true);
+        throw e;
+      } finally {
+        asking.delete(convId);
+      }
+    },
+    false,
+  );
 }
 
 /* ---------- 草稿 ---------- */

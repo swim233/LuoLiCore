@@ -11,20 +11,23 @@ import type {
   MemoryContentRequest,
   MemoryDeleteResponse,
   MemoryErrorResponse,
-  MemoryMergeResponse,
+  MemoryMergeStartResponse,
   MemoryResponse,
   MemoryUndoRequest,
   MemoryUndoResponse,
 } from '../types.js';
-import type { MergeRun } from './merge.js';
+import type { MemoryMerging } from './merge.js';
 import { backupDays, digestLimits, memoryLimits } from './rules.js';
 import type { PanelMemories, PanelProblem } from './service.js';
 
 /** 记忆的接口要用的：面板的操作、立即合并、有没有这个会话、核心服务是不是正在退出 */
 export type MemoriesApi = {
   panel: PanelMemories;
-  /** 对一个会话合并一次（同定时的那次，不看记忆和定期合并的开关），等它做完 */
-  merge: (conversationId: string) => Promise<MergeRun>;
+  /**
+   * 合并：begin 开始对一个会话合并一次（同定时的那次，不看记忆和定期合并的开关；这个会话已经在合并时为 undefined），
+   * merging 是这个会话此刻是不是正在合并（列出时带上）
+   */
+  merging: Pick<MemoryMerging, 'begin' | 'merging'>;
   /** 有没有这个会话（没有时 404 no-conversation；存储对不存在的会话会抛错，所以先查） */
   exists: (conversationId: string) => Promise<boolean>;
   /** 核心服务正在退出：写的那几个回 503 */
@@ -103,7 +106,7 @@ function problemResponse(
  * 写的那几个先看请求体大小（413）、正在退出（503），再看参数和请求体（400）、有没有这个会话（404）。
  * 记忆的开关关着时照常用。日志照别的接口（每个请求一行，不记请求体）；清空、放回、恢复的日志由记忆的服务记
  */
-export function memoryRoutes({ panel, merge, exists, closing }: MemoriesApi) {
+export function memoryRoutes({ panel, merging, exists, closing }: MemoriesApi) {
   const conversation = z.object({ id: z.string().min(1).max(200) });
   const memory = conversation.extend({ ref: z.string().min(1).max(200) });
   const backup = conversation.extend({
@@ -151,6 +154,7 @@ export function memoryRoutes({ panel, merge, exists, closing }: MemoriesApi) {
       return c.json<MemoriesResponse>({
         memories,
         ...(digest ? { digest } : {}),
+        ...(merging.merging(id) ? { merging: true as const } : {}),
         backups,
         limits: {
           perConversation: memoryLimits.perConversation,
@@ -167,27 +171,15 @@ export function memoryRoutes({ panel, merge, exists, closing }: MemoriesApi) {
       zValidator('param', conversation, invalid),
       zValidator('json', emptyBody, invalid),
       async (c) => {
-        // 立即合并：等合并做完再回。合并了、不用合并 200；这个会话已经有一次在跑 409 merging；失败（含冲突）500
-        // merge-failed，详情只进日志
+        // 立即合并：开始了就回 202，结果由 merge_start、merge_end 事件推（合并在后台做完，不看这个请求）；这个会话
+        // 已经有一次在跑 409 merging
         const { id } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
-        const result = await merge(id);
-        switch (result.kind) {
-          case 'merged':
-            return c.json<MemoryMergeResponse>({
-              result: 'merged',
-              digest: result.digest,
-              updated: result.updated,
-              deleted: result.deleted,
-            });
-          case 'nothing':
-            return c.json<MemoryMergeResponse>({ result: 'nothing', reason: result.reason });
-          case 'busy':
-            return c.json<MemoryErrorResponse>({ code: 'merging', error: '正在合并，请稍后' }, 409);
-          case 'failed':
-            return c.json<MemoryErrorResponse>({ code: 'merge-failed', error: '合并失败' }, 500);
+        if (!merging.begin(id, 'panel')) {
+          return c.json<MemoryErrorResponse>({ code: 'merging', error: '正在合并，请稍后' }, 409);
         }
+        return c.json<MemoryMergeStartResponse>({ result: 'started' }, 202);
       },
     )
     .post(

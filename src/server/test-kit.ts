@@ -22,7 +22,7 @@ import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
-import { createMemoryMerging } from './memories/merge.js';
+import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
@@ -623,6 +623,7 @@ export async function testService({
           },
     fileStore,
     logger,
+    notify: mergeNotifier(events),
     now: clock ? () => clock.now() : (now ?? (() => new Date())),
   });
   // 核心服务正在退出（PATCH /api/settings 回 503）：测试里用 closing() 拨
@@ -760,7 +761,7 @@ export async function testService({
     // 记忆的接口（ADR-0019）总是有，照服务的接法
     memories: {
       panel: memories.panel,
-      merge: (conversationId) => merging.merge(conversationId),
+      merging,
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => leaving,
     },

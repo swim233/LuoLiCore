@@ -1,9 +1,14 @@
 import { formatTimeAt } from '@luoli/ui/controls';
-import type { Memory, MemoryBackup, MemoryErrorResponse } from '../../server/types';
+import type {
+  Memory,
+  MemoryBackup,
+  MemoryErrorResponse,
+  MemoryMergeResult,
+} from '../../server/types';
 
 /* 记忆的纯逻辑（ADR-0019）：入口的字、一条的小字、时间的写法、字数怎么数、保存之前自己先查的几条、
    接口的代号换成面板的字、矮的窗口点入口怎么办。不碰界面和网络；状态与操作在 memory.ts。
-   界面上的字照 .handoff/memory/step-7/spec.md 第 6 节；数字（100、200、1000、30）用接口给的上限填，不写死。
+   界面上的字照 .handoff/memory/step-7/spec.md 第 6 节；数字（100、200、1500、30）用接口给的上限填，不写死。
    往事（合并成的较早事件的概要，每个会话至多一条，Memory 的 digest）也是一条记忆，只是编号的位置写「往事」、上限另算。 */
 
 /** 接口给的四个数：每个会话最多几条（不算往事）、每条最多几个字（按码点数）、往事最多几个字、留底留几天 */
@@ -18,7 +23,7 @@ export interface MemoryLimits {
 export const DEFAULT_LIMITS: MemoryLimits = {
   perConversation: 100,
   maxChars: 200,
-  digestMaxChars: 1000,
+  digestMaxChars: 1500,
   backupDays: 30,
 };
 
@@ -192,8 +197,6 @@ export function problemText(op: MemoryOp, f: MemoryFailure, limits: MemoryLimits
       return '此会话已不存在';
     case 'merging':
       return '正在合并，请稍后';
-    case 'merge-failed':
-      return '合并失败';
     default:
       return f.error;
   }
@@ -237,6 +240,7 @@ export const clearDescription = (n: number, digest = false): string =>
 export const MERGE_LABEL = '立即合并';
 export const MERGING_LABEL = '合并中…';
 export const NOTHING_TO_MERGE = '无需合并';
+export const MERGE_FAILED = '合并失败';
 
 /**
  * 立即合并做完以后的提示：「已合并：往事已更新，更新 2 条、删除 5 条」。往事没变时去掉「往事已更新，」，为 0 的项省掉；
@@ -249,6 +253,21 @@ export function mergedToast(r: { digest: boolean; updated: number; deleted: numb
   ].join('、');
   const parts = [...(r.digest ? ['往事已更新'] : []), ...(counts ? [counts] : [])];
   return parts.length ? `已合并：${parts.join('，')}` : NOTHING_TO_MERGE;
+}
+
+/**
+ * 一次合并做完（merge_end 事件）以后的提示条：合并了、不用合并是普通的，失败（出错、超时、冲突、退出时中止，详情只进核心服务的日志）
+ * 是红色的。只给本页点的那一次出，定时的不出
+ */
+export function mergeEndToast(r: MemoryMergeResult): { text: string; danger: boolean } {
+  switch (r.result) {
+    case 'merged':
+      return { text: mergedToast(r), danger: false };
+    case 'nothing':
+      return { text: NOTHING_TO_MERGE, danger: false };
+    case 'failed':
+      return { text: MERGE_FAILED, danger: true };
+  }
 }
 
 /* ---------- 开关、矮的窗口 ---------- */

@@ -7,14 +7,14 @@ import {
   restoreMemory,
   undoMemories,
 } from '../../model/memory';
+import { bus } from '../../model/bus';
 import {
   DIGEST_DELETED_TOAST,
-  NOTHING_TO_MERGE,
   RESTORED_TOAST,
   UNDONE_TOAST,
   clearedToast,
   deletedToast,
-  mergedToast,
+  mergeEndToast,
 } from '../../model/memory-rules';
 import { toast } from '../../state/ui';
 
@@ -60,18 +60,22 @@ export async function emptyMemories(convId: string) {
 }
 
 /**
- * 立即合并：等合并做完（可能一两分钟，期间按钮写「合并中…」，数据层记着，关掉再开还在），用提示条报结果：
- * 合并了「已合并：往事已更新，更新 2 条、删除 5 条」、不用合并「无需合并」；正在合并、失败、连不上写原因（红色）
+ * 立即合并：发请求，接口马上回「已开始」（之后按钮写「合并中…」靠数据层记的「正在合并」，不在这里等）；
+ * 这时没有提示条，结果在下面 memory:merged 里说。正在合并（409）、连不上、别的出错写原因（红色）
  */
 export async function mergeNow(convId: string) {
   const res = await mergeMemories(convId);
-  if (!res) return;
-  if (!res.ok) {
-    toast(res.message, { tone: 'danger' });
-    return;
-  }
-  toast(res.value.result === 'merged' ? mergedToast(res.value) : NOTHING_TO_MERGE);
+  if (res && !res.ok) toast(res.message, { tone: 'danger' });
 }
+
+/**
+ * 本页点的那一次合并做完了（数据层只对本页点的发，定时的、别处点的不发；换会话、关掉全屏再回来、窗口里没开记忆页都照样出）：
+ * 合并了「已合并：往事已更新，更新 2 条、删除 5 条」、不用合并「无需合并」、失败「合并失败」（红色）
+ */
+bus.on('memory:merged', ({ result }) => {
+  const { text, danger } = mergeEndToast(result);
+  toast(text, danger ? { tone: 'danger' } : undefined);
+});
 
 /** 恢复一条留底：成功后提示「已恢复」（没有撤销） */
 export async function restoreBackup(convId: string, backupId: number) {

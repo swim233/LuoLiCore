@@ -246,7 +246,7 @@ describe('读一个会话的记忆和留底', () => {
     expect(body.limits).toEqual({
       perConversation: 100,
       maxChars: 200,
-      digestMaxChars: 1000,
+      digestMaxChars: 1500,
       backupDays: 30,
     });
 
