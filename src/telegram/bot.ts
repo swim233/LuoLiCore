@@ -1757,19 +1757,23 @@ export function createTelegramBot({
     /**
      * 插件经 ctx.telegram 发一段文字（ADR-0030）：照她的回复排版（见 piecesOf，富文本的开关照旧），第一条引用
      * replyTo。只对白名单里的群和私聊（照此刻的设置）；正在关闭时不发。不进历史，她看不到。返回发出的消息 id
-     * （按先后；拿不到 id 的不在里面）；第一条就没发出时失败。日志同发送失败，不记正文
+     * （按先后；拿不到 id 的不在里面）；第一条就没发出时失败。日志同发送失败，不记正文。
+     * 登录通知（ADR-0034）也走这里：plain 时照原文发普通消息（不按 Markdown 转：通行密钥的名字里的符号照原样），
+     * 日志里记 from: login-notify
      */
     async post(
       chatId: string,
       text: string,
       replyTo?: number,
+      options?: { plain?: boolean },
     ): Promise<{ ok: true; messageIds: number[] } | { ok: false; reason: PluginSendFailure }> {
       if (closing) return { ok: false, reason: 'closing' };
       if (!isAllowedChat(chatId, current())) return { ok: false, reason: 'not-allowed' };
       const ids: number[] = [];
-      const fields = { chatId, from: 'plugin' };
+      const fields = { chatId, from: options?.plain ? 'login-notify' : 'plugin' };
+      const pieces: RichPiece[] = options?.plain ? [{ raw: text }] : piecesOf(text);
       let sent = 0;
-      for (const [index, piece] of piecesOf(text).entries()) {
+      for (const [index, piece] of pieces.entries()) {
         const done = await deliver({ chatId: Number(chatId) }, piece, {
           replyTo: index === 0 ? replyTo : undefined,
           fields,

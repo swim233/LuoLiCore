@@ -194,7 +194,7 @@ describe('PATCH /api/settings：改一项、几项', () => {
 
     expect(status).toBe(200);
     const items = (body as SettingsPatchResponse).items;
-    expect(items).toHaveLength(34);
+    expect(items).toHaveLength(35);
     expect(items.find((item) => item.name === 'LUOLI_MAX_STEPS')).toMatchObject({
       source: 'file',
       value: 80,
@@ -321,6 +321,75 @@ describe('PATCH /api/settings：校验', () => {
   });
 });
 
+describe('PATCH /api/settings：登录通知（ADR-0034）', () => {
+  it('须在私聊白名单里；两项一起改时按改完的值查；以后从白名单里删掉不拦', async () => {
+    const { patch, itemOf, fileContent } = await setup({ env: { LUOLI_TELEGRAM_USERS: '11,22' } });
+    const notAllowed = {
+      name: 'LUOLI_LOGIN_NOTIFY',
+      code: 'not-private-user',
+      text: '须为允许私聊的用户',
+    };
+
+    expect(await patch({ LUOLI_LOGIN_NOTIFY: '33' })).toEqual({
+      status: 400,
+      text: expect.any(String),
+      body: { error: '设置未保存：1 项有误', problems: [notAllowed] },
+    });
+    // 同一次修改里加进白名单：照改完的查
+    expect((await patch({ LUOLI_LOGIN_NOTIFY: '33', LUOLI_TELEGRAM_USERS: ['33'] })).status).toBe(
+      200,
+    );
+    expect(await itemOf('LUOLI_LOGIN_NOTIFY')).toMatchObject({
+      group: 'account',
+      kind: 'text',
+      source: 'file',
+      value: '33',
+    });
+    // 同一次修改里从白名单里拿掉：不收
+    expect(
+      (await patch({ LUOLI_LOGIN_NOTIFY: '11', LUOLI_TELEGRAM_USERS: ['33'] })).body,
+    ).toMatchObject({ problems: [notAllowed] });
+    // 以后单独从白名单里删掉：不拦
+    expect((await patch({ LUOLI_TELEGRAM_USERS: ['22'] })).status).toBe(200);
+    expect(fileContent()).toMatchObject({
+      ok: true,
+      content: { LUOLI_LOGIN_NOTIFY: '33', LUOLI_TELEGRAM_USERS: '22' },
+    });
+    // 清空：不发，也不查
+    expect((await patch({ LUOLI_LOGIN_NOTIFY: '' })).status).toBe(200);
+  });
+
+  it('格式：不是数字照 id 的报法；群、频道的 id（负数）、0 不是能私聊的用户；前导零去掉', async () => {
+    const { patch, itemOf } = await setup({ env: { LUOLI_TELEGRAM_USERS: '11' } });
+
+    expect((await patch({ LUOLI_LOGIN_NOTIFY: 'abc' })).body).toMatchObject({
+      problems: [{ name: 'LUOLI_LOGIN_NOTIFY', code: 'ids', text: '不是数字 id' }],
+    });
+    expect((await patch({ LUOLI_LOGIN_NOTIFY: '11,22' })).body).toMatchObject({
+      problems: [{ name: 'LUOLI_LOGIN_NOTIFY', code: 'ids', text: '不是数字 id' }],
+    });
+    for (const value of ['-1001', '0']) {
+      expect((await patch({ LUOLI_LOGIN_NOTIFY: value })).body).toMatchObject({
+        problems: [{ name: 'LUOLI_LOGIN_NOTIFY', code: 'not-private-user' }],
+      });
+    }
+    expect((await patch({ LUOLI_LOGIN_NOTIFY: ' 011 ' })).status).toBe(200);
+    expect(await itemOf('LUOLI_LOGIN_NOTIFY')).toMatchObject({ value: '11' });
+  });
+
+  it('启动时：不在白名单里不拦（发不出只记日志）；不是数字、不是正数报错', () => {
+    const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'm' };
+    const parse = (env: Env) =>
+      parseServerConfig({ ...base, ...env }, { systemUser: () => 'alice' });
+
+    expect(parse({ LUOLI_LOGIN_NOTIFY: '700000002' }).ok).toBe(true);
+    const bad = parse({ LUOLI_LOGIN_NOTIFY: 'x', LUOLI_TELEGRAM_USERS: '1' });
+    expect(bad.ok ? '' : bad.error).toContain('LUOLI_LOGIN_NOTIFY 不是数字 id');
+    const group = parse({ LUOLI_LOGIN_NOTIFY: '-1001' });
+    expect(group.ok ? '' : group.error).toContain('LUOLI_LOGIN_NOTIFY 须为允许私聊的用户');
+  });
+});
+
 describe('PATCH /api/settings：恢复、空值、没有变化', () => {
   it('恢复：从文件里拿掉，退回环境变量或默认值；恢复一个本来不在文件里的项什么都不做', async () => {
     const { patch, itemOf, fileContent, events, logs } = await setup({
@@ -339,7 +408,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
 
     const again = await patch({ LUOLI_KEEP_MESSAGES: null });
     expect(again.status).toBe(200);
-    expect((again.body as SettingsPatchResponse).items).toHaveLength(34);
+    expect((again.body as SettingsPatchResponse).items).toHaveLength(35);
     await sleep(20);
     expect(events.of('settings')).toHaveLength(1);
     expect(logs('settings.changed')).toHaveLength(1);
@@ -370,7 +439,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
     const { status, body } = await patch({ LUOLI_MAX_STEPS: 80 });
 
     expect(status).toBe(200);
-    expect((body as SettingsPatchResponse).items).toHaveLength(34);
+    expect((body as SettingsPatchResponse).items).toHaveLength(35);
     const after = statSync(path);
     expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs]);
     await sleep(20);

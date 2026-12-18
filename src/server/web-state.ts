@@ -40,13 +40,31 @@ CREATE TABLE password (
 );
 CREATE TABLE logins (
   token_hash TEXT PRIMARY KEY,  -- 登录令牌（cookie 的值）的 SHA-256，十六进制
-  method     TEXT NOT NULL,     -- 登录的方式：password
+  method     TEXT NOT NULL,     -- 登录的方式：password、passkey
   created_at TEXT NOT NULL,     -- 登录的时间（ISO）
   used_at    TEXT NOT NULL,     -- 最近一次使用（ISO，最多每小时写一次）；30 天没用就过期
   ip         TEXT NOT NULL,     -- 登录时的来源 IP
   user_agent TEXT NOT NULL      -- 登录时的 User-Agent（截短）
 );
 CREATE INDEX logins_used_at ON logins (used_at);
+`,
+  // 通行密钥（ADR-0034）：公钥是浏览器给的 SPKI，不验来历证明
+  `
+CREATE TABLE passkeys (
+  id         TEXT PRIMARY KEY,  -- 凭据 id（base64url）
+  public_key BLOB NOT NULL,     -- 公钥（SPKI 的 DER）
+  algorithm  INTEGER NOT NULL,  -- 签名算法（COSE 的编号）：-8 EdDSA、-7 ES256、-257 RS256
+  counter    INTEGER NOT NULL,  -- 签名计数（同步的通行密钥一直是 0）
+  name       TEXT NOT NULL,     -- 名字（默认是添加时的「浏览器 · 系统」，最长 64 个字符）
+  created_at TEXT NOT NULL,     -- 添加的时间（ISO）
+  used_at    TEXT               -- 最近一次用它登录的时间（ISO）；没用过时为 NULL
+);
+CREATE TABLE passkey_user (
+  id     INTEGER PRIMARY KEY CHECK (id = 1),
+  handle BLOB NOT NULL          -- 用户句柄：随机 32 字节，第一次用到时生成，以后不变
+);
+-- 用通行密钥登录的：哪一把（凭据 id）；删掉那一把时用它建的登录跟着删
+ALTER TABLE logins ADD COLUMN passkey_id TEXT;
 `,
 ];
 

@@ -151,6 +151,12 @@ export function testStorage(): Storage {
 /** 没有进行中的回复的现场 */
 export const emptyLive: LiveSnapshot = { seq: 0, replies: [] };
 
+/** 没有设置时助手的名字（通行密钥的选项里的站点名称） */
+export const testAssistantName = '洛璃';
+
+/** 直接用 createApp 的测试里网页会话的发言人名称（通行密钥的选项里的账号名） */
+export const testWebName = 'Alice';
+
 /**
  * 登录（ADR-0034），给直接用 createApp 的测试：内存里的 web.db、现生成的 CLI 令牌。headers 是带着这个令牌的
  * Authorization
@@ -158,7 +164,13 @@ export const emptyLive: LiveSnapshot = { seq: 0, replies: [] };
 export async function testAuth(logger: Logger) {
   const webState = await openWebState(':memory:', async () => []);
   const cliToken = newToken();
-  const auth = createAuth({ store: webState.auth, cliToken, logger });
+  const auth = createAuth({
+    store: webState.auth,
+    cliToken,
+    logger,
+    assistantName: () => testAssistantName,
+    webName: () => testWebName,
+  });
   return { auth, cliToken, webState, headers: { authorization: `Bearer ${cliToken}` } };
 }
 
@@ -681,6 +693,10 @@ export async function testService({
     store: webState.auth,
     cliToken,
     logger,
+    // 通行密钥的选项里的站点名称：有设置时照服务的接法取 LUOLI_NAME
+    assistantName: () => settings?.current.values().LUOLI_NAME ?? testAssistantName,
+    // 通行密钥的账号名：网页会话的发言人名称，同网页会话
+    webName: webAuthor,
     ...(authOptions.now ? { now: authOptions.now } : {}),
     ...(authOptions.recheckMs !== undefined ? { recheckMs: authOptions.recheckMs } : {}),
     ...(authOptions.notify ? { notify: authOptions.notify } : {}),

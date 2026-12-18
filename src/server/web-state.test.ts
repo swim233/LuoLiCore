@@ -217,6 +217,106 @@ describe('网页状态库（web.db）', () => {
     });
   });
 
+  it('第四版的旧文件（加了登录）：升级加上通行密钥的表，原来的登录照旧（不是用通行密钥登录的）', async () => {
+    const path = await tempPath();
+    const raw = new DatabaseSync(path);
+    raw.exec(`CREATE TABLE read_marks (
+      conversation_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, updated_at TEXT NOT NULL)`);
+    raw.exec(`CREATE TABLE titles (
+      conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL)`);
+    raw.exec(`CREATE TABLE avatars (
+      platform TEXT NOT NULL, subject_id TEXT NOT NULL, kind TEXT NOT NULL, file TEXT, file_key TEXT,
+      checked_at TEXT NOT NULL, failed INTEGER NOT NULL, PRIMARY KEY (platform, subject_id))`);
+    raw.exec(`CREATE TABLE password (
+      id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+    raw.exec(`CREATE TABLE logins (
+      token_hash TEXT PRIMARY KEY, method TEXT NOT NULL, created_at TEXT NOT NULL, used_at TEXT NOT NULL,
+      ip TEXT NOT NULL, user_agent TEXT NOT NULL)`);
+    raw.exec(
+      "INSERT INTO logins VALUES ('h1', 'password', '2026-12-18T08:00:00.000Z', '2026-12-18T08:00:00.000Z', '203.0.113.5', 'UA')",
+    );
+    raw.exec('PRAGMA user_version = 4');
+    raw.close();
+
+    const { state } = await open(path);
+    const at = new Date('2026-12-18T08:00:00.000Z');
+    expect(state.auth.login('h1')).toEqual({
+      tokenHash: 'h1',
+      method: 'password',
+      createdAt: at,
+      usedAt: at,
+      ip: '203.0.113.5',
+      userAgent: 'UA',
+    });
+    expect(state.auth.passkeys()).toEqual([]);
+    state.auth.addLogin({
+      tokenHash: 'h2',
+      method: 'passkey',
+      passkeyId: 'cred-1',
+      createdAt: at,
+      usedAt: at,
+      ip: '203.0.113.6',
+      userAgent: 'UA2',
+    });
+    expect(state.auth.login('h2')).toMatchObject({ method: 'passkey', passkeyId: 'cred-1' });
+  });
+
+  it('通行密钥：按添加的先后列出，凭据 id 不重复，改名、记下使用、删除（连同用它建的登录）；用户句柄生成一次以后不变', async () => {
+    const path = await tempPath();
+    const { state } = await open(path);
+    const key = (id: string, createdAt: string) => ({
+      id,
+      publicKey: new Uint8Array([1, 2, 3]),
+      algorithm: -7 as const,
+      counter: 0,
+      name: `钥匙 ${id}`,
+      createdAt: new Date(createdAt),
+    });
+
+    expect(state.auth.addPasskey(key('b', '2026-12-18T09:00:00.000Z'))).toBe(true);
+    expect(state.auth.addPasskey(key('a', '2026-12-18T08:00:00.000Z'))).toBe(true);
+    expect(state.auth.addPasskey(key('a', '2026-12-18T10:00:00.000Z'))).toBe(false);
+    expect(state.auth.passkeys().map((record) => record.id)).toEqual(['a', 'b']);
+    expect(state.auth.passkey('a')).toEqual(key('a', '2026-12-18T08:00:00.000Z'));
+
+    expect(state.auth.renamePasskey('a', '新名字')?.name).toBe('新名字');
+    expect(state.auth.renamePasskey('none', 'x')).toBeUndefined();
+    const used = new Date('2026-12-19T08:00:00.000Z');
+    state.auth.usePasskey('a', 7, used);
+    expect(state.auth.passkey('a')).toMatchObject({ counter: 7, usedAt: used });
+    const login = (tokenHash: string, passkeyId?: string) =>
+      state.auth.addLogin({
+        tokenHash,
+        method: passkeyId ? 'passkey' : 'password',
+        ...(passkeyId ? { passkeyId } : {}),
+        createdAt: used,
+        usedAt: used,
+        ip: '203.0.113.5',
+        userAgent: 'UA',
+      });
+    login('with-b-1', 'b');
+    login('with-b-2', 'b');
+    login('with-a', 'a');
+    login('password');
+    // 删掉一把：用它建的登录一起撤掉，别的不动
+    const removed = state.auth.removePasskey('b');
+    expect(removed?.passkey.name).toBe('钥匙 b');
+    expect(removed?.logins).toBe(2);
+    expect(state.auth.login('with-b-1')).toBeUndefined();
+    expect(state.auth.login('with-b-2')).toBeUndefined();
+    expect(state.auth.login('with-a')).toBeDefined();
+    expect(state.auth.login('password')).toBeDefined();
+    expect(state.auth.removePasskey('b')).toBeUndefined();
+
+    const handle = state.auth.userHandle();
+    expect(handle).toHaveLength(32);
+    expect(state.auth.userHandle()).toEqual(handle);
+    state.close();
+    const again = await open(path);
+    expect(again.state.auth.userHandle()).toEqual(handle);
+    expect(again.state.auth.passkeys().map((record) => record.name)).toEqual(['新名字']);
+  });
+
   it('文件的版本比程序新时报错，不动文件', async () => {
     const path = await tempPath();
     const raw = new DatabaseSync(path);

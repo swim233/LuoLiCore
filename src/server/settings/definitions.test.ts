@@ -20,12 +20,12 @@ function check(name: SettingName, raw: string) {
 }
 
 describe('设置的定义表', () => {
-  it('34 项，名字不重复，分组照通用、模型、回复、Telegram 的次序', () => {
+  it('35 项，名字不重复，分组照通用、模型、回复、Telegram、账号的次序', () => {
     const names = settingDefinitions.map((definition) => definition.name);
-    expect(names).toHaveLength(34);
-    expect(new Set(names).size).toBe(34);
+    expect(names).toHaveLength(35);
+    expect(new Set(names).size).toBe(35);
     const groups = settingDefinitions.map((definition) => definition.group);
-    expect([...new Set(groups)]).toEqual(['general', 'model', 'reply', 'telegram']);
+    expect([...new Set(groups)]).toEqual(['general', 'model', 'reply', 'telegram', 'account']);
   });
 
   it('逐行对着 spec 的表：名字、分组、类型、默认值、上下限（字面值）', () => {
@@ -65,6 +65,7 @@ describe('设置的定义表', () => {
       ['LUOLI_TELEGRAM_RICH', 'telegram', 'switch', true],
       ['LUOLI_TELEGRAM_USAGE', 'telegram', 'switch', true],
       ['LUOLI_TELEGRAM_ERROR_TEXT', 'telegram', 'text', '（出了点问题，稍后再试）'],
+      ['LUOLI_LOGIN_NOTIFY', 'account', 'text', undefined],
     ];
     expect(
       settingDefinitions.map((definition) => [

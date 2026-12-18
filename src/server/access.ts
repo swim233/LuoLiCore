@@ -1,6 +1,7 @@
+import { isIP } from 'node:net';
 import type { MiddlewareHandler } from 'hono';
 import type { Logger } from '../core/index.js';
-import type { AppEnv } from './auth/context.js';
+import type { AppEnv, RequestSite } from './auth/context.js';
 import type { PublicUrl } from './public-url.js';
 import { mediaTypeOfHeader, uploadTypes } from './upload.js';
 
@@ -14,7 +15,8 @@ import { mediaTypeOfHeader, uploadTypes } from './upload.js';
  *    不用预检就能跨站发出的请求一律不收。唯一的例外是上传图片（POST /api/files）：请求体是图片的
  *    原始字节，Content-Type 是图片类型。图片类型同样不在浏览器「简单请求」的类型之列，别的网页
  *    跨站发这种请求要先过预检，过不去；Host、Origin 的检查照旧。
- * 过了的请求记下这次是不是 https：只按 Host 是不是公网地址定（核心服务自己不做 TLS，前面是反向代理）。
+ * 过了的请求记下这次是不是 https：只按 Host 是不是公网地址定（核心服务自己不做 TLS，前面是反向代理）；还有所在的
+ * 站点：该有的 origin（同第 2 条），通行密钥绑的域名（公网地址的主机名，localhost；IP 没有，见 RequestSite）。
  * 被拒的请求记一条 web.rejected，只有方法、路径、来源 IP 与原因，不记请求体
  */
 export function accessControl({
@@ -28,6 +30,10 @@ export function accessControl({
   logger: Logger;
 }): MiddlewareHandler<AppEnv> {
   const local = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  const publicSite: RequestSite | undefined = publicUrl && {
+    origin: publicUrl.origin,
+    ...rpIdOf(new URL(publicUrl.origin).hostname),
+  };
   return async (c, next) => {
     const reject = (status: 403 | 415, reason: 'host' | 'origin' | 'content-type') => {
       logger.warn(
@@ -51,8 +57,19 @@ export function accessControl({
       return reject(415, 'content-type');
     }
     c.set('https', https);
+    c.set(
+      'site',
+      https
+        ? publicSite!
+        : { origin: expected, ...(host === `localhost:${port}` ? { rpId: 'localhost' } : {}) },
+    );
     await next();
   };
+}
+
+/** 主机名能当通行密钥绑的域名时（不是 IP）给出 rpId */
+function rpIdOf(hostname: string): { rpId?: string } {
+  return isIP(hostname.replace(/^\[|\]$/g, '')) ? {} : { rpId: hostname };
 }
 
 /** application/json，可以带参数（如 charset） */

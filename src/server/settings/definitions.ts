@@ -8,8 +8,8 @@ import { checkModelHeaders, leadingBlankLines } from './model-headers.js';
 // 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值；format 为 headers
 // 的另照请求头的写法查，见 model-headers.ts）；int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号
 // 隔开的词（转小写）。
-// 插件的项（ADR-0023）接在原有的 34 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
-// 一起组成定义表（SettingCatalog）。原有 34 项的名字和值有静态的类型（SettingName、SettingValues）；
+// 插件的项（ADR-0023）接在原有的 35 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
+// 一起组成定义表（SettingCatalog）。原有 35 项的名字和值有静态的类型（SettingName、SettingValues）；
 // 插件的项按名字取，值的类型是运行时的
 
 type Common = {
@@ -29,6 +29,8 @@ export type SettingDefinition =
       readonly systemUserDefault?: true;
       /** 值可以有换行（\r\n、\r 规整成 \n）；别的控制字符照旧不许 */
       readonly multiline?: true;
+      /** 值是一个 Telegram 用户 id（正整数；只有 LUOLI_LOGIN_NOTIFY）：解析好的值去掉前导零 */
+      readonly format?: 'user-id';
     })
   | (Common & { readonly kind: 'url' })
   | (Common & {
@@ -246,6 +248,9 @@ export const settingDefinitions = [
     default: '（出了点问题，稍后再试）',
     maxChars: 1000,
   },
+  // 账号：登录通知（ADR-0034）发给哪个 Telegram 用户（私聊）；未设置时不发。修改时须在 LUOLI_TELEGRAM_USERS 里
+  // （见 settings.ts 的修改），启动时、以后从白名单里删掉不查
+  { name: 'LUOLI_LOGIN_NOTIFY', group: 'account', kind: 'text', format: 'user-id' },
 ] as const satisfies readonly SettingDefinition[];
 
 type Definitions = (typeof settingDefinitions)[number];
@@ -271,7 +276,7 @@ const byName = new Map<string, SettingDefinition>(
   settingDefinitions.map((definition) => [definition.name, definition]),
 );
 
-/** 是原有 34 项之一（插件的项不算） */
+/** 是原有 35 项之一（插件的项不算） */
 export function isSettingName(name: string): name is SettingName {
   return byName.has(name);
 }
@@ -303,7 +308,7 @@ export type PluginSettingDefinition = SettingDefinition & {
 };
 
 /**
- * 定义表（ADR-0023）：原有的 34 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
+ * 定义表（ADR-0023）：原有的 35 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
  * 卸载工具和服务时换一份（ADR-0030）；解析、校验、写设置文件、接口里列出各项都照它
  */
 export type SettingCatalog = {
@@ -318,7 +323,7 @@ export type SettingCatalog = {
 };
 
 /**
- * 建定义表：原有的 34 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
+ * 建定义表：原有的 35 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
  * 走到这里不该重名）
  */
 export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): SettingCatalog {
@@ -334,12 +339,13 @@ export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): 
   };
 }
 
-/** 只有原有 34 项的定义表（没有插件时） */
+/** 只有原有 35 项的定义表（没有插件时） */
 export const coreCatalog: SettingCatalog = createCatalog();
 
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
- * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；unknown、startup、type、comma
+ * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；ids 不带第几项时是一个 id 的项
+ * （LUOLI_LOGIN_NOTIFY）；not-private-user 是 LUOLI_LOGIN_NOTIFY 不是正整数，或者修改时不在 LUOLI_TELEGRAM_USERS 里；unknown、startup、type、comma
  * 只出在运行中修改（PATCH /api/settings）和测试连接、测试凭据时，not-testable 只出在测试连接、测试凭据时
  * （测试凭据时带 text：不是这个服务、工具的凭据，没有声明测试方法；unknown 带 text 时是没有这个服务、工具）；
  * config（一个服务的
@@ -363,7 +369,8 @@ export type SettingProblem =
   | { code: 'int-options'; options: number[] }
   | { code: 'switch' }
   | { code: 'words' }
-  | { code: 'ids'; item: number }
+  | { code: 'ids'; item?: number }
+  | { code: 'not-private-user' }
   | { code: 'too-long'; max: number }
   | { code: 'control' }
   | { code: 'control-multiline' }
@@ -408,7 +415,9 @@ export function problemText(problem: SettingProblem): string {
     case 'words':
       return '须至少包含一个唤醒词';
     case 'ids':
-      return `第 ${problem.item} 项不是数字 id`;
+      return problem.item === undefined ? '不是数字 id' : `第 ${problem.item} 项不是数字 id`;
+    case 'not-private-user':
+      return '须为允许私聊的用户';
     case 'too-long':
       return `不可超过 ${problem.max} 个字符`;
     case 'control':
@@ -481,6 +490,10 @@ export function canonicalRaw(
   const normalized = normalizeRaw(raw);
   if (normalized === undefined) return undefined;
   if (isMultiline(definition)) return normalizeNewlines(normalized);
+  if (definition.kind === 'text' && definition.format === 'user-id') {
+    const parsed = parseUserId(normalized);
+    return parsed.ok ? (parsed.value as string) : normalized;
+  }
   const { kind } = definition;
   if (kind !== 'ids' && kind !== 'words') return normalized;
   const parsed = parseValue(definition, normalized);
@@ -531,6 +544,7 @@ export function parseValue(
     return { ok: false, problem: { code: 'too-long', max: maxChars } };
   switch (definition.kind) {
     case 'text':
+      if (definition.format === 'user-id') return parseUserId(text);
       return { ok: true, value: text };
     case 'secret': {
       const problem =
@@ -590,6 +604,17 @@ export function parseValue(
       return { ok: true, value: words };
     }
   }
+}
+
+/**
+ * 一个 Telegram 用户 id：不是数字时同 id 的列表的报法（不带第几项）；是数字但不是正整数（群、频道的 id 是负的）时
+ * 不是能私聊的用户
+ */
+function parseUserId(raw: string): ParseResult<unknown> {
+  if (!/^-?\d+$/.test(raw)) return { ok: false, problem: { code: 'ids' } };
+  const id = BigInt(raw);
+  if (id <= 0n) return { ok: false, problem: { code: 'not-private-user' } };
+  return { ok: true, value: id.toString() };
 }
 
 /** 一项的默认值；没有默认值的（必填的两项、API key、附加请求头）是 undefined */

@@ -880,8 +880,8 @@ export type TasksResponse = { tasks: TaskRow[] };
 
 // ─── 设置（ADR-0016）──────────────────────────────────────────────────────
 
-/** 设置的分组：通用、模型、回复、Telegram，插件的项都在 tools（工具与服务，ADR-0023） */
-export type SettingGroup = 'general' | 'model' | 'reply' | 'telegram' | 'tools';
+/** 设置的分组：通用、模型、回复、Telegram、账号（ADR-0034），插件的项都在 tools（工具与服务，ADR-0023） */
+export type SettingGroup = 'general' | 'model' | 'reply' | 'telegram' | 'account' | 'tools';
 
 /**
  * 插件的一项属于谁（ADR-0023）：插件名；属于某个服务的凭据（出现在那个服务的 env 里）和服务自动有的三项带
@@ -1146,7 +1146,7 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 34 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 35 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
  * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
@@ -1263,6 +1263,7 @@ export type SettingProblemCode =
   | 'type'
   | 'comma'
   | 'max-wait-order'
+  | 'not-private-user'
   | 'config';
 
 /**
@@ -1542,6 +1543,13 @@ export type AuthStatus = {
   loggedIn: boolean;
   /** 设过密码（pnpm passwd） */
   passwordSet: boolean;
+  /**
+   * 这个地址能用通行密钥：Host 是公网地址（主机名不是 IP）或 localhost:端口 时能；127.0.0.1:端口 不能（IP 不能当
+   * 通行密钥绑的域名），这时通行密钥的接口都回 400 passkey-unavailable
+   */
+  passkeyAvailable: boolean;
+  /** 添加过通行密钥（至少有一把） */
+  passkeyAdded: boolean;
 };
 
 /**
@@ -1553,10 +1561,12 @@ export type AuthStatus = {
 export type LoginRequest = { password: string };
 
 /**
- * POST /api/auth/password：改密码（要登录）。成功 200 PasswordChangeResponse：别的登录都删掉，当前这个留着（用 CLI
- * 的令牌改时全部删掉）。不成时是 AuthErrorResponse：新密码太短 400 too-short；当前密码错 403 wrong-password（算
- * 一次失败，进限速；不用 401，免得面板当成登录失效）；被锁 429 locked、paused；没设过密码 409 no-password。
- * 「两次输入的新密码不一致」由面板自己查
+ * POST /api/auth/password：改密码（要登录）。成功 200 PasswordChangeResponse：别的登录都删掉，当前这个浏览器换一个
+ * 新的登录（响应里重发 cookie，旧的作废）；用 CLI 的令牌改时全部删掉。用旧令牌开着的实时事件（连同这个浏览器自己的）
+ * 马上断开，面板带着新 cookie 重连；同一时刻在路上的别的请求可能 401，面板先查 GET /api/auth 再定是不是回登录页。
+ * 不成时是 AuthErrorResponse：新密码太短 400 too-short；当前密码错 403 wrong-password（算一次失败，进限速；不用
+ * 401，免得面板当成登录失效）；被锁 429 locked、paused；没设过密码 409 no-password。「两次输入的新密码不一致」由
+ * 面板自己查
  */
 export type PasswordChangeRequest = { currentPassword: string; newPassword: string };
 
@@ -1564,12 +1574,108 @@ export type PasswordChangeRequest = { currentPassword: string; newPassword: stri
 export type PasswordChangeResponse = { message: string };
 
 /**
- * 登录的接口不成时的代号：no-password 没设过密码；wrong-password 密码（改密码时是当前密码）错；locked 这个 IP
- * 被锁；paused 密码登录整个停了；too-short 新密码太短
+ * 登录的接口不成时的代号：no-password 没设过密码；wrong-password 密码（改密码、添加通行密钥时是当前密码）错；
+ * locked 这个 IP 被锁；paused 密码登录整个停了；too-short 新密码太短；passkey-unavailable 这个地址用不了通行密钥
+ * （见 AuthStatus）；passkey-failed 通行密钥的核对没过（添加时 400，登录时 401）；invalid-name 通行密钥的名称不合规；
+ * not-found 没有这一把通行密钥
  */
-export type AuthErrorCode = 'no-password' | 'wrong-password' | 'locked' | 'paused' | 'too-short';
+export type AuthErrorCode =
+  | 'no-password'
+  | 'wrong-password'
+  | 'locked'
+  | 'paused'
+  | 'too-short'
+  | 'passkey-unavailable'
+  | 'passkey-failed'
+  | 'invalid-name'
+  | 'not-found';
 
 export type AuthErrorResponse = ErrorResponse & { code: AuthErrorCode };
+
+/** 一个通行密钥的凭据（交给浏览器的选项里的写法），id 是 base64url */
+export type PasskeyDescriptor = { type: 'public-key'; id: string };
+
+/**
+ * POST /api/auth/passkeys/options：添加通行密钥的第一步（要登录），请求体 PasskeyAddOptionsRequest。先验当前密码，
+ * 规矩同改密码（错了 403 wrong-password，算一次失败、进限速；被锁 429；没设过密码 409）；这个地址用不了通行密钥时
+ * 400 passkey-unavailable。对了 200 PasskeyCreationOptions，交给浏览器的
+ * PublicKeyCredential.parseCreationOptionsFromJSON。challenge 绑这个登录和站点，5 分钟内有效、只能用一次；再要一次
+ * 时前一个照样有效。核心服务重启以后发过的都作废
+ */
+export type PasskeyAddOptionsRequest = { currentPassword: string };
+
+/** 浏览器的 PublicKeyCredentialCreationOptionsJSON：二进制的字段是 base64url */
+export type PasskeyCreationOptions = {
+  challenge: string;
+  /** 通行密钥绑的域名，name 是助手此刻的名字（LUOLI_NAME） */
+  rp: { id: string; name: string };
+  /**
+   * id 是固定的用户句柄（只有一个账号）；name、displayName 是此刻网页会话的发言人名称（LUOLI_WEB_NAME），存在设备上，
+   * 以后改了也不跟着变
+   */
+  user: { id: string; name: string; displayName: string };
+  /** 收的三种算法（COSE 的编号）：-8 EdDSA、-7 ES256、-257 RS256 */
+  pubKeyCredParams: Array<{ type: 'public-key'; alg: number }>;
+  /** 毫秒 */
+  timeout: number;
+  /** 已有的全部：这台设备已经有了时浏览器报 InvalidStateError */
+  excludeCredentials: PasskeyDescriptor[];
+  authenticatorSelection: {
+    residentKey: 'required';
+    requireResidentKey: true;
+    userVerification: 'required';
+  };
+  attestation: 'none';
+};
+
+/**
+ * POST /api/auth/passkeys：添加通行密钥的第二步（要登录），请求体是浏览器的 credential.toJSON()。核对没过 400
+ * passkey-failed「通行密钥添加失败」（原因只进日志）；这个地址用不了通行密钥 400 passkey-unavailable。成功 201
+ * PasskeyItem（名字取这个浏览器的「浏览器 · 系统」）
+ */
+
+/**
+ * POST /api/auth/login/passkey/options：用通行密钥登录的第一步（不要登录），请求体写 {}。200 PasskeyRequestOptions，
+ * 交给浏览器的 PublicKeyCredential.parseRequestOptionsFromJSON。challenge 绑站点，5 分钟内有效、只能用一次（服务端
+ * 不记发出去的，要多少次都不影响别人的）。这个地址用不了通行密钥时 400 passkey-unavailable
+ */
+export type PasskeyRequestOptions = {
+  challenge: string;
+  rpId: string;
+  /** 空的：用可发现的凭据，不用用户名 */
+  allowCredentials: PasskeyDescriptor[];
+  userVerification: 'required';
+  /** 毫秒 */
+  timeout: number;
+};
+
+/**
+ * POST /api/auth/login/passkey：用通行密钥登录的第二步（不要登录），请求体是浏览器的 credential.toJSON()。成功 204
+ * 加 Set-Cookie（同密码登录）；核对没过 401 passkey-failed「通行密钥验证失败」（原因只进日志）。不进密码的限速，
+ * 密码登录停了也照常
+ */
+
+/** 一把通行密钥（GET /api/auth/passkeys 的一项，添加、改名的结果） */
+export type PasskeyItem = {
+  /** 凭据 id（base64url）：改名、删除的地址里用它 */
+  id: string;
+  name: string;
+  createdAt: string;
+  /** 最近一次用它登录；没用过时没有 */
+  usedAt?: string;
+};
+
+/** GET /api/auth/passkeys（要登录）：全部通行密钥，按添加的先后 */
+export type PasskeysResponse = { passkeys: PasskeyItem[] };
+
+/**
+ * PATCH /api/auth/passkeys/:id：改名（要登录）。名称去掉首尾空白后 1–64 个字符，不许换行等控制字符，不合规 400
+ * invalid-name；没有这一把 404 not-found。成功 200 PasskeyItem。
+ * DELETE /api/auth/passkeys/:id：删除（要登录），连同用它建的登录（开着的实时事件马上断开）。成功 204；当前这个登录
+ * 正是用它建的时也撤，照常 204 并清掉 cookie（面板随后回登录页）；没有这一把 404 not-found。请求体可以不带，但要带
+ * JSON 的 Content-Type
+ */
+export type PasskeyRenameRequest = { name: string };
 
 // POST /api/auth/logout：退出登录（要登录），请求体写 {}。删掉当前这个登录、清掉 cookie，204。用 CLI 的令牌时
 // 什么都不删。没登录的请求（接口都一样）：401 ErrorResponse

@@ -41,14 +41,18 @@ export class TokenProblem extends Error {
 /** 令牌被服务拒绝时的那一句 */
 export const tokenRejectedText = '令牌无效，请确认 CLI 与核心服务使用同一数据目录';
 
-/** 读不了令牌文件时的那一句：权限不足时叫人换用户，别的写原因 */
+/** 读不了令牌文件时的那一句：权限不足时叫人换用户，文件不存在时写「文件不存在」，别的写系统的说明 */
 export function tokenUnreadableText(path: string, error: unknown): string {
   const { code, errno } = error as NodeJS.ErrnoException;
   if (code === 'EACCES' || code === 'EPERM') {
     return `无法读取令牌文件 ${path}，请以运行核心服务的用户执行`;
   }
   const reason =
-    typeof errno === 'number' ? getSystemErrorMessage(errno) : (error as Error).message;
+    code === 'ENOENT'
+      ? '文件不存在'
+      : typeof errno === 'number'
+        ? getSystemErrorMessage(errno)
+        : (error as Error).message;
   return `无法读取令牌文件 ${path}：${reason}`;
 }
 

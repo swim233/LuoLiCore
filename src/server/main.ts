@@ -21,6 +21,7 @@ import { openRequestLogging, type RequestLogging } from '../shared/request-log.j
 import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
 import { newToken, writeCliToken } from './auth/cli-token.js';
+import { createLoginNotifier } from './auth/notify.js';
 import { createAuth } from './auth/service.js';
 import { createAvatars } from './avatars.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
@@ -723,8 +724,22 @@ if (config.web && events && views && webState) {
   }
   // CLI 的令牌（ADR-0034）：每次启动换一个新的，开始监听以后写进数据目录（见下）
   const cliToken = newToken();
-  // 登录（ADR-0034）：密码、登录在 web.db；登录通知的口子第 3 步接上，这一步只记日志
-  const auth = createAuth({ store: webState.auth, cliToken, logger });
+  // 登录（ADR-0034）：密码、登录、通行密钥在 web.db；登录通知经 Telegram 前端私聊发给设置里的那个用户（Telegram
+  // 前端在下面才启动，用到时再取）
+  const loginNotifier = createLoginNotifier({
+    userId: () => settings.values().LUOLI_LOGIN_NOTIFY,
+    telegram: () => pluginTelegram.bot,
+    closing: () => stopping,
+    logger,
+  });
+  const auth = createAuth({
+    store: webState.auth,
+    cliToken,
+    logger,
+    assistantName: () => settings.values().LUOLI_NAME,
+    webName: () => settings.values().LUOLI_WEB_NAME,
+    notify: loginNotifier.notify,
+  });
   const app = createApp({
     port,
     publicUrl,

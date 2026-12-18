@@ -290,7 +290,12 @@ describe('全部接口挡在登录后', () => {
 
     const status = await service.bare('/api/auth');
     expect(status.status).toBe(200);
-    expect(await status.json()).toEqual({ loggedIn: false, passwordSet: true });
+    expect(await status.json()).toEqual({
+      loggedIn: false,
+      passwordSet: true,
+      passkeyAvailable: false,
+      passkeyAdded: false,
+    });
     const wrong = await login('wrong password!!');
     expect(wrong.status).toBe(401);
     expect(await wrong.json()).toEqual({ error: '密码错误', code: 'wrong-password' });
@@ -339,7 +344,12 @@ describe('登录和 cookie', () => {
     const status = await service.bare('/api/auth', {
       headers: { cookie: `${cookie.name}=${cookie.value}` },
     });
-    expect(await status.json()).toEqual({ loggedIn: true, passwordSet: true });
+    expect(await status.json()).toEqual({
+      loggedIn: true,
+      passwordSet: true,
+      passkeyAvailable: false,
+      passkeyAdded: false,
+    });
   });
 
   it('经公网地址来的（https）：名字带 __Host-、带 Secure；只在经公网地址来的请求上认', async () => {
@@ -402,6 +412,8 @@ describe('登录和 cookie', () => {
     expect(await (await service.bare('/api/auth')).json()).toEqual({
       loggedIn: false,
       passwordSet: false,
+      passkeyAvailable: false,
+      passkeyAdded: false,
     });
     for (let i = 0; i < 6; i++) {
       const response = await login();
@@ -502,13 +514,20 @@ describe('顺延和过期', () => {
 
     clock.advance(2 * 60 * minute);
     const status = await withCookie(cookie, '/api/auth');
-    expect(await status.json()).toEqual({ loggedIn: true, passwordSet: true });
+    expect(await status.json()).toEqual({
+      loggedIn: true,
+      passwordSet: true,
+      passkeyAvailable: false,
+      passkeyAdded: false,
+    });
     expect(setCookieOf(status)?.attributes).toContain('Max-Age=2592000');
 
     clock.advance(30 * day);
     expect(await (await withCookie(cookie, '/api/auth')).json()).toEqual({
       loggedIn: false,
       passwordSet: true,
+      passkeyAvailable: false,
+      passkeyAdded: false,
     });
     expect(loginRow(service.webState, cookie)).toBeUndefined();
   });
@@ -526,6 +545,8 @@ describe('顺延和过期', () => {
       store: service.webState.auth,
       cliToken: 'x',
       logger: { info() {}, warn() {}, error() {} },
+      assistantName: () => '洛璃',
+      webName: () => 'alice',
       now: clock.now,
     });
 
@@ -566,7 +587,7 @@ describe('改密码', () => {
       body: JSON.stringify(body),
     });
 
-  it('成功：别的登录都删掉，当前这个留着；新密码能登录、旧的不能；通知一次', async () => {
+  it('成功：别的登录都删掉，当前这个浏览器换一个新的登录（旧 cookie 作废）；新密码能登录、旧的不能；通知一次', async () => {
     const { service, events, login, loggedIn, withCookie } = await setup();
     const mine = await loggedIn();
     const other = await loggedIn();
@@ -578,7 +599,14 @@ describe('改密码', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ message: '密码已修改，其他设备已退出登录' });
-    expect((await withCookie(mine, '/api/health')).status).toBe(200);
+    const renewed = setCookieOf(response)!;
+    expect(renewed.name).toBe(loginCookie);
+    expect(renewed.attributes).toContain('Max-Age=2592000');
+    const fresh = `${renewed.name}=${renewed.value}`;
+    expect(fresh).not.toBe(mine);
+    expect((await withCookie(fresh, '/api/health')).status).toBe(200);
+    expect(loginRow(service.webState, fresh)).toMatchObject({ method: 'password' });
+    expect((await withCookie(mine, '/api/health')).status).toBe(401);
     expect((await withCookie(other, '/api/health')).status).toBe(401);
     expect((await login()).status).toBe(401);
     expect((await login('another long password')).status).toBe(204);
@@ -712,7 +740,7 @@ describe('失败限速（只限密码）', () => {
     expect((await login(password, {}, '203.0.113.200')).status).toBe(204);
   });
 
-  it('同时来的猜测一个一个验：同一 IP 并发 10 次错的，只有 4 次验了密码', async () => {
+  it('同时来的猜测一个一个验：同一 IP 并发 10 次错的，只验了 5 次密码（第 5 次锁上），其余 429', async () => {
     const { login, service } = await setup();
 
     const responses = await Promise.all(
@@ -824,11 +852,13 @@ describe('实时事件', () => {
     expect((await service.bare('/api/events', { headers: { cookie } })).status).toBe(401);
   });
 
-  it('面板里改密码：别的登录开着的连接马上断开，当前这个不断', async () => {
+  it('面板里改密码：用旧令牌连着的（连同发起的这个浏览器的、拷走同一个 cookie 的）马上断开，新 cookie 能重连', async () => {
     const { service, loggedIn, withCookie } = await setup({ auth: { recheckMs: 60_000 } });
     const mine = await loggedIn();
     const other = await loggedIn();
     const mineEvents = await connect(service, { cookie: mine });
+    // 同一个 cookie 被人拷走，也连着
+    const copiedEvents = await connect(service, { cookie: mine });
     const otherEvents = await connect(service, { cookie: other });
 
     const response = await withCookie(mine, '/api/auth/password', {
@@ -838,9 +868,17 @@ describe('实时事件', () => {
     });
     expect(response.status).toBe(200);
 
+    expect(await mineEvents.ended(1000)).toBe(true);
+    expect(await copiedEvents.ended(1000)).toBe(true);
     expect(await otherEvents.ended(1000)).toBe(true);
+    // 旧的重连 401；本人带改密码响应里的新 cookie 重连，照常收事件
+    for (const cookie of [mine, other]) {
+      expect((await service.bare('/api/events', { headers: { cookie } })).status).toBe(401);
+    }
+    const renewed = setCookieOf(response)!;
+    const again = await connect(service, { cookie: `${renewed.name}=${renewed.value}` });
     broadcast(service, '改了以后');
-    expect(await mineEvents.receives('改了以后')).toBe(true);
+    expect(await again.receives('改了以后')).toBe(true);
   });
 
   it('退出登录：这个登录开着的连接马上断开', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLimiter } from './limiter.js';
+import { createLimiter, sourceOf } from './limiter.js';
 
 // 密码登录的失败限速（ADR-0034）的数：同一 IP 15 分钟内错 5 次锁 15 分钟；合计 1 小时内错 20 次停 1 小时
 
@@ -54,6 +54,47 @@ describe('同一 IP', () => {
     limiter.succeed('203.0.113.5');
     for (let i = 0; i < 4; i++) expect(limiter.fail('203.0.113.5')).toEqual({});
     expect(limiter.check('203.0.113.5')).toBeUndefined();
+  });
+});
+
+describe('IPv6 按 /64 算一个来源', () => {
+  it('同一个 /64 里换着地址错，合起来数；锁的是整个 /64，别的 /64 和 IPv4 不受影响', () => {
+    const { limiter } = setup();
+
+    const addresses = [
+      '2001:db8:1:2::1',
+      '2001:db8:1:2::2',
+      '2001:0db8:0001:0002:ffff:ffff:ffff:ffff',
+      '2001:DB8:1:2:0:0:0:abcd',
+    ];
+    for (const ip of addresses) expect(limiter.fail(ip)).toEqual({});
+    expect(limiter.fail('2001:db8:1:2::5').locked).toBeDefined();
+
+    expect(limiter.check('2001:db8:1:2:dead:beef::1')?.reason).toBe('ip');
+    expect(limiter.check('2001:db8:1:3::1')).toBeUndefined();
+    expect(limiter.check('203.0.113.5')).toBeUndefined();
+  });
+
+  it('密码对了清掉整个 /64 的计数', () => {
+    const { limiter } = setup();
+
+    for (let i = 1; i <= 4; i++) limiter.fail(`2001:db8:1:2::${i}`);
+    limiter.succeed('2001:db8:1:2::99');
+    for (let i = 1; i <= 4; i++) expect(limiter.fail(`2001:db8:1:2::${i}`)).toEqual({});
+  });
+
+  it('来源的写法：压缩、前导零、大小写、区域、末尾写成 IPv4 的都认成同一个；IPv4 照原样', () => {
+    for (const ip of [
+      '2001:db8::1',
+      '2001:0db8:0000:0000:0001::',
+      '2001:DB8:0:0:ffff::1.2.3.4',
+      '2001:db8::%eth0',
+    ]) {
+      expect(sourceOf(ip)).toBe('2001:db8:0:0::/64');
+    }
+    expect(sourceOf('::1')).toBe('0:0:0:0::/64');
+    expect(sourceOf('fe80::1%wlan0')).toBe('fe80:0:0:0::/64');
+    expect(sourceOf('203.0.113.5')).toBe('203.0.113.5');
   });
 });
 

@@ -68,12 +68,13 @@ export type CoreAccess = {
   webTitle?: (conversationId: string) => string | undefined;
 };
 
-/** Telegram 前端给插件用的几样（见 bot.ts 的 post、editText、remove） */
+/** Telegram 前端给插件用的几样（见 bot.ts 的 post、editText、remove）；post 的 plain 只给登录通知用 */
 export type TelegramAccess = {
   post(
     chatId: string,
     text: string,
     replyTo?: number,
+    options?: { plain?: boolean },
   ): Promise<{ ok: true; messageIds: number[] } | { ok: false; reason: PluginSendFailure }>;
   editText(
     chatId: string,
