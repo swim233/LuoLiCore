@@ -1,0 +1,14 @@
+# 每天备份一次（ADR-0034）：拷到 /etc/systemd/system/，然后 sudo systemctl enable --now luoli-backup.timer。
+# 时刻写明了时区（用户的所在地），不跟服务器系统的时区（云服务器多半是 UTC），也不跟面板里设置的时区：换了地方
+# 要改这里的时区，再 sudo systemctl daemon-reload。随机推迟最多 30 分钟；错过了（关机）开机后补一次
+
+[Unit]
+Description=洛璃：每天备份数据库和设置文件
+
+[Timer]
+OnCalendar=*-*-* 04:30 Asia/Singapore
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

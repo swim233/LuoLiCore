@@ -1,0 +1,99 @@
+# 洛璃的核心服务（ADR-0034）。装法见 docs/deploy.md：拷到 /etc/systemd/system/luoli.service。
+#
+# 目录（docs/deploy.md「建用户和目录」）：
+#   /srv/luoli/app      指向 releases/current 的链接；releases/current 指向当前的版本目录（更新钩子换它），
+#                       代码只读
+#   /srv/luoli/data     数据目录（luoli.db、web.db、设置文件、文件、CLI 的令牌……），luoli 所有，700
+#   /srv/luoli/logs     日志（logs/luoli.log），luoli 所有，700
+#   /srv/luoli/.env     环境变量（API key、Bot token……），luoli 所有，600
+# 版本目录里的 data、logs、.env 是指向上面三个的链接，核心服务照开发时的写法找它们（工作目录下的 .env、data/、
+# logs/），不用另配路径。
+#
+# 时区不写在这里：时区是设置（面板「通用」里的「时区」，LUOLI_TIMEZONE），运行中能改。
+
+[Unit]
+Description=洛璃核心服务
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=luoli
+Group=luoli
+WorkingDirectory=/srv/luoli/app
+# 同 pnpm serve（tsx 加 .env），只是不经 pnpm、不经 tsx 的命令行：node 直接加载 tsx，只有一个进程，systemd 的
+# 停止信号直接到核心服务（经 tsx 的命令行时是两个进程，靠它转发）。网页由更新钩子先构建好，这里不构建
+ExecStart=/usr/local/bin/node --env-file-if-exists=.env --import tsx src/server/main.ts
+
+# 崩了（非 0 退出、被信号杀掉）5 秒后重启；正常退出（systemctl stop）不重启。60 秒内启动 5 次还不行就不再试
+# （见上面 [Unit] 的两行；配置写错时不刷屏），改好以后 systemctl restart
+Restart=on-failure
+RestartSec=5
+
+# 停止：SIGTERM 只发给核心服务自己（它中止进行中的渲染、等回复收尾：回复最多等 10 秒，再加关 Telegram、写库），
+# 30 秒还没退才连同子进程一起 SIGKILL
+KillMode=mixed
+TimeoutStopSec=30
+
+# 新建的文件只有自己能读写：web.db 里有密码的哈希，设置文件里有密钥
+UMask=0077
+
+# ── 加固 ──
+# 以不挡浏览器渲染的沙箱为准（docs/behavior/fetch.md「沙箱」）：bwrap 要建用户命名空间、挂载新的 /proc，
+# slirp4netns 要 /dev/net/tun 和 netlink。下面每一项在用户级的 systemd 里试过不挡沙箱（9b 在系统级再验一遍）。
+#
+# 不能加的，和为什么：
+#   PrivateDevices=           沙箱的网络要 /dev/net/tun
+#   RestrictNamespaces=       bwrap 要建用户、挂载、网络、PID 等命名空间
+#   ProtectKernelTunables=、ProtectKernelLogs=、ProtectHostname=
+#                             在 /proc 下面盖了几处只读的，沙箱里就挂不了新的 /proc（内核要求原来的 /proc 一处
+#                             都没被盖住）；试过，bwrap 报 Can't mount proc on /proc: Operation not permitted
+#   RestrictSUIDSGID=         试过，bwrap 挂 /usr 时报 Function not implemented
+#   ProtectClock=             顺带只许访问时钟这一类设备（systemd 的文档），/dev/net/tun 就打不开了；不能改时钟
+#                             另由下面的 CapabilityBoundingSet= 保证
+#   MemoryDenyWriteExecute=   Node 的即时编译要可写又可执行的内存，加了起不来（试过）
+#   SystemCallFilter=         bwrap 要 mount、pivot_root、unshare，slirp4netns 要 setns，这几样都在常用的
+#                             过滤组之外；沙箱里另有自己的 seccomp 规则
+#   DynamicUser=              数据要一个固定的用户
+
+# 不能再取得新的权限（setuid 程序不提权）；bwrap 不是 setuid 的（Debian 的就不是），不受影响
+NoNewPrivileges=yes
+# 没有任何特权（不能改时钟、不能绑 1024 以下的端口、不能加载内核模块……）；bwrap 在自己建的用户命名空间里另有
+# 一套，不受它限
+CapabilityBoundingSet=
+# 整个文件系统只读，只放开数据目录和日志（版本目录里的 data、logs 是指向它们的链接）
+ProtectSystem=strict
+ReadWritePaths=/srv/luoli/data /srv/luoli/logs
+# 看不到 /home、/root、/run/user
+ProtectHome=yes
+# 自己的 /tmp（tsx 的编译缓存在这里）
+PrivateTmp=yes
+# 自己的 System V IPC、内核密钥环
+PrivateIPC=yes
+KeyringMode=private
+# /proc 里只看得到自己的进程，也只有进程那部分
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# 只许本机架构的系统调用（x86_64 上挡掉 32 位、x32 的入口）
+SystemCallArchitectures=native
+# 网络只许这几种：本机套接字、IPv4、IPv6，netlink 是 slirp4netns 给沙箱配网络用的
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# 不许连链路本地地址：云服务器的元数据服务在 169.254.169.254（有的云还有 IPv6 的），那里有实例的凭据、cloud-init
+# 的 user-data。核心服务自己的请求本来就不连内网地址（安全请求），这一行挡的是浏览器渲染：沙箱的网络经
+# slirp4netns 出去，在主机上就是这个服务的连接（slirp4netns 是核心服务的子进程，在这个单元的 cgroup 里），攻破
+# 渲染进程的代码绕得过 obscura 自己的拦截，绕不过这一行。进出都挡，本机（127.0.0.1）不受影响。
+# 先看一眼 /etc/resolv.conf：nameserver 是 169.254. 开头的（有的云的 DNS 就在元数据那个地址上），这一行会连 DNS
+# 一起挡掉，要改用 systemd-resolved（resolv.conf 指向 127.0.0.53，由它去问）。
+# 别的内网网段不挡（模型的接口、代理可能就在内网里）；要挡的话照样加在后面，如
+# IPAddressDeny=169.254.0.0/16 fe80::/10 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7，
+# 不要挡 127.0.0.0/8（Caddy 从本机连进来）
+IPAddressDeny=169.254.0.0/16 fe80::/10
+
+[Install]
+WantedBy=multi-user.target

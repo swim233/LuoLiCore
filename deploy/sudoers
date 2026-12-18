@@ -1,0 +1,5 @@
+# 推送更新的用户 deploy 只能以 root 做这两件事，不用密码（ADR-0034）：更新前备份、换上新版本以后重启核心服务。
+# 装法：sudo visudo -f /etc/sudoers.d/luoli-deploy，内容照这个文件（visudo 会先查语法，写错了不生效）。
+# 命令要写完整路径，参数也要一字不差：sudo 只放开完全一样的这两条，别的 systemctl 用法（stop、edit、别的服务）
+# 照旧要密码。
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl start luoli-backup.service, /usr/bin/systemctl restart luoli.service

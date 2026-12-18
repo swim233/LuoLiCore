@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# 洛璃的更新钩子（ADR-0034）：放在服务器上裸仓库的 hooks/post-receive（可执行），以推送的用户 deploy 运行。
+# 装法见 docs/deploy.md「第一次部署」。
+#
+# 推送 $branch 时，按顺序：
+#   1. 把推上来的那一版导出成一个新的版本目录 releases/<时间>-<提交>，接上 data、logs、.env 三个链接；
+#   2. pnpm install --frozen-lockfile（依赖照 pnpm-lock.yaml，不改它）；
+#   3. pnpm web:build（构建网页）；
+#   4. 备份数据库（经 luoli-backup.service，跑完才往下走）：新版本可能给库升级，升了就回不去，要有退路；
+#   5. 把 releases/current 换成指向新的版本目录（一次改名，不会有半新半旧的时候；/srv/luoli/app 是指向
+#      releases/current 的链接，第一次部署前建好，以后不动）；
+#   6. 重启核心服务，等 15 秒看它是不是在运行（没有一直退出、自动重启）。
+# 1–4 任何一步失败都停下：不换版本、不重启，正在跑的旧版本照常（它用的还是自己的版本目录，代码、提示词、网页都
+# 没被动过）；失败的版本目录删掉。第 6 步起不来时不自动退回（新版本可能已经给库升了级），照屏幕上的提示处理。
+# 第 6 步过了的版本目录里留一个标记文件 .luoli-deployed。版本目录只留带标记的最近 3 个（正在用的总是留着）；
+# 切过去却没起来、后来又换掉了的，下一次更新成功时删掉，不占那 3 个的数（不然连着失败几次，正常跑过的就被挤掉了）。
+# 退回旧版本见 docs/deploy.md。
+#
+# 同时只做一次：另一次更新在做时等它（最多 10 分钟）。等到以后，分支已经又被推到了别的提交（等的时候又有人推了）
+# 时这次不做，由后推的那次部署，免得旧的提交后部署、盖掉新的。
+#
+# 权限：deploy 只能写 /srv/luoli/repo.git 和 /srv/luoli/releases，文件权限上读不了数据目录和 .env；要 root 的两件事
+# （备份、重启）由 /etc/sudoers.d/luoli-deploy 只放开这两条命令（deploy/sudoers）。但推上去的代码由 luoli 运行，
+# 能推送就能让 luoli 做任何事（读数据和 .env）：deploy 的 SSH 密钥要和管理账号的一样保管。
+#
+# 在别处试这个钩子（不装系统服务时）：LUOLI_ROOT 换根目录，LUOLI_SYSTEMCTL 换掉 systemctl、LUOLI_SUDO 换掉
+# sudo -n（可以是空的），LUOLI_WAIT 换掉重启以后等的秒数，LUOLI_LOCK_WAIT 换掉等另一次更新的秒数。
+
+set -euo pipefail
+
+branch=refactor
+root=${LUOLI_ROOT:-/srv/luoli}
+systemctl=${LUOLI_SYSTEMCTL:-systemctl}
+sudo=${LUOLI_SUDO-sudo -n}
+wait=${LUOLI_WAIT:-15}
+lock_wait=${LUOLI_LOCK_WAIT:-600}
+keep=3
+export PATH=/usr/local/bin:/usr/bin:/bin
+# 版本目录要让 luoli 读得到：管理员把 deploy 的 umask 改严了也不受影响
+umask 022
+
+say() { printf '洛璃：%s\n' "$*"; }
+
+target=
+while read -r _old new ref; do
+  if [ "$ref" = "refs/heads/$branch" ]; then target=$new; fi
+done
+if [ -z "$target" ]; then exit 0; fi
+if [ "$target" = 0000000000000000000000000000000000000000 ]; then
+  say "$branch 分支已删除，未更新"
+  exit 0
+fi
+
+# 同时只做一次：等另一次做完，最多 10 分钟
+exec 9>"$(git rev-parse --absolute-git-dir)/deploy.lock"
+if ! flock -w "$lock_wait" 9; then
+  say '另一次更新正在进行，本次未更新'
+  exit 1
+fi
+# 等的时候分支又被推过（或删了）：交给后来的那次
+if [ "$(git rev-parse -q --verify "refs/heads/$branch" || true)" != "$target" ]; then
+  say '另一次更新正在进行，本次未更新'
+  exit 0
+fi
+
+release="$root/releases/$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short "$target")"
+switched=no
+failed() {
+  if [ "$switched" = no ]; then
+    rm -rf "$release"
+    say '更新失败，未重启，当前版本继续运行'
+  fi
+}
+trap failed ERR
+
+say "导出 $(git rev-parse --short "$target") 到 $release"
+mkdir -p "$release"
+git archive "$target" | tar -x -C "$release"
+ln -s "$root/data" "$release/data"
+ln -s "$root/logs" "$release/logs"
+ln -s "$root/.env" "$release/.env"
+
+# 钩子的环境里带着 GIT_DIR（指向裸仓库）：装依赖、构建时有谁调 git，不该读到它
+unset GIT_DIR
+cd "$release"
+say '安装依赖'
+pnpm install --frozen-lockfile
+say '构建网页'
+pnpm web:build
+
+# 第一次部署时还没有版本在跑，没什么可备份的
+if [ -e "$root/releases/current" ]; then
+  say '备份数据库'
+  $sudo $systemctl start luoli-backup.service
+fi
+
+say '切换到新版本'
+ln -sfn "$release" "$root/releases/current.new"
+mv -T "$root/releases/current.new" "$root/releases/current"
+switched=yes
+trap - ERR
+
+say '重启核心服务'
+if ! $sudo $systemctl restart luoli.service; then
+  say '重启失败，请运行 sudo systemctl status luoli 查看原因'
+  exit 1
+fi
+sleep "$wait"
+state=$($systemctl show -p ActiveState --value luoli.service)
+restarts=$($systemctl show -p NRestarts --value luoli.service)
+if [ "$state" != active ] || [ "$restarts" != 0 ]; then
+  say "新版本未正常运行（$state，已自动重启 $restarts 次）"
+  say '查看原因：sudo journalctl -u luoli -n 50；回退方法见 docs/deploy.md「退回旧版本」'
+  exit 1
+fi
+touch "$release/.luoli-deployed"
+say '更新完成，核心服务运行中'
+
+# 旧的版本目录：正在用的（就是这次的）不删；带标记（正常跑过）的留最近的，连正在用的一共 $keep 个；没有标记的
+# （切过去没起来、后来换掉了的）删掉
+current=$(readlink -f "$root/releases/current")
+mapfile -t releases < <(find "$root/releases" -mindepth 1 -maxdepth 1 -type d | sort -r)
+kept=1
+for old in "${releases[@]}"; do
+  if [ "$(readlink -f "$old")" = "$current" ]; then continue; fi
+  if [ -e "$old/.luoli-deployed" ] && [ "$kept" -lt "$keep" ]; then
+    kept=$((kept + 1))
+    continue
+  fi
+  rm -rf "$old"
+done

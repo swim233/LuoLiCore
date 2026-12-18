@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# 在服务器上以运行核心服务的用户 luoli 运行洛璃的命令（ADR-0034）。装法：sudo install -m 755 deploy/luoli
+# /usr/local/bin/luoli。
+#   luoli passwd    设、重设面板的密码（所有设备退出登录）
+#   luoli cli       命令行和她对话（连本机的核心服务，令牌文件在数据目录里，只有 luoli 读得到）
+#   luoli requests  导出请求记录（同 pnpm requests）
+# 和开发时的 pnpm passwd、pnpm cli、pnpm requests 一样，只是不经 pnpm（luoli 没有可写的家目录，pnpm 跑不起来）。
+# 要以 luoli 运行：数据目录、.env 只有它读得到；以 root 运行会在数据目录里留下 root 的文件，核心服务就打不开了。
+set -euo pipefail
+
+root=${LUOLI_ROOT:-/srv/luoli}
+case "${1:-}" in
+  passwd) script=src/server/passwd.ts ;;
+  cli) script=src/cli/main.ts ;;
+  requests) script=src/requests/main.ts ;;
+  *)
+    echo '用法：luoli passwd | luoli cli [参数] | luoli requests [参数]' >&2
+    exit 2
+    ;;
+esac
+shift
+cd "$root/app"
+if [ "$(id -un)" = luoli ]; then
+  exec /usr/local/bin/node --env-file-if-exists=.env --import tsx "$script" "$@"
+fi
+exec sudo -u luoli /usr/local/bin/node --env-file-if-exists=.env --import tsx "$script" "$@"

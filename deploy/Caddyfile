@@ -1,0 +1,20 @@
+# 洛璃的公网入口（ADR-0034）：Caddy 申请证书、做 https，反向代理到只监听本机的核心服务。
+# 装法见 docs/deploy.md：内容写进 /etc/caddy/Caddyfile，把 luoli.example.com 换成自己的域名（要和 .env 里的
+# LUOLI_PUBLIC_URL 一致）。改了以后 sudo systemctl reload caddy。
+#
+# 下面这几样是 Caddy 的默认做法，核心服务靠它们，不要改：
+# - Host 照原样转给核心服务：核心服务按 Host 认出这是经公网地址来的请求（不是的一律 403），cookie 名字带
+#   __Host-、带 Secure，通行密钥绑这个域名。不要加 header_up Host。
+# - X-Forwarded-For：Caddy 不信客户端自带的，只写它看到的对端；核心服务只信本机来的请求带的这个头，取最右边
+#   那一项当来源 IP（限速、登录通知用）。不要配 trusted_proxies，也不要在 Caddy 前面再套一层代理（Cloudflare
+#   的代理有 100 秒的读超时，还会攒着实时事件不发，见 docs/deploy.md）。
+# - 流不攒：实时事件和对话的回复都是 text/event-stream，Caddy 对这种响应每写一块就发一块（不用设
+#   flush_interval）。不要加 encode：压缩对这里没什么好处，流按块到达也只在不压缩时验过。
+# - 证书：加载配置时（启动、reload）就自动申请（域名的 DNS 要先指过来），到期前自动续，要开着 80 和 443 端口。
+
+luoli.example.com {
+	# HSTS：浏览器一年内只用 https 连这个域名（核心服务自己的安全响应头里没有这一项）
+	header Strict-Transport-Security "max-age=31536000"
+
+	reverse_proxy 127.0.0.1:7310
+}
