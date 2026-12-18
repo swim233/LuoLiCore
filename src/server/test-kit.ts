@@ -22,6 +22,7 @@ import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
+import { createMemoryMerging } from './memories/merge.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
@@ -72,6 +73,7 @@ import {
   conversationSource,
   fileUploadsCache,
   followRequestLog,
+  mergeSource,
   modelCache,
   replyFormatOf,
   replyFormats,
@@ -601,6 +603,28 @@ export async function testService({
     const webChats = chats;
     tasks.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
   }
+  // 合并记忆（立即合并的接口用）：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
+  // 「现在」同记忆的服务。没给模型时合并以失败结束
+  const mergeModel = models ?? (model ? () => model : undefined);
+  const merging = createMemoryMerging({
+    storage: observed,
+    service: memories,
+    prompts: prompts ? createPromptFiles({ ...prompts, logger }) : testPrompts('你是测试助手'),
+    settings:
+      settings && mergeModel
+        ? mergeSource(settings.current, mergeModel)
+        : () => {
+            if (!model) throw new Error('测试没有给模型');
+            return {
+              model,
+              maxRetries,
+              timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, toolMs: 60_000 },
+            };
+          },
+    fileStore,
+    logger,
+    now: clock ? () => clock.now() : (now ?? (() => new Date())),
+  });
   // 核心服务正在退出（PATCH /api/settings 回 503）：测试里用 closing() 拨
   let leaving = false;
   // 白名单里 id 的名称：照服务的接法从（没包过的）存储里读
@@ -736,6 +760,7 @@ export async function testService({
     // 记忆的接口（ADR-0019）总是有，照服务的接法
     memories: {
       panel: memories.panel,
+      merge: (conversationId) => merging.merge(conversationId),
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => leaving,
     },
@@ -769,6 +794,8 @@ export async function testService({
     tasks,
     /** 记忆的服务（经包过的存储） */
     memories,
+    /** 合并记忆（立即合并的接口用的那一个；测试结束时不用关） */
+    merging,
     /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上） */
     avatars,
     /** 发送文件的投递方（登记了网页会话的；测试可以再登记别的平台的） */

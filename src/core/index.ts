@@ -56,6 +56,16 @@ export {
 } from './files.js';
 export { imageSize, type ImageSize } from './image-size.js';
 export { silentLogger, type Logger } from './logger.js';
+export {
+  mergeable,
+  mergeDates,
+  MemoryMergeConflict,
+  memoryMergeDefaults,
+  runMemoryMerge,
+  type MemoryMergeOutcome,
+  type MemoryMergeResult,
+  type MemoryMergeSettings,
+} from './memory-merge.js';
 export { imageMark } from './message.js';
 export type {
   AlbumImage,
@@ -83,7 +93,7 @@ export {
   type FileUploads,
   type UploadImage,
 } from './file-refs.js';
-export { type ReplyFormat, weekdayNames } from './prompt.js';
+export { localDay, type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
 export {
   builtinPromptsDir,
@@ -142,6 +152,7 @@ export {
   type StoredToolContent,
 } from './tool-content.js';
 export { createMemoryStorage, createMemoryStore } from './storage/memory.js';
+export { sameMemory } from './storage/memories.js';
 export { DuplicateMessageError } from './storage/errors.js';
 export { openSqliteStorage, readConversations } from './storage/sqlite.js';
 export {
@@ -172,6 +183,8 @@ export type {
   MemoryBackupRestore,
   MemoryDeleteResult,
   MemoryDeletion,
+  MemoryMerge,
+  MemoryMergeWriteResult,
   MemoryPutBackResult,
   MemoryUpdate,
   MessageGlance,

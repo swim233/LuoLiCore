@@ -4,7 +4,7 @@ import type { Author, Message } from '../message.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
 import { emptyTokensByPurpose, replyTimingOf, type ReplyTimingTotals } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
-import { normalizeMemory } from './memories.js';
+import { normalizeMemory, sameMemory } from './memories.js';
 import { isoTime, matchesTask, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import type {
   ConversationOverview,
@@ -39,7 +39,9 @@ type Data = {
   segments: StoredSegment[];
   calls: ModelCall[];
   toolCalls: ToolCall[];
-  /** 记忆，order 是写入的先后（对应 SQLite 的 id），新增的时间相同时用它分先后 */
+  /**
+   * 记忆，order 是写入的先后（对应 SQLite 的 id），新增的时间相同时用它分先后。往事（digest）也在里面，至多一条
+   */
   memories: Array<{ memory: Memory; order: number }>;
   /** 留底，按写入先后 */
   backups: MemoryBackup[];
@@ -84,9 +86,10 @@ function newData(title: string | undefined): Data {
   };
 }
 
-/** 记忆按新增的先后，同一时刻按写入的先后（口径同 SQLite 的 ORDER BY created_at, id） */
+/** 普通记忆按新增的先后，同一时刻按写入的先后（口径同 SQLite 的 ORDER BY created_at, id）；不含往事 */
 function orderedMemories(data: Data): Memory[] {
-  return [...data.memories]
+  return data.memories
+    .filter((row) => !row.memory.digest)
     .sort((a, b) =>
       a.memory.createdAt < b.memory.createdAt
         ? -1
@@ -95,6 +98,11 @@ function orderedMemories(data: Data): Memory[] {
           : a.order - b.order,
     )
     .map((row) => row.memory);
+}
+
+/** 往事那一行；没有时为 undefined */
+function digestRow(data: Data): { memory: Memory; order: number } | undefined {
+  return data.memories.find((row) => row.memory.digest);
 }
 
 function storedMessage({ seq, createdAt, message }: Row): StoredMessage {
@@ -224,6 +232,9 @@ function memoryStore(data: Data): ConversationStore {
     async memories() {
       return structuredClone(orderedMemories(data));
     },
+    async memoryDigest() {
+      return structuredClone(digestRow(data)?.memory);
+    },
   };
 }
 
@@ -302,8 +313,20 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
     if (!conversation) throw new Error(`会话 ${conversationId} 不存在`);
     return conversation.data;
   };
-  const findMemory = (data: Data, ref: string) =>
-    data.memories.find((row) => row.memory.ref === ref);
+  /** 按编号找一条：digest 为 false 只找普通的，为 true 只找往事 */
+  const findMemory = (data: Data, ref: string, digest = false) =>
+    data.memories.find((row) => row.memory.ref === ref && !!row.memory.digest === digest);
+  /** 编号有没有被这个会话的记忆（普通的、往事都算）占着 */
+  const refTaken = (data: Data, ref: string) => data.memories.some((row) => row.memory.ref === ref);
+  /** 这个会话的记忆和留底里都没用过的新编号 */
+  const freshRef = (data: Data) =>
+    pickRef(
+      () => newRef('memory'),
+      (candidate) =>
+        refTaken(data, candidate) || data.backups.some((backup) => backup.memory.ref === candidate),
+    );
+  // 上一次定时合并记忆的时间
+  let lastMerge: string | undefined;
   const putMemory = (data: Data, memory: Memory) => {
     data.memories.push({ memory: structuredClone(memory), order: ++memoryCounter });
   };
@@ -575,18 +598,16 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       return structuredClone(orderedMemories(dataOf(conversationId)));
     },
     async countMemories(conversationId) {
-      return dataOf(conversationId).memories.length;
+      return orderedMemories(dataOf(conversationId)).length;
+    },
+    async memoryDigest(conversationId) {
+      return structuredClone(digestRow(dataOf(conversationId))?.memory);
     },
     async addMemory({ conversationId, content, by, at }) {
       const data = dataOf(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       // 这个会话的记忆和留底里都没用过的才用
-      const ref = pickRef(
-        () => newRef('memory'),
-        (candidate) =>
-          findMemory(data, candidate) !== undefined ||
-          data.backups.some((backup) => backup.memory.ref === candidate),
-      );
+      const ref = freshRef(data);
       const added: Memory = {
         ref,
         content,
@@ -598,20 +619,23 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       putMemory(data, added);
       return structuredClone(added);
     },
-    async updateMemory({ conversationId, ref, content, by, backup = false, at }) {
+    async updateMemory({ conversationId, ref, content, by, digest = false, backup = false, at }) {
       const data = dataOf(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
-      const row = findMemory(data, ref);
+      const row = findMemory(data, ref, digest);
       if (!row) return undefined;
       if (backup) backUp(data, 'update', row.memory, time, by);
       row.memory = { ...row.memory, content, updatedAt: time, updatedBy: by };
       return structuredClone(row.memory);
     },
-    async deleteMemories({ conversationId, refs, by, backup = false, at }) {
+    async deleteMemories({ conversationId, refs, by, digest = false, backup = false, at }) {
       const data = dataOf(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       const wanted = new Set(refs);
-      const found = orderedMemories(data).filter((memory) => wanted.has(memory.ref));
+      const pool = digest
+        ? [digestRow(data)?.memory].filter((memory) => memory !== undefined)
+        : orderedMemories(data);
+      const found = pool.filter((memory) => wanted.has(memory.ref));
       if (found.length < wanted.size) {
         const present = new Set(found.map((memory) => memory.ref));
         return { missing: [...wanted].filter((ref) => !present.has(ref)) };
@@ -624,7 +648,8 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
     },
     async clearMemories(conversationId) {
       const data = dataOf(conversationId);
-      const all = orderedMemories(data);
+      const digest = digestRow(data)?.memory;
+      const all = [...orderedMemories(data), ...(digest ? [digest] : [])];
       data.memories = [];
       return structuredClone(all);
     },
@@ -635,7 +660,7 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       const restored: Memory[] = [];
       const taken: string[] = [];
       for (const item of items) {
-        if (findMemory(data, item.ref)) {
+        if (refTaken(data, item.ref) || (item.digest && digestRow(data))) {
           taken.push(item.ref);
           continue;
         }
@@ -661,9 +686,11 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       const backup = data.backups.find((item) => item.id === backupId);
       if (!backup) return { failed: 'backup-missing' };
       const saved = backup.memory;
-      const current = findMemory(data, saved.ref);
+      const digest = !!saved.digest;
+      const current = findMemory(data, saved.ref, digest);
       if (backup.kind === 'delete') {
-        if (current) return { failed: 'ref-taken' };
+        if (refTaken(data, saved.ref) || (digest && digestRow(data)))
+          return { failed: 'ref-taken' };
         putMemory(data, saved);
       } else {
         if (!current) return { failed: 'memory-missing' };
@@ -675,7 +702,68 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
         };
       }
       data.backups = data.backups.filter((item) => item.id !== backupId);
-      return { restored: structuredClone(findMemory(data, saved.ref)!.memory) };
+      return { restored: structuredClone(findMemory(data, saved.ref, digest)!.memory) };
+    },
+    async mergeMemories({ conversationId, digest, updates, deletes, expected, by, at }) {
+      const data = dataOf(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      const snapshot = new Map(expected.memories.map((item) => [item.ref, item]));
+      const touched = [...updates.map((item) => item.ref), ...deletes];
+      for (const ref of touched) {
+        if (!snapshot.has(ref)) throw new Error(`合并记忆：#${ref} 不在快照里`);
+      }
+      // 写之前核对：要动的记忆和往事此刻的样子和快照里的一样（读与改之间没有 await，同 SQLite 的事务）
+      const currentDigest = digestRow(data);
+      if (!sameMemory(currentDigest?.memory, expected.digest)) return { conflict: true };
+      for (const ref of new Set(touched)) {
+        if (!sameMemory(findMemory(data, ref)?.memory, snapshot.get(ref)))
+          return { conflict: true };
+      }
+      let mergedDigest: Memory | undefined;
+      if (digest !== undefined) {
+        if (currentDigest) {
+          backUp(data, 'update', currentDigest.memory, time, by);
+          currentDigest.memory = {
+            ...currentDigest.memory,
+            content: digest,
+            updatedAt: time,
+            updatedBy: by,
+          };
+          mergedDigest = currentDigest.memory;
+        } else {
+          mergedDigest = {
+            ref: freshRef(data),
+            content: digest,
+            createdAt: time,
+            updatedAt: time,
+            createdBy: by,
+            updatedBy: by,
+            digest: true,
+          };
+          putMemory(data, mergedDigest);
+        }
+      }
+      const updated = updates.map(({ ref, content }) => {
+        const row = findMemory(data, ref)!;
+        backUp(data, 'update', row.memory, time, by);
+        row.memory = { ...row.memory, content, updatedAt: time, updatedBy: by };
+        return row.memory;
+      });
+      const deleted = [...new Set(deletes)].map((ref) => {
+        const row = findMemory(data, ref)!;
+        backUp(data, 'delete', row.memory, time, by);
+        data.memories = data.memories.filter((item) => item !== row);
+        return row.memory;
+      });
+      return structuredClone({
+        merged: { ...(mergedDigest ? { digest: mergedDigest } : {}), updated, deleted },
+      });
+    },
+    async lastScheduledMerge() {
+      return lastMerge;
+    },
+    async setLastScheduledMerge(at) {
+      lastMerge = isoTime(at);
     },
     async pruneMemoryBackups(before) {
       const time = isoTime(before);

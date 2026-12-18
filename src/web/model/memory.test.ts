@@ -50,7 +50,7 @@ const backup = (id: number, kind: 'delete' | 'update', m: Memory): MemoryBackup 
 const listOf = (memories: Memory[], backups: MemoryBackup[] = []): MemoriesResponse => ({
   memories,
   backups,
-  limits: { perConversation: 3, maxChars: 20, backupDays: 30 },
+  limits: { perConversation: 3, maxChars: 20, digestMaxChars: 100, backupDays: 30 },
 });
 
 interface Call {
@@ -135,7 +135,12 @@ describe('取列表', () => {
     expect(list().load).toBe('ready');
     expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
     expect(list().backups.map((b) => b.id)).toEqual([1]);
-    expect(list().limits).toEqual({ perConversation: 3, maxChars: 20, backupDays: 30 });
+    expect(list().limits).toEqual({
+      perConversation: 3,
+      maxChars: 20,
+      digestMaxChars: 100,
+      backupDays: 30,
+    });
   });
 
   it('没取到：读取失败带原因，「重试」再取', async () => {

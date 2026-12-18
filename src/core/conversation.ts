@@ -704,7 +704,8 @@ export function createConversation({
   }
 
   /**
-   * 回复请求末尾的记忆（ADR-0019），作为一条不包标签的 user 消息；只在会话有 id、这个会话有记忆时有：
+   * 回复请求末尾的记忆（ADR-0019），作为一条不包标签的 user 消息；只在会话有 id、这个会话有记忆（普通的或往事，
+   * 至少一样）时有：
    * - 开关开着：填好的那一块（见 memoryPrompt）；
    * - 开关关着：记忆已关闭的说明（prompts/memory-off.md，不带记忆的内容）；文件的内容是空的时不带。
    * 别的情况（会话没有 id、一条记忆都没有）没有，请求和没有记忆时逐字相同。
@@ -718,17 +719,34 @@ export function createConversation({
   ): Promise<ModelMessage[]> {
     if (conversationId === undefined) return [];
     const memories = await readMemories(logFields, failedMsg);
-    if (!memories?.length) return [];
-    if (!settings.memory) {
-      return texts.memoryOff ? [{ role: 'user', content: texts.memoryOff }] : [];
-    }
-    return [{ role: 'user', content: memoryPrompt(texts, memories) }];
+    const text = memories && memoryTail(texts, settings, memories);
+    return text === undefined ? [] : [{ role: 'user', content: text }];
   }
 
-  /** 这个会话此刻的全部记忆；出错时记一行 warn（failedMsg，不记内容），为 undefined */
-  async function readMemories(logFields: object, failedMsg: string): Promise<Memory[] | undefined> {
+  /**
+   * 请求末尾那一块的文字（回复、/usage 和压缩前后的估算同一种取法）：普通记忆和往事都没有时为 undefined；开关开着
+   * 是记忆那一块，关着是关闭的说明（文件的内容是空的时为 undefined）
+   */
+  function memoryTail(
+    texts: PromptTexts,
+    settings: ConversationSettings,
+    { memories, digest }: MemorySet,
+  ): string | undefined {
+    if (memories.length === 0 && digest === undefined) return undefined;
+    if (!settings.memory) return texts.memoryOff || undefined;
+    return memoryPrompt(texts, memories, digest);
+  }
+
+  /**
+   * 这个会话此刻的全部普通记忆和往事；出错时记一行 warn（failedMsg，不记内容），为 undefined
+   */
+  async function readMemories(
+    logFields: object,
+    failedMsg: string,
+  ): Promise<MemorySet | undefined> {
     try {
-      return await store.memories();
+      const [memories, digest] = await Promise.all([store.memories(), store.memoryDigest()]);
+      return { memories, digest };
     } catch (error) {
       logger.warn({ ...logFields, error: summarizeError(error) }, failedMsg);
       return undefined;
@@ -937,12 +955,14 @@ export function createConversation({
 
   /**
    * 切段时写摘要之前整理一次记忆（ADR-0026）。请求的前缀和这次摘要请求相同（system、prefix 是这一段的历史、
-   * 工具定义是这次发给模型的全部 tools），末尾依次是记忆那一块（同回复的，记忆是空的时不带）和整理的指令
+   * 工具定义是这次发给模型的全部 tools），末尾依次是记忆那一块（同回复的，带着往事；普通记忆和往事都没有时不带）
+   * 和整理的指令
    * （prompts/memory-curate.md，范围同摘要）。toolChoice 是 auto；只执行 allowed 里的工具（ctx.purpose 是
    * curate，replyId 是这次整理的 id，没有触发者），调别的以错误结束、不执行、不记工具调用表。最多 3 步（第 3 步
    * 调的工具照常执行，之后不再请求），整次最多 2 分钟，重试、首段和段间超时同摘要。什么都不写进历史；模型调用表
    * 记一行（用途 curate）。
-   * 成功时给出整理之后的记忆和改了几条（前后各取一次，按编号比），记一行 memory_curate.end；失败（取记忆出错、
+   * 成功时给出整理之后的记忆和改了几条（前后各取一次，按编号比；整理动不了往事，不算它），记一行
+   * memory_curate.end；失败（取记忆出错、
    * 请求出错、超时）时记一行 memory_curate.failed，为 undefined，摘要照常；被中止时以中止的错误抛出（摘要也不做）。
    * 已经做了的记忆改动不撤回。请求带被总结的那一段的 session id（同摘要，见 SessionHeaders），这几行日志也带上它
    */
@@ -975,7 +995,7 @@ export function createConversation({
     /** 这一段的会话名称，交给工具（ctx.conversation.title） */
     title: string | undefined;
     abortSignal: AbortSignal;
-  }): Promise<{ memories: Memory[]; changes: MemoryChanges } | undefined> {
+  }): Promise<{ memories: MemorySet; changes: MemoryChanges } | undefined> {
     const replyId = generateId();
     const startedAt = Date.now();
     const logFields = {
@@ -998,9 +1018,10 @@ export function createConversation({
         },
         'memory_curate.failed',
       );
-    let before: Memory[];
+    let before: MemorySet;
     try {
-      before = await store.memories();
+      const [memories, digest] = await Promise.all([store.memories(), store.memoryDigest()]);
+      before = { memories, digest };
     } catch (error) {
       failed(error);
       return undefined;
@@ -1032,8 +1053,13 @@ export function createConversation({
         system,
         [
           ...(await prefix()),
-          ...(before.length > 0
-            ? [{ role: 'user' as const, content: memoryPrompt(texts, before) }]
+          ...(before.memories.length > 0 || before.digest
+            ? [
+                {
+                  role: 'user' as const,
+                  content: memoryPrompt(texts, before.memories, before.digest),
+                },
+              ]
             : []),
           { role: 'user', content: curateInstruction(texts, scope) },
         ],
@@ -1125,15 +1151,16 @@ export function createConversation({
       durationMs: Date.now() - startedAt,
       usage: toUsage(usage),
     };
-    let after: Memory[];
+    let after: MemorySet;
     try {
-      after = await store.memories();
+      const [memories, digest] = await Promise.all([store.memories(), store.memoryDigest()]);
+      after = { memories, digest };
     } catch (error) {
       // 整理做完了，只是数不出改了几条：照常写摘要（摘要那边再取一次记忆）
       logger.info({ ...summary, error: summarizeError(error) }, 'memory_curate.end');
       return undefined;
     }
-    const changes = memoryChanges(before, after);
+    const changes = memoryChanges(before.memories, after.memories);
     logger.info({ ...summary, ...changes }, 'memory_curate.end');
     return { memories: after, changes };
   }
@@ -1215,12 +1242,14 @@ export function createConversation({
         : undefined;
     // 整理完以后被中止了：不发摘要请求
     abortSignal.throwIfAborted();
-    // 摘要请求带的记忆：此刻的（整理之后取；整理做了时就是它结束时取的那一份）。开关关着、会话没有 id 时不带
+    // 摘要请求带的记忆：此刻的（整理之后取；整理做了时就是它结束时取的那一份），连同往事。开关关着、会话没有 id
+    // 时不带
     const memories =
       settings.memory && conversationId !== undefined
         ? (curated?.memories ?? (await readMemories(logFields, 'summary.memory_failed')))
         : undefined;
-    const withMemory = memories !== undefined && memories.length > 0;
+    const withMemory =
+      memories !== undefined && (memories.memories.length > 0 || memories.digest !== undefined);
 
     const call = modelCall({
       settings,
@@ -1231,7 +1260,14 @@ export function createConversation({
     });
     const messages: ModelMessage[] = [
       ...(await prefix()),
-      ...(withMemory ? [{ role: 'user' as const, content: memoryPrompt(texts, memories) }] : []),
+      ...(withMemory
+        ? [
+            {
+              role: 'user' as const,
+              content: memoryPrompt(texts, memories.memories, memories.digest),
+            },
+          ]
+        : []),
       { role: 'user', content: summaryInstruction(texts, scope, maxChars, withMemory) },
     ];
     // 装了工具时带上同样的工具定义（去掉这次设置里不给的，和回复取法相同），历史里的工具调用也有对应的定义。
@@ -1486,16 +1522,21 @@ export function createConversation({
     const segment = await store.currentSegment();
     const history = await store.list({ from: segment.startSeq });
     // 记忆的取法同回复：会话没有 id 时没有
-    const memories = conversationId === undefined ? [] : await store.memories();
+    const memories: MemorySet =
+      conversationId === undefined
+        ? { memories: [] }
+        : {
+            memories: await store.memories(),
+            digest: await store.memoryDigest(),
+          };
     const logFields = { conversationId, purpose: 'usage' };
-    // 请求末尾那一段：开关开着是记忆那一块，关着是关闭的说明（都只在有记忆时有）
-    const memoryText =
-      settings.memory && memories.length > 0 ? memoryPrompt(texts, memories) : undefined;
-    const offText =
-      !settings.memory && memories.length > 0 && texts.memoryOff ? texts.memoryOff : undefined;
-    const tail = [memoryText ?? offText ?? ''].filter((text) => text !== '');
+    // 请求末尾那一段：开关开着是记忆那一块，关着是关闭的说明（都只在有记忆、往事时有）
+    const tailText = memoryTail(texts, settings, memories);
+    const memoryText = settings.memory ? tailText : undefined;
+    const offText = settings.memory ? undefined : tailText;
+    const tail = [tailText ?? ''].filter((text) => text !== '');
     const common = {
-      ...(settings.memory ? { memories: memories.length } : {}),
+      ...(settings.memory ? { memories: memories.memories.length } : {}),
       ...(history.length > 0 ? { lastMessageAt: history.at(-1)!.metadata?.createdAt } : {}),
       idleMs: settings.segments.idleMs,
     };
@@ -2357,6 +2398,9 @@ function waitFields({ waited }: Pick<ViewedImages, 'waited'>): object {
 /** 整理记忆（ADR-0026）：整次最多多久（毫秒）、最多几步 */
 const curateLimitMs = 120_000;
 const curateMaxSteps = 3;
+
+/** 一个会话此刻的记忆：普通的（按新增的先后）和往事（没有时为 undefined） */
+type MemorySet = { memories: Memory[]; digest?: Memory };
 
 /** 整理记忆的请求里调了不许执行的工具时，交给模型的错误说明 */
 const curateRefused = '此请求仅可调用记忆工具';

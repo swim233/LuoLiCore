@@ -36,7 +36,8 @@ export type ToolContext<ENV extends string = string> = {
   toolCallId?: string;
   /**
    * 这次调用在哪种请求里（ADR-0026）：reply 是回复，curate 是切段时写摘要之前的那次整理记忆（replyId 是这次整理
-   * 的 id，triggers 是空的）。核心执行工具时总是给；测试里自己拼的上下文可以没有
+   * 的 id，triggers 是空的），merge 是合并记忆（replyId 是这次合并的 id，triggers 是空的，会话没有名称）。核心执行
+   * 工具时总是给；测试里自己拼的上下文可以没有
    */
   purpose?: ToolPurpose;
   /**
@@ -60,7 +61,7 @@ export type ToolContext<ENV extends string = string> = {
 };
 
 /** 工具调用在哪种请求里（见 ToolContext.purpose） */
-export type ToolPurpose = 'reply' | 'curate';
+export type ToolPurpose = 'reply' | 'curate' | 'merge';
 
 /** 装配方给工具的一个设置值 */
 export type ToolSettingValue = string | number | boolean;

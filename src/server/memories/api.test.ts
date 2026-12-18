@@ -180,7 +180,7 @@ const at = (ms: number) => new Date(Date.parse(t0) + ms).toISOString();
 // ─── 读 ─────────────────────────────────────────────────────────────────
 
 describe('读一个会话的记忆和留底', () => {
-  it('记忆按新增的先后，留底由新到旧；满 30 天的留底不给；limits 是三个数', async () => {
+  it('记忆按新增的先后，留底由新到旧；满 30 天的留底不给；没有往事时没有这一项；limits 是四个数', async () => {
     const s = await setup();
     await s.api.add('甲');
     s.clock.advance(minute);
@@ -242,7 +242,13 @@ describe('读一个会话的记忆和留底', () => {
         },
       },
     ]);
-    expect(body.limits).toEqual({ perConversation: 100, maxChars: 200, backupDays: 30 });
+    expect(body).not.toHaveProperty('digest');
+    expect(body.limits).toEqual({
+      perConversation: 100,
+      maxChars: 200,
+      digestMaxChars: 1000,
+      backupDays: 30,
+    });
 
     // 更新的留底差 1 毫秒满 30 天：还在
     s.clock.advance(3 * minute + 30 * day - 1 - 4 * minute);

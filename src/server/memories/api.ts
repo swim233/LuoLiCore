@@ -11,16 +11,20 @@ import type {
   MemoryContentRequest,
   MemoryDeleteResponse,
   MemoryErrorResponse,
+  MemoryMergeResponse,
   MemoryResponse,
   MemoryUndoRequest,
   MemoryUndoResponse,
 } from '../types.js';
-import { backupDays, memoryLimits } from './rules.js';
+import type { MergeRun } from './merge.js';
+import { backupDays, digestLimits, memoryLimits } from './rules.js';
 import type { PanelMemories, PanelProblem } from './service.js';
 
-/** 记忆的接口要用的：面板的操作、有没有这个会话、核心服务是不是正在退出 */
+/** 记忆的接口要用的：面板的操作、立即合并、有没有这个会话、核心服务是不是正在退出 */
 export type MemoriesApi = {
   panel: PanelMemories;
+  /** 对一个会话合并一次（同定时的那次，不看记忆和定期合并的开关），等它做完 */
+  merge: (conversationId: string) => Promise<MergeRun>;
   /** 有没有这个会话（没有时 404 no-conversation；存储对不存在的会话会抛错，所以先查） */
   exists: (conversationId: string) => Promise<boolean>;
   /** 核心服务正在退出：写的那几个回 503 */
@@ -49,7 +53,7 @@ function problemResponse(
         status: 400,
         body: {
           code: 'too-long',
-          error: `记忆内容超过 ${memoryLimits.maxChars} 字（当前 ${problem.chars} 字）`,
+          error: `记忆内容超过 ${problem.limit} 字（当前 ${problem.chars} 字）`,
           chars: problem.chars,
         },
       };
@@ -99,7 +103,7 @@ function problemResponse(
  * 写的那几个先看请求体大小（413）、正在退出（503），再看参数和请求体（400）、有没有这个会话（404）。
  * 记忆的开关关着时照常用。日志照别的接口（每个请求一行，不记请求体）；清空、放回、恢复的日志由记忆的服务记
  */
-export function memoryRoutes({ panel, exists, closing }: MemoriesApi) {
+export function memoryRoutes({ panel, merge, exists, closing }: MemoriesApi) {
   const conversation = z.object({ id: z.string().min(1).max(200) });
   const memory = conversation.extend({ ref: z.string().min(1).max(200) });
   const backup = conversation.extend({
@@ -143,17 +147,49 @@ export function memoryRoutes({ panel, exists, closing }: MemoriesApi) {
     .get('/conversations/:id/memories', zValidator('param', conversation, invalid), async (c) => {
       const { id } = c.req.valid('param');
       if (!(await exists(id))) return noConversation(c);
-      const { memories, backups } = await panel.read(id);
+      const { memories, digest, backups } = await panel.read(id);
       return c.json<MemoriesResponse>({
         memories,
+        ...(digest ? { digest } : {}),
         backups,
         limits: {
           perConversation: memoryLimits.perConversation,
           maxChars: memoryLimits.maxChars,
+          digestMaxChars: digestLimits.maxChars,
           backupDays,
         },
       });
     })
+    .post(
+      '/conversations/:id/memories/merge',
+      tooLarge,
+      writable,
+      zValidator('param', conversation, invalid),
+      zValidator('json', emptyBody, invalid),
+      async (c) => {
+        // 立即合并：等合并做完再回。合并了、不用合并 200；这个会话已经有一次在跑 409 merging；失败（含冲突）500
+        // merge-failed，详情只进日志
+        const { id } = c.req.valid('param');
+        const refused = await refuse(c, id);
+        if (refused) return refused;
+        const result = await merge(id);
+        switch (result.kind) {
+          case 'merged':
+            return c.json<MemoryMergeResponse>({
+              result: 'merged',
+              digest: result.digest,
+              updated: result.updated,
+              deleted: result.deleted,
+            });
+          case 'nothing':
+            return c.json<MemoryMergeResponse>({ result: 'nothing', reason: result.reason });
+          case 'busy':
+            return c.json<MemoryErrorResponse>({ code: 'merging', error: '正在合并，请稍后' }, 409);
+          case 'failed':
+            return c.json<MemoryErrorResponse>({ code: 'merge-failed', error: '合并失败' }, 500);
+        }
+      },
+    )
     .post(
       '/conversations/:id/memories/undo',
       tooLarge,

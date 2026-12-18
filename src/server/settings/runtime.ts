@@ -4,6 +4,7 @@ import type {
   ConversationSettingsSource,
   FileUploads,
   InstalledTool,
+  MemoryMergeSettings,
   ReplyFormat,
   Secrets,
   SessionHeaders,
@@ -205,6 +206,39 @@ export function captionSource(
       maxRetries: values.LUOLI_MAX_RETRIES,
       ...(fileUploads ? { fileUploads } : {}),
     };
+  };
+}
+
+/**
+ * 合并记忆用的设置（核心的 memory-merge.ts）：每次调用都从当前的设置里取回复所用的模型对象（modelOf，和会话的设置
+ * 来源用同一个缓存，带着附加请求头）、重试次数、等首段和两段之间的时限、工具调用的时限（同整理记忆）。不给会话请求头：
+ * 合并的请求不属于哪一段对话。每次合并开始时取一份
+ */
+export function mergeSource(
+  settings: Pick<Settings, 'values'>,
+  modelOf: (values: SettingValues) => Model,
+): () => MemoryMergeSettings {
+  return () => {
+    const values = settings.values();
+    return {
+      model: modelOf(values),
+      maxRetries: values.LUOLI_MAX_RETRIES,
+      timeouts: {
+        firstChunkMs: values.LUOLI_FIRST_CHUNK_TIMEOUT * unitMs.seconds,
+        chunkMs: values.LUOLI_CHUNK_TIMEOUT * unitMs.seconds,
+        toolMs: values.LUOLI_TOOL_TIMEOUT * unitMs.seconds,
+      },
+    };
+  };
+}
+
+/**
+ * 定时合并记忆开没开（到点时看一次）：记忆的总开关（LUOLI_MEMORY）和定期合并（LUOLI_MEMORY_MERGE）都开着
+ */
+export function mergeEnabled(settings: Pick<Settings, 'values'>): () => boolean {
+  return () => {
+    const values = settings.values();
+    return values.LUOLI_MEMORY && values.LUOLI_MEMORY_MERGE;
   };
 }
 

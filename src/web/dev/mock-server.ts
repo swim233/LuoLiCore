@@ -633,6 +633,7 @@ class MockServer implements Api {
       summary: zeroTokens(),
       curate: zeroTokens(),
       caption: zeroTokens(),
+      merge: zeroTokens(),
     };
     let durSum = 0,
       durMax = 0,

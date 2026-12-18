@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { generateId } from 'ai';
 import { emptyTokensByPurpose, replyTimingOf } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
-import { normalizeMemory } from './memories.js';
+import { normalizeMemory, sameMemory } from './memories.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
 import type { Author, Message } from '../message.js';
@@ -267,6 +267,18 @@ CREATE TABLE file_uploads (
   PRIMARY KEY (account, hash)
 );
 `,
+  // 合并记忆（见 memory-merge.ts）：往事是 memories 里 digest 为 1 的一行，每个会话至多一条（唯一索引保证）；留底记下
+  // 动的是不是往事。已有的记忆、留底都是普通的。另记上一次定时合并开始的时间（只有一行）
+  `
+ALTER TABLE memories ADD COLUMN digest INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX memories_digest ON memories(conversation_id) WHERE digest = 1;
+ALTER TABLE memory_backups ADD COLUMN digest INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE memory_merge_schedule (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  last_run_at TEXT NOT NULL
+);
+`,
 ];
 
 const schemaVersion = migrations.length;
@@ -492,14 +504,24 @@ export function openSqliteStorage(
   );
   const nextDueAt = db.prepare("SELECT MIN(next_due_at) AS at FROM tasks WHERE status = 'active'");
 
-  // 记忆与留底：按会话的都走 memories_ref、memory_backups_conversation，清理走 memory_backups_time
-  const memoryColumns = 'ref, content, created_at, updated_at, created_by, updated_by';
+  // 记忆与留底：按会话的都走 memories_ref、memory_backups_conversation，清理走 memory_backups_time。
+  // 普通记忆是 digest 为 0 的行，往事是为 1 的那一行（走 memories_digest）
+  const memoryColumns = 'ref, content, created_at, updated_at, created_by, updated_by, digest';
   const listMemories = db.prepare(
-    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? ORDER BY created_at, id`,
+    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND digest = 0
+     ORDER BY created_at, id`,
   );
-  const countMemories = db.prepare('SELECT COUNT(*) AS n FROM memories WHERE conversation_id = ?');
+  const countMemories = db.prepare(
+    'SELECT COUNT(*) AS n FROM memories WHERE conversation_id = ? AND digest = 0',
+  );
+  // 按编号找一条：digest 为 0 只找普通的，为 1 只找往事
   const memoryByRef = db.prepare(
-    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND ref = ?`,
+    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND ref = ? AND digest = ?`,
+  );
+  // 编号有没有被这个会话的记忆（普通的、往事都算）占着
+  const memoryRefTaken = db.prepare('SELECT 1 FROM memories WHERE conversation_id = ? AND ref = ?');
+  const digestOf = db.prepare(
+    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND digest = 1`,
   );
   // 这个会话的记忆和留底里用过没有
   const memoryRefUsed = db.prepare(
@@ -509,12 +531,12 @@ export function openSqliteStorage(
   );
   const insertMemory = db.prepare(
     `INSERT INTO memories
-       (conversation_id, ref, content, created_at, updated_at, created_by, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       (conversation_id, ref, content, created_at, updated_at, created_by, updated_by, digest)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const updateMemory = db.prepare(
     `UPDATE memories SET content = ?, updated_at = ?, updated_by = ?
-     WHERE conversation_id = ? AND ref = ?
+     WHERE conversation_id = ? AND ref = ? AND digest = ?
      RETURNING ${memoryColumns}`,
   );
   const deleteMemory = db.prepare('DELETE FROM memories WHERE conversation_id = ? AND ref = ?');
@@ -522,8 +544,8 @@ export function openSqliteStorage(
   const insertBackup = db.prepare(
     `INSERT INTO memory_backups
        (conversation_id, kind, ref, content, created_at, updated_at, created_by, updated_by,
-        changed_at, changed_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        changed_at, changed_by, digest)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const listBackups = db.prepare(
     `SELECT * FROM memory_backups
@@ -535,6 +557,12 @@ export function openSqliteStorage(
   );
   const deleteBackup = db.prepare('DELETE FROM memory_backups WHERE id = ?');
   const pruneBackups = db.prepare('DELETE FROM memory_backups WHERE changed_at < ?');
+  // 上一次定时合并记忆的时间：只有一行
+  const lastMerge = db.prepare('SELECT last_run_at FROM memory_merge_schedule WHERE id = 1');
+  const setLastMerge = db.prepare(
+    `INSERT INTO memory_merge_schedule (id, last_run_at) VALUES (1, ?)
+     ON CONFLICT (id) DO UPDATE SET last_run_at = excluded.last_run_at`,
+  );
 
   // 上传到 Files API 的图：按主键取、写；按文件 id 删时 id 放进一个 JSON 数组
   const uploadByHash = db.prepare('SELECT * FROM file_uploads WHERE account = ? AND hash = ?');
@@ -564,7 +592,7 @@ export function openSqliteStorage(
     if (!conversationExists.get(conversationId)) throw new Error(`会话 ${conversationId} 不存在`);
   };
 
-  /** 写入一条记忆，各项照给的 */
+  /** 写入一条记忆，各项照给的（往事写成往事） */
   const putMemory = (conversationId: string, memory: Memory): void => {
     insertMemory.run(
       conversationId,
@@ -574,8 +602,17 @@ export function openSqliteStorage(
       memory.updatedAt,
       memory.createdBy,
       memory.updatedBy,
+      memory.digest ? 1 : 0,
     );
   };
+
+  /** 这个会话的记忆和留底里都没用过的新编号（恢复被删的记忆时要拿回原来的编号） */
+  const freshMemoryRef = (conversationId: string): string =>
+    pickRef(
+      () => newRef('memory'),
+      (candidate) =>
+        Number(memoryRefUsed.get({ conversation: conversationId, ref: candidate })?.used) === 1,
+    );
 
   /** 把一条记忆此刻的样子记进留底，连同动的时间、谁动的 */
   const backUp = (
@@ -596,6 +633,7 @@ export function openSqliteStorage(
       memory.updatedBy,
       changedAt,
       changedBy,
+      memory.digest ? 1 : 0,
     );
   };
 
@@ -786,6 +824,10 @@ export function openSqliteStorage(
     async memories() {
       return listMemories.all(conversationId).map(memory);
     },
+    async memoryDigest() {
+      const row = digestOf.get(conversationId);
+      return row && memory(row);
+    },
   });
 
   return {
@@ -833,12 +875,13 @@ export function openSqliteStorage(
       const byPurpose = emptyTokensByPurpose();
       for (const row of tokensByPurpose.all(since)) {
         const purpose = String(row.purpose);
-        // 表里只有这四种用途；这一句只为让类型收窄
+        // 表里只有这五种用途；这一句只为让类型收窄
         if (
           purpose !== 'reply' &&
           purpose !== 'summary' &&
           purpose !== 'curate' &&
-          purpose !== 'caption'
+          purpose !== 'caption' &&
+          purpose !== 'merge'
         ) {
           continue;
         }
@@ -973,15 +1016,15 @@ export function openSqliteStorage(
       ensureConversation(conversationId);
       return Number(countMemories.get(conversationId)?.n ?? 0);
     },
+    async memoryDigest(conversationId) {
+      ensureConversation(conversationId);
+      const row = digestOf.get(conversationId);
+      return row && memory(row);
+    },
     async addMemory({ conversationId, content, by, at }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
-      // 这个会话的记忆和留底里都没用过的才用（恢复被删的记忆时要拿回原来的编号）
-      const ref = pickRef(
-        () => newRef('memory'),
-        (candidate) =>
-          Number(memoryRefUsed.get({ conversation: conversationId, ref: candidate })?.used) === 1,
-      );
+      const ref = freshMemoryRef(conversationId);
       const added: Memory = {
         ref,
         content,
@@ -993,25 +1036,25 @@ export function openSqliteStorage(
       putMemory(conversationId, added);
       return added;
     },
-    async updateMemory({ conversationId, ref, content, by, backup = false, at }) {
+    async updateMemory({ conversationId, ref, content, by, digest = false, backup = false, at }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
+      const kind = digest ? 1 : 0;
       return transaction(db, () => {
-        const before = memoryByRef.get(conversationId, ref);
+        const before = memoryByRef.get(conversationId, ref, kind);
         if (!before) return undefined;
         if (backup) backUp(conversationId, 'update', memory(before), time, by);
-        return memory(updateMemory.get(content, time, by, conversationId, ref)!);
+        return memory(updateMemory.get(content, time, by, conversationId, ref, kind)!);
       });
     },
-    async deleteMemories({ conversationId, refs, by, backup = false, at }) {
+    async deleteMemories({ conversationId, refs, by, digest = false, backup = false, at }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       const wanted = new Set(refs);
       return transaction(db, () => {
-        const found = listMemories
-          .all(conversationId)
-          .map(memory)
-          .filter((item) => wanted.has(item.ref));
+        const digestRow = digest ? digestOf.get(conversationId) : undefined;
+        const pool = digest ? (digestRow ? [digestRow] : []) : listMemories.all(conversationId);
+        const found = pool.map(memory).filter((item) => wanted.has(item.ref));
         if (found.length < wanted.size) {
           const present = new Set(found.map((item) => item.ref));
           return { missing: [...wanted].filter((ref) => !present.has(ref)) };
@@ -1027,6 +1070,8 @@ export function openSqliteStorage(
       ensureConversation(conversationId);
       return transaction(db, () => {
         const all = listMemories.all(conversationId).map(memory);
+        const digest = digestOf.get(conversationId);
+        if (digest) all.push(memory(digest));
         deleteConversationMemories.run(conversationId);
         return all;
       });
@@ -1039,7 +1084,10 @@ export function openSqliteStorage(
         const restored: Memory[] = [];
         const taken: string[] = [];
         for (const item of items) {
-          if (memoryByRef.get(conversationId, item.ref)) {
+          if (
+            memoryRefTaken.get(conversationId, item.ref) ||
+            (item.digest && digestOf.get(conversationId))
+          ) {
             taken.push(item.ref);
             continue;
           }
@@ -1061,14 +1109,23 @@ export function openSqliteStorage(
         const row = backupById.get(conversationId, backupId);
         if (!row) return { failed: 'backup-missing' } as const;
         const { kind, memory: saved } = memoryBackup(row);
-        const current = memoryByRef.get(conversationId, saved.ref);
+        const digest = saved.digest ? 1 : 0;
         let restored: Memory;
         if (kind === 'delete') {
-          if (current) return { failed: 'ref-taken' } as const;
+          // 编号被别的记忆占着；往事的留底，这个会话已经有了往事
+          if (
+            memoryRefTaken.get(conversationId, saved.ref) ||
+            (digest && digestOf.get(conversationId))
+          ) {
+            return { failed: 'ref-taken' } as const;
+          }
           putMemory(conversationId, saved);
           restored = saved;
         } else {
-          if (!current) return { failed: 'memory-missing' } as const;
+          // 更新的留底：那条记忆（往事的是那一条往事）还在才能放回
+          if (!memoryByRef.get(conversationId, saved.ref, digest)) {
+            return { failed: 'memory-missing' } as const;
+          }
           restored = memory(
             updateMemory.get(
               saved.content,
@@ -1076,6 +1133,7 @@ export function openSqliteStorage(
               saved.updatedBy,
               conversationId,
               saved.ref,
+              digest,
             )!,
           );
         }
@@ -1085,6 +1143,74 @@ export function openSqliteStorage(
     },
     async pruneMemoryBackups(before) {
       return Number(pruneBackups.run(isoTime(before)).changes);
+    },
+    async mergeMemories({ conversationId, digest, updates, deletes, expected, by, at }) {
+      ensureConversation(conversationId);
+      const time = isoTime(at ?? new Date().toISOString());
+      const snapshot = new Map(expected.memories.map((item) => [item.ref, item]));
+      const touched = [...updates.map((item) => item.ref), ...deletes];
+      for (const ref of touched) {
+        if (!snapshot.has(ref)) throw new Error(`合并记忆：#${ref} 不在快照里`);
+      }
+      return transaction(db, () => {
+        // 写之前核对：要动的记忆和往事此刻的样子和快照里的一样
+        const currentDigest = digestOf.get(conversationId);
+        if (!sameMemory(currentDigest && memory(currentDigest), expected.digest)) {
+          return { conflict: true } as const;
+        }
+        for (const ref of new Set(touched)) {
+          const row = memoryByRef.get(conversationId, ref, 0);
+          if (!sameMemory(row && memory(row), snapshot.get(ref))) {
+            return { conflict: true } as const;
+          }
+        }
+        let mergedDigest: Memory | undefined;
+        if (digest !== undefined) {
+          if (currentDigest) {
+            const before = memory(currentDigest);
+            backUp(conversationId, 'update', before, time, by);
+            mergedDigest = memory(
+              updateMemory.get(digest, time, by, conversationId, before.ref, 1)!,
+            );
+          } else {
+            mergedDigest = {
+              ref: freshMemoryRef(conversationId),
+              content: digest,
+              createdAt: time,
+              updatedAt: time,
+              createdBy: by,
+              updatedBy: by,
+              digest: true,
+            };
+            putMemory(conversationId, mergedDigest);
+          }
+        }
+        const updated = updates.map(({ ref, content }) => {
+          backUp(
+            conversationId,
+            'update',
+            memory(memoryByRef.get(conversationId, ref, 0)!),
+            time,
+            by,
+          );
+          return memory(updateMemory.get(content, time, by, conversationId, ref, 0)!);
+        });
+        const deleted = [...new Set(deletes)].map((ref) => {
+          const before = memory(memoryByRef.get(conversationId, ref, 0)!);
+          backUp(conversationId, 'delete', before, time, by);
+          deleteMemory.run(conversationId, ref);
+          return before;
+        });
+        return {
+          merged: { ...(mergedDigest ? { digest: mergedDigest } : {}), updated, deleted },
+        };
+      });
+    },
+    async lastScheduledMerge() {
+      return optional(lastMerge.get()?.last_run_at);
+    },
+    async setLastScheduledMerge(at) {
+      setLastMerge.run(isoTime(at));
     },
     async imageCaptions(hashes) {
       if (hashes.length === 0) return [];
@@ -1307,7 +1433,7 @@ function task(row: Record<string, unknown>): Task {
   };
 }
 
-/** memories 的一行（也是 memory_backups 一行里「动之前的样子」那几列） */
+/** memories 的一行（也是 memory_backups 一行里「动之前的样子」那几列）；往事带 digest */
 function memory(row: Record<string, unknown>): Memory {
   return {
     ref: String(row.ref),
@@ -1316,6 +1442,7 @@ function memory(row: Record<string, unknown>): Memory {
     updatedAt: String(row.updated_at),
     createdBy: String(row.created_by) as MemoryActor,
     updatedBy: String(row.updated_by) as MemoryActor,
+    ...(Number(row.digest) === 1 ? { digest: true as const } : {}),
   };
 }
 

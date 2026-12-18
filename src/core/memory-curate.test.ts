@@ -295,6 +295,7 @@ async function setup({
 /** 测试用的提示词副本里 memory.md 填好的那一块；lines 是各条 */
 function block(lines: string[]): string {
   return fixture('memory.md')
+    .replace('{{digest}}\n', '')
     .replace('{{count}}', String(lines.length))
     .replace('{{memories}}', lines.join('\n'));
 }

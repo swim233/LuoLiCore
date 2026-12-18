@@ -29,6 +29,7 @@ import { createEvents, type Events } from './events.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
+import { createMemoryMerging, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
@@ -59,6 +60,8 @@ import {
   conversationSource,
   fileUploadsCache,
   followRequestLog,
+  mergeEnabled,
+  mergeSource,
   modelCache,
   replyFormats,
   trackModelSecrets,
@@ -647,6 +650,16 @@ const backfill = (reason: 'startup' | 'switch') =>
   backfillCaptions({ storage: observed, captioner, logger, reason });
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
 followCaptionSwitch(settings, () => backfill('switch'));
+// 合并久远的记忆：一个会话同时只有一次（定时的和面板的「立即合并」共用）。用回复所用的模型对象（同一个缓存），
+// 每次合并开始时取设置、读提示词；模型调用、工具调用记在那个会话下（经包过的存储，推给面板）
+const memoryMerging = createMemoryMerging({
+  storage: observed,
+  service: memoryService,
+  prompts,
+  settings: mergeSource(settings, modelOf),
+  fileStore,
+  logger,
+});
 const sessions = createSessions({
   settings: conversationSource(settings, modelOf, () => toolkit.toolbox().forReply(), uploadsOf),
   replyFormat: replyFormats(settings),
@@ -790,6 +803,7 @@ if (config.web && events && views) {
     },
     memories: {
       panel: memoryService.panel,
+      merge: (conversationId) => memoryMerging.merge(conversationId),
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => stopping,
     },
@@ -843,6 +857,15 @@ void history?.reconcile();
 // 记忆的留底满 30 天清掉（ADR-0019）：现在清一次，之后每 24 小时清一次；开关关着时照样清
 const backupPruning = startBackupPruning({ storage, logger });
 
+// 定时合并久远的记忆：每天 04:00 一次；今天的 04:00 已过、今天还没做过时，启动以后补做一次（不挡启动）。到点时看
+// 记忆的总开关和定期合并的开关
+const mergeSchedule = startMemoryMergeSchedule({
+  storage: observed,
+  merging: memoryMerging,
+  enabled: mergeEnabled(settings),
+  logger,
+});
+
 logger.info(
   { web: web ? { port: web.port } : false, telegram: telegram !== undefined },
   'service.start',
@@ -862,8 +885,8 @@ const stop = async () => {
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db、search.db 在后面关
   await taskService.stop();
-  // 不再清留底（正在清的那一次做完）
-  await backupPruning.stop();
+  // 不再清留底（正在清的那一次做完）；不再定时合并记忆，进行中的合并（定时的、立即合并的）中止
+  await Promise.all([backupPruning.stop(), mergeSchedule.stop(), memoryMerging.close()]);
   // 不再接新连接；开着的连接留到最后，期间面板还连着
   web?.listener.stopListening();
   // 网页会话不再接新消息，排队的补回复取消

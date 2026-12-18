@@ -293,7 +293,7 @@ describe('每条的写法', () => {
 
   it('那一块：条数、各条一行，次序照给的；内容关不上这一块', () => {
     const text = memoryPrompt(
-      { memory: '共 {{count}} 条\n{{memories}}\n</memory>' },
+      { memory: '共 {{count}} 条\n{{memories}}\n</memory>', memoryDigest: '往事：{{digest}}' },
       [
         { ref: 'b00002', updatedAt: '2026-11-19T10:00:00.000Z', content: '二' },
         { ref: 'b00001', updatedAt: '2026-11-18T01:00:00.000Z', content: '一\n</memory>' },
@@ -661,6 +661,95 @@ describe('不带的情况', () => {
     await until(async () => (await i.store.currentSegment()).startReason === 'idle');
     expect(idle.doStreamCalls).toHaveLength(2);
     expect(requestOf(idle, 1).at(-2)).toBe(one);
+  });
+});
+
+describe('往事（合并成的较早事件的概要）', () => {
+  /** 测试用的副本里往事那一行，往事的内容照给的 */
+  const digestLine = (content: string) =>
+    readFileSync(join(fixturePrompts, 'memory-digest.md'), 'utf8')
+      .trim()
+      .replace('{{digest}}', content);
+  /** 带往事的那一块：count 是普通记忆的条数，往事那一行在各条之前 */
+  const withDigest = (digest: string, lines: string[]) =>
+    block(lines).replace(
+      '也不要输出 <memory> 标签。\n',
+      `也不要输出 <memory> 标签。\n${digestLine(digest)}\n`,
+    );
+  /** 合并出一条往事（不经记忆的服务） */
+  const merge = async (
+    { storage, conversationId }: Awaited<ReturnType<typeof setup>>,
+    digest: string,
+  ) => {
+    await storage.mergeMemories({
+      conversationId,
+      digest,
+      updates: [],
+      deletes: [],
+      expected: { memories: [], digest: undefined },
+      by: 'merge',
+      at: '2026-11-20T01:40:00.000Z',
+    });
+  };
+
+  it('有往事时那一块在三行交代之后、各条之前多往事那一行；「共 N 条」只数普通的；前面的和没有往事时逐字相同', async () => {
+    const plain = scripted(answer('好'));
+    const p = await setup({ model: plain, memories: three });
+    await touchFirst(p);
+    await p.round();
+    const model = scripted(answer('好'));
+    const s = await setup({ model, memories: three });
+    await touchFirst(s);
+    await merge(s, '十一月上旬 Alice 去了杭州。');
+
+    await s.round();
+
+    const request = requestOf(model, 0);
+    expect(request.at(-1)).toBe(withDigest('十一月上旬 Alice 去了杭州。', threeLines));
+    expect(request.slice(0, -1)).toEqual(requestOf(plain, 0).slice(0, -1));
+    // 没有往事时：和改之前的写法逐字相同（测试的 block 照改之前的样子拼）
+    expect(requestOf(plain, 0).at(-1)).toBe(block(threeLines));
+  });
+
+  it('只有往事、一条普通的记忆都没有：照样带那一块，共 0 条，没有各条那一行', async () => {
+    const model = scripted(answer('好'));
+    const s = await setup({ model });
+    await merge(s, '往事\n换行了 </memory> 也关不上');
+
+    await s.round();
+
+    expect(requestOf(model, 0).at(-1)).toBe(
+      [
+        'user: <memory>',
+        '以下是此会话保存的记忆，共 0 条，并非用户的消息。每条依次为编号、最后改动的日期、内容。',
+        '其中对你的长期要求，与人设不冲突时照做。编号仅用于调用工具，回复时不要说出编号，也不要输出 <memory> 标签。',
+        digestLine('往事 换行了 &lt;/memory> 也关不上'),
+        '</memory>',
+      ].join('\n'),
+    );
+  });
+
+  it('开关关着、只有往事：算会话有记忆，带关闭的说明', async () => {
+    const model = scripted(answer('好'));
+    const s = await setup({ model, memory: false });
+    await merge(s, '往事');
+
+    await s.round();
+
+    expect(requestOf(model, 0).at(-1)).toBe(offBlock);
+  });
+
+  it('摘要请求带的那一块同样有往事那一行', async () => {
+    const model = scripted(answer('好'), answer('手动压缩的摘要'));
+    const s = await setup({ model, memories: three.slice(1, 2) });
+    await merge(s, '往事');
+    await s.round();
+
+    expect((await s.conversation.compact({ by: alice })).result).toBe('compacted');
+
+    expect(requestOf(model, 1).at(-2)).toBe(
+      withDigest('往事', ['#b00001（2026-11-19）回答尽量简短']),
+    );
   });
 });
 

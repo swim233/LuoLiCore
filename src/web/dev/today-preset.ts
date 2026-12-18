@@ -121,6 +121,7 @@ export function applyTodayPreset(base: TodaySummary, p: TodayPreset): TodaySumma
         summary: { ...zero },
         curate: { ...zero },
         caption: { ...zero },
+        merge: { ...zero },
       },
       conversations: [],
       hours: [...d.hours],

@@ -15,7 +15,12 @@ import { devUi } from './demo-state';
    记忆已经不在、编号被占、已满）、留底留 30 天。面板的操作不留底，洛璃的改动（演示面板里的按钮）留底。
    变了以后推 memory 事件（条数），和真的一样。演示面板能让下一次操作出错、让读取失败（devUi）。 */
 
-const LIMITS = { perConversation: 100, maxChars: 200, backupDays: 30 } as const;
+const LIMITS = {
+  perConversation: 100,
+  maxChars: 200,
+  digestMaxChars: 1000,
+  backupDays: 30,
+} as const;
 const UNDO_MS = 60_000;
 const DAY = 864e5;
 const LATENCY = 140;

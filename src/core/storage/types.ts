@@ -30,17 +30,17 @@ export type NewSegment =
   | { startSeq: number; startReason: 'clear'; startedBy: Author };
 
 /**
- * 一次模型调用（一次回复、一次摘要、一次整理记忆或一次描述图片，期间的重试都合在一起）的结果，对应 model_calls
- * 的一行（ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
+ * 一次模型调用（一次回复、一次摘要、一次整理记忆、一次描述图片或一次合并记忆，期间的重试都合在一起）的结果，对应
+ * model_calls 的一行（ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
  * curate 是切段时写摘要之前的那次整理记忆（ADR-0026）；caption 是给一张图写描述（见 captions.ts），记在要这张图的
- * 那个会话下
+ * 那个会话下；merge 是把久远的记忆合并成往事（见 memory-merge.ts）
  */
 export type ModelCall = {
-  purpose: 'reply' | 'summary' | 'curate' | 'caption';
+  purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge';
   /** 摘要、整理记忆才有：切段的原因。manual：有人手动压缩 */
   summaryReason?: 'idle' | 'compress' | 'manual';
   /**
-   * 回复才有：与写入历史的助手消息 id、日志里的 replyId 相同。整理记忆也有：这次整理的 id（工具调用表、
+   * 回复才有：与写入历史的助手消息 id、日志里的 replyId 相同。整理记忆、合并记忆也有：这一次的 id（工具调用表、
    * 请求记录、日志里的 replyId 也是它；不写进历史）
    */
   replyId?: string;
@@ -166,12 +166,12 @@ export type ModelCallSummary = {
   replies: number;
   /** 用途为回复、结果为 failed 的次数 */
   failedReplies: number;
-  /** 以下三项：全部用途（回复、摘要、整理记忆、描述图片）、全部结果之和；服务端没报的按 0 计 */
+  /** 以下三项：全部用途（回复、摘要、整理记忆、描述图片、合并记忆）、全部结果之和；服务端没报的按 0 计 */
   inputTokens: number;
   cacheReadTokens: number;
   outputTokens: number;
   /**
-   * 同上面三项，按用途分开：四种用途总是都有，没有调用的全是 0；四种加起来等于上面三项
+   * 同上面三项，按用途分开：五种用途总是都有，没有调用的全是 0；五种加起来等于上面三项
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /** 回复的耗时（口径同 replies）；没有回复时没有 */
@@ -275,10 +275,12 @@ export type ConversationStore = {
   /** 本会话记下的工具调用，按写入先后 */
   toolCalls(): Promise<ToolCall[]>;
   /**
-   * 本会话的全部记忆（ADR-0019），按新增的先后（同一时刻按写入的先后），同 Storage.listMemories。
+   * 本会话的全部普通记忆（ADR-0019），按新增的先后（同一时刻按写入的先后），同 Storage.listMemories：不含往事。
    * 回复开始时核心取一次，带在请求的末尾
    */
   memories(): Promise<Memory[]>;
+  /** 本会话的往事（合并成的较早事件的概要）；没有时为 undefined。同 Storage.memoryDigest */
+  memoryDigest(): Promise<Memory | undefined>;
 };
 
 export type NewConversation = {
@@ -397,13 +399,15 @@ export type TaskFilter = {
 /**
  * 记忆是谁写的、谁最后改的（ADR-0019）：assistant 是洛璃（在回复里用工具），panel 是面板，curate 是切段时
  * 的整理（ADR-0026：洛璃在写摘要之前的那次请求里用工具），`plugin:插件名` 是插件经 ctx.memories 新增的
- * （ADR-0030）
+ * （ADR-0030），merge 是把久远的记忆合并成往事的那次请求（见 memory-merge.ts）
  */
-export type MemoryActor = 'assistant' | 'panel' | 'curate' | `plugin:${string}`;
+export type MemoryActor = 'assistant' | 'panel' | 'curate' | 'merge' | `plugin:${string}`;
 
 /**
  * 一条记忆，对应 memories 的一行（ADR-0019）。属于一个会话，不带会话 id（存取都按会话）。
- * 时间都是 ISO 的 UTC（toISOString 的写法；写入时换成这种写法）
+ * 时间都是 ISO 的 UTC（toISOString 的写法；写入时换成这种写法）。
+ * 往事（digest）也是一行：每个会话至多一条，是合并成的较早事件的概要，不算在普通记忆里（列出、条数、上限、查重、
+ * 按编号找都不含它），只有合并和面板能改
  */
 export type Memory = {
   /** 编号：6 位小写十六进制，不带 `#`；会话之内不重复（留底里的也算） */
@@ -417,6 +421,8 @@ export type Memory = {
   createdBy: MemoryActor;
   /** 谁最后改的；没改过时等于是谁写的 */
   updatedBy: MemoryActor;
+  /** 这一条是往事；普通的记忆没有这一项 */
+  digest?: true;
 };
 
 /** 新增一条记忆；编号由存储生成 */
@@ -434,6 +440,8 @@ export type MemoryUpdate = {
   ref: string;
   content: string;
   by: MemoryActor;
+  /** 打开时更新的是这个会话的往事（编号要对得上）；不打开时只在普通记忆里找 */
+  digest?: boolean;
   /** 打开时在同一个事务里把更新之前的样子记进留底 */
   backup?: boolean;
   /** 改动的时间（也是留底的时间），默认为写入时间 */
@@ -444,6 +452,8 @@ export type MemoryUpdate = {
 export type MemoryDeletion = {
   conversationId: string;
   refs: readonly string[];
+  /** 打开时删的是这个会话的往事（refs 只能是它的编号）；不打开时只在普通记忆里找 */
+  digest?: boolean;
   /** 谁删的：留底里记下（backup 时） */
   by: MemoryActor;
   /** 打开时在同一个事务里把每一条删之前的样子记进留底 */
@@ -458,8 +468,38 @@ export type MemoryDeletion = {
  */
 export type MemoryDeleteResult = { deleted: Memory[] } | { missing: string[] };
 
-/** 原样放回几条的结果：放回的那几条，和编号已被占用、没放回的那几个编号（都按给的先后） */
+/**
+ * 原样放回几条的结果：放回的那几条，和编号已被占用、没放回的那几个编号（都按给的先后）。往事放回时这个会话已经
+ * 有了往事，也算编号已被占用
+ */
 export type MemoryPutBackResult = { restored: Memory[]; taken: string[] };
+
+/**
+ * 合并记忆（见 memory-merge.ts）一次写入的改动：全有或全无，一个事务。写之前核对 expected：要动的普通记忆（更新的、
+ * 删除的）和往事此刻的样子要和取快照时的一样（编号、内容、时间、是谁写的、谁最后改的都相同；往事都没有也算一样），
+ * 有一项对不上（被别人改过、删了，往事被改过、删了或者有了）就什么都不写。被更新、删除的记忆和往事的旧版都进留底
+ * （谁动的是 by）。改动和留底的时间都是 at（默认为写入时间）
+ */
+export type MemoryMerge = {
+  conversationId: string;
+  /** 往事的新全文；不给时往事不动。还没有往事时新增一条（编号由存储生成） */
+  digest?: string;
+  /** 更新几条普通记忆：内容整条替换 */
+  updates: ReadonlyArray<{ ref: string; content: string }>;
+  /** 删除几条普通记忆 */
+  deletes: readonly string[];
+  /** 取快照时的样子：updates、deletes 里的每一条（必须都在里面），和往事（没有时为 undefined） */
+  expected: { memories: readonly Memory[]; digest: Memory | undefined };
+  by: MemoryActor;
+  at?: string;
+};
+
+/**
+ * 合并记忆的结果：写了时是改动以后的往事（往事没动时为 undefined）、更新以后的几条、被删的几条（都按给的先后）；
+ * 有一项和快照对不上时什么都没写，为 conflict
+ */
+export type MemoryMergeWriteResult =
+  { merged: { digest?: Memory; updated: Memory[]; deleted: Memory[] } } | { conflict: true };
 
 /**
  * 一条留底，对应 memory_backups 的一行（ADR-0019）：洛璃动一条记忆之前它的样子。
@@ -472,17 +512,20 @@ export type MemoryBackup = {
   /** 动的时间 */
   changedAt: string;
   /**
-   * 谁动的（ADR-0026）：assistant 是回复里的工具，curate 是切段时的整理。加这一项之前的留底都是 assistant
+   * 谁动的（ADR-0026）：assistant 是回复里的工具，curate 是切段时的整理，merge 是合并记忆。加这一项之前的留底都是
+   * assistant
    */
   changedBy: MemoryActor;
-  /** 动之前的样子（编号、内容、时间、是谁写的、谁最后改的），恢复时原样放回 */
+  /**
+   * 动之前的样子（编号、内容、时间、是谁写的、谁最后改的，是不是往事），恢复时原样放回（往事的放回往事）
+   */
   memory: Memory;
 };
 
 /**
  * 恢复一条留底的结果：成功时是恢复以后的那条记忆；不成功时什么都没动，failed 是原因：
- * backup-missing（这个会话没有这一条留底）、memory-missing（更新的留底，那条记忆已经不在了）、
- * ref-taken（删除的留底，编号已被别的记忆占着）
+ * backup-missing（这个会话没有这一条留底）、memory-missing（更新的留底，那条记忆已经不在了；往事的留底，往事已经不在
+ * 了）、ref-taken（删除的留底，编号已被别的记忆占着；往事的，这个会话已经有了往事）
  */
 export type MemoryBackupRestore =
   { restored: Memory } | { failed: 'backup-missing' | 'memory-missing' | 'ref-taken' };
@@ -592,11 +635,14 @@ export type Storage = {
   nextDueAt(): Promise<string | undefined>;
   // 以下是记忆和留底的存取（ADR-0019）。核心只存取，不检查条数、长度、空的内容、重复的内容，
   // 也不定什么时候留底（那些在洛璃服务里）。读出的都是副本；会话不存在时抛错；
-  // 给的时间不合法时抛错，什么都不改
-  /** 一个会话的全部记忆，按新增的先后（同一时刻按写入的先后） */
+  // 给的时间不合法时抛错，什么都不改。往事（Memory 的 digest）不算普通记忆：列出、条数、按编号更新和删除都不含它，
+  // 另有 memoryDigest 读它，updateMemory、deleteMemories 打开 digest 时才动它
+  /** 一个会话的全部普通记忆，按新增的先后（同一时刻按写入的先后）；不含往事 */
   listMemories(conversationId: string): Promise<Memory[]>;
-  /** 一个会话有几条记忆 */
+  /** 一个会话有几条普通记忆（不含往事） */
   countMemories(conversationId: string): Promise<number>;
+  /** 一个会话的往事；没有时为 undefined */
+  memoryDigest(conversationId: string): Promise<Memory | undefined>;
   /**
    * 新增一条，返回新增的那一条。编号由存储生成：这个会话的记忆和留底里都没用过的才用；
    * 不留底
@@ -612,12 +658,14 @@ export type Storage = {
    * 有不存在的编号时什么都不删，结果里列出是哪几个
    */
   deleteMemories(deletion: MemoryDeletion): Promise<MemoryDeleteResult>;
-  /** 清空一个会话的记忆，返回被删的全部（按记忆的先后）。不留底，已有的留底不动 */
+  /**
+   * 清空一个会话的记忆，连同往事，返回被删的全部（普通的按记忆的先后，往事在最后）。不留底，已有的留底不动
+   */
   clearMemories(conversationId: string): Promise<Memory[]>;
   /**
    * 原样放回几条（面板撤销删除、撤销清空用，给的是 deleteMemories、clearMemories 返回的）：
-   * 编号、内容、时间、是谁写的、谁最后改的都照原样。编号已被这个会话的记忆占用的那一条不放回，
-   * 其余照常放回，一个事务。不留底
+   * 编号、内容、时间、是谁写的、谁最后改的都照原样，往事放回成往事。编号已被这个会话的记忆占用的那一条不放回，
+   * 往事放回时已经有了往事的也不放回，其余照常放回，一个事务。不留底
    */
   putBackMemories(
     conversationId: string,
@@ -627,12 +675,18 @@ export type Storage = {
   listMemoryBackups(conversationId: string, options?: { since?: string }): Promise<MemoryBackup[]>;
   /**
    * 恢复一条留底，一个事务。删除的：那条记忆照原样放回；更新的：那条记忆的内容、改动的时间、
-   * 谁最后改的换回留底里的。成功以后这一条留底删掉；不成功时什么都不动，结果里写原因。
-   * 不检查条数的上限
+   * 谁最后改的换回留底里的。往事的留底照样，动的是往事（更新的要这个会话的往事还是那一条，删除的要这个会话还没有
+   * 往事）。成功以后这一条留底删掉；不成功时什么都不动，结果里写原因。不检查条数的上限
    */
   restoreMemoryBackup(conversationId: string, backupId: number): Promise<MemoryBackupRestore>;
   /** 清掉早于 before 的留底（所有会话的），返回清了几条 */
   pruneMemoryBackups(before: string): Promise<number>;
+  /** 合并记忆的一次写入（见 MemoryMerge），一个事务，全有或全无 */
+  mergeMemories(merge: MemoryMerge): Promise<MemoryMergeWriteResult>;
+  /** 上一次定时合并记忆开始的时间（ISO，UTC）；从没做过时为 undefined */
+  lastScheduledMerge(): Promise<string | undefined>;
+  /** 记下这一次定时合并记忆开始的时间。时间不合法时抛错 */
+  setLastScheduledMerge(at: string): Promise<void>;
   // 以下是图片的描述的存取（见 captions.ts）：按图的内容哈希，所有会话共用。核心的描述队列决定什么时候写、写成什么
   /** 这几张图（按内容哈希）存着的描述；没有的不在结果里，次序不定。读出的是副本 */
   imageCaptions(hashes: readonly string[]): Promise<ImageCaption[]>;

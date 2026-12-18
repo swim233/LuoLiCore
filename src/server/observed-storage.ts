@@ -10,7 +10,7 @@ export type StorageChange =
   | { type: 'call'; conversationId: string }
   /** 新建或改了一个任务（到点、完成、取消） */
   | { type: 'task'; conversationId: string; taskId: number }
-  /** 一个会话的记忆变了：新增、更新、删除、清空、放回、恢复（ADR-0019）；清留底不算 */
+  /** 一个会话的记忆变了：新增、更新、删除、清空、放回、恢复（ADR-0019）、合并；清留底不算 */
   | { type: 'memory'; conversationId: string };
 
 /**
@@ -49,6 +49,7 @@ export function observeStorage(
     recordToolCall: (call) => store.recordToolCall(call),
     toolCalls: () => store.toolCalls(),
     memories: () => store.memories(),
+    memoryDigest: () => store.memoryDigest(),
     async add(message, seq) {
       await store.add(message, seq);
       notify({ type: 'message', conversationId, messageId: message.id, edited: false });
@@ -93,6 +94,7 @@ export function observeStorage(
     // 放回了 0 条、恢复没成都不通知）；清留底不通知
     listMemories: (conversationId) => storage.listMemories(conversationId),
     countMemories: (conversationId) => storage.countMemories(conversationId),
+    memoryDigest: (conversationId) => storage.memoryDigest(conversationId),
     async addMemory(memory) {
       const added = await storage.addMemory(memory);
       notify({ type: 'memory', conversationId: memory.conversationId });
@@ -128,6 +130,14 @@ export function observeStorage(
       return result;
     },
     pruneMemoryBackups: (before) => storage.pruneMemoryBackups(before),
+    // 合并记忆：写了才通知（冲突时什么都没写）
+    async mergeMemories(merge) {
+      const result = await storage.mergeMemories(merge);
+      if ('merged' in result) notify({ type: 'memory', conversationId: merge.conversationId });
+      return result;
+    },
+    lastScheduledMerge: () => storage.lastScheduledMerge(),
+    setLastScheduledMerge: (at) => storage.setLastScheduledMerge(at),
     // 图片的描述：所有会话共用，不属于哪个会话，不通知（面板要看时再加）
     imageCaptions: (hashes) => storage.imageCaptions(hashes),
     putImageCaption: (caption) => storage.putImageCaption(caption),

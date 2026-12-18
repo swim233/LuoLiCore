@@ -39,12 +39,23 @@ const builtins = {
   scopeRecent: { file: 'summary-scope-recent.md', required: ['keep'], optional: [] },
   // 回复碰到步数或总时长上限时，收尾那一步末尾追加的提示
   toolLimit: { file: 'tool-limit.md', required: [], optional: [] },
-  // 会话有记忆时，每次回复的请求末尾那一块（ADR-0019）：memories 是各条，count 是条数
-  memory: { file: 'memory.md', required: ['memories'], optional: ['count'] },
+  // 会话有记忆时，每次回复的请求末尾那一块（ADR-0019）：memories 是各条，count 是条数（只数普通的），digest 是往事
+  // 那一行（填 memory-digest.md；没有往事时是空的，它独占一行时整行去掉）
+  memory: { file: 'memory.md', required: ['memories'], optional: ['count', 'digest'] },
+  // 记忆那一块里往事那一行（见 memory-merge.ts）：digest 是往事的内容
+  memoryDigest: { file: 'memory-digest.md', required: ['digest'], optional: [] },
   // 记忆的开关关着、会话有记忆时，放在那一块的位置的说明（ADR-0019）
   memoryOff: { file: 'memory-off.md', required: [], optional: [] },
   // 切段时写摘要之前，整理记忆那次请求末尾的指令（ADR-0026）：scope 是和摘要相同的范围说明
   memoryCurate: { file: 'memory-curate.md', required: ['scope'], optional: [] },
+  // 合并记忆（见 memory-merge.ts）：另开的请求的 instructions，today 是今天、cutoff 是今天减 14 天（都写成
+  // 「2026-12-19（周六）」）；请求里唯一的一条 user 消息，digest 是往事（没有时是「尚无」），memories 是各条
+  memoryMerge: { file: 'memory-merge.md', required: ['today', 'cutoff'], optional: [] },
+  memoryMergeInput: {
+    file: 'memory-merge-input.md',
+    required: ['digest', 'memories'],
+    optional: [],
+  },
   // 图片的描述（见 captions.ts）：另开的请求的 instructions。照片和图片一份，贴纸一份；贴纸带着 emoji 时贴纸那一份
   // 后面另起一行接 sticker-emoji.md（emoji 是贴纸自带的 emoji），没有 emoji 时不接
   imageCaption: { file: 'image-caption.md', required: [], optional: [] },
@@ -56,7 +67,7 @@ const builtins = {
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 二十二个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述）：人设在最前，其余照上面的次序。id 是对外的
+ * 二十五个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述，合并记忆）：人设在最前，其余照上面的次序。id 是对外的
  * 叫法（人设是 persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
@@ -67,7 +78,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 二十二个提示词的清单（人设加二十一个内置），只写在这里：读、检查、对外的接口都照它 */
+/** 二十五个提示词的清单（人设加二十四个内置），只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({

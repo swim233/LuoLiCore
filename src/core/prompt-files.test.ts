@@ -801,7 +801,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('二十二个提示词的清单、检查变量', () => {
+describe('二十五个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
@@ -821,8 +821,11 @@ describe('二十二个提示词的清单、检查变量', () => {
       ['summary-scope-recent', 'summary-scope-recent.md'],
       ['tool-limit', 'tool-limit.md'],
       ['memory', 'memory.md'],
+      ['memory-digest', 'memory-digest.md'],
       ['memory-off', 'memory-off.md'],
       ['memory-curate', 'memory-curate.md'],
+      ['memory-merge', 'memory-merge.md'],
+      ['memory-merge-input', 'memory-merge-input.md'],
       ['image-caption', 'image-caption.md'],
       ['sticker-caption', 'sticker-caption.md'],
       ['sticker-emoji', 'sticker-emoji.md'],
@@ -849,10 +852,22 @@ describe('二十二个提示词的清单、检查变量', () => {
         optional: [],
       });
     }
+    // 记忆那一块多一个可选的往事那一行；往事那一行、合并的指令、合并请求里的记忆各有必需的变量
     expect(promptDefinitions.find((entry) => entry.id === 'memory')!.variables).toEqual({
       required: ['memories'],
-      optional: ['count'],
+      optional: ['count', 'digest'],
     });
+    expect(promptDefinitions.find((entry) => entry.id === 'memory-digest')!.variables).toEqual({
+      required: ['digest'],
+      optional: [],
+    });
+    expect(promptDefinitions.find((entry) => entry.id === 'memory-merge')!.variables).toEqual({
+      required: ['today', 'cutoff'],
+      optional: [],
+    });
+    expect(promptDefinitions.find((entry) => entry.id === 'memory-merge-input')!.variables).toEqual(
+      { required: ['digest', 'memories'], optional: [] },
+    );
     expect(promptDefinitions.find((entry) => entry.id === 'memory-curate')!.variables).toEqual({
       required: ['scope'],
       optional: [],
