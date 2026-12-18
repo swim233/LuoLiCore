@@ -12,10 +12,14 @@ import { foldCase, matchQueryOf, termsOf } from './terms.js';
 //
 // 全文索引是 FTS5 的外部内容表，内容是一个视图：检索表的文字经 search_terms()（JS 里切两字一组，见 terms.ts）
 // 换出来的那份。所以切好的字不另存；增、删、改由检索表上的触发器同步，FTS5 的 integrity-check 能逐行对上。
+//
+// 语义检索的块（见 chunks.ts）和它们的向量也在这里：块只存位置和文字的指纹（文字随时能从检索表算出来），向量一块、
+// 一份配置一行，存归一化以后的 float32（普通表的 BLOB 列；不建成 WITHOUT ROWID，那样每行都溢出一页）。服务拒了
+// 内容的块按配置另记一张表，这份配置不再试。
 // search_terms() 每次打开时注册，没注册时写不了这个库
 
 /** 程序的表结构版本，存在 user_version；和文件里的不一样就清掉重建。改了表、索引、切字的办法都要加一 */
-export const schemaVersion = 1;
+export const schemaVersion = 2;
 
 /** 认得出是检索库：application_id（'LLSH'）。不是 0 又不是它、或者不是空库却没有它的文件，不认、不动 */
 const applicationId = 0x4c4c5348;
@@ -70,6 +74,40 @@ CREATE TRIGGER messages_update AFTER UPDATE OF text ON messages WHEN old.text IS
     VALUES ('delete', old.id, search_terms(old.text));
   INSERT INTO messages_fts (rowid, terms) VALUES (new.id, search_terms(new.text));
 END;
+-- 语义检索的块：一段（会话的段）里切出来的一小段对话
+CREATE TABLE chunks (
+  id           INTEGER PRIMARY KEY,
+  conversation INTEGER NOT NULL,            -- conversations.key
+  segment      INTEGER NOT NULL,            -- 所在的段开始的序号
+  first_seq    INTEGER NOT NULL,            -- 覆盖的第一条
+  last_seq     INTEGER NOT NULL,            -- 覆盖的最后一条
+  assistant    INTEGER NOT NULL,            -- 她的回复块为 1
+  hash         TEXT NOT NULL                -- 块的文字的指纹
+);
+CREATE INDEX chunks_segment ON chunks(conversation, segment);
+-- 块的向量：一块、一份配置一行
+CREATE TABLE vectors (
+  id     INTEGER PRIMARY KEY,
+  chunk  INTEGER NOT NULL,                  -- chunks.id
+  config TEXT NOT NULL,                     -- 算它的那一份配置的指纹（地址、模型、文档前缀）
+  dims   INTEGER NOT NULL,
+  vector BLOB NOT NULL                      -- 归一化以后的 float32
+);
+CREATE UNIQUE INDEX vectors_chunk ON vectors(chunk, config);
+CREATE INDEX vectors_config ON vectors(config);
+-- 用过的配置和最后一次用的时间：最近的两份的向量留着（改回来直接用），更早的删掉
+CREATE TABLE vector_configs (
+  config  TEXT PRIMARY KEY,
+  used_at INTEGER NOT NULL
+);
+-- 跳过的块：这份配置下单独发还被服务拒了（内容上的 4xx），这份配置不再试
+CREATE TABLE skipped (
+  chunk  INTEGER NOT NULL,                  -- chunks.id
+  config TEXT NOT NULL,
+  status INTEGER NOT NULL,                  -- 拒的时候的状态码
+  PRIMARY KEY (chunk, config)
+);
+CREATE INDEX skipped_config ON skipped(config);
 `;
 
 /** 一行在库里的样子（比对用）：除了会话、序号以外的各列，按固定的先后 */
@@ -176,18 +214,62 @@ export type HistoryReader = {
   ): SearchHit[];
 };
 
+/** 存着的一块（见 chunks.ts）：编号、所在的段、覆盖的序号区间、是不是她的回复块、文字的指纹 */
+export type StoredChunk = {
+  id: number;
+  segment: number;
+  first: number;
+  last: number;
+  assistant: boolean;
+  hash: string;
+};
+
+/** 语义检索的块和向量（见文件开头） */
+export type ChunkStore = {
+  /** 一个会话里的块（给了 segment 时只要那一段的），照编号 */
+  chunks(conversationId: string, segment?: number): StoredChunk[];
+  /** 一个会话里有块的段（开始的序号），从小到大 */
+  segments(conversationId: string): number[];
+  /** 在一个会话的一段里加几块 */
+  add(
+    conversationId: string,
+    segment: number,
+    chunks: ReadonlyArray<Omit<StoredChunk, 'id' | 'segment'>>,
+  ): void;
+  /** 删掉几块，连同它们的向量、跳过的记录 */
+  remove(ids: readonly number[]): void;
+  /** 编号大于 after、还没有这份配置的向量、也没有被跳过的块，照编号，最多 limit 块；带着所在的会话 */
+  pending(
+    config: string,
+    after: number,
+    limit: number,
+  ): Array<StoredChunk & { conversationId: string }>;
+  /** 存一块的向量（这份配置的已有时换掉）。vector 要已经归一化 */
+  put(chunk: number, config: string, vector: Float32Array): void;
+  /** 记下这份配置下跳过一块（服务拒了它的内容）：status 是拒的时候的状态码 */
+  skip(chunk: number, config: string, status: number): void;
+  /** 这份配置下：要算的有几块（跳过的不算）、其中几块有向量、跳过了几块 */
+  counts(config: string): { total: number; done: number; skipped: number };
+  /** 记下这份配置此刻在用；返回该删的配置（最近用的两份以外的） */
+  use(config: string, at: number): string[];
+  /** 删掉一份配置的向量，一次最多 limit 行；删完时连配置、它跳过的记录也去掉。返回这次删了几行 */
+  drop(config: string, limit: number): number;
+};
+
 export type SearchDb = HistoryReader & {
   /**
    * 打开时表结构的版本和程序的不一样（旧的、新的都算）、清掉重建了：文件里原来的版本。新建的、版本相同的没有
    */
   readonly cleared?: number;
+  /** 语义检索的块和向量 */
+  readonly vectors: ChunkStore;
   /** 一个会话里某个序号的那一行；没有时为 undefined */
   row(conversationId: string, seq: number): HistoryRow | undefined;
   /** 写一行：没有时新增，有时整行换掉（文字变了全文索引跟着变） */
   put(row: HistoryRow): void;
   /** 删掉一个会话里某个序号的那一行；没有时什么都不做 */
   remove(conversationId: string, seq: number): void;
-  /** 一个会话一行都没有时，连它的编号也去掉；还有行时什么都不做 */
+  /** 一个会话一行都没有时，连它的编号也去掉（它的块、向量一起去掉）；还有行时什么都不做 */
   forget(conversationId: string): void;
   /** 库里有行（或记着编号）的会话 */
   conversations(): string[];
@@ -253,6 +335,13 @@ export function openSearchDb(path: string): SearchDb {
     `DELETE FROM conversations
      WHERE key = :key AND NOT EXISTS (SELECT 1 FROM messages WHERE id >= :low AND id < :high)`,
   );
+  const dropConversationVectors = db.prepare(
+    'DELETE FROM vectors WHERE chunk IN (SELECT id FROM chunks WHERE conversation = ?)',
+  );
+  const dropConversationSkipped = db.prepare(
+    'DELETE FROM skipped WHERE chunk IN (SELECT id FROM chunks WHERE conversation = ?)',
+  );
+  const dropConversationChunks = db.prepare('DELETE FROM chunks WHERE conversation = ?');
   const rowById = db.prepare('SELECT * FROM messages WHERE id = ?');
   const upsert = db.prepare(
     `INSERT INTO messages (id, conversation, seq, message_id, at, kind, event, plugin, author_name,
@@ -469,6 +558,145 @@ export function openSearchDb(path: string): SearchDb {
     return toHits(rankedOf(needles.length).all(args));
   };
 
+  const chunkColumns = 'c.id, c.segment, c.first_seq, c.last_seq, c.assistant, c.hash';
+  const chunksOfConversation = db.prepare(
+    `SELECT ${chunkColumns} FROM chunks c WHERE c.conversation = ? ORDER BY c.id`,
+  );
+  const chunksOfSegment = db.prepare(
+    `SELECT ${chunkColumns} FROM chunks c WHERE c.conversation = ? AND c.segment = ? ORDER BY c.id`,
+  );
+  const chunkSegments = db.prepare(
+    'SELECT DISTINCT segment FROM chunks WHERE conversation = ? ORDER BY segment',
+  );
+  const insertChunk = db.prepare(
+    `INSERT INTO chunks (conversation, segment, first_seq, last_seq, assistant, hash)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  const deleteChunkVectors = db.prepare('DELETE FROM vectors WHERE chunk = ?');
+  const deleteChunkSkipped = db.prepare('DELETE FROM skipped WHERE chunk = ?');
+  const deleteChunk = db.prepare('DELETE FROM chunks WHERE id = ?');
+  const pendingChunks = db.prepare(
+    `SELECT ${chunkColumns}, k.id AS conversation_id FROM chunks c
+     JOIN conversations k ON k.key = c.conversation
+     WHERE c.id > :after
+       AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.chunk = c.id AND v.config = :config)
+       AND NOT EXISTS (SELECT 1 FROM skipped s WHERE s.chunk = c.id AND s.config = :config)
+     ORDER BY c.id LIMIT :limit`,
+  );
+  const upsertVector = db.prepare(
+    `INSERT INTO vectors (chunk, config, dims, vector) VALUES (?, ?, ?, ?)
+     ON CONFLICT (chunk, config) DO UPDATE SET dims = excluded.dims, vector = excluded.vector`,
+  );
+  const countChunks = db.prepare('SELECT count(*) AS n FROM chunks');
+  const countVectors = db.prepare('SELECT count(*) AS n FROM vectors WHERE config = ?');
+  const countSkipped = db.prepare('SELECT count(*) AS n FROM skipped WHERE config = ?');
+  const insertSkipped = db.prepare(
+    `INSERT INTO skipped (chunk, config, status) VALUES (?, ?, ?)
+     ON CONFLICT (chunk, config) DO UPDATE SET status = excluded.status`,
+  );
+  const dropSkipped = db.prepare('DELETE FROM skipped WHERE config = ?');
+  const useConfig = db.prepare(
+    `INSERT INTO vector_configs (config, used_at) VALUES (?, ?)
+     ON CONFLICT (config) DO UPDATE SET used_at = excluded.used_at`,
+  );
+  const staleConfigs = db.prepare(
+    'SELECT config FROM vector_configs ORDER BY used_at DESC, config LIMIT -1 OFFSET 2',
+  );
+  const dropVectors = db.prepare(
+    'DELETE FROM vectors WHERE id IN (SELECT id FROM vectors WHERE config = ? LIMIT ?)',
+  );
+  const dropConfig = db.prepare(
+    'DELETE FROM vector_configs WHERE config = :config AND NOT EXISTS (SELECT 1 FROM vectors WHERE config = :config)',
+  );
+  const storedChunk = (row: Record<string, SQLOutputValue>): StoredChunk => ({
+    id: Number(row.id),
+    segment: Number(row.segment),
+    first: Number(row.first_seq),
+    last: Number(row.last_seq),
+    assistant: Number(row.assistant) === 1,
+    hash: String(row.hash),
+  });
+
+  const vectors: ChunkStore = {
+    chunks(conversationId, segment) {
+      const key = existingKey(conversationId);
+      if (key === undefined) return [];
+      const rows =
+        segment === undefined ? chunksOfConversation.all(key) : chunksOfSegment.all(key, segment);
+      return rows.map(storedChunk);
+    },
+    segments(conversationId) {
+      const key = existingKey(conversationId);
+      if (key === undefined) return [];
+      return chunkSegments.all(key).map((row) => Number(row.segment));
+    },
+    add(conversationId, segment, chunks) {
+      if (chunks.length === 0) return;
+      const key = keyFor(conversationId);
+      transaction(db, () => {
+        for (const chunk of chunks) {
+          insertChunk.run(
+            key,
+            segment,
+            chunk.first,
+            chunk.last,
+            chunk.assistant ? 1 : 0,
+            chunk.hash,
+          );
+        }
+      });
+    },
+    remove(ids) {
+      if (ids.length === 0) return;
+      transaction(db, () => {
+        for (const id of ids) {
+          deleteChunkVectors.run(id);
+          deleteChunkSkipped.run(id);
+          deleteChunk.run(id);
+        }
+      });
+    },
+    pending(config, after, limit) {
+      return pendingChunks.all({ config, after, limit }).map((row) => ({
+        ...storedChunk(row),
+        conversationId: String(row.conversation_id),
+      }));
+    },
+    put(chunk, config, vector) {
+      upsertVector.run(
+        chunk,
+        config,
+        vector.length,
+        new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength),
+      );
+    },
+    skip(chunk, config, status) {
+      insertSkipped.run(chunk, config, status);
+    },
+    counts(config) {
+      const skipped = Number(countSkipped.get(config)?.n ?? 0);
+      return {
+        total: Number(countChunks.get()?.n ?? 0) - skipped,
+        done: Number(countVectors.get(config)?.n ?? 0),
+        skipped,
+      };
+    },
+    use(config, at) {
+      useConfig.run(config, at);
+      return staleConfigs.all().map((row) => String(row.config));
+    },
+    drop(config, limit) {
+      const removed = Number(dropVectors.run(config, limit).changes);
+      if (removed < limit) {
+        transaction(db, () => {
+          dropSkipped.run(config);
+          dropConfig.run({ config });
+        });
+      }
+      return removed;
+    },
+  };
+
   return {
     ...(cleared === undefined ? {} : { cleared }),
     row(conversationId, seq) {
@@ -492,8 +720,15 @@ export function openSearchDb(path: string): SearchDb {
       const key = existingKey(conversationId);
       if (key === undefined) return;
       const [low, high] = idRange(key, 0);
-      if (Number(dropConversation.run({ key, low, high }).changes) > 0) keys.delete(conversationId);
+      transaction(db, () => {
+        if (Number(dropConversation.run({ key, low, high }).changes) === 0) return;
+        dropConversationVectors.run(key);
+        dropConversationSkipped.run(key);
+        dropConversationChunks.run(key);
+        keys.delete(conversationId);
+      });
     },
+    vectors,
     conversations() {
       return allConversations.all().map((row) => String(row.id));
     },

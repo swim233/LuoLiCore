@@ -1146,7 +1146,7 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 34 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 39 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
  * 工具、服务、插件、留着的设置。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
  * 凭据给值
  */
@@ -1202,6 +1202,44 @@ export type SettingsTestRequest = { values: Record<string, SettingValue | null> 
  */
 export type SettingsTestResponse =
   | { ok: true; model: string; durationMs: number }
+  | { ok: false; durationMs: number; error: string };
+
+/**
+ * 语义检索的向量此刻的情况（检索历史消息，docs/behavior/history.md「向量」）：
+ * - disabled：向量服务的地址、模型没填全，什么都不算；
+ * - computing：正在切或算，done 是已算的块数，total 是共多少块（启动时、刚切了新段时还在切，total 还会变）；
+ * - ready：都算好了，共 total 块；
+ * - failed：最近一次请求失败了，等着再试（从 1 分钟起翻倍，最长 30 分钟）：error 是原因（一句话，写法同测试连接，
+ *   密钥抹成 ***），另带已算、共多少块。
+ * 块数都只算当前的配置（地址、模型、文档前缀）的。服务拒了内容、跳过的块不算在 total 里，有跳过的时另带 skipped
+ * （几块）
+ */
+export type HistoryVectorStatus =
+  | { state: 'disabled' }
+  | { state: 'computing'; done: number; total: number; skipped?: number }
+  | { state: 'ready'; total: number; skipped?: number }
+  | { state: 'failed'; error: string; done: number; total: number; skipped?: number };
+
+/**
+ * GET /api/settings/history 的返回（面板「工具与服务」里「历史消息」那一组的状态一行）：这次运行有没有检索的索引
+ * （search.db 打不开时没有：两个工具也不给）；有时另带已索引了多少条消息、向量的情况。不推实时事件，面板打开时重取
+ */
+export type HistoryStatusResponse =
+  { available: false } | { available: true; messages: number; vectors: HistoryVectorStatus };
+
+/**
+ * POST /api/settings/history/test 的请求体（向量服务的测试连接）：写法同 PATCH，只收 LUOLI_EMBEDDING_BASE_URL、
+ * LUOLI_EMBEDDING_MODEL、LUOLI_EMBEDDING_API_KEY；没送的用当前的值，values 可以是空的。照 PATCH 的规矩校验（叠到
+ * 当前的设置上看；送了别的名字是 not-testable），合起来地址、模型有一项没有时那一项是 required；不过的回 400 和
+ * SettingsPatchError。然后拿这三样发一次最小的 embedding 请求（一段很短的文字，不重试，最长 10 秒，客户端断开就
+ * 中止），回 200 和 EmbeddingTestResponse。不保存任何东西，不写请求记录，不推事件；通了时后台的计算（等着再试的）
+ * 立刻重来。核心服务正在退出：503
+ */
+export type EmbeddingTestRequest = { values: Record<string, SettingValue | null> };
+
+/** 向量服务的测试连接的结果：通了给返回的向量的维数；不通给一句原因（写法同 SettingsTestResponse） */
+export type EmbeddingTestResponse =
+  | { ok: true; dimensions: number; durationMs: number }
   | { ok: false; durationMs: number; error: string };
 
 /**

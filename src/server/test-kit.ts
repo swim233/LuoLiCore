@@ -73,7 +73,8 @@ import { createTaskTools } from './tasks/tools.js';
 import { toolSummaries } from './tool-summary.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import { announceSettings } from './settings/announce.js';
-import { createConnectionTest } from './settings/connection.js';
+import { createConnectionTest, describeFailure } from './settings/connection.js';
+import { createEmbed, createEmbeddingTest } from './history/embedding.js';
 import {
   captionSource,
   conversationSource,
@@ -663,6 +664,15 @@ export async function testService({
       if (added.length > 0 || recheck.length > 0) void tasks?.servicesChanged(recheck);
     });
   }
+  if (settings && history?.index) {
+    // 照服务的接法：改了向量服务的设置，后台的计算照新的配置重来
+    const index = history.index;
+    settings.current.subscribe(({ changed, restored }) => {
+      if ([...changed, ...restored].some((name) => name.startsWith('LUOLI_EMBEDDING_'))) {
+        index.vectors.configChanged();
+      }
+    });
+  }
   if (settings) {
     announceSettings({
       settings: settings.current,
@@ -734,6 +744,22 @@ export async function testService({
         },
         timeoutMs: settings.connectionTimeoutMs,
       }),
+      // 检索历史消息：照服务的接法，索引的状态、向量服务的测试连接（假的向量服务是本地的 HTTP 服务，用全局的 fetch）
+      history: {
+        status: () => {
+          const now = history?.index?.vectors.status();
+          return now ? { available: true, ...now } : { available: false };
+        },
+        test: createEmbeddingTest({
+          secrets: secretSet,
+          embed: createEmbed(),
+          describe: describeFailure,
+          ...(settings.connectionTimeoutMs === undefined
+            ? {}
+            : { timeoutMs: settings.connectionTimeoutMs }),
+        }),
+        tested: () => history?.index?.vectors.retryNow(),
+      },
       // 测试凭据（ADR-0023）：给了 plugins 时照服务的接法装上
       ...(plugins && toolbox && monitors && credentialSecrets
         ? {

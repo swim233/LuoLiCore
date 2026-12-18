@@ -33,6 +33,7 @@ import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
+import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
 import { openHistoryIndex, type HistoryIndex } from './history/indexer.js';
 import { createHistoryCalls, historyToolNames, type HistoryToolDeps } from './history/tools.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
@@ -50,7 +51,7 @@ import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions, type Sessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
-import { createConnectionTest } from './settings/connection.js';
+import { createConnectionTest, describeFailure } from './settings/connection.js';
 import { createProbe } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
 import { keptKeyNotices } from './settings/layout.js';
@@ -274,8 +275,14 @@ try {
 }
 
 // 检索历史消息的索引（search.db）：消息写入、编辑时经下面那一层的通知同步，启动以后在后台对账。打不开时照常
-// 启动，这次运行没有索引
-const opened = openHistoryIndex({ path: config.searchDbPath, storage, logger });
+// 启动，这次运行没有索引。语义检索的向量照此刻的设置里的向量服务在后台算（地址、模型没填时未启用）
+const embed = createEmbed();
+const opened = openHistoryIndex({
+  path: config.searchDbPath,
+  storage,
+  logger,
+  embedding: { config: () => embeddingConfigOf(settings.values()), embed, redact },
+});
 const history: HistoryIndex | undefined = opened.ok ? opened.index : undefined;
 if (!opened.ok) {
   console.error(
@@ -541,6 +548,12 @@ const names = () => telegramNames(storage, logger);
 // 来源马上查一次；只改了工具的开关时不用重算（开关在每次回复开始时现取）。要登记在推 settings 事件之前
 // （事件里带的工具、服务的情况要是新的）
 // 改了「已安装」、Config 里的项时插件已经重新安装过（见 settings.addApplier），工具箱等它通知以后重建（见下文）
+// 向量服务的设置改了：在路上的请求作废，照新的配置立刻重来（只改了查询前缀时什么都不做）
+settings.subscribe(({ changed, restored }) => {
+  if ([...changed, ...restored].some((name) => name.startsWith('LUOLI_EMBEDDING_'))) {
+    history?.vectors.configChanged();
+  }
+});
 settings.subscribe(({ changed, restored }) => {
   const keys = [...changed, ...restored];
   const touched = keys.map((name) => settings.catalog.pluginOf(name));
@@ -785,6 +798,15 @@ if (config.web && events && views) {
       plugins: pluginsNow,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
+      // 检索历史消息：索引的状态（search.db 打不开时没有）、向量服务的测试连接（通了时后台的计算立刻重来）
+      history: {
+        status: () => {
+          const now = history?.vectors.status();
+          return now ? { available: true, ...now } : { available: false };
+        },
+        test: createEmbeddingTest({ secrets, embed, describe: describeFailure }),
+        tested: () => history?.vectors.retryNow(),
+      },
       // 测试凭据（ADR-0023）：服务照送来的凭据临时准备一个，经服务层请求它声明的测试接口；工具调它声明的 run
       // 插件会变（ADR-0030）：每次照此刻的插件建
       probe: (request) =>

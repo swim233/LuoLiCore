@@ -289,8 +289,8 @@ export function modelSecretsOf(
 }
 
 /**
- * 设置里出现过的 API key、附加请求头都记进秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件盖住的
- * 也记），以后每次改成的在写设置文件、生效之前记
+ * 设置里出现过的 API key（模型的、向量服务的）、附加请求头都记进秘密（只增不减）：启动时设置文件里的和环境变量里的
+ * （被设置文件盖住的也记），以后每次改成的在写设置文件、生效之前记
  */
 export function trackModelSecrets(
   settings: Pick<Settings, 'items' | 'addEffect'>,
@@ -299,7 +299,9 @@ export function trackModelSecrets(
   const add = (values: ReadonlyArray<string | undefined>) =>
     values.forEach((value) => secrets.add(value));
   for (const item of settings.items()) {
-    if (item.name === 'LUOLI_API_KEY') add([item.raw, item.fallback?.raw]);
+    if (item.name === 'LUOLI_API_KEY' || item.name === 'LUOLI_EMBEDDING_API_KEY') {
+      add([item.raw, item.fallback?.raw]);
+    }
     if (item.name === 'LUOLI_MODEL_HEADERS') {
       add(modelSecretsOf(undefined, item.raw));
       add(modelSecretsOf(undefined, item.fallback?.raw));
@@ -307,6 +309,7 @@ export function trackModelSecrets(
   }
   settings.addEffect((after) => {
     add(modelSecretsOf(after.LUOLI_API_KEY, after.LUOLI_MODEL_HEADERS));
+    add([after.LUOLI_EMBEDDING_API_KEY]);
     return undefined;
   });
 }
