@@ -491,7 +491,7 @@ CLI 连核心服务时带的凭证。核心服务每次启动生成一个新的�
 _Avoid_: token（Bot token 是另一回事）、密钥
 
 **公网地址**：
-从外面打开面板的地址，启动项 `LUOLI_PUBLIC_URL`，如 `https://luoli.example.com`。设了时核心服务只认这个地址来的请求；没设时只认本机。
+从外面打开面板的地址，启动项 `LUOLI_PUBLIC_URL`，如 `https://luoli.example.com`。设了时核心服务另认这个地址来的请求；本机来的（如服务器上的 CLI）照旧认。
 _Avoid_: 域名（只指地址里的主机名时才说）
 
 ### 发送文件
