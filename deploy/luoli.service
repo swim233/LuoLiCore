@@ -42,7 +42,8 @@ UMask=0077
 
 # ── 加固 ──
 # 以不挡浏览器渲染的沙箱为准（docs/behavior/fetch.md「沙箱」）：bwrap 要建用户命名空间、挂载新的 /proc，
-# slirp4netns 要 /dev/net/tun 和 netlink。下面每一项在用户级的 systemd 里试过不挡沙箱（9b 在系统级再验一遍）。
+# slirp4netns 要 /dev/net/tun 和 netlink。下面每一项在系统级的 systemd 里试过不挡沙箱（用户级的 systemd 有几项
+# 不执行，试不出来）。
 #
 # 不能加的，和为什么：
 #   PrivateDevices=           沙箱的网络要 /dev/net/tun
@@ -50,6 +51,9 @@ UMask=0077
 #   ProtectKernelTunables=、ProtectKernelLogs=、ProtectHostname=
 #                             在 /proc 下面盖了几处只读的，沙箱里就挂不了新的 /proc（内核要求原来的 /proc 一处
 #                             都没被盖住）；试过，bwrap 报 Can't mount proc on /proc: Operation not permitted
+#   ProcSubset=pid            /proc 里只剩进程的部分，bwrap 一启动就要读 /proc/sys/kernel/overflowuid，读不到就
+#                             退出（Can't read /proc/sys/kernel/overflowuid）；系统级试过，渲染「无法在 bwrap 中运行
+#                             obscura」。ProtectProc=invisible 不挡
 #   RestrictSUIDSGID=         试过，bwrap 挂 /usr 时报 Function not implemented
 #   ProtectClock=             顺带只许访问时钟这一类设备（systemd 的文档），/dev/net/tun 就打不开了；不能改时钟
 #                             另由下面的 CapabilityBoundingSet= 保证
@@ -73,9 +77,8 @@ PrivateTmp=yes
 # 自己的 System V IPC、内核密钥环
 PrivateIPC=yes
 KeyringMode=private
-# /proc 里只看得到自己的进程，也只有进程那部分
+# /proc 里只看得到自己的进程（别的部分照旧看得到：ProcSubset=pid 挡沙箱，见上面）
 ProtectProc=invisible
-ProcSubset=pid
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictRealtime=yes
@@ -87,7 +90,8 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # 不许连链路本地地址：云服务器的元数据服务在 169.254.169.254（有的云还有 IPv6 的），那里有实例的凭据、cloud-init
 # 的 user-data。核心服务自己的请求本来就不连内网地址（安全请求），这一行挡的是浏览器渲染：沙箱的网络经
 # slirp4netns 出去，在主机上就是这个服务的连接（slirp4netns 是核心服务的子进程，在这个单元的 cgroup 里），攻破
-# 渲染进程的代码绕得过 obscura 自己的拦截，绕不过这一行。进出都挡，本机（127.0.0.1）不受影响。
+# 渲染进程的代码绕得过 obscura 自己的拦截，绕不过这一行。进出都挡，本机（127.0.0.1）不受影响。挡住的样子是连不上
+# （超时），不是连接被拒。
 # 先看一眼 /etc/resolv.conf：nameserver 是 169.254. 开头的（有的云的 DNS 就在元数据那个地址上），这一行会连 DNS
 # 一起挡掉，要改用 systemd-resolved（resolv.conf 指向 127.0.0.53，由它去问）。
 # 别的内网网段不挡（模型的接口、代理可能就在内网里）；要挡的话照样加在后面，如

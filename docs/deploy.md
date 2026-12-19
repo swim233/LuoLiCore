@@ -176,7 +176,7 @@ sudo systemctl enable --now luoli-backup.timer
 ```
 
 - 钩子只部署 `refactor` 这个分支（改别的就改 `post-receive` 开头的 `branch=`）。
-- `luoli.service` 不许核心服务连链路本地地址（`IPAddressDeny=169.254.0.0/16 fe80::/10`）：云服务器的元数据服务在 `169.254.169.254`，那里有实例的凭据，浏览器渲染的沙箱被攻破时不能让它连过去。装之前看一眼 `/etc/resolv.conf`：`nameserver` 是 `169.254.` 开头的（有的云的 DNS 就在那里），这一行会把 DNS 也挡掉，先改用 systemd-resolved（`resolv.conf` 指向 `127.0.0.53`）。别的内网网段不挡；要挡就加在这一行后面（如 `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16`），模型的接口、代理在内网里时别挡它们，`127.0.0.0/8` 不能挡（Caddy 从本机连进来）。
+- `luoli.service` 不许核心服务连链路本地地址（`IPAddressDeny=169.254.0.0/16 fe80::/10`）：云服务器的元数据服务在 `169.254.169.254`，那里有实例的凭据，浏览器渲染的沙箱被攻破时不能让它连过去；挡住的样子是连不上（超时），不是连接被拒。装之前看一眼 `/etc/resolv.conf`：`nameserver` 是 `169.254.` 开头的（有的云的 DNS 就在那里），这一行会把 DNS 也挡掉，先改用 systemd-resolved（`resolv.conf` 指向 `127.0.0.53`）。别的内网网段不挡；要挡就加在这一行后面（如 `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16`），模型的接口、代理在内网里时别挡它们，`127.0.0.0/8` 不能挡（Caddy 从本机连进来）。
 - 备份的时刻写明了时区：`luoli-backup.timer` 里是 `OnCalendar=*-*-* 04:30 Asia/Singapore`，不跟服务器系统的时区（多半是 UTC）。人换了地方，改这一行的时区，再 `sudo systemctl daemon-reload`。
 - `luoli` 这个命令是在服务器上以 luoli 的身份跑 `passwd`、`cli`、`requests` 用的（见第 7 步）。
 
