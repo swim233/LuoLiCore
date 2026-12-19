@@ -71,12 +71,12 @@ cd /tmp
 curl -fsSLO https://nodejs.org/dist/$NODE/node-$NODE-linux-x64.tar.xz
 curl -fsSLO https://nodejs.org/dist/$NODE/SHASUMS256.txt
 sha256sum -c --ignore-missing SHASUMS256.txt     # 应当输出「node-…-linux-x64.tar.xz: OK」
-sudo tar -xJf node-$NODE-linux-x64.tar.xz -C /usr/local --strip-components=1 \
+sudo tar -xJf node-$NODE-linux-x64.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
   --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md
 node --version
 ```
 
-服务文件里写的是 `/usr/local/bin/node`，装在别处要跟着改。以后升级 Node 同样这样装一遍，再 `sudo systemctl restart luoli`。
+`--no-same-owner` 不能省：root 解包时默认照包里记的属主（uid 1000）设，`/usr/local/bin` 这几个目录连同 Node 都会归到服务器上 uid 1000 的那个用户，它就能往 root 的命令目录里放东西。解完 `ls -ld /usr/local/bin` 应当是 root。服务文件里写的是 `/usr/local/bin/node`，装在别处要跟着改。以后升级 Node 同样这样装一遍，再 `sudo systemctl restart luoli`。
 
 ### pnpm
 
