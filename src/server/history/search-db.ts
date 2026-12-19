@@ -202,6 +202,8 @@ export type HistoryReader = {
   ): HistoryRow[];
   /** 照 filter 筛出的行有几条 */
   count(conversationId: string, filter: RowFilter): number;
+  /** 照 filter 筛出的行的序号，从小到大（只要序号，不读整行） */
+  seqs(conversationId: string, filter: RowFilter): number[];
   /**
    * 检索：照 filter 筛出的行里，文字里出现给的词（任何一个；含义见 terms.ts）的，出现的词多的在前，同样多时新的在前，
    * 最多 limit 条。词按 A–Z 折叠以后相同的算一个；没有词时没有结果
@@ -254,6 +256,31 @@ export type ChunkStore = {
   use(config: string, at: number): string[];
   /** 删掉一份配置的向量，一次最多 limit 行；删完时连配置、它跳过的记录也去掉。返回这次删了几行 */
   drop(config: string, limit: number): number;
+  /**
+   * 一个会话的块和向量变没变的记号：这个会话的块、向量、跳过的记录每写一次（或删掉一份配置）就换一个。只在这次运行
+   * 的内存里，给检索时的缓存认它还能不能用
+   */
+  stamp(conversationId: string): string;
+  /** 一个会话里有几块有这份配置的向量 */
+  vectorCount(conversationId: string, config: string): number;
+  /**
+   * 一个会话里有这份配置的向量的块，编号大于 after，照编号，最多 limit 块：位置、她的回复块与否、第一条和最后一条
+   * 的时间（毫秒；没有时为 undefined）、向量（float32 的字节，和存的时候一样）
+   */
+  vectorPage(
+    conversationId: string,
+    config: string,
+    after: number,
+    limit: number,
+  ): Array<{
+    id: number;
+    first: number;
+    last: number;
+    assistant: boolean;
+    firstAt?: number;
+    lastAt?: number;
+    vector: Uint8Array;
+  }>;
 };
 
 export type SearchDb = HistoryReader & {
@@ -370,6 +397,7 @@ export function openSearchDb(path: string): SearchDb {
     `SELECT m.* FROM messages m WHERE ${filtered} ORDER BY m.id DESC LIMIT :limit`,
   );
   const countWhere = db.prepare(`SELECT count(*) AS n FROM messages m WHERE ${filtered}`);
+  const seqsWhere = db.prepare(`SELECT m.seq FROM messages m WHERE ${filtered} ORDER BY m.id`);
   // 一个词，逐条比对：在这个会话的那一段里从新到旧走，够数就停
   const scanOne = db.prepare(
     `SELECT m.* FROM messages m WHERE ${filtered} AND m.text LIKE :w0 ESCAPE '\\'
@@ -608,6 +636,30 @@ export function openSearchDb(path: string): SearchDb {
   const dropConfig = db.prepare(
     'DELETE FROM vector_configs WHERE config = :config AND NOT EXISTS (SELECT 1 FROM vectors WHERE config = :config)',
   );
+  const chunkConversation = db.prepare('SELECT conversation FROM chunks WHERE id = ?');
+  const countConversationVectors = db.prepare(
+    `SELECT count(*) AS n FROM chunks c JOIN vectors v ON v.chunk = c.id AND v.config = ?
+     WHERE c.conversation = ?`,
+  );
+  // 第一条、最后一条的时间：检索表的主键是「会话的编号 × 2^32 + 序号」。按块的编号往后走（+ 让会话那一条不用索引，
+  // CROSS JOIN 让块在外层）：不然 SQLite 会从这份配置的全部向量走起、再排序，每读一页都把整份向量读一遍
+  const vectorRows = db.prepare(
+    `SELECT c.id, c.first_seq, c.last_seq, c.assistant, a.at AS first_at, b.at AS last_at, v.vector
+     FROM chunks c
+     CROSS JOIN vectors v ON v.chunk = c.id AND v.config = :config
+     LEFT JOIN messages a ON a.id = :base + c.first_seq
+     LEFT JOIN messages b ON b.id = :base + c.last_seq
+     WHERE c.id > :after AND +c.conversation = :key
+     ORDER BY c.id LIMIT :limit`,
+  );
+  // 块和向量变没变：每个会话一个计数（写了它的块、向量、跳过的记录就加一），删一份配置时总的那个加一
+  let epoch = 0;
+  const generations = new Map<number, number>();
+  const touchKey = (key: number) => generations.set(key, (generations.get(key) ?? 0) + 1);
+  const touchChunk = (chunk: number) => {
+    const row = chunkConversation.get(chunk);
+    if (row) touchKey(Number(row.conversation));
+  };
   const storedChunk = (row: Record<string, SQLOutputValue>): StoredChunk => ({
     id: Number(row.id),
     segment: Number(row.segment),
@@ -633,6 +685,7 @@ export function openSearchDb(path: string): SearchDb {
     add(conversationId, segment, chunks) {
       if (chunks.length === 0) return;
       const key = keyFor(conversationId);
+      touchKey(key);
       transaction(db, () => {
         for (const chunk of chunks) {
           insertChunk.run(
@@ -650,6 +703,7 @@ export function openSearchDb(path: string): SearchDb {
       if (ids.length === 0) return;
       transaction(db, () => {
         for (const id of ids) {
+          touchChunk(id);
           deleteChunkVectors.run(id);
           deleteChunkSkipped.run(id);
           deleteChunk.run(id);
@@ -663,6 +717,7 @@ export function openSearchDb(path: string): SearchDb {
       }));
     },
     put(chunk, config, vector) {
+      touchChunk(chunk);
       upsertVector.run(
         chunk,
         config,
@@ -671,6 +726,7 @@ export function openSearchDb(path: string): SearchDb {
       );
     },
     skip(chunk, config, status) {
+      touchChunk(chunk);
       insertSkipped.run(chunk, config, status);
     },
     counts(config) {
@@ -686,6 +742,7 @@ export function openSearchDb(path: string): SearchDb {
       return staleConfigs.all().map((row) => String(row.config));
     },
     drop(config, limit) {
+      epoch++;
       const removed = Number(dropVectors.run(config, limit).changes);
       if (removed < limit) {
         transaction(db, () => {
@@ -694,6 +751,28 @@ export function openSearchDb(path: string): SearchDb {
         });
       }
       return removed;
+    },
+    stamp(conversationId) {
+      const key = existingKey(conversationId);
+      return `${epoch}:${key === undefined ? 0 : (generations.get(key) ?? 0)}`;
+    },
+    vectorCount(conversationId, config) {
+      const key = existingKey(conversationId);
+      if (key === undefined) return 0;
+      return Number(countConversationVectors.get(config, key)?.n ?? 0);
+    },
+    vectorPage(conversationId, config, after, limit) {
+      const key = existingKey(conversationId);
+      if (key === undefined) return [];
+      return vectorRows.all({ config, key, base: key * seqSpan, after, limit }).map((row) => ({
+        id: Number(row.id),
+        first: Number(row.first_seq),
+        last: Number(row.last_seq),
+        assistant: Number(row.assistant) === 1,
+        ...(row.first_at === null ? {} : { firstAt: Number(row.first_at) }),
+        ...(row.last_at === null ? {} : { lastAt: Number(row.last_at) }),
+        vector: row.vector as Uint8Array,
+      }));
     },
   };
 
@@ -722,6 +801,7 @@ export function openSearchDb(path: string): SearchDb {
       const [low, high] = idRange(key, 0);
       transaction(db, () => {
         if (Number(dropConversation.run({ key, low, high }).changes) === 0) return;
+        touchKey(key);
         dropConversationVectors.run(key);
         dropConversationSkipped.run(key);
         dropConversationChunks.run(key);
@@ -748,6 +828,10 @@ export function openSearchDb(path: string): SearchDb {
     count(conversationId, filter) {
       const params = filterParams(conversationId, filter);
       return params ? Number(countWhere.get(params)?.n ?? 0) : 0;
+    },
+    seqs(conversationId, filter) {
+      const params = filterParams(conversationId, filter);
+      return params ? seqsWhere.all(params).map((row) => Number(row.seq)) : [];
     },
     span(conversationId, before) {
       const params = filterParams(conversationId, { before });

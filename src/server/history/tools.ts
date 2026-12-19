@@ -16,8 +16,9 @@ import type { AuthorFilter, HistoryReader, RowFilter } from './search-db.js';
 
 // 检索历史消息的两个工具（docs/behavior/history.md）：search_history 按内容搜、read_history 按位置读，只查当前会话里
 // 当前段开始之前、进了检索表的消息（/clear 之前的也算）。由核心服务提供，所有会话都有；search.db 打不开时这次运行
-// 不给（设置来源的 disabledTools）。结果在以后的回复、摘要、整理记忆里不保留。现在只有字面这一路（语义这一路以后
-// 加）。说明、参数说明、结果、报错的字是用户审过的（.grill/history-search/final.md「用户审过的字」），一字不改
+// 不给（设置来源的 disabledTools）。结果在以后的回复、摘要、整理记忆里不保留。检索分字面、语义两路，各取各的，
+// 分两类列出（语义这一路见 semantic.ts）。说明、参数说明、结果、报错的字是用户审过的
+// （.grill/history-search/final.md「用户审过的字」），一字不改
 
 export const searchHistoryName = 'search_history';
 export const readHistoryName = 'read_history';
@@ -82,6 +83,7 @@ const texts = {
     `可检索的范围：${minuteOf(earliest)} 至 ${minuteOf(latest)}，此后的消息在当前上下文中。`,
   noSemantic: '语义检索当前不可用，以下仅有字面的结果。',
   literal: (groups: number) => `字面 ${groups} 处`,
+  semantic: (groups: number) => `语义 ${groups} 处`,
   notFound: '未找到相关的历史消息。可换用其他词，或放宽时间范围后再检索。',
   emptyRange: '此范围内没有消息。',
   nothingEarlier: '此会话没有更早的消息。',
@@ -185,6 +187,9 @@ function authorFilter(scope: Scope, author: string | undefined): AuthorFilter | 
 /** 检索最多取多少条命中：一次结果 4000 字，用不完这么多 */
 const hitCap = 500;
 
+/** 语义这一路最多看排在前面的多少个片段（挨着字面、并进别处的往后取，到 limit 处为止） */
+const rankedCap = 300;
+
 /** 每处带前后各几条 */
 const around = 2;
 
@@ -205,13 +210,36 @@ async function search(
   if (span.firstSeq === undefined) return texts.nothingEarlier;
   const author = authorFilter(scope, given(input.author));
   const limit = input.limit ?? 5;
-  const hits = reader.search(
+  const started = performance.now();
+  const filter = { before: segment, ...times, ...(author ? { author } : {}) };
+  const hits = reader.search(conversationId, words, filter, hitCap);
+  const semantic = await deps.index!.semantic.query(
     conversationId,
-    words,
-    { before: segment, ...times, ...(author ? { author } : {}) },
-    hitCap,
+    input.query.trim(),
+    filter,
+    rankedCap,
+    ctx.abortSignal,
   );
-  if (hits.length === 0) return texts.notFound;
+  const ranked = semantic.ok ? semantic.ranked : [];
+  const log = (fields: Record<string, unknown>) =>
+    ctx.logger.info(
+      {
+        semantic: semantic.ok,
+        ...(semantic.ok
+          ? {}
+          : {
+              unavailable: semantic.reason,
+              ...(semantic.error === undefined ? {} : { error: semantic.error }),
+            }),
+        ...fields,
+        ms: Math.round(performance.now() - started),
+      },
+      'history.search',
+    );
+  if (hits.length === 0 && ranked.length === 0) {
+    log({ literal: 0, semanticGroups: 0 });
+    return texts.notFound;
+  }
 
   // 前后的消息不筛发言人、时间，只看进了表、在当前段之前
   const windowOf = (seq: number): { start: number; end: number } => {
@@ -232,7 +260,7 @@ async function search(
     (a.start <= b.end && b.start <= a.end) ||
     nextSeq(a.end) === b.start ||
     nextSeq(b.end) === a.start;
-  /** 第 order 条命中的那一处并进去；要多出第 limit + 1 处时为 undefined */
+  /** 排第 order 的那一处并进去；要多出第 limit + 1 处时为 undefined */
   const place = (
     groups: readonly Group[],
     window: { start: number; end: number },
@@ -262,48 +290,89 @@ async function search(
     return rows;
   };
 
+  // 字面的几处（不看字数）：照命中的先后并，到 limit 处为止
+  const literalWindows = hits.map((hit) => windowOf(hit.row.seq));
+  let literalAll: Group[] = [];
+  for (let i = 0; i < literalWindows.length; i++) {
+    const next = place(literalAll, literalWindows[i]!, i);
+    if (!next) break;
+    literalAll = next;
+  }
+  // 语义的几处（不看字数）：照分数从高到低，片段是它的第一条到最后一条，她的回复块是那条加前后各 2 条；和字面
+  // 任何一处挨着、重叠的不列（只列在字面里），往后取下一个
+  const semanticWindows: Array<{ start: number; end: number }> = [];
+  let semanticAll: Group[] = [];
+  for (const chunk of ranked) {
+    const window = chunk.assistant
+      ? windowOf(chunk.first)
+      : { start: chunk.first, end: chunk.last };
+    if (literalAll.some((group) => touches(group, window))) continue;
+    const next = place(semanticAll, window, semanticWindows.length);
+    if (!next) break;
+    semanticWindows.push(window);
+    semanticAll = next;
+  }
+
   const head = [
     headLine,
     ...(span.earliest !== undefined && span.latest !== undefined
       ? [texts.range(span.earliest, span.latest)]
       : []),
-    texts.noSemantic,
+    ...(semantic.ok ? [] : [texts.noSemantic]),
   ];
-  const render = (groups: readonly Group[], hidden = 0) => {
-    const parts = groups.map(rowsOf);
-    const name = namerFor(parts.flat());
+  const render = (literal: readonly Group[], similar: readonly Group[], hidden = 0) => {
+    const literalParts = literal.map(rowsOf);
+    const similarParts = similar.map(rowsOf);
+    const name = namerFor([...literalParts.flat(), ...similarParts.flat()]);
     return [
       ...head,
       '',
-      texts.literal(groups.length),
-      ...parts.flatMap((rows) => ['', ...rowsText(rows, name)]),
+      texts.literal(literal.length),
+      ...literalParts.flatMap((rows) => ['', ...rowsText(rows, name)]),
+      ...(semantic.ok
+        ? [
+            '',
+            texts.semantic(similar.length),
+            ...similarParts.flatMap((rows) => ['', ...rowsText(rows, name)]),
+          ]
+        : []),
       ...(hidden > 0 ? ['', texts.tooLong(hidden)] : []),
     ].join('\n');
   };
   // 末尾「结果过长」那一句也要放得下
   const budget = resultChars - charsOf(`\n\n${texts.tooLong(hitCap)}`);
 
-  let groups: Group[] = [];
-  let stopped: number | undefined;
-  for (let i = 0; i < hits.length; i++) {
-    const next = place(groups, windowOf(hits[i]!.row.seq), i);
-    if (!next) break;
-    if (charsOf(render(next)) > budget) {
-      stopped = i;
-      break;
+  // 一次 4000 字两类合算：先放字面的，再放语义的，照上面的先后一处一处并进去，放不下就停；没列出的处数两类合计
+  // （并进已列出的那几处的不算）
+  const fit = (
+    windows: ReadonlyArray<{ start: number; end: number }>,
+    all: readonly Group[],
+    shown: (groups: readonly Group[]) => string,
+  ): { groups: Group[]; hidden: number } => {
+    let groups: Group[] = [];
+    for (let i = 0; i < windows.length; i++) {
+      const next = place(groups, windows[i]!, i);
+      if (!next) break;
+      if (charsOf(shown(next)) > budget) {
+        const hidden = all.filter((group) => !groups.some((kept) => touches(kept, group)));
+        return { groups, hidden: hidden.length };
+      }
+      groups = next;
     }
-    groups = next;
-  }
-  if (stopped === undefined) return render(groups);
-  // 放不下了：不看字数接着并，到 limit 处为止，数还有几处没列出
-  let all: Group[] = groups;
-  for (let i = stopped; i < hits.length; i++) {
-    const next = place(all, windowOf(hits[i]!.row.seq), i);
-    if (!next) break;
-    all = next;
-  }
-  const hidden = all.filter((group) => !groups.some((shown) => touches(shown, group))).length;
-  return render(groups, hidden);
+    return { groups, hidden: 0 };
+  };
+  const literal = fit(literalWindows, literalAll, (groups) => render(groups, []));
+  const similar =
+    literal.hidden > 0
+      ? { groups: [], hidden: semanticAll.length }
+      : fit(semanticWindows, semanticAll, (groups) => render(literal.groups, groups));
+  const hidden = literal.hidden + similar.hidden;
+  log({
+    literal: literal.groups.length,
+    semanticGroups: similar.groups.length,
+    ...(hidden > 0 ? { hidden } : {}),
+  });
+  return render(literal.groups, similar.groups, hidden);
 }
 
 /** read_history 的序号或时间：一串数字是序号 */
