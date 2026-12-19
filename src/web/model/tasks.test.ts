@@ -12,7 +12,7 @@ import {
 } from './tasks';
 import type { TaskMonitor, TaskRow } from './types';
 
-/* 监听任务在面板上的说法：右边那一小格、展开里的句子。时间一律按服务器的时区（这里固定成 UTC，结果不随跑测试的机器变） */
+/* 监听任务在面板上的说法：右边那一小格、展开里的句子。时间一律按核心服务的时区（这里固定成 UTC，结果不随跑测试的机器变） */
 const TZ = 'UTC';
 const NOW = Date.parse('2026-11-16T22:00:00Z');
 
@@ -153,7 +153,7 @@ describe('监听任务：检查的情况', () => {
     );
   });
 
-  it('时间按服务器的时区算，不是浏览器的', () => {
+  it('时间按核心服务的时区算，不是浏览器的', () => {
     const m = monitor({ lastCheckedAt: '2026-11-16T21:38:00Z' });
     expect(checkBrief(m, 'Asia/Shanghai', Date.parse('2026-11-17T01:00:00Z')).text).toBe(
       '上次执行 05:38',

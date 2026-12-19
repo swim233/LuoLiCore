@@ -27,7 +27,7 @@ const base: TodaySummary = {
 const PRESETS: TodayPreset[] = ['sample', 'h0', 'h23'];
 
 describe('今日概况的数据档位', () => {
-  it('「实际」原样返回，现在是几点照服务器的时区', () => {
+  it('「实际」原样返回，现在是几点照核心服务的时区', () => {
     expect(applyTodayPreset(base, 'actual')).toBe(base);
     expect(presetNow('actual')).toBeNull();
   });

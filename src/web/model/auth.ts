@@ -16,7 +16,7 @@ export interface AuthState {
   paused: boolean;
   /** 还没设过密码：整块只剩标题和一句话 */
   unset: boolean;
-  /** 出「使用通行密钥登录」：这个地址能用通行密钥，而且至少添加过一把 */
+  /** 出「使用通行密钥登录」：这个地址能用通行密钥，而且至少添加过一把；还没取到登录状态时不出 */
   passkey: boolean;
   /** 登录页进场放动画（整页重新加载后接着上一页的登录页时不放，免得闪一下） */
   intro: boolean;
@@ -28,7 +28,7 @@ const LOGIN: AuthState = {
   busy: null,
   paused: false,
   unset: false,
-  passkey: true,
+  passkey: false,
   intro: true,
 };
 

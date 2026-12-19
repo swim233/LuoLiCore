@@ -9,7 +9,7 @@ interface LastRunLine {
 }
 
 /** 监听任务的「上次执行」写什么：进行中的先是检查的一到两行（服务端的状态，说法见 model/tasks.ts），然后是触发过几次、上次什么时候（一次都没触发过没有这一句）；
-    结束了的任务没有检查的情况，只有触发的那一句；定时任务没有这一块（空的）。tz 是服务器的时区 */
+    结束了的任务没有检查的情况，只有触发的那一句；定时任务没有这一块（空的）。tz 是核心服务的时区 */
 export function lastRunLines(task: TaskRow, tz: string | undefined, now: number): LastRunLine[] {
   const mon = task.monitor;
   if (!mon) return [];

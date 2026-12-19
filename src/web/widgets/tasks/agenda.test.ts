@@ -19,7 +19,7 @@ describe('日程里一组的名字', () => {
     expect(dayLabel(NOW + 2 * DAY, TZ, NOW)).toBe('12-04 周五');
     expect(dayLabel(NOW + 10 * DAY, TZ, NOW)).toBe('12-12 周六');
   });
-  it('按服务器的时区算日子：东八区 19:39 的三小时后已经是明天', () => {
+  it('按核心服务的时区算日子：东八区 19:39 的三小时后已经是明天', () => {
     expect(dayLabel(NOW + 3 * HOUR, TZ, NOW)).toBe('今天');
     expect(dayLabel(NOW + 4 * HOUR + 21 * MIN, TZ, NOW)).toBe('明天');
     // 同一个时刻在西八区还是当天

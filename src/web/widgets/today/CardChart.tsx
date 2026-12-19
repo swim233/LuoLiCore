@@ -49,7 +49,7 @@ export function CardChart({
 }: {
   /** 服务给的每 5 分钟的回复数（288 项） */
   slots: readonly number[];
-  /** 现在的钟面时间（按服务器的时区） */
+  /** 现在的钟面时间（按核心服务的时区） */
   hour: number;
   minute: number;
 }) {

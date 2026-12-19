@@ -1,6 +1,6 @@
 import { daysFromToday, fmtDateTime } from '../../lib/zone';
 
-/* 任务卡片（日程）：定时任务按触发的日子分组。纯逻辑，画法在 TaskAgenda.tsx。日子都按服务器的时区（调用的人传 tz）。 */
+/* 任务卡片（日程）：定时任务按触发的日子分组。纯逻辑，画法在 TaskAgenda.tsx。日子都按核心服务的时区（调用的人传 tz）。 */
 
 interface Dated {
   id: number;

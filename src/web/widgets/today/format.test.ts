@@ -72,7 +72,7 @@ describe('sharesOf：占比', () => {
 });
 
 describe('dateLine：栏头里的日期', () => {
-  it('月日、星期、服务器的时区', () => {
+  it('月日、星期、核心服务的时区', () => {
     expect(dateLine('2026-12-08', 'Asia/Singapore')).toBe(
       '12 月 8 日 · 周二 · 时区 Asia/Singapore',
     );

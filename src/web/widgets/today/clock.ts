@@ -1,4 +1,4 @@
-/* 「现在是几点几分」：按服务器的时区（TodaySummary.timeZone）算钟面上的时和分，不按浏览器的。
+/* 「现在是几点几分」：按核心服务的时区（TodaySummary.timeZone）算钟面上的时和分，不按浏览器的。
    时区名认不出（空的、拼错的）时退回浏览器的本地时区。 */
 export interface WallTime {
   hour: number;

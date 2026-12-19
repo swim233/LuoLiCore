@@ -6,8 +6,8 @@ import type { TodaySummary } from '../../model/types';
 import { clockInZone } from './clock';
 import type { WallTime } from './clock';
 
-/* 今日概况的数据：数字来自服务算好的汇总（今天按服务器的时区，从当天 0 点算起；回复数只算回复，token 是回复加摘要）。
-   打开时取一次（启动时已经在 db 里），之后服务推「今日概况变了」就换新的；服务器的日期变了（过了 0 点）由数据源重新取。
+/* 今日概况的数据：数字来自服务算好的汇总（今天按核心服务的时区，从当天 0 点算起；回复数只算回复，token 是回复加摘要）。
+   打开时取一次（启动时已经在 db 里），之后服务推「今日概况变了」就换新的；核心服务的时区的日期变了（过了 0 点）由数据源重新取。
    数字怎么走（入场、更新）不在这里，见 anim/。 */
 export const zero = (): TodaySummary => ({
   date: '',
@@ -40,7 +40,7 @@ export function useLiveToday(): TodaySummary | null {
   return t;
 }
 
-/* 现在是几点几分：按服务器的时区（TodaySummary.timeZone，还没取到时退回浏览器的），过了整点、过了 0 点跟着走：每 15 秒看一次钟面，变了才换；
+/* 现在是几点几分：按核心服务的时区（TodaySummary.timeZone，还没取到时退回浏览器的），过了整点、过了 0 点跟着走：每 15 秒看一次钟面，变了才换；
    汇总换了（rev）也马上看一次。时和分放在同一个状态里，整点交接时不会出现「已经 20 点、分钟还是 59」的半拍。
    devClock 是开发模式替身（演示面板选了固定的数据档位时有值），正式构建里始终是 null */
 const clockNow = (timeZone: string): WallTime => devClock.now ?? clockInZone(Date.now(), timeZone);

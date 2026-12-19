@@ -137,6 +137,15 @@ describe('打开页面', () => {
     expect(e.auth.get()).toMatchObject({ phase: 'panel', hint: null });
     expect(e.startSource).toHaveBeenCalledTimes(1);
   });
+  it('查不到时不出通行密钥的钮，通了以后按原规矩出', async () => {
+    const e = await setup();
+    e.api.status.mockRejectedValueOnce(new e.AuthError('unreachable'));
+    await e.session.initSession();
+    expect(e.auth.get()).toMatchObject({ hint: 'down', passkey: false });
+    e.api.status.mockResolvedValue(LOGGED_OUT);
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(e.auth.get()).toMatchObject({ phase: 'login', hint: null, passkey: true });
+  });
   it('整页重新加载后接着上一页：带过来的提示写在登录页上，不放进场动画，提示用后即删', async () => {
     const store = new Map([['luoli.login-handoff', JSON.stringify({ hint: 'expired' })]]);
     const e = await setup('live', store);

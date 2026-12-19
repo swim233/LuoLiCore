@@ -17,7 +17,7 @@ import { convTitleOf } from './where';
 
 /** 日程的输入：卡片（TasksCard.tsx）算好 */
 export interface AgendaProps {
-  /** 现在（毫秒），每次重画取最新的；tz 是服务器的时区 */
+  /** 现在（毫秒），每次重画取最新的；tz 是核心服务的时区 */
   now: number;
   tz: string | undefined;
   /** 筛过的进行中的任务：定时的（按下次触发）、监听的 */

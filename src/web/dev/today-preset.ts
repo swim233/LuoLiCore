@@ -62,7 +62,7 @@ function presetData(p: TodayPreset): PresetData | null {
   }
 }
 
-/** 这个档位下卡片里「现在」的钟面时间；null 是照服务器的时区算 */
+/** 这个档位下卡片里「现在」的钟面时间；null 是照核心服务的时区算 */
 export const presetNow = (p: TodayPreset): { hour: number; minute: number } | null => {
   const hour = presetData(p)?.hour;
   return hour === null || hour === undefined ? null : { hour, minute: PRESET_MINUTE };
