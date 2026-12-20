@@ -1007,7 +1007,9 @@ export function createPluginHost({
             }
             logger.info({ plugin: name }, 'plugins.installed');
             done.push(() => uninstall(name));
-          } else if (!want && current) {
+            continue;
+          }
+          if (!want && current) {
             const previous = current.config;
             await uninstall(name);
             logger.info({ plugin: name }, 'plugins.uninstalled');
@@ -1015,8 +1017,9 @@ export function createPluginHost({
               const outcome = await install(name, previous);
               if (!outcome.ok) failed(name, outcome);
             });
+            continue;
           }
-          continue;
+          // 「已安装」生效的值没变（如文件里没写、这次送开）：照下面看这次有没有动它的配置项
         }
         const own = entries.get(name)!.module.declaration.keys;
         const touched = keys.filter((key) => own.includes(key));

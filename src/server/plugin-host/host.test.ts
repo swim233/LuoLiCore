@@ -347,6 +347,27 @@ describe('运行中改设置', () => {
     expect(applied).toEqual([1, 5, 5]);
   });
 
+  it('同一次里送了「已安装」为开（文件里原来没写，值实际没变）和它的项：照样按新的配置重新安装', async () => {
+    const applied: number[] = [];
+    const { settings, toolOf } = await setup({ a: counted('alpha', applied) });
+
+    expect((await settings.update({ LUOLI_PLUGIN_ALPHA: true, ALPHA_COUNT: 4 })).ok).toBe(true);
+    expect(applied).toEqual([1, 4]);
+    expect(await call(toolOf('alpha_tool'))).toBe('count=4');
+  });
+
+  it('同一次里「已安装」从开恢复成默认的开和它的项：照样按新的配置重新安装', async () => {
+    const applied: number[] = [];
+    const { settings, toolOf } = await setup(
+      { a: counted('alpha', applied) },
+      { file: { LUOLI_PLUGIN_ALPHA: 'on' } },
+    );
+
+    expect((await settings.update({ LUOLI_PLUGIN_ALPHA: null, ALPHA_COUNT: 6 })).ok).toBe(true);
+    expect(applied).toEqual([1, 6]);
+    expect(await call(toolOf('alpha_tool'))).toBe('count=6');
+  });
+
   it('按新的配置装不上：设置改回去、插件按原来的配置重新装上，原因写在那一项上', async () => {
     const applied: number[] = [];
     const { settings, toolOf } = await setup({ a: counted('alpha', applied, 7) });
