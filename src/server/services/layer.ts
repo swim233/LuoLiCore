@@ -51,7 +51,7 @@ export type ServiceLayer = {
   install(services: readonly InstalledService[]): void;
   /**
    * 调一个接口：params 里路径参数、查询参数都写在一起，值只收字符串、有限的数字、布尔值。
-   * 2xx 时返回结果，其余都抛 ServiceError
+   * 2xx 时返回结果，其余都抛 ServiceError；服务层以外的错（feeds.db 出错、程序的毛病）原样抛出
    */
   call(
     service: string,
@@ -67,7 +67,7 @@ export type ServiceLayer = {
   /**
    * 测试凭据（ADR-0023）：用临时准备的这个服务（不是安装着的那一个）调一个接口，和 call 走同一条路：参数检查、
    * 认证、安全请求、不跟随跳转、时限、计入这个服务当天的请求数（到了上限不发）、抹凭据。2xx 时返回结果，
-   * 其余都抛 ServiceError
+   * 出错时同 call
    */
   probe(
     service: InstalledService,
@@ -165,7 +165,7 @@ export function createServiceLayer({
     let knownEndpoint = false;
     let requests: number | undefined;
     // 日志：状态码或错误的类别、正文长度；不记参数、地址、正文。服务名、接口是模型给的字，
-    // 认得出时才记
+    // 认得出时才记。服务层以外的错另记抹过凭据的原文
     let outcome: Record<string, unknown> = {};
     let redact = (text: string) => text;
     try {
@@ -224,6 +224,12 @@ export function createServiceLayer({
       const body = redact(normalizeJson(text, 2).text);
       return { status: response.status, body, mimeType: response.mimeType, truncated };
     } catch (error) {
+      // 只换服务层自己的错和安全请求的错；别的（feeds.db 出错、程序的毛病）原样抛出，不说成网络错误
+      if (!(error instanceof ServiceError) && !(error instanceof FetchError)) {
+        // 走工具时核心的日志只记错误的类名，原文在这里记
+        outcome = { error: 'internal', reason: redact(String(error)) };
+        throw error;
+      }
       const failure =
         error instanceof ServiceError ? error : fromFetchError(error, name, timeoutMs, redact);
       if (failure.kind !== 'status') outcome = { error: failure.kind };
@@ -316,14 +322,11 @@ export function serviceInfoOf(
 
 /** 安全请求的错误换成服务层的类别；说明抹掉凭据（网络错误的原文里可能有主机名） */
 function fromFetchError(
-  error: unknown,
+  error: FetchError,
   name: string,
   timeoutMs: number,
   redact: (text: string) => string,
 ): ServiceError {
-  if (!(error instanceof FetchError)) {
-    return new ServiceError('network', `服务 ${name} 请求出错：${redact(String(error))}`);
-  }
   switch (error.kind) {
     case 'timeout':
       return new ServiceError('timeout', `服务 ${name} 超过 ${timeoutMs / 1000} 秒未响应`);

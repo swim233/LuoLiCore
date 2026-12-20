@@ -1414,6 +1414,33 @@ describe('引擎自己出错', () => {
     expect(unhandled).toEqual([]);
   });
 
+  it('发请求那一步服务层以外的错（feeds.db 记不了请求数）：记 monitor.check_failed，这一次算引擎出错（internal），不算网络错误', async () => {
+    const ext = await externals();
+    const s = await setup({ outside: ext });
+    s.feed.lists.sh = [item('a')];
+    await s.watch({ mode: 'record' });
+    s.tasks.start();
+    await s.tasks.settled();
+    ext.feeds.reserveRequest = () => {
+      throw new Error('feeds.db 写不进去（reserveRequest）');
+    };
+    const before = s.requests();
+
+    await s.advance(60_000);
+
+    const source = s.feeds.watcher(1)!.sourceId;
+    expect(s.requests()).toBe(before);
+    expect(s.feeds.source(source)!.failure).toMatchObject({ kind: 'internal', count: 1 });
+    expect(s.tasks.monitorStatus(1)).toMatchObject({
+      failing: { reason: '监听引擎发生错误' },
+    });
+    expect(s.entries.find((e) => e.msg === 'monitor.check_failed')?.fields).toEqual({
+      source,
+      step: 'request',
+      error: 'Error: feeds.db 写不进去（reserveRequest）',
+    });
+  });
+
   it('连「查不到」都记不下（feeds.db 写不了）：在内存里拦着，至少隔一个间隔再查', async () => {
     const unhandled = unhandledRejections();
     const { s, bj } = await twoSources(['storeItems', 'recordFailure']);

@@ -413,6 +413,41 @@ describe('响应', () => {
     expect(network.message).toMatch(/^服务 gone 请求出错：/);
   });
 
+  it('服务层和安全请求以外的错（如 feeds.db 记不了请求数）原样抛出，不算网络错误；日志那一行记 internal 和抹过凭据的错误原文', async () => {
+    const { server, service } = await local(ok('{}'), {
+      env: ['LUOLI_TEST_KEY'],
+      auth: { type: 'header', header: 'X-Api-Key', env: 'LUOLI_TEST_KEY' },
+    });
+    const { layer, feeds, entries } = layerFor([service], {
+      env: { LUOLI_TEST_KEY: 'key-value-123' },
+    });
+    const broken = new Error('database is locked（key-value-123）');
+    feeds.reserveRequest = () => {
+      throw broken;
+    };
+
+    const error = await layer.call('demo', 'search').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(error).toBe(broken);
+    expect(server.requests).toHaveLength(0);
+    expect(entries.map(({ msg, fields }) => [msg, fields])).toEqual([
+      [
+        'service.call',
+        {
+          service: 'demo',
+          endpoint: 'search',
+          error: 'internal',
+          reason: 'Error: database is locked（***）',
+          durationMs: expect.any(Number),
+          requestsToday: 0,
+        },
+      ],
+    ]);
+  });
+
   it('响应正文、错误说明里出现凭据（环境变量的值、贴上去的请求头、算出来的主机名）时抹成 ***', async () => {
     const echo: Handler = (request, response) => {
       const text = `收到 ${request.headers['x-api-key']} 与 ${request.headers.authorization} 来自 ${request.headers.host} key-value-123`;

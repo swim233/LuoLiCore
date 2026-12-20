@@ -34,7 +34,7 @@ export type Fetched = Extract<ItemsResult, { ok: true }>;
 
 /**
  * 照来源（sourceSpec 算出来的，或者引擎存着的来源）查一次，取出条目；认新旧那一项是空的来源是条件成立的
- * 任务的，按整体取（ADR-0015）。服务层以外的错误（程序的毛病）照样抛出
+ * 任务的，按整体取（ADR-0015）。服务层以外的错误（feeds.db 出错、程序的毛病）照样抛出
  */
 export async function fetchItems(
   layer: Pick<ServiceLayer, 'call'>,
