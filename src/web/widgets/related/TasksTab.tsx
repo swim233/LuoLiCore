@@ -1,14 +1,14 @@
 import { useId, useState } from 'react';
-import { Button, Chevron, Empty, RowButton, RowList } from '@luoli/ui/controls';
+import { Chevron, Empty, RowButton, RowList } from '@luoli/ui/controls';
 import { ColScroll } from '@luoli/ui/layout';
 import { fmtWhen } from '../../lib/zone';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
-import { refreshTasks } from '../../model/sync';
-import { activeTasks, scheduleLine, serverZone, tasksProblem, tasksReady } from '../../model/tasks';
+import { activeTasks, scheduleLine, serverZone, tasksReady } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
 import { useClockTick } from '../tasks/clock';
 import { CancelTask, CheckBrief, TaskDescription, TaskKv, TaskLastRun } from '../tasks/TaskParts';
+import { tasksNotice } from '../tasks/TasksNotice';
 import { scheduledFirst } from './related-rules';
 
 /* 右栏「任务」页：这个会话进行中的任务，定时的在前、监听的在后（related-rules.ts 的 scheduledFirst）。样式在 styles/related.css。
@@ -66,26 +66,10 @@ export function TasksTab({ convId }: { convId: string }) {
   useBusRev(['tasks:update', 'data:reset', 'link', 'today:update']);
   const phase = useLinkPhase();
   const now = useClockTick();
-  const ready = tasksReady();
-  const problem = tasksProblem();
   // 连不上核心服务时已经取到的任务照样留着（顶栏说过了）
-  const list = ready ? scheduledFirst(activeTasks(convId)) : [];
-  let note: React.ReactNode = null;
-  if (!ready && problem)
-    note = (
-      <Empty
-        title={problem.title}
-        action={
-          <Button size="sm" onClick={() => void refreshTasks()}>
-            重试
-          </Button>
-        }
-      >
-        {problem.detail && <div>{problem.detail}</div>}
-      </Empty>
-    );
-  else if (!ready) note = phase === 'down' ? null : <Empty title="加载中…" />;
-  else if (!list.length) note = <Empty title="尚无任务" />;
+  const list = tasksReady() ? scheduledFirst(activeTasks(convId)) : [];
+  // 还没取到任务时写什么和任务的卡片、全屏是同一套（widgets/tasks/TasksNotice.tsx）；取到了、这个会话没有任务才写「尚无任务」
+  const note = tasksNotice(phase) ?? (list.length ? null : <Empty title="尚无任务" />);
   return (
     <ColScroll className="rl-scroll">
       {note ?? (
