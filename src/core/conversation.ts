@@ -497,6 +497,7 @@ type SourcedSettings = {
   curateTools?: undefined;
   sessionHeaders?: undefined;
   fileUploads?: undefined;
+  priorNotes?: undefined;
 };
 
 export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;

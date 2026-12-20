@@ -108,20 +108,11 @@ const jot = defineTool({
 });
 
 /**
- * 一个会话：设置来源每次给出 notes 此刻的样子（测试改它就是改设置），reads 是来源被取了几次。有会话 id、记忆开着、
+ * 设置来源：每次给出 source.notes 此刻的样子（测试改它就是改设置），source.reads 是来源被取了几次。记忆开着、
  * 允许整理时执行 jot，所以压缩时先整理再写摘要
  */
-function setup({
-  prompts,
-  mock = model(),
-  notes,
-}: {
-  prompts: PromptSource;
-  mock?: MockLanguageModelV4;
-  notes?: PriorNotes;
-}) {
-  const source = { notes, reads: 0 };
-  const settings = (): ConversationSettings => {
+function settingsOf(mock: MockLanguageModelV4, source: { notes?: PriorNotes; reads: number }) {
+  return (): ConversationSettings => {
     source.reads++;
     return {
       model: mock,
@@ -141,8 +132,21 @@ function setup({
       ...(source.notes ? { priorNotes: source.notes } : {}),
     };
   };
+}
+
+/** 一个会话（有会话 id），设置来源见 settingsOf */
+function setup({
+  prompts,
+  mock = model(),
+  notes,
+}: {
+  prompts: PromptSource;
+  mock?: MockLanguageModelV4;
+  notes?: PriorNotes;
+}) {
+  const source = { notes, reads: 0 };
   const conversation = createConversation({
-    settings,
+    settings: settingsOf(mock, source),
     prompts,
     store: createMemoryStore({ title: '读书会' }),
     conversationId: 'c1',
@@ -229,6 +233,31 @@ describe('附注的位置', () => {
 
     expect(systemOf(mock, 3)).toBe(system(titleSection('读书会'), '旧的摘要说明。\n\n摘要一'));
     expect(systemOf(mock, 4)).toMatch(/\n\n旧的清空于 [^\n，]+。$/);
+  });
+});
+
+describe('给了设置来源时', () => {
+  it('附注只由来源给：类型上不许另外直接给 priorNotes（从变量里带上的也不许），硬给了也不起作用', async () => {
+    const mock = summarizing({ 2: '摘要一' });
+    const options = {
+      settings: settingsOf(mock, { reads: 0 }),
+      prompts: createPromptFiles({ dir: await promptDir() }),
+      store: createMemoryStore({ title: '读书会' }),
+      conversationId: 'c1',
+      tools: installTools([jot], {}).tools,
+    };
+    const fixed: { priorNotes: PriorNotes } = { priorNotes: { summary: '，原文可查甲' } };
+
+    // @ts-expect-error 给了设置来源时，附注只能由它给
+    const conversation = createConversation({ ...options, ...fixed });
+    opened.push(conversation);
+    await conversation.append({ author: alice, text: '一' });
+    await readAll(conversation.reply());
+    await conversation.compact({ by: { name: 'Bob' } });
+    await conversation.append({ author: alice, text: '二' });
+    await readAll(conversation.reply());
+
+    expect(systemOf(mock, 3)).toBe(system(titleSection('读书会'), summarySection('摘要一')));
   });
 });
 
