@@ -5,6 +5,7 @@ import { IconButton } from '../controls/IconButton';
 import { Skeleton } from '../controls/Skeleton';
 import { Tag } from '../controls/Tag';
 import { IconCopy } from '../icons';
+import { mergeLabels } from '../merge-labels';
 import { Popover, PopoverContent, PopoverTrigger } from './Popover';
 import type { ProfileCardProps, ProfileLabels, ProfileRow } from './profile-types';
 import { Tooltip } from './Tooltip';
@@ -29,6 +30,10 @@ export const DEFAULT_PROFILE_LABELS: ProfileLabels = {
   missing: '未找到此用户',
   loading: '加载中',
 };
+/** 组件里用：只写了要换的几条（值是 undefined 的当作没写），别的用默认的；labels 的内容没变（引用没变）时拿到的是同一个对象 */
+export function useProfileLabels(labels?: Partial<ProfileLabels>): ProfileLabels {
+  return useMemo(() => mergeLabels(DEFAULT_PROFILE_LABELS, labels), [labels]);
+}
 
 function Row({ row, L }: { row: ProfileRow; L: ProfileLabels }) {
   const { copy } = row;
@@ -107,7 +112,7 @@ export function ProfileCard({
   autoFocus,
   labels,
 }: ProfileCardProps) {
-  const L = useMemo(() => ({ ...DEFAULT_PROFILE_LABELS, ...labels }), [labels]);
+  const L = useProfileLabels(labels);
   /* 原生标签里只有 button 是原生按钮；自己写的组件（<Button>、<IconButton>）渲染的是 button，按原生处理 */
   const native = typeof trigger.type === 'string' ? trigger.type === 'button' : true;
   const missing = status === 'missing';

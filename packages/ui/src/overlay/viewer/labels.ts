@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { mergeLabels } from '../../merge-labels';
 import type { ViewerLabels } from './types';
 
 /* 看图层里写死的话：中文默认值，用的项目可以按需换（同聊天内容的 labels，只写要换的几条）。
@@ -22,13 +23,5 @@ export const DEFAULT_VIEWER_LABELS: ViewerLabels = {
 };
 
 export function useViewerLabels(over?: Partial<ViewerLabels>): ViewerLabels {
-  return useMemo(() => {
-    if (!over) return DEFAULT_VIEWER_LABELS;
-    const keys = (Object.keys(over) as (keyof ViewerLabels)[]).filter((k) => over[k] !== undefined);
-    if (!keys.length) return DEFAULT_VIEWER_LABELS;
-    return {
-      ...DEFAULT_VIEWER_LABELS,
-      ...Object.fromEntries(keys.map((k) => [k, over[k]])),
-    } as ViewerLabels;
-  }, [over]);
+  return useMemo(() => mergeLabels(DEFAULT_VIEWER_LABELS, over), [over]);
 }

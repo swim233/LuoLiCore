@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { mergeLabels } from '../merge-labels';
 import { nf } from '../util';
 
 /* 聊天内容里写死的话：中文默认值，用的项目可以按需换（库里别的组件的做法：ConfirmButton 的 armedLabel、ListEdit 的 addLabel）。
@@ -91,13 +92,7 @@ export const DEFAULT_LABELS: ChatLabels = {
 
 /** 只写了要换的几条：补全成完整的。不给（或给空）时是同一个对象，用它做 memo 的比较也稳 */
 export function resolveLabels(over?: Partial<ChatLabels>): ChatLabels {
-  if (!over || over === DEFAULT_LABELS) return DEFAULT_LABELS;
-  const keys = Object.keys(over) as (keyof ChatLabels)[];
-  if (!keys.some((k) => over[k] !== undefined)) return DEFAULT_LABELS;
-  return {
-    ...DEFAULT_LABELS,
-    ...Object.fromEntries(keys.filter((k) => over[k] !== undefined).map((k) => [k, over[k]])),
-  };
+  return mergeLabels(DEFAULT_LABELS, over);
 }
 
 /** 组件里用：over 的内容没变（引用没变）时拿到的是同一个对象 */
