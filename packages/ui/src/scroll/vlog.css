@@ -1,8 +1,9 @@
 /* 长列表 VirtualLog（VirtualLog.tsx）：滚动区本身带 .ll-pane-sc（样式在 pane.css）和 .ll-vlog（没有自己的样式，给用的地方当钩子）。
    这里只有贴在顶上的小提示（topNotice）那一层 .ll-vlog-top：贴在浮着的标题下面，不占位置；
    小提示本身要不要收鼠标事件（外层 .ll-pane-ov 不收，这一层也不收）由小提示自己定：要点的（带「重试」的）自己写 pointer-events: auto。
-   包着内容的那一层 .ll-vlog-wrap：贴底排的上外边距（bottomAlign）在它上，每一帧都要当场到位；关动画时全局的 .still 给所有元素加了 0.12 秒的过渡，这一层、里面的位移层和各条都不要
-   （不然内容要晚 0.12 秒才贴到输入框上，中间几帧最后一条伸到输入框下面）。
+   包着内容的那一层 .ll-vlog-wrap：贴底排的上外边距（bottomAlign）在它上，每一帧都要当场到位；关动画时全局的 .still 给所有元素加了 0.12 秒的过渡时长，这一层、里面的位移层和各条都不要
+   （不然内容要晚 0.12 秒才贴到输入框上，中间几帧最后一条伸到输入框下面）。做法是把 transition-property 写成 none（看图层 viewer.css 同理）：
+   .still 只写时长和延迟、不写 transition-property，没有要过渡的属性，时长再长也不过渡。库的样式不写 important 标记，所以用的地方不能给这三种元素写 transition-property，也不能在 .still 里给它们写别的 transition-property。
    变量：--ll-pane-sc-pt（滚动区自己的上留白，窗格的变量，sticky 要把它减掉才贴在标题下沿）。 */
 @layer ll.controls {
   .ll-vlog-top {
@@ -20,6 +21,6 @@
   .ll-vlog-wrap,
   .ll-vlog-wrap > div,
   .ll-vlog-wrap [data-index] {
-    transition: none !important;
+    transition-property: none;
   }
 }

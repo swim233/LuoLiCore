@@ -49,6 +49,24 @@
     --ll-who-7: #f48fb1;
     --ll-who-8: #a0c4ff;
     --ll-who-9: #ce93d8;
+    /* 她发出的文件（chat/files.css）：图标和图标底色，按种类（文档再按扩展名）。有几个恰好和上面的颜色同值（成功的绿、点睛的金、每人一个颜色里的几个），
+       不去引用它们：用途不同，改那边的配色不该带着文件的图标一起变 */
+    --ll-file-pdf: #ef8f8f;
+    --ll-file-word: #8fb4ff;
+    --ll-file-sheet: #86cfa2;
+    --ll-file-slide: #f2b27a;
+    --ll-file-zip: #e9c987;
+    --ll-file-text: #9ba6d3;
+    --ll-file-audio: #c3a6ff;
+    --ll-file-video: #80deea;
+    --ll-file-image: #8fb4ff;
+    /* 图片、视频上的小钮（下载、关闭、播放）和时长标签的底：靛黑加不透明度，后面的画面透上来；各件的不透明度不全一样。
+       每个写成整个颜色，不用 color-mix 配透明度：量过，GPU 绘制时有的不透明度（如 0.55）和字面值差 1 级，这里要和原来逐像素相同 */
+    --ll-media-btn-bg: rgba(8, 12, 30, 0.58); /* 下载钮、关闭钮、时长标签 */
+    --ll-media-dl-bg-hover: rgba(8, 12, 30, 0.8); /* 下载钮悬停 */
+    --ll-media-close-bg-hover: rgba(8, 12, 30, 0.85); /* 关闭钮悬停 */
+    --ll-media-play-bg: rgba(8, 12, 30, 0.55); /* 播放钮 */
+    --ll-media-play-bg-hover: rgba(8, 12, 30, 0.78); /* 播放钮悬停 */
     /* 线：分隔、描边用的淡线，亮一档 */
     --ll-line: rgba(246, 248, 251, 0.12);
     --ll-line-hi: rgba(246, 248, 251, 0.24);
@@ -81,6 +99,8 @@
     --ll-glass-edge:
       inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.1),
       0 18px 40px -10px rgba(0, 0, 0, 0.85);
+    /* 小件的投影色：toast 的阴影、文件播放条滑块的阴影 */
+    --ll-shadow-color: rgba(0, 0, 0, 0.5);
     /* 光面（surfaces/lit.css、@luoli/ui/lit）：实的深色底，一种颜色的光从一个角漫进来，上面盖一层极淡的抖动。
        光的颜色、圆心、挪动的时长由用的地方写在窗口上（--ll-lit-hue、--ll-lit-x、--ll-lit-y、--ll-lit-period、--ll-lit-delay，见 lit.css 开头），不在这里；
        亮边（外面一圈加光晕、里面的细线）取这一种颜色；写了 var(--ll-lit-hue) 的变量只能写在窗口那一层里（写在这里会按根元素的颜色算），所以亮边的样子在 lit.css 里，这里只定浓淡 */
@@ -118,6 +138,14 @@
     --ll-dialog-hue: var(--ll-fg-3);
     /* 流光（@luoli/ui/fx 的 edgeRun，一道光绕窗口边缘一圈）的亮头 */
     --ll-sweep-hi: rgba(235, 240, 255, 0.95);
+    /* 悬停高亮（scroll/glide.css）：底是一团跟着鼠标的淡光，边是 1px 的一圈，离鼠标近的那段被照亮；两层各三段，由中心往外。
+       每段写成整个颜色，不用 color-mix 配透明度：量过，渐变里 color-mix 和字面值差 1 级，这里要和原来逐像素相同 */
+    --ll-glide-glow: rgba(140, 160, 255, 0.15);
+    --ll-glide-glow-mid: rgba(140, 160, 255, 0.045);
+    --ll-glide-glow-far: rgba(140, 160, 255, 0.03);
+    --ll-glide-rim: rgba(215, 225, 255, 0.85);
+    --ll-glide-rim-mid: rgba(215, 225, 255, 0.12);
+    --ll-glide-rim-far: rgba(215, 225, 255, 0.06);
     /* 全屏会话左边的列表暗一档 */
     --ll-side-bg: rgba(4, 5, 11, 0.6);
     /* 窗格的渐变的底 */
@@ -280,7 +308,7 @@
      在一个元素上写 --ll-accent（和 --ll-state），加上类 ll-accent-scope，它里面的东西就都用这个强调色（和状态色）：
      直接写 var(--ll-accent) 的样式自己会跟着变；下面这几个是由强调色算出来的，写在 :root 上会按根元素的强调色算死，所以在这一层重新算一遍。
      字（--ll-on-accent）不换，一直是深色。@luoli/ui/accent 里的 accentStyle() 给出要写的变量，AccentProvider 让挂在页面最外层的浮层
-     （选择框的下拉、菜单、弹出框、对话框）也用打开它的地方的颜色。提示气泡和提示条不跟，不在任何窗口里的东西也不跟。 */
+     （选择框的下拉、菜单、弹出框、对话框）也用打开它的地方的颜色。提示气泡和 toast 不跟，不在任何窗口里的东西也不跟。 */
   :root,
   .ll-accent-scope {
     --ll-ctl-bg-on: color-mix(in srgb, var(--ll-accent) 42%, #161a28);

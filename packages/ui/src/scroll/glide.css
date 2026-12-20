@@ -1,7 +1,7 @@
 /* 悬停高亮（glide.ts 的 useGlide）：会话列表、任务列表和选会话的菜单。
    一个列表一块高亮 .ll-glide（列表的第一个子元素），用 transform 挪到鼠标所在的行，到位时回弹（位置的动画由 glide.ts 用 Web Animations 做，
    这里不过渡 transform），宽高跟着那一行（平滑、不回弹）；从隐藏到显示先瞬移再淡入，离开列表淡出。
-   样子是边光：底是一团跟着鼠标的淡光，边是 1px 的一圈（单独一层、遮罩挖空），离鼠标近的那段被照亮。
+   样子是边光：底是一团跟着鼠标的淡光，边是 1px 的一圈（单独一层、遮罩挖空），离鼠标近的那段被照亮；颜色是 tokens.css 的 --ll-glide-glow*、--ll-glide-rim*。
    显示着的高亮带 .ll-on（glide.ts 加、去）。
    关掉动画时不滑：每一行自己淡入淡出（那一行带 .ll-hl，画在它自己的 ::before、::after 上）。行是库的 .ll-row，
    不是 .ll-row 的行（比如菜单里的按钮）自己加 .ll-glide-item，两样都有这两个伪元素。
@@ -32,9 +32,9 @@
   :is(.ll-row, .ll-glide-item).ll-hl::before {
     background: radial-gradient(
       240px 110px at var(--ll-glide-mx, 50%) var(--ll-glide-my, 50%),
-      rgba(140, 160, 255, 0.15),
-      rgba(140, 160, 255, 0.045) 65%,
-      rgba(140, 160, 255, 0.03)
+      var(--ll-glide-glow),
+      var(--ll-glide-glow-mid) 65%,
+      var(--ll-glide-glow-far)
     );
   }
   .ll-glide::after,
@@ -47,9 +47,9 @@
     padding: 1px;
     background: radial-gradient(
       130px 66px at var(--ll-glide-mx, 50%) var(--ll-glide-my, 50%),
-      rgba(215, 225, 255, 0.85),
-      rgba(215, 225, 255, 0.12) 75%,
-      rgba(215, 225, 255, 0.06)
+      var(--ll-glide-rim),
+      var(--ll-glide-rim-mid) 75%,
+      var(--ll-glide-rim-far)
     );
     -webkit-mask:
       linear-gradient(var(--ll-mask) 0 0) content-box,

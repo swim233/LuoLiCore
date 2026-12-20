@@ -1,7 +1,7 @@
 /* 气泡里她发出的文件（Files.tsx）。一块 .ll-files 里按组摆：相册的格子 .ll-f-grid、单独的图片和视频 .ll-f-media、音频的播放条 .ll-f-audio、
    文档的卡片 .ll-f-card（没保存的 data-gone，右边是「未保存」标签）、说明文字 .ll-f-cap、没发出去的 .ll-f-unsent。
    和库的约定一样：在 ll.controls 层里、类名 ll-f- 开头、变体用 data-*、不写 important 标记。
-   所有文件相关的块宽 --f-w（300，窄了跟着气泡收窄）；图标的颜色写在元素的 data-tone 上（--f-tone，下面第一段）。 */
+   所有文件相关的块宽 --f-w（300，窄了跟着气泡收窄）；图标的颜色写在元素的 data-tone 上（--f-tone，下面第一段；各种类的颜色是 tokens.css 的 --ll-file-*）。 */
 @layer ll.controls {
   .ll-files {
     --f-w: 300px;
@@ -21,31 +21,31 @@
 
   /* 图标和图标底色按种类：文档再按扩展名（file-rules.ts 的 toneOf） */
   .ll-files [data-tone='pdf'] {
-    --f-tone: #ef8f8f;
+    --f-tone: var(--ll-file-pdf);
   }
   .ll-files [data-tone='word'] {
-    --f-tone: #8fb4ff;
+    --f-tone: var(--ll-file-word);
   }
   .ll-files [data-tone='sheet'] {
-    --f-tone: #86cfa2;
+    --f-tone: var(--ll-file-sheet);
   }
   .ll-files [data-tone='slide'] {
-    --f-tone: #f2b27a;
+    --f-tone: var(--ll-file-slide);
   }
   .ll-files [data-tone='zip'] {
-    --f-tone: #e9c987;
+    --f-tone: var(--ll-file-zip);
   }
   .ll-files [data-tone='text'] {
-    --f-tone: #9ba6d3;
+    --f-tone: var(--ll-file-text);
   }
   .ll-files [data-tone='audio'] {
-    --f-tone: #c3a6ff;
+    --f-tone: var(--ll-file-audio);
   }
   .ll-files [data-tone='video'] {
-    --f-tone: #80deea;
+    --f-tone: var(--ll-file-video);
   }
   .ll-files [data-tone='image'] {
-    --f-tone: #8fb4ff;
+    --f-tone: var(--ll-file-image);
   }
 
   /* 说明文字：属于第一组。宽不超过媒体，放不下换行；字小一号、用次要的颜色，和她前后说的话区分开；
@@ -101,7 +101,7 @@
     z-index: 2;
     width: 26px;
     height: 26px;
-    background: rgba(8, 12, 30, 0.58);
+    background: var(--ll-media-btn-bg);
     -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     color: var(--ll-white);
@@ -117,7 +117,7 @@
       opacity: 1;
     }
     .ll-f-dl[data-over]:hover {
-      background: rgba(8, 12, 30, 0.8);
+      background: var(--ll-media-dl-bg-hover);
       color: var(--ll-white);
     }
   }
@@ -308,7 +308,7 @@
     padding: 0;
     border: 0;
     border-radius: var(--ll-radius-full);
-    background: rgba(8, 12, 30, 0.55);
+    background: var(--ll-media-play-bg);
     -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     color: var(--ll-white);
@@ -323,7 +323,7 @@
   }
   @media (hover: hover) {
     .ll-f-play:hover {
-      background: rgba(8, 12, 30, 0.78);
+      background: var(--ll-media-play-bg-hover);
       transform: scale(1.08);
     }
   }
@@ -334,7 +334,7 @@
     z-index: 1;
     padding: 1px var(--ll-space-6);
     border-radius: var(--ll-radius-full);
-    background: rgba(8, 12, 30, 0.58);
+    background: var(--ll-media-btn-bg);
     color: var(--ll-white);
     font-size: var(--ll-text-xs);
     line-height: 16px;
@@ -359,7 +359,7 @@
     padding: 0;
     border: 0;
     border-radius: var(--ll-radius-full);
-    background: rgba(8, 12, 30, 0.58);
+    background: var(--ll-media-btn-bg);
     color: var(--ll-white);
     font-size: 14px;
     cursor: pointer;
@@ -367,13 +367,13 @@
   }
   @media (hover: hover) {
     .ll-f-close:hover {
-      background: rgba(8, 12, 30, 0.85);
+      background: var(--ll-media-close-bg-hover);
     }
   }
 
   /* ---------- 音频播放条 ---------- */
   .ll-f-audio {
-    --f-tone: #c3a6ff;
+    --f-tone: var(--ll-file-audio);
     box-sizing: border-box;
     display: flex;
     align-items: center;
@@ -445,7 +445,7 @@
     border: 0;
     border-radius: 50%;
     background: var(--ll-white);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 1px 4px var(--ll-shadow-color);
   }
   .ll-f-seek::-moz-range-track {
     height: 3px;
