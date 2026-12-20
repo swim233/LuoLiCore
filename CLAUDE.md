@@ -66,6 +66,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 | 点开看详情           | 面板里点图片看大图（缩放、翻页、描述），点头像、会话头像和 @ 看资料卡                                                                            | 0037      | `detail-popup/`                                                                              | `detail-popup/`                      |
 | 久远记忆的合并       | 14 天前的事件类记忆每天 04:00 合并成一条「往事」，只查开头那人的 uid 兜底；面板的「立即合并」、定期合并的开关                                    | 0035      | `memory-digest/`                                                                             | `memory-digest/`                     |
 | 第九阶段：登录与部署 | 密码、通行密钥登录和登录通知，CLI 带令牌连接；安全响应头、设置里的地址隐藏凭据；时区设置；渲染沙箱的 seccomp；部署的样例和文档                   | 0034      | `phase-9/`                                                                                   | `phase-9/`                           |
+| 代码清理             | 全项目只读审查，修其中八处错；去掉只在开发模式用的气泡毛玻璃做法和形变的备选做法；没做的条目在 `audit.md`                                        | —         | —                                                                                            | `code-cleanup/`                      |
 
 检索历史消息这一轮还在做：已经合并的部分的行为见 `docs/behavior/history.md`，记录在 `.grill/history-search/`、`.handoff/history-search/`。
 
@@ -85,7 +86,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 功能凭具体用例进入范围。非目标写进 `docs/non-goals.md`。
 - 文档轻量：`CONTEXT.md` 术语表、必要的 ADR、`docs/behavior/` 里现有的行为，不写多轮 review 文档。
 - 新增依赖需说明用途并经用户确认。
-- 测试只测行为，不写读源码文本做断言的测试。
+- 测试只测行为，不写读源码文本做断言的测试。日志的消息名和字段是给人查问题用的输出，算行为：可以断言，改它们当行为改动对待。
 
 ## 查代码（CodeGraph）
 
