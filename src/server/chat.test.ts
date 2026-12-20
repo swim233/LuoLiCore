@@ -1260,6 +1260,36 @@ describe('网页会话：退出', () => {
   });
 });
 
+describe('打开会话出错', () => {
+  it('不在退出时：发消息、重试、指令都回 500「服务内部出错」，各记一行 web.error，不说成正在退出', async () => {
+    const model = scripted(httpError(401), answer('在'));
+    const { chat, post, sessions, entries } = await setup(model);
+    const web = await chat({ text: '在吗' });
+    await web.end();
+    const webId = web.response.headers.get('x-conversation-id')!;
+    const cli = await chat({ platform: 'cli', author: 'Bob', text: '在吗' });
+    await cli.end();
+    const cliId = cli.response.headers.get('x-conversation-id')!;
+
+    sessions!.open = async () => {
+      throw new Error('数据库出错');
+    };
+    const responses = [
+      await post('/api/chat', { conversationId: webId, text: '还在吗' }),
+      await post('/api/chat', { conversationId: webId, retry: true }),
+      await post(`/api/conversations/${cliId}/compact`, { author: 'Bob' }),
+    ];
+
+    expect(responses.map((response) => response.status)).toEqual([500, 500, 500]);
+    for (const response of responses) {
+      expect((await response.json()) as ErrorResponse).toEqual({ error: '服务内部出错' });
+    }
+    expect(
+      entries.filter((entry) => entry.msg === 'web.error').map((entry) => entry.fields.error),
+    ).toEqual(['Error: 数据库出错', 'Error: 数据库出错', 'Error: 数据库出错']);
+  });
+});
+
 describe('网页会话的标题', () => {
   it('前 16 个字，超出加「…」；空白合成一个空格；只有图片时为「图片」', () => {
     expect(titleOf('你好', 0)).toBe('你好');

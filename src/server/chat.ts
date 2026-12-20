@@ -579,8 +579,10 @@ export function createChats({
       let conversation: SharedConversation;
       try {
         conversation = await sessions.open(conversationId);
-      } catch {
-        return leaving();
+      } catch (error) {
+        // 打开期间开始退出时会话管理拒绝打开；别的错（如读库出错）照常抛出，记日志、回 500
+        if (closing) return leaving();
+        throw error;
       }
       const message = await conversation.append({
         author: { name: author },
@@ -639,8 +641,9 @@ export function createChats({
       let conversation: SharedConversation;
       try {
         conversation = await sessions.open(conversationId);
-      } catch {
-        return leaving();
+      } catch (error) {
+        if (closing) return leaving();
+        throw error;
       }
       const triggers = await triggersBefore(conversationId);
       // 读历史期间别的请求开始了回复
@@ -711,8 +714,9 @@ export function createChats({
       let conversation: SharedConversation;
       try {
         conversation = await sessions.open(conversationId);
-      } catch {
-        return leavingCommand;
+      } catch (error) {
+        if (closing) return leavingCommand;
+        throw error;
       }
       if (closing) return leavingCommand;
 
