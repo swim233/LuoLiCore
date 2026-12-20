@@ -3,8 +3,6 @@ import { Seg } from '@luoli/ui/controls';
 import { Star4 } from '@luoli/ui/icons';
 import { motionOn, useMotionOn } from '@luoli/ui/motion';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
-import { setGlass, useGlassMode } from '../lib/glass';
-import type { Glass } from '../lib/glass';
 import { chooseMotion, usePrefs } from '../lib/prefs';
 import { useLinkPhase } from '../model/link';
 import { reloadMemories } from '../model/memory';
@@ -37,8 +35,7 @@ const RENDER_STATUSES: ReadonlyArray<readonly [string, string?]> = [
   ['', '插件没报状态：开关下面没有这一行'],
 ];
 
-/* 右下角一个可以收起的小面板，用模拟事件检验自适应和动画。「外观」一节的几项和设置部件里的「外观」组是同一份状态（「气泡的毛玻璃」例外：它只在这里，
-   设置里没有，状态在 lib/glass.ts，只存内存）。点演示控制不抢焦点（pointerdown 里 preventDefault）：
+/* 右下角一个可以收起的小面板，用模拟事件检验自适应和动画。「外观」一节的几项和设置部件里的「外观」组是同一份状态。点演示控制不抢焦点（pointerdown 里 preventDefault）：
    比如在对话里打字时点「洛璃被触发」，焦点仍留在输入框里，模拟的就是「正在打字时有人叫洛璃」 */
 export function DemoPanel() {
   const open = useDevUi((s) => s.open);
@@ -64,7 +61,6 @@ export function DemoPanel() {
   const viewerCopy = useStore(viewerPrefs, (v) => v.copyImage);
   const p = usePrefs((x) => x);
   const motion = useMotionOn();
-  const glass = useGlassMode();
   useBusRev(['bot:online', 'bot:offline', 'status', 'data:reset', 'tasks:update']);
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -764,22 +760,6 @@ export function DemoPanel() {
                   ['off', '关'],
                 ]}
                 onPick={(v) => setFps(v === 'on')}
-              />
-            </div>
-            <div className="demo-row" style={{ marginTop: 6 }}>
-              <span>气泡的毛玻璃</span>
-              <Seg
-                id="demo-glass"
-                value={glass}
-                items={[
-                  ['live', '实时模糊', '正式页面用的：气泡自己 backdrop-filter，开销在 GPU 上'],
-                  [
-                    'baked',
-                    '预先糊好',
-                    '垫一层预先画好的光面背景，滚动时脚本要跟着对位，主线程开销大。只存在内存里，刷新后回到实时模糊',
-                  ],
-                ]}
-                onPick={(v) => setGlass(v as Glass)}
               />
             </div>
           </section>

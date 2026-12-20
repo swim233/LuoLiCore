@@ -4,7 +4,6 @@ import type { ChatSide } from '@luoli/ui/chat';
 import { Button, Chevron, Time } from '@luoli/ui/controls';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
-import { useGlass } from '../../components/Bubble';
 import type { Segment } from '../../model/types';
 import { useAssistantName } from '../../model/who';
 
@@ -71,6 +70,5 @@ export function SegView({ seg }: { seg: Segment }) {
 /** 正在回复：洛璃的气泡里三个点（库的 ChatTyping）。side：别的会话的时间线里在右，网页会话里在左 */
 export function TypingView({ side }: { side: ChatSide }) {
   const luoli = useAssistantName();
-  const glass = useGlass();
-  return <ChatTyping side={side} name={luoli} glass={glass} />;
+  return <ChatTyping side={side} name={luoli} />;
 }

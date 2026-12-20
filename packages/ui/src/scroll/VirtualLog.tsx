@@ -55,8 +55,7 @@ import { toLocalPx, zoomOf } from '../zoom';
    用的地方的约定：滚动区要放在 Pane 里（浮层的高度、留白变量都从 .ll-pane 来）；气泡等条目里的东西高度变了，不用通知，行高会被观察到。
    - onScrollState：滚动时、每次渲染之后都会调（没有滚动事件时，内容变了、取回了更早的条目也要报位置）：在里面设 React 状态时，值没变就别设，不然会循环渲染；
    回调：
-   - onRowsMoved：某几条的高度变了，已经同步到虚拟器、容器高度和各条的位置、滚动位置也写完了（ResizeObserver 回调里，布局之后绘制之前）。
-     面板在这里让「预先糊好」的气泡星空当场对位；
+   - onRowsMoved：某几条的高度变了，已经同步到虚拟器、容器高度和各条的位置、滚动位置也写完了（ResizeObserver 回调里，布局之后绘制之前）；
    - onPositioned：每次渲染提交后的定位（layout effect）做完时调，条目有增减、重新排了也包括在内。 */
 export interface LogItem {
   key: string;

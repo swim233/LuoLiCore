@@ -1,21 +1,13 @@
 import { useLayoutEffect, useRef } from 'react';
-import { motion } from 'motion/react';
-import { realignSky } from '../components/bubble-sky';
 import { createStore, useStore } from '@luoli/ui/store';
 import { clamp } from '@luoli/ui/util';
-import { bezierAt, cssBezier, EASE_MORPH } from '@luoli/ui/easing';
+import { bezierAt, EASE_MORPH } from '@luoli/ui/easing';
 import { fpsMeter } from '../lib/fps';
 import { freezeAt, SLOW } from '../lib/debug';
 import { createShell } from './shell';
 import { mixRect, snapRect } from './snap';
 import { advance, FrameMeter, startSeg, velocityOf, warmMeter, type Clock } from './clock';
 
-/* 外框的做法：?frame=layout 用 Motion 的 layout 动画（两个并列的 layout 元素，对比用）；?frame=pieces 用只动 transform、opacity 的小件（默认） */
-const DEFAULT_FRAME: 'layout' | 'pieces' = 'pieces';
-const FRAME_MODE = new URLSearchParams(location.search).get('frame') || DEFAULT_FRAME;
-export const PIECES = FRAME_MODE === 'pieces';
-/* ?reverse=snap：反向用原来干脆折返的做法（整段时长、同一条缓动、不带速度），留给对比。默认是带着速度、按距离缩放时长的 glide */
-export const REVERSE_SNAP = new URLSearchParams(location.search).get('reverse') === 'snap';
 /* 反向的最短时长（毫秒）：按要走的距离缩放，但不短于这个 */
 const REV_MIN = 180;
 /* 往目标方向接着走时，起点斜率（以 d 为单位）的上限：超过 3，Hermite 会冲过目标 */
@@ -28,11 +20,10 @@ const REV_OVERSHOOT_REL = 0.15;
 const REV_SHRINK_MIN = 30;
 
 /* ---------- 形变舞台 ----------
-   一次形变 = 一个外框（Motion 的 layout 动画）+ 若干内容层（旧内容、新内容）+ 暗层等。
-   - 外框（MorphFrame）：一个 position: fixed 的盒子，起点矩形渲染一次，再换成终点矩形，Motion 的 layout 动画做 transform 缩放，
-     圆角由 Motion 校正；边线不能校正，用外层盒子的 1px 内边距画（外层是边线色，里面一层是底色，两层各自是 layout 元素，圆角各自校正）。
-   - 内容层（旧内容是复制的 DOM，新内容是全屏窗口或复制的新元素）：每一帧读外框此刻的矩形，等比缩放、居中放进去，透明度和模糊由外框的进度 g 决定。
-     g 也是从外框的矩形反推的：外框、内容、暗层任何一帧都在同一个进度上，反向时一起退回。 */
+   一次形变 = 一个外框 + 若干内容层（旧内容、新内容）+ 暗层等。
+   - 外框（PieceFrame）：一圈只动 transform、opacity 的小件（shell.ts），每一帧由进度画出此刻的矩形、边线、圆角和亮边。
+   - 内容层（旧内容是复制的 DOM，新内容是全屏窗口或复制的新元素）：每一帧按外框此刻的矩形等比缩放、居中放进去，透明度和模糊由进度 g 决定。
+   外框、内容、暗层读的是同一个进度（下面的时钟给），任何一帧都在同一个位置上，反向时一起退回。 */
 export interface Rect {
   left: number;
   top: number;
@@ -85,15 +76,12 @@ export interface MorphRec extends Clock {
   settle: (dir: 0 | 1) => void;
   /** 全屏形变的种类：open 打开、close 关闭、switch 切换 */
   kind?: string;
-  /** 外框的矩形不动（切换部件）：进度由计时给，不从矩形反推 */
-  timeDriven?: boolean;
   shell?: { update: (p: number, R?: Rect) => void };
   frameEl?: HTMLElement | null;
   layersHost?: HTMLElement | null;
   dead?: boolean;
   g: number;
   startTimer?: number;
-  go: boolean;
 }
 export const morphStore = createStore<{ list: MorphRec[]; rev: number }>({ list: [], rev: 0 });
 let keySeq = 0;
@@ -268,7 +256,7 @@ if (typeof requestAnimationFrame === 'function')
   warmMeter(meter, (cb) => requestAnimationFrame(cb));
 const stepOf = (m: MorphRec, ts: number) =>
   advance(m, ts, {
-    auto: PIECES ? { to: m.dir, dur: m.dur / 1000, ease: easeMorph } : undefined,
+    auto: { to: m.dir, dur: m.dur / 1000, ease: easeMorph },
     freeze: freezeAt(),
     meter,
   });
@@ -342,16 +330,13 @@ function startLoop() {
   watch = setTimeout(stalled, STALL_MS);
 }
 
-export function startMorph(
-  spec: Omit<MorphRec, 'key' | 'dir' | 'g' | 'p' | 'go' | 'dead'>,
-): MorphRec {
+export function startMorph(spec: Omit<MorphRec, 'key' | 'dir' | 'g' | 'p' | 'dead'>): MorphRec {
   spec.dur *= SLOW;
   const m: MorphRec = Object.assign(spec, {
     key: ++keySeq,
     dir: 1 as 0 | 1,
     g: 0,
     p: 0,
-    go: false,
     dead: false,
   });
   fpsMeter.begin();
@@ -362,16 +347,8 @@ export function startMorph(
 export function setDir(m: MorphRec, dir: 0 | 1) {
   if (m.dead || m.dir === dir) return;
   m.dir = dir;
-  m.go = true;
   m.pTarget = undefined;
-  if (PIECES) {
-    if (REVERSE_SNAP) snap(m);
-    else glide(m);
-  } else {
-    setTimeout(() => {
-      if (!m.dead && m.pTarget !== m.dir) runTime(m);
-    }, 100);
-  }
+  glide(m);
   morphStore.set((s) => ({ list: [...s.list], rev: s.rev + 1 }));
 }
 /* 从此刻的进度、带着此刻的速度走向 m.dir 那一端。
@@ -416,18 +393,6 @@ export function glide(m: MorphRec) {
     sl = (v * D) / d;
   }
   startSeg(m, target, D, hermite(sl));
-}
-/* 原来的反向：从此刻的值出发，整段时长、同一条缓动曲线，不带速度（起步斜率不是 0，转折那一帧速度突变） */
-function snap(m: MorphRec) {
-  m.pTarget = m.dir;
-  if (freezeAt() >= 0) return;
-  startSeg(m, m.dir, m.dur / 1000, easeMorph);
-}
-/* ?frame=layout：进度的计时和外框的 layout 动画同一帧启动（外框动画开始时的回调里启动它；万一外框没有动画，100 ms 后兜底自己启动）。小件外框（默认）由时钟在第一帧自己起算 */
-function runTime(m: MorphRec, fromLayout = false) {
-  if (freezeAt() >= 0) return;
-  if (m.pTarget === m.dir && m.started && !fromLayout) return;
-  startSeg(m, m.dir, m.dur / 1000, easeMorph);
 }
 
 /* 等某一类形变都结束了再做某件事（现在没有就马上做）。用来把「会让桌面重排的操作」排在形变后面，或者排在「先退回」后面 */
@@ -480,77 +445,6 @@ function finishMorph(m: MorphRec, dir: 0 | 1 = m.dir) {
   runWaiters();
 }
 
-/* 外框：两个并列的 layout 元素（不是父子）：外面一个是边线色，里面一个缩进 1px 是底色。
-   两个元素的矩形各自从起点动画到终点，缓动、时长相同，所以任何一帧里里面那个都正好比外面那个小 1px 一圈：边线始终 1px，圆角各自由 Motion 校正。
-   （试过父子嵌套：Motion 会让子元素保持自己最终的大小、不跟着父元素缩放，不是想要的） */
-function MorphFrame({ m }: { m: MorphRec }) {
-  const dur = m.dur / 1000;
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    m.frameEl = ref.current;
-    startLoop();
-    tick();
-    /* 起点矩形渲染过一次了，下一帧换成终点矩形，Motion 从起点动画到终点 */
-    const raf = requestAnimationFrame(() => {
-      if (m.dead) return;
-      m.go = true;
-      m.dir = 1;
-      setTimeout(() => {
-        if (!m.dead && m.pTarget !== m.dir) runTime(m);
-      }, 100);
-      morphStore.set((s) => ({ list: [...s.list], rev: s.rev + 1 }));
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [m]);
-  const r = m.go ? (m.dir ? m.B : m.A) : m.A;
-  const tr = `${dur}s ${cssBezier(EASE_MORPH)}`;
-  const t = { layout: { duration: dur, ease: EASE_MORPH } };
-  return (
-    <>
-      <motion.div
-        ref={ref}
-        layout
-        className="mf"
-        data-morph={m.id}
-        style={{
-          left: r.left,
-          top: r.top,
-          width: r.width,
-          height: r.height,
-          borderRadius: r.radius,
-          background: r.bd,
-          opacity: r.opacity,
-          willChange: 'transform',
-          transition: `background-color ${tr}, opacity ${tr}`,
-        }}
-        transition={t}
-        onLayoutAnimationStart={() => {
-          if (m.go) runTime(m, true);
-        }}
-        onLayoutAnimationComplete={() => {
-          if (m.go && !m.dead) finishMorph(m, m.dir);
-        }}
-      />
-      <motion.div
-        layout
-        className="mf mf-in"
-        style={{
-          left: r.left + 1,
-          top: r.top + 1,
-          width: Math.max(0, r.width - 2),
-          height: Math.max(0, r.height - 2),
-          borderRadius: Math.max(0, r.radius - 1),
-          background: r.bg,
-          opacity: r.opacity,
-          willChange: 'transform',
-          transition: `background-color ${tr}, opacity ${tr}`,
-        }}
-        transition={t}
-      />
-    </>
-  );
-}
-
 function PieceFrame({ m }: { m: MorphRec }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -563,7 +457,7 @@ function PieceFrame({ m }: { m: MorphRec }) {
 }
 function MorphWrap({ m }: { m: MorphRec }) {
   const ref = useRef<HTMLDivElement>(null);
-  /* 内容层和小件挂进容器：要等 MorphFrame 和这个容器的 ref 都就位，所以放在父元素的 layout effect 里 */
+  /* 内容层和小件挂进容器：要等外框（PieceFrame）和这个容器的 ref 都就位，所以放在父元素的 layout effect 里 */
   useLayoutEffect(() => {
     const host = ref.current;
     if (!host) return;
@@ -572,7 +466,6 @@ function MorphWrap({ m }: { m: MorphRec }) {
       if (L.el.parentNode !== host && L.el.dataset.clone === '1') {
         host.append(L.el);
         (L.el as HTMLElement & { _restore?: () => void })._restore?.();
-        realignSky(L.el);
       }
       L.el.style.willChange = 'transform';
       (L.tgt || (L.el.firstElementChild as HTMLElement) || L.el).style.willChange =
@@ -582,7 +475,7 @@ function MorphWrap({ m }: { m: MorphRec }) {
   }, [m]);
   return (
     <div className="mf-wrap">
-      {FRAME_MODE === 'pieces' ? <PieceFrame m={m} /> : <MorphFrame m={m} />}
+      <PieceFrame m={m} />
       <div className="mf-layers" ref={ref} />
     </div>
   );

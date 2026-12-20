@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { useStore } from '@luoli/ui/store';
 import { VirtualLog } from '@luoli/ui/scroll';
 import type { LogItem, ScrollState } from '@luoli/ui/scroll';
-import { skyLogHooks } from '../../components/bubble-sky';
 import { ChatMentionLink } from '@luoli/ui/chat';
 import type { MentionLinkProps } from '@luoli/ui/chat';
 import { Button, Empty, Notice } from '@luoli/ui/controls';
@@ -154,7 +153,6 @@ function NewTimeline({ host, onFar }: { host: TlHost; onFar: (far: boolean) => v
   return (
     <VirtualLog
       {...layoutOf(host, true)}
-      {...skyLogHooks}
       label="时间线"
       items={startedItems(req)}
       resetKey="new"
@@ -314,7 +312,6 @@ function ConvTimeline({
     return (
       <VirtualLog
         {...layoutOf(host, true)}
-        {...skyLogHooks}
         label="时间线"
         items={startedItems(started)}
         resetKey={'new:' + convId}
@@ -401,7 +398,6 @@ function ConvTimeline({
   return (
     <VirtualLog
       {...layoutOf(host, web)}
-      {...skyLogHooks}
       // 只有段的分隔线、没有消息（「尚无消息」那一条在里面）时从顶上排，贴着底的话那条提示会孤零零地挂在输入区上面
       bottomAlign={!items.some((it) => it.key === 'empty')}
       // 这一处的时间线只属于这个会话（换会话是整个重建），resetKey 变只会是占位换成真的、重新取了一遍
@@ -413,7 +409,6 @@ function ConvTimeline({
       anchorKey={anchor.key}
       anchorTop={anchor.top}
       onPositioned={() => {
-        skyLogHooks.onPositioned();
         resume.current = null;
       }}
       topNotice={topNotice}

@@ -273,17 +273,10 @@ body::before {
   inset: 0;
   pointer-events: none;
 }
-/* 形变的外框（morph.tsx）：一个 position: fixed 的盒子，Motion 的 layout 动画做缩放（?frame=layout 的对比做法；默认的小件做法在文件最后）。边线不能被 Motion 校正（它只会把边线拉伸），
-   所以边线用外层盒子的 1px 内边距画：外层是边线色，里面一层是底色，两层都是 layout 元素，圆角各自校正。内容层只管内容 */
+/* 形变（morph.tsx）：.mf-wrap 是铺满屏幕的一层，里面是外框的小件（文件最后的 .fs-shell）和内容层 .mf-layers（旧内容的副本、新内容） */
 .mf-wrap {
   position: fixed;
   inset: 0;
-  pointer-events: none;
-}
-/* 外框的两个元素都是 fixed，各自在 style 里摆矩形 */
-.mf {
-  position: fixed;
-  box-sizing: border-box;
   pointer-events: none;
 }
 .mf-layers {
@@ -800,25 +793,7 @@ body::before {
   background: center / cover no-repeat var(--img);
 }
 
-/* ---------- 时间线：毛玻璃气泡 ---------- */
-/* 「预先糊好」的气泡背景（气泡本身是库的聊天气泡，样式见 @luoli/ui/chat.css 的 bubble.css；毛玻璃的两种做法见 lib/glass.ts）：
-   实时模糊是默认的做法，气泡自己 backdrop-filter，不垫这一层。预先糊好只在会话窗口里列表、时间线两层整层淡入淡出的那 0.26 秒用
-   （components/Bubble.tsx 的 BakedGlass），开发模式的演示控制面板里能整个切过去：
-   .bubble-sky 是垫在气泡里的一层（库的气泡经 glass.layer 留的位置：气泡里第一个子元素），画着窗口光面此刻的样子（底色加两团光，颜色整体 saturate(1.3)，
-   由 lib/winSky.ts 量窗口、components/bubble-sky.ts 写成这一层自己的行内背景，图和颜色都要写成字面的值，原因见 lib/winSky.ts）；
-   库的气泡自己的底色（--ll-bubble-tint）是气泡的 ::after，叠在它上面。这里只管它的位置和形状。
-   光的位置是按窗口排的，所以背景按「窗口的左上角相对这个气泡的左上角」挪（--sk-x、--sk-y，components/bubble-sky.ts 在滚动、变大变小、
-   窗口变大变小时写在这一层自己身上）。 */
-.bubble-sky {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  --sk-x: 0px;
-  --sk-y: 0px;
-}
+/* ---------- 时间线：事件、段的分隔线 ---------- */
 /* 事件的出现：从下面淡入上来（气泡的出现动画在库里，ll-msg-in） */
 @keyframes msg-in {
   from {
@@ -1044,12 +1019,6 @@ body::before {
 .still .desk .w {
   transition: none !important;
 }
-/* 「预先糊好」的气泡里垫的那层背景（.bubble-sky）：新挂上时先按默认的 --sk-x、--sk-y 算出第一份样式，脚本马上写进对好的值；
-   上面统一的 0.12 秒过渡会让 background-position 从默认值滑到对好的位置，那几帧里光和窗口对不齐（色差 1～3/255）。
-   位置是排版不是装饰，直接变 */
-.still .bubble-sky {
-  transition: none !important;
-}
 /* 窗格的滚动区、上下的渐变带、虚拟列表的总高和条目的位置：这些是排版，不是装饰，直接变，不用上面统一的 0.12 秒过渡。
    窗口挂上后浮层的高度（--ll-pane-ht、--ll-pane-hb）要量一次才有，滚动区的内边距、条目的位置随之变；过渡会让它们在头 120 ms 里一边渐变、
    一边被虚拟列表的定位逻辑校正，时间线里的内容来回挪（有动画时没有这个问题，因为那时没有这个过渡） */
@@ -1068,10 +1037,7 @@ html.bare #fs-stage,
 html.bare .app {
   visibility: hidden !important;
 }
-/* 调试：量各部分的成本（?dbg=noframe,noblur,nodim） */
-html.dbg-noframe .mf {
-  display: none !important;
-}
+/* 调试：量各部分的成本（?dbg=noblur,nodim,nolayers,nopieces） */
 html.dbg-noblur #fs-stage > .w > .w-card,
 html.dbg-noblur .mf-layers > .w > .w-card {
   filter: none !important;
@@ -1080,7 +1046,7 @@ html.dbg-nodim .fs-dim {
   display: none !important;
 }
 
-/* 外框的小件做法（shell.ts）：容器是屏幕左上角的 0×0 的原点，小件各自用 transform 摆到屏幕上的位置 */
+/* 外框的小件（shell.ts）：容器是屏幕左上角的 0×0 的原点，小件各自用 transform 摆到屏幕上的位置 */
 .fs-shell {
   position: fixed;
   left: 0;

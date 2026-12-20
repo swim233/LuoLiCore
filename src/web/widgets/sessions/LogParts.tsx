@@ -1,8 +1,8 @@
 import { memo, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { Empty } from '@luoli/ui/controls';
+import { ChatBubble } from '@luoli/ui/chat';
 import type { ChatRole, ChatSide } from '@luoli/ui/chat';
-import { MsgBubble } from '../../components/Bubble';
 import { EventLine } from '../../components/EventLine';
 import { PersonAvatar } from '../../components/Profile';
 import { partsOfRow } from '../../model/bubble';
@@ -77,7 +77,7 @@ export const LogMsg = memo(function LogMsg({
           username={author?.username}
         />
       )}
-      <MsgBubble
+      <ChatBubble
         role={role}
         side={side}
         name={isA ? luoli : (author?.name ?? '')}

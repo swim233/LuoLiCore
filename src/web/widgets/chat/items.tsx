@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
-import { MsgBubble } from '../../components/Bubble';
+import { ChatBubble } from '@luoli/ui/chat';
 import { EventLine } from '../../components/EventLine';
 import type { LogItem } from '@luoli/ui/scroll';
 import { Button, Empty } from '@luoli/ui/controls';
@@ -82,7 +82,7 @@ const UserBubble = memo(function UserBubble({
   const who = authorOf(row);
   const openImage = useImageOpener(row, 'web');
   return (
-    <MsgBubble
+    <ChatBubble
       role="self"
       side="end"
       name={who?.name ?? me}
@@ -102,7 +102,7 @@ const UserBubble = memo(function UserBubble({
 function PendingBubble({ req }: { req: Req }) {
   const me = useWebAuthor();
   return (
-    <MsgBubble
+    <ChatBubble
       role="self"
       side="end"
       name={me}
@@ -156,7 +156,7 @@ const ReplyBubble = memo(function ReplyBubble({
     : undefined;
   const at = row ? Date.parse(row.createdAt) : (req?.startedAt ?? 0);
   return (
-    <MsgBubble
+    <ChatBubble
       role="assistant"
       side="start"
       name={luoli}

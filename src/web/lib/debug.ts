@@ -7,7 +7,7 @@ if (new URLSearchParams(location.search).get('bare'))
 for (const k of (new URLSearchParams(location.search).get('dbg') || '').split(',').filter(Boolean))
   document.documentElement.classList.add('dbg-' + k);
 
-/* ?freeze=0.4：转场走到 40% 就停住（只对 ?frame=pieces 有效），逐像素检查中间状态用 */
+/* ?freeze=0.4：转场走到 40% 就停住，逐像素检查中间状态用 */
 const FREEZE = new URLSearchParams(location.search).has('freeze')
   ? Number(new URLSearchParams(location.search).get('freeze'))
   : -1;

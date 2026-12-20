@@ -120,7 +120,7 @@ export interface ChatLive {
   onRevealed?: (cursor: () => HTMLElement | null) => void;
 }
 
-/** 毛玻璃：默认气泡自己实时模糊（backdrop-filter）；用的项目有别的做法（预先糊好的一层垫在气泡里）时从这里传进来 */
+/** 毛玻璃：默认气泡自己实时模糊（backdrop-filter）；用的项目有别的做法（自己画一层垫在气泡里）时从这里传进来 */
 export interface ChatGlass {
   /** 气泡自己实时模糊（默认 true）；false 就不模糊，由 layer 画气泡后面的东西 */
   blur?: boolean;

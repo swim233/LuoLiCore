@@ -21,16 +21,7 @@ import type { Face } from '../shell/faceUtil';
 import { faces, fsFace } from '../shell/faces';
 import { enterAtOnce, litFreed } from '../shell/lit';
 import type { LayerSpec, MorphRec } from '../shell/morph';
-import {
-  applyNow,
-  glide,
-  lay,
-  PIECES,
-  REVERSE_SNAP,
-  setDir,
-  startMorph,
-  whenMorphsDone,
-} from '../shell/morph';
+import { applyNow, glide, lay, setDir, startMorph, whenMorphsDone } from '../shell/morph';
 import type { FullParams } from '../widgets/types';
 import { pickConv } from '../widgets/sessions/sessionsState';
 import { handFullPlaceToCard } from '../widgets/sessions/timeline-state';
@@ -489,7 +480,6 @@ function switchFull(id: string, params?: FullParams): void {
     layers,
     drivers: [],
     kind: 'switch',
-    timeDriven: true,
     settle: (dir) => settleFs(rec, dir),
   });
   fsInfo.set(rec, {
@@ -554,9 +544,8 @@ function redirectFull(m: MorphRec, id: string, params?: FullParams) {
   info.endId = id;
   applyNow();
   /* 接着往终点走；已经快到终点了就把剩下的重新排一遍时长（不短于 180 ms，带着此刻的速度），免得新旧两个窗口在最后几帧里一下子换完 */
-  if (m.dir === 1) {
-    if (PIECES && !REVERSE_SNAP) glide(m);
-  } else setDir(m, 1);
+  if (m.dir === 1) glide(m);
+  else setDir(m, 1);
 }
 
 /* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面；过渡进行中不算。
