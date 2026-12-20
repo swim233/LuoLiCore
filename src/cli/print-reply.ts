@@ -6,6 +6,7 @@ import {
   toolContentText,
 } from '../core/tool-content.js';
 import type { ChatChunk, ChatData } from '../server/types.js';
+import { StreamBroken } from './chat-stream.js';
 import { notice } from './notice.js';
 import { displayWidth, oneLine } from './one-line.js';
 
@@ -34,7 +35,8 @@ export type ReplyProgress = {
  * 工具行优先用服务给的摘要（data-tool-summary，只管紧接着的那一段），没有时用参数、结果的前一截；
  * 工具名总是英文的工具名，不用那一段里的显示名。
  * 结束时保证 stdout 停在行首，调用方可以直接接着打印提示符、失败行或中止提示。
- * 完成时一并返回 finish 段带来的用量。读流出错（连接断了）时返回 broken，不抛出
+ * 完成时一并返回 finish 段带来的用量。读流出错（StreamBroken：连接断了）时返回 broken，不抛出；别的错照常抛出
+ * （同样先换行）
  */
 export async function printReply(
   chunks: AsyncIterable<ChatChunk>,
@@ -131,8 +133,9 @@ export async function printReply(
         usage = chunk.messageMetadata?.usage;
       }
     }
-  } catch {
+  } catch (error) {
     newLine();
+    if (!(error instanceof StreamBroken)) throw error;
     return { status: 'broken' };
   }
   newLine();

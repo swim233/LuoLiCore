@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatChunk } from '../server/types.js';
+import { StreamBroken } from './chat-stream.js';
 import { printReply } from './print-reply.js';
 
 /** stdout 与 stderr 按写入先后合成一份，stderr 的行加 [err] 前缀 */
@@ -22,13 +23,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/** 服务的流读出来的段；broken 时读完这些段后像连接断了一样抛错 */
+/** 服务的流读出来的段；broken 时读完这些段后像连接断了一样抛错（同 readChatStream 的抛法） */
 async function* streamOf(
   chunks: ChatChunk[],
   { broken = false }: { broken?: boolean } = {},
 ): AsyncGenerator<ChatChunk> {
   for (const chunk of chunks) yield chunk;
-  if (broken) throw new Error('连接断了');
+  if (broken) throw new StreamBroken(new Error('连接断了'));
 }
 
 const textChunks = (text: string): ChatChunk[] => [
@@ -336,5 +337,22 @@ describe('CLI 读服务的流：结果', () => {
     expect(broken).toEqual({ status: 'broken' });
     expect(output).toEqual(['说到一半', '\n']);
     expect(await printReply(streamOf([{ type: 'start' }]))).toEqual({ status: 'ended' });
+  });
+
+  it('读流以外的错（CLI 自己代码里的）照常抛出，不当成流断了；抛出之前先把停在行中间的正文换行', async () => {
+    const printing = printReply(streamOf([{ type: 'start' }, ...textChunks('好')]), {
+      onStart: () => {
+        throw new Error('CLI 自己的错');
+      },
+    });
+    await expect(printing).rejects.toThrow('CLI 自己的错');
+
+    // 服务发来的段样子不对（重试的段没有 data），出错时正文停在行中间
+    output = [];
+    const malformed = { type: 'data-retry' } as unknown as ChatChunk;
+    await expect(
+      printReply(streamOf([{ type: 'start' }, ...textChunks('说到一半'), malformed])),
+    ).rejects.toThrow(TypeError);
+    expect(output).toEqual(['说到一半', '\n']);
   });
 });

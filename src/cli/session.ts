@@ -56,7 +56,8 @@ export function createChatSession({
 
   /**
    * 发一句并打印回复，等回复结束才返回；连不上服务（发不出去、流中途断了、超时）时返回
-   * 'unreachable'，别的（完成、出错、中止、排队结束、服务拒绝）返回 'done'。signal 是 Ctrl+C：
+   * 'unreachable'，别的（完成、出错、中止、排队结束、服务拒绝）返回 'done'；打印回复时 CLI 自己出的错（不是读流的错）
+   * 照常抛出。signal 是 Ctrl+C：
    * - 已经知道会话 id、回复在进行：请服务中止（POST abort），等流里来 abort 段；abortWait 内没等到
    *   就断开请求（服务把断开也当作中止）；
    * - 还不知道会话 id（新会话的请求还没回来），或者这条还在排队：直接断开。
