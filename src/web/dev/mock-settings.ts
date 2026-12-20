@@ -1154,7 +1154,7 @@ export class MockSettings {
     onChange(this.event(false));
   }
 
-  /** 演示：另一个标签页把「模型」改成了 value（接口三项里的一项；推 settings 事件） */
+  /** 演示：另一个标签页把「模型」改成了 value（接口四项里的一项；推 settings 事件） */
   externalModel(value: string, onChange: (ev: SettingsEvent) => void) {
     const st = this.states.get('LUOLI_MODEL')!;
     st.value = value;

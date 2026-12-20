@@ -38,8 +38,8 @@ import { ServiceDetail, ToolDetail, applyCreds } from './ToolDetail';
 import { ToolsMiddle } from './Tools';
 
 /* 设置：「外观」是浏览器里的偏好，改了立刻生效（存 localStorage，不经核心服务）；「通用」「回复」「Telegram」是核心服务里的设置，
-   改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里的接口三项和「提示词」点了钮才生效（草稿，
-   接口三项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
+   改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里的接口四项和「提示词」点了钮才生效（草稿，
+   接口四项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
    「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
    服务的凭据是草稿、「保存」时一起送；「运行信息」是只读的（Info.tsx）。
    全屏是三栏（库的 Col）：左边分组，中栏是页面标题和一行行设置（库的设置行，内容列最宽 760、居中），右栏一直在：选中项的详情（Detail.tsx），
@@ -230,7 +230,7 @@ function StopDialog() {
 
 /* ---------- 全屏：左边分组，中栏，右栏 ---------- */
 
-/** 左边的一个分组：名字后面有没生效的草稿时标出数目（接口三项、提示词的编辑） */
+/** 左边的一个分组：名字后面有没生效的草稿时标出数目（接口四项、提示词的编辑） */
 function NavItem({ g, on }: { g: GroupDef; on: boolean }) {
   const n = useDraftCount(g.id);
   return (
@@ -311,7 +311,7 @@ function SettingsFull() {
   useEffect(() => {
     if (gone) closeDetail();
   }, [gone]);
-  // Ctrl+S：「模型」里是保存接口三项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务、一个插件时是保存它的凭据，
+  // Ctrl+S：「模型」里是保存接口四项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务、一个插件时是保存它的凭据，
   // 别的什么都不存，只拦住浏览器的「另存为」
   const cur = useRef({ group: g.id, sel });
   cur.current = { group: g.id, sel };

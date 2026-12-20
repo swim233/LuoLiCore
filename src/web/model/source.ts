@@ -34,7 +34,7 @@ export interface DataSource {
   loadSettings(): void;
   /** 改设置：成功时返回改完以后的各项；失败抛 ApiError（400 带各项的原因，别的状态码是核心服务没响应） */
   saveSettings(values: Record<string, SettingValue | null>): Promise<SettingItem[]>;
-  /** 测试连接（接口三项）：把送去的几项（没送的用当前的）发一次最小的请求，不保存。通没通都是成功返回；送的值不合规抛 ApiError（400 带原因） */
+  /** 测试连接（接口四项）：把送去的几项（没送的用当前的）发一次最小的请求，不保存。通没通都是成功返回；送的值不合规抛 ApiError（400 带原因） */
   testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse>;
   /** 测试凭据（服务、工具）：用送去的值（没送的用当前的）测一次，不保存。通没通都是成功返回；送的值不合规、凭据不齐抛 ApiError（400 带原因） */
   probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse>;

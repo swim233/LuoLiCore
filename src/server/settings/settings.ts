@@ -556,7 +556,7 @@ export function createSettings({
         touched.push(key);
         continue;
       }
-      // 地址（ADR-0034）：接口里只给抹过凭据的样子。原样送回那个样子（面板的接口三项一起送，没动地址也会送）
+      // 地址（ADR-0034）：接口里只给抹过凭据的样子。原样送回那个样子（没动地址、连同别的项一起送回来）
       // 算没改，这一项不动；照着它改了别处、留着 *** 的，不知道 *** 该是什么，拒收
       if (definition.kind === 'url' && typeof value === 'string') {
         const currentRaw = current.find((state) => state.name === key)?.raw;

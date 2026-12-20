@@ -1,6 +1,6 @@
 /* 大舞台的光面（shell/DemoStage.tsx）：这一页的光是什么颜色、多亮、多大。纯函数，有测试。
    参数都集中在这个文件里，用户看过整体要调的话调这里：
-   - STAGE_LIT：光的圆心（左上角）、亮度（面板小卡片是 0.25，舞台比卡片大得多，所以高一些）、倍数怎么算；
+   - STAGE_LIT：光的圆心（左上角）、亮度（面板小卡片是 0.42，舞台比卡片大得多，所以高一些）、倍数怎么算；
    - CATEGORY_HUE：没写 glow 的页按类别取的颜色（面板六个部件的颜色）；
    - 「全部状态」里小舞台的光面（不挪）和暗底（plain）的颜色在样式里，分别是 showcase.css 的 .sc-stage.is-lit 和 shell.css 的 --sh-stage-plain */
 export const STAGE_LIT = {

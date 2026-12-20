@@ -18,7 +18,7 @@ const frontends = [
 // 洛璃服务（src/server/）与网页面板（src/web/）：core 与插件的入口文件同样不得引用
 const serverAndWeb = ['(^|[/#])server(/|$)', '(^|[/#])web(/|$)'];
 
-// 插件（根目录的 plugins/，含插件清单 plugins/index.ts）：任何含 plugins 路径段的写法
+// 插件（根目录的 plugins/）：任何含 plugins 路径段的写法
 // （服务自己的 ./plugins.js 不算：那一段是 plugins.js）
 const pluginsDir = '(^|[/#])plugins(/|$)';
 // 插件的入口文件（src/plugin-api.ts）：最后一段是 plugin-api 的写法（带不带扩展名、写几个 ../ 都算）。

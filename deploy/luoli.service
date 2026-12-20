@@ -1,6 +1,6 @@
 # 洛璃的核心服务（ADR-0034）。装法见 docs/deploy.md：拷到 /etc/systemd/system/luoli.service。
 #
-# 目录（docs/deploy.md「建用户和目录」）：
+# 目录（docs/deploy.md「用户和目录」）：
 #   /srv/luoli/app      指向 releases/current 的链接；releases/current 指向当前的版本目录（更新钩子换它），
 #                       代码只读
 #   /srv/luoli/data     数据目录（luoli.db、web.db、设置文件、文件、CLI 的令牌……），luoli 所有，700

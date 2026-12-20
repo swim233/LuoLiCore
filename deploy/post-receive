@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 洛璃的更新钩子（ADR-0034）：放在服务器上裸仓库的 hooks/post-receive（可执行），以推送的用户 deploy 运行。
-# 装法见 docs/deploy.md「第一次部署」。
+# 装法见 docs/deploy.md「3. 建用户、目录，第一次部署」。
 #
 # 推送 $branch 时，按顺序：
 #   1. 把推上来的那一版导出成一个新的版本目录 releases/<时间>-<提交>，接上 data、logs、.env 三个链接；

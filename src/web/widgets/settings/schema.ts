@@ -26,7 +26,7 @@ export interface FieldDef {
 export interface SectionDef {
   id: string;
   title: string;
-  /** endpoint：模型的接口三项（草稿、测试连接、应用），不逐项保存 */
+  /** endpoint：模型的接口四项（草稿、测试连接、保存），不逐项保存 */
   kind?: 'endpoint';
   /** 小节名字后面的小字 */
   note?: string;
@@ -49,7 +49,7 @@ export interface GroupDef {
   name: string;
   /** 大标题下面的一句；没有就不显示 */
   blurb?: string;
-  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口三项、提示词、服务的凭据除外，见 SectionDef.kind）；info：只读 */
+  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口四项、提示词、服务的凭据除外，见 SectionDef.kind）；info：只读 */
   scope: 'browser' | 'server' | 'info';
   /** 整个分组是自己的版面（提示词：列表，编辑器在右栏；工具与服务：工具的组和服务的列表；账号：改密码、通行密钥、登录通知、退出登录；运行信息：只读的几节），不是一节节的行；
    自己有版面的分组里 sections 只给版面里要用的设置项（账号里是登录通知） */

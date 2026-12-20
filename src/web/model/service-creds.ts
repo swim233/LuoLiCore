@@ -14,7 +14,7 @@ import { mergeSaved, settings } from './settings';
 import { getSource } from './source';
 import { serviceItems, serviceOn } from './tools-rules';
 
-/* 一个服务的凭据的草稿、测试和应用（ADR-0023）。和模型的接口三项（endpoint.ts）一个做法：改了的先是草稿，点「应用」才一起存、
+/* 一个服务的凭据的草稿、测试和应用（ADR-0023）。和模型的接口四项（endpoint.ts）一个做法：改了的先是草稿，点「保存」才一起存、
    一起生效（一次 PATCH，一起成败）；「测试」把有草稿的几项连同没改的一起测（POST /api/settings/probe），不保存。
    草稿只留在页面的状态里（这个 store），不进浏览器的存储，刷新就没了；每个服务各自的草稿互不相干；密钥的草稿不写日志。
    应用成功后草稿清掉；没成功时草稿留着，原因写在对应的那一项下面（核心服务指明了哪一项），认不出是哪一项的写在操作条上。
