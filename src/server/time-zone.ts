@@ -36,13 +36,46 @@ export function timeZoneName(text: string): string | undefined {
 
 /**
  * 核心服务此刻的时区的名字（如 Asia/Singapore）：设置里的时区，未填写时是系统时区。运行中会变，用到时现取。
- * 进程的 TZ 是认得的、写法对的名字（设置里存的，或者启动时环境里的）时就是它；不然（没有 TZ，或者写得认不出）是 Intl
- * 的默认时区。不直接用 Intl 的：它给的是 ICU 的名字，设置里写的 Asia/Kolkata 会变成 Asia/Calcutta
+ * 进程的 TZ 是认得的、写法对的名字（设置里存的，或者启动时环境里的）时就是它；不然是 Intl 的默认时区。不直接用 Intl 的：
+ * 它给的是 ICU 的名字，设置里写的 Asia/Kolkata 会变成 Asia/Calcutta。
+ * Intl 的默认时区没有、或者不能用时，按进程此刻实际的偏移起名字（见 usableName、offsetTimeZone）
  */
 export function serverTimeZone(): string {
+  return processTimeZone() ?? offsetTimeZone();
+}
+
+/** 进程的时区的名字（见 serverTimeZone）；Intl 的默认时区没有、或者不能用（见 usableName）时没有 */
+function processTimeZone(): string | undefined {
   const env = process.env.TZ;
   if (env !== undefined && timeZoneName(env) === env) return env;
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return usableName(Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
+/**
+ * Intl 的默认时区能不能当名字用（类型上写的是 string，Node 实际可能给 undefined）。不能的几种：
+ * - 没有：环境里的 TZ 写得认不出（大小写不对、没有这个时区），或者是 CST-8 这样的 POSIX 写法；
+ * - 偏移量写法：POSIX 写法的 GMT+8 给 +08:00，正负号和进程实际的（UTC−8）相反；
+ * - Etc/Unknown：TZ 是空的（进程按 UTC 走），它当时区用会抛错
+ */
+function usableName(name: string | undefined): string | undefined {
+  if (name === undefined || /^[+-]/.test(name) || name === 'Etc/Unknown') return undefined;
+  return name;
+}
+
+/**
+ * Intl 的默认时区不能用时，照进程此刻实际的偏移起名字：
+ * - 偏移是 0（认不出的名字、空的 TZ，进程按 UTC 走）：UTC；
+ * - 整点：Etc/GMT∓N，正负号和 UTC±N 相反（UTC+8 是 Etc/GMT-8）；
+ * - 超出 Etc/GMT 的范围（UTC−12 到 UTC+14，如 AAA-15）：不支持，算 UTC；
+ * - 不是整点：同样算 UTC。Node 26 走不到这里：它认不了带分钟的 POSIX 写法，进程自己退回本机的时区，Intl 也给本机时区的
+ *   名字。留着兜底
+ */
+function offsetTimeZone(): string {
+  // 本地比 UTC 晚多少分钟：UTC+8 是 -480
+  const minutes = new Date().getTimezoneOffset();
+  if (minutes === 0 || minutes % 60 !== 0) return 'UTC';
+  const hours = minutes / 60;
+  return timeZoneName(`Etc/GMT${hours > 0 ? '+' : '-'}${Math.abs(hours)}`) ?? 'UTC';
 }
 
 /** 进程的时区：启动时记下系统时区，之后照设置设、恢复 */
@@ -59,10 +92,9 @@ export type TimeZoneControl = {
 /** 记下此刻进程的时区（核心服务启动时、照设置改时区之前建） */
 export function createTimeZoneControl(): TimeZoneControl {
   const original = process.env.TZ;
-  // 环境里的 TZ 写得 Intl 认不出时没有名字（如大小写不对），照原样
-  const current = serverTimeZone() as string | undefined;
   return {
-    system: current ?? original ?? 'UTC',
+    // Intl 的默认时区不能用时（大小写不对、POSIX 写法），照环境里的原样；TZ 是空的时进程按 UTC 走
+    system: processTimeZone() ?? (original === undefined || original === '' ? 'UTC' : original),
     apply(name) {
       const from = serverTimeZone();
       if (name !== undefined) process.env.TZ = name;
