@@ -7,7 +7,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 ## 文档
 
 - `CONTEXT.md`：术语表。
-- `docs/non-goals.md`：各轮定了不做的事。定范围、写 spec 之前看。
+- `docs/non-goals.md`：定了不做的事，按领域分。定范围、写 spec 之前看。
 - `docs/adr/`：架构决策，一轮一份，写为什么这样定、没选的方案。
 - `docs/behavior/`：现有的行为，按模块分。写 spec、改代码、审改动之前，先读涉及的那几份；行为改了，同一步里把对应的那份改写成新的行为。写法（用户定的）：只写代码里看不出来的规矩、边界情况、定义行为的数、用户定的取舍和不显然的原因；不写文件名、函数名、字段名、日志字段、清单、历史，审过的文案写「原文在 …」。
   - `core.md`：核心。会话、上下文与摘要、手动压缩与清空、session id、送模型的消息、提示词文件、回复的排版、工具接口与显示名、多步循环、重试与出错、用量、模型调用表、日志、请求记录与导出、图片的描述与查看原图、Files API。
@@ -17,6 +17,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `settings.md`：设置（设置文件、运行中生效、附加请求头与附加会话请求头、提示词的覆盖、设置的接口和面板）和工具设置（插件的凭据与设置项、安装和卸下、工具的开关、测试凭据、在线搜索 `exa`、「工具与服务」的面板）。
   - `memory.md`：记忆。请求末尾那一块、三个工具、防滥用、编号、接口、面板，合并（往事）。
   - `usage-curate.md`：Telegram 的 `/usage`、切段时整理记忆、摘要请求命中缓存。
+  - `history.md`：检索历史消息。索引、同步与对账、两个工具、system 里加的半句、语义检索与向量。
   - `send-files.md`：发送文件。两个工具、下载与认类型、投递、核心的支持、面板。
   - `fetch.md`：抓取网页（fetch 工具、安全请求、r.jina.ai）和浏览器渲染（obscura、沙箱）。
   - `telegram.md`：Telegram 前端。连接池、白名单、触发、等待合并、在路上的消息、发送、富文本、转发与回复、指令。
@@ -24,14 +25,15 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `ui-lib.md`：组件库 `@luoli/ui`（面、光面、窗口骨架和版面的零件、滚动、浮层（含看图层、资料卡）、表单、聊天内容、特效）和它的展示页，Markdown 解析 `@luoli/markdown`。
   - `cli.md`：CLI。
 - `docs/deploy.md`：部署到服务器（Caddy、systemd、推送更新、备份与恢复），样例文件在 `deploy/`。
+- `packages/ui/README.md`：组件库怎么引用、各入口有什么、写组件的规矩。
 
 ## 现状
 
-下面各轮都已完成，提交在 `refactor`，没有推送。拷问记录在 `.grill/<目录>/`（结论在那里的 `final.md`），每步的 spec 和回报在 `.handoff/<目录>/step-N/`；各轮留下没做的小问题记在 `.handoff/ui-fixes/notes-for-later.md`，QA 的做法和改代码时的提醒在同目录的 `qa-tips.md`。
+下面各轮都已完成，提交在 `refactor`。拷问记录在 `.grill/<目录>/`（结论在那里的 `final.md`；早先几轮没有这一份，只有各轮的题和答案），每步的 spec 和回报在 `.handoff/<目录>/step-N/`；各轮留下没做的小问题记在 `.handoff/ui-fixes/notes-for-later.md`，QA 的做法和改代码时的提醒在同目录的 `qa-tips.md`。
 
 | 轮次                 | 做了什么                                                                                                                                         | ADR       | `.grill/`                                                                                    | `.handoff/`                          |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | -------------------------------------------------------------------------------------------- | ------------------------------------ |
-| 第一到第七阶段       | CLI MVP、持久化与 Telegram、工具接口与多步循环、fetch 与工具结果里的图片、请求记录与导出、洛璃服务与网页面板、定时任务                           | 0001–0010 | `kickoff/`、`phase-2/`、`tools/`、`fetch/`、`requests/`、`webui/`、`ui/`、`badge/`、`tasks/` | `step-N/`、`phase-N/`、`webui-demo/` |
+| 第一到第七阶段       | CLI MVP、持久化与 Telegram、工具接口与多步循环、fetch 与工具结果里的图片、请求记录与导出、核心服务与网页面板、定时任务                           | 0001–0010 | `kickoff/`、`phase-2/`、`tools/`、`fetch/`、`requests/`、`webui/`、`ui/`、`badge/`、`tasks/` | `step-N/`、`phase-N/`、`webui-demo/` |
 | 面板修复、打磨       | 网页面板的 11 个问题；模糊的曲线、平滑滚动、毛玻璃气泡、逐字输出时气泡的形变                                                                     | —         | `ui-fixes/`、`ui-polish/`                                                                    | `ui-fixes/`、`ui-polish/`            |
 | 指令                 | Telegram 和 CLI 的 `/compact`、`/clear`                                                                                                          | 0011      | —                                                                                            | —                                    |
 | Telegram 富文本      | 回复按 Markdown 用富文本消息发出、用量尾部、读别人的富文本消息；新建 `@luoli/markdown`                                                           | 0012      | —                                                                                            | —                                    |
@@ -65,19 +67,20 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 | 久远记忆的合并       | 14 天前的事件类记忆每天 04:00 合并成一条「往事」，只查开头那人的 uid 兜底；面板的「立即合并」、定期合并的开关                                    | 0035      | `memory-digest/`                                                                             | `memory-digest/`                     |
 | 第九阶段：登录与部署 | 密码、通行密钥登录和登录通知，CLI 带令牌连接；安全响应头、设置里的地址隐藏凭据；时区设置；渲染沙箱的 seccomp；部署的样例和文档                   | 0034      | `phase-9/`                                                                                   | `phase-9/`                           |
 
-上公网时：`/api` 下的接口一律在登录后面，新加的接口照这个来；部署照 `docs/deploy.md`。
+检索历史消息这一轮还在做：已经合并的部分的行为见 `docs/behavior/history.md`，记录在 `.grill/history-search/`、`.handoff/history-search/`。
 
 ## 结构
 
-三个包（pnpm workspace）：根包是洛璃本体，`src/core`、`src/cli`、`src/telegram`、`src/server`（洛璃服务）、`src/web`（网页面板），加上根目录的 `plugins/`（插件，也在根包里）；`packages/ui` 是组件库 `@luoli/ui`；`packages/markdown` 是 Markdown 解析 `@luoli/markdown`。core 不得引用前端、服务、网页、插件或任何平台代码，由 lint 规则保证。网页只能引用 core 与服务的类型，不能引用它们的代码。CLI 是服务的客户端，只引用服务的类型，core 只用纯函数（`tool-content`），也由 lint 规则保证。
+三个包（pnpm workspace）：根包是洛璃本体，`src/core`、`src/cli`、`src/telegram`、`src/server`（核心服务）、`src/web`（网页面板）、`src/net`（安全请求）、`src/shared`（CLI、导出脚本和服务共用的配置、日志等）、`src/requests`（请求记录的导出脚本），加上根目录的 `plugins/`（插件，也在根包里）；`packages/ui` 是组件库 `@luoli/ui`；`packages/markdown` 是 Markdown 解析 `@luoli/markdown`。core 不得引用前端、服务、网页、插件或任何平台代码，由 lint 规则保证。网页只能引用 core 与服务的类型，不能引用它们的代码。CLI 是服务的客户端，只引用服务的类型，core 只用纯函数（`tool-content`），也由 lint 规则保证。
 
 ## 约束规则
 
-- 核心不 import 任何平台代码。平台差异只存在于前端与洛璃服务。
+- 核心不 import 任何平台代码。平台差异只存在于前端与核心服务。
 - 网页面板（`src/web/`）只 import 核心与服务的类型，不 import 它们的代码。
 - 组件库（`packages/ui/`）不 import 面板、核心、服务的代码，只 import 自己声明的依赖。
-- 插件（仓库的 `plugins/`、数据目录的插件）只引 `@luoli/plugin-api`（入口文件 `src/plugin-api.ts`）、`cordis`、`zod`、node 模块和自己目录里的文件，不 import `src/` 下别的代码，也不 import 别的插件；核心服务的东西经 `ctx` 用（ADR-0030）。插件由洛璃服务的宿主按目录找，没有清单。仓库里的插件由 lint 保证。
+- 插件（仓库的 `plugins/`、数据目录的插件）只引 `@luoli/plugin-api`（入口文件 `src/plugin-api.ts`）、`cordis`、`zod`、node 模块和自己目录里的文件，不 import `src/` 下别的代码，也不 import 别的插件；核心服务的东西经 `ctx` 用（ADR-0030）。插件由核心服务的宿主按目录找，没有清单。仓库里的插件由 lint 保证。
 - 安全请求（`src/net/`）只 import node 模块和 undici；核心、网页面板不 import 它。
+- `/api` 下的接口一律在登录后面，新加的接口照这个来。
 - 样式（`src/web/styles/`、`packages/ui/src/`、`packages/ui/showcase/` 下的 `.css`）里的字号、字重、圆角、间距只许用 `packages/ui/src/tokens.css` 的刻度；`pnpm lint` 在 eslint 之后跑 `scripts/check-css.ts` 查这四样。现有不合的记在基线清单 `scripts/css-baseline.json`（按文件、属性、值、处数记，每条写明为什么留着）：不许比清单多，某一条比清单少了也不过，须运行 `pnpm css:baseline` 更新（更新只许变小）。控件高度和版面尺寸没法按属性查，由组件库的零件保证。
 - 功能凭具体用例进入范围。非目标写进 `docs/non-goals.md`。
 - 文档轻量：`CONTEXT.md` 术语表、必要的 ADR、`docs/behavior/` 里现有的行为，不写多轮 review 文档。
@@ -142,7 +145,7 @@ AI SDK v7 与旧版本的差异（以 https://ai-sdk.dev 为准）：`system` �
 - 准确、不啰嗦、写明要点、语义清晰。用书面的说法：「此工具用于…」「未填写时…」「默认为…」「尚未」「自 … 起」「仅」「须」，不用「用它」「不写」「还没」「从 … 起」「只」「要」这样的口语。模型用不上的解释不写。
 - 用词：监听（不写监视、盯）、触发（不写到点）、执行（引擎照描述请求一次；不写查）、执行失败（不写查不到）、创建和修改（不写建、改）、测试（不写试跑）、填写、未填写、可选（不写写、不写、可以不写）、引擎（监听那一套；不写程序）、核心服务（不写洛璃服务）、未安装（不写没装上）、比较方式、任务内容、由 … 创建。
 - 同一件事只用一个说法；面板和模型都看得到的字（周期的说法、条件写成的人话、监听对象等几项）只写一处、两边共用。
-- 这只管给人和模型看的字。本文件、ADR、`CONTEXT.md`、`docs/behavior/`、代码注释、回报仍用大白话；只有「监听」这个叫法各处都一样（以前叫监视，`.grill/`、`.handoff/` 里旧的记录还是旧叫法）。
+- 这只管给人和模型看的字。本文件、ADR、`CONTEXT.md`、`docs/behavior/`、代码注释、回报仍用大白话；只有「监听」「核心服务」这两个叫法各处都一样（旧叫法是监视、洛璃服务：`.grill/`、`.handoff/` 里旧的记录还是旧叫法，ADR 和代码注释里还有洛璃服务）。
 
 ## 提交
 

@@ -177,7 +177,7 @@ sudo systemctl enable --now luoli-backup.timer
 
 - 钩子只部署 `refactor` 这个分支（改别的就改 `post-receive` 开头的 `branch=`）。
 - `luoli.service` 不许核心服务连链路本地地址（`IPAddressDeny=169.254.0.0/16 fe80::/10`）：云服务器的元数据服务在 `169.254.169.254`，那里有实例的凭据，浏览器渲染的沙箱被攻破时不能让它连过去；挡住的样子是连不上（超时），不是连接被拒。装之前看一眼 `/etc/resolv.conf`：`nameserver` 是 `169.254.` 开头的（有的云的 DNS 就在那里），这一行会把 DNS 也挡掉，先改用 systemd-resolved（`resolv.conf` 指向 `127.0.0.53`）。别的内网网段不挡；要挡就加在这一行后面（如 `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16`），模型的接口、代理在内网里时别挡它们，`127.0.0.0/8` 不能挡（Caddy 从本机连进来）。元数据不在 `169.254.169.254` 的云要另加：阿里云 `100.100.100.200/32`，AWS 的 IPv6 元数据 `fd00:ec2::254/128`。
-- 备份的时刻写明了时区：`luoli-backup.timer` 里是 `OnCalendar=*-*-* 04:30 Asia/Singapore`，不跟服务器系统的时区（多半是 UTC）。人换了地方，改这一行的时区，再 `sudo systemctl daemon-reload`。
+- 备份的时刻写明了时区：`luoli-backup.timer` 里是 `OnCalendar=*-*-* 04:30 Asia/Singapore`，不跟服务器系统的时区（多半是 UTC）。照自己所在的时区改这一行，改了以后 `sudo systemctl daemon-reload`。
 - `luoli` 这个命令是在服务器上以 luoli 的身份跑 `passwd`、`cli`、`requests` 用的（见第 7 步）。
 
 先别推送：第 4、5 步把数据和 `.env` 放好再推，推送时钩子会直接启动核心服务。
@@ -187,7 +187,7 @@ sudo systemctl enable --now luoli-backup.timer
 1. 停掉这台电脑上的核心服务（在它的终端里按 Ctrl+C，等它打出「正在退出……」后自己退出）。停干净以后库的 `-wal` 都并回主文件了。
 2. 打包数据目录（默认是仓库里的 `data/`，`LUOLI_DB` 改过就是它所在的目录），连同两类数据目录外面的文件：
    - 人设文件：`.env` 里 `LUOLI_PROMPT` 指向的；
-   - 插件凭据的文件：`.env` 里以 `_FILE` 结尾的那几项指向的，如和风天气的私钥（`QWEATHER_PRIVATE_KEY_FILE`）。漏了的话服务器上这个插件没有凭据，起来时只说「未安装」，看不出是搬家漏的。
+   - 插件凭据的文件：`.env` 里以 `_FILE` 结尾的那几项指向的，如和风天气的私钥（`QWEATHER_PRIVATE_KEY_FILE`）。漏了的话服务器上这个服务装不上，起来时只说那个文件读不了（`ENOENT`），看不出是搬家漏的。
 
    数据目录里要带上的：`luoli.db`、`web.db`、`feeds.db`、`requests.db`、`search.db`、`settings.json`、`prompts/`、`plugins/`、`files/`；有 `*.db-wal` 的也一起带上。`cli-token` 不用（服务每次启动重写）。包里是全部对话，`.env` 里是 API key 和 Bot token：在 `umask 077` 下打包、拷贝（只有自己能读），放在两边自己的家目录里，不放谁都能读的 `/tmp`，用完删掉。
 
@@ -221,7 +221,7 @@ sudo systemctl enable --now luoli-backup.timer
    - `LUOLI_PUBLIC_URL=https://luoli.example.com`（第 5 步）；
    - 删掉指向这台电脑路径的 `LUOLI_DB`、`LUOLI_FILES_DIR` 之类（不设就是 `data/` 下面）；
    - `LUOLI_WEB_PORT` 不设（Caddy 转到 7310）；`LUOLI_WEB` 不能是 `off`。
-5. **时区**：服务器的系统时区多半是 UTC，核心服务按设置里的时区算任务、今日概况和发给她的时间。第一次启动前看一眼 `settings.json` 里有没有 `LUOLI_TIMEZONE`（`sudo grep TIMEZONE /srv/luoli/data/settings.json`）；没有就在 `.env` 里加一行 `LUOLI_TIMEZONE=Asia/Singapore`（启动以后也能在面板「通用」「时区」里改）。
+5. **时区**：服务器的系统时区多半是 UTC，核心服务按设置里的时区算任务、今日概况和发给她的时间。第一次启动前看一眼 `settings.json` 里有没有 `LUOLI_TIMEZONE`（`sudo grep TIMEZONE /srv/luoli/data/settings.json`）；没有就在 `.env` 里加一行自己所在的时区，如 `LUOLI_TIMEZONE=Asia/Singapore`（启动以后也能在面板「通用」「时区」里改）。
 6. 这台电脑上的 `.env` 里删掉 `LUOLI_TELEGRAM_TOKEN`（见第 6 步）。
 
 ## 5. 域名、Caddy、启动、设密码
@@ -254,7 +254,7 @@ sudo systemctl enable --now luoli-backup.timer
 
 ## 6. 同一个 bot token 只能一处收消息
 
-Telegram 同一个 bot 只许一个地方取消息，两处同时连着时会互相顶掉。服务器上跑着以后，这台电脑上开发时不连 bot：`.env` 里不设 `LUOLI_TELEGRAM_TOKEN`（日志里会说「没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram」），只用面板和 CLI 测。
+Telegram 同一个 bot 只许一个地方取消息，两处同时连着时会互相顶掉。服务器上跑着以后，这台电脑上开发时不连 bot：`.env` 里不设 `LUOLI_TELEGRAM_TOKEN`（启动时会打出「没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram」），只用面板和 CLI 测。
 
 ## 7. 日常
 
@@ -286,12 +286,12 @@ sudo -u deploy mv -T /srv/luoli/releases/current.new /srv/luoli/releases/current
 sudo systemctl restart luoli
 ```
 
-新版本已经给库升了级时，旧版本起不来（日志里说库的版本比程序新），这时还要把库恢复成更新前那一份备份（`backups/` 里最新的那个，钩子在换版本之前备份的），见下面「从备份恢复」。
+新版本已经给库升了级时，旧版本起不来（日志里说库的版本比程序新），这时还要把库恢复成更新前那一份备份（`backups/` 里最新的那个，钩子在换版本之前备份的），见下面「从备份恢复」。`requests.db` 不在备份里：说版本比程序新的是它时（「请求记录的数据库版本比程序新」），停掉核心服务，把它连同旁边的 `-wal`、`-shm` 挪开再启动，核心服务新建一份，以前的请求记录留在挪开的文件里。
 
 ### 备份
 
-- 每天新加坡时间 4:30 到 5:00 之间一次（换了地方见第 3 步「装上样例文件」），每次更新前也一次，放在 `/srv/luoli/backups/<UTC 时间>/`，留 7 天。备份 `luoli.db`、`web.db`、`feeds.db`、`settings.json`、`prompts/`（面板里改过的提示词）、`plugins/`（数据目录的插件）和人设文件（`LUOLI_PROMPT` 指向的，备份里用它原来的文件名）；`requests.db`（最大，只是记录）、`search.db`（能从 `luoli.db` 重建）、`files/`（图片、文件）、`.env` 不备份。还没有的（比如没改过提示词就没有 `prompts/`）跳过。
-- 手动备份一次：`sudo systemctl start luoli-backup.service`（不要以 root 直接运行备份脚本：会在数据目录里留下 root 的文件，核心服务打不开库）。
+- 每天 4:30 到 5:00 之间一次（按 `luoli-backup.timer` 里写的时区，见第 3 步「装上样例文件」），每次更新前也一次，放在 `/srv/luoli/backups/<UTC 时间>/`，留 7 天。备份 `luoli.db`、`web.db`、`feeds.db`、`settings.json`、`prompts/`（面板里改过的提示词）、`plugins/`（数据目录的插件）和人设文件（`LUOLI_PROMPT` 指向的，备份里用它原来的文件名）；`requests.db`（最大，只是记录）、`search.db`（能从 `luoli.db` 重建）、`files/`（图片、文件）、`.env` 不备份。还没有的（比如没改过提示词就没有 `prompts/`）跳过。
+- 手动备份一次：`sudo systemctl start luoli-backup.service`（备份脚本以 root 运行时报错退出：那样会在数据目录里留下 root 的文件，核心服务打不开库）。
 - 看上次、下次什么时候：`systemctl list-timers luoli-backup.timer`；结果：`sudo journalctl -u luoli-backup -n 20`。
 - 备份就在同一台服务器上：服务器整个坏了，备份也一起没了（拷到别处不做）。
 
