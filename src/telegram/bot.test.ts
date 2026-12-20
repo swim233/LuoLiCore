@@ -492,6 +492,52 @@ describe('Telegram 前端的会话逻辑', () => {
     expect([...opened].sort()).toEqual([ids.get('-1009'), ids.get('11')].sort());
   });
 
+  it('启动补做时一个群的会话打开失败：记一行（带会话 id），别的群照常打开；这个群之后来消息照常记录、回复', async () => {
+    const storage = createMemoryStorage();
+    const failing = await storage.createConversation({
+      platform: 'telegram',
+      platformConversationId: String(group.id),
+    });
+    const other = await storage.createConversation({
+      platform: 'telegram',
+      platformConversationId: '-1009',
+    });
+    // 第一次打开这个群的会话时读库出错
+    const openConversation = storage.openConversation.bind(storage);
+    let broken = true;
+    storage.openConversation = async (id) => {
+      if (id === failing && broken) {
+        broken = false;
+        throw new Error('数据库出错');
+      }
+      return openConversation(id);
+    };
+    const { bot, opened, entries, sent } = setup({
+      model: replying('在'),
+      storage,
+      chats: [group, { id: -1009, type: 'supergroup', title: '另一个群' }],
+    });
+
+    expect(await bot.openKnown()).toBe(1);
+    expect(opened).toContain(other);
+    expect(entries.filter((e) => e.msg === 'telegram.catch_up_failed')).toEqual([
+      {
+        level: 'error',
+        msg: 'telegram.catch_up_failed',
+        fields: expect.objectContaining({
+          conversationId: failing,
+          error: expect.objectContaining({ message: '数据库出错' }),
+        }),
+      },
+    ]);
+
+    await bot.handle(message({ text: 'nori 在吗' }));
+    await bot.idle();
+
+    expect(sent.map((s) => s.text)).toEqual(['在']);
+    expect((await historyOf(storage)).map((m) => m.text)).toEqual(['nori 在吗', '在']);
+  });
+
   describe('退出与启动补做撞在一起', () => {
     /** 库里有一个白名单内的旧会话：打开时会补做摘要，摘要请求挂起直到被中止 */
     async function oldConversation() {

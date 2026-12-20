@@ -451,11 +451,20 @@ export function createTelegramBot({
     return all.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   }
 
+  /** 把正在打开的会话放进按 chat id 的表。打开失败时不留下坏的条目，下一条消息再试 */
+  function remember(chatId: string, opening: Promise<Session>): Promise<Session> {
+    opening.catch(() => sessions.delete(chatId));
+    sessions.set(chatId, opening);
+    return opening;
+  }
+
   function sessionFor(raw: TelegramRaw): Promise<Session> {
     const chatId = String(raw.chat.id);
-    let session = sessions.get(chatId);
-    if (!session) {
-      session = (async () => {
+    const session = sessions.get(chatId);
+    if (session) return session;
+    return remember(
+      chatId,
+      (async () => {
         const found = await storage.findConversation('telegram', chatId);
         if (found) {
           const conversation = await open(found.id, { checkIdleOnCreate: false });
@@ -468,12 +477,8 @@ export function createTelegramBot({
           title,
         });
         return newSession(id, chatId, await open(id, { checkIdleOnCreate: false }), title);
-      })();
-      // 打开失败时不留下坏的条目，下一条消息再试
-      session.catch(() => sessions.delete(chatId));
-      sessions.set(chatId, session);
-    }
-    return session;
+      })(),
+    );
   }
 
   /** 头像：报告这条消息见到的群、人（见 avatarReports）。出错只记日志，不影响记录和回复 */
@@ -1347,17 +1352,16 @@ export function createTelegramBot({
     chatId: string,
     title: string | undefined,
   ): Promise<Session | undefined> {
-    let session = sessions.get(chatId);
-    if (!session) {
-      if (closing) return undefined;
-      // 到点按现在的时间：创建时补做漏掉的空闲切段（会话管理里多半已经打开，这时不起作用）
-      session = open(conversationId, { checkIdleOnCreate: true }).then((conversation) =>
+    const session = sessions.get(chatId);
+    if (session) return session;
+    if (closing) return undefined;
+    // 到点按现在的时间：创建时补做漏掉的空闲切段（会话管理里多半已经打开，这时不起作用）
+    return remember(
+      chatId,
+      open(conversationId, { checkIdleOnCreate: true }).then((conversation) =>
         newSession(conversationId, chatId, conversation, title),
-      );
-      session.catch(() => sessions.delete(chatId));
-      sessions.set(chatId, session);
-    }
-    return session;
+      ),
+    );
   }
 
   /**
@@ -1720,29 +1724,43 @@ export function createTelegramBot({
 
     /**
      * 打开白名单内还没打开的已知会话，核心按现在的时间补做漏掉的空闲切段。
-     * 在离线积压（含相册）处理完之后调用：积压里的会话已经打开，按消息之间的间隔判断
+     * 在离线积压（含相册）处理完之后调用：积压里的会话已经打开，按消息之间的间隔判断。
+     * 返回打开成功的个数；一个会话打开失败只记一行，不影响别的，这个群下一条消息再试
      */
     async openKnown(): Promise<number> {
       if (closing) return 0;
       const known = await storage.listConversations('telegram');
       // 读列表期间开始关闭了
       if (closing) return 0;
-      let opened = 0;
+      const opening: Array<Promise<boolean>> = [];
       // 照这时的白名单
       const { chats, users } = current();
       for (const { id, platformConversationId, title } of known) {
         if (!platformConversationId || sessions.has(platformConversationId)) continue;
         // 已移出白名单的聊天收不到消息，不必为它补做摘要
         if (!chats.has(platformConversationId) && !users.has(platformConversationId)) continue;
-        opened++;
-        sessions.set(
+        const session = remember(
           platformConversationId,
           open(id, { checkIdleOnCreate: true }).then((conversation) =>
             newSession(id, platformConversationId, conversation, title),
           ),
         );
+        opening.push(
+          session.then(
+            () => true,
+            (error: unknown) => {
+              logger.error(
+                { conversationId: id, chatId: platformConversationId, error: describe(error) },
+                'telegram.catch_up_failed',
+              );
+              return false;
+            },
+          ),
+        );
       }
-      await Promise.all(sessions.values());
+      const opened = (await Promise.all(opening)).filter(Boolean).length;
+      // 积压里的消息正在打开的会话也等它们打开好（失败的由处理那条消息的地方记）
+      await openedSessions();
       return opened;
     },
 
