@@ -29,6 +29,9 @@ function docFile(text: string): string {
   return file;
 }
 
+/** 文字里出现的数，每个整个取出来 */
+const numbersIn = (text: string) => text.match(/\d+/g) ?? [];
+
 describe('元文档', () => {
   it('仓库里的那份：启动时的检查通过；四个占位由程序填好，每个字段、每个比法、约定的标记都在里面', async () => {
     const doc = createMonitorDoc();
@@ -84,12 +87,11 @@ describe('元文档', () => {
       expect(lines[index]![3]).not.toBe(lines[index - 1]![3]);
     }
     expect(lines.some((line) => line[1] === 'gt、gte、lt、lte')).toBe(true);
-    expect(opsText()).toContain(`${monitorLimits.maxInValues}`);
+    expect(numbersIn(opsText())).toContain(`${monitorLimits.maxInValues}`);
   });
 
   it('上限：数取自 monitorLimits', () => {
-    const text = limitsText();
-    for (const value of [
+    const values = [
       monitorLimits.maxDepth,
       monitorLimits.maxComparisons,
       monitorLimits.maxValueChars,
@@ -98,8 +100,14 @@ describe('元文档', () => {
       monitorLimits.maxShownChars,
       monitorLimits.maxEventItems,
       monitorLimits.maxEventChars,
-    ]) {
-      expect(text).toContain(`${value}`);
+    ].map(String);
+    // 按整个数比（「20」不算在「200」里）；几项的值相同时（两个 200）要出现那么多次
+    const numbers = numbersIn(limitsText());
+    for (const value of new Set(values)) {
+      const wanted = values.filter((other) => other === value).length;
+      expect(numbers.filter((number) => number === value).length, value).toBeGreaterThanOrEqual(
+        wanted,
+      );
     }
   });
 

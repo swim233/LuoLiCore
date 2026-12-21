@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { HistoryRow } from './rows.js';
 
-// 语义检索按一小段对话算向量（docs/behavior/history.md「切小段」）：一段（会话的段）里进了检索表的消息，按先后连成几串，
+// 语义检索按一小段对话算向量（docs/behavior/history.md「切片段」）：一段（会话的段）里进了检索表的消息，按先后连成几串，
 // 每串开窗切成几块；她的回复单独成块。块的文字随时能从检索表算出来，search.db 里只存块的位置和文字的指纹
 
-/** 切小段的几个数（第 6 步用合成语料调） */
-export const chunking = {
+/** 切片段的几个数 */
+const chunking = {
   /** 相邻两条隔超过这么久（毫秒）就断开成两串 */
   gapMs: 10 * 60_000,
   /** 一窗几条 */

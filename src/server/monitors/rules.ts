@@ -56,6 +56,13 @@ export function endsWithMarker(text: string): boolean {
   return text.endsWith(discardMarker, end);
 }
 
+/** 连续执行失败满这么多小时，在会话里说一次：引擎照它判断，事件正文里写这个数 */
+export const failureReportHours = 6;
+
+/** 处理方式：reply 触发回复，record 只记录，decide 触发回复、由洛璃判断说不说（不说时回约定的标记） */
+export const monitorModes = ['reply', 'record', 'decide'] as const;
+export type MonitorMode = (typeof monitorModes)[number];
+
 /** 触发规则（ADR-0015）：new 出现新条目时触发；match 条件成立时触发。描述里没写时是 new */
 export const monitorTriggers = ['new', 'match'] as const;
 export type MonitorTrigger = (typeof monitorTriggers)[number];

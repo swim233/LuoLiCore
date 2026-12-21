@@ -1,50 +1,31 @@
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  silentLogger,
-  type Message,
-  type ToolContext,
-  type ToolDefinition,
-  type Trigger,
-} from '../../core/index.js';
-import { createRequester } from '../../net/index.js';
-import { closeAll, onClose, onlyLoopback, serve, type Handler } from '../../net/test-server.js';
-import { openFeedsDb } from '../feeds-db.js';
-import { plainCredentials } from '../credentials.js';
-import { installServices } from '../services/install.js';
-import { createServiceLayer } from '../services/layer.js';
-import { fakeService } from '../services/test-services.js';
+import { describe, expect, it } from 'vitest';
+import type { Handler } from '../../net/test-server.js';
 import { decideRound } from '../sessions.js';
-import { createTaskTools } from '../tasks/tools.js';
-import { fakeClock, testService } from '../test-kit.js';
 import type { LiveEvent } from '../types.js';
 import { createMonitorDoc } from './docs.js';
 import { discardMarker, endsWithMarker, monitorFields } from './rules.js';
+import {
+  answer,
+  cleanupAfterEach,
+  minute,
+  monitorService,
+  servingWith,
+  sleep,
+  start,
+  textOf,
+  trigger,
+  useShanghaiTime,
+  waitUntil,
+  type StreamPart,
+} from './test-monitors.js';
 
 // 处理方式「自行决定」（decide，ADR-0014）：监听任务查到了新的，照常跑一次回复，由洛璃判断说不说；
 // 不说时只回约定的标记，这次回复不写入。时间按上海（UTC+8）；外部服务是本地 HTTP 服务，经真的服务层；
 // feeds.db 在内存里；定时器用假时钟；回复走网页会话（由服务读完）
 
-let originalTz: string | undefined;
-beforeAll(() => {
-  originalTz = process.env.TZ;
-  process.env.TZ = 'Asia/Shanghai';
-});
-afterAll(() => {
-  if (originalTz === undefined) delete process.env.TZ;
-  else process.env.TZ = originalTz;
-});
-
-const start = '2026-11-09T13:30:00.000Z';
-const minute = 60_000;
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
+useShanghaiTime();
+const cleanups = cleanupAfterEach();
 
 /**
  * 每次请求依次回一句话（用完了重复最后一句）；写成 { gate, text } 的那一次，第一段之后等 gate 开了
@@ -54,15 +35,9 @@ function answering(...answers: Array<string | { gate: Promise<void>; text: strin
   let index = 0;
   return new MockLanguageModelV4({
     doStream: async () => {
-      const answer = answers[Math.min(index++, answers.length - 1)]!;
-      const { gate, text } =
-        typeof answer === 'string' ? { gate: undefined, text: answer } : answer;
-      const parts = [
-        { type: 'text-start', id: 't' },
-        { type: 'text-delta', id: 't', delta: text },
-        { type: 'text-end', id: 't' },
-        { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-      ] as StreamPart[];
+      const reply = answers[Math.min(index++, answers.length - 1)]!;
+      const { gate, text } = typeof reply === 'string' ? { gate: undefined, text: reply } : reply;
+      const parts = answer(text);
       let next = 0;
       return {
         stream: new ReadableStream<StreamPart>({
@@ -76,19 +51,6 @@ function answering(...answers: Array<string | { gate: Promise<void>; text: strin
     },
   });
 }
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean, what = '条件', timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`等待${what}超时`);
-    await sleep(5);
-  }
-}
-
-const textOf = (message: Message) =>
-  message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
 
 /** 一条：编号、标题、级别 */
 const item = (id: string, level = 'red') => ({ id, title: `标题 ${id}`, level });
@@ -105,15 +67,6 @@ const description = {
   mode: 'decide',
 };
 
-const alice = { id: 'u-alice', name: 'Alice' };
-const trigger: Trigger = { author: alice, messageId: 'm-src' };
-
-const cleanups: Array<() => Promise<unknown> | unknown> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  await closeAll();
-});
-
 async function setup(model: MockLanguageModelV4) {
   const lists: Record<string, unknown[]> = { sh: [] };
   const handler: Handler = (request, response) => {
@@ -121,83 +74,20 @@ async function setup(model: MockLanguageModelV4) {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ list: lists[q] ?? [] }));
   };
-  const server = await serve(handler);
-  const installed = installServices(
-    [fakeService({ baseUrl: server.origin })],
-    plainCredentials({}),
-    {
-      logger: silentLogger,
-      report: () => {},
-    },
-  );
-  if (!installed.ok) throw new Error(installed.error);
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester({ isBlocked: onlyLoopback });
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
-  const layer = createServiceLayer({
-    services: installed.services,
-    feeds,
-    requester,
-    logger: silentLogger,
-  });
-  const clock = fakeClock(start);
-  const service = await testService({
-    model,
-    taskTools: true,
-    clock,
-    now: () => clock.now(),
-    monitors: { layer, feeds },
-  });
-  const tasks = service.tasks!;
-  cleanups.push(() => service.sessions!.close(0, 300));
-  cleanups.push(() => tasks.stop());
-  const tools = Object.fromEntries(
-    createTaskTools(() => tasks, { monitors: { services: layer.services } }).map((tool) => [
-      tool.name,
-      tool,
-    ]),
-  ) as Record<string, ToolDefinition>;
-  async function run(name: string, input: unknown, conversationId: string): Promise<string> {
-    const tool = tools[name]!;
-    const ctx: ToolContext = {
-      conversation: { id: conversationId },
-      replyId: 'r1',
-      triggers: [trigger],
-      abortSignal: new AbortController().signal,
-      logger: silentLogger,
-      env: {},
-    };
-    return (await tool.execute(tool.input.parse(input), ctx)) as string;
-  }
-  const broadcast = vi.spyOn(service.events, 'broadcast');
-  const lives = () =>
-    broadcast.mock.calls.flatMap(([name, data]) => (name === 'live' ? [data as LiveEvent] : []));
-  const ends = () => lives().filter((event) => event.type === 'end');
+  const { layer, feeds } = await servingWith(handler);
+  const service = await monitorService({ model, layer, feeds, cleanups });
+  const ends = () => service.lives().filter((event) => event.type === 'end');
   /** 在会话里建一个监听任务（默认的描述，可以换掉几项） */
   const watch = (
     conversationId: string,
     fields: Record<string, unknown> = {},
     action = '有新的就说一声',
   ) =>
-    run(
+    service.run(
       'create_task',
       { action, kind: 'monitor', monitor: { ...description, ...fields } },
       conversationId,
     );
-  async function messages(conversationId: string): Promise<Message[]> {
-    return (await service.storage.openConversation(conversationId)).list();
-  }
-  /** 会话里各条的种类：事件写类型，其余写角色 */
-  const kinds = async (conversationId: string) =>
-    (await messages(conversationId)).map((m) => m.metadata?.event?.type ?? m.role);
-  /** 往前走 ms，等定时器、查的请求、处理都做完 */
-  async function advance(ms: number): Promise<void> {
-    clock.advance(ms);
-    await tasks.settled();
-  }
   /** 等第 count 次回复结束（网页会话的回复由服务读完） */
   async function settledReply(conversationId: string, count: number) {
     await waitUntil(
@@ -207,21 +97,7 @@ async function setup(model: MockLanguageModelV4) {
     await service.relay.settled();
   }
   const replies = async () => (await service.storage.callSummary(start)).replies;
-  return {
-    ...service,
-    model,
-    tasks,
-    lists,
-    run,
-    watch,
-    messages,
-    kinds,
-    advance,
-    settledReply,
-    lives,
-    ends,
-    replies,
-  };
+  return { ...service, lists, watch, settledReply, ends, replies };
 }
 
 describe('「自行决定」的描述与说法', () => {
@@ -245,13 +121,7 @@ describe('「自行决定」的描述与说法', () => {
   it('监听任务填了 mode（定时任务的处理方式）：建、改都以错误结束，不建、不改', async () => {
     const s = await setup(answering('好的'));
     const id = await s.observed.createConversation({ platform: 'web' });
-    const refused = async (name: string, input: unknown) =>
-      s.run(name, input, id).then(
-        () => {
-          throw new Error('应当以错误结束');
-        },
-        (error: unknown) => (error as Error).message,
-      );
+    const refused = (name: string, input: unknown) => s.refused(name, input, id);
     const message = 'mode 仅用于定时任务；监听任务的处理方式写在 monitor 里。';
 
     for (const mode of ['decide', 'reply']) {
@@ -460,7 +330,7 @@ describe('哪些回复算「自行决定」的回复', () => {
     expect(decideRound([decide], [])).toBe(true);
     expect(decideRound([decide, decide], undefined)).toBe(true);
     expect(decideRound([decide, {}], [])).toBe(false);
-    expect(decideRound([decide], [trigger])).toBe(false);
+    expect(decideRound([decide], [trigger()])).toBe(false);
     expect(decideRound([], [])).toBe(false);
     expect(decideRound(undefined, [])).toBe(false);
   });

@@ -17,7 +17,7 @@ function clockOf(at: Date, timeZone?: string): string {
   }).format(at);
 }
 
-/** 一条通知的正文，逐行（原文在 .grill/phase-9/final.md「登录通知」）。Telegram 的消息本来带时间，不另写 */
+/** 一条通知的正文，逐行（用户审过的字，见 docs/behavior/server.md「登录通知」）。Telegram 的消息本来带时间，不另写 */
 export function loginNotifyText(event: AuthEvent, timeZone?: string): string {
   const from = (ip: string, userAgent: string) => [`IP：${ip}`, `设备：${deviceName(userAgent)}`];
   const lines = (() => {

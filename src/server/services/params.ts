@@ -7,8 +7,8 @@ import { ServiceError } from './errors.js';
 /** 一个参数的值最多多少个字符 */
 export const maxParamChars = 2000;
 
-// 参数名（路径参数、查询参数）：字母开头，字母、数字、下划线
-const paramRule = /^[A-Za-z][A-Za-z0-9_]*$/;
+/** 参数名（路径参数、查询参数）：字母开头，字母、数字、下划线 */
+export const paramRule = /^[A-Za-z][A-Za-z0-9_]*$/;
 // 路径里不是参数的一段：URL 路径里不用转义的字符（不含 %），不能是 . 或 ..
 const literalSegment = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
 const pathParam = /^\{([^{}]*)\}$/;

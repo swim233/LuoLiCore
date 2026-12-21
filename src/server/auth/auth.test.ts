@@ -11,20 +11,23 @@ import { tokenHashOf } from './cli-token.js';
 import { hashPassword } from './password.js';
 import { savePassword } from './passwd.js';
 import { createAuth, loginCookie, type AuthEvent } from './service.js';
+import {
+  cheap,
+  fakeClock,
+  fromPeer,
+  json,
+  password,
+  readEvents,
+  setCookieOf,
+} from './test-auth.js';
 
 // 核心服务的登录（ADR-0034）：经 Hono 的 app.request()，不起端口。密码的哈希用调小的参数（验得快）；
 // 时间用假时钟
 
-const password = 'correct horse battery staple';
-const json = { 'content-type': 'application/json' };
 const publicUrl = parsePublicUrl('https://luoli.example.com')!;
-/** 调小的 scrypt 参数：测试里设的密码照这个存（存的那一串带参数，验的时候照它算） */
-const cheap = { N: 1024, r: 8, p: 1 };
 
 const cleanups: Array<() => unknown> = [];
-const readers: Array<ReadableStreamDefaultReader<Uint8Array>> = [];
 afterEach(async () => {
-  for (const reader of readers.splice(0)) await reader.cancel().catch(() => {});
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -36,17 +39,6 @@ function tempDir(): string {
 
 async function setPassword(state: WebState, value = password): Promise<void> {
   state.auth.setPassword(await hashPassword(value, cheap), new Date());
-}
-
-/** 假时钟：登录的「现在」 */
-function fakeClock(start = '2026-12-18T08:00:00.000Z') {
-  const clock = { now: Date.parse(start) };
-  return {
-    now: () => new Date(clock.now),
-    advance: (ms: number) => {
-      clock.now += ms;
-    },
-  };
 }
 
 type Options = NonNullable<Parameters<typeof testService>[0]>;
@@ -68,7 +60,7 @@ async function setup(options: Options = {}, { withPassword = true } = {}) {
         headers: { ...json, ...headers },
         body: JSON.stringify({ password: value }),
       },
-      peer ? { incoming: { socket: { remoteAddress: peer } } } : undefined,
+      fromPeer(peer),
     );
   /** 登录一次，返回之后带上的 Cookie 头 */
   const loggedIn = async (headers: Record<string, string> = {}) => {
@@ -81,15 +73,6 @@ async function setup(options: Options = {}, { withPassword = true } = {}) {
   const withCookie = (cookie: string, path: string, init: RequestInit = {}) =>
     service.bare(path, { ...init, headers: { cookie, ...init.headers } });
   return { service, events, login, loggedIn, withCookie };
-}
-
-/** 响应里的 Set-Cookie（只看第一个）：名字、值、属性 */
-function setCookieOf(response: Response) {
-  const [line] = response.headers.getSetCookie();
-  if (!line) return undefined;
-  const [pair = '', ...attributes] = line.split(/;\s*/);
-  const eq = pair.indexOf('=');
-  return { name: pair.slice(0, eq), value: pair.slice(eq + 1), attributes };
 }
 
 const loginRow = (state: WebState, cookie: string) =>
@@ -157,7 +140,7 @@ describe('来源 IP', () => {
     await service.bare(
       '/api/auth',
       { headers: forwarded === undefined ? {} : { 'x-forwarded-for': forwarded } },
-      peer === undefined ? undefined : { incoming: { socket: { remoteAddress: peer } } },
+      fromPeer(peer),
     );
     return service.entries.find((entry) => entry.msg === 'web.request')?.fields.ip;
   }
@@ -791,56 +774,10 @@ describe('日志', () => {
 
 describe('实时事件', () => {
   /** 连上 SSE，读到 hello */
-  async function connect(
+  const connect = async (
     service: Awaited<ReturnType<typeof setup>>['service'],
     headers: Record<string, string>,
-  ) {
-    const response = await service.bare('/api/events', { headers });
-    expect(response.status).toBe(200);
-    const reader = response.body!.getReader();
-    readers.push(reader);
-    const decoder = new TextDecoder();
-    let text = '';
-    let ended = false;
-    // 超时时还没读到的那一次读留着，下次接着等它（不然它读到的数据就丢了）
-    let pending: ReturnType<typeof reader.read> | undefined;
-    /** 读到满足条件或者流结束为止；返回流结束了没有 */
-    const readUntil = async (done: (text: string) => boolean, timeoutMs = 2000) => {
-      const deadline = Date.now() + timeoutMs;
-      while (!ended && !done(text)) {
-        let timer: NodeJS.Timeout | undefined;
-        pending ??= reader.read();
-        const result = await Promise.race([
-          pending,
-          new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()));
-          }),
-        ]);
-        clearTimeout(timer);
-        if (!result) throw new Error(`等待 SSE 超时，已收到：${text}`);
-        pending = undefined;
-        if (result.done) ended = true;
-        else text += decoder.decode(result.value, { stream: true });
-      }
-      return ended;
-    };
-    await readUntil((t) => t.includes('event: hello'));
-    return {
-      /** 流结束了（等到超时还没结束就是 false） */
-      ended: async (timeoutMs = 2000) => {
-        try {
-          return await readUntil(() => false, timeoutMs);
-        } catch {
-          return false;
-        }
-      },
-      /** 收得到之后推的事件 */
-      receives: async (marker: string) => {
-        await readUntil((t) => t.includes(marker));
-        return text.includes(marker);
-      },
-    };
-  }
+  ) => readEvents(await service.bare('/api/events', { headers }), cleanups);
 
   const broadcast = (service: Awaited<ReturnType<typeof setup>>['service'], name: string) =>
     service.events.broadcast('status', {
@@ -912,7 +849,7 @@ describe('实时事件', () => {
     expect(response.headers.get('content-type')).toContain('text/event-stream');
     expect(setCookieOf(response)?.attributes).toContain('Max-Age=2592000');
     const reader = response.body!.getReader();
-    readers.push(reader);
+    cleanups.push(() => reader.cancel().catch(() => {}));
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toContain('event: hello');
   });

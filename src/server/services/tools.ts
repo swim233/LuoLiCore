@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js';
-import type { MonitorDoc } from '../monitors/docs.js';
-import { ServiceError, type ServiceInfo, type ServiceLayer } from './layer.js';
+import { monitorDocName, type MonitorDoc } from '../monitors/docs.js';
+import { minIntervalMinutes, ServiceError, type ServiceInfo, type ServiceLayer } from './layer.js';
 
 // 服务的两个工具（ADR-0014）：读文档、调服务。由洛璃服务提供，至少装上一个服务时才有，接在插件的工具
 // 后面、任务工具前面一起装配；所有会话都能用。服务的清单只写在工具说明里，不放进 system
@@ -25,9 +25,6 @@ export function createServiceTools(
 ): ToolDefinition[] {
   return [readDocsTool(layer, monitorDoc), callServiceTool(layer)];
 }
-
-/** read_docs 里元文档的名字（不能有服务叫这个名字，见 monitors/docs.ts） */
-const monitorDocName = 'monitor';
 
 /** 说明里列出的服务：名字、名称、简介 */
 function serviceList(services: readonly ServiceInfo[]): string {
@@ -160,7 +157,7 @@ function callServiceTool(layer: ToolLayer): ToolDefinition {
  * （ADR-0023；没有设置时是声明里的）
  */
 function limitsLine({ name, minIntervalSeconds, maxRequestsPerDay }: ServiceInfo): string {
-  const minutes = Math.max(1, Math.ceil(minIntervalSeconds / 60));
+  const minutes = minIntervalMinutes(minIntervalSeconds);
   return `监听服务 ${name} 时，监听间隔最短 ${minutes} 分钟（interval_minutes 不得小于 ${minutes}）；此服务每天最多 ${maxRequestsPerDay} 次请求，call_service 的调用和监听任务的请求合并计算。`;
 }
 

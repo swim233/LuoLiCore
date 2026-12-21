@@ -35,10 +35,10 @@ export type MemoriesApi = {
 };
 
 /** 记忆接口的请求体最多多少字节 */
-export const maxMemoryBody = 16 * 1024;
+const maxMemoryBody = 16 * 1024;
 
 /**
- * 不成的原因换成接口的返回：状态码、代号、一句话（给用户看的字，第 7 步连同面板的字一起审），另带用得上的数。
+ * 不成的原因换成接口的返回：状态码、代号、一句话（给用户看的字），另带用得上的数。
  * 数字取自 rules.ts。action 是哪个操作：ref-taken 的那句话撤销时写「无法撤销」，恢复留底时写「无法恢复」
  */
 function problemResponse(

@@ -22,39 +22,41 @@ export const mergeToolName = 'merge_memories';
  */
 export const backupDays = 30;
 
+/** 现在减 backupDays 天（毫秒）：留底满没满 backupDays 天、该不该清，都和它比 */
+export const backupCutoff = (now: Date) => now.getTime() - backupDays * 86_400_000;
+
 /**
  * 面板删除、清空以后的撤销：凭据多少秒以后作废、内存里最多同时留几个（再多时去掉最早的）
  */
 export const memoryUndo = { seconds: 60, maxTokens: 100 } as const;
 
-/** 记忆是哪一种身份改的：插件（`plugin:插件名`）都算 plugin */
-export type MemoryActorKind = 'assistant' | 'panel' | 'curate' | 'merge' | 'plugin';
+/**
+ * 记忆是哪一种身份改的（下面三张表按它查）：插件（`plugin:插件名`）都算 plugin。合并（merge）不在里面：它不经这三张
+ * 表，留底由存储在合并的那个事务里写，日期由合并自己核对，也不在回复里
+ */
+export type MemoryActorKind = 'assistant' | 'panel' | 'curate' | 'plugin';
 
-export const actorKind = (by: MemoryActor): MemoryActorKind =>
+export const actorKind = (by: Exclude<MemoryActor, 'merge'>): MemoryActorKind =>
   by.startsWith('plugin:') ? 'plugin' : (by as MemoryActorKind);
 
 /**
- * 留底：谁更新、删除时留底。洛璃（回复里的工具、切段时的整理，ADR-0026，合并记忆）的留，面板的不留；新增都不留
+ * 留底：谁更新、删除时留底。洛璃（回复里的工具、切段时的整理，ADR-0026）的留，面板的不留；新增都不留
  */
 export const keepsBackup: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: true,
-  // 合并改的、删的，往事的旧版都留（由存储在合并的那个事务里写）
-  merge: true,
-  // 插件只能新增，新增不留底
+  // 插件只有新增（新增不留底），这一行用不上
   plugin: false,
 };
 
 /**
- * 新增、更新时核对内容里成对的日期和星期：洛璃（回复里的工具、切段时的整理、合并的往事和更新）的查，插件的同记忆
- * 工具也查，面板的不查
+ * 新增、更新时核对内容里成对的日期和星期：洛璃（回复里的工具、切段时的整理）的查，插件的同记忆工具也查，面板的不查
  */
 export const checksDates: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: true,
-  merge: true,
   plugin: true,
 };
 
@@ -66,8 +68,6 @@ export const limitsPerReply: Readonly<Record<MemoryActorKind, boolean>> = {
   assistant: true,
   panel: false,
   curate: false,
-  // 合并不在回复里
-  merge: false,
   // 插件不在回复里
   plugin: false,
 };

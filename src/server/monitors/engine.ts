@@ -6,13 +6,15 @@ import {
   type MatchState,
   type Watcher,
 } from '../feeds-db.js';
-import { isJsonObject, parseJson, stringifyJson, type JsonObject } from '../services/json.js';
+import { stringifyJson, type JsonObject } from '../services/json.js';
 import type { ServiceLayer } from '../services/layer.js';
 import type { Clock, DueTask } from '../tasks/service.js';
 import { isMatchSource, sourceSpec, triggerOf, type MonitorDescription } from './describe.js';
+import { dataOf } from './feed.js';
 import { monitorEventText, monitorFailedText } from './format.js';
 import type { MonitorItem } from './items.js';
 import { advanceMatch, initialMatch } from './match.js';
+import { failureReportHours } from './rules.js';
 import { fetchItems, type FetchResult } from './trial.js';
 import { matches } from './where.js';
 
@@ -41,7 +43,7 @@ import { matches } from './where.js';
 // 请求在外面发，处理结果、建、改、取消、结束、对账都排进任务服务的那一串（host.run），不互相踩
 
 /** 连续查不到这么久，在会话里说一次 */
-export const failureReportMs = 6 * 3_600_000;
+const failureReportMs = failureReportHours * 3_600_000;
 /** 查不到时最长隔多久再试；认证、额度的问题直接等这么久 */
 const longestRetryMs = 3_600_000;
 /** 引擎自己出错、连失败都记不下时，这个来源最少隔多久再查 */
@@ -100,11 +102,9 @@ function expired(task: Task, now: number): boolean {
 /**
  * 一次检查的结果：取到的条目（和 items 的路径是不是不存在、是不是单个对象），或者失败的类别、状态码、说明
  */
-type CheckResult =
+type CheckOutcome =
   | { ok: true; items: MonitorItem[]; itemsMissing: boolean; single: boolean }
   | { ok: false; kind: string; status?: number; text: string };
-
-export type MonitorEngine = ReturnType<typeof createMonitorEngine>;
 
 export function createMonitorEngine({
   feeds,
@@ -392,7 +392,7 @@ export function createMonitorEngine({
     held.delete(source.id);
     const begun = performance.now();
     const job = (async () => {
-      let result: CheckResult;
+      let result: CheckOutcome;
       try {
         result = await request(source);
       } catch (error) {
@@ -447,7 +447,10 @@ export function createMonitorEngine({
     for (const task of watchingTasks(source.id)) notifySafely(task);
   }
 
-  /** 盯着这个来源的任务（读不了时没有） */
+  /**
+   * 盯着这个来源的任务。读不了时没有、不记日志：只少通知面板一次，而且走到这里（recover）之前处理结果那一步已经
+   * 记过 monitor.check_failed
+   */
   function watchingTasks(sourceId: number): Task[] {
     try {
       return watchersOf(sourceId).map(({ task }) => task);
@@ -465,9 +468,34 @@ export function createMonitorEngine({
     }
   }
 
+  /** 这个服务此刻装着 */
+  function installed(service: string): boolean {
+    return layer.services.some(({ name }) => name === service);
+  }
+
+  /**
+   * 上次因为服务未安装查不到（或者是 recheck 里的服务、因为上次失败正在等重试）、此刻服务装着的来源：排好的下次
+   * 检查还没到的，挪到现在马上查（别的失败照旧等）。已经过了时间的不挪：它本来就马上查，而且算晚了（再失败时这一轮
+   * 从这一次重新算）
+   */
+  function pullForward(
+    source: FeedSource | undefined,
+    now: Date,
+    recheck: readonly string[] = [],
+  ): void {
+    if (
+      source?.failure &&
+      (source.failure.kind === 'unavailable' || recheck.includes(source.service)) &&
+      installed(source.service) &&
+      (!source.nextCheckAt || Date.parse(source.nextCheckAt) > now.getTime())
+    ) {
+      feeds.setNextCheck(source.id, now.toISOString());
+    }
+  }
+
   /** 发请求、取条目。服务没装上时不发请求 */
-  async function request(source: FeedSource): Promise<CheckResult> {
-    if (!layer.services.some(({ name }) => name === source.service)) {
+  async function request(source: FeedSource): Promise<CheckOutcome> {
+    if (!installed(source.service)) {
       return { ok: false, kind: 'unavailable', text: `服务 ${source.service} 未安装` };
     }
     const fetched: FetchResult = await fetchItems(layer, source, { signal: controller.signal });
@@ -475,9 +503,11 @@ export function createMonitorEngine({
       const { items, itemsMissing, single } = fetched;
       return { ok: true, items, itemsMissing, single };
     }
+    // 正文不是 JSON、样子和描述对不上：都算 shape
+    if (fetched.step !== 'call') return { ok: false, kind: 'shape', text: fetched.error };
     return {
       ok: false,
-      kind: fetched.step === 'call' ? (fetched.kind ?? 'network') : 'shape',
+      kind: fetched.kind,
       ...(fetched.status === undefined ? {} : { status: fetched.status }),
       text: fetched.error,
     };
@@ -486,7 +516,7 @@ export function createMonitorEngine({
   /** 处理一次检查的结果（在那一串里）；late 的检查失败时，这一轮故障从这一次重新算 */
   async function apply(
     sourceId: number,
-    result: CheckResult,
+    result: CheckOutcome,
     durationMs: number,
     late: boolean,
   ): Promise<void> {
@@ -542,17 +572,6 @@ export function createMonitorEngine({
     for (const { task } of watchersOf(sourceId)) notifySafely(task);
   }
 
-  /** 存着的一条动态的数据；存的时候截掉了、解析不了时没有 */
-  function storedData(data: string, truncated: boolean): JsonObject | undefined {
-    if (truncated) return undefined;
-    try {
-      const value = parseJson(data);
-      return isJsonObject(value) ? value : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   /**
    * 对盯着这个来源的任务：游标之后的新条目按 where 过滤，有符合的到点（同一个会话的合在一起问、
    * 合在一次触发里），推进游标。latest 是这一次查到的数据（没有的从动态里读）。
@@ -575,10 +594,12 @@ export function createMonitorEngine({
         cursorError ??= error;
       }
     };
-    const byConversation = new Map<
-      string,
-      Array<{ task: Task; monitor: MonitorDescription; items: JsonObject[]; last: number }>
-    >();
+    const due: Array<{
+      task: Task;
+      monitor: MonitorDescription;
+      items: JsonObject[];
+      last: number;
+    }> = [];
     for (const { watcher, task } of watching) {
       const monitor = monitorOf(task);
       if (!monitor) continue;
@@ -588,55 +609,26 @@ export function createMonitorEngine({
       const pending = feeds.itemsAfter(sourceId, cursor);
       if (pending.length === 0) continue;
       const last = pending.at(-1)!.id;
-      const items = pending.flatMap(({ key, data, truncated }) => {
-        const value = latest.get(key) ?? storedData(data, truncated);
+      const items = pending.flatMap((stored) => {
+        const value = latest.get(stored.key) ?? dataOf(stored);
         return value && matches(value, monitor.where) ? [value] : [];
       });
       if (items.length === 0) {
         advance(task.id, last);
         continue;
       }
-      const list = byConversation.get(task.conversationId) ?? [];
-      list.push({ task, monitor, items, last });
-      byConversation.set(task.conversationId, list);
+      due.push({ task, monitor, items, last });
     }
 
-    for (const [conversationId, entries] of byConversation) {
-      if (!(await host.accepts(conversationId))) {
-        for (const { task } of entries) await host.cancel(task);
-        continue;
-      }
-      let fromSeq: number | undefined;
-      const replies: DueTask[] = [];
-      for (const { task, monitor, items, last } of entries) {
-        const event = await host.writeEvent(task, {
-          event: { type: 'monitor', taskId: task.id, ref: task.ref },
-          text: monitorEventText(task.action, formatRef(task.ref), items, monitor),
-        });
-        // 没写进去：游标不动，下一次查完再试
-        if (!event) continue;
-        fromSeq ??= event.seq;
+    // 事件没写进去：游标不动，下一次查完再试
+    await deliverDue(due, 'monitor', {
+      textOf: ({ task, monitor, items }) =>
+        monitorEventText(task.action, formatRef(task.ref), items, monitor),
+      onWritten: ({ task, monitor, items, last }) => {
         advance(task.id, last);
-        logger.info({ taskId: task.id, conversationId, items: items.length }, 'monitor.due');
-        try {
-          const updated = await host.update(task, {
-            lastDueAt: now.toISOString(),
-            dueCount: task.dueCount + 1,
-          });
-          if (known.has(task.id)) known.set(task.id, updated);
-        } catch (error) {
-          logger.error(
-            { taskId: task.id, conversationId, error: describeError(error) },
-            'task.update_failed',
-          );
-        }
-        // reply、decide 的交给前端当作一次触发（decide 的带上标志）；record 的只写事件
-        if (monitor.mode !== 'record') {
-          replies.push(dueTask(task, 'monitor', monitor.mode === 'decide'));
-        }
-      }
-      if (replies.length > 0) await host.deliver(conversationId, replies, fromSeq);
-    }
+        return monitorDue(task, monitor, items.length, now);
+      },
+    });
     if (cursorError !== undefined) throw cursorError;
   }
 
@@ -686,16 +678,13 @@ export function createMonitorEngine({
         'monitor.match',
       );
     };
-    const byConversation = new Map<
-      string,
-      Array<{
-        task: Task;
-        monitor: MonitorDescription;
-        matched: JsonObject[];
-        previous: MatchState | undefined;
-        state: MatchState;
-      }>
-    >();
+    const due: Array<{
+      task: Task;
+      monitor: MonitorDescription;
+      matched: JsonObject[];
+      previous: MatchState | undefined;
+      state: MatchState;
+    }> = [];
     for (const { watcher, task } of watching) {
       const monitor = monitorOf(task);
       if (!monitor || triggerOf(monitor) !== 'match') continue;
@@ -711,56 +700,106 @@ export function createMonitorEngine({
         logChange(task, previous, state, false);
         continue;
       }
-      const list = byConversation.get(task.conversationId) ?? [];
-      list.push({ task, monitor, matched, previous, state });
-      byConversation.set(task.conversationId, list);
+      due.push({ task, monitor, matched, previous, state });
     }
 
-    for (const [conversationId, entries] of byConversation) {
+    await deliverDue(due, 'monitor', {
+      textOf: ({ task, monitor, matched }) =>
+        monitorEventText(task.action, formatRef(task.ref), matched, monitor, {
+          total: items.length,
+          single,
+        }),
+      onWritten: ({ task, monitor, matched, previous, state }) => {
+        save(task.id, state);
+        logChange(task, previous, state, true);
+        return monitorDue(task, monitor, matched.length, now);
+      },
+      // 没写进去：留着待命，下一次查通仍成立就再到点
+      onUnwritten: ({ task, previous, state }) => {
+        const pending = { ...state, armed: true };
+        save(task.id, pending);
+        logChange(task, previous, pending, false);
+      },
+    });
+    if (stateError !== undefined) throw stateError;
+  }
+
+  /**
+   * 到点（新条目、条件成立、连续失败三处共用）：同一个会话的合在一起，先问前端还收不收这个会话，不收的
+   * 取消任务；收的逐个写一条 type 的事件（正文由 textOf 写），写进去的由 onWritten 接着做、返回要交给前端的
+   * 那一项（不交时没有），没写进去的由 onUnwritten 处理；最后合在一次触发里交给前端
+   */
+  async function deliverDue<T extends { task: Task }>(
+    entries: readonly T[],
+    type: 'monitor' | 'monitor-failed',
+    {
+      textOf,
+      onWritten,
+      onUnwritten = () => {},
+    }: {
+      textOf: (entry: T) => string;
+      onWritten: (entry: T) => Promise<DueTask | undefined> | DueTask | undefined;
+      onUnwritten?: (entry: T) => void;
+    },
+  ): Promise<void> {
+    const byConversation = new Map<string, T[]>();
+    for (const entry of entries) {
+      const list = byConversation.get(entry.task.conversationId) ?? [];
+      list.push(entry);
+      byConversation.set(entry.task.conversationId, list);
+    }
+    for (const [conversationId, group] of byConversation) {
       if (!(await host.accepts(conversationId))) {
-        for (const { task } of entries) await host.cancel(task);
+        for (const { task } of group) await host.cancel(task);
         continue;
       }
       let fromSeq: number | undefined;
       const replies: DueTask[] = [];
-      for (const { task, monitor, matched, previous, state } of entries) {
+      for (const entry of group) {
+        const { task } = entry;
         const event = await host.writeEvent(task, {
-          event: { type: 'monitor', taskId: task.id, ref: task.ref },
-          text: monitorEventText(task.action, formatRef(task.ref), matched, monitor, {
-            total: items.length,
-            single,
-          }),
+          event: { type, taskId: task.id, ref: task.ref },
+          text: textOf(entry),
         });
-        // 没写进去：留着待命，下一次查通仍成立就再到点
         if (!event) {
-          const pending = { ...state, armed: true };
-          save(task.id, pending);
-          logChange(task, previous, pending, false);
+          onUnwritten(entry);
           continue;
         }
         fromSeq ??= event.seq;
-        save(task.id, state);
-        logChange(task, previous, state, true);
-        logger.info({ taskId: task.id, conversationId, items: matched.length }, 'monitor.due');
-        try {
-          const updated = await host.update(task, {
-            lastDueAt: now.toISOString(),
-            dueCount: task.dueCount + 1,
-          });
-          if (known.has(task.id)) known.set(task.id, updated);
-        } catch (error) {
-          logger.error(
-            { taskId: task.id, conversationId, error: describeError(error) },
-            'task.update_failed',
-          );
-        }
-        if (monitor.mode !== 'record') {
-          replies.push(dueTask(task, 'monitor', monitor.mode === 'decide'));
-        }
+        const reply = await onWritten(entry);
+        if (reply) replies.push(reply);
       }
       if (replies.length > 0) await host.deliver(conversationId, replies, fromSeq);
     }
-    if (stateError !== undefined) throw stateError;
+  }
+
+  /**
+   * 监听触发的事件写进去以后（新条目、条件成立共用）：记一行 monitor.due，记上次到点、到点次数（改任务出错
+   * 只记日志）；返回要交给前端的那一项：reply、decide 的当作一次触发（decide 的带上标志），record 的没有
+   */
+  async function monitorDue(
+    task: Task,
+    monitor: MonitorDescription,
+    count: number,
+    now: Date,
+  ): Promise<DueTask | undefined> {
+    const { conversationId } = task;
+    logger.info({ taskId: task.id, conversationId, items: count }, 'monitor.due');
+    try {
+      const updated = await host.update(task, {
+        lastDueAt: now.toISOString(),
+        dueCount: task.dueCount + 1,
+      });
+      if (known.has(task.id)) known.set(task.id, updated);
+    } catch (error) {
+      logger.error(
+        { taskId: task.id, conversationId, error: describeError(error) },
+        'task.update_failed',
+      );
+    }
+    return monitor.mode === 'record'
+      ? undefined
+      : dueTask(task, 'monitor', monitor.mode === 'decide');
   }
 
   /**
@@ -784,38 +823,17 @@ export function createMonitorEngine({
     const failure = feeds.source(sourceId)?.failure;
     if (!failure || failure.reported) return;
     if (now.getTime() - Date.parse(failure.since) < failureReportMs) return;
-    const byConversation = new Map<string, Task[]>();
-    for (const { task } of watchersOf(sourceId)) {
-      byConversation.set(task.conversationId, [
-        ...(byConversation.get(task.conversationId) ?? []),
-        task,
-      ]);
-    }
-    for (const [conversationId, tasks] of byConversation) {
-      if (!(await host.accepts(conversationId))) {
-        for (const task of tasks) await host.cancel(task);
-        continue;
-      }
-      let fromSeq: number | undefined;
-      const replies: DueTask[] = [];
-      for (const task of tasks) {
-        const written = await host.writeEvent(task, {
-          event: { type: 'monitor-failed', taskId: task.id, ref: task.ref },
-          text: monitorFailedText(task.action, {
-            since: new Date(failure.since),
-            text: failure.text,
-          }),
-        });
-        if (!written) continue;
-        fromSeq ??= written.seq;
+    await deliverDue(watchersOf(sourceId), 'monitor-failed', {
+      textOf: ({ task }) =>
+        monitorFailedText(task.action, { since: new Date(failure.since), text: failure.text }),
+      onWritten: ({ task }) => {
         logger.info(
-          { taskId: task.id, conversationId, source: sourceId },
+          { taskId: task.id, conversationId: task.conversationId, source: sourceId },
           'monitor.failed_reported',
         );
-        replies.push(dueTask(task, 'monitor-failed'));
-      }
-      if (replies.length > 0) await host.deliver(conversationId, replies, fromSeq);
-    }
+        return dueTask(task, 'monitor-failed');
+      },
+    });
     feeds.markReported(sourceId);
   }
 
@@ -846,16 +864,9 @@ export function createMonitorEngine({
     for (const sourceId of watchedSources()) {
       try {
         reschedule(sourceId);
-        // 上次因为服务没装上查不到、这次装上了：排好的下次检查还没到的，挪到现在马上查（别的失败照旧等）。
-        // 已经过了时间的不挪：它本来就马上查，而且算晚了（再失败时这一轮从这一次重新算）
+        // 上次因为服务没装上查不到、这次装上了：马上查
         const source = feeds.source(sourceId);
-        if (
-          source?.failure?.kind === 'unavailable' &&
-          layer.services.some(({ name }) => name === source.service) &&
-          (!source.nextCheckAt || Date.parse(source.nextCheckAt) > now.getTime())
-        ) {
-          feeds.setNextCheck(sourceId, now.toISOString());
-        }
+        pullForward(source, now);
         if (source && isMatchSource(source)) continue;
         const ready = watchersOf(sourceId).filter(({ watcher }) => watcher.cursor !== undefined);
         await deliverNew(sourceId, ready, new Map(), now);
@@ -966,15 +977,7 @@ export function createMonitorEngine({
       const now = clock.now();
       for (const sourceId of watchedSources()) {
         try {
-          const source = feeds.source(sourceId);
-          if (
-            source?.failure &&
-            (source.failure.kind === 'unavailable' || recheck.includes(source.service)) &&
-            layer.services.some(({ name }) => name === source.service) &&
-            (!source.nextCheckAt || Date.parse(source.nextCheckAt) > now.getTime())
-          ) {
-            feeds.setNextCheck(sourceId, now.toISOString());
-          }
+          pullForward(feeds.source(sourceId), now, recheck);
         } catch (error) {
           failed(sourceId, 'services', error);
         }

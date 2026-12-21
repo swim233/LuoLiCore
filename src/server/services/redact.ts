@@ -65,10 +65,10 @@ export function createServiceRedactor(
  * 凭据的别的转义写法都还原成了原文，抹的那一步一定认得出。数字照原文的写法写回去，不走样
  * （大整数、1.10，见 json.ts）。不是 JSON 时原样
  */
-export function normalizeJson(text: string, indent = 0): { text: string; json: boolean } {
+export function normalizeJson(text: string, indent = 0): string {
   try {
-    return { text: stringifyJson(parseJson(text), indent), json: true };
+    return stringifyJson(parseJson(text), indent);
   } catch {
-    return { text, json: false };
+    return text;
   }
 }

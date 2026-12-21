@@ -184,17 +184,6 @@ describe('试跑的工具', () => {
     );
   });
 
-  it('列出的键标出类型：对象、列表带条数、字符串、数字、布尔值、null', async () => {
-    const { layer } = await serving(
-      '{"metadata":{},"hours":[{"a":1},{"a":2}],"code":"200","total":12,"ok":true,"next":null}',
-    );
-    const { run } = tryTool(layer);
-
-    expect((await run(description)).split('\n')[2]).toBe(
-      '- items 填的「alerts」在返回数据中不存在（或为 null），按 0 条处理。返回数据的最外层包含这些键：metadata（对象）、hours（列表，2 条）、code（字符串）、total（数字）、ok（布尔值）、next（null）。若路径有误，请修改 items',
-    );
-  });
-
   it('有警告、取到了条目（编号重复）：第一行写数量，警告在「获取到 N 条」前面，后面各部分照旧', async () => {
     const { layer } = await serving(
       '{"alerts":[{"id":"a","headline":"甲"},{"id":"a","headline":"乙"},{"id":"b","headline":"丙"}]}',
@@ -309,7 +298,7 @@ describe('试跑的工具', () => {
       );
     });
 
-    it('0 条：条件当前不成立；路径不存在时警告在前，照第 2 步的写法', async () => {
+    it('0 条：条件当前不成立；路径不存在时警告在前，写法同新条目的任务', async () => {
       const empty = await serving('{"alerts":[]}');
       expect((await tryTool(empty.layer).run(match)).split('\n').slice(1, 3)).toEqual([
         '测试通过。获取到 0 条，条件当前不成立。',

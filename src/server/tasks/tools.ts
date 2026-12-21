@@ -44,7 +44,8 @@ import {
 
 // 任务工具（ADR-0010、ADR-0014）：建任务、列出任务、取消任务、改任务。由服务提供，接在插件的工具
 // 后面一起装配，所有会话共用；只看、只取消、只改本会话的任务。检查不过都以错误结果告诉模型。
-// 装上了服务时还能建、改监听任务（kind 多一种 monitor，多一个参数 monitor）；没有时和以前完全一样
+// 装上了服务时还能建、改监听任务（kind 多一种 monitor，多一个参数 monitor）；没装服务时 kind 没有 monitor，
+// 也没有 monitor 参数
 
 type Service = Pick<
   TaskService,
@@ -106,21 +107,28 @@ const createResultLine =
 export const createMonitorResultLine =
   '结果给出任务的编号和各项设置。把定时任务的时间和周期、监听任务的监听对象和间隔告诉要求创建任务的人。';
 
-const createDescription = [
-  '此工具用于创建任务：到触发的时间，你会在这个会话里收到一条 <event type="task">，照它去做。有人让你到时候提醒、到时候做某件事、每天几点做什么时使用此工具。',
-  `- action：触发时要做什么，写成能单独看懂的一句话，写明对谁、做什么，最多 ${maxActionChars} 字。对谁用名字称呼，不写 uid，如「提醒小明交周报」。`,
-  '- 时间都按服务器的时区，和 <message> 的 time 相同。kind 选一种：',
-  '  - once：一次性，at 填触发的时刻，如 2026-11-10 09:00；不能是已过的时刻，最长为一年后。',
-  '  - daily：每天；weekdays：每个工作日（周一到周五）；weekly：每周几，weekday 填 1–7（1 是周一，7 是周日）；monthly：每月几号，day 填 1–31，当月没有这一天时（如 31 号碰上 2 月）在当月的最后一天触发。',
-  '  - 周期任务都要填 time（HH:mm），可选 until（YYYY-MM-DD，截止日期，含当天）。',
-  createModeLine,
-  '- 本次回复由多人的消息共同触发时，用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字。',
-  `- 每个会话最多 ${maxActiveTasks} 个进行中的任务；CLI 会话不能创建任务。修改任务时间或目的时请使用 update_task，不用取消再建。`,
-  createResultLine,
-  refOnlyForTools,
-].join('\n');
+/**
+ * 建任务的说明。装上了服务时（monitors）：处理方式那一行末尾多一句，「每个会话最多……」那一行前面多一行
+ * 监听任务，讲结果的那一句换掉
+ */
+function createDescription(monitors: boolean): string {
+  return [
+    '此工具用于创建任务：到触发的时间，你会在这个会话里收到一条 <event type="task">，照它去做。有人让你到时候提醒、到时候做某件事、每天几点做什么时使用此工具。',
+    `- action：触发时要做什么，写成能单独看懂的一句话，写明对谁、做什么，最多 ${maxActionChars} 字。对谁用名字称呼，不写 uid，如「提醒小明交周报」。`,
+    '- 时间都按服务器的时区，和 <message> 的 time 相同。kind 选一种：',
+    '  - once：一次性，at 填触发的时刻，如 2026-11-10 09:00；不能是已过的时刻，最长为一年后。',
+    '  - daily：每天；weekdays：每个工作日（周一到周五）；weekly：每周几，weekday 填 1–7（1 是周一，7 是周日）；monthly：每月几号，day 填 1–31，当月没有这一天时（如 31 号碰上 2 月）在当月的最后一天触发。',
+    '  - 周期任务都要填 time（HH:mm），可选 until（YYYY-MM-DD，截止日期，含当天）。',
+    monitors ? `${createModeLine}${createModeMonitorTail}` : createModeLine,
+    '- 本次回复由多人的消息共同触发时，用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字。',
+    ...(monitors ? [createMonitorLine] : []),
+    `- 每个会话最多 ${maxActiveTasks} 个进行中的任务；CLI 会话不能创建任务。修改任务时间或目的时请使用 update_task，不用取消再建。`,
+    monitors ? createMonitorResultLine : createResultLine,
+    refOnlyForTools,
+  ].join('\n');
+}
 
-/** 装上了服务时，建任务的说明在「每个会话最多……」那一行前面多这一行（讲结果的那一句也换掉） */
+/** 装上了服务时，建任务的说明里讲监听任务的那一行 */
 const createMonitorLine =
   '- 当 kind 为 monitor 时，代表此任务为监听任务：引擎将定时按照你的描述执行对应的请求，当需要执行监听类任务，如监听某地天气变化，监听某个外部变量时，创建此类任务。监听任务无需填写时间，仅可选填 until（YYYY-MM-DD，截止日期，含当天），过了截止日期任务自动结束、不另行通知；monitor 里写描述：先读 read_docs 的 monitor，用 try_monitor 测试通过再创建。';
 
@@ -187,16 +195,10 @@ function createTaskTool(
   monitors: Monitors | undefined,
   titles: ServiceTitles,
 ): ToolDefinition {
-  const description = monitors
-    ? createDescription
-        .replace(`\n${createModeLine}\n`, `\n${createModeLine}${createModeMonitorTail}\n`)
-        .replace('\n- 每个会话最多', `\n${createMonitorLine}\n- 每个会话最多`)
-        .replace(`\n${createResultLine}\n`, `\n${createMonitorResultLine}\n`)
-    : createDescription;
   return defineTool({
     name: 'create_task',
     title: '创建任务',
-    description,
+    description: createDescription(monitors !== undefined),
     input: (monitors ? createMonitorInput : createInput) as typeof createMonitorInput,
     history: 'full',
     // 时间和任务内容（有结果时时间取结果里的下次触发）；不写编号
@@ -299,7 +301,7 @@ function listTasksTool(service: () => Service, titles: ServiceTitles): ToolDefin
     ].join('\n'),
     input: z.object({}),
     history: 'full',
-    // 还没有结果、出错时没有摘要（原来写的「列出任务」和显示名说的是同一句话）
+    // 还没有结果、出错时没有摘要（「列出任务」显示名已经说了）
     summary: ({ output }) => {
       if (typeof output !== 'string') return undefined;
       const count = /有 (\d+) 个/.exec(output)?.[1];
@@ -357,17 +359,24 @@ const updateModeLine = '- 修改处理方式：填 mode，写法同 create_task�
 const updateModeMonitorLine =
   '- 修改处理方式：填 mode，写法同 create_task；监听任务的处理方式在 monitor 里修改。';
 
-const updateDescription = [
-  '此工具用于修改此会话中一个进行中的任务：修改任务内容、时间或处理方式。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
-  '- 仅修改任务内容：只填 action，时间和下次触发的时间不变。',
-  '- 修改时间：时间整体替换，kind 必填，并填写该类型需要的参数，写法同 create_task（once 填 at；周期任务填 time，weekly 另填 weekday，monthly 另填 day，可选 until）；下次触发的时间从当前时刻重新计算。一次性任务和周期任务可以互相转换。',
-  updateModeLine,
-  '- 任务内容、时间和处理方式至少修改一项。创建人、触发时引用的消息不变。',
-  '结果给出修改后的任务：编号、任务内容、下次触发的时间和周期，把任务内容、时间和周期告诉要求修改的人。',
-  refOnlyForTools,
-].join('\n');
+/**
+ * 改任务的说明。装上了服务时（monitors）：处理方式那一行换掉，「任务内容、时间和处理方式至少修改一项」那一行
+ * 前面多一行监听任务
+ */
+function updateDescription(monitors: boolean): string {
+  return [
+    '此工具用于修改此会话中一个进行中的任务：修改任务内容、时间或处理方式。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
+    '- 仅修改任务内容：只填 action，时间和下次触发的时间不变。',
+    '- 修改时间：时间整体替换，kind 必填，并填写该类型需要的参数，写法同 create_task（once 填 at；周期任务填 time，weekly 另填 weekday，monthly 另填 day，可选 until）；下次触发的时间从当前时刻重新计算。一次性任务和周期任务可以互相转换。',
+    monitors ? updateModeMonitorLine : updateModeLine,
+    ...(monitors ? [updateMonitorLine] : []),
+    '- 任务内容、时间和处理方式至少修改一项。创建人、触发时引用的消息不变。',
+    '结果给出修改后的任务：编号、任务内容、下次触发的时间和周期，把任务内容、时间和周期告诉要求修改的人。',
+    refOnlyForTools,
+  ].join('\n');
+}
 
-/** 装上了服务时，改任务的说明在「任务内容、时间和处理方式至少修改一项」那一行前面多这一行 */
+/** 装上了服务时，改任务的说明里讲监听任务的那一行 */
 const updateMonitorLine =
   '- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。';
 
@@ -410,18 +419,10 @@ function updateTaskTool(
   monitors: Monitors | undefined,
   titles: ServiceTitles,
 ): ToolDefinition {
-  const description = monitors
-    ? updateDescription
-        .replace(`\n${updateModeLine}\n`, `\n${updateModeMonitorLine}\n`)
-        .replace(
-          '\n- 任务内容、时间和处理方式至少修改一项',
-          `\n${updateMonitorLine}\n- 任务内容、时间和处理方式至少修改一项`,
-        )
-    : updateDescription;
   return defineTool({
     name: 'update_task',
     title: '修改任务',
-    description,
+    description: updateDescription(monitors !== undefined),
     input: (monitors ? updateMonitorInput : updateInput) as typeof updateMonitorInput,
     history: 'full',
     // 时间和任务内容（有结果时取结果里的下次触发和任务内容，还没有结果、出错时取她填的）；不写编号。
@@ -535,9 +536,17 @@ function monitorWords(
   ].join(' · ');
 }
 
+/** 最近一次查通时 items 的路径不存在：新条目、条件成立的任务都这样写 */
+const itemsMissingText = 'items 的路径在返回数据中不存在，按 0 条处理';
+
+/** 正在执行失败：从什么时候起、最近一次的原因 */
+function failingText({ since, reason }: { since: string; reason: string }): string {
+  return `自 ${formatShort(new Date(since))} 起执行失败：${reason}`;
+}
+
 /**
  * 条件成立的任务（ADR-0015）最后那几项：当前成立没有、从什么时候起（等重新待命时写明）、上次执行取到几条
- * 几条符合（路径不存在时照第 2 步的写法）、上次触发；正在执行失败时写失败前成立没有和失败的情况；
+ * 几条符合（路径不存在时写法同新条目的任务）、上次触发；正在执行失败时写失败前成立没有和失败的情况；
  * 还没有状态（对账补上的）时写待下次执行后确定
  */
 function matchWords(
@@ -554,14 +563,14 @@ function matchWords(
         : state.matching
           ? '执行失败前条件成立'
           : '执行失败前条件不成立',
-      `自 ${formatShort(new Date(status.failing.since))} 起执行失败：${status.failing.reason}`,
+      failingText(status.failing),
     );
   } else if (state) {
     const at = formatShort(new Date(status?.lastCheckedAt ?? state.since));
     parts.push(
       matchStateText(state, rearmMinutes),
       status?.itemsMissing
-        ? `上次执行 ${at}，items 的路径在返回数据中不存在，按 0 条处理`
+        ? `上次执行 ${at}，${itemsMissingText}`
         : `上次执行 ${at}，${state.total} 条中 ${state.matched} 条符合`,
     );
   } else {
@@ -576,11 +585,9 @@ function matchWords(
  * 还没查过
  */
 function checkedText(status: MonitorStatus | undefined): string {
-  if (status?.failing) {
-    return `自 ${formatShort(new Date(status.failing.since))} 起执行失败：${status.failing.reason}`;
-  }
+  if (status?.failing) return failingText(status.failing);
   if (status?.lastCheckedAt) {
-    const outcome = status.itemsMissing ? 'items 的路径在返回数据中不存在，按 0 条处理' : '正常';
+    const outcome = status.itemsMissing ? itemsMissingText : '正常';
     return `上次执行 ${formatShort(new Date(status.lastCheckedAt))}，${outcome}`;
   }
   return '尚未执行';

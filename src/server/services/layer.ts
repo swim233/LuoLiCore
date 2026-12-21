@@ -9,7 +9,6 @@ import { buildPath, pathParams } from './params.js';
 import { createServiceRedactor, normalizeJson } from './redact.js';
 
 export { ServiceError, type ServiceErrorKind } from './errors.js';
-export { maxParamChars } from './params.js';
 
 // 服务层（ADR-0014）：洛璃的工具和监听的引擎都经过它调外部服务、读服务的文档。
 // 只调此刻安装着的服务、声明了的接口，只发 GET，不跟随跳转；凭据只在这里贴上；每天的请求数有上限，
@@ -40,6 +39,12 @@ export type ServiceInfo = {
   /** 每天最多发多少次请求（一次性的查询和监听合在一起算）：设置里的每日请求上限 */
   maxRequestsPerDay: number;
 };
+
+/**
+ * 最短间隔写成分钟：秒数向上取整，至少 1 分钟。校验监听的 interval_minutes、文档里告诉她的最短间隔、检查服务的
+ * 声明都按它算
+ */
+export const minIntervalMinutes = (seconds: number) => Math.max(1, Math.ceil(seconds / 60));
 
 export type ServiceLayer = {
   /** 此刻安装着的服务，按插件名的先后（安装着的服务变了以后是新的一份） */
@@ -85,9 +90,9 @@ export type ServiceLayer = {
 };
 
 /** 一次调用最长多久（毫秒），到读完正文为止 */
-export const serviceTimeoutMs = 20_000;
+const serviceTimeoutMs = 20_000;
 /** 正文最多读多少字节 */
-export const serviceMaxBytes = 1024 * 1024;
+const serviceMaxBytes = 1024 * 1024;
 /** 出错时带上正文的前多少个字符（服务说的原因） */
 const reasonChars = 500;
 
@@ -212,7 +217,7 @@ export function createServiceLayer({
       outcome = { status: response.status, bodyLength: text.length };
       // 先规整 JSON（凭据的转义写法都还原成原文）、再抹凭据、最后截短，顺序不能反
       if (response.status < 200 || response.status > 299) {
-        const reason = redact(normalizeJson(text.trim()).text).slice(0, reasonChars);
+        const reason = redact(normalizeJson(text.trim())).slice(0, reasonChars);
         const redirect =
           response.status >= 300 && response.status < 400 ? '（要求跳转，未跟随）' : '';
         throw new ServiceError(
@@ -221,7 +226,7 @@ export function createServiceLayer({
           response.status,
         );
       }
-      const body = redact(normalizeJson(text, 2).text);
+      const body = redact(normalizeJson(text, 2));
       return { status: response.status, body, mimeType: response.mimeType, truncated };
     } catch (error) {
       // 只换服务层自己的错和安全请求的错；别的（feeds.db 出错、程序的毛病）原样抛出，不说成网络错误

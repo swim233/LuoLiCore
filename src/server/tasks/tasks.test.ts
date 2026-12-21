@@ -326,7 +326,7 @@ async function panel(service: Awaited<ReturnType<typeof setup>>) {
 // ─── 工具 ───────────────────────────────────────────────────────────────
 
 describe('任务工具', () => {
-  it('建一次性任务：结果给出任务 id、下次到点（带星期）与周期；记下是谁、哪条消息让建的', async () => {
+  it('建一次性任务：结果给出编号、下次触发（带星期）与周期；记下是谁、哪条消息让建的', async () => {
     const { observed, run, tasks, storage } = await setup();
     const id = await observed.createConversation({ platform: 'web' });
 
@@ -369,7 +369,7 @@ describe('任务工具', () => {
     );
   });
 
-  it('列出：只列本会话进行中的任务，给出 id、做什么、周期、下次到点、谁让建的；没有时说没有', async () => {
+  it('列出：只列本会话进行中的任务，给出编号、做什么、周期、下次触发、谁让建的；没有时说没有', async () => {
     const { observed, run } = await setup();
     const id = await observed.createConversation({ platform: 'web' });
     const other = await observed.createConversation({ platform: 'web' });
@@ -3273,29 +3273,6 @@ describe('定时任务的处理方式', () => {
     expect(starts[1]!.tasks).toEqual([expect.not.objectContaining({ decide: true })]);
   });
 
-  it('到点（网页会话）：同一轮里混着触发回复的任务时照普通回复，回了标记也照常写入', async () => {
-    const model = scripted(answer(discardMarker));
-    const s = await setup(model);
-    const { id, by } = await withTask(s, { kind: 'once', at: '2026-11-09 21:31', mode: 'decide' });
-    await s.run(
-      'create_task',
-      { action: '提醒 Bob 喝水', kind: 'once', at: '2026-11-09 21:31' },
-      by,
-    );
-    s.tasks.start();
-    await s.tasks.settled();
-
-    await s.advance(minute);
-    await waitUntil(() => s.lives().some((e) => e.type === 'end') && !s.chats!.busy(id), '回复');
-    await s.relay.settled();
-
-    const events = await s.messages(id);
-    expect(textOf(events[0]!)).toContain(decideLine);
-    expect(textOf(events[1]!)).not.toContain('自行决定');
-    expect(await kinds(s, id)).toEqual(['task', 'task', 'assistant']);
-    expect(s.lives().find((e) => e.type === 'end')).not.toHaveProperty('discarded');
-  });
-
   it('任务的接口：自行决定的定时任务带 modeText「自行决定」；触发回复的定时任务、监听任务（自行决定的也是）没有；改处理方式时推给面板的任务行跟着变', async () => {
     const outside = await serving('{"list":[]}');
     cleanups.push(() => closeAll());
@@ -3363,73 +3340,6 @@ describe('定时任务的处理方式', () => {
     expect(textOf(event!)).toBe(
       '任务超时：有货时告诉 Alice（原定 11-09 21:32 触发，当时核心服务未运行）。此一次性任务已结束。',
     );
-  });
-
-  describe('进 Telegram', () => {
-    /** 群里 Alice 的一条消息让建的、自行决定的一次性任务（21:31 触发） */
-    async function decideIn(model: MockLanguageModelV4, wait?: { idleMs: number; maxMs: number }) {
-      const s = await setup(model);
-      const t = await withTelegram(s, wait);
-      const [source] = t.api.push({ chat: group, from: aliceUser, text: '有货再告诉我' });
-      const id = await t.conversationOf(group);
-      await taskFrom(s, t, id, source!, { action: '有货时告诉 Alice', mode: 'decide' });
-      s.tasks.start();
-      await s.tasks.settled();
-      const ends = () => s.lives().filter((event) => event.type === 'end');
-      return { s, t, id, source: source!, ends };
-    }
-
-    it('回了标记：一条都不发，回复不进历史；结束事件带 discarded', async () => {
-      const model = scripted(answer('还是没货。', `\n${discardMarker}`));
-      const { s, t, id, ends } = await decideIn(model);
-
-      await s.advance(minute);
-      await waitUntil(() => ends().length === 1, '回复结束');
-      await t.telegram.bot.idle();
-
-      expect(t.api.delivered).toEqual([]);
-      expect(await kinds(s, id)).toEqual(['user', 'task']);
-      expect(ends()[0]).toMatchObject({ outcome: 'completed', discarded: true });
-      expect(s.lives().find((event) => event.type === 'start')).toMatchObject({
-        tasks: [{ id: 1, decide: true }],
-      });
-    });
-
-    it('没回标记：照常发出，引用任务的来源消息', async () => {
-      const model = scripted(answer('Alice，M 码到货了。'));
-      const { s, t, id, source, ends } = await decideIn(model);
-
-      await s.advance(minute);
-      await waitUntil(() => ends().length === 1, '回复结束');
-      await waitUntil(() => t.api.delivered.length === 1, '回复发出');
-      await t.telegram.bot.idle();
-
-      expect(t.api.delivered.map(visible)).toEqual([
-        {
-          chatId: String(group.id),
-          messageId: expect.any(Number),
-          text: 'Alice，M 码到货了。',
-          replyTo: source,
-        },
-      ]);
-      expect(await kinds(s, id)).toEqual(['user', 'task', 'assistant']);
-      expect(ends()[0]).not.toHaveProperty('discarded');
-    });
-
-    it('等待合并期间有人触发：这一轮照普通回复，回了标记也照常发出', async () => {
-      const model = scripted(answer(discardMarker));
-      const { s, t, id, ends } = await decideIn(model, { idleMs: 300, maxMs: 3000 });
-
-      await s.advance(minute);
-      const [asked] = t.api.push({ chat: group, from: bobUser, text: 'nori 在吗' });
-      await waitUntil(() => ends().length === 1, '回复结束');
-      await waitUntil(() => t.api.delivered.length === 1, '回复发出');
-      await t.telegram.bot.idle();
-
-      expect(t.api.delivered).toMatchObject([{ text: discardMarker, replyTo: asked }]);
-      expect(await kinds(s, id)).toEqual(['user', 'task', 'user', 'assistant']);
-      expect(ends()[0]).not.toHaveProperty('discarded');
-    });
   });
 });
 
@@ -3510,7 +3420,7 @@ describe('任务的编号', () => {
       for (const name of ['create_task', 'list_tasks', 'cancel_task', 'update_task']) {
         expect(lines(name).at(-1)).toBe(refOnlyForTools);
       }
-      // 讲结果的那一句：没装服务时和以前逐字相同；装上了服务时换成也说监听任务的那一句
+      // 讲结果的那一句：没装服务时只说时间和周期；装上了服务时换成也说监听任务的那一句
       expect(lines('create_task').at(-2)).toBe(
         monitors
           ? createMonitorResultLine

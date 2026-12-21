@@ -10,7 +10,7 @@ import { hashPassword, passwordLongEnough } from './password.js';
 // pnpm passwd（ADR-0034）：在服务器上设登录的密码。设了以后全部登录作废（所有设备退出）。核心服务开着时也能运行：
 // web.db 是 WAL，核心服务每次请求都现查库，删掉的登录马上认不出。不发登录通知（不在核心服务的进程里）
 
-/** 给人看的字（原文在 .grill/phase-9/final.md） */
+/** 给人看的字（用户审过，见 docs/behavior/server.md「登录」） */
 export const passwdTexts = {
   prompt: '新密码：',
   again: '再次输入：',

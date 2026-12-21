@@ -6,25 +6,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   openSqliteStorage,
   type ConversationStore,
-  type Logger,
   type Message,
   type MessageMetadata,
   type Storage,
 } from '../../core/index.js';
 import { observeStorage } from '../observed-storage.js';
+import { recordingLogger, type LogEntry } from '../test-kit.js';
 import { createHistoryIndex, openHistoryIndex, type HistoryIndex } from './indexer.js';
 import { openSearchDb, schemaVersion, type SearchDb } from './search-db.js';
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    void entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -97,6 +86,9 @@ const texts = (db: SearchDb, conversationId: string) =>
     .rows(conversationId, { from: 0 }, 'desc')
     .map((row) => [row.seq, row.text])
     .reverse();
+/** 文字里出现某个词的行的序号，最新的在前，最多 limit 条 */
+const found = (db: SearchDb, conversationId: string, word: string, limit: number) =>
+  db.search(conversationId, [word], {}, limit).map(({ row }) => row.seq);
 const reconciled = (entries: LogEntry[]) =>
   entries.filter((e) => e.msg === 'search.reconciled').map((e) => e.fields);
 
@@ -118,13 +110,13 @@ describe('检索历史消息的索引：同步', () => {
 
     await store.update({ ...first, parts: [{ type: 'text', text: '周日去香山吗' }] });
     await index.settled();
-    expect(index.find(id, '香山', { limit: 5 }).map((r) => r.seq)).toEqual([1]);
-    expect(index.find(id, '爬山', { limit: 5 })).toEqual([]);
+    expect(found(db, id, '香山', 5)).toEqual([1]);
+    expect(found(db, id, '爬山', 5)).toEqual([]);
 
     await store.update({ ...first, parts: [{ type: 'text', text: '   ' }] });
     await index.settled();
     expect(texts(db, id)).toEqual([[3, '去哪座？']]);
-    expect(index.count(id)).toBe(1);
+    expect(db.indexed(id)).toBe(1);
     db.check();
   });
 
@@ -238,7 +230,7 @@ describe('检索历史消息的索引：启动时对账', () => {
       await c.store.add(said(`u${i % 7}`, `第 ${i} 条，女朋友 GitHub ${i}`));
     await index.reconcile();
     expect(db.indexed(c.id)).toBe(3000);
-    expect(index.find(c.id, '女朋友', { limit: 3 }).map((r) => r.seq)).toEqual([3000, 2999, 2998]);
+    expect(found(db, c.id, '女朋友', 3)).toEqual([3000, 2999, 2998]);
     db.check();
   });
 
@@ -417,8 +409,8 @@ describe('检索历史消息的索引：对账和同步交错', () => {
     await store.add(said('阿杰', '关了以后'));
     await expect(s.index.settled()).resolves.toBeUndefined();
     await expect(s.index.reconcile()).resolves.toBeUndefined();
-    expect(s.index.find(c.id, '一', { limit: 5 })).toEqual([]);
-    expect(s.index.count()).toBe(0);
+    expect(s.index.reader()).toBeUndefined();
+    expect(s.index.vectors.status()).toBeUndefined();
     expect(s.entries).toEqual([]);
     const reopened = openSearchDb(join(dir, 'search.db'));
     expect(reopened.indexed()).toBe(0);

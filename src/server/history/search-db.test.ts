@@ -41,6 +41,18 @@ function row(
   };
 }
 
+/** 只查一个词：序号小于 before（不给时不限）的行里，文字里出现这个词的，最新的在前，最多 limit 条 */
+function find(
+  db: SearchDb,
+  conversationId: string,
+  word: string,
+  { before, limit }: { before?: number; limit: number },
+): HistoryRow[] {
+  return db
+    .search(conversationId, [word], before === undefined ? {} : { before }, limit)
+    .map(({ row: found }) => found);
+}
+
 /** 固定种子的随机数（mulberry32） */
 function random(seed: number): () => number {
   let state = seed >>> 0;
@@ -169,6 +181,8 @@ function bruteForce(
     .slice(0, limit);
 }
 
+// 逐字核对切出的字和交给全文索引的条件，是有意的绊线：这两样变了，已有的索引就和新的切法对不上，schemaVersion 要
+// 跟着加一（见 terms.ts 开头）。查出的结果对不对由下面两条随机语料的用例保证
 describe('切字', () => {
   it('汉字类的一串切成相邻两字一组，只有一个字时就是它；前后加空格，其余原样', () => {
     expect(termsOf('女朋友')).toBe(' 女朋 朋友 ');
@@ -308,16 +322,16 @@ describe('search.db', () => {
         [1500, 20],
         [2, 10],
       ] as const) {
-        const found = db.find('c1', word, { before, limit }).map((r) => r.seq);
+        const found = find(db, 'c1', word, { before, limit }).map((r) => r.seq);
         expect(found, `${JSON.stringify(word)} before ${before} limit ${limit}`).toEqual(
           bruteForce(rows, word, before, limit),
         );
       }
     }
-    expect(db.find('c2', '女朋友', { limit: 10_000 }).every((r) => r.seq <= 500)).toBe(true);
-    expect(db.find('nobody', '女朋友', { limit: 10 })).toEqual([]);
-    expect(db.find('c1', '女朋友', { limit: 0 })).toEqual([]);
-    expect(db.find('c1', '女朋友', { before: 1, limit: 10 })).toEqual([]);
+    expect(find(db, 'c2', '女朋友', { limit: 10_000 }).every((r) => r.seq <= 500)).toBe(true);
+    expect(find(db, 'nobody', '女朋友', { limit: 10 })).toEqual([]);
+    expect(find(db, 'c1', '女朋友', { limit: 0 })).toEqual([]);
+    expect(find(db, 'c1', '女朋友', { before: 1, limit: 10 })).toEqual([]);
   });
 
   it('检索几个词：和逐条暴力比对一样（出现的词多的在前，同样多时新的在前）；按序号、时间、发言人筛；LIKE 的特殊字符照原样比', () => {
@@ -475,7 +489,7 @@ describe('search.db', () => {
     };
     db.put(full);
     db.put(event);
-    expect(db.find('c1', '去哪', { limit: 10 })).toEqual([event, full]);
+    expect(find(db, 'c1', '去哪', { limit: 10 })).toEqual([event, full]);
     expect(db.row('c1', 9)).toEqual(full);
     expect(db.rows('c1', { from: 0 }, 'desc')).toEqual([event, full]);
   });
@@ -493,8 +507,8 @@ describe('search.db', () => {
     db.remove('c1', 5);
     db.remove('c1', 999);
     db.check();
-    expect(db.find('c1', '女朋友', { limit: 100 }).map((r) => r.seq)).not.toContain(3);
-    expect(db.find('c1', '爬山', { limit: 100 }).map((r) => r.seq)).toEqual([3]);
+    expect(find(db, 'c1', '女朋友', { limit: 100 }).map((r) => r.seq)).not.toContain(3);
+    expect(find(db, 'c1', '爬山', { limit: 100 }).map((r) => r.seq)).toEqual([3]);
     expect(db.indexed('c1')).toBe(49);
     expect(db.indexed('c2')).toBe(20);
     expect(db.indexed('nobody')).toBe(0);
@@ -529,7 +543,7 @@ describe('search.db', () => {
       expect(rebuilt.conversations()).toEqual([]);
       rebuilt.put(row('c1', 1, '女朋友'));
       rebuilt.check();
-      expect(rebuilt.find('c1', '女朋友', { limit: 5 }).map((r) => r.seq)).toEqual([1]);
+      expect(find(rebuilt, 'c1', '女朋友', { limit: 5 }).map((r) => r.seq)).toEqual([1]);
       rebuilt.close();
       const check = new DatabaseSync(path, { readOnly: true });
       const tables = check.prepare("SELECT name FROM sqlite_schema WHERE name = 'leftover'").all();

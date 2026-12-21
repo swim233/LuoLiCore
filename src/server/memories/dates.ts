@@ -60,6 +60,14 @@ function dayOfWeek(date: string): number | undefined {
   return value.getUTCDay();
 }
 
+/** 对不上的那几对写成给模型看的一句（记忆的三个工具、合并的工具共用） */
+export function dateMismatchText(mismatches: DateMismatch[]): string {
+  const pairs = mismatches
+    .map(({ date, weekday, actual }) => `${date} 是周${actual}，不是${weekday}`)
+    .join('；');
+  return `内容中的日期与星期不一致：${pairs}，请核对后重新填写`;
+}
+
 /**
  * 内容里成对的日期和星期中对不上的那几对，按出现的先后；都对得上、没有成对的时为空。
  * 只有日期或只有星期的、没有年份的日期、不存在的日期都不看

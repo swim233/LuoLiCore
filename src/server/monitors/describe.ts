@@ -1,11 +1,13 @@
 import type { SourceSpec } from '../feeds-db.js';
-import { ServiceError, type ServiceLayer } from '../services/layer.js';
+import { minIntervalMinutes, ServiceError, type ServiceLayer } from '../services/layer.js';
 import {
   fieldRuleText,
   monitorFields,
   monitorLimits,
+  monitorModes,
   monitorOps,
   monitorTriggers,
+  type MonitorMode,
   type MonitorOp,
   type MonitorTrigger,
 } from './rules.js';
@@ -22,9 +24,6 @@ export type Comparison = { field: string; op: MonitorOp; value: Scalar | Scalar[
 
 /** 条件：一个比较；或者 all（都要满足）、any（满足一个就行），可以互相套 */
 export type Condition = Comparison | { all: Condition[] } | { any: Condition[] };
-
-/** 处理方式：reply 触发回复，record 只记录，decide 触发回复、由洛璃判断说不说（不说时回约定的标记） */
-export type MonitorMode = 'reply' | 'record' | 'decide';
 
 /**
  * 一份检查过的描述，字段按 rules.ts 的先后，只有认得的字段。trigger 没写时是 new（第八阶段建的任务都
@@ -146,7 +145,7 @@ export function checkMonitor(
   const interval = input.interval_minutes;
   if (interval !== undefined) {
     const info = services.services.find(({ name }) => name === service);
-    const shortest = info ? Math.max(1, Math.ceil(info.minIntervalSeconds / 60)) : 1;
+    const shortest = info ? minIntervalMinutes(info.minIntervalSeconds) : 1;
     if (typeof interval !== 'number' || !Number.isInteger(interval)) {
       problem('interval_minutes 须为整数（分钟）');
     } else if (interval < shortest) {
@@ -216,12 +215,17 @@ export function checkMonitor(
   }
 
   const mode = input.mode;
-  if (mode !== undefined && mode !== 'reply' && mode !== 'record' && mode !== 'decide') {
+  if (mode !== undefined && !(monitorModes as readonly unknown[]).includes(mode)) {
     problem('mode 只能是 reply（触发回复）、record（仅记录）或 decide（自行决定）');
   }
 
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, monitor: normalize(input) };
+}
+
+/** 描述的问题逐条列出（试跑、建、改监听任务的报错都这样写） */
+export function problemList(problems: readonly string[]): string {
+  return problems.map((line) => `- ${line}`).join('\n');
 }
 
 /** 检查过的输入整理成描述：只留认得的字段，按 rules.ts 的先后 */

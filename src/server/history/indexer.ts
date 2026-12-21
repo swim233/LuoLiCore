@@ -5,13 +5,7 @@ import type { Logger, Storage } from '../../core/index.js';
 import type { StorageChange } from '../observed-storage.js';
 import { createEmbed, type Embed, type EmbeddingConfig } from './embedding.js';
 import { rowOf, type HistoryRow } from './rows.js';
-import {
-  openSearchDb,
-  sameRow,
-  type FindOptions,
-  type HistoryReader,
-  type SearchDb,
-} from './search-db.js';
+import { openSearchDb, sameRow, type HistoryReader, type SearchDb } from './search-db.js';
 import { createSemanticSearch, type SemanticSearch, type SemanticTiming } from './semantic.js';
 import { createVectorWorker, type VectorStatus, type VectorTiming } from './vectors.js';
 
@@ -32,10 +26,6 @@ export type HistoryIndex = {
   onChange(change: StorageChange): void;
   /** 启动时的对账：所有会话对一遍，结束时记一行 info（出错时一行 warn）。已经在对账时等那一次 */
   reconcile(): Promise<void>;
-  /** 在一个会话里找文字里出现某个词的消息，最新的在前（含义见 terms.ts）；关了以后没有结果 */
-  find(conversationId: string, word: string, options: FindOptions): HistoryRow[];
-  /** 已索引了多少条消息：给了会话时只数它的；关了以后为 0 */
-  count(conversationId?: string): number;
   /** 检索历史消息的两个工具读检索表用的；关了以后为 undefined */
   reader(): HistoryReader | undefined;
   /** 检索的语义这一路（search_history 用）：算查询的向量、和这个会话的片段比 */
@@ -361,12 +351,6 @@ export function createHistoryIndex({
         vectors.start();
       });
       return reconciling;
-    },
-    find(conversationId, word, options) {
-      return closed ? [] : db.find(conversationId, word, options);
-    },
-    count(conversationId) {
-      return closed ? 0 : db.indexed(conversationId);
     },
     reader: () => (closed ? undefined : db),
     semantic,

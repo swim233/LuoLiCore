@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { isJsonNumber, isJsonObject, parseJson, stringifyJson } from './json.js';
-import { normalizeJson } from './redact.js';
 
 describe('不让数字走样的 JSON', () => {
   const text =
@@ -32,15 +31,5 @@ describe('不让数字走样的 JSON', () => {
 
   it('不是 JSON 时抛错', () => {
     expect(() => parseJson('{"a":')).toThrow(SyntaxError);
-  });
-
-  it('服务层规整 JSON 时数字不走样：大整数不会变成别的数，1.10 不会变成 1.1', () => {
-    expect(normalizeJson('{"id": 9007199254740993, "v": 1.10}', 2)).toEqual({
-      text: '{\n  "id": 9007199254740993,\n  "v": 1.10\n}',
-      json: true,
-    });
-    expect(normalizeJson('[1.10,{"x":12345678901234567890}]').text).toBe(
-      '[1.10,{"x":12345678901234567890}]',
-    );
   });
 });

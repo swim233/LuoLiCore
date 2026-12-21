@@ -11,7 +11,7 @@ import {
 import { dateMismatches, type DateMismatch } from './dates.js';
 import {
   actorKind,
-  backupDays,
+  backupCutoff,
   checksDates,
   digestLimits,
   keepsBackup,
@@ -36,7 +36,8 @@ import { createUndoTokens } from './undo.js';
  * - missing：这个会话没有这几条（认不出的编号也算），refs 是显示用的写法：认得出的是 `#` 加小写，
  *   认不出的是原来填的字（截到 20 个字符），按给的先后、不重复；
  * - reply-limit：这次改动会让这次回复改动的条数超过上限（只有洛璃在回复里的改动有）；
- * - date-mismatch：内容里成对的日期和星期对不上，mismatches 是对不上的那几对（只有洛璃的新增、更新查，整理也查）
+ * - date-mismatch：内容里成对的日期和星期对不上，mismatches 是对不上的那几对（洛璃的新增、更新查，整理、插件的新增
+ *   也查，面板的不查；见 rules.ts 的 checksDates）
  */
 export type MemoryProblem =
   | { code: 'empty' }
@@ -70,7 +71,7 @@ export type MemoryEditor = {
 };
 
 /**
- * 面板的操作不成的原因：除了 MemoryProblem 里的（reply-limit 面板不会有），还有
+ * 面板的操作不成的原因：除了 MemoryProblem 里的（reply-limit、date-mismatch 面板不会有），还有
  * - undo-expired：撤销的凭据不对、用过了、过期了、不是这个会话的；
  * - ref-taken：放回、恢复删除的留底时，编号已被这个会话的别的记忆占用；
  * - backup-missing：这个会话没有这条留底，或者它已经满 backupDays 天；
@@ -208,21 +209,19 @@ export type MemoryService = {
   readonly panel: PanelMemories;
 };
 
-const dayMs = 86_400_000;
-
 /**
  * 留底从什么时候起算「还没满 backupDays 天」：changedAt 不早于它的（含）给面板、能恢复。
  * 满 backupDays 天（正好 backupDays 天的也算）的不给
  */
-export function backupsSince(now: Date): string {
-  return new Date(now.getTime() - backupDays * dayMs + 1).toISOString();
+function backupsSince(now: Date): string {
+  return new Date(backupCutoff(now) + 1).toISOString();
 }
 
 /**
  * 内容里写着的 uid（Telegram 的用户 id）：「uid」（大小写都认，前面不能紧挨着英文字母）后面跟数字，中间可以有空白和
  * 一个冒号（半角、全角），如「uid 5568996608」「（uid 5278607717，@DogeNull）」「UID：123」。按出现的先后，不重复
  */
-export function uidsIn(text: string): string[] {
+function uidsIn(text: string): string[] {
   return [...new Set([...text.matchAll(/(?<![A-Za-z])uid\s*[:：]?\s*(\d+)/gi)].map((m) => m[1]!))];
 }
 
@@ -315,7 +314,10 @@ export function createMemoryService({
    * 一种身份的改动：留不留底、查不查日期、受不受一次回复的上限管照 rules.ts。run 是洛璃的这一次回复（整理）：
    * 回复 id 记进日志、按它数一次回复的条数，中止信号让排队期间已经中止的不再做；面板没有
    */
-  function editor(by: MemoryActor, run?: { replyId: string; signal?: AbortSignal }) {
+  function editor(
+    by: Exclude<MemoryActor, 'merge'>,
+    run?: { replyId: string; signal?: AbortSignal },
+  ) {
     const kind = actorKind(by);
     const backup = keepsBackup[kind];
     // 一次回复的条数只数受上限管的那种（回复里的工具）

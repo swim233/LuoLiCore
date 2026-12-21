@@ -150,9 +150,6 @@ export function sameRow(a: HistoryRow, b: HistoryRow): boolean {
   return left.every((value, index) => value === right[index]);
 }
 
-/** 找含某个词的消息：在序号小于 before（不给时不限）的消息里，最新的在前，取前 limit 条 */
-export type FindOptions = { before?: number; limit: number };
-
 /**
  * 筛哪些行：序号在 [from, before)（不给的一端不限），时间（毫秒）在 [since, until)（给了时没有时间的行不算），
  * 发言人（见 AuthorFilter）
@@ -302,8 +299,6 @@ export type SearchDb = HistoryReader & {
   conversations(): string[];
   /** 在一个事务里做 */
   transaction(run: () => void): void;
-  /** 在一个会话里找文字里出现某个词的消息（见 terms.ts 的含义），最新的在前 */
-  find(conversationId: string, word: string, options: FindOptions): HistoryRow[];
   /** 已索引了多少条消息：给了会话时只数它的 */
   indexed(conversationId?: string): number;
   /**
@@ -813,11 +808,6 @@ export function openSearchDb(path: string): SearchDb {
       return allConversations.all().map((row) => String(row.id));
     },
     transaction: (run) => transaction(db, run),
-    find(conversationId, word, { before, limit }) {
-      return search(conversationId, [word], before === undefined ? {} : { before }, limit).map(
-        ({ row }) => row,
-      );
-    },
     search,
     rows(conversationId, filter, order, limit = -1) {
       const params = filterParams(conversationId, filter);

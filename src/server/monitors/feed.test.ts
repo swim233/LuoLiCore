@@ -1,73 +1,25 @@
 import { asSchema } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import {
-  silentLogger,
-  ToolError,
-  type ToolContext,
-  type ToolDefinition,
-  type Trigger,
-} from '../../core/index.js';
-import { createRequester } from '../../net/index.js';
-import { closeAll, onClose, onlyLoopback, serve, type Handler } from '../../net/test-server.js';
-import { openFeedsDb } from '../feeds-db.js';
-import { plainCredentials } from '../credentials.js';
-import { installServices } from '../services/install.js';
-import { createServiceLayer } from '../services/layer.js';
-import { fakeService } from '../services/test-services.js';
+import { describe, expect, it } from 'vitest';
+import type { Handler } from '../../net/test-server.js';
 import { resultNotice } from '../services/tools.js';
-import { createTaskTools } from '../tasks/tools.js';
-import { fakeClock, testService } from '../test-kit.js';
 import { feedLimits, type FeedLimits } from './feed.js';
+import {
+  cleanupAfterEach,
+  minute,
+  monitorService,
+  replying,
+  servingWith,
+  start,
+  trigger,
+  useShanghaiTime,
+} from './test-monitors.js';
 import { createReadFeedTool } from './tools.js';
 
 // 查动态（read_feed，ADR-0014）：翻看监听任务存下来的条目。时间按上海（UTC+8）；外部服务是本地
 // HTTP 服务，经真的服务层；feeds.db 在内存里；定时器用假时钟
 
-let originalTz: string | undefined;
-beforeAll(() => {
-  originalTz = process.env.TZ;
-  process.env.TZ = 'Asia/Shanghai';
-});
-afterAll(() => {
-  if (originalTz === undefined) delete process.env.TZ;
-  else process.env.TZ = originalTz;
-});
-
-/** 假时钟的起点：上海 2026-11-09 21:30（周一） */
-const start = '2026-11-09T13:30:00.000Z';
-const minute = 60_000;
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
-/** 每次请求都回一句话（任务到点时的回复） */
-function replying(): MockLanguageModelV4 {
-  return new MockLanguageModelV4({
-    doStream: async () => ({
-      stream: new ReadableStream<StreamPart>({
-        start(controller) {
-          for (const part of [
-            { type: 'text-start', id: 't' },
-            { type: 'text-delta', id: 't', delta: '好的' },
-            { type: 'text-end', id: 't' },
-            {
-              type: 'finish',
-              finishReason: { unified: 'stop', raw: undefined },
-              usage: {
-                inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-                outputTokens: { total: 1, text: 1, reasoning: undefined },
-              },
-            },
-          ] as StreamPart[]) {
-            controller.enqueue(part);
-          }
-          controller.close();
-        },
-      }),
-    }),
-  });
-}
+useShanghaiTime();
+const cleanups = cleanupAfterEach();
 
 /** 一条：编号、标题、级别 */
 const item = (id: string, level = 'red') => ({ id, title: `标题 ${id}`, level });
@@ -87,119 +39,39 @@ const description = {
 
 const red = { field: 'level', op: 'eq', value: 'red' };
 
-const alice = { id: 'u-alice', name: 'Alice' };
-const trigger: Trigger = { author: alice, messageId: 'm-src' };
-
-const cleanups: Array<() => Promise<unknown> | unknown> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  await closeAll();
-});
-
 async function setup() {
   // 假的外部服务：回 { list: lists[q] }
   const lists: Record<string, unknown[]> = { sh: [] };
-  let requests = 0;
   const handler: Handler = (request, response) => {
-    requests++;
     const q = new URL(request.url ?? '/', 'http://x').searchParams.get('q') ?? '';
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ list: lists[q] ?? [] }));
   };
-  const server = await serve(handler);
-  const installed = installServices(
-    [fakeService({ baseUrl: server.origin })],
-    plainCredentials({}),
-    {
-      logger: silentLogger,
-      report: () => {},
-    },
-  );
-  if (!installed.ok) throw new Error(installed.error);
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester({ isBlocked: onlyLoopback });
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
-  const layer = createServiceLayer({
-    services: installed.services,
-    feeds,
-    requester,
-    logger: silentLogger,
-  });
-  const clock = fakeClock(start);
-  const service = await testService({
-    model: replying(),
-    taskTools: true,
-    clock,
-    now: () => clock.now(),
-    monitors: { layer, feeds },
-  });
-  const tasks = service.tasks!;
-  cleanups.push(() => service.sessions!.close(0, 300));
-  cleanups.push(() => tasks.stop());
-  const taskTools = Object.fromEntries(
-    createTaskTools(() => tasks, { monitors: { services: layer.services } }).map((tool) => [
-      tool.name,
-      tool,
-    ]),
-  ) as Record<string, ToolDefinition>;
-  const ctx = (conversationId: string): ToolContext => ({
-    conversation: { id: conversationId },
-    replyId: 'r1',
-    triggers: [trigger],
-    abortSignal: new AbortController().signal,
-    logger: silentLogger,
-    env: {},
-  });
-  async function call(tool: ToolDefinition, input: unknown, conversationId: string) {
-    return (await tool.execute(tool.input.parse(input), ctx(conversationId))) as string;
-  }
-  /** 建任务、改任务、取消任务 */
-  const run = (name: string, input: unknown, conversationId: string) =>
-    call(taskTools[name]!, input, conversationId);
+  const { layer, feeds, server } = await servingWith(handler);
+  const service = await monitorService({ model: replying(), layer, feeds, cleanups });
   /** 查动态；limits 给了时用换小了的上限 */
   const read = (input: unknown, conversationId: string, limits?: FeedLimits) =>
-    call(createReadFeedTool({ tasks: () => tasks, limits }), input, conversationId);
-  async function refused(input: unknown, conversationId: string): Promise<string> {
-    try {
-      await read(input, conversationId);
-    } catch (error) {
-      expect(error).toBeInstanceOf(ToolError);
-      return (error as ToolError).message;
-    }
-    throw new Error('应当以错误结果结束');
-  }
+    service.call(createReadFeedTool({ tasks: () => service.tasks, limits }), input, conversationId);
   /** 新建一个网页会话，在里面建监听任务（已有 initial 这几条），开始盯 */
   async function watch(initial: unknown[], fields: Record<string, unknown> = {}) {
     lists.sh = initial;
     const id = await service.observed.createConversation({ platform: 'web' });
-    await run(
+    await service.run(
       'create_task',
       { action: '有新的就记一下', kind: 'monitor', monitor: { ...description, ...fields } },
       id,
     );
-    tasks.start();
-    await tasks.settled();
+    service.tasks.start();
+    await service.tasks.settled();
     return id;
-  }
-  /** 往前走 ms，等定时器、查的请求、处理都做完 */
-  async function advance(ms: number): Promise<void> {
-    clock.advance(ms);
-    await tasks.settled();
   }
   return {
     ...service,
-    tasks,
     feeds,
     lists,
-    run,
     read,
-    refused,
     watch,
-    advance,
-    requests: () => requests,
+    requests: () => server.requests.length,
   };
 }
 
@@ -300,7 +172,7 @@ describe('查动态的工具', () => {
     expect(await s.read({ task: 'a00001' }, id)).toBe(text);
     expect(await s.read({ task: ' #A00001 ' }, id)).toBe(text);
     for (const task of ['1', 't1', 'T1', '＃a00001']) {
-      expect(await s.refused({ task }, id)).toBe('任务不存在');
+      expect(await s.refused('read_feed', { task }, id)).toBe('任务不存在');
     }
   });
 
@@ -383,14 +255,16 @@ describe('查动态的工具', () => {
     expect(ids(await s.read({ task: '#a00001' }, id))).toEqual([1]);
 
     const other = await s.observed.createConversation({ platform: 'web' });
-    expect(await s.refused({ task: '#a00001' }, other)).toBe('任务不存在');
-    expect(await s.refused({ task: '#a00099' }, id)).toBe('任务不存在');
-    expect(await s.refused({ task: '第一个' }, id)).toBe('任务不存在');
+    expect(await s.refused('read_feed', { task: '#a00001' }, other)).toBe('任务不存在');
+    expect(await s.refused('read_feed', { task: '#a00099' }, id)).toBe('任务不存在');
+    expect(await s.refused('read_feed', { task: '第一个' }, id)).toBe('任务不存在');
     const cli = await s.observed.createConversation({ platform: 'cli' });
-    expect(await s.refused({ task: '#a00001' }, cli)).toBe('任务不存在');
+    expect(await s.refused('read_feed', { task: '#a00001' }, cli)).toBe('任务不存在');
 
     await s.run('create_task', { action: '提醒交周报', kind: 'once', at: '2026-11-10 09:00' }, id);
-    expect(await s.refused({ task: '#a00002' }, id)).toBe('此任务为定时任务，没有保存的条目');
+    expect(await s.refused('read_feed', { task: '#a00002' }, id)).toBe(
+      '此任务为定时任务，没有保存的条目',
+    );
   });
 
   it('一条都没有：四种说法，都只有一行', async () => {
@@ -401,7 +275,7 @@ describe('查动态的工具', () => {
       conversationId: unseen,
       action: '有新的就记一下',
       schedule: { kind: 'monitor', monitor: { ...description, params: { q: 'gz' } } },
-      source: trigger,
+      source: trigger(),
       createdAt: start,
     });
     expect(await s.read({ task: '#a00001' }, unseen)).toBe('监听任务 #a00001 尚未保存任何条目。');

@@ -6,10 +6,9 @@ import { ServiceConfigError, type ServiceDefinition, type ServiceEnv } from '../
 import { CredentialError, type CredentialSource } from '../credentials.js';
 import { maxRequestsRange, minIntervalRange } from '../settings/plugin-settings.js';
 import { ServiceError } from './errors.js';
-import { buildPath, pathParams } from './params.js';
+import { minIntervalMinutes } from './layer.js';
+import { buildPath, paramRule, pathParams } from './params.js';
 import { createServiceRedactor } from './redact.js';
-
-export { pathParams } from './params.js';
 
 // 服务（ADR-0014）：启动时检查插件声明的服务，按凭据装上。检查声明不看凭据，有误时把问题列全；
 // 缺凭据的服务不装、提示一行；装上的服务再检查配置（地址、认证），有误时不装、提示一行（ADR-0030）。
@@ -63,8 +62,6 @@ export class ServiceDefinitionError extends Error {
 
 // 服务名、接口 id：同工具名
 const nameRule = /^[a-z][a-z0-9_]*$/;
-// 参数名（路径参数、查询参数）：字母开头，字母、数字、下划线
-const paramRule = /^[A-Za-z][A-Za-z0-9_]*$/;
 // 请求头的名字（HTTP 的 token）
 const headerRule = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const envRule = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -158,7 +155,7 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
     // 两项都是设置的默认值（ADR-0023）：最短间隔换成分钟、向上取整以后，和每天的上限一样要在设置的范围里
     if (!positiveInteger(limits.minIntervalSeconds)) {
       problem('最短间隔要是正整数（秒）');
-    } else if (Math.ceil(limits.minIntervalSeconds / 60) > minIntervalRange.max) {
+    } else if (minIntervalMinutes(limits.minIntervalSeconds) > minIntervalRange.max) {
       problem(`最短间隔不可超过 ${minIntervalRange.max} 分钟`);
     }
     if (!positiveInteger(limits.maxRequestsPerDay)) {

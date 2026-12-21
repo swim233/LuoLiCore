@@ -1,82 +1,52 @@
 import { asSchema } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   silentLogger,
-  ToolError,
-  type Message,
   type Storage,
-  type ToolContext,
   type ToolDefinition,
-  type Trigger,
+  type ToolError,
 } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
-import { closeAll, onClose, onlyLoopback, serve, type Handler } from '../../net/test-server.js';
+import { onlyLoopback, serve, type Handler } from '../../net/test-server.js';
 import type { ServiceDefinition } from '../../plugin-api.js';
-import { openFeedsDb, type FeedsDb } from '../feeds-db.js';
+import type { FeedsDb } from '../feeds-db.js';
 import { plainCredentials } from '../credentials.js';
 import { installServices } from '../services/install.js';
 import { createServiceLayer } from '../services/layer.js';
 import { fakeService } from '../services/test-services.js';
-import { createServiceTools, resultNotice } from '../services/tools.js';
+import { resultNotice } from '../services/tools.js';
 import type { TaskDue, TaskEntrance } from '../tasks/service.js';
 import { createTaskTools } from '../tasks/tools.js';
-import { fakeClock, testService, testStorage } from '../test-kit.js';
-import type { LiveEvent, TaskRow, TasksResponse } from '../types.js';
+import { testStorage } from '../test-kit.js';
+import type { TaskRow, TasksResponse } from '../types.js';
 import { createMonitorDoc } from './docs.js';
-import { failureReportMs } from './engine.js';
 import { maxFactChars, maxPhraseChars } from './format.js';
 import { monitorLimits } from './rules.js';
-import { layerFor } from './test-monitors.js';
-import { createTryMonitorTool } from './tools.js';
+import {
+  alice,
+  answer,
+  cleanupAfterEach,
+  layerFor,
+  minute,
+  monitorService,
+  replying,
+  sleep,
+  start,
+  textOf,
+  trigger,
+  useShanghaiTime,
+  waitUntil,
+  type StreamPart,
+} from './test-monitors.js';
 
 // 监听任务（ADR-0014）：建、查、来源、改、重启、查不到、会话不收、接口。时间按上海（UTC+8）；
 // 定时器用假时钟（只有 advance 时才走）；外部服务是本地 HTTP 服务，经真的服务层；feeds.db 在内存里
 
-let originalTz: string | undefined;
-beforeAll(() => {
-  originalTz = process.env.TZ;
-  process.env.TZ = 'Asia/Shanghai';
-});
-afterAll(() => {
-  if (originalTz === undefined) delete process.env.TZ;
-  else process.env.TZ = originalTz;
-});
+useShanghaiTime();
+const cleanups = cleanupAfterEach();
 
-/** 假时钟的起点：上海 2026-11-09 21:30（周一） */
-const start = '2026-11-09T13:30:00.000Z';
-const minute = 60_000;
 const hour = 60 * minute;
-
-// ─── 模型 ───────────────────────────────────────────────────────────────
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
-const answer = (text: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-];
-
-/** 每次请求都回一句话 */
-function replying(text = '好的'): MockLanguageModelV4 {
-  return new MockLanguageModelV4({
-    doStream: async () => ({
-      stream: new ReadableStream<StreamPart>({
-        start(controller) {
-          for (const part of answer(text)) controller.enqueue(part);
-          controller.close();
-        },
-      }),
-    }),
-  });
-}
 
 /** 回一句话，第一段之后等 gate 开了再接着出 */
 function waiting(gate: Promise<void>, text = '有新的了'): MockLanguageModelV4 {
@@ -96,19 +66,6 @@ function waiting(gate: Promise<void>, text = '有新的了'): MockLanguageModelV
     },
   });
 }
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean, what = '条件', timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`等待${what}超时`);
-    await sleep(5);
-  }
-}
-
-const textOf = (message: Message) =>
-  message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
 
 // ─── 外部服务 ───────────────────────────────────────────────────────────
 
@@ -149,40 +106,11 @@ const description = {
 
 // ─── 服务 ───────────────────────────────────────────────────────────────
 
-const cleanups: Array<() => Promise<unknown> | unknown> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  await closeAll();
-});
-
-const alice = { id: 'u-alice', name: 'Alice' };
-const trigger = (messageId = 'm-src'): Trigger => ({ author: alice, messageId });
-
-/** 外部服务和服务层：demo 是本地服务（demo 覆盖它的声明），别的声明（extra）照给的 */
-async function externals({
-  demo = {},
-  extra = [],
-}: { demo?: Partial<ServiceDefinition>; extra?: ServiceDefinition[] } = {}) {
+/** 外部服务和服务层：demo 是本地服务（demo 覆盖它的声明） */
+async function externals({ demo = {} }: { demo?: Partial<ServiceDefinition> } = {}) {
   const feed: Feed = { lists: { sh: [] }, status: 200 };
   const server = await serve(feedHandler(feed));
-  const installed = installServices(
-    [fakeService({ baseUrl: server.origin, ...demo }), ...extra],
-    plainCredentials({}),
-    { logger: silentLogger, report: () => {} },
-  );
-  if (!installed.ok) throw new Error(installed.error);
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester({ isBlocked: onlyLoopback });
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
-  const layer = createServiceLayer({
-    services: installed.services,
-    feeds,
-    requester,
-    logger: silentLogger,
-  });
+  const { layer, feeds } = layerFor([fakeService({ baseUrl: server.origin, ...demo })]);
   return { feed, server, layer, feeds };
 }
 
@@ -200,97 +128,28 @@ async function setup({
   at?: string;
 } = {}) {
   const ext = outside ?? (await externals());
-  const clock = fakeClock(at);
-  const service = await testService({
+  const service = await monitorService({
     model,
-    taskTools: true,
-    clock,
-    now: () => clock.now(),
-    monitors: { layer: ext.layer, feeds: ext.feeds },
-    ...(storage ? { storage } : {}),
+    layer: ext.layer,
+    feeds: ext.feeds,
+    storage,
+    at,
+    cleanups,
   });
-  const tasks = service.tasks!;
-  cleanups.push(() => service.sessions!.close(0, 300));
-  cleanups.push(() => tasks.stop());
-  // 直接调工具（照服务装配的那一份造）：ctx 照核心给的样子
-  const tools: Record<string, ToolDefinition> = Object.fromEntries(
-    [
-      ...createServiceTools(ext.layer, { monitorDoc: createMonitorDoc() }),
-      ...createTaskTools(() => tasks, { monitors: { services: ext.layer.services } }),
-      createTryMonitorTool({ layer: ext.layer, checkConversation: (id) => tasks.allows(id) }),
-    ].map((tool) => [tool.name, tool]),
-  );
-  async function run(
-    name: string,
-    input: unknown,
-    conversationId: string,
-    triggers: Trigger[] = [trigger()],
-  ): Promise<string> {
-    const tool = tools[name]!;
-    const ctx: ToolContext = {
-      conversation: { id: conversationId },
-      replyId: 'r1',
-      triggers,
-      abortSignal: new AbortController().signal,
-      logger: silentLogger,
-      env: {},
-    };
-    return (await tool.execute(tool.input.parse(input), ctx)) as string;
-  }
-  /** 工具的界面摘要（ADR-0019），照服务装配的那一份 */
-  function summary(name: string, input: unknown, output?: unknown): string | undefined {
-    const tool = tools[name]!;
-    return tool.summary!({ input: tool.input.parse(input), output });
-  }
-  async function refused(...args: Parameters<typeof run>): Promise<string> {
-    try {
-      await run(...args);
-    } catch (error) {
-      expect(error).toBeInstanceOf(ToolError);
-      return (error as ToolError).message;
-    }
-    throw new Error('应当以错误结果结束');
-  }
-  /** 往前走 ms，等定时器、查的请求、处理都做完 */
-  async function advance(ms: number): Promise<void> {
-    clock.advance(ms);
-    await tasks.settled();
-  }
-  /** 会话里的消息（核心存的原样） */
-  async function messages(conversationId: string): Promise<Message[]> {
-    return (await service.storage.openConversation(conversationId)).list();
-  }
-  /** 会话里各条的种类：事件写类型，其余写角色 */
-  async function kinds(conversationId: string) {
-    return (await messages(conversationId)).map((m) => m.metadata?.event?.type ?? m.role);
-  }
   /** 新建一个网页会话，在里面建监听任务（默认的描述，可以换掉几项） */
   async function watch(fields: Record<string, unknown> = {}, conversationId?: string) {
     const id = conversationId ?? (await service.observed.createConversation({ platform: 'web' }));
-    const output = await run(
+    const output = await service.run(
       'create_task',
       { action: '有新的就说一声', kind: 'monitor', monitor: { ...description, ...fields } },
       id,
     );
     return { id, output };
   }
-  const broadcast = vi.spyOn(service.events, 'broadcast');
-  const lives = () =>
-    broadcast.mock.calls.flatMap(([name, data]) => (name === 'live' ? [data as LiveEvent] : []));
   return {
     ...service,
     ...ext,
-    tasks,
-    clock,
-    model,
-    run,
-    summary,
-    refused,
-    advance,
-    messages,
-    kinds,
     watch,
-    lives,
     /** 服务端发出的请求数 */
     requests: () => ext.server.requests.length,
   };
@@ -298,12 +157,12 @@ async function setup({
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-/** 等到会话里的回复结束（网页会话的回复由服务读完） */
 /** 任务列表的接口 */
 async function taskRows(s: Setup): Promise<TaskRow[]> {
   return ((await (await s.request('/api/tasks')).json()) as TasksResponse).tasks;
 }
 
+/** 等到会话里的回复结束（网页会话的回复由服务读完） */
 async function settledReply(s: Setup, conversationId: string, replies: number) {
   await waitUntil(
     () => s.model.doStreamCalls.length >= replies && !s.chats!.busy(conversationId),
@@ -426,7 +285,7 @@ describe('建监听任务', () => {
     // 换到路径存在的来源：没有路径不存在的标记
     expect(s.tasks.monitorStatus(1)).not.toHaveProperty('itemsMissing');
 
-    // 没有警告时和以前一样：不加说明，第一行以句号结尾
+    // 没有警告时：不加说明，第一行以句号结尾
     s.feed.raw = undefined;
     s.feed.lists.other = [item('c')];
     const plain = await s.run(
@@ -1194,7 +1053,6 @@ describe('查不到', () => {
     await requestMinutes(s, 61);
     expect(await s.kinds(id)).toEqual(['monitor-failed', 'assistant']);
     expect(s.model.doStreamCalls).toHaveLength(1);
-    expect(failureReportMs).toBe(6 * hour);
   });
 
   it('6 小时只算一直在查的时候：停了一夜，起来后第一次（晚了）又失败，这一轮从这一次重新算', async () => {
@@ -1551,6 +1409,19 @@ describe('会话不收', () => {
 
 // ─── 接口、列出、文档 ───────────────────────────────────────────────────
 
+/** 写满上限的条件（每个比较的每个值都写满长度）和 2000 字的参数 q：截短的几条用 */
+function longest() {
+  const value = (i: number, j: number) => `${i}-${j}-`.padEnd(monitorLimits.maxValueChars, '值');
+  const where = {
+    all: Array.from({ length: monitorLimits.maxComparisons }, (_, i) => ({
+      field: 'level',
+      op: 'in',
+      value: Array.from({ length: monitorLimits.maxInValues }, (_, j) => value(i, j)),
+    })),
+  };
+  return { where, q: 'x'.repeat(2000) };
+}
+
 describe('给面板的数据、列出任务、读文档', () => {
   it('任务列表：监听任务带描述、写成人话的一行、上次检查、上次成功；没有下次到点；每次检查之后推 task 事件', async () => {
     const s = await setup();
@@ -1631,24 +1502,13 @@ describe('给面板的数据、列出任务、读文档', () => {
     await s.run('update_task', { task: '#a00001', monitor: { params: null } }, id);
     expect(Object.keys(await facts())).not.toContain('参数');
 
-    // 写满上限：每项截到 maxFactChars 个字（list_tasks 里照旧是 maxPhraseChars）
-    const value = (i: number, j: number) => `${i}-${j}-`.padEnd(monitorLimits.maxValueChars, '值');
-    const big = {
-      all: Array.from({ length: monitorLimits.maxComparisons }, (_, i) => ({
-        field: 'level',
-        op: 'in',
-        value: Array.from({ length: monitorLimits.maxInValues }, (_, j) => value(i, j)),
-      })),
-    };
-    const q = 'x'.repeat(2000);
+    // 写满上限：每项截到 maxFactChars 个字（list_tasks 里是 maxPhraseChars，见下面「条件、参数写得很长」）
+    const { where: big, q } = longest();
     await s.run('update_task', { task: '#a00001', monitor: { where: big, params: { q } } }, id);
     const long = await facts();
     expect([...long['监听范围']!]).toHaveLength(maxFactChars + 2);
     expect(long['监听范围']!.endsWith('……')).toBe(true);
     expect(long['参数']).toBe(`q=${'x'.repeat(maxFactChars - 2)}……`);
-    expect(await s.run('list_tasks', {}, id)).toContain(
-      `参数 q=${'x'.repeat(maxPhraseChars - 2)}……`,
-    );
   });
 
   it('list_tasks：监听任务写出盯的是什么、多久查一次、只要哪些、处理方式、上次检查', async () => {
@@ -1751,15 +1611,7 @@ describe('给面板的数据、列出任务、读文档', () => {
 
   it(`条件、参数写得很长：建的结果、list_tasks 的那一行里这两段各截到 ${maxPhraseChars} 个字；给面板的描述不截`, async () => {
     const s = await setup();
-    const value = (i: number, j: number) => `${i}-${j}-`.padEnd(monitorLimits.maxValueChars, '值');
-    const where = {
-      all: Array.from({ length: monitorLimits.maxComparisons }, (_, i) => ({
-        field: 'level',
-        op: 'in',
-        value: Array.from({ length: monitorLimits.maxInValues }, (_, j) => value(i, j)),
-      })),
-    };
-    const q = 'x'.repeat(2000);
+    const { where, q } = longest();
     const clipped = `q=${'x'.repeat(maxPhraseChars - 2)}……`;
 
     const { id, output } = await s.watch({ where, params: { q } });

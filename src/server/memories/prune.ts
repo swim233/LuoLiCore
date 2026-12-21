@@ -1,11 +1,9 @@
 import type { Logger, Storage } from '../../core/index.js';
 import { systemClock, type Clock } from '../tasks/service.js';
-import { backupDays } from './rules.js';
+import { backupCutoff } from './rules.js';
 
 /** 多久清一次留底 */
-export const pruneIntervalMs = 24 * 3_600_000;
-
-const dayMs = 86_400_000;
+const pruneIntervalMs = 24 * 3_600_000;
 
 /**
  * 留底满 backupDays 天清掉（ADR-0019）：开始时清一次，之后每 24 小时清一次，清的是所有会话里早于
@@ -28,7 +26,7 @@ export function startBackupPruning({
 
   async function prune(): Promise<void> {
     try {
-      const before = new Date(clock.now().getTime() - backupDays * dayMs).toISOString();
+      const before = new Date(backupCutoff(clock.now())).toISOString();
       const count = await storage.pruneMemoryBackups(before);
       if (count > 0) logger.info({ count }, 'memory.backups_pruned');
     } catch (error) {

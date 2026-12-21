@@ -3,7 +3,7 @@ import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js'
 import type { ServiceLayer } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
 import { typedTaskRef, type TaskService } from '../tasks/service.js';
-import { triggerOf, type MonitorPurpose } from './describe.js';
+import { problemList, triggerOf, type MonitorPurpose } from './describe.js';
 import { defaultFeedItems, maxFeedItems, type FeedLimits } from './feed.js';
 import { itemText, titleOf } from './format.js';
 import { fieldPaths } from './items.js';
@@ -131,11 +131,6 @@ function failureText(result: Extract<TrialResult, { ok: false }>): string {
   return `测试未通过：${fetchFailureText(result)}`;
 }
 
-/** 描述的问题逐条列出 */
-export function problemList(problems: readonly string[]): string {
-  return problems.map((line) => `- ${line}`).join('\n');
-}
-
 /**
  * 有警告时结果开头的几行：第一行是「已经做成的事，但有 N 个警告：」，警告逐条紧跟其后（试跑、建、
  * 换来源的结果都这样写，警告不排在最后）
@@ -151,7 +146,7 @@ export function warningLines(head: string, warnings: readonly string[]): string[
  * 试跑通过：取到几条、几条符合，字段，前几条的内容，最后告诉她可以建。有警告时第一行写数量、警告紧跟
  * 其后，再写取到几条（0 条时「当前没有条目……」接在同一行）
  */
-export function trialText(result: Extract<TrialResult, { ok: true }>): string {
+function trialText(result: Extract<TrialResult, { ok: true }>): string {
   const { monitor, items, matched, warnings, single } = result;
   const filtered = monitor.where !== undefined;
   const fit = matched.filter(Boolean).length;

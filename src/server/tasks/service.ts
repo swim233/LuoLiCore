@@ -14,6 +14,7 @@ import {
 import type { FeedsDb } from '../feeds-db.js';
 import {
   checkMonitor,
+  problemList,
   sourceSpec,
   triggerOf,
   type MonitorDescription,
@@ -53,7 +54,7 @@ import {
 } from './schedule.js';
 
 /** 晚了不超过这么久算到点，再晚算错过（服务停着、电脑睡着的那段时间） */
-export const lateLimitMs = 5 * 60_000;
+const lateLimitMs = 5 * 60_000;
 /** 定时器一次最多等这么久，到时候重新看一眼：电脑睡眠、系统改时间之后也能及时发现到点了 */
 export const maxWaitMs = 60_000;
 /** 每个会话最多几个进行中的任务 */
@@ -184,6 +185,9 @@ const scheduleKeys = ['kind', 'at', 'time', 'weekday', 'day', 'until'] as const;
 
 /** 建、改监听任务时填了 mode */
 const modeOnMonitor = 'mode 仅用于定时任务；监听任务的处理方式写在 monitor 里。';
+
+/** 建任务时这个会话进行中的任务已经满了（建定时任务、监听任务，插件建都是这一句） */
+const tooManyTasks = '此会话的任务已达上限，请先取消几个';
 
 type Failure = { ok: false; error: string };
 const fail = (error: string): Failure => ({ ok: false, error });
@@ -601,7 +605,7 @@ export function createTaskService({
         const timing = scheduleFrom({ ...input, kind: input.kind as ScheduleKind }, clock.now());
         if (!timing.ok) return timing;
         const active = await storage.listTasks({ conversationId, status: 'active' });
-        if (active.length >= maxActive) return fail('此会话的任务已达上限，请先取消几个');
+        if (active.length >= maxActive) return fail(tooManyTasks);
         const task = await storage.createTask({
           conversationId,
           action: action.text,
@@ -650,7 +654,7 @@ export function createTaskService({
         const timing = scheduleFrom(input, clock.now());
         if (!timing.ok) return timing;
         const active = await storage.listTasks({ conversationId, status: 'active' });
-        if (active.length >= maxActive) return fail('此会话的任务已达上限，请先取消几个');
+        if (active.length >= maxActive) return fail(tooManyTasks);
         const task = await storage.createTask({
           conversationId,
           action: action.text,
@@ -784,9 +788,8 @@ export function createTaskService({
         }
         const changes: TaskChanges = {};
         if (action) {
-          if ([...action].length > maxActionChars) {
-            return fail(`action 最多 ${maxActionChars} 个字，请写成一句话`);
-          }
+          const long = actionTooLong(action);
+          if (long) return long;
           changes.action = action;
         }
         if (timed) {
@@ -1039,10 +1042,7 @@ export function createTaskService({
   function checkAction(raw: string): { ok: true; text: string } | Failure {
     const text = raw.trim();
     if (!text) return fail('action 不能为空：写明触发时要做什么');
-    if ([...text].length > maxActionChars) {
-      return fail(`action 最多 ${maxActionChars} 个字，请写成一句话`);
-    }
-    return { ok: true, text };
+    return actionTooLong(text) ?? { ok: true, text };
   }
 
   /**
@@ -1123,14 +1123,14 @@ export function createTaskService({
     }
     const checked = checkMonitor(input.monitor, { services: monitors.layer, purpose: 'task' });
     if (!checked.ok)
-      return fail(`描述有问题，请修改后重新创建：\n${problemLines(checked.problems)}`);
+      return fail(`描述有问题，请修改后重新创建：\n${problemList(checked.problems)}`);
     const full = async () =>
       (await storage.listTasks({ conversationId, status: 'active' })).length >= maxActive;
-    if (await full()) return fail('此会话的任务已达上限，请先取消几个');
+    if (await full()) return fail(tooManyTasks);
     const fetched = await fetchFor(checked.monitor, input.signal, '未创建');
     if (!fetched.ok) return fetched;
     return exclusive(async () => {
-      if (await full()) return fail('此会话的任务已达上限，请先取消几个');
+      if (await full()) return fail(tooManyTasks);
       const task = await storage.createTask({
         conversationId,
         action: action.text,
@@ -1188,9 +1188,8 @@ export function createTaskService({
     if (!action && !patched && !until) {
       return fail('至少修改一项：填写新的 action 或 until，或者在 monitor 里填写要修改的字段');
     }
-    if (action && [...action].length > maxActionChars) {
-      return fail(`action 最多 ${maxActionChars} 个字，请写成一句话`);
-    }
+    const long = action ? actionTooLong(action) : undefined;
+    if (long) return long;
     if (patched && (!monitors || monitors.layer.services.length === 0)) {
       return fail('当前没有已安装的服务，无法修改监听任务的描述');
     }
@@ -1218,7 +1217,7 @@ export function createTaskService({
       let monitor = old;
       if (patched) {
         const checked = check(old);
-        if (!checked.ok) return fail(`描述有问题，未修改：\n${problemLines(checked.problems)}`);
+        if (!checked.ok) return fail(`描述有问题，未修改：\n${problemList(checked.problems)}`);
         refetched = refetchNeeded(old, checked.monitor);
         if (refetched && fetched?.identity !== sourceIdentity(sourceSpec(checked.monitor))) {
           return fail('未修改：此任务刚被修改过，请重新修改一次');
@@ -1291,17 +1290,19 @@ function mergeMonitor(
   return merged;
 }
 
+/** 「做什么」超过 maxActionChars 个字时的说明（建、改任务都查） */
+function actionTooLong(action: string): Failure | undefined {
+  return [...action].length > maxActionChars
+    ? fail(`action 最多 ${maxActionChars} 个字，请写成一句话`)
+    : undefined;
+}
+
 /**
  * 给了：不是 undefined、null，也不是空字符串（模型常给可选参数填空字符串）。监听任务的 until 是 null
  * 时是去掉截止日期，另外认
  */
 function given(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '';
-}
-
-/** 问题逐条列出 */
-function problemLines(problems: readonly string[]): string {
-  return problems.map((line) => `- ${line}`).join('\n');
 }
 
 export type TaskService = ReturnType<typeof createTaskService>;
@@ -1313,7 +1314,7 @@ export type TaskService = ReturnType<typeof createTaskService>;
  *    要有旧编号（换成随机编号之前就有的）；之后建的任务不认这种写法，当作不存在。
  * 取不到时 undefined。不管是哪个会话的、什么状态，由调用方再判断
  */
-export async function findTaskByRef(
+async function findTaskByRef(
   storage: Pick<Storage, 'getTask' | 'getTaskByRef'>,
   text: string,
 ): Promise<Task | undefined> {
@@ -1326,7 +1327,7 @@ export async function findTaskByRef(
 }
 
 /** 旧编号（换成随机编号之前的写法）：t7 或 7 → 7，不分大小写、前后空白不算；不对时 undefined */
-export function parseOldTaskRef(ref: string): number | undefined {
+function parseOldTaskRef(ref: string): number | undefined {
   const match = /^t?(\d{1,15})$/i.exec(ref.trim());
   return match ? Number(match[1]) : undefined;
 }
@@ -1335,7 +1336,7 @@ export function parseOldTaskRef(ref: string): number | undefined {
  * 别人填的任务编号写成给人看的样子（界面摘要用）：新编号是 #a3f9c2，旧编号是 t7；认不出（或不是字符串）时
  * 为 undefined
  */
-export function shownTaskRef(text: unknown): string | undefined {
+function shownTaskRef(text: unknown): string | undefined {
   if (typeof text !== 'string') return undefined;
   const ref = parseRef(text);
   if (ref !== undefined) return formatRef(ref);
@@ -1353,7 +1354,7 @@ export function typedTaskRef(text: unknown): string | undefined {
 }
 
 /** 发言人：名字，有 uid 时加上 */
-export function personOf(author: Trigger['author']): string {
+function personOf(author: Trigger['author']): string {
   return author.id === undefined ? author.name : `${author.name}（uid ${author.id}）`;
 }
 
@@ -1405,7 +1406,7 @@ function clause(text: string): string {
  * 到点的事件：做什么、谁什么时候让建的、是一次性的还是周期的。处理方式是自行决定时多第二行，和监听
  * 「自行决定」的事件那一行相同（decideEventLine）
  */
-export function dueText(task: Task, now: Date): string {
+function dueText(task: Task, now: Date): string {
   const kind =
     task.schedule.kind === 'once'
       ? '一次性任务'
@@ -1418,7 +1419,7 @@ export function dueText(task: Task, now: Date): string {
  * 错过的事件：哪个任务、本该几点（周期的超时几次、最近一次），之后怎样。给人看的说法一律叫
  * 「任务超时」，不说「错过了」（用户定的）
  */
-export function missedText(
+function missedText(
   task: Task,
   { count, last, next }: { count: number; last: Date; next: Date | undefined },
   now: Date,

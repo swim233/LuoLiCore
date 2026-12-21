@@ -14,21 +14,9 @@ import type { MemoryMergeResult } from '../types.js';
 import { createMergeTool } from './merge-tool.js';
 import type { MergeChanges, MemoryService } from './service.js';
 
-// 合并久远的记忆：每天 04:00（本机时区）把各会话里 14 天前的事件合并成往事，面板也能对一个会话立即合并一次。
+// 合并久远的记忆：每天 04:00（核心服务的时区）把各会话里 14 天前的事件合并成往事，面板也能对一个会话立即合并一次。
 // 请求怎么拼、怎么记账在核心（runMemoryMerge），检查和写在记忆的服务（merge），这里管：哪些会话够格、同一个会话同时
 // 只有一次合并、定时和补做、退出时中止
-
-/**
- * 合并一个会话的结果：
- * - merged：写了，往事变没变、更新几条、删除几条；
- * - nothing：不用合并（no-candidates 没有新增日期早于 cutoff 的普通记忆，不发请求；declined 她回了文字；unchanged
- *   她交来的和现在一样）；
- * - failed：出错、超时、请求了 3 次都没交成、冲突（conflict）、被中止（aborted）；详情只进日志
- */
-export type MergeRun =
-  | ({ kind: 'merged' } & MergeChanges)
-  | { kind: 'nothing'; reason: 'no-candidates' | 'declined' | 'unchanged' }
-  | { kind: 'failed'; reason: 'conflict' | 'error' | 'exhausted' | 'aborted' };
 
 /** 谁发起的合并：面板的「立即合并」、每天的定时合并 */
 export type MergeTrigger = 'panel' | 'schedule';
@@ -36,15 +24,19 @@ export type MergeTrigger = 'panel' | 'schedule';
 /** 合并开始、结束的通知（核心服务推成 merge_start、merge_end 事件，见 mergeNotifier） */
 export type MergeNotice =
   | { type: 'start'; conversationId: string; by: MergeTrigger }
-  | { type: 'end'; conversationId: string; by: MergeTrigger; run: MergeRun };
+  | { type: 'end'; conversationId: string; by: MergeTrigger; run: MemoryMergeResult };
 
 export type MemoryMerging = {
   /**
    * 开始合并一个会话（会话要存在）：这个会话已经有一次合并在跑（定时的、立即合并的）时返回 undefined，不排队；
    * 否则返回做完时兑现的 promise。开始的通知：面板发起的马上发；定时的取过快照、有够格的记忆才发（不够格的会话
-   * 不发请求，也不发通知）。发过开始的，做完时发结束的
+   * 不发请求，也不发通知）。发过开始的，做完时发结束的。结果（同 merge_end 事件里的）：
+   * - merged：写了，往事变没变、更新几条、删除几条；
+   * - nothing：不用合并（no-candidates 没有新增日期早于 cutoff 的普通记忆，不发请求；declined 她回了文字；
+   *   unchanged 她交来的和现在一样）；
+   * - failed：出错、超时、请求了 3 次都没交成、冲突（conflict）、被中止（aborted）；详情只进日志
    */
-  begin(conversationId: string, by: MergeTrigger): Promise<MergeRun> | undefined;
+  begin(conversationId: string, by: MergeTrigger): Promise<MemoryMergeResult> | undefined;
   /** 这个会话此刻是不是正在合并：发过开始的通知、还没发结束的 */
   merging(conversationId: string): boolean;
   /** 中止进行中的合并并等它们结束；之后开始的合并都以 aborted 结束 */
@@ -80,7 +72,7 @@ export function createMemoryMerging({
   now?: () => Date;
 }): MemoryMerging {
   const running = new Set<string>();
-  const tasks = new Set<Promise<MergeRun>>();
+  const tasks = new Set<Promise<MemoryMergeResult>>();
   // 发过开始的通知、还没发结束的
   const announced = new Set<string>();
   const closing = new AbortController();
@@ -100,13 +92,13 @@ export function createMemoryMerging({
   };
 
   /** eligible：取过快照、有够格的记忆，要发请求了 */
-  async function run(conversationId: string, eligible: () => void): Promise<MergeRun> {
+  async function run(conversationId: string, eligible: () => void): Promise<MemoryMergeResult> {
     const mergeId = generateId();
     const editor = service.merge({ replyId: mergeId, signal: closing.signal });
     const at = now();
     const snapshot = await editor.snapshot(conversationId);
     if (!snapshot.memories.some((memory) => mergeable(memory, at))) {
-      return { kind: 'nothing', reason: 'no-candidates' };
+      return { result: 'nothing', reason: 'no-candidates' };
     }
     eligible();
     const current = settings();
@@ -139,24 +131,24 @@ export function createMemoryMerging({
     switch (outcome) {
       case 'submitted':
         return changes.digest || changes.updated > 0 || changes.deleted > 0
-          ? { kind: 'merged', ...changes }
-          : { kind: 'nothing', reason: 'unchanged' };
+          ? { result: 'merged', ...changes }
+          : { result: 'nothing', reason: 'unchanged' };
       case 'declined':
-        return { kind: 'nothing', reason: 'declined' };
+        return { result: 'nothing', reason: 'declined' };
       case 'conflict':
-        return { kind: 'failed', reason: 'conflict' };
+        return { result: 'failed', reason: 'conflict' };
       case 'exhausted':
-        return { kind: 'failed', reason: 'exhausted' };
+        return { result: 'failed', reason: 'exhausted' };
       case 'aborted':
-        return { kind: 'failed', reason: 'aborted' };
+        return { result: 'failed', reason: 'aborted' };
       case 'failed':
-        return { kind: 'failed', reason: 'error' };
+        return { result: 'failed', reason: 'error' };
     }
   }
 
   return {
     begin(conversationId, by) {
-      if (closing.signal.aborted) return Promise.resolve({ kind: 'failed', reason: 'aborted' });
+      if (closing.signal.aborted) return Promise.resolve({ result: 'failed', reason: 'aborted' });
       if (running.has(conversationId)) return undefined;
       running.add(conversationId);
       const announce = () => {
@@ -167,9 +159,9 @@ export function createMemoryMerging({
       const task = run(conversationId, () => {
         if (by === 'schedule') announce();
       })
-        .catch((error: unknown): MergeRun => {
+        .catch((error: unknown): MemoryMergeResult => {
           // 取快照、读设置、打开会话出错（核心那一段从不抛错）
-          if (closing.signal.aborted) return { kind: 'failed', reason: 'aborted' };
+          if (closing.signal.aborted) return { result: 'failed', reason: 'aborted' };
           logger.warn(
             {
               conversationId,
@@ -177,7 +169,7 @@ export function createMemoryMerging({
             },
             'memory_merge.failed',
           );
-          return { kind: 'failed', reason: 'error' };
+          return { result: 'failed', reason: 'error' };
         })
         .then((result) => {
           // 先放开（收到结束的事件马上再点不会撞上「正在合并」），再发结束的通知
@@ -199,18 +191,6 @@ export function createMemoryMerging({
   };
 }
 
-/** 合并的结果写成接口、事件里的样子（MemoryMergeResult） */
-export function mergeResultOf(run: MergeRun): MemoryMergeResult {
-  switch (run.kind) {
-    case 'merged':
-      return { result: 'merged', digest: run.digest, updated: run.updated, deleted: run.deleted };
-    case 'nothing':
-      return { result: 'nothing', reason: run.reason };
-    case 'failed':
-      return { result: 'failed', reason: run.reason };
-  }
-}
-
 /** 合并的通知推给面板：开始的推 merge_start，结束的推 merge_end（带结果）。没开网页服务时不推 */
 export function mergeNotifier(
   events: Pick<Events, 'broadcast'> | undefined,
@@ -219,23 +199,23 @@ export function mergeNotifier(
     if (!events) return;
     const { conversationId, by } = notice;
     if (notice.type === 'start') events.broadcast('merge_start', { conversationId, by });
-    else events.broadcast('merge_end', { conversationId, by, ...mergeResultOf(notice.run) });
+    else events.broadcast('merge_end', { conversationId, by, ...notice.run });
   };
 }
 
-/** 定时合并的时刻：每天这个钟点（本机时区） */
-export const mergeHour = 4;
+/** 定时合并的时刻：每天这个钟点（核心服务的时区） */
+const mergeHour = 4;
 
 /** 定时器最长多久重看一次（电脑睡眠、改了系统时间也能发现） */
 const maxWaitMs = 60_000;
 
-/** 今天（本机时区）的定时合并时刻 */
+/** 今天（核心服务的时区）的定时合并时刻 */
 function todaySlot(now: Date): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate(), mergeHour);
 }
 
 /**
- * 定时合并（核心服务启动时开始）：每天 04:00（本机时区）一次，逐个合并够格的会话。到点的判断只看今天：现在已过今天
+ * 定时合并（核心服务启动时开始）：每天 04:00（核心服务的时区）一次，逐个合并够格的会话。到点的判断只看今天：现在已过今天
  * 的 04:00、上一次定时合并开始在它之前（含从没做过）就做；所以启动时今天的 04:00 已过、今天还没做过，开始以后补做
  * 一次（定时器的第一次检查，不挡启动），今天 04:00 之前启动的等到 04:00（昨天错过的不补）。
  * 做的时候先记下这一次开始的时间（存在库里，重启以后还在；开关关着的那一次也记，当天拨开不补），再看开关
@@ -279,7 +259,7 @@ export function startMemoryMergeSchedule({
     for (const { id } of conversations) {
       if (stopped) break;
       const merge = merging.begin(id, 'schedule');
-      if (merge) counts[(await merge).kind]++;
+      if (merge) counts[(await merge).result]++;
       else counts.busy++;
     }
     logger.info({ ...counts, ...(stopped ? { stopped: true } : {}) }, 'memory_merge.schedule_end');

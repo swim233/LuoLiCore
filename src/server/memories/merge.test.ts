@@ -37,7 +37,7 @@ import { createMemoryTools } from './tools.js';
 // （列出、改往事、删往事、清空和撤销、立即合并）、定时（假时钟）。模型是 mock 的。编号用 testRefs：记忆的第 n 条是
 // b 加 5 位的 n
 
-// 固定时区：今天、cutoff、04:00 都按本机时区
+// 固定时区：今天、cutoff、04:00 都按核心服务的时区
 let originalTz: string | undefined;
 beforeAll(() => {
   originalTz = process.env.TZ;
@@ -1064,7 +1064,7 @@ async function scheduleSetup({
   const merging: Pick<MemoryMerging, 'begin'> = {
     begin(conversationId) {
       merged.push(conversationId);
-      return Promise.resolve({ kind: 'nothing', reason: 'no-candidates' });
+      return Promise.resolve({ result: 'nothing', reason: 'no-candidates' });
     },
   };
   const a = await storage.createConversation({ platform: 'web' });
@@ -1086,7 +1086,7 @@ async function scheduleSetup({
 }
 
 describe('定时合并', () => {
-  it('每天 04:00（本机时区）一次：逐个合并全部会话，记下这一次的时间；第二天 04:00 再来', async () => {
+  it('每天 04:00（核心服务的时区）一次：逐个合并全部会话，记下这一次的时间；第二天 04:00 再来', async () => {
     // 上海时间 12-19 03:00，昨天做过
     const s = await scheduleSetup({
       start: '2026-12-18T19:00:00.000Z',

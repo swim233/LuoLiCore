@@ -8,17 +8,22 @@ import { recordingLogger, testService } from '../test-kit.js';
 import type { PasskeyCreationOptions, PasskeyRequestOptions } from '../types.js';
 import { createLoginNotifier } from './notify.js';
 import { hashPassword } from './password.js';
+import {
+  cheap,
+  chromeAndroid,
+  cookieOf,
+  fakeClock,
+  fromPeer,
+  json,
+  password,
+} from './test-auth.js';
 import { fakePasskey } from './test-passkey.js';
 
 // 登录通知（ADR-0034）：核心服务的登录接口（app.request()）接上真的 Telegram 前端，Bot API 是本地假的；看它收到的
 // 消息。钟点按上海（UTC+8）
 
-const password = 'correct horse battery staple';
-const json = { 'content-type': 'application/json' };
 const host = 'luoli.example.com';
 const origin = 'https://luoli.example.com';
-const chromeAndroid =
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 /** 私聊白名单里的用户 */
@@ -36,20 +41,17 @@ async function until(condition: () => boolean): Promise<void> {
 
 /** notifyTo 为 null 时是没填登录通知 */
 async function setup({ notifyTo = owner as string | null, telegram = true } = {}) {
-  const clock = { now: Date.parse('2026-12-18T08:00:00.000Z') };
+  const clock = fakeClock();
   const holder: { notify?: ReturnType<typeof createLoginNotifier>['notify'] } = {};
   const service = await testService({
     auth: {
       publicUrl: parsePublicUrl(origin)!,
-      now: () => new Date(clock.now),
+      now: clock.now,
       notify: (event) => holder.notify?.(event),
     },
   });
   cleanups.push(() => service.sessions?.close(0, 300));
-  service.webState.auth.setPassword(
-    await hashPassword(password, { N: 1024, r: 8, p: 1 }),
-    new Date(),
-  );
+  service.webState.auth.setPassword(await hashPassword(password, cheap), new Date());
 
   const api = await startFakeTelegram();
   cleanups.push(() => api.close());
@@ -118,12 +120,12 @@ async function setup({ notifyTo = owner as string | null, telegram = true } = {}
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      peer ? { incoming: { socket: { remoteAddress: peer } } } : undefined,
+      fromPeer(peer),
     );
   const loggedIn = async (peer = '203.0.113.5') => {
     const response = await call('/api/auth/login', { body: { password }, peer });
     expect(response.status).toBe(204);
-    return response.headers.getSetCookie()[0]!.split(';')[0]!;
+    return cookieOf(response)!;
   };
   /** 私聊里收到的消息的正文，按先后 */
   const received = () =>
@@ -170,7 +172,7 @@ describe('登录通知', () => {
       body: { currentPassword: password, newPassword: 'another long password' },
       cookie,
     });
-    const renewed = changed.headers.getSetCookie()[0]!.split(';')[0]!;
+    const renewed = cookieOf(changed)!;
     await step(4);
     await s.call(`/api/auth/passkeys/${device.id}`, { method: 'DELETE', cookie: renewed });
     await step(5);
@@ -196,7 +198,7 @@ describe('登录通知', () => {
 
     for (let i = 0; i < 5; i++) await wrong('203.0.113.5');
     await until(() => s.received().length === 1);
-    s.clock.now += 32 * 60_000;
+    s.clock.advance(32 * 60_000);
     for (let i = 0; i < 15; i++) await wrong(`198.51.100.${i}`);
     await until(() => s.received().length === 2);
 

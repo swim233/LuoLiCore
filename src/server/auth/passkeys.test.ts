@@ -12,17 +12,22 @@ import type {
 import { tokenHashOf } from './cli-token.js';
 import { hashPassword } from './password.js';
 import type { AuthEvent } from './service.js';
+import {
+  cheap,
+  chromeAndroid,
+  cookieOf,
+  fakeClock,
+  fromPeer,
+  json,
+  password,
+  readEvents,
+} from './test-auth.js';
 import { fakePasskey, flags, type FakeAlgorithm } from './test-passkey.js';
 
 // 通行密钥（ADR-0034）：经 Hono 的 app.request()，不起端口。假设备是测试里现生成的密钥对，照规范拼浏览器给的结果
 // （见 test-passkey.ts）。时间用假时钟
 
-const password = 'correct horse battery staple';
-const json = { 'content-type': 'application/json' };
-const cheap = { N: 1024, r: 8, p: 1 };
 const minute = 60_000;
-const chromeAndroid =
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const edgeWindows =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
 
@@ -38,16 +43,6 @@ const sites = {
   ip: { host: `127.0.0.1:${testPort}`, origin: `http://127.0.0.1:${testPort}` },
 } as const;
 type SiteName = keyof typeof sites;
-
-function fakeClock() {
-  const clock = { now: Date.parse('2026-12-18T08:00:00.000Z') };
-  return {
-    now: () => new Date(clock.now),
-    advance: (ms: number) => {
-      clock.now += ms;
-    },
-  };
-}
 
 async function setup({ site = 'localhost' as SiteName, author = 'Alice' } = {}) {
   const events: AuthEvent[] = [];
@@ -103,7 +98,7 @@ async function setup({ site = 'localhost' as SiteName, author = 'Alice' } = {}) 
           ? {}
           : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
       },
-      peer ? { incoming: { socket: { remoteAddress: peer } } } : undefined,
+      fromPeer(peer),
     );
 
   /** 用密码登录一次，返回 Cookie 头 */
@@ -175,37 +170,9 @@ async function setup({ site = 'localhost' as SiteName, author = 'Alice' } = {}) 
   const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
 
   /** 连上 SSE（读到 hello），返回「流结束了没有」（等到超时还没结束就是 false） */
-  const events$ = async (cookie: string) => {
-    const response = await service.bare('/api/events', { headers: { host, cookie } });
-    expect(response.status).toBe(200);
-    const reader = response.body!.getReader();
-    cleanups.push(() => reader.cancel().catch(() => undefined));
-    const decoder = new TextDecoder();
-    let text = '';
-    while (!text.includes('event: hello')) {
-      const { done, value } = await reader.read();
-      if (done) throw new Error('SSE 没等到 hello 就结束了');
-      text += decoder.decode(value, { stream: true });
-    }
-    let pending: ReturnType<typeof reader.read> | undefined;
-    return async (timeoutMs = 1000) => {
-      const deadline = Date.now() + timeoutMs;
-      for (;;) {
-        let timer: NodeJS.Timeout | undefined;
-        pending ??= reader.read();
-        const result = await Promise.race([
-          pending,
-          new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()));
-          }),
-        ]);
-        clearTimeout(timer);
-        if (!result) return false;
-        pending = undefined;
-        if (result.done) return true;
-      }
-    };
-  };
+  const events$ = async (cookie: string) =>
+    (await readEvents(await service.bare('/api/events', { headers: { host, cookie } }), cleanups))
+      .ended;
 
   return {
     service,
@@ -223,13 +190,6 @@ async function setup({ site = 'localhost' as SiteName, author = 'Alice' } = {}) 
     logs,
     events$,
   };
-}
-
-/** 响应里的登录 cookie，写成 Cookie 头 */
-function cookieOf(response: Response): string | undefined {
-  const [line] = response.headers.getSetCookie();
-  if (!line) return undefined;
-  return line.split(';')[0];
 }
 
 const algorithms: FakeAlgorithm[] = [-8, -7, -257];

@@ -28,8 +28,8 @@ export const defaultFeedItems = 10;
 /** 存的时候截掉了、解析不出来的条目写成这一句 */
 const unreadable = '（此条目过长，保存时已截断，无法显示）';
 
-/** 一条动态的数据；截掉了、解析不出来时没有 */
-function dataOf(item: FeedItem): JsonObject | undefined {
+/** 存着的一条动态的数据；存的时候截掉了、解析不出来时没有（查动态、引擎补到点时都这样读） */
+export function dataOf(item: Pick<FeedItem, 'data' | 'truncated'>): JsonObject | undefined {
   if (item.truncated) return undefined;
   try {
     const value = parseJson(item.data);

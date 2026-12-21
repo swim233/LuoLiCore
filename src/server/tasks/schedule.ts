@@ -5,7 +5,7 @@ import { weekdayIndex, weekdayPattern } from '../weekdays.js';
 // 测试里固定 TZ。夏令时这类本地时间不存在或重复的情况跟着 Date 走，不另外处理
 
 /** 一次性任务最远能约到几年后 */
-export const maxYearsAhead = 1;
+const maxYearsAhead = 1;
 
 /** 周期任务的种类，加上一次性的：建任务工具的 kind */
 export const scheduleKinds = ['once', 'daily', 'weekdays', 'weekly', 'monthly'] as const;
@@ -58,7 +58,7 @@ function validDate(year: number, month: number, day: number): boolean {
 }
 
 /** HH:mm（时可以是一位）→ 两位的 HH:mm；不对时 undefined */
-export function parseClock(text: string): string | undefined {
+function parseClock(text: string): string | undefined {
   const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
   if (!match) return undefined;
   const hour = Number(match[1]);
@@ -90,7 +90,7 @@ const atWeekday = new RegExp(
  * 给出时刻、写的那一天（YYYY-MM-DD，原样）和带着的星期（原样，没带时没有）；格式不对、日期不存在、
  * 星期后面还有别的字时 undefined。星期对不对得上由调用方核对
  */
-export function parseAt(text: string): { at: Date; date: string; weekday?: string } | undefined {
+function parseAt(text: string): { at: Date; date: string; weekday?: string } | undefined {
   const trimmed = text.trim();
   const match = atWeekday.exec(trimmed);
   const base = match ? match[1]! : trimmed;

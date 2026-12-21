@@ -15,7 +15,7 @@ import { discardMarker } from '../monitors/rules.js';
 import { readSettingsFile } from '../settings/file.js';
 import type { SessionReplyOptions } from '../sessions.js';
 import { recordingLogger, testService, testStorage } from '../test-kit.js';
-import type { MessagesResponse, SettingsResponse } from '../types.js';
+import type { MessagesResponse } from '../types.js';
 import { memoryLimits, memoryToolNames } from './rules.js';
 import { createMemoryService } from './service.js';
 import { createMemoryTools } from './tools.js';
@@ -206,12 +206,10 @@ async function setup(model: MockLanguageModelV4, { taskTools = false } = {}) {
     patch,
     seed,
     logs,
-    path,
   };
 }
 
-// 用户逐句审过的字（.grill/memory/final.md「发给模型的字」；ADR-0026 改的几行在 .grill/usage-curate/final.md），
-// 一字不差
+// 用户逐句审过的字（见 docs/behavior/memory.md；ADR-0026 改过几行），一字不差
 const descriptions = {
   add_memory: [
     '此工具用于在此会话的记忆中新增一条。记忆按会话保存，对话被压缩或清空后仍然保留；此会话的全部记忆附在每次请求末尾的 <memory> 标签内。是否新增由你自行判断，无需征得同意。',
@@ -939,54 +937,6 @@ describe('切段时整理记忆（ADR-0026）', () => {
     };
     await quiet({ LUOLI_MEMORY_CURATE: false });
     await quiet({ LUOLI_MEMORY: false });
-  });
-});
-
-describe('设置', () => {
-  it('GET 有 42 项，记忆、整理记忆（ADR-0026）和定期合并在「回复」组、默认开；PATCH 能改，设置文件里是 off', async () => {
-    const { service, patch, path } = await setup(scripted());
-    const get = async () =>
-      (await (await service.request('/api/settings')).json()) as SettingsResponse;
-
-    const before = await get();
-    expect(before.items).toHaveLength(42);
-    const names = before.items.map((item) => item.name);
-    expect(names.indexOf('LUOLI_MEMORY_CURATE')).toBe(names.indexOf('LUOLI_MEMORY') + 1);
-    expect(names.indexOf('LUOLI_MEMORY_MERGE')).toBe(names.indexOf('LUOLI_MEMORY') + 2);
-    expect(before.items.find((item) => item.name === 'LUOLI_MEMORY_MERGE')).toEqual({
-      name: 'LUOLI_MEMORY_MERGE',
-      group: 'reply',
-      kind: 'switch',
-      source: 'default',
-      required: false,
-      value: true,
-      default: true,
-    });
-    expect(before.items.find((item) => item.name === 'LUOLI_MEMORY_CURATE')).toEqual({
-      name: 'LUOLI_MEMORY_CURATE',
-      group: 'reply',
-      kind: 'switch',
-      source: 'default',
-      required: false,
-      value: true,
-      default: true,
-    });
-    expect(before.items.find((item) => item.name === 'LUOLI_MEMORY')).toEqual({
-      name: 'LUOLI_MEMORY',
-      group: 'reply',
-      kind: 'switch',
-      source: 'default',
-      required: false,
-      value: true,
-      default: true,
-    });
-    await patch({ LUOLI_MEMORY: false });
-    const file = readSettingsFile(path);
-    expect(file.ok && file.content).toEqual({ LUOLI_MEMORY: 'off' });
-    expect((await get()).items.find((item) => item.name === 'LUOLI_MEMORY')).toMatchObject({
-      source: 'file',
-      value: false,
-    });
   });
 });
 

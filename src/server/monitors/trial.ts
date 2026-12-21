@@ -21,13 +21,8 @@ import { matches } from './where.js';
  */
 export type FetchResult =
   | Fetched
-  | {
-      ok: false;
-      step: 'call' | 'parse' | 'items';
-      error: string;
-      kind?: ServiceErrorKind;
-      status?: number;
-    };
+  | { ok: false; step: 'call'; error: string; kind: ServiceErrorKind; status?: number }
+  | { ok: false; step: 'parse' | 'items'; error: string };
 
 /** 查通了：取到的条目、警告、items 的路径是不是不存在 */
 export type Fetched = Extract<ItemsResult, { ok: true }>;

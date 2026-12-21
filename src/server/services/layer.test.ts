@@ -44,7 +44,7 @@ async function closedPort(): Promise<number> {
  * 装上这些服务，建服务层：请求器只放行 127.0.0.1，feeds.db 默认在内存里，时间取 clock.now。
  * 返回服务层、feeds.db 和记下的日志
  */
-function layerFor(
+function layerWith(
   definitions: ServiceDefinition[],
   { env = {}, feeds, timeoutMs }: { env?: Env; feeds?: FeedsDb; timeoutMs?: number } = {},
 ) {
@@ -98,7 +98,7 @@ const pathOf = (server: TestServer, index = 0) => new URL(server.requests[index]
 describe('调一个接口', () => {
   it('路径参数、查询参数拼对了，地址可以带路径前缀；正文原样返回', async () => {
     const server = await serve(echoPath);
-    const { layer } = layerFor([fakeService({ baseUrl: `${server.origin}/v1/` })]);
+    const { layer } = layerWith([fakeService({ baseUrl: `${server.origin}/v1/` })]);
 
     const result = await layer.call('demo', 'item', { id: 42, lang: 'zh', q: '天 气' });
 
@@ -120,7 +120,7 @@ describe('调一个接口', () => {
 
   it('路径参数里有 /、?、..、空格、中文时整个值编码进一段，不改变路径的层次', async () => {
     const { server, service } = await local(echoPath);
-    const { layer } = layerFor([service]);
+    const { layer } = layerWith([service]);
     const values = ['a/b', 'x?y=1#z', '../../admin', '..%2F', 'a b', '上海', '...', 'a.b'];
 
     for (const value of values) await layer.call('demo', 'item', { id: value });
@@ -136,7 +136,7 @@ describe('调一个接口', () => {
 
   it('路径参数是空的、. 或 .. 时拒绝，不发请求', async () => {
     const { server, service } = await local(echoPath);
-    const { layer } = layerFor([service]);
+    const { layer } = layerWith([service]);
     for (const value of ['', '.', '..']) {
       const error = await failure(layer.call('demo', 'item', { id: value }));
       expect(error.kind).toBe('params');
@@ -147,7 +147,7 @@ describe('调一个接口', () => {
 
   it('没有的服务、没有的接口、没声明的参数、缺路径参数、值的类型不对：拒绝，没有请求发出去，也不算次数', async () => {
     const { server, service } = await local(echoPath);
-    const { layer, feeds } = layerFor([service]);
+    const { layer, feeds } = layerWith([service]);
     const hint = '接口 item 可用的参数：id（路径参数，必填）、lang、q';
     const cases: Array<[string, string, unknown, string, string]> = [
       ['nope', 'item', { id: 1 }, 'unknown', '服务不存在：nope（可用的服务：demo）'],
@@ -173,7 +173,7 @@ describe('调一个接口', () => {
 
   it('参数的值最多 2000 个字符：超了按参数不对拒绝，不发请求，也不算次数', async () => {
     const { server, service } = await local(echoPath);
-    const { layer, feeds } = layerFor([service]);
+    const { layer, feeds } = layerWith([service]);
 
     // 正好 2000 个字符的照常发出（太长的路径本地服务收不下，这里放在查询参数里）
     await layer.call('demo', 'item', { id: 'x', q: 'a'.repeat(2000) });
@@ -196,7 +196,7 @@ describe('调一个接口', () => {
       methods.push(request.method ?? '');
       ok('{}')(request, response);
     });
-    const { layer } = layerFor([service]);
+    const { layer } = layerWith([service]);
     await layer.call('demo', 'search', { q: 'x' });
     expect(methods).toEqual(['GET']);
     expect(server.requests[0]!.headers.accept).toBe('application/json, */*;q=0.8');
@@ -209,7 +209,7 @@ describe('调一个接口', () => {
 describe('只检查、不发请求', () => {
   it('服务、接口、参数的检查和 call 的一样；通过时什么都不做，不发请求，也不算次数', async () => {
     const { server, service } = await local(echoPath);
-    const { layer, feeds, entries } = layerFor([service]);
+    const { layer, feeds, entries } = layerWith([service]);
 
     expect(() => layer.check('demo', 'item', { id: '7', q: 'x' })).not.toThrow();
     expect(() => layer.check('demo', 'search')).not.toThrow();
@@ -254,7 +254,7 @@ describe('正文里的数字', () => {
         'content-type': 'application/json',
       }),
     );
-    const { layer } = layerFor([service]);
+    const { layer } = layerWith([service]);
 
     const { body } = await layer.call('demo', 'search');
 
@@ -270,7 +270,7 @@ describe('认证', () => {
       env: ['LUOLI_TEST_KEY'],
       auth: { type: 'header', header: 'X-Api-Key', env: 'LUOLI_TEST_KEY', prefix: 'Key ' },
     });
-    const { layer } = layerFor([service], { env: { LUOLI_TEST_KEY: 'key-value-123' } });
+    const { layer } = layerWith([service], { env: { LUOLI_TEST_KEY: 'key-value-123' } });
     await layer.call('demo', 'search');
     expect(server.requests[0]!.headers['x-api-key']).toBe('Key key-value-123');
   });
@@ -289,7 +289,7 @@ describe('认证', () => {
         },
       },
     });
-    const { layer } = layerFor([service], { env: { LUOLI_TEST_ID: 'id-0001' } });
+    const { layer } = layerWith([service], { env: { LUOLI_TEST_ID: 'id-0001' } });
     clock.now = new Date('2026-11-16T02:00:00Z');
     await layer.call('demo', 'search');
     clock.now = new Date('2026-11-16T02:05:00Z');
@@ -317,7 +317,7 @@ describe('认证', () => {
         auth: { type: 'header', header: 'X-Api-Key', env: 'LUOLI_TEST_KEY' },
       },
     );
-    const { layer } = layerFor([service], { env: { LUOLI_TEST_KEY: 'key-value-123' } });
+    const { layer } = layerWith([service], { env: { LUOLI_TEST_KEY: 'key-value-123' } });
 
     const error = await failure(layer.call('demo', 'search'));
 
@@ -337,7 +337,7 @@ describe('认证', () => {
         },
       },
     });
-    const { layer } = layerFor([service]);
+    const { layer } = layerWith([service]);
     const error = await failure(layer.call('demo', 'search'));
     expect([error.kind, error.message]).toEqual(['auth', '服务 demo 认证出错，请求未发出']);
     expect(server.requests).toHaveLength(0);
@@ -350,7 +350,7 @@ describe('响应', () => {
       response.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });
       response.end(gzipSync(JSON.stringify({ text: '晴' })));
     });
-    const { layer } = layerFor([service]);
+    const { layer } = layerWith([service]);
     expect(JSON.parse((await layer.call('demo', 'search')).body)).toEqual({ text: '晴' });
   });
 
@@ -372,7 +372,7 @@ describe('响应', () => {
         },
       }),
     );
-    const { layer } = layerFor([service]);
+    const { layer } = layerWith([service]);
 
     const bad = await failure(layer.call('demo', 'item', { id: 'bad' }));
     expect([bad.kind, bad.status, bad.message]).toEqual([
@@ -393,7 +393,7 @@ describe('响应', () => {
       received();
       // 不回应
     });
-    const { layer } = layerFor([service], { timeoutMs: 200 });
+    const { layer } = layerWith([service], { timeoutMs: 200 });
 
     const timeout = await failure(layer.call('demo', 'search'));
     expect([timeout.kind, timeout.message]).toEqual(['timeout', '服务 demo 超过 0.2 秒未响应']);
@@ -405,7 +405,7 @@ describe('响应', () => {
     const aborted = await failure(pending);
     expect([aborted.kind, aborted.message]).toEqual(['aborted', '对服务 demo 的调用已中止']);
 
-    const { layer: unreachable } = layerFor([
+    const { layer: unreachable } = layerWith([
       fakeService({ name: 'gone', baseUrl: `http://127.0.0.1:${await closedPort()}` }),
     ]);
     const network = await failure(unreachable.call('gone', 'search'));
@@ -418,7 +418,7 @@ describe('响应', () => {
       env: ['LUOLI_TEST_KEY'],
       auth: { type: 'header', header: 'X-Api-Key', env: 'LUOLI_TEST_KEY' },
     });
-    const { layer, feeds, entries } = layerFor([service], {
+    const { layer, feeds, entries } = layerWith([service], {
       env: { LUOLI_TEST_KEY: 'key-value-123' },
     });
     const broken = new Error('database is locked（key-value-123）');
@@ -456,7 +456,7 @@ describe('响应', () => {
       response.end(text);
     };
     const server = await serve(echo);
-    const { layer } = layerFor(
+    const { layer } = layerWith(
       [
         fakeService({
           env: ['LUOLI_TEST_KEY', 'LUOLI_TEST_PORT'],
@@ -515,7 +515,7 @@ describe('抹凭据：先规整 JSON，再抹', () => {
         },
       },
     );
-    return layerFor([service], { env: { LUOLI_TEST_TOKEN: secret } }).layer;
+    return layerWith([service], { env: { LUOLI_TEST_TOKEN: secret } }).layer;
   }
 
   it('成功的正文：凭据写成 \\/、\\uXXXX（大小写、混着写）时，规整以后照样抹掉；JSON 用 2 个空格排版', async () => {
@@ -532,12 +532,16 @@ describe('抹凭据：先规整 JSON，再抹', () => {
     expect(body).not.toContain('Secret');
   });
 
-  it('错误说明里的原因：同样先规整、再抹、再截短', async () => {
-    const layer = await echoing(`{"error":"bad token ${slashed}","echo":"${unicode}"}`);
+  it('错误说明里的原因：同样先规整（不排版，数字照原文）、再抹、再截短', async () => {
+    const layer = await echoing(
+      `{"error":"bad token ${slashed}","echo":"${unicode}", "id": 9007199254740993, "v": [1.10]}`,
+    );
 
     const error = await failure(layer.call('demo', 'item', { id: 'fail' }));
 
-    expect(error.message).toBe('服务 demo 返回 HTTP 400：{"error":"bad token ***","echo":"***"}');
+    expect(error.message).toBe(
+      '服务 demo 返回 HTTP 400：{"error":"bad token ***","echo":"***","id":9007199254740993,"v":[1.10]}',
+    );
   });
 
   it('不是 JSON 的正文（如截断了的 JSON、网页里嵌的 JSON）：各种转义写法也认得出', async () => {
@@ -561,7 +565,7 @@ describe('抹凭据：先规整 JSON，再抹', () => {
       );
     };
     const server = await serve(echo);
-    const { layer } = layerFor(
+    const { layer } = layerWith(
       [
         fakeService({
           name: 'short',
@@ -608,7 +612,7 @@ describe('每天的上限', () => {
       }),
       { limits: { minIntervalSeconds: 60, maxRequestsPerDay: 3 } },
     );
-    const { layer, feeds } = layerFor([service]);
+    const { layer, feeds } = layerWith([service]);
     clock.now = new Date(2026, 10, 16, 23, 59);
 
     await layer.call('demo', 'search');
@@ -642,14 +646,14 @@ describe('每天的上限', () => {
     clock.now = new Date(2026, 10, 16, 12, 0);
 
     const first = openFeedsDb(path);
-    const { layer } = layerFor(services(), { feeds: first });
+    const { layer } = layerWith(services(), { feeds: first });
     await layer.call('demo', 'search');
     await layer.call('demo', 'search');
     first.close();
 
     const second = openFeedsDb(path);
     onClose(async () => second.close());
-    const { layer: again } = layerFor(services(), { feeds: second });
+    const { layer: again } = layerWith(services(), { feeds: second });
     expect((await failure(again.call('demo', 'search'))).kind).toBe('quota');
     await again.call('other', 'search');
     expect(second.requestsOn('demo', '2026-11-16')).toBe(2);
@@ -660,7 +664,7 @@ describe('每天的上限', () => {
 describe('日志', () => {
   it('每次调用一条 service.call：服务名、接口、状态码或错误的类别、耗时、正文长度、今天第几次；不记参数、地址、正文', async () => {
     const { service } = await local(ok('{"a":"正文的内容"}'));
-    const { layer, entries } = layerFor([service]);
+    const { layer, entries } = layerWith([service]);
     clock.now = new Date(2026, 10, 16, 8, 0);
 
     await layer.call('demo', 'item', { id: 'secret-param', q: '查询的词' });
@@ -712,7 +716,7 @@ describe('日志', () => {
 describe('读文档', () => {
   it('总说明、某一节；每次都重新读文件', async () => {
     const docs = fakeDocs('demo', ['item', 'search']);
-    const { layer } = layerFor([fakeService({ docs })]);
+    const { layer } = layerWith([fakeService({ docs })]);
 
     expect(await layer.readDoc('demo')).toBe('# demo 的总说明\n\n这是假的文档。\n');
     expect(await layer.readDoc('demo', 'item')).toBe('# demo 的 item 一节\n');
@@ -723,7 +727,7 @@ describe('读文档', () => {
 
   it('不存在的服务、节：unknown，列出有哪些；运行中文件读不到：docs', async () => {
     const docs = fakeDocs('demo', ['item', 'search']);
-    const { layer } = layerFor([fakeService({ docs })]);
+    const { layer } = layerWith([fakeService({ docs })]);
 
     const service = await failure(layer.readDoc('nope'));
     expect([service.kind, service.message]).toEqual([
@@ -745,7 +749,7 @@ describe('读文档', () => {
   });
 
   it('装上的服务列在 services 里：名字、名称、简介、接口（id、名称、路径参数、查询参数）、最短间隔、每天的上限', () => {
-    const { layer } = layerFor([fakeService()]);
+    const { layer } = layerWith([fakeService()]);
     expect(layer.services).toEqual([
       {
         name: 'demo',

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { chunkHash, chunksOf, chunkTextOf } from './chunks.js';
 import type { HistoryRow } from './rows.js';
 
-// 切小段（chunks.ts）：一段里进了表的消息怎么切成块、每块的文字
+// 切片段（chunks.ts）：一段里进了表的消息怎么切成块、每块的文字
 
 const minute = 60_000;
 let seqs = 0;
@@ -34,7 +34,7 @@ const run = (n: number, start = 0) =>
 const ranges = (rows: HistoryRow[]) =>
   chunksOf(rows).map(({ first, last, assistant }) => [first, last, assistant] as const);
 
-describe('切小段', () => {
+describe('切片段', () => {
   it('8 条一窗、每次挪 4 条；不足 8 条的一串是一窗；最后一窗不足 8 条照样算，不和前一窗完全重复', () => {
     for (const [n, expected] of [
       [3, [[0, 2]]],

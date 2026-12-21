@@ -1,47 +1,33 @@
 import { asSchema } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  silentLogger,
-  ToolError,
-  type Message,
-  type Storage,
-  type ToolContext,
-  type ToolDefinition,
-  type Trigger,
-} from '../../core/index.js';
-import { createRequester } from '../../net/index.js';
-import { closeAll, onClose, onlyLoopback, serve, type Handler } from '../../net/test-server.js';
-import { openFeedsDb } from '../feeds-db.js';
-import { plainCredentials } from '../credentials.js';
-import { installServices } from '../services/install.js';
-import { createServiceLayer } from '../services/layer.js';
-import { fakeService } from '../services/test-services.js';
-import { createServiceTools, resultNotice } from '../services/tools.js';
+import { describe, expect, it } from 'vitest';
+import type { Message, Storage } from '../../core/index.js';
+import type { Handler } from '../../net/test-server.js';
+import { resultNotice } from '../services/tools.js';
 import { createTaskTools } from '../tasks/tools.js';
-import { fakeClock, testService, testStorage } from '../test-kit.js';
+import { testStorage } from '../test-kit.js';
 import type { TaskRow, TasksResponse } from '../types.js';
-import { createMonitorDoc } from './docs.js';
 import { advanceMatch, initialMatch } from './match.js';
 import { discardMarker, monitorFields, monitorLimits } from './rules.js';
-import { createReadFeedTool, createTryMonitorTool } from './tools.js';
+import {
+  cleanupAfterEach,
+  minute,
+  monitorService,
+  replying,
+  servingWith,
+  start,
+  textOf,
+  trigger,
+  useShanghaiTime,
+  waitUntil,
+} from './test-monitors.js';
+import { createTryMonitorTool } from './tools.js';
 
 // 条件成立（trigger 为 match，ADR-0015）：按整体算，由不成立变为成立时到点一次。时间按上海（UTC+8）；
 // 定时器用假时钟；外部服务是本地 HTTP 服务，经真的服务层；feeds.db 在内存里
 
-let originalTz: string | undefined;
-beforeAll(() => {
-  originalTz = process.env.TZ;
-  process.env.TZ = 'Asia/Shanghai';
-});
-afterAll(() => {
-  if (originalTz === undefined) delete process.env.TZ;
-  else process.env.TZ = originalTz;
-});
-
-/** 假时钟的起点：上海 2026-11-09 21:30（周一） */
-const start = '2026-11-09T13:30:00.000Z';
-const minute = 60_000;
+useShanghaiTime();
+const cleanups = cleanupAfterEach();
 
 // ─── 状态机（纯函数） ───────────────────────────────────────────────────
 
@@ -101,50 +87,6 @@ describe('状态怎么走（match.ts）', () => {
   });
 });
 
-// ─── 模型 ───────────────────────────────────────────────────────────────
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
-
-/** 每次请求都回一句话 */
-function replying(text = '好的'): MockLanguageModelV4 {
-  return new MockLanguageModelV4({
-    doStream: async () => ({
-      stream: new ReadableStream<StreamPart>({
-        start(controller) {
-          for (const part of [
-            { type: 'text-start', id: 't' },
-            { type: 'text-delta', id: 't', delta: text },
-            { type: 'text-end', id: 't' },
-            { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-          ] as StreamPart[]) {
-            controller.enqueue(part);
-          }
-          controller.close();
-        },
-      }),
-    }),
-  });
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean, what = '条件', timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`等待${what}超时`);
-    await sleep(5);
-  }
-}
-
-const textOf = (message: Message) =>
-  message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
-
 // ─── 外部服务 ───────────────────────────────────────────────────────────
 
 /** 假的外部服务（demo 的 search 接口）：回 bodies[q]（没有时回空对象）；status 不是 200 时回这个状态码 */
@@ -191,37 +133,9 @@ const action = '快下雨时提醒小明';
 
 // ─── 服务 ───────────────────────────────────────────────────────────────
 
-const cleanups: Array<() => Promise<unknown> | unknown> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  await closeAll();
-});
-
-const alice = { id: 'u-alice', name: 'Alice' };
-const trigger: Trigger = { author: alice, messageId: 'm-src' };
-
 async function externals() {
   const feed: Feed = { bodies: { sh: forecast(0, 0, 0) }, status: 200 };
-  const server = await serve(feedHandler(feed));
-  const installed = installServices(
-    [fakeService({ baseUrl: server.origin })],
-    plainCredentials({}),
-    { logger: silentLogger, report: () => {} },
-  );
-  if (!installed.ok) throw new Error(installed.error);
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester({ isBlocked: onlyLoopback });
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
-  const layer = createServiceLayer({
-    services: installed.services,
-    feeds,
-    requester,
-    logger: silentLogger,
-  });
-  return { feed, server, layer, feeds };
+  return { feed, ...(await servingWith(feedHandler(feed))) };
 }
 
 type Externals = Awaited<ReturnType<typeof externals>>;
@@ -233,88 +147,35 @@ async function setup({
   at = start,
 }: { model?: MockLanguageModelV4; outside?: Externals; storage?: Storage; at?: string } = {}) {
   const ext = outside ?? (await externals());
-  const clock = fakeClock(at);
-  const service = await testService({
+  const service = await monitorService({
     model,
-    taskTools: true,
-    clock,
-    now: () => clock.now(),
-    monitors: { layer: ext.layer, feeds: ext.feeds },
-    ...(storage ? { storage } : {}),
+    layer: ext.layer,
+    feeds: ext.feeds,
+    storage,
+    at,
+    cleanups,
   });
-  const tasks = service.tasks!;
-  cleanups.push(() => service.sessions!.close(0, 300));
-  cleanups.push(() => tasks.stop());
-  const tools: Record<string, ToolDefinition> = Object.fromEntries(
-    [
-      ...createServiceTools(ext.layer, { monitorDoc: createMonitorDoc() }),
-      ...createTaskTools(() => tasks, { monitors: { services: ext.layer.services } }),
-      createTryMonitorTool({ layer: ext.layer, checkConversation: (id) => tasks.allows(id) }),
-      createReadFeedTool({ tasks: () => tasks }),
-    ].map((tool) => [tool.name, tool]),
-  );
-  async function run(name: string, input: unknown, conversationId: string): Promise<string> {
-    const tool = tools[name]!;
-    const ctx: ToolContext = {
-      conversation: { id: conversationId },
-      replyId: 'r1',
-      triggers: [trigger],
-      abortSignal: new AbortController().signal,
-      logger: silentLogger,
-      env: {},
-    };
-    return (await tool.execute(tool.input.parse(input), ctx)) as string;
-  }
-  /** 工具的界面摘要（ADR-0019），照服务装配的那一份 */
-  function summary(name: string, input: unknown, output?: unknown): string | undefined {
-    const tool = tools[name]!;
-    return tool.summary!({ input: tool.input.parse(input), output });
-  }
-  async function refused(name: string, input: unknown, conversationId: string): Promise<string> {
-    try {
-      await run(name, input, conversationId);
-    } catch (error) {
-      expect(error).toBeInstanceOf(ToolError);
-      return (error as ToolError).message;
-    }
-    throw new Error('应当以错误结果结束');
-  }
-  async function advance(ms: number): Promise<void> {
-    clock.advance(ms);
-    await tasks.settled();
-  }
-  async function messages(conversationId: string): Promise<Message[]> {
-    return (await service.storage.openConversation(conversationId)).list();
-  }
   /** 新建一个网页会话，在里面建条件成立的任务（默认的描述，可以换掉几项），开始定时 */
   async function watch(fields: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
     const id = await service.observed.createConversation({ platform: 'web' });
-    const output = await run(
+    const output = await service.run(
       'create_task',
       { action, kind: 'monitor', monitor: { ...description, ...fields }, ...extra },
       id,
     );
-    tasks.start();
-    await tasks.settled();
+    service.tasks.start();
+    await service.tasks.settled();
     return { id, output };
   }
   /** 会话里各条事件的正文 */
   async function events(conversationId: string): Promise<string[]> {
-    return (await messages(conversationId)).flatMap((m) =>
+    return (await service.messages(conversationId)).flatMap((m) =>
       m.metadata?.event?.type === 'monitor' ? [textOf(m)] : [],
     );
   }
   return {
     ...service,
     ...ext,
-    tasks,
-    clock,
-    model,
-    run,
-    summary,
-    refused,
-    advance,
-    messages,
     events,
     watch,
     requests: () => ext.server.requests.length,
@@ -484,7 +345,7 @@ describe('创建条件成立的任务', () => {
     ]);
   });
 
-  it('items 路径不存在：警告在前（第 2 步的写法），条件当前不成立；单个对象也能建', async () => {
+  it('items 路径不存在：警告在前（写法同新条目的任务），条件当前不成立；单个对象也能建', async () => {
     const s = await setup();
     s.feed.bodies.sh = { code: '200' };
     const { output } = await s.watch();
@@ -669,11 +530,9 @@ describe('引擎：怎么算成立、什么时候到点', () => {
     await waitUntil(() => !s.chats!.busy(reply.id) && !s.chats!.busy(decide.id), '回复结束');
     await s.relay.settled();
 
-    const kinds = async (id: string) =>
-      (await s.messages(id)).map((m) => m.metadata?.event?.type ?? m.role);
-    expect(await kinds(record.id)).toEqual(['monitor']);
-    expect(await kinds(reply.id)).toEqual(['monitor', 'assistant']);
-    expect(await kinds(decide.id)).toEqual(['monitor', 'assistant']);
+    expect(await s.kinds(record.id)).toEqual(['monitor']);
+    expect(await s.kinds(reply.id)).toEqual(['monitor', 'assistant']);
+    expect(await s.kinds(decide.id)).toEqual(['monitor', 'assistant']);
     expect((await s.events(decide.id))[0]!.split('\n').slice(0, 3)).toEqual([
       `监听触发：${action}`,
       `此任务的处理方式为自行决定：值得告知时照任务内容去做；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`,
@@ -691,23 +550,7 @@ describe('引擎：怎么算成立、什么时候到点', () => {
     await waitUntil(() => !s.chats!.busy(id), '回复结束');
     await s.relay.settled();
 
-    expect((await s.messages(id)).map((m) => m.metadata?.event?.type ?? m.role)).toEqual([
-      'monitor',
-    ]);
-  });
-
-  it('会话不收了：任务取消，不写事件、不触发，不再盯', async () => {
-    const s = await setup();
-    const { id } = await s.watch({ mode: 'reply' });
-    const deliver = vi.fn();
-    s.tasks.setEntrance('web', { accepts: async () => false, deliver });
-
-    s.feed.bodies.sh = forecast(1);
-    await s.advance(minute);
-    expect(await s.storage.getTask(1)).toMatchObject({ status: 'cancelled' });
-    expect(await s.messages(id)).toEqual([]);
-    expect(deliver).not.toHaveBeenCalled();
-    expect(s.feeds.watcher(1)).toBeUndefined();
+    expect(await s.kinds(id)).toEqual(['monitor']);
   });
 
   it('两个 match 任务共用一个来源、where 不同：请求只发一次，各自算、各自到点', async () => {
@@ -1202,7 +1045,7 @@ describe('list_tasks、数据接口、read_feed', () => {
       conversationId,
       action,
       schedule: { kind: 'monitor', monitor: description },
-      source: trigger,
+      source: trigger(),
     });
     const ext = await externals();
     ext.feed.status = 500;

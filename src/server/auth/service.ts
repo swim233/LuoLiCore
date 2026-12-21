@@ -55,7 +55,7 @@ export type AuthEvent =
   | { kind: 'passkey-added'; passkey: string; ip: string; userAgent: string }
   | { kind: 'passkey-deleted'; passkey: string; ip: string; userAgent: string };
 
-/** 接口出错时给的字（面板显示，原文在 .grill/phase-9/final.md） */
+/** 接口出错时给的字（面板显示，用户审过，见 docs/behavior/server.md「登录」） */
 const texts = {
   noPassword: '尚未设置密码，请在服务器上运行 pnpm passwd',
   wrongPassword: '密码错误',

@@ -7,15 +7,15 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from '../../core/index.js';
+import { dateMismatchText } from './dates.js';
 import { memoryLimits, memoryToolNames } from './rules.js';
 import type { MemoryProblem, MemoryService } from './service.js';
 
 // 记忆的三个工具（ADR-0019）：新增、更新、删除。由服务提供，接在任务、监听的工具后面一起装配，所有会话
 // 都有（CLI 会话也有）；只动本会话的记忆。规矩（整理内容、上限、重复、留底、一次回复的上限）都在记忆的
 // 服务里，这里只把结果和原因写成给模型看的字。说明、参数说明、结果、报错的字是用户逐句审过的
-// （.grill/memory/final.md；ADR-0026 改过两处，原文在 .grill/usage-curate/final.md），里面的数从 rules.ts 的
-// 常量填进去。切段时写摘要之前的整理（ADR-0026）也用这三个工具：ctx.purpose 是 curate 时走记忆的服务的整理入口
-// （身份是整理，不受一次回复的上限管）
+// （见 docs/behavior/memory.md；ADR-0026 改过两处），里面的数从 rules.ts 的常量填进去。切段时写摘要之前的整理
+// （ADR-0026）也用这三个工具：ctx.purpose 是 curate 时走记忆的服务的整理入口（身份是整理，不受一次回复的上限管）
 
 const { perConversation, maxChars, perReply } = memoryLimits;
 const [addName, updateName, deleteName] = memoryToolNames;
@@ -71,12 +71,8 @@ export function problemText(problem: MemoryProblem, action: 'add' | 'update' | '
     }
     case 'reply-limit':
       return `本次回复对记忆的改动已达上限（${perReply} 条）`;
-    case 'date-mismatch': {
-      const pairs = problem.mismatches
-        .map(({ date, weekday, actual }) => `${date} 是周${actual}，不是${weekday}`)
-        .join('；');
-      return `内容中的日期与星期不一致：${pairs}，请核对后重新填写`;
-    }
+    case 'date-mismatch':
+      return dateMismatchText(problem.mismatches);
   }
 }
 
