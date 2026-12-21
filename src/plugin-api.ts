@@ -1,6 +1,7 @@
 // 插件的入口文件（ADR-0014、ADR-0030）：plugins/ 下的插件经 @luoli/plugin-api（tsconfig 的路径别名，指向这个
-// 文件）引核心服务的东西，此外只引 cordis、zod、node 模块和自己目录里的文件（lint 规则保证）。以后插件要单独
-// 打包时，把这个文件换成一个包就行。
+// 文件）引核心服务的东西，此外只引 node 模块、自己目录里的文件和包。能引的包：仓库里的插件是根 package.json
+// 声明的依赖（lint 规则保证）；数据目录的插件在仓库外面，只有 zod、cordis 引得到（见 server/plugin-host/hooks.ts）。
+// 以后插件要单独打包时，把这个文件换成一个包就行。
 // 这里只转出核心、安全请求（src/net/）里插件用得到的东西，用到新的再加，另外给 cordis 的 Context 挂上核心服务
 // 提供的几样的类型（文末）；这个文件只引这两处和 cordis 的类型，不引前端、服务的代码。插件的测试另有
 // src/plugin-test-api.ts

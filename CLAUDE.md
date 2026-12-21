@@ -9,7 +9,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - `CONTEXT.md`：术语表。
 - `docs/non-goals.md`：定了不做的事，按领域分。定范围、写 spec 之前看。
 - `docs/adr/`：架构决策，一轮一份，写为什么这样定、没选的方案。
-- `docs/behavior/`：现有的行为，按模块分。写 spec、改代码、审改动之前，先读涉及的那几份；行为改了，同一步里把对应的那份改写成新的行为。写法（用户定的）：只写代码里看不出来的规矩、边界情况、定义行为的数、用户定的取舍和不显然的原因；不写文件名、函数名、字段名、日志字段、清单、历史，审过的文案写「原文在 …」。
+- `docs/behavior/`：现有的行为，按模块分。写 spec、改代码、审改动之前，先读涉及的那几份；行为改了，同一步里把对应的那份改写成新的行为。写法（用户定的）：只写代码里看不出来的规矩、边界情况、定义行为的数、用户定的取舍和不显然的原因；不写文件名、函数名、字段名、日志字段、清单、历史，审过的文案写「原文在 …」（指向的 `.grill/`、`.handoff/` 不进版本库，只在主工作区有；现行的文字在 `prompts/`、插件的 `docs/` 或代码里）。
   - `core.md`：核心。会话、上下文与摘要、手动压缩与清空、session id、送模型的消息、提示词文件、回复的排版、工具接口与显示名、多步循环、重试与出错、用量、模型调用表、日志、请求记录与导出、图片的描述与查看原图、Files API。
   - `server.md`：核心服务（进程、退出、接口、实时事件、访问控制、登录与通行密钥、登录通知、时区、`web.db`、`feeds.db`、数据接口）和定时任务。
   - `plugins.md`：插件。写法、找插件、安装和卸载、出错、改了设置时重新安装与回滚、回复中途插件变了、工具的次序。
@@ -72,14 +72,14 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 
 ## 结构
 
-三个包（pnpm workspace）：根包是洛璃本体，`src/core`、`src/cli`、`src/telegram`、`src/server`（核心服务）、`src/web`（网页面板）、`src/net`（安全请求）、`src/shared`（CLI、导出脚本和服务共用的配置、日志等）、`src/requests`（请求记录的导出脚本），加上根目录的 `plugins/`（插件，也在根包里）；`packages/ui` 是组件库 `@luoli/ui`；`packages/markdown` 是 Markdown 解析 `@luoli/markdown`。core 不得引用前端、服务、网页、插件或任何平台代码，由 lint 规则保证。网页只能引用 core 与服务的类型，不能引用它们的代码。CLI 是服务的客户端，只引用服务的类型，core 只用纯函数（`tool-content`），也由 lint 规则保证。
+三个包（pnpm workspace）：根包是洛璃本体，`src/core`、`src/cli`、`src/telegram`、`src/server`（核心服务）、`src/web`（网页面板）、`src/net`（安全请求）、`src/shared`（CLI、导出脚本和核心服务共用的配置、日志等）、`src/requests`（请求记录的导出脚本），加上根目录的 `plugins/`（插件，也在根包里）；`packages/ui` 是组件库 `@luoli/ui`；`packages/markdown` 是 Markdown 解析 `@luoli/markdown`。core 不得引用前端、核心服务、网页、插件或任何平台代码，由 lint 规则保证。网页只能引用 core 与核心服务的类型，不能引用它们的代码。CLI 是核心服务的客户端，只引用核心服务的类型，core 只用纯函数（`tool-content`），也由 lint 规则保证。
 
 ## 约束规则
 
 - 核心不 import 任何平台代码。平台差异只存在于前端与核心服务。
-- 网页面板（`src/web/`）只 import 核心与服务的类型，不 import 它们的代码。
-- 组件库（`packages/ui/`）不 import 面板、核心、服务的代码，只 import 自己声明的依赖。
-- 插件（仓库的 `plugins/`、数据目录的插件）只引 `@luoli/plugin-api`（入口文件 `src/plugin-api.ts`）、`cordis`、`zod`、node 模块和自己目录里的文件，不 import `src/` 下别的代码，也不 import 别的插件；核心服务的东西经 `ctx` 用（ADR-0030）。插件由核心服务的宿主按目录找，没有清单。仓库里的插件由 lint 保证。
+- 网页面板（`src/web/`）只 import 核心与核心服务的类型，不 import 它们的代码。
+- 组件库（`packages/ui/`）不 import 面板、核心、核心服务的代码，只 import 自己声明的依赖。
+- 插件（仓库的 `plugins/`、数据目录的插件）只引 `@luoli/plugin-api`（入口文件 `src/plugin-api.ts`）、node 模块、自己目录里的文件和包，不 import `src/` 下别的代码、别的插件和工作区的包；核心服务的东西经 `ctx` 用（ADR-0030）。能引的包：仓库里的插件是根 `package.json` 声明的依赖，由 lint 保证；数据目录的插件在仓库外面，运行时只有 `cordis`、`zod` 接到核心服务用的那一份，仓库里别的包引不到。插件由核心服务的宿主按目录找，没有清单。
 - 安全请求（`src/net/`）只 import node 模块和 undici；核心、网页面板不 import 它。
 - `/api` 下的接口一律在登录后面，新加的接口照这个来。
 - 样式（`src/web/styles/`、`packages/ui/src/`、`packages/ui/showcase/` 下的 `.css`）里的字号、字重、圆角、间距只许用 `packages/ui/src/tokens.css` 的刻度；`pnpm lint` 在 eslint 之后跑 `scripts/check-css.ts` 查这四样。现有不合的记在基线清单 `scripts/css-baseline.json`（按文件、属性、值、处数记，每条写明为什么留着）：不许比清单多，某一条比清单少了也不过，须运行 `pnpm css:baseline` 更新（更新只许变小）。控件高度和版面尺寸没法按属性查，由组件库的零件保证。
@@ -99,7 +99,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 
 ## 测试
 
-核心用 `ai/test` 的 mock 模型写行为测试，不调用真实 API；工具用测试里的假工具。fetch 的测试用本地 HTTP 服务，不访问外网（IP 检查在测试里可以替换），站点处理器的接口也用本地服务模拟。服务层的测试同样用本地 HTTP 服务当假的外部服务，文档用测试自己的假文档，不拿真文档的文字做断言；和风天气的 JWT 用测试里现生成的密钥对验。监听的测试同样经真的服务层和本地 HTTP 服务，`feeds.db` 用内存里的，时间用假时钟；元文档的测试拿出处里的名字和生成的文字做断言，不拿手写的文字。测试用的本地 HTTP 服务在 `src/net/test-server.ts`，插件的测试经 `src/plugin-test-api.ts` 用它。请求记录用临时数据库测试，截获用 provider 的自定义 fetch 模拟服务端；导出脚本用临时的两个数据库测试。服务的接口与实时事件用 Hono 的 `app.request()` 加 mock 模型写行为测试，不起端口。Telegram 前端的测试用本地假的 Bot API；它对富文本消息照真接口上试出来的规则收和拒收（上限、层数、空的标题和代码块等，见 ADR-0012）。网页界面不写自动化测试，由 QA 用真实浏览器的脚本验收，脚本不进仓库。CLI 与 Telegram 手动验证。一条用例的时限是 15 秒（根上唯一的一份 `vitest.config.ts`，管全部测试）：机器忙时全量跑，组件库里几条遍历取值组合的用例会超过默认的 5 秒。
+核心用 `ai/test` 的 mock 模型写行为测试，不调用真实 API；工具用测试里的假工具。fetch 的测试用本地 HTTP 服务，不访问外网（IP 检查在测试里可以替换），站点处理器的接口也用本地服务模拟。服务层的测试同样用本地 HTTP 服务当假的外部服务，文档用测试自己的假文档，不拿真文档的文字做断言；和风天气的 JWT 用测试里现生成的密钥对验。监听的测试同样经真的服务层和本地 HTTP 服务，`feeds.db` 用内存里的，时间用假时钟；元文档的测试拿字段表的出处（`src/server/monitors/rules.ts`）里的名字和生成的文字做断言，不拿手写的文字。测试用的本地 HTTP 服务在 `src/net/test-server.ts`，插件的测试经 `src/plugin-test-api.ts` 用它。请求记录用临时数据库测试，截获用 provider 的自定义 fetch 模拟服务端；导出脚本用临时的两个数据库测试。核心服务的接口与实时事件用 Hono 的 `app.request()` 加 mock 模型写行为测试，不起端口。Telegram 前端的测试用本地假的 Bot API；它对富文本消息照真接口上试出来的规则收和拒收（上限、层数、空的标题和代码块等，见 ADR-0012）。网页界面不写自动化测试，由 QA 用真实浏览器的脚本验收，脚本不进仓库。CLI 与 Telegram 手动验证。一条用例的时限是 15 秒（根上唯一的一份 `vitest.config.ts`，管全部测试）：机器忙时全量跑，组件库里几条遍历取值组合的用例会超过默认的 5 秒。
 
 ## AI SDK v7
 
@@ -118,7 +118,7 @@ AI SDK v7 与旧版本的差异（以 https://ai-sdk.dev 为准）：`system` �
 - 网页面板（`src/web/`）和组件库的展示页（`packages/ui/showcase/`）的 dev、QA 与复核用 `model: "sonnet"`（用户定的）。一步同时改服务端和网页时，按主要的那部分选模型，或分给两个 dev。
 - 网页的 QA：
   - 用真实浏览器验收，脚本不进仓库；测法和踩过的坑见 `.handoff/webui-demo/v5/` 下的报告与 `tools/`。
-  - 用户平时用 125% 缩放：以真实缩放 125% 为主验收，100% 也看，110% 只看黑边和残留。形变要测能否中途反向、有没有残留。
+  - 用户平时用 125% 缩放：以真实缩放 125% 为主验收，100% 也看，110% 只看有没有黑边、残留。形变要测能否中途反向、有没有残留（形变走完以后留在页面上的副本、暗层）。
   - 按步骤的性质定验多深：搬代码、样子不变的步骤，跑检查、和改之前逐像素比、简单点一遍功能；新组件在展示页看样子和键盘；逐帧查闪烁只在用户报了问题、或动画是这一步的主体时做。
   - 不做全量的性能测试，除非用户要求。
 - 测试一律在前台跑：agent 用后台命令跑测试时，结束了也不会叫醒它。
