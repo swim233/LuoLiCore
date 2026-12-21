@@ -22,8 +22,8 @@ export function chunkTimeoutText(
 }
 
 /**
- * 读完一次调用的流。出错、超时、中止都以流里的段告知：出过错时抛第一个错；abort 段（调用方中止，或者超时）换成
- * aborted() 给的错误，在这个段到来时才问
+ * 读完一次调用的流。出错、超时、中止都以流里的段告知：读完以后抛最先到的那一段的错。error 段原样抛；abort 段
+ * （调用方中止，或者超时）换成 aborted() 给的错误，在这个段到来时才问
  */
 export async function drainStream(
   stream: AsyncIterable<{ type: string; error?: unknown }>,
