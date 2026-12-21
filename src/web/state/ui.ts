@@ -1,3 +1,2 @@
-/* 页面上零碎的界面状态：
-   toast 用库的（@luoli/ui/overlay 的 toast()，调用处照旧 import { toast } from state/ui） */
+/* 转出库的 toast（@luoli/ui/overlay 的 toast()），新写的代码直接引库 */
 export { toast } from '@luoli/ui/overlay';

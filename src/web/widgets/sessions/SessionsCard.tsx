@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '@luoli/ui/store';
 import { Pane } from '@luoli/ui/scroll';
 import { JumpDown } from '../../components/JumpDown';
@@ -9,7 +9,7 @@ import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { useAssistantName } from '../../model/who';
 import { ConvRowButton, convsOf, emptyOf, lightUp } from './ConvList';
-import { ConvHeadTitle, ConvInput, hasInput, useJumpClick } from './ConvPane';
+import { ConvHeadTitle, ConvInput, hasInput, jumpClickOf } from './ConvPane';
 import { currentOf } from './conv-rules';
 import { pickConv, recordCurrent, sessState } from './sessionsState';
 import { Timeline } from './Timeline';
@@ -35,8 +35,7 @@ const EVENTS: BusEventName[] = [
 ];
 
 export function SessionsCard() {
-  const rev = useBusRev(EVENTS);
-  void rev;
+  useBusRev(EVENTS);
   const phase = useLinkPhase();
   useAssistantName(); // 助手的名字变了，列表里的名字跟着变
   const st = useStore(sessState, (s) => s);
@@ -59,8 +58,7 @@ export function SessionsCard() {
   /* 「到底部」的钮：离底够不够远（Timeline 报），点了回到最底下；数字是这个会话的未读数（网页会话没有未读） */
   const [far, setFar] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
-  const jump = useJumpClick(wrap);
-  const onFar = useCallback((f: boolean) => setFar(f), []);
+  const jump = jumpClickOf(wrap);
   if (!convs.length && !st.isNew) return <div className="dk-note">{emptyOf(phase, true)}</div>;
   const input = hasInput(conv, st.isNew);
   return (
@@ -99,7 +97,7 @@ export function SessionsCard() {
             </div>
           }
         >
-          <Timeline convId={cur} host="card" onFar={onFar} />
+          <Timeline convId={cur} host="card" onFar={setFar} />
         </Pane>
       </div>
     </div>

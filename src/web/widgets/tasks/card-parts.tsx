@@ -77,13 +77,13 @@ export function TaskInline({
   const [shown, setShown] = useState(open);
   if (open && !shown) setShown(true);
   return (
-    <div id={id} className="tt-detail" data-open={open ? '' : undefined} inert={!open}>
+    <div id={id} className="detail-grow" data-open={open ? '' : undefined} inert={!open}>
       {shown && (
-        <div className="tt-detail-in ll-inset" data-size="sm">
+        <div className="detail-grow-in ll-inset" data-size="sm">
           <TaskKv task={task} now={now} scope="all" onOpenConv={showConvOnDesk} />
           <TaskLastRun task={task} now={now} />
           <TaskDescription task={task} />
-          <div className="tt-foot">
+          <div className="detail-grow-foot">
             <CancelTask task={task} />
           </div>
         </div>
@@ -140,10 +140,4 @@ export function CheckSide({ task, now }: { task: TaskRow; now: number }) {
       <CheckBrief task={task} now={now} />
     </span>
   );
-}
-
-/** 筛选里一个会话的名字：会话列表里现在的标题，找不到用任务带的；任务带的也没有写「会话」 */
-export function convLabel(titles: ReadonlyMap<string, TaskRow['conversation']>, id: string) {
-  const c = titles.get(id);
-  return c ? convTitleOf(c) : '会话';
 }

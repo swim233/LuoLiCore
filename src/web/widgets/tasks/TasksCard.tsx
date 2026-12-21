@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Empty } from '@luoli/ui/controls';
 import { useStore } from '@luoli/ui/store';
+import { useNow } from '../../lib/now';
 import { db } from '../../model/db';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
@@ -9,7 +10,6 @@ import { useAssistantName } from '../../model/who';
 import { CARD_EVENTS, pickCardConv, taskCardState } from './card-filter';
 import type { AgendaProps } from './card-parts';
 import { splitTasks } from './card-rules';
-import { useClockTick } from './clock';
 import { useMinuteClock } from './minute-clock';
 import { TaskAgenda } from './TaskAgenda';
 import { tasksNotice } from './TasksNotice';
@@ -22,7 +22,7 @@ import { convCounts, resolveConv, sectionsOf } from './tasks-rules';
    没有任务（加载中、连不上、取失败、确实没有）时写提示。样式在 styles/card-tasks.css。 */
 function Body({ active }: { active: ReturnType<typeof activeTasks> }) {
   const st = useStore(taskCardState, (s) => s);
-  useClockTick(); // 每 30 秒重画一次：「今天、明天」过了零点要跟着变
+  useNow(30_000, { wake: true }); // 每 30 秒重画一次：「今天、明天」过了零点要跟着变
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   const counts = convCounts(
     active,

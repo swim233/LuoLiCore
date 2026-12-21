@@ -1,5 +1,5 @@
 import { bus } from '../../model/bus';
-import { link } from '../../model/link';
+import { isDown } from '../../model/link';
 import { status } from '../../model/status';
 import type { Desired, Look } from './look-rules';
 import { desiredOf, isWork, sameLook } from './look-rules';
@@ -23,7 +23,7 @@ const LINGER = 3000;
 
 /* 开发模式的实验台可以接管：手动给想要的样子，退出后回到实时 */
 let manual: Desired | null = null;
-const desired = (): Desired => manual ?? desiredOf(status.snapshot(), link.get().phase === 'down');
+const desired = (): Desired => manual ?? desiredOf(status.snapshot(), isDown());
 
 let displayed: Look = (() => {
   const d = desired();

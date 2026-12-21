@@ -12,6 +12,7 @@ import type {
   LiveTask,
   UploadResponse,
 } from '../../server/types';
+import { delay } from './delay';
 import { WEB_AUTHOR } from './demo-state';
 import { mockLive } from './mock-live';
 import { mockServer as server, svgImage, toolBody } from './mock-server';
@@ -28,8 +29,6 @@ import { mockTitleOf } from './tool-titles';
    - 中止：断开请求就是中止；POST abort 同时取消排队的补回复；重试只在最后一条是出错的回复时可以；
    - 不调用任何模型。回复的内容按消息里的字眼挑：网址、「图」、「查/搜/星座/天气」调一次 fetch；「发文件」「发图片」「发相册」「发视频」「发音频」「发文档」「发文本」「发两组」「发部分」「发失败」调一次发送文件的工具（再说「两首」「资料」等挑别的情形，都没有是相册）；「出错」「报错」输出到第 14 个字时出错（原因是「请求失败（429）」），「超时」同样出错、原因是一句长话；
      「重试」先失败一次再成功；「慢」说很久（试排队、中止用）；带图就说收到几张图。 */
-
-const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** 出错时抛的东西：和 ai 的 APICallError 一样带 statusCode、responseBody，chatErrorText 能认出来 */
 const httpError = (statusCode: number, error: string) =>

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button, Dot, Spinner } from '@luoli/ui/controls';
 import { Input, PasswordInput } from '@luoli/ui/forms';
-import { IconCheck } from '@luoli/ui/icons';
 import {
   ConfirmDialog,
   Dialog,
@@ -10,6 +9,7 @@ import {
   DialogContent,
   DialogFooter,
   DialogTitle,
+  toast,
 } from '@luoli/ui/overlay';
 import {
   addPasskey,
@@ -29,16 +29,14 @@ import {
 } from '../../model/auth-rules';
 import { useLinkPhase } from '../../model/link';
 import { logout } from '../../model/session';
-import { getDef, hueOf } from '../../state/desk';
-import { toast } from '../../state/ui';
-import { SecBlock } from './parts';
-import { ErrLine, RowShell, SettingRow } from './rows';
+import { SecBlock, settingsHue } from './parts';
+import { ErrLine, RowShell, SettingRow, StateMark } from './rows';
 import { groupOf } from './schema';
 
 /* 设置里的「账号」一组：一个账号，密码和通行密钥任选一种登录（ADR-0034）。从上到下三节、最下面一个钮：
    修改密码（三个密码框加一个钮，表单，不算设置的草稿）、通行密钥（列表：改名原地变输入框，删除要确认；添加要先再输一次密码）、
    登录通知（普通的一项设置，走设置的保存，样子同别的输入框）、退出登录（直接退出，回到登录页，不要确认框）。
-   数据在 model/account.ts（通行密钥）、model/settings.ts（登录通知）；字照 .grill/phase-9/final.md；样式在 styles/settings.css（.ac-）。 */
+   数据在 model/account.ts（通行密钥）、model/settings.ts（登录通知）；样式在 styles/settings.css（.ac-）。 */
 
 /* ---------- 修改密码 ---------- */
 
@@ -135,23 +133,8 @@ function PasswordSection() {
 /** 这一把的保存状态：保存中、刚改好名（几秒内能撤销） */
 function KeyState({ id }: { id: string }) {
   const a = useAccount();
-  if (a.busy[id]) {
-    return (
-      <span className="st-state" role="status">
-        <Spinner tone="dim" /> 保存中
-      </span>
-    );
-  }
-  if (a.flash[id]) {
-    return (
-      <span className="st-state" data-tone="ok" role="status">
-        <IconCheck /> 已保存
-        <Button variant="ghost" size="xs" onClick={() => void undoRename(id)}>
-          撤销
-        </Button>
-      </span>
-    );
-  }
+  if (a.busy[id]) return <StateMark kind="saving" />;
+  if (a.flash[id]) return <StateMark kind="saved" onUndo={() => void undoRename(id)} />;
   return null;
 }
 
@@ -248,7 +231,6 @@ function PasswordDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLInputElement>(null);
-  const def = getDef('settings');
   useEffect(() => {
     if (open) {
       setPassword('');
@@ -270,7 +252,7 @@ function PasswordDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" hue={def ? hueOf(def) : undefined}>
+      <DialogContent size="sm" hue={settingsHue()}>
         <DialogTitle>请输入当前密码</DialogTitle>
         <form className="ac-dialog-form" onSubmit={(e) => void submit(e)} noValidate>
           <PasswordInput
@@ -308,7 +290,6 @@ function PasskeySection() {
   // 确认框收起时名字还要留着：关的动画期间文字不变
   const shown = useRef<Passkey | null>(null);
   if (deleting) shown.current = deleting;
-  const def = getDef('settings');
   return (
     <SecBlock
       title="通行密钥"
@@ -349,7 +330,7 @@ function PasskeySection() {
       )}
       <PasswordDialog open={asking} onOpenChange={setAsking} />
       <ConfirmDialog
-        hue={def ? hueOf(def) : undefined}
+        hue={settingsHue()}
         open={!!deleting}
         onOpenChange={(o) => {
           if (!o) setDeleting(null);

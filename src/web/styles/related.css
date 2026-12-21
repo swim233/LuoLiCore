@@ -254,30 +254,3 @@
 .rl-task-side .ll-chev {
   color: var(--ll-fg-dim);
 }
-/* 展开的内容：高度从 0 平滑地长出来（写法同库里折叠的高度过渡，不引 JS）；收着的时候 inert，Tab 走不进去 */
-.rl-detail {
-  interpolate-size: allow-keywords;
-  min-width: 0;
-  height: 0;
-  overflow: clip;
-  transition: height 0.2s var(--ll-ease-out);
-}
-.rl-detail[data-open] {
-  height: auto;
-}
-.rl-detail-in {
-  margin: var(--ll-space-4) var(--ll-space-10) var(--ll-space-8);
-  padding: var(--ll-space-10) var(--ll-space-12);
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-8);
-  font-size: var(--ll-text-sm);
-  line-height: 1.55;
-  color: var(--ll-fg-2);
-}
-.rl-task-foot {
-  display: flex;
-}
-.still .rl-detail {
-  transition: none !important;
-}

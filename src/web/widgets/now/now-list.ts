@@ -1,3 +1,4 @@
+import { pad2 } from '@luoli/ui/util';
 import { relTime, recentReply } from '../../lib/util';
 import { lastActivity } from '../../model/nowModel';
 import type { Line, ReplyUsage, Session } from '../../model/nowModel';
@@ -161,6 +162,5 @@ export function usageLine(v: ReplyView, active: boolean): string {
 /** 时分秒：18:58:02（本地时间） */
 export function fmtClockSec(ms: number): string {
   const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }

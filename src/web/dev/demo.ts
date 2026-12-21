@@ -1,4 +1,5 @@
 import { pick, randi } from '@luoli/ui/util';
+import { toast } from '@luoli/ui/overlay';
 import { bot, nextFilesScript, nextForwardScript, nextScript, PLAIN, SCRIPTS } from './bot';
 import type { Script } from './bot';
 import { db } from '../model/db';
@@ -18,7 +19,6 @@ import { mockServer as server } from './mock-server';
 import { mockSource } from './mock-source';
 import { DEMO_ADDS } from './mock-memory';
 import { PEOPLE, UIDS, imgPart, loadData } from './seed';
-import { toast } from '../state/ui';
 import { WEB_AUTHOR, devUi } from './demo-state';
 import type { Dataset } from './demo-state';
 import { presetNow } from './today-preset';

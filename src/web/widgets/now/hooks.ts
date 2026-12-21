@@ -6,9 +6,9 @@ import { dayKey, msToNextDay } from './term-days';
 
 /* 「此刻」的全屏、小窗共用的几样：会话变了重渲染、每个会话对象一个终端的键、按会话 id 找会话 */
 
-/** 「此刻」的会话（进行中的、最近结束的）变了、会话列表整批换了、历史消息取到了（seed：右栏「这次回复」、左栏的时间都从行里算）：返回一个变的数，当 rev 用 */
+/** 「此刻」的会话（进行中的、最近结束的）变了、会话列表整批换了、历史消息取到了（seed：右栏「这次回复」、左栏的时间都从行里算）：重渲染 */
 export function useNowSessions() {
-  const [n, setN] = useState(0);
+  const [, setN] = useState(0);
   useEffect(
     () =>
       nowModel.sub((type) => {
@@ -20,16 +20,6 @@ export function useNowSessions() {
     const off = bus.on('data:reset', () => setN((x) => x + 1));
     return off;
   }, []);
-  return n;
-}
-
-/** 每隔 ms 毫秒重渲染一次（「3 分钟前」要变、用时要走） */
-export function useTick(ms: number) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => tick((n) => n + 1), ms);
-    return () => clearInterval(t);
-  }, [ms]);
 }
 
 /** 「现在」的时刻，只在过了本地零点后 1 秒更新一次（终端里换日的分隔：「今天」「昨天」跟着变）。页面在后台时定时器会被拖慢、电脑睡眠，回到前台时马上核对一次 */

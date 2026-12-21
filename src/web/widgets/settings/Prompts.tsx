@@ -12,6 +12,7 @@ import {
 import { Textarea } from '@luoli/ui/forms';
 import { IconChevronLeft } from '@luoli/ui/icons';
 import { ColHead, ColScroll, Kv, KvItem } from '@luoli/ui/layout';
+import { toast } from '@luoli/ui/overlay';
 import type { PromptItem } from '../../../server/types';
 import { useLinkPhase } from '../../model/link';
 import {
@@ -35,8 +36,7 @@ import {
 } from '../../model/prompts-rules';
 import { problemText } from '../../model/settings-rules';
 import { closeDetail } from '../../model/settings-nav';
-import { toast } from '../../state/ui';
-import { DSection, DetailBar, DetailShell } from './Detail';
+import { DetailBar, DetailShell } from './Detail';
 import { SecBlock } from './parts';
 import { usePick } from './pick';
 import { ErrLine } from './rows';
@@ -55,13 +55,20 @@ export async function savePrompt(id: string) {
   if ((await savePromptDraft(id)) === true) toast(savedToast(id));
 }
 
+/** 变量不对、不能保存时的一句（编辑器底下的操作条） */
+const BAD_VARIABLES = '变量有误，无法保存';
+
+/** 这份提示词有没有改了没存的草稿 */
+const isDirty = (p: { drafts: Record<string, string> }, item: PromptItem) =>
+  item.id in p.drafts && isPromptDraft(item, p.drafts[item.id]!);
+
 /* ---------- 列表 ---------- */
 
 function PromptRow({ item }: { item: PromptItem }) {
   const p = usePrompts();
   const pick = usePick({ t: 'prompt', id: item.id });
   const copy = copyOf(item);
-  const draft = item.id in p.drafts && isPromptDraft(item, p.drafts[item.id]!);
+  const draft = isDirty(p, item);
   return (
     <RowButton
       role="listitem"
@@ -132,7 +139,7 @@ function insertVariable(id: string, name: string) {
 function EditorHead({ item }: { item: PromptItem }) {
   const p = usePrompts();
   const copy = copyOf(item);
-  const dirty = item.id in p.drafts && isPromptDraft(item, p.drafts[item.id]!);
+  const dirty = isDirty(p, item);
   return (
     <ColHead>
       <div className="set-edhead">
@@ -160,7 +167,7 @@ function PromptBar({ item }: { item: PromptItem }) {
   const p = usePrompts();
   const down = useLinkPhase() === 'down';
   const id = item.id;
-  const dirty = id in p.drafts && isPromptDraft(item, p.drafts[id]!);
+  const dirty = isDirty(p, item);
   const saving = !!p.saving[id];
   const err = p.errors[id];
   const checks = dirty ? checkPrompt(id, p.drafts[id]!, item.variables) : [];
@@ -170,13 +177,13 @@ function PromptBar({ item }: { item: PromptItem }) {
     note = checkText({ code: 'empty' });
     bad = true;
   } else if (checks.some((c) => c.code === 'missing' || c.code === 'unknown')) {
-    note = '变量有误，无法保存';
+    note = BAD_VARIABLES;
     bad = true;
   } else if (checks.some((c) => c.code === 'too-long')) {
     note = checkText({ code: 'too-long' });
     bad = true;
   } else if (err?.kind === 'rejected') {
-    note = '变量有误，无法保存';
+    note = BAD_VARIABLES;
     bad = true;
   } else if (err?.kind === 'refused') {
     note = err.message;
@@ -325,7 +332,7 @@ export function PromptAbout({ id }: { id: string }) {
   return (
     <DetailShell title={copy.name}>
       <p className="set-about-desc">{copy.use}</p>
-      <DSection title="变量">
+      <SecBlock title="变量">
         {required.length + optional.length > 0 ? (
           <div className="set-vars">
             <div className="st-vars">
@@ -347,15 +354,15 @@ export function PromptAbout({ id }: { id: string }) {
         ) : (
           <p className="set-about-foot">此提示词无变量。</p>
         )}
-      </DSection>
-      <DSection title="来历">
+      </SecBlock>
+      <SecBlock title="来历">
         <Kv>
           <KvItem label="文件" mono>
             {item.file}
           </KvItem>
           <KvItem label="当前内容">{promptOrigin(item)}</KvItem>
         </Kv>
-      </DSection>
+      </SecBlock>
     </DetailShell>
   );
 }

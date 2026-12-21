@@ -14,18 +14,15 @@ import { newConv } from './sessionsState';
 /* 当前会话那一块里卡片和全屏共用的几样：「新对话」钮、标题行（头像、标题、种类）、输入区、「到底部」钮的点击。 */
 
 /** 点「新对话」：右边换成一个空的新对话，输入框得到焦点（发出第一句才建会话）。id 是输入框的 id（卡片和全屏各一个） */
-export function NewChatButton({ id, edge }: { id: string; edge?: 'end' }) {
+export function startNewChat(id: string) {
+  newConv();
+  setTimeout(() => document.getElementById(id)?.focus());
+}
+
+/** 卡片标题栏上的「新对话」钮 */
+export function NewChatButton({ id }: { id: string }) {
   return (
-    <IconButton
-      size="sm"
-      edge={edge}
-      title="新对话"
-      aria-label="新对话"
-      onClick={() => {
-        newConv();
-        setTimeout(() => document.getElementById(id)?.focus());
-      }}
-    >
+    <IconButton size="sm" title="新对话" aria-label="新对话" onClick={() => startNewChat(id)}>
       <IconPlus />
     </IconButton>
   );
@@ -52,7 +49,7 @@ export function ConvHeadTitle({ conv, isNew }: { conv: Conversation | undefined;
 
 /** 输入框的键：换会话就重建（草稿按会话分开）；唯一的例外是新对话发出第一句、服务把会话建好切过来：
     输入框接着用，它还握着焦点，接着打的字要进输入框（带过去的字见 chat/chatCore.ts 的 carryNewDraft） */
-export function useInputKey(cur: string | null) {
+function useInputKey(cur: string | null) {
   const s = useRef({ cur, n: 0 });
   if (s.current.cur !== cur) {
     const created = s.current.cur === null && cur !== null && !!startedFrom(cur);
@@ -84,7 +81,7 @@ export function ConvInput({
 }
 
 /** 「到底部」钮的点击：找到容器里的时间线（滚动区），滚到底。离底近的平滑滚过去，远的先跳到离底一屏的地方（components/jump-rules.ts） */
-export function useJumpClick(wrap: RefObject<HTMLElement | null>) {
+export function jumpClickOf(wrap: RefObject<HTMLElement | null>) {
   return () => {
     const el = wrap.current?.querySelector<HTMLElement>('.ll-vlog');
     if (el) jumpToBottom(el);

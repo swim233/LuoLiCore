@@ -6,7 +6,7 @@ export const JUMP_SHOW = 1 / 3;
 export const JUMP_NEAR = 2;
 /** 更远的，先跳到离底这么多屏的地方，再平滑滚完 */
 export const JUMP_LAND = 1;
-/** 平滑滚到底的时长（毫秒），ease-out 三次曲线；和终端原来的平滑滚动同一个时长 */
+/** 平滑滚到底的时长（毫秒），ease-out 三次曲线 */
 export const JUMP_MS = 350;
 
 /** 出不出现：fromBottom 是离最底下还差多少 px，viewH 是滚动区可见的高度 */

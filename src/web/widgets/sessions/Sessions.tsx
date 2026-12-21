@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { IconSessions } from '../../components/icons';
 import { ConvProfileAvatar } from '../../components/Profile';
@@ -15,8 +15,16 @@ import { useBusRev } from '../../model/rev';
 import { unreadTotal, currentOf } from './conv-rules';
 import { ConvList, convsOf, emptyOf, lightUp } from './ConvList';
 import { SessionsCard } from './SessionsCard';
-import { ConvInput, convKindOf, convTitleOf, NewChatButton, useJumpClick } from './ConvPane';
-import { dropGone, newConv, pickConv, recordCurrent, sessState } from './sessionsState';
+import {
+  ConvInput,
+  convKindOf,
+  convTitleOf,
+  hasInput,
+  jumpClickOf,
+  NewChatButton,
+  startNewChat,
+} from './ConvPane';
+import { dropGone, pickConv, recordCurrent, sessState } from './sessionsState';
 import { Timeline } from './Timeline';
 import { RelatedCol } from '../related/RelatedCol';
 import { getDef, hueOf } from '../../state/desk';
@@ -43,12 +51,12 @@ const EVENTS: BusEventName[] = [
    - 选中一个会话只是打开它；算「看过」由时间线看有没有滚到最底下、浏览器窗口有没有焦点（Timeline.tsx）；
    - 中间的栏头盖在时间线上面（内容从它下面滚过去）；页面最小宽 1200，不另排更窄的版面。 */
 function FullView({ params }: ViewProps) {
-  const rev = useBusRev(EVENTS);
+  useBusRev(EVENTS);
   const phase = useLinkPhase();
   const convs = convsOf(phase);
   const st = useStore(sessState, (s) => s);
   /* 别处带来的会话：这一帧先照它显示，layout effect 里再写进共用的状态，之后以共用的状态为准 */
-  const asked = params?.convId && db.conv(params.convId) ? params.convId : null;
+  const asked = params.convId && db.conv(params.convId) ? params.convId : null;
   const applied = useRef<string | null>(null);
   const fromParams = asked && applied.current !== asked ? asked : null;
   const selected = fromParams ?? currentOf(convs, st);
@@ -72,8 +80,7 @@ function FullView({ params }: ViewProps) {
   /* 「到底部」的钮：离底够不够远（Timeline 报），点了回到最底下；数字是这个会话的未读数（网页会话没有未读） */
   const [far, setFar] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
-  const jump = useJumpClick(wrap);
-  const onFar = useCallback((f: boolean) => setFar(f), []);
+  const jump = jumpClickOf(wrap);
   return (
     <>
       <Col side="left" aria-label="会话列表">
@@ -83,13 +90,7 @@ function FullView({ params }: ViewProps) {
           </Title>
         </ColHead>
         <div className="cx-new">
-          <Button
-            size="sm"
-            onClick={() => {
-              newConv();
-              setTimeout(() => document.getElementById('chat-input-full')?.focus());
-            }}
-          >
+          <Button size="sm" onClick={() => startNewChat('chat-input-full')}>
             <IconPlus />
             新对话
           </Button>
@@ -99,7 +100,6 @@ function FullView({ params }: ViewProps) {
             convs={convs}
             selectedId={isNew ? null : selected}
             onPick={pickConv}
-            rev={rev}
             label="会话列表"
             empty={emptyOf(phase)}
           />
@@ -117,10 +117,10 @@ function FullView({ params }: ViewProps) {
           </HeadLine>
         </ColHead>
         <div className="lm-wrap" ref={wrap}>
-          <Timeline convId={isNew ? null : selected} host="full" onFar={onFar} />
+          <Timeline convId={isNew ? null : selected} host="full" onFar={setFar} />
           <JumpDown shown={far} count={c && c.platform !== 'web' ? c.unread : 0} onClick={jump} />
         </div>
-        {(isNew || c?.platform === 'web') && (
+        {hasInput(c, isNew) && (
           <div className="cx-bottom">
             <ConvInput conv={c} isNew={isNew} id="chat-input-full" />
           </div>

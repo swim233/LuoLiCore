@@ -4,8 +4,12 @@ import { Button, Code, IconButton, Seg, Spinner, Switch, Tag } from '@luoli/ui/c
 import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
 import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
+import { toast } from '@luoli/ui/overlay';
 import { rowMark } from '../../model/about-rules';
+import { restoredText } from '../../model/changed-rules';
+import type { ChangedRow } from '../../model/changed-rules';
 import { useLinkPhase } from '../../model/link';
+import { restoreRow } from '../../model/restore';
 import {
   commit,
   putBack,
@@ -27,7 +31,6 @@ import {
   removeId,
 } from '../../model/settings-rules';
 import type { ValueItem } from '../../model/settings-rules';
-import { toast } from '../../state/ui';
 import type { PickProps } from './pick';
 import { TOOL_GROUP_FIELDS, fieldOf, inDetailColumn } from './schema';
 import type { FieldDef } from './schema';
@@ -112,39 +115,82 @@ export function RowShell({
   );
 }
 
+/** 点「恢复」：成功后底部提示带「撤销」（密钥没有）；没成功时原因由 model/restore.ts 记着，写在那一行下面（运行信息、Telegram 四项的详情用） */
+export async function restoreWithToast(row: ChangedRow) {
+  const out = await restoreRow(row);
+  if (!out?.ok) return;
+  const undo = out.undo;
+  toast(
+    restoredText(row),
+    undo ? { action: { label: '撤销', onClick: () => void undo() } } : undefined,
+  );
+}
+
+/** 没存进去时的两个钮：重试（retriable：有办法重试的）、放弃修改 */
+function RetryRevert({ name, retriable }: { name: string; retriable: boolean }) {
+  return (
+    <>
+      {retriable && (
+        <Button variant="ghost" size="xs" onClick={() => retry(name)}>
+          重试
+        </Button>
+      )}
+      <Button variant="ghost" size="xs" onClick={() => revert(name)}>
+        放弃修改
+      </Button>
+    </>
+  );
+}
+
+/**
+ * 设置的行、中栏里只留概况的行、账号里一把通行密钥旁边的状态记号：保存中、已保存加「撤销」、没存进去（重试、放弃修改）、未保存。
+ * 四种都是同一个组件的同一个 span，状态一变原地改属性和文字：读屏软件读到的是同一个 status 节点里的字变了，不是新插进来一个
+ */
+export function StateMark(
+  p:
+    | { kind: 'saving' }
+    | { kind: 'saved'; onUndo: () => void }
+    | { kind: 'failed'; name: string; retriable: boolean }
+    | { kind: 'unsaved' },
+) {
+  switch (p.kind) {
+    case 'saving':
+      return (
+        <span className="st-state" role="status">
+          <Spinner tone="dim" /> 保存中
+        </span>
+      );
+    case 'saved':
+      return (
+        <span className="st-state" data-tone="ok" role="status">
+          <IconCheck /> 已保存
+          <Button variant="ghost" size="xs" onClick={p.onUndo}>
+            撤销
+          </Button>
+        </span>
+      );
+    case 'failed':
+      return (
+        <span className="st-state">
+          <RetryRevert name={p.name} retriable={p.retriable} />
+        </span>
+      );
+    case 'unsaved':
+      return (
+        <span className="st-state" data-tone="danger">
+          未保存
+        </span>
+      );
+  }
+}
+
 /** 这一行的状态：保存中、刚存好（能撤销）、没存进去（能重试、放弃）。值的来历不在行上标 */
 function RowState({ name }: { name: string }) {
   const s = useSettings();
-  if (s.busy[name]) {
-    return (
-      <span className="st-state" role="status">
-        <Spinner tone="dim" /> 保存中
-      </span>
-    );
-  }
-  if (s.flash[name]) {
-    return (
-      <span className="st-state" data-tone="ok" role="status">
-        <IconCheck /> 已保存
-        <Button variant="ghost" size="xs" onClick={() => undo(name)}>
-          撤销
-        </Button>
-      </span>
-    );
-  }
+  if (s.busy[name]) return <StateMark kind="saving" />;
+  if (s.flash[name]) return <StateMark kind="saved" onUndo={() => undo(name)} />;
   if (name in s.pending && s.errors[name]) {
-    return (
-      <span className="st-state">
-        {s.errors[name].retry && (
-          <Button variant="ghost" size="xs" onClick={() => retry(name)}>
-            重试
-          </Button>
-        )}
-        <Button variant="ghost" size="xs" onClick={() => revert(name)}>
-          放弃修改
-        </Button>
-      </span>
-    );
+    return <StateMark kind="failed" name={name} retriable={!!s.errors[name].retry} />;
   }
   return null;
 }
@@ -172,14 +218,7 @@ function ErrActions({ name }: { name: string }) {
   if (!(name in s.pending) || !s.errors[name]) return null;
   return (
     <span className="st-err-acts">
-      {s.errors[name].retry && (
-        <Button variant="ghost" size="xs" onClick={() => retry(name)}>
-          重试
-        </Button>
-      )}
-      <Button variant="ghost" size="xs" onClick={() => revert(name)}>
-        放弃修改
-      </Button>
+      <RetryRevert name={name} retriable={!!s.errors[name].retry} />
     </span>
   );
 }
@@ -222,20 +261,8 @@ export function SavedToasts() {
 export function RowMark({ name }: { name: string }) {
   const s = useSettings();
   const mark = rowMark(s, name);
-  if (mark === 'saving') {
-    return (
-      <span className="st-state" role="status">
-        <Spinner tone="dim" /> 保存中
-      </span>
-    );
-  }
-  if (mark === 'unsaved') {
-    return (
-      <span className="st-state" data-tone="danger">
-        未保存
-      </span>
-    );
-  }
+  if (mark === 'saving') return <StateMark kind="saving" />;
+  if (mark === 'unsaved') return <StateMark kind="unsaved" />;
   return null;
 }
 

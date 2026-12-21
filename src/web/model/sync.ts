@@ -270,7 +270,7 @@ export async function cancelTask(id: number) {
   }
 }
 
-/** 会话没了（只有开发模式的演示用，真实的服务没有删除会话） */
+/** 会话没了（开发模式的演示里删掉会话；断线重连后对账，发现服务里已经没有这个会话） */
 export function applyRemoved(id: string) {
   db.remove(id);
   bus.emit('conv:remove', { id });

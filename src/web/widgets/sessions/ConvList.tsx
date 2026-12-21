@@ -51,7 +51,7 @@ export function emptyOf(
 }
 
 /** 头像：有图是会话那一行里的图（群的头像、私聊对方的头像），没有的时候命令行会话是 >_，别的是标题的第一个字。颜色按会话 id 定 */
-export function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
+function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
   return (
     <Avatar
       size={size}
@@ -163,23 +163,20 @@ function useLayoutAfterMorph(motionOn: boolean) {
 
 /* 列表：新条目进入（高度 0 → 实际高度、淡入、从左 −16px 滑入，420 ms）；删掉的条目收起（高度 → 0、淡出、向右 16px，320 ms ease-in）；
    顺序变了位移 FLIP 420 ms；首次渲染和动画关掉时无动画。
-   rev 变了列表才重画（行里读的是数据层的当前值，行自己不订阅）。放在栏的滚动区（库的 ColScroll）里，是库的 RowList 的样子（字对在栏的线上、底往外多出 10） */
+   行里读的是数据层的当前值，行自己不订阅，父组件重渲染时一起重画。放在栏的滚动区（库的 ColScroll）里，是库的 RowList 的样子（字对在栏的线上、底往外多出 10） */
 export function ConvList({
   convs,
   selectedId,
   onPick,
-  rev,
   label,
   empty,
 }: {
   convs: Conversation[];
   selectedId?: string | null;
   onPick: (id: string) => void;
-  rev: number;
   label: string;
   empty?: React.ReactNode;
 }) {
-  void rev;
   const motionOn = useMotionOn();
   const layoutOn = useLayoutAfterMorph(motionOn);
   return (

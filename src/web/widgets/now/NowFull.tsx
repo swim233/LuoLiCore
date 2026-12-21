@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import {
   Button,
@@ -17,6 +17,7 @@ import { Col, ColHead, ColScroll, HeadLine } from '@luoli/ui/layout';
 import { IconCheck, IconX } from '@luoli/ui/icons';
 import { useStore } from '@luoli/ui/store';
 import { RetryButton } from '../../components/ReadFailed';
+import { useNow } from '../../lib/now';
 import { db } from '../../model/db';
 import { loadViewOf, useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
@@ -29,7 +30,7 @@ import { ConvIdAvatar } from '../sessions/ConvList';
 import { LogNote } from '../sessions/LogParts';
 import { convsLoaded } from '../sessions/conv-rules';
 import type { ViewProps } from '../types';
-import { sessKey, useNowSessions, useTick } from './hooks';
+import { sessKey, useNowSessions } from './hooks';
 import {
   fmtClockSec,
   fmtInput,
@@ -56,11 +57,7 @@ const EVENTS = ['conv:update', 'conv:add', 'conv:remove', 'status', 'link', 'ass
 
 /** 进行中的会话的用时，每 0.1 秒走一次（同顶栏的状态钮） */
 function Elapsed({ since }: { since: number }) {
-  const [, tick] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    const t = setInterval(tick, 100);
-    return () => clearInterval(t);
-  }, []);
+  useNow(100);
   return <>{fmtElapsed(Date.now() - since)}</>;
 }
 
@@ -270,18 +267,17 @@ function NowRight({
 }
 
 export function NowFull({ params, handle }: ViewProps) {
-  const rev = useNowSessions();
+  useNowSessions();
   useBusRev([...EVENTS]);
   useStatus();
-  useTick(30000);
+  useNow(30_000);
   const phase = useLinkPhase();
   const view = loadViewOf(phase, convsLoaded(phase, db.today !== null));
   const st = useStore(nowState, (x) => x);
-  void rev;
   const list = orderSessions(nowModel.all());
   const ids = list.map((x) => x.convId);
   /* 小窗点「全屏」带来的会话：这一帧先照它显示，layout effect 里再写进共用的状态，之后以共用的状态为准 */
-  const asked = params?.convId && ids.includes(params.convId) ? params.convId : null;
+  const asked = params.convId && ids.includes(params.convId) ? params.convId : null;
   const applied = useRef<string | null>(null);
   const fromParams = asked && applied.current !== asked ? asked : null;
   const selected = pickSelected(st.cur, fromParams, ids);

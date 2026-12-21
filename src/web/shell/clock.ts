@@ -7,6 +7,7 @@
      不是形变走过的时间，只算一个帧间隔，第二帧从静止走出头一小步；
    - 走到终点的那一帧 p 正好是终点，标记 ended：这一帧照常画出来，交接放在下一帧，由调用的人做；
    - 反向、改道另起一段（startSeg）：从最后画出来的进度出发，时钟接着上一帧的时间算，不空一帧。 */
+import { clamp } from '@luoli/ui/util';
 
 /** 进度走的一段：从 from 走到 to，时长 dur 秒，曲线 ease（0–1 到 0–1），已走了 e 秒 */
 export interface Seg {
@@ -78,11 +79,10 @@ export function warmMeter(
   };
   raf(step);
 }
-const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 /** 一帧最多推进多少毫秒 */
 export const capOf = (interval: number) => clamp(CAP_FACTOR * interval, CAP_MIN, CAP_MAX);
 /** 第一帧到第二帧之间最多算多少毫秒：一个帧间隔 */
-export const firstStepOf = (interval: number) => clamp(interval, 4, CAP_MAX);
+const firstStepOf = (interval: number) => clamp(interval, 4, CAP_MAX);
 
 /** 从最后画出来的进度出发，另起一段走向 to */
 export function startSeg(c: Clock, to: number, dur: number, ease: (u: number) => number) {
@@ -105,7 +105,7 @@ export function velocityOf(c: Clock, frozen = false): number {
   return ((s.to - s.from) * (s.ease(b) - s.ease(a))) / ((b - a) * s.dur);
 }
 
-export interface AdvanceOpts {
+interface AdvanceOpts {
   /** 还没起算时，这一帧就起算的第一段（给了就自动起算；不给就等外面 startSeg） */
   auto?: { to: number; dur: number; ease: (u: number) => number };
   /** 冻住（?freeze）：大于等于 0 时进度停在这个值，时钟不走 */

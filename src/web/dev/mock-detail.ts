@@ -9,6 +9,7 @@ import type {
   ImageDetail,
   PersonCard,
 } from '../../server/types';
+import { delay } from './delay';
 import { devUi } from './demo-state';
 import { parsePicName } from './mock-pics';
 import type { PicKind } from './mock-pics';
@@ -27,14 +28,12 @@ interface MockConvLike {
   platformConversationId?: string;
   msgs: MsgRow[];
 }
-export interface DetailHost {
+interface DetailHost {
   convs(): Iterable<MockConvLike>;
   conv(id: string): MockConvLike | undefined;
   /** 推 image-description 事件 */
   describe(ev: ImageDescriptionEvent): void;
 }
-
-const delay = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
 const TEXTS: Record<PicKind, string[]> = {
   grad: ['渐变背景的图片，左下角有一行白色的字。', '蓝紫色的渐变，右上角偏亮，没有别的物体。'],

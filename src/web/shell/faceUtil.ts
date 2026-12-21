@@ -185,8 +185,6 @@ function scrollDrivenOpacity(a: Animation): number | null {
   return null;
 }
 
-/* 复制一份桌面上的部件当形变用的内容层：滚动位置、正在跑的动画此刻的样子都照搬，第一帧和原来的一模一样。
-   r 是复制层要放的位置：打开时是卡片（.w-card）此刻的矩形，还原时是卡片的位置。外层 .w 的行内样式（光的颜色、圆心、周期，见 litVars.ts）原样留着，只改定位的几项 */
 /* 复制出来的内容层，带着形变要用的几个临时属性：起点的矩形、各处的滚动位置、挂上页面后补滚动位置的函数 */
 type CloneEl = HTMLElement & {
   _rect: Rect;
@@ -216,6 +214,8 @@ function ownIds(c: HTMLElement) {
       if (v !== a.value) n.setAttribute(a.name, v);
     }
 }
+/* 复制一份桌面上的部件当形变用的内容层：滚动位置、正在跑的动画此刻的样子都照搬，第一帧和原来的一模一样。
+   r 是复制层要放的位置：打开时是卡片（.w-card）此刻的矩形，还原时是卡片的位置。外层 .w 的行内样式（光的颜色、圆心、周期，见 litVars.ts）原样留着，只改定位的几项 */
 export function cloneFace(face: Face, r: Rect): CloneEl {
   const src = face.el;
   const c = src.cloneNode(true) as CloneEl;

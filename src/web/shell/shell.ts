@@ -1,4 +1,5 @@
 import type { FrameSpec, Halo, Rect } from './morph';
+import { mixRect } from './snap';
 
 /* 外框：一圈只动 transform、opacity 的小件（四条边线、四个圆角、两条交叉的底、上沿的高光），每一帧由进度 p 算出各件的 transform，
    没有每帧重新栅格（小件都是纯色，栅格一次就够）。
@@ -36,12 +37,6 @@ const corner = (R: Rect, c: number, k: string) =>
   })[k]!;
 const px = (v: number) => v.toFixed(2) + 'px';
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const rectAt = (A: Rect, B: Rect, p: number): Rect => ({
-  left: lerp(A.left, B.left, p),
-  top: lerp(A.top, B.top, p),
-  width: lerp(A.width, B.width, p),
-  height: lerp(A.height, B.height, p),
-});
 const mixColor = (a: Halo['ring'], b: Halo['ring'], t: number) =>
   `rgba(${[0, 1, 2].map((i) => lerp(a[i], b[i], t).toFixed(1)).join(',')},${lerp(a[3], b[3], t).toFixed(3)})`;
 const rgb = (s: string) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
@@ -136,7 +131,7 @@ export function createShell(host: HTMLElement, A: FrameSpec, B: FrameSpec) {
     }
   }
   /* 边线：半径相同时，颜色是不透明的，from 那套垫底不动、to 那套淡入盖上去，混出来正好是两端颜色的线性插值，中间不会变暗。
-     （第 4.1 版是两套互相淡入淡出，中点处两层各只剩一部分，线的颜色只有两端的约 75%。）半径不同时两套线的位置对不上，只能互相淡入淡出 */
+     半径不同时两套线的位置对不上，只能互相淡入淡出 */
   const lineOpOf = (S: (typeof sets)[number]): [number, number] =>
     !differ ? [1, 1] : radDiff ? (S.over ? [0, 1] : [1, 0]) : S.over ? [0, 1] : [1, 1];
   for (const { S, g0, g1 } of setsGeo)
@@ -214,7 +209,7 @@ export function createShell(host: HTMLElement, A: FrameSpec, B: FrameSpec) {
   return {
     /* p：0 在起点、1 在终点 */
     update(p: number, Rin?: Rect) {
-      const R = Rin ?? rectAt(A, B, p);
+      const R = Rin ?? mixRect(A, B, p);
       host.style.opacity = String(lerp(A.opacity, B.opacity, p));
       if (halo && ha && hb) {
         const t = halo.style;

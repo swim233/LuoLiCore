@@ -17,7 +17,7 @@ interface Inside {
   focus: boolean;
 }
 const inside = new WeakMap<HTMLElement, Inside>();
-const of = (el: HTMLElement) => {
+const insideOf = (el: HTMLElement) => {
   let s = inside.get(el);
   if (!s) inside.set(el, (s = { ptr: false, focus: false }));
   return s;
@@ -34,16 +34,10 @@ function litBlocked() {
   return !!desk.get().full || motionBusy() || fsLayerShown();
 }
 
-function flip(card: HTMLElement, attr: string, on: boolean) {
-  if (on !== card.hasAttribute(attr)) {
-    if (on) card.setAttribute(attr, '');
-    else card.removeAttribute(attr);
-  }
-}
 /* 和核心服务的连接断了、整页压暗时（shell/dim.ts）不入场：光不涨开、亮边不亮 */
 function apply(card: HTMLElement) {
-  const s = of(card);
-  flip(card, ATTR, (s.ptr || s.focus) && !litBlocked() && !dimmed());
+  const s = insideOf(card);
+  card.toggleAttribute(ATTR, (s.ptr || s.focus) && !litBlocked() && !dimmed());
 }
 
 /** 带着入场状态直接出现，这一帧不走过渡。形变退回起点、副本拿掉、真卡片露出来的那一帧用：副本停在入场的样子，
@@ -68,7 +62,7 @@ export function litHandlers() {
       if (e.pointerType !== 'mouse' || !env.hover) return;
       const card = cardOf(e.currentTarget);
       if (!card) return;
-      of(card).ptr = true;
+      insideOf(card).ptr = true;
       apply(card);
     },
     /* 鼠标在卡片里动：进入时没赶上的（全屏盖着的时候卡片先后收到离开、进入，浏览器以为指针一直在里面，之后不再发进入）、
@@ -77,27 +71,27 @@ export function litHandlers() {
       if (e.pointerType !== 'mouse' || !env.hover) return;
       const card = cardOf(e.currentTarget);
       if (!card) return;
-      of(card).ptr = true;
+      insideOf(card).ptr = true;
       if (!card.hasAttribute(ATTR)) apply(card);
     },
     onPointerLeave(e: Ptr) {
       const card = cardOf(e.currentTarget);
       if (!card) return;
-      of(card).ptr = false;
+      insideOf(card).ptr = false;
       apply(card);
     },
     onFocus(e: FocusEvent<HTMLElement>) {
       if (!(e.target as Element).matches(':focus-visible')) return;
       const card = cardOf(e.currentTarget);
       if (!card) return;
-      of(card).focus = true;
+      insideOf(card).focus = true;
       apply(card);
     },
     onBlur(e: FocusEvent<HTMLElement>) {
       if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
       const card = cardOf(e.currentTarget);
       if (!card) return;
-      of(card).focus = false;
+      insideOf(card).focus = false;
       apply(card);
     },
   };
@@ -117,7 +111,7 @@ function reconcile() {
   for (const card of document.querySelectorAll<HTMLElement>('.desk .w-card')) {
     const wrap = card.parentElement;
     if (!wrap) continue;
-    of(card).ptr = !!top && wrap.contains(top);
+    insideOf(card).ptr = !!top && wrap.contains(top);
     apply(card);
   }
 }

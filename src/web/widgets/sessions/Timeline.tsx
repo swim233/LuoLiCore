@@ -22,11 +22,12 @@ import { getSource } from '../../model/source';
 import { status } from '../../model/status';
 import type { MsgRow, Segment } from '../../model/types';
 import { creatingReq, startedFrom } from '../chat/chatCore';
-import { chatItems, EMPTY_WEB, startedItems } from '../chat/items';
+import type { Req } from '../chat/chatCore';
+import { chatItems, EMPTY_KEY, EMPTY_WEB, segItem, startedItems } from '../chat/items';
 import { headOf } from './conv-rules';
 import { LogMsg, LogNew, LogNote, peerOf } from './LogParts';
 import { readTarget, settledOf } from './read-rules';
-import { SegView, TypingView } from './SegView';
+import { TypingView } from './SegView';
 import { chatState } from '../chat/chatState';
 import { anchorOf, dividerSeqOf, openOf, startOf } from './timeline-rules';
 import type { Place } from './timeline-rules';
@@ -56,9 +57,8 @@ function entriesOf(convId: string, unreadSeq: number | null): Entry[] {
   const firstSeq = list[0]?.seq ?? 0;
   const out: Entry[] = [];
   const segLine = (seg: Segment) => {
-    // 还有更早的消息没取：开始在已取到的最早一条之前的段，它的分隔线在更上面
-    if (hasMore && seg.startSeq < firstSeq) return;
-    out.push({ key: 'seg-' + seg.startSeq, est: 40, node: <SegView seg={seg} /> });
+    const line = segItem(seg, hasMore, firstSeq);
+    if (line) out.push(line);
   };
   let si = 0;
   for (const row of list) {
@@ -70,7 +70,7 @@ function entriesOf(convId: string, unreadSeq: number | null): Entry[] {
   while (si < segs.length) segLine(segs[si++]);
   if (!list.length)
     out.push({
-      key: 'empty',
+      key: EMPTY_KEY,
       node: <Empty title="尚无消息">{EMPTY_OTHER}</Empty>,
     });
   if (status.conv.has(convId)) out.push({ key: 'typing', node: <TypingView side="end" /> });
@@ -100,12 +100,24 @@ const layoutOf = (host: TlHost, web: boolean) => ({
   bottomAlign: true,
 });
 
+/* 刚发出的第一句和它的回复（新对话发出以后；会话刚建好、消息还没取到时）：只有这几条的长列表 */
+const startedLog = (host: TlHost, req: Req, resetKey: string, jump: number) => (
+  <VirtualLog
+    {...layoutOf(host, true)}
+    label="时间线"
+    items={startedItems(req)}
+    resetKey={resetKey}
+    live
+    jumpKey={jump}
+  />
+);
+
 /* 离底够不够远：每次报告位置时看一眼，变了才告诉外面（外面是 React 状态，值没变就别设）；这个时间线卸掉、换成提示时告诉外面「不远」 */
 function useFar(onFar: (far: boolean) => void) {
   const last = useRef<boolean | null>(null);
   const shown = useRef(false);
   /** 这一次渲染有没有画出长列表：没画（换成了提示）就告诉外面「不远」 */
-  const logShown = (v: boolean) => {
+  const setLogShown = (v: boolean) => {
     shown.current = v;
   };
   useEffect(() => {
@@ -130,7 +142,7 @@ function useFar(onFar: (far: boolean) => void) {
     },
     [onFar],
   );
-  return { report, logShown };
+  return { report, setLogShown };
 }
 
 /* 还没建的新对话：发出第一句以后，服务还没回应时，先显示发出的那条 */
@@ -138,7 +150,7 @@ function NewTimeline({ host, onFar }: { host: TlHost; onFar: (far: boolean) => v
   useBusRev(['chat:flight', 'reply:info', 'conv:messages']);
   useStore(chatState, (s) => s.creating);
   const jump = useJumpOnSend(null);
-  const { logShown } = useFar(onFar);
+  const { setLogShown } = useFar(onFar);
   const req = creatingReq();
   const note = (
     <LogNote label="时间线" title="尚无消息" host={host}>
@@ -146,20 +158,11 @@ function NewTimeline({ host, onFar }: { host: TlHost; onFar: (far: boolean) => v
     </LogNote>
   );
   if (!req) {
-    logShown(false);
+    setLogShown(false);
     return note;
   }
-  logShown(true);
-  return (
-    <VirtualLog
-      {...layoutOf(host, true)}
-      label="时间线"
-      items={startedItems(req)}
-      resetKey="new"
-      live
-      jumpKey={jump}
-    />
-  );
+  setLogShown(true);
+  return startedLog(host, req, 'new', jump);
 }
 
 function ConvTimeline({
@@ -192,7 +195,7 @@ function ConvTimeline({
   const hasInfo = !!info;
   const web = conv?.platform === 'web';
   const jump = useJumpOnSend(convId);
-  const { report, logShown } = useFar(onFar);
+  const { report, setLogShown } = useFar(onFar);
   /* 卡片的时间线：还原回桌面前全屏把位置交给了它（rev 变了），重新摆到那里 */
   const syncRev = useStore(tlSync, (s) => (host === 'card' ? s.rev : 0));
   /* 打开会话：取最近一批消息。重新连上服务（数据整批换了）后重新取 */
@@ -297,7 +300,7 @@ function ConvTimeline({
   /* 没有内容时：一块居中的 Empty，也是滚动区（栏头、卡片的标题行盖在上面）。连不上核心服务时不写「连接中断」（顶栏说过了）：
      已经取到的消息照样留着；还没取到的什么也不写 */
   const note = (title?: string, text?: string, action?: ReactNode) => {
-    logShown(false);
+    setLogShown(false);
     return (
       <LogNote label="时间线" title={title} action={action} host={host}>
         {text}
@@ -308,17 +311,8 @@ function ConvTimeline({
   // 刚从新对话发出第一句、切过来，消息还没取到（服务的 SSE 不通时 phase 也是 down，但这个请求是通的）：先显示发出的那句和它的回复
   const started = web && (!info || info.state === 'loading') ? startedFrom(convId) : undefined;
   if (started) {
-    logShown(true);
-    return (
-      <VirtualLog
-        {...layoutOf(host, true)}
-        label="时间线"
-        items={startedItems(started)}
-        resetKey={'new:' + convId}
-        live
-        jumpKey={jump}
-      />
-    );
+    setLogShown(true);
+    return startedLog(host, started, 'new:' + convId, jump);
   }
   // 连不上、消息又没取到过：和取失败同一种写法，「重试」等于「立即重连」（连上后消息自己会取）
   if (phase === 'down' && info?.state !== 'ready')
@@ -375,7 +369,7 @@ function ConvTimeline({
     });
   }
   // 一条消息也没有（也没有段的分隔线）：和还没建的新对话一样居中写一句，不当成一条放进长列表（那样会贴着底排）
-  if (items.length === 1 && items[0].key === 'empty')
+  if (items.length === 1 && items[0].key === EMPTY_KEY)
     return note('尚无消息', web ? EMPTY_WEB : EMPTY_OTHER);
   /* 打开时停在哪：画了分隔线就停在分隔线（离浮着的标题下沿 40px；渐变带最长 82px，分隔线可能落在带里，但那里按指数曲线几乎不糊，看得清）；
      第一条未读还没取到、没画分隔线时停在取到的最上面那条；没有未读到底。摆好用记着的位置时按它（timeline-rules.ts） */
@@ -394,12 +388,12 @@ function ConvTimeline({
         </Button>
       </Notice>
     ) : null;
-  logShown(true);
+  setLogShown(true);
   return (
     <VirtualLog
       {...layoutOf(host, web)}
       // 只有段的分隔线、没有消息（「尚无消息」那一条在里面）时从顶上排，贴着底的话那条提示会孤零零地挂在输入区上面
-      bottomAlign={!items.some((it) => it.key === 'empty')}
+      bottomAlign={!items.some((it) => it.key === EMPTY_KEY)}
       // 这一处的时间线只属于这个会话（换会话是整个重建），resetKey 变只会是占位换成真的、重新取了一遍
       keepPush
       label="时间线"

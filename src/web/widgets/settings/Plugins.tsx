@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Code, Dot, Spinner, Switch, Tag } from '@luoli/ui/controls';
 import { SetRow } from '@luoli/ui/layout';
-import { ConfirmDialog } from '@luoli/ui/overlay';
+import { ConfirmDialog, toast } from '@luoli/ui/overlay';
 import type { SettingsKept, SettingsPlugin } from '../../../server/types';
 import { useLinkPhase } from '../../model/link';
 import { footText, probeBad } from '../../model/creds-rules';
@@ -49,10 +49,8 @@ import type { Sel } from '../../model/settings-nav-rules';
 import { fieldOfItem, groupProbeTool } from '../../model/tools-rules';
 import { useToolsData } from '../../model/tools';
 import { useStore } from '@luoli/ui/store';
-import { getDef, hueOf } from '../../state/desk';
-import { toast } from '../../state/ui';
-import { DSection, DetailBar, DetailShell } from './Detail';
-import { SecBlock } from './parts';
+import { DetailBar, DetailShell } from './Detail';
+import { SecBlock, settingsHue } from './parts';
 import { usePick } from './pick';
 import { ErrLine, SettingRow } from './rows';
 import { CredsSection, ProbeNote, ServiceCredsSection } from './ToolDetail';
@@ -200,7 +198,7 @@ function Registered({ p }: { p: SettingsPlugin }) {
   return (
     <>
       {r.tools.length > 0 && (
-        <DSection title="工具">
+        <SecBlock title="工具">
           <div className="set-rows">
             {r.tools.map((name) => {
               const tool = data.tools.find((t) => t.name === name);
@@ -219,10 +217,10 @@ function Registered({ p }: { p: SettingsPlugin }) {
               );
             })}
           </div>
-        </DSection>
+        </SecBlock>
       )}
       {r.services.length > 0 && (
-        <DSection title="服务">
+        <SecBlock title="服务">
           <div className="set-rows">
             {r.services.map((name) => {
               const svc = data.services.find((x) => x.name === name);
@@ -240,25 +238,25 @@ function Registered({ p }: { p: SettingsPlugin }) {
               );
             })}
           </div>
-        </DSection>
+        </SecBlock>
       )}
       {r.commands.length > 0 && (
-        <DSection title="指令">
+        <SecBlock title="指令">
           <div className="set-rows">
             {r.commands.map((c) => (
               <SetRow key={c.name} name={<Code>{`/${c.name}`}</Code>} desc={c.description} />
             ))}
           </div>
-        </DSection>
+        </SecBlock>
       )}
       {r.modules.length > 0 && (
-        <DSection title="用到的核心服务模块">
+        <SecBlock title="用到的核心服务模块">
           <div className="st-chips">
             {r.modules.map((m) => (
               <Code key={m}>{m}</Code>
             ))}
           </div>
-        </DSection>
+        </SecBlock>
       )}
     </>
   );
@@ -409,13 +407,13 @@ function PluginBody({ p }: { p: SettingsPlugin }) {
         );
       })}
       {params.length > 0 && (
-        <DSection title="参数">
+        <SecBlock title="参数">
           <div className="set-rows">
             {params.map((i) => (
               <SettingRow key={i.name} f={fieldOfItem(i)} plain />
             ))}
           </div>
-        </DSection>
+        </SecBlock>
       )}
       <Registered p={p} />
       {note && <p className="st-desc">{note}</p>}
@@ -499,8 +497,7 @@ function focusAfterForget(at: number) {
 export function PluginDialogs() {
   const { uninstalling, forgetting } = usePluginsUi();
   const { plugins, services, kept } = useSettings();
-  const def = getDef('settings');
-  const hue = def ? hueOf(def) : undefined;
+  const hue = settingsHue();
   const p = uninstalling ? plugins.find((x) => x.id === uninstalling) : undefined;
   const k = forgetting ? kept.find((x) => keptId(x) === forgetting) : undefined;
   const pText = useRef({ title: '', description: '' });

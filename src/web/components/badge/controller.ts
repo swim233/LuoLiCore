@@ -29,8 +29,7 @@ import { onTimeRate, real, timeRate, vnow } from './timescale';
    静态底子：当前的样子（主状态、伴星数、离线）一直写在 .bd 的 data-look、data-comps、data-offline 上（看不见时也写），样式表（styles/app.css）按它画出静止的样子；
    动画和行内样式叠在上面。所以新挂上的徽记、拆掉后重新看得见的徽记、形变用的复制层（cloneNode 会带上这几个属性）不跑脚本，第一帧就是当前的样子；
    控制器接手后，需要「等一会儿再变」的层（弯月和星星的透明度、伴星的出现）用行内样式或动画压住底子，所以底子随样子一变，也不会提前露出来。
-   关掉动画（motionOn 为假）时每种状态一张静态图，切换直接换。
-   参数照拷问时的演示页（.grill/badge/index.html）。 */
+   关掉动画（motionOn 为假）时每种状态一张静态图，切换直接换。 */
 
 const BLEND = 650;
 const EASE_BLEND = 'cubic-bezier(.4,0,.2,1)';

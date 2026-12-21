@@ -1,3 +1,4 @@
+import { pad2 } from '@luoli/ui/util';
 import { axisGutter, axisTop, maxUpTo } from './chart';
 
 /* 桌面卡片里「各时段的回复」画成细竖条（刻度）：每一根是一个时段（15、20 或 30 分钟）真的回复数。全是纯函数，不碰 DOM：
@@ -47,7 +48,6 @@ export function nowTick(hour: number, minute: number, per: number): number {
   return Math.max(0, Math.min(m - 1, Number.isFinite(j) ? j : 0));
 }
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
 const clockText = (minutes: number) => `${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}`;
 /** 第 j 根管的时段，如「14:20–14:40」（最后一根的结尾写 24:00） */
 export function tickSpan(j: number, per: number): string {

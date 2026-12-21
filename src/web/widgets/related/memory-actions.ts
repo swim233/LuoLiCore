@@ -16,7 +16,7 @@ import {
   deletedToast,
   mergeEndToast,
 } from '../../model/memory-rules';
-import { toast } from '../../state/ui';
+import { toast } from '@luoli/ui/overlay';
 
 /* 记忆列表里几个操作做完以后的提示条（页面底部的 toast）：删除、清空带「撤销」（约 6 秒），撤销、恢复、立即合并各一句（立即合并没有撤销，留底里能恢复）。
    数据层（model/memory.ts）不碰界面，提示在这里。没成功的：删除、恢复的原因写在那一行下面（数据层记着），清空、撤销没有行，用红色的提示条说。 */

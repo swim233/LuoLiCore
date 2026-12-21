@@ -3,7 +3,7 @@ import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import type { CSSProperties } from 'react';
 import type { TaskRow } from '../../model/types';
 import { ConvIdAvatar } from '../sessions/ConvList';
-import { convTitleOf } from './where';
+import { convLabel } from './where';
 import type { ConvCount } from './tasks-rules';
 
 /* 「任务」全屏的左栏：按会话筛。第一行「全部」和进行中的任务总数，下面是有进行中任务的会话：头像（22，标题的第一个字，命令行会话是 >_）、标题、个数，
@@ -41,8 +41,7 @@ export function TaskLeft({
               side={<Count>{total}</Count>}
             />
             {rows.map((r) => {
-              const c = titles.get(r.id);
-              const title = c ? convTitleOf(c) : '会话';
+              const title = convLabel(titles, r.id);
               return (
                 <RowButton
                   key={r.id}

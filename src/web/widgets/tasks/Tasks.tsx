@@ -1,6 +1,7 @@
 import { Empty } from '@luoli/ui/controls';
 import { useStore } from '@luoli/ui/store';
 import { IconTasks } from '../../components/icons';
+import { useNow } from '../../lib/now';
 import { db } from '../../model/db';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
@@ -8,7 +9,6 @@ import { activeTasks, endedTasks, tasksReady } from '../../model/tasks';
 import { useAssistantName } from '../../model/who';
 import type { ViewProps, WidgetDef } from '../types';
 import { titleCount } from './card-rules';
-import { useClockTick } from './clock';
 import { TaskDetail } from './TaskDetail';
 import { TaskLeft } from './TaskLeft';
 import { TaskMain } from './TaskMain';
@@ -34,7 +34,7 @@ const EVENTS = [
 function TasksView({ handle }: ViewProps) {
   useBusRev([...EVENTS]);
   const phase = useLinkPhase();
-  const now = useClockTick();
+  const now = useNow(30_000, { wake: true });
   const name = useAssistantName();
   const st = useStore(taskState, (s) => s);
   const ready = tasksReady();

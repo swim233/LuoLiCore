@@ -6,7 +6,7 @@ import { RowShell } from './rows';
 
 /* 「外观」的各项：存在浏览器里（lib/prefs.ts），不经核心服务，改了立刻生效（动画、帧率显示）。
    状态在 lib/prefs.ts（动画开关在 @luoli/ui/motion，由 prefs.ts 存），开发模式的演示面板也是它，所以两处同步。
-   和别的设置一样用库的设置行；开和关一律是滑动开关。字照 .grill/settings/copy-final.json */
+   和别的设置一样用库的设置行；开和关一律是滑动开关。 */
 
 export function Appearance() {
   const p = usePrefs((x) => x);

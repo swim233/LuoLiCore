@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, RefObject } from 'react';
 import { animate } from 'motion';
 import { Button } from '@luoli/ui/controls';
 import { EASE_OUT } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
 import { TierBadge } from '../components/TierBadge';
+import { useNow } from '../lib/now';
 import { bus } from '../model/bus';
 import { getSource } from '../model/source';
 import { beginRetry, useLinkPhase, useRetrying } from '../model/link';
@@ -18,7 +19,7 @@ import { fsBusy, openFull } from '../state/actions';
 import { desk, useDesk } from '../state/desk';
 import { togglePop, useNowPop } from '../state/now-pop';
 
-/* 顶栏的状态钮：并掉原来的状态、「此刻」和左上角的名字。里面从左到右：徽记、名字（金色）、状态、后面跟着的内容（样式在 styles/top.css）。
+/* 顶栏的状态钮：左上角的名字、状态、通向「此刻」的入口都在这一个钮里。里面从左到右：徽记、名字（金色）、状态、后面跟着的内容（样式在 styles/top.css）。
    显示什么见 model/status-bar.ts：空闲时后面一句最淡的小字；工作中变金、展开成一条（最宽 720）：一道竖线、所在的会话、正在输出的那一句、用时；
    出错、离线各是自己的字；连不上核心服务时写「连接中断」，右边一个「立即重连」。
    点它：桌面上浮出「此刻」的小窗，再点收起；全屏开着时切到「此刻」的全屏。
@@ -30,16 +31,8 @@ export function StatusButton() {
   const name = useAssistantName();
   const open = useNowPop((s) => s.open);
   const tabsOn = useDesk((s) => !!s.full);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    /* 「上次回复在 20 分钟前」要变：每 30 秒重算；会话列表整批换了（上次回复的时间也可能是新的）时也算 */
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    const off = bus.on('data:reset', () => setNow(Date.now()));
-    return () => {
-      clearInterval(t);
-      off();
-    };
-  }, []);
+  /* 「上次回复在 20 分钟前」要变：每 30 秒重算；会话列表整批换了（上次回复的时间也可能是新的）时也算 */
+  const now = useNow(30_000, { on: (refresh) => bus.on('data:reset', refresh) });
   const view = barView({
     snap,
     down: phase === 'down',
@@ -164,11 +157,7 @@ function StreamText({ convId }: { convId?: string }) {
 
 /** 用时：从这次回复发出请求起（服务给的时间），每 0.1 秒更新；几个会话同时在回复时从最早的那个起算；都还在等待合并时不显示 */
 function Elapsed({ ids }: { ids: string[] }) {
-  const [, tick] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    const t = setInterval(tick, 100);
-    return () => clearInterval(t);
-  }, []);
+  useNow(100);
   const since = nowModel.requestAt(ids);
   if (since === undefined) return null;
   return <span className="sb-time">{fmtElapsed(Date.now() - since)}</span>;

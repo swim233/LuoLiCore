@@ -1,6 +1,7 @@
 import { Chat } from '@ai-sdk/react';
 import type { FileUIPart } from 'ai';
 import { uid } from '@luoli/ui/util';
+import { toast } from '@luoli/ui/overlay';
 import { bus } from '../../model/bus';
 import { chatErrorStatus, chatErrorText } from '../../model/chat-api';
 import type { SendMeta } from '../../model/chat-api';
@@ -10,7 +11,6 @@ import { replyInfo } from '../../model/replyInfo';
 import { getSource } from '../../model/source';
 import { ensureConversation } from '../../model/sync';
 import type { ChatChunk, ChatMessage } from '../../../server/types';
-import { toast } from '../../state/ui';
 import { awaitingOwnReply, busyElsewhere } from './replyWait';
 import { isNewConv, pickConv } from '../sessions/sessionsState';
 import {
@@ -253,7 +253,7 @@ function restoreDraft(req: Req) {
   if (!d.text) d.text = req.preview.text;
   for (const a of req.atts) if (d.atts.length < MAX_IMAGES) d.atts.push(a);
   draftChanged();
-  bus.emit('chat:flight');
+  flight();
 }
 
 function newReq(

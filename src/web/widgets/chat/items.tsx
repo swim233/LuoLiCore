@@ -13,7 +13,7 @@ import { useImageOpener } from '../../model/open-image';
 import { authorOf } from '../../model/parts';
 import { useBusRev } from '../../model/rev';
 import { replyInfo } from '../../model/replyInfo';
-import type { MsgRow } from '../../model/types';
+import type { MsgRow, Segment } from '../../model/types';
 import { useAssistantName, useWebAuthor } from '../../model/who';
 import type { ChatMessage } from '../../../server/types';
 import { SegView, TypingView } from '../sessions/SegView';
@@ -189,10 +189,18 @@ const ReplyBubble = memo(function ReplyBubble({
 
 /** 网页会话、新对话没有消息时那块的一句话（下一步）；别的会话没有消息时写 EMPTY_OTHER（sessions/Timeline.tsx） */
 export const EMPTY_WEB = '在下方输入消息以开始对话';
-export const emptyItem = (): LogItem => ({
-  key: 'empty',
+/** 没有消息时那一条「尚无消息」的键：时间线靠它认出列表里只有这一条 */
+export const EMPTY_KEY = 'empty';
+const emptyItem = (): LogItem => ({
+  key: EMPTY_KEY,
   node: <Empty title="尚无消息">{EMPTY_WEB}</Empty>,
 });
+
+/** 段的分隔线的条目（网页会话和别的会话的时间线共用）：还有更早的消息没取（hasMore）、段开始在已取到的最早一条（firstSeq）之前时，它的线在更上面，不画（返回 null） */
+export function segItem(seg: Segment, hasMore: boolean, firstSeq: number): LogItem | null {
+  if (hasMore && seg.startSeq < firstSeq) return null;
+  return { key: 'seg-' + seg.startSeq, est: 40, node: <SegView seg={seg} /> };
+}
 
 /* 刚发出的第一句和它的回复：新对话发出以后，服务回应（收下）之前；收下后对话马上换成这个会话，但它的消息还没取到时也先这样显示 */
 export function startedItems(req: Req): LogItem[] {
@@ -256,9 +264,9 @@ export function chatItems(
   const segs = db.segs(convId);
   const firstSeq = rows[0]?.seq ?? 0;
   let si = 0;
-  const segLine = (seg: (typeof segs)[number]) => {
-    if (hasMore && seg.startSeq < firstSeq) return;
-    items.push({ key: 'seg-' + seg.startSeq, est: 40, node: <SegView seg={seg} /> });
+  const segLine = (seg: Segment) => {
+    const line = segItem(seg, hasMore, firstSeq);
+    if (line) items.push(line);
   };
   if (!entries.length) {
     while (si < segs.length) segLine(segs[si++]);

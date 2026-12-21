@@ -1,5 +1,5 @@
 /* 徽记的粒子（在星尘 Worker 里）：每个徽记一张小画布，粒子、光点、光环、扫描弧都画在上面。
-   参数照拷问时的演示页（.grill/badge/index.html）。消息的结构见 badge-msg.ts。
+   消息的结构见 badge-msg.ts。
    - 只画有活的画布：没有粒子、没有持续特效时，这张画布不再请求下一帧；所有画布都没活就停掉 requestAnimationFrame。
    - 时间倍率（开发模式的慢放）：Worker 自己的时钟按倍率走，粒子的寿命、特效的节奏都跟着变；正式构建里倍率永远是 1。 */
 import type { BadgeMsg, BadgeReply, BadgeStats, Col, ColKey, FxName, Op, Shape } from './badge-msg';

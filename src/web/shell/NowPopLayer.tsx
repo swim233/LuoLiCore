@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { ACCENT_SCOPE, AccentProvider, accentStyle } from '@luoli/ui/accent';
 import { LitLayers } from '@luoli/ui/lit';
 import { motionOn } from '@luoli/ui/motion';
-import { link, useLinkPhase } from '../model/link';
+import { isDown, useLinkPhase } from '../model/link';
 import { hueOfState } from '../model/now-rules';
 import { status, useStatus } from '../model/status';
 import { NOW_DEF, NowPop } from '../widgets/now/Now';
@@ -83,7 +83,7 @@ function NowPopWindow({
   shown: boolean;
 }) {
   useStatus();
-  const hue = link.get().phase === 'down' ? DIM_HUE : hueOfState(status.snapshot().state);
+  const hue = isDown() ? DIM_HUE : hueOfState(status.snapshot().state);
   const lit = NOW_DEF.lit;
   const accent = winAccent(NOW_DEF.id, lit.hue);
   return (

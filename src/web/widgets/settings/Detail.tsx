@@ -8,13 +8,12 @@ import type { AboutView } from '../../model/about-rules';
 import { restoreProblemText } from '../../model/changed-rules';
 import type { ChangedRow } from '../../model/changed-rules';
 import { useLinkPhase } from '../../model/link';
-import { clearRestoreError, restoreRow, useRestoring } from '../../model/restore';
+import { clearRestoreError, useRestoring } from '../../model/restore';
 import { useSettings } from '../../model/settings';
 import { closeDetail } from '../../model/settings-nav';
 import { isValueItem } from '../../model/settings-rules';
-import { toast } from '../../state/ui';
 import { SecBlock } from './parts';
-import { DetailControl, DetailSpin, ErrLine } from './rows';
+import { DetailControl, DetailSpin, ErrLine, restoreWithToast } from './rows';
 import { fieldOf } from './schema';
 
 /* 右栏：选中项的详情，一直在（没有选中时有的分组写一句提示，在 Settings.tsx）。栏头是名称（可带小标签）、右边是组或服务的开关、最右一个关闭钮；
@@ -101,15 +100,6 @@ function Facts({ view, row }: { view: AboutView; row: ChangedRow }) {
   useEffect(() => () => clearRestoreError(key), [key]);
   const busy = !!r.busy[key];
   const problem = r.errors[key];
-  const doRestore = async () => {
-    const out = await restoreRow(row);
-    if (!out?.ok) return;
-    const undo = out.undo;
-    toast(
-      `已恢复：${row.label}`,
-      undo ? { action: { label: '撤销', onClick: () => void undo() } } : undefined,
-    );
-  };
   return (
     <>
       <Kv>
@@ -127,7 +117,7 @@ function Facts({ view, row }: { view: AboutView; row: ChangedRow }) {
             className="st-restore-btn"
             title={`恢复为 ${view.restoreTo}`}
             disabled={down || busy}
-            onClick={() => void doRestore()}
+            onClick={() => void restoreWithToast(row)}
           >
             <span className="st-restore-txt">恢复为 {view.restoreTo}</span>
           </Button>

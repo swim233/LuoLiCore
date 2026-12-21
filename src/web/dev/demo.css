@@ -1,5 +1,5 @@
 /* 演示控制面板的样式：只在开发模式里加载（dev/DemoPanel.tsx） */
-/* 面板自己的样式不跟着第 9 步的改版换：它用的几个颜色在这里按改版前的取值写死（样式表里已经没有这些变量了） */
+/* 演示面板自己的样子不跟着面板的配色换：它用的几个颜色在这里写死（面板的样式表里已经没有这些变量了） */
 .demo {
   --surface: #090f2c;
   --surface-lo: #050920;
@@ -149,11 +149,6 @@
 .dbtn.is-wide {
   grid-column: 1 / -1;
 }
-.dbtn small {
-  display: block;
-  color: var(--ll-fg-dim);
-  font-size: 11px;
-}
 .demo-row {
   display: flex;
   align-items: center;
@@ -168,7 +163,7 @@
 }
 .demo-row .ll-seg {
   flex: 1 1 auto;
-  /* 库的分段选择是 border-box（外框连内边距算 200）；原来的是 content-box，写 196 再加 4 的内边距，外框也是 200 */
+  /* 库的分段选择是 border-box，外框连内边距算 200 */
   max-width: 200px;
   min-width: 0;
 }

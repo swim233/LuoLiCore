@@ -1,7 +1,7 @@
 /* 复制层里的 id（纯函数，faceUtil.ts 的 cloneFace 用）：SVG 的渐变、蒙版、图案靠 id 被 url(#…)、href="#…" 引用。 */
 
 /** 引用写法 url(#id)、url('#id')、url("#id") */
-export const REF_URL = /url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g;
+const REF_URL = /url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g;
 /** 复制层里留下的 id 的后缀，和真身的 id 区分开 */
 export const CLONE_ID = '-mf';
 

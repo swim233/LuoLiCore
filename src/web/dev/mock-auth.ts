@@ -1,13 +1,12 @@
 import { auth } from '../model/auth';
 import { AuthError } from '../model/auth-api';
 import type { AuthApi, Passkey } from '../model/auth-api';
+import { delay } from './delay';
 import { devUi } from './demo-state';
 
-/* 模拟的登录与账号接口（开发模式，第 9 阶段第 7 步）：形状是 model/auth-api.ts 的 AuthApi，第 8 步照核心服务的真接口对上。
+/* 模拟的登录与账号接口（开发模式用）：形状是 model/auth-api.ts 的 AuthApi，正式页面用的是 model/auth-http.ts 接核心服务的真接口。
    点「登录」（任意密码）、点「使用通行密钥登录」、改密码、添加通行密钥的结果由演示面板里「登录与账号」一节的开关定（devUi）；
    通行密钥的列表是内存里的一份，演示面板选「几把」时重新摆。浏览器那一步（navigator.credentials）不真走：只是等一会儿、按开关给结果。 */
-
-const delay = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;

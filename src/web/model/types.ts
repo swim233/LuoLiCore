@@ -38,7 +38,7 @@ export type Segment = ApiSegment;
 /** UI 消息里的一段（text、reasoning、file、工具调用……） */
 export type Part = ApiMessage['message']['parts'][number];
 
-/** 开发模式里图片用的色块（dev/ 里造数据用）；blob、name：输入框里待发图片的预览 */
+/** 开发模式里图片用的色块（dev/ 里造数据用） */
 export interface ImagePart {
   type: 'file';
   mediaType: string;
@@ -52,8 +52,6 @@ export interface ImagePart {
     /** 画什么（dev/mock-pics.ts 的种类）；不写是渐变加一行字 */
     kind?: 'grad' | 'wide' | 'tall' | 'shot' | 'tiny' | 'sticker';
   };
-  blob?: string;
-  name?: string;
 }
 
 /** 一次模型调用的记录（模拟服务用它算今日概况） */

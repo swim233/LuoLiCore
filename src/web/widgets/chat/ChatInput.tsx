@@ -156,7 +156,7 @@ export function ChatInput({
                   key={a.id}
                   title={a.state === 'failed' ? `${a.name}：${a.error ?? '上传失败'}` : a.name}
                 >
-                  <Thumb part={{ blob: a.url, name: a.name }} w={56} h={56} />
+                  <Thumb src={a.url} name={a.name} size={56} />
                   {a.state === 'uploading' && (
                     <span className="ci-att-state" aria-label="上传中">
                       <Spinner />

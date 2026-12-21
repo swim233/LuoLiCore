@@ -12,6 +12,7 @@ import type {
   MemoryMergeStartResponse,
   MemoryUndoResponse,
 } from '../../server/types';
+import { delay } from './delay';
 import { devUi } from './demo-state';
 
 /* 模拟的记忆（开发模式，ADR-0019）：形状和洛璃服务的八个接口一致，规矩也一样：每个会话最多 100 条（不算往事）、每条最多 200 字（按码点数，整理以后的）、
@@ -33,7 +34,6 @@ const LIMITS = {
 const UNDO_MS = 60_000;
 const DAY = 864e5;
 const LATENCY = 140;
-const delay = (ms = LATENCY) => new Promise<void>((res) => setTimeout(res, ms));
 
 /** 已满那句话（和真的服务一样，数照上限） */
 const FULL = `此会话的记忆已达上限（${LIMITS.perConversation} 条）`;
@@ -44,7 +44,7 @@ const fail = (message: string, status: number, code: string, extra: object = {})
  * 一个会话里「合并」能动的（种子数据里写好的），编号 → 怎么动：keep 是删去事件片段以后的内容（更新这一条），没有 keep 是整条
  * 都是事件（删掉这一条）；line 是并入往事的一句（没有 line 时这一条不往往事里写，往事可能没变）
  */
-export type MergePlan = Record<string, { line?: string; keep?: string }>;
+type MergePlan = Record<string, { line?: string; keep?: string }>;
 
 /** 合并只动新增日期早于这么多天前的（和真的一样，14 天） */
 const MERGE_DAYS = 14;
@@ -342,7 +342,7 @@ export class MockMemory {
   /* ---------- 接口 ---------- */
   /** 每个接口开头都过一遍：延迟、演示要出的错、没有这个会话 */
   private async enter(convId: string, read = false) {
-    await delay();
+    await delay(LATENCY);
     if (read && devUi.get().memoryRead === 'fail') throw new ApiError('请求失败（HTTP 500）', 500);
     if (!read && this.failNext) {
       this.failNext = false;
@@ -599,7 +599,7 @@ const mem = ([ref, content, by, at, upd]: Row): Memory => ({
  * 整理写的两条、整理改的两条，其中一条是整理写又整理改的；合并改的一条）、一条往事（合并写的、合并又改过一次）、
  * 另有 10 条留底（四条删除、六条更新，其中一条更新的留底对应的记忆已经不在了；三条是整理改的：一删两更；
  * 三条是合并改的：往事的旧版、删掉的一条事件、改短的一条）；三条整条是事件或带着事件片段的（立即合并时并入往事）；
- * 与小雨的私聊 3 条（没有往事、没有合并过：和以前一模一样）；「星空观测站」只有往事、没有普通的记忆；
+ * 与小雨的私聊 3 条（没有往事、没有合并过）；「星空观测站」只有往事、没有普通的记忆；
  * 「周末打球」两条，其中一条带着事件片段、合并时只改短这一条（往事不变）；别的会话没有。
  * 编号和内容对着模拟数据里读书会时间线里洛璃的记忆工具调用（新增 #3e1a9c、删除 #7b20f4 和 #c91d05）
  */

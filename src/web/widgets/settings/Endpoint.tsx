@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Button, ConfirmButton, Dot, Spinner, Tag } from '@luoli/ui/controls';
 import { Input, PasswordInput, Textarea } from '@luoli/ui/forms';
+import { toast } from '@luoli/ui/overlay';
 import { useLinkPhase } from '../../model/link';
 import {
   applyEndpoint,
@@ -23,7 +24,6 @@ import {
 import type { EndpointName, EndpointSecret } from '../../model/endpoint-rules';
 import { useSettings } from '../../model/settings';
 import { problemText } from '../../model/settings-rules';
-import { toast } from '../../state/ui';
 import { SecBlock } from './parts';
 import { ErrLine, RowShell } from './rows';
 import type { FieldDef, SectionDef } from './schema';

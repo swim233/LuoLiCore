@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ToolName } from '../../components/Badge';
 import { TierBadge } from '../../components/TierBadge';
 import { Pane } from '@luoli/ui/scroll';
@@ -7,6 +7,7 @@ import { IconNow, IconSessions } from '../../components/icons';
 import { Dot, Empty, IconButton, Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { IconMax, IconMin } from '@luoli/ui/icons';
 import { pulse } from '../../lib/fx-dom';
+import { useNow } from '../../lib/now';
 import { lastReplyText, recentReply, relTime } from '../../lib/util';
 import { db } from '../../model/db';
 import { nowModel } from '../../model/nowModel';
@@ -63,11 +64,7 @@ function useNowInfo() {
   const snap = useStatus();
   useNowSessions();
   const [sel, setSel] = useState<string | null>(null);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => tick((n) => n + 1), 30000);
-    return () => clearInterval(t);
-  }, []);
+  useNow(30_000);
   const list = nowModel.list();
   const last = nowModel.last;
   const pickSel = () => {
@@ -183,7 +180,7 @@ export const NOW_DEF: WidgetDef = {
   icon: IconNow,
   lit: { hue: '#9fb0ff', x: '4%', y: '104%', period: '11s', delay: '0s' },
   refreshOn: ['status'],
-  /* 部件色跟着状态：空闲、离线是原来的淡蓝，等待合并到重试中是金，出错是红（model/now-rules.ts） */
+  /* 部件色跟着状态：空闲、离线是淡蓝，等待合并到重试中是金，出错是红（model/now-rules.ts） */
   litHue: () => hueOfState(status.snapshot().state),
   init(w) {
     w.on('reply:start', ({ convId }) => stardustStart(convId));

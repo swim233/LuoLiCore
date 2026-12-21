@@ -1,12 +1,12 @@
 import { useId, useState } from 'react';
 import { Chevron, Empty, RowButton, RowList } from '@luoli/ui/controls';
 import { ColScroll } from '@luoli/ui/layout';
+import { useNow } from '../../lib/now';
 import { fmtWhen } from '../../lib/zone';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
 import { activeTasks, scheduleLine, serverZone, tasksReady } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
-import { useClockTick } from '../tasks/clock';
 import { CancelTask, CheckBrief, TaskDescription, TaskKv, TaskLastRun } from '../tasks/TaskParts';
 import { tasksNotice } from '../tasks/TasksNotice';
 import { scheduledFirst } from './related-rules';
@@ -48,12 +48,12 @@ function TaskItem({ task, now }: { task: TaskRow; now: number }) {
           </span>
         }
       />
-      <div id={detailId} className="rl-detail" data-open={open ? '' : undefined} inert={!open}>
-        <div className="rl-detail-in ll-inset" data-size="sm">
+      <div id={detailId} className="detail-grow" data-open={open ? '' : undefined} inert={!open}>
+        <div className="detail-grow-in ll-inset" data-size="sm">
           <TaskKv task={task} now={now} scope="conv" />
           <TaskLastRun task={task} now={now} />
           <TaskDescription task={task} />
-          <div className="rl-task-foot">
+          <div className="detail-grow-foot">
             <CancelTask task={task} />
           </div>
         </div>
@@ -65,7 +65,7 @@ function TaskItem({ task, now }: { task: TaskRow; now: number }) {
 export function TasksTab({ convId }: { convId: string }) {
   useBusRev(['tasks:update', 'data:reset', 'link', 'today:update']);
   const phase = useLinkPhase();
-  const now = useClockTick();
+  const now = useNow(30_000, { wake: true });
   // 连不上核心服务时已经取到的任务照样留着（顶栏说过了）
   const list = tasksReady() ? scheduledFirst(activeTasks(convId)) : [];
   // 还没取到任务时写什么和任务的卡片、全屏是同一套（widgets/tasks/TasksNotice.tsx）；取到了、这个会话没有任务才写「尚无任务」
