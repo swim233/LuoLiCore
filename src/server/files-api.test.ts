@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openRequestLog, type AppendFile, type MessageChunk, type NewFile } from '../core/index.js';
+import { openRequestLog, type AppendFile, type NewFile } from '../core/index.js';
 import {
   answer,
   httpEndpoint,
@@ -8,6 +8,7 @@ import {
   waitUntil,
   type EndpointCall,
 } from './settings/test-model.js';
+import { readAll } from './test-kit.js';
 import type { SettingItem, SettingsPatchError } from './types.js';
 
 // 通过 Files API 发送图片（LUOLI_FILES_API、LUOLI_FILES_API_DAYS）：照服务的接法装好（modelService），模型服务是真的
@@ -134,12 +135,6 @@ async function filesServer({
     /** 已经发出的 id 全部失效 */
     expire: () => live.clear(),
   };
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
 }
 
 /** 照服务的接法装好，连到 filesServer；建一个网页会话，round 记一条消息（可以带图）并回复 */

@@ -7,17 +7,18 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Env } from '../shared/config.js';
 import { startFakeTelegram } from '../telegram/fake-api.js';
-import { parseServerConfig } from './config.js';
 import { replyFormatOf } from './settings/runtime.js';
-import { readSettingsFile } from './settings/file.js';
-import { recordingLogger, testService } from './test-kit.js';
+import {
+  recordingLogger,
+  testConfig,
+  testService,
+  waitUntil,
+  type StreamPart,
+} from './test-kit.js';
 import { startTelegramFrontend } from './telegram.js';
 
 /* 回复的排版说明（ADR-0020）：洛璃服务按会话所在的平台给核心，Telegram 看富文本开关此刻开没开。
    提示词都是测试自己写的假内容，不拿仓库里的文字做断言 */
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
@@ -64,16 +65,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await sleep(10);
-  }
-}
-
 /** 每次回答「好的」，记下收到的 system */
 function recordingModel() {
   const systems: string[] = [];
@@ -113,14 +104,11 @@ async function setup({ env = {}, telegram = false }: { env?: Env; telegram?: boo
   const dir = join(root, 'prompts');
   mkdirSync(dir);
   for (const [file, text] of Object.entries(builtin)) writeFileSync(join(dir, file), `${text}\n`);
-  const path = join(root, 'settings.json');
   const api = telegram ? await startFakeTelegram() : undefined;
   if (api) cleanups.push(() => api.close());
-  const parsed = parseServerConfig(
-    {
-      LUOLI_BASE_URL: 'https://api.example.com/v1',
-      LUOLI_MODEL: 'some-model',
-      LUOLI_SETTINGS_FILE: path,
+  const parsed = testConfig({
+    dir: root,
+    env: {
       LUOLI_TELEGRAM_CHATS: String(group.id),
       LUOLI_WAKE_WORDS: 'nori',
       LUOLI_TELEGRAM_WAIT_SECONDS: '1',
@@ -128,9 +116,7 @@ async function setup({ env = {}, telegram = false }: { env?: Env; telegram?: boo
       ...(api ? { LUOLI_TELEGRAM_TOKEN: token, LUOLI_TELEGRAM_API_URL: api.url } : {}),
       ...env,
     },
-    { systemUser: () => 'alice', file: readSettingsFile(path) },
-  );
-  if (!parsed.ok) throw new Error(parsed.error);
+  });
   const { model, systems } = recordingModel();
   const service = await testService({
     model,
@@ -209,7 +195,7 @@ describe('Telegram 会话', () => {
     const send = async (text: string) => {
       const count = api_.delivered.length;
       api_.push({ chat: group, from: alice, text });
-      await waitUntil(() => api_.delivered.length === count + 1);
+      await waitUntil(() => api_.delivered.length === count + 1, 5000);
       return systems.at(-1)!;
     };
 
@@ -229,7 +215,7 @@ describe('Telegram 会话', () => {
     const api_ = api!;
 
     api_.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await waitUntil(() => api_.delivered.length === 1);
+    await waitUntil(() => api_.delivered.length === 1, 5000);
 
     expect(systems).toEqual([system(plain, '假的当前会话：读书会')]);
   }, 10_000);

@@ -32,12 +32,12 @@ export const maxFiles = 10;
 /** 一条消息的文字最多多少个字符 */
 export const maxTextChars = 50_000;
 /** 网页会话的标题取第一句的前几个字 */
-export const titleChars = 16;
+const titleChars = 16;
 /**
  * 回复因为发起它的请求断开而中止、又有排队的补回复时，先等这么久再开始补回复：关掉页面时，
  * 同一个页面的几个请求是先后几毫秒断开的，等一下，排队的那几个断开了就不用补
  */
-export const disconnectSettleMs = 300;
+const disconnectSettleMs = 300;
 
 /** CLI 发言人的名字最多多少个字符 */
 export const maxAuthorChars = 100;
@@ -561,7 +561,7 @@ export function createChats({
         conversationId = await storage.createConversation({ platform });
         // 网页会话的标题只给面板看，存在 web.db；CLI 会话没有标题
         if (platform === 'web') {
-          title = titleOf(text, files.length);
+          title = titleOf(text);
           webState.setTitle(conversationId, title);
           notify({ type: 'conversation', conversationId });
         }
@@ -889,7 +889,7 @@ function queueEnd(reason: ChatData['queue-end']['reason']): ChatChunk {
  *   两样都没有时不写，只有显示名、没有摘要时也写；
  * - error 段与工具出错的 errorText 抹掉秘密
  */
-export function relayChunks(
+function relayChunks(
   summarize: Summarize,
   redact: (text: string) => string,
 ): (chunk: MessageChunk) => ChatChunk[] {
@@ -949,11 +949,11 @@ export function relayChunks(
 
 /**
  * 网页会话的标题：第一句的前 titleChars 个字（空白合成一个空格），超出加「…」；
- * 只有图片时为「图片」
+ * 没有文字（只有图片）时为「图片」
  */
-export function titleOf(text: string | undefined, files: number): string {
+export function titleOf(text: string | undefined): string {
   const line = (text ?? '').replace(/\s+/g, ' ').trim();
-  if (!line) return files > 0 ? '图片' : '新对话';
+  if (!line) return '图片';
   const chars = [...line];
   return chars.length <= titleChars ? line : `${chars.slice(0, titleChars).join('')}…`;
 }

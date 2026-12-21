@@ -1,6 +1,4 @@
 import { join } from 'node:path';
-import { simulateReadableStream } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -11,17 +9,22 @@ import {
   type ToolContext,
   type ToolSettingValue,
 } from '../core/index.js';
-import { createRequester } from '../net/index.js';
-import { closeAll, onClose, onlyLoopback, serve } from '../net/test-server.js';
+import { closeAll, onClose, serve } from '../net/test-server.js';
+import { openFeedsDb } from './feeds-db.js';
 import { declarePlugin } from './plugin-host/declaration.js';
 import type { Env } from '../shared/config.js';
-import { parseServerConfig } from './config.js';
-import { openFeedsDb } from './feeds-db.js';
 import { createPluginToolExtras, quotaKey } from './plugin-tools.js';
 import { localDay } from './services/layer.js';
 import { fakeService, tempDir } from './services/test-services.js';
-import { readSettingsFile } from './settings/file.js';
-import { testPlugins, testService, testStorage } from './test-kit.js';
+import {
+  instructedModel,
+  testConfig,
+  testPluginDeps,
+  testPlugins,
+  testService,
+  testStorage,
+  waitUntil,
+} from './test-kit.js';
 import type { SettingsPatchError, SettingsResponse } from './types.js';
 
 // 插件的工具用上自己的设置项和每天的计数（ADR-0023）：设置项的值是回复开始时的那一份，计数和服务的请求数记在
@@ -33,60 +36,6 @@ const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-};
-
-/**
- * 最后一条用户消息里写着「调用 工具名 {参数}」时调那个工具（gate 给了时先等它开），工具的结果回来以后、或者
- * 没写时回答「好」
- */
-function scripted() {
-  const control: { gate?: Promise<void> } = {};
-  let calls = 0;
-  const model = new MockLanguageModelV4({
-    doStream: async ({ prompt }) => {
-      const last = prompt.at(-1);
-      const text =
-        last?.role === 'user'
-          ? last.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
-          : '';
-      const match = /调用 (\w+) (\{.*\})/.exec(text);
-      if (match) await control.gate;
-      const chunks: StreamPart[] = match
-        ? [
-            {
-              type: 'tool-call',
-              toolCallId: `call-${++calls}`,
-              toolName: match[1]!,
-              input: match[2]!,
-            },
-            { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
-          ]
-        : [
-            { type: 'text-start', id: 't' },
-            { type: 'text-delta', id: 't', delta: '好' },
-            { type: 'text-end', id: 't' },
-            { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-          ];
-      return { stream: simulateReadableStream({ chunks }) };
-    },
-  });
-  return { model, control };
-}
 
 /** 工具执行时拿到的 ctx（设置项、计数）记在这里 */
 type Seen = Pick<ToolContext, 'settings' | 'quota'>;
@@ -127,7 +76,7 @@ function pluginsFor(origin: string, seen: Map<string, Seen[]>) {
   ];
 }
 
-/** 照 main.ts 装一套；现在是可以拨的（clock.at） */
+/** 照服务的接法装一套（testService 的 plugins）；现在是可以拨的（clock.at） */
 async function setup({ env = {}, storage }: { env?: Env; storage?: Storage } = {}) {
   const server = await serve((_request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' });
@@ -136,32 +85,15 @@ async function setup({ env = {}, storage }: { env?: Env; storage?: Storage } = {
   const clock = { at: new Date('2026-12-06T10:00:00+08:00') };
   const now = () => clock.at;
   const seen = new Map<string, Seen[]>();
-  const path = join(tempDir(), 'settings.json');
-  const fullEnv: Env = {
-    LUOLI_BASE_URL: 'https://api.example.com/v1',
-    LUOLI_MODEL: 'some-model',
-    LUOLI_SETTINGS_FILE: path,
-    ...env,
-  };
   const prepared = testPlugins(pluginsFor(server.origin, seen));
-  const parsed = parseServerConfig(fullEnv, {
-    systemUser: () => 'alice',
-    pluginSettings: prepared.settings,
-    file: readSettingsFile(path),
-  });
-  if (!parsed.ok) throw new Error(parsed.error);
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester({ isBlocked: onlyLoopback });
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
-  const { model, control } = scripted();
+  const config = testConfig({ dir: tempDir(), env, pluginSettings: prepared.settings });
+  const { feeds, requester } = testPluginDeps();
+  const { model, control } = instructedModel();
   const service = await testService({
     ...(storage ? { storage } : {}),
     model,
-    settings: { current: parsed.settings, startup: parsed.startup },
-    plugins: { prepared, env: fullEnv, feeds, requester, now },
+    settings: { current: config.settings, startup: config.startup },
+    plugins: { prepared, env: config.env, feeds, requester, now },
   });
   cleanups.push(() => service.sessions!.close(0, 300));
   cleanups.push(() => service.tasks!.stop());

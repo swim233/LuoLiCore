@@ -40,7 +40,7 @@ export type AvatarTimings = {
   retryMs: number;
 };
 
-export const defaultAvatarTimings: Readonly<AvatarTimings> = Object.freeze({
+const defaultAvatarTimings: Readonly<AvatarTimings> = Object.freeze({
   personRefreshMs: 24 * 3_600_000,
   groupRefreshMs: 7 * 24 * 3_600_000,
   retryMs: 3_600_000,

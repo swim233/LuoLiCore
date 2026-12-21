@@ -4,15 +4,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMemoryFileStore } from '../core/index.js';
 import type { TelegramSettings } from '../telegram/config.js';
 import { imageBytes, startFakeTelegram, tagOf } from '../telegram/fake-api.js';
-import { jpegBytes, recordingLogger, testService } from './test-kit.js';
+import {
+  jpegBytes,
+  openPanel,
+  recordingLogger,
+  sleep,
+  testService,
+  waitUntil,
+  type StreamPart,
+} from './test-kit.js';
 import { startTelegramFrontend } from './telegram.js';
 import type { AvatarsResponse, ConversationsResponse, ServerEvents } from './types.js';
 
 // 头像经核心服务的整条路：照服务的接法装配（testService）、Telegram 前端接上头像的服务、本地假的 Bot API；
 // 头像的服务用假的时钟。接口里看得到的，就是面板拿到的
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
@@ -55,14 +60,6 @@ const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 /**
  * 装一套：核心服务（mock 模型、头像的服务用假的时钟）、Telegram 前端（白名单：读书会、Bob 的私聊）、假的 Bot API。
@@ -130,7 +127,7 @@ async function setup({ withAvatars = true } = {}) {
   const send = async (message: Pushed) => {
     const before = await messages(message.chat.id);
     api.push(message);
-    await waitUntil(async () => (await messages(message.chat.id)) > before);
+    await waitUntil(async () => (await messages(message.chat.id)) > before, 5000);
     await service.avatars.settled();
   };
   const say = (chat: TelegramChat, from: TelegramUser, text: string) => send({ chat, from, text });
@@ -374,12 +371,12 @@ describe('头像（Telegram，经核心服务）', () => {
     const release = api.holdFile(photo);
 
     api.push({ chat: group, from: alice, text: 'nori 你好' });
-    await waitUntil(() => api.delivered.some((item) => item.text === '好的'));
+    await waitUntil(() => api.delivered.some((item) => item.text === '好的'), 5000);
     expect(await avatars()).toEqual({});
     expect(api.downloads).toContain(`files/${photo}`);
 
     release();
-    await waitUntil(async () => (await avatars())[String(alice.id)] !== undefined);
+    await waitUntil(async () => (await avatars())[String(alice.id)] !== undefined, 5000);
     await service.avatars.settled();
   });
 
@@ -392,7 +389,7 @@ describe('头像（Telegram，经核心服务）', () => {
     })!;
     api.holdFile(photo);
     api.push({ chat: group, from: alice, text: '你好' });
-    await waitUntil(() => api.downloads.includes(`files/${photo}`));
+    await waitUntil(() => api.downloads.includes(`files/${photo}`), 5000);
 
     // 照服务退出的先后：先关头像的服务，再停 Telegram（连接池关掉，下载以出错结束）
     service.avatars.close();
@@ -483,35 +480,17 @@ async function apiSetup() {
   });
   cleanups.push(() => service.avatars.close());
 
-  const response = await service.request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel());
-  const received: Received[] = [];
-  let buffer = '';
-  const decoder = new TextDecoder();
-  void (async () => {
-    for (let r = await reader.read(); !r.done; r = await reader.read()) {
-      buffer += decoder.decode(r.value, { stream: true });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop()!;
-      for (const block of blocks) {
-        const lines = block.split('\n');
-        const event = lines.find((l) => l.startsWith('event: '))?.slice(7);
-        const data = lines.find((l) => l.startsWith('data: '))?.slice(6);
-        if (event && data && event !== 'hello') {
-          received.push({ event, data: JSON.parse(data) } as Received);
-        }
-      }
-    }
-  })().catch(() => {});
-  while (service.events.size === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
+  let taken = 1;
 
-  /** 头像都取完、事件都推完以后，收到的事件（取走） */
+  /** 头像都取完、事件都推完以后，又收到的事件（取走） */
   const events = async (): Promise<Received[]> => {
     await service.avatars.settled();
     await service.relay.settled();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    return received.splice(0);
+    await sleep(20);
+    const received = panel.received.slice(taken) as Received[];
+    taken += received.length;
+    return received;
   };
   const json = async <T>(path: string) => (await service.request(path)).json() as Promise<T>;
   const rows = async () =>
@@ -636,7 +615,7 @@ describe('排队的先后', () => {
     cleanups.push(() => service.avatars.close());
     // 先让 Alice 占着队列
     report({ kind: 'person', id: '11' }, 'seen');
-    await waitUntil(() => calls.includes('11'));
+    await waitUntil(() => calls.includes('11'), 5000);
     return { service, photos, calls, report, release };
   }
 
@@ -651,7 +630,7 @@ describe('排队的先后', () => {
       photos.set('-1001', 'g2');
       report(group, 'changed');
       release();
-      await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined);
+      await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined, 5000);
       await service.avatars.settled();
 
       expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g2' });
@@ -670,7 +649,7 @@ describe('排队的先后', () => {
     report(group, 'seen');
     report(group, 'changed');
     release();
-    await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined);
+    await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined, 5000);
     await service.avatars.settled();
     expect(calls.filter((id) => id === '-1001')).toHaveLength(1);
     expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g1' });
@@ -683,7 +662,7 @@ describe('排队的先后', () => {
 
     report(alice, 'changed');
     release();
-    await waitUntil(() => calls.filter((id) => id === '11').length === 2);
+    await waitUntil(() => calls.filter((id) => id === '11').length === 2, 5000);
     await service.avatars.settled();
     expect(calls.filter((id) => id === '11')).toHaveLength(2);
   });
@@ -697,7 +676,7 @@ describe('排队的先后', () => {
     report(alice, 'seen');
     report(alice, 'seen');
     release();
-    await waitUntil(() => service.webState.avatar('telegram', '11') !== undefined);
+    await waitUntil(() => service.webState.avatar('telegram', '11') !== undefined, 5000);
     await service.avatars.settled();
     expect(calls.filter((id) => id === '11')).toHaveLength(1);
     expect(service.webState.avatar('telegram', '11')).toMatchObject({ key: 'a1' });

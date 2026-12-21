@@ -1,20 +1,15 @@
-import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Message } from '../core/index.js';
-import { createRequester } from '../net/index.js';
-import { closeAll, onClose, onlyLoopback } from '../net/test-server.js';
+import { closeAll } from '../net/test-server.js';
 import type { Env } from '../shared/config.js';
-import { parseServerConfig } from './config.js';
-import { openFeedsDb } from './feeds-db.js';
 import { tempDir } from './services/test-services.js';
-import { readSettingsFile } from './settings/file.js';
-import { testPlugins, testService } from './test-kit.js';
+import { testConfig, testPluginDeps, testPlugins, testService } from './test-kit.js';
 import type { SettingsPatchError, SettingsResponse } from './types.js';
 import { repoPlugins } from './test-plugins.js';
 
-// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
+// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
 // 在线搜索和抓取网页的设置项（ADR-0023），用真的插件清单走一遍：不调用工具，不访问外网（请求器只放行本机）
@@ -55,31 +50,14 @@ function replying() {
 }
 
 async function setup({ env = {} }: { env?: Env } = {}) {
-  const path = join(tempDir(), 'settings.json');
-  const fullEnv: Env = {
-    LUOLI_BASE_URL: 'https://api.example.com/v1',
-    LUOLI_MODEL: 'some-model',
-    LUOLI_SETTINGS_FILE: path,
-    ...env,
-  };
   const prepared = testPlugins(plugins);
-  const parsed = parseServerConfig(fullEnv, {
-    systemUser: () => 'alice',
-    pluginSettings: prepared.settings,
-    file: readSettingsFile(path),
-  });
-  if (!parsed.ok) throw new Error(parsed.error);
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester({ isBlocked: onlyLoopback });
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
+  const config = testConfig({ dir: tempDir(), env, pluginSettings: prepared.settings });
+  const { feeds, requester } = testPluginDeps();
   const model = replying();
   const service = await testService({
     model,
-    settings: { current: parsed.settings, startup: parsed.startup },
-    plugins: { prepared, env: fullEnv, feeds, requester },
+    settings: { current: config.settings, startup: config.startup },
+    plugins: { prepared, env: config.env, feeds, requester },
   });
   cleanups.push(() => service.sessions!.close(0, 300));
   cleanups.push(() => service.tasks!.stop());

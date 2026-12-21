@@ -2,27 +2,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Logger } from '../core/index.js';
 import { createApp } from './app.js';
 import { createEvents } from './events.js';
-import type { ServiceStatus } from './types.js';
-import { emptyLive, emptyViews, testAuth } from './test-kit.js';
-
-const port = 7310;
-const self = `127.0.0.1:${port}`;
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
+import {
+  emptyLive,
+  emptyViews,
+  recordingLogger,
+  testAuth,
+  testHost,
+  testPort,
+  testStatus,
+} from './test-kit.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -43,30 +33,26 @@ function fakeDist({ built = true } = {}): string {
   return dist;
 }
 
-const status: ServiceStatus = {
-  startedAt: '2026-11-08T00:00:00.000Z',
-  uptimeSeconds: 42,
-  telegram: { enabled: true, connected: false },
-  assistant: { name: '洛璃', wakeWords: ['nori'] },
-  web: { author: 'Alice' },
-};
-
 async function setup({ dist = fakeDist(), heartbeat }: { dist?: string; heartbeat?: number } = {}) {
   const { logger, entries } = recordingLogger();
-  const events = createEvents({ hello: () => ({ ...status, live: emptyLive }), logger, heartbeat });
+  const events = createEvents({
+    hello: () => ({ ...testStatus, live: emptyLive }),
+    logger,
+    heartbeat,
+  });
   const { auth, headers } = await testAuth(logger);
   const app = createApp({
-    port,
+    port: testPort,
     auth,
     dist,
     events,
     views: emptyViews(),
-    status: () => status,
+    status: () => testStatus,
     logger,
   });
   /** 发一个请求，默认带上本机的 Host 和 CLI 的令牌 */
   const request = (path: string, init: RequestInit = {}) =>
-    app.request(path, { ...init, headers: { host: self, ...headers, ...init.headers } });
+    app.request(path, { ...init, headers: { host: testHost, ...headers, ...init.headers } });
   return { app, events, request, entries, dist };
 }
 
@@ -74,7 +60,7 @@ describe('访问控制', () => {
   it('Host 是 127.0.0.1:端口 或 localhost:端口 时通过（不分大小写）', async () => {
     const { request } = await setup();
 
-    for (const host of [self, `localhost:${port}`, `LOCALHOST:${port}`]) {
+    for (const host of [testHost, `localhost:${testPort}`, `LOCALHOST:${testPort}`]) {
       expect((await request('/api/health', { headers: { host } })).status).toBe(200);
     }
   });
@@ -82,7 +68,12 @@ describe('访问控制', () => {
   it('Host 不对返回 403：别的域名（DNS 重绑定）、别的端口、没有端口、没有 Host', async () => {
     const { app, request, entries } = await setup();
 
-    for (const host of [`evil.example:${port}`, '127.0.0.1:8080', '127.0.0.1', `[::1]:${port}`]) {
+    for (const host of [
+      `evil.example:${testPort}`,
+      '127.0.0.1:8080',
+      '127.0.0.1',
+      `[::1]:${testPort}`,
+    ]) {
       const response = await request('/api/health', { headers: { host } });
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({ error: '拒绝访问' });
@@ -98,17 +89,19 @@ describe('访问控制', () => {
 
   it('带 Origin 时必须与这次请求的地址相同，否则 403；不带 Origin 的照常', async () => {
     const { request, entries } = await setup();
-    const withOrigin = (origin: string, host = self) =>
+    const withOrigin = (origin: string, host = testHost) =>
       request('/api/health', { headers: { host, origin } });
 
-    expect((await withOrigin(`http://${self}`)).status).toBe(200);
-    expect((await withOrigin(`http://localhost:${port}`, `localhost:${port}`)).status).toBe(200);
+    expect((await withOrigin(`http://${testHost}`)).status).toBe(200);
+    expect((await withOrigin(`http://localhost:${testPort}`, `localhost:${testPort}`)).status).toBe(
+      200,
+    );
     for (const origin of [
       'https://evil.example',
       'null',
-      `https://${self}`,
+      `https://${testHost}`,
       `http://127.0.0.1:8080`,
-      `http://localhost:${port}`,
+      `http://localhost:${testPort}`,
     ]) {
       expect((await withOrigin(origin)).status).toBe(403);
     }
@@ -116,7 +109,7 @@ describe('访问控制', () => {
     expect(entries.filter((entry) => entry.fields.reason === 'origin')).toHaveLength(5);
   });
 
-  it('GET、HEAD 以外的请求必须是 JSON，否则 415；是 JSON 的通过（这一步还没有这类接口，到 404）', async () => {
+  it('GET、HEAD 以外的请求必须是 JSON，否则 415；是 JSON 的通过（路径不存在，到 404）', async () => {
     const { request, entries } = await setup();
     const post = (contentType?: string) =>
       request('/api/anything', {
@@ -168,7 +161,7 @@ describe('接口', () => {
     const response = await request('/api/health');
 
     expect(response.headers.get('content-type')).toContain('application/json');
-    expect(await response.json()).toEqual(status);
+    expect(await response.json()).toEqual(testStatus);
   });
 
   it('/api/ 下不认识的路径返回 404 与 JSON，不回退到页面', async () => {

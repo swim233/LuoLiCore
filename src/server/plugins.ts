@@ -13,17 +13,6 @@ import {
 // （名字、重名、和核心服务的项重名），插件运行时注册工具、服务时再拿整理好的整份声明查一遍（不过就是注册失败，
 // 这个插件安装失败）。得出的插件的项（凭据、设置项、服务自动有的三项）并进设置的那张表
 
-/** 插件的声明有误（名字不合规、重名、凭据和设置项的声明有误……）。信息里列出每个插件与它的问题 */
-export class PluginDefinitionError extends Error {
-  constructor(readonly problems: Array<{ plugin: string; problems: string[] }>) {
-    const list = problems.map(
-      (entry) => `${entry.plugin || '（空）'}（${entry.problems.join('，')}）`,
-    );
-    super(`插件定义有误：${list.join('；')}`);
-    this.name = 'PluginDefinitionError';
-  }
-}
-
 // 同工具名的规则
 const pluginName = /^[a-z][a-z0-9_]*$/;
 // 凭据、设置项、fileEnv 的名字：大写字母、数字、下划线，以字母开头
@@ -179,13 +168,9 @@ export function checkPlugins(plugins: readonly PluginDeclaration[]):
     for (const plugin of new Set(list)) report(plugin, `名字 ${variable} 重复`);
   }
 
+  const byPlugin = [...problems].map(([plugin, list]) => ({ plugin, problems: list }));
   const lines: string[] = [];
-  if (problems.size > 0) {
-    lines.push(
-      new PluginDefinitionError([...problems].map(([plugin, list]) => ({ plugin, problems: list })))
-        .message,
-    );
-  }
+  if (byPlugin.length > 0) lines.push(problemsLine(byPlugin));
   try {
     checkServices(plugins.flatMap((plugin) => plugin.services));
   } catch (error) {
@@ -193,13 +178,22 @@ export function checkPlugins(plugins: readonly PluginDeclaration[]):
     lines.push(error.message);
   }
   if (lines.length > 0) {
-    return {
-      ok: false,
-      error: lines.join('\n'),
-      problems: [...problems].map(([plugin, list]) => ({ plugin, problems: list })),
-    };
+    return { ok: false, error: lines.join('\n'), problems: byPlugin };
   }
   return { ok: true, settings: pluginSettingDefinitions(plugins) };
+}
+
+/**
+ * 插件的声明有误（名字不合规、重名、凭据和设置项的声明有误……）时的一行：「插件定义有误：」后面列出每个插件
+ * 与它的问题
+ */
+function problemsLine(
+  problems: ReadonlyArray<{ plugin: string; problems: readonly string[] }>,
+): string {
+  const list = problems.map(
+    (entry) => `${entry.plugin || '（空）'}（${entry.problems.join('，')}）`,
+  );
+  return `插件定义有误：${list.join('；')}`;
 }
 
 /** 一项插件的设置项的声明有什么问题（不含名字），没有问题时是空的 */

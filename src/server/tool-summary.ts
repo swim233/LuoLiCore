@@ -1,8 +1,9 @@
 import { isStoredToolContent, type InstalledTool } from '../core/index.js';
+import { clip } from './clip.js';
 import { contentText } from './parts.js';
 
 /** 摘要最多这么多个字符 */
-export const summaryChars = 200;
+const summaryChars = 200;
 
 /**
  * 工具调用给人看的两样（ADR-0019）。
@@ -52,9 +53,7 @@ export function toolSummaries(tools: readonly InstalledTool[]): Summarize {
     }
     if (typeof text !== 'string') return undefined;
     const line = oneLine(text);
-    if (line === undefined) return undefined;
-    const chars = [...line];
-    return chars.length <= summaryChars ? line : `${chars.slice(0, summaryChars - 1).join('')}…`;
+    return line === undefined ? undefined : clip(line, summaryChars);
   };
   return Object.assign(summarize, { title: (name: string) => titles.get(name) });
 }

@@ -1,7 +1,8 @@
 import { STATUS_CODES } from 'node:http';
+import { clip } from './clip.js';
 
 /** 错误的一句话最多这么多个字符 */
-export const errorLineChars = 200;
+const errorLineChars = 200;
 
 /** 回复出错时给面板看的一句话 */
 export type ErrorLine = {
@@ -33,7 +34,7 @@ export function errorLine(errorText: string): ErrorLine {
   const line = firstLine(errorText);
   const statusCode = statusOf(innerError(line));
   if (statusCode !== undefined) return { text: `请求失败（${statusCode}）`, statusCode };
-  return { text: brief(line) || '请求失败' };
+  return { text: clip(line, errorLineChars) || '请求失败' };
 }
 
 /**
@@ -71,10 +72,4 @@ function leadingCode(text: string): number | undefined {
 
 function firstLine(text: string): string {
   return text.trim().split(/\r?\n/, 1)[0]!.trim();
-}
-
-/** 最多 errorLineChars 个字符（按 Unicode 字符计），截了以「…」结尾 */
-function brief(text: string): string {
-  const chars = [...text];
-  return chars.length <= errorLineChars ? text : `${chars.slice(0, errorLineChars - 1).join('')}…`;
 }

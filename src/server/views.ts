@@ -52,11 +52,11 @@ import type { WebState } from './web-state.js';
 export const maxMessages = 1000;
 export const defaultMessages = 200;
 /** 接口里工具结果的文字最多多少个字符 */
-export const toolOutputChars = 2000;
+const toolOutputChars = 2000;
 /** 预览最多多少个字符 */
 const previewChars = 80;
 /** 任务列表里，已经结束的任务只列最近这么多天结束的 */
-export const endedTaskDays = 30;
+const endedTaskDays = 30;
 
 export const fileScheme = 'luoli-file:';
 
@@ -334,7 +334,7 @@ export function createViews({
     /** 序号在 before 之前的最后 limit 条；会话不存在时为 undefined */
     async messages(
       conversationId: string,
-      { before, limit = defaultMessages }: { before?: number; limit?: number } = {},
+      { before, limit }: { before?: number; limit: number },
     ): Promise<MessagesResponse | undefined> {
       const store = await open(conversationId);
       if (!store) return undefined;
@@ -676,7 +676,10 @@ export function toolDurations(
   return durations;
 }
 
-/** 这些消息里助手回复的工具调用表的行；没有工具调用时不读表 */
+/**
+ * 这个会话记下的全部工具调用（工具调用表的行，apiMessage 再按回复 id 挑出每条消息自己的）；这些消息里
+ * 没有助手的工具调用时不读表
+ */
 async function toolCallsFor(
   store: ConversationStore,
   entries: readonly StoredMessage[],
@@ -703,7 +706,8 @@ export function fileSrc(url: string): string {
   return `/api/files/${url.slice(fileScheme.length)}`;
 }
 
-function definedSize(size: { width?: unknown; height?: unknown }): {
+/** 宽高都是数时给出宽高，否则都不给 */
+export function definedSize(size: { width?: unknown; height?: unknown }): {
   width?: number;
   height?: number;
 } {

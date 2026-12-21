@@ -7,37 +7,28 @@ import {
   type MessageChunk,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { createRequester } from '../net/index.js';
-import { closeAll, onClose } from '../net/test-server.js';
+import { closeAll } from '../net/test-server.js';
 import { declarePlugin } from './plugin-host/declaration.js';
-import { parseServerConfig } from './config.js';
-import { createCredentialSecrets } from './credentials.js';
-import { openFeedsDb } from './feeds-db.js';
-import { checkPlugins } from './plugins.js';
-import { createServiceLayer } from './services/layer.js';
-import { fakeService, recording } from './services/test-services.js';
-import { toolSwitchDefinitions } from './settings/plugin-settings.js';
-import { createToolBox, createToolCatalog } from './toolbox.js';
+import { fakeService } from './services/test-services.js';
+import { assembleTools } from './test-kit.js';
 import { toolSummaries } from './tool-summary.js';
 import { repoPlugins } from './test-plugins.js';
 import { fixedSettings } from '../core/test-kit.js';
 import { createMemoryStore } from '../core/storage/memory.js';
 
-// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
+// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
-// 工具的显示名（ADR-0019）：十七个工具的显示名和摘要的样子是用户审过的表（.grill/memory/final.md「面板」；
-// 发送文件的两个见 .grill/send-files/brief-r5.md，查看原图见 .grill/image-caption/final.md），
-// 照服务的装配（main.ts）装出全部工具来对；显示名只给人看，发给模型的工具定义里没有它
+// 工具的显示名（ADR-0019）：十七个工具的显示名和摘要的样子是用户逐字审过的表，照工具箱的拼法装出全部工具来对；
+// 显示名只给人看，发给模型的工具定义里没有它
 
 afterEach(closeAll);
 
 /**
- * 照 main.ts 装配全部十七个工具：插件清单（fetch；和风天气缺环境变量不装）加一个装上了的假服务（名称、
- * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图都有。装配时不取任务、记忆的服务
+ * 装配全部十七个工具（assembleTools）：仓库里的插件（fetch；和风天气缺凭据不装）加一个装上了的假服务（名称、
+ * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图都有
  */
 function assembleAll(): InstalledTool[] {
-  const { logger, report } = recording();
   const weather = declarePlugin({
     name: 'weather',
     services: [
@@ -50,56 +41,9 @@ function assembleAll(): InstalledTool[] {
       }),
     ],
   });
-  const pluginList = [...plugins, weather];
-  const checked = checkPlugins(pluginList);
-  if (!checked.ok) throw new Error(checked.error);
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester();
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
-  const secrets = createCredentialSecrets();
-  const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
-  const builtCatalog = createToolCatalog({
-    plugins: pluginList,
-    layer: () => layer,
-    tasks: () => {
-      throw new Error('不该取任务服务');
-    },
-    memories: () => {
-      throw new Error('不该取记忆的服务');
-    },
-    sendFiles: () => {
-      throw new Error('不该取发送文件要的东西');
-    },
-    images: () => {
-      throw new Error('不该取查看原图要的东西');
-    },
-    history: () => {
-      throw new Error('不该取检索历史消息要的东西');
-    },
-  });
-  if (!builtCatalog.ok) throw new Error(builtCatalog.error);
-  const { catalog } = builtCatalog;
-  const env = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
-  const parsed = parseServerConfig(env, {
-    systemUser: () => 'alice',
-    pluginSettings: [...checked.settings, ...toolSwitchDefinitions(catalog.switches)],
-  });
-  if (!parsed.ok) throw new Error(parsed.error);
-  const built = createToolBox({
-    plugins: pluginList,
-    catalog,
-    settings: parsed.settings,
-    env,
-    layer,
-    secrets,
-    logger,
-    report,
-  });
-  if (!built.ok) throw new Error(built.error);
-  return [...built.toolbox.installed()];
+  const assembled = assembleTools([...plugins, weather]);
+  if (assembled.error !== undefined) throw new Error(assembled.error);
+  return [...assembled.tools!];
 }
 
 describe('十七个工具的显示名', () => {

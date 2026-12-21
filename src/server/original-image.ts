@@ -18,12 +18,12 @@ import {
 // 再看原图的工具 get_original_image「查看原图」：开着图片的描述时，请求里的图多半以描述代替（核心的 caption-view.ts），
 // 她按编号（内容哈希的前 8 位）取回原图。原图只在这一次回复交给模型（TextAndImages 的 transient，同 send_file 附的
 // 图），以后的回复里只剩结果的文字。由核心服务提供，所有会话都有；图像描述生成关着时这一次回复不给（设置来源的
-// disabledTools）。说明、参数说明、结果、报错的字是用户逐句审过的（.grill/image-caption/final.md）
+// disabledTools）。说明、参数说明、结果、报错的字是用户逐句审过的
 
 export const originalImageToolName = 'get_original_image';
 
 /** 一次最多几张、一次回复合计最多几张 */
-export const originalImageLimits = { perCall: 5, perReply: 10 } as const;
+const originalImageLimits = { perCall: 5, perReply: 10 } as const;
 
 const { perCall, perReply } = originalImageLimits;
 

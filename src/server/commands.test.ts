@@ -1,8 +1,18 @@
-import { APICallError } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
+import type { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMemoryStorage, type Message } from '../core/index.js';
-import { testService } from './test-kit.js';
+import {
+  answer,
+  dataOf,
+  gate,
+  httpError,
+  readSse,
+  scripted,
+  sleep,
+  testService,
+  waitUntil,
+  type ScriptItem,
+} from './test-kit.js';
 import type {
   ApiMessage,
   ChatChunk,
@@ -16,94 +26,11 @@ import type {
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-/** 模型输出的一段；gate 等它放行（请求被中止时随之失败） */
-type Item = StreamPart | { gate: Promise<void> };
-
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
-const finish = (): StreamPart => ({
-  type: 'finish',
-  finishReason: { unified: 'stop', raw: undefined },
-  usage,
-});
-const text = (...deltas: string[]): Item[] => [
-  { type: 'text-start', id: 't' },
-  ...deltas.map((delta): Item => ({ type: 'text-delta', id: 't', delta })),
-  { type: 'text-end', id: 't' },
-];
-const answer = (...deltas: string[]): Item[] => [...text(...deltas), finish()];
 /** 等 hold 放行之后才回答 */
-const held = (hold: { promise: Promise<void> }, ...deltas: string[]): Item[] => [
+const held = (hold: { promise: Promise<void> }, ...deltas: string[]): ScriptItem[] => [
   { gate: hold.promise },
   ...answer(...deltas),
 ];
-
-/** 按顺序回应每次请求（回复与摘要都算） */
-function scripted(...steps: Array<Item[] | Error>): MockLanguageModelV4 {
-  let index = 0;
-  return new MockLanguageModelV4({
-    doStream: async ({ abortSignal }) => {
-      const step = steps[index++];
-      if (step === undefined) throw new Error('mock 模型没有更多脚本');
-      if (step instanceof Error) throw step;
-      const items = [...step];
-      return {
-        stream: new ReadableStream<StreamPart>(
-          {
-            async pull(controller) {
-              for (let item = items.shift(); item !== undefined; item = items.shift()) {
-                if ('gate' in item) {
-                  await new Promise<void>((resolve, reject) => {
-                    void item.gate.then(resolve);
-                    abortSignal?.addEventListener('abort', () => reject(abortSignal.reason), {
-                      once: true,
-                    });
-                  });
-                } else {
-                  controller.enqueue(item);
-                  return;
-                }
-              }
-              controller.close();
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-      };
-    },
-  });
-}
-
-function gate(): { promise: Promise<void>; open: () => void } {
-  let open!: () => void;
-  const promise = new Promise<void>((resolve) => (open = resolve));
-  return { promise, open };
-}
-
-function httpError(statusCode: number, message: string): APICallError {
-  return new APICallError({
-    message,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    responseHeaders: { 'retry-after-ms': '0' },
-    responseBody: '{}',
-  });
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean, timeoutMs = 3000, what = '条件'): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`等待${what}超时`);
-    await sleep(5);
-  }
-}
 
 /** 第 index 次模型请求里所有消息（含 system）的内容 */
 const promptOf = (model: MockLanguageModelV4, index: number) =>
@@ -177,38 +104,20 @@ function chatStream(response: Response) {
   const reader = response.body!.getReader();
   cleanups.push(() => reader.cancel().catch(() => {}));
   const chunks: ChatChunk[] = [];
-  let ended = false;
-  let buffer = '';
-  const decoder = new TextDecoder();
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const line = buffer.slice(0, at);
-          buffer = buffer.slice(at + 2);
-          const data = line.startsWith('data: ') ? line.slice(6) : '';
-          if (data && data !== '[DONE]') chunks.push(JSON.parse(data) as ChatChunk);
-        }
-      }
-    } catch {
-      // 取消
-    } finally {
-      ended = true;
-    }
-  })();
+  const ended = readSse(reader, (block) => {
+    const chunk = dataOf<ChatChunk>(block);
+    if (chunk) chunks.push(chunk);
+  });
   return {
     chunks,
     get ended() {
-      return ended;
+      return ended();
     },
     async until(check: (chunks: ChatChunk[]) => boolean) {
-      await waitUntil(() => check(chunks), 3000, '回复的段');
+      await waitUntil(() => check(chunks));
     },
     async end() {
-      await waitUntil(() => ended, 3000, '回复的流结束');
+      await waitUntil(ended);
     },
   };
 }
@@ -217,36 +126,22 @@ function chatStream(response: Response) {
 function eventStream(response: Response, order: string[] | undefined, label: string) {
   const events: CommandEvent[] = [];
   let raw = '';
-  let ended = false;
+  let ended = () => false;
   const reader = response.body?.getReader();
   if (reader) {
     cleanups.push(() => reader.cancel().catch(() => {}));
-    const decoder = new TextDecoder();
-    let buffer = '';
-    void (async () => {
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const piece = decoder.decode(value, { stream: true });
-          raw += piece;
-          buffer += piece;
-          for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-            const line = buffer.slice(0, at);
-            buffer = buffer.slice(at + 2);
-            const data = line.startsWith('data: ') ? line.slice(6) : '';
-            if (!data || data === '[DONE]') continue;
-            const event = JSON.parse(data) as CommandEvent;
-            events.push(event);
-            order?.push(`${label}:${event.type}`);
-          }
-        }
-      } catch {
-        // 取消
-      } finally {
-        ended = true;
-      }
-    })();
+    ended = readSse(
+      reader,
+      (block) => {
+        const event = dataOf<CommandEvent>(block);
+        if (!event) return;
+        events.push(event);
+        order?.push(`${label}:${event.type}`);
+      },
+      (piece) => {
+        raw += piece;
+      },
+    );
   }
   return {
     reader,
@@ -255,10 +150,10 @@ function eventStream(response: Response, order: string[] | undefined, label: str
     raw: () => raw,
     types: () => events.map((event) => event.type),
     async until(check: (events: CommandEvent[]) => boolean) {
-      await waitUntil(() => check(events), 3000, '指令的事件');
+      await waitUntil(() => check(events));
     },
     async end() {
-      await waitUntil(() => ended, 3000, '指令的流结束');
+      await waitUntil(() => ended());
     },
   };
 }
@@ -636,7 +531,7 @@ describe('心跳', () => {
     const sent = await chat({ text: '第一句' });
     const cleared = await command(sent.id, 'clear');
 
-    await waitUntil(() => cleared.raw().includes(': ping'), 3000, '心跳');
+    await waitUntil(() => cleared.raw().includes(': ping'));
 
     expect(cleared.raw()).toContain('data: {"type":"waiting"}\n\n');
     expect(cleared.raw()).toContain('\n\n: ping\n\n');

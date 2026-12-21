@@ -93,8 +93,13 @@ export type SourceSpec = {
 export function sourceIdentity({ service, endpoint, params, items, key }: SourceSpec): string {
   const sorted = Object.entries(params)
     .map(([name, value]): [string, string] => [name, String(value)])
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(byName);
   return JSON.stringify([service, endpoint, sorted, items, key]);
+}
+
+/** 参数（[名字, 值]）按名字排：逐个比 UTF-16 码元，不看语言环境 */
+function byName([a]: [string, unknown], [b]: [string, unknown]): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** 一个来源，连同它的检查状态 */
@@ -321,9 +326,7 @@ export function openFeedsDb(path: string): FeedsDb {
       const identity = sourceIdentity(spec);
       const found = sourceByIdentity.get(identity);
       if (found) return source(found);
-      const params = Object.fromEntries(
-        Object.entries(spec.params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-      );
+      const params = Object.fromEntries(Object.entries(spec.params).sort(byName));
       return source(
         insertSource.get(
           identity,

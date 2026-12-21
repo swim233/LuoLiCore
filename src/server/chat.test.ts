@@ -1,5 +1,5 @@
-import { APICallError, DefaultChatTransport } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
+import { DefaultChatTransport } from 'ai';
+import type { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -10,103 +10,34 @@ import {
   type Message,
 } from '../core/index.js';
 import { createChats, titleOf } from './chat.js';
-import { pngBytes, recordingLogger, testService } from './test-kit.js';
+import {
+  answer,
+  dataOf,
+  finish,
+  gate,
+  httpError,
+  pngBytes,
+  readAll,
+  readSse,
+  recordingLogger,
+  scripted,
+  sleep,
+  testService,
+  text,
+  waitUntil,
+  type ScriptItem,
+} from './test-kit.js';
 import type {
   ApiMessage,
   ChatChunk,
   ChatMessage,
   ConversationsResponse,
   ErrorResponse,
-  LiveEvent,
   MessagesResponse,
   UploadResponse,
 } from './types.js';
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-/** 模型输出的一段；pause 停一会儿，gate 等它放行（请求被中止时随之失败） */
-type Item = StreamPart | { pause: number } | { gate: Promise<void> };
-
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
-const finish = (reason: 'stop' | 'tool-calls' = 'stop'): StreamPart => ({
-  type: 'finish',
-  finishReason: { unified: reason, raw: undefined },
-  usage,
-});
-const text = (id: string, ...deltas: string[]): Item[] => [
-  { type: 'text-start', id },
-  ...deltas.map((delta): Item => ({ type: 'text-delta', id, delta })),
-  { type: 'text-end', id },
-];
-const answer = (...deltas: string[]): Item[] => [...text('t', ...deltas), finish()];
-
-function scripted(...steps: Array<Item[] | Error>): MockLanguageModelV4 {
-  let index = 0;
-  return new MockLanguageModelV4({
-    doStream: async ({ abortSignal }) => {
-      const step = steps[index++];
-      if (step === undefined) throw new Error('mock 模型没有更多脚本');
-      if (step instanceof Error) throw step;
-      const items = [...step];
-      return {
-        stream: new ReadableStream<StreamPart>(
-          {
-            async pull(controller) {
-              for (let item = items.shift(); item !== undefined; item = items.shift()) {
-                if ('pause' in item) await sleep(item.pause);
-                else if ('gate' in item) {
-                  await new Promise<void>((resolve, reject) => {
-                    void item.gate.then(resolve);
-                    abortSignal?.addEventListener('abort', () => reject(abortSignal.reason), {
-                      once: true,
-                    });
-                  });
-                } else {
-                  controller.enqueue(item);
-                  return;
-                }
-              }
-              controller.close();
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-      };
-    },
-  });
-}
-
-function gate(): { promise: Promise<void>; open: () => void } {
-  let open!: () => void;
-  const promise = new Promise<void>((resolve) => (open = resolve));
-  return { promise, open };
-}
-
-function httpError(statusCode: number): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    responseHeaders: { 'retry-after-ms': '0' },
-    responseBody: '{}',
-  });
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean, timeoutMs = 3000, what = '条件'): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`等待${what}超时`);
-    await sleep(5);
-  }
-}
 
 /** 第 index 次模型请求里所有消息的内容 */
 const promptOf = (model: MockLanguageModelV4, index: number) =>
@@ -158,42 +89,24 @@ function stream(response: Response) {
   const reader = response.body!.getReader();
   cleanups.push(() => reader.cancel().catch(() => {}));
   const chunks: ChatChunk[] = [];
-  let ended = false;
-  let buffer = '';
-  const decoder = new TextDecoder();
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const line = buffer.slice(0, at);
-          buffer = buffer.slice(at + 2);
-          const data = line.startsWith('data: ') ? line.slice(6) : '';
-          if (data && data !== '[DONE]') chunks.push(JSON.parse(data) as ChatChunk);
-        }
-      }
-    } catch {
-      // 取消
-    } finally {
-      ended = true;
-    }
-  })();
+  const ended = readSse(reader, (block) => {
+    const chunk = dataOf<ChatChunk>(block);
+    if (chunk) chunks.push(chunk);
+  });
   return {
     chunks,
     reader,
     get ended() {
-      return ended;
+      return ended();
     },
     types: () => chunks.map((chunk) => chunk.type),
     text: () =>
       chunks.flatMap((chunk) => (chunk.type === 'text-delta' ? [chunk.delta] : [])).join(''),
     async until(check: (chunks: ChatChunk[]) => boolean, timeoutMs = 3000) {
-      await waitUntil(() => check(chunks), timeoutMs, '回复的段');
+      await waitUntil(() => check(chunks), timeoutMs);
     },
     async end(timeoutMs = 3000) {
-      await waitUntil(() => ended, timeoutMs, '流结束');
+      await waitUntil(ended, timeoutMs);
     },
   };
 }
@@ -377,9 +290,9 @@ describe('网页会话：发消息', () => {
   it('客户端断开即中止：半截回复写进历史，标记中止', async () => {
     const hold = gate();
     const model = scripted([
-      ...text('t', '说到一半'),
+      ...text('t', ['说到一半']),
       { gate: hold.promise },
-      ...text('u', '不该出现'),
+      ...text('u', ['不该出现']),
       finish(),
     ]);
     const { chat, history, chats } = await setup(model);
@@ -388,7 +301,7 @@ describe('网页会话：发消息', () => {
     await sent.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
     const id = sent.response.headers.get('x-conversation-id')!;
     await sent.reader.cancel();
-    await waitUntil(() => !chats!.busy(id), 3000, '回复结束');
+    await waitUntil(() => !chats!.busy(id));
 
     const messages = await history(id);
     expect(messages.map((m) => m.role)).toEqual(['user', 'assistant']);
@@ -399,7 +312,7 @@ describe('网页会话：发消息', () => {
 
   it('请求的中止信号（如页面关闭）也算断开', async () => {
     const hold = gate();
-    const model = scripted([...text('t', '半句'), { gate: hold.promise }, finish()]);
+    const model = scripted([...text('t', ['半句']), { gate: hold.promise }, finish()]);
     const { chat, history, chats } = await setup(model);
     const controller = new AbortController();
 
@@ -407,7 +320,7 @@ describe('网页会话：发消息', () => {
     await sent.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
     const id = sent.response.headers.get('x-conversation-id')!;
     controller.abort();
-    await waitUntil(() => !chats!.busy(id), 3000, '回复结束');
+    await waitUntil(() => !chats!.busy(id));
 
     expect((await history(id)).at(-1)?.message.metadata?.aborted).toBe(true);
     hold.open();
@@ -417,8 +330,8 @@ describe('网页会话：发消息', () => {
     const holdA = gate();
     const holdB = gate();
     const model = scripted(
-      [...text('t', '甲的'), { gate: holdA.promise }, ...text('u', '回复'), finish()],
-      [...text('t', '乙的'), { gate: holdB.promise }, ...text('u', '回复'), finish()],
+      [...text('t', ['甲的']), { gate: holdA.promise }, ...text('u', ['回复']), finish()],
+      [...text('t', ['乙的']), { gate: holdB.promise }, ...text('u', ['回复']), finish()],
     );
     const { chat, live } = await setup(model);
 
@@ -559,7 +472,7 @@ describe('CLI 会话', () => {
   it('两个终端同一个会话：后发的排队；再排进来一条时，前一个马上以 merged 结束；补回复给最后一个，看到全部', async () => {
     const hold = gate();
     const model = scripted(
-      [...text('t', '说到'), { gate: hold.promise }, finish()],
+      [...text('t', ['说到']), { gate: hold.promise }, finish()],
       answer('都看到了'),
     );
     const { chat, chats } = await setup(model);
@@ -592,7 +505,7 @@ describe('CLI 会话', () => {
   it('不同的客户端：接补回复的最后一个断开，这一轮还有别人的消息，补回复照常（流没人接），看到全部', async () => {
     const hold = gate();
     const model = scripted(
-      [...text('t', '说到'), { gate: hold.promise }, finish()],
+      [...text('t', ['说到']), { gate: hold.promise }, finish()],
       answer('都看到了'),
     );
     const { chat, chats, history, live } = await setup(model);
@@ -642,7 +555,7 @@ describe('CLI 会话', () => {
 
   it('同一个客户端排了几条后断开（网页关掉了发这几条的标签页）：取消补回复，推 dequeue', async () => {
     const hold = gate();
-    const model = scripted([...text('t', '说到'), { gate: hold.promise }, finish()]);
+    const model = scripted([...text('t', ['说到']), { gate: hold.promise }, finish()]);
     const { chat, chats, live, history } = await setup(model);
     const first = await chat({ clientId: 'tab', text: '第一句' });
     await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
@@ -670,7 +583,7 @@ describe('CLI 会话', () => {
   it('没带 clientId 的请求各算一个客户端：最后一个断开，前面还有别的请求的消息，补回复照常', async () => {
     const hold = gate();
     const model = scripted(
-      [...text('t', '说到'), { gate: hold.promise }, finish()],
+      [...text('t', ['说到']), { gate: hold.promise }, finish()],
       answer('补上了'),
     );
     const { chat, chats } = await setup(model);
@@ -694,7 +607,7 @@ describe('CLI 会话', () => {
   it('关掉页面：当前回复的请求先断开，排队的几毫秒后也断开：不补回复，模型只请求一次', async () => {
     const hold = gate();
     const model = scripted(
-      [...text('t', '说到'), { gate: hold.promise }, finish()],
+      [...text('t', ['说到']), { gate: hold.promise }, finish()],
       answer('不该有'),
     );
     const { chat, chats, history } = await setup(model);
@@ -709,7 +622,7 @@ describe('CLI 会话', () => {
     await first.reader.cancel();
     await sleep(15);
     await c.reader.cancel();
-    await waitUntil(() => !chats!.busy(id), 3000);
+    await waitUntil(() => !chats!.busy(id));
     hold.open();
 
     expect(model.doStreamCalls).toHaveLength(1);
@@ -721,7 +634,7 @@ describe('CLI 会话', () => {
   it('当前回复的请求断开、排队的还连着：稍等一下，补回复照常', async () => {
     const hold = gate();
     const model = scripted(
-      [...text('t', '说到'), { gate: hold.promise }, finish()],
+      [...text('t', ['说到']), { gate: hold.promise }, finish()],
       answer('补上了'),
     );
     const { chat, chats } = await setup(model);
@@ -745,27 +658,9 @@ describe('CLI 会话', () => {
     expect(model.doStreamCalls).toHaveLength(2);
   });
 
-  it('只有一条在排队时断开：照旧取消补回复', async () => {
-    const hold = gate();
-    const model = scripted([...text('t', '说到'), { gate: hold.promise }, finish()]);
-    const { chat, chats, live } = await setup(model);
-    const first = await chat({ platform: 'cli', author: 'A', text: '第一句' });
-    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = first.response.headers.get('x-conversation-id')!;
-    const only = await chat({ platform: 'cli', conversationId: id, author: 'B', text: '第二句' });
-    await only.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    await only.reader.cancel();
-    await waitUntil(() => live.snapshot().replies[0]?.queuedFrom === undefined);
-
-    hold.open();
-    await first.end();
-    await waitUntil(() => !chats!.busy(id));
-    expect(model.doStreamCalls).toHaveLength(1);
-  });
-
   it('排队时被中止（POST abort）：排队的请求以 cancelled 结束', async () => {
     const hold = gate();
-    const model = scripted([...text('t', '说到'), { gate: hold.promise }, finish()]);
+    const model = scripted([...text('t', ['说到']), { gate: hold.promise }, finish()]);
     const { chat, post, chats } = await setup(model);
     const first = await chat({ platform: 'cli', author: 'Bob', text: '第一句' });
     await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
@@ -801,15 +696,16 @@ describe('CLI 会话', () => {
     const events = (await request('/api/events')).body!.getReader();
     cleanups.push(() => events.cancel().catch(() => {}));
     let seen = '';
-    const decoder = new TextDecoder();
-    void (async () => {
-      for (let read = await events.read(); !read.done; read = await events.read()) {
-        seen += decoder.decode(read.value, { stream: true });
-      }
-    })().catch(() => {});
+    readSse(
+      events,
+      () => {},
+      (piece) => {
+        seen += piece;
+      },
+    );
     const sent = await chat({ platform: 'cli', author: 'Bob', text: '在吗' });
     await sent.end();
-    await waitUntil(() => seen.includes('"type":"end"'), 3000, 'live 的 end');
+    await waitUntil(() => seen.includes('"type":"end"'));
 
     const error = sent.chunks.find((chunk) => chunk.type === 'error');
     expect(error).toBeDefined();
@@ -827,11 +723,10 @@ describe('网页会话：生成中再发', () => {
   it('排队：消息马上写进历史；只补一次回复，看到期间所有新消息，流交给最后一个请求', async () => {
     const hold = gate();
     const model = scripted(
-      [...text('t', '第一次'), { gate: hold.promise }, finish()],
+      [...text('t', ['第一次']), { gate: hold.promise }, finish()],
       answer('补的回复'),
     );
     const { chat, history, live } = await setup(model);
-    const lives: LiveEvent[] = [];
     const first = await chat({ text: '第一句' });
     await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
     const id = first.response.headers.get('x-conversation-id')!;
@@ -874,7 +769,6 @@ describe('网页会话：生成中再发', () => {
       ['assistant', '补的回复'],
     ]);
     expect(live.snapshot().replies).toEqual([]);
-    void lives;
   });
 
   it('当前回复出错，照样补一次', async () => {
@@ -901,7 +795,7 @@ describe('网页会话：生成中再发', () => {
 
   it('中止（POST abort）：中止当前回复，同时取消补回复；排队的消息留在历史里', async () => {
     const hold = gate();
-    const model = scripted([...text('t', '说到'), { gate: hold.promise }, finish()]);
+    const model = scripted([...text('t', ['说到']), { gate: hold.promise }, finish()]);
     const { chat, post, history, chats, live } = await setup(model);
     const first = await chat({ text: '第一句' });
     await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
@@ -932,7 +826,7 @@ describe('网页会话：生成中再发', () => {
 
   it('排队的请求断开：取消它的补回复，当前回复照常；「此刻」里推 dequeue', async () => {
     const hold = gate();
-    const model = scripted([...text('t', '照常'), { gate: hold.promise }, finish()]);
+    const model = scripted([...text('t', ['照常']), { gate: hold.promise }, finish()]);
     const { chat, chats, live, post } = await setup(model);
     const first = await chat({ text: '第一句' });
     await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
@@ -1007,7 +901,7 @@ describe('网页会话：重试', () => {
   it('不能重试：最后一条是正常完成或中止的回复；正在生成；会话不存在', async () => {
     const hold = gate();
     const model = scripted(answer('好的'), [
-      ...text('t', '说到'),
+      ...text('t', ['说到']),
       { gate: hold.promise },
       finish(),
     ]);
@@ -1044,8 +938,8 @@ describe('网页会话：重试', () => {
     const hold = gate();
     const silent = gate();
     const model = scripted(
-      [...text('t', '说到'), { gate: hold.promise }, finish()],
-      [{ gate: silent.promise }, ...text('t', '不会说出来'), finish()],
+      [...text('t', ['说到']), { gate: hold.promise }, finish()],
+      [{ gate: silent.promise }, ...text('t', ['不会说出来']), finish()],
     );
     const { chat, post, history, chats } = await setup(model);
     const refusal = async (id: string) => {
@@ -1092,7 +986,7 @@ describe('网页会话：重试', () => {
     for (const savedStep of [false, true]) {
       const hold = gate();
       // 第一步完成（调了工具）时出错的回复会写进历史，标记 failed；否则一步都没写
-      const failing: Item[][] = savedStep
+      const failing: ScriptItem[][] = savedStep
         ? [
             [
               { type: 'tool-call', toolCallId: 'c1', toolName: 'noop', input: '{}' },
@@ -1102,7 +996,7 @@ describe('网页会话：重试', () => {
           ]
         : [
             [
-              ...text('t', '说到'),
+              ...text('t', ['说到']),
               { gate: hold.promise },
               { type: 'error', error: { message: '服务端过载' } },
             ],
@@ -1152,7 +1046,7 @@ describe('网页会话：补回复开始不了', () => {
   it('reply() 抛错：排队的请求以出错结束，会话不卡在「在回复」，之后照常回复', async () => {
     const hold = gate();
     const model = scripted(
-      [...text('t', '说到'), { gate: hold.promise }, finish()],
+      [...text('t', ['说到']), { gate: hold.promise }, finish()],
       answer('好了'),
     );
     const service = await testService({ model });
@@ -1180,12 +1074,6 @@ describe('网页会话：补回复开始不了', () => {
       logger: recordingLogger().logger,
       notify: service.relay.onChange,
     });
-    const readAll = async (stream: ReadableStream<ChatChunk>) => {
-      const chunks: ChatChunk[] = [];
-      for await (const chunk of stream) chunks.push(chunk);
-      return chunks;
-    };
-
     const first = await chats.send({ text: '第一句' });
     if (!first.ok) throw new Error(first.error);
     const id = first.conversationId;
@@ -1220,7 +1108,7 @@ describe('网页会话：补回复开始不了', () => {
 describe('网页会话：退出', () => {
   it('退出时进行中的回复以中止结束：流里有 abort 段，正常结束；半截写进历史', async () => {
     const hold = gate();
-    const model = scripted([...text('t', '说到一半'), { gate: hold.promise }, finish()]);
+    const model = scripted([...text('t', ['说到一半']), { gate: hold.promise }, finish()]);
     const { chat, sessions, chats, history } = await setup(model);
     const sent = await chat({ text: '讲个故事' });
     await sent.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
@@ -1241,7 +1129,7 @@ describe('网页会话：退出', () => {
 
   it('退出时排队的请求正常结束，不再补回复', async () => {
     const hold = gate();
-    const model = scripted([...text('t', '第一次'), { gate: hold.promise }, finish()]);
+    const model = scripted([...text('t', ['第一次']), { gate: hold.promise }, finish()]);
     const { chat, sessions, chats } = await setup(model);
     const first = await chat({ text: '第一句' });
     await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
@@ -1292,14 +1180,12 @@ describe('打开会话出错', () => {
 
 describe('网页会话的标题', () => {
   it('前 16 个字，超出加「…」；空白合成一个空格；只有图片时为「图片」', () => {
-    expect(titleOf('你好', 0)).toBe('你好');
-    expect(titleOf('一二三四五六七八九十一二三四五六', 0)).toBe('一二三四五六七八九十一二三四五六');
-    expect(titleOf('一二三四五六七八九十一二三四五六七', 0)).toBe(
-      '一二三四五六七八九十一二三四五六…',
-    );
-    expect(titleOf('  早上\n\n好  ', 1)).toBe('早上 好');
-    expect(titleOf(undefined, 2)).toBe('图片');
-    expect(titleOf('😀'.repeat(20), 0)).toBe(`${'😀'.repeat(16)}…`);
+    expect(titleOf('你好')).toBe('你好');
+    expect(titleOf('一二三四五六七八九十一二三四五六')).toBe('一二三四五六七八九十一二三四五六');
+    expect(titleOf('一二三四五六七八九十一二三四五六七')).toBe('一二三四五六七八九十一二三四五六…');
+    expect(titleOf('  早上\n\n好  ')).toBe('早上 好');
+    expect(titleOf(undefined)).toBe('图片');
+    expect(titleOf('😀'.repeat(20))).toBe(`${'😀'.repeat(16)}…`);
   });
 });
 
@@ -1307,9 +1193,9 @@ describe('对话的流里的心跳', () => {
   it('隔一段时间插一行注释 `: ping`：排队等着时也有；网页用的 DefaultChatTransport 照常解析，看不到它', async () => {
     const hold = gate();
     const model = scripted([
-      ...text('t', '说到'),
+      ...text('t', ['说到']),
       { gate: hold.promise },
-      ...text('u', '完'),
+      ...text('u', ['完']),
       finish(),
     ]);
     const { request, chats } = await setup(model, { heartbeat: 20 });

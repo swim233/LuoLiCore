@@ -12,7 +12,7 @@ export const heartbeatMs = 25_000;
  * 平时只有零星几个事件，要卡住好几分钟才会到。操作系统的网络缓冲区满了之后才开始攒，
  * 一条事件通常几百字节，攒满也就几百 KB
  */
-export const maxBacklog = 1000;
+const maxBacklog = 1000;
 
 type Client = {
   stream: SSEStreamingApi;

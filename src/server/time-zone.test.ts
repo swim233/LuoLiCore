@@ -8,7 +8,14 @@ import type { NewTask, Task } from '../core/index.js';
 import { parseServerConfig } from './config.js';
 import { parseSetting } from './settings/test-model.js';
 import { readSettingsFile } from './settings/file.js';
-import { fakeClock, testService } from './test-kit.js';
+import {
+  fakeClock,
+  openPanel,
+  testConfig,
+  testService,
+  waitUntil,
+  type StreamPart,
+} from './test-kit.js';
 import { createTimeZoneControl, serverTimeZone, timeZoneName } from './time-zone.js';
 import type { SettingsResponse, TaskRow, TodaySummary } from './types.js';
 
@@ -78,7 +85,8 @@ describe('设置项的校验', () => {
     ] as const) {
       process.env.TZ = timeZoneName(text)!;
       expect([text, at.getHours()]).toEqual([text, hours]);
-      expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBeDefined();
+      const intlHour = new Intl.DateTimeFormat('en', { hour: 'numeric', hourCycle: 'h23' });
+      expect([text, Number(intlHour.format(at))]).toEqual([text, hours]);
       expect(serverTimeZone()).toBe(timeZoneName(text));
     }
     process.env.TZ = 'asia/tokyo';
@@ -188,7 +196,7 @@ describe('系统时区和恢复', () => {
         { from: 'UTC', to: name },
       ]);
       // 两次都真的变了：各推一次今日概况
-      await waitUntil(() => s.events('today').length === 2, '两次今日概况');
+      await waitUntil(() => s.events('today').length === 2);
       expect(s.events<TodaySummary>('today').map((summary) => summary.timeZone)).toEqual([
         'UTC',
         name,
@@ -237,9 +245,6 @@ describe('系统时区和恢复', () => {
 
 // ─── 经核心服务的接口改时区 ─────────────────────────────────────────────
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
 const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 1, text: 1, reasoning: undefined },
@@ -258,8 +263,6 @@ function replier(): MockLanguageModelV4 {
   });
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /** 一次请求里全部文字（各条消息的文字部分连起来） */
 function promptText(prompt: MockLanguageModelV4['doStreamCalls'][number]['prompt']): string {
   return prompt
@@ -271,48 +274,6 @@ function promptText(prompt: MockLanguageModelV4['doStreamCalls'][number]['prompt
     .join('\n');
 }
 
-async function waitUntil(check: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`等待${what}超时`);
-    await sleep(5);
-  }
-}
-
-/** 连上 SSE，在后台一直读，收到的事件按顺序记下 */
-async function panel(request: (path: string) => Response | Promise<Response>) {
-  const response = await request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel().catch(() => {}));
-  const decoder = new TextDecoder();
-  const received: Array<{ event: string; data: unknown }> = [];
-  let buffer = '';
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
-          const data = lines
-            .filter((line) => line.startsWith('data: '))
-            .map((line) => line.slice(6))
-            .join('\n');
-          if (event) received.push({ event, data: JSON.parse(data) });
-        }
-      }
-    } catch {
-      // 测试结束时取消
-    }
-  })();
-  await waitUntil(() => received.length > 0, 'hello');
-  return <T>(event: string) =>
-    received.filter((item) => item.event === event).map((item) => item.data as T);
-}
-
 /**
  * 装一套：设置文件在临时目录里（file 给了时先写进去），进程此刻的时区（一般是上海）在建服务时记作系统时区，设置里有
  * 时区时照服务的做法设上；模型每次回「好」，任务的定时器用假时钟（2026-11-09 13:30 UTC，上海 21:30 周一），今日概况、
@@ -321,17 +282,7 @@ async function panel(request: (path: string) => Response | Promise<Response>) {
 async function setup({ file }: { file?: Record<string, string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-tz-'));
   dirs.push(dir);
-  const path = join(dir, 'settings.json');
-  if (file) writeFileSync(path, JSON.stringify(file));
-  const parsed = parseServerConfig(
-    {
-      LUOLI_BASE_URL: 'https://api.example.com/v1',
-      LUOLI_MODEL: 'some-model',
-      LUOLI_SETTINGS_FILE: path,
-    },
-    { systemUser: () => 'tzuser', file: readSettingsFile(path) },
-  );
-  if (!parsed.ok) throw new Error(parsed.error);
+  const parsed = testConfig({ dir, file, systemUser: 'tzuser' });
   const clock = fakeClock('2026-11-09T13:30:00.000Z');
   const model = replier();
   const service = await testService({
@@ -341,7 +292,7 @@ async function setup({ file }: { file?: Record<string, string> } = {}) {
     timeZone: serverTimeZone,
     settings: { current: parsed.settings },
   });
-  const events = await panel(service.request);
+  const events = (await openPanel(service.request, (cleanup) => cleanups.push(cleanup))).of;
   const tasks = service.tasks!;
   const patch = async (values: Record<string, unknown>) => {
     const response = await service.request('/api/settings', {
@@ -426,7 +377,6 @@ describe('改了时区以后', () => {
       () =>
         s.events('today').length > 0 &&
         new Set(s.events<TaskRow>('task').map((row) => row.id)).size === 4,
-      '今日概况和任务的事件',
     );
     expect(s.events<TodaySummary>('today').at(-1)).toMatchObject({
       timeZone: 'Asia/Tokyo',
@@ -443,7 +393,7 @@ describe('改了时区以后', () => {
     // 定时器跟着重排：东京 08:00 到点一次
     s.clock.advance(9.5 * hour);
     await s.tasks.settled();
-    await waitUntil(() => s.model.doStreamCalls.length === 1, '到点的回复');
+    await waitUntil(() => s.model.doStreamCalls.length === 1);
     expect(await dueEvents(s.service, s.conversationId)).toBe(1);
     expect((await s.task(daily.id)).nextDueAt).toBe('2026-11-10T23:00:00.000Z');
   });
@@ -593,14 +543,14 @@ describe('启动时', () => {
       expect(s.logs('time_zone.changed')).toEqual([]);
       // 改了的两个照常经存储推 task 事件；没有今日概况，没改的一次性任务也不推
       await s.service.relay.settled();
-      await waitUntil(() => s.events('task').length === 2, '改了的任务的事件');
+      await waitUntil(() => s.events('task').length === 2);
       expect(s.events<TaskRow>('task').map((row) => row.id)).toEqual([daily!.id, weekly!.id]);
       expect(s.events('today')).toEqual([]);
 
       // 定时器照东京的钟点：东京 08:00 到点一次
       s.clock.advance(9.5 * hour);
       await s.tasks.settled();
-      await waitUntil(() => s.model.doStreamCalls.length === 1, '到点的回复');
+      await waitUntil(() => s.model.doStreamCalls.length === 1);
       expect(await dueEvents(s.service, s.conversationId)).toBe(1);
     },
   );
@@ -633,7 +583,7 @@ describe('改时区和到点同时发生', () => {
     s.clock.advance(10.5 * hour);
     s.rezone('Asia/Tokyo');
     await s.tasks.settled();
-    await waitUntil(() => s.model.doStreamCalls.length === 1, '到点的回复');
+    await waitUntil(() => s.model.doStreamCalls.length === 1);
 
     expect(await dueEvents(s.service, s.conversationId)).toBe(1);
     // 到点时（东京 09:00）算出的下一次：东京 11-11 08:00
@@ -651,7 +601,7 @@ describe('改时区和到点同时发生', () => {
     s.rezone('Asia/Tokyo');
     s.clock.advance(10.5 * hour);
     await s.tasks.settled();
-    await waitUntil(() => s.model.doStreamCalls.length === 1, '到点的回复');
+    await waitUntil(() => s.model.doStreamCalls.length === 1);
 
     expect(await dueEvents(s.service, s.conversationId)).toBe(1);
     expect((await s.task(s.daily.id)).nextDueAt).toBe('2026-11-10T23:00:00.000Z');
@@ -668,7 +618,7 @@ describe('改时区和到点同时发生', () => {
 
     s.tasks.start();
     await s.tasks.settled();
-    await waitUntil(() => s.model.doStreamCalls.length === 1, '到点的回复');
+    await waitUntil(() => s.model.doStreamCalls.length === 1);
 
     expect(await dueEvents(s.service, s.conversationId)).toBe(1);
     expect((await s.task(s.daily.id)).nextDueAt).toBe('2026-11-10T23:00:00.000Z');

@@ -4,28 +4,19 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool, silentLogger, type InstalledTool } from '../core/index.js';
-import { createRequester } from '../net/index.js';
-import { closeAll, ok, onClose, onlyLoopback, serve } from '../net/test-server.js';
+import { closeAll, ok, serve } from '../net/test-server.js';
 import { ServiceConfigError } from '../plugin-api.js';
-import {
-  declarePlugin,
-  type PluginDeclaration,
-  type PluginCredential,
-} from './plugin-host/declaration.js';
+import { declarePlugin, type PluginCredential } from './plugin-host/declaration.js';
 import type { Env } from '../shared/config.js';
-import { parseServerConfig } from './config.js';
-import { createCredentialSecrets } from './credentials.js';
-import { openFeedsDb } from './feeds-db.js';
 import { checkMonitor } from './monitors/describe.js';
-import { createMonitorDoc, type MonitorDoc } from './monitors/docs.js';
+import { createMonitorDoc } from './monitors/docs.js';
 import { checkPlugins } from './plugins.js';
-import { createServiceLayer, ServiceError } from './services/layer.js';
-import { fakeDocs, fakeService, recording, tempDir } from './services/test-services.js';
-import { toolSwitchDefinitions } from './settings/plugin-settings.js';
-import { createToolBox, createToolCatalog } from './toolbox.js';
+import { ServiceError } from './services/layer.js';
+import { fakeDocs, fakeService, tempDir } from './services/test-services.js';
+import { assembleTools } from './test-kit.js';
 import { repoPlugins } from './test-plugins.js';
 
-// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
+// 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
 afterEach(closeAll);
@@ -40,14 +31,6 @@ const credential = (name: string, more: Partial<PluginCredential> = {}): PluginC
   ...more,
 });
 
-// 装配时不取任务服务、记忆的服务，工具执行时才取
-const tasks = () => {
-  throw new Error('装配时不该取任务服务');
-};
-const memories = () => {
-  throw new Error('装配时不该取记忆的服务');
-};
-
 const taskToolNames = ['create_task', 'list_tasks', 'cancel_task', 'update_task'];
 const serviceToolNames = ['read_docs', 'call_service'];
 /** 装上了服务时接在任务工具后面的两个：试跑监听、查动态 */
@@ -59,82 +42,6 @@ const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
 /** 最后是查看原图 */
 const imageToolNames = ['get_original_image'];
-
-/** 合并设置要的两项必填 */
-const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
-
-/**
- * 照 main.ts 的做法装配：先查插件清单的声明，再定下全部可能出现的工具（catalog），再合并设置（环境变量、设置
- * 文件 file；插件的项和每个工具的开关都在里面）；然后建服务层（feeds.db 用内存里的，请求器只放行 127.0.0.1），
- * 由工具箱照合并以后的设置装上服务和工具。
- * 返回此刻的工具、服务层（装上了服务时）、错误信息、提示行与日志
- */
-function assemble(
-  pluginList: readonly PluginDeclaration[],
-  env: Env = {},
-  { file, monitorDoc }: { file?: Record<string, unknown>; monitorDoc?: MonitorDoc } = {},
-) {
-  const { logger, entries, lines, report } = recording();
-  const checked = checkPlugins(pluginList);
-  if (!checked.ok) return { error: checked.error, entries, lines };
-  const feeds = openFeedsDb(':memory:');
-  const requester = createRequester({ isBlocked: onlyLoopback });
-  onClose(async () => {
-    await requester.close();
-    feeds.close();
-  });
-  const secrets = createCredentialSecrets();
-  const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
-  const builtCatalog = createToolCatalog({
-    plugins: pluginList,
-    layer: () => layer,
-    tasks,
-    memories,
-    sendFiles: () => {
-      throw new Error('不该取发送文件要的东西');
-    },
-    images: () => {
-      throw new Error('不该取查看原图要的东西');
-    },
-    history: () => {
-      throw new Error('不该取检索历史消息要的东西');
-    },
-    ...(monitorDoc ? { monitorDoc } : {}),
-  });
-  if (!builtCatalog.ok) return { error: builtCatalog.error, entries, lines };
-  const { catalog } = builtCatalog;
-  const fullEnv = { ...base, ...env };
-  const parsed = parseServerConfig(fullEnv, {
-    systemUser: () => 'alice',
-    pluginSettings: [...checked.settings, ...toolSwitchDefinitions(catalog.switches)],
-    ...(file ? { file: { ok: true, content: file } } : {}),
-  });
-  if (!parsed.ok) return { error: parsed.error, entries, lines };
-  const built = createToolBox({
-    plugins: pluginList,
-    catalog,
-    settings: parsed.settings,
-    env: fullEnv,
-    layer,
-    secrets,
-    logger,
-    report,
-  });
-  if (!built.ok) return { error: built.error, entries, lines };
-  const tools = built.toolbox.installed();
-  return {
-    names: tools.map((t) => t.definition.name),
-    tools,
-    services: layer.services.map((service) => service.name),
-    skipped: built.toolbox.skippedTools(),
-    layer: layer.services.length > 0 ? layer : undefined,
-    toolbox: built.toolbox,
-    catalog,
-    settings: parsed.settings,
-    entries,
-    lines,
-  };
-}
 
 /** 现生成一对 Ed25519 密钥：私钥的 PEM、写着它的临时文件、公钥 */
 function ed25519(): { pem: string; file: string; publicKey: KeyObject } {
@@ -170,9 +77,9 @@ async function run(tools: readonly InstalledTool[], name: string, input: Record<
   })) as string;
 }
 
-describe('服务启动时装配插件与工具', () => {
+describe('装配插件与工具（照工具箱的拼法：工具目录加工具箱，不经插件的宿主）', () => {
   it('插件清单（没配和风天气、没有 Exa 的 key）：工具是 fetch 加任务的四个；和风天气、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
-    const { names, entries, lines } = assemble(plugins);
+    const { names, entries, lines } = assembleTools(plugins);
 
     expect(names).toEqual([
       'fetch',
@@ -218,9 +125,9 @@ describe('服务启动时装配插件与工具', () => {
     ]);
   });
 
-  // ADR-0030：插件照插件名排，在线搜索（exa）排在抓取网页（fetch）前面；原来照清单（fetch、exa、qweather）
+  // ADR-0030：插件照插件名排，在线搜索（exa）排在抓取网页（fetch）前面
   it('仓库里的插件（填了 Exa 的 key）：在线搜索排在 fetch 前面', () => {
-    const { names, lines } = assemble(plugins, { EXA_API_KEY: 'exa-key-0123456789' });
+    const { names, lines } = assembleTools(plugins, { EXA_API_KEY: 'exa-key-0123456789' });
 
     expect(names).toEqual([
       'web_search',
@@ -236,7 +143,7 @@ describe('服务启动时装配插件与工具', () => {
 
   it('插件清单（.env 里照旧写私钥文件的路径）：装上 qweather；工具是 fetch、读文档与调服务、任务的四个、试跑监听、查动态', () => {
     const env = { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: ed25519().file };
-    const { names, services, entries, lines } = assemble(plugins, env);
+    const { names, services, entries, lines } = assembleTools(plugins, env);
 
     expect(services).toEqual(['qweather']);
     const all = [
@@ -259,7 +166,7 @@ describe('服务启动时装配插件与工具', () => {
   });
 
   it('几个插件的工具按清单的先后排，插件里按插件自己的先后', () => {
-    const { names } = assemble([
+    const { names } = assembleTools([
       declarePlugin({ name: 'b', tools: [tool('b2'), tool('b1')] }),
       declarePlugin({ name: 'a', tools: [tool('a1')] }),
     ]);
@@ -277,7 +184,7 @@ describe('服务启动时装配插件与工具', () => {
   });
 
   it('装上了服务时：插件的工具、读文档与调服务、任务的四个、试跑监听、查动态；没有服务的插件可以只有工具，没有工具的插件可以只有服务', () => {
-    const { names, services } = assemble([
+    const { names, services } = assembleTools([
       declarePlugin({ name: 'a', tools: [tool('a1')] }),
       declarePlugin({ name: 'b', services: [fakeService({ name: 'one' })] }),
       declarePlugin({ name: 'c', tools: [tool('c1')], services: [fakeService({ name: 'two' })] }),
@@ -297,8 +204,8 @@ describe('服务启动时装配插件与工具', () => {
     ]);
   });
 
-  it('插件名不合规、插件重名时返回错误信息（服务打到 stderr 后退出），不提示、不记 tools.installed', () => {
-    const { error, entries, lines } = assemble([
+  it('插件名不合规、插件重名时返回错误信息，问题按插件列全；不提示、不记 tools.installed', () => {
+    const { error, entries, lines } = assembleTools([
       declarePlugin({ name: 'Weather', tools: [tool('w')] }),
       declarePlugin({ name: 'dup', tools: [tool('d1')] }),
       declarePlugin({ name: '2x', tools: [] }),
@@ -316,7 +223,7 @@ describe('服务启动时装配插件与工具', () => {
   });
 
   it('工具的规则照旧：不同插件里的工具重名、和任务工具重名时报工具重名', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({ name: 'a', tools: [tool('same'), tool('list_tasks')] }),
       declarePlugin({ name: 'b', tools: [tool('same')] }),
     ]);
@@ -326,11 +233,12 @@ describe('服务启动时装配插件与工具', () => {
 
   it('有服务叫 monitor（和监听任务的文档重名）、监听任务的文档有误：返回错误信息（服务叫 monitor 时注册它的插件装不上，元文档有误时启动报错退出）；元文档不管有没有服务都查（ADR-0030）', () => {
     expect(
-      assemble([declarePlugin({ name: 'a', services: [fakeService({ name: 'monitor' })] })]).error,
+      assembleTools([declarePlugin({ name: 'a', services: [fakeService({ name: 'monitor' })] })])
+        .error,
     ).toBe('服务名 monitor 与监听任务的文档冲突');
     const broken = createMonitorDoc({ file: join(tempDir(), 'none.md') });
     expect(
-      assemble(
+      assembleTools(
         [declarePlugin({ name: 'a', services: [fakeService()] })],
         {},
         { monitorDoc: broken },
@@ -338,12 +246,12 @@ describe('服务启动时装配插件与工具', () => {
     ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
     // 一个服务都没有注册时也查元文档（它是核心的文件，坏了就是坏了）
     expect(
-      assemble([declarePlugin({ name: 'a', tools: [tool('a1')] })], {}, { monitorDoc: broken })
+      assembleTools([declarePlugin({ name: 'a', tools: [tool('a1')] })], {}, { monitorDoc: broken })
         .error,
     ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
     // 声明了服务、启动时缺凭据没装上：运行中随时可能装上，照样看元文档
     expect(
-      assemble(
+      assembleTools(
         [
           declarePlugin({
             name: 'a',
@@ -358,7 +266,7 @@ describe('服务启动时装配插件与工具', () => {
   });
 
   it('插件的工具和读文档、调服务重名时也报工具重名', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({ name: 'a', tools: [tool('read_docs')], services: [fakeService()] }),
     ]);
 
@@ -366,7 +274,7 @@ describe('服务启动时装配插件与工具', () => {
   });
 
   it('缺凭据的插件工具不装，提示一行，记 tools.skipped（缺的是凭据的名字）', () => {
-    const { names, entries, lines } = assemble([
+    const { names, entries, lines } = assembleTools([
       declarePlugin({
         name: 'a',
         credentials: [credential('TEST_KEY')],
@@ -413,7 +321,7 @@ describe('服务启动时装配插件与工具', () => {
       credentials: [credential('TEST_KEY', { secret: true })],
       tools: [tool('needs_key', ['TEST_KEY'])],
     });
-    const result = assemble(
+    const result = assembleTools(
       [plugin],
       { TEST_KEY: 'key-from-env-01' },
       { file: { TEST_KEY: 'key-from-file-02' } },
@@ -422,14 +330,18 @@ describe('服务启动时装配插件与工具', () => {
     const installed = result.tools!.find((candidate) => candidate.definition.name === 'needs_key');
     expect(installed?.env).toEqual({ TEST_KEY: 'key-from-file-02' });
     // 设置文件里写成空的：未设置，不退回环境变量，工具不装
-    const cleared = assemble([plugin], { TEST_KEY: 'key-from-env-01' }, { file: { TEST_KEY: '' } });
+    const cleared = assembleTools(
+      [plugin],
+      { TEST_KEY: 'key-from-env-01' },
+      { file: { TEST_KEY: '' } },
+    );
     expect(cleared.lines).toEqual(['工具 needs_key 未安装：缺少凭据 TEST_KEY']);
   });
 });
 
 describe('插件的声明', () => {
-  it('凭据、设置项的声明有误时报错，问题一次列全（插件一行，服务一行）；不装任何东西', () => {
-    const { error, entries, lines } = assemble([
+  it('凭据、设置项的声明有误时返回错误信息，问题一次列全（插件一行，服务一行）；不提示、不记日志', () => {
+    const { error, entries, lines } = assembleTools([
       declarePlugin({
         name: 'p',
         credentials: [
@@ -521,7 +433,7 @@ describe('插件的声明', () => {
   });
 
   it('服务自动有的三项的名字也过名字的规矩：服务名以 luoli 开头时报声明有误', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({ name: 'p', services: [fakeService({ name: 'luoli_weather' })] }),
     ]);
 
@@ -536,7 +448,7 @@ describe('插件的声明', () => {
   });
 
   it('工具的开关由工具名推出（LUOLI_TOOL_…），和核心服务的项重名时报声明有误；插件的名称、简介写错时也报', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({
         name: 'p',
         title: ' ',
@@ -557,7 +469,7 @@ describe('插件的声明', () => {
 
   it('probes 里的工具不是本插件的工具、重复、没有 run 函数时报声明有误；插件名和核心服务的工具组重名时也报', () => {
     const run = () => {};
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({
         name: 'p',
         tools: [tool('own'), tool('other')],
@@ -589,7 +501,7 @@ describe('插件的声明', () => {
   });
 
   it('quotas 里的工具不是本插件的工具、重复，上限不是本插件的整数设置项、没有名称时报声明有误', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({
         name: 'p',
         settings: [
@@ -623,7 +535,7 @@ describe('插件的声明', () => {
   });
 
   it('插件的问题和服务声明的问题一起列出：插件一行，服务一行', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({
         name: 'p',
         services: [
@@ -674,7 +586,7 @@ describe('插件的声明', () => {
 
 describe('装配服务', () => {
   it('缺凭据（空字符串算缺）的服务不装：各提示一行，记 services.skipped（不记凭据的值）', () => {
-    const { names, services, entries, lines } = assemble(
+    const { names, services, entries, lines } = assembleTools(
       [
         declarePlugin({
           name: 'p',
@@ -711,9 +623,9 @@ describe('装配服务', () => {
     expect(JSON.stringify([entries, lines])).not.toContain('机密');
   });
 
-  it('服务的声明有误时报错，一次把问题列全；不装任何东西', () => {
+  it('服务的声明有误时返回错误信息，一次把问题列全；不提示、不记日志', () => {
     const docs = fakeDocs('bad', ['ok_one', 'ok_two'], ['ok_two.md']);
-    const { error, entries, lines } = assemble([
+    const { error, entries, lines } = assembleTools([
       declarePlugin({
         name: 'p',
         credentials: [credential('X')],
@@ -768,7 +680,7 @@ describe('装配服务', () => {
   });
 
   it('测试用的接口不在放行的接口里、测试用的参数过不了这个接口的参数检查时报服务定义有误', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({
         name: 'p',
         services: [
@@ -796,7 +708,7 @@ describe('装配服务', () => {
   });
 
   it('服务重名（不同插件里也算）、缺总说明时报错；重名的服务自动有的两项不另报重复', () => {
-    const { error } = assemble([
+    const { error } = assembleTools([
       declarePlugin({ name: 'a', services: [fakeService({ name: 'same' })] }),
       declarePlugin({
         name: 'b',
@@ -816,7 +728,7 @@ describe('装配服务', () => {
   // ADR-0030（用户定的）：凭据齐了但配置有误的服务不再整个启动报错退出，只是这个服务不装
   it('配置有误时这个服务不装、各提示一行：说清是哪个服务的哪一项，不带凭据的值；照常启动', () => {
     const env = { TEST_SECRET: 'secret-value-9a8b' };
-    const { error, entries, lines, services } = assemble(
+    const { error, entries, lines, services } = assembleTools(
       [
         declarePlugin({
           name: 'p',
@@ -867,7 +779,7 @@ describe('装配服务', () => {
   // ADR-0030（用户定的）：同服务的配置有误，不再整个启动报错退出
   it('工具的凭据由文件给出、启动时读不了：这个工具不装，提示一行，照常启动，别的工具照常；说明里有变量名和错误码，没有路径；同一个原因只说一次', () => {
     const missing = join(tempDir(), 'none.key');
-    const { error, names, lines, skipped, entries, toolbox } = assemble(
+    const { error, names, lines, skipped, entries, toolbox } = assembleTools(
       [
         declarePlugin({
           name: 'p',
@@ -906,14 +818,14 @@ describe('装配服务', () => {
       services: [fakeService({ limits: { minIntervalSeconds: 90, maxRequestsPerDay: 100 } })],
     });
 
-    const defaults = assemble([plugin]);
+    const defaults = assembleTools([plugin]);
     expect(defaults.layer!.services[0]).toMatchObject({
       maxRequestsPerDay: 100,
       minIntervalSeconds: 120,
     });
 
     // 环境变量里的照样认，设置文件里的盖过它
-    const changed = assemble(
+    const changed = assembleTools(
       [plugin],
       { DEMO_MAX_REQUESTS_PER_DAY: '50', DEMO_MIN_INTERVAL_MINUTES: '30' },
       { file: { DEMO_MAX_REQUESTS_PER_DAY: '20', DEMO_MIN_INTERVAL_MINUTES: '15' } },
@@ -946,7 +858,7 @@ describe('装配服务', () => {
 
   it('服务的每日请求上限照设置的值拦：到了当天不再发', async () => {
     const server = await serve(ok('{}', { 'content-type': 'application/json' }));
-    const { layer } = assemble(
+    const { layer } = assembleTools(
       [declarePlugin({ name: 'p', services: [fakeService({ baseUrl: server.origin })] })],
       {},
       { file: { DEMO_MAX_REQUESTS_PER_DAY: '1' } },
@@ -961,18 +873,18 @@ describe('装配服务', () => {
 
   it('两项限制的值不合规时启动报错，落在对的那一块', () => {
     const plugin = declarePlugin({ name: 'p', services: [fakeService()] });
-    expect(assemble([plugin], { DEMO_MAX_REQUESTS_PER_DAY: '0' }).error).toBe(
+    expect(assembleTools([plugin], { DEMO_MAX_REQUESTS_PER_DAY: '0' }).error).toBe(
       '环境变量有误：\n- DEMO_MAX_REQUESTS_PER_DAY 须为 1 至 1000000 之间的整数',
     );
-    expect(assemble([plugin], {}, { file: { DEMO_MIN_INTERVAL_MINUTES: '10081' } }).error).toMatch(
-      /^设置文件有误（.+）：\n- DEMO_MIN_INTERVAL_MINUTES 须为 1 至 10080 之间的整数$/,
-    );
+    expect(
+      assembleTools([plugin], {}, { file: { DEMO_MIN_INTERVAL_MINUTES: '10081' } }).error,
+    ).toMatch(/^设置文件有误（.+）：\n- DEMO_MIN_INTERVAL_MINUTES 须为 1 至 10080 之间的整数$/);
   });
 });
 
 describe('和风天气的私钥：内容或文件', () => {
   /**
-   * 照 main.ts 装配和风天气（真的声明，地址换成本地服务），调一次分钟级降水。返回装配的结果、
+   * 装配和风天气（assembleTools；真的声明，地址换成本地服务），调一次分钟级降水。返回装配的结果、
    * 本地服务收到的 Authorization 拆开以后的三段
    */
   async function qweatherWith(env: Env, file?: Record<string, unknown>) {
@@ -984,7 +896,7 @@ describe('和风天气的私钥：内容或文件', () => {
       credentials: qweatherPlugin.credentials,
       services: [{ ...qweatherService, baseUrl: server.origin }],
     });
-    const result = assemble([plugin], env, file ? { file } : {});
+    const result = assembleTools([plugin], env, file ? { file } : {});
     if (!result.layer) return { result };
     await result.layer.call('qweather', 'weather_minutely', { location: '121.47,31.23' });
     const token = /^Bearer (.+)$/.exec(String(server.requests[0]!.headers.authorization))![1]!;
@@ -1100,7 +1012,7 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
       ok('{"code":"200","minutely":[]}', { 'content-type': 'application/json' }),
     );
     const key = ed25519();
-    const { layer } = assemble(
+    const { layer } = assembleTools(
       [
         declarePlugin({
           name: 'qweather',
@@ -1176,7 +1088,7 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
 describe('工具的组（ADR-0023）', () => {
   // ADR-0030：插件照插件名排，在线搜索（exa）在抓取网页（fetch）前面
   it('仓库里的插件：在线搜索、抓取网页（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
-    const { catalog } = assemble(plugins);
+    const { catalog } = assembleTools(plugins);
 
     expect(catalog!.groups).toEqual([
       {
@@ -1250,7 +1162,7 @@ describe('工具的组（ADR-0023）', () => {
       input: z.object({}),
       execute: () => 'ok',
     });
-    const { catalog } = assemble([
+    const { catalog } = assembleTools([
       declarePlugin({ name: 'a', tools: [titled, tool('a2')] }),
       declarePlugin({ name: 'b', tools: [tool('b1')] }),
     ]);
@@ -1271,7 +1183,7 @@ describe('工具的组（ADR-0023）', () => {
   });
 
   it('每个工具一个开关：插件的项后面照发给模型的次序，名称是显示名；声明了服务没装上时服务的四个工具也有', () => {
-    const { settings } = assemble(plugins);
+    const { settings } = assembleTools(plugins);
 
     const switches = settings!.catalog.plugin.filter(
       (definition) => definition.owner.role === 'tool',
@@ -1306,7 +1218,9 @@ describe('工具的组（ADR-0023）', () => {
   });
 
   it('一个服务都没注册时：读文档、调服务、测试监听、查看动态不在工具里，开关照样有（核心服务的项，写在最外层；ADR-0030）', () => {
-    const { catalog, settings } = assemble([declarePlugin({ name: 'a', tools: [tool('a1')] })]);
+    const { catalog, settings } = assembleTools([
+      declarePlugin({ name: 'a', tools: [tool('a1')] }),
+    ]);
     const serviceTools = ['read_docs', 'call_service', 'try_monitor', 'read_feed'];
     const entries = catalog!.entries.map(({ name }) => name);
     for (const name of serviceTools) expect(entries).not.toContain(name);
@@ -1325,7 +1239,7 @@ describe('工具的组（ADR-0023）', () => {
   });
 
   it('关着的工具启动时不提示', () => {
-    const { lines, names } = assemble(plugins, {
+    const { lines, names } = assembleTools(plugins, {
       LUOLI_TOOL_FETCH: 'off',
       LUOLI_TOOL_WEB_SEARCH: 'off',
       EXA_API_KEY: 'exa-key-0123456789',

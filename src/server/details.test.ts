@@ -10,7 +10,7 @@ import {
   type MessageMetadata,
   type Storage,
 } from '../core/index.js';
-import { pngBytes, testService } from './test-kit.js';
+import { gate, openPanel, pngBytes, testService, waitUntil, type StreamPart } from './test-kit.js';
 import type {
   ConversationResponse,
   ErrorResponse,
@@ -23,14 +23,10 @@ import type {
 // 点开看详情的三个接口（看图层要的图片详情、人和群的资料卡）和描述有了结果时推的 image-description 事件：经真的服务
 // 装配（testService，接法同 main.ts），写描述用 mock 模型
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Call = MockLanguageModelV4['doStreamCalls'][number];
 
-const sse: Array<ReadableStreamDefaultReader<Uint8Array>> = [];
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
-  for (const reader of sse.splice(0)) await reader.cancel().catch(() => {});
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -107,22 +103,6 @@ const imageIn = (call: Call) => {
   return typeof data === 'string' ? data : undefined;
 };
 
-/** 一个开关：open() 之前 wait() 一直等着 */
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  return { open, wait: () => opened };
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
-
 /** 写描述的模型：按这次请求里的图（base64）回，没有对应的回答「一张测试图」 */
 function captionModel(
   respond: (image: string | undefined) => Promise<StreamPart[] | Error> | StreamPart[] | Error,
@@ -164,29 +144,26 @@ async function imageSetup(model: MockLanguageModelV4, { captions = true } = {}) 
   };
   const nameOf = (url: string) => url.slice('luoli-file:'.length);
   const detail = (url: string) => service.request(`/api/images/${nameOf(url)}`);
-  const described: ImageDescriptionEvent[] = [];
-  /** 连上实时事件：之后推的 image-description 事件收进 described */
+  let panel: Awaited<ReturnType<typeof openPanel>> | undefined;
+  /** 连上实时事件：之后推的 image-description 事件都在 described 里 */
   async function events() {
-    const reader = (await service.request('/api/events')).body!.getReader();
-    sse.push(reader);
-    const decoder = new TextDecoder();
-    let text = '';
-    void (async () => {
-      for (;;) {
-        const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
-        if (done) return;
-        text += decoder.decode(value, { stream: true });
-        const blocks = text.split('\n\n');
-        text = blocks.pop()!;
-        for (const block of blocks) {
-          if (!block.startsWith('event: image-description')) continue;
-          const data = block.split('\n').find((line) => line.startsWith('data: '))!;
-          described.push(JSON.parse(data.slice('data: '.length)) as ImageDescriptionEvent);
-        }
-      }
-    })();
+    panel = await openPanel(service.request, (cleanup) => {
+      cleanups.push(cleanup);
+    });
   }
-  return { service, storage, fileStore, group, append, nameOf, detail, events, described };
+  return {
+    service,
+    storage,
+    fileStore,
+    group,
+    append,
+    nameOf,
+    detail,
+    events,
+    get described() {
+      return panel?.of<ImageDescriptionEvent>('image-description') ?? [];
+    },
+  };
 }
 
 const b64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
@@ -242,14 +219,14 @@ describe('GET /api/images/:name', () => {
     const second = pngBytes(640, 480, 'd');
     const third = pngBytes(640, 480, 'e');
     const model = captionModel(async (image) => {
-      await writing.wait();
+      await writing.promise;
       return answer(image === b64(first) ? '湖边的傍晚' : '一张测试图');
     });
     const t = await imageSetup(model);
     await t.events();
     // 同时最多写 2 张：第三张排着
     const urls = [await t.append(first), await t.append(second), await t.append(third)];
-    await until(() => model.doStreamCalls.length === 2);
+    await waitUntil(() => model.doStreamCalls.length === 2);
     for (const url of urls) {
       expect((await json<ImageDetail>(t.detail(url))).description, url).toEqual({
         state: 'pending',
@@ -271,7 +248,7 @@ describe('GET /api/images/:name', () => {
       height: 480,
       description: { state: 'done', text: '湖边的傍晚' },
     });
-    await until(() => t.described.length === 3);
+    await waitUntil(() => t.described.length === 3);
     expect(t.described).toContainEqual({
       name: t.nameOf(urls[0]!),
       description: { state: 'done', text: '湖边的傍晚' },
@@ -287,7 +264,7 @@ describe('GET /api/images/:name', () => {
     const model = captionModel(async (image) => {
       if (image === b64(rejected)) return httpError(400);
       if (image === b64(flaky)) return httpError(500);
-      await busy.wait();
+      await busy.promise;
       return answer('好');
     });
     const t = await imageSetup(model);
@@ -303,7 +280,7 @@ describe('GET /api/images/:name', () => {
     expect((await json<ImageDetail>(t.detail(unreadable))).description).toEqual({
       state: 'failed',
     });
-    await until(() => t.described.length === 1);
+    await waitUntil(() => t.described.length === 1);
     expect(t.described).toEqual([{ name: t.nameOf(unreadable), description: { state: 'failed' } }]);
 
     // 失败一次、两次：存着的是 pending，但此刻没在排、在写，不说「生成中」；事件照推，不带描述（看图层收起那一块）
@@ -311,25 +288,25 @@ describe('GET /api/images/:name', () => {
     expect((await json<ImageDetail>(t.detail(url))).description).toBeUndefined();
     await want(flaky);
     expect((await json<ImageDetail>(t.detail(url))).description).toBeUndefined();
-    await until(() => t.described.length === 3);
+    await waitUntil(() => t.described.length === 3);
     expect(t.described.slice(1)).toEqual([{ name: t.nameOf(url) }, { name: t.nameOf(url) }]);
 
     await want(flaky);
     expect((await json<ImageDetail>(t.detail(url))).description).toEqual({ state: 'failed' });
-    await until(() => t.described.length === 4);
+    await waitUntil(() => t.described.length === 4);
     expect(t.described[3]).toEqual({ name: t.nameOf(url), description: { state: 'failed' } });
     expect(model.doStreamCalls).toHaveLength(1 + 1 + 3);
 
     // 写不出的图又被人发了一次：排进了队列（前面两张正在写，它排着），但不会再写，照旧说写不出；离开时推的也是写不出
     const blockers = [await t.append(pngBytes(10, 10, 'i')), await t.append(pngBytes(10, 10, 'j'))];
-    await until(() => model.doStreamCalls.length === 7);
+    await waitUntil(() => model.doStreamCalls.length === 7);
     await t.append(flaky);
     expect((await t.service.captioner!.lookup([url])).get(url)?.queued).toBe(true);
     expect((await json<ImageDetail>(t.detail(url))).description).toEqual({ state: 'failed' });
     busy.open();
     await t.service.captioner!.wait([...blockers, url]);
     expect(model.doStreamCalls).toHaveLength(7);
-    await until(() => t.described.length === 7);
+    await waitUntil(() => t.described.length === 7);
     expect(t.described.slice(4)).toEqual(
       expect.arrayContaining([
         { name: t.nameOf(url), description: { state: 'failed' } },

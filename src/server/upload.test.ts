@@ -65,6 +65,7 @@ describe('上传图片：POST /api/files', () => {
   });
 
   it('超过 20 MB：413，不读完（Content-Length 超了直接拒；没有 Content-Length 时读到超了就停）', async () => {
+    expect(maxImageBytes).toBe(20 * 1024 * 1024);
     const { upload } = await setup();
     const big = new Uint8Array(maxImageBytes + 1);
     big.set(pngBytes(1, 1));

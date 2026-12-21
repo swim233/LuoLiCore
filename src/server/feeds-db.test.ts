@@ -22,6 +22,12 @@ const spec: SourceSpec = {
   items: 'alerts',
   key: 'id',
 };
+/**
+ * spec 存在库里的 identity。各版本的库里存的都是这个写法，写死在这里：造旧库用它，写法改了而没写迁移时，
+ * 升级以后找不到旧的来源，迁移的几条用例会挂
+ */
+const specIdentity =
+  '["qweather","weather_alert",[["latitude","31.23"],["localTime","true"],["longitude","121.47"]],"alerts","id"]';
 const at = '2026-11-16T12:00:00.000Z';
 
 describe('feeds.db 的来源、动态、谁在盯', () => {
@@ -31,7 +37,8 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     const reordered = { latitude: '31.23', localTime: 'true', longitude: '121.47' };
 
     expect(feeds.ensureSource({ ...spec, params: reordered }, at).id).toBe(source.id);
-    expect(sourceIdentity({ ...spec, params: reordered })).toBe(sourceIdentity(spec));
+    expect(sourceIdentity(spec)).toBe(specIdentity);
+    expect(sourceIdentity({ ...spec, params: reordered })).toBe(specIdentity);
     for (const other of [
       { ...spec, service: 'other' },
       { ...spec, endpoint: 'weather_now' },
@@ -88,6 +95,7 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     expect(feeds.lastItemId(id)).toBe(items[2]!.id);
     expect(feeds.itemsAfter(id, items[0]!.id).map(({ key }) => key)).toEqual(['b', 'c']);
 
+    expect(maxItemBytes).toBe(64 * 1024);
     const huge = JSON.stringify({ text: '字'.repeat(maxItemBytes) });
     feeds.storeItems(id, [{ key: 'big', data: huge }], at);
     const [big] = feeds.itemsAfter(id, items[2]!.id);
@@ -246,7 +254,7 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
            last_success_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        sourceIdentity(spec),
+        specIdentity,
         spec.service,
         spec.endpoint,
         JSON.stringify({ latitude: 31.23, localTime: true, longitude: 121.47 }),
@@ -342,7 +350,7 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        sourceIdentity(spec),
+        specIdentity,
         spec.service,
         spec.endpoint,
         JSON.stringify({ latitude: 31.23, localTime: true, longitude: 121.47 }),
@@ -437,7 +445,7 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
            last_checked_at, last_success_at, items_missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       )
       .run(
-        sourceIdentity(spec),
+        specIdentity,
         spec.service,
         spec.endpoint,
         JSON.stringify({ latitude: 31.23, localTime: true, longitude: 121.47 }),

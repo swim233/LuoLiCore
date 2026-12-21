@@ -12,7 +12,7 @@ import { createRequester } from '../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../net/test-server.js';
 import { png, samples, utf8 } from './send-files/test-files.js';
 import type { SentFilesUi } from './send-files/ui.js';
-import { testService } from './test-kit.js';
+import { openPanel, testService, waitUntil } from './test-kit.js';
 import type { MessageEvent, MessagesResponse } from './types.js';
 
 // 取文件的接口（GET /api/files/:name）和数据接口里发出的文件（ADR-0024）：经 Hono 的 app.request()
@@ -166,6 +166,40 @@ describe('取文件：类型、内联还是下载、安全的响应头', () => {
     expect(requests.length).toBeGreaterThan(0);
     expect(JSON.stringify(requests)).not.toContain('download');
     expect(JSON.stringify(requests)).not.toContain(encodeURIComponent('猫'));
+  });
+
+  it('不在的文件 404；名字不对 400；路径穿越读不到东西', async () => {
+    const { request } = await testService();
+
+    for (const extension of ['png', 'txt', 'mp4', 'pdf']) {
+      const missing = await request(`/api/files/${'a'.repeat(64)}.${extension}`);
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toEqual({ error: '没有这个文件' });
+    }
+    for (const name of [
+      'abc.png',
+      // 扩展名不在类型表里（别名、大写、别的类型）
+      `${'a'.repeat(64)}.exe`,
+      `${'a'.repeat(64)}.jpeg`,
+      `${'a'.repeat(64)}.PNG`,
+      `${'a'.repeat(64)}`,
+      `${'a'.repeat(64)}.png.exe`,
+      `${'A'.repeat(64)}.png`,
+      '..%2F..%2Fpackage.json',
+      '%2e%2e%2fpackage.json',
+      `..%2f${'a'.repeat(64)}.png`,
+    ]) {
+      const response = await request(`/api/files/${name}`);
+      expect(response.status).toBe(400);
+    }
+    for (const path of ['/api/files/', '/api/files']) {
+      const response = await request(path);
+      expect(response.status).toBe(404);
+      expect(response.headers.get('content-type')).toContain('application/json');
+    }
+    // 没编码的 ../ 在路由之前就被 URL 规范掉了，到不了文件接口，也读不到仓库里的文件
+    const dotted = await request('/api/files/../../package.json');
+    expect(await dotted.text()).not.toContain('luolicore');
   });
 });
 
@@ -396,26 +430,7 @@ describe('数据接口和推给面板的消息里发出的文件（ui）', () =>
     cleanups.push(() => service.sessions!.close(0, 300));
 
     // 面板连着 SSE：记下 message 事件
-    const events: MessageEvent[] = [];
-    const reader = (await service.request('/api/events')).body!.getReader();
-    cleanups.push(() => reader.cancel());
-    void (async () => {
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (let r = await reader.read(); !r.done; r = await reader.read()) {
-        buffer += decoder.decode(r.value, { stream: true });
-        const blocks = buffer.split('\n\n');
-        buffer = blocks.pop()!;
-        for (const block of blocks) {
-          const lines = block.split('\n');
-          if (lines.includes('event: message')) {
-            const data = lines.find((line) => line.startsWith('data: '))!.slice(6);
-            events.push(JSON.parse(data) as MessageEvent);
-          }
-        }
-      }
-    })().catch(() => {});
-    while (service.events.size === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
 
     const response = await service.request('/api/chat', {
       method: 'POST',
@@ -438,12 +453,11 @@ describe('数据接口和推给面板的消息里发出的文件（ui）', () =>
     ).json()) as MessagesResponse;
     const assistant = messages.find((message) => toolOutput(message.message.parts))!;
     await service.relay.settled();
-    const deadline = Date.now() + 3000;
-    let event: MessageEvent | undefined;
-    while (!(event = events.find((item) => toolOutput(item.message.message.parts)))) {
-      if (Date.now() > deadline) throw new Error('没有收到带工具结果的 message 事件');
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+    // 带工具结果的 message 事件
+    const withOutput = () =>
+      panel.of<MessageEvent>('message').find((item) => toolOutput(item.message.message.parts));
+    await waitUntil(() => withOutput() !== undefined);
+    const event = withOutput()!;
     return {
       cat,
       fileStore,

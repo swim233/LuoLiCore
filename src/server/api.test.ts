@@ -12,7 +12,7 @@ import {
   type Storage,
   type StoredToolContent,
 } from '../core/index.js';
-import { testService } from './test-kit.js';
+import { pngBytes, testService } from './test-kit.js';
 import type {
   ApiMessage,
   ConversationResponse,
@@ -41,17 +41,6 @@ function message(
 
 const alice = { id: '11', name: 'Alice Liddell' };
 const bob = { id: '22', name: 'Bob' };
-
-/** 最小的 PNG：文件头加 IHDR（宽高），后面带一个 tag 让内容各不相同 */
-function png(width: number, height: number, tag: string): Uint8Array {
-  const bytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
-  bytes.push(...[...'IHDR'].map((c) => c.charCodeAt(0)));
-  for (const value of [width, height]) {
-    bytes.push((value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255);
-  }
-  bytes.push(8, 6, 0, 0, 0, ...new TextEncoder().encode(tag));
-  return Uint8Array.from(bytes);
-}
 
 /** 依次写入消息，返回会话 id */
 async function conversation(
@@ -418,7 +407,10 @@ describe('消息', () => {
   it('工具结果的文字超过 2000 个字符时截短，给出原来的长度；图片照留', async () => {
     const storage = createMemoryStorage();
     const fileStore = createMemoryFileStore();
-    const image = await fileStore.save({ data: png(800, 600, 'tool'), mediaType: 'image/png' });
+    const image = await fileStore.save({
+      data: pngBytes(800, 600, 'tool'),
+      mediaType: 'image/png',
+    });
     const long = '字'.repeat(5000);
     const withImage: StoredToolContent = {
       type: 'luoli-content',
@@ -497,7 +489,10 @@ describe('消息', () => {
   it('工具结果带只在这一次回复的部分、给界面的数据（ADR-0024）：长度只算常驻的文字，images 只有常驻的图片', async () => {
     const storage = createMemoryStorage();
     const fileStore = createMemoryFileStore();
-    const image = await fileStore.save({ data: png(800, 600, 'kept'), mediaType: 'image/png' });
+    const image = await fileStore.save({
+      data: pngBytes(800, 600, 'kept'),
+      mediaType: 'image/png',
+    });
     const output: StoredToolContent = {
       type: 'luoli-content',
       parts: [
@@ -548,7 +543,7 @@ describe('消息', () => {
       await rm(dir, { recursive: true, force: true });
     });
     const fileStore = createMemoryFileStore();
-    const good = await fileStore.save({ data: png(40, 30, 'good'), mediaType: 'image/png' });
+    const good = await fileStore.save({ data: pngBytes(40, 30, 'good'), mediaType: 'image/png' });
     const id = await storage.createConversation({ platform: 'telegram' });
     const store = await storage.openConversation(id);
     for (const messageId of ['no-error-text', 'odd-parts', 'no-parts', 'not-object']) {
@@ -645,11 +640,18 @@ describe('消息', () => {
     expect((await request(`/api/conversations/${id}`)).status).toBe(200);
   });
 
-  it('图片：地址 → 取图的路径与宽高；文件不在了为 null', async () => {
+  it('图片：地址 → 取图的路径与宽高；文件不在了、不是图片（ADR-0024 发的文件）为 null', async () => {
     const storage = createMemoryStorage();
     const fileStore = createMemoryFileStore();
-    const photo = await fileStore.save({ data: png(1280, 720, 'photo'), mediaType: 'image/png' });
+    const photo = await fileStore.save({
+      data: pngBytes(1280, 720, 'photo'),
+      mediaType: 'image/png',
+    });
     const lost = `luoli-file:${'0'.repeat(64)}.jpg`;
+    const pdf = await fileStore.save({
+      data: new TextEncoder().encode('%PDF-1.7'),
+      mediaType: 'application/pdf',
+    });
     const id = await conversation(storage, { platform: 'telegram' }, [
       message(
         'user',
@@ -657,6 +659,7 @@ describe('消息', () => {
           { type: 'text', text: '看图' },
           { type: 'file', mediaType: 'image/png', url: photo },
           { type: 'file', mediaType: 'image/jpeg', url: lost },
+          { type: 'file', mediaType: 'application/pdf', url: pdf },
         ],
         { author: alice },
       ),
@@ -667,6 +670,7 @@ describe('消息', () => {
     expect(messages[0]!.images).toEqual({
       [photo]: { src: `/api/files/${photo.slice('luoli-file:'.length)}`, width: 1280, height: 720 },
       [lost]: null,
+      [pdf]: null,
     });
   });
 });
@@ -876,11 +880,11 @@ describe('今日概况', () => {
     expect(today.hours[23]).toBe(1);
   });
 
-  it('每个钟点的回复数：夏令时结束那天，重复的钟点两段并进同一项', async () => {
+  it('夏令时结束那天：重复的那一小时两段并进同一项，每个钟点、每 5 分钟的都是', async () => {
     const storage = createMemoryStorage();
     const id = await conversation(storage, { platform: 'cli' });
     const store = await storage.openConversation(id);
-    // 纽约 2026-11-01：01:30 夏令时与 01:30 冬令时各一次，02:30 一次
+    // 纽约 2026-11-01：01:30 夏令时与 01:30 冬令时各一次（1 点，第 18 段），02:30 一次（2 点，第 30 段）
     await store.recordCall(call({ startedAt: '2026-11-01T05:30:00.000Z' }));
     await store.recordCall(call({ startedAt: '2026-11-01T06:30:00.000Z' }));
     await store.recordCall(call({ startedAt: '2026-11-01T07:30:00.000Z' }));
@@ -895,6 +899,10 @@ describe('今日概况', () => {
     expect(today.hours[1]).toBe(2);
     expect(today.hours[2]).toBe(1);
     expect(today.hours.reduce((a, b) => a + b, 0)).toBe(3);
+    expect(today.slots).toHaveLength(288);
+    expect(today.slots[18]).toBe(2);
+    expect(today.slots[30]).toBe(1);
+    expect(today.slots.reduce((a, b) => a + b, 0)).toBe(3);
   });
 
   it('每 5 分钟的回复数：288 项，按开始时刻在服务器时区的钟面分段，和等于回复数', async () => {
@@ -933,27 +941,6 @@ describe('今日概况', () => {
     expect(
       today.hours.map((_, h) => today.slots.slice(h * 12, h * 12 + 12).reduce((a, b) => a + b, 0)),
     ).toEqual(today.hours);
-  });
-
-  it('每 5 分钟的回复数：夏令时结束那天，重复的那一小时两段并进同一项', async () => {
-    const storage = createMemoryStorage();
-    const id = await conversation(storage, { platform: 'cli' });
-    const store = await storage.openConversation(id);
-    // 纽约 2026-11-01：01:30 夏令时与 01:30 冬令时各一次（都在第 18 段），02:30 一次（第 30 段）
-    await store.recordCall(call({ startedAt: '2026-11-01T05:30:00.000Z' }));
-    await store.recordCall(call({ startedAt: '2026-11-01T06:30:00.000Z' }));
-    await store.recordCall(call({ startedAt: '2026-11-01T07:30:00.000Z' }));
-    const { request } = await testService({
-      storage,
-      timeZone: 'America/New_York',
-      now: () => new Date('2026-11-01T20:00:00.000Z'),
-    });
-
-    const today = await json<TodaySummary>(request('/api/today'));
-    expect(today.slots).toHaveLength(288);
-    expect(today.slots[18]).toBe(2);
-    expect(today.slots[30]).toBe(1);
-    expect(today.slots.reduce((a, b) => a + b, 0)).toBe(3);
   });
 
   it('每 5 分钟的回复数：夏令时开始那天，被跳过的那一小时 12 段都是 0', async () => {
@@ -999,76 +986,5 @@ describe('今日概况', () => {
       hours: Array.from({ length: 24 }, () => 0),
       slots: Array.from({ length: 288 }, () => 0),
     });
-  });
-});
-
-describe('文件', () => {
-  it('按名字取文件存储里的图片：类型照文件，长缓存', async () => {
-    const fileStore = createMemoryFileStore();
-    const data = png(10, 20, 'file');
-    const url = await fileStore.save({ data, mediaType: 'image/png' });
-    const { request } = await testService({ fileStore });
-
-    const response = await request(`/api/files/${url.slice('luoli-file:'.length)}`);
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toBe('image/png');
-    expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
-    expect(new Uint8Array(await response.arrayBuffer())).toEqual(data);
-  });
-
-  it('文件存储里图片以外的类型（ADR-0024）取得到（下载）；消息里指向它的文件段不当图片', async () => {
-    const fileStore = createMemoryFileStore();
-    const pdf = await fileStore.save({
-      data: new TextEncoder().encode('%PDF-1.7'),
-      mediaType: 'application/pdf',
-    });
-    const storage = createMemoryStorage();
-    const id = await conversation(storage, { platform: 'cli' }, [
-      message('user', [{ type: 'file', mediaType: 'application/pdf', url: pdf }]),
-    ]);
-    const { request } = await testService({ storage, fileStore });
-
-    const response = await request(`/api/files/${pdf.slice('luoli-file:'.length)}`);
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toBe('application/pdf');
-    expect(response.headers.get('content-disposition')).toBe('attachment');
-    expect(await response.text()).toBe('%PDF-1.7');
-    // 消息里指向它的文件段不当图片显示
-    const { messages } = await json<MessagesResponse>(request(`/api/conversations/${id}/messages`));
-    expect(messages[0]!.images).toEqual({ [pdf]: null });
-  });
-
-  it('不在的文件 404；名字不对 400；路径穿越读不到东西', async () => {
-    const { request } = await testService();
-
-    for (const extension of ['png', 'txt', 'mp4', 'pdf']) {
-      const missing = await request(`/api/files/${'a'.repeat(64)}.${extension}`);
-      expect(missing.status).toBe(404);
-      expect(await missing.json()).toEqual({ error: '没有这个文件' });
-    }
-    for (const name of [
-      'abc.png',
-      // 扩展名不在类型表里（别名、大写、别的类型）
-      `${'a'.repeat(64)}.exe`,
-      `${'a'.repeat(64)}.jpeg`,
-      `${'a'.repeat(64)}.PNG`,
-      `${'a'.repeat(64)}`,
-      `${'a'.repeat(64)}.png.exe`,
-      `${'A'.repeat(64)}.png`,
-      '..%2F..%2Fpackage.json',
-      '%2e%2e%2fpackage.json',
-      `..%2f${'a'.repeat(64)}.png`,
-    ]) {
-      const response = await request(`/api/files/${name}`);
-      expect(response.status).toBe(400);
-    }
-    for (const path of ['/api/files/', '/api/files']) {
-      const response = await request(path);
-      expect(response.status).toBe(404);
-      expect(response.headers.get('content-type')).toContain('application/json');
-    }
-    // 没编码的 ../ 在路由之前就被 URL 规范掉了，到不了文件接口，也读不到仓库里的文件
-    const dotted = await request('/api/files/../../package.json');
-    expect(await dotted.text()).not.toContain('luolicore');
   });
 });

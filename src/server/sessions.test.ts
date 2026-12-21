@@ -5,7 +5,6 @@ import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
   createMemoryFileStore,
   createMemoryStorage,
-  type Logger,
   type MessageChunk,
   type Storage,
 } from '../core/index.js';
@@ -14,9 +13,7 @@ import { startTelegram } from '../telegram/app.js';
 import { startFakeTelegram } from '../telegram/fake-api.js';
 import { createSessions, type ReplyWatcher, type SessionOptions } from './sessions.js';
 import { fixedSettings } from '../core/test-kit.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
+import { gate, readAll, recordingLogger, sleep, waitUntil, type StreamPart } from './test-kit.js';
 
 /** 依次回复这些文字；带 gate 的等它放行才输出 */
 function replying(...turns: Array<string | { text: string; gate: Promise<void> }>) {
@@ -85,25 +82,6 @@ function stalling(): MockLanguageModelV4 {
   });
 }
 
-function gate(): { gate: Promise<void>; release: () => void } {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => (release = resolve));
-  return { gate: promise, release };
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -144,12 +122,6 @@ async function newConversation(storage: Storage, platform = 'web'): Promise<stri
   return storage.createConversation({ platform });
 }
 
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
 const textOf = (chunks: MessageChunk[]) =>
   chunks.map((chunk) => (chunk.type === 'text-delta' ? chunk.delta : '')).join('');
 
@@ -162,7 +134,6 @@ async function historyOf(storage: Storage, id: string) {
   }));
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const author = { id: 'u1', name: 'Alice' };
 
 describe('会话管理', () => {
@@ -262,8 +233,8 @@ describe('会话管理', () => {
   });
 
   it('消费方中途取消流：这次回复算结束，旁听者收到结束', async () => {
-    const { release, gate: wait } = gate();
-    const { sessions, storage } = setup(replying({ text: '很长的回复', gate: wait }));
+    const hold = gate();
+    const { sessions, storage } = setup(replying({ text: '很长的回复', gate: hold.promise }));
     const id = await newConversation(storage);
     const ended: string[] = [];
     sessions.onReply(({ conversationId }) => ({ end: () => ended.push(conversationId) }));
@@ -274,7 +245,7 @@ describe('会话管理', () => {
     await reader.read();
     expect(sessions.replying).toBe(1);
     await reader.cancel();
-    release();
+    hold.open();
 
     expect(ended).toEqual([id]);
     expect(sessions.replying).toBe(0);
@@ -294,8 +265,8 @@ describe('会话管理', () => {
 
   describe('关闭', () => {
     it('等进行中的回复完成再关闭；回复照常写入历史', async () => {
-      const { release, gate: wait } = gate();
-      const { sessions, storage, close } = setup(replying({ text: '说完了', gate: wait }));
+      const hold = gate();
+      const { sessions, storage, close } = setup(replying({ text: '说完了', gate: hold.promise }));
       const id = await newConversation(storage);
       const conversation = await sessions.open(id);
       await conversation.append({ author, text: '讲个故事' });
@@ -306,7 +277,7 @@ describe('会话管理', () => {
       const closing = close(10_000).then(() => (closed = true));
       await sleep(30);
       expect(closed).toBe(false);
-      release();
+      hold.open();
       await closing;
 
       expect(textOf(await reading)).toBe('说完了');
@@ -419,8 +390,7 @@ describe('会话管理', () => {
 
       // 打开时按现在的时间补做空闲切段：摘要请求挂起
       await sessions.open(id);
-      const deadline = Date.now() + 2000;
-      while (model.doStreamCalls.length === 0 && Date.now() < deadline) await sleep(5);
+      await waitUntil(() => model.doStreamCalls.length > 0, 2000);
       await close(0);
 
       expect(entries.map((entry) => entry.msg)).toContain('summary.aborted');

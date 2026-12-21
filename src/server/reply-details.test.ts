@@ -1,59 +1,18 @@
-import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool, installTools, type ToolCall } from '../core/index.js';
-import { testService } from './test-kit.js';
+import {
+  finish,
+  openPanel,
+  scripted,
+  sleep,
+  testService,
+  toolCall,
+  waitUntil,
+} from './test-kit.js';
 import { toolSummaries } from './tool-summary.js';
 import type { ChatChunk, LiveEvent, MessagesResponse, TodaySummary } from './types.js';
 import { toolDurations } from './views.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-type Item = StreamPart | { pause: number };
-
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
-const finish = (reason: 'stop' | 'tool-calls'): StreamPart => ({
-  type: 'finish',
-  finishReason: { unified: reason, raw: undefined },
-  usage,
-});
-const call = (toolName: string, input: unknown, id: string): Item[] => [
-  { type: 'tool-input-start', id, toolName },
-  { type: 'tool-input-delta', id, delta: JSON.stringify(input) },
-  { type: 'tool-input-end', id },
-  { type: 'tool-call', toolCallId: id, toolName, input: JSON.stringify(input) },
-];
-
-function scripted(...steps: Item[][]): MockLanguageModelV4 {
-  let index = 0;
-  return new MockLanguageModelV4({
-    doStream: async () => {
-      const items = [...(steps[index++] ?? [])];
-      return {
-        stream: new ReadableStream<StreamPart>(
-          {
-            async pull(controller) {
-              for (let item = items.shift(); item !== undefined; item = items.shift()) {
-                if ('pause' in item) await new Promise((r) => setTimeout(r, item.pause));
-                else {
-                  controller.enqueue(item);
-                  return;
-                }
-              }
-              controller.close();
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-      };
-    },
-  });
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const tools = installTools(
   [
@@ -109,10 +68,10 @@ describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
         { type: 'reasoning-delta', id: 'r', delta: '想' },
         { pause: 50 },
         { type: 'reasoning-end', id: 'r' },
-        ...call('look', { url: 'https://a.test' }, 'c1'),
-        ...call('broken', { url: 'https://b.test' }, 'c2'),
-        ...call('plain', {}, 'c3'),
-        ...call('oops', {}, 'c4'),
+        ...toolCall('look', { url: 'https://a.test' }, 'c1'),
+        ...toolCall('broken', { url: 'https://b.test' }, 'c2'),
+        ...toolCall('plain', {}, 'c3'),
+        ...toolCall('oops', {}, 'c4'),
         finish('tool-calls'),
       ],
       [
@@ -125,24 +84,8 @@ describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
     const service = await testService({ model, tools });
     cleanups.push(() => service.sessions!.close(0, 200));
     // 收 live 事件：在 SSE 上连一个面板
-    const lives: LiveEvent[] = [];
-    const sse = (await service.request('/api/events')).body!.getReader();
-    cleanups.push(() => sse.cancel());
-    void (async () => {
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (let read = await sse.read(); !read.done; read = await sse.read()) {
-        buffer += decoder.decode(read.value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          if (lines.includes('event: live')) {
-            const data = lines.find((line) => line.startsWith('data: '))!.slice(6);
-            lives.push(JSON.parse(data) as LiveEvent);
-          }
-        }
-      }
-    })().catch(() => {});
+    const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
+    const lives = () => panel.of<LiveEvent>('live');
 
     const response = await service.request('/api/chat', {
       method: 'POST',
@@ -169,10 +112,9 @@ describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
     expect(reply.tools.c4).not.toHaveProperty('summary');
 
     // 实时事件：开始时按参数，结束时按参数与结果
-    const deadline = Date.now() + 3000;
-    while (!lives.some((event) => event.type === 'end') && Date.now() < deadline) await sleep(5);
-    const starts = lives.filter((event) => event.type === 'tool-start');
-    const ends = lives.filter((event) => event.type === 'tool-end');
+    await waitUntil(() => lives().some((event) => event.type === 'end'));
+    const starts = lives().filter((event) => event.type === 'tool-start');
+    const ends = lives().filter((event) => event.type === 'tool-end');
     const by = (events: LiveEvent[], callId: string) =>
       events.find((event) => 'callId' in event && event.callId === callId) as
         (LiveEvent & { summary?: string }) | undefined;
@@ -192,10 +134,10 @@ describe('对话的流里的工具摘要（data-tool-summary）', () => {
   it('紧挨在 tool-input-available、tool-output-available、tool-output-error 之前；没写、出错的摘要不写', async () => {
     const model = scripted(
       [
-        ...call('look', { url: 'https://a.test' }, 'c1'),
-        ...call('broken', { url: 'https://b.test' }, 'c2'),
-        ...call('plain', {}, 'c3'),
-        ...call('oops', {}, 'c4'),
+        ...toolCall('look', { url: 'https://a.test' }, 'c1'),
+        ...toolCall('broken', { url: 'https://b.test' }, 'c2'),
+        ...toolCall('plain', {}, 'c3'),
+        ...toolCall('oops', {}, 'c4'),
         finish('tool-calls'),
       ],
       [
@@ -281,8 +223,8 @@ describe('工具耗时：同一步里同一个工具调两次', () => {
     ).tools;
     const model = scripted(
       [
-        ...call('wait', { ms: 400 }, 'slow'),
-        ...call('wait', { ms: 40 }, 'fast'),
+        ...toolCall('wait', { ms: 400 }, 'slow'),
+        ...toolCall('wait', { ms: 40 }, 'fast'),
         finish('tool-calls'),
       ],
       [
@@ -439,10 +381,10 @@ describe('工具的显示名（ADR-0019）：和摘要走同样的三条路', ()
     ).tools;
     const model = scripted(
       [
-        ...call('titled', { url: 'https://a.test' }, 'c1'),
-        ...call('named_only', {}, 'c2'),
-        ...call('bare', {}, 'c3'),
-        ...call('blank', {}, 'c4'),
+        ...toolCall('titled', { url: 'https://a.test' }, 'c1'),
+        ...toolCall('named_only', {}, 'c2'),
+        ...toolCall('bare', {}, 'c3'),
+        ...toolCall('blank', {}, 'c4'),
         finish('tool-calls'),
       ],
       [
@@ -454,24 +396,8 @@ describe('工具的显示名（ADR-0019）：和摘要走同样的三条路', ()
     );
     const service = await testService({ model, tools: titled });
     cleanups.push(() => service.sessions!.close(0, 200));
-    const lives: LiveEvent[] = [];
-    const sse = (await service.request('/api/events')).body!.getReader();
-    cleanups.push(() => sse.cancel());
-    void (async () => {
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (let read = await sse.read(); !read.done; read = await sse.read()) {
-        buffer += decoder.decode(read.value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          if (lines.includes('event: live')) {
-            const data = lines.find((line) => line.startsWith('data: '))!.slice(6);
-            lives.push(JSON.parse(data) as LiveEvent);
-          }
-        }
-      }
-    })().catch(() => {});
+    const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
+    const lives = () => panel.of<LiveEvent>('live');
 
     const response = await service.request('/api/chat', {
       method: 'POST',
@@ -480,13 +406,12 @@ describe('工具的显示名（ADR-0019）：和摘要走同样的三条路', ()
     });
     const body = response.text();
     // 现场：工具还在跑时，进行中的回复里这个调用带着显示名
-    const deadline = Date.now() + 3000;
     const liveTool = () =>
       service.live
         .snapshot()
         .replies.flatMap((reply) => reply.parts)
         .find((part) => part.type === 'tool' && part.callId === 'c1');
-    while (!liveTool() && Date.now() < deadline) await sleep(5);
+    await waitUntil(() => liveTool() !== undefined);
     expect(liveTool()).toMatchObject({
       name: 'titled',
       title: '看一眼',
@@ -516,9 +441,9 @@ describe('工具的显示名（ADR-0019）：和摘要走同样的三条路', ()
     expect(segments('c4')).toEqual([]);
 
     // 实时事件：开始、结束都带
-    while (!lives.some((event) => event.type === 'end') && Date.now() < deadline) await sleep(5);
+    await waitUntil(() => lives().some((event) => event.type === 'end'));
     const toolEvents = (callId: string) =>
-      lives.flatMap((event) =>
+      lives().flatMap((event) =>
         (event.type === 'tool-start' || event.type === 'tool-end') && event.callId === callId
           ? [[event.type, event.title] as const]
           : [],
@@ -589,8 +514,8 @@ describe('「此刻」的状态里调用的工具：工具名和显示名（ADR-
       {},
     ).tools;
     const model = scripted(
-      [...call('titled', {}, 'c1'), finish('tool-calls')],
-      [...call('bare', {}, 'c2'), finish('tool-calls')],
+      [...toolCall('titled', {}, 'c1'), finish('tool-calls')],
+      [...toolCall('bare', {}, 'c2'), finish('tool-calls')],
       [
         { type: 'text-start', id: 't' },
         { type: 'text-delta', id: 't', delta: '好了' },
@@ -600,24 +525,8 @@ describe('「此刻」的状态里调用的工具：工具名和显示名（ADR-
     );
     const service = await testService({ model, tools: waiting });
     cleanups.push(() => service.sessions!.close(0, 200));
-    const lives: LiveEvent[] = [];
-    const sse = (await service.request('/api/events')).body!.getReader();
-    cleanups.push(() => sse.cancel());
-    void (async () => {
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (let read = await sse.read(); !read.done; read = await sse.read()) {
-        buffer += decoder.decode(read.value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          if (lines.includes('event: live')) {
-            const data = lines.find((line) => line.startsWith('data: '))!.slice(6);
-            lives.push(JSON.parse(data) as LiveEvent);
-          }
-        }
-      }
-    })().catch(() => {});
+    const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
+    const lives = () => panel.of<LiveEvent>('live');
 
     const response = await service.request('/api/chat', {
       method: 'POST',
@@ -625,14 +534,11 @@ describe('「此刻」的状态里调用的工具：工具名和显示名（ADR-
       body: JSON.stringify({ platform: 'cli', author: 'Bob', text: '看看' }),
     });
     const body = response.text();
-    const deadline = Date.now() + 3000;
     const stateNow = () => {
       const reply = service.live.snapshot().replies[0];
       return reply && { state: reply.state, toolName: reply.toolName, toolTitle: reply.toolTitle };
     };
-    const waitFor = async (toolName: string) => {
-      while (stateNow()?.toolName !== toolName && Date.now() < deadline) await sleep(5);
-    };
+    const waitFor = (toolName: string) => waitUntil(() => stateNow()?.toolName === toolName);
     // 现场：有显示名的工具在跑时带 toolTitle
     await waitFor('titled');
     expect(stateNow()).toEqual({ state: 'tool', toolName: 'titled', toolTitle: '看一眼' });
@@ -644,9 +550,9 @@ describe('「此刻」的状态里调用的工具：工具名和显示名（ADR-
     await body;
 
     // 实时事件：各工具开始的那一个事件带的状态
-    while (!lives.some((event) => event.type === 'end') && Date.now() < deadline) await sleep(5);
+    await waitUntil(() => lives().some((event) => event.type === 'end'));
     const started = (callId: string) => {
-      const event = lives.find(
+      const event = lives().find(
         (item) => item.type === 'tool-start' && item.callId === callId,
       ) as LiveEvent & { state: string; toolName?: string; toolTitle?: string };
       return { state: event.state, toolName: event.toolName, toolTitle: event.toolTitle };
@@ -654,7 +560,7 @@ describe('「此刻」的状态里调用的工具：工具名和显示名（ADR-
     expect(started('c1')).toEqual({ state: 'tool', toolName: 'titled', toolTitle: '看一眼' });
     expect(started('c2')).toEqual({ state: 'tool', toolName: 'bare', toolTitle: undefined });
     // 不在调用工具时两项都没有
-    for (const event of lives) {
+    for (const event of lives()) {
       if ('state' in event && event.state !== 'tool') {
         expect(event).not.toHaveProperty('toolName');
         expect(event).not.toHaveProperty('toolTitle');

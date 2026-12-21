@@ -1,6 +1,5 @@
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
-import { APICallError } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
+import type { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -11,7 +10,6 @@ import {
   TextAndImages,
   type FileStore,
   type Message,
-  type MessageChunk,
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
@@ -19,7 +17,21 @@ import { startFakeTelegram } from '../telegram/fake-api.js';
 import { createLive } from './live.js';
 import { createSessions } from './sessions.js';
 import { startTelegramFrontend } from './telegram.js';
-import { recordingLogger, testService } from './test-kit.js';
+import {
+  finish as finishWith,
+  gate,
+  httpError,
+  openPanel,
+  readAll,
+  reasoning,
+  recordingLogger,
+  scripted,
+  sleep,
+  testService,
+  text,
+  toolCall,
+  waitUntil,
+} from './test-kit.js';
 import type {
   Hello,
   LiveEvent,
@@ -34,120 +46,12 @@ import { fixedSettings } from '../core/test-kit.js';
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-/** 模型输出的一段；pause 停一会儿再接着，gate 等它放行（请求被中止时随之失败） */
-type Item = StreamPart | { pause: number } | { gate: Promise<void> };
-
+/** 每次请求的用量：带缓存读和思考的 token（看「此刻」的 end 事件里的用量） */
 const usage = {
   inputTokens: { total: 120, noCache: 20, cacheRead: 100, cacheWrite: undefined },
   outputTokens: { total: 30, text: 25, reasoning: 5 },
 };
-
-const finish = (reason: 'stop' | 'tool-calls'): StreamPart => ({
-  type: 'finish',
-  finishReason: { unified: reason, raw: undefined },
-  usage,
-});
-
-function text(id: string, deltas: string[], pause = 0): Item[] {
-  return [
-    { type: 'text-start', id },
-    ...deltas.flatMap((delta): Item[] => [
-      ...(pause ? [{ pause }] : []),
-      { type: 'text-delta', id, delta },
-    ]),
-    { type: 'text-end', id },
-  ];
-}
-
-function reasoning(id: string, deltas: string[], pause = 0): Item[] {
-  return [
-    { type: 'reasoning-start', id },
-    ...deltas.flatMap((delta): Item[] => [
-      ...(pause ? [{ pause }] : []),
-      { type: 'reasoning-delta', id, delta },
-    ]),
-    { type: 'reasoning-end', id },
-  ];
-}
-
-/** 一次工具调用，与 openai-compatible 一样先流式给出参数，再给完整的调用 */
-function call(toolName: string, input: unknown, id: string): Item[] {
-  const json = JSON.stringify(input);
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: json },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: json },
-  ];
-}
-
-/** 依次处理每次请求：段的数组按顺序输出；Error 则请求失败 */
-function scripted(...steps: Array<Item[] | Error>): MockLanguageModelV4 {
-  let index = 0;
-  return new MockLanguageModelV4({
-    doStream: async ({ abortSignal }) => {
-      const step = steps[index++];
-      if (step === undefined) throw new Error('mock 模型没有更多脚本');
-      if (step instanceof Error) throw step;
-      const items = [...step];
-      return {
-        stream: new ReadableStream<StreamPart>(
-          {
-            async pull(controller) {
-              for (let item = items.shift(); item !== undefined; item = items.shift()) {
-                if ('pause' in item) await sleep(item.pause);
-                else if ('gate' in item) await abortable(item.gate, abortSignal);
-                else {
-                  controller.enqueue(item);
-                  return;
-                }
-              }
-              controller.close();
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-      };
-    },
-  });
-}
-
-/** 模拟 HTTP 错误。retry-after-ms 为 0，SDK 重试时不等待 */
-function httpError(statusCode: number): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    responseHeaders: { 'retry-after-ms': '0' },
-    responseBody: `{"error":"status ${statusCode}"}`,
-  });
-}
-
-function abortable(gate: Promise<void>, signal?: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    void gate.then(resolve);
-    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
-  });
-}
-
-function gate(): { promise: Promise<void>; open: () => void } {
-  let open!: () => void;
-  const promise = new Promise<void>((resolve) => (open = resolve));
-  return { promise, open };
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean, timeoutMs = 3000, what = '条件'): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`等待${what}超时`);
-    await sleep(5);
-  }
-}
+const finish = (reason: 'stop' | 'tool-calls') => finishWith(reason, usage);
 
 // ─── 工具 ───────────────────────────────────────────────────────────────
 
@@ -201,7 +105,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** 服务的网页部分加会话管理，会话管理的回复由「此刻」旁听（与 main.ts 的接法相同） */
+/** 服务的网页部分加会话管理（testService 给了模型），会话管理的回复由「此刻」旁听；重试两次 */
 async function setup({
   model,
   storage = createMemoryStorage(),
@@ -212,17 +116,15 @@ async function setup({
   storage?: Storage;
   fileStore?: FileStore;
 } & NonNullable<Parameters<typeof testService>[0]>) {
-  const service = await testService({ storage, fileStore, ...options });
-  const { logger } = recordingLogger();
-  const sessions = createSessions({
-    settings: fixedSettings({ model, maxRetries: 2 }),
-    prompts: testPrompts('你是测试助手'),
+  const service = await testService({
+    model,
     tools,
-    storage: service.observed,
+    maxRetries: 2,
+    storage,
     fileStore,
-    logger,
+    ...options,
   });
-  sessions.onReply(service.live.listener);
+  const sessions = service.sessions!;
   cleanups.push(() => sessions.close(0, 200));
   return { ...service, sessions };
 }
@@ -238,72 +140,28 @@ async function conversationWith(
   return { id, conversation };
 }
 
-/** 读完一次回复 */
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type Received = { event: string; data: unknown };
-
-/** 连上 SSE 的面板：在后台一直读，收到的事件按顺序记下 */
+/** 连上 SSE 的面板（openPanel）：另给 hello、live 事件、状态，和等 live 事件的两个办法 */
 async function panel(request: (path: string) => Response | Promise<Response>) {
-  const response = await request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel().catch(() => {}));
-  const decoder = new TextDecoder();
-  const received: Received[] = [];
-  let buffer = '';
-  let ended = false;
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
-          const data = lines
-            .filter((line) => line.startsWith('data: '))
-            .map((line) => line.slice(6))
-            .join('\n');
-          if (event) received.push({ event, data: JSON.parse(data) });
-        }
-      }
-    } catch {
-      // 测试结束时取消
-    } finally {
-      ended = true;
-    }
-  })();
-  const live = () =>
-    received.filter((item) => item.event === 'live').map((item) => item.data as LiveEvent);
-  await waitUntil(() => received.length > 0, 3000, 'hello');
+  const opened = await openPanel(request, (cleanup) => cleanups.push(cleanup));
+  const { received } = opened;
+  const live = () => opened.of<LiveEvent>('live');
   return {
     received,
     hello: received[0]!.data as Hello,
     live,
     get ended() {
-      return ended;
+      return opened.ended;
     },
     /** 等到收到满足条件的 live 事件，返回它 */
     async next(check: (event: LiveEvent) => boolean, timeoutMs = 3000): Promise<LiveEvent> {
-      await waitUntil(() => live().some(check), timeoutMs, 'live 事件');
+      await waitUntil(() => live().some(check), timeoutMs);
       return live().find(check)!;
     },
     /** 等到收到 seq 为 seq 的 live 事件（已收到全部事件） */
     async upTo(seq: number): Promise<void> {
-      await waitUntil(
-        () => (live().at(-1)?.seq ?? (received[0]!.data as Hello).live.seq) >= seq,
-        3000,
-        `第 ${seq} 个 live 事件`,
-      );
+      await waitUntil(() => (live().at(-1)?.seq ?? (received[0]!.data as Hello).live.seq) >= seq);
     },
-    statuses: () =>
-      received.filter((item) => item.event === 'status').map((item) => item.data as ServiceStatus),
+    statuses: () => opened.of<ServiceStatus>('status'),
   };
 }
 
@@ -457,8 +315,8 @@ describe('「此刻」：回复的实时事件', () => {
       [
         ...reasoning('r', thought),
         ...text('t1', before),
-        ...call('look', { url: 'https://example.com/a.png' }, 'c1'),
-        ...call('broken', {}, 'c2'),
+        ...toolCall('look', { url: 'https://example.com/a.png' }, 'c1'),
+        ...toolCall('broken', {}, 'c2'),
         finish('tool-calls'),
       ],
       [...text('t2', after), finish('stop')],
@@ -701,7 +559,7 @@ describe('「此刻」：回复的实时事件', () => {
     const model = scripted([
       ...reasoning('r', ['想']),
       ...text('t', ['先说一句']),
-      ...call('stuck', {}, 'c1'),
+      ...toolCall('stuck', {}, 'c1'),
       finish('tool-calls'),
     ]);
     const service = await setup({ model });
@@ -756,7 +614,7 @@ describe('「此刻」：回复的实时事件', () => {
       [
         ...reasoning('r', thought, 4),
         ...text('t1', first, 4),
-        ...call('look', { url: 'https://example.com/b.png' }, 'c1'),
+        ...toolCall('look', { url: 'https://example.com/b.png' }, 'c1'),
         finish('tool-calls'),
       ],
       [
@@ -781,11 +639,7 @@ describe('「此刻」：回复的实时事件', () => {
     })();
     await joining;
     // 停在第二步中间：现场就是迄今推出的全部事件的结果，面板重建出的与它相同
-    await waitUntil(
-      () => service.live.snapshot().replies[0]?.parts.length === 4,
-      5000,
-      '停在第二步',
-    );
+    await waitUntil(() => service.live.snapshot().replies[0]?.parts.length === 4, 5000);
     const paused = service.live.snapshot();
     for (const watcher of [early, ...panels]) {
       await watcher.upTo(paused.seq);

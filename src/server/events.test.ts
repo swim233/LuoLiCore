@@ -2,15 +2,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Logger } from '../core/index.js';
 import { createApp } from './app.js';
 import { createEvents } from './events.js';
 import type { ServiceStatus } from './types.js';
-import { emptyLive, emptyViews, testAuth } from './test-kit.js';
-
-const port = 7310;
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
+import {
+  emptyLive,
+  emptyViews,
+  recordingLogger,
+  testAuth,
+  testHost,
+  testPort,
+  waitUntil,
+} from './test-kit.js';
 
 const dirs: string[] = [];
 const readers: Array<ReadableStreamDefaultReader<Uint8Array>> = [];
@@ -23,11 +26,7 @@ async function setup({
   heartbeat = 60_000,
   backlogLimit,
 }: { heartbeat?: number; backlogLimit?: number } = {}) {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   let status: ServiceStatus = statusAt(1, true);
   const events = createEvents({
     hello: () => ({ ...status, live: emptyLive }),
@@ -39,7 +38,7 @@ async function setup({
   dirs.push(dist);
   const { auth, headers } = await testAuth(logger);
   const app = createApp({
-    port,
+    port: testPort,
     auth,
     dist,
     events,
@@ -51,7 +50,7 @@ async function setup({
   /** 连上 SSE，返回响应与一个按需读文字的读取器 */
   async function connect() {
     const response = await app.request('/api/events', {
-      headers: { host: `127.0.0.1:${port}`, ...headers },
+      headers: { host: testHost, ...headers },
     });
     const reader = response.body!.getReader();
     readers.push(reader);
@@ -88,7 +87,7 @@ async function setup({
     head: () =>
       app.request('/api/events', {
         method: 'HEAD',
-        headers: { host: `127.0.0.1:${port}`, ...headers },
+        headers: { host: testHost, ...headers },
       }),
     setStatus: (next: ServiceStatus) => (status = next),
   };
@@ -119,14 +118,6 @@ function parse(text: string): Array<{ event?: string; data: unknown }> {
       return { event, data: JSON.parse(data) };
     });
 }
-
-const waitUntil = async (check: () => boolean, timeoutMs = 2000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-};
 
 describe('SSE：GET /api/events', () => {
   it('连上先收到 hello，带服务的状态与现场；响应头是 SSE、不缓存、不让反向代理攒着', async () => {
@@ -178,7 +169,7 @@ describe('SSE：GET /api/events', () => {
     await readUntil((t) => t.includes('\n\n'));
     expect(events.size).toBe(1);
     await reader.cancel();
-    await waitUntil(() => events.size === 0);
+    await waitUntil(() => events.size === 0, 2000);
 
     expect(entries.filter((entry) => entry.msg.startsWith('web.events.'))).toEqual([
       { level: 'info', msg: 'web.events.open', fields: { clients: 1 } },
@@ -227,7 +218,7 @@ describe('SSE：GET /api/events', () => {
     await reading.readUntil((t) => t.includes('\n\n'));
     // 连上之后一直不读
     const stalled = await connect();
-    await waitUntil(() => events.size === 2);
+    await waitUntil(() => events.size === 2, 2000);
 
     // 读的那个一直在读；事件一个个推（同一时刻推出的一批，在写出去之前都算攒着）
     const received = reading.readUntil((t) => parse(t).length === 31);
@@ -240,7 +231,7 @@ describe('SSE：GET /api/events', () => {
     expect(parse(text).slice(1)).toEqual(
       Array.from({ length: 30 }, (_, i) => ({ event: 'status', data: statusAt(i) })),
     );
-    await waitUntil(() => events.size === 1);
+    await waitUntil(() => events.size === 1, 2000);
     expect(entries.filter((entry) => entry.msg === 'web.events.overflow')).toEqual([
       { level: 'warn', msg: 'web.events.overflow', fields: { backlog: 5, clients: 2 } },
     ]);

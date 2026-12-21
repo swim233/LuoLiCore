@@ -6,6 +6,7 @@ import { defaultPersonaPath } from '../core/index.js';
 import type { ConversationSettings } from '../core/index.js';
 import { loadServerConfig, parseServerConfig } from './config.js';
 import { conversationSource, modelOptionsOf } from './settings/runtime.js';
+import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { SettingsFileRead } from './settings/file.js';
 
 const token = '123456:ABC-def_ghi';
@@ -101,9 +102,8 @@ describe('洛璃服务的配置', () => {
       promptPath: undefined,
       promptsDir: 'data/prompts',
       requestsDbPath: 'data/requests.db',
-      name: '洛璃',
       telegram: undefined,
-      web: { port: 7310, dbPath: 'data/web.db', author: 'alice', cliTokenPath: 'data/cli-token' },
+      web: { port: 7310, dbPath: 'data/web.db', cliTokenPath: 'data/cli-token' },
       feedsDbPath: 'data/feeds.db',
       searchDbPath: 'data/search.db',
     });
@@ -138,20 +138,20 @@ describe('洛璃服务的配置', () => {
   it('LUOLI_WEB_NAME：网页会话里发言人的名字，去掉首尾空白；没设或只有空白时取系统用户名', () => {
     const authorOf = (value: string | undefined) => {
       const result = parse({ LUOLI_WEB_NAME: value });
-      return result.ok ? result.config.web?.author : undefined;
+      return result.ok ? result.settings.values().LUOLI_WEB_NAME : undefined;
     };
     expect(authorOf(undefined)).toBe('alice');
     expect(authorOf(' 小明 ')).toBe('小明');
     expect(authorOf('  ')).toBe('alice');
     // 默认取真的系统用户名
     const real = parseServerConfig(base);
-    expect(real.ok && real.config.web?.author).toBeTruthy();
+    expect(real.ok && real.settings.values().LUOLI_WEB_NAME).toBeTruthy();
   });
 
   it('LUOLI_NAME：助手的显示名，去掉首尾空白；空的、只有空白的按没设，用「洛璃」', () => {
     const nameOf = (value: string | undefined) => {
       const result = parse({ LUOLI_NAME: value });
-      return result.ok ? result.config.name : undefined;
+      return result.ok ? result.settings.values().LUOLI_NAME : undefined;
     };
     expect(nameOf(undefined)).toBe('洛璃');
     expect(nameOf('Nori')).toBe('Nori');
@@ -197,7 +197,6 @@ describe('洛璃服务的配置', () => {
     expect(port.ok && port.config.web).toEqual({
       port: 8080,
       dbPath: 'data/web.db',
-      author: 'alice',
       cliTokenPath: 'data/cli-token',
     });
   });
@@ -780,14 +779,22 @@ describe('设置文件叠在环境变量上面', () => {
         '- 不认识的项 QWEATHER_KEY_ID',
       ].join('\n'),
     );
-    // 插件声明的环境变量由调用方当作启动项给进来
+    // 插件里能由文件给出的凭据：指着文件的那个环境变量（fileEnv）也是启动项
+    const privateKey: PluginSettingDefinition = {
+      name: 'QWEATHER_PRIVATE_KEY',
+      group: 'tools',
+      kind: 'secret',
+      title: '私钥',
+      owner: { plugin: 'qweather', role: 'credential' },
+      fileEnv: 'QWEATHER_PRIVATE_KEY_FILE',
+    };
     const withPlugins = parseServerConfig(base, {
       systemUser: () => 'alice',
-      file: { ok: true, content: { QWEATHER_KEY_ID: 'x' } },
-      startupNames: ['QWEATHER_KEY_ID'],
+      file: { ok: true, content: { QWEATHER_PRIVATE_KEY_FILE: 'x' } },
+      pluginSettings: [privateKey],
     });
     expect(!withPlugins.ok && withPlugins.error).toBe(
-      `${settingsHeader}\n- QWEATHER_KEY_ID 是启动项，不可写在设置文件中`,
+      `${settingsHeader}\n- QWEATHER_PRIVATE_KEY_FILE 是启动项，不可写在设置文件中`,
     );
   });
 
@@ -891,16 +898,16 @@ describe('启动时读设置文件', () => {
     const env = { ...base, LUOLI_DB: join(dir, 'luoli.db') };
 
     const near = loadServerConfig(env);
-    expect(near.ok && near.config.name).toBe('设置文件里的名字');
+    expect(near.ok && near.settings.values().LUOLI_NAME).toBe('设置文件里的名字');
     expect(near.ok && near.settings.path).toBe(join(dir, 'settings.json'));
 
     const elsewhere = join(dir, 'other.json');
     writeFileSync(elsewhere, JSON.stringify({ LUOLI_NAME: '另一个' }));
     const moved = loadServerConfig({ ...env, LUOLI_SETTINGS_FILE: elsewhere });
-    expect(moved.ok && moved.config.name).toBe('另一个');
+    expect(moved.ok && moved.settings.values().LUOLI_NAME).toBe('另一个');
 
     const missing = loadServerConfig({ ...env, LUOLI_SETTINGS_FILE: join(dir, 'none.json') });
-    expect(missing.ok && missing.config.name).toBe('洛璃');
+    expect(missing.ok && missing.settings.values().LUOLI_NAME).toBe('洛璃');
   });
 
   it('启动项：路径都是绝对路径，Bot token 只给有没有设置', () => {

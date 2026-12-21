@@ -28,7 +28,7 @@ import { createSettings, issueLine, resolveSettings, type Settings } from './set
 import type { StartupItem } from './types.js';
 
 /** 网页服务的默认端口 */
-export const defaultWebPort = 7310;
+const defaultWebPort = 7310;
 
 /** Telegram Bot API 的默认地址 */
 const defaultTelegramApiUrl = 'https://api.telegram.org';
@@ -58,11 +58,6 @@ export type ServerConfig = {
    */
   requestsDbPath: string;
   /**
-   * 助手在网页面板上显示的名字：LUOLI_NAME，默认「洛璃」，启动时的值（运行中以 settings 为准）。
-   * 只影响面板的显示（名字、消息里提到她时的高亮），不改人设，也不改发给模型的内容
-   */
-  name: string;
-  /**
    * Telegram 前端；没设 LUOLI_TELEGRAM_TOKEN 时为 undefined，不启动 Telegram。token、apiUrl 是启动项；
    * settings 取当前设置里的九样，watch 在设置改了时通知
    */
@@ -72,14 +67,12 @@ export type ServerConfig = {
    * port：LUOLI_WEB_PORT，默认 7310。只监听 127.0.0.1。
    * dbPath：网页面板自己的状态（已读位置、网页会话的标题）存在这个 SQLite 文件里，LUOLI_WEB_DB，
    * 默认为数据库所在目录下的 web.db。
-   * author：网页会话里发言人的名字，LUOLI_WEB_NAME，默认系统用户名，启动时的值（运行中以 settings 为准）。
    * publicUrl：公网地址（ADR-0034），LUOLI_PUBLIC_URL；没设时没有，只认本机来的请求。
    * cliTokenPath：CLI 的令牌文件，数据库所在目录下的 cli-token（ADR-0034），每次启动时写一个新的
    */
   web?: {
     port: number;
     dbPath: string;
-    author: string;
     publicUrl?: PublicUrl;
     cliTokenPath: string;
   };
@@ -130,19 +123,27 @@ export async function migrateSettingsFile(settings: Settings): Promise<string> {
   }
 }
 
+/** 解析配置的选项（各项的意思见 parseServerConfig） */
+type ParseOptions = {
+  systemUser?: () => string;
+  file?: SettingsFileRead;
+  startupNames?: readonly string[];
+  pluginSettings?: readonly PluginSettingDefinition[];
+  plugins?: readonly string[];
+  /** 加载失败的插件名（启动时没找到的插件的块，是这些插件的说加载失败，不说未安装） */
+  loadFailed?: readonly string[];
+  builtinDir?: string;
+  /** 修改作废、改回设置文件时写失败（记日志用，见 Settings 的 addApplier） */
+  rollbackFailed?: (error: unknown) => void;
+};
+
 /**
  * 启动时：清掉写设置文件时崩溃留下的临时文件，读设置文件（路径见 settingsFilePath；不存在时当作空的），
  * 再解析配置（见 parseServerConfig）
  */
 export function loadServerConfig(
   env: Env,
-  options: {
-    startupNames?: readonly string[];
-    pluginSettings?: readonly PluginSettingDefinition[];
-    plugins?: readonly string[];
-    loadFailed?: readonly string[];
-    rollbackFailed?: (error: unknown) => void;
-  } = {},
+  options: Omit<ParseOptions, 'systemUser' | 'file' | 'builtinDir'> = {},
 ): ParsedServerConfig {
   const path = settingsFilePath(env);
   removeStaleTemps(path);
@@ -155,9 +156,9 @@ export function loadServerConfig(
  * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。pluginSettings：插件的项（ADR-0023，
  * 由插件的配置结构推出来，ADR-0030），接在原有的 42 项后面一起合并、校验，它们的 fileEnv 算启动项。plugins：
  * 找到的插件名（照插件名的次序；设置文件里这些插件的块参与合并、校验，别的块原样留着；不给时照 pluginSettings
- * 里插件出现的先后）。startupNames：
- * 另外算启动项的名字（写进设置文件时报「是启动项」）。builtinDir：仓库的 prompts/（内置提示词），
- * 默认照核心的；测试里换成临时目录。
+ * 里插件出现的先后）。startupNames：另外算启动项的名字（写进设置文件、运行中修改时报「是启动项」）；插件凭据的
+ * fileEnv 由 pluginSettings 推出，不经这里，核心服务启动时不传它，只有测试用。builtinDir：仓库的 prompts/
+ * （内置提示词），默认照核心的；测试里换成临时目录。
  * LUOLI_PROMPT 指向的就是内置目录里的 system.md（链接也认）时当作没设：人设和内置提示词一样对待，
  * 不写回仓库里的文件
  */
@@ -172,18 +173,7 @@ export function parseServerConfig(
     loadFailed = [],
     builtinDir = builtinPromptsDir,
     rollbackFailed,
-  }: {
-    systemUser?: () => string;
-    file?: SettingsFileRead;
-    startupNames?: readonly string[];
-    pluginSettings?: readonly PluginSettingDefinition[];
-    plugins?: readonly string[];
-    /** 加载失败的插件名（启动时没找到的插件的块，是这些插件的说加载失败，不说未安装） */
-    loadFailed?: readonly string[];
-    builtinDir?: string;
-    /** 修改作废、改回设置文件时写失败（记日志用，见 Settings 的 addApplier） */
-    rollbackFailed?: (error: unknown) => void;
-  } = {},
+  }: ParseOptions = {},
 ): ParsedServerConfig {
   const settingsPath = settingsFilePath(env);
   const catalog = createCatalog(pluginSettings);
@@ -268,7 +258,6 @@ export function parseServerConfig(
     kept: split?.kept ?? noKept,
     ...(rollbackFailed ? { rollbackFailed } : {}),
   });
-  const values = settings.values();
   const telegram: TelegramConfig | undefined = token
     ? {
         token,
@@ -288,13 +277,11 @@ export function parseServerConfig(
     promptPath: personaPathOf(env.LUOLI_PROMPT, defaultPersona),
     promptsDir,
     requestsDbPath,
-    name: values.LUOLI_NAME,
     telegram,
     web: web.port
       ? {
           port: web.port,
           dbPath: webDbPath,
-          author: values.LUOLI_WEB_NAME,
           ...(publicUrl ? { publicUrl } : {}),
           cliTokenPath: cliTokenPathOf(env),
         }

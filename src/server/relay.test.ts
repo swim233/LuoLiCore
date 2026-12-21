@@ -4,13 +4,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMemoryFileStore, editMessage } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createSessions } from './sessions.js';
-import { testService } from './test-kit.js';
+import { openPanel, sleep, testService, waitUntil, type StreamPart } from './test-kit.js';
 import { wallHour } from './today.js';
 import type { ConversationRow, MessageEvent, ServerEvents, TodaySummary } from './types.js';
 import { fixedSettings } from '../core/test-kit.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 function replying(text: string): MockLanguageModelV4 {
   return new MockLanguageModelV4({
@@ -54,41 +51,19 @@ async function setup() {
   });
   cleanups.push(() => sessions.close(0));
 
-  // 面板连着 SSE：把收到的事件按顺序记下来（hello 除外）
-  const response = await service.request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel());
-  const received: Received[] = [];
-  let buffer = '';
-  const decoder = new TextDecoder();
-  void (async () => {
-    for (let r = await reader.read(); !r.done; r = await reader.read()) {
-      buffer += decoder.decode(r.value, { stream: true });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop()!;
-      for (const block of blocks) {
-        const lines = block.split('\n');
-        const event = lines.find((l) => l.startsWith('event: '))?.slice(7);
-        const data = lines.find((l) => l.startsWith('data: '))?.slice(6);
-        if (event && data && event !== 'hello')
-          received.push({ event, data: JSON.parse(data) } as Received);
-      }
-    }
-  })().catch(() => {});
-  while (service.events.size === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  // 面板连着 SSE，收到的事件按顺序记下来；hello 不算
+  const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
+  let taken = 1;
 
-  /** 等到收到 count 个事件，返回并清空 */
+  /** 等到又收到 count 个事件，返回这之间收到的全部 */
   async function take(count: number): Promise<Received[]> {
-    const deadline = Date.now() + 3000;
     await service.relay.settled();
-    while (received.length < count) {
-      if (Date.now() > deadline)
-        throw new Error(`只收到 ${JSON.stringify(received.map((r) => r.event))}`);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+    await waitUntil(() => panel.received.length - taken >= count);
     // 多出来的事件也一并返回，好让断言看到
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    return received.splice(0);
+    await sleep(20);
+    const events = panel.received.slice(taken) as Received[];
+    taken += events.length;
+    return events;
   }
   return { ...service, sessions, take };
 }

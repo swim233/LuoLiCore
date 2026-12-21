@@ -116,6 +116,17 @@ import { createViews } from './views.js';
 import type { PublicUrl } from './public-url.js';
 import { lastSeqs, openWebState } from './web-state.js';
 import { fixedSettings } from '../core/test-kit.js';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { APICallError, simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { vi } from 'vitest';
+import { createRequester } from '../net/index.js';
+import { onClose, onlyLoopback } from '../net/test-server.js';
+import { parseServerConfig } from './config.js';
+import { openFeedsDb } from './feeds-db.js';
+import { recording } from './services/test-services.js';
+import { readSettingsFile } from './settings/file.js';
 
 // 测试用：把服务的网页部分（存储包一层、已读、数据、事件、接口）装起来，不起端口
 
@@ -1097,4 +1108,385 @@ export function gifBytes(frames: number, width = 4, height = 3): Uint8Array {
   }
   bytes.push(0x3b);
   return Uint8Array.from(bytes);
+}
+
+// ─── 各测试文件共用的小工具：等待、开关、读流 ──────────────────────────────
+
+/** 等 ms 毫秒 */
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 等 check 成立（可以是 async 的）：每 5 毫秒看一次，最多等 timeoutMs 毫秒（默认 3 秒），到时还不成立就抛错；
+ * check 抛错时马上停。就是 vi.waitUntil，换了默认的时限和间隔（它的默认是 1 秒、50 毫秒）
+ */
+export async function waitUntil(
+  check: () => boolean | Promise<boolean>,
+  timeoutMs = 3000,
+): Promise<void> {
+  await vi.waitUntil(check, { timeout: timeoutMs, interval: 5 });
+}
+
+/** 一个开关：open() 之前 promise 一直不落定 */
+export function gate(): { promise: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+}
+
+/** 读完一个流（如一次回复），段按顺序 */
+export async function readAll<T>(stream: ReadableStream<T>): Promise<T[]> {
+  const chunks: T[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
+// ─── 假模型：照脚本一段段输出 ──────────────────────────────────────────────
+
+type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
+/** 模型流里的一段 */
+export type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
+/** 脚本里的一段：流里的一段；pause 停这么久（毫秒）再接着；gate 等它放行（请求被中止时随之失败） */
+export type ScriptItem = StreamPart | { pause: number } | { gate: Promise<void> };
+
+/** 每次请求的用量：输入 10、输出 2 个 token，没有缓存、没有思考 */
+export const scriptUsage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 2, text: 2, reasoning: undefined },
+};
+
+/** 一次请求的最后一段：结束的原因和用量 */
+export function finish(
+  reason: 'stop' | 'tool-calls' = 'stop',
+  usage: Extract<StreamPart, { type: 'finish' }>['usage'] = scriptUsage,
+): StreamPart {
+  return { type: 'finish', finishReason: { unified: reason, raw: undefined }, usage };
+}
+
+/** 一段文字：deltas 依次流出；pause 给了时每一小段之前先停这么久（毫秒） */
+export function text(id: string, deltas: readonly string[], pause = 0): ScriptItem[] {
+  return [
+    { type: 'text-start', id },
+    ...deltas.flatMap((delta): ScriptItem[] => [
+      ...(pause ? [{ pause }] : []),
+      { type: 'text-delta', id, delta },
+    ]),
+    { type: 'text-end', id },
+  ];
+}
+
+/** 一段思考，写法同 text */
+export function reasoning(id: string, deltas: readonly string[], pause = 0): ScriptItem[] {
+  return [
+    { type: 'reasoning-start', id },
+    ...deltas.flatMap((delta): ScriptItem[] => [
+      ...(pause ? [{ pause }] : []),
+      { type: 'reasoning-delta', id, delta },
+    ]),
+    { type: 'reasoning-end', id },
+  ];
+}
+
+/** 一次工具调用：与 openai-compatible 一样先流式给出参数，再给完整的调用 */
+export function toolCall(toolName: string, input: unknown, id: string): ScriptItem[] {
+  const json = JSON.stringify(input);
+  return [
+    { type: 'tool-input-start', id, toolName },
+    { type: 'tool-input-delta', id, delta: json },
+    { type: 'tool-input-end', id },
+    { type: 'tool-call', toolCallId: id, toolName, input: json },
+  ];
+}
+
+/** 一次请求的完整回答：一段文字（id 是 t）加结尾 */
+export function answer(...deltas: string[]): ScriptItem[] {
+  return [...text('t', deltas), finish()];
+}
+
+/**
+ * 照脚本依次回应每次请求（回复、摘要等都算）：段的数组按顺序输出，读一段才给一段；Error 时这次请求失败。
+ * 脚本用完了还有请求时抛错
+ */
+export function scripted(...steps: Array<ScriptItem[] | Error>): MockLanguageModelV4 {
+  let index = 0;
+  return new MockLanguageModelV4({
+    doStream: async ({ abortSignal }) => {
+      const step = steps[index++];
+      if (step === undefined) throw new Error('mock 模型没有更多脚本');
+      if (step instanceof Error) throw step;
+      const items = [...step];
+      return {
+        stream: new ReadableStream<StreamPart>(
+          {
+            async pull(controller) {
+              for (let item = items.shift(); item !== undefined; item = items.shift()) {
+                if ('pause' in item) await sleep(item.pause);
+                else if ('gate' in item) await opened(item.gate, abortSignal);
+                else {
+                  controller.enqueue(item);
+                  return;
+                }
+              }
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      };
+    },
+  });
+}
+
+/** 等 gate 放行；请求被中止时随之失败 */
+function opened(gate: Promise<void>, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    void gate.then(resolve);
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
+/** 模拟 HTTP 错误；retry-after-ms 为 0，SDK 重试时不等。说明默认是「HTTP 状态码」 */
+export function httpError(statusCode: number, message = `HTTP ${statusCode}`): APICallError {
+  return new APICallError({
+    message,
+    url: 'http://mock.test/v1/chat/completions',
+    requestBodyValues: {},
+    statusCode,
+    responseHeaders: { 'retry-after-ms': '0' },
+    responseBody: '{}',
+  });
+}
+
+/**
+ * 照用户消息调工具的假模型：最后一条用户消息里写着「调用 工具名 {参数}」时调那个工具（control.gate 给了时先等它
+ * 放行），工具的结果回来以后、或者没写时回答「好」
+ */
+export function instructedModel(): {
+  model: MockLanguageModelV4;
+  control: { gate?: Promise<void> };
+} {
+  const control: { gate?: Promise<void> } = {};
+  let calls = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async ({ prompt }) => {
+      const last = prompt.at(-1);
+      const said =
+        last?.role === 'user'
+          ? last.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+          : '';
+      const match = /调用 (\w+) (\{.*\})/.exec(said);
+      if (match) await control.gate;
+      const chunks: StreamPart[] = match
+        ? [
+            {
+              type: 'tool-call',
+              toolCallId: `call-${++calls}`,
+              toolName: match[1]!,
+              input: match[2]!,
+            },
+            finish('tool-calls'),
+          ]
+        : [
+            { type: 'text-start', id: 't' },
+            { type: 'text-delta', id: 't', delta: '好' },
+            { type: 'text-end', id: 't' },
+            finish(),
+          ];
+      return { stream: simulateReadableStream({ chunks }) };
+    },
+  });
+  return { model, control };
+}
+
+// ─── 读 SSE ────────────────────────────────────────────────────────────────
+
+/**
+ * 后台一直读一个 SSE 的流：按两个换行切成一块块（一个事件的原文），依次交给 onBlock；onText 收到读到的每一段原文
+ * （含心跳的注释行）。读出错（测试结束时取消）就停。返回的函数说流结束了没有
+ */
+export function readSse(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  onBlock: (block: string) => void,
+  onText?: (text: string) => void,
+): () => boolean {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let ended = false;
+  void (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const piece = decoder.decode(value, { stream: true });
+        onText?.(piece);
+        buffer += piece;
+        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
+          const block = buffer.slice(0, at);
+          buffer = buffer.slice(at + 2);
+          onBlock(block);
+        }
+      }
+    } catch {
+      // 取消（测试结束时）
+    } finally {
+      ended = true;
+    }
+  })();
+  return () => ended;
+}
+
+/** 对话接口、指令的流里一块的 JSON（data: 那一行）；心跳、收尾的 [DONE] 没有 */
+export function dataOf<T>(block: string): T | undefined {
+  const data = block.startsWith('data: ') ? block.slice(6) : '';
+  return data && data !== '[DONE]' ? (JSON.parse(data) as T) : undefined;
+}
+
+/** 面板收到的一个事件 */
+export type PanelEvent = { event: string; data: unknown };
+
+/**
+ * 连上 SSE（GET /api/events）的面板：后台一直读，收到的事件按顺序记进 received，收到第一个（hello）才返回。
+ * onCleanup 登记测试结束时要做的（取消读取）。of(事件名) 是那种事件的 data，照收到的先后
+ */
+export async function openPanel(
+  request: (path: string) => Response | Promise<Response>,
+  onCleanup: (cleanup: () => Promise<void>) => void,
+) {
+  const response = await request('/api/events');
+  const reader = response.body!.getReader();
+  onCleanup(() => reader.cancel().catch(() => {}));
+  const received: PanelEvent[] = [];
+  const ended = readSse(reader, (block) => {
+    const lines = block.split('\n');
+    const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
+    const data = lines
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => line.slice(6))
+      .join('\n');
+    if (event) received.push({ event, data: JSON.parse(data) });
+  });
+  await waitUntil(() => received.length > 0);
+  return {
+    received,
+    of: <T = unknown>(event: string): T[] =>
+      received.filter((item) => item.event === event).map((item) => item.data as T),
+    get ended() {
+      return ended();
+    },
+  };
+}
+
+// ─── 设置、插件的装配 ──────────────────────────────────────────────────────
+
+/** 合并设置要的两项必填（模型的地址、名字） */
+export const requiredEnv = {
+  LUOLI_BASE_URL: 'https://api.example.com/v1',
+  LUOLI_MODEL: 'some-model',
+};
+
+/**
+ * 照启动时的做法解析配置：设置文件是 dir 下的 settings.json（file 给了时先写进去），环境变量是 requiredEnv 加
+ * 设置文件的路径再加 env，系统用户名是 systemUser。配置有误时抛错。返回解析的结果，另加设置文件的路径、整份环境变量
+ */
+export function testConfig({
+  dir,
+  env = {},
+  file,
+  pluginSettings = [],
+  systemUser = 'alice',
+}: {
+  dir: string;
+  env?: Env;
+  file?: Record<string, unknown>;
+  pluginSettings?: readonly PluginSettingDefinition[];
+  systemUser?: string;
+}) {
+  const path = join(dir, 'settings.json');
+  if (file) writeFileSync(path, JSON.stringify(file));
+  const fullEnv: Env = { ...requiredEnv, LUOLI_SETTINGS_FILE: path, ...env };
+  const parsed = parseServerConfig(fullEnv, {
+    systemUser: () => systemUser,
+    pluginSettings,
+    file: readSettingsFile(path),
+  });
+  if (!parsed.ok) throw new Error(parsed.error);
+  return { ...parsed, path, env: fullEnv };
+}
+
+/**
+ * 插件的服务要的两样：内存里的 feeds.db、只放行本机的请求器。测试结束时由 test-server 的 closeAll 关掉
+ * （用它的测试文件要 afterEach(closeAll)）
+ */
+export function testPluginDeps(): { feeds: FeedsDb; requester: Requester } {
+  const feeds = openFeedsDb(':memory:');
+  const requester = createRequester({ isBlocked: onlyLoopback });
+  onClose(async () => {
+    await requester.close();
+    feeds.close();
+  });
+  return { feeds, requester };
+}
+
+/**
+ * 照工具箱的拼法装配插件和工具（不经插件的宿主）：先查插件的声明，再定下全部可能出现的工具（工具目录），再合并设置
+ * （requiredEnv 加 env、设置文件的内容 file；插件的项和每个工具的开关都在里面），然后建服务层（testPluginDeps），由
+ * 工具箱照合并以后的设置装上服务和工具。装配时不取任务、记忆等服务，工具执行时才取（取了就抛错）。
+ * 哪一步有误时只返回错误信息、提示行与日志；不然返回此刻的工具、服务、工具箱、工具目录、设置、提示行与日志
+ */
+export function assembleTools(
+  pluginList: readonly PluginDeclaration[],
+  env: Env = {},
+  { file, monitorDoc }: { file?: Record<string, unknown>; monitorDoc?: MonitorDoc } = {},
+) {
+  const { logger, entries, lines, report } = recording();
+  const checked = checkPlugins(pluginList);
+  if (!checked.ok) return { error: checked.error, entries, lines };
+  const { feeds, requester } = testPluginDeps();
+  const secrets = createCredentialSecrets();
+  const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
+  const notNow = (what: string) => () => {
+    throw new Error(`装配时不该取${what}`);
+  };
+  const builtCatalog = createToolCatalog({
+    plugins: pluginList,
+    layer: () => layer,
+    tasks: notNow('任务服务'),
+    memories: notNow('记忆的服务'),
+    sendFiles: notNow('发送文件要的东西'),
+    images: notNow('查看原图要的东西'),
+    history: notNow('检索历史消息要的东西'),
+    ...(monitorDoc ? { monitorDoc } : {}),
+  });
+  if (!builtCatalog.ok) return { error: builtCatalog.error, entries, lines };
+  const { catalog } = builtCatalog;
+  const fullEnv = { ...requiredEnv, ...env };
+  const parsed = parseServerConfig(fullEnv, {
+    systemUser: () => 'alice',
+    pluginSettings: [...checked.settings, ...toolSwitchDefinitions(catalog.switches)],
+    ...(file ? { file: { ok: true, content: file } } : {}),
+  });
+  if (!parsed.ok) return { error: parsed.error, entries, lines };
+  const built = createToolBox({
+    plugins: pluginList,
+    catalog,
+    settings: parsed.settings,
+    env: fullEnv,
+    layer,
+    secrets,
+    logger,
+    report,
+  });
+  if (!built.ok) return { error: built.error, entries, lines };
+  const tools = built.toolbox.installed();
+  return {
+    names: tools.map((t) => t.definition.name),
+    tools,
+    services: layer.services.map((service) => service.name),
+    skipped: built.toolbox.skippedTools(),
+    layer: layer.services.length > 0 ? layer : undefined,
+    toolbox: built.toolbox,
+    catalog,
+    settings: parsed.settings,
+    entries,
+    lines,
+  };
 }

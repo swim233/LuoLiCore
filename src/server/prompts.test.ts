@@ -16,14 +16,11 @@ import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseServerConfig } from './config.js';
-import { testService } from './test-kit.js';
+import { openPanel, sleep, testService, waitUntil, type StreamPart } from './test-kit.js';
 import type { PromptItem, PromptSaveError, PromptsResponse } from './types.js';
 
 // 提示词的接口（ADR-0016）：读、存、恢复；内置的存进覆盖目录，设了 LUOLI_PROMPT 的人设写回那个文件；
 // 存了以后下一次回复就用新的。提示词都是测试自己写的假内容，不拿仓库里的文字做断言
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 /** 假的内置提示词：变量都照清单写对 */
 const builtin: Record<string, string> = {
@@ -87,16 +84,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const isRoot = process.getuid?.() === 0;
-
-async function waitUntil(check: () => boolean, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
 
 /** 每次回答「好」，记下收到的 system */
 function recordingModel() {
@@ -157,7 +145,7 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
   }
   const { model, systems } = recordingModel();
   const service = await testService({ model, prompts: { dir, overrideDir, personaPath } });
-  const events = await panel(service.request);
+  const events = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
 
   const json = (method: string, path: string, body: unknown) =>
     service.request(path, {
@@ -202,39 +190,6 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
     send,
     logs,
   };
-}
-
-/** 连上 SSE，在后台一直读，收到的事件按顺序记下 */
-async function panel(request: (path: string) => Response | Promise<Response>) {
-  const response = await request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel().catch(() => {}));
-  const decoder = new TextDecoder();
-  const received: Array<{ event: string; data: unknown }> = [];
-  let buffer = '';
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
-          const data = lines
-            .filter((line) => line.startsWith('data: '))
-            .map((line) => line.slice(6))
-            .join('\n');
-          if (event) received.push({ event, data: JSON.parse(data) });
-        }
-      }
-    } catch {
-      // 测试结束时取消
-    }
-  })();
-  await waitUntil(() => received.length > 0);
-  return { received, of: (event: string) => received.filter((item) => item.event === event) };
 }
 
 describe('GET /api/prompts', () => {
@@ -352,7 +307,7 @@ describe('保存内置的提示词', () => {
     expect(await itemOf('message-format')).toEqual(item);
 
     await waitUntil(() => events.of('prompts').length === 1);
-    expect(events.of('prompts')[0]!.data).toEqual(item);
+    expect(events.of('prompts')[0]).toEqual(item);
     expect(logs('prompts.saved').map((entry) => entry.fields)).toEqual([{ id: 'message-format' }]);
 
     const after = await send('二');
@@ -617,7 +572,7 @@ describe('恢复默认内容', () => {
     expect(body).toMatchObject({ text: '假的消息格式说明', modified: false, restorable: true });
     expect(existsSync(join(overrideDir, 'message-format.md'))).toBe(false);
     await waitUntil(() => events.of('prompts').length === 2);
-    expect(events.of('prompts')[1]!.data).toEqual(body);
+    expect(events.of('prompts')[1]).toEqual(body);
     expect(logs('prompts.restored').map((entry) => entry.fields)).toEqual([
       { id: 'message-format' },
     ]);

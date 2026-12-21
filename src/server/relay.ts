@@ -78,71 +78,42 @@ export function relayChanges({
     if (row) events.broadcast('conversation', row);
   }
 
+  /** 排进队列，按收到的先后一个个处理；出错只记日志，fields 说明是哪一件 */
+  function enqueue(fields: Record<string, unknown>, run: () => Promise<void>): void {
+    queue = queue.then(run).catch((error: unknown) => {
+      logger.error(
+        {
+          ...fields,
+          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+        },
+        'web.relay_failed',
+      );
+    });
+  }
+
   return {
     onChange(change) {
-      queue = queue
-        .then(() => relay(change))
-        .catch((error: unknown) => {
-          logger.error(
-            {
-              change: change.type,
-              conversationId: change.conversationId,
-              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-            },
-            'web.relay_failed',
-          );
-        });
+      enqueue({ change: change.type, conversationId: change.conversationId }, () => relay(change));
     },
     onAvatar(update) {
-      queue = queue
-        .then(() => relayAvatar(update))
-        .catch((error: unknown) => {
-          logger.error(
-            {
-              change: 'avatar',
-              platform: update.platform,
-              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-            },
-            'web.relay_failed',
-          );
-        });
+      enqueue({ change: 'avatar', platform: update.platform }, () => relayAvatar(update));
     },
     timeZoneChanged() {
-      queue = queue
-        .then(async () => {
-          if (events.size === 0) return;
-          events.broadcast('today', await views.today());
-          for (const task of await views.tasks()) events.broadcast('task', task);
-        })
-        .catch((error: unknown) => {
-          logger.error(
-            {
-              change: 'time-zone',
-              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-            },
-            'web.relay_failed',
-          );
-        });
+      enqueue({ change: 'time-zone' }, async () => {
+        if (events.size === 0) return;
+        events.broadcast('today', await views.today());
+        for (const task of await views.tasks()) events.broadcast('task', task);
+      });
     },
     onDescription(url) {
-      queue = queue
-        .then(async () => {
-          if (events.size === 0) return;
-          const description = await views.description(url);
-          events.broadcast('image-description', {
-            name: url.slice(fileScheme.length),
-            ...(description ? { description } : {}),
-          });
-        })
-        .catch((error: unknown) => {
-          logger.error(
-            {
-              change: 'image-description',
-              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-            },
-            'web.relay_failed',
-          );
+      enqueue({ change: 'image-description' }, async () => {
+        if (events.size === 0) return;
+        const description = await views.description(url);
+        events.broadcast('image-description', {
+          name: url.slice(fileScheme.length),
+          ...(description ? { description } : {}),
         });
+      });
     },
     /** 已经收到的通知都处理完（测试、退出用） */
     settled: () => queue,

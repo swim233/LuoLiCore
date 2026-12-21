@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorLine, errorLineChars } from './error-line.js';
+import { errorLine } from './error-line.js';
 
 describe('回复出错时的一句话', () => {
   it('明写了 HTTP 状态码：「请求失败（N）」，状态码单独给出', () => {
@@ -102,7 +102,7 @@ describe('回复出错时的一句话', () => {
     // 第二行里的码不算
     expect(errorLine('出错了\nHTTP 500')).toEqual({ text: '出错了' });
     const long = errorLine('很'.repeat(500)).text;
-    expect([...long]).toHaveLength(errorLineChars);
+    expect([...long]).toHaveLength(200);
     expect(long.endsWith('…')).toBe(true);
     expect(errorLine('')).toEqual({ text: '请求失败' });
     expect(errorLine('  \n ')).toEqual({ text: '请求失败' });

@@ -3,7 +3,7 @@ import { chmod, open, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 /** 写 path 时同目录下的临时文件名：`.{文件名}.{随机}.tmp` */
-export function tempNameOf(path: string): string {
+function tempNameOf(path: string): string {
   return join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
 }
 

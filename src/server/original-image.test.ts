@@ -18,16 +18,12 @@ import {
   type NewFile,
   type StoredToolContent,
 } from '../core/index.js';
-import { parseServerConfig } from './config.js';
-import { readSettingsFile } from './settings/file.js';
-import { testService } from './test-kit.js';
+import { readAll, testConfig, testService, type StreamPart } from './test-kit.js';
 
 // 再看原图的工具 get_original_image（查看原图）：经真的服务装配（testService，接法同 main.ts）、mock 模型；
-// 说明、参数说明、结果、报错照用户审过的原文（.grill/image-caption/final.md），一字不差。看的是 mock 模型每次
+// 说明、参数说明、结果、报错照用户审过的原文，一字不差。看的是 mock 模型每次
 // doStream 收到的请求
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
 
 const usage = {
@@ -77,12 +73,6 @@ function scripted(...steps: Array<StreamPart[] | Error>): MockLanguageModelV4 {
       };
     },
   });
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
 }
 
 /** 这次回复里各工具调用的结果，照先后：成功的是存进历史的文字（图片写成「[图片]」），出错的是 { error } */
@@ -144,17 +134,7 @@ afterEach(async () => {
 function defaultSettings() {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-original-image-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  const path = join(dir, 'settings.json');
-  const parsed = parseServerConfig(
-    {
-      LUOLI_BASE_URL: 'https://api.example.com/v1',
-      LUOLI_MODEL: 'some-model',
-      LUOLI_SETTINGS_FILE: path,
-    },
-    { systemUser: () => 'alice', file: readSettingsFile(path) },
-  );
-  if (!parsed.ok) throw new Error(parsed.error);
-  return parsed.settings;
+  return testConfig({ dir }).settings;
 }
 
 /**

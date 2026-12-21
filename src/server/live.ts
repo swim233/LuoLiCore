@@ -1,5 +1,4 @@
 import {
-  isStoredToolContent,
   unfinishedToolCall,
   type Logger,
   type MessageChunk,
@@ -7,10 +6,12 @@ import {
   type Usage,
 } from '../core/index.js';
 import type { RoundNotice } from '../telegram/bot.js';
+import { clip } from './clip.js';
 import { errorLine, type ErrorLine } from './error-line.js';
+import { contentImages } from './parts.js';
 import type { ReplyWatcher } from './sessions.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
-import { fileScheme, fileSrc } from './views.js';
+import { definedSize, fileScheme, fileSrc } from './views.js';
 import type {
   ImageInfo,
   LastReply,
@@ -26,7 +27,7 @@ import type {
 } from './types.js';
 
 /** 逐字的文字、思考攒这么久（毫秒）再推一次 */
-export const flushMs = 50;
+const flushMs = 50;
 
 /** 工具参数、错误说明最多留这么多个字符 */
 const briefChars = 200;
@@ -77,7 +78,7 @@ export function createLive({
 
   const iso = () => now().toISOString();
 
-  /** 通知（Telegram、排队）出错只记日志 */
+  /** 旁听、通知（Telegram、排队）出错只记日志：会话 id 与错误 */
   function report(conversationId: string, failure: unknown): void {
     logger.error(
       {
@@ -137,16 +138,10 @@ export function createLive({
      * 合并计时器到点）都经过它：出错绝不能抛到会话管理或计时器里（计时器里抛出会让进程退出）
      */
     let reported = false;
-    function report(failure: unknown): void {
+    function reportOnce(failure: unknown): void {
       if (reported) return;
       reported = true;
-      logger.error(
-        {
-          conversationId,
-          error: failure instanceof Error ? `${failure.name}: ${failure.message}` : String(failure),
-        },
-        'live.failed',
-      );
+      report(conversationId, failure);
     }
     const guarded =
       <A extends unknown[]>(run: (...args: A) => void) =>
@@ -154,7 +149,7 @@ export function createLive({
         try {
           run(...args);
         } catch (failure) {
-          report(failure);
+          reportOnce(failure);
         }
       };
 
@@ -297,7 +292,7 @@ export function createLive({
         step,
         callId,
         name,
-        input: brief(json(input)),
+        input: clip(json(input), briefChars),
         startedAt: iso(),
         ...(title !== undefined ? { title } : {}),
         ...(summary !== undefined ? { summary } : {}),
@@ -334,7 +329,7 @@ export function createLive({
         const images = outputImages(result.output);
         if (images.length > 0) part.images = images;
       } else {
-        part.error = brief(firstLine(redact(result.error)));
+        part.error = clip(firstLine(redact(result.error)), briefChars);
       }
       // 有了结果（出错时没有）再给一次摘要
       const summary = summarize(
@@ -525,7 +520,7 @@ export function createLive({
           }
         }
       } catch (failure) {
-        report(failure);
+        reportOnce(failure);
       }
       const outcome = failed ? 'failed' : aborted || !finished ? 'aborted' : 'completed';
       const at = iso();
@@ -667,25 +662,11 @@ export function createLive({
 
 export type Live = ReturnType<typeof createLive>;
 
-/** 工具结果里的图片 */
+/** 工具结果里文件存储的图片 */
 function outputImages(output: unknown): ImageInfo[] {
-  if (!isStoredToolContent(output)) return [];
-  return output.parts.flatMap((part): ImageInfo[] => {
-    if (!isRecord(part) || part.type !== 'image') return [];
-    if (typeof part.url !== 'string' || !part.url.startsWith(fileScheme)) return [];
-    return [
-      {
-        src: fileSrc(part.url),
-        ...(typeof part.width === 'number' && typeof part.height === 'number'
-          ? { width: part.width, height: part.height }
-          : {}),
-      },
-    ];
-  });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return contentImages(output)
+    .filter((image) => image.url.startsWith(fileScheme))
+    .map((image) => ({ src: fileSrc(image.url), ...definedSize(image) }));
 }
 
 function json(value: unknown): string {
@@ -699,12 +680,6 @@ function json(value: unknown): string {
 
 function firstLine(text: string): string {
   return text.trim().split(/\r?\n/, 1)[0] ?? '';
-}
-
-/** 最多 briefChars 个字符（按 Unicode 字符计），截了以「…」结尾 */
-function brief(text: string): string {
-  const chars = [...text];
-  return chars.length <= briefChars ? text : `${chars.slice(0, briefChars - 1).join('')}…`;
 }
 
 export type { LivePart };

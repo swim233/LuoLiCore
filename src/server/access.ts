@@ -48,12 +48,15 @@ export function accessControl({
     const origin = c.req.header('origin')?.toLowerCase();
     const expected = https ? publicUrl.origin : `http://${host}`;
     if (origin !== undefined && origin !== expected) return reject(403, 'origin');
-    const contentType = c.req.header('content-type');
+    const mediaType = mediaTypeOfHeader(c.req.header('content-type'));
     const upload =
-      c.req.method === 'POST' &&
-      c.req.path === '/api/files' &&
-      uploadTypes.has(mediaTypeOfHeader(contentType) ?? '');
-    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && !isJson(contentType) && !upload) {
+      c.req.method === 'POST' && c.req.path === '/api/files' && uploadTypes.has(mediaType ?? '');
+    if (
+      c.req.method !== 'GET' &&
+      c.req.method !== 'HEAD' &&
+      mediaType !== 'application/json' &&
+      !upload
+    ) {
       return reject(415, 'content-type');
     }
     c.set('https', https);
@@ -70,9 +73,4 @@ export function accessControl({
 /** 主机名能当通行密钥绑的域名时（不是 IP）给出 rpId */
 function rpIdOf(hostname: string): { rpId?: string } {
   return isIP(hostname.replace(/^\[|\]$/g, '')) ? {} : { rpId: hostname };
-}
-
-/** application/json，可以带参数（如 charset） */
-function isJson(contentType: string | undefined): boolean {
-  return contentType?.split(';')[0]?.trim().toLowerCase() === 'application/json';
 }

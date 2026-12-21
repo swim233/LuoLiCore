@@ -72,13 +72,13 @@ export function contentHeaders(
 
 /**
  * download 给的文件名整理成下载时存的名字：照发送文件的整理规矩去掉路径、控制字符、改变文字方向的字符、首尾的
- * 空白和点（另去掉双引号），再让扩展名对上存着的类型（第 3 步换扩展名的规矩，withExtension）：
+ * 空白和点（另去掉双引号），再让扩展名对上存着的类型（同发送文件换扩展名的规矩，withExtension）：
  * - 扩展名是这种类型常见的就留着（photo.jpeg 是 JPEG；她写的代码文件存成 text/plain，deploy.sh 也留着）；
  * - 是认得的别的扩展名时换成标准的（PNG 的 evil.exe 存成 evil.png）；
  * - 没有扩展名、认不得的补上标准的（报告 是 报告.pdf，report.final 是 report.final.pdf）。
  * 整理完是空的时为 undefined
  */
-export function downloadName(raw: string, type: FileType): string | undefined {
+function downloadName(raw: string, type: FileType): string | undefined {
   const name = sanitizeFileName(raw.replace(/"/g, ''));
   if (name === undefined) return undefined;
   return withExtension(name, {

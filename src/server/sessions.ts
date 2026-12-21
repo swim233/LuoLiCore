@@ -74,7 +74,7 @@ export function decideRound(
 export type ReplyCause = 'message' | 'task' | 'plugin';
 
 /** 这次回复是什么引起的（见 ReplyCause）：有人的触发算消息；只有任务时，全是插件写的事件算插件，否则算任务 */
-export function replyCause(
+function replyCause(
   tasks: readonly { event?: string }[] | undefined,
   triggers: readonly unknown[] | undefined,
 ): ReplyCause {
@@ -122,10 +122,10 @@ export type ReplyWatcher = {
 export type Sessions = ReturnType<typeof createSessions>;
 
 /** 退出时等进行中的回复，最多等这么久，之后中止 */
-export const defaultGraceMs = 10_000;
+const defaultGraceMs = 10_000;
 
 /** 退出时中止回复之后，每一段收尾最多等这么久（见 close） */
-export const defaultSettleMs = 1_000;
+const defaultSettleMs = 1_000;
 
 /** 一次进行中的回复 */
 type ActiveReply = {

@@ -74,7 +74,7 @@ describe('网页状态库（web.db）', () => {
     expect(second.state.title('w2')).toBe('改过的');
   });
 
-  it('第 4 步建的旧文件（只有已读位置）：升级加上标题表，已读位置照旧、不再初始化', async () => {
+  it('第一版的旧文件（只有已读位置）：升级加上标题表，已读位置照旧、不再初始化', async () => {
     const path = await tempPath();
     const raw = new DatabaseSync(path);
     raw.exec(`CREATE TABLE read_marks (
