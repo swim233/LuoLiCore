@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -13,21 +13,28 @@ import {
   openSqliteStorage,
   type Conversation,
   type ConversationStore,
-  type Logger,
-  type MessageChunk,
   type SegmentOptions,
   type SessionHeaders,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  until,
+  advance,
+  recordingLogger,
+  usage,
+  finish,
+  answer,
+  httpError,
+  type StreamPart,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
 // session id：一段一个，发给模型的请求带上它（经创建会话时给的 sessionHeaders 换成请求头）。回复带读历史时的当前段的，
 // 摘要、整理记忆带被总结的那一段的；开新的一段（空闲切段、自动压缩、手动压缩、清空）、清空改写当前段时换新的。
 // 看的是 mock 模型每次 doStream 收到的请求头
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Call = MockLanguageModelV4['doStreamCalls'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -50,54 +57,12 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-function advance(ms: number): void {
-  vi.setSystemTime(Date.now() + ms);
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
-
 // ---- 模型 ----
-
-function finish(reason: 'stop' | 'tool-calls', input = 1): StreamPart {
-  return {
-    type: 'finish',
-    finishReason: { unified: reason, raw: undefined },
-    usage: {
-      inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-      outputTokens: { total: 1, text: 1, reasoning: undefined },
-    },
-  };
-}
-
-const answer = (text: string, input = 1): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  finish('stop', input),
-];
 
 const callTool = (toolName: string): StreamPart[] => [
   { type: 'tool-call', toolCallId: `call-${toolName}`, toolName, input: '{}' },
   finish('tool-calls'),
 ];
-
-function httpError(statusCode: number): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    responseHeaders: { 'retry-after-ms': '0' },
-  });
-}
 
 /** 一次请求：段数组原样输出，Error 则请求失败；函数按这次请求现给 */
 type Attempt = StreamPart[] | Error | ((call: Call) => StreamPart[] | Error);
@@ -138,14 +103,6 @@ function lastTextOf(call: Call | undefined): string {
     : last.content.map((part) => (part.type === 'text' ? part.text : `<${part.type}>`)).join('');
 }
 
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
 // ---- 会话 ----
 
 /** 一个什么都不做的工具：多步的回复、整理记忆用它 */
@@ -175,10 +132,7 @@ function setup({
   curate?: boolean;
   conversationId?: string;
 }) {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   const conversation = createConversation({
     settings: fixedSettings({
       model,
@@ -279,10 +233,10 @@ describe('开新的一段换新的 session id', () => {
 
   it('自动压缩：摘要请求带被总结的那一段的，压缩完以后的回复带新的一段的', async () => {
     const model = scripted(
-      answer('答1', 50),
-      answer('答2', 150),
+      answer('答1', usage({ input: 50 })),
+      answer('答2', usage({ input: 150 })),
       answer('压缩后的摘要'),
-      answer('答3', 10),
+      answer('答3', usage({ input: 10 })),
     );
     const { round, store, current } = setup({
       model,

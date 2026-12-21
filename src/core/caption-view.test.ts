@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -21,29 +19,36 @@ import {
   type ConversationStore,
   type FileStore,
   type ImageCaption,
-  type Logger,
   type MessageChunk,
   type NewFile,
   type ReplyOptions,
   type Storage,
 } from './index.js';
-import { fixturePrompts, testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { fixture, testPrompts } from './test-prompts.js';
+import {
+  fixedSettings,
+  readAll,
+  gate,
+  recordingLogger,
+  logsOf,
+  usage,
+  finish,
+  textParts,
+  httpError,
+  type StreamPart,
+} from './test-kit.js';
 
 // 请求里的图换成描述（图像描述生成开着时）：哪些图给原图（触发的消息、它回复的那条、这一次回复里工具返回的），
 // 别的换成描述的写法，拼请求之前等描述（最多 30 秒），这一次从头到尾同一份，拒收图片时的可疑范围，消息格式说明里
 // 多的两句，估算上下文时描述算字数；开关关着时请求和没有描述的队列时逐字节相同。
 // 回复用一个模型（看它每次 doStream 收到的 prompt），写描述用另一个；描述多半提前存好（存着写好的就不再写）
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Call = MockLanguageModelV4['doStreamCalls'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const bob = { id: 'u-bob', name: 'Bob' };
 const persona = '你是测试助手';
 const prompts = testPrompts(persona);
-const fixture = (file: string) => readFileSync(join(fixturePrompts, file), 'utf8').trim();
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -64,33 +69,18 @@ const refOf = (data: Uint8Array) =>
 
 // ---- 模型 ----
 
-const usageOf = (input: number) => ({
-  inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 5, text: 5, reasoning: undefined },
-});
+/** 一步报的用量：输入默认 100，输出都是 5 */
+const used = (input = 100) => usage({ input, output: 5 });
 
 const answer = (text: string, input = 100): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage: usageOf(input) },
+  ...textParts(text),
+  finish('stop', used(input)),
 ];
 
 const callTool = (name: string, id: string): StreamPart[] => [
   { type: 'tool-call', toolCallId: id, toolName: name, input: '{}' },
-  { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage: usageOf(100) },
+  finish('tool-calls', used()),
 ];
-
-function httpError(statusCode: number, isRetryable = false): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    isRetryable,
-    responseHeaders: { 'retry-after-ms': '0' },
-  });
-}
 
 type Reply = StreamPart[] | Error | Promise<StreamPart[] | Error>;
 
@@ -115,31 +105,17 @@ function scripted(script: Array<Reply | ((call: Call) => Reply)> = [], fallback 
   });
 }
 
-/** 一个开关：open() 之前 wait() 一直等着 */
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  return { open, wait: () => opened };
-}
-
 /** 让出去等别的异步走完（假时钟只换了 setTimeout，setImmediate 照常） */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-async function until(check: () => boolean | Promise<boolean>, rounds = 2000): Promise<void> {
+/** 一轮轮让出去，直到 check 成立；数的是轮数，不是毫秒（假时钟换了 setTimeout，按毫秒等不了） */
+async function untilRounds(check: () => boolean | Promise<boolean>, rounds = 2000): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     if (await check()) return;
     await tick();
   }
   throw new Error('等待超时');
 }
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { msg: string; fields: Record<string, unknown> };
 
 // ---- 看请求 ----
 
@@ -197,10 +173,7 @@ function setup({
 }: { captionModel?: MockLanguageModelV4; enabled?: boolean } = {}) {
   const storage: Storage = createMemoryStorage();
   const fileStore: FileStore = createMemoryFileStore();
-  const entries: LogEntry[] = [];
-  const record = (fields: object, msg: string) =>
-    entries.push({ msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record, warn: record, error: record };
+  const { logger, entries } = recordingLogger();
   const switches = { enabled };
   const settings = (): CaptionSettings => ({
     enabled: switches.enabled,
@@ -272,7 +245,7 @@ function setup({
   }
 
   const captionOf = async (url: string) => (await storage.imageCaptions([contentHashOf(url)!]))[0];
-  const logs = (msg: string) => entries.filter((entry) => entry.msg === msg);
+  const logs = (msg: string) => logsOf(entries, msg);
   return { storage, fileStore, captioner, switches, conversation, picture, captionOf, logs };
 }
 
@@ -591,7 +564,7 @@ describe('拼请求之前等描述', () => {
     await conversation.append({ author: alice, files: [photo], createdAt: at(1) });
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
     const done = round(conversation, asking);
-    await until(() => captionModel.doStreamCalls.length === 1);
+    await untilRounds(() => captionModel.doStreamCalls.length === 1);
     for (let i = 0; i < 20; i++) await tick();
     expect(reply.doStreamCalls).toHaveLength(0);
 
@@ -624,11 +597,11 @@ describe('拼请求之前等描述', () => {
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
     let ended = false;
     const done = round(conversation, asking).then(() => (ended = true));
-    await until(() => captionModel.doStreamCalls.length === 1);
+    await untilRounds(() => captionModel.doStreamCalls.length === 1);
     await vi.advanceTimersByTimeAsync(29_999);
     expect(reply.doStreamCalls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
-    await until(() => ended);
+    await untilRounds(() => ended);
     await done;
     expect(usersOf(reply.doStreamCalls[0]!).map(bodyOf)[0]).toBe(
       `«标签»|«原图 ${refOf(photo.data)}»|</message>`,
@@ -640,7 +613,7 @@ describe('拼请求之前等描述', () => {
     });
 
     writing.open();
-    await until(() => t.logs('caption.end').length === 1);
+    await untilRounds(() => t.logs('caption.end').length === 1);
     const next = await conversation.append({ author: bob, text: '再看', createdAt: at(3) });
     await round(conversation, next);
     expect(usersOf(reply.doStreamCalls[1]!).map(bodyOf)[0]).toBe(
@@ -663,7 +636,7 @@ describe('拼请求之前等描述', () => {
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
     const controller = new AbortController();
     const done = round(conversation, asking, { abortSignal: controller.signal });
-    await until(() => captionModel.doStreamCalls.length === 1);
+    await untilRounds(() => captionModel.doStreamCalls.length === 1);
     controller.abort();
     const chunks = await done;
     expect(chunks.map((chunk) => chunk.type)).toEqual(['start', 'abort']);
@@ -703,14 +676,14 @@ describe('拼请求之前等描述', () => {
     await conversation.append({ author: alice, files: [unqueued], createdAt: at(1) });
     t.switches.enabled = true;
     expect(await t.captioner.backfill({ conversationId: other.id, store: other.store })).toBe(5);
-    await until(() => captionModel.doStreamCalls.length === 2);
+    await untilRounds(() => captionModel.doStreamCalls.length === 2);
     const queued = png(2);
     await conversation.append({ author: alice, files: [queued], createdAt: at(2) });
 
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(3) });
     const done = round(conversation, asking);
     const url = await t.fileStore.save(unqueued);
-    await until(async () => (await t.captioner.lookup([url])).get(url)?.queued === true);
+    await untilRounds(async () => (await t.captioner.lookup([url])).get(url)?.queued === true);
     first.open();
     await done;
 
@@ -750,7 +723,7 @@ describe('拼请求之前等描述', () => {
       createdAt: at(2),
     });
     // 记下消息时放进去的那张（失败过 2 次的）先写完，再看回复时补放的
-    await until(() => t.logs('caption.end').length === 1);
+    await untilRounds(() => t.logs('caption.end').length === 1);
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(3) });
     await round(conversation, asking);
 
@@ -780,7 +753,7 @@ describe('这一次从头到尾同一份', () => {
       execute: async () => {
         // 第一步之后、第二步之前写好
         writing.open();
-        await until(() => t.logs('caption.end').length === 1);
+        await untilRounds(() => t.logs('caption.end').length === 1);
         return '查到了';
       },
     });
@@ -794,9 +767,9 @@ describe('这一次从头到尾同一份', () => {
     const asking = await conversation.append({ author: bob, text: '查查', createdAt: at(2) });
     let ended = false;
     const done = round(conversation, asking).then(() => (ended = true));
-    await until(() => captionModel.doStreamCalls.length === 1);
+    await untilRounds(() => captionModel.doStreamCalls.length === 1);
     await vi.advanceTimersByTimeAsync(30_000);
-    await until(() => ended);
+    await untilRounds(() => ended);
     await done;
 
     expect(reply.doStreamCalls).toHaveLength(2);
@@ -808,7 +781,7 @@ describe('这一次从头到尾同一份', () => {
 
   it('SDK 的重试：重发的请求和第一次相同', async () => {
     const t = setup();
-    const reply = scripted([httpError(500, true), answer('好')]);
+    const reply = scripted([httpError(500), answer('好')]);
     const { conversation } = await t.conversation({ reply, maxRetries: 1 });
     const cat = await t.picture(1, { text: '一只猫' });
     const dog = await t.picture(2, { text: '一只狗' });
@@ -1276,11 +1249,11 @@ describe('被回复的旧图', () => {
     }
     let ended = false;
     const done = round(conversation).then(() => (ended = true));
-    await until(() => hanging.doStreamCalls.length === 2);
+    await untilRounds(() => hanging.doStreamCalls.length === 2);
     await vi.advanceTimersByTimeAsync(29_999);
     expect(reply.doStreamCalls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
-    await until(() => ended);
+    await untilRounds(() => ended);
     await done;
     expect(usersOf(reply.doStreamCalls[0]!).map(replyTextOf)).toEqual([
       `[图片 ${refOf(photo.data)}]`,

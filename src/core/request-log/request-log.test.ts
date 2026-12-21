@@ -16,6 +16,7 @@ import {
   type RequestLog,
   type RequestLogOptions,
 } from '../index.js';
+import { base64 } from '../test-kit.js';
 
 const opened: RequestLog[] = [];
 const cleanups: Array<() => Promise<void>> = [];
@@ -70,7 +71,6 @@ const green: NewFile = {
   data: Uint8Array.from([...[...'GIF89a'].map((char) => char.charCodeAt(0)), 7]),
   mediaType: 'image/gif',
 };
-const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
 const dataUrl = (file: NewFile) => `data:${file.mediaType};base64,${base64(file.data)}`;
 const imagePart = (url: string) => ({ type: 'image_url', image_url: { url } });
 

@@ -1,13 +1,23 @@
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createConversation, type Logger, type Message, type MessageChunk } from './index.js';
-import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { createConversation, type Message, type MessageChunk } from './index.js';
+import { testPrompts, messageFormatNote, titleSection, summarySection } from './test-prompts.js';
+import {
+  fixedSettings,
+  readAll,
+  abortError,
+  promptOf,
+  logsOf,
+  recordingLogger,
+  finish,
+  textParts,
+  hangUntilAbort,
+  type StreamPart,
+  type FinishPart,
+  type LogEntry,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const bob = { id: 'u-bob', name: 'Bob' };
@@ -40,26 +50,6 @@ function tagged(author: { id?: string; name: string }, text: string): string {
   return `<message from="${author.name}"${uid} time="${time} 周五">\n${text}\n</message>`;
 }
 
-type FinishPart = Extract<StreamPart, { type: 'finish' }>;
-
-function finish(
-  reason: 'stop' | 'error' = 'stop',
-  usage: FinishPart['usage'] = {
-    inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-    outputTokens: { total: 1, text: 1, reasoning: undefined },
-  },
-): StreamPart {
-  return { type: 'finish', finishReason: { unified: reason, raw: undefined }, usage };
-}
-
-function textParts(...deltas: string[]): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    ...deltas.map((delta): StreamPart => ({ type: 'text-delta', id: 't', delta })),
-    { type: 'text-end', id: 't' },
-  ];
-}
-
 /** 每次调用依次给出一段回复，每段由若干文本增量组成 */
 function replyingModel(...replies: string[][]): MockLanguageModelV4 {
   return new MockLanguageModelV4({
@@ -67,34 +57,6 @@ function replyingModel(...replies: string[][]): MockLanguageModelV4 {
       stream: simulateReadableStream({ chunks: [...textParts(...deltas), finish()] }),
     })),
   });
-}
-
-// 逐字核对 core 附在人设之后的格式说明（测试用固定副本 fixtures/prompts/message-format.md 的原文）
-const messageFormatNote = `## 消息格式
-
-每条用户消息都包在 <message> 标签里，标签属性由平台提供：
-- from：发言人当时的显示名，称呼对方时用它。
-- uid：发言人不变的 id，有时没有。uid 相同就是同一个人，即使 from 不同（改过名）；from 相同而 uid 不同是两个人。没有 uid 时按 from 区分。
-- time：消息发出的时间。最后一条消息的 time 可以当作现在的时间。
-- 标签之间的图片是这条消息附带的。
-你之前的回复若以「（回复被中止）」结尾，表示那条回复被用户中途打断，没有说完。
-回复时只写正文，不要输出 <message> 标签或「（回复被中止）」，也不要在开头加自己的名字。`;
-
-/** 模型第 call 次调用收到的 prompt，每条消息的内容拼成一段文本 */
-function promptOf(model: MockLanguageModelV4, call: number): Array<{ role: string; text: string }> {
-  return (model.doStreamCalls[call]?.prompt ?? []).map((m) => ({
-    role: m.role,
-    text:
-      typeof m.content === 'string'
-        ? m.content
-        : m.content.map((part) => (part.type === 'text' ? part.text : `<${part.type}>`)).join(''),
-  }));
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
 }
 
 function textOf(message: Message | undefined): string {
@@ -217,7 +179,7 @@ describe('会话', () => {
 
     expect(promptOf(model, 0)[0]).toEqual({
       role: 'system',
-      text: `${instructions}\n\n${messageFormatNote}\n\n## 当前会话\n\n名称：读书会\n\n## 之前的对话摘要\n\n以下是本会话更早内容的摘要，原文已不在上下文中。\n\nAlice 打了招呼。`,
+      text: `${instructions}\n\n${messageFormatNote}\n\n${titleSection('读书会')}\n\n${summarySection('Alice 打了招呼。')}`,
     });
   });
 
@@ -418,8 +380,8 @@ describe('会话', () => {
 // 用户消息正文里的特征串，用来断言日志不含对话正文
 const secret = '机密正文-7f3a';
 
-/** 模拟 HTTP 错误。retry-after-ms 为 0，SDK 重试时不等待 */
-function httpError(statusCode?: number): APICallError {
+/** 模拟 HTTP 错误，请求体里带着 secret（断言日志不含正文用）。retry-after-ms 为 0，SDK 重试时不等待 */
+function httpErrorWithSecret(statusCode?: number): APICallError {
   return new APICallError({
     message: statusCode === undefined ? 'Cannot connect to API' : `HTTP ${statusCode}`,
     url: 'http://mock.test/v1/chat/completions',
@@ -475,19 +437,6 @@ function scriptedModel(...attempts: Script[]): MockLanguageModelV4 {
   });
 }
 
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
 async function replyOnce(
   model: MockLanguageModelV4,
   options: { maxRetries?: number } = {},
@@ -504,11 +453,12 @@ async function replyOnce(
 }
 
 const retryChunks = (chunks: MessageChunk[]) => chunks.filter((c) => c.type === 'data-retry');
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg === msg);
 
 describe('重试与日志', () => {
   it('429 一次后成功：流中有一个 data-retry 段，回复写入历史且不含重试段，日志记两次尝试与一条概要', async () => {
-    const { chunks, entries, messages } = await replyOnce(scriptedModel(httpError(429), ['好的']));
+    const { chunks, entries, messages } = await replyOnce(
+      scriptedModel(httpErrorWithSecret(429), ['好的']),
+    );
 
     expect(retryChunks(chunks)).toEqual([
       {
@@ -542,7 +492,7 @@ describe('重试与日志', () => {
   });
 
   it('401 不重试：无 data-retry，流中有 error chunk，日志恰有一条 reply.failed，状态码 401', async () => {
-    const model = scriptedModel(httpError(401), ['不该用到']);
+    const model = scriptedModel(httpErrorWithSecret(401), ['不该用到']);
     const { chunks, entries, messages } = await replyOnce(model);
 
     expect(retryChunks(chunks)).toEqual([]);
@@ -562,7 +512,11 @@ describe('重试与日志', () => {
   });
 
   it('可重试错误耗尽：data-retry 段数等于 maxRetries，最后是 error chunk，reply.failed 记录重试次数', async () => {
-    const model = scriptedModel(httpError(503), httpError(503), httpError(503));
+    const model = scriptedModel(
+      httpErrorWithSecret(503),
+      httpErrorWithSecret(503),
+      httpErrorWithSecret(503),
+    );
     const { chunks, entries, messages } = await replyOnce(model);
 
     expect(retryChunks(chunks).map((c) => c.data)).toEqual([
@@ -586,7 +540,7 @@ describe('重试与日志', () => {
   });
 
   it('maxRetries 为 0 时可重试错误也不重试', async () => {
-    const model = scriptedModel(httpError(429), ['不该用到']);
+    const model = scriptedModel(httpErrorWithSecret(429), ['不该用到']);
     const { chunks, entries } = await replyOnce(model, { maxRetries: 0 });
 
     expect(retryChunks(chunks)).toEqual([]);
@@ -603,7 +557,7 @@ describe('重试与日志', () => {
   });
 
   it('网络错误：data-retry 不带状态码，日志标为网络错误', async () => {
-    const { chunks, entries } = await replyOnce(scriptedModel(httpError(), ['好的']));
+    const { chunks, entries } = await replyOnce(scriptedModel(httpErrorWithSecret(), ['好的']));
 
     expect(retryChunks(chunks).map((c) => c.data)).toEqual([
       { phase: 'request', attempt: 1, maxRetries: 2 },
@@ -633,9 +587,11 @@ describe('重试与日志', () => {
 
   it('日志不含对话正文：成功、重试、失败各一轮，所有日志条目序列化后都找不到用户消息的特征串', async () => {
     const runs = await Promise.all([
-      replyOnce(scriptedModel(httpError(429), ['好的'])),
-      replyOnce(scriptedModel(httpError(401))),
-      replyOnce(scriptedModel(httpError(503), httpError(503), httpError(503))),
+      replyOnce(scriptedModel(httpErrorWithSecret(429), ['好的'])),
+      replyOnce(scriptedModel(httpErrorWithSecret(401))),
+      replyOnce(
+        scriptedModel(httpErrorWithSecret(503), httpErrorWithSecret(503), httpErrorWithSecret(503)),
+      ),
     ]);
     const entries = runs.flatMap((run) => run.entries);
 
@@ -774,7 +730,9 @@ describe('流式中途重试', () => {
   });
 
   it('重新生成的那次调用请求失败、没有任何内容：重新生成提示仍在 error chunk 之前给出', async () => {
-    const { chunks, entries } = await replyOnce(scriptedModel(streamError('半'), httpError(401)));
+    const { chunks, entries } = await replyOnce(
+      scriptedModel(streamError('半'), httpErrorWithSecret(401)),
+    );
 
     expect(attemptTrace(chunks)).toEqual([
       'text-start',
@@ -825,7 +783,12 @@ describe('流式中途重试', () => {
   });
 
   it('重新生成发起的新调用重新计算请求阶段的重试次数（与 SDK 一致），提示按发生顺序排在新内容之前', async () => {
-    const model = scriptedModel(streamError('半'), httpError(429), httpError(429), ['完整']);
+    const model = scriptedModel(
+      streamError('半'),
+      httpErrorWithSecret(429),
+      httpErrorWithSecret(429),
+      ['完整'],
+    );
     const { chunks, entries, messages } = await replyOnce(model);
 
     expect(model.doStreamCalls).toHaveLength(4);
@@ -910,18 +873,6 @@ describe('reply.failed 的响应体摘要', () => {
   });
 });
 
-const abortError = () => new DOMException('This operation was aborted', 'AbortError');
-
-/** 像 fetch 一样：给出这些段后挂起，直到中止时以 AbortError 出错 */
-function hangingStream(parts: StreamPart[], signal: AbortSignal | undefined) {
-  return new ReadableStream<StreamPart>({
-    start(controller) {
-      for (const part of parts) controller.enqueue(part);
-      signal?.addEventListener('abort', () => controller.error(abortError()), { once: true });
-    },
-  });
-}
-
 /** 读回复流，读到满足 until 的段时中止；返回读到的全部段 */
 async function readUntilAbort(
   stream: ReadableStream<MessageChunk>,
@@ -951,7 +902,7 @@ describe('中止', () => {
   it('输出几段后中止：流以 abort 结束、没有 error chunk，半截写入历史并标记 aborted，日志记中止而不是失败', async () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ abortSignal }) => ({
-        stream: hangingStream(textParts('一', '二').slice(0, -1), abortSignal),
+        stream: hangUntilAbort(textParts('一', '二').slice(0, -1), abortSignal),
       }),
     });
     const { conversation, entries } = await abortedConversation(model);
@@ -1020,7 +971,7 @@ describe('中止', () => {
   it('调用 reply() 时信号已中止：立即以 abort 结束，不写入，模型的调用被立即取消', async () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ abortSignal }) => ({
-        stream: hangingStream(textParts('不该到达').slice(0, -1), abortSignal),
+        stream: hangUntilAbort(textParts('不该到达').slice(0, -1), abortSignal),
       }),
     });
     const { conversation, entries } = await abortedConversation(model);
@@ -1072,8 +1023,8 @@ describe('中止', () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ abortSignal }) =>
         call++ === 0
-          ? { stream: hangingStream(streamError('失败的半截').parts, undefined) }
-          : { stream: hangingStream([], abortSignal) },
+          ? { stream: hangUntilAbort(streamError('失败的半截').parts, undefined) }
+          : { stream: hangUntilAbort([], abortSignal) },
     });
     const { conversation, entries } = await abortedConversation(model);
     const controller = new AbortController();
@@ -1104,7 +1055,7 @@ describe('中止', () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ abortSignal }) =>
         call++ === 0
-          ? { stream: hangingStream(textParts('说到一半').slice(0, -1), abortSignal) }
+          ? { stream: hangUntilAbort(textParts('说到一半').slice(0, -1), abortSignal) }
           : { stream: simulateReadableStream({ chunks: [...textParts('接着说'), finish()] }) },
     });
     const conversation = createConversation({ settings: fixedSettings({ model }), prompts });
@@ -1274,7 +1225,7 @@ describe('用量', () => {
   it('中止的回复：写入的半截没有 usage', async () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ abortSignal }) => ({
-        stream: hangingStream(textParts('说到一半').slice(0, -1), abortSignal),
+        stream: hangUntilAbort(textParts('说到一半').slice(0, -1), abortSignal),
       }),
     });
     const conversation = createConversation({ settings: fixedSettings({ model }), prompts });
@@ -1365,7 +1316,7 @@ describe('序号预留', () => {
 
   it('回复失败留下的空号不影响之后的顺序', async () => {
     const conversation = createConversation({
-      settings: fixedSettings({ model: scriptedModel(httpError(401), ['好']) }),
+      settings: fixedSettings({ model: scriptedModel(httpErrorWithSecret(401), ['好']) }),
       prompts,
     });
     await conversation.append({ author: alice, text: '一' });
@@ -1700,7 +1651,7 @@ describe('超时', () => {
     ],
     [
       '响应了但一直没有内容',
-      async (signal: AbortSignal | undefined) => ({ stream: hangingStream([], signal) }),
+      async (signal: AbortSignal | undefined) => ({ stream: hangUntilAbort([], signal) }),
     ],
   ])('首段超时（%s）：按失败处理，不写入，reply.failed，不重试', async (_name, doStream) => {
     const model = new MockLanguageModelV4({ doStream: ({ abortSignal }) => doStream(abortSignal) });
@@ -1733,7 +1684,7 @@ describe('超时', () => {
   it('段间超时：输出一段后停住 → 失败，半截不写入', async () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ abortSignal }) => ({
-        stream: hangingStream(textParts('半截').slice(0, -1), abortSignal),
+        stream: hangUntilAbort(textParts('半截').slice(0, -1), abortSignal),
       }),
     });
     const { logger, entries } = recordingLogger();
@@ -1763,7 +1714,7 @@ describe('超时', () => {
       doStream: async ({ abortSignal }) =>
         call++ === 0
           ? { stream: simulateReadableStream({ chunks: streamError('半截').parts }) }
-          : { stream: hangingStream([], abortSignal) },
+          : { stream: hangUntilAbort([], abortSignal) },
     });
     const { logger, entries } = recordingLogger();
     const conversation = createConversation({
@@ -1810,7 +1761,7 @@ describe('超时', () => {
   it('用户在超时之前中止：仍按中止处理，写入半截并标记 aborted', async () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ abortSignal }) => ({
-        stream: hangingStream(textParts('半截').slice(0, -1), abortSignal),
+        stream: hangUntilAbort(textParts('半截').slice(0, -1), abortSignal),
       }),
     });
     const { logger, entries } = recordingLogger();

@@ -1,4 +1,6 @@
-import type { LanguageModel } from 'ai';
+import { APICallError, type LanguageModel } from 'ai';
+import type { MockLanguageModelV4 } from 'ai/test';
+import { vi } from 'vitest';
 import {
   conversationDefaults,
   type ConversationSettings,
@@ -6,10 +8,213 @@ import {
   type SessionHeaders,
 } from './conversation.js';
 import type { FileUploads } from './file-refs.js';
+import type { Logger } from './logger.js';
+import type { MessageChunk } from './message.js';
 import type { PriorNotes } from './prompt.js';
 import { segmentDefaults, type SegmentOptions } from './segments.js';
 
 // 核心的测试共用的东西
+
+type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
+/** mock 模型吐出的一段 */
+export type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
+export type FinishPart = Extract<StreamPart, { type: 'finish' }>;
+/** mock 模型收到的一次请求 */
+export type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
+
+/**
+ * 模型报的用量：默认输入 1、输出 1。null 表示模型没报这一项；noCache 是输入减去命中缓存的，text 是输出减去推理的
+ */
+export function usage({
+  input = 1,
+  output = 1,
+  cacheRead,
+  reasoning,
+  raw,
+}: {
+  input?: number | null;
+  output?: number | null;
+  cacheRead?: number;
+  reasoning?: number;
+  raw?: FinishPart['usage']['raw'];
+} = {}): FinishPart['usage'] {
+  return {
+    inputTokens: {
+      total: input ?? undefined,
+      noCache: input === null ? undefined : input - (cacheRead ?? 0),
+      cacheRead,
+      cacheWrite: undefined,
+    },
+    outputTokens: {
+      total: output ?? undefined,
+      text: output === null ? undefined : output - (reasoning ?? 0),
+      reasoning,
+    },
+    ...(raw ? { raw } : {}),
+  };
+}
+
+/** 一步的结束段；用量默认见 usage() */
+export function finish(
+  reason: FinishPart['finishReason']['unified'] = 'stop',
+  used: FinishPart['usage'] = usage(),
+): StreamPart {
+  return { type: 'finish', finishReason: { unified: reason, raw: undefined }, usage: used };
+}
+
+/** 一段文字（开始、各个增量、结束），不带结束段 */
+export function textParts(...deltas: string[]): StreamPart[] {
+  return [
+    { type: 'text-start', id: 't' },
+    ...deltas.map((delta): StreamPart => ({ type: 'text-delta', id: 't', delta })),
+    { type: 'text-end', id: 't' },
+  ];
+}
+
+/** 一次工具调用的各段（参数分一个增量发完），不带结束段 */
+export function toolCall(
+  toolName: string,
+  input: unknown = {},
+  id = `call-${toolName}`,
+): StreamPart[] {
+  const json = JSON.stringify(input);
+  return [
+    { type: 'tool-input-start', id, toolName },
+    { type: 'tool-input-delta', id, delta: json },
+    { type: 'tool-input-end', id },
+    { type: 'tool-call', toolCallId: id, toolName, input: json },
+  ];
+}
+
+/** 调用工具的一步：给出的各段（工具调用，可以带一段文字）加上 tool-calls 的结束段 */
+export const calls = (...parts: StreamPart[][]): StreamPart[] => [
+  ...parts.flat(),
+  finish('tool-calls'),
+];
+
+/** 只有一段文字的完整回答；用量默认见 usage() */
+export const answer = (text: string, used?: FinishPart['usage']): StreamPart[] => [
+  ...textParts(text),
+  finish('stop', used),
+];
+
+/**
+ * 模型接口回的 HTTP 错误；不给 statusCode 时是连不上。带 retry-after-ms: 0，SDK 重试时不等待。
+ * 能不能重试默认由 SDK 按状态码定（连不上算能重试），给了 retryable 以它为准；body 是响应体，默认没有
+ */
+export function httpError(
+  statusCode?: number,
+  { retryable, body }: { retryable?: boolean; body?: string } = {},
+): APICallError {
+  return new APICallError({
+    message: statusCode === undefined ? 'Cannot connect to API' : `HTTP ${statusCode}`,
+    url: 'http://mock.test/v1/chat/completions',
+    requestBodyValues: {},
+    statusCode,
+    responseHeaders: { 'retry-after-ms': '0' },
+    responseBody: body,
+    isRetryable: retryable ?? (statusCode === undefined ? true : undefined),
+  });
+}
+
+/** 401：key 不对，不重试 */
+export function unauthorized(): APICallError {
+  return new APICallError({
+    message: 'Unauthorized',
+    url: 'https://example.invalid/v1/chat/completions',
+    requestBodyValues: {},
+    statusCode: 401,
+    isRetryable: false,
+  });
+}
+
+/** 中止时 fetch 抛的错 */
+export const abortError = () => new DOMException('This operation was aborted', 'AbortError');
+
+/** 吐完 parts 以后挂着，直到 signal 中止时以 AbortError 出错（像 fetch；已经中止的立即出错） */
+export function hangUntilAbort(
+  parts: StreamPart[],
+  signal: AbortSignal | undefined,
+): ReadableStream<StreamPart> {
+  return new ReadableStream<StreamPart>({
+    start(controller) {
+      for (const part of parts) controller.enqueue(part);
+      const stop = () => controller.error(abortError());
+      if (signal?.aborted) stop();
+      else signal?.addEventListener('abort', stop, { once: true });
+    },
+  });
+}
+
+/** 模型第 call 次调用收到的 prompt（含 system），每条消息的内容拼成一段文本，文字以外的部分写成 <类型> */
+export function promptOf(
+  model: MockLanguageModelV4,
+  call: number,
+): Array<{ role: string; text: string }> {
+  return (model.doStreamCalls[call]?.prompt ?? []).map((m) => ({
+    role: m.role,
+    text:
+      typeof m.content === 'string'
+        ? m.content
+        : m.content.map((part) => (part.type === 'text' ? part.text : `<${part.type}>`)).join(''),
+  }));
+}
+
+export async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
+  const chunks: MessageChunk[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 用真实时间轮询，直到 check 成立；超过 timeoutMs 毫秒抛错 */
+export async function until(
+  check: () => boolean | Promise<boolean>,
+  timeoutMs = 2000,
+): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  while (!(await check())) {
+    if (performance.now() > deadline) throw new Error('等待超时');
+    await sleep(5);
+  }
+}
+
+/** 把假的 Date 往后拨 */
+export function advance(ms: number): void {
+  vi.setSystemTime(Date.now() + ms);
+}
+
+/** 一个开关：wait() 在 open() 之前一直挂着 */
+export function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open, wait: () => opened };
+}
+
+export type LogEntry = {
+  level: 'info' | 'warn' | 'error';
+  msg: string;
+  fields: Record<string, unknown>;
+};
+
+/** 记下每一行日志的 logger */
+export function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
+  const entries: LogEntry[] = [];
+  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
+    entries.push({ level, msg, fields: fields as Record<string, unknown> });
+  };
+  return {
+    logger: { info: record('info'), warn: record('warn'), error: record('error') },
+    entries,
+  };
+}
+
+/** 消息名为 msg 的那几行 */
+export const logsOf = (entries: LogEntry[], msg: string) =>
+  entries.filter((entry) => entry.msg === msg);
+
+export const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
 
 /**
  * 一份定死的设置（测试里用）：设置来源每次给同一个对象，之后不变。只有 model 必给，没给的项用默认值

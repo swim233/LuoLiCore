@@ -12,19 +12,16 @@ import {
   type ConversationSettings,
   type ConversationStore,
   type ContextUsage,
-  type Logger,
   type Message,
-  type MessageChunk,
   type ToolDefinition,
 } from './index.js';
 import { formatForModel } from './prompt.js';
 import { testPrompts } from './test-prompts.js';
+import { readAll, recordingLogger, usage, finish, textParts, type StreamPart } from './test-kit.js';
 
 // 现在的上下文占了多少（Conversation.contextUsage，Telegram 的 /usage，ADR-0026）。比例的「之前的字数」拿
 // mock 模型实际收到的那次请求来数（数法同核心：只数正文），和核心自己算的对上
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Call = MockLanguageModelV4['doStreamCalls'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -39,27 +36,9 @@ afterEach(async () => {
 
 // ---- 模型的输出 ----
 
-/** 用量：input 为 null 时是服务端没报输入 */
-function usage(input: number | null) {
-  return {
-    inputTokens: {
-      total: input ?? undefined,
-      noCache: input ?? undefined,
-      cacheRead: undefined,
-      cacheWrite: undefined,
-    },
-    outputTokens: { total: 1, text: 1, reasoning: undefined },
-  };
-}
-
-/** 这一步用文字回答，input 是这一步的输入 token */
+/** 用文字回答的一步，input 是这一步的输入 token（null 是服务端没报） */
 function answer(text: string, input: number | null = 1): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-    { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage: usage(input) },
-  ];
+  return [...textParts(text), finish('stop', usage({ input }))];
 }
 
 /** 这一步调用 dice */
@@ -67,11 +46,7 @@ function rolls(input = 1): StreamPart[] {
   const json = JSON.stringify({ sides: 6 });
   return [
     { type: 'tool-call', toolCallId: 'c1', toolName: 'dice', input: json },
-    {
-      type: 'finish',
-      finishReason: { unified: 'tool-calls', raw: undefined },
-      usage: usage(input),
-    },
+    finish('tool-calls', usage({ input })),
   ];
 }
 
@@ -84,12 +59,6 @@ function scripted(...calls: StreamPart[][]): MockLanguageModelV4 {
       return { stream: simulateReadableStream({ chunks: call }) };
     },
   });
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
 }
 
 // ---- 工具 ----
@@ -183,8 +152,6 @@ function estimated(usage: ContextUsage) {
 
 // ---- 会话 ----
 
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
 /**
  * 一个网页会话（标题「读书会」），设置来源可以在中途改（改 settings）。压缩阈值调得很高：回复的输入 token
  * 给得大，比例的精度高，又不会触发自动压缩
@@ -208,10 +175,7 @@ async function setup({
   }
   const raw = await storage.openConversation(conversationId);
   const store = wrap ? wrap(raw) : raw;
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   const model = scripted(...calls);
   const settings: { current: ConversationSettings } = {
     current: {

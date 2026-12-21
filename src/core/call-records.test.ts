@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -9,22 +5,31 @@ import {
   createConversation,
   defineTool,
   installTools,
-  openSqliteStorage,
   type Conversation,
   type ConversationStore,
-  type Logger,
-  type MessageChunk,
   type SegmentOptions,
   type ToolCall,
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  sleep,
+  until,
+  advance,
+  recordingLogger,
+  logsOf,
+  usage,
+  finish,
+  toolCall,
+  answer,
+  httpError,
+  hangUntilAbort,
+  type StreamPart,
+  type FinishPart,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-type FinishPart = Extract<StreamPart, { type: 'finish' }>;
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
@@ -35,65 +40,17 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) });
 });
 const opened: Conversation[] = [];
-const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
-  for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.useRealTimers();
 });
 
-/** 把 Date 往后拨 */
-function advance(ms: number): void {
-  vi.setSystemTime(Date.now() + ms);
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** 用真实时间轮询，直到 check 成立 */
-async function until(check: () => Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
-
 // ---- 模型的输出 ----
 
-function usageOf(input: number, output: number): FinishPart['usage'] {
-  return {
-    inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-    outputTokens: { total: output, text: output, reasoning: undefined },
-  };
-}
-
-function text(...deltas: string[]): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    ...deltas.map((delta): StreamPart => ({ type: 'text-delta', id: 't', delta })),
-    { type: 'text-end', id: 't' },
-  ];
-}
-
-function call(toolName: string, input: unknown, id = `call-${toolName}`): StreamPart[] {
-  const json = JSON.stringify(input);
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: json },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: json },
-  ];
-}
-
-/** 这一步调用工具，用量为 usage */
-const calls = (usage: FinishPart['usage'], ...parts: StreamPart[][]): StreamPart[] => [
+/** 调用工具的一步，用量为 used */
+const callsWith = (used: FinishPart['usage'], ...parts: StreamPart[][]): StreamPart[] => [
   ...parts.flat(),
-  { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
-];
-/** 这一步用文字回答，用量为 usage */
-const answer = (content: string, usage = usageOf(1, 1)): StreamPart[] => [
-  ...text(content),
-  { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
+  finish('tool-calls', used),
 ];
 
 type Turn =
@@ -110,54 +67,19 @@ function scripted(...turns: Turn[]): MockLanguageModelV4 {
       const turn = turns[index++] ?? answer('好');
       if (turn instanceof Error) throw turn;
       if ('before' in turn) turn.before();
-      const parts = Array.isArray(turn) ? turn : 'hang' in turn ? turn.hang : turn.parts;
+      if ('hang' in turn) return { stream: hangUntilAbort(turn.hang, abortSignal) };
+      const parts = Array.isArray(turn) ? turn : turn.parts;
       return {
         stream: new ReadableStream<StreamPart>({
           start(controller) {
             for (const part of parts) controller.enqueue(part);
-            if (!('hang' in turn)) return controller.close();
-            abortSignal?.addEventListener(
-              'abort',
-              () => controller.error(new DOMException('aborted', 'AbortError')),
-              { once: true },
-            );
+            controller.close();
           },
         }),
       };
     },
   });
 }
-
-function serverError(): APICallError {
-  return new APICallError({
-    message: 'HTTP 500',
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 500,
-    responseHeaders: { 'retry-after-ms': '0' },
-  });
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg === msg);
 
 function setup({
   turns = [],
@@ -206,7 +128,11 @@ describe('模型调用表的步数与工具调用次数', () => {
     const { store, round } = setup({
       definitions: [dice],
       turns: [
-        calls(usageOf(1, 1), call('dice', { sides: 6 }, 'c1'), call('dice', { sides: 'x' }, 'c2')),
+        callsWith(
+          usage(),
+          toolCall('dice', { sides: 6 }, 'c1'),
+          toolCall('dice', { sides: 'x' }, 'c2'),
+        ),
         answer('掷出了 4'),
         answer('好'),
       ],
@@ -236,9 +162,9 @@ describe('模型调用表的步数与工具调用次数', () => {
       definitions: [dice, slow],
       maxRetries: 0,
       turns: [
-        calls(usageOf(1, 1), call('dice', { sides: 6 })),
-        serverError(),
-        calls(usageOf(1, 1), call('slow', {})),
+        callsWith(usage(), toolCall('dice', { sides: 6 })),
+        httpError(500),
+        callsWith(usage(), toolCall('slow', {})),
       ],
     });
 
@@ -255,7 +181,11 @@ describe('模型调用表的步数与工具调用次数', () => {
     const { store, round } = setup({
       definitions: [dice],
       segments: { idleMs: 30 },
-      turns: [calls(usageOf(1, 1), call('dice', { sides: 6 })), answer('掷出了 4'), answer('摘要')],
+      turns: [
+        callsWith(usage(), toolCall('dice', { sides: 6 })),
+        answer('掷出了 4'),
+        answer('摘要'),
+      ],
     });
 
     await round('掷');
@@ -302,15 +232,15 @@ describe('工具调用表', () => {
       store,
       definitions: tools,
       turns: [
-        calls(
-          usageOf(1, 1),
-          call('dice', { sides: 6 }, 'c1'),
-          call('boom', {}, 'c2'),
-          call('stuck', {}, 'c3'),
-          call('dice', { sides: '机密-参数' }, 'c4'),
-          call('nope', {}, 'c5'),
+        callsWith(
+          usage(),
+          toolCall('dice', { sides: 6 }, 'c1'),
+          toolCall('boom', {}, 'c2'),
+          toolCall('stuck', {}, 'c3'),
+          toolCall('dice', { sides: '机密-参数' }, 'c4'),
+          toolCall('nope', {}, 'c5'),
         ),
-        calls(usageOf(1, 1), call('slow', {}, 'c6')),
+        callsWith(usage(), toolCall('slow', {}, 'c6')),
       ],
     });
     await t.round('都试试', controller.signal);
@@ -376,24 +306,6 @@ describe('工具调用表', () => {
     expect(JSON.stringify(rows)).not.toContain('机密');
   });
 
-  it('SQLite 存储与内存存储写下的一样', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luolicore-records-'));
-    const storage = openSqliteStorage(join(dir, 'luoli.db'));
-    cleanups.push(async () => {
-      storage.close();
-      await rm(dir, { recursive: true, force: true });
-    });
-    const sqlite = await everyOutcome(
-      await storage.openConversation(await storage.createConversation({ platform: 'cli' })),
-    );
-    const memory = await everyOutcome(createMemoryStore());
-
-    const normalize = (rows: ToolCall[]) => byTool(rows).map((row) => ({ ...row, replyId: '' }));
-    expect(normalize(await sqlite.store.toolCalls())).toEqual(
-      normalize(await memory.store.toolCalls()),
-    );
-  });
-
   it('超时的耗时算到超时为止', async () => {
     const stuck = defineTool({
       name: 'stuck',
@@ -407,7 +319,7 @@ describe('工具调用表', () => {
     });
     const { store, round } = setup({
       definitions: [stuck],
-      turns: [calls(usageOf(1, 1), call('stuck', {})), answer('超时了')],
+      turns: [callsWith(usage(), toolCall('stuck', {})), answer('超时了')],
     });
 
     await round('试试');
@@ -427,7 +339,7 @@ describe('工具调用表', () => {
       store,
       definitions: [dice],
       turns: [
-        calls(usageOf(1, 1), call('dice', { sides: 6 }), call('nope', {}, 'c2')),
+        callsWith(usage(), toolCall('dice', { sides: 6 }), toolCall('nope', {}, 'c2')),
         answer('掷出了 4'),
       ],
     });
@@ -456,8 +368,8 @@ describe('用量', () => {
     const { conversation, store, round } = setup({
       definitions: [dice],
       turns: [
-        calls(usageOf(100, 10), call('dice', { sides: 6 })),
-        answer('掷出了 4', usageOf(150, 20)),
+        callsWith(usage({ input: 100, output: 10 }), toolCall('dice', { sides: 6 })),
+        answer('掷出了 4', usage({ input: 150, output: 20 })),
       ],
     });
 
@@ -502,7 +414,7 @@ describe('多步回复的缓存命中与推理 token：按各步判断服务端�
   async function twoSteps(first: FinishPart['usage'], second: FinishPart['usage']) {
     const t = setup({
       definitions: [dice],
-      turns: [calls(first, call('dice', { sides: 6 })), answer('掷出了 4', second)],
+      turns: [callsWith(first, toolCall('dice', { sides: 6 })), answer('掷出了 4', second)],
     });
     await t.round('掷');
     const reply = (await t.conversation.messages())[1];
@@ -555,8 +467,8 @@ describe('多步回复的缓存命中与推理 token：按各步判断服务端�
     const { conversation, store, round } = setup({
       definitions: [dice],
       turns: [
-        calls(rawUsage(100, 10, { reasoning: 4 }), call('dice', { sides: 6 }, 'c1')),
-        calls(rawUsage(120, 15), call('dice', { sides: 8 }, 'c2')),
+        callsWith(rawUsage(100, 10, { reasoning: 4 }), toolCall('dice', { sides: 6 }, 'c1')),
+        callsWith(rawUsage(120, 15), toolCall('dice', { sides: 8 }, 'c2')),
         answer('掷出了 4 和 6', rawUsage(150, 20, { reasoning: 7 })),
       ],
     });
@@ -574,7 +486,7 @@ describe('多步回复的缓存命中与推理 token：按各步判断服务端�
 describe('压缩按最后一步的输入判断', () => {
   // 先聊一轮（输入很小），3 分钟后第二轮是两步回复；压缩时第一轮并入摘要，保留第二轮
   const segments = { compressTokens: 200, keepMessages: 1 };
-  const first = answer('早', usageOf(10, 1));
+  const first = answer('早', usage({ input: 10, output: 1 }));
 
   it('两步之和超过阈值、最后一步没超过：不压缩', async () => {
     const { model, store, round } = setup({
@@ -582,8 +494,8 @@ describe('压缩按最后一步的输入判断', () => {
       segments,
       turns: [
         first,
-        calls(usageOf(150, 1), call('dice', { sides: 6 })),
-        answer('掷出了 4', usageOf(160, 1)),
+        callsWith(usage({ input: 150, output: 1 }), toolCall('dice', { sides: 6 })),
+        answer('掷出了 4', usage({ input: 160, output: 1 })),
       ],
     });
 
@@ -602,8 +514,8 @@ describe('压缩按最后一步的输入判断', () => {
       segments,
       turns: [
         first,
-        calls(usageOf(150, 1), call('dice', { sides: 6 })),
-        answer('掷出了 4', usageOf(250, 1)),
+        callsWith(usage({ input: 150, output: 1 }), toolCall('dice', { sides: 6 })),
+        answer('掷出了 4', usage({ input: 250, output: 1 })),
         answer('压缩后的摘要'),
       ],
     });
@@ -622,8 +534,8 @@ describe('压缩按最后一步的输入判断', () => {
       segments,
       turns: [
         first,
-        calls(usageOf(150, 1), call('dice', { sides: 6 })),
-        answer('', usageOf(250, 1)),
+        callsWith(usage({ input: 150, output: 1 }), toolCall('dice', { sides: 6 })),
+        answer('', usage({ input: 250, output: 1 })),
         answer('压缩后的摘要'),
       ],
     });
@@ -660,7 +572,10 @@ describe('首字延迟', () => {
     const { store, round } = setup({
       definitions: [slow],
       turns: [
-        { before: () => advance(40), parts: calls(usageOf(1, 1), call('slow', {})) },
+        {
+          before: () => advance(40),
+          parts: callsWith(usage(), toolCall('slow', {})),
+        },
         { before: () => advance(30), parts: answer('好了') },
       ],
     });

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,22 +9,25 @@ import {
   MemoryMergeConflict,
   runMemoryMerge,
   ToolError,
-  type Logger,
   type Memory,
   type PromptSource,
   type Storage,
   type ToolContext,
 } from './index.js';
-import { fixturePrompts, testPrompts } from './test-prompts.js';
+import { fixture, testPrompts } from './test-prompts.js';
 import { mergeDates } from './memory-merge.js';
+import {
+  logsOf,
+  recordingLogger,
+  usage,
+  finish,
+  textParts,
+  hangUntilAbort,
+  type StreamPart,
+} from './test-kit.js';
 
 // 合并记忆的请求（memory-merge.ts）：另开的一次请求，只有合并的指令和一条 user 消息（往事和各条记忆），工具只有调用方给
 // 的那一个，最多 3 次，工具执行成功就停。看的是 mock 模型实际收到的请求和存储里记下的账。提示词用测试自己的固定副本
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
-const fixture = (file: string) => readFileSync(join(fixturePrompts, file), 'utf8').trim();
 
 // 固定时区（日期按本机时区写）与时钟：上海时间 2026-12-19（周六）08:30
 let originalTz: string | undefined;
@@ -48,23 +49,10 @@ afterEach(() => {
 
 // ---- 模型的输出 ----
 
-function finish(reason: 'stop' | 'tool-calls'): StreamPart {
-  return {
-    type: 'finish',
-    finishReason: { unified: reason, raw: undefined },
-    usage: {
-      inputTokens: { total: 100, noCache: 100, cacheRead: undefined, cacheWrite: undefined },
-      outputTokens: { total: 20, text: 20, reasoning: undefined },
-    },
-  };
-}
+/** 每一步报的用量：输入 100、输出 20（下面断言记账的数） */
+const used = usage({ input: 100, output: 20 });
 
-const answer = (text: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  finish('stop'),
-];
+const answer = (text: string): StreamPart[] => [...textParts(text), finish('stop', used)];
 
 let callIds = 0;
 const submit = (input: unknown): StreamPart[] => [
@@ -74,7 +62,7 @@ const submit = (input: unknown): StreamPart[] => [
     toolName: 'merge_memories',
     input: JSON.stringify(input),
   },
-  finish('tool-calls'),
+  finish('tool-calls', used),
 ];
 
 type Attempt = StreamPart[] | 'hang';
@@ -85,24 +73,11 @@ function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
     doStream: async ({ abortSignal }) => {
       const next = attempts[index++];
       if (next === undefined) throw new Error('mock 模型没有更多脚本');
-      if (next === 'hang') {
-        return {
-          stream: new ReadableStream<StreamPart>({
-            start(controller) {
-              const stop = () =>
-                controller.error(new DOMException('This operation was aborted', 'AbortError'));
-              if (abortSignal?.aborted) stop();
-              else abortSignal?.addEventListener('abort', stop, { once: true });
-            },
-          }),
-        };
-      }
+      if (next === 'hang') return { stream: hangUntilAbort([], abortSignal) };
       return { stream: simulateReadableStream({ chunks: next }) };
     },
   });
 }
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
 
 /**
  * 一个会话（网页），三条记忆：b00001 11-20 新增、12-14 改过，b00002 12-10 新增，b00003 12-18 新增（都是上海时间）；
@@ -164,10 +139,7 @@ async function setup({
   const digest = await storage.memoryDigest(conversationId);
   const store = await storage.openConversation(conversationId);
 
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
 
   const received: Array<{ input: unknown; ctx: ToolContext }> = [];
   const queue = [...responses];
@@ -205,8 +177,6 @@ async function setup({
   });
   return { result, store, storage, conversationId, entries, received, memories };
 }
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((entry) => entry.msg === msg);
 
 /** 测试用的副本里合并的指令，今天是 2026-12-19（周六），cutoff 是 2026-12-05（周六） */
 const instruction = fixture('memory-merge.md')

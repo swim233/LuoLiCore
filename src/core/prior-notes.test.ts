@@ -14,25 +14,22 @@ import {
   segmentDefaults,
   type Conversation,
   type ConversationSettings,
-  type MessageChunk,
   type PriorNotes,
   type PromptSource,
 } from './index.js';
 import { fixturePrompts } from './test-prompts.js';
 import { createMemoryStore } from './storage/memory.js';
+import { readAll, usage, finish, textParts, type StreamPart } from './test-kit.js';
 
 /* system 里「之前的对话」那一节的附注（PriorNotes）：调用方经设置给，摘要那一节的头一句、清空的那一句各接在句号
    之前（提示词文件里的 {{note}}）；回复、摘要、整理记忆、估算上下文开始时随设置各取一次。提示词是测试自己写的
    假内容，不拿仓库里的文字做断言 */
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
 const alice = { id: 'u-alice', name: 'Alice' };
 const persona = '假的人设';
 const messageFormat = '假的消息格式说明';
-const titleSection = (title: string) => `假的当前会话：${title}`;
-const summarySection = (summary: string, note = '') =>
+const fakeTitleSection = (title: string) => `假的当前会话：${title}`;
+const fakeSummarySection = (summary: string, note = '') =>
   `## 假的之前\n\n假的摘要说明${note}。\n\n${summary}`;
 /** 照这几节拼出来的 system */
 const system = (...sections: string[]) => [persona, messageFormat, ...sections].join('\n\n');
@@ -64,17 +61,9 @@ async function promptDir() {
   return dir;
 }
 
-const usage = (input: number) => ({
-  inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-});
+/** 用文字回答的一步；输入默认报 10 000 token */
 function answer(text: string, input = 10_000): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-    { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage: usage(input) },
-  ];
+  return [...textParts(text), finish('stop', usage({ input }))];
 }
 
 /** 每次调用先执行 before（第几次调用），它给了输出时照它回，不然回答「好」 */
@@ -92,11 +81,6 @@ function model(before?: (call: number) => Promise<StreamPart[] | void>) {
 function systemOf(mock: MockLanguageModelV4, call: number): string | undefined {
   const first = mock.doStreamCalls[call]?.prompt[0];
   return first?.role === 'system' ? first.content : undefined;
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<void> {
-  const reader = stream.getReader();
-  while (!(await reader.read()).done);
 }
 
 /** 整理记忆时允许执行的假工具（整理的请求要有它才会发） */
@@ -178,14 +162,14 @@ describe('附注的位置', () => {
     expect((await conversation.compact({ by: { name: 'Bob' } })).result).toBe('compacted');
     await round('二');
     expect(systemOf(mock, 3)).toBe(
-      system(titleSection('读书会'), summarySection('摘要一', '，原文可查甲')),
+      system(fakeTitleSection('读书会'), fakeSummarySection('摘要一', '，原文可查甲')),
     );
 
     expect((await conversation.clear({ by: { name: 'Bob' } })).result).toBe('cleared');
     await round('三');
     expect(systemOf(mock, 4)).toMatch(
       new RegExp(
-        `^${system(titleSection('读书会'))}\\n\\n## 假的之前\\n\\n假的清空于 [^\\n]+，原文可查乙。$`,
+        `^${system(fakeTitleSection('读书会'))}\\n\\n## 假的之前\\n\\n假的清空于 [^\\n]+，原文可查乙。$`,
       ),
     );
   });
@@ -204,7 +188,7 @@ describe('附注的位置', () => {
     };
 
     const none = await systems();
-    expect(none[3]).toBe(system(titleSection('读书会'), summarySection('摘要一')));
+    expect(none[3]).toBe(system(fakeTitleSection('读书会'), fakeSummarySection('摘要一')));
     expect(none[4]).toMatch(/\n\n## 假的之前\n\n假的清空于 [^\n，]+。$/);
     expect(await systems({})).toEqual(none);
     expect(await systems({ summary: '', cleared: '' })).toEqual(none);
@@ -231,7 +215,7 @@ describe('附注的位置', () => {
     await conversation.clear({ by: { name: 'Bob' } });
     await round('三');
 
-    expect(systemOf(mock, 3)).toBe(system(titleSection('读书会'), '旧的摘要说明。\n\n摘要一'));
+    expect(systemOf(mock, 3)).toBe(system(fakeTitleSection('读书会'), '旧的摘要说明。\n\n摘要一'));
     expect(systemOf(mock, 4)).toMatch(/\n\n旧的清空于 [^\n，]+。$/);
   });
 });
@@ -263,7 +247,7 @@ describe('取的时机：随设置在开始时取一次', () => {
     source.notes = { summary: '，乙' };
     await round('二'); // 3
     expect(systemOf(mock, 3)).toBe(
-      system(titleSection('读书会'), summarySection('摘要一', '，乙')),
+      system(fakeTitleSection('读书会'), fakeSummarySection('摘要一', '，乙')),
     );
 
     source.notes = { summary: '，丙' };
@@ -272,13 +256,13 @@ describe('取的时机：随设置在开始时取一次', () => {
     source.notes = { summary: '，丁' };
     release();
     expect((await compacted).result).toBe('compacted');
-    const withThird = system(titleSection('读书会'), summarySection('摘要一', '，丙'));
+    const withThird = system(fakeTitleSection('读书会'), fakeSummarySection('摘要一', '，丙'));
     expect(systemOf(mock, 4)).toBe(withThird);
     expect(systemOf(mock, 5)).toBe(withThird);
 
     await round('三'); // 6
     expect(systemOf(mock, 6)).toBe(
-      system(titleSection('读书会'), summarySection('摘要二', '，丁')),
+      system(fakeTitleSection('读书会'), fakeSummarySection('摘要二', '，丁')),
     );
   });
 

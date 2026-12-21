@@ -6,37 +6,38 @@ import {
   defineTool,
   installTools,
   type Conversation,
-  type Logger,
   type MessageChunk,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  recordingLogger,
+  logsOf,
+  usage,
+  finish,
+  textParts,
+  answer,
+  hangUntilAbort,
+  type StreamPart,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
 // 回复的「丢掉」口子（ReplyOptions.discard）：正常完成时拿最后一步的文字问一次，说丢掉就不写入历史
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
 const alice = { id: 'u-alice', name: 'Alice' };
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
-const finish = (reason: 'stop' | 'tool-calls'): StreamPart => ({
-  type: 'finish',
-  finishReason: { unified: reason, raw: undefined },
-  usage,
-});
-const text = (value: string, id = 't'): StreamPart[] => [
+/** 每一步报的用量（下面断言回复的 usage 用到输入 10） */
+const used = usage({ input: 10, output: 2 });
+/** 一段文字，id 由调用方给（一步里有几段文字时用） */
+const textWithId = (value: string, id: string): StreamPart[] => [
   { type: 'text-start', id },
   { type: 'text-delta', id, delta: value },
   { type: 'text-end', id },
 ];
-const answer = (value: string): StreamPart[] => [...text(value), finish('stop')];
-const toolCall = (input: unknown): StreamPart[] => [
+/** 调一次 note 工具的一步 */
+const noteCall = (input: unknown): StreamPart[] => [
   { type: 'tool-call', toolCallId: 'call-1', toolName: 'note', input: JSON.stringify(input) },
-  finish('tool-calls'),
+  finish('tool-calls', used),
 ];
 
 /** 依次给出每次请求的段；{ hang } 给出这些段后挂起，直到被中止 */
@@ -47,24 +48,19 @@ function scripted(...turns: Turn[]): MockLanguageModelV4 {
     doStream: async ({ abortSignal }) => {
       const turn = turns[index++];
       if (turn === undefined) throw new Error('mock 模型没有更多脚本');
+      if (!Array.isArray(turn) && 'hang' in turn) {
+        return { stream: hangUntilAbort(turn.hang, abortSignal) };
+      }
       return {
         stream: new ReadableStream<StreamPart>({
           start(controller) {
             if (Array.isArray(turn)) {
               for (const part of turn) controller.enqueue(part);
               controller.close();
-            } else if ('error' in turn) {
+            } else {
               for (const part of turn.error) controller.enqueue(part);
               controller.enqueue({ type: 'error', error: { message: '服务端过载' } });
               controller.close();
-            } else {
-              for (const part of turn.hang) controller.enqueue(part);
-              abortSignal?.addEventListener(
-                'abort',
-                () =>
-                  controller.error(new DOMException('This operation was aborted', 'AbortError')),
-                { once: true },
-              );
             }
           },
         }),
@@ -73,24 +69,13 @@ function scripted(...turns: Turn[]): MockLanguageModelV4 {
   });
 }
 
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { msg: string; fields: Record<string, unknown> };
-
 const opened: Conversation[] = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
 });
 
 function setup(...turns: Turn[]) {
-  const entries: LogEntry[] = [];
-  const record = (fields: object, msg: string) =>
-    entries.push({ msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record, warn: record, error: record };
+  const { logger, entries } = recordingLogger();
   const store = createMemoryStore();
   // 记一笔的工具：看副作用发生没有
   const notes: string[] = [];
@@ -122,7 +107,7 @@ function setup(...turns: Turn[]) {
     };
     return readAll(conversation.reply({ discard, abortSignal: abort }));
   }
-  const replyEnds = () => entries.filter(({ msg }) => msg === 'reply.end');
+  const replyEnds = () => logsOf(entries, 'reply.end');
   return { conversation, store, notes, asked, round, replyEnds, entries };
 }
 
@@ -133,7 +118,7 @@ const finishOf = (chunks: MessageChunk[]) =>
 
 describe('回复的丢掉口子', () => {
   it('正常完成、说丢掉：不写入历史；模型调用表照常一行；流正常结束，finish 段带着 discarded', async () => {
-    const s = setup(answer('看了一下，不用说。[不回复]'));
+    const s = setup(answer('看了一下，不用说。[不回复]', used));
     const chunks = await s.round(true);
 
     expect(s.asked).toEqual(['看了一下，不用说。[不回复]']);
@@ -148,7 +133,7 @@ describe('回复的丢掉口子', () => {
   });
 
   it('不丢：和以前一样写入，finish 段没有 discarded', async () => {
-    const s = setup(answer('有一条新的预警。'));
+    const s = setup(answer('有一条新的预警。', used));
     const chunks = await s.round(false);
 
     expect(s.asked).toEqual(['有一条新的预警。']);
@@ -161,9 +146,9 @@ describe('回复的丢掉口子', () => {
 
   it('多步的回复（先说话、调工具，最后一步回标记）：只拿最后一步的文字问，整条连同工具调用都不写入；工具做了的事不撤回', async () => {
     const s = setup(
-      [...text('我查一下。'), ...toolCall({ text: '看过了' })],
-      answer('[不回复]'),
-      answer('好的'),
+      [...textParts('我查一下。'), ...noteCall({ text: '看过了' })],
+      answer('[不回复]', used),
+      answer('好的', used),
     );
     await s.round((value) => value.trim().endsWith('[不回复]'));
 
@@ -184,9 +169,9 @@ describe('回复的丢掉口子', () => {
 
   it('最后一步的几段文字用换行连起来问；最后一步没有文字时不问', async () => {
     const s = setup(
-      [...text('第一段', 'a'), ...text('第二段', 'b'), finish('stop')],
-      [...text('先说一句'), ...toolCall({ text: 'x' })],
-      [finish('stop')],
+      [...textWithId('第一段', 'a'), ...textWithId('第二段', 'b'), finish('stop', used)],
+      [...textParts('先说一句'), ...noteCall({ text: 'x' })],
+      [finish('stop', used)],
     );
     await s.round(false);
     expect(s.asked).toEqual(['第一段\n第二段']);
@@ -202,8 +187,8 @@ describe('回复的丢掉口子', () => {
   });
 
   it('出错、中止时不问，照原来的规则写入', async () => {
-    const failing = setup([...text('先说一句'), ...toolCall({ text: 'x' })], {
-      error: text('写到一半'),
+    const failing = setup([...textParts('先说一句'), ...noteCall({ text: 'x' })], {
+      error: textParts('写到一半'),
     });
     const chunks = await failing.round(true);
     expect(chunks.some(({ type }) => type === 'error')).toBe(true);
@@ -211,7 +196,7 @@ describe('回复的丢掉口子', () => {
     const [, failed] = await failing.conversation.messages();
     expect(failed).toMatchObject({ role: 'assistant', metadata: { failed: true } });
 
-    const aborting = setup({ hang: text('说到一半') });
+    const aborting = setup({ hang: textParts('说到一半') });
     const controller = new AbortController();
     const reading = aborting.round(true, controller.signal);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -223,7 +208,7 @@ describe('回复的丢掉口子', () => {
   });
 
   it('问的函数抛错：当作不丢，照常写入，记一行日志', async () => {
-    const s = setup(answer('[不回复]'));
+    const s = setup(answer('[不回复]', used));
     await s.round(() => {
       throw new Error('坏了');
     });

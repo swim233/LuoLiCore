@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -13,16 +13,21 @@ import {
   type Conversation,
   type ConversationStore,
   type FileStore,
-  type Logger,
   type MessageChunk,
 } from './index.js';
 import { withUnreadable } from './image-fallback.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  base64,
+  recordingLogger,
+  answer,
+  httpError,
+  type StreamPart,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Prompt = MockLanguageModelV4['doStreamCalls'][number]['prompt'];
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -33,7 +38,6 @@ const png = (...rest: number[]) => ({
 // 文件头完好、后面是乱码的图片：能通过文件头检查，模型服务会拒收
 const broken = png(0xde, 0xad);
 const fine = png(1, 2, 3);
-const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
 
 const opened: Conversation[] = [];
 const cleanups: Array<() => Promise<void>> = [];
@@ -41,33 +45,6 @@ afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
-
-function httpError(statusCode: number): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    responseHeaders: { 'retry-after-ms': '0' },
-    responseBody: `{"error":{"message":"status ${statusCode}"}}`,
-  });
-}
-
-function textParts(text: string): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-    {
-      type: 'finish',
-      finishReason: { unified: 'stop', raw: undefined },
-      usage: {
-        inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-        outputTokens: { total: 1, text: 1, reasoning: undefined },
-      },
-    },
-  ];
-}
 
 /** 请求里所有图片的数据（base64） */
 function imagesIn(prompt: Prompt): string[] {
@@ -103,20 +80,20 @@ function rejecting({
         throw httpError(code);
       }
       const next = replies[reply++] ?? '好';
-      const chunks = typeof next === 'string' ? textParts(next) : next;
+      const chunks = typeof next === 'string' ? answer(next) : next;
       return { stream: simulateReadableStream({ chunks }) };
     },
   });
 }
 
 /** 模型第 call 次请求里除 system 外的消息 */
-function messagesOf(model: MockLanguageModelV4, call: number) {
+function rawMessagesOf(model: MockLanguageModelV4, call: number) {
   return (model.doStreamCalls[call]?.prompt ?? []).filter((m) => m.role !== 'system');
 }
 
 /** 请求里用户消息的内容，图片写成「<图片 前 8 位>」，便于看位置 */
 function shapeOf(model: MockLanguageModelV4, call: number): string[] {
-  return messagesOf(model, call).map((message) =>
+  return rawMessagesOf(model, call).map((message) =>
     Array.isArray(message.content)
       ? message.content
           .map((part) =>
@@ -130,14 +107,6 @@ function shapeOf(model: MockLanguageModelV4, call: number): string[] {
       : String(message.content),
   );
 }
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
 
 function setup({
   model,
@@ -154,10 +123,7 @@ function setup({
   timeouts?: { firstChunkMs?: number; chunkMs?: number };
   segments?: Parameters<typeof fixedSettings>[0]['segments'];
 }) {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   const conversation = createConversation({
     settings: fixedSettings({ model, maxRetries, timeouts, segments }),
     prompts: testPrompts('你是测试助手'),
@@ -199,7 +165,7 @@ describe('模型拒收图片时恢复', () => {
     await conversation.append({ author: alice, text: '还记得吗' });
     await readAll(conversation.reply());
     expect(model.doStreamCalls).toHaveLength(3);
-    expect(messagesOf(model, 2).slice(0, 1)).toEqual(messagesOf(model, 1));
+    expect(rawMessagesOf(model, 2).slice(0, 1)).toEqual(rawMessagesOf(model, 1));
     expect(imagesIn(model.doStreamCalls[2]!.prompt)).toEqual([]);
 
     expect(entries.filter((e) => e.msg === 'reply.image_fallback')).toEqual([
@@ -364,7 +330,7 @@ describe('模型拒收图片时恢复', () => {
           case 2:
             throw httpError(429);
           default:
-            return { stream: simulateReadableStream({ chunks: textParts('看不清') }) };
+            return { stream: simulateReadableStream({ chunks: answer('看不清') }) };
         }
       },
     });
@@ -418,7 +384,7 @@ describe('模型拒收图片时恢复', () => {
               }),
             };
           default:
-            return { stream: simulateReadableStream({ chunks: textParts('看不清') }) };
+            return { stream: simulateReadableStream({ chunks: answer('看不清') }) };
         }
       },
     });
@@ -551,7 +517,7 @@ describe('模型拒收图片时恢复', () => {
     const model = new MockLanguageModelV4({
       doStream: async () => {
         // 第一次拒收图片；重试给出空回复（不写入回复，标记照样写入）；之后一律 400
-        if (call++ === 1) return { stream: simulateReadableStream({ chunks: textParts('') }) };
+        if (call++ === 1) return { stream: simulateReadableStream({ chunks: answer('') }) };
         throw httpError(400);
       },
     });
@@ -575,7 +541,7 @@ describe('模型拒收图片时恢复', () => {
       doStream: async () => {
         if (call++ === 0) throw httpError(400);
         await gate;
-        return { stream: simulateReadableStream({ chunks: textParts('看不清') }) };
+        return { stream: simulateReadableStream({ chunks: answer('看不清') }) };
       },
     });
     const { conversation, store } = setup({ model });

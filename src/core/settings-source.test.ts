@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -10,17 +10,27 @@ import {
   segmentDefaults,
   type Conversation,
   type ConversationSettings,
-  type Logger,
   type MessageChunk,
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
 import { createMemoryStore } from './storage/memory.js';
+import {
+  readAll,
+  sleep,
+  until,
+  advance,
+  recordingLogger,
+  usage,
+  finish,
+  textParts,
+  toolCall,
+  hangUntilAbort,
+  httpError,
+  type StreamPart,
+} from './test-kit.js';
 
 // 设置来源（ADR-0016）：一次回复、一次摘要开始时取一份，这一次从头到尾用它；分段的四项用到时现取
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
@@ -45,46 +55,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
-
 // ---- 模型的输出 ----
-
-const usageOf = (input: number) => ({
-  inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-});
-
-function finish(reason: 'stop' | 'tool-calls', input = 1): StreamPart {
-  return {
-    type: 'finish',
-    finishReason: { unified: reason, raw: undefined },
-    usage: usageOf(input),
-  };
-}
-
-const text = (value: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: value },
-  { type: 'text-end', id: 't' },
-];
-
-function call(toolName: string, id: string): StreamPart[] {
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: '{}' },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: '{}' },
-  ];
-}
 
 /** 一直调工具的模型：收尾步（toolChoice 为 none）时回答「收尾」，否则调 toolName */
 function toolLover(toolName: string): MockLanguageModelV4 {
@@ -94,8 +65,8 @@ function toolLover(toolName: string): MockLanguageModelV4 {
       stream: simulateReadableStream({
         chunks:
           toolChoice?.type === 'none'
-            ? [...text('收尾'), finish('stop')]
-            : [...call(toolName, `call-${++calls}`), finish('tool-calls')],
+            ? [...textParts('收尾'), finish('stop')]
+            : [...toolCall(toolName, {}, `call-${++calls}`), finish('tool-calls')],
       }),
     }),
   });
@@ -111,8 +82,8 @@ function callsOnce(toolName: string): MockLanguageModelV4 {
       return {
         stream: simulateReadableStream({
           chunks: afterTool
-            ? [...text('好'), finish('stop')]
-            : [...call(toolName, `call-${++calls}`), finish('tool-calls')],
+            ? [...textParts('好'), finish('stop')]
+            : [...toolCall(toolName, {}, `call-${++calls}`), finish('tool-calls')],
         }),
       };
     },
@@ -127,7 +98,9 @@ function answering(...replies: Array<string | { text: string; input: number }>) 
       const next = replies[index++] ?? '好';
       const { text: value, input } = typeof next === 'string' ? { text: next, input: 1 } : next;
       return {
-        stream: simulateReadableStream({ chunks: [...text(value), finish('stop', input)] }),
+        stream: simulateReadableStream({
+          chunks: [...textParts(value), finish('stop', usage({ input }))],
+        }),
       };
     },
   });
@@ -138,7 +111,7 @@ function fixedReply(modelId: string, value: string): MockLanguageModelV4 {
   return new MockLanguageModelV4({
     modelId,
     doStream: async () => ({
-      stream: simulateReadableStream({ chunks: [...text(value), finish('stop')] }),
+      stream: simulateReadableStream({ chunks: [...textParts(value), finish('stop')] }),
     }),
   });
 }
@@ -147,48 +120,9 @@ function fixedReply(modelId: string, value: string): MockLanguageModelV4 {
 function hangingModel(parts: StreamPart[] = []): MockLanguageModelV4 {
   return new MockLanguageModelV4({
     doStream: async ({ abortSignal }) => ({
-      stream: new ReadableStream<StreamPart>({
-        start(controller) {
-          for (const part of parts) controller.enqueue(part);
-          abortSignal?.addEventListener(
-            'abort',
-            () => controller.error(new DOMException('This operation was aborted', 'AbortError')),
-            { once: true },
-          );
-        },
-      }),
+      stream: hangUntilAbort(parts, abortSignal),
     }),
   });
-}
-
-/** 可重试的 503；retry-after-ms 为 0，SDK 重试时不等待 */
-function overloaded(): APICallError {
-  return new APICallError({
-    message: 'HTTP 503',
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 503,
-    responseHeaders: { 'retry-after-ms': '0' },
-    isRetryable: true,
-  });
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
 }
 
 // ---- 一个测试里能改的设置来源 ----
@@ -329,7 +263,7 @@ describe('回复：开始时取一份设置，这次回复从头到尾用它', (
   it('重试次数：改成 0 以后下一次回复只请求一次', async () => {
     const model = new MockLanguageModelV4({
       doStream: async () => {
-        throw overloaded();
+        throw httpError(503);
       },
     });
     const { change, round } = setup({ settings: settingsWith(model, { maxRetries: 2 }) });
@@ -355,7 +289,7 @@ describe('回复：开始时取一份设置，这次回复从头到尾用它', (
       '等待模型输出超时：0.08 秒内没有收到第一段输出',
     );
 
-    const stalls = hangingModel(text('半截').slice(0, -1));
+    const stalls = hangingModel(textParts('半截').slice(0, -1));
     const second = setup({
       settings: settingsWith(stalls, { maxRetries: 0, timeouts: { chunkMs: 50 } }),
     });
@@ -479,8 +413,8 @@ describe('这次回复不给的工具（disabledTools）', () => {
           stream: simulateReadableStream({
             chunks:
               offered && prompt.at(-1)?.role !== 'tool'
-                ? [...call(toolName, `call-${++calls}`), finish('tool-calls')]
-                : [...text('好'), finish('stop')],
+                ? [...toolCall(toolName, {}, `call-${++calls}`), finish('tool-calls')]
+                : [...textParts('好'), finish('stop')],
           }),
         };
       },
@@ -581,8 +515,8 @@ describe('这次的工具清单（tools）', () => {
           stream: simulateReadableStream({
             chunks:
               offered && prompt.at(-1)?.role !== 'tool'
-                ? [...call(toolName, `call-${++calls}`), finish('tool-calls')]
-                : [...text('好'), finish('stop')],
+                ? [...toolCall(toolName, {}, `call-${++calls}`), finish('tool-calls')]
+                : [...textParts('好'), finish('stop')],
           }),
         };
       },
@@ -663,12 +597,12 @@ describe('这次的工具清单（tools）', () => {
           stream: simulateReadableStream({
             chunks: first
               ? [
-                  ...call('gone', 'call-gone'),
-                  ...call('added', 'call-added'),
-                  ...call('both', 'call-both'),
+                  ...toolCall('gone', {}, 'call-gone'),
+                  ...toolCall('added', {}, 'call-added'),
+                  ...toolCall('both', {}, 'call-both'),
                   finish('tool-calls'),
                 ]
-              : [...text('好'), finish('stop')],
+              : [...textParts('好'), finish('stop')],
           }),
         };
       },
@@ -715,8 +649,8 @@ describe('这次的工具清单（tools）', () => {
         return {
           stream: simulateReadableStream({
             chunks: first
-              ? [...call('gone', 'call-gone'), finish('tool-calls')]
-              : [...text('好'), finish('stop')],
+              ? [...toolCall('gone', {}, 'call-gone'), finish('tool-calls')]
+              : [...textParts('好'), finish('stop')],
           }),
         };
       },
@@ -775,7 +709,7 @@ describe('摘要：开始时取一份设置', () => {
       doStream: async () => {
         await gate;
         return {
-          stream: simulateReadableStream({ chunks: [...text('摘要甲'), finish('stop')] }),
+          stream: simulateReadableStream({ chunks: [...textParts('摘要甲'), finish('stop')] }),
         };
       },
     });

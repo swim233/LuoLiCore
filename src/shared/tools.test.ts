@@ -1,17 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { defineTool, type Logger } from '../core/index.js';
+import { defineTool } from '../core/index.js';
 import { setupTools } from './tools.js';
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
+import { recordingLogger } from '../core/test-kit.js';
 
 function recording() {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const lines: string[] = [];
-  return { logger, entries, lines, report: (line: string) => lines.push(line) };
+  return { ...recordingLogger(), lines, report: (line: string) => lines.push(line) };
 }
 
 const tool = (name: string, env?: string[]) =>

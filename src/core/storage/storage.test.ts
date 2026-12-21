@@ -93,7 +93,7 @@ function call(fields: Partial<ModelCall> = {}): ModelCall {
 }
 
 /** 一次工具调用，默认是正常完成的 */
-function toolCall(fields: Partial<ToolCall> = {}): ToolCall {
+function toolCallRow(fields: Partial<ToolCall> = {}): ToolCall {
   return {
     replyId: 'r1',
     tool: 'dice',
@@ -199,14 +199,30 @@ const memoryBackupColumns = [
   'digest',
 ];
 
-/** 去掉第 12 版（合并记忆）加的列、索引、表：用现在的程序建好的库改回更早的版本时用 */
-function undoMergeMigration(db: DatabaseSync): void {
-  db.exec(`
-    DROP INDEX memories_digest;
-    ALTER TABLE memories DROP COLUMN digest;
-    ALTER TABLE memory_backups DROP COLUMN digest;
-    DROP TABLE memory_merge_schedule;
-  `);
+/**
+ * 把用现在的程序建好的库撤回到 version 版：去掉之后各版加的列、索引、表，改版本号。只撤表结构，数据由各用例自己造；
+ * 第 7 版以前的库照旧版本的建表语句从头造，不用它
+ */
+function downgradeTo(db: DatabaseSync, version: number): void {
+  if (version < 7) throw new Error('第 7 版以前的库照旧版本的建表语句从头造');
+  // 第 12 版：合并记忆
+  if (version < 12) {
+    db.exec(`
+      DROP INDEX memories_digest;
+      ALTER TABLE memories DROP COLUMN digest;
+      ALTER TABLE memory_backups DROP COLUMN digest;
+      DROP TABLE memory_merge_schedule;
+    `);
+  }
+  // 第 11 版：图片的描述、Files API 的上传记录
+  if (version < 11) db.exec('DROP TABLE image_captions; DROP TABLE file_uploads;');
+  // 第 10 版：段的 session id
+  if (version < 10) db.exec('ALTER TABLE segments DROP COLUMN session_id');
+  // 第 9 版：插件建的任务
+  if (version < 9) db.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
+  // 第 8 版：留底记下是谁动的
+  if (version < 8) db.exec('ALTER TABLE memory_backups DROP COLUMN changed_by');
+  db.exec(`PRAGMA user_version = ${version}`);
 }
 
 async function tempDir(): Promise<string> {
@@ -786,8 +802,8 @@ describe.each([
     const storage = await open();
     const a = await storage.openConversation(await storage.createConversation({ platform: 'cli' }));
     const b = await storage.openConversation(await storage.createConversation({ platform: 'cli' }));
-    const completed = toolCall();
-    const failed = toolCall({
+    const completed = toolCallRow();
+    const failed = toolCallRow({
       replyId: 'r2',
       toolCallId: 'call_9',
       tool: 'nope',
@@ -797,7 +813,7 @@ describe.each([
       error: 'NoSuchToolError',
       outputChars: undefined,
     });
-    const timeout = toolCall({ outcome: 'timeout', outputChars: undefined });
+    const timeout = toolCallRow({ outcome: 'timeout', outputChars: undefined });
 
     await a.recordToolCall(completed);
     await b.recordToolCall(timeout);
@@ -805,7 +821,7 @@ describe.each([
     completed.step = 9;
     (await a.toolCalls())[0]!.tool = '改过';
 
-    expect(await a.toolCalls()).toEqual([toolCall(), failed]);
+    expect(await a.toolCalls()).toEqual([toolCallRow(), failed]);
     expect(await b.toolCalls()).toEqual([timeout]);
   });
 
@@ -1473,7 +1489,7 @@ describe.each([
       );
       const since = '2026-10-30T16:00:00.000Z';
       const at = (startedAt: string, fields: Partial<ToolCall> = {}) =>
-        toolCall({ startedAt, ...fields });
+        toolCallRow({ startedAt, ...fields });
 
       // 昨天的不算（差 1 毫秒），四种结果都有
       await a.recordToolCall(at('2026-10-30T15:59:59.999Z', { tool: 'web_search' }));
@@ -3481,7 +3497,7 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 版本 11 的库（图片的描述那一轮建的）：记忆、留底没有 digest 列，没有上一次定时合并的表
+    // 版本 11 的库：记忆、留底没有 digest 列，没有上一次定时合并的表
     const storage = openSqliteStorage(path, { newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc') });
     const c = await storage.createConversation({ platform: 'web' });
     await storage.addMemory({ conversationId: c, content: '一', by: 'panel', at: at(9) });
@@ -3496,8 +3512,7 @@ describe('SQLite 存储', () => {
     });
     storage.close();
     const old = new DatabaseSync(path);
-    undoMergeMigration(old);
-    old.exec('PRAGMA user_version = 11');
+    downgradeTo(old, 11);
     const dump = (db: DatabaseSync) =>
       ['conversations', 'segments', 'memories', 'memory_backups'].map((table) =>
         db
@@ -3560,8 +3575,7 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 版本 10 的库（session id 那一轮到图片的描述之前的程序建的）：没有 image_captions、file_uploads。用现在的程序建好
-    // 会话、写进消息和模型调用，再去掉这两张表、版本号改回 10
+    // 版本 10 的库：没有 image_captions、file_uploads。用现在的程序建好会话、写进消息和模型调用，再撤回到版本 10
     const storage = openSqliteStorage(path);
     const id = await storage.createConversation({ platform: 'telegram', title: '群' });
     const store = await storage.openConversation(id);
@@ -3574,10 +3588,7 @@ describe('SQLite 存储', () => {
     await store.recordCall(call());
     storage.close();
     const old = new DatabaseSync(path);
-    old.exec('DROP TABLE image_captions');
-    old.exec('DROP TABLE file_uploads');
-    undoMergeMigration(old);
-    old.exec('PRAGMA user_version = 10');
+    downgradeTo(old, 10);
     const dump = (db: DatabaseSync) =>
       ['conversations', 'messages', 'segments', 'model_calls'].map((table) =>
         db
@@ -3786,11 +3797,11 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('版本 9 的库里一段都没有的会话（第 2 步建的）：升到版本 10 时写进第一段（从 1 开始、标题取那一刻的会话标题、时间取会话的建立时间、新的 session id）；之后读不写库，改名不影响它，重新打开不变', async () => {
+  it('版本 9 的库里一段都没有的会话（早期建会话时还不写第一段）：升到版本 10 时写进第一段（从 1 开始、标题取那一刻的会话标题、时间取会话的建立时间、新的 session id）；之后读不写库，改名不影响它，重新打开不变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 用现在的程序建两个会话，一个留着段、一个删光段，再去掉 session_id、版本号改回 9
+    // 用现在的程序建两个会话，一个留着段、一个删光段，再撤回到版本 9
     const storage = openSqliteStorage(path);
     const kept = await storage.createConversation({ platform: 'cli', title: '有段的' });
     const id = await storage.createConversation({ platform: 'cli', title: '旧名' });
@@ -3801,11 +3812,7 @@ describe('SQLite 存储', () => {
     const old = new DatabaseSync(path);
     old.prepare('DELETE FROM segments WHERE conversation_id = ?').run(id);
     old.prepare('UPDATE conversations SET title = ? WHERE id = ?').run('老群', id);
-    old.exec('ALTER TABLE segments DROP COLUMN session_id');
-    old.exec('DROP TABLE image_captions');
-    old.exec('DROP TABLE file_uploads');
-    undoMergeMigration(old);
-    old.exec('PRAGMA user_version = 9');
+    downgradeTo(old, 9);
     const createdAt = String(
       old.prepare('SELECT created_at FROM conversations WHERE id = ?').get(id)?.created_at,
     );
@@ -3898,8 +3905,7 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 版本 9 的库（插件换到 cordis 那一轮到 session id 之前的程序建的）：段没有 session_id。用现在的程序建好两个会话、
-    // 几段，再去掉那一列、版本号改回 9
+    // 版本 9 的库：段没有 session_id。用现在的程序建好两个会话、几段，再撤回到版本 9
     const storage = openSqliteStorage(path);
     const group = await storage.createConversation({ platform: 'telegram', title: '群' });
     const cli = await storage.createConversation({ platform: 'cli' });
@@ -3909,11 +3915,7 @@ describe('SQLite 存储', () => {
     await store.addSegment({ startSeq: 3, startReason: 'clear', startedBy: bob });
     storage.close();
     const old = new DatabaseSync(path);
-    old.exec('ALTER TABLE segments DROP COLUMN session_id');
-    old.exec('DROP TABLE image_captions');
-    old.exec('DROP TABLE file_uploads');
-    undoMergeMigration(old);
-    old.exec('PRAGMA user_version = 9');
+    downgradeTo(old, 9);
     const dump = (db: DatabaseSync) =>
       ['conversations', 'messages', 'segments'].map((table) =>
         db
@@ -4242,9 +4244,9 @@ describe('SQLite 存储', () => {
     cleanups.push(async () => storage.close());
     const id = await storage.createConversation({ platform: 'cli' });
     const store = await storage.openConversation(id);
-    await store.recordToolCall(toolCall({ toolCallId: 'call_1' }));
+    await store.recordToolCall(toolCallRow({ toolCallId: 'call_1' }));
     await store.recordToolCall(
-      toolCall({
+      toolCallRow({
         tool: 'nope',
         step: 2,
         durationMs: 0,
@@ -4403,7 +4405,7 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 第七阶段到组件库第 4 步的程序建的库：六张表，user_version 为 5
+    // 版本 5 的库：六张表
     const old = new DatabaseSync(path);
     old.exec('PRAGMA journal_mode = WAL');
     old.exec(version1Schema);
@@ -4510,7 +4512,7 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 第六阶段第 7 步到第七阶段第 1 步的程序建的库：五张表，user_version 为 4，各表都有数据
+    // 版本 4 的库：五张表，各表都有数据
     const old = new DatabaseSync(path);
     old.exec('PRAGMA journal_mode = WAL');
     old.exec(version1Schema);
@@ -4614,7 +4616,7 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 第三阶段到第六阶段第 6 步的程序建的库：五张表，user_version 为 3，已有一行工具调用
+    // 版本 3 的库：五张表，已有一行工具调用
     const old = new DatabaseSync(path);
     old.exec('PRAGMA journal_mode = WAL');
     old.exec(version1Schema);
@@ -4633,7 +4635,7 @@ describe('SQLite 存储', () => {
 
     const storage = openSqliteStorage(path);
     const store = await storage.openConversation('c1');
-    await store.recordToolCall(toolCall({ toolCallId: 'call_2', durationMs: 40 }));
+    await store.recordToolCall(toolCallRow({ toolCallId: 'call_2', durationMs: 40 }));
     storage.close();
 
     const db = new DatabaseSync(path, { readOnly: true });
@@ -4652,7 +4654,7 @@ describe('SQLite 存储', () => {
     const reopened = openSqliteStorage(path);
     cleanups.push(async () => reopened.close());
     const rows = await (await reopened.openConversation('c1')).toolCalls();
-    expect(rows).toEqual([toolCall(), toolCall({ toolCallId: 'call_2', durationMs: 40 })]);
+    expect(rows).toEqual([toolCallRow(), toolCallRow({ toolCallId: 'call_2', durationMs: 40 })]);
     expect(rows[0]!.toolCallId).toBeUndefined();
   });
 
@@ -4660,7 +4662,7 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 第二阶段第 8 步的程序建的库：四张表，user_version 为 2，已有一行模型调用
+    // 版本 2 的库：四张表，已有一行模型调用
     const old = new DatabaseSync(path);
     old.exec('PRAGMA journal_mode = WAL');
     old.exec(version1Schema);
@@ -4685,7 +4687,7 @@ describe('SQLite 存储', () => {
     const storage = openSqliteStorage(path);
     const store = await storage.openConversation('c1');
     await store.recordCall(call({ steps: 2, toolCalls: 3 }));
-    await store.recordToolCall(toolCall());
+    await store.recordToolCall(toolCallRow());
     storage.close();
 
     const db = new DatabaseSync(path, { readOnly: true });
@@ -4706,14 +4708,14 @@ describe('SQLite 存储', () => {
     const calls = await (await reopened.openConversation('c1')).calls();
     expect(calls[0]).toMatchObject({ replyId: 'r0', steps: undefined, toolCalls: undefined });
     expect(calls[1]).toEqual(call({ steps: 2, toolCalls: 3 }));
-    expect(await (await reopened.openConversation('c1')).toolCalls()).toEqual([toolCall()]);
+    expect(await (await reopened.openConversation('c1')).toolCalls()).toEqual([toolCallRow()]);
   });
 
   it('版本 1 的库：打开时升到版本 12，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 第 7 步的程序建的库：三张表，user_version 为 1
+    // 版本 1 的库：三张表
     const old = new DatabaseSync(path);
     old.exec('PRAGMA journal_mode = WAL');
     old.exec(version1Schema);
@@ -4836,8 +4838,8 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 版本 7 的库（记忆那一轮的程序建的）：留底没有 changed_by 这一列，任务没有 source_plugin，段没有 session_id。
-    // 用现在的程序建好、写进数据，再去掉这三列、版本号改回 7
+    // 版本 7 的库：留底没有 changed_by 这一列，任务没有 source_plugin，段没有 session_id。
+    // 用现在的程序建好、写进数据，再撤回到版本 7
     const storage = openSqliteStorage(path, { newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc') });
     const c = await storage.createConversation({ platform: 'web' });
     await storage.addMemory({ conversationId: c, content: '一', by: 'assistant', at: at(9) });
@@ -4860,13 +4862,7 @@ describe('SQLite 存储', () => {
     const memories = await storage.listMemories(c);
     storage.close();
     const old = new DatabaseSync(path);
-    old.exec('ALTER TABLE memory_backups DROP COLUMN changed_by');
-    old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
-    old.exec('ALTER TABLE segments DROP COLUMN session_id');
-    old.exec('DROP TABLE image_captions');
-    old.exec('DROP TABLE file_uploads');
-    undoMergeMigration(old);
-    old.exec('PRAGMA user_version = 7');
+    downgradeTo(old, 7);
     old.close();
 
     const migrated = openSqliteStorage(path, { newRef: refsFrom('cccccc') });
@@ -4914,19 +4910,13 @@ describe('SQLite 存储', () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
-    // 版本 8 的库（插件的模块之前的程序建的）：任务没有 source_plugin，段没有 session_id。用现在的程序建好、写进任务，
-    // 再去掉这两列、版本号改回 8
+    // 版本 8 的库：任务没有 source_plugin，段没有 session_id。用现在的程序建好、写进任务，再撤回到版本 8
     const storage = openSqliteStorage(path);
     const c = await storage.createConversation({ platform: 'web' });
     const before = await storage.createTask(newTask(c));
     storage.close();
     const old = new DatabaseSync(path);
-    old.exec('ALTER TABLE tasks DROP COLUMN source_plugin');
-    old.exec('ALTER TABLE segments DROP COLUMN session_id');
-    old.exec('DROP TABLE image_captions');
-    old.exec('DROP TABLE file_uploads');
-    undoMergeMigration(old);
-    old.exec('PRAGMA user_version = 8');
+    downgradeTo(old, 8);
     old.close();
 
     const migrated = openSqliteStorage(path);
@@ -5154,10 +5144,10 @@ describe('SQLite 存储', () => {
       }),
     );
     // 工具调用：dice 三次（一次超时），search 一次失败
-    await group.recordToolCall(toolCall({ durationMs: 100, outputChars: 10 }));
-    await group.recordToolCall(toolCall({ durationMs: 300, outputChars: 30 }));
+    await group.recordToolCall(toolCallRow({ durationMs: 100, outputChars: 10 }));
+    await group.recordToolCall(toolCallRow({ durationMs: 300, outputChars: 30 }));
     await group.recordToolCall(
-      toolCall({
+      toolCallRow({
         startedAt: '2026-10-31T02:00:00.000Z',
         step: 2,
         durationMs: 60_000,
@@ -5166,7 +5156,7 @@ describe('SQLite 存储', () => {
       }),
     );
     await cli.recordToolCall(
-      toolCall({
+      toolCallRow({
         tool: 'search',
         startedAt: '2026-10-31T03:00:00.000Z',
         durationMs: 0,
@@ -5350,7 +5340,7 @@ function dumpVersion6Tables(db: DatabaseSync): Array<Array<Record<string, unknow
 }
 
 /**
- * 造一个版本 6 的库（指令那一轮到记忆之前的程序建的）：一个群，一条消息、两段、一次模型调用、
+ * 造一个版本 6 的库：一个群，一条消息、两段、一次模型调用、
  * 一次工具调用，三个任务（id 3 进行中、7 已完成、12 已取消，中间的 id 删掉过）。返回各表的行
  */
 function createVersion6Library(path: string): Array<Array<Record<string, unknown>>> {
@@ -5409,13 +5399,13 @@ function createVersion6Library(path: string): Array<Array<Record<string, unknown
   }
 }
 
-// 指令那一轮（表结构版本 6）加的段的执行人两列，接在 version5Schema 之后
+// 表结构版本 6 加的段的执行人两列，接在 version5Schema 之后
 const version6Schema = `
 ALTER TABLE segments ADD COLUMN started_by    TEXT;
 ALTER TABLE segments ADD COLUMN started_by_id TEXT;
 `;
 
-// 第七阶段（表结构版本 5）加的任务表，接在 version4Schema 之后
+// 表结构版本 5 加的任务表，接在 version4Schema 之后
 const version5Schema = `
 CREATE TABLE tasks (
   id                         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5437,12 +5427,12 @@ CREATE INDEX tasks_due          ON tasks(status, next_due_at);
 CREATE INDEX tasks_conversation ON tasks(conversation_id, status);
 `;
 
-// 第六阶段第 7 步（表结构版本 4）加的工具调用 id，接在 version3Schema 之后
+// 表结构版本 4 加的工具调用 id，接在 version3Schema 之后
 const version4Schema = `
 ALTER TABLE tool_calls ADD COLUMN tool_call_id TEXT;
 `;
 
-// 第三阶段（表结构版本 3）加的工具调用表与模型调用表的两列，接在 version2Schema 之后
+// 表结构版本 3 加的工具调用表与模型调用表的两列，接在 version2Schema 之后
 const version3Schema = `
 ALTER TABLE model_calls ADD COLUMN steps      INTEGER;
 ALTER TABLE model_calls ADD COLUMN tool_calls INTEGER;
@@ -5463,8 +5453,8 @@ CREATE INDEX tool_calls_time ON tool_calls(started_at);
 CREATE INDEX tool_calls_tool ON tool_calls(tool, started_at);
 `;
 
-// 第 7 步（表结构版本 1）的建表语句，用来造一个旧库
-// 第二阶段第 8 步（表结构版本 2）加的模型调用表，接在 version1Schema 之后，用来造一个版本 2 的库
+// 表结构版本 1 的建表语句，用来造一个旧库
+// 表结构版本 2 加的模型调用表，接在 version1Schema 之后，用来造一个版本 2 的库
 const version2Schema = `
 CREATE TABLE model_calls (
   id                INTEGER PRIMARY KEY,

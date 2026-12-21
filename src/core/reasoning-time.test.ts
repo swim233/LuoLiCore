@@ -12,22 +12,10 @@ import {
   type MessageChunk,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { fixedSettings, finish, textParts, toolCall, type StreamPart } from './test-kit.js';
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 /** 模型输出的一段；pause 停一会儿再接着，hang 一直等到请求被中止 */
 type Item = StreamPart | { pause: number } | { hang: true };
-
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-};
-const finish = (reason: 'stop' | 'tool-calls'): StreamPart => ({
-  type: 'finish',
-  finishReason: { unified: reason, raw: undefined },
-  usage,
-});
 
 /** 一段思考，想 ms 毫秒 */
 function thinking(id: string, ms: number): Item[] {
@@ -36,23 +24,6 @@ function thinking(id: string, ms: number): Item[] {
     { type: 'reasoning-delta', id, delta: '想' },
     { pause: ms },
     { type: 'reasoning-end', id },
-  ];
-}
-
-function text(id: string, value: string): Item[] {
-  return [
-    { type: 'text-start', id },
-    { type: 'text-delta', id, delta: value },
-    { type: 'text-end', id },
-  ];
-}
-
-function call(toolName: string, id: string): Item[] {
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: '{}' },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: '{}' },
   ];
 }
 
@@ -132,8 +103,8 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
   it('每段思考从开始到结束的毫秒数，按 reasoning 段的顺序；多步各段都记', async () => {
     const message = await replyWith(
       scripted(
-        [...thinking('r', 60), ...call('noop', 'c1'), finish('tool-calls')],
-        [...thinking('r', 20), ...text('t', '好了'), finish('stop')],
+        [...thinking('r', 60), ...toolCall('noop', {}, 'c1'), finish('tool-calls')],
+        [...thinking('r', 20), ...textParts('好了'), finish('stop')],
       ),
     );
 
@@ -145,7 +116,7 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
   });
 
   it('没有思考的回复没有这一项', async () => {
-    const message = await replyWith(scripted([...text('t', '好'), finish('stop')]));
+    const message = await replyWith(scripted([...textParts('好'), finish('stop')]));
     expect(message?.metadata).not.toHaveProperty('reasoningMs');
   });
 
@@ -153,7 +124,7 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
     const message = await replyWith(
       scripted([
         ...thinking('a', 30),
-        ...text('t', '先说一句'),
+        ...textParts('先说一句'),
         { type: 'reasoning-start', id: 'b' },
         { type: 'reasoning-delta', id: 'b', delta: '再想想' },
         { hang: true },
@@ -171,7 +142,7 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
   it('出错时只写完成的步：时长也只有那几步的', async () => {
     const message = await replyWith(
       scripted(
-        [...thinking('r', 20), ...call('noop', 'c1'), finish('tool-calls')],
+        [...thinking('r', 20), ...toolCall('noop', {}, 'c1'), finish('tool-calls')],
         [...thinking('r', 20), { type: 'error', error: { message: '服务端过载' } }],
       ),
     );
@@ -185,7 +156,7 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
     const message = await replyWith(
       scripted(
         [...thinking('r', 80), { type: 'error', error: { message: '服务端过载' } }],
-        [...thinking('r', 10), ...text('t', '好了'), finish('stop')],
+        [...thinking('r', 10), ...textParts('好了'), finish('stop')],
       ),
       { maxRetries: 1 },
     );

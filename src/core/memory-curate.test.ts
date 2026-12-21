@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -12,27 +10,32 @@ import {
   installTools,
   ToolError,
   type Conversation,
-  type Logger,
-  type MessageChunk,
   type SegmentOptions,
   type Storage,
   type ToolContext,
   type ToolDefinition,
 } from './index.js';
-import { fixturePrompts, testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { fixture, testPrompts } from './test-prompts.js';
+import {
+  fixedSettings,
+  readAll,
+  recordingLogger,
+  usage,
+  finish,
+  textParts,
+  httpError,
+  hangUntilAbort,
+  type StreamPart,
+} from './test-kit.js';
 
 // 切段时整理记忆（ADR-0026）：空闲切段、自动压缩、手动压缩写摘要之前，核心用和摘要请求相同的前缀另发一次
 // 请求，只执行设置里 curateTools 列的工具；整理的内容不进历史，摘要请求带上整理之后的记忆。看的是 mock 模型
 // 实际收到的请求。提示词用测试自己的固定副本（fixtures/prompts）
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Call = MockLanguageModelV4['doStreamCalls'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
-const fixture = (file: string) => readFileSync(join(fixturePrompts, file), 'utf8').trim();
 
 let originalTz: string | undefined;
 beforeAll(() => {
@@ -54,26 +57,17 @@ afterEach(async () => {
 
 // ---- 模型的输出 ----
 
-function finish(reason: 'stop' | 'tool-calls', input = 1): StreamPart {
-  return {
-    type: 'finish',
-    finishReason: { unified: reason, raw: undefined },
-    usage: {
-      inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-      outputTokens: { total: 2, text: 2, reasoning: undefined },
-    },
-  };
-}
+/** 一步报的用量：输出都是 2（下面断言整理的输出 token 是两步之和 4） */
+const used = (input = 1) => usage({ input, output: 2 });
 
+/** 用文字回答的一步；input 是这一步的输入 token */
 const answer = (text: string, input = 1): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  finish('stop', input),
+  ...textParts(text),
+  finish('stop', used(input)),
 ];
 
-/** 这一步调几个工具（每项是工具名和参数） */
-function calls(...list: Array<[string, unknown]>): StreamPart[] {
+/** 调几个工具的一步（每项是工具名和参数） */
+function callingTools(...list: Array<[string, unknown]>): StreamPart[] {
   return [
     ...list.flatMap(([toolName, input], index): StreamPart[] => [
       {
@@ -83,18 +77,8 @@ function calls(...list: Array<[string, unknown]>): StreamPart[] {
         input: JSON.stringify(input),
       },
     ]),
-    finish('tool-calls'),
+    finish('tool-calls', used()),
   ];
-}
-
-function httpError(statusCode: number): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    isRetryable: false,
-  });
 }
 
 /** 一次请求：段数组原样输出；Error 则请求失败；hang 是一直不输出，直到被中止 */
@@ -107,25 +91,14 @@ function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
       const next = attempts[index++];
       if (next === undefined) throw new Error('mock 模型没有更多脚本');
       if (next instanceof Error) throw next;
-      if (next === 'hang') {
-        return {
-          stream: new ReadableStream<StreamPart>({
-            start(controller) {
-              const stop = () =>
-                controller.error(new DOMException('This operation was aborted', 'AbortError'));
-              if (abortSignal?.aborted) stop();
-              else abortSignal?.addEventListener('abort', stop, { once: true });
-            },
-          }),
-        };
-      }
+      if (next === 'hang') return { stream: hangUntilAbort([], abortSignal) };
       return { stream: simulateReadableStream({ chunks: next }) };
     },
   });
 }
 
 /** 一次请求的全部消息（含 system），每条写成「角色: 文字」，工具调用与结果写成一行标记 */
-function requestOf(call: Call | undefined): string[] {
+function requestLinesOf(call: Call | undefined): string[] {
   return (call?.prompt ?? []).map((message) => {
     const content =
       typeof message.content === 'string'
@@ -141,14 +114,6 @@ function requestOf(call: Call | undefined): string[] {
     return `${message.role}: ${content}`;
   });
 }
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
 
 /** 记忆的编号用可控的来源：第 n 条是 b 加 5 位的 n */
 function storageWithRefs(): Storage {
@@ -260,10 +225,7 @@ async function setup({
       at: new Date(Date.parse('2026-11-19T01:00:00.000Z') + index * 60_000).toISOString(),
     });
   }
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   const tools = memoryTools(storage, conversationId);
   const conversation = createConversation({
     settings: fixedSettings({
@@ -322,11 +284,11 @@ describe('整理的请求', () => {
 
     expect(model.doStreamCalls).toHaveLength(3);
     const [reply, curate, summary] = model.doStreamCalls;
-    const curateRequest = requestOf(curate);
-    const summaryRequest = requestOf(summary);
+    const curateRequest = requestLinesOf(curate);
+    const summaryRequest = requestLinesOf(summary);
     // system 与历史：和摘要请求相同（摘要请求末尾是记忆那一块和摘要指令）
     expect(curateRequest.slice(0, -2)).toEqual(summaryRequest.slice(0, -2));
-    expect(curateRequest[0]).toBe(requestOf(reply)[0]);
+    expect(curateRequest[0]).toBe(requestLinesOf(reply)[0]);
     // 历史：两条用户消息和那次回复
     expect(curateRequest.slice(1, -2)).toHaveLength(3);
     // 末尾：记忆那一块、整理的指令
@@ -350,7 +312,7 @@ describe('整理的请求', () => {
     await s.round();
     await s.conversation.compact({ by: alice });
 
-    const curate = requestOf(model.doStreamCalls[1]);
+    const curate = requestLinesOf(model.doStreamCalls[1]);
     expect(curate.at(-1)).toBe(`user: ${curateIdle}`);
     expect(curate.at(-2)).toMatch(/^assistant: 好/);
   });
@@ -358,7 +320,10 @@ describe('整理的请求', () => {
   it('只执行 curateTools 里的工具（ctx.purpose 是 curate、没有触发者）；别的工具以错误结束、不执行、不记工具调用表', async () => {
     const model = scripted(
       answer('好的明哥'),
-      calls(['lookup', {}], ['add_memory', { content: '小明（uid u-alice）希望被称为「明哥」' }]),
+      callingTools(
+        ['lookup', {}],
+        ['add_memory', { content: '小明（uid u-alice）希望被称为「明哥」' }],
+      ),
       answer('完成'),
       answer('摘要'),
     );
@@ -398,7 +363,7 @@ describe('整理的请求', () => {
   });
 
   it('回复里执行工具时 ctx.purpose 是 reply', async () => {
-    const model = scripted(calls(['add_memory', { content: '甲' }]), answer('记下了'));
+    const model = scripted(callingTools(['add_memory', { content: '甲' }]), answer('记下了'));
     const s = await setup({ model });
     await s.round();
     expect(s.tools.seen.map((entry) => entry.ctx.purpose)).toEqual(['reply']);
@@ -407,9 +372,9 @@ describe('整理的请求', () => {
   it('最多 3 步：第 3 步调的工具照常执行，之后不再请求，接着写摘要', async () => {
     const model = scripted(
       answer('好'),
-      calls(['add_memory', { content: '一' }]),
-      calls(['add_memory', { content: '二' }]),
-      calls(['add_memory', { content: '三' }]),
+      callingTools(['add_memory', { content: '一' }]),
+      callingTools(['add_memory', { content: '二' }]),
+      callingTools(['add_memory', { content: '三' }]),
       answer('摘要'),
     );
     const s = await setup({ model });
@@ -425,7 +390,7 @@ describe('整理的请求', () => {
       'add_memory',
     ]);
     // 第 5 次是摘要请求
-    expect(requestOf(model.doStreamCalls[4]).at(-1)).toMatch(/^user: （以下为系统指令/);
+    expect(requestLinesOf(model.doStreamCalls[4]).at(-1)).toMatch(/^user: （以下为系统指令/);
     expect(model.doStreamCalls[4]!.toolChoice).toEqual({ type: 'auto' });
     expect(done.result === 'compacted' && done.memory).toEqual({
       added: 3,
@@ -446,7 +411,7 @@ describe('整理的请求', () => {
   it('整理的内容不进历史；模型调用表多一行 curate（原因、整理的 id、工具调用次数）', async () => {
     const model = scripted(
       answer('好'),
-      calls(['add_memory', { content: '甲' }]),
+      callingTools(['add_memory', { content: '甲' }]),
       answer('完成'),
       answer('摘要'),
     );
@@ -476,7 +441,7 @@ describe('整理的请求', () => {
   });
 
   it('请求出错：记 memory_curate.failed，摘要照常、切段照常，结果里没有 memory', async () => {
-    const model = scripted(answer('好'), httpError(500), answer('摘要'));
+    const model = scripted(answer('好'), httpError(500, { retryable: false }), answer('摘要'));
     const s = await setup({ model });
     await s.round();
 
@@ -545,7 +510,7 @@ describe('整理的请求', () => {
   });
 
   it('被中止（手动压缩的中止信号）：摘要也不做、不切段；已经做了的记忆改动不撤回', async () => {
-    const model = scripted(answer('好'), calls(['add_memory', { content: '甲' }]), 'hang');
+    const model = scripted(answer('好'), callingTools(['add_memory', { content: '甲' }]), 'hang');
     const s = await setup({ model });
     await s.round();
     const controller = new AbortController();
@@ -578,7 +543,7 @@ describe('整理的请求', () => {
       ['curate', 'idle'],
       ['summary', 'idle'],
     ]);
-    expect(requestOf(idle.doStreamCalls[0]).at(-1)).toBe(`user: ${curateIdle}`);
+    expect(requestLinesOf(idle.doStreamCalls[0]).at(-1)).toBe(`user: ${curateIdle}`);
 
     const compress = scripted(answer('好', 150), answer('完成'), answer('压缩的摘要'));
     const c = await setup({ model: compress, segments: { compressTokens: 100, keepMessages: 1 } });
@@ -593,7 +558,7 @@ describe('整理的请求', () => {
     ]);
     // 范围同摘要：压缩时是 time 早于某一分钟的
     const scope = fixture('summary-scope-before.md').replaceAll('{{time}}', '2026-11-20 09:01');
-    expect(requestOf(compress.doStreamCalls[1]).at(-1)).toBe(
+    expect(requestLinesOf(compress.doStreamCalls[1]).at(-1)).toBe(
       `user: ${fixture('memory-curate.md').replace('{{scope}}', scope)}`,
     );
   });
@@ -625,7 +590,7 @@ describe('不整理的情况', () => {
   it('只允许其中一个时只执行它：被关掉的记忆工具不发给模型，也不执行', async () => {
     const model = scripted(
       answer('好'),
-      calls(['add_memory', { content: '甲' }], ['delete_memory', { memories: ['#b00001'] }]),
+      callingTools(['add_memory', { content: '甲' }], ['delete_memory', { memories: ['#b00001'] }]),
       answer('完成'),
       answer('摘要'),
     );
@@ -651,7 +616,7 @@ describe('摘要请求带的记忆', () => {
   it('开关开着、有记忆：摘要指令前面是整理之后的记忆那一块，摘要指令多那一句', async () => {
     const model = scripted(
       answer('好'),
-      calls(['add_memory', { content: '小明希望被称为「明哥」' }]),
+      callingTools(['add_memory', { content: '小明希望被称为「明哥」' }]),
       answer('完成'),
       answer('摘要'),
     );
@@ -659,7 +624,7 @@ describe('摘要请求带的记忆', () => {
     await s.round();
     await s.conversation.compact({ by: alice });
 
-    const summary = requestOf(model.doStreamCalls[3]);
+    const summary = requestLinesOf(model.doStreamCalls[3]);
     expect(summary.at(-2)).toBe(
       `user: ${block(['#b00001（2026-11-19）回答尽量简短', '#b00002（2026-11-20）小明希望被称为「明哥」'])}`,
     );
@@ -677,7 +642,7 @@ describe('摘要请求带的记忆', () => {
     await s.round();
     await s.conversation.compact({ by: alice });
 
-    const summary = requestOf(model.doStreamCalls[2]);
+    const summary = requestLinesOf(model.doStreamCalls[2]);
     const instruction = summary.at(-1)!;
     expect(instruction).not.toContain(memoryNote);
     const expected = fixture('summary.md')
@@ -694,19 +659,19 @@ describe('摘要请求带的记忆', () => {
     await s.round();
     await s.conversation.compact({ by: alice });
 
-    const summary = requestOf(model.doStreamCalls[1]);
+    const summary = requestLinesOf(model.doStreamCalls[1]);
     expect(summary.at(-1)).not.toContain(memoryNote);
     expect(summary.at(-2)).toMatch(/^assistant: 好/);
     expect(summary.join('\n')).not.toContain('<memory>');
   });
 
   it('整理失败时摘要照样按此刻的记忆带', async () => {
-    const model = scripted(answer('好'), httpError(500), answer('摘要'));
+    const model = scripted(answer('好'), httpError(500, { retryable: false }), answer('摘要'));
     const s = await setup({ model, memories: ['回答尽量简短'] });
     await s.round();
     await s.conversation.compact({ by: alice });
 
-    const summary = requestOf(model.doStreamCalls[2]);
+    const summary = requestLinesOf(model.doStreamCalls[2]);
     expect(summary.at(-2)).toBe(`user: ${block(['#b00001（2026-11-19）回答尽量简短'])}`);
     expect(summary.at(-1)).toContain(memoryNote);
   });
@@ -716,7 +681,7 @@ describe('压缩的结果里整理改了几条', () => {
   it('新增、更新、删除各几条；整理没有改动时三项都是 0', async () => {
     const model = scripted(
       answer('好'),
-      calls(
+      callingTools(
         ['add_memory', { content: '丙' }],
         ['update_memory', { memory: '#b00001', content: '甲改' }],
         ['delete_memory', { memories: ['#b00002'] }],

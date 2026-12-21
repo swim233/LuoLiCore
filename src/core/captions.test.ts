@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -19,27 +17,35 @@ import {
   type ConversationStore,
   type FileStore,
   type ImageCaption,
-  type Logger,
   type Message,
-  type MessageChunk,
   type NewFile,
   type Storage,
 } from './index.js';
-import { fixturePrompts, testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { fixture, testPrompts } from './test-prompts.js';
+import {
+  fixedSettings,
+  readAll,
+  sleep,
+  until,
+  gate,
+  recordingLogger,
+  base64,
+  usage,
+  finish,
+  textParts,
+  httpError,
+  type StreamPart,
+} from './test-kit.js';
 import { captionDefaults } from './captions.js';
 
 // 图片的描述：另开的请求（只有提示词和一张图）、按图的内容存一份、所有会话共用的队列（同时最多 2 张，同一张图只写
 // 一次）、失败与拒收的规矩、等描述、什么时候放进队列（记下的消息、工具结果、补写当前段）、开关、记账。
 // 回复用一个模型、写描述用另一个（captionModel），看的是写描述的模型每次 doStream 收到的请求
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Call = MockLanguageModelV4['doStreamCalls'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
-const fixture = (file: string) => readFileSync(join(fixturePrompts, file), 'utf8').trim();
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -54,34 +60,16 @@ const png = (seed: number): NewFile => ({
   data: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, seed]),
   mediaType: 'image/png',
 });
-const base64 = (file: NewFile) => Buffer.from(file.data).toString('base64');
 
 // ---- 模型 ----
 
-const usage = {
-  inputTokens: { total: 820, noCache: 820, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 36, text: 36, reasoning: undefined },
-};
+/** 每一步报的用量：输入 820、输出 36（下面断言记账的数） */
+const used = usage({ input: 820, output: 36 });
 
-const answer = (text: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-];
-
-function httpError(statusCode: number): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    isRetryable: false,
-  });
-}
+const answer = (text: string): StreamPart[] => [...textParts(text), finish('stop', used)];
 
 /** 一直等着，请求被中止时以中止的原因出错 */
-function hanging(call: Call): StreamPart[] | Promise<never> {
+function waitForAbort(call: Call): StreamPart[] | Promise<never> {
   return new Promise((_, reject) => {
     call.abortSignal?.addEventListener('abort', () => reject(call.abortSignal?.reason), {
       once: true,
@@ -115,36 +103,6 @@ function replyModel(...script: StreamPart[][]): MockLanguageModelV4 {
       stream: simulateReadableStream({ chunks: script[index++] ?? answer('好') }),
     }),
   });
-}
-
-/** 一个开关：open() 之前 wait() 一直等着 */
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  return { open, wait: () => opened };
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
-
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
 }
 
 /**
@@ -227,12 +185,6 @@ const imageIn = (call: Call) => {
 const urlsOf = (message: Message) =>
   message.parts.flatMap((part) => (part.type === 'file' ? [part.url] : []));
 
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
 describe('写描述的请求', () => {
   it('另开一次：instructions 是照片和图片的提示词，只有一条 user 消息、只有这张图（data URL），不带聊天记录；关思考、最多 1000 token、不带会话请求头', async () => {
     const model = captionModel();
@@ -256,7 +208,7 @@ describe('写描述的请求', () => {
           {
             type: 'file',
             mediaType: 'image/png',
-            data: { type: 'data', data: base64(photo) },
+            data: { type: 'data', data: base64(photo.data) },
             providerOptions: undefined,
           },
         ],
@@ -297,10 +249,10 @@ describe('写描述的请求', () => {
     expect(new Map(model.doStreamCalls.map((call) => [imageIn(call), systemOf(call)]))).toEqual(
       new Map([
         [
-          base64(laughing),
+          base64(laughing.data),
           `${fixture('sticker-caption.md')}\n${fixture('sticker-emoji.md').replace('{{emoji}}', '😂')}`,
         ],
-        [base64(plain), fixture('sticker-caption.md')],
+        [base64(plain.data), fixture('sticker-caption.md')],
       ]),
     );
     expect(await t.captionOf(urlsOf(first)[0]!)).toMatchObject({
@@ -384,7 +336,7 @@ describe('队列', () => {
     const seeds = [7, 8, 9];
     const gates = seeds.map(() => gate());
     const model = captionModel(async (call) => {
-      const index = seeds.findIndex((seed) => base64(png(seed)) === sent(call));
+      const index = seeds.findIndex((seed) => base64(png(seed).data) === sent(call));
       await gates[index]!.wait();
       return answer(`第 ${index + 1} 张`);
     });
@@ -398,11 +350,13 @@ describe('队列', () => {
     await until(() => model.doStreamCalls.length === 2);
     await sleep(30);
     expect(model.doStreamCalls).toHaveLength(2);
-    expect(model.doStreamCalls.map(sent).sort()).toEqual([base64(png(7)), base64(png(8))].sort());
+    expect(model.doStreamCalls.map(sent).sort()).toEqual(
+      [base64(png(7).data), base64(png(8).data)].sort(),
+    );
 
     gates[1]!.open();
     await until(() => model.doStreamCalls.length === 3);
-    expect(sent(model.doStreamCalls[2]!)).toBe(base64(png(9)));
+    expect(sent(model.doStreamCalls[2]!)).toBe(base64(png(9).data));
     gates[0]!.open();
     gates[2]!.open();
     await t.captioner.wait(messages.flatMap(urlsOf));
@@ -438,7 +392,11 @@ describe('队列', () => {
 
 describe('失败、写不出、读不了', () => {
   it('失败（出错、写出来是空的）不自动重试，下次有人要它时再写；连着失败 3 次记成写不出，以后不再写', async () => {
-    const replies: Reply[] = [httpError(500), answer('  \n'), httpError(503)];
+    const replies: Reply[] = [
+      httpError(500, { retryable: false }),
+      answer('  \n'),
+      httpError(503, { retryable: false }),
+    ];
     const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
     const t = setup(model);
     const { conversation } = await t.conversation();
@@ -471,7 +429,11 @@ describe('失败、写不出、读不了', () => {
   });
 
   it('成功一次就把失败次数清零', async () => {
-    const replies: Reply[] = [httpError(500), httpError(500), answer('终于写好')];
+    const replies: Reply[] = [
+      httpError(500, { retryable: false }),
+      httpError(500, { retryable: false }),
+      answer('终于写好'),
+    ];
     const model = captionModel((call, index) => replies[index]!);
     const t = setup(model);
     const { conversation } = await t.conversation();
@@ -489,7 +451,11 @@ describe('失败、写不出、读不了', () => {
 
   it('拒收（400、413、422）：去掉关思考的参数再发一次，仍被拒收才记成读不了，以后不再写；失败过的次数照留', async () => {
     for (const status of [400, 413, 422]) {
-      const replies: Reply[] = [httpError(500), httpError(status), httpError(status)];
+      const replies: Reply[] = [
+        httpError(500, { retryable: false }),
+        httpError(status, { retryable: false }),
+        httpError(status, { retryable: false }),
+      ];
       const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
       const t = setup(model);
       const { store, conversation } = await t.conversation();
@@ -518,7 +484,7 @@ describe('失败、写不出、读不了', () => {
   });
 
   it('拒收后去掉关思考的参数再发一次成功：照常存下，算同一次写描述（模型调用一行、两次请求）', async () => {
-    const replies: Reply[] = [httpError(400), answer('一张测试图')];
+    const replies: Reply[] = [httpError(400, { retryable: false }), answer('一张测试图')];
     const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
     const t = setup(model);
     const { store, conversation } = await t.conversation();
@@ -552,8 +518,8 @@ describe('失败、写不出、读不了', () => {
   });
 
   it('拒收后重发的那次出错（不是拒收）、写出来是空的：算一次失败', async () => {
-    for (const second of [httpError(500), answer('  ')]) {
-      const replies: Reply[] = [httpError(400), second];
+    for (const second of [httpError(500, { retryable: false }), answer('  ')]) {
+      const replies: Reply[] = [httpError(400, { retryable: false }), second];
       const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
       const t = setup(model);
       const { conversation } = await t.conversation();
@@ -599,7 +565,7 @@ describe('失败、写不出、读不了', () => {
 
   it('一次最多 60 秒，到时中止、算失败', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const model = captionModel((call) => hanging(call));
+    const model = captionModel((call) => waitForAbort(call));
     const t = setup(model);
     const { id, store } = await t.conversation();
     const url = await t.save(png(15));
@@ -626,9 +592,9 @@ describe('失败、写不出、读不了', () => {
   it('拒收后重发的那次和第一次一起算 60 秒', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const model = captionModel(async (call, index) => {
-      if (index > 0) return hanging(call);
+      if (index > 0) return waitForAbort(call);
       await new Promise((resolve) => setTimeout(resolve, 40_000));
-      return httpError(400);
+      return httpError(400, { retryable: false });
     });
     const t = setup(model);
     const { id, store } = await t.conversation();
@@ -661,7 +627,7 @@ describe('等描述', () => {
     const gates = seeds.map(() => gate());
     const model = captionModel(async (call) => {
       const data = (call.prompt[1]!.content as Array<{ data: { data: string } }>)[0]!.data.data;
-      const index = seeds.findIndex((seed) => base64(png(seed)) === data);
+      const index = seeds.findIndex((seed) => base64(png(seed).data) === data);
       await gates[index]!.wait();
       return answer(`第 ${index + 1} 张`);
     });
@@ -743,7 +709,7 @@ describe('什么时候写', () => {
     const reply = replyModel(
       [
         { type: 'tool-call', toolCallId: 'call-1', toolName: 'fetch_page', input: '{}' },
-        { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+        finish('tool-calls', used),
       ],
       answer('看完了'),
     );
@@ -907,7 +873,7 @@ describe('记账', () => {
   });
 
   it('关闭：中止正在写的（模型调用记成 aborted，描述不改），排着的丢掉，之后不再接新的', async () => {
-    const model = captionModel((call) => hanging(call));
+    const model = captionModel((call) => waitForAbort(call));
     const t = setup(model);
     const { id, store } = await t.conversation();
     const urls = [await t.save(png(34)), await t.save(png(35)), await t.save(png(36))];
@@ -937,8 +903,8 @@ describe('离开队列时通知（onSettled）', () => {
     const open = gate();
     const model = captionModel(async (call) => {
       const sent = imageIn(call);
-      if (sent === base64(photo)) return httpError(500);
-      if (sent === base64(rejected)) return httpError(400);
+      if (sent === base64(photo.data)) return httpError(500, { retryable: false });
+      if (sent === base64(rejected.data)) return httpError(400, { retryable: false });
       await open.wait();
       return answer('一只猫');
     });
@@ -1025,7 +991,7 @@ describe('离开队列时通知（onSettled）', () => {
       },
     ]);
 
-    const model = captionModel((call) => hanging(call));
+    const model = captionModel((call) => waitForAbort(call));
     const urls: string[] = [];
     const s = setup(model, { onSettled: (settled) => urls.push(settled) });
     const c = await s.conversation();

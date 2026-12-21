@@ -16,22 +16,29 @@ import {
   TextAndImages,
   type Conversation,
   type ConversationStore,
-  type Logger,
   type Message,
-  type MessageChunk,
   type NewFile,
   type ToolDefinition,
 } from './index.js';
 import { createTransientImages } from './tool-content.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  until,
+  recordingLogger,
+  logsOf,
+  base64,
+  toolCall,
+  answer,
+  httpError,
+  calls,
+  type StreamPart,
+  type CallOptions,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
 // 工具结果里只在这一次回复交给模型的部分（transient）、给界面的数据（ui），ADR-0024
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
@@ -66,35 +73,9 @@ function png(width: number, height: number, seed = 0): Uint8Array {
   ]);
 }
 const asPng = (data: Uint8Array): NewFile => ({ data, mediaType: 'image/png' });
-const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
 
 // ---- 模型的输出 ----
 
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-};
-
-function finish(reason: 'stop' | 'tool-calls'): StreamPart {
-  return { type: 'finish', finishReason: { unified: reason, raw: undefined }, usage };
-}
-
-function call(toolName: string, id = `call-${toolName}`): StreamPart[] {
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: '{}' },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: '{}' },
-  ];
-}
-
-const calls = (...parts: StreamPart[][]): StreamPart[] => [...parts.flat(), finish('tool-calls')];
-const answer = (text: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  finish('stop'),
-];
 /** 输出一段之后服务端在流里发来错误事件：SDK 按 streamRetries 重新请求这一步 */
 const streamError = (): StreamPart[] => [
   { type: 'text-start', id: 't' },
@@ -109,17 +90,6 @@ const rejected = () =>
     requestBodyValues: {},
     statusCode: 400,
     isRetryable: false,
-  });
-
-/** 可重试的 429；retry-after-ms 为 0，SDK 重试时不等待 */
-const overloaded = () =>
-  new APICallError({
-    message: 'HTTP 429',
-    url: 'http://fake.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 429,
-    isRetryable: true,
-    responseHeaders: { 'retry-after-ms': '0' },
   });
 
 type Attempt = StreamPart[] | Error | ((options: CallOptions) => StreamPart[] | Error);
@@ -185,27 +155,6 @@ const transientPart = (data: Uint8Array) => ({
     luoli: { freshToolImage: expect.stringMatching(/^luoli-transient:[0-9a-f]{64}$/) },
   },
 });
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg === msg);
 
 function toolPartsOf(message: Message | undefined) {
   return (message?.parts ?? []).flatMap((part) =>
@@ -285,7 +234,7 @@ describe('只在这一次回复交给模型的部分', () => {
   it('第 2 步的请求里：常驻的文字和图片在前，然后是这一部分的文字，再是它的图片（带标记）', async () => {
     const kept = png(800, 600);
     const [first, second] = [png(10, 10, 1), png(20, 20, 2)];
-    const model = scriptedModel(calls(call('send')), answer('发好了'));
+    const model = scriptedModel(calls(toolCall('send')), answer('发好了'));
     const { round, fileStore } = setup({
       model,
       definitions: [
@@ -317,7 +266,7 @@ describe('只在这一次回复交给模型的部分', () => {
 
   it('文件存储里没有写进这些图片；历史里只留描述（媒体类型、宽高、字节数），没有数据、没有地址', async () => {
     const [first, second] = [png(10, 10, 1), png(20, 20, 2)];
-    const model = scriptedModel(calls(call('send')), answer('发好了'));
+    const model = scriptedModel(calls(toolCall('send')), answer('发好了'));
     const { round, fileStore, lastReply } = setup({ model, definitions: [sendTool()] });
 
     await round('发两张图');
@@ -340,7 +289,7 @@ describe('只在这一次回复交给模型的部分', () => {
   });
 
   it('同一次回复里后面几步带着同样的内容', async () => {
-    const model = scriptedModel(calls(call('send')), calls(call('dice')), answer('好'));
+    const model = scriptedModel(calls(toolCall('send')), calls(toolCall('dice')), answer('好'));
     const { round } = setup({ model, definitions: [sendTool(), dice] });
 
     await round('发图，再掷个骰子');
@@ -352,7 +301,12 @@ describe('只在这一次回复交给模型的部分', () => {
   });
 
   it('请求阶段的重试（429）、流里出错后的重试：重发的请求里内容相同', async () => {
-    const model = scriptedModel(calls(call('send')), overloaded(), streamError(), answer('好'));
+    const model = scriptedModel(
+      calls(toolCall('send')),
+      httpError(429),
+      streamError(),
+      answer('好'),
+    );
     const { round, store } = setup({ model, definitions: [sendTool()] });
 
     const chunks = await round('发两张图');
@@ -369,7 +323,7 @@ describe('只在这一次回复交给模型的部分', () => {
   it('下一次回复、摘要里整个不出现：常驻的部分照旧', async () => {
     const kept = png(800, 600);
     const model = scriptedModel(
-      calls(call('send')),
+      calls(toolCall('send')),
       answer('发好了'),
       answer('好'),
       answer('Alice 让洛璃发了图。'),
@@ -399,7 +353,7 @@ describe('只在这一次回复交给模型的部分', () => {
   });
 
   it('历史的截短只作用于常驻的文字；不保留（omit）时整个省略', async () => {
-    const model = scriptedModel(calls(call('send')), answer('发好了'), answer('好'));
+    const model = scriptedModel(calls(toolCall('send')), answer('发好了'), answer('好'));
     const { round } = setup({
       model,
       definitions: [sendTool({ text: '一二三四五六七', history: { maxChars: 3 } })],
@@ -415,7 +369,7 @@ describe('只在这一次回复交给模型的部分', () => {
   });
 
   it('工具调用表与 tool.end 的结果长度只算常驻的文字；tool.end 另记这一部分的图片张数', async () => {
-    const model = scriptedModel(calls(call('send')), answer('好'));
+    const model = scriptedModel(calls(toolCall('send')), answer('好'));
     const { round, store, entries } = setup({
       model,
       definitions: [sendTool({ text: '五个字符啊' })],
@@ -434,7 +388,7 @@ describe('只在这一次回复交给模型的部分', () => {
 
   it('不是能交给模型的图片：换成「[图片无法读取]」，记一条 warn（只有类型），调用照常完成', async () => {
     const good = png(10, 10, 1);
-    const model = scriptedModel(calls(call('send')), answer('好'));
+    const model = scriptedModel(calls(toolCall('send')), answer('好'));
     const { round, entries, lastReply } = setup({
       model,
       definitions: [
@@ -497,7 +451,7 @@ describe('只在这一次回复交给模型的部分', () => {
             }),
           };
         }
-        const chunks = requests === 1 ? calls(call('send')) : answer('好');
+        const chunks = requests === 1 ? calls(toolCall('send')) : answer('好');
         return { stream: simulateReadableStream({ chunks }) };
       },
     });
@@ -523,7 +477,12 @@ describe('拒收后换成占位重试', () => {
 
   it('第 2 步带着这一部分的图片被拒收：换成占位重试；常驻的图片一起换，只有常驻的记进 unreadableFiles', async () => {
     const kept = png(800, 600);
-    const model = scriptedModel(calls(call('send')), rejected(), answer('看不清'), answer('好'));
+    const model = scriptedModel(
+      calls(toolCall('send')),
+      rejected(),
+      answer('看不清'),
+      answer('好'),
+    );
     const { round, entries, lastReply, fileStore } = setup({
       model,
       definitions: [sendTool({ images: [asPng(kept)] })],
@@ -556,7 +515,7 @@ describe('拒收后换成占位重试', () => {
   });
 
   it('只有这一部分的图片被拒收：重试成功，助手消息不记 unreadableFiles', async () => {
-    const model = scriptedModel(calls(call('send')), rejected(), answer('看不清'));
+    const model = scriptedModel(calls(toolCall('send')), rejected(), answer('看不清'));
     const { round, lastReply } = setup({ model, definitions: [sendTool()] });
 
     const chunks = await round('发两张图');
@@ -579,7 +538,12 @@ describe('给界面的数据', () => {
   const ui = { files: [{ kind: 'image', name: 'cat.jpg', bytes: 1234 }], failed: ['UI-MARK'] };
 
   it('存进历史、出现在回复流里工具结果的那一段；不在任何一次发给模型的请求里，不算结果长度', async () => {
-    const model = scriptedModel(calls(call('send')), answer('好'), answer('好'), answer('摘要'));
+    const model = scriptedModel(
+      calls(toolCall('send')),
+      answer('好'),
+      answer('好'),
+      answer('摘要'),
+    );
     const { round, store } = setup({
       model,
       definitions: [sendTool({ text: '已发送', transient: {}, ui })],
@@ -606,7 +570,7 @@ describe('给界面的数据', () => {
   });
 
   it('经过一遍 JSON：存下的是转出来的值（undefined 的字段去掉，Date 变成字符串）', async () => {
-    const model = scriptedModel(calls(call('send')), answer('好'));
+    const model = scriptedModel(calls(toolCall('send')), answer('好'));
     const { round, lastReply } = setup({
       model,
       definitions: [
@@ -629,7 +593,7 @@ describe('给界面的数据', () => {
   });
 
   it('转不了 JSON：这次调用失败，模型看到说明；常驻的图片没有存', async () => {
-    const model = scriptedModel(calls(call('send')), answer('好'));
+    const model = scriptedModel(calls(toolCall('send')), answer('好'));
     const { round, lastReply, fileStore, entries } = setup({
       model,
       definitions: [sendTool({ images: [asPng(png(8, 8))], ui: { size: 10n } })],
@@ -645,7 +609,7 @@ describe('给界面的数据', () => {
   });
 
   it('工具调用出错时没有这份数据', async () => {
-    const model = scriptedModel(calls(call('broken')), answer('好'));
+    const model = scriptedModel(calls(toolCall('broken')), answer('好'));
     const { round, lastReply } = setup({
       model,
       definitions: [
@@ -986,12 +950,3 @@ describe('上下文大小的估算', () => {
     expect(messageChars(message({ ...plain, ui: { name: '很长很长的名字' } }))).toBe(base);
   });
 });
-
-/** 用真实时间轮询，直到 check 成立 */
-async function until(check: () => Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}

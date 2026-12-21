@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -13,17 +13,23 @@ import {
   type Conversation,
   type ConversationStore,
   type InstalledTool,
-  type Logger,
   type Message,
-  type MessageChunk,
   type ReplyFormatSource,
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
+import {
+  fixedSettings,
+  readAll,
+  unauthorized,
+  recordingLogger,
+  usage,
+  finish,
+  textParts,
+  toolCall,
+  hangUntilAbort,
+  type StreamPart,
+} from './test-kit.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const bob = { id: 'u-bob', name: 'Bob' };
@@ -35,24 +41,6 @@ afterEach(async () => {
 
 // ---- 模型的输出 ----
 
-/** 用量：input、output 为 null 时是服务端没报；reasoning 是输出里思考的部分（不给时没报） */
-function usage(input: number | null, output: number | null = 1, reasoning?: number) {
-  const reported = (value: number | null) => value ?? undefined;
-  return {
-    inputTokens: {
-      total: reported(input),
-      noCache: reported(input),
-      cacheRead: undefined,
-      cacheWrite: undefined,
-    },
-    outputTokens: {
-      total: reported(output),
-      text: output === null ? undefined : output - (reasoning ?? 0),
-      reasoning,
-    },
-  };
-}
-
 /**
  * 这一步用文字回答；input、output 是这一步的用量（null 是没报，output 默认 1），reasoning 是输出里思考的
  * token（不给时没报）
@@ -63,34 +51,14 @@ function answer(
   output?: number | null,
   reasoning?: number,
 ): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-    {
-      type: 'finish',
-      finishReason: { unified: 'stop', raw: undefined },
-      usage: usage(input, output, reasoning),
-    },
-  ];
+  return [...textParts(text), finish('stop', usage({ input, output, reasoning }))];
 }
 
-/** 这一步调用一个工具（默认 dice），input 是这一步的输入 token */
-function calls(input: number, toolName = 'dice', args: unknown = { sides: 6 }): StreamPart[] {
-  const json = JSON.stringify(args);
-  return [
-    { type: 'tool-input-start', id: 'c1', toolName },
-    { type: 'tool-input-delta', id: 'c1', delta: json },
-    { type: 'tool-input-end', id: 'c1' },
-    { type: 'tool-call', toolCallId: 'c1', toolName, input: json },
-    {
-      type: 'finish',
-      finishReason: { unified: 'tool-calls', raw: undefined },
-      usage: usage(input),
-    },
-  ];
+/** 调用一个工具（默认 dice）的一步，input 是这一步的输入 token */
+function callStep(input: number, toolName = 'dice', args: unknown = { sides: 6 }): StreamPart[] {
+  return [...toolCall(toolName, args, 'c1'), finish('tool-calls', usage({ input }))];
 }
-const rolls = (input: number) => calls(input);
+const rolls = (input: number) => callStep(input);
 
 /**
  * 模型的一次调用：一串段；Error 是请求失败；hang 是输出这些段以后一直等着（中止时像 fetch 一样出错）
@@ -105,29 +73,8 @@ function scripted(...calls: Call[]): MockLanguageModelV4 {
       if (call === undefined) throw new Error('mock 模型没有更多脚本');
       if (call instanceof Error) throw call;
       if (Array.isArray(call)) return { stream: simulateReadableStream({ chunks: call }) };
-      return {
-        stream: new ReadableStream<StreamPart>({
-          start(controller) {
-            for (const part of call.hang) controller.enqueue(part);
-            abortSignal?.addEventListener(
-              'abort',
-              () => controller.error(new DOMException('aborted', 'AbortError')),
-              { once: true },
-            );
-          },
-        }),
-      };
+      return { stream: hangUntilAbort(call.hang, abortSignal) };
     },
-  });
-}
-
-function unauthorized(): APICallError {
-  return new APICallError({
-    message: 'Unauthorized',
-    url: 'https://example.invalid/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 401,
-    isRetryable: false,
   });
 }
 
@@ -155,14 +102,6 @@ const verbose = defineTool({
   execute: async () => 'ok',
 });
 
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
 async function setup({
   calls,
   tools = [],
@@ -183,10 +122,7 @@ async function setup({
     await storage.addMemory({ conversationId, content, by: 'assistant' });
   }
   const store = await storage.openConversation(conversationId);
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   const model = scripted(...calls);
   const conversation = createConversation({
     settings: fixedSettings({
@@ -542,7 +478,7 @@ describe('手动压缩的结果', () => {
     async function afterOf(size: number) {
       const { conversation, round } = await setup({
         calls: [
-          calls(3000, 'lookup', { topic: '第三章' }),
+          callStep(3000, 'lookup', { topic: '第三章' }),
           answer('查到了', 6000),
           answer('摘要', 1, 20),
         ],
@@ -683,7 +619,7 @@ describe('清空的结果', () => {
   it('最后一条回复是多步的：中间的工具结果（不截短）算进清空前的字数，结果越长，清空后越小', async () => {
     async function afterOf(size: number) {
       const { conversation, round } = await setup({
-        calls: [calls(3000, 'lookup', { topic: '第三章' }), answer('查到了', 6000)],
+        calls: [callStep(3000, 'lookup', { topic: '第三章' }), answer('查到了', 6000)],
         tools: installTools([lookup(size)], {}).tools,
       });
       await round('查一下第三章');

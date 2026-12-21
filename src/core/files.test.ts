@@ -12,17 +12,12 @@ import {
   type Conversation,
   type ConversationStore,
   type FileStore,
-  type Logger,
   type Message,
-  type MessageChunk,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
 import { inlineFiles, isSupportedImage } from './files.js';
-import { fixedSettings } from './test-kit.js';
+import { fixedSettings, readAll, recordingLogger, base64, answer } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const instructions = '你是测试助手';
@@ -65,7 +60,6 @@ const image = (mediaType: keyof typeof headers, ...rest: number[]) => ({
 });
 const red = image('image/png', 1, 2, 3);
 const blue = image('image/jpeg', 4, 5, 6);
-const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
 
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'luolicore-files-'));
@@ -73,53 +67,18 @@ async function tempDir(): Promise<string> {
   return dir;
 }
 
-function textParts(text: string): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-    {
-      type: 'finish',
-      finishReason: { unified: 'stop', raw: undefined },
-      usage: {
-        inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-        outputTokens: { total: 1, text: 1, reasoning: undefined },
-      },
-    },
-  ];
-}
-
 /** 依次给出这些回复（回复与摘要都算一次调用） */
 function replying(...texts: string[]): MockLanguageModelV4 {
   return new MockLanguageModelV4({
     doStream: texts.map((text) => ({
-      stream: simulateReadableStream({ chunks: textParts(text) }),
+      stream: simulateReadableStream({ chunks: answer(text) }),
     })),
   });
 }
 
 /** 模型第 call 次调用收到的消息（不含 system），内容原样 */
-function messagesOf(model: MockLanguageModelV4, call: number) {
+function rawMessagesOf(model: MockLanguageModelV4, call: number) {
   return (model.doStreamCalls[call]?.prompt ?? []).filter((m) => m.role !== 'system');
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
 }
 
 function setup({
@@ -431,7 +390,7 @@ describe('带图片的消息', () => {
 
     await readAll(conversation.reply());
 
-    expect(messagesOf(model, 0)).toEqual([
+    expect(rawMessagesOf(model, 0)).toEqual([
       {
         role: 'user',
         content: [
@@ -455,7 +414,7 @@ describe('带图片的消息', () => {
 
     await readAll(conversation.reply());
 
-    expect(messagesOf(model, 0)[0]?.content).toEqual([
+    expect(rawMessagesOf(model, 0)[0]?.content).toEqual([
       { type: 'text', text: open },
       { type: 'file', mediaType: 'image/png', data: { type: 'data', data: base64(red.data) } },
       { type: 'text', text: '</message>' },
@@ -469,7 +428,7 @@ describe('带图片的消息', () => {
 
     await readAll(conversation.reply());
 
-    expect(messagesOf(model, 0)).toEqual([
+    expect(rawMessagesOf(model, 0)).toEqual([
       { role: 'user', content: [{ type: 'text', text: `${open}\n你好\n</message>` }] },
     ]);
   });
@@ -485,7 +444,7 @@ describe('带图片的消息', () => {
     const chunks = await readAll(conversation.reply());
 
     expect(chunks.at(-1)?.type).toBe('finish');
-    expect(messagesOf(model, 0)[0]?.content).toEqual([
+    expect(rawMessagesOf(model, 0)[0]?.content).toEqual([
       { type: 'text', text: `${open}\n看图` },
       { type: 'text', text: '[图片已丢失]' },
       { type: 'text', text: '</message>' },
@@ -515,8 +474,8 @@ describe('带图片的消息', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
 
-    const reply = messagesOf(model, 0);
-    const summary = messagesOf(model, 1);
+    const reply = rawMessagesOf(model, 0);
+    const summary = rawMessagesOf(model, 1);
     expect(summary.slice(0, reply.length)).toEqual(reply);
     expect(summary.slice(reply.length).map((m) => m.role)).toEqual(['assistant', 'user']);
   });
@@ -546,7 +505,7 @@ describe('带图片的消息', () => {
     });
     await readAll(conversation.reply());
 
-    expect(messagesOf(model, 0)[0]?.content).toEqual([
+    expect(rawMessagesOf(model, 0)[0]?.content).toEqual([
       { type: 'text', text: `${open}\n看图` },
       { type: 'file', mediaType: 'image/png', data: { type: 'data', data: base64(red.data) } },
       { type: 'text', text: '</message>' },

@@ -12,17 +12,27 @@ import {
   openSqliteStorage,
   type Conversation,
   type ConversationStore,
-  type Logger,
   type Message,
   type MessageChunk,
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  until,
+  recordingLogger,
+  logsOf,
+  textParts,
+  toolCall,
+  answer,
+  httpError,
+  hangUntilAbort,
+  calls,
+  type StreamPart,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Part = Message['parts'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -38,36 +48,6 @@ afterEach(async () => {
 });
 
 // ---- 模型的输出 ----
-
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-};
-
-function finish(reason: 'stop' | 'tool-calls'): StreamPart {
-  return { type: 'finish', finishReason: { unified: reason, raw: undefined }, usage };
-}
-
-function text(...deltas: string[]): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    ...deltas.map((delta): StreamPart => ({ type: 'text-delta', id: 't', delta })),
-    { type: 'text-end', id: 't' },
-  ];
-}
-
-function call(toolName: string, input: unknown, id = `call-${toolName}`): StreamPart[] {
-  const json = JSON.stringify(input);
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: json },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: json },
-  ];
-}
-
-const calls = (...parts: StreamPart[][]): StreamPart[] => [...parts.flat(), finish('tool-calls')];
-const answer = (...deltas: string[]): StreamPart[] => [...text(...deltas), finish('stop')];
 
 type Attempt =
   StreamPart[] | Error | ((abortSignal: AbortSignal | undefined) => ReadableStream<StreamPart>);
@@ -86,19 +66,8 @@ function scriptedModel(...attempts: Attempt[]): MockLanguageModelV4 {
 }
 
 /** 给出这些段后挂起，直到请求被中止 */
-function hanging(parts: StreamPart[]) {
-  return (signal: AbortSignal | undefined) =>
-    new ReadableStream<StreamPart>({
-      start(controller) {
-        for (const part of parts) controller.enqueue(part);
-        signal?.addEventListener(
-          'abort',
-          () => controller.error(new DOMException('This operation was aborted', 'AbortError')),
-          { once: true },
-        );
-      },
-    });
-}
+const hanging = (parts: StreamPart[]) => (signal: AbortSignal | undefined) =>
+  hangUntilAbort(parts, signal);
 
 /** 给出这些段后读流抛错（连接中途断开） */
 function dropsAfter(parts: StreamPart[]) {
@@ -111,20 +80,10 @@ function dropsAfter(parts: StreamPart[]) {
     });
 }
 
-function serverError(): APICallError {
-  return new APICallError({
-    message: 'HTTP 500',
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 500,
-    responseHeaders: { 'retry-after-ms': '0' },
-  });
-}
-
 // ---- 请求与结果 ----
 
 /** 第 index 次请求的消息（不含 system），每条写成一行 */
-function messagesOf(model: MockLanguageModelV4, index: number): string[] {
+function messageLinesOf(model: MockLanguageModelV4, index: number): string[] {
   const request = model.doStreamCalls[index];
   if (!request) throw new Error(`没有第 ${index} 次请求`);
   return request.prompt
@@ -163,12 +122,6 @@ function toolResultsOf(model: MockLanguageModelV4, index: number): Record<string
   );
 }
 
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
 /** 读回复流，读到满足 until 的段时中止 */
 async function readUntilAbort(
   stream: ReadableStream<MessageChunk>,
@@ -182,21 +135,6 @@ async function readUntilAbort(
   }
   return chunks;
 }
-
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg === msg);
 
 /** 历史里的一条助手消息，直接写进存储 */
 function assistant(parts: Part[], metadata: Partial<Message['metadata']> = {}): Message {
@@ -303,7 +241,7 @@ describe('以后的回复里的呈现', () => {
       c8: { type: 'text', value: `${'x'.repeat(2000)}${note(2500)}` },
     });
     // 参数照常发出；存储不变
-    expect(messagesOf(model, 0)[1]).toContain('<call custom {"q":"书"}>');
+    expect(messageLinesOf(model, 0)[1]).toContain('<call custom {"q":"书"}>');
     expect((await conversation.messages()).slice(0, 3)).toEqual(stored);
   });
 
@@ -432,7 +370,7 @@ describe('以后的回复里的呈现', () => {
       execute: () => ({ code: 42 }),
     });
     const model = scriptedModel(
-      calls(call('secret', {})),
+      calls(toolCall('secret', {})),
       answer('是 42'),
       answer('刚才查过了'),
       answer('Alice 查了机密。'),
@@ -456,12 +394,12 @@ describe('以后的回复里的呈现', () => {
     });
     // 摘要请求：同样的历史，同样的呈现
     expect(toolResultsOf(model, 3)).toEqual(toolResultsOf(model, 2));
-    expect(messagesOf(model, 3).slice(0, 4)).toEqual(messagesOf(model, 2).slice(0, 4));
+    expect(messageLinesOf(model, 3).slice(0, 4)).toEqual(messageLinesOf(model, 2).slice(0, 4));
   });
 
   it('同一段历史两次送模型，请求逐字相同', async () => {
     const model = scriptedModel(
-      calls(call('custom', { q: '书' }), call('plain', {}, 'c2')),
+      calls(toolCall('custom', { q: '书' }), toolCall('plain', {}, 'c2')),
       answer('三条'),
       answer('好'),
       answer('好'),
@@ -504,7 +442,7 @@ describe('没有结果的工具段', () => {
     const chunks = await round('然后呢');
 
     expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-    expect(messagesOf(model, 0).slice(1, 3)).toEqual([
+    expect(messageLinesOf(model, 0).slice(1, 3)).toEqual([
       'assistant: 我查一下<call plain {}>',
       'tool: <result plain {"type":"error-text","value":"工具调用未完成"}>',
     ]);
@@ -519,7 +457,7 @@ describe('送模型时的标记', () => {
     await conversation.append({ author: alice, text: '查' });
     await store.add(assistant(parts, metadata));
     await round('然后呢');
-    return messagesOf(model, 0).slice(1, -1);
+    return messageLinesOf(model, 0).slice(1, -1);
   }
 
   it('出错中断、最后是工具段：在末尾另起一步，模型看到工具结果之后的一条助手消息', async () => {
@@ -569,9 +507,9 @@ describe('中途结束时写入已完成的部分', () => {
 
   it('第 2 步请求失败（重试用完）：只写入第 1 步，标记 failed、没有用量；reply.failed 有 saved；下一次请求末尾是「（回复出错中断）」', async () => {
     const model = scriptedModel(
-      calls(text('我掷一下'), call('dice', { sides: 6 })),
-      serverError(),
-      serverError(),
+      calls(textParts('我掷一下'), toolCall('dice', { sides: 6 })),
+      httpError(500),
+      httpError(500),
       answer('刚才出错了'),
     );
     const { conversation, store, entries, round } = setup({
@@ -608,7 +546,7 @@ describe('中途结束时写入已完成的部分', () => {
     expect((await store.calls()).map((row) => row.outcome)).toEqual(['failed']);
 
     await round('怎么了');
-    expect(messagesOf(model, 3).slice(1, 4)).toEqual([
+    expect(messageLinesOf(model, 3).slice(1, 4)).toEqual([
       'assistant: 我掷一下<call dice {"sides":6}>',
       'tool: <result dice {"type":"json","value":{"value":4}}>',
       'assistant: （回复出错中断）',
@@ -617,8 +555,8 @@ describe('中途结束时写入已完成的部分', () => {
 
   it('第 2 步输出了半截文字后连接断开：半截不写，只写第 1 步', async () => {
     const model = scriptedModel(
-      calls(call('dice', { sides: 6 })),
-      dropsAfter(text('结果是').slice(0, -1)),
+      calls(toolCall('dice', { sides: 6 })),
+      dropsAfter(textParts('结果是').slice(0, -1)),
     );
     const { conversation, entries, round } = setup({ model, definitions: [dice] });
 
@@ -639,7 +577,7 @@ describe('中途结束时写入已完成的部分', () => {
       statusCode: 400,
     });
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
-    const model = scriptedModel(rejected, calls(call('dice', { sides: 6 })), serverError());
+    const model = scriptedModel(rejected, calls(toolCall('dice', { sides: 6 })), httpError(500));
     const { conversation, entries, round } = setup({
       model,
       definitions: [dice],
@@ -658,7 +596,7 @@ describe('中途结束时写入已完成的部分', () => {
     });
 
     await round('怎么了');
-    expect(messagesOf(model, 3)[0]).toContain('[图片无法读取]');
+    expect(messageLinesOf(model, 3)[0]).toContain('[图片无法读取]');
   });
 
   it('SQLite 存储：中止后写入的消息重新打开后接着回复，请求正常、标记照旧', async () => {
@@ -677,7 +615,7 @@ describe('中途结束时写入已完成的部分', () => {
       const first = openSqliteStorage(join(dir, 'luoli.db'));
       const id = await first.createConversation({ platform: 'cli' });
       const writer = setup({
-        model: scriptedModel(calls(call('dice', { sides: 6 })), calls(call('slow', {}))),
+        model: scriptedModel(calls(toolCall('dice', { sides: 6 })), calls(toolCall('slow', {}))),
         definitions: [dice, slow],
         store: await first.openConversation(id),
       });
@@ -697,7 +635,7 @@ describe('中途结束时写入已完成的部分', () => {
         await conversation.close();
 
         expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-        expect(messagesOf(model, 0).slice(1, 6)).toEqual([
+        expect(messageLinesOf(model, 0).slice(1, 6)).toEqual([
           'assistant: <call dice {"sides":6}>',
           'tool: <result dice {"type":"json","value":{"value":4}}>',
           'assistant: <call slow {}>',
@@ -713,7 +651,7 @@ describe('中途结束时写入已完成的部分', () => {
   });
 
   it('第 1 步就失败：不写入，reply.failed 的 saved 为 false', async () => {
-    const model = scriptedModel(dropsAfter(text('半截').slice(0, -1)));
+    const model = scriptedModel(dropsAfter(textParts('半截').slice(0, -1)));
     const { conversation, entries, round } = setup({ model, definitions: [dice] });
 
     await round('掷');
@@ -733,7 +671,7 @@ describe('中途结束时写入已完成的部分', () => {
         return new Promise<never>(() => {});
       },
     });
-    const model = scriptedModel(calls(call('dice', { sides: 6 })), calls(call('slow', {})));
+    const model = scriptedModel(calls(toolCall('dice', { sides: 6 })), calls(toolCall('slow', {})));
     const { conversation, entries, round } = setup({ model, definitions: [dice, slow] });
 
     await round('掷', controller.signal);
@@ -763,7 +701,7 @@ describe('中途结束时写入已完成的部分', () => {
         return new Promise<never>(() => {});
       },
     });
-    const model = scriptedModel(calls(call('slow', {})), answer('接着说'));
+    const model = scriptedModel(calls(toolCall('slow', {})), answer('接着说'));
     const { conversation, entries, round } = setup({ model, definitions: [slow] });
 
     await round('等等', controller.signal);
@@ -787,7 +725,7 @@ describe('中途结束时写入已完成的部分', () => {
 
     const next = await round('然后呢');
     expect(next.some((chunk) => chunk.type === 'error')).toBe(false);
-    expect(messagesOf(model, 1).slice(1, 4)).toEqual([
+    expect(messageLinesOf(model, 1).slice(1, 4)).toEqual([
       'assistant: <call slow {}>',
       'tool: <result slow {"type":"error-text","value":"工具调用未完成"}>',
       'assistant: （回复被中止）',
@@ -797,7 +735,7 @@ describe('中途结束时写入已完成的部分', () => {
   it('模型还在输出工具参数时中止：参数没收全的调用不写入，文字照常写入，下一次请求里没有这次调用', async () => {
     const controller = new AbortController();
     const model = scriptedModel(
-      hanging([...text('我查').slice(0, -1), ...call('dice', { sides: 6 }).slice(0, 2)]),
+      hanging([...textParts('我查').slice(0, -1), ...toolCall('dice', { sides: 6 }).slice(0, 2)]),
     );
     const { conversation, round } = setup({ model, definitions: [dice] });
     await conversation.append({ author: alice, text: '掷' });
@@ -816,11 +754,11 @@ describe('中途结束时写入已完成的部分', () => {
       { type: 'text', text: '我查', state: 'done' },
     ]);
     await round('然后呢');
-    expect(messagesOf(model, 1)[1]).toBe('assistant: 我查\n（回复被中止）');
+    expect(messageLinesOf(model, 1)[1]).toBe('assistant: 我查\n（回复被中止）');
   });
 
   it('执行过工具、最后没有文字：写入（empty、saved）；没执行过工具的空回复照旧不写', async () => {
-    const model = scriptedModel(calls(call('dice', { sides: 6 })), answer(''), answer(''));
+    const model = scriptedModel(calls(toolCall('dice', { sides: 6 })), answer(''), answer(''));
     const { conversation, store, entries, round } = setup({ model, definitions: [dice] });
 
     await round('掷');
@@ -842,12 +780,3 @@ describe('中途结束时写入已完成的部分', () => {
     expect((await store.calls()).map((row) => row.outcome)).toEqual(['empty', 'empty']);
   });
 });
-
-/** 用真实时间轮询，直到 check 成立 */
-async function until(check: () => Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}

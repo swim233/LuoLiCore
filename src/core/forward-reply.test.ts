@@ -13,12 +13,9 @@ import {
 } from './index.js';
 import { formatForModel } from './prompt.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { fixedSettings, answer } from './test-kit.js';
 
 /* 转发的来源、被回复的消息（ADR-0020）：存进 metadata，送模型时写成 <message> 标签的属性 */
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 // 标签里的时间按进程的时区：固定成上海
 let originalTz: string | undefined;
@@ -37,21 +34,8 @@ const at = (local: string) => new Date(`${local}+08:00`).toISOString();
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function replyingModel(): MockLanguageModelV4 {
-  const parts: StreamPart[] = [
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: '好' },
-    { type: 'text-end', id: 't' },
-    {
-      type: 'finish',
-      finishReason: { unified: 'stop', raw: undefined },
-      usage: {
-        inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-        outputTokens: { total: 1, text: 1, reasoning: undefined },
-      },
-    },
-  ];
   return new MockLanguageModelV4({
-    doStream: async () => ({ stream: simulateReadableStream({ chunks: parts }) }),
+    doStream: async () => ({ stream: simulateReadableStream({ chunks: answer('好') }) }),
   });
 }
 

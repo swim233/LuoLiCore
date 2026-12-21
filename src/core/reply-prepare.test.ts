@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -9,19 +9,24 @@ import {
   defineTool,
   installTools,
   type Conversation,
-  type Logger,
   type MessageChunk,
   type ReplyOptions,
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  recordingLogger,
+  calls,
+  answer,
+  toolCall,
+  httpError,
+  type StreamPart,
+} from './test-kit.js';
 
 // 回复前问一次（ReplyOptions.prepare，ADR-0030）：这一次去掉几个工具、请求末尾在记忆后面另加几块。看的是 mock 模型
 // 实际收到的请求
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Prompt = MockLanguageModelV4['doStreamCalls'][number]['prompt'];
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -29,47 +34,6 @@ const opened: Conversation[] = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
 });
-
-function finish(reason: 'stop' | 'tool-calls'): StreamPart {
-  return {
-    type: 'finish',
-    finishReason: { unified: reason, raw: undefined },
-    usage: {
-      inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-      outputTokens: { total: 1, text: 1, reasoning: undefined },
-    },
-  };
-}
-
-const answer = (reply: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: reply },
-  { type: 'text-end', id: 't' },
-  finish('stop'),
-];
-
-function calls(toolName: string): StreamPart[] {
-  const id = `call-${toolName}`;
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: '{}' },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: '{}' },
-    finish('tool-calls'),
-  ];
-}
-
-function serverError(): APICallError {
-  return new APICallError({
-    message: 'HTTP 500',
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 500,
-    responseHeaders: { 'retry-after-ms': '0' },
-    responseBody: '{"error":{"message":"status 500"}}',
-    isRetryable: true,
-  });
-}
 
 type Attempt = StreamPart[] | Error;
 
@@ -103,7 +67,7 @@ function lines(prompt: Prompt): string[] {
   });
 }
 
-const requestOf = (model: MockLanguageModelV4, index: number) =>
+const requestLinesOf = (model: MockLanguageModelV4, index: number) =>
   lines(model.doStreamCalls[index]!.prompt);
 const toolsOf = (model: MockLanguageModelV4, index: number) =>
   (model.doStreamCalls[index]!.tools ?? []).map((tool) => tool.name);
@@ -115,8 +79,6 @@ const tool = (name: string): ToolDefinition =>
     input: z.object({}),
     execute: async () => `${name} 的结果`,
   });
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
 
 async function setup({
   model,
@@ -139,10 +101,7 @@ async function setup({
       at: '2026-11-20T01:00:00.000Z',
     });
   }
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   const conversation = createConversation({
     settings: fixedSettings({ model, ...(maxRetries === undefined ? {} : { maxRetries }) }),
     prompts: testPrompts('你是测试助手'),
@@ -178,8 +137,8 @@ describe('回复前问一次', () => {
     });
 
     expect(asked).toEqual([['alpha', 'beta', 'gamma']]);
-    const request = requestOf(model, 0);
-    expect(request.slice(0, -2)).toEqual(requestOf(plain, 0));
+    const request = requestLinesOf(model, 0);
+    expect(request.slice(0, -2)).toEqual(requestLinesOf(plain, 0));
     expect(request.at(-3)).toContain('<memory>');
     expect(request.slice(-2)).toEqual(['user: 第一块', 'user: 第二块']);
     const stored = JSON.stringify(await s.store.list());
@@ -208,7 +167,11 @@ describe('回复前问一次', () => {
   });
 
   it('这一次的每一步、每次重试都带同一块，位置不变；只问一次', async () => {
-    const model = scripted(calls('alpha'), serverError(), answer('好'));
+    const model = scripted(
+      calls(toolCall('alpha')),
+      httpError(500, { body: '{"error":{"message":"status 500"}}' }),
+      answer('好'),
+    );
     const s = await setup({ model, maxRetries: 1 });
     let asked = 0;
 
@@ -221,11 +184,11 @@ describe('回复前问一次', () => {
 
     expect(asked).toBe(1);
     expect(model.doStreamCalls).toHaveLength(3);
-    const first = requestOf(model, 0);
+    const first = requestLinesOf(model, 0);
     expect(first.at(-1)).toBe('user: 插件的块');
     // 第二步：前一步的请求是前缀，助手的调用和工具结果接在后面
     for (const index of [1, 2]) {
-      const request = requestOf(model, index);
+      const request = requestLinesOf(model, index);
       expect(request.slice(0, first.length)).toEqual(first);
       expect(request.slice(first.length)).toEqual([
         'assistant: <call alpha>',
@@ -246,7 +209,7 @@ describe('回复前问一次', () => {
     });
 
     expect(toolsOf(model, 0)).toEqual(['alpha', 'beta', 'gamma']);
-    expect(requestOf(model, 0).at(-1)).toContain('你好');
+    expect(requestLinesOf(model, 0).at(-1)).toContain('你好');
     expect(s.entries.filter((entry) => entry.msg === 'reply.prepare_failed')).toHaveLength(1);
     expect((await s.store.list()).at(-1)?.role).toBe('assistant');
   });

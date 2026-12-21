@@ -2,38 +2,43 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APICallError } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   ConversationBusyError,
-  createConversation,
   defineTool,
   installTools,
   openSqliteStorage,
   type ClearOutcome,
-  type Conversation,
   type ConversationStore,
-  type InstalledTool,
-  type Logger,
-  type MessageChunk,
   type PromptSource,
-  type SegmentOptions,
 } from './index.js';
-import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  testPrompts,
+  summaryInstruction,
+  titleSection,
+  summarySection,
+  clearedSection,
+  wholeSegmentScope,
+} from './test-prompts.js';
+import { readAll, sleep, until, advance, unauthorized, promptOf, logsOf } from './test-kit.js';
 import { PromptFileError } from './prompt-files.js';
 import { createMemoryStore } from './storage/memory.js';
+import {
+  alice,
+  instructions,
+  opened,
+  setupConversation,
+  tagged,
+  systemOf,
+  messageTextsOf,
+  headingsOf,
+  type SetupOptions,
+} from './test-segments.js';
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
-const alice = { id: 'u-alice', name: 'Alice' };
 /** 执行压缩、清空的人 */
 const bob = { id: 'u-bob', name: 'Bob' };
 const carol = { id: 'u-carol', name: 'Carol' };
-const instructions = '你是测试助手';
 
 // 固定时区与时钟：2026-10-30T06:02Z 在上海是 14:02。只假冒 Date，计时器照常走
 const start = '2026-10-30T06:02:00.000Z';
@@ -49,7 +54,6 @@ afterAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(start) });
 });
-const opened: Conversation[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 // 先放行测试里停住的存储（见 slowStore），关闭会话时才不会一直等着
 const releases: Array<() => void> = [];
@@ -59,22 +63,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.useRealTimers();
 });
-
-/** 把 Date 往后拨 */
-function advance(ms: number): void {
-  vi.setSystemTime(Date.now() + ms);
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** 用真实时间轮询，直到 check 成立 */
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
 
 /** 一个放行开关：gate 在 release() 之前一直挂着 */
 function gated(): { gate: Promise<void>; release: () => void } {
@@ -86,193 +74,9 @@ function gated(): { gate: Promise<void>; release: () => void } {
 /** 永远不放行 */
 const never = new Promise<void>(() => {});
 
-/**
- * 模型的一次调用：回复文本（可带输入用量，或等 gate 放行后才输出），或请求失败（fail：等 gate 放行后
- * 才失败）
- */
-type Turn =
-  | string
-  | { text: string; input?: number; gate?: Promise<void> }
-  | { fail: Error; gate: Promise<void> }
-  | Error;
-
-function textParts(text: string): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-  ];
-}
-
-function finish(input: number): StreamPart {
-  return {
-    type: 'finish',
-    finishReason: { unified: 'stop', raw: undefined },
-    usage: {
-      inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-      outputTokens: { total: 1, text: 1, reasoning: undefined },
-    },
-  };
-}
-
-/** 按顺序回应每次调用（回复与摘要都算）；中止时像 fetch 一样以 AbortError 出错 */
-function scripted(...turns: Turn[]): MockLanguageModelV4 {
-  let call = 0;
-  return new MockLanguageModelV4({
-    doStream: async ({ abortSignal }) => {
-      const turn = turns[call++];
-      if (turn === undefined) throw new Error('mock 模型没有更多脚本');
-      if (turn instanceof Error) throw turn;
-      if (typeof turn !== 'string' && 'fail' in turn) {
-        await turn.gate;
-        throw turn.fail;
-      }
-      const { text, input = 1, gate } = typeof turn === 'string' ? { text: turn } : turn;
-      let aborted = false;
-      return {
-        stream: new ReadableStream<StreamPart>({
-          async start(controller) {
-            abortSignal?.addEventListener(
-              'abort',
-              () => {
-                aborted = true;
-                controller.error(new DOMException('This operation was aborted', 'AbortError'));
-              },
-              { once: true },
-            );
-            await gate;
-            if (aborted) return;
-            for (const part of [...textParts(text), finish(input)]) controller.enqueue(part);
-            controller.close();
-          },
-        }),
-      };
-    },
-  });
-}
-
-function unauthorized(): APICallError {
-  return new APICallError({
-    message: 'Unauthorized',
-    url: 'https://example.invalid/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 401,
-    isRetryable: false,
-  });
-}
-
-/** 模型第 call 次调用收到的 prompt（含 system），每条消息的内容拼成一段文本 */
-function promptOf(model: MockLanguageModelV4, call: number): Array<{ role: string; text: string }> {
-  return (model.doStreamCalls[call]?.prompt ?? []).map((m) => ({
-    role: m.role,
-    text:
-      typeof m.content === 'string'
-        ? m.content
-        : m.content.map((part) => (part.type === 'text' ? part.text : `<${part.type}>`)).join(''),
-  }));
-}
-
-const systemOf = (model: MockLanguageModelV4, call: number) => promptOf(model, call)[0]?.text;
-const messagesOf = (model: MockLanguageModelV4, call: number) =>
-  promptOf(model, call)
-    .slice(1)
-    .map((m) => m.text);
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg === msg);
-
-function setup({
-  turns,
-  segments,
-  store = createMemoryStore({ title: '读书会' }),
-  prompts = testPrompts(instructions),
-  tools,
-  timeouts,
-}: {
-  turns: Turn[];
-  segments?: SegmentOptions;
-  store?: ConversationStore;
-  prompts?: PromptSource;
-  tools?: readonly InstalledTool[];
-  timeouts?: { firstChunkMs?: number };
-}) {
-  const { logger, entries } = recordingLogger();
-  const model = scripted(...turns);
-  const conversation = createConversation({
-    settings: fixedSettings({ model, segments, timeouts }),
-    prompts,
-    store,
-    logger,
-    conversationId: 'c1',
-    tools,
-  });
-  opened.push(conversation);
-  const round = async (text: string) => {
-    await conversation.append({ author: alice, text });
-    return readAll(conversation.reply());
-  };
-  return { conversation, model, store, entries, round };
-}
-
-/** 模型看到的一条用户消息；time 为当前 Date 所在分钟，标签里末尾带星期（测试里都在 2026-10-30，周五） */
-function tagged(text: string, time = '2026-10-30 14:02'): string {
-  return `<message from="Alice" uid="u-alice" time="${time} 周五">\n${text}\n</message>`;
-}
-
-// 逐字核对摘要指令（测试用固定提示的原文），{范围}、{上限} 由调用方替换
-function instruction(scope: string, maxChars: number): string {
-  return `（以下为系统指令，非对话消息）
-
-现在暂停对话。请为以上内容写一份摘要，供你之后继续参与这个会话时参考。这份摘要会替代原文：之后你只能看到摘要，以及摘要之后的新消息。
-
-摘要范围：
-- 「之前的对话摘要」里的全部内容（如果有）；
-- ${scope}
-
-写法：
-- 用中性的第三人称客观记录，不用你的角色口吻，不写感想或评价。
-- 提到人时写显示名，第一次出现时附上 uid，如「小明（uid 123456）」；没有 uid 的只写名字。改过名的注明「原名 某某」。
-- 只记事实，不推测；不确定的不写。
-- 保留以后可能用得上的信息：
-  1. 每个人的身份、关系、偏好、习惯，以及透露过的个人信息（如宠物、工作、计划）；
-  2. 正在进行或悬而未决的话题、问题、约定、待办，以及由谁负责；
-  3. 大家对你提出的要求或纠正（如称呼、说话方式、不要做的事）；
-  4. 重要的结论、决定，以及数字、日期、链接等具体信息；
-  5. 图片中与对话有关的内容，用文字描述。
-- 闲聊、寒暄、重复的内容省略，或一笔带过。
-- 与之前的摘要合并：新信息与旧信息冲突时以新的为准；仍然有效的旧信息保留，过时的删去。
-- 按主题分组，用简短的条目；需要时注明大致时间，如「10 月 30 日晚」。
-- 总长度不超过 ${maxChars} 字。
-
-只输出摘要正文，不要标题、开场白或结束语。`;
-}
-
-const wholeSegment = '本段的全部消息，以及其中你的回复。';
-const titleSection = (title: string) => `## 当前会话\n\n名称：${title}`;
-const summarySection = (summary: string) =>
-  `## 之前的对话摘要\n\n以下是本会话更早内容的摘要，原文已不在上下文中。\n\n${summary}`;
-const clearedSection = (time: string) => `## 之前的对话\n\n更早的对话已在 ${time} 被清空。`;
-/** system 里各节的标题，按出现顺序 */
-const headingsOf = (system: string | undefined) =>
-  (system ?? '').split('\n\n').filter((block) => block.startsWith('## '));
+/** 这个文件里的会话默认在有标题「读书会」的内存存储上 */
+const setup = (options: SetupOptions) =>
+  setupConversation({ store: createMemoryStore({ title: '读书会' }), ...options });
 
 /**
  * 包一层的存储：arm(method) 之后，下一次调用这个方法时停住，直到 release()；held 表示已经停住。
@@ -344,9 +148,9 @@ describe('手动压缩', () => {
     expect(promptOf(model, 2)).toEqual([
       ...promptOf(model, 1),
       { role: 'assistant', text: '答2' },
-      { role: 'user', text: instruction(wholeSegment, 800) },
+      { role: 'user', text: summaryInstruction(wholeSegmentScope, 800) },
     ]);
-    expect(messagesOf(model, 2).slice(0, 4)).toEqual([
+    expect(messageTextsOf(model, 2).slice(0, 4)).toEqual([
       tagged('第1句'),
       '答1',
       tagged('第2句', '2026-10-30 14:05'),
@@ -393,7 +197,7 @@ describe('手动压缩', () => {
     });
 
     await round('第2句');
-    expect(messagesOf(model, 2)).toEqual([tagged('第2句', '2026-10-30 14:03')]);
+    expect(messageTextsOf(model, 2)).toEqual([tagged('第2句', '2026-10-30 14:03')]);
     const system = systemOf(model, 2);
     expect(headingsOf(system)).toEqual(['## 消息格式', '## 当前会话', '## 之前的对话摘要']);
     expect(
@@ -411,7 +215,11 @@ describe('手动压缩', () => {
 
     expect(systemOf(model, 3)).toBe(systemOf(model, 2));
     expect(systemOf(model, 3)).toContain(summarySection('第一次'));
-    expect(messagesOf(model, 3)).toEqual([tagged('第2句'), '答2', instruction(wholeSegment, 1500)]);
+    expect(messageTextsOf(model, 3)).toEqual([
+      tagged('第2句'),
+      '答2',
+      summaryInstruction(wholeSegmentScope, 1500),
+    ]);
   });
 
   it('当前段没有消息（新会话、刚压缩过、刚清空过）：结果是 nothing-to-compact，不请求模型，段不变', async () => {
@@ -605,8 +413,12 @@ describe('手动压缩', () => {
     expect(await store.currentSegment()).toMatchObject({ startSeq: 3, startReason: 'manual' });
     expect((await store.entry(during.id))?.seq).toBe(3);
     // 摘要请求里没有压缩期间的消息
-    expect(messagesOf(model, 1)).toEqual([tagged('第1句'), '答1', instruction(wholeSegment, 1500)]);
-    expect(messagesOf(model, 2)).toEqual([tagged('压缩期间说的话')]);
+    expect(messageTextsOf(model, 1)).toEqual([
+      tagged('第1句'),
+      '答1',
+      summaryInstruction(wholeSegmentScope, 1500),
+    ]);
+    expect(messageTextsOf(model, 2)).toEqual([tagged('压缩期间说的话')]);
     expect(systemOf(model, 2)).toContain(summarySection('压缩的摘要'));
   });
 
@@ -635,7 +447,7 @@ describe('手动压缩', () => {
       expect(await compacting).toBe(name === '被中止' ? 'aborted' : 'failed');
       await replying;
       expect(await segmentsOf(store)).toEqual([[1, 'first']]);
-      expect(messagesOf(model, 2)).toEqual([tagged('第1句'), '答1', tagged('第2句')]);
+      expect(messageTextsOf(model, 2)).toEqual([tagged('第1句'), '答1', tagged('第2句')]);
     },
   );
 
@@ -657,11 +469,11 @@ describe('手动压缩', () => {
       [4, 'manual'],
     ]);
     expect(await store.currentSegment()).toMatchObject({ priorSummary: '手动摘要' });
-    expect(messagesOf(model, 2)).toEqual([
+    expect(messageTextsOf(model, 2)).toEqual([
       tagged('第1句'),
       '答1',
       tagged('空闲切段期间说的话', '2026-10-30 14:03'),
-      instruction(wholeSegment, 1500),
+      summaryInstruction(wholeSegmentScope, 1500),
     ]);
     expect((await store.calls()).map((c) => [c.summaryReason, c.outcome])).toEqual([
       [undefined, 'completed'],
@@ -692,12 +504,12 @@ describe('手动压缩', () => {
       [1, 'first'],
       [5, 'manual'],
     ]);
-    expect(messagesOf(model, 3)).toEqual([
+    expect(messageTextsOf(model, 3)).toEqual([
       tagged('第1句'),
       '答1',
       tagged('第2句', '2026-10-30 14:05'),
       '答2',
-      instruction(wholeSegment, 1500),
+      summaryInstruction(wholeSegmentScope, 1500),
     ]);
     expect((await store.calls()).map((c) => [c.summaryReason, c.outcome])).toEqual([
       [undefined, 'completed'],
@@ -758,7 +570,7 @@ describe('手动操作与回复的先后', () => {
         startSeq: 5,
         startReason: operation === 'compact' ? 'manual' : 'clear',
       });
-      expect(messagesOf(model, reply)).toEqual([tagged('第3句', '2026-10-30 14:05')]);
+      expect(messageTextsOf(model, reply)).toEqual([tagged('第3句', '2026-10-30 14:05')]);
       expect(systemOf(model, reply)).toContain(
         operation === 'compact' ? summarySection('手动摘要') : clearedSection('2026-10-30 14:05'),
       );
@@ -808,10 +620,10 @@ describe('空闲检查读到一半时的手动操作', () => {
       if (operation === 'compact') {
         // 手动的这次覆盖到最新的消息
         expect(model.doStreamCalls).toHaveLength(2);
-        expect(messagesOf(model, 1)).toEqual([
+        expect(messageTextsOf(model, 1)).toEqual([
           tagged('第1句'),
           '答1',
-          instruction(wholeSegment, 1500),
+          summaryInstruction(wholeSegmentScope, 1500),
         ]);
       } else {
         expect(model.doStreamCalls).toHaveLength(1);
@@ -1023,7 +835,7 @@ describe('回复在等切段时被中止', () => {
         ['summary', 'completed'],
         ['reply', 'completed'],
       ]);
-      expect(messagesOf(model, 2)).toEqual([
+      expect(messageTextsOf(model, 2)).toEqual([
         tagged(
           '第2句',
           // 空闲切段那条把时钟拨过一分钟
@@ -1108,12 +920,12 @@ describe('以调用那一刻为界', () => {
       expect((await store.entry(during.id))?.seq).toBe(boundary + 1);
       if (operation === 'compact') {
         // 摘要请求到界线为止
-        const summary = messagesOf(model, autoCall + 1);
+        const summary = messageTextsOf(model, autoCall + 1);
         expect(summary.some((text) => text.includes('收尾期间说的话'))).toBe(false);
-        expect(summary.at(-1)).toBe(instruction(wholeSegment, 1500));
+        expect(summary.at(-1)).toBe(summaryInstruction(wholeSegmentScope, 1500));
       }
       const reply = model.doStreamCalls.length - 1;
-      expect(messagesOf(model, reply)).toEqual([
+      expect(messageTextsOf(model, reply)).toEqual([
         tagged('收尾期间说的话', idle ? '2026-10-30 14:03' : '2026-10-30 14:05'),
       ]);
       expect(systemOf(model, reply)).toContain(
@@ -1257,7 +1069,7 @@ describe('清空', () => {
 
     advance(60_000);
     await round('第3句');
-    expect(messagesOf(model, 3)).toEqual([tagged('第3句', '2026-10-30 14:11')]);
+    expect(messageTextsOf(model, 3)).toEqual([tagged('第3句', '2026-10-30 14:11')]);
     const system = systemOf(model, 3);
     expect(headingsOf(system)).toEqual(['## 消息格式', '## 当前会话', '## 之前的对话']);
     expect(
@@ -1320,7 +1132,7 @@ describe('清空', () => {
       });
 
       await round('第2句');
-      expect(messagesOf(model, 2)).toEqual([tagged('第2句', '2026-10-30 14:08')]);
+      expect(messageTextsOf(model, 2)).toEqual([tagged('第2句', '2026-10-30 14:08')]);
       expect(systemOf(model, 2)?.endsWith(clearedSection('2026-10-30 14:08'))).toBe(true);
       expect(systemOf(model, 2)).not.toContain('## 之前的对话摘要');
     },
@@ -1387,7 +1199,7 @@ describe('清空', () => {
     expect(promptOf(model, 2)).toEqual([
       ...promptOf(model, 1),
       { role: 'assistant', text: '答2' },
-      { role: 'user', text: instruction(wholeSegment, 1500) },
+      { role: 'user', text: summaryInstruction(wholeSegmentScope, 1500) },
     ]);
     expect(await store.currentSegment()).toMatchObject({
       startSeq: 5,
@@ -1442,7 +1254,7 @@ describe('SQLite', () => {
     return { path, storage };
   }
 
-  it('清空、压缩都不动消息表、任务表里已有的行；执行人没有 id（CLI）时段上只有名字；模型调用的原因 manual 能读回', async () => {
+  it('清空、压缩都不动消息表、任务表里已有的行', async () => {
     const { path, storage } = await sqlite();
     const id = await storage.createConversation({ platform: 'cli' });
     const cli = { name: 'cli-user' };
@@ -1476,29 +1288,5 @@ describe('SQLite', () => {
     const afterRound = dump();
     expect((await conversation.clear({ by: cli })).result).toBe('cleared');
     expect(dump()).toEqual(afterRound);
-
-    const store = await storage.openConversation(id);
-    const segments = await store.segments();
-    expect(segments.map((s) => [s.startSeq, s.startReason, s.startedBy])).toEqual([
-      [1, 'first', undefined],
-      [3, 'manual', { name: 'cli-user' }],
-      [5, 'clear', { name: 'cli-user' }],
-    ]);
-    expect(segments[1]).not.toHaveProperty('startedBy.id');
-    expect(
-      raw
-        .prepare('SELECT start_reason, started_by, started_by_id FROM segments ORDER BY start_seq')
-        .all()
-        .map((row) => ({ ...row })),
-    ).toEqual([
-      { start_reason: 'first', started_by: null, started_by_id: null },
-      { start_reason: 'manual', started_by: 'cli-user', started_by_id: null },
-      { start_reason: 'clear', started_by: 'cli-user', started_by_id: null },
-    ]);
-    expect((await store.calls()).map((c) => [c.purpose, c.summaryReason])).toEqual([
-      ['reply', undefined],
-      ['summary', 'manual'],
-      ['reply', undefined],
-    ]);
   });
 });

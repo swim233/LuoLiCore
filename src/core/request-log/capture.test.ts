@@ -14,8 +14,6 @@ import {
   type Conversation,
   type FileStore,
   type LoggedRequest,
-  type Logger,
-  type MessageChunk,
   type NewFile,
   type RequestContext,
   type RequestLog,
@@ -23,7 +21,15 @@ import {
 } from '../index.js';
 import { testPrompts } from '../test-prompts.js';
 import { withRequestContext } from './capture.js';
-import { fixedSettings } from '../test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  until,
+  recordingLogger,
+  logsOf,
+  base64,
+  type LogEntry,
+} from '../test-kit.js';
 import { createMemoryStore } from '../storage/memory.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -88,16 +94,16 @@ const fullUsage = {
   completion_tokens_details: { reasoning_tokens: 12 },
 };
 
-/** 回答一段文字 */
-const answer = (text: string) =>
+/** 假服务端回答一段文字（流式） */
+const answerResponse = (text: string) =>
   sse(
     chunk({ role: 'assistant', content: text }),
     chunk({}, 'stop'),
     usageChunk({ prompt_tokens: 10, completion_tokens: 2 }),
   );
 
-/** HTTP 错误；retry-after-ms 为 0，SDK 重试时不等待 */
-const httpError =
+/** 假服务端回 HTTP 错误；retry-after-ms 为 0，SDK 重试时不等待 */
+const errorResponse =
   (status: number, body: string): Handler =>
   () =>
     new Response(body, {
@@ -137,7 +143,6 @@ function png(seed: number): Uint8Array {
     ...[0, 0, 0, 8, 0, 0, 0, 6, 8, 6, 0, 0, 0, seed],
   ]);
 }
-const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
 
 const dice = defineTool({
   name: 'dice',
@@ -154,7 +159,7 @@ const snap = defineTool({
     new TextAndImages({ text: '截图', images: [{ data: png(9), mediaType: 'image/png' }] }),
 });
 
-const toolCall = (name: string, args: string) =>
+const toolCallChunk = (name: string, args: string) =>
   chunk({
     role: 'assistant',
     tool_calls: [
@@ -163,35 +168,6 @@ const toolCall = (name: string, args: string) =>
   });
 
 // ---- 日志 ----
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((entry) => entry.msg === msg);
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const item of stream) chunks.push(item);
-  return chunks;
-}
-
-async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!check()) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 // ---- 搭起来 ----
 
@@ -271,7 +247,7 @@ describe('回复的每一次请求', () => {
       tools: [dice],
       handlers: [
         sse(
-          toolCall('dice', '{"sides":'),
+          toolCallChunk('dice', '{"sides":'),
           chunk({ tool_calls: [{ index: 0, function: { arguments: '6}' } }] }),
           chunk({}, 'tool_calls'),
           usageChunk({ prompt_tokens: 50, completion_tokens: 5 }),
@@ -348,7 +324,7 @@ describe('回复的每一次请求', () => {
     const errorBody = JSON.stringify({
       error: { message: `rate limited for key ${apiKey}`, echo: JSON.stringify({ key: apiKey }) },
     });
-    const t = setup({ handlers: [httpError(429, errorBody), answer('好的')] });
+    const t = setup({ handlers: [errorResponse(429, errorBody), answerResponse('好的')] });
 
     await t.round('你好');
     const records = await t.records();
@@ -376,7 +352,7 @@ describe('回复的每一次请求', () => {
           sseText([chunk({ role: 'assistant', content: '半截' })], false),
           `data: ${JSON.stringify({ error: { message: 'overloaded', type: 'server_error' } })}\n\n`,
         ]),
-        answer('完整'),
+        answerResponse('完整'),
       ],
     });
 
@@ -455,9 +431,9 @@ describe('拒收图片后的重发', () => {
     const t = setup({
       tools: [snap],
       handlers: [
-        sse(toolCall('snap', '{}'), chunk({}, 'tool_calls')),
-        httpError(400, '{"error":{"message":"bad image"}}'),
-        answer('看不清'),
+        sse(toolCallChunk('snap', '{}'), chunk({}, 'tool_calls')),
+        errorResponse(400, '{"error":{"message":"bad image"}}'),
+        answerResponse('看不清'),
       ],
     });
 
@@ -482,7 +458,7 @@ describe('拒收图片后的重发', () => {
 
   it('用户图片被拒后另起一次调用：两条，都是第 1 步，尝试 1、2', async () => {
     const t = setup({
-      handlers: [httpError(400, '{"error":{"message":"bad image"}}'), answer('看不清')],
+      handlers: [errorResponse(400, '{"error":{"message":"bad image"}}'), answerResponse('看不清')],
     });
 
     await t.round('看图', { files: [{ data: png(1), mediaType: 'image/png' }] });
@@ -661,7 +637,7 @@ describe('流式请求没有正常结束的响应', () => {
       new Response(body, { headers: { 'content-type': contentType } });
 
   it('200 加非流式的 JSON：failed，注明非流式响应与 content-type，字段照常整理；与 model.attempt 一致', async () => {
-    const t = setup({ handlers: [respond(plainJson, 'application/json'), answer('好')] });
+    const t = setup({ handlers: [respond(plainJson, 'application/json'), answerResponse('好')] });
 
     await t.round('你好');
     const records = await t.records();
@@ -752,12 +728,12 @@ describe('合并记忆的请求', () => {
     opened.push(requestLog);
     const server = fakeServer(
       sse(
-        toolCall('merge_memories', '{"digest":""}'),
+        toolCallChunk('merge_memories', '{"digest":""}'),
         chunk({}, 'tool_calls'),
         usageChunk({ prompt_tokens: 50, completion_tokens: 5 }),
       ),
       sse(
-        toolCall('merge_memories', '{"digest":"往事"}'),
+        toolCallChunk('merge_memories', '{"digest":"往事"}'),
         chunk({}, 'tool_calls'),
         usageChunk({ prompt_tokens: 60, completion_tokens: 5 }),
       ),
@@ -819,7 +795,7 @@ describe('摘要请求', () => {
   it('purpose 为 summary，没有回复 id 与步', async () => {
     const t = setup({
       segments: { idleMs: 30 },
-      handlers: [answer('好的'), answer('Alice 打了招呼。')],
+      handlers: [answerResponse('好的'), answerResponse('Alice 打了招呼。')],
     });
 
     await t.round('早上好');
@@ -841,9 +817,9 @@ describe('摘要请求', () => {
     const t = setup({
       tools: [dice],
       handlers: [
-        answer('好的'),
+        answerResponse('好的'),
         sse(
-          toolCall('dice', '{"sides":6}'),
+          toolCallChunk('dice', '{"sides":6}'),
           chunk({}, 'tool_calls'),
           usageChunk({ prompt_tokens: 40, completion_tokens: 3 }),
         ),
@@ -879,7 +855,7 @@ describe('摘要请求', () => {
 
 describe('图片', () => {
   it('用户发的图：库里存 luoli-file 引用，embedImages 时与发出的请求体一字不差', async () => {
-    const t = setup({ handlers: [answer('一张图')] });
+    const t = setup({ handlers: [answerResponse('一张图')] });
     const image = png(3);
 
     await t.round('看图', { files: [{ data: image, mediaType: 'image/png' }] });
@@ -899,7 +875,7 @@ describe('图片', () => {
 describe('记录不影响回复', () => {
   it('写入出错：回复照常完成，有一条 warn 日志，只有错误类型', async () => {
     const t = setup({
-      handlers: [answer('好的')],
+      handlers: [answerResponse('好的')],
       log: {
         record: async () => {
           throw new Error('磁盘满了，正文：机密');
@@ -925,13 +901,13 @@ describe('记录不影响回复', () => {
         record,
         tools: [dice],
         handlers: [
-          httpError(429, '{"error":{"message":"slow down"}}'),
-          sse(toolCall('dice', '{}'), chunk({}, 'tool_calls')),
+          errorResponse(429, '{"error":{"message":"slow down"}}'),
+          sse(toolCallChunk('dice', '{}'), chunk({}, 'tool_calls')),
           streaming([
             sseText([chunk({ role: 'assistant', content: '半' })], false),
             'data: {"error":{"message":"x"}}\n\n',
           ]),
-          answer('四'),
+          answerResponse('四'),
         ],
       });
       const chunks = await t.round('掷骰子');
@@ -954,7 +930,7 @@ describe('记录不影响回复', () => {
   });
 
   it('没有带说明的请求照常发出，不记', async () => {
-    const t = setup({ handlers: [answer('直接调')] });
+    const t = setup({ handlers: [answerResponse('直接调')] });
 
     const response = await t.recorder.fetch('http://fake.test/v1/chat/completions', {
       method: 'POST',
@@ -1100,7 +1076,7 @@ describe('记录器本身', () => {
   });
 
   it('记录器内部出错：调用方照常读完，只记一条 warn，这次请求不写', async () => {
-    const t = recorderWith(answer('好'));
+    const t = recorderWith(answerResponse('好'));
 
     const response = await t.send({
       aborted: () => {
@@ -1208,7 +1184,7 @@ describe('停止记录、会变的秘密', () => {
     });
     const t = recorderWith(
       [
-        answer('写完的'),
+        answerResponse('写完的'),
         // 第二次：响应体等到 release 才读完
         () =>
           new Response(
@@ -1221,7 +1197,7 @@ describe('停止记录、会变的秘密', () => {
             }),
             { headers: sseHeaders },
           ),
-        answer('停了以后的'),
+        answerResponse('停了以后的'),
       ],
       createSecrets([]),
     );
@@ -1244,7 +1220,7 @@ describe('停止记录、会变的秘密', () => {
   it('给的是一份会变的秘密：后来记下的那一把也抹掉', async () => {
     const secrets = createSecrets(['sk-old-0123456789']);
     const echo = (key: string) =>
-      httpError(401, JSON.stringify({ error: { message: `bad key ${key}` } }));
+      errorResponse(401, JSON.stringify({ error: { message: `bad key ${key}` } }));
     const t = recorderWith([echo('sk-old-0123456789'), echo('sk-new-9876543210')], secrets);
 
     await (await t.send()).text();

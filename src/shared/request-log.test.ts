@@ -15,21 +15,8 @@ import {
 import { testPrompts } from '../core/test-prompts.js';
 import { dataPaths } from './config.js';
 import { openRequestLogging, type RequestLogging } from './request-log.js';
-import { fixedSettings } from '../core/test-kit.js';
+import { fixedSettings, recordingLogger } from '../core/test-kit.js';
 import { createMemoryStore } from '../core/storage/memory.js';
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {

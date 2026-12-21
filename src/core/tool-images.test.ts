@@ -12,18 +12,26 @@ import {
   type Conversation,
   type ConversationStore,
   type FileStore,
-  type Logger,
   type Message,
-  type MessageChunk,
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  until,
+  recordingLogger,
+  logsOf,
+  base64,
+  toolCall,
+  answer,
+  httpError,
+  hangUntilAbort,
+  calls,
+  type StreamPart,
+  type CallOptions,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
@@ -58,36 +66,7 @@ function png(width: number, height: number, seed = 0): Uint8Array {
   ]);
 }
 
-const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
-
 // ---- 模型的输出 ----
-
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-};
-
-function finish(reason: 'stop' | 'tool-calls'): StreamPart {
-  return { type: 'finish', finishReason: { unified: reason, raw: undefined }, usage };
-}
-
-function call(toolName: string, input: unknown, id = `call-${toolName}`): StreamPart[] {
-  const json = JSON.stringify(input);
-  return [
-    { type: 'tool-input-start', id, toolName },
-    { type: 'tool-input-delta', id, delta: json },
-    { type: 'tool-input-end', id },
-    { type: 'tool-call', toolCallId: id, toolName, input: json },
-  ];
-}
-
-const calls = (...parts: StreamPart[][]): StreamPart[] => [...parts.flat(), finish('tool-calls')];
-const answer = (text: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  finish('stop'),
-];
 
 const rejected = () =>
   new APICallError({
@@ -96,17 +75,6 @@ const rejected = () =>
     requestBodyValues: {},
     statusCode: 400,
     isRetryable: false,
-  });
-
-/** 可重试的 429；retry-after-ms 为 0，SDK 重试时不等待 */
-const overloaded = () =>
-  new APICallError({
-    message: 'HTTP 429',
-    url: 'http://fake.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode: 429,
-    isRetryable: true,
-    responseHeaders: { 'retry-after-ms': '0' },
   });
 
 type Reply = StreamPart[] | Error | ReadableStream<StreamPart>;
@@ -122,20 +90,6 @@ function scriptedModel(...attempts: Attempt[]): MockLanguageModelV4 {
       if (next instanceof Error) throw next;
       if (next instanceof ReadableStream) return { stream: next };
       return { stream: simulateReadableStream({ chunks: next }) };
-    },
-  });
-}
-
-/** 给出这些段后挂起，直到请求被中止 */
-function hanging(signal: AbortSignal | undefined): ReadableStream<StreamPart> {
-  return new ReadableStream<StreamPart>({
-    start(controller) {
-      controller.enqueue({ type: 'stream-start', warnings: [] });
-      signal?.addEventListener(
-        'abort',
-        () => controller.error(new DOMException('This operation was aborted', 'AbortError')),
-        { once: true },
-      );
     },
   });
 }
@@ -181,27 +135,6 @@ const imagePart = (data: Uint8Array) => ({
   mediaType: 'image/png',
   data: { type: 'data', data },
 });
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg === msg);
 
 function toolPartsOf(message: Message | undefined) {
   return (message?.parts ?? []).flatMap((part) =>
@@ -282,7 +215,7 @@ function setup({
 describe('当次回复', () => {
   it('下一步的请求里结果是内容部件：文字在前、图片在后，图片数据从文件存储读出', async () => {
     const image = png(800, 600);
-    const model = scriptedModel(calls(call('snap', {})), answer('看到了'));
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'));
     const { round, fileStore } = setup({ model, definitions: [snapTool({ images: [image] })] });
 
     await round('截个图');
@@ -307,7 +240,7 @@ describe('当次回复', () => {
 
   it('历史里的工具结果只有地址、类型、宽高、字节数，没有图片数据；文件存储里有这张图', async () => {
     const image = png(800, 600);
-    const model = scriptedModel(calls(call('snap', {})), answer('看到了'));
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'));
     const { round, lastReply, fileStore } = setup({
       model,
       definitions: [snapTool({ images: [image] })],
@@ -340,7 +273,7 @@ describe('当次回复', () => {
 
   it('同一张图返回两次只存一份；不同的图各存一份', async () => {
     const model = scriptedModel(
-      calls(call('snap', {}, 'a'), call('snap', {}, 'b')),
+      calls(toolCall('snap', {}, 'a'), toolCall('snap', {}, 'b')),
       answer('看到了'),
     );
     const { round, fileStore } = setup({
@@ -355,7 +288,7 @@ describe('当次回复', () => {
 
   it('存不了的图片换成说明，调用照常完成，记一条 warn（不记内容）', async () => {
     const fake = new TextEncoder().encode('不是图片');
-    const model = scriptedModel(calls(call('snap', {})), answer('好'));
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('好'));
     const { round, entries, lastReply } = setup({
       model,
       definitions: [
@@ -391,7 +324,7 @@ describe('当次回复', () => {
   });
 
   it('工具调用表与 tool.end 的结果长度只算文字，tool.end 另记图片张数', async () => {
-    const model = scriptedModel(calls(call('snap', {})), answer('好'));
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('好'));
     const { round, store, entries } = setup({
       model,
       definitions: [snapTool({ text: '五个字符啊', images: [png(8, 8), png(9, 9)] })],
@@ -472,7 +405,7 @@ describe('以后的回复与摘要', () => {
   it('图片照样以图片部件发出（不带标记）；文字部分照工具的历史声明截短；同一条消息每次发出都一样', async () => {
     const image = png(800, 600);
     const model = scriptedModel(
-      calls(call('snap', {})),
+      calls(toolCall('snap', {})),
       answer('看到了'),
       answer('好'),
       answer('好'),
@@ -500,7 +433,7 @@ describe('以后的回复与摘要', () => {
     const kept = png(4, 3);
     const lost = png(5, 5);
     const model = scriptedModel(
-      calls(call('snap', {})),
+      calls(toolCall('snap', {})),
       answer('看到了'),
       answer('好'),
       answer('好'),
@@ -536,7 +469,7 @@ describe('以后的回复与摘要', () => {
   });
 
   it('文字超过默认上限时截短，图片照样保留', async () => {
-    const model = scriptedModel(calls(call('snap', {})), answer('看到了'), answer('好'));
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), answer('好'));
     const { round } = setup({
       model,
       definitions: [snapTool({ text: 'x'.repeat(30) })],
@@ -556,7 +489,7 @@ describe('以后的回复与摘要', () => {
   });
 
   it('工具声明不保留结果（omit）时连同图片一起省略', async () => {
-    const model = scriptedModel(calls(call('snap', {})), answer('看到了'), answer('好'));
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), answer('好'));
     const { round } = setup({
       model,
       definitions: [
@@ -585,7 +518,7 @@ describe('以后的回复与摘要', () => {
 
   it('自定义的呈现函数拿到文字，图片照样保留', async () => {
     const received: unknown[] = [];
-    const model = scriptedModel(calls(call('snap', {})), answer('看到了'), answer('好'));
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), answer('好'));
     const { round } = setup({
       model,
       definitions: [
@@ -618,7 +551,7 @@ describe('以后的回复与摘要', () => {
 
   it('摘要请求里同样带着图片', async () => {
     const model = scriptedModel(
-      calls(call('snap', {})),
+      calls(toolCall('snap', {})),
       answer('看到了'),
       answer('Alice 截了图。'),
     );
@@ -644,9 +577,9 @@ describe('拒收后换成占位重试', () => {
 
   it('第 2 步带着工具图片被拒收：换成占位重试成功，请求次数多 1，流里没有错误与半截；第 3 步也用占位；标记写进助手消息，以后的请求也用占位', async () => {
     const model = scriptedModel(
-      calls(call('snap', {}, 'a')),
+      calls(toolCall('snap', {}, 'a')),
       (request) => (hasToolImage(request) ? rejected() : new Error('应当带着图片')),
-      (request) => (hasToolImage(request) ? rejected() : calls(call('snap', {}, 'b'))),
+      (request) => (hasToolImage(request) ? rejected() : calls(toolCall('snap', {}, 'b'))),
       (request) => (hasToolImage(request) ? rejected() : answer('看不清图')),
       (request) => (hasToolImage(request) ? rejected() : answer('好')),
     );
@@ -693,9 +626,9 @@ describe('拒收后换成占位重试', () => {
     const second = png(10, 10);
     let snaps = 0;
     const model = scriptedModel(
-      calls(call('snap', {}, 'a')),
+      calls(toolCall('snap', {}, 'a')),
       rejected(),
-      calls(call('snap', {}, 'b')),
+      calls(toolCall('snap', {}, 'b')),
       (request) =>
         JSON.stringify(toolResultsOf(request).b).includes('"file"') ? rejected() : answer('好'),
       answer('好'),
@@ -737,8 +670,8 @@ describe('拒收后换成占位重试', () => {
     const hasSecond = (request: CallOptions) =>
       JSON.stringify(toolResultsOf(request).b ?? null).includes('"file"');
     const model = scriptedModel(
-      calls(call('snap', {}, 'a')),
-      calls(call('snap', {}, 'b')),
+      calls(toolCall('snap', {}, 'a')),
+      calls(toolCall('snap', {}, 'b')),
       (request) => (hasSecond(request) ? rejected() : answer('第一张是大图')),
       (request) => (hasSecond(request) ? rejected() : answer('第一张是大图')),
     );
@@ -783,7 +716,7 @@ describe('拒收后换成占位重试', () => {
   });
 
   it('重试仍被拒收：按出错处理，写入完成的第 1 步，带着标记', async () => {
-    const model = scriptedModel(calls(call('snap', {})), rejected(), rejected());
+    const model = scriptedModel(calls(toolCall('snap', {})), rejected(), rejected());
     const { round, store, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
 
     const chunks = await round('截个图');
@@ -799,7 +732,7 @@ describe('拒收后换成占位重试', () => {
   });
 
   it('请求里没有工具图片时的拒收不触发这条重试', async () => {
-    const model = scriptedModel(calls(call('dice', {})), rejected());
+    const model = scriptedModel(calls(toolCall('dice', {})), rejected());
     const { round, store, entries } = setup({ model, definitions: [dice] });
 
     const chunks = await round('掷个骰子');
@@ -811,7 +744,7 @@ describe('拒收后换成占位重试', () => {
   });
 
   it('历史里的工具图片不算可疑：带着它们的请求被拒收时不换，按出错处理', async () => {
-    const model = scriptedModel(calls(call('snap', {})), answer('看到了'), rejected());
+    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), rejected());
     const { round, entries } = setup({ model, definitions: [snapTool()] });
 
     await round('截个图');
@@ -823,7 +756,12 @@ describe('拒收后换成占位重试', () => {
   });
 
   it('换占位重发后遇到 429：重试序号与 SDK 一致', async () => {
-    const model = scriptedModel(calls(call('snap', {})), rejected(), overloaded(), answer('好'));
+    const model = scriptedModel(
+      calls(toolCall('snap', {})),
+      rejected(),
+      httpError(429),
+      answer('好'),
+    );
     const { round, store, entries } = setup({ model, definitions: [snapTool()] });
 
     const chunks = await round('截个图');
@@ -849,7 +787,7 @@ describe('拒收后换成占位重试', () => {
     const toolImage = png(800, 600);
     const model = scriptedModel(
       (request) => (hasUserImage(request) ? rejected() : new Error('应当带着用户的图片')),
-      (request) => (hasUserImage(request) ? rejected() : calls(call('snap', {}))),
+      (request) => (hasUserImage(request) ? rejected() : calls(toolCall('snap', {}))),
       (request) => (hasToolImage(request) ? rejected() : new Error('应当带着工具的图片')),
       (request) =>
         hasToolImage(request) || hasUserImage(request) ? rejected() : answer('都看不清'),
@@ -893,10 +831,10 @@ describe('中途结束', () => {
     const image = png(800, 600);
     const controller = new AbortController();
     const model = scriptedModel(
-      calls(call('snap', {})),
+      calls(toolCall('snap', {})),
       (request) => {
         setTimeout(() => controller.abort(), 10);
-        return hanging(request.abortSignal);
+        return hangUntilAbort([{ type: 'stream-start', warnings: [] }], request.abortSignal);
       },
       answer('好'),
     );
@@ -920,9 +858,9 @@ describe('中途结束', () => {
 
   it('换占位重试之后被中止：写入历史时带着标记', async () => {
     const controller = new AbortController();
-    const model = scriptedModel(calls(call('snap', {})), rejected(), (request) => {
+    const model = scriptedModel(calls(toolCall('snap', {})), rejected(), (request) => {
       setTimeout(() => controller.abort(), 10);
-      return hanging(request.abortSignal);
+      return hangUntilAbort([{ type: 'stream-start', warnings: [] }], request.abortSignal);
     });
     const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
 
@@ -935,7 +873,7 @@ describe('中途结束', () => {
   });
 
   it('带图片的工具调用之后出错：写入的工具结果同样是地址', async () => {
-    const model = scriptedModel(calls(call('snap', {})), new Error('连接断开'));
+    const model = scriptedModel(calls(toolCall('snap', {})), new Error('连接断开'));
     const { round, lastReply } = setup({ model, definitions: [snapTool()], maxRetries: 0 });
 
     await round('截个图');
@@ -945,12 +883,3 @@ describe('中途结束', () => {
     expect(toolPartsOf(failed)[0]?.output).toMatchObject({ type: 'luoli-content' });
   });
 });
-
-/** 用真实时间轮询，直到 check 成立 */
-async function until(check: () => Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}

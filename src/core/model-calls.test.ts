@@ -9,18 +9,26 @@ import {
   openSqliteStorage,
   type Conversation,
   type ConversationStore,
-  type Logger,
-  type MessageChunk,
   type ModelCall,
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  sleep,
+  until,
+  advance,
+  recordingLogger,
+  logsOf,
+  usage,
+  finish,
+  textParts,
+  httpError,
+  hangUntilAbort,
+  type StreamPart,
+} from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-type FinishPart = Extract<StreamPart, { type: 'finish' }>;
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const instructions = '你是测试助手';
@@ -48,77 +56,21 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-/** 把 Date 往后拨 */
-function advance(ms: number): void {
-  vi.setSystemTime(Date.now() + ms);
-}
+/** 回复默认报的用量：输入 10、输出 2（下面断言模型调用表的数） */
+const used = usage({ input: 10, output: 2 });
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** 用真实时间轮询，直到 check 成立 */
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
-
-/** 模型报的用量：输入 input（其中缓存命中 cacheRead）、输出 output（其中推理 reasoning） */
-function usageOf(
-  input: number,
-  output: number,
-  {
-    cacheRead,
-    reasoning,
-    raw,
-  }: { cacheRead?: number; reasoning?: number; raw?: FinishPart['usage']['raw'] } = {},
-): FinishPart['usage'] {
-  return {
-    inputTokens: {
-      total: input,
-      noCache: input - (cacheRead ?? 0),
-      cacheRead,
-      cacheWrite: undefined,
-    },
-    outputTokens: { total: output, text: output - (reasoning ?? 0), reasoning },
-    ...(raw ? { raw } : {}),
-  };
-}
-
-const noUsage: FinishPart['usage'] = {
-  inputTokens: {
-    total: undefined,
-    noCache: undefined,
-    cacheRead: undefined,
-    cacheWrite: undefined,
-  },
-  outputTokens: { total: undefined, text: undefined, reasoning: undefined },
-};
-
-function textParts(...deltas: string[]): StreamPart[] {
-  return [
-    { type: 'text-start', id: 't' },
-    ...deltas.map((delta): StreamPart => ({ type: 'text-delta', id: 't', delta })),
-    { type: 'text-end', id: 't' },
-  ];
-}
-
-function finish(usage: FinishPart['usage'] = usageOf(10, 2)): StreamPart {
-  return { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage };
-}
+/** 服务端什么用量都没报 */
+const noUsage = usage({ input: null, output: null });
 
 /** 一次完整的回复 */
-function answer(text: string, usage?: FinishPart['usage']): StreamPart[] {
-  return [...textParts(text), finish(usage)];
+function answer(text: string, reported = used): StreamPart[] {
+  return [...textParts(text), finish('stop', reported)];
 }
 
 /** 输出若干段后服务端在流中发来错误事件 */
 function streamError(text: string): StreamPart[] {
   return [...textParts(text).slice(0, -1), { type: 'error', error: { message: '服务端过载' } }];
 }
-
-const abortError = () => new DOMException('This operation was aborted', 'AbortError');
 
 /**
  * 模型的一次请求：Error 则请求失败；段的数组则依次输出后结束；
@@ -133,54 +85,18 @@ function scripted(...turns: Turn[]): MockLanguageModelV4 {
       const turn = turns[call++];
       if (turn === undefined) throw new Error('mock 模型没有更多脚本');
       if (turn instanceof Error) throw turn;
-      const parts = Array.isArray(turn) ? turn : turn.hang;
+      if (!Array.isArray(turn)) return { stream: hangUntilAbort(turn.hang, abortSignal) };
       return {
         stream: new ReadableStream<StreamPart>({
           start(controller) {
-            for (const part of parts) controller.enqueue(part);
-            if (Array.isArray(turn)) return controller.close();
-            abortSignal?.addEventListener('abort', () => controller.error(abortError()), {
-              once: true,
-            });
+            for (const part of turn) controller.enqueue(part);
+            controller.close();
           },
         }),
       };
     },
   });
 }
-
-/** 模拟 HTTP 错误；不给状态码时是网络错误。retry-after-ms 为 0，SDK 重试时不等待 */
-function httpError(statusCode?: number): APICallError {
-  return new APICallError({
-    message: statusCode === undefined ? 'Cannot connect to API' : `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    responseHeaders: { 'retry-after-ms': '0' },
-    isRetryable: statusCode === undefined ? true : undefined,
-  });
-}
-
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
-type LogEntry = { level: 'info' | 'warn' | 'error'; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: LogEntry['level']) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
-
-const logsOf = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg === msg);
 
 function setup({
   turns = [],
@@ -261,7 +177,9 @@ describe('模型调用表：回复', () => {
       completion_tokens_details: { reasoning_tokens: 12 },
     };
     const { model, store, entries, round } = setup({
-      turns: [answer('你好', usageOf(120, 30, { cacheRead: 100, reasoning: 12, raw }))],
+      turns: [
+        answer('你好', usage({ input: 120, output: 30, cacheRead: 100, reasoning: 12, raw })),
+      ],
     });
 
     await round('嗨');
@@ -337,7 +255,7 @@ describe('模型调用表：回复', () => {
               await released;
               advance(50);
               controller.enqueue({ type: 'text-end', id: 't' });
-              controller.enqueue(finish());
+              controller.enqueue(finish('stop', used));
               controller.close();
             },
           }),
@@ -357,7 +275,9 @@ describe('模型调用表：回复', () => {
   });
 
   it('正常结束但没有文字：empty，照常记结束原因与用量', async () => {
-    const { store, entries, round } = setup({ turns: [answer(' \n ', usageOf(5, 1))] });
+    const { store, entries, round } = setup({
+      turns: [answer(' \n ', usage({ input: 5, output: 1 }))],
+    });
 
     await round('在吗');
 
@@ -502,7 +422,9 @@ describe('模型调用表：回复', () => {
   });
 
   it('请求阶段重试（先 429 后成功）：一行，attempts 计入重试', async () => {
-    const { store, round } = setup({ turns: [httpError(429), answer('好', usageOf(10, 2))] });
+    const { store, round } = setup({
+      turns: [httpError(429), answer('好', usage({ input: 10, output: 2 }))],
+    });
 
     await round('在吗');
 
@@ -527,7 +449,11 @@ describe('模型调用表：回复', () => {
           return { stream: simulateReadableStream({ chunks: streamError('半截') }) };
         }
         advance(60);
-        return { stream: simulateReadableStream({ chunks: answer('完整', usageOf(50, 5)) }) };
+        return {
+          stream: simulateReadableStream({
+            chunks: answer('完整', usage({ input: 50, output: 5 })),
+          }),
+        };
       },
     });
     const { store, round } = setup({ model });
@@ -550,7 +476,7 @@ describe('模型调用表：回复', () => {
 
   it('拒收图片后的恢复：一行，attempts 计入恢复的那次', async () => {
     const { conversation, store } = setup({
-      turns: [httpError(400), answer('看不清', usageOf(10, 2))],
+      turns: [httpError(400), answer('看不清', usage({ input: 10, output: 2 }))],
     });
     await conversation.append({
       author: alice,
@@ -588,8 +514,8 @@ describe('模型调用表：回复', () => {
     const zeros = { cacheRead: 0, reasoning: 0 };
     const { store, round } = setup({
       turns: [
-        answer('一', usageOf(10, 2, { ...zeros, raw: notReported })),
-        answer('二', usageOf(10, 2, { ...zeros, raw: reportedZero })),
+        answer('一', usage({ input: 10, output: 2, ...zeros, raw: notReported })),
+        answer('二', usage({ input: 10, output: 2, ...zeros, raw: reportedZero })),
       ],
     });
 
@@ -615,7 +541,7 @@ describe('模型调用表：回复', () => {
       prompt_tokens_details: { cached_tokens: 6 },
     };
     const { store, round } = setup({
-      turns: [answer('好', usageOf(10, 2, { cacheRead: 6, reasoning: 0, raw }))],
+      turns: [answer('好', usage({ input: 10, output: 2, cacheRead: 6, reasoning: 0, raw }))],
     });
 
     await round('在吗');
@@ -685,7 +611,7 @@ describe('模型调用表：摘要', () => {
 
   it('空闲切段：回复与摘要各一行；摘要的一行记 idle，没有回复 id', async () => {
     const { model, store } = await idleSummary(
-      answer('Alice 打了招呼。', usageOf(40, 8, { cacheRead: 30 })),
+      answer('Alice 打了招呼。', usage({ input: 40, output: 8, cacheRead: 30 })),
     );
 
     const [reply, summary] = await store.calls();
@@ -714,8 +640,8 @@ describe('模型调用表：摘要', () => {
   it('压缩：记一行 compress', async () => {
     const { store, round } = setup({
       turns: [
-        answer('答1', usageOf(50, 1)),
-        answer('答2', usageOf(150, 1)),
+        answer('答1', usage({ input: 50, output: 1 })),
+        answer('答2', usage({ input: 150, output: 1 })),
         answer('压缩后的摘要'),
       ],
       segments: { compressTokens: 100, keepMessages: 1 },
@@ -764,7 +690,7 @@ describe('模型调用表：摘要', () => {
   });
 
   it('摘要为空：empty，照常记结束原因与用量（切段那边记 summary.failed）', async () => {
-    const { store, entries } = await idleSummary(answer(' \n ', usageOf(40, 1)));
+    const { store, entries } = await idleSummary(answer(' \n ', usage({ input: 40, output: 1 })));
 
     expect(logsOf(entries, 'summary.failed')).toHaveLength(1);
     const [, summary] = await store.calls();

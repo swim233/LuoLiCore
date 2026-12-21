@@ -18,12 +18,11 @@ import {
   type FileStore,
   type FileUploads,
   type Logger,
-  type MessageChunk,
   type NewFile,
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { fixedSettings, readAll, base64, recordingLogger, logsOf } from './test-kit.js';
 import { accountOf, expiryMarginMs } from './file-refs.js';
 import { createMemoryStore } from './storage/memory.js';
 
@@ -41,24 +40,13 @@ const png = (seed: number): NewFile => ({
   mediaType: 'image/png',
 });
 const hashOf = (file: NewFile) => createHash('sha256').update(file.data).digest('hex');
-const base64 = (file: NewFile) => Buffer.from(file.data).toString('base64');
-const dataUrl = (file: NewFile) => `data:${file.mediaType};base64,${base64(file)}`;
+const dataUrl = (file: NewFile) => `data:${file.mediaType};base64,${base64(file.data)}`;
 const day = 24 * 60 * 60 * 1000;
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger() {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
-  return { logger, entries, logs: (msg: string) => entries.filter((entry) => entry.msg === msg) };
-}
 
 /** 一次上传：地址、请求头、表单里的几项、文件 */
 type Upload = {
@@ -219,12 +207,6 @@ function shapeOf(body: Record<string, unknown>, files: NewFile[]): string[] {
     );
 }
 
-async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-  const chunks: MessageChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
 /** 上传（存储默认内存的；时间默认真的） */
 function uploadsFor(
   service: ReturnType<typeof fakeService>,
@@ -295,7 +277,7 @@ function sendTool(images: NewFile[], transient: NewFile[]): ToolDefinition {
 describe('上传', () => {
   it('第一次：POST {baseURL}/files，multipart 带用途、有效期和文件，带 key 和附加请求头；记进表里，过期时间是开始上传时加上保留时间；再要同一张不再上传', async () => {
     const service = fakeService();
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const storage = createMemoryStorage();
     let now = Date.parse('2026-12-01T00:00:00Z');
     const uploads = uploadsFor(service, {
@@ -329,7 +311,7 @@ describe('上传', () => {
       fileId: 'file-api-1',
       expiresAt: new Date(Date.parse('2026-12-01T00:00:00Z') + 7 * day).toISOString(),
     });
-    expect(logs('files.uploaded')).toHaveLength(1);
+    expect(logsOf(entries, 'files.uploaded')).toHaveLength(1);
 
     now += 6 * day;
     expect(await uploads.idOf({ hash: hashOf(cat), ...cat })).toBe('file-api-1');
@@ -417,7 +399,7 @@ describe('上传', () => {
     const failures: UploadFailure[] = [500, 404, 'hang', 'network', 'no-id'];
     const service = fakeService({ uploadFails: (n) => failures[n] });
     const storage = createMemoryStorage();
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const uploads = uploadsFor(service, { logger, storage, timeoutMs: 50 });
     const cat = png(1);
     const image = { hash: hashOf(cat), ...cat };
@@ -426,7 +408,7 @@ describe('上传', () => {
     for (let n = 0; n < failures.length; n++) results.push(await uploads.idOf(image));
     expect(results).toEqual(failures.map(() => undefined));
     expect(await storage.fileUpload(uploads.account, image.hash)).toBeUndefined();
-    expect(logs('files.upload_failed').map((entry) => entry.fields)).toEqual([
+    expect(logsOf(entries, 'files.upload_failed').map((entry) => entry.fields)).toEqual([
       { image: image.hash.slice(0, 8), status: 500 },
       { image: image.hash.slice(0, 8), status: 404 },
       { image: image.hash.slice(0, 8), errorType: 'TimeoutError' },
@@ -467,7 +449,7 @@ describe('请求里的引用', () => {
     const [first, second] = service.bodies();
     expect(shapeOf(first!, [cat])).toEqual(['file-api-1']);
     expect(shapeOf(second!, [cat])).toEqual(['file-api-1']);
-    expect(service.raw.join('')).not.toContain(base64(cat));
+    expect(service.raw.join('')).not.toContain(base64(cat.data));
     // 引用在原来图片的位置：文字后面
     const user = (first!.messages as Array<{ role: string; content: unknown }>).find(
       (message) => message.role === 'user',
@@ -533,7 +515,7 @@ describe('请求里的引用', () => {
 
   it('上传失败：这张图照发数据，回复照常；下一次回复照样先试', async () => {
     const service = fakeService({ uploadFails: (n) => (n === 0 ? 500 : undefined) });
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const uploads = uploadsFor(service, { logger });
     const cat = png(1);
     const { round } = conversationWith({ service, uploads, logger });
@@ -541,7 +523,7 @@ describe('请求里的引用', () => {
     await round('看图', [cat]);
     await round('再说说');
 
-    expect(logs('files.upload_failed')).toHaveLength(1);
+    expect(logsOf(entries, 'files.upload_failed')).toHaveLength(1);
     expect(service.bodies().map((body) => shapeOf(body, [cat]))).toEqual([
       [`数据 #${hashOf(cat).slice(0, 8)}`],
       ['file-api-1'],
@@ -550,7 +532,7 @@ describe('请求里的引用', () => {
 
   it('文件 id 失效（400 不存在）：删掉这次用到的 id，用图片的数据重发一次，回复成功；不标成读不了，被接住的那次不算重试；下一次回复重新上传', async () => {
     const service = fakeService();
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const storage = createMemoryStorage();
     const uploads = uploadsFor(service, { logger, storage });
     const [cat, dog] = [png(1), png(2)];
@@ -568,8 +550,8 @@ describe('请求里的引用', () => {
       ['file-api-1', 'file-api-2'],
       [name(cat), name(dog)],
     ]);
-    expect(logs('reply.file_refs_expired')).toHaveLength(1);
-    expect(logs('reply.file_refs_expired')[0]!.fields).toMatchObject({ fileIds: 2 });
+    expect(logsOf(entries, 'reply.file_refs_expired')).toHaveLength(1);
+    expect(logsOf(entries, 'reply.file_refs_expired')[0]!.fields).toMatchObject({ fileIds: 2 });
     expect(await storage.fileUpload(uploads.account, hashOf(cat))).toBeUndefined();
     expect(await storage.fileUpload(uploads.account, hashOf(dog))).toBeUndefined();
     for (const message of await store.list()) {
@@ -584,7 +566,7 @@ describe('请求里的引用', () => {
 
   it('用数据重发以后遇到 429：重试序号与 SDK 一致（被接住的那次不算），重试时重新上传、引用', async () => {
     const service = fakeService({ chatFails: (n) => (n === 1 ? 429 : undefined) });
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const uploads = uploadsFor(service, { logger });
     const cat = png(1);
     await uploads.idOf({ hash: hashOf(cat), ...cat });
@@ -615,7 +597,7 @@ describe('请求里的引用', () => {
       ['file-api-2'],
     ]);
     expect(
-      logs('model.attempt').map(({ fields }) => [fields.statusCode, fields.willRetry]),
+      logsOf(entries, 'model.attempt').map(({ fields }) => [fields.statusCode, fields.willRetry]),
     ).toEqual([
       [400, false],
       [429, true],
@@ -626,7 +608,7 @@ describe('请求里的引用', () => {
 
   it('格式不对的 id（422 invalid file_id）：同样删掉、用数据重发一次', async () => {
     const service = fakeService();
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const storage = createMemoryStorage();
     const uploads = uploadsFor(service, { logger, storage });
     const cat = png(1);
@@ -645,13 +627,13 @@ describe('请求里的引用', () => {
       ['file-0000'],
       [`数据 #${hashOf(cat).slice(0, 8)}`],
     ]);
-    expect(logs('reply.file_refs_expired')).toHaveLength(1);
+    expect(logsOf(entries, 'reply.file_refs_expired')).toHaveLength(1);
     expect(await storage.fileUpload(uploads.account, hashOf(cat))).toBeUndefined();
   });
 
   it('用数据重发以后仍被拒收：照原来的兜底换成「[图片无法读取]」再发，标记写进消息', async () => {
     const service = fakeService();
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const uploads = uploadsFor(service, { logger });
     const broken = png(9);
     // 以前传过，id 已经失效；这张图模型读不了
@@ -672,15 +654,15 @@ describe('请求里的引用', () => {
     ]);
     expect(JSON.stringify(bodies[1])).not.toContain('[图片无法读取]');
     expect(JSON.stringify(bodies[2])).toContain('[图片无法读取]');
-    expect(logs('reply.file_refs_expired')).toHaveLength(1);
-    expect(logs('reply.image_fallback')).toHaveLength(1);
+    expect(logsOf(entries, 'reply.file_refs_expired')).toHaveLength(1);
+    expect(logsOf(entries, 'reply.image_fallback')).toHaveLength(1);
     const [user] = await store.list();
     expect(user?.metadata?.unreadableFiles).toEqual([`luoli-file:${hashOf(broken)}.png`]);
   });
 
   it('引用的图被拒收（不是文件 id 的问题）：照原来的兜底，标成读不了', async () => {
     const service = fakeService();
-    const { logger, logs } = recordingLogger();
+    const { logger, entries } = recordingLogger();
     const uploads = uploadsFor(service, { logger });
     const broken = png(9);
     service.reject(broken);
@@ -699,7 +681,7 @@ describe('请求里的引用', () => {
     const chunks = await round('看图', [broken]);
 
     expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    expect(logs('reply.file_refs_expired')).toEqual([]);
+    expect(logsOf(entries, 'reply.file_refs_expired')).toEqual([]);
     const [user] = await store.list();
     expect(user?.metadata?.unreadableFiles).toEqual([`luoli-file:${hashOf(broken)}.png`]);
   });
@@ -748,7 +730,7 @@ describe('请求里的引用', () => {
 
     expect(ours).toHaveLength(2);
     expect(ours).toEqual(plain);
-    expect(ours[1]).toContain(base64(fresh));
+    expect(ours[1]).toContain(base64(fresh.data));
   });
 });
 

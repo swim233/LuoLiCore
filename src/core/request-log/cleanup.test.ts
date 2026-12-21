@@ -1,34 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Logger, RequestCleanupOptions } from '../index.js';
+import type { RequestCleanupOptions } from '../index.js';
 import { startRequestLogCleanup } from './cleanup.js';
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
+import { sleep, until, recordingLogger } from '../test-kit.js';
 
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
 });
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!check()) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
 
 describe('定时清理', () => {
   it('立即清理一次，之后每隔一段时间一次；每次一条日志：删了多少、耗时', async () => {

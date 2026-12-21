@@ -23,7 +23,6 @@ import {
   type FileStore,
   type InstalledTool,
   type Message,
-  type MessageChunk,
   type NewFile,
 } from './index.js';
 import {
@@ -35,7 +34,7 @@ import {
   matchesSignature,
 } from './files.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings } from './test-kit.js';
+import { fixedSettings, finish, answer, readAll, type StreamPart } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
 // 文件存储收图片以外的类型（ADR-0024）：类型的表、核对内容、地址；原来只认图片的地方照旧只认图片
@@ -456,23 +455,9 @@ describe('原来只认图片的地方照旧只认图片', () => {
 
   describe('会话', () => {
     const alice = { id: 'u-alice', name: 'Alice' };
-    const usage = {
-      inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-      outputTokens: { total: 1, text: 1, reasoning: undefined },
-    };
-    type StreamPart =
-      Awaited<ReturnType<MockLanguageModelV4['doStream']>>['stream'] extends ReadableStream<infer P>
-        ? P
-        : never;
-    const answer = (text: string): StreamPart[] => [
-      { type: 'text-start', id: 't' },
-      { type: 'text-delta', id: 't', delta: text },
-      { type: 'text-end', id: 't' },
-      { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-    ];
     const callSnap: StreamPart[] = [
       { type: 'tool-call', toolCallId: 'call-snap', toolName: 'snap', input: '{}' },
-      { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+      finish('tool-calls'),
     ];
 
     function model(...replies: Array<StreamPart[] | Error>) {
@@ -484,12 +469,6 @@ describe('原来只认图片的地方照旧只认图片', () => {
           return { stream: simulateReadableStream({ chunks: next }) };
         },
       });
-    }
-
-    async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
-      const chunks: MessageChunk[] = [];
-      for await (const chunk of stream) chunks.push(chunk);
-      return chunks;
     }
 
     function setup(
