@@ -16,7 +16,11 @@ import type {
   SettingsPatchError,
   SettingsPatchResponse,
 } from '../types.js';
-import { settingDefinitions, type SettingDefinition } from './definitions.js';
+import {
+  settingDefinitions,
+  type PluginSettingDefinition,
+  type SettingDefinition,
+} from './definitions.js';
 import { readSettingsFile } from './file.js';
 import { panel, parseTestConfig, settingsApi, sleep, waitUntil } from './test-model.js';
 
@@ -68,18 +72,21 @@ function toolLover(toolName: string): MockLanguageModelV4 {
 
 /**
  * 装一套：设置文件在临时目录里（file 给了时先写进去），环境变量里有一把 API key；model 给了时有会话管理
- * 和对话接口，回复类的设置经设置来源从当前的设置取。连着一个 SSE 的面板，收到的事件记下来
+ * 和对话接口，回复类的设置经设置来源从当前的设置取；pluginSettings 是插件的项。连着一个 SSE 的面板，收到的事件
+ * 记下来
  */
 async function setup({
   env = {},
   file,
   model,
   tools = [],
+  pluginSettings,
 }: {
   env?: Env;
   file?: Record<string, string>;
   model?: MockLanguageModelV4;
   tools?: ToolDefinition[];
+  pluginSettings?: readonly PluginSettingDefinition[];
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-patch-'));
   dirs.push(dir);
@@ -92,7 +99,7 @@ async function setup({
       LUOLI_API_KEY: apiKey,
       ...env,
     },
-    { file, startupNames: ['QWEATHER_KEY_ID'] },
+    { file, ...(pluginSettings ? { pluginSettings } : {}) },
   );
   const service = await testService({
     model,
@@ -226,13 +233,24 @@ describe('PATCH /api/settings：改一项、几项', () => {
 
 describe('PATCH /api/settings：校验', () => {
   it('一项不过就都不存：400，问题一次列全，每项带代号、说法和代号带的数', async () => {
-    const { patch, fileContent, itemOf, events, logs } = await setup();
+    // 插件里能由文件给出的凭据：指着文件的那个环境变量（fileEnv）是启动项
+    const privateKey: PluginSettingDefinition = {
+      name: 'QWEATHER_PRIVATE_KEY',
+      group: 'tools',
+      kind: 'secret',
+      title: '私钥',
+      owner: { plugin: 'qweather', role: 'credential' },
+      fileEnv: 'QWEATHER_PRIVATE_KEY_FILE',
+    };
+    const { patch, fileContent, itemOf, events, logs } = await setup({
+      pluginSettings: [privateKey],
+    });
 
     const { status, body } = await patch({
       LUOLI_MAX_STEPS: 80,
       LUOLI_FOO: 1,
       LUOLI_WEB_PORT: 8080,
-      QWEATHER_KEY_ID: 'x',
+      QWEATHER_PRIVATE_KEY_FILE: 'x',
       LUOLI_TELEGRAM_RICH: 'off',
       LUOLI_KEEP_MESSAGES: '5',
       LUOLI_FIRST_CHUNK_TIMEOUT: 0,
@@ -247,7 +265,7 @@ describe('PATCH /api/settings：校验', () => {
       problems: [
         { name: 'LUOLI_FOO', code: 'unknown', text: '不认识的项' },
         { name: 'LUOLI_WEB_PORT', code: 'startup', text: '是启动项，不可在运行中修改' },
-        { name: 'QWEATHER_KEY_ID', code: 'startup', text: '是启动项，不可在运行中修改' },
+        { name: 'QWEATHER_PRIVATE_KEY_FILE', code: 'startup', text: '是启动项，不可在运行中修改' },
         { name: 'LUOLI_TELEGRAM_RICH', code: 'type', text: '值的类型有误' },
         { name: 'LUOLI_KEEP_MESSAGES', code: 'type', text: '值的类型有误' },
         {

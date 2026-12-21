@@ -17,7 +17,7 @@ import {
   toolError,
   trialPlugin,
   type Handler,
-  type Log,
+  type LogEntry,
 } from './test-kit.js';
 
 afterEach(closeAll);
@@ -53,7 +53,7 @@ async function fixture(
     sites,
     ...settingOptions(settings),
   });
-  const logs: Log[] = [];
+  const logs: LogEntry[] = [];
   const call = caller(tool, logs);
   return { web, reader, call, logs, url: (path: string) => `${web.origin}${path}` };
 }
@@ -122,7 +122,7 @@ async function installed() {
 // 只看工具的定义（名字、时限、说明、参数），不执行：请求器用不上
 const unusedRequester = createRequester();
 afterAll(() => unusedRequester.close());
-const fetchTool = createFetchTool({ requester: unusedRequester });
+const fetchTool = createFetchTool({ requester: unusedRequester, ...settingOptions() });
 
 describe('工具定义', () => {
   // 装配通过：见 src/server/plugins.test.ts（插件的测试不引 src/ 下别的东西）
@@ -228,7 +228,7 @@ describe('网址', () => {
     const web = await serve(html(articleHtml()));
     const requester = createRequester();
     onClose(() => requester.close());
-    const call = caller(createFetchTool({ requester }), []);
+    const call = caller(createFetchTool({ requester, ...settingOptions() }), []);
     expect(await toolError(call({ url: `${web.origin}/` }))).toBe('无法访问内网地址');
     expect(web.sockets).toHaveLength(0);
   });
@@ -911,35 +911,6 @@ describe('设置项（ADR-0023）', () => {
       'offset 超出正文长度（共 12000 字符）',
     );
   });
-
-  it('默认值时和没有设置项时逐字节相同', async () => {
-    const long = 'a'.repeat(15_000) + 'b'.repeat(15_000);
-    const routes = {
-      '/long': ok(long, { 'content-type': 'text/plain' }),
-      '/app': html(appShell),
-      '/article': html(articleHtml()),
-    };
-    const plain = await fixture(routes, { jina: jinaOk });
-    const defaults = await fixture(routes, {
-      jina: jinaOk,
-      settings: { FETCH_JINA: true, FETCH_MAX_CHARS: 20_000 },
-    });
-    for (const [path, offset] of [
-      ['/long', 0],
-      ['/long', 20_000],
-      ['/app', 0],
-      ['/article', 0],
-    ] as const) {
-      const output = await defaults.call({ url: defaults.url(path), offset });
-      expect(output).toBe(
-        (await plain.call({ url: plain.url(path), offset })).replaceAll(
-          plain.web.origin,
-          defaults.web.origin,
-        ),
-      );
-    }
-    expect(defaults.reader.requests).toHaveLength(1);
-  });
 });
 
 describe('字符集', () => {
@@ -1066,7 +1037,7 @@ describe('中止', () => {
     const { call, url } = await fixture({ '/slow': () => {} });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 50);
-    const error = await call({ url: url('/slow') }, controller.signal).then(
+    const error = await call({ url: url('/slow') }, { signal: controller.signal }).then(
       () => undefined,
       (error: unknown) => error,
     );
@@ -1079,7 +1050,7 @@ describe('中止', () => {
     const { call, url } = await fixture({ '/app': html(appShell) }, { jina: () => {} });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 100);
-    const error = await call({ url: url('/app') }, controller.signal).then(
+    const error = await call({ url: url('/app') }, { signal: controller.signal }).then(
       () => undefined,
       (error: unknown) => error,
     );

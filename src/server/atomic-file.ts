@@ -2,9 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { chmod, open, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
-/** 写 path 时同目录下的临时文件名：`.{文件名}.{随机}.tmp` */
+/** 写 path 时同目录下的临时文件名：`.{文件名}.{随机}.tmp`（认它见 isTempNameOf） */
 function tempNameOf(path: string): string {
   return join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+}
+
+/**
+ * path 所在目录里名叫 name 的文件是不是写 path 时的临时文件（见 tempNameOf）：`.{文件名}.` 开头、`.tmp` 结尾、
+ * 中间不空的都算，不查中间是不是随机生成的那一段
+ */
+export function isTempNameOf(path: string, name: string): boolean {
+  const prefix = `.${basename(path)}.`;
+  return name.startsWith(prefix) && name.endsWith('.tmp') && name.length > prefix.length + 4;
 }
 
 /**

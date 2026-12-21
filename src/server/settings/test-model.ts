@@ -233,7 +233,6 @@ export function parseTestConfig(
     ...options
   }: {
     file?: Record<string, string> | undefined;
-    startupNames?: readonly string[];
     pluginSettings?: readonly PluginSettingDefinition[];
   } = {},
 ) {

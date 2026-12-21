@@ -8,6 +8,7 @@ import { loadServerConfig, parseServerConfig } from './config.js';
 import { conversationSource, modelOptionsOf } from './settings/runtime.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { SettingsFileRead } from './settings/file.js';
+import { recordingLogger } from './test-kit.js';
 
 const token = '123456:ABC-def_ghi';
 const base = {
@@ -908,6 +909,23 @@ describe('启动时读设置文件', () => {
 
     const missing = loadServerConfig({ ...env, LUOLI_SETTINGS_FILE: join(dir, 'none.json') });
     expect(missing.ok && missing.settings.values().LUOLI_NAME).toBe('洛璃');
+  });
+
+  it('给了 logger 时交给设置：修改以后订阅的人抛错，记在它上面', async () => {
+    const { logger, entries } = recordingLogger();
+    const result = loadServerConfig(
+      { ...base, LUOLI_DB: join(tempDir(), 'luoli.db') },
+      { logger: () => logger },
+    );
+    if (!result.ok) throw new Error(result.error);
+    result.settings.subscribe(() => {
+      throw new Error('订阅者出错');
+    });
+
+    expect((await result.settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
+    expect(entries.map(({ level, msg, fields }) => ({ level, msg, fields }))).toEqual([
+      { level: 'error', msg: 'settings.listener_failed', fields: { error: '订阅者出错' } },
+    ]);
   });
 
   it('启动项：路径都是绝对路径，Bot token 只给有没有设置', () => {

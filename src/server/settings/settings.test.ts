@@ -350,33 +350,38 @@ describe('副作用：先准备、再写文件、再生效', () => {
       },
     });
     const steps: string[] = [];
+    // 中间那个抛错：生效照登记的先后、放弃倒着来，两种都有排在它后面的
+    settings.addEffect(() => ({
+      commit: () => void steps.push('甲生效'),
+      abort: () => void steps.push('甲放弃'),
+    }));
     settings.addEffect(() => ({
       commit: () => {
-        throw new Error('甲生效出错');
+        throw new Error('乙生效出错');
       },
       abort: () => {
-        throw new Error('甲放弃出错');
+        throw new Error('乙放弃出错');
       },
     }));
     settings.addEffect(() => ({
-      commit: () => void steps.push('乙生效'),
-      abort: () => void steps.push('乙放弃'),
+      commit: () => void steps.push('丙生效'),
+      abort: () => void steps.push('丙放弃'),
     }));
 
-    // 写文件失败：放弃时甲抛错，乙照样放弃，照旧抛 SettingsWriteError
+    // 写文件失败：放弃时乙抛错，在它后面放弃的甲照样放弃，照旧抛 SettingsWriteError
     await expect(settings.update({ LUOLI_MAX_STEPS: 80 })).rejects.toBeInstanceOf(
       SettingsWriteError,
     );
-    // 写成了：生效时甲抛错，乙照样生效，订阅的人照样收到
+    // 写成了：生效时乙抛错，在它后面的丙照样生效，订阅的人照样收到
     fail = false;
     expect((await settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
 
-    expect(steps).toEqual(['乙放弃', '乙生效']);
+    expect(steps).toEqual(['丙放弃', '甲放弃', '甲生效', '丙生效']);
     expect(settings.values().LUOLI_MAX_STEPS).toBe(80);
     expect(changes).toHaveLength(1);
     expect(logs('settings.effect_failed').map(({ fields }) => fields)).toEqual([
-      { stage: 'abort', error: '甲放弃出错' },
-      { stage: 'commit', error: '甲生效出错' },
+      { stage: 'abort', error: '乙放弃出错' },
+      { stage: 'commit', error: '乙生效出错' },
     ]);
   });
 

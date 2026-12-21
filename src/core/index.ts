@@ -28,6 +28,7 @@ export type {
   ContextUsageEstimated,
   ContextUsageNoReply,
 } from './context-size.js';
+export { decideRound } from './decide-round.js';
 export { editMessage } from './edit.js';
 export { errorKind } from './errors.js';
 export {
@@ -59,7 +60,7 @@ export {
   type MemoryMergeResult,
   type MemoryMergeSettings,
 } from './memory-merge.js';
-export { imageMark } from './message.js';
+export { imageMark, unreadableImage } from './message.js';
 export type {
   AlbumImage,
   Author,

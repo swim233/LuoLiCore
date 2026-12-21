@@ -1,5 +1,10 @@
-import { lex, type BlockMathToken, type InlineMathToken, type Token } from '@luoli/markdown';
-import { linkHref } from './link.js';
+import {
+  lex,
+  linkHref,
+  type BlockMathToken,
+  type InlineMathToken,
+  type Token,
+} from '@luoli/markdown';
 import type {
   InputRichBlock,
   InputRichBlockListItem,

@@ -1,13 +1,17 @@
 import type { Logger } from '../../core/index.js';
 import type { PluginCommand, PluginCommandRequest } from '../../plugin-api.js';
+import { telegramCommands } from '../../telegram/command.js';
 import { oneLine } from './modules.js';
 
 // 插件的指令（ADR-0030）：插件在 apply 里经 ctx.commands 注册 `/名字`，Telegram 和 CLI 都能用（见 PluginCommands）。
 // 和内置的、别的插件已注册的重名时只有这一条不生效，插件照常安装。执行最多 30 秒，核心服务退出时中止；卸载、
 // 重新安装时先等正在执行的做完（同工具调用，由宿主的 drain 等）
 
-/** 内置的指令（Telegram、CLI 自己的）：插件的指令不能用这些名字 */
-export const builtinCommands: readonly string[] = ['compact', 'clear', 'usage', 'exit'];
+/**
+ * 内置的指令（Telegram、CLI 自己的）：插件的指令不能用这些名字。Telegram 的照它认指令的那一份拼进来；
+ * CLI 的 compact、clear 和 Telegram 的同名，另有一条 exit（结束 CLI）写在这里：CLI 是核心服务的客户端，这里不引它的代码
+ */
+export const builtinCommands: readonly string[] = [...telegramCommands, 'exit'];
 
 /** 指令名：小写字母、数字、下划线，字母开头，最多 32 个字符（Telegram 指令菜单的规矩） */
 const commandNamePattern = /^[a-z][a-z0-9_]{0,31}$/;

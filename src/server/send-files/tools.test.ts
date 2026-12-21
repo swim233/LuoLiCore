@@ -258,7 +258,7 @@ describe('发给模型的字', () => {
   });
 });
 
-describe('结果的文字：brief-r5 里的例子逐字重现', () => {
+describe('结果的文字：用户审过的例子逐字重现', () => {
   const prepared = (
     index: number,
     name: string,

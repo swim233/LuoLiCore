@@ -184,7 +184,7 @@ export function sentTextFilesText(files: readonly PreparedFile[]): string {
   return [`已发送 ${files.length} 个文件：`, ...numbered(files.map(textFileLine))].join('\n');
 }
 
-// ---- 界面摘要（「此刻」和 CLI 的那一行，brief-r5 Q6） ----
+// ---- 界面摘要（「此刻」和 CLI 的那一行） ----
 
 /** 参数里的字符串列表；不是时为空（历史里的参数不一定合规） */
 const stringsOf = (value: unknown): string[] =>

@@ -16,9 +16,10 @@ import {
   parseOutput,
   router,
   serve,
+  settingOptions,
   status,
   type Handler,
-  type Log,
+  type LogEntry,
 } from './test-kit.js';
 
 afterEach(closeAll);
@@ -47,8 +48,8 @@ async function fixture(routes: Record<string, Handler>) {
     close: () => requester.close(),
   };
   const handler = createGitHubHandler({ api: `${server.origin}/api`, web: `${server.origin}/web` });
-  const tool = createFetchTool({ requester: rewriting, sites: [handler] });
-  const logs: Log[] = [];
+  const tool = createFetchTool({ requester: rewriting, sites: [handler], ...settingOptions() });
+  const logs: LogEntry[] = [];
   const call = caller(tool, logs);
   return {
     server,
@@ -414,12 +415,13 @@ describe('中止与结果的头部', () => {
     const tool = createFetchTool({
       requester,
       sites: [createGitHubHandler({ api: `${server.origin}/api` })],
+      ...settingOptions(),
     });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 50);
     const error = await caller(tool, [])(
       { url: 'https://github.com/vercel/ai' },
-      controller.signal,
+      { signal: controller.signal },
     ).then(
       () => undefined,
       (error: unknown) => error,

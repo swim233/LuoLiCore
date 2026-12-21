@@ -1,5 +1,6 @@
 import {
   createConversation,
+  decideRound,
   errorKind,
   type Captioner,
   type Conversation,
@@ -51,24 +52,6 @@ export type SessionOptions = {
  * 只交给旁听者
  */
 export type SessionReplyOptions = ReplyOptions & { tasks?: readonly LiveTask[] };
-
-/**
- * 这一轮是不是「自行决定」的回复（ADR-0014）：触发全是处理方式为自行决定的任务（监听任务查到了新的，
- * 或者定时任务到点；tasks 都带 decide），没有人的触发（triggers 是空的）。混着别的触发（有人找她、
- * 触发回复的定时任务或监听任务、监听失败、插件写的事件）时照普通回复处理。Telegram 前端照同样的规则
- * 决定攒着发
- */
-export function decideRound(
-  tasks: readonly { decide?: true }[] | undefined,
-  triggers: readonly unknown[] | undefined,
-): boolean {
-  return (
-    tasks !== undefined &&
-    tasks.length > 0 &&
-    tasks.every((task) => task.decide === true) &&
-    (triggers?.length ?? 0) === 0
-  );
-}
 
 /** 这次回复是什么引起的：有人发的消息（含合并回复里夹着任务的）、任务（定时、监听）、插件写的事件 */
 export type ReplyCause = 'message' | 'task' | 'plugin';

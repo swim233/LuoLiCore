@@ -15,7 +15,7 @@ const frontends = [
   '(^|[/#])requests(/|$)',
 ];
 
-// 洛璃服务（src/server/）与网页面板（src/web/）：core 与插件的入口文件同样不得引用
+// 洛璃服务（src/server/）与网页面板（src/web/）：core 同样不得引用
 const serverAndWeb = ['(^|[/#])server(/|$)', '(^|[/#])web(/|$)'];
 
 // 插件（根目录的 plugins/）：任何含 plugins 路径段的写法

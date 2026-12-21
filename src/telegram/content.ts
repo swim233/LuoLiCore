@@ -2,6 +2,7 @@ import {
   imageMark,
   isSupportedImage,
   isSupportedImageType,
+  unreadableImage,
   type AppendFile,
   type AppendInput,
   type ForwardOrigin,
@@ -67,12 +68,11 @@ export type Item = {
  */
 export type RichItem = { images: Array<ImageRef | undefined>; text: ReceivedRich['text'] };
 
-// 照片、贴纸下载到的内容不是图片时的占位
-const unreadable = '[图片无法读取]';
+// 占位文字。照片、贴纸下载到的内容不是图片时记核心的 unreadableImage（「[图片无法读取]」）；富文本消息里照片的占位
+// （交给模型的、没下载的、编辑后的）和被回复的内容里的图片都写核心的 imageMark（「[图片]」）：核心按它把被回复的图的
+// 描述换到那里
 const unsupported = '[不支持的消息]';
 const downloadFailed = '[图片下载失败]';
-// 富文本消息里照片的占位（交给模型的、没下载的、编辑后的）和被回复的内容里的图片都写核心的 imageMark（「[图片]」）：
-// 核心按它把被回复的图的描述换到那里
 
 /** 一条富文本消息里最多交给模型看几张照片，多出来的只记占位 */
 const maxRichPhotos = 10;
@@ -172,7 +172,7 @@ function describeRich(rich: { content: ReceivedRich } | { error: unknown }): Ite
       fileId: photo.file_id,
       mediaType: 'image/jpeg',
       size: photo.file_size,
-      fallback: unreadable,
+      fallback: unreadableImage,
     };
   });
   return { rich: { images, text: content.text } };
@@ -188,7 +188,7 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
         fileId: photo.file_id,
         mediaType: 'image/jpeg',
         size: photo.file_size,
-        fallback: unreadable,
+        fallback: unreadableImage,
       },
     };
   }
@@ -201,7 +201,7 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
           fileId: sticker.file_id,
           mediaType: 'image/webp',
           size: sticker.file_size,
-          fallback: unreadable,
+          fallback: unreadableImage,
           ...(sticker.emoji ? { emoji: sticker.emoji } : {}),
         },
       };

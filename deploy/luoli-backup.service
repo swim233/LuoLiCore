@@ -1,8 +1,8 @@
 # 洛璃的备份（ADR-0034）：拷到 /etc/systemd/system/。由 luoli-backup.timer 每天运行一次；更新钩子在换上新版本之前也
 # 经它运行一次（sudo systemctl start luoli-backup.service，跑完才返回，失败时钩子不更新）。
 # 用 SQLite 的在线备份拷 luoli.db、web.db、feeds.db，再拷设置文件、数据目录的 prompts/ 和 plugins/、人设文件
-# （LUOLI_PROMPT 指向的），放进 /srv/luoli/backups 下以时间（UTC）命名的目录，留 7 天（scripts/backup.ts）。
-# requests.db、search.db 和文件目录不备份。核心服务开着时也能备份。
+# （LUOLI_PROMPT 指向的），放进 /srv/luoli/backups 下以时间（UTC）命名的目录，留 7 天（默认的天数，见
+# scripts/backup-data.ts）。requests.db、search.db 和文件目录不备份。核心服务开着时也能备份。
 # 手动备份同样用 sudo systemctl start luoli-backup.service：不要以 root 直接运行脚本（会在数据目录里留下 root 的
 # 文件，核心服务打不开库）。
 

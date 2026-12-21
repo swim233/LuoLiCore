@@ -25,6 +25,28 @@ export function webDbPathOf(env: Env): string {
 }
 
 /**
+ * 监听的数据库 feeds.db：LUOLI_FEEDS_DB，默认在主库所在目录下。核心服务和备份脚本共用这一份算法（空字符串按
+ * 未设置处理）
+ */
+export function feedsDbPathOf(env: Env): string {
+  return env.LUOLI_FEEDS_DB || join(dirname(dataPaths(env).dbPath), 'feeds.db');
+}
+
+/**
+ * 提示词的覆盖目录（ADR-0016）：主库所在目录下的 prompts/，不另设环境变量。核心服务和备份脚本共用这一份算法
+ */
+export function promptsDirOf(env: Env): string {
+  return join(dirname(dataPaths(env).dbPath), 'prompts');
+}
+
+/**
+ * 数据目录的插件（ADR-0030）：主库所在目录下的 plugins/，不另设环境变量。核心服务和备份脚本共用这一份算法
+ */
+export function dataPluginsDirOf(env: Env): string {
+  return join(dirname(dataPaths(env).dbPath), 'plugins');
+}
+
+/**
  * CLI 的令牌文件（ADR-0034）：主库所在目录（数据目录）下的 cli-token，核心服务每次启动时写。CLI 不能引这里，
  * 自己照同样的规矩算一份（测试守着两边一致）
  */

@@ -785,11 +785,18 @@ describe('什么时候写', () => {
     expect(await t.captioner.backfill({ conversationId: id, store })).toBe(3);
     const wanted = [...urlsOf(sticker), pending!, fetched];
     await t.captioner.wait(wanted);
-    expect(model.doStreamCalls.map(systemOf)).toEqual([
-      `${fixture('sticker-caption.md')}\n${fixture('sticker-emoji.md').replace('{{emoji}}', '👍')}`,
-      fixture('image-caption.md'),
-      fixture('image-caption.md'),
-    ]);
+    // 几张同时写，谁的请求先发出不定：按图对上提示词
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(new Map(model.doStreamCalls.map((call) => [imageIn(call), systemOf(call)]))).toEqual(
+      new Map([
+        [
+          base64(png(23).data),
+          `${fixture('sticker-caption.md')}\n${fixture('sticker-emoji.md').replace('{{emoji}}', '👍')}`,
+        ],
+        [base64(png(27).data), fixture('image-caption.md')],
+        [base64(png(28).data), fixture('image-caption.md')],
+      ]),
+    );
     expect(await t.captionOf(urlsOf(old)[0]!)).toBeUndefined();
     for (const url of wanted) expect((await t.captionOf(url))?.status).toBe('done');
     // 都有了以后再补什么都不放

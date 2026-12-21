@@ -1,6 +1,13 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createSecrets, silentLogger, type Logger } from '../../core/index.js';
+import {
+  createSecrets,
+  silentLogger,
+  ToolError,
+  type Logger,
+  type ToolDefinition,
+  type ToolQuota,
+} from '../../core/index.js';
 import type { Env } from '../../shared/config.js';
 import { loadServerConfig } from '../config.js';
 import { createCredentialSecrets, trackCredentials } from '../credentials.js';
@@ -15,7 +22,7 @@ import type { Importer } from './modules.js';
 
 // 测试里照核心服务的接法把插件装上（ADR-0030）：经真的宿主找插件、按设置安装，取它注册以后整理成的声明。
 // 插件的测试经 src/plugin-test-api.ts 用它，服务的测试用它拿仓库里那几个插件。不写设置文件（给了 settingsPath 时照
-// 核心服务启动时的做法读、写那个文件），feeds.db 在内存里
+// 核心服务启动时的做法读、写那个文件），feeds.db 在内存里。文件末尾是插件的测试像核心那样调一次工具用的几样
 
 export type PluginTrial = {
   readonly host: PluginHost;
@@ -174,4 +181,61 @@ export async function trialPlugin(
     dirs: [typeof dir === 'string' ? dir : fileURLToPath(dir)],
   });
   return { ...trial, plugin: () => trial.plugins()[0] };
+}
+
+/** 记下的一行日志（见 recorder） */
+export type LogEntry = { level: string; fields: Record<string, unknown>; msg: string };
+
+/** 把日志记进 logs */
+export function recorder(logs: LogEntry[]): Logger {
+  const record =
+    (level: string) =>
+    (fields: object, msg: string): void => {
+      logs.push({ level, fields: fields as Record<string, unknown>, msg });
+    };
+  return { info: record('info'), warn: record('warn'), error: record('error') };
+}
+
+/**
+ * 像核心那样调用工具：参数按结构解析；ctx 带上中止信号（不给时是一个不会中止的）、记进 logs 的日志、env（不给时
+ * 是空的）、quota（给了才带），会话是空的，回复 id 是 r1，没有触发者。返回工具回的字
+ */
+export function caller(
+  tool: ToolDefinition,
+  logs: LogEntry[],
+  { env = {} }: { env?: Readonly<Record<string, string>> } = {},
+) {
+  return (
+    input: Record<string, unknown>,
+    {
+      signal = new AbortController().signal,
+      quota,
+    }: { signal?: AbortSignal; quota?: ToolQuota } = {},
+  ) =>
+    Promise.resolve(
+      tool.execute(tool.input.parse(input), {
+        conversation: {},
+        replyId: 'r1',
+        triggers: [],
+        abortSignal: signal,
+        logger: recorder(logs),
+        env,
+        ...(quota ? { quota } : {}),
+      }),
+    ) as Promise<string>;
+}
+
+/**
+ * 等这次调用以 ToolError 结束，返回说明文字，由测试自己断言。正常结束、以别的错结束时抛错（测试因此不过）
+ */
+export async function toolError(promise: Promise<unknown>): Promise<string> {
+  const outcome = await promise.then(
+    () => ({ ended: 'ok' as const }),
+    (error: unknown) => ({ ended: 'error' as const, error }),
+  );
+  if (outcome.ended === 'ok') throw new Error('调用正常结束了，没有以 ToolError 结束');
+  if (!(outcome.error instanceof ToolError)) {
+    throw new Error('调用以别的错结束了，不是 ToolError', { cause: outcome.error });
+  }
+  return outcome.error.message;
 }

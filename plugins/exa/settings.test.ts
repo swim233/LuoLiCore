@@ -1,5 +1,5 @@
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
-import { closeAll, serve, trialPlugin } from '../../src/plugin-test-api.js';
+import { caller, closeAll, serve, trialPlugin } from '../../src/plugin-test-api.js';
 
 // 在线搜索的设置项从设置交到工具（ADR-0030）：照核心服务的接法装上插件（设置文件里写了结果条数），调它注册的工具。
 // 插件安装时自己建请求器、发往 Exa：这里把请求器换成只放行本机、发往本地假 Exa 的那一个，不访问外网
@@ -45,14 +45,7 @@ it('设置文件里的结果条数交到工具：请求体的 numResults 照它'
   onTestFinished(() => trial.dispose());
   const tool = trial.plugin()!.tools.find(({ name }) => name === 'web_search')!;
 
-  await tool.execute(tool.input.parse({ query: '洛璃', objective: '测试' }), {
-    conversation: {},
-    replyId: 'r1',
-    triggers: [],
-    abortSignal: new AbortController().signal,
-    logger: { info() {}, warn() {}, error() {} },
-    env: { EXA_API_KEY: key },
-  });
+  await caller(tool, [], { env: { EXA_API_KEY: key } })({ query: '洛璃', objective: '测试' });
 
   expect(bodies).toEqual([expect.objectContaining({ numResults: 3 })]);
 });

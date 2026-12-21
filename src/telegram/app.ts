@@ -11,6 +11,7 @@ import {
   type RoundNotice,
   type TelegramPluginCommands,
 } from './bot.js';
+import type { TelegramCommand } from './command.js';
 import type { TelegramConfig } from './config.js';
 import { fileRequest } from './files.js';
 import type { TelegramRaw } from './message.js';
@@ -30,11 +31,11 @@ export type TelegramLink = {
 const menuDelayMs = 1000;
 
 /** 启动时登记的指令菜单（setMyCommands）：内置的三条，后面接着插件的指令 */
-const menuCommands = [
+const menuCommands: ReadonlyArray<{ command: TelegramCommand; description: string }> = [
   { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
   { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
   { command: 'usage', description: '查看上下文的占用情况' },
-] as const;
+];
 
 /**
  * 启动 Telegram 前端：Chat SDK 轮询收消息（平台状态放内存），每条消息交给 bot 处理。

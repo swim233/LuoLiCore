@@ -69,8 +69,8 @@ export type ExaOptions = {
   requester: Requester;
   /** Exa 的搜索接口的地址。测试里指向本地服务 */
   endpoint?: string;
-  /** 每次搜索返回的条数（设置项「结果条数」）；不给时是默认值 */
-  results?: number;
+  /** 每次搜索返回的条数（设置项「结果条数」） */
+  results: number;
 };
 
 /** 发一次搜索：POST，带 key，不跟随跳转 */
@@ -93,11 +93,7 @@ function post(
 }
 
 /** 造在线搜索的工具和它的测试凭据的办法（共用请求器和地址）。插件的 apply 照 config 造 */
-export function createExaParts({
-  requester,
-  endpoint = defaultEndpoint,
-  results = defaultResults,
-}: ExaOptions): {
+export function createExaParts({ requester, endpoint = defaultEndpoint, results }: ExaOptions): {
   tool: ToolDefinition;
   probe: ToolProbeRun;
 } {

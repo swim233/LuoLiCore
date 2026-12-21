@@ -1,7 +1,7 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
+import { decideRound } from '../../core/index.js';
 import type { Handler } from '../../net/test-server.js';
-import { decideRound } from '../sessions.js';
 import type { LiveEvent } from '../types.js';
 import { createMonitorDoc } from './docs.js';
 import { discardMarker, endsWithMarker, monitorFields } from './rules.js';

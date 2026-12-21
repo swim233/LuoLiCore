@@ -19,7 +19,7 @@ import { createMemoryStore } from '../core/storage/memory.js';
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
-// 工具的显示名（ADR-0019）：十七个工具的显示名和摘要的样子是用户逐字审过的表，照工具箱的拼法装出全部工具来对；
+// 工具的显示名（ADR-0019）：十七个工具的显示名和摘要的样子是用户审过的表，照工具箱的拼法装出全部工具来对；
 // 显示名只给人看，发给模型的工具定义里没有它
 
 afterEach(closeAll);

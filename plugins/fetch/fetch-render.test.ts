@@ -16,7 +16,7 @@ import {
   status,
   toolError,
   type Handler,
-  type Log,
+  type LogEntry,
 } from './test-kit.js';
 
 // 抓取网页的浏览器渲染（ADR-0025）：渲染器换成测试里的假渲染器（不起进程），网页和「r.jina.ai」各是一个本地服务
@@ -116,7 +116,7 @@ async function fixture(
     ...(now ? { now } : {}),
     ...settingOptions(settings),
   });
-  const logs: Log[] = [];
+  const logs: LogEntry[] = [];
   const call = caller(tool, logs);
   return {
     web,
@@ -128,12 +128,12 @@ async function fixture(
   };
 }
 
-const done = (logs: Log[]) => logs.find((log) => log.msg === 'fetch.done')!.fields;
+const done = (logs: LogEntry[]) => logs.find((log) => log.msg === 'fetch.done')!.fields;
 
 // 只看工具的定义（名字、时限、说明、参数），不执行：请求器用不上
 const unusedRequester = createRequester();
 afterAll(() => unusedRequester.close());
-const fetchTool = createFetchTool({ requester: unusedRequester });
+const fetchTool = createFetchTool({ requester: unusedRequester, ...settingOptions() });
 
 describe('工具定义（ADR-0025 的原文）', () => {
   it('工具说明的第二段、第四段，参数 render 的说明', () => {
@@ -656,7 +656,7 @@ describe('中止', () => {
     const { call, url, logs } = await fixture({ '/app': html(appShell) }, { renderer });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 100);
-    const error = await call({ url: url('/app') }, controller.signal).then(
+    const error = await call({ url: url('/app') }, { signal: controller.signal }).then(
       () => undefined,
       (error: unknown) => error,
     );

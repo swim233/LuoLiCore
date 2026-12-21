@@ -10,9 +10,10 @@ import {
   parseOutput,
   router,
   serve,
+  settingOptions,
   toolError,
   type Handler,
-  type Log,
+  type LogEntry,
 } from './test-kit.js';
 import { createWikipediaHandler } from './wikipedia.js';
 
@@ -45,8 +46,8 @@ async function fixture(routes: Record<string, Handler>) {
     close: () => requester.close(),
   };
   const handler = createWikipediaHandler({ origin: (lang) => `${server.origin}/${lang}` });
-  const tool = createFetchTool({ requester: rewriting, sites: [handler] });
-  const logs: Log[] = [];
+  const tool = createFetchTool({ requester: rewriting, sites: [handler], ...settingOptions() });
+  const logs: LogEntry[] = [];
   const call = caller(tool, logs);
   return {
     server,
@@ -332,7 +333,10 @@ describe('交回通用流程', () => {
     const { call } = await fixture({ '/en/api/rest_v1/page/summary/Slow': () => {} });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 50);
-    const error = await call({ url: 'https://en.wikipedia.org/wiki/Slow' }, controller.signal).then(
+    const error = await call(
+      { url: 'https://en.wikipedia.org/wiki/Slow' },
+      { signal: controller.signal },
+    ).then(
       () => undefined,
       (error: unknown) => error,
     );

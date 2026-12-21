@@ -1,5 +1,6 @@
 import {
   ConversationBusyError,
+  decideRound,
   DuplicateMessageError,
   editMessage,
   type Author,
@@ -122,15 +123,6 @@ export type RoundTask = {
   plugin?: string;
   decide?: true;
 };
-
-/**
- * 这一轮是不是「自行决定」的回复（ADR-0014）：触发全是带 decide 的任务，没有人的触发。这样的回复
- * 整条攒到最后再发：洛璃回了约定的标记时（finish 段的 metadata 带 discarded）什么都不发。
- * 规则同洛璃服务会话管理里的 decideRound（那边据此让核心认标记），两边拿的是同样的触发者与任务
- */
-export function decideRound(tasks: readonly RoundTask[], triggers: readonly Trigger[]): boolean {
-  return tasks.length > 0 && tasks.every((task) => task.decide === true) && triggers.length === 0;
-}
 
 /**
  * bot 用的会话对象：核心的会话，reply 多收一个 tasks（任务到点触发的回复是哪几个任务）。

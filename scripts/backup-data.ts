@@ -8,9 +8,16 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
-import { dataPaths, webDbPathOf, type Env } from '../src/shared/config.js';
+import {
+  dataPaths,
+  dataPluginsDirOf,
+  feedsDbPathOf,
+  promptsDirOf,
+  webDbPathOf,
+  type Env,
+} from '../src/shared/config.js';
 import { settingsFilePath } from '../src/server/settings/file.js';
 
 // 每天的备份（ADR-0034）：用 SQLite 的在线备份拷主库、web.db、feeds.db，再拷设置文件、数据目录的 prompts/ 和
@@ -42,17 +49,14 @@ function timeOfStamp(name: string): number | undefined {
  * 拷文件，dir 整个目录拷过去
  */
 export function backupSources(env: Env): Array<{ path: string; kind: 'sqlite' | 'file' | 'dir' }> {
-  const { dbPath } = dataPaths(env);
-  const dataDir = dirname(dbPath);
   return [
-    { path: dbPath, kind: 'sqlite' },
+    { path: dataPaths(env).dbPath, kind: 'sqlite' },
     { path: webDbPathOf(env), kind: 'sqlite' },
-    // 同核心服务的 LUOLI_FEEDS_DB（src/server/config.ts）
-    { path: env.LUOLI_FEEDS_DB || join(dataDir, 'feeds.db'), kind: 'sqlite' },
+    { path: feedsDbPathOf(env), kind: 'sqlite' },
     { path: settingsFilePath(env), kind: 'file' },
-    // 面板里改过的提示词（覆盖目录）、数据目录的插件：同核心服务，都在主库所在目录下，不另设环境变量
-    { path: join(dataDir, 'prompts'), kind: 'dir' },
-    { path: join(dataDir, 'plugins'), kind: 'dir' },
+    // 面板里改过的提示词（覆盖目录）、数据目录的插件
+    { path: promptsDirOf(env), kind: 'dir' },
+    { path: dataPluginsDirOf(env), kind: 'dir' },
     ...(env.LUOLI_PROMPT ? [{ path: env.LUOLI_PROMPT, kind: 'file' as const }] : []),
   ];
 }

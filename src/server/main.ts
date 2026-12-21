@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   builtinPromptsDir,
@@ -15,7 +15,7 @@ import {
   type Storage,
 } from '../core/index.js';
 import { createRequester, type Requester } from '../net/index.js';
-import { dataPaths } from '../shared/config.js';
+import { dataPluginsDirOf } from '../shared/config.js';
 import { createLogger } from '../shared/logger.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import type { startTelegram } from '../telegram/app.js';
@@ -133,7 +133,7 @@ const repoPluginsDir = fileURLToPath(new URL('../../plugins/', import.meta.url))
  * 数据目录的 plugins/（ADR-0030）：数据库所在目录下（LUOLI_DB 是启动项，这时就定了），一个插件一个目录。没有就建
  * （连同一份 type: module 的 package.json）；建不了时没有数据目录的插件（记日志；数据库多半也打不开，后面会报）
  */
-const dataPluginsDir = resolve(join(dirname(dataPaths(process.env).dbPath), 'plugins'));
+const dataPluginsDir = resolve(dataPluginsDirOf(process.env));
 const dataPluginsReady = (() => {
   try {
     prepareDataPluginsDir(dataPluginsDir);
@@ -211,6 +211,7 @@ const parsed = loadServerConfig(process.env, {
   loadFailed: host.loadFailed(),
   rollbackFailed: (error) =>
     logger.error({ error: redact((error as Error).message) }, 'settings.rollback_write_failed'),
+  logger: () => logger,
 });
 if (!parsed.ok) {
   console.error(parsed.error);

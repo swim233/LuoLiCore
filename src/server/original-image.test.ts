@@ -18,7 +18,7 @@ import {
   type NewFile,
   type StoredToolContent,
 } from '../core/index.js';
-import { readAll, testConfig, testService, type StreamPart } from './test-kit.js';
+import { finish, readAll, testConfig, testService, type StreamPart } from './test-kit.js';
 
 // 再看原图的工具 get_original_image（查看原图）：经真的服务装配（testService，接法同 main.ts）、mock 模型；
 // 说明、参数说明、结果、报错照用户审过的原文，一字不差。看的是 mock 模型每次
@@ -26,16 +26,8 @@ import { readAll, testConfig, testService, type StreamPart } from './test-kit.js
 
 type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
 
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 2, text: 2, reasoning: undefined },
-};
-const finish = (reason: 'stop' | 'tool-calls' = 'stop'): StreamPart => ({
-  type: 'finish',
-  finishReason: { unified: reason, raw: undefined },
-  usage,
-});
-const answer = (text: string): StreamPart[] => [
+/** 一次请求的完整回答（流里的各段）：一段文字加结尾 */
+const answerParts = (text: string): StreamPart[] => [
   { type: 'text-start', id: 't' },
   { type: 'text-delta', id: 't', delta: text },
   { type: 'text-end', id: 't' },
@@ -56,12 +48,14 @@ const calls = (...list: Array<{ tool?: string; input: unknown }>): StreamPart[] 
 const view = (...ids: string[]) => calls({ input: { ids } });
 
 /** 依次回应每次请求（错误就抛出），用完了回答「好」；写描述的请求（最多输出 1000 token）另外回答「图的描述」 */
-function scripted(...steps: Array<StreamPart[] | Error>): MockLanguageModelV4 {
+function captionAwareModel(...steps: Array<StreamPart[] | Error>): MockLanguageModelV4 {
   let index = 0;
   return new MockLanguageModelV4({
     doStream: async (options) => {
       const step =
-        options.maxOutputTokens === 1000 ? answer('图的描述') : (steps[index++] ?? answer('好'));
+        options.maxOutputTokens === 1000
+          ? answerParts('图的描述')
+          : (steps[index++] ?? answerParts('好'));
       if (step instanceof Error) throw step;
       return {
         stream: new ReadableStream<StreamPart>({
@@ -175,7 +169,7 @@ async function setup(
 
 describe('发给模型的字', () => {
   it('工具在最后，说明和参数说明照原文', async () => {
-    const model = scripted();
+    const model = captionAwareModel();
     const { round } = await setup(model);
     await round('你好');
 
@@ -210,7 +204,7 @@ describe('取回原图', () => {
   it('取几张：结果逐字，原图附在结果里、在这一次回复的后面几步以原图发出；下一次回复里只剩文字', async () => {
     const cat = png(1);
     const dog = png(2);
-    const model = scripted(view(refOf(cat), refOf(dog)), answer('看到了'));
+    const model = captionAwareModel(view(refOf(cat), refOf(dog)), answerParts('看到了'));
     const { append, round } = await setup(model);
     await append([cat]);
     await append([dog]);
@@ -229,12 +223,12 @@ describe('取回原图', () => {
   it('编号带不带 #、大小写都认，同一次里重复的算一个；格式不对、超过 5 个按参数不对报错', async () => {
     const cat = png(1);
     const hex = refOf(cat).slice(1);
-    const model = scripted(
+    const model = captionAwareModel(
       view(`#${hex.toUpperCase()}`, hex, `#${hex}`),
       view('#3f9c2a7'),
       view('猫'),
       view(...Array.from({ length: 6 }, (_, i) => `#0000000${i}`)),
-      answer('好'),
+      answerParts('好'),
     );
     const { append, round } = await setup(model);
     await append([cat]);
@@ -257,11 +251,11 @@ describe('取回原图', () => {
       input: z.object({}),
       execute: async () => new TextAndImages({ text: '网页的正文', images: [fetched] }),
     });
-    const model = scripted(
+    const model = captionAwareModel(
       calls({ tool: 'fetch_page', input: {} }),
-      answer('抓好了'),
+      answerParts('抓好了'),
       view(refOf(old), refOf(fetched), refOf(elsewhere)),
-      answer('好'),
+      answerParts('好'),
     );
     const { append, round, open, newConversation } = await setup(model, { extra: [fetchPage] });
     await append([old]);
@@ -279,7 +273,10 @@ describe('取回原图', () => {
     const lost = { url: `luoli-file:${'ab'.repeat(32)}.png`, mediaType: 'image/png' };
     const marked = png(1);
     const unreadable = png(2);
-    const model = scripted(view('#abababab', refOf(marked), refOf(unreadable)), answer('好'));
+    const model = captionAwareModel(
+      view('#abababab', refOf(marked), refOf(unreadable)),
+      answerParts('好'),
+    );
     const { service, fileStore, conversationId, append, round } = await setup(model);
     await append([lost]);
     const message = await append([marked]);
@@ -315,7 +312,7 @@ describe('取回原图', () => {
 describe('被回复的图', () => {
   it('记下的被回复的图（库里没有、现下载的）算本会话里出现过的图', async () => {
     const old = png(5);
-    const model = scripted(view(refOf(old)), answer('看到了'));
+    const model = captionAwareModel(view(refOf(old)), answerParts('看到了'));
     const { open, round } = await setup(model, { captions: true });
     await (
       await open()
@@ -334,13 +331,13 @@ describe('上限', () => {
   it('同一张一次回复里只给一次；合计 10 张，超过的写一行；下一次回复重新计', async () => {
     const images = Array.from({ length: 12 }, (_, i) => png(i + 1));
     const refs = images.map(refOf);
-    const model = scripted(
+    const model = captionAwareModel(
       view(...refs.slice(0, 5)),
       view(...refs.slice(5, 10)),
       view(refs[0]!, refs[10]!, refs[11]!),
-      answer('好'),
+      answerParts('好'),
       view(refs[0]!, refs[11]!),
-      answer('好'),
+      answerParts('好'),
     );
     const { append, round } = await setup(model);
     for (const image of images) await append([image]);
@@ -357,9 +354,9 @@ describe('上限', () => {
 
   it('部分能看、部分不能：能看的照附，不能的接在后面；同一步里并发的两次要同一张，只给一次', async () => {
     const cat = png(1);
-    const model = scripted(
+    const model = captionAwareModel(
       calls({ input: { ids: [refOf(cat), '#00000000'] } }, { input: { ids: [refOf(cat)] } }),
-      answer('好'),
+      answerParts('好'),
     );
     const { append, round } = await setup(model);
     await append([cat]);
@@ -375,7 +372,7 @@ describe('上限', () => {
 describe('被模型拒收', () => {
   it('取回的原图被拒收：照工具结果里的图的兜底，换成占位重试这一步', async () => {
     const cat = png(1);
-    const model = scripted(
+    const model = captionAwareModel(
       view(refOf(cat)),
       new APICallError({
         message: 'HTTP 400',
@@ -384,7 +381,7 @@ describe('被模型拒收', () => {
         statusCode: 400,
         isRetryable: false,
       }),
-      answer('看不了'),
+      answerParts('看不了'),
     );
     const { append, round } = await setup(model);
     await append([cat]);
@@ -398,7 +395,12 @@ describe('被模型拒收', () => {
 describe('整理记忆（ADR-0026）', () => {
   it('整理记忆的请求里调用查看原图：照旧不执行，以错误结束，原图不附', async () => {
     const cat = png(1);
-    const model = scripted(answer('好的'), view(refOf(cat)), answer('完成'), answer('摘要'));
+    const model = captionAwareModel(
+      answerParts('好的'),
+      view(refOf(cat)),
+      answerParts('完成'),
+      answerParts('摘要'),
+    );
     const { append, round, open } = await setup(model, { settings: true });
     await append([cat]);
     await round('早上好');

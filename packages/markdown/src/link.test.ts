@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { linkHref } from './link.js';
+import { linkHref } from './index.js';
 
-/* 和组件库 packages/ui/src/url.test.ts 里 linkHref 的例子一样：两份规则要一致 */
-describe('Markdown 链接的网址', () => {
+/* 消息里的网址：哪些能点、点开是什么地址 */
+describe('linkHref', () => {
   it('http、https 网址原样认（规整成标准写法）', () => {
     expect(linkHref('https://example.com/a?b=1#c')).toBe('https://example.com/a?b=1#c');
     expect(linkHref('http://example.com')).toBe('http://example.com/');
@@ -44,7 +44,7 @@ describe('Markdown 链接的网址', () => {
     ]) {
       expect(linkHref(bad), bad).toBeNull();
     }
-    // 没有认得的后缀的裸域名不补协议
+    // 没有认得的后缀的裸域名不补协议（和组件库 Hl 高亮认的一致）
     expect(linkHref('foo.bar')).toBeNull();
     expect(linkHref('v1.2.3')).toBeNull();
   });

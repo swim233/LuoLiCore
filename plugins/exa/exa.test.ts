@@ -1,30 +1,23 @@
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { createRequester, FetchError, type ToolQuota } from '@luoli/plugin-api';
 import {
-  createRequester,
-  FetchError,
-  ToolError,
-  type Logger,
-  type ToolQuota,
-} from '@luoli/plugin-api';
-import { closeAll, onClose, onlyLoopback, serve, trialPlugin } from '../../src/plugin-test-api.js';
-import { createExaParts } from './index.js';
+  caller,
+  closeAll,
+  onClose,
+  onlyLoopback,
+  recorder,
+  serve,
+  toolError,
+  trialPlugin,
+  type LogEntry,
+} from '../../src/plugin-test-api.js';
+import { Config, createExaParts } from './index.js';
 
 // 在线搜索（ADR-0023）：Exa 的搜索接口用本地 HTTP 服务模拟，不访问外网
 
 afterEach(closeAll);
 
 const key = 'exa-key-0123456789abcdef';
-
-type Log = { level: string; fields: Record<string, unknown>; msg: string };
-
-function recorder(logs: Log[]): Logger {
-  const record =
-    (level: string) =>
-    (fields: object, msg: string): void => {
-      logs.push({ level, fields: fields as Record<string, unknown>, msg });
-    };
-  return { info: record('info'), warn: record('warn'), error: record('error') };
-}
 
 /** 假的计数：最多 max 次 */
 function fakeQuota(max: number) {
@@ -47,7 +40,7 @@ type Reply =
 
 /**
  * 假的 Exa（收到的请求记下方法、路径、请求头、解析过的请求体）和在线搜索的工具、测试办法。results 是设置项
- * 「结果条数」（插件的 apply 从 config 拿到的）；不给时是默认值
+ * 「结果条数」（插件的 apply 从 config 拿到的）；不给时照 Config 的默认值（核心服务安装插件时 cordis 同样这样补）
  */
 async function fixture({ results }: { results?: number } = {}) {
   const state: { reply: Reply } = { reply: { body: { requestId: 'req-1', results: [] } } };
@@ -85,42 +78,12 @@ async function fixture({ results }: { results?: number } = {}) {
   const { tool, probe: run } = createExaParts({
     requester,
     endpoint: `${server.origin}/search`,
-    ...(results !== undefined ? { results } : {}),
+    results: results ?? Config.parse({}).EXA_RESULTS,
   });
   const probe = { run };
-  const logs: Log[] = [];
-  const call = (
-    input: Record<string, unknown>,
-    {
-      quota,
-      signal = new AbortController().signal,
-    }: {
-      quota?: ToolQuota;
-      signal?: AbortSignal;
-    } = {},
-  ) =>
-    Promise.resolve(
-      tool.execute(tool.input.parse(input), {
-        conversation: {},
-        replyId: 'r1',
-        triggers: [],
-        abortSignal: signal,
-        logger: recorder(logs),
-        env: { EXA_API_KEY: key },
-        ...(quota ? { quota } : {}),
-      }),
-    ) as Promise<string>;
+  const logs: LogEntry[] = [];
+  const call = caller(tool, logs, { env: { EXA_API_KEY: key } });
   return { state, received, server, tool, probe, logs, call };
-}
-
-/** 等这次调用以 ToolError 结束，返回说明文字 */
-async function toolError(promise: Promise<unknown>): Promise<string> {
-  const error = await promise.then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  expect(error).toBeInstanceOf(ToolError);
-  return (error as ToolError).message;
 }
 
 const basic = { query: 'AI SDK 7 有哪些改动', objective: '官方文档优先' };
@@ -275,8 +238,8 @@ describe('请求', () => {
     });
   });
 
-  it('没填的不带；没有设置项时结果条数是 5；可选项填了空字符串、空列表算没填', async () => {
-    const { call, received } = await fixture();
+  it('没填的不带；可选项填了空字符串、空列表算没填', async () => {
+    const { call, received } = await fixture({ results: 5 });
     await call(basic);
     await call({ ...basic, domains: [], exclude_domains: [], after: ' ', before: '', country: '' });
 

@@ -71,12 +71,12 @@ export type FetchToolOptions = {
   sites?: readonly SiteHandler[];
   /** 此刻的浏览器渲染器（ADR-0025）；没有时（没查到、测试里没给）不渲染 */
   renderer?: () => Renderer | undefined;
-  /** 设置项「浏览器渲染」：关着时不渲染。默认开 */
-  render?: boolean;
-  /** 设置项「r.jina.ai 退路」：关着时不交给 r.jina.ai。默认开 */
-  jina?: boolean;
-  /** 设置项「单次返回的字数上限」，默认 defaultMaxChars */
-  maxChars?: number;
+  /** 设置项「浏览器渲染」：关着时不渲染 */
+  render: boolean;
+  /** 设置项「r.jina.ai 退路」：关着时不交给 r.jina.ai */
+  jina: boolean;
+  /** 设置项「单次返回的字数上限」 */
+  maxChars: number;
   /**
    * 工具的时间限制（毫秒），默认 60 秒。渲染、交给 r.jina.ai 都看它剩下多少（见 read.ts 的 deadline）。测试里改短
    */
@@ -102,9 +102,9 @@ export function createFetchTool({
   jinaTimeoutMs = defaultJina.timeoutMs,
   sites = siteHandlers,
   renderer = () => undefined,
-  render: renderOn = true,
-  jina: jinaOn = true,
-  maxChars = defaultMaxChars,
+  render: renderOn,
+  jina: jinaOn,
+  maxChars,
   timeoutMs = fetchTimeoutMs,
   now = Date.now,
 }: FetchToolOptions): ToolDefinition {

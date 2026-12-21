@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { dataPaths, type Env } from '../../shared/config.js';
-import { writeFileAtomic } from '../atomic-file.js';
+import { isTempNameOf, writeFileAtomic } from '../atomic-file.js';
 import { settingDefinitions } from './definitions.js';
 import { layoutSettingsFile, type FileLayout } from './layout.js';
 
@@ -53,10 +53,9 @@ export function readSettingsFile(path: string): SettingsFileRead {
 
 /**
  * 清掉写设置文件时崩溃留下的临时文件（启动时、读设置文件之前调用）：只删同目录下 `.{设置文件名}.*.tmp`
- * 这个样子的（里面可能有明文的密钥）。目录不存在、删不掉时不管
+ * 这个样子的（认法见 isTempNameOf；里面可能有明文的密钥）。目录不存在、删不掉时不管
  */
 export function removeStaleTemps(path: string): void {
-  const prefix = `.${basename(path)}.`;
   let names: string[];
   try {
     names = readdirSync(dirname(path));
@@ -64,7 +63,7 @@ export function removeStaleTemps(path: string): void {
     return;
   }
   for (const name of names) {
-    if (name.startsWith(prefix) && name.endsWith('.tmp') && name.length > prefix.length + 4) {
+    if (isTempNameOf(path, name)) {
       try {
         rmSync(join(dirname(path), name), { force: true });
       } catch {

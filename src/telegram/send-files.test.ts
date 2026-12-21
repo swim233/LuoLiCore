@@ -5,6 +5,7 @@ import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
   createMemoryFileStore,
   createMemoryStorage,
+  decideRound,
   defineTool,
   installTools,
   type Storage,
@@ -196,7 +197,7 @@ async function start(
       reply: (options = {}) =>
         conversation.reply({
           ...options,
-          ...(options.tasks?.length && options.tasks.every((task) => task.decide)
+          ...(decideRound(options.tasks, options.triggers)
             ? { discard: (last: string) => last.trim().endsWith('[不回复]') }
             : {}),
         }),

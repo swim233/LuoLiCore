@@ -13,6 +13,8 @@ import { MarkdownTokenizer, useOwnRules } from './tokenizer.js';
 
 export type { Token } from 'marked';
 export type { BlockMathToken, InlineMathToken } from './math.js';
+// 哪些链接能点（面板和 Telegram 前端共用），见 link.ts
+export { linkHref } from './link.js';
 
 export type LexOptions = {
   /** 认公式（$…$、$$…$$、\(…\)、\[…\]、math 围栏），见 math.ts；默认不认 */

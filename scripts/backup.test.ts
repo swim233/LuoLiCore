@@ -13,7 +13,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseServerConfig } from '../src/server/config.js';
 import { backupData, backupSources } from './backup-data.js';
 
 // 每天的备份：临时的数据目录，库开着（WAL、还没写回主文件）时备份
@@ -207,20 +206,14 @@ describe('备份', () => {
   });
 
   it('路径照核心服务的规矩：各自的环境变量，没设时在主库所在目录下', () => {
-    const env = {
-      LUOLI_DB: '/srv/luoli/data/luoli.db',
-      LUOLI_BASE_URL: 'https://api.example.com/v1',
-      LUOLI_MODEL: 'm',
-    };
-    const parsed = parseServerConfig(env, { systemUser: () => 'luoli' });
-    if (!parsed.ok) throw new Error(parsed.error);
-
-    expect(backupSources(env).map((source) => source.path)).toEqual([
+    expect(
+      backupSources({ LUOLI_DB: '/srv/luoli/data/luoli.db' }).map((source) => source.path),
+    ).toEqual([
       '/srv/luoli/data/luoli.db',
       '/srv/luoli/data/web.db',
-      parsed.config.feedsDbPath,
+      '/srv/luoli/data/feeds.db',
       '/srv/luoli/data/settings.json',
-      parsed.config.promptsDir,
+      '/srv/luoli/data/prompts',
       '/srv/luoli/data/plugins',
     ]);
     expect(

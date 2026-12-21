@@ -1,8 +1,15 @@
 import { realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { builtinPromptsDir } from '../core/index.js';
-import { cliTokenPathOf, dataPaths, webDbPathOf, type Env } from '../shared/config.js';
+import { builtinPromptsDir, type Logger } from '../core/index.js';
+import {
+  cliTokenPathOf,
+  dataPaths,
+  feedsDbPathOf,
+  promptsDirOf,
+  webDbPathOf,
+  type Env,
+} from '../shared/config.js';
 import type { TelegramConfig } from '../telegram/config.js';
 import { hostname } from './listen.js';
 import { parsePublicUrl, publicUrlProblem, type PublicUrl } from './public-url.js';
@@ -127,7 +134,6 @@ export async function migrateSettingsFile(settings: Settings): Promise<string> {
 type ParseOptions = {
   systemUser?: () => string;
   file?: SettingsFileRead;
-  startupNames?: readonly string[];
   pluginSettings?: readonly PluginSettingDefinition[];
   plugins?: readonly string[];
   /** 加载失败的插件名（启动时没找到的插件的块，是这些插件的说加载失败，不说未安装） */
@@ -135,6 +141,8 @@ type ParseOptions = {
   builtinDir?: string;
   /** 修改作废、改回设置文件时写失败（记日志用，见 Settings 的 addApplier） */
   rollbackFailed?: (error: unknown) => void;
+  /** 设置的副作用、订阅者抛错时记日志用（见 createSettings 的 logger）：用到时再取 */
+  logger?: () => Pick<Logger, 'error'>;
 };
 
 /**
@@ -154,11 +162,10 @@ export function loadServerConfig(
  * 解析洛璃服务的配置：设置由默认值、环境变量、设置文件（file，读好的；不给时当作没有设置文件）三层合并，
  * 启动项只看环境变量。问题一次列全、不带任何值，按「环境变量有误」「设置文件有误」「配置有误」三块写，
  * 最后是覆盖目录和仓库的 prompts/ 撞了、两个前端都没开的那两句。pluginSettings：插件的项（ADR-0023，
- * 由插件的配置结构推出来，ADR-0030），接在原有的 42 项后面一起合并、校验，它们的 fileEnv 算启动项。plugins：
- * 找到的插件名（照插件名的次序；设置文件里这些插件的块参与合并、校验，别的块原样留着；不给时照 pluginSettings
- * 里插件出现的先后）。startupNames：另外算启动项的名字（写进设置文件、运行中修改时报「是启动项」）；插件凭据的
- * fileEnv 由 pluginSettings 推出，不经这里，核心服务启动时不传它，只有测试用。builtinDir：仓库的 prompts/
- * （内置提示词），默认照核心的；测试里换成临时目录。
+ * 由插件的配置结构推出来，ADR-0030），接在原有的项后面一起合并、校验，它们的 fileEnv 算启动项（写进设置文件、
+ * 运行中修改时报「是启动项」）。plugins：找到的插件名（照插件名的次序；设置文件里这些插件的块参与合并、校验，
+ * 别的块原样留着；不给时照 pluginSettings 里插件出现的先后）。builtinDir：仓库的 prompts/（内置提示词），默认照
+ * 核心的；测试里换成临时目录。
  * LUOLI_PROMPT 指向的就是内置目录里的 system.md（链接也认）时当作没设：人设和内置提示词一样对待，
  * 不写回仓库里的文件
  */
@@ -167,18 +174,18 @@ export function parseServerConfig(
   {
     systemUser = systemUserName,
     file,
-    startupNames = [],
     pluginSettings = [],
     plugins,
     loadFailed = [],
     builtinDir = builtinPromptsDir,
     rollbackFailed,
+    logger,
   }: ParseOptions = {},
 ): ParsedServerConfig {
   const settingsPath = settingsFilePath(env);
   const catalog = createCatalog(pluginSettings);
   const pluginNames = plugins ?? pluginOrderOf(catalog);
-  const allStartupNames = [...startupItemNames, ...fileEnvNames(pluginSettings), ...startupNames];
+  const allStartupNames = [...startupItemNames, ...fileEnvNames(pluginSettings)];
   // 设置文件分块（ADR-0030）：拆成平的一份（交给合并、校验）、原样留着的部分、结构上的问题
   const split =
     file?.ok && file.content
@@ -233,7 +240,7 @@ export function parseServerConfig(
   ];
   // 提示词的覆盖目录（数据库所在目录下的 prompts/）不能就是仓库的 prompts/：恢复会删掉内置文件，保存会改写它
   const { dbPath, filesDir, requestsDbPath } = dataPaths(env);
-  const promptsDir = join(dirname(dbPath), 'prompts');
+  const promptsDir = promptsDirOf(env);
   if (samePath(promptsDir, builtinDir)) {
     lines.push(
       `提示词的覆盖目录不可与仓库的 prompts/ 相同（${resolve(promptsDir)}），请将 LUOLI_DB 设到其他目录`,
@@ -257,6 +264,7 @@ export function parseServerConfig(
     plugins: pluginNames,
     kept: split?.kept ?? noKept,
     ...(rollbackFailed ? { rollbackFailed } : {}),
+    ...(logger ? { logger } : {}),
   });
   const telegram: TelegramConfig | undefined = token
     ? {
@@ -269,7 +277,7 @@ export function parseServerConfig(
 
   const defaultPersona = join(builtinDir, 'system.md');
   const webDbPath = webDbPathOf(env);
-  const feedsDbPath = env.LUOLI_FEEDS_DB || join(dirname(dbPath), 'feeds.db');
+  const feedsDbPath = feedsDbPathOf(env);
   const searchDbPath = env.LUOLI_SEARCH_DB || join(dirname(dbPath), 'search.db');
   const config: ServerConfig = {
     dbPath,

@@ -2,12 +2,15 @@ import type { TelegramRaw } from './message.js';
 import type { BotIdentity } from './trigger.js';
 
 /**
- * Telegram 里的三条指令：compact 是手动压缩，clear 是清空上下文，usage 是看上下文的占用（ADR-0026）
+ * Telegram 里的三条指令：compact 是手动压缩，clear 是清空上下文，usage 是看上下文的占用（ADR-0026）。
+ * 认指令（parseCommand）照这一份，指令菜单里只能写这几个；核心服务的插件宿主照这一份拦插件的同名指令
  */
-export type TelegramCommand = 'compact' | 'clear' | 'usage';
+export const telegramCommands = ['compact', 'clear', 'usage'] as const;
+
+export type TelegramCommand = (typeof telegramCommands)[number];
 
 // 整条文字就是指令，可以紧跟 @用户名（Telegram 的用户名是字母、数字、下划线）
-const pattern = /^\/(compact|clear|usage)(?:@([A-Za-z0-9_]+))?$/i;
+const pattern = new RegExp(`^/(${telegramCommands.join('|')})(?:@([A-Za-z0-9_]+))?$`, 'i');
 
 /**
  * 一条消息是不是指令：有发送者的文字消息，整条文字去掉前后空白后不分大小写等于 `/compact`、

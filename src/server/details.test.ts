@@ -79,13 +79,15 @@ const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 5, text: 5, reasoning: undefined },
 };
-const answer = (text: string): StreamPart[] => [
+/** 一次请求的完整回答（流里的各段）：一段文字加结尾 */
+const answerParts = (text: string): StreamPart[] => [
   { type: 'text-start', id: 't' },
   { type: 'text-delta', id: 't', delta: text },
   { type: 'text-end', id: 't' },
   { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
 ];
-function httpError(statusCode: number): APICallError {
+/** 模型返回的 HTTP 错误，不能重试 */
+function nonRetryableError(statusCode: number): APICallError {
   return new APICallError({
     message: `HTTP ${statusCode}`,
     url: 'http://mock.test/v1/chat/completions',
@@ -171,7 +173,7 @@ const b64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
 describe('GET /api/images/:name', () => {
   it('大小、宽高（读文件头）；名字不是文件存储的格式 400，不是图片、文件不存在 404', async () => {
     const t = await imageSetup(
-      captionModel(() => answer('一张测试图')),
+      captionModel(() => answerParts('一张测试图')),
       { captions: false },
     );
     const data = pngBytes(1280, 960, 'a');
@@ -198,7 +200,7 @@ describe('GET /api/images/:name', () => {
 
   it('没开描述的队列：存着描述也不给这一项', async () => {
     const t = await imageSetup(
-      captionModel(() => answer('一张测试图')),
+      captionModel(() => answerParts('一张测试图')),
       { captions: false },
     );
     const url = await t.fileStore.save({ data: pngBytes(4, 3, 'b'), mediaType: 'image/png' });
@@ -220,7 +222,7 @@ describe('GET /api/images/:name', () => {
     const third = pngBytes(640, 480, 'e');
     const model = captionModel(async (image) => {
       await writing.promise;
-      return answer(image === b64(first) ? '湖边的傍晚' : '一张测试图');
+      return answerParts(image === b64(first) ? '湖边的傍晚' : '一张测试图');
     });
     const t = await imageSetup(model);
     await t.events();
@@ -262,10 +264,10 @@ describe('GET /api/images/:name', () => {
     // 别的图等着这个开关：占住同时写的两个位置
     const busy = gate();
     const model = captionModel(async (image) => {
-      if (image === b64(rejected)) return httpError(400);
-      if (image === b64(flaky)) return httpError(500);
+      if (image === b64(rejected)) return nonRetryableError(400);
+      if (image === b64(flaky)) return nonRetryableError(500);
       await busy.promise;
-      return answer('好');
+      return answerParts('好');
     });
     const t = await imageSetup(model);
     await t.events();

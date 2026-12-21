@@ -710,4 +710,27 @@ describe('压缩的结果里整理改了几条', () => {
       deleted: 0,
     });
   });
+
+  it('改成和原来一样的内容（只有改动的时间变了）也算更新一条', async () => {
+    const model = scripted(
+      answer('好'),
+      callingTools(['update_memory', { memory: '#b00001', content: '甲' }]),
+      answer('完成'),
+      answer('摘要'),
+    );
+    const s = await setup({ model, memories: ['甲'] });
+    await s.round();
+
+    const done = await s.conversation.compact({ by: alice });
+
+    expect((await s.store.memories())[0]).toMatchObject({
+      content: '甲',
+      updatedAt: '2026-11-20T02:00:00.000Z',
+    });
+    expect(done.result === 'compacted' && done.memory).toEqual({
+      added: 0,
+      updated: 1,
+      deleted: 0,
+    });
+  });
 });
