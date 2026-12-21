@@ -1,6 +1,6 @@
 # 记忆（ADR-0019）
 
-发给模型的字（请求末尾那一块、三个工具的说明、参数、结果、报错）原文在 `.grill/memory/final.md`，用户逐段审过，要改先问。合并（往事那一行、合并的指令、合并请求里的记忆、`merge_memories` 的说明和结果、报错）原文在 `.grill/memory-digest/final.md`，同样逐字审过。
+发给模型的字（请求末尾那一块、三个工具的说明、参数、结果、报错）原文在 `.grill/memory/final.md`，用户逐段审过，要改先问；其中新增、更新两个工具的说明后来改过（ADR-0026），改后的原文在 `.grill/usage-curate/final.md`。合并（往事那一行、合并的指令、合并请求里的记忆、`merge_memories` 的说明和结果、报错）原文在 `.grill/memory-digest/final.md`，同样逐字审过。
 
 ## 记忆
 
