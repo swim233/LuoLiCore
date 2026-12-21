@@ -6,7 +6,7 @@ import { IconPlus, IconX } from '../icons';
 import { useFormConfig } from './config';
 import type { FormSize } from './config';
 import { Input } from './Input';
-import { blurAction, RELEASE_WAIT_MAX_MS, shouldPruneAfterRelease } from './list-blur';
+import { blurAction, RELEASE_WAIT_MAX_MS } from './list-blur';
 import {
   defaultItemLabel,
   insertBlankAt,
@@ -177,8 +177,8 @@ export function ListEdit({
     const run = () => {
       if (!waiting) return;
       clear();
-      if (shouldPruneAfterRelease(root.current?.contains(document.activeElement) ?? false))
-        latest.current();
+      // 鼠标抬起、click 走完以后，焦点又回到列表里了（比如点的就是列表里的东西）就不收
+      if (!root.current?.contains(document.activeElement)) latest.current();
     };
     const onDown = () => {
       pointerDown.current = true;

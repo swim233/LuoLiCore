@@ -3,14 +3,14 @@ import type { ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import * as controls from './index';
-import { avatarStatus } from './Avatar';
+import { avatarStatus, firstChar, isMono } from './Avatar';
 import type { AvatarRes } from './Avatar';
 import { CONFIRM_GUARD_MS, confirmAccepts } from './ConfirmButton';
 import { activatesOnFocus } from './Tabs';
 import * as icons from '../icons';
 
 /* React 这一层只是拼属性：用服务端渲染（不需要 DOM）看渲染出来的属性对不对。
-   样子由纯 CSS 管（QA 在展示页上用真实浏览器验收）；两步确认的点击、超时在浏览器里验。
+   样子由纯 CSS 管（在展示页上用真实浏览器看）；两步确认的点击、超时在浏览器里验。
    这个文件在没有 window 的环境里 import 入口，能 import 进来就说明入口加载时不碰 DOM。 */
 const {
   Avatar,
@@ -575,13 +575,13 @@ describe('头像', () => {
     expect(html(h(Avatar, { name: '读书会' }))).not.toContain('data-size');
   });
   it('首字：取名字的第一个字符（不拆开代理对）；字母、数字用等宽；可以用 mark 代替', () => {
-    expect(controls.firstChar('  星空观测站')).toBe('星');
-    expect(controls.firstChar('😀 群')).toBe('😀');
-    expect(controls.firstChar('')).toBe('');
-    expect(controls.isMono('A')).toBe(true);
-    expect(controls.isMono('7')).toBe(true);
-    expect(controls.isMono('>_')).toBe(true);
-    expect(controls.isMono('读')).toBe(false);
+    expect(firstChar('  星空观测站')).toBe('星');
+    expect(firstChar('😀 群')).toBe('😀');
+    expect(firstChar('')).toBe('');
+    expect(isMono('A')).toBe(true);
+    expect(isMono('7')).toBe(true);
+    expect(isMono('>_')).toBe(true);
+    expect(isMono('读')).toBe(false);
     expect(html(h(Avatar, { name: 'Nori' }))).toContain('data-mono=""');
     expect(html(h(Avatar, { name: 'CLI 会话', mark: '>_' }))).toContain('&gt;_</span>');
     expect(html(h(Avatar, { name: '读书会' }))).not.toContain('data-mono');

@@ -26,11 +26,6 @@ export function startOfDay(ms: number) {
 let idSeq = 0;
 export const uid = (p: string) => p + '_' + Date.now().toString(36) + (idSeq++).toString(36);
 export const chars = (s: string) => Array.from(s);
-export const esc = (s: string) =>
-  String(s).replace(
-    /[&<>"]/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!,
-  );
 
 /* 画布要 r,g,b：从 :root 的变量读，浏览器把任何颜色写法规范成 #rrggbb 或 rgba() */
 let cvx: CanvasRenderingContext2D | null = null;

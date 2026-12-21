@@ -63,8 +63,7 @@ export const fx = {
         w: window.innerWidth,
         h: window.innerHeight,
         dpr: dprOf(),
-        // 没给种子时不带这一项（消息和以前一样）
-        ...(opts.seed !== undefined && { seed: opts.seed }),
+        seed: opts.seed,
       },
       [off],
     );

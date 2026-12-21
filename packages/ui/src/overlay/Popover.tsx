@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useAccentAttrs } from '../accent';
 import { cx } from '../controls/cx';
 import { useGlide } from '../scroll/glide';
+import { setRef } from '../set-ref';
 import {
   DropdownFace,
   GrowApiCtx,
@@ -245,8 +246,7 @@ function PopoverPopup({
     (el: HTMLDivElement | null) => {
       popRef.current = el;
       if (!grow) g.list.current = el;
-      if (typeof ref === 'function') ref(el);
-      else if (ref) ref.current = el;
+      setRef(ref, el);
     },
     [g.list, grow, ref],
   );

@@ -75,7 +75,7 @@
     backdrop-filter: var(--ll-bubble-blur);
   }
   /* 别人、自己的气泡底是实色（只有助手的是半透明的）：后面糊开的画面被盖住，开关各截一张比过没有差别，所以模糊半径取 0，不再每帧做 20px 的模糊和加饱和。
-     backdrop-filter 本身留着：它让气泡成为单独的合成层，去掉以后 125% 缩放下气泡里的图片会在合成层的分块处多出一条 1 像素的接缝，文字的抗锯齿也和以前不一样 */
+     backdrop-filter 本身留着：它让气泡成为单独的合成层，去掉以后 125% 缩放下气泡里的图片会在合成层的分块处多出一条 1 像素的接缝，文字的抗锯齿也会变 */
   .ll-msg[data-role='other'] .ll-bubble[data-blur],
   .ll-msg[data-role='self'] .ll-bubble[data-blur] {
     -webkit-backdrop-filter: blur(0px);

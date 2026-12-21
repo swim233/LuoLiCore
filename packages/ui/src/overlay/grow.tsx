@@ -339,8 +339,8 @@ export function useGrowPopup(
      同时写 data-ready（浮层亮、开始长）和钮的 data-away。再连量几帧（字体、滚动条出现等可能让位置再挪一点）。
      亮起来之前先看一眼位置到没到：弹出框盖在钮上长开，往下开时上边、往上开时下边对着钮的那条边，左边（靠右对齐时右边、居中时中线）也对着钮，差不到 1.5 像素就是到了，
      马上亮（平常的情形第一个 requestAnimationFrame 就到位，不多等）；没对上（被碰撞挪过位置、给了 alignOffset……）就看位置在不在动，连着两个 requestAnimationFrame 一样才亮；
-     最多等三个，免得永远不亮。放在别的元素里（container）时第一次算出来的位置也是对的（见 positionerInContainer；以前第一帧按页面起点算、差几百像素，
-     亮起来的那一帧头就错位、被那个元素裁掉，钮藏了、头却看不见，一帧的空洞），这一步现在只防别的挪位。卸载时在同一次提交里撤掉 data-away（钮回来的那一帧，浮层正好没了）。 */
+     最多等三个，免得永远不亮。放在别的元素里（container）时第一次算出来的位置也是对的（见 positionerInContainer：不那样写的话第一帧按页面起点算、差几百像素，
+     亮起来的那一帧头就错位、被那个元素裁掉，钮藏了、头却看不见，一帧的空洞），所以这一步只防别的挪位。卸载时在同一次提交里撤掉 data-away（钮回来的那一帧，浮层正好没了）。 */
   useLayoutEffect(() => {
     const pop = popRef.current;
     const trig = triggerRef.current;

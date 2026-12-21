@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode, Ref } from 'react';
 import { cx } from '../controls/cx';
 import { IconEye, IconEyeOff, IconX } from '../icons';
+import { setRef } from '../set-ref';
 import { useFormConfig } from './config';
 import type { FormSize } from './config';
 
@@ -62,8 +63,7 @@ export function Input({
   const setRefs = useCallback(
     (node: HTMLElement | null) => {
       el.current = node as HTMLInputElement | null;
-      if (typeof ref === 'function') ref(node as HTMLInputElement | null);
-      else if (ref) ref.current = node as HTMLInputElement | null;
+      setRef(ref, node as HTMLInputElement | null);
     },
     [ref],
   );

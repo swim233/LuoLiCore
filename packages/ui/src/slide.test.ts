@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { easeOutCubic, Slider, slideSendMs, SLIDE_SEND_MAX } from './slide';
+import { Slider, slideSendMs } from './slide';
 import type { EndReason, SlideHost } from './slide';
 
-/* 假的滚动区和时钟：一帧一帧往前走，scrollTop 夹在 [0, max] 里 */
-function rig(start = 0, max = 100000) {
+/* 假的滚动区和时钟：一帧一帧往前走，scrollTop 夹在 [0, max] 里；round 为真时像浏览器一样把写进去的值取整到整数像素；
+   onStart、onDone 交给 Slider */
+function rig(
+  start = 0,
+  max = 100000,
+  o: { round?: boolean; onStart?: () => void; onDone?: () => void } = {},
+) {
   let t = 0;
   let pending: (() => void) | null = null;
   const log: number[] = [];
@@ -11,7 +16,7 @@ function rig(start = 0, max = 100000) {
   const host: SlideHost = {
     get: () => st.top,
     set: (v) => {
-      st.top = Math.min(st.max, Math.max(0, v));
+      st.top = Math.min(st.max, Math.max(0, o.round ? Math.round(v) : v));
       log.push(st.top);
     },
     now: () => t,
@@ -23,7 +28,7 @@ function rig(start = 0, max = 100000) {
       pending = null;
     },
   };
-  const slider = new Slider(host);
+  const slider = new Slider(host, { onStart: o.onStart, onDone: o.onDone });
   /** 往前走 ms 毫秒，每帧 dt 毫秒 */
   const run = (ms: number, dt = 1000 / 144) => {
     const end = t + ms;
@@ -34,7 +39,15 @@ function rig(start = 0, max = 100000) {
       cb();
     }
   };
-  return { slider, st, run, log, now: () => t, advance: (ms: number) => (t += ms) };
+  return {
+    slider,
+    st,
+    run,
+    log,
+    now: () => t,
+    advance: (ms: number) => (t += ms),
+    hasFrame: () => pending !== null,
+  };
 }
 
 describe('Slider：ease（固定时长，ease-out）', () => {
@@ -111,9 +124,7 @@ describe('Slider：ease（固定时长，ease-out）', () => {
   it('时长按距离算，最长 0.45 秒', () => {
     expect(slideSendMs(0)).toBeGreaterThanOrEqual(100);
     expect(slideSendMs(100)).toBeLessThan(slideSendMs(1000));
-    expect(slideSendMs(1e6)).toBe(SLIDE_SEND_MAX);
-    expect(easeOutCubic(0)).toBe(0);
-    expect(easeOutCubic(1)).toBe(1);
+    expect(slideSendMs(1e6)).toBe(450);
   });
 });
 
@@ -130,11 +141,7 @@ describe('Slider：exp（逐帧趋近）', () => {
   });
 
   it('不从 scrollTop 读回来：每帧不到 1 px 的挪动也不会停在半路（读回来会取整）', () => {
-    const r = rig(0);
-    // 假装 scrollTop 只存整数
-    const host = r.slider as unknown as { host: SlideHost };
-    const raw = host.host.set;
-    host.host.set = (v) => raw(Math.round(v));
+    const r = rig(0, 100000, { round: true }); // 假装 scrollTop 只存整数
     r.slider.to(40, { kind: 'exp', tau: 90 });
     r.run(3000);
     expect(r.st.top).toBe(40);
@@ -239,10 +246,8 @@ describe('Slider：换目标、放手', () => {
     expect(r.slider.active).toBe(false);
     r.slider.to(500, { kind: 'exp', tau: 40 });
     expect(r.slider.active).toBe(true);
-    expect(r.slider.target).toBe(500);
     r.run(1000);
     expect(r.slider.active).toBe(false);
-    expect(r.slider.target).toBeNull();
   });
 });
 
@@ -395,63 +400,34 @@ describe('Slider：passthrough（目标一直在长）', () => {
 
 describe('Slider：onStart（程序要自己滚了，别处要让位）', () => {
   it('每次 to() 开头调一次（含换目标、已经在目标上直接结束的），cancel 不调', () => {
-    const t = 0;
-    let pending: (() => void) | null = null;
-    let top = 0;
-    const host: SlideHost = {
-      get: () => top,
-      set: (v) => (top = v),
-      now: () => t,
-      raf: (cb) => {
-        pending = cb;
-        return 1;
-      },
-      caf: () => (pending = null),
-    };
     let starts = 0;
-    const s = new Slider(host, { onStart: () => starts++ });
-    s.to(500, { kind: 'exp', tau: 40 });
+    const r = rig(0, 100000, { onStart: () => starts++ });
+    r.slider.to(500, { kind: 'exp', tau: 40 });
     expect(starts).toBe(1);
-    s.to(800, { kind: 'exp', tau: 40 });
+    r.slider.to(800, { kind: 'exp', tau: 40 });
     expect(starts).toBe(2);
-    s.to(top, { kind: 'exp', tau: 40 }); // 已经在目标上
+    r.slider.to(r.st.top, { kind: 'exp', tau: 40 }); // 已经在目标上
     expect(starts).toBe(3);
-    s.to(900, { kind: 'ease', ms: 200 });
-    s.cancel();
+    r.slider.to(900, { kind: 'ease', ms: 200 });
+    r.slider.cancel();
     expect(starts).toBe(4);
-    expect(pending).toBeNull();
+    expect(r.hasFrame()).toBe(false);
   });
 });
 
 describe('Slider：onDone（滑到位才调）', () => {
   const make = () => {
-    let now = 0;
-    let top = 0;
-    const frames: (() => void)[] = [];
-    const host: SlideHost = {
-      get: () => top,
-      set: (v) => (top = v),
-      now: () => now,
-      raf: (cb) => frames.push(cb),
-      caf: () => frames.splice(0, frames.length),
-    };
     let done = 0;
-    const s = new Slider(host, { onDone: () => done++ });
-    const run = (ms: number) => {
-      for (let t = 0; t < ms; t += 16) {
-        now += 16;
-        frames.splice(0, frames.length).forEach((f) => f());
-      }
-    };
-    return { s, run, done: () => done, top: () => top };
+    const r = rig(0, 100000, { onDone: () => done++ });
+    return { s: r.slider, run: r.run, done: () => done, top: () => r.st.top };
   };
   it('滑到位调一次，在 onEnd 之后', () => {
     const { s, run, done } = make();
     const order: string[] = [];
-    s.to(300, { kind: 'ease', ms: 200 }, (r) => order.push('end:' + r));
+    s.to(300, { kind: 'ease', ms: 200 }, (r) => order.push('end:' + r + ':' + done()));
     run(600);
     expect(done()).toBe(1);
-    expect(order).toEqual(['end:done']);
+    expect(order).toEqual(['end:done:0']);
   });
   it('放手、被别的滑动接走时不调，接走的那一次滑完才调', () => {
     const { s, run, done, top } = make();

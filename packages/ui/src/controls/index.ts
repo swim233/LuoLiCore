@@ -1,6 +1,6 @@
 /* @luoli/ui/controls：基础控件的 React 组件。样式在 @luoli/ui/styles.css 里（纯 CSS，不用 React 也能用）；
    这里只是薄薄的一层：拼属性、补无障碍、带上必要的行为。入口加载时不碰 DOM。 */
-export { Avatar, firstChar, isMono } from './Avatar';
+export { Avatar } from './Avatar';
 export type { AvatarProps } from './Avatar';
 export { Badge } from './Badge';
 export type { BadgeProps } from './Badge';
@@ -42,7 +42,7 @@ export { Switch } from './Switch';
 export type { SwitchProps } from './Switch';
 export { Time } from './Time';
 export type { TimeProps } from './Time';
-export { formatDay, formatTime, formatTimeAt, fullDay, fullTime } from './time';
+export { formatDay, formatTime, formatTimeAt, fullDay } from './time';
 export { Count, Title } from './Title';
 export type { TitleLevel, TitleProps } from './Title';
 export { Tab, TabList, TabPanel, Tabs } from './Tabs';

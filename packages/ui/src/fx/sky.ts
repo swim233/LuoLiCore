@@ -56,8 +56,7 @@ export const sky = {
         lowPower: opts.lowPower,
         motion: motionOn(),
         fps: opts.fps ?? SKY_FPS,
-        // 没给种子时不带这一项（消息和以前一样）
-        ...(opts.seed !== undefined && { seed: opts.seed }),
+        seed: opts.seed,
       },
       [off],
     );
@@ -81,10 +80,5 @@ export const sky = {
   sync() {
     if (!skyW) return;
     post({ type: 'motion', on: motionOn() });
-  },
-  /* 星座的点和线各自的透明度：给以后的星座动画留的接口，现在没有用到 */
-  setConstellation(id: number, o: { dotAlpha?: number[]; lineAlpha?: number[] }) {
-    if (!skyW) return;
-    post({ type: 'con', id, ...o });
   },
 };

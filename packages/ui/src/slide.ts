@@ -18,11 +18,10 @@
    Slider 不碰 DOM：时钟、帧回调、读写位置都由 host 给，测试里用假的（slide.test.ts）。 */
 import { cancelWheel } from './wheel';
 
-export type Ease = (t: number) => number;
-export const easeOutCubic: Ease = (t) => 1 - Math.pow(1 - t, 3);
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 export type Motion =
-  { kind: 'ease'; ms: number; ease?: Ease } | { kind: 'exp'; tau: number; passthrough?: boolean };
+  { kind: 'ease'; ms: number } | { kind: 'exp'; tau: number; passthrough?: boolean };
 export type EndReason = 'done' | 'cancel' | 'replace';
 
 /** 上推（贴底时来了新内容）的时间常数（毫秒）：约 0.18 秒到位 */
@@ -30,7 +29,7 @@ export const SLIDE_PUSH_TAU = 40;
 /** 思考内容框跟到最新的时间常数 */
 export const SLIDE_FOLLOW_TAU = 60;
 /** 发出消息后滑到底：时长随距离，最长这么久（毫秒） */
-export const SLIDE_SEND_MAX = 450;
+const SLIDE_SEND_MAX = 450;
 export const slideSendMs = (distance: number) =>
   Math.min(SLIDE_SEND_MAX, 160 + Math.abs(distance) * 0.24);
 /** 差不到这么多 px 就算到了 */
@@ -61,8 +60,6 @@ export class Slider {
   private tf: (() => number) | null = null;
   private onEnd: ((r: EndReason) => void) | undefined;
   private id = 0;
-  /** 用户做了这些事就放手（事件名）。DOM 一侧的 sliderOf 照它挂监听 */
-  interruptOn: string[] = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
   /** onStart：每次 to() 开头调一次（程序要自己滚了：滚轮缓动没走完的距离要清掉，见 @luoli/ui/wheel）。
       onDone：滑到位（'done'）时调，在 to() 的 onEnd 之后；放手（'cancel'）、被别的滑动接走（'replace'）不调 */
   constructor(
@@ -73,14 +70,6 @@ export class Slider {
   /** 正在滑 */
   get active() {
     return this.motion !== null;
-  }
-  /** 此刻的目标（没在滑时是 null） */
-  get target(): number | null {
-    return this.tf ? this.tf() : null;
-  }
-  /** 内部记的位置（浮点） */
-  get position() {
-    return this.pos;
   }
 
   /** 滑向 target（数，或每帧重新取的函数）。正在滑的先结束（'replace'），新的从此刻的位置走 */
@@ -182,9 +171,8 @@ export class Slider {
       const p1 = (now - this.t0) / Math.max(1, m.ms);
       this.main -= shift;
       if (p1 < 1) {
-        const ease = m.ease ?? easeOutCubic;
-        const a = 1 - ease(this.p);
-        this.main = a > 1e-9 ? this.main * ((1 - ease(p1)) / a) : 0;
+        const a = 1 - easeOutCubic(this.p);
+        this.main = a > 1e-9 ? this.main * ((1 - easeOutCubic(p1)) / a) : 0;
         this.p = p1;
         this.extra += dT;
       } else this.main = 0;
@@ -214,8 +202,8 @@ export const SLIDE_DONE_EVENT = 'slidedone';
 const EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
 /** 这个滚动区的 Slider（第一次取时建好，并挂上用户动手就放手的监听） */
 export function sliderOf(el: HTMLElement): Slider {
-  let s = sliders.get(el);
-  if (s) return s;
+  const cached = sliders.get(el);
+  if (cached) return cached;
   const slider = new Slider(
     {
       get: () => el.scrollTop,
@@ -232,16 +220,9 @@ export function sliderOf(el: HTMLElement): Slider {
     },
   );
   for (const e of EVENTS)
-    el.addEventListener(
-      e,
-      () => {
-        if (slider.interruptOn.includes(e)) slider.cancel();
-      },
-      { passive: true, capture: true },
-    );
+    el.addEventListener(e, () => slider.cancel(), { passive: true, capture: true });
   sliders.set(el, slider);
-  s = slider;
-  return s;
+  return slider;
 }
 /** 滚动区此刻正在被程序滑着 */
 export const isSliding = (el: HTMLElement) => sliders.get(el)?.active === true;

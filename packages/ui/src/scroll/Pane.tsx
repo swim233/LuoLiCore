@@ -16,7 +16,7 @@ import { clamp } from '../util';
    - 层次：内容 < 模糊（z 2）< 浮层（z 4）。.ll-pane 自己不建层叠上下文，这几层和用的地方画的东西（面板里是窗口的暗边 z 3、标题 z 5）
      在同一个层叠上下文里排。
    对外的约定（类名、变量、怎么关掉模糊）写在 pane.css 开头。加载时不碰 DOM。 */
-const OV = (side: 't' | 'b') => (
+const blurOverlay = (side: 't' | 'b') => (
   <div className="ll-pane-ov" data-side={side} aria-hidden="true">
     <i className="ll-pane-l1" />
     <i className="ll-pane-l2" />
@@ -77,8 +77,8 @@ export function Pane({
       </div>
       {children}
       <div className="ll-pane-bot">{bottom}</div>
-      {OV('t')}
-      {OV('b')}
+      {blurOverlay('t')}
+      {blurOverlay('b')}
     </div>
   );
 }

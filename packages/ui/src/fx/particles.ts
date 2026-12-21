@@ -1,11 +1,12 @@
 /// <reference lib="webworker" />
 /* 星尘粒子：新增部件时汇聚、移除时散开、回复完成时迸发。画在一张固定的整屏画布上（OffscreenCanvas，在 Worker 里画），
-   每个粒子是一张 32×32 的径向渐变小图（中心 100% 不透明，25% 处 85%，边缘 0%）。参数照第 4.1 版；
-   速度的阻尼原来是每帧乘 0.985（按帧算），换成按时间：0.985^(60·t)。
+   每个粒子是一张 32×32 的径向渐变小图（中心 100% 不透明，25% 处 85%，边缘 0%）。
+   速度的阻尼按时间算：0.985^(60·t)，和帧率无关。
    这个文件不是 Worker 的入口，只是「处理一条粒子消息」的函数 particleMessage：用的地方自己建 Worker、自己写入口（几行），
    先问自己的消息（比如面板里徽记的小画布）认不认，不认再交给它，这样别的画布能和整屏的星尘共用一个 Worker。
    随机数：init 里可以带一个 seed（固定种子，粒子的位置每次都一样，对照用）；不带就是 Math.random。
    加载时不碰 DOM（self、OffscreenCanvas 都只在处理消息时才用）。 */
+import type { RectLike } from './fx';
 import { makeRandom } from './random';
 
 interface P {
@@ -29,35 +30,21 @@ export type ParticleMsg =
       w: number;
       h: number;
       dpr: number;
-      /** 固定种子：不给就用 Math.random，行为和不加这一项时一样 */
+      /** 固定种子：不给就用 Math.random */
       seed?: number;
     }
   | { type: 'size'; w: number; h: number; dpr: number }
   | { type: 'burst'; x: number; y: number; n: number; speed: number; palette: string[] }
   | {
       type: 'assemble';
-      r: {
-        left: number;
-        top: number;
-        width: number;
-        height: number;
-        right: number;
-        bottom: number;
-      };
+      r: RectLike;
       n: number;
       ms: number;
       palette: string[];
     }
   | {
       type: 'scatter';
-      r: {
-        left: number;
-        top: number;
-        width: number;
-        height: number;
-        right: number;
-        bottom: number;
-      };
+      r: RectLike;
       n: number;
       palette: string[];
     };
@@ -70,7 +57,7 @@ let W = 0,
   last = 0;
 const ps: P[] = [];
 const sprites: Record<string, OffscreenCanvas> = {};
-/* 所有的随机都走 rnd：init 里带了 seed 就换成固定种子的序列，没带就是 Math.random（调用的先后次序和以前一样） */
+/* 所有的随机都走 rnd：init 里带了 seed 就换成固定种子的序列，没带就是 Math.random */
 let rnd = makeRandom();
 const rand = (a: number, b: number) => a + rnd() * (b - a);
 const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];

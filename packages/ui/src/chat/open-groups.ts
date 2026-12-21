@@ -6,6 +6,12 @@ import type { ChatOpenImage, ChatPart } from './types';
    - 读不到的（info 为 null、undefined，没有地址）不进组。运行时才知道坏了的图（加载失败）还在组里，看图层里那一格写「图片已丢失」。
    组按第一次出现的先后编号。slot 是气泡里每个能点的位置的名字（slotOf），按它查「这张图是第几组的第几张」。 */
 
+/** 一个能点开的图位：mark 写在小图元素的 data-ll-open 上（按它找「这张小图此刻在页面上的哪里」），open 是点了做什么 */
+export interface OpenSpot {
+  mark: string;
+  open: () => void;
+}
+
 export interface OpenPlan {
   groups: ChatOpenImage[][];
   /** 位置的名字 → [第几组, 第几张] */

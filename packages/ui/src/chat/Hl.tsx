@@ -49,7 +49,7 @@ export interface Tok {
 }
 /* plain：只认网址，别的（@提及、引号里的话、提到她、数字）都当普通文字、不高亮；相邻的普通文字并成一段。
    网址的认法和平常一样，只是引号不再圈成一段，所以引号里的网址（「https://…」、"https://…"）也认；
-   @提及仍先于域名认（user@example.com 这样的邮箱不会把 example.com 当成网址）。不是 plain 时分段和以前完全一样 */
+   @提及仍先于域名认（user@example.com 这样的邮箱不会把 example.com 当成网址）。不是 plain 时是平常的高亮分段 */
 export function hlTokens(
   text: string,
   hits: boolean,

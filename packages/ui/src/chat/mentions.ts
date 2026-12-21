@@ -8,5 +8,5 @@ import type { ChatMentionsValue, MentionLinkProps } from './types';
 export const ChatMentions = createContext<ChatMentionsValue | null>(null);
 
 /* 正文里能点的 @用户名（见 hlTokens）交给用的项目画：根上放一次 <ChatMentionLink value={(p) => <…/>}>，里面的正文（Hl、Markdown）遇到能点的 @ 就调它；
-   不放就和以前一样，只是高亮。函数要稳定（useCallback 或模块级），换了里面的正文会重新画。 */
+   不放就只是高亮。函数要稳定（useCallback 或模块级），换了里面的正文会重新画。 */
 export const ChatMentionLink = createContext<((p: MentionLinkProps) => ReactNode) | null>(null);

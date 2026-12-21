@@ -9,8 +9,8 @@
    - 滚到头了（位置加剩下的距离超出 [0, 最大]），超出的部分清掉，不攒着；
    - dt 很大（标签页在后台、被卡住）时一步走完，不越界。
    WheelMotion 由 host 给时钟、帧回调、读写位置，测试里用假的（wheel.test.ts）。
-   接不接管：takesOver 看单个事件；一串连着的事件（触控板甩动）整串一致，由 WheelStream 在第一个事件上定。 */
-export const WHEEL_TAU = 90;
+   接不接管：一串连着的事件（触控板甩动）整串一致，由 WheelStream 在第一个事件上定。 */
+const WHEEL_TAU = 90;
 /** 剩下不到这么多 px 就一步走完 */
 const EPS = 0.5;
 /** 两帧之间超过这么久（毫秒）就一步走完 */
@@ -19,9 +19,9 @@ const SNAP_DT = 250;
 const EXTERNAL = 1;
 
 /** 像素级的小步（多半是触控板）：不到这么多 px 的不接管 */
-export const WHEEL_SMALL_STEP = 40;
+const WHEEL_SMALL_STEP = 40;
 /** 一个滚轮事件算作多少 px：行（deltaMode 1）按每行 40 px（视口像素），页（deltaMode 2）按滚动区的可视高度 */
-export const WHEEL_LINE_PX = 40;
+const WHEEL_LINE_PX = 40;
 
 export interface WheelLike {
   deltaX: number;
@@ -33,19 +33,15 @@ export interface WheelLike {
   metaKey: boolean;
 }
 /** 这个事件本身有没有资格被接管，和同一串里别的事件无关：关掉动画、按着 Ctrl（缩放）、Shift（横向）、Alt、Meta、横着的、没有竖向距离的，都没有 */
-export function eligible(e: WheelLike, motion: boolean): boolean {
+function eligible(e: WheelLike, motion: boolean): boolean {
   if (!motion) return false;
   if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return false;
   if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return false;
   return true;
 }
 /** 是不是「整格」：行、页，或者像素但 |deltaY| 不小于 40。像素级的小步多半是触控板、高精度滚轮 */
-export const isStep = (e: Pick<WheelLike, 'deltaY' | 'deltaMode'>) =>
+const isStep = (e: Pick<WheelLike, 'deltaY' | 'deltaMode'>) =>
   e.deltaMode !== 0 || Math.abs(e.deltaY) >= WHEEL_SMALL_STEP;
-/** 单独看一个事件，要不要接管（不接管的交给浏览器）。一串事件里怎么定见 WheelStream */
-export function takesOver(e: WheelLike, motion: boolean): boolean {
-  return eligible(e, motion) && isStep(e);
-}
 
 /** 间隔不超过这么久（毫秒）的滚轮事件算同一串 */
 export const WHEEL_STREAM_GAP = 150;
@@ -142,6 +138,7 @@ export class WheelMotion {
     this.stop();
   }
 
+  /* 夹在能走的范围里；末尾的 + 0 把 -0 变成 0（pending、wheelDir 不返回 -0） */
   private clamp(remain: number) {
     return Math.min(this.host.max() - this.pos, Math.max(-this.pos, remain)) + 0;
   }
@@ -184,7 +181,7 @@ export class WheelMotion {
   };
 }
 
-/* 哪个滚动区有没走完的滚轮缓动：别的代码（虚拟列表的定位、第 3 步的滑动、「此刻」的贴底）要看一眼，或者让它放手。
+/* 哪个滚动区有没走完的滚轮缓动：别的代码（虚拟列表的定位、程序自己的滑动 slide.ts、「此刻」的贴底）要看一眼，或者让它放手。
    键是滚动区的元素（用 object 当类型，本文件不引用 DOM 类型） */
 const motions = new WeakMap<object, WheelMotion>();
 export const wheelRegistry = {

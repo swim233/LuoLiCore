@@ -56,7 +56,7 @@ describe('写死的话能换', () => {
     expect(L.copied).toBe(DEFAULT_LABELS.copied);
     expect(L.queued).toBe('排队中');
   });
-  it('默认的几句和以前写死的一样', () => {
+  it('默认的几句', () => {
     expect(DEFAULT_LABELS.thought(3)).toBe('思考了 3 秒');
     expect(DEFAULT_LABELS.result(12345, true)).toBe('结果 · 共 12,345 字符，这里只有开头');
     expect(DEFAULT_LABELS.result(8, false)).toBe('结果 · 共 8 字符');

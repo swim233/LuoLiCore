@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   cancelWheel,
-  isStep,
   isWheeling,
-  takesOver,
   WHEEL_STREAM_GAP,
-  WHEEL_TAU,
   WheelMotion,
   wheelDir,
   wheelPixels,
@@ -123,10 +120,6 @@ describe('WheelMotion：一格', () => {
     }
     r.run(1500);
     expect(r.st.top).toBe(Math.round(1000 + 7 * 53.4));
-  });
-
-  it('时间常数就是 90 毫秒', () => {
-    expect(WHEEL_TAU).toBe(90);
   });
 });
 
@@ -318,29 +311,7 @@ describe('WheelMotion：放手、dt 很大、关动画', () => {
   });
 });
 
-describe('takesOver：接不接管', () => {
-  it('普通的滚轮一格（像素 100、120）接管；行、页也接管', () => {
-    expect(takesOver(ev({ deltaY: 120 }), true)).toBe(true);
-    expect(takesOver(ev({ deltaY: -100 }), true)).toBe(true);
-    expect(takesOver(ev({ deltaY: 40 }), true)).toBe(true);
-    expect(takesOver(ev({ deltaY: 3, deltaMode: 1 }), true)).toBe(true);
-    expect(takesOver(ev({ deltaY: 1, deltaMode: 2 }), true)).toBe(true);
-  });
-  it('像素级的小步（触控板）不接管：|deltaY| < 40', () => {
-    expect(takesOver(ev({ deltaY: 10 }), true)).toBe(false);
-    expect(takesOver(ev({ deltaY: -39.9 }), true)).toBe(false);
-    // 行、页的单位不看 40 这个数
-    expect(takesOver(ev({ deltaY: 1, deltaMode: 1 }), true)).toBe(true);
-  });
-  it('按着 Ctrl、Shift、Alt、Meta 不接管', () => {
-    for (const k of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey'] as const)
-      expect(takesOver(ev({ [k]: true }), true)).toBe(false);
-  });
-  it('关掉动画不接管；横着的、没有竖向距离的不接管', () => {
-    expect(takesOver(ev(), false)).toBe(false);
-    expect(takesOver(ev({ deltaX: 200, deltaY: 120 }), true)).toBe(false);
-    expect(takesOver(ev({ deltaY: 0 }), true)).toBe(false);
-  });
+describe('wheelPixels：事件的距离换成滚动区的像素', () => {
   it('wheelPixels：像素原样，行按 40 px，页按可视高度', () => {
     expect(wheelPixels({ deltaY: 119.9999974, deltaMode: 0 }, 500)).toBe(119.9999974);
     expect(wheelPixels({ deltaY: 3, deltaMode: 1 }, 500)).toBe(120);
@@ -438,9 +409,15 @@ describe('WheelStream：同一串事件接不接管只判一次', () => {
     expect(st.decide(ev({ deltaY: 120 }), false, 10)).toBe(false);
     expect(st.decide(ev({ deltaY: 5 }), true, 20)).toBe(false);
   });
-  it('行、页是整格，不看 40 这个数；一串里先小后行也不接管', () => {
-    expect(isStep(ev({ deltaY: 1, deltaMode: 1 }))).toBe(true);
-    expect(isStep(ev({ deltaY: 1, deltaMode: 2 }))).toBe(true);
+  it('整格和小步的分界：像素 |deltaY| 从 40 起是整格，不到 40 是小步；行、页不看 40，一律整格', () => {
+    const first = (o: Partial<WheelLike>) => new WheelStream().decide(ev(o), true, 0);
+    for (const deltaY of [120, -100, 40, -40]) expect(first({ deltaY })).toBe(true);
+    for (const deltaY of [10, -39.9, 39.99]) expect(first({ deltaY })).toBe(false);
+    expect(first({ deltaY: 3, deltaMode: 1 })).toBe(true);
+    expect(first({ deltaY: 1, deltaMode: 1 })).toBe(true);
+    expect(first({ deltaY: 1, deltaMode: 2 })).toBe(true);
+  });
+  it('一串里先小后行不接管，先行后小接管', () => {
     expect(decideAll([{ deltaY: 1, deltaMode: 1 }, { deltaY: 5 }])).toEqual([true, true]);
     expect(decideAll([{ deltaY: 5 }, { deltaY: 1, deltaMode: 1 }])).toEqual([false, false]);
   });
@@ -489,7 +466,7 @@ function playback(seq: number[], gap: number, start = 5000) {
 }
 
 describe('一串大小混在一起的事件：总行程 = deltaY 之和，没有一脉一脉的毛刺', () => {
-  // 触控板甩动的事件序列（QA 报告 F1 的三串），事件之间隔 12 毫秒
+  // 触控板甩动的事件序列（快甩、慢滚、中速三串），事件之间隔 12 毫秒
   const fast = [220, 180, 150, 120, 95, 75, 60, 48, 38, 30, 24, 19, 15, 12, 9, 7, 5, 4, 3, 2, 2, 1];
   const slow = [18, 22, 26, 30, 32, 34, 30, 26, 22, 18, 14, 10, 6, 3];
   const mid = [60, 52, 46, 41, 39, 43, 37, 42, 36, 40, 35, 30, 25, 20, 15, 10, 5];
@@ -524,7 +501,7 @@ describe('一串大小混在一起的事件：总行程 = deltaY 之和，没有
     expect(p.taken.every((v) => v)).toBe(true);
     expect(p.r.st.top).toBeCloseTo(p.start + p.sum, 6);
     // 暖起来以后（前 8 帧之后）到事件还在 40 上下的那一段（约 130 毫秒），每帧的位移都不低于峰值的 60%：
-    // 以前大的缓动、小的原生，位移是 39, 3, 3, 37, 4, 2, 36 这样的脉冲
+    // 大的缓动、小的原生时，位移会是 39, 3, 3, 37, 4, 2, 36 这样的脉冲
     const steady = p.steps.slice(8, 18);
     expect(steady.length).toBe(10);
     const peak = Math.max(...p.steps);

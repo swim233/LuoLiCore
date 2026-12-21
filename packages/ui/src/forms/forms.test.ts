@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { autosize, charCount, countLabel, rowsToHeight } from './autosize';
 import { DEFAULT_FORM_CONFIG, resolveFormConfig } from './config';
-import { blurAction, shouldPruneAfterRelease } from './list-blur';
+import { blurAction } from './list-blur';
 import { numberFormat, sliderValueText } from './value-text';
 import {
   cleanList,
@@ -260,10 +260,6 @@ describe('列表编辑：焦点离开时空行什么时候消失', () => {
   });
   it('页面没焦点、但焦点去了一个具体的元素（比如 iframe 里的）：照常算离开', () => {
     expect(blurAction({ ...base, windowHasFocus: false })).toBe('now');
-  });
-  it('抬起以后：焦点回到列表里就不收，不然收', () => {
-    expect(shouldPruneAfterRelease(true)).toBe(false);
-    expect(shouldPruneAfterRelease(false)).toBe(true);
   });
   it('每一行输入框的读屏名字默认是「第 N 项」', () => {
     expect(defaultItemLabel(0)).toBe('第 1 项');

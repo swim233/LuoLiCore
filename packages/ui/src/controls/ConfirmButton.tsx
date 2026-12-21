@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import { setRef } from '../set-ref';
 import { Button } from './Button';
 import type { ButtonProps } from './Button';
 
@@ -51,8 +52,7 @@ export function ConfirmButton({
   const setRefs = useCallback(
     (el: HTMLButtonElement | null) => {
       own.current = el;
-      if (typeof ref === 'function') ref(el);
-      else if (ref) ref.current = el;
+      setRef(ref, el);
     },
     [ref],
   );

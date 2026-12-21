@@ -323,7 +323,7 @@ export const Markdown = memo(function Markdown({
   labels?: Partial<ChatLabels>;
 }) {
   const L = useLabels(labels);
-  const shown = ((tokens ?? lexMarkdown(text)) as unknown as Tk[]).filter((t) => !isBlank(t));
+  const shown = ((tokens ?? lexMarkdown(text)) as Tk[]).filter((t) => !isBlank(t));
   const c: Ctx = { hits, labels: L };
   const end = useMemo<Tail | undefined>(
     () => (tail ? { node: tail, fresh } : undefined),

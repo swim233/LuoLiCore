@@ -2,9 +2,8 @@
 import { makeRandom } from './random';
 import type { SkyMsg } from './sky-msg';
 /* 背景星空：在 Worker 里用 OffscreenCanvas 画，不占主线程。
-   恢复第 3 版的观感：每颗星各自漂移（方向、速度各自随机，每秒一两个像素）、所有星点都闪烁（亮度按正弦在 0.1a 和 a 之间来回，角速度 tw rad/s，相位随机）。
-   星座的点和线是各自独立的对象，各有自己的透明度数组（dotAlpha、lineAlpha）：第 6 版要让星座「逐段画出来、一颗颗亮起来」时，
-   直接改这两个数组（见 setConstellation，现在没有人用），不用动星点那一层。
+   每颗星各自漂移（方向、速度各自随机，每秒一两个像素）、所有星点都闪烁（亮度按正弦在 0.1a 和 a 之间来回，角速度 tw rad/s，相位随机）；
+   另有两组淡淡的星座（连线加点），各漂各的。
    随机数：init 里可以带一个 seed（固定种子，每次画出来的星点都一样，对照用）；不带就是 Math.random。 */
 interface Star {
   x: number;
@@ -22,8 +21,6 @@ interface Star {
 }
 interface Con {
   pts: { x: number; y: number }[];
-  dotAlpha: number[];
-  lineAlpha: number[];
   vx: number;
   vy: number;
   ox: number;
@@ -44,7 +41,7 @@ let narrow = false,
 let raf = 0,
   last = 0,
   t = 0;
-/* 所有的随机都走 rnd：init 里带了 seed 就换成固定种子的序列，没带就是 Math.random（调用的先后次序和以前一样） */
+/* 所有的随机都走 rnd：init 里带了 seed 就换成固定种子的序列，没带就是 Math.random */
 let rnd = makeRandom();
 const rand = (a: number, b: number) => a + rnd() * (b - a);
 
@@ -102,8 +99,6 @@ function build() {
     const pts = shape.map(([qx, qy]) => ({ x: cx + qx * s, y: cy + qy * s }));
     return {
       pts,
-      dotAlpha: pts.map(() => 1),
-      lineAlpha: pts.slice(1).map(() => 1),
       vx: (k ? -1.2 : 1) * (60 / 60),
       vy: (k ? -0.5 : 0.4) * (60 / 60),
       ox: 0,
@@ -137,14 +132,14 @@ function draw() {
       ctx.fillRect(s.x - 0.5, s.y - 4, 1, 8);
     }
   }
-  /* 星座：线和点各自的透明度 */
+  /* 星座：线和点都不透明（星点那一层最后留下的透明度要重设） */
+  ctx.globalAlpha = 1;
   for (const c of cons) {
     ctx.save();
     ctx.translate(c.ox, c.oy);
     ctx.lineWidth = 0.7;
     ctx.strokeStyle = colors.goldLine;
     for (let i = 1; i < c.pts.length; i++) {
-      ctx.globalAlpha = c.lineAlpha[i - 1];
       ctx.beginPath();
       ctx.moveTo(c.pts[i - 1].x, c.pts[i - 1].y);
       ctx.lineTo(c.pts[i].x, c.pts[i].y);
@@ -152,14 +147,12 @@ function draw() {
     }
     ctx.fillStyle = colors.goldDot;
     for (let i = 0; i < c.pts.length; i++) {
-      ctx.globalAlpha = c.dotAlpha[i];
       ctx.beginPath();
       ctx.arc(c.pts[i].x, c.pts[i].y, 1.3, 0, 6.2832);
       ctx.fill();
     }
     ctx.restore();
   }
-  ctx.globalAlpha = 1;
 }
 function step(dt: number) {
   t += dt;
@@ -247,12 +240,6 @@ self.onmessage = (e: MessageEvent<SkyMsg>) => {
       start();
       draw();
     }
-  } else if (m.type === 'con') {
-    const c = cons[m.id];
-    if (!c) return;
-    if (m.dotAlpha) c.dotAlpha = m.dotAlpha;
-    if (m.lineAlpha) c.lineAlpha = m.lineAlpha;
-    if (!raf) draw();
   }
 };
 export {};

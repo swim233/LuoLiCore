@@ -14,4 +14,3 @@ export { particleMessage } from './particles';
 export type { ParticleMsg } from './particles';
 export { edgeRun } from './edge';
 export type { EdgeRunOptions } from './edge';
-export { makeRandom, seededRandom } from './random';

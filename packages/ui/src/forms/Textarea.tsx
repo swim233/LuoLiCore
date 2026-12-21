@@ -2,9 +2,11 @@ import { Field } from '@base-ui/react/field';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEventHandler, Ref, TextareaHTMLAttributes } from 'react';
 import { cx } from '../controls/cx';
+import { setRef } from '../set-ref';
 import { autosize, charCount, countLabel } from './autosize';
 import { useFormConfig } from './config';
 import type { FormSize } from './config';
+import { useFitOnWidth } from './use-fit-on-width';
 
 /* 多行输入 Textarea：外壳同单行输入（.ll-input），里面是 <textarea>；接 Base UI 的 Field（用的是 Field.Control 渲染成 textarea）。
    - 随内容长高：minRows（默认 3）到 maxRows（默认 8）之间，内容再多就停在上限、里面滚（滚动条用库的细滚动条）；autosize 关掉就是固定高度（minRows 行）、里面滚；
@@ -50,8 +52,7 @@ export function Textarea({
   const setRefs = useCallback(
     (node: HTMLElement | null) => {
       el.current = node as HTMLTextAreaElement | null;
-      if (typeof ref === 'function') ref(node as HTMLTextAreaElement | null);
-      else if (ref) ref.current = node as HTMLTextAreaElement | null;
+      setRef(ref, node as HTMLTextAreaElement | null);
     },
     [ref],
   );
@@ -81,20 +82,7 @@ export function Textarea({
     t.style.overflowY = overflow ? 'auto' : 'hidden';
   }, [auto, minRows, maxRows, fill]);
   useLayoutEffect(fit, [fit, text, cfg.size, count]);
-  /* 宽度变了折行跟着变：只在宽度真的变了时重新量（自己改高度不会触发，免得循环） */
-  useLayoutEffect(() => {
-    const t = el.current;
-    if (!t || typeof ResizeObserver === 'undefined') return;
-    let w = t.clientWidth;
-    const ro = new ResizeObserver(() => {
-      if (t.clientWidth !== w) {
-        w = t.clientWidth;
-        fit();
-      }
-    });
-    ro.observe(t);
-    return () => ro.disconnect();
-  }, [fit]);
+  useFitOnWidth(el, fit);
   return (
     <span
       className={cx('ll-input', className)}
@@ -114,6 +102,7 @@ export function Textarea({
         onValueChange={(v) => {
           if (value === undefined) setInner(v);
         }}
+        /* Field.Control 的类型按 <input> 写，render 成 <textarea> 时 onChange 和下面其余属性的类型对不上，转成它认的类型（运行时是同一个事件、同一批属性） */
         onChange={onChange as unknown as ChangeEventHandler<HTMLInputElement>}
         {...(rest as object)}
       />

@@ -26,11 +26,10 @@
     pointer-events: none;
   }
   .ll-toast {
-    /* 位置和缩放：--ll-rest-y 是停下来时的竖向位置（下面排开时算），--ll-scale 是缩放（现在恒为 1，留着给以后）；--ll-enter、--ll-enter-x 是进出场时多出来的位移 */
+    /* 位置：--ll-rest-y 是停下来时的竖向位置（下面排开时算）；--ll-enter、--ll-enter-x 是进出场时多出来的位移 */
     --ll-swipe-x: var(--toast-swipe-movement-x, 0px);
     --ll-swipe-y: var(--toast-swipe-movement-y, 0px);
     --ll-rest-y: 0px;
-    --ll-scale: 1;
     --ll-enter: 0px;
     --ll-enter-x: 0px;
     position: absolute;
@@ -59,12 +58,10 @@
     line-height: 18px;
     pointer-events: auto;
     user-select: none;
-    transform-origin: bottom center;
     transform: translate(
-        calc(var(--ll-swipe-x) + var(--ll-enter-x)),
-        calc(var(--ll-swipe-y) + var(--ll-rest-y) + var(--ll-enter))
-      )
-      scale(var(--ll-scale));
+      calc(var(--ll-swipe-x) + var(--ll-enter-x)),
+      calc(var(--ll-swipe-y) + var(--ll-rest-y) + var(--ll-enter))
+    );
     transition:
       transform var(--ll-dur-toast) var(--ll-ease-out),
       opacity var(--ll-dur-toast) var(--ll-ease-out),

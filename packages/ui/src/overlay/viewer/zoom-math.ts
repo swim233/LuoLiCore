@@ -7,6 +7,7 @@
    - fit 适合窗口：整张图放得进舞台的最大比例，但不超过原图大小——图本来就比舞台小时按原图大小显示，不放大糊掉；
    - 最小是 fit，最大是原图大小的 4 倍（MAX_FACTOR）；小图也能从原图大小往上放到 4 倍。
    拖动时边不留空：图比舞台大的那个方向，图的边不能拖进舞台里面；图比舞台小的方向，图居中。 */
+import { clamp } from '../../util';
 
 export interface Size {
   w: number;
@@ -32,8 +33,6 @@ export interface Limits {
 
 /** 最大放到原图大小的几倍 */
 export const MAX_FACTOR = 4;
-
-const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 /** 这张图在这块舞台里的几个档。图或舞台没有大小（还没量到）时全按 1，别的函数照常不出 NaN */
 export function limitsOf(img: Size, stage: Size, dpr: number): Limits {
@@ -100,13 +99,7 @@ export function toggleScale(scale: number, l: Limits): number {
 }
 
 /** 向目标逼近一步：指数的，dtMs 是这一帧过去的时间，tauMs 是时间常数（越小越快）；离得够近就直接到 */
-export function approach(
-  cur: number,
-  goal: number,
-  dtMs: number,
-  tauMs: number,
-  eps: number,
-): number {
+function approach(cur: number, goal: number, dtMs: number, tauMs: number, eps: number): number {
   if (Math.abs(goal - cur) <= eps) return goal;
   return cur + (goal - cur) * (1 - Math.exp(-Math.max(0, dtMs) / tauMs));
 }

@@ -4,4 +4,4 @@
    项目启动时调一次 startLitGrain()；入场、亮一下的状态（data-lit-in、data-lit-flash）由项目加，亮一下可以用 litFlash()。 */
 export { LitLayers } from './LitLayers';
 export { litFlash } from './flash';
-export { GRAIN_ALPHA_MAX, GRAIN_SIZE, grainCssSize, grainPixels, startLitGrain } from './grain';
+export { startLitGrain } from './grain';

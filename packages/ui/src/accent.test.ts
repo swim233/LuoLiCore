@@ -5,7 +5,7 @@ import { ACCENT_SCOPE, AccentProvider, accentAttrs, accentStyle, useAccentAttrs 
 import { Badge, Dot, Spinner, Tag } from './controls';
 
 /* 换强调色：写在元素上的是 --ll-accent 和 --ll-state 两个变量加一个类名，浮层从上下文取打开它的地方的颜色（服务端渲染看属性）；
-   由强调色算出来的变量怎么重算是 CSS 的事，QA 在展示页的「变量」页用真实浏览器验收 */
+   由强调色算出来的变量怎么重算是 CSS 的事，在展示页的「变量」页用真实浏览器看 */
 describe('换强调色', () => {
   it('变量里写强调色和状态色，没给状态色时状态色同强调色', () => {
     expect(accentStyle({ accent: '#f29fd0', state: '#d69afd' })).toEqual({

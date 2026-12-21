@@ -20,10 +20,5 @@ export function blurAction(i: BlurInfo): BlurAction {
   return i.pointerDown ? 'after-release' : 'now';
 }
 
-/** 鼠标抬起、click 走完以后真的要收吗：焦点又回到列表里了（比如点的就是列表里的东西）就不收 */
-export function shouldPruneAfterRelease(focusInsideList: boolean): boolean {
-  return !focusInsideList;
-}
-
 /** 鼠标按下后一直没等到抬起（抬在窗口外面丢了、右键菜单吃掉了……）时，最多等这么久就收，免得空行一直留着 */
 export const RELEASE_WAIT_MAX_MS = 5000;

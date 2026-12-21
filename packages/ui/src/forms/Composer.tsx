@@ -1,7 +1,9 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { HTMLAttributes, ReactNode, Ref, TextareaHTMLAttributes } from 'react';
 import { cx } from '../controls/cx';
+import { setRef } from '../set-ref';
 import { autosize } from './autosize';
+import { useFitOnWidth } from './use-fit-on-width';
 
 export interface ComposerProps extends Omit<
   TextareaHTMLAttributes<HTMLTextAreaElement>,
@@ -44,8 +46,7 @@ export function Composer({
   const setRefs = useCallback(
     (node: HTMLTextAreaElement | null) => {
       el.current = node;
-      if (typeof ref === 'function') ref(node);
-      else if (ref) ref.current = node;
+      setRef(ref, node);
     },
     [ref],
   );
@@ -67,20 +68,7 @@ export function Composer({
     t.style.overflowY = overflow ? 'auto' : 'hidden';
   }, [maxHeight, minHeight]);
   useLayoutEffect(fit, [fit, value]);
-  /* 宽度变了折行跟着变：只在宽度真的变了时重新量 */
-  useLayoutEffect(() => {
-    const t = el.current;
-    if (!t || typeof ResizeObserver === 'undefined') return;
-    let w = t.clientWidth;
-    const ro = new ResizeObserver(() => {
-      if (t.clientWidth !== w) {
-        w = t.clientWidth;
-        fit();
-      }
-    });
-    ro.observe(t);
-    return () => ro.disconnect();
-  }, [fit]);
+  useFitOnWidth(el, fit);
   return (
     <div className={cx('ll-composer', className)} data-disabled={disabled ? '' : undefined}>
       <textarea

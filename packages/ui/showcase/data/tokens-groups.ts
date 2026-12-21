@@ -139,7 +139,6 @@ export const TOKEN_GROUPS: TokenGroup[] = [
     items: [
       c('inset-bg', '底'),
       c('inset-line', '输入框、选择框的细边'),
-      c('cell-bg', '格子的底'),
       c('cell-bg-hover', '格子悬停时的底'),
       c('cell-line', '格子的细线'),
     ],

@@ -12,17 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('@luoli/ui/lit 在没有 DOM 的环境里', () => {
   it('能加载，导出的东西都在', () => {
     expect(typeof window).toBe('undefined');
-    expect(Object.keys(lit).sort()).toEqual(
-      [
-        'GRAIN_ALPHA_MAX',
-        'GRAIN_SIZE',
-        'LitLayers',
-        'grainCssSize',
-        'grainPixels',
-        'litFlash',
-        'startLitGrain',
-      ].sort(),
-    );
+    expect(Object.keys(lit).sort()).toEqual(['LitLayers', 'litFlash', 'startLitGrain'].sort());
   });
   it('LitLayers 渲染光（两团）和抖动，都是装饰：aria-hidden', () => {
     const out = renderToStaticMarkup(h(lit.LitLayers));

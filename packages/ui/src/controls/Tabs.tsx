@@ -77,7 +77,7 @@ export type TabPanelProps = Omit<BaseTabs.Panel.Props, 'className'> & { classNam
 /** 一块里面有没有能用 Tab 键走到的东西（不算被禁用的、tabindex 为负的、藏起来的和 inert 里面的；aria-disabled 的钮还能聚焦，算） */
 const TABBABLE =
   'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
-export function hasTabbable(root: HTMLElement): boolean {
+function hasTabbable(root: HTMLElement): boolean {
   for (const el of root.querySelectorAll<HTMLElement>(TABBABLE)) {
     if (el.matches(':disabled') || el.tabIndex < 0) continue;
     if (el.matches('input[type="hidden"]') || el.closest('[hidden], [inert]')) continue;

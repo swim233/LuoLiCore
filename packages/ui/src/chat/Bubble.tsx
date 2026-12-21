@@ -12,7 +12,7 @@ import { useLabels } from './labels';
 import type { ChatLabels } from './labels';
 import { Markdown } from './Markdown';
 import { openMark, openPlan, slotOf } from './open-groups';
-import type { OpenPlan } from './open-groups';
+import type { OpenPlan, OpenSpot } from './open-groups';
 import { Pic } from './Pic';
 import { ChatQuotes } from './Quote';
 import { Typed } from './Typed';
@@ -37,14 +37,14 @@ import type {
    角色（role）：other 别人、self 自己、assistant 助手，决定底色和名字的颜色（other、self 的名字颜色取自 colorKey）；
    靠哪边（side）：start 靠左、end 靠右，靠近说话人的那个下角收尖。角色和靠哪边分开，各用的地方自己说（面板里网页会话中助手在左、别的会话里在右）。
    外面的容器须是纵向的 flex（display: flex; flex-direction: column）：外框靠 align-self 靠边（side="end" 时是 align-self: flex-end），别的排法靠不了边；
-   quotes：气泡里最上面的引用行（转发自、回复了哪一条，见 Quote.tsx），不给就没有，气泡和以前一样；
+   quotes：气泡里最上面的引用行（转发自、回复了哪一条，见 Quote.tsx），不给就没有这一行；
    failReason：出错的回复，在「回复出错中断」的标记下面多一行小字「原因：」加这句话（用的项目写好的，库不认识错误是什么、从哪来）；
    放不下截成一行、悬停看全，不撑宽气泡；不给、或者不是出错的回复就没有这一行；
    写死的话（排队中、思考中……）都能经 labels 换，见 labels.ts。 */
 const fmtMs = (ms: number) => (ms / 1000).toFixed(1) + 's';
 
 /** 点开看大图：气泡里某个位置（open-groups.ts 的 slotOf）的图怎么开；这个位置不是能点的图、气泡没给 onOpenImage 是 undefined */
-type OpenAt = (slot: string) => { mark: string; open: () => void } | undefined;
+type OpenAt = (slot: string) => OpenSpot | undefined;
 
 /** 点开一张图：算出它在哪一组、第几张，把整组、点的是第几张、取某张小图元素的办法交给用的项目。小图按 data-ll-open 找（找不到、已经不在页面上是 null） */
 function makeOpenAt(
@@ -172,19 +172,18 @@ function ToolFold({
   ended: boolean;
   L: ChatLabels;
   /** 这一行结果里第几张图怎么点开 */
-  at?: (image: number) => { mark: string; open: () => void } | undefined;
+  at?: (image: number) => OpenSpot | undefined;
 }) {
   const running = p.state === 'running';
   const err = p.state === 'error';
   const done = p.state === 'ok';
-  const one = p.label;
   return (
     <Fold
       className="ll-cfold"
       data-kind="tool"
       head={
         <>
-          <span>{`◇ ${p.name}${one ? ' · ' + one : ''}`}</span>
+          <span>{`◇ ${p.name}${p.label ? ' · ' + p.label : ''}`}</span>
           {running ? (
             ended ? (
               <span>…</span>
@@ -397,7 +396,7 @@ export interface ChatBubbleProps {
   below?: ReactNode;
   glass?: ChatGlass;
   labels?: Partial<ChatLabels>;
-  /** 点开看大图：给了，气泡里能点开的图（图片块、工具结果里的图、她发出的图片和动图；读不到的「图片已丢失」不算）就是按钮，点了调它，交出整组图、点的是第几张和取各张小图元素的办法（types.ts 的 ChatOpenRequest）；不给图和以前一样不能点 */
+  /** 点开看大图：给了，气泡里能点开的图（图片块、工具结果里的图、她发出的图片和动图；读不到的「图片已丢失」不算）就是按钮，点了调它，交出整组图、点的是第几张和取各张小图元素的办法（types.ts 的 ChatOpenRequest）；不给就不能点 */
   onOpenImage?: (req: ChatOpenRequest) => void;
 }
 

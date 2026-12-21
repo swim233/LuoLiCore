@@ -11,10 +11,9 @@ export type SkyMsg =
       lowPower: boolean;
       motion: boolean;
       fps: number;
-      /** 固定种子：不给就用 Math.random，行为和不加这一项时一样 */
+      /** 固定种子：不给就用 Math.random */
       seed?: number;
     }
   | { type: 'size'; w: number; h: number; dpr: number; narrow: boolean }
   | { type: 'motion'; on: boolean }
-  | { type: 'hold'; on: boolean }
-  | { type: 'con'; id: number; dotAlpha?: number[]; lineAlpha?: number[] };
+  | { type: 'hold'; on: boolean };

@@ -1,8 +1,7 @@
 const mq = (q: string) => window.matchMedia(q);
-export const MQ = {
+const MQ = {
   narrow: mq('(max-width: 719px)'),
   hover: mq('(hover: hover) and (pointer: fine)'),
-  reduced: mq('(prefers-reduced-motion: reduce)'),
 };
 export const env = {
   get narrow() {

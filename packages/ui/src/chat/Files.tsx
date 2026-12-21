@@ -19,6 +19,7 @@ import {
 import { albumRows, fitBox, fmtDur, glyphOf, rowHeight, toneOf } from './file-rules';
 import type { FileGlyph } from './file-rules';
 import type { ChatLabels } from './labels';
+import type { OpenSpot } from './open-groups';
 import { Pic } from './Pic';
 import type { ChatFile, ChatFileGroup } from './types';
 
@@ -36,10 +37,7 @@ import type { ChatFile, ChatFileGroup } from './types';
    库不认识发送方的数据：名称、一行类型和大小、地址、没发出去的那几行都由用的项目写好（types.ts 的 ChatFile）。 */
 
 /** 一个文件块里能点开的图：第几组第几个文件 → 小图的标记和点了做什么；没有（不是能点的图、没给 open）是 undefined */
-export type FileOpener = (
-  group: number,
-  file: number,
-) => { mark: string; open: () => void } | undefined;
+export type FileOpener = (group: number, file: number) => OpenSpot | undefined;
 
 /* ---------- 同一时刻只放一个 ---------- */
 let current: HTMLMediaElement | null = null;
@@ -138,15 +136,7 @@ function VideoPlayer({
 }
 
 /** 单独的图片（动图）或视频：最大 300 的方框里按原来的比例，角上悬停出下载钮 */
-function SingleMedia({
-  f,
-  L,
-  opener,
-}: {
-  f: ChatFile;
-  L: ChatLabels;
-  opener?: { mark: string; open: () => void };
-}) {
+function SingleMedia({ f, L, opener }: { f: ChatFile; L: ChatLabels; opener?: OpenSpot }) {
   if (f.kind !== 'video')
     return (
       <span className="ll-f-media">
@@ -189,7 +179,7 @@ function Cell({
   inert: boolean;
   L: ChatLabels;
   /** 图片格子点开看大图：透明的按钮盖满格子（读不到的格子没有）。小图的标记（data-ll-open）写在格子上，不在按钮上：看图层开着时藏的是整个格子，不只是上面的按钮 */
-  opener?: { mark: string; open: () => void };
+  opener?: OpenSpot;
 }) {
   const [lost, setLost] = useState(false);
   const isVideo = f.kind === 'video';
@@ -269,7 +259,7 @@ function Grid({
   files: ChatFile[];
   L: ChatLabels;
   /** 第几个文件的开图方式 */
-  openAt?: (file: number) => { mark: string; open: () => void } | undefined;
+  openAt?: (file: number) => OpenSpot | undefined;
 }) {
   const rows = albumRows(files.length);
   const [theater, setTheater] = useState<ChatFile | null>(null);
@@ -416,15 +406,7 @@ function AudioPlayer({ f, L }: { f: ChatFile; L: ChatLabels }) {
 
 /* ---------- 一组 ---------- */
 /** 逐个画的一个文件：没保存的是卡片；留着的按种类（图片、动图、视频、音频、卡片） */
-function FileItem({
-  f,
-  L,
-  opener,
-}: {
-  f: ChatFile;
-  L: ChatLabels;
-  opener?: { mark: string; open: () => void };
-}) {
+function FileItem({ f, L, opener }: { f: ChatFile; L: ChatLabels; opener?: OpenSpot }) {
   if (!f.src) return <FileCard f={f} L={L} />;
   switch (f.kind) {
     case 'image':
@@ -446,7 +428,7 @@ function FileGroup({
   g: ChatFileGroup;
   L: ChatLabels;
   /** 这一组里第几个文件的开图方式 */
-  opener?: (file: number) => { mark: string; open: () => void } | undefined;
+  opener?: (file: number) => OpenSpot | undefined;
 }) {
   const grid = g.kind === 'album' && g.files.length > 1 && g.files.every((f) => !!f.src);
   if (grid) return <Grid files={g.files} L={L} openAt={opener} />;
