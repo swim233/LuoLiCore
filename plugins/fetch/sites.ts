@@ -7,7 +7,7 @@ import { createWikipediaHandler } from './wikipedia.js';
 // 站点处理器：按网址认出网站，改走它的公开接口（ADR-0007「站点处理器」）。
 // 先于通用流程：按清单顺序问，第一个认得这个网址的处理器来处理
 //
-// oh-my-pi 有、我们还没做的处理器，按类别列出（加了处理器就删掉对应的名字）：
+// oh-my-pi 有、这里不做的处理器（docs/non-goals.md），按类别列出供参考：
 // - 代码托管：github-gist、gitlab；github 的目录、提交、issue 列表、Actions
 // - 视频与媒体：youtube、vimeo、spotify、discogs、musicbrainz
 // - 游戏：rawg

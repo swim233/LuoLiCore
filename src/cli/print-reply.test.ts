@@ -1,26 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { ChatChunk } from '../server/types.js';
 import { StreamBroken } from './chat-stream.js';
 import { printReply } from './print-reply.js';
+import { captureOutput } from './test-kit.js';
 
 /** stdout 与 stderr 按写入先后合成一份，stderr 的行加 [err] 前缀 */
-let output: string[] = [];
+const output = captureOutput();
 beforeEach(() => {
-  output = [];
-  vi.stubEnv('NO_COLOR', '1');
-  vi.spyOn(process.stdout, 'write').mockImplementation((text) => {
-    output.push(String(text));
-    return true;
-  });
-  vi.spyOn(process.stderr, 'write').mockImplementation((text) => {
-    output.push(`[err]${String(text)}`);
-    return true;
-  });
   Object.defineProperty(process.stderr, 'columns', { value: 60, configurable: true });
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 /** 服务的流读出来的段；broken 时读完这些段后像连接断了一样抛错（同 readChatStream 的抛法） */
@@ -348,7 +335,7 @@ describe('CLI 读服务的流：结果', () => {
     await expect(printing).rejects.toThrow('CLI 自己的错');
 
     // 服务发来的段样子不对（重试的段没有 data），出错时正文停在行中间
-    output = [];
+    output.length = 0;
     const malformed = { type: 'data-retry' } as unknown as ChatChunk;
     await expect(
       printReply(streamOf([{ type: 'start' }, ...textChunks('说到一半'), malformed])),

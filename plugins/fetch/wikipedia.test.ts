@@ -13,7 +13,7 @@ import {
   toolError,
   type Handler,
   type Log,
-} from './test-server.js';
+} from './test-kit.js';
 import { createWikipediaHandler } from './wikipedia.js';
 
 afterEach(closeAll);

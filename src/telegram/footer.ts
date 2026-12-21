@@ -69,6 +69,24 @@ export function plainWithFooter(
 }
 
 /**
+ * 几段文字用空行连成一条普通消息，带 type 的段用 entities 标上格式（压缩、清空、/usage 的提示）
+ */
+export function joinMarked(parts: ReadonlyArray<{ text: string; type?: MessageEntity['type'] }>): {
+  text: string;
+  entities: MessageEntity[];
+} {
+  let text = '';
+  const entities: MessageEntity[] = [];
+  for (const part of parts) {
+    if (text) text += '\n\n';
+    if (part.type)
+      entities.push({ type: part.type, offset: text.length, length: part.text.length });
+    text += part.text;
+  }
+  return { text, entities };
+}
+
+/**
  * 反过来：bot 自己发出、又从 Telegram 收回来的普通消息（别人回复它时的 reply_to_message）去掉尾部。
  * 末尾有一段斜体（entities 里 offset + length 正好到文字末尾），它前面是一个空行、或者它就是整段
  * （尾部单独成一条），就是 plainWithFooter 挂上的尾部：去掉它连同前面的空行。认不出时原样。

@@ -8,8 +8,9 @@ import {
 } from './placeholder.js';
 
 /* 收到的富文本消息（Message.rich_message，Bot API 10.1 起）转成 Markdown 文字，记进历史给洛璃读。
-   类型照 Bot API 的文档写（https://core.telegram.org/bots/api/types/richblock.md、richtext.md，2026-11-15 取的），
-   适配器导出的那一份比文档旧。这是外面来的数据：转换时每一处都先看类型对不对，不对的当那一处没有。 */
+   这是外面来的数据：转换一律按 unknown 读，每一处都先看类型对不对，不对的当那一处没有。
+   下面的类型照 Bot API 的文档写（https://core.telegram.org/bots/api/types/richblock.md、richtext.md，2026-11-15 取的；
+   适配器导出的那一份比文档旧），转换不靠它们：测试写收到的消息时拿它们做类型检查。 */
 
 type PhotoSize = NonNullable<TelegramMessage['photo']>[number];
 
@@ -138,9 +139,6 @@ export type RichBlock =
       voice_note: NonNullable<TelegramMessage['voice']>;
       caption?: RichBlockCaption;
     };
-
-/** 收到的富文本消息（RichMessage） */
-export type RichMessage = { blocks: RichBlock[]; is_rtl?: boolean };
 
 /** 转出来的内容 */
 export type ReceivedRich = {

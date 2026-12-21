@@ -1,6 +1,6 @@
 import type { ContextParts, ContextUsage } from '../core/index.js';
 import { contextBar } from './context-notice.js';
-import { formatCount, type MessageEntity } from './footer.js';
+import { formatCount, joinMarked, type MessageEntity } from './footer.js';
 import type { InputRichBlock, InputRichMessage, RichBlockTableCell } from './rich.js';
 
 /*
@@ -160,22 +160,13 @@ export function usageNoticePlain(usage: ContextUsage): {
     ({ label, tokens, share }) => `${label} ${tokens}（${share}）`,
   );
   const detail = usageDetail(usage);
-  const parts: Array<{ text: string; type?: MessageEntity['type'] }> = [
+  return joinMarked([
     { text: usageTitle(usage), type: 'bold' },
     ...(usage.kind === 'no-reply' ? [{ text: noReplyText }] : []),
     ...(bar === undefined ? [] : [{ text: bar, type: 'code' as const }]),
     ...(lines.length > 0 ? [{ text: lines.join('\n') }] : []),
     ...(detail === undefined ? [] : [{ text: detail, type: 'italic' as const }]),
-  ];
-  let text = '';
-  const entities: MessageEntity[] = [];
-  for (const part of parts) {
-    if (text) text += '\n\n';
-    if (part.type)
-      entities.push({ type: part.type, offset: text.length, length: part.text.length });
-    text += part.text;
-  }
-  return { text, entities };
+  ]);
 }
 
 /** 这个聊天还没有会话时回的那一种：没有回复、各项都是 0（只有标题和正文） */

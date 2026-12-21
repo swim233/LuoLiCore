@@ -60,7 +60,7 @@ export type Sender = {
    * 发一条纯文本的普通消息；replyTo 为被引用消息的 id。被引用的消息不在了（删了、id 不对）时
    * 照样发出，只是不带引用（适配器带上 allow_sending_without_reply）。
    * entities 是文字里的格式标记（尾部的斜体；压缩、清空提示里的加粗、行内代码、斜体），offset、length
-   * 对着 text 原样算；有它时文字要原样发出，不能被改动。没有时和以前一样。
+   * 对着 text 原样算；有它时文字要原样发出，不能被改动。没有时不带格式标记。
    * 返回发出的那条消息的 id（拿得到时；插件经 ctx.telegram 发的要靠它编辑、删除）
    */
   send(
@@ -76,19 +76,17 @@ export type Sender = {
    */
   sendRich(target: ChatTarget, message: InputRichMessage, replyTo?: number): Promise<number | void>;
   /** 把 bot 发过的一条消息的文字换成 text（纯文本，插件用，ADR-0030）；失败时抛错 */
-  editText?(chatId: string, messageId: number, text: string): Promise<void>;
+  editText(chatId: string, messageId: number, text: string): Promise<void>;
   /** 删掉 bot 发过的一条消息（插件用，ADR-0030）；失败时抛错 */
-  remove?(chatId: string, messageId: number): Promise<void>;
-  /**
-   * 显示发送的状态（sendChatAction），如发文件时的 upload_photo（ADR-0024）。没有时只显示「正在输入」
-   */
-  chatAction?(target: ChatTarget, action: ChatAction): Promise<void>;
+  remove(chatId: string, messageId: number): Promise<void>;
+  /** 显示发送的状态（sendChatAction），如发文件时的 upload_photo（ADR-0024） */
+  chatAction(target: ChatTarget, action: ChatAction): Promise<void>;
   /**
    * 发一组文件（ADR-0024）：一个是单独的一条，两个以上是相册；caption 是纯文字的说明（单独一条时写在它上面，
    * 相册写在第一项上），引用的规则同 send。Telegram 返回错误、连不上时抛 FileSendError；被中止（signal）时原样
-   * 抛出中止的错误。没有时 Telegram 会话里发不了文件（deliverFiles 以内部错误结束）
+   * 抛出中止的错误
    */
-  sendFiles?(
+  sendFiles(
     target: ChatTarget,
     files: readonly TelegramUpload[],
     options: { caption?: string; replyTo?: number; signal?: AbortSignal },
@@ -914,8 +912,6 @@ export function createTelegramBot({
     caption: string | undefined,
     signal: AbortSignal,
   ): Promise<FileGroupResult[]> {
-    const sendFiles = sender.sendFiles;
-    if (!sendFiles) throw new Error('这个前端不能发文件');
     const stopped = AbortSignal.any([signal, stopping.signal]);
     const results: FileGroupResult[] = [];
     for (const [index, group] of groups.entries()) {
@@ -924,7 +920,7 @@ export function createTelegramBot({
       const release = activity.show(uploadAction(group));
       const startedAt = Date.now();
       try {
-        await sendFiles(state.target, group, {
+        await sender.sendFiles(state.target, group, {
           ...(index === 0 && caption !== undefined ? { caption } : {}),
           ...(state.quote === undefined ? {} : { replyTo: state.quote }),
           signal: stopped,
@@ -1297,9 +1293,7 @@ export function createTelegramBot({
       if (stopped) return;
       const action = actions.at(-1);
       const sending =
-        action === undefined || !sender.chatAction
-          ? sender.typing(target)
-          : sender.chatAction(target, action);
+        action === undefined ? sender.typing(target) : sender.chatAction(target, action);
       sending.catch((error: unknown) => {
         // 网络不通时每次都会失败，一轮只记一条
         if (failed) return;
@@ -1369,7 +1363,7 @@ export function createTelegramBot({
    * - 富文本开着、服务端也认识这个接口：按 Markdown 转成块（markdown.ts），按富文本消息的上限在顶层的块之间
    *   装成几条（split.ts 的 splitRich）；单独一个块就超限、层数超了的，单独一条发它的原文。转出来一个块都没有
    *   （比如只有链接定义）时整段原文发普通消息；
-   * - 富文本关着，或者已经知道服务端不认识这个接口：整段原文一条普通消息（发的时候满 4096 拆），和以前一样
+   * - 富文本关着，或者已经知道服务端不认识这个接口：整段原文一条普通消息（发的时候满 4096 拆）
    */
   function piecesOf(text: string): RichPiece[] {
     if (!richAvailable()) return [{ raw: text }];
@@ -1488,7 +1482,7 @@ export function createTelegramBot({
   }
 
   /**
-   * 发一条普通消息，entities 是格式标记（尾部的斜体，压缩、清空的提示；没有时和以前一样）。发送失败只记
+   * 发一条普通消息，entities 是格式标记（尾部的斜体，压缩、清空的提示；没有时不带格式标记）。发送失败只记
    * 日志，不重试；返回是否发出
    */
   async function send(
@@ -1500,9 +1494,7 @@ export function createTelegramBot({
     ids?: number[],
   ): Promise<boolean> {
     try {
-      const id = entities
-        ? await sender.send(target, text, replyTo, entities)
-        : await sender.send(target, text, replyTo);
+      const id = await sender.send(target, text, replyTo, entities);
       if (ids && typeof id === 'number') ids.push(id);
       return true;
     } catch (error) {
@@ -1654,7 +1646,6 @@ export function createTelegramBot({
       const round = session?.round;
       const state = round?.current;
       if (!round || !state) throw new Error(`会话 ${conversationId} 此刻没有进行中的回复`);
-      if (!sender.sendFiles) throw new Error('这个前端不能发文件');
       const { toolCallId, groups, caption, signal } = delivery;
       if (toolCallId !== undefined) await reached(state, toolCallId, signal);
       signal.throwIfAborted();
@@ -1811,7 +1802,6 @@ export function createTelegramBot({
     ): Promise<{ ok: true } | { ok: false; reason: PluginSendFailure }> {
       if (closing) return { ok: false, reason: 'closing' };
       if (!isAllowedChat(chatId, current())) return { ok: false, reason: 'not-allowed' };
-      if (!sender.editText) return { ok: false, reason: 'failed' };
       try {
         await sender.editText(chatId, messageId, text);
         return { ok: true };
@@ -1828,7 +1818,6 @@ export function createTelegramBot({
     ): Promise<{ ok: true } | { ok: false; reason: PluginSendFailure }> {
       if (closing) return { ok: false, reason: 'closing' };
       if (!isAllowedChat(chatId, current())) return { ok: false, reason: 'not-allowed' };
-      if (!sender.remove) return { ok: false, reason: 'failed' };
       try {
         await sender.remove(chatId, messageId);
         return { ok: true };

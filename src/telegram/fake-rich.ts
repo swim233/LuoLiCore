@@ -1,7 +1,6 @@
 import type { InputRichBlock, InputRichMessage, RichText } from './rich.js';
 
-/* 测试用的本地 Bot API（fake-api.ts）怎么收富文本消息：照 2026-11-14、11-15 在真的接口上试出来的
-   （.grill/telegram-usage-footer/final.md「真机上验证过的」）。
+/* 测试用的本地 Bot API（fake-api.ts）怎么收富文本消息：照 2026-11-14、11-15 在真的接口上试出来的（ADR-0012）。
    - 认我们会发的块（段落、标题、代码块、分隔线、块公式、引用、列表、表格）和行内的类型（加粗、斜体、删除线、
      行内代码、下标、链接、公式）。别的类型、少了要写的字段、字段的值不对，回 400；多写了不认识的字段也回 400
      （比真的接口严，好抓字段名写错）；

@@ -2,19 +2,17 @@ import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, it, type TestContext } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
-import {
-  createConversation,
-  createMemoryFileStore,
-  createMemoryStorage,
-  type Logger,
-  type Storage,
-} from '../core/index.js';
-import { testPrompts } from '../core/test-prompts.js';
-import { startTelegram } from './app.js';
-import type { TelegramSettings } from './config.js';
-import { imageBytes, startFakeTelegram, type FakeTelegram } from './fake-api.js';
+import { createMemoryStorage, type Storage } from '../core/index.js';
+import { imageBytes, type FakeTelegram } from './fake-api.js';
 import type { TelegramRaw } from './message.js';
-import { fixedSettings } from '../core/test-kit.js';
+import {
+  historyOf,
+  recordingLogger,
+  startTestTelegram,
+  testTelegramSettings,
+  waitUntil as waitWithin,
+  type LogEntry,
+} from './test-kit.js';
 
 /* 等在路上的消息、照先后记录（ADR-0020），经过真的适配器和本地假的 Bot API。Chat SDK 攒相册要 2 秒左右，
    这里的测试各自独立（各开一个假接口），并发着跑 */
@@ -22,14 +20,13 @@ import { fixedSettings } from '../core/test-kit.js';
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
-const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
 const bob: TelegramUser = { id: 22, is_bot: false, first_name: 'Bob' };
 const privateChat: TelegramChat = { id: alice.id, type: 'private', first_name: 'Alice' };
 
 /** 依次回复这些文字；记下每次请求的时刻 */
-function replying(...texts: string[]) {
+function timedReplying(...texts: string[]) {
   const calledAt: number[] = [];
   const model = new MockLanguageModelV4({
     doStream: async () => {
@@ -54,8 +51,6 @@ function replying(...texts: string[]) {
   return { model, calledAt };
 }
 
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
 /**
  * 启动一个 Telegram 前端。events 按先后记下：会话里写进了哪条消息（append 正文）、会话关闭（close）、
  * telegram.* 的日志（log 名字）。测试结束时停下、关掉假接口
@@ -77,69 +72,41 @@ async function start(
     backlog?: (api: FakeTelegram) => void;
   } = {},
 ) {
-  const api = await startFakeTelegram();
-  backlog?.(api);
-  const entries: LogEntry[] = [];
   const events: Array<{ at: number; what: string }> = [];
   const note = (what: string) => events.push({ at: Date.now(), what });
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
+  const { logger, entries } = recordingLogger(({ msg }) => {
     if (msg.startsWith('telegram.')) note(`log ${msg}`);
-  };
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
-  const settings: TelegramSettings = {
+  });
+  const settings = testTelegramSettings({
     chats: new Set([String(group.id)]),
     users: new Set([String(alice.id)]),
-    wakeWords: ['nori'],
-    errorText: '（出了点问题）',
-    staleMs: 60 * 60_000,
-    rich: true,
     usage: false,
     waitMs: wait.idleMs,
     maxWaitMs: wait.maxMs,
-  };
-  const fileStore = createMemoryFileStore();
-  const app = await startTelegram({
-    config: { token, apiUrl: api.url, settings: () => settings },
-    open: async (conversationId, { checkIdleOnCreate }) => {
-      const conversation = createConversation({
-        settings: fixedSettings({ model, maxRetries: 0 }),
-        prompts: testPrompts('你是测试助手'),
-        store: await storage.openConversation(conversationId),
-        fileStore,
-        logger,
-        conversationId,
-        checkIdleOnCreate,
-      });
-      return {
-        ...conversation,
-        append: async (input) => {
-          const message = await conversation.append(input);
-          note(`append ${input.text}`);
-          return message;
-        },
-        close: async () => {
-          note('close');
-          await conversation.close();
-        },
-      };
-    },
-    storage,
+  });
+  const { api, app, stop, close } = await startTestTelegram(model, {
+    settings,
     logger,
-    pollTimeoutSeconds: 1,
+    storage,
+    backlog,
+    wrap: (conversation) => ({
+      ...conversation,
+      append: async (input) => {
+        const message = await conversation.append(input);
+        note(`append ${input.text}`);
+        return message;
+      },
+      close: async () => {
+        note('close');
+        await conversation.close();
+      },
+    }),
     arrivalLimit,
   });
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    await app.stop();
-  };
   context.onTestFinished(async () => {
     // 先放行还卡着的下载：轮询正等着它（处理相册时轮询等着），不放行就停不下来
     api.releaseFiles();
-    await stop();
-    await api.close();
+    await close();
   });
   return { api, app, storage, entries, events, stop };
 }
@@ -173,26 +140,11 @@ function albumItem(
   };
 }
 
-async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+/** 攒相册要 2 秒左右，这里的测试又并发着跑：等的时限比别处长 */
+const waitUntil = (check: () => boolean | Promise<boolean>, timeoutMs = 8000) =>
+  waitWithin(check, timeoutMs);
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** 会话里的消息：谁说的、正文 */
-async function historyOf(storage: Storage, chatId: number) {
-  const info = await storage.findConversation('telegram', String(chatId));
-  if (!info) return [];
-  const store = await storage.openConversation(info.id);
-  return (await store.list()).map((message) => ({
-    role: message.role,
-    text: message.parts.map((part) => (part.type === 'text' ? part.text : '')).join(''),
-  }));
-}
 
 const texts = async (storage: Storage, chatId: number) =>
   (await historyOf(storage, chatId)).map((message) => message.text);
@@ -206,7 +158,7 @@ const logged = (entries: LogEntry[], msg: string) => entries.filter((e) => e.msg
 describe.concurrent('转发的相册和评论：只回复一次，照先后记录', () => {
   it('私聊：相册（下载慢于等待合并）在前、评论在后：只回复一次；历史是相册、评论、回复；回复引用评论', async (context) => {
     const { expect } = context;
-    const { model } = replying('看到了', '不该出现');
+    const { model } = timedReplying('看到了', '不该出现');
     const { api, app, storage } = await start(context, model);
 
     const [, , comment] = api.push(
@@ -229,7 +181,7 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
 
   it('私聊：评论在前、相册在后：只回复一次；历史是评论、相册、回复；记 telegram.round_held（arrived）', async (context) => {
     const { expect } = context;
-    const { model } = replying('看到了', '不该出现');
+    const { model } = timedReplying('看到了', '不该出现');
     const { api, app, storage, entries } = await start(context, model);
 
     const [comment] = api.push(
@@ -250,7 +202,7 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
 
   it('同上，相册处理完时已经超过最长等待：仍然只回复一次，相册一记完马上开始回复', async (context) => {
     const { expect } = context;
-    const { model, calledAt } = replying('看到了', '不该出现');
+    const { model, calledAt } = timedReplying('看到了', '不该出现');
     const { api, app, storage, events } = await start(context, model, {
       wait: { idleMs: 400, maxMs: 600 },
     });
@@ -272,7 +224,7 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
 
   it('带图的单条消息（下载慢于等待合并）在前、评论在后：只回复一次，历史的先后和消息 id 一致', async (context) => {
     const { expect } = context;
-    const { model } = replying('看到了', '不该出现');
+    const { model } = timedReplying('看到了', '不该出现');
     const { api, app, storage } = await start(context, model);
     api.addFile('p1', imageBytes('image/jpeg', 'p1'), { delayMs: 500 });
 
@@ -295,7 +247,7 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
 
   it('评论在前、带图的单条消息（下载慢于等待合并）在后：只回复一次，历史的先后和消息 id 一致', async (context) => {
     const { expect } = context;
-    const { model } = replying('看到了', '不该出现');
+    const { model } = timedReplying('看到了', '不该出现');
     const { api, app, storage } = await start(context, model);
     api.addFile('p2', imageBytes('image/jpeg', 'p2'), { delayMs: 500 });
 
@@ -320,7 +272,7 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
 describe.concurrent('群里：只等触发者自己的，照先后记录', () => {
   it('甲触发，等待期间乙发了相册：不等乙的，到时间就回复；乙的相册记在回复后面，不引起第二次回复', async (context) => {
     const { expect } = context;
-    const { model, calledAt } = replying('好', '不该出现');
+    const { model, calledAt } = timedReplying('好', '不该出现');
     const { api, app, storage, entries } = await start(context, model);
 
     api.push({ chat: group, from: alice, text: '@nori_test_bot 在吗' });
@@ -341,7 +293,7 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
 
   it('甲的相册在路上（不触发），乙随后发了触发的消息：乙的消息等相册记完才记录、才触发；历史是相册、乙的消息、回复', async (context) => {
     const { expect } = context;
-    const { model } = replying('好', '不该出现');
+    const { model } = timedReplying('好', '不该出现');
     const { api, app, storage, events } = await start(context, model);
 
     const [first, , question] = api.push(
@@ -366,7 +318,7 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
 
   it('相册后面紧跟 /clear：指令在相册记完以后才执行；紧跟对更早一条消息的编辑：编辑在相册之后处理', async (context) => {
     const { expect } = context;
-    const { model } = replying('不该出现');
+    const { model } = timedReplying('不该出现');
     const { api, storage, events, entries } = await start(context, model);
     const [earlier] = api.push({ chat: group, from: bob, text: '原来的话' });
     await waitUntil(async () => (await historyOf(storage, group.id)).length === 1);
@@ -397,7 +349,7 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
 
   it('前面一条带图的单条消息还在下载，后面来了相册：相册记在那条消息后面', async (context) => {
     const { expect } = context;
-    const { model } = replying('不该出现');
+    const { model } = timedReplying('不该出现');
     const { api, storage } = await start(context, model);
     api.addFile('slow', imageBytes('image/jpeg', 'slow'), { delayMs: 2500 });
 
@@ -419,7 +371,7 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
   it('相册甲、一张慢的单张图（排在甲后面，在后台处理）、相册乙：乙等单张图记完才记，历史是甲、单张、乙', async (context) => {
     // 单张图排在攒着的甲后面，交给后台处理，轮询不等它；乙要靠「排在先到、还没处理完的更新后面」等它
     const { expect } = context;
-    const { model } = replying('不该出现');
+    const { model } = timedReplying('不该出现');
     const { api, storage } = await start(context, model);
     api.addFile('slow-single', imageBytes('image/jpeg', 'slow-single'), { delayMs: 1500 });
 
@@ -444,7 +396,7 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
   it('频道转进讨论群的帖子触发、同一个频道随后一张慢的图：认得出是同一个发言人，等图记完才回复，只回复一次', async (context) => {
     // 两条的 from 都是 Telegram 给的假用户，发言人是 sender_chat 的频道：在路上的账和触发者要用同一个 id
     const { expect } = context;
-    const { model } = replying('看到了', '不该出现');
+    const { model } = timedReplying('看到了', '不该出现');
     const { api, app, storage, entries } = await start(context, model);
     const telegram: TelegramUser = { id: 777000, is_bot: false, first_name: 'Telegram' };
     const channel: TelegramChat = { id: -100200, type: 'channel', title: '洛璃频道' };
@@ -474,7 +426,7 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
 
   it('纯文字不受影响：别的聊天里有相册在路上时，私聊的回复照样在等待合并到时间就开始', async (context) => {
     const { expect } = context;
-    const { model, calledAt } = replying('好', '不该出现');
+    const { model, calledAt } = timedReplying('好', '不该出现');
     const { api, app, storage, entries } = await start(context, model);
 
     api.push(
@@ -497,7 +449,7 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
 describe.concurrent('上限', () => {
   it('触发者的相册一直下载不完：这一轮在上限到时开始回复，记 telegram.round_held（limit）；之后相册记进去时照现在的规矩再回复', async (context) => {
     const { expect } = context;
-    const { model, calledAt } = replying('先回评论', '再回相册', '不该出现');
+    const { model, calledAt } = timedReplying('先回评论', '再回相册', '不该出现');
     const { api, app, storage, entries } = await start(context, model, {
       wait: { idleMs: 100, maxMs: 5000 },
       arrivalLimit: 3000,
@@ -536,7 +488,7 @@ describe.concurrent('上限', () => {
 
   it('只到了一部分、一直处理不完的相册：同一个聊天后到的消息在上限到时照常记录、触发，记 telegram.order_timeout；账里不留下它', async (context) => {
     const { expect } = context;
-    const { model, calledAt } = replying('好', '不该出现');
+    const { model, calledAt } = timedReplying('好', '不该出现');
     const { api, app, storage, entries } = await start(context, model, {
       wait: { idleMs: 100, maxMs: 5000 },
       arrivalLimit: 3000,
@@ -581,7 +533,7 @@ describe.concurrent('上限', () => {
 describe.concurrent('启动时的积压与停止', () => {
   it('积压里有相册和它后面的评论：都记完以后 caughtUp 才兑现，先后对；过期的触发只记录', async (context) => {
     const { expect } = context;
-    const { model } = replying('不该出现');
+    const { model } = timedReplying('不该出现');
     const date = Math.floor(Date.now() / 1000) - 2 * 3600;
     const { app, storage, entries } = await start(context, model, {
       backlog: (api) => {
@@ -600,9 +552,9 @@ describe.concurrent('启动时的积压与停止', () => {
     expect(logged(entries, 'telegram.stale')).toHaveLength(2);
   });
 
-  it('相册还攒着、后面排着消息时停止：不为相册多等，排着的照常记录（和以前一样），关闭以后不写会话，不报错', async (context) => {
+  it('相册还攒着、后面排着消息时停止：不为相册多等，排着的照常记录，关闭以后不写会话，不报错', async (context) => {
     const { expect } = context;
-    const { model } = replying('不该出现');
+    const { model } = timedReplying('不该出现');
     const { api, storage, entries, events, stop } = await start(context, model);
 
     api.push(
@@ -615,7 +567,7 @@ describe.concurrent('启动时的积压与停止', () => {
     await stop();
 
     expect(Date.now() - stoppingAt).toBeLessThan(1500);
-    // 以前：后面的话马上记录，攒着的相册停止时丢掉（重启后也不会再收到）
+    // 攒着的相册丢掉，排在后面的话照常记录
     expect(await texts(storage, group.id)).toEqual(['排在后面的话']);
     const closedAt = events.findIndex((event) => event.what === 'close');
     expect(closedAt).toBeGreaterThan(0);
@@ -626,7 +578,7 @@ describe.concurrent('启动时的积压与停止', () => {
 
   it('相册已经交出来（在攒齐的最后一秒）、后面排着消息时停止：等相册记完，排着的接着记，然后才关闭', async (context) => {
     const { expect } = context;
-    const { model } = replying('不该出现');
+    const { model } = timedReplying('不该出现');
     const { api, storage, entries, events, stop } = await start(context, model);
 
     api.push(

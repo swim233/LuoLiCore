@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { depthProbes } from './fake-rich.js';
 import { markdownBlocks, type RichPart } from './markdown.js';
 import { footerBlocks, type InputRichBlock, type RichText } from './rich.js';
-import { footerReserve, measureBlock, richLimits, splitMessage, splitRich } from './split.js';
+import {
+  footerReserve,
+  measureBlock,
+  richLimits,
+  splitMessage,
+  splitRich,
+  telegramMessageLimit,
+} from './split.js';
 
 const paragraph = (text: string): InputRichBlock => ({ type: 'paragraph', text });
 const part = (block: InputRichBlock, raw: string): RichPart => ({ block, raw });
@@ -324,11 +331,36 @@ describe('在顶层的块之间拆成几条', () => {
   });
 });
 
-describe('普通消息按 4096 拆', () => {
-  it('尽量在换行处断开，不拆开代理对', () => {
-    const text = `${'a'.repeat(3000)}\n${'b'.repeat(3000)}`;
-    expect(splitMessage(text)).toEqual([`${'a'.repeat(3000)}\n`, 'b'.repeat(3000)]);
-    const emoji = `${'a'.repeat(4095)}👍b`;
-    expect(splitMessage(emoji).map((chunk) => chunk.length)).toEqual([4095, 3]);
+describe('长消息拆分', () => {
+  it('不超过上限时原样一段', () => {
+    expect(splitMessage('你好', 10)).toEqual(['你好']);
+    expect(splitMessage('1234567890', 10)).toEqual(['1234567890']);
+  });
+
+  it('优先在后半段的换行处断开；没有合适的换行时按长度断', () => {
+    expect(splitMessage('12345678\n12345', 10)).toEqual(['12345678\n', '12345']);
+    expect(splitMessage('12\n345678901234', 10)).toEqual(['12\n3456789', '01234']);
+  });
+
+  it('换行恰好在第 limit + 1 个字符处：不把它塞进第一段，每段都不超过上限', () => {
+    expect(splitMessage('1234567890\nab', 10)).toEqual(['1234567890', '\nab']);
+    expect(splitMessage('123456789\nab', 10)).toEqual(['123456789\n', 'ab']);
+  });
+
+  it('真实上限下的长回复（A×4096、换行、B×3000、换行、C×100）：每段不超过 4096，拼回去与原文相同', () => {
+    const text = `${'A'.repeat(4096)}\n${'B'.repeat(3000)}\n${'C'.repeat(100)}`;
+
+    const chunks = splitMessage(text);
+
+    expect(chunks.every((chunk) => chunk.length <= telegramMessageLimit)).toBe(true);
+    expect(chunks.join('')).toBe(text);
+    expect(chunks[0]).toBe('A'.repeat(4096));
+  });
+
+  it('不拆开代理对，拼回去与原文相同', () => {
+    const text = `${'a'.repeat(9)}😀${'b'.repeat(5)}`;
+    const chunks = splitMessage(text, 10);
+    expect(chunks).toEqual(['a'.repeat(9), `😀${'b'.repeat(5)}`]);
+    expect(chunks.join('')).toBe(text);
   });
 });

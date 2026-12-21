@@ -1,12 +1,13 @@
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import type { CommandOutcome, PluginCommands } from '../server/plugin-host/commands.js';
 import { testPort, testService } from '../server/test-kit.js';
 import type { MessagesResponse } from '../server/types.js';
-import { createClient, unreachableText, type Fetch } from './client.js';
+import { unreachableText } from './client.js';
 import { runLines } from './lines.js';
 import { createChatSession } from './session.js';
+import { captureOutput, serviceClient, serviceFetch } from './test-kit.js';
 
 // CLI 里插件的指令（ADR-0030）：对着真的服务接口（app.request，mock 模型，不起端口），插件的指令换成测试里给的
 
@@ -37,26 +38,12 @@ function replying(text: string): MockLanguageModelV4 {
 }
 
 /** stdout 与 stderr 按写入先后合成一份，stderr 的加 [err] 前缀 */
-let output: string[] = [];
+const output = captureOutput();
 const printed = () => output.join('');
-beforeEach(() => {
-  output = [];
-  vi.stubEnv('NO_COLOR', '1');
-  vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-    output.push(String(chunk));
-    return true;
-  });
-  vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
-    output.push(`[err]${String(chunk)}`);
-    return true;
-  });
-});
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 /** 测试里的插件指令：/hello 回它拿到的会话和参数，/quiet 不回，/boom 失败，/slow 到时 */
@@ -97,18 +84,8 @@ async function setup() {
   const model = replying('收到');
   const service = await testService({ model, commands });
   cleanups.push(() => service.sessions!.close(0, 300));
-  const net = { down: false };
-  const fetch: Fetch = async (url, init = {}) => {
-    if (net.down) throw new TypeError('fetch failed');
-    // 不带测试的凭证：令牌由 CLI 自己读、自己带
-    return service.bare(new URL(url).pathname, init);
-  };
-  const client = createClient({
-    port: testPort,
-    fetch,
-    tokenPath: 'data/cli-token',
-    readToken: async () => service.cliToken,
-  });
+  const { fetch, net } = serviceFetch(service);
+  const client = serviceClient(service, testPort, fetch);
   const session = createChatSession({ client, author: 'Bob' });
   const history = async (id: string) =>
     (

@@ -20,12 +20,14 @@ export interface BaselineEntry {
   note?: string;
 }
 
-/* ---------- 刻度 ---------- */
+/* ---------- 刻度 ----------
+   间距的档、字重在这里另写了一份，不读 tokens.css：tokens.css 里改了间距的档（--ll-space-…），这里要一起改；
+   字重的四档只写在这里。字号、圆角只认变量名（--ll-text-…、--ll-radius-…），不看值 */
 
 /** 间距的档（px），负的也算 */
-export const SPACE_SCALE = [0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24];
+const SPACE_SCALE = [0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24];
 /** 字重 */
-export const WEIGHTS = [400, 500, 600, 700];
+const WEIGHTS = [400, 500, 600, 700];
 
 const SPACING_PROPS = new Set([
   'padding',
@@ -448,12 +450,11 @@ export function compareBaseline(violations: Violation[], baseline: BaselineEntry
 /** 比较的结果写成报错：一行一处，写文件、行号、属性、值、为什么不合；清单变少了的另写一行。没有问题时返回空数组 */
 export function formatComparison(c: Comparison): string[] {
   const lines: string[] = [];
-  for (const { entry, recorded, places } of c.extra) {
+  for (const { recorded, places } of c.extra) {
     const note =
       recorded === 0 ? '清单里没有' : `清单里只记了 ${recorded} 处，现在有 ${places.length} 处`;
     for (const v of places)
       lines.push(`${v.file}:${v.line}: ${v.prop}: ${v.value} — ${v.reason}（${note}）`);
-    void entry;
   }
   for (const { entry, actual } of c.fewer)
     lines.push(

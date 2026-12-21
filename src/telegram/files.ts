@@ -1,6 +1,6 @@
 // 往 Telegram 发文件（ADR-0024）：核心服务的两个发送文件的工具准备好、分好组的文件，由 bot 一组一组发出。
-// 这里是不依赖 Chat SDK 的部分：一组用哪个方法、表单里有哪些字段（multipart 上传字节，见主仓库
-// .grill/send-files/telegram-facts.md 第一节）、发送的状态、失败的分类。表单由适配器拼（adapter.ts 的 postFiles）
+// 这里是不依赖 Chat SDK 的部分：一组用哪个方法、表单里有哪些字段（multipart 上传字节，照 Bot API 的文档）、
+// 发送的状态、失败的分类。表单由适配器拼（adapter.ts 的 postFiles）
 
 /** Telegram 的发法：照片、视频、音频、动图、文件（核心服务照文件的类型和大小算好） */
 export type TelegramSendKind = 'photo' | 'video' | 'audio' | 'animation' | 'document';

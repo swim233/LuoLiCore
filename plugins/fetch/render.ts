@@ -71,9 +71,9 @@ export type Launch = {
 };
 
 /** 渲染一次最多多久（含换一种等法再试） */
-export const defaultRenderTimeoutMs = 35_000;
+const defaultRenderTimeoutMs = 35_000;
 /** 渲染出来的 HTML 最多取这么多字符，超出的截掉（页面里截） */
-export const defaultMaxHtmlChars = 5 * 1024 * 1024;
+const defaultMaxHtmlChars = 5 * 1024 * 1024;
 /**
  * 读 obscura 的输出最多读这么多字节，超出就杀掉进程、算输出不对。HTML 在页面里已经截到 5M 个字符，
  * 写成 JSON（UTF-8，转义）以后一般不超过 3 倍；留足余量，只为不让内存被吃满
@@ -426,7 +426,7 @@ export type UnavailableReason =
  * 面板上「浏览器渲染」开关下面的状态、启动时提示里的原因（.grill/obscura/final.md 的原文；slirp4netns 的两句见
  * .handoff/obscura/step-2/spec-b.md；架构那一句在 .grill/phase-9/final.md）
  */
-export const unavailableTexts: Record<UnavailableReason, string> = {
+const unavailableTexts: Record<UnavailableReason, string> = {
   'unsupported-arch': '沙箱仅支持 x86_64 和 ARM64',
   'no-obscura': '未找到 obscura',
   'no-bwrap': '未找到 bwrap',
@@ -648,7 +648,7 @@ function hostSeccomp(): Uint8Array {
 export type RenderingCheck = { renderer?: Renderer; status: string; notice?: string };
 
 /** 查本机的浏览器渲染最多多久 */
-export const renderingCheckMs = 10_000;
+const renderingCheckMs = 10_000;
 
 /**
  * 查一次本机的 obscura 和 bwrap（checkRenderer）：能用时交出渲染器，状态是版本那一行；不能用时状态是缺了什么，

@@ -26,14 +26,14 @@ export type ReadOptions = {
   /** 她填了 render: true：是 HTML 就渲染，不看本地转出的够不够长 */
   asked?: boolean;
   /** 渲染的情况，读的过程中填上，记日志用（出错时也记） */
-  trace?: RenderTrace;
+  trace: RenderTrace;
   /**
-   * 这次调用最晚到什么时候（now() 的毫秒数；工具的时间限制）。给了时，渲染和 r.jina.ai 只用剩下的时间，
+   * 这次调用最晚到什么时候（now() 的毫秒数；工具的时间限制）。渲染和 r.jina.ai 只用剩下的时间，
    * 剩下的不够时不做（见 renderIfWanted、viaJina）
    */
-  deadline?: number;
-  /** 量剩下的时间用的时钟，默认 Date.now。测试里换成假的 */
-  now?: () => number;
+  deadline: number;
+  /** 量剩下的时间用的时钟。测试里换成假的 */
+  now: () => number;
 };
 
 /** 渲染、交给 r.jina.ai 以后留给收尾（转换、拼结果）的时间 */
@@ -42,8 +42,7 @@ const reserveMs = 2_000;
 const minStepMs = 5_000;
 
 /** 这一步能用多久：剩下的时间减去 reserveMs，不超过 cap；不到 minStepMs 时是 undefined（不做这一步） */
-function stepBudget({ deadline, now = Date.now }: ReadOptions, cap: number): number | undefined {
-  if (deadline === undefined) return cap;
+function stepBudget({ deadline, now }: ReadOptions, cap: number): number | undefined {
   const left = deadline - now() - reserveMs;
   return left < minStepMs ? undefined : Math.min(cap, left);
 }
@@ -356,20 +355,20 @@ async function renderIfWanted(
   const { renderer, asked, signal, mode, trace } = options;
   if (!renderer) {
     if (!asked) return undefined;
-    if (trace) Object.assign(trace, { render: 'asked', renderFailure: 'unavailable' });
+    Object.assign(trace, { render: 'asked', renderFailure: 'unavailable' });
     return { kind: 'unavailable' };
   }
-  if (trace) trace.render = asked ? 'asked' : 'auto';
+  trace.render = asked ? 'asked' : 'auto';
   // 工具剩下的时间不够渲染一次：不渲染，算超时
   const limit = stepBudget(options, Number.POSITIVE_INFINITY);
   if (limit === undefined) {
-    if (trace) trace.renderFailure = 'timeout';
+    trace.renderFailure = 'timeout';
     return { kind: 'failed' };
   }
-  const outcome = await renderer.render(url, signal, ...(Number.isFinite(limit) ? [limit] : []));
-  if (trace) trace.renderMs = outcome.ms;
+  const outcome = await renderer.render(url, signal, limit);
+  trace.renderMs = outcome.ms;
   if (!outcome.ok) {
-    if (trace) trace.renderFailure = outcome.failure;
+    trace.renderFailure = outcome.failure;
     return { kind: 'failed' };
   }
   const pageUrl = httpUrl(outcome.page.url) ?? url;

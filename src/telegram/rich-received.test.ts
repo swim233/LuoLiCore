@@ -649,7 +649,7 @@ describe('往返', () => {
     }
   };
 
-  it('Markdown 用第 5 步转成块、收回来转成文字，再用第 5 步转一次：两次的块一样', () => {
+  it('Markdown 用 markdownBlocks 转成块、收回来转成文字，再转一次：两次的块一样', () => {
     const original = [
       '## 小结 $x$',
       '',

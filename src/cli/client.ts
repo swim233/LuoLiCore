@@ -39,10 +39,10 @@ export class TokenProblem extends Error {
 }
 
 /** 令牌被服务拒绝时的那一句 */
-export const tokenRejectedText = '令牌无效，请确认 CLI 与核心服务使用同一数据目录';
+const tokenRejectedText = '令牌无效，请确认 CLI 与核心服务使用同一数据目录';
 
 /** 读不了令牌文件时的那一句：权限不足时叫人换用户，文件不存在时写「文件不存在」，别的写系统的说明 */
-export function tokenUnreadableText(path: string, error: unknown): string {
+function tokenUnreadableText(path: string, error: unknown): string {
   const { code, errno } = error as NodeJS.ErrnoException;
   if (code === 'EACCES' || code === 'EPERM') {
     return `无法读取令牌文件 ${path}，请以运行核心服务的用户执行`;
@@ -73,7 +73,7 @@ const requestTimeoutMs = 5000;
  * 发消息后等响应头、读回复时两段数据之间，最多等这么久。服务在回复的流里每 25 秒发一次心跳
  * （排队等别人的回复时也发），超过这个时间没有任何数据，就是服务卡住或连接断了
  */
-export const readTimeoutMs = 60_000;
+const readTimeoutMs = 60_000;
 
 /**
  * 洛璃服务的客户端：只连 127.0.0.1:port，用服务的 HTTP 接口（访问控制要求非 GET 请求都是 JSON）。

@@ -10,37 +10,34 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
   createCaptioner,
-  createConversation,
   createMemoryFileStore,
   createMemoryStorage,
   openSqliteStorage,
-  type Logger,
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { startTelegram } from './app.js';
-import type { TelegramSettings } from './config.js';
-import {
-  fakeBot,
-  imageBytes,
-  plainParts,
-  startFakeTelegram,
-  tagOf,
-  type FakeTelegram,
-} from './fake-api.js';
+import { fakeBot, imageBytes, plainParts, tagOf, type FakeTelegram } from './fake-api.js';
 import { depthProbes } from './fake-rich.js';
 import type { MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
 import type { RichBlock } from './rich-received.js';
 import { RichMessageError, type InputRichBlock, type RichText } from './rich.js';
+import {
+  historyOf,
+  recordingLogger,
+  replying,
+  startTestTelegram,
+  testTelegramSettings,
+  testToken,
+  waitUntil,
+  type LogEntry,
+} from './test-kit.js';
 import type { TelegramTimeouts } from './transport.js';
-import { fixedSettings } from '../core/test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
-const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 const otherGroup: TelegramChat = { id: -1002, type: 'supergroup', title: '别的群' };
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice', last_name: 'Liddell' };
@@ -53,35 +50,6 @@ const privateWith = (user: TelegramUser): TelegramChat => ({
   last_name: user.last_name,
 });
 
-/** 依次回复这些文字；Error 表示请求失败；带 gate 的等它放行才输出 */
-function replying(
-  ...turns: Array<string | Error | { text: string; gate: Promise<void> }>
-): MockLanguageModelV4 {
-  let call = 0;
-  return new MockLanguageModelV4({
-    doStream: async () => {
-      const turn = turns[call++] ?? '（没有更多脚本）';
-      if (turn instanceof Error) throw turn;
-      const { text, gate } = typeof turn === 'string' ? { text: turn, gate: undefined } : turn;
-      await gate;
-      const parts: StreamPart[] = [
-        { type: 'text-start', id: 't' },
-        { type: 'text-delta', id: 't', delta: text },
-        { type: 'text-end', id: 't' },
-        {
-          type: 'finish',
-          finishReason: { unified: 'stop', raw: undefined },
-          usage: {
-            inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-            outputTokens: { total: 1, text: 1, reasoning: undefined },
-          },
-        },
-      ];
-      return { stream: simulateReadableStream({ chunks: parts }) };
-    },
-  });
-}
-
 function unauthorized(): APICallError {
   return new APICallError({
     message: 'Unauthorized',
@@ -90,19 +58,6 @@ function unauthorized(): APICallError {
     statusCode: 401,
     isRetryable: false,
   });
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
 }
 
 const running: Array<() => Promise<void>> = [];
@@ -141,9 +96,6 @@ async function start(
     captions?: MockLanguageModelV4;
   } = {},
 ) {
-  const api = await startFakeTelegram();
-  running.push(() => api.close());
-  backlog?.(api);
   const { logger, entries } = recordingLogger();
   const fileStore = createMemoryFileStore();
   const captioner =
@@ -157,49 +109,32 @@ async function start(
     });
   if (captioner) running.push(() => captioner.close());
   // 运行中能改的设置：测试改 settings 的字段就是「改设置」，改完调 changed() 当作设置改了的通知
-  const settings: TelegramSettings = {
+  const settings = testTelegramSettings({
     chats: new Set([String(group.id)]),
     users: new Set([String(alice.id)]),
-    wakeWords: ['nori'],
-    errorText: '（出了点问题）',
-    staleMs: 60 * 60_000,
     rich,
     usage,
     waitMs: wait.idleMs,
     maxWaitMs: wait.maxMs,
-  };
+  });
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((listener) => listener());
-  const app = await startTelegram({
-    config: {
-      token,
-      apiUrl: api.url,
-      settings: () => settings,
-      watch: (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    },
-    // 洛璃服务里由会话管理提供；这里直接建
-    open: async (conversationId, { checkIdleOnCreate }) =>
-      createConversation({
-        settings: fixedSettings({ model, maxRetries: 0 }),
-        prompts: testPrompts('你是测试助手'),
-        store: await storage.openConversation(conversationId),
-        fileStore,
-        logger,
-        conversationId,
-        checkIdleOnCreate,
-        ...(captioner ? { captions: captioner } : {}),
-      }),
-    storage,
+  const { api, app, close } = await startTestTelegram(model, {
+    settings,
     logger,
-    pollTimeoutSeconds: 1,
+    storage,
+    fileStore,
+    ...(captioner ? { captions: captioner } : {}),
+    backlog,
+    watch: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     state,
     now: () => clock.ms,
     ...(timeouts ? { timeouts } : {}),
   });
-  running.push(() => app.stop());
+  running.push(close);
   return { api, app, storage, entries, settings, changed };
 }
 
@@ -215,14 +150,6 @@ async function postRich(
     return 'ok';
   } catch (error) {
     return error instanceof RichMessageError ? `${error.kind}: ${error.message}` : String(error);
-  }
-}
-
-async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
 
@@ -279,16 +206,6 @@ async function filesOf(storage: Storage, chatId: number) {
   );
 }
 
-async function historyOf(storage: Storage, chatId: number) {
-  const info = await storage.findConversation('telegram', String(chatId));
-  if (!info) return [];
-  const store = await storage.openConversation(info.id);
-  return (await store.list()).map((message) => ({
-    role: message.role,
-    text: message.parts.map((part) => (part.type === 'text' ? part.text : '')).join(''),
-  }));
-}
-
 describe('Telegram 前端（本地假 Bot API）', () => {
   it('群里含唤醒词：记录并回复，发富文本消息（按 Markdown 排好的块，后面是分隔线和下标的尾部）、引用触发消息，期间发「正在输入」；历史里是原文', async () => {
     const reply = '你好呀\n**加粗** <b>HTML 当字</b>';
@@ -302,7 +219,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(sends(api)).toEqual([
       {
         method: 'sendRichMessage',
-        token,
+        token: testToken,
         body: {
           chat_id: String(group.id),
           rich_message: withFooter(text),
@@ -378,7 +295,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       expect(sends(api).filter((call) => call.method === 'sendMessage')).toEqual([
         {
           method: 'sendMessage',
-          token,
+          token: testToken,
           body: {
             chat_id: String(group.id),
             message_thread_id: 77,
@@ -512,34 +429,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(api.delivered.map((message) => message.replyTo)).toEqual([id, undefined]);
   });
 
-  it('离线积压：2 小时前的触发只记录，不回复也不发「正在输入」，记 telegram.stale；30 分钟前的照常回复', async () => {
-    const { api, app, storage, entries } = await start(replying('回复较新的那条'));
-    const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
-
-    const [old, recent] = api.push(
-      { chat: group, from: alice, text: 'nori 两小时前问的', date: minutesAgo(120) },
-      { chat: group, from: bob, text: 'nori 半小时前问的', date: minutesAgo(30) },
-    );
-    await delivered(api);
-    await app.bot.idle();
-
-    expect(api.delivered.map((message) => message.replyTo)).toEqual([recent]);
-    expect(api.calls.filter((call) => call.method === 'sendChatAction')).toHaveLength(1);
-    expect(entries.filter((e) => e.msg === 'telegram.stale').map((e) => e.fields)).toEqual([
-      {
-        conversationId: expect.any(String),
-        chatId: String(group.id),
-        messageId: String(old),
-        ageMinutes: 120,
-      },
-    ]);
-    expect((await historyOf(storage, group.id)).map((m) => m.text)).toEqual([
-      'nori 两小时前问的',
-      'nori 半小时前问的',
-      '回复较新的那条',
-    ]);
-  });
-
   it('回复 bot 的消息触发回复', async () => {
     const { api, app } = await start(replying('第一句', '第二句'));
     api.push({ chat: group, from: alice, text: 'nori 早' });
@@ -575,34 +464,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     ]);
     expect(api.calls.filter((call) => call.method.startsWith('send'))).toEqual([]);
     expect(await storage.listConversations('telegram')).toEqual([]);
-  });
-
-  it('回复中再被触发：当前回复发出后立即再回一次，引用期间最后一条触发，请求里有期间所有消息', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const model = replying({ text: '慢慢说', gate }, '再说');
-    const { api, app, storage, entries } = await start(model);
-
-    const [first] = api.push({ chat: group, from: alice, text: 'nori 讲个故事' });
-    await waitUntil(() => model.doStreamCalls.length === 1);
-    api.push({ chat: group, from: bob, text: 'nori 我也要听' });
-    await waitUntil(async () => (await historyOf(storage, group.id)).length === 2);
-    api.push({ chat: group, from: bob, text: '期间的闲聊' });
-    const [last] = api.push({ chat: group, from: alice, text: 'nori 讲长一点' });
-    await waitUntil(async () => (await historyOf(storage, group.id)).length === 4);
-    release();
-    await delivered(api, 2);
-    await app.bot.idle();
-
-    expect(api.delivered).toMatchObject([
-      { text: '慢慢说', replyTo: first },
-      { text: '再说', replyTo: last },
-    ]);
-    for (const text of ['nori 我也要听', '期间的闲聊', 'nori 讲长一点', '慢慢说']) {
-      expect(promptText(model, 1)).toContain(text);
-    }
-    // 没有去调用核心的 reply 两次（那会抛「上一个回复还没结束」）
-    expect(entries.filter((e) => e.level !== 'info').map((e) => e.msg)).toEqual([]);
   });
 
   it('模型调用失败：引用触发消息发固定提示，是普通消息（富文本开着也一样）；不写入助手消息', async () => {
@@ -926,7 +787,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(sends(api)).toEqual([
       {
         method: 'sendRichMessage',
-        token,
+        token: testToken,
         body: {
           chat_id: String(group.id),
           rich_message: { blocks },
@@ -1208,7 +1069,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(await post([{ type: 'table', cells: [[{ text: 'x' }]] }])).toMatch(/^rejected: /);
   });
 
-  it('富文本、尾部都关着：只有 sendMessage，请求和以前一样（没有 entities）', async () => {
+  it('富文本、尾部都关着：只有 sendMessage，请求里没有 entities', async () => {
     const { api, app } = await start(replying('你好呀'), { rich: false, usage: false });
 
     const [id] = api.push({ chat: group, from: alice, text: 'nori 在吗' });
@@ -1219,7 +1080,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(sends(api)).toEqual([
       {
         method: 'sendMessage',
-        token,
+        token: testToken,
         body: {
           chat_id: String(group.id),
           text: '你好呀',
@@ -1269,7 +1130,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(sends(api)).toEqual([
       {
         method: 'sendMessage',
-        token,
+        token: testToken,
         body: {
           chat_id: String(group.id),
           text: `${reply}\n\n${line}`,
@@ -1438,7 +1299,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
         ],
       },
     });
-    expect(JSON.stringify(entries)).not.toContain(token);
+    expect(JSON.stringify(entries)).not.toContain(testToken);
     expect(api.delivered).toEqual([]);
 
     api.push({ chat: group, from: alice, text: 'nori 二' });
@@ -1476,55 +1337,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       type: 'NetworkError',
       cause: [{ type: 'HeadersTimeoutError', code: 'UND_ERR_HEADERS_TIMEOUT' }],
     });
-  });
-
-  it('连发三条、第二条带 nori：等待合并，只回复一次，引用第二条，请求里有第三条', async () => {
-    const model = replying('一起回答', '不该出现');
-    const { api, app, storage } = await start(model, { wait: { idleMs: 400, maxMs: 3000 } });
-
-    api.push({ chat: group, from: alice, text: '我先说一句' });
-    await waitUntil(async () => (await historyOf(storage, group.id)).length === 1);
-    const [second] = api.push({ chat: group, from: bob, text: 'nori 你怎么看' });
-    await waitUntil(async () => (await historyOf(storage, group.id)).length === 2);
-    api.push({ chat: group, from: alice, text: '我也想知道' });
-    await delivered(api);
-    await app.bot.idle();
-    await sleep(100);
-
-    expect(api.delivered.map((message) => message.replyTo)).toEqual([second]);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(promptText(model, 0)).toContain('我也想知道');
-    // 等待期间就在发「正在输入」
-    const firstSend = sends(api)[0];
-    expect(firstSend).toBeDefined();
-    expect(api.calls.findIndex((call) => call.method === 'sendChatAction')).toBeLessThan(
-      api.calls.indexOf(firstSend!),
-    );
-  });
-
-  it('等待合并照配置里的时长：触发后 waitMs 内没有新消息才开始；一直有新消息时最多等 maxWaitMs', async () => {
-    const quiet = replying('好');
-    const first = await start(quiet, { wait: { idleMs: 400, maxMs: 3000 } });
-    const pushedAt = performance.now();
-    first.api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await waitUntil(() => quiet.doStreamCalls.length === 1);
-    expect(performance.now() - pushedAt).toBeGreaterThanOrEqual(400);
-
-    // 每 100 毫秒来一条：等待合并一直续上，到了最长等待就开始，不等这些消息停下
-    const busy = replying('好');
-    const second = await start(busy, { wait: { idleMs: 300, maxMs: 700 } });
-    const startedAt = performance.now();
-    second.api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    let calledAt: number | undefined;
-    for (let i = 0; i < 20; i++) {
-      await sleep(100);
-      if (calledAt === undefined && busy.doStreamCalls.length > 0) calledAt = performance.now();
-      second.api.push({ chat: group, from: bob, text: `第 ${i} 条` });
-    }
-    await waitUntil(() => busy.doStreamCalls.length > 0);
-    calledAt ??= performance.now();
-    expect(calledAt - startedAt).toBeGreaterThanOrEqual(700);
-    expect(calledAt - startedAt).toBeLessThan(1800);
   });
 
   it('照片与静态贴纸下载后以图片交给模型；语音、动画贴纸、PDF 记成占位', async () => {
@@ -1836,25 +1648,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(entries.map((e) => e.msg)).toContain('telegram.edit_missing');
   }, 10_000);
 
-  it('编辑：改历史里的正文，不触发；下一次请求里是新正文', async () => {
-    const model = replying('他改口了', '不该出现');
-    const { api, app, storage, entries } = await start(model);
-
-    const [id] = api.push({ chat: group, from: alice, text: '原来的说法' });
-    await waitUntil(async () => (await historyOf(storage, group.id)).length === 1);
-    api.pushEdit({ message_id: id!, chat: group, from: alice, text: 'nori 改过的说法' });
-    await waitUntil(() => entries.some((e) => e.msg === 'telegram.edited'));
-    await sleep(100);
-    expect(sends(api)).toEqual([]);
-
-    api.push({ chat: group, from: bob, text: 'nori 她说了什么' });
-    await delivered(api);
-    await app.bot.idle();
-
-    expect(promptText(model, 0)).toContain('改过的说法');
-    expect(promptText(model, 0)).not.toContain('原来的说法');
-  });
-
   it('文件头是 PNG、后面是乱码的图片被模型拒收：换成「[图片无法读取]」重试，正常回复；下一次请求里那里是占位', async () => {
     let reply = 0;
     const model = new MockLanguageModelV4({
@@ -1952,7 +1745,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       },
     ]);
     const logged = JSON.stringify(entries);
-    expect(logged).not.toContain(token);
+    expect(logged).not.toContain(testToken);
     expect(logged).not.toContain('/file/');
   });
 
@@ -2289,7 +2082,7 @@ describe('指令（经过真的适配器）', () => {
     await sleep(50);
 
     expect(api.calls.filter((call) => call.method === 'setMyCommands')).toEqual([
-      { method: 'setMyCommands', token, body: { commands: menu } },
+      { method: 'setMyCommands', token: testToken, body: { commands: menu } },
     ]);
     expect(entries.filter((e) => e.msg === 'telegram.commands_registered')).toEqual([
       { level: 'info', msg: 'telegram.commands_registered', fields: { commands: 3 } },
@@ -2324,7 +2117,7 @@ describe('指令（经过真的适配器）', () => {
     expect(failed).toEqual([
       { level: 'warn', msg: 'telegram.commands_failed', fields: { error: expect.any(String) } },
     ]);
-    expect(JSON.stringify(entries)).not.toContain(token);
+    expect(JSON.stringify(entries)).not.toContain(testToken);
     expect(entries.map((e) => e.msg)).not.toContain('telegram.commands_registered');
 
     // 照常收消息、回复

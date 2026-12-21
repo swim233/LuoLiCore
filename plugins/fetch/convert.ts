@@ -292,7 +292,10 @@ const minContentChars = 200;
 // 只在正文不长时看上面的提示：长文章里提到「开启 JavaScript」多半是正文的一部分
 const maxNoticeChars = 1000;
 
-/** 本地转换的结果是否太差，要交给 r.jina.ai：太短，或者像「请开启 JavaScript」的提示页 */
+/**
+ * 转出来的结果是否太差（直接读取的太差时先渲染，渲染出来的也太差时交给 r.jina.ai，见 read.ts）：太短，或者像
+ * 「请开启 JavaScript」的提示页
+ */
 export function isPoorConversion(markdown: string): boolean {
   const text = markdown.replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim();
   if (text.length < minContentChars) return true;

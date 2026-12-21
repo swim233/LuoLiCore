@@ -1,5 +1,5 @@
 import { gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createRequester, defaultUserAgents, TextAndImages, ToolError } from '@luoli/plugin-api';
 import { createFetchTool } from './index.js';
 import type { SiteHandler } from './sites.js';
@@ -10,7 +10,6 @@ import {
   onClose,
   onlyLoopback,
   parseOutput as parse,
-  recorder,
   router,
   serve,
   settingOptions,
@@ -19,7 +18,7 @@ import {
   trialPlugin,
   type Handler,
   type Log,
-} from './test-server.js';
+} from './test-kit.js';
 
 afterEach(closeAll);
 
@@ -120,7 +119,10 @@ async function installed() {
   return { fetchPlugin: trial.plugin()!, trial };
 }
 
-const fetchTool = createFetchTool();
+// 只看工具的定义（名字、时限、说明、参数），不执行：请求器用不上
+const unusedRequester = createRequester();
+afterAll(() => unusedRequester.close());
+const fetchTool = createFetchTool({ requester: unusedRequester });
 
 describe('工具定义', () => {
   // 装配通过：见 src/server/plugins.test.ts（插件的测试不引 src/ 下别的东西）
@@ -134,7 +136,7 @@ describe('工具定义', () => {
     expect(trial.reported).toEqual(['抓取网页的浏览器渲染不可用：未找到 obscura']);
     expect(fetchTool.name).toBe('fetch');
     expect(fetchTool.env).toEqual([]);
-    // 直接请求、浏览器渲染（最多 25 秒）、r.jina.ai（最多 20 秒）一路走下来（ADR-0025）
+    // 直接请求、浏览器渲染（最多 35 秒）、r.jina.ai（最多 20 秒）一路走下来（ADR-0025）
     expect(fetchTool.timeoutMs).toBe(60_000);
     expect(fetchTool.history).toBeUndefined();
   });
@@ -226,20 +228,8 @@ describe('网址', () => {
     const web = await serve(html(articleHtml()));
     const requester = createRequester();
     onClose(() => requester.close());
-    const tool = createFetchTool({ requester });
-    const error = await toolError(
-      Promise.resolve(
-        tool.execute(tool.input.parse({ url: `${web.origin}/` }), {
-          conversation: {},
-          replyId: 'r1',
-          triggers: [],
-          abortSignal: new AbortController().signal,
-          logger: recorder([]),
-          env: {},
-        }),
-      ),
-    );
-    expect(error).toBe('无法访问内网地址');
+    const call = caller(createFetchTool({ requester }), []);
+    expect(await toolError(call({ url: `${web.origin}/` }))).toBe('无法访问内网地址');
     expect(web.sockets).toHaveLength(0);
   });
 });

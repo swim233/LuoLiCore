@@ -62,7 +62,7 @@ import {
  *   throwTelegramApiError，在它抛出的错误上记下（errorCodes）。发送的状态（chatAction）经 telegramFetch 调
  *   sendChatAction（startTyping 只发 typing）。依赖 4.43.0 的 appendChatTargetToFormData、throwTelegramApiError、
  *   isAbortError，升级前要核对。
- * - 到 Telegram 的请求（ADR-0024 第 9 步的修补）：整份接管 telegramFetch，不再用基类那一份（它用全局的 fetch，
+ * - 到 Telegram 的请求（ADR-0024）：整份接管 telegramFetch，不再用基类那一份（它用全局的 fetch，
  *   Node 和 api.telegram.org 协商成 HTTP/2，全部请求挤在一条连接上，连接坏了要等 300 秒）。请求经 transport.ts
  *   的连接池（只用 HTTP/1.1，按种类给时限，上传看进展）。照基类的样子收尾：网址是 apiBaseUrl 加 bot、token
  *   （staticBotToken，没有时 resolveBotToken）和方法名，POST 一份 JSON（FormData 编成 multipart）；被中止
@@ -511,7 +511,7 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
    * 处理完时从账里去掉（相册的各条都处理完才算）。基类派发的 handler 里记录消息、判断触发。
    * 前面有轮询攒着的更新时，交还给轮询的是空的，处理在后台进行（见文件开头：轮询等着它、它等着相册、
    * 相册等着轮询，会互相等死），出错只记日志（轮询不会再重试它）；否则交还给轮询的就是整个处理，
-   * 和以前一样（出错时轮询照它的规矩重试）
+   * 出错时轮询照它的规矩重试
    */
   private processInOrder(
     update: TelegramUpdate,

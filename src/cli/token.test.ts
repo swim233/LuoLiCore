@@ -9,19 +9,21 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { newToken, writeCliToken } from '../server/auth/cli-token.js';
 import { testPort, testService } from '../server/test-kit.js';
-import { createClient, ServiceUnreachable, TokenProblem, type Fetch } from './client.js';
-import * as notice from './notice.js';
+import { createClient, ServiceUnreachable, TokenProblem } from './client.js';
 import { createChatSession } from './session.js';
+import { captureOutput, serviceFetch } from './test-kit.js';
 
 // CLI 的令牌（ADR-0034）：核心服务每次启动写一个新的令牌文件，CLI 每次连接时读，带 Authorization: Bearer
+
+/** stdout 与 stderr 按写入先后合成一份，stderr 的加 [err] 前缀 */
+const output = captureOutput();
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  vi.restoreAllMocks();
 });
 
 function tempDir(): string {
@@ -30,15 +32,10 @@ function tempDir(): string {
   return dir;
 }
 
-/** 一个服务（不带测试的凭证）和连它的 fetch；down 为真时像服务没在运行 */
+/** 一个服务和连它的 fetch（不带测试的凭证，见 serviceFetch） */
 async function setup() {
   const service = await testService();
-  const net = { down: false };
-  const fetch: Fetch = async (url, init = {}) => {
-    if (net.down) throw new TypeError('fetch failed');
-    return service.bare(new URL(url).pathname, init);
-  };
-  return { service, net, fetch };
+  return { service, ...serviceFetch(service) };
 }
 
 describe('核心服务写的令牌文件', () => {
@@ -137,8 +134,6 @@ describe('CLI 带令牌连接', () => {
 
   it('对话中途令牌不对：打那一句，当作连不上（管道输入时不再处理后面的行）', async () => {
     const { fetch } = await setup();
-    const lines: string[] = [];
-    vi.spyOn(notice, 'errorLine').mockImplementation((text) => void lines.push(text));
     const client = createClient({
       port: testPort,
       fetch,
@@ -149,9 +144,9 @@ describe('CLI 带令牌连接', () => {
 
     expect(await session.say('你好')).toBe('unreachable');
     expect(await session.pluginCommand('ping', '', '/ping')).toBe('unreachable');
-    expect(lines).toEqual([
-      '令牌无效，请确认 CLI 与核心服务使用同一数据目录',
-      '令牌无效，请确认 CLI 与核心服务使用同一数据目录',
+    expect(output).toEqual([
+      '[err]令牌无效，请确认 CLI 与核心服务使用同一数据目录\n',
+      '[err]令牌无效，请确认 CLI 与核心服务使用同一数据目录\n',
     ]);
   });
 });

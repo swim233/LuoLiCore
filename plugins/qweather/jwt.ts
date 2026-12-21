@@ -6,11 +6,11 @@ import { ServiceConfigError, type ServiceEnv } from '@luoli/plugin-api';
 // （官方文档说 typ、aud、nbf 最好不带）。两段各做 Base64URL，用点连起来签名，签名也做 Base64URL
 
 /** 签出的 token 管多久（秒） */
-export const tokenSeconds = 900;
+const tokenSeconds = 900;
 /** iat 往前拨多少秒，免得两边的时钟差一点就被拒 */
-export const backdateSeconds = 30;
+const backdateSeconds = 30;
 /** 剩不到这么多秒就重新签 */
-export const renewSeconds = 60;
+const renewSeconds = 60;
 
 /**
  * 装配时调用一次：解析私钥（QWEATHER_PRIVATE_KEY 的内容，PEM；由文件给出时是文件的内容）。不是 PEM 格式的

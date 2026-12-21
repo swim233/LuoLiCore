@@ -20,13 +20,13 @@ import {
 import { testPrompts } from '../core/test-prompts.js';
 import { createArrivals, type Arrivals, type InFlight } from './arrivals.js';
 import { createTelegramBot, type ChatTarget, type RoundNotice } from './bot.js';
-import type { TelegramSettings } from './config.js';
 import { imageBytes, plainParts, richParts } from './fake-api.js';
 import type { MessageEntity } from './footer.js';
 import type { TelegramRaw } from './message.js';
 import type { ReceivedRichText, RichBlock } from './rich-received.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
 import { telegramMessageLimit } from './split.js';
+import { testTelegramSettings } from './test-kit.js';
 import { fixedSettings } from '../core/test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
@@ -182,17 +182,15 @@ function setup({
   /** 给了时，会话的 compact()、clear()、contextUsage() 换成它们（核心给出的结果由测试摆好） */
   commands?: Partial<Pick<Conversation, 'compact' | 'clear' | 'contextUsage'>>;
 }) {
-  const settings: TelegramSettings = {
+  const settings = testTelegramSettings({
     chats: new Set(chats.map((chat) => String(chat.id))),
     users: new Set(users),
-    wakeWords: ['nori'],
     errorText,
-    staleMs: 60 * 60_000,
     rich,
     usage,
     waitMs: wait.idleMs,
     maxWaitMs: wait.maxMs,
-  };
+  });
   const sent: Sent[] = [];
   // 两种发送各被调了几次（含失败的）
   const calls = { rich: 0, plain: 0 };
@@ -245,6 +243,11 @@ function setup({
         await onSendRich?.(call);
         sent.push({ kind: 'rich', target, ...richParts(message), replyTo, message });
       },
+      // 发文件、发送的状态、插件的编辑和删除经假的 Bot API 测（send-files.test.ts、app.test.ts），这里用不到
+      sendFiles: async () => {},
+      chatAction: async () => {},
+      editText: async () => {},
+      remove: async () => {},
     },
     download: async (fileId) => {
       if (failingDownloads.includes(fileId)) throw new Error('下载失败');
@@ -333,7 +336,8 @@ describe('Telegram 前端的会话逻辑', () => {
     const { bot, sent, typing, storage, entries } = setup({ model: replying('好') });
     const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
 
-    await bot.handle(message({ text: 'nori 61 分钟前', date: minutesAgo(61) }));
+    const old = message({ text: 'nori 61 分钟前', date: minutesAgo(61) });
+    await bot.handle(old);
     await bot.idle();
     expect(sent).toEqual([]);
     expect(typing).toEqual([]);
@@ -341,7 +345,12 @@ describe('Telegram 前端的会话逻辑', () => {
       {
         level: 'info',
         msg: 'telegram.stale',
-        fields: expect.objectContaining({ chatId: String(group.id), ageMinutes: 61 }),
+        fields: {
+          conversationId: expect.any(String),
+          chatId: String(group.id),
+          messageId: String(old.message_id),
+          ageMinutes: 61,
+        },
       },
     ]);
 
@@ -359,21 +368,6 @@ describe('Telegram 前端的会话逻辑', () => {
     await bot.idle();
 
     expect(sent).toEqual([]);
-  });
-
-  it('富文本关着：长回复满 4096 拆成几条，第一条引用触发消息，后面的接着发', async () => {
-    const long = `${'a'.repeat(telegramMessageLimit)}${'b'.repeat(10)}`;
-    const { bot, sent } = setup({ model: replying(long), rich: false });
-
-    const trigger = message({ text: 'nori 讲长一点' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(sent.map(({ text, replyTo }) => ({ length: text.length, replyTo }))).toEqual([
-      { length: telegramMessageLimit, replyTo: trigger.message_id },
-      { length: 10, replyTo: undefined },
-    ]);
-    expect(sent.map((s) => s.text).join('')).toBe(long);
   });
 
   it('生成期间定期重发「正在输入」，发出回复后停止；论坛话题里发到触发消息所在的话题', async () => {
@@ -660,7 +654,7 @@ describe('等待合并与合并回复', () => {
 
   it('回复中再被触发：这次发出后立即再回一次，引用期间最后一条触发，请求里有期间所有消息', async () => {
     const { model, release, calledAt } = gated('第一次', '第二次', '不该出现');
-    const { bot, sent, typing } = setup({
+    const { bot, sent, typing, entries } = setup({
       model,
       wait: { idleMs: 300, maxMs: 300 },
       typingIntervalMs: 20,
@@ -685,6 +679,8 @@ describe('等待合并与合并回复', () => {
     for (const text of ['nori 我也要听', '期间的闲聊', 'nori 讲长一点', '第一次']) {
       expect(promptText(model, 1)).toContain(text);
     }
+    // 没有去调用核心的 reply 两次（那会抛「上一个回复还没结束」）
+    expect(entries.filter((e) => e.level !== 'info').map((e) => e.msg)).toEqual([]);
     // 第二次不再等待（等待时长是 300 毫秒）
     expect(calledAt[1]! - calledAt[0]!).toBeLessThan(250);
     // 两次之间「正在输入」没有断：一轮结束后才停
@@ -1020,7 +1016,7 @@ describe('等在路上的消息（ADR-0020）', () => {
     expect(typing.length).toBe(after);
   });
 
-  it('没有消息在路上：和以前一样，等待合并到时间就开始，不记 telegram.round_held', async () => {
+  it('没有消息在路上：等待合并到时间就开始，不记 telegram.round_held', async () => {
     const arrivals = createArrivals();
     const { model, calledAt } = timed('好');
     const { bot, entries } = setup({
@@ -1639,17 +1635,6 @@ describe('分条发送（装了工具时）', () => {
     ]);
   });
 
-  it('第 2 步请求失败：同样先有第 1 步的文字，再有失败提示', async () => {
-    const { bot, sent } = setupWithTool(
-      steps(callsTool('我查一下'), serverError(), serverError(), serverError()),
-    );
-
-    await bot.handle(message({ text: 'nori 查一下' }));
-    await bot.idle();
-
-    expect(sent.map((s) => s.text)).toEqual(['我查一下', '（出错了）']);
-  });
-
   it('第 2 步流中途重试：第 1 步的文字只发一次，第 2 步只发重新生成后的文字', async () => {
     const { bot, sent } = setupWithTool(
       steps(callsTool('我查一下'), failsAfter('结果'), answer('结果是 4')),
@@ -1810,22 +1795,6 @@ describe('分条发送（装了工具时）', () => {
       ]);
     },
   );
-
-  it('富文本关着：长文字满 4096 拆成两段，尾部在第二段，第一段没有', async () => {
-    const { bot, sent } = setupWithTool(
-      steps(answer(`${'a'.repeat(telegramMessageLimit)}尾巴`)),
-      undefined,
-      { rich: false },
-    );
-
-    await bot.handle(message({ text: 'nori 讲长一点' }));
-    await bot.idle();
-
-    expect(sent.map(({ text, footer }) => ({ length: text.length, footer }))).toEqual([
-      { length: telegramMessageLimit, footer: undefined },
-      { length: 2, footer: '输入 1 · 输出 1 · 0.0s' },
-    ]);
-  });
 
   it('执行过工具、最后一步没有文字：不发失败提示，之前发出的保留；没有尾部，也不为它另发一条', async () => {
     const { bot, sent } = setupWithTool(steps(callsTool('我查一下'), answer('')));
@@ -2844,7 +2813,7 @@ describe('指令（/compact、/clear）', () => {
       ]);
     });
 
-    it('用量尾部关着：和以前一样的两句普通消息，不带格式；尾部的开关在发的时候现取', async () => {
+    it('用量尾部关着：两句固定的普通消息，不带格式；尾部的开关在发的时候现取', async () => {
       const clock = { ms: 0 };
       const { bot, sent, settings } = setup({
         model: replying('不该出现'),
@@ -3565,43 +3534,6 @@ describe('富文本消息与改发普通消息', () => {
     expect(logged).not.toContain('第一次');
   });
 
-  it('服务端不认识这个接口：这一段改发普通消息，之后的段和之后的回复不再试富文本；telegram.rich_unavailable 只记一次', async () => {
-    const { bot, sent, calls, entries } = setup({
-      model: replying(long, '第二次'),
-      onSendRich: () => {
-        throw unsupported();
-      },
-    });
-
-    const first = message({ text: 'nori 一' });
-    await bot.handle(first);
-    await bot.idle();
-    const second = message({ text: 'nori 二' });
-    await bot.handle(second);
-    await bot.idle();
-
-    expect(shown(sent)).toEqual([
-      { kind: 'plain', text: head, replyTo: first.message_id },
-      { kind: 'plain', text: '尾巴', replyTo: undefined },
-      { kind: 'plain', text: '第二次', replyTo: second.message_id },
-    ]);
-    expect(calls.rich).toBe(1);
-    expect(logsOf(entries, 'telegram.rich_unavailable')).toEqual([
-      {
-        level: 'warn',
-        msg: 'telegram.rich_unavailable',
-        fields: {
-          conversationId: expect.any(String),
-          error: {
-            type: 'ResourceNotFoundError',
-            message: 'sendRichMessage not found in telegram',
-          },
-        },
-      },
-    ]);
-    expect(logsOf(entries, 'telegram.rich_fallback')).toEqual([]);
-  });
-
   it('两个群同时碰上服务端不认识这个接口：都改发普通消息，telegram.rich_unavailable 只记一次', async () => {
     const otherGroup: TelegramChat = { id: -1002, type: 'supergroup', title: '另一个群' };
     // 两个群的富文本请求都发出去以后才一起失败
@@ -3693,7 +3625,7 @@ describe('富文本消息与改发普通消息', () => {
     ]);
   });
 
-  it('富文本关着（尾部也关着）：一次也不调富文本的操作，发出去的和以前一样', async () => {
+  it('富文本关着（尾部也关着）：一次也不调富文本的操作，长回复满 4096 拆成几条普通消息', async () => {
     const { bot, sent, calls } = setup({ model: replying(long), rich: false, usage: false });
 
     const trigger = message({ text: 'nori 讲长一点' });
@@ -3705,24 +3637,6 @@ describe('富文本消息与改发普通消息', () => {
       { kind: 'plain', text: '尾巴', replyTo: undefined },
     ]);
     expect(sent.map((s) => s.entities)).toEqual([undefined, undefined]);
-    expect(calls.rich).toBe(0);
-  });
-
-  it('回复出错时的固定提示发普通消息，不走富文本', async () => {
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        throw new Error('模型挂了');
-      },
-    });
-    const { bot, sent, calls } = setup({ model });
-
-    const trigger = message({ text: 'nori 在吗' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(shown(sent)).toEqual([
-      { kind: 'plain', text: '（出错了）', replyTo: trigger.message_id },
-    ]);
     expect(calls.rich).toBe(0);
   });
 });
@@ -3994,7 +3908,7 @@ describe('回复的尾部', () => {
         expect(sent[0]?.message?.blocks).toHaveLength(footer ? 3 : 1);
         expect(calls.plain).toBe(0);
       } else {
-        // 没有尾部的普通消息和以前一样：不带格式标记
+        // 没有尾部的普通消息不带格式标记
         expect(sent[0]?.entities).toEqual(
           footer ? [{ type: 'italic', offset: 4, length: smallFooter.length }] : undefined,
         );
@@ -4319,10 +4233,10 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     ]);
   });
 
-  it('服务端不认识这个接口：这一条和剩下的都发原文的普通消息，之后的回复不再试富文本', async () => {
+  it('服务端不认识这个接口：这一条和剩下的都发原文的普通消息，之后的回复不再试富文本；telegram.rich_unavailable 只记一次', async () => {
     // 两条：第一条是「第一段」和乙，第二条是丙
     const text = `第一段 **粗**\n\n${longParas('乙', '丙')}`;
-    const { bot, sent, calls } = setup({
+    const { bot, sent, calls, entries } = setup({
       model: replying(text, '第二次 **粗**'),
       onSendRich: () => {
         throw unsupported();
@@ -4355,6 +4269,20 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     expect(reply2).toEqual([
       expect.objectContaining({ text: '第二次 **粗**', replyTo: second.message_id, footer }),
     ]);
+    expect(entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toEqual([
+      {
+        level: 'warn',
+        msg: 'telegram.rich_unavailable',
+        fields: {
+          conversationId: expect.any(String),
+          error: {
+            type: 'ResourceNotFoundError',
+            message: 'sendRichMessage not found in telegram',
+          },
+        },
+      },
+    ]);
+    expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toEqual([]);
   });
 
   it('单独一个块超限、改发原文，而且它是最后一条：斜体的尾部在它的最后一段', async () => {
@@ -4377,7 +4305,7 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     expect(rest.map((s) => s.footer)).toEqual([...Array(rest.length - 1).fill(undefined), footer]);
   });
 
-  it('富文本关着：和以前一样，原样文字满 4096 拆，Markdown 的符号不解析', async () => {
+  it('富文本关着：原样文字满 4096 拆，Markdown 的符号不解析', async () => {
     const text = `${'a'.repeat(3000)}\n# 标题\n**粗** $x$\n${'b'.repeat(3000)}`;
     const { bot, sent, calls } = setup({ model: replying(text), rich: false });
 
@@ -4394,6 +4322,7 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
       },
       { kind: 'plain', text: 'b'.repeat(3000), replyTo: undefined },
     ]);
+    expect(sent[0]?.footer).toBeUndefined();
     expect(sent[1]?.footer).toBe(footer);
   });
 
@@ -4408,7 +4337,7 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     expect(sent.map(({ kind, text }) => ({ kind, text }))).toEqual([{ kind: 'plain', text }]);
   });
 
-  it('回复出错时的固定提示是普通消息，里面的符号不解析', async () => {
+  it('回复出错时的固定提示是普通消息，引用触发消息，里面的符号不解析', async () => {
     const model = new MockLanguageModelV4({
       doStream: async () => {
         throw new Error('模型挂了');
@@ -4416,12 +4345,20 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     });
     const { bot, sent, calls } = setup({ model, errorText: '**出错了** `稍后` $x$' });
 
-    await bot.handle(message({ text: 'nori 在吗' }));
+    const trigger = message({ text: 'nori 在吗' });
+    await bot.handle(trigger);
     await bot.idle();
 
     expect(calls.rich).toBe(0);
-    expect(sent.map(({ kind, text, entities }) => ({ kind, text, entities }))).toEqual([
-      { kind: 'plain', text: '**出错了** `稍后` $x$', entities: undefined },
+    expect(
+      sent.map(({ kind, text, entities, replyTo }) => ({ kind, text, entities, replyTo })),
+    ).toEqual([
+      {
+        kind: 'plain',
+        text: '**出错了** `稍后` $x$',
+        entities: undefined,
+        replyTo: trigger.message_id,
+      },
     ]);
   });
 

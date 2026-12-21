@@ -8,7 +8,7 @@ import type {
 } from './rich.js';
 
 /* 洛璃的回复（Markdown 原文）转成富文本消息的块。分析用 @luoli/markdown（和面板同一套规则，另外认公式），
-   转法参考面板怎么画词元（src/web/components/Markdown.tsx）：
+   转法参考面板怎么画词元（packages/ui/src/chat/Markdown.tsx）：
    - 块：段落、标题（1 到 6 级）、代码块（pre，写了语言时带语言的第一个词）、块公式、分隔线、引用、列表（有序的
      带编号，任务列表带勾选框）、表格（第一行是表头；超过 20 列的改成代码块，显示原文）；原始 HTML 的块、不认识的
      当段落，文字是原文；一个字都没有的标题、里面什么都没有的代码块 Telegram 不收，也当段落，文字是原文；

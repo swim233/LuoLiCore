@@ -56,3 +56,44 @@ describe('适配器记下相册的各条', () => {
     ]);
   });
 });
+
+describe('SDK 日志转写', () => {
+  it('debug 丢弃；只留简单字段，去掉可能带正文的字段，错误只留类型与消息', () => {
+    const entries: Array<{ level: string; msg: string; fields: object }> = [];
+    const record = (level: string) => (fields: object, msg: string) =>
+      entries.push({ level, msg, fields });
+    const logger = sdkLogger({
+      info: record('info'),
+      warn: record('warn'),
+      error: record('error'),
+    });
+
+    logger.debug('Bot mentioned', { threadId: 't', text: '正文' });
+    logger.child('telegram').warn('Telegram polling update processing failed', {
+      error: new TypeError('fetch failed'),
+      updateId: 5,
+      text: '正文',
+      message: '正文',
+      nested: { text: '正文' },
+    });
+    logger.error('Message processing error', new Error('boom'));
+
+    expect(entries).toEqual([
+      {
+        level: 'warn',
+        msg: 'chat.warn',
+        fields: {
+          sdk: 'chat:telegram',
+          detail: 'Telegram polling update processing failed',
+          error: 'TypeError: fetch failed',
+          updateId: 5,
+        },
+      },
+      {
+        level: 'error',
+        msg: 'chat.error',
+        fields: { sdk: 'chat', detail: 'Message processing error', error: 'Error: boom' },
+      },
+    ]);
+  });
+});

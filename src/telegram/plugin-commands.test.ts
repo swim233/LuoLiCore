@@ -1,27 +1,21 @@
-import { simulateReadableStream } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
+import type { MockLanguageModelV4 } from 'ai/test';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createConversation,
-  createMemoryFileStore,
-  createMemoryStorage,
-  type Logger,
-  type Storage,
-} from '../core/index.js';
-import { testPrompts } from '../core/test-prompts.js';
-import { startTelegram } from './app.js';
+import { createMemoryStorage, type Storage } from '../core/index.js';
 import type { TelegramPluginCommands } from './bot.js';
-import type { TelegramSettings } from './config.js';
-import { startFakeTelegram, type FakeTelegram } from './fake-api.js';
-import { fixedSettings } from '../core/test-kit.js';
+import type { FakeTelegram } from './fake-api.js';
+import {
+  historyOf,
+  recordingLogger,
+  replying,
+  startTestTelegram,
+  testTelegramSettings,
+  waitUntil,
+  type LogEntry,
+} from './test-kit.js';
 
 // Telegram 里插件的指令（ADR-0030）：经过真的适配器和本地假的 Bot API；插件的指令换成测试里给的
 
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
-
-const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 const otherGroup: TelegramChat = { id: -1002, type: 'supergroup', title: '别的群' };
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
@@ -30,48 +24,6 @@ const builtinMenu = [
   { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
   { command: 'usage', description: '查看上下文的占用情况' },
 ];
-
-/** 依次回复这些文字；带 gate 的等它放行才输出 */
-function replying(...turns: Array<string | { text: string; gate: Promise<void> }>) {
-  let call = 0;
-  return new MockLanguageModelV4({
-    doStream: async () => {
-      const turn = turns[call++] ?? '（没有更多脚本）';
-      const { text, gate } = typeof turn === 'string' ? { text: turn, gate: undefined } : turn;
-      await gate;
-      return {
-        stream: simulateReadableStream<StreamPart>({
-          chunks: [
-            { type: 'text-start', id: 't' },
-            { type: 'text-delta', id: 't', delta: text },
-            { type: 'text-end', id: 't' },
-            {
-              type: 'finish',
-              finishReason: { unified: 'stop', raw: undefined },
-              usage: {
-                inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-                outputTokens: { total: 1, text: 1, reasoning: undefined },
-              },
-            },
-          ],
-        }),
-      };
-    },
-  });
-}
-
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) => {
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  };
-  return {
-    logger: { info: record('info'), warn: record('warn'), error: record('error') },
-    entries,
-  };
-}
 
 type Run = Parameters<TelegramPluginCommands['run']>[1] & { name: string };
 
@@ -119,56 +71,23 @@ async function start({
   rich = true,
   storage = createMemoryStorage(),
 }: { model?: MockLanguageModelV4; rich?: boolean; storage?: Storage } = {}) {
-  const api = await startFakeTelegram();
-  running.push(() => api.close());
   const { logger, entries } = recordingLogger();
-  const fileStore = createMemoryFileStore();
-  const settings: TelegramSettings = {
+  const settings = testTelegramSettings({
     chats: new Set([String(group.id)]),
     users: new Set([String(alice.id)]),
-    wakeWords: ['nori'],
-    errorText: '（出了点问题）',
-    staleMs: 60 * 60_000,
     rich,
     usage: false,
-    waitMs: 50,
-    maxWaitMs: 500,
-  };
+  });
   const fake = fakeCommands();
-  const app = await startTelegram({
-    config: { token, apiUrl: api.url, settings: () => settings },
-    open: async (conversationId, { checkIdleOnCreate }) =>
-      createConversation({
-        settings: fixedSettings({ model, maxRetries: 0 }),
-        prompts: testPrompts('你是测试助手'),
-        store: await storage.openConversation(conversationId),
-        fileStore,
-        logger,
-        conversationId,
-        checkIdleOnCreate,
-      }),
-    storage,
+  const { api, app, stop, close } = await startTestTelegram(model, {
+    settings,
     logger,
-    pollTimeoutSeconds: 1,
+    storage,
     commands: fake.commands,
     menuDelay: 50,
   });
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    await app.stop();
-  };
-  running.push(stop);
+  running.push(close);
   return { api, app, storage, entries, stop, model, ...fake };
-}
-
-async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -176,15 +95,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** 群里看到的：哪一种、文字、引用了哪条 */
 const shown = (api: FakeTelegram) =>
   api.delivered.map(({ kind, text, replyTo }) => ({ kind, text, replyTo }));
-
-async function historyOf(storage: Storage, chatId: number) {
-  const found = await storage.findConversation('telegram', String(chatId));
-  if (!found) return [];
-  const store = await storage.openConversation(found.id);
-  return (await store.list()).map((message) =>
-    message.parts.map((part) => (part.type === 'text' ? part.text : '')).join(''),
-  );
-}
 
 /** 带 bot_command 实体的消息，和 Telegram 客户端发出的一样 */
 const command = (chat: TelegramChat, text: string) => ({
@@ -227,7 +137,7 @@ describe('认插件的指令、执行、回一句', () => {
       ['hello', '世界', 'telegram', 'Alice'],
     ]);
     // 认得的不进历史；别的照普通消息记录，没有唤醒词，不回复
-    expect(await historyOf(storage, group.id)).toEqual([
+    expect((await historyOf(storage, group.id)).map((message) => message.text)).toEqual([
       '/hello@other_bot',
       '/nosuch 你好',
       '/clear 现在',

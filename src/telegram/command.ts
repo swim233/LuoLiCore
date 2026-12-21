@@ -16,13 +16,11 @@ const pattern = /^\/(compact|clear|usage)(?:@([A-Za-z0-9_]+))?$/i;
  * （`/start` 等）都不是，照普通消息处理。群里不带 @ 的也算
  */
 export function parseCommand(raw: TelegramRaw, bot: BotIdentity): TelegramCommand | undefined {
-  if (!raw.from || raw.text === undefined || raw.media_group_id !== undefined) return undefined;
-  const match = pattern.exec(raw.text.trim());
+  const text = commandText(raw);
+  const match = text === undefined ? null : pattern.exec(text);
   if (!match) return undefined;
   const [, name, username] = match as unknown as [string, string, string | undefined];
-  if (username !== undefined && username.toLowerCase() !== bot.username?.toLowerCase()) {
-    return undefined;
-  }
+  if (forOtherBot(username, bot)) return undefined;
   return name.toLowerCase() as TelegramCommand;
 }
 
@@ -43,8 +41,8 @@ export function parsePluginCommand(
   bot: BotIdentity,
   has: (name: string) => boolean,
 ): PluginCommandMessage | undefined {
-  if (!raw.from || raw.text === undefined || raw.media_group_id !== undefined) return undefined;
-  const match = pluginPattern.exec(raw.text.trim());
+  const text = commandText(raw);
+  const match = text === undefined ? null : pluginPattern.exec(text);
   if (!match) return undefined;
   const [, rawName, username, args] = match as unknown as [
     string,
@@ -52,10 +50,19 @@ export function parsePluginCommand(
     string | undefined,
     string | undefined,
   ];
-  if (username !== undefined && username.toLowerCase() !== bot.username?.toLowerCase()) {
-    return undefined;
-  }
+  if (forOtherBot(username, bot)) return undefined;
   const name = rawName.toLowerCase();
   if (!has(name)) return undefined;
   return { name, args: (args ?? '').trim() };
+}
+
+/** 能当指令看的文字：有发送者的文字消息（不是图片说明、不是相册），去掉首尾空白；别的消息没有 */
+function commandText(raw: TelegramRaw): string | undefined {
+  if (!raw.from || raw.text === undefined || raw.media_group_id !== undefined) return undefined;
+  return raw.text.trim();
+}
+
+/** 指令紧跟的 @用户名不是本 bot 的（还不知道自己的用户名时也算不是） */
+function forOtherBot(username: string | undefined, bot: BotIdentity): boolean {
+  return username !== undefined && username.toLowerCase() !== bot.username?.toLowerCase();
 }

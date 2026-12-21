@@ -1,18 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
-import {
-  duration,
-  editedText,
-  maxImageDocumentBytes,
-  selectPhoto,
-  toAppendInput,
-  type ImageRef,
-} from './content.js';
+import { editedText, maxImageDocumentBytes, toAppendInput, type ImageRef } from './content.js';
 import type { NewFile } from '../core/index.js';
 import { imageBytes, tagOf } from './fake-api.js';
 import { plainWithFooter, usageFooter } from './footer.js';
 import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
+import { duration } from './placeholder.js';
 import type { ReceivedRichText, RichBlock } from './rich-received.js';
 import { richMessage } from './rich.js';
 
@@ -126,10 +120,12 @@ describe('Telegram 消息转成核心的输入', () => {
       text: '看这张',
       files: [{ mediaType: 'image/jpeg', fileId: 'x' }],
     });
+    const chosen = async (photos: ReturnType<typeof photo>[]) =>
+      (await convert(message({ photo: photos })))?.files?.map((file) => file.fileId);
     // 竖图按长边算
-    expect(selectPhoto([photo('a', 720, 1280), photo('b', 1080, 1920)]).file_id).toBe('a');
+    expect(await chosen([photo('a', 720, 1280), photo('b', 1080, 1920)])).toEqual(['a']);
     // 都超过时取最小的一档
-    expect(selectPhoto([photo('b', 1600, 1600), photo('a', 1300, 900)]).file_id).toBe('a');
+    expect(await chosen([photo('b', 1600, 1600), photo('a', 1300, 900)])).toEqual(['a']);
   });
 
   it('贴纸：静态的作为 webp 图片；动画、视频贴纸记占位，有 emoji 时带上', async () => {
@@ -356,7 +352,7 @@ describe('Telegram 消息转成核心的输入', () => {
     expect(single?.files?.[0]).not.toHaveProperty('platformMessageId');
   });
 
-  it('相册的几张图片同时下载：3 张各要 300 毫秒，一共不到 600 毫秒；附件、占位照原来的顺序（先下完的不排到前面）', async () => {
+  it('相册的几张图片同时下载：3 张同时在下载；附件、占位照原来的顺序（先下完的不排到前面）', async () => {
     const { options, active, failures } = downloader({
       delays: { slow: 300, failed: 300, fast: 300 },
       failing: ['failed'],
@@ -366,11 +362,9 @@ describe('Telegram 消息转成核心的输入', () => {
       message({ message_id: 42, photo: [photo('failed', 800, 600)] }),
       message({ message_id: 43, photo: [photo('fast', 800, 600)] }),
     ];
-    const started = Date.now();
 
     const input = await toAppendInput(album, options);
 
-    expect(Date.now() - started).toBeLessThan(600);
     expect(active.max).toBe(3);
     expect(input?.text).toBe('[图片下载失败]\n三张');
     expect(input?.files.map((file) => tagOf(file.data))).toEqual(['slow', 'fast']);
@@ -544,19 +538,17 @@ describe('富文本消息转成核心的输入', () => {
     ]);
   });
 
-  it('几张照片同时下载：3 张各要 300 毫秒，一共不到 600 毫秒；附件、占位的顺序和文字里的一致', async () => {
+  it('几张照片同时下载：3 张同时在下载；附件、占位的顺序和文字里的一致', async () => {
     const { options, active } = downloader({
       delays: { p1: 300, bad: 300, p3: 300 },
       failing: ['bad'],
     });
-    const started = Date.now();
 
     const input = await toAppendInput(
       [rich(photoBlock('p1', '一'), photoBlock('bad', '二'), photoBlock('p3', '三'))],
       options,
     );
 
-    expect(Date.now() - started).toBeLessThan(600);
     expect(active.max).toBe(3);
     expect(input?.text).toBe(['[图片] 一', '[图片下载失败] 二', '[图片] 三'].join('\n\n'));
     expect(input?.files.map((file) => tagOf(file.data))).toEqual(['p1', 'p3']);
@@ -1453,7 +1445,7 @@ describe('用户名（记成带 @ 的）', () => {
     expect(
       (await forwarded({ type: 'channel', date, chat: publicChannel, message_id: 5 }))?.forward,
     ).toEqual({ name: '洛璃频道', type: 'channel', username: '@luoli_channel', createdAt: iso });
-    // 没有用户名的来源：和以前一样
+    // 没有用户名的来源：不带 username
     expect(
       (
         await forwarded({

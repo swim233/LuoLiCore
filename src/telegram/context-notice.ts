@@ -1,4 +1,4 @@
-import { formatCount, formatDuration, type MessageEntity } from './footer.js';
+import { formatCount, formatDuration, joinMarked, type MessageEntity } from './footer.js';
 import type { InputRichBlock, InputRichMessage } from './rich.js';
 
 /*
@@ -49,7 +49,7 @@ export type ContextNotice =
  * 条子用了几格：四舍五入（token 数 ÷ 阈值 × 8）；大于 0 的至少 1 格，超过阈值的画满 8 格，0 是 0 格。
  * 阈值不大于 0 时（不该发生）大于 0 的画满
  */
-export function filledCells(tokens: number, threshold: number): number {
+function filledCells(tokens: number, threshold: number): number {
   if (!(tokens > 0)) return 0;
   if (!(threshold > 0)) return barCells;
   return Math.min(barCells, Math.max(1, Math.round((tokens * barCells) / threshold)));
@@ -62,7 +62,7 @@ export function contextBar(tokens: number, threshold: number): string {
 }
 
 /** 标题：上下文已压缩、上下文已清空 */
-export function noticeTitle(notice: ContextNotice): string {
+function noticeTitle(notice: ContextNotice): string {
   return notice.kind === 'compact' ? '上下文已压缩' : '上下文已清空';
 }
 
@@ -83,7 +83,7 @@ export function contextLines(notice: ContextNotice): [string, string] | undefine
  * 整理记忆改了几条（ADR-0026）：「记忆 +3 *1 -1」，新增 +n、更新 *n、删除 -n，用一个空格隔开，是 0 的省掉；
  * 三项都是 0、没有时为 undefined（下标里不写这一项）
  */
-export function memoryDetail(
+function memoryDetail(
   memory: { added: number; updated: number; deleted: number } | undefined,
 ): string | undefined {
   if (!memory) return undefined;
@@ -148,17 +148,9 @@ export function contextNoticePlain(notice: ContextNotice): {
   text: string;
   entities: MessageEntity[];
 } {
-  const parts: Array<{ text: string; type: MessageEntity['type'] }> = [
+  return joinMarked([
     { text: noticeTitle(notice), type: 'bold' },
     ...(contextLines(notice) ?? []).map((text) => ({ text, type: 'code' as const })),
     { text: noticeDetail(notice), type: 'italic' },
-  ];
-  let text = '';
-  const entities: MessageEntity[] = [];
-  for (const part of parts) {
-    if (text) text += '\n\n';
-    entities.push({ type: part.type, offset: text.length, length: part.text.length });
-    text += part.text;
-  }
-  return { text, entities };
+  ]);
 }

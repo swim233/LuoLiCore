@@ -3,22 +3,23 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
-  createConversation,
   createMemoryFileStore,
   createMemoryStorage,
   defineTool,
   installTools,
-  type Logger,
   type Storage,
 } from '../core/index.js';
-import { testPrompts } from '../core/test-prompts.js';
-import { startTelegram } from './app.js';
 import type { FileGroupResult } from './bot.js';
-import type { TelegramSettings } from './config.js';
-import { startFakeTelegram, type DeliveredMedia, type FakeTelegram } from './fake-api.js';
+import type { DeliveredMedia, FakeTelegram } from './fake-api.js';
 import { fileRequest, type TelegramUpload } from './files.js';
+import {
+  recordingLogger,
+  startTestTelegram,
+  testTelegramSettings,
+  testToken,
+  waitUntil,
+} from './test-kit.js';
 import type { TelegramTimeouts } from './transport.js';
-import { fixedSettings } from '../core/test-kit.js';
 
 // 发文件（ADR-0024）：经真的适配器、本地假的 Bot API。核心的会话里装一个假的工具，执行时把文件交给 bot
 // （核心服务的发送文件的工具也是这样交的，见 src/server/telegram.ts），测试看群里收到了什么、按什么先后
@@ -27,7 +28,6 @@ type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 type Item = StreamPart | { gate: Promise<void> };
 
-const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
 
@@ -121,8 +121,6 @@ const fixtures: Record<string, TelegramUpload> = {
   zip: { name: 'a.zip', mediaType: 'application/zip', data: bytes('zip'), send: 'document' },
 };
 
-type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-
 const running: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const stop of running.splice(0).reverse()) await stop();
@@ -140,25 +138,16 @@ async function start(
     timeouts,
   }: { toolTimeoutMs?: number; timeouts?: Partial<TelegramTimeouts> } = {},
 ) {
-  const api = await startFakeTelegram();
-  running.push(() => api.close());
-  const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    entries.push({ level, msg, fields: fields as Record<string, unknown> });
-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  const { logger, entries } = recordingLogger();
   const storage: Storage = createMemoryStorage();
   const fileStore = createMemoryFileStore();
-  const settings: TelegramSettings = {
+  const settings = testTelegramSettings({
     chats: new Set([String(group.id)]),
-    users: new Set(),
-    wakeWords: ['nori'],
-    errorText: '（出了点问题）',
-    staleMs: 60 * 60_000,
     rich: false,
     usage: false,
     waitMs: 20,
     maxWaitMs: 200,
-  };
+  });
   const results: FileGroupResult[][] = [];
   const errors: unknown[] = [];
   const send = defineTool({
@@ -196,46 +185,27 @@ async function start(
     },
   });
   // 工具执行时 app 已经建好（执行在启动之后）
-  const app = await startTelegram({
-    config: { token, apiUrl: api.url, settings: () => settings },
-    open: async (conversationId, { checkIdleOnCreate }) => {
-      const conversation = createConversation({
-        settings: fixedSettings({ model, maxRetries: 0 }),
-        prompts: testPrompts('你是测试助手'),
-        store: await storage.openConversation(conversationId),
-        fileStore,
-        logger,
-        conversationId,
-        checkIdleOnCreate,
-        tools: installTools([send], {}).tools,
-      });
-      return {
-        ...conversation,
-        reply: (options = {}) =>
-          conversation.reply({
-            ...options,
-            ...(options.tasks?.length && options.tasks.every((task) => task.decide)
-              ? { discard: (last: string) => last.trim().endsWith('[不回复]') }
-              : {}),
-          }),
-      };
-    },
-    storage,
+  const { api, app, close } = await startTestTelegram(model, {
+    settings,
     logger,
-    pollTimeoutSeconds: 1,
+    storage,
+    fileStore,
+    tools: installTools([send], {}).tools,
+    wrap: (conversation) => ({
+      ...conversation,
+      reply: (options = {}) =>
+        conversation.reply({
+          ...options,
+          ...(options.tasks?.length && options.tasks.every((task) => task.decide)
+            ? { discard: (last: string) => last.trim().endsWith('[不回复]') }
+            : {}),
+        }),
+    }),
     typingIntervalMs: 60_000,
     ...(timeouts ? { timeouts } : {}),
   });
-  running.push(() => app.stop());
+  running.push(close);
   return { api, app, storage, entries, results, errors, fileStore };
-}
-
-async function waitUntil(check: () => boolean, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -796,7 +766,7 @@ describe('失败', () => {
     ]);
     // 不记 token、响应体、文件名
     const logged = JSON.stringify(entries);
-    expect(logged).not.toContain(token);
+    expect(logged).not.toContain(testToken);
     expect(logged).not.toContain('Bad Gateway');
     expect(logged).not.toContain('cat.jpg');
   });
@@ -824,7 +794,7 @@ describe('失败', () => {
   });
 });
 
-describe('到 Telegram 的连接挂住（第 9 步的修补）', () => {
+describe('到 Telegram 的连接挂住', () => {
   // 别的请求的时限给得远大于下面 3 秒的上限：那一组以连不上结束，靠的是上传自己的停住判断
   const quick: Partial<TelegramTimeouts> = {
     requestMs: 10_000,
@@ -863,7 +833,7 @@ describe('到 Telegram 的连接挂住（第 9 步的修补）', () => {
         ],
       },
     });
-    expect(JSON.stringify(entries)).not.toContain(token);
+    expect(JSON.stringify(entries)).not.toContain(testToken);
   });
 });
 

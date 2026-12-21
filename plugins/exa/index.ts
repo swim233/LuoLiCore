@@ -26,16 +26,16 @@ import {
 // 插件重新安装）。给模型看的字是用户逐段审过的（.grill/tool-settings/final.md），改之前先问
 
 /** Exa 的搜索接口 */
-export const defaultEndpoint = 'https://api.exa.ai/search';
+const defaultEndpoint = 'https://api.exa.ai/search';
 
 /** API key（凭据） */
-export const keyName = 'EXA_API_KEY';
+const keyName = 'EXA_API_KEY';
 /** 结果条数（设置项） */
-export const resultsSetting = 'EXA_RESULTS';
+const resultsSetting = 'EXA_RESULTS';
 /** 每日搜索上限（设置项） */
-export const maxSearchesSetting = 'EXA_MAX_SEARCHES_PER_DAY';
+const maxSearchesSetting = 'EXA_MAX_SEARCHES_PER_DAY';
 /** 结果条数的默认值 */
-export const defaultResults = 5;
+const defaultResults = 5;
 
 /** 响应最多读 1 MB */
 const maxResponseBytes = 1024 * 1024;
@@ -65,8 +65,8 @@ const input = z.object({
 });
 
 export type ExaOptions = {
-  /** 请求器；不给时在第一次用时建一个，之后复用。测试里传放行本机地址的 */
-  requester?: Requester;
+  /** 请求器：插件的 apply 里建、卸载时关。测试里传放行本机地址的 */
+  requester: Requester;
   /** Exa 的搜索接口的地址。测试里指向本地服务 */
   endpoint?: string;
   /** 每次搜索返回的条数（设置项「结果条数」）；不给时是默认值 */
@@ -97,13 +97,10 @@ export function createExaParts({
   requester,
   endpoint = defaultEndpoint,
   results = defaultResults,
-}: ExaOptions = {}): {
+}: ExaOptions): {
   tool: ToolDefinition;
   probe: ToolProbeRun;
 } {
-  let shared = requester;
-  const requesterOf = () => (shared ??= createRequester());
-
   const tool = defineTool({
     name: 'web_search',
     title: '在线搜索',
@@ -139,7 +136,7 @@ export function createExaParts({
       let text: string;
       let headerId: string | null;
       try {
-        const response = await post(requesterOf(), endpoint, key, body, ctx.abortSignal);
+        const response = await post(requester, endpoint, key, body, ctx.abortSignal);
         status = response.status;
         headerId = response.headers.get('x-request-id');
         ({ text } = await response.text({ maxBytes: maxResponseBytes }));
@@ -184,7 +181,7 @@ export function createExaParts({
     let response: FetchResponse;
     try {
       response = await post(
-        requesterOf(),
+        requester,
         endpoint,
         env[keyName]!,
         { query: 'test', type: 'auto', numResults: 1 },

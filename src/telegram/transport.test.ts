@@ -15,7 +15,7 @@ import {
   type TelegramTransport,
 } from './transport.js';
 
-// 到 Telegram 的连接池（第 9 步的修补）：本地 HTTP 服务模拟连接挂住、读得慢；时限都调小
+// 到 Telegram 的连接池（ADR-0024）：本地 HTTP 服务模拟连接挂住、读得慢；时限都调小
 
 const running: Array<() => Promise<void>> = [];
 afterEach(async () => {

@@ -3,7 +3,7 @@ import type { Token } from 'marked';
 import { describe, expect, it } from 'vitest';
 import { lex as lexWith } from './index.js';
 
-/* 分析的规则（从面板的 src/web/lib/markdown.test.ts 搬来，断言原样）。不认公式、认公式各跑一遍：
+/* 分析的规则。不认公式、认公式各跑一遍：
    这些例子里没有公式，认公式时这些规则也得照样起作用（Telegram 前端是认公式用的） */
 describe.each([
   { math: false, title: '不认公式（默认）' },
@@ -221,8 +221,8 @@ describe.each([
       expect(code.text).toBe('~a~ 和 ~~b~~');
     });
 
-    /* 三个以上连着的 ~ 写在行内：marked 本来就不拿它当开头，也不拿它当 ~~ 的结尾。下面是改之前的结果，改之后一样 */
-    it('三个以上连着的 ~ 写在行内：和改之前一样', () => {
+    /* 三个以上连着的 ~ 写在行内：marked 本来就不拿它当开头，也不拿它当 ~~ 的结尾，照原样 */
+    it('三个以上连着的 ~ 写在行内：和 marked 自己的规则一样', () => {
       expect(inline('x ~~~a~~~ y')).toBe('x ~~~a~~~ y');
       expect(inline('a~~~b')).toBe('a~~~b');
       expect(inline('a ~~~ b ~~~ c')).toBe('a ~~~ b ~~~ c');

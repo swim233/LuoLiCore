@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { Agent, request, type Dispatcher } from 'undici';
 
-// 到 Telegram 的请求走自己的连接池（ADR-0024 第 9 步的修补）：只用 HTTP/1.1，每种请求有自己的时限，上传看进展。
+// 到 Telegram 的请求走自己的连接池（ADR-0024）：只用 HTTP/1.1，每种请求有自己的时限，上传看进展。
 // 起因：Node 自带的 fetch 和 api.telegram.org 协商成 HTTP/2，bot 的全部请求共用一条连接；这条连接在代理那一段
 // 断了以后程序没发现，之后的请求都挂在上面，要等 undici 默认的 300 秒才报错（长轮询 5 分钟收不到消息，发文件的
 // 上传一直等到工具的 180 秒时限）。HTTP/1.1 下一条连接同时只走一个请求：一个请求挂住、超时，只有它那条连接
@@ -27,7 +27,7 @@ export type TelegramTimeouts = {
   uploadResponseMs: number;
 };
 
-export const defaultTelegramTimeouts: Readonly<TelegramTimeouts> = Object.freeze({
+const defaultTelegramTimeouts: Readonly<TelegramTimeouts> = Object.freeze({
   connectMs: 10_000,
   pollGraceMs: 15_000,
   requestMs: 30_000,
@@ -209,7 +209,6 @@ export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}
   }
 
   return {
-    limits,
     post,
     get,
     /** 关掉连接池：进行中的请求以出错结束（退出时用，那时回复都已经收尾） */

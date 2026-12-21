@@ -1,7 +1,7 @@
 /**
  * Telegram 的富文本消息（Bot API 10.1 起的 sendRichMessage）：发送要用到的类型与构造。
  * 只写现在用得到的，字段名照 Bot API 的写法（https://core.telegram.org/bots/api/rich-messages.md），
- * 2026-11-14 在真的接口上试过都收（见 .grill/telegram-usage-footer/final.md「真机上验证过的」）
+ * 2026-11-14 在真的接口上试过都收（ADR-0012）
  */
 
 /**

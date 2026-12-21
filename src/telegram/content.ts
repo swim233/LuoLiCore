@@ -27,8 +27,6 @@ import {
   voicePlaceholder,
 } from './placeholder.js';
 
-export { duration } from './placeholder.js';
-
 type PhotoSize = NonNullable<TelegramRaw['photo']>[number];
 
 /** 要下载后作为图片交给模型的文件 */
@@ -73,15 +71,14 @@ export type RichItem = { images: Array<ImageRef | undefined>; text: ReceivedRich
 const unreadable = '[图片无法读取]';
 const unsupported = '[不支持的消息]';
 const downloadFailed = '[图片下载失败]';
-// 富文本消息里照片的占位（交给模型的、没下载的、编辑后的都是它）；被回复的内容里的图片同样写它，核心按它把被回复的
-// 图的描述换到那里（核心的 imageMark）
-const photoMark = imageMark;
+// 富文本消息里照片的占位（交给模型的、没下载的、编辑后的）和被回复的内容里的图片都写核心的 imageMark（「[图片]」）：
+// 核心按它把被回复的图的描述换到那里
 
 /** 一条富文本消息里最多交给模型看几张照片，多出来的只记占位 */
-export const maxRichPhotos = 10;
+const maxRichPhotos = 10;
 
 /** 照片取长边不超过它的最大一档 */
-export const maxPhotoSide = 1280;
+const maxPhotoSide = 1280;
 /** 图片文件（document）超过它就只记占位 */
 export const maxImageDocumentBytes = 10 * 1024 * 1024;
 
@@ -128,7 +125,7 @@ export function isServiceMessage(raw: TelegramRaw): boolean {
 }
 
 /** 一条消息的内容；服务消息返回 undefined */
-export function describe(raw: TelegramRaw): Item | undefined {
+function describe(raw: TelegramRaw): Item | undefined {
   const rich = readRich(raw);
   if (rich) return describeRich(rich);
   const body = raw.text ?? raw.caption;
@@ -244,7 +241,7 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
 }
 
 /** 长边不超过 maxPhotoSide 的最大一档；都超过时取最小的一档 */
-export function selectPhoto(sizes: PhotoSize[]): PhotoSize {
+function selectPhoto(sizes: PhotoSize[]): PhotoSize {
   const side = (size: PhotoSize) => Math.max(size.width, size.height);
   const bySide = [...sizes].sort((a, b) => side(a) - side(b));
   return bySide.filter((size) => side(size) <= maxPhotoSide).at(-1) ?? bySide[0]!;
@@ -311,13 +308,13 @@ export async function toAppendInput(
       const marks: string[] = [];
       for (const one of rich) {
         if (one === undefined || typeof one === 'string') {
-          marks.push(one ?? photoMark);
+          marks.push(one ?? imageMark);
         } else {
           files.push({ ...one, ...source });
-          marks.push(photoMark);
+          marks.push(imageMark);
         }
       }
-      lines.push(item.rich.text((at) => marks[at] ?? photoMark));
+      lines.push(item.rich.text((at) => marks[at] ?? imageMark));
     }
   }
   const body = items.find((item) => item?.body)?.body;
@@ -467,7 +464,7 @@ function originOf(origin: unknown): ForwardOrigin | undefined {
  * 转发的消息：原消息的来源（forward_origin，见 originOf）。不是转发、读不出来时没有。
  * 转发的是 bot 自己以前发的消息时照普通用户写（名称是 bot 的显示名，uid 是 bot 的 id）
  */
-export function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
+function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
   return originOf(raw.forward_origin);
 }
 
@@ -574,8 +571,8 @@ function messageText(raw: TelegramRaw): string | undefined {
   try {
     const item = describe(raw);
     if (!item) return undefined;
-    if (item.rich) return item.rich.text(() => photoMark);
-    return [item.placeholder, item.image && photoMark, item.body].filter(Boolean).join('\n');
+    if (item.rich) return item.rich.text(() => imageMark);
+    return [item.placeholder, item.image && imageMark, item.body].filter(Boolean).join('\n');
   } catch {
     // 外面来的数据长得不对：当没有内容
     return undefined;
@@ -643,6 +640,6 @@ export function editedText(
 ): string {
   const item = describe(raw);
   if (item?.richError) onRichUnreadable?.(item.richError.error);
-  if (item?.rich) return item.rich.text(() => photoMark);
+  if (item?.rich) return item.rich.text(() => imageMark);
   return [item?.placeholder, item?.body].filter(Boolean).join('\n');
 }

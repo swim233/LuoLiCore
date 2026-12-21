@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { ServiceConfigError, type ServiceEnv } from '@luoli/plugin-api';
 import { trialPlugin } from '../../src/plugin-test-api.js';
 import { qweatherService } from './index.js';
-import { backdateSeconds, qweatherAuth, renewSeconds, tokenSeconds } from './jwt.js';
+import { qweatherAuth } from './jwt.js';
 
 /** 现生成一对 Ed25519 密钥，私钥写成 PEM */
 function ed25519(): { publicKey: KeyObject; pem: string } {
@@ -52,8 +52,9 @@ describe('JWT', () => {
     const { token, header, payload, signature, head, body } = parse(sign({ now }));
 
     expect(head).toEqual({ alg: 'EdDSA', kid: 'KEYID00001' });
-    const iat = now.getTime() / 1000 - backdateSeconds;
-    expect(body).toEqual({ iss: 'DEVELOPER01', sub: 'PROJECT0001', iat, exp: iat + tokenSeconds });
+    // iat 往前拨 30 秒，管 900 秒
+    const iat = now.getTime() / 1000 - 30;
+    expect(body).toEqual({ iss: 'DEVELOPER01', sub: 'PROJECT0001', iat, exp: iat + 900 });
     expect(token).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     expect(
       verify(
@@ -81,20 +82,19 @@ describe('JWT', () => {
     const at = (seconds: number) => parse(sign({ now: new Date(start + seconds * 1000) }));
 
     const first = at(0);
-    expect(first.body.iat).toBe(start / 1000 - backdateSeconds);
+    expect(first.body.iat).toBe(start / 1000 - 30);
     // exp = start + 870 秒；剩不到 60 秒（过了 start + 810 秒）才重签
-    const reuseUntil = tokenSeconds - backdateSeconds - renewSeconds;
     expect(at(1).token).toBe(first.token);
-    expect(at(reuseUntil).token).toBe(first.token);
+    expect(at(810).token).toBe(first.token);
 
-    const renewed = at(reuseUntil + 1);
+    const renewed = at(811);
     expect(renewed.token).not.toBe(first.token);
-    expect(renewed.body.iat).toBe(start / 1000 + reuseUntil + 1 - backdateSeconds);
-    expect(renewed.body.exp).toBe(renewed.body.iat + tokenSeconds);
-    expect(at(reuseUntil + 2).token).toBe(renewed.token);
+    expect(renewed.body.iat).toBe(start / 1000 + 811 - 30);
+    expect(renewed.body.exp).toBe(renewed.body.iat + 900);
+    expect(at(812).token).toBe(renewed.token);
 
     const back = at(-3600);
-    expect(back.body.iat).toBe(start / 1000 - 3600 - backdateSeconds);
+    expect(back.body.iat).toBe(start / 1000 - 3600 - 30);
   });
 
   it('私钥不是 PEM 格式的私钥、不是 Ed25519 的时报配置有误，说的是 QWEATHER_PRIVATE_KEY；说明里没有密钥的内容', () => {

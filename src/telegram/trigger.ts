@@ -1,3 +1,4 @@
+import { imageMark } from '../core/index.js';
 import { readRich } from './content.js';
 import { repliesToTopicStart, type TelegramRaw } from './message.js';
 
@@ -24,7 +25,7 @@ export function isTriggered(
 function readable(raw: TelegramRaw): { text?: string; mentions: string[] } {
   const rich = readRich(raw);
   if (!rich || !('content' in rich)) return { text: raw.text ?? raw.caption, mentions: [] };
-  return { text: rich.content.text(() => '[图片]'), mentions: rich.content.mentions };
+  return { text: rich.content.text(() => imageMark), mentions: rich.content.mentions };
 }
 
 function mentionsBot(

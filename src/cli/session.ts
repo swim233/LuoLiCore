@@ -7,7 +7,7 @@ import { errorLine, notice } from './notice.js';
 import { printReply } from './print-reply.js';
 
 /** Ctrl+C 后等 abort 段最多这么久，没等到就直接断开 */
-export const abortWaitMs = 2000;
+const abortWaitMs = 2000;
 
 /** 指令结果的提示 */
 const resultTexts: Record<CommandResult, string> = {
@@ -275,7 +275,7 @@ export function createChatSession({
  * tokens 输入 1234（缓存 1000）· 输出 567。服务端报了缓存数才显示括号；
  * 输入、输出都没报时不打印，只缺一个时那个数显示 ?
  */
-export function formatUsage({ input, output, cacheRead }: Usage): string | undefined {
+function formatUsage({ input, output, cacheRead }: Usage): string | undefined {
   if (input === undefined && output === undefined) return undefined;
   const cache = cacheRead === undefined ? ' ' : `（缓存 ${cacheRead}）`;
   return `tokens 输入 ${input ?? '?'}${cache}· 输出 ${output ?? '?'}`;

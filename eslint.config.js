@@ -48,7 +48,6 @@ const forbiddenInCore = [
   '^(node:)?readline(/|$)',
   '^chat(/|$)',
   '^@chat-adapter/',
-  '^grammy(/|$)',
 ];
 
 // 正则里要当普通字符的模块名（如 @mozilla/readability）先转义

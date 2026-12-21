@@ -27,10 +27,10 @@ export type TelegramLink = {
 };
 
 /** 插件的指令变了以后多久没再变就重新登记指令菜单 */
-export const menuDelayMs = 1000;
+const menuDelayMs = 1000;
 
 /** 启动时登记的指令菜单（setMyCommands）：内置的三条，后面接着插件的指令 */
-export const menuCommands = [
+const menuCommands = [
   { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
   { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
   { command: 'usage', description: '查看上下文的占用情况' },

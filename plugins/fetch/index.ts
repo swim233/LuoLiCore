@@ -61,8 +61,8 @@ const fetchErrorTexts: Record<Exclude<FetchErrorKind, 'aborted'>, string> = {
 };
 
 export type FetchToolOptions = {
-  /** 请求器；不给时在第一次调用时建一个，之后复用。测试里传放行本机地址的 */
-  requester?: Requester;
+  /** 请求器：插件的 apply 里建、卸载时关。测试里传放行本机地址的 */
+  requester: Requester;
   /** r.jina.ai 的地址，后面直接接完整网址。测试里指向本地服务 */
   jinaReader?: string;
   /** r.jina.ai 的单次时限（毫秒），默认 20 秒 */
@@ -86,14 +86,14 @@ export type FetchToolOptions = {
 };
 
 /** 抓取网页的时间限制：直接请求、浏览器渲染（最多 35 秒）、r.jina.ai（最多 20 秒，看剩下的时间）一路走下来 */
-export const fetchTimeoutMs = 60_000;
+const fetchTimeoutMs = 60_000;
 
 /** 浏览器渲染的开关（设置项，ADR-0025） */
-export const renderSetting = 'FETCH_RENDER';
+const renderSetting = 'FETCH_RENDER';
 /** r.jina.ai 退路的开关（设置项） */
-export const jinaSetting = 'FETCH_JINA';
+const jinaSetting = 'FETCH_JINA';
 /** 单次返回的字数上限（设置项） */
-export const maxCharsSetting = 'FETCH_MAX_CHARS';
+const maxCharsSetting = 'FETCH_MAX_CHARS';
 
 /** 造一个 fetch 工具。插件的 apply 照 config 造 */
 export function createFetchTool({
@@ -107,8 +107,7 @@ export function createFetchTool({
   maxChars = defaultMaxChars,
   timeoutMs = fetchTimeoutMs,
   now = Date.now,
-}: FetchToolOptions = {}): ToolDefinition {
-  let shared = requester;
+}: FetchToolOptions): ToolDefinition {
   return defineTool({
     name: 'fetch',
     title: '抓取网页',
@@ -124,7 +123,7 @@ export function createFetchTool({
       const currentRenderer = renderOn ? renderer() : undefined;
       const trace: RenderTrace = {};
       const options: ReadOptions = {
-        requester: (shared ??= createRequester()),
+        requester,
         jina: jinaOn && { reader: jinaReader, timeoutMs: jinaTimeoutMs },
         signal: ctx.abortSignal,
         mode,

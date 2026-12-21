@@ -19,7 +19,7 @@ import {
   status,
   type Handler,
   type Log,
-} from './test-server.js';
+} from './test-kit.js';
 
 afterEach(closeAll);
 

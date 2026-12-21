@@ -33,8 +33,7 @@ export type TelegramSettings = {
    */
   staleMs: number;
   /**
-   * 回复发富文本消息（sendRichMessage），LUOLI_TELEGRAM_RICH。默认打开；设成 off 时发普通消息，
-   * 和以前一样
+   * 回复发富文本消息（sendRichMessage），LUOLI_TELEGRAM_RICH。默认打开；设成 off 时回复发普通消息
    */
   rich: boolean;
   /**

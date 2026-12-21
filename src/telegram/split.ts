@@ -26,7 +26,7 @@ export function splitMessage(text: string, limit = telegramMessageLimit): string
 }
 
 /**
- * 一条富文本消息的上限，2026-11-14、11-15 在真的接口上试出来的（.grill/telegram-usage-footer/final.md「真机上验证过的」）：
+ * 一条富文本消息的上限，2026-11-14、11-15 在真的接口上试出来的（ADR-0012）：
  * - 字数 32768（真的接口按字数算，32768 个英文字母收、32769 个不收；几个块的字数加在一起）；
  * - 块数 500（块里面的块、列表项都算：500 个段落收、501 个不收）；
  * - 层数 16：每一处最里面的字（或公式）外面一共套了几层，数法见 measureBlock（15 层引用套一个段落收、

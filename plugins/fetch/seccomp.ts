@@ -20,7 +20,7 @@ import { endianness } from 'node:os';
 export type SeccompArch = 'x64' | 'arm64';
 
 /** 各架构的常量（照内核头文件：linux/audit.h、asm/unistd_64.h、asm-generic/unistd.h） */
-export const seccompArches = {
+const seccompArches = {
   x64: {
     /** AUDIT_ARCH_X86_64 = EM_X86_64 (62) | __AUDIT_ARCH_64BIT | __AUDIT_ARCH_LE */
     audit: 0xc000003e,

@@ -21,7 +21,7 @@ export type ConfigResult =
 export const usage = '用法：pnpm cli [--name <名字>] [--resume]';
 
 /** 洛璃服务的默认端口，与服务的 LUOLI_WEB_PORT 默认值相同 */
-export const defaultPort = 7310;
+const defaultPort = 7310;
 
 /** 名字最多多少个字符：与服务对话接口里 author 的上限相同（src/server/chat.ts 的 maxAuthorChars） */
 export const maxNameChars = 100;
