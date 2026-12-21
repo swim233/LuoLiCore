@@ -8,7 +8,7 @@ import type {
 } from '../../server/types';
 
 /* 「运行信息」里「在面板中修改过的项」那张表的纯逻辑：哪些项列出来、当前的值和「恢复为」怎么写、行的先后。
-   不碰界面和网络；恢复和撤销在 restore.ts，界面在 widgets/settings/Info.tsx。字照 .grill/settings/copy-final.json。
+   不碰界面和网络；恢复和撤销在 restore.ts，界面在 widgets/settings/Info.tsx。
    密钥任何时候不显示值，只写「已替换」「已清除」「.env 中的值」「{变量名} 指向的文件」「未设置」。
    插件的项（凭据、设置项、服务的三项、工具的开关，ADR-0023）由接口的 owner 认出属于谁，排在「工具与服务」那一组里（记忆的总开关后面），不写在 CHANGED_LAYOUT 里。 */
 

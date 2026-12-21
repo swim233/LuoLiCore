@@ -2,7 +2,7 @@ import { fmtTime, pad2 } from '@luoli/ui/util';
 import type { SettingItem, StartupItem } from '../../server/types';
 
 /* 「运行信息」这个只读分组的纯逻辑：运行了多久、Telegram 那一行、启动项的表（「工具与服务」的在 tools-rules.ts）。
-   不碰界面和网络；界面在 widgets/settings/Info.tsx。字照 .grill/settings/copy-final.json，定稿里没有的见第 9 步的回报。 */
+   不碰界面和网络；界面在 widgets/settings/Info.tsx。 */
 
 /* ---------- 运行信息 ---------- */
 

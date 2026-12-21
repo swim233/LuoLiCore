@@ -63,10 +63,6 @@ class Db {
   segs(id: string): Segment[] {
     return this.segments.get(id) || [];
   }
-  lastAt(id: string) {
-    const c = this.conv(id);
-    return c ? Date.parse(c.lastAt) : 0;
-  }
   /** 按最后一条消息的时间倒序（同时间的保持原来的先后） */
   sorted(): Conversation[] {
     if (this.sortedCache?.rev !== this.rev) {

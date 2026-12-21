@@ -1,11 +1,11 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import type { SettingsKept, SettingsPlugin } from '../../server/types';
 import { ApiError } from './api';
-import { link } from './link';
+import { isDown } from './link';
 import { keptId, keptRequest, rememberRegistered, uninstallNeedsConfirm } from './plugins-rules';
 import type { Registered } from './plugins-rules';
 import { markPluginInstalled, mergeSaved, settings } from './settings';
-import { getSource } from './source';
+import { without } from './store-util';
 import { boundApi } from './sync';
 import { switchFailText } from './tools';
 
@@ -50,19 +50,16 @@ const remember = () => {
 settings.subscribe(remember);
 remember();
 
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
-
 const pluginOf = (id: string): SettingsPlugin | undefined =>
   settings.get().plugins.find((p) => p.id === id);
 
 /** 把新的「已安装」送出去：成功时换成装好、卸掉的样子；没装上记下原因。正在送、连不上核心服务时什么都不做 */
 async function sendInstalled(p: SettingsPlugin, on: boolean): Promise<void> {
   const name = p.installedSetting;
-  if (!name || pluginsUi.get().want[p.id] !== undefined || link.get().phase === 'down') return;
+  if (!name || pluginsUi.get().want[p.id] !== undefined || isDown()) return;
   pluginsUi.set((s) => ({ want: { ...s.want, [p.id]: on }, failed: without(s.failed, p.id) }));
   try {
-    const saved = await getSource().saveSettings({ [name]: on });
+    const saved = (await boundApi().patchSettings({ [name]: on })).items;
     mergeSaved(saved, [name]);
     markPluginInstalled(p.id, on);
   } catch (e) {
@@ -112,7 +109,7 @@ const forgetFailText = (e: unknown): string =>
 /** 删一处：成功返回 null，没删成返回原因；正在删、连不上核心服务时什么都不做（undefined） */
 export async function confirmForget(k: SettingsKept): Promise<string | null | undefined> {
   pluginsUi.set({ forgetting: null });
-  if (pluginsUi.get().forgetBusy || link.get().phase === 'down') return undefined;
+  if (pluginsUi.get().forgetBusy || isDown()) return undefined;
   pluginsUi.set({ forgetBusy: keptId(k) });
   try {
     const res = await boundApi().deleteKept(keptRequest(k));

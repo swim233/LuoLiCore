@@ -5,16 +5,15 @@ import type {
   SettingsEvent,
   SettingsKept,
   SettingsPlugin,
-  SettingsProbeRequest,
-  SettingsProbeResponse,
+  SettingsResponse,
   SettingsService,
-  SettingsTestResponse,
   SettingsTool,
   SettingsToolGroup,
   StartupItem,
 } from '../../server/types';
+import { storedValue } from './about-rules';
 import { ApiError, settingProblems } from './api';
-import { link } from './link';
+import { isDown } from './link';
 import {
   checkValue,
   cleanValue,
@@ -25,7 +24,7 @@ import {
   undoValue,
 } from './settings-rules';
 import type { Problem } from './settings-rules';
-import { getSource } from './source';
+import { messageOf, without } from './store-util';
 import { boundApi } from './sync';
 
 /* 设置的数据层（ADR-0016）：核心服务里各项设置的值，和面板上每一项的保存状态。
@@ -34,7 +33,7 @@ import { boundApi } from './sync';
      没存进去时控件里还显示着没存的值，加上原因，能重试、能放弃；一项正在存的时候又改了，等这一次回来再存后一次；
    - 撤销：存之前这一项在设置文件里就送原来的值，不在就送 null（恢复）。原来的样子在存之前记下，不靠响应；
    - 自己这一页存好以后随后到的 settings 事件只换值，不再闪一次「已保存」（已保存只由自己的保存产生）。
-   数据源是 source.ts 里的 saveSettings、loadSettings，正式构建连真的接口，开发模式在浏览器里模拟。 */
+   接口来自 boundApi()：正式构建连真的接口，开发模式在浏览器里模拟。 */
 
 interface SettingsState {
   /** 读的状态：loading（第一次的还没回来）、ready、error（第一次就没取到） */
@@ -87,17 +86,13 @@ export const useSettings = () => useStore(settings, (s) => s);
 /** 「已保存 · 撤销」留多久（毫秒） */
 export const FLASH_MS = 6000;
 
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 const byName = (items: readonly SettingItem[]) =>
   Object.fromEntries(items.map((item) => [item.name, item]));
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** 这一项此刻控件里该显示的值：没存进去的（或正在存的）优先，其余是存着的；没有这一项（核心服务太旧）为 undefined */
 export function valueOf(s: SettingsState, name: string): SettingValue | undefined {
   if (name in s.pending) return s.pending[name];
-  const item = s.items[name];
-  return isValueItem(item) ? item.value : undefined;
+  return storedValue(s.items, name);
 }
 
 /* ---------- 读 ---------- */
@@ -105,6 +100,21 @@ export function valueOf(s: SettingsState, name: string): SettingValue | undefine
 let loadGen = 0;
 /** settings 事件到过几次：取设置期间有事件到了，事件的比取回来的新 */
 let eventN = 0;
+
+/**
+ * GET 回来的启动项、工具、服务、时区，和插件、留着的设置：loadSettings、refreshInfo 共用。
+ * 插件、留着的设置每个 settings 事件都带，取的期间有事件到了（eventN 不等于 seen），事件的比取回来的新
+ */
+function infoPatch(res: SettingsResponse, s: SettingsState, seen: number) {
+  return {
+    startup: res.startup,
+    tools: res.tools,
+    toolGroups: res.toolGroups ?? [],
+    services: res.services,
+    systemTimeZone: res.systemTimeZone ?? s.systemTimeZone,
+    ...(eventN === seen ? { plugins: res.plugins ?? [], kept: res.kept ?? [] } : {}),
+  };
+}
 
 /** 取一次设置。第一次取不到时 load 成 error（设置的分组里写读取失败和「重试」）；已经取到过的，重连后再取失败就照旧，不换成失败 */
 export async function loadSettings(): Promise<void> {
@@ -119,12 +129,7 @@ export async function loadSettings(): Promise<void> {
       load: 'ready',
       loadError: '',
       items: eventN === seen ? byName(res.items) : s.items,
-      startup: res.startup,
-      tools: res.tools,
-      toolGroups: res.toolGroups ?? [],
-      services: res.services,
-      systemTimeZone: res.systemTimeZone ?? s.systemTimeZone,
-      ...(eventN === seen ? { plugins: res.plugins ?? [], kept: res.kept ?? [] } : {}),
+      ...infoPatch(res, s, seen),
     }));
   } catch (e) {
     if (gen !== loadGen || had) return;
@@ -144,15 +149,7 @@ export async function refreshInfo(): Promise<void> {
   try {
     const res = await boundApi().settings();
     if (gen !== refreshGen) return;
-    settings.set((s) => ({
-      startup: res.startup,
-      tools: res.tools,
-      toolGroups: res.toolGroups ?? [],
-      services: res.services,
-      systemTimeZone: res.systemTimeZone ?? s.systemTimeZone,
-      // 插件、留着的设置每个 settings 事件都带，取的期间有事件到了，事件的比取回来的新
-      ...(eventN === seen ? { plugins: res.plugins ?? [], kept: res.kept ?? [] } : {}),
-    }));
+    settings.set((s) => infoPatch(res, s, seen));
   } catch {
     /* 用原来的 */
   }
@@ -207,25 +204,6 @@ export function mergeSaved(saved: readonly SettingItem[], names: readonly string
   settings.set((s) => ({ items: { ...s.items, ...mine } }));
 }
 
-/** 改设置的接口（DataSource.saveSettings 用）：成功返回改完以后的各项，失败抛 ApiError */
-export async function saveSettings(
-  values: Record<string, SettingValue | null>,
-): Promise<SettingItem[]> {
-  return (await boundApi().patchSettings(values)).items;
-}
-
-/** 测试凭据的接口（DataSource.probeSettings 用）：通没通都是成功返回，送的值不合规、凭据不齐抛 ApiError（400） */
-export async function probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
-  return boundApi().probeSettings(req);
-}
-
-/** 测试连接的接口（DataSource.testSettings 用）：通没通都是成功返回，送的值不合规抛 ApiError（400） */
-export async function testSettings(
-  values: Record<string, SettingValue | null>,
-): Promise<SettingsTestResponse> {
-  return boundApi().testSettings(values);
-}
-
 /** 恢复成功以后：这一项没存进去的值、原因、刚存好的「已保存 · 撤销」都不再有意义 */
 export function forgetItemState(name: string) {
   queued.delete(name);
@@ -268,7 +246,7 @@ async function send(
   let saved: SettingItem[] | undefined;
   let error: unknown;
   try {
-    saved = await getSource().saveSettings({ [name]: value });
+    saved = (await boundApi().patchSettings({ [name]: value })).items;
   } catch (e) {
     error = e;
   }
@@ -327,7 +305,7 @@ export async function commit(
 ): Promise<boolean> {
   const s = settings.get();
   const item = s.items[name];
-  if (!isValueItem(item) || link.get().phase === 'down') return false;
+  if (!isValueItem(item) || isDown()) return false;
   const v = cleanValue(item, raw);
   if (s.busy[name]) {
     // 和正在存的是同一个值就不用再排一次
@@ -343,10 +321,7 @@ export async function commit(
     }
     return false;
   }
-  const problem = checkValue(item, v, (other) => {
-    const o = s.items[other];
-    return isValueItem(o) ? o.value : undefined;
-  });
+  const problem = checkValue(item, v, (other) => storedValue(s.items, other));
   settings.set({
     pending: { ...s.pending, [name]: v },
     errors: problem ? { ...s.errors, [name]: problem } : without(s.errors, name),
@@ -379,7 +354,7 @@ export function revert(name: string) {
 export function undo(name: string) {
   const s = settings.get();
   const flash = s.flash[name];
-  if (!flash || s.busy[name] || link.get().phase === 'down') return;
+  if (!flash || s.busy[name] || isDown()) return;
   void send(name, flash.undo, { quiet: true, retry: { undo: flash.undo } });
 }
 
@@ -388,6 +363,6 @@ export function undo(name: string) {
  * 和 commit 不同，不比较「和存着的是不是一样」（恢复以后存着的可能正好和原来的值一样，但来历要回到设置文件）
  */
 export function putBack(name: string, value: SettingValue | null): Promise<boolean> {
-  if (link.get().phase === 'down') return Promise.resolve(false);
+  if (isDown()) return Promise.resolve(false);
   return send(name, value, { quiet: true, retry: { undo: value } });
 }

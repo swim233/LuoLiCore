@@ -3,6 +3,7 @@ import { startLitGrain } from '@luoli/ui/lit';
 import { motionOn } from '@luoli/ui/motion';
 import { prefs } from './lib/prefs';
 import { installDraftGuard } from './model/drafts';
+import { setLeaveView } from './model/session';
 import { status } from './model/status';
 import { NOW_DEF } from './widgets/now/Now';
 import { SESSIONS_DEF } from './widgets/sessions/Sessions';
@@ -11,6 +12,7 @@ import { TASKS_DEF } from './widgets/tasks/Tasks';
 import { TODAY_DEF } from './widgets/today/Today';
 import { desk, registerWidget } from './state/desk';
 import { closeFull } from './state/actions';
+import { leavePanel } from './state/leave';
 import { closePop, nowPop } from './state/now-pop';
 import { installBubbleFrame } from '@luoli/ui/chat';
 import { hideGlides, installWheel } from '@luoli/ui/scroll';
@@ -35,6 +37,8 @@ export function boot() {
   registerWidget(SETTINGS_DEF);
   registerWidget(TODAY_DEF);
   registerWidget(TASKS_DEF);
+  /* 退出登录、登录被撤掉时，会话层回登录页之前先收起面板上开着的东西 */
+  setLeaveView(leavePanel);
   /* 桌面卡片的入场：全屏、形变一开始，已经入场的卡片全部退场 */
   installLit();
   /* 和核心服务的连接断了：整页的光面压暗（库的 data-lit-dim） */

@@ -2,14 +2,8 @@ import type { DataSource } from '../model/source';
 import { applyAvatarEvent, loadAvatars } from '../model/avatars';
 import { applyHello } from '../model/live-feed';
 import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from '../model/memory';
-import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from '../model/prompts';
-import {
-  applySettingsEvent,
-  loadSettings,
-  probeSettings,
-  saveSettings,
-  testSettings,
-} from '../model/settings';
+import { applyPromptEvent, loadPrompts } from '../model/prompts';
+import { applySettingsEvent, loadSettings } from '../model/settings';
 import { setLink } from '../model/link';
 import { applyImageDescription } from '../model/viewer';
 import { status } from '../model/status';
@@ -92,12 +86,7 @@ export const mockSource: DataSource & { resync(): void } = {
   markRead,
   cancelTask,
   loadSettings: () => void loadSettings(),
-  saveSettings,
-  testSettings,
-  probeSettings,
   loadPrompts: () => void loadPrompts(),
-  savePrompt: savePromptText,
-  restorePrompt: restorePromptText,
   // 网页对话：在浏览器里模拟洛璃服务的对话接口（mock-chat.ts），和正式构建走同一份界面代码
   chat: mockChatApi,
 };

@@ -2,7 +2,7 @@ import { createStore, useStore } from '@luoli/ui/store';
 import { storage } from '@luoli/ui/storage';
 import { getMotionMode, setMotionMode } from '@luoli/ui/motion';
 
-/* 用户偏好：存 localStorage（键同第 4.1 版）。以前存过的 hover（悬停效果）、collapse、autoNow（「此刻」自动展开、缩回，已经没有这两项）读的时候忽略，下次存时不再写回。
+/* 用户偏好：存 localStorage。以前存过的 hover（悬停效果）、collapse、autoNow（「此刻」自动展开、缩回，已经没有这两项）读的时候忽略，下次存时不再写回。
    动画开关只在组件库里（@luoli/ui/motion，读它用 motionOn()、useMotionOn()），库不存储：这里替它记住用户的选择。
    只有用户亲手拨过开关才记住（存成 motion: true/false），启动时交给库；没拨过不存这一项，库跟随系统的「减少动态效果」 */
 const PREFS_KEY = 'luoli-webui-demo-prefs-v2';

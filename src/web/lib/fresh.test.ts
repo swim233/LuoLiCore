@@ -9,7 +9,7 @@ describe('刚出现的记账', () => {
     expect(isFresh(s, 'b', true, 0)).toBe(false);
   });
 
-  it('打开以后第一次见到的是新的；动画放完之前重渲染多少次都还是新的（以前第二次就不是了）', () => {
+  it('打开以后第一次见到的是新的；动画放完之前重渲染多少次都还是新的', () => {
     const s = openFresh('c:1', ['a'], 1);
     expect(isFresh(s, 'x', true, 1000)).toBe(true);
     expect(isFresh(s, 'x', true, 1040)).toBe(true);

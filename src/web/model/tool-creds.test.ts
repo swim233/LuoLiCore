@@ -1,15 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type {
-  SettingItem,
-  SettingValue,
-  SettingsProbeRequest,
-  SettingsProbeResponse,
-} from '../../server/types';
+import type { SettingItem } from '../../server/types';
 import { ApiError } from './api';
 import { link } from './link';
 import { settings } from './settings';
-import { setSource } from './source';
-import type { DataSource } from './source';
+import { bindApi } from './sync';
+import { fakeApi, resetSettings } from './test-kit';
 import {
   clearToolCred,
   dropToolCred,
@@ -21,7 +16,7 @@ import {
 } from './tool-creds';
 
 /* 一组工具的凭据（在线搜索的 API key）：保存、清除是马上送出，成败以后密码框和红字怎么样；测试测存着的，密码框里有字时测框里的。
-   数据源换成假的，结果由测试里的 deferred 控制 */
+   接口换成假的，结果由测试里的 deferred 控制 */
 
 const key: SettingItem = {
   name: 'K',
@@ -34,47 +29,16 @@ const key: SettingItem = {
   set: true,
 };
 
-interface SaveCall {
-  values: Record<string, SettingValue | null>;
-  ok(items: SettingItem[]): void;
-  fail(e: unknown): void;
-}
-interface ProbeCall {
-  req: SettingsProbeRequest;
-  ok(r: SettingsProbeResponse): void;
-  fail(e: unknown): void;
-}
-let saves: SaveCall[] = [];
-let probes: ProbeCall[] = [];
-const source = {
-  kind: 'mock',
-  saveSettings: (values: Record<string, SettingValue | null>) =>
-    new Promise<SettingItem[]>((ok, fail) => saves.push({ values, ok, fail })),
-  probeSettings: (req: SettingsProbeRequest) =>
-    new Promise<SettingsProbeResponse>((ok, fail) => probes.push({ req, ok, fail })),
-  loadSettings: () => {},
-} as unknown as DataSource;
+const fake = fakeApi();
+const { saves, probes } = fake;
 
 const creds = [{ name: 'K', label: 'API key' }];
 
 beforeEach(() => {
-  saves = [];
-  probes = [];
-  setSource(source);
+  fake.clear();
+  bindApi(fake.api);
   link.set({ phase: 'ready' });
-  settings.set({
-    load: 'ready',
-    loadError: '',
-    items: { K: key },
-    startup: [],
-    tools: [],
-    toolGroups: [],
-    services: [],
-    pending: {},
-    errors: {},
-    busy: {},
-    flash: {},
-  });
+  resetSettings([key]);
   toolCreds.set({ edits: {}, busy: {}, errors: {}, probe: {} });
 });
 

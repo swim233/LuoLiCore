@@ -3,15 +3,7 @@ import type { AuthApi, AuthStatus } from './auth-api';
 import type { DataSource } from './source';
 
 /* 会话：打开页面时查登录、登录丢了怎么判断、退出和登录被撤掉后回登录页（正式构建里整页重新加载）、登录页上的登录和自动填充。
-   登录接口、数据源、收全屏都换成假的；每条用例重新载入 session.ts（它里面有「登录是不是已经没了」这类模块级的状态） */
-
-/* 收全屏等界面上的事换成直接摆出登录页；每次现取 auth（每条用例重新载入了模块，工厂只跑一次） */
-vi.mock('../state/leave', () => ({
-  leavePanel: vi.fn(async (hint, over) => {
-    const { showLogin } = await import('./auth');
-    showLogin(hint, over);
-  }),
-}));
+   登录接口、数据源、收全屏都换成假的（收全屏用 setLeaveView 装一个直接摆出登录页的）；每条用例重新载入 session.ts（它里面有「登录是不是已经没了」这类模块级的状态） */
 
 const LOGGED_OUT: AuthStatus = {
   loggedIn: false,
@@ -69,9 +61,9 @@ async function setup(
   const { setSource } = await import('./source');
   setSource({ kind, start: startSource } as unknown as DataSource);
   const session = await import('./session');
-  const { auth } = await import('./auth');
-  const leave = await import('../state/leave');
-  (leave.leavePanel as unknown as ReturnType<typeof vi.fn>).mockClear();
+  const { auth, showLogin } = await import('./auth');
+  const leavePanel = vi.fn(async (hint, over) => showLogin(hint, over));
+  session.setLeaveView(leavePanel);
   return {
     session,
     AuthError,
@@ -81,7 +73,7 @@ async function setup(
     api,
     stopSource,
     startSource,
-    leavePanel: leave.leavePanel as unknown as ReturnType<typeof vi.fn>,
+    leavePanel,
     reload,
     store,
   };

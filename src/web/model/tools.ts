@@ -2,17 +2,17 @@ import { useMemo } from 'react';
 import { createStore, useStore } from '@luoli/ui/store';
 import type { SettingValue, SettingsService, SettingsToolGroup } from '../../server/types';
 import { ApiError, settingProblems } from './api';
-import { link } from './link';
+import { isDown } from './link';
 import { mergeSaved, settings, useSettings } from './settings';
 import { problemText } from './settings-rules';
-import { getSource } from './source';
+import { without } from './store-util';
+import { boundApi } from './sync';
 import { groupToggleValues, serviceItems, stopNeedsConfirm, toolToggleValues } from './tools-rules';
 import type { ToolsData } from './tools-rules';
 
 /* 「工具与服务」里开关的状态和操作（ADR-0023）：拨一组的开关、拨一个工具的开关、启用和停用服务，都是马上送出（PATCH /api/settings），
    成功后把响应里自己送的那几项换进来（别的标签页改了由 settings 事件带来）。存的时候开关旁边转圈（busy），这期间不能再拨；
-   没存进去时返回一句原因（界面用底部的提示写），开关回到存着的样子（存着的值没动）。停用先过确认框（有监听任务在用时，见 tools-rules.ts 的 stopNeedsConfirm）。
-   数据源是 source.ts 里的 saveSettings。 */
+   没存进去时返回一句原因（界面用底部的提示写），开关回到存着的样子（存着的值没动）。停用先过确认框（有监听任务在用时，见 tools-rules.ts 的 stopNeedsConfirm）。 */
 
 interface ToolsUiState {
   /** 正在存的开关：g:组的 id、t:工具名、s:服务名 */
@@ -24,21 +24,28 @@ interface ToolsUiState {
 export const toolsUi = createStore<ToolsUiState>({ busy: {}, stopping: null });
 export const useToolsUi = () => useStore(toolsUi, (s) => s);
 
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
+type SettingsSlice = Pick<
+  ReturnType<typeof settings.get>,
+  'items' | 'tools' | 'toolGroups' | 'services'
+>;
+const dataOf = ({ items, tools, toolGroups, services }: SettingsSlice): ToolsData => ({
+  items,
+  tools,
+  groups: toolGroups,
+  services,
+});
 
 /** 现在手里的设置（组、工具、服务、各项） */
 function toolsData(): ToolsData {
-  const s = settings.get();
-  return { items: s.items, tools: s.tools, groups: s.toolGroups, services: s.services };
+  return dataOf(settings.get());
 }
 
 /** 画这一分组用的数据（组件里用；别的标签页改了、事件来了跟着变） */
 export function useToolsData(): ToolsData {
-  const s = useSettings();
+  const { items, tools, toolGroups, services } = useSettings();
   return useMemo(
-    () => ({ items: s.items, tools: s.tools, groups: s.toolGroups, services: s.services }),
-    [s.items, s.tools, s.toolGroups, s.services],
+    () => dataOf({ items, tools, toolGroups, services }),
+    [items, tools, toolGroups, services],
   );
 }
 
@@ -57,12 +64,12 @@ async function sendSwitches(
   key: string,
   values: Record<string, SettingValue>,
 ): Promise<string | null | undefined> {
-  if (toolsUi.get().busy[key] || link.get().phase === 'down' || !Object.keys(values).length) {
+  if (toolsUi.get().busy[key] || isDown() || !Object.keys(values).length) {
     return undefined;
   }
   toolsUi.set((s) => ({ busy: { ...s.busy, [key]: true } }));
   try {
-    const saved = await getSource().saveSettings(values);
+    const saved = (await boundApi().patchSettings(values)).items;
     mergeSaved(saved, Object.keys(values));
     return null;
   } catch (e) {

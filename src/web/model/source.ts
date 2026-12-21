@@ -1,14 +1,6 @@
 import type { ChatApi } from './chat-api';
 import type { QuoteMeta } from './quote';
 import type { ImageInfo, ModelCall, Part, ToolResultInfo } from './types';
-import type {
-  PromptItem,
-  SettingItem,
-  SettingValue,
-  SettingsProbeRequest,
-  SettingsProbeResponse,
-  SettingsTestResponse,
-} from '../../server/types';
 
 /* 数据源：数据层（db、bus、status、nowModel）的「进口」。
    部件读的是客户端的数据层，不关心数据从哪来；数据源负责把数据灌进去、把实时事件发到总线上，并提供界面要用的几个操作。
@@ -32,18 +24,8 @@ export interface DataSource {
   cancelTask(id: number): Promise<void>;
   /** 取一次设置（设置的分组读取失败后点「重试」）。连上核心服务（含重连）后数据源自己取，见 settings.ts */
   loadSettings(): void;
-  /** 改设置：成功时返回改完以后的各项；失败抛 ApiError（400 带各项的原因，别的状态码是核心服务没响应） */
-  saveSettings(values: Record<string, SettingValue | null>): Promise<SettingItem[]>;
-  /** 测试连接（接口四项）：把送去的几项（没送的用当前的）发一次最小的请求，不保存。通没通都是成功返回；送的值不合规抛 ApiError（400 带原因） */
-  testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse>;
-  /** 测试凭据（服务、工具）：用送去的值（没送的用当前的）测一次，不保存。通没通都是成功返回；送的值不合规、凭据不齐抛 ApiError（400 带原因） */
-  probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse>;
   /** 取一次提示词（提示词的分组读取失败后点「重试」）。连上核心服务（含重连）后数据源自己取，见 prompts.ts */
   loadPrompts(): void;
-  /** 保存一个提示词的内容：成功时返回新的样子；失败抛 ApiError（400 带各条原因，别的状态码是核心服务没响应） */
-  savePrompt(id: string, text: string): Promise<PromptItem>;
-  /** 恢复一个提示词的默认内容：成功时返回新的样子；失败抛 ApiError（409 是不能恢复，别的状态码是核心服务没响应） */
-  restorePrompt(id: string): Promise<PromptItem>;
   /** 网页对话要用的服务接口：发消息、中止、上传图片（正式构建是洛璃服务的 HTTP 接口，开发模式在浏览器里模拟） */
   chat: ChatApi;
 }

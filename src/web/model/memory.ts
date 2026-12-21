@@ -8,7 +8,7 @@ import type {
   MemoryMergeStartEvent,
 } from '../../server/types';
 import { ApiError } from './api';
-import { link } from './link';
+import { isDown } from './link';
 import {
   DEFAULT_LIMITS,
   checkMemory,
@@ -20,6 +20,7 @@ import {
 } from './memory-rules';
 import type { MemoryLimits, MemoryOp } from './memory-rules';
 import { bus } from './bus';
+import { messageOf, without } from './store-util';
 import { applyMemoryCount, boundApi } from './sync';
 
 /* 记忆的数据层（ADR-0019）：每个会话的记忆列表、最近的留底、三个上限，和面板上的操作与草稿。
@@ -68,7 +69,7 @@ interface MemoryState {
   editDrafts: Record<string, Record<string, string>>;
 }
 
-export const memory = createStore<MemoryState>({
+const initialMemory = (): MemoryState => ({
   lists: {},
   busy: {},
   errors: {},
@@ -78,6 +79,7 @@ export const memory = createStore<MemoryState>({
   editing: {},
   editDrafts: {},
 });
+export const memory = createStore<MemoryState>(initialMemory());
 export function useMemory<R>(selector: (s: MemoryState) => R): R {
   return useStore(memory, selector);
 }
@@ -85,10 +87,6 @@ export function useMemory<R>(selector: (s: MemoryState) => R): R {
 /** 一个操作的键：会话、哪种操作、对象（编号、留底的 id；新增、清空没有对象） */
 export const opKey = (convId: string, op: MemoryOp, target: string | number = ''): string =>
   `${convId}|${op}|${target}`;
-
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const emptyList = (): MemoryList => ({
   load: 'loading',
@@ -121,6 +119,7 @@ const watching = new Map<string, number>();
 
 /** 每个会话里合并的事件（merge_start、merge_end）来过的次数：取列表期间来过，列表里的「正在合并」就是旧的，不采用 */
 const mergeGens = new Map<string, number>();
+const bumpMerge = (convId: string) => mergeGens.set(convId, (mergeGens.get(convId) ?? 0) + 1);
 /** 立即合并的请求在路上的会话：回应到之前就来了的 merge_start、merge_end 记在这里（见 mergeMemories） */
 const asking = new Map<string, { started: boolean; result?: MemoryMergeResult }>();
 
@@ -233,16 +232,7 @@ export function resetMemory() {
   watching.clear();
   mergeGens.clear();
   asking.clear();
-  memory.set({
-    lists: {},
-    busy: {},
-    errors: {},
-    merging: {},
-    mine: {},
-    addDrafts: {},
-    editing: {},
-    editDrafts: {},
-  });
+  memory.set(initialMemory());
 }
 
 /**
@@ -292,7 +282,7 @@ function syncMerging(convId: string, on: boolean) {
  */
 export function applyMergeStart(ev: MemoryMergeStartEvent) {
   const convId = ev.conversationId;
-  mergeGens.set(convId, (mergeGens.get(convId) ?? 0) + 1);
+  bumpMerge(convId);
   const ask = asking.get(convId);
   if (ask) {
     ask.started = true;
@@ -323,7 +313,7 @@ function resultOf(ev: MemoryMergeEndEvent): MemoryMergeResult {
 export function applyMergeEnd(ev: MemoryMergeEndEvent) {
   const convId = ev.conversationId;
   const result = resultOf(ev);
-  mergeGens.set(convId, (mergeGens.get(convId) ?? 0) + 1);
+  bumpMerge(convId);
   const ask = asking.get(convId);
   // 本页的请求还在路上、它的开始已经到了：结果先记下，回应到了再说（mergeMemories）
   if (ask?.started) ask.result = result;
@@ -361,7 +351,7 @@ async function run<T>(
   const s = memory.get();
   if (s.busy[key]) return undefined;
   // 连不上核心服务：不发，也不悄悄什么都不做（提示条里的「撤销」点下去没反应用户会以为撤销了），照没响应的写法报一句
-  if (link.get().phase === 'down') {
+  if (isDown()) {
     const message = failedText(op);
     if (record) memory.set((cur) => ({ errors: { ...cur.errors, [key]: message } }));
     return { ok: false, message };
@@ -568,7 +558,7 @@ export async function mergeMemories(
         if (ask.result) bus.emit('memory:merged', { convId, result: ask.result });
         else {
           // 回应到之前就发出去的列表请求，取回来的「正在合并」是旧的：算一次合并的事件，让它不采用
-          mergeGens.set(convId, (mergeGens.get(convId) ?? 0) + 1);
+          bumpMerge(convId);
           memory.set((s) => ({
             merging: { ...s.merging, [convId]: true },
             mine: { ...s.mine, [convId]: true },

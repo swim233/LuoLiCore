@@ -1,24 +1,19 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import type { SettingItem } from '../../server/types';
-import { ApiError, settingProblems } from './api';
-import {
-  credDrafted,
-  credRejections,
-  credValues,
-  probeSeconds,
-  pruneCredDrafts,
-} from './creds-rules';
+import { credDrafted, credRejections, credValues, pruneCredDrafts } from './creds-rules';
+import { rejectionOf } from './draft-rules';
 import type { CredDraft, CredDrafts, CredFoot, CredProblem, ProbeState } from './creds-rules';
-import { link } from './link';
+import { isDown } from './link';
 import { mergeSaved, settings } from './settings';
-import { getSource } from './source';
+import { reachText, secondsText, without } from './store-util';
+import { boundApi } from './sync';
 import { serviceItems, serviceOn } from './tools-rules';
 
 /* 一个服务的凭据的草稿、测试和应用（ADR-0023）。和模型的接口四项（endpoint.ts）一个做法：改了的先是草稿，点「保存」才一起存、
    一起生效（一次 PATCH，一起成败）；「测试」把有草稿的几项连同没改的一起测（POST /api/settings/probe），不保存。
    草稿只留在页面的状态里（这个 store），不进浏览器的存储，刷新就没了；每个服务各自的草稿互不相干；密钥的草稿不写日志。
    应用成功后草稿清掉；没成功时草稿留着，原因写在对应的那一项下面（核心服务指明了哪一项），认不出是哪一项的写在操作条上。
-   和核心服务断开时不能应用、不能测试，草稿留着，重连后接着用。数据源是 source.ts 里的 saveSettings、probeSettings。 */
+   和核心服务断开时不能应用、不能测试，草稿留着，重连后接着用。 */
 
 interface ServiceCredState {
   drafts: CredDrafts;
@@ -58,8 +53,6 @@ function patch(
     return { by: { ...all.by, [service]: { ...cur, ...p } } };
   });
 }
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 
 /** 这个服务的各项凭据（设置里的项，照接口的次序） */
 export const credItems = (service: string): SettingItem[] =>
@@ -135,14 +128,10 @@ export function svcDraftTotal(): number {
 
 /* ---------- 测试 ---------- */
 
-/** 原因：认得的说「核心服务未响应」，核心服务自己报的（503 正在退出等）用它的说明 */
-const reachText = (e: unknown) =>
-  e instanceof ApiError && e.status !== 0 && e.status !== 400 ? e.message : '核心服务未响应';
-
 /** 测试：有草稿的几项送去（没改的用当前的），不保存。没有草稿时测存着的。连不上核心服务、正在测试、正在应用时什么都不做 */
 export async function probeService(service: string): Promise<void> {
   const s = stateOf(service);
-  if (s.probe.phase === 'busy' || s.applying || link.get().phase === 'down') return;
+  if (s.probe.phase === 'busy' || s.applying || isDown()) return;
   const items = credItems(service);
   const values = credValues(items, s.drafts);
   const gen = (probeGen.get(service) ?? 0) + 1;
@@ -150,28 +139,27 @@ export async function probeService(service: string): Promise<void> {
   // 上一次核心服务没收的红字去掉
   patch(service, { probe: { phase: 'busy' }, errors: {}, foot: null });
   try {
-    const res = await getSource().probeSettings({
+    const res = await boundApi().probeSettings({
       service,
       ...(Object.keys(values).length ? { values } : {}),
     });
     if (probeGen.get(service) !== gen) return;
     patch(service, {
       probe: res.ok
-        ? { phase: 'ok', seconds: probeSeconds(res.durationMs) }
+        ? { phase: 'ok', seconds: secondsText(res.durationMs) }
         : { phase: 'fail', error: res.error },
     });
   } catch (e) {
     if (probeGen.get(service) !== gen) return;
-    if (e instanceof ApiError && e.status === 400) {
-      const problems = settingProblems(e);
-      patch(service, {
-        probe: { phase: 'invalid', n: problems?.length || 1 },
-        errors: credRejections(
-          items.map((i) => i.name),
-          problems,
-        ),
-      });
-    } else patch(service, { probe: { phase: 'fail', error: reachText(e) } });
+    const r = rejectionOf(e, (problems) =>
+      credRejections(
+        items.map((i) => i.name),
+        problems,
+      ),
+    );
+    if (r)
+      patch(service, { probe: { phase: 'invalid', n: r.problems?.length || 1 }, errors: r.rows });
+    else patch(service, { probe: { phase: 'fail', error: reachText(e) } });
   }
 }
 
@@ -186,11 +174,11 @@ export async function applyService(service: string): Promise<ApplyOutcome | unde
   const s = stateOf(service);
   const items = credItems(service);
   const names = credDrafted(items, s.drafts);
-  if (!names.length || s.applying || link.get().phase === 'down') return undefined;
+  if (!names.length || s.applying || isDown()) return undefined;
   const values = credValues(items, s.drafts);
   patch(service, { applying: true, errors: {}, foot: null, probe: resetProbe(service) });
   try {
-    const saved = await getSource().saveSettings(values);
+    const saved = (await boundApi().patchSettings(values)).items;
     mergeSaved(saved, names);
     patch(service, (cur) => {
       let drafts = cur.drafts;
@@ -201,17 +189,16 @@ export async function applyService(service: string): Promise<ApplyOutcome | unde
     return { ok: true, enabled: svc ? serviceOn({ items: settings.get().items }, svc) : true };
   } catch (e) {
     patch(service, { applying: false });
-    if (e instanceof ApiError && e.status === 400) {
-      const problems = settingProblems(e);
-      const errors = credRejections(
+    const r = rejectionOf(e, (problems) =>
+      credRejections(
         items.map((i) => i.name),
         problems,
-      );
+      ),
+    );
+    if (r) {
       patch(service, {
-        errors,
-        foot: Object.keys(errors).length
-          ? null
-          : { kind: 'rejected', text: problems?.[0]?.text ?? e.message },
+        errors: r.rows,
+        foot: r.footText === null ? null : { kind: 'rejected', text: r.footText },
       });
     } else patch(service, { foot: { kind: 'failed' } });
     return { ok: false };

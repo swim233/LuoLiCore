@@ -3,6 +3,8 @@ import { AuthError, authApi } from './auth-api';
 import type { Passkey } from './auth-api';
 import { HINT_TEXT, accountErrorText, addPasskeyErrorText, renamedTo } from './auth-rules';
 import { loginMaybeLost } from './guard';
+import { FLASH_MS } from './settings';
+import { without } from './store-util';
 
 /* 设置里「账号」一组的数据：通行密钥的列表、每一把的保存状态。改密码的三个框是表单，状态留在界面里（离开这一组就没了，密码不该留着）。
    登录通知是普通的设置项，走 model/settings.ts。
@@ -38,11 +40,6 @@ export const account = createStore<AccountState>({
 });
 export const useAccount = () => useStore(account, (s) => s);
 
-/** 「已保存 · 撤销」留多久（毫秒），同设置里的 */
-export const RENAME_FLASH_MS = 6000;
-
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 /** 改名、删除没成时写的字（连不上核心服务） */
 const UNREACHABLE = HINT_TEXT.down;
 const codeOf = (e: unknown) => (e instanceof AuthError ? e.code : 'unreachable');
@@ -171,7 +168,7 @@ async function send(id: string, name: string, undoTo: string, quiet = false): Pr
   if (n) {
     setTimeout(() => {
       if (account.get().flash[id]?.n === n) account.set((s) => ({ flash: without(s.flash, id) }));
-    }, RENAME_FLASH_MS);
+    }, FLASH_MS);
   }
   return !failed;
 }

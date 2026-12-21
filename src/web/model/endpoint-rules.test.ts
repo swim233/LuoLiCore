@@ -11,7 +11,6 @@ import {
   endpointValues,
   firstEndpointProblem,
   pruneEndpointDrafts,
-  secondsText,
 } from './endpoint-rules';
 
 /* 接口四项的纯逻辑：哪几项算草稿、送什么、送之前自己先查哪几条、核心服务不收时换成什么字 */
@@ -185,13 +184,5 @@ describe('endpointRejection：核心服务回 400', () => {
     });
     expect(endpointRejection(MODEL, [p(BASE_URL, 'url')])).toBeUndefined();
     expect(endpointRejection(MODEL, undefined)).toBeUndefined();
-  });
-});
-
-describe('secondsText', () => {
-  it('毫秒换成秒，保留一位小数', () => {
-    expect(secondsText(812)).toBe('0.8');
-    expect(secondsText(2049)).toBe('2.0');
-    expect(secondsText(12_340)).toBe('12.3');
   });
 });

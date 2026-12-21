@@ -30,6 +30,7 @@ import {
 } from './memory';
 import { DEFAULT_LIMITS } from './memory-rules';
 import { bindApi } from './sync';
+import { tick } from './test-kit';
 import type { Conversation } from './types';
 
 /* 记忆的数据层：条数、打开时取、事件让开着的重新取、关着的标过期、各个操作等接口回来再改列表、出错换成面板的字、草稿的去留。
@@ -92,7 +93,6 @@ const take = (name: string) => {
   expect(i, `没有 ${name} 的调用`).toBeGreaterThanOrEqual(0);
   return calls.splice(i, 1)[0]!;
 };
-const tick = () => new Promise<void>((res) => setTimeout(res, 0));
 
 const conv = (id: string, memories = 0): Conversation => ({
   id,

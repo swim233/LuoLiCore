@@ -1,8 +1,9 @@
 import type { SettingItem, SettingProblemItem, SettingValue } from '../../server/types';
+import { draftValue, pruneDrafts, textDrafted } from './draft-rules';
 import type { Problem } from './settings-rules';
 
 /* 模型的接口四项（地址、API key、附加请求头、模型）的纯逻辑：哪几项算草稿、送之前自己先查哪几条、核心服务回 400 时换成什么字、
-   应用和测试连接各送什么。不碰界面和网络；状态与操作在 endpoint.ts。界面上的字照 .grill/settings/copy-final.json。 */
+   应用和测试连接各送什么。不碰界面和网络；状态与操作在 endpoint.ts。 */
 
 export const BASE_URL = 'LUOLI_BASE_URL';
 export const API_KEY = 'LUOLI_API_KEY';
@@ -47,7 +48,7 @@ export function isEndpointDraft(
   if (!(name in drafts)) return false;
   const v = drafts[name];
   if (isEndpointSecret(name)) return v === null || (typeof v === 'string' && v.trim() !== '');
-  return typeof v === 'string' && v.trim() !== storedText(items[name]);
+  return textDrafted(v, storedText(items[name]));
 }
 
 /** 算草稿的那几项，照界面上的次序。核心服务没有这一项（版本旧）的不算 */
@@ -68,8 +69,7 @@ export function endpointValues(
 ): Record<string, SettingValue> {
   const values: Record<string, SettingValue> = {};
   for (const name of endpointDrafted(drafts, items)) {
-    const v = drafts[name];
-    values[name] = v === null || v === undefined ? '' : name === HEADERS ? v : v.trim();
+    values[name] = draftValue(drafts[name], name !== HEADERS);
   }
   return values;
 }
@@ -80,16 +80,11 @@ export function pruneEndpointDrafts(
   items: Readonly<Record<string, SettingItem>>,
   focused: string | null,
 ): EndpointDrafts {
-  const next: EndpointDrafts = {};
-  let changed = false;
-  for (const name of ENDPOINT) {
-    if (!(name in drafts)) continue;
-    // 密钥的键在就是输入框开着（值是字符串，可能还是空的）或要清除（null），由「取消」「撤销」去掉，这里不动它
-    const keep = name === focused || isEndpointSecret(name) || isEndpointDraft(name, drafts, items);
-    if (keep) (next as Record<string, unknown>)[name] = drafts[name];
-    else changed = true;
-  }
-  return changed ? next : drafts;
+  // 密钥的键在就是输入框开着（值是字符串，可能还是空的）或要清除（null），由「取消」「撤销」去掉，这里不动它
+  return pruneDrafts(
+    drafts,
+    (name) => name === focused || isEndpointSecret(name) || isEndpointDraft(name, drafts, items),
+  );
 }
 
 /** 送之前自己先查的：地址须填、是合法的 URL、是 http 或 https；模型须填。v 是输入框里的字（这里整理） */
@@ -139,6 +134,3 @@ export function endpointRejection(
       return { code: 'rejected', detail: hit.text };
   }
 }
-
-/** 测试连接的用时：毫秒换成秒，保留一位小数 */
-export const secondsText = (ms: number): string => (Math.max(0, ms) / 1000).toFixed(1);

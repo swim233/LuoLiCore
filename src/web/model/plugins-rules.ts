@@ -28,11 +28,11 @@ function installedValue(
 }
 
 /** 这一刻本页对这个插件的操作：want 是正在送的「已安装」的新值 */
-export interface PluginLocal {
+interface PluginLocal {
   want?: boolean;
 }
 
-export interface PluginStatusView {
+interface PluginStatusView {
   /** 开关显示成开 */
   on: boolean;
   /** 开关不能拨（加载失败的：代码没载入，拨了也装不上） */

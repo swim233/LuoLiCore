@@ -13,7 +13,7 @@ export function tierOf(state: State): Tier {
   if (state === 'idle' || state === 'offline') return 'calm';
   return 'gold';
 }
-/** 部件色：平静是「此刻」原来的 #9fb0ff，金和红照 final.md */
+/** 部件色：平静（空闲、离线）、金（工作中）、红（出错）各一种 */
 export const TIER_HUE: Record<Tier, string> = {
   calm: '#9fb0ff',
   gold: '#e9c987',

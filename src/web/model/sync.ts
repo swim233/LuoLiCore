@@ -3,6 +3,7 @@ import type { Api } from './api';
 import { bus } from './bus';
 import { db, defaultTitle } from './db';
 import type { MsgInfo } from './db';
+import { messageOf } from './store-util';
 import { taskFx } from './task-fx';
 import type { Conversation, MessageEvent, MsgRow, Segment, TaskRow, TodaySummary } from './types';
 import type { ConversationRow } from '../../server/types';
@@ -32,6 +33,13 @@ const toConv = (row: ConversationRow): Conversation => ({
   title: row.title || defaultTitle(row.kind),
 });
 
+/** 这一批会话是一起放进列表的：800 毫秒内不放进场动画 */
+function markBulk(ids: Iterable<string>) {
+  const bulk = new Set(ids);
+  db.bulk = bulk;
+  setTimeout(() => bulk.clear(), 800);
+}
+
 /** 会话列表与今日概况整批换掉（第一次连上、开发模式切换数据；任务清空，取到了另外放，见 applyTasks）。preloaded：同时放进去的会话消息 */
 export function applyReset(
   rows: ConversationRow[],
@@ -43,9 +51,7 @@ export function applyReset(
   db.setConversations(rows.map(toConv));
   db.today = today;
   for (const p of preloaded) preload(p.id, p.rows, p.segs);
-  const bulk = new Set(rows.map((r) => r.id));
-  db.bulk = bulk;
-  setTimeout(() => bulk.clear(), 800);
+  markBulk(rows.map((r) => r.id));
   bus.emit('data:reset', {});
   bus.emit('today:update');
   taskFx.asReplay(() => bus.emit('tasks:update'));
@@ -134,15 +140,20 @@ export function applyResync(rows: ConversationRow[], today: TodaySummary) {
   const ids = new Set(rows.map((r) => r.id));
   for (const c of [...db.conversations]) if (!ids.has(c.id)) applyRemoved(c.id);
   // 列表在连不上时是收起的，连上后各行一起回来，不放进场动画
-  const bulk = new Set(ids);
-  db.bulk = bulk;
-  setTimeout(() => bulk.clear(), 800);
+  markBulk(ids);
   for (const row of rows) {
     const prev = db.conv(row.id);
     if (!prev || !sameRow(prev, row)) applyRow(row);
   }
   applyToday(today);
   for (const id of [...db.msgInfo.keys()]) void catchUp(id);
+}
+
+/** 丢掉一个会话已取到的消息，让打开着的时间线重新取 */
+function dropMessages(convId: string) {
+  db.msgInfo.delete(convId);
+  db.messages.delete(convId);
+  bus.emit('conv:messages', { convId });
 }
 
 /** 重新连上之后，补取一个会话断线期间的变化（见 applyResync） */
@@ -152,18 +163,14 @@ async function catchUp(convId: string) {
   if (!api || !info || !conv) return;
   if (info.state === 'error') {
     // 断线时取失败的：丢掉，时间线重新取
-    db.msgInfo.delete(convId);
-    db.messages.delete(convId);
-    bus.emit('conv:messages', { convId });
+    dropMessages(convId);
     return;
   }
   if (info.state !== 'ready') return;
   const lastKnown = db.msgs(convId).at(-1)?.seq ?? 0;
   const need = (conv.last?.seq ?? 0) - lastKnown;
   if (need > maxPage) {
-    db.msgInfo.delete(convId);
-    db.messages.delete(convId);
-    bus.emit('conv:messages', { convId });
+    dropMessages(convId);
     return;
   }
   const myEpoch = epoch;
@@ -222,7 +229,7 @@ export function applyTasksError(e: unknown) {
   db.taskLoad = {
     state: 'error',
     status: e instanceof ApiError ? e.status : 0,
-    message: e instanceof Error ? e.message : String(e),
+    message: messageOf(e),
   };
   bus.emit('tasks:update');
 }
@@ -296,8 +303,6 @@ function upsertRow(convId: string, message: MsgRow) {
   rows.splice(pos, 0, message);
 }
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 /** 打开一个会话：取最近一批消息和全部段；有未读时一次取到已读位置之后的第一条消息（最多 1000 条）。已经取到或在取就什么也不做 */
 export async function openConversation(convId: string) {
   const conv = db.conv(convId);
@@ -354,7 +359,7 @@ export async function openConversation(convId: string) {
   } catch (e) {
     if (myEpoch !== epoch || db.msgInfo.get(convId) !== info) return;
     info.state = 'error';
-    info.error = errorText(e);
+    info.error = messageOf(e);
     info.pending = [];
   }
   bus.emit('conv:messages', { convId });

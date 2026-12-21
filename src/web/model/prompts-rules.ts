@@ -1,7 +1,7 @@
 import type { PromptItem, PromptProblem } from '../../server/types';
 
 /* 提示词的纯逻辑：正文里用了哪些变量、保存之前自己先查哪几条（和核心服务的规矩相同）、红字的写法、变量那一行的说明、
-   哪份编辑算草稿。不碰界面和网络；状态与操作在 prompts.ts。界面上的字照 .grill/settings/copy-final.json。 */
+   哪份编辑算草稿。不碰界面和网络；状态与操作在 prompts.ts。 */
 
 /** 人设的 id：它不查变量（人设里写什么都行） */
 export const PERSONA = 'persona';

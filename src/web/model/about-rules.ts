@@ -22,7 +22,7 @@ export interface AboutView {
 }
 
 /** 值的来历 */
-export const SOURCE_TEXT: Record<SettingSource, string> = {
+const SOURCE_TEXT: Record<SettingSource, string> = {
   file: '在面板中修改',
   env: '来自 .env',
   default: '默认值',

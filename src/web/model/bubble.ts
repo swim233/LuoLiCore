@@ -1,7 +1,16 @@
 import { getToolName, isToolUIPart } from 'ai';
 import type { ChatPart } from '@luoli/ui/chat';
 import type { ChatMessage } from '../../server/types';
-import { argsLine, isFile, isReasoning, isText, isTool, toolName, toolOutput } from './parts';
+import {
+  argsLine,
+  isFile,
+  isReasoning,
+  isText,
+  isTool,
+  toolFields,
+  toolName,
+  toolOutput,
+} from './parts';
 import type { ReplyEntry } from './replyInfo';
 import { sentFilesPart } from './sent-files';
 import type { MsgRow } from './types';
@@ -35,7 +44,8 @@ export function partsOfRow(row: MsgRow): ChatPart[] {
         streaming: false,
       });
     } else if (isTool(p)) {
-      const files = sentFilesPart(toolName(p), p.state, (p as { output?: unknown }).output);
+      const fields = toolFields(p);
+      const files = sentFilesPart(toolName(p), p.state, fields.output);
       if (files) {
         out.push(files);
         continue;
@@ -43,14 +53,14 @@ export function partsOfRow(row: MsgRow): ChatPart[] {
       const info = row.tools[p.toolCallId];
       const done = p.state === 'output-available';
       const err = p.state === 'output-error';
-      const out_ = done ? toolOutput((p as { output?: unknown }).output) : null;
-      const errorText = err ? ((p as { errorText?: string }).errorText ?? '') : undefined;
+      const out_ = done ? toolOutput(fields.output) : null;
+      const errorText = err ? (fields.errorText ?? '') : undefined;
       out.push({
         kind: 'tool',
         name: info?.title ?? toolName(p),
         state: err ? 'error' : done ? 'ok' : 'running',
-        input: (p as { input?: unknown }).input,
-        label: info?.summary ?? argsLine((p as { input?: unknown }).input),
+        input: fields.input,
+        label: info?.summary ?? argsLine(fields.input),
         ms: info?.durationMs,
         outText: out_?.text,
         chars: info ? info.chars : (out_?.text.length ?? errorText?.length),
@@ -79,14 +89,9 @@ export function partsOfChat(m: ChatMessage, info: ReplyEntry | undefined): ChatP
     } else if (p.type === 'file') {
       if (p.mediaType.startsWith('image/')) out.push({ kind: 'image', info: { src: p.url } });
     } else if (isToolUIPart(p as never)) {
-      const t = p as unknown as {
-        toolCallId: string;
-        state: string;
-        input?: unknown;
-        output?: unknown;
-        errorText?: string;
-      };
-      const files = sentFilesPart(getToolName(p as never), t.state, t.output);
+      const t = p as unknown as { toolCallId: string; state: string };
+      const fields = toolFields(p);
+      const files = sentFilesPart(getToolName(p as never), t.state, fields.output);
       if (files) {
         out.push(files);
         continue;
@@ -94,20 +99,20 @@ export function partsOfChat(m: ChatMessage, info: ReplyEntry | undefined): ChatP
       const live = info?.tools.get(t.toolCallId);
       const done = t.state === 'output-available';
       const err = t.state === 'output-error';
-      const o = done ? toolOutput(t.output) : null;
+      const o = done ? toolOutput(fields.output) : null;
       out.push({
         kind: 'tool',
         name: live?.title ?? getToolName(p as never),
         state: err ? 'error' : done ? 'ok' : 'running',
-        input: t.input,
-        label: live?.summary ?? argsLine(t.input),
+        input: fields.input,
+        label: live?.summary ?? argsLine(fields.input),
         ms: live?.ms,
         outText: o ? o.text.slice(0, OUT_CHARS) : undefined,
-        chars: o?.text.length ?? t.errorText?.length,
+        chars: o?.text.length ?? fields.errorText?.length,
         truncated: !!o && o.text.length > OUT_CHARS,
         // 结果里的图片：流里是 luoli-file: 地址，真正的取图地址在服务的 tool-end 事件里，按顺序对上
         images: (o?.images ?? []).map((_, i) => live?.images?.[i]),
-        errorText: err ? (t.errorText ?? live?.error ?? '') : undefined,
+        errorText: err ? (fields.errorText ?? live?.error ?? '') : undefined,
       });
     }
   }

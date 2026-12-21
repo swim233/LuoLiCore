@@ -7,14 +7,8 @@ import { db } from './db';
 import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
 import { setLink } from './link';
 import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from './memory';
-import { applyPromptEvent, loadPrompts, restorePromptText, savePromptText } from './prompts';
-import {
-  applySettingsEvent,
-  loadSettings,
-  probeSettings,
-  saveSettings,
-  testSettings,
-} from './settings';
+import { applyPromptEvent, loadPrompts } from './prompts';
+import { applySettingsEvent, loadSettings } from './settings';
 import type { DataSource } from './source';
 import {
   applyMessage,
@@ -221,11 +215,6 @@ export const liveSource: DataSource = {
   markRead,
   cancelTask,
   loadSettings: () => void loadSettings(),
-  saveSettings,
-  testSettings,
-  probeSettings,
   loadPrompts: () => void loadPrompts(),
-  savePrompt: savePromptText,
-  restorePrompt: restorePromptText,
   chat: httpChatApi,
 };

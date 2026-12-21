@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PromptItem } from '../../server/types';
 import { ApiError } from './api';
-import type { Api } from './api';
 import { draftCount, draftTotal } from './drafts';
 import { link } from './link';
 import { MAX_PROMPT_BODY } from './prompts-rules';
@@ -15,12 +14,11 @@ import {
   setPromptDraft,
   textOf,
 } from './prompts';
-import { setSource } from './source';
-import type { DataSource } from './source';
 import { bindApi } from './sync';
+import { fakeApi, tick } from './test-kit';
 
 /* 提示词的数据层：读、事件按 id 换、草稿怎么记、保存送什么、成败以后草稿怎么样、别处保存了同一份草稿不动。
-   数据源与接口换成假的，结果由测试里的 deferred 控制 */
+   接口换成假的，结果由测试里的 deferred 控制 */
 
 const prompt = (id: string, text: string, required: string[] = [], optional: string[] = []) =>
   ({
@@ -37,32 +35,17 @@ const fixtures = (): PromptItem[] => [
   prompt('summary', '摘要 {{scope}}', ['scope'], ['maxChars']),
 ];
 
-interface SaveCall {
-  id: string;
-  text: string;
-  ok(item: PromptItem): void;
-  fail(e: unknown): void;
-}
-let saves: SaveCall[] = [];
 let fetched: Array<{ ok(items: PromptItem[]): void; fail(e: unknown): void }> = [];
-const source = {
-  kind: 'mock',
-  savePrompt: (id: string, text: string) =>
-    new Promise<PromptItem>((ok, fail) => saves.push({ id, text, ok, fail })),
-} as unknown as DataSource;
-const api = {
+const fake = fakeApi({
   prompts: () =>
-    new Promise<{ prompts: PromptItem[] }>((res, rej) =>
-      fetched.push({ ok: (prompts) => res({ prompts }), fail: rej }),
-    ),
-} as unknown as Api;
-const tick = () => new Promise<void>((res) => setTimeout(res, 0));
+    new Promise((res, rej) => fetched.push({ ok: (prompts) => res({ prompts }), fail: rej })),
+});
+const { promptSaves: saves } = fake;
 
 beforeEach(() => {
-  saves = [];
+  fake.clear();
   fetched = [];
-  setSource(source);
-  bindApi(api);
+  bindApi(fake.api);
   link.set({ phase: 'ready' });
   prompts.set({
     load: 'ready',

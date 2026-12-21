@@ -134,13 +134,6 @@ describe('改密码', () => {
     expect(await code(change())).toBe('paused');
     expect(alarm).not.toHaveBeenCalled();
   });
-  it('401 是登录丢了：报警，面板这边抛 unauthorized', async () => {
-    const alarm = vi.fn();
-    setLoginCheck(alarm);
-    route('POST', '/api/auth/password', { status: 401, body: { error: '未登录' } });
-    expect(await code(change())).toBe('unauthorized');
-    expect(alarm).toHaveBeenCalledTimes(1);
-  });
   it('进行时登记着：会话层查登录状态要等它结束（那时 cookie 已经是新的）', async () => {
     let release!: () => void;
     route('POST', '/api/auth/password', { status: 200 });
@@ -219,15 +212,6 @@ describe('通行密钥的列表、改名、删除', () => {
       body: { code: 'not-found', error: '通行密钥不存在' },
     });
     await expect(httpAuth.deletePasskey('k1')).rejects.toMatchObject({ code: 'rejected' });
-  });
-  it('列表、改名、删除遇到 401：报警并抛 unauthorized', async () => {
-    const alarm = vi.fn();
-    setLoginCheck(alarm);
-    route('GET', '/api/auth/passkeys', { status: 401 });
-    expect(await code(httpAuth.passkeys())).toBe('unauthorized');
-    route('DELETE', '/api/auth/passkeys/k1', { status: 401 });
-    expect(await code(httpAuth.deletePasskey('k1'))).toBe('unauthorized');
-    expect(alarm).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -393,11 +377,37 @@ describe('添加通行密钥', () => {
     route('POST', '/api/auth/passkeys', { status: 400, body: { code: 'passkey-failed' } });
     await expect(add().done).rejects.toMatchObject({ code: 'failed', reason: undefined });
   });
-  it('密码这一步和提交这一步遇到 401：报警（登录丢了）', async () => {
+});
+
+describe('要登录的接口回 401：登录丢了，报警一次并抛 unauthorized', () => {
+  /** 密码这一步过了（浏览器也创建好了），提交这一步才回 401 */
+  const addSubmit = () => {
+    route('POST', '/api/auth/passkeys/options', { status: 200, body: CREATION_OPTIONS });
+    fakeBrowser({});
+    return httpAuth.addPasskey('pw', vi.fn());
+  };
+  it.each([
+    ['列表', 'GET', '/api/auth/passkeys', () => httpAuth.passkeys()],
+    ['改名', 'PATCH', '/api/auth/passkeys/k1', () => httpAuth.renamePasskey('k1', 'x')],
+    ['删除', 'DELETE', '/api/auth/passkeys/k1', () => httpAuth.deletePasskey('k1')],
+    [
+      '改密码',
+      'POST',
+      '/api/auth/password',
+      () => httpAuth.changePassword('old', 'newpassword123'),
+    ],
+    [
+      '添加：密码这一步',
+      'POST',
+      '/api/auth/passkeys/options',
+      () => httpAuth.addPasskey('pw', vi.fn()),
+    ],
+    ['添加：提交这一步', 'POST', '/api/auth/passkeys', addSubmit],
+  ])('%s', async (_name, method, path, run) => {
     const alarm = vi.fn();
     setLoginCheck(alarm);
-    route('POST', '/api/auth/passkeys/options', { status: 401 });
-    expect(await code(add().done)).toBe('unauthorized');
+    route(method, path, { status: 401 });
+    expect(await code(run())).toBe('unauthorized');
     expect(alarm).toHaveBeenCalledTimes(1);
   });
 });

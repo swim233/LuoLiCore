@@ -1,11 +1,13 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import { ApiError, settingProblems } from './api';
-import { credProblemText, credRejections, probeSeconds } from './creds-rules';
+import { credProblemText, credRejections } from './creds-rules';
 import type { ProbeState } from './creds-rules';
-import { link } from './link';
+import { rejectionOf } from './draft-rules';
+import { isDown } from './link';
 import { mergeSaved } from './settings';
 import { problemText, rejectedProblem } from './settings-rules';
-import { getSource } from './source';
+import { reachText, secondsText, without } from './store-util';
+import { boundApi } from './sync';
 
 /* 一组工具的凭据（现在只有在线搜索的 API key，ADR-0023）：和服务的凭据不同，不是草稿，保存、清除是马上送出（PATCH /api/settings），
    成功后底部的提示说「已保存：{名称}」「已清除：{名称}」。密码框里没存的字只留在页面的状态里（edits：键在就是输入的地方开着）。
@@ -30,9 +32,6 @@ export const toolCreds = createStore<ToolCredState>({
   probe: {},
 });
 export const useToolCreds = () => useStore(toolCreds, (s) => s);
-
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 
 /** 测试的第几次：字变了、保存了，上一次还没回来的结果作废（按工具名） */
 const probeGen = new Map<string, number>();
@@ -70,13 +69,13 @@ async function put(
   tool: string | undefined,
   value: string,
 ): Promise<boolean | undefined> {
-  if (toolCreds.get().busy[name] || link.get().phase === 'down') return undefined;
+  if (toolCreds.get().busy[name] || isDown()) return undefined;
   toolCreds.set((s) => ({
     busy: { ...s.busy, [name]: true },
     errors: without(s.errors, name),
   }));
   try {
-    const saved = await getSource().saveSettings({ [name]: value });
+    const saved = (await boundApi().patchSettings({ [name]: value })).items;
     mergeSaved(saved, [name]);
     if (tool) bump(tool);
     toolCreds.set((s) => ({
@@ -108,17 +107,13 @@ export function saveToolCred(name: string, label: string, tool: string | undefin
 export const clearToolCred = (name: string, label: string, tool: string | undefined) =>
   put(name, label, tool, '');
 
-/** 原因：认得的说「核心服务未响应」，核心服务自己报的（503 正在退出等）用它的说明 */
-const reachText = (e: unknown) =>
-  e instanceof ApiError && e.status !== 0 && e.status !== 400 ? e.message : '核心服务未响应';
-
 /** 测试这个工具的凭据：密码框里有字时测框里的（name 是那一项），没有时测存着的。连不上核心服务、正在测试时什么都不做 */
 export async function probeTool(
   tool: string,
   creds: ReadonlyArray<{ name: string; label: string }>,
 ): Promise<void> {
   const names = creds.map((c) => c.name);
-  if (toolCreds.get().probe[tool]?.phase === 'busy' || link.get().phase === 'down') return;
+  if (toolCreds.get().probe[tool]?.phase === 'busy' || isDown()) return;
   const s = toolCreds.get();
   const values: Record<string, string> = {};
   for (const name of names) {
@@ -139,23 +134,22 @@ export async function probeTool(
     }));
   };
   try {
-    const res = await getSource().probeSettings({
+    const res = await boundApi().probeSettings({
       tool,
       ...(Object.keys(values).length ? { values } : {}),
     });
     done(
       res.ok
-        ? { phase: 'ok', seconds: probeSeconds(res.durationMs) }
+        ? { phase: 'ok', seconds: secondsText(res.durationMs) }
         : { phase: 'fail', error: res.error },
     );
   } catch (e) {
-    if (e instanceof ApiError && e.status === 400) {
-      const problems = settingProblems(e);
-      const rejections = credRejections(names, problems);
+    const r = rejectionOf(e, (problems) => credRejections(names, problems));
+    if (r) {
       done(
-        { phase: 'invalid', n: problems?.length || 1 },
+        { phase: 'invalid', n: r.problems?.length || 1 },
         Object.fromEntries(
-          Object.entries(rejections).map(([name, p]) => [
+          Object.entries(r.rows).map(([name, p]) => [
             name,
             credProblemText(p, creds.find((c) => c.name === name)?.label ?? name),
           ]),

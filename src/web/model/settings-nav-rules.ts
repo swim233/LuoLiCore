@@ -78,7 +78,7 @@ export function selGone(sel: Sel, c: SelContext): boolean {
 }
 
 /** 分组里判断「有没有能点的行」用得到的那一部分定义 */
-export interface PickGroup {
+interface PickGroup {
   /** 整个分组是自己的版面（提示词、工具与服务的列表，运行信息的只读几节） */
   custom?: string;
   /** 一节节的行；每个字段只看名字 */

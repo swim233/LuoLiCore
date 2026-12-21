@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type {
   SettingItem,
-  SettingValue,
   SettingsKept,
   SettingsKeptDeleteRequest,
   SettingsKeptDeleteResponse,
@@ -9,7 +8,6 @@ import type {
   SettingsService,
 } from '../../server/types';
 import { ApiError } from './api';
-import type { Api } from './api';
 import { link } from './link';
 import {
   askForget,
@@ -21,12 +19,11 @@ import {
   togglePlugin,
 } from './plugins';
 import { settings } from './settings';
-import { setSource } from './source';
-import type { DataSource } from './source';
 import { bindApi } from './sync';
+import { fakeApi, resetSettings } from './test-kit';
 
 /* 「插件」一节里的操作：拨「已安装」送什么、存的时候的样子、没装上的原因、关掉先过确认框，删留着的设置。
-   数据源、接口换成假的，结果由测试里的 deferred 控制 */
+   接口换成假的，结果由测试里的 deferred 控制 */
 
 const installedItem = (value: boolean): SettingItem =>
   ({
@@ -65,29 +62,16 @@ const svc = (monitorTasks: number): SettingsService =>
     monitorTasks,
   }) as SettingsService;
 
-interface SaveCall {
-  values: Record<string, SettingValue | null>;
-  ok(items: SettingItem[]): void;
-  fail(e: unknown): void;
-}
-let saves: SaveCall[] = [];
-const source = {
-  kind: 'mock',
-  saveSettings: (values: Record<string, SettingValue | null>) =>
-    new Promise<SettingItem[]>((ok, fail) => saves.push({ values, ok, fail })),
-  loadSettings: () => {},
-} as unknown as DataSource;
-
 interface DeleteCall {
   req: SettingsKeptDeleteRequest;
   ok(res: SettingsKeptDeleteResponse): void;
   fail(e: unknown): void;
 }
 let deletes: DeleteCall[] = [];
-const api = {
-  deleteKept: (req: SettingsKeptDeleteRequest) =>
-    new Promise<SettingsKeptDeleteResponse>((ok, fail) => deletes.push({ req, ok, fail })),
-} as unknown as Api;
+const fake = fakeApi({
+  deleteKept: (req) => new Promise((ok, fail) => deletes.push({ req, ok, fail })),
+});
+const { saves } = fake;
 
 const KEPT: SettingsKept[] = [
   { block: 'gone', reason: 'missing', keys: ['A', 'B'] },
@@ -98,28 +82,13 @@ const status = () => settings.get().plugins[0].status;
 const stored = () => (settings.get().items.LUOLI_PLUGIN_DEMO as { value: boolean }).value;
 
 function load(plugin = demo(), on = false, services: SettingsService[] = []) {
-  settings.set({
-    load: 'ready',
-    loadError: '',
-    items: { LUOLI_PLUGIN_DEMO: installedItem(on) },
-    startup: [],
-    tools: [],
-    toolGroups: [],
-    services,
-    plugins: [plugin],
-    kept: KEPT,
-    pending: {},
-    errors: {},
-    busy: {},
-    flash: {},
-  });
+  resetSettings([installedItem(on)], { services, plugins: [plugin], kept: KEPT });
 }
 
 beforeEach(() => {
-  saves = [];
+  fake.clear();
   deletes = [];
-  setSource(source);
-  bindApi(api);
+  bindApi(fake.api);
   link.set({ phase: 'ready' });
   pluginsUi.set({
     want: {},

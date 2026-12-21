@@ -119,7 +119,7 @@ export function applyImageDescription(ev: ImageDescriptionEvent) {
 }
 
 /** 看图层显示的图：底子加上取回来的大小、描述；还在取（或取失败）时，这次打开之前取过的详情先顶着，没有就只有底子里的尺寸 */
-export function mergeDetail(src: ViewerSource, entry: DetailEntry | undefined): ViewerImage {
+function mergeDetail(src: ViewerSource, entry: DetailEntry | undefined): ViewerImage {
   const d = entry?.detail;
   const img = src.image;
   const meta = sizeLine(

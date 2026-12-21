@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { PromptItem, SettingItem, SettingValue } from '../../server/types';
+import type { PromptItem, SettingItem } from '../../server/types';
 import { ApiError } from './api';
 import { changedRows, promptKey } from './changed-rules';
 import type { ChangedRow } from './changed-rules';
@@ -7,29 +7,14 @@ import { link } from './link';
 import { prompts } from './prompts';
 import { clearRestoreError, clearRestoreErrors, restoreRow, restoring } from './restore';
 import { settings } from './settings';
-import { setSource } from './source';
-import type { DataSource } from './source';
+import { bindApi } from './sync';
+import { fakeApi, resetSettings, tick } from './test-kit';
 
 /* 恢复：设置的项送 null、提示词调恢复接口；请求期间这一行不能再点；成功后返回「撤销」（密钥没有）；
-   没成功时原因留在这一行；连不上时不发。数据源换成假的，结果由测试里的 deferred 控制 */
+   没成功时原因留在这一行；连不上时不发。接口换成假的，结果由测试里的 deferred 控制 */
 
-interface Call<T> {
-  args: unknown[];
-  ok(v: T): void;
-  fail(e: unknown): void;
-}
-let saves: Call<SettingItem[]>[] = [];
-let restores: Call<PromptItem>[] = [];
-let puts: Call<PromptItem>[] = [];
-const source = {
-  kind: 'mock',
-  saveSettings: (values: Record<string, SettingValue | null>) =>
-    new Promise<SettingItem[]>((ok, fail) => saves.push({ args: [values], ok, fail })),
-  restorePrompt: (id: string) =>
-    new Promise<PromptItem>((ok, fail) => restores.push({ args: [id], ok, fail })),
-  savePrompt: (id: string, text: string) =>
-    new Promise<PromptItem>((ok, fail) => puts.push({ args: [id, text], ok, fail })),
-} as unknown as DataSource;
+const fake = fakeApi();
+const { saves, promptRestores: restores, promptSaves: puts } = fake;
 
 const steps = (value: number, source: SettingItem['source'] = 'file') =>
   ({
@@ -92,23 +77,13 @@ const rowOf = (name: string): ChangedRow => {
   if (!r) throw new Error('没有这一行：' + name);
   return r;
 };
-const tick = () => new Promise<void>((res) => setTimeout(res, 0));
 
 beforeEach(() => {
   clearRestoreErrors();
-  saves = [];
-  restores = [];
-  puts = [];
-  setSource(source);
+  fake.clear();
+  bindApi(fake.api);
   link.set({ phase: 'ready' });
-  settings.set({
-    load: 'ready',
-    items: { STEPS: steps(80), CHATS: list(['1', '2']), KEY: key },
-    pending: {},
-    errors: {},
-    busy: {},
-    flash: {},
-  });
+  resetSettings([steps(80), list(['1', '2']), key]);
   prompts.set({ load: 'ready', items: [prompt('改过的', true)], drafts: {}, errors: {} });
   restoring.set({ busy: {}, errors: {} });
 });
@@ -118,7 +93,7 @@ describe('恢复一项设置', () => {
     const out = restoreRow(rowOf('STEPS'));
     await tick();
     expect(saves).toHaveLength(1);
-    expect(saves[0].args).toEqual([{ STEPS: null }]);
+    expect(saves[0].values).toEqual({ STEPS: null });
     expect(restoring.get().busy['STEPS']).toBe(true);
     // 正在恢复时再点：不再发
     expect(await restoreRow(rowOf('STEPS'))).toBeUndefined();
@@ -146,7 +121,7 @@ describe('恢复一项设置', () => {
     if (!res || !res.ok || !res.undo) throw new Error('应该有撤销');
     const back = res.undo();
     await tick();
-    expect(saves[1].args).toEqual([{ CHATS: ['1', '2'] }]);
+    expect(saves[1].values).toEqual({ CHATS: ['1', '2'] });
     saves[1].ok([list(['1', '2'])]);
     expect(await back).toBe(true);
     expect(settings.get().items['CHATS']).toMatchObject({ source: 'file', value: ['1', '2'] });
@@ -156,7 +131,7 @@ describe('恢复一项设置', () => {
   it('密钥：恢复送 null，没有撤销', async () => {
     const out = restoreRow(rowOf('KEY'));
     await tick();
-    expect(saves[0].args).toEqual([{ KEY: null }]);
+    expect(saves[0].values).toEqual({ KEY: null });
     saves[0].ok([{ ...key, source: 'env', fallback: undefined } as SettingItem]);
     const res = await out;
     expect(res).toEqual({ ok: true, undo: undefined });
@@ -221,7 +196,7 @@ describe('恢复一项设置', () => {
     expect(row).toMatchObject({ group: '某服务', label: '主机名', to: 'bad host（.env）' });
     const out = restoreRow(row);
     await tick();
-    expect(saves[0].args).toEqual([{ HOST: null }]);
+    expect(saves[0].values).toEqual({ HOST: null });
     saves[0].fail(
       new ApiError('有项不合规', 400, [
         { name: 'S_ENDPOINT', code: 'config', text: '主机名的写法不对' },
@@ -339,7 +314,7 @@ describe('恢复一份提示词', () => {
     prompts.set({ drafts: { cleared: '我的草稿' } });
     const out = restoreRow(rowOf(promptKey('cleared')));
     await tick();
-    expect(restores[0].args).toEqual(['cleared']);
+    expect(restores[0].id).toBe('cleared');
     restores[0].ok(prompt('默认', false));
     const res = await out;
     expect(prompts.get().items[0]).toMatchObject({ text: '默认', modified: false });
@@ -348,7 +323,7 @@ describe('恢复一份提示词', () => {
     if (!res || !res.ok || !res.undo) throw new Error('应该有撤销');
     const back = res.undo();
     await tick();
-    expect(puts[0].args).toEqual(['cleared', '改过的']);
+    expect(puts[0]).toMatchObject({ id: 'cleared', text: '改过的' });
     puts[0].ok(prompt('改过的', true));
     expect(await back).toBe(true);
     expect(prompts.get().items[0]).toMatchObject({ text: '改过的', modified: true });

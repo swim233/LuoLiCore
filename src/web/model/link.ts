@@ -42,6 +42,8 @@ export function beginRetry(): boolean {
   link.set({ retrying: true });
   return true;
 }
+/** 连不上核心服务（写操作这时不发或报「未响应」，各个 store 自己定） */
+export const isDown = (): boolean => link.get().phase === 'down';
 export const useLinkPhase = () => useStore(link, (s) => s.phase);
 export const useRetrying = () => useStore(link, (s) => s.retrying);
 

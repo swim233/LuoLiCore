@@ -14,6 +14,11 @@ export const isReasoning = (p: Part): p is ReasoningPart => p.type === 'reasonin
 export const isFile = (p: Part): p is FilePart => p.type === 'file';
 export const isTool = (p: Part): p is ToolPart => isToolUIPart(p as never);
 export const toolName = (p: ToolPart): string => getToolName(p as never);
+/** 工具调用段上的输入、结果、出错的字（段的类型里没有这几项，各处从这里取） */
+export function toolFields(p: object): { input: unknown; output: unknown; errorText?: string } {
+  const t = p as { input?: unknown; output?: unknown; errorText?: string };
+  return { input: t.input, output: t.output, errorText: t.errorText };
+}
 
 /** 消息里的文字（各段连起来） */
 export function textOf(row: MsgRow): string {

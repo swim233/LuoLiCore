@@ -1,7 +1,7 @@
 import type { SettingItem, SettingProblemItem, SettingValue } from '../../server/types';
 
 /* 设置的纯逻辑：值怎么整理、送之前面板自己先查哪几条、核心服务不收时换成什么字、「撤销」时送什么、白名单的增删。
-   不碰界面和网络；状态与存取在 settings.ts。界面上的字照 .grill/settings/copy-final.json。 */
+   不碰界面和网络；状态与存取在 settings.ts。 */
 
 /** 有值的项（不含密钥） */
 export type ValueItem = Exclude<SettingItem, { kind: 'secret' }>;

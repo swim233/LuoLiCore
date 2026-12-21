@@ -1,8 +1,9 @@
 import type { SettingItem, SettingProblemItem, SettingValue } from '../../server/types';
+import { draftValue, pruneDrafts, textDrafted } from './draft-rules';
 
 /* 凭据的纯逻辑（ADR-0023）：一个服务的各项凭据哪几项算草稿、应用和测试各送什么、核心服务回 400 时原因落在哪一项、
    测试结果和出错的字。不碰界面和网络；状态与操作在 service-creds.ts（服务的凭据，草稿，应用时一起送）、tool-creds.ts（工具的凭据，存和清除马上送出），
-   界面在 widgets/settings/ToolDetail.tsx。字照 .handoff/tool-settings/step-8/spec.md 的初稿。 */
+   界面在 widgets/settings/ToolDetail.tsx。 */
 
 /**
  * 一项凭据的草稿：不是密钥的是输入框里的字；密钥的字符串是粘贴的新值（空字符串是输入的地方开着、还没粘贴），null 是「应用后清除」。
@@ -41,7 +42,7 @@ const storedText = (item: SettingItem): string =>
 export function isCredDraft(item: SettingItem, draft: CredDraft | undefined): boolean {
   if (draft === undefined) return false;
   if (item.kind === 'secret') return draft === null ? credIsSet(item) : draft.trim() !== '';
-  return typeof draft === 'string' && draft.trim() !== storedText(item);
+  return textDrafted(draft, storedText(item));
 }
 
 /** 算草稿的那几项（照 items 的次序） */
@@ -55,10 +56,7 @@ export function credValues(
   drafts: CredDrafts,
 ): Record<string, SettingValue> {
   const values: Record<string, SettingValue> = {};
-  for (const name of credDrafted(items, drafts)) {
-    const v = drafts[name];
-    values[name] = v === null || v === undefined ? '' : v.trim();
-  }
+  for (const name of credDrafted(items, drafts)) values[name] = draftValue(drafts[name]);
   return values;
 }
 
@@ -71,15 +69,10 @@ export function pruneCredDrafts(
   drafts: CredDrafts,
   focused: string | null,
 ): CredDrafts {
-  const next: CredDrafts = {};
-  let changed = false;
-  for (const [name, v] of Object.entries(drafts)) {
+  return pruneDrafts(drafts, (name, v) => {
     const item = items.find((i) => i.name === name);
-    const keep = !item || item.kind === 'secret' || name === focused || isCredDraft(item, v);
-    if (keep) next[name] = v;
-    else changed = true;
-  }
-  return changed ? next : drafts;
+    return !item || item.kind === 'secret' || name === focused || isCredDraft(item, v);
+  });
 }
 
 /* ---------- 出错的原因 ---------- */
@@ -135,9 +128,6 @@ export type ProbeState =
   | { phase: 'fail'; error: string }
   /** 核心服务没收（400）：n 项有误，原因写在对应的项下面 */
   | { phase: 'invalid'; n: number };
-
-/** 测试的用时：毫秒换成秒，保留一位小数 */
-export const probeSeconds = (ms: number): string => (Math.max(0, ms) / 1000).toFixed(1);
 
 /** 结果的字：请求中、通、不通、没收；没测过是 null（请求中的转圈由界面画） */
 export function probeNote(p: ProbeState): string | null {

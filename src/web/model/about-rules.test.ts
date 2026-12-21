@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem } from '../../server/types';
 import type { ValueItem } from './settings-rules';
-import { SOURCE_TEXT, aboutSetting, rowMark, storedValue, tgSummary } from './about-rules';
+import { aboutSetting, rowMark, storedValue, tgSummary } from './about-rules';
 
 /* Telegram 四项右栏里那张表：哪几行有、值怎么写、「恢复为」写什么；四项在中栏上的概况 */
 
@@ -31,10 +31,10 @@ describe('aboutSetting', () => {
   });
 
   it('来历三种的写法', () => {
-    expect(SOURCE_TEXT).toEqual({ file: '在面板中修改', env: '来自 .env', default: '默认值' });
+    const texts = { file: '在面板中修改', env: '来自 .env', default: '默认值' } as const;
     for (const source of ['file', 'env', 'default'] as const) {
       expect(kv(aboutSetting('LUOLI_WAKE_WORDS', words({ source })))['值的来历']).toBe(
-        SOURCE_TEXT[source],
+        texts[source],
       );
     }
   });

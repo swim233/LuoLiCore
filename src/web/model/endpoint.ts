@@ -1,5 +1,5 @@
 import { createStore, useStore } from '@luoli/ui/store';
-import { ApiError, settingProblems } from './api';
+import { rejectionOf } from './draft-rules';
 import {
   API_KEY,
   HEADERS,
@@ -9,13 +9,13 @@ import {
   endpointValues,
   firstEndpointProblem,
   pruneEndpointDrafts,
-  secondsText,
 } from './endpoint-rules';
 import type { EndpointDrafts, EndpointName, EndpointSecret } from './endpoint-rules';
-import { link } from './link';
+import { isDown } from './link';
 import { mergeSaved, settings } from './settings';
 import type { Problem } from './settings-rules';
-import { getSource } from './source';
+import { reachText, secondsText, without } from './store-util';
+import { boundApi } from './sync';
 
 /* 模型的接口四项（地址、API key、附加请求头、模型）的草稿、测试连接和应用（ADR-0016）。
    和别的设置不同，这四项不是改一项存一项：改了的先是草稿，点「保存」才一起存、一起生效（一次 PATCH，一起成败）；
@@ -23,10 +23,9 @@ import { getSource } from './source';
    草稿只留在页面的状态里（这个 store），不进浏览器的存储，刷新就没了；两项密钥的草稿不写日志，API key 的不显示（输入框是
    密码框）。
    应用成功后草稿清掉；没成功时草稿留着，原因写在对应的行下面（核心服务说了是哪一项）或底下一条里。
-   和核心服务断开时不能应用、不能测试，草稿留着，重连后接着用。
-   数据源是 source.ts 里的 saveSettings、testSettings。 */
+   和核心服务断开时不能应用、不能测试，草稿留着，重连后接着用。 */
 
-export type ProbeState =
+type EndpointProbe =
   | { phase: 'idle' }
   | { phase: 'busy' }
   | { phase: 'ok'; model: string; seconds: string }
@@ -41,7 +40,7 @@ interface EndpointState {
   /** 不挂在某一行的失败（核心服务没响应、没收但原因里没有这四项）：写在底下一条里 */
   footError: Problem | null;
   applying: boolean;
-  probe: ProbeState;
+  probe: EndpointProbe;
 }
 
 export const endpoint = createStore<EndpointState>({
@@ -54,14 +53,9 @@ export const endpoint = createStore<EndpointState>({
 });
 export const useEndpoint = () => useStore(endpoint, (s) => s);
 
-const without = <T>(o: Partial<Record<EndpointName, T>>, name: EndpointName) =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== name)) as Partial<
-    Record<EndpointName, T>
-  >;
-
 /** 测试连接的第几次：草稿变了、取消了，上一次还没回来的结果作废 */
 let probeGen = 0;
-function resetProbe(): ProbeState {
+function resetProbe(): EndpointProbe {
   probeGen++;
   return { phase: 'idle' };
 }
@@ -93,7 +87,7 @@ export function startKeyEdit(name: EndpointSecret = API_KEY) {
 /** 去掉密钥（不给时是 API key）的草稿（取消替换、撤销清除） */
 export function dropKeyDraft(name: EndpointSecret = API_KEY) {
   endpoint.set((s) => ({
-    drafts: without(s.drafts, name) as EndpointDrafts,
+    drafts: without(s.drafts, name),
     ...touched(name),
   }));
 }
@@ -137,24 +131,20 @@ settings.subscribe(prune);
 
 /* ---------- 测试连接 ---------- */
 
-/** 原因：认得的说「核心服务未响应」，核心服务自己报的（503 正在退出等）用它的说明 */
-const reachText = (e: unknown) =>
-  e instanceof ApiError && e.status !== 0 && e.status !== 400 ? e.message : '核心服务未响应';
-
 /** 失败的结果交回去：核心服务回 400 时，各行下面写原因（返回 true）；认不出是哪一项的，写在底下一条里 */
 function rejectedByServer(e: unknown, names: readonly EndpointName[]): boolean {
-  if (!(e instanceof ApiError) || e.status !== 400) return false;
-  const problems = settingProblems(e);
-  const errors: Partial<Record<EndpointName, Problem>> = {};
-  for (const name of names) {
-    const p = endpointRejection(name, problems);
-    if (p) errors[name] = p;
-  }
+  const r = rejectionOf(e, (problems) => {
+    const rows: Partial<Record<EndpointName, Problem>> = {};
+    for (const name of names) {
+      const p = endpointRejection(name, problems);
+      if (p) rows[name] = p;
+    }
+    return rows;
+  });
+  if (!r) return false;
   endpoint.set((s) => ({
-    errors: { ...s.errors, ...errors },
-    footError: Object.keys(errors).length
-      ? null
-      : { code: 'rejected', detail: problems?.[0]?.text ?? e.message },
+    errors: { ...s.errors, ...r.rows },
+    footError: r.footText === null ? null : { code: 'rejected', detail: r.footText },
   }));
   return true;
 }
@@ -162,7 +152,7 @@ function rejectedByServer(e: unknown, names: readonly EndpointName[]): boolean {
 /** 测试连接：有草稿的几项送去（没改的用当前的）。返回自己先查没过的第一项（给界面把焦点放过去），都过了是 undefined */
 export async function probeEndpoint(): Promise<EndpointName | undefined> {
   const s = endpoint.get();
-  if (s.probe.phase === 'busy' || s.applying || link.get().phase === 'down') return undefined;
+  if (s.probe.phase === 'busy' || s.applying || isDown()) return undefined;
   const items = settings.get().items;
   const bad = firstEndpointProblem(s.drafts, items);
   if (bad) {
@@ -174,7 +164,7 @@ export async function probeEndpoint(): Promise<EndpointName | undefined> {
   // 上一次核心服务没收的红字去掉（自己先查的都过了，再没收是新的结果）
   endpoint.set({ probe: { phase: 'busy' }, errors: {}, footError: null });
   try {
-    const res = await getSource().testSettings(endpointValues(s.drafts, items));
+    const res = await boundApi().testSettings(endpointValues(s.drafts, items));
     if (gen !== probeGen) return undefined;
     endpoint.set({
       probe: res.ok
@@ -205,7 +195,7 @@ export async function applyEndpoint(): Promise<ApplyOutcome | undefined> {
   const s = endpoint.get();
   const items = settings.get().items;
   const names = endpointDrafted(s.drafts, items);
-  if (!names.length || s.applying || link.get().phase === 'down') return undefined;
+  if (!names.length || s.applying || isDown()) return undefined;
   const bad = firstEndpointProblem(s.drafts, items);
   if (bad) {
     endpoint.set({ errors: { ...s.errors, [bad.name]: bad.problem } });
@@ -218,13 +208,13 @@ export async function applyEndpoint(): Promise<ApplyOutcome | undefined> {
   const headers = change(HEADERS);
   endpoint.set({ applying: true, errors: {}, footError: null, probe: resetProbe() });
   try {
-    const saved = await getSource().saveSettings(values);
+    const saved = (await boundApi().patchSettings(values)).items;
     mergeSaved(saved, names);
     endpoint.set((cur) => {
       let drafts = cur.drafts;
       let errors = cur.errors;
       for (const name of names) {
-        drafts = without(drafts, name) as EndpointDrafts;
+        drafts = without(drafts, name);
         errors = without(errors, name);
       }
       return { applying: false, drafts, errors, footError: null };

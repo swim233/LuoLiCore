@@ -42,7 +42,7 @@ function linearToSrgb(c: number): number {
   return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
 }
 
-export interface Oklch {
+interface Oklch {
   L: number;
   C: number;
   /** 度，0–360 */

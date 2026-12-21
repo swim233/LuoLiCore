@@ -2,7 +2,7 @@ import { formatTimeAt } from '@luoli/ui/controls';
 import type { AuthCode, Passkey } from './auth-api';
 
 /* 登录页和「账号」一组的纯逻辑：登录页上的提示怎么写、新密码查哪几条、通行密钥那一行的小字、出错的代号换成什么字。
-   不碰界面和网络；状态在 auth.ts、account.ts，界面在 shell/LoginPage.tsx、widgets/settings/Account.tsx。字照 .grill/phase-9/final.md。 */
+   不碰界面和网络；状态在 auth.ts、account.ts，界面在 shell/LoginPage.tsx、widgets/settings/Account.tsx。 */
 
 /** 登录页上的提示：密码错、同一来源被锁、密码登录整个暂停、通行密钥没过、还没设密码、登录被撤掉、连不上核心服务 */
 export type LoginHint = 'wrong' | 'locked' | 'paused' | 'passkey' | 'unset' | 'expired' | 'down';
@@ -53,9 +53,9 @@ export function passkeyHint(code: AuthCode): LoginHint | null {
 /* ---------- 修改密码 ---------- */
 
 /** 新密码的最短长度（按码点数，不要求字符种类） */
-export const PASSWORD_MIN = 12;
+const PASSWORD_MIN = 12;
 
-export type NewPasswordProblem = 'short' | 'mismatch';
+type NewPasswordProblem = 'short' | 'mismatch';
 
 export const NEW_PASSWORD_TEXT: Record<NewPasswordProblem, string> = {
   short: `新密码至少 ${PASSWORD_MIN} 个字符`,

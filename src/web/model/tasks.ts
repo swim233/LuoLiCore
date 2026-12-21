@@ -154,8 +154,3 @@ export function dueSentence(t: TaskRow, tz = serverZone(), now = Date.now()): st
 
 /** 描述原文：排好版的 JSON */
 export const descriptionText = (m: TaskMonitor) => JSON.stringify(m.description, null, 2);
-
-/** 触发的钟点：今天只写钟点（「09:00」），别的天带上日期（「12-17 21:00」）；任务卡片用 */
-export function dueClockText(ms: number, tz = serverZone(), now = Date.now()): string {
-  return daysFromToday(ms, tz, now) === 0 ? fmtClockIn(ms, tz) : fmtDateTime(ms, tz, now);
-}

@@ -9,8 +9,8 @@ import type {
 import { ApiError } from './api';
 import { link } from './link';
 import { settings } from './settings';
-import { setSource } from './source';
-import type { DataSource } from './source';
+import { bindApi } from './sync';
+import { fakeApi, resetSettings } from './test-kit';
 import {
   cancelStop,
   confirmStop,
@@ -22,7 +22,7 @@ import {
 } from './tools';
 
 /* 「工具与服务」里开关的操作：拨一组、一个工具、启用和停用服务各送什么，存的时候转圈（busy）、不能再拨，成败回什么，
-   停用先过确认框。数据源换成假的，结果由测试里的 deferred 控制 */
+   停用先过确认框。接口换成假的，结果由测试里的 deferred 控制 */
 
 const sw = (name: string, value: boolean, owner: SettingItem['owner']): SettingItem =>
   ({
@@ -58,20 +58,11 @@ const svc = (over: Partial<SettingsService> = {}): SettingsService => ({
   ...over,
 });
 
-interface SaveCall {
-  values: Record<string, SettingValue | null>;
-  ok(items: SettingItem[]): void;
-  fail(e: unknown): void;
-}
-let saves: SaveCall[] = [];
-const source = {
-  kind: 'mock',
-  saveSettings: (values: Record<string, SettingValue | null>) =>
-    new Promise<SettingItem[]>((ok, fail) => saves.push({ values, ok, fail })),
-  loadSettings: () => {},
-} as unknown as DataSource;
+const fake = fakeApi();
+const { saves } = fake;
 
-function applied(values: Record<string, SettingValue | null>): SettingItem[] {
+/** 服务端那样应用一次修改：送来的值照写进设置文件（开关没有密钥、没有 fallback） */
+function appliedValues(values: Record<string, SettingValue | null>): SettingItem[] {
   return Object.values(settings.get().items).map((it) =>
     it.name in values ? ({ ...it, source: 'file', value: values[it.name] } as SettingItem) : it,
   );
@@ -85,24 +76,16 @@ function load(services: SettingsService[] = [svc({ monitorTasks: 2 })]) {
     sw('MASTER', true, undefined),
     sw('SVC_ENABLED', true, { plugin: 'p', service: 'svc', role: 'enabled' }),
   ];
-  settings.set({
-    load: 'ready',
-    loadError: '',
-    items: Object.fromEntries(items.map((i) => [i.name, i])),
-    startup: [],
+  resetSettings(items, {
     tools: [tool('t1'), tool('t2'), tool('m1')],
     toolGroups: [group, memory],
     services,
-    pending: {},
-    errors: {},
-    busy: {},
-    flash: {},
   });
 }
 
 beforeEach(() => {
-  saves = [];
-  setSource(source);
+  fake.clear();
+  bindApi(fake.api);
   link.set({ phase: 'ready' });
   toolsUi.set({ busy: {}, stopping: null });
   load();
@@ -114,7 +97,7 @@ describe('拨一组、一个工具的开关', () => {
     expect(toolsUi.get().busy).toEqual({ 'g:g': true });
     expect(saves).toHaveLength(1);
     expect(saves[0].values).toEqual({ LUOLI_TOOL_T1: false, LUOLI_TOOL_T2: false });
-    saves[0].ok(applied(saves[0].values));
+    saves[0].ok(appliedValues(saves[0].values));
     expect(await done).toBeNull();
     expect(toolsUi.get().busy).toEqual({});
     expect((settings.get().items.LUOLI_TOOL_T1 as { value: boolean }).value).toBe(false);
@@ -124,18 +107,18 @@ describe('拨一组、一个工具的开关', () => {
     const done = toggleGroup(group, false);
     expect(await toggleGroup(group, true)).toBeUndefined();
     expect(saves).toHaveLength(1);
-    saves[0].ok(applied(saves[0].values));
+    saves[0].ok(appliedValues(saves[0].values));
     await done;
   });
 
   it('有总开关的组：关只送总开关，开送总开关加各工具', async () => {
     const off = toggleGroup(memory, false);
     expect(saves[0].values).toEqual({ MASTER: false });
-    saves[0].ok(applied(saves[0].values));
+    saves[0].ok(appliedValues(saves[0].values));
     await off;
     const on = toggleGroup(memory, true);
     expect(saves[1].values).toEqual({ MASTER: true, LUOLI_TOOL_M1: true });
-    saves[1].ok(applied(saves[1].values));
+    saves[1].ok(appliedValues(saves[1].values));
     await on;
   });
 
@@ -143,7 +126,7 @@ describe('拨一组、一个工具的开关', () => {
     const done = toggleTool('t2', false);
     expect(toolsUi.get().busy).toEqual({ 't:t2': true });
     expect(saves[0].values).toEqual({ LUOLI_TOOL_T2: false });
-    saves[0].ok(applied(saves[0].values));
+    saves[0].ok(appliedValues(saves[0].values));
     expect(await done).toBeNull();
     expect(await toggleTool('ghost', true)).toBeUndefined();
     expect(saves).toHaveLength(1);
@@ -194,7 +177,7 @@ describe('启用、停用服务', () => {
     const done = toggleService(svc({ enabled: false }), true);
     expect(saves[0].values).toEqual({ SVC_ENABLED: true });
     expect(toolsUi.get().busy).toEqual({ 's:svc': true });
-    saves[0].ok(applied(saves[0].values));
+    saves[0].ok(appliedValues(saves[0].values));
     expect(await done).toBeNull();
   });
 
@@ -205,7 +188,7 @@ describe('启用、停用服务', () => {
     const done = confirmStop('svc');
     expect(toolsUi.get().stopping).toBeNull();
     expect(saves[0].values).toEqual({ SVC_ENABLED: false });
-    saves[0].ok(applied(saves[0].values));
+    saves[0].ok(appliedValues(saves[0].values));
     expect(await done).toBeNull();
   });
 
@@ -220,11 +203,11 @@ describe('启用、停用服务', () => {
     const a = toggleService(svc({ monitorTasks: 0 }), false);
     expect(toolsUi.get().stopping).toBeNull();
     expect(saves[0].values).toEqual({ SVC_ENABLED: false });
-    saves[0].ok(applied(saves[0].values));
+    saves[0].ok(appliedValues(saves[0].values));
     await a;
     const b = toggleService(svc(), false);
     expect(saves).toHaveLength(2);
-    saves[1].ok(applied(saves[1].values));
+    saves[1].ok(appliedValues(saves[1].values));
     await b;
   });
 

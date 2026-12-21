@@ -21,12 +21,11 @@ import {
   undo,
   valueOf,
 } from './settings';
-import { setSource } from './source';
-import type { DataSource } from './source';
 import { bindApi } from './sync';
+import { fakeApi, resetSettings, tick } from './test-kit';
 
 /* 设置的数据层：改一项存一项、已保存和撤销、没存进去的原因、正在存时又改了、事件不再闪「已保存」、连不上时不改。
-   数据源换成假的，保存的结果由测试里的 deferred 控制 */
+   接口换成假的，保存的结果由测试里的 deferred 控制 */
 
 const base = { group: 'telegram', required: false } as const;
 const item = (
@@ -54,23 +53,11 @@ function fixtures(): SettingItem[] {
   ];
 }
 
-interface Call {
-  values: Record<string, SettingValue | null>;
-  ok(items: SettingItem[]): void;
-  fail(e: unknown): void;
-}
-let calls: Call[] = [];
-const source = {
-  kind: 'mock',
-  saveSettings: (values: Record<string, SettingValue | null>) =>
-    new Promise<SettingItem[]>((res, rej) => {
-      calls.push({ values, ok: res, fail: rej });
-    }),
-  loadSettings: () => {},
-} as unknown as DataSource;
+const fake = fakeApi();
+const { saves } = fake;
 
-/** 服务端那样应用一次修改，返回改完以后的各项 */
-function applied(values: Record<string, SettingValue | null>): SettingItem[] {
+/** 服务端那样应用一次修改，返回改完以后的各项：密钥不动，null 是恢复（退到 fallback），别的写进设置文件 */
+function appliedWithFallback(values: Record<string, SettingValue | null>): SettingItem[] {
   return Object.values(settings.get().items).map((it) => {
     if (!(it.name in values) || it.kind === 'secret') return it;
     const v = values[it.name];
@@ -84,22 +71,12 @@ function applied(values: Record<string, SettingValue | null>): SettingItem[] {
     return { ...it, source: 'file', value: v } as SettingItem;
   });
 }
-const tick = () => new Promise<void>((res) => setTimeout(res, 0));
 
 beforeEach(() => {
-  calls = [];
-  setSource(source);
+  fake.clear();
+  bindApi(fake.api);
   link.set({ phase: 'ready' });
-  settings.set({
-    load: 'ready',
-    loadError: '',
-    items: Object.fromEntries(fixtures().map((it) => [it.name, it])),
-    startup: [],
-    pending: {},
-    errors: {},
-    busy: {},
-    flash: {},
-  });
+  resetSettings(fixtures());
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -110,11 +87,11 @@ describe('改一项存一项', () => {
     const done = commit('LUOLI_REPLY_TIMEOUT', 900);
     await tick();
     expect(settings.get().busy['LUOLI_REPLY_TIMEOUT']).toBe(true);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].values).toEqual({ LUOLI_REPLY_TIMEOUT: 900 });
+    expect(saves).toHaveLength(1);
+    expect(saves[0].values).toEqual({ LUOLI_REPLY_TIMEOUT: 900 });
     // 保存中控件里显示的是新值
     expect(valueOf(settings.get(), 'LUOLI_REPLY_TIMEOUT')).toBe(900);
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     expect(await done).toBe(true);
     const s = settings.get();
     expect(s.busy).toEqual({});
@@ -126,15 +103,15 @@ describe('改一项存一项', () => {
   it('存之前这一项在设置文件里：撤销送原来的值，存好以后回到原来的值，不再出「已保存」', async () => {
     const done = commit('LUOLI_MAX_STEPS', 100);
     await tick();
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     await done;
     expect(settings.get().flash['LUOLI_MAX_STEPS']).toMatchObject({ undo: 80 });
 
     undo('LUOLI_MAX_STEPS');
     await tick();
-    expect(calls[1].values).toEqual({ LUOLI_MAX_STEPS: 80 });
+    expect(saves[1].values).toEqual({ LUOLI_MAX_STEPS: 80 });
     expect(settings.get().flash['LUOLI_MAX_STEPS']).toBeUndefined();
-    calls[1].ok(applied(calls[1].values));
+    saves[1].ok(appliedWithFallback(saves[1].values));
     await tick();
     const s = settings.get();
     expect(s.items['LUOLI_MAX_STEPS']).toMatchObject({ value: 80 });
@@ -144,18 +121,18 @@ describe('改一项存一项', () => {
   it('撤销一项原来不在设置文件里的：送 null，回到恢复以后的值', async () => {
     const done = commit('LUOLI_REPLY_TIMEOUT', 900);
     await tick();
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     await done;
     undo('LUOLI_REPLY_TIMEOUT');
     await tick();
-    expect(calls[1].values).toEqual({ LUOLI_REPLY_TIMEOUT: null });
+    expect(saves[1].values).toEqual({ LUOLI_REPLY_TIMEOUT: null });
   });
 
   it('「已保存」几秒后消失', async () => {
     vi.useFakeTimers();
     const done = commit('LUOLI_TELEGRAM_RICH', false);
     await vi.advanceTimersByTimeAsync(0);
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     await done;
     expect(settings.get().flash['LUOLI_TELEGRAM_RICH']).toBeDefined();
     await vi.advanceTimersByTimeAsync(FLASH_MS - 1);
@@ -166,13 +143,13 @@ describe('改一项存一项', () => {
 
   it('文字整理以后和存着的一样，什么都不送', async () => {
     expect(await commit('LUOLI_MODEL', '  demo-chat ')).toBe(false);
-    expect(calls).toHaveLength(0);
+    expect(saves).toHaveLength(0);
     expect(settings.get().busy).toEqual({});
   });
 
   it('自己先查的几条不过：不送，原因留在控件里，放弃以后回到存着的值', async () => {
     expect(await commit('LUOLI_MODEL', '   ')).toBe(false);
-    expect(calls).toHaveLength(0);
+    expect(saves).toHaveLength(0);
     let s = settings.get();
     expect(s.errors['LUOLI_MODEL']).toMatchObject({ code: 'required' });
     expect(valueOf(s, 'LUOLI_MODEL')).toBe('');
@@ -188,13 +165,13 @@ describe('改一项存一项', () => {
     expect(settings.get().errors['LUOLI_WAKE_WORDS']).toMatchObject({ code: 'words' });
     await commit(WAIT, 20);
     expect(settings.get().errors[WAIT]).toMatchObject({ code: 'wait-long' });
-    expect(calls).toHaveLength(0);
+    expect(saves).toHaveLength(0);
   });
 
   it('刚存好的「已保存 · 撤销」随后被自己查出的错误顶掉：一行不同时写已保存和没存进去', async () => {
     const done = commit('LUOLI_WAKE_WORDS', ['nori', '洛璃']);
     await tick();
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     await done;
     expect(settings.get().flash['LUOLI_WAKE_WORDS']).toBeDefined();
 
@@ -203,13 +180,13 @@ describe('改一项存一项', () => {
     const s = settings.get();
     expect(s.errors['LUOLI_WAKE_WORDS']).toMatchObject({ code: 'words' });
     expect(s.flash['LUOLI_WAKE_WORDS']).toBeUndefined();
-    expect(calls).toHaveLength(1);
+    expect(saves).toHaveLength(1);
   });
 
   it('刚存好以后等待合并改得比最长等待长：同样去掉「已保存」', async () => {
     const done = commit(WAIT, 3);
     await tick();
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     await done;
     expect(settings.get().flash[WAIT]).toBeDefined();
     await commit(WAIT, 20);
@@ -230,7 +207,7 @@ describe('quiet：存好不出行上的「已保存 · 撤销」', () => {
   it('quiet 的修改存好以后没有「已保存」，值照换', async () => {
     const done = commit('LUOLI_WAKE_WORDS', ['nori', '洛璃'], { quiet: true });
     await tick();
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     expect(await done).toBe(true);
     const s = settings.get();
     expect(s.flash).toEqual({});
@@ -240,7 +217,7 @@ describe('quiet：存好不出行上的「已保存 · 撤销」', () => {
   it('quiet 的修改没存进去：重试成功以后也没有「已保存」', async () => {
     const done = commit('LUOLI_WAKE_WORDS', ['nori', '洛璃'], { quiet: true });
     await tick();
-    calls[0].fail(new ApiError('出错', 500));
+    saves[0].fail(new ApiError('出错', 500));
     await done;
     expect(settings.get().errors['LUOLI_WAKE_WORDS']).toMatchObject({
       code: 'failed',
@@ -249,7 +226,7 @@ describe('quiet：存好不出行上的「已保存 · 撤销」', () => {
     });
     retry('LUOLI_WAKE_WORDS');
     await tick();
-    calls[1].ok(applied(calls[1].values));
+    saves[1].ok(appliedWithFallback(saves[1].values));
     await tick();
     expect(settings.get().flash).toEqual({});
     expect(settings.get().errors).toEqual({});
@@ -260,7 +237,7 @@ describe('没存进去', () => {
   it('核心服务回 400：认得的代号换成面板的说法，值留在控件里，重试再送一次', async () => {
     const done = commit(WAIT, 3);
     await tick();
-    calls[0].fail(
+    saves[0].fail(
       new ApiError('有项不合规', 400, [
         { name: WAIT, code: 'wait-order', text: '不可大于 LUOLI_TELEGRAM_MAX_WAIT_SECONDS' },
       ]),
@@ -274,9 +251,9 @@ describe('没存进去', () => {
 
     retry(WAIT);
     await tick();
-    expect(calls).toHaveLength(2);
-    expect(calls[1].values).toEqual({ [WAIT]: 3 });
-    calls[1].ok(applied(calls[1].values));
+    expect(saves).toHaveLength(2);
+    expect(saves[1].values).toEqual({ [WAIT]: 3 });
+    saves[1].ok(appliedWithFallback(saves[1].values));
     await tick();
     s = settings.get();
     expect(s.errors).toEqual({});
@@ -286,7 +263,7 @@ describe('没存进去', () => {
   it('不认得的代号写「未接受」加服务给的原话', async () => {
     const done = commit('LUOLI_MAX_STEPS', 1);
     await tick();
-    calls[0].fail(
+    saves[0].fail(
       new ApiError('有项不合规', 400, [
         { name: 'LUOLI_MAX_STEPS', code: 'int-min', text: '须为不小于 2 的整数', min: 2 },
       ]),
@@ -302,7 +279,7 @@ describe('没存进去', () => {
     for (const status of [0, 500, 503]) {
       const done = commit('LUOLI_REPLY_TIMEOUT', 700 + status);
       await tick();
-      calls.at(-1)!.fail(new ApiError('出错', status));
+      saves.at(-1)!.fail(new ApiError('出错', status));
       await done;
       expect(settings.get().errors['LUOLI_REPLY_TIMEOUT']).toMatchObject({ code: 'failed' });
       revert('LUOLI_REPLY_TIMEOUT');
@@ -312,11 +289,11 @@ describe('没存进去', () => {
   it('撤销没存进去：重试送的还是撤销的那个值', async () => {
     const done = commit('LUOLI_MAX_STEPS', 100);
     await tick();
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     await done;
     undo('LUOLI_MAX_STEPS');
     await tick();
-    calls[1].fail(new ApiError('出错', 500));
+    saves[1].fail(new ApiError('出错', 500));
     await tick();
     expect(settings.get().errors['LUOLI_MAX_STEPS']).toMatchObject({
       code: 'failed',
@@ -324,7 +301,7 @@ describe('没存进去', () => {
     });
     retry('LUOLI_MAX_STEPS');
     await tick();
-    expect(calls[2].values).toEqual({ LUOLI_MAX_STEPS: 80 });
+    expect(saves[2].values).toEqual({ LUOLI_MAX_STEPS: 80 });
   });
 });
 
@@ -334,19 +311,19 @@ describe('正在存的时候又改了', () => {
     await tick();
     const second = commit('LUOLI_REPLY_TIMEOUT', 800);
     await tick();
-    expect(calls).toHaveLength(1);
+    expect(saves).toHaveLength(1);
     // 排着的那个值在控件里
     expect(valueOf(settings.get(), 'LUOLI_REPLY_TIMEOUT')).toBe(800);
     expect(await second).toBe(false);
 
-    calls[0].ok(applied(calls[0].values));
+    saves[0].ok(appliedWithFallback(saves[0].values));
     await first;
     await tick();
-    expect(calls).toHaveLength(2);
-    expect(calls[1].values).toEqual({ LUOLI_REPLY_TIMEOUT: 800 });
+    expect(saves).toHaveLength(2);
+    expect(saves[1].values).toEqual({ LUOLI_REPLY_TIMEOUT: 800 });
     expect(settings.get().flash['LUOLI_REPLY_TIMEOUT']).toBeUndefined();
 
-    calls[1].ok(applied(calls[1].values));
+    saves[1].ok(appliedWithFallback(saves[1].values));
     await tick();
     const s = settings.get();
     expect(s.items['LUOLI_REPLY_TIMEOUT']).toMatchObject({ value: 800 });
@@ -358,10 +335,10 @@ describe('正在存的时候又改了', () => {
     const first = commit('LUOLI_REPLY_TIMEOUT', 700);
     await tick();
     void commit('LUOLI_REPLY_TIMEOUT', 700);
-    calls[0].fail(new ApiError('出错', 500));
+    saves[0].fail(new ApiError('出错', 500));
     await first;
     await tick();
-    expect(calls).toHaveLength(1);
+    expect(saves).toHaveLength(1);
     expect(settings.get().errors['LUOLI_REPLY_TIMEOUT']).toMatchObject({ code: 'failed' });
   });
 
@@ -369,10 +346,10 @@ describe('正在存的时候又改了', () => {
     const first = commit('LUOLI_REPLY_TIMEOUT', 700);
     await tick();
     void commit('LUOLI_REPLY_TIMEOUT', 600);
-    calls[0].fail(new ApiError('出错', 500));
+    saves[0].fail(new ApiError('出错', 500));
     await first;
     await tick();
-    expect(calls).toHaveLength(1);
+    expect(saves).toHaveLength(1);
     expect(settings.get().errors).toEqual({});
     expect(settings.get().pending).toEqual({});
   });
@@ -392,8 +369,8 @@ describe('别处改了（settings 事件）', () => {
   it('自己存好以后到的事件只换值，不再闪一次「已保存」', async () => {
     const done = commit('LUOLI_REPLY_TIMEOUT', 900);
     await tick();
-    const after = applied(calls[0].values);
-    calls[0].ok(after);
+    const after = appliedWithFallback(saves[0].values);
+    saves[0].ok(after);
     await done;
     const n = settings.get().flash['LUOLI_REPLY_TIMEOUT']?.n;
     applySettingsEvent({ items: after });
@@ -402,10 +379,10 @@ describe('别处改了（settings 事件）', () => {
     // 反过来：事件先到，响应后到
     const done2 = commit('LUOLI_TELEGRAM_RICH', false);
     await tick();
-    const after2 = applied(calls[1].values);
+    const after2 = appliedWithFallback(saves[1].values);
     applySettingsEvent({ items: after2 });
     expect(settings.get().flash['LUOLI_TELEGRAM_RICH']).toBeUndefined();
-    calls[1].ok(after2);
+    saves[1].ok(after2);
     await done2;
     expect(settings.get().flash['LUOLI_TELEGRAM_RICH']).toBeDefined();
   });
@@ -413,13 +390,13 @@ describe('别处改了（settings 事件）', () => {
   it('响应里只取自己送的那一项，不盖掉先到的别项的新值', async () => {
     const done = commit('LUOLI_REPLY_TIMEOUT', 900);
     await tick();
-    const stale = applied(calls[0].values); // 别的项还是旧的
+    const stale = appliedWithFallback(saves[0].values); // 别的项还是旧的
     applySettingsEvent({
       items: stale.map((it) =>
         it.name === 'LUOLI_MAX_STEPS' ? ({ ...it, value: 95 } as SettingItem) : it,
       ),
     });
-    calls[0].ok(stale);
+    saves[0].ok(stale);
     await done;
     expect(settings.get().items['LUOLI_MAX_STEPS']).toMatchObject({ value: 95 });
   });
@@ -429,7 +406,7 @@ describe('连不上核心服务', () => {
   it('不改、不送', async () => {
     link.set({ phase: 'down' });
     expect(await commit('LUOLI_REPLY_TIMEOUT', 900)).toBe(false);
-    expect(calls).toHaveLength(0);
+    expect(saves).toHaveLength(0);
     expect(settings.get().pending).toEqual({});
   });
 });
@@ -545,8 +522,6 @@ describe('插件、留着的设置', () => {
     services: [],
     ...extra,
   });
-
-  beforeEach(() => settings.set({ plugins: [], kept: [] }));
 
   it('取到以后换成接口给的；老的核心服务没给就是空的', async () => {
     settings.set({ load: 'loading', items: {} });

@@ -3,10 +3,10 @@ import type { AuthStatus } from './auth-api';
 import { passkeyHint, passwordHint } from './auth-rules';
 import type { LoginHint } from './auth-rules';
 import { auth, showLogin } from './auth';
+import type { AuthState } from './auth';
 import { skipDraftGuard } from './drafts';
 import { heldChecks, holdChecks, setLoginCheck } from './guard';
 import { getSource } from './source';
-import { leavePanel } from '../state/leave';
 
 /* 会话：打开页面时查登录、登录成功进面板、退出和登录被撤掉时回登录页。管「什么时候」，界面上的状态在 auth.ts，接口在 auth-api.ts。
 
@@ -34,6 +34,16 @@ let checking: Promise<void> | null = null;
 /** 正在跑的数据源的停止函数；没跑是 null */
 let stopSource: (() => void) | null = null;
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * 面板要走时界面上的收尾：收起「此刻」的小窗、看图层、资料卡，等全屏收完，再摆出登录页（hint、over 同 showLogin）。
+ * 这些都在界面的状态里，会话层不直接引它们，由 boot.ts 装上；没装时直接摆出登录页
+ */
+let leaveView = async (hint: LoginHint | null, over: Partial<AuthState>): Promise<void> =>
+  showLogin(hint, over);
+export function setLeaveView(fn: typeof leaveView): void {
+  leaveView = fn;
+}
 
 const isLive = () => getSource().kind === 'live';
 const codeOf = (e: unknown) => (e instanceof AuthError ? e.code : 'unreachable');
@@ -146,7 +156,7 @@ export function leave(hint: LoginHint | null): Promise<void> {
     const over = authApi()
       .status()
       .then(viewOf, () => ({}));
-    await leavePanel(hint, await over);
+    await leaveView(hint, await over);
     if (!live) return;
     try {
       sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ hint } satisfies Handoff));

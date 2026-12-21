@@ -40,11 +40,6 @@ export function showLogin(hint: LoginHint | null = null, over: Partial<AuthState
   auth.set({ ...LOGIN, hint, ...over });
 }
 
-/** 换成面板 */
-export function showPanel() {
-  auth.set({ ...LOGIN, phase: 'panel' });
-}
-
 /** 登录页上直接摆成某个状态（演示用）：提示、请求中、暂停、还没设密码 */
 export function setLoginView(view: Partial<Pick<AuthState, 'hint' | 'busy' | 'paused' | 'unset'>>) {
   auth.set({ hint: null, busy: null, paused: false, unset: false, ...view });

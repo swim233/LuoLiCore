@@ -4,6 +4,7 @@ import type { Api } from './api';
 import { applyAvatarEvent, avatars, loadAvatars } from './avatars';
 import { avatarOf } from './avatars-rules';
 import { bindApi } from './sync';
+import { tick } from './test-kit';
 
 /* 头像的数据层：连上（含重连）以后取一次、取失败不报错也不丢已有的、事件改那一份、取的期间到的事件比取回来的新 */
 
@@ -14,7 +15,6 @@ const fake = {
       pending.push({ ok, fail: () => rej(new Error('断了')) });
     }),
 } as unknown as Api;
-const tick = () => new Promise<void>((res) => setTimeout(res, 0));
 const got = (platform: string, id: string) => avatarOf(avatars.get().map, platform, id);
 
 beforeEach(() => {

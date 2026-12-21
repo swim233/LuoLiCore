@@ -1,6 +1,6 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import { bus } from '../model/bus';
-import { link } from '../model/link';
+import { isDown } from '../model/link';
 import type { FullParams, WidgetDef, WidgetHandle } from '../widgets/types';
 import { useEffect, useState } from 'react';
 
@@ -83,8 +83,7 @@ export const contentHueOf = (def: WidgetDef): string => def.litHue?.() ?? def.li
 /** 部件此刻的光的颜色（光、点、亮边用，写成 --ll-lit-hue，换色走 0.9 秒的过渡）：和核心服务的连接断了（link 的 down）时
     都是库的「暗着」的灰（--ll-lit-dim-hue），不管原来是什么颜色，点、亮边的光随它变灰；别的时候就是部件自己的颜色 */
 export const DIM_HUE = 'var(--ll-lit-dim-hue)';
-export const hueOf = (def: WidgetDef): string =>
-  link.get().phase === 'down' ? DIM_HUE : contentHueOf(def);
+export const hueOf = (def: WidgetDef): string => (isDown() ? DIM_HUE : contentHueOf(def));
 
 /* 标题旁的小字：部件声明的事件来了就重算，另外每 30 秒重算一次（「3 分钟前」要变） */
 export function useWidgetRefresh(def: WidgetDef | undefined) {

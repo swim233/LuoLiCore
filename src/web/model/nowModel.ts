@@ -2,7 +2,17 @@ import { uid } from '@luoli/ui/util';
 import { bus } from './bus';
 import { db } from './db';
 import { eventOf, liveTaskLine } from './events';
-import { argsLine, authorOf, isFile, isReasoning, isTool, textOf, toolName } from './parts';
+import {
+  argsLine,
+  authorOf,
+  isFile,
+  isReasoning,
+  isTool,
+  textOf,
+  toolFields,
+  toolName,
+  toolOutput,
+} from './parts';
 import { quoteMetaOf } from './quote';
 import type { QuoteMeta } from './quote';
 import { cachedRecentMessages, recentMessages } from './sync';
@@ -159,29 +169,19 @@ function linesFromRow(row: MsgRow): Line[] {
         rowId: row.id,
       });
     } else if (isTool(p)) {
-      const out_ = (p as { output?: unknown }).output;
-      const images: ImageInfo[] = [];
-      if (out_ && typeof out_ === 'object' && (out_ as { type?: unknown }).type === 'luoli-content')
-        for (const part of ((out_ as { parts?: unknown[] }).parts ?? []) as {
-          type?: string;
-          url?: string;
-        }[])
-          if (part.type === 'image' && part.url && row.images[part.url])
-            images.push(row.images[part.url]!);
+      const fields = toolFields(p);
+      const images = toolOutput(fields.output).images.flatMap((img) => row.images[img.url] ?? []);
       out.push({
         id: uid('l'),
         kind: 'tool',
         at,
         rawName: toolName(p),
         toolName: row.tools[p.toolCallId]?.title ?? toolName(p),
-        label: row.tools[p.toolCallId]?.summary ?? argsLine((p as { input?: unknown }).input),
+        label: row.tools[p.toolCallId]?.summary ?? argsLine(fields.input),
         done: true,
         ok: p.state !== 'output-error',
         ms: row.tools[p.toolCallId]?.durationMs,
-        error:
-          p.state === 'output-error'
-            ? firstLine((p as { errorText?: string }).errorText)
-            : undefined,
+        error: p.state === 'output-error' ? firstLine(fields.errorText) : undefined,
         images,
         rowId: row.id,
       });

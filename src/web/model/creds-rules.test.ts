@@ -11,7 +11,6 @@ import {
   isCredDraft,
   probeBad,
   probeNote,
-  probeSeconds,
   pruneCredDrafts,
   quotaNote,
 } from './creds-rules';
@@ -187,12 +186,6 @@ describe('核心服务回 400 时原因落在哪一项', () => {
 });
 
 describe('测试的结果', () => {
-  it('用时：毫秒换成秒，保留一位小数', () => {
-    expect(probeSeconds(412)).toBe('0.4');
-    expect(probeSeconds(1250)).toBe('1.3');
-    expect(probeSeconds(-5)).toBe('0.0');
-  });
-
   it('各种结果的字', () => {
     expect(probeNote({ phase: 'idle' })).toBeNull();
     expect(probeNote({ phase: 'busy' })).toBe('正在请求…');

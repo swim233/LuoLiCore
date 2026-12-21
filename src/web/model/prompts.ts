@@ -1,12 +1,12 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import type { PromptItem, PromptProblem } from '../../server/types';
 import { ApiError, promptProblems } from './api';
-import { link } from './link';
+import { isDown } from './link';
 import { checkPrompt, isPromptDraft } from './prompts-rules';
-import { getSource } from './source';
+import { messageOf, without } from './store-util';
 import { boundApi } from './sync';
 
-/* 提示词的数据层（ADR-0016）：核心服务里十七个提示词（人设在最前）的内容，和面板上每一份的编辑（草稿）与保存状态。
+/* 提示词的数据层（ADR-0016）：核心服务里各个提示词（人设在最前）的内容，和面板上每一份的编辑（草稿）与保存状态。
    - 读：连上核心服务（含重连）后取一次（GET /api/prompts，数据源调 loadPrompts）；SSE 的 prompts 事件按 id 换掉那一个；
    - 草稿：编辑器里改了的全文，留在页面的状态里（这个 store）：返回列表、换到别的提示词、切到别的分组、关掉全屏再打开都还在，刷新就没了，不进浏览器的存储；
      编辑器里打开的是哪一份在 settings-nav.ts；
@@ -14,8 +14,8 @@ import { boundApi } from './sync';
    - 保存（PUT /api/prompts/:id）：先照核心服务的规矩自己查（见 prompts-rules.ts），查不过不送；成功后草稿清掉；
      核心服务没收（400）时原因写在编辑框下面，没响应时写在保存条上；两种草稿都留着；
    - 和核心服务断开时不能保存，草稿留着，重连后接着用。
-   恢复默认内容不在这里（第 9 步的「运行信息」）。
-   数据源是 source.ts 里的 loadPrompts、savePrompt。 */
+   恢复默认内容不在这里（在 restore.ts）。
+   接口来自 boundApi()：正式构建连真的接口，开发模式在浏览器里模拟。 */
 
 /**
  * 一份提示词没保存成的原因：核心服务没收（400，带各条原因）、核心服务回了别的 4xx 又没带原因（太长 413 等，message 是它说的那一句）、
@@ -30,7 +30,7 @@ interface PromptsState {
   /** 读的状态：loading（第一次的还没回来）、ready、error（第一次就没取到） */
   load: 'loading' | 'ready' | 'error';
   loadError: string;
-  /** 十七个提示词，照接口给的次序（人设在最前） */
+  /** 各个提示词，照接口给的次序（人设在最前） */
   items: PromptItem[];
   /** 编辑器里改过的全文，按 id */
   drafts: Record<string, string>;
@@ -56,10 +56,6 @@ export function usePrompts<R>(selector: (s: PromptsState) => R): R;
 export function usePrompts<R>(selector?: (s: PromptsState) => R) {
   return useStore(prompts, selector ?? ((s) => s as unknown as R));
 }
-
-const without = <T>(o: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** 这一份此刻编辑器里该显示的全文：有编辑就是编辑，没有是现在生效的 */
 export function textOf(s: PromptsState, id: string): string | undefined {
@@ -112,16 +108,6 @@ export function applyPromptEvent(item: PromptItem) {
   prune();
 }
 
-/** 保存的接口（DataSource.savePrompt 用）：成功返回新的样子，失败抛 ApiError */
-export async function savePromptText(id: string, text: string): Promise<PromptItem> {
-  return boundApi().savePrompt(id, text);
-}
-
-/** 恢复默认内容的接口（DataSource.restorePrompt 用）：成功返回新的样子，失败抛 ApiError */
-export async function restorePromptText(id: string): Promise<PromptItem> {
-  return boundApi().restorePrompt(id);
-}
-
 /* ---------- 草稿 ---------- */
 
 /** 编辑器里改了一份：存下全文，上一次没保存成的原因清掉 */
@@ -170,7 +156,7 @@ export async function savePromptDraft(id: string): Promise<boolean | undefined> 
   const item = s.items.find((p) => p.id === id);
   const text = s.drafts[id];
   if (!item || text === undefined || !isPromptDraft(item, text)) return undefined;
-  if (s.saving[id] || link.get().phase === 'down') return undefined;
+  if (s.saving[id] || isDown()) return undefined;
   // 自己先查：不过不送（红字在编辑器里一直写着，这里只是不让它出去）
   if (checkPrompt(id, text, item.variables).length) return undefined;
   prompts.set((cur) => ({
@@ -178,7 +164,7 @@ export async function savePromptDraft(id: string): Promise<boolean | undefined> 
     errors: without(cur.errors, id),
   }));
   try {
-    const saved = await getSource().savePrompt(id, text.trim());
+    const saved = await boundApi().savePrompt(id, text.trim());
     prompts.set((cur) => ({
       saving: without(cur.saving, id),
       items: cur.items.map((p) => (p.id === id ? saved : p)),
@@ -200,10 +186,10 @@ export async function savePromptDraft(id: string): Promise<boolean | undefined> 
  * 成功 true；没成功 false，原因记在这一份上（编辑器里看得到）
  */
 export async function putBackPrompt(id: string, text: string): Promise<boolean> {
-  if (link.get().phase === 'down') return false;
+  if (isDown()) return false;
   prompts.set((cur) => ({ errors: without(cur.errors, id) }));
   try {
-    const saved = await getSource().savePrompt(id, text);
+    const saved = await boundApi().savePrompt(id, text);
     applyPromptEvent(saved);
     return true;
   } catch (e) {
