@@ -26,7 +26,7 @@ export type KvValues = ValuesOf<typeof controls>;
 const LONG = '这是一段很长很长的值，窄的时候会在这一列里换行，名称不动。';
 
 /** 用法的几行：名称的宽是 88（默认）时不写；等宽的值写 mono */
-export function kvUsage(v: KvValues): string {
+function kvUsage(v: KvValues): string {
   return [
     ...jsxOpen('Kv', v.width !== 88 ? [`labelWidth={${v.width}}`] : []),
     ...jsx('KvItem', ['label="周期"'], '每周日 20:00', 2).split('\n'),

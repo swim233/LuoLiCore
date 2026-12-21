@@ -1,7 +1,6 @@
 import { Term, TermDay, TermResult, TermRow, TermSum, TermTool } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
-import { useStageKind } from '../controls/shared';
+import { Group, useStageKind } from '../shared';
 
 /* 「终端」一块：所有种类的行、出字时的光标、出错的状态行、换日的分隔（更早的日期、今天） */
 const DAY_MS = 864e5;

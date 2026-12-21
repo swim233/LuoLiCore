@@ -1,7 +1,7 @@
 import { Switch } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
 import { useWheelEase, setWheelEase } from '../../lib/wheel-demo';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「滚轮缓动」一块：installWheel() 整个页面装一份，鼠标滚轮滚一格时内容带着缓动滑过去；下面的开关能拆掉，对着浏览器原生的滚动比。
    三个能滚的框：设了 overscroll-behavior: contain 的、没设的、带 data-native-wheel 的。下面一张表列出不接管的情形（install-wheel.ts 开头的注释里有） */

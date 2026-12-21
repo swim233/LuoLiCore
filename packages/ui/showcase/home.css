@@ -31,7 +31,7 @@
 }
 .sp-hero h1 {
   margin: 0;
-  /* 按容器的宽度算：三档缩放下是同一个比例（原来按视口算，125% 时会再被放大一遍） */
+  /* 按容器的宽度算：三档缩放下是同一个比例（按视口算的话，125% 时会再被放大一遍） */
   font-size: clamp(40px, 6cqw, 76px);
   font-weight: 700;
   line-height: 1.1;
@@ -244,7 +244,7 @@
   gap: 8px;
   zoom: 1.6;
 }
-/* 第一张格子：光面卡片（home/Tiles.tsx 的 LitTile），大小同原来的窗口（344×294，含四周 22 的留白）；鼠标移上去入场 */
+/* 第一张格子：光面卡片（home/Tiles.tsx 的 LitTile），大小 344×294（含四周 22 的留白）；鼠标移上去入场 */
 .sp-lit-tile {
   display: flex;
   flex-direction: column;

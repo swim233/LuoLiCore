@@ -28,7 +28,7 @@ const controls = [
 export type ListEditValues = ValuesOf<typeof controls>;
 
 /** 「内容」是一行一项（空的是空列表） */
-export const parseItems = (text: string): string[] => (text === '' ? [] : text.split('\n'));
+const parseItems = (text: string): string[] => (text === '' ? [] : text.split('\n'));
 const joinItems = (items: readonly string[]): string => items.join('\n');
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x, i) => x === b[i]);

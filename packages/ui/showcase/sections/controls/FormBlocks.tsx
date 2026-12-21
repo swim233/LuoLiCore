@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ConfirmButton, Field, Link, Seg } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group, useStageKind } from './shared';
+import { Group, useStageKind } from '../shared';
 
 /* 「表单项」「链接」两块 */
 

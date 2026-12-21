@@ -1,4 +1,5 @@
 import type { Control, Step, Values } from '../pages/types';
+import { pointerInBox } from './home';
 
 /* 组件页预览里的纯逻辑：各项的初始值、改过没有、自动演示走一步以后的值、复制的内容、假指针要不要出现、假指针的位置。
    不碰 DOM、不用 React，测试在 demo.test.ts。 */
@@ -74,7 +75,7 @@ export interface Box {
 }
 /** 假指针在宿主元素（舞台外面那一层）里的位置：目标框里按比例（fx、fy，0 到 1）取一个点。
     屏幕上量出来的框是放大以后的（展示页自己的缩放，加上舞台里组件的放大），宿主的 offsetWidth 是放大以前的，
-    两者的比就是展示页现在缩放的倍数，除掉它得到宿主自己的坐标（指针用 transform 摆在这个坐标系里）。
+    两者的比就是展示页现在缩放的倍数，除掉它得到宿主自己的坐标（指针用 transform 摆在这个坐标系里；除法同 pointerInBox）。
     舞台里组件的放大不用另外算：目标框是在屏幕上量的，已经带着它 */
 export function localPoint(
   target: Box,
@@ -83,10 +84,10 @@ export function localPoint(
   fx: number,
   fy: number,
 ): { x: number; y: number } {
-  const ratio = host.width / hostWidth;
-  const k = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
-  return {
-    x: (target.left + target.width * fx - host.left) / k,
-    y: (target.top + target.height * fy - host.top) / k,
-  };
+  return pointerInBox(
+    target.left + target.width * fx,
+    target.top + target.height * fy,
+    host,
+    hostWidth,
+  );
 }

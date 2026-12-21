@@ -7,12 +7,13 @@ import { usePageState } from './usePageState';
 
 /* 有页面定义的组件页：页首下面三个标签，「预览」「代码」「全部状态」。
    选的是哪一个标签由外面（App）记着，换到别的有定义的页停在同一个标签；只记在页面的状态里。
-   「全部状态」放的是原来展示页里这个组件的那一块状态演示（由外面传进来，原样）。 */
+   「全部状态」放这个组件的各种状态（样子 × 尺寸 × 状态，由外面传进来）。 */
 export type PageTab = 'preview' | 'code' | 'states';
 const TABS: readonly PageTab[] = ['preview', 'code', 'states'];
 
 export function ComponentTabs({
   id,
+  category,
   page,
   tab,
   onTab,
@@ -20,6 +21,8 @@ export function ComponentTabs({
 }: {
   /** 条目的 id */
   id: string;
+  /** 条目所在类别的 id */
+  category: string;
   page: PageDef;
   tab: PageTab;
   onTab: (tab: PageTab) => void;
@@ -45,7 +48,7 @@ export function ComponentTabs({
         </TabList>
       </div>
       <TabPanel value="preview" className="sp-panel">
-        <Preview id={id} page={page} state={state} />
+        <Preview id={id} category={category} page={page} state={state} />
       </TabPanel>
       <TabPanel value="code" className="sp-panel">
         {imports && <CodeCard title="引入" code={imports} />}

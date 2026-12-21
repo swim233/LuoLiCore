@@ -3,7 +3,7 @@ import { Kv, KvItem, SetRow } from '../../../src/layout';
 import { Input, NumberInput } from '../../../src/forms';
 import { Stage } from '../../components/Stage';
 import { WindowDemo } from '../../pages/window';
-import { Group, Matrix, useStageKind } from '../controls/shared';
+import { Group, Matrix, useStageKind } from '../shared';
 
 /* 「窗口骨架」「名称和值」「设置行」三块 */
 

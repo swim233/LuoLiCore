@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { copyText } from '../../src/clipboard';
 import { Button } from '../../src/controls';
 import { IconCheck } from '../../src/icons';
-import { copyText } from '../lib/copy';
 import { tokenize } from '../lib/highlight';
 
 /* 代码的几张卡片：着色的代码、带「复制」的卡片。着色的规则在 lib/highlight.ts，这里只把它画成元素 */

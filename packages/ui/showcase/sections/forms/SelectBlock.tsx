@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Select } from '../../../src/forms';
 import type { SelectItems } from '../../../src/forms';
-import { Block, Force, SizeRows, StateGrid } from './shared';
+import { Group } from '../shared';
+import { Force, SizeRows, StateGrid } from './shared';
 import type { StateCell } from './shared';
 
 /* 「下拉选择」一块：打开用「长开」（钮的底长成浮层的底）；当前项打勾；选项多了里面滚；能分组、能禁用某一项 */
@@ -73,7 +74,7 @@ export function SelectBlock() {
     };
   });
   return (
-    <Block id="fm-select">
+    <Group id="fm-select">
       <StateGrid name="select-states" cells={cells} />
       <h4 className="sc-h4">试用</h4>
       <StateGrid
@@ -114,6 +115,6 @@ export function SelectBlock() {
           <Select size={size} aria-label="尺寸" options={MODELS} defaultValue="demo-chat" />
         )}
       />
-    </Block>
+    </Group>
   );
 }

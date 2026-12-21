@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { ListEdit, cleanList } from '../../../src/forms';
 import { Stage } from '../../components/Stage';
-import { Block } from './shared';
+import { Group } from '../shared';
 
 /* 「列表编辑」一块：一行一个输入框加删除钮，末尾「添加」；增、删有动画，摆两个能试用的样例 */
 export function ListEditBlock() {
   const [groups, setGroups] = useState(['-100000000001', '-100000000002', '-100000000003']);
   const [words, setWords] = useState(['nori', '洛璃']);
   return (
-    <Block id="fm-list">
+    <Group id="fm-list">
       <div className="sc-fm-two">
         <Stage kind="lit">
           <p className="sc-fm-cap">允许的群</p>
@@ -49,6 +49,6 @@ export function ListEditBlock() {
           </div>
         </Stage>
       </div>
-    </Block>
+    </Group>
   );
 }

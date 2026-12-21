@@ -2,7 +2,7 @@ import { IconButton } from '../../../src/controls';
 import { IconEdit, IconEye, IconMax, IconMin, IconRestore, IconSearch } from '../../../src/icons';
 import { Tooltip } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「提示气泡」一块：一排图标按钮各带一个、四个方向、连着扫过去、长文字换行 */
 const ICONS: [typeof IconMin, string][] = [

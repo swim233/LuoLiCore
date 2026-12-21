@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '../../../src/controls';
 import { Composer, MiniInput } from '../../../src/forms';
 import { Stage } from '../../components/Stage';
-import { Group, Matrix, useStageKind } from '../controls/shared';
+import { Group, Matrix, useStageKind } from '../shared';
 import { Force } from './shared';
 
 /* 「输入区」一块：平常、聚焦、回复中、带附件、写满上限的多行、紧凑的一行 */

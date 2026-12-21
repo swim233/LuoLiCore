@@ -42,7 +42,7 @@ const controls = [
 export type ImageViewerValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：和默认值一样的属性不写（复制图片只在关掉时写） */
-export function imageViewerUsage(v: ImageViewerValues): string {
+function imageViewerUsage(v: ImageViewerValues): string {
   return [
     ...stateDecl('open', 'false'),
     ...stateDecl('index', '0'),
@@ -61,7 +61,7 @@ export function imageViewerUsage(v: ImageViewerValues): string {
     .join('\n');
 }
 
-export function imageViewerImports(): string {
+function imageViewerImports(): string {
   return [
     `import { useState } from 'react';`,
     `import { ImageViewer } from '@luoli/ui/overlay';`,

@@ -33,7 +33,7 @@ const controls = [
 export type InputValues = ValuesOf<typeof controls>;
 
 /** 引入的几行：用法里有 useState；前缀是图标时多引一个图标 */
-export function inputImports(v: InputValues): string {
+function inputImports(v: InputValues): string {
   return [
     `import { useState } from 'react';`,
     `import { Input } from '@luoli/ui/forms';`,
@@ -44,7 +44,7 @@ export function inputImports(v: InputValues): string {
 }
 
 /** 用法的几行：值是状态里的（初值是现在的字）；和默认值一样的属性不写 */
-export function inputUsage(v: InputValues): string {
+function inputUsage(v: InputValues): string {
   return [
     ...stateDecl('model', lit(v.value)),
     '',

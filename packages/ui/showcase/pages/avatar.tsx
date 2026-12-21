@@ -46,7 +46,7 @@ export type AvatarValues = ValuesOf<typeof controls>;
 const who = (id: string) => WHO.find(([k]) => k === id) ?? WHO[0];
 
 /** 用法的几行：直径是 34（默认）的不写 size；颜色是用的地方给的（面板里按会话 id 取） */
-export function avatarUsage(v: AvatarValues): string {
+function avatarUsage(v: AvatarValues): string {
   const [, , name, color] = who(v.who);
   return jsx(
     'Avatar',

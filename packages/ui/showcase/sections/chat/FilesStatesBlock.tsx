@@ -1,7 +1,7 @@
 import { ChatBubble, ChatMentions } from '../../../src/chat';
 import type { ChatPart } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 import { album, filesPart } from './file-samples';
 import type { SampleName } from './file-samples';
 

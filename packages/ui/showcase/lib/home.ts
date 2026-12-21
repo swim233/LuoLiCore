@@ -1,6 +1,6 @@
 import type { ChatSide } from '../../src/chat';
 
-/* 首页的纯逻辑：逐字输出每次到几个字、代码卡片里气泡的用法代码、条目的总数和各类别的数目、
+/* 首页的纯逻辑：逐字输出每次到几个字、代码卡片里气泡的用法代码、各类别的条目数、
    光标在不在视口里、格子上鼠标的位置。不碰 DOM、不用 React，测试在 home.test.ts。 */
 
 /** 逐字输出的下一步：已经到了 at 个字，这次再到 speed 个，最多到全部 length 个 */
@@ -42,11 +42,6 @@ export function categoryCounts(categories: readonly CategoryLike[]): CategoryCou
       ? [{ id: c.id, title: c.title, count: c.entries.length, first: c.entries[0]!.id }]
       : [],
   );
-}
-
-/** 条目的总数（各类别的数目加起来） */
-export function entryTotal(categories: readonly CategoryLike[]): number {
-  return categories.reduce((sum, c) => sum + c.entries.length, 0);
 }
 
 interface Rect {

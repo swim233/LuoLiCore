@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Avatar, Badge, Button, Row, RowButton } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group, Matrix, PanelEnv, useStageKind } from './shared';
+import { Group, Matrix, PanelEnv, useStageKind } from '../shared';
 
 /* 「列表行」一块：会话列表的行、任务的行。悬停高亮（useGlide）在「滚动」一类的「悬停高亮」页，这里的行自己没有悬停的样子 */
 

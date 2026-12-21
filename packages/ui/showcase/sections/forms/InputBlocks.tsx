@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Checkbox, Input, NumberInput, PasswordInput, Textarea } from '../../../src/forms';
 import { IconSearch } from '../../../src/icons';
-import { Block, Force, SizeRows, StateGrid } from './shared';
+import { Group } from '../shared';
+import { Force, SizeRows, StateGrid } from './shared';
 import type { StateCell } from './shared';
 
 /* 「单行输入」「密码输入」「数字输入」「多行输入」四块：各状态摆一排、三档尺寸摆三行，加几个能试用的 */
@@ -42,7 +43,7 @@ const STATES = [
 export function InputBlock() {
   const [v, setV] = useState('星空观测站');
   return (
-    <Block id="fm-input">
+    <Group id="fm-input">
       <StateGrid
         name="input-states"
         cells={cells(
@@ -110,13 +111,13 @@ export function InputBlock() {
         name="input-sizes"
         render={(size) => <Input size={size} aria-label="尺寸" defaultValue="一段文字" />}
       />
-    </Block>
+    </Group>
   );
 }
 
 export function PasswordBlock() {
   return (
-    <Block id="fm-password">
+    <Group id="fm-password">
       <StateGrid
         name="password-states"
         cells={cells(
@@ -144,7 +145,7 @@ export function PasswordBlock() {
           <PasswordInput size={size} aria-label="尺寸" defaultValue="demo-key-0000" />
         )}
       />
-    </Block>
+    </Group>
   );
 }
 
@@ -153,7 +154,7 @@ export function NumberBlock() {
   const [wheel, setWheel] = useState(false);
   const [val, setVal] = useState<number | null>(50);
   return (
-    <Block id="fm-number">
+    <Group id="fm-number">
       <StateGrid
         name="number-states"
         cells={cells(
@@ -247,14 +248,14 @@ export function NumberBlock() {
           <NumberInput size={size} aria-label="尺寸" defaultValue={12} unit="秒" min={0} max={99} />
         )}
       />
-    </Block>
+    </Group>
   );
 }
 
 export function TextareaBlock() {
   const [text, setText] = useState('');
   return (
-    <Block id="fm-textarea">
+    <Group id="fm-textarea">
       <StateGrid
         name="textarea-states"
         cells={cells(
@@ -316,6 +317,6 @@ export function TextareaBlock() {
           <Textarea size={size} aria-label="尺寸" minRows={2} defaultValue={'两行字\n第二行'} />
         )}
       />
-    </Block>
+    </Group>
   );
 }

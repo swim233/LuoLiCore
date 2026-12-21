@@ -84,7 +84,7 @@ const THINK = Array.from(
 const BOX_HEIGHT = { text: 70, image: 290, think: 280, tool: 310, files: 360 } as const;
 
 /** 选中的那一种块（工具的状态、结果带不带图跟着调节） */
-export function partsOf(v: PartsValues): ChatPart[] {
+function partsOf(v: PartsValues): ChatPart[] {
   switch (v.block) {
     case 'text':
       return [{ kind: 'text', text: '上午九点在门口见～' }];

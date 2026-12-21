@@ -19,7 +19,7 @@ import { readStaticTokens } from './tokens-src';
    浮层的几个进出场时长（CSS_ONLY）不在这个检查里：它们只在 tokens.css 里定义一次，没有 easing.ts 的另一份 */
 
 /** easing.ts 的常量：变量名 → 值（时长是毫秒，曲线是四个数） */
-export const EASING_TS: Record<string, Expected> = {
+const EASING_TS: Record<string, Expected> = {
   '--ll-ease-out': EASE_OUT,
   '--ll-dur-hover': DUR_HOVER,
   '--ll-dur-card': DUR_CARD,
@@ -30,7 +30,7 @@ export const EASING_TS: Record<string, Expected> = {
 };
 
 /** 只在 tokens.css 里定义一次的动画变量（浮层的进出场时长）：Base UI 用 CSS 过渡，TS 里用不到，没有 easing.ts 的另一份，检查时不要求登记 */
-export const CSS_ONLY = [
+const CSS_ONLY = [
   '--ll-dur-pop-in',
   '--ll-dur-pop-out',
   '--ll-dur-tip',

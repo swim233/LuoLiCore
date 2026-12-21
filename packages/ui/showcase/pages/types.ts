@@ -202,7 +202,7 @@ export function methodsTable<O, Prefix extends string>(
 }
 
 /** 引入样式的默认写法：只有 @luoli/ui/styles.css */
-export const DEFAULT_STYLES: readonly string[] = ['@luoli/ui/styles.css'];
+const DEFAULT_STYLES: readonly string[] = ['@luoli/ui/styles.css'];
 
 interface PageSpec<C extends readonly Control[]> {
   /** 舞台里的组件放大几倍（CSS 的 zoom）；带浮层的、自己很大的不放大，写 1 */

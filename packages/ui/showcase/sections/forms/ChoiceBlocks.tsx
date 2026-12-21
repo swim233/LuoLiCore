@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Checkbox, CheckboxGroup, Radio, RadioGroup, Slider } from '../../../src/forms';
-import { Block, Force, SizeRows, StateGrid } from './shared';
+import { Group } from '../shared';
+import { Force, SizeRows, StateGrid } from './shared';
 import type { StateCell } from './shared';
 
 /* 「复选框」「单选」「滑块」三块 */
@@ -29,7 +30,7 @@ export function CheckBlock() {
     };
   };
   return (
-    <Block id="fm-check">
+    <Group id="fm-check">
       <StateGrid
         name="check-states"
         cells={[
@@ -110,7 +111,7 @@ export function CheckBlock() {
           </div>
         )}
       />
-    </Block>
+    </Group>
   );
 }
 
@@ -146,7 +147,7 @@ export function RadioBlock() {
     };
   };
   return (
-    <Block id="fm-radio">
+    <Group id="fm-radio">
       <StateGrid
         name="radio-states"
         cells={[
@@ -207,7 +208,7 @@ export function RadioBlock() {
           </RadioGroup>
         )}
       />
-    </Block>
+    </Group>
   );
 }
 
@@ -234,7 +235,7 @@ export function SliderBlock() {
     };
   };
   return (
-    <Block id="fm-slider">
+    <Group id="fm-slider">
       <StateGrid
         name="slider-states"
         cells={[
@@ -287,6 +288,6 @@ export function SliderBlock() {
         name="slider-sizes"
         render={(size) => <Slider size={size} aria-label="尺寸" defaultValue={40} />}
       />
-    </Block>
+    </Group>
   );
 }

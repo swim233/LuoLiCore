@@ -36,7 +36,7 @@ import {
 } from '../../../src/icons';
 import { CopyName } from '../../components/CopyName';
 import { Stage } from '../../components/Stage';
-import { Group, useStageKind } from './shared';
+import { Group, useStageKind } from '../shared';
 
 /* 「图标」一块：一格一个，名字、来源；Lucide 抄来的和面板手写的摆在一起，看粗细是不是一家 */
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;

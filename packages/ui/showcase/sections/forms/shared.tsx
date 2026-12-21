@@ -98,15 +98,3 @@ export function SizeRows({
     </Stage>
   );
 }
-
-/** 一块：里面的内容（块的标题页首已经有了，不再写） */
-export function Block({ id, children }: { id: string; children: ReactNode }) {
-  return (
-    <section className="sc-group" id={id} data-group={id}>
-      {children}
-    </section>
-  );
-}
-
-/** 一行小标题 */
-export const H4 = ({ children }: { children: ReactNode }) => <h4 className="sc-h4">{children}</h4>;

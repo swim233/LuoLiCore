@@ -16,7 +16,7 @@ import {
   MenuTrigger,
 } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 import './dropdown-demo.css';
 
 /* 「下拉菜单」一块：全用库的下拉钮（选值的用槽、操作菜单用药丸、只有图标的「⋯ ˅」），点开长开；钮很宽菜单很窄、靠边往上往左长、三十项的长菜单、

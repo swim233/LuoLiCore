@@ -1,5 +1,6 @@
 import { Title } from '../../src/controls';
 import type { TitleLevel, TitleProps } from '../../src/controls';
+import { PART_HUES } from '../data/part-hues';
 import { jsx } from './jsx';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
@@ -30,10 +31,10 @@ const controls = [
 export type TitleValues = ValuesOf<typeof controls>;
 
 /** 卡片的圆点的颜色（演示用：「今日概况」的部件色） */
-export const CARD_HUE = '#5eead4';
+export const CARD_HUE = PART_HUES.today;
 
 /** 用法的几行：只有小节有计数、折叠；只有卡片有部件色 */
-export function titleUsage(v: TitleValues): string {
+function titleUsage(v: TitleValues): string {
   const sec = v.level === 'sec';
   const attrs = [
     `level="${v.level}"`,

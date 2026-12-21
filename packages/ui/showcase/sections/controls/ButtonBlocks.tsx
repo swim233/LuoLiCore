@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Chevron, IconButton } from '../../../src/controls';
 import { IconCheck, IconEdit, IconMax, IconMin, IconRestore, IconX } from '../../../src/icons';
 import { Stage } from '../../components/Stage';
-import { Group, Matrix, StateTable, useStageKind } from './shared';
+import { Group, Matrix, StateTable, useStageKind } from '../shared';
 
 /* 「按钮」和「图标按钮」两块：所有样子 × 尺寸、各种状态、能点的小演示。
    块里只有演示和短的小标题：说明在页面的属性表、用法里，实现的尺寸颜色在 button.css、icon-button.css 的开头。 */

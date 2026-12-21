@@ -1,5 +1,6 @@
 import { Code, Tag } from '../../src/controls';
 import type { CodeProps, TagProps } from '../../src/controls';
+import { PART_HUES } from '../data/part-hues';
 import { jsx } from './jsx';
 import { toneDots, toneGlow } from './tones';
 import { definePage, named, propsTable } from './types';
@@ -48,7 +49,7 @@ const controls = [
 export type TagValues = ValuesOf<typeof controls>;
 
 /** 部件色演示用的颜色（「今日概况」的部件色） */
-export const PART_HUE = '#5eead4';
+export const PART_HUE = PART_HUES.today;
 
 /** 用法的几行：和默认值一样的属性不写（色调默认、尺寸 sm）；部件色写 hue；代码标签只有文字 */
 export function tagUsage(v: TagValues): string {

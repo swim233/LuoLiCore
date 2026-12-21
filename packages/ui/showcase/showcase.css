@@ -40,9 +40,11 @@ a:not(.ll-link) {
   outline-offset: 2px;
 }
 /* 动画关掉（含「减少动态效果」）：展示页自己的动画收掉，过渡缩短到 0.12 秒（照面板 .still * 的约定）；曲线的「播放」另外看 motionOn()。
-   库的这几种控件的过渡不在这里管，由库自己的 still.css 管（按钮、图标按钮、开关、轨道、小箭头、能量槽的填充、分段里没写类名的按钮，
-   浮层：弹出框、菜单、提示气泡、对话框和它的遮罩、toast），
-   展示页里看到的就是库单独用时的样子；别的元素（含库的面、提示条之类，库的 still.css 不管它们）和面板一样都收成 0.12 秒。 */
+   下面清单里的几种库的控件的过渡不在这里管，由库自己的 still.css 管（按钮、图标按钮、开关、轨道、小箭头、能量槽的填充、分段里没写类名的按钮，
+   浮层：弹出框、菜单、提示气泡、对话框和它的遮罩、toast）；
+   清单只是库的 still.css 管的控件里的一部分（没列的如 .ll-tab、.ll-input、.ll-check-box、.ll-dd，在这里也收成 0.12 秒）。
+   别的元素（含库的面、提示条之类，库的 still.css 不管它们）和面板一样都收成 0.12 秒。
+   伪元素不能放进 :is()、:not() 的清单里，所以用嵌套写：元素本身和它的 ::before、::after 用同一份清单 */
 .still *,
 .still *::before,
 .still *::after {
@@ -63,41 +65,13 @@ a:not(.ll-link) {
     .ll-dialog-dim,
     .ll-dialog,
     .ll-toast
-  ),
-.still
-  :not(
-    .ll-btn,
-    .ll-icon-btn,
-    .ll-switch,
-    .ll-switch-track,
-    .ll-chev,
-    .ll-meter-fill,
-    .ll-seg > button,
-    .ll-popover,
-    .ll-menu,
-    .ll-tip,
-    .ll-dialog-dim,
-    .ll-dialog,
-    .ll-toast
-  )::before,
-.still
-  :not(
-    .ll-btn,
-    .ll-icon-btn,
-    .ll-switch,
-    .ll-switch-track,
-    .ll-chev,
-    .ll-meter-fill,
-    .ll-seg > button,
-    .ll-popover,
-    .ll-menu,
-    .ll-tip,
-    .ll-dialog-dim,
-    .ll-dialog,
-    .ll-toast
-  )::after {
-  transition-duration: 0.12s !important;
-  transition-delay: 0s !important;
+  ) {
+  &,
+  &::before,
+  &::after {
+    transition-duration: 0.12s !important;
+    transition-delay: 0s !important;
+  }
 }
 
 /* ---------- 骨架 ---------- */
@@ -489,11 +463,6 @@ a:not(.ll-link) {
 .sc-tag.is-css {
   background: var(--ll-accent-soft);
   color: var(--ll-fg-2);
-}
-.sc-tag.is-warn {
-  margin-left: 8px;
-  background: color-mix(in srgb, var(--ll-warning) 18%, transparent);
-  color: var(--ll-warning);
 }
 .sc-tag.is-ded {
   background: color-mix(in srgb, var(--ll-star) 16%, transparent);

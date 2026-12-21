@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '../../../src/controls';
 import { Form, FormField, Input, NumberInput, Select, Textarea } from '../../../src/forms';
 import { Stage } from '../../components/Stage';
-import { Block } from './shared';
+import { Group } from '../shared';
 
 /* 「表单项与校验」一块：标签、控件、说明、错误信息摆在一起的壳（接 Base UI 的 Field），竖排和横排各摆几个；
    出错是红线、一点红底、下面一行带图标的红字；下面一张小表单，每一项离开时各自校验，点「校验」把没填的、填错的一起标出来；
@@ -21,7 +21,7 @@ const isUrl = (v: unknown) => {
 export function FieldBlock() {
   const [done, setDone] = useState(false);
   return (
-    <Block id="fm-field">
+    <Group id="fm-field">
       <div className="sc-fm-two">
         <Stage kind="lit">
           <p className="sc-fm-cap">竖排</p>
@@ -88,6 +88,6 @@ export function FieldBlock() {
           </div>
         </Form>
       </Stage>
-    </Block>
+    </Group>
   );
 }

@@ -37,7 +37,7 @@ const fieldLines = (attrs: string[], inner: string): string[] => [
 ];
 
 /** 用法的几行：排法、尺寸给 Form 一次，和默认值（竖排、lg）一样的不写 */
-export function formSampleUsage(v: FormSampleValues): string {
+function formSampleUsage(v: FormSampleValues): string {
   return [
     'const MODELS = [',
     `  { value: 'demo-chat',`,

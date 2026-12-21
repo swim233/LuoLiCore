@@ -7,8 +7,9 @@ import { litFlash } from '../../src/lit';
 import { IconCheck } from '../../src/icons';
 import { useMotionOn } from '../../src/motion';
 import { LitDot, LitWin } from '../components/LitWin';
-import { CATEGORIES } from '../entries';
-import { categoryCounts, entryTotal, pointerInBox } from '../lib/home';
+import { PART_HUES } from '../data/part-hues';
+import { CATEGORIES, ENTRIES } from '../entries';
+import { categoryCounts, pointerInBox } from '../lib/home';
 import { CATEGORY_HUE } from '../lib/stage-lit';
 import { FIGURES, FIGURE_MAX, MODELS } from './data';
 
@@ -104,7 +105,7 @@ function LitTile() {
   return (
     <LitWin
       ref={card}
-      hue="#9fb0ff"
+      hue={PART_HUES.now}
       x="4%"
       y="104%"
       className="sp-lit-tile"
@@ -162,7 +163,7 @@ export function Tiles() {
       </Bento>
       <article className="sp-b sp-b-index" data-tile="index" onPointerMove={glowFollow}>
         <div className="sp-index">
-          <b>{entryTotal(CATEGORIES)}</b>
+          <b>{ENTRIES.length}</b>
           <span>条目</span>
         </div>
         <nav aria-label="条目">

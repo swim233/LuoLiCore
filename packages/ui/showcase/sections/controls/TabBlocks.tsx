@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Count, Dot, Tab, TabList, TabPanel, Tabs } from '../../../src/controls';
 import { IconCheck, IconEye, IconSearch } from '../../../src/icons';
 import { Stage } from '../../components/Stage';
-import { Group, Matrix, useStageKind } from './shared';
+import { Group, Matrix, useStageKind } from '../shared';
 
 /* 「标签页」一块：「此刻」的会话标签、全屏的部件切换栏、设置的侧栏 */
 

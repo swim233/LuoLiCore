@@ -167,7 +167,7 @@ function MotionBody({ g }: { g: TokenGroup }) {
   );
 }
 
-function Group({ g }: { g: TokenGroup }) {
+function TokenGroupSection({ g }: { g: TokenGroup }) {
   const Demo = DEMOS[g.id];
   let body: ReactNode;
   if (g.id === 'motion') body = <MotionBody g={g} />;
@@ -256,7 +256,7 @@ export function Tokens() {
         ))}
       </nav>
       {groups.map((g) => (
-        <Group key={g.id} g={g} />
+        <TokenGroupSection key={g.id} g={g} />
       ))}
     </MissingCtx.Provider>
   );

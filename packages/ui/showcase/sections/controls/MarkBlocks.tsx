@@ -1,8 +1,9 @@
 import { Avatar, Badge, Chevron, Code, Dot, Spinner, Tag } from '../../../src/controls';
 import type { DotTone, TagProps } from '../../../src/controls';
 import { DEMO_SRC } from '../../pages/avatar';
+import { PART_HUE } from '../../pages/tag';
 import { Stage } from '../../components/Stage';
-import { Group, Matrix, useStageKind } from './shared';
+import { Group, Matrix, useStageKind } from '../shared';
 
 /* 「标签」「数字徽标」「状态点」「转圈」「小箭头」五块 */
 
@@ -27,7 +28,7 @@ export function TagBlock() {
         render={(r, c) => (
           <Tag
             tone={c === 'default' || c === 'part' ? undefined : (c as TagProps['tone'])}
-            hue={c === 'part' ? '#5eead4' : undefined}
+            hue={c === 'part' ? PART_HUE : undefined}
             size={r === 'md' ? 'md' : undefined}
           >
             标签

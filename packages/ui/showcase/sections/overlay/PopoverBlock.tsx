@@ -13,7 +13,7 @@ import {
 } from '../../../src/overlay';
 import type { PopoverContentProps } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 import './dropdown-demo.css';
 
 /* 「弹出框」一块：用下拉钮点开的（长开）、悬停打开的和不接鼠标的（不长开）、四个方向三种对齐、长开的对齐、内容很长、贴边翻面、多个按钮共用一个 */

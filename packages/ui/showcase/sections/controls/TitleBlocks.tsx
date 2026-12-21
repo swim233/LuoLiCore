@@ -3,7 +3,8 @@ import { Time, Title } from '../../../src/controls';
 import type { TitleLevel } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
 import { DEMO_NOW } from '../../pages/time';
-import { Group, Matrix, useStageKind } from './shared';
+import { CARD_HUE } from '../../pages/title';
+import { Group, Matrix, useStageKind } from '../shared';
 
 /* 「标题」「时间」两块 */
 
@@ -25,7 +26,7 @@ export function TitleBlock() {
         rows={LEVELS.map(([id, label]) => [id, label] as const)}
         cols={[['title', '标题']]}
         render={(r) => (
-          <Title level={r as TitleLevel} hue={r === 'card' ? '#5eead4' : undefined}>
+          <Title level={r as TitleLevel} hue={r === 'card' ? CARD_HUE : undefined}>
             {LEVELS.find(([id]) => id === r)?.[2]}
           </Title>
         )}

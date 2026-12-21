@@ -4,7 +4,7 @@ import { ProfileCard } from '../../../src/overlay';
 import type { ProfileStatus } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
 import { profileOf } from '../../pages/profile-card';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「资料卡」一块：人（有用户名、没有用户名）、群、统计加载中、读取失败、找不到；每一格是一张一直开着的卡片，画在格子里（container），不要焦点（autoFocus 关）。
    「读取失败」的重试能点：回到加载，过一会儿变成已取到。 */

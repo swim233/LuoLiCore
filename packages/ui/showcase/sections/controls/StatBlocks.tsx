@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Meter, Roll, Stack, Stat } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group, useStageKind } from './shared';
+import { Group, useStageKind } from '../shared';
 
 /* 「统计格」「数字滚动」「能量槽」三块 */
 

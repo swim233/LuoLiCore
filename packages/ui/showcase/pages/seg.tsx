@@ -49,7 +49,7 @@ export function segValue(v: SegValues): string {
 }
 
 /** 引入的几行：用法里有 useState，要引 */
-export function segImports(): string {
+function segImports(): string {
   return [`import { useState } from 'react';`, `import { Seg } from '@luoli/ui/controls';`].join(
     '\n',
   );

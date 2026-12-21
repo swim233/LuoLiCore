@@ -32,7 +32,7 @@ export type TimeValues = ValuesOf<typeof controls>;
 const at = (id: string) => (WHEN.find(([k]) => k === id) ?? WHEN[0])[2];
 
 /** 用法的几行：value 是毫秒时间戳或 Date；now 不写取当前时间；clock 是带钟点的（昨天写「昨天 21:05」，时间线里的消息、事件用；列表行右上角用短的） */
-export function timeUsage(v: TimeValues): string {
+function timeUsage(v: TimeValues): string {
   return jsx(
     'Time',
     v.clock ? ['value={message.createdAt}', 'clock'] : ['value={message.createdAt}'],

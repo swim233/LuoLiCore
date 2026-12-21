@@ -1,9 +1,9 @@
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
-import { Stage } from '../../components/Stage';
-import type { StageKind } from '../../components/Stage';
+import { Stage } from '../components/Stage';
+import type { StageKind } from '../components/Stage';
 
-/* 「基础控件」这一类各块共用的零件 */
+/* 「全部状态」里各个块共用的零件：块外面的壳（Group）、样子 × 状态的表（Matrix、StateTable）、舞台的底（StageCtx）、演示的环境（PanelEnv） */
 
 /** 摆在舞台上的东西垫哪种底（页面底、光面）：页首的「舞台的底」选的 */
 export const StageCtx = createContext<StageKind>('lit');

@@ -1,3 +1,5 @@
+import { PART_HUES } from '../data/part-hues';
+
 /* 大舞台的光面（shell/DemoStage.tsx）：这一页的光是什么颜色、多亮、多大。纯函数，有测试。
    参数都集中在这个文件里，用户看过整体要调的话调这里：
    - STAGE_LIT：光的圆心（左上角）、亮度（面板小卡片是 0.42，舞台比卡片大得多，所以高一些）、倍数怎么算；
@@ -19,15 +21,15 @@ export const STAGE_LIT = {
 
 /** 没写 glow 的页按类别取色：类别 id 对着 entries.tsx 里的类别，取面板几个部件的颜色 */
 export const CATEGORY_HUE: Readonly<Record<string, string>> = {
-  controls: '#9fb0ff',
-  forms: '#b4bfe6',
-  overlay: '#a78bfa',
-  scroll: '#6fb6ff',
-  chat: '#f29fd0',
-  fx: '#5eead4',
-  layout: '#6fb6ff',
+  controls: PART_HUES.now,
+  forms: PART_HUES.settings,
+  overlay: PART_HUES.conversation,
+  scroll: PART_HUES.sessions,
+  chat: PART_HUES.tasks,
+  fx: PART_HUES.today,
+  layout: PART_HUES.sessions,
 };
-export const FALLBACK_HUE = '#9fb0ff';
+export const FALLBACK_HUE = PART_HUES.now;
 
 /* 页面定义里的 glow 是带透明度的 rgba（透明度同时是强弱：开关没开 0.12，开了 0.42），光面的光要不带透明度的颜色。
    拆成两样：颜色去掉透明度，透明度折成强弱；认不出的写法原样当颜色、强弱 1 倍 */

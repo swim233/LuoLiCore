@@ -66,7 +66,7 @@ const gone = (f: ChatFile): ChatFile => {
   return rest;
 };
 
-export const FILE_SAMPLES = {
+const FILE_SAMPLES = {
   cat: () => image('cat.jpg', 28, 330, 'JPEG · 612 KB'),
   tent: () => image('帐篷.jpg', 150, 190, 'JPEG · 1.4 MB'),
   fire: () => image('篝火.jpg', 18, 40, 'JPEG · 980 KB', 960, 1280),
@@ -96,7 +96,7 @@ export function album(n: number): ChatFile[] {
 type FilesPart = Extract<ChatPart, { kind: 'files' }>;
 const one = (f: ChatFile): ChatFileGroup => ({ kind: 'single', files: [f] });
 const parts = <K extends string>(p: Record<K, Omit<FilesPart, 'kind'>>) => p;
-export const SAMPLE_PARTS = parts({
+const SAMPLE_PARTS = parts({
   image: { groups: [one(S.cat())], caption: '这是上个月在阳台拍的，它那天心情不错' },
   caption: {
     groups: [one(S.cat())],

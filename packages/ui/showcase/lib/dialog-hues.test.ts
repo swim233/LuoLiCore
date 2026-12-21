@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { PART_HUES } from '../data/part-hues';
 import { DIALOG_HUES, dialogHueOf } from './dialog-hues';
 
 describe('对话框窗体光的颜色', () => {
   it('「默认」不给颜色（库用 --ll-dialog-hue），别的给面板里部件的颜色', () => {
     expect(dialogHueOf('default')).toBeUndefined();
-    expect(dialogHueOf('sessions')).toBe('#6fb6ff');
-    expect(dialogHueOf('settings')).toBe('#b4bfe6');
-    expect(dialogHueOf('tasks')).toBe('#f29fd0');
+    expect(dialogHueOf('sessions')).toBe(PART_HUES.sessions);
+    expect(dialogHueOf('settings')).toBe(PART_HUES.settings);
+    expect(dialogHueOf('tasks')).toBe(PART_HUES.tasks);
   });
   it('认不出的名字当默认', () => {
     expect(dialogHueOf('nope')).toBeUndefined();

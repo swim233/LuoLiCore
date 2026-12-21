@@ -41,7 +41,7 @@ const controls = [
 export type ProfileCardValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：只写会随状态变的属性 */
-export function profileCardUsage(v: ProfileCardValues): string {
+function profileCardUsage(v: ProfileCardValues): string {
   return [
     ...stateDecl('open', 'false'),
     '',
@@ -64,7 +64,7 @@ export function profileCardUsage(v: ProfileCardValues): string {
     .join('\n');
 }
 
-export function profileCardImports(): string {
+function profileCardImports(): string {
   return [
     `import { useState } from 'react';`,
     `import { Avatar } from '@luoli/ui/controls';`,

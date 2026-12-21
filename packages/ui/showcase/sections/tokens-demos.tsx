@@ -6,6 +6,7 @@ import { Button, Dot, Link, RowButton, Seg, Spinner, Switch, Tag } from '../../s
 import { Checkbox, Input, Select, Slider } from '../../src/forms';
 import { Menu, MenuButton, MenuContent, MenuItem } from '../../src/overlay';
 import { Stage } from '../components/Stage';
+import { PART_HUES } from '../data/part-hues';
 import { CodeLines } from '../shell/CodeBlock';
 
 /* 「变量」页里几组需要「画成真的一小块面」的示例：文字四档、控件的底、嵌进去的面、玻璃、窗口、气泡、每人一色、字体。
@@ -223,9 +224,9 @@ export function FontDemo() {
    下面的说明和代码是用法：什么时候用强调色、什么时候用状态色，怎么换，浮层为什么要另外包一层 */
 const ACCENTS = {
   cyan: { accent: '#53e9f1', label: '青（全局的）' },
-  blue: { accent: '#6fb6ff', state: '#31cbee', label: '蓝' },
-  pink: { accent: '#f29fd0', state: '#d69afd', label: '粉' },
-  lavender: { accent: '#b4bfe6', state: '#7ac4f3', label: '灰蓝' },
+  blue: { accent: PART_HUES.sessions, state: '#31cbee', label: '蓝' },
+  pink: { accent: PART_HUES.tasks, state: '#d69afd', label: '粉' },
+  lavender: { accent: PART_HUES.settings, state: '#7ac4f3', label: '灰蓝' },
 } as const satisfies Record<string, Accent & { label: string }>;
 type AccentKey = keyof typeof ACCENTS;
 const PEOPLE = [

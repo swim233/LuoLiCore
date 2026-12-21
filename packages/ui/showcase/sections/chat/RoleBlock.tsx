@@ -3,7 +3,7 @@ import { Button } from '../../../src/controls';
 import { ChatBubble, ChatMentions } from '../../../src/chat';
 import type { ChatBubbleProps, ChatQuote, ChatRole, ChatSide } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「角色和靠哪边」一块：角色（别人、自己、助手）决定底色和名字的颜色，靠哪边（start、end）决定靠左靠右和哪个下角收尖，两样互不相干。
    外面的容器须是纵向的 flex（气泡的外框靠 align-self 靠边）；气泡默认实时模糊，后面要有画面才看得出毛玻璃（bubble.css 开头的注释）；

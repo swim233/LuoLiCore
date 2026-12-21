@@ -166,13 +166,13 @@ export function sample(kind: SampleKind): Sample {
 export const LOST_SRC = 'data:image/png;base64,AAAA';
 
 /** 样例的文字：长的（折叠、「展开」）、短的 */
-export const LONG_TEXT =
+const LONG_TEXT =
   '周末去郊外拍了一晚上星空，月亮太亮，一开始几乎看不到银河，等月落以后才拍到这几张。' +
   '用的是 24mm、f/1.8、ISO 3200，曝光 15 秒，三脚架没带，是把相机垫在车顶上拍的，所以有几张有点糊。' +
   '回来以后在电脑上叠了十几张降噪，地面是单独拍的一张补进去的，山的轮廓看起来比实际更黑一些，你觉得呢？' +
   '另外银河的位置偏了一点，是因为后半夜云多，只能在云缝里等了二十分钟才拍到。';
-export const SHORT_TEXT = '这张怎么样？';
-export const LONG_DESC =
+const SHORT_TEXT = '这张怎么样？';
+const LONG_DESC =
   '一张夜空的照片：深蓝色的天空布满白色的星点，下方是起伏的黑色山脊，山脊后面的地平线泛着青绿色的微光。' +
   '图片左上角有白色的文字「1600 × 1000」。整体像是一张星空摄影的示例图，没有人物。';
 

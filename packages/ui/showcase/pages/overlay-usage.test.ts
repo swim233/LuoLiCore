@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ENTRIES } from '../entries';
-import { initialValues } from '../lib/demo';
-import { DIALOG_HUES } from '../lib/dialog-hues';
-import type { Values } from './types';
-import { dialogUsage } from './dialog';
+import { PART_HUES } from '../data/part-hues';
+import { dialogImports, dialogUsage } from './dialog';
 import type { DialogValues } from './dialog';
 import { dropdownUsage } from './dropdown';
 import type { DropdownValues } from './dropdown';
@@ -19,8 +16,8 @@ import type { ToastValues } from './toast';
 import { tooltipUsage } from './tooltip';
 import type { TooltipValues } from './tooltip';
 
-/* 「浮层」这一类各页的用法代码：和默认值一样的属性不写，改了的才出现；每一行都放得进预览右边那一栏 */
-const wide = (usage: string) => usage.split('\n').filter((l) => lineWidth(l) > LINE_MAX);
+/* 「浮层」这一类各页的用法代码：和默认值一样的属性不写，改了的才出现。
+   每一行都放得进预览右边那一栏、引入和用法对得上，是 entries.test.ts 对各项取值的每一种组合查的 */
 
 describe('下拉钮的用法', () => {
   const base: DropdownValues = {
@@ -56,15 +53,6 @@ describe('下拉钮的用法', () => {
     expect(usage).toContain('<PopoverButton>');
     expect(usage).toContain('<PopoverContent>');
     expect(usage).not.toContain('Menu');
-  });
-  it('每一种组合都放得进那一栏', () => {
-    for (const opens of ['menu', 'popover'])
-      for (const kind of ['pill', 'slot'])
-        for (const size of ['xs', 'sm', 'md', 'lg'])
-          for (const icon of [true, false])
-            expect(
-              wide(dropdownUsage({ ...base, opens, kind, size, icon, disabled: true })),
-            ).toEqual([]);
   });
 });
 
@@ -130,13 +118,6 @@ describe('下拉菜单的用法', () => {
     expect(usage).toContain('<MenuGroupLabel>');
     expect(usage).toContain('<MenuSeparator />');
   });
-  it('每一种组合都放得进那一栏', () => {
-    for (const content of ['plain', 'current', 'checks', 'groups'])
-      for (const grow of [true, false])
-        for (const side of ['bottom', 'top', 'right', 'left'])
-          for (const align of ['start', 'center', 'end'])
-            expect(wide(menuUsage({ ...base, content, grow, side, align }))).toEqual([]);
-  });
 });
 
 describe('弹出框的用法', () => {
@@ -176,16 +157,6 @@ describe('弹出框的用法', () => {
     expect(usage).toContain('PopoverTitle');
     expect(usage).toContain('<PopoverClose');
   });
-  it('每一种组合都放得进那一栏', () => {
-    for (const trigger of ['button', 'trigger'])
-      for (const hover of [true, false])
-        for (const content of ['short', 'full'])
-          for (const side of ['top', 'bottom', 'right', 'left'])
-            for (const align of ['start', 'center', 'end'])
-              expect(wide(popoverUsage({ ...base, trigger, hover, content, side, align }))).toEqual(
-                [],
-              );
-  });
 });
 
 describe('在窗口里的用法', () => {
@@ -202,10 +173,6 @@ describe('在窗口里的用法', () => {
   it('菜单和弹出框各一种写法', () => {
     expect(inWindowUsage(base)).toContain('<MenuContent');
     expect(inWindowUsage({ ...base, which: 'popover' })).toContain('<PopoverContent');
-  });
-  it('每一种都放得进那一栏', () => {
-    for (const which of ['menu', 'popover'])
-      expect(wide(inWindowUsage({ ...base, which }))).toEqual([]);
   });
 });
 
@@ -230,11 +197,8 @@ describe('提示气泡的用法', () => {
     expect(usage).toContain('delay={0}');
     expect(usage).toContain('disabled');
   });
-  it('文字里有双引号时写成 {…}；每一种都放得进那一栏', () => {
+  it('文字里有双引号时写成 {…}', () => {
     expect(tooltipUsage({ ...base, text: 'a"b' })).toContain(`content={'a"b'}`);
-    expect(
-      wide(tooltipUsage({ ...base, side: 'bottom', align: 'start', delay: 250, disabled: true })),
-    ).toEqual([]);
   });
 });
 
@@ -277,33 +241,20 @@ describe('对话框和确认框的用法', () => {
   it('光的颜色选「默认」时不写 hue，选了别的才写出那一种颜色（对话框、确认框都一样）', () => {
     expect(dialogUsage(base)).not.toContain('hue');
     expect(dialogUsage({ ...base, kind: 'confirm' })).not.toContain('hue');
-    expect(dialogUsage({ ...base, hue: 'sessions' })).toContain('hue="#6fb6ff"');
-    expect(dialogUsage({ ...base, kind: 'confirm', hue: 'tasks' })).toContain('hue="#f29fd0"');
+    expect(dialogUsage({ ...base, hue: 'sessions' })).toContain(`hue="${PART_HUES.sessions}"`);
+    expect(dialogUsage({ ...base, kind: 'confirm', hue: 'tasks' })).toContain(
+      `hue="${PART_HUES.tasks}"`,
+    );
     /* 对话框里 hue 在 size 后面、closable 前面 */
     const usage = dialogUsage({ ...base, size: 'lg', hue: 'settings' });
-    expect(usage.indexOf('size="lg"')).toBeLessThan(usage.indexOf('hue="#b4bfe6"'));
-    expect(usage.indexOf('hue="#b4bfe6"')).toBeLessThan(usage.indexOf('closable'));
+    const hue = `hue="${PART_HUES.settings}"`;
+    expect(usage.indexOf('size="lg"')).toBeLessThan(usage.indexOf(hue));
+    expect(usage.indexOf(hue)).toBeLessThan(usage.indexOf('closable'));
   });
-  it('每一种组合都放得进那一栏', () => {
-    for (const kind of ['dialog', 'confirm'])
-      for (const tone of ['default', 'danger'])
-        for (const size of ['sm', 'md', 'lg'])
-          for (const closable of [true, false])
-            for (const hue of DIALOG_HUES.map((h) => h.key))
-              expect(
-                wide(
-                  dialogUsage({
-                    ...base,
-                    kind,
-                    tone,
-                    size,
-                    closable,
-                    hue,
-                    title: '清空此会话？',
-                    description: '清空后无法恢复。',
-                  }),
-                ),
-              ).toEqual([]);
+  it('说明空着时用法里没有 DialogDescription，引入里也没有', () => {
+    expect(dialogUsage({ ...base, description: '' })).not.toContain('DialogDescription');
+    expect(dialogImports({ ...base, description: '' })).not.toContain('DialogDescription');
+    expect(dialogImports(base)).toContain('DialogDescription');
   });
 });
 
@@ -334,81 +285,24 @@ describe('toast 的用法', () => {
     expect(usage).toContain(`label: '撤销',`);
     expect(usage).toContain('onClick: undo,');
   });
-  it('文字里有单引号时转义；每一种都放得进那一栏', () => {
+  it('文字里有单引号时转义', () => {
     expect(toastUsage({ ...base, message: `it's` })).toContain(`'it\\'s'`);
+  });
+  it('有选项时文字另起一行，很长的文字也放得进那一栏', () => {
     for (const tone of ['default', 'danger'])
       for (const action of [true, false])
         for (const title of ['', '标题'])
           expect(
-            wide(
-              toastUsage({
-                ...base,
-                tone,
-                action,
-                title,
-                message: '请求失败（429），已重试 2 次',
-                duration: 6000,
-              }),
-            ),
+            toastUsage({
+              ...base,
+              tone,
+              action,
+              title,
+              message: '请求失败（429），已重试 2 次',
+              duration: 6000,
+            })
+              .split('\n')
+              .filter((l) => lineWidth(l) > LINE_MAX),
           ).toEqual([]);
-  });
-});
-
-describe('引入和用法对得上：引入里的名字都用到了，用法里用到的组件、钩子都引入了', () => {
-  const ids = ['dropdown', 'menu', 'popover', 'in-window', 'tooltip', 'dialog', 'toast'];
-  /** 各项取值的组合：下拉、分段、开关取全部，文字取空和初始值，滑块取初始值 */
-  function combos(id: string): Values[] {
-    const page = ENTRIES.find((e) => e.id === id)!.page!;
-    let all: Values[] = [initialValues(page.controls)];
-    for (const c of page.controls) {
-      const values: (string | number | boolean)[] =
-        c.kind === 'select' || c.kind === 'seg'
-          ? c.options.map(([v]) => v)
-          : c.kind === 'switch'
-            ? [false, true]
-            : c.kind === 'text'
-              ? ['', c.init]
-              : [c.init];
-      all = all.flatMap((v) => values.map((x) => ({ ...v, [c.key]: x })));
-    }
-    return all;
-  }
-  const importedNames = (imports: string): string[] =>
-    [...imports.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}/g)].flatMap((m) =>
-      m[1]!
-        .split(',')
-        .map((n) => n.trim())
-        .filter(Boolean),
-    );
-
-  it.each(ids)('%s：每一种取值的组合都对得上', (id) => {
-    const page = ENTRIES.find((e) => e.id === id)!.page!;
-    for (const v of combos(id)) {
-      const usage = page.usage(v);
-      const names = importedNames(page.imports(v));
-      for (const n of names)
-        expect(usage, `${id} ${JSON.stringify(v)} 引入了没用到的 ${n}`).toMatch(
-          new RegExp(`\\b${n}\\b`),
-        );
-      /* 泛型参数（useRef<HTMLDivElement>）不是组件 */
-      const used = new Set(
-        [...usage.matchAll(/<([A-Z][A-Za-z]*)/g)]
-          .map((m) => m[1]!)
-          .filter((n) => !n.startsWith('HTML')),
-      );
-      for (const n of used)
-        expect(names, `${id} ${JSON.stringify(v)} 用了没引入的 ${n}`).toContain(n);
-      for (const hook of ['useState', 'useRef'])
-        if (usage.includes(`${hook}(`) || usage.includes(`${hook}<`))
-          expect(names, `${id} 用了 ${hook} 没引入`).toContain(hook);
-    }
-  });
-
-  it('对话框：说明空着时用法里没有 DialogDescription，引入里也没有', () => {
-    const page = ENTRIES.find((e) => e.id === 'dialog')!.page!;
-    const v = { ...initialValues(page.controls), description: '' };
-    expect(page.usage(v)).not.toContain('DialogDescription');
-    expect(page.imports(v)).not.toContain('DialogDescription');
-    expect(page.imports(initialValues(page.controls))).toContain('DialogDescription');
   });
 });

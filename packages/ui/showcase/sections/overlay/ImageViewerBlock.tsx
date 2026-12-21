@@ -8,7 +8,7 @@ import { LOST_SRC, SAMPLE_KINDS, sample, sampleGroup } from '../../lib/viewer-sa
 import type { DescState } from '../../lib/viewer-samples';
 import { filesPart } from '../chat/file-samples';
 import { pic } from '../chat/samples';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「看图层」一块：三张一组、描述四种状态、图的四种样子、只有一张、读不出、长文字；每一格是一个非模态的看图层，画在格子里（container），
    不要焦点（autoFocus 关）。最后一格是真的模态：点一下整页打开，图从小图长出来，盖住整页。 */

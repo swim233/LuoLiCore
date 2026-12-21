@@ -29,7 +29,7 @@ export type TermValues = ValuesOf<typeof controls>;
 const DAY_MS = 864e5;
 
 /** 用法的几行：最后一行的写法；时间、名字、记号、正文由用的地方给 */
-export function termUsage(v: TermValues): string {
+function termUsage(v: TermValues): string {
   const attrs = [
     `kind="${v.kind}"`,
     v.live && v.kind === 'luoli' ? 'live' : null,

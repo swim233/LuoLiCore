@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Chevron, Fold, Tag } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group, PanelEnv, useStageKind } from './shared';
+import { Group, PanelEnv, useStageKind } from '../shared';
 
 /* 「折叠」一块：气泡里思考和工具调用的折叠、任务部件的「已结束」 */
 

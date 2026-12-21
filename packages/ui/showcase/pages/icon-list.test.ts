@@ -8,8 +8,7 @@ describe('图标清单', () => {
     .filter(([name, value]) => typeof value === 'function' && /^(Icon|Star4)/.test(name))
     .map(([name]) => name);
 
-  it('和 @luoli/ui/icons 里的图标组件一一对上，共 34 个', () => {
-    expect(ICON_LIST).toHaveLength(34);
+  it('和 @luoli/ui/icons 里的图标组件一一对上，没有重复', () => {
     expect(ICON_LIST.map(([name]) => name).sort()).toEqual([...exported].sort());
   });
 

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { hideGlides, useGlide } from '../../../src/scroll';
 import { Button, RowButton } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「悬停高亮」一块：鼠标滑过一列行，一块边光高亮跟着滑过去；动画关掉时只淡入淡出。
    按钮调 hideGlides()：库不认识外壳，窗口开始形变这类「该淡掉了」的时刻由用的地方调它；先把鼠标停在一行上再点，高亮淡掉，鼠标再动、那一行停稳了才出来 */

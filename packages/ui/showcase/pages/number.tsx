@@ -34,12 +34,12 @@ const controls = [
 export type NumberValues = ValuesOf<typeof controls>;
 
 /** 数值夹在最小最大之间（最小值调得比数值大、最大值调得比数值小时，舞台和用法里的初值都按夹过的算） */
-export function numberValue(v: NumberValues): number {
+function numberValue(v: NumberValues): number {
   return Math.min(Math.max(v.value, v.min), Math.max(v.min, v.max));
 }
 
 /** 用法的几行：值是状态里的（空是 null，所以类型要写 number | null）；和默认值一样的属性不写 */
-export function numberUsage(v: NumberValues): string {
+function numberUsage(v: NumberValues): string {
   return [
     ...stateDecl('steps', String(numberValue(v)), 'number | null'),
     '',

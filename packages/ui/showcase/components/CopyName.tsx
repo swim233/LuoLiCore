@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { copyText } from '../lib/copy';
+import { copyText } from '../../src/clipboard';
 
 /* 等宽字的名字，点一下复制；复制了在右边写一下「已复制」 */
 export function CopyName({ name, className = '' }: { name: string; className?: string }) {

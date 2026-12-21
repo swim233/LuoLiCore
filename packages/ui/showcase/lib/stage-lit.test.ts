@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CATEGORIES } from '../entries';
-import { CATEGORY_HUE, STAGE_LIT, litColor, litScale, stageLight } from './stage-lit';
+import { CATEGORY_HUE, FALLBACK_HUE, STAGE_LIT, litColor, litScale, stageLight } from './stage-lit';
 
 describe('glow 的颜色换成光面的颜色', () => {
   it('rgba：去掉透明度当颜色，透明度折成强弱（0.3 是 1 倍）', () => {
@@ -53,7 +53,7 @@ describe('这一页的光', () => {
       hue: CATEGORY_HUE.overlay,
       bright: STAGE_LIT.bright,
     });
-    expect(stageLight(undefined, 'nope').hue).toBe('#9fb0ff');
+    expect(stageLight(undefined, 'nope').hue).toBe(FALLBACK_HUE);
   });
   it('每个组件类别都有颜色（entries.tsx 里的类别 id 对着查，少一个就挂）', () => {
     const ids = CATEGORIES.map((c) => c.id).filter((id) => id !== 'base');

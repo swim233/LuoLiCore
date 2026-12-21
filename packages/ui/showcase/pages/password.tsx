@@ -19,7 +19,7 @@ const controls = [
 export type PasswordValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：值是状态里的（初值是现在的字）；和默认值一样的属性不写 */
-export function passwordUsage(v: PasswordValues): string {
+function passwordUsage(v: PasswordValues): string {
   return [
     ...stateDecl('key', lit(v.value)),
     '',

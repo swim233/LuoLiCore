@@ -67,7 +67,7 @@ const NOW = new Date(2026, 11, 9, 15, 30);
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000);
 
 /** 用法的几行：栏放不放看有没有；栏里的东西用 … 代替 */
-export function windowUsage(v: WindowValues): string {
+function windowUsage(v: WindowValues): string {
   return [
     v.bare ? '<div className="ll-lit">' : null,
     v.bare ? '  <LitLayers />' : null,

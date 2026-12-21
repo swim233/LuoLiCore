@@ -11,7 +11,7 @@ import {
   PopoverDescription,
 } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 import './dropdown-demo.css';
 
 /* 「下拉钮」一块：库里专门用来打开菜单、弹出框的钮（MenuButton、PopoverButton）长什么样：两种、只有图标的、五种状态。

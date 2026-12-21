@@ -6,7 +6,7 @@ import { LitWin } from '../../components/LitWin';
 import { logRow } from '../../components/LogRows';
 import { Stage } from '../../components/Stage';
 import { CATEGORY_HUE } from '../../lib/stage-lit';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「长列表」一块：能加条目、贴底时上推、往上翻着时不被拉回、滚到底（jumpKey）、停在某一条（会话 B，anchorKey 是第 20 条）、顶部补条目后位置不动；
    会话 C 只有 1 条，开着 bottomAlign：不满一屏时贴着底，空在上面，新增的条目往上推（第 3 条起排满）；

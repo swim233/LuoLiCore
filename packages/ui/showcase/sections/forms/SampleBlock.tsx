@@ -17,7 +17,7 @@ import {
 } from '../../../src/forms';
 import type { FormLayout } from '../../../src/forms';
 import { Stage } from '../../components/Stage';
-import { Block } from './shared';
+import { Group } from '../shared';
 
 /* 「设置表单」样例：照面板里设置的样子拼一张表单（名称、说明、报错取自面板），让控件放在真实的场景里看。光面的底（Stage lit），半透明面板（.ll-inset）分组，
    竖排和横排各摆一份。数据都是假的（没有真的 key、地址）。每一项离开时各自校验，底下的「保存」会把必填没填的、填错的一起标出来（Base UI 的 Form）。
@@ -166,7 +166,7 @@ function SettingsForm({ layout }: { layout?: FormLayout }) {
 
 export function SampleBlock() {
   return (
-    <Block id="fm-sample">
+    <Group id="fm-sample">
       <div className="sc-fm-two">
         <Stage kind="lit">
           <div className="sc-fm-win">
@@ -181,6 +181,6 @@ export function SampleBlock() {
           </div>
         </Stage>
       </div>
-    </Block>
+    </Group>
   );
 }

@@ -54,7 +54,7 @@ const controls = [
 export type TabsValues = ValuesOf<typeof controls>;
 
 /** 引入的几行：用法里有 useState，要引 */
-export function tabsImports(): string {
+function tabsImports(): string {
   return [
     `import { useState } from 'react';`,
     `import { Tab, TabList, TabPanel, Tabs } from '@luoli/ui/controls';`,

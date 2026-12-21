@@ -1,6 +1,6 @@
 import { ChatBubble, ChatMentions } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 import { MD_SAMPLE } from './samples';
 
 /* 「Markdown 和高亮」一块：助手的回复按 Markdown 画（不用 marked 的 HTML 输出）；别人、自己发的消息不按 Markdown，原样文字，只高亮数字、网址和提到助手 */

@@ -1,6 +1,6 @@
 import { ChatBubble, ChatTyping } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「打字的三个点」一块，加「写死的中文可以换」：labels 只写要换的几条；右边两个气泡换成了英文 */
 export function TypingBlock() {

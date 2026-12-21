@@ -47,7 +47,7 @@ const LINES = [
 const lines = (n: number) => LINES.slice(0, n).join('\n');
 
 /** 用法的几行：值是状态里的（初值是现在的字，多行时一行一段）；和默认值一样的属性不写（最少 3 行、最多 8 行、随内容增高是库的默认） */
-export function textareaUsage(v: TextareaValues): string {
+function textareaUsage(v: TextareaValues): string {
   return [
     ...(v.value.includes('\n')
       ? stateBlock('text', multilineLit(v.value))

@@ -14,7 +14,7 @@ import {
 import type { DialogSize } from '../../../src/overlay';
 import { Stage } from '../../components/Stage';
 import { DIALOG_HUES } from '../../lib/dialog-hues';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「对话框和确认框」一块：三种大小、内容很长、嵌套确认框、普通确认和危险确认、几种光的颜色（窗体是光面，光的颜色由用的地方给） */
 const SIZES: readonly (readonly [DialogSize, string])[] = [

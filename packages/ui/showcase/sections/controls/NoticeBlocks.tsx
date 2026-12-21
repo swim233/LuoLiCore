@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Empty, Field, Notice, Skeleton } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group, Matrix, useStageKind } from './shared';
+import { Group, Matrix, useStageKind } from '../shared';
 
 /* 「提示条」「空状态」「骨架条」三块 */
 

@@ -5,6 +5,7 @@ import { Seg, Switch } from '../../src/controls';
 import { Slider } from '../../src/forms';
 import { fx } from '../../src/fx';
 import { useMotionOn } from '../../src/motion';
+import { PART_HUES } from '../data/part-hues';
 import { centerInViewport, heroCode } from '../lib/home';
 import { useFeed } from '../lib/useFeed';
 import { LitWin } from '../components/LitWin';
@@ -28,7 +29,7 @@ const LINGER_MS = 1800;
 const HOLD_MS = 4600;
 const TIME = '21:38';
 /** 底的光的颜色：对话部件的（面板里对话的光面也是这个紫） */
-const HERO_HUE = '#a78bfa';
+const HERO_HUE = PART_HUES.conversation;
 
 export function HeroDemo() {
   const motion = useMotionOn();

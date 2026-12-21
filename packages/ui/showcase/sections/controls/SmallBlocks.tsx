@@ -1,6 +1,6 @@
 import { Badge, Button, Chevron, Tag } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group, PanelEnv, useStageKind } from './shared';
+import { Group, PanelEnv, useStageKind } from '../shared';
 
 /* 「小件」一块：面板里几样药丸按钮、小标签，用的是库里已有的控件（不另有样子）：
    选会话的按钮、「＋ 新对话」、时间线上的「摘要」、新部件上的「新」、消息上的「排队中」 */

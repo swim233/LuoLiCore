@@ -2,11 +2,12 @@ import { useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Button, Switch } from '../../src/controls';
 import { LitLayers, litFlash } from '../../src/lit';
+import { LitDot } from '../components/LitWin';
 import { Stage } from '../components/Stage';
 import { LIT_PRESETS, LIT_SAMPLES } from '../data/lit-samples';
 import type { LitSample } from '../data/lit-samples';
 import { litDemoState } from '../lib/lit-demo';
-import { Group } from './controls/shared';
+import { Group } from './shared';
 
 /* 「面」页：三种面（玻璃面板、半透明面板、光面），主要是 CSS：前两种直接写类名；光面是类名加两层（库的 LitLayers）。
    玻璃要垫在有东西的底上才看得出模糊，所以摆在光面上（面板里玻璃面板、半透明面板也都落在光面窗口里）；光面自己有底，摆在页面底上。 */
@@ -72,10 +73,6 @@ function InsetBlock() {
    抖动的贴图由 main.tsx 启动时画好（startLitGrain）；动画开关关着时光不挪、入场和亮一下直接到位由库的 still.css 管，
    换色的过渡是这里自己写的（showcase.css 的 .sc-lit-live），关着时也直接换。 */
 const css = (o: Record<string, string>) => o as CSSProperties;
-
-function LitDot() {
-  return <i className="sc-lit-dot" aria-hidden="true" />;
-}
 
 function LitSampleCard({ s }: { s: LitSample }) {
   return (

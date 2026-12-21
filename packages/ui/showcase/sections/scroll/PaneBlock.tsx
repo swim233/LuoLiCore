@@ -4,7 +4,7 @@ import { Switch } from '../../../src/controls';
 import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
 import { CATEGORY_HUE } from '../../lib/stage-lit';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「窗格」一块：放在光面的窗口里，标题、选会话那一行、输入框浮在内容上面，内容滚进去的部分由浅到深地糊。
    开关模拟形变期间：库不认识外壳，由用的地方对模糊层写 backdrop-filter: none（见 pane.css 开头的注释）。

@@ -2,7 +2,7 @@ import { ChatBubble, ChatMentions } from '../../../src/chat';
 import type { ChatBubbleProps, ChatPart } from '../../../src/chat';
 import { Button } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 import { pic } from './samples';
 
 /* 「各种块」一块：一条消息是按先后排的块——文字、图片（连着的并成一排）、思考、工具调用，加上排队中、中止、出错这几种状态。

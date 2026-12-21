@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  categoryCounts,
-  centerInViewport,
-  entryTotal,
-  heroCode,
-  pointerInBox,
-  revealStep,
-} from './home';
+import { categoryCounts, centerInViewport, heroCode, pointerInBox, revealStep } from './home';
 
 describe('逐字输出的下一步', () => {
   it('每次多到 speed 个字，到头了停在全部', () => {
@@ -52,11 +45,6 @@ describe('条目的数目', () => {
       { id: 'a', title: '甲', count: 2, first: 'a1' },
       { id: 'b', title: '乙', count: 1, first: 'b1' },
     ]);
-  });
-
-  it('总数是各类别的数目之和', () => {
-    expect(entryTotal(categories)).toBe(3);
-    expect(entryTotal([])).toBe(0);
   });
 });
 

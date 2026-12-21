@@ -19,18 +19,6 @@ import { dustUsage } from './dust';
 import { iconButtonImports, iconButtonUsage } from './icon-button';
 import type { IconButtonValues } from './icon-button';
 import { iconsImports, iconsUsage } from './icons';
-import {
-  arrayState,
-  jsx,
-  jsxOpen,
-  LINE_MAX,
-  lit,
-  lineWidth,
-  multilineLit,
-  stateBlock,
-  stateDecl,
-  strAttr,
-} from './jsx';
 import { linkUsage } from './link';
 import type { LinkValues } from './link';
 import { noticeUsage } from './notice';
@@ -53,9 +41,11 @@ import { switchUsage } from './switch';
 import type { SwitchValues } from './switch';
 import { tabsUsage } from './tabs';
 import type { TabsValues } from './tabs';
-import { tagUsage } from './tag';
+import { PART_HUE, tagUsage } from './tag';
 
-/* 三页的用法代码是各项当前值的函数：和默认值一样的属性不写，改了的才出现 */
+/* 「基础控件」「表单」「特效」里各页的用法代码是各项当前值的函数：和默认值一样的属性不写，改了的才出现。
+   浮层的在 overlay-usage.test.ts，滚动、聊天内容、背景星空的在 scroll-chat-usage.test.ts，写 JSX 的小帮手的在 jsx.test.ts；
+   每一行放得进右边那一栏、引入和用法对得上，是 entries.test.ts 对每一页查的 */
 const button: ButtonValues = {
   variant: 'soft',
   size: 'md',
@@ -220,7 +210,7 @@ describe('标签的用法', () => {
     expect(tagUsage({ ...v, tone: 'accent', size: 'md', text: '未保存' })).toBe(
       '<Tag\n  tone="accent"\n  size="md"\n>\n  未保存\n</Tag>',
     );
-    expect(tagUsage({ ...v, tone: 'part', text: '今日概况' })).toContain('hue="#5eead4"');
+    expect(tagUsage({ ...v, tone: 'part', text: '今日概况' })).toContain(`hue="${PART_HUE}"`);
     expect(tagUsage({ ...v, text: '' })).toBe('<Tag>标签</Tag>');
   });
   it('代码标签只有文字，没有文字写 fetch', () => {
@@ -246,7 +236,7 @@ describe('数字徽标的用法', () => {
 });
 
 describe('状态点的用法', () => {
-  it('九个色调各对一个状态名（强调色的点面板里没有用到，写「强调色」）；默认色调不写 tone', () => {
+  it('每个色调各对一个状态名（强调色的点面板里没有用到，写「强调色」）；默认色调不写 tone', () => {
     expect(dotUsage({ tone: 'default' })).toBe('<Dot /> 离线');
     expect(dotUsage({ tone: 'quote' })).toBe('<Dot tone="quote" /> 思考中');
     expect(dotUsage({ tone: 'state' })).toBe('<Dot tone="state" /> 等待合并');
@@ -261,7 +251,7 @@ describe('状态点的用法', () => {
       'danger',
       'ok',
     ];
-    expect(new Set(tones.map(stateName)).size).toBe(9);
+    expect(new Set(tones.map(stateName)).size).toBe(tones.length);
   });
 });
 
@@ -295,33 +285,6 @@ describe('图标的用法', () => {
       "<span style={{\n  fontSize: 32,\n  color: 'var(--ll-star)',\n}}>\n  <Star4 />\n</span>",
     );
     expect(iconsImports({ ...v, icon: 'IconX' })).toBe(`import { IconX } from '@luoli/ui/icons';`);
-  });
-});
-
-describe('JSX 的写法（预览右边那一栏窄）', () => {
-  it('一行写得下就一行', () => {
-    expect(jsx('Tag', [], '标签')).toBe('<Tag>标签</Tag>');
-    expect(jsx('Dot', ['tone="ok"'])).toBe('<Dot tone="ok" />');
-  });
-  it('写不下就一个属性一行；有子内容时子内容另起一行', () => {
-    const attrs = ['variant="soft"', 'tone="accent"', 'size="md"'];
-    expect(jsx('Tag', attrs, '未保存')).toBe(
-      '<Tag\n  variant="soft"\n  tone="accent"\n  size="md"\n>\n  未保存\n</Tag>',
-    );
-    expect(jsx('Spinner', ['tone="accent"', 'style={{ fontSize: 20 }}'])).toBe(
-      '<Spinner\n  tone="accent"\n  style={{ fontSize: 20 }}\n/>',
-    );
-  });
-  it('中日韩的字按 1.7 算宽；刚好放得下的一行', () => {
-    expect(lineWidth('abc')).toBe(3);
-    expect(lineWidth('未设置')).toBeCloseTo(5.1);
-    expect(jsx('Tag', [], 'x'.repeat(LINE_MAX - 11))).toBe(
-      `<Tag>${'x'.repeat(LINE_MAX - 11)}</Tag>`,
-    );
-  });
-  it('没有属性、子内容又很长时：开闭标签各一行', () => {
-    const long = 'x'.repeat(LINE_MAX);
-    expect(jsx('Tag', [], long)).toBe(`<Tag>\n  ${long}\n</Tag>`);
   });
 });
 
@@ -532,97 +495,6 @@ describe('小件的用法', () => {
       `import { Button, Chevron } from '@luoli/ui/controls';`,
     );
     expect(smallUsage({ which: 'queued' })).toBe('<Tag>排队中</Tag>');
-  });
-});
-
-describe('JSX 的写法：缩进', () => {
-  it('缩进以后放不下就换成一个属性一行，每一行都带缩进', () => {
-    expect(jsx('Tab', ['value="base"'], '通用', 4)).toBe('    <Tab value="base">通用</Tab>');
-    expect(jsx('Tab', ['value="base"', 'size="md"'], '通用', 4)).toBe(
-      '    <Tab\n      value="base"\n      size="md"\n    >\n      通用\n    </Tab>',
-    );
-    expect(jsxOpen('TabList', ['variant="side"'], 2)).toEqual(['  <TabList variant="side">']);
-    expect(jsxOpen('Tabs', ['value={tab}', 'onValueChange={setTab}'])).toEqual([
-      '<Tabs',
-      '  value={tab}',
-      '  onValueChange={setTab}',
-      '>',
-    ]);
-  });
-});
-
-describe('用法代码里的字符串和状态的写法', () => {
-  it('lit：单引号字符串，转义反斜杠、单引号、换行', () => {
-    expect(lit('洛璃')).toBe(`'洛璃'`);
-    expect(lit(`it's`)).toBe(`'it\\'s'`);
-    expect(lit('a\nb')).toBe(`'a\\nb'`);
-    expect(lit('a\\b')).toBe(`'a\\\\b'`);
-  });
-  it('strAttr：平常写 name="值"；有双引号、换行时写成 name={\'…\'}', () => {
-    expect(strAttr('placeholder', '助手名称')).toBe('placeholder="助手名称"');
-    expect(strAttr('placeholder', '说"好"')).toBe(`placeholder={'说"好"'}`);
-    expect(strAttr('placeholder', 'a\nb')).toBe(`placeholder={'a\\nb'}`);
-  });
-  it('stateDecl：一行放得下就一行，放不下在等号后面断开；setter 是 set 加首字母大写的名字', () => {
-    expect(stateDecl('n', lit('a'))).toEqual([`const [n, setN] = useState('a');`]);
-    expect(stateDecl('model', lit('demo-chat-fast'))).toEqual([
-      `const [model, setModel] =`,
-      `  useState('demo-chat-fast');`,
-    ]);
-    for (const l of stateDecl('text', lit('洛璃星空观测站')))
-      expect(lineWidth(l)).toBeLessThanOrEqual(LINE_MAX);
-  });
-  it('stateDecl：断开以后还放不下，把初值单独放一行', () => {
-    expect(stateDecl('text', lit('你是洛璃，一个群聊助手。'))).toEqual([
-      'const [text, setText] =',
-      '  useState(',
-      `    '你是洛璃，一个群聊助手。'`,
-      '  );',
-    ]);
-  });
-  it('arrayState：一行放得下就一行，不然每项一行；空的带类型', () => {
-    expect(arrayState('words', ['nori'])).toEqual([
-      'const [words, setWords] =',
-      `  useState(['nori']);`,
-    ]);
-    expect(arrayState('words', [])).toEqual([
-      'const [words, setWords] =',
-      '  useState<string[]>([]);',
-    ]);
-    expect(arrayState('tools', ['fetch', 'search', 'calc'])).toEqual([
-      'const [tools, setTools] =',
-      '  useState([',
-      `    'fetch',`,
-      `    'search',`,
-      `    'calc',`,
-      '  ]);',
-    ]);
-  });
-  it('stateDecl 能带泛型参数', () => {
-    expect(stateDecl('n', '1', 'number | null')).toEqual([
-      `const [n, setN] =`,
-      `  useState<number | null>(1);`,
-    ]);
-  });
-  it('multilineLit：没有换行就是一个字符串；有换行一行一段、用加号连起来', () => {
-    expect(multilineLit('一行')).toEqual([`'一行'`]);
-    expect(multilineLit('甲\n乙\n丙')).toEqual([`'甲\\n' +`, `'乙\\n' +`, `'丙'`]);
-  });
-  it('stateBlock：初值占几行，等号后面另起一行，里面缩进', () => {
-    expect(stateBlock('text', multilineLit('甲\n乙'))).toEqual([
-      'const [text, setText] =',
-      '  useState(',
-      `    '甲\\n' +`,
-      `    '乙'`,
-      '  );',
-    ]);
-    expect(stateBlock('words', [`'nori',`, `'洛璃',`], '([', '])')).toEqual([
-      'const [words, setWords] =',
-      '  useState([',
-      `    'nori',`,
-      `    '洛璃',`,
-      '  ]);',
-    ]);
   });
 });
 

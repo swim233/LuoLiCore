@@ -9,7 +9,7 @@ import {
   setToasterOn,
   useToastDuration,
 } from '../../lib/overlay-prefs';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「toast」一块：停留时间的试用、各种 toast、连发五条、原地更新、全部关掉、Toaster 挂上之前发的补得出来 */
 export function ToastBlock() {

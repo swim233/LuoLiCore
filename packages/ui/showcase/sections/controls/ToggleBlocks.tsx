@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ComponentProps } from 'react';
 import { ConfirmButton, Seg, Switch } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
-import { Group, Matrix, useStageKind } from './shared';
+import { Group, Matrix, useStageKind } from '../shared';
 
 /* 「开关」「分段选择」「两步确认的按钮」三块 */
 

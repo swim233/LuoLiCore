@@ -30,7 +30,7 @@ const controls = [
 export type SetRowValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：说明、能点、改过、选中都是有才写；控件放在里面（用 … 代替） */
-export function setRowUsage(v: SetRowValues): string {
+function setRowUsage(v: SetRowValues): string {
   const attrs = [
     'name="重试次数"',
     v.desc ? 'desc="失败后再试几次"' : null,

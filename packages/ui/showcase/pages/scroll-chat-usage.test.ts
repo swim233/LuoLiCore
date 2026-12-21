@@ -5,7 +5,6 @@ import { partsUsage } from './bubble-parts';
 import type { PartsValues } from './bubble-parts';
 import { glidePage, glideUsage } from './glide';
 import type { GlideValues } from './glide';
-import { LINE_MAX, lineWidth } from './jsx';
 import { markdownUsage } from './markdown';
 import type { MarkdownValues } from './markdown';
 import { paneUsage } from './pane';
@@ -19,8 +18,8 @@ import type { VlogValues } from './vlog';
 import { wheelUsage } from './wheel';
 import type { WheelValues } from './wheel';
 
-/* 「滚动」「聊天内容」「特效」这几类各页的用法代码：和默认值一样的不写，改了的才出现；每一行都放得进预览右边那一栏 */
-const wide = (usage: string) => usage.split('\n').filter((l) => lineWidth(l) > LINE_MAX);
+/* 「滚动」「聊天内容」「特效」这几类各页的用法代码：和默认值一样的不写，改了的才出现。
+   每一行都放得进预览右边那一栏、引入和用法对得上，是 entries.test.ts 对各项取值的每一种组合查的 */
 
 describe('窗格的用法', () => {
   const base: PaneValues = { top: 'bar', bottom: true, amount: 'many', scroll: 0 };
@@ -45,19 +44,13 @@ describe('窗格的用法', () => {
   it('内容的多少、滚动的位置是舞台和演示的事，不进用法', () => {
     expect(paneUsage({ ...base, amount: 'few', scroll: 80 })).toBe(paneUsage(base));
   });
-  it('每一种组合都放得进那一栏', () => {
-    for (const top of ['none', 'title', 'bar'])
-      for (const bottom of [false, true])
-        expect(wide(paneUsage({ ...base, top, bottom }))).toEqual([]);
-  });
 });
 
 describe('逐字输出的用法', () => {
-  it('直接用 Typed：streamId、text、streaming、lingerUntil；放得进那一栏', () => {
+  it('直接用 Typed：streamId、text、streaming、lingerUntil', () => {
     const usage = typedUsage();
     expect(usage).toContain('<Typed');
     for (const k of ['streamId', 'text', 'streaming', 'lingerUntil']) expect(usage).toContain(k);
-    expect(wide(usage)).toEqual([]);
   });
 });
 
@@ -66,9 +59,6 @@ describe('背景星空的用法', () => {
     expect(skyUsage({ hold: false })).toContain('narrow: () => narrow,');
     expect(skyUsage({ hold: false })).not.toContain('hold');
     expect(skyUsage({ hold: true })).toContain('sky.hold(true);');
-  });
-  it('每一种都放得进那一栏', () => {
-    for (const hold of [false, true]) expect(wide(skyUsage({ hold }))).toEqual([]);
   });
 });
 
@@ -97,12 +87,6 @@ describe('长列表的用法', () => {
   it('演示用的会话、新增、上翻、回到最新不进用法', () => {
     expect(vlogUsage({ ...base, conv: 'b', added: 6, up: 2, jump: 1 })).toBe(vlogUsage(base));
   });
-  it('每一种组合都放得进那一栏', () => {
-    for (const live of [false, true])
-      for (const notice of [false, true])
-        for (const align of [false, true])
-          expect(wide(vlogUsage({ ...base, live, notice, align }))).toEqual([]);
-  });
 });
 
 describe('悬停高亮的用法', () => {
@@ -126,11 +110,8 @@ describe('悬停高亮的用法', () => {
   it('行数是舞台的事，不进用法；两种都写明形变前调 hideGlides', () => {
     const base: GlideValues = { rows: 5, kind: 'row' };
     expect(glideUsage({ ...base, rows: 3 })).toBe(glideUsage(base));
-    for (const kind of ['row', 'menu']) {
-      const usage = glideUsage({ ...base, kind });
-      expect(usage).toContain('hideGlides();');
-      expect(wide(usage)).toEqual([]);
-    }
+    for (const kind of ['row', 'menu'])
+      expect(glideUsage({ ...base, kind })).toContain('hideGlides();');
   });
 });
 
@@ -151,9 +132,6 @@ describe('滚轮缓动的用法', () => {
   });
   it('缓动开关、滚动格数是舞台和演示的事，不进用法', () => {
     expect(wheelUsage({ ...base, ease: false, notch: 3 })).toBe(wheelUsage(base));
-  });
-  it('每一种都放得进那一栏', () => {
-    for (const edge of ['contain', 'auto']) expect(wide(wheelUsage({ ...base, edge }))).toEqual([]);
   });
 });
 
@@ -196,11 +174,6 @@ describe('气泡的用法', () => {
       'failReason={\'说"不通"\'}',
     );
   });
-  it('每一种组合都放得进那一栏', () => {
-    for (const ended of ['ok', 'aborted', 'failed'])
-      for (const blur of [false, true])
-        expect(wide(bubbleUsage({ ...base, ended, blur, name: '月亮不睡' }))).toEqual([]);
-  });
 });
 
 describe('气泡里的块的用法', () => {
@@ -238,13 +211,6 @@ describe('气泡里的块的用法', () => {
     expect(files({ files: 'gone' })).toContain('未保存');
     expect(files({})).not.toContain('未保存');
   });
-  it('每一种组合都放得进那一栏', () => {
-    for (const block of ['text', 'image', 'think', 'tool', 'files'])
-      for (const state of ['ok', 'running', 'error'])
-        expect(wide(partsUsage({ ...base, block, state, image: true }))).toEqual([]);
-    for (const files of ['album', 'image', 'video', 'audio', 'doc', 'docs', 'gone'])
-      expect(wide(partsUsage({ ...base, block: 'files', files, unsent: true }))).toEqual([]);
-  });
 });
 
 describe('Markdown 和高亮的用法', () => {
@@ -258,9 +224,8 @@ describe('Markdown 和高亮的用法', () => {
     expect(off).toContain('<Markdown text={text} />');
     expect(off).toContain('<Hl text={line} hits={false} />');
   });
-  it('内容是演示的事，不进用法；放得进那一栏', () => {
+  it('内容是演示的事，不进用法', () => {
     expect(markdownUsage({ ...base, text: '别的内容' })).toBe(markdownUsage(base));
-    expect(wide(markdownUsage(base))).toEqual([]);
   });
 });
 
@@ -282,9 +247,5 @@ describe('打字的三个点的用法', () => {
     const usage = typingUsage({ ...base, role: 'other', label: '输入中' });
     expect(usage).toContain('role="other"');
     expect(usage).toContain('label="输入中"');
-  });
-  it('每一种组合都放得进那一栏', () => {
-    for (const role of ['assistant', 'other', 'self'])
-      expect(wide(typingUsage({ ...base, role, label: '输入中' }))).toEqual([]);
   });
 });

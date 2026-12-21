@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LIT_PRESETS, LIT_SAMPLES } from '../data/lit-samples';
+import { PART_HUES } from '../data/part-hues';
 import { LIT_DIM_HUE, litDemoState } from './lit-demo';
 
 describe('光面演示卡片的状态', () => {
@@ -28,9 +29,9 @@ describe('光面演示卡片的状态', () => {
 });
 
 describe('光面演示的预设', () => {
-  it('六种颜色各不相同，预设里有这六种，另外有金和红', () => {
-    expect(new Set(LIT_SAMPLES.map((s) => s.hue)).size).toBe(6);
-    expect(new Set(LIT_SAMPLES.map((s) => s.delay)).size).toBe(6);
+  it('每个部件的颜色各有一张、不重复，各张的延迟不同；预设里有这几种，另外有金和红', () => {
+    expect(LIT_SAMPLES.map((s) => s.hue).sort()).toEqual(Object.values(PART_HUES).sort());
+    expect(new Set(LIT_SAMPLES.map((s) => s.delay)).size).toBe(LIT_SAMPLES.length);
     for (const s of LIT_SAMPLES) expect(LIT_PRESETS.some((p) => p.hue === s.hue)).toBe(true);
     expect(LIT_PRESETS.map((p) => p.name)).toEqual(
       expect.arrayContaining(['金', '红', ...LIT_SAMPLES.map((s) => s.name)]),

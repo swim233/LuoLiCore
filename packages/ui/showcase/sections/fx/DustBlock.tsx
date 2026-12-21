@@ -4,7 +4,7 @@ import { edgeRun, fx } from '../../../src/fx';
 import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
 import { CATEGORY_HUE } from '../../lib/stage-lit';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 
 /* 「星尘」一块：对着一个矩形迸发、汇聚、消散。三样都只收「屏幕上的矩形或点」，不认识窗口；动画关了什么也不放。
    汇聚、消散时矩形先藏起来，等星尘落完再回来；展示页的 Worker 在 showcase/fx.worker.ts */

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Switch } from '../../../src/controls';
 import { ChatBubble, ChatMentions } from '../../../src/chat';
 import { Stage } from '../../components/Stage';
-import { Group } from '../controls/shared';
+import { Group } from '../shared';
 import { STREAM_TEXT } from './samples';
 
 /* 「逐字输出」一块：按时间一批批到的假的流。到的字排成一条，每个字各自从上方落下，金色小星光标紧贴最后出现的字；
