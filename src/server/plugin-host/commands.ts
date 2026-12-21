@@ -10,14 +10,32 @@ import { oneLine } from './modules.js';
 export const builtinCommands: readonly string[] = ['compact', 'clear', 'usage', 'exit'];
 
 /** 指令名：小写字母、数字、下划线，字母开头，最多 32 个字符（Telegram 指令菜单的规矩） */
-export const commandNamePattern = /^[a-z][a-z0-9_]{0,31}$/;
+const commandNamePattern = /^[a-z][a-z0-9_]{0,31}$/;
 
 /** 一条指令最多执行多久 */
-export const commandTimeoutMs = 30_000;
+const commandTimeoutMs = 30_000;
 
 /** 执行出错、到时的那一句（Telegram 引用指令回它，CLI 照内置指令的样子显示它） */
-export const commandFailedText = '指令执行失败';
-export const commandTimedOutText = '指令执行超时';
+const commandFailedText = '指令执行失败';
+const commandTimedOutText = '指令执行超时';
+
+/**
+ * 找插件注册的一样东西（工具、指令）：没找到、而它所属的插件正在安装、重新安装、重新加载（settling 给出要等的）时，
+ * 等它做完再找。重新安装失败时接着按原来的配置装回去，所以最多等三轮
+ */
+export async function findAfterSettling<T>(
+  find: () => T | undefined,
+  settling: () => Promise<unknown> | undefined,
+): Promise<T | undefined> {
+  let found = find();
+  for (let round = 0; !found && round < 3; round++) {
+    const wait = settling();
+    if (!wait) break;
+    await wait;
+    found = find();
+  }
+  return found;
+}
 
 /** 一条指令执行的结果：text 是要回的文字（插件没回、回的是空白时没有）；失败时 error 是给人看的那一句 */
 export type CommandOutcome =
@@ -168,15 +186,14 @@ export function createCommandTable<O extends { plugin: string }>({
       );
     },
     async run(name, { signal: caller, ...request }) {
-      let record = find(name);
-      // 插件正在重新安装、重新加载：等它做完再找（最多三轮，同工具调用）
-      for (let round = 0; !record && round < 3; round++) {
-        const plugin = owners.get(name);
-        const settling = plugin === undefined ? undefined : settlingOf(plugin);
-        if (!settling) break;
-        await settling;
-        record = find(name);
-      }
+      // 插件正在重新安装、重新加载：等它做完再找
+      const record = await findAfterSettling(
+        () => find(name),
+        () => {
+          const plugin = owners.get(name);
+          return plugin === undefined ? undefined : settlingOf(plugin);
+        },
+      );
       if (!record) return { ok: false, error: commandFailedText, missing: true };
       const { plugin } = record.install;
       if (stopping.signal.aborted) return { ok: false, error: commandFailedText, aborted: true };

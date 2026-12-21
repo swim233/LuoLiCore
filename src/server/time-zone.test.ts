@@ -6,7 +6,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { NewTask, Task } from '../core/index.js';
 import { parseServerConfig } from './config.js';
-import { parseSetting } from './settings/definitions.js';
+import { parseSetting } from './settings/test-model.js';
 import { readSettingsFile } from './settings/file.js';
 import { fakeClock, testService } from './test-kit.js';
 import { createTimeZoneControl, serverTimeZone, timeZoneName } from './time-zone.js';

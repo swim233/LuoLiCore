@@ -5,7 +5,7 @@ import { urlSecretsOf } from './mask-url.js';
 import { modelSecretsOf, type Model, type ModelOptions } from './runtime.js';
 
 /** 测试连接最长等多久 */
-export const connectionTestMs = 30_000;
+const connectionTestMs = 30_000;
 
 /** 测试连接发给模型的那一条用户消息 */
 const pingText = 'ping';

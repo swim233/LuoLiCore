@@ -9,8 +9,8 @@ import { checkModelHeaders, leadingBlankLines } from './model-headers.js';
 // 类型（kind）：text 文字（照原样）；url 地址（http、https）；secret 密钥（照原样，接口里不给值；format 为 headers
 // 的另照请求头的写法查，见 model-headers.ts）；int 整数；switch 开关（on、off）；ids 逗号隔开的数字 id；words 逗号
 // 隔开的词（转小写）。
-// 插件的项（ADR-0023）接在原有的 42 项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
-// 一起组成定义表（SettingCatalog）。原有 42 项的名字和值有静态的类型（SettingName、SettingValues）；
+// 插件的项（ADR-0023）接在原有的项后面：由插件的配置结构推出来（ADR-0030，见 plugin-settings.ts），和原有的项
+// 一起组成定义表（SettingCatalog）。原有的项的名字和值有静态的类型（SettingName、SettingValues）；
 // 插件的项按名字取，值的类型是运行时的
 
 type Common = {
@@ -312,7 +312,7 @@ const byName = new Map<string, SettingDefinition>(
   settingDefinitions.map((definition) => [definition.name, definition]),
 );
 
-/** 是原有 42 项之一（插件的项不算） */
+/** 是原有的项之一（插件的项不算） */
 export function isSettingName(name: string): name is SettingName {
   return byName.has(name);
 }
@@ -344,7 +344,7 @@ export type PluginSettingDefinition = SettingDefinition & {
 };
 
 /**
- * 定义表（ADR-0023）：原有的 42 项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
+ * 定义表（ADR-0023）：原有的项在前，插件的项在后（照插件名的先后）。启动时由找到的插件建一次，插件注册、
  * 卸载工具和服务时换一份（ADR-0030）；解析、校验、写设置文件、接口里列出各项都照它
  */
 export type SettingCatalog = {
@@ -359,7 +359,7 @@ export type SettingCatalog = {
 };
 
 /**
- * 建定义表：原有的 42 项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
+ * 建定义表：原有的项加上插件的项。插件的项和原有的项、彼此之间重名时抛错（插件的声明在启动时已经查过，
  * 走到这里不该重名）
  */
 export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): SettingCatalog {
@@ -375,14 +375,15 @@ export function createCatalog(plugin: readonly PluginSettingDefinition[] = []): 
   };
 }
 
-/** 只有原有 42 项的定义表（没有插件时） */
+/** 只有原有的项的定义表（没有插件时） */
 export const coreCatalog: SettingCatalog = createCatalog();
 
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
  * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；ids 不带第几项时是一个 id 的项
- * （LUOLI_LOGIN_NOTIFY）；not-private-user 是 LUOLI_LOGIN_NOTIFY 不是正整数，或者修改时不在 LUOLI_TELEGRAM_USERS 里；unknown、startup、type、comma
- * 只出在运行中修改（PATCH /api/settings）和测试连接、测试凭据时，not-testable 只出在测试连接、测试凭据时
+ * （LUOLI_LOGIN_NOTIFY）；not-private-user 是 LUOLI_LOGIN_NOTIFY 不是正整数，或者修改时不在 LUOLI_TELEGRAM_USERS 里；unknown、startup、comma
+ * 只出在运行中修改（PATCH /api/settings）和测试连接、测试凭据时；type 也出在这几处，另外换定义（插件注册以后）时
+ * 设置文件里留着的值不是字符串也是它（见 Settings 的 define）；not-testable 只出在测试连接、测试凭据时
  * （测试凭据时带 text：不是这个服务、工具的凭据，没有声明测试方法；unknown 带 text 时是没有这个服务、工具）；
  * config（一个服务的
  * 凭据一起检查没过，ADR-0023；text 是检查给的那句话，不带值、路径）只出在修改时；control-multiline 是多行的
@@ -559,19 +560,8 @@ const normalizeNewlines = (text: string) => text.replace(/\r\n?/g, '\n');
 export type ParseResult<V> = { ok: true; value: V } | { ok: false; problem: SettingProblem };
 
 /**
- * 解析一项已经规整过、不为空的原始值（见 normalizeRaw）：先查控制字符、长度，再按类型查。
- * 合规时给出解析好的值
- */
-export function parseSetting<N extends SettingName>(
-  name: N,
-  raw: string,
-): ParseResult<SettingValues[N]> {
-  return parseValue(definitionOf(name), raw) as ParseResult<SettingValues[N]>;
-}
-
-/**
- * 照一项的定义解析（插件的项也用它），规矩同 parseSetting。多行的先把 \r\n、\r 换成 \n，换行可以有，
- * 解析好的值是换过的。original 是规整之前的原文（附加请求头报的行号照它数，见 leadingBlankLines）；不给时照 raw 数
+ * 照一项的定义（原有的、插件的都是）解析一个已经规整过、不为空的原始值（见 normalizeRaw）：先查控制字符、长度，再按
+ * 类型查，合规时给出解析好的值。多行的先把 \r\n、\r 换成 \n，换行可以有，解析好的值是换过的。original 是规整之前的原文（附加请求头报的行号照它数，见 leadingBlankLines）；不给时照 raw 数
  */
 export function parseValue(
   definition: SettingDefinition,

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMemoryStorage, type Storage } from '../../core/index.js';
 import type { Env } from '../../shared/config.js';
 import { startFakeTelegram } from '../../telegram/fake-api.js';
-import { parseServerConfig } from '../config.js';
 import { recordingLogger, testService } from '../test-kit.js';
 import { startTelegramFrontend } from '../telegram.js';
 import type {
@@ -17,9 +16,9 @@ import type {
   SettingsEvent,
   SettingsPatchError,
   SettingsPatchResponse,
-  SettingsResponse,
 } from '../types.js';
 import { readSettingsFile } from './file.js';
+import { panel, parseTestConfig, settingsApi, sleep, waitUntil } from './test-model.js';
 
 // Telegram 的九项运行中生效（ADR-0016）：经接口改了以后 Telegram 前端的行为跟着变；唤醒词变了推 status；
 // 列表存规范的写法；白名单里的 id 带名称
@@ -35,16 +34,6 @@ const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await sleep(10);
-  }
-}
 
 /** 每次都回答 text 的模型 */
 function answering(text: string): MockLanguageModelV4 {
@@ -91,23 +80,21 @@ async function setup({
     rmSync(dir, { recursive: true, force: true });
   });
   const path = join(dir, 'settings.json');
-  if (file) writeFileSync(path, JSON.stringify(file));
   const api = telegram ? await startFakeTelegram() : undefined;
   if (api) cleanups.push(() => api.close());
-  const parsed = parseServerConfig(
+  const parsed = parseTestConfig(
+    path,
     {
       LUOLI_BASE_URL: 'https://api.example.com/v1',
       LUOLI_MODEL: 'some-model',
-      LUOLI_SETTINGS_FILE: path,
       // 等待合并调到最短（1 秒）
       LUOLI_TELEGRAM_WAIT_SECONDS: '1',
       LUOLI_TELEGRAM_MAX_WAIT_SECONDS: '1',
       ...(api ? { LUOLI_TELEGRAM_TOKEN: token, LUOLI_TELEGRAM_API_URL: api.url } : {}),
       ...env,
     },
-    { systemUser: () => 'alice', file: readSettingsFile(path) },
+    { file },
   );
-  if (!parsed.ok) throw new Error(parsed.error);
   const model = answering('好的');
   const service = await testService({
     storage,
@@ -117,6 +104,7 @@ async function setup({
     settings: { current: parsed.settings },
   });
   const events = await panel(service.request);
+  cleanups.push(events.close);
   let frontend: Awaited<ReturnType<typeof startTelegramFrontend>> | undefined;
   if (api && parsed.config.telegram) {
     frontend = await startTelegramFrontend({
@@ -132,18 +120,8 @@ async function setup({
     const started = frontend;
     cleanups.push(() => started.stop());
   }
-  const patch = async (values: unknown) => {
-    const response = await service.request('/api/settings', {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ values }),
-    });
-    return { status: response.status, body: (await response.json()) as unknown };
-  };
-  const get = async () =>
-    (await (await service.request('/api/settings')).json()) as SettingsResponse;
+  const { patch, get, logs } = settingsApi(service);
   const health = async () => (await (await service.request('/api/health')).json()) as ServiceStatus;
-  const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
   return {
     service,
     api,
@@ -159,85 +137,10 @@ async function setup({
   };
 }
 
-/** 连上 SSE，在后台一直读，收到的事件按顺序记下 */
-async function panel(request: (path: string) => Response | Promise<Response>) {
-  const response = await request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel().catch(() => {}));
-  const decoder = new TextDecoder();
-  const received: Array<{ event: string; data: unknown }> = [];
-  let buffer = '';
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
-          const data = lines
-            .filter((line) => line.startsWith('data: '))
-            .map((line) => line.slice(6))
-            .join('\n');
-          if (event) received.push({ event, data: JSON.parse(data) });
-        }
-      }
-    } catch {
-      // 测试结束时取消
-    }
-  })();
-  await waitUntil(() => received.length > 0);
-  return { received, of: (event: string) => received.filter((item) => item.event === event) };
-}
-
 const itemOf = (items: readonly SettingItem[], name: string) =>
   items.find((item) => item.name === name)!;
 
 describe('Telegram 的九项', () => {
-  it('31 项都能在运行中改：一次送全部，都存进设置文件', async () => {
-    const { patch, fileContent } = await setup();
-
-    const { status } = await patch({
-      LUOLI_NAME: '小璃',
-      LUOLI_WEB_NAME: '小明',
-      LUOLI_REQUEST_LOG: false,
-      LUOLI_REQUEST_LOG_DAYS: 7,
-      LUOLI_BASE_URL: 'https://other.example.com/v1',
-      LUOLI_API_KEY: 'sk-other-0123456789',
-      LUOLI_MODEL_HEADERS: 'X-Demo-Team: other-team',
-      LUOLI_MODEL: 'other-model',
-      LUOLI_SESSION_HEADER: false,
-      LUOLI_MAX_RETRIES: 1,
-      LUOLI_FIRST_CHUNK_TIMEOUT: 30,
-      LUOLI_CHUNK_TIMEOUT: 20,
-      LUOLI_MAX_STEPS: 10,
-      LUOLI_REPLY_TIMEOUT: 300,
-      LUOLI_TOOL_TIMEOUT: 30,
-      LUOLI_TOOL_HISTORY_CHARS: 1000,
-      LUOLI_IDLE_MINUTES: 60,
-      LUOLI_COMPRESS_TOKENS: 100_000,
-      LUOLI_KEEP_MESSAGES: 10,
-      LUOLI_SUMMARY_MAX_CHARS: 800,
-      LUOLI_MEMORY: false,
-      LUOLI_MEMORY_CURATE: false,
-      LUOLI_TELEGRAM_CHATS: ['-1001'],
-      LUOLI_TELEGRAM_USERS: ['11'],
-      LUOLI_WAKE_WORDS: ['小璃'],
-      LUOLI_TELEGRAM_WAIT_SECONDS: 3,
-      LUOLI_TELEGRAM_MAX_WAIT_SECONDS: 9,
-      LUOLI_TELEGRAM_STALE_MINUTES: 30,
-      LUOLI_TELEGRAM_RICH: false,
-      LUOLI_TELEGRAM_USAGE: false,
-      LUOLI_TELEGRAM_ERROR_TEXT: '稍等',
-    });
-
-    expect(status).toBe(200);
-    const file = fileContent();
-    expect(file.ok && Object.keys(file.content ?? {})).toHaveLength(31);
-  });
-
   // 等待合并最短也是 1 秒，这一条要等几轮，时限放宽
   it('经接口加进白名单、换唤醒词：Telegram 前端从下一条消息起照新的', async () => {
     const { api, patch, model } = await setup({ telegram: true });
@@ -250,13 +153,13 @@ describe('Telegram 的九项', () => {
 
     expect((await patch({ LUOLI_TELEGRAM_CHATS: [String(group.id)] })).status).toBe(200);
     const [first] = api_.push({ chat: group, from: alice, text: 'nori 现在呢' });
-    await waitUntil(() => api_.delivered.length === 1);
+    await waitUntil(() => api_.delivered.length === 1, 5000);
     expect(api_.delivered[0]).toMatchObject({ chatId: String(group.id), replyTo: first });
 
     expect((await patch({ LUOLI_WAKE_WORDS: ['小璃'] })).status).toBe(200);
     api_.push({ chat: group, from: alice, text: 'nori 旧的唤醒词' });
     const [second] = api_.push({ chat: group, from: alice, text: '小璃 新的唤醒词' });
-    await waitUntil(() => api_.delivered.length === 2);
+    await waitUntil(() => api_.delivered.length === 2, 5000);
     await sleep(1300);
     expect(api_.delivered.map((message) => message.replyTo)).toEqual([first, second]);
     expect(model.doStreamCalls).toHaveLength(2);

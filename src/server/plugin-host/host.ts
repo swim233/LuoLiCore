@@ -18,7 +18,7 @@ import { checkPlugins } from '../plugins.js';
 import type { PluginSettingDefinition } from '../settings/definitions.js';
 import { pluginSettingDefinitions } from '../settings/plugin-settings.js';
 import type { Settings, SettingsApplier, UpdateProblem } from '../settings/settings.js';
-import { createCommandTable, type PluginCommands } from './commands.js';
+import { createCommandTable, findAfterSettling, type PluginCommands } from './commands.js';
 import {
   coreModuleNames,
   registerCoreModules,
@@ -46,6 +46,21 @@ import {
 // 一个插件出错只影响它自己：找插件时导入失败、Config 推不出项、名字不合规或和别的项重名的不进表；apply 抛错、注册
 // 时冲突、超时（1 分钟）的装不上，已注册的撤掉
 
+/** 等 promise 做完，最多 ms 毫秒：到时给 timedOut（promise 照旧在跑，只是不再等它） */
+async function waitAtMost<T, U>(promise: Promise<T>, ms: number, timedOut: U): Promise<T | U> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<U>((resolve) => {
+        timer = setTimeout(() => resolve(timedOut), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 一个插件的「已安装」：LUOLI_PLUGIN_ 接插件名转大写 */
 export function installedSettingName(plugin: string): string {
   return `LUOLI_PLUGIN_${plugin.toUpperCase()}`;
@@ -55,7 +70,7 @@ export function installedSettingName(plugin: string): string {
  * 核心服务挂在 ctx 上的几样（插件的 inject 只能写这些）：注册用的五样、回复前的钩子和定时器（见 extensions.ts），和
  * 核心服务的八个模块（见 core-modules.ts）
  */
-export const hostServices: readonly string[] = [
+const hostServices: readonly string[] = [
   'tools',
   'services',
   'quotas',
@@ -67,7 +82,7 @@ export const hostServices: readonly string[] = [
 ];
 
 /** 一个插件安装（apply）最多多久；超过算安装失败，已注册的撤掉 */
-export const applyTimeoutMs = 60_000;
+const applyTimeoutMs = 60_000;
 
 /** 启动时最多等插件安装多久就开始收请求；没装好的装好以后再出现 */
 export const startWaitMs = 10_000;
@@ -171,8 +186,6 @@ export type PluginHost = {
    * 的服务的三项。插件的工具的开关另由工具的 catalog 推
    */
   settingDefinitions(): PluginSettingDefinition[];
-  /** 能由文件给出的凭据指的环境变量（启动项） */
-  fileEnvNames(): string[];
   /** 正在运行的插件（apply 做完、没撤掉），照 names() 的次序 */
   running(): string[];
   /** 正在运行的插件整理成的声明，照 names() 的次序（交给工具箱等） */
@@ -482,20 +495,14 @@ export function createPluginHost({
           if (!record.live || !alive(install)) {
             // 这次回复开始时取的那一份已经撤掉：转给同名的新的那一份；这个插件正在安装、重新安装时等它做完再找
             // （最多 applyMs，由安装自己的时限管）；没有了就不执行
-            const find = () =>
-              tools.find(
-                (other) =>
-                  other.live && alive(other.install) && other.definition.name === tool.name,
-              );
-            let now = find();
-            // 重新安装失败时接着按原来的配置装回去：再等一轮（最多三轮）
-            for (let round = 0; !now && round < 3; round++) {
-              const settling =
-                installs.get(install.plugin)?.settling ?? pending.get(install.plugin);
-              if (!settling) break;
-              await settling;
-              now = find();
-            }
+            const now = await findAfterSettling(
+              () =>
+                tools.find(
+                  (other) =>
+                    other.live && alive(other.install) && other.definition.name === tool.name,
+                ),
+              () => installs.get(install.plugin)?.settling ?? pending.get(install.plugin),
+            );
             if (!now) throw new ToolError('工具已卸载，操作未执行');
             return now.definition.execute(input, ctx);
           }
@@ -775,56 +782,54 @@ export function createPluginHost({
       ...extensions.busy(install),
     ];
     if (busy.length === 0) return;
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      Promise.all(
-        busy.map(
-          (record) =>
-            new Promise<void>((resolve) => {
-              record.idle.push(resolve);
-            }),
-        ),
+    const idle = Promise.all(
+      busy.map(
+        (record) =>
+          new Promise<void>((resolve) => {
+            record.idle.push(resolve);
+          }),
       ),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, drainLimitMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    );
+    await waitAtMost(idle, drainLimitMs, undefined);
+  }
+
+  /** 一次安装不再算数：它注册的东西马上不算，状态、通知跟着变（quiet 时不通知） */
+  function retire(install: Install, { quiet = false } = {}): void {
+    install.dead = true;
+    if (installs.get(install.plugin) === install) installs.delete(install.plugin);
+    refreshStatuses();
+    if (!quiet) changed();
+  }
+
+  /** 让 cordis 撤掉一次安装（从这时起经核心服务的模块的调用抛错）；撤销出错只记日志 */
+  function disposeFiber(install: Install): Promise<void> {
+    install.disposed = true;
+    return install.fiber.dispose().catch((error: unknown) => {
+      logger.warn({ plugin: install.plugin, error: oneLine(error) }, 'plugins.dispose_failed');
+    });
   }
 
   /** 撤掉一次安装：它注册的东西马上不算，cordis 那边的撤销不等（apply 卡住时 fiber 撤不掉） */
   function abandon(install: Install): void {
     if (install.dead) return;
-    install.dead = true;
-    if (installs.get(install.plugin) === install) installs.delete(install.plugin);
-    refreshStatuses();
-    changed();
-    install.disposed = true;
-    install.fiber.dispose().catch((error: unknown) => {
-      logger.warn({ plugin: install.plugin, error: oneLine(error) }, 'plugins.dispose_failed');
-    });
+    retire(install);
+    void disposeFiber(install);
   }
 
   /** 等一次安装的 apply 做完：最多 applyMs */
-  async function settle(install: Install): Promise<InstallOutcome> {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      const outcome = await Promise.race([
-        Promise.resolve(install.fiber).then(
-          () => ({ ok: true }) as const,
-          (error: unknown) => ({ ok: false, reason: oneLine(error), timedOut: false }) as const,
-        ),
-        new Promise<InstallOutcome>((resolve) => {
-          timer = setTimeout(
-            () => resolve({ ok: false, reason: '安装超时（1 分钟）', timedOut: true }),
-            applyMs,
-          );
+  function settle(install: Install): Promise<InstallOutcome> {
+    return waitAtMost(
+      Promise.resolve(install.fiber).then(
+        (): InstallOutcome => ({ ok: true }),
+        (error: unknown): InstallOutcome => ({
+          ok: false,
+          reason: oneLine(error),
+          timedOut: false,
         }),
-      ]);
-      return outcome;
-    } finally {
-      clearTimeout(timer);
-    }
+      ),
+      applyMs,
+      { ok: false, reason: '安装超时（1 分钟）', timedOut: true },
+    );
   }
 
   /** 按 config 安装一个插件（跑 apply），最多等 applyMs；装不上时撤掉 */
@@ -869,22 +874,9 @@ export function createPluginHost({
   async function uninstall(name: string, { quiet = false } = {}): Promise<void> {
     const record = installs.get(name);
     if (!record) return;
-    record.dead = true;
-    installs.delete(name);
-    refreshStatuses();
-    if (!quiet) changed();
+    retire(record, { quiet });
     await drain(record);
-    record.disposed = true;
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      record.fiber.dispose().catch((error: unknown) => {
-        logger.warn({ plugin: name, error: oneLine(error) }, 'plugins.dispose_failed');
-      }),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, applyMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    await waitAtMost(disposeFiber(record), applyMs, undefined);
   }
 
   /**
@@ -924,20 +916,28 @@ export function createPluginHost({
     return outcome;
   }
 
-  /** 安装失败、超时：日志一行，返回打到 stderr 的一行 */
-  function failureLine(name: string, outcome: Extract<InstallOutcome, { ok: false }>): string {
+  /** 安装失败、超时：日志一行 */
+  function logInstallFailure(name: string, outcome: Extract<InstallOutcome, { ok: false }>): void {
     logger.error(
       outcome.timedOut ? { plugin: name, timedOut: true } : { plugin: name, error: outcome.reason },
       'plugins.install_failed',
     );
+  }
+
+  /** 安装失败、超时时打到 stderr 的一行 */
+  function installFailureText(
+    name: string,
+    outcome: Extract<InstallOutcome, { ok: false }>,
+  ): string {
     return outcome.timedOut
       ? `插件 ${name} 安装超时（1 分钟）`
       : `插件 ${name} 安装失败：${outcome.reason}`;
   }
 
-  /** 安装失败、超时（不是经设置的接口触发的，没有别处告诉人）：stderr 与日志各一行 */
+  /** 安装失败、超时（不是经设置的接口触发的，没有别处告诉人）：日志与 stderr 各一行 */
   function failed(name: string, outcome: Extract<InstallOutcome, { ok: false }>): void {
-    report(failureLine(name, outcome));
+    logInstallFailure(name, outcome);
+    report(installFailureText(name, outcome));
   }
 
   // 设置的修改、启动时的安装排成一串里的修改：同一个插件不同时安装、卸载
@@ -960,19 +960,13 @@ export function createPluginHost({
             logger.info({ plugin: name }, 'plugins.installed');
             return;
           }
-          const line = failureLine(name, outcome);
+          logInstallFailure(name, outcome);
+          const line = installFailureText(name, outcome);
           if (waiting) lines.push({ name, line });
           else report(line);
         }),
     );
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      all,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, waitMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    await waitAtMost(all, waitMs, undefined);
     waiting = false;
     work = work.then(() => all);
     return lines.sort((a, b) => a.name.localeCompare(b.name)).map(({ line }) => line);
@@ -1001,7 +995,7 @@ export function createPluginHost({
             const outcome = await install(name, configOf(name));
             if (!outcome.ok) {
               // 经设置的接口打开的：原因回给面板，只记日志
-              failureLine(name, outcome);
+              logInstallFailure(name, outcome);
               await undo();
               return [rollbackProblem(installedKey, outcome.reason)];
             }
@@ -1029,7 +1023,7 @@ export function createPluginHost({
           if (!isInstalled(name)) continue;
           const outcome = await install(name, configOf(name));
           if (!outcome.ok) {
-            failureLine(name, outcome);
+            logInstallFailure(name, outcome);
             await undo();
             return [rollbackProblem(touched[0]!, outcome.reason)];
           }
@@ -1129,7 +1123,7 @@ export function createPluginHost({
       if (previous) {
         restore();
         keepOld(outcome.reason);
-      } else report(failureLine(name, outcome));
+      } else failed(name, outcome);
       changed();
       return;
     }
@@ -1152,7 +1146,7 @@ export function createPluginHost({
       // 新的装不上：换回原来的代码，按原来的配置重新装上
       restore();
       const back = await install(name, config);
-      if (!back.ok) report(failureLine(name, back));
+      if (!back.ok) failed(name, back);
       keepOld(outcome.reason);
       changed();
     } finally {
@@ -1259,15 +1253,6 @@ export function createPluginHost({
         });
         return [installedSwitch, ...pluginSettingDefinitions([view])];
       });
-    },
-    fileEnvNames() {
-      return names().flatMap((name) =>
-        entries
-          .get(name)!
-          .module.declaration.credentials.flatMap((credential) =>
-            credential.fileEnv ? [credential.fileEnv] : [],
-          ),
-      );
     },
     running,
     plugins: () => running().map((name) => viewOf(name)),

@@ -8,12 +8,11 @@ import { closeAll, onClose, onlyLoopback, serve } from '../../net/test-server.js
 import { ServiceConfigError } from '../../plugin-api.js';
 import { declarePlugin } from '../plugin-host/declaration.js';
 import type { Env } from '../../shared/config.js';
-import { parseServerConfig } from '../config.js';
 import { openFeedsDb } from '../feeds-db.js';
 import { fakeService, tempDir } from '../services/test-services.js';
 import { testPlugins, testService } from '../test-kit.js';
 import type { SettingsPatchError, SettingsProbeResponse, SettingsResponse } from '../types.js';
-import { readSettingsFile } from './file.js';
+import { panel, parseTestConfig, settingsApi, waitUntil } from './test-model.js';
 
 // 测试凭据 POST /api/settings/probe（ADR-0023）：用当前填的值真的请求一次，不保存、不改安装情况。
 // 外部服务是本地 HTTP 服务
@@ -24,15 +23,6 @@ const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
 
 const tokenOne = 'token-one-0123456789';
 const tokenTwo = 'token-two-9876543210';
@@ -204,7 +194,6 @@ async function setup({ env = {}, file }: { env?: Env; file?: Record<string, stri
   };
   const dir = tempDir();
   const path = join(dir, 'settings.json');
-  if (file) writeFileSync(path, JSON.stringify(file));
   const fullEnv: Env = {
     LUOLI_BASE_URL: 'https://api.example.com/v1',
     LUOLI_MODEL: 'some-model',
@@ -213,12 +202,7 @@ async function setup({ env = {}, file }: { env?: Env; file?: Record<string, stri
   };
   const plugins = pluginsFor(server.origin, tool);
   const prepared = testPlugins(plugins);
-  const parsed = parseServerConfig(fullEnv, {
-    systemUser: () => 'alice',
-    pluginSettings: prepared.settings,
-    file: readSettingsFile(path),
-  });
-  if (!parsed.ok) throw new Error(parsed.error);
+  const parsed = parseTestConfig(path, fullEnv, { file, pluginSettings: prepared.settings });
   const feeds = openFeedsDb(':memory:');
   const requester = createRequester({ isBlocked: onlyLoopback });
   onClose(async () => {
@@ -230,6 +214,7 @@ async function setup({ env = {}, file }: { env?: Env; file?: Record<string, stri
     plugins: { prepared, env: fullEnv, feeds, requester },
   });
   const events = await panel(service.request);
+  cleanups.push(events.close);
 
   const probe = async (body: unknown, init: RequestInit = {}) => {
     const response = await service.request('/api/settings/probe', {
@@ -250,7 +235,7 @@ async function setup({ env = {}, file }: { env?: Env; file?: Record<string, stri
     const text = await response.text();
     return { text, body: JSON.parse(text) as SettingsResponse };
   };
-  const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
+  const { logs } = settingsApi(service);
   const settingsFile = () => {
     try {
       return readFileSync(path, 'utf8');
@@ -271,39 +256,6 @@ async function setup({ env = {}, file }: { env?: Env; file?: Record<string, stri
     layer: service.layer!,
     feeds,
   };
-}
-
-/** 连上 SSE，在后台一直读，收到的事件按顺序记下 */
-async function panel(request: (path: string) => Response | Promise<Response>) {
-  const response = await request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel().catch(() => {}));
-  const decoder = new TextDecoder();
-  const received: Array<{ event: string; raw: string }> = [];
-  let buffer = '';
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
-          const raw = lines
-            .filter((line) => line.startsWith('data: '))
-            .map((line) => line.slice(6))
-            .join('\n');
-          if (event) received.push({ event, raw });
-        }
-      }
-    } catch {
-      // 测试结束时取消
-    }
-  })();
-  await waitUntil(() => received.length > 0);
-  return { received, of: (event: string) => received.filter((item) => item.event === event) };
 }
 
 /** 写一个私钥文件，返回路径 */

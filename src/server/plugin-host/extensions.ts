@@ -1,4 +1,4 @@
-import { Service, type Context } from 'cordis';
+import { Service, type Context, type Events } from 'cordis';
 import {
   formatRef,
   type ConversationEvent,
@@ -27,23 +27,26 @@ import { conversationInfo, type CoreAccess } from './core-modules.js';
 // 宿主建它，会话管理、任务服务在发生这些事时调它。插件的回调都经 run：记着正在跑的（卸载、重新安装时宿主先等它们
 // 做完，见 busy），抛错只记日志，带插件名。事件不等插件；回复前的钩子每个最多等 5 秒
 
-/** 事件名：加 luoli/ 的前缀，免得和 cordis 自己的撞 */
-export const pluginEvents = {
+/**
+ * 事件名：加 luoli/ 的前缀，免得和 cordis 自己的撞。每个名字和它的载荷在 plugin-api.ts 给 cordis 的 Events 里声明
+ * （插件订阅时看到的类型），这里对不上时 tsc 报错
+ */
+const pluginEvents = {
   message: 'luoli/message',
   replyEnd: 'luoli/reply-end',
   task: 'luoli/task',
   monitor: 'luoli/monitor',
   conversationOpen: 'luoli/conversation-open',
-} as const;
+} as const satisfies Record<string, keyof Events>;
 
 type EventName = (typeof pluginEvents)[keyof typeof pluginEvents];
 const eventNames: readonly string[] = Object.values(pluginEvents);
 
 /** 回复前的钩子每个最多等多久 */
-export const beforeReplyMs = 5_000;
+const beforeReplyMs = 5_000;
 
 /** 请求末尾插件的那一块最多多少个字（按码点数） */
-export const maxTailChars = 4000;
+const maxTailChars = 4000;
 
 /** 定时器的毫秒数最大能写多少（Node 的 setTimeout 的上限） */
 const maxTimerMs = 2_147_483_647;
@@ -52,7 +55,7 @@ const maxTimerMs = 2_147_483_647;
  * 插件加在请求末尾的那一块（发给模型的字）：包在 <plugin name="插件名"> 里，开头一句交代来自哪个插件、不是用户的
  * 消息。正文里以 <plugin、</plugin 开头的 < 转义（不分大小写），关不上这一块（同记忆那一块）
  */
-export function pluginTail(plugin: string, text: string): string {
+function pluginTail(plugin: string, text: string): string {
   const body = text.replace(/<(?=\/?plugin)/gi, '&lt;');
   return [
     `<plugin name="${plugin}">`,
@@ -160,10 +163,6 @@ export function createExtensions<O extends object>({
     });
   }
 
-  async function access(): Promise<CoreAccess | undefined> {
-    return core;
-  }
-
   // ─── 事件 ───
 
   // 插件的 ctx.on('luoli/…') 记在这里（不进 cordis 自己的表），由 emit 送：每个回调经 run，出错只记日志。不是插件的
@@ -194,7 +193,7 @@ export function createExtensions<O extends object>({
   });
 
   /** 发一个事件：还装着的插件的订阅各调一次，不等 */
-  function emit(name: EventName, event: object): void {
+  function emit<N extends EventName>(name: N, event: Parameters<Events[N]>[0]): void {
     const payload = frozen(event);
     for (const entry of listeners.filter((item) => item.name === name && active(item.owner))) {
       fire(entry.owner, 'plugins.event_failed', () => entry.callback(payload), { event: name });
@@ -206,7 +205,7 @@ export function createExtensions<O extends object>({
 
   /** 平台：查会话的概况；查不到时空的 */
   async function platformOf(conversationId: string): Promise<string> {
-    const found = await access();
+    const found = await core;
     if (!found) return '';
     try {
       return (await found.storage.overview(conversationId, { textChars: 0 }))?.platform ?? '';
@@ -308,7 +307,7 @@ export function createExtensions<O extends object>({
     if (closing) return {};
     const asking = hooks.filter((entry) => ready(entry.owner));
     if (asking.length === 0) return {};
-    const found = await access();
+    const found = await core;
     const conversation = found && (await conversationInfo(found, conversationId));
     if (!conversation) return {};
     // 照插件的次序；同一个插件照注册的先后（sort 是稳定的）
@@ -515,7 +514,7 @@ export function createExtensions<O extends object>({
   return {
     busy: (owner) => {
       const entry = running.get(owner);
-      return entry && entry.count > 0 ? [entry] : [];
+      return entry ? [entry] : [];
     },
     close() {
       closing = true;
@@ -586,7 +585,7 @@ export function createExtensions<O extends object>({
     conversationOpened(conversationId) {
       if (!hasListeners(pluginEvents.conversationOpen)) return;
       void (async () => {
-        const found = await access();
+        const found = await core;
         const conversation = found && (await conversationInfo(found, conversationId));
         if (!conversation) return;
         const event: ConversationOpenEvent = { conversation };

@@ -7,7 +7,7 @@ import type { Logger } from '../../core/index.js';
 // 测试文件（*.test.*、test-*.*）、点开头的目录和文件变了不算
 
 /** 文件改完多久没再变才重新加载 */
-export const debounceMs = 300;
+const debounceMs = 300;
 
 const testFile = /(^|[/\\])(test-[^/\\]*|[^/\\]*\.test\.[^/\\]*)$/;
 const hidden = /(^|[/\\])\./;

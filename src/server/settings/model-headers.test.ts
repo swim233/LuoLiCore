@@ -12,13 +12,14 @@ import { closeAll } from '../../net/test-server.js';
 import { createLogger } from '../../shared/logger.js';
 import { parseServerConfig } from '../config.js';
 import type { SettingItem, SettingsPatchError } from '../types.js';
-import { parseSetting, problemText } from './definitions.js';
+import { problemText } from './definitions.js';
 import { modelOptionsOf, trackModelSecrets } from './runtime.js';
 import {
   answer,
   httpError,
   httpEndpoint,
   modelService,
+  parseSetting,
   sleep,
   toolThenAnswer,
   waitUntil,

@@ -108,8 +108,8 @@ export type CoreModulesDeps = {
 };
 
 /** 一次最多给多少条消息、默认给多少条 */
-export const maxPluginMessages = 200;
-export const defaultPluginMessages = 50;
+const maxPluginMessages = 200;
+const defaultPluginMessages = 50;
 
 /** 经 ctx.telegram 发出的消息，每个插件记最近这么多条（能编辑、删除的） */
 const maxTrackedMessages = 1000;
@@ -138,12 +138,15 @@ export async function conversationInfo(
 ): Promise<ConversationInfo | undefined> {
   if (conversationId === '') return undefined;
   const overview = await access.storage.overview(conversationId, { textChars: 0 });
-  if (!overview) return undefined;
-  return infoOf(overview, overview.platform === 'web' ? access.webTitle?.(overview.id) : undefined);
+  return overview && infoOf(access, overview);
 }
 
-/** 一个会话的概况（给插件看的样子） */
-function infoOf(overview: ConversationOverview, webTitle?: string): ConversationInfo {
+/** 一个会话的概况（给插件看的样子）：网页会话的标题取 web.db 里的，没有时同别的会话取存储里的 */
+function infoOf(
+  access: Pick<CoreAccess, 'webTitle'>,
+  overview: ConversationOverview,
+): ConversationInfo {
+  const webTitle = overview.platform === 'web' ? access.webTitle?.(overview.id) : undefined;
   const title = webTitle ?? overview.title;
   const chatId =
     overview.platform === 'telegram' && overview.platformConversationId !== undefined
@@ -326,11 +329,6 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
     return (await core()).storage.overview(conversationId, { textChars: 0 });
   }
 
-  /** 网页会话的标题在 web.db 里，别的取存储里的 */
-  function titleOf(access: CoreAccess, overview: ConversationOverview): string | undefined {
-    return overview.platform === 'web' ? access.webTitle?.(overview.id) : undefined;
-  }
-
   class ConversationsService extends Service implements ConversationsModule {
     constructor(ctx: Context) {
       super(ctx, 'conversations');
@@ -338,10 +336,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
     async get(conversationId: string): Promise<ConversationInfo | undefined> {
       use(this.ctx, 'conversations');
       assertArgs([['conversationId', isString(conversationId), 'string']]);
-      const access = await core();
-      const overview = await overviewOf(conversationId);
-      if (!overview) return undefined;
-      return infoOf(overview, titleOf(access, overview));
+      return conversationInfo(await core(), conversationId);
     }
     async list(options: { platform?: string } = {}): Promise<ConversationInfo[]> {
       use(this.ctx, 'conversations');
@@ -354,7 +349,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       const overviews = await access.storage.overviews({ textChars: 0 });
       return overviews
         .filter((overview) => platform === undefined || overview.platform === platform)
-        .map((overview) => infoOf(overview, titleOf(access, overview)));
+        .map((overview) => infoOf(access, overview));
     }
     async messages(
       conversationId: string,

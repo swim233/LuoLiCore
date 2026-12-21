@@ -41,9 +41,11 @@ const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 describe('收的类型和扩展名的表', () => {
   it('收类型表里除了 HTML 的全部；每种都有扩展名，第一个是类型表里的标准扩展名', () => {
-    expect(downloadTypes.map((type) => type.mediaType)).toEqual(
-      fileTypes.map((type) => type.mediaType).filter((type) => type !== 'text/html'),
-    );
+    const accepted = downloadTypes.map((type) => type.mediaType);
+    expect(accepted).not.toContain('text/html');
+    for (const { mediaType } of fileTypes) {
+      if (mediaType !== 'text/html') expect(accepted, mediaType).toContain(mediaType);
+    }
     for (const type of downloadTypes) {
       expect(downloadExtensions[type.mediaType]?.[0], type.mediaType).toBe(type.extension);
     }

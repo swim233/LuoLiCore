@@ -46,7 +46,7 @@ import type { PreparedFile } from './types.js';
 import type { SentFilesUi } from './ui.js';
 
 // 发送文件的两个工具（ADR-0024）：经真的服务装配（testService，接法同 main.ts）、mock 模型、本地 HTTP 服务当
-// 外网；结果、报错的字照用户审过的原文（.grill/send-files/brief-r5.md），一字不差
+// 外网；结果、报错的字照用户审过的原文，一字不差
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -278,7 +278,7 @@ describe('结果的文字：brief-r5 里的例子逐字重现', () => {
   });
   const cat = prepared(0, 'cat.jpg', 'image/jpeg', 'image', 220 * 1024, [1280, 960]);
   const dog = prepared(1, 'dog.png', 'image/png', 'image', 96 * 1024, [800, 600]);
-  // 视频读得出宽高（第 8 步起）：结果的那一行照旧不写
+  // 视频读得出宽高，结果的那一行也不写宽高
   const clip = prepared(2, 'clip.mp4', 'video/mp4', 'video', Math.round(12.4 * mb), [1920, 1080]);
 
   it('send_file 全部发出、有几个没发出、一个都没发出', () => {
@@ -506,7 +506,7 @@ describe('send_file：网页会话', () => {
     ]);
   });
 
-  it('有几个没发出：结果照原文（已发送、未发送各自编号）；原因是第 3 步的几句', async () => {
+  it('有几个没发出：结果照原文（已发送、未发送各自编号）；原因照 downloadReasons 的原文', async () => {
     const cat = png(10, 10, 3);
     const site = await web({
       '/cat.png': file(cat, { 'content-type': 'image/png' }),
@@ -845,6 +845,36 @@ describe('Telegram 会话（投递方由 Telegram 前端登记）', () => {
     );
 
     expect(resultOf(await round('写'))).toEqual({ error: '发送失败（Telegram 返回 400）' });
+  });
+
+  it('投递方的「开始准备」抛错：照常下载、投递，记一行 send_file.prepare_failed', async () => {
+    const image = png(10, 10, 7);
+    const site = await web({ '/a.png': file(image, { 'content-type': 'image/png' }) });
+    const model = scripted(call('send_file', { urls: [site.url('/a.png')] }), answer('好'));
+    const { service, round, logs } = await setup(model, 'telegram');
+    const requests: DeliveryRequest[] = [];
+    service.deliveries.register(
+      'telegram',
+      async (request) => {
+        requests.push(request);
+        return request.groups.map((group) => group.map(() => ({ sent: true as const })));
+      },
+      {
+        prepare: () => {
+          throw new Error('显示不了');
+        },
+      },
+    );
+
+    const { text } = succeeded(resultOf(await round('发')));
+
+    expect(requests).toHaveLength(1);
+    expect(text).toBe(
+      ['已发送 1 个文件：', `1. 图片 a.png（PNG，10×10，${image.length} B）`].join('\n'),
+    );
+    expect(logs('send_file.prepare_failed').map(({ fields }) => fields)).toEqual([
+      expect.objectContaining({ platform: 'telegram', error: '显示不了' }),
+    ]);
   });
 });
 

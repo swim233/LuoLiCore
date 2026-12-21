@@ -23,14 +23,14 @@ import type { FailedUrl, PreparedFile, UrlPreparation } from './types.js';
 /** 单个文件最多多少字节 */
 export const maxFileBytes = 50 * 1024 * 1024;
 /** 一次调用合计最多多少字节 */
-export const maxTotalBytes = 100 * 1024 * 1024;
+const maxTotalBytes = 100 * 1024 * 1024;
 /**
  * 一次调用里所有下载合起来最多读多少字节：合计的上限加一个文件的上限。同时下载时内存里最多留这么多，
  * 读完的再照先后算合计
  */
-export const maxReadBytes = maxTotalBytes + maxFileBytes;
+const maxReadBytes = maxTotalBytes + maxFileBytes;
 /** 每个网址下载的时限（毫秒）：从发出请求到读完正文，含跳转与换 User-Agent 重发 */
-export const downloadTimeoutMs = 120_000;
+const downloadTimeoutMs = 120_000;
 
 /** 没准备成的原因（发给模型的原文，用户审过） */
 export const downloadReasons = {

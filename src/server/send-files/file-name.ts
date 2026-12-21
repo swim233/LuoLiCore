@@ -1,7 +1,7 @@
 // 文件名（ADR-0024）：网址下载的从 Content-Disposition 或网址取，两个工具共用一套整理的规矩
 
 /** 文件名最长多少个字（按码点数） */
-export const maxNameLength = 100;
+const maxNameLength = 100;
 
 // 控制字符（C0、DEL、C1）和改变文字方向的格式字符（能把「gpj.exe」显示成「exe.jpg」那样）
 const unwanted = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;

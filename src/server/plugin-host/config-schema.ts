@@ -8,7 +8,7 @@ import type { PluginValue } from '../settings/settings.js';
 // 名称和简介。推的办法是 z.toJSONSchema（input 一侧：带 .default() 的项算可选），.meta() 的键原样出现在结果里
 
 /** .meta() 里认的键 */
-export const metaKeys = {
+const metaKeys = {
   /** 每一项：给人看的名称（必填） */
   title: 'title',
   /** 整数设置项、开关：一句说明；整个对象上是插件的简介 */

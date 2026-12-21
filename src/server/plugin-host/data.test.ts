@@ -11,7 +11,7 @@ import { trialPlugins, type PluginTrial } from './trial.js';
 
 // 数据目录的插件和重新加载（ADR-0030）：插件写成临时目录里真的文件，经真的宿主找、装、重新加载。
 // vitest 的模块加载不走核心服务的解析钩子：插件里的 zod、@luoli/plugin-api 写成绝对的 file: 地址；带新的版本号
-// 重新导入时只有入口重新求值（子模块用旧的），所以这里的插件都是一个文件（子模块的重新加载靠真服务验，见回报）
+// 重新导入时只有入口重新求值（子模块用旧的），所以这里的插件都是一个文件（子模块的重新加载在这里测不了）
 
 const zodUrl = import.meta.resolve('zod');
 const apiUrl = pathToFileURL(fileURLToPath(new URL('../../plugin-api.ts', import.meta.url))).href;

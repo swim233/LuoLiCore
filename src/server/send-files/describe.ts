@@ -3,8 +3,6 @@ import type { FileKind } from './ui.js';
 // 发送文件的两个工具写结果用的几样（ADR-0024）：种类、格式、大小的写法，结果里一个文件的那一行。纯函数。
 // 种类、格式、大小的字同时放进给界面的数据（ui，见 ui.ts 的 SentFile），面板直接用，不另写一份规则
 
-export type { FileKind } from './ui.js';
-
 /** 种类写在结果里的字 */
 export const kindTitles: Readonly<Record<FileKind, string>> = {
   image: '图片',

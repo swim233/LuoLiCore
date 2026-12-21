@@ -4,10 +4,10 @@
 // 就是整段原地址
 
 /** 抹掉的部分换成它 */
-export const maskMark = '***';
+const maskMark = '***';
 
 /** 地址里的单个值（用户名、密码、查询值）至少这么长才单独记进秘密：短的会把日志里不相干的字都抹掉 */
-export const minUrlSecretChars = 8;
+const minUrlSecretChars = 8;
 
 /** 查询串拆成一项一项：名字、值；没有 = 的整项当成值（?sk-xxx 这样写的 key），name 是 undefined */
 function queryPairs(search: string): Array<{ name: string | undefined; value: string }> {

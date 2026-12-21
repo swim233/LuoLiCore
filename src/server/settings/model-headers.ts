@@ -87,7 +87,7 @@ export function modelHeadersOf(
  * 不用服务层抹凭据的门槛（minSecretChars，6）：那边只抹服务交出去的文字，这里的清单是全局的（日志、请求记录、
  * 发给面板的出错都照它逐字替换），短值误伤的面大得多，门槛高一点
  */
-export const minHeaderSecretChars = 8;
+const minHeaderSecretChars = 8;
 
 /**
  * 要记进秘密的：整份文字（原样的，和 \r\n、\r 换成 \n 的），加上每个请求头的值（不短于 minHeaderSecretChars 的）。

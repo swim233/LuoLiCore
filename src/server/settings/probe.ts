@@ -13,7 +13,7 @@ import type { Settings, UpdateProblem } from './settings.js';
 // 用了多久。不保存，不改安装情况。做法照模型的测试连接（connection.ts）
 
 /** 测试凭据最长等多久 */
-export const probeMs = 30_000;
+const probeMs = 30_000;
 
 /** 不通时那句话最多多少个字符（工具自己说的原因） */
 const reasonChars = 200;
@@ -227,6 +227,7 @@ export function createProbe({
     if (service) {
       // 配置有误时的话由 prepareService 照这个服务自己的凭据抹（local 里的都在其中）；全局的清单照安装时的做法也给
       const prepared = prepareService(service, credentials, limits(service), secrets.list());
+      // 上面刚照同一份凭据查过缺不缺：走不到，留着给类型收窄
       if (prepared.kind === 'missing') {
         return {
           ok: false,

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
@@ -15,9 +15,10 @@ import type {
   SettingsEvent,
   SettingsPatchError,
   SettingsPatchResponse,
-  SettingsResponse,
 } from '../types.js';
+import { settingDefinitions, type SettingDefinition } from './definitions.js';
 import { readSettingsFile } from './file.js';
+import { panel, parseTestConfig, settingsApi, sleep, waitUntil } from './test-model.js';
 
 // PATCH /api/settings（ADR-0016）：经洛璃服务的接口改设置，settings 事件，名称变了推 status，
 // 回复类的设置下一次回复就生效
@@ -36,16 +37,6 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
-  }
-}
 
 const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -93,79 +84,28 @@ async function setup({
   const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-patch-'));
   dirs.push(dir);
   const path = join(dir, 'settings.json');
-  if (file) writeFileSync(path, JSON.stringify(file));
-  const parsed = parseServerConfig(
+  const parsed = parseTestConfig(
+    path,
     {
       LUOLI_BASE_URL: 'https://api.example.com/v1',
       LUOLI_MODEL: 'some-model',
       LUOLI_API_KEY: apiKey,
-      LUOLI_SETTINGS_FILE: path,
       ...env,
     },
-    {
-      systemUser: () => 'alice',
-      file: readSettingsFile(path),
-      startupNames: ['QWEATHER_KEY_ID'],
-    },
+    { file, startupNames: ['QWEATHER_KEY_ID'] },
   );
-  if (!parsed.ok) throw new Error(parsed.error);
   const service = await testService({
     model,
     tools: installTools(tools, {}).tools,
     settings: { current: parsed.settings },
   });
   const events = await panel(service.request);
+  cleanups.push(events.close);
 
-  const patch = async (values: unknown, init: RequestInit = {}) => {
-    const response = await service.request('/api/settings', {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ values }),
-      ...init,
-    });
-    const text = await response.text();
-    return { status: response.status, text, body: JSON.parse(text) as unknown };
-  };
-  const get = async () =>
-    (await (await service.request('/api/settings')).json()) as SettingsResponse;
+  const { patch, get, logs } = settingsApi(service);
   const itemOf = async (name: string) => (await get()).items.find((item) => item.name === name)!;
   const fileContent = () => readSettingsFile(path);
-  const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
   return { service, parsed, path, dir, events, patch, get, itemOf, fileContent, logs };
-}
-
-/** 连上 SSE，在后台一直读，收到的事件按顺序记下 */
-async function panel(request: (path: string) => Response | Promise<Response>) {
-  const response = await request('/api/events');
-  const reader = response.body!.getReader();
-  cleanups.push(() => reader.cancel().catch(() => {}));
-  const decoder = new TextDecoder();
-  const received: Array<{ event: string; data: unknown; raw: string }> = [];
-  let buffer = '';
-  void (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
-          const data = lines
-            .filter((line) => line.startsWith('data: '))
-            .map((line) => line.slice(6))
-            .join('\n');
-          if (event) received.push({ event, data: JSON.parse(data), raw: data });
-        }
-      }
-    } catch {
-      // 测试结束时取消
-    }
-  })();
-  await waitUntil(() => received.length > 0);
-  const of = (event: string) => received.filter((item) => item.event === event);
-  return { received, of };
 }
 
 /** 发一条网页消息，把回复读完；返回会话 id */
@@ -186,6 +126,27 @@ async function send(
 
 const valueOf = (item: SettingItem) => ('value' in item ? item.value : undefined);
 
+/** 一项的一个合规的值：照类型给，格式特别的几项另给（登录通知的 id 在私聊白名单里） */
+function validValue(definition: SettingDefinition): unknown {
+  switch (definition.kind) {
+    case 'switch':
+      return !definition.default;
+    case 'int':
+      return definition.options?.at(-1) ?? definition.min;
+    case 'ids':
+      return ['11'];
+    case 'words':
+      return ['小璃'];
+    case 'url':
+      return 'https://other.example.com/v1';
+    case 'secret':
+      return definition.format === 'headers' ? 'X-Demo-Team: other-team' : 'sk-other-0123456789';
+    case 'text':
+      if (definition.format === 'timezone') return 'UTC';
+      return definition.format === 'user-id' ? '11' : '小璃';
+  }
+}
+
 describe('PATCH /api/settings：改一项、几项', () => {
   it('改一项：写进设置文件（0600），GET 看到新值和来历，推一次 settings 事件，日志只记名字', async () => {
     const { patch, itemOf, fileContent, path, events, logs } = await setup();
@@ -194,7 +155,7 @@ describe('PATCH /api/settings：改一项、几项', () => {
 
     expect(status).toBe(200);
     const items = (body as SettingsPatchResponse).items;
-    expect(items).toHaveLength(42);
+    expect(items).toHaveLength(settingDefinitions.length);
     expect(items.find((item) => item.name === 'LUOLI_MAX_STEPS')).toMatchObject({
       source: 'file',
       value: 80,
@@ -239,6 +200,27 @@ describe('PATCH /api/settings：改一项、几项', () => {
       30,
       800,
     ]);
+  });
+
+  it('全部项都能一次送、都存进设置文件', async () => {
+    const { patch, fileContent } = await setup();
+
+    try {
+      const { status } = await patch(
+        Object.fromEntries(
+          settingDefinitions.map((definition) => [definition.name, validValue(definition)]),
+        ),
+      );
+
+      expect(status).toBe(200);
+      const file = fileContent();
+      expect(file.ok && Object.keys(file.content ?? {})).toEqual(
+        settingDefinitions.map((definition) => definition.name),
+      );
+    } finally {
+      // 时区改的是进程的 TZ：恢复，不留给后面的用例
+      await patch({ LUOLI_TIMEZONE: null });
+    }
   });
 });
 
@@ -515,7 +497,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
 
     const again = await patch({ LUOLI_KEEP_MESSAGES: null });
     expect(again.status).toBe(200);
-    expect((again.body as SettingsPatchResponse).items).toHaveLength(42);
+    expect((again.body as SettingsPatchResponse).items).toHaveLength(settingDefinitions.length);
     await sleep(20);
     expect(events.of('settings')).toHaveLength(1);
     expect(logs('settings.changed')).toHaveLength(1);
@@ -546,7 +528,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
     const { status, body } = await patch({ LUOLI_MAX_STEPS: 80 });
 
     expect(status).toBe(200);
-    expect((body as SettingsPatchResponse).items).toHaveLength(42);
+    expect((body as SettingsPatchResponse).items).toHaveLength(settingDefinitions.length);
     const after = statSync(path);
     expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs]);
     await sleep(20);

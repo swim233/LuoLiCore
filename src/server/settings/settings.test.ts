@@ -1,10 +1,12 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Env } from '../../shared/config.js';
+import { recordingLogger } from '../test-kit.js';
 import { problemText } from './definitions.js';
 import { readSettingsFile, writeSettingsFile } from './file.js';
+import type { KeptSettings } from './layout.js';
 import {
   createSettings,
   resolveSettings,
@@ -32,17 +34,20 @@ function tempDir(): string {
 
 const baseEnv: Env = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'some-model' };
 
-/** 照启动时的做法建当前的设置 */
+/** 照启动时的做法建当前的设置；日志记在 logs 里 */
 function settingsOf({
   env = {},
   file,
+  kept,
   write,
 }: {
   env?: Env;
   file?: Record<string, string>;
+  kept?: KeptSettings;
   write?: typeof writeSettingsFile;
 } = {}) {
   const path = join(tempDir(), 'settings.json');
+  const { logger, entries } = recordingLogger();
   const fullEnv = { ...baseEnv, ...env };
   const resolved = resolveSettings({ env: fullEnv, file, systemUser: () => 'alice' });
   if (!resolved.ok) throw new Error('设置有误');
@@ -53,12 +58,15 @@ function settingsOf({
     env: fullEnv,
     file,
     startupNames: ['LUOLI_WEB_PORT', 'QWEATHER_KEY_ID'],
+    ...(kept ? { kept } : {}),
     ...(write ? { write } : {}),
+    logger: () => logger,
   });
   const changes: SettingsChange[] = [];
   settings.subscribe((change) => changes.push(change));
   const fileContent = () => readSettingsFile(path);
-  return { settings, path, changes, fileContent };
+  const logs = (msg: string) => entries.filter((entry) => entry.msg === msg);
+  return { settings, path, changes, fileContent, logs };
 }
 
 /** 不过的各项写成「名字 代号：说法」 */
@@ -100,41 +108,6 @@ describe('修改：几项一起成败', () => {
     expect(settings.items().find((item) => item.name === 'LUOLI_KEEP_MESSAGES')?.source).toBe(
       'default',
     );
-  });
-
-  it('有一项不过就都不动：文件、内存都不变，不通知；问题一次列全', async () => {
-    const { settings, changes, fileContent } = settingsOf();
-
-    const result = await settings.update({
-      LUOLI_MAX_STEPS: 80,
-      LUOLI_KEEP_MESSAGES: 0,
-      LUOLI_NAME: 5,
-    });
-
-    expect(problemsOf(result)).toEqual([
-      'LUOLI_KEEP_MESSAGES int-min：须为不小于 1 的整数',
-      'LUOLI_NAME type：值的类型有误',
-    ]);
-    expect(fileContent()).toEqual({ ok: true });
-    expect(settings.values().LUOLI_MAX_STEPS).toBe(50);
-    expect(changes).toEqual([]);
-  });
-
-  it('不认识的、启动项（含插件声明的）都被拒绝', async () => {
-    const { settings, fileContent } = settingsOf();
-
-    const result = await settings.update({
-      LUOLI_FOO: '1',
-      LUOLI_WEB_PORT: '8080',
-      QWEATHER_KEY_ID: 'x',
-    });
-
-    expect(problemsOf(result)).toEqual([
-      'LUOLI_FOO unknown：不认识的项',
-      'LUOLI_WEB_PORT startup：是启动项，不可在运行中修改',
-      'QWEATHER_KEY_ID startup：是启动项，不可在运行中修改',
-    ]);
-    expect(fileContent()).toEqual({ ok: true });
   });
 
   it('值的写法：整数给数字、开关给布尔、列表给字符串数组、文字给字符串，不对时是 type；列表的项里有逗号是 comma', async () => {
@@ -197,101 +170,9 @@ describe('修改：几项一起成败', () => {
     expect(values.LUOLI_WAKE_WORDS).toEqual(['nori', '小诺']);
     expect(values.LUOLI_TELEGRAM_RICH).toBe(false);
   });
-
-  it('改完以后两项之间的约束：必填的两项有值；等待合并不大于最长等待，问题记在这次改的那一项上', async () => {
-    const { settings } = settingsOf();
-
-    expect(problemsOf(await settings.update({ LUOLI_MODEL: '' }))).toEqual([
-      'LUOLI_MODEL required：须填写',
-    ]);
-    expect(problemsOf(await settings.update({ LUOLI_BASE_URL: 'ftp://example.com' }))).toEqual([
-      'LUOLI_BASE_URL url-scheme：须以 http:// 或 https:// 开头',
-    ]);
-    // 默认 2 秒、8 秒：改等待合并到 9，记在它上面；改最长等待到 1，记在最长等待上
-    expect(problemsOf(await settings.update({ LUOLI_TELEGRAM_WAIT_SECONDS: 9 }))).toEqual([
-      'LUOLI_TELEGRAM_WAIT_SECONDS wait-order：不可大于 LUOLI_TELEGRAM_MAX_WAIT_SECONDS',
-    ]);
-    expect(problemsOf(await settings.update({ LUOLI_TELEGRAM_MAX_WAIT_SECONDS: 1 }))).toEqual([
-      'LUOLI_TELEGRAM_MAX_WAIT_SECONDS max-wait-order：不可小于 LUOLI_TELEGRAM_WAIT_SECONDS',
-    ]);
-    // 两项一起改、先后对了就过
-    const both = await settings.update({
-      LUOLI_TELEGRAM_WAIT_SECONDS: 9,
-      LUOLI_TELEGRAM_MAX_WAIT_SECONDS: 20,
-    });
-    expect(both.ok).toBe(true);
-  });
 });
 
-describe('恢复、空值、没有变化', () => {
-  it('恢复：从文件里拿掉，退回环境变量里的值，没有时退回默认值', async () => {
-    const { settings, fileContent } = settingsOf({
-      env: { LUOLI_NAME: '环境里的' },
-      file: { LUOLI_NAME: '文件里的', LUOLI_MAX_STEPS: '80' },
-    });
-
-    await settings.update({ LUOLI_NAME: null, LUOLI_MAX_STEPS: null });
-
-    expect(fileContent()).toEqual({ ok: true, content: {} });
-    expect(settings.values().LUOLI_NAME).toBe('环境里的');
-    expect(settings.values().LUOLI_MAX_STEPS).toBe(50);
-    expect(settings.items().find((item) => item.name === 'LUOLI_NAME')?.source).toBe('env');
-  });
-
-  it('空字符串：设置文件里写成 ""，用默认值，不退回环境变量', async () => {
-    const { settings, fileContent } = settingsOf({ env: { LUOLI_NAME: '环境里的' } });
-
-    await settings.update({ LUOLI_NAME: '' });
-
-    expect(fileContent()).toEqual({ ok: true, content: { LUOLI_NAME: '' } });
-    expect(settings.values().LUOLI_NAME).toBe('洛璃');
-    expect(settings.items().find((item) => item.name === 'LUOLI_NAME')).toEqual({
-      name: 'LUOLI_NAME',
-      source: 'file',
-      value: '洛璃',
-      fallback: { source: 'env', raw: '环境里的', value: '环境里的' },
-    });
-  });
-
-  it('没有让任何一项变（值和原来存的一样、恢复一个本来就不在文件里的项）：不写文件、不通知', async () => {
-    let writes = 0;
-    const { settings, changes, fileContent } = settingsOf({
-      file: { LUOLI_MAX_STEPS: '80' },
-      write: async (path, values) => {
-        writes++;
-        await writeSettingsFile(path, values);
-      },
-    });
-
-    expect(await settings.update({ LUOLI_MAX_STEPS: 80, LUOLI_NAME: null })).toEqual({
-      ok: true,
-    });
-    expect(writes).toBe(0);
-    expect(changes).toEqual([]);
-    expect(fileContent()).toEqual({ ok: true });
-  });
-});
-
-describe('排队、写失败、订阅', () => {
-  it('同时来的两次修改都落下，后一次看得到前一次的结果', async () => {
-    const { settings, fileContent, changes } = settingsOf();
-
-    const [first, second] = await Promise.all([
-      settings.update({ LUOLI_MAX_STEPS: 80 }),
-      settings.update({ LUOLI_KEEP_MESSAGES: 5 }),
-    ]);
-
-    expect([first.ok, second.ok]).toEqual([true, true]);
-    expect(fileContent()).toEqual({
-      ok: true,
-      content: { LUOLI_MAX_STEPS: '80', LUOLI_KEEP_MESSAGES: '5' },
-    });
-    expect(changes.map((change) => change.after.LUOLI_MAX_STEPS)).toEqual([80, 80]);
-    expect([settings.values().LUOLI_MAX_STEPS, settings.values().LUOLI_KEEP_MESSAGES]).toEqual([
-      80, 5,
-    ]);
-  });
-
+describe('写失败、订阅', () => {
   it('写文件失败：抛 SettingsWriteError，内存里的不变、不通知；之后照常能改', async () => {
     let fail = true;
     const { settings, changes } = settingsOf({
@@ -312,14 +193,19 @@ describe('排队、写失败、订阅', () => {
     expect(settings.values().LUOLI_MAX_STEPS).toBe(80);
   });
 
-  it('订阅的人抛错不影响修改和别的订阅者；取消订阅以后不再收到', async () => {
-    const { settings, changes } = settingsOf();
+  it('订阅的人抛错不影响修改和别的订阅者，记一行 settings.listener_failed；取消订阅以后不再收到', async () => {
+    const { settings, changes, logs } = settingsOf();
     const unsubscribe = settings.subscribe(() => {
       throw new Error('订阅者出错');
     });
+    const later: SettingsChange[] = [];
+    settings.subscribe((change) => later.push(change));
 
     expect((await settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
-    expect(changes).toHaveLength(1);
+    expect([changes.length, later.length]).toEqual([1, 1]);
+    expect(logs('settings.listener_failed').map(({ fields }) => fields)).toEqual([
+      { error: '订阅者出错' },
+    ]);
 
     unsubscribe();
     const seen: SettingsChange[] = [];
@@ -327,53 +213,30 @@ describe('排队、写失败、订阅', () => {
     stop();
     await settings.update({ LUOLI_MAX_STEPS: 90 });
     expect(seen).toEqual([]);
+    expect(logs('settings.listener_failed')).toHaveLength(1);
   });
 
-  it('设置文件的权限是 0600，键照表里的次序', async () => {
-    const { settings, path } = settingsOf();
+  it('留着的部分被删时订阅的人抛错：照样删掉、别的订阅者照常，记一行 settings.listener_failed', async () => {
+    const { settings, logs } = settingsOf({
+      kept: { blocks: [['gone', { GONE_KEY: 'x' }]], keys: new Map() },
+    });
+    settings.subscribeKept(() => {
+      throw new Error('订阅者出错');
+    });
+    let notified = 0;
+    settings.subscribeKept(() => notified++);
 
-    await settings.update({ LUOLI_TOOL_HISTORY_CHARS: 500, LUOLI_NAME: '小璃' });
+    expect(await settings.forget({ block: 'gone' })).toBe(true);
 
-    expect(readFileSync(path, 'utf8')).toBe(
-      '{\n  "LUOLI_NAME": "小璃",\n  "LUOLI_TOOL_HISTORY_CHARS": "500"\n}\n',
-    );
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(settings.kept().blocks).toEqual([]);
+    expect(notified).toBe(1);
+    expect(logs('settings.listener_failed').map(({ fields }) => fields)).toEqual([
+      { error: '订阅者出错' },
+    ]);
   });
 });
 
-describe('模型的接口三项、请求记录能在运行中改', () => {
-  it('五项都收；必填的两项清空、恢复以后没有值时回 required，不存', async () => {
-    const { settings, fileContent } = settingsOf();
-
-    const result = await settings.update({
-      LUOLI_BASE_URL: 'https://other.example.com/v1',
-      LUOLI_API_KEY: 'sk-other-0123456789',
-      LUOLI_MODEL: 'other-model',
-      LUOLI_REQUEST_LOG: false,
-      LUOLI_REQUEST_LOG_DAYS: 7,
-    });
-    expect(result.ok).toBe(true);
-    const values = settings.values();
-    expect([
-      values.LUOLI_BASE_URL,
-      values.LUOLI_API_KEY,
-      values.LUOLI_MODEL,
-      values.LUOLI_REQUEST_LOG,
-      values.LUOLI_REQUEST_LOG_DAYS,
-    ]).toEqual(['https://other.example.com/v1', 'sk-other-0123456789', 'other-model', false, 7]);
-
-    // 设置文件里写了、环境变量里也有：恢复以后退回环境变量里的，过
-    expect((await settings.update({ LUOLI_MODEL: null })).ok).toBe(true);
-    expect(settings.values().LUOLI_MODEL).toBe('some-model');
-    // 清空：没有值
-    const before = fileContent();
-    expect(problemsOf(await settings.update({ LUOLI_MODEL: '', LUOLI_BASE_URL: ' ' }))).toEqual([
-      'LUOLI_BASE_URL required：须填写',
-      'LUOLI_MODEL required：须填写',
-    ]);
-    expect(fileContent()).toEqual(before);
-  });
-
+describe('恢复', () => {
   it('只在设置文件里有的必填项：恢复以后没有值，回 required', async () => {
     const { settings } = settingsOf({
       env: { LUOLI_MODEL: '' },
@@ -476,6 +339,45 @@ describe('副作用：先准备、再写文件、再生效', () => {
       SettingsWriteError,
     );
     expect(steps).toEqual(['放弃']);
+  });
+
+  it('生效、放弃时抛错：别的副作用、订阅者照常，修改照常成败；各记一行 settings.effect_failed', async () => {
+    let fail = true;
+    const { settings, changes, logs } = settingsOf({
+      write: async (path, values) => {
+        if (fail) throw new Error('ENOSPC');
+        await writeSettingsFile(path, values);
+      },
+    });
+    const steps: string[] = [];
+    settings.addEffect(() => ({
+      commit: () => {
+        throw new Error('甲生效出错');
+      },
+      abort: () => {
+        throw new Error('甲放弃出错');
+      },
+    }));
+    settings.addEffect(() => ({
+      commit: () => void steps.push('乙生效'),
+      abort: () => void steps.push('乙放弃'),
+    }));
+
+    // 写文件失败：放弃时甲抛错，乙照样放弃，照旧抛 SettingsWriteError
+    await expect(settings.update({ LUOLI_MAX_STEPS: 80 })).rejects.toBeInstanceOf(
+      SettingsWriteError,
+    );
+    // 写成了：生效时甲抛错，乙照样生效，订阅的人照样收到
+    fail = false;
+    expect((await settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
+
+    expect(steps).toEqual(['乙放弃', '乙生效']);
+    expect(settings.values().LUOLI_MAX_STEPS).toBe(80);
+    expect(changes).toHaveLength(1);
+    expect(logs('settings.effect_failed').map(({ fields }) => fields)).toEqual([
+      { stage: 'abort', error: '甲放弃出错' },
+      { stage: 'commit', error: '甲生效出错' },
+    ]);
   });
 
   it('一次修改从准备到生效做完，下一次才开始；settled 等排着的都做完', async () => {

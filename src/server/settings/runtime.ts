@@ -63,7 +63,7 @@ export type ModelOptions = {
 };
 
 /** 会话请求头的名称：值是 session id（见 sessionHeadersOf） */
-export const sessionHeaderName = 'X-Session-Id';
+const sessionHeaderName = 'X-Session-Id';
 
 /**
  * 当前的接口四项（必填的两项合并以后一定有值；附加请求头是校验过的）。会话请求头（LUOLI_SESSION_HEADER）开着时，
@@ -344,8 +344,8 @@ export function trackModelSecrets(
       add([item.raw, item.fallback?.raw]);
     }
     if (item.name === 'LUOLI_MODEL_HEADERS') {
-      add(modelSecretsOf(undefined, item.raw));
-      add(modelSecretsOf(undefined, item.fallback?.raw));
+      add(modelHeaderSecrets(item.raw));
+      add(modelHeaderSecrets(item.fallback?.raw));
     }
     if (urlItemNames.includes(item.name)) {
       add(urlSecretsOf(item.raw));

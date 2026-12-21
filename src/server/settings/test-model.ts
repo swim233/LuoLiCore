@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,10 +9,20 @@ import type { Env } from '../../shared/config.js';
 import { parseServerConfig } from '../config.js';
 import { testService } from '../test-kit.js';
 import type { SettingsResponse, SettingsTestResponse } from '../types.js';
+import {
+  definitionOf,
+  parseValue,
+  type ParseResult,
+  type PluginSettingDefinition,
+  type SettingName,
+  type SettingValues,
+} from './definitions.js';
 import { readSettingsFile } from './file.js';
 
 // 测试用：假的 openai-compatible 模型服务（按主机名分；或者真的本地 HTTP 服务，见 httpEndpoint），和照服务的接法
-// 装好的一套（设置文件在临时目录里，模型对象按当前的接口四项建、发给假的服务）。模型、请求记录、测试连接的测试共用
+// 装好的一套（设置文件在临时目录里，模型对象按当前的接口四项建、发给假的服务）。模型、请求记录、测试连接的测试共用。
+// 另有设置的各个测试装一套时共用的几样：解析配置（parseTestConfig）、改设置和读设置（settingsApi）、读 SSE 事件
+// （panel）、等待（sleep、waitUntil、gate）；照名字解析原有的一项（parseSetting）
 
 /** 假的服务收到的一次请求 */
 export type EndpointCall = {
@@ -203,6 +213,59 @@ export async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise
   }
 }
 
+/** 照原有的一项的定义解析一个已经规整过、不为空的原始值（见 parseValue），值的类型照名字收窄 */
+export function parseSetting<N extends SettingName>(
+  name: N,
+  raw: string,
+): ParseResult<SettingValues[N]> {
+  return parseValue(definitionOf(name), raw) as ParseResult<SettingValues[N]>;
+}
+
+/**
+ * 照启动时的做法解析配置（系统用户名是 alice）：设置文件是 path，file 给了时先原样写进去；env 里另加
+ * LUOLI_SETTINGS_FILE 指向它（env 里写了的照 env）。解析不过时抛错
+ */
+export function parseTestConfig(
+  path: string,
+  env: Env,
+  {
+    file,
+    ...options
+  }: {
+    file?: Record<string, string> | undefined;
+    startupNames?: readonly string[];
+    pluginSettings?: readonly PluginSettingDefinition[];
+  } = {},
+) {
+  if (file) writeFileSync(path, JSON.stringify(file));
+  const parsed = parseServerConfig(
+    { LUOLI_SETTINGS_FILE: path, ...env },
+    { systemUser: () => 'alice', file: readSettingsFile(path), ...options },
+  );
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed;
+}
+
+/** 经接口改设置（PATCH）、读设置（GET 的整份），查服务记下的日志（按消息名） */
+export function settingsApi(
+  service: Pick<Awaited<ReturnType<typeof testService>>, 'request' | 'entries'>,
+) {
+  const patch = async (values: unknown, init: RequestInit = {}) => {
+    const response = await service.request('/api/settings', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ values }),
+      ...init,
+    });
+    const text = await response.text();
+    return { status: response.status, text, body: JSON.parse(text) as unknown };
+  };
+  const get = async () =>
+    (await (await service.request('/api/settings')).json()) as SettingsResponse;
+  const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
+  return { patch, get, logs };
+}
+
 /**
  * 装一套：临时目录 dir 下，设置文件在单独的子目录 settingsDir 里（能单独改成只读），请求记录（requestLog 时）
  * 是 dir 下的 requests.db（requestLog 给了路径时用它）；环境变量里默认是 a.test、model-a、keyA、不重试。
@@ -241,18 +304,13 @@ export async function modelService({
   mkdirSync(settingsDir);
   const path = join(settingsDir, 'settings.json');
   const requestsPath = typeof requestLog === 'string' ? requestLog : join(dir, 'requests.db');
-  const parsed = parseServerConfig(
-    {
-      LUOLI_BASE_URL: 'http://a.test/v1',
-      LUOLI_MODEL: 'model-a',
-      LUOLI_API_KEY: keyA,
-      LUOLI_MAX_RETRIES: '0',
-      LUOLI_SETTINGS_FILE: path,
-      ...env,
-    },
-    { systemUser: () => 'alice', file: readSettingsFile(path) },
-  );
-  if (!parsed.ok) throw new Error(parsed.error);
+  const parsed = parseTestConfig(path, {
+    LUOLI_BASE_URL: 'http://a.test/v1',
+    LUOLI_MODEL: 'model-a',
+    LUOLI_API_KEY: keyA,
+    LUOLI_MAX_RETRIES: '0',
+    ...env,
+  });
   const endpoints = fakeEndpoints(routes);
   const service = await testService({
     tools: installTools(tools, {}).tools,
@@ -275,11 +333,7 @@ export async function modelService({
       body: JSON.stringify(body),
       ...init,
     });
-  const patch = async (values: unknown) => {
-    const response = await json('PATCH', '/api/settings', { values });
-    const text = await response.text();
-    return { status: response.status, text, body: JSON.parse(text) as Record<string, unknown> };
-  };
+  const { patch, get, logs } = settingsApi(service);
   const testConnection = async (values: unknown, init: RequestInit = {}) => {
     const response = await json('POST', '/api/settings/test', { values }, init);
     const text = await response.text();
@@ -294,9 +348,6 @@ export async function modelService({
     const stream = await response.text();
     return { conversationId: response.headers.get('x-conversation-id')!, stream, response };
   };
-  const get = async () =>
-    (await (await service.request('/api/settings')).json()) as SettingsResponse;
-  const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
   const fileContent = () => readSettingsFile(path);
   const cleanup = async () => {
     await events.close();
@@ -324,32 +375,31 @@ export async function modelService({
   };
 }
 
-/** 连上 SSE，在后台一直读，收到的事件按顺序记下 */
-async function panel(request: (path: string) => Response | Promise<Response>) {
+/**
+ * 连上 SSE，在后台一直读，收到的事件按顺序记下（data 是解析好的 JSON，raw 是原文）；close 断开并等读完。
+ * 断开时 read 给 done，读到这里就停；事件的数据不是 JSON 时照抛（不然之后的事件全收不到，测试只会在等待上超时）
+ */
+export async function panel(request: (path: string) => Response | Promise<Response>) {
   const response = await request('/api/events');
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   const received: Array<{ event: string; data: unknown; raw: string }> = [];
   let buffer = '';
   const reading = (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const lines = buffer.slice(0, at).split('\n');
-          buffer = buffer.slice(at + 2);
-          const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
-          const data = lines
-            .filter((line) => line.startsWith('data: '))
-            .map((line) => line.slice(6))
-            .join('\n');
-          if (event) received.push({ event, data: JSON.parse(data), raw: data });
-        }
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
+        const lines = buffer.slice(0, at).split('\n');
+        buffer = buffer.slice(at + 2);
+        const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
+        const data = lines
+          .filter((line) => line.startsWith('data: '))
+          .map((line) => line.slice(6))
+          .join('\n');
+        if (event) received.push({ event, data: JSON.parse(data), raw: data });
       }
-    } catch {
-      // 测试结束时取消
     }
   })();
   await waitUntil(() => received.length > 0);

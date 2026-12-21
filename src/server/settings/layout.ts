@@ -9,7 +9,7 @@
 import type { SettingCatalog } from './definitions.js';
 
 /** 设置文件里放插件的项的那个键 */
-export const pluginsKey = 'plugins';
+const pluginsKey = 'plugins';
 
 /** 照定义表看一项属于哪个插件的块：插件声明的项、服务的三项、插件的工具的开关；核心服务自己的项是 undefined */
 export function blockOfIn(catalog: SettingCatalog): (name: string) => string | undefined {

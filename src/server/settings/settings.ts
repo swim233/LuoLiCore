@@ -1,3 +1,4 @@
+import type { Logger } from '../../core/index.js';
 import type { Env } from '../../shared/config.js';
 import type { SettingSource } from '../types.js';
 import {
@@ -25,7 +26,7 @@ import { blockOfIn, noKept, pluginOrderOf, type FileLayout, type KeptSettings } 
 // 一项的原始值：设置文件里有这个键就用设置文件里的（值是空字符串时就是「未设置」，用默认值，不退回环境变量），
 // 没有时用环境变量里的。校验分三处，问题一次列全：环境变量里设了的每一项（被设置文件盖住的也查，
 // 恢复时要退回它）；设置文件里的每一项；合并以后（必填的两项有值、等待合并不大于最长等待）。
-// 插件的项（ADR-0023）照定义表（SettingCatalog）一起合并、校验；原有的 42 项和插件的项分两份给出：
+// 插件的项（ADR-0023）照定义表（SettingCatalog）一起合并、校验；原有的项和插件的项分两份给出：
 // 前者的名字和值有静态的类型，后者按名字取
 
 /** 一项此刻的样子：名字 N，解析好的值的类型 V */
@@ -75,7 +76,7 @@ export type SettingIssue = { name: string; problem: SettingProblem };
 export type ResolveResult =
   | {
       ok: true;
-      /** 原有的 42 项，照表里的次序 */
+      /** 原有的项，照表里的次序 */
       items: SettingState[];
       /** 插件的项，照表里的次序 */
       plugin: PluginSettingState[];
@@ -93,7 +94,7 @@ export type ResolveResult =
 /**
  * 合并三层，得出每一项的值和来历。file 是设置文件里的对象（没有设置文件时不给）；
  * startupNames：启动项的名字，写进设置文件时单独说一句；catalog：定义表（插件的项接在原有的后面），
- * 不给时只有原有的 42 项
+ * 不给时只有原有的项
  */
 export function resolveSettings({
   env,
@@ -214,7 +215,7 @@ export function resolveSettings({
   if (envIssues.length > 0 || fileIssues.length > 0 || merged.length > 0) {
     return { ok: false, env: envIssues, file: fileIssues, merged };
   }
-  // 原有的 42 项的值照定义表解析，类型就是 SettingValues 里写的；插件的项的值是字符串、数字、布尔或未设置
+  // 原有的项的值照定义表解析，类型就是 SettingValues 里写的；插件的项的值是字符串、数字、布尔或未设置
   return {
     ok: true,
     items: states.filter((state) => isSettingName(state.name)) as SettingState[],
@@ -236,7 +237,7 @@ export function issueLine(issue: SettingIssue | FileKeyIssue): string {
 }
 
 /**
- * 一次成功的修改：改了哪几项、恢复了哪几项（按请求里的次序，原有的项、插件的项都可能），原有 42 项改之前
+ * 一次成功的修改：改了哪几项、恢复了哪几项（按请求里的次序，原有的项、插件的项都可能），原有的项改之前
  * 和之后的值（插件的项此刻的值从 pluginItems、pluginValue 取）
  */
 export type SettingsChange = {
@@ -248,7 +249,7 @@ export type SettingsChange = {
   readonly after: SettingValues;
 };
 
-/** 一次修改改完以后的样子（还没存）：原有 42 项的值、插件的各项（检查、副作用用） */
+/** 一次修改改完以后的样子（还没存）：原有的项的值、插件的各项（检查、副作用用） */
 export type SettingsNext = {
   readonly values: SettingValues;
   readonly plugin: readonly PluginSettingState[];
@@ -275,7 +276,7 @@ export type UpdateResult =
   { ok: true; change?: SettingsChange } | { ok: false; problems: UpdateProblem[] };
 
 /**
- * 只看不存（测试连接、测试凭据）的结果：ok 时 values 是把送来的叠到当前的设置上以后原有 42 项的值，plugin 是
+ * 只看不存（测试连接、测试凭据）的结果：ok 时 values 是把送来的叠到当前的设置上以后原有的项的值，plugin 是
  * 插件的各项叠好以后的样子
  */
 export type PreviewResult =
@@ -314,9 +315,11 @@ export type SettingsEffect = (
   next: SettingsNext,
 ) => PreparedEffect | undefined;
 
-/** 准备好的副作用：写好设置文件、换好内存以后生效；写文件失败、别的副作用准备失败时放弃 */
+/**
+ * 准备好的副作用：写好设置文件、换好内存以后生效；写文件失败、别的副作用准备失败时放弃。两个都不抛错（出错由副作用
+ * 自己记日志）；万一抛了，记一行 settings.effect_failed，不影响别的副作用和修改本身
+ */
 export type PreparedEffect = {
-  /** 不抛错（出错由副作用自己记日志） */
   commit(): Promise<void> | void;
   abort(): void;
 };
@@ -329,13 +332,13 @@ export type Settings = {
   /** 设置文件的路径（照 LUOLI_SETTINGS_FILE，没设时在数据库所在目录下） */
   readonly path: string;
   /**
-   * 定义表：原有的 42 项加上插件的项（ADR-0023）。插件的工具的开关、服务的三项在插件注册以后才进表、卸载以后
+   * 定义表：原有的项加上插件的项（ADR-0023）。插件的工具的开关、服务的三项在插件注册以后才进表、卸载以后
    * 出表（ADR-0030，见 define），取的是此刻的
    */
   readonly catalog: SettingCatalog;
-  /** 原有的 42 项此刻的样子，照表里的次序 */
+  /** 原有的项此刻的样子，照表里的次序 */
   items(): readonly SettingState[];
-  /** 原有的 42 项此刻解析好的值 */
+  /** 原有的项此刻解析好的值 */
   values(): SettingValues;
   /** 插件的项此刻的样子，照表里的次序（ADR-0023） */
   pluginItems(): readonly PluginSettingState[];
@@ -371,7 +374,7 @@ export type Settings = {
   addCheck(check: SettingsCheck): () => void;
   /**
    * 订阅成功的修改（内存已经换好、副作用生效以后，在修改的那一串里调用）。订阅者自己处理出错：
-   * 它抛的错这里忽略，不影响修改本身和别的订阅者。返回取消订阅的函数
+   * 它抛的错这里只记一行 settings.listener_failed，不影响修改本身和别的订阅者。返回取消订阅的函数
    */
   subscribe(listener: (change: SettingsChange) => void): () => void;
   /**
@@ -403,7 +406,8 @@ export type Settings = {
    */
   forget(target: { block?: string; keys?: readonly string[] }): Promise<boolean>;
   /**
-   * 订阅留着的部分被删（forget 删成以后，在修改的那一串里调用；订阅者自己处理出错）。返回取消订阅的函数
+   * 订阅留着的部分被删（forget 删成以后，在修改的那一串里调用；订阅者自己处理出错，抛了同 subscribe）。返回取消
+   * 订阅的函数
    */
   subscribeKept(listener: () => void): () => void;
   /**
@@ -438,13 +442,14 @@ export function createSettings({
   kept: initialKept = noKept,
   write = writeSettingsFile,
   rollbackFailed = () => {},
+  logger,
 }: {
   path: string;
   /** resolveSettings 得出的原有的各项 */
   items: readonly SettingState[];
   /** resolveSettings 得出的插件的各项（没有插件时不给） */
   plugin?: readonly PluginSettingState[];
-  /** 定义表（同 resolveSettings 用的那一份）；不给时只有原有的 42 项 */
+  /** 定义表（同 resolveSettings 用的那一份）；不给时只有原有的项 */
   catalog?: SettingCatalog;
   systemUser: () => string;
   /** 启动时的环境变量（恢复时退回它） */
@@ -463,6 +468,11 @@ export function createSettings({
   write?: typeof writeSettingsFile;
   /** 修改作废、改回设置文件时写失败（见 addApplier）：记日志用 */
   rollbackFailed?: (error: unknown) => void;
+  /**
+   * 副作用、订阅者违约抛错时记日志用（见 PreparedEffect、subscribe）；核心服务的 logger 比设置晚建，所以用到时再取。
+   * 不给时不记
+   */
+  logger?: () => Pick<Logger, 'error'>;
 }): Settings {
   let current = [...items];
   let values = valuesOf(current);
@@ -515,8 +525,32 @@ export function createSettings({
   const effects: SettingsEffect[] = [];
   const checks: SettingsCheck[] = [];
   const appliers: SettingsApplier[] = [];
+
+  /** 约定了不抛错的（副作用的生效、放弃，订阅者）抛了：记一行，不往外抛 */
+  const logUnexpected = (msg: string, error: unknown, fields: object = {}) =>
+    logger?.().error(
+      { ...fields, error: error instanceof Error ? error.message : String(error) },
+      msg,
+    );
+
   // 修改排成一串
   let queue: Promise<unknown> = Promise.resolve();
+
+  /** 排进修改的那一串：前面的做完才做；出错只交给这一次的调用方，不挡后面的 */
+  function serial<T>(task: () => T | Promise<T>): Promise<T> {
+    const run = queue.then(task);
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  /** 登记进 list，返回取消登记的函数 */
+  function register<T>(list: T[], item: T): () => void {
+    list.push(item);
+    return () => {
+      const index = list.indexOf(item);
+      if (index >= 0) list.splice(index, 1);
+    };
+  }
 
   /**
    * 校验一次修改：逐项查（only 给了时别的名字回 not-testable），再看改完以后两项之间的约束。
@@ -661,8 +695,8 @@ export function createSettings({
       for (const effect of prepared.reverse()) {
         try {
           effect.abort();
-        } catch {
-          // 放弃时出错不影响别的（副作用自己记日志）
+        } catch (error) {
+          logUnexpected('settings.effect_failed', error, { stage: 'abort' });
         }
       }
     };
@@ -692,12 +726,7 @@ export function createSettings({
     values = after;
     currentPlugin = checked.plugin;
     pluginValues = pluginValuesOf(currentPlugin);
-    const change: SettingsChange = {
-      changed: [...new Set(changed)],
-      restored: [...new Set(restored)],
-      before,
-      after: values,
-    };
+    const change: SettingsChange = { changed, restored, before, after: values };
     // 生效的步骤（插件按新的配置重新安装）：给出问题时设置文件和内存改回去，副作用放弃
     const problems: UpdateProblem[] = [];
     for (const applier of appliers) {
@@ -718,15 +747,15 @@ export function createSettings({
     for (const effect of prepared) {
       try {
         await effect.commit();
-      } catch {
-        // 生效不抛错（见 PreparedEffect）；万一抛了也不影响别的
+      } catch (error) {
+        logUnexpected('settings.effect_failed', error, { stage: 'commit' });
       }
     }
     for (const listener of listeners) {
       try {
         listener(change);
-      } catch {
-        // 订阅者自己处理出错（见 subscribe）
+      } catch (error) {
+        logUnexpected('settings.listener_failed', error);
       }
     }
     return { ok: true, change };
@@ -785,8 +814,8 @@ export function createSettings({
     for (const listener of keptListeners) {
       try {
         listener();
-      } catch {
-        // 订阅者自己处理出错
+      } catch (error) {
+        logUnexpected('settings.listener_failed', error);
       }
     }
     return true;
@@ -912,73 +941,36 @@ export function createSettings({
     pluginItems: () => currentPlugin,
     pluginValue: (name) => pluginValues.get(name),
     defaultOf: (name) => defaultOf(name, systemUser),
-    update(request) {
-      const run = queue.then(() => apply(request));
-      queue = run.catch(() => {});
-      return run;
-    },
+    update: (request) => serial(() => apply(request)),
     preview(request, only) {
       const checked = check(request, only);
       return checked.ok
         ? { ok: true, values: valuesOf(checked.items), plugin: checked.plugin }
         : checked;
     },
-    addEffect(effect) {
-      effects.push(effect);
-      return () => {
-        const index = effects.indexOf(effect);
-        if (index >= 0) effects.splice(index, 1);
-      };
-    },
-    addCheck(check) {
-      checks.push(check);
-      return () => {
-        const index = checks.indexOf(check);
-        if (index >= 0) checks.splice(index, 1);
-      };
-    },
+    addEffect: (effect) => register(effects, effect),
+    addCheck: (extra) => register(checks, extra),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    define(plugin) {
-      const run = queue.then(() => redefine(plugin));
-      queue = run.catch(() => {});
-      return run;
-    },
-    exclusive(task) {
-      const run = queue.then(() => task(redefine));
-      queue = run.catch(() => {});
-      return run;
-    },
+    define: (plugin) => serial(() => redefine(plugin)),
+    exclusive: (task) => serial(() => task(redefine)),
     kept: () => kept,
-    forget(target) {
-      const run = queue.then(() => forgetKept(target));
-      queue = run.catch(() => {});
-      return run;
-    },
+    forget: (target) => serial(() => forgetKept(target)),
     subscribeKept(listener) {
       keptListeners.add(listener);
       return () => keptListeners.delete(listener);
     },
-    addApplier(applier) {
-      appliers.push(applier);
-      return () => {
-        const index = appliers.indexOf(applier);
-        if (index >= 0) appliers.splice(index, 1);
-      };
-    },
-    rewrite() {
-      const run = queue.then(async () => {
+    addApplier: (applier) => register(appliers, applier),
+    rewrite: () =>
+      serial(async () => {
         try {
           await write(path, Object.fromEntries(saved), layout);
         } catch (error) {
           throw new SettingsWriteError(error);
         }
-      });
-      queue = run.catch(() => {});
-      return run;
-    },
+      }),
     async settled() {
       // 等的时候又排上了新的修改：接着等，直到排着的都做完
       for (let tail = queue; ; tail = queue) {

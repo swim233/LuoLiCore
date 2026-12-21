@@ -304,7 +304,7 @@ export async function settingsResponse({
 }
 
 /**
- * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的 42 项照表里的次序，
+ * 各项设置此刻的样子（GET /api/settings、PATCH 的返回、settings 事件都用它）：原有的项照表里的次序，
  * 后面是插件的项（ADR-0023）。密钥只给有没有设置。给了 names 时两个白名单各带当前值里认得的 id 的名称；
  * 没给（读不出来）时不带。多行的项（附加请求头、插件的多行凭据）带 multiline。插件的项另带名称、属于谁，设置项有
  * 说明、单位时带上（服务的两项限制带单位「次」「分钟」），能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件安装时给它报了状态时带 status
@@ -320,6 +320,7 @@ export function settingItems(
     .map((state) => itemOf(state, definitionOf(state.name), settings.defaultOf(state.name), names));
   const plugin = settings.pluginItems().flatMap((state): SettingItem[] => {
     const definition = settings.catalog.pluginOf(state.name);
+    // 插件的各项本来就是照定义表解析出来的：走不到，留着给类型收窄
     if (!definition) return [];
     const status = statuses?.get(state.name);
     return [

@@ -4,12 +4,12 @@ import {
   defaultOf,
   maxValueChars,
   normalizeRaw,
-  parseSetting,
   problemText,
   settingDefinitions,
   type SettingName,
 } from './definitions.js';
 import { resolveSettings } from './settings.js';
+import { parseSetting } from './test-model.js';
 
 /** 一项的原始值照启动时的做法解析：规整后为空的算未设置 */
 function check(name: SettingName, raw: string) {
@@ -28,7 +28,7 @@ describe('设置的定义表', () => {
     expect([...new Set(groups)]).toEqual(['general', 'model', 'reply', 'telegram', 'account']);
   });
 
-  it('逐行对着 spec 的表：名字、分组、类型、默认值、上下限（字面值）', () => {
+  it('逐行对着手写的表：名字、分组、类型、默认值、上下限（字面值）', () => {
     // [名字, 分组, 类型, 默认值, 下限, 上限]；默认值 undefined 是没有默认值（LUOLI_WEB_NAME 是系统用户名）
     const table: Array<[string, string, string, unknown, number?, number?]> = [
       ['LUOLI_NAME', 'general', 'text', '洛璃'],

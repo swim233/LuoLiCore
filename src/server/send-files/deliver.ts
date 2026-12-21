@@ -57,8 +57,11 @@ export type Deliveries = {
   register(platform: string, deliverer: Deliverer, options?: { prepare?: Preparer }): void;
   /** 这个平台有没有投递方 */
   has(platform: string): boolean;
-  /** 开始准备（见 Preparer）；这个平台没登记「开始准备」时什么都不做 */
-  prepare(platform: string, request: PrepareRequest): () => void;
+  /**
+   * 开始准备（见 Preparer）；这个平台没登记「开始准备」时什么都不做。投递方的「开始准备」抛错时不往外抛，记一行
+   * send_file.prepare_failed（logger 是工具的日志）
+   */
+  prepare(platform: string, request: PrepareRequest, logger: Logger): () => void;
   /** 交给这个平台的投递方；没有投递方时抛错（内部错误，不是给模型看的原因） */
   deliver(platform: string, request: DeliveryRequest): Promise<FileOutcome[][]>;
 };
@@ -69,13 +72,18 @@ export function createDeliveries(): Deliveries {
     register: (platform, deliver, options = {}) =>
       void deliverers.set(platform, { deliver, ...options }),
     has: (platform) => deliverers.has(platform),
-    prepare(platform, request) {
+    prepare(platform, request, logger) {
       const prepare = deliverers.get(platform)?.prepare;
       if (!prepare) return () => {};
       let release: () => void;
       try {
         release = prepare(request);
-      } catch {
+      } catch (error) {
+        // 只是显示用的，不影响投递；约定了不抛错，抛了留个痕迹
+        logger.error(
+          { platform, error: error instanceof Error ? error.message : String(error) },
+          'send_file.prepare_failed',
+        );
         return () => {};
       }
       let released = false;

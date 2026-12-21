@@ -19,10 +19,10 @@ import type { SentFile, SentFileGroup, SentFilesUi } from './ui.js';
 // 发送文件的两个工具（ADR-0024）：send_file「发送文件」把网上的文件下载、检查后发到会话，send_text_file
 // 「发送文本文件」把她写的内容存成文本文件发到会话。由核心服务提供（工厂函数），接在记忆的工具后面，所有会话
 // 都有。检查的先后：会话的平台（CLI 不能发）、参数、准备文件（download.ts、text-files.ts）、分组、投递
-// （deliver.ts，按平台）。说明、参数说明、结果、报错的字是用户逐段审过的原文（.grill/send-files/brief-r5.md）
+// （deliver.ts，按平台）。说明、参数说明、结果、报错的字是用户逐段审过的原文
 
-export const sendFileName = 'send_file';
-export const sendTextFileName = 'send_text_file';
+const sendFileName = 'send_file';
+const sendTextFileName = 'send_text_file';
 /** 两个工具的名字，照发给模型的次序 */
 export const sendFileToolNames: readonly string[] = [sendFileName, sendTextFileName];
 
@@ -286,7 +286,11 @@ export function createSendFileTools(deps: () => SendFilesDeps): ToolDefinition[]
 
       // 开始下载：告诉投递方（Telegram 显示「正在发送文件」），投递结束、出错、被中止时收回
       const call = ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {};
-      const release = current.deliveries.prepare(platform, { conversationId: id, ...call });
+      const release = current.deliveries.prepare(
+        platform,
+        { conversationId: id, ...call },
+        ctx.logger,
+      );
       let prepared: Awaited<ReturnType<typeof prepareUrls>>;
       let groups: PreparedFile[][];
       let outcomes: FileOutcome[][];

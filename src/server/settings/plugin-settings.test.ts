@@ -11,7 +11,7 @@ import { loadServerConfig, parseServerConfig } from '../config.js';
 import { checkPlugins } from '../plugins.js';
 import { fakeDocs } from '../services/test-services.js';
 import { closeAll } from '../../net/test-server.js';
-import { maxMultilineChars } from './definitions.js';
+import { maxMultilineChars, settingDefinitions } from './definitions.js';
 
 // 插件的项并进设置的那张表（ADR-0023）：三层合并、三处校验、启动项、写回设置文件
 
@@ -133,8 +133,8 @@ describe('插件的项和原有的项同样合并', () => {
       value: 5,
       fallback: { source: 'env', raw: '3', value: 3 },
     });
-    // 原有的 42 项照旧
-    expect(settings.items()).toHaveLength(42);
+    // 原有的项照旧
+    expect(settings.items()).toHaveLength(settingDefinitions.length);
     expect(settings.values().LUOLI_MAX_STEPS).toBe(50);
   });
 
