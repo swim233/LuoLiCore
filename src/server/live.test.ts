@@ -30,6 +30,7 @@ import type {
   LiveTool,
   ServiceStatus,
 } from './types.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
 
@@ -214,13 +215,12 @@ async function setup({
   const service = await testService({ storage, fileStore, ...options });
   const { logger } = recordingLogger();
   const sessions = createSessions({
-    model,
+    settings: fixedSettings({ model, maxRetries: 2 }),
     prompts: testPrompts('你是测试助手'),
     tools,
     storage: service.observed,
     fileStore,
     logger,
-    maxRetries: 2,
   });
   sessions.onReply(service.live.listener);
   cleanups.push(() => sessions.close(0, 200));
@@ -826,7 +826,7 @@ describe('「此刻」：回复的实时事件', () => {
     const { logger, entries } = recordingLogger();
     const live = createLive({ broadcast, logger });
     const sessions = createSessions({
-      model,
+      settings: fixedSettings({ model }),
       prompts: testPrompts('你是测试助手'),
       storage,
       fileStore: createMemoryFileStore(),

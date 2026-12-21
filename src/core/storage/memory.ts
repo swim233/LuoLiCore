@@ -412,22 +412,6 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       if (!conversation) throw new Error(`会话 ${id} 不存在`);
       return conversation.store;
     },
-    async findLatestConversation(platform) {
-      let latest: { id: string; createdAt: string; addedAt: number } | undefined;
-      for (const [id, conversation] of conversations) {
-        if (conversation.platform !== platform) continue;
-        for (const row of conversation.data.rows) {
-          if (
-            !latest ||
-            row.createdAt > latest.createdAt ||
-            (row.createdAt === latest.createdAt && row.addedAt > latest.addedAt)
-          ) {
-            latest = { id, createdAt: row.createdAt, addedAt: row.addedAt };
-          }
-        }
-      }
-      return latest?.id;
-    },
     async findConversation(platform, platformConversationId) {
       for (const [id, conversation] of conversations) {
         if (

@@ -1,6 +1,4 @@
 export {
-  captionDefaults,
-  captionImagesOf,
   createCaptioner,
   type CaptionImage,
   type CaptionLookup,
@@ -40,11 +38,8 @@ export {
   fileTypes,
   fileTypesMatching,
   imageMediaTypeOf,
-  isStorableFile,
   isSupportedImage,
   isSupportedImageType,
-  isUtf8Text,
-  matchesSignature,
   openFileStore,
   type ByteRange,
   type FileCategory,
@@ -58,9 +53,7 @@ export { imageSize, type ImageSize } from './image-size.js';
 export { silentLogger, type Logger } from './logger.js';
 export {
   mergeable,
-  mergeDates,
   MemoryMergeConflict,
-  memoryMergeDefaults,
   runMemoryMerge,
   type MemoryMergeOutcome,
   type MemoryMergeResult,
@@ -83,16 +76,7 @@ export type {
   Usage,
 } from './message.js';
 export { createModel, type ModelOptions } from './model.js';
-export {
-  accountOf,
-  createFileUploads,
-  expiryMarginMs,
-  fileRefsMiddleware,
-  isFileIdError,
-  uploadTimeoutMs,
-  type FileUploads,
-  type UploadImage,
-} from './file-refs.js';
+export { createFileUploads, type FileUploads, type UploadImage } from './file-refs.js';
 export { localDay, type PriorNotes, type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
 export {
@@ -100,7 +84,6 @@ export {
   checkPromptVariables,
   createPromptFiles,
   defaultPersonaPath,
-  PromptFileError,
   promptDefinitions,
   readPrompt,
   type PromptDefinition,
@@ -122,7 +105,7 @@ export {
   type RequestLogOptions,
   type RequestResponse,
 } from './request-log/log.js';
-export { createRedactor, createSecrets, jsonEscapedForms, type Secrets } from './redact.js';
+export { createRedactor, createSecrets, type Secrets } from './redact.js';
 export {
   createRequestRecorder,
   type RequestContext,
@@ -142,6 +125,7 @@ export {
   type MemoryChanges,
   type SegmentOptions,
 } from './segments.js';
+export { unfinishedToolCall } from './tool-history.js';
 export {
   describeImage,
   isStoredToolContent,
@@ -151,7 +135,7 @@ export {
   type StoredImage,
   type StoredToolContent,
 } from './tool-content.js';
-export { createMemoryStorage, createMemoryStore } from './storage/memory.js';
+export { createMemoryStorage } from './storage/memory.js';
 export { sameMemory } from './storage/memories.js';
 export { DuplicateMessageError } from './storage/errors.js';
 export { openSqliteStorage, readConversations } from './storage/sqlite.js';

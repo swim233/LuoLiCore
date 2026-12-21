@@ -2,7 +2,6 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createConversation,
-  createMemoryStore,
   installTools,
   type InstalledTool,
   type MessageChunk,
@@ -21,6 +20,8 @@ import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createToolBox, createToolCatalog } from './toolbox.js';
 import { toolSummaries } from './tool-summary.js';
 import { repoPlugins } from './test-plugins.js';
+import { fixedSettings } from '../core/test-kit.js';
+import { createMemoryStore } from '../core/storage/memory.js';
 
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030，原来是插件清单 plugins/index.ts）
 const plugins = await repoPlugins();
@@ -306,7 +307,7 @@ describe('显示名不进发给模型的工具定义', () => {
         }),
       });
       const conversation = createConversation({
-        model,
+        settings: fixedSettings({ model }),
         prompts: testPrompts('你是测试助手'),
         store: createMemoryStore(),
         tools: installed,

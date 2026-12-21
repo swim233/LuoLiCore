@@ -52,7 +52,14 @@ import {
   withUnreadable,
 } from './image-fallback.js';
 import { silentLogger, type Logger } from './logger.js';
-import { addUsage, combineSteps, toCallTokens, toUsage } from './model.js';
+import { addUsage, combineSteps, toUsage } from './model.js';
+import {
+  chunkTimeoutText,
+  drainStream,
+  memoryChanges,
+  recordModelCall,
+  stepsOutcome,
+} from './model-call.js';
 import type {
   AlbumImage,
   Author,
@@ -82,7 +89,6 @@ import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-f
 import { findRepliedImages } from './replied.js';
 import {
   createSegmenter,
-  segmentDefaults,
   type ClearOptions,
   type ClearOutcome,
   type CompactOptions,
@@ -104,11 +110,11 @@ import {
 import { hasToolCalls, settleToolParts, toolHistory } from './tool-history.js';
 import {
   runTool,
+  toolCallRecorder,
   toToolSet,
   ToolError,
   watchToolCalls,
   type InstalledTool,
-  type RecordToolCall,
 } from './tools.js';
 
 export type Conversation = {
@@ -146,7 +152,7 @@ export type Conversation = {
    * 中途出错时，已完成的步（流里收到 finish-step 的步）写入历史并标记 failed，失败那一步自己的
    * 输出不写；没有完成的步时不写入。写入前没有结果的工具调用都以「工具调用未完成」结束。
    * 给了 discard 时，正常完成的回复拿最后一步的文字问它一次，它说丢掉就不写入（见 ReplyOptions）。
-   * 模型、重试、超时、步数、工具结果的保留长度在返回之前取一份（给了设置来源时向它要），这次回复
+   * 模型、重试、超时、步数、工具结果的保留长度在返回之前向设置来源要一份，这次回复
    * 从头到尾用它。上一个回复的流还没结束时调用会立即抛错；设置来源抛错时同样抛出。
    */
   reply(options?: ReplyOptions): ReadableStream<MessageChunk>;
@@ -283,8 +289,8 @@ type ToolLoop = Pick<
 >;
 
 /**
- * 创建会话时没给的几项用的默认值：重试次数、四个超时（毫秒）、步数上限、工具结果在历史里的截短长度、
- * 记忆的开关。洛璃服务的设置表（ADR-0016）引用它们，默认值只写这一处
+ * 回复类设置的默认值：重试次数、四个超时（毫秒）、步数上限、工具结果在历史里的截短长度、记忆的开关。
+ * 洛璃服务的设置表（ADR-0016）和测试的 fixedSettings 引用它们，默认值只写这一处
  */
 export const conversationDefaults = {
   maxRetries: 2,
@@ -304,10 +310,27 @@ export const conversationDefaults = {
 export type ConversationSettings = {
   /** 不接受字符串形式的模型 id：`wrapLanguageModel` 需要模型实例 */
   model: Exclude<LanguageModel, string>;
+  /** 重试次数：请求阶段（maxRetries）与流中错误事件（streamRetries）各自最多这么多次 */
   maxRetries: number;
+  /**
+   * 超时（毫秒）。firstChunkMs、chunkMs：等第一段输出、两段输出之间，按每一步的每次请求计，
+   * 工具执行期间不计；超时按失败处理。replyMs：一次回复的总时长，每一步开始前
+   * 检查，已经超过时这一步就是收尾步。toolMs：一次工具调用的默认时限，
+   * 工具自己声明了 timeoutMs 时用它的；到时这次调用以错误结束，回复继续
+   */
   timeouts: { firstChunkMs: number; chunkMs: number; replyMs: number; toolMs: number };
+  /**
+   * 一次回复最多几步（至少为 2：为 1 时第一步就是收尾步；这里不校验，由核心服务的设置保证），
+   * 装了工具时才起作用。第 maxSteps 步（或总时长已超过时的那一步）
+   * 是收尾步：工具定义照旧发出，但不许调用，请求末尾加一条收尾提示（prompts/tool-limit.md）
+   */
   maxSteps: number;
+  /**
+   * 以后的回复（和摘要）里，没有声明 history 的工具结果截短到这么多字符；
+   * 不在这次装上的工具里的、工具出错的说明也按它截短
+   */
   toolHistoryChars: number;
+  /** 分段：空闲切段、压缩与摘要（ADR-0004） */
   segments: Required<SegmentOptions>;
   /**
    * 记忆的开关（ADR-0019）：开着、会话有 id、有记忆时，回复的请求末尾带上这个会话的全部记忆（见
@@ -346,13 +369,13 @@ export type ConversationSettings = {
   sessionHeaders?: SessionHeaders;
   /**
    * 通过 Files API 发送图片（见 file-refs.ts）：给了时回复、摘要、整理记忆的请求里以原图发出的图先上传，请求里只引用
-   * 文件 id。和模型对象在同一份设置里给（同一个账号）。不给时照发图片的数据，请求和以前逐字节相同
+   * 文件 id。和模型对象在同一份设置里给（同一个账号）。不给时照发图片的数据，请求和没有这一项时逐字节相同
    */
   fileUploads?: FileUploads;
   /**
    * system 里「之前的对话」那一节的附注（见 PriorNotes）。随设置在回复、摘要（整理记忆沿用摘要的 system）、估算上下文
    * （/usage、压缩和清空前后的大小）开始时取一次，所以同一时刻几者的 system 相同，也和这次的工具清单取自同一份
-   * 设置。不给、是空的时 system 和以前逐字节相同
+   * 设置。不给、是空的时 system 和没有这一项时逐字节相同
    */
   priorNotes?: PriorNotes;
 };
@@ -389,8 +412,18 @@ export type ToolsSource = readonly InstalledTool[] | (() => readonly InstalledTo
  */
 export type ReplyFormatSource = () => ReplyFormat | undefined;
 
-/** createConversation 的参数里，模型与设置以外的几项 */
+/** createConversation 的参数 */
 type ConversationOptions = {
+  /**
+   * 设置来源（ADR-0016）：模型与各项设置都由它给，运行中可以变。
+   * - 一次回复在 reply() 同步的那一段（返回之前、建重试计数器之前）向它要一份，这次回复从头到尾用它：
+   *   每一步、每次重试、工具的默认时限、收尾步的判断、超时的说明、日志与模型调用表里的模型；
+   * - 一次摘要在开始时（第一个 await 之前）同样要一份；
+   * - 分段的四项（空闲切段、压缩阈值、压缩时保留的消息、摘要长度上限）由切段器用到时现取。已经排好的
+   *   空闲检查不重排，到时按当时的值核对。
+   * 抛错时 reply() 照样抛出（还没开始回复）
+   */
+  settings: ConversationSettingsSource;
   /**
    * 提示词来源：人设与内置提示（消息格式说明等），每次回复、每次摘要开始时取一次当前的文字。
    * 几个会话可以共用一个来源
@@ -407,7 +440,7 @@ type ConversationOptions = {
    * 与不传这一项时逐字相同。设置来源给了这次的工具清单（ConversationSettings.tools）时，发给模型的是那一份，
    * 这里的只用来呈现历史里的工具调用（可以包括此刻没装上的工具）。
    * 可以是取值函数：跟着设置走，设置来源每给出一份设置（一次回复、一次摘要开始时）取一次，这一次从头到尾用它
-   * （设置来源给的是同一个对象时用上次取的；设置是定死的、没给设置来源时只取一次）；给出的数组换了（不是同一个）
+   * （设置来源给的是同一个对象时用上次取的）；给出的数组换了（不是同一个）
    * 才重建呈现历史的函数。调用方的工具会在运行中变时用它（如插件运行中安装、卸载）
    */
   tools?: ToolsSource;
@@ -422,7 +455,7 @@ type ConversationOptions = {
    * 一次回复、一次摘要开始时（和设置同时）看一次它的开关：开着时请求里的图换成描述（见 caption-view.ts，触发这次
    * 回复的消息和它回复的那条里的图给原图），拼请求之前等还没写好的描述最多 30 秒，格式说明里多两句（见
    * systemPrompt）；估算上下文（/usage、压缩和清空前后的大小）照此刻存着的描述算字数。
-   * 不给、开关关着时不写描述（关着时队列自己不收），请求和以前逐字节相同
+   * 不给、开关关着时不写描述（关着时队列自己不收），请求和没有这一项时逐字节相同
    */
   captions?: Pick<Captioner, 'enabled' | 'request' | 'lookup' | 'wait'>;
   /**
@@ -434,134 +467,18 @@ type ConversationOptions = {
   replyFormat?: ReplyFormatSource;
 };
 
-/** 不给设置来源时：模型与各项设置在创建时给定，之后不变 */
-type FixedSettings = {
-  /** 不接受字符串形式的模型 id：`wrapLanguageModel` 需要模型实例 */
-  model: Exclude<LanguageModel, string>;
-  /** 重试次数：请求阶段（maxRetries）与流中错误事件（streamRetries）各自最多这么多次 */
-  maxRetries?: number;
-  /**
-   * 超时（毫秒）。firstChunkMs、chunkMs：等第一段输出、两段输出之间，按每一步的每次请求计，
-   * 工具执行期间不计；超时按失败处理。replyMs：一次回复的总时长（默认 10 分钟），每一步开始前
-   * 检查，已经超过时这一步就是收尾步。toolMs：一次工具调用的默认时限（默认 60 秒），
-   * 工具自己声明了 timeoutMs 时用它的；到时这次调用以错误结束，回复继续
-   */
-  timeouts?: { firstChunkMs?: number; chunkMs?: number; replyMs?: number; toolMs?: number };
-  /**
-   * 一次回复最多几步（默认 50，至少为 2：为 1 时第一步就是收尾步；这里不校验，由前端的配置保证），
-   * 装了工具时才起作用。第 maxSteps 步（或总时长已超过时的那一步）
-   * 是收尾步：工具定义照旧发出，但不许调用，请求末尾加一条收尾提示（prompts/tool-limit.md）
-   */
-  maxSteps?: number;
-  /**
-   * 以后的回复（和摘要）里，没有声明 history 的工具结果截短到这么多字符（默认 2000）；
-   * 不在这次装上的工具里的、工具出错的说明也按它截短
-   */
-  toolHistoryChars?: number;
-  /** 分段：空闲切段、压缩与摘要（ADR-0004） */
-  segments?: SegmentOptions;
-  /** 记忆的开关（ADR-0019），默认开，见 ConversationSettings.memory */
-  memory?: boolean;
-  /** 不发给模型的工具（按名字），默认没有，见 ConversationSettings.disabledTools */
-  disabledTools?: readonly string[];
-  /** 整理记忆时允许执行的工具（按名字），默认没有（不整理），见 ConversationSettings.curateTools */
-  curateTools?: readonly string[];
-  /** 会话请求头，默认没有（不附加），见 ConversationSettings.sessionHeaders */
-  sessionHeaders?: SessionHeaders;
-  /** 通过 Files API 发送图片，默认没有（照发数据），见 ConversationSettings.fileUploads */
-  fileUploads?: FileUploads;
-  /** 「之前的对话」那一节的附注，默认没有，见 ConversationSettings.priorNotes */
-  priorNotes?: PriorNotes;
-  settings?: undefined;
-};
-
-/**
- * 给设置来源时（ADR-0016）：模型与各项设置都由它给，运行中可以变。
- * - 一次回复在 reply() 同步的那一段（返回之前、建重试计数器之前）向它要一份，这次回复从头到尾用它：
- *   每一步、每次重试、工具的默认时限、收尾步的判断、超时的说明、日志与模型调用表里的模型；
- * - 一次摘要在开始时（第一个 await 之前）同样要一份；
- * - 分段的四项（空闲切段、压缩阈值、压缩时保留的消息、摘要长度上限）由切段器用到时现取。已经排好的
- *   空闲检查不重排，到时按当时的值核对。
- * 抛错时 reply() 照样抛出（还没开始回复）
- */
-type SourcedSettings = {
-  settings: ConversationSettingsSource;
-  model?: undefined;
-  maxRetries?: undefined;
-  timeouts?: undefined;
-  maxSteps?: undefined;
-  toolHistoryChars?: undefined;
-  segments?: undefined;
-  memory?: undefined;
-  disabledTools?: undefined;
-  curateTools?: undefined;
-  sessionHeaders?: undefined;
-  fileUploads?: undefined;
-  priorNotes?: undefined;
-};
-
-export function createConversation(options: ConversationOptions & SourcedSettings): Conversation;
-export function createConversation(options: ConversationOptions & FixedSettings): Conversation;
 export function createConversation({
-  model,
-  settings,
+  settings: current,
   prompts,
   store = createMemoryStore(),
   fileStore = createMemoryFileStore(),
   logger = silentLogger,
-  maxRetries = conversationDefaults.maxRetries,
   conversationId,
-  timeouts = {},
   tools = [],
-  maxSteps = conversationDefaults.maxSteps,
-  toolHistoryChars = conversationDefaults.toolHistoryChars,
-  segments = {},
-  memory = conversationDefaults.memory,
-  disabledTools = [],
-  curateTools = [],
-  sessionHeaders,
-  fileUploads,
-  priorNotes,
   checkIdleOnCreate = true,
   replyFormat,
   captions,
-}: ConversationOptions &
-  (Omit<FixedSettings, 'model' | 'settings'> & {
-    model?: Exclude<LanguageModel, string>;
-    settings?: ConversationSettingsSource;
-  })): Conversation {
-  // 设置来源：给了就用它；没给时是创建时定下的一份，之后不变（没给的项用默认值）
-  let current: ConversationSettingsSource;
-  if (settings) {
-    current = settings;
-  } else {
-    if (!model) throw new TypeError('createConversation 须给 model 或 settings');
-    const fixed: ConversationSettings = {
-      model,
-      maxRetries,
-      timeouts: {
-        firstChunkMs: timeouts.firstChunkMs ?? conversationDefaults.firstChunkMs,
-        chunkMs: timeouts.chunkMs ?? conversationDefaults.chunkMs,
-        replyMs: timeouts.replyMs ?? conversationDefaults.replyMs,
-        toolMs: timeouts.toolMs ?? conversationDefaults.toolMs,
-      },
-      maxSteps,
-      toolHistoryChars,
-      segments: {
-        idleMs: segments.idleMs ?? segmentDefaults.idleMs,
-        compressTokens: segments.compressTokens ?? segmentDefaults.compressTokens,
-        keepMessages: segments.keepMessages ?? segmentDefaults.keepMessages,
-        summaryMaxChars: segments.summaryMaxChars ?? segmentDefaults.summaryMaxChars,
-      },
-      memory,
-      disabledTools,
-      curateTools,
-      ...(sessionHeaders ? { sessionHeaders } : {}),
-      ...(fileUploads ? { fileUploads } : {}),
-      ...(priorNotes ? { priorNotes } : {}),
-    };
-    current = () => fixed;
-  }
+}: ConversationOptions): Conversation {
   let replying = false;
 
   // 图片的描述：记在这个会话下
@@ -639,12 +556,29 @@ export function createConversation({
   }
 
   /**
-   * 历史消息换成发给模型的消息：工具结果按工具的声明呈现、标签格式、中途结束的标记、
-   * 图片换成 data URL，工具结果里的图片与当次回复一样以图片部件交出。读不到的图片换成文字，
-   * 记一条 warn（只记地址）；
-   * 呈现函数出错时按默认处理，记一条 warn（只记工具名与错误类型；同一个调用在这个会话对象里只记一次）。
-   * 给了 view（开着图片的描述时）：图照它换成描述（见 describeImages），被回复的那条不在当前段里时 reply_text 里的图
-   * 也换（见 describeReply），这一次给原图的按消息 id 记进 sent
+   * 一条历史消息按这一次的样子呈现（图还是文件存储里的地址）：工具结果按声明、标签格式、中途结束的标记（见 presented）。
+   * 给了 view（开着图片的描述时）：被回复的那条不在当前段里时 reply_text 里的图先换成描述（见 describeReply），呈现以后
+   * 图换成描述（见 describeImages，这一次给原图的每一张调一次 onOriginal）。
+   * 发请求（toModelMessages）和估算上下文（lastStepChars、contextUsage）都经它，估算才和真发出去的一致
+   */
+  function shown(
+    message: Message,
+    logFields: object,
+    settings: ConversationSettings,
+    view?: ImageView,
+    onOriginal?: (messageId: string, url: string) => void,
+  ): Message {
+    if (!view) return presented(message, logFields, settings);
+    return describeImages(
+      presented(describeReply(message, view), logFields, settings),
+      view,
+      onOriginal,
+    );
+  }
+
+  /**
+   * 历史消息换成发给模型的消息：每条照 shown 呈现（给了 view 时，这一次给原图的按消息 id 记进 sent），图片换成
+   * data URL，工具结果里的图片与当次回复一样以图片部件交出。读不到的图片换成文字，记一条 warn（只记地址）
    */
   async function toModelMessages(
     history: Message[],
@@ -659,18 +593,9 @@ export function createConversation({
       : undefined;
     const messages = await convertToModelMessages(
       await Promise.all(
-        history.map((message) => {
-          const shown = presented(
-            view ? describeReply(message, view) : message,
-            logFields,
-            settings,
-          );
-          return inlineFiles(
-            view ? describeImages(shown, view, onOriginal) : shown,
-            fileStore,
-            onMissing,
-          );
-        }),
+        history.map((message) =>
+          inlineFiles(shown(message, logFields, settings, view, onOriginal), fileStore, onMissing),
+        ),
       ),
     );
     // 带图片的工具结果被 SDK 当成 JSON：换成文字加图片的内容部件
@@ -743,7 +668,7 @@ export function createConversation({
     failedMsg = 'reply.memory_failed',
   ): Promise<ModelMessage[]> {
     if (conversationId === undefined) return [];
-    const memories = await readMemories(logFields, failedMsg);
+    const memories = await readMemories(warnMemoryFailed(logFields, failedMsg));
     const text = memories && memoryTail(texts, settings, memories);
     return text === undefined ? [] : [{ role: 'user', content: text }];
   }
@@ -755,41 +680,27 @@ export function createConversation({
   function memoryTail(
     texts: PromptTexts,
     settings: ConversationSettings,
-    { memories, digest }: MemorySet,
+    set: MemorySet,
   ): string | undefined {
-    if (memories.length === 0 && digest === undefined) return undefined;
+    if (!hasMemory(set)) return undefined;
     if (!settings.memory) return texts.memoryOff || undefined;
-    return memoryPrompt(texts, memories, digest);
+    return memoryPrompt(texts, set.memories, set.digest);
   }
 
-  /**
-   * 这个会话此刻的全部普通记忆和往事；出错时记一行 warn（failedMsg，不记内容），为 undefined
-   */
-  async function readMemories(
-    logFields: object,
-    failedMsg: string,
-  ): Promise<MemorySet | undefined> {
+  /** 这个会话此刻的全部普通记忆和往事；出错时交给 failed（由调用方记日志），为 undefined */
+  async function readMemories(failed: (error: unknown) => void): Promise<MemorySet | undefined> {
     try {
       const [memories, digest] = await Promise.all([store.memories(), store.memoryDigest()]);
       return { memories, digest };
     } catch (error) {
-      logger.warn({ ...logFields, error: summarizeError(error) }, failedMsg);
+      failed(error);
       return undefined;
     }
   }
 
-  /** 工具调用表写一行（回复 id 是 replyId）。写入出错只记日志，不影响工具调用 */
-  function toolCallRecorder(replyId: string, logFields: object): RecordToolCall {
-    return async (row) => {
-      try {
-        await store.recordToolCall({ replyId, ...row });
-      } catch (error) {
-        logger.error(
-          { ...logFields, tool: row.tool, error: summarizeError(error) },
-          'tool_call.record_failed',
-        );
-      }
-    };
+  /** 取记忆出错时记一行 warn（msg，不记内容） */
+  function warnMemoryFailed(logFields: object, msg: string): (error: unknown) => void {
+    return (error) => logger.warn({ ...logFields, error: summarizeError(error) }, msg);
   }
 
   /**
@@ -829,13 +740,7 @@ export function createConversation({
     } = settings;
     /** 超时的说明：整次的时限到了；或者看超时那次请求有没有输出过，区分首段超时与段间超时 */
     const timeoutText = (hadOutput: boolean) =>
-      limit?.signal.aborted
-        ? limit.text
-        : `等待模型输出超时：${
-            hadOutput
-              ? `两段输出之间超过 ${chunkMs / 1000} 秒`
-              : `${firstChunkMs / 1000} 秒内没有收到第一段输出`
-          }`;
+      limit?.signal.aborted ? limit.text : chunkTimeoutText(settings.timeouts, hadOutput);
     const createdAt = Date.now();
     // 第一次请求发出（第一次 stream()）的时间；拒收图片后的重试不改它。
     // 没来得及发出请求就出错时，按建立这次调用的时间算
@@ -949,31 +854,23 @@ export function createConversation({
         error?: unknown;
         toolCalls?: number;
       }): Promise<void> {
-        const endedAt = Date.now();
         const start = startedAt ?? createdAt;
-        const firstOutputAt = tracker.firstOutputAt();
-        const finished = outcome === 'completed' || outcome === 'empty';
-        const row: ModelCall = {
-          ...kind,
-          model: model.modelId,
-          startedAt: new Date(start).toISOString(),
-          durationMs: endedAt - start,
-          firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - start,
-          attempts: tracker.stats.attempts,
-          outcome,
-          ...(finished ? { finishReason, ...(usage && toCallTokens(usage)) } : {}),
-          ...(outcome === 'failed' ? { error: errorKind(error) } : {}),
-          steps: tracker.steps(),
-          toolCalls,
-        };
-        try {
-          await store.recordCall(row);
-        } catch (writeError) {
-          logger.error(
-            { ...logFields, purpose: kind.purpose, error: summarizeError(writeError) },
-            'model_call.record_failed',
-          );
-        }
+        await recordModelCall(
+          store,
+          {
+            kind,
+            model: model.modelId,
+            startedAt: start,
+            durationMs: Date.now() - start,
+            tracker,
+            outcome,
+            finishReason,
+            usage,
+            error,
+            toolCalls,
+          },
+          { logger, logFields: { ...logFields, purpose: kind.purpose } },
+        );
       },
     };
   }
@@ -1043,14 +940,8 @@ export function createConversation({
         },
         'memory_curate.failed',
       );
-    let before: MemorySet;
-    try {
-      const [memories, digest] = await Promise.all([store.memories(), store.memoryDigest()]);
-      before = { memories, digest };
-    } catch (error) {
-      failed(error);
-      return undefined;
-    }
+    const before = await readMemories(failed);
+    if (!before) return undefined;
     // 整次的时限：到时中止请求和执行中的工具，按超时算
     const deadline = new AbortController();
     const deadlineText = `整理记忆超过 ${curateLimitMs / 1000} 秒的时限`;
@@ -1066,7 +957,7 @@ export function createConversation({
       unsavedImages: transient.digests,
       limit: { signal: deadline.signal, text: deadlineText },
     });
-    const record = toolCallRecorder(replyId, logFields);
+    const record = toolCallRecorder({ store, replyId, logger, logFields });
     const toolCalls = watchToolCalls({ logger, logFields, record });
     // 当前是第几步（从 0 数），工具执行时记进日志和工具调用表
     let step = 0;
@@ -1078,7 +969,7 @@ export function createConversation({
         system,
         [
           ...(await prefix()),
-          ...(before.memories.length > 0 || before.digest
+          ...(hasMemory(before)
             ? [
                 {
                   role: 'user' as const,
@@ -1128,22 +1019,11 @@ export function createConversation({
         },
         headers,
       );
-      // 出错、超时、中止都以流中的段告知（同摘要）
-      let failure: { error: unknown } | undefined;
-      for await (const part of result.stream.pipeThrough(toolCalls.stream)) {
-        if (part.type === 'error') failure ??= { error: part.error };
-        if (part.type === 'abort') {
-          failure ??= {
-            error: abortSignal.aborted
-              ? new DOMException('整理记忆被中止', 'AbortError')
-              : new DOMException(
-                  deadline.signal.aborted ? deadlineText : '等待模型输出超时',
-                  'TimeoutError',
-                ),
-          };
-        }
-      }
-      if (failure) throw failure.error;
+      await drainStream(result.stream.pipeThrough(toolCalls.stream), () =>
+        abortSignal.aborted
+          ? new DOMException('整理记忆被中止', 'AbortError')
+          : new DOMException(call.timeoutText(call.tracker.attemptHasOutput()), 'TimeoutError'),
+      );
       const [total, steps] = await Promise.all([result.totalUsage, result.steps]);
       finishReason = await result.finishReason;
       usage = combineSteps(
@@ -1151,9 +1031,7 @@ export function createConversation({
         steps.map((done) => done.usage),
       );
       // 什么都没说、也没调工具时算 empty（和回复、摘要一样，调用本身正常结束了）
-      outcome = steps.some((done) => done.text.trim() !== '' || done.toolCalls.length > 0)
-        ? 'completed'
-        : 'empty';
+      outcome = stepsOutcome(steps);
     } catch (error) {
       if (abortSignal.aborted) {
         await call.record({ outcome: 'aborted', toolCalls: toolCalls.count() });
@@ -1176,15 +1054,11 @@ export function createConversation({
       durationMs: Date.now() - startedAt,
       usage: toUsage(usage),
     };
-    let after: MemorySet;
-    try {
-      const [memories, digest] = await Promise.all([store.memories(), store.memoryDigest()]);
-      after = { memories, digest };
-    } catch (error) {
-      // 整理做完了，只是数不出改了几条：照常写摘要（摘要那边再取一次记忆）
-      logger.info({ ...summary, error: summarizeError(error) }, 'memory_curate.end');
-      return undefined;
-    }
+    // 整理做完了，取不出记忆时只是数不出改了几条：照常写摘要（摘要那边再取一次记忆）
+    const after = await readMemories((error) =>
+      logger.info({ ...summary, error: summarizeError(error) }, 'memory_curate.end'),
+    );
+    if (!after) return undefined;
     const changes = memoryChanges(before.memories, after.memories);
     logger.info({ ...summary, ...changes }, 'memory_curate.end');
     return { memories: after, changes };
@@ -1235,10 +1109,7 @@ export function createConversation({
         logFields,
         abortSignal,
       });
-      if (viewed === 'aborted') {
-        abortSignal.throwIfAborted();
-        throw new DOMException('摘要被中止', 'AbortError');
-      }
+      if (viewed === 'aborted') throw new DOMException('摘要被中止', 'AbortError');
       view = viewed.view;
       if (viewed.waited)
         logger.info({ ...logFields, ...waitFields(viewed) }, 'summary.caption_wait');
@@ -1271,10 +1142,10 @@ export function createConversation({
     // 时不带
     const memories =
       settings.memory && conversationId !== undefined
-        ? (curated?.memories ?? (await readMemories(logFields, 'summary.memory_failed')))
+        ? (curated?.memories ??
+          (await readMemories(warnMemoryFailed(logFields, 'summary.memory_failed'))))
         : undefined;
-    const withMemory =
-      memories !== undefined && (memories.memories.length > 0 || memories.digest !== undefined);
+    const withMemory = memories !== undefined && hasMemory(memories);
 
     const call = modelCall({
       settings,
@@ -1314,19 +1185,12 @@ export function createConversation({
         tools ? { tools, toolChoice } : undefined,
         headers,
       );
-      // 流式重试时 result.text 只含成功那次的文本；出错、超时、中止都以流中的段告知
-      let failure: { error: unknown } | undefined;
-      for await (const part of result.stream) {
-        if (part.type === 'error') failure ??= { error: part.error };
-        if (part.type === 'abort') {
-          failure ??= {
-            error: abortSignal.aborted
-              ? new DOMException('摘要被中止', 'AbortError')
-              : new DOMException('等待模型输出超时', 'TimeoutError'),
-          };
-        }
-      }
-      if (failure) throw failure.error;
+      // 流式重试时 result.text 只含成功那次的文本
+      await drainStream(result.stream, () =>
+        abortSignal.aborted
+          ? new DOMException('摘要被中止', 'AbortError')
+          : new DOMException(call.timeoutText(call.tracker.attemptHasOutput()), 'TimeoutError'),
+      );
       const [total, steps, text, finishReason] = await Promise.all([
         result.totalUsage,
         result.steps,
@@ -1415,7 +1279,7 @@ export function createConversation({
   const segmenter = createSegmenter({
     store,
     logger,
-    // 模型 id 取记日志那一刻的设置（给了设置来源时可能换过模型）；摘要开始以后换成摘要实际用的
+    // 模型 id 取记日志那一刻的设置（设置可能换过模型）；摘要开始以后换成摘要实际用的
     logFields: () => ({ conversationId, modelId: current().model.modelId }),
     // 分段的四项用到时现取
     options: () => current().segments,
@@ -1528,10 +1392,7 @@ export function createConversation({
     return requestChars({
       system,
       history: [
-        ...history.slice(0, index).map((message) => {
-          if (!view) return presented(message, logFields, settings);
-          return describeImages(presented(describeReply(message, view), logFields, settings), view);
-        }),
+        ...history.slice(0, index).map((message) => shown(message, logFields, settings, view)),
         earlierSteps,
       ],
       tail,
@@ -1602,12 +1463,9 @@ export function createConversation({
       segment,
       systemOptions(settings, format, captioner),
     );
-    const split = history.map((message) => {
-      if (!view) return messageCharsByKind(presented(message, logFields, settings));
-      return messageCharsByKind(
-        describeImages(presented(describeReply(message, view), logFields, settings), view),
-      );
-    });
+    const split = history.map((message) =>
+      messageCharsByKind(shown(message, logFields, settings, view)),
+    );
     const chars = {
       persona: persona.length,
       builtin: system.length - persona.length - (summary?.length ?? 0) + (offText?.length ?? 0),
@@ -1841,7 +1699,7 @@ export function createConversation({
       const describeStreamError = (error: unknown) =>
         error instanceof ToolError ? error.message : describeError(error);
       /** 工具调用表写一行。写入出错只记日志，不影响工具调用与回复 */
-      const recordToolCall = toolCallRecorder(replyId, logFields);
+      const recordToolCall = toolCallRecorder({ store, replyId, logger, logFields });
       // 工具调用：数次数，不合规的调用记日志与工具调用表，工具的错误换成 ToolError
       const toolCalls = watchToolCalls({ logger, logFields, record: recordToolCall });
 
@@ -2439,29 +2297,13 @@ const curateMaxSteps = 3;
 /** 一个会话此刻的记忆：普通的（按新增的先后）和往事（没有时为 undefined） */
 type MemorySet = { memories: Memory[]; digest?: Memory };
 
+/** 有没有记忆要带（回复、整理记忆、摘要、估算上下文同一个口径）：普通记忆、往事至少有一样 */
+function hasMemory({ memories, digest }: MemorySet): boolean {
+  return memories.length > 0 || digest !== undefined;
+}
+
 /** 整理记忆的请求里调了不许执行的工具时，交给模型的错误说明 */
 const curateRefused = '此请求仅可调用记忆工具';
-
-/**
- * 整理前后的记忆比出改了几条（按编号）：after 里新的是新增，before 里有、after 里没了的是删除，两边都有、
- * 内容或改动的时间变了的是更新
- */
-function memoryChanges(before: readonly Memory[], after: readonly Memory[]): MemoryChanges {
-  const old = new Map(before.map((memory) => [memory.ref, memory]));
-  const kept = new Set<string>();
-  let added = 0;
-  let updated = 0;
-  for (const memory of after) {
-    const previous = old.get(memory.ref);
-    if (!previous) {
-      added++;
-      continue;
-    }
-    kept.add(memory.ref);
-    if (previous.content !== memory.content || previous.updatedAt !== memory.updatedAt) updated++;
-  }
-  return { added, updated, deleted: before.length - kept.size };
-}
 
 /** 回复的结果：reply.end（或 reply.failed）与模型调用表都按它 */
 function replyOutcome({

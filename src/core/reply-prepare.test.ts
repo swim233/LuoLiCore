@@ -15,6 +15,7 @@ import {
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 // 回复前问一次（ReplyOptions.prepare，ADR-0030）：这一次去掉几个工具、请求末尾在记忆后面另加几块。看的是 mock 模型
 // 实际收到的请求
@@ -143,14 +144,13 @@ async function setup({
     entries.push({ level, msg, fields: fields as Record<string, unknown> });
   const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, ...(maxRetries === undefined ? {} : { maxRetries }) }),
     prompts: testPrompts('你是测试助手'),
     store,
     fileStore: createMemoryFileStore(),
     logger,
     conversationId,
     tools: installTools([tool('alpha'), tool('beta'), tool('gamma')], {}).tools,
-    ...(maxRetries === undefined ? {} : { maxRetries }),
   });
   opened.push(conversation);
   const round = async (text: string, options: ReplyOptions = {}) => {

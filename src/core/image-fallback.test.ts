@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   editMessage,
   openFileStore,
   openSqliteStorage,
@@ -19,6 +18,8 @@ import {
 } from './index.js';
 import { withUnreadable } from './image-fallback.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -151,21 +152,18 @@ function setup({
   fileStore?: FileStore;
   maxRetries?: number;
   timeouts?: { firstChunkMs?: number; chunkMs?: number };
-  segments?: Parameters<typeof createConversation>[0]['segments'];
+  segments?: Parameters<typeof fixedSettings>[0]['segments'];
 }) {
   const entries: LogEntry[] = [];
   const record = (level: string) => (fields: object, msg: string) =>
     entries.push({ level, msg, fields: fields as Record<string, unknown> });
   const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, maxRetries, timeouts, segments }),
     prompts: testPrompts('你是测试助手'),
     store,
     fileStore,
     logger,
-    maxRetries,
-    timeouts,
-    segments,
   });
   opened.push(conversation);
   return { conversation, store, fileStore, entries };

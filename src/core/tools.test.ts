@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
-  createMemoryStore,
   defineTool,
   installTools,
   ToolDefinitionError,
@@ -20,6 +19,8 @@ import {
   type ToolDefinition,
 } from './index.js';
 import { fixturePrompts, testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -227,16 +228,15 @@ function setup({
   definitions: ToolDefinition[];
   env?: Record<string, string>;
   store?: ConversationStore;
-} & Omit<Parameters<typeof createConversation>[0], 'model' | 'prompts' | 'tools' | 'store'>) {
+} & Omit<Parameters<typeof fixedSettings>[0], 'model'>) {
   const { logger, entries } = recordingLogger();
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, ...options }),
     prompts,
     logger,
     store,
     conversationId: 'c1',
     tools: installTools(definitions, env).tools,
-    ...options,
   });
   opened.push(conversation);
   const round = async (userText: string, abortSignal?: AbortSignal) => {
@@ -383,7 +383,11 @@ describe('没装工具', () => {
       [],
       installTools([diceTool().definition], { LUOLI_TEST_DICE_KEY: 'k' }).tools,
     ]) {
-      const conversation = createConversation({ model: server.model, prompts, tools });
+      const conversation = createConversation({
+        settings: fixedSettings({ model: server.model }),
+        prompts,
+        tools,
+      });
       opened.push(conversation);
       await conversation.append({ author: alice, text: '在吗' });
       await readAll(conversation.reply());

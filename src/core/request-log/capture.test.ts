@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   createModel,
   createRequestRecorder,
   createSecrets,
@@ -24,6 +23,8 @@ import {
 } from '../index.js';
 import { testPrompts } from '../test-prompts.js';
 import { withRequestContext } from './capture.js';
+import { fixedSettings } from '../test-kit.js';
+import { createMemoryStore } from '../storage/memory.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
@@ -209,7 +210,7 @@ function setup({
   /** false 时不包 fetch：与关闭请求记录时一样 */
   record?: boolean;
   fileStore?: FileStore;
-} & Omit<Parameters<typeof createConversation>[0], 'model' | 'prompts' | 'tools' | 'store'>) {
+} & Omit<Parameters<typeof fixedSettings>[0], 'model'>) {
   const { logger, entries } = recordingLogger();
   const store = createMemoryStore();
   const requestLog = openRequestLog({ path: ':memory:', fileStore, retentionDays: 0 });
@@ -218,7 +219,7 @@ function setup({
   const recorder = createRequestRecorder({
     log: log ?? requestLog,
     logger,
-    secrets: [apiKey],
+    secrets: createSecrets([apiKey]),
     fetch: server.fetch,
   });
   const model = createModel({
@@ -228,14 +229,13 @@ function setup({
     fetch: record ? recorder.fetch : server.fetch,
   });
   const conversation: Conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, ...options }),
     prompts,
     store,
     fileStore,
     logger,
     conversationId: 'c1',
     tools: installTools(tools, {}).tools,
-    ...options,
   });
   opened.push(conversation);
   const round = async (
@@ -765,7 +765,7 @@ describe('合并记忆的请求', () => {
     const recorder = createRequestRecorder({
       log: requestLog,
       logger,
-      secrets: [apiKey],
+      secrets: createSecrets([apiKey]),
       fetch: server.fetch,
     });
     const model = createModel({
@@ -988,7 +988,12 @@ describe('记录器本身', () => {
     });
     opened.push(log);
     const server = fakeServer(handler);
-    const recorder = createRequestRecorder({ log, logger, secrets: [apiKey], fetch: server.fetch });
+    const recorder = createRequestRecorder({
+      log,
+      logger,
+      secrets: createSecrets([apiKey]),
+      fetch: server.fetch,
+    });
     const send = (fields?: Partial<RequestContext>, signal?: AbortSignal) =>
       withRequestContext(context(fields), () =>
         recorder.fetch('http://fake.test/v1/chat/completions', {
@@ -1218,7 +1223,7 @@ describe('停止记录、会变的秘密', () => {
           ),
         answer('停了以后的'),
       ],
-      [],
+      createSecrets([]),
     );
 
     await (await t.send()).text();

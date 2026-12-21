@@ -7,7 +7,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   openFileStore,
   openSqliteStorage,
   type Conversation,
@@ -19,6 +18,8 @@ import {
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
 import { inlineFiles, isSupportedImage } from './files.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -130,16 +131,15 @@ function setup({
   model: MockLanguageModelV4;
   fileStore?: FileStore;
   store?: ConversationStore;
-  segments?: Parameters<typeof createConversation>[0]['segments'];
+  segments?: Parameters<typeof fixedSettings>[0]['segments'];
 }) {
   const { logger, entries } = recordingLogger();
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, segments }),
     prompts,
     store,
     fileStore,
     logger,
-    segments,
   });
   opened.push(conversation);
   return { conversation, store, fileStore, entries };

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { errorKind } from '../errors.js';
 import type { Logger } from '../logger.js';
-import { createRedactor, type Secrets } from '../redact.js';
+import type { Secrets } from '../redact.js';
 import type { FileRefImage } from './body.js';
 import type { NewRequest, RequestLog, RequestResponse } from './log.js';
 import {
@@ -63,22 +63,22 @@ export type RequestRecorder = {
 };
 
 /**
- * 记录器：包住 fetch，把带着说明的请求写进 log。secrets（API key 等）出现在 error 里时抹成 `***`，
- * 与日志同一套抹法；给的是一份会变的秘密（createSecrets）时，每次按它此刻记着的抹
+ * 记录器：包住 fetch，把带着说明的请求写进 log。secrets（API key 等，一份会变的秘密，见 createSecrets）出现在 error
+ * 里时，每次按它此刻记着的抹成 `***`，与日志同一套抹法
  */
 export function createRequestRecorder({
   log,
   logger,
-  secrets = [],
+  secrets,
   fetch: baseFetch = globalThis.fetch,
 }: {
   log: Pick<RequestLog, 'record'>;
   logger: Logger;
-  secrets?: ReadonlyArray<string | undefined> | Pick<Secrets, 'redact'>;
+  secrets: Pick<Secrets, 'redact'>;
   /** 实际发请求的 fetch，默认全局的；测试里换成假的服务端 */
   fetch?: typeof globalThis.fetch;
 }): RequestRecorder {
-  const redact = 'redact' in secrets ? secrets.redact : createRedactor(secrets);
+  const { redact } = secrets;
   const pending = new Set<Promise<void>>();
   let stopped = false;
 

@@ -18,6 +18,7 @@ import type { TelegramSettings } from './config.js';
 import { startFakeTelegram, type DeliveredMedia, type FakeTelegram } from './fake-api.js';
 import { fileRequest, type TelegramUpload } from './files.js';
 import type { TelegramTimeouts } from './transport.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 // 发文件（ADR-0024）：经真的适配器、本地假的 Bot API。核心的会话里装一个假的工具，执行时把文件交给 bot
 // （核心服务的发送文件的工具也是这样交的，见 src/server/telegram.ts），测试看群里收到了什么、按什么先后
@@ -199,12 +200,11 @@ async function start(
     config: { token, apiUrl: api.url, settings: () => settings },
     open: async (conversationId, { checkIdleOnCreate }) => {
       const conversation = createConversation({
-        model,
+        settings: fixedSettings({ model, maxRetries: 0 }),
         prompts: testPrompts('你是测试助手'),
         store: await storage.openConversation(conversationId),
         fileStore,
         logger,
-        maxRetries: 0,
         conversationId,
         checkIdleOnCreate,
         tools: installTools([send], {}).tools,

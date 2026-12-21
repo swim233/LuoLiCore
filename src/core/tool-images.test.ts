@@ -5,19 +5,21 @@ import { z } from 'zod';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   createModel,
   defineTool,
   installTools,
   TextAndImages,
   type Conversation,
   type ConversationStore,
+  type FileStore,
   type Logger,
   type Message,
   type MessageChunk,
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -247,23 +249,25 @@ function setup({
   model,
   definitions,
   store = createMemoryStore({ title: '读书会' }),
+  fileStore: givenFileStore,
   ...options
 }: {
-  model: Parameters<typeof createConversation>[0]['model'];
+  model: Parameters<typeof fixedSettings>[0]['model'];
   definitions: ToolDefinition[];
   store?: ConversationStore;
-} & Omit<Parameters<typeof createConversation>[0], 'model' | 'prompts' | 'tools' | 'store'>) {
+  /** 换掉会话用的文件存储（返回的 fileStore 仍是这里建的那个） */
+  fileStore?: FileStore;
+} & Omit<Parameters<typeof fixedSettings>[0], 'model'>) {
   const { logger, entries } = recordingLogger();
   const fileStore = createMemoryFileStore();
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, ...options }),
     prompts,
     logger,
     store,
-    fileStore,
+    fileStore: givenFileStore ?? fileStore,
     conversationId: 'c1',
     tools: installTools(definitions, {}).tools,
-    ...options,
   });
   opened.push(conversation);
   const round = async (userText: string, abortSignal?: AbortSignal) => {

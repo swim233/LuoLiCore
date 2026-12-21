@@ -6,7 +6,6 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createConversation,
-  createMemoryStore,
   openSqliteStorage,
   type Conversation,
   type ConversationStore,
@@ -16,6 +15,8 @@ import {
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -196,13 +197,11 @@ function setup({
 }) {
   const { logger, entries } = recordingLogger();
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, segments, timeouts }),
     prompts,
     store,
     logger,
     conversationId: 'c1',
-    segments,
-    timeouts,
   });
   opened.push(conversation);
   const round = async (text: string, abortSignal?: AbortSignal) => {
@@ -746,7 +745,7 @@ describe('模型调用表：摘要', () => {
     });
   });
 
-  it('摘要等第一段输出超时：failed，TimeoutError', async () => {
+  it('摘要等第一段输出超时：failed，TimeoutError；summary.failed 写明是哪种超时、几秒', async () => {
     const t = setup({
       turns: [answer('好的'), { hang: [] }],
       segments: { idleMs: 30 },
@@ -759,6 +758,9 @@ describe('模型调用表：摘要', () => {
     const [, summary] = await t.store.calls();
     expect(summary?.purpose).toBe('summary');
     expect(endOf(summary)).toEqual({ outcome: 'failed', error: 'TimeoutError', attempts: 1 });
+    expect(logsOf(t.entries, 'summary.failed')[0]?.fields).toMatchObject({
+      error: { type: 'TimeoutError', message: '等待模型输出超时：0.05 秒内没有收到第一段输出' },
+    });
   });
 
   it('摘要为空：empty，照常记结束原因与用量（切段那边记 summary.failed）', async () => {

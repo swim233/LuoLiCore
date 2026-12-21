@@ -115,6 +115,7 @@ import type {
 import { createViews } from './views.js';
 import type { PublicUrl } from './public-url.js';
 import { lastSeqs, openWebState } from './web-state.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 // 测试用：把服务的网页部分（存储包一层、已读、数据、事件、接口）装起来，不起端口
 
@@ -268,7 +269,7 @@ export async function testService({
   /** 逐字片段攒多久 */
   delayMs?: number;
   /** 给了才装会话管理与对话接口 */
-  model?: SessionOptions['model'];
+  model?: ReturnType<SessionOptions['settings']>['model'];
   tools?: readonly InstalledTool[];
   maxRetries?: number;
   /** 网页会话里发言人的名字 */
@@ -651,7 +652,10 @@ export async function testService({
             historyDeps.index ? [] : historyToolNames,
           ),
         })
-      : createSessions({ ...sharedWithCaptions, model: fixed!, maxRetries });
+      : createSessions({
+          ...sharedWithCaptions,
+          settings: fixedSettings({ model: fixed!, maxRetries }),
+        });
     sessions.onReply(live.listener);
     if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
     chats = createChats({

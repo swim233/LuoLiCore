@@ -1,10 +1,10 @@
 import type { TextStreamPart, ToolExecutionOptions, ToolSet } from 'ai';
 import type { z } from 'zod';
-import { errorKind } from './errors.js';
+import { errorKind, summarizeError } from './errors.js';
 import type { FileStore } from './files.js';
 import type { Logger } from './logger.js';
 import type { Trigger } from './message.js';
-import type { ToolCall } from './storage/types.js';
+import type { ConversationStore, ToolCall } from './storage/types.js';
 import {
   storeToolContent,
   TextAndImages,
@@ -334,6 +334,30 @@ export function toToolSet(
 /** 一次工具调用结束时交给调用方写进工具调用表的一行（回复 id 由调用方补上） */
 export type RecordToolCall = (call: Omit<ToolCall, 'replyId'>) => Promise<void>;
 
+/** 往工具调用表写行的函数（回复 id 是 replyId）。写入出错只记一行 tool_call.record_failed，不影响工具调用 */
+export function toolCallRecorder({
+  store,
+  replyId,
+  logger,
+  logFields,
+}: {
+  store: Pick<ConversationStore, 'recordToolCall'>;
+  replyId: string;
+  logger: Logger;
+  logFields: object;
+}): RecordToolCall {
+  return async (row) => {
+    try {
+      await store.recordToolCall({ replyId, ...row });
+    } catch (error) {
+      logger.error(
+        { ...logFields, tool: row.tool, error: summarizeError(error) },
+        'tool_call.record_failed',
+      );
+    }
+  };
+}
+
 /**
  * 执行一次工具调用：限时，结束时记一条 tool.end，并用同一份数据在工具调用表写一行
  * （都不记参数与结果的内容）。
@@ -379,7 +403,7 @@ export async function runTool(
     files: FileStore;
     /** 这次回复里只在这一次回复交给模型的图片的数据记在这里 */
     transient: TransientImages;
-    /** 在哪种请求里（回复、整理记忆），原样放进 ctx */
+    /** 在哪种请求里（回复、整理记忆、合并记忆），原样放进 ctx */
     purpose: ToolPurpose;
   },
 ): Promise<unknown> {

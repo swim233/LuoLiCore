@@ -13,6 +13,7 @@ import {
 } from './index.js';
 import { formatForModel } from './prompt.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 /* 转发的来源、被回复的消息（ADR-0020）：存进 metadata，送模型时写成 <message> 标签的属性 */
 
@@ -95,7 +96,10 @@ const reply: ReplyTarget = {
 describe('写进 <message> 标签', () => {
   it('转发、回复别人、回复洛璃自己：三种写法逐字出现在发给模型的请求里', async () => {
     const model = replyingModel();
-    const conversation = createConversation({ model, prompts: testPrompts('你是测试助手') });
+    const conversation = createConversation({
+      settings: fixedSettings({ model }),
+      prompts: testPrompts('你是测试助手'),
+    });
     await conversation.append({
       author: { id: '1001', name: '小明' },
       text: '正文',
@@ -239,7 +243,7 @@ describe('写进 <message> 标签', () => {
 describe('存进 metadata', () => {
   async function appended(input: { forward?: ForwardOrigin; replyTo?: ReplyTarget }) {
     const conversation = createConversation({
-      model: replyingModel(),
+      settings: fixedSettings({ model: replyingModel() }),
       prompts: testPrompts('你是测试助手'),
     });
     return conversation.append({ author, text: '正文', createdAt, ...input });
@@ -300,7 +304,7 @@ describe('存进 metadata', () => {
       await storage.createConversation({ platform: 'telegram' }),
     );
     const conversation = createConversation({
-      model: replyingModel(),
+      settings: fixedSettings({ model: replyingModel() }),
       prompts: testPrompts('你是测试助手'),
       store,
       fileStore: createMemoryFileStore(),
@@ -395,7 +399,7 @@ describe('用户名（username、forward_username、reply_username）', () => {
 
   it('存的时候去掉首尾空白；是空的、有换行等控制字符的不存；没有用户名的发言人原样存', async () => {
     const conversation = createConversation({
-      model: replyingModel(),
+      settings: fixedSettings({ model: replyingModel() }),
       prompts: testPrompts('你是测试助手'),
     });
     const stored = async (username: unknown) =>
@@ -427,7 +431,10 @@ describe('用户名（username、forward_username、reply_username）', () => {
 
   it('没有用户名的消息：标签里不多出东西（和只加了星期以前一样）', async () => {
     const model = replyingModel();
-    const conversation = createConversation({ model, prompts: testPrompts('你是测试助手') });
+    const conversation = createConversation({
+      settings: fixedSettings({ model }),
+      prompts: testPrompts('你是测试助手'),
+    });
     await conversation.append({
       author,
       text: '十点',

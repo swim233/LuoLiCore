@@ -7,9 +7,9 @@ import { messageChars } from './context-size.js';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   createModel,
   createRequestRecorder,
+  createSecrets,
   defineTool,
   installTools,
   openRequestLog,
@@ -24,6 +24,8 @@ import {
 } from './index.js';
 import { createTransientImages } from './tool-content.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 // 工具结果里只在这一次回复交给模型的部分（transient）、给界面的数据（ui），ADR-0024
 
@@ -254,21 +256,20 @@ function setup({
   store = createMemoryStore({ title: '读书会' }),
   ...options
 }: {
-  model: Parameters<typeof createConversation>[0]['model'];
+  model: Parameters<typeof fixedSettings>[0]['model'];
   definitions: ToolDefinition[];
   store?: ConversationStore;
-} & Omit<Parameters<typeof createConversation>[0], 'model' | 'prompts' | 'tools' | 'store'>) {
+} & Omit<Parameters<typeof fixedSettings>[0], 'model'>) {
   const { logger, entries } = recordingLogger();
   const fileStore = createMemoryFileStore();
   const conversation: Conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, ...options }),
     prompts,
     logger,
     store,
     fileStore,
     conversationId: 'c1',
     tools: installTools(definitions, {}).tools,
-    ...options,
   });
   opened.push(conversation);
   const round = async (userText: string, abortSignal?: AbortSignal) => {
@@ -796,9 +797,16 @@ describe('请求记录', () => {
         { headers: { 'content-type': 'text/event-stream' } },
       );
     };
-    const recorder = createRequestRecorder({ log: requestLog, logger, fetch });
+    const recorder = createRequestRecorder({
+      log: requestLog,
+      logger,
+      secrets: createSecrets([]),
+      fetch,
+    });
     const conversation = createConversation({
-      model: createModel({ baseURL: 'http://fake.test/v1', modelId: 'm', fetch: recorder.fetch }),
+      settings: fixedSettings({
+        model: createModel({ baseURL: 'http://fake.test/v1', modelId: 'm', fetch: recorder.fetch }),
+      }),
       prompts,
       store: createMemoryStore(),
       fileStore,

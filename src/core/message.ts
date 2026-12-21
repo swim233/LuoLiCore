@@ -108,6 +108,12 @@ export type ReplyImage = { url: string; sticker?: { emoji?: string } };
  */
 export const imageMark = '[图片]';
 
+/** 发给模型时，读不了的图片（模型服务拒收过的，或者描述记成读不了的）换成这句 */
+export const unreadableImage = '[图片无法读取]';
+
+/** 发给模型时，文件存储里读不到的图片换成这句 */
+export const missingImage = '[图片已丢失]';
+
 /**
  * 几条平台消息合成的一条（Telegram 的相册）里的一张图：它的地址和它来自哪一条平台消息。被回复的是相册里的某一张时，
  * 核心据此认出是哪条消息、哪一张图（见 MessageMetadata 的 albumImages）

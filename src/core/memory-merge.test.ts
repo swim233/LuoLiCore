@@ -8,7 +8,6 @@ import {
   createMemoryStorage,
   defineTool,
   mergeable,
-  mergeDates,
   MemoryMergeConflict,
   runMemoryMerge,
   ToolError,
@@ -19,6 +18,7 @@ import {
   type ToolContext,
 } from './index.js';
 import { fixturePrompts, testPrompts } from './test-prompts.js';
+import { mergeDates } from './memory-merge.js';
 
 // 合并记忆的请求（memory-merge.ts）：另开的一次请求，只有合并的指令和一条 user 消息（往事和各条记忆），工具只有调用方给
 // 的那一个，最多 3 次，工具执行成功就停。看的是 mock 模型实际收到的请求和存储里记下的账。提示词用测试自己的固定副本
@@ -106,7 +106,8 @@ type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
 
 /**
  * 一个会话（网页），三条记忆：b00001 11-20 新增、12-14 改过，b00002 12-10 新增，b00003 12-18 新增（都是上海时间）；
- * withDigest 时另有一条往事 b00004。工具照给的回应：每次调用依次取一项，字符串是成功的结果，Error 照抛
+ * withDigest 时另有一条往事 b00004。工具照给的回应：每次调用依次取一项，字符串是成功的结果，Error 照抛，函数照它
+ * 改存储、它的结果是成功的结果
  */
 async function setup({
   model,
@@ -119,7 +120,9 @@ async function setup({
 }: {
   model: MockLanguageModelV4;
   withDigest?: boolean;
-  responses?: Array<string | Error>;
+  responses?: Array<
+    string | Error | ((storage: Storage, conversationId: string) => Promise<string>)
+  >;
   promptSource?: PromptSource;
   timeoutMs?: number;
   /** 首段输出的超时（测整次的时限时调大） */
@@ -177,6 +180,7 @@ async function setup({
       const next = queue.shift();
       if (next === undefined) throw new Error('测试给的回应用完了');
       if (next instanceof Error) throw next;
+      if (typeof next === 'function') return next(storage, conversationId);
       return next;
     },
   });
@@ -318,6 +322,38 @@ describe('合并的请求', () => {
       digestChanged: false,
       updated: 0,
       deleted: 0,
+    });
+  });
+
+  it('结束那一行的往事变没变、更新几条、删除几条：照快照和结束时的记忆比', async () => {
+    const model = scripted(submit({ digest: '往事' }));
+    const { entries } = await setup({
+      model,
+      withDigest: true,
+      responses: [
+        async (storage, conversationId) => {
+          const [first, second] = await storage.listMemories(conversationId);
+          await storage.mergeMemories({
+            conversationId,
+            digest: '十一月 Alice 去过苏州、杭州。',
+            updates: [{ ref: first!.ref, content: 'Alice（uid 1）去过杭州' }],
+            deletes: [second!.ref],
+            expected: {
+              memories: [first!, second!],
+              digest: await storage.memoryDigest(conversationId),
+            },
+            by: 'merge',
+          });
+          return '已合并：往事已更新。';
+        },
+      ],
+    });
+
+    expect(logsOf(entries, 'memory_merge.end')[0]!.fields).toMatchObject({
+      outcome: 'submitted',
+      digestChanged: true,
+      updated: 1,
+      deleted: 1,
     });
   });
 

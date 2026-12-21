@@ -16,8 +16,11 @@ export type AttemptStats = {
   streamRetries: number;
 };
 
+export type AttemptTracker = ReturnType<typeof trackAttempts>;
+
 /**
- * 跟踪一轮回复里的每次模型请求：写 `model.attempt` 日志、统计两类重试、通知前端。
+ * 跟踪一次模型调用（回复、摘要、整理记忆、合并记忆、描述图片）里的每次请求：写 `model.attempt` 日志、统计两类重试、
+ * 通知前端。
  * 是否会重试的判断照搬 SDK，SDK 本身没有逐次重试的回调。
  */
 export function trackAttempts({
@@ -162,7 +165,7 @@ export function trackAttempts({
         conversationId: request.conversationId,
         purpose: request.purpose,
         replyId: request.replyId,
-        // 摘要、描述图片只有一步，不记第几步；回复、整理记忆（ADR-0026）都是多步
+        // 摘要、描述图片只有一步，不记第几步；回复、整理记忆（ADR-0026）、合并记忆都是多步
         step: request.purpose === 'summary' || request.purpose === 'caption' ? undefined : step + 1,
         attempt: stepAttempt,
         ...(request.unsavedImages ? { unsavedImages: request.unsavedImages } : {}),

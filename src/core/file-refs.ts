@@ -7,9 +7,9 @@ import type { FileRefImage } from './request-log/body.js';
 import { withFileRefs } from './request-log/capture.js';
 import type { FileUpload, Storage } from './storage/types.js';
 
-// 通过 Files API 发送图片（开关开着时；关着时这里一样都不用，请求和以前逐字节相同）：请求里要以原图发出的图先上传到
+// 通过 Files API 发送图片（开关开着时；关着时这里一样都不用，请求和没有这一项时逐字节相同）：请求里要以原图发出的图先上传到
 // 模型服务（POST {baseURL}/files），请求里只引用文件 id，不再每一步、每次重试都带着图片的数据。只省请求体的字节，
-// token、缓存都不变（DeepSeek 实测，.grill/image-caption/research/files-api.md）。
+// token、缓存都不变（DeepSeek 实测，见 ADR-0033）。
 //
 // 文件 id 存在主库（file_uploads），按账号（base URL 加 API key 的哈希，不存 key）和图的内容哈希：同一张图在保留时间
 // 内只传一次，重启以后照样用；离过期不到 1 小时的当作已过期，重新上传。同一张图同时有几个请求要传时共用一次上传。
@@ -24,7 +24,7 @@ import type { FileUpload, Storage } from './storage/types.js';
 export const expiryMarginMs = 60 * 60 * 1000;
 
 /** 上传一张图最多等多久（毫秒）：比等首段的时限短，传不上去就照发数据 */
-export const uploadTimeoutMs = 20_000;
+const uploadTimeoutMs = 20_000;
 
 /** 账号的标识：base URL（去掉末尾的斜杠）加 API key 的 SHA-256（十六进制），不存 key 本身 */
 export function accountOf(baseURL: string, apiKey: string | undefined): string {
@@ -182,7 +182,7 @@ class UploadError extends Error {
  * 模型服务说文件 id 不存在：400 且消息里说这些文件 id 不存在、不在这个账号下（过期、被删、换了账号），或 422 的
  * invalid file_id（DeepSeek 实测的两种）
  */
-export function isFileIdError(error: unknown): boolean {
+function isFileIdError(error: unknown): boolean {
   if (!APICallError.isInstance(error)) return false;
   const text = `${error.message}\n${error.responseBody ?? ''}`;
   if (error.statusCode === 400) {

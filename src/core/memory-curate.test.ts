@@ -20,6 +20,7 @@ import {
   type ToolDefinition,
 } from './index.js';
 import { fixturePrompts, testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 // 切段时整理记忆（ADR-0026）：空闲切段、自动压缩、手动压缩写摘要之前，核心用和摘要请求相同的前缀另发一次
 // 请求，只执行设置里 curateTools 列的工具；整理的内容不进历史，摘要请求带上整理之后的记忆。看的是 mock 模型
@@ -265,19 +266,21 @@ async function setup({
   const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const tools = memoryTools(storage, conversationId);
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({
+      model,
+      curateTools,
+      ...(memory === undefined ? {} : { memory }),
+      ...(disabledTools === undefined ? {} : { disabledTools }),
+      ...(segments === undefined ? {} : { segments }),
+      ...(timeouts === undefined ? {} : { timeouts }),
+      maxRetries: 0,
+    }),
     prompts,
     store,
     fileStore: createMemoryFileStore(),
     logger,
     ...(withId ? { conversationId } : {}),
     tools: installTools(tools.definitions, {}).tools,
-    curateTools,
-    ...(memory === undefined ? {} : { memory }),
-    ...(disabledTools === undefined ? {} : { disabledTools }),
-    ...(segments === undefined ? {} : { segments }),
-    ...(timeouts === undefined ? {} : { timeouts }),
-    maxRetries: 0,
   });
   opened.push(conversation);
   for (const [index, line] of ['早上好', '我叫小明，以后叫我明哥'].entries()) {
@@ -516,6 +519,24 @@ describe('整理的请求', () => {
     expect(done?.result).toBe('compacted');
     expect(model.doStreamCalls).toHaveLength(3);
     expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({ errorType: 'TimeoutError' });
+    expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
+      ['reply', 'completed'],
+      ['curate', 'failed'],
+      ['summary', 'completed'],
+    ]);
+  });
+
+  it('等第一段输出超时：memory_curate.failed 的错误写明是哪种超时、几秒，摘要照常', async () => {
+    const model = scripted(answer('好'), 'hang', answer('摘要'));
+    const s = await setup({ model, timeouts: { firstChunkMs: 50 } });
+    await s.round();
+
+    expect((await s.conversation.compact({ by: alice })).result).toBe('compacted');
+
+    expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({
+      errorType: 'TimeoutError',
+      error: { type: 'TimeoutError', message: '等待模型输出超时：0.05 秒内没有收到第一段输出' },
+    });
     expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
       ['reply', 'completed'],
       ['curate', 'failed'],

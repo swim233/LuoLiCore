@@ -8,7 +8,6 @@ import { z } from 'zod';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   defineTool,
   installTools,
   openSqliteStorage,
@@ -20,6 +19,8 @@ import {
   type SessionHeaders,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 // session id：一段一个，发给模型的请求带上它（经创建会话时给的 sessionHeaders 换成请求头）。回复带读历史时的当前段的，
 // 摘要、整理记忆带被总结的那一段的；开新的一段（空闲切段、自动压缩、手动压缩、清空）、清空改写当前段时换新的。
@@ -179,16 +180,18 @@ function setup({
     entries.push({ level, msg, fields: fields as Record<string, unknown> });
   const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({
+      model,
+      ...(curate ? { curateTools: ['note'] } : {}),
+      ...(headers ? { sessionHeaders: headers } : {}),
+      ...(segments ? { segments } : {}),
+    }),
     prompts,
     store,
     fileStore: createMemoryFileStore(),
     logger,
     conversationId,
     tools: installTools([note], {}).tools,
-    ...(curate ? { curateTools: ['note'] } : {}),
-    ...(headers ? { sessionHeaders: headers } : {}),
-    ...(segments ? { segments } : {}),
   });
   opened.push(conversation);
   const round = async (text: string) => {

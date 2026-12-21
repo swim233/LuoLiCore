@@ -12,7 +12,7 @@ import type { ConversationStore } from './storage/types.js';
  * - 别的消息：platformMessageId 是它自己的时，它的全部图片。
  * 这条消息不是那一条（也不含那一条）时为 undefined。以前存的相册没有 albumImages，只认第一条的 id，给全部图片
  */
-export function imagesOfPlatformMessage(
+function imagesOfPlatformMessage(
   message: Message,
   platformMessageId: string,
 ): ReplyImage[] | undefined {

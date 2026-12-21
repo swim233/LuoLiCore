@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
-  createMemoryStore,
   defineTool,
   installTools,
   type Conversation,
@@ -11,6 +10,8 @@ import {
   type MessageChunk,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 // 回复的「丢掉」口子（ReplyOptions.discard）：正常完成时拿最后一步的文字问一次，说丢掉就不写入历史
 
@@ -103,12 +104,11 @@ function setup(...turns: Turn[]) {
     },
   });
   const conversation = createConversation({
-    model: scripted(...turns),
+    settings: fixedSettings({ model: scripted(...turns), maxRetries: 0 }),
     prompts: testPrompts('你是测试助手'),
     store,
     logger,
     conversationId: 'c1',
-    maxRetries: 0,
     tools: installTools([note], {}).tools,
   });
   opened.push(conversation);

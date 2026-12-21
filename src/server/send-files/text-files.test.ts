@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isUtf8Text, ToolError } from '../../core/index.js';
+import { ToolError } from '../../core/index.js';
 import {
   maxTextFileBytes,
   prepareTextFiles,
   textExtensions,
   textMediaTypeOf,
 } from './text-files.js';
+import { isUtf8Text } from '../../core/files.js';
 
 const file = (filename: string, content = '内容') => ({ filename, content });
 

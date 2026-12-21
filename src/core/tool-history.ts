@@ -1,5 +1,5 @@
 import { getToolName, isToolUIPart } from 'ai';
-import type { Message } from './message.js';
+import { unreadableImage, type Message } from './message.js';
 import {
   isStoredToolContent,
   toolContentImages,
@@ -14,7 +14,6 @@ type ToolPart = Extract<Part, { toolCallId: string }>;
 /** 没有结果的工具调用（回复中途结束、旧数据）以这句说明作为错误结果 */
 export const unfinishedToolCall = '工具调用未完成';
 const omitted = '（结果已省略）';
-const unreadableImage = '[图片无法读取]';
 const truncatedNote = (length: number) => `…（已截短，原文 ${length} 字符）`;
 
 /** 有结果的工具段：执行完了（含以错误结束的）或被拒绝 */

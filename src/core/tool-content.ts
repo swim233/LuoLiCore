@@ -8,6 +8,7 @@ import {
   type NewFile,
 } from './files.js';
 import { imageSize } from './image-size.js';
+import { missingImage, unreadableImage } from './message.js';
 
 /**
  * 工具结果带图片：执行函数返回它（ADR-0006「工具结果里的图片」）。文字一段（可以为空），图片
@@ -302,7 +303,7 @@ export async function toolContentOutput(
         imageMediaTypeOf(part.url) === undefined ? undefined : await files.read(part.url);
       if (data === undefined) {
         onMissing?.(part.url);
-        return { type: 'text', text: '[图片已丢失]' };
+        return { type: 'text', text: missingImage };
       }
       const tag: FreshImageTag = { luoli: { freshToolImage: part.url } };
       return {
@@ -322,7 +323,7 @@ export async function toolContentOutput(
       }
       const image = transient[index++];
       if (image === undefined) {
-        value.push({ type: 'text', text: '[图片已丢失]' });
+        value.push({ type: 'text', text: missingImage });
         continue;
       }
       const tag: FreshImageTag = { luoli: { freshToolImage: image.key } };
@@ -336,9 +337,6 @@ export async function toolContentOutput(
   }
   return { type: 'content', value };
 }
-
-/** 换掉的图片的占位，与模型拒收的图片相同 */
-const unreadableImage = '[图片无法读取]';
 
 // 工具结果交给模型的形式（SDK 没有单独导出这个类型）
 export type ToolResultOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>;

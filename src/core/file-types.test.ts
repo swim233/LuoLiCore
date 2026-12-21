@@ -8,7 +8,6 @@ import { z } from 'zod';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   defineTool,
   fileTypeOf,
   fileTypeOfUrl,
@@ -16,11 +15,8 @@ import {
   fileTypesMatching,
   imageMediaTypeOf,
   installTools,
-  isStorableFile,
   isSupportedImage,
   isSupportedImageType,
-  isUtf8Text,
-  matchesSignature,
   openFileStore,
   TextAndImages,
   type Conversation,
@@ -30,8 +26,17 @@ import {
   type MessageChunk,
   type NewFile,
 } from './index.js';
-import { assertImage, imageUrlOf, inlineFiles } from './files.js';
+import {
+  assertImage,
+  imageUrlOf,
+  inlineFiles,
+  isStorableFile,
+  isUtf8Text,
+  matchesSignature,
+} from './files.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 // 文件存储收图片以外的类型（ADR-0024）：类型的表、核对内容、地址；原来只认图片的地方照旧只认图片
 
@@ -494,7 +499,7 @@ describe('原来只认图片的地方照旧只认图片', () => {
     ) {
       const store = createMemoryStore();
       const conversation = createConversation({
-        model: languageModel,
+        settings: fixedSettings({ model: languageModel }),
         prompts: testPrompts('你是测试助手'),
         store,
         fileStore,

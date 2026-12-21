@@ -7,7 +7,6 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createConversation,
-  createMemoryStore,
   openSqliteStorage,
   type Conversation,
   type ConversationStore,
@@ -18,6 +17,8 @@ import {
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -188,12 +189,11 @@ function setup({
   const { logger, entries } = recordingLogger();
   const model = scripted(...turns);
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, segments }),
     prompts,
     store,
     logger,
     conversationId: 'c1',
-    segments,
     checkIdleOnCreate,
     replyFormat,
   });

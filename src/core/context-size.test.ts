@@ -20,6 +20,7 @@ import {
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -188,14 +189,16 @@ async function setup({
   const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const model = scripted(...calls);
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({
+      model,
+      maxRetries: 0,
+      ...(segments === undefined ? {} : { segments }),
+    }),
     prompts: testPrompts('你是测试助手'),
     store,
     logger,
     conversationId,
     tools,
-    maxRetries: 0,
-    ...(segments === undefined ? {} : { segments }),
     ...(replyFormat === undefined ? {} : { replyFormat }),
   });
   opened.push(conversation);

@@ -5,7 +5,6 @@ import { z } from 'zod';
 import {
   conversationDefaults,
   createConversation,
-  createMemoryStore,
   defineTool,
   installTools,
   segmentDefaults,
@@ -16,6 +15,7 @@ import {
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { createMemoryStore } from './storage/memory.js';
 
 // 设置来源（ADR-0016）：一次回复、一次摘要开始时取一份，这一次从头到尾用它；分段的四项用到时现取
 

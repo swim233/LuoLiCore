@@ -11,7 +11,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Message } from './message.js';
+import { missingImage, unreadableImage, type Message } from './message.js';
 
 /**
  * 按内容存一份的文件：群友发的图片、工具结果里的图片、网页会话里她发的文件（ADR-0005、ADR-0024）。
@@ -178,8 +178,7 @@ export function fileTypeOfUrl(url: string): FileType | undefined {
   return name === undefined ? undefined : byExtension.get(name.slice(name.lastIndexOf('.') + 1));
 }
 
-// ---- 图片：原来只认图片的地方（网页上传、Telegram 收图片、抓取网页的图片、交给模型的图片、请求记录）
-// 照旧只认图片，用下面这几个 ----
+// ---- 图片：只收图片的地方（网页上传、Telegram 收图片、抓取网页的图片、交给模型的图片、请求记录）用下面这几个 ----
 
 /** 是不是能存、能交给模型的图片类型（JPEG、PNG、WebP、GIF） */
 export function isSupportedImageType(mediaType: string): boolean {
@@ -542,13 +541,13 @@ export async function inlineFiles(
     message.parts.map(async (part): Promise<Message['parts'][number]> => {
       if (part.type !== 'file' || !part.url.startsWith(scheme)) return part;
       if (message.metadata?.unreadableFiles?.includes(part.url)) {
-        return { type: 'text', text: '[图片无法读取]' };
+        return { type: 'text', text: unreadableImage };
       }
       const data =
         imageMediaTypeOf(part.url) === undefined ? undefined : await store.read(part.url);
       if (!data) {
         onMissing(part.url);
-        return { type: 'text', text: '[图片已丢失]' };
+        return { type: 'text', text: missingImage };
       }
       return {
         ...part,

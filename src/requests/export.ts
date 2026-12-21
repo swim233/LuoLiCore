@@ -18,7 +18,7 @@ import { formatLocalTime } from './time.js';
  * 平台会话 id（Telegram 群 id）完全相同；会话标题包含这段文字（不分大小写）。一段文字可以
  * 匹配到多个会话，全部算上；有一段一个都匹配不到时报错
  */
-export function matchConversations(
+function matchConversations(
   conversations: readonly StoredConversation[],
   texts: readonly string[],
 ): { ok: true; matched: StoredConversation[] } | { ok: false; error: string } {
@@ -62,7 +62,7 @@ export type ExportItem = {
 };
 
 /** 读出的一次请求换成导出的一项。conversations 按会话 id 查；找不到时只写 id */
-export function exportItem(
+function exportItem(
   request: LoggedRequest,
   conversations: ReadonlyMap<string, StoredConversation>,
 ): ExportItem {
@@ -243,7 +243,7 @@ export async function runExport({
 }
 
 /** 打开 -o 的文件：等打开成功（打不开时抛出） */
-export async function openOutputFile(path: string): Promise<Writable> {
+async function openOutputFile(path: string): Promise<Writable> {
   const file = createWriteStream(path);
   await new Promise<void>((resolve, reject) => {
     file.once('open', () => resolve());

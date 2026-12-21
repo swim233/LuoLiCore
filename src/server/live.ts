@@ -1,5 +1,6 @@
 import {
   isStoredToolContent,
+  unfinishedToolCall,
   type Logger,
   type MessageChunk,
   type RecentReply,
@@ -29,9 +30,6 @@ export const flushMs = 50;
 
 /** 工具参数、错误说明最多留这么多个字符 */
 const briefChars = 200;
-
-/** 回复结束时还没结束的工具调用：与核心写进历史的说法相同 */
-const unfinishedTool = '工具调用未完成';
 
 /** 推 live 事件：seq 由这里分配，调用方只给其余的字段 */
 type Draft = LiveEvent extends infer E ? (E extends unknown ? Omit<E, 'seq'> : never) : never;
@@ -523,7 +521,7 @@ export function createLive({
           if (known.part === undefined) continue;
           const part = current.parts[known.part] as LiveTool;
           if (part.endedAt === undefined) {
-            endTool(current, callId, { ok: false, error: unfinishedTool });
+            endTool(current, callId, { ok: false, error: unfinishedToolCall });
           }
         }
       } catch (failure) {

@@ -9,11 +9,9 @@ import { z } from 'zod';
 import {
   ConversationBusyError,
   createConversation,
-  createMemoryStore,
   defineTool,
   installTools,
   openSqliteStorage,
-  PromptFileError,
   type ClearOutcome,
   type Conversation,
   type ConversationStore,
@@ -24,6 +22,9 @@ import {
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { PromptFileError } from './prompt-files.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -216,14 +217,12 @@ function setup({
   const { logger, entries } = recordingLogger();
   const model = scripted(...turns);
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, segments, timeouts }),
     prompts,
     store,
     logger,
     conversationId: 'c1',
-    segments,
     tools,
-    timeouts,
   });
   opened.push(conversation);
   const round = async (text: string) => {
@@ -481,7 +480,7 @@ describe('手动压缩', () => {
       '等第一段输出超时',
       { text: '摘要', gate: never },
       { outcome: 'failed', error: 'TimeoutError' },
-      undefined,
+      '等待模型输出超时：0.05 秒内没有收到第一段输出',
     ],
   ] as const)(
     '%s：抛出错误，段不变，模型调用表照现有规则记一行',

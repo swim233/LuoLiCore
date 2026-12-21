@@ -8,7 +8,6 @@ import { z } from 'zod';
 import {
   conversationDefaults,
   createConversation,
-  createMemoryStore,
   createPromptFiles,
   defineTool,
   installTools,
@@ -20,6 +19,7 @@ import {
   type PromptSource,
 } from './index.js';
 import { fixturePrompts } from './test-prompts.js';
+import { createMemoryStore } from './storage/memory.js';
 
 /* system 里「之前的对话」那一节的附注（PriorNotes）：调用方经设置给，摘要那一节的头一句、清空的那一句各接在句号
    之前（提示词文件里的 {{note}}）；回复、摘要、整理记忆、估算上下文开始时随设置各取一次。提示词是测试自己写的
@@ -233,31 +233,6 @@ describe('附注的位置', () => {
 
     expect(systemOf(mock, 3)).toBe(system(titleSection('读书会'), '旧的摘要说明。\n\n摘要一'));
     expect(systemOf(mock, 4)).toMatch(/\n\n旧的清空于 [^\n，]+。$/);
-  });
-});
-
-describe('给了设置来源时', () => {
-  it('附注只由来源给：类型上不许另外直接给 priorNotes（从变量里带上的也不许），硬给了也不起作用', async () => {
-    const mock = summarizing({ 2: '摘要一' });
-    const options = {
-      settings: settingsOf(mock, { reads: 0 }),
-      prompts: createPromptFiles({ dir: await promptDir() }),
-      store: createMemoryStore({ title: '读书会' }),
-      conversationId: 'c1',
-      tools: installTools([jot], {}).tools,
-    };
-    const fixed: { priorNotes: PriorNotes } = { priorNotes: { summary: '，原文可查甲' } };
-
-    // @ts-expect-error 给了设置来源时，附注只能由它给
-    const conversation = createConversation({ ...options, ...fixed });
-    opened.push(conversation);
-    await conversation.append({ author: alice, text: '一' });
-    await readAll(conversation.reply());
-    await conversation.compact({ by: { name: 'Bob' } });
-    await conversation.append({ author: alice, text: '二' });
-    await readAll(conversation.reply());
-
-    expect(systemOf(mock, 3)).toBe(system(titleSection('读书会'), summarySection('摘要一')));
   });
 });
 

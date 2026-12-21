@@ -35,6 +35,7 @@ import type { TelegramRaw } from './message.js';
 import type { RichBlock } from './rich-received.js';
 import { RichMessageError, type InputRichBlock, type RichText } from './rich.js';
 import type { TelegramTimeouts } from './transport.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -182,12 +183,11 @@ async function start(
     // 洛璃服务里由会话管理提供；这里直接建
     open: async (conversationId, { checkIdleOnCreate }) =>
       createConversation({
-        model,
+        settings: fixedSettings({ model, maxRetries: 0 }),
         prompts: testPrompts('你是测试助手'),
         store: await storage.openConversation(conversationId),
         fileStore,
         logger,
-        maxRetries: 0,
         conversationId,
         checkIdleOnCreate,
         ...(captioner ? { captions: captioner } : {}),

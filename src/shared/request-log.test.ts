@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   createModel,
   createSecrets,
   openRequestLog,
@@ -16,6 +15,8 @@ import {
 import { testPrompts } from '../core/test-prompts.js';
 import { dataPaths } from './config.js';
 import { openRequestLogging, type RequestLogging } from './request-log.js';
+import { fixedSettings } from '../core/test-kit.js';
+import { createMemoryStore } from '../core/storage/memory.js';
 
 type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
 
@@ -64,7 +65,9 @@ async function replyThrough(
   text = '你好',
 ) {
   const conversation = createConversation({
-    model: createModel({ baseURL: 'http://fake.test/v1', modelId: 'm', fetch: logging.fetch }),
+    settings: fixedSettings({
+      model: createModel({ baseURL: 'http://fake.test/v1', modelId: 'm', fetch: logging.fetch }),
+    }),
     prompts: testPrompts('你是测试助手'),
     store: createMemoryStore(),
     fileStore,

@@ -22,6 +22,7 @@ import {
 } from './index.js';
 import { memoryLine, memoryPrompt } from './prompt.js';
 import { fixturePrompts, testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 // 请求末尾的记忆（ADR-0019）：核心拼请求时把这个会话的全部记忆作为最后一条消息带上，不进历史、
 // 不伤前缀缓存。看的是 mock 模型实际收到的请求。提示词用测试自己的固定副本（fixtures/prompts）
@@ -218,17 +219,19 @@ async function setup({
   const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
   const fileStore = createMemoryFileStore();
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({
+      model,
+      ...(memory === undefined ? {} : { memory }),
+      ...(maxSteps === undefined ? {} : { maxSteps }),
+      ...(maxRetries === undefined ? {} : { maxRetries }),
+      ...(segments === undefined ? {} : { segments }),
+    }),
     prompts: promptSource,
     store,
     fileStore,
     logger,
     ...(withId ? { conversationId } : {}),
     tools: installTools(definitions, {}).tools,
-    ...(memory === undefined ? {} : { memory }),
-    ...(maxSteps === undefined ? {} : { maxSteps }),
-    ...(maxRetries === undefined ? {} : { maxRetries }),
-    ...(segments === undefined ? {} : { segments }),
     ...(replyFormat === undefined ? {} : { replyFormat: () => replyFormat }),
   });
   opened.push(conversation);

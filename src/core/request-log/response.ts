@@ -15,7 +15,7 @@ import type { RequestResponse } from './log.js';
 // 截断处切开、留下前半截。
 
 /** 错误内容最多保留的字符数；超出的截掉并注明 */
-export const errorLimit = 64 * 1024;
+const errorLimit = 64 * 1024;
 const errorSlack = 4096;
 
 /** 错误内容：最多 errorLimit + errorSlack 个字符的原文，与原来的长度 */

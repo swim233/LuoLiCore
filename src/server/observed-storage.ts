@@ -79,7 +79,6 @@ export function observeStorage(
 
   return {
     openConversation: async (id) => observe(id, await storage.openConversation(id)),
-    findLatestConversation: (platform) => storage.findLatestConversation(platform),
     findConversation: (platform, platformConversationId) =>
       storage.findConversation(platform, platformConversationId),
     listConversations: (platform) => storage.listConversations(platform),

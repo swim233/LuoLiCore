@@ -69,7 +69,7 @@ const builtins = {
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 二十五个提示词之一（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述，合并记忆）：人设在最前，其余照上面的次序。id 是对外的
+ * 一个提示词（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述，合并记忆）：人设在最前，其余照上面的次序。id 是对外的
  * 叫法（人设是 persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
@@ -80,7 +80,7 @@ export type PromptDefinition = {
   variables?: PromptVariables;
 };
 
-/** 二十五个提示词的清单（人设加二十四个内置），只写在这里：读、检查、对外的接口都照它 */
+/** 提示词的清单（人设加 builtins 里的各个），只写在这里：读、检查、对外的接口都照它 */
 export const promptDefinitions: readonly PromptDefinition[] = [
   { id: 'persona', key: 'persona', file: 'system.md' },
   ...Object.entries(builtins).map(([key, { file, required, optional }]) => ({

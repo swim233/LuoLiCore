@@ -7,11 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
-  createMemoryStore,
   createPromptFiles,
   defineTool,
   installTools,
-  PromptFileError,
   type Conversation,
   type MessageChunk,
   type PromptSource,
@@ -19,6 +17,9 @@ import {
   type ReplyFormatSource,
 } from './index.js';
 import { fixturePrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { PromptFileError } from './prompt-files.js';
+import { createMemoryStore } from './storage/memory.js';
 
 /* 回复的排版（ADR-0020）：system 里格式说明之后、会话标题之前的一节，三种里的一种，由调用方经 replyFormat
    告诉核心；每次回复、每次摘要开始时取一次。提示词是测试自己写的假内容，不拿仓库里的文字做断言 */
@@ -170,12 +171,11 @@ function setup({
 }) {
   const store = createMemoryStore({ title: title ?? undefined });
   const conversation = createConversation({
-    model: mock,
+    settings: fixedSettings({ model: mock, maxSteps }),
     prompts,
     store,
     replyFormat,
     tools,
-    maxSteps,
   });
   opened.push(conversation);
   const round = async (text: string) => {

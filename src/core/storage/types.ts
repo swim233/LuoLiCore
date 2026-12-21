@@ -123,7 +123,10 @@ export type MessagePage = {
 
 /** 段连同它开始的时间和 session id */
 export type StoredSegment = Segment & {
-  /** 这一段写入的时间（ISO）。第 2 步建的会话升到版本 10 时补上的第一段，时间取会话的建立时间 */
+  /**
+   * 这一段写入的时间（ISO）。早期建的会话（那时建会话还不写第一段）升到版本 10 时补上的第一段，时间取会话的
+   * 建立时间
+   */
   createdAt: string;
   /**
    * session id：随机的 UUID v4，一段一个，由存储在写入这一段时生成（开新的一段、清空改写这一段时都换新的），之后
@@ -271,8 +274,8 @@ export type ConversationStore = {
   /** 预留一个序号。之后写入的消息排在它后面；预留了没写入时序号空着 */
   reserve(): Promise<number>;
   /**
-   * 当前段（startSeq 最大的一段），连同它写入的时间和 session id。每个会话至少有一段：建会话时写进第一段，第 2 步
-   * 建的会话升到版本 10 时补上。只读，不写库；一段都没有（库被手改过）时抛错
+   * 当前段（startSeq 最大的一段），连同它写入的时间和 session id。每个会话至少有一段：建会话时写进第一段，早期建的
+   * 会话（那时建会话还不写第一段）升到版本 10 时补上。只读，不写库；一段都没有（库被手改过）时抛错
    */
   currentSegment(): Promise<StoredSegment>;
   /** 全部段，按开始的序号升序。只读；一段都没有时抛错，同 currentSegment */
@@ -610,8 +613,6 @@ export type Storage = {
   createConversation(conversation: NewConversation): Promise<string>;
   /** 打开已有的会话；会话不存在时抛错 */
   openConversation(id: string): Promise<ConversationStore>;
-  /** 某平台里最后一条消息最新的会话 id；没有消息的会话不算 */
-  findLatestConversation(platform: string): Promise<string | undefined>;
   /** 按平台与平台会话 id 找会话；没有时为 undefined */
   findConversation(
     platform: string,

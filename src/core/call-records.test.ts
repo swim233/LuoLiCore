@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
-  createMemoryStore,
   defineTool,
   installTools,
   openSqliteStorage,
@@ -20,6 +19,8 @@ import {
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -175,14 +176,12 @@ function setup({
 }) {
   const { logger, entries } = recordingLogger();
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, segments, maxRetries }),
     prompts,
     store,
     logger,
     conversationId: 'c1',
     tools: installTools(definitions, {}).tools,
-    segments,
-    maxRetries,
   });
   opened.push(conversation);
   const round = async (content: string, abortSignal?: AbortSignal) => {

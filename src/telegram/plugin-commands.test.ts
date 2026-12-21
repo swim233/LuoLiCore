@@ -14,6 +14,7 @@ import { startTelegram } from './app.js';
 import type { TelegramPluginCommands } from './bot.js';
 import type { TelegramSettings } from './config.js';
 import { startFakeTelegram, type FakeTelegram } from './fake-api.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 // Telegram 里插件的指令（ADR-0030）：经过真的适配器和本地假的 Bot API；插件的指令换成测试里给的
 
@@ -138,12 +139,11 @@ async function start({
     config: { token, apiUrl: api.url, settings: () => settings },
     open: async (conversationId, { checkIdleOnCreate }) =>
       createConversation({
-        model,
+        settings: fixedSettings({ model, maxRetries: 0 }),
         prompts: testPrompts('你是测试助手'),
         store: await storage.openConversation(conversationId),
         fileStore,
         logger,
-        maxRetries: 0,
         conversationId,
         checkIdleOnCreate,
       }),

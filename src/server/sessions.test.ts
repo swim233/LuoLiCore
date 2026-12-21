@@ -13,6 +13,7 @@ import { testPrompts } from '../core/test-prompts.js';
 import { startTelegram } from '../telegram/app.js';
 import { startFakeTelegram } from '../telegram/fake-api.js';
 import { createSessions, type ReplyWatcher, type SessionOptions } from './sessions.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -117,12 +118,11 @@ function setup(
 ) {
   const { logger, entries } = recordingLogger();
   const sessions = createSessions({
-    model,
+    settings: fixedSettings({ model, maxRetries: 0 }),
     prompts: testPrompts('你是测试助手'),
     storage,
     fileStore: createMemoryFileStore(),
     logger,
-    maxRetries: 0,
     replyFormat,
   });
   let closed = false;

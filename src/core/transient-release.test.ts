@@ -5,7 +5,6 @@ import { z } from 'zod';
 import {
   createConversation,
   createMemoryFileStore,
-  createMemoryStore,
   defineTool,
   installTools,
   TextAndImages,
@@ -14,6 +13,8 @@ import {
 } from './index.js';
 import type { TransientImages } from './tool-content.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 // 会话一级：回复结束（完成、出错、中止）以后，这次回复里只在这一次回复交给模型的图片数据放掉了（ADR-0024）。
 // 数据放在每次回复一份的 TransientImages 里，从外面看不到：记下会话建的每一份，回复期间、结束以后各看一次
@@ -113,13 +114,12 @@ function setup(second: 'answer' | 'fail' | 'hang', controller?: AbortController)
     },
   });
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, maxRetries: 0 }),
     prompts: testPrompts('你是测试助手'),
     store: createMemoryStore(),
     fileStore: createMemoryFileStore(),
     conversationId: 'c1',
     tools: installTools([send], {}).tools,
-    maxRetries: 0,
   });
   opened.push(conversation);
   return { conversation, seen };

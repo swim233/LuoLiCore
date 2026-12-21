@@ -28,6 +28,7 @@ import {
   type Storage,
 } from './index.js';
 import { fixturePrompts, testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 // 请求里的图换成描述（图像描述生成开着时）：哪些图给原图（触发的消息、它回复的那条、这一次回复里工具返回的），
 // 别的换成描述的写法，拼请求之前等描述（最多 30 秒），这一次从头到尾同一份，拒收图片时的可疑范围，消息格式说明里
@@ -227,17 +228,19 @@ function setup({
     const id = await storage.createConversation({ platform: 'web' });
     const store = await storage.openConversation(id);
     const created = createConversation({
-      model: reply,
+      settings: fixedSettings({
+        model: reply,
+        maxRetries,
+        ...(memory === undefined ? {} : { memory }),
+        ...(curateTools ? { curateTools } : {}),
+      }),
       prompts,
       store,
       fileStore,
       logger,
       conversationId: id,
-      maxRetries,
       ...(captions ? { captions } : {}),
       ...(tools ? { tools } : {}),
-      ...(memory === undefined ? {} : { memory }),
-      ...(curateTools ? { curateTools } : {}),
     });
     cleanups.push(() => created.close());
     return { id, store, conversation: created };

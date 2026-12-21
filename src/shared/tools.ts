@@ -8,7 +8,8 @@ import {
 import type { Env } from './config.js';
 
 /**
- * 前端启动时装配工具清单：清单有误时返回错误信息（前端打到 stderr 后退出，同提示词文件出错）；
+ * 核心服务装配工具清单（见 server/toolbox.ts）：清单有误时返回错误信息（启动时核心服务打到 stderr 后退出，同提示词
+ * 文件出错）；
  * 缺凭据没装上的，每个用 report 提示一行并记一条 warn tools.skipped（只有工具名与缺的凭据名，
  * 不记任何值）；装上的记一条 info tools.installed（没有工具时列表为空）。
  * env 是装得上的工具的凭据的值；has 给了时，缺的凭据照它算（能由文件给出的凭据没读文件、不在 env 里时，

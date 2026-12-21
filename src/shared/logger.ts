@@ -1,7 +1,5 @@
 import { pino } from 'pino';
 
-export { jsonEscapedForms } from '../core/index.js';
-
 export const logFile = 'logs/luoli.log';
 
 /**

@@ -9,11 +9,9 @@ import { z } from 'zod';
 import {
   checkPromptVariables,
   createConversation,
-  createMemoryStore,
   createPromptFiles,
   defineTool,
   installTools,
-  PromptFileError,
   promptDefinitions,
   type Conversation,
   type ConversationStore,
@@ -22,8 +20,10 @@ import {
   type PromptSource,
   type SegmentOptions,
 } from './index.js';
-import { fill } from './prompt-files.js';
+import { fill, PromptFileError } from './prompt-files.js';
 import { fixturePrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { createMemoryStore } from './storage/memory.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -158,12 +158,11 @@ function setup({
   logger?: Logger;
 }) {
   const conversation = createConversation({
-    model: mock,
+    settings: fixedSettings({ model: mock, segments }),
     prompts,
     store,
     logger,
     conversationId: 'c1',
-    segments,
   });
   opened.push(conversation);
   const round = async (text: string) => {
@@ -525,10 +524,9 @@ describe('一次调用内用同一份', () => {
     ];
     const mock = model(async (call) => (call % 2 === 0 ? toolCall : undefined));
     const conversation = createConversation({
-      model: mock,
+      settings: fixedSettings({ model: mock, maxSteps: 2 }),
       prompts: createPromptFiles({ personaPath, dir }),
       tools: installTools([touch], {}).tools,
-      maxSteps: 2,
     });
     opened.push(conversation);
 

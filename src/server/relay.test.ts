@@ -7,6 +7,7 @@ import { createSessions } from './sessions.js';
 import { testService } from './test-kit.js';
 import { wallHour } from './today.js';
 import type { ConversationRow, MessageEvent, ServerEvents, TodaySummary } from './types.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -45,12 +46,11 @@ async function setup() {
   const fileStore = createMemoryFileStore();
   const service = await testService({ fileStore });
   const sessions = createSessions({
-    model: replying('你好呀'),
+    settings: fixedSettings({ model: replying('你好呀'), maxRetries: 0 }),
     prompts: testPrompts('你是测试助手'),
     storage: service.observed,
     fileStore,
     logger: { info() {}, warn() {}, error() {} },
-    maxRetries: 0,
   });
   cleanups.push(() => sessions.close(0));
 

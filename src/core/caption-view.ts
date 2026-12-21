@@ -9,13 +9,19 @@ import {
   type CaptionWait,
 } from './captions.js';
 import { contentHashOf, imageMediaTypeOf } from './files.js';
-import { imageMark, type Message, type ReplyImage, type Trigger } from './message.js';
+import {
+  imageMark,
+  unreadableImage,
+  type Message,
+  type ReplyImage,
+  type Trigger,
+} from './message.js';
 import { escapeBody } from './prompt.js';
 import { platformIndex } from './replied.js';
 import type { ImageCaption } from './storage/types.js';
 import { isStoredToolContent, type StoredToolContent } from './tool-content.js';
 
-// 请求里的图换成描述（图像描述生成开着时；关着时这里一样都不用，请求和以前逐字节相同）。
+// 请求里的图换成描述（图像描述生成开着时；关着时这里一样都不用，请求和没有这一项时逐字节相同）。
 //
 // 一次回复只给几张原图：触发这次回复的消息里的图、这些消息回复的那条（在当前段里时；相册只算被回复的那一张）里的
 // 图；这一次回复里工具返回的图本来就在这次的步骤里（不经过历史），也是原图。别的都换成描述：别的用户消息里的图、以前
@@ -29,7 +35,7 @@ import { isStoredToolContent, type StoredToolContent } from './tool-content.js';
 // 用它：要给描述的图还没有结果的（排着、正在写、失败过还不到 3 次、从没写过）先放进队列，一起等，最多 30 秒；到时
 // 仍没有的这一次给原图。
 //
-// 描述换在原来那张图的位置上，写法照 .grill/image-caption/final.md：`[图片 #3f9c2a7b：描述]`，贴纸
+// 描述换在原来那张图的位置上，写法：`[图片 #3f9c2a7b：描述]`，贴纸
 // `[贴纸 😂 #3f9c2a7b：描述]`（没有 emoji 时 `[贴纸 #3f9c2a7b：描述]`），写不出时 `[图片无法描述 #3f9c2a7b]`、
 // `[贴纸无法描述 #3f9c2a7b]`，读不了照旧 `[图片无法读取]`。编号是内容哈希的前 8 位。描述是模型照图写的，可能抄进了
 // 图里的 <message、</message：转义同正文。
@@ -116,7 +122,7 @@ export function repliesOf(history: readonly Message[]): Map<string, readonly Rep
  * 还没有结果（失败过还不到 3 次）时为 undefined，这一次给原图。sticker 是消息上标着的贴纸（工具结果里的图没有）。
  * 换进正文：描述里的 <message、</message 等照正文转义
  */
-export function captionText(
+function captionText(
   caption: ImageCaption | undefined,
   sticker: { emoji?: string } | undefined,
 ): string | undefined {
@@ -140,7 +146,7 @@ function rawCaptionText(
     case 'failed':
       return `[${kind}无法描述 ${ref}]`;
     case 'unreadable':
-      return '[图片无法读取]';
+      return unreadableImage;
     default:
       return undefined;
   }

@@ -10,12 +10,25 @@ import { trackAttempts } from './attempts.js';
 import { errorKind, summarizeError } from './errors.js';
 import { createMemoryFileStore, type FileStore } from './files.js';
 import { silentLogger, type Logger } from './logger.js';
-import { combineSteps, toCallTokens, toUsage } from './model.js';
+import { combineSteps, toUsage } from './model.js';
+import {
+  chunkTimeoutText,
+  drainStream,
+  memoryChanges,
+  recordModelCall,
+  stepsOutcome,
+} from './model-call.js';
 import { localDay, mergeInput, mergeInstruction } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
 import type { ConversationStore, Memory, ModelCall } from './storage/types.js';
 import { createTransientImages } from './tool-content.js';
-import { runTool, toToolSet, watchToolCalls, type InstalledTool } from './tools.js';
+import {
+  runTool,
+  toolCallRecorder,
+  toToolSet,
+  watchToolCalls,
+  type InstalledTool,
+} from './tools.js';
 
 // 合并记忆：把一个会话里久远的事件类记忆合并成一段「往事」（每个会话至多一条，见 Memory 的 digest）。这里只管拼请求、
 // 调模型、记账；合并什么、怎么检查、怎么写都在调用方给的工具里（核心服务的 merge_memories），核心不认识它。
@@ -28,7 +41,7 @@ import { runTool, toToolSet, watchToolCalls, type InstalledTool } from './tools.
 // merge）。
 
 /** 几个定死的数：早于今天减几天的才合并、最多请求几次、整次最多多久（毫秒） */
-export const memoryMergeDefaults = { days: 14, maxSteps: 3, timeoutMs: 600_000 } as const;
+const memoryMergeDefaults = { days: 14, maxSteps: 3, timeoutMs: 600_000 } as const;
 
 /**
  * 合并的两个日期，按本机时区：today 是今天的 0 点，cutoff 是今天减 14 天的 0 点（日期早于它的才合并）
@@ -178,13 +191,7 @@ export async function runMemoryMerge({
     firstChunk.signal,
   ]);
   const timeoutText = (hadOutput: boolean) =>
-    deadline.signal.aborted
-      ? deadlineText
-      : `等待模型输出超时：${
-          hadOutput
-            ? `两段输出之间超过 ${chunkMs / 1000} 秒`
-            : `${firstChunkMs / 1000} 秒内没有收到第一段输出`
-        }`;
+    deadline.signal.aborted ? deadlineText : chunkTimeoutText(timeouts, hadOutput);
   const tracker = trackAttempts({
     logger,
     logFields,
@@ -195,18 +202,7 @@ export async function runMemoryMerge({
     notify: () => {},
     request: { conversationId, purpose: 'merge', replyId: mergeId, timeoutText },
   });
-  const record = async (
-    row: Omit<Parameters<ConversationStore['recordToolCall']>[0], 'replyId'>,
-  ) => {
-    try {
-      await store.recordToolCall({ replyId: mergeId, ...row });
-    } catch (error) {
-      logger.error(
-        { ...logFields, tool: row.tool, error: summarizeError(error) },
-        'tool_call.record_failed',
-      );
-    }
-  };
+  const record = toolCallRecorder({ store, replyId: mergeId, logger, logFields });
   const toolCalls = watchToolCalls({ logger, logFields, record });
   // 工具结果里只在这一次请求交给模型的图片（合并的工具没有，照回复的接法备着），结束时放掉
   const transient = createTransientImages();
@@ -278,19 +274,11 @@ export async function runMemoryMerge({
       // 错误经 stream 交给这里；不传时 SDK 把整个错误对象打到 stderr
       onError: () => {},
     });
-    // 出错、超时、中止都以流中的段告知（同整理记忆）
-    let streamFailure: { error: unknown } | undefined;
-    for await (const part of result.stream.pipeThrough(toolCalls.stream)) {
-      if (part.type === 'error') streamFailure ??= { error: part.error };
-      if (part.type === 'abort') {
-        streamFailure ??= {
-          error: abortSignal?.aborted
-            ? new DOMException('合并记忆被中止', 'AbortError')
-            : new DOMException(timeoutText(tracker.attemptHasOutput()), 'TimeoutError'),
-        };
-      }
-    }
-    if (streamFailure) throw streamFailure.error;
+    await drainStream(result.stream.pipeThrough(toolCalls.stream), () =>
+      abortSignal?.aborted
+        ? new DOMException('合并记忆被中止', 'AbortError')
+        : new DOMException(timeoutText(tracker.attemptHasOutput()), 'TimeoutError'),
+    );
     const [total, steps] = await Promise.all([result.totalUsage, result.steps]);
     finishReason = await result.finishReason;
     usage = combineSteps(
@@ -298,9 +286,7 @@ export async function runMemoryMerge({
       steps.map((item) => item.usage),
     );
     const last = steps.at(-1);
-    callOutcome = steps.some((item) => item.text.trim() !== '' || item.toolCalls.length > 0)
-      ? 'completed'
-      : 'empty';
+    callOutcome = stepsOutcome(steps);
     outcome = conflict
       ? 'conflict'
       : submitted
@@ -320,27 +306,22 @@ export async function runMemoryMerge({
   }
 
   // 模型调用表：一行，照实记
-  const finished = callOutcome === 'completed' || callOutcome === 'empty';
-  const firstOutputAt = tracker.firstOutputAt();
-  const call: ModelCall = {
-    purpose: 'merge',
-    replyId: mergeId,
-    model: model.modelId,
-    startedAt: new Date(startedAt).toISOString(),
-    durationMs: Date.now() - startedAt,
-    firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
-    attempts: tracker.stats.attempts,
-    outcome: callOutcome,
-    ...(finished ? { finishReason, ...(usage && toCallTokens(usage)) } : {}),
-    ...(callOutcome === 'failed' ? { error: errorKind(failure) } : {}),
-    steps: tracker.steps(),
-    toolCalls: toolCalls.count(),
-  };
-  try {
-    await store.recordCall(call);
-  } catch (error) {
-    logger.error({ ...logFields, error: summarizeError(error) }, 'model_call.record_failed');
-  }
+  await recordModelCall(
+    store,
+    {
+      kind: { purpose: 'merge', replyId: mergeId },
+      model: model.modelId,
+      startedAt,
+      durationMs: Date.now() - startedAt,
+      tracker,
+      outcome: callOutcome,
+      finishReason,
+      usage,
+      error: failure,
+      toolCalls: toolCalls.count(),
+    },
+    { logger, logFields },
+  );
 
   const summary = {
     ...logFields,
@@ -383,7 +364,8 @@ export async function runMemoryMerge({
 }
 
 /**
- * 往事变没变、更新了几条、删了几条：照快照和此刻的记忆比（按编号，内容或改动的时间变了算更新）。读不出来时没有
+ * 往事变没变、更新了几条、删了几条：照快照和此刻的记忆比（普通记忆见 memoryChanges，往事同样是内容或改动的时间变了
+ * 算变了）。读不出来时没有
  */
 async function changesSince(
   store: Pick<ConversationStore, 'memories' | 'memoryDigest'>,
@@ -392,16 +374,7 @@ async function changesSince(
 ): Promise<{ digestChanged: boolean; updated: number; deleted: number } | object> {
   try {
     const [after, afterDigest] = await Promise.all([store.memories(), store.memoryDigest()]);
-    const now = new Map(after.map((memory) => [memory.ref, memory]));
-    let updated = 0;
-    let deleted = 0;
-    for (const memory of memories) {
-      const current = now.get(memory.ref);
-      if (!current) deleted++;
-      else if (current.content !== memory.content || current.updatedAt !== memory.updatedAt) {
-        updated++;
-      }
-    }
+    const { updated, deleted } = memoryChanges(memories, after);
     const digestChanged =
       afterDigest?.content !== digest?.content || afterDigest?.updatedAt !== digest?.updatedAt;
     return { digestChanged, updated, deleted };

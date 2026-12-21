@@ -5,7 +5,6 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
-  captionDefaults,
   contentHashOf,
   createCaptioner,
   createConversation,
@@ -27,6 +26,8 @@ import {
   type Storage,
 } from './index.js';
 import { fixturePrompts, testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { captionDefaults } from './captions.js';
 
 // 图片的描述：另开的请求（只有提示词和一张图）、按图的内容存一份、所有会话共用的队列（同时最多 2 张，同一张图只写
 // 一次）、失败与拒收的规矩、等描述、什么时候放进队列（记下的消息、工具结果、补写当前段）、开关、记账。
@@ -183,16 +184,18 @@ function setup(
     const id = await storage.createConversation({ platform: 'web' });
     const store = await storage.openConversation(id);
     const conversation = createConversation({
-      model: reply,
+      settings: fixedSettings({
+        model: reply,
+        maxRetries: 0,
+        ...(sessionHeaders ? { sessionHeaders } : {}),
+      }),
       prompts,
       store,
       fileStore,
       logger,
       conversationId: id,
       captions: captioner,
-      maxRetries: 0,
       ...(tools ? { tools } : {}),
-      ...(sessionHeaders ? { sessionHeaders } : {}),
     });
     cleanups.push(() => conversation.close());
     return { id, store, conversation };

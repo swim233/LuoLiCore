@@ -12,6 +12,7 @@ import {
   type MessageChunk,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -113,10 +114,9 @@ async function replyWith(
   }: { abortWhen?: (chunk: MessageChunk) => boolean; maxRetries?: number } = {},
 ): Promise<Message | undefined> {
   const conversation = createConversation({
-    model,
+    settings: fixedSettings({ model, maxRetries }),
     prompts: testPrompts('你是测试助手'),
     tools,
-    maxRetries,
   });
   opened.push(conversation);
   await conversation.append({ author: { name: 'Alice' }, text: '你好' });
@@ -203,7 +203,7 @@ describe('已经在文件存储里的图片', () => {
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
     const uploaded = await fileStore.save({ data: png, mediaType: 'image/png' });
     const conversation = createConversation({
-      model: scripted(),
+      settings: fixedSettings({ model: scripted() }),
       prompts: testPrompts('你是测试助手'),
       fileStore,
     });

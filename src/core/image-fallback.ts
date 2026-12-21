@@ -6,7 +6,7 @@ import {
   type ToolSet,
 } from 'ai';
 import { imageMediaTypeOf } from './files.js';
-import type { Message } from './message.js';
+import { unreadableImage, type Message } from './message.js';
 import type { FreshImageTag } from './tool-content.js';
 
 type Part = TextStreamPart<ToolSet>;
@@ -143,9 +143,6 @@ function isQuiet(part: Part): boolean {
       return false;
   }
 }
-
-/** 换掉的图片的占位，与用户消息里被拒收的图片相同 */
-const unreadableImage = '[图片无法读取]';
 
 /**
  * 本次回复工具结果里的图片被拒收时，换成占位重试这一步（套在模型外层的中间件，一次回复一个）。

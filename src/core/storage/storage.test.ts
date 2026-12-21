@@ -742,29 +742,6 @@ describe.each([
     );
   });
 
-  it('找最后一条消息最新的会话：只看指定平台，跳过没有消息的会话', async () => {
-    const storage = await open();
-    const create = async (platform: string, platformConversationId?: string) => {
-      const id = await storage.createConversation({ platform, platformConversationId });
-      return { id, store: await storage.openConversation(id) };
-    };
-    expect(await storage.findLatestConversation('cli')).toBeUndefined();
-
-    // 创建顺序与消息时间相反：按会话创建时间找会得出错误的结果
-    const newer = await create('cli');
-    const older = await create('cli');
-    await create('cli'); // 最后创建但没有消息
-    const telegram = await create('telegram', '-100');
-    await newer.store.add(message('user', '早', { createdAt: '2026-10-30T09:00:00.000Z' }));
-    await older.store.add(message('user', '旧', { createdAt: '2026-10-29T09:00:00.000Z' }));
-    await newer.store.add(message('assistant', '晚', { createdAt: '2026-10-30T10:00:00.000Z' }));
-    await telegram.store.add(message('user', '最新', { createdAt: '2026-10-31T09:00:00.000Z' }));
-
-    expect(await storage.findLatestConversation('cli')).toBe(newer.id);
-    expect(await storage.findLatestConversation('telegram')).toBe(telegram.id);
-    expect(await storage.findLatestConversation('none')).toBeUndefined();
-  });
-
   it('记下的模型调用按写入先后读回，没有的项为空；只读到本会话的', async () => {
     const storage = await open();
     const a = await storage.openConversation(await storage.createConversation({ platform: 'cli' }));
@@ -3680,7 +3657,7 @@ describe('SQLite 存储', () => {
     cleanups.push(async () => second.close());
     const store = await second.openConversation(id);
     expect(await store.list()).toEqual([saved]);
-    expect(await second.findLatestConversation('cli')).toBe(id);
+    expect((await second.listConversations('cli')).map((info) => info.id)).toEqual([id]);
     expect(await store.reserve()).toBe(2);
   });
 

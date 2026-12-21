@@ -8,6 +8,7 @@ import {
 } from './index.js';
 import { MockLanguageModelV4 } from 'ai/test';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -18,7 +19,7 @@ async function setup() {
     await storage.createConversation({ platform: 'telegram' }),
   );
   const conversation = createConversation({
-    model: new MockLanguageModelV4(),
+    settings: fixedSettings({ model: new MockLanguageModelV4() }),
     prompts: testPrompts('你是测试助手'),
     store,
     fileStore: createMemoryFileStore(),

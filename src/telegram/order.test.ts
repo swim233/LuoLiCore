@@ -14,6 +14,7 @@ import { startTelegram } from './app.js';
 import type { TelegramSettings } from './config.js';
 import { imageBytes, startFakeTelegram, type FakeTelegram } from './fake-api.js';
 import type { TelegramRaw } from './message.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 /* 等在路上的消息、照先后记录（ADR-0020），经过真的适配器和本地假的 Bot API。Chat SDK 攒相册要 2 秒左右，
    这里的测试各自独立（各开一个假接口），并发着跑 */
@@ -102,12 +103,11 @@ async function start(
     config: { token, apiUrl: api.url, settings: () => settings },
     open: async (conversationId, { checkIdleOnCreate }) => {
       const conversation = createConversation({
-        model,
+        settings: fixedSettings({ model, maxRetries: 0 }),
         prompts: testPrompts('你是测试助手'),
         store: await storage.openConversation(conversationId),
         fileStore,
         logger,
-        maxRetries: 0,
         conversationId,
         checkIdleOnCreate,
       });

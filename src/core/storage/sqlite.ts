@@ -227,8 +227,9 @@ ALTER TABLE memory_backups ADD COLUMN changed_by TEXT NOT NULL DEFAULT 'assistan
   `
 ALTER TABLE tasks ADD COLUMN source_plugin TEXT;
 `,
-  // session id：一段一个，发给模型的请求带上它。已有的段各生成一个；第 2 步建的会话没有段，这时写进第一段（从 1
-  // 开始、标题取此刻的会话标题、时间取会话的建立时间），之后每个会话都至少有一段，读的时候不用再补
+  // session id：一段一个，发给模型的请求带上它。已有的段各生成一个；早期建的会话（那时建会话还不写第一段）没有段，
+  // 这时写进第一段（从 1 开始、标题取此刻的会话标题、时间取会话的建立时间），之后每个会话都至少有一段，读的时候不用
+  // 再补
   (db) => {
     db.exec('ALTER TABLE segments ADD COLUMN session_id TEXT');
     const setId = db.prepare('UPDATE segments SET session_id = ? WHERE id = ?');
@@ -396,7 +397,6 @@ export function openSqliteStorage(
        AND NOT EXISTS
          (SELECT 1 FROM messages WHERE conversation_id = :conversation AND seq >= :start)`,
   );
-  // 最后一条消息最新的会话；时间相同时按写入先后（rowid）
   const findConversation = db.prepare(
     `SELECT id, platform_conversation_id, title FROM conversations
      WHERE platform = ? AND platform_conversation_id = ?`,
@@ -406,13 +406,6 @@ export function openSqliteStorage(
      WHERE platform = ? ORDER BY created_at, rowid`,
   );
   const updateTitle = db.prepare('UPDATE conversations SET title = ? WHERE id = ?');
-  const latestConversation = db.prepare(
-    `SELECT c.id FROM conversations c JOIN messages m ON m.conversation_id = c.id
-     WHERE c.platform = ?
-     GROUP BY c.id
-     ORDER BY MAX(m.created_at) DESC, MAX(m.rowid) DESC
-     LIMIT 1`,
-  );
 
   const insertCall = db.prepare(
     `INSERT INTO model_calls
@@ -893,10 +886,6 @@ export function openSqliteStorage(
       if (!conversationExists.get(id)) throw new Error(`会话 ${id} 不存在`);
       return store(id);
     },
-    async findLatestConversation(platform) {
-      const row = latestConversation.get(platform);
-      return row ? String(row.id) : undefined;
-    },
     async findConversation(platform, platformConversationId) {
       const row = findConversation.get(platform, platformConversationId);
       return row && conversationInfo(row);
@@ -931,17 +920,9 @@ export function openSqliteStorage(
       const byPurpose = emptyTokensByPurpose();
       for (const row of tokensByPurpose.all(since)) {
         const purpose = String(row.purpose);
-        // 表里只有这五种用途；这一句只为让类型收窄
-        if (
-          purpose !== 'reply' &&
-          purpose !== 'summary' &&
-          purpose !== 'curate' &&
-          purpose !== 'caption' &&
-          purpose !== 'merge'
-        ) {
-          continue;
-        }
-        byPurpose[purpose] = {
+        // 表里的用途都在 byPurpose 里（ModelCall 的 purpose）；这一句只为让类型收窄
+        if (!Object.hasOwn(byPurpose, purpose)) continue;
+        byPurpose[purpose as ModelCall['purpose']] = {
           inputTokens: Number(row.input_tokens),
           cacheReadTokens: Number(row.cache_read_tokens),
           outputTokens: Number(row.output_tokens),
@@ -1551,12 +1532,12 @@ function isPlatformMessageConflict(error: unknown): boolean {
   );
 }
 
-// NULL 列读成 undefined
 /** 开始时间（ISO）加上耗时（毫秒） */
 function endOf(startedAt: string, durationMs: number): string {
   return new Date(Date.parse(startedAt) + durationMs).toISOString();
 }
 
+// NULL 列读成 undefined
 function optional(value: unknown): string | undefined {
   return value === null || value === undefined ? undefined : String(value);
 }

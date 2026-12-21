@@ -27,6 +27,7 @@ import type { TelegramRaw } from './message.js';
 import type { ReceivedRichText, RichBlock } from './rich-received.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
 import { telegramMessageLimit } from './split.js';
+import { fixedSettings } from '../core/test-kit.js';
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -208,7 +209,7 @@ function setup({
     open: async (id, { checkIdleOnCreate }) => {
       opened.push(id);
       const conversation = createConversation({
-        model,
+        settings: fixedSettings({ model }),
         prompts: testPrompts('你是测试助手'),
         store: await storage.openConversation(id),
         conversationId: id,

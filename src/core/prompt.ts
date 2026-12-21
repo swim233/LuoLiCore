@@ -39,8 +39,8 @@ export type SystemOptions = {
  * 越稳定的越靠前（ADR-0004）；后两节一段之内不变，没有内容时整节省略。
  * 回复的排版只在给了 replyFormat 时有（三种里的一种），没给时 system 里没有这一节。
  * imageCaptions：图像描述生成开着（请求里的图换成描述，见 caption-view.ts），格式说明里多两句（image-caption-note.md
- * 接在「标签之间的图片」那一条后面，reply-caption-note.md 接在 reply_text 那一条末尾）；关着时不带，system 和以前
- * 逐字节相同。
+ * 接在「标签之间的图片」那一条后面，reply-caption-note.md 接在 reply_text 那一条末尾）；关着时不带，system 和没有
+ * 这一项时逐字节相同。
  * 清空的段没有摘要，在摘要的位置写「更早的对话已在某时被清空」，时间是这一段写入的时刻。摘要那一节的头一句、
  * 清空的那一句末尾可以接调用方给的附注（priorNotes，见 PriorNotes）。
  * 各节的文字来自这次读到的提示词文件
@@ -285,7 +285,7 @@ export function localDay(iso: string): string {
 }
 
 /** 日期加星期：`2026-12-19（周六）`，按本机时区（合并记忆的指令里的今天、cutoff） */
-export function dayWithWeekday(date: Date): string {
+function dayWithWeekday(date: Date): string {
   return `${localDay(date.toISOString())}（${weekdayNames[date.getDay()]}）`;
 }
 
@@ -320,7 +320,7 @@ export function mergeInput(
  * 合并请求里一条记忆的写法：`#` 加编号、全角括号里的新增和最后改动的日期（按本机时区）、内容，如
  * `#d81031（新增 2026-12-08，改动 2026-12-14）小明（uid 123）：……`
  */
-export function mergeLine({
+function mergeLine({
   ref,
   createdAt,
   updatedAt,

@@ -13,15 +13,10 @@ import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
 import { isRejectedRequest } from './image-fallback.js';
 import { silentLogger, type Logger } from './logger.js';
 import type { Message, ReplyImage } from './message.js';
-import { combineSteps, toCallTokens, toUsage } from './model.js';
+import { combineSteps, toUsage } from './model.js';
+import { drainStream, recordModelCall } from './model-call.js';
 import { fill, type PromptSource, type PromptTexts } from './prompt-files.js';
-import type {
-  CaptionKind,
-  ConversationStore,
-  ImageCaption,
-  ModelCall,
-  Storage,
-} from './storage/types.js';
+import type { CaptionKind, ConversationStore, ImageCaption, Storage } from './storage/types.js';
 import { isStoredToolContent, toolContentImages } from './tool-content.js';
 
 // 图片的描述：另一个模型看过原图写的一段文字，按图的内容（SHA-256）存一份，所有会话共用。这里只管写和存；
@@ -144,13 +139,7 @@ export function captionImagesOf(message: Message): CaptionImage[] {
   const images = new Map<string, CaptionImage>();
   for (const url of urls) {
     if (images.has(url) || unreadable.has(url) || imageMediaTypeOf(url) === undefined) continue;
-    const sticker = stickers.get(url);
-    images.set(
-      url,
-      sticker
-        ? { url, kind: 'sticker', ...(sticker.emoji === undefined ? {} : { emoji: sticker.emoji }) }
-        : { url, kind: 'image' },
-    );
+    images.set(url, captionImage(url, stickers.get(url)));
   }
   return [...images.values()];
 }
@@ -170,21 +159,23 @@ export function captionImagesFrom(images: readonly ReplyImage[]): CaptionImage[]
   const found = new Map<string, CaptionImage>();
   for (const { url, sticker } of images) {
     if (found.has(url) || imageMediaTypeOf(url) === undefined) continue;
-    found.set(
-      url,
-      sticker
-        ? { url, kind: 'sticker', ...(sticker.emoji === undefined ? {} : { emoji: sticker.emoji }) }
-        : { url, kind: 'image' },
-    );
+    found.set(url, captionImage(url, sticker));
   }
   return [...found.values()];
+}
+
+/** 一张图要写的描述：是贴纸时（给了 sticker）种类是贴纸，带着贴纸自带的 emoji（有时才有），否则是图片 */
+function captionImage(url: string, sticker: { emoji?: string } | undefined): CaptionImage {
+  return sticker
+    ? { url, kind: 'sticker', ...(sticker.emoji === undefined ? {} : { emoji: sticker.emoji }) }
+    : { url, kind: 'image' };
 }
 
 /**
  * 写描述那次调用的 instructions：照片和图片是 image-caption.md；贴纸是 sticker-caption.md，带着 emoji 时另起一行接
  * sticker-emoji.md（填上 emoji；文件的内容是空的时不接）
  */
-export function captionInstructions(
+function captionInstructions(
   texts: PromptTexts,
   kind: CaptionKind,
   emoji: string | undefined,
@@ -384,18 +375,11 @@ export function createCaptioner({
         // 错误经 stream 交给这里；不传时 SDK 把整个错误对象打到 stderr
         onError: () => {},
       });
-      let failure: { error: unknown } | undefined;
-      for await (const part of stream.stream) {
-        if (part.type === 'error') failure ??= { error: part.error };
-        if (part.type === 'abort') {
-          failure ??= {
-            error: closing.signal.aborted
-              ? new DOMException('描述图片被中止', 'AbortError')
-              : new DOMException(timeoutText, 'TimeoutError'),
-          };
-        }
-      }
-      if (failure) throw failure.error;
+      await drainStream(stream.stream, () =>
+        closing.signal.aborted
+          ? new DOMException('描述图片被中止', 'AbortError')
+          : new DOMException(timeoutText, 'TimeoutError'),
+      );
       const [total, steps, text, reason] = await Promise.all([
         stream.usage,
         stream.steps,
@@ -446,36 +430,29 @@ export function createCaptioner({
     const durationMs = Date.now() - startedAt;
 
     // 模型调用表：记在要这张图的会话下
-    const finished = result.type === 'done' || result.type === 'empty';
-    const firstOutputAt = tracker.firstOutputAt();
-    const call: ModelCall = {
-      purpose: 'caption',
-      model: model.modelId,
-      startedAt: new Date(startedAt).toISOString(),
-      durationMs,
-      firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
-      attempts: tracker.stats.attempts,
-      outcome:
-        result.type === 'done'
-          ? 'completed'
-          : result.type === 'empty'
-            ? 'empty'
-            : result.type === 'aborted'
-              ? 'aborted'
-              : 'failed',
-      ...(finished ? { finishReason, ...(usage && toCallTokens(usage)) } : {}),
-      ...('error' in result ? { error: errorKind(result.error) } : {}),
-      steps: tracker.steps(),
-      toolCalls: 0,
-    };
-    try {
-      await job.target.store.recordCall(call);
-    } catch (error) {
-      logger.error(
-        { ...fields, purpose: 'caption', error: summarizeError(error) },
-        'model_call.record_failed',
-      );
-    }
+    await recordModelCall(
+      job.target.store,
+      {
+        kind: { purpose: 'caption' },
+        model: model.modelId,
+        startedAt,
+        durationMs,
+        tracker,
+        outcome:
+          result.type === 'done'
+            ? 'completed'
+            : result.type === 'empty'
+              ? 'empty'
+              : result.type === 'aborted'
+                ? 'aborted'
+                : 'failed',
+        finishReason,
+        usage,
+        ...('error' in result ? { error: result.error } : {}),
+        toolCalls: 0,
+      },
+      { logger, logFields: { ...fields, purpose: 'caption' } },
+    );
 
     const end = {
       ...logFields,

@@ -3,16 +3,14 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  accountOf,
   createConversation,
   createFileUploads,
   createMemoryFileStore,
   createMemoryStorage,
-  createMemoryStore,
   createModel,
   createRequestRecorder,
+  createSecrets,
   defineTool,
-  expiryMarginMs,
   installTools,
   openRequestLog,
   TextAndImages,
@@ -25,6 +23,9 @@ import {
   type ToolDefinition,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
+import { fixedSettings } from './test-kit.js';
+import { accountOf, expiryMarginMs } from './file-refs.js';
+import { createMemoryStore } from './storage/memory.js';
 
 // 通过 Files API 发送图片（file-refs.ts）：上传、去重、过期、失败照发数据，请求里的引用（经真的 openai-compatible
 // provider，看发出去的请求体），文件 id 失效时用数据重发，请求记录。模型服务是测试里的假 fetch：/files 收 multipart、
@@ -260,14 +261,16 @@ function conversationWith({
   conversationId?: string;
 }) {
   const conversation = createConversation({
-    model: createModel({ baseURL, apiKey, modelId: 'm', fetch }),
+    settings: fixedSettings({
+      model: createModel({ baseURL, apiKey, modelId: 'm', fetch }),
+      maxRetries: 0,
+      ...(uploads ? { fileUploads: uploads } : {}),
+    }),
     prompts: testPrompts('你是测试助手'),
     store,
     fileStore,
     logger,
-    maxRetries: 0,
     tools: installTools(tools, {}).tools,
-    ...(uploads ? { fileUploads: uploads } : {}),
     ...(conversationId ? { conversationId } : {}),
   });
   cleanups.push(() => conversation.close());
@@ -588,13 +591,15 @@ describe('请求里的引用', () => {
     service.expire();
     const store = createMemoryStore();
     const conversation = createConversation({
-      model: createModel({ baseURL, apiKey, modelId: 'm', fetch: service.fetch }),
+      settings: fixedSettings({
+        model: createModel({ baseURL, apiKey, modelId: 'm', fetch: service.fetch }),
+        maxRetries: 2,
+        fileUploads: uploads,
+      }),
       prompts: testPrompts('你是测试助手'),
       store,
       fileStore: createMemoryFileStore(),
       logger,
-      maxRetries: 2,
-      fileUploads: uploads,
     });
     cleanups.push(() => conversation.close());
     await conversation.append({ author: alice, text: '看图', files: [cat] });
@@ -720,15 +725,17 @@ describe('请求里的引用', () => {
         supportsMultiPartToolContent: true,
       })('m');
       const conversation = createConversation({
-        model:
-          model === 'plain'
-            ? plain
-            : createModel({ baseURL, apiKey, modelId: 'm', fetch: service.fetch }),
+        settings: fixedSettings({
+          model:
+            model === 'plain'
+              ? plain
+              : createModel({ baseURL, apiKey, modelId: 'm', fetch: service.fetch }),
+          maxRetries: 0,
+        }),
         prompts: testPrompts('你是测试助手'),
         store,
         fileStore,
         logger,
-        maxRetries: 0,
         tools: installTools([sendTool([kept], [fresh])], {}).tools,
       });
       cleanups.push(() => conversation.close());
@@ -752,7 +759,12 @@ describe('请求记录', () => {
     const fileStore = createMemoryFileStore();
     const requestLog = openRequestLog({ path: ':memory:', fileStore, retentionDays: 0 });
     cleanups.push(() => requestLog.close());
-    const recorder = createRequestRecorder({ log: requestLog, logger, fetch: service.fetch });
+    const recorder = createRequestRecorder({
+      log: requestLog,
+      logger,
+      secrets: createSecrets([]),
+      fetch: service.fetch,
+    });
     const uploads = uploadsFor(service, { logger, fetch: recorder.fetch });
     const [cat, fresh] = [png(1), png(2)];
     const { round } = conversationWith({
