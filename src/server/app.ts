@@ -35,7 +35,7 @@ import type { Views } from './views.js';
  * - /api/auth：查登录状态、登录、退出登录、改密码，见 auth/service.ts；
  * - GET /api/health：服务此刻的状态（JSON）；
  * - GET /api/events：SSE，见 events.ts；
- * - 会话、消息、已读、今日概况、文件：见 api.ts；
+ * - 会话、消息、已读、数据统计、文件：见 api.ts；
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
  * - 记忆：见 memories/api.ts；

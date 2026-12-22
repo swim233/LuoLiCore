@@ -26,6 +26,7 @@ import {
   openConversation,
   refreshToday,
 } from './sync';
+import { dateInZone } from '../lib/date-in-zone';
 import type {
   AvatarEvent,
   ConversationRow,
@@ -61,20 +62,6 @@ const RETRY_MS = 3000;
 const DAY_CHECK_MS = 30_000;
 /** 「立即重连」：start() 里定义，停掉以后是 null */
 let reconnectNow: (() => void) | null = null;
-
-/** 现在在这个时区是哪一天，YYYY-MM-DD */
-function dateIn(timeZone: string, now = new Date()): string | null {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(now);
-  } catch {
-    return null;
-  }
-}
 
 export const liveSource: DataSource = {
   kind: 'live',
@@ -193,7 +180,7 @@ export const liveSource: DataSource = {
     const checkDay = () => {
       const t = db.today;
       if (stopped || !t || document.visibilityState !== 'visible') return;
-      const now = dateIn(t.timeZone);
+      const now = dateInZone(t.timeZone, Date.now());
       if (now && now !== t.date) void refreshToday();
     };
     const dayTimer = setInterval(checkDay, DAY_CHECK_MS);

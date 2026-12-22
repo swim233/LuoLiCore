@@ -5,7 +5,7 @@ import { timeline } from './cues';
 import type { Cue, Timeline, Upd } from './cues';
 import { Tw } from './tween';
 
-/* 今日概况入场和更新动画的引擎（补间 Tw 见 tween.ts，时间表见 cues.ts）。
+/* 数据统计入场和更新动画的引擎（补间 Tw 见 tween.ts，时间表见 cues.ts）。
    - Clock：一个窗口（桌面卡片或全屏）一份。管「入场开始了没有、从哪一刻起」和逐帧的重渲染：所有 Tw 在同一帧里按同一个钟读值。
      没有在走的 Tw 时不排下一帧（keepUntil 记着最晚的结束时刻）。
    - 部件里用 useAnim() 拿到钟（并订阅它：每一帧、开始入场时都重渲染），用 useTw、useTws 管一个、一串 Tw。 */
@@ -75,19 +75,27 @@ export const AnimCtx = createContext<Clock | null>(null);
 /** 拿到本窗口的钟，并订阅它（每一帧、开始入场时重渲染） */
 export function useAnim(): Clock {
   const clock = useContext(AnimCtx);
-  if (!clock) throw new Error('今日概况的动画：缺 AnimCtx');
+  if (!clock) throw new Error('数据统计的动画：缺 AnimCtx');
   useSyncExternalStore(clock.subscribe, clock.snapshot);
   return clock;
 }
 
 /** 管一个 Tw：每次渲染校准一下，让钟记着它走到几时。返回它和这一刻的值。
-    enter：挂上时入场已经开始过的话，从 0 走一遍（见 Tw.enter） */
-export function useTw(clock: Clock, target: number, cue: Cue, upd: Upd, enter = false) {
+    enter：挂上时入场已经开始过的话，从 0 走一遍（见 Tw.enter）；jump：挂上时直接到位（见 Tw.jump） */
+export function useTw(
+  clock: Clock,
+  target: number,
+  cue: Cue,
+  upd: Upd,
+  enter = false,
+  jump = false,
+) {
   const ref = useRef<Tw>(null);
   const now = performance.now();
   if (!ref.current) {
     ref.current = new Tw();
     if (enter) ref.current.enter(clock, target, cue, now);
+    else if (jump) ref.current.jump(clock, target, now);
   }
   const tw = ref.current;
   tw.sync(clock, target, cue, upd, now);

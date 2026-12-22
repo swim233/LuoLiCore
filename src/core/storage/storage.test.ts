@@ -1210,6 +1210,8 @@ describe.each([
       );
 
       expect(await storage.callSummary(today)).toEqual({
+        calls: 7,
+        callsBefore: 1,
         replies: 3,
         failedReplies: 1,
         inputTokens: 120 * 3 + 50 + 1000 + 7,
@@ -1227,10 +1229,40 @@ describe.each([
           merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
           worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         },
-        replyTiming: { averageMs: 1500, maxMs: 1500, firstOutputAverageMs: 400 },
-        repliesByConversation: [
-          { conversationId: b, title: undefined, replies: 2 },
-          { conversationId: a, title: '甲', replies: 1 },
+        replyTiming: {
+          replies: 3,
+          totalMs: 4500,
+          maxMs: 1500,
+          firstOutputReplies: 3,
+          firstOutputTotalMs: 1200,
+        },
+        byConversation: [
+          {
+            conversationId: b,
+            title: undefined,
+            replies: 2,
+            inputTokens: 240,
+            cacheReadTokens: 200,
+            outputTokens: 60,
+          },
+          // 中止的也算 token
+          {
+            conversationId: a,
+            title: '甲',
+            replies: 1,
+            inputTokens: 127,
+            cacheReadTokens: 200,
+            outputTokens: 60,
+          },
+          // 没有回复，只有失败的那次和摘要的 token
+          {
+            conversationId: c,
+            title: '丙',
+            replies: 0,
+            inputTokens: 1050,
+            cacheReadTokens: 800,
+            outputTokens: 200,
+          },
         ],
         replyStarts: [
           '2026-10-30T16:00:00.000Z',
@@ -1277,6 +1309,8 @@ describe.each([
       const zero = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
       const empty = await storage.callSummary('2026-10-30T00:00:00.000Z');
       expect(empty).toEqual({
+        calls: 0,
+        callsBefore: 0,
         replies: 0,
         failedReplies: 0,
         inputTokens: 0,
@@ -1290,24 +1324,23 @@ describe.each([
           merge: zero,
           worker: zero,
         },
-        repliesByConversation: [],
+        byConversation: [],
         replyStarts: [],
         tokensByStart: [],
       });
       // 没有回复时没有耗时（不是 0）
       expect('replyTiming' in empty).toBe(false);
 
+      const one = { inputTokens: 120, cacheReadTokens: 100, outputTokens: 30 };
       const first = await storage.createConversation({ platform: 'cli', title: '先' });
       const second = await storage.createConversation({ platform: 'cli', title: '后' });
       await (await storage.openConversation(second)).recordCall(call());
       await (await storage.openConversation(first)).recordCall(call());
 
-      expect((await storage.callSummary('2026-10-30T00:00:00.000Z')).repliesByConversation).toEqual(
-        [
-          { conversationId: first, title: '先', replies: 1 },
-          { conversationId: second, title: '后', replies: 1 },
-        ],
-      );
+      expect((await storage.callSummary('2026-10-30T00:00:00.000Z')).byConversation).toEqual([
+        { conversationId: first, title: '先', replies: 1, ...one },
+        { conversationId: second, title: '后', replies: 1, ...one },
+      ]);
     });
 
     it('callSummary：replyStarts 是正常完成的回复的开始时刻，从早到晚，条数等于 replies', async () => {
@@ -1543,7 +1576,7 @@ describe.each([
       expect(sum('outputTokens')).toBe(summary.outputTokens);
     });
 
-    it('callSummary：回复的耗时只算正常完成的回复；首段输出只在记了的回复里平均', async () => {
+    it('callSummary：回复的耗时只算正常完成的回复；首段输出只算记了的回复', async () => {
       const storage = await open();
       const a = await storage.openConversation(
         await storage.createConversation({ platform: 'telegram' }),
@@ -1586,26 +1619,32 @@ describe.each([
 
       const summary = await storage.callSummary(since);
       expect(summary.replies).toBe(3);
-      // 平均 7001 / 3 = 2333.67 → 2334；首段输出 (300 + 600) / 2 = 450
       expect(summary.replyTiming).toEqual({
-        averageMs: 2334,
+        replies: 3,
+        totalMs: 7001,
         maxMs: 4001,
-        firstOutputAverageMs: 450,
+        firstOutputReplies: 2,
+        firstOutputTotalMs: 900,
       });
     });
 
-    it('callSummary：有回复、但都没记首段输出时间时，只有平均与最长', async () => {
+    it('callSummary：有回复、但都没记首段输出时间时，首段输出的次数与和是 0', async () => {
       const storage = await open();
       const store = await storage.openConversation(
         await storage.createConversation({ platform: 'cli' }),
       );
       await store.recordCall(call({ durationMs: 800, firstOutputMs: undefined }));
-      // 失败的回复有首段输出时间，也不拿来平均
+      // 失败的回复有首段输出时间，也不算
       await store.recordCall(call({ outcome: 'failed', firstOutputMs: 50 }));
 
       const summary = await storage.callSummary('2026-10-30T00:00:00.000Z');
-      expect(summary.replyTiming).toEqual({ averageMs: 800, maxMs: 800 });
-      expect('firstOutputAverageMs' in summary.replyTiming!).toBe(false);
+      expect(summary.replyTiming).toEqual({
+        replies: 1,
+        totalMs: 800,
+        maxMs: 800,
+        firstOutputReplies: 0,
+        firstOutputTotalMs: 0,
+      });
     });
 
     it('callSummary：今天只有失败、中止的回复和摘要时，没有回复的耗时', async () => {
@@ -1623,6 +1662,225 @@ describe.each([
       expect(summary.replies).toBe(0);
       expect(summary.replyTiming).toBeUndefined();
       expect('replyTiming' in summary).toBe(false);
+    });
+
+    it('callTotals：几段时间各自的汇总，和给的先后一一对应，含开头、不含结尾；各段可以重叠，加起来等于整段', async () => {
+      const storage = await open();
+      const a = await storage.createConversation({ platform: 'telegram', title: '甲' });
+      const b = await storage.createConversation({ platform: 'web' });
+      const storeA = await storage.openConversation(a);
+      const storeB = await storage.openConversation(b);
+      const at = (time: string) => `2026-10-${time}:00.000Z`;
+      const tokens = (inputTokens: number, cacheReadTokens: number, outputTokens: number) => ({
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+      });
+      // 28 日：0 点整开始的回复，23:59 开始的摘要
+      await storeA.recordCall(call({ startedAt: at('28T00:00'), ...tokens(100, 80, 10) }));
+      await storeB.recordCall(
+        call({ purpose: 'summary', startedAt: at('28T23:59'), ...tokens(1000, 0, 200) }),
+      );
+      // 29 日没有。30 日：乙两次回复、甲一次，一次没记首段输出；失败的什么都没记到；中止的算 token
+      await storeB.recordCall(
+        call({ startedAt: at('30T00:00'), durationMs: 700, ...tokens(20, 10, 2) }),
+      );
+      await storeB.recordCall(
+        call({
+          startedAt: at('30T05:00'),
+          durationMs: 9000,
+          firstOutputMs: undefined,
+          ...tokens(30, 0, 3),
+        }),
+      );
+      await storeA.recordCall(
+        call({ startedAt: at('30T06:00'), durationMs: 300, ...tokens(40, 0, 4) }),
+      );
+      await storeA.recordCall(
+        call({
+          startedAt: at('30T07:00'),
+          outcome: 'failed',
+          durationMs: 99_000,
+          inputTokens: undefined,
+          cacheReadTokens: undefined,
+          outputTokens: undefined,
+        }),
+      );
+      await storeA.recordCall(
+        call({ startedAt: at('30T08:00'), outcome: 'aborted', ...tokens(5, 1, 0) }),
+      );
+      await storeA.recordCall(
+        call({ purpose: 'merge', startedAt: at('30T09:00'), ...tokens(7, 0, 1) }),
+      );
+
+      const day = (date: number) => ({
+        since: at(`${date}T00:00`),
+        until: at(`${date + 1}T00:00`),
+      });
+      const zero = tokens(0, 0, 0);
+      const none = {
+        reply: zero,
+        summary: zero,
+        curate: zero,
+        caption: zero,
+        merge: zero,
+        worker: zero,
+      };
+      const [last, empty, first, whole] = await storage.callTotals([
+        day(30),
+        day(29),
+        day(28),
+        { since: at('28T00:00'), until: at('31T00:00') },
+      ]);
+      expect(first).toEqual({
+        calls: 2,
+        replies: 1,
+        failedReplies: 0,
+        tokensByPurpose: { ...none, reply: tokens(100, 80, 10), summary: tokens(1000, 0, 200) },
+        replyTiming: {
+          replies: 1,
+          totalMs: 1500,
+          maxMs: 1500,
+          firstOutputReplies: 1,
+          firstOutputTotalMs: 400,
+        },
+        byConversation: [
+          { conversationId: a, title: '甲', replies: 1, ...tokens(100, 80, 10) },
+          { conversationId: b, title: undefined, replies: 0, ...tokens(1000, 0, 200) },
+        ],
+      });
+      expect(empty).toEqual({
+        calls: 0,
+        replies: 0,
+        failedReplies: 0,
+        tokensByPurpose: none,
+        byConversation: [],
+      });
+      expect(last).toEqual({
+        calls: 6,
+        replies: 3,
+        failedReplies: 1,
+        tokensByPurpose: { ...none, reply: tokens(95, 11, 9), merge: tokens(7, 0, 1) },
+        replyTiming: {
+          replies: 3,
+          totalMs: 10_000,
+          maxMs: 9000,
+          firstOutputReplies: 2,
+          firstOutputTotalMs: 800,
+        },
+        byConversation: [
+          { conversationId: b, title: undefined, replies: 2, ...tokens(50, 10, 5) },
+          { conversationId: a, title: '甲', replies: 1, ...tokens(52, 1, 5) },
+        ],
+      });
+      expect(whole).toMatchObject({
+        calls: 8,
+        replies: 4,
+        failedReplies: 1,
+        tokensByPurpose: { reply: tokens(195, 91, 19), summary: tokens(1000, 0, 200) },
+        // 都是两次：按会话建立先后
+        byConversation: [{ conversationId: a }, { conversationId: b }],
+      });
+      expect(await storage.callTotals([])).toEqual([]);
+    });
+
+    it('各会话的 token：六种用途、各种结果都算，加起来等于总数；只有 token 的会话也列，回复和 token 都没有的不列', async () => {
+      const storage = await open();
+      const titles = ['都有', '只有摘要', '只描述过图片', '没记到数的失败', '没有调用'];
+      const ids: string[] = [];
+      for (const title of titles) {
+        ids.push(await storage.createConversation({ platform: 'telegram', title }));
+      }
+      const record = async (i: number, fields: Partial<ModelCall>) =>
+        (await storage.openConversation(ids[i]!)).recordCall(call(fields));
+      const tokens = (inputTokens?: number, cacheReadTokens?: number, outputTokens?: number) => ({
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+      });
+      await record(2, { purpose: 'caption', ...tokens(600, 0, 80) });
+      await record(1, { purpose: 'summary', ...tokens(1000, 900, 200) });
+      await record(0, tokens(100, 80, 10));
+      await record(0, { purpose: 'curate', ...tokens(300, 250, 40) });
+      await record(0, { purpose: 'merge', ...tokens(900, 0, 120) });
+      // worker 记在派它的会话下，不算回复
+      await record(0, { purpose: 'worker', replyId: 'w1', ...tokens(5000, 4000, 300) });
+      await record(0, { outcome: 'failed', ...tokens(5) });
+      await record(0, { outcome: 'aborted', ...tokens(7, 3, 1) });
+      await record(3, { outcome: 'failed', ...tokens() });
+
+      const summary = await storage.callSummary('2026-10-30T00:00:00.000Z');
+      expect(summary.byConversation).toEqual([
+        { conversationId: ids[0], title: '都有', replies: 1, ...tokens(6312, 4333, 471) },
+        { conversationId: ids[1], title: '只有摘要', replies: 0, ...tokens(1000, 900, 200) },
+        { conversationId: ids[2], title: '只描述过图片', replies: 0, ...tokens(600, 0, 80) },
+      ]);
+      const sum = (key: 'inputTokens' | 'cacheReadTokens' | 'outputTokens') =>
+        summary.byConversation.reduce((total, own) => total + own[key], 0);
+      expect(sum('inputTokens')).toBe(summary.inputTokens);
+      expect(sum('cacheReadTokens')).toBe(summary.cacheReadTokens);
+      expect(sum('outputTokens')).toBe(summary.outputTokens);
+    });
+
+    it('库里有不认得的用途（新版本写的，退回旧版本时）：不出错，次数和总数照算，按用途的不列，回复不受影响', async () => {
+      const storage = await open();
+      const store = await storage.openConversation(
+        await storage.createConversation({ platform: 'cli' }),
+      );
+      const future = 'future' as ModelCall['purpose'];
+      await store.recordCall(call({ startedAt: '2026-10-29T12:00:00.000Z', purpose: future }));
+      await store.recordCall(call({ startedAt: '2026-10-30T12:00:00.000Z', purpose: future }));
+      await store.recordCall(call({ startedAt: '2026-10-30T13:00:00.000Z' }));
+
+      const since = '2026-10-30T00:00:00.000Z';
+      const zero = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
+      const one = { inputTokens: 120, cacheReadTokens: 100, outputTokens: 30 };
+      const none = {
+        reply: zero,
+        summary: zero,
+        curate: zero,
+        caption: zero,
+        merge: zero,
+        worker: zero,
+      };
+      const today = await storage.callSummary(since);
+      expect(today).toMatchObject({
+        calls: 2,
+        callsBefore: 1,
+        replies: 1,
+        inputTokens: 240,
+        cacheReadTokens: 200,
+        outputTokens: 60,
+        tokensByStart: [one, one],
+      });
+      expect(today.tokensByPurpose).toEqual({ ...none, reply: one });
+      const [before] = await storage.callTotals([
+        { since: '2026-10-29T00:00:00.000Z', until: since },
+      ]);
+      expect(before).toEqual({
+        calls: today.callsBefore,
+        replies: 0,
+        failedReplies: 0,
+        tokensByPurpose: none,
+        byConversation: [],
+      });
+    });
+
+    it('firstCallAt：最早开始的那次调用，不看写入的先后、用途和结果；一次都没有时没有', async () => {
+      const storage = await open();
+      expect(await storage.firstCallAt()).toBeUndefined();
+      const a = await storage.openConversation(
+        await storage.createConversation({ platform: 'cli' }),
+      );
+      const b = await storage.openConversation(
+        await storage.createConversation({ platform: 'cli' }),
+      );
+      await a.recordCall(call({ startedAt: '2026-10-30T12:00:00.000Z' }));
+      await b.recordCall(
+        call({ startedAt: '2026-10-29T12:00:00.000Z', purpose: 'summary', outcome: 'failed' }),
+      );
+      await a.recordCall(call({ startedAt: '2026-10-31T12:00:00.000Z' }));
+      expect(await storage.firstCallAt()).toBe('2026-10-29T12:00:00.000Z');
     });
 
     it('toolCallTotals：某时刻以来各工具的调用次数与失败次数，跨会话汇总，按工具名排列', async () => {

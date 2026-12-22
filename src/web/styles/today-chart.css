@@ -1,4 +1,4 @@
-/* ---------- 今日概况的图和 token 消耗分布 ----------
+/* ---------- 数据统计的图和 token 消耗分布 ----------
    标记在 widgets/today/TodayChart.tsx、ReplyChart.tsx、TokenChart.tsx、chart-parts.tsx、TokenUse.tsx；悬停长高和动画的样式在 today-anim.css。 */
 
 /* token 三项的颜色：只写在这里 */

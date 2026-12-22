@@ -7,7 +7,7 @@ import { barLayout } from './tokens';
 import { Title } from '@luoli/ui/controls';
 import type { TodaySummary } from '../../model/types';
 
-/* 全屏「今日概况」的「token 消耗分布」：每种用途一行，名字、一根横条、输入和输出的数、占比。
+/* 全屏「数据统计」的「token 消耗分布」：每种用途一行，名字、一根横条、输入和输出的数、占比。
    横条的长短是这种用途占全部（输入加输出）的比例，分命中缓存、未命中、输出三段，颜色同图；读屏用右边的数。
    入场时横条从 0 伸长，新数据来了从旧的长短走到新的。 */
 const tokens = (n: number) => Math.round(n).toLocaleString('en-US');

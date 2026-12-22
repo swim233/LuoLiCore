@@ -61,7 +61,7 @@ afterEach(async () => {
 });
 
 describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
-  it('整理过的消息与实时事件里都有；网页会话的标题也进今日概况', async () => {
+  it('整理过的消息与实时事件里都有；网页会话的标题也进今天的汇总', async () => {
     const model = scripted(
       [
         { type: 'reasoning-start', id: 'r' },
@@ -126,7 +126,17 @@ describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
     expect(by(ends, 'c4')).not.toHaveProperty('summary');
 
     const today = (await (await service.request('/api/today')).json()) as TodaySummary;
-    expect(today.conversations).toEqual([{ id, title: '帮我看看这几个网址', replies: 1 }]);
+    const { inputTokens, cacheReadTokens, outputTokens } = today;
+    expect(today.conversations).toEqual([
+      {
+        id,
+        title: '帮我看看这几个网址',
+        replies: 1,
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+      },
+    ]);
   });
 });
 

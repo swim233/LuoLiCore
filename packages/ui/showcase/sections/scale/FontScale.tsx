@@ -44,7 +44,7 @@ export function FontScale() {
             </div>
             <b style={{ fontSize: `var(${d.name})` }}>1,284</b>
             <span className="sc-dim">
-              {d.px === 28 ? '今日概况数字格里的数字' : '今日概况头条的大数字'}
+              {d.px === 28 ? '数据统计数字格里的数字' : '数据统计头条的大数字'}
             </span>
           </div>
         ))}

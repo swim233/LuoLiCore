@@ -1,4 +1,4 @@
-/* ---------- 今日概况的动画：widgets/today/anim/ 和 ReplyChart.tsx、TokenChart.tsx 用到的几条样式 ----------
+/* ---------- 数据统计的动画：widgets/today/anim/ 和 ReplyChart.tsx、TokenChart.tsx 用到的几条样式 ----------
    数字 .ta-num：先写一份最终的字（.ta-num-size，看不见，只用来撑宽），数字（.ta-num-live）叠在它上面，靠左，右对齐的数字（data-align='end'）靠右；
    所以数字空着、位数变了的时候，旁边的东西都不动。滚动期间字是白的、等宽数字、inline-block 由库的 .ll-roll 给。 */
 .ta-num {

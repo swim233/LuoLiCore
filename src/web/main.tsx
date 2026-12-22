@@ -20,6 +20,7 @@ import './styles/chat.css';
 import './styles/card-today.css';
 import './styles/today-full.css';
 import './styles/today-chart.css';
+import './styles/stats-range.css';
 import './styles/today-rank.css';
 import './styles/today-anim.css';
 import './styles/tasks-full.css';

@@ -1,11 +1,13 @@
-/* token 数在卡片上的缩写，写法同 Telegram 回复尾部（src/telegram/footer.ts 的 formatCount；网页不能引它的代码，这里照规则另写一份）：
-   不到 1000 原样；1000 以上除以 1000、四舍五入到一位小数加 k（小数是 0 不写）；写出来到了 1000k 的及更大的，除以 1000000 同样写，加 M。
-   4096 是 4.1k，203792 是 203.8k，999950 是 1M。全用整数运算（先算出十分位的个数），不经过二进制小数。 */
+import type { TodaySummary } from '../../model/types';
+
+/* token 数在卡片上的缩写，规则同 Telegram 回复尾部（那边的 k 是小写）（src/telegram/footer.ts 的 formatCount；网页不能引它的代码，这里照规则另写一份）：
+   不到 1000 原样；1000 以上除以 1000、四舍五入到一位小数加 K（小数是 0 不写）；写出来到了 1000K 的及更大的，除以 1000000 同样写，加 M。
+   4096 是 4.1K，203792 是 203.8K，999950 是 1M。全用整数运算（先算出十分位的个数），不经过二进制小数。 */
 export function abbrCount(count: number): string {
   const n = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
   if (n < 1000) return String(n);
   const tenthsOfK = roundDiv(n, 100);
-  if (tenthsOfK < 10_000) return `${trimmed(tenthsOfK)}k`;
+  if (tenthsOfK < 10_000) return `${trimmed(tenthsOfK)}K`;
   return `${trimmed(roundDiv(n, 100_000))}M`;
 }
 /** 四舍五入的整数除法（只用在非负数上） */
@@ -44,21 +46,31 @@ export function sharesOf(values: readonly number[]): number[] {
   return tenths.map((t) => t / 10);
 }
 
-/** 栏头里「今天」后面那句：「12 月 8 日 · 周二 · 时区 Asia/Singapore」。date 是 YYYY-MM-DD（核心服务的时区的今天）；认不出日期时是空串，没有时区时不写后一段 */
-export function dateLine(date: string, timeZone: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  if (!m) return '';
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const week = '日一二三四五六'[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()];
-  return [`${mo} 月 ${d} 日`, `周${week}`, ...(timeZone ? [`时区 ${timeZone}`] : [])].join(' · ');
-}
-
 /** 缓存命中：命中的 token ÷ 输入 token（没有输入时是 0） */
 export const cacheRatio = (cacheRead: number, input: number) => (input > 0 ? cacheRead / input : 0);
 
 /** 失败率：失败 ÷（回复 + 失败）（都是 0 时是 0） */
 export const failRatio = (failed: number, replies: number) =>
   failed + replies > 0 ? failed / (failed + replies) : 0;
+
+/** 平均耗时、最长耗时、首段输出的平均，毫秒；平均四舍五入到整数 */
+interface ReplyTimes {
+  averageMs: number;
+  maxMs: number;
+  /** 只在记了首段输出时间的回复里平均；一个都没记时没有 */
+  firstOutputAverageMs?: number;
+}
+/** 服务给的耗时合计除成平均；没有回复时没有 */
+export function replyTimes(t: TodaySummary['replyTiming']): ReplyTimes | undefined {
+  if (!t || t.replies <= 0) return undefined;
+  return {
+    averageMs: Math.round(t.totalMs / t.replies),
+    maxMs: t.maxMs,
+    ...(t.firstOutputReplies > 0
+      ? { firstOutputAverageMs: Math.round(t.firstOutputTotalMs / t.firstOutputReplies) }
+      : {}),
+  };
+}
 
 type PurposeKey = 'reply' | 'summary' | 'curate' | 'caption' | 'merge';
 /** 五行在界面上的叫法，按行的顺序。worker 的并在「回复」那一行里（用户定的，以后可能单独一行） */
@@ -119,7 +131,7 @@ export function purposeRows(
   return rows.map((r, i) => ({ ...r, share: shares[i] }));
 }
 
-/** 把写出来的数拆成数字和单位两种段：数字、千位的逗号、小数点是数字，别的（k、M、%、秒、分）是单位，单位两边的空格去掉 */
+/** 把写出来的数拆成数字和单位两种段：数字、千位的逗号、小数点是数字，别的（K、M、%、秒、分）是单位，单位两边的空格去掉 */
 export function unitParts(text: string): Array<{ unit: boolean; text: string }> {
   return text
     .split(/([\d.,]+)/)

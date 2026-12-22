@@ -20,30 +20,58 @@ const base: TodaySummary = {
     merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
     worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   },
-  replyTiming: { averageMs: 4200, maxMs: 18600, firstOutputAverageMs: 1300 },
-  conversations: [{ id: 'c1', title: '读书会', replies: 43 }],
-  hours: Array.from({ length: 24 }, (_, h) => (h === 0 ? 43 : 0)),
+  replyTiming: {
+    replies: 43,
+    totalMs: 180_600,
+    maxMs: 18_600,
+    firstOutputReplies: 40,
+    firstOutputTotalMs: 52_000,
+  },
+  conversations: [
+    {
+      id: 'c1',
+      title: '读书会',
+      replies: 43,
+      inputTokens: 190_000,
+      cacheReadTokens: 150_000,
+      outputTokens: 9_500,
+    },
+    {
+      id: 'c2',
+      title: '只有 token',
+      replies: 0,
+      inputTokens: 10_000,
+      cacheReadTokens: 0,
+      outputTokens: 500,
+    },
+  ],
   slots: Array.from({ length: 288 }, (_, i) => (i === 0 ? 43 : 0)),
   tokenHours: Array.from({ length: 24 }, (_, h) =>
     h === 0
       ? { inputTokens: 200_000, cacheReadTokens: 150_000, outputTokens: 10_000 }
       : { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   ),
+  callsBeforeToday: 120,
 };
 const PRESETS: TodayPreset[] = ['sample', 'h0', 'h23'];
+/** 每小时的回复数：每个钟点的 12 段加起来 */
+const hoursOf = (t: TodaySummary) =>
+  Array.from({ length: 24 }, (_, h) =>
+    t.slots.slice(h * 12, h * 12 + 12).reduce((a, b) => a + b, 0),
+  );
 
-describe('今日概况的数据档位', () => {
+describe('数据统计的数据档位', () => {
   it('「实际」原样返回，现在是几点照核心服务的时区', () => {
     expect(applyTodayPreset(base, 'actual')).toBe(base);
     expect(presetNow('actual')).toBeNull();
   });
-  it('别的档位：24 项每小时的回复数，回复数等于各小时之和，别的项照原样', () => {
+  it('别的档位：288 项每 5 分钟的回复数，都是非负整数，加起来等于回复数，别的项照原样', () => {
     for (const p of PRESETS) {
       const t = applyTodayPreset(base, p);
-      expect(t.hours).toHaveLength(24);
-      expect(t.replies).toBe(t.hours.reduce((a, b) => a + b, 0));
+      expect(t.slots).toHaveLength(288);
+      expect(t.slots.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
+      expect(t.replies).toBe(t.slots.reduce((a, b) => a + b, 0));
       const changed = {
-        hours: 0,
         slots: 0,
         tokenHours: 0,
         replies: 0,
@@ -51,15 +79,24 @@ describe('今日概况的数据档位', () => {
         cacheReadTokens: 0,
         outputTokens: 0,
         tokensByPurpose: 0,
+        conversations: 0,
       };
       expect({ ...t, ...changed }).toEqual({ ...base, ...changed });
+      // 各会话的回复数照原样，只有 token 跟着总数重分
+      expect(t.conversations.map((c) => [c.id, c.title, c.replies])).toEqual(
+        base.conversations.map((c) => [c.id, c.title, c.replies]),
+      );
     }
   });
   it('示例是 demo 里的那一天：现在 19 点，合计 51', () => {
     const t = applyTodayPreset(base, 'sample');
     expect(t.replies).toBe(51);
     expect(presetNow('sample')).toEqual({ hour: 19, minute: 40 });
-    expect(t.hours.slice(20).every((v) => v === 0)).toBe(true);
+    expect(
+      hoursOf(t)
+        .slice(20)
+        .every((v) => v === 0),
+    ).toBe(true);
   });
   it('无回复：新的一天刚开始，数全是 0（token 按用途也是），没有耗时、没有各会话，现在几点照实际', () => {
     const t = applyTodayPreset(base, 'none');
@@ -71,7 +108,6 @@ describe('今日概况的数据档位', () => {
     );
     expect(t.replyTiming).toBeUndefined();
     expect(t.conversations).toEqual([]);
-    expect(t.hours.every((v) => v === 0)).toBe(true);
     expect(presetNow('none')).toBeNull();
     expect(t.slots).toHaveLength(288);
     expect(t.slots.every((v) => v === 0)).toBe(true);
@@ -83,28 +119,17 @@ describe('今日概况的数据档位', () => {
   it('0 点：现在是 0 点，这一小时 3 次', () => {
     const t = applyTodayPreset(base, 'h0');
     expect(presetNow('h0')).toEqual({ hour: 0, minute: 40 });
-    expect(t.hours[0]).toBe(3);
+    expect(hoursOf(t)[0]).toBe(3);
     expect(t.replies).toBe(3);
   });
   it('23 点：现在是 23 点，最多的在 21、22 点', () => {
     const t = applyTodayPreset(base, 'h23');
     expect(presetNow('h23')).toEqual({ hour: 23, minute: 40 });
-    const max = Math.max(...t.hours);
-    expect([21, 22]).toContain(t.hours.indexOf(max));
-    expect(t.hours.slice(0, 23).every((v) => v <= max)).toBe(true);
-    expect(t.hours[23]).toBeGreaterThan(0);
+    const hours = hoursOf(t);
+    expect([21, 22]).toContain(hours.indexOf(Math.max(...hours)));
+    expect(hours[23]).toBeGreaterThan(0);
   });
-  it('每 5 分钟的回复数：288 项，每个钟点的 12 段加起来正好是这一小时的数，各档位都是', () => {
-    for (const p of PRESETS) {
-      const t = applyTodayPreset(base, p);
-      expect(t.slots).toHaveLength(288);
-      expect(t.slots.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
-      t.hours.forEach((n, h) => {
-        expect(t.slots.slice(h * 12, h * 12 + 12).reduce((a, b) => a + b, 0)).toBe(n);
-      });
-    }
-  });
-  it('每小时的 token、总数、按用途的五项三处对得上，命中缓存不比输入多，各档位都是', () => {
+  it('每小时的 token、总数、按用途的六项、各会话的四处对得上，命中缓存不比输入多，各档位都是', () => {
     for (const p of PRESETS) {
       const t = applyTodayPreset(base, p);
       expect(t.tokenHours).toHaveLength(24);
@@ -114,8 +139,10 @@ describe('今日概况的数据档位', () => {
         const purposes = Object.values(t.tokensByPurpose);
         expect(purposes.every((v) => Number.isInteger(v[key]) && v[key] >= 0)).toBe(true);
         expect(purposes.reduce((a, v) => a + v[key], 0)).toBe(t[key]);
+        expect(t.conversations.every((v) => Number.isInteger(v[key]) && v[key] >= 0)).toBe(true);
+        expect(t.conversations.reduce((a, v) => a + v[key], 0)).toBe(t[key]);
       }
-      for (const v of [...t.tokenHours, ...Object.values(t.tokensByPurpose)])
+      for (const v of [...t.tokenHours, ...Object.values(t.tokensByPurpose), ...t.conversations])
         expect(v.cacheReadTokens).toBeLessThanOrEqual(v.inputTokens);
     }
   });
@@ -123,11 +150,12 @@ describe('今日概况的数据档位', () => {
     for (const p of PRESETS) {
       const { hour } = presetNow(p)!;
       const t = applyTodayPreset(base, p);
+      const hours = hoursOf(t);
       t.tokenHours.forEach((v, h) => {
-        if (t.hours[h] > 0) expect(v.inputTokens).toBeGreaterThan(0);
+        if (hours[h] > 0) expect(v.inputTokens).toBeGreaterThan(0);
         if (h > hour) expect(v.inputTokens + v.outputTokens).toBe(0);
       });
-      const quiet = t.tokenHours.filter((v, h) => v.inputTokens > 0 && t.hours[h] === 0);
+      const quiet = t.tokenHours.filter((v, h) => v.inputTokens > 0 && hours[h] === 0);
       expect(quiet.length > 0).toBe(p !== 'h0');
     }
   });
@@ -149,8 +177,11 @@ describe('今日概况的数据档位', () => {
   });
   it('返回的是新数组：改它不会动档位的数据', () => {
     const a = applyTodayPreset(base, 'sample');
-    a.hours[0] = 99;
-    expect(applyTodayPreset(base, 'sample').hours[0]).toBe(0);
+    a.slots[0] = 99;
+    a.tokenHours[1].inputTokens = 99;
+    const again = applyTodayPreset(base, 'sample');
+    expect(again.slots[0]).toBe(0);
+    expect(again.tokenHours[1].inputTokens).toBe(0);
   });
 });
 

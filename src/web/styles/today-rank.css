@@ -6,6 +6,9 @@
 .tr-row {
   --tr-hi: #546675;
   --tr-lo: #1d252d;
+  /* 按 token 排时换成藤紫的两头 */
+  --tr-token-hi: #625a94;
+  --tr-token-lo: #242037;
   position: relative;
   display: block;
   flex: none;
@@ -49,6 +52,32 @@
     filter: brightness(1.1);
   }
 }
+/* 按 token 排：整条藤紫，深浅和长短都表示多少 */
+.tr-row[data-kind='token'] {
+  --tr-hi: var(--tr-token-hi);
+  --tr-lo: var(--tr-token-lo);
+}
+.tr-num .tr-unit {
+  margin-left: var(--ll-space-2);
+  font-style: normal;
+  font-weight: 500;
+  font-size: var(--ll-text-xs);
+  opacity: 0.72;
+}
+/* 换「回复 / token」时新出现的行：别的行正在滑向新名次、会从它上面经过，等它们差不多让开了再淡入（时长同滑动，anim/flip.ts） */
+.tr-row[data-new] {
+  animation: tr-new 0.38s linear;
+}
+@keyframes tr-new {
+  0%,
+  35% {
+    opacity: 0;
+  }
+}
+.still .tr-row[data-new] {
+  animation: none;
+}
+
 /* 没有图的头像垫一层不透明的深底，否则在胶囊上看不清 */
 .tr-face > .ll-avatar {
   --ll-av-size: var(--tr-av);

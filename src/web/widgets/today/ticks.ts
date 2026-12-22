@@ -107,14 +107,32 @@ export function tickGeometry(
   surface: Surface = 'card',
 ): TickGeo {
   const shape = TICK_SHAPE[surface];
-  const m = 24 * per;
   const axisMax = axisTop(maxUpTo(values, nowIdx));
   const l = axisGutter(axisMax) + shape.labelGap - 8;
+  return {
+    ...barFrame(24 * per, nowIdx, 0, axisMax, l, width, height, surface),
+    ticks: hourTicks(shape.hourStep, l, width),
+  };
+}
+
+/** 回复图除了时间轴以外的坐标：纵轴右边（从 l 起）的宽分给 m 根，纵轴的顶是 axisMax；底线从第 first 根到「现在」那一根是实的，别处是虚的 */
+export function barFrame(
+  m: number,
+  nowIdx: number,
+  first: number,
+  axisMax: number,
+  l: number,
+  width: number,
+  height: number,
+  surface: Surface,
+): Omit<TickGeo, 'ticks'> {
+  const shape = TICK_SHAPE[surface];
   const t = shape.top;
   const inner = Math.max(1, width - l);
   const base = Math.max(t + 8, height - shape.bottom);
   const y = (v: number) => base - (v / axisMax) * (base - t);
   const cell = inner / m;
+  const from = l + cell * first;
   const edge = l + cell * (nowIdx + 1);
   return {
     width,
@@ -125,11 +143,10 @@ export function tickGeometry(
     right: width,
     axisMax,
     grid: [axisMax / 2, axisMax].map((v) => ({ v, y: y(v) })),
-    ticks: hourTicks(shape.hourStep, l, width),
     m,
     cell,
     nowIdx,
-    baseSolid: { from: l, to: edge },
+    baseSolid: { from, to: edge },
     baseFuture: { from: edge, to: width },
   };
 }
@@ -234,6 +251,12 @@ export const nowWidth = (cell: number, d: number) => Math.max(thinWidth(cell, d)
 /** 全屏的竖条宽：平时 8、「现在」那一根 10；格子窄时按格宽缩（不超过格宽的 0.45，「现在」0.56），同样对齐设备像素 */
 export const fullWidth = (cell: number, d: number) => snapLen(Math.min(8, cell * 0.45), d);
 export const fullNowWidth = (cell: number, d: number) => snapLen(Math.min(10, cell * 0.56), d);
+/** 跨天的图根数少，竖条宽一些：格宽的 0.45，卡片 2.4～12、全屏 4～22；「现在」那一根宽 2，但不超过格宽的 0.7 */
+export function rangeWidths(cell: number, d: number, surface: Surface) {
+  const [min, max] = surface === 'card' ? [2.4, 12] : [4, 22];
+  const bar = Math.min(max, Math.max(cell * 0.45, min));
+  return [snapLen(bar, d), snapLen(Math.max(bar, Math.min(cell * 0.7, bar + 2)), d)] as const;
+}
 
 /* ---------- 悬停长高 ----------
    鼠标移进卡片（卡片入场，.w-card[data-lit-in]）时过去的竖条一根接一根长高，带一点回弹（照以前任务卡片刻度的悬停）：

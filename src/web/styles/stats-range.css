@@ -1,0 +1,81 @@
+/* ---------- 数据统计：时间范围的选择和跨天的图 ----------
+   标记在 widgets/today/range-parts.tsx、chart-parts.tsx。钮的样子是 .tk-seg（today-chart.css）。 */
+
+/* 卡片标题栏里的 */
+.tk-seg.st-range.st-title {
+  margin: 0;
+}
+.st-range .tr-sp {
+  white-space: pre;
+}
+/* 卡片里单独的一行：只在标题栏放不下时出现 */
+.tk-seg.st-range.st-below {
+  display: none;
+}
+.st-note {
+  flex-direction: column;
+  gap: var(--ll-space-12);
+}
+/* 全屏栏头那一行的右边 */
+.tk-seg.st-range.st-head {
+  height: calc(var(--ll-ctl-h-sm) + var(--ll-space-4));
+  /* 主栏的栏头右边让了 12 给滚动条（库的 .ll-col-head），这里补回来，和下面的格子右边对齐 */
+  margin: calc(var(--ll-space-4) * -1) calc(var(--ll-space-12) * -1) calc(var(--ll-space-4) * -1)
+    auto;
+  align-self: center;
+}
+.tk-seg.st-range.st-head > button {
+  height: var(--ll-ctl-h-sm);
+  padding: 0 calc(var(--ll-space-2) * 6.5);
+  font-size: var(--ll-text-sm);
+}
+
+/* 两天之间的竖线、时间轴上含现在的那个字、有记录以前的一句 */
+.tk-sep {
+  stroke: var(--ll-line);
+}
+.tf-label[data-now] {
+  fill: var(--ll-fg);
+}
+.tk-since {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: var(--ll-space-2) var(--ll-space-8);
+  border-radius: var(--ll-radius-sm);
+  background: var(--ll-bg);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* 栏头那一行撑满，范围的钮才靠得到右边 */
+.ll-head-line:has(> .st-head) {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 卡片窄了的三步：压钮的内边距；「7 天」写成「7天」；再放不下，标题栏里不放、单独占下面一行。界线是卡片的宽 */
+.w[data-id='today'] > .w-card {
+  container: stats-card / inline-size;
+}
+@container stats-card (max-width: 369px) {
+  .tk-seg.st-range.st-title > button {
+    padding: 0 var(--ll-space-6);
+  }
+}
+@container stats-card (max-width: 309px) {
+  .st-range .tr-sp {
+    display: none;
+  }
+}
+@container stats-card (max-width: 305px) {
+  .tk-seg.st-range.st-title {
+    display: none;
+  }
+  .tk-seg.st-range.st-below {
+    display: inline-flex;
+    align-self: stretch;
+    margin: 0;
+  }
+}

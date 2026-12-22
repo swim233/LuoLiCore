@@ -20,7 +20,7 @@ import { createTimeZoneControl, serverTimeZone, timeZoneName } from './time-zone
 import type { SettingsResponse, TaskRow, TodaySummary } from './types.js';
 
 // 核心服务的时区（ADR-0034）：设置项 LUOLI_TIMEZONE 的校验，启动时记下的系统时区和清空时的恢复，改了以后周期任务按
-// 新时区重算、一次性任务和截止日期不动、今日概况和任务重推、发给模型的时间跟着变，改时区和到点同时发生时不重复、
+// 新时区重算、一次性任务和截止日期不动、今天的汇总和任务重推、发给模型的时间跟着变，改时区和到点同时发生时不重复、
 // 不漏。浏览器渲染的时区见 plugins/fetch 的测试，定时合并、历史检索见各自的测试。
 // 每条用例自己设进程的时区（Asia/Shanghai 起），用完恢复：别的用例不受影响
 
@@ -149,7 +149,7 @@ describe('系统时区和恢复', () => {
     expect(new Date('2026-01-15T00:00:00.000Z').getHours()).toBe(19);
   });
 
-  it('启动时环境里的 TZ 写得认不出（大小写不对、没有这个时区）：进程按 UTC 走，此刻的时区是 UTC，今日概况带上它；系统时区照环境里的原样', async () => {
+  it('启动时环境里的 TZ 写得认不出（大小写不对、没有这个时区）：进程按 UTC 走，此刻的时区是 UTC，今天的汇总带上它；系统时区照环境里的原样', async () => {
     for (const text of ['asia/singapore', 'Foo/Bar']) {
       process.env.TZ = text;
       expect([text, new Date('2026-01-15T00:00:00.000Z').getHours()]).toEqual([text, 0]);
@@ -171,7 +171,7 @@ describe('系统时区和恢复', () => {
     // 进程是 UTC−8：此刻是本地 05:30，今天从 11-09 08:00 UTC 起
     ['UTC+8', 5, 'Etc/GMT+8', '2026-11-09T08:00:00.000Z'],
   ] as const)(
-    '启动时环境里的 TZ 是 POSIX 写法（%s）：进程照它的偏移走，此刻的时区按整点偏移叫 Etc/GMT∓N；今日概况的今天从进程本地的 0 点起；改成 UTC、再清空都算时区变了',
+    '启动时环境里的 TZ 是 POSIX 写法（%s）：进程照它的偏移走，此刻的时区按整点偏移叫 Etc/GMT∓N；今天的汇总从进程本地的 0 点起；改成 UTC、再清空都算时区变了',
     async (text, localHour, name, since) => {
       process.env.TZ = text;
       expect(new Date('2026-11-09T13:30:00.000Z').getHours()).toBe(localHour);
@@ -195,7 +195,7 @@ describe('系统时区和恢复', () => {
         { from: name, to: 'UTC' },
         { from: 'UTC', to: name },
       ]);
-      // 两次都真的变了：各推一次今日概况
+      // 两次都真的变了：各推一次今天的汇总
       await waitUntil(() => s.events('today').length === 2);
       expect(s.events<TodaySummary>('today').map((summary) => summary.timeZone)).toEqual([
         'UTC',
@@ -210,7 +210,7 @@ describe('系统时区和恢复', () => {
     ['GMT-8', 'GMT-8', 'Etc/GMT-8', 'GMT-8'],
     ['空的', '', 'UTC', 'UTC'],
   ] as const)(
-    '启动时环境里的 TZ 让 Intl 给出不能用的名字（%s）：同样照进程此刻的偏移起名字，名字算出的钟点和进程的一样，今日概况照常；系统时区照环境里的原样',
+    '启动时环境里的 TZ 让 Intl 给出不能用的名字（%s）：同样照进程此刻的偏移起名字，名字算出的钟点和进程的一样，今天的汇总照常；系统时区照环境里的原样',
     async (_label, text, name, system) => {
       process.env.TZ = text;
       const at = new Date('2026-11-09T13:30:00.000Z');
@@ -276,7 +276,7 @@ function promptText(prompt: MockLanguageModelV4['doStreamCalls'][number]['prompt
 
 /**
  * 装一套：设置文件在临时目录里（file 给了时先写进去），进程此刻的时区（一般是上海）在建服务时记作系统时区，设置里有
- * 时区时照服务的做法设上；模型每次回「好」，任务的定时器用假时钟（2026-11-09 13:30 UTC，上海 21:30 周一），今日概况、
+ * 时区时照服务的做法设上；模型每次回「好」，任务的定时器用假时钟（2026-11-09 13:30 UTC，上海 21:30 周一），数据统计、
  * 任务的说法跟着进程的时区（照服务）。连着一个面板
  */
 async function setup({ file }: { file?: Record<string, string> } = {}) {
@@ -327,7 +327,7 @@ async function dueEvents(
 }
 
 describe('改了时区以后', () => {
-  it('周期任务按新时区的钟点重算下次触发，晚于截止的算完成；一次性任务、截止日期不动；推今日概况和每个任务；日志记一行', async () => {
+  it('周期任务按新时区的钟点重算下次触发，晚于截止的算完成；一次性任务、截止日期不动；推今天的汇总和每个任务；日志记一行', async () => {
     const s = await setup();
     // 上海：每天 08:00（下次 11-10 08:00）；每周一 08:00、到 12-31 为止（下次 11-16）；一次性 11-10 09:00；
     // 每天 22:00、到 11-09 为止（下次 11-09 22:00）
@@ -372,7 +372,7 @@ describe('改了时区以后', () => {
       { from: 'Asia/Shanghai', to: 'Asia/Tokyo' },
     ]);
 
-    // 面板：今日概况换成东京的；每个任务都推了一次，截止日期的说法跟着变（上海的 12-31 23:59 是东京的 01-01）
+    // 面板：今天的汇总换成东京的；每个任务都推了一次，截止日期的说法跟着变（上海的 12-31 23:59 是东京的 01-01）
     await waitUntil(
       () =>
         s.events('today').length > 0 &&
@@ -518,7 +518,7 @@ describe('启动时', () => {
     ['设置文件里改成了东京', { LUOLI_TIMEZONE: 'Asia/Tokyo' }, undefined],
     ['系统时区换成了东京', undefined, 'Asia/Tokyo'],
   ] as const)(
-    '停机时%s：开始时周期任务按东京的钟点重算，一次性的不动；不推今日概况、不重推别的任务，不记改时区的那一行',
+    '停机时%s：开始时周期任务按东京的钟点重算，一次性的不动；不推今天的汇总、不重推别的任务，不记改时区的那一行',
     async (_name, file, systemTz) => {
       if (systemTz) process.env.TZ = systemTz;
       const s = await setup(file ? { file } : {});
@@ -541,7 +541,7 @@ describe('启动时', () => {
         })),
       );
       expect(s.logs('time_zone.changed')).toEqual([]);
-      // 改了的两个照常经存储推 task 事件；没有今日概况，没改的一次性任务也不推
+      // 改了的两个照常经存储推 task 事件；没有今天的汇总，没改的一次性任务也不推
       await s.service.relay.settled();
       await waitUntil(() => s.events('task').length === 2);
       expect(s.events<TaskRow>('task').map((row) => row.id)).toEqual([daily!.id, weekly!.id]);

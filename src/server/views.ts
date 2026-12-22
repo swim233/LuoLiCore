@@ -1,4 +1,5 @@
 import {
+  addTokens,
   fileTypeOfUrl,
   formatRef,
   imageMark,
@@ -7,6 +8,7 @@ import {
   isStoredToolContent,
   stickerMotionKindOf,
   stickerPlaceholder,
+  zeroTokens,
   type ByteRange,
   type CaptionLookup,
   type Captioner,
@@ -34,6 +36,7 @@ import {
 import { modeText } from './monitors/format.js';
 import { describeSchedule, modeOf } from './tasks/schedule.js';
 import { serverTimeZone } from './time-zone.js';
+import { statsHistory } from './stats-history.js';
 import { startOfDay, wallHour, wallSlot } from './today.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import type {
@@ -50,6 +53,7 @@ import type {
   MessagePreview,
   MessagesResponse,
   PersonCard,
+  StatsHistory,
   TaskBrief,
   TaskMonitor,
   TaskRow,
@@ -72,7 +76,7 @@ export const fileScheme = 'luoli-file:';
 export type Views = ReturnType<typeof createViews>;
 
 /**
- * 把核心的读取结果变成接口的样子（类型见 types.ts）：会话列表的行、消息、今日概况、文件。
+ * 把核心的读取结果变成接口的样子（类型见 types.ts）：会话列表的行、消息、数据统计、文件。
  * 接口和 SSE 事件都用它，同一种数据只有一种样子
  */
 export function createViews({
@@ -413,25 +417,11 @@ export function createViews({
       const zone = timeZone();
       const { date, since } = startOfDay(now(), zone);
       const summary = await storage.callSummary(since.toISOString());
-      const hours = Array.from({ length: 24 }, () => 0);
       const slots = Array.from({ length: 288 }, () => 0);
-      for (const start of summary.replyStarts) {
-        const at = new Date(start);
-        const hour = wallHour(at, zone);
-        hours[hour] = (hours[hour] ?? 0) + 1;
-        const slot = wallSlot(at, zone);
-        slots[slot] = (slots[slot] ?? 0) + 1;
-      }
-      const tokenHours = Array.from({ length: 24 }, () => ({
-        inputTokens: 0,
-        cacheReadTokens: 0,
-        outputTokens: 0,
-      }));
+      for (const start of summary.replyStarts) slots[wallSlot(new Date(start), zone)]! += 1;
+      const tokenHours = Array.from({ length: 24 }, zeroTokens);
       for (const { startedAt, ...tokens } of summary.tokensByStart) {
-        const totals = tokenHours[wallHour(new Date(startedAt), zone)]!;
-        totals.inputTokens += tokens.inputTokens;
-        totals.cacheReadTokens += tokens.cacheReadTokens;
-        totals.outputTokens += tokens.outputTokens;
+        addTokens(tokenHours[wallHour(new Date(startedAt), zone)]!, tokens);
       }
       return {
         date,
@@ -444,17 +434,26 @@ export function createViews({
         outputTokens: summary.outputTokens,
         tokensByPurpose: summary.tokensByPurpose,
         ...(summary.replyTiming && { replyTiming: summary.replyTiming }),
-        conversations: summary.repliesByConversation.map(({ conversationId, title, replies }) => ({
+        conversations: summary.byConversation.map(({ conversationId, title, ...counts }) => ({
           id: conversationId,
           // 网页会话没有核心的标题，用 web.db 里的
           title: title ?? webState.title(conversationId),
-          replies,
+          ...counts,
         })),
-        hours,
         slots,
         tokenHours,
+        callsBeforeToday: summary.callsBefore,
       };
     },
+
+    /** 今天以前每一天的汇总 */
+    statsHistory: (): Promise<StatsHistory> =>
+      statsHistory({
+        storage,
+        titleOf: (id) => webState.title(id),
+        timeZone: timeZone(),
+        now: now(),
+      }),
 
     /**
      * 文件存储里的一个文件（ADR-0024，各种类型）：类型、大小和按范围读的办法（见 FileStore 的 stream，边读边给）。

@@ -111,7 +111,7 @@ export const GROUPS: GroupDef[] = [
           {
             name: 'LUOLI_TIMEZONE',
             label: '时区',
-            desc: '任务、今日概况与发给模型的时间所用的时区，如 Asia/Singapore。未填写时为系统时区。',
+            desc: '任务、数据统计与发给模型的时间所用的时区，如 Asia/Singapore。未填写时为系统时区。',
             placeholder: '系统时区 {systemTimeZone}',
           },
         ],

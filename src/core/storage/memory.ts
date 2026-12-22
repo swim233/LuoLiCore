@@ -2,12 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { generateId } from 'ai';
 import type { Author, Message } from '../message.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
-import { emptyTokensByPurpose, replyTimingOf, type ReplyTimingTotals } from './call-summary.js';
+import {
+  addTokens,
+  callTotalsOf,
+  noEnd,
+  sumTokens,
+  zeroTokens,
+  type CallGroup,
+} from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
 import { normalizeMemory, sameMemory } from './memories.js';
 import { speakerOf, speakerUsername } from './speakers.js';
 import { isoTime, matchesTask, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import type {
+  CallTotals,
   ConversationOverview,
   ConversationStore,
   FileUpload,
@@ -17,13 +25,14 @@ import type {
   MemoryBackup,
   MessageGlance,
   ModelCall,
-  ModelCallSummary,
   NewSegment,
   Storage,
   StorageOptions,
   StoredMessage,
   StoredSegment,
   Task,
+  TimeRange,
+  TokenTotals,
   ToolCall,
   ToolCallTotals,
 } from './types.js';
@@ -395,6 +404,20 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
     };
   };
 
+  const totalsOf = ({ since, until }: TimeRange): CallTotals => {
+    const groups: CallGroup[] = [];
+    // Map 按插入顺序遍历，即会话建立先后
+    const titles = new Map<string, string | undefined>();
+    for (const [conversationId, { data }] of conversations) {
+      titles.set(conversationId, data.title);
+      for (const call of data.calls) {
+        if (call.startedAt < since || call.startedAt >= until) continue;
+        groups.push(callGroup(conversationId, call));
+      }
+    }
+    return callTotalsOf(groups, titles);
+  };
+
   return {
     async createConversation({ platform, platformConversationId, title }) {
       const duplicate = [...conversations.values()].some(
@@ -468,73 +491,40 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       return overviewOf(id, textChars);
     },
     async callSummary(since) {
-      const summary: ModelCallSummary = {
-        replies: 0,
-        failedReplies: 0,
-        inputTokens: 0,
-        cacheReadTokens: 0,
-        outputTokens: 0,
-        tokensByPurpose: emptyTokensByPurpose(),
-        repliesByConversation: [],
-        replyStarts: [],
-        tokensByStart: [],
-      };
-      const byStart = new Map<string, ModelCallSummary['tokensByStart'][number]>();
-      const timing: ReplyTimingTotals = {
-        replies: 0,
-        totalMs: 0,
-        maxMs: 0,
-        firstOutputReplies: 0,
-        firstOutputTotalMs: 0,
-      };
-      // Map 按插入顺序遍历，即会话建立先后
-      for (const [conversationId, { data }] of conversations) {
-        let replies = 0;
+      const replyStarts: string[] = [];
+      const byStart = new Map<string, TokenTotals>();
+      let callsBefore = 0;
+      for (const { data } of conversations.values()) {
         for (const call of data.calls) {
-          if (call.startedAt < since) continue;
-          if (call.purpose === 'reply' && call.outcome === 'completed') {
-            replies++;
-            summary.replyStarts.push(call.startedAt);
-            timing.replies++;
-            timing.totalMs += call.durationMs;
-            timing.maxMs = Math.max(timing.maxMs, call.durationMs);
-            if (call.firstOutputMs !== undefined) {
-              timing.firstOutputReplies++;
-              timing.firstOutputTotalMs += call.firstOutputMs;
-            }
+          if (call.startedAt < since) {
+            callsBefore++;
+            continue;
           }
-          if (call.purpose === 'reply' && call.outcome === 'failed') summary.failedReplies++;
-          const byPurpose = summary.tokensByPurpose[call.purpose];
-          const { startedAt } = call;
-          const atStart = byStart.get(startedAt) ?? {
-            startedAt,
-            inputTokens: 0,
-            cacheReadTokens: 0,
-            outputTokens: 0,
-          };
-          byStart.set(startedAt, atStart);
-          for (const totals of [summary, byPurpose, atStart]) {
-            totals.inputTokens += call.inputTokens ?? 0;
-            totals.cacheReadTokens += call.cacheReadTokens ?? 0;
-            totals.outputTokens += call.outputTokens ?? 0;
-          }
-        }
-        summary.replies += replies;
-        if (replies > 0) {
-          summary.repliesByConversation.push({ conversationId, title: data.title, replies });
+          if (isReply(call)) replyStarts.push(call.startedAt);
+          const tokens = byStart.get(call.startedAt) ?? zeroTokens();
+          addTokens(tokens, call);
+          byStart.set(call.startedAt, tokens);
         }
       }
-      // 稳定排序：同样多时保持建立先后
-      summary.repliesByConversation.sort((a, b) => b.replies - a.replies);
-      // 按字面排，和 SQLite 的 ORDER BY started_at 一样（ISO 的写法相同，字面的先后就是时间的先后）
-      summary.replyStarts.sort();
-      // 同样按字面排；开始时刻各不相同，没有并列的
-      summary.tokensByStart = [...byStart.values()].sort((a, b) =>
-        a.startedAt < b.startedAt ? -1 : 1,
+      return {
+        ...totalsOf({ since, until: noEnd }),
+        ...sumTokens(byStart.values()),
+        // 按字面排，和 SQLite 的 ORDER BY started_at 一样（ISO 的写法相同，字面的先后就是时间的先后）
+        replyStarts: replyStarts.sort(),
+        tokensByStart: [...byStart]
+          .map(([startedAt, tokens]) => ({ startedAt, ...tokens }))
+          .sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1)),
+        callsBefore,
+      };
+    },
+    async callTotals(ranges) {
+      return ranges.map(totalsOf);
+    },
+    async firstCallAt() {
+      const starts = [...conversations.values()].flatMap(({ data }) =>
+        data.calls.map((call) => call.startedAt),
       );
-      const replyTiming = replyTimingOf(timing);
-      if (replyTiming) summary.replyTiming = replyTiming;
-      return summary;
+      return starts.sort()[0];
     },
     async toolCallTotals(since) {
       const totals = new Map<string, ToolCallTotals>();
@@ -554,7 +544,7 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       let latest: { conversationId: string; call: ModelCall; endedMs: number } | undefined;
       for (const [conversationId, { data }] of conversations) {
         for (const call of data.calls) {
-          if (call.purpose !== 'reply' || call.outcome !== 'completed') continue;
+          if (!isReply(call)) continue;
           // 按结束时间；同一时刻的取后写入的（会话之间按建立先后，与 SQLite 按行号近似）
           const endedMs = Date.parse(call.startedAt) + call.durationMs;
           if (!latest || endedMs >= latest.endedMs) latest = { conversationId, call, endedMs };
@@ -861,5 +851,30 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       }
     },
     close() {},
+  };
+}
+
+/** 正常完成的回复 */
+function isReply({ purpose, outcome }: ModelCall): boolean {
+  return purpose === 'reply' && outcome === 'completed';
+}
+
+/** 一次调用当一组 */
+function callGroup(conversationId: string, call: ModelCall): CallGroup {
+  const completed = call.outcome === 'completed';
+  const timed = completed && call.firstOutputMs !== undefined;
+  return {
+    conversationId,
+    purpose: call.purpose,
+    calls: 1,
+    failed: call.outcome === 'failed' ? 1 : 0,
+    tokens: call,
+    completed: {
+      replies: completed ? 1 : 0,
+      totalMs: completed ? call.durationMs : 0,
+      maxMs: completed ? call.durationMs : 0,
+      firstOutputReplies: timed ? 1 : 0,
+      firstOutputTotalMs: timed ? call.firstOutputMs! : 0,
+    },
   };
 }

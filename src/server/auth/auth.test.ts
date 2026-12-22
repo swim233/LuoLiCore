@@ -177,6 +177,7 @@ describe('全部接口挡在登录后', () => {
     ['GET', '/api/conversations'],
     ['GET', '/api/conversations/c1/messages'],
     ['GET', '/api/today'],
+    ['GET', '/api/stats/history'],
     ['GET', '/api/avatars'],
     ['GET', '/api/tasks'],
     ['GET', '/api/files/abc.png'],

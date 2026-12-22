@@ -1,6 +1,6 @@
 import { pad2 } from '@luoli/ui/util';
 
-/* 今日概况两张图（回复、token）和卡片都要的小算法：现在这一小时、纵轴、虚线、钟点。全是纯函数，不碰 DOM。
+/* 数据统计两张图（回复、token）和卡片都要的小算法：现在这一小时、纵轴、虚线、钟点。全是纯函数，不碰 DOM。
    回复图的坐标在 ticks.ts，token 图的在 tokens.ts。 */
 
 /** 现在这一小时收到 0～23 */
@@ -68,4 +68,11 @@ export function roundTopPath(
     `M${f(x)} ${f(base)}V${f(y + r)}A${r} ${r} 0 0 1 ${f(x + r)} ${f(y)}` +
     `H${f(x + w - r)}A${r} ${r} 0 0 1 ${f(x + w)} ${f(y + r)}V${f(base)}Z`
   );
+}
+
+/** 纵轴的顶取整到 1、1.2、1.6、2、2.4、3、4、5、6、8 乘以 10 的几次方，至少 min */
+export function niceTop(max: number, min = 1000): number {
+  if (!(max > min)) return min;
+  const p = 10 ** Math.floor(Math.log10(max));
+  return [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10].find((k) => k * p >= max)! * p;
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { generateId } from 'ai';
-import { emptyTokensByPurpose, replyTimingOf } from './call-summary.js';
+import { callTotalsOf, noEnd, sumTokens, type CallGroup } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
 import { normalizeMemory, sameMemory } from './memories.js';
 import { speakerOf, speakerUsername } from './speakers.js';
@@ -10,6 +10,7 @@ import { transaction } from './transaction.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
 import type { Author, Message, StickerMark } from '../message.js';
 import type {
+  CallTotals,
   CaptionKind,
   ConversationInfo,
   ConversationOverview,
@@ -32,6 +33,7 @@ import type {
   TaskChanges,
   TaskSchedule,
   TaskStatus,
+  TimeRange,
   ToolCall,
 } from './types.js';
 
@@ -448,40 +450,25 @@ export function openSqliteStorage(
   );
   const allOverviews = db.prepare(`${overviewSelect} ORDER BY c.created_at, c.rowid`);
   const oneOverview = db.prepare(`${overviewSelect} WHERE c.id = :id`);
-  const callTotals = db.prepare(
-    `SELECT
-       COALESCE(SUM(purpose = 'reply' AND outcome = 'completed'), 0) AS replies,
-       COALESCE(SUM(purpose = 'reply' AND outcome = 'failed'), 0) AS failed_replies,
-       COALESCE(SUM(input_tokens), 0) AS input_tokens,
-       COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
-       COALESCE(SUM(output_tokens), 0) AS output_tokens
-     FROM model_calls WHERE started_at >= ?`,
+  const conversationTitles = db.prepare(
+    'SELECT id, title FROM conversations ORDER BY created_at, rowid',
   );
-  // 下面两句也走 model_calls_time
-  const tokensByPurpose = db.prepare(
-    `SELECT purpose,
-       COALESCE(SUM(input_tokens), 0) AS input_tokens,
-       COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
-       COALESCE(SUM(output_tokens), 0) AS output_tokens
-     FROM model_calls WHERE started_at >= ?
-     GROUP BY purpose`,
+  // 下面几句查模型调用的都走 model_calls_time
+  const callGroups = db.prepare(
+    `SELECT conversation_id, purpose, COUNT(*) AS calls, SUM(outcome = 'failed') AS failed,
+       SUM(input_tokens) AS input_tokens,
+       SUM(cache_read_tokens) AS cache_read_tokens,
+       SUM(output_tokens) AS output_tokens,
+       SUM(outcome = 'completed') AS completed,
+       SUM(duration_ms) FILTER (WHERE outcome = 'completed') AS total_ms,
+       MAX(duration_ms) FILTER (WHERE outcome = 'completed') AS max_ms,
+       COUNT(first_output_ms) FILTER (WHERE outcome = 'completed') AS first_output_completed,
+       SUM(first_output_ms) FILTER (WHERE outcome = 'completed') AS first_output_total_ms
+     FROM model_calls WHERE started_at >= ? AND started_at < ?
+     GROUP BY conversation_id, purpose`,
   );
-  const replyDurations = db.prepare(
-    `SELECT COUNT(*) AS replies,
-       COALESCE(SUM(duration_ms), 0) AS total_ms,
-       COALESCE(MAX(duration_ms), 0) AS max_ms,
-       COUNT(first_output_ms) AS first_output_replies,
-       COALESCE(SUM(first_output_ms), 0) AS first_output_total_ms
-     FROM model_calls
-     WHERE started_at >= ? AND purpose = 'reply' AND outcome = 'completed'`,
-  );
-  const repliesByConversation = db.prepare(
-    `SELECT m.conversation_id, c.title, COUNT(*) AS replies
-     FROM model_calls m JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.started_at >= ? AND m.purpose = 'reply' AND m.outcome = 'completed'
-     GROUP BY m.conversation_id
-     ORDER BY replies DESC, c.created_at, c.rowid`,
-  );
+  const countCallsBefore = db.prepare('SELECT COUNT(*) AS n FROM model_calls WHERE started_at < ?');
+  const firstCall = db.prepare('SELECT MIN(started_at) AS at FROM model_calls');
   // SQLite 选的是 tool_calls_tool（按工具名有序，分组不用另排，代价是扫一遍整个索引），不是 tool_calls_time；
   // 一天的工具调用不多，不强制索引
   const toolTotals = db.prepare(
@@ -489,13 +476,12 @@ export function openSqliteStorage(
      FROM tool_calls WHERE started_at >= ?
      GROUP BY tool ORDER BY tool`,
   );
-  // 走 model_calls_time
   const replyStarts = db.prepare(
     `SELECT started_at FROM model_calls
      WHERE started_at >= ? AND purpose = 'reply' AND outcome = 'completed'
      ORDER BY started_at, id`,
   );
-  // 也走 model_calls_time：索引按开始时刻有序，分组和排序都不用另排
+  // 索引按开始时刻有序，分组和排序都不用另排
   const tokensByStart = db.prepare(
     `SELECT started_at,
        COALESCE(SUM(input_tokens), 0) AS input_tokens,
@@ -700,6 +686,15 @@ export function openSqliteStorage(
       conversationId,
     );
     return Number(changes) > 0;
+  };
+
+  const callTotals = (ranges: readonly TimeRange[]): CallTotals[] => {
+    const titles = new Map(
+      conversationTitles.all().map((row) => [String(row.id), optional(row.title)]),
+    );
+    return ranges.map(({ since, until }) =>
+      callTotalsOf(callGroups.all(since, until).map(callGroup), titles),
+    );
   };
 
   /**
@@ -927,47 +922,25 @@ export function openSqliteStorage(
       return row && overview(row);
     },
     async callSummary(since) {
-      const totals = callTotals.get(since) ?? {};
-      const byPurpose = emptyTokensByPurpose();
-      for (const row of tokensByPurpose.all(since)) {
-        const purpose = String(row.purpose);
-        // 表里的用途都在 byPurpose 里（ModelCall 的 purpose）；这一句只为让类型收窄
-        if (!Object.hasOwn(byPurpose, purpose)) continue;
-        byPurpose[purpose as ModelCall['purpose']] = {
-          inputTokens: Number(row.input_tokens),
-          cacheReadTokens: Number(row.cache_read_tokens),
-          outputTokens: Number(row.output_tokens),
-        };
-      }
-      const durations = replyDurations.get(since) ?? {};
-      const timing = replyTimingOf({
-        replies: Number(durations.replies ?? 0),
-        totalMs: Number(durations.total_ms ?? 0),
-        maxMs: Number(durations.max_ms ?? 0),
-        firstOutputReplies: Number(durations.first_output_replies ?? 0),
-        firstOutputTotalMs: Number(durations.first_output_total_ms ?? 0),
-      });
+      const byStart = tokensByStart.all(since).map((row) => ({
+        startedAt: String(row.started_at),
+        inputTokens: Number(row.input_tokens),
+        cacheReadTokens: Number(row.cache_read_tokens),
+        outputTokens: Number(row.output_tokens),
+      }));
       return {
-        replies: Number(totals.replies ?? 0),
-        failedReplies: Number(totals.failed_replies ?? 0),
-        inputTokens: Number(totals.input_tokens ?? 0),
-        cacheReadTokens: Number(totals.cache_read_tokens ?? 0),
-        outputTokens: Number(totals.output_tokens ?? 0),
-        tokensByPurpose: byPurpose,
-        ...(timing && { replyTiming: timing }),
-        repliesByConversation: repliesByConversation.all(since).map((row) => ({
-          conversationId: String(row.conversation_id),
-          title: optional(row.title),
-          replies: Number(row.replies),
-        })),
+        ...callTotals([{ since, until: noEnd }])[0]!,
+        ...sumTokens(byStart),
         replyStarts: replyStarts.all(since).map((row) => String(row.started_at)),
-        tokensByStart: tokensByStart.all(since).map((row) => ({
-          startedAt: String(row.started_at),
-          inputTokens: Number(row.input_tokens),
-          cacheReadTokens: Number(row.cache_read_tokens),
-          outputTokens: Number(row.output_tokens),
-        })),
+        tokensByStart: byStart,
+        callsBefore: Number(countCallsBefore.get(since)?.n ?? 0),
       };
+    },
+    async callTotals(ranges) {
+      return callTotals(ranges);
+    },
+    async firstCallAt() {
+      return optional(firstCall.get()?.at);
     },
     async toolCallTotals(since) {
       return toolTotals.all(since).map((row) => ({
@@ -1411,6 +1384,28 @@ function overview(row: Record<string, unknown>): ConversationOverview {
               : { sticker: JSON.parse(String(row.last_sticker)) as StickerMark }),
           },
         }),
+  };
+}
+
+/** 按会话和用途分组的一行。没有可加的（都没记到、没有正常完成的）时 SUM、MAX 是 NULL，Number 当成 0 */
+function callGroup(row: Record<string, unknown>): CallGroup {
+  return {
+    conversationId: String(row.conversation_id),
+    purpose: String(row.purpose) as ModelCall['purpose'],
+    calls: Number(row.calls),
+    failed: Number(row.failed),
+    tokens: {
+      inputTokens: Number(row.input_tokens),
+      cacheReadTokens: Number(row.cache_read_tokens),
+      outputTokens: Number(row.output_tokens),
+    },
+    completed: {
+      replies: Number(row.completed),
+      totalMs: Number(row.total_ms),
+      maxMs: Number(row.max_ms),
+      firstOutputReplies: Number(row.first_output_completed),
+      firstOutputTotalMs: Number(row.first_output_total_ms),
+    },
   };
 }
 

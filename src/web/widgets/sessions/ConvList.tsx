@@ -25,7 +25,7 @@ export const KIND_LABEL: Record<ConvKind, string> = {
 };
 
 /** 列表里显示的会话：取到过就是手上的（连不上时也是，顶栏说过了，这里不另写），没取到过是空的。
-    取到过没有看今日概况在不在（数据层整批换进来时它和会话一起到，见 sync.ts 的 applyReset） */
+    取到过没有看数据统计在不在（数据层整批换进来时它和会话一起到，见 sync.ts 的 applyReset） */
 const loaded = (phase: LinkPhase): boolean => convsLoaded(phase, db.today !== null);
 export const convsOf = (phase: LinkPhase): Conversation[] => (loaded(phase) ? db.sorted() : []);
 
@@ -64,7 +64,7 @@ function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
   );
 }
 
-/** 同上，只有会话的编号和名称的地方（「此刻」的左栏、任务的左栏、今日概况的排行）：头像按编号从会话列表里取，会话那一行变了（头像换了、没了）跟着变 */
+/** 同上，只有会话的编号和名称的地方（「此刻」的左栏、任务的左栏、数据统计的排行）：头像按编号从会话列表里取，会话那一行变了（头像换了、没了）跟着变 */
 export function ConvIdAvatar({
   convId,
   name,

@@ -1,6 +1,6 @@
+import { niceTop } from './chart';
 import { describe, expect, it } from 'vitest';
 import {
-  niceTop,
   tokenBar,
   tokenBarSize,
   tokenBarTop,
@@ -122,8 +122,8 @@ describe('一小时的两根', () => {
 describe('悬停的小标签', () => {
   it('时段和三项；放不下时只留三项', () => {
     const p = { hit: 36_300, miss: 13_900, out: 2500 };
-    expect(tokenReadout(13, p)).toBe('13:00–14:00 · 命中 36.3k · 未命中 13.9k · 输出 2.5k');
-    expect(tokenReadout(23, p, true)).toBe('命中 36.3k · 未命中 13.9k · 输出 2.5k');
+    expect(tokenReadout(13, p)).toBe('13:00–14:00 · 命中 36.3K · 未命中 13.9K · 输出 2.5K');
+    expect(tokenReadout(23, p, true)).toBe('命中 36.3K · 未命中 13.9K · 输出 2.5K');
     expect(tokenReadout(23, p)).toContain('23:00–24:00');
   });
 });

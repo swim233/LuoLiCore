@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 
-/* 今日概况桌面卡片的「放不下就藏」（排行在 TodayRank.tsx）。 */
+/* 数据统计桌面卡片的「放不下就藏」（排行在 TodayRank.tsx）。 */
 
 /* 放不下的整块、整行藏掉，不出滚动条、不留半截：inner 是有定高的竖排（卡片的内容），里面东西的自然高度加起来超过它就算放不下。
    先从排行的最后一名起一行一行藏，排行的行都藏掉了就连标题一起藏；还不够的，再按 data-fit="1"、"2"… 的次序藏（用的地方标）。 */
@@ -14,9 +14,21 @@ export function fitHide(inner: HTMLElement) {
   const set = (e: HTMLElement, clipped: boolean) =>
     clipped ? e.setAttribute('data-clip', '') : e.removeAttribute('data-clip');
   for (const e of [...rows, ...(block ? [block] : []), ...extra]) set(e, false);
+  inner.removeAttribute('data-tight');
   const over = () => inner.scrollHeight > inner.clientHeight + 0.5;
-  let n = rows.length;
-  while (n > 0 && over()) set(rows[--n], true);
+  const hideRows = () => {
+    for (const e of rows) set(e, false);
+    let n = rows.length;
+    while (n > 0 && over()) set(rows[--n], true);
+    return n;
+  };
+  let n = hideRows();
+  /* 矮卡片一行都放不下：收紧间隔再试一次（data-tight，card-today.css）；还是放不下就照原样 */
+  if (rows.length > 0 && n === 0) {
+    inner.setAttribute('data-tight', '');
+    n = hideRows();
+    if (n === 0) inner.removeAttribute('data-tight');
+  }
   if (block && rows.length > 0 && n === 0) set(block, true);
   for (const e of extra) if (over()) set(e, true);
 }

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   abbrCount,
   cacheRatio,
-  dateLine,
   failRatio,
   fmtDuration,
   purposeRows,
+  replyTimes,
   sharesOf,
   splitTokens,
   unitParts,
@@ -18,14 +18,14 @@ describe('abbrCount：token 数的缩写（同 Telegram 回复尾部的写法）
     expect(abbrCount(999)).toBe('999');
   });
   it('1000 以上写 k，四舍五入到一位小数，小数是 0 不写', () => {
-    expect(abbrCount(1000)).toBe('1k');
-    expect(abbrCount(4096)).toBe('4.1k');
-    expect(abbrCount(5000)).toBe('5k');
-    expect(abbrCount(203792)).toBe('203.8k');
-    expect(abbrCount(12560)).toBe('12.6k');
+    expect(abbrCount(1000)).toBe('1K');
+    expect(abbrCount(4096)).toBe('4.1K');
+    expect(abbrCount(5000)).toBe('5K');
+    expect(abbrCount(203792)).toBe('203.8K');
+    expect(abbrCount(12560)).toBe('12.6K');
   });
-  it('进位：四舍五入后到了 1000k 的写 M', () => {
-    expect(abbrCount(999949)).toBe('999.9k');
+  it('进位：四舍五入后到了 1000K 的写 M', () => {
+    expect(abbrCount(999949)).toBe('999.9K');
     expect(abbrCount(999950)).toBe('1M');
     expect(abbrCount(1_000_000)).toBe('1M');
     expect(abbrCount(1_234_567)).toBe('1.2M');
@@ -33,7 +33,7 @@ describe('abbrCount：token 数的缩写（同 Telegram 回复尾部的写法）
   });
   it('负数、小数、不是数的不出错', () => {
     expect(abbrCount(-5)).toBe('0');
-    expect(abbrCount(1499.4)).toBe('1.5k');
+    expect(abbrCount(1499.4)).toBe('1.5K');
     expect(abbrCount(Number.NaN)).toBe('0');
   });
 });
@@ -73,20 +73,6 @@ describe('sharesOf：占比', () => {
   });
 });
 
-describe('dateLine：栏头里的日期', () => {
-  it('月日、星期、核心服务的时区', () => {
-    expect(dateLine('2026-12-08', 'Asia/Singapore')).toBe(
-      '12 月 8 日 · 周二 · 时区 Asia/Singapore',
-    );
-    expect(dateLine('2026-12-06', 'UTC')).toBe('12 月 6 日 · 周日 · 时区 UTC');
-  });
-  it('没有时区时不写后一段；认不出日期是空串', () => {
-    expect(dateLine('2026-12-08', '')).toBe('12 月 8 日 · 周二');
-    expect(dateLine('', 'UTC')).toBe('');
-    expect(dateLine('12-08', 'UTC')).toBe('');
-  });
-});
-
 describe('cacheRatio、failRatio', () => {
   it('缓存命中是命中 ÷ 输入，失败率是失败 ÷（回复 + 失败）；分母是 0 时是 0', () => {
     expect(cacheRatio(150, 200)).toBe(0.75);
@@ -94,6 +80,29 @@ describe('cacheRatio、failRatio', () => {
     expect(failRatio(3, 52)).toBeCloseTo(3 / 55, 10);
     expect(failRatio(0, 0)).toBe(0);
     expect(failRatio(2, 0)).toBe(1);
+  });
+});
+
+describe('replyTimes：耗时的合计除成平均', () => {
+  it('平均四舍五入到整数毫秒，首段输出只除以记了的回复数，最长原样', () => {
+    // 7001 ÷ 3 = 2333.67，901 ÷ 2 = 450.5
+    expect(
+      replyTimes({
+        replies: 3,
+        totalMs: 7001,
+        maxMs: 4001,
+        firstOutputReplies: 2,
+        firstOutputTotalMs: 901,
+      }),
+    ).toEqual({ averageMs: 2334, maxMs: 4001, firstOutputAverageMs: 451 });
+  });
+  it('首段输出一个都没记时没有那一项；没有回复时整个没有', () => {
+    const none = { firstOutputReplies: 0, firstOutputTotalMs: 0 };
+    const one = replyTimes({ replies: 1, totalMs: 800, maxMs: 800, ...none });
+    expect(one).toEqual({ averageMs: 800, maxMs: 800 });
+    expect('firstOutputAverageMs' in one!).toBe(false);
+    expect(replyTimes(undefined)).toBeUndefined();
+    expect(replyTimes({ replies: 0, totalMs: 0, maxMs: 0, ...none })).toBeUndefined();
   });
 });
 
@@ -193,8 +202,8 @@ describe('splitTokens：命中缓存、未命中、输出', () => {
 
 describe('unitParts：数和单位分开', () => {
   const parts = (s: string) => unitParts(s).map((p) => (p.unit ? `<${p.text}>` : p.text));
-  it('k、M、%、秒是单位；千位的逗号、小数点不是', () => {
-    expect(parts('231.9k')).toEqual(['231.9', '<k>']);
+  it('K、M、%、秒是单位；千位的逗号、小数点不是', () => {
+    expect(parts('231.9K')).toEqual(['231.9', '<K>']);
     expect(parts('1.2M')).toEqual(['1.2', '<M>']);
     expect(parts('69.4%')).toEqual(['69.4', '<%>']);
     expect(parts('3.2 秒')).toEqual(['3.2', '<秒>']);

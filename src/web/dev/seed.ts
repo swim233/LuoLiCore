@@ -1372,6 +1372,7 @@ function seedNormal() {
         tool_calls: 0,
       });
     }
+  // 回复以外的几种里各有一次记在今天没有回复的会话下：会话统计里只有 token、没有回复的会话
   // 摘要也是模型调用：今天的 token 把它们算进去，回复数不算
   for (let i = 0; i < 2; i++)
     server.addCall({
@@ -1386,7 +1387,7 @@ function seedNormal() {
     });
   // 整理记忆也是模型调用（切段前另发一次请求）：token 按用途里有它，回复数不算
   server.addCall({
-    conversation_id: book,
+    conversation_id: 'c-md',
     started_at: new Date(t0 + span * 0.5).toISOString(),
     duration_ms: 2600,
     outcome: 'completed',
@@ -1398,7 +1399,7 @@ function seedNormal() {
   // 描述图片也是模型调用（收到图片后另发的请求，一张图一次，记在发图的那个会话下）：token 按用途里有它，回复数不算
   for (let i = 0; i < 4; i++)
     server.addCall({
-      conversation_id: i < 3 ? book : ball,
+      conversation_id: i < 3 ? book : 'c-fwd',
       started_at: new Date(t0 + span * (0.15 + i * 0.2)).toISOString(),
       duration_ms: 1900,
       outcome: 'completed',
@@ -1410,7 +1411,7 @@ function seedNormal() {
   // 合并记忆也是模型调用（每天 04:00 对有久远记忆的会话各发一次请求）：token 按用途里有它，回复数不算
   for (let i = 0; i < 2; i++)
     server.addCall({
-      conversation_id: i === 0 ? book : ball,
+      conversation_id: i === 0 ? book : 'c-long',
       started_at: new Date(t0 + span * (0.04 + i * 0.01)).toISOString(),
       duration_ms: 6800,
       outcome: 'completed',

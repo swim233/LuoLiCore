@@ -3,14 +3,18 @@ import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import { SLOW } from '../../lib/debug';
 import { NOW } from './anim/cues';
 import { useAnim, useTws } from './anim/engine';
-import { axisTop, maxUpTo, roundTopPath } from './chart';
-import { Axes, ChartTip, HourLabels, useBoxSize } from './chart-parts';
+import { axisLabels } from './bins';
+import { axisTop, maxUpTo, niceTop, roundTopPath } from './chart';
+import { Axes, ChartTip, DaySeps, HourLabels, RangeLabels, Since, useBoxSize } from './chart-parts';
+import type { RangeChart } from './chart-parts';
+import { abbrCount } from './format';
 import {
   FULL_PER,
   GLOW_COLOR,
   NOW_LOOK,
   TICK_SHAPE,
   ZERO_LEVEL,
+  barFrame,
   fullNowWidth,
   fullWidth,
   levelOf,
@@ -20,6 +24,7 @@ import {
   mixLook,
   nowTick,
   nowWidth,
+  rangeWidths,
   snapPos,
   thinWidth,
   tickAtX,
@@ -33,7 +38,11 @@ import {
 } from './ticks';
 import type { Surface } from './ticks';
 
-/* 「各时段的回复」（桌面卡片和全屏是同一个组件）：细竖条，一根是一个时段真的回复数，只画到「现在」那一根。
+/** 纵轴数字里一个字符的宽（估计） */
+const CHAR_W = 6.11;
+
+/* 回复的图。今天是「各时段的回复」；跨天的范围一根是几小时、一天、一周或一月，画法相同。
+   「各时段的回复」（桌面卡片和全屏是同一个组件）：细竖条，一根是一个时段真的回复数，只画到「现在」那一根。
    - 全屏固定 20 分钟一根；卡片每小时几根按图的宽度定（ticks.ts 的 ticksPerHour），窗口大小变了、根数换了，直接换，不走动画；
    - 高度、亮度都按回复数：数越大越高、越亮；数是 0 的画一点点出头、最暗；还没到的时段不画；「现在」那一根白色、宽一些，落在现在的分钟上；
    - 鼠标移上去：这一根那一格有一层淡的底，这一根最亮，顶上一枚小标签「14:20–14:40 · 3」，只到「现在」那一根；
@@ -50,6 +59,8 @@ interface Props {
   minute: number;
   /** 点切换换过来的 */
   enter: boolean;
+  /** 跨天的范围：各根、时间轴照它画，slots 不用。没有是今天 */
+  range?: RangeChart;
 }
 
 export function ReplyChart(props: Props) {
@@ -68,22 +79,37 @@ function Plot({
   hour,
   minute,
   enter,
+  range,
   width,
   height,
 }: Props & { width: number; height: number }) {
   const clock = useAnim();
   const [hover, setHover] = useState<number | null>(null);
   const card = surface === 'card';
+  const bins = range?.bins;
   const per = card ? ticksPerHour(width) : FULL_PER;
-  const m = 24 * per;
-  const values = useMemo(() => mergeSlots(slots, per), [slots, per]);
-  const nowIdx = nowTick(hour, minute, per);
-  const max = maxUpTo(values, nowIdx);
-  const axisMax = axisTop(max);
-  const g = useMemo(
-    () => tickGeometry(values, nowIdx, per, width, height, surface),
-    [values, nowIdx, per, width, height, surface],
+  const m = bins ? bins.list.length : 24 * per;
+  const values = useMemo(
+    () => (bins ? bins.list.map((b) => b.replies) : mergeSlots(slots, per)),
+    [bins, slots, per],
   );
+  const nowIdx = bins ? bins.now : nowTick(hour, minute, per);
+  /* 有记录以前的几根不画 */
+  const first = bins ? bins.first : 0;
+  const max = maxUpTo(values, nowIdx);
+  const axisMax = !bins || max <= 10 ? axisTop(max) : niceTop(max, 10);
+  /* 每一项的意思变了（根数、一根代表多久）就直接到位 */
+  const key = bins ? `${bins.unit}:${m}` : per;
+  const g = useMemo(() => {
+    if (!bins) return tickGeometry(values, nowIdx, per, width, height, surface);
+    const chars = Math.max(...[axisMax, axisMax / 2].map((v) => abbrCount(v).length));
+    const left = Math.round(chars * CHAR_W) + TICK_SHAPE[surface].labelGap;
+    return {
+      ...barFrame(m, nowIdx, first, axisMax, left, width, height, surface),
+      ticks: [],
+    };
+  }, [bins, values, nowIdx, per, width, height, surface, axisMax, m, first]);
+  const drawn = (j: number) => j >= first && j <= nowIdx;
 
   /* 每一根的高度（占纵轴的比例）、亮度档、「现在」的白：都是补间，同一个次序走（从左到右各错开）。
      根数换了（per 变）直接到位。亮度档同时当「出现了多少」用：数是 0 的那一根只有出头的高，随它出现 */
@@ -93,23 +119,23 @@ function Plot({
   const grow = useTws(
     clock,
     useMemo(
-      () => Array.from({ length: m }, (_, j) => (j <= nowIdx ? values[j] / axisMax : 0)),
-      [values, m, nowIdx, axisMax],
+      () => Array.from({ length: m }, (_, j) => (drawn(j) ? values[j] / axisMax : 0)),
+      [values, m, first, nowIdx, axisMax],
     ),
     cueOf,
     tl.upd.chart,
-    per,
+    key,
     swapped,
   );
   const lv = useTws(
     clock,
     useMemo(
-      () => Array.from({ length: m }, (_, j) => (j <= nowIdx ? levelOf(values[j], max) : 0)),
-      [values, m, nowIdx, max],
+      () => Array.from({ length: m }, (_, j) => (drawn(j) ? levelOf(values[j], max) : 0)),
+      [values, m, first, nowIdx, max],
     ),
     cueOf,
     tl.upd.chart,
-    per,
+    key,
     swapped,
   );
   const nowW = useTws(
@@ -118,7 +144,7 @@ function Plot({
     /* 换过来的这张图里「现在」一长出来就是白的 */
     (j) => (j === nowIdx && !swapped ? tl.dot : NOW),
     tl.upd.chart,
-    per,
+    key,
   );
 
   /* 悬停长高时各根竖条、横线、数共用的倍数（ticks.ts 的 liftFactor）：会长高的是有回复的那几根（含「现在」） */
@@ -126,23 +152,28 @@ function Plot({
     if (!card) return 1;
     const span = g.base - g.top;
     let hMax = 0;
-    for (let j = 0; j <= nowIdx; j++)
+    for (let j = first; j <= nowIdx; j++)
       if (values[j] > 0) hMax = Math.max(hMax, tickHeight(values[j], axisMax, span));
     return liftFactor(hMax, g.base, g.top);
-  }, [card, g, values, nowIdx, axisMax]);
+  }, [card, g, values, first, nowIdx, axisMax]);
 
   const hv = hover !== null ? Math.min(hover, nowIdx) : null;
   const total = values.reduce((a, b) => a + b, 0);
   const onMove = (e: PointerEvent<HTMLDivElement>) =>
-    setHover(tickAtX(g, e.clientX - e.currentTarget.getBoundingClientRect().left));
+    setHover(Math.max(first, tickAtX(g, e.clientX - e.currentTarget.getBoundingClientRect().left)));
+  const readout = (j: number) =>
+    bins ? `${bins.texts[j]} · ${abbrCount(values[j])}` : tickReadout(j, per, values[j]);
 
   const d = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
   const ticks: ReactNode[] = [];
   {
     const span = g.base - g.top;
-    const w1 = card ? thinWidth(g.cell, d) : fullWidth(g.cell, d);
-    const w2 = card ? nowWidth(g.cell, d) : fullNowWidth(g.cell, d);
-    for (let j = 0; j <= nowIdx; j++) {
+    const [w1, w2] = bins
+      ? rangeWidths(g.cell, d, surface)
+      : card
+        ? [thinWidth(g.cell, d), nowWidth(g.cell, d)]
+        : [fullWidth(g.cell, d), fullNowWidth(g.cell, d)];
+    for (let j = first; j <= nowIdx; j++) {
       const v = values[j];
       const pres = Math.min(1, lv.vs[j] / ZERO_LEVEL);
       const h = tickHeightAt(v, axisMax, span, grow.vs[j], pres);
@@ -183,7 +214,9 @@ function Plot({
       onPointerMove={onMove}
       onPointerLeave={() => setHover(null)}
       role="img"
-      aria-label={`各时段的回复：今天共 ${total} 次，现在 ${hour} 点`}
+      aria-label={
+        range ? `${range.label}共 ${total} 次` : `各时段的回复：今天共 ${total} 次，现在 ${hour} 点`
+      }
     >
       <svg
         width={g.width}
@@ -191,7 +224,8 @@ function Plot({
         viewBox={`0 0 ${g.width} ${g.height}`}
         style={{ '--tk-slow': SLOW, '--tk-k': lift.toFixed(4) } as CSSProperties}
       >
-        <Axes g={g} gap={TICK_SHAPE[surface].labelGap} lift={card} />
+        {bins && <DaySeps g={g} seps={bins.seps} />}
+        <Axes g={g} gap={TICK_SHAPE[surface].labelGap} fmt={abbrCount} lift={card} />
         {hv !== null && (
           <rect
             className="tc-slot"
@@ -202,14 +236,22 @@ function Plot({
           />
         )}
         {ticks}
-        <HourLabels ticks={g.ticks} y={g.height - 6} />
+        {bins ? (
+          <RangeLabels
+            labels={axisLabels(bins.marks, g.left, g.cell, g.width, card ? 44 : 60)}
+            y={g.height - 6}
+          />
+        ) : (
+          <HourLabels ticks={g.ticks} y={g.height - 6} />
+        )}
       </svg>
+      {range && <Since g={g} first={first} text={range.since} />}
       {hv !== null && (
         <ChartTip
           x={g.left + g.cell * (hv + 0.5)}
           width={g.width}
           hue="var(--ll-lit-hue)"
-          text={tickReadout(hv, per, values[hv])}
+          text={readout(hv)}
         />
       )}
     </div>

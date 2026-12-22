@@ -40,7 +40,7 @@ function markBulk(ids: Iterable<string>) {
   setTimeout(() => bulk.clear(), 800);
 }
 
-/** 会话列表与今日概况整批换掉（第一次连上、开发模式切换数据；任务清空，取到了另外放，见 applyTasks）。preloaded：同时放进去的会话消息 */
+/** 会话列表与数据统计整批换掉（第一次连上、开发模式切换数据；任务清空，取到了另外放，见 applyTasks）。preloaded：同时放进去的会话消息 */
 export function applyReset(
   rows: ConversationRow[],
   today: TodaySummary,
@@ -53,6 +53,8 @@ export function applyReset(
   for (const p of preloaded) preload(p.id, p.rows, p.segs);
   markBulk(rows.map((r) => r.id));
   bus.emit('data:reset', {});
+  historyAsked = '';
+  ensureHistory();
   bus.emit('today:update');
   taskFx.asReplay(() => bus.emit('tasks:update'));
 }
@@ -131,7 +133,7 @@ const sameRow = (a: Conversation, b: ConversationRow) =>
   a.last?.seq === b.last?.seq;
 
 /**
- * 断线后重新连上：会话列表与今日概况换成服务现在的，但已经取到的消息、段和打开着的时间线都留着（阅读位置不丢）：
+ * 断线后重新连上：会话列表与数据统计换成服务现在的，但已经取到的消息、段和打开着的时间线都留着（阅读位置不丢）：
  * - 会话行逐行比，变了的才发事件；服务里没有了的会话拿掉；
  * - 取过消息的会话补取：断线期间新来的消息按序号并进去，最近一页里被编辑过的消息就地更新；
  *   缺的消息太多（超过 1000 条）接不上时，丢掉重新取
@@ -145,6 +147,7 @@ export function applyResync(rows: ConversationRow[], today: TodaySummary) {
     const prev = db.conv(row.id);
     if (!prev || !sameRow(prev, row)) applyRow(row);
   }
+  historyAsked = '';
   applyToday(today);
   for (const id of [...db.msgInfo.keys()]) void catchUp(id);
 }
@@ -200,6 +203,54 @@ export function applyMessage({ conversationId: id, message, edited }: MessageEve
 export function applyToday(t: TodaySummary) {
   db.today = t;
   bus.emit('today:update');
+  ensureHistory();
+}
+
+/* ---------- 过去各天的汇总 ----------
+   连上以后取一次；今天那份的日期、时区、0 点以前的调用次数和手上的历史对不上时重新取，新的到之前旧的照用。
+   同一组对不上的值只试一次，取失败了等重试、重连，或者这组值又变了 */
+let historyAsked = '';
+let historyLoading = false;
+const historyKey = (t: { date: string; timeZone: string; callsBeforeToday: number }) =>
+  `${t.date}|${t.timeZone}|${t.callsBeforeToday}`;
+function ensureHistory() {
+  const t = db.today;
+  if (!api || !t || historyLoading) return;
+  const want = historyKey(t);
+  if (db.history && !db.historyFailed && historyKey(db.history) === want) return;
+  if (want === historyAsked) return;
+  void loadHistory();
+}
+
+/** 取历史（读取失败时的「重试」也走这里） */
+export async function loadHistory() {
+  if (!api || !db.today || historyLoading) return;
+  historyAsked = historyKey(db.today);
+  historyLoading = true;
+  if (db.historyFailed) {
+    /* 重试：旧的不再拿来垫，读到新的以前照「正在取」画 */
+    db.historyFailed = false;
+    db.history = null;
+    bus.emit('history:update');
+  }
+  const myEpoch = epoch;
+  let ok = false;
+  try {
+    const h = await api.statsHistory();
+    if (myEpoch !== epoch) return;
+    db.history = h;
+    ok = true;
+  } catch {
+    if (myEpoch !== epoch) return;
+    db.historyFailed = true;
+  } finally {
+    historyLoading = false;
+    /* 中途整批换过数据：这一次的结果不要，按新的数据再取 */
+    if (myEpoch !== epoch) ensureHistory();
+  }
+  bus.emit('history:update');
+  /* 取的时候今天那份又变了：再对一次 */
+  if (ok) ensureHistory();
 }
 
 /** 这一行比 db 里已有的旧：接口返回的和 SSE 推来的先后不一定。结束了的不会回到进行中，到点次数只增不减 */
@@ -442,7 +493,7 @@ export async function recentMessages(convId: string, n: number, fresh = false): 
   }
 }
 
-/** 重新取今日概况 */
+/** 重新取数据统计 */
 export async function refreshToday() {
   if (!api) return;
   const myEpoch = epoch;

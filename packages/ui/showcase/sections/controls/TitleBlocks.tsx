@@ -13,7 +13,7 @@ const LEVELS: readonly (readonly [TitleLevel, string, string])[] = [
   ['col', '栏 15/600', '全部会话'],
   ['sec', '小节 12/600', '定时任务'],
   ['nav', '导航 11/500', '核心服务'],
-  ['card', '卡片 13/600', '今日概况'],
+  ['card', '卡片 13/600', '数据统计'],
 ];
 
 export function TitleBlock() {

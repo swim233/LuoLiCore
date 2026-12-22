@@ -17,7 +17,7 @@ export function WindowBlock() {
           <WindowDemo v={{ left: true, right: true, long: false, bare: false }} />
         </div>
       </Stage>
-      <h4 className="sc-h4">没有左栏（今日概况）</h4>
+      <h4 className="sc-h4">没有左栏（数据统计）</h4>
       <Stage kind={kind}>
         <div className="sc-lay-win" data-demo="window-noleft">
           <WindowDemo v={{ left: false, right: true, long: false, bare: false }} />

@@ -1,4 +1,4 @@
-import { clockLabel, hourTicks, maxUpTo } from './chart';
+import { clockLabel, hourTicks, maxUpTo, niceTop } from './chart';
 import type { HourTick } from './chart';
 import { abbrCount, splitTokens } from './format';
 import type { TokenParts } from './format';
@@ -13,13 +13,6 @@ export function tokenHourParts(
   hours: readonly Parameters<typeof splitTokens>[0][] | undefined,
 ): TokenParts[] {
   return Array.from({ length: 24 }, (_, h) => splitTokens(hours?.[h]));
-}
-
-/** 纵轴的顶：取整到 1、1.2、1.6、2、2.4、3、4、5、6、8 乘以 10 的几次方，至少 1000 */
-export function niceTop(max: number): number {
-  if (!(max > 1000)) return 1000;
-  const p = 10 ** Math.floor(Math.log10(max));
-  return [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10].find((k) => k * p >= max)! * p;
 }
 
 /** 两个地方柱子的画法：width 是叠起来那一根加一半输出柱的宽，outWidth 输出柱宽，stackGap 是叠起来两段之间的缝 */
@@ -45,16 +38,17 @@ export interface TokenBarSize {
   gap: number;
   all: number;
 }
-/** 一小时占的格宽是 cell 时两根的宽：两根加缝不超过格宽的 0.8，超过就按比例缩 */
-export function tokenBarSize(cell: number, surface: Surface): TokenBarSize {
+/** 一格（一小时，跨天的图是几小时、一天……）宽 cell 时两根的宽：两根加缝不超过格宽的 0.8，超过就按比例缩；
+    格子宽时最多放大到 maxScale 倍（跨天的图根数少） */
+export function tokenBarSize(cell: number, surface: Surface, maxScale = 1): TokenBarSize {
   const s = BARS[surface];
   const main = s.width - s.outWidth / 2;
-  const k = Math.min(1, (0.8 * cell) / (main + PAIR_GAP + s.outWidth));
+  const k = Math.min(maxScale, (0.8 * cell) / (main + PAIR_GAP + s.outWidth));
   return {
     main: main * k,
     out: s.outWidth * k,
-    gap: PAIR_GAP * k,
-    all: (main + PAIR_GAP + s.outWidth) * k,
+    gap: PAIR_GAP * Math.min(1, k),
+    all: (main + s.outWidth) * k + PAIR_GAP * Math.min(1, k),
   };
 }
 
@@ -78,32 +72,34 @@ export interface TokenGeo {
   baseFuture: { from: number; to: number };
 }
 
-/** 图的全部坐标：纵轴右边的宽度分成 24 格。纵轴的顶看现在为止各小时的输入和输出里最大的那个 */
+/** 图的全部坐标：纵轴右边的宽度按 parts 的项数分格（今天 24 项）。纵轴的顶看现在为止各项的输入和输出里最大的那个。
+    range：跨天的图，时间轴、白点不在这里（ticks 是空的），底线从第 first 根起是实的 */
 export function tokenGeometry(
   parts: readonly TokenParts[],
-  nowHour: number,
+  nowIdx: number,
   width: number,
   height: number,
   surface: Surface,
+  range?: { first: number },
 ): TokenGeo {
   const shape = TICK_SHAPE[surface];
   const axisMax = niceTop(
     maxUpTo(
       parts.map((p) => Math.max(p.hit + p.miss, p.out)),
-      nowHour,
+      nowIdx,
     ),
   );
   const chars = Math.max(...[axisMax, axisMax / 2].map((v) => abbrCount(v).length));
   const l = shape.labelGap + Math.ceil(chars * CHAR_W);
   const t = surface === 'card' ? TOKEN_CARD_TOP : shape.top;
   const base = Math.max(t + 8, height - shape.bottom);
-  const cell = Math.max(1, width - l) / 24;
+  const cell = Math.max(1, width - l) / parts.length;
   const dot = {
-    x: l + cell * (nowHour + 0.5),
+    x: l + cell * (nowIdx + 0.5),
     y: base + (surface === 'full' ? 10 : 8),
     r: surface === 'full' ? 3 : 2.2,
   };
-  const edge = l + cell * (nowHour + 1);
+  const edge = l + cell * (nowIdx + 1);
   return {
     width,
     height,
@@ -114,14 +110,16 @@ export function tokenGeometry(
     axisMax,
     grid: [axisMax / 2, axisMax].map((v) => ({ v, y: base - (v / axisMax) * (base - t) })),
     cell,
-    nowHour,
-    size: tokenBarSize(cell, surface),
+    nowHour: nowIdx,
+    size: tokenBarSize(cell, surface, range ? (surface === 'full' ? 1.3 : 1.5) : 1),
     /* 24:00 靠右对齐，它的中心往左偏约 15 */
-    ticks: hourTicks(shape.hourStep, l, width).filter(
-      (k) => Math.abs((k.anchor === 'end' ? width - 15 : k.x) - dot.x) > DOT_CLEAR,
-    ),
+    ticks: range
+      ? []
+      : hourTicks(shape.hourStep, l, width).filter(
+          (k) => Math.abs((k.anchor === 'end' ? width - 15 : k.x) - dot.x) > DOT_CLEAR,
+        ),
     dot,
-    baseSolid: { from: l, to: edge },
+    baseSolid: { from: l + cell * (range?.first ?? 0), to: edge },
     baseFuture: { from: edge, to: width },
   };
 }
@@ -162,9 +160,13 @@ export function tokenBarTop(bar: TokenBar): number {
   return Math.max(last ? last.from + last.h : 0, bar.out?.h ?? 0);
 }
 
-/** 悬停一小时的小标签：「13:00–14:00 · 命中 36.3k · 未命中 13.9k · 输出 2.5k」；short 时去掉前面的时段 */
+/** 三项写成「命中 … · 未命中 … · 输出 …」 */
+export const threeParts = (p: TokenParts) =>
+  `命中 ${abbrCount(p.hit)} · 未命中 ${abbrCount(p.miss)} · 输出 ${abbrCount(p.out)}`;
+
+/** 悬停一小时的小标签：「13:00–14:00 · 命中 36.3K · 未命中 13.9K · 输出 2.5K」；short 时去掉前面的时段 */
 export function tokenReadout(h: number, p: TokenParts, short = false): string {
-  const three = `命中 ${abbrCount(p.hit)} · 未命中 ${abbrCount(p.miss)} · 输出 ${abbrCount(p.out)}`;
+  const three = threeParts(p);
   return short ? three : `${clockLabel(h * 60)}–${clockLabel((h + 1) * 60)} · ${three}`;
 }
 

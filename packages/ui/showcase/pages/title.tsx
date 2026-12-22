@@ -13,7 +13,7 @@ const KINDS: readonly (readonly [TitleLevel, string, string])[] = [
   ['col', '栏', '全部会话'],
   ['sec', '小节', '定时任务'],
   ['nav', '导航', '核心服务'],
-  ['card', '卡片', '今日概况'],
+  ['card', '卡片', '数据统计'],
 ];
 
 const controls = [
@@ -30,7 +30,7 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type TitleValues = ValuesOf<typeof controls>;
 
-/** 卡片的圆点的颜色（演示用：「今日概况」的部件色） */
+/** 卡片的圆点的颜色（演示用：「数据统计」的部件色） */
 export const CARD_HUE = PART_HUES.today;
 
 /** 用法的几行：只有小节有计数、折叠；只有卡片有部件色 */
@@ -59,7 +59,7 @@ export const titlePage = definePage({
     { wait: 1300, set: { fold: true } },
     { wait: 1300, set: { fold: false, count: '' } },
     { wait: 1300, set: { level: 'nav', text: '核心服务' } },
-    { wait: 1400, set: { level: 'card', text: '今日概况' } },
+    { wait: 1400, set: { level: 'card', text: '数据统计' } },
     { wait: 1400, set: { level: 'page', text: '设置' } },
     { wait: 1000 },
   ],

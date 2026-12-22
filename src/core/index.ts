@@ -139,6 +139,7 @@ export {
   type StoredImage,
   type StoredToolContent,
 } from './tool-content.js';
+export { addTokens, sumTokens, zeroTokens } from './storage/call-summary.js';
 export { createMemoryStorage } from './storage/memory.js';
 export { sameMemory } from './storage/memories.js';
 export { DuplicateMessageError } from './storage/errors.js';
@@ -160,6 +161,7 @@ export {
   type ToolSummary,
 } from './tools.js';
 export type {
+  CallTotals,
   CaptionKind,
   ConversationInfo,
   ConversationOverview,
@@ -181,7 +183,7 @@ export type {
   ModelCall,
   ModelCallSummary,
   RecentReply,
-  ReplyTiming,
+  ReplyTimingTotals,
   NewConversation,
   NewMemory,
   NewSegment,
@@ -201,6 +203,7 @@ export type {
   TaskFilter,
   TaskSchedule,
   TaskStatus,
+  TimeRange,
   TokenTotals,
   ToolCall,
   ToolCallTotals,

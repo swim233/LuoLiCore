@@ -9,7 +9,7 @@ import { fileScheme, type Views } from './views.js';
  * - conversation（会话新建、改名、切段）→ 这个会话的 conversation 事件；
  * - message → message 事件（新写入或编辑过的那条），再推这个会话的 conversation 事件
  *   （预览、条数、未读数变了）；
- * - call → today 事件（新的今日概况）；
+ * - call → today 事件（今天的新汇总）；
  * - task → task 事件（这个任务此刻的样子）；
  * - memory → memory 事件（这个会话此刻有几条记忆，ADR-0019）。
  * 另有头像变了（onAvatar，见 avatars.ts）→ avatar 事件，对得上某个会话（群自己、私聊的对方）时再推那个会话的

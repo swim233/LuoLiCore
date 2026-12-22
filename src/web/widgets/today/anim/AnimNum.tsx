@@ -18,15 +18,18 @@ export function AnimNum({
   cue,
   align,
   render = (text) => text,
+  jump,
 }: {
   value: number;
   fmt?: (n: number) => string;
   cue: Cue;
   align?: 'end';
   render?: (text: string) => ReactNode;
+  /** 挂上时直接写最终的数 */
+  jump?: boolean;
 }) {
   const clock = useAnim();
-  const count = useTw(clock, value, cue, clock.tl.upd.num);
+  const count = useTw(clock, value, cue, clock.tl.upd.num, false, jump);
   useLayoutEffect(() => {
     clock.keepUntil(count.tw.end() + HOLD);
   });

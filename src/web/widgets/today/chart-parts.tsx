@@ -1,10 +1,21 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { Tag } from '@luoli/ui/controls';
+import { labelWidth } from './bins';
+import type { AxisLabel, Bins } from './bins';
 import { dashFit } from './chart';
 import type { HourTick } from './chart';
 
-/* 今日概况两张图（ReplyChart.tsx、TokenChart.tsx）共用的零件：量图的大小、纵轴和时间轴、悬停的小标签、图例。样式在 styles/today-chart.css。 */
+/* 数据统计两张图（ReplyChart.tsx、TokenChart.tsx）共用的零件：量图的大小、纵轴和时间轴、悬停的小标签、图例。样式在 styles/today-chart.css。 */
+
+/** 跨天的图要的东西 */
+export interface RangeChart {
+  bins: Bins;
+  /** 有记录以前空着的地方写的字 */
+  since: string;
+  /** 读屏用的说法，后面接「共 N 次」一类 */
+  label: string;
+}
 
 /** 容器的实际大小（CSS 像素）。容器藏起来量到 0 时留着上一次的 */
 export function useBoxSize(ref: RefObject<HTMLElement | null>) {
@@ -32,6 +43,18 @@ interface Frame {
   baseSolid: { from: number; to: number };
   baseFuture: { from: number; to: number };
 }
+/** 跨天的图有记录以前那一段也是虚的 */
+const dashed = (x1: number, x2: number, y: number) =>
+  x2 - x1 > 1 && (
+    <line
+      className="tf-base"
+      x1={x1}
+      x2={x2}
+      y1={y}
+      y2={y}
+      strokeDasharray={dashFit(x2 - x1, 2, 5)}
+    />
+  );
 /** 横着的两道虚线和纵轴的数、0、底线（实的画到「现在」，往后是虚线）。lift：卡片里悬停时横线和数跟着竖条往上挪（styles/today-anim.css） */
 export function Axes({
   g,
@@ -69,17 +92,64 @@ export function Axes({
         0
       </text>
       <line className="tf-base" x1={g.baseSolid.from} x2={g.baseSolid.to} y1={g.base} y2={g.base} />
-      {g.baseFuture.to - g.baseFuture.from > 1 && (
-        <line
-          className="tf-base"
-          x1={g.baseFuture.from}
-          x2={g.baseFuture.to}
-          y1={g.base}
-          y2={g.base}
-          strokeDasharray={dashFit(g.baseFuture.to - g.baseFuture.from, 2, 5)}
-        />
-      )}
+      {dashed(g.left, g.baseSolid.from, g.base)}
+      {dashed(g.baseFuture.from, g.baseFuture.to, g.base)}
     </>
+  );
+}
+
+/** 跨天的图：两天之间的竖线 */
+export function DaySeps({
+  g,
+  seps,
+}: {
+  g: { left: number; cell: number; top: number; base: number };
+  seps: readonly number[];
+}) {
+  return seps.map((j) => (
+    <line
+      key={j}
+      className="tk-sep"
+      x1={g.left + g.cell * j}
+      x2={g.left + g.cell * j}
+      y1={g.top}
+      y2={g.base}
+    />
+  ));
+}
+
+/** 跨天的图的时间轴（放哪几个字见 bins.ts 的 axisLabels） */
+export function RangeLabels({ labels, y }: { labels: readonly AxisLabel[]; y: number }) {
+  return labels.map((l) => (
+    <text
+      key={l.key}
+      className="tf-label"
+      data-now={l.now ? '' : undefined}
+      x={l.x}
+      y={y}
+      textAnchor={l.anchor}
+    >
+      {l.text}
+    </text>
+  ));
+}
+
+/** 有记录以前空着的地方写一句；放不下不写 */
+export function Since({
+  g,
+  first,
+  text,
+}: {
+  g: { left: number; cell: number; top: number; base: number };
+  first: number;
+  text: string;
+}) {
+  const room = g.cell * first;
+  if (room < labelWidth(text) + 20) return null;
+  return (
+    <span className="tk-since" style={{ left: g.left + room / 2, top: (g.top + g.base) / 2 }}>
+      {text}
+    </span>
   );
 }
 

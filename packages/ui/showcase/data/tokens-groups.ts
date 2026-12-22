@@ -317,8 +317,8 @@ export const TOKEN_GROUPS: TokenGroup[] = [
       t('bubble-radius-tail', 'length', '气泡靠近说话人的下角（专用）'),
       t('radius-lit', 'length', '光面的圆角（专用）'),
       t('bubble-blur', 'text', '气泡的毛玻璃（专用）'),
-      t('text-figure', 'length', '今日概况数字格里的数字（专用）'),
-      t('text-figure-lg', 'length', '今日概况头条的大数字（专用）'),
+      t('text-figure', 'length', '数据统计数字格里的数字（专用）'),
+      t('text-figure-lg', 'length', '数据统计头条的大数字（专用）'),
     ],
   },
   {

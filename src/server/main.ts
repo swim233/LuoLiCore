@@ -666,7 +666,7 @@ const views =
 const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
 panel.relay = relay;
 // 改了时区（ADR-0034）：修改生效时设进程的时区、记一行日志，再让任务服务在它那一串里重算周期任务的下次到点，之后推一次
-// 今日概况和任务
+// 今天的汇总和任务
 followTimeZone({
   settings,
   control: timeZone,

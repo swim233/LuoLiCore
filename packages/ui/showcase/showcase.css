@@ -1233,7 +1233,7 @@ a:not(.ll-link) {
   gap: 16px;
 }
 .sc-env-today {
-  /* .today：今日概况窗口里（竖排，gap 10，窗口宽 300 左右） */
+  /* .today：数据统计窗口里（竖排，gap 10，窗口宽 300 左右） */
   display: flex;
   flex-direction: column;
   gap: 10px;

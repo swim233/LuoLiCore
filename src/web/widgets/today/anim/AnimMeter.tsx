@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useAnim, useTw } from './engine';
 import type { Cue } from './cues';
 
-/* 今日概况里的横条：宽度不走 CSS 的过渡（库的 Meter 是 0.9 秒的过渡，更新时才有、入场时没有），按引擎逐帧写。样式用库的 .ll-meter。
+/* 数据统计里的横条：宽度不走 CSS 的过渡（库的 Meter 是 0.9 秒的过渡，更新时才有、入场时没有），按引擎逐帧写。样式用库的 .ll-meter。
    入场以前是空的（只有底）；入场时从 0 伸到该有的宽，新数据来了从当前宽走到新的宽。
    扫光的规矩同库的 Meter（controls/meter-shine.ts）：变长时一道光从左扫到右，第一次渲染不扫，不变、变小也不扫；入场时从 0 伸长算变长，扫一次。
    扫光是库里 .ll-meter-shine 的样式，动画关掉时 CSS 不放。 */

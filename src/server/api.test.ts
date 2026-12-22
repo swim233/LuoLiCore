@@ -817,7 +817,7 @@ describe('消息', () => {
   });
 });
 
-describe('今日概况', () => {
+describe('今天的汇总', () => {
   /** 一次模型调用，默认是今天正常完成的回复 */
   function call(fields: Partial<ModelCall> = {}): ModelCall {
     return {
@@ -873,11 +873,7 @@ describe('今日概况', () => {
       now: () => new Date('2026-11-08T15:59:00.000Z'),
     });
 
-    // 每个钟点的回复数：新加坡 0 点的一次、10 点的两次（默认 02:00Z）
-    const hours = Array.from({ length: 24 }, () => 0);
-    hours[0] = 1;
-    hours[10] = 2;
-    // 每 5 分钟：0 点的一次在第 0 段，默认的 02:00Z 是新加坡 10:00，在第 120 段
+    // 每 5 分钟的回复数：0 点的一次在第 0 段，默认的 02:00Z 是新加坡 10:00，在第 120 段
     const slots = Array.from({ length: 288 }, () => 0);
     slots[0] = 1;
     slots[120] = 2;
@@ -907,14 +903,27 @@ describe('今日概况', () => {
         worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       },
       // 默认的调用没有首段输出时间
-      replyTiming: { averageMs: 1000, maxMs: 1000 },
+      replyTiming: {
+        replies: 3,
+        totalMs: 3000,
+        maxMs: 1000,
+        firstOutputReplies: 0,
+        firstOutputTotalMs: 0,
+      },
       conversations: [
-        { id: group, title: '读书会', replies: 2 },
-        { id: cli, replies: 1 },
+        {
+          id: group,
+          title: '读书会',
+          replies: 2,
+          inputTokens: 100 * 2 + 1000,
+          cacheReadTokens: 60 * 2,
+          outputTokens: 20 * 2 + 300,
+        },
+        { id: cli, replies: 1, inputTokens: 105, cacheReadTokens: 60, outputTokens: 20 },
       ],
-      hours,
       slots,
       tokenHours,
+      callsBeforeToday: 1,
     });
   });
 
@@ -985,8 +994,14 @@ describe('今日概况', () => {
     expect(purposes.reduce((sum, t) => sum + t.inputTokens, 0)).toBe(today.inputTokens);
     expect(purposes.reduce((sum, t) => sum + t.cacheReadTokens, 0)).toBe(today.cacheReadTokens);
     expect(purposes.reduce((sum, t) => sum + t.outputTokens, 0)).toBe(today.outputTokens);
-    // 三次回复：平均 11001 / 3 = 3667，最长 6000；首段输出只平均记了的两次：(500 + 900) / 2
-    expect(today.replyTiming).toEqual({ averageMs: 3667, maxMs: 6000, firstOutputAverageMs: 700 });
+    // 三次回复；首段输出只算记了的两次
+    expect(today.replyTiming).toEqual({
+      replies: 3,
+      totalMs: 11_001,
+      maxMs: 6000,
+      firstOutputReplies: 2,
+      firstOutputTotalMs: 1400,
+    });
     // 现有的几项照旧
     expect(today).toMatchObject({ replies: 3, failedReplies: 1 });
   });
@@ -1025,40 +1040,7 @@ describe('今日概况', () => {
     });
   });
 
-  it('每个钟点的回复数：24 项，按开始时刻在服务器时区的钟点分，和等于回复数', async () => {
-    const storage = createMemoryStorage();
-    const id = await conversation(storage, { platform: 'cli' });
-    const store = await storage.openConversation(id);
-    // 新加坡 09:30 开始、11:59 结束的一次算 9 点；09:00、09:59:59.999 也是 9 点；10:00 是 10 点
-    await store.recordCall(call({ startedAt: '2026-11-08T01:30:00.000Z', durationMs: 8_940_000 }));
-    await store.recordCall(call({ startedAt: '2026-11-08T01:00:00.000Z' }));
-    await store.recordCall(call({ startedAt: '2026-11-08T01:59:59.999Z' }));
-    await store.recordCall(call({ startedAt: '2026-11-08T02:00:00.000Z' }));
-    // 23:59 开始的
-    await store.recordCall(call({ startedAt: '2026-11-08T15:59:00.000Z' }));
-    // 失败、中止的回复和摘要不算
-    await store.recordCall(call({ startedAt: '2026-11-08T03:00:00.000Z', outcome: 'failed' }));
-    await store.recordCall(call({ startedAt: '2026-11-08T03:00:00.000Z', outcome: 'aborted' }));
-    await store.recordCall(
-      call({ startedAt: '2026-11-08T04:00:00.000Z', purpose: 'summary', replyId: undefined }),
-    );
-    const { request } = await testService({
-      storage,
-      timeZone: 'Asia/Singapore',
-      now: () => new Date('2026-11-08T15:59:30.000Z'),
-    });
-
-    const today = await json<TodaySummary>(request('/api/today'));
-    expect(today.hours).toHaveLength(24);
-    expect(today.hours.every((n) => Number.isInteger(n) && n >= 0)).toBe(true);
-    expect(today.hours.reduce((a, b) => a + b, 0)).toBe(today.replies);
-    expect(today.replies).toBe(5);
-    expect(today.hours[9]).toBe(3);
-    expect(today.hours[10]).toBe(1);
-    expect(today.hours[23]).toBe(1);
-  });
-
-  it('夏令时结束那天：重复的那一小时两段并进同一项，每个钟点、每 5 分钟的都是', async () => {
+  it('每 5 分钟的回复数：夏令时结束那天，重复的那一小时两段并进同一项', async () => {
     const storage = createMemoryStorage();
     const id = await conversation(storage, { platform: 'cli' });
     const store = await storage.openConversation(id);
@@ -1073,10 +1055,6 @@ describe('今日概况', () => {
     });
 
     const today = await json<TodaySummary>(request('/api/today'));
-    expect(today.hours).toHaveLength(24);
-    expect(today.hours[1]).toBe(2);
-    expect(today.hours[2]).toBe(1);
-    expect(today.hours.reduce((a, b) => a + b, 0)).toBe(3);
     expect(today.slots).toHaveLength(288);
     expect(today.slots[18]).toBe(2);
     expect(today.slots[30]).toBe(1);
@@ -1115,10 +1093,6 @@ describe('今日概况', () => {
     expect(today.slots[114]).toBe(2);
     expect(today.slots[115]).toBe(1);
     expect(today.slots[287]).toBe(1);
-    // 每个钟点的数是它那 12 段之和
-    expect(
-      today.hours.map((_, h) => today.slots.slice(h * 12, h * 12 + 12).reduce((a, b) => a + b, 0)),
-    ).toEqual(today.hours);
   });
 
   it('每 5 分钟的回复数：夏令时开始那天，被跳过的那一小时 12 段都是 0', async () => {
@@ -1212,9 +1186,6 @@ describe('今日概况', () => {
     expect(sum('inputTokens')).toBe(today.inputTokens);
     expect(sum('cacheReadTokens')).toBe(today.cacheReadTokens);
     expect(sum('outputTokens')).toBe(today.outputTokens);
-    // 每个钟点的回复数照旧只算正常完成的回复
-    expect(today.hours[9]).toBe(1);
-    expect(today.hours[23]).toBe(0);
   });
 
   it.each([
@@ -1264,7 +1235,6 @@ describe('今日概况', () => {
       since: '2026-11-08T16:00:00.000Z',
       replies: 0,
       conversations: [],
-      hours: Array.from({ length: 24 }, () => 0),
       slots: Array.from({ length: 288 }, () => 0),
       tokenHours: noTokens(),
     });

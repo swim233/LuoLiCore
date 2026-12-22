@@ -1,9 +1,9 @@
 import { plainPreview } from '@luoli/ui/md';
 import { firstSentence } from './events';
 import { assistantName } from './who';
-import type { Conversation, MsgRow, Segment, TaskRow, TodaySummary } from './types';
+import type { Conversation, MsgRow, Segment, StatsHistory, TaskRow, TodaySummary } from './types';
 
-/* 客户端的数据层：部件在渲染里同步读它。数据是服务给的样子（会话一行、消息整条 UI 消息、段、今日概况），
+/* 客户端的数据层：部件在渲染里同步读它。数据是服务给的样子（会话一行、消息整条 UI 消息、段、数据统计），
    由数据源（source.ts）经 sync.ts 灌进来：正式构建里来自洛璃服务，开发模式里来自模拟服务。
    会话列表整份放在内存里；消息按需取：打开一个会话才取它最近的一批，往上翻再取更早的，已经取到的放在 messages */
 
@@ -39,8 +39,12 @@ class Db {
   messages = new Map<string, MsgRow[]>();
   segments = new Map<string, Segment[]>();
   msgInfo = new Map<string, MsgInfo>();
-  /** 今日概况；还没取到时为 null */
+  /** 数据统计；还没取到时为 null */
   today: TodaySummary | null = null;
+  /** 过去各天的汇总；还没取到过时为 null */
+  history: StatsHistory | null = null;
+  /** 最近一次取历史失败了（手上可能还留着旧的，不再拿它算） */
+  historyFailed = false;
   /** 任务：进行中的，加上最近 30 天里结束的（服务给的那一行）；按 id 放 */
   tasks = new Map<number, TaskRow>();
   /**
@@ -115,6 +119,8 @@ class Db {
     this.segments = new Map();
     this.msgInfo = new Map();
     this.today = null;
+    this.history = null;
+    this.historyFailed = false;
     this.tasks = new Map();
     this.taskLoad = { state: 'loading' };
     this.bulk = new Set();

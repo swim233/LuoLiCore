@@ -5,7 +5,6 @@ import { nf } from '@luoli/ui/util';
 import { ReadFailed } from '../../components/ReadFailed';
 import { db } from '../../model/db';
 import { loadViewOf, useLinkPhase } from '../../model/link';
-import type { TodaySummary } from '../../model/types';
 import type { CardProps } from '../types';
 import { AnimNum } from './anim/AnimNum';
 import { AnimCtx, useAnim } from './anim/engine';
@@ -13,12 +12,14 @@ import { useEntrance } from './anim/entrance';
 import { useFlip } from './anim/flip';
 import { useFitHide } from './card-parts';
 import { clampHour } from './chart';
-import { abbrCount, cacheRatio, fmtDuration, unitParts } from './format';
+import { abbrCount, cacheRatio, fmtDuration, replyTimes, unitParts } from './format';
 import { TodayChart } from './TodayChart';
 import { CardRank } from './TodayRank';
-import { useLiveToday, useNowClock, zero as zeroToday } from './useToday';
+import { HistoryFailed, RangeSeg } from './range-parts';
+import { useLiveToday, useNowClock, useStats, zero as zeroToday } from './useToday';
+import type { Stats } from './useToday';
 
-/* 「今日概况」在桌面上的卡片：1 列 × 2 行。没有渐变的大数字，和会话卡片一个路子（行、头像、小标签、小节标题）。从上到下是
+/* 「数据统计」在桌面上的卡片：1 列 × 2 行。没有渐变的大数字，和会话卡片一个路子（行、头像、小标签、小节标题）。从上到下是
    - 一排读数：回复、失败、输入、输出、缓存命中、平均耗时，数在上、名字在下，单位小一号淡一点；没有分隔线，两端贴在卡片的线上，空在项之间分，某个数换了宽度时各项滑到新位置；卡片窄了排成两行三格；
    - 图（小节标题、切换、「各时段的回复」或「每小时的 token」，TodayChart.tsx，和全屏同一个）；
    - 会话统计（排行，TodayRank.tsx 的 CardRank）：放不下的整行藏掉，一行都放不下就整块藏掉。
@@ -57,20 +58,21 @@ const withUnits = (text: string) =>
     ),
   );
 
-function Readout({ t, hour, minute }: { t: TodaySummary; hour: number; minute: number }) {
+function Readout({ stats }: { stats: Stats }) {
+  const { view: v, t, hour, minute } = stats;
   const { tl, started } = useAnim();
   const inner = useRef<HTMLDivElement>(null);
   useFitHide(inner);
   const now = clampHour(hour);
-  const hit = cacheRatio(t.cacheReadTokens, t.inputTokens);
-  const timing = t.replyTiming;
+  const hit = cacheRatio(v.cacheReadTokens, v.inputTokens);
+  const timing = replyTimes(v.replyTiming);
   const grid = useRef<HTMLDListElement>(null);
   /* 写出来的最终的数：它们变了，各项的位置才可能跟着变 */
   const shown = [
-    t.replies,
-    t.failedReplies,
-    abbrCount(t.inputTokens),
-    abbrCount(t.outputTokens),
+    v.replies,
+    v.failedReplies,
+    abbrCount(v.inputTokens),
+    abbrCount(v.outputTokens),
     (hit * 100).toFixed(1),
     timing ? fmtDuration(timing.averageMs) : '',
   ].join(' ');
@@ -78,19 +80,20 @@ function Readout({ t, hour, minute }: { t: TodaySummary; hour: number; minute: n
   return (
     <div className="tc">
       <div className="tc-in" ref={inner} data-flip-base="">
+        <RangeSeg className="st-below" />
         <dl className="tc-grid" ref={grid}>
           <Cell label="回复">
-            <AnimNum value={t.replies} cue={tl.cell.count} />
+            <AnimNum value={v.replies} cue={tl.cell.count} />
           </Cell>
-          <Cell label="失败" bad={t.failedReplies > 0}>
-            <AnimNum value={t.failedReplies} cue={tl.cell.count} />
+          <Cell label="失败" bad={v.failedReplies > 0}>
+            <AnimNum value={v.failedReplies} cue={tl.cell.count} />
           </Cell>
-          <Cell label="输入" title={nf(t.inputTokens)}>
-            <AnimNum value={t.inputTokens} fmt={abbrCount} cue={tl.cell.count} render={withUnits} />
+          <Cell label="输入" title={nf(v.inputTokens)}>
+            <AnimNum value={v.inputTokens} fmt={abbrCount} cue={tl.cell.count} render={withUnits} />
           </Cell>
-          <Cell label="输出" title={nf(t.outputTokens)}>
+          <Cell label="输出" title={nf(v.outputTokens)}>
             <AnimNum
-              value={t.outputTokens}
+              value={v.outputTokens}
               fmt={abbrCount}
               cue={tl.cell.count}
               render={withUnits}
@@ -112,14 +115,17 @@ function Readout({ t, hour, minute }: { t: TodaySummary; hour: number; minute: n
                 cue={tl.cell.count}
                 render={withUnits}
               />
-            ) : (
+            ) : /* 还在取的时候什么都不写，但这一行的高要占着，不然名字往上跳 */
+            stats.state === 'ready' ? (
               '—'
+            ) : (
+              '\u00a0'
             )}
           </Cell>
         </dl>
         <div className="tc-main">
-          <TodayChart surface="card" t={t} hour={now} minute={minute} />
-          <CardRank t={t} />
+          <TodayChart surface="card" t={t} stats={stats} hour={now} minute={minute} />
+          <CardRank view={v} range={stats.range} pending={stats.state === 'loading'} />
         </div>
       </div>
     </div>
@@ -130,22 +136,30 @@ export function TodayCard({ handle }: CardProps) {
   const phase = useLinkPhase();
   const live = useLiveToday();
   const t = live ?? zeroToday();
-  const { hour, minute } = useNowClock(t.timeZone, live);
+  const now = useNowClock(t);
   const view = loadViewOf(phase, !!db.today);
-  const clock = useEntrance(handle, 'card', view === 'data');
+  const stats = useStats(t, now);
+  const clock = useEntrance(handle, 'card', view === 'data' && stats.state === 'ready');
   if (view !== 'data')
     return (
       <div className="dk-note">
         {view === 'failed' ? (
-          <ReadFailed flat title="今日概况读取失败" />
+          <ReadFailed flat title="数据统计读取失败" />
         ) : (
           <Empty flat title="加载中…" />
         )}
       </div>
     );
+  if (stats.state === 'failed')
+    return (
+      <div className="dk-note st-note">
+        <RangeSeg className="st-below" />
+        <HistoryFailed flat />
+      </div>
+    );
   return (
     <AnimCtx.Provider value={clock}>
-      <Readout t={t} hour={hour} minute={minute} />
+      <Readout stats={stats} />
     </AnimCtx.Provider>
   );
 }

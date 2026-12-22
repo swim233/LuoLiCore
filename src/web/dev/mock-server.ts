@@ -56,11 +56,12 @@ import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
 import { picName } from './mock-pics';
 import { applyTodayPreset } from './today-preset';
+import { historyParam, mockHistory, skewHistory, skewParam, skewToday } from './stats-preset';
 
 /* 模拟的洛璃服务：开发模式里「服务端」的数据都在这里，结构和接口返回的一样（ConversationRow、ApiMessage、ApiSegment、TodaySummary）。
    实现和真实的服务同一个 Api 接口，所以客户端取数据、翻页、标记已读走的是和正式构建同一份代码；
    写入（演示的模拟 bot、种子数据、网页对话）之后，像真实的服务那样把变化推给客户端（hooks）。
-   消息分批取、未读按已读位置算（只算 Telegram 里别人发的）、今日概况按本机今天算，都和服务一致。 */
+   消息分批取、未读按已读位置算（只算 Telegram 里别人发的）、数据统计按本机今天算，都和服务一致。 */
 
 interface MockConv {
   id: string;
@@ -349,7 +350,7 @@ class MockServer implements Api {
     });
     return row;
   }
-  /** 今日概况换了数据档位：按现在的档位把汇总推给客户端（卡片、全屏跟着变） */
+  /** 数据统计换了数据档位：按现在的档位把汇总推给客户端（卡片、全屏跟着变） */
   pushToday() {
     this.fire(() => this.hooks!.today(this.todayNow()));
   }
@@ -645,10 +646,9 @@ class MockServer implements Api {
       input = 0,
       cache = 0,
       output = 0;
-    const per = new Map<string, number>();
-    // 每个钟点的回复数，按浏览器本地的钟点分（模拟里浏览器的时区就是「服务器」的时区）
-    const hours = Array.from({ length: 24 }, () => 0);
-    // 每 5 分钟的回复数（288 段），同样按浏览器本地的钟面分
+    // 各会话的回复数和 token：token 是全部调用的，只有 token、没有回复的会话也在里面
+    const per = new Map<string, { replies: number } & TodaySummary['tokenHours'][number]>();
+    // 每 5 分钟的回复数（288 段），按浏览器本地的钟面分（模拟里浏览器的时区就是「服务器」的时区）
     const slots = Array.from({ length: 288 }, () => 0);
     // token 按用途分（和服务一样：六种都给，加起来等于总数），回复的耗时只算正常完成的回复
     const zeroTokens = () => ({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 });
@@ -662,12 +662,19 @@ class MockServer implements Api {
     };
     // 每个钟点的 token：全部调用，按开始时刻的钟点分，加起来等于总数
     const tokenHours = Array.from({ length: 24 }, zeroTokens);
-    let durSum = 0,
-      durMax = 0,
-      firstSum = 0,
-      firstN = 0;
+    const timing = {
+      replies: 0,
+      totalMs: 0,
+      maxMs: 0,
+      firstOutputReplies: 0,
+      firstOutputTotalMs: 0,
+    };
+    let callsBeforeToday = 0;
     for (const c of this.calls) {
-      if (Date.parse(c.started_at) < t0) continue;
+      if (Date.parse(c.started_at) < t0) {
+        callsBeforeToday++;
+        continue;
+      }
       input += c.input_tokens || 0;
       cache += c.cache_read_tokens || 0;
       output += c.output_tokens || 0;
@@ -682,7 +689,9 @@ class MockServer implements Api {
             : 'reply'
         ];
       const at = new Date(c.started_at);
-      for (const totals of [by, tokenHours[at.getHours()]!]) {
+      const own = per.get(c.conversation_id) ?? { replies: 0, ...zeroTokens() };
+      per.set(c.conversation_id, own);
+      for (const totals of [by, tokenHours[at.getHours()]!, own]) {
         totals.inputTokens += c.input_tokens || 0;
         totals.cacheReadTokens += c.cache_read_tokens || 0;
         totals.outputTokens += c.output_tokens || 0;
@@ -690,16 +699,15 @@ class MockServer implements Api {
       if (c.purpose !== 'reply') continue;
       if (c.outcome === 'completed') {
         replies++;
-        per.set(c.conversation_id, (per.get(c.conversation_id) || 0) + 1);
-        const hour = at.getHours();
-        hours[hour] = (hours[hour] ?? 0) + 1;
-        const slot = hour * 12 + Math.floor(at.getMinutes() / 5);
+        own.replies++;
+        const slot = at.getHours() * 12 + Math.floor(at.getMinutes() / 5);
         slots[slot] = (slots[slot] ?? 0) + 1;
-        durSum += c.duration_ms;
-        durMax = Math.max(durMax, c.duration_ms);
+        timing.replies++;
+        timing.totalMs += c.duration_ms;
+        timing.maxMs = Math.max(timing.maxMs, c.duration_ms);
         if (c.first_output_ms !== undefined) {
-          firstSum += c.first_output_ms;
-          firstN++;
+          timing.firstOutputReplies++;
+          timing.firstOutputTotalMs += c.first_output_ms;
         }
       }
       if (c.outcome === 'failed') failed++;
@@ -716,29 +724,28 @@ class MockServer implements Api {
       cacheReadTokens: cache,
       outputTokens: output,
       tokensByPurpose,
-      ...(replies
-        ? {
-            replyTiming: {
-              averageMs: Math.round(durSum / replies),
-              maxMs: durMax,
-              ...(firstN ? { firstOutputAverageMs: Math.round(firstSum / firstN) } : {}),
-            },
-          }
-        : {}),
+      ...(replies ? { replyTiming: timing } : {}),
       conversations: [...per]
-        .filter(([id]) => this.convs.has(id))
-        .map(([id, n]) => {
+        .filter(([id, own]) => this.convs.has(id) && (own.replies || own.inputTokens))
+        .map(([id, own]) => {
           const c = this.convs.get(id)!;
-          return { id, title: c.title ?? defaultTitle(c.kind), replies: n };
+          return { id, title: c.title ?? defaultTitle(c.kind), ...own };
         })
         .sort((a, b) => b.replies - a.replies),
-      hours,
       slots,
       tokenHours,
+      callsBeforeToday,
     };
-    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每小时、每 5 分钟的回复数和每小时的 token 用档位的
-    // （token 另造，总数和按用途的五项跟着改），「实际」原样
-    return applyTodayPreset(actual, devUi.get().today);
+    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每 5 分钟的回复数和每小时的 token 用档位的
+    // （token 另造，总数和按用途的六项跟着改），「实际」原样
+    const shown = applyTodayPreset(actual, devUi.get().today);
+    if (!skewParam()) return shown;
+    return skewToday(
+      shown,
+      this.rows()
+        .slice(0, 2)
+        .map((c) => c.id),
+    );
   }
 
   async conversations() {
@@ -789,6 +796,13 @@ class MockServer implements Api {
   async today() {
     await delay(40);
     return this.todayNow();
+  }
+  async statsHistory() {
+    await delay(120);
+    const kind = historyParam();
+    if (kind === 'fail') throw new ApiError('请求失败（HTTP 500）', 500);
+    const history = mockHistory(this.todayNow(), this.rows(), kind);
+    return skewParam() ? skewHistory(history) : history;
   }
   /** 演示取任务失败（版本旧的服务没有这个接口：404）时，取任务会碰到的错 */
   tasksError(): ApiError | null {

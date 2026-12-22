@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockInZone } from './clock';
+import { clockInZone, wallNow } from './clock';
 
 const hourInZone = (ms: number, timeZone: string) => clockInZone(ms, timeZone).hour;
 
@@ -49,5 +49,32 @@ describe('clockInZone：按指定时区算现在是几点几分', () => {
     const d = new Date(t);
     expect(clockInZone(t, '')).toEqual({ hour: d.getHours(), minute: d.getMinutes() });
     expect(clockInZone(t, 'Not/AZone')).toEqual({ hour: d.getHours(), minute: d.getMinutes() });
+  });
+});
+
+describe('wallNow：钟面先过 0 点、汇总后到', () => {
+  const at = (day: number, h: number, m: number) => Date.UTC(2026, 11, day, h - 9, m);
+  const now = (ms: number, date: string, tz = 'Asia/Tokyo') => wallNow(ms, tz, date);
+
+  it('0 点以前照钟面', () => {
+    expect(now(at(22, 23, 59), '2026-12-22')).toEqual({ hour: 23, minute: 59, nextDay: false });
+  });
+  it('过了 0 点、汇总还是昨天：停在昨天的 23:59', () => {
+    expect(now(at(23, 0, 0), '2026-12-22')).toEqual({ hour: 23, minute: 59, nextDay: true });
+    expect(now(at(23, 5, 30), '2026-12-22')).toEqual({ hour: 23, minute: 59, nextDay: true });
+  });
+  it('汇总换了：照钟面', () => {
+    expect(now(at(23, 0, 1), '2026-12-23')).toEqual({ hour: 0, minute: 1, nextDay: false });
+  });
+  it('改时区后日期往回走：照钟面', () => {
+    expect(now(at(23, 0, 30), '2026-12-23', 'America/New_York')).toEqual({
+      hour: 10,
+      minute: 30,
+      nextDay: false,
+    });
+  });
+  it('还没取到汇总、时区认不出：照钟面', () => {
+    expect(now(at(23, 0, 30), '').nextDay).toBe(false);
+    expect(now(at(23, 0, 30), '2026-12-22', 'x').nextDay).toBe(false);
   });
 });

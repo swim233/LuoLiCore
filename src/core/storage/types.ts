@@ -166,32 +166,46 @@ export type ConversationOverview = StoredConversation & {
   last?: MessageGlance;
 };
 
-/** 某时刻以来开始的模型调用的汇总 */
-export type ModelCallSummary = {
+/** 一段时间：since（ISO）及以后、until 以前。时刻按字面比，都是 toISOString 的写法 */
+export type TimeRange = { since: string; until: string };
+
+/** 一段时间里开始的模型调用的汇总 */
+export type CallTotals = {
+  /** 全部调用的次数，不论用途和结果；不认得的用途（退回旧版本才会碰到）只算进这一项 */
+  calls: number;
   /** 用途为回复、结果为 completed 的次数 */
   replies: number;
   /** 用途为回复、结果为 failed 的次数 */
   failedReplies: number;
-  /** 以下三项：全部用途（回复、摘要、整理记忆、描述图片、合并记忆）、全部结果之和；服务端没报的按 0 计 */
-  inputTokens: number;
-  cacheReadTokens: number;
-  outputTokens: number;
   /**
-   * 同上面三项，按用途分开：六种用途总是都有，没有调用的全是 0；六种加起来等于上面三项
+   * 全部结果的 token 之和，按用途分开（回复、摘要、整理记忆、描述图片、合并记忆、worker）：六种总是都有，没有调用的全是 0；
+   * 服务端没报的按 0 计
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /** 回复的耗时（口径同 replies）；没有回复时没有 */
-  replyTiming?: ReplyTiming;
-  /** 每个会话的回复数（口径同 replies），多的在前，同样多时按会话建立先后；没有回复的会话不列 */
-  repliesByConversation: Array<{ conversationId: string; title?: string; replies: number }>;
-  /** 每次回复的开始时刻（ISO，UTC；口径同 replies，所以条数等于 replies），从早到晚 */
-  replyStarts: string[];
+  replyTiming?: ReplyTimingTotals;
   /**
-   * 上面三项 token 按调用的开始时刻（ISO，UTC）分开，从早到晚：有调用开始的时刻各一项，同一时刻开始的合在一项里；
-   * 没记到数的调用也有一项，全是 0。各项加起来等于上面三项
+   * 每个会话的回复数（口径同 replies）和 token（六种用途都算，口径同 tokensByPurpose），回复多的在前，同样多时按会话
+   * 建立先后。没有回复、只有 token 的也列；两样都没有的不列，库里已经没有的会话也不列。各会话加起来等于总数（库里已经
+   * 没有的会话的除外）
    */
-  tokensByStart: Array<TokenTotals & { startedAt: string }>;
+  byConversation: Array<{ conversationId: string; title?: string; replies: number } & TokenTotals>;
 };
+
+/** 某时刻（since）以来开始的模型调用的汇总 */
+export type ModelCallSummary = CallTotals &
+  /** 全部调用的 token 之和，等于六种用途加起来（有不认得的用途时比它们多） */
+  TokenTotals & {
+    /** 每次回复的开始时刻（ISO，UTC；口径同 replies，所以条数等于 replies），从早到晚 */
+    replyStarts: string[];
+    /**
+     * token 按调用的开始时刻（ISO，UTC）分开，从早到晚：有调用开始的时刻各一项，同一时刻开始的合在一项里；
+     * 没记到数的调用也有一项，全是 0。各项加起来等于总数
+     */
+    tokensByStart: Array<TokenTotals & { startedAt: string }>;
+    /** since 以前开始的调用有多少次，不论用途和结果 */
+    callsBefore: number;
+  };
 
 /** 一组模型调用的 token 之和；服务端没报的按 0 计 */
 export type TokenTotals = {
@@ -201,14 +215,15 @@ export type TokenTotals = {
   outputTokens: number;
 };
 
-/** 一组回复的耗时，毫秒；平均都四舍五入到整数 */
-export type ReplyTiming = {
-  /** 平均耗时 */
-  averageMs: number;
-  /** 最长耗时 */
+/** 一组回复的耗时，毫秒。给的是合计，几组可以再合：次数、和相加，最长取大的；平均由用的人自己除 */
+export type ReplyTimingTotals = {
+  replies: number;
+  /** 耗时之和、最长的一次 */
+  totalMs: number;
   maxMs: number;
-  /** 首段输出的平均：只在记了首段输出时间的回复里平均；一个都没记时没有 */
-  firstOutputAverageMs?: number;
+  /** 记了首段输出时间的回复数，和它们的首段输出时间之和 */
+  firstOutputReplies: number;
+  firstOutputTotalMs: number;
 };
 
 /** 最近一次正常完成的回复 */
@@ -644,6 +659,12 @@ export type Storage = {
   overview(id: string, options?: { textChars?: number }): Promise<ConversationOverview | undefined>;
   /** since（ISO 时间）及以后开始的模型调用的汇总 */
   callSummary(since: string): Promise<ModelCallSummary>;
+  /**
+   * 几段时间各自的模型调用的汇总，和 ranges 一一对应；各段可以重叠。一次读完，中间不会插进这个进程里别的写入
+   */
+  callTotals(ranges: readonly TimeRange[]): Promise<CallTotals[]>;
+  /** 最早开始的那次模型调用的开始时刻（ISO）；一次都没有时为 undefined */
+  firstCallAt(): Promise<string | undefined>;
   /**
    * since（ISO 时间）及以后开始的工具调用，按工具名汇总（ADR-0023）：几次、其中结果不是 completed 的几次。
    * 没有调用的工具不列；按工具名排

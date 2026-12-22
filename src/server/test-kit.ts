@@ -273,7 +273,7 @@ export async function testService({
   dist?: string;
   heartbeat?: number;
   backlogLimit?: number;
-  /** 今日概况、工具今天的用量按哪个时区算：给名字时固定是它，给函数时每次现取（如 serverTimeZone：照服务，跟着进程的时区） */
+  /** 数据统计、工具今天的用量按哪个时区算：给名字时固定是它，给函数时每次现取（如 serverTimeZone：照服务，跟着进程的时区） */
   timeZone?: string | (() => string);
   now?: () => Date;
   status?: () => ServiceStatus;
@@ -696,7 +696,7 @@ export async function testService({
     tasks.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
   }
   // 时区（ADR-0034）：给了设置时照服务的接法，此刻进程的时区记作系统时区，照设置设一次；改了以后周期任务重算下次
-  // 触发（有任务服务时），再推一次今日概况和任务
+  // 触发（有任务服务时），再推一次今天的汇总和任务
   const timeZoneControl = settings ? createTimeZoneControl() : undefined;
   if (settings && timeZoneControl) {
     timeZoneControl.apply(settings.current.values().LUOLI_TIMEZONE);

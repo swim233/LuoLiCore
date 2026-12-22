@@ -34,6 +34,7 @@ import type {
   SettingsResponse,
   SettingsTestResponse,
   TasksResponse,
+  StatsHistory,
   TodaySummary,
 } from '../../server/types';
 
@@ -47,6 +48,8 @@ export interface Api {
   today(): Promise<TodaySummary>;
   /** 核心服务的日志，按条件取一批（见 LogsQuery） */
   logs(q: LogsQuery): Promise<LogsResponse>;
+  /** 过去每一天的汇总 */
+  statsHistory(): Promise<StatsHistory>;
   /** 进行中的任务，加上最近 30 天里结束的 */
   tasks(): Promise<TasksResponse>;
   /** 取消一个任务（任何会话的都行）；已经结束的 409，没有这个任务 404 */
@@ -197,6 +200,7 @@ export const httpApi: Api = {
     const qs = p.toString();
     return request(`/api/logs${qs ? '?' + qs : ''}`);
   },
+  statsHistory: () => request('/api/stats/history'),
   tasks: () => request('/api/tasks'),
   cancelTask: (id) =>
     request(`/api/tasks/${id}/cancel`, {

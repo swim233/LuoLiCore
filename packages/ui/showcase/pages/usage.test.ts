@@ -210,7 +210,7 @@ describe('标签的用法', () => {
     expect(tagUsage({ ...v, tone: 'accent', size: 'md', text: '未保存' })).toBe(
       '<Tag\n  tone="accent"\n  size="md"\n>\n  未保存\n</Tag>',
     );
-    expect(tagUsage({ ...v, tone: 'part', text: '今日概况' })).toContain(`hue="${PART_HUE}"`);
+    expect(tagUsage({ ...v, tone: 'part', text: '数据统计' })).toContain(`hue="${PART_HUE}"`);
     expect(tagUsage({ ...v, text: '' })).toBe('<Tag>标签</Tag>');
   });
   it('代码标签只有文字，没有文字写 fetch', () => {

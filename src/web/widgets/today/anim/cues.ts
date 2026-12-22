@@ -1,7 +1,7 @@
 import { easeOutCubic, easeOutQuad } from './ease';
 import type { Ease } from './ease';
 
-/* 今日概况入场和更新的时间表：所有的数（毫秒、曲线）都在这一个文件里，纯逻辑。
+/* 数据统计入场和更新的时间表：所有的数（毫秒、曲线）都在这一个文件里，纯逻辑。
    一个 Cue 是入场时一个东西怎么走：从入场开始起等 delay，走 dur，曲线 ease。Upd 是更新（新数据来了）时从当前值走到新值怎么走。
    slow 是调试用的放慢倍数（地址上的 ?slow=N，见 lib/debug.ts），所有的时间都乘它，逐帧看的时候用。 */
 export interface Cue {

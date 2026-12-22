@@ -48,7 +48,7 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type TagValues = ValuesOf<typeof controls>;
 
-/** 部件色演示用的颜色（「今日概况」的部件色） */
+/** 部件色演示用的颜色（「数据统计」的部件色） */
 export const PART_HUE = PART_HUES.today;
 
 /** 用法的几行：和默认值一样的属性不写（色调默认、尺寸 sm）；部件色写 hue；代码标签只有文字 */
@@ -78,7 +78,7 @@ export const tagPage = definePage({
     { wait: 1500, set: { size: 'md' } },
     { wait: 1500, set: { tone: 'ok', text: '成功' } },
     { wait: 1500, set: { tone: 'danger', text: '执行失败' } },
-    { wait: 1500, set: { tone: 'part', text: '今日概况' } },
+    { wait: 1500, set: { tone: 'part', text: '数据统计' } },
     { wait: 1500, set: { tone: 'default', text: '只读', size: 'sm' } },
     { wait: 1500, set: { kind: 'code', text: 'web_search' } },
     { wait: 1500, set: { kind: 'tag', tone: 'state', text: '未保存' } },

@@ -142,7 +142,7 @@ describe('照服务的接法', () => {
       { id: conversationId, purpose: 'reply', replyId: expect.any(String), step: 1 },
       { id: conversationId, purpose: 'caption', replyId: undefined, step: undefined },
     ]);
-    // 今日概况里描述图片的 token 单算一种用途
+    // 今天的汇总里描述图片的 token 单算一种用途
     const today = (await (await t.service.request('/api/today')).json()) as {
       tokensByPurpose: Record<string, { inputTokens: number }>;
     };

@@ -18,7 +18,7 @@ export function RetryButton() {
   );
 }
 
-/* 第一次取就连不上、手上什么都没有时的一块：「xx 读取失败」加「重试」（会话的列表、今日概况、任务用这一块）。
+/* 第一次取就连不上、手上什么都没有时的一块：「xx 读取失败」加「重试」（会话的列表、数据统计、任务用这一块）。
    取到过以后连不上不用它：内容留着，顶栏说过了。 */
 export function ReadFailed({ title, flat }: { title: string; flat?: boolean }) {
   return <Empty flat={flat} title={title} action={<RetryButton />} />;

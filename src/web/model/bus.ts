@@ -32,9 +32,10 @@ import type { LiveState, LiveTask, LiveToolOutput, MemoryMergeResult } from '../
      memory:update  一个会话的记忆条数变了
      memory:merged  memory.ts 发：本页点的立即合并做完了（merge_end 到了）；定时的合并、别处点的不发
      conv:messages  某个会话已取到的消息、段或加载状态变了
-     today:update   今日概况有了新数据
+     today:update   数据统计有了新数据
+     history:update 过去各天的汇总取到了、取失败了
      tasks:update   任务有了变化（整批换了、新建、到点、完成、取消）
-     data:reset     会话与今日概况整批换掉了（第一次连上、开发模式切换数据）
+     data:reset     会话与数据统计整批换掉了（第一次连上、开发模式切换数据）
    服务的状态（live-feed.ts 的 applyStatus）：
      bot:online / bot:offline   连得上、连不上 Telegram
      assistant      who.ts 发：助手的名字、唤醒词变了
@@ -155,6 +156,7 @@ export interface BusEvents {
   'data:reset': Empty;
   'conv:messages': { convId: string };
   'today:update': Empty;
+  'history:update': Empty;
   'tasks:update': Empty;
   link: Empty;
   'chat:flight': Empty;

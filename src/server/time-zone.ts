@@ -2,7 +2,7 @@ import type { Logger } from '../core/index.js';
 import type { Settings } from './settings/settings.js';
 
 // 核心服务的时区（ADR-0034）：设置里的 LUOLI_TIMEZONE 改的是整个进程的时区（process.env.TZ）。Date 的本地方法、
-// 没给时区的 Intl 都跟着变，任务、发给模型的时间、今日概况、每天的额度、浏览器渲染都照进程的时区，不另取设置。
+// 没给时区的 Intl 都跟着变，任务、发给模型的时间、数据统计、每天的额度、浏览器渲染都照进程的时区，不另取设置。
 // 未填写时是系统时区：核心服务启动时进程原来的时区（启动时环境里有 TZ 就是它）
 
 /** Temporal（Node 26 起有）里用得到的那一点：时区名字照 IANA 的大小写写，别名、旧名照写的原样 */
@@ -107,7 +107,7 @@ export function createTimeZoneControl(): TimeZoneControl {
 
 /**
  * 时区跟着设置走：LUOLI_TIMEZONE 改了（含恢复）以后，在修改生效时设进程的时区（见 TimeZoneControl 的 apply），记一行
- * time_zone.changed（改之前、之后的名字），进程的时区真变了时再调 changed（周期任务重算下次触发，面板的今日概况、
+ * time_zone.changed（改之前、之后的名字），进程的时区真变了时再调 changed（周期任务重算下次触发，面板上今天的汇总、
  * 任务重推）。启动时照设置设一次由调用方做（在任何用到时间的东西开始之前）。返回取消登记的函数
  */
 export function followTimeZone({

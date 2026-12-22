@@ -1,5 +1,5 @@
-/* ---------- 全屏「今日概况」（widgets/today/Today.tsx、TodayMain.tsx、TodayRank.tsx） ----------
-   两栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写今日概况自己的：八个数字格子、右栏的列表。图和 token 消耗分布在 today-chart.css。 */
+/* ---------- 全屏「数据统计」（widgets/today/Today.tsx、TodayMain.tsx、TodayRank.tsx） ----------
+   两栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写数据统计自己的：八个数字格子、右栏的列表。图和 token 消耗分布在 today-chart.css。 */
 
 .tf-scroll {
   --ll-scroll-pb: var(--ll-space-24);

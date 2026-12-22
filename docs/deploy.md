@@ -224,7 +224,7 @@ sudo systemctl enable --now luoli-backup.timer
    - `LUOLI_PUBLIC_URL=https://luoli.example.com`（第 5 步）；
    - 删掉指向这台电脑路径的 `LUOLI_DB`、`LUOLI_FILES_DIR` 之类（不设就是 `data/` 下面）；
    - `LUOLI_WEB_PORT` 不设（Caddy 转到 7310）；`LUOLI_WEB` 不能是 `off`。
-5. **时区**：服务器的系统时区多半是 UTC，核心服务按设置里的时区算任务、今日概况和发给她的时间。第一次启动前看一眼 `settings.json` 里有没有 `LUOLI_TIMEZONE`（`sudo grep TIMEZONE /srv/luoli/data/settings.json`）；没有就在 `.env` 里加一行自己所在的时区，如 `LUOLI_TIMEZONE=Asia/Singapore`（启动以后也能在面板「通用」「时区」里改）。
+5. **时区**：服务器的系统时区多半是 UTC，核心服务按设置里的时区算任务、数据统计和发给她的时间。第一次启动前看一眼 `settings.json` 里有没有 `LUOLI_TIMEZONE`（`sudo grep TIMEZONE /srv/luoli/data/settings.json`）；没有就在 `.env` 里加一行自己所在的时区，如 `LUOLI_TIMEZONE=Asia/Singapore`（启动以后也能在面板「通用」「时区」里改）。
 6. 这台电脑上的 `.env` 里删掉 `LUOLI_TELEGRAM_TOKEN`（见第 6 步）。
 
 ## 5. 域名、Caddy、启动、设密码

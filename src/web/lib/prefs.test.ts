@@ -26,7 +26,7 @@ afterEach(() => {
 describe('偏好的读写', () => {
   it('读得出改之前存下的偏好，拨过的动画开关交给组件库', async () => {
     const p = await load({ fps: true, motion: false });
-    expect(p.prefs.get()).toEqual({ fps: true, todayChart: 'reply' });
+    expect(p.prefs.get()).toEqual({ fps: true, todayChart: 'reply', statsRange: 'today' });
     expect(p.getMotionMode()).toBe('off');
     expect(p.motionOn()).toBe(false);
     const q = await load({ fps: false, motion: true });
@@ -39,16 +39,16 @@ describe('偏好的读写', () => {
     expect(p.motionOn()).toBe(true);
     const q = await load();
     expect(q.getMotionMode()).toBe('system');
-    expect(q.prefs.get()).toEqual({ fps: false, todayChart: 'reply' });
+    expect(q.prefs.get()).toEqual({ fps: false, todayChart: 'reply', statsRange: 'today' });
   });
 
   it('以前存过的悬停效果（hover）、「此刻」自动展开和缩回（autoNow、collapse）不报错，读的时候忽略，下次存时去掉', async () => {
     const p = await load({ hover: 'D', collapse: 5, autoNow: false, fps: false });
-    expect(p.prefs.get()).toEqual({ fps: false, todayChart: 'reply' });
+    expect(p.prefs.get()).toEqual({ fps: false, todayChart: 'reply', statsRange: 'today' });
     p.setPrefs({ fps: true });
     expect(p.saved()).toEqual({ fps: true });
     const bad = await load({ hover: { x: 1 }, collapse: 'x', autoNow: 1, fps: 'y' });
-    expect(bad.prefs.get()).toEqual({ fps: false, todayChart: 'reply' });
+    expect(bad.prefs.get()).toEqual({ fps: false, todayChart: 'reply', statsRange: 'today' });
   });
 
   it('改别的偏好时照原来的格式存，没拨过动画开关就不存这一项', async () => {
@@ -57,7 +57,7 @@ describe('偏好的读写', () => {
     expect(p.saved()).toEqual({ fps: true });
   });
 
-  it('今日概况看哪张图：默认「回复」，选了 token 下次打开还是它，认不出的值当「回复」', async () => {
+  it('数据统计看哪张图：默认「回复」，选了 token 下次打开还是它，认不出的值当「回复」', async () => {
     const p = await load();
     expect(p.prefs.get().todayChart).toBe('reply');
     p.setPrefs({ todayChart: 'token' });
@@ -66,6 +66,16 @@ describe('偏好的读写', () => {
     again.setPrefs({ todayChart: 'reply' });
     expect((await load(again.saved())).prefs.get().todayChart).toBe('reply');
     expect((await load({ todayChart: 'x' })).prefs.get().todayChart).toBe('reply');
+  });
+
+  it('数据统计的时间范围：默认今天，选了别的下次打开还是它，认不出的值回到今天', async () => {
+    const p = await load();
+    p.setPrefs({ statsRange: 'd90' });
+    const again = await load(p.saved());
+    expect(again.prefs.get().statsRange).toBe('d90');
+    again.setPrefs({ statsRange: 'today' });
+    expect(again.saved()).toEqual({ fps: false });
+    expect((await load({ statsRange: 'year' })).prefs.get().statsRange).toBe('today');
   });
 
   it('拨动画开关时改组件库的开关并存下来，下次打开还记得', async () => {

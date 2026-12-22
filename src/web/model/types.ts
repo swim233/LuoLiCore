@@ -6,6 +6,8 @@ import type {
   ImageInfo,
   MessagePreview,
   MessageEvent as ServerMessageEvent,
+  StatsDay,
+  StatsHistory,
   TaskBrief,
   TaskMonitor,
   TaskRow,
@@ -21,6 +23,8 @@ export type {
   ApiSegment,
   ImageInfo,
   MessagePreview,
+  StatsDay,
+  StatsHistory,
   TaskBrief,
   TaskMonitor,
   TaskRow,
@@ -54,7 +58,7 @@ export interface ImagePart {
   };
 }
 
-/** 一次模型调用的记录（模拟服务用它算今日概况） */
+/** 一次模型调用的记录（模拟服务用它算数据统计） */
 export interface ModelCall {
   id: number;
   conversation_id: string;

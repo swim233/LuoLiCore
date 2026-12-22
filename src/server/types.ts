@@ -16,7 +16,7 @@ import type {
   MemoryActor,
   MemoryBackup,
   ModelCall,
-  ReplyTiming,
+  ReplyTimingTotals,
   SegmentReason,
   TaskSchedule,
   TaskStatus,
@@ -81,7 +81,7 @@ export type ServiceStatus = {
   web: {
     author: string;
   };
-  /** 上次回复：最近一次正常完成的回复（口径同今日概况的回复数）；还没有过时没有 */
+  /** 上次回复：最近一次正常完成的回复（口径同数据统计的回复数）；还没有过时没有 */
   lastReply?: LastReply;
 };
 
@@ -301,11 +301,11 @@ export type MessagesResponse = {
  */
 export type MarkReadRequest = { seq: number };
 
-// ─── 今日概况 ───────────────────────────────────────────────────────────
+// ─── 数据统计 ───────────────────────────────────────────────────────────
 
 /**
- * 今日概况：核心服务的时区（设置里的时区，未填写时是系统时区，ADR-0034）今天 0 点以来开始的模型调用。
- * GET /api/today 返回，有模型调用写入、改了时区时 SSE 的 today 事件推新的一份
+ * 今天的汇总：核心服务的时区（设置里的时区，未填写时是系统时区，ADR-0034）今天 0 点以来开始的模型调用。只有今天的，
+ * 今天以前的在 StatsHistory。GET /api/today 返回，有模型调用写入、改了时区时 SSE 的 today 事件推新的一份
  */
 export type TodaySummary = {
   /** 「今天」是哪一天（核心服务的时区），YYYY-MM-DD。日期变了（过了 0 点）要重新取 */
@@ -328,29 +328,80 @@ export type TodaySummary = {
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /**
-   * 回复的耗时，毫秒，平均四舍五入到整数。口径同 replies（正常完成的回复；失败、中止的不算）。
-   * 今天没有回复时没有。首段输出的平均只在记了首段输出时间的回复里平均，一个都没记时没有
+   * 回复的耗时，毫秒，口径同 replies（正常完成的回复；失败、中止的不算）。今天没有回复时没有。给的是合计，
+   * 能和过去各天的（StatsDay）再合；平均由面板除
    */
-  replyTiming?: ReplyTiming;
-  /** 各会话今天的回复数（口径同 replies），多的在前；没有回复的会话不列 */
-  conversations: Array<{ id: string; title?: string; replies: number }>;
+  replyTiming?: ReplyTimingTotals;
   /**
-   * 今天每个钟点的回复数（口径同 replies），固定 24 项：第 h 项是开始时刻在核心服务的时区的钟面小时为 h
-   * 的回复数，各项之和等于 replies。夏令时结束、钟面小时出现两次的那一天，两段并进同一项；
-   * 夏令时开始时被跳过的那一小时是 0
+   * 各会话今天的回复数（口径同 replies）和 token（六种用途都算，口径同 tokensByPurpose），回复多的在前。没有回复、
+   * 只有 token 的也列（replies 是 0）；两样都没有的不列，库里已经没有的会话也不列。各会话加起来等于总数（库里已经
+   * 没有的会话的除外）
    */
-  hours: number[];
+  conversations: Array<{ id: string; title?: string; replies: number } & TokenTotals>;
   /**
-   * 今天每 5 分钟的回复数（口径同 hours），固定 288 项：第 i 项是开始时刻在核心服务的时区的钟面时间落在
-   * [i × 5 分, (i + 1) × 5 分) 的回复数，各项之和等于 replies。夏令时的规矩同 hours：钟面时间出现两次的
-   * 那一段并进同一项，被跳过的那一段是 0
+   * 今天每 5 分钟的回复数（口径同 replies），固定 288 项：第 i 项是开始时刻在核心服务的时区的钟面时间落在
+   * [i × 5 分, (i + 1) × 5 分) 的回复数，各项之和等于 replies。夏令时结束、钟面时间出现两次的那一段并进同一项；
+   * 夏令时开始时被跳过的那一段是 0
    */
   slots: number[];
   /**
    * 今天每个钟点的 token（口径同 inputTokens 等三项：全部模型调用，不论结果，没记到数的按 0 计），固定 24 项：
-   * 第 h 项是开始时刻在核心服务的时区的钟面小时为 h 的调用之和，各项加起来等于那三项。夏令时的规矩同 hours
+   * 第 h 项是开始时刻在核心服务的时区的钟面小时为 h 的调用之和，各项加起来等于那三项。夏令时的规矩同 slots
    */
   tokenHours: TokenTotals[];
+  /**
+   * 今天 0 点以前开始的模型调用一共有多少次，不论用途和结果。和手上那份历史（StatsHistory）里的不一样，就是历史
+   * 过时了，要重新取：昨天开始的调用可能过了 0 点才写入
+   */
+  callsBeforeToday: number;
+};
+
+/**
+ * 过去每一天的汇总：核心服务的时区今天 0 点以前开始的模型调用。GET /api/stats/history 返回。
+ * 没有专门的实时事件：手上的 TodaySummary 里 date、timeZone、callsBeforeToday 有一项和这里的不一样时重新取
+ */
+export type StatsHistory = {
+  /** 算的时候「今天」是哪一天、核心服务的时区，同 TodaySummary */
+  date: string;
+  timeZone: string;
+  /** 同 TodaySummary 的 callsBeforeToday，和 days 里的数出自同一次读取 */
+  callsBeforeToday: number;
+  /** 有记录的第一天（YYYY-MM-DD），即 days 的第一项；今天以前没有调用时没有 */
+  firstDate?: string;
+  /** days 里引用的会话，每个只写一次；标题同 TodaySummary 的 conversations */
+  conversations: Array<{ id: string; title?: string }>;
+  /** 从早到晚；没有调用的日子不给 */
+  days: StatsDay[];
+};
+
+/**
+ * 过去的一天：从它的 0 点到下一天的 0 点开始的模型调用（夏令时切换的那天不是 24 小时）。各项的口径同
+ * TodaySummary 里同名的
+ */
+export type StatsDay = {
+  /** YYYY-MM-DD */
+  date: string;
+  replies: number;
+  failedReplies: number;
+  tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
+  replyTiming?: ReplyTimingTotals;
+  /**
+   * 各会话的回复数和 token，列哪些、先后同 TodaySummary 的 conversations。会话写成它在 StatsHistory 的 conversations
+   * 里是第几项（从 0 数），后面依次是各项数，不带键名：一年的数才不会太大
+   */
+  conversations: Array<
+    [
+      conversation: number,
+      replies: number,
+      inputTokens: number,
+      cacheReadTokens: number,
+      outputTokens: number,
+    ]
+  >;
+  /**
+   * 只有最近 10 天（昨天往前数）的有：每个钟点的回复数和 token，各 24 项，规矩同 TodaySummary 的 tokenHours
+   */
+  hours?: { replies: number[]; tokens: TokenTotals[] };
 };
 
 // ─── 此刻：进行中的回复 ─────────────────────────────────────────────────
@@ -1675,14 +1726,14 @@ export type MessageEvent = {
 export type ServerEvents = {
   /**
    * 连上时的第一个事件：服务此刻的状态与现场。之后的事件都是增量；连上（含重连）后自己取一次
-   * 会话列表、今日概况与头像（GET /api/avatars）
+   * 会话列表、数据统计与头像（GET /api/avatars）
    */
   hello: Hello;
   /** 会话列表里的一行变了：新建、改名、切段、来了新消息、消息被编辑、未读数变了。整行替换 */
   conversation: ConversationRow;
   /** 一条消息写入或被编辑；之后紧跟着这个会话的 conversation 事件 */
   message: MessageEvent;
-  /** 有模型调用写入（回复或摘要结束）、改了时区（ADR-0034）：新的今日概况 */
+  /** 有模型调用写入（回复或摘要结束）、改了时区（ADR-0034）：今天的新汇总 */
   today: TodaySummary;
   /** 服务的状态变了：Telegram 连上、断开，拿到了 bot 的用户名。整份替换 */
   status: ServiceStatus;
