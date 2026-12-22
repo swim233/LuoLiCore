@@ -112,7 +112,8 @@ export function ViewerInfo({ item, L, canCopy, onCopy, onClose, container }: Vie
   return (
     <aside className="ll-viewer-info">
       {(item.text || item.description) && (
-        <div className="ll-viewer-secs">
+        // 按图重建：换了图，文字和描述都从收起开始。同一张图的描述写好了不重建。焦点在里面时由 ImageViewer 在翻页前挪走
+        <div className="ll-viewer-secs" key={item.key}>
           <Text item={item} L={L} />
           <Desc item={item} L={L} />
         </div>

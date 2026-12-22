@@ -470,6 +470,9 @@ function Viewer({
     if (!latest.current.open) return;
     const next = index + d;
     if (next < 0 || next >= items.length) return;
+    /* 文字、描述那一块随图重建，里面的「展开」钮也可能在下一张上没有：焦点在那里时先挪回弹出层，不然丢到 body，方向键就没人接了 */
+    if (document.activeElement?.closest('.ll-viewer-secs'))
+      popupRef.current?.focus({ preventScroll: true });
     onIndexChange(next);
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
