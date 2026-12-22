@@ -98,6 +98,7 @@ import { startOfDay } from './today.js';
 import { createViews } from './views.js';
 import { lastSeqs, openWebState, type WebState } from './web-state.js';
 import { createWorkers } from './worker/service.js';
+import { openWorkersDb, type WorkersDb } from './worker/workers-db.js';
 
 // 洛璃服务（ADR-0009）：一个进程里有核心的各个会话、Telegram 前端（设了 token 时）与网页服务
 
@@ -279,6 +280,15 @@ try {
   console.error(`打开 feeds.db 失败（${config.feedsDbPath}）：${(error as Error).message}`);
   process.exit(1);
 }
+// 派出的 worker 的 workers.db：同样总是有，打不开时退出
+let workersDb: WorkersDb;
+try {
+  mkdirSync(dirname(config.workersDbPath), { recursive: true });
+  workersDb = openWorkersDb(config.workersDbPath);
+} catch (error) {
+  console.error(`打开 workers.db 失败（${config.workersDbPath}）：${(error as Error).message}`);
+  process.exit(1);
+}
 const requester: Requester = createRequester();
 const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = {
   layer: createServiceLayer({ feeds, requester, logger, secrets: credentialSecrets.list }),
@@ -353,7 +363,9 @@ const taskService = createTaskService({
 
 // 记忆（ADR-0019）：洛璃的三个工具和面板的接口都经过它，规矩（上限、重复、留底、撤销）在它里面。
 // 写入经包过的存储，记忆变了推 memory 事件
-const memoryService = createMemoryService({ storage: observed, logger });
+// 一次回复改动几条、看几张原图、检索几次：连它派的 worker 一起算，都结束了才不再记（下面两处同）
+const replyActive = (replyId: string) => workers.active(replyId);
+const memoryService = createMemoryService({ storage: observed, logger, active: replyActive });
 
 // 插件经 ctx 用的存储、任务、记忆（ADR-0030）。网页会话的标题在网页状态打开以后才有
 coreReady({
@@ -485,11 +497,19 @@ const sendFiles: SendFilesDeps = {
 };
 
 // 查看原图：按编号在会话里找图、读原图；一次回复看过几张记在这一份里（工具清单重建了也接着用）
-const originalImages: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
+const originalImages: OriginalImageDeps = {
+  storage,
+  fileStore,
+  viewed: createViewedImages(replyActive),
+};
 
 // 检索、读取历史消息：读检索表（search.db 打不开时没有，这次运行不给这两个工具，见下面的设置来源）；一次回复调用了
 // 几次记在这一份里
-const historyTools: HistoryToolDeps = { storage, index: history, calls: createHistoryCalls() };
+const historyTools: HistoryToolDeps = {
+  storage,
+  index: history,
+  calls: createHistoryCalls(replyActive),
+};
 
 // 请求记录：每次发给模型的请求原样记下（ADR-0008）；启动时打不开就退出。运行中跟着设置开、关、改保留
 // 天数（ADR-0016）：要打开时先打开再存设置，打不开就不存
@@ -721,9 +741,12 @@ const conversationSettings = conversationSource(
   uploadsOf,
   history ? [] : historyToolNames,
 );
-// worker：和会话用同一个设置来源、提示词、文件存储；记账经包过的存储，推给面板
+// worker：和会话用同一个设置来源、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
+// 写事件、叫她来说。上次运行没做完的，前端都起来以后才作废、叫她说一声（见下面的 workers.start）
 const workers = createWorkers({
   storage: observed,
+  db: workersDb,
+  tasks: () => taskService,
   prompts,
   settings: conversationSettings,
   fileStore,
@@ -742,10 +765,16 @@ const sessions = createSessions({
   logger,
   // 回复前问插件，记了人发的消息、第一次打开会话时通知插件（ADR-0030）
   plugins: host.extensions,
+  // 请求末尾说明有哪些 worker 在后台执行；做完来说的那次回复把它们花的算进去
+  workers: workers.session,
   // 各会话记下的图、工具结果里的图放进描述的队列
   captions: captioner,
 });
 sessions.onReply(live.listener);
+// 一次回复派出的 worker 要等它结束了才来说
+sessions.onReply(workers.replyListener);
+// 会话移出白名单时，那里在后台执行的 worker 停掉（设置改了就看一遍）
+settings.subscribe(() => void workers.settingsChanged());
 // 回复结束时通知插件
 sessions.onReply(host.extensions.replyListener);
 sessionsReady(sessions);
@@ -777,6 +806,7 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   console.error(redact(message));
   await web?.events.close();
   await web?.listener.close();
+  workers.close();
   await sessions.close(0);
   await workers.settled();
   await captioner.close();
@@ -788,10 +818,11 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   process.exit(1);
 }
 
-/** 关掉服务层用的请求器和 feeds.db，连同 search.db（还没做完的对账、之后到来的同步都放弃） */
+/** 关掉服务层用的请求器和 feeds.db、workers.db，连同 search.db（还没做完的对账、之后到来的同步都放弃） */
 async function closeServices(): Promise<void> {
   await services.requester.close();
   services.feeds.close();
+  workersDb.close();
   history?.close();
 }
 
@@ -958,6 +989,9 @@ if (config.telegram) {
 // 前端都起来了：先处理停机期间错过的、正好到点的任务，再盯着最近的下次到点；监听的引擎对账、开始查
 taskService.start();
 
+// 上次运行没做完的 worker 作废，连同做完了还没说的，叫她说一声；很久以前的记录清掉，之后每天清一次
+void workers.start();
+
 // 各会话当前段里还缺描述的图放进描述的队列（每次启动都查一遍），不等
 void backfill('startup');
 
@@ -996,6 +1030,8 @@ const stop = async () => {
   // 正在执行的插件指令中止，之后的不再执行；回复前不再问插件，插件的定时器不再触发、正在 sleep 的中止
   host.commands.close();
   host.extensions.close();
+  // 后台执行的 worker 中止，下次启动时说作废；不再写它们的事件
+  workers.close();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db、search.db 在后面关
   await taskService.stop();
@@ -1010,7 +1046,7 @@ const stop = async () => {
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
   // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止
   await Promise.all([telegram?.stop(), sessions.close(), captioner.close()]);
-  // 跟着回复中止的 worker 记完账
+  // 中止的 worker（后台的、跟着回复的）记完账
   await workers.settled();
   // 网页里中止的回复：abort 段写进响应再断开，网页显示「已中止」
   await chats?.settled();

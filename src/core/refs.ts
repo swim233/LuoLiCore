@@ -28,7 +28,7 @@ export function parseRef(text: string): string | undefined {
 const refAttempts = 20;
 
 /**
- * 用 generate 生成一个 taken 说没用过的编号；连着撞上 refAttempts 次时抛错。存储内部用，
+ * 用 generate 生成一个 taken 说没用过的编号；连着撞上 refAttempts 次时抛错。存储和核心服务的 workers.db 用，
  * generate 在测试里可以换成可控的
  */
 export function pickRef(generate: () => string, taken: (ref: string) => boolean): string {

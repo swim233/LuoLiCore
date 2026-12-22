@@ -1,8 +1,8 @@
 import type { InstalledTool, ToolDefinition } from '../../core/index.js';
-import { workerToolName } from './service.js';
+import { stopWorkerToolName, workerToolName } from './service.js';
 
 // 能分派 worker 时她自己的工具（交给核心的 arrangeTools）：这一次回复里真有 run_worker 才换——总开关、它自己的开关都
-// 开着，回复前的钩子也没去掉它；没有时原样，否则查服务的事两头都做不了。worker 的工具不经过这里（见 service.ts）
+// 开着，回复前的钩子也没去掉它；没有时只去掉中止的工具，别的原样，否则查服务的事两头都做不了。worker 的工具不经过这里（见 service.ts）
 
 /** 只归 worker 的工具：读文档、调服务、测试监听。它们的开关照旧，管的是 worker 有没有 */
 const workerOnly: ReadonlySet<string> = new Set(['read_docs', 'call_service', 'try_monitor']);
@@ -17,15 +17,20 @@ export const lookupsPerReply = 3;
 const lookupsSpent = `本次回复自行搜索、读取网页已达 ${lookupsPerReply} 次上限，此次未执行。仍需查询的部分请用 run_worker 分派，并在工作说明中写明已查到的内容。`;
 
 /**
- * 能分派时：去掉只归 worker 的；replacements 里同名的换成那一份（她的建任务、改任务、查动态）；自己查的合计满了次数以后不再
- * 执行，照正常的结果返回一句话，记一行日志 reply.lookup_limited（不算出错，她照着去分派）。次数记在这一份里：
- * 核心一次回复只调用一次，下一次回复从头数。出错的也算；参数不合结构的没有执行，不算
+ * 不能分派时中止的工具也去掉（关掉开关以前派出的可能还在做，她这时看不到、也中止不了）。能分派时：去掉只归 worker 的；
+ * replacements 里同名的换成那一份（她的建任务、改任务、查动态）；自己查的合计满了次数以后不再执行，照正常的结果返回一句话，
+ * 记一行日志 reply.lookup_limited（不算出错，她照着去分派）。次数记在这一份里：核心一次回复只调用一次，下一次回复从头数。
+ * 出错的也算；参数不合结构的没有执行，不算
  */
 export function arrangeForDispatch(
   tools: readonly InstalledTool[],
   replacements: readonly ToolDefinition[],
 ): readonly InstalledTool[] {
-  if (!tools.some(({ definition }) => definition.name === workerToolName)) return tools;
+  if (!tools.some(({ definition }) => definition.name === workerToolName)) {
+    return tools.some(({ definition }) => definition.name === stopWorkerToolName)
+      ? tools.filter(({ definition }) => definition.name !== stopWorkerToolName)
+      : tools;
+  }
   const replaced = new Map(replacements.map((definition) => [definition.name, definition]));
   let used = 0;
   const limited = (definition: ToolDefinition): ToolDefinition => ({

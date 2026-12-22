@@ -9,6 +9,7 @@ import { conversationSource, modelOptionsOf } from './settings/runtime.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { SettingsFileRead } from './settings/file.js';
 import { recordingLogger } from './test-kit.js';
+import { workerEventNote } from './worker/texts.js';
 
 const token = '123456:ABC-def_ghi';
 const base = {
@@ -90,11 +91,12 @@ describe('洛璃服务的配置', () => {
         summaryMaxChars: 1500,
       },
       memory: true,
-      // worker 的开关默认关着
-      disabledTools: ['run_worker'],
+      disabledTools: [],
       curateTools: ['add_memory', 'update_memory', 'delete_memory'],
       tools: [],
       sessionHeaders: expect.any(Function),
+      // worker 的开关默认开着
+      eventNote: workerEventNote,
     });
     // 会话请求头默认开：拿 session id 换出 X-Session-Id
     expect(coreSettingsOf(result).sessionHeaders?.('s-1')).toEqual({ 'X-Session-Id': 's-1' });
@@ -107,6 +109,7 @@ describe('洛璃服务的配置', () => {
       telegram: undefined,
       web: { port: 7310, dbPath: 'data/web.db', cliTokenPath: 'data/cli-token' },
       feedsDbPath: 'data/feeds.db',
+      workersDbPath: 'data/workers.db',
       searchDbPath: 'data/search.db',
     });
     expect(modelOf(result)).toEqual({
@@ -125,6 +128,16 @@ describe('洛璃服务的配置', () => {
     expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/feeds.db');
     expect(pathOf({ LUOLI_FEEDS_DB: '/tmp/feeds.db' })).toBe('/tmp/feeds.db');
     expect(pathOf({ LUOLI_FEEDS_DB: '' })).toBe('data/feeds.db');
+  });
+
+  it('LUOLI_WORKERS_DB：派出的 worker 的 workers.db 的路径，默认在数据库所在目录下；空的按没设', () => {
+    const pathOf = (env: Record<string, string>) => {
+      const result = parse(env);
+      return result.ok ? result.config.workersDbPath : undefined;
+    };
+    expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/workers.db');
+    expect(pathOf({ LUOLI_WORKERS_DB: '/tmp/workers.db' })).toBe('/tmp/workers.db');
+    expect(pathOf({ LUOLI_WORKERS_DB: '' })).toBe('data/workers.db');
   });
 
   it('LUOLI_SEARCH_DB：检索历史消息用的 search.db 的路径，默认在数据库所在目录下；空的按没设', () => {
@@ -486,12 +499,12 @@ describe('请求记录', () => {
       const result = parse(value === undefined ? {} : { LUOLI_MEMORY: value });
       expect(coreSettingsOf(result)).toMatchObject({
         memory: true,
-        disabledTools: ['run_worker'],
+        disabledTools: [],
       });
     }
     expect(coreSettingsOf(parse({ LUOLI_MEMORY: 'off' }))).toMatchObject({
       memory: false,
-      disabledTools: ['add_memory', 'update_memory', 'delete_memory', 'run_worker'],
+      disabledTools: ['add_memory', 'update_memory', 'delete_memory'],
       curateTools: [],
     });
     for (const value of ['OFF', 'false', '0', 'yes']) {
@@ -507,7 +520,7 @@ describe('请求记录', () => {
     }
     expect(coreSettingsOf(parse({ LUOLI_MEMORY_CURATE: 'off' }))).toMatchObject({
       memory: true,
-      disabledTools: ['run_worker'],
+      disabledTools: [],
       curateTools: [],
     });
     expect(envProblem({ LUOLI_MEMORY_CURATE: 'no' })).toBe('LUOLI_MEMORY_CURATE 仅可为 on 或 off');
@@ -516,31 +529,30 @@ describe('请求记录', () => {
   it('LUOLI_IMAGE_CAPTIONS：off 时交给核心的设置里去掉查看原图（记忆关着时排在记忆的三个后面）；整理记忆允许的工具里从来没有它', () => {
     const memoryTools = ['add_memory', 'update_memory', 'delete_memory'];
     expect(coreSettingsOf(parse({}))).toMatchObject({
-      disabledTools: ['run_worker'],
+      disabledTools: [],
       curateTools: memoryTools,
     });
     expect(coreSettingsOf(parse({ LUOLI_IMAGE_CAPTIONS: 'off' }))).toMatchObject({
-      disabledTools: ['get_original_image', 'run_worker'],
+      disabledTools: ['get_original_image'],
       curateTools: memoryTools,
     });
     expect(
       coreSettingsOf(parse({ LUOLI_IMAGE_CAPTIONS: 'off', LUOLI_MEMORY: 'off' })),
     ).toMatchObject({
-      disabledTools: [...memoryTools, 'get_original_image', 'run_worker'],
+      disabledTools: [...memoryTools, 'get_original_image'],
       curateTools: [],
     });
   });
 
-  it('LUOLI_WORKER：默认关，交给核心的设置里去掉分派 worker；on 时给；整理记忆允许的工具里从来没有它', () => {
+  it('LUOLI_WORKER：默认开；off 时交给核心的设置里去掉分派、中止 worker；整理记忆允许的工具里从来没有它们', () => {
     const curateTools = ['add_memory', 'update_memory', 'delete_memory'];
-    for (const value of [undefined, '', 'off']) {
+    for (const value of [undefined, '', 'on']) {
       const result = parse(value === undefined ? {} : { LUOLI_WORKER: value });
-      expect(coreSettingsOf(result)).toMatchObject({ disabledTools: ['run_worker'], curateTools });
+      expect(coreSettingsOf(result)).toMatchObject({ disabledTools: [], curateTools });
     }
-    expect(coreSettingsOf(parse({ LUOLI_WORKER: 'on' }))).toMatchObject({
-      disabledTools: [],
-      curateTools,
-    });
+    const off = coreSettingsOf(parse({ LUOLI_WORKER: 'off' }));
+    expect(off).toMatchObject({ disabledTools: ['run_worker', 'stop_worker'], curateTools });
+    expect(off).not.toHaveProperty('eventNote');
     expect(envProblem({ LUOLI_WORKER: 'yes' })).toBe('LUOLI_WORKER 仅可为 on 或 off');
   });
 
@@ -966,6 +978,7 @@ describe('启动时读设置文件', () => {
       { name: 'LUOLI_REQUESTS_DB', value: join(dir, 'requests.db') },
       { name: 'LUOLI_WEB_DB', value: join(dir, 'web.db') },
       { name: 'LUOLI_FEEDS_DB', value: join(dir, 'feeds.db') },
+      { name: 'LUOLI_WORKERS_DB', value: join(dir, 'workers.db') },
       { name: 'LUOLI_SEARCH_DB', value: join(dir, 'search.db') },
       { name: 'LUOLI_SETTINGS_FILE', value: join(dir, 'settings.json') },
     ]);

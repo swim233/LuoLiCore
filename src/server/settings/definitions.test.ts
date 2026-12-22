@@ -63,7 +63,7 @@ describe('设置的定义表', () => {
       ['LUOLI_MEMORY_CURATE', 'reply', 'switch', true],
       ['LUOLI_MEMORY_MERGE', 'reply', 'switch', true],
       ['LUOLI_IMAGE_CAPTIONS', 'reply', 'switch', true],
-      ['LUOLI_WORKER', 'reply', 'switch', false],
+      ['LUOLI_WORKER', 'reply', 'switch', true],
       ['LUOLI_TELEGRAM_CHATS', 'telegram', 'ids', []],
       ['LUOLI_TELEGRAM_USERS', 'telegram', 'ids', []],
       ['LUOLI_WAKE_WORDS', 'telegram', 'words', ['nori']],

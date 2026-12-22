@@ -9,17 +9,23 @@ import {
 import type { ServiceInfo } from '../services/layer.js';
 import { serviceList } from '../services/tools.js';
 import { requestedTriggers } from '../tasks/service.js';
-import { workerTimeoutMs, workerToolName, type Workers } from './service.js';
+import { stopWorkerToolName, workerTimeoutMs, workerToolName, type Workers } from './service.js';
+import { backgroundText, excerptOf, notRunningText, stoppedText } from './texts.js';
 
-// 派 worker 的工具 run_worker「分派 worker」：等它做完，结果就是结论。由核心服务提供，接在最后；开关（LUOLI_WORKER）
-// 关着时这一次回复不给（设置来源的 disabledTools）。说明、参数说明、结果的字是用户逐段审过的
-// （.grill/worker/brief-r4.md，说明里讲什么时候用的两句后来改过，见同目录的 final.md）
+// 派 worker 的工具 run_worker「分派 worker」和中止的工具 stop_worker「中止 worker」。派出以后最多等 60 秒：做完了结果就是
+// 结论，没做完转到后台（见 service.ts）。由核心服务提供，接在最后；开关（LUOLI_WORKER）关着时这一次回复不给（设置来源的
+// disabledTools）。说明、参数说明、结果的字是用户逐段审过的（.grill/worker/brief-r4.md，说明里讲什么时候用的两句后来
+// 改过，见同目录的 final.md）
+
+/** 两个工具要的（执行时才取） */
+export type WorkerTools = Pick<Workers, 'originOf' | 'dispatch' | 'stop'>;
 
 /** 工作说明最多几个字（数法见核心的 word-count.ts，同结论） */
 const maxInstructionChars = 4000;
 
 /**
- * 工具的时限：比 worker 的硬上限（总时限加宽限）再长一分钟，到时由 worker 自己以失败结束，不被工具的超时先截断
+ * 工具的时限：比 worker 的硬上限（总时限加宽限）再长一分钟，到时由 worker 自己以失败结束，不被工具的超时先截断。只有
+ * 一直等到做完的会话（CLI）用得上
  */
 const toolTimeoutMs = workerTimeoutMs + workerDefaults.graceMs + 60_000;
 
@@ -39,6 +45,7 @@ function describe(services: readonly ServiceInfo[]): string {
     '- 步骤多、耗时长的整理工作。',
     '仅当搜索一次或读取一个网页即可回答时，才直接使用 web_search、fetch；预计需要两次以上时，在第一步就分派。',
     'worker 看不到此会话的消息和记忆，仅知道 instructions 的内容。可以拆开的工作，在同一步中分派给多个 worker，同时执行。',
+    '60 秒内完成时，结果即为结论；未完成时转为后台执行，请告诉对方稍后会有结果，完成后你会收到 <event type="worker">。在此之前不要自行重做，也不要重复分派。',
     ...(serving ? ['当前可用服务：', serviceList(services)] : []),
   ].join('\n');
 }
@@ -48,7 +55,7 @@ function describe(services: readonly ServiceInfo[]): string {
  * 说明里）
  */
 export function createRunWorkerTool(
-  workers: () => Pick<Workers, 'run'>,
+  workers: () => Pick<Workers, 'originOf' | 'dispatch'>,
   services: readonly ServiceInfo[],
 ): ToolDefinition {
   return defineTool({
@@ -81,12 +88,13 @@ export function createRunWorkerTool(
           `工作说明共 ${words} 字，超出 ${maxInstructionChars} 字的上限 ${words - maxInstructionChars} 字，请缩短`,
         );
       }
-      const requested = requestedTriggers(ctx.triggers, requestedBy);
+      const origin = workers().originOf(id, ctx.triggers);
+      const requested = requestedTriggers(origin.triggers, requestedBy);
       if (!requested.ok) throw new ToolError(requested.error);
-      const result = await workers().run({
+      const result = await workers().dispatch({
         conversation: { ...ctx.conversation, id },
         replyId: ctx.replyId,
-        triggers: requested.triggers,
+        origin: { ...origin, triggers: requested.triggers },
         ...(ctx.removedTools ? { removedTools: ctx.removedTools } : {}),
         instructions,
         abortSignal: ctx.abortSignal,
@@ -95,11 +103,46 @@ export function createRunWorkerTool(
         case 'completed':
           if (result.usage) ctx.reportUsage?.(result.usage);
           return `${conclusionNotice}\n${result.conclusion}`;
+        case 'background':
+          return backgroundText(result.ref);
         case 'failed':
           throw new ToolError(`worker 执行失败：${result.reason}`);
         case 'aborted':
           throw ctx.abortSignal.reason;
       }
+    },
+  });
+}
+
+/** 结果里第一个 worker 的工作说明的开头（见 stoppedText） */
+const stoppedHead = /^已中止 (\d+) 个 worker：\n- #[0-9a-f]{6}：(.*)$/m;
+
+/** 造中止的工具：和 run_worker 一起给，不管此刻有没有在做的 */
+export function createStopWorkerTool(workers: () => Pick<Workers, 'stop'>): ToolDefinition {
+  return defineTool({
+    name: stopWorkerToolName,
+    title: '中止 worker',
+    description:
+      '此工具用于中止此会话中正在后台执行的 worker，中止后不会有结论，中止前已做的改动不会撤回。有人表示不再需要，或要求有变、需要重新分派时使用。正在执行的 worker 及其编号见 <workers> 标签。',
+    input: z.object({
+      workers: z
+        .array(z.string())
+        .min(1)
+        .describe('要中止的 worker 的编号，如 ["#a3f9c2", "#0b71de"]'),
+    }),
+    history: 'full',
+    // 有结果时是第一个的工作说明的开头，几个时后面加「等 N 个」（从结果里读）；还没有结果、出错时是她填的编号
+    summary: ({ input, output }) => {
+      const done = typeof output === 'string' ? stoppedHead.exec(output) : null;
+      if (!done) return excerptOf(input.workers.join('、'));
+      return Number(done[1]) > 1 ? `${done[2]}等 ${done[1]} 个` : done[2];
+    },
+    async execute({ workers: refs }, ctx) {
+      const { id } = ctx.conversation;
+      if (id === undefined) throw new Error('会话没有 id，没有能中止的 worker');
+      const result = workers().stop(id, refs);
+      if (!result.ok) throw new ToolError(notRunningText(result.unknown));
+      return stoppedText(result.stopped);
     },
   });
 }

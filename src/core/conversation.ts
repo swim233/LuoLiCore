@@ -186,6 +186,11 @@ export type Conversation = {
   clear(options: ClearOptions): Promise<ClearOutcome>;
   messages(): Promise<Message[]>;
   /**
+   * 这条消息下一次回复还看不看得到（在不在那时的当前段里）；没有这条消息时为 false。空闲检查和 append 写入前的
+   * 相同（太久了就在后台切段），再同 reply 一样等切段、手动压缩、清空结束才看，所以可能要等一次摘要写完
+   */
+  inContext(messageId: string): Promise<boolean>;
+  /**
    * 现在的上下文占了多少（Telegram 的 /usage，ADR-0026；见 ContextUsage）：取当前段里最近一条带 contextTokens
    * 的助手消息，按它那次请求的字数得出每个字约多少 token，照这个比例估算下一次回复的前缀里各部分（人设、内置
    * 说明、会话摘要、工具定义、记忆、对话、工具调用）；当前段还没有这样的回复时不估算（no-reply）。图片不算字数。
@@ -242,6 +247,8 @@ export type EventInput = {
   text: string;
   /** 事件的时间（ISO）；默认为写入时间 */
   createdAt?: string;
+  /** 消息的 id，默认现生成。调用方要在写之前先记下它（重启以后认得出写过没有）时给 */
+  id?: string;
 };
 
 export type ReplyOptions = {
@@ -261,6 +268,11 @@ export type ReplyOptions = {
    * 核心不认识问的是什么（洛璃服务拿它认「自行决定」的回复里约定的标记）
    */
   discard?: (text: string) => boolean;
+  /**
+   * 这次回复之前已经花掉、要算在它头上的用量：和工具报告的（ToolContext 的 reportUsage）加在一起，记进 metadata 的
+   * toolUsage。洛璃服务拿它给「worker 在后台做完了，来说一声」的那次回复
+   */
+  toolUsage?: Usage;
   /**
    * 回复前问一次（ADR-0030）：读完历史、取了记忆之后、发第一步之前调用，给它这一次清单里的工具名（去掉设置里
    * 不给的以后、arrangeTools 之前的）和中止信号，拿到这一次的两样要求（见 ReplyPreparation）。这一次从头到尾照它（多步、重试都是）。
@@ -382,6 +394,10 @@ export type ConversationSettings = {
    * 设置。不给、是空的时 system 和没有这一项时逐字节相同
    */
   priorNotes?: PriorNotes;
+  /**
+   * 消息格式说明里讲事件类型的那一行末尾接的一句（见 systemParts）。取的时机同 priorNotes；不给时 system 逐字节相同
+   */
+  eventNote?: string;
 };
 
 /**
@@ -404,7 +420,12 @@ function systemOptions(
   replyFormat: ReplyFormat | undefined,
   captioner: unknown,
 ): SystemOptions {
-  return { replyFormat, imageCaptions: captioner !== undefined, priorNotes: settings.priorNotes };
+  return {
+    replyFormat,
+    imageCaptions: captioner !== undefined,
+    priorNotes: settings.priorNotes,
+    eventNote: settings.eventNote,
+  };
 }
 
 /** 创建会话时给的工具：一份定下的，或者取值函数（见 createConversation 的 tools） */
@@ -1456,19 +1477,21 @@ export function createConversation({
   }
 
   /** 一条事件：按用户消息存，没有发言人与平台消息 id，只有一个文字段 */
-  function eventMessage({ event, text, createdAt }: EventInput): Message {
+  function eventMessage({ event, text, createdAt, id = generateId() }: EventInput): Message {
     return {
-      id: generateId(),
+      id,
       role: 'user',
       metadata: {
         event:
-          event.type === 'plugin'
-            ? { type: 'plugin', plugin: event.plugin }
-            : {
+          'taskId' in event
+            ? {
                 type: event.type,
                 taskId: event.taskId,
                 ...(event.ref === undefined ? {} : { ref: event.ref }),
-              },
+              }
+            : event.type === 'plugin'
+              ? { type: 'plugin', plugin: event.plugin }
+              : { type: event.type },
         createdAt: createdAt ?? new Date().toISOString(),
       },
       parts: [{ type: 'text', text }],
@@ -1493,7 +1516,13 @@ export function createConversation({
       return message;
     },
 
-    reply({ abortSignal, triggers = [], discard, prepare }: ReplyOptions = {}) {
+    reply({
+      abortSignal,
+      triggers = [],
+      discard,
+      prepare,
+      toolUsage: spentBefore,
+    }: ReplyOptions = {}) {
       if (replying) throw new Error('上一个回复还没结束');
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
       // 期间再改也不影响这一次
@@ -1504,8 +1533,8 @@ export function createConversation({
       let replyTools: readonly InstalledTool[] = [];
       // 回复前问到的要求里去掉的工具（名字），交给工具（ctx.removedTools）
       let removedTools: readonly string[] = [];
-      // 工具报告的自己请求模型的用量之和（ctx.reportUsage），记进 metadata 的 toolUsage
-      let toolUsage: Usage | undefined;
+      // 工具报告的自己请求模型的用量之和（ctx.reportUsage），连同调用方给的，记进 metadata 的 toolUsage
+      let toolUsage = spentBefore;
       // 回复的排版说明同样在这里取一份，这次回复从头到尾用它
       const format = replyFormat?.();
       // 图片的描述的开关同样在这里看一次（见 ConversationOptions 的 captions）
@@ -2135,6 +2164,13 @@ export function createConversation({
     },
 
     messages: () => store.list(),
+
+    async inContext(messageId) {
+      await segmenter.checkIdle();
+      await segmenter.settled();
+      const entry = await store.entry(messageId);
+      return entry !== undefined && entry.seq >= (await store.currentSegment()).startSeq;
+    },
 
     contextUsage,
 

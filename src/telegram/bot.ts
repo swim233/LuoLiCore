@@ -118,8 +118,11 @@ export type RoundTask = {
   id: number;
   ref: string;
   action: string;
-  /** plugin：插件写了一条事件、要她回一次（ADR-0030），不是任务 */
-  event?: 'monitor' | 'monitor-failed' | 'plugin';
+  /**
+   * plugin：插件写了一条事件、要她回一次（ADR-0030）；worker、worker-voided：她派出的 worker 在后台做完了、作废了，要她说
+   * 一声。都不是任务
+   */
+  event?: 'monitor' | 'monitor-failed' | 'plugin' | 'worker' | 'worker-voided';
   /** event 为 plugin 时：是哪个插件写的 */
   plugin?: string;
   decide?: true;

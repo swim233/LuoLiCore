@@ -63,9 +63,9 @@ const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 /** 检索、读取历史消息：接在记忆的工具后面；没给检索的索引时（search.db 打不开）这次运行不发给模型 */
 const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
-/** 最后是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
+/** 最后是查看原图、分派和中止 worker（下面都关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
-const workerToolNames = ['run_worker'];
+const workerToolNames = ['run_worker', 'stop_worker'];
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
 
@@ -203,7 +203,8 @@ function pluginsFor(origin: string) {
  */
 /**
  * history 时照服务的接法给检索历史消息的索引（临时目录里的 search.db）；不给时同 search.db 打不开。notePrompts 时
- * 提示词用测试的固定副本，「之前的对话」的两个文件由覆盖目录换成带附注变量的假内容
+ * 提示词用测试的固定副本，「之前的对话」的两个文件由覆盖目录换成带附注变量的假内容。
+ * worker 的开关默认关着：能分派时她的工具另换过一遍（见 worker/arrange.test.ts），这里看工具箱本来给的
  */
 async function setup({
   env = {},
@@ -233,6 +234,7 @@ async function setup({
     LUOLI_BASE_URL: 'https://api.example.com/v1',
     LUOLI_MODEL: 'some-model',
     LUOLI_SETTINGS_FILE: path,
+    LUOLI_WORKER: 'off',
     ...env,
   };
   const plugins = pluginsFor(server.origin);
@@ -1417,7 +1419,7 @@ describe('工具的开关', () => {
     ]);
   });
 
-  it('设置来源总是给这次用的工具清单（不是全部可能出现的那一份）；没关任何工具时 disabledTools 里只有默认关着的分派 worker', async () => {
+  it('设置来源总是给这次用的工具清单（不是全部可能出现的那一份）；没关任何工具时 disabledTools 里只有开关关着的分派、中止 worker', async () => {
     const { toolbox, settings, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
     const source = conversationSource(
       settings,

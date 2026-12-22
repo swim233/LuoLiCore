@@ -101,14 +101,19 @@ function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
 }
 
 /**
- * 用假时钟时，等到模型收到第 count 次请求：一毫秒一毫秒地走（mock 模型吐每一段都要一个定时器）。之后再用 clockTo 拨到时限
+ * 用假时钟时，等到 check 成立：一毫秒一毫秒地走（mock 模型吐每一段都要一个定时器）。之后再用 clockTo 拨到时限。
+ * 拨之前要等的那件事已经发生：等工具时等它真的开始执行，模型收到请求还不够，机器忙时工具开始得晚
  */
-async function requested(model: MockLanguageModelV4, count: number): Promise<void> {
-  while (model.doStreamCalls.length < count) {
+async function walkUntil(check: () => boolean): Promise<void> {
+  while (!check()) {
     await vi.advanceTimersByTimeAsync(1);
     await new Promise((resolve) => setImmediate(resolve));
   }
 }
+
+/** 等到模型收到第 count 次请求（等输出的定时器在那之前就定好了） */
+const requested = (model: MockLanguageModelV4, count: number) =>
+  walkUntil(() => model.doStreamCalls.length >= count);
 
 /** 把假时钟拨到开始以后 ms 毫秒。时限的定时器可能晚定下几毫秒，前后留出一秒，不卡在正好的那一刻 */
 const clockTo = (ms: number) => vi.advanceTimersByTimeAsync(now.getTime() + ms - Date.now());
@@ -337,7 +342,7 @@ describe('上限', () => {
     });
     let settled = false;
     void worker.then(() => (settled = true));
-    await requested(model, 1);
+    await walkUntil(() => alpha.received.length === 1);
 
     await clockTo(12 * minute - second);
     expect(alpha.received[0]!.abortSignal.aborted).toBe(false);

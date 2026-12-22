@@ -51,7 +51,12 @@ function replying() {
 
 async function setup({ env = {} }: { env?: Env } = {}) {
   const prepared = testPlugins(plugins);
-  const config = testConfig({ dir: tempDir(), env, pluginSettings: prepared.settings });
+  // worker 的开关关着：能分派时她的工具另换过一遍（见 worker/arrange.test.ts）
+  const config = testConfig({
+    dir: tempDir(),
+    env: { LUOLI_WORKER: 'off', ...env },
+    pluginSettings: prepared.settings,
+  });
   const { feeds, requester } = testPluginDeps();
   const model = replying();
   const service = await testService({

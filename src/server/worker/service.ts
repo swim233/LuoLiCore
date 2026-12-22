@@ -1,85 +1,560 @@
+import { generateId } from 'ai';
 import {
+  decideRound,
+  errorFields,
+  formatRef,
+  parseRef,
   runWorker,
+  sumUsage,
   type ConversationSettingsSource,
+  type ConversationStore,
   type FileStore,
   type InstalledTool,
   type Logger,
   type PromptSource,
   type Storage,
   type ToolContext,
+  type Trigger,
+  type Usage,
   type WorkerResult,
 } from '../../core/index.js';
 import { sendFileToolNames } from '../send-files/tools.js';
+import type { ReplyListener } from '../sessions.js';
+import {
+  systemClock,
+  type Clock,
+  type DueTask,
+  type TaskService,
+  type WorkerEvent,
+} from '../tasks/service.js';
+import type { LiveTask } from '../types.js';
+import { endedText, excerptOf, latestOf, voidedText, workersTail } from './texts.js';
+import type { WorkerEnding, WorkerOrigin, WorkerRecord, WorkersDb } from './workers-db.js';
 
-// 做 worker 的那一层：给它配工具和设置，交给核心去做（runWorker），退出时等还在收尾的结束
+// 做 worker 的那一层：给它配工具和设置，交给核心去做（runWorker）；60 秒没做完的转到后台，做完以后叫她来说；中止；核心服务
+// 退出、重启时怎么办。正在做的在内存里，每个另在 workers.db 记一行。
+//
+// 一批：同一次回复派出、转到了后台的。那次回复结束了（不管怎么结束）、这一批也都结束了，才写一条事件、交给前端当作一次触发，
+// 走任务到点那条路。中止的不算在里面。
+//
+// 说过没有（workers.db 的 told）：事件写在主库，told 写在 workers.db，两个库没有共同的事务。所以写事件之前先定好它的消息
+// id、记在 workers.db；交给前端以后，下一次回复（它引起的，或者排着队被取消了、之后别人引起的，历史里都看得到事件）开始的
+// 那一刻记「说过了」。没记的就是还没说：重启后拿 id 去主库找，没有就照样写，有就不再写、只补一次触发（见任务服务的
+// workerEvents）。停得久、已经被切出当前段的，她那次的请求里没有，换一个 id 另写一条（见 eventIdOf）
+//
+// 重启以前没做完的、没说的：建好时只记下是哪些，到 start（前端都起来了）才动。又起了一个、因为端口被占用马上退出的，走不到
+// 那里，不会动到正在运行的那个的记录；start 里现查又会把这次刚派出的算进去
 
 export const workerToolName = 'run_worker';
+export const stopWorkerToolName = 'stop_worker';
+
+/** 派出以后等多久（毫秒），没做完就转到后台 */
+export const workerWaitMs = 60_000;
 
 /** 一个 worker 的总时限（毫秒） */
-export const workerTimeoutMs = 600_000;
+export const workerTimeoutMs = 30 * 60_000;
 
-/** worker 没有的工具：不能再派 worker；往会话里发东西归洛璃 */
-const withheld: ReadonlySet<string> = new Set([workerToolName, ...sendFileToolNames]);
+/** 结束以后的记录留多久，多久清一次（毫秒） */
+const keepMs = 30 * 24 * 3_600_000;
+const pruneIntervalMs = 24 * 3_600_000;
 
-/** 派一个 worker：谁派的（会话、回复、触发者、那次回复不带的工具）照工具上下文里的给 */
-export type WorkerRequest = Pick<ToolContext, 'replyId' | 'triggers' | 'removedTools'> & {
+/** worker 没有的工具：不能再派 worker、不能中止 worker；往会话里发东西归洛璃 */
+const withheld: ReadonlySet<string> = new Set([
+  workerToolName,
+  stopWorkerToolName,
+  ...sendFileToolNames,
+]);
+
+/** 派一个 worker：谁派的（会话、回复、那次回复不带的工具）照工具上下文里的给，谁要求的照 originOf 给 */
+export type WorkerRequest = Pick<ToolContext, 'replyId' | 'removedTools'> & {
   conversation: ToolContext['conversation'] & { id: string };
+  /** 谁要求的、什么引起的（见 originOf）；要求的时间由这里照最后那条消息的时间填 */
+  origin: WorkerOrigin;
   instructions: string;
-  /** 派它的那次工具调用的中止信号：回复被中止时跟着中止 */
+  /** 派它的那次工具调用的中止信号：还在等的时候跟着中止，转到后台以后不再管它 */
   abortSignal: AbortSignal;
 };
 
+/** 等到的结果；background 是转到后台了 */
+export type DispatchResult = WorkerResult | { outcome: 'background'; ref: string };
+
 export type Workers = {
-  /** 做一个 worker，做完才返回；从不因为模型、工具出错而抛出 */
-  run(request: WorkerRequest): Promise<WorkerResult>;
-  /** 等还没结束的都结束（回复被中止以后，它派的 worker 还要一小会儿收尾、记账） */
+  /**
+   * 这次回复里派 worker 是谁要求的、什么引起的：own 是这次回复的触发者（工具上下文里的）。由 worker 的事件引起的回复沿用
+   * 原来那一批的
+   */
+  originOf(conversationId: string, own: readonly Trigger[]): WorkerOrigin;
+  /**
+   * 派一个 worker，最多等 60 秒：做完了给结果，没做完转到后台。会话所在的平台事后叫不到她时一直等到做完。从不因为模型、
+   * 工具出错而抛出
+   */
+  dispatch(request: WorkerRequest): Promise<DispatchResult>;
+  /** 中止这个会话在后台执行的几个；有一个编号不对就整个不做，给出不对的那几个 */
+  stop(
+    conversationId: string,
+    refs: readonly string[],
+  ): { ok: true; stopped: WorkerRecord[] } | { ok: false; unknown: string[] };
+  /** 一次回复是不是还没完：它在进行，或者它派的 worker 还没结束（一次回复的各种次数按它决定丢不丢） */
+  active(replyId: string): boolean;
+  /** 会话管理要的（见 SessionWorkers） */
+  readonly session: {
+    tail(conversationId: string, tools: readonly string[]): string | undefined;
+    usage(tasks: readonly LiveTask[] | undefined): Usage | undefined;
+  };
+  /** 旁听每次回复：知道谁在进行、什么引起的、什么时候结束 */
+  readonly replyListener: ReplyListener;
+  /** 设置改了：会话不收了（移出白名单）的，在后台执行的停掉，不说 */
+  settingsChanged(): Promise<void>;
+  /** 前端都起来以后调一次：上次没做完的作废，连同做完了还没说的叫她说一声；清掉很久以前的记录，之后每天清一次 */
+  start(): Promise<void>;
+  /** 开始退出：不再写事件；后台的中止，记录里仍是执行中，留给下次启动 */
+  close(): void;
+  /** 等还没结束的都结束（中止以后还要一小会儿收尾、记账），正在写的事件也写完 */
   settled(): Promise<void>;
 };
 
+/** 一个还没结束的 worker */
+type Job = {
+  worker: WorkerRecord;
+  /** 转到后台了 */
+  background: boolean;
+  /** 被她中止了，或者会话不收了：结果不再要 */
+  stopped: boolean;
+  abort: AbortController;
+  /** 全部结束（记完了账） */
+  done: Promise<unknown>;
+};
+
+/** 一次进行中的回复 */
+type Replying = { replyId?: string; startedAt: string; tasks: readonly LiveTask[] };
+
+const shutdownReason = () => new DOMException('核心服务正在退出', 'AbortError');
+
+function endingOf(result: WorkerResult): WorkerEnding {
+  switch (result.outcome) {
+    case 'completed': {
+      const { conclusion, usage } = result;
+      return { status: 'completed', result: conclusion, ...(usage ? { usage } : {}) };
+    }
+    case 'failed':
+      return { status: 'failed', result: result.reason };
+    case 'aborted':
+      return { status: 'aborted' };
+  }
+}
+
+const isWorkerEvent = ({ event }: Pick<DueTask, 'event'>) =>
+  event === 'worker' || event === 'worker-voided';
+
 export function createWorkers({
   storage,
+  db,
+  tasks,
   prompts,
   settings,
   fileStore,
   logger,
+  clock = systemClock,
 }: {
   storage: Pick<Storage, 'openConversation'>;
+  db: WorkersDb;
+  /** 事件经它写进会话、交给前端；能不能叫到她、会话还收不收也问它 */
+  tasks: () => Pick<TaskService, 'workerEvents' | 'eventLost' | 'reachable' | 'accepts'>;
   prompts: PromptSource;
   /** 和会话同一个设置来源：开始时取一份，模型、重试、超时、此刻她能用的工具都照它 */
   settings: ConversationSettingsSource;
   fileStore: FileStore;
   logger: Logger;
+  clock?: Clock;
 }): Workers {
-  const running = new Set<Promise<WorkerResult>>();
+  const jobs = new Map<string, Job>();
+  const replies = new Map<string, Replying>();
+  /** 正在写事件的几批（派它们的回复的 id） */
+  const telling = new Map<string, Promise<void>>();
+  /** 事件写好、交给前端了，还没有回复看到的（按会话，编号） */
+  const handed = new Map<string, string[]>();
+  let closing = false;
+  let pruneTimer: unknown;
 
-  async function run({ removedTools = [], ...request }: WorkerRequest): Promise<WorkerResult> {
+  const now = () => clock.now().toISOString();
+  const fieldsOf = ({ conversationId, workerId, replyId, ref }: WorkerRecord) => ({
+    conversationId,
+    replyId: workerId,
+    parentReplyId: replyId,
+    ref,
+  });
+  /** 还在后台执行的 */
+  const inBackground = (test: (worker: WorkerRecord) => boolean) =>
+    [...jobs.values()].filter((job) => job.background && !job.stopped && test(job.worker));
+  const replying = (replyId: string) =>
+    [...replies.values()].some((reply) => reply.replyId === replyId);
+
+  // 上次运行没做完的、有该说还没说的（派它们的回复的 id）；这里只查，见开头
+  const unfinished = db.running();
+  const untold = db.untold();
+
+  /** 触发这次回复的 worker 事件说的那几批 */
+  function batchesOf(tasks: readonly LiveTask[] | undefined): WorkerRecord[][] {
+    return (tasks ?? []).filter(isWorkerEvent).flatMap(({ ref }) => {
+      const first = db.get(parseRef(ref) ?? '');
+      return first
+        ? [db.batch(first.replyId).filter(({ eventId }) => eventId === first.eventId)]
+        : [];
+    });
+  }
+
+  async function run(
+    job: Job,
+    store: ConversationStore,
+    { conversation, replyId, removedTools = [], instructions }: WorkerRequest,
+  ): Promise<WorkerResult> {
     const current = settings();
     const removed = new Set([...current.disabledTools, ...removedTools]);
     const tools = (current.tools ?? []).filter(
       ({ definition: { name } }: InstalledTool) => !removed.has(name) && !withheld.has(name),
     );
     return runWorker({
-      ...request,
-      store: await storage.openConversation(request.conversation.id),
+      conversation,
+      replyId,
+      triggers: job.worker.origin.triggers,
+      instructions,
+      store,
       settings: current,
       prompts,
       tools,
       timeoutMs: workerTimeoutMs,
       fileStore,
       logger,
+      abortSignal: job.abort.signal,
+      workerId: job.worker.workerId,
     });
   }
 
+  /** 要求的时间：最后那条消息的时间（查不到时照给的） */
+  async function timed(store: ConversationStore, origin: WorkerOrigin): Promise<WorkerOrigin> {
+    const last = origin.triggers.at(-1);
+    const at = last && (await store.entry(last.messageId))?.message.metadata?.createdAt;
+    return at === undefined ? origin : { ...origin, at };
+  }
+
+  /** 开始做。结束时先记下来，再兑现 */
+  function launch(
+    job: Job,
+    store: ConversationStore,
+    request: WorkerRequest,
+  ): Promise<WorkerResult> {
+    jobs.set(job.worker.ref, job);
+    const result = run(job, store, request).then(
+      (ended) => {
+        finish(job, endingOf(ended));
+        return ended;
+      },
+      (error: unknown) => {
+        finish(job, { status: 'failed', result: '内部错误' });
+        throw error;
+      },
+    );
+    job.done = result.catch((error: unknown) => {
+      logger.error({ ...fieldsOf(job.worker), ...errorFields(error) }, 'worker.crashed');
+    });
+    return result;
+  }
+
+  /** 等它做完；到了 60 秒还没做完就转到后台。事后叫不到她的会话（CLI）一直等到做完 */
+  async function wait(
+    job: Job,
+    result: Promise<WorkerResult>,
+    waited: Promise<'waited'>,
+    abortSignal: AbortSignal,
+  ): Promise<DispatchResult> {
+    const { ref, conversationId } = job.worker;
+    if (!(await tasks().reachable(conversationId))) return result;
+    const first = await Promise.race([result, waited]);
+    // 到时间的同时做完了、回复被中止了：照等到的结果
+    if (first !== 'waited' || abortSignal.aborted || !jobs.has(ref)) return result;
+    job.background = true;
+    db.toBackground(ref, now());
+    logger.info(fieldsOf(job.worker), 'worker.background');
+    // 正在退出：留给下次启动认
+    if (closing) job.abort.abort(shutdownReason());
+    else void dropRefused([conversationId]);
+    return { outcome: 'background', ref };
+  }
+
+  /** 记下怎么结束的，看这一批是不是都结束了。退出时中止的后台的不记，留给下次启动认 */
+  function finish(job: Job, ending: WorkerEnding): void {
+    const { ref, replyId } = job.worker;
+    jobs.delete(ref);
+    if (job.stopped || (closing && job.background && ending.status === 'aborted')) return;
+    db.end(ref, now(), ending);
+    tell(replyId);
+  }
+
+  /** 一次回复派出的这一批该说了就去说：那次回复结束了、转到后台的都结束了、还没说过 */
+  function tell(replyId: string): void {
+    if (closing || replying(replyId) || telling.has(replyId)) return;
+    if (inBackground((worker) => worker.replyId === replyId).length > 0) return;
+    const untold = db
+      .batch(replyId)
+      .filter(({ status, told }) => told === undefined && status !== 'aborted');
+    if (untold.length === 0) return;
+    const task = say(untold)
+      .catch((error: unknown) => {
+        const { conversationId } = untold[0]!;
+        logger.error(
+          { conversationId, parentReplyId: replyId, ...errorFields(error) },
+          'worker.announce_failed',
+        );
+      })
+      .finally(() => telling.delete(replyId));
+    telling.set(replyId, task);
+  }
+
+  /**
+   * 说这几个的事件用哪个消息 id，先记下再写。定过的照旧：没写进去的照它写，写过的不写第二遍。写过、她已经看不到了的换一个
+   * 新的，另写一条（历史里多出一条旧的）
+   */
+  async function eventIdOf(workers: readonly WorkerRecord[]): Promise<string> {
+    const { conversationId, eventId } = workers[0]!;
+    if (eventId !== undefined && !(await tasks().eventLost(conversationId, eventId))) {
+      return eventId;
+    }
+    const id = generateId();
+    db.setEvent(
+      workers.map(({ ref }) => ref),
+      id,
+    );
+    return id;
+  }
+
+  /** 写事件、叫她来说。做完的和作废的各写一条，合成一次触发 */
+  async function say(workers: readonly WorkerRecord[]): Promise<void> {
+    const { conversationId, replyId } = workers[0]!;
+    const events: WorkerEvent[] = [];
+    for (const [type, text, group] of [
+      ['worker', endedText, workers.filter(({ status }) => status !== 'voided')],
+      ['worker-voided', voidedText, workers.filter(({ status }) => status === 'voided')],
+    ] as const) {
+      const [first] = group;
+      if (!first) continue;
+      const id = await eventIdOf(group);
+      const quote = latestOf(group).origin.triggers.at(-1)?.platformMessageId;
+      events.push({
+        id,
+        type,
+        text: text(group),
+        ref: formatRef(first.ref),
+        action: excerptOf(first.instructions),
+        ...(quote === undefined ? {} : { platformMessageId: quote }),
+        ...(group.every(({ origin }) => origin.decide) ? { decide: true as const } : {}),
+      });
+    }
+    // 等切段的时候开始退出了：留给下次启动
+    if (closing) return;
+    const result = await tasks().workerEvents(conversationId, events);
+    const fields = { conversationId, parentReplyId: replyId, workers: workers.length };
+    if (result === 'handed') {
+      // 说过了要等下一次回复开始时才记（见 replyListener）；已经开始了的，再记一次也一样
+      const refs = workers.map(({ ref }) => ref);
+      handed.set(conversationId, [...(handed.get(conversationId) ?? []), ...refs]);
+      logger.info(fields, 'worker.announced');
+      return;
+    }
+    // 不收了的不用说；叫不到她、写不进去的留给下次启动
+    if (result === 'refused') {
+      db.setTold(
+        workers.map(({ ref }) => ref),
+        'refused',
+      );
+    }
+    logger.warn({ ...fields, reason: result }, 'worker.announce_skipped');
+  }
+
+  function halt(job: Job, reason: 'tool' | 'not_accepted'): void {
+    job.stopped = true;
+    db.end(job.worker.ref, now(), { status: 'aborted' });
+    if (reason === 'not_accepted') db.setTold([job.worker.ref], 'refused');
+    logger.info({ ...fieldsOf(job.worker), reason }, 'worker.stopped');
+    job.abort.abort(new DOMException('worker 被中止', 'AbortError'));
+  }
+
+  /** 会话不收了的，在后台执行的停掉。不抛错 */
+  async function dropRefused(conversationIds: Iterable<string>): Promise<void> {
+    try {
+      for (const id of new Set(conversationIds)) {
+        if (await tasks().accepts(id)) continue;
+        for (const job of inBackground(({ conversationId }) => conversationId === id)) {
+          halt(job, 'not_accepted');
+          tell(job.worker.replyId);
+        }
+      }
+    } catch (error) {
+      logger.error(errorFields(error), 'worker.drop_failed');
+    }
+  }
+
+  function prune(): void {
+    try {
+      const count = db.prune(new Date(clock.now().getTime() - keepMs).toISOString());
+      if (count > 0) logger.info({ count }, 'worker.pruned');
+    } catch (error) {
+      logger.error(errorFields(error), 'worker.prune_failed');
+    }
+    pruneTimer = clock.setTimeout(prune, pruneIntervalMs);
+  }
+
   return {
-    run(request) {
-      const worker = run(request);
-      running.add(worker);
-      const forget = () => running.delete(worker);
-      worker.then(forget, forget);
-      return worker;
+    originOf(conversationId, own) {
+      const reply = replies.get(conversationId);
+      const batches = batchesOf(reply?.tasks);
+      const inherited = batches.flat().map(({ origin }) => origin);
+      const triggers = new Map(
+        [...inherited.flatMap((origin) => origin.triggers), ...own].map((trigger) => [
+          trigger.messageId,
+          trigger,
+        ]),
+      );
+      const tasks = (reply?.tasks ?? []).filter(
+        (task) => task.event !== 'plugin' && !isWorkerEvent(task),
+      );
+      return {
+        triggers: [...triggers.values()],
+        fromTask:
+          triggers.size === 0 && (tasks.length > 0 || inherited.some(({ fromTask }) => fromTask)),
+        decide: decideRound(reply?.tasks, own),
+        at:
+          tasks.length === 0 && batches.length > 0
+            ? latestOf(batches.flat()).origin.at
+            : (reply?.startedAt ?? now()),
+      };
     },
+
+    async dispatch(request) {
+      const { conversation, replyId, abortSignal } = request;
+      // 前端读得慢时，开始的那一段可能还没经过旁听
+      const reply = replies.get(conversation.id);
+      if (reply) reply.replyId = replyId;
+      const startedAt = now();
+      let leave!: () => void;
+      const waited = new Promise<'waited'>((resolve) => (leave = () => resolve('waited')));
+      const timer = clock.setTimeout(leave, workerWaitMs);
+      const abort = new AbortController();
+      const follow = () => abort.abort(abortSignal.reason);
+      if (abortSignal.aborted) follow();
+      else abortSignal.addEventListener('abort', follow, { once: true });
+      try {
+        const store = await storage.openConversation(conversation.id);
+        const job: Job = {
+          worker: db.add({
+            workerId: generateId(),
+            conversationId: conversation.id,
+            replyId,
+            origin: await timed(store, request.origin),
+            instructions: request.instructions,
+            startedAt,
+          }),
+          background: false,
+          stopped: false,
+          abort,
+          done: Promise.resolve(),
+        };
+        return await wait(job, launch(job, store, request), waited, abortSignal);
+      } finally {
+        clock.clearTimeout(timer);
+        abortSignal.removeEventListener('abort', follow);
+      }
+    },
+
+    stop(conversationId, refs) {
+      const found: Job[] = [];
+      const unknown: string[] = [];
+      for (const text of refs) {
+        const ref = parseRef(text);
+        const [job] = inBackground(
+          (worker) => worker.ref === ref && worker.conversationId === conversationId,
+        );
+        if (job) found.push(job);
+        else unknown.push(ref === undefined ? text.trim() : formatRef(ref));
+      }
+      if (unknown.length > 0) return { ok: false, unknown: [...new Set(unknown)] };
+      const stopped = [...new Set(found)];
+      for (const job of stopped) halt(job, 'tool');
+      for (const job of stopped) tell(job.worker.replyId);
+      return { ok: true, stopped: stopped.map(({ worker }) => worker) };
+    },
+
+    active: (replyId) =>
+      replying(replyId) || [...jobs.values()].some((job) => job.worker.replyId === replyId),
+
+    session: {
+      tail(conversationId, tools) {
+        if (!tools.includes(workerToolName)) return undefined;
+        const running = inBackground((worker) => worker.conversationId === conversationId);
+        if (running.length === 0) return undefined;
+        return workersTail(
+          running.map(({ worker }) => worker),
+          clock.now(),
+        );
+      },
+      usage: (tasks) =>
+        batchesOf(tasks)
+          .flat()
+          .reduce<Usage | undefined>((sum, { usage }) => sumUsage(sum, usage), undefined),
+    },
+
+    replyListener({ conversationId, tasks = [] }) {
+      const reply: Replying = { startedAt: now(), tasks };
+      replies.set(conversationId, reply);
+      // 做完来说的那次回复开始了：说过了。之后这次回复出错、被中止都不重来，同任务到点
+      try {
+        const seen = batchesOf(tasks).flat();
+        const refs = [...seen.map(({ ref }) => ref), ...(handed.get(conversationId) ?? [])];
+        if (refs.length > 0) db.setTold(refs, 'said');
+        handed.delete(conversationId);
+      } catch (error) {
+        logger.error({ conversationId, ...errorFields(error) }, 'worker.told_failed');
+      }
+      return {
+        chunk(chunk) {
+          if (chunk.type === 'start' && chunk.messageId !== undefined) {
+            reply.replyId = chunk.messageId;
+          }
+        },
+        end() {
+          if (replies.get(conversationId) === reply) replies.delete(conversationId);
+          if (reply.replyId !== undefined) tell(reply.replyId);
+        },
+      };
+    },
+
+    settingsChanged: () =>
+      dropRefused(inBackground(() => true).map(({ worker }) => worker.conversationId)),
+
+    async start() {
+      prune();
+      for (const worker of unfinished) {
+        if (db.end(worker.ref, now(), { status: 'voided' })) {
+          logger.warn(fieldsOf(worker), 'worker.voided');
+        }
+      }
+      // 没转到过后台的（回复里还在等的）tell 不管
+      for (const replyId of new Set([...untold, ...unfinished.map((worker) => worker.replyId)])) {
+        tell(replyId);
+      }
+      await Promise.all(telling.values());
+    },
+
+    close() {
+      closing = true;
+      if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
+      for (const job of inBackground(() => true)) {
+        job.abort.abort(shutdownReason());
+      }
+    },
+
     async settled() {
-      await Promise.allSettled(running);
+      await Promise.allSettled([...jobs.values()].map(({ done }) => done));
+      await Promise.all(telling.values());
     },
   };
 }

@@ -8,6 +8,7 @@ import {
   type MemoryBackup,
   type Storage,
 } from '../../core/index.js';
+import { createReplyRecords } from '../reply-records.js';
 import { dateMismatches, type DateMismatch } from './dates.js';
 import {
   actorKind,
@@ -266,6 +267,7 @@ export function createMemoryService({
   storage,
   logger,
   now = () => new Date(),
+  active,
 }: {
   storage: Pick<
     Storage,
@@ -283,6 +285,8 @@ export function createMemoryService({
   logger: Logger;
   /** 现在（新增、改动、留底的时间，留底满没满 backupDays 天，撤销的凭据过没过期）；测试里换掉 */
   now?: () => Date;
+  /** 一次回复是不是还没完（见 reply-records.ts） */
+  active?: (replyId: string) => boolean;
 }): MemoryService {
   const undoTokens = createUndoTokens({ now });
   // 一个会话的操作排成一串：同一步里的几个工具调用是并发执行的，两个新增同时来时不能都以为「还没满」。
@@ -302,13 +306,8 @@ export function createMemoryService({
     return result;
   }
 
-  // 洛璃一次回复里改动了几条：每个会话只记最近那一次回复的（一个会话同时只有一个回复，回复 id 换了就是
-  // 上一次已经结束，从 0 重新数），所以条数不超过有过改动的会话数。只在内存里
-  const spent = new Map<string, { replyId: string; count: number }>();
-  const usedBy = (conversationId: string, replyId: string) => {
-    const entry = spent.get(conversationId);
-    return entry?.replyId === replyId ? entry.count : 0;
-  };
+  // 洛璃一次回复里改动了几条，每次回复各记各的
+  const spent = createReplyRecords(() => ({ count: 0 }), active);
 
   /**
    * 一种身份的改动：留不留底、查不查日期、受不受一次回复的上限管照 rules.ts。run 是洛璃的这一次回复（整理）：
@@ -333,15 +332,11 @@ export function createMemoryService({
     };
     /** 再改动 count 条会不会超过这次回复的上限（面板的改动不算） */
     const exceeds = (conversationId: string, count: number) =>
-      reply !== undefined && usedBy(conversationId, reply.replyId) + count > memoryLimits.perReply;
+      reply !== undefined &&
+      spent.of(conversationId, reply.replyId).count + count > memoryLimits.perReply;
     /** 改动成功以后记下条数，写一行日志（不记内容、编号） */
     const done = (conversationId: string, msg: string, count: number) => {
-      if (reply) {
-        spent.set(conversationId, {
-          replyId: reply.replyId,
-          count: usedBy(conversationId, reply.replyId) + count,
-        });
-      }
+      if (reply) spent.of(conversationId, reply.replyId).count += count;
       logger.info({ conversationId, by, count, ...(run ? { replyId: run.replyId } : {}) }, msg);
     };
     /** 排进这个会话的那一串；轮到时这次工具调用已经中止的不做 */

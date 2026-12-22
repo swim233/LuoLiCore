@@ -53,11 +53,11 @@ const rows = (path: string) => {
 const mode = (path: string) => statSync(path).mode & 0o777;
 
 describe('备份', () => {
-  it('三个库、设置文件、prompts/、plugins/、人设：开着的库也拷得到最新的，拷出来是单个文件；目录 700、文件 600', async () => {
+  it('四个库、设置文件、prompts/、plugins/、人设：开着的库也拷得到最新的，拷出来是单个文件；目录 700、文件 600', async () => {
     const data = tempDir();
     const elsewhere = tempDir();
     const to = join(tempDir(), 'backups');
-    for (const name of ['luoli', 'web', 'feeds']) liveDatabase(join(data, `${name}.db`), name);
+    for (const name of ['luoli', 'web', 'feeds', 'workers']) liveDatabase(join(data, `${name}.db`), name);
     writeFileSync(join(data, 'settings.json'), '{"LUOLI_NAME":"小璃"}');
     mkdirSync(join(data, 'prompts'));
     writeFileSync(join(data, 'prompts', 'summary.md'), '改过的摘要提示词');
@@ -88,6 +88,7 @@ describe('备份', () => {
         'luoli.db',
         'web.db',
         'feeds.db',
+        'workers.db',
         'settings.json',
         'prompts/',
         'plugins/',
@@ -104,9 +105,11 @@ describe('备份', () => {
       'prompts',
       'settings.json',
       'web.db',
+      'workers.db',
     ]);
     expect(rows(join(dir, 'luoli.db'))).toEqual(['luoli']);
     expect(rows(join(dir, 'feeds.db'))).toEqual(['feeds']);
+    expect(rows(join(dir, 'workers.db'))).toEqual(['workers']);
     expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('{"LUOLI_NAME":"小璃"}');
     expect(readFileSync(join(dir, 'prompts', 'summary.md'), 'utf8')).toBe('改过的摘要提示词');
     expect(readFileSync(join(dir, 'plugins', 'package.json'), 'utf8')).toBe('{"type":"module"}');
@@ -139,6 +142,7 @@ describe('备份', () => {
       'luoli.db',
       'web.db',
       'feeds.db',
+      'workers.db',
       'settings.json',
       'prompts/',
       'plugins/',
@@ -153,7 +157,7 @@ describe('备份', () => {
     const names = (extra: Record<string, string>) =>
       backupSources({ ...env, ...extra }).map((source) => source.path);
 
-    expect(names({})).toHaveLength(6);
+    expect(names({})).toHaveLength(7);
     expect(names({ LUOLI_PROMPT: '' })).toEqual(names({}));
     expect(names({ LUOLI_PROMPT: 'data/persona.md' }).at(-1)).toBe('data/persona.md');
 
@@ -212,6 +216,7 @@ describe('备份', () => {
       '/srv/luoli/data/luoli.db',
       '/srv/luoli/data/web.db',
       '/srv/luoli/data/feeds.db',
+      '/srv/luoli/data/workers.db',
       '/srv/luoli/data/settings.json',
       '/srv/luoli/data/prompts',
       '/srv/luoli/data/plugins',
@@ -221,6 +226,7 @@ describe('备份', () => {
         LUOLI_DB: '/a/luoli.db',
         LUOLI_WEB_DB: '/b/web.db',
         LUOLI_FEEDS_DB: '/c/feeds.db',
+        LUOLI_WORKERS_DB: '/f/workers.db',
         LUOLI_SETTINGS_FILE: '/d/settings.json',
         LUOLI_PROMPT: '/e/persona.md',
       }).map((source) => source.path),
@@ -228,6 +234,7 @@ describe('备份', () => {
       '/a/luoli.db',
       '/b/web.db',
       '/c/feeds.db',
+      '/f/workers.db',
       '/d/settings.json',
       '/a/prompts',
       '/a/plugins',

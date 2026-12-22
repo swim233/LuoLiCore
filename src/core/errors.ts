@@ -29,6 +29,11 @@ export function errorKind(error: unknown): string {
   return statusCode === undefined ? type : `${type} ${statusCode}`;
 }
 
+/** 日志里写一个错误的两个字段：errorType 是类型（见 errorKind），error 是摘要（见 summarizeError） */
+export function errorFields(error: unknown): { errorType: string; error: object } {
+  return { errorType: errorKind(error), error: summarizeError(error) };
+}
+
 /** 模型服务回的状态码；RetryError 取最后一次的错误，没有状态码（连不上等）时为 undefined */
 export function errorStatus(error: unknown): number | undefined {
   if (RetryError.isInstance(error)) return errorStatus(error.lastError);

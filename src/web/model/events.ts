@@ -1,8 +1,8 @@
 import type { ApiMessage, MessagePreview, TaskBrief } from './types';
 import type { LiveTask } from '../../server/types';
 
-/* 事件：洛璃服务写进会话的、没有发言人的消息（任务触发、任务超时、监听触发、监听失败，插件写的）。
-   认它只看 message.metadata.event，不能按「没有 author」判断：网页会话里发言人没有 uid，但有名字。
+/* 事件：洛璃服务写进会话的、没有发言人的消息（任务触发、任务超时、监听触发、监听失败，插件写的，
+   她派出的 worker 在后台做完了、作废了）。认它只看 message.metadata.event，不能按「没有 author」判断：网页会话里发言人没有 uid，但有名字。
    时间线里不画成气泡，是居中的一行灰字；会话列表的预览、「此刻」也用同一句 */
 type EventType = NonNullable<MessagePreview['event']>;
 
@@ -13,16 +13,21 @@ const LABEL: Record<EventType, string> = {
   'monitor-failed': '监听失败',
   // 插件写进会话的（ADR-0030）：只有类型、没有插件名可写的地方写这个；知道插件名的一行字写「插件 {插件名} · …」（见 pluginLine）
   plugin: '插件事件',
+  worker: 'worker 已结束',
+  'worker-voided': 'worker 已作废',
 };
 
 /** 这条消息是事件的话，它的类型 */
 export const eventOf = (row: ApiMessage): EventType | undefined =>
   row.message.metadata?.event?.type;
 
-/** 点一下能展开正文的事件：监听查到的东西、查不到的原因（正文可能有几千个字，不放进悬停的说明）。
+const isWorker = (type: EventType | undefined): type is 'worker' | 'worker-voided' =>
+  type === 'worker' || type === 'worker-voided';
+
+/** 点一下能展开正文的事件：监听查到的东西、查不到的原因，worker 的工作说明和结论（正文可能有几千个字，不放进悬停的说明）。
     任务触发、任务超时的正文只有一两句，照旧悬停看 */
 export const hasFoldedBody = (type: EventType): boolean =>
-  type === 'monitor' || type === 'monitor-failed';
+  type === 'monitor' || type === 'monitor-failed' || isWorker(type);
 
 /** 一句话里第一句 */
 const firstOf = (text: string): string => text.split(/[。！？\n]/)[0].trim();
@@ -33,10 +38,21 @@ function pluginLine(plugin: string | undefined, what: string): string {
   return what ? `${head} · ${what}` : head;
 }
 
+/** worker 的事件的一行字：「worker 已结束 · 工作说明的第一句」，一批几个时是第一个的；没有工作说明（预览的开头一截里
+    还没写到）时只写前面那一段 */
+function workerLine(type: 'worker' | 'worker-voided', instructions: string | undefined): string {
+  const what = instructions === undefined ? '' : firstOf(instructions);
+  return what ? `${LABEL[type]} · ${what}` : LABEL[type];
+}
+/* worker 的事件正文里，每个 worker 一段，第二行是「工作说明：…」 */
+const INSTRUCTIONS = /^工作说明：(.*)$/m;
+
 /** 「此刻」里标出一个触发的任务：「任务触发 · 做什么」；监听任务按服务给的 event 写「监听触发 · …」「监听失败 · …」；
-    插件写的事件引起的回复写「插件 {插件名} · 正文第一句」（和时间线一致），服务没给插件名时写「插件事件 · …」 */
+    插件写的事件引起的回复写「插件 {插件名} · 正文第一句」（和时间线一致），服务没给插件名时写「插件事件 · …」；
+    worker 做完、作废引起的写「worker 已结束 · 工作说明的第一句」（和时间线一致） */
 export function liveTaskLine(t: Pick<LiveTask, 'action' | 'event' | 'plugin'>): string {
   if (t.event === 'plugin') return pluginLine(t.plugin, firstOf(t.action));
+  if (isWorker(t.event)) return workerLine(t.event, t.action);
   return `${LABEL[t.event ?? 'task']} · ${t.action}`;
 }
 
@@ -49,8 +65,10 @@ const PLUGIN_PREFIX = /^来自插件 (\S+?)[:：]\s*/;
 const MISSED_NOTE = /^（(本该|原定|每|周期任务)/;
 
 /** 事件正文的第一句，开头的「任务触发：」换成「任务触发 · 」。任务已经不在了、预览里只有正文开头一截时用它。
-    插件的：开头的「来自插件 qa9：」换成「插件 qa9 · 」；开头不是这个前缀的（不该出现）写「插件事件 · 第一句」 */
+    插件的：开头的「来自插件 qa9：」换成「插件 qa9 · 」；开头不是这个前缀的（不该出现）写「插件事件 · 第一句」。
+    worker 的：第一行是写给模型看的，换成第一个 worker 的工作说明 */
 export function firstSentence(type: EventType, body: string): string {
+  if (isWorker(type)) return workerLine(type, INSTRUCTIONS.exec(body)?.[1]);
   const head = firstOf(body);
   if (type === 'plugin') {
     const m = PLUGIN_PREFIX.exec(head);

@@ -40,6 +40,7 @@ import {
   workerSystem,
   type Step,
 } from './test-workers.js';
+import { workerEventNote } from './texts.js';
 
 // 分派 worker（run_worker）：派、做完、中止、记账、上限、是谁要求的。她和 worker 各有哪些工具、她自己查的次数见
 // arrange.test.ts
@@ -136,16 +137,16 @@ describe('派一个 worker', () => {
 });
 
 describe('worker 的工具', () => {
-  const withheld = ['run_worker', 'send_file', 'send_text_file'];
+  const withheld = ['run_worker', 'stop_worker', 'send_file', 'send_text_file'];
 
-  it('她此刻能用的，去掉分派 worker 和两个发送文件的；次序照旧', async () => {
+  it('她此刻能用的，去掉分派、中止 worker 和两个发送文件的；次序照旧', async () => {
     const model = scripted({ main: [dispatch({ instructions: '查甲' })] });
     const { round, requests } = await setup({ model });
     await round();
 
     const { main, workers } = requests();
     expect(namesOf(main[0])).toEqual(expect.arrayContaining([...withheld, 'alpha', 'add_memory']));
-    expect(namesOf(main[0]).at(-1)).toBe('run_worker');
+    expect(namesOf(main[0]).slice(-2)).toEqual(['run_worker', 'stop_worker']);
     expect(namesOf(workers[0])).toEqual(
       namesOf(main[0]).filter((name) => !withheld.includes(name)),
     );
@@ -175,35 +176,40 @@ describe('worker 的工具', () => {
 });
 
 describe('开关 LUOLI_WORKER', () => {
-  it('默认关：没有这个工具，别的照旧；运行中打开，下一次回复就有，排在最后；关上又没有', async () => {
+  it('默认开：分派、中止两个工具排在最后，格式说明里多一句；运行中关掉，下一次回复就都没有，别的照旧；恢复又有', async () => {
     const model = scripted({ main: [] });
     const { round, requests, patch, service } = await setup({ model, env: { LUOLI_WORKER: '' } });
     await round();
-    await patch({ LUOLI_WORKER: true });
+    await patch({ LUOLI_WORKER: false });
     await round();
     await patch({ LUOLI_WORKER: null });
     await round();
 
-    const [off, on, again] = requests().main;
-    expect(namesOf(off)).not.toContain('run_worker');
-    expect(namesOf(on)).toEqual([...namesOf(off), 'run_worker']);
-    expect(on!.tools!.slice(0, -1)).toEqual(off!.tools);
-    expect(again!.tools).toEqual(off!.tools);
+    const [on, off, again] = requests().main;
+    expect(namesOf(on)).toEqual([...namesOf(off), 'run_worker', 'stop_worker']);
+    expect(on!.tools!.slice(0, -2)).toEqual(off!.tools);
+    expect(again!.tools).toEqual(on!.tools);
+    const [withNote, without] = [on, off].map((options) => String(options!.prompt[0]!.content));
+    expect(withNote).toContain(workerEventNote);
+    expect(withNote!.replace(`\n${workerEventNote}`, '')).toBe(without);
 
     const settings = (await (await service.request('/api/settings')).json()) as SettingsResponse;
     expect(settings.items.find(({ name }) => name === 'LUOLI_WORKER')).toMatchObject({
       kind: 'switch',
-      value: false,
-      default: false,
+      value: true,
+      default: true,
     });
   });
 
-  it('总开关开着，它自己的开关关着：没有这个工具', async () => {
-    const model = scripted({ main: [] });
-    const { round, requests } = await setup({ model, env: { LUOLI_TOOL_RUN_WORKER: 'off' } });
-    await round();
+  it('总开关开着，分派的开关关着：两个工具都没有；中止的开关关着：只少中止的', async () => {
+    const toolsWith = async (env: Record<string, string>) => {
+      const { round, requests } = await setup({ model: scripted({ main: [] }), env });
+      await round();
+      return namesOf(requests().main[0]).filter((name) => name.endsWith('_worker'));
+    };
 
-    expect(namesOf(requests().main[0])).not.toContain('run_worker');
+    expect(await toolsWith({ LUOLI_TOOL_RUN_WORKER: 'off' })).toEqual([]);
+    expect(await toolsWith({ LUOLI_TOOL_STOP_WORKER: 'off' })).toEqual(['run_worker']);
   });
 });
 
@@ -337,7 +343,7 @@ describe('记账', () => {
     const prepared = testPlugins([]);
     const parsed = testConfig({
       dir,
-      env: { LUOLI_WORKER: 'on', LUOLI_MEMORY: 'off' },
+      env: { LUOLI_MEMORY: 'off' },
       pluginSettings: prepared.settings,
     });
     const service = await testService({

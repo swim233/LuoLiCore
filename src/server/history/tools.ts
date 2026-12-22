@@ -8,6 +8,7 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from '../../core/index.js';
+import { createReplyRecords } from '../reply-records.js';
 import { endOfLocalDay, parseLocalTime } from '../tasks/schedule.js';
 import { charsOf, headLine, lineOf, minuteOf, namerFor, resultChars, rowsText } from './format.js';
 import type { HistoryIndex } from './indexer.js';
@@ -114,26 +115,20 @@ const texts = {
   noneEarlier: '之前没有更早的消息。',
 };
 
-/**
- * 一次回复里两个工具调用了几次：每个会话只记最近那一次回复的（回复 id 换了就是上一次已经结束，从头数），所以记着的
- * 不超过用过这两个工具的会话数。只在内存里（同查看原图一次回复看过的图）
- */
+/** 一次回复里两个工具调用了几次，每次回复各记各的（见 reply-records.ts） */
 export type HistoryCalls = {
   /** 记一次；这一次超过了上限时返回 false */
   take(conversationId: string, replyId: string): boolean;
 };
 
-export function createHistoryCalls(): HistoryCalls {
-  const latest = new Map<string, { replyId: string; calls: number }>();
+/** active：一次回复是不是还没完（见 reply-records.ts） */
+export function createHistoryCalls(active?: (replyId: string) => boolean): HistoryCalls {
+  const replies = createReplyRecords(() => ({ calls: 0 }), active);
   return {
     take(conversationId, replyId) {
-      let entry = latest.get(conversationId);
-      if (entry?.replyId !== replyId) {
-        entry = { replyId, calls: 0 };
-        latest.set(conversationId, entry);
-      }
-      entry.calls++;
-      return entry.calls <= callsPerReply;
+      const record = replies.of(conversationId, replyId);
+      record.calls++;
+      return record.calls <= callsPerReply;
     },
   };
 }

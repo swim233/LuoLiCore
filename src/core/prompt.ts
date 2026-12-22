@@ -32,6 +32,8 @@ export type SystemOptions = {
   imageCaptions?: boolean;
   /** 「之前的对话」那一节的附注 */
   priorNotes?: PriorNotes | undefined;
+  /** 格式说明里讲事件类型的那一行末尾接的一句（见 withEventNote） */
+  eventNote?: string | undefined;
 };
 
 /**
@@ -42,7 +44,8 @@ export type SystemOptions = {
  * 接在「标签之间的图片」那一条后面，reply-caption-note.md 接在 reply_text 那一条末尾）；关着时不带，system 和没有
  * 这一项时逐字节相同。
  * 清空的段没有摘要，在摘要的位置写「更早的对话已在某时被清空」，时间是这一段写入的时刻。摘要那一节的头一句、
- * 清空的那一句末尾可以接调用方给的附注（priorNotes，见 PriorNotes）。
+ * 清空的那一句末尾可以接调用方给的附注（priorNotes，见 PriorNotes）。格式说明里讲事件类型的那一行末尾可以接一句
+ * （eventNote，见 withEventNote）。
  * 各节的文字来自这次读到的提示词文件
  */
 export function systemPrompt(
@@ -62,13 +65,16 @@ export function systemPrompt(
 export function systemParts(
   texts: PromptTexts,
   segment: StoredSegment,
-  { replyFormat, imageCaptions = false, priorNotes }: SystemOptions = {},
+  { replyFormat, imageCaptions = false, priorNotes, eventNote }: SystemOptions = {},
 ): { persona: string; builtin: string[]; summary?: string } {
   const builtin = [
-    fill(texts.messageFormat, {
-      imageCaptionNote: imageCaptions ? texts.imageCaptionNote : '',
-      replyCaptionNote: imageCaptions ? texts.replyCaptionNote : '',
-    }),
+    withEventNote(
+      fill(texts.messageFormat, {
+        imageCaptionNote: imageCaptions ? texts.imageCaptionNote : '',
+        replyCaptionNote: imageCaptions ? texts.replyCaptionNote : '',
+      }),
+      eventNote,
+    ),
   ];
   // 不认识的值（调用方不是 TypeScript 时）、内容是空的：不带这一节
   const formatText =
@@ -93,6 +99,20 @@ export function systemParts(
     };
   }
   return { persona: texts.persona, builtin };
+}
+
+/** 格式说明里讲 <event> 的 type 的那一行（prompts/message-format.md；用户可能改过这份文件，不一定还有） */
+const eventTypeLine = /^- type：[^\r\n]*/m;
+
+/**
+ * 格式说明里讲事件类型的那一行末尾接上一句；找不到那一行时另起一行接在整段最后。不写成提示词文件里的变量：核心服务运行
+ * 中会重读仓库里的文件，还没重启的旧版本遇到不认识的变量会报错、回不了话
+ */
+function withEventNote(format: string, note: string | undefined): string {
+  if (!note) return format;
+  return eventTypeLine.test(format)
+    ? format.replace(eventTypeLine, (line) => line + note)
+    : `${format}\n${note}`;
 }
 
 /**
@@ -139,7 +159,7 @@ export function curateInstruction(texts: PromptTexts, scope: SummaryScope): stri
  * 有用户名时 uid 后面多一个 username），带图片时图片在标签之间；
  * 事件（metadata 有 event 的用户消息）包成 `<event type="task" task="#a3f9c2" time="时间">…</event>`
  * （task 是任务的编号；换成随机编号之前写的事件没有编号，照旧写 `task="t7"`，见 oldTaskRef；插件写的事件
- * 没有 task，`<event type="plugin" time="时间">`）；
+ * 没有 task，`<event type="plugin" time="时间">`；worker 做完、作废的也没有，两种的 type 都写 worker）；
  * 被中止的助手回复末尾加「（回复被中止）」，出错中断的加「（回复出错中断）」；其他消息原样返回。
  */
 export function formatForModel(message: Message): Message {
@@ -156,13 +176,13 @@ export function formatForModel(message: Message): Message {
   const tag = event ? 'event' : 'message';
   const attributes: Record<string, string | undefined> = event
     ? {
-        type: event.type,
+        type: event.type === 'worker-voided' ? 'worker' : event.type,
         task:
-          event.type === 'plugin'
-            ? undefined
-            : event.ref === undefined
+          'taskId' in event
+            ? event.ref === undefined
               ? oldTaskRef(event.taskId)
-              : formatRef(event.ref),
+              : formatRef(event.ref)
+            : undefined,
         time,
       }
     : {

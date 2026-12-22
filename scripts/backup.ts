@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { backupData, defaultKeepDays } from './backup-data.js';
 
-// pnpm backup <备份目录> [--keep-days 天数]：备份主库、web.db、feeds.db、设置文件、数据目录的 prompts/ 和
+// pnpm backup <备份目录> [--keep-days 天数]：备份主库、web.db、feeds.db、workers.db、设置文件、数据目录的 prompts/ 和
 // plugins/、人设文件（见 backup-data.ts）。
 // 照核心服务的规矩找这几个文件（读工作目录的 .env）。服务器上由 luoli-backup.service 每天运行一次，更新前钩子也
 // 经它运行一次（deploy/）。须以运行核心服务的用户执行：以 root 运行时，SQLite 可能在数据目录里建出 root 的 -wal、

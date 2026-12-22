@@ -220,6 +220,13 @@ const CATALOG: ToolSpec[] = [
       '此工具用于把一项工作交给 worker 执行。worker 在单独的上下文中调用工具完成工作，仅交回结论，过程不占用此会话的上下文。以下情况必须使用此工具，不要自行逐步查询：\n- 查询外部服务的数据；\n- 创建监听任务，或修改监听任务请求的接口和参数；\n- 需要多次搜索、读取多个网页才能回答的问题；\n- 步骤多、耗时长的整理工作。',
     calls: { total: 1, failed: 0 },
   },
+  {
+    name: 'stop_worker',
+    title: '中止 worker',
+    description:
+      '此工具用于中止此会话中正在后台执行的 worker，中止后不会有结论，中止前已做的改动不会撤回。有人表示不再需要，或要求有变、需要重新分派时使用。正在执行的 worker 及其编号见 <workers> 标签。',
+    calls: { total: 0, failed: 0 },
+  },
 ];
 
 /** 核心服务自己的几组（字照服务的 coreGroups） */
@@ -270,7 +277,7 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
     tools: ['get_original_image'],
     master: 'LUOLI_IMAGE_CAPTIONS',
   },
-  { id: 'worker', title: 'worker', tools: ['run_worker'], master: 'LUOLI_WORKER' },
+  { id: 'worker', title: 'worker', tools: ['run_worker', 'stop_worker'], master: 'LUOLI_WORKER' },
 ];
 
 /** 插件：名称和简介（工具的组用） */
@@ -445,7 +452,7 @@ const DEFS: Def[] = [
   { name: 'LUOLI_MEMORY_CURATE', group: 'reply', kind: 'switch', default: true },
   { name: 'LUOLI_MEMORY_MERGE', group: 'reply', kind: 'switch', default: true },
   { name: 'LUOLI_IMAGE_CAPTIONS', group: 'reply', kind: 'switch', default: true },
-  { name: 'LUOLI_WORKER', group: 'reply', kind: 'switch', default: false },
+  { name: 'LUOLI_WORKER', group: 'reply', kind: 'switch', default: true },
   {
     name: 'LUOLI_TELEGRAM_CHATS',
     group: 'telegram',
@@ -660,6 +667,7 @@ const STARTUP: StartupItem[] = [
   { name: 'LUOLI_REQUESTS_DB', value: '/srv/luoli/data/requests.db' },
   { name: 'LUOLI_WEB_DB', value: '/srv/luoli/data/web.db' },
   { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/data/feeds.db' },
+  { name: 'LUOLI_WORKERS_DB', value: '/srv/luoli/data/workers.db' },
   { name: 'LUOLI_SEARCH_DB', value: '/srv/luoli/data/search.db' },
   { name: 'LUOLI_SETTINGS_FILE', value: '/srv/luoli/data/settings.json' },
 ];

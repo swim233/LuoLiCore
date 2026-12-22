@@ -6,6 +6,7 @@ import {
   cliTokenPathOf,
   dataPaths,
   feedsDbPathOf,
+  workersDbPathOf,
   promptsDirOf,
   webDbPathOf,
   type Env,
@@ -88,6 +89,11 @@ export type ServerConfig = {
    * LUOLI_FEEDS_DB，默认为数据库所在目录下的 feeds.db。总是打开（一个服务都没装上时也是）
    */
   feedsDbPath: string;
+  /**
+   * 派出的 worker 的 SQLite 文件（workers.db）：每个 worker 一行。LUOLI_WORKERS_DB，默认为数据库所在目录下的
+   * workers.db。总是打开（关着 worker 的开关时也是）
+   */
+  workersDbPath: string;
   /**
    * 检索历史消息用的库（search.db）：检索表和它的全文索引，能从核心的消息完全重建。LUOLI_SEARCH_DB，默认为数据库
    * 所在目录下的 search.db。打不开时照常启动，这次运行没有索引
@@ -278,6 +284,7 @@ export function parseServerConfig(
   const defaultPersona = join(builtinDir, 'system.md');
   const webDbPath = webDbPathOf(env);
   const feedsDbPath = feedsDbPathOf(env);
+  const workersDbPath = workersDbPathOf(env);
   const searchDbPath = env.LUOLI_SEARCH_DB || join(dirname(dbPath), 'search.db');
   const config: ServerConfig = {
     dbPath,
@@ -295,6 +302,7 @@ export function parseServerConfig(
         }
       : undefined,
     feedsDbPath,
+    workersDbPath,
     searchDbPath,
   };
 
@@ -315,6 +323,7 @@ export function parseServerConfig(
     { name: 'LUOLI_REQUESTS_DB', value: resolve(requestsDbPath) },
     ...(config.web ? [{ name: 'LUOLI_WEB_DB', value: resolve(webDbPath) }] : []),
     { name: 'LUOLI_FEEDS_DB', value: resolve(feedsDbPath) },
+    { name: 'LUOLI_WORKERS_DB', value: resolve(workersDbPath) },
     { name: 'LUOLI_SEARCH_DB', value: resolve(searchDbPath) },
     { name: 'LUOLI_SETTINGS_FILE', value: resolve(settingsPath) },
   ];
@@ -342,6 +351,7 @@ export const startupItemNames: readonly string[] = [
   'LUOLI_REQUESTS_DB',
   'LUOLI_WEB_DB',
   'LUOLI_FEEDS_DB',
+  'LUOLI_WORKERS_DB',
   'LUOLI_SEARCH_DB',
   'LUOLI_SETTINGS_FILE',
 ];

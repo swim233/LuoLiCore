@@ -14,7 +14,8 @@ import type { TelegramSettings } from '../../telegram/config.js';
 import { historyNotesFor } from '../history/tools.js';
 import { memoryToolNames } from '../memories/rules.js';
 import { originalImageToolName } from '../original-image.js';
-import { workerToolName } from '../worker/service.js';
+import { stopWorkerToolName, workerToolName } from '../worker/service.js';
+import { workerEventNote } from '../worker/texts.js';
 import { coreCatalog, unitMs, type SettingValues } from './definitions.js';
 import { urlSecretsOf } from './mask-url.js';
 import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
@@ -25,8 +26,8 @@ import { SettingsApplyError, type Settings } from './settings.js';
 export type Model = ConversationSettings['model'];
 
 /**
- * 这次不带的工具：记忆的开关关着时记忆的三个（在前），图像描述生成关着时查看原图，worker 的开关关着时分派 worker，这次
- * 运行用不了的（unavailable，如 search.db 打不开时检索、读取历史消息），加上开关关着的工具（去掉重复）。都没有时是
+ * 这次不带的工具：记忆的开关关着时记忆的三个（在前），图像描述生成关着时查看原图，worker 的开关关着时分派、中止
+ * worker，这次运行用不了的（unavailable，如 search.db 打不开时检索、读取历史消息），加上开关关着的工具（去掉重复）。都没有时是
  * 空的，发给模型的请求和没有工具开关时相同
  */
 function disabledOf(
@@ -37,7 +38,7 @@ function disabledOf(
   const off: readonly string[] = [
     ...(values.LUOLI_MEMORY ? [] : memoryToolNames),
     ...(values.LUOLI_IMAGE_CAPTIONS ? [] : [originalImageToolName]),
-    ...(values.LUOLI_WORKER ? [] : [workerToolName]),
+    ...(values.LUOLI_WORKER ? [] : [workerToolName, stopWorkerToolName]),
     ...unavailable,
   ];
   if (off.length === 0) return disabled;
@@ -165,7 +166,7 @@ export type ReplyTools = {
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
  * 当前的接口四项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）；图像描述生成
- * 关着时不给查看原图；worker 的开关关着时不给分派 worker。
+ * 关着时不给查看原图；worker 的开关关着时不给分派、中止 worker，能分派时格式说明里多一句讲它的事件（eventNote）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。能分派 worker 时她自己的那一份由 arrangeTools 换，
  * tools 仍是没换过的（worker 用它）。开关关着的工具接在 disabledTools 里（记忆的
@@ -215,6 +216,7 @@ export function conversationSource(
       ...(sessionHeaders ? { sessionHeaders } : {}),
       ...(fileUploads ? { fileUploads } : {}),
       ...(priorNotes ? { priorNotes } : {}),
+      ...(disabledTools.includes(workerToolName) ? {} : { eventNote: workerEventNote }),
     };
   };
 }

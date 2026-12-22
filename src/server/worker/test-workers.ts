@@ -10,6 +10,7 @@ import {
   silentLogger,
   type Message,
   type ReplyOptions,
+  type Storage,
   type ToolContext,
   type ToolDefinition,
   type Trigger,
@@ -31,6 +32,7 @@ import {
   testStorage,
   type StreamPart,
 } from '../test-kit.js';
+import type { WorkersDb } from './workers-db.js';
 
 // worker 的测试共用的：经真的服务装配（testService，接法同 main.ts）、mock 模型。同一个 mock 模型既是洛璃也是 worker，照
 // 请求的 system 分开写脚本。看的是模型收到的请求、历史、记账、任务和记忆
@@ -137,7 +139,8 @@ export const plain = (name: string, run: (ctx: ToolContext) => unknown = () => `
 
 /**
  * 照 main.ts 装一套：一个插件带着 tools、services，worker 的开关默认开着；removeTools 是回复前的钩子去掉的工具，hook 是
- * 自己写的钩子；history 时装上检索历史消息的索引（没有语义）；clock 是任务服务用的假时钟
+ * 自己写的钩子；history 时装上检索历史消息的索引（没有语义）；clock 是任务服务、worker 那一层用的假时钟。storage、workersDb、
+ * conversationId 给了时接着用（当作核心服务重启），否则都是新的
  */
 export async function setup({
   model,
@@ -148,6 +151,10 @@ export async function setup({
   hook = removeTools && (async () => ({ removeTools })),
   history = false,
   clock,
+  storage = testStorage(),
+  workersDb,
+  platform = 'web',
+  conversationId,
 }: {
   model: MockLanguageModelV4;
   tools?: ToolDefinition[];
@@ -157,16 +164,19 @@ export async function setup({
   hook?: ReplyOptions['prepare'];
   history?: boolean;
   clock?: ReturnType<typeof fakeClock>;
+  storage?: Storage;
+  workersDb?: WorkersDb;
+  platform?: string;
+  conversationId?: string;
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-worker-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const prepared = testPlugins([declarePlugin({ name: 'fake', tools, services })]);
   const parsed = testConfig({
     dir,
-    env: { LUOLI_WORKER: 'on', LUOLI_MAX_RETRIES: '0', ...env },
+    env: { LUOLI_MAX_RETRIES: '0', ...env },
     pluginSettings: prepared.settings,
   });
-  const storage = testStorage();
   let index: HistoryIndex | undefined;
   if (history) {
     index = createHistoryIndex({
@@ -183,10 +193,12 @@ export async function setup({
     plugins: { prepared, env: parsed.env, ...testPluginDeps() },
     ...(index ? { history: { index } } : {}),
     ...(clock ? { clock, now: () => clock.now() } : {}),
+    ...(workersDb ? { workersDb } : {}),
   });
   cleanups.push(() => service.sessions!.close(0, 300));
   cleanups.push(() => service.tasks!.stop());
-  const id = await service.storage.createConversation({ platform: 'web', title: '读书会' });
+  const id =
+    conversationId ?? (await service.storage.createConversation({ platform, title: '读书会' }));
   const conversation = await service.sessions!.open(id);
   const store = await service.storage.openConversation(id);
   /** 记一条消息，回复到结束；返回写进历史的那条回复 */

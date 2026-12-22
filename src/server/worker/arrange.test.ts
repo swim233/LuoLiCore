@@ -63,12 +63,13 @@ describe('服务的工具归 worker', () => {
     expect(namesOf(main)).toEqual([
       ...namesOf(before).filter((name) => !workerOnly.includes(name)),
       'run_worker',
+      'stop_worker',
     ]);
     expect(worker!.tools).toEqual(
       before.tools!.filter(({ name }) => !['send_file', 'send_text_file'].includes(name)),
     );
     // 除了建任务、改任务，两边都有的也逐字相同
-    const swapped = ['run_worker', 'create_task', 'update_task'];
+    const swapped = ['run_worker', 'stop_worker', 'create_task', 'update_task'];
     const same = main.tools!.filter(({ name }) => !swapped.includes(name));
     expect(same).toEqual(
       before.tools!.filter(({ name }) => namesOf({ ...main, tools: same }).includes(name)),
@@ -96,8 +97,8 @@ describe('服务的工具归 worker', () => {
     const { main: before } = await first({ services: [], env: off });
     const { main } = await first({ services: [] });
 
-    expect(main.tools!.slice(0, -1)).toEqual(before.tools);
-    expect(namesOf(main).at(-1)).toBe('run_worker');
+    expect(main.tools!.slice(0, -2)).toEqual(before.tools);
+    expect(namesOf(main).slice(-2)).toEqual(['run_worker', 'stop_worker']);
   });
 
   it('「测试监听」关着：两边的建任务、改任务都没有监听的部分；读文档、调服务仍归 worker', async () => {
@@ -108,6 +109,7 @@ describe('服务的工具归 worker', () => {
     expect(namesOf(main)).toEqual([
       ...namesOf(before).filter((name) => !workerOnly.includes(name)),
       'run_worker',
+      'stop_worker',
     ]);
     expect(namesOf(worker)).toEqual(expect.arrayContaining(['read_docs', 'call_service']));
     expect(namesOf(worker)).not.toContain('try_monitor');
@@ -142,7 +144,8 @@ describe('服务的工具归 worker', () => {
     // 前三次是开关关着时的两次回复，最后一次开着
     const [, , before, after] = requests().main;
     expect(JSON.stringify(before!.prompt)).toContain('demo 的总说明');
-    expect(after!.prompt.slice(0, before!.prompt.length)).toEqual(before!.prompt);
+    // 第一条是 system：能分派时多一句
+    expect(after!.prompt.slice(1, before!.prompt.length)).toEqual(before!.prompt.slice(1));
   });
 });
 

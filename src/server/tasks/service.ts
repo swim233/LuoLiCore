@@ -82,8 +82,8 @@ export const systemClock: Clock = {
  * 到点的一个任务：前端据此在「此刻」标出。platformMessageId 是任务来源消息在平台上的 id
  * （Telegram 的回复引用它）；来源没有时没有。event：监听任务写的是哪种事件（monitor 查到了新的东西，
  * monitor-failed 连续查不到）；定时任务没有。decide：处理方式是自行决定的任务触发了：监听任务查到了新的
- * 东西（event 为 monitor），或者定时任务到点（没有 event）；监听失败、插件写的事件不会有。一轮回复的触发
- * 全是这样的任务时，这一轮是「自行决定」的回复
+ * 东西（event 为 monitor），或者定时任务到点（没有 event），或者派出这批 worker 的回复本来就是自行决定的；监听失败、
+ * 插件写的事件不会有。一轮回复的触发全是这样的任务时，这一轮是「自行决定」的回复
  */
 export type DueTask = {
   id: number;
@@ -93,13 +93,25 @@ export type DueTask = {
   platformMessageId?: string;
   /**
    * plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030，见 pluginEvent）：id 是负数（这次运行里每条不同，
-   * 不会和任务的 id 撞），ref 是空的，action 是正文的开头（不带「来自插件 …：」）
+   * 不会和任务的 id 撞），ref 是空的，action 是正文的开头（不带「来自插件 …：」）。
+   * worker、worker-voided：不是任务，是她派出的一批 worker 在后台做完了、核心服务重启而作废了，要她说一声（见
+   * workerEvents）：id 同样是负数，ref 是其中第一个 worker 的编号，action 是它的工作说明的开头
    */
-  event?: 'monitor' | 'monitor-failed' | 'plugin';
+  event?: 'monitor' | 'monitor-failed' | 'plugin' | 'worker' | 'worker-voided';
   /** event 为 plugin 时：是哪个插件写的 */
   plugin?: string;
   decide?: true;
 };
+
+/**
+ * worker 的一条事件（见 workerEvents）：id 是要写的那条消息的 id，由调用方先定好、记下；ref、action、platformMessageId、
+ * decide 同 DueTask
+ */
+export type WorkerEvent = {
+  id: string;
+  type: 'worker' | 'worker-voided';
+  text: string;
+} & Pick<DueTask, 'ref' | 'action' | 'platformMessageId' | 'decide'>;
 
 /** 插件写的事件正文最多多少个字（按码点数） */
 export const maxPluginEventChars = 4000;
@@ -217,8 +229,8 @@ export function createTaskService({
   onEvent,
 }: {
   storage: Storage;
-  /** 打开会话（会话管理的 open），写事件用 */
-  open: (conversationId: string) => Promise<Pick<Conversation, 'append'>>;
+  /** 打开会话（会话管理的 open），写事件、看事件还在不在当前段用 */
+  open: (conversationId: string) => Promise<Pick<Conversation, 'append' | 'inContext'>>;
   /**
    * open 能用了时兑现（核心服务里会话管理在插件装好以后才建，ADR-0030）。插件写事件先在那一串外面等它，不让排在
    * 后面的建任务、取消任务跟着等。不给时当作已经能用
@@ -248,8 +260,8 @@ export function createTaskService({
 }) {
   const entrances = new Map<string, TaskEntrance>();
   let chain: Promise<unknown> = Promise.resolve();
-  // 插件写的、要她回一次的事件交给前端时的 id：从 -1 往下数，这次运行里不重复（任务的 id 都是正的）
-  let pluginEventId = 0;
+  // 插件写的、worker 的事件（要她回一次的）交给前端时的 id：从 -1 往下数，这次运行里不重复（任务的 id 都是正的）
+  let otherEventId = 0;
   let timer: unknown;
   let started = false;
   let stopped = false;
@@ -564,6 +576,17 @@ export function createTaskService({
     }
   }
 
+  /** 会话所在的平台有没有到点的入口（登记过 setEntrance）：没有的事后叫不到她。读不到会话时当作没有，记一行日志 */
+  async function reachable(conversationId: string): Promise<boolean> {
+    try {
+      const overview = await storage.overview(conversationId, { textChars: 0 });
+      return overview !== undefined && entrances.has(overview.platform);
+    } catch (error) {
+      logger.error({ conversationId, error: describeError(error) }, 'task.reachable_failed');
+      return false;
+    }
+  }
+
   /** 会话要在，不能是 CLI 会话 */
   async function checkConversation(
     conversationId: string | undefined,
@@ -729,13 +752,71 @@ export function createTaskService({
           const head = [...text.split('\n', 1)[0]!].slice(0, maxActionChars).join('');
           await deliver(
             conversationId,
-            [{ id: --pluginEventId, ref: '', action: head, event: 'plugin', plugin }],
+            [{ id: --otherEventId, ref: '', action: head, event: 'plugin', plugin }],
             seq,
           );
         }
         return { ok: true };
       });
     },
+
+    /**
+     * worker 的事件写进会话，合成一次触发交给前端（和任务到点走同一条路）。写之前先问前端收不收，不收的什么都不做
+     * （refused）；这次运行里这个平台没有入口的也不写（unreachable，如没启动的 Telegram），写不进去时是 failed。
+     * 已经写过的（上次写了、她还没开始回复就退出了）不再写第二遍，只补一次触发；写过、她已经看不到的由调用方先换
+     * 一个 id（见 eventLost）
+     */
+    async workerEvents(
+      conversationId: string,
+      events: readonly WorkerEvent[],
+    ): Promise<'handed' | 'refused' | 'unreachable' | 'failed'> {
+      await openReady;
+      return exclusive(async () => {
+        const overview = await storage.overview(conversationId, { textChars: 0 });
+        if (!overview || !(await accepts(conversationId))) return 'refused';
+        if (!entrances.has(overview.platform)) return 'unreachable';
+        const store = await storage.openConversation(conversationId);
+        const tasks: DueTask[] = [];
+        let fromSeq: number | undefined;
+        for (const { id, type, text, ...task } of events) {
+          let entry = await store.entry(id);
+          if (!entry) {
+            try {
+              await (await open(conversationId)).append({ id, event: { type }, text });
+            } catch (error) {
+              logger.error(
+                { conversationId, type, error: describeError(error) },
+                'task.event_failed',
+              );
+              return 'failed';
+            }
+            entry = await store.entry(id);
+          }
+          fromSeq ??= entry?.seq;
+          tasks.push({ id: --otherEventId, event: type, ...task });
+        }
+        await deliver(conversationId, tasks, fromSeq);
+        return 'handed';
+      });
+    },
+
+    /**
+     * worker 的这条事件写过，但她下一次回复已经看不到了（停得久，会话一打开就补做切段，把它切进了上一段；或者清空过）。
+     * 没写进去过的不算；会话不收了、平台没有入口的也不算（workerEvents 同样不写），不为它们打开会话。可能要等切段的
+     * 摘要写完，所以不排进那一串
+     */
+    async eventLost(conversationId: string, messageId: string): Promise<boolean> {
+      await openReady;
+      if (!(await reachable(conversationId)) || !(await accepts(conversationId))) return false;
+      const store = await storage.openConversation(conversationId);
+      if (!(await store.entry(messageId))) return false;
+      return !(await (await open(conversationId)).inContext(messageId));
+    },
+
+    reachable,
+
+    /** 会话所在平台的前端还收不收这个会话的到点（拿不准时算收，见里面的 accepts） */
+    accepts,
 
     /** 这个会话进行中的任务，按建立先后 */
     async list(conversationId: string | undefined): Promise<{ ok: true; tasks: Task[] } | Failure> {
@@ -1396,7 +1477,7 @@ function sourceOf(
 }
 
 /** 认是不是同一个人：有 uid 按 uid，没有时按名字 */
-const personKey = ({ author }: Trigger) =>
+export const personKey = ({ author }: Trigger) =>
   author.id === undefined ? `name:${author.name}` : `id:${author.id}`;
 
 /** 触发这次回复的几个人，照第一次出现的先后 */

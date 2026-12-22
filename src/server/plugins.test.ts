@@ -42,7 +42,7 @@ const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
 /** 最后是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
-const workerToolNames = ['run_worker'];
+const workerToolNames = ['run_worker', 'stop_worker'];
 
 /** 现生成一对 Ed25519 密钥：私钥的 PEM、写着它的临时文件、公钥 */
 function ed25519(): { pem: string; file: string; publicKey: KeyObject } {
@@ -1162,7 +1162,12 @@ describe('工具的组（ADR-0023）', () => {
         tools: ['get_original_image'],
         master: 'LUOLI_IMAGE_CAPTIONS',
       },
-      { id: 'worker', title: 'worker', tools: ['run_worker'], master: 'LUOLI_WORKER' },
+      {
+        id: 'worker',
+        title: 'worker',
+        tools: ['run_worker', 'stop_worker'],
+        master: 'LUOLI_WORKER',
+      },
     ]);
   });
 
@@ -1187,7 +1192,7 @@ describe('工具的组（ADR-0023）', () => {
       ['history', '历史消息', ['search_history', 'read_history']],
       ['files', '发送文件', ['send_file', 'send_text_file']],
       ['captions', '图像描述生成', ['get_original_image']],
-      ['worker', 'worker', ['run_worker']],
+      ['worker', 'worker', ['run_worker', 'stop_worker']],
     ]);
     expect(catalog!.entries.slice(0, 2)).toEqual([
       { name: 'lookup', title: '查一查', plugin: 'a' },
@@ -1221,6 +1226,7 @@ describe('工具的组（ADR-0023）', () => {
       ['LUOLI_TOOL_SEND_TEXT_FILE', '发送文本文件'],
       ['LUOLI_TOOL_GET_ORIGINAL_IMAGE', '查看原图'],
       ['LUOLI_TOOL_RUN_WORKER', '分派 worker'],
+      ['LUOLI_TOOL_STOP_WORKER', '中止 worker'],
     ]);
     expect(switches[1]).toMatchObject({
       kind: 'switch',
@@ -1228,7 +1234,7 @@ describe('工具的组（ADR-0023）', () => {
       group: 'tools',
       owner: { role: 'tool', tool: 'fetch', plugin: 'fetch' },
     });
-    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_RUN_WORKER');
+    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_STOP_WORKER');
   });
 
   it('一个服务都没注册时：读文档、调服务、测试监听、查看动态不在工具里，开关照样有（核心服务的项，写在最外层；ADR-0030）', () => {

@@ -51,6 +51,8 @@ const eventLabels: Record<NonNullable<HistoryRow['event']>['type'], string> = {
   monitor: '监听触发',
   'monitor-failed': '监听执行失败',
   plugin: '插件',
+  worker: 'worker 已结束',
+  'worker-voided': 'worker 已作废',
 };
 
 /**

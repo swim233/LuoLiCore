@@ -14,6 +14,7 @@ import {
   type Storage,
   type ToolDefinition,
 } from '../core/index.js';
+import { createReplyRecords } from './reply-records.js';
 
 // 再看原图的工具 get_original_image「查看原图」：开着图片的描述时，请求里的图多半以描述代替（核心的 caption-view.ts），
 // 她按编号（内容哈希的前 8 位）取回原图。原图只在这一次回复交给模型（TextAndImages 的 transient，同 send_file 附的
@@ -40,13 +41,12 @@ function parseImageId(text: string): string | undefined {
 }
 
 /**
- * 一次回复看过哪几张原图（按内容哈希）：每个会话只记最近那一次回复的（一个会话同时只有一个回复，回复 id 换了就是
- * 上一次已经结束，从头数），所以记着的不超过用过这个工具的会话数。只在内存里（同记忆的工具一次回复的条数）。
- * 她和她派的各个 worker 各看各的，看过哪几张分开记；张数合在一起算
+ * 一次回复看过哪几张原图（按内容哈希），每次回复各记各的（见 reply-records.ts）。她和她派的各个 worker 各看各的，看过
+ * 哪几张分开记；张数合在一起算
  */
 export type ViewedImages = {
   /**
-   * 这个会话这一次回复里这一方看过的（回复 id 换了时清空）：workerId 不给时是她自己。total 是此刻各方合计的张数，
+   * 这个会话这一次回复里这一方看过的：workerId 不给时是她自己。total 是此刻各方合计的张数，
    * 同一张图几方都看过时各算一张
    */
   of(
@@ -56,16 +56,12 @@ export type ViewedImages = {
   ): { hashes: Set<string>; total: () => number };
 };
 
-export function createViewedImages(): ViewedImages {
-  const latest = new Map<string, { replyId: string; viewers: Map<string, Set<string>> }>();
+/** active：一次回复是不是还没完（见 reply-records.ts） */
+export function createViewedImages(active?: (replyId: string) => boolean): ViewedImages {
+  const replies = createReplyRecords(() => new Map<string, Set<string>>(), active);
   return {
     of(conversationId, replyId, workerId = '') {
-      let entry = latest.get(conversationId);
-      if (entry?.replyId !== replyId) {
-        entry = { replyId, viewers: new Map() };
-        latest.set(conversationId, entry);
-      }
-      const { viewers } = entry;
+      const viewers = replies.of(conversationId, replyId);
       let hashes = viewers.get(workerId);
       if (!hashes) {
         hashes = new Set();

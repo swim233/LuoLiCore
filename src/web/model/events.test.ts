@@ -30,6 +30,15 @@ describe('「此刻」里标出触发的任务', () => {
     ).toBe('插件 qa9 · 有新的预警：暴雨橙色');
   });
 
+  it('worker 做完、作废引起的回复写「worker 已结束 · 工作说明的第一句」，和时间线一致', () => {
+    expect(liveTaskLine({ action: '整理这几个网页。每个写三句', event: 'worker' })).toBe(
+      'worker 已结束 · 整理这几个网页',
+    );
+    expect(liveTaskLine({ action: '整理这几个网页', event: 'worker-voided' })).toBe(
+      'worker 已作废 · 整理这几个网页',
+    );
+  });
+
   it('服务没给插件名时写「插件事件 · …」', () => {
     expect(liveTaskLine({ action: '请提醒大家喝水', event: 'plugin' })).toBe(
       '插件事件 · 请提醒大家喝水',
@@ -38,9 +47,11 @@ describe('「此刻」里标出触发的任务', () => {
 });
 
 describe('事件的正文', () => {
-  it('只有监听的两种事件点一下展开正文', () => {
+  it('监听的、worker 的事件点一下展开正文，别的不展开', () => {
     expect(hasFoldedBody('monitor')).toBe(true);
     expect(hasFoldedBody('monitor-failed')).toBe(true);
+    expect(hasFoldedBody('worker')).toBe(true);
+    expect(hasFoldedBody('worker-voided')).toBe(true);
     expect(hasFoldedBody('task')).toBe(false);
     expect(hasFoldedBody('task-missed')).toBe(false);
     expect(hasFoldedBody('plugin')).toBe(false);
@@ -165,6 +176,19 @@ describe('事件的正文', () => {
   it('插件写的事件没有任务，一行字取正文的第一句', () => {
     expect(eventLine('plugin', undefined, '来自插件 qa9：请提醒大家喝水。')).toBe(
       '插件 qa9 · 请提醒大家喝水',
+    );
+  });
+
+  it('worker 的事件：第一行是写给模型看的，一行字取第一个 worker 的工作说明；预览里还没写到时只写标签', () => {
+    const body = [
+      'worker 已结束，共 2 个。把结论告诉小明；执行失败的，说明原因。',
+      'worker #a3f9c2：已完成\n工作说明：整理这几个网页。每个写三句\n结论：\n甲是乙',
+      'worker #0b71de：执行失败，请求模型失败\n工作说明：查票价',
+    ].join('\n\n');
+    expect(eventLine('worker', undefined, body)).toBe('worker 已结束 · 整理这几个网页');
+    expect(firstSentence('worker', body.slice(0, 40))).toBe('worker 已结束');
+    expect(firstSentence('worker-voided', '核心服务重启……\n\nworker #a3f9c2\n工作说明：查甲')).toBe(
+      'worker 已作废 · 查甲',
     );
   });
 });

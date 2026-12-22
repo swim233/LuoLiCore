@@ -30,7 +30,7 @@ export type {
 } from './context-size.js';
 export { decideRound } from './decide-round.js';
 export { editMessage } from './edit.js';
-export { errorKind } from './errors.js';
+export { errorFields, errorKind } from './errors.js';
 export {
   contentHashOf,
   createMemoryFileStore,
@@ -82,7 +82,7 @@ export type {
 export { createModel, sumUsage, type ModelOptions } from './model.js';
 export { createFileUploads, type FileUploads, type UploadImage } from './file-refs.js';
 export { localDay, type PriorNotes, type ReplyFormat, weekdayNames } from './prompt.js';
-export { formatRef, newRef, parseRef } from './refs.js';
+export { formatRef, newRef, parseRef, pickRef } from './refs.js';
 export {
   builtinPromptsDir,
   checkPromptVariables,
@@ -209,4 +209,4 @@ export type {
   ToolCallTotals,
 } from './storage/types.js';
 export { runWorker, workerDefaults, type WorkerResult, type WorkerSettings } from './worker.js';
-export { wordCount } from './word-count.js';
+export { firstWords, wordCount } from './word-count.js';

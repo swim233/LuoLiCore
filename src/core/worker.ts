@@ -13,7 +13,7 @@ import {
   type ToolSet,
   type UIMessage,
 } from 'ai';
-import { errorKind, errorStatus, summarizeError } from './errors.js';
+import { errorFields, errorStatus } from './errors.js';
 import { createMemoryFileStore, type FileStore } from './files.js';
 import { silentLogger, type Logger } from './logger.js';
 import type { Message, Usage } from './message.js';
@@ -540,8 +540,4 @@ function failureReason(error: unknown): string {
   // 开始返回以后连接断了，错误带的是成功的状态码（200）：写出来看不懂
   const status = errorStatus(error);
   return status === undefined || status < 400 ? '请求模型失败' : `请求模型失败（状态码 ${status}）`;
-}
-
-function errorFields(error: unknown): object {
-  return { errorType: errorKind(error), error: summarizeError(error) };
 }

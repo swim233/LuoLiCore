@@ -747,6 +747,21 @@ async function variety() {
 }
 
 describe('行的写法', () => {
+  it('worker 做完、作废的事件写「worker 已结束」「worker 已作废」', async () => {
+    startAt('2026-12-03 21:02');
+    const { read } = await setup([
+      event({ type: 'worker' }, '第一行\n工作说明：查甲'),
+      event({ type: 'worker-voided' }, '核心服务重启'),
+      'segment',
+      user('小明', '现在'),
+    ]);
+    const lines = (await read({ from: 1 })).split('\n').filter((line) => line.startsWith('['));
+    expect(lines).toEqual([
+      expect.stringMatching(/^\[1\] \S+ 事件（worker 已结束）：第一行 工作说明：查甲$/),
+      expect.stringMatching(/^\[2\] \S+ 事件（worker 已作废）：核心服务重启$/),
+    ]);
+  });
+
   it('读取：按天分组带星期；回复、回复她、转发、五种事件、她的回复；同名不同人带 uid；空白压成一个空格；超过 300 字截断', async () => {
     const { read } = await variety();
     expect(await read({ from: 1 })).toBe(

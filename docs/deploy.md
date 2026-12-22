@@ -6,16 +6,16 @@
 
 ## 装好以后的样子
 
-| 路径                          | 谁的       | 是什么                                                                                                                |
-| ----------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
-| `/srv/luoli/repo.git`         | deploy     | 裸仓库，这台电脑 `git push` 到这里，钩子负责更新                                                                      |
-| `/srv/luoli/releases/`        | deploy     | 每次更新导出的版本目录（代码、依赖、构建好的网页），留最近 3 个正常跑过的                                             |
-| `/srv/luoli/releases/current` | deploy     | 指向正在用的版本目录（钩子换它）                                                                                      |
-| `/srv/luoli/app`              | root       | 指向 `releases/current`，服务、命令都在这里运行                                                                       |
-| `/srv/luoli/data/`            | luoli，700 | 数据目录：`luoli.db`、`web.db`、`feeds.db`、`settings.json`、`prompts/`、`plugins/`、`files/`、人设、插件凭据的文件…… |
-| `/srv/luoli/logs/`            | luoli，700 | `luoli.log`                                                                                                           |
-| `/srv/luoli/backups/`         | luoli，700 | 每天的备份，留 7 天                                                                                                   |
-| `/srv/luoli/.env`             | luoli，600 | 环境变量（API key、Bot token……）                                                                                      |
+| 路径                          | 谁的       | 是什么                                                                                                                              |
+| ----------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `/srv/luoli/repo.git`         | deploy     | 裸仓库，这台电脑 `git push` 到这里，钩子负责更新                                                                                    |
+| `/srv/luoli/releases/`        | deploy     | 每次更新导出的版本目录（代码、依赖、构建好的网页），留最近 3 个正常跑过的                                                           |
+| `/srv/luoli/releases/current` | deploy     | 指向正在用的版本目录（钩子换它）                                                                                                    |
+| `/srv/luoli/app`              | root       | 指向 `releases/current`，服务、命令都在这里运行                                                                                     |
+| `/srv/luoli/data/`            | luoli，700 | 数据目录：`luoli.db`、`web.db`、`feeds.db`、`workers.db`、`settings.json`、`prompts/`、`plugins/`、`files/`、人设、插件凭据的文件…… |
+| `/srv/luoli/logs/`            | luoli，700 | `luoli.log`                                                                                                                         |
+| `/srv/luoli/backups/`         | luoli，700 | 每天的备份，留 7 天                                                                                                                 |
+| `/srv/luoli/.env`             | luoli，600 | 环境变量（API key、Bot token……）                                                                                                    |
 
 两个用户：
 
@@ -192,7 +192,7 @@ sudo systemctl enable --now luoli-backup.timer
    - 人设文件：`.env` 里 `LUOLI_PROMPT` 指向的；
    - 插件凭据的文件：`.env` 里以 `_FILE` 结尾的那几项指向的，如和风天气的私钥（`QWEATHER_PRIVATE_KEY_FILE`）。漏了的话服务器上这个服务装不上，起来时只说那个文件读不了（`ENOENT`），看不出是搬家漏的。
 
-   数据目录里要带上的：`luoli.db`、`web.db`、`feeds.db`、`requests.db`、`search.db`、`settings.json`、`prompts/`、`plugins/`、`files/`；有 `*.db-wal` 的也一起带上。`cli-token` 不用（服务每次启动重写）。包里是全部对话，`.env` 里是 API key 和 Bot token：在 `umask 077` 下打包、拷贝（只有自己能读），放在两边自己的家目录里，不放谁都能读的 `/tmp`，用完删掉。
+   数据目录里要带上的：`luoli.db`、`web.db`、`feeds.db`、`workers.db`、`requests.db`、`search.db`、`settings.json`、`prompts/`、`plugins/`、`files/`；有 `*.db-wal` 的也一起带上。`cli-token` 不用（服务每次启动重写）。包里是全部对话，`.env` 里是 API key 和 Bot token：在 `umask 077` 下打包、拷贝（只有自己能读），放在两边自己的家目录里，不放谁都能读的 `/tmp`，用完删掉。
 
    ```sh
    # 这台电脑上，在仓库目录里
@@ -293,7 +293,7 @@ sudo systemctl restart luoli
 
 ### 备份
 
-- 每天 4:30 到 5:00 之间一次（按 `luoli-backup.timer` 里写的时区，见第 3 步「装上样例文件」），每次更新前也一次，放在 `/srv/luoli/backups/<UTC 时间>/`，留 7 天。备份 `luoli.db`、`web.db`、`feeds.db`、`settings.json`、`prompts/`（面板里改过的提示词）、`plugins/`（数据目录的插件）和人设文件（`LUOLI_PROMPT` 指向的，备份里用它原来的文件名）；`requests.db`（最大，只是记录）、`search.db`（能从 `luoli.db` 重建）、`files/`（图片、文件）、`.env` 不备份。还没有的（比如没改过提示词就没有 `prompts/`）跳过。
+- 每天 4:30 到 5:00 之间一次（按 `luoli-backup.timer` 里写的时区，见第 3 步「装上样例文件」），每次更新前也一次，放在 `/srv/luoli/backups/<UTC 时间>/`，留 7 天。备份 `luoli.db`、`web.db`、`feeds.db`、`workers.db`、`settings.json`、`prompts/`（面板里改过的提示词）、`plugins/`（数据目录的插件）和人设文件（`LUOLI_PROMPT` 指向的，备份里用它原来的文件名）；`requests.db`（最大，只是记录）、`search.db`（能从 `luoli.db` 重建）、`files/`（图片、文件）、`.env` 不备份。还没有的（比如没改过提示词就没有 `prompts/`）跳过。
 - 手动备份一次：`sudo systemctl start luoli-backup.service`（备份脚本以 root 运行时报错退出：那样会在数据目录里留下 root 的文件，核心服务打不开库）。
 - 看上次、下次什么时候：`systemctl list-timers luoli-backup.timer`；结果：`sudo journalctl -u luoli-backup -n 20`。
 - 备份就在同一台服务器上：服务器整个坏了，备份也一起没了（拷到别处不做）。
@@ -305,8 +305,9 @@ sudo systemctl stop luoli
 B=/srv/luoli/backups/20261218-043000    # 要恢复的那一份
 D=/srv/luoli/data
 # 先删掉要换的库旁边的 -wal、-shm：留着的话会被当成新库的一部分，把库弄坏
-sudo -u luoli rm -f $D/luoli.db-wal $D/luoli.db-shm $D/web.db-wal $D/web.db-shm $D/feeds.db-wal $D/feeds.db-shm
-sudo -u luoli cp $B/luoli.db $B/web.db $B/feeds.db $B/settings.json $D/
+sudo -u luoli rm -f $D/luoli.db-wal $D/luoli.db-shm $D/web.db-wal $D/web.db-shm $D/feeds.db-wal $D/feeds.db-shm $D/workers.db-wal $D/workers.db-shm
+sudo -u luoli cp $B/luoli.db $B/web.db $B/feeds.db $B/workers.db $B/settings.json $D/
+# 那时还没有 workers.db 的旧备份：cp 会说找不到它，别的照样拷；数据目录里的那一份另用 rm 删掉，启动时新建
 # 提示词、插件、人设也要退回时（备份里有才有）：整个目录换掉，人设照 LUOLI_PROMPT 放回原处
 sudo -u luoli sh -c "rm -rf $D/prompts && cp -a $B/prompts $D/"
 sudo -u luoli sh -c "rm -rf $D/plugins && cp -a $B/plugins $D/"

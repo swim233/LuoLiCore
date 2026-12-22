@@ -61,8 +61,8 @@ import type { TaskService } from './tasks/service.js';
 import { createDispatchedTaskTools, createTaskTools } from './tasks/tools.js';
 import type { SettingsToolGroup } from './types.js';
 import { arrangeForDispatch } from './worker/arrange.js';
-import { workerToolName, type Workers } from './worker/service.js';
-import { createRunWorkerTool } from './worker/tool.js';
+import { stopWorkerToolName, workerToolName } from './worker/service.js';
+import { createRunWorkerTool, createStopWorkerTool, type WorkerTools } from './worker/tool.js';
 
 // 工具箱（ADR-0014、ADR-0023）：插件声明的服务和工具此刻装没装上、此刻的工具清单。
 // 先由 createToolCatalog 定下全部可能出现的工具（catalog：每个工具的开关、组、历史的呈现、显示名都照它），
@@ -184,7 +184,12 @@ const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: read
     master: 'LUOLI_IMAGE_CAPTIONS',
   },
   // worker：总开关 LUOLI_WORKER 是这一组的开关（同记忆）；没有简介（用户定的）
-  { id: 'worker', title: 'worker', tools: [workerToolName], master: 'LUOLI_WORKER' },
+  {
+    id: 'worker',
+    title: 'worker',
+    tools: [workerToolName, stopWorkerToolName],
+    master: 'LUOLI_WORKER',
+  },
 ];
 
 /** 核心服务自己的几组工具的 id：插件名不能是它们（插件的组的 id 是插件名） */
@@ -220,7 +225,7 @@ export function createToolCatalog({
   /** 检索、读取历史消息要的存储、索引、一次回复调用了几次（工具执行时才取） */
   history: () => HistoryToolDeps;
   /** 做 worker 的那一层（工具执行时才取） */
-  workers: () => Pick<Workers, 'run'>;
+  workers: () => WorkerTools;
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
   /**
@@ -249,6 +254,7 @@ export function createToolCatalog({
         ...createSendFileTools(sendFiles),
         originalImage,
         createRunWorkerTool(workers, []),
+        createStopWorkerTool(workers),
       ];
     }
     return [
@@ -267,6 +273,7 @@ export function createToolCatalog({
       ...createSendFileTools(sendFiles),
       originalImage,
       createRunWorkerTool(workers, serving.services),
+      createStopWorkerTool(workers),
     ];
   }
 

@@ -15,6 +15,7 @@ import {
   type ReplyPreparation,
   type Storage,
   type ToolsSource,
+  type Usage,
 } from '../core/index.js';
 import { endsWithMarker } from './monitors/rules.js';
 import type { LiveTask } from './types.js';
@@ -40,6 +41,8 @@ export type SessionOptions = {
   replyFormat?: (platform: string) => ReplyFormat | undefined;
   /** 插件的扩展点（ADR-0030）：回复前问插件，记了人发的消息、第一次打开会话时通知。不给时没有 */
   plugins?: SessionPlugins;
+  /** 在后台执行的 worker（见 worker/service.ts）：不给时没有 */
+  workers?: SessionWorkers;
   /**
    * 图片的描述的队列（核心的 captions.ts，所有会话共用一个）：各会话记下的图、工具结果里的图放进去；开关开着时各会话
    * 的请求里的图换成描述（核心的 caption-view.ts）。不给时不写描述
@@ -53,7 +56,7 @@ export type SessionOptions = {
  */
 export type SessionReplyOptions = ReplyOptions & { tasks?: readonly LiveTask[] };
 
-/** 这次回复是什么引起的：有人发的消息（含合并回复里夹着任务的）、任务（定时、监听）、插件写的事件 */
+/** 这次回复是什么引起的：有人发的消息（含合并回复里夹着任务的）、任务（定时、监听，连同 worker 做完来说的）、插件写的事件 */
 export type ReplyCause = 'message' | 'task' | 'plugin';
 
 /** 这次回复是什么引起的（见 ReplyCause）：有人的触发算消息；只有任务时，全是插件写的事件算插件，否则算任务 */
@@ -80,6 +83,17 @@ export type SessionPlugins = {
   messageAdded(conversationId: string, message: Message): void;
   /** 会话在这次运行里第一次打开以后 */
   conversationOpened(conversationId: string): void;
+};
+
+/** 会话管理要问 worker 那一层的 */
+export type SessionWorkers = {
+  /**
+   * 请求末尾说明此刻有哪些 worker 在后台执行的一块；这个会话没有、这一次不能分派（tools 里没有分派的工具）时没有。
+   * tools 是这一次的工具，插件去掉的已经不在里面
+   */
+  tail(conversationId: string, tools: readonly string[]): string | undefined;
+  /** 触发这次回复的 worker 事件说的那几个一共花了多少：算在这次回复头上（见 ReplyOptions.toolUsage） */
+  usage(tasks: readonly LiveTask[] | undefined): Usage | undefined;
 };
 
 /** 会话管理给出的会话对象：reply 多收一个 tasks（见 SessionReplyOptions） */
@@ -168,6 +182,7 @@ export function createSessions(options: SessionOptions) {
       compact: (compactOptions) => core.compact(compactOptions),
       clear: (clearOptions) => core.clear(clearOptions),
       messages: () => core.messages(),
+      inContext: (messageId) => core.inContext(messageId),
       contextUsage: () => core.contextUsage(),
       close: async () => {},
     };
@@ -184,23 +199,39 @@ export function createSessions(options: SessionOptions) {
     if (decide) {
       logger.info({ conversationId, tasks: tasks!.map(({ id }) => id) }, 'sessions.decide_reply');
     }
-    const { plugins } = options;
+    const { plugins, workers } = options;
     const cause = replyCause(tasks, replyOptions.triggers);
+    const toolUsage = workers?.usage(tasks);
+    /** 回复前问插件（ADR-0030）；开始退出以后不问 */
+    const askPlugins: ReplyOptions['prepare'] = plugins
+      ? async ({ tools, abortSignal: signal }) =>
+          closing
+            ? undefined
+            : plugins.beforeReply({
+                conversationId,
+                cause,
+                tools,
+                ...(signal ? { abortSignal: signal } : {}),
+              })
+      : replyOptions.prepare;
     const source = core.reply({
       ...replyOptions,
       ...(decide ? { discard: endsWithMarker } : {}),
-      // 回复前问插件（ADR-0030）；开始退出以后不问
-      ...(plugins
+      ...(toolUsage ? { toolUsage } : {}),
+      ...(askPlugins || workers
         ? {
-            prepare: async ({ tools, abortSignal: signal }) =>
-              closing
-                ? undefined
-                : plugins.beforeReply({
-                    conversationId,
-                    cause,
-                    tools,
-                    ...(signal ? { abortSignal: signal } : {}),
-                  }),
+            // 末尾另加的几块：在后台执行的 worker 在前，插件的在后
+            prepare: async (context) => {
+              const asked = await askPlugins?.(context);
+              const removed = asked?.removeTools ?? [];
+              const running = workers?.tail(
+                conversationId,
+                context.tools.filter((name) => !removed.includes(name)),
+              );
+              return running === undefined
+                ? asked
+                : { ...asked, tail: [running, ...(asked?.tail ?? [])] };
+            },
           }
         : {}),
       abortSignal: abortSignal ? AbortSignal.any([abortSignal, stopping.signal]) : stopping.signal,

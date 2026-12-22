@@ -467,14 +467,16 @@ export type LiveTask = {
   /**
    * 监听任务触发的：monitor 是查到了新的东西，monitor-failed 是连续 6 小时查不到（在会话里说一次）。
    * 定时任务到点时没有。plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030）：id 是负数（这次运行里每条
-   * 不同，不会和任务的 id 撞，可以当 key；重启以后从头数），ref 是空的，action 是正文的开头（不带「来自插件 …：」）
+   * 不同，不会和任务的 id 撞，可以当 key；重启以后从头数），ref 是空的，action 是正文的开头（不带「来自插件 …：」）。
+   * worker、worker-voided：不是任务，是她派出的 worker 在后台做完了、核心服务重启而作废了：id 同样是负数，ref 是其中
+   * 第一个 worker 的编号，action 是它的工作说明的开头
    */
-  event?: 'monitor' | 'monitor-failed' | 'plugin';
+  event?: 'monitor' | 'monitor-failed' | 'plugin' | 'worker' | 'worker-voided';
   /** event 为 plugin 时才有：是哪个插件写的 */
   plugin?: string;
   /**
    * 这个任务的处理方式是「自行决定」（监听查到了新的、event 为 monitor 的，或者定时任务到点、没有
-   * event 的；监听失败、插件写的事件不会有）：由洛璃判断值不值得告知，不值得时只回约定的标记，这次
+   * event 的，或者派出这批 worker 的回复是自行决定的；监听失败、插件写的事件不会有）：由洛璃判断值不值得告知，不值得时只回约定的标记，这次
    * 回复不发出、不写入（结束事件带 discarded）。一轮的触发全是这样的任务时才认标记
    */
   decide?: true;

@@ -342,6 +342,23 @@ describe('空闲切段', () => {
     expect(messageTextsOf(model, 3)).toEqual([tagged('还在吗', '2026-10-30 14:03')]);
   });
 
+  it('看一条消息下一次回复还看不看得到：太久没说话的先切段，等摘要写完再看；摘要没写成、没切段的还看得到', async () => {
+    const idleMs = 60 * 60_000;
+    const { conversation, round } = setupConversation({
+      turns: ['好的', '  ', '摘要'],
+      segments: { idleMs },
+    });
+    await round('早上好');
+    const [message] = await conversation.messages();
+    expect(await conversation.inContext(message!.id)).toBe(true);
+
+    advance(2 * idleMs);
+    expect(await conversation.inContext(message!.id)).toBe(true);
+    expect(await conversation.inContext(message!.id)).toBe(false);
+    const next = await conversation.append({ author: alice, text: '又来了' });
+    expect(await conversation.inContext(next.id)).toBe(true);
+  });
+
   it('关闭会话时中止进行中的摘要：不切段，记 summary.aborted 而不是失败', async () => {
     const { conversation, model, store, entries, round } = setupConversation({
       turns: ['好的', { text: '摘要', gate: new Promise<void>(() => {}) }],

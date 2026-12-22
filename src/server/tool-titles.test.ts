@@ -19,13 +19,13 @@ import { createMemoryStore } from '../core/storage/memory.js';
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
-// 工具的显示名（ADR-0019）：十八个工具的显示名和摘要的样子是用户审过的表，照工具箱的拼法装出全部工具来对；
+// 工具的显示名（ADR-0019）：十九个工具的显示名和摘要的样子是用户审过的表，照工具箱的拼法装出全部工具来对；
 // 显示名只给人看，发给模型的工具定义里没有它
 
 afterEach(closeAll);
 
 /**
- * 装配全部十八个工具（assembleTools）：仓库里的插件（fetch；和风天气缺凭据不装）加一个装上了的假服务（名称、
+ * 装配全部十九个工具（assembleTools）：仓库里的插件（fetch；和风天气缺凭据不装）加一个装上了的假服务（名称、
  * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图、分派 worker 都有
  */
 function assembleAll(): InstalledTool[] {
@@ -46,7 +46,7 @@ function assembleAll(): InstalledTool[] {
   return [...assembled.tools!];
 }
 
-describe('十八个工具的显示名', () => {
+describe('十九个工具的显示名', () => {
   it('和用户审过的表逐字相同，照发给模型的次序', () => {
     const tools = assembleAll();
     const summarize = toolSummaries(tools);
@@ -71,6 +71,7 @@ describe('十八个工具的显示名', () => {
         ['send_text_file', '发送文本文件'],
         ['get_original_image', '查看原图'],
         ['run_worker', '分派 worker'],
+        ['stop_worker', '中止 worker'],
       ],
     );
   });
@@ -217,13 +218,13 @@ describe('十八个工具的显示名', () => {
 });
 
 describe('显示名不进发给模型的工具定义', () => {
-  it('十八个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
+  it('十九个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
     const tools = assembleAll();
     const untitled = installTools(
       tools.map(({ definition }) => ({ ...definition, title: undefined })),
       {},
     ).tools;
-    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(18).fill(undefined));
+    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(19).fill(undefined));
 
     const sent = async (installed: readonly InstalledTool[]) => {
       const model = new MockLanguageModelV4({

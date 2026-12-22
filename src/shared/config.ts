@@ -33,6 +33,14 @@ export function feedsDbPathOf(env: Env): string {
 }
 
 /**
+ * 派出的 worker 的数据库 workers.db：LUOLI_WORKERS_DB，默认在主库所在目录下。核心服务和备份脚本共用这一份算法（空字符串
+ * 按未设置处理）
+ */
+export function workersDbPathOf(env: Env): string {
+  return env.LUOLI_WORKERS_DB || join(dirname(dataPaths(env).dbPath), 'workers.db');
+}
+
+/**
  * 提示词的覆盖目录（ADR-0016）：主库所在目录下的 prompts/，不另设环境变量。核心服务和备份脚本共用这一份算法
  */
 export function promptsDirOf(env: Env): string {

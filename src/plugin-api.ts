@@ -308,7 +308,7 @@ export type ConversationMessage = {
   readonly kind: 'user' | 'assistant' | 'event';
   /** 人发的才有：发言人当时的显示名，有时有 id（不变）、用户名 */
   readonly author?: { readonly name: string; readonly id?: string; readonly username?: string };
-  /** 事件才有：事件的类型（task、task-missed、monitor、monitor-failed、plugin） */
+  /** 事件才有：事件的类型（task、task-missed、monitor、monitor-failed、plugin、worker、worker-voided） */
   readonly event?: string;
   /**
    * 文字：各段按顺序用换行连起来。图片写成「[图片]」，贴纸写成「[贴纸 😂]」（没有 emoji 时「[贴纸]」），别的文件写成

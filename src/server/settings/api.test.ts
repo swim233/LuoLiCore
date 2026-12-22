@@ -191,6 +191,7 @@ const coreToolTitles = [
   ['send_text_file', '发送文本文件'],
   ['get_original_image', '查看原图'],
   ['run_worker', '分派 worker'],
+  ['stop_worker', '中止 worker'],
 ] as const;
 
 /** 插件的项的名字，照表里的次序（每个工具的开关接在最后，照发给模型的次序） */
@@ -478,6 +479,7 @@ describe('GET /api/settings', () => {
       { name: 'LUOLI_REQUESTS_DB', value: '/srv/luoli/requests.db' },
       { name: 'LUOLI_WEB_DB', value: '/srv/luoli/web.db' },
       { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/feeds.db' },
+      { name: 'LUOLI_WORKERS_DB', value: '/srv/luoli/workers.db' },
       { name: 'LUOLI_SEARCH_DB', value: '/srv/luoli/search.db' },
       { name: 'LUOLI_SETTINGS_FILE', value: settingsPath },
     ]);
@@ -575,7 +577,12 @@ describe('GET /api/settings', () => {
         tools: ['get_original_image'],
         master: 'LUOLI_IMAGE_CAPTIONS',
       },
-      { id: 'worker', title: 'worker', tools: ['run_worker'], master: 'LUOLI_WORKER' },
+      {
+        id: 'worker',
+        title: 'worker',
+        tools: ['run_worker', 'stop_worker'],
+        master: 'LUOLI_WORKER',
+      },
     ]);
   });
 

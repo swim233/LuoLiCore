@@ -117,6 +117,7 @@ import type {
 import { createViews } from './views.js';
 import type { PublicUrl } from './public-url.js';
 import { createWorkers, type Workers } from './worker/service.js';
+import { openWorkersDb, type WorkersDb } from './worker/workers-db.js';
 import { lastSeqs, openWebState } from './web-state.js';
 import { fixedSettings } from '../core/test-kit.js';
 import { writeFileSync } from 'node:fs';
@@ -267,6 +268,7 @@ export async function testService({
   webDbPath = ':memory:',
   auth: authOptions = {},
   history,
+  workersDb = openWorkersDb(':memory:'),
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -308,7 +310,9 @@ export async function testService({
    * 处理：这次运行不给这两个工具
    */
   history?: { index?: HistoryIndex };
-  /** 任务服务的时钟（测试里用假的） */
+  /** 派出的 worker 的 workers.db，默认在内存里；返回的 workers 是那一层，测试里调 workers.start() */
+  workersDb?: WorkersDb;
+  /** 任务服务、worker 那一层的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
   monitors?: { layer: ServiceLayer; feeds: FeedsDb };
@@ -398,12 +402,17 @@ export async function testService({
     };
   };
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
-  const imageDeps: OriginalImageDeps = { storage, fileStore, viewed: createViewedImages() };
+  const replyActive = (replyId: string) => workers?.active(replyId) ?? false;
+  const imageDeps: OriginalImageDeps = {
+    storage,
+    fileStore,
+    viewed: createViewedImages(replyActive),
+  };
   // 检索、读取历史消息：照服务的接法，一次回复调用了几次记在这一份里
   const historyDeps: HistoryToolDeps = {
     storage,
     index: history?.index,
-    calls: createHistoryCalls(),
+    calls: createHistoryCalls(replyActive),
   };
   const webState = await openWebState(webDbPath, () => lastSeqs(storage));
   let tasks: TaskService | undefined;
@@ -585,6 +594,7 @@ export async function testService({
     storage: observed,
     logger,
     now: clock ? () => clock.now() : now,
+    active: replyActive,
   });
   memory.service = memories;
   let sessions: Sessions | undefined;
@@ -669,16 +679,25 @@ export async function testService({
           historyDeps.index ? [] : historyToolNames,
         )
       : fixedSettings({ model: fixed!, maxRetries });
-    sessions = createSessions({ ...sharedWithCaptions, settings: conversationSettings });
     // worker：照服务的接法，和会话用同一个设置来源、提示词
     workers = createWorkers({
       storage: observed,
+      db: workersDb,
+      tasks: () => tasks!,
       prompts: shared.prompts,
       settings: conversationSettings,
       fileStore,
       logger,
+      clock,
+    });
+    sessions = createSessions({
+      ...sharedWithCaptions,
+      settings: conversationSettings,
+      workers: workers.session,
     });
     sessions.onReply(live.listener);
+    sessions.onReply(workers.replyListener);
+    settings?.current.subscribe(() => void workers!.settingsChanged());
     if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
     chats = createChats({
       sessions,
@@ -979,7 +998,7 @@ export async function testService({
     modelsBuilt: () => modelsBuilt,
     /** 给了 captions 时的描述的队列（测试结束时关掉） */
     captioner,
-    /** 做 worker 的那一层（有会话管理时） */
+    /** 做 worker 的那一层（有会话管理时）；start 由测试调 */
     workers,
     /** 给了 captions 时：照启动时的做法补写全部会话当前段里缺描述的图 */
     backfillCaptions: backfillAll,

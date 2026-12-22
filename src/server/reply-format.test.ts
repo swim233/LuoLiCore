@@ -115,6 +115,8 @@ async function setup({ env = {}, telegram = false }: { env?: Env; telegram?: boo
       LUOLI_WAKE_WORDS: 'nori',
       LUOLI_TELEGRAM_WAIT_SECONDS: '1',
       LUOLI_TELEGRAM_MAX_WAIT_SECONDS: '1',
+      // 开着时格式说明末尾多一句讲它的事件，这里不看
+      LUOLI_WORKER: 'off',
       ...(api ? { LUOLI_TELEGRAM_TOKEN: token, LUOLI_TELEGRAM_API_URL: api.url } : {}),
       ...env,
     },
