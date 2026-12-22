@@ -1,7 +1,6 @@
 /* 徽记的粒子（在星尘 Worker 里）：每个徽记一张小画布，粒子、光点、光环、扫描弧都画在上面。
    消息的结构见 badge-msg.ts。
-   - 只画有活的画布：没有粒子、没有持续特效时，这张画布不再请求下一帧；所有画布都没活就停掉 requestAnimationFrame。
-   - 时间倍率（开发模式的慢放）：Worker 自己的时钟按倍率走，粒子的寿命、特效的节奏都跟着变；正式构建里倍率永远是 1。 */
+   - 只画有活的画布：没有粒子、没有持续特效时，这张画布不再请求下一帧；所有画布都没活就停掉 requestAnimationFrame。 */
 import type { BadgeMsg, BadgeReply, BadgeStats, Col, ColKey, FxName, Op, Shape } from './badge-msg';
 
 const TAU = Math.PI * 2;
@@ -10,12 +9,6 @@ const pick = <T>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 const many = (v: number) => Math.floor(v) + (Math.random() < v % 1 ? 1 : 0);
-
-/* ---------- 时钟 ---------- */
-let vBase = 0,
-  rBase = performance.now(),
-  rate = 1;
-const clk = () => vBase + (performance.now() - rBase) * rate;
 
 /* ---------- 颜色 ---------- */
 const C: Record<Col, string> = {
@@ -276,7 +269,7 @@ class BadgeCanvas {
     this.dirty = true;
   }
   stop() {
-    const now = clk();
+    const now = performance.now();
     for (const e of this.ents) if (!e.kill) e.kill = now;
   }
   run(op: Op) {
@@ -302,7 +295,7 @@ class BadgeCanvas {
           vx: 0,
           vy: 0,
           g: 0,
-          t0: clk(),
+          t0: performance.now(),
           life: op.life ?? 240,
           r: op.r,
           col: C[op.col],
@@ -311,7 +304,7 @@ class BadgeCanvas {
       case 'pulse':
         this.ents.push({
           kind: 'pulse',
-          t0: clk(),
+          t0: performance.now(),
           fin: 0,
           kill: 0,
           x: op.x,
@@ -324,7 +317,7 @@ class BadgeCanvas {
       case 'ring':
         this.ents.push({
           kind: 'ring',
-          t0: clk(),
+          t0: performance.now(),
           fin: 0,
           kill: 0,
           r0: op.r0,
@@ -336,7 +329,7 @@ class BadgeCanvas {
         });
         break;
       case 'shatter': {
-        const now = clk();
+        const now = performance.now();
         for (const q of starPoints(op.n))
           this.parts.push({
             k: 'grav',
@@ -355,7 +348,7 @@ class BadgeCanvas {
       case 'fx': {
         const fixed = op.fixed;
         const fin = op.fin ?? (fixed != null ? 0 : (FIN[op.fx] ?? 0));
-        const now = clk();
+        const now = performance.now();
         this.ents.push({
           kind: op.fx,
           t0: now,
@@ -373,7 +366,7 @@ class BadgeCanvas {
     this.dirty = true;
   }
   private move(from: Pt[], to: Pt[], o: Extract<Op, { op: 'move' }>) {
-    const now = clk();
+    const now = performance.now();
     const n = Math.min(from.length, to.length);
     const cols = GROUPS[o.cols];
     for (let i = 0; i < n; i++) {
@@ -400,7 +393,7 @@ class BadgeCanvas {
     }
   }
   private drift(x: number, y: number, o: Extract<Op, { op: 'drift' }>) {
-    const now = clk();
+    const now = performance.now();
     const cols = GROUPS[o.cols];
     for (let i = 0; i < o.n; i++) {
       const ang =
@@ -664,7 +657,7 @@ function kick(c: BadgeCanvas) {
 }
 function loop() {
   raf = 0;
-  const now = clk();
+  const now = performance.now();
   for (const c of active) if (!c.frame(now)) active.delete(c);
   if (active.size) raf = self.requestAnimationFrame(loop);
 }
@@ -717,11 +710,6 @@ export function badgeMessage(m: { type: string }): m is BadgeMsg {
       kick(c);
       break;
     }
-    case 'bd-rate':
-      vBase = clk();
-      rBase = performance.now();
-      rate = msg.rate;
-      break;
     case 'bd-stats': {
       const reply: BadgeReply = {
         type: 'bd-stats',

@@ -46,10 +46,6 @@ export const badgeFx = {
   stop(id: number) {
     fxW?.postMessage({ type: 'bd-stop', id });
   },
-  /* 时间倍率：只有开发模式的实验台会改它 */
-  rate(rate: number) {
-    fxW?.postMessage({ type: 'bd-rate', rate });
-  },
   /* 每个徽记画了多少帧、此刻有多少粒子（检查看不见的徽记有没有在画） */
   stats(): Promise<BadgeStats[]> {
     return new Promise((res) => {

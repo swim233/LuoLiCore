@@ -5,7 +5,7 @@ import { devUi } from './demo-state';
 
 /* 模拟的提示词（开发模式）：形状和洛璃服务的 GET、PUT /api/prompts 一致（二十七个，人设在最前；必需和可选的变量名照真的清单；
    改没改过、能不能恢复），保存照服务的规矩查（内容不能是空的、缺必需的变量、有不认识的变量，人设不查变量）。
-   内容是演示用的假文字，人设也是假的；三个回复的排版说明（ADR-0020）、整理记忆的两个（ADR-0026：整理记忆指令、摘要指令里不重复记忆的那一句）、合并记忆的三个（往事那一行、合并的指令、合并请求里的记忆）、三个摘要范围和图片的描述用的五个是仓库里的原文。保存的结果（成功、被拒、失败）和读取的结果由演示面板里的开关定（devUi）。 */
+   内容是演示用的假文字，人设也是假的；三个回复的排版说明（ADR-0020）、整理记忆的两个（ADR-0026：整理记忆指令、摘要指令里不重复记忆的那一句）、合并记忆的三个（往事那一行、合并的指令、合并请求里的记忆）、三个摘要范围和图片的描述用的五个是仓库里的原文。保存的结果（成功、被拒、失败）由演示面板里的开关定（devUi）。 */
 
 interface Def {
   id: string;
@@ -267,7 +267,6 @@ export class MockPrompts {
 
   async read(): Promise<PromptsResponse> {
     await delay(200);
-    if (devUi.get().settingsRead === 'fail') throw new ApiError('请求失败（HTTP 404）', 404);
     return { prompts: this.items() };
   }
 
@@ -314,13 +313,5 @@ export class MockPrompts {
       onChange(this.view(def));
     }
     return this.view(def);
-  }
-
-  /** 演示：另一个标签页保存了「摘要指令」（推 prompts 事件，不经过这一页的保存） */
-  external(onChange: (item: PromptItem) => void) {
-    const def = DEFS.find((d) => d.id === 'summary')!;
-    const text = (this.texts.get(def.id) ?? '') + '\n（另一页追加了这一行）';
-    this.texts.set(def.id, text);
-    onChange(this.view(def));
   }
 }

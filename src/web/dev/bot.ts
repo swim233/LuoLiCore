@@ -1,16 +1,12 @@
 import { chars, rand, randi, uid } from '@luoli/ui/util';
 import type { ImageInfo, ImagePart, MsgRow, Part, ToolResultInfo } from '../model/types';
-import type { NewMessage } from '../model/source';
 import type { LiveTask } from '../../server/types';
 import { mockLive, mockStatus } from './mock-live';
-import { DECIDE_MARKER, watchEventText, watchFailedText } from './mock-monitor';
+import { DECIDE_MARKER, watchEventText } from './mock-monitor';
 import { mockServer as server, svgImage } from './mock-server';
 import { toolOutput } from '../model/parts';
-import { NOW_LONG, nowLongAt } from './now-long';
-import { UIDS, U, callPart, imgPart, toolPart, toolSummary } from './seed';
+import { U, callPart, imgPart, toolPart, toolSummary } from './seed';
 import type { CallSpec } from './seed';
-import { sentCall, sentCase } from './seed-files';
-import type { SentCaseName } from './seed-files';
 
 /* 模拟 bot 的剧本 */
 /** 一次 fetch；wait 是从这一步开始调用起多久结束 */
@@ -31,11 +27,9 @@ export interface ScriptStep {
   think?: { ms: number; text: string };
   tools?: (ScriptFetch | ScriptCall)[];
 }
-/** 这条消息转发自哪里、回复了哪一条（Telegram） */
-type MsgMarks = Pick<NonNullable<NewMessage['meta']>, 'forward' | 'replyTo'>;
 export interface Script {
   convId?: string;
-  msgs?: [number | string, string, MsgMarks?][];
+  msgs?: [number | string, string][];
   during?: { at: number; uid: number | string; text: string; trigger?: boolean }[];
   wait?: number;
   retry?: number;
@@ -43,16 +37,12 @@ export interface Script {
   tool?: ScriptFetch;
   /** 要走好几步的回复（写了它就不看 think、tool）：每一步先想、再同时调这一步的几个工具 */
   steps?: ScriptStep[];
-  /** 发送文件（ADR-0024）：调一次 send_file / send_text_file，发出的是哪一种情形（Telegram 里文件发出就删，没有地址）；wait 是调用了多久 */
-  files?: { case: SentCaseName; wait?: number };
   text: string;
   usage?: [number, number, number];
   errorAt?: number;
   errorStatus?: number;
   /** 输出到第几个字时流中断，重新生成一次（流中途重试） */
   restreamAt?: number;
-  /** 回复每秒出多少个字；不写时按打字的节奏 */
-  replyCps?: number;
   /** 任务到点触发的回复：是哪几个任务（开始时带给「此刻」） */
   tasks?: LiveTask[];
   /** 「自行决定」的回复（监听的或定时的）里洛璃回了标记：说完以后什么都没发出，不写进历史（结束事件带 discarded） */
@@ -115,20 +105,11 @@ class Bot {
     convId: string,
     uidv: number | string,
     text: string,
-    {
-      image = null,
-      at,
-      forward,
-      replyTo,
-    }: { trigger?: boolean; image?: ImagePart | null; at?: number } & MsgMarks = {},
+    { image = null, at }: { trigger?: boolean; image?: ImagePart | null; at?: number } = {},
   ) {
     if (!server.has(convId)) return null;
     // 写进模拟服务：它像真实的服务那样推 message、conversation 事件，客户端的 sync.ts 放进 db、发总线事件
-    return U(convId, uidv, text, at || Date.now(), {
-      ...(image ? { image } : {}),
-      ...(forward ? { forward } : {}),
-      ...(replyTo ? { replyTo } : {}),
-    });
+    return U(convId, uidv, text, at || Date.now(), image ? { image } : {});
   }
   trigger(convId: string, script: Script) {
     if (!this.online) return false;
@@ -150,37 +131,26 @@ class Bot {
    * 任务到点（Telegram 会话）：服务先写事件消息、改任务，再把它当作一次触发：空闲时走等待合并，开始时带着是哪几个任务；
    * 正在等待合并就并进这一轮（到点本身不推事件）；正在回复就等这次发完再回复一次（推「又被触发」，补的那次带任务）。
    * Telegram 连不上时只有事件消息，不回复。返回有没有回复。
-   * kind：task 定时任务到点（默认）；monitor 监听查到了新的；monitor-failed 监听满 6 小时还查不到（事件正文由 mock-monitor.ts 写）
-   * decide：处理方式是「自行决定」的监听任务这次怎么收场（演示用）：silent 洛璃判断不值得说、只回标记，什么都没发出；
-   * reply 值得说，照常回复。事件正文、带给「此刻」的任务都按任务的处理方式写，不看这个参数
+   * kind：task 定时任务到点（默认）；monitor 监听查到了新的。
+   * 处理方式是「自行决定」的监听任务，演示的是洛璃判断不值得说、只回标记，什么都没发出
    */
-  dueTasks(
-    convId: string,
-    ids: number[],
-    script: Script,
-    kind: 'task' | 'monitor' | 'monitor-failed' = 'task',
-    decide?: 'silent' | 'reply',
-  ) {
+  dueTasks(convId: string, ids: number[], script: Script, kind: 'task' | 'monitor' = 'task') {
     const live: LiveTask[] = [];
     let silent = false;
     for (const id of ids) {
       const t = server.task(id);
       if (!t) continue;
       const isDecide = kind === 'monitor' && t.monitor?.description.mode === 'decide';
-      if (isDecide && decide === 'silent') silent = true;
+      if (isDecide) silent = true;
       const text =
         kind === 'monitor'
           ? watchEventText(
               t.action,
               1,
-              isDecide
-                ? // 不值得说的演示挑样本里的高温黄色预警，值得说的挑暴雨橙色
-                  { decide: true, first: decide === 'silent' ? 2 : 1 }
-                : {},
+              // 不值得说的演示挑样本里的高温黄色预警
+              isDecide ? { decide: true, first: 2 } : {},
             )
-          : kind === 'monitor-failed' && t.monitor?.failing
-            ? watchFailedText(t, Date.parse(t.monitor.failing.since), t.monitor.failing.reason)
-            : undefined;
+          : undefined;
       if (!server.fireTask(id, kind, text)) continue;
       live.push({
         id: t.id,
@@ -191,15 +161,11 @@ class Bot {
       });
     }
     if (!live.length || !this.online) return false;
-    // 洛璃照任务说的做：回复里说一遍任务；自行决定、判断不值得说的，只回标记
+    // 洛璃照任务说的做：回复里说一遍任务；自行决定的只回标记
     const say = (t: LiveTask) =>
       kind === 'monitor'
-        ? t.decide
-          ? `${t.action}：上海中心气象台刚发布了暴雨橙色预警，未来 3 小时有强降水，路上注意积水～`
-          : `${t.action}：上海中心气象台刚发布了大风黄色预警，傍晚起沿海阵风 7～8 级，出门小心～`
-        : kind === 'monitor-failed'
-          ? `${t.action}，现在已经查不到半天了，可以请人看看服务的配置，或者取消这个任务。`
-          : `到点啦～ ${t.action}`;
+        ? `${t.action}：上海中心气象台刚发布了大风黄色预警，傍晚起沿海阵风 7～8 级，出门小心～`
+        : `到点啦～ ${t.action}`;
     script = {
       ...script,
       ...(silent ? { discard: true, text: DECIDE_MARKER } : { text: live.map(say).join('；') }),
@@ -316,30 +282,6 @@ async function replyFlow(convId: string, script: Script, merged = false) {
     mockLive.nextStep(convId);
     await run.sleep(700);
   }
-  if (script.files) {
-    st.phase = 'tool';
-    const callId = uid('call');
-    const c = sentCase(script.files.case, { gone: true });
-    mockLive.toolStart(convId, callId, c.tool, c.input, c.summary);
-    await run.sleep(script.files.wait ?? 4200);
-    const built = sentCall(callId, c);
-    st.parts.push(built.part);
-    st.tools[callId] = built.info;
-    mockLive.toolEnd(
-      convId,
-      callId,
-      c.ui
-        ? {
-            ok: true,
-            summary: c.summary,
-            output: { text: built.resultText, chars: built.info.chars, truncated: false },
-          }
-        : { ok: false, error: c.error ?? '', summary: c.summary },
-    );
-    attempts++;
-    mockLive.nextStep(convId);
-    await run.sleep(700);
-  }
   st.phase = 'replying';
   const cs = chars(script.text);
   let i = 0;
@@ -359,13 +301,12 @@ async function replyFlow(convId: string, script: Script, merged = false) {
       await run.sleep(1200);
       continue;
     }
-    const cps = script.replyCps;
-    const n = cps ? Math.round(cps / 20) || 1 : randi(1, 3);
+    const n = randi(1, 3);
     const chunk = cs.slice(i, i + n).join('');
     i += n;
     st.text += chunk;
     mockLive.text(convId, chunk);
-    await run.sleep(cps ? (n * 1000) / cps : randi(45, 90));
+    await run.sleep(randi(45, 90));
   }
   const inp = script.usage ? script.usage[0] : randi(1600, 4200);
   const usage = script.usage
@@ -405,7 +346,7 @@ async function replyFlow(convId: string, script: Script, merged = false) {
       cache_read_tokens: usage.cache,
       output_tokens: usage.output,
       steps: attempts,
-      tool_calls: toolCalls + (script.files ? 1 : 0),
+      tool_calls: toolCalls,
     });
   mockLive.lastReply = row ? { conversationId: convId, at: row.createdAt } : mockLive.lastReply;
   mockLive.end(convId, 'completed', {
@@ -650,82 +591,6 @@ export const SCRIPTS: Record<'trigger' | 'tool' | 'error' | 'retry' | 'due', Scr
     },
   ],
 };
-/* 转发与回复：「转发与回复」群里被转发、被回复的消息把洛璃叫来（「此刻」里看这几行名字后面的标记） */
-const FORWARD_SCRIPTS: Script[] = [
-  {
-    convId: 'c-fwd',
-    msgs: [
-      [
-        1003,
-        '洛璃 这篇预报靠谱吗',
-        {
-          forward: {
-            name: '星空观测站官方频道：每日天象预报与观测指南',
-            type: 'channel',
-            createdAt: new Date(Date.now() - 2 * 3600e3).toISOString(),
-          },
-        },
-      ],
-      [
-        1002,
-        '@洛璃 就是上面这个',
-        { replyTo: { name: '阿澈', uid: UIDS[1003], text: '洛璃 这篇预报靠谱吗' } },
-      ],
-    ],
-    think: { ms: 1500, text: '阿澈转发了频道的预报，小雨在回复他，问靠不靠谱。' },
-    text: '这个频道的预报一般挺准的～ 不过云量要以当晚为准，出门前再看一眼最新的卫星云图。',
-    usage: [2400, 1536, 66],
-  },
-  {
-    convId: 'c-fwd',
-    msgs: [
-      [
-        1001,
-        '@洛璃 这本有纸质版吗',
-        {
-          replyTo: {
-            name: '洛璃',
-            assistant: true,
-            text: '那试试《献给阿尔吉侬的花束》？不到 300 页，读完后劲很大，聊起来能聊一整晚～',
-          },
-          forward: {
-            name: '摄影小组',
-            type: 'group',
-            createdAt: new Date(Date.now() - 86400e3).toISOString(),
-          },
-        },
-      ],
-    ],
-    think: { ms: 1200, text: '小明回复了我上一条，问纸质版。' },
-    text: '有的，主流书店和网店都能买到纸质版，旧版和新译本都有～',
-    usage: [2100, 1536, 52],
-  },
-];
-/* 发送文件：「发送文件（群）」群里有人要文件，洛璃调一次发送文件的工具（「此刻」里先是调用中、四五秒后完成，工具那一行显示文件名），
-   发完在群里说一句；文件发出就删，会话的时间线里画成「未保存」的卡片 */
-const FILES_SCRIPTS: Script[] = [
-  {
-    convId: 'c-files-tg',
-    msgs: [[1001, '洛璃 把露营的照片发群里']],
-    think: { ms: 1400, text: '小明要露营的照片，用发送文件的工具发出去。' },
-    files: { case: 'album', wait: 4600 },
-    text: '发出去了，一共 5 个文件，其中有一段日落的视频～',
-    usage: [2600, 1536, 70],
-  },
-  {
-    convId: 'c-files-tg',
-    msgs: [[1002, '洛璃 把方案写成文件发出来']],
-    think: { ms: 1200, text: '小雨要方案，写成两个文本文件发出去。' },
-    files: { case: 'texts', wait: 3600 },
-    text: '方案和数据都发在群里了，有要改的地方告诉我～',
-    usage: [2200, 1536, 58],
-  },
-];
-export const nowLongScript = (cps?: number) => (cps ? nowLongAt(cps) : NOW_LONG);
-let filesIdx = 0;
-export const nextFilesScript = () => FILES_SCRIPTS[filesIdx++ % FILES_SCRIPTS.length];
-let forwardIdx = 0;
-export const nextForwardScript = () => FORWARD_SCRIPTS[forwardIdx++ % FORWARD_SCRIPTS.length];
 export const PLAIN: Record<string, [number, string, boolean?][]> = {
   'c-book': [
     [1001, '刚看完第 7 章，信息量好大'],

@@ -1,5 +1,5 @@
 /* 开发模式里的头像：现画的 SVG 数据地址（160×160，和真实的头像一样大），一张图一个形状加渐变的底，一眼看得出是「图」而不是首字。
-   不放图片文件、不访问外网。同一个形状加同一个变体画出来的永远是同一张（同一个人在两个群里是同一张） */
+   不放图片文件、不访问外网。同一个形状画出来的永远是同一张（同一个人在两个群里是同一张） */
 
 export const AVATAR_SHAPES = ['book', 'moon', 'sun', 'drop', 'worm', 'star', 'ball'] as const;
 export type AvatarShape = (typeof AVATAR_SHAPES)[number];
@@ -34,15 +34,13 @@ const DRAW: Record<AvatarShape, string> = {
   ball: '<circle cx="80" cy="80" r="46"/><path d="M34 80H126M80 34C64 52 64 108 80 126M80 34C96 52 96 108 80 126" stroke="#0007" stroke-width="3.5" fill="none"/>',
 };
 
-/** 一张头像：shape 是形状；variant 每加一次换一个形状、一个色相（演示里的「换头像」） */
-export function mockAvatar(shape: AvatarShape, variant = 0): string {
-  const i = AVATAR_SHAPES.indexOf(shape);
-  const s = AVATAR_SHAPES[(i + variant) % AVATAR_SHAPES.length];
-  const h = (HUE[shape] + variant * 67) % 360;
+/** 一张头像：shape 是形状 */
+export function mockAvatar(shape: AvatarShape): string {
+  const h = HUE[shape];
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">` +
     `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h},60%,40%)"/><stop offset="1" stop-color="hsl(${(h + 40) % 360},65%,20%)"/></linearGradient></defs>` +
     `<rect width="160" height="160" fill="url(#g)"/>` +
-    `<g fill="hsl(${h},90%,90%)" color="hsl(${h},90%,90%)">${DRAW[s]}</g></svg>`;
+    `<g fill="hsl(${h},90%,90%)" color="hsl(${h},90%,90%)">${DRAW[shape]}</g></svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }

@@ -62,8 +62,3 @@ export function useRemote<T>(
         : { status: 'loading' };
   return [r, retry];
 }
-
-/** 开发模式的演示控制面板用：清掉取过的资料（换了接口的演示状态以后重新来） */
-export function resetProfileCache() {
-  cache.clear();
-}

@@ -9,7 +9,7 @@ import { mockTitleOf } from './tool-titles';
    - 网页会话「发送文件（对话）」：文件都在（file 是 luoli-file: 地址；取文件的模拟接口在 dev/files-plugin.ts：
      图片是现画的渐变、PDF 等是一小段文字、视频和音频是 dev/media/ 里的小文件）；
    - Telegram 群「发送文件（群）」：文件发出以后已经删了（没有 file），画成「未保存」的卡片；
-   - 另外给模拟的对话接口（mock-chat.ts，消息里写「发文件」等字眼）和模拟 bot（bot.ts 的剧本）取同样的数据：sentCase()。
+   - 另外给模拟的对话接口（mock-chat.ts，消息里写「发文件」等字眼）取同样的数据：sentCase()。
    放在最旧的几个会话里（不挤占列表顶上的位置），在会话列表里往下找「发送文件」。 */
 const MIN = 60e3;
 const DAY = 24 * 60 * MIN;

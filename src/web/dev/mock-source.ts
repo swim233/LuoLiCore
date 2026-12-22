@@ -5,7 +5,6 @@ import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from
 import { applyPromptEvent, loadPrompts } from '../model/prompts';
 import { applySettingsEvent, loadSettings } from '../model/settings';
 import { setLink } from '../model/link';
-import { applyImageDescription } from '../model/viewer';
 import { status } from '../model/status';
 import {
   applyMessage,
@@ -14,7 +13,6 @@ import {
   applyRow,
   applyTask,
   applyTasks,
-  applyTasksError,
   applyToday,
   bindApi,
   cancelTask,
@@ -48,7 +46,6 @@ export const mockSource: DataSource & { resync(): void } = {
       mergeStart: applyMergeStart,
       mergeEnd: applyMergeEnd,
       avatar: applyAvatarEvent,
-      imageDescription: applyImageDescription,
     };
     loadData('normal');
     mockLive.lastReply = server.lastAssistant();
@@ -64,9 +61,7 @@ export const mockSource: DataSource & { resync(): void } = {
       applyHello(mockStatus.hello());
       applyReset(server.rows(), server.todayNow());
     });
-    const err = server.tasksError();
-    if (err) applyTasksError(err);
-    else applyTasks(server.taskRows());
+    applyTasks(server.taskRows());
     void loadSettings();
     void loadPrompts();
     void loadAvatars();

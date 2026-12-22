@@ -8,8 +8,6 @@
   --edge-gold: color-mix(in srgb, #e3c17a 38%, transparent);
   --blue-wash: color-mix(in srgb, #6e82d2 12%, transparent);
   --gold-soft: color-mix(in srgb, #e3c17a 16%, transparent);
-  --sky-0: #04081a;
-  --sky-2: #0d1436;
 }
 .demo {
   position: fixed;
@@ -110,42 +108,6 @@
   background: var(--gold-soft);
   color: var(--ll-star-pale);
 }
-.demo-sky {
-  height: 170px;
-  margin-bottom: 8px;
-  border-radius: 10px;
-  border: 1px solid var(--edge);
-  background: radial-gradient(120% 90% at 50% 100%, var(--sky-2), var(--sky-0));
-  display: grid;
-  place-items: center;
-}
-.demo-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.demo-stepper .dbtn {
-  min-width: 30px;
-  text-align: center;
-}
-.demo-stepper output {
-  min-width: 1.2em;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.demo-line {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--ll-fg-3);
-}
-.demo-line b {
-  color: var(--ll-fg);
-  font-weight: 600;
-}
-.demo-line .q {
-  color: var(--ll-star);
-}
 .dbtn.is-wide {
   grid-column: 1 / -1;
 }
@@ -174,6 +136,10 @@
 .demo-row.is-stack .ll-seg {
   flex: 1 1 100%;
   max-width: none;
+}
+/* 四五个选项、名字长的要收窄内边距才放得下一行 */
+.demo-row.is-stack .ll-seg > button {
+  padding-inline: var(--ll-space-4);
 }
 html.bare .demo {
   visibility: hidden !important;

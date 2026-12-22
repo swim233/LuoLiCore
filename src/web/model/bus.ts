@@ -27,7 +27,7 @@ import type { LiveState, LiveTask, LiveToolOutput, MemoryMergeResult } from '../
    消息与会话（sync.ts）：
      message        会话里记录了一条新消息（改已有的消息不发）
      conv:add / conv:update   会话列表里新增了一行、有一行变了
-     conv:remove    会话没了（开发模式的演示里删掉会话；断线重连后对账，发现服务里已经没有这个会话）
+     conv:remove    会话没了（开发模式的演示里换成无网页对话的数据；断线重连后对账，发现服务里已经没有这个会话）
      unread         一个会话的未读数变了
      memory:update  一个会话的记忆条数变了
      memory:merged  memory.ts 发：本页点的立即合并做完了（merge_end 到了）；定时的合并、别处点的不发

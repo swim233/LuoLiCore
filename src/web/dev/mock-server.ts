@@ -24,7 +24,6 @@ import type {
   EmbeddingTestResponse,
   GroupCard,
   HistoryStatusResponse,
-  ImageDescriptionEvent,
   ImageDetail,
   PersonCard,
   MemoriesResponse,
@@ -87,7 +86,6 @@ interface MockHooks {
   mergeStart(ev: MemoryMergeStartEvent): void;
   mergeEnd(ev: MemoryMergeEndEvent): void;
   avatar(ev: AvatarEvent): void;
-  imageDescription(ev: ImageDescriptionEvent): void;
 }
 
 /** 模拟的网络延迟：能看到「加载中」 */
@@ -187,10 +185,6 @@ class MockServer implements Api {
   private convs = new Map<string, MockConv>();
   private taskMap = new Map<number, TaskRow>();
   private taskSeq = 0;
-  /** 演示：取任务失败时的 HTTP 状态码（演示面板切换），null 为正常 */
-  tasksFail: number | null = null;
-  /** 演示：true 时取消任务的请求报错（演示面板切换），用来看「取消失败」的样子 */
-  cancelFail = false;
   private calls: ModelCall[] = [];
   hooks: MockHooks | null = null;
   /** true：写入不推事件（灌种子数据时） */
@@ -493,22 +487,18 @@ class MockServer implements Api {
     });
   }
   /**
-   * 到点（task）或任务超时（task-missed）：写事件消息，改任务（一次性的完成；周期的下次到点往后挪，到点的次数加一），推 task 事件。
+   * 到点（task）：写事件消息，改任务（一次性的完成；周期的下次到点往后挪，到点的次数加一），推 task 事件。
    * 返回事件消息。顺序同真实的服务：事件消息先写，任务的新样子接着推。
-   * 监听任务：monitor（查到了新的）写事件，到点的次数加一、上次检查和上次查通换成现在、不再是查不到；monitor-failed（满 6 小时说一次）只写事件。
+   * 监听任务：monitor（查到了新的）写事件，到点的次数加一、上次检查和上次查通换成现在、不再是查不到。
    * 监听任务没有下次到点，一直进行中
    */
-  fireTask(
-    taskId: number,
-    type: 'task' | 'task-missed' | 'monitor' | 'monitor-failed',
-    text?: string,
-  ): MsgRow | null {
+  fireTask(taskId: number, type: 'task' | 'monitor', text?: string): MsgRow | null {
     const t = this.taskMap.get(taskId);
     if (!t || t.status !== 'active') return null;
     const now = Date.now();
-    if (type === 'monitor' || type === 'monitor-failed') {
+    if (type === 'monitor') {
       const row = this.addEvent(t.conversation.id, taskId, type, now, text);
-      if (type === 'monitor' && t.monitor) {
+      if (t.monitor) {
         const iso = new Date(now).toISOString();
         const monitor: TaskMonitor = { ...t.monitor, lastCheckedAt: iso, lastSuccessAt: iso };
         delete monitor.failing;
@@ -518,13 +508,8 @@ class MockServer implements Api {
     }
     const due = t.nextDueAt ?? new Date(now).toISOString();
     const row = this.addEvent(t.conversation.id, taskId, type, now);
-    const next =
-      type === 'task' || t.schedule.kind !== 'once' ? nextDue(t.schedule, now) : undefined;
-    const upd: TaskRow = { ...t };
-    if (type === 'task') {
-      upd.dueCount = t.dueCount + 1;
-      upd.lastDueAt = due;
-    }
+    const next = nextDue(t.schedule, now);
+    const upd: TaskRow = { ...t, dueCount: t.dueCount + 1, lastDueAt: due };
     if (next) upd.nextDueAt = new Date(next).toISOString();
     else {
       upd.status = 'done';
@@ -615,13 +600,10 @@ class MockServer implements Api {
       : undefined;
     return src ? { avatar: src } : {};
   }
-  /** 演示：一个对象的头像有了、换了、没了（src 不给）：推 avatar 事件，对得上某个会话的再推那个会话的整行（和真实的服务一样） */
-  setAvatar(platform: string, id: string, src?: string) {
-    const platformMap = { ...this.avatarMap[platform] };
-    if (src === undefined) delete platformMap[id];
-    else platformMap[id] = src;
-    this.avatarMap = { ...this.avatarMap, [platform]: platformMap };
-    this.fire(() => this.hooks!.avatar({ platform, id, ...(src === undefined ? {} : { src }) }));
+  /** 一个对象的头像：推 avatar 事件，对得上某个会话的再推那个会话的整行（和真实的服务一样） */
+  setAvatar(platform: string, id: string, src: string) {
+    this.avatarMap = { ...this.avatarMap, [platform]: { ...this.avatarMap[platform], [id]: src } };
+    this.fire(() => this.hooks!.avatar({ platform, id, src }));
     for (const c of this.convs.values())
       if (c.platform === platform && c.platformConversationId === id) this.pushRow(c.id);
   }
@@ -736,7 +718,7 @@ class MockServer implements Api {
       tokenHours,
       callsBeforeToday,
     };
-    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每 5 分钟的回复数和每小时的 token 用档位的
+    // 演示面板选了固定的数据档位（示例、无回复）时，每 5 分钟的回复数和每小时的 token 用档位的
     // （token 另造，总数和按用途的六项跟着改），「实际」原样
     const shown = applyTodayPreset(actual, devUi.get().today);
     if (!skewParam()) return shown;
@@ -804,21 +786,12 @@ class MockServer implements Api {
     const history = mockHistory(this.todayNow(), this.rows(), kind);
     return skewParam() ? skewHistory(history) : history;
   }
-  /** 演示取任务失败（版本旧的服务没有这个接口：404）时，取任务会碰到的错 */
-  tasksError(): ApiError | null {
-    if (!this.tasksFail) return null;
-    const msg = this.tasksFail === 404 ? '没有这个接口' : `请求失败（HTTP ${this.tasksFail}）`;
-    return new ApiError(msg, this.tasksFail);
-  }
   async tasks() {
     await delay(60);
-    const err = this.tasksError();
-    if (err) throw err;
     return { tasks: this.taskRows() };
   }
   async cancelTask(id: number) {
     await delay(300);
-    if (this.cancelFail) throw new ApiError('请求失败（HTTP 500）', 500);
     const t = this.taskMap.get(id);
     if (!t) throw new ApiError('没有这个任务', 404);
     if (t.status !== 'active') throw new ApiError('任务已经结束了', 409);
@@ -832,7 +805,6 @@ class MockServer implements Api {
   readonly detailMock = new MockDetail({
     convs: () => this.convs.values(),
     conv: (id) => this.convs.get(id),
-    describe: (ev) => this.fire(() => this.hooks!.imageDescription(ev)),
   });
   imageDetail(name: string): Promise<ImageDetail> {
     return this.detailMock.imageDetail(name);
@@ -871,37 +843,11 @@ class MockServer implements Api {
   async deleteKept(): Promise<SettingsKeptDeleteResponse> {
     throw new ApiError('未找到这项保留的设置', 404);
   }
-  /** 演示：另一个标签页改了一项设置 */
-  externalSettings() {
-    this.settingsMock.external((ev) => this.fire(() => this.hooks!.settings(ev)));
-  }
   /** 演示：另一个标签页把模型改成了别的 */
   externalModel() {
     this.settingsMock.externalModel('demo-chat-other', (ev) =>
       this.fire(() => this.hooks!.settings(ev)),
     );
-  }
-  /** 演示：另一个标签页拨了「在线搜索」的开关、改了和风天气的凭据 ID、改了在线搜索的「结果条数」 */
-  externalTool() {
-    this.settingsMock.externalTool((ev) => this.fire(() => this.hooks!.settings(ev)));
-  }
-  externalCred() {
-    this.settingsMock.externalCred((ev) => this.fire(() => this.hooks!.settings(ev)));
-  }
-  externalParam() {
-    this.settingsMock.externalParam((ev) => this.fire(() => this.hooks!.settings(ev)));
-  }
-  /** 演示：插件报的状态换了（「浏览器渲染」开关下面那一行；改的是 devUi.renderStatus，这里推 settings 事件） */
-  externalStatus() {
-    this.settingsMock.externalStatus((ev) => this.fire(() => this.hooks!.settings(ev)));
-  }
-  /** 演示：时区填成 value（空串是未填写） */
-  setTimezone(value: string) {
-    this.settingsMock.setTimezone(value, (ev) => this.fire(() => this.hooks!.settings(ev)));
-  }
-  /** 演示：另一个标签页设置、清除了在线搜索的 API key */
-  externalExaKey(set: boolean) {
-    this.settingsMock.externalExaKey(set, (ev) => this.fire(() => this.hooks!.settings(ev)));
   }
 
   /* ---------- 提示词（mock-prompts.ts） ---------- */
@@ -914,10 +860,6 @@ class MockServer implements Api {
   }
   restorePrompt(id: string): Promise<PromptItem> {
     return this.promptsMock.restore(id, (item) => this.fire(() => this.hooks!.prompts(item)));
-  }
-  /** 演示：另一个标签页保存了摘要指令 */
-  externalPrompt() {
-    this.promptsMock.external((item) => this.fire(() => this.hooks!.prompts(item)));
   }
 
   /* ---------- 记忆（mock-memory.ts） ---------- */
@@ -954,10 +896,6 @@ class MockServer implements Api {
   }
   mergeMemories(convId: string): Promise<MemoryMergeStartResponse> {
     return this.memoryMock.merge(convId);
-  }
-  /** 演示：每天定时的那次合并（不经面板的按钮，推的事件里 by 是 schedule）；返回开始了没有（这个会话已在合并时没有） */
-  scheduleMerge(convId: string): boolean {
-    return this.memoryMock.scheduleMerge(convId);
   }
   restoreMemory(convId: string, backupId: number): Promise<{ memory: Memory }> {
     return this.memoryMock.restore(convId, backupId);

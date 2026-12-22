@@ -53,7 +53,8 @@ const base: TodaySummary = {
   ),
   callsBeforeToday: 120,
 };
-const PRESETS: TodayPreset[] = ['sample', 'h0', 'h23'];
+/** 有回复的固定档位（「无回复」单独一条用例） */
+const PRESETS: TodayPreset[] = ['sample'];
 /** 每小时的回复数：每个钟点的 12 段加起来 */
 const hoursOf = (t: TodaySummary) =>
   Array.from({ length: 24 }, (_, h) =>
@@ -116,19 +117,6 @@ describe('数据统计的数据档位', () => {
       true,
     );
   });
-  it('0 点：现在是 0 点，这一小时 3 次', () => {
-    const t = applyTodayPreset(base, 'h0');
-    expect(presetNow('h0')).toEqual({ hour: 0, minute: 40 });
-    expect(hoursOf(t)[0]).toBe(3);
-    expect(t.replies).toBe(3);
-  });
-  it('23 点：现在是 23 点，最多的在 21、22 点', () => {
-    const t = applyTodayPreset(base, 'h23');
-    expect(presetNow('h23')).toEqual({ hour: 23, minute: 40 });
-    const hours = hoursOf(t);
-    expect([21, 22]).toContain(hours.indexOf(Math.max(...hours)));
-    expect(hours[23]).toBeGreaterThan(0);
-  });
   it('每小时的 token、总数、按用途的六项、各会话的四处对得上，命中缓存不比输入多，各档位都是', () => {
     for (const p of PRESETS) {
       const t = applyTodayPreset(base, p);
@@ -146,7 +134,7 @@ describe('数据统计的数据档位', () => {
         expect(v.cacheReadTokens).toBeLessThanOrEqual(v.inputTokens);
     }
   });
-  it('有回复的小时都有 token，现在之后的没有；示例和 23 点里还有没有回复但有 token 的小时', () => {
+  it('有回复的小时都有 token，现在之后的没有；还有没有回复但有 token 的小时', () => {
     for (const p of PRESETS) {
       const { hour } = presetNow(p)!;
       const t = applyTodayPreset(base, p);
@@ -156,7 +144,7 @@ describe('数据统计的数据档位', () => {
         if (h > hour) expect(v.inputTokens + v.outputTokens).toBe(0);
       });
       const quiet = t.tokenHours.filter((v, h) => v.inputTokens > 0 && hours[h] === 0);
-      expect(quiet.length > 0).toBe(p !== 'h0');
+      expect(quiet.length).toBeGreaterThan(0);
     }
   });
   it('「现在」那一小时只分到现在的分钟为止：40 分落在第 8 段，后面的段是 0', () => {

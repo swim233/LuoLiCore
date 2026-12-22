@@ -148,14 +148,3 @@ export const NOW_LONG: Script = {
   text: '周日晚上 8 点地铁口集合（阿澈开车），9 点半左右到滩涂，架好机器正好等辐射点升高～\n\n**保暖**：帽子、手套、厚袜子、羽绒服、防潮垫\n**拍摄**：广角镜头、三脚架（风大就挂个背包压着）、两块电池贴身放、暖宝宝裹镜头防雾、红光手电\n\n老周提醒过滩涂晚上会涨潮，车别停太靠下面。潮汐表我这次没查到，出发前麻烦谁再看一眼；云量周六再确认一次～',
   usage: [6824, 4608, 196],
 };
-
-/** 同一个剧本，第一段思考换成约 1500 字、每秒 cps 个字（看输出快时字读不读得清） */
-export function nowLongAt(cps: number): Script {
-  const [first, ...rest] = NOW_LONG.steps!;
-  const text = ARTICLE.slice(0, 1500);
-  return {
-    ...NOW_LONG,
-    replyCps: cps,
-    steps: [{ ...first, think: { ms: (text.length / cps) * 1000, text } }, ...rest],
-  };
-}

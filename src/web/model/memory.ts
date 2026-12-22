@@ -236,16 +236,6 @@ export function resetMemory() {
 }
 
 /**
- * 整个重新来过（开发模式的演示面板用：切换读取成败、模拟刷新页面）：列表都丢掉，开着的重新取（先显示加载中）；
- * page 为真时像刷新了页面：连「正在合并」「是我点的」也忘掉，要等列表取回来才知道
- */
-export function reloadMemories(page = false) {
-  const open = new Set(watching.keys());
-  memory.set({ lists: {}, ...(page ? { merging: {}, mine: {} } : {}) });
-  for (const convId of open) retryMemories(convId);
-}
-
-/**
  * 重新连上核心服务（收到 hello）、整批换了数据：开着的重新取，别的有列表的标过期；断开期间可能错过了 merge_end，
  * 记着在合并的会话不论开没开着都重新取一次，「正在合并」按列表里的改过来
  */

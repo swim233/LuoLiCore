@@ -13,7 +13,6 @@ import { closeProfile } from './profile';
      打开的同时取这一张和前后两张的详情（GET /api/images/:name），翻页时再取新露出来的；
    - 详情：大小、宽高、描述。取回来的放在表里，每次打开看图层重新取一遍（描述可能这期间写好了）；取失败的这一项没有大小和描述，别的照常；
    - SSE 的 image-description 事件：这一次打开里取过的图就换上新的描述（看图层开着时当场换），没取过的不管；事件没带描述就是此刻没有描述，看图层收起描述那一块；
-   - 偏好（复制图片钮）：开发模式的演示控制面板里能换；
    - 开着看图层时不出资料卡（打开时收起开着的）。 */
 
 /** 交给看图层的一张图的底子：不含要从接口取的两样（大小、描述）。name 是文件存储里的名字，取详情要用；不是文件存储的图是 null */
@@ -37,9 +36,6 @@ export const viewer = createStore<ViewerState>({
   getThumb: null,
   accent: null,
 });
-
-/** 偏好：复制图片钮（false 是当作浏览器不支持、不出这个钮，演示用；true 是看浏览器能不能写剪贴板） */
-export const viewerPrefs = createStore<{ copyImage: boolean }>({ copyImage: true });
 
 /** 各张图的详情：文件存储里的名字 → 状态 */
 const details = createStore<{ map: Record<string, DetailEntry> }>({ map: {} });
@@ -142,9 +138,4 @@ export function useViewerItems(): ViewerImage[] {
     () => sources.map((s) => mergeDetail(s, s.name ? map[s.name] : undefined)),
     [sources, map],
   );
-}
-
-/** 开发模式的演示控制面板用：清掉取回来的详情（换了描述的演示状态以后重新取） */
-export function resetDetails() {
-  details.set({ map: {} });
 }

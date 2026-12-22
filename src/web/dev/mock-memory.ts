@@ -17,13 +17,12 @@ import { devUi } from './demo-state';
 
 /* 模拟的记忆（开发模式，ADR-0019）：形状和洛璃服务的八个接口一致，规矩也一样：每个会话最多 100 条（不算往事）、每条最多 200 字（按码点数，整理以后的）、
    内容相同的不收、编号是 6 位小写十六进制（不带 #，会话之内不重复，留底里的也算）、撤销的凭据 60 秒内能用一次、恢复有四种不成（留底没了、
-   记忆已经不在、编号被占、已满）、留底留 30 天。面板的操作不留底，洛璃的改动（演示面板里的按钮）留底。
+   记忆已经不在、编号被占、已满）、留底留 30 天。面板的操作不留底，洛璃的改动和合并留底。
    往事：每个会话至多一条，单独放，不算在条数、查重里，最多 1500 字；修改、删除、清空、撤销、恢复都认它（用它的编号）。
    立即合并：马上回「已开始」并推 merge_start，等几秒后推 merge_end（真的要请求一次模型）；期间这个会话「正在合并」（列出记忆时带着，再点回 409）。
-   结果由演示面板里的开关定（真合并、无需合并、正在合并、失败、很慢）；真合并照种子数据里写好的计划
+   结果由演示面板里的开关定（真合并、无需合并、失败）；真合并照种子数据里写好的计划
    （哪几条是整条的事件、哪几条带着事件片段）把事件并入往事、删掉或改短那几条，留底，谁动的是「合并」；没有可动的就不等，随即推开始、结束。
-   演示面板里还能触发一次「定时合并」（推的事件里 by 是 schedule，不经面板的按钮，面板上只看到按钮变化、不出提示条）。
-   变了以后推 memory 事件（条数，不含往事），和真的一样。演示面板能让下一次操作出错、让读取失败（devUi）。 */
+   变了以后推 memory 事件（条数，不含往事），和真的一样。 */
 
 const LIMITS = {
   perConversation: 100,
@@ -50,7 +49,6 @@ type MergePlan = Record<string, { line?: string; keep?: string }>;
 const MERGE_DAYS = 14;
 /** 立即合并要等多久（毫秒）：真的要请求一次模型，演示里等几秒，好看到「合并中…」 */
 const MERGE_MS = 3000;
-const MERGE_SLOW_MS = 20_000;
 
 export class MockMemory {
   private mems = new Map<string, Memory[]>();
@@ -64,8 +62,6 @@ export class MockMemory {
   private tokens = new Map<string, { convId: string; items: Memory[]; at: number }>();
   private backupSeq = 0;
   private refSeq = 0;
-  /** 演示：下一次操作出错（用掉就恢复） */
-  failNext = false;
 
   constructor(
     private readonly has: (convId: string) => boolean,
@@ -94,7 +90,6 @@ export class MockMemory {
     this.backs.clear();
     this.tokens.clear();
     this.backupSeq = 0;
-    this.failNext = false;
   }
 
   /** 编号：6 位小写十六进制，会话之内不重复（留底里的也算） */
@@ -127,7 +122,7 @@ export class MockMemory {
     );
   }
 
-  /* ---------- 洛璃的改动（演示面板的按钮）：留底 ---------- */
+  /* ---------- 洛璃的改动（演示面板的按钮） ---------- */
   assistantAdd(convId: string, content: string): Memory | null {
     const list = this.mems.get(convId) ?? [];
     const text = tidyMemory(content);
@@ -145,40 +140,6 @@ export class MockMemory {
     this.mems.set(convId, [...list, memory]);
     this.changed(convId, list.length + 1);
     return memory;
-  }
-  /** 洛璃删一条（不给编号删最后一条），留底 */
-  assistantDelete(convId: string, ref?: string): Memory | null {
-    const list = this.mems.get(convId) ?? [];
-    const target = ref ? list.find((m) => m.ref === ref) : list.at(-1);
-    if (!target) return null;
-    this.mems.set(
-      convId,
-      list.filter((m) => m !== target),
-    );
-    this.pushBackup(convId, 'delete', target);
-    this.changed(convId, list.length - 1);
-    return target;
-  }
-  /** 洛璃更新一条（不给编号更新第一条），留底 */
-  assistantUpdate(convId: string, content: string, ref?: string): Memory | null {
-    const list = this.mems.get(convId) ?? [];
-    const target = ref ? list.find((m) => m.ref === ref) : list[0];
-    if (!target) return null;
-    const text = tidyMemory(content);
-    if (list.some((m) => m !== target && m.content === text)) return null;
-    const updated: Memory = {
-      ...target,
-      content: text,
-      updatedAt: new Date().toISOString(),
-      updatedBy: 'assistant',
-    };
-    this.mems.set(
-      convId,
-      list.map((m) => (m === target ? updated : m)),
-    );
-    this.pushBackup(convId, 'update', target);
-    this.changed(convId, list.length);
-    return updated;
   }
   /* ---------- 合并 ---------- */
   /** 合并能动的那几条：计划里有、新增日期早于 14 天前、动了以后内容会变的 */
@@ -206,13 +167,13 @@ export class MockMemory {
     const before = this.digests.get(convId);
     const lines = hits.flatMap((m) => (plan[m.ref]!.line ? [plan[m.ref]!.line!] : []));
     for (const m of hits)
-      this.pushBackup(convId, plan[m.ref]!.keep === undefined ? 'delete' : 'update', m, 'merge');
+      this.pushBackup(convId, plan[m.ref]!.keep === undefined ? 'delete' : 'update', m);
     let digest = false;
     if (lines.length) {
       const content = [...[before?.content, ...lines].filter(Boolean).join(' ')]
         .slice(-LIMITS.digestMaxChars)
         .join('');
-      if (before) this.pushBackup(convId, 'update', before, 'merge');
+      if (before) this.pushBackup(convId, 'update', before);
       this.digests.set(
         convId,
         before
@@ -247,32 +208,18 @@ export class MockMemory {
 
   /**
    * 立即合并（POST …/memories/merge）：马上回 202「已开始」，随即推 merge_start，等几秒后推 merge_end；期间这个会话「正在合并」
-   * （再点、演示面板里点都回 409 merging）。结果由演示面板的开关定：真合并（没有可合并的就不等，随即推开始、结束，结果是无需合并）、
-   * 无需合并、正在合并（让一次定时的合并在跑、马上回 409）、失败（等完推失败）、很慢（20 秒）
+   * （再点回 409 merging）。结果由演示面板的开关定：真合并（没有可合并的就不等，随即推开始、结束，结果是无需合并）、
+   * 无需合并、失败（等完推失败）
    */
   async merge(convId: string): Promise<MemoryMergeStartResponse> {
     await this.enter(convId);
-    const mode = devUi.get().memoryMerge;
-    // 「正在合并」档：让一次定时的合并在跑，这一次回 409；它做完时同样推 merge_end，按钮恢复
-    if (mode === 'busy' && !this.merging.has(convId)) this.beginMerge(convId, 'schedule', 'real');
-    if (mode === 'busy' || this.merging.has(convId)) throw fail('正在合并，请稍后', 409, 'merging');
-    this.beginMerge(convId, 'panel', mode);
+    if (this.merging.has(convId)) throw fail('正在合并，请稍后', 409, 'merging');
+    this.beginMerge(convId, devUi.get().memoryMerge);
     return { result: 'started' };
   }
 
-  /** 演示：每天定时的那次合并（不经面板，事件里 by 是 schedule）；这个会话已在合并时不做，返回开始了没有 */
-  scheduleMerge(convId: string): boolean {
-    if (!this.has(convId) || this.merging.has(convId)) return false;
-    const mode = devUi.get().memoryMerge;
-    this.beginMerge(convId, 'schedule', mode === 'busy' ? 'real' : mode);
-    return true;
-  }
-
-  private beginMerge(
-    convId: string,
-    by: MemoryMergeStartEvent['by'],
-    mode: ReturnType<typeof devUi.get>['memoryMerge'],
-  ) {
+  private beginMerge(convId: string, mode: ReturnType<typeof devUi.get>['memoryMerge']) {
+    const by = 'panel';
     this.merging.add(convId);
     this.events.start({ conversationId: convId, by });
     const finish = () => {
@@ -290,13 +237,10 @@ export class MockMemory {
       this.events.end({ conversationId: convId, by, ...result });
     };
     if (mode === 'real' && !this.hitsOf(convId).length) return finish();
-    const timer = setTimeout(
-      () => {
-        this.timers.delete(timer);
-        finish();
-      },
-      mode === 'slow' ? MERGE_SLOW_MS : MERGE_MS,
-    );
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      finish();
+    }, MERGE_MS);
     this.timers.add(timer);
   }
 
@@ -320,19 +264,15 @@ export class MockMemory {
     this.mems.set(convId, list);
     this.changed(convId, list.length);
   }
-  private pushBackup(
-    convId: string,
-    kind: MemoryBackup['kind'],
-    memory: Memory,
-    by: MemoryBackup['changedBy'] = 'assistant',
-  ) {
+  /** 合并动过的留底 */
+  private pushBackup(convId: string, kind: MemoryBackup['kind'], memory: Memory) {
     const backups = this.backs.get(convId) ?? [];
     this.backs.set(convId, [
       {
         id: ++this.backupSeq,
         kind,
         changedAt: new Date().toISOString(),
-        changedBy: by,
+        changedBy: 'merge',
         memory,
       },
       ...backups,
@@ -340,19 +280,14 @@ export class MockMemory {
   }
 
   /* ---------- 接口 ---------- */
-  /** 每个接口开头都过一遍：延迟、演示要出的错、没有这个会话 */
-  private async enter(convId: string, read = false) {
+  /** 每个接口开头都过一遍：延迟、没有这个会话 */
+  private async enter(convId: string) {
     await delay(LATENCY);
-    if (read && devUi.get().memoryRead === 'fail') throw new ApiError('请求失败（HTTP 500）', 500);
-    if (!read && this.failNext) {
-      this.failNext = false;
-      throw new ApiError('请求失败（HTTP 500）', 500);
-    }
     if (!this.has(convId)) throw fail('没有这个会话', 404, 'no-conversation');
   }
 
   async memories(convId: string): Promise<MemoriesResponse> {
-    await this.enter(convId, true);
+    await this.enter(convId);
     const since = Date.now() - LIMITS.backupDays * DAY;
     const backups = (this.backs.get(convId) ?? [])
       .filter((b) => Date.parse(b.changedAt) >= since)

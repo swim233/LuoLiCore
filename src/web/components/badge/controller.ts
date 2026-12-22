@@ -15,7 +15,6 @@ import {
   orbitFrames,
 } from './geometry';
 import type { Orbit } from './geometry';
-import { onTimeRate, real, timeRate, vnow } from './timescale';
 
 /* 徽记的控制器：每个徽记一个，命令式地管它的动画、计时器和 Worker 里的画布。
    React 只渲染骨架（Badge.tsx），布局 effect 里创建控制器，卸载时销毁。
@@ -171,9 +170,6 @@ export class BadgeController {
         /* 开关动画：立刻停成静态图（或直接接上当前样子），不留残影 */
         if (this.visible) this.rebuild();
       }),
-      onTimeRate((r) => {
-        root.getAnimations({ subtree: true }).forEach((a) => a.updatePlaybackRate(r));
-      }),
     );
     this.mark(this.look);
     ALL.add(this);
@@ -274,12 +270,12 @@ export class BadgeController {
     const t = setTimeout(() => {
       set.delete(t);
       fn();
-    }, real(ms));
+    }, ms);
     set.add(t);
     return t;
   }
   private every(fn: () => void, ms: number, g: Group = 's') {
-    const t = setInterval(fn, real(ms));
+    const t = setInterval(fn, ms);
     this.timers[g].add(t);
     return t;
   }
@@ -290,12 +286,8 @@ export class BadgeController {
     });
     this.timers[g].clear();
   }
-  /** 创建动画：开发模式慢放时按倍率设 playbackRate */
   private anim(el: Element, kf: Keyframe[], o: KeyframeAnimationOptions) {
-    const a = el.animate(kf, o);
-    const r = timeRate();
-    if (r !== 1) a.playbackRate = r;
-    return a;
+    return el.animate(kf, o);
   }
   /** 正弦式的往复：从中点开始（add 时中点是恒等），没有跳变 */
   private wave(el: Element, a: string, b: string, dur: number, add: boolean) {
@@ -432,7 +424,7 @@ export class BadgeController {
       if (!inst) this.finishFlash();
       return;
     }
-    const wait = inst ? 0 : Math.max(this.readyAt - vnow(), 0);
+    const wait = inst ? 0 : Math.max(this.readyAt - performance.now(), 0);
     if (wait > 0) this.later(() => this.startFx(st, false), wait);
     else this.startFx(st, inst);
   }
@@ -633,7 +625,7 @@ export class BadgeController {
     if (from === to) return;
     this.form = to;
     this.clear('f');
-    const now = vnow();
+    const now = performance.now();
     if (inst || from === null || this.still) {
       this.settle(this.mo);
       this.settle(this.starW);
@@ -799,11 +791,11 @@ export class BadgeController {
     this.compEl[i].style.zIndex = '';
     this.zStopIfIdle();
   }
-  /** 伴星 ahead 毫秒（真实时间）之后的位置，徽记坐标 */
+  /** 伴星 ahead 毫秒之后的位置，徽记坐标 */
   private compPos(i: number, ahead: number) {
     const rt = this.compRt[i];
     if (!rt) return { x: 0, y: 0 };
-    const ct = Number(rt.anim.currentTime ?? 0) + ahead * timeRate();
+    const ct = Number(rt.anim.currentTime ?? 0) + ahead;
     const p = orbitAt(rt.orbit, (ct - rt.delay) / rt.orbit.per);
     return { x: p.x, y: p.y };
   }
@@ -868,7 +860,7 @@ export class BadgeController {
   /** 转到后面时压到主星下面：每 70 毫秒看一眼，前后变了才改 z-index（不用动画改 z-index） */
   private zStart() {
     if (this.zT) return;
-    this.zT = setInterval(() => this.zTick(), real(70));
+    this.zT = setInterval(() => this.zTick(), 70);
   }
   private zStopIfIdle() {
     if (this.satRt || this.compRt.some(Boolean)) return;
