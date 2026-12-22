@@ -39,7 +39,12 @@ import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
 import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
 import { openHistoryIndex, type HistoryIndex } from './history/indexer.js';
-import { createHistoryCalls, historyToolNames, type HistoryToolDeps } from './history/tools.js';
+import {
+  createHistoryCalls,
+  historyToolNames,
+  markHistoryGroup,
+  type HistoryToolDeps,
+} from './history/tools.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
@@ -821,7 +826,7 @@ if (config.web && events && views && webState) {
           settings,
           startup,
           tools: toolRows,
-          toolGroups: toolkit.catalog().groups,
+          toolGroups: markHistoryGroup(toolkit.catalog().groups, history !== undefined),
           services: serviceRows,
           names,
           // 工具今天的用量：调用表里今天的次数（只经核心存储的读取接口），每天的上限和今天的数

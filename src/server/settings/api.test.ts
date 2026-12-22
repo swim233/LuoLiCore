@@ -558,6 +558,8 @@ describe('GET /api/settings', () => {
         title: '历史消息',
         desc: '检索、读取此会话中更早的消息。',
         tools: ['search_history', 'read_history'],
+        // 这里没给检索的索引（同 search.db 打不开）
+        unavailable: true,
       },
       {
         id: 'files',

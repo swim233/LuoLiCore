@@ -26,12 +26,13 @@ import { Appearance } from './Appearance';
 import { TgDetail } from './Detail';
 import { EndpointSection, applyDrafts } from './Endpoint';
 import { AccountBody } from './Account';
+import { applyHistoryDrafts } from './History';
 import { AboutBody } from './Info';
 import { usePick } from './pick';
 import { PromptAbout, PromptEditor, PromptList, savePrompt } from './Prompts';
 import { SecBlock } from './parts';
 import { PickRow, RowMark, SavedToasts, SettingRow } from './rows';
-import { GROUPS, NAV_CAPTIONS, TG_PICK, groupOf } from './schema';
+import { GROUPS, HISTORY_GROUP, NAV_CAPTIONS, TG_PICK, groupOf } from './schema';
 import type { FieldDef, GroupDef, SectionDef } from './schema';
 import { KeptDetail, PluginDetail, PluginDialogs, savePluginCreds } from './Plugins';
 import { ServiceDetail, ToolDetail, applyCreds } from './ToolDetail';
@@ -311,7 +312,7 @@ function SettingsFull() {
   useEffect(() => {
     if (gone) closeDetail();
   }, [gone]);
-  // Ctrl+S：「模型」里是保存接口四项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务、一个插件时是保存它的凭据，
+  // Ctrl+S：「模型」里是保存接口四项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务、一个插件时是保存它的凭据，开着「历史消息」一组时是应用语义检索的五项，
   // 别的什么都不存，只拦住浏览器的「另存为」
   const cur = useRef({ group: g.id, sel });
   cur.current = { group: g.id, sel };
@@ -322,7 +323,9 @@ function SettingsFull() {
       const { group: gid, sel: now } = cur.current;
       if (gid === 'model') void applyDrafts();
       else if (gid === 'prompts' && now?.t === 'prompt') void savePrompt(now.id);
-      else if (gid === 'tools' && now?.t === 'service') void applyCreds(now.name);
+      else if (gid === 'tools' && now?.t === 'tool' && now.id === HISTORY_GROUP) {
+        void applyHistoryDrafts();
+      } else if (gid === 'tools' && now?.t === 'service') void applyCreds(now.name);
       else if (gid === 'tools' && now?.t === 'plugin') void savePluginCreds(now.id);
     };
     document.addEventListener('keydown', onKey);

@@ -432,6 +432,31 @@ export const TOOL_GROUP_FIELDS: Record<string, FieldDef[]> = {
   ],
 };
 
+/**
+ * 「工具与服务」里「历史消息」一组的右栏「语义检索」一节：五项设置（向量服务，POST /api/settings/history/test 测试连接），
+ * 照界面上的次序。这五项在接口里的分组是「模型」，但只在这里出现，不在「模型」页。字是用户审过的
+ * （.grill/history-search/final.md「面板上的字」）：地址、模型的输入框提示，API key 可选，两个前缀的默认值由接口给
+ */
+export const HISTORY_GROUP = 'history';
+export const HISTORY_SECTION = '语义检索';
+export const HISTORY_FIELDS: FieldDef[] = [
+  {
+    name: 'LUOLI_EMBEDDING_BASE_URL',
+    label: '接口地址',
+    placeholder: 'http://127.0.0.1:11434/v1',
+    mono: true,
+  },
+  {
+    name: 'LUOLI_EMBEDDING_MODEL',
+    label: '模型',
+    placeholder: 'embeddinggemma-2:270m',
+    mono: true,
+  },
+  { name: 'LUOLI_EMBEDDING_API_KEY', label: 'API key', desc: '可选' },
+  { name: 'LUOLI_EMBEDDING_QUERY_PREFIX', label: '查询前缀', mono: true },
+  { name: 'LUOLI_EMBEDDING_DOCUMENT_PREFIX', label: '文档前缀', mono: true },
+];
+
 /** Telegram 里点开才能改的四项：中栏一行概况，编辑控件在右栏 */
 export const TG_PICK = new Set([
   'LUOLI_TELEGRAM_CHATS',
@@ -497,8 +522,14 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     use: 'CLI 会话与关闭富文本的 Telegram 会话使用。',
   },
   conversation: { name: '当前会话', use: '说明当前所在的会话。' },
-  'prior-summary': { name: '之前的对话摘要', use: '压缩后，承接更早对话的摘要。' },
-  cleared: { name: '清空后的说明', use: '清空上下文后，替代摘要的一句说明。' },
+  'prior-summary': {
+    name: '之前的对话摘要',
+    use: '压缩后，承接更早对话的摘要。可选变量 note：开启历史消息的检索时，填入可检索原文的提示。',
+  },
+  cleared: {
+    name: '清空后的说明',
+    use: '清空上下文后，替代摘要的一句说明。可选变量 note：同上。',
+  },
   summary: { name: '摘要指令', use: '压缩时，追加在请求末尾。' },
   'summary-memory': {
     name: '摘要 · 不重复记忆',
@@ -562,6 +593,7 @@ export const STARTUP_LABELS: Record<string, string> = {
   LUOLI_REQUESTS_DB: '请求记录库',
   LUOLI_WEB_DB: '面板状态库',
   LUOLI_FEEDS_DB: '服务与监听库',
+  LUOLI_SEARCH_DB: '历史检索库',
   LUOLI_TELEGRAM_API_URL: 'Bot API 地址',
 };
 
@@ -569,7 +601,8 @@ export const STARTUP_LABELS: Record<string, string> = {
  * 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面）。
  * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面；
  * 「切段时整理记忆」「定期合并久远的记忆」（记忆那一组的设置项）列在它后面，「项」那一栏写「记忆 切段时整理记忆」「记忆 定期合并久远的记忆」；
- * 图像描述生成的总开关同样是「工具与服务」里「图像描述生成」那一组的开关，列在这些后面；
+ * 「历史消息」那一组的五项设置（接口地址、模型、API key、两个前缀，在接口里属于「模型」分组，面板上只在这一组里改）列在记忆后面（照两组的先后），
+ * 「项」那一栏写「历史消息 接口地址」等；图像描述生成的总开关同样是「工具与服务」里「图像描述生成」那一组的开关，列在这些后面；
  * 那一组后面接插件的项（凭据、设置项、服务的三项、工具的开关，由接口的 owner 认，见 changed-rules.ts 的 pluginRows）
  */
 export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'server').map((g) => ({
@@ -582,6 +615,7 @@ export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'ser
       ? [
           { name: 'LUOLI_MEMORY', label: '记忆' },
           ...TOOL_GROUP_FIELDS.memory.map((f) => ({ name: f.name, label: f.label, group: '记忆' })),
+          ...HISTORY_FIELDS.map((f) => ({ name: f.name, label: f.label, group: '历史消息' })),
           { name: 'LUOLI_IMAGE_CAPTIONS', label: '图像描述生成' },
         ]
       : g.sections

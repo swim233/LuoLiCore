@@ -14,6 +14,8 @@ const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
   add_memory: '新增记忆',
   update_memory: '更新记忆',
   delete_memory: '删除记忆',
+  search_history: '检索历史消息',
+  read_history: '读取历史消息',
   send_file: '发送文件',
   send_text_file: '发送文本文件',
   get_original_image: '查看原图',

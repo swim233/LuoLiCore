@@ -5,8 +5,10 @@ import type {
   ConversationResponse,
   ConversationRow,
   ConversationsResponse,
+  EmbeddingTestResponse,
   ErrorResponse,
   GroupCard,
+  HistoryStatusResponse,
   ImageDetail,
   MemoriesResponse,
   MemoryClearResponse,
@@ -51,6 +53,10 @@ export interface Api {
   patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse>;
   /** 测试连接：用这些值（没送的用当前的）发一次最小的请求，不保存；通没通都回 200，送的值不合规时抛 400（problems） */
   testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse>;
+  /** 检索历史消息的索引和向量此刻的状态（「工具与服务」里「历史消息」一组打开时取）；没有检索功能的装配回 404 */
+  historyStatus(): Promise<HistoryStatusResponse>;
+  /** 向量服务的测试连接：用这些值（只收地址、模型、API key，没送的用当前的）发一次最小的 embedding 请求，不保存；通没通都回 200，送的值不合规时抛 400（problems） */
+  testHistory(values: Record<string, SettingValue | null>): Promise<EmbeddingTestResponse>;
   /** 测试凭据：服务或工具（给一个），用这些凭据（没送的用当前的）测一次，不保存；通没通都回 200，凭据不合规或不齐时抛 400（problems） */
   probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse>;
   /** 删设置文件里原样留着的设置（一次一处）：成功回删完以后留着的；没有这一处、键不在列出的里面 404 */
@@ -195,6 +201,13 @@ export const httpApi: Api = {
     }),
   testSettings: (values) =>
     request('/api/settings/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values }),
+    }),
+  historyStatus: () => request('/api/settings/history'),
+  testHistory: (values) =>
+    request('/api/settings/history/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values }),

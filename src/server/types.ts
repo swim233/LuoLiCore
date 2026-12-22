@@ -965,7 +965,10 @@ export type SettingItem =
     })
   | (SettingItemCommon & {
       kind: Exclude<SettingKind, 'secret'>;
-      /** 当前的值；没有值时（只会是必填的项，恢复以后）没有 */
+      /**
+       * 当前的值；没有值时（必填的项恢复以后、没填的可选项）没有。向量服务的两个前缀（keepEmpty）：来历是设置文件、
+       * 值是空字符串时是「不加前缀」；没设时来历是默认值（或环境变量），值是默认的前缀
+       */
       value?: SettingValue;
       /** 默认值；没有默认值的项没有。LUOLI_WEB_NAME 是实际的系统用户名 */
       default?: SettingValue;
@@ -1044,6 +1047,11 @@ export type SettingsToolGroup = {
   master?: string;
   /** 至少安装一个服务才有的组（外部服务、监听） */
   needsService?: true;
+  /**
+   * 这次运行用不了（不管开关）：历史消息这一组在 search.db 打不开时（两个工具这次运行都不给）。面板这一组的状态写
+   * 「不可用」，右栏的状态一行写「检索历史消息不可用：索引库无法打开」
+   */
+  unavailable?: true;
 };
 
 /** 插件注册的一个服务（装上的、没装上的都列，照插件名的先后） */

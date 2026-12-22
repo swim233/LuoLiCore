@@ -16,7 +16,12 @@ import {
   type CredentialSecrets,
   type CredentialSource,
 } from './credentials.js';
-import { createHistoryTools, historyToolNames, type HistoryToolDeps } from './history/tools.js';
+import {
+  createHistoryTools,
+  historyGroupId,
+  historyToolNames,
+  type HistoryToolDeps,
+} from './history/tools.js';
 import { memoryToolNames } from './memories/rules.js';
 import type { MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
@@ -149,7 +154,7 @@ const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: read
   // 历史消息：没有总开关，两个工具各有开关；search.db 打不开时这次运行不给（见 settings/runtime.ts）。简介是用户审过的
   // （.grill/history-search/final.md）
   {
-    id: 'history',
+    id: historyGroupId,
     title: '历史消息',
     desc: '检索、读取此会话中更早的消息。',
     tools: historyToolNames,

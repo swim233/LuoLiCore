@@ -1,5 +1,11 @@
 import { describeFailure } from '../settings/connection.js';
-import { normalized, withPrefix, type Embed, type EmbeddingConfig } from './embedding.js';
+import {
+  connectDetail,
+  normalized,
+  withPrefix,
+  type Embed,
+  type EmbeddingConfig,
+} from './embedding.js';
 import type { AuthorFilter, SearchDb } from './search-db.js';
 
 // 检索历史消息的语义这一路（docs/behavior/history.md「语义这一路」）：把 query 加上查询前缀算一次向量，和这个会话里
@@ -16,8 +22,10 @@ export type SemanticUnavailable = 'disabled' | 'timeout' | 'error' | 'empty';
 /** 排好的一个片段：序号区间、是不是她的回复块、分数 */
 export type RankedChunk = { first: number; last: number; assistant: boolean; score: number };
 
+/** 用不了时：原因、一句说明（error，抹了密钥）；连不上时另带原始的原因（cause，只记日志） */
 export type SemanticOutcome =
-  { ok: true; ranked: RankedChunk[] } | { ok: false; reason: SemanticUnavailable; error?: string };
+  | { ok: true; ranked: RankedChunk[] }
+  | { ok: false; reason: SemanticUnavailable; error?: string; cause?: string };
 
 /** 筛哪些片段：落在 before（当前段开始的序号）之前；和 [since, until) 有交集；有这个人的消息 */
 export type SemanticFilter = {
@@ -212,7 +220,8 @@ export function createSemanticSearch({
     query: string,
     signal: AbortSignal,
   ): Promise<
-    { ok: true; vector: Float32Array } | { ok: false; reason: 'timeout' | 'error'; error: string }
+    | { ok: true; vector: Float32Array }
+    | { ok: false; reason: 'timeout' | 'error'; error: string; cause?: string }
   > {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(queryTimedOut), timing.queryTimeoutMs);
@@ -235,7 +244,12 @@ export function createSemanticSearch({
           error: `${timing.queryTimeoutMs / 1000} 秒内未完成`,
         };
       }
-      return { ok: false, reason: 'error', error: describeFailure(error, redact).error };
+      return {
+        ok: false,
+        reason: 'error',
+        error: describeFailure(error, redact).error,
+        ...connectDetail(error, redact),
+      };
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
@@ -326,7 +340,14 @@ export function createSemanticSearch({
         queryVector(current, query, signal),
         entryOf(conversationId, current.fingerprint),
       ]);
-      if (!asked.ok) return { ok: false, reason: asked.reason, error: asked.error };
+      if (!asked.ok) {
+        return {
+          ok: false,
+          reason: asked.reason,
+          error: asked.error,
+          ...(asked.cause === undefined ? {} : { cause: asked.cause }),
+        };
+      }
       if (!entry) return { ok: false, reason: 'empty' };
       if (asked.vector.length !== entry.dims) {
         return { ok: false, reason: 'error', error: '查询的向量和存着的维数不一致' };

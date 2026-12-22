@@ -81,8 +81,9 @@ import { SetRow } from '@luoli/ui/layout';
 import { toast } from '../../state/ui';
 import { DSection, DetailBar, DetailShell } from './Detail';
 import { FromPlugin } from './FromPlugin';
+import { HistoryDetail } from './History';
 import { RowShell, SettingRow } from './rows';
-import { TOOL_GROUP_FIELDS } from './schema';
+import { HISTORY_GROUP, TOOL_GROUP_FIELDS } from './schema';
 
 /* 「工具与服务」的右栏：一组工具、一个服务（ADR-0023）。中栏的行在 Tools.tsx，数据和操作在 model/tools.ts、service-creds.ts、tool-creds.ts，
    纯逻辑在 tools-rules.ts、creds-rules.ts。一切照接口给的画：不认具体的插件名、服务名、工具名。
@@ -529,6 +530,7 @@ export function ToolDetail({ id }: { id: string }) {
           ))}
         </div>
       </DSection>
+      {g.id === HISTORY_GROUP && <HistoryDetail g={g} />}
       <ToolCreds g={g} />
       {own.length + params.length > 0 && (
         <DSection title="参数">

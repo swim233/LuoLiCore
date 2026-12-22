@@ -19,6 +19,10 @@ export const devUi = createStore<{
   exaKey: 'set' | 'unset';
   /** 测试凭据（POST /api/settings/probe）的结果：通、不通、被拒（400）、核心服务没响应 */
   credProbe: 'ok' | 'fail' | 'reject' | 'down';
+  /** 「历史消息」一组的索引状态：已就绪、正在计算、不可用（向量服务连不上）、未启用、检索库打不开（这一组写「不可用」） */
+  historyState: 'ready' | 'computing' | 'failed' | 'disabled' | 'nodb';
+  /** 向量服务的测试连接（POST /api/settings/history/test）：通、不通（连不上接口）、核心服务没响应 */
+  historyProbe: 'ok' | 'fail' | 'down';
   /** 用量：实际、今天的数超过上限、一次都没有、接口不给调用数 */
   usage: 'normal' | 'over' | 'none' | 'absent';
   /** 插件给「浏览器渲染」开关报的状态（ADR-0025）：整句字；空的是没有状态 */
@@ -58,6 +62,8 @@ export const devUi = createStore<{
   service: 'installed',
   exaKey: 'set',
   credProbe: 'ok',
+  historyState: 'ready',
+  historyProbe: 'ok',
   usage: 'normal',
   renderStatus: 'obscura 0.2.8',
   scene: 'default',

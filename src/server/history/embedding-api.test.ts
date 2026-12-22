@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -29,7 +30,7 @@ afterEach(async () => {
 const embedKey = 'sk-embed-0123456789abcdef';
 const silent: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
-type Behavior = 'ok' | 'hang' | 'unauthorized' | 'garbage' | 'echo-key';
+type Behavior = 'ok' | 'hang' | 'unauthorized' | 'garbage' | 'echo-key' | 'drop' | 'not-found';
 
 /** 假的向量服务：回 3 维的向量；能挂着、回 401（说明里带着 key）、回不是向量的东西 */
 async function embeddingServer(behavior: { now: Behavior }) {
@@ -45,6 +46,15 @@ async function embeddingServer(behavior: { now: Behavior }) {
         ...(request.headers.authorization ? { auth: request.headers.authorization } : {}),
       });
       if (behavior.now === 'hang') return;
+      if (behavior.now === 'drop') {
+        request.socket.destroy();
+        return;
+      }
+      if (behavior.now === 'not-found') {
+        response.writeHead(404, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'model not found' } }));
+        return;
+      }
       if (behavior.now === 'unauthorized' || behavior.now === 'echo-key') {
         response.writeHead(401, { 'content-type': 'application/json' });
         response.end(
@@ -307,11 +317,57 @@ describe('测试连接', () => {
       error: '返回的不是向量',
     });
 
+    // 一个刚关掉的端口：拒绝连接
+    const closed = createNetServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const { port } = closed.address() as AddressInfo;
+    await new Promise((resolve) => closed.close(resolve));
     const unreachable = await t.testEmbedding({
       ...values,
-      LUOLI_EMBEDDING_BASE_URL: 'http://127.0.0.1:1/v1',
+      LUOLI_EMBEDDING_BASE_URL: `http://127.0.0.1:${port}/v1`,
     });
-    expect(unreachable.body).toMatchObject({ ok: false });
+    // 拒绝连接：审过的「无法连接到接口地址」；日志里另记原始的原因
+    expect(unreachable.body).toEqual({
+      ok: false,
+      durationMs: expect.any(Number),
+      error: '无法连接到接口地址',
+    });
+    expect(
+      t.service.entries.filter((entry) => entry.msg === 'settings.embedding_test').at(-1)!.fields,
+    ).toMatchObject({
+      ok: false,
+      errorType: 'CannotConnect',
+      cause: expect.stringContaining('ECONNREFUSED'),
+    });
+  });
+
+  it('连接被断开也是无法连接到接口地址；状态码照旧写成「请求失败（404）：…」', async () => {
+    const behavior = { now: 'ok' as Behavior };
+    const server = await embeddingServer(behavior);
+    const t = await setup();
+    const values = { LUOLI_EMBEDDING_BASE_URL: server.baseURL, LUOLI_EMBEDDING_MODEL: 'eg2' };
+    behavior.now = 'drop';
+    expect((await t.testEmbedding(values)).body).toMatchObject({
+      ok: false,
+      error: '无法连接到接口地址',
+    });
+    behavior.now = 'not-found';
+    expect((await t.testEmbedding(values)).body).toMatchObject({
+      ok: false,
+      error: '请求失败（404）：model not found',
+    });
+  });
+
+  it('核心服务正在退出：503，不请求', async () => {
+    const server = await embeddingServer({ now: 'ok' });
+    const t = await setup();
+    t.service.closing();
+    const { status } = await t.testEmbedding({
+      LUOLI_EMBEDDING_BASE_URL: server.baseURL,
+      LUOLI_EMBEDDING_MODEL: 'eg2',
+    });
+    expect(status).toBe(503);
+    expect(server.calls).toHaveLength(0);
   });
 
   it('客户端断开：请求中止', async () => {
@@ -398,11 +454,11 @@ describe('状态', () => {
       vectors: { state: 'computing', done: 0, total: 2 },
     });
 
-    behavior.now = 'ok';
-    // 挂着的那一批过了时限（1 秒）按失败处理；测试连接通了以后立刻重来
+    // 挂着的那一批过了时限（1 秒）：减半重来，一块也超时才按失败处理；测试连接通了以后立刻重来
     await t.index!.vectors.idle();
     const failed = await t.status();
     expect(failed).toMatchObject({ vectors: { state: 'failed', error: '1 秒内未完成' } });
+    behavior.now = 'ok';
     await t.testEmbedding({});
     await t.index!.vectors.idle();
     expect(await t.status()).toEqual({

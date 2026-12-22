@@ -279,6 +279,10 @@
 .ll-col-head > .set-dtitle + * {
   margin-left: var(--ll-space-8);
 }
+/* 栏头右边组的状态（已关闭、部分关闭、不可用）和开关之间留出间距 */
+.ll-col-head > .st-mark + .st-sw {
+  margin-left: var(--ll-space-12);
+}
 .set-dbody {
   display: flex;
   flex-direction: column;
@@ -815,6 +819,21 @@
 .st-quota-note {
   color: var(--ll-fg-dim);
   font-size: var(--ll-text-sm);
+}
+/* 历史消息的语义检索五项底下：测试连接加它的结果一行；有草稿时「放弃」「应用」靠右另起一行（右栏窄，放不下一行）。再下面是索引的状态一行 */
+.st-hact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+}
+.st-hbtns {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ll-space-10);
+}
+.st-hstatus {
+  margin: 0;
 }
 .st-dusage {
   padding: var(--ll-space-6) 0 var(--ll-space-2);

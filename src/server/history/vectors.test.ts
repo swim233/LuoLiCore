@@ -45,7 +45,14 @@ async function embeddingServer() {
   /**
    * hangAfter：回了这么多次以后的请求都挂着；reject：一批里有文字含着它的就整批回 400（像 LiteRT-LM 对超长的输入）
    */
-  const state: { mode: Mode; closedEarly: number; hangAfter?: number; reject?: string } = {
+  const state: {
+    mode: Mode;
+    closedEarly: number;
+    hangAfter?: number;
+    reject?: string;
+    /** 一批比这么多块多时挂着（慢的服务：一批做不完） */
+    hangAbove?: number;
+  } = {
     mode: { kind: 'ok' },
     closedEarly: 0,
   };
@@ -61,7 +68,8 @@ async function embeddingServer() {
         ...(request.headers.authorization ? { auth: request.headers.authorization } : {}),
       });
       const mode: Mode =
-        state.hangAfter !== undefined && calls.length > state.hangAfter
+        (state.hangAfter !== undefined && calls.length > state.hangAfter) ||
+        (state.hangAbove !== undefined && parsed.input.length > state.hangAbove)
           ? { kind: 'hang' }
           : state.mode;
       if (mode.kind === 'drop') {
@@ -250,6 +258,15 @@ const waitFor = async (check: () => boolean, ms = 3000) => {
 // ─── 设置 ───────────────────────────────────────────────────────────────
 
 describe('配置', () => {
+  it('启动对账做完、后台开始切之前：状态是正在算（不是可用、0 个片段）', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2') });
+    await conversation(kit.storage, [...many(3), 'segment', said('现在')]);
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'computing', done: 0, total: 0 });
+    await kit.ready();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+  });
+
   it('未启用（地址、模型没填全）时不切、不请求，状态是未启用；填全以后开始算', async () => {
     const server = await embeddingServer();
     const kit = setup();
@@ -538,7 +555,19 @@ describe('失败与退避', () => {
     server.state.mode = { kind: 'drop' };
     kit.index.vectors.retryNow();
     await kit.settle();
-    expect(kit.index.vectors.status()?.vectors).toMatchObject({ state: 'failed', done: 0 });
+    expect(kit.index.vectors.status()?.vectors).toMatchObject({
+      state: 'failed',
+      error: '无法连接到接口地址',
+      done: 0,
+    });
+    // 日志里另记原始的原因
+    expect(
+      kit.entries.filter((entry) => entry.msg === 'search.vectors_finished').at(-1)!.fields,
+    ).toMatchObject({
+      error: '无法连接到接口地址',
+      errorType: 'CannotConnect',
+      cause: expect.stringMatching(/UND_ERR_SOCKET|ECONNRESET|other side closed/),
+    });
     expect(kit.db.vectors.counts(configOf(server.baseURL, 'eg2').fingerprint).done).toBe(0);
     expect(server.calls).toHaveLength(3);
   });
@@ -685,5 +714,65 @@ describe('服务拒了内容', () => {
       expect(server.calls, String(code)).toHaveLength(1);
       expect(kit.index.vectors.status()?.vectors, String(code)).toMatchObject({ state: 'failed' });
     }
+  });
+});
+
+// ─── 慢的服务 ───────────────────────────────────────────────────────────
+
+describe('慢的服务', () => {
+  it('一批超时：下一批减半（同一批马上重来，不算失败），连着成功 4 批多一块；一块也超时才算失败', async () => {
+    const server = await embeddingServer();
+    server.state.hangAbove = 4;
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      timing: { ...fast, batchSize: 8, batchTimeoutMs: 150, retryFirstMs: 60_000 },
+    });
+    // 她的回复各成一块：40 块
+    await conversation(kit.storage, [
+      ...Array.from({ length: 40 }, (_, i) => you(`回复${i}`)),
+      'segment',
+      said('现在'),
+    ]);
+    await kit.ready();
+
+    expect(server.calls.slice(0, 7).map((call) => call.input.length)).toEqual([
+      8, 4, 4, 4, 4, 5, 2,
+    ]);
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 40 });
+    expect(
+      kit.entries
+        .filter((entry) => entry.msg === 'search.vectors_batch_smaller')
+        .map((entry) => entry.fields),
+    ).toEqual(
+      expect.arrayContaining([
+        { from: 8, to: 4 },
+        { from: 5, to: 2 },
+      ]),
+    );
+    expect(
+      kit.entries.some(
+        (entry) => entry.msg === 'search.vectors_finished' && 'error' in entry.fields,
+      ),
+    ).toBe(false);
+
+    // 一块也做不完：照失败退避
+    server.state.hangAbove = 0;
+    kit.setConfig(configOf(server.baseURL, 'eg2-other'));
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toMatchObject({
+      state: 'failed',
+      error: '0.15 秒内未完成',
+    });
+    // 换了配置从 8 块起：8、4、2、1
+    const sizes = server.calls.slice(-4).map((call) => call.input.length);
+    expect(sizes).toEqual([8, 4, 2, 1]);
+
+    // 失败、等着再试以后服务好了：重来时一批回到 8 块，不从 1 块爬
+    delete server.state.hangAbove;
+    const before = server.calls.length;
+    kit.index.vectors.retryNow();
+    await kit.settle();
+    expect(server.calls[before]!.input).toHaveLength(8);
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 40 });
   });
 });

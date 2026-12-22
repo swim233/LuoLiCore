@@ -56,6 +56,47 @@ export type EmbeddingEndpoint = Pick<EmbeddingConfig, 'baseURL' | 'modelId' | 'a
 export const notVectors = '返回的不是向量';
 
 /**
+ * 连不上向量服务（拒绝连接、找不到主机、连接被断开、证书不对）：说法是用户审过的「无法连接到接口地址」（测试连接、
+ * 状态一行）。日志里的类别是 CannotConnect，另记原始的原因（detail，见 connectDetail）
+ */
+export class CannotConnect extends Error {
+  override name = 'CannotConnect';
+  /**
+   * 原始的原因：错误链里最里面那个带 code 的错误（没有时是最里面那个）的类别、码和说明，如
+   * 「Error ECONNREFUSED: connect ECONNREFUSED 127.0.0.1:1」。只记日志，记之前抹密钥
+   */
+  readonly detail: string;
+  constructor(cause: unknown) {
+    super('无法连接到接口地址', { cause });
+    this.detail = detailOf(cause);
+  }
+}
+
+function detailOf(error: unknown): string {
+  let coded: Error | undefined;
+  let innermost: Error | undefined;
+  const seen = new Set<unknown>();
+  for (let current = error; current instanceof Error && !seen.has(current);) {
+    seen.add(current);
+    innermost = current;
+    if (typeof (current as { code?: unknown }).code === 'string') coded = current;
+    current = current.cause;
+  }
+  const picked = coded ?? innermost;
+  if (!picked) return String(error);
+  const code = (picked as { code?: unknown }).code;
+  return `${picked.name}${typeof code === 'string' ? ` ${code}` : ''}: ${picked.message}`;
+}
+
+/** 日志里另记的原始原因：连不上时有（抹掉密钥），别的错误没有 */
+export function connectDetail(
+  error: unknown,
+  redact: (text: string) => string,
+): { cause: string } | Record<string, never> {
+  return error instanceof CannotConnect ? { cause: redact(error.detail) } : {};
+}
+
+/**
  * 算一批文字的向量：一次请求，不重试。返回的条数、每条都是有限的数时给出，不然抛错（「返回的不是向量」）
  */
 export type Embed = (
@@ -91,6 +132,8 @@ export function createEmbed(fetch?: typeof globalThis.fetch): Embed {
       ) {
         throw new Error(notVectors, { cause: error });
       }
+      // SDK 把连不上（fetch 本身失败：拒绝连接、找不到主机、连接被断开等）包成没有状态码的 APICallError
+      if (APICallError.isInstance(error) && status === undefined) throw new CannotConnect(error);
       throw error;
     }
     if (
@@ -142,7 +185,15 @@ const pingText = 'ping';
 /** 向量服务的测试连接的结果。不通时 error 是给人看的一句话；statusCode、errorType 只记日志 */
 export type EmbeddingTestResult =
   | { ok: true; dimensions: number; durationMs: number }
-  | { ok: false; durationMs: number; error: string; statusCode?: number; errorType: string };
+  | {
+      ok: false;
+      durationMs: number;
+      error: string;
+      statusCode?: number;
+      errorType: string;
+      /** 连不上时原始的原因（抹掉了密钥），只记日志 */
+      cause?: string;
+    };
 
 export type EmbeddingTest = (
   request: EmbeddingEndpoint & { signal: AbortSignal },
@@ -189,7 +240,12 @@ export function createEmbeddingTest({
           errorType: 'timeout',
         };
       }
-      return { ok: false, durationMs, ...describe(error, secrets.redact) };
+      return {
+        ok: false,
+        durationMs,
+        ...describe(error, secrets.redact),
+        ...connectDetail(error, secrets.redact),
+      };
     } finally {
       clearTimeout(timer);
     }

@@ -3,6 +3,7 @@ import { describeFailure } from '../settings/connection.js';
 import type { HistoryVectorStatus } from '../types.js';
 import { chunkHash, chunksOf, chunkTextOf, type Chunk } from './chunks.js';
 import {
+  connectDetail,
   normalized,
   notVectors,
   rejectedStatus,
@@ -32,7 +33,7 @@ export type VectorStatus = HistoryVectorStatus;
 
 /** 后台计算的几个数（测试里改小） */
 export type VectorTiming = {
-  /** 一次请求算几块 */
+  /** 一次请求最多算几块（一批超时时减半，见 compute） */
   batchSize: number;
   /** 一次请求最长等多久（毫秒） */
   batchTimeoutMs: number;
@@ -86,6 +87,9 @@ const timedOut = new Error('timeout');
 
 const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+/** 一批连着成功这么多次，下一批多算一块（回到 batchSize 为止） */
+const growAfter = 4;
+
 /** 删旧配置的向量时一次删多少行 */
 const dropChunk = 1000;
 
@@ -123,6 +127,9 @@ export function createVectorWorker({
   let inflight: AbortController | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = timing.retryFirstMs;
+  /** 此刻一批算几块、连着成功了几批：一批超时就减半，连着成功 growAfter 批多一块 */
+  let batchSize = timing.batchSize;
+  let streak = 0;
   let failure: string | undefined;
   /** 这一轮：用的配置、开始的时间、算了几块、跳过了几块、找到哪一块了、有没有从头再找过一遍 */
   let round:
@@ -227,7 +234,7 @@ export function createVectorWorker({
         if (!(await beginRound(current))) return;
         continue;
       }
-      const batch = db.vectors.pending(current.fingerprint, round.cursor, timing.batchSize);
+      const batch = db.vectors.pending(current.fingerprint, round.cursor, batchSize);
       if (batch.length === 0) {
         // 找到底了：从头再找一遍（这一轮里删了又加的块，编号可能比找到的地方小），还没有就是算完了
         if (!round.wrapped && round.cursor > 0) {
@@ -241,7 +248,10 @@ export function createVectorWorker({
       round.cursor = batch.at(-1)!.id;
       const items = textsOf(batch, current);
       if (items.length === 0) continue;
-      if (!(await compute(current, items))) return;
+      const outcome = await compute(current, items);
+      if (outcome === 'stop') return;
+      // 超时减半了：从这一批的头上照新的大小重来
+      if (outcome === 'smaller' && round) round.cursor = batch[0]!.id - 1;
     }
   }
 
@@ -269,7 +279,12 @@ export function createVectorWorker({
     return true;
   }
 
-  function endRound(result: { error?: string; errorType?: string; superseded?: boolean }): void {
+  function endRound(result: {
+    error?: string;
+    errorType?: string;
+    cause?: string;
+    superseded?: boolean;
+  }): void {
     if (!round) return;
     const { total, done } = counts(round.config.fingerprint);
     logger.info(
@@ -309,17 +324,34 @@ export function createVectorWorker({
   }
 
   /**
-   * 算一批、存好，返回 true 接着算下一批。失败时记下原因、排好再试，返回 false；退出时返回 false；作废时返回 true
-   * （由下一轮接着）。被服务拒了内容时拆开逐条重发（见文件开头）
+   * 算一批、存好，返回 next 接着算下一批。失败时记下原因、排好再试，返回 stop；退出时也是 stop；作废时 next（由下一轮
+   * 接着）。被服务拒了内容时拆开逐条重发（见文件开头）。一批超时、不止一块时不算失败：一批的块数减半，返回 smaller，
+   * 同一批照新的大小马上重来（每块慢于约 1 秒的服务 32 块一批做不完，不然会一直失败）；一块也超时才算失败
    */
-  async function compute(current: EmbeddingConfig, items: readonly Item[]): Promise<boolean> {
+  async function compute(
+    current: EmbeddingConfig,
+    items: readonly Item[],
+  ): Promise<'next' | 'smaller' | 'stop'> {
     const whole = await attempt(current, items);
-    if (closed) return false;
-    if (whole.ok) return true;
-    if (whole.reason === 'superseded') return true;
+    if (closed) return 'stop';
+    if (whole.ok) {
+      if (++streak >= growAfter && batchSize < timing.batchSize) {
+        batchSize++;
+        streak = 0;
+      }
+      return 'next';
+    }
+    streak = 0;
+    if (whole.reason === 'superseded') return 'next';
+    if (whole.reason === 'timeout' && items.length > 1) {
+      const before = batchSize;
+      batchSize = Math.max(1, Math.floor(items.length / 2));
+      logger.info({ from: before, to: batchSize }, 'search.vectors_batch_smaller');
+      return 'smaller';
+    }
     if (whole.status === undefined) {
       fail(whole.error, whole.reason === 'timeout');
-      return false;
+      return 'stop';
     }
     // 拆开逐条重发（只有一块时这一次就是它单独被拒，不再发）
     const hadVectors = counts(current.fingerprint).done > 0;
@@ -328,22 +360,22 @@ export function createVectorWorker({
     let succeeded = 0;
     for (const item of items.length === 1 ? [] : items) {
       const one = await attempt(current, [item]);
-      if (closed) return false;
+      if (closed) return 'stop';
       if (one.ok) {
         succeeded++;
         continue;
       }
-      if (one.reason === 'superseded') return true;
+      if (one.reason === 'superseded') return 'next';
       if (one.status === undefined) {
         fail(one.error, one.reason === 'timeout');
-        return false;
+        return 'stop';
       }
       rejected.push({ item, status: one.status, error: one.error });
     }
     // 逐条都被拒：多半是服务的问题（如对什么都回 400），不跳过，照失败退避。只有一块时看这份配置以前算成过没有
     if (succeeded === 0 && (items.length > 1 || !hadVectors)) {
       fail(rejected[0]!.error, false);
-      return false;
+      return 'stop';
     }
     for (const { item, status } of rejected) {
       const { chunk } = item;
@@ -360,7 +392,7 @@ export function createVectorWorker({
         'search.vectors_skipped',
       );
     }
-    return true;
+    return 'next';
   }
 
   /**
@@ -420,7 +452,10 @@ export function createVectorWorker({
         );
     failure = described.error;
     pendingWork = true;
-    endRound(described);
+    endRound({ ...described, ...connectDetail(error, redact) });
+    // 等着再试以后服务可能已经好了：一批的大小从头来，不从减半以后的慢慢爬
+    batchSize = timing.batchSize;
+    streak = 0;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       kick();
@@ -532,6 +567,9 @@ export function createVectorWorker({
       if (lastKey === '' && started) fullPlan = true;
       lastKey = key;
       pendingWork = true;
+      // 换了服务或模型：一批的大小从头来
+      batchSize = timing.batchSize;
+      streak = 0;
       inflight?.abort(superseded);
       clearTimeout(retryTimer);
       retryTimer = undefined;
@@ -554,7 +592,8 @@ export function createVectorWorker({
       if (failure !== undefined && retryTimer) {
         return { state: 'failed', error: failure, done, total, ...extra };
       }
-      if (planning || fullPlan || dirty.size > 0 || done < total) {
+      // 对账做完、后台开始切之前也算正在算（不然一开始是「可用、0 个片段」）
+      if (!started || planning || fullPlan || dirty.size > 0 || done < total) {
         return { state: 'computing', done, total, ...extra };
       }
       return { state: 'ready', total, ...extra };

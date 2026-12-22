@@ -438,7 +438,8 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  *   types.ts。删成了记一行 settings.kept_removed：块名、删了的键名，不记值
  * - GET   /settings/history  HistoryStatusResponse（检索历史消息的索引此刻的状态），见 types.ts
  * - POST  /settings/history/test  EmbeddingTestRequest → EmbeddingTestResponse（向量服务的测试连接），见 types.ts。
- *   记一行 settings.embedding_test：通没通、用了多久、状态码或错误的类别；不记地址、模型、值
+ *   记一行 settings.embedding_test：通没通、用了多久、状态码或错误的类别，连不上时另记原始原因（会带主机和端口，
+ *   抹掉密钥）；不记模型和送来的值
  */
 export function settingsRoutes(
   { read, names, statuses, current, plugins, test, probe, history, closing }: SettingsApi,
@@ -639,8 +640,11 @@ export function settingsRoutes(
         history.tested();
         return c.json<EmbeddingTestResponse>(result);
       }
-      const { durationMs, error, statusCode, errorType } = result;
-      logger.info({ ok: false, durationMs, statusCode, errorType }, 'settings.embedding_test');
+      const { durationMs, error, statusCode, errorType, cause } = result;
+      logger.info(
+        { ok: false, durationMs, statusCode, errorType, ...(cause === undefined ? {} : { cause }) },
+        'settings.embedding_test',
+      );
       return c.json<EmbeddingTestResponse>({ ok: false, durationMs, error });
     });
 }

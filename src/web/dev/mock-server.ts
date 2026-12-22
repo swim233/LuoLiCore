@@ -21,7 +21,9 @@ import type {
   AvatarEvent,
   AvatarsResponse,
   ConversationRow,
+  EmbeddingTestResponse,
   GroupCard,
+  HistoryStatusResponse,
   ImageDescriptionEvent,
   ImageDetail,
   PersonCard,
@@ -809,6 +811,12 @@ class MockServer implements Api {
   }
   probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
     return this.settingsMock.probe(req);
+  }
+  historyStatus(): Promise<HistoryStatusResponse> {
+    return this.settingsMock.historyStatus();
+  }
+  testHistory(values: Record<string, SettingValue | null>): Promise<EmbeddingTestResponse> {
+    return this.settingsMock.testHistory(values);
   }
   /** 演示的设置里没有留着的设置：任何一处都是「没有这一处」 */
   async deleteKept(): Promise<SettingsKeptDeleteResponse> {

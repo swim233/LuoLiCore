@@ -63,7 +63,7 @@ async function embeddingServer() {
   const documents: string[] = [];
   /** 查询的请求：照常回、挂着、回 500；片段的请求：照常回、回 500 */
   const state = {
-    query: 'ok' as 'ok' | 'hang' | 'fail',
+    query: 'ok' as 'ok' | 'hang' | 'fail' | 'drop',
     documents: 'ok' as 'ok' | 'fail',
     /** 认作查询的请求：文字以它开头（前缀是空的时测试自己改） */
     isQuery: (text: string) => text.startsWith(queryPrefix),
@@ -77,6 +77,10 @@ async function embeddingServer() {
       (query ? queries : documents).push(...input);
       const mode = query ? state.query : state.documents;
       if (mode === 'hang') return;
+      if (mode === 'drop') {
+        request.socket.destroy();
+        return;
+      }
       if (mode === 'fail') {
         response.writeHead(500, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: { message: '服务出错了' } }));
@@ -482,8 +486,18 @@ describe('语义这一路用不了', () => {
     expect(literalOnly(await search({ query: '露营' }))).toEqual([[13, 14, 15]]);
     expect(logs.at(-1)!.fields).toMatchObject({ semantic: false, unavailable: 'error' });
 
-    // 字面也没有时照旧只回未找到
-    expect(await search({ query: '不存在的词' })).toBe(notFound);
+    // 连不上：说法是「无法连接到接口地址」，日志另记原始的原因
+    server.state.query = 'drop';
+    expect(literalOnly(await search({ query: '露营' }))).toEqual([[13, 14, 15]]);
+    expect(logs.at(-1)!.fields).toMatchObject({
+      semantic: false,
+      unavailable: 'error',
+      error: '无法连接到接口地址',
+      cause: expect.stringMatching(/UND_ERR_SOCKET|ECONNRESET|other side closed/),
+    });
+
+    // 字面也没有时：先说一声语义不可用，再说未找到
+    expect(await search({ query: '不存在的词' })).toBe(`语义检索当前不可用。\n${notFound}`);
   });
 
   it('这个会话还没有向量：不请求查询的向量；只算了一部分时照常用已有的', async () => {

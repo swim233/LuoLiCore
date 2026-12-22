@@ -24,6 +24,19 @@ export const searchHistoryName = 'search_history';
 export const readHistoryName = 'read_history';
 export const historyToolNames = [searchHistoryName, readHistoryName] as const;
 
+/** 「工具与服务」里这一组的 id（toolbox.ts） */
+export const historyGroupId = 'history';
+
+/** 工具的组给面板之前：search.db 打不开（没有索引）时历史消息这一组标上用不了 */
+export function markHistoryGroup<GROUP extends { id: string }>(
+  groups: readonly GROUP[],
+  indexed: boolean,
+): Array<GROUP & { unavailable?: true }> {
+  return groups.map((group) =>
+    !indexed && group.id === historyGroupId ? { ...group, unavailable: true as const } : group,
+  );
+}
+
 /** 一次回复里两个工具合计最多调用几次（出错的也算） */
 export const callsPerReply = 8;
 
@@ -82,6 +95,8 @@ const texts = {
   range: (earliest: number, latest: number) =>
     `可检索的范围：${minuteOf(earliest)} 至 ${minuteOf(latest)}，此后的消息在当前上下文中。`,
   noSemantic: '语义检索当前不可用，以下仅有字面的结果。',
+  /** 语义用不了、字面又是 0 处时，接在「未找到…」前面（strings.md） */
+  noSemanticNothing: '语义检索当前不可用。',
   literal: (groups: number) => `字面 ${groups} 处`,
   semantic: (groups: number) => `语义 ${groups} 处`,
   notFound: '未找到相关的历史消息。可换用其他词，或放宽时间范围后再检索。',
@@ -230,6 +245,7 @@ async function search(
           : {
               unavailable: semantic.reason,
               ...(semantic.error === undefined ? {} : { error: semantic.error }),
+              ...(semantic.cause === undefined ? {} : { cause: semantic.cause }),
             }),
         ...fields,
         ms: Math.round(performance.now() - started),
@@ -238,7 +254,8 @@ async function search(
     );
   if (hits.length === 0 && ranked.length === 0) {
     log({ literal: 0, semanticGroups: 0 });
-    return texts.notFound;
+    // 语义那一路没在工作时说一声，免得她以为两路都查过了
+    return semantic.ok ? texts.notFound : `${texts.noSemanticNothing}\n${texts.notFound}`;
   }
 
   // 前后的消息不筛发言人、时间，只看进了表、在当前段之前
@@ -535,6 +552,55 @@ async function read(
   return text;
 }
 
+/**
+ * 检索的界面摘要（strings.md）：query 加找到的处数（字面、语义合计，含太长没列出的）；没有结果时写「未找到」；
+ * 还没有结果、出错时只写 query
+ */
+export function searchSummary(query: string, output: unknown): string {
+  const text = query.trim();
+  if (typeof output !== 'string') return text;
+  const counted = [
+    ...output.matchAll(/^(?:字面|语义) (\d+) 处$/gm),
+    // 只认末尾那一行：消息原文里也可能有这几个字
+    ...output.matchAll(/^结果过长，另有 (\d+) 处未列出；/gm),
+  ];
+  const groups = counted.reduce((sum, match) => sum + Number(match[1]), 0);
+  return groups > 0 ? `${text} · ${groups} 处` : `${text} · 未找到`;
+}
+
+/**
+ * 读取的界面摘要（strings.md）：范围加列出的条数（范围里没有消息时 0）；还没有结果、出错时只写范围。范围：
+ * 「序号 {around} 前后」「{from} 起」「{from} 至 {to}」「{to} 止」，序号写「序号 {n}」（两头都是序号时只写一次），
+ * 时间照她填的
+ */
+export function readSummary(
+  input: { around?: number; from?: string | number; to?: string | number },
+  output: unknown,
+): string | undefined {
+  const text = (value: string | number | undefined) =>
+    value === undefined ? undefined : String(value).trim() || undefined;
+  const isSeq = (value: string) => /^\d+$/.test(value);
+  const label = (value: string) => (isSeq(value) ? `序号 ${value}` : value);
+  const around = text(input.around);
+  const from = text(input.from);
+  const to = text(input.to);
+  const range =
+    around !== undefined
+      ? `序号 ${around} 前后`
+      : from !== undefined && to !== undefined
+        ? isSeq(from) && isSeq(to)
+          ? `序号 ${from} 至 ${to}`
+          : `${label(from)} 至 ${label(to)}`
+        : from !== undefined
+          ? `${label(from)} 起`
+          : to !== undefined
+            ? `${label(to)} 止`
+            : undefined;
+  if (range === undefined || typeof output !== 'string') return range;
+  const rows = output.split('\n').filter((line) => /^\[\d+\] /.test(line)).length;
+  return `${range} · ${rows} 条`;
+}
+
 /** 两个工具；给的是取值函数：工具在服务启动时就要装配，执行时才取 */
 export function createHistoryTools(deps: () => HistoryToolDeps): ToolDefinition[] {
   return [
@@ -562,6 +628,7 @@ export function createHistoryTools(deps: () => HistoryToolDeps): ToolDefinition[
           .describe('每类结果的数量，1 到 10，默认为 5'),
       }),
       history: 'omit',
+      summary: ({ input, output }) => searchSummary(input.query, output),
       execute: (input, ctx) => search(deps(), input, ctx),
     }),
     defineTool({
@@ -597,6 +664,7 @@ export function createHistoryTools(deps: () => HistoryToolDeps): ToolDefinition[
           .describe('读取的消息数，1 到 100，默认为 30'),
       }),
       history: 'omit',
+      summary: ({ input, output }) => readSummary(input, output),
       execute: (input, ctx) => read(deps(), input, ctx),
     }),
   ];

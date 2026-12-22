@@ -4,6 +4,7 @@ import { Star4 } from '@luoli/ui/icons';
 import { motionOn, useMotionOn } from '@luoli/ui/motion';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { chooseMotion, usePrefs } from '../lib/prefs';
+import { refreshHistoryStatus } from '../model/history';
 import { useLinkPhase } from '../model/link';
 import { reloadMemories } from '../model/memory';
 import { resetProfileCache } from '../model/profile';
@@ -49,6 +50,8 @@ export function DemoPanel() {
   const service = useDevUi((s) => s.service);
   const exaKey = useDevUi((s) => s.exaKey);
   const credProbe = useDevUi((s) => s.credProbe);
+  const historyState = useDevUi((s) => s.historyState);
+  const historyProbe = useDevUi((s) => s.historyProbe);
   const usage = useDevUi((s) => s.usage);
   const renderStatus = useDevUi((s) => s.renderStatus);
   const scene = useDevUi((s) => s.scene);
@@ -373,6 +376,43 @@ export function DemoPanel() {
                   ['down', '没响应', '核心服务没响应'],
                 ]}
                 onPick={(v) => devUi.set({ credProbe: v })}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>索引的状态</span>
+              <Seg
+                id="demo-settings-history"
+                value={historyState}
+                items={[
+                  ['ready', '已就绪'],
+                  [
+                    'computing',
+                    '正在算',
+                    '已索引 9,092 条消息，正在计算片段 1,200 / 1,840；右栏开着时每 3 秒重取一次，往前走，算完变成已就绪',
+                  ],
+                  ['failed', '连不上', '语义检索不可用：无法连接到接口地址'],
+                  ['disabled', '未启用', '语义检索未启用（地址、模型有一项是空的也是这样）'],
+                  ['nodb', '库打不开', '历史消息一组写「不可用」，右栏状态一行写索引库无法打开'],
+                ]}
+                onPick={(v) => {
+                  devUi.set({ historyState: v });
+                  if (v === 'computing') mockServer.settingsMock.restartHistoryProgress();
+                  getSource().loadSettings();
+                  void refreshHistoryStatus();
+                }}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>向量测试连接的结果</span>
+              <Seg
+                id="demo-settings-historyprobe"
+                value={historyProbe}
+                items={[
+                  ['ok', '通'],
+                  ['fail', '不通', '「连接失败：无法连接到接口地址」'],
+                  ['down', '没响应', '核心服务没响应'],
+                ]}
+                onPick={(v) => devUi.set({ historyProbe: v })}
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>

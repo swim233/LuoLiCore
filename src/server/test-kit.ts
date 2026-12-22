@@ -29,6 +29,7 @@ import {
   createHistoryCalls,
   createHistoryTools,
   historyToolNames,
+  markHistoryGroup,
   type HistoryToolDeps,
 } from './history/tools.js';
 import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
@@ -812,7 +813,10 @@ export async function testService({
           settings: settings.current,
           startup: settings.startup ?? [],
           tools: toolRows,
-          toolGroups: toolbox?.catalog.groups ?? [],
+          toolGroups: markHistoryGroup(
+            toolbox?.catalog.groups ?? [],
+            historyDeps.index !== undefined,
+          ),
           services: serviceRows,
           names,
           ...(toolbox && toolExtras

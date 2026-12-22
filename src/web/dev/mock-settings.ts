@@ -1,5 +1,7 @@
 import { ApiError } from '../model/api';
 import type {
+  EmbeddingTestResponse,
+  HistoryStatusResponse,
   SettingGroup,
   SettingItem,
   SettingKind,
@@ -189,6 +191,31 @@ const CATALOG: ToolSpec[] = [
     calls: { total: 2, failed: 0 },
   },
   {
+    name: 'search_history',
+    title: '检索历史消息',
+    // 照 src/server/history/tools.ts 的说明抄
+    description: [
+      '此工具用于检索此会话中已不在上下文中的消息，返回原文。有人提到以前的事而上下文和摘要中没有，或需要原话、具体的数字、网址时使用。',
+      '- query 填写几个关键的词，以空格分开；也可填写一句话，描述要找的内容。',
+      '- 结果分为两类：「字面」是原文中出现这些词的消息，「语义」是意思相近的片段。每处附前后的消息，行首方括号内是消息的序号。',
+      '- 需要更多上下文时，用 read_history 从序号处继续读取。',
+      '- 未找到不代表没有说过：换用其他词，或放宽时间范围后再检索。',
+      '- 对话中不提及序号。',
+    ].join('\n'),
+    calls: { total: 7, failed: 0 },
+  },
+  {
+    name: 'read_history',
+    title: '读取历史消息',
+    description: [
+      '此工具用于按位置读取此会话中已不在上下文中的消息原文，由早到晚。有人要求回顾某段时间的对话，或需要 search_history 结果前后的更多消息时使用。',
+      '- around、from、to 至少填写一项：around 读取某条消息前后的内容；from、to 读取一段，可只填写其中一项。',
+      '- 较长的消息会被截断；around 填写该序号、limit 填写 1 可读取全文。',
+      '- 对话中不提及序号。',
+    ].join('\n'),
+    calls: { total: 3, failed: 0 },
+  },
+  {
     name: 'send_file',
     title: '发送文件',
     description:
@@ -239,6 +266,12 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
     desc: '新增、更新、删除会话的记忆。',
     tools: ['add_memory', 'update_memory', 'delete_memory'],
     master: 'LUOLI_MEMORY',
+  },
+  {
+    id: 'history',
+    title: '历史消息',
+    desc: '检索、读取此会话中更早的消息。',
+    tools: ['search_history', 'read_history'],
   },
   {
     id: 'files',
@@ -403,6 +436,32 @@ const DEFS: Def[] = [
     max: 2147483,
   },
   { name: 'LUOLI_CHUNK_TIMEOUT', group: 'model', kind: 'int', default: 30, min: 1, max: 2147483 },
+  // 语义检索的向量服务（历史消息一组里改）：两个前缀的默认值是 EmbeddingGemma 2 的写法，设置文件里写成空的是不加前缀
+  {
+    name: 'LUOLI_EMBEDDING_BASE_URL',
+    group: 'model',
+    kind: 'url',
+    initial: { value: 'http://127.0.0.1:11434/v1', source: 'env' },
+  },
+  {
+    name: 'LUOLI_EMBEDDING_MODEL',
+    group: 'model',
+    kind: 'text',
+    initial: { value: 'embeddinggemma-2:270m', source: 'env' },
+  },
+  { name: 'LUOLI_EMBEDDING_API_KEY', group: 'model', kind: 'secret' },
+  {
+    name: 'LUOLI_EMBEDDING_QUERY_PREFIX',
+    group: 'model',
+    kind: 'text',
+    default: 'task: search result | query:',
+  },
+  {
+    name: 'LUOLI_EMBEDDING_DOCUMENT_PREFIX',
+    group: 'model',
+    kind: 'text',
+    default: 'title: none | text:',
+  },
   {
     name: 'LUOLI_MAX_STEPS',
     group: 'reply',
@@ -720,6 +779,7 @@ const STARTUP: StartupItem[] = [
   { name: 'LUOLI_REQUESTS_DB', value: '/srv/luoli/data/requests.db' },
   { name: 'LUOLI_WEB_DB', value: '/srv/luoli/data/web.db' },
   { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/data/feeds.db' },
+  { name: 'LUOLI_SEARCH_DB', value: '/srv/luoli/data/search.db' },
   { name: 'LUOLI_SETTINGS_FILE', value: '/srv/luoli/data/settings.json' },
 ];
 
@@ -961,7 +1021,10 @@ export class MockSettings {
     }
     for (const g of CORE_GROUPS) {
       const tools = g.tools.filter((name) => listed.has(name));
-      if (tools.length) groups.push({ ...g, tools });
+      // 历史消息：检索库打不开（演示面板里「索引的状态」选了这一档）时这一组带「用不了」
+      const down = g.id === 'history' && devUi.get().historyState === 'nodb';
+      if (tools.length)
+        groups.push({ ...g, tools, ...(down ? { unavailable: true as const } : {}) });
     }
     return groups;
   }
@@ -1322,5 +1385,93 @@ export class MockSettings {
       };
     }
     return { ok: true, model, durationMs: 812 };
+  }
+
+  /** 「正在算」档位里已算的片段数：每取一次状态往前走一截 */
+  private historyDone = 1200;
+  /** 演示面板选了「正在算」：从头算起 */
+  restartHistoryProgress() {
+    this.historyDone = 1200;
+  }
+
+  /**
+   * 检索历史消息的索引状态（GET /api/settings/history）：检索库打不开是 available: false；向量的情况由演示面板里「索引的状态」定，
+   * 地址、模型有一项是空的时一律是未启用
+   */
+  async historyStatus(): Promise<HistoryStatusResponse> {
+    await delay(160);
+    const mode = devUi.get().historyState;
+    if (mode === 'nodb') return { available: false };
+    const text = (name: string) => {
+      const v = this.states.get(name)?.value;
+      return typeof v === 'string' ? v.trim() : '';
+    };
+    const messages = 9092;
+    if (
+      mode === 'disabled' ||
+      !text('LUOLI_EMBEDDING_BASE_URL') ||
+      !text('LUOLI_EMBEDDING_MODEL')
+    ) {
+      return { available: true, messages, vectors: { state: 'disabled' } };
+    }
+    if (mode === 'computing') {
+      // 每取一次往前算一截，算完（演示面板里的档位跟着回到「已就绪」）：看状态一行自己刷新
+      const done = this.historyDone;
+      if (done >= 1840) {
+        devUi.set({ historyState: 'ready' });
+        return { available: true, messages, vectors: { state: 'ready', total: 1840 } };
+      }
+      this.historyDone = Math.min(1840, done + 200);
+      return { available: true, messages, vectors: { state: 'computing', done, total: 1840 } };
+    }
+    if (mode === 'failed') {
+      return {
+        available: true,
+        messages,
+        vectors: { state: 'failed', error: '无法连接到接口地址', done: 1200, total: 1840 },
+      };
+    }
+    return { available: true, messages, vectors: { state: 'ready', total: 1840 } };
+  }
+
+  /**
+   * 向量服务的测试连接（POST /api/settings/history/test）：只收地址、模型、API key，规矩同改设置（叠到当前的值上看），
+   * 合起来地址、模型缺一项时那一项是必填；结果由演示面板里「向量测试连接的结果」定：通、不通（连不上接口）、核心服务没响应。不保存，不推事件
+   */
+  async testHistory(values: Record<string, SettingValue | null>): Promise<EmbeddingTestResponse> {
+    await delay(900);
+    const mode = devUi.get().historyProbe;
+    if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
+    const allowed = [
+      'LUOLI_EMBEDDING_BASE_URL',
+      'LUOLI_EMBEDDING_MODEL',
+      'LUOLI_EMBEDDING_API_KEY',
+    ];
+    const entries = Object.entries(values);
+    const problems: SettingProblemItem[] = entries
+      .filter(([name]) => !allowed.includes(name))
+      .map(([name]) => ({
+        name,
+        code: 'not-testable',
+        text: '测试连接仅可指定接口地址、模型、API key',
+      }));
+    const merged = (name: string) => {
+      const v = name in values ? values[name] : undefined;
+      return v === null || v === undefined ? this.states.get(name)?.value : v;
+    };
+    for (const [name, v] of entries) {
+      if (v === null || problems.some((p) => p.name === name)) continue;
+      const p = this.problem(name, v, merged);
+      if (p) problems.push(p);
+    }
+    for (const name of ['LUOLI_EMBEDDING_BASE_URL', 'LUOLI_EMBEDDING_MODEL']) {
+      const v = merged(name);
+      if (!problems.some((p) => p.name === name) && !(typeof v === 'string' && v.trim())) {
+        problems.push({ name, code: 'required', text: '须填写' });
+      }
+    }
+    if (problems.length) throw new ApiError('有项不合规', 400, problems);
+    if (mode === 'fail') return { ok: false, durationMs: 31, error: '无法连接到接口地址' };
+    return { ok: true, dimensions: 768, durationMs: 32 };
   }
 }

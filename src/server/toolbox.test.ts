@@ -1057,7 +1057,7 @@ describe('工具的开关', () => {
     expect(namesOf(model, 3)).toEqual([...taskToolNames, ...memoryToolNames, ...fileToolNames]);
   });
 
-  it('检索、读取历史消息：在记忆的工具后面，各自的开关只管那个工具；search.db 打不开时这次运行都不给（不管开关），面板照常列出', async () => {
+  it('检索、读取历史消息：在记忆的工具后面，各自的开关只管那个工具；search.db 打不开时这次运行都不给（不管开关），面板照常列出、这一组标上用不了', async () => {
     const { patch, chat, model, get } = await setup({ history: true });
     const id = await chat('一');
     expect(namesOf(model, 0)).toEqual([
@@ -1124,6 +1124,15 @@ describe('工具的开关', () => {
       ['search_history', true, true],
       ['read_history', true, true],
     ]);
+    expect(
+      (await unavailable.get()).body.toolGroups.find((group) => group.id === 'history'),
+    ).toEqual({
+      id: 'history',
+      title: '历史消息',
+      desc: '检索、读取此会话中更早的消息。',
+      tools: historyToolNames,
+      unavailable: true,
+    });
   });
 
   it('「之前的对话」的附注：两个工具这一次都给时带上；关掉任一个、search.db 打不开时不带；拨回来以后下一次回复又有', async () => {
