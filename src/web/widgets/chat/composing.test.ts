@@ -53,6 +53,25 @@ describe('组词中改输入框里的字', () => {
     expect(to.text).toBe('你');
     expect(from.text).toBe('');
   });
+  it('套过的改动清掉，下一次组词不再套一遍', () => {
+    const d: Editable = { text: '第二句' };
+    startComposing();
+    editText(d, failed);
+    endComposing([d]);
+    startComposing();
+    expect(endComposing([d])).toBe(false);
+    expect(d.text).toBe('原来的话\n第二句');
+  });
+  it('草稿搬走以后旧草稿上不留改动', () => {
+    const from: Editable = { text: '' };
+    const to: Editable = { text: '' };
+    startComposing();
+    editText(from, failed);
+    moveText(from, to);
+    endComposing([from, to]);
+    expect(from.text).toBe('');
+    expect(to.text).toBe('原来的话');
+  });
   it('结束以后不再推迟，没有改动时报告没改', () => {
     const d: Editable = { text: '原来的话' };
     startComposing();
