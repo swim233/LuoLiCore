@@ -208,5 +208,6 @@ export type {
   ToolCall,
   ToolCallTotals,
 } from './storage/types.js';
+export { generateTitle, type TitleMessage, type TitleResult, type TitleSettings } from './title.js';
 export { runWorker, workerDefaults, type WorkerResult, type WorkerSettings } from './worker.js';
 export { firstWords, wordCount } from './word-count.js';

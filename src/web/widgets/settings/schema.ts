@@ -594,6 +594,7 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     name: 'worker 的工作说明',
     use: 'worker 请求中的 user 消息，写明现在的时间与工作说明。',
   },
+  title: { name: '标题指令', use: '另行请求为会话生成标题时使用。' },
 };
 
 /** 启动项的名目（照 startup.*）；没有名目的写环境变量名 */

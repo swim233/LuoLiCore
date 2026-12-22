@@ -120,16 +120,17 @@ const sumTokens = (list: readonly TokenTotals[]): TokenTotals =>
     { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   );
 
-/** 回复以外五种用途各占总数的百分之几（命中缓存、未命中、输出），回复拿剩下的 */
+/** 回复以外六种用途各占总数的百分之几（命中缓存、未命中、输出），回复拿剩下的。生成标题的先是 0：面板上还没有它那一行 */
 const OTHER_PURPOSES = {
   summary: [5, 5, 4],
   curate: [2, 3, 2],
   caption: [0, 6, 5],
   merge: [1, 8, 3],
   worker: [4, 6, 5],
+  title: [0, 0, 0],
 } as const;
 
-/** 总数按用途分开：六项加起来正好是总数 */
+/** 总数按用途分开：七项加起来正好是总数 */
 function byPurpose(total: TokenTotals): TodaySummary['tokensByPurpose'] {
   const miss = total.inputTokens - total.cacheReadTokens;
   const of = ([h, m, o]: readonly [number, number, number]): TokenTotals => {
@@ -146,6 +147,7 @@ function byPurpose(total: TokenTotals): TodaySummary['tokensByPurpose'] {
     caption: of(OTHER_PURPOSES.caption),
     merge: of(OTHER_PURPOSES.merge),
     worker: of(OTHER_PURPOSES.worker),
+    title: of(OTHER_PURPOSES.title),
   };
   const rest = sumTokens(Object.values(others));
   return {
@@ -170,7 +172,7 @@ function slotsOf(hours: readonly number[], now: { hour: number; minute: number }
   return slots;
 }
 
-/** 把档位盖到模拟服务算出的数据统计上：每 5 分钟的回复数和每小时的 token 换成档位的，回复数、token 的总数、按用途的六项和各会话的 token 跟着改（几处对得上），各会话的回复数和别的照原样；
+/** 把档位盖到模拟服务算出的数据统计上：每 5 分钟的回复数和每小时的 token 换成档位的，回复数、token 的总数、按用途的七项和各会话的 token 跟着改（几处对得上），各会话的回复数和别的照原样；
     「无回复」是新的一天刚开始：没有任何模型调用，数全是 0，没有耗时、没有各会话的回复 */
 export function applyTodayPreset(base: TodaySummary, p: TodayPreset): TodaySummary {
   const d = presetData(p);

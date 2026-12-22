@@ -292,6 +292,7 @@ describe('不保存任何东西', () => {
         caption: zero,
         merge: zero,
         worker: zero,
+        title: zero,
       },
       byConversation: [],
       replyStarts: [],

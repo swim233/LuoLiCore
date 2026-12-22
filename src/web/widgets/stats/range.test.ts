@@ -35,6 +35,7 @@ function day(date: string, replies: number, extra: Partial<StatsDay> = {}): Stat
       caption: none(),
       merge: none(),
       worker: none(),
+      title: none(),
     },
     conversations: [],
     ...extra,
@@ -75,6 +76,7 @@ const today: TodaySummary = {
     caption: none(),
     merge: none(),
     worker: none(),
+    title: none(),
   },
   replyTiming: {
     replies: 4,

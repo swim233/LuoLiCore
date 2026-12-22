@@ -67,14 +67,16 @@ const builtins = {
   // 现在的时间（写成「2026-12-22 16:40（周二）」），instructions 是她写的工作说明
   worker: { file: 'worker.md', required: [], optional: ['maxChars'] },
   workerInput: { file: 'worker-input.md', required: ['time', 'instructions'], optional: [] },
+  // 标题（见 title.ts）：另开的请求的 instructions。字数的要求、没有主题时写的「无」都写死在里面
+  title: { file: 'title.md', required: [], optional: [] },
 } as const satisfies Record<string, PromptVariables & { file: string }>;
 
 /** 一个提示词的变量：required 必须出现，optional 可以不用，其他 {{…}} 都算写错 */
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 一个提示词（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述，合并记忆，worker）：人设在最前，其余照上面的次序。id 是对外的
- * 叫法（人设是 persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
+ * 一个提示词（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述，合并记忆，worker，标题）：人设在最前，其余照上面的次序。id 是
+ * 对外的叫法（人设是 persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */
 export type PromptDefinition = {

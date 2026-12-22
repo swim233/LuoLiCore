@@ -318,13 +318,13 @@ export type TodaySummary = {
   replies: number;
   /** 失败的回复数 */
   failedReplies: number;
-  /** 以下三项：全部模型调用（回复、摘要、整理记忆、描述图片、合并记忆、worker，不论结果）之和 */
+  /** 以下三项：全部模型调用（回复、摘要、整理记忆、描述图片、合并记忆、worker、生成标题，不论结果）之和 */
   inputTokens: number;
   cacheReadTokens: number;
   outputTokens: number;
   /**
-   * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆、caption 描述图片、merge 合并记忆、worker。六种
-   * 总是都给，没有调用的全是 0；六种加起来等于上面三项。
+   * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆、caption 描述图片、merge 合并记忆、worker、
+   * title 生成标题。七种总是都给，没有调用的全是 0；七种加起来等于上面三项。
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /**
@@ -333,7 +333,7 @@ export type TodaySummary = {
    */
   replyTiming?: ReplyTimingTotals;
   /**
-   * 各会话今天的回复数（口径同 replies）和 token（六种用途都算，口径同 tokensByPurpose），回复多的在前。没有回复、
+   * 各会话今天的回复数（口径同 replies）和 token（七种用途都算，口径同 tokensByPurpose），回复多的在前。没有回复、
    * 只有 token 的也列（replies 是 0）；两样都没有的不列，库里已经没有的会话也不列。各会话加起来等于总数（库里已经
    * 没有的会话的除外）
    */
@@ -1461,12 +1461,12 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或二十六个内置提示词之一。
+ * 一个提示词：人设或二十七个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、image-caption-note、reply-caption-note、
  * reply-format-markdown-math、reply-format-markdown、reply-format-plain、conversation、prior-summary、cleared、
  * summary、summary-memory、summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory、
  * memory-digest、memory-off、memory-curate、memory-merge、memory-merge-input、image-caption、sticker-caption、
- * sticker-emoji、worker、worker-input）。
+ * sticker-emoji、worker、worker-input、title）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -1481,7 +1481,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：二十七个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：二十八个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**

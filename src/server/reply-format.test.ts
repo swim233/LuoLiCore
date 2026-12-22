@@ -53,6 +53,7 @@ const builtin: Record<string, string> = {
   'reply-caption-note.md': '假的被回复的图片的说明',
   'worker.md': '假的 worker 指令',
   'worker-input.md': '假的工作：{{time}}\n{{instructions}}',
+  'title.md': '假的标题指令',
 };
 
 /** 照这几节拼出来的 system */

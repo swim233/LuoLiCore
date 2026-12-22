@@ -20,10 +20,14 @@ const MERGE_PROMPTS = new Set(['memory-merge', 'memory-merge-input']);
 /** 只在分派 worker 时读的两份：worker 的指令、交给它的工作；保存以后自下一次分派起生效 */
 const WORKER_PROMPTS = new Set(['worker', 'worker-input']);
 
+/** 只在生成标题时读的一份：标题的指令；保存以后自下一次生成标题起生效 */
+const TITLE_PROMPT = 'title';
+
 /** 编辑器底下的说明：保存以后从什么时候起生效 */
 export const savedNote = (id: string): string => {
   if (MERGE_PROMPTS.has(id)) return '保存后，自下一次合并起生效';
   if (WORKER_PROMPTS.has(id)) return '保存后，自下一次分派起生效';
+  if (id === TITLE_PROMPT) return '保存后，自下一次生成标题起生效';
   return '保存后，自下一次回复或摘要起生效';
 };
 
@@ -31,6 +35,7 @@ export const savedNote = (id: string): string => {
 export const savedToast = (id: string): string => {
   if (MERGE_PROMPTS.has(id)) return '已保存，自下一次合并起生效';
   if (WORKER_PROMPTS.has(id)) return '已保存，自下一次分派起生效';
+  if (id === TITLE_PROMPT) return '已保存，自下一次生成标题起生效';
   return '已保存，自下一次回复起生效';
 };
 

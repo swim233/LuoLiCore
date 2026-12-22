@@ -18,6 +18,7 @@ function day(date: string, replies: number, hours = false): StatsDay {
       caption: tok(0),
       merge: tok(0),
       worker: tok(0),
+      title: tok(0),
     },
     conversations: [],
     ...(hours ? { hours: { replies: h, tokens: h.map((n) => tok(n * 100)) } } : {}),

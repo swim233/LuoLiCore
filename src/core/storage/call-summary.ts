@@ -37,7 +37,7 @@ export type CallGroup = {
 };
 
 /**
- * 一段时间里的各组合成汇总。六种用途从 0 起算，没有调用的也有；回复数、失败数、耗时只看用途为回复的。
+ * 一段时间里的各组合成汇总。七种用途从 0 起算，没有调用的也有；回复数、失败数、耗时只看用途为回复的。
  * titles 是库里的全部会话：id 和标题，按建立先后；不在里面的会话不列
  */
 export function callTotalsOf(
@@ -54,6 +54,7 @@ export function callTotalsOf(
     caption: zeroTokens(),
     merge: zeroTokens(),
     worker: zeroTokens(),
+    title: zeroTokens(),
   };
   const timing = {
     replies: 0,

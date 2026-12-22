@@ -1,20 +1,11 @@
-import {
-  convertToModelMessages,
-  isToolUIPart,
-  streamText,
-  wrapLanguageModel,
-  type LanguageModel,
-  type LanguageModelUsage,
-} from 'ai';
-import { trackAttempts } from './attempts.js';
-import { errorKind, summarizeError } from './errors.js';
+import { convertToModelMessages, isToolUIPart, type LanguageModel } from 'ai';
+import { askOnce } from './ask-once.js';
+import { summarizeError } from './errors.js';
 import { contentHashOf, imageMediaTypeOf, inlineFiles, type FileStore } from './files.js';
-import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
-import { isRejectedRequest } from './image-fallback.js';
+import type { FileUploads } from './file-refs.js';
 import { silentLogger, type Logger } from './logger.js';
 import type { Message, ReplyImage } from './message.js';
-import { combineSteps, toUsage } from './model.js';
-import { drainStream, recordModelCall } from './model-call.js';
+import { recordModelCall } from './model-call.js';
 import { fill, type PromptSource, type PromptTexts } from './prompt-files.js';
 import type { CaptionKind, ConversationStore, ImageCaption, Storage } from './storage/types.js';
 import { isStoredToolContent, toolContentImages } from './tool-content.js';
@@ -24,7 +15,7 @@ import { isStoredToolContent, toolContentImages } from './tool-content.js';
 //
 // 写描述是另开的一次模型调用：instructions 是提示词（照片和图片一份，贴纸一份，贴纸带着 emoji 时末尾多一行），消息里
 // 只有一条 user 消息、只有这张图，不带聊天记录、记忆、工具。用回复所用的模型对象（带着附加请求头），不带会话请求头；
-// 关掉思考（被拒收时去掉这个参数再发一次），最多输出 1000 token，整次最多 60 秒。
+// 关掉思考（被拒收时去掉这个参数再发一次，见 ask-once.ts），最多输出 1000 token，整次最多 60 秒。
 //
 // 一个进程一个队列，所有会话共用：同时最多写 2 张，先来先写（回复、摘要要等的插到最前面）；同一张图排着、正在写时
 // 不再排，存着「写好了、读不了、写不出」的不再写。失败（出错、超时、写出来是空的）不自动重试：连着失败的次数加一，
@@ -39,13 +30,6 @@ export const captionDefaults = {
   maxFailures: 3,
   waitMs: 30_000,
 } as const;
-
-/**
- * 关掉思考：openai-compatible 的 provider 把 providerOptions 里以 provider 名字（核心建的是 openai-compatible，
- * 键用它的驼峰写法 openaiCompatible）为键的那一块里它不认识的键原样并进请求体，DeepSeek 认请求体里的
- * `thinking: { type: 'disabled' }`
- */
-const noThinking = { openaiCompatible: { thinking: { type: 'disabled' } } };
 
 /** 写描述用的设置：每次放进队列时看开关，每次开始写时取一份，这一次从头到尾用它 */
 export type CaptionSettings = {
@@ -194,14 +178,6 @@ type Job = CaptionImage & {
   settle: () => void;
 };
 
-/** 一次调用的结果 */
-type CallResult =
-  | { type: 'done'; text: string }
-  | { type: 'empty' }
-  | { type: 'rejected'; error: unknown }
-  | { type: 'failed'; error: unknown }
-  | { type: 'aborted' };
-
 /**
  * 图片的描述的队列（一个进程一个，所有会话共用）。storage 存描述（按图的内容哈希），fileStore 读图，prompts 每次
  * 开始写时读一次提示词（同别的提示词：覆盖目录、读到有错时这一次不写、不记模型调用），settings 给开关、模型、
@@ -321,165 +297,53 @@ export function createCaptioner({
 
     const { model, maxRetries, fileUploads } = current;
     const logFields = { ...fields, kind, modelId: model.modelId };
-    const startedAt = Date.now();
+    const messages = await convertToModelMessages([image]);
     logger.info(logFields, 'caption.start');
-    const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), timeoutMs);
-    const timeoutText = `描述图片超过 ${timeoutMs / 1000} 秒的时限`;
-    const { conversationId } = job.target;
-    const tracker = trackAttempts({
-      logger,
-      logFields: { ...logFields, purpose: 'caption' },
+    const asked = await askOnce({
+      purpose: 'caption',
+      conversationId: job.target.conversationId,
+      model,
       maxRetries,
+      fileUploads,
+      instructions: captionInstructions(texts, kind, job.emoji),
+      messages,
+      maxOutputTokens: captionDefaults.maxOutputTokens,
+      timeoutMs,
       abortSignal: closing.signal,
-      firstChunkMs: timeoutMs,
-      onFirstChunkTimeout: () => deadline.abort(),
-      notify: () => {},
-      request:
-        conversationId === undefined
-          ? undefined
-          : { conversationId, purpose: 'caption', timeoutText: () => timeoutText },
+      logger,
+      logFields,
     });
-    let result: CallResult;
-    let usage: LanguageModelUsage | undefined;
-    let finishReason: string | undefined;
-    // 被拒收以后去掉了关思考的参数再发过一次
-    let withoutThinking = false;
-    // 通过 Files API 发送图片：文件 id 失效时用数据重发一次，被接住的那次失败不算（同回复）
-    const fileRefs =
-      fileUploads &&
-      fileRefsMiddleware({
-        uploads: fileUploads,
-        onExpired: (ids, error) => {
-          tracker.discountFailure();
-          logger.warn(
-            { ...logFields, fileIds: ids.length, error: summarizeError(error) },
-            'caption.file_refs_expired',
-          );
-        },
-      });
-    /** 发一次请求并读完：成功时给出文字、用量、结束原因；出错、超时、中止时抛出 */
-    const send = async (thinkingOff: boolean) => {
-      const stream = streamText({
-        model: wrapLanguageModel({
-          model,
-          middleware: [...(fileRefs ? [fileRefs] : []), tracker.middleware],
-        }),
-        instructions: captionInstructions(texts, kind, job.emoji),
-        messages: await convertToModelMessages([image]),
-        maxRetries,
-        streamRetries: maxRetries,
-        maxOutputTokens: captionDefaults.maxOutputTokens,
-        ...(thinkingOff ? { providerOptions: noThinking } : {}),
-        abortSignal: AbortSignal.any([closing.signal, deadline.signal]),
-        // 错误经 stream 交给这里；不传时 SDK 把整个错误对象打到 stderr
-        onError: () => {},
-      });
-      await drainStream(stream.stream, () =>
-        closing.signal.aborted
-          ? new DOMException('描述图片被中止', 'AbortError')
-          : new DOMException(timeoutText, 'TimeoutError'),
-      );
-      const [total, steps, text, reason] = await Promise.all([
-        stream.usage,
-        stream.steps,
-        stream.text,
-        stream.finishReason,
-      ]);
-      return {
-        usage: combineSteps(
-          total,
-          steps.map((step) => step.usage),
-        ),
-        text,
-        finishReason: reason,
-      };
-    };
-    /** 拒收：不是被中止、不是到了时限，模型服务回了 400、413、422 */
-    const rejected = (error: unknown) =>
-      !closing.signal.aborted && !deadline.signal.aborted && isRejectedRequest(error);
-    try {
-      let answered: Awaited<ReturnType<typeof send>>;
-      try {
-        answered = await send(true);
-      } catch (error) {
-        if (!rejected(error)) throw error;
-        // 拒收可能是因为服务端不认关思考的参数（对不认识的字段回 400）：去掉它再发一次，算同一次写描述（模型调用表
-        // 一行，请求记录照实两条），时限照算整次。这一次仍被拒收才是读不了这张图
-        logger.warn(
-          { ...logFields, error: summarizeError(error) },
-          'caption.retry_without_thinking',
-        );
-        withoutThinking = true;
-        tracker.restart();
-        answered = await send(false);
-      }
-      usage = answered.usage;
-      finishReason = answered.finishReason;
-      const trimmed = answered.text.trim();
-      result = trimmed ? { type: 'done', text: trimmed } : { type: 'empty' };
-    } catch (error) {
-      result = closing.signal.aborted
-        ? { type: 'aborted' }
-        : rejected(error)
-          ? { type: 'rejected', error }
-          : { type: 'failed', error };
-    } finally {
-      clearTimeout(timer);
-    }
-    const durationMs = Date.now() - startedAt;
+    const { answer } = asked;
+    const text = answer.type === 'text' ? answer.text.trim() : '';
+    const result = answer.type !== 'text' ? answer.type : text ? 'done' : 'empty';
 
     // 模型调用表：记在要这张图的会话下
     await recordModelCall(
       job.target.store,
       {
         kind: { purpose: 'caption' },
-        model: model.modelId,
-        startedAt,
-        durationMs,
-        tracker,
-        outcome:
-          result.type === 'done'
-            ? 'completed'
-            : result.type === 'empty'
-              ? 'empty'
-              : result.type === 'aborted'
-                ? 'aborted'
-                : 'failed',
-        finishReason,
-        usage,
-        ...('error' in result ? { error: result.error } : {}),
-        toolCalls: 0,
+        ...asked.call,
+        outcome: result === 'done' ? 'completed' : result === 'rejected' ? 'failed' : result,
       },
       { logger, logFields: { ...fields, purpose: 'caption' } },
     );
 
-    const end = {
-      ...logFields,
-      durationMs,
-      attempts: tracker.stats.attempts,
-      ...(withoutThinking ? { withoutThinking: true } : {}),
-      ...(usage ? { usage: toUsage(usage) } : {}),
-      ...(finishReason === undefined ? {} : { finishReason }),
-      ...('error' in result
-        ? { errorType: errorKind(result.error), error: summarizeError(result.error) }
-        : {}),
-    };
+    const end = { ...logFields, ...asked.logFields };
     // 关闭时被中止：不算失败，什么都不改
-    if (result.type === 'aborted') {
+    if (result === 'aborted') {
       logger.info({ ...end, outcome: 'aborted' }, 'caption.end');
       return;
     }
     const failures =
-      result.type === 'done'
+      result === 'done'
         ? 0
-        : result.type === 'rejected'
+        : result === 'rejected'
           ? (existing?.failures ?? 0)
           : (existing?.failures ?? 0) + 1;
     const status: ImageCaption['status'] =
-      result.type === 'done'
+      result === 'done'
         ? 'done'
-        : result.type === 'rejected'
+        : result === 'rejected'
           ? 'unreadable'
           : failures >= captionDefaults.maxFailures
             ? 'failed'
@@ -488,7 +352,7 @@ export function createCaptioner({
       hash: job.hash,
       kind,
       status,
-      ...(result.type === 'done' ? { text: result.text } : {}),
+      ...(result === 'done' ? { text } : {}),
       failures,
       model: model.modelId,
       updatedAt: new Date().toISOString(),
@@ -504,7 +368,7 @@ export function createCaptioner({
         ...end,
         outcome: status,
         failures,
-        ...(result.type === 'empty' ? { empty: true } : {}),
+        ...(result === 'empty' ? { empty: true } : {}),
       },
       'caption.end',
     );

@@ -89,6 +89,7 @@ export function mergeRange(history: StatsHistory, today: TodaySummary, span: Spa
     caption: noTokens(),
     merge: noTokens(),
     worker: noTokens(),
+    title: noTokens(),
   };
   const purposes = Object.keys(tokensByPurpose) as (keyof typeof tokensByPurpose)[];
   const timing: Timing = {

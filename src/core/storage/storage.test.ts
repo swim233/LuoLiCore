@@ -1228,6 +1228,7 @@ describe.each([
           caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
           merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
           worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+          title: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         },
         replyTiming: {
           replies: 3,
@@ -1323,6 +1324,7 @@ describe.each([
           caption: zero,
           merge: zero,
           worker: zero,
+          title: zero,
         },
         byConversation: [],
         replyStarts: [],
@@ -1507,6 +1509,7 @@ describe.each([
         caption: { inputTokens: 600, cacheReadTokens: 0, outputTokens: 80 },
         merge: { inputTokens: 900, cacheReadTokens: 0, outputTokens: 120 },
         worker: { inputTokens: 5050, cacheReadTokens: 4000, outputTokens: 303 },
+        title: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       });
       const purposes = Object.values(summary.tokensByPurpose);
       const sum = (key: 'inputTokens' | 'cacheReadTokens' | 'outputTokens') =>
@@ -1725,6 +1728,7 @@ describe.each([
         caption: zero,
         merge: zero,
         worker: zero,
+        title: zero,
       };
       const [last, empty, first, whole] = await storage.callTotals([
         day(30),
@@ -1842,6 +1846,7 @@ describe.each([
         caption: zero,
         merge: zero,
         worker: zero,
+        title: zero,
       };
       const today = await storage.callSummary(since);
       expect(today).toMatchObject({

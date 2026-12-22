@@ -19,6 +19,7 @@ const base: TodaySummary = {
     caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
     merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
     worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+    title: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   },
   replyTiming: {
     replies: 43,

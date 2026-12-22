@@ -8,12 +8,12 @@ export type NewRequest = {
   conversationId: string;
   /**
    * curate 是切段时写摘要之前的那次整理记忆（ADR-0026），caption 是给一张图写描述，merge 是把久远的记忆合并成往事，
-   * worker 是一个 worker 的请求
+   * worker 是一个 worker 的请求，title 是给一段对话生成标题
    */
-  purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge' | 'worker';
-  /** 回复 id（整理记忆、合并记忆、worker 是这一次的 id）；摘要、描述图片没有 */
+  purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge' | 'worker' | 'title';
+  /** 回复 id（整理记忆、合并记忆、worker 是这一次的 id）；摘要、描述图片、生成标题没有 */
   replyId?: string;
-  /** 回复（整理记忆、合并记忆、worker）的第几步，从 1 开始；摘要、描述图片没有 */
+  /** 回复（整理记忆、合并记忆、worker）的第几步，从 1 开始；摘要、描述图片、生成标题没有 */
   step?: number;
   /** 这一步的第几次尝试，从 1 开始 */
   attempt: number;
@@ -126,9 +126,9 @@ const migrations = [
 CREATE TABLE requests (
   id              INTEGER PRIMARY KEY,
   conversation_id TEXT NOT NULL,     -- 会话 id，对应 data/luoli.db 的 conversations.id
-  purpose         TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate' | 'caption'（描述图片）| 'merge'（合并记忆）| 'worker'
-  reply_id        TEXT,              -- 回复 id，整理记忆、合并记忆、worker 是这一次的 id；摘要、描述图片为空
-  step            INTEGER,           -- 回复、整理记忆、合并记忆、worker 的第几步，从 1 开始；摘要、描述图片为空
+  purpose         TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate' | 'caption'（描述图片）| 'merge'（合并记忆）| 'worker' | 'title'（生成标题）
+  reply_id        TEXT,              -- 回复 id，整理记忆、合并记忆、worker 是这一次的 id；摘要、描述图片、生成标题为空
+  step            INTEGER,           -- 回复、整理记忆、合并记忆、worker 的第几步，从 1 开始；摘要、描述图片、生成标题为空
   attempt         INTEGER NOT NULL,  -- 这一步的第几次尝试，从 1 开始
   started_at      TEXT NOT NULL,     -- 开始时间（ISO，UTC）
   duration_ms     INTEGER NOT NULL,

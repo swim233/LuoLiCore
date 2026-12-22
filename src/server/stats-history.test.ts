@@ -31,6 +31,7 @@ const noPurposes = {
   caption: zero,
   merge: zero,
   worker: zero,
+  title: zero,
 };
 
 /** 一次模型调用，默认是正常完成的回复 */
@@ -154,6 +155,7 @@ describe('GET /api/stats/history：过去每一天的汇总', () => {
           caption: tokens(40, 0, 9),
           merge: zero,
           worker: tokens(7030, 6000, 801),
+          title: zero,
         },
         replyTiming: {
           replies: 3,

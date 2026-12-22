@@ -47,8 +47,8 @@ const noise = (i: number, k: number) => {
 };
 /** 一天里各钟点的多少 */
 const SHAPE = [2, 1, 1, 1, 0, 0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 3, 3, 2, 3, 4, 5, 5, 4, 3];
-/** 回复以外各种用途各占这一天的百分之几；worker 每三天有一天 */
-const OTHERS = { summary: 5, curate: 2, caption: 3, merge: 1, worker: 12 } as const;
+/** 回复以外各种用途各占这一天的百分之几；worker 每三天有一天。生成标题的先是 0：面板上还没有它那一行 */
+const OTHERS = { summary: 5, curate: 2, caption: 3, merge: 1, worker: 12, title: 0 } as const;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 function dateBefore(today: string, back: number): string {
@@ -95,7 +95,8 @@ export function mockHistory(
       curate = scaled(all, OTHERS.curate),
       caption = scaled(all, OTHERS.caption),
       merge = scaled(all, OTHERS.merge),
-      worker = scaled(all, i % 3 === 0 ? OTHERS.worker : 0);
+      worker = scaled(all, i % 3 === 0 ? OTHERS.worker : 0),
+      title = scaled(all, OTHERS.title);
     const reply = scaled(all, 100 - 11);
     const average = 2600 + noise(i, 7) * 3200;
     /* 会话：靠前的分得多 */
@@ -110,7 +111,7 @@ export function mockHistory(
       return [(k + (k > 3 ? Math.floor(noise(i, 9) * 12) : 0)) % 20, n];
     });
     const sumOf = (k: keyof typeof reply) =>
-      reply[k] + summary[k] + curate[k] + caption[k] + merge[k] + worker[k];
+      reply[k] + summary[k] + curate[k] + caption[k] + merge[k] + worker[k] + title[k];
     const used = {
       inputTokens: sumOf('inputTokens'),
       cacheReadTokens: sumOf('cacheReadTokens'),
@@ -131,7 +132,7 @@ export function mockHistory(
       date: dateBefore(today.date, total - 1 - i),
       replies,
       failedReplies: failed,
-      tokensByPurpose: { reply, summary, curate, caption, merge, worker },
+      tokensByPurpose: { reply, summary, curate, caption, merge, worker, title },
       replyTiming: {
         replies,
         totalMs: Math.round(replies * average),

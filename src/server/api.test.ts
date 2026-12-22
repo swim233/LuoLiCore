@@ -901,6 +901,7 @@ describe('今天的汇总', () => {
         caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+        title: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       },
       // 默认的调用没有首段输出时间
       replyTiming: {
@@ -989,6 +990,7 @@ describe('今天的汇总', () => {
       caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       worker: { inputTokens: 7030, cacheReadTokens: 6000, outputTokens: 801 },
+      title: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
     });
     const purposes = Object.values(today.tokensByPurpose);
     expect(purposes.reduce((sum, t) => sum + t.inputTokens, 0)).toBe(today.inputTokens);
@@ -1037,6 +1039,7 @@ describe('今天的汇总', () => {
       caption: zero,
       merge: zero,
       worker: zero,
+      title: zero,
     });
   });
 
