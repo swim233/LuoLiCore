@@ -579,6 +579,41 @@ describe('search.db', () => {
     reopened.check();
   });
 
+  it('第一次写一个会话的那个事务回滚以后：再写它和别的会话，互相搜不到，同一个序号不互相盖', () => {
+    const db = open();
+    expect(() =>
+      db.transaction(() => {
+        db.put(row('甲', 1, '甲群的火锅'));
+        throw new Error('写到一半');
+      }),
+    ).toThrow('写到一半');
+    expect(db.conversations()).toEqual([]);
+    expect(db.indexed()).toBe(0);
+
+    db.put(row('甲', 1, '甲群的火锅'));
+    db.put(row('甲', 2, '甲群的爬山'));
+    db.put(row('乙', 2, '乙群的爬山'));
+    db.put(row('乙', 3, '乙群的地铁'));
+    expect(db.conversations().sort()).toEqual(['乙', '甲'].sort());
+    const all = (conversationId: string) =>
+      db.rows(conversationId, {}, 'asc').map(({ seq, text }) => [seq, text]);
+    expect(all('甲')).toEqual([
+      [1, '甲群的火锅'],
+      [2, '甲群的爬山'],
+    ]);
+    expect(all('乙')).toEqual([
+      [2, '乙群的爬山'],
+      [3, '乙群的地铁'],
+    ]);
+    const texts = (conversationId: string, word: string) =>
+      find(db, conversationId, word, { limit: 5 }).map(({ text }) => text);
+    expect(texts('甲', '爬山')).toEqual(['甲群的爬山']);
+    expect(texts('乙', '爬山')).toEqual(['乙群的爬山']);
+    expect(texts('乙', '火锅')).toEqual([]);
+    expect(texts('甲', '地铁')).toEqual([]);
+    db.check();
+  });
+
   it('表结构的版本和程序的不一样（旧的、新的都算）：清掉重建', () => {
     for (const version of [schemaVersion - 1, schemaVersion + 1]) {
       const path = tempPath();

@@ -34,15 +34,21 @@ type Setup = {
   entries: LogEntry[];
 };
 
-/** 临时目录里的真核心存储和真 search.db；包过的存储的通知交给索引 */
+/** 临时目录里的真核心存储和真 search.db；包过的存储的通知交给索引。wrapDb 包一层索引用的 search.db，造出错用 */
 function setup({
   dir = tempDir(),
   storage = openSqliteStorage(join(dir, 'luoli.db')),
   wrap = (inner: Storage) => inner,
-}: { dir?: string; storage?: Storage; wrap?: (storage: Storage) => Storage } = {}): Setup {
+  wrapDb = (inner: SearchDb) => inner,
+}: {
+  dir?: string;
+  storage?: Storage;
+  wrap?: (storage: Storage) => Storage;
+  wrapDb?: (db: SearchDb) => SearchDb;
+} = {}): Setup {
   const { logger, entries } = recordingLogger();
   const db = openSearchDb(join(dir, 'search.db'));
-  const index = createHistoryIndex({ db, storage: wrap(storage), logger });
+  const index = createHistoryIndex({ db: wrapDb(db), storage: wrap(storage), logger });
   const observed = observeStorage(storage, (change) => index.onChange(change));
   cleanups.push(() => {
     index.close();
@@ -220,6 +226,58 @@ describe('检索历史消息的索引：启动时对账', () => {
     await index.reconcile();
     expect(reconciled(entries)[2]).toMatchObject({ added: 0, updated: 0, deleted: 1 });
     expect(texts(db, c.id)).toEqual([[2, '留着']]);
+    db.check();
+  });
+
+  it('写第一批时出错一次：之后的消息照常同步，两个会话互相搜不到；下次对账补全', async () => {
+    let failing = true;
+    const { observed, storage, db, index, entries } = setup({
+      wrapDb: (inner) => ({
+        ...inner,
+        // 这一批的第一条写进去了，第二条出错：整批回滚
+        put(row) {
+          if (failing && row.seq === 2) {
+            failing = false;
+            throw new Error('disk I/O error');
+          }
+          inner.put(row);
+        },
+      }),
+    });
+    const a = await conversation(storage, [said('小明', '甲群的火锅'), said('小红', '甲群的烧烤')]);
+    await index.reconcile();
+    expect(entries).toEqual([
+      {
+        level: 'warn',
+        msg: 'search.reconcile_failed',
+        fields: { error: 'disk I/O error', ms: expect.any(Number) },
+      },
+    ]);
+    expect(db.indexed()).toBe(0);
+
+    // 甲、乙各来新消息，第 3 条的序号相同
+    await (await observed.openConversation(a.id)).add(said('小明', '甲群的爬山'));
+    const b = await conversation(observed, [
+      said('阿杰', '乙群的地铁'),
+      said('阿杰', '乙群的番剧'),
+      said('阿杰', '乙群的爬山'),
+    ]);
+    await index.settled();
+    const inA = [[3, '甲群的爬山']];
+    const inB = [
+      [1, '乙群的地铁'],
+      [2, '乙群的番剧'],
+      [3, '乙群的爬山'],
+    ];
+    expect(texts(db, a.id)).toEqual(inA);
+    expect(texts(db, b.id)).toEqual(inB);
+    expect(found(db, b.id, '甲群', 5)).toEqual([]);
+    expect(found(db, a.id, '乙群', 5)).toEqual([]);
+
+    await index.reconcile();
+    expect(reconciled(entries)).toMatchObject([{ added: 2, updated: 0, deleted: 0 }]);
+    expect(texts(db, a.id)).toEqual([[1, '甲群的火锅'], [2, '甲群的烧烤'], ...inA]);
+    expect(texts(db, b.id)).toEqual(inB);
     db.check();
   });
 

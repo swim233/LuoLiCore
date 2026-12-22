@@ -490,7 +490,7 @@ export function openSearchDb(path: string): SearchDb {
   );
   const mergeSome = db.prepare("INSERT INTO messages_fts (messages_fts, rank) VALUES ('merge', ?)");
 
-  // 会话 id → 编号：查过、给过的记在这里（编号给了就不变，只在 forget 时去掉）
+  // 会话 id → 编号：查过、给过的记在这里（编号给了就不变，只在 forget 和事务回滚时去掉）
   const keys = new Map<string, number>();
   const existingKey = (conversationId: string): number | undefined => {
     const known = keys.get(conversationId);
@@ -507,6 +507,18 @@ export function openSearchDb(path: string): SearchDb {
     const key = Number(addConversation.get(conversationId)!.key);
     keys.set(conversationId, key);
     return key;
+  };
+  /**
+   * 在一个事务里写。回滚时把记着的编号都丢掉、用到时重查：这个事务里新给的编号，库里已经没有了，之后会给别的会话，
+   * 照旧用它写，两个会话的消息就混在一起
+   */
+  const write = (run: () => void): void => {
+    try {
+      transaction(db, 'BEGIN', run);
+    } catch (error) {
+      keys.clear();
+      throw error;
+    }
   };
 
   /** 序号的区间 [from, before) 换成主键的区间；before 不给时到这个会话的末尾 */
@@ -740,7 +752,7 @@ export function openSearchDb(path: string): SearchDb {
       if (chunks.length === 0) return;
       const key = keyFor(conversationId);
       touchKey(key);
-      transaction(db, 'BEGIN', () => {
+      write(() => {
         for (const chunk of chunks) {
           insertChunk.run(
             key,
@@ -755,7 +767,7 @@ export function openSearchDb(path: string): SearchDb {
     },
     remove(ids) {
       if (ids.length === 0) return;
-      transaction(db, 'BEGIN', () => {
+      write(() => {
         for (const id of ids) {
           touchChunk(id);
           deleteChunkVectors.run(id);
@@ -799,7 +811,7 @@ export function openSearchDb(path: string): SearchDb {
       epoch++;
       const removed = Number(dropVectors.run(config, limit).changes);
       if (removed < limit) {
-        transaction(db, 'BEGIN', () => {
+        write(() => {
           dropSkipped.run(config);
           dropConfig.run({ config });
         });
@@ -853,7 +865,7 @@ export function openSearchDb(path: string): SearchDb {
       const key = existingKey(conversationId);
       if (key === undefined) return;
       const [low, high] = idRange(key, 0);
-      transaction(db, 'BEGIN', () => {
+      write(() => {
         if (Number(dropConversation.run({ key, low, high }).changes) === 0) return;
         touchKey(key);
         dropConversationVectors.run(key);
@@ -866,7 +878,7 @@ export function openSearchDb(path: string): SearchDb {
     conversations() {
       return allConversations.all().map((row) => String(row.id));
     },
-    transaction: (run) => transaction(db, 'BEGIN', run),
+    transaction: write,
     search,
     rows(conversationId, filter, order, limit = -1) {
       const params = filterParams(conversationId, filter);
