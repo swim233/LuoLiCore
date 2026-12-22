@@ -6,6 +6,7 @@ import {
   RetryError,
   StreamProviderError,
   ToolChoiceViolationError,
+  toUIMessageChunk,
   toUIMessageStream,
   type LanguageModelUsage,
   type ModelMessage,
@@ -13,10 +14,10 @@ import {
   type ToolSet,
   type UIMessage,
 } from 'ai';
-import { errorFields, errorStatus } from './errors.js';
+import { errorFields, errorKind, errorStatus } from './errors.js';
 import { createMemoryFileStore, type FileStore } from './files.js';
 import { silentLogger, type Logger } from './logger.js';
-import type { Message, Usage } from './message.js';
+import type { Message, MessageChunk, Usage } from './message.js';
 import { addUsage, combineSteps, toUsage } from './model.js';
 import {
   drainStream,
@@ -79,6 +80,8 @@ type Part = TextStreamPart<ToolSet>;
 type DoneStep = Parameters<NonNullable<ToolLoop['onStepEnd']>>[0];
 /** 一次工具调用执行完的结果；没执行完就被中止时没有 */
 type ToolResult = { output: unknown } | { error: unknown } | undefined;
+/** 第 step 步的一次请求：收到的各段，和旁听它的（没有旁听、旁听出错时没有） */
+type Attempt = { step: number; parts: Part[]; watched: WorkerAttempt | undefined };
 
 /** 各步的用量从它加起：哪一项都没报 */
 const noUsage: LanguageModelUsage = {
@@ -111,6 +114,22 @@ export type WorkerOverflow = {
   save(conclusion: string): Promise<string>;
 };
 
+/** 旁听一次请求：收到的各段依次给它，写法同回复的流，没有 start-step */
+export type WorkerAttempt = (chunk: MessageChunk) => void;
+
+/**
+ * 旁听一个 worker 收到的流，由调用方给（留下过程、知道做到哪一步）。一步可能请求几次：输出途中出错 SDK 重来、断了接着
+ * 请求；写回给模型的只有其中几次。抛错只记一行日志，不影响 worker
+ */
+export type WorkerWatcher = {
+  /** 要做第 step 步（从 1 数）了，还没有收到什么；断了接着请求的那一步会再来一次 */
+  begin(step: number): void;
+  /** 第 step 步的一次请求开始有输出了，返回收这一次的 */
+  attempt(step: number): WorkerAttempt;
+  /** 第 step 步走完了：写回给模型的是 kept 这几次，这一步别的几次作废。没有走完就结束的那一步不调 */
+  done(step: number, kept: readonly WorkerAttempt[]): void;
+};
+
 /**
  * 一个 worker 怎么结束的。workerId 是它自己的 id（模型调用表、工具调用表、请求记录、日志里的 replyId）：
  * - completed：conclusion 是结论，usage 是它花的 token（服务端没报时没有）；
@@ -133,7 +152,7 @@ export type WorkerResult = { workerId: string } & (
  * 日志 worker.start、worker.end、worker.failed、worker.aborted 带会话 id、它自己的 id、派它的回复的 id（parentReplyId）、
  * 步数、耗时、token，不记工作说明和结论的内容；每次断了接着做记一行 worker.interrupted：第几次、断在第几步、错误的种类，
  * 接着的是收尾步时带 closing；改短没做成记一行 worker.shorten_failed，完整的结论没存成记一行 worker.overflow_failed，都带
- * 原因。从不抛错
+ * 原因；旁听出错记一行 worker.watch_failed（一个 worker 只记第一次，只有错误的种类：说明里可能带着内容）。从不抛错
  */
 export async function runWorker({
   conversation,
@@ -146,6 +165,7 @@ export async function runWorker({
   tools,
   timeoutMs,
   overflow,
+  watcher,
   now = new Date(),
   fileStore = createMemoryFileStore(),
   logger = silentLogger,
@@ -171,6 +191,8 @@ export async function runWorker({
   timeoutMs: number;
   /** 结论放不下的内容存到哪里，没有时不提 */
   overflow?: WorkerOverflow;
+  /** 旁听收到的流 */
+  watcher?: WorkerWatcher;
   /** 现在的时间，写进请求（本机时区） */
   now?: Date;
   /** 工具结果里的图片存在这里 */
@@ -228,6 +250,40 @@ export async function runWorker({
   });
   const record = toolCallRecorder({ store, replyId: workerId, logger, logFields });
 
+  let watchFailed = false;
+  /** 旁听的每个入口都经过它：出错只记第一次 */
+  function safely<T>(run: () => T): T | undefined {
+    try {
+      return run();
+    } catch (error) {
+      if (!watchFailed) {
+        watchFailed = true;
+        logger.error({ ...logFields, errorType: errorKind(error) }, 'worker.watch_failed');
+      }
+      return undefined;
+    }
+  }
+  const begin = (step: number) => safely(() => watcher?.begin(step));
+  const newAttempt = (step: number): Attempt => ({
+    step,
+    parts: [],
+    watched: safely(() => watcher?.attempt(step)),
+  });
+  /** 一段交给旁听的 */
+  const hear = ({ watched }: Attempt, part: Part) =>
+    safely(() => {
+      const chunk = watched && toUIMessageChunk<ToolSet, Message>(part, { onError: partError });
+      if (chunk) watched(chunk);
+    });
+  /** 这一步走完了，写回给模型的是这几次 */
+  const stepDone = (step: number, kept: readonly Attempt[]) =>
+    safely(() =>
+      watcher?.done(
+        step,
+        kept.flatMap(({ watched }) => watched ?? []),
+      ),
+    );
+
   // 到目前为止的消息、各步、合计用量：断了接着做、改短结论时接着往后加
   const system = workerInstruction(texts, workerDefaults.maxChars, overflow?.note);
   const messages: ModelMessage[] = [];
@@ -267,22 +323,30 @@ export async function runWorker({
     const done: DoneStep[] = [];
     // 当前这一步已经开始执行的工具。结果不从流里取：超时中止时流立即结束，刚执行完的可能还没到
     const ran = new Map<string, Promise<ToolResult>>();
-    // 当前这一步收到的各段。输出途中出错时 SDK 重来，作废的那几次不留；工具已经开始执行的那次除外（earlier）
-    let parts: Part[] = [];
-    let earlier: Part[][] = [];
-    const hasRun = (attempt: readonly Part[]) =>
-      attempt.some((part) => part.type === 'tool-call' && ran.has(part.toolCallId));
+    // 当前这一步的这次请求。输出途中出错时 SDK 重来，作废的那几次不留；工具已经开始执行的那次除外（earlier）
+    let attempt: Attempt | undefined;
+    let earlier: Attempt[] = [];
+    // 刚走完的那一步是哪次请求走完的
+    let finished: Attempt | undefined;
+    const hasRun = ({ parts }: Attempt) =>
+      parts.some((part) => part.type === 'tool-call' && ran.has(part.toolCallId));
     // SDK 在开始时和每次重来时各建一个
     const collect = () => {
-      if (hasRun(parts)) earlier.push(parts);
-      parts = [];
+      if (attempt) {
+        if (hasRun(attempt)) earlier.push(attempt);
+        attempt = newAttempt(attempt.step);
+      }
       return new TransformStream<Part, Part>({
         transform(part, controller) {
           if (part.type === 'start-step') {
-            parts = [];
+            attempt = newAttempt((attempt?.step ?? stepsBefore) + 1);
             earlier = [];
           }
-          parts.push(part);
+          if (attempt) {
+            attempt.parts.push(part);
+            if (part.type !== 'start-step') hear(attempt, part);
+            if (part.type === 'finish-step') finished = attempt;
+          }
           controller.enqueue(part);
         },
       });
@@ -318,13 +382,18 @@ export async function runWorker({
       fileStore,
       transient,
     );
+    if (tools.length === 0) begin(stepsBefore + 1);
     const result = call.stream(system, [...messages], {
       ...(tools.length === 0
         ? {}
         : {
             tools: toolSet,
             toolChoice: 'auto',
-            ...limit.loop,
+            prepareStep: (options) => {
+              const prepared = limit.loop.prepareStep(options);
+              begin(limit.step());
+              return prepared;
+            },
             // 出过错误段的那一步也可能正常结束、执行了工具：不让 SDK 自己往下走
             stopWhen: () => call.tracker.attemptFailed() || limit.loop.stopWhen(),
           }),
@@ -332,6 +401,7 @@ export async function runWorker({
         if (call.tracker.attemptFailed()) return;
         done.push(step);
         ran.clear();
+        if (finished) stepDone(finished.step, [finished]);
       },
       experimental_transform: collect,
     });
@@ -355,11 +425,20 @@ export async function runWorker({
       return { text: done.at(-1)?.text.trim() ?? '' };
     }
     // 断的那一步没有执行工具时整步不要，同回复；接着请求的就是这一步
-    if (ran.size > 0) {
-      for (const attempt of [...earlier, parts].filter(hasRun)) {
-        messages.push(...(await settledStep(attempt, ran, toolSet)));
+    if (ran.size > 0 && attempt) {
+      const results = new Map<string, ToolResult>();
+      for (const [toolCallId, result] of ran) results.set(toolCallId, await result);
+      const kept = [...earlier, attempt].filter(hasRun);
+      for (const each of kept) {
+        const parts = settledParts(each.parts, results);
+        // 结果可能没从流里来过，这里补上
+        for (const part of parts) {
+          if (part.type === 'tool-result' || part.type === 'tool-error') hear(each, part);
+        }
+        messages.push(...(await stepMessages(parts, toolSet)));
       }
-      const end = parts.find((part) => part.type === 'finish-step');
+      stepDone(attempt.step, kept);
+      const end = attempt.parts.find((part) => part.type === 'finish-step');
       steps.push({ text: '', toolCalls: [...ran.keys()], ...(end ? { usage: end.usage } : {}) });
     }
     return failure;
@@ -501,44 +580,35 @@ export async function runWorker({
   return result;
 }
 
+/** 断的那一步里一次请求收到的各段，执行完的工具在调用后面带上结果；没执行完的没有 */
+function settledParts(parts: readonly Part[], results: ReadonlyMap<string, ToolResult>): Part[] {
+  return parts.flatMap((part): Part[] => {
+    if (part.type === 'error' || part.type === 'abort') return [];
+    // 执行了的工具的结果以 results 为准，跟在它的调用后面
+    if (part.type === 'tool-result' || part.type === 'tool-error') {
+      return results.has(part.toolCallId) ? [] : [part];
+    }
+    const result = part.type === 'tool-call' ? results.get(part.toolCallId) : undefined;
+    if (!result) return [part];
+    const type = 'error' in result ? 'tool-error' : 'tool-result';
+    return [part, { ...part, ...result, type } as Part];
+  });
+}
+
 /**
  * 断的那一步写成接着请求的消息：思考、文字和工具调用照收到的，执行完的带结果，没执行完的以「工具调用未完成」结束，同回复
  * 被中止时的做法（见 settleToolParts）。工具要等模型的输出正常结束才开始执行，所以这时思考是完整的
  */
-async function settledStep(
-  parts: readonly Part[],
-  ran: ReadonlyMap<string, Promise<ToolResult>>,
-  tools: ToolSet,
-): Promise<ModelMessage[]> {
-  const results = new Map<string, ToolResult>();
-  for (const [toolCallId, result] of ran) results.set(toolCallId, await result);
+async function stepMessages(parts: readonly Part[], tools: ToolSet): Promise<ModelMessage[]> {
   const stream = new ReadableStream<Part>({
     start(controller) {
-      for (const part of parts) {
-        if (part.type === 'error' || part.type === 'abort') continue;
-        // 执行了的工具的结果以 ran 为准，跟在它的调用后面
-        if (
-          (part.type === 'tool-result' || part.type === 'tool-error') &&
-          ran.has(part.toolCallId)
-        ) {
-          continue;
-        }
-        controller.enqueue(part);
-        const result = part.type === 'tool-call' ? results.get(part.toolCallId) : undefined;
-        if (!result) continue;
-        const type = 'error' in result ? 'tool-error' : 'tool-result';
-        controller.enqueue({ ...part, ...result, type } as Part);
-      }
+      for (const part of parts) controller.enqueue(part);
       controller.close();
     },
   });
   let message: UIMessage | undefined;
   for await (const state of readUIMessageStream({
-    stream: toUIMessageStream({
-      stream,
-      // 工具的错误都已换成 ToolError，message 就是模型看到的说明
-      onError: (error) => (error instanceof Error ? error.message : String(error)),
-    }),
+    stream: toUIMessageStream({ stream, onError: partError }),
   })) {
     message = state;
   }
@@ -547,6 +617,9 @@ async function settledStep(
     { tools },
   );
 }
+
+/** 工具的错误都已换成 ToolError（不合规的调用的是文字），message 就是模型看到的说明 */
+const partError = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * 这次失败是断了（等输出超时、连接断开、可重试的错误重试用完、输出途中的错误），再请求一次可能就好。请求本身不对、key 不对

@@ -563,12 +563,17 @@ export async function testService({
     avatars,
     // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
     captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
+    workersOf: (replyId) => workers?.panel.ofReply(replyId) ?? new Map(),
     redact,
   });
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
   const lastReply = await storage.lastReply();
   const events = createEvents({
-    hello: () => ({ ...statusOf(), live: live.snapshot() }),
+    hello: () => ({
+      ...statusOf(),
+      live: live.snapshot(),
+      workers: workers?.panel.running() ?? [],
+    }),
     logger,
     heartbeat,
     backlogLimit,
@@ -697,6 +702,9 @@ export async function testService({
       fileStore,
       saved: savedFiles,
       sendFiles: sendFileDeps,
+      redact,
+      summarize,
+      broadcast: (row) => events.broadcast('worker', row),
       logger,
       clock,
     });
@@ -845,6 +853,7 @@ export async function testService({
     logger,
     chats,
     tasks,
+    workers: workers?.panel,
     fileStore,
     settings: settings && {
       read: () =>

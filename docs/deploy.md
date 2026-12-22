@@ -294,6 +294,7 @@ sudo systemctl restart luoli
 ### 备份
 
 - 每天 4:30 到 5:00 之间一次（按 `luoli-backup.timer` 里写的时区，见第 3 步「装上样例文件」），每次更新前也一次，放在 `/srv/luoli/backups/<UTC 时间>/`，留 7 天。备份 `luoli.db`、`web.db`、`feeds.db`、`workers.db`、`settings.json`、`prompts/`（面板里改过的提示词）、`plugins/`（数据目录的插件）和人设文件（`LUOLI_PROMPT` 指向的，备份里用它原来的文件名）；`requests.db`（最大，只是记录）、`search.db`（能从 `luoli.db` 重建）、`files/`（图片、文件）、`worker-files/`（worker 存的文件，最多留 30 天）、`.env` 不备份。还没有的（比如没改过提示词就没有 `prompts/`）跳过。
+- `workers.db` 里有 worker 每一步的过程，留 30 天，也跟着备份：走十来步、每步读两个网页的一个约 100 KB，每天派十个时，每份备份大约多 30 MB。里面有群里的话和网页的内容，和 `luoli.db` 一样当隐私看。
 - 手动备份一次：`sudo systemctl start luoli-backup.service`（备份脚本以 root 运行时报错退出：那样会在数据目录里留下 root 的文件，核心服务打不开库）。
 - 看上次、下次什么时候：`systemctl list-timers luoli-backup.timer`；结果：`sudo journalctl -u luoli-backup -n 20`。
 - 备份就在同一台服务器上：服务器整个坏了，备份也一起没了（拷到别处不做）。

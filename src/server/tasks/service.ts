@@ -764,11 +764,12 @@ export function createTaskService({
      * worker 的事件写进会话，合成一次触发交给前端（和任务到点走同一条路）。写之前先问前端收不收，不收的什么都不做
      * （refused）；这次运行里这个平台没有入口的也不写（unreachable，如没启动的 Telegram），写不进去时是 failed。
      * 已经写过的（上次写了、她还没开始回复就退出了）不再写第二遍，只补一次触发；写过、她已经看不到的由调用方先换
-     * 一个 id（见 eventLost）
+     * 一个 id（见 eventLost）。reply 为 false 时只写，不触发
      */
     async workerEvents(
       conversationId: string,
       events: readonly WorkerEvent[],
+      { reply = true }: { reply?: boolean } = {},
     ): Promise<'handed' | 'refused' | 'unreachable' | 'failed'> {
       await openReady;
       return exclusive(async () => {
@@ -795,7 +796,7 @@ export function createTaskService({
           fromSeq ??= entry?.seq;
           tasks.push({ id: --otherEventId, event: type, ...task });
         }
-        await deliver(conversationId, tasks, fromSeq);
+        if (reply) await deliver(conversationId, tasks, fromSeq);
         return 'handed';
       });
     },

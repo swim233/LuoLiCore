@@ -213,8 +213,10 @@ export { generateTitle, type TitleMessage, type TitleResult, type TitleSettings 
 export {
   runWorker,
   workerDefaults,
+  type WorkerAttempt,
   type WorkerOverflow,
   type WorkerResult,
   type WorkerSettings,
+  type WorkerWatcher,
 } from './worker.js';
 export { firstWords, wordCount } from './word-count.js';

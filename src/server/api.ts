@@ -41,7 +41,10 @@ import type {
   TasksResponse,
   TelegramUsersResponse,
   TodaySummary,
+  WorkerDetail,
+  WorkerRow,
 } from './types.js';
+import type { Workers } from './worker/service.js';
 import type { PluginStatuses } from './plugin-host/declaration.js';
 import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.js';
 import type { EmbeddingTest } from './history/embedding.js';
@@ -338,6 +341,29 @@ export function taskRoutes({ tasks, views }: { tasks: Pick<TaskService, 'cancel'
       ? c.json<CancelTaskResponse>(row)
       : c.json<ErrorResponse>({ error: '没有这个任务' }, 404);
   });
+}
+
+/**
+ * worker 的接口（挂在 /api 下，经过访问控制），见 types.ts 的 WorkerDetail：
+ * - GET  /workers/:ref           WorkerDetail
+ * - POST /workers/:ref/stop  {} → WorkerRow（中止以后的那一行，同时推 worker 事件）
+ * 编号的认法同工具里的（见核心的 parseRef）；认不出、没有的 404，中止时已经结束的 409，都是 ErrorResponse
+ */
+export function workerRoutes({ workers }: { workers: Pick<Workers['panel'], 'detail' | 'stop'> }) {
+  const workerRef = z.object({ ref: z.string().min(1).max(100) });
+  const missing = (c: Context) => c.json<ErrorResponse>({ error: '未找到此 worker' }, 404);
+  return new Hono()
+    .get('/workers/:ref', zValidator('param', workerRef, invalid), (c) => {
+      const detail = workers.detail(c.req.valid('param').ref);
+      return detail ? c.json<WorkerDetail>(detail) : missing(c);
+    })
+    .post('/workers/:ref/stop', zValidator('param', workerRef, invalid), (c) => {
+      const result = workers.stop(c.req.valid('param').ref);
+      if (result.ok) return c.json<WorkerRow>(result.row);
+      return result.reason === 'missing'
+        ? missing(c)
+        : c.json<ErrorResponse>({ error: '此 worker 已结束' }, 409);
+    });
 }
 
 /** 设置的接口要用的：读整份的内容、当前的设置（改它）、测试连接、核心服务是不是正在退出 */

@@ -36,13 +36,17 @@ import {
   type TaskService,
   type WorkerEvent,
 } from '../tasks/service.js';
-import type { LiveTask } from '../types.js';
+import type { Summarize } from '../tool-summary.js';
+import type { LiveTask, WorkerRow } from '../types.js';
+import { createWorkerPanel, type WorkerPanel } from './panel.js';
+import { createProcesses } from './process.js';
 import {
   endedText,
   excerptOf,
   latestOf,
   saveTextNote,
   saveTextWhenShortening,
+  stoppedEventText,
   voidedText,
   wholeConclusionName,
   wholeConclusionText,
@@ -52,7 +56,7 @@ import {
 import type { WorkerEnding, WorkerOrigin, WorkerRecord, WorkersDb } from './workers-db.js';
 
 // 做 worker 的那一层：给它配工具和设置，交给核心去做（runWorker）；60 秒没做完的转到后台，做完以后叫她来说；中止；核心服务
-// 退出、重启时怎么办。正在做的在内存里，每个另在 workers.db 记一行。
+// 退出、重启时怎么办。正在做的在内存里，每个另在 workers.db 记一行。过程在 process.ts，给面板看的在 panel.ts。
 //
 // 一批：同一次回复派出、转到了后台的。那次回复结束了（不管怎么结束）、这一批也都结束了，才写一条事件、交给前端当作一次触发，
 // 走任务到点那条路。中止的不算在里面。
@@ -86,7 +90,7 @@ const withheld: ReadonlySet<string> = new Set([
 ]);
 
 /** 派一个 worker：谁派的（会话、回复、那次回复不带的工具）照工具上下文里的给，谁要求的照 originOf 给 */
-export type WorkerRequest = Pick<ToolContext, 'replyId' | 'removedTools'> & {
+export type WorkerRequest = Pick<ToolContext, 'replyId' | 'toolCallId' | 'removedTools'> & {
   conversation: ToolContext['conversation'] & { id: string };
   /** 谁要求的、什么引起的（见 originOf）；要求的时间由这里照最后那条消息的时间填 */
   origin: WorkerOrigin;
@@ -95,8 +99,9 @@ export type WorkerRequest = Pick<ToolContext, 'replyId' | 'removedTools'> & {
   abortSignal: AbortSignal;
 };
 
-/** 等到的结果，结论后面带着它存的文件；background 是转到后台了 */
-export type DispatchResult = WorkerResult | { outcome: 'background'; ref: string };
+/** 等到的结果，结论后面带着它存的文件；background 是转到后台了，stopped 是等的时候在面板上被中止了 */
+export type DispatchResult =
+  WorkerResult | { outcome: 'background'; ref: string } | { outcome: 'stopped' };
 
 export type Workers = {
   /**
@@ -121,6 +126,10 @@ export type Workers = {
     tail(conversationId: string, tools: readonly string[]): string | undefined;
     usage(tasks: readonly LiveTask[] | undefined): Usage | undefined;
   };
+  /** 给面板的（见 panel.ts），另有在面板上中止：编号写得不对、没有的是 missing，已经结束的是 ended */
+  readonly panel: Pick<WorkerPanel, 'running' | 'detail' | 'ofReply'> & {
+    stop(ref: string): { ok: true; row: WorkerRow } | { ok: false; reason: 'missing' | 'ended' };
+  };
   /** 旁听每次回复：知道谁在进行、什么引起的、什么时候结束 */
   readonly replyListener: ReplyListener;
   /** 设置改了：会话不收了（移出白名单）的，在后台执行的停掉，不说 */
@@ -132,16 +141,17 @@ export type Workers = {
   start(): Promise<void>;
   /** 开始退出：不再写事件；后台的中止，记录里仍是执行中，留给下次启动 */
   close(): void;
-  /** 等还没结束的都结束（中止以后还要一小会儿收尾、记账），正在写的事件也写完，正在清的文件也清完 */
+  /** 等还没结束的都结束（中止以后还要一小会儿收尾、记账），正在写的事件、过程也写完，正在清的文件也清完 */
   settled(): Promise<void>;
 };
 
 /** 一个还没结束的 worker */
 type Job = {
+  /** 和库里的一起改：转到后台、结束 */
   worker: WorkerRecord;
   /** 转到后台了 */
   background: boolean;
-  /** 被她中止了，或者会话不收了：结果不再要 */
+  /** 被她、在面板上中止了，或者会话不收了：结果不再要 */
   stopped: boolean;
   abort: AbortController;
   /** 全部结束（记完了账） */
@@ -178,6 +188,9 @@ export function createWorkers({
   fileStore,
   saved,
   sendFiles,
+  redact,
+  summarize,
+  broadcast,
   logger,
   clock = systemClock,
 }: {
@@ -193,14 +206,31 @@ export function createWorkers({
   saved: SavedFiles;
   /** 发送工具用的那一份：下载、会话的平台发不发得了（开始时才取） */
   sendFiles: () => SendFilesDeps;
+  /** 过程里工具的报错抹掉 key、token，工具调用的一句话和显示名：和「此刻」用同一个 */
+  redact: (text: string) => string;
+  summarize: Summarize;
+  /** 推一个 worker 事件给面板 */
+  broadcast: (row: WorkerRow) => void;
   logger: Logger;
   clock?: Clock;
 }): Workers {
   const { saveFile, saveTextFile } = createSaveFileTools(sendFiles);
   const jobs = new Map<string, Job>();
+  const processes = createProcesses({ db, logger, now: () => clock.now(), redact, summarize });
+  const panel = createWorkerPanel({
+    db,
+    saved,
+    processes,
+    current: jobs,
+    broadcast,
+    clock,
+    logger,
+  });
   const replies = new Map<string, Replying>();
   /** 正在写事件的几批（派它们的回复的 id） */
   const telling = new Map<string, Promise<void>>();
+  /** 正在写的「在面板上被中止了」的事件 */
+  const noting = new Set<Promise<void>>();
   /** 事件写好、交给前端了，还没有回复看到的（按会话，编号） */
   const handed = new Map<string, string[]>();
   let closing = false;
@@ -267,6 +297,7 @@ export function createWorkers({
       prompts,
       tools,
       timeoutMs: workerTimeoutMs,
+      watcher: processes.watch(job.worker, () => panel.changed(job.worker.ref)),
       ...(savesText
         ? {
             overflow: {
@@ -300,6 +331,7 @@ export function createWorkers({
     request: WorkerRequest,
   ): Promise<WorkerResult> {
     jobs.set(job.worker.ref, job);
+    panel.changed(job.worker.ref);
     const result = run(job, store, request).then(
       (ended) => {
         finish(job, endingOf(ended));
@@ -326,10 +358,13 @@ export function createWorkers({
     const { ref, conversationId } = job.worker;
     if (!(await tasks().reachable(conversationId))) return result;
     const first = await Promise.race([result, waited]);
-    // 到时间的同时做完了、回复被中止了：照等到的结果
-    if (first !== 'waited' || abortSignal.aborted || !jobs.has(ref)) return result;
+    // 到时间的同时做完了、被中止了：照等到的结果
+    if (first !== 'waited' || abortSignal.aborted || job.stopped || !jobs.has(ref)) return result;
+    const at = now();
+    db.toBackground(ref, at);
     job.background = true;
-    db.toBackground(ref, now());
+    job.worker = { ...job.worker, backgroundAt: at };
+    panel.changed(ref);
     logger.info(fieldsOf(job.worker), 'worker.background');
     // 正在退出：留给下次启动认
     if (closing) job.abort.abort(shutdownReason());
@@ -337,12 +372,30 @@ export function createWorkers({
     return { outcome: 'background', ref };
   }
 
-  /** 记下怎么结束的，看这一批是不是都结束了。退出时中止的后台的不记，留给下次启动认 */
+  /**
+   * 记下怎么结束的，看这一批是不是都结束了。退出时中止的后台的不记，留给下次启动认。记不进去时只记日志：还在等的照样
+   * 拿到结论，后台的库里仍是执行中，下次启动时作废
+   */
   function finish(job: Job, ending: WorkerEnding): void {
-    const { ref, replyId } = job.worker;
+    const { ref, replyId, workerId } = job.worker;
     jobs.delete(ref);
-    if (job.stopped || (closing && job.background && ending.status === 'aborted')) return;
-    db.end(ref, now(), ending);
+    processes.end(workerId);
+    if (job.stopped) {
+      // 中止的那一刻已经推过；中止以后才走完的那一步现在算进去了
+      panel.ended(job.worker);
+      return;
+    }
+    if (closing && job.background && ending.status === 'aborted') return;
+    const endedAt = now();
+    job.worker = { ...job.worker, ...ending, endedAt };
+    try {
+      db.end(ref, endedAt, ending);
+    } catch (error) {
+      logger.error({ ...fieldsOf(job.worker), ...errorFields(error) }, 'worker.record_failed');
+      panel.ended(job.worker);
+      return;
+    }
+    panel.ended(job.worker);
     tell(replyId);
   }
 
@@ -352,7 +405,7 @@ export function createWorkers({
     if (inBackground((worker) => worker.replyId === replyId).length > 0) return;
     const untold = db
       .batch(replyId)
-      .filter(({ status, told }) => told === undefined && status !== 'aborted');
+      .filter(({ status, told }) => told === undefined && !['aborted', 'running'].includes(status));
     if (untold.length === 0) return;
     const task = say(untold)
       .catch((error: unknown) => {
@@ -430,9 +483,43 @@ export function createWorkers({
     logger.warn({ ...fields, reason: result }, 'worker.announce_skipped');
   }
 
-  function halt(job: Job, reason: 'tool' | 'not_accepted'): void {
+  /**
+   * 后台的在面板上被中止了：写进会话，不触发。有人问起时她答得上，没人问就不提（用户定的）。她自己中止的不用写，工具的
+   * 结果里有
+   */
+  function noteStopped(worker: WorkerRecord): void {
+    const { conversationId, ref, instructions } = worker;
+    const fields = fieldsOf(worker);
+    const task = tasks()
+      .workerEvents(
+        conversationId,
+        [
+          {
+            id: generateId(),
+            type: 'worker',
+            text: stoppedEventText(worker),
+            ref: formatRef(ref),
+            action: excerptOf(instructions),
+          },
+        ],
+        { reply: false },
+      )
+      .then((result) => {
+        if (result !== 'handed') logger.warn({ ...fields, reason: result }, 'worker.note_skipped');
+      })
+      .catch((error: unknown) => {
+        logger.error({ ...fields, ...errorFields(error) }, 'worker.note_failed');
+      })
+      .finally(() => noting.delete(task));
+    noting.add(task);
+  }
+
+  function halt(job: Job, reason: 'tool' | 'panel' | 'not_accepted'): void {
+    const endedAt = now();
+    db.end(job.worker.ref, endedAt, { status: 'aborted' });
     job.stopped = true;
-    db.end(job.worker.ref, now(), { status: 'aborted' });
+    job.worker = { ...job.worker, status: 'aborted', endedAt };
+    panel.ended(job.worker);
     if (reason === 'not_accepted') db.setTold([job.worker.ref], 'refused');
     logger.info({ ...fieldsOf(job.worker), reason }, 'worker.stopped');
     job.abort.abort(new DOMException('worker 被中止', 'AbortError'));
@@ -513,6 +600,7 @@ export function createWorkers({
             workerId: generateId(),
             conversationId: conversation.id,
             replyId,
+            ...(request.toolCallId === undefined ? {} : { toolCallId: request.toolCallId }),
             origin: await timed(store, request.origin),
             instructions: request.instructions,
             startedAt,
@@ -523,6 +611,7 @@ export function createWorkers({
           done: Promise.resolve(),
         };
         const result = await wait(job, launch(job, store, request), waited, abortSignal);
+        if (job.stopped && result.outcome !== 'background') return { outcome: 'stopped' };
         return result.outcome === 'completed'
           ? { ...result, conclusion: withFiles(result.conclusion, saved.of(job.worker.workerId)) }
           : result;
@@ -548,6 +637,23 @@ export function createWorkers({
       for (const job of stopped) halt(job, 'tool');
       for (const job of stopped) tell(job.worker.replyId);
       return { ok: true, stopped: stopped.map(({ worker }) => worker) };
+    },
+
+    panel: {
+      running: panel.running,
+      detail: panel.detail,
+      ofReply: panel.ofReply,
+      stop(text) {
+        const ref = parseRef(text) ?? '';
+        const job = jobs.get(ref);
+        if (!job || job.stopped) return { ok: false, reason: db.get(ref) ? 'ended' : 'missing' };
+        halt(job, 'panel');
+        if (job.background) {
+          noteStopped(job.worker);
+          tell(job.worker.replyId);
+        }
+        return { ok: true, row: panel.rowOf(job.worker) };
+      },
     },
 
     active: (replyId) =>
@@ -614,6 +720,7 @@ export function createWorkers({
     close() {
       closing = true;
       if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
+      panel.close();
       for (const job of inBackground(() => true)) {
         job.abort.abort(shutdownReason());
       }
@@ -621,7 +728,7 @@ export function createWorkers({
 
     async settled() {
       await Promise.allSettled([...jobs.values()].map(({ done }) => done));
-      await Promise.all(telling.values());
+      await Promise.all([...telling.values(), ...noting, processes.close()]);
       await sweeping;
     },
   };

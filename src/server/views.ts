@@ -60,6 +60,7 @@ import type {
   TelegramUser,
   TodaySummary,
   ToolResultInfo,
+  WorkerRow,
 } from './types.js';
 import type { Avatars } from './avatars.js';
 import type { WebState } from './web-state.js';
@@ -96,6 +97,7 @@ export function createViews({
   monitorView = () => undefined,
   avatars,
   captions,
+  workersOf = () => new Map(),
   redact,
 }: {
   storage: Storage;
@@ -113,6 +115,8 @@ export function createViews({
   monitorView?: (task: Task) => TaskMonitor | undefined;
   /** 图片的描述此刻的样子（核心的描述队列，看图层的描述那一块）；不给时图片的详情里都没有描述 */
   captions?: Pick<Captioner, 'lookup'>;
+  /** 一次回复派出的 worker，按是哪次工具调用；不给时都没有 */
+  workersOf?: (replyId: string) => ReadonlyMap<string, WorkerRow>;
   /** 抹掉工具的错误说明里的 key、token（和「此刻」用同一个）；存着的是原文，给出去时才抹 */
   redact: (text: string) => string;
 }) {
@@ -235,14 +239,20 @@ export function createViews({
     // 消息是核心写的，形状本来就对；这里仍不完全信它，一条坏消息不拖垮整批
     const stored: Record<string, unknown> = isRecord(entry.message) ? entry.message : {};
     const parts: unknown[] = Array.isArray(stored.parts) ? stored.parts : [];
+    const replyId =
+      stored.role === 'assistant' && typeof stored.id === 'string' ? stored.id : undefined;
     const durations =
-      stored.role === 'assistant' && typeof stored.id === 'string'
-        ? toolDurations(
+      replyId === undefined
+        ? new Map<string, number>()
+        : toolDurations(
             parts,
-            calls.filter((call) => call.replyId === stored.id),
-          )
-        : new Map<string, number>();
-    const { parts: trimmed, tools } = trimTools(parts, { summarize, durations, redact });
+            calls.filter((call) => call.replyId === replyId),
+          );
+    const workers =
+      replyId !== undefined && parts.some((part) => isRecord(part) && isToolPart(part))
+        ? workersOf(replyId)
+        : new Map<string, WorkerRow>();
+    const { parts: trimmed, tools } = trimTools(parts, { summarize, durations, workers, redact });
     const task = stored.role === 'user' ? await eventTask(stored.metadata) : undefined;
     return {
       seq: entry.seq,
@@ -622,17 +632,20 @@ function preview(last: NonNullable<ConversationOverview['last']>): MessagePrevie
 
 /**
  * 工具结果的文字太长时截短；记下每个结果原来的长度、显示名、给界面看的一句话（用截短之前的结果）、
- * 耗时（durations，按调用 id）。错误说明先抹掉秘密（redact），长度是抹过以后的。不是对象的段、形状不对的字段原样放过
+ * 耗时（durations，按调用 id）、派出的 worker（workers，同样按调用 id）。错误说明先抹掉秘密（redact），长度是抹过以后的。
+ * 不是对象的段、形状不对的字段原样放过
  */
 function trimTools(
   parts: readonly unknown[],
   {
     summarize,
     durations,
+    workers,
     redact,
   }: {
     summarize: Summarize;
     durations: ReadonlyMap<string, number>;
+    workers: ReadonlyMap<string, WorkerRow>;
     redact: (text: string) => string;
   },
 ): {
@@ -648,10 +661,12 @@ function trimTools(
       const summary = summarize(name, part.input, output);
       const title = summarize.title(name);
       const durationMs = durations.get(id);
+      const worker = workers.get(id);
       return {
         ...(title !== undefined ? { title } : {}),
         ...(summary !== undefined ? { summary } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(worker ? { worker } : {}),
       };
     };
     if (part.state === 'output-error') {

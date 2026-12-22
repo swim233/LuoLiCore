@@ -8,7 +8,7 @@ import type { WorkerRecord } from './workers-db.js';
 
 // worker 转到后台以后发给她的字：没做完时工具的结果、做完和作废的事件、请求末尾的 <workers> 那一块、中止的结果和报错。都是
 // 用户逐段审过的（.grill/worker/brief-r4.md 的 Q3、Q4、Q7；自行决定的那一行在 .handoff/worker/step-3/questions.md）。另有
-// 文件的几句（同一份的 Q4、Q5，和 .handoff/worker/step-4/questions.md）
+// 文件的几句（同一份的 Q4、Q5，和 .handoff/worker/step-4/questions.md），在面板上中止的两句（.handoff/worker/step-5/questions.md）
 
 /** 摘录工作说明时最多几个字（数法见核心的 word-count.ts） */
 const excerptWords = 100;
@@ -145,6 +145,18 @@ export const stoppedText = (workers: readonly WorkerRecord[]) =>
   [
     `已中止 ${workers.length} 个 worker：`,
     ...workers.map(({ ref, instructions }) => `- ${formatRef(ref)}：${excerptOf(instructions)}`),
+  ].join('\n');
+
+/** 她还在等的时候在面板上被中止了：她那次调用的报错 */
+export const stoppedOnPanelText = 'worker 已在面板上被中止，没有结论。不要自行重新分派。';
+
+/** 后台的在面板上被中止了：写进会话的事件正文，只写不触发 */
+export const stoppedEventText = ({ ref, instructions }: WorkerRecord) =>
+  [
+    '以下 worker 已在面板上被中止，不会有结论。无需主动告知；有人问起时据此回答，不要自行重新分派。',
+    '',
+    `worker ${formatRef(ref)}`,
+    `工作说明：${instructions.trim()}`,
   ].join('\n');
 
 /** 有不是此会话正在后台执行的编号 */

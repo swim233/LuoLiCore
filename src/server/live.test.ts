@@ -961,12 +961,14 @@ describe('服务的状态', () => {
       assistant: { name: '洛璃', wakeWords: [] },
       web: { author: 'Alice' },
       live: { seq: 0, replies: [] },
+      workers: [],
     });
     const health = (await (await service.request('/api/health')).json()) as ServiceStatus;
     expect(health).toEqual({
       ...watcher.hello,
       uptimeSeconds: health.uptimeSeconds,
       live: undefined,
+      workers: undefined,
     });
   });
 

@@ -586,7 +586,14 @@ const status = createStatus({
 // 网页服务的数据与实时事件。写入经过包了一层的存储时，变化转成 SSE 事件推给面板；
 // 连上时先发状态与现场
 const events = config.web
-  ? createEvents({ hello: () => ({ ...status.status(), live: live.snapshot() }), logger })
+  ? createEvents({
+      hello: () => ({
+        ...status.status(),
+        live: live.snapshot(),
+        workers: workers.panel.running(),
+      }),
+      logger,
+    })
   : undefined;
 // 白名单里 id 的名称：Telegram 会话的标题，用到时现读
 const names = () => telegramNames(storage, logger);
@@ -687,6 +694,8 @@ const views =
     ...(avatars ? { avatars } : {}),
     // 看图层的描述：描述的队列在下面建好，用到时才取
     captions: { lookup: (urls) => captioner.lookup(urls) },
+    // 历史里分派 worker 的调用带着它派出的那个（worker 那一层在下面建好，用到时才取）
+    workersOf: (replyId) => workers.panel.ofReply(replyId),
     redact,
   });
 const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
@@ -758,6 +767,9 @@ const workers = createWorkers({
   fileStore,
   saved: savedFiles,
   sendFiles: () => sendFiles,
+  redact,
+  summarize,
+  broadcast: (row) => events?.broadcast('worker', row),
   logger,
 });
 const sessions = createSessions({
@@ -887,6 +899,7 @@ if (config.web && events && views && webState) {
     logger,
     chats,
     tasks: taskService,
+    workers: workers.panel,
     fileStore,
     settings: {
       read: () =>

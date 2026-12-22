@@ -267,6 +267,8 @@ export type ToolResultInfo = {
   summary?: string;
   /** 用了多少毫秒，取自工具调用表；对不上时没有。参数不对、调了不存在的工具（没有执行）为 0 */
   durationMs?: number;
+  /** 这次调用派出的 worker 此刻的样子；不是分派 worker、没派成、记录已经清理掉的没有。之后的变化见 worker 事件 */
+  worker?: WorkerRow;
 };
 
 export type ImageInfo = {
@@ -686,6 +688,82 @@ export type LiveEvent =
        */
       discarded?: true;
     });
+
+// ─── worker ──────────────────────────────────────────────────────────────
+
+/**
+ * 一个 worker 的状态：执行中（派它的那次回复在等）；后台执行中；已完成；执行失败；已中止；已作废（核心服务重启时没做完）
+ */
+export type WorkerState = 'running' | 'background' | 'completed' | 'failed' | 'aborted' | 'voided';
+
+/**
+ * 她派出的一个 worker 此刻的样子。SSE 的 worker 事件推一整行（开始、进到下一步、开始和结束一次工具调用、转到后台、结束时；
+ * 同一个 worker 一秒最多推一次，结束的那次马上推），连上时 hello 里带着正在做的，历史消息里分派它的那次调用也带着
+ * （ToolResultInfo.worker）。结束满 30 天的清理掉，之后哪里都没有
+ */
+export type WorkerRow = {
+  /** 编号，给人看的写法，如 #a3f9c2。放进接口的路径时带不带 # 都认（带的要编码成 %23） */
+  ref: string;
+  conversationId: string;
+  /** 派它的那次回复（写进历史后就是那条助手消息的 id） */
+  replyId: string;
+  /** 是那次回复里的哪次工具调用（toolCallId）；这个功能以前派的没有 */
+  toolCallId?: string;
+  /** 工作说明的开头，一行，最多 100 字（末尾加「…」） */
+  excerpt: string;
+  status: WorkerState;
+  /** 开始、结束的时间，ISO；还在做时没有 endedAt */
+  startedAt: string;
+  endedAt?: string;
+  /** 做到第几步，从 1 数；结束以后是走完的最后一步。还没开始第一步、没有留下过程的没有 */
+  step?: number;
+  /** 正在执行的工具（最近开始、还没结束的那个）；此刻没有在执行工具时没有。title 见 ToolResultInfo.title */
+  tool?: { name: string; title?: string };
+  /** 花的 token；已完成、模型服务报了才有 */
+  usage?: Usage;
+};
+
+/** 过程里的一段，样子同「此刻」现场里的；思考、文字另外最多留 4000 个字符，chars 是原来的总长度，truncated 是截短了 */
+export type WorkerPart =
+  LiveTool | ((LiveReasoning | LiveText) & { chars: number; truncated: boolean });
+
+/**
+ * 过程里的一步（向模型发一次请求）。输出途中出错重来的、断了接着请求的，作废的半截不在里面。整步太大（存成 JSON 超过
+ * 100 KB）时，从最后一个工具往前去掉结果的文字（output.text 是空的，truncated 为 true），还不够再去掉参数（input 是「…」）
+ */
+export type WorkerStep = {
+  step: number;
+  parts: WorkerPart[];
+  /** 去掉结果和参数还是太大，末尾有这么多段没有留下；平时没有 */
+  omitted?: number;
+};
+
+/** worker 存的一个文件。只列出来，不能从面板下载 */
+export type WorkerFile = {
+  /** 编号，写法同 WorkerRow.ref */
+  ref: string;
+  name: string;
+  mediaType: string;
+  bytes: number;
+};
+
+/**
+ * GET /api/workers/:ref 的返回：那一行，加上工作说明的全文、结论或失败的原因、过程、存的文件。正在做的，过程的最后一步
+ * 可能还没走完；开着详情时收到这个 worker 的 worker 事件就重新取一次。没有这个编号、清理掉了的 404。
+ * POST /api/workers/:ref/stop（请求体 {}）中止它，还在等的、在后台的都行，返回中止以后的 WorkerRow；没有的 404，已经
+ * 结束的 409
+ */
+export type WorkerDetail = WorkerRow & {
+  instructions: string;
+  /** 已完成的才有：结论的全文 */
+  conclusion?: string;
+  /** 执行失败的才有：原因 */
+  error?: string;
+  /** 按先后；这个功能以前派的是空的 */
+  steps: WorkerStep[];
+  /** 按存的先后 */
+  files: WorkerFile[];
+};
 
 // ─── 对话（网页会话与 CLI 会话）──────────────────────────────────────────
 
@@ -1507,7 +1585,11 @@ export type PromptProblem = {
 export type PromptSaveError = ErrorResponse & { problems?: PromptProblem[] };
 
 /** SSE 的 hello：服务此刻的状态，加上现场 */
-export type Hello = ServiceStatus & { live: LiveSnapshot };
+export type Hello = ServiceStatus & {
+  live: LiveSnapshot;
+  /** 正在做的 worker，按派出的先后。核心服务总会给 */
+  workers?: WorkerRow[];
+};
 
 // ─── 记忆（ADR-0019）──────────────────────────────────────────────────────
 
@@ -1762,6 +1844,8 @@ export type ServerEvents = {
    * 一个任务新建或变了（到点、完成、取消；改了时区时任务列表里的每一个，ADR-0034）：这一行的新样子，按 id 整行替换
    */
   task: TaskRow;
+  /** 一个 worker 开始、有了进展、转到后台、结束：这一行的新样子，按 ref 整行替换，见 WorkerRow */
+  worker: WorkerRow;
   /**
    * 设置改了（ADR-0016）：各项的新样子，整份替换。hello 不带设置，连上（含重连）以后自己 GET 一次
    * /api/settings

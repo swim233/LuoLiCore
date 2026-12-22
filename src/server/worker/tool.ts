@@ -10,7 +10,13 @@ import type { ServiceInfo } from '../services/layer.js';
 import { serviceList } from '../services/tools.js';
 import { requestedTriggers } from '../tasks/service.js';
 import { stopWorkerToolName, workerTimeoutMs, workerToolName, type Workers } from './service.js';
-import { backgroundText, excerptOf, notRunningText, stoppedText } from './texts.js';
+import {
+  backgroundText,
+  excerptOf,
+  notRunningText,
+  stoppedOnPanelText,
+  stoppedText,
+} from './texts.js';
 
 // 派 worker 的工具 run_worker「分派 worker」和中止的工具 stop_worker「中止 worker」。派出以后最多等 60 秒：做完了结果就是
 // 结论，没做完转到后台（见 service.ts）。由核心服务提供，接在最后；开关（LUOLI_WORKER）关着时这一次回复不给（设置来源的
@@ -100,6 +106,7 @@ export function createRunWorkerTool(
       const result = await workers().dispatch({
         conversation: { ...ctx.conversation, id },
         replyId: ctx.replyId,
+        ...(ctx.toolCallId === undefined ? {} : { toolCallId: ctx.toolCallId }),
         origin: { ...origin, triggers: requested.triggers },
         ...(ctx.removedTools ? { removedTools: ctx.removedTools } : {}),
         instructions,
@@ -113,6 +120,8 @@ export function createRunWorkerTool(
           return backgroundText(result.ref);
         case 'failed':
           throw new ToolError(`worker 执行失败：${result.reason}`);
+        case 'stopped':
+          throw new ToolError(stoppedOnPanelText);
         case 'aborted':
           throw ctx.abortSignal.reason;
       }

@@ -21,15 +21,18 @@ import type { ServiceDefinition } from '../../plugin-api.js';
 import { createHistoryIndex, type HistoryIndex } from '../history/indexer.js';
 import { openSearchDb } from '../history/search-db.js';
 import { declarePlugin } from '../plugin-host/declaration.js';
+import { formatShort } from '../tasks/schedule.js';
 import {
   fakeClock,
   finish,
+  gate,
   readAll,
   testConfig,
   testPluginDeps,
   testPlugins,
   testService,
   testStorage,
+  waitUntil,
   type StreamPart,
 } from '../test-kit.js';
 import type { WorkersDb } from './workers-db.js';
@@ -259,3 +262,124 @@ export const refsIn = (options: CallOptions) => [
 /** 拿到的结论：第一行是说明，后面是结论 */
 export const concluded = (text: string) =>
   expect.stringMatching(new RegExp(`^说明：.+\\n${text}$`)) as string;
+
+// ---- 转到后台：回复经网页会话的接口，时间是假时钟 ----
+
+export const start = '2026-12-22T08:40:00.000Z';
+export const seconds = 1000;
+export const minutes = 60 * seconds;
+
+/** 做到放行为止的一步 */
+export function held(step: Step = say('做完了')) {
+  const { promise, open } = gate();
+  let reached = false;
+  return {
+    step: async () => {
+      reached = true;
+      await promise;
+      return step;
+    },
+    open,
+    reached: () => reached,
+  };
+}
+
+export type BackgroundOptions = Omit<Parameters<typeof setup>[0], 'model' | 'clock'> & {
+  clock?: ReturnType<typeof fakeClock>;
+};
+
+/** 装一套，回复都经网页会话的接口；workers 是每个 worker 的脚本，照工作说明认 */
+export async function background(
+  script: Parameters<typeof scripted>[0],
+  options: BackgroundOptions = {},
+) {
+  const clock = options.clock ?? fakeClock(start);
+  const model = scripted(script);
+  const s = await setup({
+    model,
+    ...options,
+    clock,
+    env: { LUOLI_WEB_NAME: '小明', ...options.env },
+  });
+  const workers = s.service.workers!;
+  onCleanup(() => {
+    workers.close();
+    return workers.settled();
+  });
+  const open = (text = '帮我查查') =>
+    s.service.request('/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId: s.id, text }),
+    });
+  const list = () => s.store.list();
+  const events = async () =>
+    (await list()).filter(({ metadata }) => metadata?.event?.type.startsWith('worker'));
+  const idle = () => !s.service.chats!.busy(s.id);
+  return {
+    ...s,
+    model,
+    clock,
+    workers,
+    list,
+    events,
+    idle,
+    /** 发一条消息，等这次回复结束 */
+    async chat(text?: string) {
+      const response = await open(text);
+      expect(response.status).toBe(200);
+      await response.text();
+      await waitUntil(idle);
+      return (await list()).at(-1)!;
+    },
+    /** 发一条消息，不等 */
+    open,
+    /** 等到有 count 条事件、说最后一条的回复也结束 */
+    async told(count = 1) {
+      await waitUntil(async () => (await events()).length >= count);
+      const ref = refIn(textOf((await events()).at(-1)));
+      await waitUntil(() =>
+        s.requests().main.some(({ prompt }) => eventsIn({ prompt }).some((t) => t.includes(ref))),
+      );
+      await waitUntil(idle);
+      return (await list()).at(-1)!;
+    },
+    /** 往前走，等定时器引起的事做完 */
+    async advance(ms: number) {
+      clock.advance(ms);
+      await s.service.tasks!.settled();
+    },
+  };
+}
+
+export const textOf = (message: Message | undefined) =>
+  (message?.parts ?? []).map((part) => (part.type === 'text' ? part.text : '')).join('');
+/** 请求里的各条事件（<event>…</event>，转义以后的） */
+export const eventsIn = ({ prompt }: { prompt: unknown }) =>
+  JSON.stringify(prompt).match(/<event type=\\"worker\\".*?<\/event>/g) ?? [];
+export const promptText = (options: { prompt: unknown } | undefined) =>
+  JSON.stringify(options?.prompt);
+/** 转到后台的那句结果里的编号 */
+export const refIn = (output: unknown) => /#[0-9a-f]{6}/.exec(String(output))![0];
+export const short = (iso: string | undefined) => formatShort(new Date(iso!));
+
+export type Running = Awaited<ReturnType<typeof background>>;
+
+/** 发一条消息、派出这几个，都转到后台；返回她那次回复和各个编号 */
+export async function toBackground(s: Running, count: number, text?: string) {
+  const before = s.requests().workers.length;
+  const replying = s.chat(text);
+  await waitUntil(() => s.requests().workers.length === before + count);
+  await s.advance(60 * seconds);
+  const reply = await replying;
+  return { reply, refs: outputsOf(reply).map(refIn) };
+}
+
+/** 照 main.ts 退出的次序 */
+export async function quit(s: Running) {
+  s.workers.close();
+  await s.service.tasks!.stop();
+  s.service.chats!.close();
+  await s.service.sessions!.close(0, 300);
+  await s.workers.settled();
+}

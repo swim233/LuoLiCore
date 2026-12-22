@@ -71,13 +71,9 @@ export function contentImages(output: unknown): StoredImage[] {
   );
 }
 
-/** 工具的一段文字截短，连同原来的长度、截没截 */
-export function trimToolText(text: string): LiveToolOutput {
-  return {
-    text: cut(text, toolTextChars),
-    chars: text.length,
-    truncated: text.length > toolTextChars,
-  };
+/** 一段文字截短（默认照工具的上限），连同原来的长度、截没截 */
+export function trimToolText(text: string, max = toolTextChars): LiveToolOutput {
+  return { text: cut(text, max), chars: text.length, truncated: text.length > max };
 }
 
 /**

@@ -11,7 +11,8 @@ import type { SavedFile, TelegramSend } from '../send-files/types.js';
 
 // 核心服务自己的 SQLite 文件（默认数据库所在目录下的 workers.db，LUOLI_WORKERS_DB），不进核心的表：每个派出去的 worker
 // 一行。正在做的只在内存里（见 service.ts），这里留下的给重启以后用：哪些没做完、哪些做完了还没说。工作说明和结论是对话
-// 内容，不进日志。另有一张表记它们存的文件，内容在 worker-files/ 里（见 send-files/saved-files.ts）。
+// 内容，不进日志。另有一张表记它们存的文件，内容在 worker-files/ 里（见 send-files/saved-files.ts）；一张表按步记它们的过程
+// （见 process.ts）。
 // 第 i 项把版本 i 的库升到 i + 1
 const migrations = [
   `
@@ -55,6 +56,16 @@ CREATE TABLE worker_files (
 );
 CREATE INDEX worker_files_worker ON worker_files(worker_id);
 `,
+  `
+ALTER TABLE workers ADD COLUMN tool_call_id TEXT; -- 是哪次工具调用派的；这一版以前派的为 NULL
+CREATE TABLE worker_steps (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  worker_id       TEXT NOT NULL,         -- 哪个 worker 的（workers 的 worker_id），它那一行清掉时一起清
+  step            INTEGER NOT NULL,      -- 第几步，从 1 数
+  content         TEXT NOT NULL,         -- 这一步想了什么、写了什么、调用了什么（JSON，见 types.ts 的 WorkerStep）
+  UNIQUE (worker_id, step)
+);
+`,
 ];
 
 /** running 执行中；completed 已完成；failed 执行失败；aborted 已中止；voided 已作废（核心服务重启时没做完） */
@@ -83,6 +94,8 @@ export type WorkerRecord = {
   conversationId: string;
   /** 派它的那次回复 */
   replyId: string;
+  /** 那次回复里的哪次工具调用 */
+  toolCallId?: string;
   origin: WorkerOrigin;
   instructions: string;
   status: WorkerStatus;
@@ -110,7 +123,13 @@ export type WorkersDb = {
   add(
     worker: Pick<
       WorkerRecord,
-      'workerId' | 'conversationId' | 'replyId' | 'origin' | 'instructions' | 'startedAt'
+      | 'workerId'
+      | 'conversationId'
+      | 'replyId'
+      | 'toolCallId'
+      | 'origin'
+      | 'instructions'
+      | 'startedAt'
     >,
   ): WorkerRecord;
   get(ref: string): WorkerRecord | undefined;
@@ -120,6 +139,8 @@ export type WorkersDb = {
   end(ref: string, at: string, ending: WorkerEnding): boolean;
   /** 还是执行中的，按派出的先后 */
   running(): WorkerRecord[];
+  /** 这次回复派出的，按派出的先后 */
+  ofReply(replyId: string): WorkerRecord[];
   /** 这次回复派出、转到了后台的，按派出的先后 */
   batch(replyId: string): WorkerRecord[];
   /** 有该说还没说的（转到了后台，已完成、执行失败、已作废）是哪几次回复派的，按先后 */
@@ -127,7 +148,7 @@ export type WorkersDb = {
   /** 写事件之前记下它的消息 id */
   setEvent(refs: readonly string[], eventId: string): void;
   setTold(refs: readonly string[], told: 'said' | 'refused'): void;
-  /** 删掉这个时间以前结束的，返回几个；它们存的文件的记录一起删 */
+  /** 删掉这个时间以前结束的，返回几个；它们的过程、存的文件的记录一起删 */
   prune(before: string): number;
   /** 记一个 worker 存的文件（内容已经写好了） */
   addFile(file: SavedFile & { workerId: string; conversationId: string; createdAt: string }): void;
@@ -135,10 +156,25 @@ export type WorkersDb = {
   file(ref: string): { file: SavedFile; conversationId: string } | undefined;
   /** 一个 worker 存的，按先后 */
   filesOf(workerId: string): SavedFile[];
+  /** 记一个 worker 走完的一步。库正被别的进程锁着时马上抛错，不等（见 isLocked） */
+  addStep(workerId: string, step: number, content: string): void;
+  /** 一个 worker 记下的各步，按先后 */
+  stepsOf(workerId: string): Array<{ step: number; content: string }>;
+  /** 记下的最后一步是第几步；一步都没有时 undefined */
+  lastStep(workerId: string): number | undefined;
   close(): void;
 };
 
 const schemaVersion = migrations.length;
+
+/** 写的时候别的进程正锁着，等多久（毫秒） */
+const busyMs = 5000;
+
+/** 这次没写进去是因为别的进程正锁着（SQLITE_BUSY、SQLITE_LOCKED）：过一会儿再写可能就好 */
+export function isLocked(error: unknown): boolean {
+  const { errcode } = error as { errcode?: unknown };
+  return typeof errcode === 'number' && [5, 6].includes(errcode & 0xff);
+}
 
 /** 打开（不存在时新建）workers.db。目录须已存在。打不开、版本比程序新时抛错 */
 export function openWorkersDb(
@@ -148,7 +184,7 @@ export function openWorkersDb(
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA journal_mode = WAL');
-    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec(`PRAGMA busy_timeout = ${busyMs}`);
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
     if (version > schemaVersion) {
       throw new Error(`workers.db 的版本比程序新（文件为 ${version}，程序支持 ${schemaVersion}）`);
@@ -167,8 +203,8 @@ export function openWorkersDb(
   const byRef = db.prepare('SELECT * FROM workers WHERE ref = ?');
   const insert = db.prepare(
     `INSERT INTO workers (ref, worker_id, conversation_id, reply_id, triggers, from_task, decide,
-       requested_at, instructions, status, started_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?) RETURNING *`,
+       requested_at, instructions, status, started_at, tool_call_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?) RETURNING *`,
   );
   const background = db.prepare('UPDATE workers SET background_at = ? WHERE ref = ?');
   const end = db.prepare(
@@ -176,6 +212,7 @@ export function openWorkersDb(
      WHERE ref = ? AND status = 'running'`,
   );
   const running = db.prepare(`SELECT * FROM workers WHERE status = 'running' ORDER BY id`);
+  const ofReply = db.prepare('SELECT * FROM workers WHERE reply_id = ? ORDER BY id');
   const batch = db.prepare(
     'SELECT * FROM workers WHERE reply_id = ? AND background_at IS NOT NULL ORDER BY id',
   );
@@ -190,6 +227,9 @@ export function openWorkersDb(
   const pruneFiles = db.prepare(
     'DELETE FROM worker_files WHERE worker_id NOT IN (SELECT worker_id FROM workers)',
   );
+  const pruneSteps = db.prepare(
+    'DELETE FROM worker_steps WHERE worker_id NOT IN (SELECT worker_id FROM workers)',
+  );
   const insertFile = db.prepare(
     `INSERT INTO worker_files (ref, worker_id, conversation_id, name, media_type, bytes, width,
        height, duration, send, created_at)
@@ -197,6 +237,13 @@ export function openWorkersDb(
   );
   const fileByRef = db.prepare('SELECT * FROM worker_files WHERE ref = ?');
   const filesOf = db.prepare('SELECT * FROM worker_files WHERE worker_id = ? ORDER BY id');
+  const insertStep = db.prepare(
+    'INSERT INTO worker_steps (worker_id, step, content) VALUES (?, ?, ?)',
+  );
+  const stepsOf = db.prepare(
+    'SELECT step, content FROM worker_steps WHERE worker_id = ? ORDER BY step',
+  );
+  const lastStep = db.prepare('SELECT MAX(step) AS step FROM worker_steps WHERE worker_id = ?');
 
   const each = (refs: readonly string[], run: (ref: string) => void) =>
     transaction(db, 'BEGIN', () => {
@@ -204,7 +251,7 @@ export function openWorkersDb(
     });
 
   return {
-    add({ workerId, conversationId, replyId, origin, instructions, startedAt }) {
+    add({ workerId, conversationId, replyId, toolCallId, origin, instructions, startedAt }) {
       return record(
         insert.get(
           pickRef(ref, (candidate) => byRef.get(candidate) !== undefined),
@@ -217,6 +264,7 @@ export function openWorkersDb(
           origin.at,
           instructions,
           startedAt,
+          toolCallId ?? null,
         )!,
       );
     },
@@ -238,6 +286,7 @@ export function openWorkersDb(
       return Number(changes) > 0;
     },
     running: () => running.all().map(record),
+    ofReply: (replyId) => ofReply.all(replyId).map(record),
     batch: (replyId) => batch.all(replyId).map(record),
     untold: () => untold.all().map((row) => String(row.reply_id)),
     setEvent: (refs, eventId) => each(refs, (item) => setEvent.run(eventId, item)),
@@ -245,7 +294,10 @@ export function openWorkersDb(
     prune: (before) =>
       transaction(db, 'BEGIN', () => {
         const count = Number(prune.run(before).changes);
-        if (count > 0) pruneFiles.run();
+        if (count > 0) {
+          pruneFiles.run();
+          pruneSteps.run();
+        }
         return count;
       }),
     addFile({ ref: fileRef, workerId, conversationId, createdAt, ...file }) {
@@ -268,6 +320,23 @@ export function openWorkersDb(
       return row && { file: savedFile(row), conversationId: String(row.conversation_id) };
     },
     filesOf: (workerId) => filesOf.all(workerId).map(savedFile),
+    addStep(workerId, step, content) {
+      // node:sqlite 是同步的：等锁的时候整个进程都停着。过程不急，先不等，由 process.ts 过一会儿再写
+      db.exec('PRAGMA busy_timeout = 0');
+      try {
+        insertStep.run(workerId, step, content);
+      } finally {
+        db.exec(`PRAGMA busy_timeout = ${busyMs}`);
+      }
+    },
+    stepsOf: (workerId) =>
+      stepsOf
+        .all(workerId)
+        .map((row) => ({ step: Number(row.step), content: String(row.content) })),
+    lastStep(workerId) {
+      const step = lastStep.get(workerId)?.step;
+      return step === null || step === undefined ? undefined : Number(step);
+    },
     close() {
       if (db.isOpen) db.close();
     },
@@ -280,6 +349,7 @@ const optional = (value: unknown) =>
 function record(row: Record<string, unknown>): WorkerRecord {
   const usage = optional(row.usage);
   const rest = {
+    toolCallId: optional(row.tool_call_id),
     backgroundAt: optional(row.background_at),
     endedAt: optional(row.ended_at),
     result: optional(row.result),

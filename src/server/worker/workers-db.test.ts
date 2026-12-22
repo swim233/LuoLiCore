@@ -144,7 +144,7 @@ describe('workers.db', () => {
     ]);
   });
 
-  it('存的文件跟着它的 worker 清掉，不管那个 worker 怎么结束的；别的不动', () => {
+  it('过程、存的文件跟着它的 worker 清掉，不管那个 worker 怎么结束的；别的不动', () => {
     const db = openWorkersDb(':memory:');
     const file = {
       name: '甲.md',
@@ -157,31 +157,41 @@ describe('workers.db', () => {
     } as const;
     const [failed, aborted] = ['f', 'a'].map((workerId) => add(db, { workerId }));
     const [recent] = ['r', 'x'].map((workerId) => add(db, { workerId }));
-    ['f', 'a', 'r', 'x'].forEach((workerId, index) =>
-      db.addFile({ ...file, ref: `00000${index}`, workerId }),
-    );
+    ['f', 'a', 'r', 'x'].forEach((workerId, index) => {
+      db.addFile({ ...file, ref: `00000${index}`, workerId });
+      db.addStep(workerId, 1, '{}');
+      db.addStep(workerId, 2, '{}');
+    });
     db.end(failed!, at(3), { status: 'failed', result: '请求模型失败' });
     db.end(aborted!, at(3), { status: 'aborted' });
     db.end(recent!, at(10), { status: 'completed', result: '甲' });
 
     db.prune(at(5));
-    expect(['f', 'a', 'r', 'x'].map((workerId) => db.filesOf(workerId).length)).toEqual([
-      0, 0, 1, 1,
-    ]);
+    const left = ['f', 'a', 'r', 'x'];
+    expect(left.map((workerId) => db.filesOf(workerId).length)).toEqual([0, 0, 1, 1]);
+    expect(left.map((workerId) => db.lastStep(workerId))).toEqual([undefined, undefined, 2, 2]);
   });
 
-  it('上一版的库（没有存文件的表）打开就升级，原来的记录都在', () => {
+  it.each([
+    [1, 'DROP TABLE worker_files;'],
+    [2, ''],
+  ])('第 %s 版的库打开就升级，原来的记录都在，没有过程', (version, older) => {
     const path = tempPath();
     const db = openWorkersDb(path);
-    const ref = add(db);
+    const ref = add(db, { workerId: 'w-old', replyId: 'r-old' });
     db.close();
     const raw = new DatabaseSync(path);
-    raw.exec('DROP TABLE worker_files; PRAGMA user_version = 1');
+    raw.exec(
+      `${older} DROP TABLE worker_steps; ALTER TABLE workers DROP COLUMN tool_call_id;
+       PRAGMA user_version = ${version}`,
+    );
     raw.close();
 
     const upgraded = openWorkersDb(path);
     expect(upgraded.get(ref)).toMatchObject({ ref, instructions: '整理网页', status: 'running' });
-    expect(upgraded.filesOf('w1')).toEqual([]);
+    expect(upgraded.ofReply('r-old').map((worker) => worker.toolCallId)).toEqual([undefined]);
+    expect(upgraded.filesOf('w-old')).toEqual([]);
+    expect(upgraded.stepsOf('w-old')).toEqual([]);
     upgraded.close();
   });
 

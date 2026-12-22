@@ -11,6 +11,7 @@ import {
   promptRoutes,
   settingsRoutes,
   taskRoutes,
+  workerRoutes,
   type PromptsApi,
   type SettingsApi,
 } from './api.js';
@@ -25,6 +26,7 @@ import { commandRoutes } from './plugin-host/routes.js';
 import type { PublicUrl } from './public-url.js';
 import { securityHeaders } from './security-headers.js';
 import type { TaskService } from './tasks/service.js';
+import type { Workers } from './worker/service.js';
 import type { ErrorResponse, ServiceStatus } from './types.js';
 import { uploadRoutes } from './upload.js';
 import type { Views } from './views.js';
@@ -36,7 +38,7 @@ import type { Views } from './views.js';
  * - GET /api/health：服务此刻的状态（JSON）；
  * - GET /api/events：SSE，见 events.ts；
  * - 会话、消息、已读、数据统计、文件：见 api.ts；
- * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；上传图片：见 upload.ts；
+ * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；worker 的详情、中止：workerRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
  * - 记忆：见 memories/api.ts；
  * - 读日志：见 logs/api.ts；
@@ -55,6 +57,7 @@ export function createApp({
   logger,
   chats,
   tasks,
+  workers,
   fileStore,
   settings,
   prompts,
@@ -80,6 +83,8 @@ export function createApp({
   chats?: Chats;
   /** 任务服务；不给时没有取消任务的接口 */
   tasks?: Pick<TaskService, 'cancel'>;
+  /** 派出去的 worker；不给时没有它们的接口 */
+  workers?: Workers['panel'];
   /** 上传的图片存在这里；不给时没有上传接口 */
   fileStore?: FileStore;
   /** 设置的接口（读、改、测试连接）；不给时没有 */
@@ -115,6 +120,7 @@ export function createApp({
   app.route('/api', apiRoutes({ views, events }));
   if (chats) app.route('/api', chatRoutes({ chats, heartbeat: chatHeartbeat }));
   if (tasks) app.route('/api', taskRoutes({ tasks, views }));
+  if (workers) app.route('/api', workerRoutes({ workers }));
   if (fileStore) app.route('/api', uploadRoutes({ fileStore, logger }));
   if (settings) app.route('/api', settingsRoutes(settings, logger));
   if (prompts) app.route('/api', promptRoutes(prompts, logger));

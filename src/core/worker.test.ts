@@ -16,7 +16,9 @@ import {
   type ToolContext,
   type ToolDefinition,
   type Trigger,
+  type WorkerAttempt,
   type WorkerOverflow,
+  type WorkerWatcher,
 } from './index.js';
 import { PromptFileError } from './prompt-files.js';
 import { fixture, testPrompts } from './test-prompts.js';
@@ -155,6 +157,43 @@ const picture = () =>
     ],
   });
 
+/**
+ * 旁听一个 worker，记下各步写回给模型的那几次请求里收到的：思考、文字、调用各一行，调用后面是它的结果（没有做完时没有）
+ */
+function listener(): {
+  watcher: WorkerWatcher;
+  heard: Array<[step: number, ...lines: string[]]>;
+  begun: number[];
+} {
+  const begun: number[] = [];
+  const heard: Array<[step: number, ...lines: string[]]> = [];
+  const linesOf = new Map<WorkerAttempt, Map<string, string>>();
+  const watcher: WorkerWatcher = {
+    begin: (step) => void begun.push(step),
+    attempt() {
+      const lines = new Map<string, string>();
+      const attempt: WorkerAttempt = (chunk) => {
+        if (chunk.type === 'text-delta') lines.set('文字', chunk.delta);
+        if (chunk.type === 'reasoning-delta') lines.set('思考', chunk.delta);
+        if (chunk.type === 'tool-input-available' || chunk.type === 'tool-input-error') {
+          lines.set(chunk.toolCallId, chunk.toolName);
+        }
+        if (chunk.type === 'tool-output-available' || chunk.type === 'tool-output-error') {
+          const result = 'output' in chunk ? JSON.stringify(chunk.output) : chunk.errorText;
+          const name = lines.get(chunk.toolCallId)!.split('：')[0];
+          lines.set(chunk.toolCallId, `${name}：${result}`);
+        }
+      };
+      linesOf.set(attempt, lines);
+      return attempt;
+    },
+    done(step, kept) {
+      heard.push([step, ...kept.flatMap((attempt) => [...linesOf.get(attempt)!.values()])]);
+    },
+  };
+  return { watcher, heard, begun };
+}
+
 async function setup({
   model,
   tools = [],
@@ -165,6 +204,7 @@ async function setup({
   promptSource = testPrompts(persona),
   abortSignal,
   overflow,
+  watcher,
 }: {
   model: Parameters<typeof fixedSettings>[0]['model'];
   tools?: ToolDefinition[];
@@ -175,7 +215,9 @@ async function setup({
   promptSource?: PromptSource;
   abortSignal?: AbortSignal;
   overflow?: WorkerOverflow;
+  watcher?: WorkerWatcher;
 }) {
+  const listening = listener();
   const storage = createMemoryStorage();
   const id = await storage.createConversation({ platform: 'web', title: '不该出现的标题' });
   await storage.addMemory({
@@ -206,8 +248,10 @@ async function setup({
     workerId: 'worker-1',
     ...(abortSignal ? { abortSignal } : {}),
     ...(overflow ? { overflow } : {}),
+    watcher: watcher ?? listening.watcher,
   });
-  return { worker, store, entries, conversationId: id };
+  const { heard, begun } = listening;
+  return { worker, store, entries, conversationId: id, heard, begun };
 }
 
 const systemText = fixture('worker.md').replace('{{maxChars}}', '2000');
@@ -369,7 +413,7 @@ describe('超长的结论', () => {
   it('请它改短一次就合格：接着前面的消息请求，末尾一条写着共多少字、上限是多少；记账只有一行，用量是两次之和', async () => {
     const alpha = tool('alpha');
     const model = scripted(calls(toolCall('alpha')), answer(long), answer('短'));
-    const { worker, store } = await setup({ model, tools: [alpha.definition] });
+    const { worker, store, heard } = await setup({ model, tools: [alpha.definition] });
 
     expect(await worker).toEqual({
       workerId: 'worker-1',
@@ -377,6 +421,11 @@ describe('超长的结论', () => {
       conclusion: '短',
       usage: { input: 300, output: 60, total: 360, cacheRead: 180 },
     });
+    expect(heard).toEqual([
+      [1, 'alpha："alpha 的结果"'],
+      [2, long],
+      [3, '短'],
+    ]);
     const before = promptOf(model, 1);
     expect(promptOf(model, 2)).toEqual([
       ...before,
@@ -695,7 +744,7 @@ describe('没做成', () => {
     const controller = new AbortController();
     const alpha = tool('alpha', () => new Promise(() => {}));
     const model = scripted(calls(toolCall('alpha')));
-    const { worker, store, entries } = await setup({
+    const { worker, store, entries, heard } = await setup({
       model,
       tools: [alpha.definition],
       abortSignal: controller.signal,
@@ -704,6 +753,7 @@ describe('没做成', () => {
     controller.abort();
 
     expect(await worker).toEqual({ workerId: 'worker-1', outcome: 'aborted' });
+    expect(heard).toEqual([[1, 'alpha']]);
     expect(alpha.received[0]!.abortSignal.aborted).toBe(true);
     expect(await store.calls()).toMatchObject([{ purpose: 'worker', outcome: 'aborted' }]);
     expect(logsOf(entries, 'worker.aborted')).toHaveLength(1);
@@ -717,6 +767,50 @@ describe('没做成', () => {
     expect(await worker).toEqual({ workerId: 'worker-1', outcome: 'aborted' });
     expect(model.doStreamCalls).toHaveLength(0);
   });
+});
+
+it.each<[string, () => WorkerWatcher]>([
+  [
+    '每一步、每一次请求开始时',
+    () => ({
+      begin: () => {
+        throw new Error('思考里的私密内容');
+      },
+      attempt: () => {
+        throw new Error('思考里的私密内容');
+      },
+      done: () => {},
+    }),
+  ],
+  [
+    '收到一段、走完一步',
+    () => ({
+      begin: () => {},
+      attempt: () => () => {
+        throw new Error('思考里的私密内容');
+      },
+      done: () => {
+        throw new Error('思考里的私密内容');
+      },
+    }),
+  ],
+])('旁听出错（%s）：照常做完；只记一行日志，不带内容', async (_name, watcher) => {
+  const alpha = tool('alpha');
+  const model = scripted(calls(toolCall('alpha')), answer('查到了'));
+  const { worker, entries } = await setup({
+    model,
+    tools: [alpha.definition],
+    watcher: watcher(),
+  });
+
+  expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '查到了' });
+  expect(logsOf(entries, 'worker.watch_failed')).toMatchObject([
+    {
+      level: 'error',
+      fields: { replyId: 'worker-1', parentReplyId: 'reply-1', errorType: 'Error' },
+    },
+  ]);
+  expect(JSON.stringify(entries)).not.toContain('私密');
 });
 
 describe('断了接着做', () => {
@@ -771,7 +865,7 @@ describe('断了接着做', () => {
     async (_name, broken, errorType) => {
       const [alpha, beta] = [tool('alpha'), tool('beta')];
       const model = scripted(...twoSteps(), ...broken, answer('查到了'));
-      const { worker, store, entries } = await setup({
+      const { worker, store, entries, heard, begun } = await setup({
         model,
         tools: [alpha.definition, beta.definition],
         timeouts,
@@ -789,6 +883,13 @@ describe('断了接着做', () => {
       expect(promptAt(model, requests - 1)).toEqual(promptAt(model, 2));
       expect(model.doStreamCalls.at(-1)!.toolChoice).toEqual({ type: 'auto' });
       expect([alpha.received, beta.received].map(({ length }) => length)).toEqual([1, 1]);
+      // 旁听到的和写回给模型的一致：作废的半截不在里面
+      expect(begun).toEqual([1, 2, 3, 3]);
+      expect(heard).toEqual([
+        [1, 'alpha："alpha 的结果"'],
+        [2, 'beta："beta 的结果"'],
+        [3, '查到了'],
+      ]);
       expect(await store.calls()).toMatchObject([
         { outcome: 'completed', attempts: requests, steps: 3, inputTokens: 300, outputTokens: 60 },
       ]);
@@ -845,7 +946,7 @@ describe('断了接着做', () => {
       calls(toolCall('alpha', {}, 'again')),
       answer('已创建任务 #3'),
     );
-    const { worker, store, entries } = await setup({
+    const { worker, store, entries, heard } = await setup({
       model,
       tools: [alpha.definition, create.definition, wrong.definition],
     });
@@ -857,6 +958,10 @@ describe('断了接着做', () => {
     });
     expect(create.received).toHaveLength(1);
     expect(wrong.received).toHaveLength(1);
+    expect(heard.slice(1, 3)).toEqual([
+      [2, '想好了', 'create："已创建任务 #3"', 'wrong：时间不对'],
+      [3, 'alpha："alpha 的结果"'],
+    ]);
     const [first, second, third] = [promptAt(model, 1), promptAt(model, 2), promptAt(model, 3)];
     expect(second.slice(0, first.length)).toEqual(first);
     expect(second.slice(first.length)).toMatchObject([
@@ -942,7 +1047,7 @@ describe('断了接着做', () => {
         'hang',
         answer('只做完一个'),
       );
-      const { worker } = await setup({
+      const { worker, heard } = await setup({
         model,
         tools: [fast.definition, slow.definition],
         timeouts,
@@ -950,6 +1055,10 @@ describe('断了接着做', () => {
       });
 
       expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '只做完一个' });
+      expect(heard).toEqual([
+        [1, '想好了', 'fast："fast 的结果"', 'slow'],
+        [2, '只做完一个'],
+      ]);
       const [assistant, results, ...rest] = promptAt(model, before.length + 2).slice(2);
       expect(rest).toEqual([]);
       expect(assistant!.content).toMatchObject([
@@ -976,9 +1085,13 @@ describe('断了接着做', () => {
       ...after,
       answer('已创建任务 #3'),
     );
-    const { worker } = await setup({ model, tools: [create.definition], maxRetries: 1 });
+    const { worker, heard } = await setup({ model, tools: [create.definition], maxRetries: 1 });
 
     expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '已创建任务 #3' });
+    expect(heard).toEqual([
+      [1, '想好了', 'create："已创建任务 #3"'],
+      [2, '已创建任务 #3'],
+    ]);
     expect(create.received).toHaveLength(1);
     expect(promptAt(model, after.length + 1).slice(2)).toMatchObject([
       {
@@ -1201,7 +1314,7 @@ describe('断了接着做', () => {
     vi.useRealTimers();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
     const model = scripted(calls(toolCall('alpha')), 'hang', 'hang', answer('不该请求'));
-    const { worker, entries } = await setup({
+    const { worker, entries, heard, begun } = await setup({
       model,
       tools: [tool('alpha').definition],
       timeouts: { firstChunkMs: 7 * minute },
@@ -1215,6 +1328,8 @@ describe('断了接着做', () => {
     expect(await worker).toMatchObject({ outcome: 'failed', reason: '执行超过 12 分钟的时限' });
     expect(model.doStreamCalls).toHaveLength(3);
     expect(logsOf(entries, 'worker.interrupted')).toHaveLength(1);
+    expect(heard).toEqual([[1, 'alpha："alpha 的结果"']]);
+    expect(begun).toEqual([1, 2, 2]);
   });
 
   it('接着做时已经过了总时限：照原来的收尾步走，之后不再请求', async () => {

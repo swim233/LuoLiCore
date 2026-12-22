@@ -1,23 +1,35 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Message, type ToolContext, type Trigger } from '../../core/index.js';
-import { formatShort } from '../tasks/schedule.js';
+import type { ToolContext, Trigger } from '../../core/index.js';
 import type { DueTask } from '../tasks/service.js';
-import { fakeClock, gate, readAll, testStorage, waitUntil } from '../test-kit.js';
+import { fakeClock, readAll, testStorage, waitUntil } from '../test-kit.js';
 import {
   alice,
+  background,
   bob,
   call,
   cleanUp,
   concluded,
   dispatch,
+  eventsIn,
+  held,
+  minutes,
   namesOf,
   onCleanup,
   outputsOf,
   plain,
+  promptText,
+  quit,
+  refIn,
   refused,
   say,
   scripted,
-  setup,
+  seconds,
+  short,
+  start,
+  textOf,
+  toBackground,
+  type BackgroundOptions,
+  type Running,
   type Step,
 } from './test-workers.js';
 import { openWorkersDb } from './workers-db.js';
@@ -26,114 +38,6 @@ import { openWorkersDb } from './workers-db.js';
 // 走任务到点的入口，时间是假时钟
 
 afterEach(cleanUp);
-
-const start = '2026-12-22T08:40:00.000Z';
-const seconds = 1000;
-const minutes = 60 * seconds;
-
-/** 做到放行为止的一步 */
-function held(step: Step = say('做完了')) {
-  const { promise, open } = gate();
-  let reached = false;
-  return {
-    step: async () => {
-      reached = true;
-      await promise;
-      return step;
-    },
-    open,
-    reached: () => reached,
-  };
-}
-
-type Options = Omit<Parameters<typeof setup>[0], 'model' | 'clock'> & {
-  clock?: ReturnType<typeof fakeClock>;
-};
-
-/** 装一套，回复都经网页会话的接口；workers 是每个 worker 的脚本，照工作说明认 */
-async function background(script: Parameters<typeof scripted>[0], options: Options = {}) {
-  const clock = options.clock ?? fakeClock(start);
-  const model = scripted(script);
-  const s = await setup({
-    model,
-    ...options,
-    clock,
-    env: { LUOLI_WEB_NAME: '小明', ...options.env },
-  });
-  const workers = s.service.workers!;
-  onCleanup(() => {
-    workers.close();
-    return workers.settled();
-  });
-  const open = (text = '帮我查查') =>
-    s.service.request('/api/chat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ conversationId: s.id, text }),
-    });
-  const list = () => s.store.list();
-  const events = async () =>
-    (await list()).filter(({ metadata }) => metadata?.event?.type.startsWith('worker'));
-  const idle = () => !s.service.chats!.busy(s.id);
-  return {
-    ...s,
-    model,
-    clock,
-    workers,
-    list,
-    events,
-    idle,
-    /** 发一条消息，等这次回复结束 */
-    async chat(text?: string) {
-      const response = await open(text);
-      expect(response.status).toBe(200);
-      await response.text();
-      await waitUntil(idle);
-      return (await list()).at(-1)!;
-    },
-    /** 发一条消息，不等 */
-    open,
-    /** 等到有 count 条事件、说最后一条的回复也结束 */
-    async told(count = 1) {
-      await waitUntil(async () => (await events()).length >= count);
-      const ref = refIn(textOf((await events()).at(-1)));
-      await waitUntil(() =>
-        s.requests().main.some(({ prompt }) => eventsIn({ prompt }).some((t) => t.includes(ref))),
-      );
-      await waitUntil(idle);
-      return (await list()).at(-1)!;
-    },
-    /** 往前走，等定时器引起的事做完 */
-    async advance(ms: number) {
-      clock.advance(ms);
-      await s.service.tasks!.settled();
-    },
-  };
-}
-
-const textOf = (message: Message | undefined) =>
-  (message?.parts ?? []).map((part) => (part.type === 'text' ? part.text : '')).join('');
-/** 请求里的各条事件（<event>…</event>，转义以后的） */
-const eventsIn = ({ prompt }: { prompt: unknown }) =>
-  JSON.stringify(prompt).match(/<event type=\\"worker\\".*?<\/event>/g) ?? [];
-const promptText = (options: { prompt: unknown } | undefined) => JSON.stringify(options?.prompt);
-/** 转到后台的那句结果里的编号 */
-const refIn = (output: unknown) => /#[0-9a-f]{6}/.exec(String(output))![0];
-const short = (iso: string | undefined) => formatShort(new Date(iso!));
-
-/** 发一条消息、派出这几个，都转到后台；返回她那次回复和各个编号 */
-async function toBackground(
-  s: Awaited<ReturnType<typeof background>>,
-  count: number,
-  text?: string,
-) {
-  const before = s.requests().workers.length;
-  const replying = s.chat(text);
-  await waitUntil(() => s.requests().workers.length === before + count);
-  await s.advance(60 * seconds);
-  const reply = await replying;
-  return { reply, refs: outputsOf(reply).map(refIn) };
-}
 
 describe('等 60 秒', () => {
   it('59 秒做完：结果就是结论，没有事件；一秒之后也没有', async () => {
@@ -783,7 +687,6 @@ describe('会话不收了', () => {
 });
 
 describe('核心服务退出、重启', () => {
-  type Running = Awaited<ReturnType<typeof background>>;
   /**
    * 同一份存储、同一个 workers.db，前后两次运行。during 是第一次运行里做的，another 照同样的再建一个、不启动；restart 的
    * before 在启动（workers.start）之前调
@@ -791,7 +694,7 @@ describe('核心服务退出、重启', () => {
   async function twoRuns(
     script: Parameters<typeof scripted>[0],
     during: (s: Running, another: () => Promise<Running>) => Promise<void>,
-    { options = {} }: { options?: Options } = {},
+    { options = {} }: { options?: BackgroundOptions } = {},
   ) {
     const storage = testStorage();
     const path = `file:${crypto.randomUUID()}?mode=memory&cache=shared`;
@@ -835,25 +738,31 @@ describe('核心服务退出、重启', () => {
     expect(s.idle()).toBe(true);
     expect(s.requests().main).toEqual([]);
   }
-  /** 照 main.ts 退出的次序 */
-  async function quit(s: Running) {
-    s.workers.close();
-    await s.service.tasks!.stop();
-    s.service.chats!.close();
-    await s.service.sessions!.close(0, 300);
-    await s.workers.settled();
-  }
-
   it('做到一半退出：启动后说一次作废，只说一次', async () => {
     const slow = held();
     const { first, restart } = await twoRuns(
-      { main: [dispatch({ instructions: '查甲' })], workers: { 查甲: [slow.step] } },
-      async (s) => void (await toBackground(s, 1)),
+      {
+        main: [dispatch({ instructions: '查甲' })],
+        workers: { 查甲: [call(['alpha', {}]), slow.step] },
+      },
+      async (s) => {
+        const replying = s.chat();
+        await waitUntil(slow.reached);
+        await s.advance(60 * seconds);
+        await replying;
+      },
     );
     const asked = (await first.list())[0]!;
     const ref = refIn(outputsOf((await first.list()).at(-1)!)[0]);
 
-    const s = await restart([say('没做完，要重来吗')]);
+    // 前端起来以前就看得到是作废的，做过的几步都在
+    const detail = async (s: Running) =>
+      (await s.service.request(`/api/workers/${ref.slice(1)}`)).json();
+    const voided = { status: 'voided', step: 1, steps: [{ step: 1, parts: [{ name: 'alpha' }] }] };
+    const s = await restart([say('没做完，要重来吗')], {
+      before: async (next) => expect(await detail(next)).toMatchObject(voided),
+    });
+    expect(await detail(s)).toMatchObject(voided);
     const told = await s.told();
     const [event] = await s.events();
     expect(event!.metadata!.event).toEqual({ type: 'worker-voided' });
@@ -1029,6 +938,36 @@ describe('核心服务退出、重启', () => {
     const s = await restart();
     expectSilent(s);
     expect(await s.events()).toHaveLength(1);
+  });
+
+  it('在面板上中止以后马上退出：写进去的不丢；启动后不再说它，只说同一批里作废的', async () => {
+    const [a, b] = [held(), held()];
+    let refs: string[] = [];
+    const { restart } = await twoRuns(
+      {
+        main: [dispatch({ instructions: '查甲' }, { instructions: '查乙' })],
+        workers: { 查甲: [a.step], 查乙: [b.step] },
+      },
+      async (s) => {
+        ({ refs } = await toBackground(s, 2));
+        expect(s.workers.panel.stop(refs[0]!)).toMatchObject({ ok: true });
+      },
+    );
+
+    const s = await restart([say('乙没做完，要重来吗')]);
+    await s.told(2);
+    const [stopped, voided, ...rest] = (await s.events()).map(textOf);
+    expect(rest).toEqual([]);
+    expect(stopped).toMatch(/^以下 worker 已在面板上被中止/);
+    expect(refIn(stopped)).toBe(refs[0]);
+    expect(voided).toContain(refs[1]);
+    expect(voided).not.toContain(refs[0]);
+    expect(s.requests().main).toHaveLength(1);
+    await quit(s);
+
+    const again = await restart();
+    expectSilent(again);
+    expect(await again.events()).toHaveLength(2);
   });
 
   it('还在等的 60 秒里退出：跟着回复中止，启动后不说', async () => {

@@ -1,41 +1,21 @@
-import {
-  unfinishedToolCall,
-  type Logger,
-  type MessageChunk,
-  type RecentReply,
-  type Usage,
-} from '../core/index.js';
+import type { Logger, MessageChunk, RecentReply, Usage } from '../core/index.js';
 import type { RoundNotice } from '../telegram/bot.js';
-import { clip } from './clip.js';
 import { errorLine, type ErrorLine } from './error-line.js';
-import { contentImages, trimToolOutput } from './parts.js';
 import type { ReplyWatcher } from './sessions.js';
+import { createStreamParts, runningTool, type PartChange } from './stream-parts.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
-import { definedSize, fileScheme, fileSrc } from './views.js';
 import type {
-  ImageInfo,
   LastReply,
   LiveEvent,
   LivePart,
-  LiveReasoning,
   LiveReply,
   LiveSnapshot,
   LiveState,
   LiveTask,
-  LiveText,
-  LiveTool,
 } from './types.js';
 
 /** 逐字的文字、思考攒这么久（毫秒）再推一次 */
 const flushMs = 50;
-
-/** 错误说明最多留这么多个字符 */
-const errorChars = 200;
-
-/** 工具参数的 JSON 最多留这么多个字符 */
-const inputChars = 2000;
-/** 参数太长时里面的字符串值各自截短，最短截到这么多个字符 */
-const shortestString = 20;
 
 /** 推 live 事件：seq 由这里分配，调用方只给其余的字段 */
 type Draft = LiveEvent extends infer E ? (E extends unknown ? Omit<E, 'seq'> : never) : never;
@@ -118,16 +98,11 @@ export function createLive({
     const before = replies.get(conversationId);
     let reply: LiveReply | undefined;
     let replyId: string | undefined;
-    // 还开着的文字段、思考段：流里的 id → parts 的下标（文字段在第一个非空片段推出时才建）
-    const texts = new Map<string, number | undefined>();
-    const reasonings = new Map<string, number>();
-    // 工具调用：调用 id → 工具名（参数开始流出时就知道），以及 parts 的下标（开始调用后）
-    const tools = new Map<string, { name: string; input?: unknown; part?: number }>();
-    // 这一步从 parts 的哪个下标开始（reset-step 时从这里截掉）、第几步
-    let stepStart = 0;
-    let step = 0;
+    // 现场里的段（reply 的 parts）：回复开始以后才有东西，改一处推一个事件
+    const parts: LivePart[] = [];
+    const stream = createStreamParts({ parts, changed: show, now: iso, redact, summarize });
     // 还没推的逐字片段：都属于同一段
-    let pending: { kind: 'text' | 'reasoning'; id: string; part: number; text: string } | undefined;
+    let pending: { type: 'text-delta' | 'reasoning-delta'; id: string; delta: string } | undefined;
     let timer: NodeJS.Timeout | undefined;
     let finished = false;
     let aborted = false;
@@ -182,7 +157,7 @@ export function createLive({
         startedAt,
         again: carry && pending.again,
         ...(carry && pending.queuedFrom !== undefined ? { queuedFrom: pending.queuedFrom } : {}),
-        parts: [],
+        parts,
         ...(tasks && tasks.length > 0 ? { tasks: structuredClone([...tasks]) } : {}),
       };
       replies.set(conversationId, reply);
@@ -206,14 +181,91 @@ export function createLive({
       else delete current.toolTitle;
     }
 
-    /** 工具结束之后：还有别的工具在跑就仍是调用工具（显示最近开始的那个），否则回到思考中 */
-    function afterTool(current: LiveReply): void {
-      const running = current.parts.filter(
-        (part): part is LiveTool => part.type === 'tool' && part.endedAt === undefined,
-      );
-      const latest = running.at(-1);
-      if (latest) setState(current, 'tool', latest.name);
-      else setState(current, 'thinking');
+    /** 现场里的段变了一处：改这次回复的状态，推一个事件 */
+    function show(change: PartChange): void {
+      const current = reply!;
+      switch (change.type) {
+        case 'reasoning-start': {
+          const { index, part } = change;
+          setState(current, 'thinking');
+          emit({
+            type: 'reasoning-start',
+            ...progress(current, part.startedAt),
+            part: index,
+            step: part.step,
+          });
+          return;
+        }
+        case 'reasoning-delta':
+          setState(current, 'thinking');
+          emit({
+            type: 'reasoning-delta',
+            ...progress(current),
+            part: change.index,
+            text: change.text,
+          });
+          return;
+        case 'reasoning-end': {
+          const { index, part } = change;
+          emit({
+            type: 'reasoning-end',
+            ...progress(current, part.endedAt),
+            part: index,
+            startedAt: part.startedAt,
+          });
+          return;
+        }
+        case 'text-delta':
+          setState(current, 'replying');
+          emit({
+            type: 'text-delta',
+            ...progress(current),
+            part: change.index,
+            step: change.part.step,
+            text: change.text,
+          });
+          return;
+        case 'tool-start': {
+          const { index, part } = change;
+          setState(current, 'tool', part.name);
+          emit({
+            type: 'tool-start',
+            ...progress(current, part.startedAt),
+            part: index,
+            step: part.step,
+            callId: part.callId,
+            name: part.name,
+            input: part.input,
+            ...(part.title !== undefined ? { title: part.title } : {}),
+            ...(part.summary !== undefined ? { summary: part.summary } : {}),
+          });
+          return;
+        }
+        case 'tool-end': {
+          const { index, part } = change;
+          // 还有别的工具在跑就仍是调用工具（显示最近开始的那个），否则回到思考中
+          const running = runningTool(parts);
+          if (running) setState(current, 'tool', running.name);
+          else setState(current, 'thinking');
+          emit({
+            type: 'tool-end',
+            ...progress(current, part.endedAt),
+            part: index,
+            callId: part.callId,
+            startedAt: part.startedAt,
+            ok: part.ok!,
+            ...(part.error !== undefined ? { error: part.error } : {}),
+            ...(part.images ? { images: part.images } : {}),
+            ...(part.output ? { output: part.output } : {}),
+            ...(part.title !== undefined ? { title: part.title } : {}),
+            ...(part.summary !== undefined ? { summary: part.summary } : {}),
+          });
+          return;
+        }
+        case 'reset':
+          setState(current, 'thinking');
+          emit({ type: 'reset', ...progress(current), step: change.step, keep: change.keep });
+      }
     }
 
     /** 把攒着的逐字片段推出去、写进现场 */
@@ -222,143 +274,19 @@ export function createLive({
       timer = undefined;
       const chunk = pending;
       pending = undefined;
-      if (!chunk || !reply) return;
-      if (chunk.kind === 'text') {
-        // 这一段还没建：建在末尾（攒的期间 parts 不会变，下标就是攒的时候定的那个）
-        let index = chunk.part;
-        let part = reply.parts[index] as LiveText | undefined;
-        if (part?.type !== 'text') {
-          part = { type: 'text', step, text: '' };
-          index = reply.parts.push(part) - 1;
-          texts.set(chunk.id, index);
-        }
-        part.text += chunk.text;
-        setState(reply, 'replying');
-        emit({
-          type: 'text-delta',
-          ...progress(reply),
-          part: index,
-          step: part.step,
-          text: chunk.text,
-        });
-      } else {
-        const part = reply.parts[chunk.part] as LiveReasoning;
-        part.text += chunk.text;
-        setState(reply, 'thinking');
-        emit({ type: 'reasoning-delta', ...progress(reply), part: chunk.part, text: chunk.text });
-      }
+      if (chunk) stream.apply(chunk);
     }
 
     /** 攒一个逐字片段：和攒着的不是同一段时，先把攒着的推出去 */
-    function hold(kind: 'text' | 'reasoning', id: string, part: number, text: string): void {
-      if (pending && (pending.kind !== kind || pending.id !== id)) flush();
+    function hold({ type, id, delta }: NonNullable<typeof pending>): void {
+      if (pending && (pending.type !== type || pending.id !== id)) flush();
       if (pending) {
-        pending.text += text;
+        pending.delta += delta;
         return;
       }
-      pending = { kind, id, part, text };
+      pending = { type, id, delta };
       timer = setTimeout(guarded(flush), delayMs);
       timer.unref();
-    }
-
-    function startReasoning(current: LiveReply, id: string): number {
-      const part: LiveReasoning = { type: 'reasoning', step, text: '', startedAt: iso() };
-      const index = current.parts.push(part) - 1;
-      reasonings.set(id, index);
-      setState(current, 'thinking');
-      emit({
-        type: 'reasoning-start',
-        ...progress(current, part.startedAt),
-        part: index,
-        step,
-      });
-      return index;
-    }
-
-    function endReasoning(current: LiveReply, index: number): void {
-      const part = current.parts[index] as LiveReasoning;
-      if (part.endedAt !== undefined) return;
-      part.endedAt = iso();
-      emit({
-        type: 'reasoning-end',
-        ...progress(current, part.endedAt),
-        part: index,
-        startedAt: part.startedAt,
-      });
-    }
-
-    function startTool(current: LiveReply, callId: string, name: string, input: unknown): number {
-      const known = tools.get(callId);
-      if (known?.part !== undefined) return known.part;
-      const summary = summarize(name, input);
-      const title = summarize.title(name);
-      const part: LiveTool = {
-        type: 'tool',
-        step,
-        callId,
-        name,
-        input: clipInput(input),
-        startedAt: iso(),
-        ...(title !== undefined ? { title } : {}),
-        ...(summary !== undefined ? { summary } : {}),
-      };
-      const index = current.parts.push(part) - 1;
-      tools.set(callId, { name, input, part: index });
-      setState(current, 'tool', name);
-      emit({
-        type: 'tool-start',
-        ...progress(current, part.startedAt),
-        part: index,
-        step,
-        callId,
-        name,
-        input: part.input,
-        ...(title !== undefined ? { title } : {}),
-        ...(summary !== undefined ? { summary } : {}),
-      });
-      return index;
-    }
-
-    function endTool(
-      current: LiveReply,
-      callId: string,
-      result: { ok: true; output: unknown } | { ok: false; error: string },
-    ): void {
-      const known = tools.get(callId);
-      const index = known?.part ?? startTool(current, callId, known?.name ?? '?', undefined);
-      const part = current.parts[index] as LiveTool;
-      if (part.endedAt !== undefined) return;
-      part.endedAt = iso();
-      part.ok = result.ok;
-      if (result.ok) {
-        const images = outputImages(result.output);
-        if (images.length > 0) part.images = images;
-        part.output = trimToolOutput(result.output);
-      } else {
-        part.error = clip(firstLine(redact(result.error)), errorChars);
-      }
-      // 有了结果（出错时没有）再给一次摘要
-      const summary = summarize(
-        part.name,
-        tools.get(callId)?.input,
-        result.ok ? result.output : undefined,
-      );
-      if (summary !== undefined) part.summary = summary;
-      else delete part.summary;
-      afterTool(current);
-      emit({
-        type: 'tool-end',
-        ...progress(current, part.endedAt),
-        part: index,
-        callId,
-        startedAt: part.startedAt,
-        ok: part.ok,
-        ...(part.error !== undefined ? { error: part.error } : {}),
-        ...(part.images ? { images: part.images } : {}),
-        ...(part.output ? { output: part.output } : {}),
-        ...(part.title !== undefined ? { title: part.title } : {}),
-        ...(part.summary !== undefined ? { summary: part.summary } : {}),
-      });
     }
 
     /**
@@ -381,73 +309,36 @@ export function createLive({
       }
       const current = start();
       switch (chunk.type) {
-        case 'start-step':
-          flush();
-          step++;
-          stepStart = current.parts.length;
-          return;
-        case 'finish-step':
-          flush();
-          return;
-        case 'reasoning-start':
-          flush();
-          startReasoning(current, chunk.id);
-          return;
-        case 'reasoning-delta': {
+        case 'reasoning-delta':
           if (!chunk.delta) return;
-          const index = reasonings.get(chunk.id);
-          if (index === undefined) {
+          // 没有先说开始的那一段：现在开始
+          if (!stream.reasoning(chunk.id)) {
             flush();
-            hold('reasoning', chunk.id, startReasoning(current, chunk.id), chunk.delta);
-          } else {
-            hold('reasoning', chunk.id, index, chunk.delta);
+            stream.apply({ type: 'reasoning-start', id: chunk.id });
           }
+          hold(chunk);
           return;
-        }
-        case 'reasoning-end': {
-          flush();
-          const index = reasonings.get(chunk.id);
-          if (index !== undefined) endReasoning(current, index);
-          reasonings.delete(chunk.id);
-          return;
-        }
-        case 'text-start':
-          flush();
-          texts.set(chunk.id, undefined);
-          return;
-        case 'text-delta': {
-          if (!chunk.delta) return;
-          const known = texts.get(chunk.id);
-          // 这一段还没推出过：推的时候在末尾新建（攒着的是别的段时，先推它）
-          if (pending && (pending.kind !== 'text' || pending.id !== chunk.id)) flush();
-          hold('text', chunk.id, known ?? pending?.part ?? current.parts.length, chunk.delta);
-          return;
-        }
-        case 'text-end':
-          flush();
-          texts.delete(chunk.id);
-          return;
-        case 'tool-input-start':
-          flush();
-          tools.set(chunk.toolCallId, { name: chunk.toolName });
-          return;
-        case 'tool-input-available':
-        case 'tool-input-error':
-          flush();
-          startTool(current, chunk.toolCallId, chunk.toolName, chunk.input);
+        case 'text-delta':
+          if (chunk.delta) hold(chunk);
           return;
         case 'tool-output-available':
           if (chunk.preliminary) return;
           flush();
-          endTool(current, chunk.toolCallId, { ok: true, output: chunk.output });
+          stream.apply(chunk);
           return;
+        case 'start-step':
+        case 'finish-step':
+        case 'reasoning-start':
+        case 'reasoning-end':
+        case 'text-start':
+        case 'text-end':
+        case 'tool-input-start':
+        case 'tool-input-available':
+        case 'tool-input-error':
         case 'tool-output-error':
-          flush();
-          endTool(current, chunk.toolCallId, { ok: false, error: chunk.errorText });
-          return;
         case 'tool-output-denied':
           flush();
-          endTool(current, chunk.toolCallId, { ok: false, error: '工具调用被拒绝' });
+          stream.apply(chunk);
           return;
         case 'data-retry': {
           flush();
@@ -463,21 +354,13 @@ export function createLive({
           emit({ type: 'retry', ...progress(current, current.retry.at), retry: current.retry });
           return;
         }
-        case 'reset-step': {
+        case 'reset-step':
           // 失败那次的内容作废：攒着的不推，已推的截掉
           clearTimeout(timer);
           timer = undefined;
           pending = undefined;
-          current.parts.splice(stepStart);
-          texts.clear();
-          reasonings.clear();
-          for (const [callId, known] of tools) {
-            if (known.part !== undefined && known.part >= stepStart) tools.delete(callId);
-          }
-          setState(current, 'thinking');
-          emit({ type: 'reset', ...progress(current), step, keep: stepStart });
+          stream.apply(chunk);
           return;
-        }
         case 'finish':
           flush();
           finished = true;
@@ -516,16 +399,7 @@ export function createLive({
       // 收尾推的事件出错也要接着往下：这条一定从现场里去掉、一定推 end，不然它会一直停在现场里
       try {
         flush();
-        current.parts.forEach((part, index) => {
-          if (part.type === 'reasoning' && part.endedAt === undefined) endReasoning(current, index);
-        });
-        for (const [callId, known] of tools) {
-          if (known.part === undefined) continue;
-          const part = current.parts[known.part] as LiveTool;
-          if (part.endedAt === undefined) {
-            endTool(current, callId, { ok: false, error: unfinishedToolCall });
-          }
-        }
+        stream.settle();
       } catch (failure) {
         reportOnce(failure);
       }
@@ -668,62 +542,3 @@ export function createLive({
 }
 
 export type Live = ReturnType<typeof createLive>;
-
-/** 工具结果里文件存储的图片 */
-function outputImages(output: unknown): ImageInfo[] {
-  return contentImages(output)
-    .filter((image) => image.url.startsWith(fileScheme))
-    .map((image) => ({ src: fileSrc(image.url), ...definedSize(image) }));
-}
-
-/**
- * 工具参数的 JSON，最多 inputChars 个字符。太长时把里面太长的字符串值截到同一个长度（以「…」结尾），截完仍能解析；
- * 这个长度取整个放得下的最大的那个，折半找。截到 shortestString 仍放不下的（字段很多等）截整串
- */
-function clipInput(input: unknown): string {
-  // 一个字符最多占两个 UTF-16 单位：超过上限两倍的不用数就知道放不下
-  const fits = (text: string) => text.length <= inputChars * 2 && [...text].length <= inputChars;
-  const full = json(input);
-  if (fits(full)) return full;
-  // 先把每个字符串截到上限，下面反复转的是这一份：很长的字符串只展开一次
-  let short: unknown;
-  try {
-    short = JSON.parse(json(input, inputChars));
-  } catch {
-    // 参数转不了 JSON，得到的是 String 的结果
-    return clip(full, inputChars);
-  }
-  let best = json(short, shortestString);
-  if (!fits(best)) return clip(full, inputChars);
-  let low = shortestString;
-  let high = inputChars;
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    const text = json(short, middle);
-    if (fits(text)) {
-      best = text;
-      low = middle;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return best;
-}
-
-/** 转成 JSON，转不了时是 String 的结果；给了 stringChars 时每个字符串值最多这么多个字符 */
-function json(value: unknown, stringChars?: number): string {
-  if (value === undefined) return '';
-  const shorten = (_key: string, item: unknown) =>
-    typeof item === 'string' && stringChars !== undefined ? clip(item, stringChars) : item;
-  try {
-    return JSON.stringify(value, shorten) ?? String(value);
-  } catch {
-    return String(value);
-  }
-}
-
-function firstLine(text: string): string {
-  return text.trim().split(/\r?\n/, 1)[0] ?? '';
-}
-
-export type { LivePart };
