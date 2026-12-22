@@ -1,37 +1,16 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { createMemoryStorage, openSqliteStorage, type Storage } from '../index.js';
+import { describe, expect, it } from 'vitest';
+import { createMemoryStorage } from '../index.js';
 
 // 合并记忆写之前的核对（请求模型的那几分钟里，面板和她自己都可能动了记忆）：只看这次要动的几条。
 // 要更新的被改过、要删的已经没了、往事变了，在 storage.test.ts「往事与合并」
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0)) await cleanup();
-});
-
-async function openSqlite(): Promise<Storage> {
-  const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
-  const storage = openSqliteStorage(join(dir, 'luoli.db'));
-  cleanups.push(async () => {
-    storage.close();
-    await rm(dir, { recursive: true, force: true });
-  });
-  return storage;
-}
-
-describe.each([
-  ['内存', async () => createMemoryStorage()],
-  ['SQLite', openSqlite],
-])('%s存储：合并记忆的冲突核对', (_name, open) => {
+describe('合并记忆的冲突核对', () => {
   /**
    * 三条记忆（一、二、三）。拿到快照以后，面板把 changed 那条改成「面板改的」，再照快照合并：写一条往事，更新「一」，
    * 删掉「二」，不动「三」
    */
   async function mergeAfterChange(changed: '二' | '三') {
-    const storage = await open();
+    const storage = createMemoryStorage();
     const c = await storage.createConversation({ platform: 'web' });
     for (const content of ['一', '二', '三']) {
       await storage.addMemory({ conversationId: c, content, by: 'assistant' });

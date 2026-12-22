@@ -1,6 +1,6 @@
 import type { CallTotals, ModelCall, ReplyTimingTotals, TokenTotals } from './types.js';
 
-/** 模型调用汇总里两份存储（SQLite、内存）共用的算法，放在一处，两边的结果才一样 */
+/** 模型调用汇总的算法：SQL 只分组求和，怎么合成汇总在这里 */
 
 /** 比任何 ISO 时刻都大（时刻按字面比）：没有截止的一段拿它当 until */
 export const noEnd = '9999';
@@ -24,7 +24,7 @@ export function sumTokens(list: Iterable<TokenTotals>): TokenTotals {
   return totals;
 }
 
-/** 一个会话里同一种用途的一组调用合起来的数。SQLite 的一行是一组，内存里一次调用就是一组 */
+/** 一个会话里同一种用途的一组调用合起来的数 */
 export type CallGroup = {
   conversationId: string;
   purpose: ModelCall['purpose'];

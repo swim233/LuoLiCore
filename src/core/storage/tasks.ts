@@ -1,5 +1,5 @@
 import type { Trigger } from '../message.js';
-import type { Task, TaskChanges, TaskFilter, TaskSchedule } from './types.js';
+import type { TaskChanges, TaskSchedule } from './types.js';
 
 /**
  * 任务的时间换成 toISOString 的写法（UTC）再存、再比较：到点按字符串比较，写法不一
@@ -53,21 +53,4 @@ export function taskSource({ author, messageId, platformMessageId }: Trigger): T
     messageId,
     ...(platformMessageId === undefined ? {} : { platformMessageId }),
   };
-}
-
-/**
- * 内存存储按 TaskFilter 筛选，口径同 SQLite 的查询：已结束的（不是进行中的）只要结束时间
- * 不早于 endedSince 的。endedSince 由调用方先换成 isoTime 的写法
- */
-export function matchesTask(
-  task: Task,
-  { conversationId, status, endedSince }: TaskFilter,
-): boolean {
-  return (
-    (conversationId === undefined || task.conversationId === conversationId) &&
-    (status === undefined || task.status === status) &&
-    (endedSince === undefined ||
-      task.status === 'active' ||
-      (task.endedAt !== undefined && task.endedAt >= endedSince))
-  );
 }

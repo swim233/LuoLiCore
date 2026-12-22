@@ -21,6 +21,7 @@ import type {
   MemoryBackup,
   MessageGlance,
   ModelCall,
+  NewConversation,
   NewSegment,
   SegmentReason,
   SeqRange,
@@ -290,10 +291,27 @@ CREATE TABLE memory_merge_schedule (
 const schemaVersion = migrations.length;
 
 /** 打开（不存在时新建）一个 SQLite 数据库文件作为存储。目录须已存在 */
-export function openSqliteStorage(
+export function openSqliteStorage(path: string, options: StorageOptions = {}): Storage {
+  return openDatabase(path, options).storage;
+}
+
+/**
+ * 新开一个内存里的库，建一个会话，同步交回它的存取（createMemoryStore 用）。库不用关，没人用了随对象一起回收
+ */
+export function openMemoryConversation(conversation: NewConversation): ConversationStore {
+  const { createConversation, store } = openDatabase(':memory:');
+  return store(createConversation(conversation));
+}
+
+/** 打开库，交回存储，和存储里同步的两步：新建会话、按 id 取会话的存取（不查会话在不在） */
+function openDatabase(
   path: string,
   { newRef = randomRef }: StorageOptions = {},
-): Storage {
+): {
+  storage: Storage;
+  createConversation: (conversation: NewConversation) => string;
+  store: (conversationId: string) => ConversationStore;
+} {
   const db = new DatabaseSync(path);
   try {
     migrate(db, { newRef });
@@ -873,20 +891,29 @@ export function openSqliteStorage(
     },
   });
 
-  return {
-    async createConversation({ platform, platformConversationId, title }) {
-      const id = generateId();
-      transaction(db, 'BEGIN', () => {
-        insertConversation.run(
-          id,
-          platform,
-          platformConversationId ?? null,
-          title ?? null,
-          new Date().toISOString(),
-        );
-        addSegment(id, { startSeq: 1, startReason: 'first' });
-      });
-      return id;
+  /** 新建会话，同时写入它的第一段，返回会话 id */
+  const createConversation = ({
+    platform,
+    platformConversationId,
+    title,
+  }: NewConversation): string => {
+    const id = generateId();
+    transaction(db, 'BEGIN', () => {
+      insertConversation.run(
+        id,
+        platform,
+        platformConversationId ?? null,
+        title ?? null,
+        new Date().toISOString(),
+      );
+      addSegment(id, { startSeq: 1, startReason: 'first' });
+    });
+    return id;
+  };
+
+  const storage: Storage = {
+    async createConversation(conversation) {
+      return createConversation(conversation);
     },
     async openConversation(id) {
       if (!conversationExists.get(id)) throw new Error(`会话 ${id} 不存在`);
@@ -959,7 +986,7 @@ export function openSqliteStorage(
       };
     },
     async createTask({ conversationId, action, schedule, source, plugin, nextDueAt, createdAt }) {
-      // 外键也会拦，这里先查，报错与内存存储一致
+      // 外键也会拦，这里先查，报错写明是哪个会话不存在
       ensureConversation(conversationId);
       const scheduleJson = JSON.stringify(normalizeSchedule(schedule));
       const next = nextDueAt === undefined ? null : isoTime(nextDueAt);
@@ -1278,6 +1305,7 @@ export function openSqliteStorage(
       if (db.isOpen) db.close();
     },
   };
+  return { storage, createConversation, store };
 }
 
 /**
@@ -1442,7 +1470,7 @@ const taskColumns = {
   endedAt: 'ended_at',
 } as const satisfies Record<keyof TaskChanges, string>;
 
-/** tasks 的一行；为 NULL 的项不写（与内存存储的形状一致） */
+/** tasks 的一行；为 NULL 的项不写 */
 function task(row: Record<string, unknown>): Task {
   const nextDueAt = optional(row.next_due_at);
   const lastDueAt = optional(row.last_due_at);
@@ -1484,7 +1512,7 @@ function memory(row: Record<string, unknown>): Memory {
   };
 }
 
-/** image_captions 的一行；为 NULL 的项不写（与内存存储的形状一致） */
+/** image_captions 的一行；为 NULL 的项不写 */
 function imageCaption(row: Record<string, unknown>): ImageCaption {
   const text = optional(row.text);
   const model = optional(row.model);

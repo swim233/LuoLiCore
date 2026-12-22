@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  createMemoryStorage,
   DuplicateMessageError,
   openSqliteStorage,
   readConversations,
@@ -235,11 +234,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-async function openMemory(options?: StorageOptions): Promise<Storage> {
-  return createMemoryStorage(options);
-}
-
-async function openSqlite(options?: StorageOptions): Promise<Storage> {
+async function open(options?: StorageOptions): Promise<Storage> {
   const dir = await tempDir();
   const storage = openSqliteStorage(join(dir, 'luoli.db'), options);
   cleanups.push(async () => {
@@ -249,10 +244,7 @@ async function openSqlite(options?: StorageOptions): Promise<Storage> {
   return storage;
 }
 
-describe.each([
-  ['内存', openMemory],
-  ['SQLite', openSqlite],
-])('%s存储', (_name, open) => {
+describe('存储接口', () => {
   it('写入后 list 原样取回整条消息（含 author、usage、aborted），按序号排列', async () => {
     const storage = await open();
     const store = await storage.openConversation(

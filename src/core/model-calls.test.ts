@@ -150,7 +150,6 @@ const endColumns = [
 
 /**
  * 一行里的这几列。空的列为 undefined；与 toEqual 一起用时，期望里没写的列就要求为空
- * （toMatchObject 会要求写成 undefined 的键存在，内存存储里没有值的键可能不存在）
  */
 function columnsOf<K extends keyof ModelCall>(
   row: ModelCall | undefined,
@@ -205,8 +204,8 @@ describe('模型调用表：回复', () => {
         toolCalls: 0,
       },
     ]);
-    expect(calls[0]).not.toHaveProperty('summaryReason');
-    expect(calls[0]).not.toHaveProperty('error');
+    expect(calls[0]?.summaryReason).toBeUndefined();
+    expect(calls[0]?.error).toBeUndefined();
     expect(reply?.metadata?.usage).toEqual({
       input: 120,
       output: 30,
@@ -284,7 +283,7 @@ describe('模型调用表：回复', () => {
     expect(await store.calls()).toMatchObject([
       { outcome: 'empty', finishReason: 'stop', inputTokens: 5, outputTokens: 1 },
     ]);
-    expect((await store.calls())[0]).not.toHaveProperty('error');
+    expect((await store.calls())[0]?.error).toBeUndefined();
     expect(logsOf(entries, 'reply.end')[0]?.fields).toMatchObject({ outcome: 'empty' });
   });
 
@@ -632,8 +631,8 @@ describe('模型调用表：摘要', () => {
       steps: 1,
       toolCalls: 0,
     });
-    expect(summary).not.toHaveProperty('replyId');
-    expect(summary).not.toHaveProperty('error');
+    expect(summary?.replyId).toBeUndefined();
+    expect(summary?.error).toBeUndefined();
   });
 
   it('压缩：记一行 compress', async () => {

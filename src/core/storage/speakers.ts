@@ -1,6 +1,6 @@
 import type { Author } from '../message.js';
 
-/** 按用户名找发言人时比较的写法（两种存储同一个口径）：去掉首尾空白和开头的 @，转成小写 */
+/** 按用户名找发言人时比较的写法：去掉首尾空白和开头的 @，转成小写 */
 export function speakerUsername(username: string): string {
   return username.trim().replace(/^@+/, '').toLowerCase();
 }

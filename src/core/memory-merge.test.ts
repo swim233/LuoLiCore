@@ -361,7 +361,7 @@ describe('合并的请求', () => {
       steps: 1,
       toolCalls: 1,
     });
-    expect(calls[0]).not.toHaveProperty('summaryReason');
+    expect(calls[0]!.summaryReason).toBeUndefined();
     expect(await store.toolCalls()).toMatchObject([
       { replyId: 'merge-1', tool: 'merge_memories', step: 1, outcome: 'completed' },
     ]);
@@ -400,8 +400,13 @@ describe('合并的请求', () => {
 
   it('被中止（退出）：以中止结束，模型调用表记 aborted', async () => {
     const controller = new AbortController();
-    const model = scripted('hang');
-    setTimeout(() => controller.abort(), 20);
+    // 请求发出以后才中止：准备（开库、建会话）用多久都不影响
+    const model = new MockLanguageModelV4({
+      doStream: async ({ abortSignal }) => {
+        setTimeout(() => controller.abort(), 20);
+        return { stream: hangUntilAbort([], abortSignal) };
+      },
+    });
     const { result, entries, store } = await setup({ model, abortSignal: controller.signal });
 
     expect(result.outcome).toBe('aborted');
