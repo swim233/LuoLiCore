@@ -172,6 +172,8 @@ export function createServiceLayer({
     // 日志：状态码或错误的类别、正文长度；不记参数、地址、正文。服务名、接口是模型给的字，
     // 认得出时才记。服务层以外的错另记抹过凭据的原文
     let outcome: Record<string, unknown> = {};
+    // 失败记警告；被调用方中止的不算失败，和核心里 tool.end 的规矩一样
+    let level: 'info' | 'warn' = 'info';
     let redact = (text: string) => text;
     try {
       const service = resolve();
@@ -233,14 +235,16 @@ export function createServiceLayer({
       if (!(error instanceof ServiceError) && !(error instanceof FetchError)) {
         // 走工具时核心的日志只记错误的类名，原文在这里记
         outcome = { error: 'internal', reason: redact(String(error)) };
+        level = 'warn';
         throw error;
       }
       const failure =
         error instanceof ServiceError ? error : fromFetchError(error, name, timeoutMs, redact);
       if (failure.kind !== 'status') outcome = { error: failure.kind };
+      if (failure.kind !== 'aborted') level = 'warn';
       throw failure;
     } finally {
-      logger.info(
+      logger[level](
         {
           ...(known ? { service: name } : {}),
           ...(probe ? { probe: true } : {}),

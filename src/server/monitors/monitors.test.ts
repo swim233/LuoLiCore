@@ -557,6 +557,7 @@ describe('定时去查', () => {
       new: 1,
       durationMs: expect.any(Number),
     });
+    expect(check.level).toBe('info');
     expect(s.entries.find((e) => e.msg === 'monitor.due')?.fields).toEqual({
       taskId: 1,
       conversationId: expect.any(String),
@@ -565,6 +566,13 @@ describe('定时去查', () => {
     const logged = JSON.stringify(s.entries);
     expect(logged).not.toContain('标题');
     expect(logged).not.toContain('"sh"');
+
+    s.feed.status = 500;
+    await s.advance(minute);
+    expect(s.entries.filter((e) => e.msg === 'monitor.check').at(-1)).toMatchObject({
+      level: 'warn',
+      fields: { outcome: 'status', status: 500 },
+    });
   });
 });
 

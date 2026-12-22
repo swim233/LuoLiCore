@@ -559,7 +559,7 @@ export function createMonitorEngine({
       await reportFailure(sourceId, now);
     }
     reschedule(sourceId);
-    logger.info(
+    logger[result.ok || result.kind === 'aborted' ? 'info' : 'warn'](
       {
         source: sourceId,
         service: source.service,

@@ -674,9 +674,9 @@ describe('日志', () => {
 
     expect(entries.map(({ level, msg }) => [level, msg])).toEqual([
       ['info', 'service.call'],
-      ['info', 'service.call'],
-      ['info', 'service.call'],
-      ['info', 'service.call'],
+      ['warn', 'service.call'],
+      ['warn', 'service.call'],
+      ['warn', 'service.call'],
     ]);
     const [done, rejected, noService, noEndpoint] = entries.map(({ fields }) => fields);
     expect(done).toEqual({
@@ -710,6 +710,35 @@ describe('日志', () => {
     for (const word of ['secret-param', '查询的词', '正文的内容', '127.0.0.1', '模型编的']) {
       expect(text).not.toContain(word);
     }
+  });
+
+  it('2xx 以外、网络错误记警告，被调用方中止的照旧记普通级别', async () => {
+    let received!: () => void;
+    const arrived = new Promise<void>((resolve) => (received = resolve));
+    const { service } = await local((request, response) => {
+      // q=hang 的不回应
+      if (request.url?.includes('hang')) return received();
+      response.writeHead(503);
+      response.end();
+    });
+    const gone = fakeService({ name: 'gone', baseUrl: `http://127.0.0.1:${await closedPort()}` });
+    const { layer, entries } = layerWith([service, gone]);
+
+    await failure(layer.call('demo', 'search'));
+    await failure(layer.call('gone', 'search'));
+    const controller = new AbortController();
+    const pending = layer.call('demo', 'search', { q: 'hang' }, { signal: controller.signal });
+    await arrived;
+    controller.abort();
+    await failure(pending);
+
+    expect(
+      entries.map(({ level, fields }) => [level, fields['status'] ?? fields['error']]),
+    ).toEqual([
+      ['warn', 503],
+      ['warn', 'network'],
+      ['info', 'aborted'],
+    ]);
   });
 });
 

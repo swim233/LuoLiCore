@@ -197,6 +197,33 @@ describe('合并连着的相同警告和错误', () => {
     expect(kinds(build(list).rows)).toEqual(['group×2', 'line', 'line', 'line', 'line', 'line']);
   });
 
+  it('外部服务、监听的失败：服务、接口、监听来源不一样的不并', () => {
+    const call = (fields: object = {}) =>
+      entry({
+        level: 40,
+        msg: 'service.call',
+        service: 'a',
+        endpoint: 'now',
+        status: 502,
+        ...fields,
+      });
+    expect(
+      kinds(build([call(), call(), call({ service: 'b' }), call({ endpoint: 'daily' })]).rows),
+    ).toEqual(['group×2', 'line', 'line']);
+    const check = (source: number) =>
+      entry({ level: 40, msg: 'monitor.check', service: 'a', source, outcome: 'network' });
+    expect(kinds(build([check(1), check(1), check(2)]).rows)).toEqual(['group×2', 'line']);
+  });
+
+  it('旧日志里这两种失败是普通级别：照旧写出原因，不并', () => {
+    const list = [
+      entry({ msg: 'service.call', service: 'a', status: 502 }),
+      entry({ msg: 'monitor.check', source: 1, outcome: 'network' }),
+    ];
+    expect(list.map((e) => e.reason)).toEqual(['HTTP 502', 'network']);
+    expect(kinds(build(list).rows)).toEqual(['line', 'line']);
+  });
+
   it('只看这次回复时不写「已到最早的日志」', () => {
     const list = [warn()];
     expect(kinds(build(list, { complete: true, replyOnly: true }).rows)).toEqual(['day', 'line']);

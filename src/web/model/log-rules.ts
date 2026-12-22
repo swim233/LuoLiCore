@@ -30,14 +30,14 @@ function reasonOf(o: Record<string, unknown>, level: number) {
   const err = o.error;
   let text: string | undefined;
   const used: string[] = [];
-  // 外部服务回了 2xx 以外的状态码时只记状态码、级别也不高（跳转同样算失败）
+  // 外部服务回了 2xx 以外的状态码时只记状态码（跳转同样算失败）。旧日志里这样的行是普通级别，不能看级别认
   const answered = num(o.status);
   if (o.msg === 'service.call' && err === undefined && answered !== undefined) {
     if (answered < 200 || answered > 299) {
       return { reason: `HTTP ${answered}`, used: [], status: answered };
     }
   }
-  // 监听的执行失败时记在 outcome 上，级别同样不高
+  // 监听的执行失败时记在 outcome 上，同样不看级别
   const outcome = str(o.outcome);
   if (o.msg === 'monitor.check' && outcome !== undefined && outcome !== 'ok') {
     return answered === undefined
@@ -312,7 +312,13 @@ export type LogRow =
 function mergeKey(e: LogEntry): string | null {
   if (e.level < 40 || !e.fields) return null;
   const day = e.time === undefined ? '' : fullDay(e.time);
-  return JSON.stringify([day, e.event, e.reason, e.fields.detail, e.conversationId]);
+  const f = e.fields;
+  // 这两种没有会话 id，不带上是谁的话，不同服务的同一个错会并到一起
+  const target =
+    e.event === 'service.call' || e.event === 'monitor.check'
+      ? [f.service, f.endpoint, f.source]
+      : [];
+  return JSON.stringify([day, e.event, e.reason, f.detail, e.conversationId, ...target]);
 }
 
 /**

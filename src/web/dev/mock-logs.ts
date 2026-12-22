@@ -345,27 +345,37 @@ function routine(time: number, fail = false): Draft {
   if (kind === 'service') {
     // 回了状态码的记状态码和正文长度（不分成败）；没收到回应的记 error
     const answered = !fail || rand() < 0.7;
-    return ev(time, 'service.call', {
-      service: 'qweather',
-      endpoint: oneOf(['now', 'warning', 'daily']),
-      ...(answered
-        ? fail
-          ? { status: oneOf([429, 502]), bodyLength: int(40, 400) }
-          : { status: 200, bodyLength: int(600, 90_000) }
-        : { error: 'network' }),
-      durationMs: int(90, 1400),
-      requestsToday: int(1, 400),
-    });
+    return ev(
+      time,
+      'service.call',
+      {
+        service: 'qweather',
+        endpoint: oneOf(['now', 'warning', 'daily']),
+        ...(answered
+          ? fail
+            ? { status: oneOf([429, 502]), bodyLength: int(40, 400) }
+            : { status: 200, bodyLength: int(600, 90_000) }
+          : { error: 'network' }),
+        durationMs: int(90, 1400),
+        requestsToday: int(1, 400),
+      },
+      fail ? 40 : 30,
+    );
   }
-  return ev(time, 'monitor.check', {
-    source: int(1, 6),
-    service: 'qweather',
-    endpoint: 'warning',
-    ...(fail ? { outcome: 'status', status: 502 } : { outcome: 'ok' }),
-    items: fail ? 0 : int(0, 6),
-    new: fail ? 0 : int(0, 1),
-    durationMs: int(100, 900),
-  });
+  return ev(
+    time,
+    'monitor.check',
+    {
+      source: int(1, 6),
+      service: 'qweather',
+      endpoint: 'warning',
+      ...(fail ? { outcome: 'status', status: 502 } : { outcome: 'ok' }),
+      items: fail ? 0 : int(0, 6),
+      new: fail ? 0 : int(0, 1),
+      durationMs: int(100, 900),
+    },
+    fail ? 40 : 30,
+  );
 }
 
 /** 一段连着的 Telegram 断线报错 */
