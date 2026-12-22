@@ -18,6 +18,10 @@ import { LoginPage } from './shell/LoginPage';
 import { useAuth } from './model/auth';
 import { devSlot } from './lib/dev-slot';
 import { useAssistant } from './model/who';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { resetFull } from './state/actions';
+import { closePop } from './state/now-pop';
+import { closeViewer } from './model/viewer';
 
 export function App() {
   const DevPanel = devSlot.Panel;
@@ -118,23 +122,35 @@ export function App() {
           </defs>
         </svg>
         <canvas id="sky" className="sky" ref={skyRef} aria-hidden="true" />
-        {phase === 'panel' && (
-          <>
-            {/* 顶栏是 fixed 的，版面不受位置影响：放在最前面，Tab 的顺序是状态钮、（全屏时）标签条、「设置」钮、页面的内容 */}
-            <TopBar />
-            <div className="app" id="app" inert={fullOpen}>
-              <h1 className="sr-only">
-                {import.meta.env.DEV ? 'LuoLi 星夜桌面（开发模式，模拟数据）' : 'LuoLi 星夜桌面'}
-              </h1>
-              <main className="main" id="main">
-                <Desk />
-              </main>
-            </div>
-            <NowPopLayer />
-            <FullscreenLayer />
-          </>
-        )}
-        {loginShown && <LoginPage leaving={phase !== 'login'} />}
+        {/* 顶栏、全屏层、登录页等别处出错时整页换成提示，星空背景和提示条留在外面 */}
+        <ErrorBoundary
+          at="panel"
+          kind="panel"
+          scope={() => document.body}
+          onError={() => {
+            resetFull();
+            closePop();
+            closeViewer();
+          }}
+        >
+          {phase === 'panel' && (
+            <>
+              {/* 顶栏是 fixed 的，版面不受位置影响：放在最前面，Tab 的顺序是状态钮、（全屏时）标签条、「设置」钮、页面的内容 */}
+              <TopBar />
+              <div className="app" id="app" inert={fullOpen}>
+                <h1 className="sr-only">
+                  {import.meta.env.DEV ? 'LuoLi 星夜桌面（开发模式，模拟数据）' : 'LuoLi 星夜桌面'}
+                </h1>
+                <main className="main" id="main">
+                  <Desk />
+                </main>
+              </div>
+              <NowPopLayer />
+              <FullscreenLayer />
+            </>
+          )}
+          {loginShown && <LoginPage leaving={phase !== 'login'} />}
+        </ErrorBoundary>
         <canvas id="fx" className="fx" ref={fxRef} aria-hidden="true" />
         {DevPanel && <DevPanel />}
         <ViewerHost />

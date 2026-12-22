@@ -1,5 +1,5 @@
 import { memo, useCallback, useId } from 'react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { colorOf } from '@luoli/ui/chat';
 import type { MentionLinkProps } from '@luoli/ui/chat';
 import { Avatar } from '@luoli/ui/controls';
@@ -20,12 +20,14 @@ import type { Remote } from '../model/profile';
 import { boundApi } from '../model/sync';
 import type { Conversation } from '../model/types';
 import { viewer } from '../model/viewer';
+import { Catch } from './ErrorBoundary';
 
 /* 资料卡：点时间线里群友的头像、会话的头像（卡片的标题行、全屏主栏的栏头）、正文里的 @用户名弹出来（库的 ProfileCard）。
    - 同一时刻只开一张（model/profile.ts）；看图层开着时不开；
    - 人的卡片：头部先用手上有的（这条消息里存的名字、用户名、面板里的头像），统计那一块加载中，取回来换成接口给的；
    - 会话的头像：群的是群的卡片（头像、群名、「群」、ID，统计是这个群里的消息数、说话的人数、最早的一条）；私聊的是对方的人的卡片；网页、命令行的会话不能点；
    - @用户名：点了才按用户名找（所有会话里找，取最近一次用这个用户名发过言的人），找不到写「@xxx」加「未找到此用户」。
+   - 资料卡出错时退成不能点的头像（@用户名退成普通的字），不算到所在的窗口上；
    能点的头像是按钮（Tab 走得到，读屏名字「查看 小明 的资料」，悬停手形），@ 悬停有下划线（样式在 styles/log-parts.css）。 */
 
 /** 这一个触发的东西开没开：全页同一时刻只有一个 id 是开着的 */
@@ -42,6 +44,13 @@ function useCardOpen(): [boolean, (open: boolean) => void] {
   );
   return [open, setOpen];
 }
+
+/* 资料卡出错时换成 fallback；开着的那一张一起关掉 */
+const Card = ({ fallback, children }: { fallback: ReactNode; children: ReactNode }) => (
+  <Catch at="profile" fallback={fallback} onError={() => profile.set({ openId: null })}>
+    {children}
+  </Catch>
+);
 
 const statusOf = (r: Remote<unknown>): ProfileStatus =>
   r.status === 'ok' ? 'ready' : r.status === 'loading' ? 'loading' : 'error';
@@ -130,18 +139,24 @@ export const PersonAvatar = memo(function PersonAvatar({
   );
   if (!clickable) return avatar;
   return (
-    <PersonCardInner
-      convId={convId}
-      personId={who.id}
-      name={who.name}
-      username={username}
-      avatarSrc={avatarSrc}
-      trigger={(label) => (
-        <button type="button" className={`pf-av ${className ?? ''}`} aria-label={label}>
-          {avatar}
-        </button>
-      )}
-    />
+    <Card
+      fallback={
+        <Avatar size={28} name={who.name} src={avatarSrc} color={color} className={className} />
+      }
+    >
+      <PersonCardInner
+        convId={convId}
+        personId={who.id}
+        name={who.name}
+        username={username}
+        avatarSrc={avatarSrc}
+        trigger={(label) => (
+          <button type="button" className={`pf-av ${className ?? ''}`} aria-label={label}>
+            {avatar}
+          </button>
+        )}
+      />
+    </Card>
   );
 });
 
@@ -194,40 +209,45 @@ export function ConvProfileAvatar({
   const pid = conv.platformConversationId;
   const clickable =
     conv.platform === 'telegram' && !!pid && (conv.kind === 'group' || conv.kind === 'private');
-  const avatar = (
+  const plain = (cls?: string) => (
     <Avatar
       size={size}
       name={conv.title}
       src={conv.avatar}
       mark={conv.kind === 'cli' ? '>_' : undefined}
       color={colorOf(conv.id)}
-      className={clickable ? undefined : className}
+      className={cls}
       aria-hidden="true"
     />
   );
-  if (!clickable || !pid) return avatar;
+  if (!clickable || !pid) return plain(className);
+  const avatar = plain();
   const trigger = (label: string) => (
     <button type="button" className={`pf-av ${className ?? ''}`} aria-label={label}>
       {avatar}
     </button>
   );
-  if (conv.kind === 'group') return <GroupCardInner conv={conv} trigger={trigger} />;
   return (
-    <PersonCardInner
-      convId={conv.id}
-      personId={pid}
-      name={peerNameOf(conv.title)}
-      avatarSrc={conv.avatar}
-      peer
-      trigger={trigger}
-    />
+    <Card fallback={plain(className)}>
+      {conv.kind === 'group' ? (
+        <GroupCardInner conv={conv} trigger={trigger} />
+      ) : (
+        <PersonCardInner
+          convId={conv.id}
+          personId={pid}
+          name={peerNameOf(conv.title)}
+          avatarSrc={conv.avatar}
+          peer
+          trigger={trigger}
+        />
+      )}
+    </Card>
   );
 }
 
 /* ---------- 正文里的 @用户名 ---------- */
 
-/** 能点的 @用户名：点了才按用户名找人。找不到时卡片写「@xxx」加「未找到此用户」 */
-export function MentionLink({
+function MentionCard({
   convId,
   username,
   className,
@@ -262,5 +282,14 @@ export function MentionLink({
       status={missing ? 'missing' : statusOf(r)}
       onRetry={retry}
     />
+  );
+}
+
+/** 能点的 @用户名：点了才按用户名找人。找不到时卡片写「@xxx」加「未找到此用户」 */
+export function MentionLink(props: MentionLinkProps & { convId: string }) {
+  return (
+    <Card fallback={<span className={props.className}>{props.children}</span>}>
+      <MentionCard {...props} />
+    </Card>
   );
 }

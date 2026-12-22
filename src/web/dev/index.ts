@@ -1,6 +1,7 @@
 import './demo.css';
 import { devSlot, escHooks } from '../lib/dev-slot';
 import { DemoPanel } from './DemoPanel';
+import { crashSwitch } from './crash';
 import { installLoopAnimCheck } from './loop-anim-check';
 import { devUi, toggleDemo } from './demo-state';
 import { setAuthApi } from '../model/auth-api';
@@ -11,6 +12,7 @@ import { mockSource } from './mock-source';
    装上演示控制面板和它的 Esc 处理、全屏期间桌面循环动画的检查，返回模拟数据源 */
 export function installDev() {
   devSlot.Panel = DemoPanel;
+  devSlot.crash = crashSwitch;
   setAuthApi(mockAuth);
   installLoopAnimCheck();
   escHooks.push(() => {

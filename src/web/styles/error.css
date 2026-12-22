@@ -1,0 +1,66 @@
+/* 出错兜底（components/ErrorBoundary.tsx）：铺满出错的那一块，放不下时能滚。上面一个暗下来的弯月，颜色跟着窗口的部件色 */
+.err {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+}
+.err[data-kind='panel'] {
+  --ll-lit-hue: var(--ll-star);
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.err-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ll-space-6);
+  margin: auto;
+  padding: var(--ll-space-12);
+  max-width: 420px;
+  text-align: center;
+}
+/* 仍然出错时接焦点的是整块提示，不画框 */
+.err-box:focus-visible {
+  outline: none;
+}
+.err-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ll-space-8);
+}
+.err-close {
+  position: absolute;
+  top: var(--ll-space-12);
+  right: var(--ll-space-12);
+  z-index: 1;
+}
+.err-moon {
+  width: 44px;
+  height: 44px;
+  fill: var(--ll-lit-hue);
+  opacity: 0.45;
+}
+.err[data-kind='card'] .err-moon {
+  width: 32px;
+  height: 32px;
+}
+.err[data-kind='panel'] .err-moon {
+  width: 72px;
+  height: 72px;
+}
+
+/* 全屏、整页：字大一档 */
+.err:is([data-kind='full'], [data-kind='panel']) .ll-empty-title {
+  font-size: var(--ll-text-lg);
+}
+.err[data-kind='panel'] .ll-empty-title {
+  font-size: var(--ll-text-xl);
+}
+.err:is([data-kind='full'], [data-kind='panel']) .ll-empty-next {
+  font-size: var(--ll-text-md);
+}

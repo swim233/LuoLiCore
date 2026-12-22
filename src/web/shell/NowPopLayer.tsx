@@ -10,6 +10,7 @@ import { NOW_DEF, NowPop } from '../widgets/now/Now';
 import { DIM_HUE } from '../state/desk';
 import { closePop, useNowPop } from '../state/now-pop';
 import { winAccent } from '../state/win-colors';
+import { ErrorBoundary, windowText } from '../components/ErrorBoundary';
 
 /* 「此刻」的小窗和后面压暗桌面的一层：点顶栏的状态钮浮出来，再点状态钮、点小窗外面（暗层）、按 Esc 收起。
    小窗是光面（库的 .ll-lit），颜色跟着「此刻」的状态（空闲淡蓝、工作中金、出错红；连接断了褪成灰，同卡片）；暗层是整个窗口那么大的一层半透明的底，
@@ -109,7 +110,14 @@ function NowPopWindow({
       <LitLayers />
       <AccentProvider value={accent}>
         <div className="now-pop-in">
-          <NowPop />
+          <ErrorBoundary
+            at="now-pop"
+            kind="pop"
+            {...windowText(NOW_DEF)}
+            scope={() => document.getElementById('now-pop')}
+          >
+            <NowPop />
+          </ErrorBoundary>
         </div>
       </AccentProvider>
       <i className="ll-lit-line" aria-hidden="true" />

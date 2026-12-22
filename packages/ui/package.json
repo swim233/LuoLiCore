@@ -11,6 +11,7 @@
     "./accent": "./src/accent.tsx",
     "./chat": "./src/chat/index.ts",
     "./chat.css": "./src/chat/chat.css",
+    "./clipboard": "./src/clipboard.ts",
     "./controls": "./src/controls/index.ts",
     "./easing": "./src/easing.ts",
     "./env": "./src/env.ts",

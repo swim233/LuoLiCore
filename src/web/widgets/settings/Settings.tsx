@@ -410,6 +410,7 @@ function SettingsFull() {
 export const SETTINGS_DEF: WidgetDef = {
   id: 'settings',
   name: '设置',
+  errorNote: '重新加载会保留草稿，正在输入的内容会丢失。',
   icon: IconSettings,
   lit: { hue: '#b4bfe6', x: '50%', y: '118%', period: '15s', delay: '-4s' },
   View: SettingsFull,

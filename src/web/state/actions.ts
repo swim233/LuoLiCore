@@ -21,7 +21,15 @@ import type { Face } from '../shell/faceUtil';
 import { faces, fsFace } from '../shell/faces';
 import { enterAtOnce, litFreed } from '../shell/lit';
 import type { LayerSpec, MorphRec } from '../shell/morph';
-import { applyNow, glide, lay, setDir, startMorph, whenMorphsDone } from '../shell/morph';
+import {
+  applyNow,
+  glide,
+  lay,
+  morphStore,
+  setDir,
+  startMorph,
+  whenMorphsDone,
+} from '../shell/morph';
 import type { FullParams } from '../widgets/types';
 import { pickConv } from '../widgets/sessions/sessionsState';
 import { handFullPlaceToCard } from '../widgets/sessions/timeline-state';
@@ -186,6 +194,23 @@ function startTail(steps: (() => void)[]) {
   tail = steps;
   pumpTail();
   tailTimer = setTimeout(flushTail, 400);
+}
+/* 整页出错兜底以后：全屏层、形变层连同里面的元素都被 React 拿掉了，把全屏和形变留下的状态清掉，回到桌面。
+   要在下一帧之前调，不然还在走的形变找不到元素。这里在提交阶段里跑，不能 flushSync，尾巴直接扔掉 */
+export function resetFull() {
+  cancelAnimationFrame(tailFrame);
+  clearTimeout(tailTimer);
+  tail = [];
+  for (const m of morphStore.get().list) m.dead = true;
+  morphStore.set((s) => ({ list: [], rev: s.rev + 1 }));
+  fsMorph = null;
+  ++fsSeq;
+  setLifted(null);
+  litFreed();
+  desk.set({ full: null, fsWins: [] });
+  document.body.classList.remove('fs-open');
+  lockScroll(false);
+  sky.hold(false);
 }
 function finishClose(seq: number) {
   if (seq !== fsSeq || desk.get().full) return;

@@ -9,6 +9,7 @@ import { activate, closeFull } from '../state/actions';
 import { winAccent } from '../state/win-colors';
 import { fsFace } from './faces';
 import { litVarsOf } from './litVars';
+import { ErrorBoundary, quietly, windowText } from '../components/ErrorBoundary';
 import type { FullParams } from '../widgets/types';
 
 interface Props {
@@ -25,7 +26,7 @@ interface Props {
 export const WidgetWindow = memo(function WidgetWindow({ id, winKey, params }: Props) {
   const def = getDef(id)!;
   useWidgetRefresh(def);
-  const sub = def.sub ? def.sub(true) : '';
+  const sub = quietly(() => def.sub?.(true) ?? '', '');
   const accent = winAccent(def.id, def.lit.hue);
   return (
     <section
@@ -65,7 +66,14 @@ export const WidgetWindow = memo(function WidgetWindow({ id, winKey, params }: P
             }}
           >
             <div className="w-view">
-              <def.View params={params} handle={def._h!} />
+              <ErrorBoundary
+                at={`${id}-full`}
+                kind="full"
+                {...windowText(def)}
+                scope={() => document.getElementById('fs-win')}
+              >
+                <def.View params={params} handle={def._h!} />
+              </ErrorBoundary>
             </div>
           </Window>
         </AccentProvider>

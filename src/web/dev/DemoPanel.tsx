@@ -16,6 +16,7 @@ import { settings } from '../model/settings';
 import { getSource } from '../model/source';
 import { setFps } from '../state/appearance';
 import { BadgeLab } from './BadgeLab';
+import { CrashLab } from './crash';
 import { LoginLab } from './DemoLogin';
 import { mockStatus } from './mock-live';
 import { mockServer } from './mock-server';
@@ -95,6 +96,7 @@ export function DemoPanel() {
     >
       {open && (
         <div className="demo-panel" id="demo-panel" ref={panelRef} onClick={act}>
+          <CrashLab />
           <section>
             <h4>群聊事件</h4>
             <div className="demo-grid">

@@ -38,6 +38,8 @@ interface LitSpec {
 export interface WidgetDef {
   id: string;
   name: string;
+  /** 内容出错时的说明里，「其他窗口不受影响。」后面还要说的：重新加载保留什么、丢什么。没有要说的不填 */
+  errorNote?: string;
   /** 18×18 的线条图标 */
   icon: ReactNode;
   /** 光面：部件色、两团光的圆心（百分比，相对卡片）、大的一团挪一个来回的秒数和延迟（各部件错开，延迟为负是从中途开始） */

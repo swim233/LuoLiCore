@@ -7,7 +7,8 @@ export interface EmptyProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'
   title?: ReactNode;
   /** 没有外边距和内边距 */
   flat?: boolean;
-  /** 下面的按钮（读取失败的「重试」：<Button size="sm">重试</Button>）：单独一行，居中。只放一个 */
+  /** 下面的按钮（读取失败的「重试」：<Button size="sm">重试</Button>）：单独一行，居中。放一个；要放两个时是主要的一个加一个
+      不抢眼的（ghost，如「重新加载」「复制错误信息」），自己用一个横排的盒子包起来 */
   action?: ReactNode;
 }
 

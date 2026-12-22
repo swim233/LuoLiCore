@@ -8,6 +8,7 @@ import { getDef, useWidgetRefresh } from '../state/desk';
 import { activate, openFull } from '../state/actions';
 import { winAccent } from '../state/win-colors';
 import { setFace } from './faces';
+import { Catch, ErrorBoundary, quietly, windowText } from '../components/ErrorBoundary';
 import { litHandlers } from './lit';
 import { litVarsOf } from './litVars';
 
@@ -26,7 +27,7 @@ export const DeskCard = memo(function DeskCard({ id }: { id: string }) {
   const lh = litHandlers();
   const accent = winAccent(def.id, def.lit.hue);
   const Body = def.Card!;
-  const sub = def.sub?.(false) ?? '';
+  const sub = quietly(() => def.sub?.(false) ?? '', '');
   const open = () => openFull(id);
   const onHeadDoubleClick = (ev: ReactMouseEvent<HTMLElement>) => {
     if (ev.button !== 0 || (ev.target as Element).closest(HEAD_OWN)) return;
@@ -58,16 +59,23 @@ export const DeskCard = memo(function DeskCard({ id }: { id: string }) {
               {def.name}
             </Title>
             {sub && <Count>{sub}</Count>}
-            {def.headTag?.()}
+            <Catch at={`${id}-tag`}>{quietly(() => def.headTag?.(), null)}</Catch>
             <div className="dk-btns">
-              {def.headBtns?.()}
+              <Catch at={`${id}-btns`}>{quietly(() => def.headBtns?.(), null)}</Catch>
               <IconButton size="sm" edge="end" title="全屏" aria-label="全屏" onClick={open}>
                 <IconMax />
               </IconButton>
             </div>
           </header>
           <div className="dk-body">
-            <Body handle={def._h!} />
+            <ErrorBoundary
+              at={`${id}-card`}
+              kind="card"
+              {...windowText(def)}
+              scope={() => document.querySelector(`#desk .w[data-id="${id}"]`)}
+            >
+              <Body handle={def._h!} />
+            </ErrorBoundary>
           </div>
           <i className="w-vig ll-lit-line" aria-hidden="true" />
         </div>
