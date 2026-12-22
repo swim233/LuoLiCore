@@ -13,6 +13,7 @@ import {
   type MessageMetadata,
   type ToolContext,
   type ToolDefinition,
+  type ToolPurpose,
 } from '../../core/index.js';
 import { parseLocalTime } from '../tasks/schedule.js';
 import { testService } from '../test-kit.js';
@@ -88,7 +89,11 @@ const filler = (n: number, text = (i: number) => `嗯${i}`) =>
 
 type Entry = Message | 'segment' | 'clear';
 
-function contextOf(conversationId: string | undefined, replyId: string): ToolContext {
+function contextOf(
+  conversationId: string | undefined,
+  replyId: string,
+  purpose?: ToolPurpose,
+): ToolContext {
   return {
     conversation: conversationId === undefined ? {} : { id: conversationId },
     replyId,
@@ -96,6 +101,7 @@ function contextOf(conversationId: string | undefined, replyId: string): ToolCon
     abortSignal: new AbortController().signal,
     logger: silentLogger,
     env: {},
+    ...(purpose ? { purpose } : {}),
   };
 }
 
@@ -141,8 +147,11 @@ async function setup(entries: Entry[], { platform = 'telegram' } = {}) {
       input: Record<string, unknown>,
       replyId = `reply-${++replies}`,
       id: string | null = conversationId,
+      purpose?: ToolPurpose,
     ) =>
-      Promise.resolve(tool.execute(input, contextOf(id ?? undefined, replyId))) as Promise<string>;
+      Promise.resolve(
+        tool.execute(input, contextOf(id ?? undefined, replyId, purpose)),
+      ) as Promise<string>;
   return { storage, index, conversationId, search: run(searchTool!), read: run(readTool!) };
 }
 
@@ -862,6 +871,29 @@ describe('行的写法', () => {
 // ─── 次数与会话 ─────────────────────────────────────────────────────────
 
 describe('一次回复的次数、会话', () => {
+  it('在 worker 里：此后的消息它看不到，也查不到，检索、读取的结果都换一种说法，别的照旧', async () => {
+    startAt('2026-12-03 10:00');
+    const { search, read, conversationId } = await setup([
+      user('小明', '爬山'),
+      'segment',
+      user('小明', '在上下文里的'),
+    ]);
+    const restForWorker = '此后的消息无法检索。';
+    const queries = [
+      [search, { query: '爬山' }],
+      [read, { around: 1 }],
+      [read, { from: 1 }],
+      [read, { to: 1 }],
+    ] as const;
+    for (const [run, input] of queries) {
+      const own = await run(input, undefined, undefined, 'reply');
+      expect(own).toContain(restInContext);
+      expect(await run(input, undefined, conversationId, 'worker')).toBe(
+        own.replace(restInContext, restForWorker),
+      );
+    }
+  });
+
   it('一次回复里两个工具合计最多 8 次，出错的也算；下一次回复重新数', async () => {
     startAt('2026-12-03 10:00');
     const { search, read } = await setup([user('小明', '爬山'), 'segment']);

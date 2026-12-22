@@ -263,7 +263,7 @@ export type ReplyOptions = {
   discard?: (text: string) => boolean;
   /**
    * 回复前问一次（ADR-0030）：读完历史、取了记忆之后、发第一步之前调用，给它这一次清单里的工具名（去掉设置里
-   * 不给的以后）和中止信号，拿到这一次的两样要求（见 ReplyPreparation）。这一次从头到尾照它（多步、重试都是）。
+   * 不给的以后、arrangeTools 之前的）和中止信号，拿到这一次的两样要求（见 ReplyPreparation）。这一次从头到尾照它（多步、重试都是）。
    * 抛错时当作没有要求，记一行日志；中止时不等它。核心不认识这些要求从哪里来（洛璃服务问插件）
    */
   prepare?: (context: {
@@ -358,6 +358,14 @@ export type ConversationSettings = {
    * 服务、凭据齐了的插件工具给）
    */
   tools?: readonly InstalledTool[];
+  /**
+   * 最后定一次真正发给模型的工具：拿到这次的清单去掉 disabledTools、回复前问到的要求（ReplyPreparation 的
+   * removeTools）去掉的以后剩下的，返回发出去的那一份（能再去掉几个、换成同名的别的定义）。回复在问过要求以后才
+   * 调用它，所以它看得到一个工具这一次到底在不在；一次回复只调用一次，返回的那一份从头到尾用它（重试、多步都是），
+   * 调用方可以在里面照回复计数。摘要、估算上下文也经过它，工具定义和回复一致。历史的呈现不看它返回的。不给时照剩下
+   * 的发。核心不认识它为什么这样换（洛璃服务在能分派 worker 时去掉只归 worker 的工具）
+   */
+  arrangeTools?: (tools: readonly InstalledTool[]) => readonly InstalledTool[];
   /**
    * 会话请求头（见 SessionHeaders）：不给时请求不附加 session id。和模型对象在同一份设置里给，两者总是一致（调用方
    * 据此决定模型对象自带的请求头里要不要去掉同名的一项）
@@ -529,14 +537,22 @@ export function createConversation({
   }
 
   /**
-   * 这次回复、摘要发给模型的工具：这次的工具清单（设置来源没给时是创建时给的工具，取值函数取此刻的）去掉
-   * 设置里的 disabledTools，次序不变
+   * 这次能用的工具：这次的工具清单（设置来源没给时是创建时给的工具，取值函数取此刻的）去掉设置里的 disabledTools，
+   * 次序不变
    */
-  function toolsFor(settings: ConversationSettings): readonly InstalledTool[] {
+  function availableTools(settings: ConversationSettings): readonly InstalledTool[] {
     const base = settings.tools ?? createdTools(settings);
     if (settings.disabledTools.length === 0) return base;
     const disabled = new Set(settings.disabledTools);
     return base.filter((tool) => !disabled.has(tool.definition.name));
+  }
+
+  /** 发给模型的工具：能用的经设置里的 arrangeTools 定一次（见 ConversationSettings） */
+  function toolsFor(
+    settings: ConversationSettings,
+    available: readonly InstalledTool[] = availableTools(settings),
+  ): readonly InstalledTool[] {
+    return settings.arrangeTools ? settings.arrangeTools(available) : available;
   }
 
   /**
@@ -1482,9 +1498,10 @@ export function createConversation({
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
       // 期间再改也不影响这一次
       const settings = current();
-      // 这次回复发给模型的工具：同样在这里定下，这次回复从头到尾都是它们（期间设置再变也不影响）。回复前问到的
-      // 要求（prepare）还会从里面去掉几个，之后不再变
-      let replyTools = toolsFor(settings);
+      // 这次回复能用的工具：同样在这里定下（期间设置再变也不影响）。回复前问到的要求（prepare）还会从里面去掉几个
+      let available = availableTools(settings);
+      // 发给模型的工具：问过要求以后定下（见 toolsFor），之后不再变
+      let replyTools: readonly InstalledTool[] = [];
       // 回复前问到的要求里去掉的工具（名字），交给工具（ctx.removedTools）
       let removedTools: readonly string[] = [];
       // 工具报告的自己请求模型的用量之和（ctx.reportUsage），记进 metadata 的 toolUsage
@@ -1770,7 +1787,7 @@ export function createConversation({
         let result: ReplyPreparation | undefined;
         try {
           const asked = prepare({
-            tools: replyTools.map((tool) => tool.definition.name),
+            tools: available.map((tool) => tool.definition.name),
             ...(abortSignal ? { abortSignal } : {}),
           });
           result = await (abortSignal ? untilAborted(asked, abortSignal) : asked);
@@ -1781,7 +1798,7 @@ export function createConversation({
         const removed = new Set(result?.removeTools ?? []);
         if (removed.size > 0) {
           removedTools = [...removed];
-          replyTools = replyTools.filter((tool) => !removed.has(tool.definition.name));
+          available = available.filter((tool) => !removed.has(tool.definition.name));
         }
         return (result?.tail ?? [])
           .filter((text) => typeof text === 'string' && text !== '')
@@ -1855,6 +1872,7 @@ export function createConversation({
           const memory = await memoryMessages(texts, settings, logFields);
           // 回复前问到的要求（ADR-0030）：去掉几个工具，记忆后面另加几块。同记忆那一块，这一次从头到尾不变
           const tail = await prepared();
+          replyTools = toolsFor(settings, available);
           // 开着图片的描述时，历史里的图怎么给（见 caption-view.ts）：触发的消息和它们回复的那条给原图，别的换成描述，
           // 还没写好的最多等 30 秒。这一次（每一步、每次重试、拒收后的重发）从头到尾用这一份
           let view: ImageView | undefined;

@@ -206,3 +206,4 @@ export type {
   ToolCallTotals,
 } from './storage/types.js';
 export { runWorker, workerDefaults, type WorkerResult, type WorkerSettings } from './worker.js';
+export { wordCount } from './word-count.js';

@@ -17,13 +17,22 @@ export function usedVariables(text: string): string[] {
 /** 只在合并记忆时读的两份：合并的指令、合并请求里的记忆；保存以后自下一次合并起生效（别的提示词自下一次回复或摘要起） */
 const MERGE_PROMPTS = new Set(['memory-merge', 'memory-merge-input']);
 
+/** 只在分派 worker 时读的两份：worker 的指令、交给它的工作；保存以后自下一次分派起生效 */
+const WORKER_PROMPTS = new Set(['worker', 'worker-input']);
+
 /** 编辑器底下的说明：保存以后从什么时候起生效 */
-export const savedNote = (id: string): string =>
-  MERGE_PROMPTS.has(id) ? '保存后，自下一次合并起生效' : '保存后，自下一次回复或摘要起生效';
+export const savedNote = (id: string): string => {
+  if (MERGE_PROMPTS.has(id)) return '保存后，自下一次合并起生效';
+  if (WORKER_PROMPTS.has(id)) return '保存后，自下一次分派起生效';
+  return '保存后，自下一次回复或摘要起生效';
+};
 
 /** 保存成功的提示条 */
-export const savedToast = (id: string): string =>
-  MERGE_PROMPTS.has(id) ? '已保存，自下一次合并起生效' : '已保存，自下一次回复起生效';
+export const savedToast = (id: string): string => {
+  if (MERGE_PROMPTS.has(id)) return '已保存，自下一次合并起生效';
+  if (WORKER_PROMPTS.has(id)) return '已保存，自下一次分派起生效';
+  return '已保存，自下一次回复起生效';
+};
 
 /** 保存的请求体最多多少字节（核心服务的 maxPromptBody，超了回 413） */
 export const MAX_PROMPT_BODY = 256 * 1024;

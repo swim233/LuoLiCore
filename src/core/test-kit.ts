@@ -233,6 +233,7 @@ export function fixedSettings({
   sessionHeaders,
   fileUploads,
   priorNotes,
+  arrangeTools,
 }: {
   model: Exclude<LanguageModel, string>;
   maxRetries?: number;
@@ -246,6 +247,7 @@ export function fixedSettings({
   sessionHeaders?: SessionHeaders;
   fileUploads?: FileUploads;
   priorNotes?: PriorNotes;
+  arrangeTools?: ConversationSettings['arrangeTools'];
 }): ConversationSettingsSource {
   const fixed: ConversationSettings = {
     model,
@@ -270,6 +272,7 @@ export function fixedSettings({
     ...(sessionHeaders ? { sessionHeaders } : {}),
     ...(fileUploads ? { fileUploads } : {}),
     ...(priorNotes ? { priorNotes } : {}),
+    ...(arrangeTools ? { arrangeTools } : {}),
   };
   return () => fixed;
 }

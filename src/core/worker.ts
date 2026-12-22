@@ -23,6 +23,7 @@ import {
   type InstalledTool,
   type ToolContext,
 } from './tools.js';
+import { firstWords, wordCount } from './word-count.js';
 
 // worker：洛璃用工具派出的一项工作，在一份新的上下文里做，做完只交回结论。这里只管拼请求、调模型、执行工具、记账；
 // 有哪些工具、谁派的、结论怎么交给她都由调用方定，核心不认识那些工具。
@@ -34,7 +35,7 @@ import {
 // 用途都是 worker。
 
 /**
- * 几个定死的数：最多几步；到了总时限以后再过多久还没结束就中止（毫秒）；结论最多几个字（按码点）；超长时最多请它改短
+ * 几个定死的数：最多几步；到了总时限以后再过多久还没结束就中止（毫秒）；结论最多几个字（数法见 word-count.ts）；超长时最多请它改短
  * 几次
  */
 export const workerDefaults = {
@@ -47,8 +48,8 @@ export const workerDefaults = {
 /** 发给模型的几句话，用户逐字审过 */
 const limitText =
   '已达到时间或步数的上限，这一步不能再调用工具。请根据已有的结果写出结论，并写明未完成的部分。';
-const shortenText = (chars: number) =>
-  `结论共 ${chars} 字，超过 ${workerDefaults.maxChars} 字的上限。请缩短后重新输出全文。`;
+const shortenText = (words: number) =>
+  `结论共 ${words} 字，超过 ${workerDefaults.maxChars} 字的上限。请缩短后重新输出全文。`;
 const cutText = '（结论过长，后文已省略）';
 
 /** worker 用的设置：开始时取一份，这一个从头到尾用它 */
@@ -73,7 +74,7 @@ export type WorkerResult = { workerId: string } & (
  * 做一个 worker，见文件开头。上限两道，每步开始前查：workerDefaults.maxSteps 步、timeoutMs；碰到任一道，这一步是收尾步
  * （不许调用工具，末尾加一句）。另有一道硬的：过了 timeoutMs 再加 workerDefaults.graceMs 还没结束就中止，按失败算。
  * 结论是最后一步的文字，没有文字算失败；超长时接着请它改短，最多两次，仍超长的截断并注明。
- * 工具拿到的 replyId、会话、triggers 是派它的那次回复的（见 ToolContext），purpose 是 worker。
+ * 工具拿到的 replyId、会话、triggers 是派它的那次回复的（见 ToolContext），purpose 是 worker，workerId 是它自己的。
  * 日志 worker.start、worker.end、worker.failed、worker.aborted 带会话 id、它自己的 id、派它的回复的 id（parentReplyId）、
  * 步数、耗时、token，不记工作说明和结论的内容。从不抛错
  */
@@ -218,6 +219,7 @@ export async function runWorker({
                   files: fileStore,
                   transient,
                   purpose: 'worker',
+                  workerId,
                 }),
               fileStore,
               transient,
@@ -255,9 +257,9 @@ export async function runWorker({
   try {
     let text = await ask(workerInput(texts, now, instructions), limitText);
     for (let i = 0; i < workerDefaults.maxShortens; i++) {
-      const chars = [...text].length;
-      if (chars <= workerDefaults.maxChars) break;
-      text = await ask(shortenText(chars));
+      const words = wordCount(text);
+      if (words <= workerDefaults.maxChars) break;
+      text = await ask(shortenText(words));
     }
     usage = combineSteps(
       total!,
@@ -318,10 +320,9 @@ export async function runWorker({
 
 /** 超长的结论留前 maxChars 个字，末尾另起一行注明 */
 function fitted(text: string): string {
-  const chars = [...text];
-  return chars.length <= workerDefaults.maxChars
+  return wordCount(text) <= workerDefaults.maxChars
     ? text
-    : `${chars.slice(0, workerDefaults.maxChars).join('')}\n${cutText}`;
+    : `${firstWords(text, workerDefaults.maxChars)}\n${cutText}`;
 }
 
 /** 失败的原因写成一句给模型看的话。服务端说的话不写：可能带着地址、密钥，也可能是别的内容 */

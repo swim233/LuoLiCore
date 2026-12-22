@@ -9,6 +9,7 @@ import {
   defineTool,
   installTools,
   type Conversation,
+  type ConversationSettings,
   type MessageChunk,
   type ReplyOptions,
   type ToolDefinition,
@@ -25,7 +26,7 @@ import {
 } from './test-kit.js';
 
 // 回复前问一次（ReplyOptions.prepare，ADR-0030）：这一次去掉几个工具、请求末尾在记忆后面另加几块。看的是 mock 模型
-// 实际收到的请求
+// 实际收到的请求。问过以后设置的 arrangeTools 再定一次发出去的工具，也在这里
 
 type Prompt = MockLanguageModelV4['doStreamCalls'][number]['prompt'];
 
@@ -84,10 +85,12 @@ async function setup({
   model,
   memories = [],
   maxRetries,
+  arrangeTools,
 }: {
   model: MockLanguageModelV4;
   memories?: string[];
   maxRetries?: number;
+  arrangeTools?: ConversationSettings['arrangeTools'];
 }) {
   // 记忆的编号固定（两次 setup 的请求要逐字相同）
   const storage = createMemoryStorage({ newRef: () => 'b00001' });
@@ -103,7 +106,11 @@ async function setup({
   }
   const { logger, entries } = recordingLogger();
   const conversation = createConversation({
-    settings: fixedSettings({ model, ...(maxRetries === undefined ? {} : { maxRetries }) }),
+    settings: fixedSettings({
+      model,
+      ...(maxRetries === undefined ? {} : { maxRetries }),
+      ...(arrangeTools ? { arrangeTools } : {}),
+    }),
     prompts: testPrompts('你是测试助手'),
     store,
     fileStore: createMemoryFileStore(),
@@ -229,5 +236,68 @@ describe('回复前问一次', () => {
 
     expect(model.doStreamCalls).toHaveLength(0);
     expect(chunks.some((chunk) => chunk.type === 'abort')).toBe(true);
+  });
+});
+
+describe('最后定一次发给模型的工具（设置的 arrangeTools）', () => {
+  it('问过要求以后才定：看得到哪些还在；换成同名的别的定义照换的发、照换的执行；钩子看到的是换之前的', async () => {
+    const model = scripted(calls(toolCall('beta')), answer('好'), answer('好'));
+    const given: string[][] = [];
+    const swapped: ToolDefinition = { ...tool('beta'), description: '换过的', execute: () => '换' };
+    const s = await setup({
+      model,
+      arrangeTools: (tools) => {
+        given.push(tools.map(({ definition }) => definition.name));
+        if (!tools.some(({ definition }) => definition.name === 'gamma')) return tools;
+        return tools
+          .filter(({ definition }) => definition.name !== 'alpha')
+          .map((one) => (one.definition.name === 'beta' ? { ...one, definition: swapped } : one));
+      },
+    });
+    const asked: Array<readonly string[]> = [];
+
+    await s.round('你好', {
+      prepare: async ({ tools }) => {
+        asked.push(tools);
+        return {};
+      },
+    });
+    await s.round('你好', { prepare: async () => ({ removeTools: ['gamma'] }) });
+
+    expect(asked).toEqual([['alpha', 'beta', 'gamma']]);
+    expect(toolsOf(model, 0)).toEqual(['beta', 'gamma']);
+    expect(model.doStreamCalls[0]!.tools![0]).toMatchObject({ description: '换过的' });
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt.at(-1))).toContain('"换"');
+    // 第二次回复：gamma 被要求去掉了，照原来的发
+    expect(toolsOf(model, 2)).toEqual(['alpha', 'beta']);
+    expect(given).toEqual([
+      ['alpha', 'beta', 'gamma'],
+      ['alpha', 'beta'],
+    ]);
+  });
+
+  it('一次回复只定一次，几步、重试都用同一份；摘要的请求也经过它', async () => {
+    const model = scripted(
+      calls(toolCall('alpha')),
+      httpError(500, { body: '{"error":{"message":"status 500"}}' }),
+      answer('好'),
+      answer('摘要'),
+    );
+    let times = 0;
+    const s = await setup({
+      model,
+      maxRetries: 1,
+      arrangeTools: (tools) => {
+        times++;
+        return tools.slice(0, 2);
+      },
+    });
+
+    await s.round('查一下');
+    expect(times).toBe(1);
+    await s.conversation.compact({ by: alice });
+
+    expect(model.doStreamCalls).toHaveLength(4);
+    for (const index of [0, 1, 2, 3]) expect(toolsOf(model, index)).toEqual(['alpha', 'beta']);
   });
 });

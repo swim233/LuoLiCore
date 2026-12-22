@@ -43,6 +43,11 @@ export type ToolContext<ENV extends string = string> = {
    */
   purpose?: ToolPurpose;
   /**
+   * 在 worker 里时是这个 worker 自己的 id（日志、工具调用表里的 replyId）；别的请求里没有。上面的 replyId 是派它的
+   * 那次回复的，要分清是她还是哪一个 worker 时看它（如一张图谁看过）
+   */
+  workerId?: string;
+  /**
    * 触发这次回复的消息（触发者），回复时由前端给出，按先后排；合并回复时可能有几项，
    * 没给时为空（如任务到点的回复、测试）。只读：同一次回复的工具拿到的是同一份冻结的副本
    */
@@ -398,6 +403,7 @@ export async function runTool(
     files,
     transient,
     purpose,
+    workerId,
   }: {
     toolCallId: string;
     /** SDK 交给这次调用的中止信号：回复被中止、等模型输出超时 */
@@ -421,6 +427,8 @@ export async function runTool(
     transient: TransientImages;
     /** 在哪种请求里（见 ToolPurpose），原样放进 ctx */
     purpose: ToolPurpose;
+    /** worker 自己的 id（见 ToolContext.workerId），原样放进 ctx */
+    workerId?: ToolContext['workerId'];
   },
 ): Promise<unknown> {
   const fields = { ...logFields, tool: definition.name, toolCallId };
@@ -484,6 +492,7 @@ export async function runTool(
     replyId,
     toolCallId,
     purpose,
+    ...(workerId === undefined ? {} : { workerId }),
     triggers,
     ...(removedTools ? { removedTools } : {}),
     ...(reportUsage ? { reportUsage } : {}),

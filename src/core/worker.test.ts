@@ -347,24 +347,51 @@ describe('超长的结论', () => {
     ]);
   });
 
-  it('改了两次仍超长：不再请求，留前 2000 字（按码点）并注明', async () => {
-    const model = scripted(answer(long), answer(long), answer('😀'.repeat(2500)));
+  it('改了两次仍超长：不再请求，留前 2000 字并注明；不从网址中间切开', async () => {
+    const url = 'https://vite.dev/blog/announcing-vite8';
+    const kept = `${'长'.repeat(1990)}（见 `;
+    const model = scripted(
+      answer(long),
+      answer(long),
+      answer(`${kept}${url}/a-very-long-path-that-does-not-fit-in-what-is-left）${long}`),
+    );
     const { worker, store } = await setup({ model });
 
     const result = await worker;
     expect(result.outcome).toBe('completed');
     const conclusion = result.outcome === 'completed' ? result.conclusion : '';
-    expect(conclusion.split('\n')).toEqual(['😀'.repeat(2000), expect.stringMatching(/^（.+）$/)]);
+    expect(conclusion.split('\n')).toEqual([kept.trimEnd(), expect.stringMatching(/^（.+）$/)]);
     expect(model.doStreamCalls).toHaveLength(3);
     expect(await store.calls()).toHaveLength(1);
   });
 
-  it('正好 2000 字（按码点）不算超长', async () => {
-    const text = '😀'.repeat(2000);
+  it.each([
+    ['正好 2000 个汉字', '长'.repeat(2000)],
+    [
+      '大段英文原句和网址，字符数是上限的四倍多',
+      '原文：“Vite 8 ships with Rolldown as its single bundler.”（https://vite.dev/blog/announcing-vite8）\n'.repeat(
+        90,
+      ),
+    ],
+  ])('不算超长：%s', async (_name, whole) => {
+    const text = whole.trim();
     const model = scripted(answer(text));
     const { worker } = await setup({ model });
 
     expect(await worker).toMatchObject({ outcome: 'completed', conclusion: text });
+  });
+
+  it('一整串没有空格的字符也有上限：超过 2 万个字符算超长，截断时从中间切', async () => {
+    const blob = 'x'.repeat(20_001);
+    const model = scripted(answer(blob), answer(blob), answer(blob));
+    const { worker } = await setup({ model });
+
+    const result = await worker;
+    expect(promptOf(model, 1).at(-1)!.text).toMatch(/2001.*2000/);
+    expect(result).toMatchObject({
+      outcome: 'completed',
+      conclusion: expect.stringMatching(/^x{20000}\n（.+）$/) as string,
+    });
   });
 
   it('改短时已经到了上限：不许调用工具，末尾仍是请它缩短的那一句，不再加收尾的', async () => {

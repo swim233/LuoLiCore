@@ -81,6 +81,7 @@ import { announceSettings } from './settings/announce.js';
 import { createConnectionTest, describeFailure } from './settings/connection.js';
 import { createEmbed, createEmbeddingTest } from './history/embedding.js';
 import {
+  canDispatch,
   captionSource,
   conversationSource,
   fileUploadsCache,
@@ -614,6 +615,7 @@ export async function testService({
                   conversationId: task.conversationId,
                   taskId: task.id,
                 }),
+              ...(settings ? { dispatching: canDispatch(settings.current) } : {}),
             },
           }
         : {}),

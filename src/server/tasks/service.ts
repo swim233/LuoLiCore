@@ -237,12 +237,13 @@ export function createTaskService({
   /**
    * 监听（ADR-0014）：给了就建引擎（洛璃服务总是给，一个服务都没装上时 layer 里没有服务：留着的
    * 监听任务照查不到处理）。layer 是服务层，feeds 存来源、动态、谁在盯；notify 在监听任务的检查状态
-   * 变了时调（面板要知道）
+   * 变了时调（面板要知道）；dispatching 是此刻她能不能分派 worker（见 createMonitorEngine）
    */
   monitors?: {
     layer: Pick<ServiceLayer, 'services' | 'check' | 'call'>;
     feeds: FeedsDb;
     notify?: (task: Task) => void;
+    dispatching?: () => boolean;
   };
 }) {
   const entrances = new Map<string, TaskEntrance>();
@@ -283,6 +284,7 @@ export function createTaskService({
       waitMs,
       lateMs,
       notify: monitors.notify,
+      dispatching: monitors.dispatching,
       host: {
         run: exclusive,
         writeEvent,
@@ -842,7 +844,12 @@ export function createTaskService({
     async readFeed(
       conversationId: string | undefined,
       ref: string,
-      options: { limit?: number; before?: number; limits?: FeedLimits } = {},
+      options: {
+        limit?: number;
+        before?: number;
+        limits?: FeedLimits;
+        dispatching?: boolean;
+      } = {},
     ): Promise<{ ok: true; text: string } | Failure> {
       const task = conversationId === undefined ? undefined : await findTaskByRef(storage, ref);
       if (!task || task.conversationId !== conversationId) return fail('任务不存在');

@@ -67,6 +67,7 @@ import { keptKeyNotices } from './settings/layout.js';
 import { urlSecretsOf } from './settings/mask-url.js';
 import type { DefineResult } from './settings/settings.js';
 import {
+  canDispatch,
   captionSource,
   conversationSource,
   fileUploadsCache,
@@ -346,6 +347,7 @@ const taskService = createTaskService({
         conversationId: task.conversationId,
         taskId: task.id,
       }),
+    dispatching: canDispatch(settings),
   },
 });
 

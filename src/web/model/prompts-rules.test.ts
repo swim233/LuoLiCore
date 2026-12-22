@@ -133,6 +133,12 @@ describe('保存以后从什么时候起生效', () => {
       expect(savedToast(id)).toBe('已保存，自下一次合并起生效');
     }
   });
+  it('worker 用的两份（指令、交给它的工作）只在分派时读：自下一次分派起生效', () => {
+    for (const id of ['worker', 'worker-input']) {
+      expect(savedNote(id)).toBe('保存后，自下一次分派起生效');
+      expect(savedToast(id)).toBe('已保存，自下一次分派起生效');
+    }
+  });
   it('别的提示词照旧', () => {
     for (const id of ['persona', 'summary', 'memory-digest']) {
       expect(savedNote(id)).toBe('保存后，自下一次回复或摘要起生效');

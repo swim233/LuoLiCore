@@ -91,9 +91,13 @@ const errors = {
   tooMany: `一次回复中检索、读取历史消息合计最多 ${callsPerReply} 次`,
 };
 
+/** 查得到的最后一条以后的消息在哪里：她的在上下文里；worker 看不到会话，也查不到 */
+const restOf = ({ purpose }: ToolContext) =>
+  purpose === 'worker' ? '此后的消息无法检索' : '此后的消息在当前上下文中';
+
 const texts = {
-  range: (earliest: number, latest: number) =>
-    `可检索的范围：${minuteOf(earliest)} 至 ${minuteOf(latest)}，此后的消息在当前上下文中。`,
+  range: (earliest: number, latest: number, rest: string) =>
+    `可检索的范围：${minuteOf(earliest)} 至 ${minuteOf(latest)}，${rest}。`,
   noSemantic: '语义检索当前不可用，以下仅有字面的结果。',
   /** 语义用不了、字面又是 0 处时，接在「未找到…」前面（strings.md） */
   noSemanticNothing: '语义检索当前不可用。',
@@ -107,7 +111,6 @@ const texts = {
     `此范围内另有 ${hidden} 条未列出，继续读取：from 填写 ${from}。`,
   moreBefore: (to: number) => `之前另有消息：to 填写 ${to}。`,
   moreAfter: (from: number) => `之后另有消息：from 填写 ${from}。`,
-  restInContext: '此后的消息在当前上下文中。',
   noneEarlier: '之前没有更早的消息。',
 };
 
@@ -333,7 +336,7 @@ async function search(
   const head = [
     headLine,
     ...(span.earliest !== undefined && span.latest !== undefined
-      ? [texts.range(span.earliest, span.latest)]
+      ? [texts.range(span.earliest, span.latest, restOf(ctx))]
       : []),
     ...(semantic.ok ? [] : [texts.noSemantic]),
   ];
@@ -443,6 +446,7 @@ async function read(
   const author = authorFilter(scope, given(input.author));
   const limit = input.limit ?? 30;
   const full = limit === 1;
+  const rest = `${restOf(ctx)}。`;
   const by: RowFilter = author ? { author } : {};
   const rows = (filter: RowFilter, order: 'asc' | 'desc', count?: number) =>
     reader.rows(conversationId, { ...by, ...filter }, order, count);
@@ -487,7 +491,7 @@ async function read(
       const last = shown.at(-1)!;
       return [
         moreBefore ? texts.moreBefore(first.seq - 1) : texts.noneEarlier,
-        moreAfter ? texts.moreAfter(last.seq + 1) : texts.restInContext,
+        moreAfter ? texts.moreAfter(last.seq + 1) : rest,
       ];
     };
     if (earlier.length + self.length + later.length === 0) return texts.emptyRange;
@@ -523,7 +527,7 @@ async function read(
     let more = found.length > limit;
     const tail = () => [
       more ? texts.moreBefore(shown[0]!.seq - 1) : texts.noneEarlier,
-      ...(anyAfter(shown.at(-1)!.seq) ? [] : [texts.restInContext]),
+      ...(anyAfter(shown.at(-1)!.seq) ? [] : [rest]),
     ];
     let text = render(shown, tail());
     while (charsOf(text) > resultChars && shown.length > 1) {
@@ -542,7 +546,7 @@ async function read(
     const last = shown.at(-1)!;
     const hidden = total - shown.length;
     if (hidden > 0) return [texts.moreInRange(hidden, last.seq + 1)];
-    return anyAfter(last.seq) ? [] : [texts.restInContext];
+    return anyAfter(last.seq) ? [] : [rest];
   };
   let text = render(shown, tail());
   while (charsOf(text) > resultChars && shown.length > 1) {

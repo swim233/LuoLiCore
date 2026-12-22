@@ -493,7 +493,7 @@ export type BeforeReplyContext = {
   /** 会话的概况（同 ctx.conversations.get），平台在里面 */
   readonly conversation: ConversationInfo;
   readonly cause: ReplyCause;
-  /** 这一次清单里的工具名（关掉的不在里面） */
+  /** 这一次清单里的工具名（关掉的不在里面；能分派 worker 时只归 worker 的也在，去掉了 worker 就没有） */
   readonly tools: readonly string[];
   /** 5 秒到时、这次回复被中止时中止 */
   readonly signal: AbortSignal;

@@ -1,0 +1,238 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { APICallError, simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { expect } from 'vitest';
+import { z } from 'zod';
+import {
+  defineTool,
+  silentLogger,
+  type Message,
+  type ReplyOptions,
+  type ToolContext,
+  type ToolDefinition,
+  type Trigger,
+} from '../../core/index.js';
+import { fixture } from '../../core/test-prompts.js';
+import { closeAll } from '../../net/test-server.js';
+import type { ServiceDefinition } from '../../plugin-api.js';
+import { createHistoryIndex, type HistoryIndex } from '../history/indexer.js';
+import { openSearchDb } from '../history/search-db.js';
+import { declarePlugin } from '../plugin-host/declaration.js';
+import {
+  fakeClock,
+  finish,
+  readAll,
+  testConfig,
+  testPluginDeps,
+  testPlugins,
+  testService,
+  testStorage,
+  type StreamPart,
+} from '../test-kit.js';
+
+// worker 的测试共用的：经真的服务装配（testService，接法同 main.ts）、mock 模型。同一个 mock 模型既是洛璃也是 worker，照
+// 请求的 system 分开写脚本。看的是模型收到的请求、历史、记账、任务和记忆
+
+const cleanups: Array<() => Promise<unknown> | unknown> = [];
+
+/** 登记一件测试结束时要做的（倒着做） */
+export function onCleanup(cleanup: () => Promise<unknown> | unknown): void {
+  cleanups.push(cleanup);
+}
+
+/** 在 afterEach 里调用：收掉这个测试装的服务、临时目录、本地 HTTP 服务 */
+export async function cleanUp(): Promise<void> {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  await closeAll();
+}
+
+type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
+
+export const alice: Trigger = { author: { id: 'u-alice', name: 'Alice' }, messageId: 'm1' };
+export const bob: Trigger = { author: { id: 'u-bob', name: 'Bob' }, messageId: 'm2' };
+
+/** worker 的指令（固定副本，填好字数）：请求的 system 是它的就是 worker 的 */
+export const workerSystem = fixture('worker.md').replace('{{maxChars}}', '2000');
+const systemOf = ({ prompt }: CallOptions) =>
+  prompt[0]?.role === 'system' ? prompt[0].content : '';
+export const isWorker = (options: CallOptions) => systemOf(options) === workerSystem;
+export const namesOf = (options: CallOptions | undefined) =>
+  (options?.tools ?? []).map(({ name }) => name);
+
+// ---- 模型的输出 ----
+
+export const say = (text: string): StreamPart[] => [
+  { type: 'text-start', id: 't' },
+  { type: 'text-delta', id: 't', delta: text },
+  { type: 'text-end', id: 't' },
+  finish(),
+];
+let callIds = 0;
+export const call = (...list: Array<[tool: string, input: unknown]>): StreamPart[] => [
+  ...list.map(([toolName, input]): StreamPart => ({
+    type: 'tool-call',
+    toolCallId: `call-${++callIds}`,
+    toolName,
+    input: JSON.stringify(input),
+  })),
+  finish('tool-calls'),
+];
+export const dispatch = (...inputs: Array<{ instructions: string; requested_by?: string }>) =>
+  call(...inputs.map((input): [string, unknown] => ['run_worker', input]));
+
+export type Step = StreamPart[] | Error;
+
+/**
+ * 洛璃照 main 依次回（用完了回答「好」），worker 照工作说明从 workers 里找它的脚本依次回（用完了、没写的回答
+ * 「做完了」）；脚本里的函数在请求到的时候调用
+ */
+export function scripted({
+  main,
+  workers = {},
+}: {
+  main: Step[];
+  workers?: Record<string, Array<Step | (() => Step | Promise<Step>)>>;
+}) {
+  let index = 0;
+  const taken = new Map<string, number>();
+  return new MockLanguageModelV4({
+    doStream: async (options) => {
+      let step: Step;
+      if (isWorker(options)) {
+        const text = JSON.stringify(options.prompt[1]);
+        const key = Object.keys(workers).find((name) => text.includes(name));
+        const at = key === undefined ? 0 : (taken.get(key) ?? 0);
+        if (key !== undefined) taken.set(key, at + 1);
+        const next = (key === undefined ? undefined : workers[key]![at]) ?? say('做完了');
+        step = typeof next === 'function' ? await next() : next;
+      } else {
+        step = main[index++] ?? say('好');
+      }
+      if (step instanceof Error) throw step;
+      return { stream: simulateReadableStream({ chunks: step }) };
+    },
+  });
+}
+
+export const refused = (statusCode: number) =>
+  new APICallError({
+    message: '服务端说的话',
+    url: 'https://example.invalid/v1',
+    requestBodyValues: {},
+    statusCode,
+    isRetryable: false,
+  });
+
+// ---- 装一套 ----
+
+export const plain = (name: string, run: (ctx: ToolContext) => unknown = () => `${name} 的结果`) =>
+  defineTool({
+    name,
+    description: `工具 ${name}`,
+    input: z.object({}),
+    execute: async (_input, ctx) => run(ctx),
+  });
+
+/**
+ * 照 main.ts 装一套：一个插件带着 tools、services，worker 的开关默认开着；removeTools 是回复前的钩子去掉的工具，hook 是
+ * 自己写的钩子；history 时装上检索历史消息的索引（没有语义）；clock 是任务服务用的假时钟
+ */
+export async function setup({
+  model,
+  tools = [plain('alpha'), plain('beta')],
+  services = [],
+  env = {},
+  removeTools,
+  hook = removeTools && (async () => ({ removeTools })),
+  history = false,
+  clock,
+}: {
+  model: MockLanguageModelV4;
+  tools?: ToolDefinition[];
+  services?: ServiceDefinition[];
+  env?: Record<string, string>;
+  removeTools?: string[];
+  hook?: ReplyOptions['prepare'];
+  history?: boolean;
+  clock?: ReturnType<typeof fakeClock>;
+}) {
+  const dir = mkdtempSync(join(tmpdir(), 'luoli-worker-'));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const prepared = testPlugins([declarePlugin({ name: 'fake', tools, services })]);
+  const parsed = testConfig({
+    dir,
+    env: { LUOLI_WORKER: 'on', LUOLI_MAX_RETRIES: '0', ...env },
+    pluginSettings: prepared.settings,
+  });
+  const storage = testStorage();
+  let index: HistoryIndex | undefined;
+  if (history) {
+    index = createHistoryIndex({
+      db: openSearchDb(join(dir, 'search.db')),
+      storage,
+      logger: silentLogger,
+    });
+    cleanups.push(() => index!.close());
+  }
+  const service = await testService({
+    model,
+    storage,
+    settings: { current: parsed.settings, startup: parsed.startup },
+    plugins: { prepared, env: parsed.env, ...testPluginDeps() },
+    ...(index ? { history: { index } } : {}),
+    ...(clock ? { clock, now: () => clock.now() } : {}),
+  });
+  cleanups.push(() => service.sessions!.close(0, 300));
+  cleanups.push(() => service.tasks!.stop());
+  const id = await service.storage.createConversation({ platform: 'web', title: '读书会' });
+  const conversation = await service.sessions!.open(id);
+  const store = await service.storage.openConversation(id);
+  /** 记一条消息，回复到结束；返回写进历史的那条回复 */
+  const round = async (options: ReplyOptions = { triggers: [alice] }) => {
+    await conversation.append({ author: alice.author, text: '帮我查查' });
+    await readAll(
+      conversation.reply({
+        ...options,
+        ...(hook ? { prepare: hook } : {}),
+      }),
+    );
+    return (await store.list()).at(-1)!;
+  };
+  const requests = () => ({
+    main: model.doStreamCalls.filter((options) => !isWorker(options)),
+    workers: model.doStreamCalls.filter(isWorker),
+  });
+  const patch = async (values: Record<string, unknown>) => {
+    const response = await service.request('/api/settings', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ values }),
+    });
+    expect(response.status).toBe(200);
+  };
+  return {
+    service,
+    settings: parsed.settings,
+    id,
+    conversation,
+    store,
+    index,
+    round,
+    requests,
+    patch,
+  };
+}
+
+/** 一条回复里各次工具调用的结果或报错，按先后 */
+export const outputsOf = (message: Message) =>
+  message.parts.flatMap((part) =>
+    'toolCallId' in part
+      ? [part.state === 'output-available' ? part.output : 'errorText' in part && part.errorText]
+      : [],
+  );
+
+/** 拿到的结论：第一行是说明，后面是结论 */
+export const concluded = (text: string) =>
+  expect.stringMatching(new RegExp(`^说明：.+\\n${text}$`)) as string;

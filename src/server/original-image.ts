@@ -41,23 +41,40 @@ function parseImageId(text: string): string | undefined {
 
 /**
  * 一次回复看过哪几张原图（按内容哈希）：每个会话只记最近那一次回复的（一个会话同时只有一个回复，回复 id 换了就是
- * 上一次已经结束，从头数），所以记着的不超过用过这个工具的会话数。只在内存里（同记忆的工具一次回复的条数）
+ * 上一次已经结束，从头数），所以记着的不超过用过这个工具的会话数。只在内存里（同记忆的工具一次回复的条数）。
+ * 她和她派的各个 worker 各看各的，看过哪几张分开记；张数合在一起算
  */
 export type ViewedImages = {
-  /** 这个会话这一次回复看过的（回复 id 换了时清空） */
-  of(conversationId: string, replyId: string): Set<string>;
+  /**
+   * 这个会话这一次回复里这一方看过的（回复 id 换了时清空）：workerId 不给时是她自己。total 是此刻各方合计的张数，
+   * 同一张图几方都看过时各算一张
+   */
+  of(
+    conversationId: string,
+    replyId: string,
+    workerId?: string,
+  ): { hashes: Set<string>; total: () => number };
 };
 
 export function createViewedImages(): ViewedImages {
-  const latest = new Map<string, { replyId: string; hashes: Set<string> }>();
+  const latest = new Map<string, { replyId: string; viewers: Map<string, Set<string>> }>();
   return {
-    of(conversationId, replyId) {
+    of(conversationId, replyId, workerId = '') {
       let entry = latest.get(conversationId);
       if (entry?.replyId !== replyId) {
-        entry = { replyId, hashes: new Set() };
+        entry = { replyId, viewers: new Map() };
         latest.set(conversationId, entry);
       }
-      return entry.hashes;
+      const { viewers } = entry;
+      let hashes = viewers.get(workerId);
+      if (!hashes) {
+        hashes = new Set();
+        viewers.set(workerId, hashes);
+      }
+      return {
+        hashes,
+        total: () => [...viewers.values()].reduce((sum, { size }) => sum + size, 0),
+      };
     },
   };
 }
@@ -146,7 +163,7 @@ export function createOriginalImageTool(deps: () => OriginalImageDeps): ToolDefi
       const candidates = store
         ? await store.findContaining(prefixes.map((prefix) => `luoli-file:${prefix}`))
         : [];
-      const seen = viewed.of(conversationId ?? '', ctx.replyId);
+      const { hashes: seen, total } = viewed.of(conversationId ?? '', ctx.replyId, ctx.workerId);
       const attached: Array<{ ref: string; file: NewFile }> = [];
       const problems: string[] = [];
       let full = false;
@@ -169,7 +186,7 @@ export function createOriginalImageTool(deps: () => OriginalImageDeps): ToolDefi
           problems.push(`${ref} 已在本次回复中查看过`);
           continue;
         }
-        if (seen.size >= perReply) {
+        if (total() >= perReply) {
           if (!full) problems.push(`本次回复已查看 ${perReply} 张原图，已达上限`);
           full = true;
           continue;

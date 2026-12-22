@@ -18,6 +18,7 @@ import { workerToolName } from '../worker/service.js';
 import { coreCatalog, unitMs, type SettingValues } from './definitions.js';
 import { urlSecretsOf } from './mask-url.js';
 import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
+import { toolEnabledFrom } from './plugin-settings.js';
 import { SettingsApplyError, type Settings } from './settings.js';
 
 /** 交给核心的模型对象 */
@@ -41,6 +42,15 @@ function disabledOf(
   ];
   if (off.length === 0) return disabled;
   return [...new Set(off), ...disabled.filter((name) => !off.includes(name))];
+}
+
+/**
+ * 此刻她能不能分派 worker：总开关、它自己的开关都开着。只看设置，回复前的钩子会不会去掉它不知道（写事件的时候还没有
+ * 那次回复）
+ */
+export function canDispatch(settings: Pick<Settings, 'values' | 'pluginValue'>): () => boolean {
+  const toolEnabled = toolEnabledFrom(settings);
+  return () => settings.values().LUOLI_WORKER && toolEnabled(workerToolName);
 }
 
 /**
@@ -142,9 +152,14 @@ export function fileUploadsCache(
 }
 
 /**
- * 这次回复、摘要用的工具（ADR-0023，见工具箱的 forReply）：tools 是此刻的工具清单，disabled 是开关关着的工具
+ * 这次回复、摘要用的工具（ADR-0023，见工具箱的 forReply）：tools 是此刻的工具清单，disabled 是开关关着的工具，
+ * arrange 在能分派 worker 时换成她自己的那一份
  */
-export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly string[] };
+export type ReplyTools = {
+  tools: readonly InstalledTool[];
+  disabled: readonly string[];
+  arrange?: ConversationSettings['arrangeTools'];
+};
 
 /**
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
@@ -152,7 +167,8 @@ export type ReplyTools = { tools: readonly InstalledTool[]; disabled: readonly s
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）；图像描述生成
  * 关着时不给查看原图；worker 的开关关着时不给分派 worker。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
- * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。开关关着的工具接在 disabledTools 里（记忆的
+ * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。能分派 worker 时她自己的那一份由 arrangeTools 换，
+ * tools 仍是没换过的（worker 用它）。开关关着的工具接在 disabledTools 里（记忆的
  * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。通过 Files API
  * 发送图片开着时给上传（uploadsOf，见 fileUploadsCache；不给 uploadsOf 时总是没有）。unavailable 是这次运行用不了的
  * 工具（search.db 打不开时检索、读取历史消息），不管它们的开关都不给。检索、读取历史消息这一次都给时，「之前的对话」
@@ -168,7 +184,7 @@ export function conversationSource(
 ): ConversationSettingsSource {
   return () => {
     const values = settings.values();
-    const { tools, disabled } = toolsOf();
+    const { tools, disabled, arrange } = toolsOf();
     const sessionHeaders = sessionHeadersOf(values);
     const fileUploads = uploadsOf(values);
     const disabledTools = disabledOf(values, disabled, unavailable);
@@ -194,6 +210,7 @@ export function conversationSource(
       disabledTools,
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
+      ...(arrange ? { arrangeTools: arrange } : {}),
       // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行
       ...(sessionHeaders ? { sessionHeaders } : {}),
       ...(fileUploads ? { fileUploads } : {}),

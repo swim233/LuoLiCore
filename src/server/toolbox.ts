@@ -58,8 +58,9 @@ import type {
 import type { PluginToolExtras } from './plugin-tools.js';
 import { createSendFileTools, sendFileToolNames, type SendFilesDeps } from './send-files/tools.js';
 import type { TaskService } from './tasks/service.js';
-import { createTaskTools } from './tasks/tools.js';
+import { createDispatchedTaskTools, createTaskTools } from './tasks/tools.js';
 import type { SettingsToolGroup } from './types.js';
+import { arrangeForDispatch } from './worker/arrange.js';
 import { workerToolName, type Workers } from './worker/service.js';
 import { createRunWorkerTool } from './worker/tool.js';
 
@@ -70,7 +71,8 @@ import { createRunWorkerTool } from './worker/tool.js';
 // 一个服务此刻算安装：开关开着，必需的凭据都齐，检查通过。工具的次序：插件的工具（凭据齐了的）、读文档与调服务
 // 两个工具（至少一个服务安装着时）、任务的四个工具（这时带上监听的部分）、试跑监听与查动态两个工具（同读文档）、
 // 记忆的三个工具、检索和读取历史消息、发送文件的两个工具（ADR-0024）、查看原图、分派 worker。工具的开关（LUOLI_TOOL_*）
-// 关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，任务工具里监听的部分一并去掉
+// 关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，任务工具里监听的部分一并去掉。能分派 worker 时，
+// 她自己的那一份另由 arrange 换过（见 worker/arrange.ts），worker 用的是没换过的
 
 /** 任务工具、试跑监听、查动态要的任务服务 */
 type Tasks = Pick<
@@ -119,6 +121,11 @@ export type ToolCatalog = {
    * 记忆的三个工具、检索和读取历史消息、发送文件的两个工具、查看原图、分派 worker（说明里列着 serving 的服务）
    */
   definitions(serving: ServingLayer | undefined, monitors?: boolean): ToolDefinition[];
+  /**
+   * 能分派 worker 时她自己的那几个，换掉 definitions 里同名的（至少一个服务安装着时）：建任务、改任务（monitors 为
+   * false 时没有，同 definitions）、查动态
+   */
+  dispatchedDefinitions(serving: ServingLayer, monitors: boolean): ToolDefinition[];
 };
 
 /**
@@ -301,6 +308,10 @@ export function createToolCatalog({
       ),
       testable: new Set(plugins.flatMap((plugin) => plugin.probes.map(({ tool }) => tool))),
       definitions,
+      dispatchedDefinitions: ({ services }, monitors) => [
+        ...(monitors ? createDispatchedTaskTools(tasks, { services }) : []),
+        createReadFeedTool({ tasks, dispatching: true }),
+      ],
     },
   };
 }
@@ -347,9 +358,14 @@ export type ToolBox = {
   /**
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
    * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），核心把它们去掉。
-   * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）
+   * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 是能分派 worker 时把它换成她自己的那一份
+   * （核心的 arrangeTools，见 worker/arrange.ts）；worker 用 tools
    */
-  forReply(): { tools: readonly InstalledTool[]; disabled: readonly string[] };
+  forReply(): {
+    tools: readonly InstalledTool[];
+    disabled: readonly string[];
+    arrange: (tools: readonly InstalledTool[]) => readonly InstalledTool[];
+  };
   /** 此刻装上的工具，照发给模型的次序（不看工具的开关）；安装情况变了以后是新的一份 */
   installed(): readonly InstalledTool[];
   /** 全部可能出现的工具（见 ToolCatalog） */
@@ -518,6 +534,14 @@ export function createToolBox({
 
   let current: readonly InstalledTool[] = previousTools;
   let plain: readonly InstalledTool[] | undefined;
+  // 能分派 worker 时她自己的那几个（一个服务都没安装时没有），连同「测试监听」关着时用的
+  type Dispatched = Record<'monitored' | 'unmonitored', readonly ToolDefinition[]>;
+  let dispatched: Dispatched = { monitored: [], unmonitored: [] };
+  const dispatchedOf = (): Dispatched => {
+    const layer = serving();
+    const of = (monitors: boolean) => (layer ? catalog.dispatchedDefinitions(layer, monitors) : []);
+    return { monitored: of(true), unmonitored: of(false) };
+  };
   let skipped: ReadonlyArray<{ name: string; missing: string[] }> = [];
   if (!lenient) {
     // 启动时：服务
@@ -543,6 +567,7 @@ export function createToolBox({
     if (!setup.ok) return setup;
     current = setup.tools;
     plain = withoutMonitors(current);
+    dispatched = dispatchedOf();
     // 照清单的先后；凭据文件读不了的也算没装上（凭据都设了，缺的是空的）
     const startSkipped = new Map(setup.skipped.map((entry) => [entry.name, entry]));
     skipped = startDefinitions.flatMap(({ name }) => {
@@ -585,6 +610,7 @@ export function createToolBox({
       const installed = installTools(usable, values);
       current = installed.tools;
       plain = withoutMonitors(current);
+      dispatched = dispatchedOf();
       const skippedNames = new Set([
         ...installed.skipped.map(({ name }) => name),
         ...failed.keys(),
@@ -689,11 +715,14 @@ export function createToolBox({
     ok: true,
     toolbox: {
       forReply: () => {
-        const tools = !toolEnabled(tryMonitorName) && plain ? plain : current;
+        const unmonitored = !toolEnabled(tryMonitorName) && plain;
+        const tools = unmonitored || current;
         return {
           // 插件的工具挂上设置项此刻的值：这次回复从头到尾用这一份
           tools: extras ? extras.attach(tools) : tools,
           disabled: catalog.entries.flatMap(({ name }) => (toolEnabled(name) ? [] : [name])),
+          arrange: (offered) =>
+            arrangeForDispatch(offered, dispatched[unmonitored ? 'unmonitored' : 'monitored']),
         };
       },
       installed: () => current,

@@ -45,11 +45,16 @@ const byTrigger: ReadonlySet<string> = new Set(['newOnly', 'matchRequired', 'mat
  * 元文档和报错里）。试跑时必填的是表里的「必填」，
  * 「建任务时必填」的可以不写；建任务时两样都必填；随触发规则定的（key、where、rearm_minutes）在结构上
  * 都不必填，由代码校验，说明后面带上什么时候要填。改任务（update）时都可以不写，只写要改的，
- * 不是「必填」「建任务时必填」的字段（params、trigger、key、where、rearm_minutes）写 null 是去掉
+ * 不是「必填」「建任务时必填」的字段（params、trigger、key、where、rearm_minutes）写 null 是去掉。
+ * serviceTools 为 false 时（只用于改任务：能分派 worker 时她自己的那一份）说明里不提读文档、调服务，她没有这两个工具
  */
-export function monitorInput(purpose: MonitorPurpose | 'update') {
+export function monitorInput(
+  purpose: MonitorPurpose | 'update',
+  { serviceTools = true }: { serviceTools?: boolean } = {},
+) {
   const shape = Object.fromEntries(
-    monitorFields.map(({ name, required, text }) => {
+    monitorFields.map(({ name, required, text: fieldText }) => {
+      const text = name === 'params' && !serviceTools ? '接口的参数' : fieldText;
       const type: z.ZodType = fieldTypes[name];
       const rule = byTrigger.has(required) ? `（${requiredText[required]}）` : '';
       if (purpose === 'update') {
@@ -66,7 +71,7 @@ export function monitorInput(purpose: MonitorPurpose | 'update') {
     .object(shape)
     .describe(
       purpose === 'update'
-        ? '监听任务的描述中要修改的字段，仅填写要修改的；各字段的写法见 read_docs 的 monitor'
+        ? `监听任务的描述中要修改的字段，仅填写要修改的${serviceTools ? '；各字段的写法见 read_docs 的 monitor' : ''}`
         : '监听任务的描述，各字段的写法见 read_docs 的 monitor',
     );
 }
@@ -205,14 +210,16 @@ const readFeedDescription = [
 
 /**
  * 造查动态的工具：只读 feeds.db 和任务表（经任务服务的 readFeed），不发请求。limits 是几道上限，
- * 测试里换小
+ * 测试里换小。dispatching 是能分派 worker 时她自己的那一份：结果里不叫她用 call_service（见 feedText）
  */
 export function createReadFeedTool({
   tasks,
   limits,
+  dispatching = false,
 }: {
   tasks: () => Pick<TaskService, 'readFeed'>;
   limits?: FeedLimits;
+  dispatching?: boolean;
 }): ToolDefinition {
   return defineTool({
     name: 'read_feed',
@@ -246,6 +253,7 @@ export function createReadFeedTool({
         limit,
         before,
         ...(limits ? { limits } : {}),
+        ...(dispatching ? { dispatching } : {}),
       });
       if (!result.ok) throw new ToolError(result.error);
       return result.text;

@@ -115,6 +115,7 @@ export function createMonitorEngine({
   waitMs,
   lateMs,
   notify = () => {},
+  dispatching = () => false,
 }: {
   feeds: FeedsDb;
   layer: Pick<ServiceLayer, 'services' | 'call'>;
@@ -127,6 +128,8 @@ export function createMonitorEngine({
   lateMs: number;
   /** 一个监听任务的检查状态变了（面板要知道） */
   notify?: (task: Task) => void;
+  /** 此刻她能不能分派 worker（事件里叫她怎么看当前的数据，见 monitorEventText） */
+  dispatching?: () => boolean;
 }) {
   /** 进行中的监听任务（对账时从任务表读一遍，之后由建、改、取消保持） */
   const known = new Map<number, Task>();
@@ -708,6 +711,7 @@ export function createMonitorEngine({
         monitorEventText(task.action, formatRef(task.ref), matched, monitor, {
           total: items.length,
           single,
+          dispatching: dispatching(),
         }),
       onWritten: ({ task, monitor, matched, previous, state }) => {
         save(task.id, state);

@@ -56,6 +56,12 @@ type Service = Pick<
 type Monitors = { services: readonly ServiceInfo[] };
 
 /**
+ * 建任务、改任务里讲监听的部分：none 没有；full 能建、改监听任务；dispatched 是能分派 worker 时她自己的那一份，
+ * 创建监听任务、改请求的接口和参数都交给 worker（字是用户审过的，.grill/worker/brief-r4.md 的 Q7）
+ */
+type MonitorPart = 'none' | 'full' | 'dispatched';
+
+/**
  * 造四个任务工具，把任务服务传进去。给的是取服务的函数：工具在服务启动时就要装配，任务服务要等
  * 包过一层的存储建好才有，工具执行时才取。给了 monitors（装上了服务）时能建、改监听任务。
  * 没给 monitors、给了 services 时（装上了服务，但「测试监听」的开关关着，ADR-0023）：工具的定义和一个服务都
@@ -66,11 +72,27 @@ export function createTaskTools(
   { monitors, services }: { monitors?: Monitors; services?: readonly ServiceInfo[] } = {},
 ): ToolDefinition[] {
   const titles = serviceTitles(monitors?.services ?? services ?? []);
+  const part = monitors ? 'full' : 'none';
   return [
-    createTaskTool(service, monitors, titles),
+    createTaskTool(service, part, titles),
     listTasksTool(service, titles),
     cancelTaskTool(service),
-    updateTaskTool(service, monitors, titles),
+    updateTaskTool(service, part, titles),
+  ];
+}
+
+/**
+ * 能分派 worker、装上了服务而且「测试监听」开着时，她自己的建任务、改任务：建不了监听任务，改监听任务时不讲文档。
+ * worker 拿的仍是 createTaskTools 的那两个
+ */
+export function createDispatchedTaskTools(
+  service: () => Service,
+  { services }: Monitors,
+): ToolDefinition[] {
+  const titles = serviceTitles(services);
+  return [
+    createTaskTool(service, 'dispatched', titles),
+    updateTaskTool(service, 'dispatched', titles),
   ];
 }
 
@@ -108,10 +130,11 @@ export const createMonitorResultLine =
   '结果给出任务的编号和各项设置。把定时任务的时间和周期、监听任务的监听对象和间隔告诉要求创建任务的人。';
 
 /**
- * 建任务的说明。装上了服务时（monitors）：处理方式那一行末尾多一句，「每个会话最多……」那一行前面多一行
- * 监听任务，讲结果的那一句换掉
+ * 建任务的说明。能建监听任务时（full）：处理方式那一行末尾多一句，「每个会话最多……」那一行前面多一行监听任务，讲
+ * 结果的那一句换掉。能分派时她自己的（dispatched）：同没有监听的，只在那一行的位置写交给 worker
  */
-function createDescription(monitors: boolean): string {
+function createDescription(part: MonitorPart): string {
+  const monitors = part === 'full';
   return [
     '此工具用于创建任务：到触发的时间，你会在这个会话里收到一条 <event type="task">，照它去做。有人让你到时候提醒、到时候做某件事、每天几点做什么时使用此工具。',
     `- action：触发时要做什么，写成能单独看懂的一句话，写明对谁、做什么，最多 ${maxActionChars} 字。对谁用名字称呼，不写 uid，如「提醒小明交周报」。`,
@@ -121,7 +144,7 @@ function createDescription(monitors: boolean): string {
     '  - 周期任务都要填 time（HH:mm），可选 until（YYYY-MM-DD，截止日期，含当天）。',
     monitors ? `${createModeLine}${createModeMonitorTail}` : createModeLine,
     '- 本次回复由多人的消息共同触发时，用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字。',
-    ...(monitors ? [createMonitorLine] : []),
+    ...(part === 'none' ? [] : [monitors ? createMonitorLine : createDispatchedLine]),
     `- 每个会话最多 ${maxActiveTasks} 个进行中的任务；CLI 会话不能创建任务。修改任务时间或目的时请使用 update_task，不用取消再建。`,
     monitors ? createMonitorResultLine : createResultLine,
     refOnlyForTools,
@@ -131,6 +154,9 @@ function createDescription(monitors: boolean): string {
 /** 装上了服务时，建任务的说明里讲监听任务的那一行 */
 const createMonitorLine =
   '- 当 kind 为 monitor 时，代表此任务为监听任务：引擎将定时按照你的描述执行对应的请求，当需要执行监听类任务，如监听某地天气变化，监听某个外部变量时，创建此类任务。监听任务无需填写时间，仅可选填 until（YYYY-MM-DD，截止日期，含当天），过了截止日期任务自动结束、不另行通知；monitor 里写描述：先读 read_docs 的 monitor，用 try_monitor 测试通过再创建。';
+
+/** 能分派 worker 时换成这一行 */
+const createDispatchedLine = '- 创建监听任务时，使用 run_worker 交给 worker。';
 
 const kindText =
   '任务类型：once 一次性；daily 每天；weekdays 每个工作日；weekly 每周几；monthly 每月几号';
@@ -192,14 +218,14 @@ type CreateInput = z.output<typeof createMonitorInput>;
 
 function createTaskTool(
   service: () => Service,
-  monitors: Monitors | undefined,
+  part: MonitorPart,
   titles: ServiceTitles,
 ): ToolDefinition {
   return defineTool({
     name: 'create_task',
     title: '创建任务',
-    description: createDescription(monitors !== undefined),
-    input: (monitors ? createMonitorInput : createInput) as typeof createMonitorInput,
+    description: createDescription(part),
+    input: (part === 'full' ? createMonitorInput : createInput) as typeof createMonitorInput,
     history: 'full',
     // 时间和任务内容（有结果时时间取结果里的下次触发）；不写编号
     summary: ({ input, output }) => {
@@ -232,7 +258,7 @@ function createTaskTool(
           ...headLines(`已创建监听任务 ${formatRef(task.ref)}`, result),
           `任务内容：${task.action}`,
           ...monitorFacts(monitor, titles, monitorUntil(task)),
-          ...fetchedLines(result, monitor),
+          ...fetchedLines(result, monitor, part),
         ].join('\n');
       }
       return [
@@ -273,8 +299,12 @@ function headLines(head: string, result: Created): string[] {
  * 重新查过时结果的最后几行：新条目的任务已有几条（不算新的；一条都没有时换一句说法）；条件成立的任务
  * 当前成立没有（已经成立时连同符合的条目）
  */
-function fetchedLines({ existing, condition }: Created, monitor: MonitorDescription): string[] {
-  if (condition) return conditionLines(condition, monitor);
+function fetchedLines(
+  { existing, condition }: Created,
+  monitor: MonitorDescription,
+  part: MonitorPart,
+): string[] {
+  if (condition) return conditionLines(condition, monitor, part === 'dispatched');
   if (existing === undefined) return [];
   return [
     existing === 0
@@ -360,16 +390,15 @@ const updateModeMonitorLine =
   '- 修改处理方式：填 mode，写法同 create_task；监听任务的处理方式在 monitor 里修改。';
 
 /**
- * 改任务的说明。装上了服务时（monitors）：处理方式那一行换掉，「任务内容、时间和处理方式至少修改一项」那一行
- * 前面多一行监听任务
+ * 改任务的说明。能改监听任务时：处理方式那一行换掉，「任务内容、时间和处理方式至少修改一项」那一行前面多一行监听任务
  */
-function updateDescription(monitors: boolean): string {
+function updateDescription(part: MonitorPart): string {
   return [
     '此工具用于修改此会话中一个进行中的任务：修改任务内容、时间或处理方式。有人要调整任务的时间或内容时使用此工具，不用取消再建。task 填任务的编号，如 #a3f9c2；不知道编号时先调用 list_tasks。',
     '- 仅修改任务内容：只填 action，时间和下次触发的时间不变。',
     '- 修改时间：时间整体替换，kind 必填，并填写该类型需要的参数，写法同 create_task（once 填 at；周期任务填 time，weekly 另填 weekday，monthly 另填 day，可选 until）；下次触发的时间从当前时刻重新计算。一次性任务和周期任务可以互相转换。',
-    monitors ? updateModeMonitorLine : updateModeLine,
-    ...(monitors ? [updateMonitorLine] : []),
+    part === 'none' ? updateModeLine : updateModeMonitorLine,
+    ...(part === 'none' ? [] : [part === 'full' ? updateMonitorLine : updateDispatchedLine]),
     '- 任务内容、时间和处理方式至少修改一项。创建人、触发时引用的消息不变。',
     '结果给出修改后的任务：编号、任务内容、下次触发的时间和周期，把任务内容、时间和周期告诉要求修改的人。',
     refOnlyForTools,
@@ -379,6 +408,10 @@ function updateDescription(monitors: boolean): string {
 /** 装上了服务时，改任务的说明里讲监听任务的那一行 */
 const updateMonitorLine =
   '- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。';
+
+/** 能分派 worker 时换成这一行 */
+const updateDispatchedLine =
+  '- 监听任务：monitor 里仅填写要修改的字段，如间隔、条件、处理方式；修改请求的接口或参数时，使用 run_worker 交给 worker。';
 
 const updateFields = {
   task: z.string().describe('要修改的任务的编号，如 #a3f9c2'),
@@ -412,18 +445,29 @@ const updateMonitorInput = z.object({
   monitor: monitorInput('update').optional(),
 });
 
+/** 能分派 worker 时她自己的：同上，monitor 的说明里不提她没有的工具 */
+const updateDispatchedInput = updateMonitorInput.extend({
+  monitor: monitorInput('update', { serviceTools: false }).optional(),
+});
+
+const updateInputs = {
+  none: updateInput,
+  full: updateMonitorInput,
+  dispatched: updateDispatchedInput,
+} satisfies Record<MonitorPart, z.ZodType>;
+
 type UpdateInput = z.output<typeof updateMonitorInput>;
 
 function updateTaskTool(
   service: () => Service,
-  monitors: Monitors | undefined,
+  part: MonitorPart,
   titles: ServiceTitles,
 ): ToolDefinition {
   return defineTool({
     name: 'update_task',
     title: '修改任务',
-    description: updateDescription(monitors !== undefined),
-    input: (monitors ? updateMonitorInput : updateInput) as typeof updateMonitorInput,
+    description: updateDescription(part),
+    input: updateInputs[part] as typeof updateMonitorInput,
     history: 'full',
     // 时间和任务内容（有结果时取结果里的下次触发和任务内容，还没有结果、出错时取她填的）；不写编号。
     // 两样都没有（只改了监听的描述、截止日期）时写编号
@@ -470,7 +514,7 @@ function updateTaskTool(
           ...(fetchedNow(result)
             ? [
                 triggerOf(monitor) === 'match' ? '已重新判断条件：' : '已更换数据来源：',
-                ...fetchedLines(result, monitor),
+                ...fetchedLines(result, monitor, part),
               ]
             : []),
         ].join('\n');

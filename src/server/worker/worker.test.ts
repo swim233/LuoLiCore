@@ -1,28 +1,19 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APICallError, simulateReadableStream } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
 import {
   createMemoryFileStore,
-  defineTool,
   openRequestLog,
-  type Message,
-  type ReplyOptions,
   type ToolContext,
-  type ToolDefinition,
   type Trigger,
 } from '../../core/index.js';
-import { closeAll } from '../../net/test-server.js';
-import { fixture } from '../../core/test-prompts.js';
 import { declarePlugin } from '../plugin-host/declaration.js';
 import { fakeService } from '../services/test-services.js';
 import type { SettingsResponse } from '../types.js';
 import {
   assembleTools,
-  finish,
   gate,
   readAll,
   testConfig,
@@ -30,172 +21,30 @@ import {
   testPlugins,
   testService,
   waitUntil,
-  type StreamPart,
 } from '../test-kit.js';
+import {
+  alice,
+  bob,
+  call,
+  cleanUp,
+  concluded,
+  dispatch,
+  namesOf,
+  onCleanup,
+  outputsOf,
+  plain,
+  refused,
+  say,
+  scripted,
+  setup,
+  workerSystem,
+  type Step,
+} from './test-workers.js';
 
-// 分派 worker（run_worker）：经真的服务装配（testService，接法同 main.ts）、mock 模型。同一个 mock 模型既是洛璃也是
-// worker，照请求的 system 分开写脚本。看的是模型收到的请求、历史、记账、任务和记忆
+// 分派 worker（run_worker）：派、做完、中止、记账、上限、是谁要求的。她和 worker 各有哪些工具、她自己查的次数见
+// arrange.test.ts
 
-const cleanups: Array<() => Promise<unknown> | unknown> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  await closeAll();
-});
-
-type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
-
-const alice: Trigger = { author: { id: 'u-alice', name: 'Alice' }, messageId: 'm1' };
-const bob: Trigger = { author: { id: 'u-bob', name: 'Bob' }, messageId: 'm2' };
-
-/** worker 的指令（固定副本，填好字数）：请求的 system 是它的就是 worker 的 */
-const workerSystem = fixture('worker.md').replace('{{maxChars}}', '2000');
-const systemOf = ({ prompt }: CallOptions) =>
-  prompt[0]?.role === 'system' ? prompt[0].content : '';
-const isWorker = (options: CallOptions) => systemOf(options) === workerSystem;
-const namesOf = (options: CallOptions | undefined) =>
-  (options?.tools ?? []).map(({ name }) => name);
-
-// ---- 模型的输出 ----
-
-const say = (text: string): StreamPart[] => [
-  { type: 'text-start', id: 't' },
-  { type: 'text-delta', id: 't', delta: text },
-  { type: 'text-end', id: 't' },
-  finish(),
-];
-let callIds = 0;
-const call = (...list: Array<[tool: string, input: unknown]>): StreamPart[] => [
-  ...list.map(([toolName, input]): StreamPart => ({
-    type: 'tool-call',
-    toolCallId: `call-${++callIds}`,
-    toolName,
-    input: JSON.stringify(input),
-  })),
-  finish('tool-calls'),
-];
-const dispatch = (...inputs: Array<{ instructions: string; requested_by?: string }>) =>
-  call(...inputs.map((input): [string, unknown] => ['run_worker', input]));
-
-type Step = StreamPart[] | Error;
-
-/**
- * 洛璃照 main 依次回（用完了回答「好」），worker 照工作说明从 workers 里找它的脚本依次回（用完了、没写的回答
- * 「做完了」）；脚本里的函数在请求到的时候调用
- */
-function scripted({
-  main,
-  workers = {},
-}: {
-  main: Step[];
-  workers?: Record<string, Array<Step | (() => Step | Promise<Step>)>>;
-}) {
-  let index = 0;
-  const taken = new Map<string, number>();
-  return new MockLanguageModelV4({
-    doStream: async (options) => {
-      let step: Step;
-      if (isWorker(options)) {
-        const text = JSON.stringify(options.prompt[1]);
-        const key = Object.keys(workers).find((name) => text.includes(name));
-        const at = key === undefined ? 0 : (taken.get(key) ?? 0);
-        if (key !== undefined) taken.set(key, at + 1);
-        const next = (key === undefined ? undefined : workers[key]![at]) ?? say('做完了');
-        step = typeof next === 'function' ? await next() : next;
-      } else {
-        step = main[index++] ?? say('好');
-      }
-      if (step instanceof Error) throw step;
-      return { stream: simulateReadableStream({ chunks: step }) };
-    },
-  });
-}
-
-const refused = (statusCode: number) =>
-  new APICallError({
-    message: '服务端说的话',
-    url: 'https://example.invalid/v1',
-    requestBodyValues: {},
-    statusCode,
-    isRetryable: false,
-  });
-
-// ---- 装一套 ----
-
-const plain = (name: string, run: (ctx: ToolContext) => unknown = () => `${name} 的结果`) =>
-  defineTool({
-    name,
-    description: `工具 ${name}`,
-    input: z.object({}),
-    execute: async (_input, ctx) => run(ctx),
-  });
-
-/** 照 main.ts 装一套：一个插件带着 tools，开关默认开着；removeTools 是回复前的钩子去掉的工具 */
-async function setup({
-  model,
-  tools = [plain('alpha'), plain('beta')],
-  env = {},
-  removeTools,
-}: {
-  model: MockLanguageModelV4;
-  tools?: ToolDefinition[];
-  env?: Record<string, string>;
-  removeTools?: string[];
-}) {
-  const dir = mkdtempSync(join(tmpdir(), 'luoli-worker-'));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  const prepared = testPlugins([declarePlugin({ name: 'fake', tools })]);
-  const parsed = testConfig({
-    dir,
-    env: { LUOLI_WORKER: 'on', LUOLI_MAX_RETRIES: '0', ...env },
-    pluginSettings: prepared.settings,
-  });
-  const service = await testService({
-    model,
-    settings: { current: parsed.settings, startup: parsed.startup },
-    plugins: { prepared, env: parsed.env, ...testPluginDeps() },
-  });
-  cleanups.push(() => service.sessions!.close(0, 300));
-  cleanups.push(() => service.tasks!.stop());
-  const id = await service.storage.createConversation({ platform: 'web', title: '读书会' });
-  const conversation = await service.sessions!.open(id);
-  const store = await service.storage.openConversation(id);
-  /** 记一条消息，回复到结束；返回写进历史的那条回复 */
-  const round = async (options: ReplyOptions = { triggers: [alice] }) => {
-    await conversation.append({ author: alice.author, text: '帮我查查' });
-    await readAll(
-      conversation.reply({
-        ...options,
-        ...(removeTools ? { prepare: async () => ({ removeTools }) } : {}),
-      }),
-    );
-    return (await store.list()).at(-1)!;
-  };
-  const requests = () => ({
-    main: model.doStreamCalls.filter((options) => !isWorker(options)),
-    workers: model.doStreamCalls.filter(isWorker),
-  });
-  const patch = async (values: Record<string, unknown>) => {
-    const response = await service.request('/api/settings', {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ values }),
-    });
-    expect(response.status).toBe(200);
-  };
-  return { service, id, conversation, store, round, requests, patch };
-}
-
-/** 一条回复里各次工具调用的结果或报错，按先后 */
-const outputsOf = (message: Message) =>
-  message.parts.flatMap((part) =>
-    'toolCallId' in part
-      ? [part.state === 'output-available' ? part.output : 'errorText' in part && part.errorText]
-      : [],
-  );
-
-/** 拿到的结论：第一行是说明，后面是结论 */
-const concluded = (text: string) =>
-  expect.stringMatching(new RegExp(`^说明：.+\\n${text}$`)) as string;
+afterEach(cleanUp);
 
 describe('派一个 worker', () => {
   it('worker 只看得到工作说明；结论前加一行说明交给她，全文进历史；她接着回答', async () => {
@@ -253,7 +102,7 @@ describe('派一个 worker', () => {
 
   it('工作说明超过 4000 字、是空的：报错，不派', async () => {
     const model = scripted({
-      main: [dispatch({ instructions: '😀'.repeat(4012) }, { instructions: ' \n' })],
+      main: [dispatch({ instructions: '查'.repeat(4012) }, { instructions: ' \n' })],
     });
     const { round, requests } = await setup({ model });
 
@@ -262,6 +111,18 @@ describe('派一个 worker', () => {
     expect(tooLong).toContain('12 字');
     expect(empty).toBe('工作说明不能为空');
     expect(requests().workers).toHaveLength(0);
+  });
+
+  it('工作说明里的英文、网址照同一种数法，不照字符数：一万多个字符照派', async () => {
+    const instructions = '查甲：read https://vite.dev/blog/announcing-vite8 carefully。\n'.repeat(
+      200,
+    );
+    const model = scripted({ main: [dispatch({ instructions })] });
+    const { round, requests } = await setup({ model });
+    await round();
+
+    expect(instructions.length).toBeGreaterThan(10_000);
+    expect(requests().workers).toHaveLength(1);
   });
 
   it('界面上的摘要是工作说明的开头', async () => {
@@ -437,7 +298,7 @@ describe('记账', () => {
 
   it('请求记录：worker 的请求用途是 worker，回复 id 是它自己的，步数从 1 数', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'luoli-worker-log-'));
-    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    onCleanup(() => rmSync(dir, { recursive: true, force: true }));
     const requestsPath = join(dir, 'requests.db');
     const event = (delta: object, reason: string | null = null) =>
       `data: ${JSON.stringify({
@@ -483,7 +344,7 @@ describe('记账', () => {
       settings: { current: parsed.settings, endpoint, requestLog: { path: requestsPath } },
       plugins: { prepared, env: parsed.env, ...testPluginDeps() },
     });
-    cleanups.push(() => service.tasks!.stop());
+    onCleanup(() => service.tasks!.stop());
     const id = await service.storage.createConversation({ platform: 'web' });
     const conversation = await service.sessions!.open(id);
     await conversation.append({ author: alice.author, text: '查查' });
@@ -554,6 +415,67 @@ describe('上限合在一起算', () => {
     await round();
 
     expect(await service.storage.listMemories(id)).toHaveLength(10);
+  });
+});
+
+describe('检索历史、查看原图的上限合在一起算', () => {
+  const search = (count: number) =>
+    Array.from({ length: count }, (): [string, unknown] => ['search_history', { query: '香山' }]);
+  const png = (seed: number) => ({
+    data: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, seed]),
+    mediaType: 'image/png',
+  });
+  const refOf = ({ data }: { data: Uint8Array }) =>
+    `#${createHash('sha256').update(data).digest('hex').slice(0, 8)}`;
+  const view = (...refs: string[]): [string, unknown] => ['get_original_image', { ids: refs }];
+  /** 这个工具执行完、出错的各几次（同时执行的谁先结束不一定） */
+  const outcomesOf = async (store: Awaited<ReturnType<typeof setup>>['store'], name: string) => {
+    const rows = (await store.toolCalls()).filter(({ tool }) => tool === name);
+    const count = (wanted: string) => rows.filter(({ outcome }) => outcome === wanted).length;
+    return { completed: count('completed'), failed: count('failed') };
+  };
+
+  it('检索历史合计 8 次：她 5 次，worker 再 4 次，第 9 次被拒', async () => {
+    const model = scripted({
+      main: [call(...search(5)), dispatch({ instructions: '翻旧账' })],
+      workers: { 翻旧账: [call(...search(4))] },
+    });
+    const { round, store } = await setup({ model, history: true });
+    await round();
+
+    expect(await outcomesOf(store, 'search_history')).toEqual({ completed: 8, failed: 1 });
+  });
+
+  it('原图合计 10 张；她看过的 worker 还能看，同时做的两个 worker 各看各的，自己看过的不再给', async () => {
+    const images = Array.from({ length: 9 }, (_, i) => png(i + 1));
+    const refs = images.map(refOf);
+    const [first, second] = [refs[0]!, refs[1]!];
+    const model = scripted({
+      main: [
+        // 6 张
+        call(view(...refs.slice(0, 5)), view(refs[5]!)),
+        // 两个 worker 各看她看过的一张、再看一次；到 8 张
+        dispatch({ instructions: '看图甲' }, { instructions: '看图乙' }),
+        // 还剩 2 张
+        dispatch({ instructions: '看图丙' }),
+      ],
+      workers: {
+        看图甲: [call(view(first)), call(view(first))],
+        看图乙: [call(view(first)), call(view(first))],
+        看图丙: [call(view(first, second, refs[6]!)), say('看完了')],
+      },
+    });
+    const { conversation, round, requests, store } = await setup({ model });
+    await conversation.append({ author: alice.author, files: images.slice(0, 5) });
+    await conversation.append({ author: alice.author, files: images.slice(5) });
+    await round();
+
+    // 她两次、两个 worker 各成一次、最后那个一次；两个 worker 第二次都是看过的
+    expect(await outcomesOf(store, 'get_original_image')).toEqual({ completed: 5, failed: 2 });
+    // 最后一个 worker 要三张，只剩两张
+    const last = JSON.stringify(requests().workers.at(-1)!.prompt.at(-1));
+    expect(last).toContain(`已附上 2 张原图：${first}、${second}`);
+    expect(last).toContain('已达上限');
   });
 });
 
