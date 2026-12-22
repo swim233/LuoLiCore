@@ -22,6 +22,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `usage-curate.md`：`/usage`、切段时整理记忆、摘要请求命中缓存。
   - `history.md`：检索历史消息。
   - `send-files.md`：发送文件。
+  - `worker.md`：分派 worker。
   - `fetch.md`：抓取网页和浏览器渲染。
   - `telegram.md`：Telegram 前端。
   - `web.md`：网页面板。

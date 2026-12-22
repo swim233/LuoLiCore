@@ -128,6 +128,21 @@ describe('purposeRows：token 消耗分布', () => {
     const rows = purposeRows({ summary: { inputTokens: 5, outputTokens: 1 } });
     expect(rows.map((r) => r.share)).toEqual([0, 100, 0, 0, 0]);
   });
+  it('worker 的并在「回复」那一行里：仍是五行，加起来等于总数，占比照合并以后的算', () => {
+    const rows = purposeRows({
+      reply: { inputTokens: 80, cacheReadTokens: 50, outputTokens: 20 },
+      worker: { inputTokens: 250, cacheReadTokens: 200, outputTokens: 50 },
+      summary: { inputTokens: 90, outputTokens: 10 },
+    });
+    expect(rows.map((r) => [r.label, r.input, r.output])).toEqual([
+      ['回复', 330, 70],
+      ['摘要', 90, 10],
+      ['整理记忆', 0, 0],
+      ['描述图片', 0, 0],
+      ['合并记忆', 0, 0],
+    ]);
+    expect(rows[0]).toMatchObject({ hit: 250, miss: 80, out: 70, share: 80 });
+  });
   it('旧的核心服务没给描述图片、合并记忆：这两行按 0 算，别的三种照旧', () => {
     const rows = purposeRows({
       reply: { inputTokens: 90, outputTokens: 10 },

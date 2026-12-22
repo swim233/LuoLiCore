@@ -1,13 +1,269 @@
-import type { LanguageModelUsage } from 'ai';
-import type { AttemptTracker } from './attempts.js';
+import {
+  streamText,
+  wrapLanguageModel,
+  type LanguageModel,
+  type LanguageModelUsage,
+  type ModelMessage,
+  type ToolSet,
+} from 'ai';
+import { trackAttempts, type AttemptTracker } from './attempts.js';
 import { errorKind, summarizeError } from './errors.js';
+import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
+import { toolImageFallback } from './image-fallback.js';
 import type { Logger } from './logger.js';
+import type { MessageChunk } from './message.js';
 import { toCallTokens } from './model.js';
 import type { MemoryChanges } from './segments.js';
 import type { ConversationStore, Memory, ModelCall } from './storage/types.js';
 
-// 几种模型调用（回复、摘要、整理记忆、合并记忆、描述图片）共用的几样：超时的说明、读完流、按步判断结果、在模型调用表
-// 记一行；整理记忆、合并记忆前后比出改了几条
+// 几种模型调用（回复、摘要、整理记忆、合并记忆、描述图片、worker）共用的几样：发请求（重试、超时、拒收工具图片和
+// Files API 的兜底）、多步循环的上限、超时的说明、读完流、按步判断结果、在模型调用表记一行；整理记忆、合并记忆前后
+// 比出改了几条
+
+/** 装了工具时传给 streamText 的几项：工具集与多步的控制 */
+export type ToolLoop = Pick<
+  Parameters<typeof streamText<ToolSet>>[0],
+  'tools' | 'toolChoice' | 'stopWhen' | 'prepareStep'
+>;
+
+/** 发请求要的几项设置（ConversationSettings 里的） */
+export type ModelCallSettings = {
+  model: Exclude<LanguageModel, string>;
+  maxRetries: number;
+  timeouts: { firstChunkMs: number; chunkMs: number };
+  fileUploads?: FileUploads;
+};
+
+/** startModelCall 的参数 */
+export type ModelCallOptions = {
+  /** 存储里的会话 id：带进请求记录；没有时请求不进请求记录 */
+  conversationId: string | undefined;
+  store: Pick<ConversationStore, 'recordCall'>;
+  logger: Logger;
+  /** 这次调用开始时取到的设置 */
+  settings: ModelCallSettings;
+  /** 调用方的中止信号；请求被中止而它没有中止时，就是超时 */
+  abortSignal?: AbortSignal;
+  logFields: object;
+  notify: (chunk: MessageChunk) => void;
+  /** 模型调用表里区分用途的几列 */
+  kind: Pick<ModelCall, 'purpose' | 'summaryReason' | 'replyId'>;
+  /** 请求记录里不留数据的图片（只在这一次回复交给模型的图片，见 TransientImages 的 digests） */
+  unsavedImages?: ReadonlySet<string>;
+  /**
+   * 整次调用的时限（整理记忆、worker）：signal 中止时请求跟着中止，按超时算（不是调用方中止）；
+   * 那次请求在请求记录里的错误说明是 text
+   */
+  limit?: { signal: AbortSignal; text: string };
+};
+
+/**
+ * 一次模型调用（回复、摘要、整理记忆或 worker），重试与超时相同。tracker 先建好，调用方随时能读它的统计；
+ * stream() 才真正发出请求。调用结束时由调用方 record()，在模型调用表记一行。
+ * 模型、重试次数、超时取这次调用开始时取到的设置（settings），整次调用都用它
+ */
+export function startModelCall({
+  conversationId,
+  store,
+  logger,
+  settings,
+  abortSignal,
+  logFields,
+  notify,
+  kind,
+  unsavedImages,
+  limit,
+}: ModelCallOptions) {
+  const {
+    model,
+    maxRetries,
+    timeouts: { firstChunkMs, chunkMs },
+  } = settings;
+  /** 超时的说明：整次的时限到了；或者看超时那次请求有没有输出过，区分首段超时与段间超时 */
+  const timeoutText = (hadOutput: boolean) =>
+    limit?.signal.aborted ? limit.text : chunkTimeoutText(settings.timeouts, hadOutput);
+  const createdAt = Date.now();
+  // 第一次请求发出（第一次 stream()）的时间；拒收图片后的重试不改它。
+  // 没来得及发出请求就出错时，按建立这次调用的时间算
+  let startedAt: number | undefined;
+  // 超时由这个控制器中止 streamText；与调用方的中止分开，结束时据此区分
+  const timeoutController = new AbortController();
+  const signal = AbortSignal.any([
+    ...(abortSignal ? [abortSignal] : []),
+    timeoutController.signal,
+    ...(limit ? [limit.signal] : []),
+  ]);
+  const tracker = trackAttempts({
+    logger,
+    logFields,
+    maxRetries,
+    abortSignal,
+    firstChunkMs,
+    onFirstChunkTimeout: () => timeoutController.abort(),
+    notify,
+    // 请求记录：每次请求带上会话、用途、回复（没有会话 id 时不带，provider 的 fetch 不记）
+    request:
+      conversationId === undefined
+        ? undefined
+        : {
+            conversationId,
+            purpose: kind.purpose,
+            replyId: kind.replyId,
+            timeoutText,
+            ...(unsavedImages ? { unsavedImages } : {}),
+          },
+  });
+  // 本次回复工具结果里的图片被拒收时换成占位重试；套在 tracker 外层，重试的请求照常计数。
+  // 被接住的那次失败 SDK 看不到，tracker 也不算进请求失败，之后的重试序号与 SDK 一致
+  const imageFallback = toolImageFallback((urls, error) => {
+    tracker.discountFailure();
+    logger.warn(
+      { ...logFields, replaced: urls.length, urls, error: summarizeError(error) },
+      'reply.tool_image_fallback',
+    );
+  });
+  // 通过 Files API 发送图片（见 file-refs.ts）：排在两层拒收兜底和 tracker 之间，文件 id 失效的 400 在拒收兜底之前
+  // 接住、用数据重发；重发的请求照常计数，被接住的那次失败不算（同拒收后的重发）
+  const fileRefs =
+    settings.fileUploads &&
+    fileRefsMiddleware({
+      uploads: settings.fileUploads,
+      onExpired: (ids, error) => {
+        tracker.discountFailure();
+        logger.warn(
+          { ...logFields, fileIds: ids.length, error: summarizeError(error) },
+          'reply.file_refs_expired',
+        );
+      },
+    });
+  return {
+    tracker,
+    timeoutText,
+    /** 这次调用里被拒收、换成占位的工具图片的地址；回复写入历史时记进 metadata */
+    unreadableToolImages: imageFallback.unreadable,
+    /**
+     * 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步。headers 是这次调用附加的
+     * 请求头（session id 换出来的，见 SessionHeaders），每一步、每次重试都带；不给时不附加
+     */
+    stream: (
+      system: string,
+      messages: ModelMessage[],
+      loop?: ToolLoop,
+      headers?: Readonly<Record<string, string>>,
+    ) => {
+      startedAt ??= Date.now();
+      return streamText({
+        // SDK 的每次请求（含两类重试、多步的每一步）都重新调用 doStream，中间件能逐次观察。
+        // 排在前面的中间件在外层
+        model: wrapLanguageModel({
+          model,
+          middleware: [
+            imageFallback.middleware,
+            ...(fileRefs ? [fileRefs] : []),
+            tracker.middleware,
+          ],
+        }),
+        instructions: system,
+        messages,
+        maxRetries,
+        streamRetries: maxRetries,
+        timeout: { firstChunkMs, chunkMs },
+        abortSignal: signal,
+        ...(headers ? { headers: { ...headers } } : {}),
+        // 错误经 stream 交给调用方；不传时 SDK 默认把整个错误对象打到 stderr。
+        // 不返回 { retry: true }，不额外请求重试
+        onError: () => {},
+        ...loop,
+      });
+    },
+
+    /**
+     * 调用结束：在模型调用表记一行。正常结束（completed、empty）才记结束原因与用量（各步之和），
+     * 失败才记错误；步数取发出过请求的步数，工具调用次数由调用方给（摘要为 0）。
+     * 写入出错（如退出时数据库已关闭）只记日志，从不抛出
+     */
+    async record({
+      outcome,
+      finishReason,
+      usage,
+      error,
+      toolCalls = 0,
+    }: {
+      outcome: ModelCall['outcome'];
+      finishReason?: string;
+      usage?: LanguageModelUsage;
+      error?: unknown;
+      toolCalls?: number;
+    }): Promise<void> {
+      const start = startedAt ?? createdAt;
+      await recordModelCall(
+        store,
+        {
+          kind,
+          model: model.modelId,
+          startedAt: start,
+          durationMs: Date.now() - start,
+          tracker,
+          outcome,
+          finishReason,
+          usage,
+          error,
+          toolCalls,
+        },
+        { logger, logFields: { ...logFields, purpose: kind.purpose } },
+      );
+    },
+  };
+}
+
+/**
+ * 多步循环的上限（回复、worker 共用）：每一步开始前查，这一步是第 maxSteps 步，或者从 startedAt 起已经过了 limitMs，
+ * 这一步就是收尾步：不许调用工具，末尾加一条 text（不给时不加），之后不再有下一步。收尾步开始时调用 onLimit。
+ * step() 是当前第几步（从 1 数），工具执行时记进日志和工具调用表。stepsBefore 是这次 streamText 之前已经走过几步
+ */
+export function stepLimit({
+  maxSteps,
+  limitMs,
+  startedAt,
+  text,
+  onLimit,
+  stepsBefore = 0,
+}: {
+  maxSteps: number;
+  limitMs: number;
+  startedAt: number;
+  text?: string;
+  onLimit: (reason: 'steps' | 'time', step: number) => void;
+  stepsBefore?: number;
+}): { step: () => number; loop: Pick<ToolLoop, 'stopWhen' | 'prepareStep'> } {
+  let step = stepsBefore + 1;
+  let finalStep = false;
+  return {
+    step: () => step,
+    loop: {
+      // 收尾步之后不再有下一步；其余时候模型不再调工具，循环自然结束
+      stopWhen: () => finalStep,
+      prepareStep: ({ stepNumber, messages }) => {
+        step = stepsBefore + stepNumber + 1;
+        const reason =
+          step >= maxSteps ? 'steps' : Date.now() - startedAt >= limitMs ? 'time' : undefined;
+        if (!reason) return undefined;
+        finalStep = true;
+        onLimit(reason, step);
+        // 工具定义照旧发出，只是这一步不许调用（SDK 只在 none 时不执行工具，所以不用 auto）。DeepSeek 见到
+        // tool_choice 为 none 时当作没有工具来拼提示（工具定义、之前各轮的思考都不拼进去），这一步只命中
+        // system 那一截；这一步几乎碰不到，不为它改。
+        // 收尾提示不包标签，只加在这次请求的末尾，不写进历史
+        return {
+          toolChoice: 'none',
+          ...(text === undefined
+            ? {}
+            : { messages: [...messages, { role: 'user' as const, content: text }] }),
+        };
+      },
+    },
+  };
+}
 
 /** 等模型输出超时的说明：看超时那次请求有没有输出过，分首段超时与段间超时（秒数取这次调用的设置） */
 export function chunkTimeoutText(

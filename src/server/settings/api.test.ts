@@ -190,6 +190,7 @@ const coreToolTitles = [
   ['send_file', '发送文件'],
   ['send_text_file', '发送文本文件'],
   ['get_original_image', '查看原图'],
+  ['run_worker', '分派 worker'],
 ] as const;
 
 /** 插件的项的名字，照表里的次序（每个工具的开关接在最后，照发给模型的次序） */
@@ -213,7 +214,7 @@ const pluginItemNames = [
 ];
 
 describe('GET /api/settings', () => {
-  it('42 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
+  it('43 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
     const { get } = await setup();
     const { body } = await get();
 
@@ -574,6 +575,7 @@ describe('GET /api/settings', () => {
         tools: ['get_original_image'],
         master: 'LUOLI_IMAGE_CAPTIONS',
       },
+      { id: 'worker', title: 'worker', tools: ['run_worker'], master: 'LUOLI_WORKER' },
     ]);
   });
 

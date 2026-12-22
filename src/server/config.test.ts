@@ -90,7 +90,8 @@ describe('洛璃服务的配置', () => {
         summaryMaxChars: 1500,
       },
       memory: true,
-      disabledTools: [],
+      // worker 的开关默认关着
+      disabledTools: ['run_worker'],
       curateTools: ['add_memory', 'update_memory', 'delete_memory'],
       tools: [],
       sessionHeaders: expect.any(Function),
@@ -483,11 +484,14 @@ describe('请求记录', () => {
   it('LUOLI_MEMORY（ADR-0019）：不设、空字符串、on 时打开；off 时关上，交给核心的设置里不带记忆、去掉记忆的三个工具；别的值报错，不回显填的值', () => {
     for (const value of [undefined, '', 'on', ' on ']) {
       const result = parse(value === undefined ? {} : { LUOLI_MEMORY: value });
-      expect(coreSettingsOf(result)).toMatchObject({ memory: true, disabledTools: [] });
+      expect(coreSettingsOf(result)).toMatchObject({
+        memory: true,
+        disabledTools: ['run_worker'],
+      });
     }
     expect(coreSettingsOf(parse({ LUOLI_MEMORY: 'off' }))).toMatchObject({
       memory: false,
-      disabledTools: ['add_memory', 'update_memory', 'delete_memory'],
+      disabledTools: ['add_memory', 'update_memory', 'delete_memory', 'run_worker'],
       curateTools: [],
     });
     for (const value of ['OFF', 'false', '0', 'yes']) {
@@ -503,7 +507,7 @@ describe('请求记录', () => {
     }
     expect(coreSettingsOf(parse({ LUOLI_MEMORY_CURATE: 'off' }))).toMatchObject({
       memory: true,
-      disabledTools: [],
+      disabledTools: ['run_worker'],
       curateTools: [],
     });
     expect(envProblem({ LUOLI_MEMORY_CURATE: 'no' })).toBe('LUOLI_MEMORY_CURATE 仅可为 on 或 off');
@@ -512,16 +516,32 @@ describe('请求记录', () => {
   it('LUOLI_IMAGE_CAPTIONS：off 时交给核心的设置里去掉查看原图（记忆关着时排在记忆的三个后面）；整理记忆允许的工具里从来没有它', () => {
     const memoryTools = ['add_memory', 'update_memory', 'delete_memory'];
     expect(coreSettingsOf(parse({}))).toMatchObject({
-      disabledTools: [],
+      disabledTools: ['run_worker'],
       curateTools: memoryTools,
     });
     expect(coreSettingsOf(parse({ LUOLI_IMAGE_CAPTIONS: 'off' }))).toMatchObject({
-      disabledTools: ['get_original_image'],
+      disabledTools: ['get_original_image', 'run_worker'],
       curateTools: memoryTools,
     });
     expect(
       coreSettingsOf(parse({ LUOLI_IMAGE_CAPTIONS: 'off', LUOLI_MEMORY: 'off' })),
-    ).toMatchObject({ disabledTools: [...memoryTools, 'get_original_image'], curateTools: [] });
+    ).toMatchObject({
+      disabledTools: [...memoryTools, 'get_original_image', 'run_worker'],
+      curateTools: [],
+    });
+  });
+
+  it('LUOLI_WORKER：默认关，交给核心的设置里去掉分派 worker；on 时给；整理记忆允许的工具里从来没有它', () => {
+    const curateTools = ['add_memory', 'update_memory', 'delete_memory'];
+    for (const value of [undefined, '', 'off']) {
+      const result = parse(value === undefined ? {} : { LUOLI_WORKER: value });
+      expect(coreSettingsOf(result)).toMatchObject({ disabledTools: ['run_worker'], curateTools });
+    }
+    expect(coreSettingsOf(parse({ LUOLI_WORKER: 'on' }))).toMatchObject({
+      disabledTools: [],
+      curateTools,
+    });
+    expect(envProblem({ LUOLI_WORKER: 'yes' })).toBe('LUOLI_WORKER 仅可为 on 或 off');
   });
 
   it('LUOLI_REQUEST_LOG=off 时关闭', () => {

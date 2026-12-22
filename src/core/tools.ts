@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import { errorKind, summarizeError } from './errors.js';
 import type { FileStore } from './files.js';
 import type { Logger } from './logger.js';
-import type { Trigger } from './message.js';
+import type { Trigger, Usage } from './message.js';
 import type { ConversationStore, ToolCall } from './storage/types.js';
 import {
   storeToolContent,
@@ -26,7 +26,8 @@ export type ToolContext<ENV extends string = string> = {
   conversation: { id?: string; title?: string };
   /**
    * 这次回复的 id（日志里的 replyId，也是写进历史的助手消息的 id）。同一次回复里各步、各个工具调用
-   * 拿到的都是它，下一次回复是新的；工具据此按回复计数（如一次回复最多改几条记忆）
+   * 拿到的都是它，下一次回复是新的；工具据此按回复计数（如一次回复最多改几条记忆）。worker 里的工具拿到的是派它的
+   * 那次回复的 id，不是 worker 自己的：这类上限她和她这次派的 worker 合在一起算
    */
   replyId: string;
   /**
@@ -36,8 +37,9 @@ export type ToolContext<ENV extends string = string> = {
   toolCallId?: string;
   /**
    * 这次调用在哪种请求里（ADR-0026）：reply 是回复，curate 是切段时写摘要之前的那次整理记忆（replyId 是这次整理
-   * 的 id，triggers 是空的），merge 是合并记忆（replyId 是这次合并的 id，triggers 是空的，会话没有名称）。核心执行
-   * 工具时总是给；测试里自己拼的上下文可以没有
+   * 的 id，triggers 是空的），merge 是合并记忆（replyId 是这次合并的 id，triggers 是空的，会话没有名称），worker 是
+   * 一个 worker（replyId、会话、triggers 都是派它的那次回复的，见 worker.ts）。核心执行工具时总是给；测试里自己拼的
+   * 上下文可以没有
    */
   purpose?: ToolPurpose;
   /**
@@ -45,6 +47,16 @@ export type ToolContext<ENV extends string = string> = {
    * 没给时为空（如任务到点的回复、测试）。只读：同一次回复的工具拿到的是同一份冻结的副本
    */
   triggers: readonly Trigger[];
+  /**
+   * 回复前问到的要求（ReplyPreparation 的 removeTools，如插件的钩子）里这一次不带的工具，只有名字。另给别的请求配
+   * 工具的工具（派 worker 的）照样去掉它们。只有回复里有，没有去掉的时候没有
+   */
+  removedTools?: readonly string[];
+  /**
+   * 工具自己请求了模型时（派 worker 的），报告花了多少 token。同一次回复里各次报告的加起来，单独写进这条助手消息的
+   * metadata（MessageMetadata 的 toolUsage），不算进回复自己的 usage。只有回复里有
+   */
+  reportUsage?: (usage: Usage) => void;
   /** 回复被中止、等模型输出超时、或这次调用超时时触发。核心不等工具停下，有副作用的工具要响应它 */
   abortSignal: AbortSignal;
   /** 日志，每条自动带上会话 id、回复 id、工具名与 toolCallId。不要记参数与结果里的对话内容 */
@@ -61,7 +73,7 @@ export type ToolContext<ENV extends string = string> = {
 };
 
 /** 工具调用在哪种请求里（见 ToolContext.purpose） */
-export type ToolPurpose = 'reply' | 'curate' | 'merge';
+export type ToolPurpose = 'reply' | 'curate' | 'merge' | 'worker';
 
 /** 装配方给工具的一个设置值 */
 export type ToolSettingValue = string | number | boolean;
@@ -378,6 +390,8 @@ export async function runTool(
     conversation,
     replyId,
     triggers,
+    removedTools,
+    reportUsage,
     logger,
     logFields,
     record,
@@ -395,6 +409,8 @@ export async function runTool(
     conversation: ToolContext['conversation'];
     replyId: ToolContext['replyId'];
     triggers: ToolContext['triggers'];
+    removedTools?: ToolContext['removedTools'];
+    reportUsage?: ToolContext['reportUsage'];
     logger: Logger;
     logFields: object;
     /** 写工具调用表；出错由它自己处理，不抛出 */
@@ -403,7 +419,7 @@ export async function runTool(
     files: FileStore;
     /** 这次回复里只在这一次回复交给模型的图片的数据记在这里 */
     transient: TransientImages;
-    /** 在哪种请求里（回复、整理记忆、合并记忆），原样放进 ctx */
+    /** 在哪种请求里（见 ToolPurpose），原样放进 ctx */
     purpose: ToolPurpose;
   },
 ): Promise<unknown> {
@@ -469,6 +485,8 @@ export async function runTool(
     toolCallId,
     purpose,
     triggers,
+    ...(removedTools ? { removedTools } : {}),
+    ...(reportUsage ? { reportUsage } : {}),
     abortSignal: abortSignal ? AbortSignal.any([abortSignal, limit.signal]) : limit.signal,
     logger: withFields(logger, fields),
     env,
@@ -555,16 +573,19 @@ type Part = TextStreamPart<ToolSet>;
 /**
  * 包在一次回复的 streamText 流上（转成 UI 流之前）：数工具调用；参数不合结构、调了不存在的工具的
  * 调用（SDK 不执行，直接以错误交给模型）记一条 tool.end，在工具调用表写一行；工具的错误都换成
- * ToolError，转 UI 流时据此与回复失败区分，写进历史的 errorText 与模型看到的相同
+ * ToolError，转 UI 流时据此与回复失败区分，写进历史的 errorText 与模型看到的相同。stepsBefore 是这次
+ * streamText 之前已经走过几步（一个 worker 可能要几次 streamText，步数接着数）
  */
 export function watchToolCalls({
   logger,
   logFields,
   record,
+  stepsBefore = 0,
 }: {
   logger: Logger;
   logFields: object;
   record: RecordToolCall;
+  stepsBefore?: number;
 }): {
   stream: TransformStream<Part, Part>;
   /** 到目前为止的工具调用次数，含不合规的 */
@@ -572,7 +593,7 @@ export function watchToolCalls({
 } {
   let calls = 0;
   // 第几步（从 1 数），按流里的 start-step 数
-  let step = 0;
+  let step = stepsBefore;
   const stream = new TransformStream<Part, Part>({
     async transform(part, controller) {
       if (part.type === 'start-step') step++;

@@ -26,8 +26,8 @@ export function createServiceTools(
   return [readDocsTool(layer, monitorDoc), callServiceTool(layer)];
 }
 
-/** 说明里列出的服务：名字、名称、简介 */
-function serviceList(services: readonly ServiceInfo[]): string {
+/** 说明里列出的服务：名字、名称、简介（派 worker 的工具也用） */
+export function serviceList(services: readonly ServiceInfo[]): string {
   return services.map(({ name, title, summary }) => `- ${name}（${title}）：${summary}`).join('\n');
 }
 

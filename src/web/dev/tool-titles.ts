@@ -19,6 +19,7 @@ const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
   send_file: '发送文件',
   send_text_file: '发送文本文件',
   get_original_image: '查看原图',
+  run_worker: '分派 worker',
 };
 
 /** 模拟的工具的显示名；表里没有的（模拟一个删掉了的工具）没有 */

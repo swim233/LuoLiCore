@@ -54,6 +54,7 @@ export function createToolkit({
   sendFiles,
   images,
   history: historyDeps,
+  workers,
   monitorDoc,
   define,
 }: {
@@ -69,6 +70,7 @@ export function createToolkit({
   sendFiles: () => SendFilesDeps;
   images: Parameters<typeof createToolCatalog>[0]['images'];
   history: Parameters<typeof createToolCatalog>[0]['history'];
+  workers: Parameters<typeof createToolCatalog>[0]['workers'];
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
   define: (catalog: ToolCatalog) => Promise<void>;
@@ -126,6 +128,7 @@ export function createToolkit({
         sendFiles,
         images,
         history: historyDeps,
+        workers,
         ...(monitorDoc ? { monitorDoc } : {}),
         checkDoc: strict,
       });

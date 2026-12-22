@@ -236,6 +236,13 @@ const CATALOG: ToolSpec[] = [
       '此工具用于查看会话中图片的原图。消息中的图片多以文字描述代替，需要描述中没有的细节时使用。填写图片的编号，一次最多 5 张；原图仅在本次回复中可见，本次回复合计最多查看 10 张。',
     calls: { total: 3, failed: 0 },
   },
+  {
+    name: 'run_worker',
+    title: '分派 worker',
+    description:
+      '此工具用于把一项工作交给 worker 执行。worker 在单独的上下文中调用工具完成工作，仅交回结论，过程不占用此会话的上下文。以下情况使用：\n- 查询外部服务的数据；\n- 创建监听任务，或修改监听任务请求的接口和参数；\n- 需要多次搜索、读取多个网页才能回答的问题；\n- 步骤多、耗时长的整理工作。',
+    calls: { total: 1, failed: 0 },
+  },
 ];
 
 /** 核心服务自己的几组（字照服务的 coreGroups） */
@@ -286,6 +293,7 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
     tools: ['get_original_image'],
     master: 'LUOLI_IMAGE_CAPTIONS',
   },
+  { id: 'worker', title: 'worker', tools: ['run_worker'], master: 'LUOLI_WORKER' },
 ];
 
 /** 插件：名称和简介（工具的组用） */
@@ -481,6 +489,7 @@ const DEFS: Def[] = [
   { name: 'LUOLI_MEMORY_CURATE', group: 'reply', kind: 'switch', default: true },
   { name: 'LUOLI_MEMORY_MERGE', group: 'reply', kind: 'switch', default: true },
   { name: 'LUOLI_IMAGE_CAPTIONS', group: 'reply', kind: 'switch', default: true },
+  { name: 'LUOLI_WORKER', group: 'reply', kind: 'switch', default: false },
   {
     name: 'LUOLI_TELEGRAM_CHATS',
     group: 'telegram',

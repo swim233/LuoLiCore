@@ -155,6 +155,23 @@ export function addUsage(a: LanguageModelUsage, b: LanguageModelUsage): Language
   };
 }
 
+/**
+ * 几份存进历史的用量相加（一次回复里几个工具报告的、回复自己的加上工具的）：每一项是报了的之和，都没报时没有这一项；
+ * 一份都没有时为 undefined
+ */
+export function sumUsage(...usages: ReadonlyArray<Usage | undefined>): Usage | undefined {
+  let sum: Usage | undefined;
+  for (const usage of usages) {
+    if (!usage) continue;
+    sum ??= {};
+    for (const key of ['input', 'output', 'total', 'cacheRead', 'reasoning'] as const) {
+      const value = usage[key];
+      if (value !== undefined) sum[key] = (sum[key] ?? 0) + value;
+    }
+  }
+  return sum;
+}
+
 /** 模型调用表的 4 个 token 列（ADR-0005） */
 export type CallTokens = Pick<
   ModelCall,

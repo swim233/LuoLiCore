@@ -1225,6 +1225,7 @@ describe.each([
           curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
           caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
           merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+          worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         },
         replyTiming: { averageMs: 1500, maxMs: 1500, firstOutputAverageMs: 400 },
         repliesByConversation: [
@@ -1281,7 +1282,14 @@ describe.each([
         inputTokens: 0,
         cacheReadTokens: 0,
         outputTokens: 0,
-        tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero, merge: zero },
+        tokensByPurpose: {
+          reply: zero,
+          summary: zero,
+          curate: zero,
+          caption: zero,
+          merge: zero,
+          worker: zero,
+        },
         repliesByConversation: [],
         replyStarts: [],
         tokensByStart: [],
@@ -1335,7 +1343,7 @@ describe.each([
       expect(summary.replyStarts).toHaveLength(summary.replies);
     });
 
-    it('callSummary：token 按用途分，五种用途加起来等于总数；昨天的不算', async () => {
+    it('callSummary：token 按用途分，六种用途加起来等于总数；昨天的不算', async () => {
       const storage = await open();
       const a = await storage.openConversation(
         await storage.createConversation({ platform: 'telegram' }),
@@ -1351,7 +1359,7 @@ describe.each([
       });
 
       // 昨天的各种用途都不算
-      for (const purpose of ['reply', 'summary', 'curate', 'caption'] as const) {
+      for (const purpose of ['reply', 'summary', 'curate', 'caption', 'worker'] as const) {
         await a.recordCall(
           call({ purpose, startedAt: '2026-10-29T23:59:59.999Z', ...tokens(9, 9, 9) }),
         );
@@ -1439,6 +1447,24 @@ describe.each([
           ...tokens(900, 0, 120),
         }),
       );
+      // worker：记在派它的会话下；不算回复，失败的也不算失败的回复
+      await a.recordCall(
+        call({
+          purpose: 'worker',
+          replyId: 'w1',
+          startedAt: '2026-10-30T11:00:00.000Z',
+          ...tokens(5000, 4000, 300),
+        }),
+      );
+      await b.recordCall(
+        call({
+          purpose: 'worker',
+          replyId: 'w2',
+          startedAt: '2026-10-30T12:00:00.000Z',
+          outcome: 'failed',
+          ...tokens(50, 0, 3),
+        }),
+      );
 
       const summary = await storage.callSummary(since);
       expect(summary.tokensByPurpose).toEqual({
@@ -1447,6 +1473,7 @@ describe.each([
         curate: { inputTokens: 330, cacheReadTokens: 250, outputTokens: 44 },
         caption: { inputTokens: 600, cacheReadTokens: 0, outputTokens: 80 },
         merge: { inputTokens: 900, cacheReadTokens: 0, outputTokens: 120 },
+        worker: { inputTokens: 5050, cacheReadTokens: 4000, outputTokens: 303 },
       });
       const purposes = Object.values(summary.tokensByPurpose);
       const sum = (key: 'inputTokens' | 'cacheReadTokens' | 'outputTokens') =>
@@ -1464,7 +1491,7 @@ describe.each([
       expect(summary).toMatchObject({ replies: 1, failedReplies: 1 });
     });
 
-    it('callSummary：token 按开始时刻分，从早到晚，同一时刻的合在一项；五种用途、各种结果都算，加起来等于总数', async () => {
+    it('callSummary：token 按开始时刻分，从早到晚，同一时刻的合在一项；六种用途、各种结果都算，加起来等于总数', async () => {
       const storage = await open();
       const a = await storage.openConversation(
         await storage.createConversation({ platform: 'telegram' }),

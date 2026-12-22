@@ -15,6 +15,7 @@ import {
   type InstalledTool,
   type Logger,
   type MessageChunk,
+  type MessageMetadata,
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
@@ -3756,6 +3757,39 @@ describe('回复的尾部', () => {
         { type: 'paragraph', text: { type: 'subscript', text: footer } },
       ],
     });
+  });
+
+  it('回复里的工具报告过自己花的 token（派出的 worker）：和回复自己的合在一起；回复自己的没报时只写工具的', async () => {
+    const createdAt = '2026-11-20T02:00:00.000Z';
+    const own = { input: 4000, cacheRead: 3000, output: 100, total: 4100 };
+    const toolUsage = {
+      input: 20_000,
+      cacheRead: 15_000,
+      output: 900,
+      reasoning: 40,
+      total: 20_900,
+    };
+    const finished = (messageMetadata: MessageMetadata): MessageChunk[] => [
+      ...finishedStep,
+      { type: 'finish', messageMetadata },
+    ];
+    const footerOf = async (metadata: MessageMetadata) => {
+      const { bot, sent } = setup({
+        model: replying(),
+        clock: { ms: 0 },
+        replyStream: scripted(finished(metadata)),
+      });
+      await bot.handle(message({ text: 'nori 在吗' }));
+      await bot.idle();
+      return sent.map(({ footer }) => footer);
+    };
+
+    expect(await footerOf({ createdAt, usage: own, toolUsage })).toEqual([
+      '输入 24k · 缓存 18k · 输出 1k · 推理 40 · 0.0s',
+    ]);
+    expect(await footerOf({ createdAt, toolUsage })).toEqual([
+      '输入 20k · 缓存 15k · 输出 900 · 推理 40 · 0.0s',
+    ]);
   });
 
   it('服务端没报用量：尾部只有用时', async () => {

@@ -4,15 +4,12 @@ import {
   generateId,
   isStepCount,
   isToolUIPart,
-  streamText,
   toUIMessageStream,
-  wrapLanguageModel,
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
   type ToolSet,
 } from 'ai';
-import { trackAttempts } from './attempts.js';
 import {
   describeImages,
   describeReply,
@@ -35,7 +32,7 @@ import {
   type ToolSpec,
 } from './context-size.js';
 import { errorKind, summarizeError } from './errors.js';
-import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
+import type { FileUploads } from './file-refs.js';
 import {
   assertImage,
   createMemoryFileStore,
@@ -48,18 +45,19 @@ import {
 import {
   isRejectedRequest,
   suspectImages,
-  toolImageFallback,
   withFallback,
   withUnreadable,
 } from './image-fallback.js';
 import { silentLogger, type Logger } from './logger.js';
-import { addUsage, combineSteps, toUsage } from './model.js';
+import { addUsage, combineSteps, sumUsage, toUsage } from './model.js';
 import {
-  chunkTimeoutText,
   drainStream,
   memoryChanges,
-  recordModelCall,
+  startModelCall,
+  stepLimit,
   stepsOutcome,
+  type ModelCallOptions,
+  type ToolLoop,
 } from './model-call.js';
 import type {
   AlbumImage,
@@ -73,6 +71,7 @@ import type {
   ReplyTarget,
   StickerMark,
   Trigger,
+  Usage,
 } from './message.js';
 import {
   curateInstruction,
@@ -284,12 +283,6 @@ export type ReplyPreparation = {
   removeTools?: readonly string[];
   tail?: readonly string[];
 };
-
-/** 装了工具时传给 streamText 的几项：工具集与多步的控制 */
-type ToolLoop = Pick<
-  Parameters<typeof streamText<ToolSet>>[0],
-  'tools' | 'toolChoice' | 'stopWhen' | 'prepareStep'
->;
 
 /**
  * 回复类设置的默认值：重试次数、四个超时（毫秒）、步数上限、工具结果在历史里的截短长度、记忆的开关。
@@ -706,177 +699,9 @@ export function createConversation({
     return (error) => logger.warn({ ...logFields, error: summarizeError(error) }, msg);
   }
 
-  /**
-   * 一次模型调用（回复、摘要或整理记忆），重试与超时相同。tracker 先建好，调用方随时能读它的统计；
-   * stream() 才真正发出请求。调用结束时由调用方 record()，在模型调用表记一行。
-   * 模型、重试次数、超时取这次调用开始时取到的设置（settings），整次调用都用它
-   */
-  function modelCall({
-    settings,
-    abortSignal,
-    logFields,
-    notify,
-    kind,
-    unsavedImages,
-    limit,
-  }: {
-    /** 这次回复、摘要或整理记忆开始时取到的设置 */
-    settings: ConversationSettings;
-    /** 调用方的中止信号；请求被中止而它没有中止时，就是超时 */
-    abortSignal?: AbortSignal;
-    logFields: object;
-    notify: (chunk: MessageChunk) => void;
-    /** 模型调用表里区分用途的几列 */
-    kind: Pick<ModelCall, 'purpose' | 'summaryReason' | 'replyId'>;
-    /** 请求记录里不留数据的图片（只在这一次回复交给模型的图片，见 TransientImages 的 digests） */
-    unsavedImages?: ReadonlySet<string>;
-    /**
-     * 整次调用的时限（整理记忆，ADR-0026）：signal 中止时请求跟着中止，按超时算（不是调用方中止）；
-     * 那次请求在请求记录里的错误说明是 text
-     */
-    limit?: { signal: AbortSignal; text: string };
-  }) {
-    const {
-      model,
-      maxRetries,
-      timeouts: { firstChunkMs, chunkMs },
-    } = settings;
-    /** 超时的说明：整次的时限到了；或者看超时那次请求有没有输出过，区分首段超时与段间超时 */
-    const timeoutText = (hadOutput: boolean) =>
-      limit?.signal.aborted ? limit.text : chunkTimeoutText(settings.timeouts, hadOutput);
-    const createdAt = Date.now();
-    // 第一次请求发出（第一次 stream()）的时间；拒收图片后的重试不改它。
-    // 没来得及发出请求就出错时，按建立这次调用的时间算
-    let startedAt: number | undefined;
-    // 超时由这个控制器中止 streamText；与调用方的中止分开，结束时据此区分
-    const timeoutController = new AbortController();
-    const signal = AbortSignal.any([
-      ...(abortSignal ? [abortSignal] : []),
-      timeoutController.signal,
-      ...(limit ? [limit.signal] : []),
-    ]);
-    const tracker = trackAttempts({
-      logger,
-      logFields,
-      maxRetries,
-      abortSignal,
-      firstChunkMs,
-      onFirstChunkTimeout: () => timeoutController.abort(),
-      notify,
-      // 请求记录：每次请求带上会话、用途、回复（没有会话 id 时不带，provider 的 fetch 不记）
-      request:
-        conversationId === undefined
-          ? undefined
-          : {
-              conversationId,
-              purpose: kind.purpose,
-              replyId: kind.replyId,
-              timeoutText,
-              ...(unsavedImages ? { unsavedImages } : {}),
-            },
-    });
-    // 本次回复工具结果里的图片被拒收时换成占位重试；套在 tracker 外层，重试的请求照常计数。
-    // 被接住的那次失败 SDK 看不到，tracker 也不算进请求失败，之后的重试序号与 SDK 一致
-    const imageFallback = toolImageFallback((urls, error) => {
-      tracker.discountFailure();
-      logger.warn(
-        { ...logFields, replaced: urls.length, urls, error: summarizeError(error) },
-        'reply.tool_image_fallback',
-      );
-    });
-    // 通过 Files API 发送图片（见 file-refs.ts）：排在两层拒收兜底和 tracker 之间，文件 id 失效的 400 在拒收兜底之前
-    // 接住、用数据重发；重发的请求照常计数，被接住的那次失败不算（同拒收后的重发）
-    const fileRefs =
-      settings.fileUploads &&
-      fileRefsMiddleware({
-        uploads: settings.fileUploads,
-        onExpired: (ids, error) => {
-          tracker.discountFailure();
-          logger.warn(
-            { ...logFields, fileIds: ids.length, error: summarizeError(error) },
-            'reply.file_refs_expired',
-          );
-        },
-      });
-    return {
-      tracker,
-      timeoutText,
-      /** 这次调用里被拒收、换成占位的工具图片的地址；回复写入历史时记进 metadata */
-      unreadableToolImages: imageFallback.unreadable,
-      /**
-       * 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步。headers 是这次调用附加的
-       * 请求头（session id 换出来的，见 SessionHeaders），每一步、每次重试都带；不给时不附加
-       */
-      stream: (
-        system: string,
-        messages: ModelMessage[],
-        loop?: ToolLoop,
-        headers?: Readonly<Record<string, string>>,
-      ) => {
-        startedAt ??= Date.now();
-        return streamText({
-          // SDK 的每次请求（含两类重试、多步的每一步）都重新调用 doStream，中间件能逐次观察。
-          // 排在前面的中间件在外层
-          model: wrapLanguageModel({
-            model,
-            middleware: [
-              imageFallback.middleware,
-              ...(fileRefs ? [fileRefs] : []),
-              tracker.middleware,
-            ],
-          }),
-          instructions: system,
-          messages,
-          maxRetries,
-          streamRetries: maxRetries,
-          timeout: { firstChunkMs, chunkMs },
-          abortSignal: signal,
-          ...(headers ? { headers: { ...headers } } : {}),
-          // 错误经 stream 交给调用方；不传时 SDK 默认把整个错误对象打到 stderr。
-          // 不返回 { retry: true }，不额外请求重试
-          onError: () => {},
-          ...loop,
-        });
-      },
-
-      /**
-       * 调用结束：在模型调用表记一行。正常结束（completed、empty）才记结束原因与用量（各步之和），
-       * 失败才记错误；步数取发出过请求的步数，工具调用次数由调用方给（摘要为 0）。
-       * 写入出错（如退出时数据库已关闭）只记日志，从不抛出
-       */
-      async record({
-        outcome,
-        finishReason,
-        usage,
-        error,
-        toolCalls = 0,
-      }: {
-        outcome: ModelCall['outcome'];
-        finishReason?: string;
-        usage?: LanguageModelUsage;
-        error?: unknown;
-        toolCalls?: number;
-      }): Promise<void> {
-        const start = startedAt ?? createdAt;
-        await recordModelCall(
-          store,
-          {
-            kind,
-            model: model.modelId,
-            startedAt: start,
-            durationMs: Date.now() - start,
-            tracker,
-            outcome,
-            finishReason,
-            usage,
-            error,
-            toolCalls,
-          },
-          { logger, logFields: { ...logFields, purpose: kind.purpose } },
-        );
-      },
-    };
-  }
+  /** 这个会话的一次模型调用（见 startModelCall） */
+  const modelCall = (options: Omit<ModelCallOptions, 'conversationId' | 'store' | 'logger'>) =>
+    startModelCall({ ...options, conversationId, store, logger });
 
   /**
    * 切段时写摘要之前整理一次记忆（ADR-0026）。请求的前缀和这次摘要请求相同（system、prefix 是这一段的历史、
@@ -1660,6 +1485,10 @@ export function createConversation({
       // 这次回复发给模型的工具：同样在这里定下，这次回复从头到尾都是它们（期间设置再变也不影响）。回复前问到的
       // 要求（prepare）还会从里面去掉几个，之后不再变
       let replyTools = toolsFor(settings);
+      // 回复前问到的要求里去掉的工具（名字），交给工具（ctx.removedTools）
+      let removedTools: readonly string[] = [];
+      // 工具报告的自己请求模型的用量之和（ctx.reportUsage），记进 metadata 的 toolUsage
+      let toolUsage: Usage | undefined;
       // 回复的排版说明同样在这里取一份，这次回复从头到尾用它
       const format = replyFormat?.();
       // 图片的描述的开关同样在这里看一次（见 ConversationOptions 的 captions）
@@ -1891,14 +1720,18 @@ export function createConversation({
       /**
        * 这次回复有工具时（装上的去掉设置里不给的，见 toolsFor）一次 streamText 调用的多步循环（没有工具时
        * 为 undefined）。每次调用（含拒收图片后的
-       * 重试）各用一份，从第 1 步数起。每一步开始前看是否已到上限：这一步是第 maxSteps 步，
+       * 重试）各用一份，从第 1 步数起。每一步开始前看是否已到上限（见 stepLimit）：这一步是第 maxSteps 步，
        * 或回复开始已超过 replyMs，这一步就是收尾步
        */
       const toolLoop = (toolLimit: string, title: string | undefined): ToolLoop | undefined => {
         if (replyTools.length === 0) return undefined;
-        // 当前是第几步（从 0 数），工具执行时记进日志
-        let step = 0;
-        let finalStep = false;
+        const limit = stepLimit({
+          maxSteps: settings.maxSteps,
+          limitMs: settings.timeouts.replyMs,
+          startedAt,
+          text: toolLimit,
+          onLimit: (reason, step) => logger.info({ ...logFields, reason, step }, 'reply.limit'),
+        });
         return {
           tools: toToolSet(
             replyTools,
@@ -1907,10 +1740,12 @@ export function createConversation({
                 toolCallId,
                 abortSignal,
                 timeoutMs: settings.timeouts.toolMs,
-                step: step + 1,
+                step: limit.step(),
                 conversation: { id: conversationId, title },
                 replyId,
                 triggers: toolTriggers,
+                ...(removedTools.length > 0 ? { removedTools } : {}),
+                reportUsage: (usage) => (toolUsage = sumUsage(toolUsage, usage)),
                 logger,
                 logFields,
                 record: recordToolCall,
@@ -1921,28 +1756,7 @@ export function createConversation({
             fileStore,
             transient,
           ),
-          // 收尾步之后不再有下一步；其余时候模型不再调工具，循环自然结束
-          stopWhen: () => finalStep,
-          prepareStep: ({ stepNumber, messages }) => {
-            step = stepNumber;
-            const reason =
-              stepNumber + 1 >= settings.maxSteps
-                ? 'steps'
-                : Date.now() - startedAt >= settings.timeouts.replyMs
-                  ? 'time'
-                  : undefined;
-            if (!reason) return undefined;
-            finalStep = true;
-            logger.info({ ...logFields, reason, step: stepNumber + 1 }, 'reply.limit');
-            // 工具定义照旧发出，只是这一步不许调用（SDK 只在 none 时不执行工具，所以不用 auto）。DeepSeek 见到
-            // tool_choice 为 none 时当作没有工具来拼提示（工具定义、之前各轮的思考都不拼进去），这一步只命中
-            // system 那一截；这一步几乎碰不到，不为它改。
-            // 收尾提示不包标签，只加在这次请求的末尾，不写进历史
-            return {
-              toolChoice: 'none',
-              messages: [...messages, { role: 'user', content: toolLimit }],
-            };
-          },
+          ...limit.loop,
         };
       };
 
@@ -1966,6 +1780,7 @@ export function createConversation({
         }
         const removed = new Set(result?.removeTools ?? []);
         if (removed.size > 0) {
+          removedTools = [...removed];
           replyTools = replyTools.filter((tool) => !removed.has(tool.definition.name));
         }
         return (result?.tail ?? [])
@@ -2122,7 +1937,11 @@ export function createConversation({
                   createdAt ??= new Date().toISOString();
                   totalUsage = combineSteps(part.totalUsage, stepUsages);
                   const usage = toUsage(totalUsage);
-                  return usage ? { createdAt, usage } : { createdAt };
+                  return {
+                    createdAt,
+                    ...(usage ? { usage } : {}),
+                    ...(toolUsage ? { toolUsage } : {}),
+                  };
                 }
                 return undefined;
               },
@@ -2183,6 +2002,7 @@ export function createConversation({
                   failed: true,
                 };
                 delete metadata.usage;
+                delete metadata.toolUsage;
                 await save({ ...done, metadata });
               }
               // 写入的步用的是换成占位后被接受的请求：标记照写，否则这些图片落到这条回复之前，

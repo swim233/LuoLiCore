@@ -96,6 +96,7 @@ import { createTimeZoneControl, followTimeZone, serverTimeZone } from './time-zo
 import { startOfDay } from './today.js';
 import { createViews } from './views.js';
 import { lastSeqs, openWebState, type WebState } from './web-state.js';
+import { createWorkers } from './worker/service.js';
 
 // 洛璃服务（ADR-0009）：一个进程里有核心的各个会话、Telegram 前端（设了 token 时）与网页服务
 
@@ -110,6 +111,7 @@ const coreCatalog = createToolCatalog({
   sendFiles: () => sendFiles,
   images: () => originalImages,
   history: () => historyTools,
+  workers: () => workers,
   checkDoc: false,
 });
 if (!coreCatalog.ok) {
@@ -419,6 +421,7 @@ const toolkit = createToolkit({
   sendFiles: () => sendFiles,
   images: () => originalImages,
   history: () => historyTools,
+  workers: () => workers,
   define: (catalog) => syncSettings(catalog),
 });
 const firstBuild = await toolkit.rebuild(host.plugins(), { strict: true });
@@ -709,14 +712,23 @@ const memoryMerging = createMemoryMerging({
   logger,
   notify: mergeNotifier(events),
 });
+const conversationSettings = conversationSource(
+  settings,
+  modelOf,
+  () => toolkit.toolbox().forReply(),
+  uploadsOf,
+  history ? [] : historyToolNames,
+);
+// worker：和会话用同一个设置来源、提示词、文件存储；记账经包过的存储，推给面板
+const workers = createWorkers({
+  storage: observed,
+  prompts,
+  settings: conversationSettings,
+  fileStore,
+  logger,
+});
 const sessions = createSessions({
-  settings: conversationSource(
-    settings,
-    modelOf,
-    () => toolkit.toolbox().forReply(),
-    uploadsOf,
-    history ? [] : historyToolNames,
-  ),
+  settings: conversationSettings,
   replyFormat: replyFormats(settings),
   prompts,
   // 注意：这里给的是这次运行里见过的全部工具（取值函数，ADR-0030），只用来呈现历史里的工具调用、算显示名。核心在
@@ -764,6 +776,7 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   await web?.events.close();
   await web?.listener.close();
   await sessions.close(0);
+  await workers.settled();
   await captioner.close();
   avatars?.close();
   webState?.close();
@@ -994,6 +1007,8 @@ const stop = async () => {
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
   // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止
   await Promise.all([telegram?.stop(), sessions.close(), captioner.close()]);
+  // 跟着回复中止的 worker 记完账
+  await workers.settled();
   // 网页里中止的回复：abort 段写进响应再断开，网页显示「已中止」
   await chats?.settled();
   // 已经发生的写入，事件推完再断开面板

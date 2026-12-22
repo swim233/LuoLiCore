@@ -904,6 +904,7 @@ describe('今日概况', () => {
         curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
         merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+        worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       },
       // 默认的调用没有首段输出时间
       replyTiming: { averageMs: 1000, maxMs: 1000 },
@@ -945,6 +946,26 @@ describe('今日概况', () => {
     await storeGroup.recordCall(
       call({ purpose: 'curate', inputTokens: 500, cacheReadTokens: 450, outputTokens: 50 }),
     );
+    // worker 不算回复：不进回复数、耗时，失败的也不算失败的回复
+    await storeGroup.recordCall(
+      call({
+        purpose: 'worker',
+        durationMs: 90_000,
+        firstOutputMs: 1,
+        inputTokens: 7000,
+        cacheReadTokens: 6000,
+        outputTokens: 800,
+      }),
+    );
+    await storeGroup.recordCall(
+      call({
+        purpose: 'worker',
+        outcome: 'failed',
+        inputTokens: 30,
+        cacheReadTokens: 0,
+        outputTokens: 1,
+      }),
+    );
     const { request } = await testService({
       storage,
       timeZone: 'Asia/Singapore',
@@ -958,6 +979,7 @@ describe('今日概况', () => {
       curate: { inputTokens: 500, cacheReadTokens: 450, outputTokens: 50 },
       caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+      worker: { inputTokens: 7030, cacheReadTokens: 6000, outputTokens: 801 },
     });
     const purposes = Object.values(today.tokensByPurpose);
     expect(purposes.reduce((sum, t) => sum + t.inputTokens, 0)).toBe(today.inputTokens);
@@ -969,7 +991,7 @@ describe('今日概况', () => {
     expect(today).toMatchObject({ replies: 3, failedReplies: 1 });
   });
 
-  it('今天没有回复时没有回复的耗时；按用途的 token 五种都给、全是 0', async () => {
+  it('今天没有回复时没有回复的耗时；按用途的 token 六种都给、全是 0', async () => {
     const storage = createMemoryStorage();
     const id = await conversation(storage, { platform: 'cli' });
     const store = await storage.openConversation(id);
@@ -999,6 +1021,7 @@ describe('今日概况', () => {
       curate: zero,
       caption: zero,
       merge: zero,
+      worker: zero,
     });
   });
 

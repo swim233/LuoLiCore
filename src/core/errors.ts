@@ -25,11 +25,16 @@ export function errorKind(error: unknown): string {
   if (RetryError.isInstance(error)) return errorKind(error.lastError);
   if (!(error instanceof Error)) return typeof error;
   const type = error.name.replace(/^AI_/, '');
-  const statusCode =
-    APICallError.isInstance(error) || StreamProviderError.isInstance(error)
-      ? error.statusCode
-      : undefined;
+  const statusCode = errorStatus(error);
   return statusCode === undefined ? type : `${type} ${statusCode}`;
+}
+
+/** 模型服务回的状态码；RetryError 取最后一次的错误，没有状态码（连不上等）时为 undefined */
+export function errorStatus(error: unknown): number | undefined {
+  if (RetryError.isInstance(error)) return errorStatus(error.lastError);
+  return APICallError.isInstance(error) || StreamProviderError.isInstance(error)
+    ? error.statusCode
+    : undefined;
 }
 
 // 服务端可能在错误响应里回显请求（含对话正文），所以 JSON 响应体只留错误字段

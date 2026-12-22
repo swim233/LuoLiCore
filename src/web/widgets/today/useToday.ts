@@ -24,6 +24,7 @@ export const zero = (): TodaySummary => ({
     curate: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
     caption: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
     merge: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+    worker: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   },
   conversations: [],
   hours: Array.from({ length: 24 }, () => 0),

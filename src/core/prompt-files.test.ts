@@ -669,7 +669,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('二十五个提示词的清单、检查变量', () => {
+describe('二十七个提示词的清单、检查变量', () => {
   it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
     expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
       ['persona', 'system.md'],
@@ -697,6 +697,8 @@ describe('二十五个提示词的清单、检查变量', () => {
       ['image-caption', 'image-caption.md'],
       ['sticker-caption', 'sticker-caption.md'],
       ['sticker-emoji', 'sticker-emoji.md'],
+      ['worker', 'worker.md'],
+      ['worker-input', 'worker-input.md'],
     ]);
     expect(promptDefinitions[0]!.variables).toBeUndefined();
     // 消息格式说明认两个可选的：图像描述生成开着时填的两句
@@ -765,6 +767,15 @@ describe('二十五个提示词的清单、检查变量', () => {
       required: ['emoji'],
       optional: [],
     });
+    // worker：指令里结论的字数上限可选；请求开头那条里的时间、工作说明都必需
+    expect(promptDefinitions.find((entry) => entry.id === 'worker')!.variables).toEqual({
+      required: [],
+      optional: ['maxChars'],
+    });
+    expect(promptDefinitions.find((entry) => entry.id === 'worker-input')!.variables).toEqual({
+      required: ['time', 'instructions'],
+      optional: [],
+    });
   });
 
   /** 人设以外的内置文件，和各自的必需变量（照固定副本手写） */
@@ -793,6 +804,8 @@ describe('二十五个提示词的清单、检查变量', () => {
     ['image-caption.md', []],
     ['sticker-caption.md', []],
     ['sticker-emoji.md', ['emoji']],
+    ['worker.md', []],
+    ['worker-input.md', ['time', 'instructions']],
   ];
 
   it('上面这张表和清单里人设以外的文件一一对应', () => {

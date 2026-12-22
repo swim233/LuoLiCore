@@ -3,6 +3,7 @@ import {
   decideRound,
   DuplicateMessageError,
   editMessage,
+  sumUsage,
   type Author,
   type ClearOutcome,
   type ClearResult,
@@ -782,8 +783,10 @@ export function createTelegramBot({
           const text = held;
           held = undefined;
           if (chunk.type === 'finish') {
+            // 回复自己的加上工具报告的（拿到结论的 worker）
+            const { usage, toolUsage } = chunk.messageMetadata ?? {};
             const footer = current().usage
-              ? usageFooter(chunk.messageMetadata?.usage, now() - startedAt)
+              ? usageFooter(sumUsage(usage, toolUsage), now() - startedAt)
               : undefined;
             await flush(text, footer);
             continue;

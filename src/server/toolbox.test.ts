@@ -63,8 +63,9 @@ const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 /** 检索、读取历史消息：接在记忆的工具后面；没给检索的索引时（search.db 打不开）这次运行不发给模型 */
 const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
-/** 最后是查看原图 */
+/** 最后是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
+const workerToolNames = ['run_worker'];
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
 
@@ -901,6 +902,7 @@ describe('工具箱：全部可能出现的工具', () => {
       ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
+      ...workerToolNames,
     ]);
     expect(names(toolbox.installed())).toEqual([
       ...taskToolNames,
@@ -908,6 +910,7 @@ describe('工具箱：全部可能出现的工具', () => {
       ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
+      ...workerToolNames,
     ]);
   });
 });
@@ -1213,7 +1216,7 @@ describe('工具的开关', () => {
     ]);
 
     const body = (await get()).body;
-    expect(body.toolGroups.at(-2)).toEqual({
+    expect(body.toolGroups.at(-3)).toEqual({
       id: 'files',
       title: '发送文件',
       desc: '把网上的文件或写好的文本文件发到会话中。',
@@ -1366,6 +1369,7 @@ describe('工具的开关', () => {
       ...historyToolNames,
       ...fileToolNames,
       ...imageToolNames,
+      ...workerToolNames,
     ]);
     expect(row('search')).toEqual({
       name: 'search',
@@ -1413,7 +1417,7 @@ describe('工具的开关', () => {
     ]);
   });
 
-  it('设置来源总是给这次用的工具清单（不是全部可能出现的那一份）；没关任何工具时 disabledTools 是空的', async () => {
+  it('设置来源总是给这次用的工具清单（不是全部可能出现的那一份）；没关任何工具时 disabledTools 里只有默认关着的分派 worker', async () => {
     const { toolbox, settings, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
     const source = conversationSource(
       settings,
@@ -1428,10 +1432,10 @@ describe('工具的开关', () => {
     // 全部可能出现的那一份里有缺凭据没装上的 search
     expect(names(toolbox.catalog.tools)).toContain('search');
     expect(names(all.tools)).not.toContain('search');
-    expect(all.disabledTools).toEqual([]);
+    expect(all.disabledTools).toEqual(workerToolNames);
 
     await patch({ LUOLI_TOOL_READ_FEED: false, LUOLI_MEMORY: false });
-    expect(source().disabledTools).toEqual([...memoryToolNames, 'read_feed']);
+    expect(source().disabledTools).toEqual([...memoryToolNames, ...workerToolNames, 'read_feed']);
   });
 
   it('整理记忆允许的工具（curateTools，ADR-0026）：两个开关都开着时是三个记忆工具里没关的；关掉任一个开关、三个都关时是空的', async () => {

@@ -79,7 +79,7 @@ export type {
   Trigger,
   Usage,
 } from './message.js';
-export { createModel, type ModelOptions } from './model.js';
+export { createModel, sumUsage, type ModelOptions } from './model.js';
 export { createFileUploads, type FileUploads, type UploadImage } from './file-refs.js';
 export { localDay, type PriorNotes, type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef } from './refs.js';
@@ -205,3 +205,4 @@ export type {
   ToolCall,
   ToolCallTotals,
 } from './storage/types.js';
+export { runWorker, workerDefaults, type WorkerResult, type WorkerSettings } from './worker.js';

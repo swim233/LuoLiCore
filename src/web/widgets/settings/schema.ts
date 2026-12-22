@@ -581,6 +581,11 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     name: '贴纸的 emoji',
     use: '贴纸带有 emoji 时，追加在贴纸描述指令之后。',
   },
+  worker: { name: 'worker', use: '分派 worker 时，作为 worker 请求的指令。' },
+  'worker-input': {
+    name: 'worker 的工作说明',
+    use: 'worker 请求中的 user 消息，写明现在的时间与工作说明。',
+  },
 };
 
 /** 启动项的名目（照 startup.*）；没有名目的写环境变量名 */
@@ -602,7 +607,7 @@ export const STARTUP_LABELS: Record<string, string> = {
  * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面；
  * 「切段时整理记忆」「定期合并久远的记忆」（记忆那一组的设置项）列在它后面，「项」那一栏写「记忆 切段时整理记忆」「记忆 定期合并久远的记忆」；
  * 「历史消息」那一组的五项设置（接口地址、模型、API key、两个前缀，在接口里属于「模型」分组，面板上只在这一组里改）列在记忆后面（照两组的先后），
- * 「项」那一栏写「历史消息 接口地址」等；图像描述生成的总开关同样是「工具与服务」里「图像描述生成」那一组的开关，列在这些后面；
+ * 「项」那一栏写「历史消息 接口地址」等；图像描述生成、worker 的总开关同样是「工具与服务」里各自那一组的开关，列在这些后面；
  * 那一组后面接插件的项（凭据、设置项、服务的三项、工具的开关，由接口的 owner 认，见 changed-rules.ts 的 pluginRows）
  */
 export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'server').map((g) => ({
@@ -617,6 +622,7 @@ export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'ser
           ...TOOL_GROUP_FIELDS.memory.map((f) => ({ name: f.name, label: f.label, group: '记忆' })),
           ...HISTORY_FIELDS.map((f) => ({ name: f.name, label: f.label, group: '历史消息' })),
           { name: 'LUOLI_IMAGE_CAPTIONS', label: '图像描述生成' },
+          { name: 'LUOLI_WORKER', label: 'worker' },
         ]
       : g.sections
           .flatMap((sec) => sec.fields)

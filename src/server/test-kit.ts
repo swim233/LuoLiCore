@@ -115,6 +115,7 @@ import type {
 } from './types.js';
 import { createViews } from './views.js';
 import type { PublicUrl } from './public-url.js';
+import { createWorkers, type Workers } from './worker/service.js';
 import { lastSeqs, openWebState } from './web-state.js';
 import { fixedSettings } from '../core/test-kit.js';
 import { writeFileSync } from 'node:fs';
@@ -435,6 +436,7 @@ export async function testService({
       sendFiles: sendFileDeps,
       images: () => imageDeps,
       history: () => historyDeps,
+      workers: () => workers!,
     });
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
@@ -587,6 +589,7 @@ export async function testService({
   let sessions: Sessions | undefined;
   let chats: Chats | undefined;
   let captioner: Captioner | undefined;
+  let workers: Workers | undefined;
   let backfillAll: (() => Promise<void>) | undefined;
   if (model || models) {
     const opened = (): Sessions => sessions!;
@@ -655,21 +658,24 @@ export async function testService({
       if (settings) followCaptionSwitch(settings.current, () => backfill('switch'));
     }
     const sharedWithCaptions = { ...shared, ...(captioner ? { captions: captioner } : {}) };
-    sessions = settings
-      ? createSessions({
-          ...sharedWithCaptions,
-          settings: conversationSource(
-            settings.current,
-            models ?? (() => fixed!),
-            toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
-            uploadsOf,
-            historyDeps.index ? [] : historyToolNames,
-          ),
-        })
-      : createSessions({
-          ...sharedWithCaptions,
-          settings: fixedSettings({ model: fixed!, maxRetries }),
-        });
+    const conversationSettings = settings
+      ? conversationSource(
+          settings.current,
+          models ?? (() => fixed!),
+          toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
+          uploadsOf,
+          historyDeps.index ? [] : historyToolNames,
+        )
+      : fixedSettings({ model: fixed!, maxRetries });
+    sessions = createSessions({ ...sharedWithCaptions, settings: conversationSettings });
+    // worker：照服务的接法，和会话用同一个设置来源、提示词
+    workers = createWorkers({
+      storage: observed,
+      prompts: shared.prompts,
+      settings: conversationSettings,
+      fileStore,
+      logger,
+    });
     sessions.onReply(live.listener);
     if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
     chats = createChats({
@@ -971,6 +977,8 @@ export async function testService({
     modelsBuilt: () => modelsBuilt,
     /** 给了 captions 时的描述的队列（测试结束时关掉） */
     captioner,
+    /** 做 worker 的那一层（有会话管理时） */
+    workers,
     /** 给了 captions 时：照启动时的做法补写全部会话当前段里缺描述的图 */
     backfillCaptions: backfillAll,
     /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆的写入回 503） */
@@ -994,6 +1002,7 @@ export type TestPlugins = {
     sendFiles: () => SendFilesDeps;
     images: () => OriginalImageDeps;
     history: () => HistoryToolDeps;
+    workers: () => Workers;
   }): void;
 };
 
@@ -1020,6 +1029,7 @@ export function testPlugins(
     sendFiles: () => bound().sendFiles(),
     images: () => bound().images(),
     history: () => bound().history(),
+    workers: () => bound().workers(),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!built.ok) throw new Error(built.error);
@@ -1460,6 +1470,7 @@ export function assembleTools(
     sendFiles: notNow('发送文件要的东西'),
     images: notNow('查看原图要的东西'),
     history: notNow('检索历史消息要的东西'),
+    workers: notNow('做 worker 的那一层'),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!builtCatalog.ok) return { error: builtCatalog.error, entries, lines };

@@ -47,9 +47,9 @@ ${indent(timeFormats)}
 输出：按开始时间升序的 JSON 数组，每项依次有
   time         开始时间（本机时区，YYYY-MM-DD HH:mm:ss）
   conversation 会话：id、platform、title（主库里找不到这个会话时只有 id）
-  purpose      reply、summary、curate（切段时写摘要之前的整理记忆）、caption（描述图片）或 merge（合并记忆）
-  replyId      回复 id（整理记忆、合并记忆是这一次的 id；摘要、描述图片没有）
-  step         回复、整理记忆、合并记忆的第几步（摘要、描述图片没有）
+  purpose      reply、summary、curate（切段时写摘要之前的整理记忆）、caption（描述图片）、merge（合并记忆）或 worker
+  replyId      回复 id（整理记忆、合并记忆、worker 是这一次的 id；摘要、描述图片没有）
+  step         回复、整理记忆、合并记忆、worker 的第几步（摘要、描述图片没有）
   attempt      这一步的第几次尝试
   durationMs   耗时
   outcome      completed、failed 或 aborted

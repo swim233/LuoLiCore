@@ -49,6 +49,8 @@ const builtin: Record<string, string> = {
   'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',
   'image-caption-note.md': '假的图片描述的说明',
   'reply-caption-note.md': '假的被回复的图片的说明',
+  'worker.md': '假的 worker 指令',
+  'worker-input.md': '假的工作：{{time}}\n{{instructions}}',
 };
 
 const ids = [
@@ -77,6 +79,8 @@ const ids = [
   'image-caption',
   'sticker-caption',
   'sticker-emoji',
+  'worker',
+  'worker-input',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -193,7 +197,7 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：二十五项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的六个（往事那一行紧跟记忆那一块，合并的两个在整理之后）之后是图片的描述的三个，再是消息格式说明里图片描述的两句；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：二十七项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的六个（往事那一行紧跟记忆那一块，合并的两个在整理之后）之后是图片的描述的三个，最后是 worker 的两个；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -244,6 +248,14 @@ describe('GET /api/prompts', () => {
       file: 'prompts/memory-off.md',
       text: '假的记忆已关闭',
       variables: { required: [], optional: [] },
+      modified: false,
+      restorable: true,
+    } satisfies PromptItem);
+    expect(prompts.find((item) => item.id === 'worker-input')).toEqual({
+      id: 'worker-input',
+      file: 'prompts/worker-input.md',
+      text: '假的工作：{{time}}\n{{instructions}}',
+      variables: { required: ['time', 'instructions'], optional: [] },
       modified: false,
       restorable: true,
     } satisfies PromptItem);

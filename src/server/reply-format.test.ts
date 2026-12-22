@@ -51,6 +51,8 @@ const builtin: Record<string, string> = {
   'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',
   'image-caption-note.md': '假的图片描述的说明',
   'reply-caption-note.md': '假的被回复的图片的说明',
+  'worker.md': '假的 worker 指令',
+  'worker-input.md': '假的工作：{{time}}\n{{instructions}}',
 };
 
 /** 照这几节拼出来的 system */

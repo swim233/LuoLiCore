@@ -298,6 +298,24 @@ export function mergeInstruction(
   return fill(texts.memoryMerge, { today: dayWithWeekday(today), cutoff: dayWithWeekday(cutoff) });
 }
 
+/** worker 的指令（prompts/worker.md）：maxChars 是结论的字数上限 */
+export function workerInstruction(texts: Pick<PromptTexts, 'worker'>, maxChars: number): string {
+  return fill(texts.worker, { maxChars: String(maxChars) });
+}
+
+/**
+ * worker 的请求开头的那条 user 消息（prompts/worker-input.md）：现在的时间（`2026-12-22 16:40（周二）`，按本机时区）和
+ * 工作说明（原样）
+ */
+export function workerInput(
+  texts: Pick<PromptTexts, 'workerInput'>,
+  now: Date,
+  instructions: string,
+): string {
+  const time = `${formatTime(now.toISOString())}（${weekdayNames[now.getDay()]}）`;
+  return fill(texts.workerInput, { time, instructions });
+}
+
 /** 合并请求里还没有往事时，往事那里写的字 */
 const noDigest = '尚无';
 

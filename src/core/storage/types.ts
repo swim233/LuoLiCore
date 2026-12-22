@@ -30,18 +30,19 @@ export type NewSegment =
   | { startSeq: number; startReason: 'clear'; startedBy: Author };
 
 /**
- * 一次模型调用（一次回复、一次摘要、一次整理记忆、一次描述图片或一次合并记忆，期间的重试都合在一起）的结果，对应
- * model_calls 的一行（ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
+ * 一次模型调用（一次回复、一次摘要、一次整理记忆、一次描述图片、一次合并记忆或一个 worker，期间的重试都合在一起）的
+ * 结果，对应 model_calls 的一行（ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
  * curate 是切段时写摘要之前的那次整理记忆（ADR-0026）；caption 是给一张图写描述（见 captions.ts），记在要这张图的
- * 那个会话下；merge 是把久远的记忆合并成往事（见 memory-merge.ts）
+ * 那个会话下；merge 是把久远的记忆合并成往事（见 memory-merge.ts）；worker 是一个 worker（见 worker.ts），记在派它的
+ * 那个会话下
  */
 export type ModelCall = {
-  purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge';
+  purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge' | 'worker';
   /** 摘要、整理记忆才有：切段的原因。manual：有人手动压缩 */
   summaryReason?: 'idle' | 'compress' | 'manual';
   /**
-   * 回复才有：与写入历史的助手消息 id、日志里的 replyId 相同。整理记忆、合并记忆也有：这一次的 id（工具调用表、
-   * 请求记录、日志里的 replyId 也是它；不写进历史）
+   * 回复才有：与写入历史的助手消息 id、日志里的 replyId 相同。整理记忆、合并记忆、worker 也有：这一次的 id（工具
+   * 调用表、请求记录、日志里的 replyId 也是它；不写进历史）
    */
   replyId?: string;
   /** 模型 id */
@@ -176,7 +177,7 @@ export type ModelCallSummary = {
   cacheReadTokens: number;
   outputTokens: number;
   /**
-   * 同上面三项，按用途分开：五种用途总是都有，没有调用的全是 0；五种加起来等于上面三项
+   * 同上面三项，按用途分开：六种用途总是都有，没有调用的全是 0；六种加起来等于上面三项
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /** 回复的耗时（口径同 replies）；没有回复时没有 */

@@ -244,6 +244,8 @@ export const settingDefinitions = [
   { name: 'LUOLI_MEMORY_MERGE', group: 'reply', kind: 'switch', default: true },
   // 图像描述生成：开着时图片放进描述的队列，由回复所用的模型另写一段描述（核心的 captions.ts）
   { name: 'LUOLI_IMAGE_CAPTIONS', group: 'reply', kind: 'switch', default: true },
+  // worker：开着时给派 worker 的工具（见 worker/tool.ts）；关着时不给，请求和没有这个功能时相同
+  { name: 'LUOLI_WORKER', group: 'reply', kind: 'switch', default: false },
   // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
   { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },
   { name: 'LUOLI_TELEGRAM_USERS', group: 'telegram', kind: 'ids', default: [] },

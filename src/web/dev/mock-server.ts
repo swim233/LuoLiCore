@@ -640,7 +640,7 @@ class MockServer implements Api {
     const hours = Array.from({ length: 24 }, () => 0);
     // 每 5 分钟的回复数（288 段），同样按浏览器本地的钟面分
     const slots = Array.from({ length: 288 }, () => 0);
-    // token 按用途分（和服务一样：五种都给，加起来等于总数），回复的耗时只算正常完成的回复
+    // token 按用途分（和服务一样：六种都给，加起来等于总数），回复的耗时只算正常完成的回复
     const zeroTokens = () => ({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 });
     const tokensByPurpose = {
       reply: zeroTokens(),
@@ -648,6 +648,7 @@ class MockServer implements Api {
       curate: zeroTokens(),
       caption: zeroTokens(),
       merge: zeroTokens(),
+      worker: zeroTokens(),
     };
     // 每个钟点的 token：全部调用，按开始时刻的钟点分，加起来等于总数
     const tokenHours = Array.from({ length: 24 }, zeroTokens);
@@ -665,7 +666,8 @@ class MockServer implements Api {
           c.purpose === 'summary' ||
           c.purpose === 'curate' ||
           c.purpose === 'caption' ||
-          c.purpose === 'merge'
+          c.purpose === 'merge' ||
+          c.purpose === 'worker'
             ? c.purpose
             : 'reply'
         ];
