@@ -57,6 +57,7 @@ import type {
   TaskBrief,
   TaskMonitor,
   TaskRow,
+  TelegramUser,
   TodaySummary,
   ToolResultInfo,
 } from './types.js';
@@ -70,6 +71,12 @@ export const defaultMessages = 200;
 const previewChars = 80;
 /** 任务列表里，已经结束的任务只列最近这么多天结束的 */
 const endedTaskDays = 30;
+
+/**
+ * Telegram 给代发的消息填的假用户：匿名管理员（Group）、频道代发（Channel）、频道自动转进讨论群的帖子（Telegram）。
+ * 2026-12-05 以前这样的消息记的发言人是它们，以后记的是那个群或频道。它们不是人，不能私聊
+ */
+const telegramFakeUsers: ReadonlySet<string> = new Set(['1087968824', '136817688', '777000']);
 
 export const fileScheme = 'luoli-file:';
 
@@ -531,6 +538,17 @@ export function createViews({
           here,
         },
       };
+    },
+
+    /**
+     * 在 Telegram 里发过言的用户，最近发言的在前。id 当成 chat id 是私聊的才是人，以群、频道的身份发的不是，
+     * 早先记成假用户的也不是（telegramFakeUsers）
+     */
+    async telegramUsers(): Promise<TelegramUser[]> {
+      const speakers = await storage.speakers('telegram');
+      return speakers.filter(
+        ({ id }) => kindOf('telegram', id) === 'private' && !telegramFakeUsers.has(id),
+      );
     },
 
     /**

@@ -247,6 +247,12 @@ export type SpeakerActivity = { messages: number; firstAt?: string; lastAt?: str
  */
 export type SpeakerQuery = { id: string } | { username: string };
 
+/**
+ * 一个平台里的一个发言人（按 Author.id，没有 id 的不算）：显示名、用户名同 latestSpeaker 给的；lastAt 是最晚一条消息的
+ * 时间（ISO）；conversationIds 是发过言的会话，最近写入的在前。都只算人发的消息（见 SpeakerActivity）
+ */
+export type SpeakerSummary = Author & { id: string; lastAt: string; conversationIds: string[] };
+
 /** 一个会话的消息与段的存取。消息按序号排列；序号由存储分配，可以先预留再写入 */
 export type ConversationStore = {
   /** 按序号升序返回区间内的整条消息 */
@@ -649,6 +655,8 @@ export type Storage = {
    * undefined。读出的是副本
    */
   latestSpeaker(platform: string, query: SpeakerQuery): Promise<Author | undefined>;
+  /** 某平台的全部会话里的全部发言人，每人一条，最近发言的在前。每次看遍整张消息表 */
+  speakers(platform: string): Promise<SpeakerSummary[]>;
   /** 改会话标题；已有的段保留各自开始时的快照，新段用新标题 */
   updateTitle(id: string, title: string | undefined): Promise<void>;
   /**

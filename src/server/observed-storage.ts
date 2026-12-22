@@ -83,6 +83,7 @@ export function observeStorage(
       storage.findConversation(platform, platformConversationId),
     listConversations: (platform) => storage.listConversations(platform),
     latestSpeaker: (platform, query) => storage.latestSpeaker(platform, query),
+    speakers: (platform) => storage.speakers(platform),
     overviews: (options) => storage.overviews(options),
     overview: (id, options) => storage.overview(id, options),
     callSummary: (since) => storage.callSummary(since),

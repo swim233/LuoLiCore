@@ -1699,6 +1699,23 @@ export type PersonCard = {
   here: { messages: number; firstAt?: string; lastAt?: string };
 };
 
+/**
+ * GET /api/telegram/users：在 Telegram 里发过言的全部用户，一次给全部，最近发言的在前。以群、频道的身份发的不在里面。
+ * 头像按 id 从 GET /api/avatars 找
+ */
+export type TelegramUsersResponse = { users: TelegramUser[] };
+
+/** 一个在 Telegram 里发过言的用户；id、name、username 同 PersonCard */
+export type TelegramUser = {
+  id: string;
+  name: string;
+  username?: string;
+  /** 最近一次发言的时间（ISO），全部会话里的 */
+  lastAt: string;
+  /** 发过言的会话（ConversationRow 的 id），最近写入的在前 */
+  conversationIds: string[];
+};
+
 /** 群的资料卡：GET /api/conversations/:id/card（只有群，别的种类 404） */
 export type GroupCard = {
   /** 这个群里的消息条数 */

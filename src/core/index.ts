@@ -193,6 +193,7 @@ export type {
   SeqRange,
   SpeakerActivity,
   SpeakerQuery,
+  SpeakerSummary,
   Storage,
   StorageOptions,
   StoredConversation,

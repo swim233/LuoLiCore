@@ -3895,6 +3895,51 @@ describe('存储接口', () => {
         username: '@xiao_ming',
       });
     });
+
+    it('speakers：同一个平台的全部会话里每人一条，显示名、用户名取最近写入的那一条，时间取最晚的，会话最近写入的在前；人按时间从新到旧；没有 id 的、别的平台、事件、助手的不算；没有时为空', async () => {
+      const storage = await open();
+      expect(await storage.speakers('telegram')).toEqual([]);
+      const conversation = async (platform: string, platformConversationId?: string) => {
+        const id = await storage.createConversation({ platform, platformConversationId });
+        return { id, store: await storage.openConversation(id) };
+      };
+      const group = await conversation('telegram', '-1');
+      const other = await conversation('telegram', '-2');
+      const dm = await conversation('telegram', '7');
+      const web = await conversation('web');
+      await dm.store.add(
+        message('user', '一', {
+          author: { ...alice, name: '旧名字', username: '@old' },
+          createdAt: at(8),
+        }),
+      );
+      await group.store.add(
+        message('user', '二', { author: { ...alice, username: '@alice' }, createdAt: at(12) }),
+      );
+      await group.store.add(message('user', '三', { author: bob, createdAt: at(11) }));
+      // 后写的时间更早：名字取这一条的，时间仍是最晚的
+      await other.store.add(
+        message('user', '四', { author: { ...alice, name: 'Alice L' }, createdAt: at(10) }),
+      );
+      await group.store.add(
+        message('user', '五', { author: { name: '没有 id 的人' }, createdAt: at(13) }),
+      );
+      await other.store.add(event('到点了', { createdAt: at(13) }));
+      await other.store.add(message('assistant', '好', { author: bob, createdAt: at(13) }));
+      await web.store.add(
+        message('user', '六', { author: { ...bob, name: '网页里的名字' }, createdAt: at(13) }),
+      );
+
+      expect(await storage.speakers('telegram')).toEqual([
+        {
+          id: alice.id,
+          name: 'Alice L',
+          lastAt: at(12),
+          conversationIds: [other.id, group.id, dm.id],
+        },
+        { ...bob, lastAt: at(11), conversationIds: [group.id] },
+      ]);
+    });
   });
 });
 

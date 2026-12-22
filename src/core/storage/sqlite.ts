@@ -393,6 +393,25 @@ function openDatabase(
     `ui_message LIKE :pattern ESCAPE '\\'
          AND ltrim(lower(json_extract(ui_message, '$.metadata.author.username')), '@') = :username`,
   );
+  // 一个平台的全部发言人：先只看列，按人和会话归拢，再各取最近写入的那一条的发言人，不逐条解析 JSON。
+  // conversation_id 前面的 + 是不走索引：反正要看遍整张表，顺着表扫更快
+  const allSpeakers = db.prepare(
+    `WITH spoken AS (
+       SELECT author_id, conversation_id, MAX(rowid) AS latest, MAX(created_at) AS last_at
+       FROM messages
+       WHERE +conversation_id IN (SELECT id FROM conversations WHERE platform = ?)
+         AND ${humanMessage}
+       GROUP BY author_id, conversation_id
+     ), people AS (
+       SELECT MAX(latest) AS latest, MAX(last_at) AS last_at,
+         json_group_array(conversation_id ORDER BY latest DESC) AS conversation_ids
+       FROM spoken GROUP BY author_id
+     )
+     SELECT json_extract(messages.ui_message, '$.metadata.author') AS author,
+       people.last_at, people.conversation_ids
+     FROM people JOIN messages ON messages.rowid = people.latest
+     ORDER BY people.last_at DESC, people.latest DESC`,
+  );
   const segmentColumns =
     'start_seq, start_reason, conversation_title, prior_summary, started_by, started_by_id, created_at, session_id';
   const currentSegment = db.prepare(
@@ -937,6 +956,18 @@ function openDatabase(
         row = latestSpeakerByUsername.get({ platform, pattern, username });
       }
       return row && speakerOf(String(row.author));
+    },
+    async speakers(platform) {
+      return allSpeakers.all(platform).flatMap((row) => {
+        const speaker = speakerOf(String(row.author));
+        if (speaker?.id === undefined) return [];
+        return {
+          ...speaker,
+          id: speaker.id,
+          lastAt: String(row.last_at),
+          conversationIds: JSON.parse(String(row.conversation_ids)) as string[],
+        };
+      });
     },
     async updateTitle(id, title) {
       if (updateTitle.run(title ?? null, id).changes === 0) throw new Error(`会话 ${id} 不存在`);

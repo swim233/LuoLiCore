@@ -18,10 +18,11 @@ import type {
   ImageDescriptionEvent,
   ImageDetail,
   PersonCard,
+  TelegramUsersResponse,
 } from './types.js';
 
-// 点开看详情的三个接口（看图层要的图片详情、人和群的资料卡）和描述有了结果时推的 image-description 事件：经真的服务
-// 装配（testService，接法同 main.ts），写描述用 mock 模型
+// 点开看详情的三个接口（看图层要的图片详情、人和群的资料卡）、发过言的用户，和描述有了结果时推的 image-description
+// 事件：经真的服务装配（testService，接法同 main.ts），写描述用 mock 模型
 
 type Call = MockLanguageModelV4['doStreamCalls'][number];
 
@@ -462,6 +463,45 @@ describe('人的资料卡', () => {
     }
     expect((await request(`/api/conversations/${group}/people`)).status).toBe(400);
     expect((await request('/api/conversations/nope/people?username=xiaoming')).status).toBe(404);
+  });
+});
+
+// ─── 发过言的用户 ──────────────────────────────────────────────────────────
+
+it('发过言的用户：在几个会话里都说过话的只有一条，名字、用户名取最近的，最近发言的在前；以群、频道的身份发的（含早先记成 Telegram 的假用户的），别的平台的不在里面', async () => {
+  const storage = createMemoryStorage();
+  const { request } = await testService({ storage });
+  const users = () => json<TelegramUsersResponse>(request('/api/telegram/users'));
+  expect(await users()).toEqual({ users: [] });
+
+  const alice = { id: '11', name: 'Alice', username: '@alice' };
+  const group = await conversation(
+    storage,
+    { platform: 'telegram', platformConversationId: '-100' },
+    [
+      said({ ...alice, name: '旧名字', username: '@old_alice' }, 8),
+      said({ id: '-100', name: '读书会' }, 9),
+      said({ id: '-1002000', name: '读书会频道', username: '@reading' }, 9),
+      said({ id: '1087968824', name: 'Group', username: '@GroupAnonymousBot' }, 9),
+      said({ id: '136817688', name: 'Channel', username: '@Channel_Bot' }, 9),
+      said({ id: '777000', name: 'Telegram' }, 9),
+    ],
+  );
+  const dm = await conversation(storage, { platform: 'telegram', platformConversationId: '11' }, [
+    said(alice, 10),
+  ]);
+  const other = await conversation(
+    storage,
+    { platform: 'telegram', platformConversationId: '-200' },
+    [said(alice, 11), said({ id: '22', name: 'Bob' }, 12)],
+  );
+  await conversation(storage, { platform: 'web' }, [said({ id: '33', name: 'Carol' }, 13)]);
+
+  expect(await users()).toEqual({
+    users: [
+      { id: '22', name: 'Bob', lastAt: at(12), conversationIds: [other] },
+      { ...alice, lastAt: at(11), conversationIds: [other, dm, group] },
+    ],
   });
 });
 
