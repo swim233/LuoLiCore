@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "sideEffects": [
+    "./src/chat/lottie-shim.ts",
     "./src/easing.ts",
     "./src/**/*.css"
   ],
@@ -50,6 +51,7 @@
     "@base-ui/react": "1.9.0",
     "@luoli/markdown": "workspace:*",
     "@tanstack/react-virtual": "^3.14.26",
+    "lottie-web": "5.13.0",
     "marked": "18.1.3"
   }
 }

@@ -324,6 +324,7 @@ class MockServer implements Api {
         ...(m.meta?.reasoningMs ? { reasoningMs: m.meta.reasoningMs } : {}),
         ...(m.meta?.forward ? { forward: m.meta.forward } : {}),
         ...(m.meta?.replyTo ? { replyTo: m.meta.replyTo } : {}),
+        ...(m.meta?.stickers ? { stickers: m.meta.stickers } : {}),
       },
     } as MsgRow['message'];
     const row: MsgRow = {
@@ -561,7 +562,14 @@ class MockServer implements Api {
         : PREVIEW_CHARS;
       text = text.slice(0, end);
     }
-    if (!text && m.message.parts.some((p) => p.type === 'file')) text = '[图片]';
+    const files = m.message.parts.filter((p) => p.type === 'file');
+    if (!text && files.length) {
+      const sticker =
+        files.length === 1
+          ? m.message.metadata?.stickers?.find((s) => s.url === files[0]!.url)
+          : undefined;
+      text = sticker ? (sticker.emoji ? `[贴纸 ${sticker.emoji}]` : '[贴纸]') : '[图片]';
+    }
     return {
       seq: m.seq,
       createdAt: m.createdAt,

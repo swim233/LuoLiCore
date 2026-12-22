@@ -110,6 +110,10 @@ export function U(
   const meta: NewMessage['meta'] = {};
   if (extra?.forward) meta.forward = extra.forward;
   if (extra?.replyTo) meta.replyTo = extra.replyTo;
+  const stickers = [...(extra?.image ? [extra.image] : []), ...(extra?.images ?? [])]
+    .filter((img) => img.demo?.kind === 'sticker')
+    .map((img) => ({ url: img.url, emoji: '😺' }));
+  if (stickers.length) meta.stickers = stickers;
   return server.addMsg(convId, {
     role: 'user',
     author: {
@@ -717,6 +721,75 @@ function seedLong(now: number) {
   }
 }
 
+/* 「贴纸」群：静态、动态（.tgs）、视频贴纸混着，夹着文字和照片；有一张坏的动态贴纸，两张原文件取不到的（这三张停在缩略图） */
+function seedStickers(now: number) {
+  const g = server.addConv({
+    platform: 'telegram',
+    kind: 'group',
+    title: '贴纸',
+    chatId: '-1001288369002',
+    at: now - DAY,
+    id: 'c-sticker',
+  }).id;
+  server.addSeg(g, 'first', now - 3 * HOUR, null);
+  let min = 30;
+  const at = () => now - min-- * MIN;
+  let n = 0;
+  const sticker = (uidv: number, emoji: string, info: ImageInfo) => {
+    const url = `luoli-file:sticker-${++n}.webp`;
+    server.addMsg(g, {
+      role: 'user',
+      author: { id: UIDS[uidv], name: PEOPLE[uidv]! },
+      parts: [{ type: 'file', mediaType: 'image/webp', url }],
+      images: { [url]: info },
+      at: at(),
+      meta: { stickers: [{ url, emoji }] },
+    });
+  };
+  const file = (name: string) => `/api/files/${name}`;
+  const lottie = (kind: string, src = file(`mock-stk-${kind}.tgs`)): ImageInfo => ({
+    src: file(`mock-stk-${kind}.svg`),
+    width: 128,
+    height: 128,
+    motion: { src, kind: 'lottie' },
+  });
+  const video = (src = file('mock-video-sticker.webm')): ImageInfo => ({
+    src: file('mock-video-sticker.webp'),
+    width: 320,
+    height: 320,
+    motion: { src, kind: 'video' },
+  });
+  const still = (label: string, h: number) => svgImage(imgPart(h, 300, label, 512, 512, 'sticker'));
+
+  U(g, 1001, '新到的贴纸，挨个发一下', at());
+  sticker(1001, '😺', lottie('cat'));
+  sticker(1002, '😊', still('早', 30));
+  sticker(1003, '👻', video());
+  A(g, '这几张都挺可爱的，橘色那只弹得很起劲。', at());
+  U(g, 1004, '周末去看的展', at(), { image: imgPart(205, 30, '展厅', 1280, 800, 'wide') });
+  sticker(1002, '⭐', lottie('star'));
+  sticker(1002, '❤️', lottie('heart'));
+  U(g, 1001, '上面这两张放在一起正好', at());
+  sticker(1004, '😴', still('晚安', 260));
+  A(g, '晚安贴纸是静态的，别的几张会动。', at());
+  U(g, 1003, '这张的动画文件是坏的，应该只看得到第一帧', at());
+  sticker(1003, '💔', lottie('bad'));
+  U(g, 1003, '下面两张的原文件取不到', at());
+  sticker(1001, '🫥', lottie('cat', file('mock-missing.tgs')));
+  sticker(1001, '🫥', video(file('mock-missing.webm')));
+  for (const [uidv, text] of [
+    [1002, '我这边看着正常'],
+    [1004, '往上翻一翻，滚出屏幕的会停'],
+    [1001, '切到别的标签页再回来，接着播'],
+    [1002, '展开成全屏的时候先停一下'],
+  ] as const)
+    U(g, uidv, text, at());
+  sticker(1002, '👻', video());
+  sticker(1004, '😺', lottie('cat'));
+  U(g, 1001, '最后再来一张', at());
+  sticker(1001, '⭐', lottie('star'));
+}
+
 function seedNormal() {
   const now = Date.now();
   const book = server.addConv({
@@ -1251,6 +1324,7 @@ function seedNormal() {
   seedForward(now);
   seedFiles(now, U);
   seedDetail(now);
+  seedStickers(now);
   seedLong(now);
 
   /* 今天的模型调用（模拟）：42 次完成，2 次失败 */

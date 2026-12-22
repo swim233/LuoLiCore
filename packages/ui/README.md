@@ -30,6 +30,7 @@ import { Button } from '@luoli/ui/controls';
 - 动画开关：启动时、用户拨开关时调 `setMotionMode()`，再按 `motionOn()` 给根元素加上 `motion` 或 `still` 类。库不存用户的选择。
 - 浮层：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
 - 滚轮缓动、聊天气泡：启动时各调一次 `installWheel()`、`installBubbleFrame()`。页面里有大动画时，把「现在在不在走」经 `busy` 传给它们。
+- 动态、视频贴纸：不接也能播。有要它们停下的时候（大动画、被别的东西整个盖住），调一次 `installPicMotion({ held })`，条件变了调 `refreshPicMotion()`；复制页面当动画的内容层时调 `freezePicMotion(原件, 副本)`。
 
 光面：
 
@@ -61,7 +62,7 @@ import { Button } from '@luoli/ui/controls';
 | `@luoli/ui/scroll`                          | 窗格 `Pane`（标题和输入框浮在内容上，上下渐变模糊）、长列表 `VirtualLog`、悬停高亮 `useGlide`、滚轮缓动 `installWheel`                                                                           |
 | `@luoli/ui/overlay`                         | 弹出框、下拉菜单、提示气泡、对话框和确认框、toast、看图层、资料卡                                                                                                                                |
 | `@luoli/ui/forms`                           | 单行、密码、数字、多行输入，输入区（含紧凑的一行），下拉选择、复选框、单选、滑块，带校验的表单项，列表编辑                                                                                       |
-| `@luoli/ui/chat`、`@luoli/ui/chat.css`      | 聊天气泡（含思考与工具的折叠、转发与回复的引用行、她发出的文件）、Markdown、逐字输出和光标、正文高亮、图片、打字的三个点、终端                                                                   |
+| `@luoli/ui/chat`、`@luoli/ui/chat.css`      | 聊天气泡（含思考与工具的折叠、转发与回复的引用行、她发出的文件）、Markdown、逐字输出和光标、正文高亮、图片和贴纸、打字的三个点、终端                                                             |
 | `@luoli/ui/layout`                          | 窗口骨架（窗口、栏、栏头）、名称和值、设置行                                                                                                                                                     |
 | `@luoli/ui/accent`                          | 换窗口的强调色：`accentStyle`、让浮层也用窗口颜色的 `AccentProvider`                                                                                                                             |
 | `@luoli/ui/md`                              | Markdown 的纯逻辑（词法分析、一行预览），不带组件                                                                                                                                                |

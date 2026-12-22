@@ -274,6 +274,8 @@ function Blocks({
               key={j}
               info={f.info}
               name={f.name}
+              sticker={f.sticker}
+              motion={f.info?.motion}
               labels={L}
               onOpen={o?.open}
               openMark={o?.mark}

@@ -3,7 +3,7 @@ import type { ChatBubbleProps, ChatPart } from '../../../src/chat';
 import { Button } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
 import { Group } from '../shared';
-import { pic } from './samples';
+import { lottieSticker, pic, stillSticker } from './samples';
 
 /* 「各种块」一块：一条消息是按先后排的块——文字、图片（连着的并成一排）、思考、工具调用，加上排队中、中止、出错这几种状态。
    块的结构是 ChatPart，库不认识 AI SDK 的消息，由用的项目转成它；工具那一行写什么（label）也由用的项目算好 */
@@ -24,6 +24,17 @@ const ITEMS: Item[] = [
         { kind: 'image', info: pic(200, 280), name: '月亮.jpg' },
         { kind: 'image', info: pic(30, 330, 200, 300), name: '星云.jpg' },
         { kind: 'image', info: null, name: '丢了.jpg' },
+      ],
+    },
+  ],
+  [
+    '贴纸：静态、动态',
+    {
+      role: 'other',
+      name: '月亮不睡',
+      parts: [
+        { kind: 'image', info: stillSticker(), sticker: true },
+        { kind: 'image', info: lottieSticker(), sticker: true },
       ],
     },
   ],

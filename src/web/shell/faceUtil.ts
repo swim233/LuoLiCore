@@ -1,3 +1,4 @@
+import { freezePicMotion } from '@luoli/ui/chat';
 import { cssRGB } from '@luoli/ui/util';
 import { faces } from './faces';
 import type { FrameSpec, Halo, Rect } from './morph';
@@ -220,6 +221,8 @@ export function cloneFace(face: Face, r: Rect): CloneEl {
   const src = face.el;
   const c = src.cloneNode(true) as CloneEl;
   ownIds(c);
+  /* 动着的贴纸：复制出来的画布是空的，画上此刻这一帧 */
+  freezePicMotion(src, c);
   c.removeAttribute('data-lifted');
   c.classList.add('is-frozen', 'is-morphing');
   /* 光面（卡片）：复制那一刻鼠标正停在上面的话，它是入场的样子（光涨开、细线换色）。复制层留着 data-lit-in，

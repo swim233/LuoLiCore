@@ -35,7 +35,12 @@ export function partsOfRow(row: MsgRow): ChatPart[] {
   for (const p of row.message.parts) {
     if (isFile(p)) {
       if (p.mediaType.startsWith('image/'))
-        out.push({ kind: 'image', info: row.images[p.url], name: p.filename });
+        out.push({
+          kind: 'image',
+          info: row.images[p.url],
+          name: p.filename,
+          sticker: row.message.metadata?.stickers?.some((s) => s.url === p.url),
+        });
     } else if (isReasoning(p)) {
       out.push({
         kind: 'think',

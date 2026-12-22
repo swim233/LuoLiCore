@@ -14,7 +14,7 @@ import { desk, registerWidget } from './state/desk';
 import { closeFull } from './state/actions';
 import { leavePanel } from './state/leave';
 import { closePop, nowPop } from './state/now-pop';
-import { installBubbleFrame } from '@luoli/ui/chat';
+import { installBubbleFrame, installPicMotion, refreshPicMotion } from '@luoli/ui/chat';
 import { hideGlides, installWheel } from '@luoli/ui/scroll';
 import { installDim } from './shell/dim';
 import { installLit } from './shell/lit';
@@ -54,6 +54,12 @@ export function boot() {
   installWheel({ busy: motionBusy });
   /* 气泡外框的补间（库的聊天气泡）也一样：形变期间不补间 */
   installBubbleFrame({ busy: motionBusy });
+  /* 动态、视频贴纸：形变途中停；全屏开着时，被盖在下面的桌面上的也停 */
+  installPicMotion({
+    held: (el) => motionBusy() || (!!desk.get().full && !el.closest('#fs')),
+  });
+  morphStore.subscribe(refreshPicMotion);
+  desk.subscribe(refreshPicMotion);
   /* 输入法组词中的 Esc 是取消拼音、回车是上屏，面板一概不处理。在 document 的捕获阶段截住：React 的处理都挂在它下面，各处输入框和
      下面全局的 Esc 都收不到。不 preventDefault，免得连输入法的取消、上屏也拦掉 */
   document.addEventListener(

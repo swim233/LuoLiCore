@@ -256,6 +256,7 @@ export const bubblePartsPage = definePage({
         { name: 'kind', type: `'image'` },
         { name: 'info', type: 'ChatImage | null | undefined' },
         { name: 'name', type: 'string' },
+        { name: 'sticker', type: 'boolean' },
       ]),
     ),
     named(

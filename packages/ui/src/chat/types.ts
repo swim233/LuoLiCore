@@ -7,6 +7,8 @@ export interface ChatImage {
   src: string;
   width?: number;
   height?: number;
+  /** 这张图是动态、视频贴纸的缩略图时：贴纸原文件的地址和种类。video 是 WebM；lottie 是 .tgs（gzip 压缩的 Lottie JSON） */
+  motion?: { src: string; kind: 'video' | 'lottie' };
 }
 
 /** 气泡里的角色：决定底色和名字的颜色。别人、自己、助手 */
@@ -55,7 +57,8 @@ export interface ChatFileGroup {
 /** 一条消息按先后排的块：文字、图片（连着的并成一排）、思考、工具调用、她发出的文件 */
 export type ChatPart =
   | { kind: 'text'; text: string }
-  | { kind: 'image'; info: ChatImage | null | undefined; name?: string }
+  /* sticker：贴纸，按统一的最长边显示（小的放大、大的缩小），没有底框 */
+  | { kind: 'image'; info: ChatImage | null | undefined; name?: string; sticker?: boolean }
   | { kind: 'think'; text: string; sec?: number; streaming: boolean }
   | {
       kind: 'tool';

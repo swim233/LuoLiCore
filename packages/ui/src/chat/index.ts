@@ -8,6 +8,8 @@
    - ChatBubble 的 quotes：气泡最上面的引用行（转发自、回复了哪一条），库只画写好的字，由用的项目算好（types.ts 的 ChatQuote）；
    - ChatPart 的 files 块：她发出的文件（相册、图片、视频、音频、文档卡片、没保存的卡片）。分组、名称、一行类型和大小、地址、没发出去的几行都由用的项目写好
      （types.ts 的 ChatFileGroup、ChatFile），库不认识核心服务的数据，也不算大小。
+   - installPicMotion({ held })：动态、视频贴纸什么时候要停（大动画、被整个盖住），条件变了调 refreshPicMotion()；
+     复制页面当动画的内容层时调 freezePicMotion(原件, 副本)，不然副本里的画面是空的。
    入口加载时不碰 DOM（node 里能 import）。纯逻辑的另有一个不带组件的入口 @luoli/ui/md。 */
 export { ChatBubble, ChatTyping } from './Bubble';
 export type { ChatBubbleProps } from './Bubble';
@@ -22,6 +24,7 @@ export { Markdown } from './Markdown';
 export { plainPreview } from './markdown';
 export { ChatMentionLink, ChatMentions } from './mentions';
 export { Pic } from './Pic';
+export { freezePicMotion, installPicMotion, refreshPicMotion } from './pic-motion';
 export { Term, TermDay, TermResult, TermRow, TermSum, TermTool } from './Term';
 export type { TermDayProps, TermKind, TermProps, TermRowProps } from './Term';
 export { Cursor, replyFree, Typed } from './Typed';
