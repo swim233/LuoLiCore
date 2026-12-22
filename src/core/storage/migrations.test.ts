@@ -1,0 +1,488 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openSqliteStorage, type Message } from '../index.js';
+
+// 旧版本的库升级以后，表结构和新建的库一样，原有的数据都在。旧库照下面固定下来的各版建表语句造，不用现在的程序造：
+// 改了已经发出去的一版的语句时，新建的库跟着变，用户手里升过的库不会变，拿固定的样本比才看得出来
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** 另开一个连接看库文件里有什么 */
+function inspect<T>(path: string, look: (db: DatabaseSync) => T): T {
+  const db = new DatabaseSync(path);
+  try {
+    return look(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** 库里的表和索引：建表语句去掉注释，空白不计 */
+const structureOf = (db: DatabaseSync) =>
+  db
+    .prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name')
+    .all()
+    .map(({ type, name, sql }) => ({
+      type,
+      name,
+      sql: sql === null ? null : String(sql).replace(/--.*$/gm, '').replace(/\s+/g, ' '),
+    }));
+
+const versionOf = (db: DatabaseSync) => db.prepare('PRAGMA user_version').get()!.user_version;
+
+const columnsOf = (db: DatabaseSync, table: string) =>
+  db
+    .prepare('SELECT name FROM pragma_table_info(?)')
+    .all(table)
+    .map((column) => String(column.name));
+
+/** 各张表里这些列的全部行 */
+const rowsOf = (db: DatabaseSync, columns: Record<string, string[]>) =>
+  Object.fromEntries(
+    Object.entries(columns).map(([table, names]) => [
+      table,
+      db
+        .prepare(`SELECT ${names.join(', ')} FROM ${table} ORDER BY rowid`)
+        .all()
+        .map((row) => ({ ...row })),
+    ]),
+  );
+
+const time = '2026-11-01T06:02:00.000Z';
+const said: Message = {
+  id: 'm1',
+  role: 'user',
+  metadata: { createdAt: time, author: { id: 'u-alice', name: 'Alice' }, platformMessageId: '7' },
+  parts: [{ type: 'text', text: '早' }],
+};
+
+/** 每张表里放的数据，写着到固定样本的最后一版为止的全部列；造旧库时只写那一版有的表和列 */
+const sampleRows: Record<string, Array<Record<string, SQLInputValue>>> = {
+  conversations: [
+    {
+      id: 'c1',
+      platform: 'telegram',
+      platform_conversation_id: '-100',
+      title: '读书会',
+      next_seq: 2,
+      created_at: time,
+    },
+    {
+      id: 'c2',
+      platform: 'web',
+      platform_conversation_id: null,
+      title: null,
+      next_seq: 1,
+      created_at: time,
+    },
+  ],
+  messages: [
+    {
+      id: said.id,
+      conversation_id: 'c1',
+      seq: 1,
+      role: 'user',
+      author_id: 'u-alice',
+      platform_message_id: '7',
+      created_at: time,
+      ui_message: JSON.stringify(said),
+    },
+  ],
+  segments: [
+    {
+      id: 's1',
+      conversation_id: 'c1',
+      start_seq: 1,
+      start_reason: 'first',
+      conversation_title: '读书会',
+      prior_summary: null,
+      created_at: time,
+      started_by: null,
+      started_by_id: null,
+      session_id: 'session-1',
+    },
+    {
+      id: 's2',
+      conversation_id: 'c1',
+      start_seq: 2,
+      start_reason: 'manual',
+      conversation_title: '读书会',
+      prior_summary: 'Alice 打了招呼',
+      created_at: time,
+      started_by: 'Bob',
+      started_by_id: 'u-bob',
+      session_id: 'session-2',
+    },
+    {
+      id: 's3',
+      conversation_id: 'c2',
+      start_seq: 1,
+      start_reason: 'first',
+      conversation_title: null,
+      prior_summary: null,
+      created_at: time,
+      started_by: null,
+      started_by_id: null,
+      session_id: 'session-3',
+    },
+  ],
+  model_calls: [
+    {
+      conversation_id: 'c1',
+      purpose: 'reply',
+      summary_reason: null,
+      reply_id: 'r1',
+      model: 'test-model',
+      started_at: time,
+      duration_ms: 900,
+      first_output_ms: 300,
+      attempts: 1,
+      outcome: 'completed',
+      finish_reason: 'stop',
+      input_tokens: 120,
+      cache_read_tokens: 100,
+      output_tokens: 30,
+      reasoning_tokens: null,
+      error: null,
+      steps: 2,
+      tool_calls: 1,
+    },
+  ],
+  tool_calls: [
+    {
+      conversation_id: 'c1',
+      reply_id: 'r1',
+      tool: 'create_task',
+      step: 1,
+      started_at: time,
+      duration_ms: 30,
+      outcome: 'completed',
+      error: null,
+      output_chars: 12,
+      tool_call_id: 'call_1',
+    },
+  ],
+  tasks: [
+    {
+      id: 3,
+      conversation_id: 'c1',
+      action: '说说天气',
+      schedule: '{"kind":"daily","time":"08:00"}',
+      source_author_id: 'u-alice',
+      source_author_name: 'Alice',
+      source_message_id: 'm1',
+      source_platform_message_id: '7',
+      status: 'active',
+      next_due_at: '2026-12-05T00:00:00.000Z',
+      last_due_at: '2026-12-04T00:00:00.000Z',
+      due_count: 30,
+      created_at: time,
+      ended_at: null,
+      ref: 'a3f9c2',
+      old_ref: 't3',
+      source_plugin: null,
+    },
+    {
+      id: 7,
+      conversation_id: 'c1',
+      action: '提醒交周报',
+      schedule: '{"kind":"once","at":"2026-11-10T01:00:00.000Z"}',
+      source_author_id: null,
+      source_author_name: 'reminder',
+      source_message_id: '',
+      source_platform_message_id: null,
+      status: 'done',
+      next_due_at: null,
+      last_due_at: '2026-11-10T01:00:00.000Z',
+      due_count: 1,
+      created_at: time,
+      ended_at: '2026-11-10T01:00:00.000Z',
+      ref: 'b00007',
+      old_ref: null,
+      source_plugin: 'reminder',
+    },
+  ],
+  memories: [
+    {
+      conversation_id: 'c1',
+      ref: 'c0ffee',
+      content: 'Alice 喜欢喝茶',
+      created_at: time,
+      updated_at: time,
+      created_by: 'assistant',
+      updated_by: 'panel',
+    },
+  ],
+  memory_backups: [
+    {
+      id: 5,
+      conversation_id: 'c1',
+      kind: 'delete',
+      ref: 'decade',
+      content: 'Bob 周三不在',
+      created_at: time,
+      updated_at: time,
+      created_by: 'assistant',
+      updated_by: 'assistant',
+      changed_at: time,
+      changed_by: 'curate',
+    },
+  ],
+  image_captions: [
+    {
+      hash: 'hash-1',
+      kind: 'photo',
+      status: 'done',
+      text: '一只猫',
+      failures: 0,
+      model: 'test-model',
+      updated_at: time,
+    },
+  ],
+  file_uploads: [
+    {
+      account: 'account-1',
+      hash: 'hash-1',
+      file_id: 'file-1',
+      expires_at: '2027-01-01T00:00:00.000Z',
+    },
+  ],
+};
+
+/** 造一个第 version 版的库，放进数据；返回那一版的表各有哪些列 */
+function createOldLibrary(path: string, version: number): Record<string, string[]> {
+  return inspect(path, (db) => {
+    db.exec('PRAGMA journal_mode = WAL');
+    for (const statements of versions.slice(0, version)) db.exec(statements);
+    db.exec(`PRAGMA user_version = ${version}`);
+    const columns: Record<string, string[]> = {};
+    for (const [table, rows] of Object.entries(sampleRows)) {
+      const names = columnsOf(db, table);
+      if (names.length === 0) continue;
+      columns[table] = names;
+      for (const row of rows) {
+        const given = names.filter((name) => name in row);
+        db.prepare(
+          `INSERT INTO ${table} (${given.join(', ')}) VALUES (${given.map(() => '?').join(', ')})`,
+        ).run(...given.map((name) => row[name]!));
+      }
+    }
+    return columns;
+  });
+}
+
+/** 各版的建表语句，照那一版发出去时的原文，不跟着程序改。加了新的一版以后，把它的语句抄一份接在后面 */
+const versions = [
+  // 1 会话、消息、段
+  `
+CREATE TABLE conversations (
+  id                       TEXT PRIMARY KEY,
+  platform                 TEXT NOT NULL,
+  platform_conversation_id TEXT,
+  title                    TEXT,
+  next_seq                 INTEGER NOT NULL DEFAULT 1,
+  created_at               TEXT NOT NULL
+);
+CREATE UNIQUE INDEX conversations_platform
+  ON conversations(platform, platform_conversation_id) WHERE platform_conversation_id IS NOT NULL;
+
+CREATE TABLE messages (
+  id                  TEXT PRIMARY KEY,
+  conversation_id     TEXT NOT NULL REFERENCES conversations(id),
+  seq                 INTEGER NOT NULL,
+  role                TEXT NOT NULL,
+  author_id           TEXT,
+  platform_message_id TEXT,
+  created_at          TEXT NOT NULL,
+  ui_message          TEXT NOT NULL
+);
+CREATE UNIQUE INDEX messages_order    ON messages(conversation_id, seq);
+CREATE UNIQUE INDEX messages_platform ON messages(conversation_id, platform_message_id)
+  WHERE platform_message_id IS NOT NULL;
+
+CREATE TABLE segments (
+  id                 TEXT PRIMARY KEY,
+  conversation_id    TEXT NOT NULL REFERENCES conversations(id),
+  start_seq          INTEGER NOT NULL,
+  start_reason       TEXT NOT NULL,
+  conversation_title TEXT,
+  prior_summary      TEXT,
+  created_at         TEXT NOT NULL
+);
+CREATE UNIQUE INDEX segments_order ON segments(conversation_id, start_seq);
+`,
+  // 2 模型调用表
+  `
+CREATE TABLE model_calls (
+  id                INTEGER PRIMARY KEY,
+  conversation_id   TEXT NOT NULL REFERENCES conversations(id),
+  purpose           TEXT NOT NULL,
+  summary_reason    TEXT,
+  reply_id          TEXT,
+  model             TEXT NOT NULL,
+  started_at        TEXT NOT NULL,
+  duration_ms       INTEGER NOT NULL,
+  first_output_ms   INTEGER,
+  attempts          INTEGER NOT NULL,
+  outcome           TEXT NOT NULL,
+  finish_reason     TEXT,
+  input_tokens      INTEGER,
+  cache_read_tokens INTEGER,
+  output_tokens     INTEGER,
+  reasoning_tokens  INTEGER,
+  error             TEXT
+);
+CREATE INDEX model_calls_time         ON model_calls(started_at);
+CREATE INDEX model_calls_conversation ON model_calls(conversation_id, started_at);
+`,
+  // 3 工具调用表，模型调用多步数和工具次数两列
+  `
+ALTER TABLE model_calls ADD COLUMN steps      INTEGER;
+ALTER TABLE model_calls ADD COLUMN tool_calls INTEGER;
+
+CREATE TABLE tool_calls (
+  id              INTEGER PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  reply_id        TEXT NOT NULL,
+  tool            TEXT NOT NULL,
+  step            INTEGER NOT NULL,
+  started_at      TEXT NOT NULL,
+  duration_ms     INTEGER NOT NULL,
+  outcome         TEXT NOT NULL,
+  error           TEXT,
+  output_chars    INTEGER
+);
+CREATE INDEX tool_calls_time ON tool_calls(started_at);
+CREATE INDEX tool_calls_tool ON tool_calls(tool, started_at);
+`,
+  // 4 工具调用多调用 id
+  `
+ALTER TABLE tool_calls ADD COLUMN tool_call_id TEXT;
+`,
+  // 5 任务表
+  `
+CREATE TABLE tasks (
+  id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id            TEXT NOT NULL REFERENCES conversations(id),
+  action                     TEXT NOT NULL,
+  schedule                   TEXT NOT NULL,
+  source_author_id           TEXT,
+  source_author_name         TEXT NOT NULL,
+  source_message_id          TEXT NOT NULL,
+  source_platform_message_id TEXT,
+  status                     TEXT NOT NULL,
+  next_due_at                TEXT,
+  last_due_at                TEXT,
+  due_count                  INTEGER NOT NULL DEFAULT 0,
+  created_at                 TEXT NOT NULL,
+  ended_at                   TEXT
+);
+CREATE INDEX tasks_due          ON tasks(status, next_due_at);
+CREATE INDEX tasks_conversation ON tasks(conversation_id, status);
+`,
+  // 6 段多执行人两列
+  `
+ALTER TABLE segments ADD COLUMN started_by    TEXT;
+ALTER TABLE segments ADD COLUMN started_by_id TEXT;
+`,
+  // 7 任务多编号两列，加记忆、留底两张表
+  `
+ALTER TABLE tasks ADD COLUMN ref     TEXT;
+ALTER TABLE tasks ADD COLUMN old_ref TEXT;
+
+CREATE TABLE memories (
+  id              INTEGER PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  ref             TEXT NOT NULL,
+  content         TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL
+);
+CREATE UNIQUE INDEX memories_ref ON memories(conversation_id, ref);
+
+CREATE TABLE memory_backups (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  kind            TEXT NOT NULL,
+  ref             TEXT NOT NULL,
+  content         TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL,
+  changed_at      TEXT NOT NULL
+);
+CREATE INDEX memory_backups_conversation ON memory_backups(conversation_id, changed_at);
+CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
+CREATE UNIQUE INDEX tasks_ref ON tasks(ref);
+`,
+  // 8 留底多「谁动的」
+  `
+ALTER TABLE memory_backups ADD COLUMN changed_by TEXT NOT NULL DEFAULT 'assistant';
+`,
+  // 9 任务多插件名
+  `
+ALTER TABLE tasks ADD COLUMN source_plugin TEXT;
+`,
+  // 10 段多 session id
+  `
+ALTER TABLE segments ADD COLUMN session_id TEXT;
+`,
+  // 11 图片的描述、上传到 Files API 的图两张表
+  `
+CREATE TABLE image_captions (
+  hash       TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  status     TEXT NOT NULL,
+  text       TEXT,
+  failures   INTEGER NOT NULL,
+  model      TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE file_uploads (
+  account    TEXT NOT NULL,
+  hash       TEXT NOT NULL,
+  file_id    TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  PRIMARY KEY (account, hash)
+);
+`,
+];
+
+describe('旧版本的库升级', () => {
+  it.each(versions.map((_, index) => index + 1))(
+    '版本 %i 的库：打开以后表结构、版本号和新建的库一样，原有的数据一行不少、一个字不变，消息读得出来',
+    async (version) => {
+      const dir = await tempDir();
+      const fresh = join(dir, 'fresh.db');
+      openSqliteStorage(fresh).close();
+      const path = join(dir, 'luoli.db');
+      const columns = createOldLibrary(path, version);
+      const before = inspect(path, (db) => rowsOf(db, columns));
+
+      const storage = openSqliteStorage(path);
+      const messages = await (await storage.openConversation('c1')).list();
+      storage.close();
+
+      expect(messages).toEqual([said]);
+      expect(inspect(path, structureOf)).toEqual(inspect(fresh, structureOf));
+      expect(inspect(path, versionOf)).toBe(inspect(fresh, versionOf));
+      expect(inspect(path, (db) => rowsOf(db, columns))).toEqual(before);
+    },
+  );
+});

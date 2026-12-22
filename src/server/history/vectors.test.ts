@@ -1461,6 +1461,9 @@ describe('服务拒了内容', () => {
     await fresh.ready();
     expect(fresh.index.vectors.status()?.vectors).toMatchObject({ state: 'failed', total: 1 });
 
+    // 停下它：它过一会儿再试的请求会打到同一个假服务上，算进下面数的次数
+    fresh.index.close();
+
     // 这份配置算成过一块以后，新结束的一段里只有被拒的那一块
     const kit = setup({ config: a });
     const { id } = await conversation(kit.observed, [...many(3), 'segment', you('超长的一段回复')]);

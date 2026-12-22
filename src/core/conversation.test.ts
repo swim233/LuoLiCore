@@ -1314,6 +1314,81 @@ describe('序号预留', () => {
     expect(promptOf(model, 0).filter((m) => m.role === 'user')).toHaveLength(1);
   });
 
+  it.each(['占好序号、还没读历史', '读完历史、回复前问'] as const)(
+    '拼请求期间（%s时）记录的消息：不进这次请求，排在这条回复之后，下一次请求里有',
+    async (moment) => {
+      const model = replyingModel(['在的'], ['看到了']);
+      const store = createMemoryStore();
+      let late: Promise<unknown> | undefined;
+      const arrive = () => (late ??= conversation.append({ author: bob, text: '我也来了' }));
+      const conversation = createConversation({
+        settings: fixedSettings({ model }),
+        prompts,
+        store: {
+          ...store,
+          reserve: async () => {
+            const seq = await store.reserve();
+            if (moment === '占好序号、还没读历史') await arrive();
+            return seq;
+          },
+        },
+      });
+      await conversation.append({ author: alice, text: '在吗' });
+
+      await readAll(
+        conversation.reply({
+          prepare: async () => {
+            await arrive();
+            return {};
+          },
+        }),
+      );
+
+      expect((await conversation.messages()).map((m) => [m.role, textOf(m)])).toEqual([
+        ['user', '在吗'],
+        ['assistant', '在的'],
+        ['user', '我也来了'],
+      ]);
+      const asked = (call: number) =>
+        promptOf(model, call)
+          .slice(1)
+          .map((m) => m.text);
+      expect(asked(0)).toEqual([tagged(alice, '在吗')]);
+      await readAll(conversation.reply());
+      expect(asked(1)).toEqual([tagged(alice, '在吗'), '在的', tagged(bob, '我也来了')]);
+    },
+  );
+
+  it('占序号之前刚好记录的消息：进这次请求，排在这条回复之前', async () => {
+    const model = replyingModel(['都在']);
+    const store = createMemoryStore();
+    const conversation = createConversation({
+      settings: fixedSettings({ model }),
+      prompts,
+      store: {
+        ...store,
+        reserve: async () => {
+          await conversation.append({ author: bob, text: '我也来了' });
+          return store.reserve();
+        },
+      },
+    });
+    await conversation.append({ author: alice, text: '在吗' });
+
+    await readAll(conversation.reply());
+
+    expect(
+      promptOf(model, 0)
+        .slice(1)
+        .map((m) => m.text),
+    ).toEqual([tagged(alice, '在吗'), tagged(bob, '我也来了')]);
+    expect((await conversation.messages()).map((m) => [m.role, textOf(m)])).toEqual([
+      ['user', '在吗'],
+      ['user', '我也来了'],
+      ['assistant', '都在'],
+    ]);
+  });
+
   it('回复失败留下的空号不影响之后的顺序', async () => {
     const conversation = createConversation({
       settings: fixedSettings({ model: scriptedModel(httpErrorWithSecret(401), ['好']) }),

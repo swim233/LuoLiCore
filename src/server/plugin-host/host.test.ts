@@ -6,6 +6,7 @@ import type { Context } from 'cordis';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js';
+import { closeAll } from '../../net/test-server.js';
 import { fakeDocs, fakeService } from '../services/test-services.js';
 import { recordingLogger } from '../test-kit.js';
 import { installedSettingName } from './host.js';
@@ -19,6 +20,7 @@ const trials: PluginTrial[] = [];
 afterEach(async () => {
   for (const trial of trials.splice(0)) await trial.dispose();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  await closeAll();
 });
 
 type Module = Record<string, unknown> | Error;

@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { closeAll } from '../../net/test-server.js';
 import { declarePlugin } from '../plugin-host/declaration.js';
 import { fakeService } from '../services/test-services.js';
 import { describeServices } from './view.js';
 
 // GET /api/settings 里服务的几项（ADR-0023）：直接测拼服务那一行的函数
+
+afterEach(closeAll);
 
 describe('describeServices', () => {
   it('接口清单照声明的次序（不排序），每项只有 id 和名称；接口数照旧', () => {

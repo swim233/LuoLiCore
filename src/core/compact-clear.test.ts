@@ -1158,6 +1158,40 @@ describe('清空', () => {
     ]);
   });
 
+  // 消息归在清空前还是清空后的一段不断言，ADR-0011 记着这个取舍
+  it('要清空的段只有摘要、改写它之前刚好写进一条消息：按新的情况再清一次，那条消息还在历史里，之后照常回复', async () => {
+    const base = createMemoryStore({ title: '读书会' });
+    let arrived = false;
+    const { conversation, model, store, round } = setup({
+      turns: ['答1', '之前的摘要', '答2'],
+      store: {
+        ...base,
+        clearSegment: async (segment) => {
+          if (!arrived) {
+            arrived = true;
+            await conversation.append({ author: alice, text: '刚来的' });
+          }
+          return base.clearSegment(segment);
+        },
+      },
+    });
+    await round('第1句');
+    await conversation.compact({ by: bob });
+
+    expect((await conversation.clear({ by: carol })).result).toBe('cleared');
+
+    const current = await store.currentSegment();
+    expect(current).toMatchObject({ startReason: 'clear', startedBy: carol });
+    expect(current.priorSummary).toBeUndefined();
+    expect((await conversation.messages()).at(-1)?.parts).toEqual([
+      { type: 'text', text: '刚来的' },
+    ]);
+    await round('第2句');
+    expect(systemOf(model, 2)).toContain(clearedSection('2026-10-30 14:02'));
+    expect(systemOf(model, 2)).not.toContain('之前的摘要');
+    expect((await conversation.messages()).at(-1)?.role).toBe('assistant');
+  });
+
   it('进行中的空闲切段被中止：不产生带摘要的段，模型调用表记 aborted', async () => {
     const { gate, release } = gated();
     const { conversation, model, store, entries, round } = setup({

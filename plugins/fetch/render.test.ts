@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { FetchError } from '@luoli/plugin-api';
 import {
   bwrapSandbox,
@@ -472,6 +472,25 @@ describe('启动时查程序', () => {
     };
   };
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  /**
+   * 照约定接网络地查一次，走到 role 那一步（日志里有了它那一行）才到时限：时限管着整条路，照真的时间走的话，
+   * 机器忙时前面几步就先到了
+   */
+  const checkTimingOutAt = async (role: Entry['role'], mode: string, helperMode: string) => {
+    const realTimeout = setTimeout;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { result, log } = check(all(), mode, 300, helperMode);
+    for (let i = 0; i < 1000 && !entries(log).some((entry) => entry.role === role); i++) {
+      await new Promise((resolve) => realTimeout(resolve, 10));
+    }
+    vi.advanceTimersByTime(300);
+    vi.useRealTimers();
+    return { result, log };
+  };
+
   it('都找到、整条路跑通、--version 的第一行是 obscura 加版本：可用，带版本那一行；运行 obscura 用的是解开链接以后的路径', async () => {
     const real = pathWith('obscura-real');
     const bin = pathWith('bwrap', 'slirp4netns');
@@ -545,10 +564,12 @@ describe('启动时查程序', () => {
   });
 
   it.each([
-    ['没准备好就退出', 'fail', undefined],
-    ['到时限还没准备好', 'hang', 300],
-  ])('接网络的程序%s：无法用 slirp4netns 为沙箱联网', async (_name, helperMode, timeoutMs) => {
-    const { result, log } = check(all(), 'version-ok', timeoutMs, helperMode);
+    ['没准备好就退出', 'fail', false],
+    ['到时限还没准备好', 'hang', true],
+  ])('接网络的程序%s：无法用 slirp4netns 为沙箱联网', async (_name, helperMode, timesOut) => {
+    const { result, log } = timesOut
+      ? await checkTimingOutAt('helper', 'version-ok', helperMode)
+      : check(all(), 'version-ok', undefined, helperMode);
     expect(await result).toEqual({ ok: false, reason: 'cannot-network' });
     const list = entries(log);
     expect(list.some((entry) => entry.role === 'obscura')).toBe(false);
@@ -557,11 +578,13 @@ describe('启动时查程序', () => {
   });
 
   it.each([
-    ['非 0 退出', 'version-fail', undefined],
-    ['输出不对', 'version-bad', undefined],
-    ['超时', 'version-hang', 300],
-  ])('网络接上了、--version %s：无法在 bwrap 中运行 obscura', async (_name, mode, timeoutMs) => {
-    const { result, log } = check(all(), mode, timeoutMs, 'ok');
+    ['非 0 退出', 'version-fail', false],
+    ['输出不对', 'version-bad', false],
+    ['超时', 'version-hang', true],
+  ])('网络接上了、--version %s：无法在 bwrap 中运行 obscura', async (_name, mode, timesOut) => {
+    const { result, log } = timesOut
+      ? await checkTimingOutAt('obscura', mode, 'ok')
+      : check(all(), mode, undefined, 'ok');
     expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });

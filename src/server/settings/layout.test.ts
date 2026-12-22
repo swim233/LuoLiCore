@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '../../core/index.js';
+import { closeAll } from '../../net/test-server.js';
 import { defineService } from '../../plugin-api.js';
 import { declarePlugin, type PluginDeclaration } from '../plugin-host/declaration.js';
 import { loadServerConfig, migrateSettingsFile, parseServerConfig } from '../config.js';
@@ -15,6 +16,7 @@ import { toolSwitchDefinitions } from './plugin-settings.js';
 // 设置文件分块（ADR-0030）：插件的项写在 plugins.<插件名> 那一块里；老的写法读进来以后迁移；没装的插件的块、
 // 块里插件没定义的键原样留着
 
+afterEach(closeAll);
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) {

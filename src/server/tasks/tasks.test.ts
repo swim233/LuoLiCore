@@ -152,6 +152,7 @@ const textOf = (message: Message) =>
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  await closeAll();
 });
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -1605,6 +1606,172 @@ describe('到点时前端不收', () => {
   });
 });
 
+describe('触发时出错', () => {
+  /** 一个网页会话，里面 Alice 让建的任务（照 inputs 各一个） */
+  async function withTasks(
+    s: Awaited<ReturnType<typeof setup>>,
+    ...inputs: Array<Record<string, unknown>>
+  ) {
+    const id = await s.observed.createConversation({ platform: 'web' });
+    for (const input of inputs) {
+      await s.run(
+        'create_task',
+        { action: '提醒 Alice 喝水', ...input },
+        { conversationId: id, triggers: [trigger(alice, 'm-src')] },
+      );
+    }
+    return id;
+  }
+  const once = { kind: 'once', at: '2026-11-09 21:31' };
+
+  /** 网页会话的到点入口换成假的：记下交给它的，fails 说要不要抛错 */
+  function fakeEntrance(
+    s: Awaited<ReturnType<typeof setup>>,
+    fails: (conversationId: string) => boolean = () => false,
+  ) {
+    const delivered: TaskDue[] = [];
+    s.tasks.setEntrance('web', {
+      accepts: () => true,
+      deliver: (due) => {
+        delivered.push(due);
+        if (fails(due.conversationId)) throw new Error('前端坏了');
+      },
+    });
+    return delivered;
+  }
+
+  const eventsOf = async (s: Awaited<ReturnType<typeof setup>>, id: string) =>
+    (await s.messages(id)).map((message) => message.metadata?.event?.type);
+
+  /** broken 里有这个方法名时，调它就抛错；别的照常 */
+  function breakable(...methods: Array<'nextDueAt' | 'dueTasks'>) {
+    const base = testStorage();
+    const broken = new Set<string>(methods);
+    const orFail = <T>(name: string, run: () => Promise<T>) =>
+      broken.has(name) ? Promise.reject<T>(new Error('读不出来')) : run();
+    const storage: Storage = {
+      ...base,
+      nextDueAt: () => orFail('nextDueAt', () => base.nextDueAt()),
+      dueTasks: (at) => orFail('dueTasks', () => base.dueTasks(at)),
+    };
+    return { storage, broken };
+  }
+
+  it.each([
+    ['下次触发的时间', 'nextDueAt'],
+    ['到了时间的任务', 'dueTasks'],
+  ] as const)(
+    '读不出%s：60 秒后再看，不停下、也不原地空转；读得出以后任务照常触发',
+    async (_name, method) => {
+      const { storage, broken } = breakable(method);
+      const s = await setup(scripted(), { storage });
+      const delivered = fakeEntrance(s);
+      const id = await withTasks(s, once);
+      s.tasks.start();
+      await s.tasks.settled();
+      for (let i = 0; i < 3; i++) {
+        expect(s.clock.pending()).toEqual([minute]);
+        await s.advance(minute);
+      }
+      // 读不出到了时间的任务时，这几次都没有触发
+      if (method === 'dueTasks') expect(delivered).toEqual([]);
+
+      broken.clear();
+      await s.advance(minute);
+
+      expect(delivered.map((due) => due.conversationId)).toEqual([id]);
+      expect(await eventsOf(s, id)).toEqual(['task']);
+      expect((await s.storage.getTask(1))?.status).toBe('done');
+      expect(s.clock.pending()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['前端抛错', 'task.deliver_failed'],
+    ['读不出会话在哪个平台', 'task.timer_failed'],
+  ])('同时触发的两个会话，前一个%s：后一个照常触发，两边的任务都往下走', async (name, logged) => {
+    const base = testStorage();
+    let unreadable: string | undefined;
+    const s = await setup(scripted(), {
+      storage: {
+        ...base,
+        overview: async (id, options) => {
+          if (id === unreadable) throw new Error('读不出来');
+          return base.overview(id, options);
+        },
+      },
+    });
+    const first = await withTasks(s, once);
+    const second = await withTasks(s, once);
+    const delivered = fakeEntrance(s, (id) => name === '前端抛错' && id === first);
+    if (name !== '前端抛错') unreadable = first;
+    s.tasks.start();
+
+    await s.advance(minute);
+
+    expect(delivered.map((due) => due.conversationId)).toContain(second);
+    expect(await eventsOf(s, first)).toEqual(['task']);
+    expect(await eventsOf(s, second)).toEqual(['task']);
+    expect((await s.storage.listTasks()).map((task) => task.status)).toEqual(['done', 'done']);
+    expect(
+      s.entries.filter((entry) => entry.msg === logged).map((entry) => entry.fields.conversationId),
+    ).toEqual([first]);
+  });
+
+  it('事件写不进会话：不交给前端，任务照样往下排；写得进以后，周期任务的下一次照常触发', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'luoli-tasks-'));
+    const path = join(dir, 'luoli.db');
+    const storage = openSqliteStorage(path, { newRef: testRefs() });
+    const raw = new DatabaseSync(path);
+    cleanups.push(async () => {
+      raw.close();
+      storage.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const s = await setup(scripted(), { storage });
+    const delivered = fakeEntrance(s);
+    const id = await withTasks(s, once, { kind: 'daily', time: '21:31' });
+    raw.exec(`CREATE TRIGGER broken BEFORE INSERT ON messages
+      WHEN NEW.ui_message ->> '$.metadata.event.type' = 'task'
+      BEGIN SELECT RAISE(ABORT, '写不进去'); END`);
+    s.tasks.start();
+
+    await s.advance(minute);
+
+    expect(await s.messages(id)).toEqual([]);
+    expect(delivered).toEqual([]);
+    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 1 });
+    expect(await s.storage.getTask(2)).toMatchObject({
+      status: 'active',
+      dueCount: 1,
+      nextDueAt: '2026-11-10T13:31:00.000Z',
+    });
+
+    raw.exec('DROP TRIGGER broken');
+    await s.advance(24 * 60 * minute);
+
+    expect(await eventsOf(s, id)).toEqual(['task']);
+    expect(delivered.map((due) => due.tasks.map((task) => task.id))).toEqual([[2]]);
+  });
+
+  it.each([
+    ['正好晚 5 分钟：照常触发', 5 * minute, 'task', 1],
+    ['晚 5 分钟多 1 毫秒：算超时，不触发', 5 * minute + 1, 'task-missed', 0],
+  ])('%s', async (_name, late, event, deliveries) => {
+    const s = await setup();
+    const delivered = fakeEntrance(s);
+    const id = await withTasks(s, once);
+    s.clock.advance(minute + late);
+
+    s.tasks.start();
+    await s.tasks.settled();
+
+    expect(await eventsOf(s, id)).toEqual([event]);
+    expect(delivered).toHaveLength(deliveries);
+    expect((await s.storage.getTask(1))?.status).toBe('done');
+  });
+});
+
 // ─── 到点进网页会话 ─────────────────────────────────────────────────────
 
 describe('到点进网页会话', () => {
@@ -2452,7 +2619,6 @@ describe('到点进 Telegram', () => {
   it('监听任务到点：照任务到点的路，等待合并后回复，引用任务的来源消息；「此刻」标出是监听触发（event 是 monitor）', async () => {
     let list = [{ id: 'a', title: 'A' }];
     const outside = await serving(() => JSON.stringify({ list }));
-    cleanups.push(() => closeAll());
     const model = scripted(answer('有新的预警'));
     const s = await setup(model, { monitors: { layer: outside.layer, feeds: outside.feeds } });
     const t = await withTelegram(s);
@@ -2817,7 +2983,6 @@ describe('「自行决定」进 Telegram', () => {
   async function decideIn(model: MockLanguageModelV4, wait?: { idleMs: number; maxMs: number }) {
     const feed = { list: [{ id: 'a', title: 'A' }] };
     const outside = await serving(() => JSON.stringify(feed));
-    cleanups.push(() => closeAll());
     const { tools } = probe();
     const s = await setup(model, {
       tools,
@@ -3275,7 +3440,6 @@ describe('定时任务的处理方式', () => {
 
   it('任务的接口：自行决定的定时任务带 modeText「自行决定」；触发回复的定时任务、监听任务（自行决定的也是）没有；改处理方式时推给面板的任务行跟着变', async () => {
     const outside = await serving('{"list":[]}');
-    cleanups.push(() => closeAll());
     const s = await setup(scripted(), { monitors: outside });
     const { id, by } = await withTask(s, { kind: 'daily', time: '20:00', mode: 'decide' });
     await s.run(

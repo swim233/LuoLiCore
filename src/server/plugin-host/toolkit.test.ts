@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { defineTool, silentLogger } from '../../core/index.js';
 import { ServiceConfigError } from '../../plugin-api.js';
 import { createRequester } from '../../net/index.js';
+import { closeAll } from '../../net/test-server.js';
 import { createCredentialSecrets } from '../credentials.js';
 import { openFeedsDb } from '../feeds-db.js';
 import { createServiceLayer } from '../services/layer.js';
@@ -17,6 +18,7 @@ import { createToolkit } from './toolkit.js';
 const closing: Array<() => unknown> = [];
 afterEach(async () => {
   for (const close of closing.splice(0)) await close();
+  await closeAll();
 });
 
 function setup(report: (line: string) => void = () => {}) {
