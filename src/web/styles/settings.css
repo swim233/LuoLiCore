@@ -516,20 +516,9 @@
   text-align: left;
 }
 
-/* ---------- 提示词：列表（库的行，名称后面跟文件的代码标签）和主栏里的编辑器 ---------- */
+/* ---------- 提示词：列表（库的行）和主栏里的编辑器 ---------- */
 .set-prow .ll-row-title {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
   font-weight: 500;
-}
-/* 窄的时候文件名先被截（名称不动） */
-.set-prow .ll-row-title > .st-path {
-  flex: 0 100 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .set-prow .ll-row-side {
   flex-direction: row;

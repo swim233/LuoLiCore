@@ -434,8 +434,7 @@ export const GROUPS: GroupDef[] = [
 
 /**
  * 「工具与服务」里核心服务自己的组带的设置项（右栏「参数」一节，排在插件的设置项前面；组的 id 同接口的 toolGroups）。
- * 记忆的几项不在「回复」里，只在这里出现（ADR-0026：切段时整理记忆；定期合并久远的记忆；总开关 LUOLI_MEMORY 是这一组标题行的开关）。
- * 行上写变量名，照右栏里别的设置项的写法
+ * 记忆的几项不在「回复」里，只在这里出现（ADR-0026：切段时整理记忆；定期合并久远的记忆；总开关 LUOLI_MEMORY 是这一组标题行的开关）
  */
 export const TOOL_GROUP_FIELDS: Record<string, FieldDef[]> = {
   memory: [

@@ -260,14 +260,6 @@ function SecretBox({
   );
 }
 
-/** 凭据名称后面的变量名（等宽的小字） */
-const labelWithName = (item: SettingItem): ReactNode => (
-  <>
-    {item.title ?? item.name}
-    <Code>{item.name}</Code>
-  </>
-);
-
 /* ---------- 一组工具的凭据（保存、清除马上送出） ---------- */
 
 /** 一项密钥：未设置是密码框加「保存」；已设置是「已设置」「替换」「清除」，替换展开密码框加「保存」「放弃」 */
@@ -369,7 +361,7 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
     <RowShell
       dataKey={name}
       wide
-      label={labelWithName(item)}
+      label={label}
       foot={fileNote(item)}
       state={set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}
       error={c.errors[name]}
@@ -696,7 +688,7 @@ export function CredRow({ service, item }: { service: string; item: SettingItem 
     <RowShell
       dataKey={name}
       wide={wide}
-      label={labelWithName(item)}
+      label={label}
       foot={fileNote(item)}
       state={
         <>

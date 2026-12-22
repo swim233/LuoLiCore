@@ -4,7 +4,6 @@ import {
   MAX_PROMPT_BODY,
   checkPrompt,
   isPromptDraft,
-  promptOrigin,
   promptTooLong,
   usedVariables,
 } from './prompts-rules';
@@ -83,16 +82,5 @@ describe('内容太长（请求体超过 256 KB）', () => {
     ]);
     expect(checkPrompt('persona', long, vars([]))).toEqual([{ code: 'too-long' }]);
     expect(checkPrompt('persona', 'ok', vars([]))).toEqual([]);
-  });
-});
-
-describe('promptOrigin', () => {
-  it('不能恢复默认的（设了 LUOLI_PROMPT 的人设）是人设文件，不管改没改过', () => {
-    expect(promptOrigin({ modified: false, restorable: false })).toBe('人设文件');
-    expect(promptOrigin({ modified: true, restorable: false })).toBe('人设文件');
-  });
-  it('能恢复的：改过的是在面板中修改，没改过的是默认内容', () => {
-    expect(promptOrigin({ modified: true, restorable: true })).toBe('在面板中修改');
-    expect(promptOrigin({ modified: false, restorable: true })).toBe('默认内容');
   });
 });

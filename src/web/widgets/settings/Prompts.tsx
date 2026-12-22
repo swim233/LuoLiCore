@@ -11,7 +11,7 @@ import {
 } from '@luoli/ui/controls';
 import { Textarea } from '@luoli/ui/forms';
 import { IconChevronLeft } from '@luoli/ui/icons';
-import { ColHead, ColScroll, Kv, KvItem } from '@luoli/ui/layout';
+import { ColHead, ColScroll } from '@luoli/ui/layout';
 import { toast } from '@luoli/ui/overlay';
 import type { PromptItem } from '../../../server/types';
 import { useLinkPhase } from '../../model/link';
@@ -28,7 +28,6 @@ import {
   checkPrompt,
   checkText,
   isPromptDraft,
-  promptOrigin,
   savedNote,
   savedToast,
   usedVariables,
@@ -43,7 +42,7 @@ import { ErrLine } from './rows';
 import { PROMPT_COPY } from './schema';
 
 /* 提示词：主栏是列表（人设一节、内置提示词一节），点一行，主栏换成这一份的编辑器：左上角「返回」、名字和标签，下面是编辑框（占满主栏的宽，最宽 960、居中），
-   改了以后底下升起「放弃 · 保存」一条（Ctrl+S 也行）；右栏是这一份的说明、能点了插入的变量、来历。
+   改了以后底下升起「放弃 · 保存」一条（Ctrl+S 也行）；右栏是这一份的说明、能点了插入的变量。
    选中的是哪一份在 model/settings-nav.ts（选中就是在编辑，返回、右栏的「×」、Esc 都是关掉选中）。编辑器里改了的全文是草稿，留在页面的状态里
    （model/prompts.ts）：返回、换到别的提示词、切分组都还在，有草稿的那一份在列表里标「未保存」。
    保存前面板自己先查（内容是空的、缺必需的变量、有不认识的变量，人设不查变量），不过就不能保存。 */
@@ -74,12 +73,7 @@ function PromptRow({ item }: { item: PromptItem }) {
       role="listitem"
       className="set-prow"
       data-pick={pick.mark}
-      title={
-        <>
-          {copy.name}
-          <code className="st-path">{item.file}</code>
-        </>
-      }
+      title={copy.name}
       sub={copy.use}
       side={
         <>
@@ -135,7 +129,7 @@ function insertVariable(id: string, name: string) {
   setPromptDraft(id, el.value);
 }
 
-/** 主栏的栏头：「返回」、名字、有草稿时标签「未保存」（文件在右栏的「来历」里） */
+/** 主栏的栏头：「返回」、名字、有草稿时标签「未保存」 */
 function EditorHead({ item }: { item: PromptItem }) {
   const p = usePrompts();
   const copy = copyOf(item);
@@ -316,7 +310,7 @@ function VarTag({
   );
 }
 
-/** 右栏：说明、变量（点了插到主栏编辑框的光标处）、来历 */
+/** 右栏：说明、变量（点了插到主栏编辑框的光标处） */
 export function PromptAbout({ id }: { id: string }) {
   const p = usePrompts();
   const down = useLinkPhase() === 'down';
@@ -354,14 +348,6 @@ export function PromptAbout({ id }: { id: string }) {
         ) : (
           <p className="set-about-foot">此提示词无变量。</p>
         )}
-      </SecBlock>
-      <SecBlock title="来历">
-        <Kv>
-          <KvItem label="文件" mono>
-            {item.file}
-          </KvItem>
-          <KvItem label="当前内容">{promptOrigin(item)}</KvItem>
-        </Kv>
       </SecBlock>
     </DetailShell>
   );

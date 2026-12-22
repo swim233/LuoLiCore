@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, Code, IconButton, Seg, Spinner, Switch, Tag } from '@luoli/ui/controls';
+import { Button, IconButton, Seg, Spinner, Switch, Tag } from '@luoli/ui/controls';
 import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
 import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
@@ -626,7 +626,7 @@ function Control({ f, item, id, disabled }: CtlProps) {
 
 /**
  * 一行设置。核心服务没有这一项（版本旧）时不显示。
- * plain：放在右栏里的（工具、服务的参数和限制）：名称后面写变量名（等宽的小字），存的时候只有一个转圈，没存进去的红字后面带「重试」「放弃修改」
+ * plain：放在右栏里的（工具、服务的参数和限制）：存的时候只有一个转圈，没存进去的红字后面带「重试」「放弃修改」
  */
 export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
   const s = useSettings();
@@ -641,16 +641,7 @@ export function SettingRow({ f, plain }: { f: FieldDef; plain?: boolean }) {
       dataKey={f.name}
       changed={item.source === 'file'}
       wide={f.wide}
-      label={
-        plain ? (
-          <>
-            {f.label}
-            <Code>{f.name}</Code>
-          </>
-        ) : (
-          f.label
-        )
-      }
+      label={f.label}
       desc={f.desc}
       status={f.status}
       state={plain ? <DetailSpin name={f.name} /> : <RowState name={f.name} />}
