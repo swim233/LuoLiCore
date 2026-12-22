@@ -10,6 +10,7 @@ import {
   installTools,
   openRequestLog,
   runMemoryMerge,
+  runWorker,
   TextAndImages,
   type Conversation,
   type FileStore,
@@ -788,6 +789,106 @@ describe('合并记忆的请求', () => {
     expect(await store.calls()).toMatchObject([
       { purpose: 'merge', replyId: 'merge-9', attempts: 2, steps: 2, toolCalls: 2 },
     ]);
+  });
+});
+
+describe('worker 的请求', () => {
+  const look = () => sseText([toolCallChunk('look', '{}'), chunk({}, 'tool_calls')], false);
+  const bad = 'data: {坏了\n\n';
+
+  /** 做一个 worker，返回结果、请求记录里各次的步和次、模型调用表 */
+  async function run(maxRetries: number, ...handlers: Handler[]) {
+    const store = createMemoryStore();
+    const requestLog = openRequestLog({
+      path: ':memory:',
+      fileStore: createMemoryFileStore(),
+      retentionDays: 0,
+    });
+    opened.push(requestLog);
+    const { logger } = recordingLogger();
+    const recorder = createRequestRecorder({
+      log: requestLog,
+      logger,
+      secrets: createSecrets([apiKey]),
+      fetch: fakeServer(...handlers).fetch,
+    });
+    const tool = defineTool({
+      name: 'look',
+      description: '看',
+      input: z.object({}),
+      execute: async () => '看到了',
+    });
+    const result = await runWorker({
+      conversation: { id: 'c1' },
+      replyId: 'reply-1',
+      triggers: [],
+      store,
+      settings: {
+        model: createModel({
+          baseURL: 'http://fake.test/v1',
+          apiKey,
+          modelId: 'm',
+          fetch: recorder.fetch,
+        }),
+        maxRetries,
+        timeouts: { firstChunkMs: 60, chunkMs: 30_000, toolMs: 60_000 },
+      },
+      prompts,
+      instructions: '看一下',
+      tools: installTools([tool], {}).tools,
+      timeoutMs: 600_000,
+      logger,
+      workerId: 'worker-1',
+    });
+    await recorder.flush();
+    expect(result).toMatchObject({ outcome: 'completed', conclusion: '好的' });
+    const records = await requestLog.list({}, {});
+    for (const record of records) {
+      expect(record).toMatchObject({ purpose: 'worker', replyId: 'worker-1' });
+    }
+    return {
+      attempts: records.map(({ step, attempt }) => [step, attempt]),
+      calls: await store.calls(),
+    };
+  }
+
+  it('断了接着请求：没执行工具的仍是那一步、尝试的次数接着数；执行了工具的从下一步数起。条数与模型调用表相同', async () => {
+    const { attempts, calls } = await run(
+      0,
+      streaming([look()]),
+      streaming(['hang']),
+      // 有一段坏了，后面仍正常结束，工具照样执行
+      streaming([bad, look()]),
+      answerResponse('好的'),
+    );
+
+    expect(attempts).toEqual([
+      [1, 1],
+      [2, 1],
+      [2, 2],
+      [3, 1],
+    ]);
+    expect(calls).toMatchObject([{ replyId: 'worker-1', attempts: 4, steps: 3, toolCalls: 2 }]);
+  });
+
+  it('输出途中出错、重来时请求又失败：仍是那一步，次数接着数', async () => {
+    const { attempts, calls } = await run(
+      1,
+      streaming([look()]),
+      streaming([sseText([chunk({ content: '半截' })], false), bad]),
+      errorResponse(503, '{}'),
+      errorResponse(503, '{}'),
+      answerResponse('好的'),
+    );
+
+    expect(attempts).toEqual([
+      [1, 1],
+      [2, 1],
+      [2, 2],
+      [2, 3],
+      [2, 4],
+    ]);
+    expect(calls).toMatchObject([{ attempts: 5, steps: 2, toolCalls: 1 }]);
   });
 });
 

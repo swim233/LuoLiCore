@@ -20,10 +20,10 @@ import type { ConversationStore, Memory, ModelCall } from './storage/types.js';
 // Files API 的兜底）、多步循环的上限、超时的说明、读完流、按步判断结果、在模型调用表记一行；整理记忆、合并记忆前后
 // 比出改了几条
 
-/** 装了工具时传给 streamText 的几项：工具集与多步的控制 */
+/** 装了工具时传给 streamText 的几项：工具集与多步的控制，做完一步时的回调，流经过的转换 */
 export type ToolLoop = Pick<
   Parameters<typeof streamText<ToolSet>>[0],
-  'tools' | 'toolChoice' | 'stopWhen' | 'prepareStep'
+  'tools' | 'toolChoice' | 'stopWhen' | 'prepareStep' | 'onStepEnd' | 'experimental_transform'
 >;
 
 /** 发请求要的几项设置（ConversationSettings 里的） */
@@ -86,13 +86,9 @@ export function startModelCall({
   // 第一次请求发出（第一次 stream()）的时间；拒收图片后的重试不改它。
   // 没来得及发出请求就出错时，按建立这次调用的时间算
   let startedAt: number | undefined;
-  // 超时由这个控制器中止 streamText；与调用方的中止分开，结束时据此区分
-  const timeoutController = new AbortController();
-  const signal = AbortSignal.any([
-    ...(abortSignal ? [abortSignal] : []),
-    timeoutController.signal,
-    ...(limit ? [limit.signal] : []),
-  ]);
+  // 超时由这个控制器中止 streamText；与调用方的中止分开，结束时据此区分。每次 stream() 换一个新的：中止过的不能再用，
+  // 而 worker 超时以后会接着请求
+  let timeoutController = new AbortController();
   const tracker = trackAttempts({
     logger,
     logFields,
@@ -152,6 +148,7 @@ export function startModelCall({
       headers?: Readonly<Record<string, string>>,
     ) => {
       startedAt ??= Date.now();
+      timeoutController = new AbortController();
       return streamText({
         // SDK 的每次请求（含两类重试、多步的每一步）都重新调用 doStream，中间件能逐次观察。
         // 排在前面的中间件在外层
@@ -168,7 +165,11 @@ export function startModelCall({
         maxRetries,
         streamRetries: maxRetries,
         timeout: { firstChunkMs, chunkMs },
-        abortSignal: signal,
+        abortSignal: AbortSignal.any([
+          ...(abortSignal ? [abortSignal] : []),
+          timeoutController.signal,
+          ...(limit ? [limit.signal] : []),
+        ]),
         ...(headers ? { headers: { ...headers } } : {}),
         // 错误经 stream 交给调用方；不传时 SDK 默认把整个错误对象打到 stderr。
         // 不返回 { retry: true }，不额外请求重试
@@ -235,7 +236,10 @@ export function stepLimit({
   text?: string;
   onLimit: (reason: 'steps' | 'time', step: number) => void;
   stepsBefore?: number;
-}): { step: () => number; loop: Pick<ToolLoop, 'stopWhen' | 'prepareStep'> } {
+}): {
+  step: () => number;
+  loop: { stopWhen: () => boolean; prepareStep: NonNullable<ToolLoop['prepareStep']> };
+} {
   let step = stepsBefore + 1;
   let finalStep = false;
   return {

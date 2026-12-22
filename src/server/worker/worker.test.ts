@@ -82,7 +82,7 @@ describe('派一个 worker', () => {
       ],
       workers: {
         查甲: [together(say('甲的结论'))],
-        查乙: [together(refused(500))],
+        查乙: [together(refused(403))],
         查丙: [together(say('丙的结论'))],
       },
     });
@@ -92,7 +92,7 @@ describe('派一个 worker', () => {
 
     expect(outputsOf(reply)).toEqual([
       concluded('甲的结论'),
-      expect.stringContaining('500') as string,
+      expect.stringContaining('403') as string,
       concluded('丙的结论'),
     ]);
     const rows = (await store.calls()).filter(({ purpose }) => purpose === 'worker');
@@ -258,7 +258,7 @@ describe('记账', () => {
   it('worker 的调用记在它自己的 id 下；她的消息里两份用量分开；回复数、耗时不算 worker，今日的总数算上', async () => {
     const model = scripted({
       main: [dispatch({ instructions: '查甲' }, { instructions: '查乙' })],
-      workers: { 查甲: [call(['alpha', {}]), say('甲')], 查乙: [refused(500)] },
+      workers: { 查甲: [call(['alpha', {}]), say('甲')], 查乙: [refused(403)] },
     });
     const { round, store, service } = await setup({ model });
 
@@ -501,6 +501,39 @@ describe('是谁要求的', () => {
     });
     const [created] = await service.storage.listTasks({ conversationId: id });
     expect(created).toMatchObject({ source: { author: alice.author, messageId: 'm1' } });
+  });
+
+  it('worker 创建任务的那一步断了：接着做完，任务只有一个，结论照常交给她', async () => {
+    const model = scripted({
+      main: [dispatch({ instructions: '建任务' })],
+      workers: {
+        建任务: [
+          // 有一段坏了、重试用完，后面仍正常结束：工具照样执行
+          [{ type: 'error', error: new Error('有一段坏了') }, ...call(['create_task', task])],
+          say('提醒交周报的任务已创建'),
+        ],
+      },
+    });
+    const { round, requests, service, id, store } = await setup({ model });
+    await round();
+
+    const tasks = await service.storage.listTasks({ conversationId: id });
+    expect(tasks.map(({ action }) => action)).toEqual(['提醒交周报']);
+    const { main, workers } = requests();
+    expect(workers).toHaveLength(2);
+    expect(workers[1]!.prompt.at(-1)).toMatchObject({
+      role: 'tool',
+      content: [
+        {
+          toolName: 'create_task',
+          output: { value: expect.stringContaining(tasks[0]!.ref) as string },
+        },
+      ],
+    });
+    expect(JSON.stringify(main[1]!.prompt.at(-1))).toContain('提醒交周报的任务已创建');
+    expect((await store.calls()).filter(({ purpose }) => purpose === 'worker')).toMatchObject([
+      { outcome: 'completed', attempts: 2, steps: 2, toolCalls: 1 },
+    ]);
   });
 
   it('几个人一起触发：requested_by 写了谁，就只把谁的交给 worker；uid、名字都认', async () => {

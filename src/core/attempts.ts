@@ -61,6 +61,11 @@ export function trackAttempts({
    */
   restart: () => void;
   /**
+   * 断了以后另起一次 streamText 接着请求（worker）：两类重试重新计数，步数接着数，下一次请求是第 step 步（从 0 数）。
+   * 仍是断的那一步时，这一步的第几次尝试也接着数。stats 照常累计
+   */
+  resume: (step: number) => void;
+  /**
    * 刚失败的那次请求被外层的中间件接住、重发了（工具图片被拒收后换成占位），SDK 没有看到这次失败：
    * 不算进请求阶段的连续失败，之后的重试序号与 SDK 一致
    */
@@ -78,6 +83,11 @@ export function trackAttempts({
    * 首段超时与段间超时：超时那次请求就是最近一次
    */
   attemptHasOutput: () => boolean;
+  /**
+   * 最近一次请求是否失败了：请求时就报错，或者流里有过错误段。SDK 仍可能当这一步正常结束：错误段后面还有正常的结束段时，
+   * 照样执行工具、接着走下一步；输出途中出错、重来的请求又失败时，拿出错那次的半截当这一步的内容。调用方据此认出这一步断过
+   */
+  attemptFailed: () => boolean;
 } {
   const stats: AttemptStats = { attempts: 0, requestRetries: 0, streamRetries: 0 };
   let firstOutputAt: number | undefined;
@@ -96,6 +106,8 @@ export function trackAttempts({
   let steps = 0;
   // 最近一次请求是否已有输出
   let attemptOutput = false;
+  // 最近一次请求是否失败了
+  let attemptFailed = false;
   // UI 流里已出现的内容段起点数（见 modelStarts），用来在 UI 流里定位尝试的边界
   let contentStarts = 0;
   // 等待插入 UI 流的流式重试提示。notices 首项是重新生成提示，其后是这次重新生成的
@@ -125,6 +137,7 @@ export function trackAttempts({
       const stepAttempt = ++stepAttempts;
       steps = Math.max(steps, step + 1);
       attemptOutput = false;
+      attemptFailed = false;
       const startedAt = Date.now();
       const fields = () => ({
         ...logFields,
@@ -182,6 +195,7 @@ export function trackAttempts({
         result = context ? await withRequestContext(context, doStream) : await doStream();
       } catch (error) {
         clearFirstChunkTimer();
+        attemptFailed = true;
         if (abortedBy()) {
           logAborted('request');
           throw error;
@@ -241,6 +255,7 @@ export function trackAttempts({
           if (part.type === 'error') {
             clearFirstChunkTimer();
             failed = true;
+            attemptFailed = true;
           }
           if (part.type !== 'error' || logged) return;
           logged = true;
@@ -347,6 +362,15 @@ export function trackAttempts({
     pendingStreamRetries.length = 0;
   };
 
+  const resume = (next: number) => {
+    requestFailures = 0;
+    stepStreamRetries = 0;
+    if (next !== step) stepAttempts = 0;
+    step = next;
+    stepDone = false;
+    pendingStreamRetries.length = 0;
+  };
+
   const discountFailure = () => {
     requestFailures = Math.max(0, requestFailures - 1);
   };
@@ -355,11 +379,13 @@ export function trackAttempts({
     middleware,
     markStreamRetries,
     restart,
+    resume,
     discountFailure,
     stats,
     firstOutputAt: () => firstOutputAt,
     steps: () => steps,
     attemptHasOutput: () => attemptOutput,
+    attemptFailed: () => attemptFailed,
   };
 }
 
