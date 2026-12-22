@@ -54,6 +54,16 @@ export function boot() {
   installWheel({ busy: motionBusy });
   /* 气泡外框的补间（库的聊天气泡）也一样：形变期间不补间 */
   installBubbleFrame({ busy: motionBusy });
+  /* 输入法组词中的 Esc 是取消拼音、回车是上屏，面板一概不处理。在 document 的捕获阶段截住：React 的处理都挂在它下面，各处输入框和
+     下面全局的 Esc 都收不到。不 preventDefault，免得连输入法的取消、上屏也拦掉 */
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if ((e.key === 'Escape' || e.key === 'Enter') && (e.isComposing || e.keyCode === 229))
+        e.stopPropagation();
+    },
+    true,
+  );
   /* Esc：⓪ 气泡里放大播放着视频（库的 .ll-f-theater）、看图层或资料卡开着（库的 .ll-viewer、.ll-profile）→ 这一次 Esc 只收起它们，这里什么都不做；
      ① 对话正在生成且对话是当前操作的部件 → 中止；② 额外的处理（开发模式：演示面板开着且焦点在里面 → 收起）；③ 全屏 → 退出；④ 「此刻」的小窗开着 → 收起；⑤ 收起弹出框。
      ⓪ 的收起是库做的：焦点在放大的那块里时它自己处理按键，焦点在别处（点了页面别处）时是浏览器的「关闭请求」（CloseWatcher）收起它；
