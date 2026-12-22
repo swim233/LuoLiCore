@@ -165,7 +165,7 @@ export type RowFilter = {
 /** 按发言人筛：她的回复；或这几个 uid 的消息，加上没有 uid、显示名是这几个之一的消息 */
 export type AuthorFilter = 'assistant' | { uids: readonly string[]; names: readonly string[] };
 
-/** 检索命中的一条：这一行，和给的词里有几个出现在它的文字里 */
+/** 检索命中的一条：这一行，和给的词里有几个对得上它（见 HistoryReader 的 search） */
 export type SearchHit = { row: HistoryRow; matched: number };
 
 /** 一个会话里某个序号之前的行的大概：第一条、最后一条的序号，最早、最晚的时间（毫秒）；一行都没有时都没有 */
@@ -202,8 +202,10 @@ export type HistoryReader = {
   /** 照 filter 筛出的行的序号，从小到大（只要序号，不读整行） */
   seqs(conversationId: string, filter: RowFilter): number[];
   /**
-   * 检索：照 filter 筛出的行里，文字里出现给的词（任何一个；含义见 terms.ts）的，出现的词多的在前，同样多时新的在前，
-   * 最多 limit 条。词按 A–Z 折叠以后相同的算一个；没有词时没有结果
+   * 检索：照 filter 筛出的行里，文字里出现给的词（任何一个；含义见 terms.ts）的，最多 limit 条。一个词对得上一行：
+   * 出现在它的文字里；或者这个词认得出是某个人（同上面的 author，拿原样的词认），这一行是这个人说的。对得上的词多的
+   * 在前，同样多时文字里出现得多的在前，再同样时新的在前。只有人对得上、文字里一个词都没出现的不算。词按 A–Z 折叠以后
+   * 相同的算一个；没有词时没有结果
    */
   search(
     conversationId: string,
@@ -379,12 +381,15 @@ export function openSearchDb(path: string): SearchDb {
   const deleteById = db.prepare('DELETE FROM messages WHERE id = ?');
   const countBetween = db.prepare('SELECT count(*) AS n FROM messages WHERE id >= ? AND id < ?');
   const countAll = db.prepare('SELECT count(*) AS n FROM messages');
+  // 是这几个人说的（见 AuthorFilter）：两个参数各是一个 JSON 数组
+  const saidBy = (uids: string, names: string) =>
+    `m.author_uid IN (SELECT value FROM json_each(${uids}))
+       OR (m.author_uid IS NULL AND m.author_name IN (SELECT value FROM json_each(${names})))`;
   // 核对原文用 LIKE：只折 A–Z，和 terms.ts 的含义一样，比 instr(lower(text)) 快（不用每行另造一份小写）
   const filtered = `m.id >= :low AND m.id < :high
      AND (:since IS NULL OR m.at >= :since) AND (:until IS NULL OR m.at < :until)
      AND (:assistant = 0 OR m.kind = 'assistant')
-     AND (:people = 0 OR m.author_uid IN (SELECT value FROM json_each(:uids))
-       OR (m.author_uid IS NULL AND m.author_name IN (SELECT value FROM json_each(:names))))`;
+     AND (:people = 0 OR ${saidBy(':uids', ':names')})`;
   const rowsAsc = db.prepare(
     `SELECT m.* FROM messages m WHERE ${filtered} ORDER BY m.id ASC LIMIT :limit`,
   );
@@ -437,6 +442,28 @@ export function openSearchDb(path: string): SearchDb {
          ) r CROSS JOIN messages m ON m.id = r.id
          ORDER BY r.matched DESC, r.id DESC`,
     );
+  // 几个词，前 people 个认得出是人：这几个词多一种对得上（是这个人说的）。同样多时要按文字里出现了几个排，不能从新到旧
+  // 够数就停，所以只有逐条数的这一步。每个词一行只比一次（LIMIT -1 让 SQLite 不把里层并进外层，并了要比三次，慢一倍）；
+  // 没有发言人的行比出来是 NULL，IS TRUE 换成 0
+  const namedOf = (words: number, people: number) =>
+    preparedOf(`named:${words}:${people}`, () => {
+      const inText = Array.from({ length: words }, (_, i) => `t${i}`);
+      const matching = inText.map((column, i) => (i < people ? `(${column} OR s${i})` : column));
+      const columns = [
+        ...likes(words).map((like, i) => `${like} AS t${i}`),
+        ...Array.from(
+          { length: people },
+          (_, i) => `(${saidBy(`:uids${i}`, `:names${i}`)}) IS TRUE AS s${i}`,
+        ),
+      ];
+      return `SELECT m.*, r.matched FROM (
+           SELECT id, ${matching.join(' + ')} AS matched, ${inText.join(' + ')} AS in_text FROM (
+             SELECT m.id AS id, ${columns.join(', ')} FROM messages m WHERE ${filtered} LIMIT -1
+           ) WHERE ${inText.join(' OR ')}
+           ORDER BY matched DESC, in_text DESC, id DESC LIMIT :limit
+         ) r CROSS JOIN messages m ON m.id = r.id
+         ORDER BY r.matched DESC, r.in_text DESC, r.id DESC`;
+    });
   const firstRow = db.prepare(
     'SELECT seq FROM messages WHERE id >= :low AND id < :high ORDER BY id ASC LIMIT 1',
   );
@@ -554,11 +581,26 @@ export function openSearchDb(path: string): SearchDb {
   /** LIKE 的模式：子串，词里的 \、%、_ 照原样比 */
   const likePattern = (word: string) => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
+  const author: HistoryReader['author'] = (conversationId, text, before) => {
+    const params = filterParams(conversationId, { before });
+    if (!params) return undefined;
+    const key = existingKey(conversationId)!;
+    const { high } = params;
+    if (authorByUid.get({ key, uid: text, high })) return { uids: [text], names: [] };
+    const found = authorsByName.all({ key, name: text, high });
+    if (found.length === 0) return undefined;
+    return {
+      uids: found.flatMap(({ uid }) => (uid === null ? [] : [String(uid)])),
+      names: found.some(({ uid }) => uid === null) ? [text] : [],
+    };
+  };
+
   const search: HistoryReader['search'] = (conversationId, words, filter, limit) => {
     const params = filterParams(conversationId, filter);
     if (!params || limit <= 0) return [];
-    // 只折 A–Z 以后相同的词算一个
-    const needles = [...new Set(words.map(foldCase))];
+    // 只折 A–Z 以后相同的词算一个。认人要用原样的词：名字、uid 分大小写
+    const spellings = Map.groupBy(new Set(words), foldCase);
+    const needles = [...spellings.keys()];
     if (needles.length === 0) return [];
     const toHits = (rows: Array<Record<string, SQLOutputValue>>, matched?: number) =>
       rows.map((row) => ({
@@ -574,8 +616,24 @@ export function openSearchDb(path: string): SearchDb {
         1,
       );
     }
+    const people = new Map<string, Array<Exclude<AuthorFilter, 'assistant'>>>();
+    for (const [needle, spelled] of spellings) {
+      const found = spelled.flatMap(
+        (word) => author(conversationId, word, filter.before ?? Infinity) ?? [],
+      );
+      if (found.length > 0) people.set(needle, found);
+    }
+    // 认得出是人的词排在前面（见 namedOf）
+    const ordered = [...people.keys(), ...needles.filter((needle) => !people.has(needle))];
     const args: Record<string, string | number | null> = { ...params, limit };
-    needles.forEach((needle, i) => (args[`w${i}`] = likePattern(needle)));
+    ordered.forEach((needle, i) => (args[`w${i}`] = likePattern(needle)));
+    if (people.size > 0) {
+      [...people.values()].forEach((found, i) => {
+        args[`uids${i}`] = JSON.stringify(found.flatMap(({ uids }) => uids));
+        args[`names${i}`] = JSON.stringify(found.flatMap(({ names }) => names));
+      });
+      return toHits(namedOf(needles.length, people.size).all(args));
+    }
     const full = allOf(needles.length).all(args);
     if (full.length >= limit) return toHits(full, needles.length);
     return toHits(rankedOf(needles.length).all(args));
@@ -839,19 +897,7 @@ export function openSearchDb(path: string): SearchDb {
         ...(latest === undefined || latest === null ? {} : { latest: Number(latest) }),
       };
     },
-    author(conversationId, text, before) {
-      const params = filterParams(conversationId, { before });
-      if (!params) return undefined;
-      const key = existingKey(conversationId)!;
-      const { high } = params;
-      if (authorByUid.get({ key, uid: text, high })) return { uids: [text], names: [] };
-      const found = authorsByName.all({ key, name: text, high });
-      if (found.length === 0) return undefined;
-      return {
-        uids: found.flatMap(({ uid }) => (uid === null ? [] : [String(uid)])),
-        names: found.some(({ uid }) => uid === null) ? [text] : [],
-      };
-    },
+    author,
     indexed(conversationId) {
       if (conversationId === undefined) return Number(countAll.get()?.n ?? 0);
       const key = existingKey(conversationId);

@@ -451,6 +451,108 @@ describe('检索', () => {
     expect(lastLine(red)).toBe(restInContext);
   });
 
+  describe('query 里的人名', () => {
+    /** 每条之间隔着不相干的消息，各成一处；给的是有话的那几条（第 n 条是第 n 个，从 1 数），照结果里的先后 */
+    async function spaced(messages: Message[], after: Entry[] = []) {
+      const { search } = await setup([
+        ...messages.flatMap((each) => [each, ...filler(5)]),
+        'segment',
+        ...after,
+      ]);
+      return async (input: Record<string, unknown>) =>
+        (await search(input))
+          .split('\n')
+          .filter((line) => /^\[\d+\]/.test(line) && !line.includes(' 路人：'))
+          .map((line) => (Number(/^\[(\d+)\]/.exec(line)![1]) - 1) / 6 + 1);
+    }
+
+    it('这个人说的话也算对得上他的名字：排在别人新近提到他的前面；只有名字对得上、别的词没出现的不列', async () => {
+      startAt('2026-12-03 10:00');
+      const hits = await spaced([
+        user('老王', '我对花生过敏'), // 1
+        user('老王', '在忙'), // 2：只有名字对得上
+        user('小明', '老王呢'), // 3
+        user('小红', '老王别装死'), // 4
+        user('小明', '换季过敏'), // 5
+      ]);
+      expect(await hits({ query: '老王 过敏' })).toEqual([1, 5, 4, 3]);
+      expect(await hits({ query: '老王 过敏', limit: 1 })).toEqual([1]);
+      expect(await hits({ query: '老王 滑雪' })).toEqual([4, 3]);
+      // 只写一个词时只看文字
+      expect(await hits({ query: '老王' })).toEqual([4, 3]);
+    });
+
+    it('名字是内容、不是发言人时：两个词都出现在文字里的排在前面，不被这个人自己新近的话挤掉', async () => {
+      startAt('2026-12-03 10:00');
+      const hits = await spaced([
+        user('小红', '送给老王的礼物买好了'), // 1
+        user('老王', '礼物放哪了'), // 2
+        user('老王', '谁的礼物'), // 3
+        user('小明', '礼物清单'), // 4
+      ]);
+      expect(await hits({ query: '老王 礼物' })).toEqual([1, 3, 2, 4]);
+      expect(await hits({ query: '老王 礼物', limit: 1 })).toEqual([1]);
+    });
+
+    it('认人和 author 一样：改过名的、同名的几个人、没有 uid 的都算；写 uid 也认；大小写照原样', async () => {
+      startAt('2026-12-03 10:00');
+      const hits = await spaced([
+        user('小明', '爬山甲'), // 1：1001
+        user('明哥', '爬山乙', { uid: '1001' }), // 2：1001 改了名字
+        user('小明', '爬山丙', { uid: '2002' }), // 3：另一个小明
+        user('小明', '爬山丁', { uid: null }), // 4：没有 uid
+        user('Tom', '爬山戊', { uid: '3003' }), // 5
+        you('爬山己'), // 6
+        user('小红', '爬山庚'), // 7
+      ]);
+      const rest = (...first: number[]) => [
+        ...first,
+        ...[7, 6, 5, 4, 3, 2, 1].filter((n) => !first.includes(n)),
+      ];
+      expect(await hits({ query: '小明 爬山' })).toEqual(rest(4, 3, 2, 1));
+      expect(await hits({ query: '爬山 明哥' })).toEqual(rest(2, 1));
+      expect(await hits({ query: '1001 爬山' })).toEqual(rest(2, 1));
+      expect(await hits({ query: '2002 爬山' })).toEqual(rest(3));
+      expect(await hits({ query: 'Tom 爬山' })).toEqual(rest(5));
+      // 认不出人：只按文字里出现的词数、新旧
+      for (const query of ['tom 爬山', '小张 爬山', '你 爬山', '小明家 爬山']) {
+        expect(await hits({ query })).toEqual(rest());
+      }
+    });
+
+    it('填了 author 又写名字：和不写名字时次序一样；from、to 照样筛', async () => {
+      startAt('2026-12-01 10:00');
+      const early = user('老王', '爬山 香山'); // 1
+      startAt('2026-12-03 10:00');
+      const hits = await spaced([
+        early,
+        user('老王', '爬山 去'), // 2
+        user('老王', '香山 去'), // 3
+        user('小红', '爬山 香山'), // 4
+        user('小红', '爬山'), // 5
+      ]);
+      const author = '老王';
+      expect(await hits({ query: '老王 爬山 香山', author })).toEqual([1, 3, 2]);
+      expect(await hits({ query: '爬山 香山', author })).toEqual([1, 3, 2]);
+      expect(await hits({ query: '老王 爬山 香山' })).toEqual([1, 4, 3, 2, 5]);
+      expect(await hits({ query: '老王 爬山 香山', from: '2026-12-02' })).toEqual([4, 3, 2, 5]);
+      expect(await hits({ query: '老王 爬山', to: '2026-12-01' })).toEqual([1]);
+    });
+
+    it('到当前段才用的名字认不出：只按文字里出现的词数、新旧', async () => {
+      startAt('2026-12-03 10:00');
+      const hits = await spaced(
+        [
+          user('小红', '爬山', { uid: '1002' }), // 1
+          user('小明', '爬山'), // 2
+        ],
+        [user('红姐', '爬山', { uid: '1002' })],
+      );
+      expect(await hits({ query: '红姐 爬山' })).toEqual([2, 1]);
+      expect(await hits({ query: '小红 爬山' })).toEqual([1, 2]);
+    });
+  });
+
   it('没有结果时只回审过的一句（语义没开时前面说一声语义不可用）；query 去掉空白后为空时报错', async () => {
     startAt('2026-12-03 10:00');
     const { search } = await setup([user('小明', '爬山'), 'segment']);

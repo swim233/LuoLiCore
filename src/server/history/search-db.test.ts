@@ -201,14 +201,36 @@ describe('切字', () => {
   });
 });
 
-/** 逐条暴力比对几个词：照 filter 筛，出现的词（只折 A–Z，重复的算一个）多的在前，同样多时新的在前，取前 limit 条 */
+/** 逐条认一个词是谁：有这个 uid 的消息时就是这个 uid，不然是用过这个名字的人（原样比）；给出一行是不是这个人说的 */
+function bruteSaidBy(
+  rows: HistoryRow[],
+  word: string,
+  before = Infinity,
+): (row: HistoryRow) => boolean {
+  const past = rows.filter((r) => r.seq < before && r.author !== undefined);
+  if (past.some((r) => r.author!.uid === word)) return (r) => r.author?.uid === word;
+  const uids = past.filter((r) => r.author!.name === word).map((r) => r.author!.uid);
+  return ({ author }) =>
+    author !== undefined &&
+    (author.uid === undefined ? author.name === word : uids.includes(author.uid));
+}
+
+/**
+ * 逐条暴力比对几个词（只折 A–Z，重复的算一个）：照 filter 筛，文字里至少出现一个；对得上的（出现在文字里，或是这个人
+ * 说的）多的在前，再是文字里出现得多的、新的在前，取前 limit 条
+ */
 function bruteRanked(
   rows: HistoryRow[],
   words: readonly string[],
   filter: RowFilter,
   limit: number,
 ): Array<[number, number]> {
-  const needles = [...new Set(words.map(asciiLower))];
+  const needles = [...new Set(words.map(asciiLower))].map((needle) => ({
+    needle,
+    saidBy: words
+      .filter((word) => asciiLower(word) === needle)
+      .map((word) => bruteSaidBy(rows, word, filter.before)),
+  }));
   const { author } = filter;
   return rows
     .filter(
@@ -224,13 +246,17 @@ function bruteRanked(
               ? author.uids.includes(r.author.uid)
               : r.author !== undefined && author.names.includes(r.author.name))),
     )
-    .map((r): [number, number] => [
-      r.seq,
-      needles.filter((needle) => asciiLower(r.text).includes(needle)).length,
-    ])
-    .filter(([, matched]) => matched > 0)
-    .sort((a, b) => b[1] - a[1] || b[0] - a[0])
-    .slice(0, limit);
+    .map((r) => {
+      const inText = needles.filter(({ needle }) => asciiLower(r.text).includes(needle));
+      const matched = needles.filter(
+        (one) => inText.includes(one) || one.saidBy.some((said) => said(r)),
+      );
+      return { seq: r.seq, matched: matched.length, inText: inText.length };
+    })
+    .filter(({ inText }) => inText > 0)
+    .sort((a, b) => b.matched - a.matched || b.inText - a.inText || b.seq - a.seq)
+    .slice(0, limit)
+    .map(({ seq, matched }) => [seq, matched]);
 }
 
 describe('search.db', () => {
@@ -334,16 +360,27 @@ describe('search.db', () => {
     expect(find(db, 'c1', '女朋友', { before: 1, limit: 10 })).toEqual([]);
   });
 
-  it('检索几个词：和逐条暴力比对一样（出现的词多的在前，同样多时新的在前）；按序号、时间、发言人筛；LIKE 的特殊字符照原样比', () => {
+  it('检索几个词：和逐条暴力比对一样（对得上的词多的在前，再是文字里出现得多的、新的在前）；词里有人名、uid；按序号、时间、发言人筛；LIKE 的特殊字符照原样比', () => {
     const next = random(20261219);
     const db = open();
-    const texts = corpus(next, 3000);
+    // 有的消息提到人名
+    const texts = corpus(next, 3000).map((text, i) =>
+      i % 9 === 0
+        ? `${text}小明`
+        : i % 13 === 0
+          ? `小红${text}`
+          : i % 17 === 0
+            ? `${text}TOM`
+            : text,
+    );
     const people: Array<HistoryRow['author']> = [
-      { name: '小明', uid: '1' },
-      { name: '小明', uid: '2' },
-      { name: '小红', uid: '3' },
+      { name: '小明', uid: '1001' },
+      { name: '小明', uid: '1002' },
+      { name: '小红', uid: '1003' },
       { name: '小明' },
       undefined,
+      { name: 'Tom', uid: '1004' },
+      { name: '阿明', uid: '1001' },
     ];
     const rows = texts.map((text, i) => {
       const author = people[i % people.length];
@@ -365,6 +402,19 @@ describe('search.db', () => {
       ['不存在的词', 'zzzz'],
       ['女朋友'],
       ['%'],
+      ['小明', '爬山'],
+      ['爬山', '小红', '女朋友', '小明'],
+      ['阿明', '山'],
+      ['1001', '山', 'GitHub'],
+      ['1001', '小明', '的'],
+      ['Tom', '山'],
+      ['tom', '山'],
+      ['tom', '山', 'Tom'],
+      ['小明'],
+      ['Tom', 'TOM'],
+      ['小明', '不存在的词'],
+      ['阿明', '不存在的词'],
+      ['小明', '小红'],
     ];
     const pieces = [
       '女朋友',
@@ -377,6 +427,8 @@ describe('search.db', () => {
       'example.com',
       '的',
       'ラーメン',
+      '小红',
+      'Tom',
     ];
     for (let i = 0; i < 40; i++) {
       const count = 2 + Math.floor(next() * 4);
@@ -394,8 +446,9 @@ describe('search.db', () => {
       { from: 100, before: 2000 },
       { since: 500_000, until: 1_500_000 },
       { author: 'assistant' },
-      { author: { uids: ['1', '2'], names: ['小明'] } },
-      { author: { uids: ['3'], names: [] }, before: 2500 },
+      { author: { uids: ['1001', '1002'], names: ['小明'] } },
+      { author: { uids: ['1003'], names: [] }, before: 2500 },
+      { before: 3 },
     ];
     for (const words of queries) {
       for (const filter of filters) {
