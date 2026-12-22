@@ -10,7 +10,7 @@ import type { RangeChart } from './chart-parts';
 import { abbrCount } from './format';
 import {
   FULL_PER,
-  GLOW_COLOR,
+  HOVER_LOOK,
   NOW_LOOK,
   TICK_SHAPE,
   ZERO_LEVEL,
@@ -44,10 +44,10 @@ const CHAR_W = 6.11;
 /* 回复的图。今天的；跨天的范围一根是几小时、一天、一周或一月，画法相同。
    「回复趋势」（桌面卡片和全屏是同一个组件）：细竖条，一根是一个时段真的回复数，只画到「现在」那一根。
    - 全屏固定 20 分钟一根；卡片每小时几根按图的宽度定（ticks.ts 的 ticksPerHour），窗口大小变了、根数换了，直接换，不走动画；
-   - 高度、亮度都按回复数：数越大越高、越亮；数是 0 的画一点点出头、最暗；还没到的时段不画；「现在」那一根白色、宽一些，落在现在的分钟上；
-   - 鼠标移上去：这一根那一格有一层淡的底，这一根最亮，顶上一枚小标签「14:20–14:40 · 3」，只到「现在」那一根；
+   - 高度、亮度都按回复数：数越大越高、越亮；数是 0 的画一点点出头、最暗；还没到的时段不画；「现在」那一根浅一档的窗口色、宽一些，落在现在的分钟上；
+   - 鼠标移上去：这一根那一格有一层淡的底，这一根换成掺白的窗口色，顶上一枚小标签「14:20–14:40 · 3」，只到「现在」那一根；
    - 卡片里鼠标移进卡片（或键盘焦点进卡片）：过去的竖条一根接一根长高，纵轴的横线和数跟着挪（样式在 styles/stats-anim.css，数在 ticks.ts 的 liftFactor、WAVE_*）；
-   - 入场、更新：每一根的高度、亮度、「现在」那一根的白是补间（引擎见 anim/engine.ts），入场时从底线长起来、从左到右一根接一根；新数据来了从当前值走到新值，纵轴的顶变了各根一起平滑地缩放；
+   - 入场、更新：每一根的高度、亮度、「现在」那一根的样子是补间（引擎见 anim/engine.ts），入场时从底线长起来、从左到右一根接一根；新数据来了从当前值走到新值，纵轴的顶变了各根一起平滑地缩放；
      点切换换过来的（enter）按更快的一套长。入场以前（形变期间）没有竖条，刻度、横线、底线在；悬停读数入场期间也能用，小标签里写真的数。
    图跟着容器的实际大小画（1 个单位 = 1 个 CSS 像素）。样式在 styles/stats-chart.css。 */
 interface Props {
@@ -111,7 +111,7 @@ function Plot({
   }, [bins, values, nowIdx, per, width, height, surface, axisMax, m, first]);
   const drawn = (j: number) => j >= first && j <= nowIdx;
 
-  /* 每一根的高度（占纵轴的比例）、亮度档、「现在」的白：都是补间，同一个次序走（从左到右各错开）。
+  /* 每一根的高度（占纵轴的比例）、亮度档、「现在」的样子：都是补间，同一个次序走（从左到右各错开）。
      根数换了（per 变）直接到位。亮度档同时当「出现了多少」用：数是 0 的那一根只有出头的高，随它出现 */
   const { tl } = clock;
   const [swapped] = useState(enter);
@@ -141,7 +141,7 @@ function Plot({
   const nowW = useTws(
     clock,
     useMemo(() => Array.from({ length: m }, (_, j) => (j === nowIdx ? 1 : 0)), [m, nowIdx]),
-    /* 换过来的这张图里「现在」一长出来就是白的 */
+    /* 换过来的这张图里「现在」一长出来就是最终的颜色 */
     (j) => (j === nowIdx && !swapped ? tl.dot : NOW),
     tl.upd.chart,
     key,
@@ -182,7 +182,7 @@ function Plot({
       const w = w1 + (w2 - w1) * dn;
       const x = snapPos(g.left + g.cell * (j + 0.5) - w / 2, d);
       const path = roundTopPath(x, g.base, w, h, TICK_SHAPE[surface].radius);
-      let look = j === hv ? lookOf(1) : lookOf(lv.vs[j]);
+      let look = j === hv ? HOVER_LOOK : lookOf(lv.vs[j]);
       if (dn > 0.002) look = mixLook(look, NOW_LOOK, dn);
       ticks.push(
         <path
@@ -196,10 +196,6 @@ function Plot({
             {
               fill: tickColor(look.white),
               fillOpacity: look.alpha,
-              filter:
-                look.glow > 0.4
-                  ? `drop-shadow(0 0 ${look.glow.toFixed(1)}px ${GLOW_COLOR})`
-                  : undefined,
               '--tk-n': `${waveDelay(j, m).toFixed(1)}ms`,
             } as CSSProperties
           }

@@ -21,7 +21,7 @@ export interface Timeline {
   tick(j: number, m: number): Cue;
   /** 点切换换了一张图：第 j 根（共 m 根）从切换的那一刻起等 delay 再长，比入场快 */
   swap(j: number, m: number): Cue;
-  /** 回复图「现在」那一根变白 */
+  /** 回复图「现在」那一根换成浅一档的颜色 */
   dot: Cue;
   /** token 图「现在」的白点：在这一根柱子（bar 是它的时间）长完时淡入 */
   mark(bar: Cue): Cue;

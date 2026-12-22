@@ -121,7 +121,7 @@
   flex: 1 1 0;
   min-height: 150px;
   /* 图的内容不带动外面的滚动高度（图按量到的大小重画，容器变了的那一拍里会短暂伸出去几像素，fitHide 会当成放不下）；
-     两头的钟点和「现在」那一根的光可以出去一点 */
+     两头的钟点可以出去一点 */
   overflow: clip;
   overflow-clip-margin: 8px;
 }
@@ -184,7 +184,7 @@
   font-size: var(--ll-text-xs);
   font-variant-numeric: tabular-nums;
 }
-/* 回复的竖条：颜色、不透明度、光由 ReplyChart.tsx 按回复数逐根写；整格的底是淡的一层 */
+/* 回复的竖条：颜色、不透明度由 ReplyChart.tsx 按回复数逐根写；整格的底是淡的一层 */
 .tc-bar {
   fill: var(--ll-lit-hue);
 }

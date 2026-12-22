@@ -5,7 +5,7 @@ import type { HourTick } from './chart';
    输入是服务给的每 5 分钟的回复数（288 项）、现在几点几分、图的实际大小（CSS 像素），输出是画图要用的坐标、高度和亮度；画图的组件是 ReplyChart.tsx。
    - 全屏固定每小时 3 根（FULL_PER）；卡片每小时几根按图的宽度定（ticksPerHour），2、3、4 里取放得下的最大那个；
    - 高度按回复数（纵轴的顶是各根里最大的数向上取到偶数，至少 2），亮度也按回复数（越大越亮），数是 0 的画一点点出头、最暗；还没到的时段不画；
-   - 「现在」那一根白色，落在现在的分钟上；
+   - 「现在」那一根是浅一档的窗口色，落在现在的分钟上；
    - 鼠标移进卡片时（只在卡片有）过去的竖条一根接一根长高（WAVE_*、liftFactor）。 */
 
 /** 5 分钟段补齐到 288 项、取整成非负数（长度不对、有 NaN 时不出错） */
@@ -189,12 +189,9 @@ export function tickHeightAt(
 /* 亮度是一个 0 到 1 的「亮度档」L，入场、更新时补间的就是它：
    - 还没到的时段不画；过去的时段入场以前是 0（不画），入场时从 0 亮到自己的档；
    - 自己的档（levelOf）：数是 0 是 ZERO_LEVEL（最暗）；有回复的从 FLOOR 起，到最多的那一根是 1，中间按回复数占最多的比例线性走；
-   - 档换成看得见的样子（lookOf）：L 从 0 到 PEAK_AT，部件色从暗到满；再往上掺白，到 1 是 WHITE_MAX 的白（接近白，带一点部件色）加一圈部件色的光。 */
+   - 档换成看得见的样子（lookOf）：部件色，不透明度就是 L。不掺白、不发光。 */
 export const ZERO_LEVEL = 0.24;
 const FLOOR = 0.36;
-const PEAK_AT = 0.72;
-const WHITE_MAX = 0.82;
-const GLOW_MAX = 7;
 
 /** 过去的一根 v 次回复（今天最多的一根 max 次）的亮度档 */
 export function levelOf(v: number, max: number): number {
@@ -207,30 +204,21 @@ export interface TickLook {
   alpha: number;
   /** 掺白的比例 0 到 1 */
   white: number;
-  /** 光的半径（像素），0 是没有光 */
-  glow: number;
 }
-export function lookOf(level: number): TickLook {
-  const l = Math.max(0, Math.min(1, level));
-  const alpha = Math.min(1, l / PEAK_AT);
-  const up = Math.max(0, (l - PEAK_AT) / (1 - PEAK_AT));
-  return { alpha, white: up * WHITE_MAX, glow: up * up * GLOW_MAX };
-}
+export const lookOf = (level: number): TickLook => ({ alpha: level, white: 0 });
 
 /** 看得见的颜色：部件色掺上 white 的白 */
 export const tickColor = (white: number) =>
   white > 0.005
     ? `color-mix(in srgb, var(--ll-white) ${(white * 100).toFixed(1)}%, var(--ll-lit-hue))`
     : 'var(--ll-lit-hue)';
-/** 光的颜色 */
-export const GLOW_COLOR = 'color-mix(in srgb, var(--ll-lit-hue) 75%, transparent)';
 
-/** 「现在」那一根的样子：白，带一圈光 */
-export const NOW_LOOK: TickLook = { alpha: 1, white: 1, glow: 5 };
+/** 悬停的那一根、「现在」那一根的样子：都不透明，掺一些白 */
+export const HOVER_LOOK: TickLook = { alpha: 1, white: 0.35 };
+export const NOW_LOOK: TickLook = { alpha: 1, white: 0.5 };
 export const mixLook = (a: TickLook, b: TickLook, t: number): TickLook => ({
   alpha: a.alpha + (b.alpha - a.alpha) * t,
   white: a.white + (b.white - a.white) * t,
-  glow: a.glow + (b.glow - a.glow) * t,
 });
 
 /* ---------- 宽度取整到设备像素 ----------
