@@ -5,7 +5,7 @@ import type { TokenParts } from './format';
 import { TICK_SHAPE, TOKEN_CARD_TOP } from './ticks';
 import type { Surface } from './ticks';
 
-/* 「每小时的 token」（桌面卡片和全屏）：每小时一根，只画到现在这一小时。命中缓存在下、未命中在上叠成一根，输出另起一根细柱紧挨在右边，
+/* 「token 消耗趋势」（桌面卡片和全屏，今天）：每小时一根，只画到现在这一小时。命中缓存在下、未命中在上叠成一根，输出另起一根细柱紧挨在右边，
    三项同一把刻度。全是纯函数，不碰 DOM；画图的组件是 TokenChart.tsx。 */
 
 /** 服务给的每小时 token 补成 24 项、分成命中缓存、未命中、输出 */
@@ -164,11 +164,16 @@ export function tokenBarTop(bar: TokenBar): number {
 export const threeParts = (p: TokenParts) =>
   `命中 ${abbrCount(p.hit)} · 未命中 ${abbrCount(p.miss)} · 输出 ${abbrCount(p.out)}`;
 
-/** 悬停一小时的小标签：「13:00–14:00 · 命中 36.3K · 未命中 13.9K · 输出 2.5K」；short 时去掉前面的时段 */
-export function tokenReadout(h: number, p: TokenParts, short = false): string {
-  const three = threeParts(p);
-  return short ? three : `${clockLabel(h * 60)}–${clockLabel((h + 1) * 60)} · ${three}`;
-}
+/** 今天第 h 个小时的时段，如「13:00–14:00」 */
+export const hourSpan = (h: number) => `${clockLabel(h * 60)}–${clockLabel((h + 1) * 60)}`;
+
+/** 悬停一根的小标签的几种写法，从长到短，哪种都写得出时段或日子：一行「时段 · 命中 … · 未命中 … · 输出 …」；
+    两行，下面是三项；两行，下面只写输入、输出 */
+export const tokenReadouts = (when: string, p: TokenParts): string[] => [
+  `${when} · ${threeParts(p)}`,
+  `${when}\n${threeParts(p)}`,
+  `${when}\n输入 ${abbrCount(p.hit + p.miss)} · 输出 ${abbrCount(p.out)}`,
+];
 
 /** 消耗分布里有数的横条至少这么宽；一段至少这么宽、段和段之间的缝 */
 const USE_MIN_BAR = 8;

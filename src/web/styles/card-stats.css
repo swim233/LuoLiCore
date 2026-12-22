@@ -64,7 +64,7 @@
 .tc-cell[data-bad] dd {
   color: var(--ll-danger);
 }
-.tc-unit {
+.st-unit {
   margin-left: var(--ll-space-2);
   font-style: normal;
   font-weight: 500;
@@ -72,7 +72,7 @@
   line-height: 1;
   color: var(--ll-fg-dim);
 }
-.tc-unit:not(:last-child) {
+.st-unit:not(:last-child) {
   margin-right: var(--ll-space-2);
 }
 /* 滚动中的数比最终的宽时不撑开这一格，旁边的东西不动 */

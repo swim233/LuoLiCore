@@ -20,9 +20,12 @@ export function binUnit(range: RangeKey, span: Span, width: number): BinUnit {
   return width / (days / 7) >= MIN_CELL ? 'week' : 'month';
 }
 
-export function binTitle(unit: BinUnit, kind: BinKind): string {
-  const lead = { hours: '各时段的', day: '每天的', week: '每周的', month: '每月的' }[unit];
-  return lead + (kind === 'reply' ? '回复' : ' token');
+/** 图的标题：只分看哪张图，各个范围都是这一个 */
+export const CHART_TITLES: Record<BinKind, string> = { reply: '回复趋势', token: 'token 消耗趋势' };
+/** 一根代表多久的说法（读屏的图名里用） */
+export function binEvery(unit: BinUnit, kind: BinKind): string {
+  if (unit === 'hours') return `每 ${BIN_HOURS[kind]} 小时一根`;
+  return { day: '每天一根', week: '每周一根', month: '每月一根' }[unit];
 }
 
 export interface Bin {

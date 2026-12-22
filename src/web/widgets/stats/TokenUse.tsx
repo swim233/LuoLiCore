@@ -4,13 +4,14 @@ import { useAnim, useTws } from './anim/engine';
 import { TokenKeys } from './chart-parts';
 import { purposeRows } from './format';
 import { barLayout } from './tokens';
+import { TokenNum } from './units';
 import { Title } from '@luoli/ui/controls';
 import type { TodaySummary } from '../../model/types';
 
 /* 全屏「数据统计」的「token 消耗分布」：每种用途一行，名字、一根横条、输入和输出的数、占比。
    横条的长短是这种用途占全部（输入加输出）的比例，分命中缓存、未命中、输出三段，颜色同图；读屏用右边的数。
+   输入、输出写缩写，悬停出完整的数。
    入场时横条从 0 伸长，新数据来了从旧的长短走到新的。 */
-const tokens = (n: number) => Math.round(n).toLocaleString('en-US');
 const pct1 = (v: number) => v.toFixed(1) + '%';
 const KINDS = ['hit', 'miss', 'out'] as const;
 
@@ -57,9 +58,9 @@ function UseRow({ row, all }: { row: Row; all: number }) {
       </span>
       <span className="tf-use-nums">
         <span className="tf-use-label">输入</span>{' '}
-        <AnimNum value={row.input} fmt={tokens} cue={tl.use.count} align="end" />{' '}
+        <TokenNum value={row.input} cue={tl.use.count} slot align="end" className="tf-use-n" />{' '}
         <span className="tf-use-label">输出</span>{' '}
-        <AnimNum value={row.output} fmt={tokens} cue={tl.use.count} align="end" />
+        <TokenNum value={row.output} cue={tl.use.count} slot align="end" className="tf-use-n" />
       </span>
       <span className="tf-use-pct">
         <AnimNum value={row.share} fmt={pct1} cue={tl.use.count} align="end" />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatsDay, StatsHistory, TodaySummary } from '../../model/types';
-import { axisLabels, binTitle, binUnit, rangeBins, sinceText } from './bins';
+import { axisLabels, binEvery, binUnit, rangeBins, sinceText } from './bins';
 import { rangeSpan } from './range';
 import { zero } from './useStats';
 
@@ -56,10 +56,11 @@ describe('binUnit', () => {
     expect(binUnit('all', span('all', '2026-12-13'), 370)).toBe('hours');
     expect(binUnit('all', span('all', '2026-12-12'), 370)).toBe('day');
   });
-  it('标题', () => {
-    expect(binTitle('hours', 'token')).toBe('各时段的 token');
-    expect(binTitle('day', 'reply')).toBe('每天的回复');
-    expect(binTitle('month', 'token')).toBe('每月的 token');
+  it('一根代表多久的说法', () => {
+    expect(binEvery('hours', 'reply')).toBe('每 3 小时一根');
+    expect(binEvery('hours', 'token')).toBe('每 6 小时一根');
+    expect(binEvery('day', 'reply')).toBe('每天一根');
+    expect(binEvery('month', 'token')).toBe('每月一根');
   });
 });
 

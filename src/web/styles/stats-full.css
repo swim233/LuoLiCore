@@ -16,7 +16,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--ll-space-12);
 }
-/* 窗口最窄时（主栏内容 752 以内）一个格子里只有 140 左右，七八位的大数字放不下：改成 2 列 × 4 行 */
+/* 窗口最窄时（主栏内容 752 以内）一个格子里只有 140 左右，太挤：改成 2 列 × 4 行 */
 @container tf (max-width: 752px) {
   .tf-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -36,8 +36,29 @@
   line-height: 1.3;
   color: var(--ll-fg-dim);
 }
-.tf-stat > .ll-meter {
-  margin-top: var(--ll-space-4);
+/* 大数字 28 配的单位 */
+.tf-stat .st-unit {
+  font-size: var(--ll-text-xl);
+}
+/* 缓存命中下面一行：左边「已缓存 xx」（和别的格子的「日均」同样的字、同一条基线），右边细条占满剩下的宽 */
+.tf-cache {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+.tf-cached {
+  display: grid;
+  white-space: nowrap;
+}
+.tf-cached > * {
+  grid-area: 1 / 1;
+}
+.tf-cached-room {
+  visibility: hidden;
+}
+.tf-cache > .ll-meter {
+  flex: 1;
+  min-width: 0;
 }
 .tf-block {
   display: flex;

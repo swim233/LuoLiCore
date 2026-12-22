@@ -130,6 +130,21 @@
 .tk-tip > .ll-tag {
   max-width: none;
 }
+/* 一行放不下、分成两行时（只在卡片里）：往上挪 8，少往柱子那边长；8 是图的 overflow-clip-margin，再往上会被裁掉。底换成不透的 */
+.tk-tip[data-lines] {
+  top: calc(var(--ll-space-8) * -1);
+}
+.tk-tip[data-lines] > .ll-tag {
+  height: auto;
+  padding-block: var(--ll-space-2);
+  border-radius: var(--ll-radius-sm);
+  background: var(--ll-tip-bg);
+  -webkit-backdrop-filter: var(--ll-glass-blur);
+  backdrop-filter: var(--ll-glass-blur);
+  box-shadow: var(--ll-glass-edge);
+  text-align: center;
+  white-space: pre;
+}
 .tf-grid,
 .tf-base {
   stroke: var(--ll-line-hi);
@@ -204,6 +219,7 @@
   background: var(--stats-k);
 }
 .tf-use-nums {
+  --tf-use-unit: 13px;
   display: contents;
   font-family: var(--ll-font-mono);
   font-size: var(--ll-text-md);
@@ -226,13 +242,15 @@
   margin-left: var(--ll-space-12);
 }
 /* 数和前后隔一个等宽字的空格（跟着字走，不是间距刻度里的值，用变量写） */
-.tf-use-nums > .ta-num {
-  min-width: 62px;
+.tf-use-nums > .tf-use-n {
+  position: relative;
+  text-align: right;
+  /* 按最宽的写法（999.9 加单位）留够，换范围时横条的轨道不变宽窄 */
+  min-width: calc(5ch + var(--tf-use-unit));
   --tf-use-space: 1ch;
   margin: 0 var(--tf-use-space);
 }
-.tf-use-nums > .ta-num:last-child {
-  min-width: 54px;
+.tf-use-nums > .tf-use-n:last-child {
   margin-right: 0;
 }
 .tf-use-pct {
@@ -245,6 +263,16 @@
 /* 列宽只按最终的数撑（.ta-num-size）：滚动途中的数不占地方，靠右叠在上面，列宽不跟着抖 */
 .tf-use-row .ta-num {
   position: relative;
+}
+/* 单位占一样宽的一格，没有单位时空着 */
+.tf-use-unit {
+  display: inline-block;
+  width: calc(var(--tf-use-unit) - var(--ll-space-2));
+  font-family: var(--ll-font-ui);
+  text-align: left;
+}
+.tf-use-unit:not(:last-child) {
+  margin-right: 0;
 }
 .tf-use-row .ta-num-live {
   position: absolute;

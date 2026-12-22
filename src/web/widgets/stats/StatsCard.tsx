@@ -12,7 +12,8 @@ import { useEntrance } from './anim/entrance';
 import { useFlip } from './anim/flip';
 import { useFitHide } from './card-parts';
 import { clampHour } from './chart';
-import { abbrCount, cacheRatio, fmtDuration, replyTimes, unitParts } from './format';
+import { abbrCount, cacheRatio, fmtDuration, replyTimes } from './format';
+import { withUnits } from './units';
 import { StatsChart } from './StatsChart';
 import { CardRank } from './StatsRank';
 import { HistoryFailed, RangeSeg } from './range-parts';
@@ -21,7 +22,7 @@ import type { Stats } from './useStats';
 
 /* 「数据统计」在桌面上的卡片：1 列 × 2 行。没有渐变的大数字，和会话卡片一个路子（行、头像、小标签、小节标题）。从上到下是
    - 一排读数：回复、失败、输入、输出、缓存命中、平均耗时，数在上、名字在下，单位小一号淡一点；没有分隔线，两端贴在卡片的线上，空在项之间分，某个数换了宽度时各项滑到新位置；卡片窄了排成两行三格；
-   - 图（小节标题、切换、「各时段的回复」或「每小时的 token」，StatsChart.tsx，和全屏同一个）；
+   - 图（小节标题、切换、「回复趋势」或「token 消耗趋势」，StatsChart.tsx，和全屏同一个）；
    - 会话统计（排行，StatsRank.tsx 的 CardRank）：放不下的整行藏掉，一行都放不下就整块藏掉。
    数据取服务给的真数据（useStats.ts），卡片和全屏用同一份；样式在 styles/card-stats.css。
    取到过以后连不上：内容留着、不写连接中断（顶栏说过了）；从来没取到过：读取失败加「重试」。
@@ -45,18 +46,6 @@ function Cell({
     </div>
   );
 }
-
-/* 数里的单位（k、M、%、秒、分）单独包一层，样式在 card-stats.css */
-const withUnits = (text: string) =>
-  unitParts(text).map((p, i) =>
-    p.unit ? (
-      <i className="tc-unit" key={i}>
-        {p.text}
-      </i>
-    ) : (
-      p.text
-    ),
-  );
 
 function Readout({ stats }: { stats: Stats }) {
   const { view: v, t, hour, minute } = stats;

@@ -1,6 +1,6 @@
 /* ---------- 数据统计的动画：widgets/stats/anim/ 和 ReplyChart.tsx、TokenChart.tsx 用到的几条样式 ----------
    数字 .ta-num：先写一份最终的字（.ta-num-size，看不见，只用来撑宽），数字（.ta-num-live）叠在它上面，靠左，右对齐的数字（data-align='end'）靠右；
-   所以数字空着、位数变了的时候，旁边的东西都不动。滚动期间字是白的、等宽数字、inline-block 由库的 .ll-roll 给。 */
+   所以数字空着、位数变了的时候，旁边的东西都不动。等宽数字、inline-block 由库的 .ll-roll 给；颜色照放它的地方，滚动时不变。 */
 .ta-num {
   display: inline-grid;
 }
@@ -16,18 +16,6 @@
 }
 .ta-num[data-align='end'] > .ta-num-live {
   justify-self: end;
-}
-/* token 消耗分布那一行的数：.tf-use-nums 里直接的 span 是「输入」「输出」两个字的样式（淡、小），数字不要它 */
-.tf-use-nums > .ta-num {
-  color: inherit;
-  font-family: inherit;
-  font-size: inherit;
-}
-.tf-use-nums > .ta-num[data-rolling] {
-  color: var(--ll-white);
-}
-.ta-num[data-rolling] {
-  color: var(--ll-white);
 }
 /* ---------- 鼠标移进卡片时，过去的竖条一根接一根长高（token 图里是每小时的两根一起长；数怎么来的见 widgets/stats/ticks.ts 里 WAVE_*、liftFactor）----------
    .w-card[data-lit-in] 是卡片入场（鼠标移进来、键盘焦点进来，触屏点按不算，由 shell/lit.ts 加、去掉）；有回复的竖条（data-up，含「现在」那一根）长高，

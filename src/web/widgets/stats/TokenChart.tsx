@@ -3,7 +3,6 @@ import type { CSSProperties, PointerEvent } from 'react';
 import { SLOW } from '../../lib/debug';
 import { NOW } from './anim/cues';
 import { useAnim, useTw, useTws } from './anim/engine';
-import { axisLabels } from './bins';
 import { roundTopPath } from './chart';
 import {
   Axes,
@@ -20,9 +19,10 @@ import { abbrCount } from './format';
 import type { TokenParts } from './format';
 import { TICK_SHAPE, TOKEN_GRID_CLEAR_Y, liftFactor, waveDelay } from './ticks';
 import type { Surface } from './ticks';
-import { EMPTY_H, threeParts, tokenBar, tokenBarTop, tokenGeometry, tokenReadout } from './tokens';
+import { CHART_TITLES, axisLabels } from './bins';
+import { EMPTY_H, hourSpan, tokenBar, tokenBarTop, tokenGeometry, tokenReadouts } from './tokens';
 
-/* 「每小时的 token」（桌面卡片和全屏是同一个组件）。坐标和高度在 tokens.ts。
+/* 「token 消耗趋势」（桌面卡片和全屏是同一个组件）。坐标和高度在 tokens.ts。
    - 卡片里图例在图里左上（悬停的小标签那一条），悬停时让开；全屏的图例在标题行，由外面放；
    - 鼠标移上去：这一小时那一格有一层淡的底，顶上一枚小标签写时段和三项；只到现在这一小时；
    - 卡片里鼠标移进卡片时柱子和横线照回复的图长高（同一个算法），没有 token 的小时不长；
@@ -140,8 +140,8 @@ function Plot({
       role="img"
       aria-label={
         range
-          ? `${range.label}输入 ${abbrCount(total.input)}、输出 ${abbrCount(total.out)}`
-          : `每小时的 token：今天输入 ${abbrCount(total.input)}、输出 ${abbrCount(total.out)}，现在 ${hour} 点`
+          ? `${range.label}共输入 ${abbrCount(total.input)}、输出 ${abbrCount(total.out)}`
+          : `${CHART_TITLES.token}，今天，每小时一根，共输入 ${abbrCount(total.input)}、输出 ${abbrCount(total.out)}，现在 ${hour} 点`
       }
     >
       <svg
@@ -222,8 +222,7 @@ function Plot({
           x={g.left + g.cell * (hv + 0.5)}
           width={g.width}
           hue="var(--stats-miss)"
-          text={bins ? `${bins.texts[hv]} · ${threeParts(parts[hv])}` : tokenReadout(hv, parts[hv])}
-          short={bins ? threeParts(parts[hv]) : tokenReadout(hv, parts[hv], true)}
+          texts={tokenReadouts(bins ? bins.texts[hv] : hourSpan(hv), parts[hv])}
         />
       )}
     </div>

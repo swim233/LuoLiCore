@@ -3,7 +3,7 @@ import { Seg, Title } from '@luoli/ui/controls';
 import { setPrefs, usePrefs } from '../../lib/prefs';
 import type { StatsChartKind } from '../../lib/prefs';
 import type { TodaySummary } from '../../model/types';
-import { binTitle, binUnit, rangeBins, sinceText } from './bins';
+import { CHART_TITLES, binEvery, binUnit, rangeBins, sinceText } from './bins';
 import { TokenKeys, useBoxSize } from './chart-parts';
 import { splitTokens } from './format';
 import { RANGE_HEADS } from './range';
@@ -14,9 +14,8 @@ import { tokenHourParts } from './tokens';
 import type { Stats } from './useStats';
 
 /* 数据统计里图的那一块（卡片和全屏）：标题、「回复 | token」的切换、图。选的是哪张两处共用、记在浏览器里（lib/prefs.ts）。
-   切换图、换范围以后标题、刻度马上换，新的图从底线长起来（比入场快），旧的直接没有。
+   标题只跟着看哪张图换，不随范围变。切换图、换范围以后刻度马上换，新的图从底线长起来（比入场快），旧的直接没有。
    跨天的范围一根代表多久看图有多宽（bins.ts 的 binUnit），所以在这里量。 */
-const TITLES: Record<StatsChartKind, string> = { reply: '各时段的回复', token: '每小时的 token' };
 const ITEMS: readonly (readonly [StatsChartKind, string])[] = [
   ['reply', '回复'],
   ['token', 'token'],
@@ -58,11 +57,11 @@ export function StatsChart({
     [history, t, span, unit, kind, hour],
   );
   const rangeParts = useMemo(() => bins?.list.map((b) => splitTokens(b.tokens)), [bins]);
-  const title = unit ? binTitle(unit, kind) : TITLES[kind];
+  const title = CHART_TITLES[kind];
   const extra = bins && {
     bins,
     since: sinceText(span),
-    label: `${title}：${RANGE_HEADS[range]}`,
+    label: `${title}，${RANGE_HEADS[range]}，${binEvery(bins.unit, kind)}，`,
   };
   return (
     <section ref={section} className={full ? 'tf-block' : 'tc-chart-sec'} aria-label={title}>

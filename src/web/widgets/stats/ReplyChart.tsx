@@ -3,7 +3,7 @@ import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import { SLOW } from '../../lib/debug';
 import { NOW } from './anim/cues';
 import { useAnim, useTws } from './anim/engine';
-import { axisLabels } from './bins';
+import { CHART_TITLES, axisLabels } from './bins';
 import { axisTop, maxUpTo, niceTop, roundTopPath } from './chart';
 import { Axes, ChartTip, DaySeps, HourLabels, RangeLabels, Since, useBoxSize } from './chart-parts';
 import type { RangeChart } from './chart-parts';
@@ -41,8 +41,8 @@ import type { Surface } from './ticks';
 /** 纵轴数字里一个字符的宽（估计） */
 const CHAR_W = 6.11;
 
-/* 回复的图。今天是「各时段的回复」；跨天的范围一根是几小时、一天、一周或一月，画法相同。
-   「各时段的回复」（桌面卡片和全屏是同一个组件）：细竖条，一根是一个时段真的回复数，只画到「现在」那一根。
+/* 回复的图。今天的；跨天的范围一根是几小时、一天、一周或一月，画法相同。
+   「回复趋势」（桌面卡片和全屏是同一个组件）：细竖条，一根是一个时段真的回复数，只画到「现在」那一根。
    - 全屏固定 20 分钟一根；卡片每小时几根按图的宽度定（ticks.ts 的 ticksPerHour），窗口大小变了、根数换了，直接换，不走动画；
    - 高度、亮度都按回复数：数越大越高、越亮；数是 0 的画一点点出头、最暗；还没到的时段不画；「现在」那一根白色、宽一些，落在现在的分钟上；
    - 鼠标移上去：这一根那一格有一层淡的底，这一根最亮，顶上一枚小标签「14:20–14:40 · 3」，只到「现在」那一根；
@@ -215,7 +215,9 @@ function Plot({
       onPointerLeave={() => setHover(null)}
       role="img"
       aria-label={
-        range ? `${range.label}共 ${total} 次` : `各时段的回复：今天共 ${total} 次，现在 ${hour} 点`
+        range
+          ? `${range.label}共 ${total} 次`
+          : `${CHART_TITLES.reply}，今天，每 ${60 / per} 分钟一根，共 ${total} 次，现在 ${hour} 点`
       }
     >
       <svg
@@ -251,7 +253,7 @@ function Plot({
           x={g.left + g.cell * (hv + 0.5)}
           width={g.width}
           hue="var(--ll-lit-hue)"
-          text={readout(hv)}
+          texts={[readout(hv)]}
         />
       )}
     </div>

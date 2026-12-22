@@ -161,35 +161,35 @@ export function HourLabels({ ticks, y }: { ticks: readonly HourTick[]; y: number
   ));
 }
 
-/** 悬停一格时图顶上的小标签：居中在 x，靠两头时往里挪、不伸出图外。给了 short、而整句比图还宽时换成短的 */
+/** 悬停一格时图顶上的小标签：居中在 x，靠两头时往里挪、不伸出图外。texts 是同一件事的几种写法（可以带换行），
+    依次试，用第一种不比图宽的；都宽时用最后一种 */
 export function ChartTip({
   x,
   width,
   hue,
-  text,
-  short,
+  texts,
 }: {
   x: number;
   width: number;
   hue: string;
-  text: string;
-  short?: string;
+  texts: readonly string[];
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const key = `${width}|${text}`;
-  const [tooWide, setTooWide] = useState('');
-  const useShort = short !== undefined && tooWide === key;
+  const key = `${width}|${texts[0]}`;
+  const [tried, setTried] = useState({ key: '', i: 0 });
+  const i = tried.key === key ? tried.i : 0;
+  const text = texts[i];
   useLayoutEffect(() => {
     const el = ref.current!;
-    if (short !== undefined && !useShort && el.offsetWidth > width) {
-      setTooWide(key);
+    if (i < texts.length - 1 && el.offsetWidth > width) {
+      setTried({ key, i: i + 1 });
       return;
     }
     el.style.left = Math.max(0, Math.min(width - el.offsetWidth, x - el.offsetWidth / 2)) + 'px';
   });
   return (
-    <span className="tk-tip" ref={ref}>
-      <Tag hue={hue}>{useShort ? short : text}</Tag>
+    <span className="tk-tip" ref={ref} data-lines={text.includes('\n') ? '' : undefined}>
+      <Tag hue={hue}>{text}</Tag>
     </span>
   );
 }

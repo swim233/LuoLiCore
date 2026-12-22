@@ -6,7 +6,8 @@ import {
   tokenBarTop,
   tokenGeometry,
   tokenHourParts,
-  tokenReadout,
+  tokenReadouts,
+  hourSpan,
   barLayout,
 } from './tokens';
 import { TOKEN_CARD_TOP, TOKEN_GRID_CLEAR_Y, liftFactor } from './ticks';
@@ -120,11 +121,14 @@ describe('一小时的两根', () => {
 });
 
 describe('悬停的小标签', () => {
-  it('时段和三项；放不下时只留三项', () => {
+  it('几种写法都写得出时段：一行，两行三项，两行输入和输出', () => {
     const p = { hit: 36_300, miss: 13_900, out: 2500 };
-    expect(tokenReadout(13, p)).toBe('13:00–14:00 · 命中 36.3K · 未命中 13.9K · 输出 2.5K');
-    expect(tokenReadout(23, p, true)).toBe('命中 36.3K · 未命中 13.9K · 输出 2.5K');
-    expect(tokenReadout(23, p)).toContain('23:00–24:00');
+    expect(tokenReadouts(hourSpan(13), p)).toEqual([
+      '13:00–14:00 · 命中 36.3K · 未命中 13.9K · 输出 2.5K',
+      '13:00–14:00\n命中 36.3K · 未命中 13.9K · 输出 2.5K',
+      '13:00–14:00\n输入 50.2K · 输出 2.5K',
+    ]);
+    expect(hourSpan(23)).toBe('23:00–24:00');
   });
 });
 
