@@ -26,16 +26,30 @@ import { Button } from '@luoli/ui/controls';
 - 提供 `react` 和 `react-dom`（19）。
 - 在入口引一次 `@luoli/ui/styles.css`，排在自己的样式前面。用到聊天内容、特效时，再引 `@luoli/ui/chat.css`、`@luoli/ui/fx.css`。
 - 自己的样式不要放进 `@layer`：库的样式都在层里，层外的规则天然盖过库的。
-- 字体：库只定了变量 `--ll-font-ui`、`--ll-font-mono`、`--ll-font-mono-ui`（等宽的英文数字加界面字体的中文，给输入框、编辑框这类要打中文的地方），不带字体文件。
-- 动画开关：启动时、用户拨开关时调 `setMotionMode()`（`@luoli/ui/motion`），再按 `motionOn()` 给根元素加上 `motion` 或 `still` 类，库的样式靠这两个类决定关不关动画。库不存储用户的选择。
-- 用浮层时：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
-- 用对话框（`DialogContent`、`ConfirmDialog`）时：窗体是光面，库自己写好了，不用另外加光和细线；要有抖动，启动时同样调一次 `startLitGrain()`（没调时窗体没有抖动，其余照常）。光的颜色经 `hue` 传给 `DialogContent`、`ConfirmDialog`（任何 CSS 颜色）：窗体的颜色不跟外面走，窗体自己定了 `--ll-lit-hue`（没传 `hue` 时是 `--ll-dialog-hue`），所以不管它画在页面最外层，还是落在某个窗口的 DOM 里（从装在窗口里的弹出框里再开的对话框），都不继承窗口的颜色；要什么颜色由用的地方经 `hue` 给。光从左上角来，不挪、不入场。整页暗下去（根元素 `data-lit-dim`）时窗体的光也收到三成，颜色想褪成灰蓝就把 `hue` 传成 `var(--ll-lit-dim-hue)`。
-- 用滚轮缓动、聊天气泡时：启动时各调一次 `installWheel()`、`installBubbleFrame()`。页面里有大动画时，把「现在在不在走」经 `busy` 传给它们。
-- 气泡最上面要标「转发自」「回复」时：给 `ChatBubble` 传 `quotes`（`ChatQuote[]`，一行转发、一行回复，类型在 `@luoli/ui/chat`）。库只画写好的字，来源、被回复的消息怎么变成字，由用的项目算好。
-- 气泡里要画她发出的文件时：`parts` 里放 `{ kind: 'files', groups, caption?, unsent? }`（类型 `ChatFileGroup`、`ChatFile` 在 `@luoli/ui/chat`）。库不认识核心服务的数据：分组（相册、一组文件、一组音频、单独一个）、名称、一行类型和大小（「PDF · 2.4 MB」）、显示和下载的地址（没有显示用的地址就画成「未保存」的卡片，没有下载用的地址就不出下载钮）、没发出去的几行都由用的项目算好。
-- 放进 CSS `zoom` 里时：悬停高亮、滚轮缓动、长列表、气泡外框的补间、「长开」的浮层量位置和大小时都除以元素实际的缩放，放在缩放里照常用。星尘、背景星空的画布要铺满视口，不要放进缩放里。
-- 用特效时：星空调 `sky.start(canvas, …)`，Worker 由库自己建。星尘的 Worker 要自己写一个入口文件，在里面把消息交给 `particleMessage`，建好以后传给 `fx.start(canvas, { worker })`。绕窗口一圈的流光：窗口里放一个 `<i class="ll-edge">`，要放的时候调 `edgeRun(窗口)`。
-- 用光面时：启动时调一次 `startLitGrain()`（`@luoli/ui/lit`，画抖动的噪点贴图）。窗口加 `ll-lit` 类，里面放 `<LitLayers />`（光和抖动两层）和一个 `<i class="ll-lit-line">`（里面的亮边，盖在内容上面；外面的一圈和光晕是窗口自己的阴影，要自己写 `box-shadow` 时带上 `var(--ll-lit-halo)`），这几层都要是窗口的直接子元素（入场、亮一下、暗着这些状态只管自己的直接子元素，嵌在里面的别的光面不受影响）；光的颜色、圆心写在窗口的变量上（`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`），窗口比卡片大很多或小很多时用 `--ll-lit-scale` 调两团光的大小；一页里有很多个、或者很小的光面（小舞台、胶囊）想让光不挪，加 `data-lit-still`（入场、亮一下、暗着照旧）。入场给窗口加 `data-lit-in`，什么时候加自己定；要光亮一下调 `litFlash()`。整页暗下去（比如面板和核心服务的连接断了）：根元素加 `data-lit-dim`，光收到三成、不再挪；颜色自己把 `--ll-lit-hue` 写成 `var(--ll-lit-dim-hue)`（灰蓝），暗着时别加 `data-lit-in`。
+- 字体：库只定了变量 `--ll-font-ui`、`--ll-font-mono`、`--ll-font-mono-ui`（等宽的英文数字加界面字体的中文，给要打中文的地方），不带字体文件。
+- 动画开关：启动时、用户拨开关时调 `setMotionMode()`，再按 `motionOn()` 给根元素加上 `motion` 或 `still` 类。库不存用户的选择。
+- 浮层：根元素加 `isolation: isolate`；用 toast 要在页面里挂一次 `<Toaster />`。
+- 滚轮缓动、聊天气泡：启动时各调一次 `installWheel()`、`installBubbleFrame()`。页面里有大动画时，把「现在在不在走」经 `busy` 传给它们。
+
+光面：
+
+- 启动时调一次 `startLitGrain()`，画抖动的噪点贴图。没调时没有抖动，其余照常。
+- 窗口加 `ll-lit` 类，里面放 `<LitLayers />` 和一个 `<i class="ll-lit-line">`，都要是窗口的直接子元素。自己写 `box-shadow` 时带上 `var(--ll-lit-halo)`。
+- 光的颜色、圆心、大小写在窗口的变量上：`--ll-lit-hue`、`--ll-lit-x`、`--ll-lit-y`、`--ll-lit-scale`。
+- 入场给窗口加 `data-lit-in`，亮一下调 `litFlash()`，光不挪加 `data-lit-still`（一页里有很多个、或者很小的光面用）。
+- 整页暗下去：根元素加 `data-lit-dim`，自己把 `--ll-lit-hue` 写成 `var(--ll-lit-dim-hue)`，暗着时别加 `data-lit-in`。
+- 对话框的窗体也是光面，库自己写好了。光的颜色经 `hue` 传给 `DialogContent`、`ConfirmDialog`，不传时是 `--ll-dialog-hue`，不继承所在窗口的。
+
+聊天内容：
+
+- 引用行给 `ChatBubble` 传 `quotes`，她发出的文件在 `parts` 里放 `{ kind: 'files', … }`，类型在 `@luoli/ui/chat`。库只画写好的字和给的地址，怎么分组、怎么写由用的项目算好。
+
+特效：
+
+- 星空调 `sky.start(canvas, …)`，Worker 由库自己建。
+- 星尘的 Worker 要自己写一个入口文件，在里面把消息交给 `particleMessage`，建好以后传给 `fx.start(canvas, { worker })`。
+- 绕窗口一圈的流光：窗口里放一个 `<i class="ll-edge">`，要放的时候调 `edgeRun(窗口)`。
+- 两块画布要铺满视口，不要放进 CSS `zoom` 里。别的组件放在缩放里照常用。
 
 ## 入口
 
@@ -69,17 +83,15 @@ pnpm ui:dev   # 127.0.0.1:5174
 
 展示页是库自己的开发入口，不经过面板，只在开发时跑。新的样子先摆在这里看，定了再用到项目里；顶栏能切动画开关和缩放。
 
-它是这样的（设计见 `docs/adr/0017-ui-showcase-redesign.md`）：
+一个条目一页、一个地址（`#button`），组件页三个标签：
 
-- 外壳的样式和字体（近黑的底、Geist）只在展示页里，不进库；外壳里的按钮、输入框、标签页用库的，分段选择和舞台上的几个小钮是外壳自己写的。
-- 不带地址打开到首页：一个活的演示，六张能玩的格子。
-- 一个条目一页、一个地址（`#button`），左边一列全部条目，能筛选。
-- 组件页三个标签：
-  - 预览：组件放大了摆在大舞台上，自己不会动的由一段脚本带着演示；下面是调节的格子、用法代码、属性表。
-  - 代码：引入、用法、样式。
-  - 全部状态：这个组件的各种状态（样子 × 尺寸 × 状态），核对样子时最全的地方。
-- 每个组件一份手写的定义，放在 `showcase/pages/`，用 `definePage` 写，挂在清单（`showcase/entries.tsx`）里那一行上；加一个组件的条目不写定义，类型检查报错。定义里是：舞台里摆什么、能调哪些项、演示的脚本、引入和用法代码、属性表、相关条目。属性表每一行的名字由类型检查对着组件的属性类型（`propsTable<ButtonProps>`），方法表对着对象的键（`methodsTable<typeof fx, 'fx'>`），相关条目的 id、各项的名字和值的类型也受检；类型、默认值两列是手写的。
-- 页面上的字照面板的写法：写短语，不写解释性的句子。
+- 预览：大舞台、调节的格子、用法代码、属性表。自己不会动的组件由一段脚本带着演示。
+- 代码：引入、用法、样式。
+- 全部状态：样子 × 尺寸 × 状态，核对样子时最全的地方。
+
+每个组件一份手写的定义，放在 `showcase/pages/`，用 `definePage` 写。属性表的名字、相关条目的 id、调节项的值受类型检查；类型、默认值两列是手写的，查不了。
+
+展示页的规矩见 `docs/behavior/ui-lib.md`，设计见 ADR-0017。
 
 ## 规矩
 
