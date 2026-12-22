@@ -71,6 +71,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 全屏动画减负：`.handoff/fs-lag/`
 - 今日概况的样式（会话统计）：`session-stats/`
 - 今日概况的图表（ADR-0038）：`today-charts/`
+- 「此刻」展开思考和工具调用：`.handoff/now-expand/`
 
 ## 结构
 

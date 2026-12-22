@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barView, fmtElapsed, lastReplyHint, streamTail } from './status-bar';
+import { barView, fmtElapsed, lastReplyHint } from './status-bar';
 import type { Snap, State } from './status';
 
 const snap = (state: State, over: Partial<Snap> = {}): Snap => ({
@@ -103,21 +103,6 @@ describe('上次回复那一句', () => {
     const now = new Date(2026, 11, 9, 0, 10).getTime();
     const at = new Date(2026, 11, 8, 23, 40).getTime();
     expect(lastReplyHint(at, now)).toBe('上次回复于昨天');
-  });
-});
-
-describe('正在输出的那一句', () => {
-  it('取最后一个非空的行，空白合成一个空格', () => {
-    expect(streamTail('第一行\n\n  第二行   有空格 \n')).toBe('第二行 有空格');
-  });
-  it('只留最后的部分，不在字中间切开', () => {
-    const s = '一二三四五六七八九十';
-    expect(streamTail(s, 4)).toBe('七八九十');
-    expect(streamTail('😀😀😀😀😀', 2)).toBe('😀😀');
-  });
-  it('没有字时是空的', () => {
-    expect(streamTail('')).toBe('');
-    expect(streamTail(' \n ')).toBe('');
   });
 });
 

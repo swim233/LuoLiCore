@@ -106,8 +106,19 @@
 }
 .sb-state {
   flex: none;
+  white-space: nowrap;
   color: var(--ll-fg);
   font-weight: 500;
+}
+/* 换字（swap.css）：退场的旧字叠在原处、不占宽度 */
+.sb-words {
+  position: relative;
+  display: grid;
+}
+.sb-words > .sw-i:not(.is-on) {
+  position: absolute;
+  top: 0;
+  left: 0;
 }
 .status[data-kind='work'] .sb-state {
   color: var(--ll-star);
@@ -135,32 +146,48 @@
   color: var(--ll-fg-2);
   font-weight: 500;
 }
-/* 正在输出的那一句：放不下截掉前面、留着最新的（容器 rtl，溢出的是左边；字回到 ltr），后面一个闪的光标；溢出了左边淡出（StatusButton.tsx 加 data-cut） */
-.sb-stream {
+/* 正在输出的那一句（shell/CapsuleText.tsx） */
+/* 这一格：换一行时直接换；清空时旧的很快淡掉 */
+.sb-cell {
   flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
-  direction: rtl;
-  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sb-cell > .sw-i {
+  transform: none;
+  transition: none;
+}
+.sb-cell > .sw-i.is-in {
+  animation: none;
+}
+.sb-cell:has(> .sw-i.is-on:empty) > .sw-i {
+  transition: opacity 0.1s linear;
+}
+.sb-stream {
+  display: block;
+  height: 1.5em;
+  line-height: 1.5;
+  overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-right: var(--ll-space-12);
   font-size: var(--ll-text-md);
   color: var(--ll-fg-2);
 }
-.sb-stream[data-cut] {
-  mask-image: linear-gradient(to right, transparent, #000 var(--ll-space-20));
+.sb-stream[data-kind='think'] {
+  color: var(--ll-fg-3);
 }
 .sb-text {
-  direction: ltr;
-  unicode-bidi: isolate;
+  display: block;
 }
+/* 光标不占位置（停在原来该在的地方）：不能让它自己折到下一行 */
 .sb-cursor {
-  display: inline-block;
+  position: absolute;
+  translate: 0 0.2em;
   width: 0.5em;
   height: 1.05em;
   margin-left: var(--ll-space-2);
-  vertical-align: text-bottom;
-  /* 设计稿里字和光标在一个弹性行里垂直居中：光标比字的行盒低 1.2，往上挪回去（不占布局） */
-  position: relative;
-  top: -0.09em;
   background: currentColor;
   animation: sb-blink 1.05s steps(1) infinite;
 }
@@ -171,6 +198,9 @@
 }
 .sb-time {
   flex: none;
+  /* 位数变了不挤旁边那一句（不然整句重新折行） */
+  min-width: 7ch;
+  text-align: right;
   font: 400 var(--ll-text-sm) / 1 var(--ll-font-mono);
   color: var(--ll-fg-dim);
   font-variant-numeric: tabular-nums;

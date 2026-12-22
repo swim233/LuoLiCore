@@ -166,6 +166,30 @@ export function DemoPanel() {
               >
                 断线重连（按现场重建）
               </button>
+              <button
+                className="dbtn is-wide"
+                type="button"
+                data-act="now-long"
+                title="星空观测站：长思考 → 检索历史消息和抓取网页同时调 → 短思考 → 一次出错的调用 → 回复；看「此刻」里展开的内容"
+              >
+                长思考和多个工具
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="now-long-80"
+                title="同一个剧本，第一段思考约 1500 字、每秒约 80 字"
+              >
+                长思考（中速）
+              </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="now-long-200"
+                title="同一个剧本，第一段思考约 1500 字、每秒约 200 字"
+              >
+                长思考（快速）
+              </button>
             </div>
           </section>
           <section>

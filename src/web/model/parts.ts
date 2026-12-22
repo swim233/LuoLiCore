@@ -31,7 +31,7 @@ export function textOf(row: MsgRow): string {
 /** 消息作者：用户消息有，助手消息没有 */
 export const authorOf = (row: MsgRow) => row.message.metadata?.author;
 
-/** 「此刻」里工具行的参数：实时的（服务给的 JSON 字符串，最多 200 个字符，可能被截断）和历史消息里的（对象）都用它压成一行。
+/** 「此刻」里工具行的参数：实时的（服务给的 JSON 字符串，最多 2000 字，一般仍能解析）和历史消息里的（对象）都用它压成一行。
     第一个字符串参数（如网址）原样，其余写成 名=值，如「https://example.com offset=0 mode=article」 */
 export function argsLine(input: unknown, max = 70): string {
   let v = input;
@@ -53,6 +53,17 @@ export function argsLine(input: unknown, max = 70): string {
   else s = v === undefined ? '' : (JSON.stringify(v) ?? String(v));
   s = s.replace(/\s+/g, ' ').trim();
   return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+/** 「此刻」里展开看的结果：没截短、本身是对象或数组的排成带缩进的几行。核心服务推来的是一行紧凑的 JSON，
+    历史消息那条路 toolOutput 已经排过：两条路都过一遍，刷新前后一个样子。截短了的、普通文字原样 */
+export function nowOutput<T extends { text: string; truncated: boolean }>(output: T): T {
+  if (output.truncated || !/^\s*[[{]/.test(output.text)) return output;
+  try {
+    return { ...output, text: JSON.stringify(JSON.parse(output.text), null, 2) };
+  } catch {
+    return output;
+  }
 }
 
 /** 工具结果里的文字与图片：字符串、带图片的 luoli-content、其他能转成 JSON 的值 */

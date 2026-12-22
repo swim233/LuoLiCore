@@ -1,13 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { Star4 } from '../icons';
-import { motionOn } from '../motion';
 import type { ChatLabels } from './labels';
 import { Markdown } from './Markdown';
 import { IncrementalLexer } from './markdown';
 import { hiddenTail, linkTailSpans, settleMarkdown } from './stream-md';
-import { advanceCp, cpLen, cpSpans, DROP_MS, Pacer, Spans, trimBatches } from './typing';
-import type { Batch } from './typing';
+import { useFlow } from './flow';
+import { cpLen, cpSpans, trimBatches } from './typing';
 
 /* 正在逐字输出的回复：光标打字。气泡里正在出的回复、终端里正在说的那一行用的是同一个。
    - 到达的文字排成一条队（typing.ts 的 Pacer），一个字一个字轮到：每个字的开始时刻 = max(到达的时刻, 上一个字的开始时刻 + 间隔)，
@@ -27,9 +26,6 @@ import type { Batch } from './typing';
    - 文字不是接着往后写的（这一步重新生成了、换成历史里存的文字）：直接放到头，不播。
    同一行同时挂在两处时各挂各的，各自按全文放，互不干扰。 */
 const FADE_MS = 500;
-/** 开始时刻和这一批的第一个字相差不到这么多的相邻字，包在同一个 span 里。不到一帧（144 Hz 下 6.9 ms）：这几个字本来就在同一帧出现，
- *  落下的起点最多差 8 ms（top 差不到半个像素），看不出来；好处是追赶（间隔缩到 1 ms）、切回标签页时一帧里的 span 少几倍 */
-const MERGE_MS = 8;
 
 /** 取这一处现在的光标：最后一个字出现时，用的项目（面板的星尘）按它在页面上的位置放特效 */
 export type CursorRef = () => HTMLElement | null;
@@ -78,13 +74,6 @@ export function Cursor({
 
 type Phase = 'live' | 'fade' | 'done';
 interface Run {
-  pacer: Pacer;
-  /** 最新的全文，已经放出的部分是它的前 end 个 UTF-16 单位（pacer 数的是字，这里数的是单位，advanceCp 换算） */
-  text: string;
-  end: number;
-  batches: Batch[];
-  seq: number;
-  raf: number;
   /** 回复已经结束，光标还要停多久（毫秒，从最后一个字出现算起） */
   ended: boolean;
   lingerMs: number;
@@ -92,9 +81,9 @@ interface Run {
   reported: boolean;
   timer: ReturnType<typeof setTimeout> | 0;
   lexer: IncrementalLexer;
-  /** 已经到达的全文里不占放字时间的字（链接的网址） */
-  free: Spans;
 }
+/** 回复里链接的网址不占放字的时间（useFlow 的 free；别处要和这里同一个节奏时用） */
+export const replyFree = (text: string) => cpSpans(text, linkTailSpans(text));
 
 export function Typed({
   streamId,
@@ -105,6 +94,7 @@ export function Typed({
   onRevealed,
   labels,
   cursor: shape,
+  unsettled,
 }: {
   /** 这一处逐字输出的标识（光标上的 data-stream） */
   streamId: string;
@@ -120,29 +110,22 @@ export function Typed({
   labels?: Partial<ChatLabels>;
   /** 光标的样子：默认一颗星；终端里用 block（块） */
   cursor?: CursorShape;
+  /** 末尾同时最多这么几个字没落定（见 flow.ts）；不写时每个字都完整地落 */
+  unsettled?: number;
 }) {
   const run = useRef<Run | null>(null);
   if (!run.current) {
     run.current = {
-      pacer: new Pacer(cpLen(text)),
-      text,
-      end: text.length,
-      batches: [],
-      seq: 0,
-      raf: 0,
       ended: false,
       lingerMs: 0,
       reported: !streaming,
       timer: 0,
       lexer: new IncrementalLexer(),
-      free: new Spans(),
     };
   }
   const r = run.current;
-  const [view, setView] = useState<{ end: number; fresh: Batch[] }>({
-    end: text.length,
-    fresh: [],
-  });
+  /* 排队、每帧放字（flow.ts）。要在下面盯着 view 的那个 effect 前面调 */
+  const { view, pacer, free } = useFlow(text, { free: replyFree, unsettled });
   /* 挂上来时回复早就结束、光标也停够了（虚拟列表把行重新挂上）：直接是静态的 */
   const [phase, setPhase] = useState<Phase>(
     !streaming && lingerUntil <= Date.now() ? 'done' : 'live',
@@ -153,14 +136,13 @@ export function Typed({
   revealed.current = onRevealed;
   const cursorEl = useRef<HTMLSpanElement | null>(null);
   const getCursor = useRef<CursorRef>(() => cursorEl.current).current;
-  const commit = () => setView({ end: r.end, fresh: r.batches });
   const stopTimer = () => {
     if (r.timer) clearTimeout(r.timer);
     r.timer = 0;
   };
   /* 队列放完、回复也结束了：光标再停 lingerMs，淡出，交给静态的 */
   const settle = () => {
-    if (!r.ended || r.timer || r.pacer.pending > 0) return;
+    if (!r.ended || r.timer || pacer.pending > 0) return;
     r.timer = setTimeout(() => {
       setPhase('fade');
       r.timer = setTimeout(() => {
@@ -172,60 +154,13 @@ export function Typed({
   };
   /* 回复结束了、队列也放空了（最后一个字刚出现）：通知一次，光标开始计停留的时间 */
   const drained = () => {
-    if (!r.ended || r.pacer.pending > 0) return;
+    if (!r.ended || pacer.pending > 0) return;
     if (!r.reported) {
       r.reported = true;
       revealed.current?.(getCursor);
     }
     settle();
   };
-  const tick = (now: number) => {
-    r.raf = 0;
-    const before = r.pacer.shown;
-    const starts = r.pacer.advance(now, r.free);
-    const released = r.pacer.shown - before; // 比 starts 多出来的是不占时间的字
-    // 落完的字：和新出现的一起更新（没有新字时等全落完再清，不白白每帧重画）
-    const cutoff = now - DROP_MS;
-    const alive = r.batches.filter((b) => b.at > cutoff);
-    if (released > 0) {
-      r.end = advanceCp(r.text, r.end, released);
-      for (const t of starts) {
-        // 开始时刻早于 DROP_MS 以前的，落下的时间已经过完（切回标签页，一次轮到一大堆）：直接是普通文字，不建 span
-        if (t <= cutoff) continue;
-        const last = alive.at(-1);
-        if (last && t - last.at < MERGE_MS) alive[alive.length - 1] = { ...last, n: last.n + 1 };
-        else alive.push({ id: ++r.seq, n: 1, at: t });
-      }
-      r.batches = alive;
-      commit();
-    } else if (r.batches.length && !alive.length) {
-      r.batches = [];
-      commit();
-    }
-    if (r.pacer.pending > 0 || r.batches.length) r.raf = requestAnimationFrame(tick);
-  };
-  const kick = () => {
-    if (r.raf) return;
-    r.raf = requestAnimationFrame(tick);
-  };
-
-  /* 新到的文字：进队列（关了动画、不是接着往后写的直接放到头） */
-  useLayoutEffect(() => {
-    const prev = r.text;
-    if (text === prev) return;
-    r.text = text;
-    r.free = cpSpans(text, linkTailSpans(text));
-    if (!text.startsWith(prev) || !motionOn()) {
-      r.pacer.snap(cpLen(text));
-      r.end = text.length;
-      r.batches = [];
-      commit();
-      return;
-    }
-    r.pacer.arrive(cpLen(text), performance.now());
-    kick();
-  }, [text]);
-
   /* 每次渲染完：回复结束了、队列也放空了，就是最后一个字刚出现（光标已经在它后面） */
   useLayoutEffect(() => {
     drained();
@@ -250,7 +185,6 @@ export function Typed({
 
   useEffect(
     () => () => {
-      if (r.raf) cancelAnimationFrame(r.raf);
       stopTimer();
     },
     [],
@@ -263,12 +197,12 @@ export function Typed({
   );
   if (phase === 'done') return <Markdown text={text} labels={labels} />;
   // 回复结束、全部放完：用原文（和结束后的静态显示完全一样）；还在放的时候改一遍，排版只往前走
-  const whole = !streaming && r.pacer.pending === 0;
+  const whole = !streaming && pacer.pending === 0;
   const lexed = r.lexer.lex(whole ? shown : settleMarkdown(shown));
   // 落下的动画对「显示出来的最后几个字」：末尾没显示的字（结尾的符号、压住的符号、换行）的时刻要去掉；
   // 链接的网址本来就不在时刻里（不占放字的时间）
   const hidden = hiddenTail(shown, lexed);
   const end = cpLen(shown);
-  const fresh = trimBatches(view.fresh, hidden - r.free.count(end - hidden, end));
+  const fresh = trimBatches(view.fresh, hidden - free.count(end - hidden, end));
   return <Markdown text={shown} tokens={lexed} tail={cursor} fresh={fresh} labels={labels} />;
 }

@@ -13,6 +13,7 @@ import type {
   LiveState,
   LiveTask,
   LiveTool,
+  LiveToolOutput,
   ServiceStatus,
 } from '../../server/types';
 
@@ -191,7 +192,7 @@ class MockLive {
       step: this.step(convId),
       callId,
       name,
-      input: json.length > 200 ? json.slice(0, 199) + '…' : json,
+      input: json.length > 2000 ? json.slice(0, 1999) + '…' : json,
       ...mockTitleOf(name),
       ...(summary ? { summary } : {}),
       startedAt: iso(at),
@@ -218,7 +219,7 @@ class MockLive {
     convId: string,
     callId: string,
     result:
-      | { ok: true; images?: ImageInfo[]; summary?: string }
+      | { ok: true; images?: ImageInfo[]; summary?: string; output?: LiveToolOutput }
       | { ok: false; error: string; summary?: string },
   ): number {
     const r = this.need(convId)!;
@@ -231,6 +232,7 @@ class MockLive {
     if (result.summary) part.summary = result.summary;
     if (result.ok) {
       if (result.images?.length) part.images = result.images;
+      if (result.output) part.output = result.output;
     } else part.error = result.error;
     const running = r.parts.filter(
       (p): p is LiveTool => p.type === 'tool' && p.endedAt === undefined,
@@ -248,6 +250,7 @@ class MockLive {
         ok: part.ok,
         ...(part.error !== undefined ? { error: part.error } : {}),
         ...(part.images ? { images: part.images } : {}),
+        ...(part.output ? { output: part.output } : {}),
         ...(part.title ? { title: part.title } : {}),
         ...(part.summary ? { summary: part.summary } : {}),
       },

@@ -130,13 +130,15 @@ export interface ToolSpec {
   chars?: number;
   ok?: boolean;
   image?: ImagePart | null;
+  /** 结果的正文；不写时按 summary 补到 chars 个字符 */
+  output?: string;
 }
 /** 一次 fetch 工具调用：真实的 part（结果文字最多 2000 个字符，带图片的是 luoli-content），加图片与结果长度的信息；
     summary、ms、image 是「此刻」还在读的演示字段 */
 export function toolPart(callId: string, t: ToolSpec) {
   const images: Record<string, ImageInfo | null> = {};
   const tools: Record<string, ToolResultInfo> = {};
-  const full = t.chars || 1830;
+  const full = t.chars || t.output?.length || 1830;
   const durationMs = t.ms || 800;
   if (t.ok === false) {
     const errorText = '抓取失败：HTTP 404';
@@ -159,7 +161,7 @@ export function toolPart(callId: string, t: ToolSpec) {
       tools,
     };
   }
-  const text = toolBody(t.summary, Math.min(full, 2000));
+  const text = t.output?.slice(0, 2000) ?? toolBody(t.summary, Math.min(full, 2000));
   let output: unknown = text;
   if (t.image) {
     output = {
@@ -198,7 +200,7 @@ export function toolPart(callId: string, t: ToolSpec) {
   };
 }
 /** 别的工具的一次调用（演示记忆等工具）：参数、结果的文字、核心服务给的摘要 */
-interface CallSpec {
+export interface CallSpec {
   name: string;
   input: Record<string, unknown>;
   output: string;
@@ -206,7 +208,7 @@ interface CallSpec {
   ms?: number;
 }
 /** 别的工具的一次成功的调用：真实的 part，加结果长度、显示名、摘要、耗时 */
-function callPart(callId: string, c: CallSpec) {
+export function callPart(callId: string, c: CallSpec) {
   const info: ToolResultInfo = {
     chars: c.output.length,
     truncated: false,

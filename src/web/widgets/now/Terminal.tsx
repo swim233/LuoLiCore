@@ -1,21 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  colorOf,
-  Hl,
-  Markdown,
-  Pic,
-  Term,
-  TermDay,
-  TermResult,
-  TermRow,
-  TermSum,
-  TermTool,
-  Typed,
-} from '@luoli/ui/chat';
-import { Chevron, Spinner } from '@luoli/ui/controls';
-import { EASE_OUT_CSS } from '@luoli/ui/easing';
+import { colorOf, Hl, Markdown, Pic, Term, TermDay, TermRow, Typed } from '@luoli/ui/chat';
+import { bezierAt, EASE_OUT, EASE_OUT_CSS } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
 import { isSliding } from '@luoli/ui/slide';
 import { isWheeling } from '@luoli/ui/wheel';
@@ -28,6 +15,9 @@ import { nowModel } from '../../model/nowModel';
 import type { Line, Session } from '../../model/nowModel';
 import { useDayNow } from './hooks';
 import { pushAmount } from './push';
+import { ThinkBody, ToolBody } from './TermDetail';
+import type { Host, OnRowStep, OnView } from './TermDetail';
+import { PUSH_MS, UNSETTLED } from './grow';
 import { memoryToKeep } from './term-memory';
 import type { TermMemory } from './term-memory';
 import { withDays } from './term-days';
@@ -41,10 +31,9 @@ import { stardustAt } from './stardust';
    视野里的行不跳；离底超过可见高度的三分之一时右下角浮出「到底部」的钮（components/JumpDown.tsx，会话的时间线也用它），点了回到最底下、恢复贴底。
    换到别的全屏再回来：往上翻着的话，回来时停在原来看的那一行（每个会话各记一份，记在模块里，termMemory）。
    换日的分隔（库的 TermDay，放在哪几行前面见 term-days.ts）和行一样是虚拟列表里的一项（排、量高度、认位置都用项的 id；分隔的 id 只由那一天决定），
-   但它不是消息：不算进行，「到底部」的钮、停在底部、记着的最后一行都只看行；上推时它跟着它那一天的第一行（那一行是新来的，它也算新来的）。 */
+   但它不是消息：不算进行，「到底部」的钮、停在底部、记着的最后一行都只看行；上推时它跟着它那一天的第一行（那一行是新来的，它也算新来的）。
+   思考行、工具行能展开（TermDetail.tsx），高度一帧一帧地过渡（grow.tsx），这些变高不走上推。用户点开合时行头留在原处（toggleView）：收起后下面的内容不够滚时行区域先垫着高度（hold），往上翻时放掉。 */
 const animated = new Set<string>(); // 已经放过淡入的行：虚拟滚动把它重新挂上时不重放
-/* 上推（新行进来、末尾的行变长时整体往下挪回去再推回原位）的参数 */
-const PUSH_MS = 300;
 /* 窗口宽度变了（形变、调整大小、进出全屏）：折行变了，行高跟着变，之后这么久内的变高不上推 */
 const RESIZE_QUIET_MS = 400;
 /* 离底小于这么多像素算停在底部。比会话时间线的 80px 小：这里一行才 22px，往上翻一两行就该算离开了 */
@@ -76,6 +65,7 @@ function StreamBody({
     <Typed
       streamId={convId}
       cursor="block"
+      unsettled={UNSETTLED}
       text={text}
       streaming={!!line.streaming}
       lingerUntil={line.lingerUntil || 0}
@@ -87,43 +77,23 @@ function StreamBody({
   );
 }
 
-function ThinkBody({ line }: { line: Line }) {
-  const [open, setOpen] = useState(!!line.open);
-  if (!line.done) return <>思考中…</>;
-  if (line.aborted && !line.text) return <>思考被中止</>; /* 没有内容：不给展开箭头 */
-  const label = line.aborted ? '思考被中止' : line.sec ? `思考了 ${line.sec} 秒` : '思考过程';
-  return (
-    <>
-      <button
-        className="tl-think"
-        type="button"
-        aria-expanded={open}
-        onClick={() => {
-          line.open = !open;
-          setOpen(!open);
-        }}
-      >
-        {label}
-        <Chevron />
-      </button>
-      <span className="tl-think-text" hidden={!open}>
-        {line.text}
-      </span>
-    </>
-  );
-}
-
 /* 终端里的一行 */
 const TermLine = memo(function TermLine({
   line,
   ver,
   isNew,
   convId,
+  host,
+  onView,
+  onRowStep,
 }: {
   line: Line;
   ver: number;
   isNew: boolean;
   convId: string;
+  host: Host;
+  onView: OnView;
+  onRowStep: OnRowStep;
 }) {
   const [settled, setSettled] = useState(false);
   const assistantName = useAssistantName();
@@ -173,42 +143,16 @@ const TermLine = memo(function TermLine({
         )}
       </TermRow>
     );
-  if (line.kind === 'tool') {
-    /* 工具按名字通用显示：进行中是工具名加参数的前一截；结束后是成功或出错、耗时，出错时再加错误的一句话，结果里有图就带缩略图 */
-    const bad = line.ok === false;
-    const name = <TermTool>{line.toolName || '工具'}</TermTool>;
+  if (line.kind === 'tool')
     return (
       <TermRow kind="tool" className={cls} time={time} who={who}>
-        {!line.done ? (
-          <>
-            正在调用 {name} <TermSum>{line.label}…</TermSum>
-            <Spinner className="spin" />
-          </>
-        ) : (
-          <>
-            {bad ? '调用出错 ' : '调用了 '}
-            {name} <TermSum>{line.label}</TermSum>{' '}
-            <TermResult bad={bad} className="is-new">
-              {bad ? '×' : '✓'}
-              {line.ms !== undefined && ` ${(line.ms / 1000).toFixed(1)}s`}
-            </TermResult>
-            {bad && line.error && <span className="tl-sum is-bad">└ {line.error}</span>}
-            {line.images && line.images.length > 0 && (
-              <span className="tl-pics">
-                {line.images.map((img, i) => (
-                  <Pic key={i} info={img} box={84} fallback={[84, 58]} />
-                ))}
-              </span>
-            )}
-          </>
-        )}
+        <ToolBody line={line} host={host} onView={onView} onRowStep={onRowStep} />
       </TermRow>
     );
-  }
   if (line.kind === 'think')
     return (
       <TermRow kind="dim" className={cls} time={time}>
-        <ThinkBody line={line} />
+        <ThinkBody line={line} convId={convId} host={host} onView={onView} onRowStep={onRowStep} />
       </TermRow>
     );
   /* 状态（等待合并、重试、出错、任务触发……）和统计（用时、用量；没有时间和记号，字对在正文那一列） */
@@ -230,7 +174,7 @@ const TermLine = memo(function TermLine({
 const termMemory = new Map<string, TermMemory>();
 
 /** host：终端放在哪。col 是全屏的主栏（终端自己是栏的滚动区，栏头盖在上面，「到底部」的钮浮在栏的右下角）；pane 是小窗里的窗格（滚动区是窗格的，钮浮在窗格的下浮层里） */
-export function Terminal({ session, host = 'pane' }: { session: Session; host?: 'col' | 'pane' }) {
+export function Terminal({ session, host = 'pane' }: { session: Session; host?: Host }) {
   const clipRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const [, bump] = useState(0);
@@ -265,6 +209,15 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   const viewH = view.h;
   const geom = useRef(view);
   geom.current = view;
+  /* 行区域至少这么高：收起了展开的内容以后，下面不够滚时靠它让行头留在原处 */
+  const [hold, setHold] = useState(0);
+  /* 点开合以后离底很近、但没有正好在底：等下一次新内容来了再回到贴底（当场贴过去行头就动了） */
+  const rejoin = useRef(false);
+  const quietUntil = useRef(0);
+  /* 高度正在过渡、刚走了一帧的行：这一帧的变高不算进上推 */
+  const gliding = useRef(new Set<string>());
+  /* 用户点的开合正在过渡：点的时候的滚动位置，收起时行头已经滚出视野的话要带回到哪 */
+  const toggling = useRef<{ id: string; top: number; headTop?: number } | null>(null);
   const virt = useVirtualizer({
     count: items.length,
     getScrollElement: () => clipRef.current,
@@ -286,9 +239,15 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     const off = nowModel.sub((type, convId, line) => {
       if (convId !== session.convId) return;
       if (type === 'add' && line) live.current.add(line.id);
+      if (rejoin.current && (type === 'add' || type === 'think' || type === 'delta')) {
+        rejoin.current = false;
+        stick.current = true;
+      }
       if (type === 'add' || type === 'seed' || type === 'reset') {
         bump((n) => n + 1);
-      } else if (type === 'update' && line) {
+      } else if ((type === 'update' || type === 'view') && line) {
+        /* 开合是用户点的，不上推（另一处终端里点的也一样） */
+        if (type === 'view') quietUntil.current = performance.now() + RESIZE_QUIET_MS;
         vers.current.set(line.id, (vers.current.get(line.id) || 0) + 1);
         bump((n) => n + 1);
       }
@@ -376,6 +335,9 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     const byUser =
       pressed.current || performance.now() - userAt.current < USER_MS || isWheeling(clip);
     if (byUser) {
+      rejoin.current = false;
+      /* 垫着的高度滚出视野多少放掉多少 */
+      if (hold) setHold((h) => Math.min(h, Math.ceil(top + geom.current.h)));
       const near = bottomTop() - top < STICK_PX;
       const next = up ? false : near ? true : stick.current;
       if (next !== stick.current) {
@@ -404,9 +366,69 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   /* 点「到底部」：回到最底下，恢复贴底。近的平滑滚过去，远的先跳到离底一屏的地方再滑完；滚的途中内容还在长，每一帧重算目标；用户自己操作（滚轮、点按、触摸、按键）就放手 */
   const toLatest = () => {
     const clip = clipRef.current!;
+    flushSync(() => setHold(0));
     stick.current = true;
     jumpToBottom(clip, { bottom: bottomTop });
   };
+  /* 用户点开、收起、显示全部：被点的那一行的行头留在原处（贴底时也是），之后离底近的照旧贴底。
+     行在虚拟列表里按自己的起点定位，上面的行不变它就不动，要防的只是贴底把它推上去、内容变矮时浏览器把滚动位置夹回来。
+     例外：行头已经滚到上面看不见了（点的是长内容末尾的「收起」），变矮时把行头带回顶上，不然点完落在很后面的行上 */
+  const toggleView = (line: Line, next: Pick<Line, 'open' | 'all'>) => {
+    const clip = clipRef.current!;
+    const i = items.findIndex((x) => x.id === line.id);
+    const before = virt.measurementsCache[i];
+    if (!before) return;
+    const top = clip.scrollTop;
+    const headHidden = before.start - top < geom.current.top - 0.5;
+    const closing = next.open === false || (next.open === undefined && next.all === false);
+    stick.current = false;
+    rejoin.current = false;
+    quietUntil.current = performance.now() + RESIZE_QUIET_MS;
+    toggling.current = {
+      id: line.id,
+      top,
+      headTop: headHidden && closing ? before.start - geom.current.top : undefined,
+    };
+    flushSync(() => {
+      setHold(Math.ceil(top + geom.current.h));
+      nowModel.setView(session.convId, line, next);
+    });
+    /* 关了动画：当场到位 */
+    if (!motionOn()) rowStep(line, 1);
+  };
+  /* 展开内容的高度走了一帧（grow.tsx）：不等 ResizeObserver，当场把新行高交给虚拟器，同一帧里下面的行、滚动位置跟上 */
+  const rowStep = (line: Line, p: number) => {
+    const clip = clipRef.current;
+    const i = items.findIndex((x) => x.id === line.id);
+    const row = rowsRef.current?.querySelector<HTMLElement>(`:scope > [data-index="${i}"]`);
+    if (!clip || !row) return;
+    const t = toggling.current?.id === line.id ? toggling.current : null;
+    gliding.current.add(line.id);
+    flushSync(() => {
+      virt.resizeItem(i, parseFloat(getComputedStyle(row).height));
+      bump((n) => n + 1);
+    });
+    if (!t) return;
+    /* 虚拟器对起点在视野上面的行会自己改滚动位置，按点的时候的改回来 */
+    clip.scrollTop =
+      t.headTop === undefined ? t.top : t.top + (t.headTop - t.top) * bezierAt(EASE_OUT, p);
+    lastTop.current = clip.scrollTop;
+    if (p >= 1) {
+      toggling.current = null;
+      const below = bottomTop() - clip.scrollTop;
+      if (below < 1) stick.current = true;
+      else if (below < STICK_PX) rejoin.current = true;
+      remember();
+    }
+    captureAnchor();
+    updateFar();
+  };
+  const toggleRef = useRef(toggleView);
+  toggleRef.current = toggleView;
+  const onView = useCallback<OnView>((line, next) => toggleRef.current(line, next), []);
+  const stepRef = useRef(rowStep);
+  stepRef.current = rowStep;
+  const onRowStep = useCallback<OnRowStep>((line, p) => stepRef.current(line, p), []);
   /* 行区域的高度变了（行高量出来、折行变了）时，停在底部的跟着重新贴底。
      关了动画（或系统「减少动态效果」）时窗口不形变，挂上以后的渲染次数少：量出真实行高后虚拟器不再触发渲染，
      挂上时贴底用的是量之前的总高，终端停在最上面。开着动画时窗口的形变多触发了几次渲染，把这个问题盖住了 */
@@ -442,7 +464,6 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   const prevSizes = useRef(new Map<string, number>());
   const prevTotal = useRef(0);
   const prevWidth = useRef(-1);
-  const quietUntil = useRef(0);
   useLayoutEffect(() => {
     const clip = clipRef.current!;
     const rows = rowsRef.current;
@@ -472,8 +493,10 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
     const no = commitNo.current++;
     const now = performance.now();
     const width = clip.clientWidth;
-    if (prevWidth.current >= 0 && Math.abs(width - prevWidth.current) > 0.5)
+    if (prevWidth.current >= 0 && Math.abs(width - prevWidth.current) > 0.5) {
       quietUntil.current = now + RESIZE_QUIET_MS;
+      if (hold) setHold(0);
+    }
     prevWidth.current = width;
     const sizes = new Map<string, number>();
     items.forEach((x, i) => sizes.set(x.id, virt.measurementsCache[i]?.size ?? 0));
@@ -483,6 +506,11 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       const next = items[i + 1];
       if ('day' in x && next && live.current.has(next.id)) pushLive.add(x.id);
     });
+    /* 高度在过渡的行自己一帧帧地长，不再上推 */
+    for (const id of gliding.current) {
+      if (prevSizes.current.has(id)) prevSizes.current.set(id, sizes.get(id) ?? 0);
+    }
+    gliding.current.clear();
     const dy = pushAmount({
       ids: items.map((x) => x.id),
       sizes,
@@ -493,28 +521,27 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
       gap: virt.options.gap,
     });
     prevSizes.current = sizes;
-    /* 行不满一屏时从顶上排，不用滚，也不上推；这一次刚好排满（总高超过可放行的高度）时，只推超出的那一截 */
+    /* 行不满一屏时从顶上排，不用滚，也不上推；这一次刚好排满（总高超过可放行的高度）时，只推超出的那一截。
+       垫着高度时（hold）同理：新内容先填进空着的地方，超过了才滚 */
     const totalNow = virt.getTotalSize();
-    const wasFull = prevTotal.current >= geom.current.h;
+    const floor = Math.max(geom.current.h, hold);
+    const wasFull = prevTotal.current >= floor;
     prevTotal.current = totalNow;
-    const pushDy = wasFull ? dy : Math.min(dy, Math.max(0, totalNow - geom.current.h));
+    const pushDy = wasFull ? dy : Math.min(dy, Math.max(0, totalNow - floor));
     for (const k of bornAt.current.keys()) if (!sizes.has(k)) bornAt.current.delete(k);
     for (const k of live.current) if (!sizes.has(k)) live.current.delete(k);
-    if (
-      pushDy > 0.5 &&
-      stuck &&
-      now >= quietUntil.current &&
-      motionOn() &&
-      rows &&
-      clip.isConnected &&
-      mounted.current
-    ) {
+    const moving =
+      stuck && now >= quietUntil.current && motionOn() && clip.isConnected && mounted.current;
+    if (moving && pushDy > 0.5 && rows) {
       /* 和第 4.1 版一样：从「此刻还没推完的偏移」再加上这次变高的量出发，推回 0。
          不能直接从 dy 开始：新行先按估计的高度挂上、量出真高度后又变一次，后一次的动画会顶掉前一次，整行的上推就只剩下零头 */
       const cur = new DOMMatrixReadOnly(getComputedStyle(rows).transform).m42 || 0;
+      /* 起点不能超过已经滚过的量：内容从不满一屏变成超过一屏时，整体最多挪回没滚时的位置。
+         一次长高很多的行（展开着的参数、结果）先按估计高度排、量出来又变一次，不夹住会把整屏先往下甩一截 */
+      const from = Math.min(cur + pushDy, clip.scrollTop);
       push.current?.cancel();
       push.current = rows.animate(
-        [{ transform: `translateY(${cur + pushDy}px)` }, { transform: 'translateY(0px)' }],
+        [{ transform: `translateY(${from}px)` }, { transform: 'translateY(0px)' }],
         { duration: PUSH_MS, easing: EASE_OUT_CSS },
       );
     }
@@ -551,7 +578,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
           ref={rowsRef}
           style={{
             position: 'relative',
-            height: Math.max(total, viewH),
+            height: Math.max(total, viewH, hold),
             left: 'auto',
             right: 'auto',
             bottom: 'auto',
@@ -583,6 +610,9 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
                     ver={vers.current.get(item.id) || 0}
                     isNew={isNew}
                     convId={session.convId}
+                    host={host}
+                    onView={onView}
+                    onRowStep={onRowStep}
                   />
                 ) : (
                   <TermDay value={item.day} now={dayNow} />

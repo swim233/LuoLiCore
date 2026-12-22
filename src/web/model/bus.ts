@@ -1,6 +1,6 @@
 import type { Conversation, ImageInfo, MsgRow } from './types';
 import type { Snap } from './status';
-import type { LiveState, LiveTask, MemoryMergeResult } from '../../server/types';
+import type { LiveState, LiveTask, LiveToolOutput, MemoryMergeResult } from '../../server/types';
 
 /* 事件总线：数据层（db、status、nowModel）和部件之间的事件。服务端推来的事件由数据源转成这里的事件（live-feed.ts、sync.ts），部件不直接认服务的事件。
    下面每个事件什么时候发、谁发；带哪些字段只在 BusEvents 的类型里写。
@@ -14,6 +14,7 @@ import type { LiveState, LiveTask, MemoryMergeResult } from '../../server/types'
      reply:info     replyInfo.ts 发：这个会话进行中的回复的详情（思考秒数、工具摘要与耗时、排队）变了
      reply:cancel   等待合并被放弃，不回复了
      reply:think    开始一段思考
+     reply:thinkDelta 思考逐段到
      reply:thinkEnd 这段思考结束
      reply:delta    输出了一段文字
      tool:start     一次工具调用开始
@@ -74,6 +75,8 @@ export interface BusEvents {
   'reply:cancel': { convId: string };
   /** step：第几步（live 事件里的）；没有时不记步数 */
   'reply:think': { convId: string; replyId: string; part?: number; at?: number; step?: number };
+  /** 思考逐段到：part 是第几段，text 是这一段新增的字 */
+  'reply:thinkDelta': { convId: string; replyId: string; part: number; text: string };
   'reply:thinkEnd': { convId: string; replyId: string; sec: number; text: string };
   'reply:delta': {
     convId: string;
@@ -97,6 +100,8 @@ export interface BusEvents {
     at?: number;
     /** 第几步（服务事件里的 step，一步是向模型发一次请求）：「此刻」右栏的步数 */
     step?: number;
+    /** 参数（服务给的 JSON 字符串，可能被截断） */
+    input?: string;
   };
   'tool:end': {
     convId: string;
@@ -107,6 +112,7 @@ export interface BusEvents {
     error?: string;
     images?: ImageInfo[];
     summary?: string;
+    output?: LiveToolOutput;
   };
   'reply:retry': {
     convId: string;

@@ -665,27 +665,101 @@ body::before {
   height: 58px;
   font-size: var(--ll-text-xs);
 }
-.tl-think {
+/* 思考行、工具行的行头（widgets/now/TermDetail.tsx）：能展开的是按钮，整行的字都能点；占一整块，内容排在它下面 */
+.tl-head {
   all: unset;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+button.tl-head {
   cursor: pointer;
+}
+.ll-trow[data-kind='dim'] .tl-head {
   color: var(--ll-fg-dim);
 }
-.tl-think:hover {
+.ll-trow[data-kind='dim'] button.tl-head:hover {
   color: var(--ll-fg-2);
 }
-.tl-think:focus-visible {
+.tl-head > .ll-chev {
+  margin-left: var(--ll-space-2);
+  vertical-align: middle;
+  color: var(--ll-fg-dim);
+}
+button.tl-head:hover > .ll-chev {
+  color: var(--ll-fg);
+}
+.tl-head:focus-visible,
+.tl-more:focus-visible {
   outline: var(--ll-focus-w) solid var(--ll-accent);
   outline-offset: var(--ll-focus-gap);
-  border-radius: 3px;
+  border-radius: var(--ll-radius-xs);
 }
-/* 文字按钮里的小箭头：盒紧挨着字，图形（盒里左边空 4.1）离字约 4，同设计稿的「›」；库的 Chevron 自己不带 margin */
-.tl-think-text {
-  display: block;
-  margin: 2px 0 2px;
-  padding-left: 1.2ch;
-  border-left: 1px solid color-mix(in srgb, var(--ll-fg-dim) 50%, transparent);
+/* 展开的内容：嵌进去的面（库的 .ll-inset 小号），字淡。比洛璃说的话淡，扫一眼先看到的仍是她的回复。
+   外层 .tl-grow、里层（grow.tsx）管高度过渡：里层 flow-root，内容的外边距算在高度里 */
+.tl-grow > div {
+  display: flow-root;
+}
+.tl-detail {
+  margin-block: var(--ll-space-2);
+  padding: var(--ll-space-8) var(--ll-space-12);
   color: var(--ll-fg-dim);
-  font-style: normal;
+}
+.tl-key {
+  color: var(--ll-fg-3);
+}
+.tl-new {
+  animation: tl-fade 0.3s var(--ll-ease-out);
+}
+@keyframes tl-fade {
+  from {
+    opacity: 0;
+  }
+}
+.tl-k {
+  font-size: var(--ll-text-xs);
+  font-weight: 500;
+  color: var(--ll-fg-3);
+}
+/* 限高的一块：思考用界面字，参数和结果（data-mono）用等宽的英文数字加界面字的中文（多是整段的中文，等宽字体的汉字间距太大）。裁掉了的那一边淡出 */
+.tl-clip {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  line-height: 1.6;
+  max-height: calc(var(--tl-lines) * 1lh);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tl-clip > div {
+  flex: none;
+}
+.tl-clip[data-mono] {
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-sm);
+}
+.tl-clip[data-anchor='end'] {
+  justify-content: flex-end;
+}
+.tl-clip[data-all] {
+  max-height: none;
+}
+.tl-clip[data-cut][data-anchor='start'] {
+  mask-image: linear-gradient(to bottom, var(--ll-mask) calc(100% - 1.6lh), transparent);
+}
+.tl-clip[data-cut][data-anchor='end'] {
+  mask-image: linear-gradient(to top, var(--ll-mask) calc(100% - 1.6lh), transparent);
+}
+.tl-more {
+  all: unset;
+  display: block;
+  width: fit-content;
+  cursor: pointer;
+  font-size: var(--ll-text-sm);
+  color: var(--ll-fg-3);
+}
+.tl-more:hover {
+  color: var(--ll-fg);
 }
 /* 终端里的洛璃：等宽字、行距 1.6，排版跟着收紧 */
 .term .ll-trow-body .ll-md-p {

@@ -5,11 +5,32 @@ import type { LiveTask } from '../../server/types';
 import { mockLive, mockStatus } from './mock-live';
 import { DECIDE_MARKER, watchEventText, watchFailedText } from './mock-monitor';
 import { mockServer as server, svgImage } from './mock-server';
-import { UIDS, U, imgPart, toolPart, toolSummary } from './seed';
+import { toolOutput } from '../model/parts';
+import { NOW_LONG, nowLongAt } from './now-long';
+import { UIDS, U, callPart, imgPart, toolPart, toolSummary } from './seed';
+import type { CallSpec } from './seed';
 import { sentCall, sentCase } from './seed-files';
 import type { SentCaseName } from './seed-files';
 
 /* 模拟 bot 的剧本 */
+/** 一次 fetch；wait 是从这一步开始调用起多久结束 */
+export interface ScriptFetch {
+  url: string;
+  ms: number;
+  summary: string;
+  image?: ImagePart;
+  chars?: number;
+  wait?: number;
+  output?: string;
+  /** 工具出错：错误说明（模型看到的第一行） */
+  fail?: string;
+}
+/** 别的工具的一次成功的调用 */
+type ScriptCall = CallSpec & { wait?: number };
+export interface ScriptStep {
+  think?: { ms: number; text: string };
+  tools?: (ScriptFetch | ScriptCall)[];
+}
 /** 这条消息转发自哪里、回复了哪一条（Telegram） */
 type MsgMarks = Pick<NonNullable<NewMessage['meta']>, 'forward' | 'replyTo'>;
 export interface Script {
@@ -19,16 +40,9 @@ export interface Script {
   wait?: number;
   retry?: number;
   think?: { ms: number; text: string };
-  tool?: {
-    url: string;
-    ms: number;
-    summary: string;
-    image?: ImagePart;
-    chars?: number;
-    wait?: number;
-    /** 工具出错：错误说明（模型看到的第一行） */
-    fail?: string;
-  };
+  tool?: ScriptFetch;
+  /** 要走好几步的回复（写了它就不看 think、tool）：每一步先想、再同时调这一步的几个工具 */
+  steps?: ScriptStep[];
   /** 发送文件（ADR-0024）：调一次 send_file / send_text_file，发出的是哪一种情形（Telegram 里文件发出就删，没有地址）；wait 是调用了多久 */
   files?: { case: SentCaseName; wait?: number };
   text: string;
@@ -37,6 +51,8 @@ export interface Script {
   errorStatus?: number;
   /** 输出到第几个字时流中断，重新生成一次（流中途重试） */
   restreamAt?: number;
+  /** 回复每秒出多少个字；不写时按打字的节奏 */
+  replyCps?: number;
   /** 任务到点触发的回复：是哪几个任务（开始时带给「此刻」） */
   tasks?: LiveTask[];
   /** 「自行决定」的回复（监听的或定时的）里洛璃回了标记：说完以后什么都没发出，不写进历史（结束事件带 discarded） */
@@ -288,49 +304,14 @@ async function replyFlow(convId: string, script: Script, merged = false) {
     await run.sleep(1800);
     attempts++;
   }
-  if (script.think) {
-    st.phase = 'thinking';
-    const part = mockLive.reasoningStart(convId);
-    /* 思考的内容分几次到：「此刻」不逐字显示，只显示「思考中…」，结束后才有内容 */
-    const cs = chars(script.think.text);
-    const pieces = 4;
-    const size = Math.ceil(cs.length / pieces);
-    for (let k = 0; k < pieces; k++) {
-      await run.sleep(script.think.ms / pieces);
-      mockLive.reasoningDelta(convId, part, cs.slice(k * size, (k + 1) * size).join(''));
-    }
-    st.parts.push({ type: 'reasoning', text: script.think.text });
-    st.reasoningMs.push(script.think.ms);
-    mockLive.reasoningEnd(convId, part);
-  }
-  if (script.tool) {
+  const steps = script.steps ?? [{ think: script.think, tools: script.tool ? [script.tool] : [] }];
+  let toolCalls = 0;
+  for (const step of steps) {
+    if (step.think) await thinkStep(convId, st, step.think);
+    if (!step.tools?.length) continue;
     st.phase = 'tool';
-    const callId = uid('call');
-    const t = script.tool;
-    mockLive.toolStart(convId, callId, 'fetch', { url: t.url }, t.url);
-    await run.sleep(t.wait || 1500);
-    const built = toolPart(callId, {
-      url: t.url,
-      summary: t.summary,
-      ms: t.ms,
-      chars: t.chars || 2400,
-      image: t.image,
-      ok: !t.fail,
-    });
-    st.parts.push(built.part);
-    Object.assign(st.images, built.images);
-    Object.assign(st.tools, built.tools);
-    mockLive.toolEnd(
-      convId,
-      callId,
-      t.fail
-        ? { ok: false, error: t.fail, summary: t.url }
-        : {
-            ok: true,
-            images: t.image ? [svgImage(t.image)] : undefined,
-            summary: toolSummary(t),
-          },
-    );
+    await toolStep(convId, st, step.tools);
+    toolCalls += step.tools.length;
     attempts++;
     mockLive.nextStep(convId);
     await run.sleep(700);
@@ -348,7 +329,11 @@ async function replyFlow(convId: string, script: Script, merged = false) {
       convId,
       callId,
       c.ui
-        ? { ok: true, summary: c.summary }
+        ? {
+            ok: true,
+            summary: c.summary,
+            output: { text: built.resultText, chars: built.info.chars, truncated: false },
+          }
         : { ok: false, error: c.error ?? '', summary: c.summary },
     );
     attempts++;
@@ -374,12 +359,13 @@ async function replyFlow(convId: string, script: Script, merged = false) {
       await run.sleep(1200);
       continue;
     }
-    const n = randi(1, 3);
+    const cps = script.replyCps;
+    const n = cps ? Math.round(cps / 20) || 1 : randi(1, 3);
     const chunk = cs.slice(i, i + n).join('');
     i += n;
     st.text += chunk;
     mockLive.text(convId, chunk);
-    await run.sleep(randi(45, 90));
+    await run.sleep(cps ? (n * 1000) / cps : randi(45, 90));
   }
   const inp = script.usage ? script.usage[0] : randi(1600, 4200);
   const usage = script.usage
@@ -418,8 +404,8 @@ async function replyFlow(convId: string, script: Script, merged = false) {
       input_tokens: usage.input,
       cache_read_tokens: usage.cache,
       output_tokens: usage.output,
-      steps: script.tool || script.files ? 2 : 1,
-      tool_calls: script.tool || script.files ? 1 : 0,
+      steps: attempts,
+      tool_calls: toolCalls + (script.files ? 1 : 0),
     });
   mockLive.lastReply = row ? { conversationId: convId, at: row.createdAt } : mockLive.lastReply;
   mockLive.end(convId, 'completed', {
@@ -431,6 +417,79 @@ async function replyFlow(convId: string, script: Script, merged = false) {
     setTimeout(() => {
       if (bot.online && server.has(convId) && !bot.runs.has(convId)) replyFlow(convId, next, true);
     }, 500);
+  }
+}
+
+/* 思考分很多次到（「此刻」里逐段接在下面） */
+async function thinkStep(convId: string, st: RunState, think: { ms: number; text: string }) {
+  st.phase = 'thinking';
+  const part = mockLive.reasoningStart(convId);
+  const cs = chars(think.text);
+  const pieces = Math.max(4, Math.round(think.ms / 50)); // 核心服务约 50 毫秒合成一个
+  const upTo = (k: number) => Math.round((cs.length * k) / pieces);
+  for (let k = 0; k < pieces; k++) {
+    await st.run.sleep(think.ms / pieces);
+    const piece = cs.slice(upTo(k), upTo(k + 1)).join('');
+    if (piece) mockLive.reasoningDelta(convId, part, piece);
+  }
+  st.parts.push({ type: 'reasoning', text: think.text });
+  st.reasoningMs.push(think.ms);
+  mockLive.reasoningEnd(convId, part);
+}
+
+/* 一步里的几个工具同时开始，按各自的 wait 先后结束 */
+async function toolStep(convId: string, st: RunState, tools: (ScriptFetch | ScriptCall)[]) {
+  const calls = tools.map((t) => {
+    const callId = uid('call');
+    if ('url' in t) mockLive.toolStart(convId, callId, 'fetch', { url: t.url }, t.url);
+    else mockLive.toolStart(convId, callId, t.name, t.input, t.summary);
+    return { callId, t, wait: t.wait || 1500, slot: st.parts.length };
+  });
+  let passed = 0;
+  for (const c of [...calls].sort((a, b) => a.wait - b.wait)) {
+    await st.run.sleep(c.wait - passed);
+    passed = c.wait;
+    const { callId, t } = c;
+    if (!('url' in t)) {
+      const built = callPart(callId, { ...t, ms: c.wait });
+      st.parts.push(built.part);
+      st.tools[callId] = built.info;
+      mockLive.toolEnd(convId, callId, {
+        ok: true,
+        summary: t.summary,
+        output: { text: t.output, chars: built.info.chars, truncated: built.info.truncated },
+      });
+      continue;
+    }
+    const built = toolPart(callId, {
+      url: t.url,
+      summary: t.summary,
+      ms: c.wait,
+      chars: t.chars,
+      image: t.image,
+      output: t.output,
+      ok: !t.fail,
+    });
+    st.parts.push(built.part);
+    Object.assign(st.images, built.images);
+    Object.assign(st.tools, built.tools);
+    const info = built.tools[callId]!;
+    mockLive.toolEnd(
+      convId,
+      callId,
+      t.fail
+        ? { ok: false, error: t.fail, summary: t.url }
+        : {
+            ok: true,
+            images: t.image ? [svgImage(t.image)] : undefined,
+            summary: toolSummary(t),
+            output: {
+              text: toolOutput((built.part as { output?: unknown }).output).text,
+              chars: info.chars,
+              truncated: info.truncated,
+            },
+          },
+    );
   }
 }
 
@@ -509,7 +568,8 @@ export const SCRIPTS: Record<'trigger' | 'tool' | 'error' | 'retry' | 'due', Scr
         ms: 820,
         summary: '猎户座大星云 M42 的介绍页，附一张照片',
         image: imgPart(330, 200, 'm42.jpg'),
-        chars: 3120,
+        output:
+          '# 猎户座大星云（M42）\n\n猎户座大星云是位于猎户座腰带以南的一片发射星云，距离地球约 1344 光年，直径约 24 光年，视星等 4.0，在远离城市灯光的地方肉眼就能看到一团模糊的光斑。\n\n## 它是什么\n\nM42 是离我们最近的大质量恒星形成区之一。星云中心的猎户座四边形天体（Trapezium）是几颗年轻而炽热的恒星，它们发出的紫外线让周围的氢气发光，照片里常见的粉红色就来自氢的 H-α 谱线。\n\n## 怎么找\n\n冬季夜晚先找到猎户座腰带的三颗星，往下看“佩剑”的位置，中间那一颗看上去发毛的“星”就是 M42。用 7×50 双筒望远镜能看出云气的形状，口径 80 毫米以上的望远镜可以分辨出四边形的四颗星。\n\n## 拍摄\n\n星云中心很亮、外围很暗，建议用长短两组曝光叠加，避免核心过曝。',
       },
       text: '是猎户座大星云 M42！离我们大约 1344 光年，冬天顺着猎户座腰带往下看就能找到～ 照片里粉色的那团就是它',
       usage: [4212, 2304, 88],
@@ -523,7 +583,8 @@ export const SCRIPTS: Record<'trigger' | 'tool' | 'error' | 'retry' | 'due', Scr
         ms: 640,
         summary: '《小王子》新译本的详情页，带一张封面',
         image: imgPart(205, 45, '封面.jpg'),
-        chars: 2210,
+        output:
+          '《小王子》（新译本）\n作者：安托万·德·圣-埃克苏佩里\n出版时间：2026 年 8 月　页数：136　定价：32.00 元　装帧：平装\n评分：9.1（4,218 人评价）\n\n内容简介：飞行员因故障迫降在撒哈拉沙漠，遇见了来自 B612 小行星的小王子。小王子讲起他的玫瑰、他游历过的几颗星球，以及在地球上遇到的狐狸。新译本重新校订了全文，并收录作者手绘插图 47 幅，其中 20 幅为首次随中文版出版。\n\n编辑推荐：适合一周读完的经典，读书会常选书目。\n\n短评：\n“狐狸那一章每次读都有不一样的感受。”\n“封面的星空蓝很好看，纸张手感不错。”\n“译文更口语一些，给小朋友读很顺。”',
       },
       text: '是新译本，评分 9.1，封面是星空蓝的，好看！详情在 https://book.example.com/fox ，纸质书 32 块，比图书馆的版本多了 20 幅插图～',
       usage: [3880, 2048, 71],
@@ -660,6 +721,7 @@ const FILES_SCRIPTS: Script[] = [
     usage: [2200, 1536, 58],
   },
 ];
+export const nowLongScript = (cps?: number) => (cps ? nowLongAt(cps) : NOW_LONG);
 let filesIdx = 0;
 export const nextFilesScript = () => FILES_SCRIPTS[filesIdx++ % FILES_SCRIPTS.length];
 let forwardIdx = 0;

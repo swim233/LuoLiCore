@@ -1,6 +1,14 @@
 import { pick, randi } from '@luoli/ui/util';
 import { toast } from '@luoli/ui/overlay';
-import { bot, nextFilesScript, nextForwardScript, nextScript, PLAIN, SCRIPTS } from './bot';
+import {
+  bot,
+  nowLongScript,
+  nextFilesScript,
+  nextForwardScript,
+  nextScript,
+  PLAIN,
+  SCRIPTS,
+} from './bot';
 import type { Script } from './bot';
 import { db } from '../model/db';
 import { resetLive } from '../model/live-feed';
@@ -194,6 +202,16 @@ export const ACTIONS: Record<string, () => void> = {
   },
   tool() {
     if (needOnline()) runScript(nextScript('tool'));
+  },
+  /* 「此刻」里展开的思考和工具调用：长思考、同时两个工具、短思考、一次出错的调用、回复 */
+  'now-long'() {
+    if (needOnline()) runScript(nowLongScript());
+  },
+  'now-long-80'() {
+    if (needOnline()) runScript(nowLongScript(80));
+  },
+  'now-long-200'() {
+    if (needOnline()) runScript(nowLongScript(200));
   },
   /* 转发与回复：「转发与回复」群里转发的、回复的消息把洛璃叫来，「此刻」里看名字后面的标记 */
   forward() {

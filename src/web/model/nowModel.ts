@@ -11,6 +11,7 @@ import {
   textOf,
   toolFields,
   toolName,
+  nowOutput,
   toolOutput,
 } from './parts';
 import { quoteMetaOf } from './quote';
@@ -49,6 +50,12 @@ export interface Line {
   /** tool：工具名（代码里的名字，如 fetch）：「此刻」右栏的工具调用写它 */
   rawName?: string;
   label?: string;
+  /** tool：参数。实时的是服务给的 JSON 字符串（可能被截断），历史消息里的是原值 */
+  input?: unknown;
+  /** tool 成功结束后：结果的文字，原来的总长度，是不是只有开头 */
+  output?: { text: string; chars: number; truncated: boolean };
+  /** think、tool：这次页面开着期间由事件来的行（含刷新、重连时按现场补发的）。默认展开；历史消息变成的行没有，默认收起 */
+  live?: boolean;
   done?: boolean;
   ok?: boolean;
   /** tool：耗时；think 的秒数在 sec */
@@ -63,7 +70,10 @@ export interface Line {
   task?: boolean;
   /** 悬停时的说明（stats：这次回复没有发出时的原因） */
   title?: string;
+  /** think、tool：用户点过以后是不是展开着；没点过是 undefined（按 live） */
   open?: boolean;
+  /** think、tool：点了「显示全部」，不限高 */
+  all?: boolean;
   /** user：这一行对应哪条消息（防止同一条显示两次） */
   rowId?: string;
 }
@@ -170,7 +180,9 @@ function linesFromRow(row: MsgRow): Line[] {
       });
     } else if (isTool(p)) {
       const fields = toolFields(p);
-      const images = toolOutput(fields.output).images.flatMap((img) => row.images[img.url] ?? []);
+      const result = toolOutput(fields.output);
+      const images = result.images.flatMap((img) => row.images[img.url] ?? []);
+      const info = row.tools[p.toolCallId];
       out.push({
         id: uid('l'),
         kind: 'tool',
@@ -183,6 +195,15 @@ function linesFromRow(row: MsgRow): Line[] {
         ms: row.tools[p.toolCallId]?.durationMs,
         error: p.state === 'output-error' ? firstLine(fields.errorText) : undefined,
         images,
+        input: fields.input,
+        output:
+          p.state === 'output-available'
+            ? nowOutput({
+                text: result.text,
+                chars: info?.chars ?? result.text.length,
+                truncated: !!info?.truncated,
+              })
+            : undefined,
         rowId: row.id,
       });
     }
@@ -342,7 +363,6 @@ function settleOpen(s: Session) {
       done: true,
       aborted: true,
       sec: Math.max(1, Math.round((Date.now() - s.think.at) / 1000)),
-      text: '',
     });
     emit('update', s.convId, s.think);
     s.think = null;
@@ -446,7 +466,13 @@ bus.on('reply:think', ({ convId, part, at, step }) => {
   const s = get(convId) || ensure(convId);
   noteStep(s, step);
   endCur(s);
-  s.think = push(s, { kind: 'think', done: false, part, at });
+  s.think = push(s, { kind: 'think', done: false, live: true, text: '', part, at });
+});
+bus.on('reply:thinkDelta', ({ convId, part, text }) => {
+  const s = get(convId);
+  if (!s?.think || s.think.part !== part) return;
+  s.think.text = (s.think.text ?? '') + text;
+  emit('think', convId, s.think);
 });
 bus.on('reply:thinkEnd', ({ convId, sec, text }) => {
   const s = get(convId);
@@ -455,7 +481,7 @@ bus.on('reply:thinkEnd', ({ convId, sec, text }) => {
   emit('update', convId, s.think);
   s.think = null;
 });
-bus.on('tool:start', ({ convId, name, title, label, part, at, callId, step }) => {
+bus.on('tool:start', ({ convId, name, title, label, input, part, at, callId, step }) => {
   const s = get(convId) || ensure(convId);
   noteStep(s, step);
   endCur(s);
@@ -466,18 +492,28 @@ bus.on('tool:start', ({ convId, name, title, label, part, at, callId, step }) =>
       rawName: name,
       toolName: title ?? name,
       label,
+      input,
+      live: true,
       part,
       done: false,
       at,
     }),
   );
 });
-bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary }) => {
+bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary, output }) => {
   const s = get(convId),
     l = s && s.tools.get(callId);
   if (!l) return;
   // 结束时的摘要比开始时的完整（fetch：开始时只有网址，结束时带页面标题）
-  Object.assign(l, { done: true, ok, ms, error, images, ...(summary ? { label: summary } : {}) });
+  Object.assign(l, {
+    done: true,
+    ok,
+    ms,
+    error,
+    images,
+    output: output && nowOutput(output),
+    ...(summary ? { label: summary } : {}),
+  });
   emit('update', convId, l);
 });
 bus.on('reply:delta', ({ convId, replyId, text, part, at, step }) => {
@@ -573,6 +609,8 @@ bus.on('conv:remove', ({ id }) => {
 bus.on('data:reset', () => emit('sessions'));
 
 export const nowModel = {
+  /** 正在按现场重建：这时发的事件是补发的 */
+  replaying: () => replaying,
   sub(fn: Sub) {
     subs.add(fn);
     return () => {
@@ -580,6 +618,11 @@ export const nowModel = {
     };
   },
   get,
+  /** 展开、收起、显示全部：记在行对象上（滚出视野再回来、小窗和全屏之间切换都在），发 view 事件让画着它的终端重画 */
+  setView(convId: string, line: Line, view: Pick<Line, 'open' | 'all'>) {
+    Object.assign(line, view);
+    emit('view', convId, line);
+  },
   get last() {
     if (!last) last = lastFromServer();
     return last;

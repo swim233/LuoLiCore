@@ -24,7 +24,7 @@ export function setGapHandler(fn: (() => void) | null) {
 
 const ms = (iso: string) => Date.parse(iso);
 
-/** 各会话的思考内容攒着，思考结束时一起给「此刻」（思考中显示「思考中…」，不逐字显示） */
+/** 各会话的思考内容：逐段给「此刻」的同时攒着，思考结束时再给一次全文 */
 const thoughts = new Map<string, Map<number, string>>();
 const thoughtOf = (convId: string) => {
   let m = thoughts.get(convId);
@@ -68,6 +68,7 @@ function handle(ev: LiveEvent) {
     case 'reasoning-delta': {
       const m = thoughtOf(convId);
       m.set(ev.part, (m.get(ev.part) ?? '') + ev.text);
+      bus.emit('reply:thinkDelta', { convId, replyId, part: ev.part, text: ev.text });
       break;
     }
     case 'reasoning-end': {
@@ -91,6 +92,7 @@ function handle(ev: LiveEvent) {
         title: ev.title,
         label: ev.summary ?? argsLine(ev.input),
         summary: ev.summary,
+        input: ev.input,
         part: ev.part,
         at,
         step: ev.step,
@@ -106,6 +108,7 @@ function handle(ev: LiveEvent) {
         error: ev.error,
         images: ev.images,
         summary: ev.summary,
+        output: ev.output,
       });
       break;
     case 'retry':
@@ -195,7 +198,11 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
         sec: Math.max(1, Math.round((ms(part.endedAt) - ms(part.startedAt)) / 1000)),
         text: part.text,
       });
-    else thoughtOf(convId).set(index, part.text);
+    else {
+      thoughtOf(convId).set(index, part.text);
+      if (part.text)
+        bus.emit('reply:thinkDelta', { convId, replyId, part: index, text: part.text });
+    }
   } else if (part.type === 'text') {
     bus.emit('reply:delta', { convId, replyId, text: part.text, part: index, step: part.step });
   } else {
@@ -207,6 +214,7 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
       title: part.title,
       label: part.summary ?? argsLine(part.input),
       summary: part.summary,
+      input: part.input,
       part: index,
       at: ms(part.startedAt),
       step: part.step,
@@ -221,6 +229,7 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
         error: part.error,
         images: part.images,
         summary: part.summary,
+        output: part.output,
       });
   }
 }

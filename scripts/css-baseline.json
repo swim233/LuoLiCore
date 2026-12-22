@@ -56,7 +56,6 @@
   {"file":"packages/ui/src/scroll/pane.css","prop":"border-radius","value":"var(--ll-pane-rtl) var(--ll-pane-rtr) 0 0","count":1,"note":"窗格四个角的圆角变量（--ll-pane-rtl 等）：值是窗口圆角或用的地方写的刻度圆角，检查不跟着变量往里查。"},
   {"file":"packages/ui/src/surfaces/lit.css","prop":"margin","value":"calc(-170px * var(--ll-lit-scale, 1)) 0 0 calc(-170px * var(--ll-lit-scale, 1))","count":1,"note":"光团的圆心偏移 = 光团直径（340、500）的一半乘缩放，几何算式，不是间距。"},
   {"file":"packages/ui/src/surfaces/lit.css","prop":"margin","value":"calc(-250px * var(--ll-lit-scale, 1)) 0 0 calc(-250px * var(--ll-lit-scale, 1))","count":1,"note":"光团的圆心偏移 = 光团直径（340、500）的一半乘缩放，几何算式，不是间距。"},
-  {"file":"src/web/styles/app.css","prop":"border-radius","value":"3px","count":1,"note":"键盘焦点框的圆角 3：最近的档是 4，差 1px，焦点框的形状略变，这一步不改样子。"},
   {"file":"src/web/styles/app.css","prop":"font","value":"14px/1.55 var(--ll-font-ui)","count":1,"note":"页面默认字体 14px（body）：全页没写字号的文字都继承它，改成 13 或 15 全页的字大小都动，这一步不改样子。"},
   {"file":"src/web/styles/app.css","prop":"margin","value":"-1px","count":1,"note":"屏幕阅读器专用的隐藏写法（sr-only 的标准配方：宽 1px 配 margin −1px），不是版面。"},
   {"file":"src/web/styles/app.css","prop":"margin","value":"0.1em 0 0.2em","count":1,"note":"按字号（em）排的间距，跟着文字大小一起放大缩小；刻度里只有 px 的档，换成 px 就失去这个比例。"},
@@ -72,6 +71,6 @@
   {"file":"src/web/styles/app.css","prop":"padding","value":"1px 14px 7px 8px","count":1,"note":"终端里代码块的内边距（上 1、下 7、右 14）：最近的档差 1–2px，代码块的大小会动，这一步不改样子。"},
   {"file":"src/web/styles/app.css","prop":"padding","value":"1px 4px 0 8px","count":1,"note":"终端里代码块顶栏的内边距（上 1、右 4）：最近的档差 1–2px，顶栏高度会动，这一步不改样子。"},
   {"file":"src/web/styles/app.css","prop":"padding","value":"3px 6px","count":1,"note":"终端里「复制」小钮的内边距（上下 3）：最近的档是 2 或 4，小钮高度差 2px，这一步不改样子。"},
-  {"file":"src/web/styles/app.css","prop":"padding-left","value":"1.2ch","count":2,"note":"按字宽（ch）排的缩进，跟着字体走；px 表达不了。"},
+  {"file":"src/web/styles/app.css","prop":"padding-left","value":"1.2ch","count":1,"note":"按字宽（ch）排的缩进，跟着字体走；px 表达不了。"},
   {"file":"src/web/styles/app.css","prop":"padding-left","value":"2.4ch","count":1,"note":"按字宽（ch）排的缩进，跟着字体走；px 表达不了。"}
 ]

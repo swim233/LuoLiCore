@@ -10,6 +10,8 @@ import {
   Pacer,
   Spans,
   trimBatches,
+  dropMs,
+  Rate,
 } from './typing';
 
 /* 假的时钟：按 hz 一帧一帧往前走，arrivals 是（到达的时刻，字数）；
@@ -297,5 +299,21 @@ describe('trimBatches 去掉最新的几个没显示的字', () => {
     const before = makeCuts(2, [b(1, 1), b(2, 1)]);
     const after = makeCuts(2, trimBatches([b(1, 1), b(2, 1), b(3, 1), b(4, 1)], 2));
     expect(after).toEqual(before);
+  });
+});
+
+describe('dropMs、Rate', () => {
+  it('到得越快落得越短，短到看不出来时直接出现', () => {
+    expect(dropMs(10, 4)).toBe(300);
+    expect(dropMs(25, 4)).toBe(160);
+    expect(dropMs(80, 4)).toBe(0);
+  });
+  it('只算最近 0.6 秒里到的', () => {
+    const r = new Rate();
+    r.add(30, 1000);
+    r.add(30, 1300);
+    expect(r.per(1400)).toBe(100);
+    expect(r.per(1700)).toBe(50);
+    expect(r.per(2000)).toBe(0);
   });
 });

@@ -158,11 +158,14 @@ export interface Batch {
   id: number;
   n: number;
   at: number;
+  /** 落下用多久；不写是 DROP_MS */
+  ms?: number;
 }
 /** 某个字的范围 [from, to)，是哪一批 */
 export interface Cut {
   id: number;
   at: number;
+  ms?: number;
   from: number;
   to: number;
 }
@@ -177,7 +180,7 @@ export function makeCuts(len: number, batches: readonly Batch[]): Cut[] {
   for (let i = batches.length - 1; i >= 0 && end > 0; i--) {
     const b = batches[i];
     const from = Math.max(0, end - b.n);
-    if (from < end) out.push({ id: b.id, at: b.at, from, to: end });
+    if (from < end) out.push({ id: b.id, at: b.at, from, to: end, ...(b.ms && { ms: b.ms }) });
     end = from;
   }
   return out.reverse();
@@ -199,4 +202,27 @@ export function trimBatches(batches: readonly Batch[], hidden: number): readonly
     }
   }
   return out;
+}
+
+/** 看到达速度的时间窗（毫秒） */
+const RATE_MS = 600;
+/** 短于这么久的落下看不出来，字直接出现 */
+const MIN_DROP_MS = 90;
+
+/** 最近到得多快（字每秒）：时间窗里到的字数除以窗长。刚开始时偏低，半秒左右跟上 */
+export class Rate {
+  private marks: { at: number; n: number }[] = [];
+  add(n: number, now: number): void {
+    if (n > 0) this.marks.push({ at: now, n });
+  }
+  per(now: number): number {
+    while (this.marks.length && this.marks[0].at <= now - RATE_MS) this.marks.shift();
+    return (this.marks.reduce((sum, m) => sum + m.n, 0) * 1000) / RATE_MS;
+  }
+}
+
+/** 末尾同时最多 unsettled 个字没落定时，一个字落下用多久：到得越快越短，短到看不出来时是 0（直接出现） */
+export function dropMs(rate: number, unsettled: number): number {
+  const ms = Math.min(DROP_MS, (unsettled * 1000) / Math.max(rate, 1));
+  return ms < MIN_DROP_MS ? 0 : Math.round(ms);
 }

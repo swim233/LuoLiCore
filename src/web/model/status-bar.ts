@@ -68,14 +68,6 @@ export function barView({ snap, down, lastReplyAt, now }: BarInput): BarView {
   };
 }
 
-/** 正在输出的那一句：取最后一个非空的行，空白合成一个空格，只留最后 max 个字（放不下由样式截掉前面，这里只防文字太长） */
-export function streamTail(text: string, max = 160): string {
-  const line = text.split('\n').findLast((l) => l.trim()) ?? '';
-  const flat = line.replace(/\s+/g, ' ').trim();
-  const chars = [...flat];
-  return chars.length > max ? chars.slice(chars.length - max).join('') : flat;
-}
-
 /** 用时：不到 60 秒写「x.x 秒」，更长写「x 分 y 秒」 */
 export function fmtElapsed(ms: number): string {
   const s = Math.max(0, ms) / 1000;

@@ -16,14 +16,16 @@ import type { Cut } from './typing';
 const DROP_FROM = { top: '-8px', opacity: 0 };
 const DROP_TO = { top: '0px', opacity: 1 };
 
-function Drop({ at, children }: { at: number; children: ReactNode }) {
+function Drop({ at, ms = DROP_MS, children }: { at: number; ms?: number; children: ReactNode }) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !motionOn() || typeof el.animate !== 'function') return;
     // 开始时刻比现在晚的（不会有，轮到才出现）也行：fill backwards 让它在开始以前停在起点
-    const a = el.animate([DROP_FROM, DROP_TO], {
-      duration: DROP_MS,
+    /* 落得短的（快的时候）位移也按比例小 */
+    const from = { ...DROP_FROM, top: `${(-8 * ms) / DROP_MS}px` };
+    const a = el.animate([from, DROP_TO], {
+      duration: ms,
       easing: EASE_OUT_CSS,
       fill: 'backwards',
     });
@@ -52,7 +54,7 @@ export function freshNodes(str: string, from: number, cuts: readonly Cut[]) {
     const b = Math.min(c.to, to);
     if (a > pos) out.push(cps.slice(pos - from, a - from).join(''));
     out.push(
-      <Drop key={c.id} at={c.at}>
+      <Drop key={c.id} at={c.at} ms={c.ms}>
         {cps.slice(a - from, b - from).join('')}
       </Drop>,
     );
