@@ -1,3 +1,4 @@
+import { errorKind } from '../../core/index.js';
 import { describeFailure } from '../settings/connection.js';
 import {
   connectDetail,
@@ -16,13 +17,16 @@ import type { AuthorFilter, SearchDb } from './search-db.js';
 // 向量变了（search.db 给的记号换了）、配置换了时作废，下一次检索重读。缓存合计不超过 cacheBytes，超了先丢最久没用
 // 的；一个会话 30 分钟没检索也丢掉。读、比都分小份做，之间让出事件循环。
 
-/** 语义这一路这一次用不了的原因：未启用、查询的向量超时、出错（连不上、服务报错、维数对不上）、这个会话还没有向量 */
+/**
+ * 语义这一路这一次用不了的原因：未启用、查询的向量超时、出错（连不上、服务报错、维数对不上、读库或比对出错）、这个会话
+ * 还没有向量
+ */
 export type SemanticUnavailable = 'disabled' | 'timeout' | 'error' | 'empty';
 
 /** 排好的一个片段：序号区间、是不是她的回复块、分数 */
 export type RankedChunk = { first: number; last: number; assistant: boolean; score: number };
 
-/** 用不了时：原因、一句说明（error，抹了密钥）；连不上时另带原始的原因（cause，只记日志） */
+/** 用不了时：原因、一句说明（error，抹了密钥）；连不上、读库或比对出错时另带原始的原因（cause，只记日志） */
 export type SemanticOutcome =
   | { ok: true; ranked: RankedChunk[] }
   | { ok: false; reason: SemanticUnavailable; error?: string; cause?: string };
@@ -328,31 +332,52 @@ export function createSemanticSearch({
     }));
   }
 
+  /**
+   * 读库、比对出错时的说明和原始的原因。原因写类别和错误码；SQLite 的错另写它自己的说明，别的错（多半是程序写错了）、
+   * 错误里面带着的原因都不写：说明里可能带着查询、片段的文字，日志不记这些
+   */
+  function readFailure(error: unknown): { error: string; cause: string } {
+    const code = (error as { code?: unknown } | null | undefined)?.code;
+    const isCode = typeof code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(code);
+    const kind = isCode ? `${errorKind(error)} ${code}` : errorKind(error);
+    if (code === 'ERR_SQLITE_ERROR') {
+      const { message } = error as Error;
+      return { error: describeFailure(error, redact).error, cause: redact(`${kind}: ${message}`) };
+    }
+    return { error: '读取或比对向量时出错', cause: kind };
+  }
+
   return {
     async query(conversationId, query, filter, limit, signal) {
       const current = config();
       if (!current) return { ok: false, reason: 'disabled' };
-      if (db.vectors.vectorCount(conversationId, current.fingerprint) === 0) {
-        return { ok: false, reason: 'empty' };
+      try {
+        if (db.vectors.vectorCount(conversationId, current.fingerprint) === 0) {
+          return { ok: false, reason: 'empty' };
+        }
+        // 查询的向量和读缓存同时做
+        const [asked, entry] = await Promise.all([
+          queryVector(current, query, signal),
+          entryOf(conversationId, current.fingerprint),
+        ]);
+        if (!asked.ok) {
+          return {
+            ok: false,
+            reason: asked.reason,
+            error: asked.error,
+            ...(asked.cause === undefined ? {} : { cause: asked.cause }),
+          };
+        }
+        if (!entry) return { ok: false, reason: 'empty' };
+        if (asked.vector.length !== entry.dims) {
+          return { ok: false, reason: 'error', error: '查询的向量和存着的维数不一致' };
+        }
+        return { ok: true, ranked: await rank(conversationId, entry, asked.vector, filter, limit) };
+      } catch (error) {
+        // 请求的错 queryVector 自己接住了，到这里的是读库、比对的。不分是什么错都接：语义是附加的一路，它坏了，
+        // 字面查到的照样给她
+        return { ok: false, reason: 'error', ...readFailure(error) };
       }
-      // 查询的向量和读缓存同时做
-      const [asked, entry] = await Promise.all([
-        queryVector(current, query, signal),
-        entryOf(conversationId, current.fingerprint),
-      ]);
-      if (!asked.ok) {
-        return {
-          ok: false,
-          reason: asked.reason,
-          error: asked.error,
-          ...(asked.cause === undefined ? {} : { cause: asked.cause }),
-        };
-      }
-      if (!entry) return { ok: false, reason: 'empty' };
-      if (asked.vector.length !== entry.dims) {
-        return { ok: false, reason: 'error', error: '查询的向量和存着的维数不一致' };
-      }
-      return { ok: true, ranked: await rank(conversationId, entry, asked.vector, filter, limit) };
     },
     cached: () => ({ bytes, conversations: cache.size }),
     clear() {
