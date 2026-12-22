@@ -15,13 +15,13 @@ export interface LitSample {
   delay: string;
 }
 
-const { now, sessions, conversation, today, tasks, settings } = PART_HUES;
+const { now, sessions, conversation, stats, tasks, settings } = PART_HUES;
 
 export const LIT_SAMPLES: readonly LitSample[] = [
   { id: 'blue-pale', name: '淡蓝', hue: now, x: '4%', y: '104%', period: '11s', delay: '0s' },
   { id: 'blue', name: '蓝', hue: sessions, x: '0%', y: '0%', period: '14s', delay: '-3s' },
   { id: 'violet', name: '紫', hue: conversation, x: '0%', y: '100%', period: '12s', delay: '-5s' },
-  { id: 'mint', name: '薄荷绿', hue: today, x: '98%', y: '-6%', period: '13s', delay: '-7s' },
+  { id: 'mint', name: '薄荷绿', hue: stats, x: '98%', y: '-6%', period: '13s', delay: '-7s' },
   { id: 'pink', name: '粉', hue: tasks, x: '100%', y: '0%', period: '12.5s', delay: '-9s' },
   { id: 'silver', name: '银灰', hue: settings, x: '50%', y: '118%', period: '15s', delay: '-4s' },
 ];

@@ -1,5 +1,5 @@
-/* ---------- 全屏「数据统计」（widgets/today/Today.tsx、TodayMain.tsx、TodayRank.tsx） ----------
-   两栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写数据统计自己的：八个数字格子、右栏的列表。图和 token 消耗分布在 today-chart.css。 */
+/* ---------- 全屏「数据统计」（widgets/stats/Stats.tsx、StatsMain.tsx、StatsRank.tsx） ----------
+   两栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写数据统计自己的：八个数字格子、右栏的列表。图和 token 消耗分布在 stats-chart.css。 */
 
 .tf-scroll {
   --ll-scroll-pb: var(--ll-space-24);
@@ -46,7 +46,7 @@
   min-width: 0;
 }
 
-/* 右栏：标题下面一行一条胶囊（行的样子在 today-rank.css）。上面留 4 给键盘焦点的框（滚动区会裁掉框外的），整个滚动区往上挪同样多 */
+/* 右栏：标题下面一行一条胶囊（行的样子在 stats-rank.css）。上面留 4 给键盘焦点的框（滚动区会裁掉框外的），整个滚动区往上挪同样多 */
 .tf-rank-scroll {
   --ll-scroll-pt: var(--ll-space-4);
   display: flex;

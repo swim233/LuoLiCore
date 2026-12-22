@@ -38,7 +38,7 @@ import { closePop } from './now-pop';
 /* 桌面上的动作：卡片的亮一下、全屏的打开、关闭、切换。桌面上三张卡片的位置固定，没有重排。 */
 
 /** 在桌面上看某个会话：在「会话」卡片里选中它，不进全屏；「此刻」的小窗开着就收起。
-    从桌面这一层点出来的（「此刻」小窗的「在会话中打开」、今日概况和任务卡片里点到的会话）用它；在全屏里点的照旧走 openFull('sessions', { convId })。 */
+    从桌面这一层点出来的（「此刻」小窗的「在会话中打开」、数据统计和任务卡片里点到的会话）用它；在全屏里点的照旧走 openFull('sessions', { convId })。 */
 export function showConvOnDesk(convId: string) {
   closePop();
   pickConv(convId);

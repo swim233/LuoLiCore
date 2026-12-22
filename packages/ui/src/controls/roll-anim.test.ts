@@ -177,7 +177,7 @@ describe('createRoll', () => {
     expect(node.attrs.has('data-rolling')).toBe(false);
   });
 
-  it('先挂上 0、之后再给真值：从 0 滚上来（面板里今日概况的用法）', () => {
+  it('先挂上 0、之后再给真值：从 0 滚上来（面板里数据统计的用法）', () => {
     const node = countingNode();
     const roll = createRoll(node);
     roll.setFormat(thousands);

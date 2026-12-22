@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Seg, Title } from '@luoli/ui/controls';
 import { setPrefs, usePrefs } from '../../lib/prefs';
-import type { TodayChartKind } from '../../lib/prefs';
+import type { StatsChartKind } from '../../lib/prefs';
 import type { TodaySummary } from '../../model/types';
 import { binTitle, binUnit, rangeBins, sinceText } from './bins';
 import { TokenKeys, useBoxSize } from './chart-parts';
@@ -11,13 +11,13 @@ import { ReplyChart } from './ReplyChart';
 import type { Surface } from './ticks';
 import { TokenChart } from './TokenChart';
 import { tokenHourParts } from './tokens';
-import type { Stats } from './useToday';
+import type { Stats } from './useStats';
 
 /* 数据统计里图的那一块（卡片和全屏）：标题、「回复 | token」的切换、图。选的是哪张两处共用、记在浏览器里（lib/prefs.ts）。
    切换图、换范围以后标题、刻度马上换，新的图从底线长起来（比入场快），旧的直接没有。
    跨天的范围一根代表多久看图有多宽（bins.ts 的 binUnit），所以在这里量。 */
-const TITLES: Record<TodayChartKind, string> = { reply: '各时段的回复', token: '每小时的 token' };
-const ITEMS: readonly (readonly [TodayChartKind, string])[] = [
+const TITLES: Record<StatsChartKind, string> = { reply: '各时段的回复', token: '每小时的 token' };
+const ITEMS: readonly (readonly [StatsChartKind, string])[] = [
   ['reply', '回复'],
   ['token', 'token'],
 ];
@@ -25,7 +25,7 @@ const ITEMS: readonly (readonly [TodayChartKind, string])[] = [
 const AXIS_ALLOW = 30;
 const WELL_ALLOW = 30;
 
-export function TodayChart({
+export function StatsChart({
   surface,
   t,
   stats,
@@ -39,7 +39,7 @@ export function TodayChart({
   hour: number;
   minute: number;
 }) {
-  const kind = usePrefs((p) => p.todayChart);
+  const kind = usePrefs((p) => p.statsChart);
   const { range, span, history, state } = stats;
   const which = `${kind}:${range}`;
   const [initial] = useState(which);
@@ -74,7 +74,7 @@ export function TodayChart({
           label="图表"
           value={kind}
           items={ITEMS}
-          onPick={(v) => setPrefs({ todayChart: v })}
+          onPick={(v) => setPrefs({ statsChart: v })}
         />
       </div>
       {full ? <div className="ll-inset tf-chart-well">{chart()}</div> : chart()}

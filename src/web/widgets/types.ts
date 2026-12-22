@@ -6,7 +6,7 @@ export interface FullParams {
   convId?: string;
 }
 
-/* 部件注册表：新增部件 = 注册一个定义。桌面上有卡片的部件（会话、今日概况、任务）带 Card；
+/* 部件注册表：新增部件 = 注册一个定义。桌面上有卡片的部件（会话、数据统计、任务）带 Card；
    只有全屏的部件（此刻、设置）没有 Card，顶栏的标签条和全屏都照注册表走 */
 export interface WidgetHandle {
   id: string;

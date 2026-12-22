@@ -33,7 +33,7 @@ describe('Window 和栏', () => {
     expect(out).toContain('<h2 class="ll-win-title">');
   });
   it('没有计数、没有动作时对应的块不出；hue 不写时不改光的颜色', () => {
-    const out = html(h(Window, { title: '今日概况' }));
+    const out = html(h(Window, { title: '数据统计' }));
     expect(out).not.toContain('ll-count');
     expect(out).not.toContain('ll-win-actions');
     expect(out).not.toContain('--ll-lit-hue');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StatsDay, StatsHistory, TodaySummary } from '../../model/types';
 import { axisLabels, binTitle, binUnit, rangeBins, sinceText } from './bins';
 import { rangeSpan } from './range';
-import { zero } from './useToday';
+import { zero } from './useStats';
 
 const tok = (inputTokens: number) => ({ inputTokens, cacheReadTokens: 0, outputTokens: 0 });
 function day(date: string, replies: number, hours = false): StatsDay {

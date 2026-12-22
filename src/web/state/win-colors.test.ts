@@ -16,10 +16,10 @@ const HUES = {
   now: '#9fb0ff',
   settings: '#b4bfe6',
   tasks: '#f29fd0',
-  today: '#5eead4',
+  stats: '#5eead4',
 };
 const BLUE_WINDOWS = ['sessions', 'now', 'settings'] as const;
-const OTHER_WINDOWS = ['tasks', 'today'] as const;
+const OTHER_WINDOWS = ['tasks', 'stats'] as const;
 
 function lum(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -42,8 +42,8 @@ describe('一个窗口用的颜色', () => {
     expect(winAccent('tasks', '#123456').accent).toBe('#123456');
   });
 
-  it('没有配状态色的部件（今日概况），状态色就是它的部件色', () => {
-    expect(winAccent('today', HUES.today).state).toBe('#5eead4');
+  it('没有配状态色的部件（数据统计），状态色就是它的部件色', () => {
+    expect(winAccent('stats', HUES.stats).state).toBe('#5eead4');
   });
 
   it('同一个窗口每次给同一个对象，换了颜色是新的（写进上下文的值不变，里面的浮层不重画）', () => {
@@ -88,14 +88,14 @@ describe('顶栏选中的底', () => {
   it('补偿：和深底同色相的窗口色掺 30%，离 90 度以上的 15%，中间线性；颜色越近份额越大', () => {
     expect(compensatedMix(HUES.now)).toBe(30);
     expect(compensatedMix(HUES.settings)).toBe(30);
-    expect(compensatedMix(HUES.today)).toBe(15);
+    expect(compensatedMix(HUES.stats)).toBe(15);
     expect(compensatedMix(HUES.sessions)).toBeGreaterThan(compensatedMix(HUES.tasks));
     expect(compensatedMix(HUES.tasks)).toBeGreaterThanOrEqual(15);
     expect(compensatedMix(HUES.sessions)).toBeLessThan(30);
     expect(compensatedMix('red')).toBe(15);
   });
 
-  it('蓝系是色相在 200–300 度的窗口色：会话、此刻、设置，不含任务的粉和今日概况的青绿', () => {
+  it('蓝系是色相在 200–300 度的窗口色：会话、此刻、设置，不含任务的粉和数据统计的青绿', () => {
     for (const id of BLUE_WINDOWS) expect(isBlueFamily(HUES[id])).toBe(true);
     for (const id of OTHER_WINDOWS) expect(isBlueFamily(HUES[id])).toBe(false);
   });
@@ -106,7 +106,7 @@ describe('顶栏选中的底', () => {
     expect(topBarBg(HUES.settings)).toBe('#4f5772');
   });
 
-  it('任务的粉、今日概况的青绿是窗口色按补偿的份额掺透明', () => {
+  it('任务的粉、数据统计的青绿是窗口色按补偿的份额掺透明', () => {
     for (const id of OTHER_WINDOWS) {
       expect(topBarBg(HUES[id])).toBe(
         `color-mix(in srgb, ${HUES[id]} ${compensatedMix(HUES[id])}%, transparent)`,

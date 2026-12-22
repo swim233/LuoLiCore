@@ -3,7 +3,7 @@ import { db } from './db';
 import type { TaskMonitor, TaskRow } from './types';
 
 /* 任务：从 db 里取出来给任务部件、全屏会话的头部用。数据是服务给的那一行（TaskRow），按 id 放在 db.tasks 里，
-   服务每次推 task 事件整行替换（sync.ts 的 applyTask）。时间都按核心服务的时区显示（今日概况里的 timeZone） */
+   服务每次推 task 事件整行替换（sync.ts 的 applyTask）。时间都按核心服务的时区显示（今天的汇总里的 timeZone） */
 
 /** 已结束的只列最近这么多天里结束的（和服务给的一样；页面开得久了，旧的自己掉出去） */
 const ENDED_DAYS = 30;

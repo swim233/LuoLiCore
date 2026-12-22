@@ -15,7 +15,7 @@ import {
 } from './range';
 import type { StatsView } from './range';
 import { purposeRows } from './format';
-import { zero } from './useToday';
+import { zero } from './useStats';
 
 const tok = (inputTokens: number, cacheReadTokens: number, outputTokens: number) => ({
   inputTokens,

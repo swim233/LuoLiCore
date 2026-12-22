@@ -221,7 +221,7 @@ function Plot({
         <ChartTip
           x={g.left + g.cell * (hv + 0.5)}
           width={g.width}
-          hue="var(--today-miss)"
+          hue="var(--stats-miss)"
           text={bins ? `${bins.texts[hv]} · ${threeParts(parts[hv])}` : tokenReadout(hv, parts[hv])}
           short={bins ? threeParts(parts[hv]) : tokenReadout(hv, parts[hv], true)}
         />

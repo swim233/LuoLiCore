@@ -38,7 +38,7 @@
 .desk > .w[data-id='sessions'] {
   grid-area: 1 / 1 / span 4 / span 3;
 }
-.desk > .w[data-id='today'] {
+.desk > .w[data-id='stats'] {
   grid-area: 1 / 4 / span 2 / span 1;
 }
 .desk > .w[data-id='tasks'] {

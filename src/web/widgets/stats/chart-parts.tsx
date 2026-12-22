@@ -6,7 +6,7 @@ import type { AxisLabel, Bins } from './bins';
 import { dashFit } from './chart';
 import type { HourTick } from './chart';
 
-/* 数据统计两张图（ReplyChart.tsx、TokenChart.tsx）共用的零件：量图的大小、纵轴和时间轴、悬停的小标签、图例。样式在 styles/today-chart.css。 */
+/* 数据统计两张图（ReplyChart.tsx、TokenChart.tsx）共用的零件：量图的大小、纵轴和时间轴、悬停的小标签、图例。样式在 styles/stats-chart.css。 */
 
 /** 跨天的图要的东西 */
 export interface RangeChart {
@@ -55,7 +55,7 @@ const dashed = (x1: number, x2: number, y: number) =>
       strokeDasharray={dashFit(x2 - x1, 2, 5)}
     />
   );
-/** 横着的两道虚线和纵轴的数、0、底线（实的画到「现在」，往后是虚线）。lift：卡片里悬停时横线和数跟着竖条往上挪（styles/today-anim.css） */
+/** 横着的两道虚线和纵轴的数、0、底线（实的画到「现在」，往后是虚线）。lift：卡片里悬停时横线和数跟着竖条往上挪（styles/stats-anim.css） */
 export function Axes({
   g,
   gap,

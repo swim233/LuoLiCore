@@ -1,6 +1,6 @@
-/* ---------- 会话统计的一行（widgets/today/TodayRank.tsx，全屏的右栏和桌面卡片共用） ----------
+/* ---------- 会话统计的一行（widgets/stats/StatsRank.tsx，全屏的右栏和桌面卡片共用） ----------
    两端圆头。下面一层是胶囊（.tr-cap，只有底色和形状，clip-path 在组件里逐帧写），上面是内容（.tr-face），字一律浅色。
-   全屏和卡片两种大小：行高、头像、头像离边、间距是组件写的变量（--tr-h、--tr-av、--tr-inset、--tr-gap，数在 widgets/today/rank-layout.ts）。
+   全屏和卡片两种大小：行高、头像、头像离边、间距是组件写的变量（--tr-h、--tr-av、--tr-inset、--tr-gap，数在 widgets/stats/rank-layout.ts）。
    头像和胶囊左端的圆头同心，数字右边留 14。
    胶囊的颜色在 OKLCH 里走：--tr-t 是这一行的位置（组件里写），两头的颜色只写在这里。 */
 .tr-row {

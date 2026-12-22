@@ -1232,8 +1232,8 @@ a:not(.ll-link) {
   flex-direction: column;
   gap: 16px;
 }
-.sc-env-today {
-  /* .today：数据统计窗口里（竖排，gap 10，窗口宽 300 左右） */
+.sc-env-stats {
+  /* .stats：数据统计窗口里（竖排，gap 10，窗口宽 300 左右） */
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1282,7 +1282,7 @@ a:not(.ll-link) {
 }
 
 .sc-m-grid {
-  /* .today-grid */
+  /* .stats-grid */
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px;

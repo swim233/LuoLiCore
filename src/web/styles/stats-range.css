@@ -1,5 +1,5 @@
 /* ---------- 数据统计：时间范围的选择和跨天的图 ----------
-   标记在 widgets/today/range-parts.tsx、chart-parts.tsx。钮的样子是 .tk-seg（today-chart.css）。 */
+   标记在 widgets/stats/range-parts.tsx、chart-parts.tsx。钮的样子是 .tk-seg（stats-chart.css）。 */
 
 /* 卡片标题栏里的 */
 .tk-seg.st-range.st-title {
@@ -56,7 +56,7 @@
 }
 
 /* 卡片窄了的三步：压钮的内边距；「7 天」写成「7天」；再放不下，标题栏里不放、单独占下面一行。界线是卡片的宽 */
-.w[data-id='today'] > .w-card {
+.w[data-id='stats'] > .w-card {
   container: stats-card / inline-size;
 }
 @container stats-card (max-width: 369px) {

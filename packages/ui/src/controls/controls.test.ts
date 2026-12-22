@@ -152,7 +152,7 @@ describe('标签、徽标、状态点、小箭头', () => {
     expect(html(h(Tag, { tone: 'danger' }, '出错'))).toContain('data-tone="danger"');
   });
   it('Tag 给了 hue 就是部件色：颜色写在 --ll-tag-c 上，自己的 style 也保留', () => {
-    const out = html(h(Tag, { hue: '#5eead4', style: { margin: 2 } }, '今日概况'));
+    const out = html(h(Tag, { hue: '#5eead4', style: { margin: 2 } }, '数据统计'));
     expect(out).toContain('data-tone="part"');
     expect(out).toContain('--ll-tag-c:#5eead4');
     expect(out).toContain('margin:2');

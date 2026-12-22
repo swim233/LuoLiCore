@@ -6,7 +6,7 @@ export const taskCardState = createStore<{ conv: string | null }>({ conv: null }
 
 export const pickCardConv = (conv: string | null) => taskCardState.set({ conv });
 
-/** 卡片要跟着重画的总线事件（任务、会话的标题和头像、今日概况里的时区） */
+/** 卡片要跟着重画的总线事件（任务、会话的标题和头像、今天的汇总里的时区） */
 export const CARD_EVENTS = [
   'tasks:update',
   'data:reset',

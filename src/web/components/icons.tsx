@@ -29,7 +29,7 @@ export const IconSettings = (
     <circle cx="6.5" cy="14" r="2" />
   </svg>
 );
-export const IconToday = (
+export const IconStats = (
   <svg {...lineIcon} strokeWidth={1.6} strokeLinecap="round" style={ink(0.1583, 0.1583)}>
     <path d="M4 16V10M8 16V5.5M12 16v-7M16 16V7.5" />
   </svg>

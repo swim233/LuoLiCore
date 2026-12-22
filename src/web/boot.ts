@@ -9,7 +9,7 @@ import { NOW_DEF } from './widgets/now/Now';
 import { SESSIONS_DEF } from './widgets/sessions/Sessions';
 import { SETTINGS_DEF } from './widgets/settings/Settings';
 import { TASKS_DEF } from './widgets/tasks/Tasks';
-import { TODAY_DEF } from './widgets/today/Today';
+import { STATS_DEF } from './widgets/stats/Stats';
 import { desk, registerWidget } from './state/desk';
 import { closeFull } from './state/actions';
 import { leavePanel } from './state/leave';
@@ -35,7 +35,7 @@ export function boot() {
   registerWidget(NOW_DEF);
   registerWidget(SESSIONS_DEF);
   registerWidget(SETTINGS_DEF);
-  registerWidget(TODAY_DEF);
+  registerWidget(STATS_DEF);
   registerWidget(TASKS_DEF);
   /* 退出登录、登录被撤掉时，会话层回登录页之前先收起面板上开着的东西 */
   setLeaveView(leavePanel);

@@ -31,7 +31,7 @@ const controls = [
 export type TitleValues = ValuesOf<typeof controls>;
 
 /** 卡片的圆点的颜色（演示用：「数据统计」的部件色） */
-export const CARD_HUE = PART_HUES.today;
+export const CARD_HUE = PART_HUES.stats;
 
 /** 用法的几行：只有小节有计数、折叠；只有卡片有部件色 */
 function titleUsage(v: TitleValues): string {

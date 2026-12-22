@@ -300,7 +300,7 @@ export function DemoPanel() {
                 className="dbtn"
                 type="button"
                 data-act="avatar-change"
-                title="读书会（会话的头像）和小明（发言人的头像）一起换成另一张：列表、时间线、今日概况里同时变"
+                title="读书会（会话的头像）和小明（发言人的头像）一起换成另一张：列表、时间线、数据统计里同时变"
               >
                 换头像
               </button>
@@ -547,7 +547,7 @@ export function DemoPanel() {
                   [
                     'never',
                     '刚打开就连不上',
-                    '从来没取到过数据：会话、今日概况、任务、设置各处写「读取失败」加「重试」；选「中断（服务已恢复）」点「立即重连」或选「正常」，数据才一次到位',
+                    '从来没取到过数据：会话、数据统计、任务、设置各处写「读取失败」加「重试」；选「中断（服务已恢复）」点「立即重连」或选「正常」，数据才一次到位',
                   ],
                 ]}
                 onPick={(v) => setConnection(v as Connection)}
@@ -801,7 +801,7 @@ export function DemoPanel() {
               />
             </div>
             <div className="demo-row is-stack" style={{ marginTop: 6 }}>
-              <span>今日概况的数据</span>
+              <span>今天的汇总</span>
               <Seg
                 id="demo-today"
                 value={today}

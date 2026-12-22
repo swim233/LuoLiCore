@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
    外部 store + 动作（见 actions.ts）；组件用 useDesk(selector) 订阅 */
 
 /** 桌面上的三张卡片，按从上到下、从左到右的次序（位置见 styles/desk.css）。「对话」并进了「会话」，没有自己的卡片 */
-export const DESK_IDS = ['sessions', 'today', 'tasks'] as const;
+export const DESK_IDS = ['sessions', 'stats', 'tasks'] as const;
 
 interface FullState {
   id: string;

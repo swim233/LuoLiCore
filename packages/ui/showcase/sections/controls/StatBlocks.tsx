@@ -29,7 +29,7 @@ export function StatBlock() {
               </Stat>
             </div>
           </div>
-          <div className="sc-env-today" data-demo="stat-window">
+          <div className="sc-env-stats" data-demo="stat-window">
             <Stat variant="hero" value={<Roll value={128} />} unit="次回复" />
             <Stat
               variant="row"

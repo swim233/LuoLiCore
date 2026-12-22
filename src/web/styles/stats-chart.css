@@ -1,20 +1,20 @@
 /* ---------- 数据统计的图和 token 消耗分布 ----------
-   标记在 widgets/today/TodayChart.tsx、ReplyChart.tsx、TokenChart.tsx、chart-parts.tsx、TokenUse.tsx；悬停长高和动画的样式在 today-anim.css。 */
+   标记在 widgets/stats/StatsChart.tsx、ReplyChart.tsx、TokenChart.tsx、chart-parts.tsx、TokenUse.tsx；悬停长高和动画的样式在 stats-anim.css。 */
 
 /* token 三项的颜色：只写在这里 */
 :root {
-  --today-miss: #a79bf0;
-  --today-hit: color-mix(in srgb, var(--today-miss) 56%, #04050b);
-  --today-out: #f3c98b;
+  --stats-miss: #a79bf0;
+  --stats-hit: color-mix(in srgb, var(--stats-miss) 56%, #04050b);
+  --stats-out: #f3c98b;
 }
 [data-k='hit'] {
-  --today-k: var(--today-hit);
+  --stats-k: var(--stats-hit);
 }
 [data-k='miss'] {
-  --today-k: var(--today-miss);
+  --stats-k: var(--stats-miss);
 }
 [data-k='out'] {
-  --today-k: var(--today-out);
+  --stats-k: var(--stats-out);
 }
 
 /* ---- 标题行：标题、图例（全屏）、切换 ---- */
@@ -48,7 +48,7 @@
   display: block;
 }
 .tk-key rect {
-  fill: var(--today-k);
+  fill: var(--stats-k);
 }
 
 /* 库的分段选择改成小一号、两头圆、选中的淡青底；卡片里高 22（上下各让 2，标题行的高不变），全屏高 26 */
@@ -151,13 +151,13 @@
 }
 /* token 的柱子 */
 .tk-slot {
-  fill: var(--today-miss);
+  fill: var(--stats-miss);
 }
 .tk-hour path {
-  fill: var(--today-k);
+  fill: var(--stats-k);
 }
 .tk-hour path.tk-empty {
-  fill: var(--today-miss);
+  fill: var(--stats-miss);
   fill-opacity: 0.3;
 }
 .tk-dot {
@@ -201,7 +201,7 @@
 }
 .tf-use-bar > i {
   min-width: 0;
-  background: var(--today-k);
+  background: var(--stats-k);
 }
 .tf-use-nums {
   display: contents;

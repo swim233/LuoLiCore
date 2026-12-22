@@ -49,7 +49,7 @@ const controls = [
 export type TagValues = ValuesOf<typeof controls>;
 
 /** 部件色演示用的颜色（「数据统计」的部件色） */
-export const PART_HUE = PART_HUES.today;
+export const PART_HUE = PART_HUES.stats;
 
 /** 用法的几行：和默认值一样的属性不写（色调默认、尺寸 sm）；部件色写 hue；代码标签只有文字 */
 export function tagUsage(v: TagValues): string {

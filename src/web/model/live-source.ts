@@ -46,7 +46,7 @@ import type {
 } from '../../server/types';
 
 /* 真实的数据源：连洛璃服务。
-   - 连上 SSE（GET /api/events）；每次收到 hello（第一次连上、断线重连）就重新取会话列表、今日概况和任务（hello 里没有它们）：第一次整批放进去并发 data:reset，
+   - 连上 SSE（GET /api/events）；每次收到 hello（第一次连上、断线重连）就重新取会话列表、今天的汇总和任务（hello 里没有它们）：第一次整批放进去并发 data:reset，
      断线重连后合并（已经取到的消息和阅读位置留着，补取断线期间的新消息，见 sync.ts 的 applyResync）；
    - 之后的 conversation、message、today、task 事件增量放进 db，发部件在听的总线事件；
    - 设置、提示词另外取：每次收到 hello 取一次 GET /api/settings、GET /api/prompts（取不到只影响设置的分组，不算连不上，见 settings.ts、prompts.ts），settings 事件整份换掉各项，prompts 事件按 id 换掉一个提示词；
@@ -57,7 +57,7 @@ import type {
    - hello 里的现场、status 与 live 事件交给 live-feed.ts：「此刻」、徽记、顶栏、助手的名字都从那里来；
    - SSE 断开时另外查一次登录（session.ts）：登录被撤掉了就回登录页，还登录着才照下面重连；
    - 连不上时（SSE 断了，或取数据失败）连接状态是 down，部件显示「与核心服务的连接中断」；EventSource 自己会重连，连上后自动恢复；
-   - 今天的日期（核心服务的时区）变了就重新取今日概况。 */
+   - 今天的日期（核心服务的时区）变了就重新取今天的汇总。 */
 const RETRY_MS = 3000;
 const DAY_CHECK_MS = 30_000;
 /** 「立即重连」：start() 里定义，停掉以后是 null */
@@ -123,7 +123,7 @@ export const liveSource: DataSource = {
       if (stopped) return;
       const source = new EventSource('/api/events');
       es = source;
-      // hello：服务的状态加现场。「此刻」和状态按现场重建，之后的 live 事件接着它的序号；会话列表、今日概况另外取
+      // hello：服务的状态加现场。「此刻」和状态按现场重建，之后的 live 事件接着它的序号；会话列表、今天的汇总另外取
       on(source, 'hello', (h: Hello) => {
         applyHello(h);
         void resync();
@@ -176,7 +176,7 @@ export const liveSource: DataSource = {
       connect();
     });
 
-    // 过了 0 点（核心服务的时区）今日概况换成新的一天：定时看一眼，页面回到前台时也看一眼
+    // 过了 0 点（核心服务的时区）今天的汇总换成新的一天：定时看一眼，页面回到前台时也看一眼
     const checkDay = () => {
       const t = db.today;
       if (stopped || !t || document.visibilityState !== 'visible') return;

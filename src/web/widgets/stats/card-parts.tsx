@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 
-/* 数据统计桌面卡片的「放不下就藏」（排行在 TodayRank.tsx）。 */
+/* 数据统计桌面卡片的「放不下就藏」（排行在 StatsRank.tsx）。 */
 
 /* 放不下的整块、整行藏掉，不出滚动条、不留半截：inner 是有定高的竖排（卡片的内容），里面东西的自然高度加起来超过它就算放不下。
    先从排行的最后一名起一行一行藏，排行的行都藏掉了就连标题一起藏；还不够的，再按 data-fit="1"、"2"… 的次序藏（用的地方标）。 */
@@ -23,7 +23,7 @@ export function fitHide(inner: HTMLElement) {
     return n;
   };
   let n = hideRows();
-  /* 矮卡片一行都放不下：收紧间隔再试一次（data-tight，card-today.css）；还是放不下就照原样 */
+  /* 矮卡片一行都放不下：收紧间隔再试一次（data-tight，card-stats.css）；还是放不下就照原样 */
   if (rows.length > 0 && n === 0) {
     inner.setAttribute('data-tight', '');
     n = hideRows();

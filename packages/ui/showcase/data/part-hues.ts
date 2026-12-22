@@ -5,6 +5,6 @@ export const PART_HUES = {
   now: '#9fb0ff',
   settings: '#b4bfe6',
   tasks: '#f29fd0',
-  today: '#5eead4',
+  stats: '#5eead4',
   conversation: '#a78bfa',
 } as const;

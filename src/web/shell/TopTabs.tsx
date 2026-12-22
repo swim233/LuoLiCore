@@ -13,7 +13,7 @@ import { topBarBg } from '../state/win-colors';
      底的颜色是由选中那个标签的部件色算出来的（--sl-bg，同样在这里写；算法在 state/win-colors.ts：蓝系另取一个亮一些的实色，别的掺在透明上），滑动的同样时间里渐变过去；没有选中的标签时它淡出去，颜色留在原来的，不乱跳；
      从没有到有时直接出现在那个标签上（不从别处滑来，data-snap 那一帧位置不过渡）。关了动画时全部直接到位（样式里 :root.still）；
    - 中线始终在页面正中：位置由样式定（.top-mid 铺满整个顶栏、居中），不跟着左边状态钮的宽度走。 */
-const TABS = ['now', 'sessions', 'today', 'tasks'];
+const TABS = ['now', 'sessions', 'stats', 'tasks'];
 export function TopTabs() {
   const cur = useDesk((s) => s.full?.id ?? null);
   const on = useDesk((s) => !!s.full);

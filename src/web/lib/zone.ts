@@ -1,7 +1,7 @@
 import { pad2 } from '@luoli/ui/util';
 
 /* 核心服务的时区里的日期与时刻：任务的时间都是 ISO（UTC），「今天、明天」「09:00」要按核心服务的时区算
-   （今日概况里的 timeZone），不是浏览器本机的。时区读不出来（还没取到、写法不认识）时用本机的 */
+   （今天的汇总里的 timeZone），不是浏览器本机的。时区读不出来（还没取到、写法不认识）时用本机的 */
 const formats = new Map<string, Intl.DateTimeFormat>();
 function formatOf(tz: string | undefined): Intl.DateTimeFormat {
   const key = tz ?? '';

@@ -26,7 +26,7 @@ export const CATEGORY_HUE: Readonly<Record<string, string>> = {
   overlay: PART_HUES.conversation,
   scroll: PART_HUES.sessions,
   chat: PART_HUES.tasks,
-  fx: PART_HUES.today,
+  fx: PART_HUES.stats,
   layout: PART_HUES.sessions,
 };
 export const FALLBACK_HUE = PART_HUES.now;

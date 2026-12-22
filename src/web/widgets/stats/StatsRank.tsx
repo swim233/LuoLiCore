@@ -4,7 +4,7 @@ import { Empty, Title } from '@luoli/ui/controls';
 import { Tooltip } from '@luoli/ui/overlay';
 import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import { usePrefs } from '../../lib/prefs';
-import type { TodayChartKind } from '../../lib/prefs';
+import type { StatsChartKind } from '../../lib/prefs';
 import { db } from '../../model/db';
 import { showConvOnDesk } from '../../state/actions';
 import { ConvIdAvatar } from '../sessions/ConvList';
@@ -22,17 +22,17 @@ import { BEHIND_GAP, RANK_SIZE, capTone, capWidth, nameAt, placeName } from './r
 import type { RankSize } from './rank-layout';
 import { threeParts as tokenTip } from './tokens';
 
-/* 会话统计（各会话在选的范围里的排行，跟着图的「回复 / token」换）：全屏的右栏（TodayRank）和桌面卡片里的一块（CardRank）。
-   - 按 token 时下面说的「回复数」换成输入加输出的 token，右端写「1.5M」，悬停（焦点）出气泡写三项；胶囊换成藤紫（today-rank.css）；
+/* 会话统计（各会话在选的范围里的排行，跟着图的「回复 / token」换）：全屏的右栏（StatsRank）和桌面卡片里的一块（CardRank）。
+   - 按 token 时下面说的「回复数」换成输入加输出的 token，右端写「1.5M」，悬停（焦点）出气泡写三项；胶囊换成藤紫（stats-rank.css）；
    - 行的次序按回复数多的在前；一行是一条胶囊：左端是头像（没有图的是标题的第一个字；命令行会话是 >_），后面是会话的标题，最右是回复数加「次」。
      胶囊的长度和深浅都表示回复数占最多那个的比例，最短是包着头像的一个圆。整行能点：全屏的点了去「会话」的全屏并选中那个会话，卡片的点了在会话卡片里选中那个会话；
    - 胶囊是垫在内容下面的一层底（只有颜色和形状），按胶囊的形状裁出来；字一律浅色。全屏和卡片的行高、头像大小不同，见 rank-layout.ts；
    - 名字放在哪（胶囊里、胶囊后面、跨着胶囊的边）按最终的宽度定，见 rank-layout.ts；
    - 全屏的右栏没有回复时在栏里居中写「今天尚无回复」「近 7 天尚无回复」等（range.ts 的 emptyText）；卡片里没有回复时这一块不出现；
-   - 入场：胶囊从圆伸到该有的宽、数滚上去；更新：宽、数从当前值走到新值，颜色过渡，名字换地方时平滑地挪；次序变了，行平滑地挪到新的位置（anim/flip.ts）。样式在 styles/today-rank.css。 */
+   - 入场：胶囊从圆伸到该有的宽、数滚上去；更新：宽、数从当前值走到新值，颜色过渡，名字换地方时平滑地挪；次序变了，行平滑地挪到新的位置（anim/flip.ts）。样式在 styles/stats-rank.css。 */
 /** 「回复 / token」换了的那一次渲染里，原来没有的行直接出现（不从头长） */
-function useAppeared(kind: TodayChartKind, rows: readonly RankConv[]) {
-  const last = useRef<{ kind: TodayChartKind; ids: Set<string> }>(null);
+function useAppeared(kind: StatsChartKind, rows: readonly RankConv[]) {
+  const last = useRef<{ kind: StatsChartKind; ids: Set<string> }>(null);
   const prev = last.current;
   useLayoutEffect(() => {
     last.current = { kind, ids: new Set(rows.map((c) => c.id)) };
@@ -129,7 +129,7 @@ function Row({
   max: number;
   full: boolean;
   range: RangeKey;
-  kind: TodayChartKind;
+  kind: StatsChartKind;
   appeared: boolean;
   handle?: WidgetHandle;
 }) {
@@ -214,7 +214,7 @@ function Row({
 }
 
 /** 全屏的右栏 */
-export function TodayRank({
+export function StatsRank({
   view,
   range,
   handle,
@@ -227,7 +227,7 @@ export function TodayRank({
   empty?: boolean;
 }) {
   const clock = useAnim();
-  const kind = usePrefs((p) => p.todayChart);
+  const kind = usePrefs((p) => p.statsChart);
   const rows = empty ? [] : rankOf(view, kind);
   const max = rows[0]?.value ?? 1;
   const appeared = useAppeared(kind, rows);
@@ -280,7 +280,7 @@ export function CardRank({
   max?: number;
 }) {
   const clock = useAnim();
-  const kind = usePrefs((p) => p.todayChart);
+  const kind = usePrefs((p) => p.statsChart);
   const all = rankOf(view, kind);
   const appeared = useAppeared(kind, all);
   const list = useRef<HTMLDivElement>(null);

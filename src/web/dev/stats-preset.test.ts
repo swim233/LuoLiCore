@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { zero } from '../widgets/today/useToday';
+import { zero } from '../widgets/stats/useStats';
 import { mockHistory } from './stats-preset';
 
 const today = { ...zero(), date: '2026-12-22', timeZone: 'Asia/Shanghai', callsBeforeToday: 900 };

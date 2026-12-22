@@ -4,9 +4,9 @@ import type { ImageInfo, ModelCall, Part, ToolResultInfo } from './types';
 
 /* 数据源：数据层（db、bus、status、nowModel）的「进口」。
    部件读的是客户端的数据层，不关心数据从哪来；数据源负责把数据灌进去、把实时事件发到总线上，并提供界面要用的几个操作。
-   - live-source.ts：正式构建用，连洛璃服务（取会话与今日概况、连上 SSE、按需取消息、标记已读）；
+   - live-source.ts：正式构建用，连洛璃服务（取会话与今天的汇总、连上 SSE、按需取消息、标记已读）；
    - dev/mock-source.ts：开发模式用，模拟服务的数据加定时脚本。
-   两者灌数据的做法是同一份（sync.ts）：服务给的会话行、消息、段、今日概况放进 db，再发总线事件。
+   两者灌数据的做法是同一份（sync.ts）：服务给的会话行、消息、段、今天的汇总放进 db，再发总线事件。
    部件读 db（同步）；按需取的数据（某个会话的消息）由数据源取回来放进 db，再发 conv:messages。 */
 export interface DataSource {
   readonly kind: 'mock' | 'live';

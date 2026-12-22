@@ -1,5 +1,5 @@
-/* 排行里一行胶囊的几何和深浅，纯函数（用在 TodayRank.tsx）。长度的单位是像素。
-   两种大小（全屏的右栏、桌面卡片）的数只在这里写，组件把它们作为变量交给 styles/today-rank.css。 */
+/* 排行里一行胶囊的几何和深浅，纯函数（用在 StatsRank.tsx）。长度的单位是像素。
+   两种大小（全屏的右栏、桌面卡片）的数只在这里写，组件把它们作为变量交给 styles/stats-rank.css。 */
 export interface RankSize {
   /** 行高；胶囊最短是包着头像的一个圆，直径同行高 */
   h: number;

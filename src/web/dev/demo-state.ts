@@ -29,7 +29,7 @@ export const devUi = createStore<{
   renderStatus: string;
   /** 场景：默认（一个和风天气）；两个服务加一组带两项凭据的插件工具（验全部照接口画） */
   scene: 'default' | 'wide';
-  /** 今日概况的数据档位（只存内存，刷新回到「实际」） */
+  /** 今天的汇总的数据档位（只存内存，刷新回到「实际」） */
   today: TodayPreset;
   /** 模拟的记忆接口：读取成功、失败 */
   memoryRead: 'ok' | 'fail';

@@ -324,7 +324,7 @@ export const ACTIONS: Record<string, () => void> = {
     devUi.set({ cancelFail: server.cancelFail });
     toast(server.cancelFail ? '取消任务会失败' : '取消任务恢复正常');
   },
-  /* 头像：对象是读书会（群的头像：会话的列表行、今日概况的排行、任务和「此刻」的左栏）和小明（发言人的头像：时间线里的气泡）。
+  /* 头像：对象是读书会（群的头像：会话的列表行、数据统计的排行、任务和「此刻」的左栏）和小明（发言人的头像：时间线里的气泡）。
      换头像：两个一起换成另一张（形状和颜色都变）；去掉头像：两个都没了，退回首字；地址取不到：两个都指向一个取不到的地址，图加载失败退回首字。
      和真实的服务一样，每次推 avatar 事件，对得上会话的再推那个会话的整行 */
   'avatar-change'() {
@@ -483,14 +483,14 @@ export const ACTIONS: Record<string, () => void> = {
     toast('删掉了' + victims.map((c) => '「' + c.title + '」').join(''));
   },
 };
-/* 今日概况换数据档位：固定的每小时回复数和「现在是几点几分」一起换（汇总推出去以后卡片、全屏跟着变），之后模拟的回复再触发时档位不变 */
+/* 今天的汇总换数据档位：固定的每小时回复数和「现在是几点几分」一起换（汇总推出去以后卡片、全屏跟着变），之后模拟的回复再触发时档位不变 */
 export function setTodayPreset(p: TodayPreset) {
   devUi.set({ today: p });
   devClock.now = presetNow(p);
   server.pushToday();
 }
 /* 与核心服务的连接（演示控制）：ok 正常；down 中断，点「立即重连」还是断着；back 中断，但「立即重连」能连上；
-   never 刚打开就连不上：手上什么数据都没有（会话、今日概况、任务、设置都没取到过），各处写「读取失败」，
+   never 刚打开就连不上：手上什么数据都没有（会话、数据统计、任务、设置都没取到过），各处写「读取失败」，
    选「中断（服务已恢复）」点顶栏的「立即重连」、或选「正常」，数据才一次到位 */
 export type Connection = 'ok' | 'down' | 'back' | 'never';
 export function setConnection(v: Connection) {
