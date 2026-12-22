@@ -32,10 +32,10 @@ const controls = [
   { key: 'text', label: '文字', kind: 'text', init: '与核心服务的连接中断' },
   { key: 'button', label: '按钮', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type NoticeValues = ValuesOf<typeof controls>;
+type NoticeValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：和默认值一样的属性不写（色调默认、尺寸 sm）；role="status" 总是写，念出来的提示要有它 */
-export function noticeUsage(v: NoticeValues): string {
+function noticeUsage(v: NoticeValues): string {
   const attrs = [
     v.tone === 'danger' ? 'tone="danger"' : null,
     v.size === 'lg' ? 'size="lg"' : null,

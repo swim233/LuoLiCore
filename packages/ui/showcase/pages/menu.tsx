@@ -100,7 +100,7 @@ const controls = [
     hidden: true,
   },
 ] as const satisfies readonly Control[];
-export type MenuValues = ValuesOf<typeof controls>;
+type MenuValues = ValuesOf<typeof controls>;
 
 /** 钮上的字：当前项的菜单是选值的，钮上写当前会话；别的写「更多操作」 */
 const buttonText = (v: MenuValues): string => (v.content === 'current' ? v.conv : '更多操作');
@@ -158,7 +158,7 @@ function itemsUsage(v: MenuValues): string[] {
 }
 
 /** 用法的几行：和默认值一样的属性不写（方向 bottom；对齐长开时是 start、不长开时是 center） */
-export function menuUsage(v: MenuValues): string {
+function menuUsage(v: MenuValues): string {
   const text = buttonText(v);
   const trigger = v.grow
     ? [

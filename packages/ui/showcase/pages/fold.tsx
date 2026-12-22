@@ -11,12 +11,12 @@ const controls = [
   { key: 'title', label: '标题', kind: 'text', init: '已结束（3）' },
   { key: 'open', label: '展开', kind: 'switch', init: true },
 ] as const satisfies readonly Control[];
-export type FoldValues = ValuesOf<typeof controls>;
+type FoldValues = ValuesOf<typeof controls>;
 
 const ROWS = ['每天 08:00 说说天气', '周五提醒小明交周报', '下周一 09:00 开会前提醒'];
 
 /** 引入的几行：用法里有 useState，要引 */
-export function foldImports(): string {
+function foldImports(): string {
   return [
     `import { useState } from 'react';`,
     `import { Chevron, Fold } from '@luoli/ui/controls';`,
@@ -24,7 +24,7 @@ export function foldImports(): string {
 }
 
 /** 用法的几行：展开着没有是状态里的值（初值写出来），头里文字后面跟库的小箭头，展开时它自己转向下 */
-export function foldUsage(v: FoldValues): string {
+function foldUsage(v: FoldValues): string {
   return [
     'const [open, setOpen] =',
     `  useState(${v.open});`,

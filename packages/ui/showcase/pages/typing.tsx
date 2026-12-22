@@ -32,13 +32,13 @@ const controls = [
   { key: 'name', label: '名字', kind: 'text', init: '洛璃' },
   { key: 'label', label: '文字', kind: 'text', init: '正在回复' },
 ] as const satisfies readonly Control[];
-export type TypingValues = ValuesOf<typeof controls>;
+type TypingValues = ValuesOf<typeof controls>;
 
 const roleOf = (role: string): 'other' | 'self' | 'assistant' =>
   role === 'other' || role === 'self' ? role : 'assistant';
 
 /** 用法的几行：角色是助手、文字是「正在回复」时不写 */
-export function typingUsage(v: TypingValues): string {
+function typingUsage(v: TypingValues): string {
   return [
     '// 外层须为纵向 flex',
     jsx('ChatTyping', [

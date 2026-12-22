@@ -52,7 +52,7 @@ export type TagValues = ValuesOf<typeof controls>;
 export const PART_HUE = PART_HUES.stats;
 
 /** 用法的几行：和默认值一样的属性不写（色调默认、尺寸 sm）；部件色写 hue；代码标签只有文字 */
-export function tagUsage(v: TagValues): string {
+function tagUsage(v: TagValues): string {
   if (v.kind === 'code') return jsx('Code', [], v.text || 'fetch');
   const attrs = [
     v.tone === 'part' ? `hue="${PART_HUE}"` : v.tone !== 'default' ? `tone="${v.tone}"` : null,

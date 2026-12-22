@@ -43,10 +43,10 @@ const controls = [
   },
   { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
 ] as const satisfies readonly Control[];
-export type InWindowValues = ValuesOf<typeof controls>;
+type InWindowValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：窗口的元素用 ref 接住，传给浮层的 container；窗口是光面（ll-lit，里面放光和细线） */
-export function inWindowUsage(v: InWindowValues): string {
+function inWindowUsage(v: InWindowValues): string {
   const menu = v.which === 'menu';
   return [
     'const win =',

@@ -51,7 +51,7 @@ const controls = [
     init: 'md',
   },
 ] as const satisfies readonly Control[];
-export type TabsValues = ValuesOf<typeof controls>;
+type TabsValues = ValuesOf<typeof controls>;
 
 /** 引入的几行：用法里有 useState，要引 */
 function tabsImports(): string {
@@ -63,7 +63,7 @@ function tabsImports(): string {
 
 /** 用法的几行：样式是药丸、尺寸是默认的不写；row 给 TabList 写 variant；side 还要给 Tabs 写 orientation（方向键改成上下走）；当前标签是状态里的值。
     面板里的内容用 … 代替，一个面板三行 */
-export function tabsUsage(v: TabsValues): string {
+function tabsUsage(v: TabsValues): string {
   const side = v.variant === 'side';
   const attrs = ['value={tab}', 'onValueChange={setTab}', side ? 'orientation="vertical"' : null];
   return [

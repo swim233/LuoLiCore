@@ -41,10 +41,10 @@ const controls = [
   { key: 'text', label: '内容', kind: 'multiline', init: LIST },
   { key: 'hits', label: '提及高亮', kind: 'switch', init: true },
 ] as const satisfies readonly Control[];
-export type MarkdownValues = ValuesOf<typeof controls>;
+type MarkdownValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：Markdown 的 hits 默认关，开着才传；Hl 的 hits 必传；名字、唤醒词由根上的 ChatMentions 给 */
-export function markdownUsage(v: MarkdownValues): string {
+function markdownUsage(v: MarkdownValues): string {
   return [
     '// 根上须放 ChatMentions',
     `<Markdown text={text}${v.hits ? ' hits' : ''} />`,

@@ -36,10 +36,10 @@ const controls = [
     init: 4000,
   },
 ] as const satisfies readonly Control[];
-export type ToastValues = ValuesOf<typeof controls>;
+type ToastValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：根上挂一次 Toaster；只有文字时 toast 一行，有选项时文字一行、选项一行一项。停留 4000 是 Toaster 的默认，不写 */
-export function toastUsage(v: ToastValues): string {
+function toastUsage(v: ToastValues): string {
   const options = [
     v.tone === 'danger' ? `tone: 'danger',` : null,
     v.title ? `title: ${lit(v.title)},` : null,

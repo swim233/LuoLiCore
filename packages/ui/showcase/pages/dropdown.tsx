@@ -58,10 +58,10 @@ const controls = [
   { key: 'disabled', label: '禁用', kind: 'switch', init: false },
   { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
 ] as const satisfies readonly Control[];
-export type DropdownValues = ValuesOf<typeof controls>;
+type DropdownValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：和默认值一样的属性不写（样式 pill、尺寸 md） */
-export function dropdownUsage(v: DropdownValues): string {
+function dropdownUsage(v: DropdownValues): string {
   const menu = v.opens === 'menu';
   const name = menu ? 'MenuButton' : 'PopoverButton';
   const attrs = [

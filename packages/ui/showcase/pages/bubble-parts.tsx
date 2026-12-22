@@ -73,7 +73,7 @@ const controls = [
   },
   { key: 'unsent', label: '有没发出的', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type PartsValues = ValuesOf<typeof controls>;
+type PartsValues = ValuesOf<typeof controls>;
 
 const THINK = Array.from(
   { length: 6 },
@@ -150,7 +150,7 @@ const GROUP_KIND: Record<string, string> = {
 };
 
 /** 用法的几行：只写 parts 里的这一种块 */
-export function partsUsage(v: PartsValues): string {
+function partsUsage(v: PartsValues): string {
   const lines: Record<string, string[]> = {
     text: ["{ kind: 'text', text },"],
     image: ['{', "  kind: 'image',", '  info,', '  name,', '},'],

@@ -28,7 +28,7 @@ const controls = [
 export type DustValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：数都取调节里当前的值。迸发的参数分行写：右边那一栏窄，写成一行会超出 */
-export function dustUsage(v: DustValues): string {
+function dustUsage(v: DustValues): string {
   return [
     'fx.burst(x, y, {',
     `  n: ${v.n},`,

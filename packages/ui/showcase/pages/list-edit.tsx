@@ -25,7 +25,7 @@ const controls = [
   sizeControl,
   disabledControl,
 ] as const satisfies readonly Control[];
-export type ListEditValues = ValuesOf<typeof controls>;
+type ListEditValues = ValuesOf<typeof controls>;
 
 /** 「内容」是一行一项（空的是空列表） */
 const parseItems = (text: string): string[] => (text === '' ? [] : text.split('\n'));
@@ -53,7 +53,7 @@ function rulesAttr(v: ListEditValues): string[] {
 }
 
 /** 用法的几行：初值是去掉空行、去重以后的「内容」；和默认值一样的属性不写 */
-export function listEditUsage(v: ListEditValues): string {
+function listEditUsage(v: ListEditValues): string {
   const words = cleanList(parseItems(v.items), rulesOf(v));
   return [
     ...arrayState('words', words),

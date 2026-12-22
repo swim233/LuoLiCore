@@ -67,10 +67,10 @@ const controls = [
     init: 'a',
   },
 ] as const satisfies readonly Control[];
-export type RowValues = ValuesOf<typeof controls>;
+type RowValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：一行的写法（列表里用 map 逐行写）；lead、side 是外面准备好的节点，没有的不写；RowButton 才有 onClick */
-export function rowUsage(v: RowValues): string {
+function rowUsage(v: RowValues): string {
   const name = v.root === 'button' ? 'RowButton' : 'Row';
   return [
     `<${name}`,

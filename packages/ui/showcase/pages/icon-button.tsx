@@ -39,12 +39,12 @@ const controls = [
   { key: 'pressed', label: '按下保持', kind: 'switch', init: false },
   { key: 'disabled', label: '禁用', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type IconButtonValues = ValuesOf<typeof controls>;
+type IconButtonValues = ValuesOf<typeof controls>;
 
 const choice = (icon: string) => ICON_CHOICES.find(([name]) => name === icon) ?? ICON_CHOICES[0];
 
 /** 引入的几行：按钮从 controls 引，图标从 icons 引 */
-export function iconButtonImports(v: IconButtonValues): string {
+function iconButtonImports(v: IconButtonValues): string {
   return [
     `import { IconButton } from '@luoli/ui/controls';`,
     `import { ${choice(v.icon)[0]} } from '@luoli/ui/icons';`,
@@ -52,7 +52,7 @@ export function iconButtonImports(v: IconButtonValues): string {
 }
 
 /** 用法的几行：没有文字，aria-label 必写；和默认值一样的属性不写 */
-export function iconButtonUsage(v: IconButtonValues): string {
+function iconButtonUsage(v: IconButtonValues): string {
   const [name, label, handler] = choice(v.icon);
   return [
     '<IconButton',

@@ -21,10 +21,10 @@ const controls = [
     init: 'default',
   },
 ] as const satisfies readonly Control[];
-export type LinkValues = ValuesOf<typeof controls>;
+type LinkValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：variant 默认的不写；文字没有时写成地址（自动认出来的网址就是这样） */
-export function linkUsage(v: LinkValues): string {
+function linkUsage(v: LinkValues): string {
   const attrs = [
     `href="${v.href || 'https://example.com'}"`,
     v.variant === 'auto' ? 'variant="auto"' : null,

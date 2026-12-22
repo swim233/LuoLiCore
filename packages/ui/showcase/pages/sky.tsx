@@ -15,7 +15,7 @@ const controls = [
 export type SkyValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：停住了才写 hold */
-export function skyUsage(v: SkyValues): string {
+function skyUsage(v: SkyValues): string {
   return [
     'sky.start(canvas, {',
     '  narrow: () => narrow,',

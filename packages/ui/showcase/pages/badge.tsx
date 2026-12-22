@@ -22,7 +22,7 @@ const controls = [
   },
   { key: 'n', label: '数字', kind: 'slider', min: 0, max: 120, init: 3 },
 ] as const satisfies readonly Control[];
-export type BadgeValues = ValuesOf<typeof controls>;
+type BadgeValues = ValuesOf<typeof controls>;
 
 /** 徽标里的字：0 是没有内容，超过 99 写「99+」（上限由用它的地方定，库不管） */
 export function badgeText(n: number): string {
@@ -30,7 +30,7 @@ export function badgeText(n: number): string {
 }
 
 /** 用法的几行：色调是 star（默认）时不写；没有数时是一个空的徽标 */
-export function badgeUsage(v: BadgeValues): string {
+function badgeUsage(v: BadgeValues): string {
   const attrs = v.tone !== 'star' ? [`tone="${v.tone}"`] : [];
   return jsx('Badge', attrs, badgeText(v.n) || undefined);
 }

@@ -22,7 +22,7 @@ const controls = [
     init: 'row',
   },
 ] as const satisfies readonly Control[];
-export type GlideValues = ValuesOf<typeof controls>;
+type GlideValues = ValuesOf<typeof controls>;
 
 const ROWS: readonly (readonly [string, string])[] = [
   ['星空观测站', '洛璃：好的，周六早上八点北门集合'],
@@ -34,7 +34,7 @@ const ROWS: readonly (readonly [string, string])[] = [
 const MENU = ['星空观测站', '周末打球', '读书会', '推荐几部科幻小说', '＋ 新对话'];
 
 /** 用法的几行：行是库的列表行时选择器是 .ll-row；菜单里的按钮自己加 ll-glide-item。泛型写列表元素的类型，ref 直接放在 div 上（一行放不下预览右边那一栏，泛型拆开写） */
-export function glideUsage(v: GlideValues): string {
+function glideUsage(v: GlideValues): string {
   const menu = v.kind === 'menu';
   return [
     'const g = useGlide<',

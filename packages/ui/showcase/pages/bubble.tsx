@@ -47,7 +47,7 @@ const controls = [
   { key: 'reason', label: '出错原因', kind: 'text', init: '请求失败（429）' },
   { key: 'blur', label: '毛玻璃', kind: 'switch', init: true },
 ] as const satisfies readonly Control[];
-export type BubbleValues = ValuesOf<typeof controls>;
+type BubbleValues = ValuesOf<typeof controls>;
 
 /** 每种角色一句话，各带一个 @ 的小标签（取自「全部状态」里「角色和靠边」那一块） */
 const TEXT = {
@@ -59,7 +59,7 @@ const roleOf = (role: string): 'other' | 'self' | 'assistant' =>
   role === 'other' || role === 'self' ? role : 'assistant';
 
 /** 用法的几行：live 是输出中的状态（逐字输出页）；和默认值一样的不写（不是中止、出错就没有 aborted、failed、failReason；毛玻璃开着就没有 glass） */
-export function bubbleUsage(v: BubbleValues): string {
+function bubbleUsage(v: BubbleValues): string {
   return [
     '// 外层须为纵向 flex',
     jsx('ChatBubble', [

@@ -70,10 +70,10 @@ const controls = [
   { key: 'description', label: '说明', kind: 'text', init: '仅对此会话生效。' },
   { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
 ] as const satisfies readonly Control[];
-export type DialogValues = ValuesOf<typeof controls>;
+type DialogValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：对话框写 Dialog 加触发按钮；确认框写 ConfirmDialog（尺寸固定 sm，没有关闭按钮）。和默认值一样的属性不写（光的颜色选「默认」时不写 hue） */
-export function dialogUsage(v: DialogValues): string {
+function dialogUsage(v: DialogValues): string {
   const hue = dialogHueOf(v.hue);
   if (v.kind === 'confirm')
     return [
@@ -121,7 +121,7 @@ export function dialogUsage(v: DialogValues): string {
 }
 
 /** 引入的几行：确认框只要 Button 和 ConfirmDialog；对话框按用法里用到的写，说明空着时用法里没有 DialogDescription，引入里也不放 */
-export function dialogImports(v: DialogValues): string {
+function dialogImports(v: DialogValues): string {
   if (v.kind === 'confirm')
     return [
       `import { Button } from '@luoli/ui/controls';`,

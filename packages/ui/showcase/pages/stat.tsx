@@ -35,7 +35,7 @@ const controls = [
   { key: 'unit', label: '单位', kind: 'text', init: '次回复' },
   { key: 'meter', label: '能量槽', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type StatValues = ValuesOf<typeof controls>;
+type StatValues = ValuesOf<typeof controls>;
 
 /** 能量槽的值：数值对着 0 到 999 */
 const meterValue = (value: number) => Math.round((value / 999) * 100) / 100;

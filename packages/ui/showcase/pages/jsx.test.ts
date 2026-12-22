@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { badgeText } from './badge';
+import { stateName } from './dot';
 import {
   arrayState,
   jsx,
@@ -11,6 +13,9 @@ import {
   stateDecl,
   strAttr,
 } from './jsx';
+import { meterUsage } from './meter';
+import { segItems, segValue } from './seg';
+import { statUsage } from './stat';
 
 describe('JSX 的写法（预览右边那一栏窄）', () => {
   it('一行写得下就一行', () => {
@@ -127,5 +132,28 @@ describe('用法代码里的字符串和状态的写法', () => {
       `    '洛璃',`,
       '  ]);',
     ]);
+  });
+});
+
+describe('页面里做计算的小工具', () => {
+  it('徽标的上限和空、状态名、分段的项数和当前项、能量槽的数值', () => {
+    expect([0, 3, 99, 100].map(badgeText)).toEqual(['', '3', '99', '99+']);
+    const tones = 'default accent state quote star tool warning danger ok'.split(' ');
+    expect(new Set(tones.map(stateName)).size).toBe(tones.length);
+    expect(segItems('3').map(([id]) => id)).toEqual(['system', 'on', 'off']);
+    expect(segItems('2').map(([id]) => id)).toEqual(['on', 'off']);
+    expect(segValue({ value: 'system', count: '2' })).toBe('on');
+    expect(segValue({ value: 'off', count: '2' })).toBe('off');
+    expect(meterUsage({ value: 32, tone: 'normal', size: 'md' })).toContain('value={0.32}');
+    /* 统计格里的能量槽：数值对着 0 到 999 */
+    const stat = statUsage({
+      variant: 'tile',
+      size: 'sm',
+      label: '今天的回复',
+      value: 999,
+      unit: '次回复',
+      meter: true,
+    });
+    expect(stat).toContain('value={1.00}');
   });
 });

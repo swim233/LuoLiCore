@@ -35,12 +35,12 @@ export type IconsValues = ValuesOf<typeof controls>;
 const colorOf = (id: string) => COLORS.find(([c]) => c === id)?.[2] ?? '';
 
 /** 引入的一行 */
-export function iconsImports(v: IconsValues): string {
+function iconsImports(v: IconsValues): string {
   return `import { ${v.icon} } from '@luoli/ui/icons';`;
 }
 
 /** 用法的几行：图标的大小是 1em，所以大小、颜色都写在外面套的那一层上；颜色是默认的不写 */
-export function iconsUsage(v: IconsValues): string {
+function iconsUsage(v: IconsValues): string {
   const color = colorOf(v.color);
   return [
     color ? '<span style={{' : `<span style={{ fontSize: ${v.size} }}>`,

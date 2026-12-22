@@ -37,10 +37,10 @@ const controls = [
     init: 3000,
   },
 ] as const satisfies readonly Control[];
-export type ConfirmValues = ValuesOf<typeof controls>;
+type ConfirmValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：和默认值一样的属性不写（样式是 soft、确认文字是「再点一次」、时限 3000 毫秒） */
-export function confirmUsage(v: ConfirmValues): string {
+function confirmUsage(v: ConfirmValues): string {
   return [
     '<ConfirmButton',
     v.variant !== 'soft' ? `  variant="${v.variant}"` : null,

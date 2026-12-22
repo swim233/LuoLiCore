@@ -14,7 +14,7 @@ const controls = [
   { key: 'flat', label: 'flat', kind: 'switch', init: false },
   { key: 'action', label: '按钮', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type EmptyValues = ValuesOf<typeof controls>;
+type EmptyValues = ValuesOf<typeof controls>;
 
 /** 用法里的 action：按钮（sm）写在一行放不进右边那一栏，拆成几行（第一行的缩进由 jsx 帮手加，后面几行自己带） */
 const ACTION = ['action={', '    <Button size="sm">', '      重试', '    </Button>', '  }'].join(
@@ -22,7 +22,7 @@ const ACTION = ['action={', '    <Button size="sm">', '      重试', '    </But
 );
 
 /** 用法的几行：一句话、按钮没有时不写；下一步是里面的文字，没有时写成自闭合（两样都空时写「暂无内容」） */
-export function emptyUsage(v: EmptyValues): string {
+function emptyUsage(v: EmptyValues): string {
   const attrs = [
     v.title ? `title="${v.title}"` : null,
     v.flat ? 'flat' : null,

@@ -22,10 +22,10 @@ const controls = [
   },
   { key: 'disabled', label: '禁用', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type SwitchValues = ValuesOf<typeof controls>;
+type SwitchValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：开关自己不存状态，开着没有由外面的 motion 管，拨动时调 setMotion；没有文字时要自己给 aria-label */
-export function switchUsage(v: SwitchValues): string {
+function switchUsage(v: SwitchValues): string {
   return [
     '<Switch',
     '  checked={motion}',

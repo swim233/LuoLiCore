@@ -69,14 +69,14 @@ const controls = [
   },
   { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
 ] as const satisfies readonly Control[];
-export type PopoverValues = ValuesOf<typeof controls>;
+type PopoverValues = ValuesOf<typeof controls>;
 
 /** 会长开：用下拉钮点开、不是悬停打开、往上或往下开 */
 const grows = (v: PopoverValues): boolean =>
   v.trigger === 'button' && !v.hover && (v.side === 'top' || v.side === 'bottom');
 
 /** 用法的几行：和默认值一样的属性不写（方向 bottom；对齐长开时是 start、不长开时是 center） */
-export function popoverUsage(v: PopoverValues): string {
+function popoverUsage(v: PopoverValues): string {
   const hover = v.hover ? ['openOnHover'] : [];
   const trigger =
     v.trigger === 'button'

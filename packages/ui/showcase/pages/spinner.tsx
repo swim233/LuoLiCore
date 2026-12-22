@@ -27,7 +27,7 @@ const controls = [
 export type SpinnerValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：色调默认的不写；字号和外面的字一样大，要换就写在 style 上（默认 14 是舞台里的起点） */
-export function spinnerUsage(v: SpinnerValues): string {
+function spinnerUsage(v: SpinnerValues): string {
   const attrs = [
     v.tone !== 'default' ? `tone="${v.tone}"` : null,
     v.size !== 14 ? `style={{ fontSize: ${v.size} }}` : null,

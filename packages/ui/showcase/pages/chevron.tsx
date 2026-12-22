@@ -26,7 +26,7 @@ const controls = [
 export type ChevronValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：自动是放在带 aria-expanded 的按钮里（展开时箭头转向下）；指定方向就直接写 dir */
-export function chevronUsage(v: ChevronValues): string {
+function chevronUsage(v: ChevronValues): string {
   return v.dir === 'auto'
     ? [
         '<button',

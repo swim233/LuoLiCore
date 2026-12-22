@@ -31,7 +31,7 @@ const controls = [
     init: '3',
   },
 ] as const satisfies readonly Control[];
-export type SegValues = ValuesOf<typeof controls>;
+type SegValues = ValuesOf<typeof controls>;
 
 const ALL = [
   ['system', '跟随系统'],
@@ -56,7 +56,7 @@ function segImports(): string {
 }
 
 /** 用法的几行：当前项是状态里的值（初值写出来），项数照当前的 */
-export function segUsage(v: SegValues): string {
+function segUsage(v: SegValues): string {
   const decl = `const [v, setV] = useState('${segValue(v)}');`;
   return [
     /* 当前项是 off、system 时一行放不下右边那一栏，在等号后面断开 */

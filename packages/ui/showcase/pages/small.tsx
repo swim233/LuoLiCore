@@ -23,7 +23,7 @@ const controls = [
     init: 'pick',
   },
 ] as const satisfies readonly Control[];
-export type SmallValues = ValuesOf<typeof controls>;
+type SmallValues = ValuesOf<typeof controls>;
 
 const USAGE: Readonly<Record<string, string>> = {
   pick: [
@@ -50,11 +50,11 @@ const USAGE: Readonly<Record<string, string>> = {
 };
 
 /** 这一样用的引入（按选项里写的，没有的值当第一样） */
-export function smallImports(v: SmallValues): string {
+function smallImports(v: SmallValues): string {
   return (ITEMS.find(([id]) => id === v.which) ?? ITEMS[0])[2].join('\n');
 }
 /** 用法的几行：这一样用库的控件怎么写 */
-export function smallUsage(v: SmallValues): string {
+function smallUsage(v: SmallValues): string {
   return USAGE[v.which] ?? USAGE.pick!;
 }
 

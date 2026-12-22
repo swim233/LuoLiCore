@@ -24,7 +24,7 @@ const controls = [
     init: 'column',
   },
 ] as const satisfies readonly Control[];
-export type FieldValues = ValuesOf<typeof controls>;
+type FieldValues = ValuesOf<typeof controls>;
 
 const ITEMS = [
   ['system', '跟随系统'],
@@ -33,7 +33,7 @@ const ITEMS = [
 ] as const;
 
 /** 用法的几行：排法是竖排的不写 layout，提示没有时不写 hint；里面的分段选择的值和选项由外面的 v、items 管 */
-export function fieldUsage(v: FieldValues): string {
+function fieldUsage(v: FieldValues): string {
   const label = v.label || '名称';
   const attrs = [
     `label="${label}"`,

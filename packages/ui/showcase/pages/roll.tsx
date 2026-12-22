@@ -36,10 +36,10 @@ const controls = [
     init: 'thousands',
   },
 ] as const satisfies readonly Control[];
-export type RollValues = ValuesOf<typeof controls>;
+type RollValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：格式是千分位（默认）的不写 fmt；percent 在前面多一个 pct 函数 */
-export function rollUsage(v: RollValues): string {
+function rollUsage(v: RollValues): string {
   const format = FORMATS[v.format as FormatId] ?? FORMATS.thousands;
   return [
     ...(format.decl ?? []),

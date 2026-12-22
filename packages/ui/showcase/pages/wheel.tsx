@@ -27,7 +27,7 @@ const controls = [
   },
   { key: 'notch', label: '滚动格数', kind: 'slider', min: 0, max: 4, init: 0, hidden: true },
 ] as const satisfies readonly Control[];
-export type WheelValues = ValuesOf<typeof controls>;
+type WheelValues = ValuesOf<typeof controls>;
 
 const LINES = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行`);
 /** 一格滚轮的 deltaY（像素），格与格之间隔多久（毫秒） */
@@ -35,7 +35,7 @@ const NOTCH = 100;
 const GAP_MS = 70;
 
 /** 用法的几行：装一次，要移除时调返回的函数；滚动区加 ll-scrollbar；滚到头想停在这里时给滚动区的样式写 overscrollBehavior: 'contain' */
-export function wheelUsage(v: WheelValues): string {
+function wheelUsage(v: WheelValues): string {
   const contain = v.edge === 'contain';
   return [
     'const off = installWheel();',

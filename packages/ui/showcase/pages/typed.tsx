@@ -44,7 +44,7 @@ const LINGER_MS = 1800;
 const HOLD_MS = 3200;
 
 /** 用法的几行：text 是不断变长的全文，streaming 为假以后光标再停到 lingerUntil 才淡出 */
-export function typedUsage(): string {
+function typedUsage(): string {
   return [
     '<Typed',
     '  streamId={id}',

@@ -33,7 +33,7 @@ const controls = [
     init: 'auto',
   },
 ] as const satisfies readonly Control[];
-export type SkeletonValues = ValuesOf<typeof controls>;
+type SkeletonValues = ValuesOf<typeof controls>;
 
 /** 三行线各自的宽度（占这一组的宽度）：第一行满宽，不写 */
 const LINES = [null, '86%', '62%'] as const;
@@ -80,7 +80,7 @@ function skeletonJsx(style: SkelStyle, shape: 'block' | undefined, indent: numbe
 }
 
 /** 用法的几行：线是三行（包在一个 div 里，整体宽度不是 100% 才写 width）；block 是一块 */
-export function skeletonUsage(v: SkeletonValues): string {
+function skeletonUsage(v: SkeletonValues): string {
   if (v.shape === 'block') return skeletonJsx(blockStyle(v), 'block', 0);
   const tall = v.height === 'tall';
   return [

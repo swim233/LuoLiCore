@@ -49,10 +49,10 @@ const controls = [
   },
   { key: 'disabled', label: '禁用', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type TooltipValues = ValuesOf<typeof controls>;
+type TooltipValues = ValuesOf<typeof controls>;
 
 /** 用法的几行：触发的元素就是 Tooltip 的子元素；方向 top、对齐 center、延迟 500（Provider 的默认）是默认值，不写 */
-export function tooltipUsage(v: TooltipValues): string {
+function tooltipUsage(v: TooltipValues): string {
   const attrs = [
     strAttr('content', v.text),
     v.side === 'top' ? null : `side="${v.side}"`,

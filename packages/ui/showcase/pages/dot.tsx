@@ -48,7 +48,7 @@ export function stateName(tone: string): string {
 }
 
 /** 用法的几行：点只是装饰，意思写在旁边的字里；默认色调（灰）不写 tone */
-export function dotUsage(v: DotValues): string {
+function dotUsage(v: DotValues): string {
   const dot = jsx('Dot', v.tone !== 'default' ? [`tone="${v.tone}"`] : []);
   return `${dot} ${stateName(v.tone)}`;
 }

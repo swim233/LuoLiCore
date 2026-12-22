@@ -40,7 +40,7 @@ const controls = [
   },
   { key: 'scroll', label: '滚动位置', kind: 'slider', min: 0, max: 100, init: 0, hidden: true },
 ] as const satisfies readonly Control[];
-export type PaneValues = ValuesOf<typeof controls>;
+type PaneValues = ValuesOf<typeof controls>;
 
 /** 内容的行数：多的要滚好几屏，少的一屏之内放得下（没有滚动范围，两边的渐变都没有） */
 const LINES = { many: 28, few: 3 } as const;
@@ -50,7 +50,7 @@ const HEAD = 44;
 const SLIDE_MS = 1200;
 
 /** 用法的几行：顶部有标题时外层须设置标题栏的高度；有浮动栏时传 top；有输入框时传 bottom */
-export function paneUsage(v: PaneValues): string {
+function paneUsage(v: PaneValues): string {
   const attrs = [
     ...(v.top === 'bar' ? ['top={<SessionBar />}'] : []),
     ...(v.bottom ? ['bottom={<Composer />}'] : []),

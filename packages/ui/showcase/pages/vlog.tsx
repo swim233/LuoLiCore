@@ -38,7 +38,7 @@ const controls = [
   { key: 'up', label: '上翻', kind: 'slider', min: 0, max: 3, init: 0, hidden: true },
   { key: 'jump', label: '回到最新', kind: 'slider', min: 0, max: 1, init: 0, hidden: true },
 ] as const satisfies readonly Control[];
-export type VlogValues = ValuesOf<typeof controls>;
+type VlogValues = ValuesOf<typeof controls>;
 
 /** 会话 B 切过去时停在这一条（第 20 条） */
 const ANCHOR = 'b20';
@@ -47,7 +47,7 @@ const UP_SCREEN = 0.9;
 const SLIDE_MS = 1000;
 
 /** 用法的几行：行数写在注释里；读屏播报、顶部提示开了才传 */
-export function vlogUsage(v: VlogValues): string {
+function vlogUsage(v: VlogValues): string {
   return [
     `// items 共 ${v.rows} 条`,
     '<Pane>',

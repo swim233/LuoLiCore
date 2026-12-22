@@ -47,7 +47,7 @@ const controls = [
   { key: 'pressed', label: '按下保持', kind: 'switch', init: false },
   { key: 'disabled', label: '禁用', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
-export type ButtonValues = ValuesOf<typeof controls>;
+type ButtonValues = ValuesOf<typeof controls>;
 
 /** 舞台里光的颜色（glow）：跟着样式走 */
 const GLOW: Record<string, string> = {
@@ -68,7 +68,7 @@ export const VARIANT_DOTS: Readonly<Record<ButtonVariant, PresetDot>> = {
 };
 
 /** 引入的几行：用到小箭头、前置图标时多引一个 */
-export function buttonImports(v: ButtonValues): string {
+function buttonImports(v: ButtonValues): string {
   return [
     `import { Button${v.icon === 'chev' ? ', Chevron' : ''} } from '@luoli/ui/controls';`,
     v.icon === 'lead' ? `import { IconCheck } from '@luoli/ui/icons';` : null,
@@ -78,7 +78,7 @@ export function buttonImports(v: ButtonValues): string {
 }
 
 /** 用法的几行：和默认值一样的属性不写出来 */
-export function buttonUsage(v: ButtonValues): string {
+function buttonUsage(v: ButtonValues): string {
   const attrs = [
     v.variant !== 'soft' ? `variant="${v.variant}"` : null,
     v.size !== 'md' ? `size="${v.size}"` : null,
