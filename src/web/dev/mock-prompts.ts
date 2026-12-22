@@ -38,7 +38,7 @@ const DEFS: Def[] = [
     file: 'prompts/image-caption-note.md',
     required: [],
     optional: [],
-    base: '图片也可能以「[图片 #3f9c2a7b：描述]」代替，贴纸为「[贴纸 😂 #3f9c2a7b：描述]」；描述由另一个模型看过原图后写成。需要描述中没有的细节时，用 get_original_image 按编号查看原图。「[图片无法描述 #3f9c2a7b]」表示描述未能生成，仍可查看原图。',
+    base: '直接附带的图片即为原图，没有编号，无需再次查看。图片也可能以「[图片 #编号：描述]」代替，贴纸为「[贴纸 😂 #编号：描述]」；描述由另一个模型看过原图后写成。需要描述中没有的细节时，用 get_original_image 按编号查看原图。「[图片无法描述 #编号]」表示描述未能生成，仍可查看原图。',
     text: '',
   },
   {
@@ -46,7 +46,7 @@ const DEFS: Def[] = [
     file: 'prompts/reply-caption-note.md',
     required: [],
     optional: [],
-    base: '被回复的消息中的图片写成「[图片 #3f9c2a7b：描述]」，描述不计入 100 个字。',
+    base: '被回复的消息中的图片写成「[图片 #编号：描述]」，描述不计入 100 个字。',
     text: '',
   },
   {

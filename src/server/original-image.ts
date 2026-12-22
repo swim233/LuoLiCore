@@ -120,7 +120,7 @@ export function createOriginalImageTool(deps: () => OriginalImageDeps): ToolDefi
         .array(z.string().regex(idPattern))
         .min(1)
         .max(perCall)
-        .describe('图片的编号，如 #3f9c2a7b。'),
+        .describe('图片的编号，即「#」后的 8 位字符。'),
     }),
     history: 'full',
     // 她填的编号，整理成 #3f9c2a7b，重复的去掉，用顿号连

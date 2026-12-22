@@ -190,7 +190,7 @@ describe('发给模型的字', () => {
       '此工具用于查看会话中图片的原图。消息中的图片多以文字描述代替，需要描述中没有的细节时使用。填写图片的编号，一次最多 5 张；原图仅在本次回复中可见，本次回复合计最多查看 10 张。',
     );
     expect(tool!.inputSchema.properties.ids).toMatchObject({
-      description: '图片的编号，如 #3f9c2a7b。',
+      description: '图片的编号，即「#」后的 8 位字符。',
       minItems: 1,
       maxItems: 5,
       // 大写也认，参数结构里也写明
