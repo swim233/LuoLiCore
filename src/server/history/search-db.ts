@@ -232,11 +232,15 @@ export type ChunkStore = {
   chunks(conversationId: string, segment?: number): StoredChunk[];
   /** 一个会话里有块的段（开始的序号），从小到大 */
   segments(conversationId: string): number[];
-  /** 在一个会话的一段里加几块 */
-  add(
+  /**
+   * 一个会话的一段里，把 removed 这几块（连同它们的向量、跳过的记录）换成 added 这几块。一起成败：出错时抛错，这一段
+   * 照旧，旧的块和向量都在
+   */
+  replace(
     conversationId: string,
     segment: number,
-    chunks: ReadonlyArray<Omit<StoredChunk, 'id' | 'segment'>>,
+    removed: readonly number[],
+    added: ReadonlyArray<Omit<StoredChunk, 'id' | 'segment'>>,
   ): void;
   /** 删掉几块，连同它们的向量、跳过的记录 */
   remove(ids: readonly number[]): void;
@@ -726,6 +730,15 @@ export function openSearchDb(path: string): SearchDb {
     const row = chunkConversation.get(chunk);
     if (row) touchKey(Number(row.conversation));
   };
+  /** 删掉几块，连同它们的向量、跳过的记录。在事务里调 */
+  const removeChunks = (ids: readonly number[]) => {
+    for (const id of ids) {
+      touchChunk(id);
+      deleteChunkVectors.run(id);
+      deleteChunkSkipped.run(id);
+      deleteChunk.run(id);
+    }
+  };
   const storedChunk = (row: Record<string, SQLOutputValue>): StoredChunk => ({
     id: Number(row.id),
     segment: Number(row.segment),
@@ -748,12 +761,14 @@ export function openSearchDb(path: string): SearchDb {
       if (key === undefined) return [];
       return chunkSegments.all(key).map((row) => Number(row.segment));
     },
-    add(conversationId, segment, chunks) {
-      if (chunks.length === 0) return;
-      const key = keyFor(conversationId);
-      touchKey(key);
+    replace(conversationId, segment, removed, added) {
+      if (removed.length === 0 && added.length === 0) return;
       write(() => {
-        for (const chunk of chunks) {
+        removeChunks(removed);
+        if (added.length === 0) return;
+        const key = keyFor(conversationId);
+        touchKey(key);
+        for (const chunk of added) {
           insertChunk.run(
             key,
             segment,
@@ -767,14 +782,7 @@ export function openSearchDb(path: string): SearchDb {
     },
     remove(ids) {
       if (ids.length === 0) return;
-      write(() => {
-        for (const id of ids) {
-          touchChunk(id);
-          deleteChunkVectors.run(id);
-          deleteChunkSkipped.run(id);
-          deleteChunk.run(id);
-        }
-      });
+      write(() => removeChunks(ids));
     },
     pending(config, after, limit) {
       return pendingChunks.all({ config, after, limit }).map((row) => ({

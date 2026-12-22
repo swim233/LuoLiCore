@@ -160,8 +160,9 @@ export function createHistoryIndex({
       // 读完到写之间不让出：这里写的就是此刻存储里的样子
       if (closed || !entry) return;
       if (apply(conversationId, entry.seq, rowOf(conversationId, entry))) {
-        db.merge(mergePagesFor(1));
+        // 先告诉后台：这一行已经写进去了，合并出错（如磁盘写满）时它所在的段也要重新切
         vectors.rowChanged(conversationId, entry.seq);
+        db.merge(mergePagesFor(1));
       }
     } catch (error) {
       if (closed) return;

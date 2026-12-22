@@ -614,6 +614,63 @@ describe('search.db', () => {
     db.check();
   });
 
+  it('把一段里的几块换成另几块，加到一半出错：删的也退回来，旧的块、向量、跳过的记录都在；之后照常能换', () => {
+    const path = tempPath();
+    const db = open(path);
+    const chunk = (first: number, last: number) => ({
+      first,
+      last,
+      assistant: false,
+      hash: `${first}-${last}`,
+    });
+    const ranges = (conversationId: string) =>
+      db.vectors.chunks(conversationId).map(({ first, last }) => [first, last]);
+    db.vectors.replace('甲', 1, [], [chunk(1, 8), chunk(5, 12), chunk(13, 14)]);
+    const [computed, skipped, kept] = db.vectors.chunks('甲').map(({ id }) => id);
+    db.vectors.put(computed!, 'eg2', new Float32Array([1, 0]));
+    db.vectors.put(kept!, 'eg2', new Float32Array([0, 1]));
+    db.vectors.skip(skipped!, 'eg2', 400);
+    const before = {
+      chunks: db.vectors.chunks('甲'),
+      vectors: db.vectors.vectorPage('甲', 'eg2', 0, 10),
+      counts: db.vectors.counts('eg2'),
+    };
+    expect(before.counts).toEqual({ total: 2, done: 2, skipped: 1 });
+
+    const raw = new DatabaseSync(path);
+    raw.exec(`CREATE TRIGGER broken BEFORE INSERT ON chunks WHEN NEW.first_seq = 6
+              BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+    const wanted = [chunk(2, 9), chunk(6, 12)];
+    expect(() => db.vectors.replace('甲', 1, [computed!, skipped!], wanted)).toThrow(
+      'disk I/O error',
+    );
+    expect({
+      chunks: db.vectors.chunks('甲'),
+      vectors: db.vectors.vectorPage('甲', 'eg2', 0, 10),
+      counts: db.vectors.counts('eg2'),
+    }).toEqual(before);
+    // 第一次写的会话：它的编号也退回来，不和下一个新会话混在一起
+    expect(() => db.vectors.replace('乙', 1, [], wanted)).toThrow('disk I/O error');
+    raw.exec('DROP TRIGGER broken');
+    raw.close();
+    db.vectors.replace('丙', 1, [], [chunk(1, 3)]);
+    expect(ranges('乙')).toEqual([]);
+    expect(ranges('丙')).toEqual([[1, 3]]);
+
+    db.vectors.replace('甲', 1, [computed!, skipped!], wanted);
+    expect(ranges('甲')).toEqual([
+      [13, 14],
+      [2, 9],
+      [6, 12],
+    ]);
+    expect(db.vectors.counts('eg2')).toEqual({ total: 4, done: 1, skipped: 0 });
+
+    // 只删不加时记号也要变，不然检索的缓存里还留着删掉的块
+    const stamp = db.vectors.stamp('甲');
+    db.vectors.replace('甲', 1, [kept!], []);
+    expect(db.vectors.stamp('甲')).not.toBe(stamp);
+  });
+
   it('表结构的版本和程序的不一样（旧的、新的都算）：清掉重建', () => {
     for (const version of [schemaVersion - 1, schemaVersion + 1]) {
       const path = tempPath();

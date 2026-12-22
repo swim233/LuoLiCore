@@ -19,12 +19,14 @@ import type { SearchDb, StoredChunk } from './search-db.js';
 // 两件事，排在同一串里做，同一时刻只做一件：
 // - 切：一个会话里已经结束的段（当前段之前的）照检索表切成块（chunks.ts），和库里存着的比，多的删掉、少的加上。块只
 //   存位置和文字的指纹，所以消息被编辑、段里的划分变了，都在这一步对上。启动时（对账做完以后）每个会话都切一遍；
-//   切了新段时切刚结束的那一段（和还没切过的段）；检索表里已经结束的段里的一行变了时切那一段。
+//   切了新段时切刚结束的那一段（和还没切过的段）；检索表里已经结束的段里的一行变了时切那一段。一个会话切失败时，
+//   没切好的段照旧（旧的块和向量都在），这个会话隔一阵再切，间隔同下面请求失败的，各会话各算各的：不挡着别的会话
+//   切，也不挡着别的块算。启动时读不出会话列表也一样，隔一阵再来。
 // - 算：照此刻的配置（地址、模型、文档前缀的指纹），一批一批找还没有这份配置的向量的块，照检索表重算文字、核对
 //   指纹（对不上的那一段重新切），一次请求算一批，存好再下一批。同一时刻只有一个请求在路上（有的服务是单线程的）。
 //
-// 一轮从开始算到没有要算的为止。请求失败、超时：这一轮停下，隔一阵再来（从 1 分钟起翻倍，最长 30 分钟）；配置一改、
-// 测试连接成功时立刻重来。一批被服务拒了内容（4xx，不是 key、地址、限流那几种）时拆开逐条重发：单独还被拒的那一块
+// 一轮从开始算到没有要算的为止。请求失败、超时、读写库出错：这一轮停下，隔一阵再来（从 1 分钟起翻倍，最长 30 分钟）；
+// 配置一改、测试连接成功时立刻重来。一批被服务拒了内容（4xx，不是 key、地址、限流那几种）时拆开逐条重发：单独还被拒的那一块
 // 记下来跳过（这份配置不再试），别的照常存；逐条都被拒时当作服务的问题，照失败退避。配置（地址、模型、文档前缀）一改，旧配置的向量不再用于检索，照新的重算；最近用的两份
 // 配置的向量留着（改回来直接用），更早的在新一轮开始时分几次删掉。地址、模型没填（未启用）时什么都不切、不算。
 
@@ -61,11 +63,11 @@ export type VectorWorker = {
   /** 启动时（对账做完以后）：每个会话已经结束的段都切一遍，补算缺的 */
   start(): void;
   /**
-   * 设置改了：地址、模型、key、文档前缀有一样变了时，在路上的请求作废，退避清零，照新的配置立刻重来。只改了查询前缀
-   * （不影响已存的向量）、什么都没变时什么都不做
+   * 设置改了：地址、模型、key、文档前缀有一样变了时，在路上的请求作废，退避清零，照新的配置立刻重来（切失败的会话
+   * 也是）。只改了查询前缀（不影响已存的向量）、什么都没变时什么都不做
    */
   configChanged(): void;
-  /** 测试连接成功：退避清零，立刻重来 */
+  /** 测试连接成功：退避清零，立刻重来（切失败的会话也是） */
   retryNow(): void;
   status(): VectorStatus;
   /** 测试用：手上的事做完（切、算到没有要做的、或失败了等着再试） */
@@ -79,6 +81,16 @@ type Item = { chunk: StoredChunk & { conversationId: string }; text: string };
 
 /** 一个会话要切的：全部结束的段（all），刚结束的和没切过的段（recent），这几行所在的段（seqs） */
 type Dirty = { all: boolean; recent: boolean; seqs: Set<number> };
+
+/**
+ * 切失败、等着再切的一个会话：要切的（连同等的时候新来的），失败的原因（给状态用，抹了密钥），到时间重来的定时器。
+ * 等着的是「每个会话都切一遍」时没有 work
+ */
+type Waiting = { work?: Dirty; error: string; timer: ReturnType<typeof setTimeout> };
+
+/** 等着的是「每个会话都切一遍」（读不出会话列表）时，用它代替会话 id */
+const everything = Symbol('everything');
+type PlanKey = string | typeof everything;
 
 /** 中止在路上的请求时给的原因：配置改了（作废，不算失败）、退出、一批超过时限（算失败） */
 const superseded = new Error('superseded');
@@ -115,9 +127,14 @@ export function createVectorWorker({
   let closed = false;
   /** 对账做完了（start 叫过了） */
   let started = false;
+  /** 每个会话都要切一遍 */
   let fullPlan = false;
   let planning = false;
   const dirty = new Map<string, Dirty>();
+  /** 切失败、等着再切的，最近失败的在最后。在这里的会话不同时在 dirty 里；everything 在这里时 fullPlan 是 false */
+  const waiting = new Map<PlanKey, Waiting>();
+  /** 各自再切失败时隔多久（毫秒）；切好了去掉，从头算 */
+  const planDelays = new Map<PlanKey, number>();
   /** 各会话当前段的起点（切的时候记下）：当前段里的行变了不用管；会话变了（可能切了新段）时忘掉 */
   const currentStart = new Map<string, number>();
   /** 可能有要算的块：开始一轮之前看这个，免得每来一条消息都开一轮、查一遍 */
@@ -131,7 +148,10 @@ export function createVectorWorker({
   let batchSize = timing.batchSize;
   let streak = 0;
   let failure: string | undefined;
-  /** 这一轮：用的配置、开始的时间、算了几块、跳过了几块、找到哪一块了、有没有从头再找过一遍 */
+  /**
+   * 这一轮：用的配置、开始的时间、算了几块、跳过了几块（服务拒了的）、找到哪一块了、有没有从头再找过一遍，这一遍里
+   * 有没有读不出原文的块（最近一次的错误）
+   */
   let round:
     | {
         config: EmbeddingConfig;
@@ -140,6 +160,7 @@ export function createVectorWorker({
         skipped: number;
         cursor: number;
         wrapped: boolean;
+        unreadable?: { error: unknown };
       }
     | undefined;
 
@@ -152,7 +173,8 @@ export function createVectorWorker({
     conversationId: string,
     change: Partial<Omit<Dirty, 'seqs'>> & { seq?: number },
   ) => {
-    let entry = dirty.get(conversationId);
+    // 等着再切的并进去，到时间一起切：不为它提前重来
+    let entry = waiting.get(conversationId)?.work ?? dirty.get(conversationId);
     if (!entry) {
       entry = { all: false, recent: false, seqs: new Set() };
       dirty.set(conversationId, entry);
@@ -162,6 +184,52 @@ export function createVectorWorker({
     if (change.seq !== undefined) entry.seqs.add(change.seq);
   };
 
+  /** 切失败了，隔一阵再切 */
+  function planLater(key: PlanKey, error: unknown, work?: Dirty): void {
+    const delay = planDelays.get(key) ?? timing.retryFirstMs;
+    planDelays.set(key, Math.min(delay * 2, timing.retryMaxMs));
+    const timer = setTimeout(() => {
+      planAgain(key);
+      kick();
+    }, delay);
+    timer.unref?.();
+    waiting.set(key, { work, error: describeFailure(error, redact).error, timer });
+  }
+
+  /** 一个会话切失败了：这一次要切的留着（连同切的时候新来的），隔一阵再切 */
+  function planFailed(conversationId: string, work: Dirty, error: unknown): void {
+    const newer = dirty.get(conversationId);
+    dirty.delete(conversationId);
+    planLater(conversationId, error, {
+      all: work.all || (newer?.all ?? false),
+      recent: work.recent || (newer?.recent ?? false),
+      seqs: new Set([...work.seqs, ...(newer?.seqs ?? [])]),
+    });
+  }
+
+  /** 等着再切的一个放回去切 */
+  function planAgain(key: PlanKey): void {
+    const entry = waiting.get(key);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    waiting.delete(key);
+    if (key === everything) fullPlan = true;
+    else if (entry.work) dirty.set(key, entry.work);
+  }
+
+  /** 等着再切的都立刻重来，间隔从头算 */
+  function planAllAgain(): void {
+    for (const key of [...waiting.keys()]) planAgain(key);
+    planDelays.clear();
+  }
+
+  /** 不再等着切了 */
+  function clearWaiting(): void {
+    for (const { timer } of waiting.values()) clearTimeout(timer);
+    waiting.clear();
+    planDelays.clear();
+  }
+
   function kick(): void {
     if (closed) return;
     if (pumping) {
@@ -170,7 +238,10 @@ export function createVectorWorker({
     }
     pumping = pump()
       .catch((error: unknown) => {
-        if (!closed) logger.warn({ error: (error as Error).message }, 'search.vectors_failed');
+        // 切失败的、请求失败的各自接住了，到这里的是算的时候读写库出错
+        if (closed) return;
+        logger.warn({ error: (error as Error).message }, 'search.vectors_failed');
+        fail(error, false);
       })
       .finally(() => {
         pumping = undefined;
@@ -191,6 +262,7 @@ export function createVectorWorker({
         // 未启用：什么都不切、不算；启用时（configChanged）从头切一遍
         if (round) endRound({});
         dirty.clear();
+        clearWaiting();
         fullPlan = false;
         planning = false;
         return;
@@ -199,13 +271,21 @@ export function createVectorWorker({
         fullPlan = false;
         planning = true;
         const started = performance.now();
-        const overviews = await storage.overviews({ textChars: 0 });
-        if (closed) return;
-        for (const { id } of overviews) markDirty(id, { all: true });
-        logger.info(
-          { conversations: overviews.length, ms: Math.round(performance.now() - started) },
-          'search.vectors_planning',
-        );
+        try {
+          const overviews = await storage.overviews({ textChars: 0 });
+          if (closed) return;
+          planDelays.delete(everything);
+          for (const { id } of overviews) markDirty(id, { all: true });
+          logger.info(
+            { conversations: overviews.length, ms: Math.round(performance.now() - started) },
+            'search.vectors_planning',
+          );
+        } catch (error) {
+          if (closed) return;
+          logger.warn({ error: (error as Error).message }, 'search.vectors_failed');
+          fullPlan = false;
+          planLater(everything, error);
+        }
         continue;
       }
       const next = dirty.entries().next();
@@ -215,12 +295,14 @@ export function createVectorWorker({
         planning = true;
         try {
           await planConversation(conversationId, work);
+          planDelays.delete(conversationId);
         } catch (error) {
           if (closed) return;
           logger.warn(
             { conversationId, error: (error as Error).message },
             'search.vectors_plan_failed',
           );
+          planFailed(conversationId, work, error);
         }
         continue;
       }
@@ -240,8 +322,11 @@ export function createVectorWorker({
         if (!round.wrapped && round.cursor > 0) {
           round.cursor = 0;
           round.wrapped = true;
+          delete round.unreadable;
           continue;
         }
+        // 剩下的读不出来，不是算完了：照读写库出错处理（见 kick）
+        if (round.unreadable) throw round.unreadable.error;
         endRound({});
         return;
       }
@@ -266,7 +351,11 @@ export function createVectorWorker({
       }
     }
     const { total, done } = counts(current.fingerprint);
-    if (done >= total) return false;
+    if (done >= total) {
+      // 什么都不缺，也算好了：再失败时间隔从头算
+      retryDelay = timing.retryFirstMs;
+      return false;
+    }
     round = {
       config: current,
       started: performance.now(),
@@ -286,32 +375,44 @@ export function createVectorWorker({
     superseded?: boolean;
   }): void {
     if (!round) return;
-    const { total, done } = counts(round.config.fingerprint);
+    const { config: used, started: since, computed, skipped } = round;
+    round = undefined;
+    let pending: number | undefined;
+    try {
+      const { total, done } = counts(used.fingerprint);
+      pending = total - done;
+    } catch {
+      // 库读不出来：这一行不带还剩几块。不往外抛，不然失败以后排不上再试
+    }
     logger.info(
       {
-        computed: round.computed,
-        ...(round.skipped > 0 ? { skipped: round.skipped } : {}),
-        pending: total - done,
-        ms: Math.round(performance.now() - round.started),
+        computed,
+        ...(skipped > 0 ? { skipped } : {}),
+        ...(pending === undefined ? {} : { pending }),
+        ms: Math.round(performance.now() - since),
         ...result,
       },
       'search.vectors_finished',
     );
-    round = undefined;
   }
 
-  /** 这一批块的文字（加上文档前缀）：照检索表重算，指纹对不上的那一段重新切，这一次不算 */
+  /**
+   * 这一批块的文字（加上文档前缀）：照检索表重算，指纹对不上的那一段重新切，这一次不算。读不出原文的块这一轮先跳过，
+   * 不挡着别的块算
+   */
   function textsOf(
     batch: ReadonlyArray<StoredChunk & { conversationId: string }>,
     current: EmbeddingConfig,
   ): Item[] {
     const items: Item[] = [];
     for (const chunk of batch) {
-      const rows = db.rows(
-        chunk.conversationId,
-        { from: chunk.first, before: chunk.last + 1 },
-        'asc',
-      );
+      let rows: HistoryRow[];
+      try {
+        rows = db.rows(chunk.conversationId, { from: chunk.first, before: chunk.last + 1 }, 'asc');
+      } catch (error) {
+        if (round) round.unreadable = { error };
+        continue;
+      }
       const text = chunkTextOf(rows, chunk.assistant);
       if (text === '' || chunkHash(text) !== chunk.hash) {
         markDirty(chunk.conversationId, { seq: chunk.first });
@@ -444,6 +545,7 @@ export function createVectorWorker({
     }
   }
 
+  /** 算失败了（请求失败、超时、读写库出错）：这一轮停下，记下原因，隔一阵再来 */
   function fail(error: unknown, timeout: boolean): void {
     const described = timeout
       ? { error: `${timing.batchTimeoutMs / 1000} 秒内未完成`, errorType: 'timeout' }
@@ -495,14 +597,21 @@ export function createVectorWorker({
       }
       targets = finished.filter(({ start }) => wanted.has(start));
     }
+    // 一段切不好时接着切后面的，最后再报错：不然它一直切不好时，后面新结束的段都切不到
+    let failed: { error: unknown } | undefined;
     for (const segment of targets) {
       await yieldNow();
       if (closed) return;
-      await planSegment(conversationId, segment);
+      try {
+        await planSegment(conversationId, segment);
+      } catch (error) {
+        failed = { error };
+      }
     }
+    if (failed) throw failed.error;
   }
 
-  /** 一段照检索表切好，和存着的比：多的删掉（连同向量），少的加上 */
+  /** 一段照检索表切好，和存着的比：多的删掉（连同向量），少的加上；出错时这一段照旧 */
   async function planSegment(
     conversationId: string,
     { start, end }: { start: number; end: number },
@@ -524,10 +633,10 @@ export function createVectorWorker({
       if (wanted.has(key(chunk))) wanted.delete(key(chunk));
       else stale.push(chunk.id);
     }
-    db.vectors.remove(stale);
-    db.vectors.add(
+    db.vectors.replace(
       conversationId,
       start,
+      stale,
       [...wanted.values()].map(({ first, last, assistant, hash }) => ({
         first,
         last,
@@ -555,6 +664,7 @@ export function createVectorWorker({
     start() {
       if (closed) return;
       started = true;
+      planAgain(everything);
       fullPlan = true;
       pendingWork = true;
       kick();
@@ -575,6 +685,7 @@ export function createVectorWorker({
       retryTimer = undefined;
       retryDelay = timing.retryFirstMs;
       failure = undefined;
+      planAllAgain();
       kick();
     },
     retryNow() {
@@ -582,6 +693,7 @@ export function createVectorWorker({
       clearTimeout(retryTimer);
       retryTimer = undefined;
       retryDelay = timing.retryFirstMs;
+      planAllAgain();
       kick();
     },
     status() {
@@ -592,9 +704,15 @@ export function createVectorWorker({
       if (failure !== undefined && retryTimer) {
         return { state: 'failed', error: failure, done, total, ...extra };
       }
+      // 切失败的会话的旧块可能还没有向量、文字又对不上了，要等切好才能算：后台停着、只差它们时不是正在算
+      const computing = done < total && (pumping !== undefined || waiting.size === 0);
       // 对账做完、后台开始切之前也算正在算（不然一开始是「可用、0 个片段」）
-      if (!started || planning || fullPlan || dirty.size > 0 || done < total) {
+      if (!started || planning || fullPlan || dirty.size > 0 || computing) {
         return { state: 'computing', done, total, ...extra };
+      }
+      const planError = [...waiting.values()].at(-1)?.error;
+      if (planError !== undefined) {
+        return { state: 'failed', error: planError, done, total, ...extra };
       }
       return { state: 'ready', total, ...extra };
     },
@@ -607,6 +725,7 @@ export function createVectorWorker({
       inflight?.abort(closing);
       clearTimeout(retryTimer);
       retryTimer = undefined;
+      clearWaiting();
     },
   };
 }

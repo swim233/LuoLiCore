@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   openSqliteStorage,
@@ -52,6 +53,8 @@ async function embeddingServer() {
     reject?: string;
     /** 一批比这么多块多时挂着（慢的服务：一批做不完） */
     hangAbove?: number;
+    /** 每收到一个请求时叫一次 */
+    onRequest?: () => void;
   } = {
     mode: { kind: 'ok' },
     closedEarly: 0,
@@ -67,6 +70,7 @@ async function embeddingServer() {
         at: Date.now(),
         ...(request.headers.authorization ? { auth: request.headers.authorization } : {}),
       });
+      state.onRequest?.();
       const mode: Mode =
         (state.hangAfter !== undefined && calls.length > state.hangAfter) ||
         (state.hangAbove !== undefined && parsed.input.length > state.hangAbove)
@@ -133,13 +137,22 @@ function configOf(
 // ─── 合成的会话 ─────────────────────────────────────────────────────────
 
 type LogEntry = { level: string; msg: string; fields: Record<string, unknown> };
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
+/** loggedAt：某一种日志各是什么时候写的（毫秒） */
+function recordingLogger(): {
+  logger: Logger;
+  entries: LogEntry[];
+  loggedAt: (msg: string) => number[];
+} {
   const entries: LogEntry[] = [];
-  const record = (level: string) => (fields: object, msg: string) =>
-    void entries.push({ level, msg, fields: fields as Record<string, unknown> });
+  const times: number[] = [];
+  const record = (level: string) => (fields: object, msg: string) => {
+    entries.push({ level, msg, fields: fields as Record<string, unknown> });
+    times.push(Date.now());
+  };
   return {
     logger: { info: record('info'), warn: record('warn'), error: record('error') },
     entries,
+    loggedAt: (msg) => times.filter((_, index) => entries[index]!.msg === msg),
   };
 }
 
@@ -199,24 +212,34 @@ function tempDir(): string {
 
 /**
  * 临时目录里的真核心存储和 search.db；索引的向量服务配置是 state.config（setConfig 改它并叫索引重来）。
- * open() 在同一个目录里再开一份（模拟重启）
+ * open() 在同一个目录里再开一份（模拟重启）。wrap 包一层索引读的核心存储，wrapDb 包一层索引用的 search.db
  */
 function setup({
   config,
   timing = fast,
   dir = tempDir(),
-}: { config?: EmbeddingConfig; timing?: VectorTiming; dir?: string } = {}) {
+  wrap = (inner) => inner,
+  wrapDb = (inner) => inner,
+  redact,
+}: {
+  config?: EmbeddingConfig;
+  timing?: VectorTiming;
+  dir?: string;
+  wrap?: (storage: Storage) => Storage;
+  wrapDb?: (db: SearchDb) => SearchDb;
+  redact?: (text: string) => string;
+} = {}) {
   const storage = openSqliteStorage(join(dir, 'luoli.db'));
   cleanups.push(() => storage.close());
   const state: { config: EmbeddingConfig | undefined } = { config };
-  const { logger, entries } = recordingLogger();
+  const { logger, entries, loggedAt } = recordingLogger();
   const open = () => {
     const db = openSearchDb(join(dir, 'search.db'));
     const index = createHistoryIndex({
-      db,
-      storage,
+      db: wrapDb(db),
+      storage: wrap(storage),
       logger,
-      embedding: { config: () => state.config, timing },
+      embedding: { config: () => state.config, timing, ...(redact ? { redact } : {}) },
     });
     cleanups.push(() => index.close());
     return { db, index };
@@ -237,7 +260,20 @@ function setup({
     await index.settled();
     await index.vectors.idle();
   };
-  return { dir, storage, observed, db, index, state, entries, setConfig, ready, settle, open };
+  return {
+    dir,
+    storage,
+    observed,
+    db,
+    index,
+    state,
+    entries,
+    loggedAt,
+    setConfig,
+    ready,
+    settle,
+    open,
+  };
 }
 
 /** 一个会话里存着的块：序号区间、是不是她的回复块，照第一条排 */
@@ -246,6 +282,24 @@ const chunkRanges = (db: SearchDb, conversationId: string) =>
     .chunks(conversationId)
     .map(({ first, last, assistant }) => [first, last, assistant] as const)
     .sort((a, b) => a[0] - b[0] || Number(a[2]) - Number(b[2]));
+
+/**
+ * 让真的 search.db 写新的片段时出错（另一个连接装一个触发器）：when 是对着新的一行（NEW）的条件，不给时都出错。返回
+ * 修好它的办法
+ */
+function breakChunks(dir: string, when = 'TRUE', error = 'disk I/O error'): () => void {
+  const run = (sql: string) => {
+    const raw = new DatabaseSync(join(dir, 'search.db'));
+    raw.exec(sql);
+    raw.close();
+  };
+  run(`CREATE TRIGGER broken BEFORE INSERT ON chunks WHEN ${when}
+       BEGIN SELECT RAISE(ABORT, '${error}'); END`);
+  return () => run('DROP TRIGGER broken');
+}
+/** 触发器的条件：这个会话的片段 */
+const chunkOfConversation = (id: string) =>
+  `NEW.conversation = (SELECT key FROM conversations WHERE id = '${id}')`;
 
 const waitFor = async (check: () => boolean, ms = 3000) => {
   const deadline = Date.now() + ms;
@@ -366,7 +420,7 @@ describe('什么时候算', () => {
     await kit.ready();
     expect(server.calls).toHaveLength(1);
     // 库里多一块落在以后的当前段里的（如换过主库）
-    kit.db.vectors.add(id, 9, [{ first: 9, last: 9, assistant: false, hash: 'stray' }]);
+    kit.db.vectors.replace(id, 9, [], [{ first: 9, last: 9, assistant: false, hash: 'stray' }]);
     kit.index.close();
 
     // 停机期间：又切了一段（直接写存储，没有通知）
@@ -414,6 +468,32 @@ describe('什么时候算', () => {
     await store.update({ ...current, parts: [{ type: 'text', text: '改过的现在' }] });
     await kit.settle();
     expect(server.calls.slice(before).flatMap((call) => call.input)).toHaveLength(1);
+  });
+
+  it('编辑写进了检索表、接着合并全文索引出错：它所在的段照样重新切', async () => {
+    const server = await embeddingServer();
+    let broken = false;
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      wrapDb: (inner) => ({
+        ...inner,
+        merge(pages) {
+          if (broken) throw new Error('database or disk is full');
+          inner.merge(pages);
+        },
+      }),
+    });
+    const messages = many(3);
+    const { id } = await conversation(kit.observed, [...messages, 'segment', said('现在')]);
+    await kit.ready();
+
+    broken = true;
+    const store = await kit.observed.openConversation(id);
+    await store.update({ ...messages[0]!, parts: [{ type: 'text', text: '改过的话' }] });
+    await kit.settle();
+    expect(kit.loggedAt('search.sync_failed')).toHaveLength(1);
+    expect(server.inputs().at(-1)).toContain('改过的话');
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
   });
 
   it('编辑让块的划分变了：照新的划分，旧的块连同向量删掉', async () => {
@@ -590,6 +670,695 @@ describe('失败与退避', () => {
     expect(Date.now() - started).toBeLessThan(100);
     await waitFor(() => server.state.closedEarly === 1, 2000);
     expect(kit.index.vectors.status()).toBeUndefined();
+  });
+});
+
+// ─── 读写库出错 ─────────────────────────────────────────────────────────
+
+describe('算的时候读写库出错', () => {
+  const messages = (kit: ReturnType<typeof setup>, msg: string) =>
+    kit.entries.filter((entry) => entry.msg === msg).map(({ fields }) => fields);
+
+  /** 让真的 search.db 记不下「这份配置在用」（开始一轮的第一步）。返回修好它的办法 */
+  function breakConfigs(dir: string): () => void {
+    const raw = new DatabaseSync(join(dir, 'search.db'));
+    raw.exec(`CREATE TRIGGER broken_configs BEFORE INSERT ON vector_configs
+              BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    return () => {
+      raw.exec('DROP TRIGGER broken_configs');
+      raw.close();
+    };
+  }
+
+  it('开始一轮时写不进去：状态是不可用、带原因，隔 1 倍、2 倍的时间再来，每次一行日志；好了以后自己算完', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2') });
+    await conversation(kit.storage, [...many(3), 'segment', said('现在')]);
+    const repair = breakConfigs(kit.dir);
+    await kit.ready();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: 'database or disk is full',
+      done: 0,
+      total: 1,
+    });
+    expect(server.calls).toHaveLength(0);
+
+    await waitFor(() => kit.loggedAt('search.vectors_failed').length >= 3);
+    const [first, second, third] = kit.loggedAt('search.vectors_failed');
+    expect(second! - first!).toBeGreaterThanOrEqual(fast.retryFirstMs - 5);
+    expect(third! - second!).toBeGreaterThanOrEqual(fast.retryFirstMs * 2 - 5);
+    expect(messages(kit, 'search.vectors_failed')[0]).toEqual({
+      error: 'database or disk is full',
+    });
+    expect(messages(kit, 'search.vectors_finished')).toEqual([]);
+
+    repair();
+    await waitFor(() => kit.index.vectors.status()?.vectors.state === 'ready');
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+    expect(server.calls).toHaveLength(1);
+  });
+
+  it('好了以后什么都不缺：再失败时间隔从头算', async () => {
+    const server = await embeddingServer();
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      timing: { ...fast, retryFirstMs: 30, retryMaxMs: 60_000 },
+    });
+    const { id } = await conversation(kit.observed, many(3));
+    let repair = breakConfigs(kit.dir);
+    await kit.ready();
+    await waitFor(() => kit.loggedAt('search.vectors_failed').length >= 5);
+    repair();
+    await waitFor(() => kit.index.vectors.status()?.vectors.state === 'ready');
+    expect(server.calls).toHaveLength(0);
+
+    repair = breakConfigs(kit.dir);
+    const store = await kit.observed.openConversation(id);
+    await store.addSegment({ startSeq: 4, startReason: 'idle', priorSummary: '摘要' });
+    await waitFor(() => kit.loggedAt('search.vectors_failed').length >= 7);
+    const [sixth, seventh] = kit.loggedAt('search.vectors_failed').slice(5);
+    // 不从头算时要等 960 毫秒
+    expect(seventh! - sixth!).toBeLessThan(600);
+    repair();
+  });
+
+  it('等着再来时测试连接成功、改了配置：立刻重来', async () => {
+    const server = await embeddingServer();
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      timing: { ...fast, retryFirstMs: 60_000 },
+    });
+    await conversation(kit.storage, [...many(3), 'segment', said('现在')]);
+    let repair = breakConfigs(kit.dir);
+    await kit.ready();
+    expect(kit.index.vectors.status()?.vectors).toMatchObject({ state: 'failed' });
+    repair();
+    kit.index.vectors.retryNow();
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+
+    repair = breakConfigs(kit.dir);
+    kit.setConfig(configOf(server.baseURL, 'eg2-b'));
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toMatchObject({ state: 'failed' });
+    repair();
+    kit.setConfig(configOf(server.baseURL, 'eg2-c'));
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+    expect(server.calls.map(({ model }) => model)).toEqual(['eg2', 'eg2-c']);
+  });
+
+  it('算到一半库读不出来，连还剩几块也数不出：照样停下、排好再来；算好的留着，好了以后接着算完', async () => {
+    const server = await embeddingServer();
+    let broken = false;
+    let pages = 0;
+    const read = <T>(run: () => T): T => {
+      if (broken) throw new Error('database disk image is malformed');
+      return run();
+    };
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      timing: { ...fast, retryFirstMs: 300 },
+      wrapDb: (inner) => ({
+        ...inner,
+        vectors: {
+          ...inner.vectors,
+          // 第一批照常，找第二批时坏掉
+          pending(...args) {
+            if (++pages === 2) broken = true;
+            return read(() => inner.vectors.pending(...args));
+          },
+          counts: (...args) => read(() => inner.vectors.counts(...args)),
+        },
+      }),
+    });
+    await conversation(kit.storage, [...many(40), 'segment', said('现在')]);
+    await kit.ready();
+    broken = false;
+    const error = 'database disk image is malformed';
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error,
+      done: 4,
+      total: 9,
+    });
+    expect(messages(kit, 'search.vectors_failed')).toEqual([{ error }]);
+    expect(messages(kit, 'search.vectors_finished')).toEqual([
+      { computed: 4, ms: expect.any(Number), error, errorType: 'Error' },
+    ]);
+
+    await waitFor(() => kit.index.vectors.status()?.vectors.state === 'ready');
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 9 });
+    expect(server.inputs()).toHaveLength(9);
+  });
+
+  it('有几块的原文一直读不出来：别的都算上，状态是不可用、带原因，日志只有一行；好了以后到时间补上', async () => {
+    const server = await embeddingServer();
+    const error = 'database disk image is malformed';
+    let bad: string | undefined;
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      timing: { ...fast, retryFirstMs: 300 },
+      wrapDb: (inner) => ({
+        ...inner,
+        rows(conversationId, ...rest) {
+          if (conversationId === bad) throw new Error(error);
+          return inner.rows(conversationId, ...rest);
+        },
+      }),
+    });
+    // 坏的两块排在最前面，和别的在同一批里
+    const { id } = await conversation(kit.storage, [...many(12, '坏的'), 'segment', said('现在')]);
+    await conversation(kit.storage, [...many(40), 'segment', said('现在')]);
+    await kit.ready();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 11 });
+
+    // 切好以后才读不出来，又换了配置：每一块都要重算
+    bad = id;
+    const before = { calls: server.inputs().length, logs: kit.entries.length };
+    kit.setConfig(configOf(server.baseURL, 'eg2-other'));
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error,
+      done: 9,
+      total: 11,
+    });
+    expect(server.inputs().slice(before.calls)).toHaveLength(9);
+    expect(kit.entries.slice(before.logs).map(({ msg, fields }) => [msg, fields])).toEqual([
+      ['search.vectors_started', { pending: 11, chunks: 11 }],
+      ['search.vectors_failed', { error }],
+      [
+        'search.vectors_finished',
+        { computed: 9, pending: 2, ms: expect.any(Number), error, errorType: 'Error' },
+      ],
+    ]);
+
+    // 只剩读不出来的几块时也一样，不当作算完了
+    await waitFor(() => kit.loggedAt('search.vectors_failed').length >= 2);
+    expect(kit.index.vectors.status()?.vectors).toMatchObject({ state: 'failed', done: 9 });
+
+    bad = undefined;
+    await waitFor(() => kit.index.vectors.status()?.vectors.state === 'ready');
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 11 });
+    const computed = server.inputs().slice(before.calls);
+    expect(computed).toHaveLength(11);
+    expect(computed.slice(9).every((text) => text.includes('坏的'))).toBe(true);
+  });
+
+  it('有一块的原文读不出来只是一时的：这一轮里再找到它时算上，不算失败', async () => {
+    const server = await embeddingServer();
+    let failures = 0;
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      wrapDb: (inner) => ({
+        ...inner,
+        rows(...args) {
+          if (failures > 0) {
+            failures--;
+            throw new Error('disk I/O error');
+          }
+          return inner.rows(...args);
+        },
+      }),
+    });
+    await conversation(kit.storage, [...many(12), 'segment', said('现在')]);
+    await kit.ready();
+    failures = 1;
+    kit.setConfig(configOf(server.baseURL, 'eg2-other'));
+    await kit.settle();
+    expect(failures).toBe(0);
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 2 });
+    expect(messages(kit, 'search.vectors_failed')).toEqual([]);
+  });
+});
+
+// ─── 切失败 ─────────────────────────────────────────────────────────────
+
+describe('切失败', () => {
+  const planFailed = 'search.vectors_plan_failed';
+  const ioError = 'disk I/O error';
+  /** 等着再切时不会到时间：只看别的事叫不叫得动它 */
+  const patient: VectorTiming = { ...fast, retryFirstMs: 60_000, retryMaxMs: 60_000 };
+  const isReady = (kit: ReturnType<typeof setup>) =>
+    kit.index.vectors.status()?.vectors.state === 'ready';
+  const edit = async (
+    kit: ReturnType<typeof setup>,
+    conversationId: string,
+    target: Message,
+    text: string,
+  ) => {
+    const store = await kit.observed.openConversation(conversationId);
+    await store.update({ ...target, parts: text === '' ? [] : [{ type: 'text', text }] });
+  };
+
+  it('编辑以后重新切时出错：旧的片段和向量还在，照样搜得到；状态是不可用、带抹了密钥的原因；到时间自己补上', async () => {
+    const server = await embeddingServer();
+    const config = configOf(server.baseURL, 'eg2');
+    const kit = setup({
+      config,
+      timing: { ...fast, retryFirstMs: 500 },
+      redact: (text) => text.replaceAll('sk-embed-1', '***'),
+    });
+    const messages = many(3);
+    const { id } = await conversation(kit.observed, [...messages, 'segment', said('现在')]);
+    await kit.ready();
+    const search = () =>
+      kit.index.semantic.query(id, '闲聊', { before: 4 }, 5, new AbortController().signal);
+    expect(await search()).toMatchObject({ ok: true, ranked: [{ first: 1, last: 3 }] });
+
+    // 第一条改成空的：片段该变成第 2、3 两条
+    const repair = breakChunks(kit.dir, 'TRUE', 'disk I/O error sk-embed-1');
+    await edit(kit, id, messages[0]!, '');
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: 'disk I/O error ***',
+      done: 1,
+      total: 1,
+    });
+    expect(kit.entries.filter((entry) => entry.msg === planFailed)).toEqual([
+      {
+        level: 'warn',
+        msg: planFailed,
+        fields: { conversationId: id, error: 'disk I/O error sk-embed-1' },
+      },
+    ]);
+    expect(chunkRanges(kit.db, id)).toEqual([[1, 3, false]]);
+    expect(await search()).toMatchObject({ ok: true, ranked: [{ first: 1, last: 3 }] });
+
+    repair();
+    await waitFor(() => isReady(kit));
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+    expect(chunkRanges(kit.db, id)).toEqual([[2, 3, false]]);
+    expect(await search()).toMatchObject({ ok: true, ranked: [{ first: 2, last: 3 }] });
+  });
+
+  it('新结束的段第一次就切失败：状态不是可用，到时间补上', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2') });
+    const { id, store } = await conversation(kit.observed, many(3));
+    await kit.ready();
+    expect(isReady(kit)).toBe(true);
+
+    const repair = breakChunks(kit.dir);
+    const observed = await kit.observed.openConversation(id);
+    await observed.addSegment({ startSeq: 4, startReason: 'idle', priorSummary: '摘要' });
+    await store.add(said('现在'));
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: ioError,
+      done: 0,
+      total: 0,
+    });
+
+    repair();
+    await waitFor(() => isReady(kit));
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+    expect(chunkRanges(kit.db, id)).toEqual([[1, 3, false]]);
+  });
+
+  it('停机期间结束了两段，启动时第一段切失败：第二段照常切，状态不是可用；到时间补上第一段', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2') });
+    // 直接写存储，没有通知
+    const { id } = await conversation(kit.storage, [
+      ...many(3, '一段'),
+      'segment',
+      ...many(2, '二段'),
+      'segment',
+      said('现在'),
+    ]);
+    const repair = breakChunks(kit.dir, 'NEW.segment = 1');
+    await kit.ready();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: ioError,
+      done: 1,
+      total: 1,
+    });
+    expect(chunkRanges(kit.db, id)).toEqual([[4, 5, false]]);
+
+    repair();
+    await waitFor(() => isReady(kit));
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 2 });
+    expect(chunkRanges(kit.db, id)).toEqual([
+      [1, 3, false],
+      [4, 5, false],
+    ]);
+  });
+
+  it('一个会话一直切不好：不马上重来，别的会话照常切、照常算', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2'), timing: patient });
+    const bad = await conversation(kit.observed, [...many(3, '坏的'), 'segment', said('现在')]);
+    const messages = many(3, '好的');
+    const good = await conversation(kit.observed, [...messages, 'segment', said('现在')]);
+    await kit.index.settled();
+    const repair = breakChunks(kit.dir, chunkOfConversation(bad.id));
+    await kit.ready();
+    expect(chunkRanges(kit.db, bad.id)).toEqual([]);
+    expect(chunkRanges(kit.db, good.id)).toEqual([[1, 3, false]]);
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: ioError,
+      done: 1,
+      total: 1,
+    });
+
+    let during: unknown;
+    server.state.onRequest = () => (during = kit.index.vectors.status()?.vectors);
+    await edit(kit, good.id, messages[0]!, '改过的话');
+    await kit.settle();
+    expect(server.inputs().at(-1)).toContain('改过的话');
+    // 别的还在算时照旧是正在算
+    expect(during).toEqual({ state: 'computing', done: 0, total: 1 });
+    expect(kit.loggedAt(planFailed)).toHaveLength(1);
+
+    // 两个会话都切不好：给最近一次的原因
+    repair();
+    breakChunks(kit.dir, 'TRUE', 'database or disk is full');
+    await edit(kit, good.id, messages[0]!, '又改过的话');
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toMatchObject({
+      state: 'failed',
+      error: 'database or disk is full',
+    });
+  });
+
+  it('隔 1 倍、2 倍的时间再切，每次失败记一行；间隔有上限；切好以后再失败，间隔从头算', async () => {
+    const server = await embeddingServer();
+    const config = configOf(server.baseURL, 'eg2');
+    const start = async (timing: VectorTiming) => {
+      const kit = setup({ config, timing });
+      const messages = many(3);
+      const { id } = await conversation(kit.observed, [...messages, 'segment', said('现在')]);
+      await kit.ready();
+      const fail = async (text: string) => {
+        const repair = breakChunks(kit.dir);
+        await edit(kit, id, messages[0]!, text);
+        return repair;
+      };
+      return { kit, id, fail };
+    };
+
+    const { kit, id, fail } = await start({ ...fast, retryFirstMs: 30, retryMaxMs: 60_000 });
+    const repair = await fail('第一次改');
+    await waitFor(() => kit.loggedAt(planFailed).length >= 5);
+    const [first, second, third] = kit.loggedAt(planFailed);
+    expect(second! - first!).toBeGreaterThanOrEqual(30 - 5);
+    expect(third! - second!).toBeGreaterThanOrEqual(60 - 5);
+    for (const { msg, fields } of kit.entries) {
+      if (msg === planFailed) expect(fields).toEqual({ conversationId: id, error: ioError });
+    }
+    repair();
+    await waitFor(() => isReady(kit));
+    await fail('第二次改');
+    await waitFor(() => kit.loggedAt(planFailed).length >= 7);
+    const [sixth, seventh] = kit.loggedAt(planFailed).slice(5);
+    // 不从头算时要等 960 毫秒
+    expect(seventh! - sixth!).toBeLessThan(600);
+
+    // 没有上限时第 9 次要等 5 秒多
+    const capped = await start({ ...fast, retryFirstMs: 20, retryMaxMs: 40 });
+    await capped.fail('第一次改');
+    await waitFor(() => capped.kit.loggedAt(planFailed).length >= 9);
+  });
+
+  it('等着再切时又来了新的编辑：不提前重来，补上时两处都是新的', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2'), timing: patient });
+    const [one, two] = [many(3, '一段'), many(3, '二段')];
+    const { id } = await conversation(kit.observed, [
+      ...one,
+      'segment',
+      ...two,
+      'segment',
+      said('现在'),
+    ]);
+    await kit.ready();
+    const before = server.inputs().length;
+
+    const repair = breakChunks(kit.dir);
+    await edit(kit, id, one[0]!, '改过的一段');
+    await kit.settle();
+    await edit(kit, id, two[0]!, '改过的二段');
+    await kit.settle();
+    expect(kit.loggedAt(planFailed)).toHaveLength(1);
+    expect(kit.index.vectors.status()?.vectors).toMatchObject({ state: 'failed' });
+
+    repair();
+    kit.index.vectors.retryNow();
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 2 });
+    const computed = server.inputs().slice(before);
+    expect(computed).toHaveLength(2);
+    expect(computed.some((text) => text.includes('改过的一段'))).toBe(true);
+    expect(computed.some((text) => text.includes('改过的二段'))).toBe(true);
+  });
+
+  it('正在切的时候来了新的编辑，这一次切失败了：两处并在一起等，补上时都是新的', async () => {
+    const server = await embeddingServer();
+    let gate = Promise.resolve();
+    let reached = false;
+    const kit = setup({
+      config: configOf(server.baseURL, 'eg2'),
+      timing: patient,
+      // 切的时候先读各段：在这里停住
+      wrap: (inner) => ({
+        ...inner,
+        async openConversation(conversationId) {
+          const store = await inner.openConversation(conversationId);
+          return {
+            ...store,
+            async segments() {
+              reached = true;
+              await gate;
+              return store.segments();
+            },
+          };
+        },
+      }),
+    });
+    const [one, two] = [many(3, '一段'), many(3, '二段')];
+    const { id } = await conversation(kit.observed, [
+      ...one,
+      'segment',
+      ...two,
+      'segment',
+      said('现在'),
+    ]);
+    await kit.ready();
+    const before = server.inputs().length;
+
+    const repair = breakChunks(kit.dir);
+    let open = () => {};
+    gate = new Promise((resolve) => (open = resolve));
+    reached = false;
+    await edit(kit, id, one[0]!, '改过的一段');
+    await waitFor(() => reached);
+    await edit(kit, id, two[0]!, '改过的二段');
+    await kit.index.settled();
+    open();
+    await kit.index.vectors.idle();
+    expect(kit.loggedAt(planFailed)).toHaveLength(1);
+
+    repair();
+    kit.index.vectors.retryNow();
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 2 });
+    const computed = server.inputs().slice(before);
+    expect(computed.some((text) => text.includes('改过的一段'))).toBe(true);
+    expect(computed.some((text) => text.includes('改过的二段'))).toBe(true);
+  });
+
+  it('一个会话里有一段一直切不好：后面新结束的段照样切上', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2') });
+    const messages = many(3);
+    const { id } = await conversation(kit.observed, [...messages, 'segment', ...many(2, '后来')]);
+    await kit.ready();
+
+    breakChunks(kit.dir, 'NEW.segment = 1');
+    await edit(kit, id, messages[0]!, '改过的话');
+    await kit.settle();
+    const store = await kit.observed.openConversation(id);
+    await store.addSegment({ startSeq: 6, startReason: 'idle', priorSummary: '摘要' });
+    await waitFor(() => chunkRanges(kit.db, id).length === 2);
+    expect(chunkRanges(kit.db, id)).toEqual([
+      [1, 3, false],
+      [4, 5, false],
+    ]);
+  });
+
+  it('等着再切时测试连接成功、改了配置：立刻重来；改成未启用再启用：从头切一遍', async () => {
+    const server = await embeddingServer();
+    const a = configOf(server.baseURL, 'eg2');
+    const b = configOf(server.baseURL, 'eg2-other');
+    const kit = setup({ config: a, timing: patient });
+    const messages = many(3);
+    const { id } = await conversation(kit.observed, [...messages, 'segment', said('现在')]);
+    await kit.ready();
+    const again: Array<[string, () => void]> = [
+      ['测试连接成功', () => kit.index.vectors.retryNow()],
+      ['改了配置', () => kit.setConfig(b)],
+      [
+        '未启用再启用',
+        () => {
+          kit.setConfig(undefined);
+          expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'disabled' });
+          kit.setConfig(a);
+        },
+      ],
+    ];
+    for (const [what, act] of again) {
+      const repair = breakChunks(kit.dir);
+      await edit(kit, id, messages[0]!, what);
+      await kit.settle();
+      expect(kit.index.vectors.status()?.vectors, what).toMatchObject({ state: 'failed' });
+      repair();
+      act();
+      await kit.settle();
+      expect(kit.index.vectors.status()?.vectors, what).toEqual({ state: 'ready', total: 1 });
+      expect(server.inputs().at(-1), what).toContain(what);
+    }
+  });
+
+  /** 对账读过会话列表以后，读它都出错，直到 broken 改成 false */
+  function brokenOverviews() {
+    const state = { broken: true };
+    let read = false;
+    const wrap = (inner: Storage): Storage => ({
+      ...inner,
+      async overviews(options) {
+        if (read && state.broken) throw new Error('database is locked');
+        read = true;
+        return inner.overviews(options);
+      },
+    });
+    return { state, wrap };
+  }
+
+  it('启动时读不出会话列表：状态是不可用、带原因，不是一直正在算；到时间自己补上停机期间结束的段', async () => {
+    const server = await embeddingServer();
+    const { state, wrap } = brokenOverviews();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2'), wrap });
+    // 直接写存储，没有通知
+    const { id } = await conversation(kit.storage, [...many(3), 'segment', said('现在')]);
+    await kit.ready();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: 'database is locked',
+      done: 0,
+      total: 0,
+    });
+    expect(kit.db.vectors.chunks(id)).toEqual([]);
+
+    await waitFor(() => kit.loggedAt('search.vectors_failed').length >= 3);
+    const [first, second, third] = kit.loggedAt('search.vectors_failed');
+    expect(second! - first!).toBeGreaterThanOrEqual(fast.retryFirstMs - 5);
+    expect(third! - second!).toBeGreaterThanOrEqual(fast.retryFirstMs * 2 - 5);
+    expect(kit.entries.filter((entry) => entry.msg === 'search.vectors_failed')[0]).toEqual({
+      level: 'warn',
+      msg: 'search.vectors_failed',
+      fields: { error: 'database is locked' },
+    });
+
+    state.broken = false;
+    await waitFor(() => isReady(kit));
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+    expect(chunkRanges(kit.db, id)).toEqual([[1, 3, false]]);
+  });
+
+  it('读不出会话列表、等着再来时：新结束的段照常切、照常算；测试连接成功、改了配置立刻重来', async () => {
+    const server = await embeddingServer();
+    const { state, wrap } = brokenOverviews();
+    const a = configOf(server.baseURL, 'eg2');
+    const kit = setup({ config: a, timing: patient, wrap });
+    const old = await conversation(kit.storage, [...many(3), 'segment', said('现在')]);
+    await kit.ready();
+    const fresh = await conversation(kit.observed, [...many(2), 'segment', said('现在')]);
+    await kit.settle();
+    expect(chunkRanges(kit.db, fresh.id)).toEqual([[1, 2, false]]);
+    const failed = { state: 'failed', error: 'database is locked', done: 1, total: 1 };
+    expect(kit.index.vectors.status()?.vectors).toEqual(failed);
+    expect(kit.loggedAt('search.vectors_failed')).toHaveLength(1);
+
+    state.broken = false;
+    kit.index.vectors.retryNow();
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 2 });
+    expect(chunkRanges(kit.db, old.id)).toEqual([[1, 3, false]]);
+
+    // 重新启用时也要全部切一遍
+    state.broken = true;
+    kit.setConfig(undefined);
+    await old.store.addSegment({ startSeq: 5, startReason: 'idle', priorSummary: '摘要' });
+    kit.setConfig(a);
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ ...failed, done: 2, total: 2 });
+    state.broken = false;
+    kit.setConfig(configOf(server.baseURL, 'eg2-other'));
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 3 });
+    expect(chunkRanges(kit.db, old.id)).toEqual([
+      [1, 3, false],
+      [4, 4, false],
+    ]);
+  });
+
+  it('向量服务也失败了：状态给向量服务的原因；它好了以后给切失败的', async () => {
+    const server = await embeddingServer();
+    server.state.mode = { kind: 'status', code: 500 };
+    const kit = setup({ config: configOf(server.baseURL, 'eg2'), timing: patient });
+    const bad = await conversation(kit.observed, [...many(3), 'segment', said('现在')]);
+    await conversation(kit.observed, [...many(3), 'segment', said('现在')]);
+    await kit.index.settled();
+    breakChunks(kit.dir, chunkOfConversation(bad.id));
+    await kit.ready();
+    const status = kit.index.vectors.status()?.vectors;
+    expect(status).toMatchObject({ state: 'failed', done: 0, total: 1 });
+    expect(status?.state === 'failed' && status.error).toContain('500');
+
+    server.state.mode = { kind: 'ok' };
+    kit.index.vectors.retryNow();
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: ioError,
+      done: 1,
+      total: 1,
+    });
+  });
+
+  it('切失败的会话的旧片段在新的配置下还没有向量：不拿旧片段算，停下以后状态是不可用，不是一直正在算', async () => {
+    const server = await embeddingServer();
+    const kit = setup({ config: configOf(server.baseURL, 'eg2'), timing: patient });
+    const messages = many(3);
+    const { id } = await conversation(kit.observed, [...messages, 'segment', said('现在')]);
+    await kit.ready();
+    const before = server.calls.length;
+
+    const repair = breakChunks(kit.dir);
+    await edit(kit, id, messages[0]!, '改过的话');
+    await kit.settle();
+    kit.setConfig(configOf(server.baseURL, 'eg2-other'));
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({
+      state: 'failed',
+      error: ioError,
+      done: 0,
+      total: 1,
+    });
+    expect(server.calls).toHaveLength(before);
+
+    repair();
+    kit.index.vectors.retryNow();
+    await kit.settle();
+    expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1 });
+    expect(server.inputs().slice(before)).toEqual([expect.stringContaining('改过的话')]);
   });
 });
 
