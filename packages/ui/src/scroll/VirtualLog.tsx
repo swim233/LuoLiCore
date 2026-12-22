@@ -19,6 +19,7 @@ import { toLocalPx, zoomOf } from '../zoom';
    - 新条目进来时如果本来就在底部附近（距底 < 80px）就滑过去：贴底、内容往上推，约 0.18 秒（动画开着时；../slide.ts）；
      内容变高（逐字、气泡外框的补间、折叠展开）时，原本贴底的在同一帧里继续贴底（见下面「同一帧」）；
    - 顶上多了条目（往上翻取回了更早的消息）：画面停在原来看的那一条，不跳（瞬间）；
+   - unstickKey 加一（和这一次的条目增减一起给）：不再贴底，画面停在原处（在原地展开几条时用，不然贴着底的会把点的那一行推上去）；
    - jumpKey 加一（对话里发出了消息）：不管现在滚到哪里，回到最底下，之后新来的内容照常贴底。离得远时滑过去
      （ease-out，最长 0.45 秒），滑的途中新内容长出来、目标跟着往下走；用户自己滚动、点按就放手；
    - onScrollState：滚动、内容变了之后报告「在不在最底下」「是不是快到顶了」（时间线据此标已读、取更早的消息）。
@@ -171,6 +172,7 @@ export function VirtualLog({
   topNotice,
   onScrollState,
   jumpKey,
+  unstickKey,
   className,
   underHead,
   gap = 10,
@@ -193,6 +195,8 @@ export function VirtualLog({
   onScrollState?: (s: ScrollState) => void;
   /** 每加一次，时间线滚到最底下并重新贴底（对话里发出消息、重试） */
   jumpKey?: number;
+  /** 每加一次，这一次提交起不再贴底（用户在原地展开、收起了什么），自己滚回底部后恢复 */
+  unstickKey?: number;
   /** 加在滚动区上的类名（用的地方自己的版面：内边距变量、左右留白……） */
   className?: string;
   /** 放在栏里（layout 的 Col、ColScroll）而不在窗格（Pane）里：滚动区自己就是栏的滚动区（带 ll-col-scroll、data-under-head，栏头盖在上面，内容从它下面滚过去），
@@ -408,6 +412,14 @@ export function VirtualLog({
     c.addEventListener(SLIDE_DONE_EVENT, on);
     return () => c.removeEventListener(SLIDE_DONE_EVENT, on);
   }, []);
+  /* 要赶在下面两个按「贴底」定位的 layout effect 之前 */
+  const unstickSeen = useRef(unstickKey);
+  useLayoutEffect(() => {
+    if (unstickKey === unstickSeen.current) return;
+    unstickSeen.current = unstickKey;
+    stick.current = false;
+    if (scRef.current) sliderOf(scRef.current).cancel();
+  }, [unstickKey]);
   const lastKey = useRef<string | null | undefined>(undefined);
   const prevCount = useRef(0);
   /** 上一次渲染时最后一条的 key：条数没变、最后一条换了（「正在回复」换成回复的气泡）也算新来了一条 */
@@ -428,7 +440,9 @@ export function VirtualLog({
     const ct = c.getBoundingClientRect().top;
     for (const el of c.querySelectorAll<HTMLElement>('[data-key]')) {
       const r = el.getBoundingClientRect();
-      if (r.bottom > ct + 1) {
+      /* 高 0 的条目看不见，不能当盯着的那一条：用的地方可能在最前面放一条键跟着「取到哪」换的占位项，盯上它，
+         取回更早的以后键找不到、位置不恢复，仍停在顶上，接着又取下一批 */
+      if (r.height > 0 && r.bottom > ct + 1) {
         /* 离滚动区顶边的距离，换成滚动区自己的 css 像素（后面和 scrollTop、虚拟器的位置一起算）：滚动区在 CSS zoom 里时量出来的是视口像素，除以缩放；没有 zoom 时是 1 */
         topSnap.current = { key: el.dataset.key!, top: toLocalPx(r.top - ct, scaleOf(c)) };
         break;
@@ -447,7 +461,8 @@ export function VirtualLog({
       const ct = c.getBoundingClientRect().top;
       for (const el of c.querySelectorAll<HTMLElement>('[data-key]')) {
         const r = el.getBoundingClientRect();
-        if (r.bottom > ct + 1) {
+        // 同上：高 0 的不算看着的那一条
+        if (r.height > 0 && r.bottom > ct + 1) {
           view = { key: el.dataset.key!, top: toLocalPx(r.top - ct, scaleOf(c)) };
           break;
         }
@@ -615,7 +630,10 @@ export function VirtualLog({
             c,
             offBy(c, snap.key, () => snap.top),
             () => {
+              /* 稳了或用户动手了：随后那几次提交的校正也一起放手。条目高度都和估的一样时没有那几次提交，留着的话
+                 用户下一次滚动引起的提交会把画面拽回原处 */
               hold.current = null;
+              fixup.current = null;
             },
           );
         }
