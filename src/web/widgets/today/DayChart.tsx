@@ -40,7 +40,9 @@ export function DayChart({
   const now = clampHour(nowIn);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [hover, setHover] = useState<number | null>(null);
+  const [pointed, setHover] = useState<number | null>(null);
+  // 鼠标停着不动时过了 0 点：停着的那一小时比「现在」晚，曲线上没有这个点了
+  const hover = pointed !== null && pointed <= now ? pointed : null;
   useLayoutEffect(() => {
     const el = box.current!;
     const update = () => {
