@@ -311,7 +311,8 @@ export type ConversationMessage = {
   /** 事件才有：事件的类型（task、task-missed、monitor、monitor-failed、plugin） */
   readonly event?: string;
   /**
-   * 文字：各段按顺序用换行连起来。图片写成「[图片]」、别的文件写成「[文件]」；她的回复只有文字，工具调用不给
+   * 文字：各段按顺序用换行连起来。图片写成「[图片]」，贴纸写成「[贴纸 😂]」（没有 emoji 时「[贴纸]」），别的文件写成
+   * 「[文件]」；她的回复只有文字，工具调用不给
    */
   readonly text: string;
   /** 时间（ISO） */

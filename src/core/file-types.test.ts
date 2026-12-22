@@ -15,9 +15,11 @@ import {
   fileTypesMatching,
   imageMediaTypeOf,
   installTools,
+  isStickerMotion,
   isSupportedImage,
   isSupportedImageType,
   openFileStore,
+  stickerMotionKindOf,
   TextAndImages,
   type Conversation,
   type FileStore,
@@ -90,6 +92,7 @@ const ebml = (docType: string) =>
 
 const pk = bytes([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0], '[Content_Types].xml');
 const ole = bytes([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+const gzip = bytes([0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3]);
 
 /** 每种类型一份内容对得上的样本（只有文件头，后面随意） */
 const samples: Record<string, Uint8Array> = {
@@ -339,6 +342,20 @@ describe.each([
     }
   });
 
+  it('动态贴纸的 .tgs：存得进、读得出、按地址认得回类型；内容不是 gzip 的存不进', async () => {
+    const store = await openStore();
+    const mediaType = 'application/x-tgsticker';
+    const url = await store.save({ data: gzip, mediaType });
+
+    expect(url).toMatch(/^luoli-file:[0-9a-f]{64}\.tgs$/);
+    expect(await store.read(url)).toEqual(gzip);
+    expect(await store.has(url)).toBe(true);
+    expect(fileTypeOfUrl(url)).toMatchObject({ mediaType, extension: 'tgs' });
+    await expect(store.save({ data: utf8('{"v":"5.5.2"}'), mediaType })).rejects.toThrow(
+      '文件内容与媒体类型不符',
+    );
+  });
+
   it('同样的字节存成不同的文本类型：各是各的地址', async () => {
     const store = await openStore();
     const data = utf8('# 标题');
@@ -404,6 +421,30 @@ describe('目录里的新类型', () => {
     const names = (await readdir(dir)).sort();
     expect(names).toHaveLength(3);
     expect(names.every((name) => /^[0-9a-f]{64}\.(pdf|mp4|csv)$/.test(name))).toBe(true);
+  });
+});
+
+describe('贴纸的原文件', () => {
+  it('只收 .tgs 和 WebM，内容要对得上；按地址认出怎么播，别的类型没有', async () => {
+    const tgs = { data: gzip, mediaType: 'application/x-tgsticker' };
+    const webm = { data: samples['video/webm']!, mediaType: 'video/webm' };
+    const mp4 = { data: samples['video/mp4']!, mediaType: 'video/mp4' };
+    expect([tgs, webm, mp4].map(isStickerMotion)).toEqual([true, true, false]);
+    expect(isStickerMotion({ ...tgs, data: webm.data })).toBe(false);
+    expect(isStickerMotion({ ...webm, data: gzip })).toBe(false);
+
+    const store = createMemoryFileStore();
+    const kinds = await Promise.all(
+      [tgs, webm, mp4].map(async (file) => stickerMotionKindOf(await store.save(file))),
+    );
+    expect(kinds).toEqual(['lottie', 'video', undefined]);
+    expect(stickerMotionKindOf('https://example.com/a.tgs')).toBeUndefined();
+  });
+
+  it('gzip 不算进内容对得上的类型，也不算图片：别处遇到 gzip 文件照旧认不出', () => {
+    expect(fileTypesMatching(gzip)).toEqual([]);
+    expect(isSupportedImage({ data: gzip, mediaType: 'application/x-tgsticker' })).toBe(false);
+    expect(isSupportedImageType('application/x-tgsticker')).toBe(false);
   });
 });
 

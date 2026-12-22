@@ -25,7 +25,7 @@ import {
   type TelegramCommand,
 } from './command.js';
 import type { TelegramSettings } from './config.js';
-import { editedText, toAppendInput } from './content.js';
+import { editedText, editedWithoutImages, toAppendInput } from './content.js';
 import {
   FileSendError,
   fileMethod,
@@ -520,6 +520,7 @@ export function createTelegramBot({
         text: editedText(raw, {
           onRichUnreadable: (error) => richUnreadable({ conversationId: info.id }, raw, error),
         }),
+        textWithoutImages: editedWithoutImages(raw),
         editedAt: new Date((raw.edit_date ?? raw.date) * 1000).toISOString(),
       }));
     if (!info || !edited) {
@@ -1559,6 +1560,8 @@ export function createTelegramBot({
             ),
           onImageRejected: (image, size) =>
             logger.warn({ ...fields, kind: image.kind, size }, 'telegram.image_rejected'),
+          onMotionFailed: ({ reason, size }) =>
+            logger.warn({ ...fields, reason, size }, 'telegram.sticker_motion_failed'),
           onRichUnreadable: (error) => richUnreadable(fields, raw, error),
           // 认出被回复的是不是洛璃自己的消息
           bot: bot(),

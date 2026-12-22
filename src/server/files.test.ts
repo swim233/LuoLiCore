@@ -10,7 +10,7 @@ import {
 } from '../core/index.js';
 import { createRequester } from '../net/index.js';
 import { closeAll, onClose, onlyLoopback, serve } from '../net/test-server.js';
-import { png, samples, utf8 } from './send-files/test-files.js';
+import { bytes, png, samples, utf8 } from './send-files/test-files.js';
 import type { SentFilesUi } from './send-files/ui.js';
 import { openPanel, testService, waitUntil } from './test-kit.js';
 import type { MessageEvent, MessagesResponse } from './types.js';
@@ -38,6 +38,7 @@ const bySignature: Record<FileSignature, Uint8Array> = {
   flac: samples['audio/flac'],
   pdf: samples['application/pdf'],
   zip: samples['application/zip'],
+  gzip: bytes([0x1f, 0x8b, 0x08, 0]),
   ole: samples['application/msword'],
   text: utf8('<p>你好</p><script>alert(1)</script>\n'),
 };
@@ -112,6 +113,20 @@ describe('取文件：类型、内联还是下载、安全的响应头', () => {
       expect(response.headers.get('content-length'), label).toBe(String(data.length));
       expect(await bytesOf(response), label).toEqual(data);
     }
+  });
+
+  it('动态贴纸的 .tgs：作为附件给，内容原样，安全的响应头同别的文件', async () => {
+    const { get } = await withFile(bySignature.gzip, 'application/x-tgsticker');
+    const response = await get();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/x-tgsticker');
+    expect(response.headers.get('content-disposition')).toBe('attachment');
+    // 不带 Content-Encoding：浏览器不会自己解开，面板拿到的就是存着的字节
+    expect(response.headers.get('content-encoding')).toBeNull();
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('content-security-policy')).toBe('sandbox allow-same-origin');
+    expect(await bytesOf(response)).toEqual(bySignature.gzip);
   });
 
   it('她写的 HTML：当纯文字给、下载，内容原样', async () => {

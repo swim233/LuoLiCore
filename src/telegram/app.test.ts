@@ -135,7 +135,7 @@ async function start(
     ...(timeouts ? { timeouts } : {}),
   });
   running.push(close);
-  return { api, app, storage, entries, settings, changed };
+  return { api, app, storage, fileStore, entries, settings, changed };
 }
 
 /** 经过真的适配器直接发一条富文本消息：假接口收下是 'ok'，拒收是「种类: 说明」 */
@@ -1339,7 +1339,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     });
   });
 
-  it('照片与静态贴纸下载后以图片交给模型；语音、动画贴纸、PDF 记成占位', async () => {
+  it('照片与静态贴纸下载后以图片交给模型；语音、没有缩略图的动态贴纸、PDF 记成占位', async () => {
     const model = replying('看到了');
     const { api, app, storage } = await start(model);
     for (const id of ['photo-s', 'photo-m', 'photo-l'])
@@ -1383,7 +1383,185 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(await filesOf(storage, group.id)).toEqual([1, 1, 0, 0, 0, 0]);
   });
 
-  it('静态贴纸交给核心时标明是贴纸，连同自带的 emoji（没有时不带），存在消息上、重开库读得到；动的贴纸照旧记占位', async () => {
+  it('动态、视频贴纸：缩略图以图片交给模型，标明是贴纸；下载失败、不是图片时记占位，日志照报；编辑不清掉占位', async () => {
+    const model = replying('看到了');
+    const { api, app, storage, entries } = await start(model);
+    api.addFile('thumb-a', imageBytes('image/webp', 'thumb-a'));
+    api.addFile('thumb-v', imageBytes('image/jpeg', 'thumb-v'));
+    api.addFile('text', new TextEncoder().encode('不是图片'));
+    const sticker = (file_id: string, emoji: string, video = false) => ({
+      file_id: `original-${file_id}`,
+      emoji,
+      ...(video ? { is_video: true } : { is_animated: true }),
+      thumbnail: { file_id, width: 128, height: 128 },
+    });
+    const ids = api.push(
+      { chat: group, from: bob, sticker: sticker('thumb-a', '😀') },
+      { chat: group, from: bob, sticker: sticker('thumb-v', '👋', true) },
+      { chat: group, from: bob, sticker: sticker('gone', '😢') },
+      { chat: group, from: bob, sticker: sticker('text', '🐱', true) },
+      { chat: group, from: alice, text: 'nori 看看' },
+    );
+    await delivered(api);
+    await app.bot.idle();
+
+    expect(promptFiles(model, 0)).toEqual(['image/webp', 'image/jpeg']);
+    expect(api.downloads).toEqual(['files/thumb-a', 'files/thumb-v', 'files/text']);
+    const history = [
+      { role: 'user', text: '' },
+      { role: 'user', text: '' },
+      { role: 'user', text: '[贴纸 😢]' },
+      { role: 'user', text: '[贴纸 🐱]' },
+      { role: 'user', text: 'nori 看看' },
+      { role: 'assistant', text: '看到了' },
+    ];
+    expect(await historyOf(storage, group.id)).toEqual(history);
+    const info = await storage.findConversation('telegram', String(group.id));
+    const messages = await (await storage.openConversation(info!.id)).list();
+    expect(
+      messages.map((message) => message.metadata?.stickers?.map(({ emoji }) => emoji)),
+    ).toEqual([['😀'], ['👋'], undefined, undefined, undefined, undefined]);
+    const logged = (msg: string) => entries.filter((entry) => entry.msg === msg);
+    expect(logged('telegram.download_failed').map(({ fields }) => fields.kind)).toEqual([
+      'sticker',
+    ]);
+    expect(logged('telegram.image_rejected').map(({ fields }) => fields.kind)).toEqual(['sticker']);
+
+    // Telegram 对没改过的消息也可能报编辑：有图的不多出占位，没有图的占位还在
+    api.pushEdit({
+      chat: group,
+      from: bob,
+      message_id: ids[0]!,
+      sticker: sticker('thumb-a', '😀'),
+    });
+    api.pushEdit({ chat: group, from: bob, message_id: ids[2]!, sticker: sticker('gone', '😢') });
+    await waitUntil(() => logged('telegram.edited').length === 2);
+    expect(await historyOf(storage, group.id)).toEqual(history);
+    expect(await filesOf(storage, group.id)).toEqual([1, 1, 0, 0, 0, 0]);
+  });
+
+  it('动态、视频贴纸的原文件存进文件存储，地址记在消息上；没下载到时消息照记、日志报一行；发给模型的请求和没有原文件时逐字节相同', async () => {
+    // 几次各起一套，消息的时间写死，请求才比得了
+    const date = Math.floor(Date.now() / 1000);
+    async function run(originals: boolean) {
+      const model = replying('看到了');
+      const { api, app, storage, fileStore, entries } = await start(model);
+      api.addFile('thumb-a', imageBytes('image/webp', 'thumb-a'));
+      api.addFile('thumb-v', imageBytes('image/webp', 'thumb-v'));
+      if (originals) {
+        api.addFile('tgs', imageBytes('application/x-tgsticker', 'tgs'));
+        api.addFile('webm', imageBytes('video/webm', 'webm'));
+      } else {
+        // 一个取不到，一个内容不对
+        api.addFile('webm', new TextEncoder().encode('不是视频'));
+      }
+      api.push(
+        {
+          chat: group,
+          from: bob,
+          date,
+          sticker: {
+            file_id: 'tgs',
+            emoji: '😀',
+            is_animated: true,
+            thumbnail: { file_id: 'thumb-a' },
+          },
+        },
+        {
+          chat: group,
+          from: bob,
+          date,
+          sticker: { file_id: 'webm', is_video: true, thumbnail: { file_id: 'thumb-v' } },
+        },
+        { chat: group, from: alice, date, text: 'nori 看看' },
+      );
+      await delivered(api);
+      await app.bot.idle();
+      const info = await storage.findConversation('telegram', String(group.id));
+      const messages = await (await storage.openConversation(info!.id)).list();
+      return {
+        prompts: model.doStreamCalls.map((call) => call.prompt),
+        stickers: messages.slice(0, 2).map((message) => message.metadata!.stickers![0]!),
+        read: async (url: string) => tagOf((await fileStore.read(url))!),
+        failed: entries
+          .filter((entry) => entry.msg === 'telegram.sticker_motion_failed')
+          .map(({ level, fields }) => ({ level, reason: fields.reason })),
+      };
+    }
+
+    const on = await run(true);
+    expect(on.stickers.map(({ motion }) => motion?.split('.').at(-1))).toEqual(['tgs', 'webm']);
+    expect(await Promise.all(on.stickers.map(({ motion }) => on.read(motion!)))).toEqual([
+      'tgs',
+      'webm',
+    ]);
+    expect(await Promise.all(on.stickers.map(({ url }) => on.read(url)))).toEqual([
+      'thumb-a',
+      'thumb-v',
+    ]);
+    expect(on.failed).toEqual([]);
+
+    const off = await run(false);
+    expect(off.stickers).toEqual(
+      on.stickers.map(({ url, emoji }) => (emoji === undefined ? { url } : { url, emoji })),
+    );
+    expect(off.failed).toEqual([
+      { level: 'warn', reason: 'download' },
+      { level: 'warn', reason: 'mismatch' },
+    ]);
+    expect(on.prompts).toHaveLength(1);
+    expect(on.prompts).toEqual(off.prompts);
+  });
+
+  it('动态、视频贴纸被报编辑：贴纸标记（连同原文件的地址）、图和正文都不变，不重新下载，原文件还在', async () => {
+    const { api, storage, fileStore, entries } = await start(replying('不该回复'));
+    api.addFile('thumb-a', imageBytes('image/webp', 'thumb-a'));
+    api.addFile('thumb-v', imageBytes('image/webp', 'thumb-v'));
+    api.addFile('tgs', imageBytes('application/x-tgsticker', 'tgs'));
+    api.addFile('webm', imageBytes('video/webm', 'webm'));
+    const animated = {
+      file_id: 'tgs',
+      emoji: '😀',
+      is_animated: true,
+      thumbnail: { file_id: 'thumb-a' },
+    };
+    const video = { file_id: 'webm', is_video: true, thumbnail: { file_id: 'thumb-v' } };
+    const ids = api.push(
+      { chat: group, from: bob, sticker: animated },
+      { chat: group, from: bob, sticker: video },
+    );
+    await waitUntil(async () => (await historyOf(storage, group.id)).length === 2);
+    const list = async () => {
+      const info = await storage.findConversation('telegram', String(group.id));
+      return (await storage.openConversation(info!.id)).list();
+    };
+    const before = await list();
+    const downloads = [...api.downloads];
+
+    api.pushEdit({ chat: group, from: bob, message_id: ids[0]!, sticker: animated });
+    // 编辑里没带缩略图的也一样
+    api.pushEdit({
+      chat: group,
+      from: bob,
+      message_id: ids[1]!,
+      sticker: { file_id: 'webm', is_video: true },
+    });
+    await waitUntil(() => entries.filter((e) => e.msg === 'telegram.edited').length === 2);
+
+    const after = await list();
+    expect(after.map((message) => message.metadata?.editedAt !== undefined)).toEqual([true, true]);
+    expect(after.map((message) => message.metadata?.stickers)).toEqual(
+      before.map((message) => message.metadata?.stickers),
+    );
+    const motions = after.map((message) => message.metadata!.stickers![0]!.motion!);
+    expect(
+      await Promise.all(motions.map(async (url) => tagOf((await fileStore.read(url))!))),
+    ).toEqual(['tgs', 'webm']);
+    expect(after.map((message) => message.parts)).toEqual(before.map((message) => message.parts));
+    expect(api.downloads).toEqual(downloads);
+  });
+
+  it('静态贴纸交给核心时标明是贴纸，连同自带的 emoji（没有时不带），存在消息上、重开库读得到；没有缩略图的动态贴纸记占位', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'luoli-telegram-sticker-'));
     running.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -2545,5 +2723,51 @@ describe('被回复的旧图（开着图片的描述）', () => {
       undefined,
       undefined,
     ]);
+  }, 15_000);
+
+  it('回复库里没有的动态贴纸：现下载缩略图，reply_text 里是编号和描述、不留着占位；没有缩略图、下载失败时是「[贴纸 😂]」；描述关着时不下载', async () => {
+    const thumb = imageBytes('image/webp', 'thumb');
+    const animated = (message_id: number, thumbnail?: string) =>
+      ({
+        chat: group,
+        from: bob,
+        date,
+        text: `nori 这个 ${message_id}`,
+        reply_to_message: {
+          message_id,
+          chat: group,
+          from: alice,
+          date,
+          sticker: {
+            file_id: 'tgs',
+            emoji: '😂',
+            is_animated: true,
+            ...(thumbnail === undefined ? {} : { thumbnail: { file_id: thumbnail } }),
+          },
+        },
+      }) as Omit<TelegramRaw, 'message_id' | 'date'>;
+
+    const model = replying('一');
+    const on = await start(model, { captions: captionWriter() });
+    on.api.addFile('thumb', thumb);
+    on.api.push(animated(42, 'thumb'), animated(43, 'gone'), animated(44));
+    await delivered(on.api, 1);
+    await on.app.bot.idle();
+    expect(usersOf(model, 0).map(replyTextOf)).toEqual([
+      `[贴纸 😂 ${refOf(thumb)}：thumb 的描述]`,
+      '[贴纸 😂]',
+      '[贴纸 😂]',
+    ]);
+    expect(on.api.downloads).toEqual(['files/thumb']);
+    expect(on.entries.filter((e) => e.msg === 'telegram.download_failed')).toHaveLength(1);
+
+    const plain = replying('一');
+    const off = await start(plain);
+    off.api.addFile('thumb', thumb);
+    off.api.push(animated(42, 'thumb'));
+    await delivered(off.api, 1);
+    await off.app.bot.idle();
+    expect(usersOf(plain, 0).map(replyTextOf)).toEqual(['[贴纸 😂]']);
+    expect(off.api.downloads).toEqual([]);
   }, 15_000);
 });

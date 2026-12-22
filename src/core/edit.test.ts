@@ -73,6 +73,34 @@ describe('编辑消息', () => {
     ]);
   });
 
+  it('textWithoutImages：新正文是空的、存下的那条又没有图片时写它；有图片、有新正文时不用', async () => {
+    const { store, conversation } = await setup();
+    await conversation.append({
+      author: alice,
+      files: [{ data: png, mediaType: 'image/png' }],
+      platformMessageId: '1',
+    });
+    for (const id of ['2', '3']) {
+      await conversation.append({ author: alice, text: '[贴纸 😀]', platformMessageId: id });
+    }
+    const edit = (platformMessageId: string, text: string) =>
+      editMessage(store, {
+        platformMessageId,
+        text,
+        textWithoutImages: '[贴纸 😀]',
+        editedAt: 'x',
+      });
+    await edit('1', '');
+    await edit('2', '');
+    await edit('3', '新的正文');
+
+    expect(
+      (await store.list()).map((m) =>
+        m.parts.map((part) => (part.type === 'text' ? part.text : part.type)),
+      ),
+    ).toEqual([['file'], ['[贴纸 😀]'], ['新的正文']]);
+  });
+
   it('找不到这条消息：返回 undefined，历史不变', async () => {
     const { store, conversation } = await setup();
     await conversation.append({ author: alice, text: '你好', platformMessageId: '1' });

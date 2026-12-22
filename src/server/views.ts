@@ -1,9 +1,12 @@
 import {
   fileTypeOfUrl,
   formatRef,
+  imageMark,
   imageSize,
   imageMediaTypeOf,
   isStoredToolContent,
+  stickerMotionKindOf,
+  stickerPlaceholder,
   type ByteRange,
   type CaptionLookup,
   type Captioner,
@@ -152,8 +155,11 @@ export function createViews({
     return src === undefined ? {} : { avatar: src };
   }
 
-  /** 消息里的图片：地址 → 信息；文件不在了为 null */
-  async function images(parts: readonly unknown[]): Promise<ApiMessage['images']> {
+  /** 消息里的图片：地址 → 信息；文件不在了为 null。动态、视频贴纸的缩略图带着原文件（见 stickerMotions） */
+  async function images(
+    parts: readonly unknown[],
+    metadata: unknown,
+  ): Promise<ApiMessage['images']> {
     const known = new Map<string, { width?: unknown; height?: unknown } | undefined>();
     for (const part of parts) {
       if (!isRecord(part)) continue;
@@ -166,10 +172,22 @@ export function createViews({
         }
       }
     }
+    const motions = stickerMotions(metadata);
     const entries = await Promise.all(
-      [...known].map(async ([url, size]) => [url, await imageInfo(url, size)] as const),
+      [...known].map(async ([url, size]) => {
+        const info = await imageInfo(url, size);
+        const motion = info && (await motionInfo(motions.get(url)));
+        return [url, motion ? { ...info, motion } : info] as const;
+      }),
     );
     return Object.fromEntries(entries);
+  }
+
+  /** 贴纸的原文件：取它的地址和怎么播；没存到、已经不在时没有 */
+  async function motionInfo(url: string | undefined): Promise<ImageInfo['motion']> {
+    const kind = url === undefined ? undefined : stickerMotionKindOf(url);
+    if (url === undefined || kind === undefined || !(await fileStore.has(url))) return undefined;
+    return { src: fileSrc(url), kind };
   }
 
   async function imageInfo(
@@ -214,7 +232,7 @@ export function createViews({
       createdAt: entry.createdAt,
       message: { ...stored, parts: trimmed } as Message,
       tools,
-      images: await images(parts),
+      images: await images(parts, stored.metadata),
       ...(task ? { task } : {}),
     };
   }
@@ -559,19 +577,22 @@ export function kindOf(
 /**
  * 会话列表那一行的预览：去掉首尾空白、截短，换行留着：压成一行由面板做（洛璃的回复先去掉 Markdown 的
  * 符号再压，这里先压平的话列表、引用、表格的符号就分不出来了）。事件只取正文的第一行，空白压成一个空格
- * （监听的事件第二行起是查到的数据、查不到的原因，压成一行会接在第一句后面）
+ * （监听的事件第二行起是查到的数据、查不到的原因，压成一行会接在第一句后面）。没有文字、只有图片的写「[图片]」，
+ * 只有一张贴纸的写「[贴纸 😂]」
  */
 function preview(last: NonNullable<ConversationOverview['last']>): MessagePreview {
   const text = last.event
     ? cut(last.text.trim().split(/\r?\n/, 1)[0]!.replace(/\s+/g, ' ').trim(), previewChars)
     : cut(last.text.trim(), previewChars);
+  const pictures =
+    last.files === 1 && last.sticker ? stickerPlaceholder(last.sticker.emoji) : imageMark;
   return {
     seq: last.seq,
     createdAt: last.createdAt,
     role: last.role === 'assistant' ? 'assistant' : 'user',
     ...(last.role === 'user' && last.author ? { author: last.author.name } : {}),
     ...(last.event ? { event: last.event } : {}),
-    text: text === '' && last.files > 0 ? '[图片]' : text,
+    text: text === '' && last.files > 0 ? pictures : text,
   };
 }
 
@@ -711,6 +732,18 @@ function cut(text: string, max: number): string {
   if (text.length <= max) return text;
   const end = /[\uD800-\uDBFF]/.test(text[max - 1] ?? '') ? max - 1 : max;
   return text.slice(0, end);
+}
+
+/** 一条消息记下的贴纸原文件：缩略图的地址 → 原文件的地址（metadata 的 stickers，形状不对的当没有） */
+function stickerMotions(metadata: unknown): Map<string, string> {
+  const stickers = isRecord(metadata) && Array.isArray(metadata.stickers) ? metadata.stickers : [];
+  return new Map(
+    stickers.flatMap((sticker: unknown) =>
+      isRecord(sticker) && typeof sticker.url === 'string' && typeof sticker.motion === 'string'
+        ? [[sticker.url, sticker.motion] as const]
+        : [],
+    ),
+  );
 }
 
 /** luoli-file: 地址 → 取图片的路径 /api/files/<文件名> */

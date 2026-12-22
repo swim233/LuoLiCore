@@ -303,6 +303,7 @@ function glance(row: Row, textChars: number): MessageGlance {
     .join('\n');
   const author = message.metadata?.author;
   const event = message.metadata?.event?.type;
+  const sticker = message.metadata?.stickers?.[0];
   return structuredClone({
     seq: row.seq,
     createdAt: row.createdAt,
@@ -311,6 +312,7 @@ function glance(row: Row, textChars: number): MessageGlance {
     ...(event === undefined ? {} : { event }),
     text: [...text].slice(0, textChars).join(''),
     files: message.parts.filter((part) => part.type === 'file').length,
+    ...(sticker === undefined ? {} : { sticker }),
   });
 }
 

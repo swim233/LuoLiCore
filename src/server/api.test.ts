@@ -9,9 +9,11 @@ import {
   openSqliteStorage,
   type Message,
   type ModelCall,
+  type StickerMark,
   type Storage,
   type StoredToolContent,
 } from '../core/index.js';
+import { samples } from './send-files/test-files.js';
 import { pngBytes, testService } from './test-kit.js';
 import type {
   ApiMessage,
@@ -157,6 +159,32 @@ describe('会话列表', () => {
     expect(byId[web]).toMatchObject({ kind: 'web', messages: 0, segments: 1, unread: 0 });
     expect(byId[web]!.last).toBeUndefined();
     expect(byId[web]!.lastAt).toBe(byId[web]!.createdAt);
+  });
+
+  it('预览：只有一张贴纸的写「[贴纸 😂]」、没有 emoji 时「[贴纸]」，只有照片的、几张图的写「[图片]」，有文字的写文字', async () => {
+    const storage = createMemoryStorage();
+    const image = (name: string) => ({
+      type: 'file' as const,
+      mediaType: 'image/webp',
+      url: `luoli-file:${name}.webp`,
+    });
+    const say = (parts: Message['parts'], stickers?: StickerMark[]) =>
+      conversation(storage, { platform: 'telegram' }, [
+        message('user', parts, { author: alice, ...(stickers ? { stickers } : {}) }),
+      ]);
+    const laughing = { url: 'luoli-file:a.webp', emoji: '😂' };
+    const expected: Array<[string, string]> = [
+      [await say([image('a')], [laughing]), '[贴纸 😂]'],
+      [await say([image('b')], [{ url: 'luoli-file:b.webp' }]), '[贴纸]'],
+      [await say([image('c')]), '[图片]'],
+      [await say([image('a'), image('c')], [laughing]), '[图片]'],
+      [await say([{ type: 'text', text: '[贴纸 😀]' }]), '[贴纸 😀]'],
+      [await say([{ type: 'text', text: '哈哈' }, image('a')], [laughing]), '哈哈'],
+    ];
+    const { request } = await testService({ storage });
+    const { conversations } = await json<ConversationsResponse>(request('/api/conversations'));
+    const texts = new Map(conversations.map((row) => [row.id, row.last?.text]));
+    expect(expected.map(([id]) => texts.get(id))).toEqual(expected.map(([, text]) => text));
   });
 
   it('一个会话：那一行加全部段；不认识的 id 返回 404 与 JSON', async () => {
@@ -672,6 +700,53 @@ describe('消息', () => {
       [lost]: null,
       [pdf]: null,
     });
+  });
+
+  it('图片：动态、视频贴纸的缩略图带着原文件的地址和种类，按每条消息记着的给；没记、已经不在、记的不是贴纸文件时没有', async () => {
+    const storage = createMemoryStorage();
+    const fileStore = createMemoryFileStore();
+    const thumb = await fileStore.save({ data: pngBytes(128, 128, 't'), mediaType: 'image/png' });
+    const other = await fileStore.save({ data: pngBytes(320, 320, 'o'), mediaType: 'image/png' });
+    const tgs = await fileStore.save({
+      data: Uint8Array.from([0x1f, 0x8b, 0x08, 0]),
+      mediaType: 'application/x-tgsticker',
+    });
+    const webm = await fileStore.save({ data: samples['video/webm'], mediaType: 'video/webm' });
+    const say = (url: string, stickers: unknown) =>
+      message('user', [{ type: 'file', mediaType: 'image/png', url }], {
+        author: alice,
+        stickers: stickers as StickerMark[],
+      });
+    const id = await conversation(storage, { platform: 'telegram' }, [
+      say(thumb, [{ url: thumb, emoji: '😀', motion: tgs }]),
+      say(other, [{ url: other, motion: webm }]),
+      // 同一张缩略图，这一条没记原文件（没下载到）
+      say(thumb, [{ url: thumb, emoji: '😀' }]),
+      say(thumb, [{ url: thumb, motion: `luoli-file:${'0'.repeat(64)}.tgs` }]),
+      say(thumb, [{ url: thumb, motion: other }]),
+      say(thumb, [null, { url: thumb, motion: 5 }]),
+      say(thumb, '坏的'),
+    ]);
+    const { request } = await testService({ storage, fileStore });
+
+    const { messages } = await json<MessagesResponse>(request(`/api/conversations/${id}/messages`));
+    const src = (url: string) => `/api/files/${url.slice('luoli-file:'.length)}`;
+    const still = { src: src(thumb), width: 128, height: 128 };
+    expect(messages.map((entry) => entry.images)).toEqual([
+      { [thumb]: { ...still, motion: { src: src(tgs), kind: 'lottie' } } },
+      {
+        [other]: {
+          src: src(other),
+          width: 320,
+          height: 320,
+          motion: { src: src(webm), kind: 'video' },
+        },
+      },
+      ...Array.from({ length: 5 }, () => ({ [thumb]: still })),
+    ]);
+    // 给的地址取得到
+    expect((await request(src(tgs))).status).toBe(200);
+    expect((await request(src(webm))).headers.get('content-type')).toBe('video/webm');
   });
 });
 

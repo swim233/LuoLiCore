@@ -1,4 +1,4 @@
-import type { Author, ConversationEvent, Message, Trigger } from '../message.js';
+import type { Author, ConversationEvent, Message, StickerMark, Trigger } from '../message.js';
 
 /** 序号区间：from 起（含）到 before 之前（不含），不给的一端不限 */
 export type SeqRange = { from?: number; before?: number };
@@ -149,6 +149,8 @@ export type MessageGlance = {
   text: string;
   /** 文件（图片）部分的个数；工具结果里的图片不算 */
   files: number;
+  /** 图片里的第一张贴纸（metadata.stickers 的第一项）；没有贴纸时没有 */
+  sticker?: StickerMark;
 };
 
 /** 一个会话的概览 */

@@ -318,6 +318,65 @@ describe('开关关着', () => {
   });
 });
 
+describe('贴纸的原文件', () => {
+  it.each([
+    ['关着', false],
+    ['开着', true],
+  ])(
+    '描述%s：带着原文件的贴纸，请求、写描述的请求、上下文的估算和没有原文件时逐字节相同',
+    async (_name, enabled) => {
+      async function run(withMotion: boolean) {
+        const captionModel = scripted([], '写好的描述');
+        const t = setup({ captionModel, enabled });
+        const reply = scripted();
+        const { conversation, store } = await t.conversation({ reply });
+        const motion = {
+          data: Uint8Array.from([0x1f, 0x8b, 0x08, 0, 1]),
+          mediaType: 'application/x-tgsticker',
+        };
+        const sticker = (seed: number, emoji: string) => ({
+          ...png(seed),
+          sticker: { emoji, ...(withMotion ? { motion } : {}) },
+        });
+        await conversation.append({
+          author: alice,
+          files: [sticker(1, '😂')],
+          platformMessageId: '80',
+          createdAt: at(1),
+        });
+        const asking = await conversation.append({
+          author: bob,
+          text: '这个呢',
+          files: [sticker(2, '😀')],
+          replyTo: { name: 'Alice', text: '[贴纸 😂]', platformMessageId: '80' },
+          createdAt: at(2),
+        });
+        await round(conversation, asking);
+        const next = await conversation.append({ author: alice, text: '再看', createdAt: at(3) });
+        await round(conversation, next);
+        const usage = await conversation.contextUsage();
+        const captioned = captionModel.doStreamCalls.map((call) => JSON.stringify(call.prompt));
+        return {
+          prompts: reply.doStreamCalls.map((call) => call.prompt),
+          captioned: captioned.sort(),
+          parts: usage.kind === 'estimated' ? usage.parts : usage.kind,
+          motions: (await store.list()).map((m) => m.metadata?.stickers?.[0]?.motion !== undefined),
+        };
+      }
+
+      const without = await run(false);
+      const withFile = await run(true);
+      expect(withFile.motions.filter(Boolean)).toHaveLength(2);
+      expect(without.motions.filter(Boolean)).toHaveLength(0);
+      expect(withFile.prompts).toHaveLength(2);
+      expect(withFile.prompts).toEqual(without.prompts);
+      expect(withFile.captioned).toHaveLength(enabled ? 2 : 0);
+      expect(withFile.captioned).toEqual(without.captioned);
+      expect(withFile.parts).toEqual(without.parts);
+    },
+  );
+});
+
 describe('哪些图给原图', () => {
   it('触发这次回复的消息里的图给原图，别的用户消息里的给描述；下一次回复里它也换成描述', async () => {
     const t = setup();
@@ -1207,6 +1266,47 @@ describe('被回复的旧图', () => {
       `${b} ${a} 只有一个占位`,
       `${a} 和 [图片]`,
       a,
+    ]);
+  });
+
+  it('平台把贴纸写成「[贴纸 😂]」「[贴纸]」的：描述换在那里，不留着占位；照片不换这样的字', async () => {
+    const t = setup();
+    const reply = scripted();
+    const { conversation } = await t.conversation({ reply });
+    const laughing = await t.picture(1, { text: '捂嘴笑' }, 'sticker');
+    const plain = await t.picture(2, { text: '挥手' }, 'sticker');
+    const photo = await t.picture(3, { text: '海边' });
+    const old: Array<[AppendFile, string]> = [
+      [{ ...laughing.file, sticker: { emoji: '😂' } }, '71'],
+      [{ ...plain.file, sticker: {} }, '72'],
+      [photo.file, '73'],
+    ];
+    for (const [file, id] of old) {
+      await conversation.append({
+        author: alice,
+        files: [file],
+        platformMessageId: id,
+        createdAt: at(1),
+      });
+    }
+    await conversation.clear({ by: alice });
+    for (const [id, text] of [
+      ['71', '[贴纸 😂]'],
+      ['72', '[贴纸]'],
+      ['73', '[图片] 就像 [贴纸 😂]'],
+    ] as const) {
+      await conversation.append({
+        author: bob,
+        text: '嗯',
+        replyTo: { name: 'Alice', uid: 'u-alice', text, platformMessageId: id },
+        createdAt: at(2),
+      });
+    }
+    await round(conversation);
+    expect(usersOf(reply.doStreamCalls[0]!).map(replyTextOf)).toEqual([
+      `[贴纸 😂 ${laughing.ref}：捂嘴笑]`,
+      `[贴纸 ${plain.ref}：挥手]`,
+      `[图片 ${photo.ref}：海边] 就像 [贴纸 😂]`,
     ]);
   });
 

@@ -108,6 +108,15 @@ export type ReplyImage = { url: string; sticker?: { emoji?: string } };
  */
 export const imageMark = '[图片]';
 
+/**
+ * 只用文字写一张贴纸时的写法：「[贴纸 😂]」，没有 emoji 时「[贴纸]」。平台没有图可以交给模型的贴纸记成它，写被回复的
+ * 消息的内容时也可以写它，核心照样把描述换到那里（见 caption-view.ts 的 replyTextWith）；会话列表的预览、检索历史消息
+ * 里的贴纸同样
+ */
+export function stickerPlaceholder(emoji: string | undefined): string {
+  return emoji ? `[贴纸 ${emoji}]` : '[贴纸]';
+}
+
 /** 发给模型时，读不了的图片（模型服务拒收过的，或者描述记成读不了的）换成这句 */
 export const unreadableImage = '[图片无法读取]';
 
@@ -146,7 +155,7 @@ export type MessageMetadata = {
    */
   unreadableFiles?: string[];
   /**
-   * 用户消息里哪几张图是贴纸（平台交给核心时标明的，如 Telegram 的静态贴纸），按 `luoli-file:` 地址，连同贴纸
+   * 用户消息里哪几张图是贴纸（平台交给核心时标明的，如 Telegram 的贴纸），按 `luoli-file:` 地址，连同贴纸
    * 自带的 emoji（平台给了才有）。没有贴纸时不出现。写图片的描述时贴纸用贴纸的提示词（见 captions.ts）
    */
   stickers?: StickerMark[];
@@ -174,8 +183,12 @@ export type MessageMetadata = {
   discarded?: true;
 };
 
-/** 消息里的一张贴纸（MessageMetadata 的 stickers 的一项）：它的地址，和贴纸自带的 emoji（平台给了才有） */
-export type StickerMark = { url: string; emoji?: string };
+/**
+ * 消息里的一张贴纸（MessageMetadata 的 stickers 的一项）：它的地址，和贴纸自带的 emoji（平台给了才有）。
+ * motion 是动态、视频贴纸的原文件（.tgs、.webm）的地址，这时 url 是它的静态缩略图；存到了才有。它只给界面播放，
+ * 从不发给模型，也不写描述、不进检索
+ */
+export type StickerMark = { url: string; emoji?: string; motion?: string };
 
 /** 一次回复的 token 用量。服务端没报的项为 undefined（报了 0 就是 0） */
 export type Usage = {

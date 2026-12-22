@@ -14,6 +14,7 @@ import {
   type ModelCall,
   type Memory,
   type NewTask,
+  type StickerMark,
   type Storage,
   type StorageOptions,
   type Task,
@@ -1108,6 +1109,41 @@ describe.each([
         ],
       });
       expect((await storage.overview(id))!.last).toMatchObject({ seq: 2, text: '', files: 2 });
+    });
+
+    it('overviews：最后一条里有贴纸时带着第一张（地址、有时的 emoji）；只有照片时没有', async () => {
+      const storage = await open();
+      const id = await storage.createConversation({ platform: 'telegram' });
+      const store = await storage.openConversation(id);
+      const add = (stickers?: StickerMark[]) =>
+        store.add({
+          id: `m${String(stickers?.[0]?.url)}`,
+          role: 'user',
+          metadata: { createdAt: '2026-10-30T12:00:00.000Z', ...(stickers ? { stickers } : {}) },
+          parts: [
+            {
+              type: 'file',
+              mediaType: 'image/webp',
+              url: stickers?.[0]?.url ?? 'luoli-file:p.jpg',
+            },
+          ],
+        });
+      const last = async () => {
+        const overview = await storage.overview(id);
+        expect((await storage.overviews())[0]).toEqual(overview);
+        return overview!.last!;
+      };
+
+      await add([{ url: 'luoli-file:a.webp', emoji: '😂' }]);
+      expect(await last()).toMatchObject({
+        text: '',
+        files: 1,
+        sticker: { url: 'luoli-file:a.webp', emoji: '😂' },
+      });
+      await add([{ url: 'luoli-file:b.webp' }]);
+      expect((await last()).sticker).toEqual({ url: 'luoli-file:b.webp' });
+      await add();
+      expect(await last()).not.toHaveProperty('sticker');
     });
 
     it('overviews：最后一条按序号，不按时间', async () => {
@@ -3323,7 +3359,7 @@ describe.each([
       expect((await storage.imageCaptions([hashB]))[0]?.status).toBe('unreadable');
     });
 
-    it('消息上记的贴纸（metadata 的 stickers，连同 emoji）原样往返', async () => {
+    it('消息上记的贴纸（metadata 的 stickers，连同 emoji、原文件的地址）原样往返', async () => {
       const storage = await open();
       const store = await storage.openConversation(
         await storage.createConversation({ platform: 'telegram' }),
@@ -3332,7 +3368,10 @@ describe.each([
       const sticker: Message = {
         ...message('user', '', {
           author: alice,
-          stickers: [{ url, emoji: '😂' }, { url: `luoli-file:${hashB}.webp` }],
+          stickers: [
+            { url, emoji: '😂', motion: `luoli-file:${hashB}.tgs` },
+            { url: `luoli-file:${hashB}.webp` },
+          ],
         }),
         parts: [
           { type: 'file', mediaType: 'image/webp', url },

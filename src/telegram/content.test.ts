@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
-import { editedText, maxImageDocumentBytes, toAppendInput, type ImageRef } from './content.js';
+import {
+  editedText,
+  editedWithoutImages,
+  maxImageDocumentBytes,
+  maxMotionBytes,
+  toAppendInput,
+  type ImageRef,
+  type MotionFailure,
+} from './content.js';
 import type { NewFile } from '../core/index.js';
 import { imageBytes, tagOf } from './fake-api.js';
 import { plainWithFooter, usageFooter } from './footer.js';
@@ -44,12 +52,14 @@ function downloader({
   const failures: ImageRef[] = [];
   const timedOut: string[] = [];
   const rejected: Array<{ image: ImageRef; bytes: number }> = [];
+  const motionFailures: MotionFailure[] = [];
   const active = { now: 0, max: 0 };
   return {
     downloads,
     failures,
     timedOut,
     rejected,
+    motionFailures,
     active,
     options: {
       ...(limitMs !== undefined ? { downloadLimitMs: limitMs } : {}),
@@ -72,6 +82,7 @@ function downloader({
         if (failure.timedOut) timedOut.push(image.fileId);
       },
       onImageRejected: (image: ImageRef, bytes: number) => rejected.push({ image, bytes }),
+      onMotionFailed: (failure: MotionFailure) => motionFailures.push(failure),
     },
   };
 }
@@ -128,7 +139,7 @@ describe('Telegram 消息转成核心的输入', () => {
     expect(await chosen([photo('b', 1600, 1600), photo('a', 1300, 900)])).toEqual(['a']);
   });
 
-  it('贴纸：静态的作为 webp 图片；动画、视频贴纸记占位，有 emoji 时带上', async () => {
+  it('贴纸：静态的作为 webp 图片；动态、视频贴纸没有缩略图时记占位，有 emoji 时带上', async () => {
     const sticker = { file_id: 'st', emoji: '😀' };
     expect(await convert(message({ sticker }), { types: { st: 'image/webp' } })).toEqual({
       text: '',
@@ -142,6 +153,149 @@ describe('Telegram 消息转成核心的输入', () => {
       text: '[贴纸]',
       files: [],
     });
+  });
+
+  it('动态、视频贴纸：下载静态的缩略图作为图片，标明是贴纸、带着 emoji；类型按下载到的内容认（webp、jpg）', async () => {
+    const { options, motionFailures } = downloader({
+      types: { small: 'image/webp', tgs: 'application/x-tgsticker', webm: 'video/webm' },
+    });
+    const animated = await toAppendInput(
+      [
+        message({
+          sticker: {
+            file_id: 'tgs',
+            emoji: '😀',
+            is_animated: true,
+            thumbnail: { file_id: 'small', width: 128, height: 128, file_size: 5000 },
+          },
+        }),
+      ],
+      options,
+    );
+    expect(animated).toMatchObject({ text: '', files: [{ sticker: { emoji: '😀' } }] });
+    expect(animated!.files[0]!.mediaType).toBe('image/webp');
+    const video = await toAppendInput(
+      [message({ sticker: { file_id: 'webm', is_video: true, thumbnail: { file_id: 'jpg' } } })],
+      options,
+    );
+    expect(video).toMatchObject({ text: '', files: [{ mediaType: 'image/jpeg', sticker: {} }] });
+    expect(video!.files[0]!.sticker).not.toHaveProperty('emoji');
+    // 原文件一起交给核心
+    const motionOf = (input: typeof video) => {
+      const motion = input!.files[0]!.sticker!.motion!;
+      return [motion.mediaType, tagOf(motion.data)];
+    };
+    expect(motionOf(animated)).toEqual(['application/x-tgsticker', 'tgs']);
+    expect(motionOf(video)).toEqual(['video/webm', 'webm']);
+    expect(motionFailures).toEqual([]);
+  });
+
+  it('贴纸的原文件和缩略图同时下载，时限同图片；下载失败、超时、超过 1 MB、内容不对时不带原文件，报告原因，缩略图照收', async () => {
+    const big = new Uint8Array(maxMotionBytes + 1);
+    big.set(imageBytes('application/x-tgsticker', 'big'));
+    const limit = new Uint8Array(maxMotionBytes);
+    limit.set(imageBytes('application/x-tgsticker', 'limit'));
+    const loader = downloader({
+      failing: ['broken'],
+      delays: { stuck: 2000, slow: 60, small: 60 },
+      types: {
+        small: 'image/webp',
+        slow: 'application/x-tgsticker',
+        big,
+        limit,
+        webm: 'video/webm',
+      },
+      limitMs: 200,
+    });
+    const receive = async (file_id: string, file_size?: number) => {
+      const sticker = {
+        file_id,
+        file_size,
+        emoji: '😀',
+        is_animated: true,
+        thumbnail: { file_id: 'small' },
+      };
+      const input = await toAppendInput([message({ sticker })], loader.options);
+      expect(input).toMatchObject({ text: '', files: [{ mediaType: 'image/webp' }] });
+      const { motion, ...rest } = input!.files[0]!.sticker!;
+      expect(rest).toEqual({ emoji: '😀' });
+      return motion !== undefined;
+    };
+    expect(await receive('slow', 9)).toBe(true);
+    expect(loader.active.max).toBe(2);
+    expect(await receive('limit', maxMotionBytes)).toBe(true);
+    expect(loader.motionFailures).toEqual([]);
+
+    // Telegram 说了大小的不用下载
+    loader.downloads.length = 0;
+    expect(await receive('declared-big', maxMotionBytes + 1)).toBe(false);
+    expect(loader.downloads).toEqual(['small']);
+    expect(await receive('big')).toBe(false);
+    expect(await receive('broken', 9)).toBe(false);
+    expect(await receive('stuck', 9)).toBe(false);
+    // 说是动态贴纸，内容是 WebM
+    expect(await receive('webm')).toBe(false);
+    expect(loader.motionFailures).toEqual([
+      { reason: 'too-large', size: maxMotionBytes + 1 },
+      { reason: 'too-large', size: maxMotionBytes + 1 },
+      { reason: 'download', size: 9 },
+      { reason: 'timeout', size: 9 },
+      { reason: 'mismatch', size: imageBytes('video/webm', 'webm').length },
+    ]);
+    // 图片的两种报告是缩略图的，这里都没有
+    expect(loader.failures).toEqual([]);
+    expect(loader.rejected).toEqual([]);
+  });
+
+  it('缩略图没拿到时不等原文件、不带它，也不报告它', async () => {
+    const loader = downloader({ failing: ['broken'], delays: { stuck: 5000 } });
+    const started = Date.now();
+    const input = await toAppendInput(
+      [
+        message({
+          sticker: { file_id: 'stuck', is_animated: true, thumbnail: { file_id: 'broken' } },
+        }),
+      ],
+      loader.options,
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(input).toMatchObject({ text: '[贴纸]', files: [] });
+    expect(loader.failures.map((image) => image.fileId)).toEqual(['broken']);
+    expect(loader.motionFailures).toEqual([]);
+  });
+
+  it('动态、视频贴纸的缩略图长得不对、下载失败、超时、不是图片：记「[贴纸 😀]」，失败照样报告', async () => {
+    const loader = downloader({
+      failing: ['broken'],
+      delays: { stuck: 1000 },
+      types: { text: new TextEncoder().encode('其实是一段文字') },
+      limitMs: 20,
+    });
+    const textOf = async (thumbnail: unknown, emoji?: string) => {
+      const input = await toAppendInput(
+        [message({ sticker: { file_id: 'tgs', emoji, is_animated: true, thumbnail } })],
+        loader.options,
+      );
+      expect(input?.files).toEqual([]);
+      return input?.text;
+    };
+    // 没有能用的缩略图时，原文件也不下载
+    for (const wrong of [null, 'small', [], {}, { file_id: 5 }, { file_id: '' }]) {
+      expect(await textOf(wrong, '😀')).toBe('[贴纸 😀]');
+    }
+    expect(loader.downloads).toEqual([]);
+
+    expect(await textOf({ file_id: 'broken' }, '😀')).toBe('[贴纸 😀]');
+    expect(await textOf({ file_id: 'broken' })).toBe('[贴纸]');
+    expect(await textOf({ file_id: 'stuck' }, '😀')).toBe('[贴纸 😀]');
+    expect(await textOf({ file_id: 'text' }, '😀')).toBe('[贴纸 😀]');
+    expect(loader.failures.map((image) => [image.kind, image.fileId])).toEqual([
+      ['sticker', 'broken'],
+      ['sticker', 'broken'],
+      ['sticker', 'stuck'],
+    ]);
+    expect(loader.timedOut).toEqual(['stuck']);
+    expect(loader.rejected.map(({ image }) => image.fileId)).toEqual(['text']);
   });
 
   it('静态贴纸的附件标明是贴纸，带着自带的 emoji（没有时不带）；照片、图片文件不标', async () => {
@@ -430,6 +584,22 @@ describe('Telegram 消息转成核心的输入', () => {
       '[语音 0:03]\n新说明',
     );
     expect(editedText(message({ photo: [photo('p', 800, 600)] }))).toBe('');
+  });
+
+  it('编辑了动态贴纸：正文是空的（图不变），存下的那条没有图时是占位；照片、静态贴纸没有这样的占位', () => {
+    const animated = message({
+      sticker: { file_id: 'tgs', emoji: '😀', is_animated: true, thumbnail: { file_id: 't' } },
+    });
+    expect(editedText(animated)).toBe('');
+    expect(editedWithoutImages(animated)).toBe('[贴纸 😀]');
+    expect(editedWithoutImages(message({ photo: [photo('p', 8, 8)] }))).toBeUndefined();
+    expect(
+      editedWithoutImages(message({ sticker: { file_id: 'st', emoji: '😀' } })),
+    ).toBeUndefined();
+    // 编辑里没带缩略图的一样：存下的那条可能有图，占位不能进正文
+    const plain = message({ sticker: { file_id: 'tgs', emoji: '😀', is_animated: true } });
+    expect(editedText(plain)).toBe('');
+    expect(editedWithoutImages(plain)).toBe('[贴纸 😀]');
   });
 
   it('时长写成 m:ss', () => {
@@ -791,7 +961,47 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       expect(loader.rejected.map(({ image }) => image.fileId)).toEqual(['fake']);
     });
 
-    it('现下载被回复的图：洛璃自己的、外部回复、文字、语音、动的贴纸、图片文件、富文本消息没有', async () => {
+    it('被回复的动态、视频贴纸：内容写「[贴纸 😂]」（静态的照旧写「[图片]」）；带着缩略图时能现下载，失败、不是图片时给空的', async () => {
+      const loader = downloader({
+        failing: ['broken'],
+        types: { small: 'image/webp', fake: new Uint8Array([1, 2]) },
+      });
+      const viaSticker = async (sticker: TelegramRaw['sticker']) =>
+        (await toAppendInput([replying({ from: bob, sticker })], {
+          ...loader.options,
+          bot: { id: '999' },
+        }))!;
+      const animated = (file_id: string, emoji?: string) =>
+        viaSticker({ file_id: 'tgs', emoji, is_animated: true, thumbnail: { file_id } });
+
+      const found = await animated('small', '😂');
+      expect(found.replyTo?.text).toBe('[贴纸 😂]');
+      expect(loader.downloads).toEqual([]);
+      const files = await found.downloadReplied!();
+      expect(files.map((file) => [file.mediaType, file.sticker])).toEqual([
+        ['image/webp', { emoji: '😂' }],
+      ]);
+      // 只取缩略图，不取贴纸的原文件
+      expect(loader.downloads).toEqual(['small']);
+
+      const video = await viaSticker({
+        file_id: 'webm',
+        is_video: true,
+        thumbnail: { file_id: 'small' },
+      });
+      expect(video.replyTo?.text).toBe('[贴纸]');
+      expect((await video.downloadReplied!())[0]?.sticker).toEqual({});
+
+      for (const id of ['broken', 'fake']) {
+        const failed = await animated(id, '😂');
+        expect(failed.replyTo?.text).toBe('[贴纸 😂]');
+        expect(await failed.downloadReplied!()).toEqual([]);
+      }
+      const still = await viaSticker({ file_id: 'small', emoji: '😂' });
+      expect(still.replyTo?.text).toBe('[图片]');
+    });
+
+    it('现下载被回复的图：洛璃自己的、外部回复、文字、语音、没有缩略图的动态贴纸、图片文件、富文本消息没有', async () => {
       const without = [
         replying({ from: botUser, photo: [photo('own', 80, 60)] }),
         replying({ from: bob, text: '文字' }),

@@ -4,7 +4,6 @@ import {
   type ConversationOverview,
   type Logger,
   type Memory,
-  type Message,
   type Storage,
   type StoredMessage,
   type Task,
@@ -30,6 +29,7 @@ import type {
 } from '../../plugin-api.js';
 import type { MemoryService } from '../memories/service.js';
 import { problemText } from '../memories/tools.js';
+import { messageText } from '../parts.js';
 import { definitionOf, isSettingName } from '../settings/definitions.js';
 import type { Settings } from '../settings/settings.js';
 import { describeSchedule } from '../tasks/schedule.js';
@@ -164,27 +164,21 @@ function infoOf(
   };
 }
 
-/** 消息的文字：文字段原样，图片写「[图片]」、别的文件写「[文件]」（她的回复里的文件不给），按顺序用换行连起来 */
-function textOf(message: Message): string {
-  const lines: string[] = [];
-  for (const part of message.parts) {
-    if (part.type === 'text') lines.push(part.text);
-    else if (part.type === 'file' && message.role === 'user') {
-      lines.push(part.mediaType.startsWith('image/') ? '[图片]' : '[文件]');
-    }
-  }
-  return lines.join('\n');
-}
-
 /** 一条消息（给插件看的样子）；system 的不给 */
 function messageOf({ seq, createdAt, message }: StoredMessage): ConversationMessage | undefined {
   const { metadata } = message;
   if (message.role === 'assistant') {
-    return { seq, kind: 'assistant', text: textOf(message), createdAt };
+    return { seq, kind: 'assistant', text: messageText(message), createdAt };
   }
   if (message.role !== 'user') return undefined;
   if (metadata?.event) {
-    return { seq, kind: 'event', event: metadata.event.type, text: textOf(message), createdAt };
+    return {
+      seq,
+      kind: 'event',
+      event: metadata.event.type,
+      text: messageText(message),
+      createdAt,
+    };
   }
   const author = metadata?.author;
   return {
@@ -199,7 +193,7 @@ function messageOf({ seq, createdAt, message }: StoredMessage): ConversationMess
           },
         }
       : {}),
-    text: textOf(message),
+    text: messageText(message),
     createdAt,
   };
 }

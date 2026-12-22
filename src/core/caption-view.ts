@@ -11,6 +11,7 @@ import {
 import { contentHashOf, imageMediaTypeOf } from './files.js';
 import {
   imageMark,
+  stickerPlaceholder,
   unreadableImage,
   type Message,
   type ReplyImage,
@@ -171,21 +172,31 @@ function replyImageText(image: ReplyImage, captions: ImageView['captions']): str
   return text.replace(/\s+/g, ' ');
 }
 
+/** reply_text 里一张被回复的图：换成的文字，和内容里可以换掉的占位（有哪个换哪个，靠前的先换） */
+type ReplyPiece = { text: string; marks: readonly string[] };
+
 /**
- * 被回复的内容（ReplyTarget 的 text，已整理成一行）里的图换成 texts：内容里的图片占位（imageMark，「[图片]」）按先后
+ * 被回复的内容（ReplyTarget 的 text，已整理成一行）里的图换成 pieces：内容里的占位（见 ReplyPiece 的 marks）按先后
  * 一个换一个；占位比图少（引用了一段、截短了、平台没写占位）时，多出来的接在最前面，用空格隔开。占位比图多时多的
  * 照旧。没有内容时就是这几段。描述不计入 100 个字（内容在存的时候已经截好）
  */
-export function replyTextWith(text: string | undefined, texts: readonly string[]): string {
-  if (texts.length === 0) return text ?? '';
-  const pieces = (text ?? '').split(imageMark);
-  const marks = pieces.length - 1;
-  const placed = Math.min(marks, texts.length);
-  let body = pieces[0]!;
-  for (let i = 1; i < pieces.length; i++) {
-    body += (i <= placed ? texts[i - 1]! : imageMark) + pieces[i]!;
+function replyTextWith(text: string | undefined, pieces: readonly ReplyPiece[]): string {
+  let body = '';
+  let rest = text ?? '';
+  const front: string[] = [];
+  for (const piece of pieces) {
+    const [first] = piece.marks
+      .map((mark) => ({ mark, at: rest.indexOf(mark) }))
+      .filter(({ at }) => at >= 0)
+      .sort((a, b) => a.at - b.at);
+    if (!first) {
+      front.push(piece.text);
+      continue;
+    }
+    body += rest.slice(0, first.at) + piece.text;
+    rest = rest.slice(first.at + first.mark.length);
   }
-  const front = texts.slice(placed);
+  body += rest;
   return [...front, ...(body === '' ? [] : [body])].join(' ');
 }
 
@@ -197,13 +208,21 @@ export function describeReply(message: Message, view: ImageView): Message {
   const images = view.replies.get(message.id);
   const target = message.metadata?.replyTo;
   if (!images || !target) return message;
-  const texts = images.flatMap((image) => replyImageText(image, view.captions) ?? []);
-  if (texts.length === 0) return message;
+  const pieces = images.flatMap((image): ReplyPiece[] => {
+    const text = replyImageText(image, view.captions);
+    if (text === undefined) return [];
+    // 贴纸的占位有两种写法：平台写成图片的，和写成「[贴纸 😂]」的
+    const marks = image.sticker
+      ? [imageMark, stickerPlaceholder(image.sticker.emoji)]
+      : [imageMark];
+    return [{ text, marks }];
+  });
+  if (pieces.length === 0) return message;
   return {
     ...message,
     metadata: {
       ...message.metadata!,
-      replyTo: { ...target, text: replyTextWith(target.text, texts) },
+      replyTo: { ...target, text: replyTextWith(target.text, pieces) },
     },
   };
 }

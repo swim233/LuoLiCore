@@ -8,7 +8,7 @@ import { speakerOf, speakerUsername } from './speakers.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import { transaction } from './transaction.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
-import type { Author, Message } from '../message.js';
+import type { Author, Message, StickerMark } from '../message.js';
 import type {
   CaptionKind,
   ConversationInfo,
@@ -50,6 +50,7 @@ SELECT
   l.role AS last_role,
   json_extract(l.ui_message, '$.metadata.author') AS last_author,
   json_extract(l.ui_message, '$.metadata.event.type') AS last_event,
+  json_extract(l.ui_message, '$.metadata.stickers[0]') AS last_sticker,
   (SELECT substr(group_concat(json_extract(p.value, '$.text'), char(10)), 1, :chars)
      FROM json_each(l.ui_message, '$.parts') p
      WHERE json_extract(p.value, '$.type') = 'text') AS last_text,
@@ -1405,6 +1406,9 @@ function overview(row: Record<string, unknown>): ConversationOverview {
               : { event: String(row.last_event) as NonNullable<MessageGlance['event']> }),
             text: optional(row.last_text) ?? '',
             files: Number(row.last_files ?? 0),
+            ...(row.last_sticker === null || row.last_sticker === undefined
+              ? {}
+              : { sticker: JSON.parse(String(row.last_sticker)) as StickerMark }),
           },
         }),
   };

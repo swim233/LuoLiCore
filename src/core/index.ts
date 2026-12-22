@@ -39,9 +39,11 @@ export {
   fileTypes,
   fileTypesMatching,
   imageMediaTypeOf,
+  isStickerMotion,
   isSupportedImage,
   isSupportedImageType,
   openFileStore,
+  stickerMotionKindOf,
   type ByteRange,
   type FileCategory,
   type FileRef,
@@ -49,6 +51,7 @@ export {
   type FileStore,
   type FileType,
   type NewFile,
+  type StickerMotionKind,
 } from './files.js';
 export { imageSize, type ImageSize } from './image-size.js';
 export { silentLogger, type Logger } from './logger.js';
@@ -60,7 +63,7 @@ export {
   type MemoryMergeResult,
   type MemoryMergeSettings,
 } from './memory-merge.js';
-export { imageMark, unreadableImage } from './message.js';
+export { imageMark, stickerPlaceholder, unreadableImage } from './message.js';
 export type {
   AlbumImage,
   Author,

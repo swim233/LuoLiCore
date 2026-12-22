@@ -158,7 +158,8 @@ export type MessagePreview = {
   event?: ConversationEvent['type'];
   /**
    * 正文开头的一截（去掉首尾空白，最多 80 个字符）；换行留着，压成一行由面板做（洛璃的回复先去掉
-   * Markdown 的符号）。事件只有正文的第一行，空白合成一个空格。只有图片时为「[图片]」；都没有时为空
+   * Markdown 的符号）。事件只有正文的第一行，空白合成一个空格。只有图片时为「[图片]」，只有一张贴纸时为
+   * 「[贴纸 😂]」（没有 emoji 时「[贴纸]」）；都没有时为空
    */
   text: string;
 };
@@ -273,6 +274,11 @@ export type ImageInfo = {
   /** 宽高（像素），读不出时没有 */
   width?: number;
   height?: number;
+  /**
+   * 这张图是动态、视频贴纸的缩略图时：贴纸原文件的地址（/api/files/<文件名>）和种类。video 是 WebM；lottie 是
+   * .tgs（gzip 压缩的 Lottie JSON）。原文件没存到、已经不在时没有，界面只显示这张图
+   */
+  motion?: { src: string; kind: 'video' | 'lottie' };
 };
 
 /**

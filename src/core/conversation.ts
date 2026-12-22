@@ -40,6 +40,7 @@ import {
   assertImage,
   createMemoryFileStore,
   inlineFiles,
+  isStickerMotion,
   type FileRef,
   type FileStore,
   type NewFile,
@@ -202,7 +203,8 @@ export type AppendInput = {
   text?: string;
   /**
    * 图片：新的（带数据，先存进文件存储），或已经在文件存储里的（只有地址，直接引用，
-   * 调用方保证文件在）。平台标明是贴纸的带 sticker（贴纸自带的 emoji，平台给了才有），存进 metadata 的 stickers
+   * 调用方保证文件在）。平台标明是贴纸的带 sticker（贴纸自带的 emoji、动态和视频贴纸的原文件，平台给了才有），
+   * 存进 metadata 的 stickers
    */
   files?: AppendFile[];
   /** 消息发出的时间（ISO），平台给出时用它；默认为写入时间 */
@@ -225,11 +227,12 @@ export type AppendInput = {
 };
 
 /**
- * 用户消息附带的一张图（见 AppendInput 的 files）：sticker 标明它是贴纸，连同贴纸自带的 emoji（可以没有）；
+ * 用户消息附带的一张图（见 AppendInput 的 files）：sticker 标明它是贴纸，连同贴纸自带的 emoji（可以没有）；这张图
+ * 是动态、视频贴纸的静态缩略图时，motion 是贴纸的原文件（可以没有；被回复的图给了也不存）。
  * platformMessageId 是几条平台消息合成一条时（Telegram 的相册）它来自哪一条，记进 metadata 的 albumImages
  */
 export type AppendFile = (NewFile | FileRef) & {
-  sticker?: { emoji?: string };
+  sticker?: { emoji?: string; motion?: NewFile };
   platformMessageId?: string;
 };
 
@@ -1550,10 +1553,28 @@ export function createConversation({
         return fileStore.save(file);
       }),
     );
-    // 平台标明的贴纸：按地址记下，连同贴纸自带的 emoji
+    // 动态、视频贴纸的原文件：只有这两种类型，不是时同样报错
+    const motions = await Promise.all(
+      files.map(({ sticker }) => {
+        if (!sticker?.motion) return undefined;
+        if (!isStickerMotion(sticker.motion)) {
+          throw new Error(`不是贴纸的原文件：${sticker.motion.mediaType}`);
+        }
+        return fileStore.save(sticker.motion);
+      }),
+    );
+    // 平台标明的贴纸：按地址记下，连同贴纸自带的 emoji、原文件的地址
     const stickers = files.flatMap((file, index): StickerMark[] => {
       const emoji = stickerEmoji(file);
-      return emoji === undefined ? [] : [{ url: urls[index]!, ...(emoji ? { emoji } : {}) }];
+      if (emoji === undefined) return [];
+      const motion = motions[index];
+      return [
+        {
+          url: urls[index]!,
+          ...(emoji ? { emoji } : {}),
+          ...(motion === undefined ? {} : { motion }),
+        },
+      ];
     });
     // 相册：每张图来自哪一条平台消息
     const albumImages = files.flatMap((file, index): AlbumImage[] =>

@@ -199,6 +199,18 @@ describe('认类型', () => {
     expect(recognize(bytes([0x42, 0x4d, 0, 0, 0, 0]), 'bmp', 'image/bmp')).toBe('unsupported');
     expect(recognize(bytes([0xff, 0xf1, 0x50, 0x80, 0]), 'aac', 'audio/aac')).toBe('unsupported');
   });
+
+  it('gzip 照旧不收，动态贴纸的 .tgs 也是（文件存储收它，只给贴纸用）', () => {
+    const gzip = bytes([0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3]);
+    expect(recognize(gzip)).toBe('unsupported');
+    expect(recognize(gzip, 'gz', 'application/gzip')).toBe('unsupported');
+    expect(recognize(gzip, 'tgs', 'application/x-tgsticker')).toBe('unsupported');
+    expect(recognize(gzip, 'zip', 'application/zip')).toBe('unsupported');
+    // 服务器报的是网页时照旧算网页
+    expect(recognize(gzip, undefined, 'text/html')).toBe('webpage');
+    expect(downloadTypes.map((type) => type.extension)).not.toContain('tgs');
+    expect(isKnownExtension('tgs')).toBe(false);
+  });
 });
 
 describe('内容像不像 HTML', () => {

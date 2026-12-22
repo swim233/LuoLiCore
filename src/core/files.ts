@@ -14,8 +14,8 @@ import { join } from 'node:path';
 import { missingImage, unreadableImage, type Message } from './message.js';
 
 /**
- * 按内容存一份的文件：群友发的图片、工具结果里的图片、网页会话里她发的文件（ADR-0005、ADR-0024）。
- * 消息里只存 `luoli-file:<哈希>.<扩展名>` 地址。能存的类型见 fileTypes
+ * 按内容存一份的文件：群友发的图片、动态和视频贴纸的原文件、工具结果里的图片、网页会话里她发的文件（ADR-0005、
+ * ADR-0024）。消息里只存 `luoli-file:<哈希>.<扩展名>` 地址。能存的类型见 fileTypes，另外收 .tgs（见 tgsType）
  */
 export type FileStore = {
   /**
@@ -49,7 +49,8 @@ export type FileRef = { url: string; mediaType: string };
 const scheme = 'luoli-file:';
 
 /** 文件的大类 */
-export type FileCategory = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'text';
+export type FileCategory =
+  'image' | 'video' | 'audio' | 'document' | 'archive' | 'text' | 'sticker';
 
 /**
  * 内容的特征（怎么核对内容）。同一种特征可能对应几种类型：zip 是 ZIP、Office 的新格式和 OpenDocument，
@@ -70,6 +71,7 @@ export type FileSignature =
   | 'flac'
   | 'pdf'
   | 'zip'
+  | 'gzip'
   | 'ole'
   | 'text';
 
@@ -84,7 +86,7 @@ export type FileType = {
 };
 
 /**
- * 文件存储能存的类型。媒体类型、扩展名都各不相同：按地址的扩展名换回媒体类型时一一对应。
+ * 文件存储能存的类型（贴纸专用的 .tgs 不在里面，见 tgsType）。媒体类型、扩展名都各不相同：按地址的扩展名换回媒体类型时一一对应。
  * 她写的代码文件存成 text/plain
  */
 export const fileTypes: readonly FileType[] = Object.freeze(
@@ -139,9 +141,22 @@ export const fileTypes: readonly FileType[] = Object.freeze(
   ),
 );
 
+/**
+ * 动态贴纸的原文件（.tgs，gzip 压缩的 Lottie JSON）。只给贴纸用，所以不放进 fileTypes：send_file 照那张表认类型，
+ * 放进去以后它遇到 gzip 文件的结果就变了
+ */
+const tgsType: FileType = Object.freeze({
+  mediaType: 'application/x-tgsticker',
+  extension: 'tgs',
+  category: 'sticker',
+  signature: 'gzip',
+});
+
+const storableTypes: readonly FileType[] = [...fileTypes, tgsType];
+
 // 用 Map 查表：普通对象会把 constructor、__proto__ 等原型上的键也当成支持的类型
-const byMediaType = new Map(fileTypes.map((type) => [type.mediaType, type]));
-const byExtension = new Map(fileTypes.map((type) => [type.extension, type]));
+const byMediaType = new Map(storableTypes.map((type) => [type.mediaType, type]));
+const byExtension = new Map(storableTypes.map((type) => [type.extension, type]));
 
 /** 媒体类型对应的能存的类型；不能存时为 undefined */
 export function fileTypeOf(mediaType: string): FileType | undefined {
@@ -153,7 +168,7 @@ export function matchesSignature(data: Uint8Array, signature: FileSignature): bo
   return signatures[signature](data);
 }
 
-/** 内容对得上的所有类型，按 fileTypes 的次序（如 PK 头对上 ZIP、Office 的新格式和 OpenDocument） */
+/** 内容对得上 fileTypes 里的哪些类型，按表的次序（如 PK 头对上 ZIP、Office 的新格式和 OpenDocument） */
 export function fileTypesMatching(data: Uint8Array): FileType[] {
   const matched = new Map<FileSignature, boolean>();
   return fileTypes.filter((type) => {
@@ -216,6 +231,27 @@ export function imageUrlOf(file: NewFile): string | undefined {
 export function imageMediaTypeOf(url: string): string | undefined {
   const type = fileTypeOfUrl(url);
   return type?.category === 'image' ? type.mediaType : undefined;
+}
+
+// ---- 贴纸的原文件：只有动态、视频贴纸用 ----
+
+/** 贴纸的原文件怎么播：video 是视频贴纸的 WebM，lottie 是动态贴纸的 .tgs */
+export type StickerMotionKind = 'video' | 'lottie';
+
+const motionKinds = new Map<string, StickerMotionKind>([
+  ['video/webm', 'video'],
+  [tgsType.mediaType, 'lottie'],
+]);
+
+/** 文件存储地址指向的贴纸原文件怎么播（按扩展名）；不是文件存储的地址、不是这两种类型时返回 undefined */
+export function stickerMotionKindOf(url: string): StickerMotionKind | undefined {
+  const type = fileTypeOfUrl(url);
+  return type && motionKinds.get(type.mediaType);
+}
+
+/** 能不能存成贴纸的原文件：声明的是这两种类型之一，且内容对得上 */
+export function isStickerMotion(file: NewFile): boolean {
+  return motionKinds.has(file.mediaType) && isStorableFile(file);
 }
 
 /**
@@ -334,6 +370,8 @@ const signatures: Record<FileSignature, (data: Uint8Array) => boolean> = {
   flac: (data) => startsWith(data, ascii('fLaC')),
   pdf: (data) => startsWith(data, ascii('%PDF-')),
   zip: (data) => pkHeaders.some((header) => startsWith(data, header)),
+  // 第三个字节是压缩方法，只有 8（deflate）一种
+  gzip: (data) => startsWith(data, [0x1f, 0x8b, 0x08]),
   ole: (data) => startsWith(data, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
   text: isUtf8Text,
 };
@@ -344,7 +382,7 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // 地址里的文件名：64 位十六进制哈希加扩展名（只认表里的）。读取时先核对，地址拼不出目录外的路径
 const fileName = new RegExp(
-  `^[0-9a-f]{64}\\.(${fileTypes.map((type) => escape(type.extension)).join('|')})$`,
+  `^[0-9a-f]{64}\\.(${storableTypes.map((type) => escape(type.extension)).join('|')})$`,
 );
 
 /** 文件名：内容的 SHA-256 加上按媒体类型定的扩展名 */

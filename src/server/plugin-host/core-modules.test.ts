@@ -5,7 +5,7 @@ import type { TelegramChat } from '@chat-adapter/telegram';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { Context } from 'cordis';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { silentLogger, type Message } from '../../core/index.js';
+import { silentLogger, type Message, type StickerMark } from '../../core/index.js';
 import { FetchError, type Requester } from '../../net/index.js';
 import { closeAll, serve } from '../../net/test-server.js';
 import { startFakeTelegram } from '../../telegram/fake-api.js';
@@ -550,6 +550,46 @@ describe('conversations', () => {
     expect((await ctx().conversations.messages(id))?.messages).toHaveLength(50);
     expect((await ctx().conversations.messages(id, { limit: 1000 }))?.messages).toHaveLength(200);
     expect((await ctx().conversations.messages(id, { limit: 0 }))?.messages).toHaveLength(1);
+  });
+});
+
+describe('conversations 里的图片', () => {
+  it('贴纸写「[贴纸 😂]」、没有 emoji 时「[贴纸]」，照片写「[图片]」；以前只记了占位的照原文，首尾的空白留着', async () => {
+    const { ctx, service } = await setup();
+    const id = await service.storage.createConversation({ platform: 'telegram' });
+    const store = await service.storage.openConversation(id);
+    const image = (name: string) => ({
+      type: 'file' as const,
+      mediaType: 'image/webp',
+      url: `luoli-file:${name}`,
+    });
+    const add = (name: string, parts: Message['parts'], stickers?: StickerMark[]) =>
+      store.add({
+        id: name,
+        role: 'user',
+        metadata: { createdAt: '2026-11-09T13:00:00.000Z', ...(stickers ? { stickers } : {}) },
+        parts,
+      });
+    await add('静态', [image('s1')], [{ url: 'luoli-file:s1', emoji: '😂' }]);
+    await add(
+      '动态',
+      [image('s2')],
+      [{ url: 'luoli-file:s2', emoji: '👋', motion: 'luoli-file:m' }],
+    );
+    await add('没有 emoji', [image('s3')], [{ url: 'luoli-file:s3' }]);
+    await add('照片', [{ type: 'text', text: '看' }, image('p')]);
+    await add('旧的', [{ type: 'text', text: '[贴纸 😀]' }]);
+    await add('空白', [{ type: 'text', text: ' 前后有空白 \n' }]);
+
+    const page = await ctx().conversations.messages(id);
+    expect(page?.messages.map(({ text }) => text)).toEqual([
+      '[贴纸 😂]',
+      '[贴纸 👋]',
+      '[贴纸]',
+      '看\n[图片]',
+      '[贴纸 😀]',
+      ' 前后有空白 \n',
+    ]);
   });
 });
 
