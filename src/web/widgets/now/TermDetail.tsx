@@ -4,6 +4,7 @@ import { DEFAULT_LABELS, FlowText, Pic, TermResult, TermSum, TermTool } from '@l
 import { Chevron, Spinner } from '@luoli/ui/controls';
 import { nowModel } from '../../model/nowModel';
 import type { Line } from '../../model/nowModel';
+import { lineImageMark } from '../../model/open-image';
 import { DETAIL_LINES, PARAM_LINES, paramRows, paramsValue } from './detail';
 import { Clip, Grow, UNSETTLED, useRemeasure } from './grow';
 import type { OnStep } from './grow';
@@ -141,11 +142,13 @@ export function ToolBody({
   host,
   onView,
   onRowStep,
+  onOpenImage,
 }: {
   line: Line;
   host: Host;
   onView: OnView;
   onRowStep: OnRowStep;
+  onOpenImage: (index: number) => void;
 }) {
   const { any, mark } = useClipped(line);
   const bad = line.ok === false;
@@ -221,7 +224,14 @@ export function ToolBody({
         {line.done && line.images && line.images.length > 0 && (
           <span className="tl-pics">
             {line.images.map((img, i) => (
-              <Pic key={i} info={img} box={84} fallback={[84, 58]} />
+              <Pic
+                key={i}
+                info={img}
+                box={84}
+                fallback={[84, 58]}
+                onOpen={() => onOpenImage(i)}
+                openMark={lineImageMark(line, i)}
+              />
             ))}
           </span>
         )}

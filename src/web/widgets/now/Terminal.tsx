@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { colorOf, Hl, Markdown, Pic, Term, TermDay, TermRow, Typed } from '@luoli/ui/chat';
@@ -12,6 +13,7 @@ import { jumpShown } from '../../components/jump-rules';
 import { useAssistantName } from '../../model/who';
 import { markOf } from '../../model/quote';
 import { nowModel } from '../../model/nowModel';
+import { lineImageMark, useLineImageOpener } from '../../model/open-image';
 import type { Line, Session } from '../../model/nowModel';
 import { useDayNow } from './hooks';
 import { pushAmount } from './push';
@@ -86,6 +88,7 @@ const TermLine = memo(function TermLine({
   host,
   onView,
   onRowStep,
+  root,
 }: {
   line: Line;
   ver: number;
@@ -94,8 +97,10 @@ const TermLine = memo(function TermLine({
   host: Host;
   onView: OnView;
   onRowStep: OnRowStep;
+  root: RefObject<HTMLElement | null>;
 }) {
   const [settled, setSettled] = useState(false);
+  const openImage = useLineImageOpener(line, convId, root);
   const assistantName = useAssistantName();
   void ver;
   const cls = [
@@ -125,7 +130,14 @@ const TermLine = memo(function TermLine({
             {line.text ? ' ' : ''}
             <br />
             {line.images.map((img, i) => (
-              <Pic key={i} info={img} box={76} fallback={[76, 54]} />
+              <Pic
+                key={i}
+                info={img}
+                box={76}
+                fallback={[76, 54]}
+                onOpen={() => openImage(i)}
+                openMark={lineImageMark(line, i)}
+              />
             ))}
           </>
         )}
@@ -146,7 +158,13 @@ const TermLine = memo(function TermLine({
   if (line.kind === 'tool')
     return (
       <TermRow kind="tool" className={cls} time={time} who={who}>
-        <ToolBody line={line} host={host} onView={onView} onRowStep={onRowStep} />
+        <ToolBody
+          line={line}
+          host={host}
+          onView={onView}
+          onRowStep={onRowStep}
+          onOpenImage={openImage}
+        />
       </TermRow>
     );
   if (line.kind === 'think')
@@ -613,6 +631,7 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
                     host={host}
                     onView={onView}
                     onRowStep={onRowStep}
+                    root={clipRef}
                   />
                 ) : (
                   <TermDay value={item.day} now={dayNow} />

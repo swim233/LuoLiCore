@@ -979,6 +979,20 @@ function seedNormal() {
     usage: [880, 0, 30],
   });
   U(book, 1003, '哈哈，被清空了', now - 50 * MIN);
+  // 「此刻」点开看大图：群友一条两张图、工具结果带一张图
+  U(book, 1004, '路过书店拍的，新到了一批', now - 49 * MIN, {
+    images: [imgPart(30, 45, '书架.jpg', 1280, 960), imgPart(215, 30, '橱窗.jpg', 960, 1280)],
+  });
+  A(book, '橱窗里那本就是新译本，我查了下它的页面～', now - 49 * MIN + 20e3, {
+    tool: {
+      url: 'https://book.example.com/fox',
+      summary: '《小王子》新译本的详情页，带一张封面',
+      ms: 640,
+      chars: 320,
+      image: imgPart(205, 45, '封面.jpg', 800, 1200),
+    },
+    usage: [2040, 1024, 36],
+  });
   // 监听任务四种样子（任务部件里点右边的小箭头展开）：查得通的（带「并且」的条件，有人让建过、到点两次）、查不到的、已经取消的；只记录的在「推荐几部科幻小说」里
   const wOk = addWatch(book, 'ok', {
     by: byPerson(1004),
