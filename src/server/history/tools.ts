@@ -224,7 +224,7 @@ async function search(
   const span = reader.span(conversationId, segment);
   if (span.firstSeq === undefined) return texts.nothingEarlier;
   const author = authorFilter(scope, given(input.author));
-  const limit = input.limit ?? 5;
+  const limit = input.limit ?? 10;
   const started = performance.now();
   const filter = { before: segment, ...times, ...(author ? { author } : {}) };
   const hits = reader.search(conversationId, words, filter, hitCap);
@@ -625,7 +625,7 @@ export function createHistoryTools(deps: () => HistoryToolDeps): ToolDefinition[
           .min(1)
           .max(10)
           .optional()
-          .describe('每类结果的数量，1 到 10，默认为 5'),
+          .describe('每类结果的数量，1 到 10，默认为 10'),
       }),
       history: 'omit',
       summary: ({ input, output }) => searchSummary(input.query, output),

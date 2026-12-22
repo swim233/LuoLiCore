@@ -471,7 +471,7 @@ describe('检索', () => {
     expect(chars(result)).toBeLessThanOrEqual(4000);
     expect(result.split('\n')[4]).toBe('字面 2 处');
     expect(groupsOf(result)).toHaveLength(2);
-    expect(lastLine(result)).toBe('结果过长，另有 3 处未列出；可限定时间范围后再检索。');
+    expect(lastLine(result)).toBe('结果过长，另有 6 处未列出；可限定时间范围后再检索。');
 
     const limited = await search({ query: '爬山', limit: 3 });
     expect(lastLine(limited)).toBe('结果过长，另有 1 处未列出；可限定时间范围后再检索。');

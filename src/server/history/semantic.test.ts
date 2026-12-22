@@ -322,6 +322,42 @@ describe('两类结果', () => {
     expect(result).not.toContain(noSemantic);
   });
 
+  it('没填 limit 时每类最多 10 处', async () => {
+    const server = await embeddingServer();
+    // 12 天，一天四串：字面的一处（五条，中间那条命中）、一条不相干的、语义的一处（一条）、一条不相干的
+    const days = Array.from({ length: 12 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
+    const { search } = await setup(
+      [
+        ...days.flatMap((day): Entry[] => [
+          at(`${day} 10:00`),
+          user('阿杰', '在吗'),
+          user('老王', '在'),
+          user('小明', '钥匙在桌上'),
+          user('阿杰', '好'),
+          user('老王', '嗯'),
+          at(`${day} 12:00`),
+          user('阿杰', '睡了'),
+          at(`${day} 14:00`),
+          user('小红', '去爬山'),
+          at(`${day} 16:00`),
+          user('老王', '晚安'),
+        ]),
+        'segment',
+        at('2026-12-20 09:00'),
+        user('小明', '现在'),
+      ],
+      { config: configOf(server.baseURL) },
+    );
+
+    const result = await search({ query: '钥匙 户外活动' });
+    // 两类都是新的在前，最早的两天没列出；一天 8 条
+    const latest = Array.from({ length: 10 }, (_, i) => (11 - i) * 8);
+    expect(groupsIn(result, '字面')).toEqual(
+      latest.map((n) => [n + 1, n + 2, n + 3, n + 4, n + 5]),
+    );
+    expect(groupsIn(result, '语义')).toEqual(latest.map((n) => [n + 7]));
+  });
+
   it('只有字面：语义的片段都和字面的那处重叠时，写「语义 0 处」，下面空着', async () => {
     const server = await embeddingServer();
     const { search } = await setup(
