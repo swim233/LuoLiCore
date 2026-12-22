@@ -213,6 +213,7 @@ export function emptyViews() {
       putAvatar() {},
       close() {},
     },
+    redact: (text) => text,
   });
 }
 
@@ -542,6 +543,7 @@ export async function testService({
     avatars,
     // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
     captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
+    redact,
   });
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
   const lastReply = await storage.lastReply();

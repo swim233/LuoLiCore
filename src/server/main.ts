@@ -656,6 +656,7 @@ const views =
     ...(avatars ? { avatars } : {}),
     // 看图层的描述：描述的队列在下面建好，用到时才取
     captions: { lookup: (urls) => captioner.lookup(urls) },
+    redact,
   });
 const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
 panel.relay = relay;

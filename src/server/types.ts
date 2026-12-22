@@ -212,7 +212,8 @@ export type ApiMessage = {
    * `{ type: 'luoli-content', parts: [{ type: 'text', text }, { type: 'image', url, mediaType, width?, height?, bytes }], transient?, ui? }`
    * （ui 是给界面的数据，如发出的文件，见 SentFilesUi；transient 是只在当次回复交给模型的部分的描述）。
    * 结果的文字超过 2000 个字符时截成开头 2000 个字符（不是字符串的值截成 JSON 文字的开头，
-   * 变成字符串；带图片的结果只截文字，图片、ui、transient 照留），errorText 同样。截没截、原来多长见 tools。
+   * 变成字符串；带图片的结果只截文字，图片、ui、transient 照留），errorText 先抹掉 API key 等秘密（写成 ***）再同样截。
+   * 截没截、原来多长见 tools。
    * 助手消息的 metadata 里：reasoningMs 是每段思考用了多少毫秒（按 reasoning 段的顺序一一对应，
    * 中止时还在想的那段为 null；以前的消息没有，就不显示秒数）；aborted、failed、usage 等见 core。
    * 用户消息的 metadata 里：forward 是转发的来源，replyTo 是被回复的消息（ADR-0020，形状见 core 的
@@ -249,7 +250,7 @@ export type TaskBrief = {
 export type ToolResultInfo = {
   /**
    * 结果文字原来的总长度（字符串原样，其他值转成 JSON；带图片的只算文字）；
-   * 出错时是错误说明的长度
+   * 出错时是错误说明抹掉秘密以后的长度
    */
   chars: number;
   /** 接口里截短了 */

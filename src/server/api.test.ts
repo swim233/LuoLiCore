@@ -514,6 +514,73 @@ describe('消息', () => {
     });
   });
 
+  /** 一条带着这些工具调用的回复写进会话，经接口取回来；secrets 是要抹掉的秘密 */
+  async function toolParts(tools: Array<Record<string, unknown>>, secrets: string[]) {
+    const storage = createMemoryStorage();
+    const stored = message(
+      'assistant',
+      tools.map((tool) => ({ type: 'tool-fetch', input: {}, ...tool })) as unknown as Part[],
+    );
+    const id = await conversation(storage, { platform: 'cli' }, [stored]);
+    const { request } = await testService({ storage, secrets });
+    const { messages } = await json<MessagesResponse>(request(`/api/conversations/${id}/messages`));
+    const [got] = messages as [ApiMessage];
+    return {
+      got,
+      parts: got.message.parts as Array<Record<string, unknown>>,
+      /** 数据库里存着的那条 */
+      kept: await (await storage.openConversation(id)).get(stored.id),
+      stored,
+    };
+  }
+
+  it('工具的报错里带着密钥：给出去的抹成 ***，存着的仍是原文；成功的结果照原样给', async () => {
+    const key = 'sk-test-0123456789';
+    const errorText = `请求失败：Bearer ${key} 无效`;
+    const { got, parts, kept, stored } = await toolParts(
+      [
+        { toolCallId: 'failed', state: 'output-error', errorText },
+        { toolCallId: 'plain', state: 'output-error', errorText: '找不到网页' },
+        { toolCallId: 'ok', state: 'output-available', output: `正文里的 ${key}` },
+      ],
+      [key],
+    );
+
+    expect(parts[0]!.errorText).toBe('请求失败：Bearer *** 无效');
+    expect(parts[1]!.errorText).toBe('找不到网页');
+    expect(parts[2]!.output).toBe(`正文里的 ${key}`);
+    // 长度按抹过的算
+    expect(got.tools).toEqual({
+      failed: { chars: '请求失败：Bearer *** 无效'.length, truncated: false },
+      plain: { chars: 5, truncated: false },
+      ok: { chars: `正文里的 ${key}`.length, truncated: false },
+    });
+    expect(kept).toEqual(stored);
+  });
+
+  it('工具的报错先抹密钥再截短：密钥跨在第 2000 个字符上时不漏半截，抹完放得下的不算截短', async () => {
+    const key = 'sk-test-0123456789';
+    const { got, parts } = await toolParts(
+      [
+        {
+          toolCallId: 'edge',
+          state: 'output-error',
+          errorText: `${'e'.repeat(1990)}${key}${'f'.repeat(100)}`,
+        },
+        { toolCallId: 'fits', state: 'output-error', errorText: `${'e'.repeat(1990)}${key}` },
+      ],
+      [key],
+    );
+
+    expect(parts[0]!.errorText).toBe(`${'e'.repeat(1990)}***${'f'.repeat(7)}`);
+    expect(parts[1]!.errorText).toBe(`${'e'.repeat(1990)}***`);
+    expect(JSON.stringify(got)).not.toContain('sk-');
+    expect(got.tools).toEqual({
+      edge: { chars: 2093, truncated: true },
+      fits: { chars: 1993, truncated: false },
+    });
+  });
+
   it('工具结果带只在这一次回复的部分、给界面的数据（ADR-0024）：长度只算常驻的文字，images 只有常驻的图片', async () => {
     const storage = createMemoryStorage();
     const fileStore = createMemoryFileStore();

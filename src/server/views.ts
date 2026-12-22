@@ -85,6 +85,7 @@ export function createViews({
   monitorView = () => undefined,
   avatars,
   captions,
+  redact,
 }: {
   storage: Storage;
   fileStore: FileStore;
@@ -101,6 +102,8 @@ export function createViews({
   monitorView?: (task: Task) => TaskMonitor | undefined;
   /** 图片的描述此刻的样子（核心的描述队列，看图层的描述那一块）；不给时图片的详情里都没有描述 */
   captions?: Pick<Captioner, 'lookup'>;
+  /** 抹掉工具的错误说明里的 key、token（和「此刻」用同一个）；存着的是原文，给出去时才抹 */
+  redact: (text: string) => string;
 }) {
   // 图片按内容存，同一个地址的内容不会变：宽高读过一次就记下
   const imageInfos = new Map<string, ImageInfo>();
@@ -229,7 +232,7 @@ export function createViews({
             calls.filter((call) => call.replyId === stored.id),
           )
         : new Map<string, number>();
-    const { parts: trimmed, tools } = trimTools(parts, { summarize, durations });
+    const { parts: trimmed, tools } = trimTools(parts, { summarize, durations, redact });
     const task = stored.role === 'user' ? await eventTask(stored.metadata) : undefined;
     return {
       seq: entry.seq,
@@ -604,11 +607,19 @@ function preview(last: NonNullable<ConversationOverview['last']>): MessagePrevie
 
 /**
  * 工具结果的文字太长时截短；记下每个结果原来的长度、显示名、给界面看的一句话（用截短之前的结果）、
- * 耗时（durations，按调用 id）。不是对象的段、形状不对的字段原样放过
+ * 耗时（durations，按调用 id）。错误说明先抹掉秘密（redact），长度是抹过以后的。不是对象的段、形状不对的字段原样放过
  */
 function trimTools(
   parts: readonly unknown[],
-  { summarize, durations }: { summarize: Summarize; durations: ReadonlyMap<string, number> },
+  {
+    summarize,
+    durations,
+    redact,
+  }: {
+    summarize: Summarize;
+    durations: ReadonlyMap<string, number>;
+    redact: (text: string) => string;
+  },
 ): {
   parts: unknown[];
   tools: Record<string, ToolResultInfo>;
@@ -630,11 +641,11 @@ function trimTools(
     };
     if (part.state === 'output-error') {
       // 缺错误说明时按空算
-      const { text, chars, truncated } = trimToolText(
-        typeof part.errorText === 'string' ? part.errorText : '',
-      );
+      const errorText = typeof part.errorText === 'string' ? part.errorText : '';
+      // 先抹再截：反过来的话，截断处的半个 key 认不出来，会漏出去
+      const { text, chars, truncated } = trimToolText(redact(errorText));
       tools[id] = { chars, truncated, ...extra() };
-      return truncated ? { ...part, errorText: text } : part;
+      return text === errorText ? part : { ...part, errorText: text };
     }
     if (part.state !== 'output-available') return part;
     const output = part.output;

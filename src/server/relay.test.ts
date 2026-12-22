@@ -1,7 +1,7 @@
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createMemoryFileStore, editMessage } from '../core/index.js';
+import { createMemoryFileStore, editMessage, type Message } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createSessions } from './sessions.js';
 import { openPanel, sleep, testService, waitUntil, type StreamPart } from './test-kit.js';
@@ -39,9 +39,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function setup() {
+async function setup({ secrets }: { secrets?: string[] } = {}) {
   const fileStore = createMemoryFileStore();
-  const service = await testService({ fileStore });
+  const service = await testService({ fileStore, secrets });
   const sessions = createSessions({
     settings: fixedSettings({ model: replying('你好呀'), maxRetries: 0 }),
     prompts: testPrompts('你是测试助手'),
@@ -102,6 +102,46 @@ describe('写入转成 SSE 事件', () => {
     const appended = await take(2);
     const event = appended.find((e) => e.event === 'message')!.data as MessageEvent;
     expect(event.message.message.metadata).toMatchObject({ forward, replyTo });
+  });
+
+  it('工具的报错里带着密钥：message 事件里抹成 ***，写入的和之后改的都一样', async () => {
+    const key = 'sk-test-0123456789';
+    const { observed, take } = await setup({ secrets: [key] });
+    const id = await observed.createConversation({ platform: 'cli' });
+    await take(1);
+    const store = await observed.openConversation(id);
+    const failed = {
+      id: 'reply',
+      role: 'assistant',
+      metadata: { createdAt: '2026-12-22T00:00:00.000Z' },
+      parts: [
+        {
+          type: 'tool-fetch',
+          toolCallId: 'c1',
+          state: 'output-error',
+          input: {},
+          errorText: `Bearer ${key} 无效`,
+        },
+      ],
+    } satisfies Message;
+
+    await store.add(failed);
+    const added = await take(2);
+    await store.update(failed);
+    const updated = await take(2);
+
+    for (const [events, edited] of [
+      [added, false],
+      [updated, true],
+    ] as const) {
+      const event = events.find((e) => e.event === 'message')!.data as MessageEvent;
+      expect(event.edited).toBe(edited);
+      expect(event.message.message.parts).toEqual([
+        { ...failed.parts[0], errorText: 'Bearer *** 无效' },
+      ]);
+      expect(JSON.stringify(events)).not.toContain(key);
+    }
+    expect(await store.get('reply')).toEqual(failed);
   });
 
   it('新会话、用户消息、回复、改名、编辑：面板依次收到对应的事件', async () => {
