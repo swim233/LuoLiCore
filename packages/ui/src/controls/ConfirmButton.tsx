@@ -21,7 +21,7 @@ export const confirmAccepts = (armedAt: number, now: number): boolean =>
 
 /* 两步确认的按钮：第一次点，变成等待确认的样子（danger，加 data-armed，底下一条细线在 timeout 里走完），字换成 armedLabel；
    变样以后 300 毫秒内的点击不算（双击、连点），之后到 timeout 内再点才调用 onConfirm；超时、点了别处、焦点离开，按钮都恢复原样。
-   键盘一样：回车或空格点一下，再按一次确认。样式是按钮的 danger 加 [data-armed]（controls/button.css）。 */
+   键盘一样：回车或空格点一下，再按一次确认；按住回车时浏览器自动重复带来的点击不算（从别处按住、焦点移过来的也是）。样式是按钮的 danger 加 [data-armed]（controls/button.css）。 */
 export function ConfirmButton({
   onConfirm,
   armedLabel = '再点一次',
@@ -29,6 +29,7 @@ export function ConfirmButton({
   variant,
   children,
   onBlur,
+  onKeyDown,
   style,
   ref,
   ...rest
@@ -66,6 +67,11 @@ export function ConfirmButton({
       onBlur={(e) => {
         setArmed(false);
         onBlur?.(e);
+      }}
+      onKeyDown={(e) => {
+        // 拦下默认行为，这一下重复的回车就不会变成点击
+        if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        onKeyDown?.(e);
       }}
       onClick={() => {
         if (!armed) {
