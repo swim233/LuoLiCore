@@ -58,7 +58,7 @@ export const restoredText = (row: Pick<ChangedRow, 'group' | 'label' | 'plugin'>
   `已恢复：${rowName(row)}`;
 
 /** 值写成人话：数字带单位；开关写开、关；列表用顿号连起来；空的文字、空的列表写「空」 */
-export function showValue(v: SettingValue | undefined, unit?: string): string {
+function showValue(v: SettingValue | undefined, unit?: string): string {
   if (v === undefined) return '空';
   if (typeof v === 'boolean') return v ? '开' : '关';
   if (Array.isArray(v)) return v.length ? v.join('、') : '空';
@@ -66,7 +66,7 @@ export function showValue(v: SettingValue | undefined, unit?: string): string {
   return v === '' ? '空' : v;
 }
 
-/** 「恢复为」怎么写：值带来源（「120 秒（默认）」「nori（.env）」），没有值是「未设置」；密钥不显示值（「.env 中的值」「未设置」）。运行信息的表和 Telegram 四项右栏的表共用 */
+/** 「恢复为」怎么写：值带来源（「120 秒（默认）」「nori（.env）」），没有值是「未设置」；密钥不显示值（「.env 中的值」「未设置」） */
 export function restoreTo(item: SettingItem, unit?: string): string {
   if (item.kind === 'secret') {
     if (item.fallback?.set) return '.env 中的值';

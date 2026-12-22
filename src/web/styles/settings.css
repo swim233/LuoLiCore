@@ -326,9 +326,6 @@
   flex-direction: column;
   gap: var(--ll-space-10);
 }
-.set-dbody > .st-dctl {
-  margin-bottom: var(--ll-space-10);
-}
 /* 右栏里存的时候的转圈：不占宽（宽 0，往回缩 8 抵掉和控件之间的间距），转圈挂在控件左边的空隙里，出现、消失时旁边下面都不动；
    Telegram 的编辑控件的转圈在栏头里（不用挂） */
 .st-spin {
@@ -366,27 +363,6 @@
   color: var(--ll-fg-3);
   font-size: var(--ll-text-sm);
   line-height: 1.55;
-}
-/* 「恢复为 …」：钮不比右栏的内容列宽，字太长时截成一行（悬停看全）；没恢复成的红字靠左，和钮对齐 */
-.st-restore {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--ll-space-8);
-}
-.st-restore-btn {
-  max-width: 100%;
-  min-width: 0;
-}
-.st-restore-txt {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.st-restore .st-err {
-  justify-content: flex-start;
-  text-align: left;
 }
 
 /* ---------- 白名单、唤醒词 ---------- */

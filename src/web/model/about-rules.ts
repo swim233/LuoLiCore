@@ -1,41 +1,9 @@
-import type { SettingItem, SettingSource, SettingValue } from '../../server/types';
-import { restoreTo, showValue } from './changed-rules';
+import type { SettingItem, SettingValue } from '../../server/types';
 import { isValueItem } from './settings-rules';
-import type { ValueItem } from './settings-rules';
 
-/* Telegram 四项在中栏上的概况，和右栏里那张表的纯逻辑：哪几行有、「恢复为」写什么。
+/* Telegram 四项在中栏上的概况、中栏一行名称后面记号的纯逻辑。
    这四项是白名单（id 的列表）、唤醒词（词的列表）、出错提示（文字），没有单位、范围，也不是密钥。
-   不碰界面和网络；恢复在 restore.ts，界面在 widgets/settings/Detail.tsx。
-   值的写法同「运行信息」里那张表（changed-rules.ts 的 showValue）：列表用顿号连、空的写「空」。 */
-
-/** 表的一行：名目在左、内容在右；mono 是内容用等宽字（环境变量名） */
-interface AboutRow {
-  k: string;
-  v: string;
-  mono?: boolean;
-}
-
-export interface AboutView {
-  rows: AboutRow[];
-  /** 来历是「在面板中修改」时有：「恢复为 …」钮上写的字（不含「恢复为 」） */
-  restoreTo?: string;
-}
-
-/** 值的来历 */
-const SOURCE_TEXT: Record<SettingSource, string> = {
-  file: '在面板中修改',
-  env: '来自 .env',
-  default: '默认值',
-};
-
-/** 一项设置的表：默认值（有才写）、值的来历、环境变量（name 是设置的名字）。当前的值不列：右栏里的控件自己就是当前的值 */
-export function aboutSetting(name: string, item: ValueItem): AboutView {
-  const rows: AboutRow[] = [];
-  if (item.default !== undefined) rows.push({ k: '默认值', v: showValue(item.default) });
-  rows.push({ k: '值的来历', v: SOURCE_TEXT[item.source] });
-  rows.push({ k: '环境变量', v: name, mono: true });
-  return { rows, restoreTo: item.source === 'file' ? restoreTo(item) : undefined };
-}
+   不碰界面和网络；界面在 widgets/settings。 */
 
 /** Telegram 四项在中栏上的概况：群、用户写个数；唤醒词用顿号连；出错提示写当前的文字（放不下由样式截成一行）；没有的写「未设置」 */
 export function tgSummary(name: string, value: SettingValue | undefined): string {

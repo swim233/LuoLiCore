@@ -1,24 +1,17 @@
-import { useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { Button, IconButton, Title } from '@luoli/ui/controls';
+import { IconButton, Title } from '@luoli/ui/controls';
 import { IconX } from '@luoli/ui/icons';
-import { ColHead, ColScroll, Kv, KvItem } from '@luoli/ui/layout';
-import { aboutSetting } from '../../model/about-rules';
-import type { AboutView } from '../../model/about-rules';
-import { restoreProblemText } from '../../model/changed-rules';
-import type { ChangedRow } from '../../model/changed-rules';
-import { useLinkPhase } from '../../model/link';
-import { clearRestoreError, useRestoring } from '../../model/restore';
+import { ColHead, ColScroll } from '@luoli/ui/layout';
 import { useSettings } from '../../model/settings';
 import { closeDetail } from '../../model/settings-nav';
 import { isValueItem } from '../../model/settings-rules';
 import { SecBlock } from './parts';
-import { DetailControl, DetailSpin, ErrLine, restoreWithToast } from './rows';
+import { DetailControl, DetailSpin } from './rows';
 import { fieldOf } from './schema';
 
 /* 右栏：选中项的详情，一直在（没有选中时有的分组写一句提示，在 Settings.tsx）。栏头是名称（可带小标签）、右边是组或服务的开关、最右一个关闭钮；
-   下面自己滚，最下面可以有一条操作条（服务的「放弃 · 保存」）。这个文件里有 Telegram 四项的详情：编辑控件，下面是一张表（默认值、来历、环境变量）和来历是「在面板中修改」时的「恢复为」。
-   选中的状态在 model/settings-nav.ts；表里写什么是纯逻辑（model/about-rules.ts）。 */
+   下面自己滚，最下面可以有一条操作条（服务的「放弃 · 保存」）。这个文件里有 Telegram 四项的详情：编辑控件。
+   选中的状态在 model/settings-nav.ts。 */
 
 export function DetailShell({
   title,
@@ -89,71 +82,18 @@ export function DetailBar({
 /** 小节：小节标题加下面的内容 */
 export const DSection = SecBlock;
 
-/* ---------- 一项设置的表 ---------- */
-
-/** 名目在左、内容在右的一张表；来历是「在面板中修改」时再下面一个「恢复为 …」钮（和「运行信息」里的恢复是同一套） */
-function Facts({ view, row }: { view: AboutView; row: ChangedRow }) {
-  const down = useLinkPhase() === 'down';
-  const r = useRestoring();
-  const key = row.key;
-  // 红字只属于当时看着的这一项：右栏关掉、换成别的项时清掉
-  useEffect(() => () => clearRestoreError(key), [key]);
-  const busy = !!r.busy[key];
-  const problem = r.errors[key];
-  return (
-    <>
-      <Kv>
-        {view.rows.map((x) => (
-          <KvItem key={x.k} label={x.k} mono={x.mono}>
-            {x.v}
-          </KvItem>
-        ))}
-      </Kv>
-      {view.restoreTo !== undefined && (
-        <div className="st-restore">
-          {/* 字太长（白名单恢复成一长串 id）时截成一行，悬停看全 */}
-          <Button
-            size="sm"
-            className="st-restore-btn"
-            title={`恢复为 ${view.restoreTo}`}
-            disabled={down || busy}
-            onClick={() => void restoreWithToast(row)}
-          >
-            <span className="st-restore-txt">恢复为 {view.restoreTo}</span>
-          </Button>
-          {problem && <ErrLine>{restoreProblemText(problem)}</ErrLine>}
-        </div>
-      )}
-    </>
-  );
-}
-
-/** 要恢复时的那一行（面板自己造：名称、分组名、恢复为什么；当前的值这里用不到） */
-const restoreRowOf = (name: string, label: string, group: string, view: AboutView): ChangedRow => ({
-  key: name,
-  kind: 'setting',
-  id: name,
-  group,
-  label,
-  now: '',
-  to: view.restoreTo ?? '',
-  secret: false,
-});
-
 /* ---------- Telegram 点开才能改的四项 ---------- */
 
-/** 编辑控件（白名单、唤醒词、出错提示），下面是一张表和「恢复为」（不含当前的值：控件就是它） */
+/** 编辑控件（白名单、唤醒词、出错提示） */
 export function TgDetail({ name }: { name: string }) {
   const s = useSettings();
   const hit = fieldOf(name);
   const item = s.items[name];
   if (!hit || !isValueItem(item)) return null;
-  const { f, group } = hit;
-  const view = aboutSetting(name, item);
+  const { f } = hit;
   return (
     <DetailShell title={f.label} extra={<DetailSpin name={name} bare />}>
       <DetailControl f={f} />
-      <Facts view={view} row={restoreRowOf(name, f.label, group, view)} />
     </DetailShell>
   );
 }

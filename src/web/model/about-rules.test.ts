@@ -1,90 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem } from '../../server/types';
-import type { ValueItem } from './settings-rules';
-import { aboutSetting, rowMark, storedValue, tgSummary } from './about-rules';
+import { rowMark, storedValue, tgSummary } from './about-rules';
 
-/* Telegram 四项右栏里那张表：哪几行有、值怎么写、「恢复为」写什么；四项在中栏上的概况 */
+/* Telegram 四项在中栏上的概况和记号 */
 
 const base = { group: 'telegram', required: false } as const;
-const words = (over: Record<string, unknown> = {}) =>
-  ({
-    ...base,
-    name: 'LUOLI_WAKE_WORDS',
-    kind: 'words',
-    source: 'default',
-    value: ['nori'],
-    default: ['nori'],
-    ...over,
-  }) as ValueItem;
-const kv = (v: ReturnType<typeof aboutSetting>) =>
-  Object.fromEntries(v.rows.map((r) => [r.k, r.v]));
-
-describe('aboutSetting', () => {
-  it('唤醒词：默认值、来历、环境变量；当前的值不列', () => {
-    const v = aboutSetting('LUOLI_WAKE_WORDS', words());
-    expect(v.rows).toEqual([
-      { k: '默认值', v: 'nori' },
-      { k: '值的来历', v: '默认值' },
-      { k: '环境变量', v: 'LUOLI_WAKE_WORDS', mono: true },
-    ]);
-    expect(v.restoreTo).toBeUndefined();
-  });
-
-  it('来历三种的写法', () => {
-    const texts = { file: '在面板中修改', env: '来自 .env', default: '默认值' } as const;
-    for (const source of ['file', 'env', 'default'] as const) {
-      expect(kv(aboutSetting('LUOLI_WAKE_WORDS', words({ source })))['值的来历']).toBe(
-        texts[source],
-      );
-    }
-  });
-
-  it('来历是「在面板中修改」：有「恢复为」，写法同运行信息那张表（值带来源）', () => {
-    const toDefault = aboutSetting(
-      'LUOLI_WAKE_WORDS',
-      words({ source: 'file', value: ['洛璃'], fallback: { source: 'default', value: ['nori'] } }),
-    );
-    expect(toDefault.restoreTo).toBe('nori（默认）');
-    const toEnv = aboutSetting(
-      'LUOLI_WAKE_WORDS',
-      words({
-        source: 'file',
-        value: ['洛璃'],
-        fallback: { source: 'env', value: ['nori', 'lili'] },
-      }),
-    );
-    expect(toEnv.restoreTo).toBe('nori、lili（.env）');
-    const none = aboutSetting(
-      'LUOLI_WAKE_WORDS',
-      words({ source: 'file', value: ['洛璃'], fallback: undefined }),
-    );
-    expect(none.restoreTo).toBe('未设置');
-  });
-
-  it('列表的默认值用顿号连，空的写空；没有默认值的项不写默认值', () => {
-    expect(
-      kv(aboutSetting('LUOLI_WAKE_WORDS', words({ default: ['nori', '洛璃'] })))['默认值'],
-    ).toBe('nori、洛璃');
-    const ids = {
-      ...base,
-      name: 'LUOLI_TELEGRAM_CHATS',
-      kind: 'ids',
-      source: 'env',
-      value: ['-1001'],
-      default: [],
-    } as unknown as ValueItem;
-    expect(kv(aboutSetting('LUOLI_TELEGRAM_CHATS', ids))['默认值']).toBe('空');
-    const text = {
-      ...base,
-      name: 'LUOLI_TELEGRAM_ERROR_TEXT',
-      kind: 'text',
-      source: 'env',
-      value: '出错了',
-    } as ValueItem;
-    const v = aboutSetting('LUOLI_TELEGRAM_ERROR_TEXT', text);
-    expect(v.rows.map((r) => r.k)).toEqual(['值的来历', '环境变量']);
-  });
-});
 
 describe('tgSummary', () => {
   it('群、用户写个数', () => {

@@ -54,12 +54,6 @@ function dropStale() {
 settings.subscribe(dropStale);
 prompts.subscribe(dropStale);
 
-/** 一行没恢复成的红字清掉（Telegram 四项的右栏关掉、换成别的项时：红字只属于当时看着的那一项） */
-export function clearRestoreError(key: string) {
-  seen.delete(key);
-  if (key in restoring.get().errors) restoring.set((s) => ({ errors: without(s.errors, key) }));
-}
-
 /** 全部没恢复成的红字清掉（离开「运行信息」分组时） */
 export function clearRestoreErrors() {
   seen.clear();

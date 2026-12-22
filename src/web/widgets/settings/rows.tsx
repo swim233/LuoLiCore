@@ -115,7 +115,7 @@ export function RowShell({
   );
 }
 
-/** 点「恢复」：成功后底部提示带「撤销」（密钥没有）；没成功时原因由 model/restore.ts 记着，写在那一行下面（运行信息、Telegram 四项的详情用） */
+/** 点「恢复」：成功后底部提示带「撤销」（密钥没有）；没成功时原因由 model/restore.ts 记着，写在那一行下面（运行信息用） */
 export async function restoreWithToast(row: ChangedRow) {
   const out = await restoreRow(row);
   if (!out?.ok) return;
