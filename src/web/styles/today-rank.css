@@ -1,0 +1,88 @@
+/* ---------- 会话统计的一行（widgets/today/TodayRank.tsx，全屏的右栏和桌面卡片共用） ----------
+   两端圆头。下面一层是胶囊（.tr-cap，只有底色和形状，clip-path 在组件里逐帧写），上面是内容（.tr-face），字一律浅色。
+   全屏和卡片两种大小：行高、头像、头像离边、间距是组件写的变量（--tr-h、--tr-av、--tr-inset、--tr-gap，数在 widgets/today/rank-layout.ts）。
+   头像和胶囊左端的圆头同心，数字右边留 14。
+   胶囊的颜色在 OKLCH 里走：--tr-t 是这一行的位置（组件里写），两头的颜色只写在这里。 */
+.tr-row {
+  --tr-hi: #546675;
+  --tr-lo: #1d252d;
+  position: relative;
+  display: block;
+  flex: none;
+  width: 100%;
+  height: var(--tr-h);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-full);
+  background: transparent;
+  color: var(--ll-fg);
+  text-align: left;
+  cursor: pointer;
+}
+.tr-row:focus-visible {
+  outline: var(--ll-focus-w) solid var(--ll-accent);
+  outline-offset: var(--ll-focus-gap);
+}
+.tr-cap,
+.tr-face {
+  position: absolute;
+  inset: 0;
+}
+.tr-face {
+  display: flex;
+  align-items: center;
+  gap: var(--tr-gap);
+  padding: 0 var(--ll-space-14) 0 var(--tr-inset);
+}
+.tr-cap {
+  background: color-mix(in oklch, var(--tr-hi) var(--tr-t), var(--tr-lo));
+  transition:
+    background-color 0.3s,
+    filter 0.2s;
+}
+@media (hover: hover) {
+  .tr-row:hover {
+    background: rgba(246, 248, 251, 0.06);
+  }
+  .tr-row:hover > .tr-cap {
+    filter: brightness(1.1);
+  }
+}
+/* 没有图的头像垫一层不透明的深底，否则在胶囊上看不清 */
+.tr-face > .ll-avatar {
+  --ll-av-size: var(--tr-av);
+  font-size: var(--ll-text-xs);
+}
+.tr-face > .ll-avatar:not([data-img]) {
+  background: color-mix(in srgb, var(--ll-av-c) 18%, #0a0d18);
+}
+.tr-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ll-text-md);
+  font-weight: 500;
+  line-height: 1.3;
+}
+.tr-num {
+  flex: none;
+  font-size: var(--ll-text-md);
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tr-num > i {
+  margin-left: calc(var(--ll-space-2) * 1.5);
+  font-style: normal;
+  font-weight: 400;
+  font-size: var(--ll-text-xs);
+  opacity: 0.72;
+}
+/* 动画关掉：直接到位（app.css 里统一的 0.12 秒过渡不适用） */
+.still .tr-cap {
+  transition: none !important;
+}

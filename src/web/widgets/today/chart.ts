@@ -78,14 +78,6 @@ export function monotonePath(pts: readonly Pt[]): string {
   return d;
 }
 
-/* ---------- 桌面卡片 ---------- */
-/** 桌面卡片上的小标签：「现在 19 点 · 1」，现在这一小时的回复数。今天一次回复都没有时没有 */
-export function nowTag(hoursIn: readonly number[], nowIn: number): string | null {
-  const hours = normalizeHours(hoursIn);
-  const now = clampHour(nowIn);
-  return maxUpTo(hours, now) > 0 ? `现在 ${now} 点 · ${hours[now]}` : null;
-}
-
 /* ---------- 全屏：带刻度的图 ---------- */
 /** 全屏的图里四周留的空（CSS 像素）：左边是纵轴的数字，上面放右上角的小标签，下面是钟点的刻度 */
 export const DAY_PAD = { l: 36, r: 8, t: 36, b: 26 };
@@ -106,20 +98,11 @@ export function dashFit(len: number, dash: number, gap: number): string {
   return `${dash} ${Math.max(0, +g.toFixed(4))}`;
 }
 
-/** 全屏图上的小标签：「现在 19 点 · 1」，最多的那一小时「最多 17 点 · 6」（和现在是同一小时时只出「现在」）；今天一次回复都没有时没有 */
-export function readoutTags(
-  hoursIn: readonly number[],
-  nowIn: number,
-): Array<{ kind: 'now' | 'peak'; text: string }> {
+/** 全屏图右上角的小标签：最多的那一小时「最多 17 点 · 6」（并列取最晚的）；今天一次回复都没有时没有 */
+export function peakTag(hoursIn: readonly number[], nowIn: number): string | null {
   const hours = normalizeHours(hoursIn);
-  const now = clampHour(nowIn);
-  if (maxUpTo(hours, now) <= 0) return [];
-  const out: Array<{ kind: 'now' | 'peak'; text: string }> = [
-    { kind: 'now', text: `现在 ${now} 点 · ${hours[now]}` },
-  ];
-  const peak = peakHour(hours, now);
-  if (peak !== now) out.push({ kind: 'peak', text: `最多 ${peak} 点 · ${hours[peak]}` });
-  return out;
+  const peak = peakHour(hours, clampHour(nowIn));
+  return peak < 0 ? null : `最多 ${peak} 点 · ${hours[peak]}`;
 }
 
 interface DayGeo {

@@ -9,7 +9,7 @@ export interface MeterProps extends Omit<HTMLAttributes<HTMLDivElement>, 'childr
   value: number;
   /** 色调：不写是部件色（--ll-meter-c，不写取窗口的光的颜色）；danger 是危险色 */
   tone?: 'danger';
-  /** 高度：不写是 3；xs 是行下的细条，高 2 */
+  /** 高度：不写是 3；xs 高 2 */
   size?: 'xs';
   /** 念出来的名字（aria-label） */
   label?: string;

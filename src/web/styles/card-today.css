@@ -1,8 +1,8 @@
 /* ---------- 今日概况的卡片（1 列 × 2 行） ----------
    标记在 widgets/today/TodayCard.tsx，竖条图在 CardChart.tsx，排行在 TodayRank.tsx。竖条悬停长高的样式在 today-anim.css。
-   左右都离卡片边 20，字和图形对在这条线上；排行的行看不见边，底往外多出 10（库的 .ll-row-list）。
+   左右都离卡片边 20，字和图形对在这条线上（排行的胶囊两端也是）。
    高度放不下的整块、整行藏掉（widgets/today/card-parts.tsx 的 fitHide 标 data-clip），不出滚动条。
-   字号：读数 15（卡片标题大一档）、名字和小字 11、12，排行 13。 */
+   字号：读数 17、单位和名字 11、小节标题 12，排行 13。 */
 .tc {
   flex: 1;
   min-height: 0;
@@ -23,63 +23,68 @@
 .tc [data-clip] {
   display: none;
 }
-/* 失败不是 0 时，这一格的数用出错的颜色（要比 .tc-cell dd 的颜色重） */
-.tc-cell[data-bad] dd {
-  color: var(--ll-danger);
-}
-
-/* 小节标题：卡片里的都一样高（18，和右边的小标签一样），字竖直居中，排行的标题和图的标题才同样高 */
+/* 小节标题：卡片里的都一样高，字竖直居中 */
 .tc .ll-title[data-level='sec'] {
   flex: none;
   align-items: center;
   min-height: 18px;
 }
-/* 小节标题一行：左边标题，右边一枚小标签 */
-.tc-sec {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ll-space-8);
-  min-height: 18px;
-}
 
-/* ---- 一排读数：每格名字（11）在上、数（15/600）在下；排成两行三格，格子之间一道细线，每行第一格贴在 20 的线上 ---- */
+/* ---- 一排读数：数（17/600）在上、名字（11）在下（标记里名字在前，这里倒过来排）；没有分隔线，两端贴在卡片的线上，空在项之间分 ---- */
 .tc-grid {
   flex: none;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ll-space-10);
   margin: 0;
+  padding-bottom: var(--ll-space-4);
 }
 .tc-cell {
-  min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-2);
-  padding: var(--ll-space-10) 0 var(--ll-space-10) var(--ll-space-16);
-  border-left: 1px solid var(--ll-line);
-}
-.tc-cell:nth-child(3n + 1) {
-  padding-left: 0;
-  border-left: 0;
-}
-.tc-cell:nth-child(n + 4) {
-  border-top: 1px solid var(--ll-line);
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: calc(var(--ll-space-2) * 1.5);
 }
 .tc-cell dt {
   font-size: var(--ll-text-xs);
-  line-height: 1.3;
+  line-height: 14px;
   color: var(--ll-fg-dim);
   white-space: nowrap;
 }
 .tc-cell dd {
   margin: 0;
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-xl);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 21px;
   color: var(--ll-fg);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+/* 失败不是 0 时，这一格的数用出错的颜色（单位仍是淡的） */
+.tc-cell[data-bad] dd {
+  color: var(--ll-danger);
+}
+.tc-unit {
+  margin-left: var(--ll-space-2);
+  font-style: normal;
+  font-weight: 500;
+  font-size: var(--ll-text-xs);
+  line-height: 1;
+  color: var(--ll-fg-dim);
+}
+.tc-unit:not(:last-child) {
+  margin-right: var(--ll-space-2);
+}
+/* 滚动中的数比最终的宽时不撑开这一格，旁边的东西不动 */
+.tc-cell .ta-num-live {
+  width: 0;
+}
+/* 一行放不下六项时排成两行三格。界线按最宽的数算（回复、失败「1,234」，输入、输出「123.4M」，缓存命中「100.0%」，耗时「10 分 59 秒」，项和项至少隔 10） */
+@container tc (max-width: 376px) {
+  .tc-grid {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+  }
 }
 
 /* ---- 图和排行：图占剩下的高，排行在图下面 ---- */
@@ -128,7 +133,7 @@
   pointer-events: none;
 }
 
-/* ---- 排行：每行头像、标题、回复数，下面一道细条 ---- */
+/* ---- 排行：标题下面一行一条胶囊（行的样子在 today-rank.css） ---- */
 .tc-rank {
   flex: none;
   min-width: 0;
@@ -139,13 +144,8 @@
 .tc-rank > .ll-title {
   padding-bottom: var(--ll-space-2);
 }
-.tc-rank-row {
-  gap: var(--ll-space-10);
-  padding-bottom: var(--ll-space-2);
-}
-.tc-rank-n {
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+.tc-rank-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-4);
 }

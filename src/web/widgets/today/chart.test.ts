@@ -10,9 +10,8 @@ import {
   maxUpTo,
   monotonePath,
   normalizeHours,
-  nowTag,
   peakHour,
-  readoutTags,
+  peakTag,
 } from './chart';
 
 const hoursOf = (pairs: Record<number, number>) =>
@@ -119,19 +118,6 @@ describe('monotonePath：过每个点、不冲高也不冲低的线', () => {
   });
 });
 
-describe('nowTag：卡片上的小标签', () => {
-  it('现在这一小时和它的回复数', () => {
-    expect(nowTag(sampleHours(), 19)).toBe('现在 19 点 · 4');
-    expect(nowTag(sampleHours(), 21)).toBe('现在 21 点 · 0');
-  });
-  it('今天一次回复都没有：没有', () => {
-    expect(nowTag(hoursOf({}), 10)).toBeNull();
-  });
-  it('现在之后的小时不算：现在之前没有回复时也没有', () => {
-    expect(nowTag(hoursOf({ 15: 3 }), 10)).toBeNull();
-  });
-});
-
 describe('axisTop：纵轴的顶', () => {
   it('最多的那一小时向上取到偶数，至少 2，一半也是整数', () => {
     expect(axisTop(0)).toBe(2);
@@ -163,22 +149,17 @@ describe('dashFit：虚线两头都是短划', () => {
   });
 });
 
-describe('readoutTags：全屏图上的小标签', () => {
-  it('现在和最多的那一小时各一个', () => {
-    expect(readoutTags(sampleHours(), 19)).toEqual([
-      { kind: 'now', text: '现在 19 点 · 4' },
-      { kind: 'peak', text: '最多 15 点 · 6' },
-    ]);
+describe('peakTag：全屏图上的小标签', () => {
+  it('最多的那一小时和它的回复数', () => {
+    expect(peakTag(sampleHours(), 19)).toBe('最多 15 点 · 6');
   });
-  it('现在就是最多的那一小时时只出「现在」；并列取最晚的', () => {
-    expect(readoutTags(hoursOf({ 5: 2, 9: 6 }), 9)).toEqual([
-      { kind: 'now', text: '现在 9 点 · 6' },
-    ]);
-    expect(readoutTags(hoursOf({ 5: 6, 9: 6 }), 12)[1].text).toBe('最多 9 点 · 6');
+  it('现在就是最多的那一小时时也写；并列取最晚的', () => {
+    expect(peakTag(hoursOf({ 5: 2, 9: 6 }), 9)).toBe('最多 9 点 · 6');
+    expect(peakTag(hoursOf({ 5: 6, 9: 6 }), 12)).toBe('最多 9 点 · 6');
   });
   it('今天一次回复都没有（或现在之前没有）：没有', () => {
-    expect(readoutTags(hoursOf({}), 10)).toEqual([]);
-    expect(readoutTags(hoursOf({ 15: 3 }), 10)).toEqual([]);
+    expect(peakTag(hoursOf({}), 10)).toBeNull();
+    expect(peakTag(hoursOf({ 15: 3 }), 10)).toBeNull();
   });
 });
 

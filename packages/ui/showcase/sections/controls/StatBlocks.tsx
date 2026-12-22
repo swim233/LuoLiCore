@@ -100,7 +100,7 @@ export function MeterBlock() {
           />
           <Meter value={v} label="缓存命中率" data-demo="meter" />
           <Meter value={v} tone="danger" label="失败率" data-demo="meter-danger" />
-          <Meter value={v} size="xs" label="行下的细条" data-demo="meter-xs" />
+          <Meter value={v} size="xs" label="下载进度" data-demo="meter-xs" />
           <Stack
             label="token 按用途"
             data-demo="stack"

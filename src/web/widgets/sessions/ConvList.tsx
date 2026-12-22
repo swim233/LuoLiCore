@@ -72,7 +72,7 @@ export function ConvIdAvatar({
 }: {
   convId: string;
   name: string;
-  size: 22 | 34;
+  size: 22 | 28 | 34;
 }) {
   useBusRev(['conv:update', 'conv:add', 'data:reset']);
   const conv = db.conv(convId);

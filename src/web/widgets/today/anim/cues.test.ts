@@ -15,7 +15,7 @@ describe('入场的时间表', () => {
     ];
     expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(40);
     expect(tl.cell.count.dur).toBe(1000);
-    for (const c of [tl.cell.count, tl.use.count, tl.rank.count, tl.tags, tl.tick(71, 72)])
+    for (const c of [tl.cell.count, tl.use.count, tl.rank.count, tl.tick(71, 72)])
       expect(end(c)).toBeLessThanOrEqual(1100);
   });
 
@@ -33,9 +33,8 @@ describe('入场的时间表', () => {
     expect(step(72)).toBeCloseTo(4, 6);
   });
 
-  it('卡片：「现在」那一根在竖条长完时变白，右上角的小标签同时出现', () => {
+  it('卡片：「现在」那一根在竖条长完时变白', () => {
     const tl = timeline('card');
-    expect(tl.dot.delay).toBe(tl.tags.delay);
     expect(tl.dot.delay).toBeGreaterThanOrEqual(tl.tick(0, 72).delay + tl.tick(0, 72).dur);
   });
 
@@ -50,7 +49,7 @@ describe('入场的时间表', () => {
     expect(tl.tick(30, 24)).toEqual(NOW);
   });
 
-  it('全屏：读数格、token 按用途、排行也几乎同时开始', () => {
+  it('全屏：读数格、token 消耗分布、排行也几乎同时开始', () => {
     const tl = timeline('full');
     const starts = [tl.cell.count.delay, tl.draw.delay, tl.use.count.delay, tl.rank.count.delay];
     expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(40);

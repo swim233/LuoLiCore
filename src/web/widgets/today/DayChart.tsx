@@ -12,14 +12,14 @@ import {
   maxUpTo,
   monotonePath,
   normalizeHours,
-  readoutTags,
+  peakTag,
 } from './chart';
 
 /* 全屏「今日概况」里每小时的回复：嵌进去的一块面（库的 .ll-inset），里面是
    - 曲线（不抹平、只画到现在）：横线两道（一半、顶）和纵轴的数，底线（实的画到现在，往后虚的），线下渐隐的面，线，「现在」那一点；
    - 横轴 0、6、12、18、24，标在这个钟点在轴上的位置；
-   - 右上角两枚小标签：「现在 N 点 · M」「最多 N 点 · M」（同一小时只出「现在」，今天没有回复时没有）；
-   - 鼠标移上去：这一小时一道竖线、一个点、一枚小标签「N 点 · M」（只到现在这一小时），右上角的两枚淡下去。
+   - 右上角一枚小标签：「最多 N 点 · M」（今天没有回复时没有）；
+   - 鼠标移上去：这一小时一道竖线、一个点、一枚小标签「N 点 · M」（只到现在这一小时），右上角那一枚淡下去。
    坐标全由 chart.ts 的 dayChartGeometry 算，这里只管量图的实际大小、把它们按动画的进度摆成 SVG（引擎见 anim/engine.ts）。图跟着容器的实际大小画（1 个单位 = 1 个 CSS 像素）；
    容器是 display: none 时量到 0，什么都不画。样式在 styles/today-full.css。
    渐变的 id 用 useId 生成：同一页上可以同时有几份。
@@ -57,7 +57,7 @@ export function DayChart({
     () => (size.w >= 120 && size.h >= 100 ? dayChartGeometry(hours, now, size.w, size.h) : null),
     [hours, now, size.w, size.h],
   );
-  const tags = readoutTags(hours, now);
+  const tag = peakTag(hours, now);
   const gid = `${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-a`;
 
   /* 各点的高度（占纵轴的比例）、曲线从左往右画到哪、「现在」那一点、光圈、小标签 */
@@ -187,11 +187,11 @@ export function DayChart({
   return (
     <div className="ll-inset tf-chart-well">
       <div className="tf-read" data-dim={hover !== null ? '' : undefined}>
-        {tags.map((t) => (
-          <Tag key={t.kind} hue="var(--ll-lit-hue)" style={{ opacity: tagOp }}>
-            {t.text}
+        {tag && (
+          <Tag hue="var(--ll-lit-hue)" style={{ opacity: tagOp }}>
+            {tag}
           </Tag>
-        ))}
+        )}
       </div>
       <div
         className="tf-chart"

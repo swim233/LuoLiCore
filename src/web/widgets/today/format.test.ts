@@ -7,6 +7,7 @@ import {
   fmtDuration,
   purposeRows,
   sharesOf,
+  unitParts,
 } from './format';
 
 describe('abbrCount：token 数的缩写（同 Telegram 回复尾部的写法）', () => {
@@ -95,7 +96,7 @@ describe('cacheRatio、failRatio', () => {
   });
 });
 
-describe('purposeRows：token 按用途', () => {
+describe('purposeRows：token 消耗分布', () => {
   it('回复、摘要、整理记忆、描述图片、合并记忆五行，占比是各自的输入加输出，加起来正好 100', () => {
     const rows = purposeRows({
       reply: { inputTokens: 150_201, outputTokens: 8_023 },
@@ -140,5 +141,22 @@ describe('purposeRows：token 按用途', () => {
       ['合并记忆', 0],
     ]);
     expect(rows.map((r) => r.share)).toEqual([50, 25, 25, 0, 0]);
+  });
+});
+
+describe('unitParts：数和单位分开', () => {
+  const parts = (s: string) => unitParts(s).map((p) => (p.unit ? `<${p.text}>` : p.text));
+  it('k、M、%、秒是单位；千位的逗号、小数点不是', () => {
+    expect(parts('231.9k')).toEqual(['231.9', '<k>']);
+    expect(parts('1.2M')).toEqual(['1.2', '<M>']);
+    expect(parts('69.4%')).toEqual(['69.4', '<%>']);
+    expect(parts('3.2 秒')).toEqual(['3.2', '<秒>']);
+    expect(parts('1,234')).toEqual(['1,234']);
+  });
+  it('「1 分 5 秒」里两个单位都是', () => {
+    expect(parts('1 分 5 秒')).toEqual(['1', '<分>', '5', '<秒>']);
+  });
+  it('空串没有段', () => {
+    expect(parts('')).toEqual([]);
   });
 });

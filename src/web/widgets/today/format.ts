@@ -77,7 +77,7 @@ interface PurposeRow {
   /** 占百分之几（一位小数）：五种各自的输入加输出占五种加起来的；五个加起来正好 100，今天没有调用时都是 0 */
   share: number;
 }
-/** 「token 按用途」的五行：回复、摘要、整理记忆、描述图片、合并记忆；缺的用途（旧的核心服务没给的）按 0 算 */
+/** 「token 消耗分布」的五行：回复、摘要、整理记忆、描述图片、合并记忆；缺的用途（旧的核心服务没给的）按 0 算 */
 export function purposeRows(
   by: Partial<Record<PurposeKey, { inputTokens: number; outputTokens: number }>> | undefined,
 ): PurposeRow[] {
@@ -89,4 +89,12 @@ export function purposeRows(
   }));
   const shares = sharesOf(rows.map((r) => r.input + r.output));
   return rows.map((r, i) => ({ ...r, share: shares[i] }));
+}
+
+/** 把写出来的数拆成数字和单位两种段：数字、千位的逗号、小数点是数字，别的（k、M、%、秒、分）是单位，单位两边的空格去掉 */
+export function unitParts(text: string): Array<{ unit: boolean; text: string }> {
+  return text
+    .split(/([\d.,]+)/)
+    .map((part) => ({ unit: !/^[\d.,]+$/.test(part), text: part.trim() }))
+    .filter((p) => p.text);
 }

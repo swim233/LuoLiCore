@@ -5,7 +5,6 @@
    - data-wrap 能折行（顶对齐，任务的行）；不写是一行一行截断（会话的行）；
    - 选中（aria-current='true'）：强调色 15% 的实底，标题变第一档；悬停是控件的底；
    - 行尾的操作（.ll-row-acts）：平时就在，22 高的图标钮、最淡的字色、悬停变亮，不靠悬停才出现；
-   - 行下的细条：Meter 加 .ll-row-bar，贴着行的下边、左右离边 10；
    - 看不见边的行，字要对在栏的线上、底往外多出 10：行放进 .ll-row-list（RowList），它往两边各挪 --ll-row-bleed（10）；
    - 根可以是 <button>（整行能点，手型）也可以是 <div>（行里另有按钮）。键盘焦点是库统一的框（离行 2 像素，圆角跟着行）；
      行通常在会裁切的容器里时（列表窗格），用的地方自己写 .你的行类名:focus-visible { outline-offset: -2px } 把框画到行里面；
@@ -139,12 +138,6 @@
     .ll-row:not([aria-current='true']):hover {
       background: var(--ll-ctl-bg);
     }
-  }
-  .ll-row > .ll-meter.ll-row-bar {
-    position: absolute;
-    left: var(--ll-space-10);
-    right: var(--ll-space-10);
-    bottom: var(--ll-space-2);
   }
 
   /* 行的列表：行的字对在栏的线上，底往外多出 --ll-row-bleed（行自己的内边距就是 10，所以往两边各挪 10） */

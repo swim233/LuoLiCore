@@ -16,13 +16,15 @@ export class Clock {
   started = false;
   /** 入场开始的时刻（performance.now 的时间轴） */
   t0 = 0;
-  /** 动画关着：一律直接到位 */
-  instant = false;
   readonly tl: Timeline;
   private ver = 0;
   private until = 0;
   private raf = 0;
   private subs = new Set<() => void>();
+  /** 动画关着：一律直接到位。每次读都看开关，开着页面拨了开关马上生效 */
+  get instant() {
+    return !motionOn();
+  }
   constructor(readonly surface: 'card' | 'full') {
     this.tl = timeline(surface, SLOW);
   }
@@ -38,8 +40,7 @@ export class Clock {
     this.subs.forEach((f) => f());
   }
   /** 入场开始 */
-  begin(instant = !motionOn()) {
-    this.instant = instant;
+  begin() {
     this.started = true;
     this.t0 = performance.now();
     this.epoch++;

@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'react';
+import type { ReactNode } from 'react';
 import { nf } from '@luoli/ui/util';
 import type { Cue } from './cues';
 import { useAnim, useTw } from './engine';
@@ -7,6 +8,7 @@ import { useAnim, useTw } from './engine';
    - 入场以前（形变期间）空着，什么也不写；
    - 占的地方不变：写一份最终的字（看不见，只用来撑宽），数字叠在它上面，靠左（默认）或靠右（align="end"，右对齐的数字），
      所以数字位数变了、空着的时候旁边的东西都不动；
+   - render 把写出来的字换成元素（比如把单位包起来另给样式），两份字用同一个；
    - 数的过程中和数完半秒内字是白的（库的 .ll-roll 的 data-rolling）。 */
 const HOLD = 500;
 
@@ -15,11 +17,13 @@ export function AnimNum({
   fmt = nf,
   cue,
   align,
+  render = (text) => text,
 }: {
   value: number;
   fmt?: (n: number) => string;
   cue: Cue;
   align?: 'end';
+  render?: (text: string) => ReactNode;
 }) {
   const clock = useAnim();
   const count = useTw(clock, value, cue, clock.tl.upd.num);
@@ -36,9 +40,9 @@ export function AnimNum({
   return (
     <span className="ll-roll ta-num" data-align={align} data-rolling={rolling ? '' : undefined}>
       <span className="ta-num-size" aria-hidden="true">
-        {fmt(value)}
+        {render(fmt(value))}
       </span>
-      <span className="ta-num-live">{text}</span>
+      <span className="ta-num-live">{render(text)}</span>
     </span>
   );
 }

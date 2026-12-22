@@ -23,11 +23,11 @@ export interface Timeline {
   draw: Cue;
   dot: Cue;
   burst: Cue;
-  /** 右上角的小标签出现 */
+  /** 全屏右上角的小标签出现。卡片用不到，是直接到位 */
   tags: Cue;
-  /** token 按用途：横条的各段伸长，下面各行的数滚 */
+  /** token 消耗分布：横条的各段伸长，下面各行的数滚 */
   use: { seg: Cue; count: Cue };
-  /** 排行的一行：细条伸长、数滚 */
+  /** 排行的一行：胶囊伸长、数滚 */
   rank: { bar: Cue; count: Cue };
   /** 更新（新数据来了） */
   upd: { num: Upd; bar: Upd; chart: Upd };
@@ -36,7 +36,7 @@ export interface Timeline {
 /** 直接到位（不走） */
 export const NOW: Cue = { delay: 0, dur: 0, ease: easeOutCubic };
 
-/* 各块的起点（毫秒）：读数格 0，图 20，token 按用途 40，排行（全屏是右栏，和图同时；卡片在图下面）全屏 20、卡片 40，各块最多错开 40 毫秒 */
+/* 各块的起点（毫秒）：读数格 0，图 20，token 消耗分布 40，排行（全屏是右栏，和图同时；卡片在图下面）全屏 20、卡片 40，各块最多错开 40 毫秒 */
 const CHART_AT = 20;
 const USE_AT = 40;
 /* 卡片的竖条一根接一根长：整排从第一根起到最后一根起，总共错开这么久（每小时一根时每根 12 毫秒、一共 24 根），根数多了每根错得更密，总时长不变；每根长 0.6 秒 */
@@ -64,9 +64,7 @@ export function timeline(surface: 'card' | 'full', slow = 1): Timeline {
       ? cue(CHART_AT + DRAW_DUR, 280, easeOutCubic)
       : cue(CHART_AT + TICK_DUR, 300, easeOutCubic),
     burst: full ? cue(CHART_AT + DRAW_DUR, 600, easeOutCubic) : NOW,
-    tags: full
-      ? cue(CHART_AT + DRAW_DUR + 200, 300, easeOutCubic)
-      : cue(CHART_AT + TICK_DUR, 300, easeOutCubic),
+    tags: full ? cue(CHART_AT + DRAW_DUR + 200, 300, easeOutCubic) : NOW,
     use: { seg: cue(USE_AT, 900, easeOutCubic), count: cue(USE_AT, 1000, easeOutQuad) },
     rank: { bar: cue(rankAt, 900, easeOutCubic), count: cue(rankAt, 1000, easeOutQuad) },
     upd: { num: upd(700, easeOutQuad), bar: upd(700, easeOutCubic), chart: upd(600, easeOutCubic) },

@@ -1,5 +1,5 @@
 /* ---------- 全屏「今日概况」（widgets/today/Today.tsx、TodayMain.tsx、DayChart.tsx、TodayRank.tsx） ----------
-   两栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写今日概况自己的：八个数字格子、嵌进去的曲线、token 按用途、右栏的一行。 */
+   两栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写今日概况自己的：八个数字格子、嵌进去的曲线、token 消耗分布、右栏的列表。 */
 
 .tf-scroll {
   --ll-scroll-pb: var(--ll-space-24);
@@ -46,7 +46,7 @@
   min-width: 0;
 }
 
-/* 每小时的回复：嵌进去的一块面，右上角两枚小标签，曲线跟着容器画满（高 260） */
+/* 每小时的回复：嵌进去的一块面，右上角一枚小标签，曲线跟着容器画满（高 260） */
 .tf-chart-well {
   position: relative;
   padding: var(--ll-space-14);
@@ -111,7 +111,7 @@
   pointer-events: none;
 }
 
-/* token 按用途：拼起来的横条（空的时候也有底；扫光那一层铺在上面），下面五行 */
+/* token 消耗分布：拼起来的横条（空的时候也有底；扫光那一层铺在上面），下面五行 */
 .tf-stack {
   position: relative;
   background: var(--ll-line);
@@ -167,35 +167,19 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 右栏的一行：头像 22、标题、回复数、箭头，下面一道细条（库的 .ll-row-bar） */
-.tf-rank {
-  gap: var(--ll-space-10);
-  padding-bottom: var(--ll-space-2);
-}
-.tf-rank-n {
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
+/* 右栏：标题下面一行一条胶囊（行的样子在 today-rank.css）。上面留 4 给键盘焦点的框（滚动区会裁掉框外的），整个滚动区往上挪同样多 */
 .tf-rank-scroll {
+  --ll-scroll-pt: var(--ll-space-4);
   display: flex;
   flex-direction: column;
+  margin-top: calc(var(--ll-space-4) * -1);
 }
 /* 没有回复时的一句话居中在栏里（同右栏「尚无记忆」） */
 .tf-rank-scroll > .ll-empty {
   margin-block: auto;
 }
 .tf-rank-list {
-  gap: var(--ll-space-4);
-}
-.tf-rank > .ll-row-side {
-  gap: var(--ll-space-8);
-}
-/* 箭头的尖对在栏的线上（edge="end"：盒的右边往外挪 4.1），和回复数的盒隔 8（设计稿的行间隔 10 往回收 2） */
-.tf-go {
-  color: var(--ll-fg-dim);
-}
-.tf-rank:hover .tf-go {
-  color: var(--ll-fg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
 }

@@ -24,7 +24,7 @@ const controls = [
     kind: 'seg',
     options: [
       ['md', '3'],
-      ['xs', '2（行下的细条）'],
+      ['xs', '2'],
     ],
     init: 'md',
   },

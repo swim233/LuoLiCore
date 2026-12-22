@@ -1,4 +1,4 @@
-/* 能量槽 .ll-meter：细的一条（高 3，data-size='xs' 是行下的细条，高 2），底是细线的颜色，填充的宽度是 .ll-meter-fill 的 style.width（0%～100%）。
+/* 能量槽 .ll-meter：细的一条（高 3，data-size='xs' 高 2），底是细线的颜色，填充的宽度是 .ll-meter-fill 的 style.width（0%～100%）。
    填充是部件色：--ll-meter-c（用的地方写，不写取窗口的光的颜色 --ll-lit-hue），data-tone='danger' 是危险色。
    拼起来的横条（几段各一种深浅）是 Stack，样式在下面。
    宽度变化有 0.9 秒的过渡；数值变大时 React 的 Meter 给 .ll-meter-shine 写 data-run，一道光从左扫到右（装饰性的动画，动画关掉时不放）。 */
@@ -6,7 +6,7 @@
   .ll-meter {
     position: relative;
     box-sizing: border-box;
-    /* 控件自己的高度：细条 3，行下的细条（.ll-row-bar、data-size='xs'）2 */
+    /* 控件自己的高度：细条 3，data-size='xs' 的 2 */
     height: 3px;
     border-radius: var(--ll-radius-full);
     background: var(--ll-line);

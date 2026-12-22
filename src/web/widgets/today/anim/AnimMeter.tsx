@@ -25,27 +25,14 @@ function useShine(target: number) {
 }
 
 /** value 是 0 到 1 */
-export function AnimMeter({
-  value,
-  cue,
-  size,
-  className,
-  label = '',
-}: {
-  value: number;
-  cue: Cue;
-  size?: 'xs';
-  className?: string;
-  label?: string;
-}) {
+export function AnimMeter({ value, cue, label = '' }: { value: number; cue: Cue; label?: string }) {
   const clock = useAnim();
   const f = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
   const w = useTw(clock, f, cue, clock.tl.upd.bar);
   const shine = useShine(w.tw.pre ? 0 : f);
   return (
     <div
-      className={className ? `ll-meter ${className}` : 'll-meter'}
-      data-size={size}
+      className="ll-meter"
       role="meter"
       aria-valuemin={0}
       aria-valuemax={100}

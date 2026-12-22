@@ -12,7 +12,7 @@ import { cacheRatio, failRatio, fmtDuration, purposeRows } from './format';
    - 八个数字格子（4 列 × 2 行，每格固定高 100）：回复、失败（不是 0 时出错色，下面「失败率 x%」）、输入 token、输出 token、缓存命中（下面一道细条）、
      平均耗时、最长耗时、首段输出；token 写全数、带千分位（卡片里才缩写）；耗时不到 60 秒写「x.x 秒」，更长写「x 分 y 秒」；今天还没有回复时三项耗时写「—」；
    - 「每小时的回复」：嵌进去的一块面，里面是曲线（DayChart.tsx）；
-   - 「token 按用途」：一条拼起来的横条（回复、摘要、整理记忆、描述图片、合并记忆五段，按各自输入加输出占的比例），下面五行：名字、输入和输出各多少、占比。
+   - 「token 消耗分布」：一条拼起来的横条（回复、摘要、整理记忆、描述图片、合并记忆五段，按各自输入加输出占的比例），下面五行：名字、输入和输出各多少、占比。
    两种宽度：主栏窄了（窗口最窄时）八个格子排成 2 列 × 4 行，免得大数字放不下；样式在 styles/today-full.css。
    数字、横条、图是逐帧走的（入场、更新的动画，见 anim/）：t 是服务给的真数据，入场以前数字的地方空着（占的地方不变），
    「有没有耗时」这类「有没有」的事照真数据，形变期间不会先写「—」再换成数。
@@ -108,11 +108,11 @@ export function TodayMain({ t, nowHour }: { t: TodaySummary; nowHour: number }) 
         <Title level="sec">每小时的回复</Title>
         <DayChart hours={normalizeHours(t.hours ?? [])} now={clampHour(nowHour)} />
       </section>
-      <section className="tf-block" aria-label="token 按用途">
-        <Title level="sec">token 按用途</Title>
+      <section className="tf-block" aria-label="token 消耗分布">
+        <Title level="sec">token 消耗分布</Title>
         <div className="ll-inset">
           <AnimStack
-            label="token 按用途"
+            label="token 消耗分布"
             segments={rows.map((r, j) => ({
               value: r.input + r.output,
               label: r.label,
