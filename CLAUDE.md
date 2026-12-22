@@ -67,8 +67,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 | 久远记忆的合并       | 14 天前的事件类记忆每天 04:00 合并成一条「往事」，只查开头那人的 uid 兜底；面板的「立即合并」、定期合并的开关                                    | 0035      | `memory-digest/`                                                                             | `memory-digest/`                     |
 | 第九阶段：登录与部署 | 密码、通行密钥登录和登录通知，CLI 带令牌连接；安全响应头、设置里的地址隐藏凭据；时区设置；渲染沙箱的 seccomp；部署的样例和文档                   | 0034      | `phase-9/`                                                                                   | `phase-9/`                           |
 | 代码清理             | 全项目只读审查，修其中八处错；去掉只在开发模式用的备选做法；合并重复的代码和测试、改正说错的注释和文档；没做的条目在 `audit.md`                  | —         | —                                                                                            | `code-cleanup/`                      |
-
-检索历史消息这一轮还在做：已经合并的部分的行为见 `docs/behavior/history.md`，记录在 `.grill/history-search/`、`.handoff/history-search/`。
+| 检索历史消息         | 她能查到不在上下文里的旧消息：`search.db` 的全文索引和片段的向量，按内容检索、按位置读取的两个工具；面板里设置语义检索；合成群聊评测             | 0036      | `history-search/`                                                                            | `history-search/`                    |
 
 ## 结构
 
