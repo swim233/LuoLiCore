@@ -67,7 +67,7 @@ export function StatsChart({
     <section ref={section} className={full ? 'tf-block' : 'tc-chart-sec'} aria-label={title}>
       <div className="tk-head" data-surface={surface}>
         <Title level="sec">{title}</Title>
-        {full && kind === 'token' && <TokenKeys />}
+        {kind === 'token' && <TokenKeys />}
         <Seg
           className="tk-seg"
           label="图表"

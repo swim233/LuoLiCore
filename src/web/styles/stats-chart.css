@@ -1,7 +1,7 @@
 /* ---------- 数据统计的图和 token 消耗分布 ----------
    标记在 widgets/stats/StatsChart.tsx、ReplyChart.tsx、TokenChart.tsx、chart-parts.tsx、TokenUse.tsx；悬停长高和动画的样式在 stats-anim.css。 */
 
-/* token 三项的颜色：只写在这里 */
+/* token 三项的颜色：只写在这里。--stats-k 是图例、柱子、横条的；--stats-ink 是写字用的（命中缓存的原色写成字看不清，它和未命中各提亮一档） */
 :root {
   --stats-miss: #a79bf0;
   --stats-hit: color-mix(in srgb, var(--stats-miss) 56%, #04050b);
@@ -9,15 +9,27 @@
 }
 [data-k='hit'] {
   --stats-k: var(--stats-hit);
+  --stats-ink: #a29dd1;
 }
 [data-k='miss'] {
   --stats-k: var(--stats-miss);
+  --stats-ink: #c9c1f7;
 }
 [data-k='out'] {
   --stats-k: var(--stats-out);
+  --stats-ink: var(--stats-out);
+}
+/* 悬停的字（图上的小标签、会话统计的气泡）：三项各用自己那一类的颜色，日子和点是普通的字色 */
+.tk-parts {
+  color: var(--ll-fg-2);
+}
+.tk-parts > [data-k] {
+  color: var(--stats-ink);
+  /* 气泡放不下要折行时只在段和段之间折，名字和它的数不分开 */
+  white-space: nowrap;
 }
 
-/* ---- 标题行：标题、图例（全屏）、切换 ---- */
+/* ---- 标题行：标题、图例、切换 ---- */
 .tk-head {
   flex: none;
   display: flex;
@@ -49,6 +61,22 @@
 }
 .tk-key rect {
   fill: var(--stats-k);
+}
+/* 卡片的图例：放得下时在标题行、挨着切换，放不下时在图里。两处都画着，藏掉一处。
+   标题行放得下要：标题 84 + 间隔 18 + 图例 169 + 间隔 18 + 切换 96 = 385（.tc 的内容宽） */
+.tk-head[data-surface='card'] > .tk-keys {
+  margin-left: auto;
+}
+.tk-plot > .tk-in {
+  display: none;
+}
+@container tc (max-width: 385px) {
+  .tk-head[data-surface='card'] > .tk-keys {
+    display: none;
+  }
+  .tk-plot > .tk-in {
+    display: block;
+  }
 }
 
 /* 库的分段选择改成小一号、两头圆、选中的淡青底；卡片里高 22（上下各让 2，标题行的高不变），全屏高 26 */
@@ -192,7 +220,9 @@
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: subgrid;
-  align-items: center;
+  /* 一行里几种字号的字按基线对齐，整组在行里竖直居中；横条那一格另外居中 */
+  align-items: baseline;
+  align-content: center;
   /* 不算分隔线 */
   box-sizing: content-box;
   height: 37px;
@@ -206,6 +236,7 @@
   white-space: nowrap;
 }
 .tf-use-track {
+  align-self: center;
   margin-left: var(--ll-space-14);
 }
 .tf-use-bar {
@@ -221,18 +252,14 @@
 .tf-use-nums {
   --tf-use-unit: 13px;
   display: contents;
-  font-family: var(--ll-font-mono);
+  font-family: var(--ll-font-ui);
   font-size: var(--ll-text-md);
   line-height: 1.3;
-  color: var(--ll-fg-2);
+  color: var(--ll-fg-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .tf-use-label {
-  /* 各格竖直居中；小一号的字往上收一点，和旁边的数落在差不多同一条基线上 */
-  margin-bottom: var(--ll-space-2);
-  color: var(--ll-fg-dim);
-  font-family: var(--ll-font-ui);
   font-size: var(--ll-text-sm);
 }
 .tf-use-label:first-child {
@@ -241,10 +268,12 @@
 .tf-use-label ~ .tf-use-label {
   margin-left: var(--ll-space-12);
 }
-/* 数和前后隔一个等宽字的空格（跟着字走，不是间距刻度里的值，用变量写） */
+/* 数和前后隔一个数字的宽（跟着字走，不是间距刻度里的值，用变量写） */
 .tf-use-nums > .tf-use-n {
   position: relative;
   text-align: right;
+  font-weight: 600;
+  color: var(--ll-fg);
   /* 按最宽的写法（999.9 加单位）留够，换范围时横条的轨道不变宽窄 */
   min-width: calc(5ch + var(--tf-use-unit));
   --tf-use-space: 1ch;
@@ -256,7 +285,7 @@
 .tf-use-pct {
   margin-left: var(--ll-space-14);
   font-size: var(--ll-text-sm);
-  color: var(--ll-fg-dim);
+  color: var(--ll-fg-3);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -268,8 +297,11 @@
 .tf-use-unit {
   display: inline-block;
   width: calc(var(--tf-use-unit) - var(--ll-space-2));
-  font-family: var(--ll-font-ui);
   text-align: left;
+}
+/* 盖过 .st-unit 的最淡一档 */
+.tf-use-nums .tf-use-unit {
+  color: var(--ll-fg-3);
 }
 .tf-use-unit:not(:last-child) {
   margin-right: 0;

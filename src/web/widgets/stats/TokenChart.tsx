@@ -23,7 +23,7 @@ import { CHART_TITLES, axisLabels } from './bins';
 import { EMPTY_H, hourSpan, tokenBar, tokenBarTop, tokenGeometry, tokenReadouts } from './tokens';
 
 /* 「token 消耗趋势」（桌面卡片和全屏是同一个组件）。坐标和高度在 tokens.ts。
-   - 卡片里图例在图里左上（悬停的小标签那一条），悬停时让开；全屏的图例在标题行，由外面放；
+   - 图例放得下时在标题行，由外面放（StatsChart.tsx）；卡片窄了放在图里左上（悬停的小标签那一条），悬停时让开；两处都画着，按卡片宽度藏掉一处（stats-chart.css）；
    - 鼠标移上去：这一小时那一格有一层淡的底，顶上一枚小标签写时段和三项；只到现在这一小时；
    - 卡片里鼠标移进卡片时柱子和横线照回复的图长高（同一个算法），没有 token 的小时不长；
    - 入场：每小时的两根一起从底线长起来、从左到右一小时接一小时，白点在现在这一根长完时淡入；新数据来了从旧值走到新值。 */

@@ -5,6 +5,8 @@ import { labelWidth } from './bins';
 import type { AxisLabel, Bins } from './bins';
 import { dashFit } from './chart';
 import type { HourTick } from './chart';
+import { plainText } from './tokens';
+import type { TextPart } from './tokens';
 
 /* 数据统计两张图（ReplyChart.tsx、TokenChart.tsx）共用的零件：量图的大小、纵轴和时间轴、悬停的小标签、图例。样式在 styles/stats-chart.css。 */
 
@@ -161,8 +163,25 @@ export function HourLabels({ ticks, y }: { ticks: readonly HourTick[]; y: number
   ));
 }
 
+/** 分好段的字：有分类的段用那一类写字的颜色（styles/stats-chart.css 的 .tk-parts） */
+export function PartsText({ parts }: { parts: readonly TextPart[] }) {
+  return (
+    <span className="tk-parts">
+      {parts.map((p, i) =>
+        p.k ? (
+          <span key={i} data-k={p.k}>
+            {p.text}
+          </span>
+        ) : (
+          p.text
+        ),
+      )}
+    </span>
+  );
+}
+
 /** 悬停一格时图顶上的小标签：居中在 x，靠两头时往里挪、不伸出图外。texts 是同一件事的几种写法（可以带换行），
-    依次试，用第一种不比图宽的；都宽时用最后一种 */
+    依次试，用第一种不比图宽的；都宽时用最后一种。一种写法是一句话，或分好段的字 */
 export function ChartTip({
   x,
   width,
@@ -172,10 +191,11 @@ export function ChartTip({
   x: number;
   width: number;
   hue: string;
-  texts: readonly string[];
+  texts: ReadonlyArray<string | readonly TextPart[]>;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const key = `${width}|${texts[0]}`;
+  const plain = (t: string | readonly TextPart[]) => (typeof t === 'string' ? t : plainText(t));
+  const key = `${width}|${plain(texts[0])}`;
   const [tried, setTried] = useState({ key: '', i: 0 });
   const i = tried.key === key ? tried.i : 0;
   const text = texts[i];
@@ -188,8 +208,8 @@ export function ChartTip({
     el.style.left = Math.max(0, Math.min(width - el.offsetWidth, x - el.offsetWidth / 2)) + 'px';
   });
   return (
-    <span className="tk-tip" ref={ref} data-lines={text.includes('\n') ? '' : undefined}>
-      <Tag hue={hue}>{text}</Tag>
+    <span className="tk-tip" ref={ref} data-lines={plain(text).includes('\n') ? '' : undefined}>
+      <Tag hue={hue}>{typeof text === 'string' ? text : <PartsText parts={text} />}</Tag>
     </span>
   );
 }

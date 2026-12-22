@@ -7,6 +7,7 @@ import {
   tokenHourParts,
   tokenReadouts,
   hourSpan,
+  plainText,
 } from './tokens';
 import { TOKEN_CARD_TOP, TOKEN_GRID_CLEAR_Y, liftFactor } from './ticks';
 
@@ -73,7 +74,7 @@ describe('一小时的两根', () => {
 describe('悬停的小标签', () => {
   it('几种写法都写得出时段：一行，两行三项，两行输入和输出', () => {
     const p = { hit: 36_300, miss: 13_900, out: 2500 };
-    expect(tokenReadouts(hourSpan(13), p)).toEqual([
+    expect(tokenReadouts(hourSpan(13), p).map(plainText)).toEqual([
       '13:00–14:00 · 命中 36.3K · 未命中 13.9K · 输出 2.5K',
       '13:00–14:00\n命中 36.3K · 未命中 13.9K · 输出 2.5K',
       '13:00–14:00\n输入 50.2K · 输出 2.5K',

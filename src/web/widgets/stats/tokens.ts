@@ -160,19 +160,34 @@ export function tokenBarTop(bar: TokenBar): number {
   return Math.max(last ? last.from + last.h : 0, bar.out?.h ?? 0);
 }
 
+/** 悬停的字里的一段：三项里某一项的写上分类（颜色由分类定），日子、「输入」、中间的点这些不写 */
+export interface TextPart {
+  text: string;
+  k?: keyof TokenParts;
+}
+export const plainText = (parts: readonly TextPart[]) => parts.map((p) => p.text).join('');
+
+const DOT: TextPart = { text: ' · ' };
+const outPart = (p: TokenParts): TextPart => ({ k: 'out', text: `输出 ${abbrCount(p.out)}` });
+
 /** 三项写成「命中 … · 未命中 … · 输出 …」 */
-export const threeParts = (p: TokenParts) =>
-  `命中 ${abbrCount(p.hit)} · 未命中 ${abbrCount(p.miss)} · 输出 ${abbrCount(p.out)}`;
+export const threeParts = (p: TokenParts): TextPart[] => [
+  { k: 'hit', text: `命中 ${abbrCount(p.hit)}` },
+  DOT,
+  { k: 'miss', text: `未命中 ${abbrCount(p.miss)}` },
+  DOT,
+  outPart(p),
+];
 
 /** 今天第 h 个小时的时段，如「13:00–14:00」 */
 export const hourSpan = (h: number) => `${clockLabel(h * 60)}–${clockLabel((h + 1) * 60)}`;
 
 /** 悬停一根的小标签的几种写法，从长到短，哪种都写得出时段或日子：一行「时段 · 命中 … · 未命中 … · 输出 …」；
-    两行，下面是三项；两行，下面只写输入、输出 */
-export const tokenReadouts = (when: string, p: TokenParts): string[] => [
-  `${when} · ${threeParts(p)}`,
-  `${when}\n${threeParts(p)}`,
-  `${when}\n输入 ${abbrCount(p.hit + p.miss)} · 输出 ${abbrCount(p.out)}`,
+    两行，下面是三项；两行，下面只写输入、输出（输入是两项之和，不算哪一类） */
+export const tokenReadouts = (when: string, p: TokenParts): TextPart[][] => [
+  [{ text: when }, DOT, ...threeParts(p)],
+  [{ text: `${when}\n` }, ...threeParts(p)],
+  [{ text: `${when}\n` }, { text: `输入 ${abbrCount(p.hit + p.miss)}` }, DOT, outPart(p)],
 ];
 
 /** 消耗分布里有数的横条至少这么宽；一段至少这么宽、段和段之间的缝 */

@@ -20,7 +20,8 @@ import { emptyText, rankLabel, rankOf } from './range';
 import type { RangeKey, RankConv, StatsView } from './range';
 import { BEHIND_GAP, RANK_SIZE, capTone, capWidth, nameAt, placeName } from './rank-layout';
 import type { RankSize } from './rank-layout';
-import { threeParts as tokenTip } from './tokens';
+import { PartsText } from './chart-parts';
+import { plainText, threeParts } from './tokens';
 
 /* 会话统计（各会话在选的范围里的排行，跟着图的「回复 / token」换）：全屏的右栏（StatsRank）和桌面卡片里的一块（CardRank）。
    - 按 token 时下面说的「回复数」换成输入加输出的 token，右端写「1.5M」，悬停（焦点）出气泡写三项；胶囊换成藤紫（stats-rank.css）；
@@ -155,9 +156,10 @@ function Row({
   const behind = measured.row > 0 && placeName({ size, ...measured, f }) === 'behind';
   const left = useNameAt(clock, bar, behind, size, measured.row, f);
   const open = full ? '打开会话' : '在会话中打开';
-  const label = rankLabel(name, range, written, token ? tokenTip(c.parts) : undefined, open);
+  const parts = token ? threeParts(c.parts) : undefined;
+  const label = rankLabel(name, range, written, parts && plainText(parts), open);
   return (
-    <Tooltip content={tokenTip(c.parts)} disabled={!token} side="left">
+    <Tooltip content={parts && <PartsText parts={parts} />} disabled={!token} side="left">
       <button
         ref={ref}
         type="button"
