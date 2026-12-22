@@ -6,7 +6,7 @@ import type { TodaySummary } from '../../model/types';
 import { clockInZone } from './clock';
 import type { WallTime } from './clock';
 
-/* 今日概况的数据：数字来自服务算好的汇总（今天按核心服务的时区，从当天 0 点算起；回复数只算回复，token 是回复加摘要）。
+/* 今日概况的数据：数字来自服务算好的汇总（今天按核心服务的时区，从当天 0 点算起；回复数只算回复，token 是全部模型调用之和）。
    打开时取一次（启动时已经在 db 里），之后服务推「今日概况变了」就换新的；核心服务的时区的日期变了（过了 0 点）由数据源重新取。
    数字怎么走（入场、更新）不在这里，见 anim/。 */
 export const zero = (): TodaySummary => ({
@@ -28,6 +28,11 @@ export const zero = (): TodaySummary => ({
   conversations: [],
   hours: Array.from({ length: 24 }, () => 0),
   slots: Array.from({ length: 288 }, () => 0),
+  tokenHours: Array.from({ length: 24 }, () => ({
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens: 0,
+  })),
 });
 
 /** 服务给的今日概况：取到了就有，之后服务推来新的就换（没取到过是 null） */

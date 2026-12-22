@@ -1,5 +1,5 @@
 /* ---------- 今日概况的卡片（1 列 × 2 行） ----------
-   标记在 widgets/today/TodayCard.tsx，竖条图在 CardChart.tsx，排行在 TodayRank.tsx。竖条悬停长高的样式在 today-anim.css。
+   标记在 widgets/today/TodayCard.tsx，图在 TodayChart.tsx（样式在 today-chart.css），排行在 TodayRank.tsx。竖条悬停长高的样式在 today-anim.css。
    左右都离卡片边 20，字和图形对在这条线上（排行的胶囊两端也是）。
    高度放不下的整块、整行藏掉（widgets/today/card-parts.tsx 的 fitHide 标 data-clip），不出滚动条。
    字号：读数 17、单位和名字 11、小节标题 12，排行 13。 */
@@ -104,35 +104,6 @@
   flex-direction: column;
   gap: var(--ll-space-6);
 }
-/* 图：画法见 widgets/today/CardChart.tsx，刻度用全屏的 .tf-*；容器的大小由 flex 给 */
-.tc-chart {
-  position: relative;
-  flex: 1 1 0;
-  min-height: 150px;
-  /* 图的内容不带动外面的滚动高度（图按量到的大小重画，容器变了的那一拍里会短暂伸出去几像素，fitHide 会当成放不下） */
-  overflow: clip;
-}
-.tc-chart svg {
-  position: absolute;
-  inset: 0;
-  display: block;
-  overflow: visible;
-}
-/* 竖条：颜色、不透明度、光由 CardChart.tsx 按回复数逐根写（数越大越亮，「现在」那一根白，悬停的最亮）；整格的底是淡的一层 */
-.tc-bar {
-  fill: var(--ll-lit-hue);
-}
-.tc-slot {
-  fill: var(--ll-lit-hue);
-  fill-opacity: 0.08;
-}
-.tc-tip {
-  position: absolute;
-  top: 0;
-  z-index: 2;
-  pointer-events: none;
-}
-
 /* ---- 排行：标题下面一行一条胶囊（行的样子在 today-rank.css） ---- */
 .tc-rank {
   flex: none;

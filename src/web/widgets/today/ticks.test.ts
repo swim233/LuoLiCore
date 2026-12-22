@@ -11,6 +11,8 @@ import {
   WAVE_SWEEP_MS,
   ZERO_H,
   ZERO_LEVEL,
+  fullNowWidth,
+  fullWidth,
   levelOf,
   liftFactor,
   lookOf,
@@ -45,7 +47,8 @@ describe('normalizeSlots', () => {
 });
 
 describe('ticksPerHour：每小时画几根按宽度定', () => {
-  it('用户平时 125% 缩放下的卡片（行宽约 448）是 3，100% 下（约 560）是 4，最窄的卡片（236）是 2', () => {
+  it('用户平时 125% 缩放下的卡片（图宽 400）是 3，100% 下（约 560）是 4，最窄的卡片（236）是 2', () => {
+    expect(ticksPerHour(400)).toBe(3);
     expect(ticksPerHour(448)).toBe(3);
     expect(ticksPerHour(560)).toBe(4);
     expect(ticksPerHour(236)).toBe(2);
@@ -56,10 +59,10 @@ describe('ticksPerHour：每小时画几根按宽度定', () => {
       const per = ticksPerHour(w);
       expect(per).toBeGreaterThanOrEqual(last);
       last = per;
-      // 估计的左右留空 26 以内，放得下
-      if (per > 2) expect((w - 26) / (24 * per)).toBeGreaterThanOrEqual(MIN_CELL);
+      // 估计的左边留空 14 以内，放得下
+      if (per > 2) expect((w - 14) / (24 * per)).toBeGreaterThanOrEqual(MIN_CELL);
       // 再多一根就放不下了（4 以内）
-      if (per < 4) expect((w - 26) / (24 * (per + 1))).toBeLessThan(MIN_CELL);
+      if (per < 4) expect((w - 14) / (24 * (per + 1))).toBeLessThan(MIN_CELL);
     }
   });
   it('量不到的宽（0、负数、NaN）也给 2', () => {
@@ -154,17 +157,37 @@ describe('tickGeometry：图的坐标', () => {
     later[60] = 50;
     expect(tickGeometry(later, nowIdx, per, 448, 200).axisMax).toBe(8);
   });
-  it('上面留 24 放小标签、再留 14 给长高；钟面铺满左右留空之内，每根占一格', () => {
+  it('上面留 24 放小标签、再留 14 给长高；钟面铺满纵轴右边，右边不留空，每根占一格', () => {
     expect(g.top).toBe(24 + HEADROOM);
     expect(g.base).toBe(200 - 22);
     expect(g.m).toBe(72);
     expect(g.cell * g.m).toBeCloseTo(g.right - g.left, 6);
     expect(g.ticks[0].x).toBe(g.left);
+    expect(g.right).toBe(448);
     expect(g.ticks[4].x).toBeCloseTo(g.right, 6);
   });
   it('横线在一半和顶，顶画在上面留空的下沿', () => {
     expect(g.grid.map((l) => l.v)).toEqual([4, 8]);
     expect(g.grid[1].y).toBe(g.top);
+  });
+  it('卡片每 6 小时一个钟点，全屏每 3 小时一个，写 00:00 这样；24:00 靠右对齐', () => {
+    expect(g.ticks.map((t) => t.label)).toEqual(['00:00', '06:00', '12:00', '18:00', '24:00']);
+    const full = tickGeometry(values, nowIdx, per, 1300, 260, 'full');
+    expect(full.ticks.map((t) => t.label)).toEqual([
+      '00:00',
+      '03:00',
+      '06:00',
+      '09:00',
+      '12:00',
+      '15:00',
+      '18:00',
+      '21:00',
+      '24:00',
+    ]);
+    expect(full.ticks.map((t) => t.anchor).slice(-2)).toEqual(['middle', 'end']);
+    // 全屏的纵轴数字离纵轴远 2，图的左边多留 2
+    expect(full.left).toBe(axisGutter(8) + 2);
+    expect(full.base).toBe(260 - 26);
   });
   it('底线的实线画到「现在」那一根的右边，往后是虚线', () => {
     expect(g.baseSolid.to).toBeCloseTo(g.left + g.cell * (nowIdx + 1), 6);
@@ -254,6 +277,19 @@ describe('宽度取整到设备像素', () => {
     expect(thinWidth(0.5, 1)).toBe(1);
     for (const cell of [1, 3, 5.9, 12])
       expect(nowWidth(cell, 1)).toBeGreaterThanOrEqual(thinWidth(cell, 1));
+  });
+  it('全屏平时 8、「现在」那一根 10；格子窄时按格宽缩，对齐设备像素', () => {
+    expect(fullWidth(18.2, 1.25)).toBeCloseTo(8, 6);
+    expect(fullNowWidth(18.2, 1.25)).toBeCloseTo(10.4, 6);
+    expect(fullNowWidth(18.2, 1)).toBe(10);
+    for (const cell of [6, 8.8, 12]) {
+      for (const d of [1, 1.25]) {
+        const w = fullWidth(cell, d);
+        expect(w).toBeLessThanOrEqual(cell * 0.45 + 0.5 / d);
+        expect(fullNowWidth(cell, d)).toBeGreaterThanOrEqual(w);
+        expect(Math.abs(w * d - Math.round(w * d))).toBeLessThan(1e-9);
+      }
+    }
   });
   it('位置对到设备像素上', () => {
     expect(snapPos(10.1, 1.25)).toBeCloseTo(10.4, 6);

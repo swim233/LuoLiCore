@@ -395,6 +395,17 @@ export function createViews({
         const slot = wallSlot(at, zone);
         slots[slot] = (slots[slot] ?? 0) + 1;
       }
+      const tokenHours = Array.from({ length: 24 }, () => ({
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+      }));
+      for (const { startedAt, ...tokens } of summary.tokensByStart) {
+        const totals = tokenHours[wallHour(new Date(startedAt), zone)]!;
+        totals.inputTokens += tokens.inputTokens;
+        totals.cacheReadTokens += tokens.cacheReadTokens;
+        totals.outputTokens += tokens.outputTokens;
+      }
       return {
         date,
         timeZone: zone,
@@ -414,6 +425,7 @@ export function createViews({
         })),
         hours,
         slots,
+        tokenHours,
       };
     },
 

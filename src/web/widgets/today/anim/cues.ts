@@ -1,4 +1,4 @@
-import { easeInOutCubic, easeOutCubic, easeOutQuad } from './ease';
+import { easeOutCubic, easeOutQuad } from './ease';
 import type { Ease } from './ease';
 
 /* 今日概况入场和更新的时间表：所有的数（毫秒、曲线）都在这一个文件里，纯逻辑。
@@ -17,15 +17,15 @@ export interface Upd {
 export interface Timeline {
   /** 读数格：数字滚、格子下面那一道条 */
   cell: { count: Cue; bar: Cue };
-  /** 卡片的图：第 j 根（共 m 根）长到该有的高度 */
+  /** 图（回复、token，卡片和全屏）：第 j 根（共 m 根）长到该有的高度 */
   tick(j: number, m: number): Cue;
-  /** 全屏的曲线：从左往右画到「现在」（面跟着线头露出来）、「现在」那一点出现、光圈扩一下。卡片用不到，是直接到位 */
-  draw: Cue;
+  /** 点切换换了一张图：第 j 根（共 m 根）从切换的那一刻起等 delay 再长，比入场快 */
+  swap(j: number, m: number): Cue;
+  /** 回复图「现在」那一根变白 */
   dot: Cue;
-  burst: Cue;
-  /** 全屏右上角的小标签出现。卡片用不到，是直接到位 */
-  tags: Cue;
-  /** token 消耗分布：横条的各段伸长，下面各行的数滚 */
+  /** token 图「现在」的白点：在这一根柱子（bar 是它的时间）长完时淡入 */
+  mark(bar: Cue): Cue;
+  /** token 消耗分布：各行的横条伸长、数滚 */
   use: { seg: Cue; count: Cue };
   /** 排行的一行：胶囊伸长、数滚 */
   rank: { bar: Cue; count: Cue };
@@ -39,14 +39,16 @@ export const NOW: Cue = { delay: 0, dur: 0, ease: easeOutCubic };
 /* 各块的起点（毫秒）：读数格 0，图 20，token 消耗分布 40，排行（全屏是右栏，和图同时；卡片在图下面）全屏 20、卡片 40，各块最多错开 40 毫秒 */
 const CHART_AT = 20;
 const USE_AT = 40;
-/* 卡片的竖条一根接一根长：整排从第一根起到最后一根起，总共错开这么久（每小时一根时每根 12 毫秒、一共 24 根），根数多了每根错得更密，总时长不变；每根长 0.6 秒 */
+/* 图里的竖条一根接一根长：整排从第一根起到最后一根起，总共错开这么久（每小时一根时每根 12 毫秒、一共 24 根），根数多了每根错得更密，总时长不变；每根长 0.6 秒 */
 const TICK_SPREAD = 12 * 24;
 const TICK_DUR = 600;
-/* 全屏的曲线从左往右画到「现在」的时长 */
-const DRAW_DUR = 1200;
+/* 点切换：整排错开这么久，每根长这么久 */
+const SWAP_SPREAD = 160;
+const SWAP_DUR = 420;
+/* 「现在」的标记淡入的时长 */
+const MARK_DUR = 300;
 
-/** 一个窗口（桌面卡片或全屏）的时间表。约 1 秒，各块几乎同时开始，数字 1 秒、曲线比库的 EASE_OUT 平均。
-    全屏的曲线（用户定的）：线从左往右画到「现在」，面跟着线头露出来，到了那一点出现、光圈扩一下，小标签再淡入，画之前没有停顿。 */
+/** 一个窗口（桌面卡片或全屏）的时间表。约 1 秒，各块几乎同时开始，数字 1 秒、曲线比库的 EASE_OUT 平均。 */
 export function timeline(surface: 'card' | 'full', slow = 1): Timeline {
   const full = surface === 'full';
   const cue = (delay: number, dur: number, ease: Ease): Cue => ({
@@ -58,13 +60,11 @@ export function timeline(surface: 'card' | 'full', slow = 1): Timeline {
   const rankAt = full ? 20 : 40;
   return {
     cell: { count: cue(0, 1000, easeOutQuad), bar: cue(0, 1000, easeOutQuad) },
-    tick: (j, m) => (full ? NOW : cue(CHART_AT + (j * TICK_SPREAD) / m, TICK_DUR, easeOutCubic)),
-    draw: full ? cue(CHART_AT, DRAW_DUR, easeInOutCubic) : NOW,
-    dot: full
-      ? cue(CHART_AT + DRAW_DUR, 280, easeOutCubic)
-      : cue(CHART_AT + TICK_DUR, 300, easeOutCubic),
-    burst: full ? cue(CHART_AT + DRAW_DUR, 600, easeOutCubic) : NOW,
-    tags: full ? cue(CHART_AT + DRAW_DUR + 200, 300, easeOutCubic) : NOW,
+    tick: (j, m) => cue(CHART_AT + (j * TICK_SPREAD) / m, TICK_DUR, easeOutCubic),
+    swap: (j, m) => cue((j * SWAP_SPREAD) / m, SWAP_DUR, easeOutCubic),
+    dot: cue(CHART_AT + TICK_DUR, MARK_DUR, easeOutCubic),
+    /* bar 的时间已经乘过 slow */
+    mark: (bar) => ({ delay: bar.delay + bar.dur, dur: MARK_DUR * slow, ease: easeOutCubic }),
     use: { seg: cue(USE_AT, 900, easeOutCubic), count: cue(USE_AT, 1000, easeOutQuad) },
     rank: { bar: cue(rankAt, 900, easeOutCubic), count: cue(rankAt, 1000, easeOutQuad) },
     upd: { num: upd(700, easeOutQuad), bar: upd(700, easeOutCubic), chart: upd(600, easeOutCubic) },

@@ -26,7 +26,7 @@ afterEach(() => {
 describe('偏好的读写', () => {
   it('读得出改之前存下的偏好，拨过的动画开关交给组件库', async () => {
     const p = await load({ fps: true, motion: false });
-    expect(p.prefs.get()).toEqual({ fps: true });
+    expect(p.prefs.get()).toEqual({ fps: true, todayChart: 'reply' });
     expect(p.getMotionMode()).toBe('off');
     expect(p.motionOn()).toBe(false);
     const q = await load({ fps: false, motion: true });
@@ -39,22 +39,33 @@ describe('偏好的读写', () => {
     expect(p.motionOn()).toBe(true);
     const q = await load();
     expect(q.getMotionMode()).toBe('system');
-    expect(q.prefs.get()).toEqual({ fps: false });
+    expect(q.prefs.get()).toEqual({ fps: false, todayChart: 'reply' });
   });
 
   it('以前存过的悬停效果（hover）、「此刻」自动展开和缩回（autoNow、collapse）不报错，读的时候忽略，下次存时去掉', async () => {
     const p = await load({ hover: 'D', collapse: 5, autoNow: false, fps: false });
-    expect(p.prefs.get()).toEqual({ fps: false });
+    expect(p.prefs.get()).toEqual({ fps: false, todayChart: 'reply' });
     p.setPrefs({ fps: true });
     expect(p.saved()).toEqual({ fps: true });
     const bad = await load({ hover: { x: 1 }, collapse: 'x', autoNow: 1, fps: 'y' });
-    expect(bad.prefs.get()).toEqual({ fps: false });
+    expect(bad.prefs.get()).toEqual({ fps: false, todayChart: 'reply' });
   });
 
   it('改别的偏好时照原来的格式存，没拨过动画开关就不存这一项', async () => {
     const p = await load();
     p.setPrefs({ fps: true });
     expect(p.saved()).toEqual({ fps: true });
+  });
+
+  it('今日概况看哪张图：默认「回复」，选了 token 下次打开还是它，认不出的值当「回复」', async () => {
+    const p = await load();
+    expect(p.prefs.get().todayChart).toBe('reply');
+    p.setPrefs({ todayChart: 'token' });
+    const again = await load(p.saved());
+    expect(again.prefs.get().todayChart).toBe('token');
+    again.setPrefs({ todayChart: 'reply' });
+    expect((await load(again.saved())).prefs.get().todayChart).toBe('reply');
+    expect((await load({ todayChart: 'x' })).prefs.get().todayChart).toBe('reply');
   });
 
   it('拨动画开关时改组件库的开关并存下来，下次打开还记得', async () => {

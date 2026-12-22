@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { ReactNode } from 'react';
-import { Empty, Title } from '@luoli/ui/controls';
+import { Empty } from '@luoli/ui/controls';
 import { nf } from '@luoli/ui/util';
 import { ReadFailed } from '../../components/ReadFailed';
 import { db } from '../../model/db';
@@ -11,16 +11,16 @@ import { AnimNum } from './anim/AnimNum';
 import { AnimCtx, useAnim } from './anim/engine';
 import { useEntrance } from './anim/entrance';
 import { useFlip } from './anim/flip';
-import { CardChart } from './CardChart';
 import { useFitHide } from './card-parts';
 import { clampHour } from './chart';
 import { abbrCount, cacheRatio, fmtDuration, unitParts } from './format';
+import { TodayChart } from './TodayChart';
 import { CardRank } from './TodayRank';
 import { useLiveToday, useNowClock, zero as zeroToday } from './useToday';
 
 /* 「今日概况」在桌面上的卡片：1 列 × 2 行。没有渐变的大数字，和会话卡片一个路子（行、头像、小标签、小节标题）。从上到下是
    - 一排读数：回复、失败、输入、输出、缓存命中、平均耗时，数在上、名字在下，单位小一号淡一点；没有分隔线，两端贴在卡片的线上，空在项之间分，某个数换了宽度时各项滑到新位置；卡片窄了排成两行三格；
-   - 各时段的回复（小节标题、竖条图，CardChart.tsx；全屏里的图仍是曲线）；
+   - 图（小节标题、切换、「各时段的回复」或「每小时的 token」，TodayChart.tsx，和全屏同一个）；
    - 会话统计（排行，TodayRank.tsx 的 CardRank）：放不下的整行藏掉，一行都放不下就整块藏掉。
    数据取服务给的真数据（useToday.ts），卡片和全屏用同一份；样式在 styles/card-today.css。
    取到过以后连不上：内容留着、不写连接中断（顶栏说过了）；从来没取到过：读取失败加「重试」。
@@ -118,10 +118,7 @@ function Readout({ t, hour, minute }: { t: TodaySummary; hour: number; minute: n
           </Cell>
         </dl>
         <div className="tc-main">
-          <section className="tc-chart-sec" aria-label="各时段的回复">
-            <Title level="sec">各时段的回复</Title>
-            <CardChart slots={t.slots ?? []} hour={now} minute={minute} />
-          </section>
+          <TodayChart surface="card" t={t} hour={now} minute={minute} />
           <CardRank t={t} />
         </div>
       </div>

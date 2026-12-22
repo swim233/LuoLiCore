@@ -7,6 +7,7 @@ import {
   fmtDuration,
   purposeRows,
   sharesOf,
+  splitTokens,
   unitParts,
 } from './format';
 
@@ -141,6 +142,37 @@ describe('purposeRows：token 消耗分布', () => {
       ['合并记忆', 0],
     ]);
     expect(rows.map((r) => r.share)).toEqual([50, 25, 25, 0, 0]);
+  });
+});
+
+describe('splitTokens：命中缓存、未命中、输出', () => {
+  it('未命中是输入减命中缓存', () => {
+    expect(splitTokens({ inputTokens: 100, cacheReadTokens: 60, outputTokens: 7 })).toEqual({
+      hit: 60,
+      miss: 40,
+      out: 7,
+    });
+  });
+  it('命中缓存报得比输入多：最多算到输入，未命中不小于 0', () => {
+    expect(splitTokens({ inputTokens: 100, cacheReadTokens: 130, outputTokens: 0 })).toEqual({
+      hit: 100,
+      miss: 0,
+      out: 0,
+    });
+  });
+  it('没给、负数当 0', () => {
+    expect(splitTokens(undefined)).toEqual({ hit: 0, miss: 0, out: 0 });
+    expect(splitTokens({ inputTokens: -1, outputTokens: Number.NaN })).toEqual({
+      hit: 0,
+      miss: 0,
+      out: 0,
+    });
+  });
+  it('消耗分布的每一行也分这三段', () => {
+    const [reply] = purposeRows({
+      reply: { inputTokens: 100, cacheReadTokens: 130, outputTokens: 5 },
+    });
+    expect([reply.hit, reply.miss, reply.out, reply.input]).toEqual([100, 0, 5, 100]);
   });
 });
 

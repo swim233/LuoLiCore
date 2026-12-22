@@ -286,6 +286,7 @@ describe('不保存任何东西', () => {
       tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero, merge: zero },
       repliesByConversation: [],
       replyStarts: [],
+      tokensByStart: [],
     });
     // 请求记录开着，但测试连接不经它
     await service.requestLogging!.close();

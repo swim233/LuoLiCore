@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOW, timeline } from './cues';
+import { timeline } from './cues';
 import type { Cue } from './cues';
 
 const end = (c: Cue) => c.delay + c.dur;
@@ -33,25 +33,39 @@ describe('入场的时间表', () => {
     expect(step(72)).toBeCloseTo(4, 6);
   });
 
-  it('卡片：「现在」那一根在竖条长完时变白', () => {
+  it('「现在」那一根在竖条长完时变白', () => {
     const tl = timeline('card');
     expect(tl.dot.delay).toBeGreaterThanOrEqual(tl.tick(0, 72).delay + tl.tick(0, 72).dur);
   });
 
-  it('全屏：曲线从左往右画 1.2 秒，画之前没有停顿；到了「现在」那一点才出现、光圈扩、小标签再淡入', () => {
-    const tl = timeline('full');
-    expect(tl.draw.delay).toBeLessThanOrEqual(40);
-    expect(tl.draw.dur).toBe(1200);
-    expect(tl.dot.delay).toBeGreaterThanOrEqual(end(tl.draw));
-    expect(tl.burst.delay).toBe(tl.dot.delay);
-    expect(tl.tags.delay).toBeGreaterThan(tl.dot.delay);
-    // 曲线上的各点不纵向长，一开始形状就是对的
-    expect(tl.tick(30, 24)).toEqual(NOW);
+  it('全屏的竖条和卡片走同一套：一样的时长、一样从左往右错开', () => {
+    for (const j of [0, 30, 71])
+      expect(timeline('full').tick(j, 72)).toEqual(timeline('card').tick(j, 72));
   });
 
-  it('全屏：读数格、token 消耗分布、排行也几乎同时开始', () => {
+  it('白点在「现在」这一根柱子长完时淡入', () => {
+    const tl = timeline('card', 4);
+    for (const bar of [tl.tick(15, 24), tl.swap(15, 24)]) expect(tl.mark(bar).delay).toBe(end(bar));
+  });
+
+  it('点切换比入场快：整排错开约 160 毫秒，每根约 420 毫秒', () => {
+    const tl = timeline('card');
+    for (const m of [24, 48, 72, 96]) {
+      expect(tl.swap(0, m).delay).toBe(0);
+      expect(tl.swap(m - 1, m).delay).toBeLessThan(160);
+      expect(tl.swap(1, m).delay).toBeGreaterThan(0);
+      expect(tl.swap(0, m).dur).toBe(420);
+    }
+  });
+
+  it('全屏：读数格、图、token 消耗分布、排行也几乎同时开始', () => {
     const tl = timeline('full');
-    const starts = [tl.cell.count.delay, tl.draw.delay, tl.use.count.delay, tl.rank.count.delay];
+    const starts = [
+      tl.cell.count.delay,
+      tl.tick(0, 72).delay,
+      tl.use.count.delay,
+      tl.rank.count.delay,
+    ];
     expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(40);
   });
 

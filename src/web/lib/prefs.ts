@@ -8,11 +8,15 @@ import { getMotionMode, setMotionMode } from '@luoli/ui/motion';
 const PREFS_KEY = 'luoli-webui-demo-prefs-v2';
 const stored: Record<string, unknown> =
   storage.get<Record<string, unknown> | null>(PREFS_KEY, {}) || {};
+/** 今日概况里看哪张图（卡片和全屏共用） */
+export type TodayChartKind = 'reply' | 'token';
 interface Prefs {
   fps: boolean;
+  todayChart: TodayChartKind;
 }
 export const prefs = createStore<Prefs>({
   fps: stored.fps === true,
+  todayChart: stored.todayChart === 'token' ? 'token' : 'reply',
 });
 if (typeof stored.motion === 'boolean') setMotionMode(stored.motion ? 'on' : 'off');
 export const usePrefs = <R>(sel: (p: Prefs) => R) => useStore(prefs, sel);
@@ -22,7 +26,12 @@ function save() {
   const motion = getMotionMode();
   storage.set(
     PREFS_KEY,
-    Object.assign({ fps: p.fps }, motion === 'system' ? {} : { motion: motion === 'on' }),
+    Object.assign(
+      { fps: p.fps },
+      /* 默认的「回复」不存 */
+      p.todayChart === 'reply' ? {} : { todayChart: p.todayChart },
+      motion === 'system' ? {} : { motion: motion === 'on' },
+    ),
   );
 }
 export function setPrefs(patch: Partial<Prefs>) {

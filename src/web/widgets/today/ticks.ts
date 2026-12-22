@@ -1,12 +1,12 @@
-import { pad2 } from '@luoli/ui/util';
-import { axisGutter, axisTop, maxUpTo } from './chart';
+import { axisGutter, axisTop, clockLabel, hourTicks, maxUpTo } from './chart';
+import type { HourTick } from './chart';
 
-/* 桌面卡片里「各时段的回复」画成细竖条（刻度）：每一根是一个时段（15、20 或 30 分钟）真的回复数。全是纯函数，不碰 DOM：
-   输入是服务给的每 5 分钟的回复数（288 项）、现在几点几分、图的实际大小（CSS 像素），输出是画图要用的坐标、高度和亮度；画图的组件是 CardChart.tsx。
-   - 每小时几根按图的宽度定（ticksPerHour），2、3、4 里取放得下的最大那个；
+/* 「各时段的回复」（桌面卡片和全屏）画成细竖条（刻度）：每一根是一个时段（15、20 或 30 分钟）真的回复数。全是纯函数，不碰 DOM：
+   输入是服务给的每 5 分钟的回复数（288 项）、现在几点几分、图的实际大小（CSS 像素），输出是画图要用的坐标、高度和亮度；画图的组件是 ReplyChart.tsx。
+   - 全屏固定每小时 3 根（FULL_PER）；卡片每小时几根按图的宽度定（ticksPerHour），2、3、4 里取放得下的最大那个；
    - 高度按回复数（纵轴的顶是各根里最大的数向上取到偶数，至少 2），亮度也按回复数（越大越亮），数是 0 的画一点点出头、最暗；还没到的时段不画；
    - 「现在」那一根白色，落在现在的分钟上；
-   - 鼠标移进卡片时过去的竖条一根接一根长高（WAVE_*、liftFactor）。 */
+   - 鼠标移进卡片时（只在卡片有）过去的竖条一根接一根长高（WAVE_*、liftFactor）。 */
 
 /** 5 分钟段补齐到 288 项、取整成非负数（长度不对、有 NaN 时不出错） */
 export function normalizeSlots(slots: readonly number[]): number[] {
@@ -17,12 +17,15 @@ export function normalizeSlots(slots: readonly number[]): number[] {
 }
 
 export type PerHour = 2 | 3 | 4;
+export type Surface = 'card' | 'full';
+/** 全屏固定每 20 分钟一根 */
+export const FULL_PER: PerHour = 3;
 
 /** 一根竖条（含它旁边的空）至少这么宽（CSS 像素）：再窄了粗细对不齐设备像素，亮度的差也看不清。
     用户平时 125% 缩放下卡片的行宽约 448，算下来每小时 3 根；100% 下约 560，4 根；最窄的卡片行宽 236，2 根 */
 export const MIN_CELL = 5.2;
-/** 图左右留的空的估计（纵轴的数字两位数时左边 20、右边 6）：图的宽是行宽减去它。行宽是量得到的，纵轴的数字多宽要等数据算出来，而数据又要看每小时几根，所以这里用估计的 */
-const SIDE_ALLOW = 26;
+/** 图左边留的空的估计（纵轴的数字一位数时 14，右边不留）：画竖条的宽是行宽减去它。行宽是量得到的，纵轴的数字多宽要等数据算出来，而数据又要看每小时几根，所以这里用估计的 */
+const SIDE_ALLOW = 14;
 /** 每小时画几根：行宽（卡片里这一行的宽，CSS 像素）放得下的最大那个（4、3、2 依次试，每一根占的宽不小于 MIN_CELL），都放不下是 2 */
 export function ticksPerHour(rowWidth: number): PerHour {
   const inner = rowWidth - SIDE_ALLOW;
@@ -48,22 +51,26 @@ export function nowTick(hour: number, minute: number, per: number): number {
   return Math.max(0, Math.min(m - 1, Number.isFinite(j) ? j : 0));
 }
 
-const clockText = (minutes: number) => `${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}`;
 /** 第 j 根管的时段，如「14:20–14:40」（最后一根的结尾写 24:00） */
 export function tickSpan(j: number, per: number): string {
   const len = 60 / per;
-  return `${clockText(j * len)}–${clockText((j + 1) * len)}`;
+  return `${clockLabel(j * len)}–${clockLabel((j + 1) * len)}`;
 }
 /** 悬停一根时顶上小标签的字：时段和这一根的回复数，如「14:20–14:40 · 3」 */
 export const tickReadout = (j: number, per: number, count: number): string =>
   `${tickSpan(j, per)} · ${count}`;
 
 /* ---------- 图的坐标 ---------- */
-/** 图里四周留的空（CSS 像素）：左边按纵轴数字的位数留（axisGutter），上面 24 放悬停的小标签，再加 14 给悬停时往上长高，右边 6，下面 22 放钟点 */
+/** 图里四周留的空（CSS 像素）：左边按纵轴数字的位数留（axisGutter，全屏的数字离纵轴再远 2），右边不留；
+    卡片上面 24 放悬停的小标签、再加 14 给悬停时往上长高；下面放钟点 */
 const TAG_ROOM = 24;
 export const HEADROOM = 14;
-const PAD_RIGHT = 6;
-const PAD_BOTTOM = 22;
+
+/** 两个地方画法不一样的数：上下留的空、纵轴数字和纵轴隔多远、钟点几小时一个、竖条上端的圆角 */
+export const TICK_SHAPE = {
+  card: { top: TAG_ROOM + HEADROOM, bottom: 22, labelGap: 8, hourStep: 6, radius: 2 },
+  full: { top: 36, bottom: 26, labelGap: 10, hourStep: 3, radius: 3 },
+} as const;
 
 export interface TickGeo {
   width: number;
@@ -77,8 +84,8 @@ export interface TickGeo {
   axisMax: number;
   /** 横着的两道虚线（一半、顶）和纵轴上的数字：y、数；0 在底线上 */
   grid: Array<{ v: number; y: number }>;
-  /** 钟点的刻度：0、6、12、18、24，x 是钟面整点的位置 */
-  ticks: Array<{ hour: number; x: number }>;
+  /** 时间轴的钟点 */
+  ticks: HourTick[];
   /** 一共几根、每根占的宽、「现在」是第几根 */
   m: number;
   cell: number;
@@ -88,7 +95,7 @@ export interface TickGeo {
   baseFuture: { from: number; to: number };
 }
 
-/** 图的全部坐标：钟面从 0 点到 24 点铺满左右留空之内的宽度，24 × per 根各占一格，只画到「现在」那一根；
+/** 图的全部坐标：钟面从 0 点到 24 点铺满纵轴右边的宽度，24 × per 根各占一格，只画到「现在」那一根；
     纵轴的顶是各根里最大的数（只看到「现在」）向上取到偶数，至少 2。width、height 是图的实际大小（CSS 像素）。
     values 是各根的回复数（mergeSlots 的结果） */
 export function tickGeometry(
@@ -97,13 +104,15 @@ export function tickGeometry(
   per: number,
   width: number,
   height: number,
+  surface: Surface = 'card',
 ): TickGeo {
+  const shape = TICK_SHAPE[surface];
   const m = 24 * per;
   const axisMax = axisTop(maxUpTo(values, nowIdx));
-  const l = axisGutter(axisMax);
-  const t = TAG_ROOM + HEADROOM;
-  const inner = Math.max(1, width - l - PAD_RIGHT);
-  const base = Math.max(t + 8, height - PAD_BOTTOM);
+  const l = axisGutter(axisMax) + shape.labelGap - 8;
+  const t = shape.top;
+  const inner = Math.max(1, width - l);
+  const base = Math.max(t + 8, height - shape.bottom);
   const y = (v: number) => base - (v / axisMax) * (base - t);
   const cell = inner / m;
   const edge = l + cell * (nowIdx + 1);
@@ -113,15 +122,15 @@ export function tickGeometry(
     top: t,
     base,
     left: l,
-    right: width - PAD_RIGHT,
+    right: width,
     axisMax,
     grid: [axisMax / 2, axisMax].map((v) => ({ v, y: y(v) })),
-    ticks: [0, 6, 12, 18, 24].map((hour) => ({ hour, x: l + inner * (hour / 24) })),
+    ticks: hourTicks(shape.hourStep, l, width),
     m,
     cell,
     nowIdx,
     baseSolid: { from: l, to: edge },
-    baseFuture: { from: edge, to: width - PAD_RIGHT },
+    baseFuture: { from: edge, to: width },
   };
 }
 
@@ -222,6 +231,9 @@ export function thinWidth(cell: number, d: number): number {
 }
 /** 「现在」那一根的宽：4 个 CSS 像素（整数个设备像素），不比平时的窄 */
 export const nowWidth = (cell: number, d: number) => Math.max(thinWidth(cell, d), snapLen(4, d));
+/** 全屏的竖条宽：平时 8、「现在」那一根 10；格子窄时按格宽缩（不超过格宽的 0.45，「现在」0.56），同样对齐设备像素 */
+export const fullWidth = (cell: number, d: number) => snapLen(Math.min(8, cell * 0.45), d);
+export const fullNowWidth = (cell: number, d: number) => snapLen(Math.min(10, cell * 0.56), d);
 
 /* ---------- 悬停长高 ----------
    鼠标移进卡片（卡片入场，.w-card[data-lit-in]）时过去的竖条一根接一根长高，带一点回弹（照以前任务卡片刻度的悬停）：
@@ -237,19 +249,29 @@ export const LIFT_MAX_PX = 15;
 export const TAG_CLEAR_Y = TAG_ROOM;
 /** 长高后最上面那条横线的 y 不许小于这个数（它的数字在线的上下，再往上会被图的上沿裁掉） */
 export const GRID_CLEAR_Y = 6;
+/* 卡片的 token 图上面还有一行图例（下沿在 y ≈ 18），长高后最上面那条横线会贴上去，所以这一张单独多留、单独限一条线；回复图不用 */
+/** 卡片 token 图最上面那条横线平时的 y：比回复图多留 8，和图例隔得开 */
+export const TOKEN_CARD_TOP = 46;
+/** 卡片 token 图长高后最上面那条横线的 y 不许小于这个数（离图例下沿约 18 像素） */
+export const TOKEN_GRID_CLEAR_Y = 36;
 /** 第 j 根（共 m 根）起长的延迟，毫秒（不含前面整体晚的 0.08 秒） */
 export const waveDelay = (j: number, m: number) => (j * WAVE_SWEEP_MS) / m;
 
 /** 悬停时各根（以及横线、数）共用的倍数（竖条的高和横线离底线的距离都乘它）。
     hMax：会长高的竖条里最高的那根平时的高（像素）；base：底线的 y；top：平时最上面那条横线的 y。三个限制取最小：
-    ① 最高的那根最多长 LIFT_MAX_PX；② 长高后它的顶不越过 TAG_CLEAR_Y（不碰悬停的小标签）；③ 最上面那条横线长高后不越过 GRID_CLEAR_Y（它的数字不被图的上沿裁掉）。
+    ① 最高的那根最多长 LIFT_MAX_PX；② 长高后它的顶不越过 TAG_CLEAR_Y（不碰悬停的小标签）；③ 最上面那条横线长高后不越过 gridClear（默认 GRID_CLEAR_Y：它的数字不被图的上沿裁掉；token 图给 TOKEN_GRID_CLEAR_Y）。
     没有会长高的竖条时是 1（不长）；最高的那根本来就顶到 TAG_CLEAR_Y 时也是 1。 */
-export function liftFactor(hMax: number, base: number, top: number): number {
+export function liftFactor(
+  hMax: number,
+  base: number,
+  top: number,
+  gridClear = GRID_CLEAR_Y,
+): number {
   if (hMax <= 0 || base <= top) return 1;
   const k = Math.min(
     1 + LIFT_MAX_PX / hMax,
     (base - TAG_CLEAR_Y) / hMax,
-    (base - GRID_CLEAR_Y) / (base - top),
+    (base - gridClear) / (base - top),
   );
   return Math.max(1, k);
 }

@@ -80,12 +80,16 @@ export function useAnim(): Clock {
   return clock;
 }
 
-/** 管一个 Tw：每次渲染校准一下，让钟记着它走到几时。返回它和这一刻的值 */
-export function useTw(clock: Clock, target: number, cue: Cue, upd: Upd) {
+/** 管一个 Tw：每次渲染校准一下，让钟记着它走到几时。返回它和这一刻的值。
+    enter：挂上时入场已经开始过的话，从 0 走一遍（见 Tw.enter） */
+export function useTw(clock: Clock, target: number, cue: Cue, upd: Upd, enter = false) {
   const ref = useRef<Tw>(null);
-  ref.current ??= new Tw();
-  const tw = ref.current;
   const now = performance.now();
+  if (!ref.current) {
+    ref.current = new Tw();
+    if (enter) ref.current.enter(clock, target, cue, now);
+  }
+  const tw = ref.current;
   tw.sync(clock, target, cue, upd, now);
   useLayoutEffect(() => {
     clock.keepUntil(tw.end());
@@ -94,20 +98,23 @@ export function useTw(clock: Clock, target: number, cue: Cue, upd: Upd) {
 }
 
 /** 一串 Tw（图里每一根一个）：targets 的长度可以变。resetKey 变了（卡片里每小时画几根换了，每一项的意思都变了）：
-    入场开始以后各项直接到位，不走动画 */
+    入场开始以后各项直接到位，不走动画。enter 同 useTw，只管挂上那一次的各项 */
 export function useTws(
   clock: Clock,
   targets: readonly number[],
   cueOf: (i: number) => Cue,
   upd: Upd,
   resetKey: unknown = 0,
+  enter = false,
 ): { tws: Tw[]; vs: number[]; now: number } {
   const ref = useRef<Tw[]>(null);
   const keyRef = useRef(resetKey);
   const now = performance.now();
-  if (!ref.current) ref.current = [];
+  const fresh = !ref.current;
+  ref.current ??= [];
   const tws = ref.current;
   while (tws.length < targets.length) tws.push(new Tw());
+  if (fresh && enter) targets.forEach((t, i) => tws[i].enter(clock, t, cueOf(i), now));
   const reset = keyRef.current !== resetKey;
   keyRef.current = resetKey;
   const vs = targets.map((t, i) => {

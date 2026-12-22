@@ -475,7 +475,9 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
         tokensByPurpose: emptyTokensByPurpose(),
         repliesByConversation: [],
         replyStarts: [],
+        tokensByStart: [],
       };
+      const byStart = new Map<string, ModelCallSummary['tokensByStart'][number]>();
       const timing: ReplyTimingTotals = {
         replies: 0,
         totalMs: 0,
@@ -501,7 +503,15 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
           }
           if (call.purpose === 'reply' && call.outcome === 'failed') summary.failedReplies++;
           const byPurpose = summary.tokensByPurpose[call.purpose];
-          for (const totals of [summary, byPurpose]) {
+          const { startedAt } = call;
+          const atStart = byStart.get(startedAt) ?? {
+            startedAt,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+          };
+          byStart.set(startedAt, atStart);
+          for (const totals of [summary, byPurpose, atStart]) {
             totals.inputTokens += call.inputTokens ?? 0;
             totals.cacheReadTokens += call.cacheReadTokens ?? 0;
             totals.outputTokens += call.outputTokens ?? 0;
@@ -516,6 +526,10 @@ export function createMemoryStorage({ newRef = randomRef }: StorageOptions = {})
       summary.repliesByConversation.sort((a, b) => b.replies - a.replies);
       // 按字面排，和 SQLite 的 ORDER BY started_at 一样（ISO 的写法相同，字面的先后就是时间的先后）
       summary.replyStarts.sort();
+      // 同样按字面排；开始时刻各不相同，没有并列的
+      summary.tokensByStart = [...byStart.values()].sort((a, b) =>
+        a.startedAt < b.startedAt ? -1 : 1,
+      );
       const replyTiming = replyTimingOf(timing);
       if (replyTiming) summary.replyTiming = replyTiming;
       return summary;

@@ -1200,6 +1200,38 @@ describe.each([
           '2026-10-30T17:00:00.000Z',
           '2026-10-30T18:00:00.000Z',
         ],
+        tokensByStart: [
+          ...['16', '17', '18'].map((hour) => ({
+            startedAt: `2026-10-30T${hour}:00:00.000Z`,
+            inputTokens: 120,
+            cacheReadTokens: 100,
+            outputTokens: 30,
+          })),
+          {
+            startedAt: '2026-10-30T19:00:00.000Z',
+            inputTokens: 50,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+          },
+          {
+            startedAt: '2026-10-30T19:30:00.000Z',
+            inputTokens: 1000,
+            cacheReadTokens: 800,
+            outputTokens: 200,
+          },
+          {
+            startedAt: '2026-10-30T20:00:00.000Z',
+            inputTokens: 7,
+            cacheReadTokens: 100,
+            outputTokens: 30,
+          },
+          {
+            startedAt: '2026-10-30T20:30:00.000Z',
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+          },
+        ],
       });
     });
 
@@ -1216,6 +1248,7 @@ describe.each([
         tokensByPurpose: { reply: zero, summary: zero, curate: zero, caption: zero, merge: zero },
         repliesByConversation: [],
         replyStarts: [],
+        tokensByStart: [],
       });
       // 没有回复时没有耗时（不是 0）
       expect('replyTiming' in empty).toBe(false);
@@ -1393,6 +1426,58 @@ describe.each([
       });
       // 回复数等现有的几项不受影响
       expect(summary).toMatchObject({ replies: 1, failedReplies: 1 });
+    });
+
+    it('callSummary：token 按开始时刻分，从早到晚，同一时刻的合在一项；五种用途、各种结果都算，加起来等于总数', async () => {
+      const storage = await open();
+      const a = await storage.openConversation(
+        await storage.createConversation({ platform: 'telegram' }),
+      );
+      const b = await storage.openConversation(
+        await storage.createConversation({ platform: 'cli' }),
+      );
+      const since = '2026-10-30T08:00:00.000Z';
+      const at = (time: string, input?: number, cache?: number, output?: number) => ({
+        startedAt: `2026-10-30T${time}Z`,
+        inputTokens: input,
+        cacheReadTokens: cache,
+        outputTokens: output,
+      });
+
+      // 写入的先后和开始的先后不一致，会话之间也交错
+      await a.recordCall(call({ purpose: 'merge', ...at('13:00:00.000', 900, 0, 120) }));
+      await b.recordCall(call({ purpose: 'caption', ...at('12:00:00.000', 600, 0, 80) }));
+      await a.recordCall(call({ purpose: 'curate', ...at('11:00:00.000', 300, 250, 40) }));
+      await a.recordCall(call(at('09:00:00.000', 100, 80, 10)));
+      // 和上面那次回复同一时刻开始的摘要，在另一个会话里
+      await b.recordCall(call({ purpose: 'summary', ...at('09:00:00.000', 1000, 900, 200) }));
+      // 差一毫秒就是另一项
+      await b.recordCall(call(at('09:00:00.001', 20, 10, 2)));
+      // 失败的只报了输入；中止的照算；一个数都没有的也有一项
+      await b.recordCall(call({ outcome: 'failed', ...at('10:00:00.000', 5) }));
+      await a.recordCall(call({ outcome: 'aborted', ...at('10:30:00.000', 7, 3, 1) }));
+      await a.recordCall(call({ outcome: 'failed', ...at('10:45:00.000') }));
+      // since 那一刻开始的算，之前的不算
+      await b.recordCall(call(at('08:00:00.000', 30, 20, 3)));
+      await a.recordCall(call(at('07:59:59.999', 9, 9, 9)));
+
+      const summary = await storage.callSummary(since);
+      expect(summary.tokensByStart).toEqual([
+        at('08:00:00.000', 30, 20, 3),
+        at('09:00:00.000', 1100, 980, 210),
+        at('09:00:00.001', 20, 10, 2),
+        at('10:00:00.000', 5, 0, 0),
+        at('10:30:00.000', 7, 3, 1),
+        at('10:45:00.000', 0, 0, 0),
+        at('11:00:00.000', 300, 250, 40),
+        at('12:00:00.000', 600, 0, 80),
+        at('13:00:00.000', 900, 0, 120),
+      ]);
+      const sum = (key: 'inputTokens' | 'cacheReadTokens' | 'outputTokens') =>
+        summary.tokensByStart.reduce((total, totals) => total + totals[key], 0);
+      expect(sum('inputTokens')).toBe(summary.inputTokens);
+      expect(sum('cacheReadTokens')).toBe(summary.cacheReadTokens);
+      expect(sum('outputTokens')).toBe(summary.outputTokens);
     });
 
     it('callSummary：回复的耗时只算正常完成的回复；首段输出只在记了的回复里平均', async () => {

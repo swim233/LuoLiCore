@@ -15,6 +15,27 @@ const cue = (delay: number, dur: number): Cue => ({ delay, dur, ease: easeLinear
 const upd = (dur: number): Upd => ({ dur, ease: easeLinear });
 
 describe('Tw：一个数的补间', () => {
+  it('enter（点切换换了一张图）：不看入场的钟，从现在起等 delay，从 0 走到目标；之后数变了照常走', () => {
+    const tw = new Tw();
+    const c = clock({ started: true, t0: 0, epoch: 1 });
+    tw.enter(c, 10, cue(100, 400), 5000);
+    tw.sync(c, 10, cue(100, 400), upd(500), 5000);
+    expect(tw.value(5100)).toBe(0);
+    expect(tw.value(5300)).toBeCloseTo(5, 6);
+    expect(tw.value(5500)).toBe(10);
+    tw.sync(c, 20, cue(100, 400), upd(500), 6000);
+    expect(tw.value(6000)).toBe(10);
+    expect(tw.value(6500)).toBe(20);
+  });
+
+  it('enter：入场还没开始时什么也不做；动画关着时直接到位', () => {
+    const tw = new Tw();
+    tw.enter(clock(), 10, cue(0, 400), 0);
+    expect(tw.pre).toBe(true);
+    tw.enter(clock({ started: true, instant: true }), 10, cue(100, 400), 0);
+    expect(tw.value(0)).toBe(10);
+  });
+
   it('入场开始以前是 pre，值是 0（数不写、图不画）', () => {
     const tw = new Tw();
     tw.sync(clock(), 10, cue(0, 1000), upd(500), 0);

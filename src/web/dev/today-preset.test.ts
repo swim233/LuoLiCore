@@ -23,6 +23,11 @@ const base: TodaySummary = {
   conversations: [{ id: 'c1', title: '读书会', replies: 43 }],
   hours: Array.from({ length: 24 }, (_, h) => (h === 0 ? 43 : 0)),
   slots: Array.from({ length: 288 }, (_, i) => (i === 0 ? 43 : 0)),
+  tokenHours: Array.from({ length: 24 }, (_, h) =>
+    h === 0
+      ? { inputTokens: 200_000, cacheReadTokens: 150_000, outputTokens: 10_000 }
+      : { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+  ),
 };
 const PRESETS: TodayPreset[] = ['sample', 'h0', 'h23'];
 
@@ -36,12 +41,17 @@ describe('今日概况的数据档位', () => {
       const t = applyTodayPreset(base, p);
       expect(t.hours).toHaveLength(24);
       expect(t.replies).toBe(t.hours.reduce((a, b) => a + b, 0));
-      expect({ ...t, hours: 0, slots: 0, replies: 0 }).toEqual({
-        ...base,
+      const changed = {
         hours: 0,
         slots: 0,
+        tokenHours: 0,
         replies: 0,
-      });
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        tokensByPurpose: 0,
+      };
+      expect({ ...t, ...changed }).toEqual({ ...base, ...changed });
     }
   });
   it('示例是 demo 里的那一天：现在 19 点，合计 51', () => {
@@ -64,6 +74,10 @@ describe('今日概况的数据档位', () => {
     expect(presetNow('none')).toBeNull();
     expect(t.slots).toHaveLength(288);
     expect(t.slots.every((v) => v === 0)).toBe(true);
+    expect(t.tokenHours).toHaveLength(24);
+    expect(t.tokenHours.every((v) => !v.inputTokens && !v.cacheReadTokens && !v.outputTokens)).toBe(
+      true,
+    );
   });
   it('0 点：现在是 0 点，这一小时 3 次', () => {
     const t = applyTodayPreset(base, 'h0');
@@ -87,6 +101,33 @@ describe('今日概况的数据档位', () => {
       t.hours.forEach((n, h) => {
         expect(t.slots.slice(h * 12, h * 12 + 12).reduce((a, b) => a + b, 0)).toBe(n);
       });
+    }
+  });
+  it('每小时的 token、总数、按用途的五项三处对得上，命中缓存不比输入多，各档位都是', () => {
+    for (const p of PRESETS) {
+      const t = applyTodayPreset(base, p);
+      expect(t.tokenHours).toHaveLength(24);
+      for (const key of ['inputTokens', 'cacheReadTokens', 'outputTokens'] as const) {
+        expect(t.tokenHours.every((v) => Number.isInteger(v[key]) && v[key] >= 0)).toBe(true);
+        expect(t.tokenHours.reduce((a, v) => a + v[key], 0)).toBe(t[key]);
+        const purposes = Object.values(t.tokensByPurpose);
+        expect(purposes.every((v) => Number.isInteger(v[key]) && v[key] >= 0)).toBe(true);
+        expect(purposes.reduce((a, v) => a + v[key], 0)).toBe(t[key]);
+      }
+      for (const v of [...t.tokenHours, ...Object.values(t.tokensByPurpose)])
+        expect(v.cacheReadTokens).toBeLessThanOrEqual(v.inputTokens);
+    }
+  });
+  it('有回复的小时都有 token，现在之后的没有；示例和 23 点里还有没有回复但有 token 的小时', () => {
+    for (const p of PRESETS) {
+      const { hour } = presetNow(p)!;
+      const t = applyTodayPreset(base, p);
+      t.tokenHours.forEach((v, h) => {
+        if (t.hours[h] > 0) expect(v.inputTokens).toBeGreaterThan(0);
+        if (h > hour) expect(v.inputTokens + v.outputTokens).toBe(0);
+      });
+      const quiet = t.tokenHours.filter((v, h) => v.inputTokens > 0 && t.hours[h] === 0);
+      expect(quiet.length > 0).toBe(p !== 'h0');
     }
   });
   it('「现在」那一小时只分到现在的分钟为止：40 分落在第 8 段，后面的段是 0', () => {

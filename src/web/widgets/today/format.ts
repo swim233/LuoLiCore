@@ -61,7 +61,7 @@ export const failRatio = (failed: number, replies: number) =>
   failed + replies > 0 ? failed / (failed + replies) : 0;
 
 type PurposeKey = 'reply' | 'summary' | 'curate' | 'caption' | 'merge';
-/** 五种用途在界面上的叫法，按横条里的顺序 */
+/** 五种用途在界面上的叫法，按行的顺序 */
 const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [
   ['reply', '回复'],
   ['summary', '摘要'],
@@ -69,7 +69,29 @@ const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [
   ['caption', '描述图片'],
   ['merge', '合并记忆'],
 ];
-interface PurposeRow {
+interface TokenTotals {
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+}
+/** 图上分开画的三项 */
+export interface TokenParts {
+  /** 命中缓存 */
+  hit: number;
+  /** 未命中：输入减命中缓存 */
+  miss: number;
+  /** 输出 */
+  out: number;
+}
+/** 输入、命中缓存、输出分成三项。有的服务报的命中缓存比输入多：最多算到输入。负数、不是数的当 0 */
+export function splitTokens(t: Partial<TokenTotals> | undefined): TokenParts {
+  const n = (v: number | undefined) => (v !== undefined && Number.isFinite(v) && v > 0 ? v : 0);
+  const input = n(t?.inputTokens);
+  const hit = Math.min(input, n(t?.cacheReadTokens));
+  return { hit, miss: input - hit, out: n(t?.outputTokens) };
+}
+
+interface PurposeRow extends TokenParts {
   key: PurposeKey;
   label: string;
   input: number;
@@ -79,14 +101,12 @@ interface PurposeRow {
 }
 /** 「token 消耗分布」的五行：回复、摘要、整理记忆、描述图片、合并记忆；缺的用途（旧的核心服务没给的）按 0 算 */
 export function purposeRows(
-  by: Partial<Record<PurposeKey, { inputTokens: number; outputTokens: number }>> | undefined,
+  by: Partial<Record<PurposeKey, Partial<TokenTotals>>> | undefined,
 ): PurposeRow[] {
-  const rows = PURPOSES.map(([key, label]) => ({
-    key,
-    label,
-    input: Math.max(0, by?.[key]?.inputTokens ?? 0),
-    output: Math.max(0, by?.[key]?.outputTokens ?? 0),
-  }));
+  const rows = PURPOSES.map(([key, label]) => {
+    const parts = splitTokens(by?.[key]);
+    return { key, label, ...parts, input: parts.hit + parts.miss, output: parts.out };
+  });
   const shares = sharesOf(rows.map((r) => r.input + r.output));
   return rows.map((r, i) => ({ ...r, share: shares[i] }));
 }

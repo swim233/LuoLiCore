@@ -649,6 +649,8 @@ class MockServer implements Api {
       caption: zeroTokens(),
       merge: zeroTokens(),
     };
+    // 每个钟点的 token：全部调用，按开始时刻的钟点分，加起来等于总数
+    const tokenHours = Array.from({ length: 24 }, zeroTokens);
     let durSum = 0,
       durMax = 0,
       firstSum = 0,
@@ -667,14 +669,16 @@ class MockServer implements Api {
             ? c.purpose
             : 'reply'
         ];
-      by.inputTokens += c.input_tokens || 0;
-      by.cacheReadTokens += c.cache_read_tokens || 0;
-      by.outputTokens += c.output_tokens || 0;
+      const at = new Date(c.started_at);
+      for (const totals of [by, tokenHours[at.getHours()]!]) {
+        totals.inputTokens += c.input_tokens || 0;
+        totals.cacheReadTokens += c.cache_read_tokens || 0;
+        totals.outputTokens += c.output_tokens || 0;
+      }
       if (c.purpose !== 'reply') continue;
       if (c.outcome === 'completed') {
         replies++;
         per.set(c.conversation_id, (per.get(c.conversation_id) || 0) + 1);
-        const at = new Date(c.started_at);
         const hour = at.getHours();
         hours[hour] = (hours[hour] ?? 0) + 1;
         const slot = hour * 12 + Math.floor(at.getMinutes() / 5);
@@ -718,8 +722,10 @@ class MockServer implements Api {
         .sort((a, b) => b.replies - a.replies),
       hours,
       slots,
+      tokenHours,
     };
-    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每小时、每 5 分钟的回复数和回复数用档位的，「实际」原样
+    // 演示面板选了固定的数据档位（示例、0 点、23 点……）时，每小时、每 5 分钟的回复数和每小时的 token 用档位的
+    // （token 另造，总数和按用途的五项跟着改），「实际」原样
     return applyTodayPreset(actual, devUi.get().today);
   }
 

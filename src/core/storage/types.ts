@@ -183,6 +183,11 @@ export type ModelCallSummary = {
   repliesByConversation: Array<{ conversationId: string; title?: string; replies: number }>;
   /** 每次回复的开始时刻（ISO，UTC；口径同 replies，所以条数等于 replies），从早到晚 */
   replyStarts: string[];
+  /**
+   * 上面三项 token 按调用的开始时刻（ISO，UTC）分开，从早到晚：有调用开始的时刻各一项，同一时刻开始的合在一项里；
+   * 没记到数的调用也有一项，全是 0。各项加起来等于上面三项
+   */
+  tokensByStart: Array<TokenTotals & { startedAt: string }>;
 };
 
 /** 一组模型调用的 token 之和；服务端没报的按 0 计 */

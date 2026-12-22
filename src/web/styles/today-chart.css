@@ -1,0 +1,253 @@
+/* ---------- 今日概况的图和 token 消耗分布 ----------
+   标记在 widgets/today/TodayChart.tsx、ReplyChart.tsx、TokenChart.tsx、chart-parts.tsx、TokenUse.tsx；悬停长高和动画的样式在 today-anim.css。 */
+
+/* token 三项的颜色：只写在这里 */
+:root {
+  --today-miss: #a79bf0;
+  --today-hit: color-mix(in srgb, var(--today-miss) 56%, #04050b);
+  --today-out: #f3c98b;
+}
+[data-k='hit'] {
+  --today-k: var(--today-hit);
+}
+[data-k='miss'] {
+  --today-k: var(--today-miss);
+}
+[data-k='out'] {
+  --today-k: var(--today-out);
+}
+
+/* ---- 标题行：标题、图例（全屏）、切换 ---- */
+.tk-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--ll-space-2) * 9);
+  min-height: 18px;
+}
+.tk-head > .ll-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.tk-keys {
+  display: flex;
+  gap: var(--ll-space-14);
+}
+.tk-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  font-size: var(--ll-text-xs);
+  line-height: 1.3;
+  color: var(--ll-fg-3);
+  white-space: nowrap;
+}
+.tk-key svg {
+  display: block;
+}
+.tk-key rect {
+  fill: var(--today-k);
+}
+
+/* 库的分段选择改成小一号、两头圆、选中的淡青底；卡片里高 22（上下各让 2，标题行的高不变），全屏高 26 */
+.tk-seg.ll-seg {
+  flex: none;
+  height: var(--ll-ctl-h-sm);
+  gap: 0;
+  margin: calc(var(--ll-space-2) * -1) 0;
+  border-radius: var(--ll-radius-full);
+}
+.tk-seg.ll-seg > button {
+  height: var(--ll-ctl-h-xs);
+  padding: 0 var(--ll-space-10);
+  border-radius: var(--ll-radius-full);
+  font-size: var(--ll-text-xs);
+  font-weight: 500;
+  color: var(--ll-fg-dim);
+}
+.tk-head[data-surface='full'] > .tk-seg.ll-seg {
+  height: calc(var(--ll-ctl-h-sm) + var(--ll-space-4));
+  margin: calc(var(--ll-space-4) * -1) 0;
+}
+.tk-head[data-surface='full'] > .tk-seg.ll-seg > button {
+  height: var(--ll-ctl-h-sm);
+  padding: 0 calc(var(--ll-space-2) * 6.5);
+  font-size: var(--ll-text-sm);
+}
+@media (hover: hover) {
+  .tk-seg.ll-seg > button:hover {
+    color: var(--ll-fg);
+  }
+}
+.tk-seg.ll-seg > button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ll-lit-hue) 24%, transparent);
+  color: var(--ll-fg);
+}
+
+/* ---- 图：容器跟着版面给大小，里面按量到的大小画 ---- */
+/* 卡片里由 flex 给高 */
+.tc-chart {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 150px;
+  /* 图的内容不带动外面的滚动高度（图按量到的大小重画，容器变了的那一拍里会短暂伸出去几像素，fitHide 会当成放不下）；
+     两头的钟点和「现在」那一根的光可以出去一点 */
+  overflow: clip;
+  overflow-clip-margin: 8px;
+}
+/* 全屏里是嵌进去的一块面，图定高 */
+.tf-chart-well {
+  padding: var(--ll-space-14);
+}
+.tf-chart {
+  position: relative;
+  height: 260px;
+}
+.tk-plot {
+  position: absolute;
+  inset: 0;
+}
+.tk-plot svg {
+  display: block;
+  overflow: visible;
+}
+.tk-plot > .tk-in {
+  position: absolute;
+  top: var(--ll-space-4);
+}
+.tk-plot[data-on] > .tk-in {
+  visibility: hidden;
+}
+.tk-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tk-tip > .ll-tag {
+  max-width: none;
+}
+.tf-grid,
+.tf-base {
+  stroke: var(--ll-line-hi);
+  fill: none;
+}
+.tf-label {
+  fill: var(--ll-fg-dim);
+  font-family: var(--ll-font-ui);
+  font-size: var(--ll-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+/* 回复的竖条：颜色、不透明度、光由 ReplyChart.tsx 按回复数逐根写；整格的底是淡的一层 */
+.tc-bar {
+  fill: var(--ll-lit-hue);
+}
+.tc-slot {
+  fill: var(--ll-lit-hue);
+  fill-opacity: 0.13;
+}
+/* token 的柱子 */
+.tk-slot {
+  fill: var(--today-miss);
+}
+.tk-hour path {
+  fill: var(--today-k);
+}
+.tk-hour path.tk-empty {
+  fill: var(--today-miss);
+  fill-opacity: 0.3;
+}
+.tk-dot {
+  fill: var(--ll-white);
+}
+
+/* ---- token 消耗分布：一种用途一行 ---- */
+/* 五行共用一套列（名字、轨道、「输入」、数、「输出」、数、占比）：数大到哪一行变宽，各行一起变，轨道一样宽、横条的长短能比、数对得齐。
+   列和列之间隔多远不一样，写在各格自己的左右边距上 */
+.tf-use {
+  display: grid;
+  /* 末一列的 58 是占比的 44 加它左边的 14 */
+  grid-template-columns: 64px minmax(0, 1fr) repeat(4, auto) 58px;
+  padding: var(--ll-space-12) var(--ll-space-14);
+}
+.tf-use-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  /* 不算分隔线 */
+  box-sizing: content-box;
+  height: 37px;
+}
+.tf-use-row + .tf-use-row {
+  border-top: 1px solid var(--ll-line);
+}
+.tf-use-name {
+  font-size: var(--ll-text-md);
+  color: var(--ll-fg);
+  white-space: nowrap;
+}
+.tf-use-track {
+  margin-left: var(--ll-space-14);
+}
+.tf-use-bar {
+  display: flex;
+  height: 10px;
+  border-radius: var(--ll-radius-full);
+  overflow: hidden;
+}
+.tf-use-bar > i {
+  min-width: 0;
+  background: var(--today-k);
+}
+.tf-use-nums {
+  display: contents;
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-md);
+  line-height: 1.3;
+  color: var(--ll-fg-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tf-use-label {
+  /* 各格竖直居中；小一号的字往上收一点，和旁边的数落在差不多同一条基线上 */
+  margin-bottom: var(--ll-space-2);
+  color: var(--ll-fg-dim);
+  font-family: var(--ll-font-ui);
+  font-size: var(--ll-text-sm);
+}
+.tf-use-label:first-child {
+  margin-left: var(--ll-space-14);
+}
+.tf-use-label ~ .tf-use-label {
+  margin-left: var(--ll-space-12);
+}
+/* 数和前后隔一个等宽字的空格（跟着字走，不是间距刻度里的值，用变量写） */
+.tf-use-nums > .ta-num {
+  min-width: 62px;
+  --tf-use-space: 1ch;
+  margin: 0 var(--tf-use-space);
+}
+.tf-use-nums > .ta-num:last-child {
+  min-width: 54px;
+  margin-right: 0;
+}
+.tf-use-pct {
+  margin-left: var(--ll-space-14);
+  font-size: var(--ll-text-sm);
+  color: var(--ll-fg-dim);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* 列宽只按最终的数撑（.ta-num-size）：滚动途中的数不占地方，靠右叠在上面，列宽不跟着抖 */
+.tf-use-row .ta-num {
+  position: relative;
+}
+.tf-use-row .ta-num-live {
+  position: absolute;
+  top: 0;
+  right: 0;
+}

@@ -89,6 +89,18 @@ export class Tw {
     this.dur = remain > 0 ? Math.max(remain, upd.dur) : upd.dur;
     this.ease = upd.ease;
   }
+  /** 挂上时就从 0 走一遍（点切换换了一张图）：不看入场的钟，从现在起等 cue.delay。入场还没开始时什么也不做 */
+  enter(clock: TwClock, target: number, cue: Cue, now: number) {
+    if (!clock.started) return;
+    this.epoch = clock.epoch;
+    this.late = true;
+    this.phase = 'run';
+    this.from = clock.instant ? target : 0;
+    this.to = target;
+    this.start = clock.instant ? now : now + cue.delay;
+    this.dur = clock.instant ? 0 : cue.dur;
+    this.ease = cue.ease;
+  }
   /** 直接到位，不走：值的变化不是新数据（卡片里每小时画几根换了、对应的根换了意思）时用。入场还没开始时什么也不做（那时本来就是 pre） */
   jump(clock: TwClock, target: number, now: number) {
     if (!clock.started) return;
