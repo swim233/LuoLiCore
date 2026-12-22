@@ -76,6 +76,7 @@ import {
   mergeSource,
   modelCache,
   replyFormats,
+  titleSource,
   trackModelSecrets,
 } from './settings/runtime.js';
 import {
@@ -94,6 +95,7 @@ import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
 import { createToolCatalog, type ToolCatalog } from './toolbox.js';
 import { createTimeZoneControl, followTimeZone, serverTimeZone } from './time-zone.js';
+import { createTitles } from './titles.js';
 import { startOfDay } from './today.js';
 import { createViews } from './views.js';
 import { lastSeqs, openWebState, type WebState } from './web-state.js';
@@ -367,7 +369,7 @@ const taskService = createTaskService({
 const replyActive = (replyId: string) => workers.active(replyId);
 const memoryService = createMemoryService({ storage: observed, logger, active: replyActive });
 
-// 插件经 ctx 用的存储、任务、记忆（ADR-0030）。网页会话的标题在网页状态打开以后才有
+// 插件经 ctx 用的存储、任务、记忆（ADR-0030）。web.db 里的标题在网页状态打开以后才有
 coreReady({
   storage: observed,
   tasks: taskService,
@@ -777,6 +779,19 @@ sessions.onReply(workers.replyListener);
 settings.subscribe(() => void workers.settingsChanged());
 // 回复结束时通知插件
 sessions.onReply(host.extensions.replyListener);
+// 网页、CLI 会话的回复完成以后，在后台生成标题（titles.ts）
+const titles =
+  webState && relay
+    ? createTitles({
+        storage: observed,
+        webState,
+        prompts,
+        settings: titleSource(settings, modelOf),
+        logger,
+        notify: relay.onChange,
+      })
+    : undefined;
+if (titles) sessions.onReply(titles.replyListener);
 sessionsReady(sessions);
 
 // 网页会话与 CLI 会话的对话：发消息、排队与补回复、重试（只有网页）、中止。只在开网页服务时有
@@ -809,7 +824,7 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   workers.close();
   await sessions.close(0);
   await workers.settled();
-  await captioner.close();
+  await Promise.all([captioner.close(), titles?.close()]);
   avatars?.close();
   webState?.close();
   await closeServices();
@@ -1044,8 +1059,8 @@ const stop = async () => {
   // 不再取头像：清掉排队的；正在取的那一个在 Telegram 关掉连接池时以出错结束、不记（web.db 关之前等它）
   avatars?.close();
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
-  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止
-  await Promise.all([telegram?.stop(), sessions.close(), captioner.close()]);
+  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止；标题也是
+  await Promise.all([telegram?.stop(), sessions.close(), captioner.close(), titles?.close()]);
   // 中止的 worker（后台的、跟着回复的）记完账
   await workers.settled();
   // 网页里中止的回复：abort 段写进响应再断开，网页显示「已中止」

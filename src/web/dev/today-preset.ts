@@ -120,14 +120,14 @@ const sumTokens = (list: readonly TokenTotals[]): TokenTotals =>
     { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   );
 
-/** 回复以外六种用途各占总数的百分之几（命中缓存、未命中、输出），回复拿剩下的。生成标题的先是 0：面板上还没有它那一行 */
+/** 回复以外六种用途各占总数的百分之几（命中缓存、未命中、输出），回复拿剩下的 */
 const OTHER_PURPOSES = {
   summary: [5, 5, 4],
   curate: [2, 3, 2],
   caption: [0, 6, 5],
   merge: [1, 8, 3],
   worker: [4, 6, 5],
-  title: [0, 0, 0],
+  title: [0, 1, 1],
 } as const;
 
 /** 总数按用途分开：七项加起来正好是总数 */

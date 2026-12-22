@@ -132,7 +132,7 @@ describe('mergeRange', () => {
     expect(v).toMatchObject({ replies: 4, failedReplies: 2, ...tok(5470, 4200, 348) });
     expect(v.replyTiming).toEqual(today.replyTiming);
     const rows = purposeRows(v.tokensByPurpose);
-    expect(rows.map((r) => r.input + r.output)).toEqual([5818, 0, 0, 0, 0]);
+    expect(rows.map((r) => r.input + r.output)).toEqual([5818, 0, 0, 0, 0, 0]);
     /* 算在派它的会话下：各会话加起来等于总数 */
     expect(v.conversations.reduce((a, c) => a + c.inputTokens + c.outputTokens, 0)).toBe(5818);
     expect(v.conversations.find((c) => c.id === 'a')).toMatchObject(tok(5170, 4050, 318));

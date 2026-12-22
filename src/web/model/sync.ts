@@ -90,7 +90,8 @@ export function applyRow(row: ConversationRow, force = false) {
 
 /**
  * 服务刚建好的网页会话（对话的响应里先告诉了），列表还没有这一行（SSE 还没推来，不通、被缓冲时更不会来）：
- * 先放一行占位，对话好立刻切过去。消息、段、完整的这一行由 openConversation 取；SSE 推来的行、取到的行都整行换掉它
+ * 先放一行占位，对话好立刻切过去。消息、段、完整的这一行由 openConversation 取；SSE 推来的行、取到的行都整行换掉它。
+ * title 是临时标题：已经有这一行时不动它，不会把生成好的标题换回去
  */
 export function ensureConversation(id: string, title?: string) {
   if (db.conv(id)) return;

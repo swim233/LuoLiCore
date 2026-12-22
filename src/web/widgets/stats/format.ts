@@ -72,14 +72,15 @@ export function replyTimes(t: TodaySummary['replyTiming']): ReplyTimes | undefin
   };
 }
 
-type PurposeKey = 'reply' | 'summary' | 'curate' | 'caption' | 'merge';
-/** 五行在界面上的叫法，按行的顺序。worker 的并在「回复」那一行里（用户定的，以后可能单独一行） */
+type PurposeKey = 'reply' | 'summary' | 'curate' | 'caption' | 'merge' | 'title';
+/** 六行在界面上的叫法，按行的顺序。worker 的并在「回复」那一行里（用户定的，以后可能单独一行） */
 const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [
   ['reply', '回复'],
   ['summary', '摘要'],
   ['curate', '整理记忆'],
   ['caption', '描述图片'],
   ['merge', '合并记忆'],
+  ['title', '生成标题'],
 ];
 interface TokenTotals {
   inputTokens: number;
@@ -108,11 +109,11 @@ interface PurposeRow extends TokenParts {
   label: string;
   input: number;
   output: number;
-  /** 占百分之几（一位小数）：五行各自的输入加输出占五行加起来的；五个加起来正好 100，今天没有调用时都是 0 */
+  /** 占百分之几（一位小数）：六行各自的输入加输出占六行加起来的；六个加起来正好 100，今天没有调用时都是 0 */
   share: number;
 }
 /**
- * 「token 消耗分布」的五行：回复（含 worker）、摘要、整理记忆、描述图片、合并记忆；缺的用途（旧的核心服务没给的）按 0 算
+ * 「token 消耗分布」的六行：回复（含 worker）、摘要、整理记忆、描述图片、合并记忆、生成标题；缺的用途（旧的核心服务没给的）按 0 算
  */
 export function purposeRows(
   by: Partial<Record<PurposeKey | 'worker', Partial<TokenTotals>>> | undefined,

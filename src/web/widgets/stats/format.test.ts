@@ -84,26 +84,35 @@ describe('replyTimes：耗时的合计除成平均', () => {
 });
 
 describe('purposeRows：token 消耗分布', () => {
-  it('回复、摘要、整理记忆、描述图片、合并记忆五行，占比是各自的输入加输出，加起来正好 100', () => {
+  it('回复、摘要、整理记忆、描述图片、合并记忆、生成标题六行，占比是各自的输入加输出，加起来正好 100', () => {
     const rows = purposeRows({
       reply: { inputTokens: 150_201, outputTokens: 8_023 },
       summary: { inputTokens: 42_880, outputTokens: 1_610 },
       curate: { inputTokens: 17_548, outputTokens: 658 },
       caption: { inputTokens: 9_320, outputTokens: 1_184 },
       merge: { inputTokens: 6_300, outputTokens: 940 },
+      title: { inputTokens: 2_310, outputTokens: 80 },
     });
-    expect(rows.map((r) => r.label)).toEqual(['回复', '摘要', '整理记忆', '描述图片', '合并记忆']);
+    expect(rows.map((r) => r.label)).toEqual([
+      '回复',
+      '摘要',
+      '整理记忆',
+      '描述图片',
+      '合并记忆',
+      '生成标题',
+    ]);
     expect(rows.map((r) => [r.input, r.output])).toEqual([
       [150_201, 8_023],
       [42_880, 1_610],
       [17_548, 658],
       [9_320, 1_184],
       [6_300, 940],
+      [2_310, 80],
     ]);
-    expect(rows.map((r) => r.share)).toEqual([66.3, 18.7, 7.6, 4.4, 3]);
+    expect(rows.map((r) => r.share)).toEqual([65.6, 18.5, 7.5, 4.4, 3, 1]);
     expect(Math.round(rows.reduce((n, r) => n + r.share, 0) * 10)).toBe(1000);
   });
-  it('worker 的并在「回复」那一行里：仍是五行，加起来等于总数，占比照合并以后的算', () => {
+  it('worker 的并在「回复」那一行里：仍是六行，加起来等于总数，占比照合并以后的算', () => {
     const rows = purposeRows({
       reply: { inputTokens: 80, cacheReadTokens: 50, outputTokens: 20 },
       worker: { inputTokens: 250, cacheReadTokens: 200, outputTokens: 50 },
@@ -115,10 +124,11 @@ describe('purposeRows：token 消耗分布', () => {
       ['整理记忆', 0, 0],
       ['描述图片', 0, 0],
       ['合并记忆', 0, 0],
+      ['生成标题', 0, 0],
     ]);
     expect(rows[0]).toMatchObject({ hit: 250, miss: 80, out: 70, share: 80 });
   });
-  it('旧的核心服务没给描述图片、合并记忆：这两行按 0 算，别的三种照旧', () => {
+  it('旧的核心服务没给描述图片、合并记忆、生成标题：这三行按 0 算，别的三种照旧', () => {
     const rows = purposeRows({
       reply: { inputTokens: 90, outputTokens: 10 },
       summary: { inputTokens: 40, outputTokens: 10 },
@@ -130,8 +140,9 @@ describe('purposeRows：token 消耗分布', () => {
       ['整理记忆', 50],
       ['描述图片', 0],
       ['合并记忆', 0],
+      ['生成标题', 0],
     ]);
-    expect(rows.map((r) => r.share)).toEqual([50, 25, 25, 0, 0]);
+    expect(rows.map((r) => r.share)).toEqual([50, 25, 25, 0, 0, 0]);
   });
 });
 

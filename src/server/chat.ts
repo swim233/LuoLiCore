@@ -31,7 +31,7 @@ import type { WebState } from './web-state.js';
 export const maxFiles = 10;
 /** 一条消息的文字最多多少个字符 */
 export const maxTextChars = 50_000;
-/** 网页会话的标题取第一句的前几个字 */
+/** 新会话的临时标题取第一句的前几个字 */
 const titleChars = 16;
 /**
  * 回复因为发起它的请求断开而中止、又有排队的补回复时，先等这么久再开始补回复：关掉页面时，
@@ -559,12 +559,10 @@ export function createChats({
       let title: string | undefined;
       if (conversationId === undefined) {
         conversationId = await storage.createConversation({ platform });
-        // 网页会话的标题只给面板看，存在 web.db；CLI 会话没有标题
-        if (platform === 'web') {
-          title = titleOf(text);
-          webState.setTitle(conversationId, title);
-          notify({ type: 'conversation', conversationId });
-        }
+        // 先用第一句的开头当标题，存在 web.db；回复完成以后在后台换成生成的（见 titles.ts）
+        title = titleOf(text);
+        webState.setTitle(conversationId, title);
+        notify({ type: 'conversation', conversationId });
         logger.info({ conversationId, platform }, 'chat.created');
       } else {
         const rejected = await check(
@@ -948,7 +946,7 @@ function relayChunks(
 }
 
 /**
- * 网页会话的标题：第一句的前 titleChars 个字（空白合成一个空格），超出加「…」；
+ * 新会话的临时标题：第一句的前 titleChars 个字（空白合成一个空格），超出加「…」；
  * 没有文字（只有图片）时为「图片」
  */
 function titleOf(text: string | undefined): string {

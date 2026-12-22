@@ -110,8 +110,8 @@ export type ConversationRow = {
   platform: string;
   kind: ConversationKind;
   /**
-   * 群名；私聊为「与 某人 的私聊」；网页会话为发出第一句时取的标题（存在 web.db，只给面板显示，
-   * 不进 prompt）；CLI 会话没有标题
+   * 群名；私聊为「与 某人 的私聊」；网页、CLI 会话先是第一句的开头，生成好了换成生成的标题（存在 web.db，
+   * 只给人看，不进 prompt）。早期建的 CLI 会话没有
    */
   title?: string;
   /** 平台里的会话 id（Telegram 的 chat id）；CLI、网页没有 */
@@ -696,8 +696,8 @@ export type LiveEvent =
  * - 发消息：platform（哪种会话：'web' 或 'cli'，不写时是 'web'）、conversationId（新会话不带，服务
  *   按 platform 新建）、text、files（先用 POST /api/files 上传得到的 luoli-file: 地址，最多 10 个）；
  *   text 与 files 至少有一样。消息马上写进历史。
- *   - 网页：发言人是 LUOLI_WEB_NAME，请求不带 author（带了 400）；新会话记下标题（存在 web.db）。
- *   - CLI：author 必须有（发言人的名字，去掉首尾空白后不能是空的，否则 400）；会话没有标题。
+ *   - 网页：发言人是 LUOLI_WEB_NAME，请求不带 author（带了 400）。
+ *   - CLI：author 必须有（发言人的名字，去掉首尾空白后不能是空的，否则 400）。
  *   - 已有的会话，平台必须和 platform 一样（网页不能往 CLI 会话里发，反过来也不行，Telegram 的会话
  *     都不行），不一样 400。
  *   - 这个会话空闲：开始回复，回复的流就在这个响应里。
@@ -715,7 +715,7 @@ export type LiveEvent =
  *   标签页、只有一条），取消补回复。发起当前回复的请求断开而回复中止、又有排队时，服务先等 300
  *   毫秒再决定（同一个页面的几个请求是先后几毫秒断开的）。要同时中止当前回复并取消补回复，
  *   用 POST /api/chat/:id/abort。
- * 每个响应的第一段是 data-conversation（会话 id、这条消息的序号、新网页会话的标题）；响应头
+ * 每个响应的第一段是 data-conversation（会话 id、这条消息的序号、新会话的临时标题）；响应头
  * X-Conversation-Id 也是会话 id。流里的错误文字（error 段、工具出错的 errorText）抹掉了 API key 与
  * Telegram token（含它们在 JSON 里转义后的写法），写成 ***。
  * 出错：400 参数不对、图片不在、平台不对，404 会话不存在，409 见上，503 服务正在退出，都是
@@ -745,7 +745,7 @@ export type ChatData = MessageData & {
     conversationId: string;
     /** 发出的这条消息的序号；重试时没有 */
     seq?: number;
-    /** 新建的网页会话：标题（前 16 个字，超出加「…」；只有图片时为「图片」）。CLI 会话没有 */
+    /** 新建的会话：临时标题（第一句的前 16 个字，超出加「…」；只有图片时为「图片」） */
     title?: string;
   };
   /** 这条消息在排队：当前回复结束后补一次回复（补回复的流也会接在这个响应里，除非又有新的排进来） */
@@ -877,7 +877,7 @@ export type TaskRow = TaskBrief & {
     id: string;
     platform: string;
     kind: ConversationKind;
-    /** 同会话列表的 title（网页会话取 web.db 里的标题） */
+    /** 同会话列表的 title */
     title?: string;
   };
   /**

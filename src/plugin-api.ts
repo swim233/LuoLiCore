@@ -286,7 +286,7 @@ export type ConversationInfo = {
   readonly id: string;
   /** telegram、web、cli */
   readonly platform: string;
-  /** 标题：Telegram 群的群名、网页会话的标题；没有时没有 */
+  /** 标题：Telegram 群的群名、网页和 CLI 会话的标题（回复完成后可能换成生成的）；没有时没有 */
   readonly title?: string;
   /** Telegram 的聊天 id（群是负数，私聊是对方的用户 id）；别的平台没有 */
   readonly chatId?: string;

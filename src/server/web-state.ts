@@ -14,8 +14,8 @@ CREATE TABLE read_marks (
 `,
   `
 CREATE TABLE titles (
-  conversation_id TEXT PRIMARY KEY,  -- 网页会话的 id（核心的会话 id）
-  title           TEXT NOT NULL,     -- 发出第一句时取的标题，只给面板显示，不进 prompt
+  conversation_id TEXT PRIMARY KEY,  -- 网页、CLI 会话的 id（核心的会话 id）
+  title           TEXT NOT NULL,     -- 先是第一句的开头，生成好了换成生成的；只给人看，不进 prompt
   created_at      TEXT NOT NULL
 );
 `,
@@ -66,7 +66,14 @@ CREATE TABLE passkey_user (
 -- 用通行密钥登录的：哪一把（凭据 id）；删掉那一把时用它建的登录跟着删
 ALTER TABLE logins ADD COLUMN passkey_id TEXT;
 `,
+  // 生成标题还能试几次：升级时已有的会话不补，都是 0
+  `
+ALTER TABLE titles ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+`,
 ];
+
+/** 新的会话生成标题最多试几次：没有主题、生成失败各算一次 */
+const maxTitleTries = 3;
 
 const schemaVersion = migrations.length;
 
@@ -93,10 +100,16 @@ export type WebState = {
   readSeq(conversationId: string): number;
   /** 把已读位置往前推到 seq；不比现在的大时不变。返回之后的位置 */
   advanceRead(conversationId: string, seq: number): number;
-  /** 网页会话的标题；没有记过时为 undefined */
+  /** 会话的标题：网页、CLI 会话的；没有记过时（Telegram 会话、早期建的 CLI 会话）为 undefined */
   title(conversationId: string): string | undefined;
-  /** 记下网页会话的标题（已有的照样覆盖） */
+  /** 记下新会话的临时标题，之后可以试着生成（见 titleTries）；已有的只覆盖标题 */
   setTitle(conversationId: string, title: string): void;
+  /** 这个会话生成标题还能试几次；没有记过标题的、已经生成好的为 0 */
+  titleTries(conversationId: string): number;
+  /** 标题生成好了：换上它，以后不再生成 */
+  finishTitle(conversationId: string, title: string): void;
+  /** 这一次没有生成出标题：还能试的次数减一 */
+  missTitle(conversationId: string): void;
   /** 一个对象的头像的记录（按主键查一行）；还没取过时为 undefined */
   avatar(platform: string, id: string): AvatarRecord | undefined;
   /** 有头像的全部记录 */
@@ -162,10 +175,16 @@ export async function openWebState(
      WHERE excluded.seq > read_marks.seq`,
   );
   const readSeq = (conversationId: string) => Number(readMark.get(conversationId)?.seq ?? 0);
-  const titleOf = db.prepare('SELECT title FROM titles WHERE conversation_id = ?');
+  const titleRow = db.prepare('SELECT title, tries FROM titles WHERE conversation_id = ?');
   const writeTitle = db.prepare(
-    `INSERT INTO titles (conversation_id, title, created_at) VALUES (?, ?, ?)
+    `INSERT INTO titles (conversation_id, title, created_at, tries) VALUES (?, ?, ?, ${maxTitleTries})
      ON CONFLICT (conversation_id) DO UPDATE SET title = excluded.title`,
+  );
+  const finishTitle = db.prepare(
+    'UPDATE titles SET title = ?, tries = 0 WHERE conversation_id = ?',
+  );
+  const missTitle = db.prepare(
+    'UPDATE titles SET tries = tries - 1 WHERE conversation_id = ? AND tries > 0',
   );
 
   const avatarColumns = 'platform, subject_id, kind, file, file_key, checked_at, failed';
@@ -189,11 +208,18 @@ export async function openWebState(
       return readSeq(conversationId);
     },
     title(conversationId) {
-      const row = titleOf.get(conversationId);
+      const row = titleRow.get(conversationId);
       return row ? String(row.title) : undefined;
     },
     setTitle(conversationId, title) {
       writeTitle.run(conversationId, title, new Date().toISOString());
+    },
+    titleTries: (conversationId) => Number(titleRow.get(conversationId)?.tries ?? 0),
+    finishTitle(conversationId, title) {
+      finishTitle.run(title, conversationId);
+    },
+    missTitle(conversationId) {
+      missTitle.run(conversationId);
     },
     avatar(platform, id) {
       const row = avatarOf.get(platform, id);

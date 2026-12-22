@@ -73,7 +73,7 @@ export type ServerConfig = {
   /**
    * 网页服务；LUOLI_WEB=off 时为 undefined。
    * port：LUOLI_WEB_PORT，默认 7310。只监听 127.0.0.1。
-   * dbPath：网页面板自己的状态（已读位置、网页会话的标题）存在这个 SQLite 文件里，LUOLI_WEB_DB，
+   * dbPath：网页面板自己的状态（已读位置、网页和 CLI 会话的标题）存在这个 SQLite 文件里，LUOLI_WEB_DB，
    * 默认为数据库所在目录下的 web.db。
    * publicUrl：公网地址（ADR-0034），LUOLI_PUBLIC_URL；没设时没有，只认本机来的请求。
    * cliTokenPath：CLI 的令牌文件，数据库所在目录下的 cli-token（ADR-0034），每次启动时写一个新的

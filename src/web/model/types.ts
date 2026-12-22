@@ -34,7 +34,7 @@ export type {
 export type MessageEvent = ServerMessageEvent;
 export type ConvKind = ConversationKind;
 
-/** 会话：服务给的一行，标题一定有（CLI 会话服务没有标题，按种类给个说法） */
+/** 会话：服务给的一行，标题一定有（服务没给的按种类给个说法，见 db.ts 的 defaultTitle） */
 export type Conversation = Omit<ConversationRow, 'title'> & { title: string };
 /** 一条消息：整条 UI 消息，加工具结果的长度与图片的信息 */
 export type MsgRow = ApiMessage;

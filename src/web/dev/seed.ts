@@ -1253,6 +1253,20 @@ function seedNormal() {
   U(cli, '小林', '写一首关于星星的长诗', now - 25 * HOUR);
   A(cli, '星星落进口袋里，\n口袋里装着一整个夏天，', now - 25 * HOUR + MIN, { aborted: true });
 
+  // 上面那个是早期建的，没有标题；这个有生成的标题
+  const cliTitled = server.addConv({
+    platform: 'cli',
+    kind: 'cli',
+    title: '备份脚本权限报错',
+    at: now - 28 * HOUR,
+    id: 'c-cli-titled',
+  }).id;
+  server.addSeg(cliTitled, 'first', now - 28 * HOUR, null);
+  U(cliTitled, '小林', '备份脚本一跑就说 Permission denied，怎么回事', now - 28 * HOUR);
+  A(cliTitled, '多半是脚本没有执行权限，先运行 chmod +x backup.sh 再试～', now - 28 * HOUR + MIN, {
+    usage: [1310, 768, 32],
+  });
+
   const w1 = server.addConv({
     platform: 'web',
     kind: 'web',
@@ -1419,6 +1433,17 @@ function seedNormal() {
       cache_read_tokens: 0,
       output_tokens: 610 - i * 150,
     });
+  // 生成标题也是模型调用（网页、CLI 会话的回复完成以后另发的请求）：token 按用途里有它，回复数不算
+  server.addCall({
+    conversation_id: cliTitled,
+    started_at: new Date(t0 + span * 0.45).toISOString(),
+    duration_ms: 480,
+    outcome: 'completed',
+    purpose: 'title',
+    input_tokens: 230,
+    cache_read_tokens: 0,
+    output_tokens: 8,
+  });
   for (let i = 0; i < 2; i++)
     server.addCall({
       conversation_id: ball,

@@ -247,6 +247,28 @@ const abortRun = (run: Run) => {
   for (const w of [...run.wake]) w();
 };
 
+/** 还没生成标题的会话：开发模式里新建的网页会话 */
+const untitled = new Set<string>();
+/** 新会话第一次回复完成以后过一会儿换上标题（真的服务在后台让模型生成，这里是写死的），另记一次模型调用 */
+function giveTitle(convId: string) {
+  if (!untitled.delete(convId)) return;
+  const started = Date.now();
+  setTimeout(() => {
+    if (!server.has(convId)) return;
+    server.setTitle(convId, '演示用的标题');
+    server.addCall({
+      conversation_id: convId,
+      started_at: new Date(started).toISOString(),
+      duration_ms: Date.now() - started,
+      outcome: 'completed',
+      purpose: 'title',
+      input_tokens: 210,
+      cache_read_tokens: 0,
+      output_tokens: 8,
+    });
+  }, 1200);
+}
+
 /** 一次回复：流里写思考、工具、文字，「此刻」的实时事件同时推；结束时写进历史，再看有没有排队的补回复 */
 async function runReply(convId: string, sink: Sink, again = false, tasks?: LiveTask[]) {
   const st = stateOf(convId);
@@ -327,6 +349,7 @@ async function runReply(convId: string, sink: Sink, again = false, tasks?: LiveT
     if (how === 'completed') {
       w({ type: 'finish', messageMetadata: { usage } as never });
       if (row) mockLive.lastReply = { conversationId: convId, at: row.createdAt };
+      giveTitle(convId);
     } else if (how === 'aborted') w({ type: 'abort' });
     mockLive.end(
       convId,
@@ -568,7 +591,7 @@ function handle(body: ChatRequest): ReadableStream<UIMessageChunk> {
     if (!failed && !(last && st.retryAfter === last.seq))
       throw httpError(409, '最后一条不是出错的回复，不用重试');
   } else {
-    // 消息先写进历史（服务把它推给面板）；新会话同时建，标题取第一句的前 16 个字（只有图片叫「图片」）
+    // 消息先写进历史（服务把它推给面板）；新会话同时建，先用第一句的前 16 个字当标题（只有图片叫「图片」），回复完成以后换掉
     const text = body.text?.trim() ?? '';
     if (!convId) {
       const cs = chars(text);
@@ -576,6 +599,7 @@ function handle(body: ChatRequest): ReadableStream<UIMessageChunk> {
       server.batch(() => {
         convId = server.addConv({ platform: 'web', kind: 'web', title }).id;
         server.addSeg(convId, 'first', Date.now(), null);
+        untitled.add(convId);
       });
     }
     const fileParts: Part[] = [];
@@ -741,5 +765,6 @@ export function resetMockChat() {
     st.queue = null;
   }
   states.clear();
+  untitled.clear();
   uploaded.clear();
 }

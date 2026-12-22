@@ -448,6 +448,8 @@ describe('conversations', () => {
     });
     const web = await service.storage.createConversation({ platform: 'web' });
     service.webState.setTitle(web, '读书笔记');
+    const cli = await service.storage.createConversation({ platform: 'cli' });
+    service.webState.setTitle(cli, '部署脚本报错');
 
     const info = await ctx().conversations.get(group);
     expect(info).toEqual({
@@ -468,10 +470,11 @@ describe('conversations', () => {
       segments: 1,
       createdAt: expect.any(String),
     });
+    expect(await ctx().conversations.get(cli)).toMatchObject({ title: '部署脚本报错' });
     expect(await ctx().conversations.get('nosuch')).toBeUndefined();
 
     const all = await ctx().conversations.list();
-    expect(all.map((entry) => entry.id)).toEqual([group, web]);
+    expect(all.map((entry) => entry.id)).toEqual([group, web, cli]);
     expect((await ctx().conversations.list({ platform: 'web' })).map((entry) => entry.id)).toEqual([
       web,
     ]);

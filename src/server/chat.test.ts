@@ -331,15 +331,15 @@ describe('网页会话：发消息', () => {
 });
 
 describe('CLI 会话', () => {
-  it('新建：平台是 cli，发言人是请求里的名字，没有标题（data-conversation 不带，列表里也没有）', async () => {
-    const { chat, history, request, webState } = await setup(scripted(answer('你好，Bob')));
+  it('新建：平台是 cli，发言人是请求里的名字，和网页会话一样记下标题', async () => {
+    const { chat, history, request } = await setup(scripted(answer('你好，Bob')));
     const sent = await chat({ platform: 'cli', author: '  Bob ', text: '在吗' });
     await sent.end();
     const id = sent.response.headers.get('x-conversation-id')!;
 
     expect(sent.chunks[0]).toEqual({
       type: 'data-conversation',
-      data: { conversationId: id, seq: 1 },
+      data: { conversationId: id, seq: 1, title: '在吗' },
       transient: true,
     });
     expect(sent.text()).toBe('你好，Bob');
@@ -349,10 +349,8 @@ describe('CLI 会话', () => {
       await request('/api/conversations')
     ).json()) as ConversationsResponse;
     expect(conversations).toEqual([
-      expect.objectContaining({ id, platform: 'cli', kind: 'cli', messages: 2 }),
+      expect.objectContaining({ id, platform: 'cli', kind: 'cli', title: '在吗', messages: 2 }),
     ]);
-    expect(conversations[0]).not.toHaveProperty('title');
-    expect(webState.title(id)).toBeUndefined();
   });
 
   it('接着发：同一个 CLI 会话，名字可以每次不同', async () => {

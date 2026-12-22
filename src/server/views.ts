@@ -93,7 +93,7 @@ export function createViews({
 }: {
   storage: Storage;
   fileStore: FileStore;
-  webState: Omit<WebState, 'auth'>;
+  webState: Omit<WebState, 'auth' | 'titleTries' | 'finishTitle' | 'missTitle'>;
   /** 头像（见 avatars.ts）：会话行的头像、GET /api/avatars；不给时都没有 */
   avatars?: Pick<Avatars, 'src' | 'all'>;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
@@ -142,9 +142,8 @@ export function createViews({
       id: overview.id,
       platform: overview.platform,
       kind,
-      // 网页会话的标题只在 web.db 里（只给面板显示，不进 prompt）
-      title:
-        (overview.platform === 'web' ? webState.title(overview.id) : undefined) ?? overview.title,
+      // 网页、CLI 会话的标题在 web.db 里（只给人看，不进 prompt）；核心里的是群名、私聊的名称
+      title: webState.title(overview.id) ?? overview.title,
       platformConversationId: overview.platformConversationId,
       createdAt: overview.createdAt,
       lastAt: last?.createdAt ?? overview.createdAt,
@@ -269,15 +268,14 @@ export function createViews({
     };
   }
 
-  /** 任务的一行；会话的标题同会话列表（网页会话取 web.db 里的） */
+  /** 任务的一行；会话的标题同会话列表 */
   async function taskRow(task: Task, overviews: Map<string, ConversationOverview | undefined>) {
     if (!overviews.has(task.conversationId)) {
       overviews.set(task.conversationId, await storage.overview(task.conversationId));
     }
     const overview = overviews.get(task.conversationId);
     const platform = overview?.platform ?? '';
-    const title =
-      (platform === 'web' ? webState.title(task.conversationId) : undefined) ?? overview?.title;
+    const title = webState.title(task.conversationId) ?? overview?.title;
     const { author } = task.source;
     const monitor = monitorView(task);
     const row: TaskRow = {
@@ -436,7 +434,7 @@ export function createViews({
         ...(summary.replyTiming && { replyTiming: summary.replyTiming }),
         conversations: summary.byConversation.map(({ conversationId, title, ...counts }) => ({
           id: conversationId,
-          // 网页会话没有核心的标题，用 web.db 里的
+          // 网页、CLI 会话没有核心的标题，用 web.db 里的
           title: title ?? webState.title(conversationId),
           ...counts,
         })),

@@ -64,7 +64,7 @@ export type CoreAccess = {
   >;
   tasks: Pick<TaskService, 'createByPlugin' | 'cancelByPlugin' | 'pluginEvent' | 'readFeed'>;
   memories: Pick<MemoryService, 'plugin'>;
-  /** 网页会话的标题（存在 web.db 里）；没开网页服务时不给 */
+  /** web.db 里的标题（网页、CLI 会话的）；没开网页服务时不给 */
   webTitle?: (conversationId: string) => string | undefined;
 };
 
@@ -129,8 +129,7 @@ function telegramFailure(reason: PluginSendFailure, failedText: string): string 
 }
 
 /**
- * 一个会话的概况（给插件看的样子，ctx.conversations 和回复前的钩子、事件共用）；没有这个会话时 undefined。网页会话的
- * 标题在 web.db 里
+ * 一个会话的概况（给插件看的样子，ctx.conversations 和回复前的钩子、事件共用）；没有这个会话时 undefined
  */
 export async function conversationInfo(
   access: Pick<CoreAccess, 'storage' | 'webTitle'>,
@@ -141,13 +140,12 @@ export async function conversationInfo(
   return overview && infoOf(access, overview);
 }
 
-/** 一个会话的概况（给插件看的样子）：网页会话的标题取 web.db 里的，没有时同别的会话取存储里的 */
+/** 一个会话的概况（给插件看的样子）：标题先取 web.db 里的，没有时取存储里的（群名、私聊的名称） */
 function infoOf(
   access: Pick<CoreAccess, 'webTitle'>,
   overview: ConversationOverview,
 ): ConversationInfo {
-  const webTitle = overview.platform === 'web' ? access.webTitle?.(overview.id) : undefined;
-  const title = webTitle ?? overview.title;
+  const title = access.webTitle?.(overview.id) ?? overview.title;
   const chatId =
     overview.platform === 'telegram' && overview.platformConversationId !== undefined
       ? overview.platformConversationId

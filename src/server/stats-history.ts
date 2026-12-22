@@ -16,7 +16,7 @@ export async function statsHistory({
   now,
 }: {
   storage: Pick<Storage, 'firstCallAt' | 'callTotals'>;
-  /** 核心没有标题的会话（网页会话）的标题 */
+  /** 核心没有标题的会话（网页、CLI 会话）的标题 */
   titleOf: (conversationId: string) => string | undefined;
   timeZone: string;
   now: Date;

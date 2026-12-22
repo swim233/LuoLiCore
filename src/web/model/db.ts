@@ -26,7 +26,7 @@ export interface MsgInfo {
 type TaskLoad =
   { state: 'loading' | 'ready' } | { state: 'error'; status: number; message: string };
 
-/** 没有标题的会话（CLI）按种类给个说法 */
+/** 没有标题的会话（早期建的 CLI 会话）按种类给个说法 */
 export function defaultTitle(kind: Conversation['kind']): string {
   return (
     { group: '群聊', private: '私聊', cli: 'CLI 会话', web: '网页会话', other: '会话' }[kind] ??
