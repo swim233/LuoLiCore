@@ -256,7 +256,8 @@ export type PluginCommand = {
   readonly description: string;
   /**
    * 仅限 owner（在核心服务的设置里填写的那个 Telegram 用户）执行：在 Telegram 的群里、私聊里，别人发了都不执行，
-   * 由核心服务回一句；没有填写 owner 时谁都不能执行。CLI 不受限制。不写时谁都能执行
+   * 由核心服务回一句；没有填写 owner 时谁都不能执行。Telegram 的指令菜单里也只有 owner 看得到。CLI 不受限制。
+   * 不写时谁都能执行
    */
   readonly ownerOnly?: boolean;
   /** 返回的文字作为回复发出（Telegram 里引用指令那条消息，排版同她的回复）；不返回、返回空白时不回复 */

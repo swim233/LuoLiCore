@@ -88,9 +88,9 @@ describe('注册和执行', () => {
 
     expect(commands.has('hello')).toBe(true);
     expect(commands.list()).toEqual([
-      { name: 'hello', description: '打个招呼', plugin: 'greeter' },
-      { name: 'quiet', description: '不回', plugin: 'greeter' },
-      { name: 'blank', description: '回空白', plugin: 'greeter' },
+      { name: 'hello', description: '打个招呼', plugin: 'greeter', ownerOnly: false },
+      { name: 'quiet', description: '不回', plugin: 'greeter', ownerOnly: false },
+      { name: 'blank', description: '回空白', plugin: 'greeter', ownerOnly: false },
     ]);
     expect(await commands.run('hello', request('世界'))).toEqual({ ok: true, text: '你好，世界' });
     expect(seen).toEqual([
@@ -213,6 +213,11 @@ describe('仅限 owner 的指令（ownerOnly）', () => {
     });
     const other = { ...request(), isOwner: false };
 
+    expect(commands.list().map(({ name, ownerOnly }) => [name, ownerOnly])).toEqual([
+      ['restart', true],
+      ['open', false],
+      ['plain', false],
+    ]);
     expect(await commands.run('restart', other)).toEqual({
       ok: false,
       error: '没有足够的权限这么做',

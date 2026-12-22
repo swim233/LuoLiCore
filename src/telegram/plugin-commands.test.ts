@@ -21,31 +21,19 @@ const otherGroup: TelegramChat = { id: -1002, type: 'supergroup', title: '别的
 // alice 是 owner（见 testTelegramSettings）
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
 const bob: TelegramUser = { id: 22, is_bot: false, first_name: 'Bob' };
-const builtinMenu = [
-  { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
-  { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
-  { command: 'usage', description: '查看上下文的占用情况' },
-];
 
 type Run = Parameters<TelegramPluginCommands['run']>[1] & { name: string };
 
 /**
  * 测试里的插件指令：/hello 回它拿到的参数；/quiet 不回；/boom 失败；/slow 到时；/admin 仅限 owner；/hold 等到被
- * 中止（中止了不回）。
- * list 是指令菜单里的（测试能改）
+ * 中止（中止了不回）
  */
 function fakeCommands() {
   const runs: Run[] = [];
   const holds: Array<() => void> = [];
-  const state = {
-    list: [{ name: 'hello', description: '打个招呼' }] as Array<{
-      name: string;
-      description: string;
-    }>,
-  };
-  const commands: TelegramPluginCommands & { list(): typeof state.list } = {
+  const commands: TelegramPluginCommands & { list(): [] } = {
     has: (name) => ['hello', 'quiet', 'boom', 'slow', 'admin', 'hold'].includes(name),
-    list: () => state.list,
+    list: () => [],
     async run(name, request) {
       runs.push({ name, ...request });
       if (name === 'hello') return { ok: true, text: `你好，**${request.args || '大家'}**` };
@@ -66,7 +54,7 @@ function fakeCommands() {
         : { ok: true, text: '等到了' };
     },
   };
-  return { commands, runs, holds, state };
+  return { commands, runs, holds };
 }
 
 const running: Array<() => Promise<void>> = [];
@@ -92,7 +80,6 @@ async function start({
     logger,
     storage,
     commands: fake.commands,
-    menuDelay: 50,
   });
   running.push(close);
   return { api, app, storage, entries, settings, stop, model, ...fake };
@@ -273,41 +260,6 @@ describe('认插件的指令、执行、回一句', () => {
     expect(pluginLogs(entries).map(({ command, result }) => [command, result])).toEqual([
       ['hello', 'stale'],
       ['hold', 'aborted'],
-    ]);
-  });
-});
-
-describe('指令菜单', () => {
-  it('启动时登记内置的和插件的；插件的指令变了，一会儿没再变就重新登记一次，没变时不登记', async () => {
-    const { api, app, state } = await start();
-    await app.commandsRegistered;
-    const menus = () =>
-      api.calls
-        .filter((call) => call.method === 'setMyCommands')
-        .map((call) => (call.body as { commands: unknown }).commands);
-    expect(menus()).toEqual([[...builtinMenu, { command: 'hello', description: '打个招呼' }]]);
-
-    state.list = [
-      { name: 'hello', description: '打个招呼' },
-      { name: 'weather', description: '查天气\n（和风天气）' },
-    ];
-    app.commandsChanged();
-    await sleep(10);
-    app.commandsChanged();
-    await sleep(120);
-    await app.menuSettled();
-    // 没变：不登记
-    app.commandsChanged();
-    await sleep(120);
-    await app.menuSettled();
-
-    expect(menus()).toEqual([
-      [...builtinMenu, { command: 'hello', description: '打个招呼' }],
-      [
-        ...builtinMenu,
-        { command: 'hello', description: '打个招呼' },
-        { command: 'weather', description: '查天气 （和风天气）' },
-      ],
     ]);
   });
 });

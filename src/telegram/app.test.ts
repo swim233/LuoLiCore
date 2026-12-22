@@ -1964,11 +1964,6 @@ describe('指令（经过真的适配器）', () => {
     text,
     entities: entity(text),
   });
-  const menu = [
-    { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
-    { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
-    { command: 'usage', description: '查看上下文的占用情况' },
-  ];
 
   it('带 bot_command 实体的 /compact、/clear@本bot：群里和私聊里各恰好处理一次（只当指令，不当普通消息）', async () => {
     const model = replying('群里的摘要', '收到', '私聊的摘要');
@@ -2149,57 +2144,6 @@ describe('指令（经过真的适配器）', () => {
     expect(sends(api)).toEqual([]);
     expect(model.doStreamCalls).toHaveLength(0);
     expect(entries.map((e) => e.msg)).not.toContain('telegram.command');
-  });
-
-  it('启动后登记指令菜单一次：三条指令，不带范围和语言', async () => {
-    const { api, app, entries } = await start(replying());
-    await app.commandsRegistered;
-    await sleep(50);
-
-    expect(api.calls.filter((call) => call.method === 'setMyCommands')).toEqual([
-      { method: 'setMyCommands', token: testToken, body: { commands: menu } },
-    ]);
-    expect(entries.filter((e) => e.msg === 'telegram.commands_registered')).toEqual([
-      { level: 'info', msg: 'telegram.commands_registered', fields: { commands: 3 } },
-    ]);
-  });
-
-  it('登记不拖住启动：Bot API 还没回应时启动已经完成、照常回复', async () => {
-    let release!: () => void;
-    const { api, app, entries } = await start(replying('收到'), {
-      backlog: (api) => (release = api.holdSetCommands()),
-    });
-    let registered = false;
-    void app.commandsRegistered.then(() => (registered = true));
-
-    const [id] = api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await delivered(api);
-    expect(shown(api)).toEqual([{ kind: 'rich', text: '收到', replyTo: id }]);
-    expect(registered).toBe(false);
-
-    release();
-    await app.commandsRegistered;
-    expect(entries.map((e) => e.msg)).toContain('telegram.commands_registered');
-  });
-
-  it('登记失败（token 不对）：启动照常，日志一行，没有 token，不重试', async () => {
-    const { api, app, entries } = await start(replying('收到'), {
-      backlog: (api) => api.failSetCommands(401),
-    });
-    await app.commandsRegistered;
-
-    const failed = entries.filter((e) => e.msg === 'telegram.commands_failed');
-    expect(failed).toEqual([
-      { level: 'warn', msg: 'telegram.commands_failed', fields: { error: expect.any(String) } },
-    ]);
-    expect(JSON.stringify(entries)).not.toContain(testToken);
-    expect(entries.map((e) => e.msg)).not.toContain('telegram.commands_registered');
-
-    // 照常收消息、回复
-    api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await waitUntil(() => sends(api).length === 1);
-    await sleep(50);
-    expect(api.calls.filter((call) => call.method === 'setMyCommands')).toHaveLength(1);
   });
 });
 

@@ -9,6 +9,7 @@ import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
 import { chatPhotoOf, profilePhotoOf, type AvatarSubject, type FetchedAvatar } from './avatars.js';
 import { FileSendError, type ChatAction, type FileRequest } from './files.js';
 import type { MessageEntity } from './footer.js';
+import type { MenuCommand, MenuScope } from './menu.js';
 import { senderOf, type TelegramRaw } from './message.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
 import {
@@ -45,7 +46,9 @@ import {
  *   相册某一条的编辑不再攒成相册，按单条派发（轮询照样先攒着它一会儿）。
  * - 下载文件：公开基类的 downloadFile。
  * - 取头像（fetchAvatar，面板用）：经 telegramFetch 调 getChat、getUserProfilePhotos，下载同上。
- * - 登记指令菜单：setCommands（setMyCommands）。
+ * - 登记、撤掉指令菜单：setCommands（setMyCommands）、deleteCommands（deleteMyCommands）。过一会儿可能会好的失败
+ *   （transientFailure）按错误类的名字认（AdapterRateLimitError、NetworkError），429 要等多久取它的 retryAfter
+ *   （Telegram 给的 retry_after，秒），依赖 4.43.0 的 throwTelegramApiError，升级前要核对。
  * - 发富文本消息（postRichMessage）：直接用 telegramFetch 调 sendRichMessage，不经过 postMessage
  *   （它只在消息是 Markdown 时自己试富文本，传字符串时发普通消息）；聊天、话题、引用的参数用基类的
  *   resolveThreadId、buildChatTargetParams、buildReplyParameters 拼。失败按基类换成的错误类的名字
@@ -284,13 +287,20 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   }
 
   /**
-   * 登记 bot 的指令菜单（Bot API 的 setMyCommands），不带范围和语言：默认范围，所有人看到同一份。
-   * 会覆盖之前登记的（含在 BotFather 里设的）。出错时抛出（错误信息里没有 token）
+   * 登记给 scope 看的指令菜单（Bot API 的 setMyCommands），不分语言。会覆盖之前给它登记的（default 的含在
+   * BotFather 里设的）。出错时抛出（错误信息里没有 token）
    */
   async setCommands(
-    commands: ReadonlyArray<{ command: string; description: string }>,
+    scope: MenuScope,
+    commands: readonly MenuCommand[],
+    signal?: AbortSignal,
   ): Promise<void> {
-    await this.telegramFetch<boolean>('setMyCommands', { commands });
+    await this.telegramFetch<boolean>('setMyCommands', { commands, scope }, { signal });
+  }
+
+  /** 撤掉给 scope 登记的指令菜单（deleteMyCommands），之后看到的是更宽的那一份；没登记过也算成功。出错时抛出 */
+  async deleteCommands(scope: MenuScope, signal?: AbortSignal): Promise<void> {
+    await this.telegramFetch<boolean>('deleteMyCommands', { scope }, { signal });
   }
 
   /**
@@ -637,6 +647,25 @@ function richFailure(error: unknown): RichMessageError['kind'] | undefined {
     default:
       return undefined;
   }
+}
+
+/**
+ * 一次请求的失败是不是过一会儿可能会好的（错误类的来历见 richFailure）：429 是 rate-limit，Telegram 没有执行，给了
+ * 要等多久时带上；5xx、连不上、超时是 network，说不准执行了没有。别的（400、401、403 等）不是
+ */
+export function transientFailure(
+  error: unknown,
+): { kind: 'rate-limit' | 'network'; retryAfterMs?: number } | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (error.name === 'NetworkError') return { kind: 'network' };
+  if (error.name !== 'AdapterRateLimitError') return undefined;
+  const { retryAfter } = error as { retryAfter?: unknown };
+  return {
+    kind: 'rate-limit',
+    ...(typeof retryAfter === 'number' && retryAfter > 0
+      ? { retryAfterMs: retryAfter * 1000 }
+      : {}),
+  };
 }
 
 // 服务端说不认识这个方法：「method not found」「METHOD_NOT_FOUND」「method sendRichMessage not

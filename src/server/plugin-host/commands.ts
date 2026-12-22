@@ -61,8 +61,8 @@ export type CommandOutcome =
 export type PluginCommands = {
   /** 此刻有没有这条指令（插件正在重新安装、重新加载时也算有：run 等它做完） */
   has(name: string): boolean;
-  /** 此刻的全部指令：照插件的次序，插件里照注册的先后 */
-  list(): Array<{ name: string; description: string; plugin: string }>;
+  /** 此刻的全部指令：照插件的次序，插件里照注册的先后。ownerOnly：仅限 owner */
+  list(): Array<{ name: string; description: string; plugin: string; ownerOnly: boolean }>;
   /**
    * 执行一条指令（最多 30 秒）。signal：调用方的中止（Telegram 关闭、CLI 断开）。isOwner：发指令的人能不能用仅限
    * owner 的指令，由调用方说（Telegram 看是不是 owner，CLI 总是能），不传给插件。在这里、找到了要执行的那一条以后
@@ -195,7 +195,7 @@ export function createCommandTable<O extends { plugin: string }>({
           .filter(
             (record) => record.install.plugin === plugin && record.live && usable(record.install),
           )
-          .map(({ name, description }) => ({ name, description, plugin })),
+          .map(({ name, description, ownerOnly }) => ({ name, description, plugin, ownerOnly })),
       );
     },
     async run(name, { signal: caller, isOwner, ...request }) {

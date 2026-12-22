@@ -72,6 +72,9 @@ export type Delivered = {
 /** 让发送失败：状态码与 Telegram 的说明文字 */
 export type SendFailure = { status: number; description: string };
 
+/** 让登记、撤掉指令菜单失败；retryAfter 是 429 带的等待时间（秒，测试里可以是小数） */
+export type MenuFailure = SendFailure & { retryAfter?: number };
+
 /** getChat 的 photo（ChatPhoto） */
 type ChatPhotoIds = {
   small_file_id: string;
@@ -91,7 +94,7 @@ type PhotoSizeIds = {
 
 /**
  * 只实现前端用到的方法：getMe、deleteWebhook、getUpdates（长轮询）、
- * sendMessage、sendRichMessage、sendChatAction、getFile、setMyCommands，插件编辑、删除 bot 发过的消息用的 editMessageText（只收纯文本）、deleteMessage，取头像的 getChat、getUserProfilePhotos，发文件的 sendPhoto、sendVideo、
+ * sendMessage、sendRichMessage、sendChatAction、getFile、登记和撤掉指令菜单的 setMyCommands、deleteMyCommands，插件编辑、删除 bot 发过的消息用的 editMessageText（只收纯文本）、deleteMessage，取头像的 getChat、getUserProfilePhotos，发文件的 sendPhoto、sendVideo、
  * sendAudio、sendAnimation、sendDocument、sendMediaGroup（只收 multipart 上传，见 sendMedia），以及文件下载
  * （/file/bot<token>/<路径>）。其他返回 404（真的 Bot API 对不认识的方法也是 404）。
  * 两种发送的引用照真的 Bot API：被引用的消息不在这个聊天里（没发过、被删了）时，
@@ -114,8 +117,8 @@ export async function startFakeTelegram() {
   let richSupported = true;
   // 为 true 时 getUpdates 一律返回 502（模拟连不上 Telegram）
   let pollsFailing = false;
-  // setMyCommands 以这个状态码失败；没有时成功
-  let setCommandsFailure: number | undefined;
+  // setMyCommands、deleteMyCommands 依次这样失败，按 scope 的 type；空了就成功
+  const menuFailures = new Map<string, MenuFailure[]>();
   // 有时 setMyCommands 等它放行才回应
   let setCommandsHold: Promise<void> | undefined;
   // 可下载的文件：file_id → 内容；在 failingFiles 里的下载时返回 500
@@ -224,15 +227,19 @@ export async function startFakeTelegram() {
       case 'sendChatAction':
         return ok(response, true);
       case 'setMyCommands':
-        await setCommandsHold;
-        if (setCommandsFailure) {
-          return reply(response, setCommandsFailure, {
-            ok: false,
-            error_code: setCommandsFailure,
-            description: setCommandsFailure === 401 ? 'Unauthorized' : 'Internal Server Error',
-          });
-        }
-        return ok(response, true);
+      case 'deleteMyCommands': {
+        if (method === 'setMyCommands') await setCommandsHold;
+        const { type } = (body.scope ?? { type: 'default' }) as { type: string };
+        const failure = menuFailures.get(type)?.shift();
+        if (!failure) return ok(response, true);
+        const { status, description, retryAfter } = failure;
+        return reply(response, status, {
+          ok: false,
+          error_code: status,
+          description,
+          ...(retryAfter === undefined ? {} : { parameters: { retry_after: retryAfter } }),
+        });
+      }
       case 'getUpdates':
         polls.push(body);
         if (pollsFailing) {
@@ -527,9 +534,9 @@ export async function startFakeTelegram() {
     hang(method: string, count = 1) {
       hangs.set(method, (hangs.get(method) ?? 0) + count);
     },
-    /** 之后的 setMyCommands 以这个状态码失败（如 401）；undefined 时恢复。收到的内容记在 calls 里 */
-    failSetCommands(status: number | undefined) {
-      setCommandsFailure = status;
+    /** 之后给这种 scope（type）登记、撤掉指令菜单的请求依次这样失败。收到的内容记在 calls 里 */
+    failMenus(type: string, ...failures: MenuFailure[]) {
+      menuFailures.set(type, [...(menuFailures.get(type) ?? []), ...failures]);
     },
     /** 之后的 setMyCommands 先不回应，等调用返回的函数才回应 */
     holdSetCommands(): () => void {
