@@ -203,7 +203,8 @@ body::before {
   transition: backdrop-filter var(--ll-dur-blur-in) ease-out !important;
 }
 /* 形变期间换成只有渐变的底：全屏打开与关闭（复制层 .is-morphing、全屏窗口 .is-morphing、桌面上被挪走的那份 [data-lifted]）。
-   停下来换回时模糊淡入（见上面的 transition）。窗口里别的带模糊的东西（时间线顶上的小提示、库的菜单和弹出框的面）同样关掉，复制层里从头到尾没有 backdrop-filter */
+   停下来换回时模糊淡入（见上面的 transition）。窗口里别的带模糊的东西（时间线顶上的小提示、库的菜单和弹出框的面）同样关掉。
+   时间线里的气泡也关：每个气泡一块模糊、各占一层，一屏二十来个，形变的每一帧都在为它们花时间。气泡换回时不淡入，当场换（差别只有几级颜色） */
 :is(.is-morphing, [data-lifted])
   :is(
     .ll-pane-ov > i:not(.ll-pane-tn),
@@ -211,7 +212,8 @@ body::before {
     .ll-menu,
     .ll-popover,
     .ll-grow-surf,
-    .jump-down
+    .jump-down,
+    .ll-bubble[data-blur]
   ) {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
@@ -307,6 +309,13 @@ body::before {
    （复制层里本来就关着，见 .is-frozen） */
 .is-morphing > .w-card > * {
   transition: none !important;
+}
+/* 这几层的透明度形变里每帧都在写：提前让它们单独成层，改透明度时不用重画里面的内容。只给鼠标设备：
+   触屏设备上一个页面的贴片内存有上限，多出来的层会让内容整块丢失（见上面的 pointer: coarse）。走完随 is-morphing 一起撤掉 */
+@media not (pointer: coarse) {
+  .is-morphing > .w-card > * {
+    will-change: opacity;
+  }
 }
 /* 外面的光晕在 .w::before 上，复制层不带，形变的外框自己画亮边（shell.ts） */
 .is-morphing::before {

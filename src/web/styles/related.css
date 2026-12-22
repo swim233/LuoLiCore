@@ -86,6 +86,14 @@
   column-gap: var(--ll-space-8);
   padding-block: var(--ll-space-10);
   cursor: default;
+  /* 屏幕外的行让浏览器跳过（原因见 sessions.css 里会话的行）。高度随内容变：没画过的按估的高占位（不含上下内边距，这里是两行内容加一行小字），
+     画过一次以后 auto 记着量到的高 */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 56px;
+}
+/* 新增以后滚到底的那一下（MemoryTab.tsx）：所有行都画出来，列表总高才是真的 */
+.rl-scroll[data-whole] .rl-row {
+  content-visibility: visible;
 }
 /* 小字（谁写的、什么时候）11，一行：400 宽的右栏里放得下「面板于 … 更新」那一句 */
 .rl-row .ll-row-sub {

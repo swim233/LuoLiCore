@@ -68,6 +68,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 检索历史消息（ADR-0036）：`history-search/`
 - 点开看详情（ADR-0037）：`detail-popup/`
 - 代码清理：`.handoff/code-cleanup/`，没做的条目在 `audit.md`
+- 全屏动画减负：`.handoff/fs-lag/`
 
 ## 结构
 

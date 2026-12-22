@@ -219,12 +219,21 @@ export function ConvList({
     </div>
   );
 }
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；全屏列表、桌面卡片里的行都一样 */
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；全屏列表、桌面卡片里的行都一样。
+   到时间要摘掉 is-lit：屏幕外的行浏览器跳过不画（sessions.css），它上面的动画等画出来才开始，类一直挂着的话，过了多久滚到它都会亮，像刚来的消息。
+   定时器比动画（sessions.css 的 1.4 秒）稍长一点：动画从下一帧起算，掐着点摘会少最后一两帧 */
+const LIT_MS = 1500;
+const litTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 export function lightUp(convId: string) {
   if (!motionNow()) return;
   for (const b of document.querySelectorAll(`.conv-row[data-conv="${convId}"]`)) {
     b.classList.remove('is-lit');
     void (b as HTMLElement).offsetWidth;
     b.classList.add('is-lit');
+    clearTimeout(litTimers.get(b));
+    litTimers.set(
+      b,
+      setTimeout(() => b.classList.remove('is-lit'), LIT_MS),
+    );
   }
 }

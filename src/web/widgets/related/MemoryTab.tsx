@@ -650,12 +650,14 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
           list={list}
           down={down}
           onAdded={() =>
-            requestAnimationFrame(() =>
-              scroller.current?.scrollTo({
-                top: scroller.current.scrollHeight,
-                behavior: 'smooth',
-              }),
-            )
+            requestAnimationFrame(() => {
+              const sc = scroller.current;
+              if (!sc) return;
+              /* 没画过的行高度是估的，照它算出来的底会差一截、看不到新的这一条：先让每一行都画一帧（量到的高浏览器会记住），再滚 */
+              sc.dataset.whole = '';
+              sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+              requestAnimationFrame(() => requestAnimationFrame(() => delete sc.dataset.whole));
+            })
           }
         />
       )}

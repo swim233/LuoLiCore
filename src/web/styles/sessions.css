@@ -24,6 +24,13 @@
   flex: none;
   overflow: hidden;
 }
+/* 屏幕外的行让浏览器跳过：会话多了，列表里大半看不见，形变的每一帧还在为它们花时间。平时就开着（只在形变里开，开关本身有成本，交接那一帧也会变样）。
+   套在行外面那一层（全屏的 .li-wrap、桌面卡片的 listitem）。跳过的行按行高占位，和画出来的一样高，列表总高、滚动条不变 */
+.conv-list > .li-wrap,
+.dk-sess-list > [role='listitem'] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--ll-row-h-2);
+}
 /* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出） */
 @keyframes lit {
   0% {
