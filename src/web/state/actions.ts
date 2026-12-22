@@ -81,6 +81,9 @@ hooks.afterMorph = (id, fn) => {
 let fsSeq = 0;
 let fsKey = 0;
 let fsMorph: MorphRec | null = null;
+/* 最近一次点「全屏」打开（含关到一半又点开）的时刻，和事件的 timeStamp 同一套时间。打开的头一小段里在窗口外面按下的不算（fsPointer） */
+let fsOpenedAt = 0;
+const OPEN_GRACE_MS = 200;
 let fsLifted: HTMLElement | null = null;
 function setLifted(el: HTMLElement | null) {
   if (fsLifted === el) return;
@@ -228,14 +231,17 @@ export function openFull(id: string, params?: FullParams): void {
     }
     return switchFull(id, params);
   }
+  fsOpenedAt = performance.now();
   /* 关到一半又打开：外框从此刻的位置退回全屏（反向），不跳；打开到一半被关、正在退回时又点开，也是掉头往全屏走。
      打开的是别的部件：先退回全屏，退回去之后再切换过去 */
   if (fsMorph && !fsMorph.dead && (fsMorph.kind === 'close' || fsMorph.kind === 'open')) {
     const m = fsMorph;
     const seq = ++fsSeq;
-    desk.set({ full: { id: m.id, params: m.id === id ? params || {} : {}, seq } });
+    const full = { id: m.id, params: m.id === id ? params || {} : {}, seq };
+    desk.set({ full });
     setDir(m, m.kind === 'close' ? 0 : 1);
-    if (m.id !== id) afterFsMorph(() => openFull(id, params));
+    /* 排着的切换只在全屏状态没再变过时才做：退回途中又关了、或经标签条切去了别的部件，再切过去就和用户刚做的相反 */
+    if (m.id !== id) afterFsMorph(() => desk.get().full === full && openFull(id, params));
     return;
   }
   const seq = ++fsSeq;
@@ -346,12 +352,13 @@ export function closeFull() {
       : Promise.resolve();
   /* 打开到一半（含中途改道过的）又关：外框从此刻的位置退回桌面（反向），不跳。
      全屏里的时间线刚挂上、位置就是卡片的，不用交给卡片（交了反而可能让卡片动一下）：只把它记的位置作废，免得下次打开用了过期的 */
-  if (fsMorph && !fsMorph.dead && fsMorph.kind === 'open') {
+  /* 关到一半又点开、正在掉头往全屏走时又关（形变还是关闭的那一个，而全屏开着）：同样原路掉头。另起一个关闭的话，窗口会先跳到全屏大小 */
+  if (fsMorph && !fsMorph.dead && (fsMorph.kind === 'open' || fsMorph.kind === 'close')) {
     handFullPlaceToCard(false);
     desk.set({ full: null });
     ++fsSeq;
     const m = fsMorph;
-    setDir(m, 0);
+    setDir(m, m.kind === 'open' ? 0 : 1);
     return new Promise<void>((res) => fsInfo.get(m)!.waiters.push(res));
   }
   /* 切换到一半又关：先退回起点那个窗口，退回去之后再关 */
@@ -359,11 +366,15 @@ export function closeFull() {
     const m = fsMorph;
     const info = fsInfo.get(m)!;
     const w = desk.get().fsWins.find((x) => x.key === info.startKey);
-    desk.set({ full: { id: info.startId!, params: w?.params || {}, seq: f.seq } });
+    const full = { id: info.startId!, params: w?.params || {}, seq: f.seq };
+    desk.set({ full });
     setDir(m, 0);
     return new Promise<void>((res) =>
       afterFsMorph(() => {
-        closeFull().then(res);
+        /* 排着的关只在全屏状态没再变过时才做：退回途中经标签条切去了别的部件、或又关了一次（那一次自己排着关），
+           再关就和用户最后一下相反 */
+        if (desk.get().full === full) closeFull().then(res);
+        else res();
       }),
     );
   }
@@ -548,12 +559,16 @@ function redirectFull(m: MorphRec, id: string, params?: FullParams) {
   else setDir(m, 1);
 }
 
-/* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面；过渡进行中不算。
+/* 点窗口外面（变暗的桌面、四周的边距）退出全屏。按下和松开都要在外面，窗口按它此刻画出来的大小算。
+   打开、切换途中也行，和这时按 Esc 一样（closeFull）。只有打开的头 200 毫秒（OPEN_GRACE_MS，按真实时间，不按形变的进度）里按下的不算：
+   点「全屏」手快多点了一下，第二下可能落在窗口外面，刚打开就被关掉。动画关掉时没有途中，不设这一段。
    关到一半（暗层还在、桌面的卡片被盖着）点在某张卡片的「全屏」钮原来的位置：和点这个钮一样，掉头往那张卡片的全屏走（openFull 管反向）；点在别的地方不理 */
 let fsPress: number | null = null;
 let fsReopen = false;
 const fsOutside = (t: Element | null) =>
   !!(t && t.closest && t.closest('#fs') && !t.closest('#fs-stage > .w'));
+/* 这次按下是不是紧跟着「打开」、要当作多点的那一下 */
+const fsTooSoon = (e: PointerEvent) => fsBusy() && e.timeStamp - fsOpenedAt < OPEN_GRACE_MS;
 const fsClosing = () => !desk.get().full && !!fsMorph && !fsMorph.dead && fsMorph.kind === 'close';
 /** 点的位置落在哪张桌面卡片的「全屏」钮上（标题栏最右边的那个钮）；不在任何一张的钮上是 null。
     点卡片的其他地方不进全屏，关到一半掉头也一样只认这个钮 */
@@ -571,7 +586,7 @@ export const fsPointer = {
     fsReopen = e.button === 0 && fsClosing();
     fsPress = fsReopen
       ? e.pointerId
-      : desk.get().full && !fsBusy() && e.button === 0 && fsOutside(e.target as Element)
+      : desk.get().full && e.button === 0 && !fsTooSoon(e) && fsOutside(e.target as Element)
         ? e.pointerId
         : null;
   },
@@ -586,7 +601,7 @@ export const fsPointer = {
       if (id) openFull(id);
       return;
     }
-    if (!desk.get().full || fsBusy()) return;
+    if (!desk.get().full) return;
     if (!fsOutside(document.elementFromPoint(e.clientX, e.clientY))) return;
     closeFull();
   },
