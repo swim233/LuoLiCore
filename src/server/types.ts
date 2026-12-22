@@ -428,6 +428,16 @@ export type LiveTask = {
   decide?: true;
 };
 
+/** 工具结果的文字（见 LiveTool.output） */
+export type LiveToolOutput = {
+  /** 结果的文字，最多 2000 个字符：字符串原样，其他值转成 JSON；带图片的只有文字 */
+  text: string;
+  /** 原来的总长度 */
+  chars: number;
+  /** 截短了，text 只是开头 */
+  truncated: boolean;
+};
+
 /** 回复里的一段：思考、文字、工具调用。step 是第几步（从 1 起，一步是向模型发一次请求） */
 export type LivePart = LiveReasoning | LiveText | LiveTool;
 
@@ -455,7 +465,10 @@ export type LiveTool = {
   callId: string;
   /** 工具名 */
   name: string;
-  /** 参数的前一截：JSON，最多 200 个字符，截了以「…」结尾 */
+  /**
+   * 参数：JSON，最多 2000 个字符；没有参数时是空字符串。太长时把里面太长的字符串值截短（以「…」结尾），仍能解析；
+   * 这样还放不下（字段很多等）时截整串，以「…」结尾，不能解析
+   */
   input: string;
   /** 开始、结束的时间（服务端），ISO：耗时 = endedAt − startedAt；还在跑时没有 endedAt */
   startedAt: string;
@@ -473,6 +486,8 @@ export type LiveTool = {
    * 和结果重新给；没写摘要的工具没有
    */
   summary?: string;
+  /** 成功结束后才有：结果的文字，与历史消息里这次调用的相同（见 ToolResultInfo）。图片在 images 里 */
+  output?: LiveToolOutput;
 };
 
 /** 一次重试（核心的 data-retry 段） */
@@ -576,6 +591,8 @@ export type LiveEvent =
       ok: boolean;
       error?: string;
       images?: ImageInfo[];
+      /** 成功时才有，见 LiveTool.output */
+      output?: LiveToolOutput;
       /** 工具的显示名（见 ToolResultInfo.title）；没写显示名的工具没有 */
       title?: string;
       /** 给界面看的一句话（按参数和结果）；没写摘要的工具没有 */

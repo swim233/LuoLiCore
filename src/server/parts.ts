@@ -5,8 +5,13 @@ import {
   type Message,
   type StoredImage,
 } from '../core/index.js';
+import { cut } from './clip.js';
+import type { LiveToolOutput } from './types.js';
 
 // 读存下来的消息段：消息是核心写的，形状本来就对；这里仍不完全信它，缺字段、类型不对的跳过
+
+/** 给面板的工具结果、历史里工具的错误说明，文字最多多少个字符 */
+const toolTextChars = 2000;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -64,4 +69,25 @@ export function contentImages(output: unknown): StoredImage[] {
     (part): part is StoredImage =>
       isRecord(part) && part.type === 'image' && typeof part.url === 'string',
   );
+}
+
+/** 工具的一段文字截短，连同原来的长度、截没截 */
+export function trimToolText(text: string): LiveToolOutput {
+  return {
+    text: cut(text, toolTextChars),
+    chars: text.length,
+    truncated: text.length > toolTextChars,
+  };
+}
+
+/**
+ * 工具结果给面板看的文字：字符串原样，其他值转成 JSON；带图片的只算常驻的文字，图片、给界面的数据（ui）、只在当次
+ * 回复交给模型的部分（transient）不算。读历史消息和「此刻」的实时事件都用它，同一次调用两边看到的相同
+ */
+export function trimToolOutput(output: unknown): LiveToolOutput {
+  if (isStoredToolContent(output)) return trimToolText(contentText(output));
+  if (typeof output === 'string') return trimToolText(output);
+  const json = JSON.stringify(output) ?? 'null';
+  // 转成 JSON 是字符串的值（如 Date）：写进历史、读回来就是那个字符串，没有引号
+  return trimToolText(json.startsWith('"') ? (JSON.parse(json) as string) : json);
 }

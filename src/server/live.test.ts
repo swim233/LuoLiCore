@@ -7,6 +7,7 @@ import {
   createMemoryStorage,
   defineTool,
   installTools,
+  openSqliteStorage,
   TextAndImages,
   type FileStore,
   type Message,
@@ -31,6 +32,7 @@ import {
   text,
   toolCall,
   waitUntil,
+  type ScriptItem,
 } from './test-kit.js';
 import type {
   Hello,
@@ -40,6 +42,7 @@ import type {
   LiveSnapshot,
   LiveText,
   LiveTool,
+  MessagesResponse,
   ServiceStatus,
 } from './types.js';
 import { fixedSettings } from '../core/test-kit.js';
@@ -61,8 +64,43 @@ const png = Buffer.from(
   'base64',
 );
 
+/** give 工具按名字返回的结果：给面板的文字怎么来，各种样子各一个 */
+const gifts = {
+  text: () => '晴，26 度',
+  // 第 2000 个字符落在一个 emoji 中间
+  long: () => `${'字'.repeat(1999)}😀${'字'.repeat(500)}`,
+  exact: () => '字'.repeat(2000),
+  over: () => '字'.repeat(2001),
+  object: () => ({ 城市: '上海', 温度: [26, 31] }),
+  longObject: () => ({ text: '长'.repeat(3000) }),
+  nothing: () => undefined,
+  date: () => new Date('2026-12-22T00:00:00.000Z'),
+  picture: () => new TextAndImages({ images: [{ data: png, mediaType: 'image/png' }] }),
+  rich: () =>
+    new TextAndImages({
+      text: '图'.repeat(2500),
+      images: [{ data: png, mediaType: 'image/png' }],
+      transient: { text: '只给模型看的话', images: [{ data: png, mediaType: 'image/png' }] },
+      ui: { note: '只给界面的数据' },
+    }),
+} satisfies Record<string, () => unknown>;
+type Gift = keyof typeof gifts;
+const giftNames = Object.keys(gifts) as Gift[];
+
 const tools = installTools(
   [
+    defineTool({
+      name: 'give',
+      description: '返回指定的一种结果',
+      input: z.object({ what: z.enum(giftNames) }),
+      execute: ({ what }): unknown => gifts[what](),
+    }),
+    defineTool({
+      name: 'take',
+      description: '收下任意的参数',
+      input: z.record(z.string(), z.unknown()),
+      execute: () => '收下了',
+    }),
     defineTool({
       name: 'look',
       description: '看一张图',
@@ -258,6 +296,7 @@ function rebuild(snapshot: LiveSnapshot, events: LiveEvent[]): LiveSnapshot {
           ok: event.ok,
           ...(event.error !== undefined ? { error: event.error } : {}),
           ...(event.images ? { images: event.images } : {}),
+          ...(event.output ? { output: event.output } : {}),
         });
         if (event.summary !== undefined) tool.summary = event.summary;
         else delete tool.summary;
@@ -752,6 +791,244 @@ describe('「此刻」：回复的实时事件', () => {
     expect(sent.at(-1)).toMatchObject({ type: 'end', outcome: 'aborted' });
     expect(entries.filter((entry) => entry.msg === 'live.failed')).toHaveLength(1);
     hold.open();
+  });
+});
+
+describe('「此刻」：工具的参数和结果', () => {
+  /** 模型一步里调用这些工具，下一步说一句话；第二步停在 hold（给了时） */
+  const calling = (calls: ScriptItem[][], hold?: Promise<void>) =>
+    scripted(
+      [...calls.flat(), finish('tool-calls')],
+      [...(hold ? [{ gate: hold }] : []), ...text('t', ['好了']), finish('stop')],
+    );
+  const giving = (names: readonly Gift[]) =>
+    names.map((what) => toolCall('give', { what }, `give-${what}`));
+
+  /** 收到的 tool-end 事件，按调用 id */
+  const toolEnds = (events: LiveEvent[]) =>
+    Object.fromEntries(
+      events.flatMap((event) => (event.type === 'tool-end' ? [[event.callId, event]] : [])),
+    );
+
+  it('成功的带结果的文字、总长度、截没截：超过 2000 字的截短，非字符串的转成 JSON，带图片的只算文字', async () => {
+    const service = await setup({ model: calling(giving(giftNames)) });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+
+    await readAll(conversation.reply());
+    await watcher.next((event) => event.type === 'end');
+    const ends = toolEnds(watcher.live());
+    const output = (what: Gift) => ends[`give-${what}`]!.output;
+
+    expect(output('text')).toEqual({ text: '晴，26 度', chars: 6, truncated: false });
+    // 不切开 emoji：少一个字符
+    expect(output('long')).toEqual({ text: '字'.repeat(1999), chars: 2501, truncated: true });
+    expect(output('object')).toEqual({
+      text: '{"城市":"上海","温度":[26,31]}',
+      chars: 24,
+      truncated: false,
+    });
+    expect(output('longObject')).toEqual({
+      text: `{"text":"${'长'.repeat(1991)}`,
+      chars: 3011,
+      truncated: true,
+    });
+    expect(output('nothing')).toEqual({ text: 'null', chars: 4, truncated: false });
+
+    // 带图片的：图片在 images 里；只给模型看的、给界面的数据都不推
+    expect(output('picture')).toEqual({ text: '', chars: 0, truncated: false });
+    expect(ends['give-picture']!.images).toHaveLength(1);
+    expect(output('rich')).toEqual({ text: '图'.repeat(2000), chars: 2500, truncated: true });
+    expect(ends['give-rich']!.images).toHaveLength(1);
+    expect(JSON.stringify(ends['give-rich'])).not.toMatch(/只给模型看的话|只给界面的数据/);
+  });
+
+  it('出错的、被中止的不带结果，只有错误的一句话', async () => {
+    const service = await setup({
+      model: calling([toolCall('broken', {}, 'c1'), toolCall('stuck', {}, 'c2')]),
+    });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+
+    const controller = new AbortController();
+    const done = readAll(conversation.reply({ abortSignal: controller.signal }));
+    await watcher.next((event) => event.type === 'tool-end' && event.callId === 'c1');
+    const [reply] = service.live.snapshot().replies;
+    expect(reply!.parts[0]).toMatchObject({ callId: 'c1', ok: false });
+    expect(reply!.parts[0]).not.toHaveProperty('output');
+    controller.abort();
+    await done;
+    await watcher.next((event) => event.type === 'end');
+
+    const ends = toolEnds(watcher.live());
+    for (const callId of ['c1', 'c2']) {
+      expect(ends[callId]).toMatchObject({ ok: false, error: expect.any(String) });
+      expect(ends[callId]).not.toHaveProperty('output');
+    }
+  });
+
+  it('参数最多 2000 字：放得下的原样；字符串太长时只截短它们，仍能解析；字段太多时截整串', async () => {
+    const fits = { 内容: '字'.repeat(1900), 次数: 3 };
+    const long = {
+      标题: '周报',
+      正文: '"引号"\n'.repeat(1000),
+      附录: { 段落: ['短的一段', '😀'.repeat(3000)] },
+      次数: 3,
+    };
+    const list = {
+      段落: Array.from({ length: 40 }, (_, index) => `${index}：${'字'.repeat(200)}`),
+    };
+    const many = Object.fromEntries(
+      Array.from({ length: 500 }, (_, index) => [`字段${index}`, index]),
+    );
+    const service = await setup({
+      model: calling([
+        toolCall('take', fits, 'fits'),
+        toolCall('take', long, 'long'),
+        toolCall('take', list, 'list'),
+        toolCall('take', many, 'many'),
+      ]),
+    });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+
+    await readAll(conversation.reply());
+    await watcher.next((event) => event.type === 'end');
+    const inputs = Object.fromEntries(
+      watcher
+        .live()
+        .flatMap((event) => (event.type === 'tool-start' ? [[event.callId, event.input]] : [])),
+    );
+
+    expect(inputs.fits).toBe(JSON.stringify(fits));
+
+    expect([...inputs.long!].length).toBeLessThanOrEqual(2000);
+    // 截到刚好放得下，不多截
+    expect([...inputs.long!].length).toBeGreaterThan(1990);
+    const shown = JSON.parse(inputs.long!) as typeof long;
+    expect(shown).toEqual({
+      标题: '周报',
+      正文: expect.stringMatching(/^"引号"\n[^]*…$/),
+      附录: { 段落: ['短的一段', expect.stringMatching(/^(😀)+…$/u)] },
+      次数: 3,
+    });
+    expect(long.正文.startsWith(shown.正文.slice(0, -1))).toBe(true);
+
+    // 每个都不算长、合起来太长的也一样
+    expect([...inputs.list!].length).toBeLessThanOrEqual(2000);
+    const paragraphs = (JSON.parse(inputs.list!) as typeof list).段落;
+    expect(paragraphs).toHaveLength(40);
+    expect(paragraphs[39]).toMatch(/^39：字+…$/);
+
+    expect(inputs.many).toBe(`${JSON.stringify(many).slice(0, 1999)}…`);
+  });
+
+  it('参数恰好 2000 字：原样，多一个字才截', async () => {
+    const wrapped = JSON.stringify({ 正文: '' }).length;
+    const exact = { 正文: '字'.repeat(2000 - wrapped) };
+    const over = { 正文: '字'.repeat(2001 - wrapped) };
+    const service = await setup({
+      model: calling([toolCall('take', exact, 'exact'), toolCall('take', over, 'over')]),
+    });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+
+    await readAll(conversation.reply());
+    await watcher.next((event) => event.type === 'end');
+    const inputs = watcher
+      .live()
+      .flatMap((event) => (event.type === 'tool-start' ? [event.input] : []));
+
+    expect(inputs[0]).toHaveLength(2000);
+    expect(inputs[0]).toBe(JSON.stringify(exact));
+    expect(inputs[1]).toBe(JSON.stringify({ 正文: `${'字'.repeat(1999 - wrapped)}…` }));
+  });
+
+  it('结果恰好 2000 字：原样，不算截断；多一个字才算', async () => {
+    const service = await setup({ model: calling(giving(['exact', 'over'])) });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+
+    await readAll(conversation.reply());
+    await watcher.next((event) => event.type === 'end');
+    const ends = toolEnds(watcher.live());
+
+    const text = '字'.repeat(2000);
+    expect(ends['give-exact']!.output).toEqual({ text, chars: 2000, truncated: false });
+    expect(ends['give-over']!.output).toEqual({ text, chars: 2001, truncated: true });
+  });
+
+  it('后连上的面板从现场里拿得到参数和结果，和照事件重建的相同', async () => {
+    const hold = gate();
+    const service = await setup({
+      model: calling([...giving(['long', 'rich']), toolCall('broken', {}, 'c1')], hold.promise),
+    });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+
+    const done = readAll(conversation.reply());
+    await waitUntil(
+      () => watcher.live().filter((event) => event.type === 'tool-end').length === 3,
+      3000,
+    );
+    const late = await panel(service.request);
+    const parts = late.hello.live.replies[0]!.parts as LiveTool[];
+    expect(parts.map(({ input, output }) => ({ input, output }))).toEqual([
+      {
+        input: '{"what":"long"}',
+        output: { text: '字'.repeat(1999), chars: 2501, truncated: true },
+      },
+      {
+        input: '{"what":"rich"}',
+        output: { text: '图'.repeat(2000), chars: 2500, truncated: true },
+      },
+      { input: '{}', output: undefined },
+    ]);
+    await watcher.upTo(late.hello.live.seq);
+    expect(rebuild(watcher.hello.live, watcher.live())).toEqual(late.hello.live);
+    hold.open();
+    await done;
+  });
+
+  it('同一次调用，实时事件里的结果和历史消息接口给出的一致：文字、总长度、截没截', async () => {
+    // 历史从数据库读回来，和实际运行时一样经过一遍 JSON
+    const storage = openSqliteStorage(':memory:');
+    cleanups.push(() => storage.close());
+    const service = await setup({ model: calling(giving(giftNames)), storage });
+    const watcher = await panel(service.request);
+    const { id, conversation } = await conversationWith(service);
+
+    await readAll(conversation.reply());
+    await watcher.next((event) => event.type === 'end');
+    const ends = toolEnds(watcher.live());
+    const { messages } = (await (
+      await service.request(`/api/conversations/${id}/messages`)
+    ).json()) as MessagesResponse;
+    const reply = messages.at(-1)!;
+
+    /** 接口给出的结果里的文字：没截短的非字符串是原来的值，转成 JSON */
+    const textIn = (output: unknown) => {
+      if (typeof output === 'string') return output;
+      const { type, parts } = (output ?? {}) as {
+        type?: string;
+        parts?: Array<{ type: string; text?: string }>;
+      };
+      return type === 'luoli-content'
+        ? parts!.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
+        : JSON.stringify(output ?? null);
+    };
+    const stored = reply.message.parts.flatMap((part) =>
+      part.type === 'tool-give' ? [part as { toolCallId: string; output?: unknown }] : [],
+    );
+    expect(stored).toHaveLength(giftNames.length);
+    for (const { toolCallId, output } of stored) {
+      const { chars, truncated } = reply.tools[toolCallId]!;
+      expect(ends[toolCallId]!.output, toolCallId).toEqual({
+        text: textIn(output),
+        chars,
+        truncated,
+      });
+    }
   });
 });
 

@@ -8,7 +8,7 @@ import {
 import type { RoundNotice } from '../telegram/bot.js';
 import { clip } from './clip.js';
 import { errorLine, type ErrorLine } from './error-line.js';
-import { contentImages } from './parts.js';
+import { contentImages, trimToolOutput } from './parts.js';
 import type { ReplyWatcher } from './sessions.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import { definedSize, fileScheme, fileSrc } from './views.js';
@@ -29,8 +29,13 @@ import type {
 /** 逐字的文字、思考攒这么久（毫秒）再推一次 */
 const flushMs = 50;
 
-/** 工具参数、错误说明最多留这么多个字符 */
-const briefChars = 200;
+/** 错误说明最多留这么多个字符 */
+const errorChars = 200;
+
+/** 工具参数的 JSON 最多留这么多个字符 */
+const inputChars = 2000;
+/** 参数太长时里面的字符串值各自截短，最短截到这么多个字符 */
+const shortestString = 20;
 
 /** 推 live 事件：seq 由这里分配，调用方只给其余的字段 */
 type Draft = LiveEvent extends infer E ? (E extends unknown ? Omit<E, 'seq'> : never) : never;
@@ -292,7 +297,7 @@ export function createLive({
         step,
         callId,
         name,
-        input: clip(json(input), briefChars),
+        input: clipInput(input),
         startedAt: iso(),
         ...(title !== undefined ? { title } : {}),
         ...(summary !== undefined ? { summary } : {}),
@@ -328,8 +333,9 @@ export function createLive({
       if (result.ok) {
         const images = outputImages(result.output);
         if (images.length > 0) part.images = images;
+        part.output = trimToolOutput(result.output);
       } else {
-        part.error = clip(firstLine(redact(result.error)), briefChars);
+        part.error = clip(firstLine(redact(result.error)), errorChars);
       }
       // 有了结果（出错时没有）再给一次摘要
       const summary = summarize(
@@ -349,6 +355,7 @@ export function createLive({
         ok: part.ok,
         ...(part.error !== undefined ? { error: part.error } : {}),
         ...(part.images ? { images: part.images } : {}),
+        ...(part.output ? { output: part.output } : {}),
         ...(part.title !== undefined ? { title: part.title } : {}),
         ...(part.summary !== undefined ? { summary: part.summary } : {}),
       });
@@ -669,10 +676,47 @@ function outputImages(output: unknown): ImageInfo[] {
     .map((image) => ({ src: fileSrc(image.url), ...definedSize(image) }));
 }
 
-function json(value: unknown): string {
-  if (value === undefined) return '';
+/**
+ * 工具参数的 JSON，最多 inputChars 个字符。太长时把里面太长的字符串值截到同一个长度（以「…」结尾），截完仍能解析；
+ * 这个长度取整个放得下的最大的那个，折半找。截到 shortestString 仍放不下的（字段很多等）截整串
+ */
+function clipInput(input: unknown): string {
+  // 一个字符最多占两个 UTF-16 单位：超过上限两倍的不用数就知道放不下
+  const fits = (text: string) => text.length <= inputChars * 2 && [...text].length <= inputChars;
+  const full = json(input);
+  if (fits(full)) return full;
+  // 先把每个字符串截到上限，下面反复转的是这一份：很长的字符串只展开一次
+  let short: unknown;
   try {
-    return JSON.stringify(value) ?? String(value);
+    short = JSON.parse(json(input, inputChars));
+  } catch {
+    // 参数转不了 JSON，得到的是 String 的结果
+    return clip(full, inputChars);
+  }
+  let best = json(short, shortestString);
+  if (!fits(best)) return clip(full, inputChars);
+  let low = shortestString;
+  let high = inputChars;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    const text = json(short, middle);
+    if (fits(text)) {
+      best = text;
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return best;
+}
+
+/** 转成 JSON，转不了时是 String 的结果；给了 stringChars 时每个字符串值最多这么多个字符 */
+function json(value: unknown, stringChars?: number): string {
+  if (value === undefined) return '';
+  const shorten = (_key: string, item: unknown) =>
+    typeof item === 'string' && stringChars !== undefined ? clip(item, stringChars) : item;
+  try {
+    return JSON.stringify(value, shorten) ?? String(value);
   } catch {
     return String(value);
   }

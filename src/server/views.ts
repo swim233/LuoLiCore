@@ -22,7 +22,15 @@ import {
   type Task,
   type ToolCall,
 } from '../core/index.js';
-import { contentImages, contentText, isRecord, isToolPart, toolNameOf } from './parts.js';
+import { cut } from './clip.js';
+import {
+  contentImages,
+  isRecord,
+  isToolPart,
+  toolNameOf,
+  trimToolOutput,
+  trimToolText,
+} from './parts.js';
 import { modeText } from './monitors/format.js';
 import { describeSchedule, modeOf } from './tasks/schedule.js';
 import { serverTimeZone } from './time-zone.js';
@@ -54,8 +62,6 @@ import type { WebState } from './web-state.js';
 /** 一次最多取多少条消息；默认取多少条 */
 export const maxMessages = 1000;
 export const defaultMessages = 200;
-/** 接口里工具结果的文字最多多少个字符 */
-const toolOutputChars = 2000;
 /** 预览最多多少个字符 */
 const previewChars = 80;
 /** 任务列表里，已经结束的任务只列最近这么多天结束的 */
@@ -624,37 +630,25 @@ function trimTools(
     };
     if (part.state === 'output-error') {
       // 缺错误说明时按空算
-      const errorText = typeof part.errorText === 'string' ? part.errorText : '';
-      tools[id] = {
-        chars: errorText.length,
-        truncated: errorText.length > toolOutputChars,
-        ...extra(),
-      };
-      return errorText.length > toolOutputChars
-        ? { ...part, errorText: cut(errorText, toolOutputChars) }
-        : part;
+      const { text, chars, truncated } = trimToolText(
+        typeof part.errorText === 'string' ? part.errorText : '',
+      );
+      tools[id] = { chars, truncated, ...extra() };
+      return truncated ? { ...part, errorText: text } : part;
     }
     if (part.state !== 'output-available') return part;
     const output = part.output;
-    if (isStoredToolContent(output)) {
-      const text = contentText(output);
-      tools[id] = {
-        chars: text.length,
-        truncated: text.length > toolOutputChars,
-        ...extra(output),
-      };
-      if (text.length <= toolOutputChars) return part;
-      // 只把文字换成截短的；给界面的数据（ui，如发出的文件）和只在当次回复交给模型的部分的描述（transient）
-      // 原样留着，和对话接口的流里那一份是同一个样子
-      const shortened: StoredToolContent = {
-        ...output,
-        parts: [{ type: 'text', text: cut(text, toolOutputChars) }, ...contentImages(output)],
-      };
-      return { ...part, output: shortened };
-    }
-    const text = typeof output === 'string' ? output : (JSON.stringify(output) ?? 'null');
-    tools[id] = { chars: text.length, truncated: text.length > toolOutputChars, ...extra(output) };
-    return text.length > toolOutputChars ? { ...part, output: cut(text, toolOutputChars) } : part;
+    const { text, chars, truncated } = trimToolOutput(output);
+    tools[id] = { chars, truncated, ...extra(output) };
+    if (!truncated) return part;
+    if (!isStoredToolContent(output)) return { ...part, output: text };
+    // 只把文字换成截短的；给界面的数据（ui，如发出的文件）和只在当次回复交给模型的部分的描述（transient）
+    // 原样留着，和对话接口的流里那一份是同一个样子
+    const shortened: StoredToolContent = {
+      ...output,
+      parts: [{ type: 'text', text }, ...contentImages(output)],
+    };
+    return { ...part, output: shortened };
   });
   return { parts: trimmed, tools };
 }
@@ -725,13 +719,6 @@ async function toolCallsFor(
       (message.parts as unknown[]).some((part) => isRecord(part) && isToolPart(part)),
   );
   return hasTools ? store.toolCalls() : [];
-}
-
-/** 开头 max 个字符（UTF-16 单位，与工具结果长度的口径相同）；不在代理对中间切开 */
-function cut(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const end = /[\uD800-\uDBFF]/.test(text[max - 1] ?? '') ? max - 1 : max;
-  return text.slice(0, end);
 }
 
 /** 一条消息记下的贴纸原文件：缩略图的地址 → 原文件的地址（metadata 的 stickers，形状不对的当没有） */
