@@ -42,7 +42,8 @@ type GroupId =
   | 'telegram'
   | 'tools'
   | 'account'
-  | 'about';
+  | 'about'
+  | 'logs';
 
 export interface GroupDef {
   id: GroupId;
@@ -53,7 +54,7 @@ export interface GroupDef {
   scope: 'browser' | 'server' | 'info';
   /** 整个分组是自己的版面（提示词：列表，编辑器在右栏；工具与服务：工具的组和服务的列表；账号：改密码、通行密钥、登录通知、退出登录；运行信息：只读的几节），不是一节节的行；
    自己有版面的分组里 sections 只给版面里要用的设置项（账号里是登录通知） */
-  custom?: 'prompts' | 'tools' | 'account' | 'about';
+  custom?: 'prompts' | 'tools' | 'account' | 'about' | 'logs';
   sections: SectionDef[];
 }
 
@@ -408,6 +409,13 @@ export const GROUPS: GroupDef[] = [
     name: '运行信息',
     scope: 'info',
     custom: 'about',
+    sections: [],
+  },
+  {
+    id: 'logs',
+    name: '日志',
+    scope: 'info',
+    custom: 'logs',
     sections: [],
   },
 ];

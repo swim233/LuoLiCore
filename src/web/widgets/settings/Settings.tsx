@@ -24,6 +24,8 @@ import { toast } from '../../state/ui';
 import type { WidgetDef } from '../types';
 import { Appearance } from './Appearance';
 import { TgDetail } from './Detail';
+import { LogDetail } from './LogDetail';
+import { LogsMain } from './Logs';
 import { EndpointSection, applyDrafts } from './Endpoint';
 import { AccountBody } from './Account';
 import { applyHistoryDrafts } from './History';
@@ -43,6 +45,7 @@ import { ToolsMiddle } from './Tools';
    接口四项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
    「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
    服务的凭据是草稿、「保存」时一起送；「运行信息」是只读的（Info.tsx）。
+   「日志」的中栏是筛选和日志列表（Logs.tsx），右栏是一行的详情（LogDetail.tsx）。
    全屏是三栏（库的 Col）：左边分组，中栏是页面标题和一行行设置（库的设置行，内容列最宽 760、居中），右栏一直在：选中项的详情（Detail.tsx），
    没有选中时，有能点的行的分组写一句话，别的分组空着。普通设置行的名称不能点；能点的行（名称后面有箭头）是提示词、Telegram 的四项（白名单、唤醒词、出错提示）和「工具与服务」里的：
    点了选中这一行，提示词是主栏换成编辑器（右栏是它的说明、变量和来历），Telegram 的四项中栏只留一行概况、编辑控件在右栏。
@@ -174,6 +177,8 @@ function DetailView({ sel }: { sel: Sel }) {
       return <PluginDetail id={sel.id} />;
     case 'kept':
       return <KeptDetail />;
+    case 'log':
+      return <LogDetail at={sel.at} line={sel.line} />;
   }
 }
 
@@ -376,7 +381,9 @@ function SettingsFull() {
     <>
       <SettingsNav group={g.id} />
       <Col side="main" aria-label={g.name} ref={body}>
-        {editing ? (
+        {g.custom === 'logs' ? (
+          <LogsMain />
+        ) : editing ? (
           <PromptEditor id={editing} />
         ) : (
           <>

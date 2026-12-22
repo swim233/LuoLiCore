@@ -112,3 +112,9 @@
 .lm-note > .ll-empty {
   margin-block: auto;
 }
+
+/* 别的会话里出错的回复下面的「查看日志」：跟气泡同一边 */
+.lm-log {
+  display: flex;
+  justify-content: flex-end;
+}

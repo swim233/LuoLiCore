@@ -10,6 +10,8 @@ import type {
   GroupCard,
   HistoryStatusResponse,
   ImageDetail,
+  LogsQuery,
+  LogsResponse,
   MemoriesResponse,
   MemoryClearResponse,
   MemoryDeleteResponse,
@@ -43,6 +45,8 @@ export interface Api {
   messages(id: string, q: { before?: number; limit?: number }): Promise<MessagesResponse>;
   markRead(id: string, seq: number): Promise<ConversationRow>;
   today(): Promise<TodaySummary>;
+  /** 核心服务的日志，按条件取一批（见 LogsQuery） */
+  logs(q: LogsQuery): Promise<LogsResponse>;
   /** 进行中的任务，加上最近 30 天里结束的 */
   tasks(): Promise<TasksResponse>;
   /** 取消一个任务（任何会话的都行）；已经结束的 409，没有这个任务 404 */
@@ -185,6 +189,14 @@ export const httpApi: Api = {
       body: JSON.stringify({ seq }),
     }),
   today: () => request('/api/today'),
+  logs(q) {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) {
+      if (v !== undefined && v !== false) p.set(k, String(v));
+    }
+    const qs = p.toString();
+    return request(`/api/logs${qs ? '?' + qs : ''}`);
+  },
   tasks: () => request('/api/tasks'),
   cancelTask: (id) =>
     request(`/api/tasks/${id}/cancel`, {

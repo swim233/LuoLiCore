@@ -5,7 +5,8 @@ import type { SettingItem } from '../../server/types';
 
 /**
  * 右栏里选中的项：提示词（主栏换成编辑器，右栏是它的说明、变量和来历）、Telegram 里点开才能改的四项、
- * 「工具与服务」里的一组工具（组的 id）、一个服务（服务名）、一个插件（插件清单里的 id，如 repo/fetch）、设置文件里留着的设置（只有一处）
+ * 「工具与服务」里的一组工具（组的 id）、一个服务（服务名）、一个插件（插件清单里的 id，如 repo/fetch）、设置文件里留着的设置（只有一处）、
+ * 「日志」里的一行
  */
 export type Sel =
   | { t: 'prompt'; id: string }
@@ -13,7 +14,9 @@ export type Sel =
   | { t: 'tool'; id: string }
   | { t: 'service'; name: string }
   | { t: 'plugin'; id: string }
-  | { t: 'kept' };
+  | { t: 'kept' }
+  /** 日志里的一行：内容跟着带上，换了筛选、重新取以后详情照旧 */
+  | { t: 'log'; at: number; line: string };
 
 export interface NavState {
   /** 上次看的分组；没看过是 undefined */
@@ -25,7 +28,9 @@ export interface NavState {
 export const selKey = (sel: Sel): string =>
   sel.t === 'kept'
     ? 'kept'
-    : `${sel.t}:${sel.t === 'prompt' || sel.t === 'tool' || sel.t === 'plugin' ? sel.id : sel.name}`;
+    : sel.t === 'log'
+      ? `log:${sel.at}`
+      : `${sel.t}:${sel.t === 'prompt' || sel.t === 'tool' || sel.t === 'plugin' ? sel.id : sel.name}`;
 
 export const sameSel = (a: Sel | null, b: Sel | null): boolean =>
   a === b || (a !== null && b !== null && selKey(a) === selKey(b));
@@ -56,7 +61,7 @@ export interface SelContext {
 
 /** 右栏要用的数据读到了没有：没读到（还在读、被清空）时右栏先不显示，读到以后选中的项还在就照旧显示 */
 export function selReady(sel: Sel, c: Pick<SelContext, 'settingsReady' | 'promptsReady'>): boolean {
-  return sel.t === 'prompt' ? c.promptsReady : c.settingsReady;
+  return sel.t === 'log' || (sel.t === 'prompt' ? c.promptsReady : c.settingsReady);
 }
 
 /** 选中的那一项不在了（核心服务没给这一项、提示词的 id 没了）：右栏要关 */
@@ -74,6 +79,8 @@ export function selGone(sel: Sel, c: SelContext): boolean {
       return c.settingsReady && !c.plugins.includes(sel.id);
     case 'kept':
       return c.settingsReady && c.keptCount === 0;
+    case 'log':
+      return false;
   }
 }
 

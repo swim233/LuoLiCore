@@ -4,6 +4,7 @@ import { Empty } from '@luoli/ui/controls';
 import { ChatBubble } from '@luoli/ui/chat';
 import type { ChatRole, ChatSide } from '@luoli/ui/chat';
 import { EventLine } from '../../components/EventLine';
+import { LogLink } from '../../components/LogLink';
 import { PersonAvatar } from '../../components/Profile';
 import { partsOfRow } from '../../model/bubble';
 import { useImageOpener } from '../../model/open-image';
@@ -91,6 +92,13 @@ export const LogMsg = memo(function LogMsg({
         abortMark="（已中止）"
         isNew={isNew}
         onOpenImage={openImage}
+        below={
+          meta?.failed ? (
+            <div className="lm-log">
+              <LogLink replyId={row.id} />
+            </div>
+          ) : undefined
+        }
       />
     </div>
   );

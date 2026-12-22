@@ -1,0 +1,250 @@
+/* 「设置」里的「日志」（widgets/settings/Logs.tsx、LogDetail.tsx）。主栏占满，不套设置行 760 的限宽：栏头、筛选在上面，下面的列表自己滚 */
+
+/* 栏头里除了标题还有筛选行，高度随内容。库的栏头渐变底按 56 高定的比例，这里换成：整个栏头实底，从下沿起 16px 淡出
+   （列表上面多留 8，再淡下去会压到第一行的字） */
+.ll-col[data-side='main'] > .ll-col-head.lg-head {
+  flex-direction: column;
+  align-items: stretch;
+  height: auto;
+  padding-bottom: var(--ll-space-10);
+}
+.ll-col[data-side='main'] > .ll-col-head.lg-head::before {
+  bottom: calc(var(--ll-space-16) * -1);
+  background: linear-gradient(
+    var(--ll-lit-base) calc(100% - var(--ll-space-16)),
+    color-mix(in srgb, var(--ll-lit-base) 55%, transparent) calc(100% - var(--ll-space-8)),
+    transparent
+  );
+}
+.lg-title {
+  display: flex;
+  align-items: center;
+  height: var(--ll-col-head-h);
+}
+.lg-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-8) var(--ll-space-12);
+}
+.lg-conv {
+  width: 160px;
+}
+.lg-date {
+  width: 96px;
+}
+.lg-search {
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+/* 面板的全局焦点环不在层里，会和输入框外壳的叠成两圈 */
+.lg-search .ll-input-el:focus-visible {
+  outline: none;
+}
+.lg-only > button {
+  display: inline-flex;
+  margin-left: var(--ll-space-6);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.lg-only > button > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- 列表 ---------- */
+.lg-wrap,
+.lg-note {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lg-note {
+  justify-content: center;
+  padding-top: var(--lg-head-h);
+}
+.lg-sc.ll-col-scroll[data-under-head] {
+  --ll-scroll-pt: calc(var(--lg-head-h, var(--ll-col-head-h)) + var(--ll-space-8));
+  --ll-scroll-pb: var(--ll-space-12);
+  --ll-pane-ht: var(--lg-head-h, var(--ll-col-head-h));
+}
+/* 长列表滚动区的浏览器滚动锚定关掉：位置由长列表自己定 */
+.lg-sc.ll-vlog {
+  overflow-anchor: none;
+}
+.lg-pill {
+  pointer-events: auto;
+}
+.lg-row {
+  display: grid;
+  grid-template-columns: 12px 72px 28px 168px 112px minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--ll-space-8);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: var(--ll-space-4) var(--ll-space-6);
+  border: 0;
+  border-radius: var(--ll-radius-sm);
+  background: transparent;
+  color: var(--ll-fg-2);
+  font: inherit;
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .lg-row:hover {
+    background: var(--ll-ctl-bg);
+  }
+}
+.lg-row[data-picked] {
+  background: var(--ll-item-bg-on);
+}
+.lg-row > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 第一列留给合并行的小箭头 */
+.lg-time,
+.lg-raw {
+  grid-column-start: 2;
+  font-family: var(--ll-font-mono);
+  color: var(--ll-fg-dim);
+}
+.lg-raw {
+  grid-column-end: -1;
+  color: var(--ll-fg-3);
+}
+.lg-row[data-member] {
+  color: var(--ll-fg-3);
+}
+.lg-row[data-member] > .lg-time {
+  padding-left: var(--ll-space-8);
+}
+.lg-level {
+  font-weight: 600;
+}
+.lg-row[data-level='40'] > .lg-level,
+.lg-row[data-level='40'] .lg-reason {
+  color: var(--ll-warning);
+}
+.lg-row[data-level='50'] > .lg-level,
+.lg-row[data-level='50'] .lg-reason,
+.lg-row[data-level='60'] > .lg-level,
+.lg-row[data-level='60'] .lg-reason {
+  color: var(--ll-danger);
+}
+.lg-event {
+  font-family: var(--ll-font-mono);
+  color: var(--ll-fg);
+}
+.lg-convname {
+  color: var(--ll-fg-3);
+}
+/* 当成一行字排：放不下时在末尾截断，排在前面的错误原因先占地方 */
+.lg-text > span {
+  margin-right: var(--ll-space-12);
+}
+.lg-count {
+  color: var(--ll-fg);
+  font-weight: 600;
+}
+/* 日期的分隔、「已到最早的日志」、「之后的日志未显示」 */
+.lg-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ll-space-10);
+  min-height: 28px;
+  margin: 0;
+  padding: var(--ll-space-4) 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+}
+.lg-mark[data-day]::before,
+.lg-mark[data-day]::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--ll-line);
+}
+/* 右下角的钮：放的位置同「到底部」 */
+.lg-wrap > .jump-down,
+.lg-wrap > .lg-new {
+  right: var(--ll-col-inset);
+  bottom: var(--ll-space-12);
+}
+.lg-wrap > .lg-new {
+  position: absolute;
+  z-index: 3;
+}
+
+/* ---------- 右栏 ---------- */
+.lg-dtitle {
+  font-family: var(--ll-font-mono);
+}
+.lg-dhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-4) var(--ll-space-10);
+}
+.lg-dtime {
+  color: var(--ll-fg-3);
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-sm);
+}
+.lg-pre {
+  margin: 0;
+  color: var(--ll-fg);
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.lg-pre[data-level='40'] {
+  color: var(--ll-warning);
+}
+.lg-pre[data-level='50'] {
+  color: var(--ll-danger);
+}
+.lg-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+  margin: 0;
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+  user-select: text;
+}
+.lg-fields > div {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: var(--ll-space-8);
+}
+.lg-fields dt {
+  color: var(--ll-fg-dim);
+  overflow-wrap: anywhere;
+}
+.lg-fields dd {
+  margin: 0;
+  color: var(--ll-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lg-dacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ll-space-8);
+}

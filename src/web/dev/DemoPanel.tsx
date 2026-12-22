@@ -19,6 +19,7 @@ import { BadgeLab } from './BadgeLab';
 import { CrashLab } from './crash';
 import { LoginLab } from './DemoLogin';
 import { mockStatus } from './mock-live';
+import { addMockErrors } from './mock-logs';
 import { mockServer } from './mock-server';
 import { ACTIONS, setConnection, setData, setTelegram, setTodayPreset } from './demo';
 import type { Connection } from './demo';
@@ -600,6 +601,19 @@ export function DemoPanel() {
                 title="模拟别的标签页保存了「摘要指令」：推 prompts 事件，这一页对它的草稿不动"
               >
                 另一页存了摘要指令
+              </button>
+            </div>
+          </section>
+          <section>
+            <h4>日志</h4>
+            <div className="demo-grid">
+              <button
+                className="dbtn"
+                type="button"
+                title="末尾加 8 条一样的 Telegram 断线报错：面板把它们并成一行"
+                onClick={addMockErrors}
+              >
+                加一段连着的报错
               </button>
             </div>
           </section>

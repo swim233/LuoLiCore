@@ -46,9 +46,11 @@ import type {
   SettingsProbeResponse,
   SettingsResponse,
   SettingsTestResponse,
+  LogsQuery,
 } from '../../server/types';
 import { devUi } from './demo-state';
 import { MockDetail } from './mock-detail';
+import { queryLogs } from './mock-logs';
 import { MockMemory } from './mock-memory';
 import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
@@ -759,6 +761,23 @@ class MockServer implements Api {
     this.fire(() => this.hooks!.conversation(row));
     return row;
   }
+  async logs(q: LogsQuery) {
+    await delay(60);
+    return queryLogs(q, () =>
+      [...this.convs.entries()].map(([id, c]) => ({
+        id,
+        web: c.platform === 'web',
+        replies: c.msgs
+          .filter((m) => m.role === 'assistant')
+          .map((m) => ({
+            id: m.id,
+            at: Date.parse(m.createdAt),
+            failed: !!m.message.metadata?.failed,
+          })),
+      })),
+    );
+  }
+
   async today() {
     await delay(40);
     return this.todayNow();

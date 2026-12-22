@@ -10,7 +10,9 @@ import {
   SCRIPTS,
 } from './bot';
 import type { Script } from './bot';
+import { resetMockLogs } from './mock-logs';
 import { db } from '../model/db';
+import { resetLogs } from '../model/logs';
 import { resetLive } from '../model/live-feed';
 import { status } from '../model/status';
 import { bus } from '../model/bus';
@@ -513,6 +515,8 @@ export function setConnection(v: Connection) {
   }
 }
 export function setData(kind: Dataset) {
+  resetMockLogs();
+  resetLogs();
   bot.reset();
   resetMockChat();
   mockLive.clear();

@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
 import { ChatBubble } from '@luoli/ui/chat';
 import { EventLine } from '../../components/EventLine';
+import { LogLink } from '../../components/LogLink';
 import type { LogItem } from '@luoli/ui/scroll';
 import { Button, Empty } from '@luoli/ui/controls';
 import { isFresh, openFresh } from '../../lib/fresh';
@@ -36,18 +37,20 @@ import { placeSlots } from './place';
 /* 输入框还没有任何对话时（新对话）用的占位：没有消息的 Chat */
 const NO_CHAT = new Chat<ChatMessage>({ messages: [] });
 
-/** 出错的回复下面的一行：「原因：…」（服务推来的那一句，没有就不出）和「重试」（让洛璃对着同样的历史再回复一次，不用重新打字；
-    只在最后一条是出错的回复、没有在生成时有）。两样都没有时没有这一行 */
+/** 出错的回复下面的一行：「原因：…」（服务推来的那一句，没有就不出）、「重试」（让洛璃对着同样的历史再回复一次，不用重新打字；
+    只在最后一条是出错的回复、没有在生成时有）和「查看日志」（知道回复 id 时有）。三样都没有时没有这一行 */
 function ReplyErr({
   convId,
   lastSeq,
   reason,
   retry,
+  replyId,
 }: {
   convId: string;
   lastSeq: number;
   reason?: string;
   retry: boolean;
+  replyId?: string;
 }) {
   return (
     <div className="cx-err">
@@ -63,6 +66,7 @@ function ReplyErr({
           重试
         </Button>
       )}
+      {replyId && <LogLink replyId={replyId} />}
     </div>
   );
 }
@@ -155,6 +159,8 @@ const ReplyBubble = memo(function ReplyBubble({
       : replyInfo.failureOfReq(convId, req?.replyId)
     : undefined;
   const at = row ? Date.parse(row.createdAt) : (req?.startedAt ?? 0);
+  // 回复 id 就是消息的 id；没写进历史的用请求里的
+  const logId = row?.id ?? req?.replyId;
   return (
     <ChatBubble
       role="assistant"
@@ -179,8 +185,14 @@ const ReplyBubble = memo(function ReplyBubble({
       isNew={isNew}
       onOpenImage={openImage}
       below={
-        failed && (failReason || retry) ? (
-          <ReplyErr convId={convId} lastSeq={row?.seq ?? 0} reason={failReason} retry={retry} />
+        failed && (failReason || retry || logId) ? (
+          <ReplyErr
+            convId={convId}
+            lastSeq={row?.seq ?? 0}
+            reason={failReason}
+            retry={retry}
+            replyId={logId}
+          />
         ) : undefined
       }
     />
