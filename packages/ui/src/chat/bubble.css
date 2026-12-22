@@ -262,7 +262,7 @@
     color: var(--ll-fg-dim);
   }
 
-  /* 思考、工具调用：折叠（库的 Fold，展开收起时气泡外框每帧跟着内容变）。思考是一颗强调色的小药丸（「思考了 3 秒」），工具是一行界面字、耗时等宽（「◇ 抓取网页 · 网址 ✓ 0.6s」） */
+  /* 思考、工具调用：折叠（库的 Fold，展开收起时气泡外框每帧跟着内容变）。思考是一颗强调色的小药丸（「思考了 3 秒」），工具是一行界面字（「◇ 抓取网页 · 网址 ✓ 0.6s」） */
   .ll-cfold {
     margin: 0 0 5px;
     font-size: var(--ll-text-xs);
@@ -289,10 +289,9 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  /* 耗时（「0.6s」）等宽，其余（显示名、摘要）用界面字；行高收到 1，等宽字自己的行盒不把整行撑高 */
+  /* 耗时（「0.6s」）和这一行别的字一样用界面字，数字等宽对齐 */
   .ll-cfold-ms {
-    font-family: var(--ll-font-mono);
-    line-height: 1;
+    font-variant-numeric: tabular-nums;
   }
   /* 工具调用折叠行右边的状态（✓、× 出错）不换行 */
   .ll-cfold summary > span + span {

@@ -201,7 +201,7 @@
   /* 位数变了不挤旁边那一句（不然整句重新折行） */
   min-width: 7ch;
   text-align: right;
-  font: 400 var(--ll-text-sm) / 1 var(--ll-font-mono);
+  font: 400 var(--ll-text-sm) / 1 var(--ll-font-ui);
   color: var(--ll-fg-dim);
   font-variant-numeric: tabular-nums;
   translate: 0.5px 0;

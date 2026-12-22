@@ -186,7 +186,7 @@
     --ll-font-ui:
       -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC Variable',
       'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
-    /* 等宽（终端的时间、代码、读数）：英文数字用 JetBrains Mono，中文用 JetBrains Maple Mono（装了才有，一个汉字占 1.2 个字宽），没装的落到思源黑体 */
+    /* 等宽（终端、日志、代码、路径；短的数字读数如钟点、耗时、token 数用界面字）：英文数字用 JetBrains Mono，中文用 JetBrains Maple Mono（装了才有，一个汉字占 1.2 个字宽），没装的落到思源黑体 */
     --ll-font-mono:
       'JetBrains Mono', 'JetBrains Maple Mono', 'Noto Sans SC Variable', 'Noto Sans SC',
       ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;

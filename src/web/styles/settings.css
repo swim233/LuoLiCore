@@ -470,7 +470,7 @@
   overflow-wrap: anywhere;
 }
 .st-path {
-  color: var(--ll-fg-dim);
+  color: var(--ll-fg-3);
   font: var(--ll-text-xs) / 1.5 var(--ll-font-mono);
 }
 /* 在面板中修改过的项：一张表（项、当前的值、恢复为、恢复钮） */

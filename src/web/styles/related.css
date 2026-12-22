@@ -120,7 +120,7 @@
   font-family: var(--ll-font-mono);
   font-size: var(--ll-text-xs);
   line-height: 1.55;
-  color: var(--ll-fg-dim);
+  color: var(--ll-fg-3);
 }
 .rl-id[data-digest] {
   font-family: var(--ll-font-ui);

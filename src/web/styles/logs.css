@@ -83,13 +83,15 @@
 .lg-row {
   display: grid;
   grid-template-columns: 12px 72px 28px 168px 112px minmax(0, 1fr);
-  align-items: center;
+  /* 等宽字和界面字的基线高低不同，各列按基线对齐，整组在行里竖直居中 */
+  align-items: baseline;
+  align-content: center;
   column-gap: var(--ll-space-8);
   box-sizing: border-box;
   width: 100%;
   min-height: 28px;
   margin: 0;
-  padding: var(--ll-space-4) var(--ll-space-6);
+  padding: var(--ll-space-2) var(--ll-space-6);
   border: 0;
   border-radius: var(--ll-radius-sm);
   background: transparent;
@@ -113,16 +115,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 第一列留给合并行的小箭头 */
+/* 第一列留给合并行的小箭头（图形没有基线，单独居中） */
+.lg-row > .ll-chev {
+  align-self: center;
+}
 .lg-time,
 .lg-raw {
   grid-column-start: 2;
   font-family: var(--ll-font-mono);
-  color: var(--ll-fg-dim);
+  color: var(--ll-fg-3);
 }
 .lg-raw {
   grid-column-end: -1;
-  color: var(--ll-fg-3);
 }
 .lg-row[data-member] {
   color: var(--ll-fg-3);

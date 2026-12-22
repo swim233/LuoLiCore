@@ -60,7 +60,8 @@
   align-items: center;
   gap: var(--ll-space-4);
   color: var(--ll-fg-dim);
-  font: 400 var(--ll-text-xs) / 1 var(--ll-font-mono);
+  font: 400 var(--ll-text-sm) / 1 var(--ll-font-ui);
+  font-variant-numeric: tabular-nums;
 }
 /* 结果的记号（12 的盒）：成功是成功色，失败是出错色；右边的盒往外挪，让记号的图形对在行的内边距线上 */
 .nf-tool-mark {
