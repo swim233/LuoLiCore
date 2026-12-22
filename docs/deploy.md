@@ -313,6 +313,25 @@ sudo systemctl start luoli
 
 检索历史消息的索引（`search.db`）启动时自己和 `luoli.db` 对账，不用管。
 
+### 语义检索（可选）
+
+她检索历史消息时，字面这一路不用装东西。要能按意思找（「谁推荐过吃辣的馆子」），另起一个 OpenAI 兼容的 embedding 服务，下面用 Ollama；只用 CPU 就够。
+
+```sh
+# 装：Arch 是 pacman -S ollama，别的系统见 https://ollama.com/download/linux；装好以后开机自启
+sudo systemctl enable --now ollama
+ollama pull embeddinggemma-2:270m
+# 试一下：回一串数就是通了
+curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json' \
+  -d '{"model":"embeddinggemma-2:270m","input":"你好"}' | head -c 200
+```
+
+然后在面板「设置 → 工具与服务 → 历史消息」里填接口地址 `http://127.0.0.1:11434/v1`、模型 `embeddinggemma-2:270m`，点「测试连接」，通了点「应用」。两个前缀默认就是这个模型的写法，不用改；换成别的模型时照它的模型卡改，没有前缀的清空。
+
+- 应用以后在后台给已有的消息算向量，状态一行写着进度；一万条消息在 CPU 上一两分钟。
+- Ollama 空闲几分钟会卸掉模型，之后第一次检索多等一两秒；超过 5 秒这一次就只有字面的结果。
+- 换了地址、模型或文档前缀，全部重算。Ollama 停着时照常能用，只是没有语义这一路，恢复以后自己补算。
+
 ### 忘了密码
 
 服务器上 `luoli passwd`：设新密码，所有设备退出登录（不发登录通知）。
