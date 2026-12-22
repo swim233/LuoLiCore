@@ -16,7 +16,7 @@ import {
 } from '../core/index.js';
 import { createRequester, type Requester } from '../net/index.js';
 import { dataPluginsDirOf } from '../shared/config.js';
-import { createLogger } from '../shared/logger.js';
+import { createLogger, logFile } from '../shared/logger.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
@@ -907,6 +907,7 @@ if (config.web && events && views && webState) {
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => stopping,
     },
+    logs: { file: logFile, redact },
     // 插件的指令（CLI 用）
     commands: {
       commands: host.commands,

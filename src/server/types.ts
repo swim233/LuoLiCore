@@ -1880,3 +1880,35 @@ export type PasskeyRenameRequest = { name: string };
 
 // POST /api/auth/logout：退出登录（要登录），请求体写 {}。删掉当前这个登录、清掉 cookie，204。用 CLI 的令牌时
 // 什么都不删。没登录的请求（接口都一样）：401 ErrorResponse
+
+/** 日志里的一行：at 是它在文件里的起始位置（字节），line 是原文（一行 JSON，密钥已抹） */
+export type LogLine = { at: number; line: string };
+export type LogsResponse = {
+  /** 按时间从早到晚 */
+  lines: LogLine[];
+  /** 还有更早的：下次把它当 before 送回来；没有时 null。可能 lines 不满、甚至是空的而它不是 null（这一次找过的范围里没有），接着取就行 */
+  before: number | null;
+  /** 已经看到文件的哪里：下次把它当 after 送回来取新的 */
+  end: number;
+  /** 文件里第一条的时间（ISO），选日期用；文件是空的时没有 */
+  first?: string;
+  /** 送来的 after 比文件还大（日志被截断过）：手上的作废，重新取 */
+  reset?: true;
+};
+/** 取日志的条件（GET /api/logs 的查询参数），一次最多 200 条 */
+export type LogsQuery = {
+  /** before、after 二选一，都不给是取最新的 */
+  before?: number;
+  after?: number;
+  /** ISO：只要这个时刻之前的 */
+  until?: string;
+  /** warn 是警告和错误，error 是仅错误 */
+  level?: 'warn' | 'error';
+  conversationId?: string;
+  /** 这次回复的，连同它派的 worker 的 */
+  replyId?: string;
+  /** 不分大小写，在原文里找 */
+  q?: string;
+  /** 带上常规事件（失败的不带它也给） */
+  routine?: boolean;
+};

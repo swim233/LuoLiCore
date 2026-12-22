@@ -16,6 +16,8 @@ import {
 } from './api.js';
 import type { Chats } from './chat.js';
 import type { Events } from './events.js';
+import { logRoutes } from './logs/api.js';
+import type { LogSource } from './logs/read.js';
 import { memoryRoutes, type MemoriesApi } from './memories/api.js';
 import { webPages } from './pages.js';
 import type { PluginCommands } from './plugin-host/commands.js';
@@ -37,6 +39,7 @@ import type { Views } from './views.js';
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
  * - 记忆：见 memories/api.ts；
+ * - 读日志：见 logs/api.ts；
  * - 插件的指令（CLI 用）：见 plugin-host/routes.ts；
  * - /api/ 下其余的路径：404 与 JSON；
  * - 其余 GET：网页面板的静态文件，不认识的路径回退到 index.html。
@@ -56,6 +59,7 @@ export function createApp({
   settings,
   prompts,
   memories,
+  logs,
   commands,
   chatHeartbeat,
 }: {
@@ -84,6 +88,8 @@ export function createApp({
   prompts?: PromptsApi;
   /** 记忆的接口（ADR-0019）；不给时没有 */
   memories?: MemoriesApi;
+  /** 读日志的接口；不给时没有 */
+  logs?: LogSource;
   /** 插件的指令（ADR-0030）和核心服务是不是正在退出；不给时没有指令的接口 */
   commands?: {
     commands: PluginCommands;
@@ -113,6 +119,7 @@ export function createApp({
   if (settings) app.route('/api', settingsRoutes(settings, logger));
   if (prompts) app.route('/api', promptRoutes(prompts, logger));
   if (memories) app.route('/api', memoryRoutes(memories));
+  if (logs) app.route('/api', logRoutes(logs));
   if (commands) app.route('/api', commandRoutes(commands));
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));
   app.all('/api/*', (c) => c.json({ error: '没有这个接口' }, 404));
@@ -140,7 +147,8 @@ export function createApp({
 /**
  * 每个请求记一行 web.request：方法、路径（不含查询参数）、状态码、耗时（毫秒，到响应头发出为止；
  * SSE 是连上的那一刻）、来源 IP（见 auth/client-ip.ts；后面几层从请求上取）。不记请求体与响应体。
- * 字段不叫 host：日志每行的 host 是模型服务的主机名
+ * 字段不叫 host：日志每行的 host 是模型服务的主机名。读日志成功的不记：面板开着日志时每 2 秒取一次，记了就是
+ * 看日志自己产生日志
  */
 function requestLog(logger: Logger): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
@@ -148,6 +156,7 @@ function requestLog(logger: Logger): MiddlewareHandler<AppEnv> {
     const ip = clientIp(c);
     c.set('ip', ip);
     await next();
+    if (c.req.method === 'GET' && c.req.path === '/api/logs' && c.res.status < 400) return;
     logger.info(
       {
         method: c.req.method,
