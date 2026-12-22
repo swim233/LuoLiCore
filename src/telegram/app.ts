@@ -173,7 +173,7 @@ export async function startTelegram({
     inFlight: arrivals,
     logger,
     bot: () => ({ id: adapter.botUserId, username: username() }),
-    // 九样设置运行中能改（ADR-0016）：用到时现取
+    // 十样设置运行中能改（ADR-0016）：用到时现取
     settings: config.settings,
     now,
     typingIntervalMs,

@@ -1,6 +1,6 @@
 import type { Logger } from '../../core/index.js';
 import type { PluginCommand, PluginCommandRequest } from '../../plugin-api.js';
-import { telegramCommands } from '../../telegram/command.js';
+import { commandDeniedText, telegramCommands } from '../../telegram/command.js';
 import { oneLine } from './modules.js';
 
 // 插件的指令（ADR-0030）：插件在 apply 里经 ctx.commands 注册 `/名字`，Telegram 和 CLI 都能用（见 PluginCommands）。
@@ -53,6 +53,8 @@ export type CommandOutcome =
       aborted?: true;
       /** 到时了（error 是「指令执行超时」） */
       timedOut?: true;
+      /** 仅限 owner 的指令，发指令的人不是：没有执行 */
+      denied?: true;
     };
 
 /** 插件的指令（给 Telegram、CLI 的接口用） */
@@ -61,10 +63,14 @@ export type PluginCommands = {
   has(name: string): boolean;
   /** 此刻的全部指令：照插件的次序，插件里照注册的先后 */
   list(): Array<{ name: string; description: string; plugin: string }>;
-  /** 执行一条指令（最多 30 秒）。signal：调用方的中止（Telegram 关闭、CLI 断开） */
+  /**
+   * 执行一条指令（最多 30 秒）。signal：调用方的中止（Telegram 关闭、CLI 断开）。isOwner：发指令的人能不能用仅限
+   * owner 的指令，由调用方说（Telegram 看是不是 owner，CLI 总是能），不传给插件。在这里、找到了要执行的那一条以后
+   * 才判断：插件正在重新安装时，收到指令的那一刻还不知道它限不限
+   */
   run(
     name: string,
-    request: Omit<PluginCommandRequest, 'signal'> & { signal?: AbortSignal },
+    request: Omit<PluginCommandRequest, 'signal'> & { isOwner: boolean; signal?: AbortSignal },
   ): Promise<CommandOutcome>;
   /** 核心服务开始退出：正在执行的中止，之后的不再执行 */
   close(): void;
@@ -75,6 +81,8 @@ export type CommandRecord<O extends { plugin: string }> = {
   install: O;
   name: string;
   description: string;
+  /** 仅限 owner */
+  ownerOnly: boolean;
   run: PluginCommand['run'];
   /** 还注册着（撤掉以后为 false） */
   live: boolean;
@@ -151,6 +159,7 @@ export function createCommandTable<O extends { plugin: string }>({
       install: owner,
       name,
       description: given.description,
+      ownerOnly: Boolean(given.ownerOnly),
       run: given.run,
       live: true,
       inflight: 0,
@@ -189,7 +198,7 @@ export function createCommandTable<O extends { plugin: string }>({
           .map(({ name, description }) => ({ name, description, plugin })),
       );
     },
-    async run(name, { signal: caller, ...request }) {
+    async run(name, { signal: caller, isOwner, ...request }) {
       // 插件正在重新安装、重新加载：等它做完再找
       const record = await findAfterSettling(
         () => find(name),
@@ -201,6 +210,8 @@ export function createCommandTable<O extends { plugin: string }>({
       if (!record) return { ok: false, error: commandFailedText, missing: true };
       const { plugin } = record.install;
       if (stopping.signal.aborted) return { ok: false, error: commandFailedText, aborted: true };
+      if (record.ownerOnly && !isOwner)
+        return { ok: false, error: commandDeniedText, denied: true };
       const timer = new AbortController();
       const timeout = setTimeout(() => timer.abort(new Error('timeout')), timeoutMs);
       const signal = AbortSignal.any([stopping.signal, timer.signal, ...(caller ? [caller] : [])]);

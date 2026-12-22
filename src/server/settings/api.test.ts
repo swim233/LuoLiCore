@@ -215,7 +215,7 @@ const pluginItemNames = [
 ];
 
 describe('GET /api/settings', () => {
-  it('43 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
+  it('44 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
     const { get } = await setup();
     const { body } = await get();
 

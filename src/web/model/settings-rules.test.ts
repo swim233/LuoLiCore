@@ -3,6 +3,7 @@ import type { SettingItem, SettingProblemItem } from '../../server/types';
 import {
   LOGIN_NOTIFY,
   MAX_WAIT,
+  OWNER,
   PRIVATE_USERS,
   TIMEZONE,
   WAIT,
@@ -150,7 +151,7 @@ describe('freshSaves：哪几项是新存好的', () => {
   });
 });
 
-describe('时区、登录通知（ADR-0034）：面板自己先查的两条', () => {
+describe('时区、登录通知（ADR-0034）、owner：面板自己先查的几条', () => {
   const zone = text({ name: TIMEZONE, value: '' });
   const notify = text({ name: LOGIN_NOTIFY, value: '' });
   const other = (name: string) => (name === PRIVATE_USERS ? ['700000001', '700000009'] : undefined);
@@ -182,6 +183,13 @@ describe('时区、登录通知（ADR-0034）：面板自己先查的两条', ()
     const bad = checkValue(notify, '700000002', other);
     expect(bad).toEqual({ code: 'not-allowed' });
     expect(problemText(bad!, '登录通知')).toBe('须为允许私聊的用户');
+  });
+  it('owner：空的过；不是数字写 id 须为数字；不要求在私聊白名单里', () => {
+    const owner = text({ name: OWNER, value: '' });
+    expect(checkValue(owner, '', other)).toBeNull();
+    expect(checkValue(owner, '700000002', other)).toBeNull();
+    expect(checkValue(owner, 'abc', other)).toEqual({ code: 'nan' });
+    expect(checkValue(owner, '-1001', other)).toEqual({ code: 'nan' });
   });
   it('核心服务不收时区（代号 timezone）：也写「时区无效」', () => {
     const hit: SettingProblemItem = { name: TIMEZONE, code: 'timezone', text: '时区无效' };

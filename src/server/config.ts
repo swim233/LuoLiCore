@@ -47,7 +47,7 @@ const defaultTelegramApiUrl = 'https://api.telegram.org';
  * 插件的项（凭据、插件的设置项、服务的两项限制，ADR-0023）也是；启动项（端口、公网地址、各个路径、LUOLI_WEB、
  * Bot token、Bot API 地址、人设文件、能由文件给出的凭据的 fileEnv）只来自环境变量。
  * 设置都能在运行中改，不在这里：用到它们的地方都在用到时从当前的设置（settings）取。Telegram 前端的
- * 九样也是，经 telegram.settings 现取
+ * 十样也是，经 telegram.settings 现取
  */
 export type ServerConfig = {
   /** 数据库文件，LUOLI_DB，默认 data/luoli.db */
@@ -68,7 +68,7 @@ export type ServerConfig = {
   requestsDbPath: string;
   /**
    * Telegram 前端；没设 LUOLI_TELEGRAM_TOKEN 时为 undefined，不启动 Telegram。token、apiUrl 是启动项；
-   * settings 取当前设置里的九样，watch 在设置改了时通知
+   * settings 取当前设置里的十样，watch 在设置改了时通知
    */
   telegram?: TelegramConfig;
   /**

@@ -79,6 +79,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 精简演示控制面板：`debug-panel/`
 - 精简测试：`.handoff/test-trim/`
 - 标题生成：`title/`
+- 指令权限（ADR-0040）：`tg-permission/`
 
 ## 结构
 

@@ -34,7 +34,12 @@ type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
+// alice 是 owner（见 testTelegramSettings）
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
+const bob: TelegramUser = { id: 22, is_bot: false, first_name: 'Bob' };
+
+/** 不是 owner 的人发了仅限 owner 的指令时回的那一句 */
+const denied = '没有足够的权限这么做';
 
 let nextMessageId = 1;
 function message(fields: Partial<TelegramRaw>): TelegramRaw {
@@ -1075,9 +1080,9 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
     );
   });
 
-  it('以频道身份发的消息触发回复：触发者和指令的执行人都是那个频道', async () => {
+  it('以频道、匿名管理员的身份发的：触发者、指令的执行人是那个频道、那个群，所以不算 owner，假用户的 id 正好是 owner 的也一样', async () => {
     const model = replying('你好，频道');
-    const { bot, entries, storage } = setup({ model });
+    const { bot, sent, entries, storage, settings } = setup({ model });
     const channelBot: TelegramUser = {
       id: 136817688,
       is_bot: true,
@@ -1089,33 +1094,28 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
 
     await bot.handle(trigger);
     await bot.idle();
-    await bot.handle(
-      message({
-        from: channelBot,
-        sender_chat: own,
-        text: '/clear',
-        entities: [{ type: 'bot_command', offset: 0, length: 6 }],
-      }),
-    );
-    for (let i = 0; i < 300 && !entries.some((e) => e.msg === 'telegram.command'); i++) {
-      await sleep(10);
-    }
+    settings.owner = String(channelBot.id);
+    await bot.handle(message({ from: channelBot, sender_chat: own, text: '/clear' }));
+    // 匿名管理员：sender_chat 就是这个群
+    await bot.handle(message({ from: channelBot, sender_chat: group, text: '/clear' }));
+    await bot.idle();
 
     expect(userTexts(model)).toEqual([
       expect.stringMatching(
         /^<message from="小明的频道" uid="-100300" time="[^"]+">\nnori 你好\n<\/message>$/,
       ),
     ]);
-    expect(entries.find((e) => e.msg === 'telegram.command')?.fields).toMatchObject({
-      result: 'cleared',
-      byId: '-100300',
-    });
+    expect(
+      entries
+        .filter((e) => e.msg === 'telegram.command')
+        .map(({ fields }) => [fields.byId, fields.result]),
+    ).toEqual([
+      ['-100300', 'denied'],
+      [String(group.id), 'denied'],
+    ]);
+    expect(sent.slice(1).map((s) => s.text)).toEqual([denied, denied]);
     const info = await storage.findConversation('telegram', String(group.id));
-    const segments = await (await storage.openConversation(info!.id)).segments();
-    expect(segments.at(-1)).toMatchObject({
-      startReason: 'clear',
-      startedBy: { id: '-100300', name: '小明的频道' },
-    });
+    expect(await (await storage.openConversation(info!.id)).segments()).toHaveLength(1);
   });
 
   it('编辑带着转发来源的消息：来源不变', async () => {
@@ -1753,6 +1753,78 @@ describe('指令（/compact、/clear）', () => {
       ]);
     });
 
+    it('群里的 /compact、/clear 只有 owner 能用：别人发的引用指令回一句，段不变，不进历史、不触发回复；/usage 谁都能用。owner 换了、清空了，下一条指令就照新的', async () => {
+      const model = replying('不该出现');
+      const { bot, sent, typing, storage, entries, settings } = setupCommands({ model });
+      await bot.handle(message({ text: '今天读到第三章' }));
+      const segments = await segmentsOf(storage);
+
+      const compact = message({ from: bob, text: '/compact' });
+      await bot.handle(compact);
+      const clear = message({ from: bob, text: '/clear@nori_bot' });
+      await bot.handle(clear);
+      await bot.idle();
+
+      expect(sent).toEqual(
+        [compact, clear].map(({ message_id }) => ({
+          kind: 'plain',
+          target: { chatId: group.id },
+          text: denied,
+          replyTo: message_id,
+        })),
+      );
+      expect(typing).toEqual([]);
+      expect(await segmentsOf(storage)).toEqual(segments);
+      expect(await entriesOf(storage)).toHaveLength(1);
+      expect(model.doStreamCalls).toHaveLength(0);
+      const { id } = (await storeOf(storage))!;
+      expect(commandLogs(entries)).toEqual(
+        ['compact', 'clear'].map((command) => ({
+          conversationId: id,
+          command,
+          byId: '22',
+          result: 'denied',
+          waitedMs: 0,
+        })),
+      );
+
+      await bot.handle(message({ from: bob, text: '/usage' }));
+      await bot.idle();
+      expect(commandLogs(entries).at(-1)).toMatchObject({ command: 'usage', result: 'no-reply' });
+
+      // 没有填写 owner：谁都不能用
+      settings.owner = undefined;
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+      expect(sent.at(-1)!.text).toBe(denied);
+      settings.owner = String(bob.id);
+      await bot.handle(message({ text: '/clear' }));
+      await bot.idle();
+      expect(sent.at(-1)!.text).toBe(denied);
+      expect(await segmentsOf(storage)).toEqual(segments);
+      await bot.handle(message({ from: bob, text: '/clear' }));
+      await bot.idle();
+      expect(sent.at(-1)!.text).toBe('已清空上下文');
+    });
+
+    it('私聊里不是 owner 的照旧能用 /compact、/clear；还没有会话的群里被拒时也不建会话', async () => {
+      const { bot, sent, storage } = setupCommands({
+        model: replying('在呢', '私聊的摘要'),
+        users: [String(bob.id)],
+      });
+      const chat: TelegramChat = { id: bob.id, type: 'private', first_name: 'Bob' };
+
+      await bot.handle(message({ from: bob, text: '/clear' }));
+      await bot.idle();
+      expect(await storage.listConversations('telegram')).toEqual([]);
+
+      for (const text of ['在吗', '/compact', '/clear']) {
+        await bot.handle(message({ chat, from: bob, text }));
+        await bot.idle();
+      }
+      expect(sent.map((s) => s.text)).toEqual([denied, '在呢', '已压缩', '已清空上下文']);
+    });
+
     it('白名单之外的群、私聊发指令：没有任何动作，日志只有 telegram.ignored', async () => {
       const model = replying('不该出现');
       const { bot, sent, typing, storage, entries } = setupCommands({ model });
@@ -1829,6 +1901,23 @@ describe('指令（/compact、/clear）', () => {
         startSeq: entries.at(-1)!.seq + 1,
         reason: 'clear',
       });
+    });
+
+    it('回复中、前面还有指令在等时，不是 owner 的人发 /clear：不排队，当场就回', async () => {
+      const { model, release, calledAt } = gated('回复');
+      const { bot, sent } = setupCommands({ model });
+
+      await bot.handle(message({ text: 'nori 讲个故事' }));
+      await waitFor(() => calledAt.length === 1, '第一次请求');
+      await bot.handle(message({ text: '/clear' }));
+      const refused = message({ from: bob, text: '/clear' });
+      await bot.handle(refused);
+      await waitFor(() => sent.length === 1, '拒绝的那一句');
+      expect(quoted(sent)).toEqual([{ text: denied, replyTo: refused.message_id }]);
+
+      release();
+      await bot.idle();
+      expect(sent.map((s) => s.text)).toEqual([denied, '回复', '已清空上下文']);
     });
 
     it('回复中先后发 /compact、/clear：这一轮结束后按先后执行，两句提示按先后发出', async () => {
@@ -2061,13 +2150,14 @@ describe('指令（/compact、/clear）', () => {
       await reading;
     });
 
-    it('过期的指令（发送时间早于时限）：不执行、不回提示，日志一行', async () => {
+    it('过期的指令（发送时间早于时限）：不执行、不回提示，日志一行；不是 owner 的人发的也一样', async () => {
       const model = replying('不该出现');
       const { bot, sent, typing, storage, entries } = setupCommands({ model });
       await bot.handle(message({ text: '今天读到第三章' }));
       const segments = await segmentsOf(storage);
 
       await bot.handle(message({ text: '/compact', date: minutesAgo(61) }));
+      await bot.handle(message({ from: bob, text: '/compact', date: minutesAgo(61) }));
       await bot.idle();
 
       expect(sent).toEqual([]);
@@ -2075,16 +2165,16 @@ describe('指令（/compact、/clear）', () => {
       expect(model.doStreamCalls).toHaveLength(0);
       expect(await segmentsOf(storage)).toEqual(segments);
       expect(await entriesOf(storage)).toHaveLength(1);
-      expect(commandLogs(entries)).toEqual([
-        {
+      expect(commandLogs(entries)).toEqual(
+        ['11', '22'].map((byId) => ({
           chatId: String(group.id),
           ageMinutes: 61,
           command: 'compact',
-          byId: '11',
+          byId,
           result: 'stale',
           waitedMs: expect.any(Number),
-        },
-      ]);
+        })),
+      );
     });
 
     it('把一条旧消息编辑成 /clear：照编辑处理（历史里那条的正文变了），没有清空', async () => {
@@ -2196,18 +2286,19 @@ describe('指令（/compact、/clear）', () => {
       expect(commandLogs(entries).map((fields) => fields.result)).toEqual(['cleared']);
     });
 
-    it('关闭之后再发指令：不执行，记一行 closing', async () => {
+    it('关闭之后再发指令：不执行，记一行 closing；不是 owner 的人发的也不回', async () => {
       const { bot, sent, storage, entries } = setupCommands({ model: replying('不该出现') });
       await bot.handle(message({ text: '今天读到第三章' }));
       const segments = await segmentsOf(storage);
       await bot.close(0);
 
       await bot.handle(message({ text: '/clear' }));
+      await bot.handle(message({ from: bob, text: '/clear' }));
       await bot.idle();
 
       expect(sent).toEqual([]);
       expect(await segmentsOf(storage)).toEqual(segments);
-      expect(commandLogs(entries).map((fields) => fields.result)).toEqual(['closing']);
+      expect(commandLogs(entries).map((fields) => fields.result)).toEqual(['closing', 'closing']);
     });
   });
 

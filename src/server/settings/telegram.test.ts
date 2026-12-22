@@ -20,7 +20,7 @@ import type {
 import { readSettingsFile } from './file.js';
 import { panel, parseTestConfig, settingsApi, sleep, waitUntil } from './test-model.js';
 
-// Telegram 的九项运行中生效（ADR-0016）：经接口改了以后 Telegram 前端的行为跟着变；唤醒词变了推 status；
+// Telegram 的十项运行中生效（ADR-0016）：经接口改了以后 Telegram 前端的行为跟着变；唤醒词变了推 status；
 // 列表存规范的写法；白名单里的 id 带名称
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
@@ -140,7 +140,7 @@ async function setup({
 const itemOf = (items: readonly SettingItem[], name: string) =>
   items.find((item) => item.name === name)!;
 
-describe('Telegram 的九项', () => {
+describe('Telegram 的十项', () => {
   // 等待合并最短也是 1 秒，这一条要等几轮，时限放宽
   it('经接口加进白名单、换唤醒词：Telegram 前端从下一条消息起照新的', async () => {
     const { api, patch, model } = await setup({ telegram: true });

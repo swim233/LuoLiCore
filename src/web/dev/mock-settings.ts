@@ -467,6 +467,8 @@ const DEFS: Def[] = [
     default: [],
     initial: { value: ['700000001', '700000009'], source: 'env' },
   },
+  // owner：能用群里的 /compact、/clear 的用户 id，不要求在私聊白名单里；没填写时谁都不能用
+  { name: 'LUOLI_TELEGRAM_OWNER', group: 'telegram', kind: 'text', unset: true },
   // 登录通知（ADR-0034）：bot 私聊通知的用户 id，须在上面的私聊白名单里；没填写时不发
   { name: 'LUOLI_LOGIN_NOTIFY', group: 'account', kind: 'text', unset: true },
   {
@@ -947,6 +949,8 @@ export class MockSettings {
         const t = v.trim();
         if (!t) return def.required ? bad('required', '须填写') : null;
         if (name === 'LUOLI_TIMEZONE' && !isTimeZone(t)) return bad('timezone', '时区无效');
+        if (name === 'LUOLI_TELEGRAM_OWNER' && !/^0*[1-9]\d*$/.test(t))
+          return bad('ids', '不是数字 id');
         if (name === 'LUOLI_LOGIN_NOTIFY') {
           const users = merged('LUOLI_TELEGRAM_USERS');
           if (!Array.isArray(users) || !users.includes(t))
@@ -1068,6 +1072,7 @@ export class MockSettings {
       // 核心服务存规范的写法（asia/tokyo 存成 Asia/Tokyo）
       return new Intl.DateTimeFormat('en', { timeZone: v.trim() }).resolvedOptions().timeZone;
     }
+    if (def.name === 'LUOLI_TELEGRAM_OWNER') return String(v).trim().replace(/^0+/, '');
     if (typeof v === 'string') return v.trim();
     if (!Array.isArray(v)) return v;
     const xs = v.map((x) => x.trim()).filter(Boolean);

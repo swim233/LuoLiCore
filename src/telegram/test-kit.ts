@@ -27,13 +27,14 @@ type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : n
 export const testToken = '123456:TEST-token_abc';
 
 /**
- * 测试用的 Telegram 设置：九项都有，overrides 里给的盖过默认。默认白名单是空的，唤醒词 nori，
- * 富文本、尾部开着，等待合并调小
+ * 测试用的 Telegram 设置：十项都有，overrides 里给的盖过默认。默认白名单是空的，owner 是 11（各份测试里的
+ * alice），唤醒词 nori，富文本、尾部开着，等待合并调小
  */
 export function testTelegramSettings(overrides: Partial<TelegramSettings> = {}): TelegramSettings {
   return {
     chats: new Set(),
     users: new Set(),
+    owner: '11',
     wakeWords: ['nori'],
     errorText: '（出了点问题）',
     staleMs: 60 * 60_000,

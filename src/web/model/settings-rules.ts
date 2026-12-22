@@ -8,9 +8,10 @@ export type ValueItem = Exclude<SettingItem, { kind: 'secret' }>;
 export const isValueItem = (item: SettingItem | undefined): item is ValueItem =>
   item !== undefined && item.kind !== 'secret';
 
-/** 时区（ADR-0034）、登录通知（要通知的 Telegram 用户 id）这两项的名字：面板自己多查一条 */
+/** 时区（ADR-0034）、登录通知（要通知的 Telegram 用户 id）、owner（Telegram 用户 id）这三项的名字：面板自己多查一条 */
 export const TIMEZONE = 'LUOLI_TIMEZONE';
 export const LOGIN_NOTIFY = 'LUOLI_LOGIN_NOTIFY';
+export const OWNER = 'LUOLI_TELEGRAM_OWNER';
 /** 登录通知的用户须在这一项（允许私聊的用户）里 */
 export const PRIVATE_USERS = 'LUOLI_TELEGRAM_USERS';
 
@@ -136,9 +137,11 @@ export function checkValue(
 ): Problem | null {
   if (item.name === TIMEZONE)
     return v === '' || isTimeZone(v as string) ? null : { code: 'tz-bad' };
-  if (item.name === LOGIN_NOTIFY) {
+  if (item.name === LOGIN_NOTIFY || item.name === OWNER) {
     if (v === '') return null;
     if (!/^\d+$/.test(v as string)) return { code: 'nan' };
+    // owner 不要求在允许私聊的用户里
+    if (item.name === OWNER) return null;
     const users = other(PRIVATE_USERS);
     return Array.isArray(users) && users.includes(v as string) ? null : { code: 'not-allowed' };
   }

@@ -58,6 +58,7 @@ const request = (args = '') => ({
   args,
   author: 'Alice',
   conversationId: 'c1',
+  isOwner: true,
 });
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -194,6 +195,37 @@ describe('重名', () => {
   });
 });
 
+describe('仅限 owner 的指令（ownerOnly）', () => {
+  it('不是 owner 的人发的不执行，回「没有足够的权限这么做」；owner 能用；没标明的谁都能用', async () => {
+    const ran: string[] = [];
+    const { commands } = await setup({
+      a: plugin('admin', (ctx) => {
+        const register = (name: string, extra: object) =>
+          ctx.commands.register(name, {
+            description: name,
+            ...extra,
+            run: () => void ran.push(name),
+          });
+        register('restart', { ownerOnly: true });
+        register('open', { ownerOnly: false });
+        register('plain', {});
+      }),
+    });
+    const other = { ...request(), isOwner: false };
+
+    expect(await commands.run('restart', other)).toEqual({
+      ok: false,
+      error: '没有足够的权限这么做',
+      denied: true,
+    });
+    expect(ran).toEqual([]);
+    expect(await commands.run('open', other)).toEqual({ ok: true });
+    expect(await commands.run('plain', other)).toEqual({ ok: true });
+    expect(await commands.run('restart', request())).toEqual({ ok: true });
+    expect(ran).toEqual(['open', 'plain', 'restart']);
+  });
+});
+
 describe('执行的结果', () => {
   it('抛错：「指令执行失败」；到时：「指令执行超时」，run 拿到的信号中止了；日志记成败，不记参数和回的字', async () => {
     const { logger, entries } = recordingLogger();
@@ -323,7 +355,8 @@ describe('卸载、重新安装', () => {
     ]);
   });
 
-  it('插件正在按新的配置重新安装时来的指令：等它装好，交给新的那一份', async () => {
+  it('插件正在按新的配置重新安装时来的指令：等它装好，交给新的那一份；仅限 owner 也照新的那一份', async () => {
+    let ran = 0;
     const Config = z.object({ SLOW_N: z.int().min(1).max(9).default(1).meta({ title: '数' }) });
     const { commands, settings } = await setup({
       a: plugin(
@@ -332,7 +365,12 @@ describe('卸载、重新安装', () => {
           if (config.SLOW_N === 2) await wait(80);
           ctx.commands.register('which', {
             description: '哪一份',
-            run: () => `第 ${config.SLOW_N} 份`,
+            // 第 2 份才标明仅限 owner
+            ownerOnly: config.SLOW_N === 2,
+            run: () => {
+              ran++;
+              return `第 ${config.SLOW_N} 份`;
+            },
           });
         },
         Config,
@@ -342,7 +380,10 @@ describe('卸载、重新安装', () => {
     const updating = settings.update({ SLOW_N: 2 });
     await wait(20);
     expect(commands.has('which')).toBe(true);
+    const refused = commands.run('which', { ...request(), isOwner: false });
     expect(await commands.run('which', request())).toEqual({ ok: true, text: '第 2 份' });
+    expect(await refused).toMatchObject({ ok: false, denied: true });
+    expect(ran).toBe(1);
     expect((await updating).ok).toBe(true);
   });
 });

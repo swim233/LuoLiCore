@@ -16,7 +16,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-/** 插件 greeter：/hello 回它拿到的；/boom 抛错；/hold 等到被中止，记下中止了没有 */
+/** 插件 greeter：/hello（标明仅限 owner）回它拿到的；/boom 抛错；/hold 等到被中止，记下中止了没有 */
 async function setup() {
   const aborted: boolean[] = [];
   const root = mkdtempSync(join(tmpdir(), 'luoli-command-routes-'));
@@ -29,6 +29,7 @@ async function setup() {
     apply(ctx: Context) {
       ctx.commands.register('hello', {
         description: '打个招呼',
+        ownerOnly: true,
         run: ({ platform, args, author, conversationId }) =>
           `你好，${args}（${platform}，${author}，${conversationId ?? '没有会话'}）`,
       });
@@ -63,7 +64,7 @@ async function setup() {
   return { service, post, aborted, commands: trial.host.commands };
 }
 
-it('执行插件的指令：平台是 cli，参数去掉首尾空白，名字不分大小写；带了会话就交给插件', async () => {
+it('执行插件的指令：平台是 cli，参数去掉首尾空白，名字不分大小写；带了会话就交给插件；仅限 owner 的不拦', async () => {
   const { post, service } = await setup();
 
   const first = await post('hello', { author: 'Bob', args: '  世界 ' });

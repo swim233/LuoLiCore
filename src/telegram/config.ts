@@ -1,6 +1,6 @@
 /**
  * Telegram 前端自己的配置。由洛璃服务交给它（src/server/config.ts）：Bot token、Bot API 地址是启动项，
- * 启动时给定；其余九样是设置（ADR-0016，定义在 src/server/settings/definitions.ts），运行中能改，
+ * 启动时给定；其余十样是设置（ADR-0016，定义在 src/server/settings/definitions.ts），运行中能改，
  * 由 settings 取当时的值，Telegram 前端用到时现取
  */
 export type TelegramConfig = {
@@ -17,12 +17,17 @@ export type TelegramConfig = {
   watch?: (listener: () => void) => () => void;
 };
 
-/** Telegram 前端运行中能改的九样（ADR-0016） */
+/** Telegram 前端运行中能改的十样（ADR-0016） */
 export type TelegramSettings = {
   /** 允许工作的群 id，LUOLI_TELEGRAM_CHATS */
   chats: ReadonlySet<string>;
   /** 允许私聊的用户 id，LUOLI_TELEGRAM_USERS */
   users: ReadonlySet<string>;
+  /**
+   * owner 的用户 id，LUOLI_TELEGRAM_OWNER：群里的压缩、清空和插件标明仅限 owner 的指令只有这个人能用。
+   * 未填写时没有，这时谁都不是 owner
+   */
+  owner?: string;
   /** 唤醒词，已转成小写，LUOLI_WAKE_WORDS，默认 nori */
   wakeWords: readonly string[];
   /** 回复失败时发的提示，LUOLI_TELEGRAM_ERROR_TEXT */

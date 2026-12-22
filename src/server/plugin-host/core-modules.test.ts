@@ -311,6 +311,7 @@ describe('卸载、重新加载时正在执行的调用', () => {
       platform: 'cli',
       author: 'Alice',
       args: '',
+      isOwner: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     let uninstalled = false;
@@ -338,6 +339,7 @@ describe('卸载、重新加载时正在执行的调用', () => {
       platform: 'cli',
       author: 'Alice',
       args: '',
+      isOwner: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     const reloading = s.trial.host.reloadDir(s.dir);

@@ -427,7 +427,7 @@ describe('请求记录', () => {
 });
 
 describe('Telegram 的配置', () => {
-  /** Telegram 的配置摊平：启动项（token、apiUrl）加上此刻的九样设置 */
+  /** Telegram 的配置摊平：启动项（token、apiUrl）加上此刻的十样设置 */
   const telegramOf = (env: Env) => {
     const result = parse({ LUOLI_TELEGRAM_TOKEN: token, ...env });
     if (!result.ok) throw new Error(result.error);
@@ -436,7 +436,8 @@ describe('Telegram 的配置', () => {
     return { ...startup, ...settings() };
   };
 
-  it('默认值：白名单为空，唤醒词 nori，固定提示，官方 API 地址，发富文本消息，带用量，等待合并 2 秒、最长 8 秒', () => {
+  it('默认值：白名单为空，没有 owner，唤醒词 nori，固定提示，官方 API 地址，发富文本消息，带用量，等待合并 2 秒、最长 8 秒', () => {
+    expect(telegramOf({})).not.toHaveProperty('owner');
     expect(telegramOf({})).toEqual({
       token,
       chats: new Set(),
@@ -478,8 +479,9 @@ describe('Telegram 的配置', () => {
     expect([usageOnly.rich, usageOnly.usage]).toEqual([false, true]);
   });
 
-  it('唤醒词逗号分隔、转小写；提示文字、API 地址、积压时限、等待合并可改', () => {
+  it('唤醒词逗号分隔、转小写；owner、提示文字、API 地址、积压时限、等待合并可改', () => {
     const telegram = telegramOf({
+      LUOLI_TELEGRAM_OWNER: ' 0700000002 ',
       LUOLI_WAKE_WORDS: 'Nori, 小诺 ,',
       LUOLI_TELEGRAM_ERROR_TEXT: ' 稍等 ',
       LUOLI_TELEGRAM_API_URL: 'http://127.0.0.1:8081',
@@ -489,6 +491,7 @@ describe('Telegram 的配置', () => {
     });
 
     expect(telegram.wakeWords).toEqual(['nori', '小诺']);
+    expect(telegram.owner).toBe('700000002');
     expect(telegram.errorText).toBe('稍等');
     expect(telegram.apiUrl).toBe('http://127.0.0.1:8081');
     expect(telegram.staleMs).toBe(30 * 60_000);

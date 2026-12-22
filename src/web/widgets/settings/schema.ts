@@ -324,6 +324,18 @@ export const GROUPS: GroupDef[] = [
         ],
       },
       {
+        id: 'permission',
+        title: '权限',
+        fields: [
+          {
+            name: 'LUOLI_TELEGRAM_OWNER',
+            label: 'owner',
+            desc: '仅此用户可使用群内的 /compact、/clear，以及插件标明仅限 owner 的指令。未填写时无人可用。',
+            placeholder: '用户 id，例如 700000002',
+          },
+        ],
+      },
+      {
         id: 'trigger',
         title: '触发',
         fields: [

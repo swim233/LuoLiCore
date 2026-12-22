@@ -18,7 +18,9 @@ import {
 
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 const otherGroup: TelegramChat = { id: -1002, type: 'supergroup', title: '别的群' };
+// alice 是 owner（见 testTelegramSettings）
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
+const bob: TelegramUser = { id: 22, is_bot: false, first_name: 'Bob' };
 const builtinMenu = [
   { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
   { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
@@ -28,7 +30,8 @@ const builtinMenu = [
 type Run = Parameters<TelegramPluginCommands['run']>[1] & { name: string };
 
 /**
- * 测试里的插件指令：/hello 回它拿到的参数；/quiet 不回；/boom 失败；/slow 到时；/hold 等到被中止（中止了不回）。
+ * 测试里的插件指令：/hello 回它拿到的参数；/quiet 不回；/boom 失败；/slow 到时；/admin 仅限 owner；/hold 等到被
+ * 中止（中止了不回）。
  * list 是指令菜单里的（测试能改）
  */
 function fakeCommands() {
@@ -41,7 +44,7 @@ function fakeCommands() {
     }>,
   };
   const commands: TelegramPluginCommands & { list(): typeof state.list } = {
-    has: (name) => ['hello', 'quiet', 'boom', 'slow', 'hold'].includes(name),
+    has: (name) => ['hello', 'quiet', 'boom', 'slow', 'admin', 'hold'].includes(name),
     list: () => state.list,
     async run(name, request) {
       runs.push({ name, ...request });
@@ -49,6 +52,11 @@ function fakeCommands() {
       if (name === 'quiet') return { ok: true };
       if (name === 'boom') return { ok: false, error: '指令执行失败' };
       if (name === 'slow') return { ok: false, error: '指令执行超时', timedOut: true };
+      if (name === 'admin') {
+        return request.isOwner
+          ? { ok: true, text: '办好了' }
+          : { ok: false, error: '（没有权限）', denied: true };
+      }
       await new Promise<void>((resolve) => {
         holds.push(resolve);
         request.signal?.addEventListener('abort', () => resolve());
@@ -74,7 +82,7 @@ async function start({
   const { logger, entries } = recordingLogger();
   const settings = testTelegramSettings({
     chats: new Set([String(group.id)]),
-    users: new Set([String(alice.id)]),
+    users: new Set([String(alice.id), String(bob.id)]),
     rich,
     usage: false,
   });
@@ -87,7 +95,7 @@ async function start({
     menuDelay: 50,
   });
   running.push(close);
-  return { api, app, storage, entries, stop, model, ...fake };
+  return { api, app, storage, entries, settings, stop, model, ...fake };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -97,9 +105,9 @@ const shown = (api: FakeTelegram) =>
   api.delivered.map(({ kind, text, replyTo }) => ({ kind, text, replyTo }));
 
 /** 带 bot_command 实体的消息，和 Telegram 客户端发出的一样 */
-const command = (chat: TelegramChat, text: string) => ({
+const command = (chat: TelegramChat, text: string, from = alice) => ({
   chat,
-  from: alice,
+  from,
   text,
   entities: [{ type: 'bot_command', offset: 0, length: text.split(/\s/)[0]!.length }],
 });
@@ -209,6 +217,40 @@ describe('认插件的指令、执行、回一句', () => {
       { kind: 'rich', text: '你好，大家', replyTo: hello },
       { kind: 'rich', text: '慢慢回', replyTo: trigger },
     ]);
+  });
+
+  it('告诉指令的表发的人是不是 owner：群里、私聊里一样，以匿名管理员的身份发的不是，没有填写 owner 时谁都不是；没有权限的引用指令回一句普通消息，日志记 denied', async () => {
+    const { api, app, runs, entries, settings } = await start();
+    const privateChat: TelegramChat = { id: bob.id, type: 'private', first_name: 'Bob' };
+    const send = async (message: ReturnType<typeof command> & { sender_chat?: TelegramChat }) => {
+      const count = api.delivered.length;
+      const [id] = api.push(message);
+      await waitUntil(() => api.delivered.length === count + 1);
+      return id;
+    };
+
+    await send(command(group, '/admin'));
+    const inGroup = await send(command(group, '/admin', bob));
+    const inPrivate = await send(command(privateChat, '/admin', bob));
+    await send({ ...command(group, '/admin'), sender_chat: group });
+    settings.owner = undefined;
+    await send(command(group, '/admin'));
+    await app.bot.idle();
+
+    expect(runs.map(({ isOwner }) => isOwner)).toEqual([true, false, false, false, false]);
+    expect(shown(api).slice(0, 3)).toEqual([
+      { kind: 'rich', text: '办好了', replyTo: expect.any(Number) },
+      { kind: 'plain', text: '（没有权限）', replyTo: inGroup },
+      { kind: 'plain', text: '（没有权限）', replyTo: inPrivate },
+    ]);
+    const logs = pluginLogs(entries);
+    expect(logs.map(({ result }) => result)).toEqual(['done', ...Array(4).fill('denied')]);
+    expect(logs[1]).toEqual({
+      chatId: String(group.id),
+      command: 'admin',
+      byId: String(bob.id),
+      result: 'denied',
+    });
   });
 
   it('过期的不执行；退出时正在执行的中止，不回', async () => {

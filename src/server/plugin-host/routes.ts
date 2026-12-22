@@ -59,6 +59,8 @@ export function commandRoutes({
         platform: 'cli',
         author,
         args: (args ?? '').trim(),
+        // 能用 CLI 的人已经过了本机令牌：仅限 owner 的指令不拦
+        isOwner: true,
         signal: c.req.raw.signal,
       });
       if (!result.ok && result.missing) {

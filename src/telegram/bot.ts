@@ -20,6 +20,8 @@ import {
 import type { InFlight } from './arrivals.js';
 import { avatarReports, type AvatarReport } from './avatars.js';
 import {
+  commandDeniedText,
+  ownerCommandsInGroups,
   parseCommand,
   parsePluginCommand,
   type PluginCommandMessage,
@@ -306,7 +308,10 @@ export type PluginSendFailure = 'closing' | 'not-allowed' | 'failed';
 /** 插件的指令（ADR-0030，核心服务的插件宿主给；见 parsePluginCommand） */
 export type TelegramPluginCommands = {
   has(name: string): boolean;
-  /** 执行一条指令；失败时 error 是回给发指令的人的那一句，aborted（中止了）时不回 */
+  /**
+   * 执行一条指令；失败时 error 是回给发指令的人的那一句，aborted（中止了）时不回。isOwner：发指令的人是不是
+   * owner。仅限 owner 的指令由不是 owner 的人发出时不执行，结果带 denied
+   */
   run(
     name: string,
     request: {
@@ -314,10 +319,12 @@ export type TelegramPluginCommands = {
       platform: 'telegram';
       args: string;
       author: string;
+      isOwner: boolean;
       signal?: AbortSignal;
     },
   ): Promise<
-    { ok: true; text?: string } | { ok: false; error: string; aborted?: true; timedOut?: true }
+    | { ok: true; text?: string }
+    | { ok: false; error: string; aborted?: true; timedOut?: true; denied?: true }
   >;
 };
 
@@ -362,7 +369,7 @@ export function createTelegramBot({
   /** 读 bot 当前的身份（启动后由 getMe 补上） */
   bot: () => BotIdentity;
   /**
-   * 此刻的设置（白名单、唤醒词、出错提示、过期时限、富文本、用量尾部、等待合并，见 TelegramSettings）：
+   * 此刻的设置（白名单、owner、唤醒词、出错提示、过期时限、富文本、用量尾部、等待合并，见 TelegramSettings）：
    * 运行中能改（ADR-0016），用到时现取
    */
   settings: () => TelegramSettings;
@@ -414,6 +421,15 @@ export function createTelegramBot({
   /** 回复先试富文本消息：开着富文本，而且还没发现服务端不认识这个接口 */
   function richAvailable(): boolean {
     return current().rich && !richUnsupported;
+  }
+
+  /**
+   * 发指令的人（见 senderOf）此刻是不是 owner；没有填写 owner 时谁都不是。以匿名管理员、频道的身份发的，by 是那个
+   * 群或频道，也不是
+   */
+  function isOwner(by: Author): boolean {
+    const { owner } = current();
+    return owner !== undefined && by.id === owner;
   }
 
   function notify(type: RoundNotice['type'], session: Session): void {
@@ -964,7 +980,7 @@ export function createTelegramBot({
    */
   function logCommand(
     command: { kind: TelegramCommand; by: Author; receivedAt: number; startedAt?: number },
-    result: CommandOutcome | 'stale' | 'closing',
+    result: CommandOutcome | 'denied' | 'stale' | 'closing',
     fields: object,
     endedAt = Date.now(),
   ): void {
@@ -985,8 +1001,9 @@ export function createTelegramBot({
   /**
    * 插件的一条指令（已过白名单、不是编辑）：过期的、正在关闭时的不执行，只记日志。不排队（不等这个会话的回复），
    * 马上在后台执行；这个聊天有会话时带上会话 id。执行完引用指令那条消息回一句：插件回的文字排版同她的回复，出错、
-   * 到时回固定的一句（普通消息）；中止了、正在关闭时不回。记一行 telegram.plugin_command：会话 id（没有会话时
-   * 是 chat id）、哪条指令、执行人的 id、结果、执行了多久；不记参数和回的字
+   * 到时、没有权限（仅限 owner 的，由指令的表判断）回固定的一句（普通消息）；中止了、正在关闭时不回。记一行
+   * telegram.plugin_command：会话 id（没有会话时是 chat id）、哪条指令、执行人的 id、结果、执行了多久（没有权限的
+   * 没有执行，不记）；不记参数和回的字
    */
   function onPluginCommand(
     { name, args }: PluginCommandMessage,
@@ -1012,6 +1029,8 @@ export function createTelegramBot({
       return;
     }
     if (closing) return log({ chatId }, 'closing');
+    // 照收到时的设置
+    const owner = isOwner(by);
     track(
       (async () => {
         const found = await storage.findConversation('telegram', chatId);
@@ -1023,6 +1042,7 @@ export function createTelegramBot({
           platform: 'telegram',
           args,
           author: by.name,
+          isOwner: owner,
           signal: commandsStopping.signal,
         });
         const ranMs = Date.now() - startedAt;
@@ -1032,7 +1052,9 @@ export function createTelegramBot({
             ? 'aborted'
             : result.timedOut
               ? 'timeout'
-              : 'failed';
+              : result.denied
+                ? 'denied'
+                : 'failed';
         if (!closing && !(!result.ok && result.aborted)) {
           const target = targetOf(raw);
           if (!result.ok) await send(target, result.error, raw.message_id, fields);
@@ -1040,7 +1062,7 @@ export function createTelegramBot({
             await sendText(target, result.text, raw.message_id, fields);
           }
         }
-        log(fields, outcome, ranMs);
+        log(fields, outcome, outcome === 'denied' ? undefined : ranMs);
       })(),
     );
   }
@@ -1052,8 +1074,9 @@ export function createTelegramBot({
   }
 
   /**
-   * 收到一条指令（已过白名单、不是编辑）：过期的、正在关闭时的不执行，只记日志；这个聊天还没有
-   * 会话时不建会话，直接回提示；有会话时排进它的指令队列。不等执行完就返回
+   * 收到一条指令（已过白名单、不是编辑）：过期的、正在关闭时的不执行，只记日志；群里的压缩、清空不是 owner
+   * 发的不执行，不排队，马上回一句；这个聊天还没有会话时不建会话，直接回提示；有会话时排进它的指令队列。
+   * 不等执行完就返回
    */
   async function onCommand(kind: TelegramCommand, raw: TelegramRaw): Promise<void> {
     const chatId = String(raw.chat.id);
@@ -1070,6 +1093,20 @@ export function createTelegramBot({
       return;
     }
     if (closing) return logCommand(command, 'closing', { chatId });
+    // 照收到时的设置：排着的时候换了 owner 不影响它
+    if (raw.chat.type !== 'private' && ownerCommandsInGroups.has(kind) && !isOwner(command.by)) {
+      const found = await storage.findConversation('telegram', chatId);
+      const fields = found ? { conversationId: found.id } : { chatId };
+      if (closing) return logCommand(command, 'closing', fields);
+      track(
+        (async () => {
+          await send(targetOf(raw), commandDeniedText, raw.message_id, fields);
+          // 没有等：等了多久是 0
+          logCommand(command, 'denied', fields, command.receivedAt);
+        })(),
+      );
+      return;
+    }
     // 这个聊天还没有会话（从没说过话）：不建会话，上下文本来就是空的
     const known = sessions.has(chatId) || (await storage.findConversation('telegram', chatId));
     if (closing) return logCommand(command, 'closing', { chatId });
@@ -1515,7 +1552,8 @@ export function createTelegramBot({
      * 等到记录完成才返回，等待与回复在后台进行；从不抛错。
      * 指令（`/compact`、`/clear`、`/usage`，见 parseCommand）不记录：等这个会话一整轮回复（等待合并、
      * 回复中、补回复）结束再执行，同一个会话的按先后一个个执行，结束后引用指令发一句提示。
-     * 排进队列就返回，不等执行完（适配器按聊天排队处理，压缩期间这个群的消息照常记录）。
+     * 排进队列就返回，不等执行完（适配器按聊天排队处理，压缩期间这个群的消息照常记录）。群里的 `/compact`、
+     * `/clear` 只有 owner 能用，别人发的不排队，马上回一句（见 onCommand）。
      * 插件的指令（见 parsePluginCommand）同样不记录、不触发，不排队，在后台马上执行（见 onPluginCommand）
      */
     async handle(raw: TelegramRaw): Promise<void> {

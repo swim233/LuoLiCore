@@ -150,7 +150,7 @@ function validValue(definition: SettingDefinition): unknown {
       return definition.format === 'headers' ? 'X-Demo-Team: other-team' : 'sk-other-0123456789';
     case 'text':
       if (definition.format === 'timezone') return 'UTC';
-      return definition.format === 'user-id' ? '11' : '小璃';
+      return definition.format ? '11' : '小璃';
   }
 }
 
@@ -343,6 +343,22 @@ describe('PATCH /api/settings：登录通知（ADR-0034）', () => {
     expect(bad.ok ? '' : bad.error).toContain('LUOLI_LOGIN_NOTIFY 不是数字 id');
     const group = parse({ LUOLI_LOGIN_NOTIFY: '-1001' });
     expect(group.ok ? '' : group.error).toContain('LUOLI_LOGIN_NOTIFY 须为允许私聊的用户');
+  });
+});
+
+describe('PATCH /api/settings：owner', () => {
+  it('去掉首尾空白和前导零；不要求在私聊白名单里；不是正整数的都报不是数字 id；能清空', async () => {
+    const { patch, itemOf } = await setup({ env: { LUOLI_TELEGRAM_USERS: '11' } });
+
+    expect((await patch({ LUOLI_TELEGRAM_OWNER: ' 033 ' })).status).toBe(200);
+    expect(await itemOf('LUOLI_TELEGRAM_OWNER')).toMatchObject({ group: 'telegram', value: '33' });
+    for (const value of ['abc', '11,22', '-1001', '0']) {
+      expect((await patch({ LUOLI_TELEGRAM_OWNER: value })).body).toMatchObject({
+        problems: [{ name: 'LUOLI_TELEGRAM_OWNER', code: 'ids', text: '不是数字 id' }],
+      });
+    }
+    expect((await patch({ LUOLI_TELEGRAM_OWNER: '' })).status).toBe(200);
+    expect(valueOf(await itemOf('LUOLI_TELEGRAM_OWNER'))).toBeUndefined();
   });
 });
 

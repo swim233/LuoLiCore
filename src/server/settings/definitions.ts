@@ -31,10 +31,11 @@ export type SettingDefinition =
       /** 值可以有换行（\r\n、\r 规整成 \n）；别的控制字符照旧不许 */
       readonly multiline?: true;
       /**
-       * user-id：值是一个 Telegram 用户 id（正整数；只有 LUOLI_LOGIN_NOTIFY），解析好的值去掉前导零。timezone：值是一个
-       * 时区（只有 LUOLI_TIMEZONE，见 time-zone.ts 的 timeZoneName），解析好的值是规范的写法
+       * user-id：值是一个 Telegram 用户 id（正整数），解析好的值去掉前导零。private-user：同 user-id，另须是允许私聊的
+       * 用户（只有 LUOLI_LOGIN_NOTIFY，在不在白名单里修改时另查，见 settings.ts）。timezone：值是一个时区（只有
+       * LUOLI_TIMEZONE，见 time-zone.ts 的 timeZoneName），解析好的值是规范的写法
        */
-      readonly format?: 'user-id' | 'timezone';
+      readonly format?: 'user-id' | 'private-user' | 'timezone';
       /**
        * 设置文件里写成空的（""）就是空的，不换成默认值（只有向量服务的两个前缀：空的是不要前缀）；恢复（从文件里
        * 拿掉）才回到默认值，环境变量写空的照旧算未设置
@@ -249,6 +250,9 @@ export const settingDefinitions = [
   // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
   { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },
   { name: 'LUOLI_TELEGRAM_USERS', group: 'telegram', kind: 'ids', default: [] },
+  // owner：群里的 /compact、/clear 和插件标明仅限 owner 的指令只有这个用户能用；未设置时谁都不能用。不要求在
+  // LUOLI_TELEGRAM_USERS 里
+  { name: 'LUOLI_TELEGRAM_OWNER', group: 'telegram', kind: 'text', format: 'user-id' },
   { name: 'LUOLI_WAKE_WORDS', group: 'telegram', kind: 'words', default: ['nori'] },
   // 等待合并：触发后这么久内没有新消息才开始生成；最长等待：从第一条触发算起最多等这么久
   {
@@ -288,7 +292,7 @@ export const settingDefinitions = [
   },
   // 账号：登录通知（ADR-0034）发给哪个 Telegram 用户（私聊）；未设置时不发。修改时须在 LUOLI_TELEGRAM_USERS 里
   // （见 settings.ts 的修改），启动时、以后从白名单里删掉不查
-  { name: 'LUOLI_LOGIN_NOTIFY', group: 'account', kind: 'text', format: 'user-id' },
+  { name: 'LUOLI_LOGIN_NOTIFY', group: 'account', kind: 'text', format: 'private-user' },
 ] as const satisfies readonly SettingDefinition[];
 
 type Definitions = (typeof settingDefinitions)[number];
@@ -383,7 +387,7 @@ export const coreCatalog: SettingCatalog = createCatalog();
 /**
  * 一项校验不过的原因：代号加上要填进说明的数。代号会经接口带给面板，面板认得的换成自己的说法。
  * required、wait-order、max-wait-order 是合并以后才查的（两项之间的约束）；ids 不带第几项时是一个 id 的项
- * （LUOLI_LOGIN_NOTIFY）；not-private-user 是 LUOLI_LOGIN_NOTIFY 不是正整数，或者修改时不在 LUOLI_TELEGRAM_USERS 里；unknown、startup、comma
+ * （LUOLI_LOGIN_NOTIFY、LUOLI_TELEGRAM_OWNER）；not-private-user 是 LUOLI_LOGIN_NOTIFY 不是正整数，或者修改时不在 LUOLI_TELEGRAM_USERS 里；unknown、startup、comma
  * 只出在运行中修改（PATCH /api/settings）和测试连接、测试凭据时；type 也出在这几处，另外换定义（插件注册以后）时
  * 设置文件里留着的值不是字符串也是它（见 Settings 的 define）；not-testable 只出在测试连接、测试凭据时
  * （测试凭据时带 text：不是这个服务、工具的凭据，没有声明测试方法；unknown 带 text 时是没有这个服务、工具）；
@@ -581,7 +585,9 @@ export function parseValue(
     return { ok: false, problem: { code: 'too-long', max: maxChars } };
   switch (definition.kind) {
     case 'text':
-      if (definition.format === 'user-id') return parseUserId(text);
+      if (definition.format === 'user-id' || definition.format === 'private-user') {
+        return parseUserId(text, definition.format);
+      }
       if (definition.format === 'timezone') {
         const name = timeZoneName(text);
         return name === undefined
@@ -650,13 +656,15 @@ export function parseValue(
 }
 
 /**
- * 一个 Telegram 用户 id：不是数字时同 id 的列表的报法（不带第几项）；是数字但不是正整数（群、频道的 id 是负的）时
- * 不是能私聊的用户
+ * 一个 Telegram 用户 id：不是数字时同 id 的列表的报法（不带第几项）；是数字但不是正整数（群、频道的 id 是负的）时，
+ * 须是允许私聊的用户的那一项（private-user）报不是能私聊的用户，别的同不是数字
  */
-function parseUserId(raw: string): ParseResult<unknown> {
+function parseUserId(raw: string, format: 'user-id' | 'private-user'): ParseResult<unknown> {
   if (!/^-?\d+$/.test(raw)) return { ok: false, problem: { code: 'ids' } };
   const id = BigInt(raw);
-  if (id <= 0n) return { ok: false, problem: { code: 'not-private-user' } };
+  if (id <= 0n) {
+    return { ok: false, problem: { code: format === 'user-id' ? 'ids' : 'not-private-user' } };
+  }
   return { ok: true, value: id.toString() };
 }
 

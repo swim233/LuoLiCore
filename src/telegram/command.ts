@@ -9,6 +9,12 @@ export const telegramCommands = ['compact', 'clear', 'usage'] as const;
 
 export type TelegramCommand = (typeof telegramCommands)[number];
 
+/** 操作类的指令：在群里只有 owner 能用（私聊里只影响自己的对话，能私聊的人都能用） */
+export const ownerCommandsInGroups: ReadonlySet<TelegramCommand> = new Set(['compact', 'clear']);
+
+/** 不是 owner 的人发了仅限 owner 的指令时回的那一句：内置的和插件标明 ownerOnly 的共用 */
+export const commandDeniedText = '没有足够的权限这么做';
+
 // 整条文字就是指令，可以紧跟 @用户名（Telegram 的用户名是字母、数字、下划线）
 const pattern = new RegExp(`^/(${telegramCommands.join('|')})(?:@([A-Za-z0-9_]+))?$`, 'i');
 
