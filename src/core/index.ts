@@ -140,6 +140,7 @@ export { createMemoryStorage } from './storage/memory.js';
 export { sameMemory } from './storage/memories.js';
 export { DuplicateMessageError } from './storage/errors.js';
 export { openSqliteStorage, readConversations } from './storage/sqlite.js';
+export { transaction } from './storage/transaction.js';
 export {
   defineTool,
   installTools,

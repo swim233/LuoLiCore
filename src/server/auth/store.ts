@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { transaction } from '../../core/index.js';
 
 // 登录用的几张表（ADR-0034），在 web.db 里（建表见 web-state.ts 的迁移）：密码、登录、通行密钥、通行密钥的用户句柄。
 // 核心服务每次请求都现查，不在内存里缓存：pnpm passwd 在另一个进程里删了登录，核心服务马上认不出
@@ -159,16 +160,11 @@ export function createAuthStore(db: DatabaseSync): AuthStore {
       return row ? String(row.hash) : undefined;
     },
     setPassword(hash, now, replacement) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
+      transaction(db, 'BEGIN IMMEDIATE', () => {
         writePassword.run(hash, now.toISOString());
         removeAll.run();
         if (replacement) insert(replacement);
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
+      });
     },
     addLogin: insert,
     login(tokenHash) {
@@ -219,20 +215,12 @@ export function createAuthStore(db: DatabaseSync): AuthStore {
       return findPasskey(id);
     },
     removePasskey(id) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
+      return transaction(db, 'BEGIN IMMEDIATE', () => {
         const found = findPasskey(id);
-        let logins = 0;
-        if (found) {
-          removePasskey.run(id);
-          logins = Number(removeLoginsOf.run(id).changes);
-        }
-        db.exec('COMMIT');
-        return found && { passkey: found, logins };
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
+        if (!found) return undefined;
+        removePasskey.run(id);
+        return { passkey: found, logins: Number(removeLoginsOf.run(id).changes) };
+      });
     },
     usePasskey(id, counter, usedAt) {
       usePasskey.run(counter, usedAt.toISOString(), id);

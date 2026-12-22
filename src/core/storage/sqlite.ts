@@ -6,6 +6,7 @@ import { DuplicateMessageError } from './errors.js';
 import { normalizeMemory, sameMemory } from './memories.js';
 import { speakerOf, speakerUsername } from './speakers.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
+import { transaction } from './transaction.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
 import type { Author, Message } from '../message.js';
 import type {
@@ -870,7 +871,7 @@ export function openSqliteStorage(
   return {
     async createConversation({ platform, platformConversationId, title }) {
       const id = generateId();
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         insertConversation.run(
           id,
           platform,
@@ -1073,11 +1074,14 @@ export function openSqliteStorage(
       putMemory(conversationId, added);
       return added;
     },
+    // 从这里起，记忆、留底的几个操作在事务里先读再写（看那一条在不在、写留底、改或删），用的是 BEGIN（开始时不拿
+    // 写锁，到写的时候才拿）：只有一个进程写库时没有问题。有第二个写库的进程时要改成 BEGIN IMMEDIATE（一开始就拿
+    // 写锁），不然读完要写时可能因为对方先写了而出错（SQLITE_BUSY）
     async updateMemory({ conversationId, ref, content, by, digest = false, backup = false, at }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       const kind = digest ? 1 : 0;
-      return transaction(db, () => {
+      return transaction(db, 'BEGIN', () => {
         const before = memoryByRef.get(conversationId, ref, kind);
         if (!before) return undefined;
         if (backup) backUp(conversationId, 'update', memory(before), time, by);
@@ -1088,7 +1092,7 @@ export function openSqliteStorage(
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       const wanted = new Set(refs);
-      return transaction(db, () => {
+      return transaction(db, 'BEGIN', () => {
         const digestRow = digest ? digestOf.get(conversationId) : undefined;
         const pool = digest ? (digestRow ? [digestRow] : []) : listMemories.all(conversationId);
         const found = pool.map(memory).filter((item) => wanted.has(item.ref));
@@ -1105,7 +1109,7 @@ export function openSqliteStorage(
     },
     async clearMemories(conversationId) {
       ensureConversation(conversationId);
-      return transaction(db, () => {
+      return transaction(db, 'BEGIN', () => {
         const all = listMemories.all(conversationId).map(memory);
         const digest = digestOf.get(conversationId);
         if (digest) all.push(memory(digest));
@@ -1117,7 +1121,7 @@ export function openSqliteStorage(
       ensureConversation(conversationId);
       // 先换好写法：时间不合法时抛错，什么都不放回
       const items = memories.map(normalizeMemory);
-      return transaction(db, () => {
+      return transaction(db, 'BEGIN', () => {
         const restored: Memory[] = [];
         const taken: string[] = [];
         for (const item of items) {
@@ -1142,7 +1146,7 @@ export function openSqliteStorage(
     },
     async restoreMemoryBackup(conversationId, backupId) {
       ensureConversation(conversationId);
-      return transaction(db, () => {
+      return transaction(db, 'BEGIN', () => {
         const row = backupById.get(conversationId, backupId);
         if (!row) return { failed: 'backup-missing' } as const;
         const { kind, memory: saved } = memoryBackup(row);
@@ -1189,7 +1193,7 @@ export function openSqliteStorage(
       for (const ref of touched) {
         if (!snapshot.has(ref)) throw new Error(`合并记忆：#${ref} 不在快照里`);
       }
-      return transaction(db, () => {
+      return transaction(db, 'BEGIN', () => {
         // 写之前核对：要动的记忆和往事此刻的样子和快照里的一样
         const currentDigest = digestOf.get(conversationId);
         if (!sameMemory(currentDigest && memory(currentDigest), expected.digest)) {
@@ -1328,30 +1332,13 @@ function migrate(db: DatabaseSync, context: MigrationContext): void {
   }
   if (version === schemaVersion) return;
   // 一个事务里升到最新：中途出错时库保持原来的版本，已有数据不动
-  transaction(db, () => {
+  transaction(db, 'BEGIN', () => {
     for (const migration of migrations.slice(version)) {
       if (typeof migration === 'string') db.exec(migration);
       else migration(db, context);
     }
     db.exec(`PRAGMA user_version = ${schemaVersion}`);
   });
-}
-
-/**
- * 在一个事务里跑 run。记忆、留底的几个操作在事务里先读再写（看那一条在不在、写留底、改或删），
- * 用的是 BEGIN（开始时不拿写锁，到写的时候才拿）：只有一个进程写库时没有问题。有第二个写库的进程时
- * 要改成 BEGIN IMMEDIATE（一开始就拿写锁），不然读完要写时可能因为对方先写了而出错（SQLITE_BUSY）
- */
-function transaction<T>(db: DatabaseSync, run: () => T): T {
-  db.exec('BEGIN');
-  try {
-    const result = run();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }
 
 function conversationInfo(row: Record<string, unknown>): ConversationInfo {

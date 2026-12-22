@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { transaction } from '../core/index.js';
 
 // 洛璃服务自己的 SQLite 文件（默认数据库所在目录下的 feeds.db，LUOLI_FEEDS_DB；ADR-0014），
 // 不进核心的表：服务每天发了多少次请求；监听的来源、查到的动态、谁在盯哪个来源（条件成立的任务连同它的
@@ -240,7 +241,7 @@ export function openFeedsDb(path: string): FeedsDb {
       throw new Error(`feeds.db 的版本比程序新（文件为 ${version}，程序支持 ${schemaVersion}）`);
     }
     if (version < schemaVersion) {
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         for (const migration of migrations.slice(version)) db.exec(migration);
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
       });
@@ -349,7 +350,7 @@ export function openFeedsDb(path: string): FeedsDb {
     },
     storeItems(sourceId, items, at) {
       let stored = 0;
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         for (const { key, data } of items) {
           const bytes = Buffer.from(data, 'utf8');
           const truncated = bytes.length > maxItemBytes;
@@ -491,15 +492,4 @@ function matchColumns(match: MatchState | undefined) {
     total: match?.total ?? null,
     matched: match?.matched ?? null,
   };
-}
-
-function transaction(db: DatabaseSync, run: () => void): void {
-  db.exec('BEGIN');
-  try {
-    run();
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }

@@ -1,4 +1,5 @@
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from 'node:sqlite';
+import { transaction } from '../../core/index.js';
 import type { HistoryRow } from './rows.js';
 import { foldCase, matchQueryOf, termsOf } from './terms.js';
 
@@ -341,7 +342,7 @@ export function openSearchDb(path: string): SearchDb {
       cleared = version;
     }
     if (app !== applicationId || version !== schemaVersion) {
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         db.exec(schema);
         db.exec(`PRAGMA application_id = ${applicationId}`);
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
@@ -739,7 +740,7 @@ export function openSearchDb(path: string): SearchDb {
       if (chunks.length === 0) return;
       const key = keyFor(conversationId);
       touchKey(key);
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         for (const chunk of chunks) {
           insertChunk.run(
             key,
@@ -754,7 +755,7 @@ export function openSearchDb(path: string): SearchDb {
     },
     remove(ids) {
       if (ids.length === 0) return;
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         for (const id of ids) {
           touchChunk(id);
           deleteChunkVectors.run(id);
@@ -798,7 +799,7 @@ export function openSearchDb(path: string): SearchDb {
       epoch++;
       const removed = Number(dropVectors.run(config, limit).changes);
       if (removed < limit) {
-        transaction(db, () => {
+        transaction(db, 'BEGIN', () => {
           dropSkipped.run(config);
           dropConfig.run({ config });
         });
@@ -852,7 +853,7 @@ export function openSearchDb(path: string): SearchDb {
       const key = existingKey(conversationId);
       if (key === undefined) return;
       const [low, high] = idRange(key, 0);
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         if (Number(dropConversation.run({ key, low, high }).changes) === 0) return;
         touchKey(key);
         dropConversationVectors.run(key);
@@ -865,7 +866,7 @@ export function openSearchDb(path: string): SearchDb {
     conversations() {
       return allConversations.all().map((row) => String(row.id));
     },
-    transaction: (run) => transaction(db, run),
+    transaction: (run) => transaction(db, 'BEGIN', run),
     search,
     rows(conversationId, filter, order, limit = -1) {
       const params = filterParams(conversationId, filter);
@@ -931,7 +932,7 @@ function clearAll(db: DatabaseSync): void {
       .prepare(`SELECT name FROM sqlite_schema WHERE ${where} AND name NOT LIKE 'sqlite_%'`)
       .all()
       .map((row) => `"${String(row.name).replaceAll('"', '""')}"`);
-  transaction(db, () => {
+  transaction(db, 'BEGIN', () => {
     // 虚表先去掉（它的影子表跟着去掉），再去掉视图和别的表
     for (const name of names("type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'")) {
       db.exec(`DROP TABLE IF EXISTS ${name}`);
@@ -940,15 +941,4 @@ function clearAll(db: DatabaseSync): void {
     for (const name of names("type = 'table'")) db.exec(`DROP TABLE IF EXISTS ${name}`);
   });
   db.exec('VACUUM');
-}
-
-function transaction(db: DatabaseSync, run: () => void): void {
-  db.exec('BEGIN');
-  try {
-    run();
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }

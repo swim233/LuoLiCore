@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { Storage } from '../core/index.js';
+import { transaction, type Storage } from '../core/index.js';
 import { createAuthStore, type AuthStore } from './auth/store.js';
 
 // 网页面板自己的状态，存在服务自己的 SQLite 文件（默认 data/web.db，LUOLI_WEB_DB）里，不进核心的表
@@ -140,7 +140,7 @@ export async function openWebState(
     if (version < schemaVersion) {
       const initial = version === 0 ? [...(await initialReads())] : [];
       const now = new Date().toISOString();
-      transaction(db, () => {
+      transaction(db, 'BEGIN', () => {
         for (const migration of migrations.slice(version)) db.exec(migration);
         const insert = db.prepare(
           'INSERT INTO read_marks (conversation_id, seq, updated_at) VALUES (?, ?, ?)',
@@ -222,15 +222,4 @@ function avatarRecord(row: Record<string, unknown>): AvatarRecord {
     checkedAt: String(row.checked_at),
     failed: Number(row.failed) === 1,
   };
-}
-
-function transaction(db: DatabaseSync, run: () => void): void {
-  db.exec('BEGIN');
-  try {
-    run();
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }

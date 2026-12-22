@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { FileStore } from '../files.js';
+import { transaction } from '../storage/transaction.js';
 import { embedImages, fileToDataUrl, joinBody, splitBody, type FileRefImage } from './body.js';
 
 /** 一次实际发出的请求：写入时的说明与内容（ADR-0008） */
@@ -216,7 +217,9 @@ export function openRequestLog(options: RequestLogOptions): RequestLog {
         request.unsavedImages,
         request.fileRefs,
       );
-      transaction(db, 'IMMEDIATE', () => {
+      // 写的事务（这里、清理、升级表结构）都用 IMMEDIATE：开始时就拿写锁，拿不到按 busy_timeout 等；先读后写的
+      // DEFERRED 事务升级写锁时等不了，会直接报 SQLITE_BUSY
+      transaction(db, 'BEGIN IMMEDIATE', () => {
         for (const [hash, content] of contents) insertContent.run(hash, content);
         const { lastInsertRowid } = insertRequest.run(
           request.conversationId,
@@ -250,7 +253,7 @@ export function openRequestLog(options: RequestLogOptions): RequestLog {
         }
         return text;
       };
-      const requests = transaction(db, 'DEFERRED', () =>
+      const requests = transaction(db, 'BEGIN DEFERRED', () =>
         statement.all(...params).map((row) => loggedRequest(row, content)),
       );
       if (!embed) return requests;
@@ -283,7 +286,7 @@ export function openRequestLog(options: RequestLogOptions): RequestLog {
       const cutoff = new Date(now.getTime() - retentionDays * day).toISOString();
       for (;;) {
         if (signal?.aborted) return total;
-        const batch = transaction(db, 'IMMEDIATE', () => {
+        const batch = transaction(db, 'BEGIN IMMEDIATE', () => {
           const hashes = new Set(
             unlinkExpired.all(cutoff, batchSize).map((row) => String(row.content_hash)),
           );
@@ -321,7 +324,7 @@ function migrate(db: DatabaseSync): void {
   db.exec('PRAGMA foreign_keys = ON');
   if (version(db) === schemaVersion) return;
   // 一个事务里升到最新；两个进程同时打开新文件时，后拿到锁的那个重新看版本，不重复建表
-  transaction(db, 'IMMEDIATE', () => {
+  transaction(db, 'BEGIN IMMEDIATE', () => {
     const current = version(db);
     if (current > schemaVersion) throw newerError(current);
     if (current === schemaVersion) return;
@@ -347,22 +350,6 @@ function version(db: DatabaseSync): number {
 
 function newerError(current: number): Error {
   return new Error(`请求记录的数据库版本比程序新（文件为 ${current}，程序支持 ${schemaVersion}）`);
-}
-
-/**
- * 在事务里执行。写用 IMMEDIATE：开始时就拿写锁，拿不到按 busy_timeout 等；先读后写的
- * DEFERRED 事务升级写锁时等不了，会直接报 SQLITE_BUSY
- */
-function transaction<T>(db: DatabaseSync, mode: 'IMMEDIATE' | 'DEFERRED', run: () => T): T {
-  db.exec(`BEGIN ${mode}`);
-  try {
-    const result = run();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }
 
 function query(filter: RequestFilter): { sql: string; params: Array<string> } {
