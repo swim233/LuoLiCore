@@ -6,6 +6,7 @@ import {
   cliTokenPathOf,
   dataPaths,
   feedsDbPathOf,
+  workerFilesDirOf,
   workersDbPathOf,
   promptsDirOf,
   webDbPathOf,
@@ -94,6 +95,8 @@ export type ServerConfig = {
    * workers.db。总是打开（关着 worker 的开关时也是）
    */
   workersDbPath: string;
+  /** worker 存的文件放在哪里：数据库所在目录下的 worker-files/，存第一个时才建 */
+  workerFilesDir: string;
   /**
    * 检索历史消息用的库（search.db）：检索表和它的全文索引，能从核心的消息完全重建。LUOLI_SEARCH_DB，默认为数据库
    * 所在目录下的 search.db。打不开时照常启动，这次运行没有索引
@@ -303,6 +306,7 @@ export function parseServerConfig(
       : undefined,
     feedsDbPath,
     workersDbPath,
+    workerFilesDir: workerFilesDirOf(env),
     searchDbPath,
   };
 

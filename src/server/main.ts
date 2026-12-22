@@ -55,6 +55,7 @@ import { watchPlugins } from './plugin-host/watch.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
+import { createSavedFiles } from './send-files/saved-files.js';
 import type { SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import { createSessions, type Sessions } from './sessions.js';
@@ -129,7 +130,8 @@ const coreToolNames = coreCatalog.catalog
     check: () => {},
     readDoc: () => Promise.reject(new Error('不会调用')),
   })
-  .map(({ name }) => name);
+  .map(({ name }) => name)
+  .concat(coreCatalog.catalog.workerTools.map(({ definition }) => definition.name));
 
 // 系统时区（ADR-0034）：启动时进程的时区，在照设置改之前记下（设置里的时区清空时恢复成它）
 const timeZone = createTimeZoneControl();
@@ -488,14 +490,16 @@ const fileStore = openFileStore(config.filesDir);
 
 // 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），投递按会话所在的平台交给登记的投递方。
 // 网页会话的存进文件存储，在这里登记；Telegram 的在 Telegram 前端启动以后登记（没启动时 Telegram 会话里两个工具
-// 以内部错误结束），文件不存；CLI 会话两个工具一开始就报错
+// 以内部错误结束），文件不存；CLI 会话两个工具一开始就报错。worker 存的文件在 worker-files/，凭编号发
 const deliveries = createDeliveries();
 deliveries.register('web', createWebDeliverer({ fileStore }));
+const savedFiles = createSavedFiles({ dir: config.workerFilesDir, db: workersDb, logger });
 const sendFiles: SendFilesDeps = {
   requester,
   deliveries,
   platformOf: async (conversationId) =>
     (await storage.overview(conversationId, { textChars: 0 }))?.platform,
+  saved: savedFiles,
 };
 
 // 查看原图：按编号在会话里找图、读原图；一次回复看过几张记在这一份里（工具清单重建了也接着用）
@@ -739,7 +743,7 @@ const memoryMerging = createMemoryMerging({
 const conversationSettings = conversationSource(
   settings,
   modelOf,
-  () => toolkit.toolbox().forReply(),
+  (platform) => toolkit.toolbox().forReply(platform),
   uploadsOf,
   history ? [] : historyToolNames,
 );
@@ -752,6 +756,8 @@ const workers = createWorkers({
   prompts,
   settings: conversationSettings,
   fileStore,
+  saved: savedFiles,
+  sendFiles: () => sendFiles,
   logger,
 });
 const sessions = createSessions({

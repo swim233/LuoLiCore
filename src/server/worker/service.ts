@@ -18,7 +18,16 @@ import {
   type Usage,
   type WorkerResult,
 } from '../../core/index.js';
-import { sendFileToolNames } from '../send-files/tools.js';
+import type { SavedFiles } from '../send-files/saved-files.js';
+import { createSaveFileTools } from '../send-files/save-tools.js';
+import { prepareTextFiles } from '../send-files/text-files.js';
+import {
+  canSendTo,
+  sendFileName,
+  sendFileToolNames,
+  sendTextFileName,
+  type SendFilesDeps,
+} from '../send-files/tools.js';
 import type { ReplyListener } from '../sessions.js';
 import {
   systemClock,
@@ -28,7 +37,18 @@ import {
   type WorkerEvent,
 } from '../tasks/service.js';
 import type { LiveTask } from '../types.js';
-import { endedText, excerptOf, latestOf, voidedText, workersTail } from './texts.js';
+import {
+  endedText,
+  excerptOf,
+  latestOf,
+  saveTextNote,
+  saveTextWhenShortening,
+  voidedText,
+  wholeConclusionName,
+  wholeConclusionText,
+  withFiles,
+  workersTail,
+} from './texts.js';
 import type { WorkerEnding, WorkerOrigin, WorkerRecord, WorkersDb } from './workers-db.js';
 
 // 做 worker 的那一层：给它配工具和设置，交给核心去做（runWorker）；60 秒没做完的转到后台，做完以后叫她来说；中止；核心服务
@@ -58,7 +78,7 @@ export const workerTimeoutMs = 30 * 60_000;
 const keepMs = 30 * 24 * 3_600_000;
 const pruneIntervalMs = 24 * 3_600_000;
 
-/** worker 没有的工具：不能再派 worker、不能中止 worker；往会话里发东西归洛璃 */
+/** worker 没有的工具：不能再派 worker、不能中止 worker；往会话里发东西归洛璃，它有的是保存（见 run） */
 const withheld: ReadonlySet<string> = new Set([
   workerToolName,
   stopWorkerToolName,
@@ -75,7 +95,7 @@ export type WorkerRequest = Pick<ToolContext, 'replyId' | 'removedTools'> & {
   abortSignal: AbortSignal;
 };
 
-/** 等到的结果；background 是转到后台了 */
+/** 等到的结果，结论后面带着它存的文件；background 是转到后台了 */
 export type DispatchResult = WorkerResult | { outcome: 'background'; ref: string };
 
 export type Workers = {
@@ -105,11 +125,14 @@ export type Workers = {
   readonly replyListener: ReplyListener;
   /** 设置改了：会话不收了（移出白名单）的，在后台执行的停掉，不说 */
   settingsChanged(): Promise<void>;
-  /** 前端都起来以后调一次：上次没做完的作废，连同做完了还没说的叫她说一声；清掉很久以前的记录，之后每天清一次 */
+  /**
+   * 前端都起来以后调一次：上次没做完的作废，连同做完了还没说的叫她说一声；清掉很久以前的记录和它们存的文件，之后每天
+   * 清一次
+   */
   start(): Promise<void>;
   /** 开始退出：不再写事件；后台的中止，记录里仍是执行中，留给下次启动 */
   close(): void;
-  /** 等还没结束的都结束（中止以后还要一小会儿收尾、记账），正在写的事件也写完 */
+  /** 等还没结束的都结束（中止以后还要一小会儿收尾、记账），正在写的事件也写完，正在清的文件也清完 */
   settled(): Promise<void>;
 };
 
@@ -153,6 +176,8 @@ export function createWorkers({
   prompts,
   settings,
   fileStore,
+  saved,
+  sendFiles,
   logger,
   clock = systemClock,
 }: {
@@ -164,9 +189,14 @@ export function createWorkers({
   /** 和会话同一个设置来源：开始时取一份，模型、重试、超时、此刻她能用的工具都照它 */
   settings: ConversationSettingsSource;
   fileStore: FileStore;
+  /** 它们存的文件 */
+  saved: SavedFiles;
+  /** 发送工具用的那一份：下载、会话的平台发不发得了（开始时才取） */
+  sendFiles: () => SendFilesDeps;
   logger: Logger;
   clock?: Clock;
 }): Workers {
+  const { saveFile, saveTextFile } = createSaveFileTools(sendFiles);
   const jobs = new Map<string, Job>();
   const replies = new Map<string, Replying>();
   /** 正在写事件的几批（派它们的回复的 id） */
@@ -175,6 +205,7 @@ export function createWorkers({
   const handed = new Map<string, string[]>();
   let closing = false;
   let pruneTimer: unknown;
+  let sweeping: Promise<void> | undefined;
 
   const now = () => clock.now().toISOString();
   const fieldsOf = ({ conversationId, workerId, replyId, ref }: WorkerRecord) => ({
@@ -210,9 +241,22 @@ export function createWorkers({
   ): Promise<WorkerResult> {
     const current = settings();
     const removed = new Set([...current.disabledTools, ...removedTools]);
-    const tools = (current.tools ?? []).filter(
-      ({ definition: { name } }: InstalledTool) => !removed.has(name) && !withheld.has(name),
-    );
+    const hers = (current.tools ?? []).filter(({ definition }) => !removed.has(definition.name));
+    // 存下来的由她凭编号发：她这一次发不了的，它也不能存。文本文件存了也是用 send_file 发，两个都要有
+    const names = new Set(hers.map(({ definition }) => definition.name));
+    const { deliveries, platformOf } = sendFiles();
+    const sends =
+      names.has(sendFileName) && canSendTo(deliveries, await platformOf(conversation.id));
+    const savesText = sends && names.has(sendTextFileName);
+    const tools: InstalledTool[] = [
+      ...hers.filter(({ definition }) => !withheld.has(definition.name)),
+      ...[...(sends ? [saveFile] : []), ...(savesText ? [saveTextFile] : [])].map((definition) => ({
+        definition,
+        env: {},
+      })),
+    ];
+    const { workerId } = job.worker;
+    const owner = { workerId, conversationId: conversation.id };
     return runWorker({
       conversation,
       replyId,
@@ -223,10 +267,22 @@ export function createWorkers({
       prompts,
       tools,
       timeoutMs: workerTimeoutMs,
+      ...(savesText
+        ? {
+            overflow: {
+              note: saveTextNote,
+              shorten: saveTextWhenShortening,
+              async save(content: string) {
+                const [file] = prepareTextFiles([{ filename: wholeConclusionName, content }]);
+                return wholeConclusionText((await saved.save(owner, file!)).ref);
+              },
+            },
+          }
+        : {}),
       fileStore,
       logger,
       abortSignal: job.abort.signal,
-      workerId: job.worker.workerId,
+      workerId,
     });
   }
 
@@ -332,7 +388,11 @@ export function createWorkers({
     const { conversationId, replyId } = workers[0]!;
     const events: WorkerEvent[] = [];
     for (const [type, text, group] of [
-      ['worker', endedText, workers.filter(({ status }) => status !== 'voided')],
+      [
+        'worker',
+        (group: WorkerRecord[]) => endedText(group, saved.of),
+        workers.filter(({ status }) => status !== 'voided'),
+      ],
       ['worker-voided', voidedText, workers.filter(({ status }) => status === 'voided')],
     ] as const) {
       const [first] = group;
@@ -400,6 +460,10 @@ export function createWorkers({
     } catch (error) {
       logger.error(errorFields(error), 'worker.prune_failed');
     }
+    // 上面清掉的那些的文件这时没有记录了
+    sweeping = saved.sweep().catch((error: unknown) => {
+      logger.error(errorFields(error), 'worker_file.prune_failed');
+    });
     pruneTimer = clock.setTimeout(prune, pruneIntervalMs);
   }
 
@@ -458,7 +522,10 @@ export function createWorkers({
           abort,
           done: Promise.resolve(),
         };
-        return await wait(job, launch(job, store, request), waited, abortSignal);
+        const result = await wait(job, launch(job, store, request), waited, abortSignal);
+        return result.outcome === 'completed'
+          ? { ...result, conclusion: withFiles(result.conclusion, saved.of(job.worker.workerId)) }
+          : result;
       } finally {
         clock.clearTimeout(timer);
         abortSignal.removeEventListener('abort', follow);
@@ -555,6 +622,7 @@ export function createWorkers({
     async settled() {
       await Promise.allSettled([...jobs.values()].map(({ done }) => done));
       await Promise.all(telling.values());
+      await sweeping;
     },
   };
 }

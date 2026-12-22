@@ -1,9 +1,17 @@
 import { DatabaseSync } from 'node:sqlite';
-import { newRef, pickRef, transaction, type Trigger, type Usage } from '../../core/index.js';
+import {
+  fileTypeOf,
+  newRef,
+  pickRef,
+  transaction,
+  type Trigger,
+  type Usage,
+} from '../../core/index.js';
+import type { SavedFile, TelegramSend } from '../send-files/types.js';
 
 // 核心服务自己的 SQLite 文件（默认数据库所在目录下的 workers.db，LUOLI_WORKERS_DB），不进核心的表：每个派出去的 worker
 // 一行。正在做的只在内存里（见 service.ts），这里留下的给重启以后用：哪些没做完、哪些做完了还没说。工作说明和结论是对话
-// 内容，不进日志。
+// 内容，不进日志。另有一张表记它们存的文件，内容在 worker-files/ 里（见 send-files/saved-files.ts）。
 // 第 i 项把版本 i 的库升到 i + 1
 const migrations = [
   `
@@ -29,6 +37,23 @@ CREATE TABLE workers (
 );
 CREATE INDEX workers_reply ON workers(reply_id);
 CREATE INDEX workers_running ON workers(status) WHERE status = 'running';
+`,
+  `
+CREATE TABLE worker_files (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT, -- 存的先后
+  ref             TEXT NOT NULL UNIQUE,  -- 编号：6 位小写十六进制，不带 #；也是 worker-files/ 里的文件名
+  worker_id       TEXT NOT NULL,         -- 哪个 worker 存的（workers 的 worker_id），它那一行清掉时一起清
+  conversation_id TEXT NOT NULL,
+  name            TEXT NOT NULL,
+  media_type      TEXT NOT NULL,
+  bytes           INTEGER NOT NULL,
+  width           INTEGER,               -- 宽高、时长（秒）：读不出、没有的为 NULL
+  height          INTEGER,
+  duration        REAL,
+  send            TEXT NOT NULL,         -- 怎么发（见 send-files/ui.ts 的 TelegramSend）
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX worker_files_worker ON worker_files(worker_id);
 `,
 ];
 
@@ -102,8 +127,14 @@ export type WorkersDb = {
   /** 写事件之前记下它的消息 id */
   setEvent(refs: readonly string[], eventId: string): void;
   setTold(refs: readonly string[], told: 'said' | 'refused'): void;
-  /** 删掉这个时间以前结束的，返回几个 */
+  /** 删掉这个时间以前结束的，返回几个；它们存的文件的记录一起删 */
   prune(before: string): number;
+  /** 记一个 worker 存的文件（内容已经写好了） */
+  addFile(file: SavedFile & { workerId: string; conversationId: string; createdAt: string }): void;
+  /** 这个编号的文件，连同是哪个会话的 */
+  file(ref: string): { file: SavedFile; conversationId: string } | undefined;
+  /** 一个 worker 存的，按先后 */
+  filesOf(workerId: string): SavedFile[];
   close(): void;
 };
 
@@ -156,6 +187,16 @@ export function openWorkersDb(
   const setEvent = db.prepare('UPDATE workers SET event_id = ? WHERE ref = ?');
   const setTold = db.prepare('UPDATE workers SET told = ? WHERE ref = ?');
   const prune = db.prepare('DELETE FROM workers WHERE ended_at < ?');
+  const pruneFiles = db.prepare(
+    'DELETE FROM worker_files WHERE worker_id NOT IN (SELECT worker_id FROM workers)',
+  );
+  const insertFile = db.prepare(
+    `INSERT INTO worker_files (ref, worker_id, conversation_id, name, media_type, bytes, width,
+       height, duration, send, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const fileByRef = db.prepare('SELECT * FROM worker_files WHERE ref = ?');
+  const filesOf = db.prepare('SELECT * FROM worker_files WHERE worker_id = ? ORDER BY id');
 
   const each = (refs: readonly string[], run: (ref: string) => void) =>
     transaction(db, 'BEGIN', () => {
@@ -201,7 +242,32 @@ export function openWorkersDb(
     untold: () => untold.all().map((row) => String(row.reply_id)),
     setEvent: (refs, eventId) => each(refs, (item) => setEvent.run(eventId, item)),
     setTold: (refs, told) => each(refs, (item) => setTold.run(told, item)),
-    prune: (before) => Number(prune.run(before).changes),
+    prune: (before) =>
+      transaction(db, 'BEGIN', () => {
+        const count = Number(prune.run(before).changes);
+        if (count > 0) pruneFiles.run();
+        return count;
+      }),
+    addFile({ ref: fileRef, workerId, conversationId, createdAt, ...file }) {
+      insertFile.run(
+        fileRef,
+        workerId,
+        conversationId,
+        file.name,
+        file.mediaType,
+        file.bytes,
+        file.width ?? null,
+        file.height ?? null,
+        file.duration ?? null,
+        file.send,
+        createdAt,
+      );
+    },
+    file(wanted) {
+      const row = fileByRef.get(wanted);
+      return row && { file: savedFile(row), conversationId: String(row.conversation_id) };
+    },
+    filesOf: (workerId) => filesOf.all(workerId).map(savedFile),
     close() {
       if (db.isOpen) db.close();
     },
@@ -238,5 +304,21 @@ function record(row: Record<string, unknown>): WorkerRecord {
     ...(Object.fromEntries(
       Object.entries(rest).filter(([, value]) => value !== undefined),
     ) as Partial<WorkerRecord>),
+  };
+}
+
+function savedFile(row: Record<string, unknown>): SavedFile {
+  const mediaType = String(row.media_type);
+  return {
+    ref: String(row.ref),
+    name: String(row.name),
+    mediaType,
+    // 存的都是类型表里的
+    category: fileTypeOf(mediaType)?.category ?? 'document',
+    bytes: Number(row.bytes),
+    ...(row.width === null ? {} : { width: Number(row.width) }),
+    ...(row.height === null ? {} : { height: Number(row.height) }),
+    ...(row.duration === null ? {} : { duration: Number(row.duration) }),
+    send: String(row.send) as TelegramSend,
   };
 }

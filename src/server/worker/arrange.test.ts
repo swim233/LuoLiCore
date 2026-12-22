@@ -19,6 +19,7 @@ import {
   scripted,
   setup,
 } from './test-workers.js';
+import { deliverText } from './tool.js';
 
 // 能分派 worker 时她自己的工具：服务的工具归 worker，建任务、改任务换一种写法，自己搜索、读网页有次数。这一次没有
 // run_worker 时（开关、钩子）全和现在一样
@@ -28,6 +29,7 @@ afterEach(cleanUp);
 type CallOptions = ReturnType<Awaited<ReturnType<typeof setup>>['requests']>['main'][number];
 
 const workerOnly = ['read_docs', 'call_service', 'try_monitor'];
+const saving = ['save_file', 'save_text_file'];
 const lookup = (ran: string[] = []): ToolDefinition[] => [
   plain('web_search', () => (ran.push('web_search'), '搜到了')),
   plain('fetch', () => (ran.push('fetch'), '读到了')),
@@ -65,11 +67,11 @@ describe('服务的工具归 worker', () => {
       'run_worker',
       'stop_worker',
     ]);
-    expect(worker!.tools).toEqual(
+    expect(worker!.tools!.filter(({ name }) => !saving.includes(name))).toEqual(
       before.tools!.filter(({ name }) => !['send_file', 'send_text_file'].includes(name)),
     );
-    // 除了建任务、改任务，两边都有的也逐字相同
-    const swapped = ['run_worker', 'stop_worker', 'create_task', 'update_task'];
+    // 除了建任务、改任务、发送文件，两边都有的也逐字相同
+    const swapped = ['run_worker', 'stop_worker', 'create_task', 'update_task', 'send_file'];
     const same = main.tools!.filter(({ name }) => !swapped.includes(name));
     expect(same).toEqual(
       before.tools!.filter(({ name }) => namesOf({ ...main, tools: same }).includes(name)),
@@ -93,12 +95,32 @@ describe('服务的工具归 worker', () => {
     expect(JSON.stringify(main.tools)).not.toMatch(new RegExp(workerOnly.join('|')));
   });
 
+  it('她的 send_file 讲怎么发 worker 保存的文件，摘要用的是同一份工具；关着时她的工具一句都不提 worker', async () => {
+    const { main: before } = await first({ env: off });
+    const { main, conversation, requests } = await first();
+    expect(await conversation.compact({ by: alice.author })).toMatchObject({ result: 'compacted' });
+    expect(requests().main.at(-1)!.tools).toEqual(main.tools);
+
+    const description = (options: CallOptions) => JSON.stringify(toolOf(options, 'send_file'));
+    expect(description(main)).toContain('发送 worker 保存的文件时，填写文件的编号。');
+    expect(description(main)).toContain('或 worker 保存的文件的编号（如 #5e1b90）');
+    // 讲以文件交付的那一份分派工具（什么时候有见 files.test.ts），末尾照旧列着服务
+    const lines = toolOf(main, 'run_worker').description!.split('\n');
+    expect(lines).toContain(deliverText);
+    expect(lines.at(-1)).toMatch(/^- demo（/);
+    expect(toolOf(main, 'send_text_file')).toEqual(toolOf(before, 'send_text_file'));
+    expect(JSON.stringify(before.tools)).not.toContain('worker');
+  });
+
   it('一个服务都没安装：两边都没有服务的工具，建任务、改任务和关着时一样', async () => {
     const { main: before } = await first({ services: [], env: off });
     const { main } = await first({ services: [] });
 
-    expect(main.tools!.slice(0, -2)).toEqual(before.tools);
+    const others = (options: CallOptions) =>
+      options.tools!.filter(({ name }) => name !== 'send_file');
+    expect(others(main).slice(0, -2)).toEqual(others(before));
     expect(namesOf(main).slice(-2)).toEqual(['run_worker', 'stop_worker']);
+    expect(toolOf(main, 'send_file').description).toContain('worker');
   });
 
   it('「测试监听」关着：两边的建任务、改任务都没有监听的部分；读文档、调服务仍归 worker', async () => {

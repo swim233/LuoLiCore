@@ -89,11 +89,18 @@ function setup(
   {
     storage = createMemoryStorage(),
     replyFormat,
-  }: { storage?: Storage; replyFormat?: SessionOptions['replyFormat'] } = {},
+    platforms = [],
+  }: {
+    storage?: Storage;
+    replyFormat?: SessionOptions['replyFormat'];
+    /** 每次取设置时给的平台记在这里 */
+    platforms?: Array<string | undefined>;
+  } = {},
 ) {
   const { logger, entries } = recordingLogger();
+  const settings = fixedSettings({ model, maxRetries: 0 });
   const sessions = createSessions({
-    settings: fixedSettings({ model, maxRetries: 0 }),
+    settings: (platform) => (platforms.push(platform), settings()),
     prompts: testPrompts('你是测试助手'),
     storage,
     fileStore: createMemoryFileStore(),
@@ -444,5 +451,17 @@ describe('回复的排版说明（ADR-0020）', () => {
       { role: 'user', text: '二', aborted: undefined },
       { role: 'assistant', text: '嗯', aborted: undefined },
     ]);
+  });
+
+  it('没给 replyFormat：不带这一节；平台照样查，每次取设置时都给', async () => {
+    const platforms: Array<string | undefined> = [];
+    const model = replying('好');
+    const { sessions, storage } = setup(model, { platforms });
+    const id = await newConversation(storage, 'cli');
+
+    expect(await round(sessions, id, '一')).toBe('好');
+
+    expect(systemOf(model, 0)).not.toContain(heading);
+    expect([...new Set(platforms)]).toEqual(['cli']);
   });
 });

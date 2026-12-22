@@ -37,6 +37,7 @@ import { createMemoryService, type MemoryService } from './memories/service.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
+import { createSavedFiles } from './send-files/saved-files.js';
 import { createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
 import {
   createOriginalImageTool,
@@ -268,6 +269,7 @@ export async function testService({
   auth: authOptions = {},
   history,
   workersDb = openWorkersDb(':memory:'),
+  workerFilesDir = '/dev/null/worker-files',
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -309,6 +311,8 @@ export async function testService({
   history?: { index?: HistoryIndex };
   /** 派出的 worker 的 workers.db，默认在内存里；返回的 workers 是那一层，测试里调 workers.start() */
   workersDb?: WorkersDb;
+  /** worker 存的文件放在哪里；没给时存不进去（保存失败） */
+  workerFilesDir?: string;
   /** 任务服务、worker 那一层的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
@@ -389,15 +393,22 @@ export async function testService({
   // 发送文件：投递方照服务的接法登记网页会话的；请求器、平台在工具执行时才取（同 main.ts）
   const deliveries = createDeliveries();
   deliveries.register('web', createWebDeliverer({ fileStore }));
-  const sendFileDeps = (): SendFilesDeps => {
-    if (!sendFiles) throw new Error('测试没有给 sendFiles');
-    return {
-      requester: sendFiles.requester,
-      deliveries,
-      platformOf: async (conversationId) =>
-        (await storage.overview(conversationId, { textChars: 0 }))?.platform,
-    };
-  };
+  const savedFiles = createSavedFiles({
+    dir: workerFilesDir,
+    db: workersDb,
+    logger,
+    ...(clock ? { now: () => clock.now() } : {}),
+  });
+  const sendFileDeps = (): SendFilesDeps => ({
+    get requester() {
+      if (!sendFiles) throw new Error('测试没有给 sendFiles');
+      return sendFiles.requester;
+    },
+    deliveries,
+    platformOf: async (conversationId) =>
+      (await storage.overview(conversationId, { textChars: 0 }))?.platform,
+    saved: savedFiles,
+  });
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
   const replyActive = (replyId: string) => workers?.active(replyId) ?? false;
   const imageDeps: OriginalImageDeps = {
@@ -684,6 +695,8 @@ export async function testService({
       prompts: shared.prompts,
       settings: conversationSettings,
       fileStore,
+      saved: savedFiles,
+      sendFiles: sendFileDeps,
       logger,
       clock,
     });

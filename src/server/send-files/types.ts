@@ -3,7 +3,8 @@ import type { TelegramSend } from './ui.js';
 
 export type { TelegramSend } from './ui.js';
 
-// 发送文件的两个工具准备好的文件（ADR-0024）：网址下载、检查过的，或她写的文本文件。还没有投递，也没有存进文件存储
+// 发送文件的两个工具准备好的文件（ADR-0024）：网址下载、检查过的，或她写的文本文件；worker 的两个保存工具也用这一套。
+// 还没有投递，也没有存进文件存储
 
 /** 准备好的一个文件 */
 export type PreparedFile = {
@@ -23,15 +24,20 @@ export type PreparedFile = {
   /** MP4、MOV 的时长（秒，精确到毫秒）；读不出、别的类型没有 */
   readonly duration?: number;
   readonly send: TelegramSend;
-  /** 网址下载的：她给的网址（去掉首尾空白、补上协议以后的写法）；她写的文本文件没有 */
+  /**
+   * 网址下载的：她给的网址（去掉首尾空白、补上协议以后的写法）；worker 存的：编号（`#5e1b90`）；她写的文本文件没有
+   */
   readonly url?: string;
 };
 
-/** 没准备成的一个网址 */
+/** worker 存的一个文件（见 saved-files.ts），不含内容。ref 是编号，不带 # */
+export type SavedFile = Omit<PreparedFile, 'index' | 'data' | 'url'> & { readonly ref: string };
+
+/** 没准备成的一个网址（或编号） */
 export type FailedUrl = {
   /** 在她给的列表里的位置（从 0 数） */
   readonly index: number;
-  /** 她给的网址（去掉首尾空白；补得上协议时是补上以后的写法） */
+  /** 她给的网址（去掉首尾空白；补得上协议时是补上以后的写法），或编号（`#5e1b90`） */
   readonly url: string;
   /** 原因，见 download.ts 的 downloadReasons */
   readonly reason: string;

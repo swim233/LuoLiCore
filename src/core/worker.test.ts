@@ -16,6 +16,7 @@ import {
   type ToolContext,
   type ToolDefinition,
   type Trigger,
+  type WorkerOverflow,
 } from './index.js';
 import { PromptFileError } from './prompt-files.js';
 import { fixture, testPrompts } from './test-prompts.js';
@@ -163,6 +164,7 @@ async function setup({
   maxRetries = 0,
   promptSource = testPrompts(persona),
   abortSignal,
+  overflow,
 }: {
   model: Parameters<typeof fixedSettings>[0]['model'];
   tools?: ToolDefinition[];
@@ -172,6 +174,7 @@ async function setup({
   maxRetries?: number;
   promptSource?: PromptSource;
   abortSignal?: AbortSignal;
+  overflow?: WorkerOverflow;
 }) {
   const storage = createMemoryStorage();
   const id = await storage.createConversation({ platform: 'web', title: '不该出现的标题' });
@@ -202,6 +205,7 @@ async function setup({
     logger,
     workerId: 'worker-1',
     ...(abortSignal ? { abortSignal } : {}),
+    ...(overflow ? { overflow } : {}),
   });
   return { worker, store, entries, conversationId: id };
 }
@@ -459,6 +463,115 @@ describe('超长的结论', () => {
       'user',
     ]);
     expect(promptOf(model, 1).at(-1)!.text).toContain('2001');
+  });
+});
+
+describe('放不下的内容能存到别处', () => {
+  const long = (character: string) => character.repeat(2001);
+  const cut = () => httpError(200, { retryable: false });
+  /** 存的那几份记在 saved 里；run 是存的时候做的 */
+  function elsewhere(run: () => void = () => {}) {
+    const saved: string[] = [];
+    const overflow: WorkerOverflow = {
+      note: '- 放不下的存起来。',
+      shorten: '放不下的先存',
+      save: async (conclusion) => (saved.push(conclusion), run(), '全文在甲处'),
+    };
+    return { saved, overflow };
+  }
+
+  it('指令末尾接一句，请它改短时多说半句；改短了的不存', async () => {
+    const { saved, overflow } = elsewhere();
+    const model = scripted(answer(long('一')), answer('短'));
+    const { worker } = await setup({ model, tools: [tool('alpha').definition], overflow });
+
+    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '短' });
+    expect(promptOf(model, 0)[0]!.text).toBe(`${systemText}\n- 放不下的存起来。`);
+    expect(promptOf(model, 1).at(-1)!.text).toMatch(/2001.*请缩短后重新输出全文；放不下的先存。$/);
+    expect(saved).toEqual([]);
+  });
+
+  it.each<[string, Attempt[], string]>([
+    ['改了两次仍超长', [answer(long('二')), answer(long('三'))], '三'],
+    ['改短没做成', [answer(long('二')), cut(), cut(), cut()], '二'],
+  ])('%s：存手里完整的那份，不多请求；末尾写明在哪里', async (_name, attempts, character) => {
+    const { saved, overflow } = elsewhere();
+    const model = scripted(answer(long('一')), ...attempts, answer('不该请求'));
+    const { worker } = await setup({ model, tools: [tool('alpha').definition], overflow });
+
+    expect(await worker).toMatchObject({
+      outcome: 'completed',
+      conclusion: `${character.repeat(2000)}\n（结论过长，后文已省略，全文在甲处）`,
+    });
+    expect(saved).toEqual([long(character)]);
+    expect(model.doStreamCalls).toHaveLength(1 + attempts.length);
+  });
+
+  it('改短时到了硬时限：照样存，算完成', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+    const { saved, overflow } = elsewhere();
+    const model = scripted(answer(long('一')), 'hang', answer('不该请求'));
+    const { worker } = await setup({
+      model,
+      tools: [tool('alpha').definition],
+      timeouts: { firstChunkMs: 60 * minute },
+      overflow,
+    });
+    await requested(model, 2);
+    await clockTo(12 * minute + second);
+
+    expect(await worker).toMatchObject({
+      outcome: 'completed',
+      conclusion: expect.stringContaining('全文在甲处') as string,
+    });
+    expect(saved).toEqual([long('一')]);
+    expect(model.doStreamCalls).toHaveLength(2);
+  });
+
+  it('存的时候出错：只截断，仍算完成；日志有一行', async () => {
+    const { overflow } = elsewhere(() => {
+      throw new Error('磁盘满了');
+    });
+    const model = scripted(...['一', '二', '三'].map((character) => answer(long(character))));
+    const { worker, entries } = await setup({ model, overflow });
+
+    expect(await worker).toMatchObject({
+      outcome: 'completed',
+      conclusion: `${'三'.repeat(2000)}\n（结论过长，后文已省略）`,
+    });
+    expect(logsOf(entries, 'worker.overflow_failed')).toMatchObject([
+      { level: 'warn', fields: { replyId: 'worker-1', errorType: 'Error' } },
+    ]);
+  });
+
+  it('请它改短的这一次不许调用工具（过了总时限、到了最后一步）：不说那半句', async () => {
+    const { overflow } = elsewhere();
+    const alpha = tool('alpha');
+    const late = scripted(answer(long('一')), answer('短'));
+    const original = late.doStream.bind(late);
+    late.doStream = async (options) => {
+      if (late.doStreamCalls.length === 0) vi.setSystemTime(now.getTime() + 10 * minute);
+      return original(options);
+    };
+    await (
+      await setup({ model: late, tools: [alpha.definition], overflow })
+    ).worker;
+    vi.setSystemTime(now);
+    const steps = scripted(
+      ...Array.from({ length: 98 }, () => calls(toolCall('alpha'))),
+      answer(long('一')),
+      answer('短'),
+    );
+    await (
+      await setup({ model: steps, tools: [alpha.definition], overflow })
+    ).worker;
+
+    for (const model of [late, steps]) {
+      const last = model.doStreamCalls.length - 1;
+      expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'none' });
+      expect(promptOf(model, last).at(-1)!.text).toMatch(/2001.*请缩短后重新输出全文。$/);
+    }
   });
 });
 

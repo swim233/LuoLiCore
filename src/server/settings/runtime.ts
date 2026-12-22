@@ -1,7 +1,6 @@
 import type {
   CaptionSettings,
   ConversationSettings,
-  ConversationSettingsSource,
   FileUploads,
   InstalledTool,
   MemoryMergeSettings,
@@ -175,18 +174,19 @@ export type ReplyTools = {
  * 发送图片开着时给上传（uploadsOf，见 fileUploadsCache；不给 uploadsOf 时总是没有）。unavailable 是这次运行用不了的
  * 工具（search.db 打不开时检索、读取历史消息），不管它们的开关都不给。检索、读取历史消息这一次都给时，「之前的对话」
  * 那一节带上说明原文能查的附注（priorNotes），和工具清单取自同一份设置。核心在一次回复、一次摘要、一次估算上下文
- * 开始时调用它，分段的四项用到时调用它
+ * 开始时调用它，分段的四项用到时调用它。platform 是会话所在的平台，她自己的那一份工具按它定（见 toolsOf）；不给时照
+ * 不知道平台处理
  */
 export function conversationSource(
   settings: Pick<Settings, 'values'>,
   modelOf: (values: SettingValues) => Model,
-  toolsOf: () => ReplyTools,
+  toolsOf: (platform?: string) => ReplyTools,
   uploadsOf: (values: SettingValues) => FileUploads | undefined = () => undefined,
   unavailable: readonly string[] = [],
-): ConversationSettingsSource {
-  return () => {
+): (platform?: string) => ConversationSettings {
+  return (platform) => {
     const values = settings.values();
-    const { tools, disabled, arrange } = toolsOf();
+    const { tools, disabled, arrange } = toolsOf(platform);
     const sessionHeaders = sessionHeadersOf(values);
     const fileUploads = uploadsOf(values);
     const disabledTools = disabledOf(values, disabled, unavailable);

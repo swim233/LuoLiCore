@@ -1,4 +1,5 @@
 import type { InstalledTool, ToolDefinition } from '../../core/index.js';
+import { sendFileToolNames } from '../send-files/tools.js';
 import { stopWorkerToolName, workerToolName } from './service.js';
 
 // 能分派 worker 时她自己的工具（交给核心的 arrangeTools）：这一次回复里真有 run_worker 才换——总开关、它自己的开关都
@@ -18,20 +19,26 @@ const lookupsSpent = `本次回复自行搜索、读取网页已达 ${lookupsPer
 
 /**
  * 不能分派时中止的工具也去掉（关掉开关以前派出的可能还在做，她这时看不到、也中止不了）。能分派时：去掉只归 worker 的；
- * replacements 里同名的换成那一份（她的建任务、改任务、查动态）；自己查的合计满了次数以后不再执行，照正常的结果返回一句话，
- * 记一行日志 reply.lookup_limited（不算出错，她照着去分派）。次数记在这一份里：核心一次回复只调用一次，下一次回复从头数。
- * 出错的也算；参数不合结构的没有执行，不算
+ * replacements 里同名的换成那一份（她的建任务、改任务、查动态、发送文件；分派 worker 的那一份讲以文件交付，要两个发送
+ * 工具这一次都在、会话的平台也发得了才换，和 worker 有没有 save_text_file 是同一个条件，canSend 是平台那一半）；自己查的
+ * 合计满了次数以后不再执行，照正常的结果返回一句话，记一行日志 reply.lookup_limited（不算出错，她照着去分派）。次数记在
+ * 这一份里：核心一次回复只调用一次，下一次回复从头数。出错的也算；参数不合结构的没有执行，不算
  */
 export function arrangeForDispatch(
   tools: readonly InstalledTool[],
   replacements: readonly ToolDefinition[],
+  canSend: () => boolean,
 ): readonly InstalledTool[] {
-  if (!tools.some(({ definition }) => definition.name === workerToolName)) {
-    return tools.some(({ definition }) => definition.name === stopWorkerToolName)
+  const names = new Set(tools.map(({ definition }) => definition.name));
+  if (!names.has(workerToolName)) {
+    return names.has(stopWorkerToolName)
       ? tools.filter(({ definition }) => definition.name !== stopWorkerToolName)
       : tools;
   }
   const replaced = new Map(replacements.map((definition) => [definition.name, definition]));
+  if (!sendFileToolNames.every((name) => names.has(name)) || !canSend()) {
+    replaced.delete(workerToolName);
+  }
   let used = 0;
   const limited = (definition: ToolDefinition): ToolDefinition => ({
     ...definition,

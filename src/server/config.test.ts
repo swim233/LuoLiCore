@@ -110,6 +110,7 @@ describe('洛璃服务的配置', () => {
       web: { port: 7310, dbPath: 'data/web.db', cliTokenPath: 'data/cli-token' },
       feedsDbPath: 'data/feeds.db',
       workersDbPath: 'data/workers.db',
+      workerFilesDir: 'data/worker-files',
       searchDbPath: 'data/search.db',
     });
     expect(modelOf(result)).toEqual({

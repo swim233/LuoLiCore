@@ -50,16 +50,16 @@ export async function cleanUp(): Promise<void> {
   await closeAll();
 }
 
-type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
+export type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
 
 export const alice: Trigger = { author: { id: 'u-alice', name: 'Alice' }, messageId: 'm1' };
 export const bob: Trigger = { author: { id: 'u-bob', name: 'Bob' }, messageId: 'm2' };
 
-/** worker 的指令（固定副本，填好字数）：请求的 system 是它的就是 worker 的 */
+/** worker 的指令（固定副本，填好字数）：请求的 system 以它开头的就是 worker 的（能存文本文件时末尾多一句） */
 export const workerSystem = fixture('worker.md').replace('{{maxChars}}', '2000');
 const systemOf = ({ prompt }: CallOptions) =>
   prompt[0]?.role === 'system' ? prompt[0].content : '';
-export const isWorker = (options: CallOptions) => systemOf(options) === workerSystem;
+export const isWorker = (options: CallOptions) => systemOf(options).startsWith(workerSystem);
 export const namesOf = (options: CallOptions | undefined) =>
   (options?.tools ?? []).map(({ name }) => name);
 
@@ -88,14 +88,14 @@ export type Step = StreamPart[] | Error;
 
 /**
  * 洛璃照 main 依次回（用完了回答「好」），worker 照工作说明从 workers 里找它的脚本依次回（用完了、没写的回答
- * 「做完了」）；脚本里的函数在请求到的时候调用
+ * 「做完了」）；脚本里的函数在请求到的时候调用，拿得到这次请求
  */
 export function scripted({
   main,
   workers = {},
 }: {
-  main: Step[];
-  workers?: Record<string, Array<Step | (() => Step | Promise<Step>)>>;
+  main: Array<Step | ((options: CallOptions) => Step)>;
+  workers?: Record<string, Array<Step | ((options: CallOptions) => Step | Promise<Step>)>>;
 }) {
   let index = 0;
   const taken = new Map<string, number>();
@@ -108,9 +108,10 @@ export function scripted({
         const at = key === undefined ? 0 : (taken.get(key) ?? 0);
         if (key !== undefined) taken.set(key, at + 1);
         const next = (key === undefined ? undefined : workers[key]![at]) ?? say('做完了');
-        step = typeof next === 'function' ? await next() : next;
+        step = typeof next === 'function' ? await next(options) : next;
       } else {
-        step = main[index++] ?? say('好');
+        const next = main[index++] ?? say('好');
+        step = typeof next === 'function' ? next(options) : next;
       }
       if (step instanceof Error) throw step;
       return { stream: simulateReadableStream({ chunks: step }) };
@@ -140,7 +141,7 @@ export const plain = (name: string, run: (ctx: ToolContext) => unknown = () => `
 /**
  * 照 main.ts 装一套：一个插件带着 tools、services，worker 的开关默认开着；removeTools 是回复前的钩子去掉的工具，hook 是
  * 自己写的钩子；history 时装上检索历史消息的索引（没有语义）；clock 是任务服务、worker 那一层用的假时钟。storage、workersDb、
- * conversationId 给了时接着用（当作核心服务重启），否则都是新的
+ * workerFilesDir、conversationId 给了时接着用（当作核心服务重启），否则都是新的
  */
 export async function setup({
   model,
@@ -153,6 +154,7 @@ export async function setup({
   clock,
   storage = testStorage(),
   workersDb,
+  workerFilesDir,
   platform = 'web',
   conversationId,
 }: {
@@ -166,6 +168,7 @@ export async function setup({
   clock?: ReturnType<typeof fakeClock>;
   storage?: Storage;
   workersDb?: WorkersDb;
+  workerFilesDir?: string;
   platform?: string;
   conversationId?: string;
 }) {
@@ -186,11 +189,14 @@ export async function setup({
     });
     cleanups.push(() => index!.close());
   }
+  const deps = testPluginDeps();
   const service = await testService({
     model,
     storage,
     settings: { current: parsed.settings, startup: parsed.startup },
-    plugins: { prepared, env: parsed.env, ...testPluginDeps() },
+    plugins: { prepared, env: parsed.env, ...deps },
+    sendFiles: { requester: deps.requester },
+    workerFilesDir: workerFilesDir ?? join(dir, 'worker-files'),
     ...(index ? { history: { index } } : {}),
     ...(clock ? { clock, now: () => clock.now() } : {}),
     ...(workersDb ? { workersDb } : {}),
@@ -244,6 +250,11 @@ export const outputsOf = (message: Message) =>
       ? [part.state === 'output-available' ? part.output : 'errorText' in part && part.errorText]
       : [],
   );
+
+/** 一次请求里出现过的 worker 存的文件的编号（带 #），按先后、不重复 */
+export const refsIn = (options: CallOptions) => [
+  ...new Set(JSON.stringify(options.prompt).match(/#[0-9a-f]{6}(?= |：[^\\n]+（)/g)),
+];
 
 /** 拿到的结论：第一行是说明，后面是结论 */
 export const concluded = (text: string) =>

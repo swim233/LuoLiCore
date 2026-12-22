@@ -41,6 +41,13 @@ export function workersDbPathOf(env: Env): string {
 }
 
 /**
+ * worker 存的文件：主库所在目录下的 worker-files/，不另设环境变量
+ */
+export function workerFilesDirOf(env: Env): string {
+  return join(dirname(dataPaths(env).dbPath), 'worker-files');
+}
+
+/**
  * 提示词的覆盖目录（ADR-0016）：主库所在目录下的 prompts/，不另设环境变量。核心服务和备份脚本共用这一份算法
  */
 export function promptsDirOf(env: Env): string {

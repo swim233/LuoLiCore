@@ -56,7 +56,14 @@ import type {
   UpdateProblem,
 } from './settings/settings.js';
 import type { PluginToolExtras } from './plugin-tools.js';
-import { createSendFileTools, sendFileToolNames, type SendFilesDeps } from './send-files/tools.js';
+import { createSaveFileTools } from './send-files/save-tools.js';
+import {
+  canSendTo,
+  createSendFileTool,
+  createSendFileTools,
+  sendFileToolNames,
+  type SendFilesDeps,
+} from './send-files/tools.js';
 import type { TaskService } from './tasks/service.js';
 import { createDispatchedTaskTools, createTaskTools } from './tasks/tools.js';
 import type { SettingsToolGroup } from './types.js';
@@ -122,10 +129,15 @@ export type ToolCatalog = {
    */
   definitions(serving: ServingLayer | undefined, monitors?: boolean): ToolDefinition[];
   /**
-   * 能分派 worker 时她自己的那几个，换掉 definitions 里同名的（至少一个服务安装着时）：建任务、改任务（monitors 为
-   * false 时没有，同 definitions）、查动态
+   * 能分派 worker 时她自己的那几个，换掉 definitions 里同名的：建任务、改任务（monitors 为 false 时没有，同
+   * definitions）、查动态，这几个至少一个服务安装着时才有；发送文件（说明里讲 worker 保存的文件的编号）；分派 worker
+   * （说明里讲以文件交付），她这一次发得了文件时才换（见 worker/arrange.ts）
    */
-  dispatchedDefinitions(serving: ServingLayer, monitors: boolean): ToolDefinition[];
+  dispatchedDefinitions(serving: ServingLayer | undefined, monitors: boolean): ToolDefinition[];
+  /** 这个平台的会话发不发得了文件；不知道平台时算发不了 */
+  canSendTo(platform: string | undefined): boolean;
+  /** 只有 worker 有的（两个保存文件的）：不在上面的清单里，没有开关；认显示名、摘要用，也不许插件的工具和它们重名 */
+  readonly workerTools: readonly InstalledTool[];
 };
 
 /**
@@ -285,8 +297,10 @@ export function createToolCatalog({
     readDoc: (...args) => layer().readDoc(...args),
   };
   const all = definitions(declared.length > 0 ? every : undefined);
+  const { saveFile, saveTextFile } = createSaveFileTools(sendFiles);
+  const workerTools = [saveFile, saveTextFile];
   try {
-    installTools(all, {});
+    installTools([...all, ...workerTools], {});
   } catch (error) {
     if (error instanceof ToolDefinitionError) return { ok: false, error: error.message };
     throw error;
@@ -315,10 +329,16 @@ export function createToolCatalog({
       ),
       testable: new Set(plugins.flatMap((plugin) => plugin.probes.map(({ tool }) => tool))),
       definitions,
-      dispatchedDefinitions: ({ services }, monitors) => [
-        ...(monitors ? createDispatchedTaskTools(tasks, { services }) : []),
-        createReadFeedTool({ tasks, dispatching: true }),
+      dispatchedDefinitions: (serving, monitors) => [
+        ...(serving && monitors
+          ? createDispatchedTaskTools(tasks, { services: serving.services })
+          : []),
+        ...(serving ? [createReadFeedTool({ tasks, dispatching: true })] : []),
+        createSendFileTool(sendFiles, { dispatching: true }),
+        createRunWorkerTool(workers, serving?.services ?? [], { delivering: true }),
       ],
+      canSendTo: (platform) => canSendTo(sendFiles().deliveries, platform),
+      workerTools: workerTools.map((definition) => ({ definition, env: {} })),
     },
   };
 }
@@ -366,9 +386,9 @@ export type ToolBox = {
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
    * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），核心把它们去掉。
    * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 是能分派 worker 时把它换成她自己的那一份
-   * （核心的 arrangeTools，见 worker/arrange.ts）；worker 用 tools
+   * （核心的 arrangeTools，见 worker/arrange.ts）；worker 用 tools。platform 是会话所在的平台，只有 arrange 看它
    */
-  forReply(): {
+  forReply(platform?: string): {
     tools: readonly InstalledTool[];
     disabled: readonly string[];
     arrange: (tools: readonly InstalledTool[]) => readonly InstalledTool[];
@@ -541,12 +561,12 @@ export function createToolBox({
 
   let current: readonly InstalledTool[] = previousTools;
   let plain: readonly InstalledTool[] | undefined;
-  // 能分派 worker 时她自己的那几个（一个服务都没安装时没有），连同「测试监听」关着时用的
+  // 能分派 worker 时她自己的那几个，连同「测试监听」关着时用的
   type Dispatched = Record<'monitored' | 'unmonitored', readonly ToolDefinition[]>;
   let dispatched: Dispatched = { monitored: [], unmonitored: [] };
   const dispatchedOf = (): Dispatched => {
     const layer = serving();
-    const of = (monitors: boolean) => (layer ? catalog.dispatchedDefinitions(layer, monitors) : []);
+    const of = (monitors: boolean) => catalog.dispatchedDefinitions(layer, monitors);
     return { monitored: of(true), unmonitored: of(false) };
   };
   let skipped: ReadonlyArray<{ name: string; missing: string[] }> = [];
@@ -721,7 +741,7 @@ export function createToolBox({
   return {
     ok: true,
     toolbox: {
-      forReply: () => {
+      forReply: (platform) => {
         const unmonitored = !toolEnabled(tryMonitorName) && plain;
         const tools = unmonitored || current;
         return {
@@ -729,7 +749,9 @@ export function createToolBox({
           tools: extras ? extras.attach(tools) : tools,
           disabled: catalog.entries.flatMap(({ name }) => (toolEnabled(name) ? [] : [name])),
           arrange: (offered) =>
-            arrangeForDispatch(offered, dispatched[unmonitored ? 'unmonitored' : 'monitored']),
+            arrangeForDispatch(offered, dispatched[unmonitored ? 'unmonitored' : 'monitored'], () =>
+              catalog.canSendTo(platform),
+            ),
         };
       },
       installed: () => current,

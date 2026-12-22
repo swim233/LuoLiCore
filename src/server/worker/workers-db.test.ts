@@ -30,10 +30,22 @@ let ids = 0;
 /** 记一个，minute 是派出的时刻；background 时转到了后台 */
 function add(
   db: WorkersDb,
-  { replyId = 'r1', minute = 0, background = true, given = origin } = {},
+  {
+    replyId = 'r1',
+    minute = 0,
+    background = true,
+    given = origin,
+    workerId = `w${++ids}`,
+  }: {
+    replyId?: string;
+    minute?: number;
+    background?: boolean;
+    given?: WorkerOrigin;
+    workerId?: string;
+  } = {},
 ): string {
   const { ref } = db.add({
-    workerId: `w${++ids}`,
+    workerId,
     conversationId: 'c1',
     replyId,
     origin: given,
@@ -130,6 +142,47 @@ describe('workers.db', () => {
       recent,
       running,
     ]);
+  });
+
+  it('存的文件跟着它的 worker 清掉，不管那个 worker 怎么结束的；别的不动', () => {
+    const db = openWorkersDb(':memory:');
+    const file = {
+      name: '甲.md',
+      mediaType: 'text/markdown',
+      category: 'text',
+      bytes: 3,
+      send: 'document',
+      conversationId: 'c1',
+      createdAt: at(1),
+    } as const;
+    const [failed, aborted] = ['f', 'a'].map((workerId) => add(db, { workerId }));
+    const [recent] = ['r', 'x'].map((workerId) => add(db, { workerId }));
+    ['f', 'a', 'r', 'x'].forEach((workerId, index) =>
+      db.addFile({ ...file, ref: `00000${index}`, workerId }),
+    );
+    db.end(failed!, at(3), { status: 'failed', result: '请求模型失败' });
+    db.end(aborted!, at(3), { status: 'aborted' });
+    db.end(recent!, at(10), { status: 'completed', result: '甲' });
+
+    db.prune(at(5));
+    expect(['f', 'a', 'r', 'x'].map((workerId) => db.filesOf(workerId).length)).toEqual([
+      0, 0, 1, 1,
+    ]);
+  });
+
+  it('上一版的库（没有存文件的表）打开就升级，原来的记录都在', () => {
+    const path = tempPath();
+    const db = openWorkersDb(path);
+    const ref = add(db);
+    db.close();
+    const raw = new DatabaseSync(path);
+    raw.exec('DROP TABLE worker_files; PRAGMA user_version = 1');
+    raw.close();
+
+    const upgraded = openWorkersDb(path);
+    expect(upgraded.get(ref)).toMatchObject({ ref, instructions: '整理网页', status: 'running' });
+    expect(upgraded.filesOf('w1')).toEqual([]);
+    upgraded.close();
   });
 
   it('版本比程序新的、不是数据库的文件打不开', () => {

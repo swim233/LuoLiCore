@@ -139,7 +139,7 @@ describe('派一个 worker', () => {
 describe('worker 的工具', () => {
   const withheld = ['run_worker', 'stop_worker', 'send_file', 'send_text_file'];
 
-  it('她此刻能用的，去掉分派、中止 worker 和两个发送文件的；次序照旧', async () => {
+  it('她此刻能用的，去掉分派、中止 worker 和两个发送文件的，次序照旧；最后是两个保存文件的', async () => {
     const model = scripted({ main: [dispatch({ instructions: '查甲' })] });
     const { round, requests } = await setup({ model });
     await round();
@@ -147,9 +147,11 @@ describe('worker 的工具', () => {
     const { main, workers } = requests();
     expect(namesOf(main[0])).toEqual(expect.arrayContaining([...withheld, 'alpha', 'add_memory']));
     expect(namesOf(main[0]).slice(-2)).toEqual(['run_worker', 'stop_worker']);
-    expect(namesOf(workers[0])).toEqual(
-      namesOf(main[0]).filter((name) => !withheld.includes(name)),
-    );
+    expect(namesOf(workers[0])).toEqual([
+      ...namesOf(main[0]).filter((name) => !withheld.includes(name)),
+      'save_file',
+      'save_text_file',
+    ]);
   });
 
   it('开关关着的、记忆和图像描述生成的总开关关着时它们的工具、回复前的钩子去掉的，worker 也没有', async () => {
@@ -171,6 +173,8 @@ describe('worker 的工具', () => {
       'create_task',
       'cancel_task',
       'update_task',
+      'save_file',
+      'save_text_file',
     ]);
   });
 });
@@ -187,7 +191,9 @@ describe('开关 LUOLI_WORKER', () => {
 
     const [on, off, again] = requests().main;
     expect(namesOf(on)).toEqual([...namesOf(off), 'run_worker', 'stop_worker']);
-    expect(on!.tools!.slice(0, -2)).toEqual(off!.tools);
+    const others = (options: typeof on) =>
+      options!.tools!.filter(({ name }) => name !== 'send_file' && !name.endsWith('_worker'));
+    expect(others(on)).toEqual(others(off));
     expect(again!.tools).toEqual(on!.tools);
     const [withNote, without] = [on, off].map((options) => String(options!.prompt[0]!.content));
     expect(withNote).toContain(workerEventNote);
@@ -322,7 +328,8 @@ describe('记账', () => {
       const body = JSON.parse(String(init?.body)) as {
         messages: Array<{ role: string; content: string }>;
       };
-      const first = body.messages[0]!.content !== workerSystem && body.messages.at(-1)!.role;
+      const first =
+        !body.messages[0]!.content.startsWith(workerSystem) && body.messages.at(-1)!.role;
       return first === 'user'
         ? respond(
             event({

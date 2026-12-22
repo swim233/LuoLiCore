@@ -154,7 +154,7 @@ export function createToolkit({
       });
       if (!box.ok) return box;
       current = { plugins, catalog, toolbox: box.toolbox, extras };
-      remember(catalog.tools);
+      remember([...catalog.tools, ...catalog.workerTools]);
       const installed = layer.services.map(({ name }) => name).filter((name) => !before.has(name));
       return { ok: true, installed };
     },

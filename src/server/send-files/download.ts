@@ -1,4 +1,4 @@
-import { imageSize, type Logger } from '../../core/index.js';
+import { formatRef, imageSize, parseRef, type Logger } from '../../core/index.js';
 import { FetchError, type FetchResponse, type Requester } from '../../net/index.js';
 import {
   recognizeDownload,
@@ -16,9 +16,11 @@ import {
   urlFileName,
   withExtension,
 } from './file-name.js';
-import type { FailedUrl, PreparedFile, UrlPreparation } from './types.js';
+import type { SavedFiles } from './saved-files.js';
+import type { FailedUrl, PreparedFile, SavedFile, UrlPreparation } from './types.js';
 
-// 网址的准备（send_file，ADR-0024）：经安全请求下载、认类型、取文件名、算合计。不投递，不存
+// 网址的准备（send_file、worker 的 save_file，ADR-0024）：经安全请求下载、认类型、取文件名、算合计。不投递，不存。
+// send_file 还收 worker 存的文件的编号，和网址混着填，在这里一起算合计
 
 /** 单个文件最多多少字节 */
 export const maxFileBytes = 50 * 1024 * 1024;
@@ -33,7 +35,7 @@ const maxReadBytes = maxTotalBytes + maxFileBytes;
 const downloadTimeoutMs = 120_000;
 
 /** 没准备成的原因（发给模型的原文，用户审过） */
-const downloadReasons = {
+export const downloadReasons = {
   invalidUrl: '网址无效',
   blocked: '不能访问内网地址',
   http: (status: number) => `下载失败（HTTP ${status}）`,
@@ -44,6 +46,12 @@ const downloadReasons = {
   tooLarge: '文件超过 50 MB',
   overTotal: '超出一次合计 100 MB 的上限',
 } as const;
+
+/**
+ * 编号认不出文件的原因，写成「文件 #5e1b90 不存在或已过期」（.grill/worker/brief-r4.md 的 Q6）：没有、过期、别的会话的、
+ * 文件不在了，不分是哪一种
+ */
+export const noSuchFile = '不存在或已过期';
 
 /** 每个网址下载完的那一行日志里的结果 */
 export type DownloadOutcome =
@@ -89,6 +97,8 @@ export function normalizeUrl(raw: string): { text: string; url: URL } | undefine
  *   下载，它们的原因是「超出一次合计 100 MB 的上限」；
  * - 全部下载、检查完才算合计：读完的照她给的先后累加，会让合计超过 100 MB 的那一个跳过（原因同上），接着看下一个，
  *   后面加上还不超的照样准备好。
+ * 给了 saved 时，能认成编号的（见核心的 parseRef）当作编号：重复的只算一个；大小照记着的，和下载好的一起照先后累加，
+ * 放得下的才读进内存。没有给时（worker 的 save_file）照网址处理。
  * 被中止（signal：核心的中止、工具超时）时抛出安全请求的中止错误，不算某个网址的原因。
  * 每个网址下载完记一行日志 send_file.download（给了 logger 时），不记网址和文件名
  */
@@ -99,19 +109,33 @@ export async function prepareUrls(
     signal,
     logger,
     timeoutMs = downloadTimeoutMs,
+    saved,
   }: {
     requester: Requester;
     signal?: AbortSignal;
     logger?: Logger;
     /** 每个网址下载的时限，默认 downloadTimeoutMs（测试里改短） */
     timeoutMs?: number;
+    /** 找这个会话里 worker 存的文件，读它的内容 */
+    saved?: { find(ref: string): SavedFile | undefined; read: SavedFiles['read'] };
   },
 ): Promise<UrlPreparation> {
   signal?.throwIfAborted();
   const failed: FailedUrl[] = [];
   const pending: Array<{ index: number; text: string; url: URL }> = [];
+  const stored: Array<{ index: number; url: string; saved: SavedFile; bytes: number }> = [];
   const seen = new Set<string>();
   urls.forEach((raw, index) => {
+    const ref = saved && parseRef(raw);
+    if (ref !== undefined) {
+      const url = formatRef(ref);
+      if (seen.has(url)) return;
+      seen.add(url);
+      const file = saved!.find(ref);
+      if (file) stored.push({ index, url, saved: file, bytes: file.bytes });
+      else failed.push({ index, url, reason: noSuchFile });
+      return;
+    }
     const normalized = normalizeUrl(raw);
     if (!normalized) {
       failed.push({ index, url: raw.trim(), reason: downloadReasons.invalidUrl });
@@ -132,15 +156,29 @@ export async function prepareUrls(
 
   const files: PreparedFile[] = [];
   let total = 0;
-  for (const result of results) {
+  for (const result of [...results, ...stored].sort((a, b) => a.index - b.index)) {
     if ('reason' in result) {
       failed.push(result);
-    } else if (total + result.bytes > maxTotalBytes) {
-      failed.push({ index: result.index, url: result.url!, reason: downloadReasons.overTotal });
+      continue;
+    }
+    const { index, url } = result;
+    if (total + result.bytes > maxTotalBytes) {
+      failed.push({ index, url: url!, reason: downloadReasons.overTotal });
+      continue;
+    }
+    if ('saved' in result) {
+      signal?.throwIfAborted();
+      const data = await saved!.read(result.saved);
+      if (!data) {
+        failed.push({ index, url: result.url, reason: noSuchFile });
+        continue;
+      }
+      const { ref, ...file } = result.saved;
+      files.push({ ...file, index, data, url: formatRef(ref) });
     } else {
-      total += result.bytes;
       files.push(result);
     }
+    total += result.bytes;
   }
   failed.sort((a, b) => a.index - b.index);
   return { files, failed };

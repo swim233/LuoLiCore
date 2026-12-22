@@ -4,7 +4,7 @@ import {
   errorKind,
   type Captioner,
   type Conversation,
-  type ConversationSettingsSource,
+  type ConversationSettings,
   type FileStore,
   type Logger,
   type Message,
@@ -22,8 +22,11 @@ import type { LiveTask } from './types.js';
 
 /** 建会话对象的参数，所有会话共用这一份 */
 export type SessionOptions = {
-  /** 设置来源（ADR-0016）：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取 */
-  settings: ConversationSettingsSource;
+  /**
+   * 设置来源（ADR-0016）：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取。platform 是会话所在的平台，打开
+   * 会话时查的，查不到时没有（见 createSessions 里的 platformOf）；摘要、估算上下文取的也带着它，工具定义才和回复的一致
+   */
+  settings: (platform: string | undefined) => ConversationSettings;
   prompts: PromptSource;
   /**
    * 呈现历史里的工具调用用的工具（见核心 createConversation 的 tools）：可以是取值函数，插件运行中安装、卸载时
@@ -152,9 +155,9 @@ export function createSessions(options: SessionOptions) {
   let closing = false;
 
   /**
-   * 会话所在的平台，排版说明按它给。查不到时（存储出错，或者查不到这个会话）记一行
+   * 会话所在的平台，排版说明、她自己的那一份工具按它给。查不到时（存储出错，或者查不到这个会话）记一行
    * sessions.platform_unknown（只有会话 id 和错误的类别，查不到会话时类别是 missing），照「别的平台」处理：
-   * 不带排版说明，会话照常打开。排版说明只是 system 里的一节，不该因为它让会话打不开。
+   * 不带排版说明，分派 worker 的说明里也不讲以文件交付，会话照常打开：不该因为这两样让会话打不开。
    * 只在打开时查一次：这次运行里这个会话就一直不带，不再重查（出错本来就少见），重启以后再查
    */
   async function platformOf(conversationId: string): Promise<string | undefined> {
@@ -362,8 +365,8 @@ export function createSessions(options: SessionOptions) {
         const created = (async () => {
           const store = await storage.openConversation(conversationId);
           const { replyFormat } = options;
-          // 会话所在的平台不会变，打开时查一次；查不到时不带排版说明（见 platformOf）
-          const platform = replyFormat && (await platformOf(conversationId));
+          // 会话所在的平台不会变，打开时查一次（见 platformOf），排版说明和她自己的那一份工具都按它给
+          const platform = await platformOf(conversationId);
           const common = {
             prompts: options.prompts,
             tools: options.tools,
@@ -377,7 +380,10 @@ export function createSessions(options: SessionOptions) {
               : {}),
             ...(options.captions ? { captions: options.captions } : {}),
           };
-          const core = createConversation({ ...common, settings: options.settings });
+          const core = createConversation({
+            ...common,
+            settings: () => options.settings(platform),
+          });
           logger.info({ conversationId }, 'sessions.open');
           options.plugins?.conversationOpened(conversationId);
           return { core, shared: share(conversationId, core) };

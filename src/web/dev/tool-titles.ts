@@ -21,6 +21,8 @@ const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
   get_original_image: '查看原图',
   run_worker: '分派 worker',
   stop_worker: '中止 worker',
+  save_file: '保存文件',
+  save_text_file: '保存文本文件',
 };
 
 /** 模拟的工具的显示名；表里没有的（模拟一个删掉了的工具）没有 */

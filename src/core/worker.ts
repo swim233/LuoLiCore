@@ -70,9 +70,10 @@ const limitText =
   '已达到时间或步数的上限，这一步不能再调用工具。请根据已有的结果写出结论，并写明未完成的部分。';
 const interruptedText =
   '模型服务多次中断，这一步不能再调用工具。请根据已有的结果写出结论，并写明未完成的部分。';
-const shortenText = (words: number) =>
-  `结论共 ${words} 字，超过 ${workerDefaults.maxChars} 字的上限。请缩短后重新输出全文。`;
-const cutText = '（结论过长，后文已省略）';
+const shortenText = (words: number, more?: string) =>
+  `结论共 ${words} 字，超过 ${workerDefaults.maxChars} 字的上限。请缩短后重新输出全文${more === undefined ? '' : `；${more}`}。`;
+const cutText = (where?: string) =>
+  `（结论过长，后文已省略${where === undefined ? '' : `，${where}`}）`;
 
 type Part = TextStreamPart<ToolSet>;
 type DoneStep = Parameters<NonNullable<ToolLoop['onStepEnd']>>[0];
@@ -99,6 +100,18 @@ export type WorkerSettings = ModelCallSettings & {
 };
 
 /**
+ * 结论放不下的内容存到别处的办法，由调用方给（核心不认识文件）。没有时都不提，超长的只截断：
+ * - note：指令末尾接的一句；
+ * - shorten：请它改短的那一句里多说的半句（不带标点）；这一次不许调用工具时不说；
+ * - save：改短以后仍超长时把完整的结论存起来，给出「后文已省略」后面接的半句。抛错时照没有存处理
+ */
+export type WorkerOverflow = {
+  note: string;
+  shorten: string;
+  save(conclusion: string): Promise<string>;
+};
+
+/**
  * 一个 worker 怎么结束的。workerId 是它自己的 id（模型调用表、工具调用表、请求记录、日志里的 replyId）：
  * - completed：conclusion 是结论，usage 是它花的 token（服务端没报时没有）；
  * - failed：reason 是一句原因，可以给模型看（不含服务端说的话，详情只进日志）；
@@ -113,12 +126,14 @@ export type WorkerResult = { workerId: string } & (
 /**
  * 做一个 worker，见文件开头。上限两道，每步开始前查：workerDefaults.maxSteps 步、timeoutMs；碰到任一道，这一步是收尾步
  * （不许调用工具，末尾加一句）。另有一道硬的：过了 timeoutMs 再加 workerDefaults.graceMs 还没结束就中止，按失败算
- * （正在改短结论时不算，用手里那份）。结论是最后一步的文字，没有文字算失败；超长时接着请它改短，最多两次，仍超长、改短没做成的截断并注明。
+ * （正在改短结论时不算，用手里那份）。结论是最后一步的文字，没有文字算失败；超长时接着请它改短，最多两次，仍超长、改短
+ * 没做成的截断并注明，给了 overflow 时先把手里那份完整的存起来。
  * 工具拿到的 replyId、会话、triggers 是派它的那次回复的（见 ToolContext），purpose 是 worker，workerId 是它自己的。
  * 某一步断了时接着做（见 ask），步数、时限、改短的次数都接着算。
  * 日志 worker.start、worker.end、worker.failed、worker.aborted 带会话 id、它自己的 id、派它的回复的 id（parentReplyId）、
  * 步数、耗时、token，不记工作说明和结论的内容；每次断了接着做记一行 worker.interrupted：第几次、断在第几步、错误的种类，
- * 接着的是收尾步时带 closing；改短没做成记一行 worker.shorten_failed，带原因。从不抛错
+ * 接着的是收尾步时带 closing；改短没做成记一行 worker.shorten_failed，完整的结论没存成记一行 worker.overflow_failed，都带
+ * 原因。从不抛错
  */
 export async function runWorker({
   conversation,
@@ -130,6 +145,7 @@ export async function runWorker({
   instructions,
   tools,
   timeoutMs,
+  overflow,
   now = new Date(),
   fileStore = createMemoryFileStore(),
   logger = silentLogger,
@@ -153,6 +169,8 @@ export async function runWorker({
   tools: readonly InstalledTool[];
   /** 总时限（毫秒） */
   timeoutMs: number;
+  /** 结论放不下的内容存到哪里，没有时不提 */
+  overflow?: WorkerOverflow;
   /** 现在的时间，写进请求（本机时区） */
   now?: Date;
   /** 工具结果里的图片存在这里 */
@@ -211,7 +229,7 @@ export async function runWorker({
   const record = toolCallRecorder({ store, replyId: workerId, logger, logFields });
 
   // 到目前为止的消息、各步、合计用量：断了接着做、改短结论时接着往后加
-  const system = workerInstruction(texts, workerDefaults.maxChars);
+  const system = workerInstruction(texts, workerDefaults.maxChars, overflow?.note);
   const messages: ModelMessage[] = [];
   const steps: Array<{
     text: string;
@@ -386,9 +404,14 @@ export async function runWorker({
    * 手里那份仍是完整的，只是太长。被中止时抛出
    */
   async function shorten(words: number): Promise<string | undefined> {
+    // 下一步就是收尾步（见 stepLimit）、断到收尾了：不许调用工具，不提存到别处
+    const closing =
+      noMoreTools ||
+      steps.length + 1 >= workerDefaults.maxSteps ||
+      Date.now() - startedAt >= timeoutMs;
     let reason: object = { empty: true };
     try {
-      const text = await ask(shortenText(words));
+      const text = await ask(shortenText(words, closing ? undefined : overflow?.shorten));
       if (text !== '') return text;
     } catch (error) {
       if (abortSignal?.aborted) throw error;
@@ -396,6 +419,18 @@ export async function runWorker({
     }
     logger.warn({ ...logFields, step: call.tracker.steps(), ...reason }, 'worker.shorten_failed');
     return undefined;
+  }
+
+  /** 超长的结论留前 maxChars 个字，末尾另起一行注明；完整的存得下时写明在哪里 */
+  async function fitted(text: string): Promise<string> {
+    if (wordCount(text) <= workerDefaults.maxChars) return text;
+    let where: string | undefined;
+    try {
+      where = await overflow?.save(text);
+    } catch (error) {
+      logger.warn({ ...logFields, ...errorFields(error) }, 'worker.overflow_failed');
+    }
+    return `${firstWords(text, workerDefaults.maxChars)}\n${cutText(where)}`;
   }
 
   let result: WorkerResult;
@@ -421,7 +456,7 @@ export async function runWorker({
         : {
             workerId,
             outcome: 'completed',
-            conclusion: fitted(text),
+            conclusion: await fitted(text),
             ...(reported ? { usage: reported } : {}),
           };
   } catch (error) {
@@ -464,13 +499,6 @@ export async function runWorker({
     );
   }
   return result;
-}
-
-/** 超长的结论留前 maxChars 个字，末尾另起一行注明 */
-function fitted(text: string): string {
-  return wordCount(text) <= workerDefaults.maxChars
-    ? text
-    : `${firstWords(text, workerDefaults.maxChars)}\n${cutText}`;
 }
 
 /**

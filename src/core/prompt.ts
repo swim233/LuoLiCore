@@ -318,9 +318,14 @@ export function mergeInstruction(
   return fill(texts.memoryMerge, { today: dayWithWeekday(today), cutoff: dayWithWeekday(cutoff) });
 }
 
-/** worker 的指令（prompts/worker.md）：maxChars 是结论的字数上限 */
-export function workerInstruction(texts: Pick<PromptTexts, 'worker'>, maxChars: number): string {
-  return fill(texts.worker, { maxChars: String(maxChars) });
+/** worker 的指令（prompts/worker.md）：maxChars 是结论的字数上限；note 是末尾另起一行接的一句（「结论的写法」在最后） */
+export function workerInstruction(
+  texts: Pick<PromptTexts, 'worker'>,
+  maxChars: number,
+  note?: string,
+): string {
+  const text = fill(texts.worker, { maxChars: String(maxChars) });
+  return note === undefined ? text : `${text}\n${note}`;
 }
 
 /**

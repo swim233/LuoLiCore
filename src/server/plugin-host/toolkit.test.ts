@@ -92,6 +92,25 @@ describe('工具箱跟着插件重建', () => {
     expect(toolkit.summarize.title('alpha_tool')).toBe('阿');
   });
 
+  it('只有 worker 有的工具：认得出显示名，不列在开关和分组里；插件的工具不能和它们重名', async () => {
+    const toolkit = setup();
+    expect((await toolkit.rebuild([], { strict: true })).ok).toBe(true);
+    const { entries, switches, groups } = toolkit.catalog();
+    for (const [name, title] of [
+      ['save_file', '保存文件'],
+      ['save_text_file', '保存文本文件'],
+    ] as const) {
+      expect(toolkit.summarize.title(name)).toBe(title);
+      expect([...entries, ...switches].map((entry) => entry.name)).not.toContain(name);
+      expect(groups.flatMap(({ tools }) => tools)).not.toContain(name);
+      const same = declarePlugin({ name: 'alpha', tools: [tool(name, '阿')] });
+      expect(await toolkit.rebuild([same], { strict: false })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(name) as string,
+      });
+    }
+  });
+
   it('服务的凭据齐了但配置有误：不装、提示一行「服务 {名字} 安装失败：{原因}」，照常建好（启动时、之后都是）；别的变化引起的重建不重复说', async () => {
     const lines: string[] = [];
     const toolkit = setup((line) => lines.push(line));
