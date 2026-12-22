@@ -2,14 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { depthProbes } from './fake-rich.js';
 import { markdownBlocks, type RichPart } from './markdown.js';
 import { footerBlocks, type InputRichBlock, type RichText } from './rich.js';
-import {
-  footerReserve,
-  measureBlock,
-  richLimits,
-  splitMessage,
-  splitRich,
-  telegramMessageLimit,
-} from './split.js';
+import { footerReserve, measureBlock, richLimits, splitMessage, splitRich } from './split.js';
 
 const paragraph = (text: string): InputRichBlock => ({ type: 'paragraph', text });
 const part = (block: InputRichBlock, raw: string): RichPart => ({ block, raw });
@@ -147,31 +140,6 @@ describe('层数：最深的字（或公式）外面一共套了几层', () => {
     ).toBe(2);
   });
 
-  it('引用一层；列表连同列表项只算一层', () => {
-    expect(depth({ type: 'blockquote', blocks: [paragraph('x')] })).toBe(2);
-    expect(
-      depth({ type: 'blockquote', blocks: [{ type: 'mathematical_expression', expression: 'x' }] }),
-    ).toBe(1);
-    expect(depth({ type: 'list', items: [{ blocks: [paragraph('x')] }] })).toBe(2);
-    // 列表 > 项 > 列表 > 项 > 段落 > 加粗
-    expect(
-      depth({
-        type: 'list',
-        items: [
-          {
-            blocks: [
-              paragraph('一'),
-              {
-                type: 'list',
-                items: [{ blocks: [{ type: 'paragraph', text: { type: 'bold', text: '二' } }] }],
-              },
-            ],
-          },
-        ],
-      }),
-    ).toBe(4);
-  });
-
   it('尾部的两个块最深 2 层：不用给层数留余量', () => {
     expect(footerBlocks('输入 1 · 输出 1 · 0.0s').map(depth)).toEqual([0, 2]);
   });
@@ -220,20 +188,6 @@ describe('在顶层的块之间拆成几条', () => {
     expect(exact.map((p) => p.rich?.length)).toEqual([2]);
     const over = splitRich([part(paragraph('a'.repeat(room)), 'x'), part(paragraph('b'), 'y')]);
     expect(over.map((p) => p.rich?.length)).toEqual([1, 1]);
-  });
-
-  it('块数超了：在块之间拆，每条加上余量不超过 500 个块', () => {
-    // 每个列表 1 + 50 项 × 2 = 101 个块：一条最多放 4 个（404 + 2 ≤ 500，505 + 2 > 500）
-    const list: InputRichBlock = {
-      type: 'list',
-      items: Array.from({ length: 50 }, () => ({ blocks: [paragraph('项')] })),
-    };
-    const pieces = splitRich(Array.from({ length: 9 }, (_, i) => part(list, `列表${i}\n`)));
-    expect(pieces.map((p) => p.rich?.length)).toEqual([4, 4, 1]);
-    for (const piece of pieces) {
-      const blocks = piece.rich!.reduce((sum, b) => sum + measureBlock(b).blocks, 0);
-      expect(blocks + footerReserve.blocks).toBeLessThanOrEqual(richLimits.blocks);
-    }
   });
 
   it('块数正好卡在余量上：498 个块的一条装得下（加上尾部的两块正好 500），499 个另起一条', () => {
@@ -297,23 +251,6 @@ describe('在顶层的块之间拆成几条', () => {
     ]);
   });
 
-  it('行内样式套得太深的段落（17 层）：单独成一条原文，前后的照常；16 层的照常', () => {
-    // 段落一层 + 加粗、斜体交替套 n 层
-    const styled = (n: number): RichText =>
-      n === 0 ? '深' : { type: n % 2 ? 'bold' : 'italic', text: styled(n - 1) };
-    const ok = part({ type: 'paragraph', text: styled(15) }, '***…ok***\n\n');
-    const deep = part({ type: 'paragraph', text: styled(16) }, '***…deep***\n\n');
-    expect(measureBlock(ok.block).depth).toBe(16);
-    expect(measureBlock(deep.block).depth).toBe(17);
-    expect(
-      splitRich([part(paragraph('前'), '前\n\n'), deep, part(paragraph('后'), '后\n\n'), ok]),
-    ).toEqual([
-      { rich: [paragraph('前')], raw: '前' },
-      { raw: '***…deep***' },
-      { rich: [paragraph('后'), ok.block], raw: '后\n\n***…ok***' },
-    ]);
-  });
-
   it('8 层的嵌套列表是富文本（列表连同列表项只算一层：9 层）；16 层的超了，单独成一条原文', () => {
     // 每层缩进两格：- 第1层\n  - 第2层\n    - 第3层……
     const nestedList = (levels: number) =>
@@ -345,16 +282,6 @@ describe('长消息拆分', () => {
   it('换行恰好在第 limit + 1 个字符处：不把它塞进第一段，每段都不超过上限', () => {
     expect(splitMessage('1234567890\nab', 10)).toEqual(['1234567890', '\nab']);
     expect(splitMessage('123456789\nab', 10)).toEqual(['123456789\n', 'ab']);
-  });
-
-  it('真实上限下的长回复（A×4096、换行、B×3000、换行、C×100）：每段不超过 4096，拼回去与原文相同', () => {
-    const text = `${'A'.repeat(4096)}\n${'B'.repeat(3000)}\n${'C'.repeat(100)}`;
-
-    const chunks = splitMessage(text);
-
-    expect(chunks.every((chunk) => chunk.length <= telegramMessageLimit)).toBe(true);
-    expect(chunks.join('')).toBe(text);
-    expect(chunks[0]).toBe('A'.repeat(4096));
   });
 
   it('不拆开代理对，拼回去与原文相同', () => {

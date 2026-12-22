@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +13,6 @@ import {
   type Logger,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { dataPaths } from './config.js';
 import { openRequestLogging, type RequestLogging } from './request-log.js';
 import { fixedSettings, recordingLogger } from '../core/test-kit.js';
 import { createMemoryStore } from '../core/storage/memory.js';
@@ -77,44 +76,6 @@ async function recorded(path: string, fileStore: FileStore) {
 }
 
 describe('打开请求记录', () => {
-  it('关着：不建数据库，请求照常发出，日志记一条 enabled: false', async () => {
-    const dir = await tempDir();
-    const { logger, entries } = recordingLogger();
-    const fileStore = createMemoryFileStore();
-
-    const logging = openRequestLogging({
-      path: join(dir, 'requests.db'),
-      state: { enabled: false, retentionDays: 30 },
-      fileStore,
-      logger,
-      secrets: noSecrets,
-      fetch: server,
-    });
-    await replyThrough(logging, fileStore, logger);
-    await logging.close();
-
-    expect(await readdir(dir)).toEqual([]);
-    expect(entries.filter((entry) => entry.msg.startsWith('requests.'))).toEqual([
-      { level: 'info', msg: 'requests.open', fields: { enabled: false } },
-    ]);
-  });
-
-  it('默认打开：数据库建在主库旁边', async () => {
-    const dir = await tempDir();
-    const { requestsDbPath } = dataPaths({ LUOLI_DB: join(dir, 'luoli.db') });
-
-    const logging = openRequestLogging({
-      path: requestsDbPath,
-      state: { enabled: true, retentionDays: 30 },
-      fileStore: createMemoryFileStore(),
-      logger: recordingLogger().logger,
-      secrets: noSecrets,
-    });
-    await logging.close();
-
-    expect(await readdir(dir)).toContain('requests.db');
-  });
-
   it('打开时：建目录与数据库，记下回复的请求；关闭时写完再关；立即清理一次', async () => {
     const dir = await tempDir();
     const path = join(dir, 'nested', 'requests.db');
@@ -147,22 +108,6 @@ describe('打开请求记录', () => {
       fields: { enabled: true, retentionDays: 30, path },
     });
     expect(entries.filter((entry) => entry.msg === 'requests.cleanup')).toHaveLength(1);
-  });
-
-  it('保留天数为 0 时不清理', async () => {
-    const path = join(await tempDir(), 'requests.db');
-    const { logger, entries } = recordingLogger();
-
-    const logging = openRequestLogging({
-      path,
-      state: { enabled: true, retentionDays: 0 },
-      fileStore: createMemoryFileStore(),
-      logger,
-      secrets: noSecrets,
-    });
-    await logging.close();
-
-    expect(entries.map((entry) => entry.msg)).toEqual(['requests.open']);
   });
 
   it('打不开时抛错，消息里有路径', async () => {

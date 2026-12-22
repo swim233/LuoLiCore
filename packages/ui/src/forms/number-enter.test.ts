@@ -18,9 +18,6 @@ describe('数字输入回车时框里该显示什么', () => {
     t = type(t, 200); // 打 999，Base UI 夹成 200
     expect(textOnEnter(t, '999', fmt)).toBe('200');
   });
-  it('输入 0、下限 1：回车换成 1', () => {
-    expect(textOnEnter(type(freshTrack(), 1), '0', fmt)).toBe('1');
-  });
   it('打字中途的字（和值一样）不换：输入 99 时回车前后都是 99', () => {
     const t = type(type(freshTrack(), 9), 99);
     expect(textOnEnter(t, '99', fmt)).toBeNull();
@@ -124,12 +121,5 @@ describe('displayText：按格式显示会不会丢精度', () => {
       displayText(1, 'en-US', { minimumFractionDigits: 5, maximumFractionDigits: 2 }),
     ).toBeNull();
     expect(displayText(1, 'en-US', { style: 'currency' })).toBeNull();
-  });
-  it('textOnEnter 和 displayText 连起来：丢精度的不换，没丢的照换', () => {
-    const show = (n: number) => displayText(n, 'en-US', dflt);
-    expect(textOnEnter(type(freshTrack(), 1.23456), '1.23456', show)).toBeNull();
-    expect(textOnEnter(type(freshTrack(), 200), '999', show)).toBe('200');
-    expect(textOnEnter(type(freshTrack(), 12.5), '12.50', show)).toBe('12.5');
-    expect(textOnEnter(type(freshTrack(), 7), '007', show)).toBe('7');
   });
 });

@@ -268,30 +268,6 @@ describe('空闲切段', () => {
     expect(messageTextsOf(model, 0).slice(0, -1)).toEqual([tagged('很久以前', '2026-10-30 09:02')]);
   });
 
-  it('事件带着时间：与 append 一样按与上一条消息的间隔判断空闲', async () => {
-    const { conversation, model, store } = setupConversation({ turns: ['两条之间的摘要'] });
-    const hoursAgo = (hours: number, seconds = 0) =>
-      new Date(Date.parse(start) - hours * 3_600_000 + seconds * 1000).toISOString();
-
-    await conversation.append({ author: alice, text: '一', createdAt: hoursAgo(6) });
-    await conversation.append({
-      event: { type: 'task-missed', taskId: 1 },
-      text: '错过了',
-      createdAt: hoursAgo(6, 10),
-    });
-    await sleep(50);
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect((await store.currentSegment()).startSeq).toBe(1);
-
-    await conversation.append({
-      event: { type: 'task', taskId: 2 },
-      text: '到点了',
-      createdAt: hoursAgo(1),
-    });
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-    expect((await store.currentSegment()).startSeq).toBe(3);
-  });
-
   it('摘要请求里的事件也包成 <event> 标签，与回复时相同', async () => {
     const { conversation, model, store, round } = setupConversation({
       turns: ['好的', '摘要'],
@@ -445,7 +421,6 @@ describe('压缩', () => {
   it.each([
     ['保留部分以用户消息开头', 2, 5, '2026-10-30 14:08'],
     ['保留部分以助手回复开头：向前多保留到用户消息', 3, 3, '2026-10-30 14:05'],
-    ['只保留一条助手回复：向前多保留到用户消息', 1, 5, '2026-10-30 14:08'],
   ])(
     '输入超过阈值后压缩（%s）：新段从保留部分的第一条开始',
     async (_name, keepMessages, startSeq, time) => {

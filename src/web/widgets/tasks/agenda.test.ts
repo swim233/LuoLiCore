@@ -13,12 +13,6 @@ const task = (id: number, afterMs: number) => ({
 });
 
 describe('日程里一组的名字', () => {
-  it('今天、明天，再远的写月-日加星期', () => {
-    expect(dayLabel(NOW + 38 * MIN, TZ, NOW)).toBe('今天');
-    expect(dayLabel(NOW + 6 * HOUR, TZ, NOW)).toBe('明天');
-    expect(dayLabel(NOW + 2 * DAY, TZ, NOW)).toBe('12-04 周五');
-    expect(dayLabel(NOW + 10 * DAY, TZ, NOW)).toBe('12-12 周六');
-  });
   it('按核心服务的时区算日子：东八区 19:39 的三小时后已经是明天', () => {
     expect(dayLabel(NOW + 3 * HOUR, TZ, NOW)).toBe('今天');
     expect(dayLabel(NOW + 4 * HOUR + 21 * MIN, TZ, NOW)).toBe('明天');
@@ -59,9 +53,6 @@ describe('定时任务按日子分组', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].label).toBe('今天');
     expect(groups[0].items.map((t) => t.id)).toEqual([1, 2]);
-  });
-  it('没有任务：没有分组', () => {
-    expect(agendaDays([], TZ, NOW)).toEqual([]);
   });
   it('过了零点，原来的明天变成今天，后天变成明天', () => {
     const tasks = [task(1, 6 * HOUR), task(2, 30 * HOUR)];

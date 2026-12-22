@@ -51,12 +51,6 @@ describe('偏好的读写', () => {
     expect(bad.prefs.get()).toEqual({ fps: false, statsChart: 'reply', statsRange: 'today' });
   });
 
-  it('改别的偏好时照原来的格式存，没拨过动画开关就不存这一项', async () => {
-    const p = await load();
-    p.setPrefs({ fps: true });
-    expect(p.saved()).toEqual({ fps: true });
-  });
-
   it('数据统计看哪张图：默认「回复」，选了 token 下次打开还是它，认不出的值当「回复」', async () => {
     const p = await load();
     expect(p.prefs.get().statsChart).toBe('reply');

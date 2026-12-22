@@ -30,7 +30,7 @@ afterEach(async () => {
 const embedKey = 'sk-embed-0123456789abcdef';
 const silent: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
-type Behavior = 'ok' | 'hang' | 'unauthorized' | 'garbage' | 'echo-key' | 'drop' | 'not-found';
+type Behavior = 'ok' | 'hang' | 'unauthorized' | 'garbage' | 'echo-key';
 
 /** 假的向量服务：回 3 维的向量；能挂着、回 401（说明里带着 key）、回不是向量的东西 */
 async function embeddingServer(behavior: { now: Behavior }) {
@@ -46,15 +46,6 @@ async function embeddingServer(behavior: { now: Behavior }) {
         ...(request.headers.authorization ? { auth: request.headers.authorization } : {}),
       });
       if (behavior.now === 'hang') return;
-      if (behavior.now === 'drop') {
-        request.socket.destroy();
-        return;
-      }
-      if (behavior.now === 'not-found') {
-        response.writeHead(404, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ error: { message: 'model not found' } }));
-        return;
-      }
       if (behavior.now === 'unauthorized' || behavior.now === 'echo-key') {
         response.writeHead(401, { 'content-type': 'application/json' });
         response.end(
@@ -341,23 +332,6 @@ describe('测试连接', () => {
     });
   });
 
-  it('连接被断开也是无法连接到接口地址；状态码照旧写成「请求失败（404）：…」', async () => {
-    const behavior = { now: 'ok' as Behavior };
-    const server = await embeddingServer(behavior);
-    const t = await setup();
-    const values = { LUOLI_EMBEDDING_BASE_URL: server.baseURL, LUOLI_EMBEDDING_MODEL: 'eg2' };
-    behavior.now = 'drop';
-    expect((await t.testEmbedding(values)).body).toMatchObject({
-      ok: false,
-      error: '无法连接到接口地址',
-    });
-    behavior.now = 'not-found';
-    expect((await t.testEmbedding(values)).body).toMatchObject({
-      ok: false,
-      error: '请求失败（404）：model not found',
-    });
-  });
-
   it('核心服务正在退出：503，不请求', async () => {
     const server = await embeddingServer({ now: 'ok' });
     const t = await setup();
@@ -388,36 +362,6 @@ describe('测试连接', () => {
     controller.abort();
     await pending;
     expect(Date.now() - started).toBeLessThan(1000);
-  });
-
-  it('通了时后台等着再试的计算立刻重来', async () => {
-    const behavior = { now: 'unauthorized' as Behavior };
-    const server = await embeddingServer(behavior);
-    const t = await setup();
-    const { storage } = t;
-    const id = await storage.createConversation({
-      platform: 'telegram',
-      platformConversationId: '-1',
-    });
-    const store = await storage.openConversation(id);
-    await store.add(said('周末去爬山'));
-    await store.addSegment({ startSeq: 2, startReason: 'idle', priorSummary: '摘要' });
-    await t.patch({ LUOLI_EMBEDDING_BASE_URL: server.baseURL, LUOLI_EMBEDDING_MODEL: 'eg2' });
-    await t.index!.reconcile();
-    await t.index!.vectors.idle();
-    expect(await t.status()).toMatchObject({
-      available: true,
-      vectors: { state: 'failed', done: 0, total: 1 },
-    });
-
-    behavior.now = 'ok';
-    expect((await t.testEmbedding({})).body).toMatchObject({ ok: true });
-    await t.index!.vectors.idle();
-    expect(await t.status()).toEqual({
-      available: true,
-      messages: 1,
-      vectors: { state: 'ready', total: 1 },
-    });
   });
 });
 

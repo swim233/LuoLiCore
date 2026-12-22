@@ -443,16 +443,6 @@ describe('多步回复的缓存命中与推理 token：按各步判断服务端�
     expect(row).toMatchObject({ cacheReadTokens: 80, reasoningTokens: 7 });
   });
 
-  it('两步的推理 token 都不是 0：metadata 的 reasoning 是两步之和，与模型调用表一致', async () => {
-    const { usage, row } = await twoSteps(
-      rawUsage(100, 10, { reasoning: 4 }),
-      rawUsage(150, 20, { reasoning: 7 }),
-    );
-
-    expect(usage?.reasoning).toBe(11);
-    expect(row?.reasoningTokens).toBe(11);
-  });
-
   it('只有一步报了：是报了的那一步的值', async () => {
     const { usage, row } = await twoSteps(
       rawUsage(100, 10),

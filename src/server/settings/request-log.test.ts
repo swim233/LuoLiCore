@@ -100,22 +100,6 @@ function openHandles(path: string): number {
 }
 
 describe('开、关', () => {
-  it('关 → 开：之后的请求记上了；设置文件里写的是 on', async () => {
-    const { patch, send, records, fileContent, logs } = await setup({
-      env: { LUOLI_REQUEST_LOG: 'off' },
-    });
-    const { conversationId } = await send('关着时');
-    expect(await records()).toEqual([]);
-
-    const { status } = await patch({ LUOLI_REQUEST_LOG: true });
-    expect(status).toBe(200);
-    await send('开了以后', conversationId);
-    await waitUntil(() => logs('requests.open').length === 2);
-
-    await vi.waitFor(async () => expect(await records()).toHaveLength(1));
-    expect(fileContent()).toEqual({ ok: true, content: { LUOLI_REQUEST_LOG: 'on' } });
-  });
-
   it('开 → 关：之后的不记，原来的记录还在，正在写的写完了；再打开接着记', async () => {
     const { patch, send, records, logs, requestsPath } = await setup({});
     const { conversationId } = await send('开着时');

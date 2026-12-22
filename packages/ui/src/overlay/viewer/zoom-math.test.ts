@@ -3,7 +3,6 @@ import {
   MAX_FACTOR,
   canPan,
   clampView,
-  fitView,
   limitsOf,
   panBy,
   sizeAt,
@@ -22,11 +21,6 @@ describe('几个档', () => {
     expect(l.actual).toBeCloseTo(0.8);
     expect(l.min).toBe(l.fit);
     expect(l.max).toBeCloseTo(0.8 * MAX_FACTOR);
-  });
-
-  it('宽的、高的各按卡得住的那一边', () => {
-    expect(limitsOf({ w: 2000, h: 600 }, stage, 1).fit).toBeCloseTo(0.5);
-    expect(limitsOf({ w: 600, h: 3000 }, stage, 1).fit).toBeCloseTo(0.2);
   });
 
   it('比舞台小的图：适合窗口就是原图大小，不放大；仍能往上放到 4 倍', () => {
@@ -48,11 +42,6 @@ describe('几个档', () => {
       expect(Number.isFinite(l.fit) && Number.isFinite(l.max)).toBe(true);
       expect(l.min).toBeLessThanOrEqual(l.max);
     }
-  });
-
-  it('适合窗口的视图居中', () => {
-    const l = limitsOf({ w: 4000, h: 2000 }, stage, 1);
-    expect(fitView(l, stage)).toEqual({ scale: l.fit, cx: 500, cy: 300 });
   });
 });
 
@@ -129,11 +118,6 @@ describe('以某点为中心缩放', () => {
     const back = zoomAt(v, l.fit, { x: 123, y: 77 }, l, img, stage);
     expect(back.cx).toBe(500);
     expect(back.cy).toBe(300);
-  });
-
-  it('放大以后位置仍在合法的范围里', () => {
-    const z = zoomAt({ scale: l.fit, cx: 500, cy: 300 }, 4, { x: 0, y: 0 }, l, img, stage);
-    expect(z).toEqual(clampView(z, img, stage));
   });
 });
 

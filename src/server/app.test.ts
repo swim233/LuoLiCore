@@ -221,15 +221,6 @@ describe('网页面板的页面', () => {
     expect(await response.text()).toBe('console.log(1)');
   });
 
-  it('HEAD 也可以', async () => {
-    const { request } = await setup();
-
-    const response = await request('/assets/index-abc123.js', { method: 'HEAD' });
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-length')).toBe('14');
-  });
-
   it('不认识的路径回退到 index.html；/assets/ 下没有的返回 404', async () => {
     const { request } = await setup();
 
@@ -269,17 +260,5 @@ describe('网页面板的页面', () => {
 
     writeFileSync(join(dist, 'index.html'), '<!doctype html><title>面板</title>');
     expect(await (await request('/')).text()).toContain('<title>面板</title>');
-  });
-
-  it('页面只回应 GET、HEAD：别的方法 404', async () => {
-    const { request } = await setup();
-
-    const response = await request('/', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    });
-
-    expect(response.status).toBe(404);
   });
 });

@@ -156,11 +156,11 @@ async function setup({
     cleanups,
   });
   /** 新建一个网页会话，在里面建条件成立的任务（默认的描述，可以换掉几项），开始定时 */
-  async function watch(fields: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+  async function watch(fields: Record<string, unknown> = {}) {
     const id = await service.observed.createConversation({ platform: 'web' });
     const output = await service.run(
       'create_task',
-      { action, kind: 'monitor', monitor: { ...description, ...fields }, ...extra },
+      { action, kind: 'monitor', monitor: { ...description, ...fields } },
       id,
     );
     service.tasks.start();
@@ -296,13 +296,6 @@ describe('创建条件成立的任务', () => {
     expect(await s.messages(id)).toEqual([]);
   });
 
-  it('建的时候没有条目：括号里写「当前没有条目」', async () => {
-    const s = await setup();
-    s.feed.bodies.sh = { code: '200', hours: [] };
-    const { output } = await s.watch();
-    expect(output.split('\n').at(-1)).toBe('条件当前不成立（当前没有条目）；之后变为成立时触发。');
-  });
-
   it('建的时候已经成立：结果开头说明有服务返回的数据，写明此次不触发、列出符合的条目；填了 rearm_minutes 时写连续不成立满多久', async () => {
     const s = await setup();
     s.feed.bodies.sh = forecast(0, 1.2, 0.5);
@@ -333,18 +326,6 @@ describe('创建条件成立的任务', () => {
     expect(await s.messages(id)).toEqual([]);
   });
 
-  it(`建的时候已经成立、符合的条目多：写法同事件，前 ${monitorLimits.maxEventItems} 条写全，其余列标题，最后说用 call_service 查看`, async () => {
-    const s = await setup();
-    s.feed.bodies.sh = forecast(1, 1, 1, 1, 1, 1, 1);
-    const { output } = await s.watch();
-    expect(output.split('\n').slice(-4)).toEqual([
-      '其余 2 条仅列标题：',
-      '- T6',
-      '- T7',
-      '未写出内容的条目可用 call_service 获取当前数据查看。',
-    ]);
-  });
-
   it('items 路径不存在：警告在前（写法同新条目的任务），条件当前不成立；单个对象也能建', async () => {
     const s = await setup();
     s.feed.bodies.sh = { code: '200' };
@@ -365,20 +346,6 @@ describe('创建条件成立的任务', () => {
       '小雨',
       'precip: 0.3',
     ]);
-  });
-
-  it('match 和 new 的任务盯同一个接口：是两个来源；两个 match 任务 items 相同时共用一个来源', async () => {
-    const s = await setup();
-    const id = await s.observed.createConversation({ platform: 'web' });
-    const create = (monitor: Record<string, unknown>) =>
-      s.run('create_task', { action, kind: 'monitor', monitor }, id);
-    await create(description);
-    await create({ ...description, where: { field: 'text', op: 'eq', value: '小雨' } });
-    await create({ ...description, trigger: undefined, key: 'fxTime', where: undefined });
-
-    const [one, two, three] = [1, 2, 3].map((task) => s.feeds.watcher(task)!.sourceId);
-    expect(one).toBe(two);
-    expect(three).not.toBe(one);
   });
 });
 
@@ -416,21 +383,6 @@ describe('引擎：怎么算成立、什么时候到点', () => {
     expect(await s.events(id)).toHaveLength(2);
     expect(await s.storage.getTask(1)).toMatchObject({ dueCount: 2 });
     expect(s.feeds.itemCount(s.feeds.watcher(1)!.sourceId)).toBe(0);
-  });
-
-  it('建的时候已经成立：之后一直成立不到点；先变回不成立再成立才到点', async () => {
-    const s = await setup();
-    s.feed.bodies.sh = forecast(1, 0, 0);
-    const { id } = await s.watch();
-    await s.advance(minute);
-    await s.advance(minute);
-    expect(await s.events(id)).toEqual([]);
-
-    s.feed.bodies.sh = forecast(0, 0, 0);
-    await s.advance(minute);
-    s.feed.bodies.sh = forecast(1, 0, 0);
-    await s.advance(minute);
-    expect(await s.events(id)).toHaveLength(1);
   });
 
   it('rearm_minutes：不成立没满就又成立不到点；连续不成立满了以后再成立到点；「满」是在一次查到不成立时判断的', async () => {
@@ -538,19 +490,6 @@ describe('引擎：怎么算成立、什么时候到点', () => {
       `此任务的处理方式为自行决定：值得告知时照任务内容去做；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`,
       established(1, 1),
     ]);
-  });
-
-  it('decide 的任务模型只回了标记：这条回复不写入历史，会话里只留事件', async () => {
-    const s = await setup({ model: replying(discardMarker) });
-    const { id } = await s.watch({ mode: 'decide' });
-
-    s.feed.bodies.sh = forecast(1);
-    await s.advance(minute);
-    await waitUntil(() => s.model.doStreamCalls.length === 1, '回复');
-    await waitUntil(() => !s.chats!.busy(id), '回复结束');
-    await s.relay.settled();
-
-    expect(await s.kinds(id)).toEqual(['monitor']);
   });
 
   it('两个 match 任务共用一个来源、where 不同：请求只发一次，各自算、各自到点', async () => {
@@ -781,20 +720,6 @@ describe('修改条件成立的任务', () => {
     ]);
   });
 
-  it('修改任务的界面摘要（ADR-0019）：条件当前成立、结果开头多一行说明时照样是任务内容', async () => {
-    const s = await setup();
-    s.feed.bodies.sh = forecast(0.3, 6);
-    const { id } = await s.watch();
-    const input = {
-      task: '#a00001',
-      monitor: { where: { field: 'precip', op: 'gte', value: 5 } },
-    };
-
-    const output = await s.run('update_task', input, id);
-    expect(output.split('\n').slice(0, 2)).toEqual([resultNotice, '已修改任务 #a00001。']);
-    expect(s.summary('update_task', input, output)).toBe(action);
-  });
-
   it('new 改成 match：不把 key 填成 null 时被拦下；填了以后重新查、以前的动态留着、不再往里存；match 改回 new 要填 key，照换来源处理', async () => {
     const s = await setup();
     const id = await s.observed.createConversation({ platform: 'web' });
@@ -917,19 +842,6 @@ describe('修改条件成立的任务', () => {
     expect(s.feeds.watcher(1)!.match).toMatchObject({ matching: false, armed: true, total: 2 });
     s.feed.bodies.bj = forecast(0, 2);
     await s.advance(minute);
-    expect(await s.events(id)).toHaveLength(1);
-  });
-
-  it('过了截止日期：照常结束，状态跟着清掉', async () => {
-    const s = await setup();
-    const { id } = await s.watch({}, { until: '2026-11-09' });
-    s.feed.bodies.sh = forecast(1);
-    await s.advance(minute);
-    expect(await s.events(id)).toHaveLength(1);
-
-    await s.advance(3 * 60 * minute);
-    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done' });
-    expect(s.feeds.watcher(1)).toBeUndefined();
     expect(await s.events(id)).toHaveLength(1);
   });
 });

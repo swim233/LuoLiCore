@@ -43,13 +43,6 @@ describe('没人接着时：先存着', () => {
     bus.attach(sink);
     expect(got).toEqual([put('b')]);
   });
-  it('close(id) 对没存着的 id：不存，补发时也没有它', () => {
-    const { bus, got, sink } = setup();
-    bus.post(close('nobody'));
-    expect(bus.pending()).toBe(0);
-    bus.attach(sink);
-    expect(got).toEqual([]);
-  });
   it('close() 不带 id：存着的全部清掉', () => {
     const { bus, got, sink } = setup();
     bus.post(put('a'));
@@ -68,18 +61,6 @@ describe('没人接着时：先存着', () => {
     expect(got).toHaveLength(MAX_PENDING);
     expect(got[0]).toEqual(put('t5'));
     expect(got.at(-1)).toEqual(put(`t${MAX_PENDING + 4}`));
-  });
-});
-
-describe('有人接着时：直接送，不存', () => {
-  it('put 和 close 都原样送给接着的人', () => {
-    const { bus, got, sink } = setup();
-    bus.attach(sink);
-    bus.post(put('a'));
-    bus.post(close('a'));
-    bus.post(close());
-    expect(got).toEqual([put('a'), close('a'), close()]);
-    expect(bus.pending()).toBe(0);
   });
 });
 

@@ -951,7 +951,7 @@ function relayChunks(
  * 网页会话的标题：第一句的前 titleChars 个字（空白合成一个空格），超出加「…」；
  * 没有文字（只有图片）时为「图片」
  */
-export function titleOf(text: string | undefined): string {
+function titleOf(text: string | undefined): string {
   const line = (text ?? '').replace(/\s+/g, ' ').trim();
   if (!line) return '图片';
   const chars = [...line];

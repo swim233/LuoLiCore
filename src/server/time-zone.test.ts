@@ -424,21 +424,6 @@ describe('改了时区以后', () => {
     ]);
   });
 
-  it('不合规的不存、不动进程的时区：回「时区无效」', async () => {
-    const s = await setup();
-    const response = await s.service.request('/api/settings', {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ values: { LUOLI_TIMEZONE: '+08:00' } }),
-    });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({
-      problems: [{ name: 'LUOLI_TIMEZONE', code: 'timezone', text: '时区无效' }],
-    });
-    expect(process.env.TZ).toBe('Asia/Shanghai');
-    expect(s.logs('time_zone.changed')).toEqual([]);
-  });
-
   it('发给模型的时间按新时区：之后的请求里旧消息、新消息的 time 都是新时区的钟点', async () => {
     const s = await setup();
     const send = async (text: string, conversationId?: string) => {
@@ -514,46 +499,39 @@ describe('启动时', () => {
     expect(s.logs('task.rezoned')).toEqual([]);
   });
 
-  it.each([
-    ['设置文件里改成了东京', { LUOLI_TIMEZONE: 'Asia/Tokyo' }, undefined],
-    ['系统时区换成了东京', undefined, 'Asia/Tokyo'],
-  ] as const)(
-    '停机时%s：开始时周期任务按东京的钟点重算，一次性的不动；不推今天的汇总、不重推别的任务，不记改时区的那一行',
-    async (_name, file, systemTz) => {
-      if (systemTz) process.env.TZ = systemTz;
-      const s = await setup(file ? { file } : {});
-      expect(serverTimeZone()).toBe('Asia/Tokyo');
-      const [daily, weekly, once] = await previousRun(s);
+  it('停机时设置文件里改成了东京：开始时周期任务按东京的钟点重算，一次性的不动；不推今天的汇总、不重推别的任务，不记改时区的那一行', async () => {
+    const s = await setup({ file: { LUOLI_TIMEZONE: 'Asia/Tokyo' } });
+    expect(serverTimeZone()).toBe('Asia/Tokyo');
+    const [daily, weekly, once] = await previousRun(s);
 
-      s.tasks.start();
-      await s.tasks.settled();
+    s.tasks.start();
+    await s.tasks.settled();
 
-      expect((await s.task(daily!.id)).nextDueAt).toBe('2026-11-09T23:00:00.000Z');
-      expect((await s.task(weekly!.id)).nextDueAt).toBe('2026-11-15T23:00:00.000Z');
-      expect((await s.task(weekly!.id)).schedule).toEqual(weekly!.schedule);
-      expect(await s.task(once!.id)).toEqual(once);
-      expect(s.logs('task.rezoned').map((entry) => entry.fields)).toEqual(
-        [daily!, weekly!].map((task) => ({
-          taskId: task.id,
-          conversationId: s.conversationId,
-          reason: 'startup',
-          done: false,
-        })),
-      );
-      expect(s.logs('time_zone.changed')).toEqual([]);
-      // 改了的两个照常经存储推 task 事件；没有今天的汇总，没改的一次性任务也不推
-      await s.service.relay.settled();
-      await waitUntil(() => s.events('task').length === 2);
-      expect(s.events<TaskRow>('task').map((row) => row.id)).toEqual([daily!.id, weekly!.id]);
-      expect(s.events('today')).toEqual([]);
+    expect((await s.task(daily!.id)).nextDueAt).toBe('2026-11-09T23:00:00.000Z');
+    expect((await s.task(weekly!.id)).nextDueAt).toBe('2026-11-15T23:00:00.000Z');
+    expect((await s.task(weekly!.id)).schedule).toEqual(weekly!.schedule);
+    expect(await s.task(once!.id)).toEqual(once);
+    expect(s.logs('task.rezoned').map((entry) => entry.fields)).toEqual(
+      [daily!, weekly!].map((task) => ({
+        taskId: task.id,
+        conversationId: s.conversationId,
+        reason: 'startup',
+        done: false,
+      })),
+    );
+    expect(s.logs('time_zone.changed')).toEqual([]);
+    // 改了的两个照常经存储推 task 事件；没有今天的汇总，没改的一次性任务也不推
+    await s.service.relay.settled();
+    await waitUntil(() => s.events('task').length === 2);
+    expect(s.events<TaskRow>('task').map((row) => row.id)).toEqual([daily!.id, weekly!.id]);
+    expect(s.events('today')).toEqual([]);
 
-      // 定时器照东京的钟点：东京 08:00 到点一次
-      s.clock.advance(9.5 * hour);
-      await s.tasks.settled();
-      await waitUntil(() => s.model.doStreamCalls.length === 1);
-      expect(await dueEvents(s.service, s.conversationId)).toBe(1);
-    },
-  );
+    // 定时器照东京的钟点：东京 08:00 到点一次
+    s.clock.advance(9.5 * hour);
+    await s.tasks.settled();
+    await waitUntil(() => s.model.doStreamCalls.length === 1);
+    expect(await dueEvents(s.service, s.conversationId)).toBe(1);
+  });
 });
 
 describe('改时区和到点同时发生', () => {

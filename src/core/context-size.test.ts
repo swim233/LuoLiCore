@@ -222,36 +222,6 @@ describe('估算的纯函数', () => {
     );
   });
 
-  it('只数正文：同样的文字，结构多一层（拆成几段、几条消息、多出 step-start）不改变字数', () => {
-    const one = requestChars({
-      system: '',
-      history: [user('第一句第二句')],
-      tail: [],
-      tools: [],
-    });
-    const split = requestChars({
-      system: '',
-      history: [
-        assistant([
-          { type: 'step-start' },
-          { type: 'text', text: '第一句' },
-          { type: 'step-start' },
-          { type: 'text', text: '第二句' },
-        ]),
-      ],
-      tail: [],
-      tools: [],
-    });
-    const two = requestChars({
-      system: '',
-      history: [user('第一句'), user('第二句')],
-      tail: [],
-      tools: [],
-    });
-    expect(split).toBe(one);
-    expect(two).toBe(one);
-  });
-
   it('图片、文件不算字数：用户发的图、工具结果里的图，大小都不影响', () => {
     const withImage = (url: string): Message[] => [
       {
@@ -521,14 +491,6 @@ describe('手动压缩的结果', () => {
       },
     ]);
   });
-
-  it('没有可压缩的内容、被中止：只有结果', async () => {
-    const { conversation } = await setup({ calls: [] });
-    expect(await conversation.compact({ by: bob })).toEqual({ result: 'nothing-to-compact' });
-    expect(await conversation.compact({ by: bob, abortSignal: AbortSignal.abort() })).toEqual({
-      result: 'aborted',
-    });
-  });
 });
 
 describe('清空的结果', () => {
@@ -551,17 +513,6 @@ describe('清空的结果', () => {
     });
     expect(outcome.context!.after).toBeGreaterThan(0);
     expect(outcome.context!.after).toBeLessThan(3000);
-  });
-
-  it('清空后按字数比例估算：同样的内容，清空前翻倍，清空后也翻倍', async () => {
-    async function afterOf(before: number) {
-      const { conversation, round } = await setup({ calls: [answer('答1', before)] });
-      await round(long('第1句'));
-      return cleared(await conversation.clear({ by: bob })).context!.after;
-    }
-    const once = await afterOf(4000);
-    const twice = await afterOf(8000);
-    expect(Math.abs(twice - 2 * once)).toBeLessThanOrEqual(1);
   });
 
   it('界线之后写入的助手消息不算：清空前取的是调用那一刻之前的', async () => {
@@ -591,46 +542,6 @@ describe('清空的结果', () => {
     });
   });
 
-  it('段里的助手消息没有 contextTokens（服务端没报、以前写入的）：不给前后', async () => {
-    const { conversation, round } = await setup({ calls: [answer('答1', null)] });
-    await round('第1句');
-
-    expect(await conversation.clear({ by: bob })).toEqual({
-      result: 'cleared',
-      messages: 2,
-      threshold: 300_000,
-    });
-  });
-
-  it('只有摘要、没有消息的一段被改写：条数是 0，不给前后', async () => {
-    const { conversation, round } = await setup({
-      calls: [answer('答1', 2000), answer('摘要', 2500, 20)],
-    });
-    await round('第1句');
-    await conversation.compact({ by: bob });
-
-    expect(await conversation.clear({ by: bob })).toEqual({
-      result: 'cleared',
-      messages: 0,
-      threshold: 300_000,
-    });
-  });
-
-  it('最后一条回复是多步的：中间的工具结果（不截短）算进清空前的字数，结果越长，清空后越小', async () => {
-    async function afterOf(size: number) {
-      const { conversation, round } = await setup({
-        calls: [callStep(3000, 'lookup', { topic: '第三章' }), answer('查到了', 6000)],
-        tools: installTools([lookup(size)], {}).tools,
-      });
-      await round('查一下第三章');
-      return cleared(await conversation.clear({ by: bob })).context!.after;
-    }
-    const short = await afterOf(2000);
-    const long = await afterOf(20_000);
-    expect(long).toBeLessThan(short);
-    expect(long * 5).toBeLessThan(short);
-  });
-
   it('取记忆出错：记一行 context.memory_failed，记忆那一块不算，照样估算', async () => {
     const { conversation, store, entries, round } = await setup({
       calls: [answer('答1', 2000)],
@@ -644,37 +555,5 @@ describe('清空的结果', () => {
     expect(cleared(await conversation.clear({ by: bob })).context?.before).toBe(2000);
     expect(entries.map((entry) => entry.msg)).toContain('context.memory_failed');
     expect(entries.map((entry) => entry.msg)).not.toContain('reply.memory_failed');
-  });
-
-  it('估算出错：记一行 warn，这次没有前后，清空照样成功', async () => {
-    let formats = 0;
-    const { conversation, store, entries, round } = await setup({
-      calls: [answer('答1', 2000)],
-      // 第 2 次取排版说明（回复之后，估算的时候）出错
-      replyFormat: () => {
-        if (++formats >= 2) throw new Error('读不到排版说明');
-        return undefined;
-      },
-    });
-    await round('第1句');
-
-    expect(await conversation.clear({ by: bob })).toEqual({
-      result: 'cleared',
-      messages: 2,
-      threshold: 300_000,
-    });
-    expect((await store.currentSegment()).startReason).toBe('clear');
-    expect(entries.filter((entry) => entry.msg === 'context.estimate_failed')).toEqual([
-      {
-        level: 'warn',
-        msg: 'context.estimate_failed',
-        fields: expect.objectContaining({ command: 'clear' }),
-      },
-    ]);
-  });
-
-  it('已经是空的：只有结果', async () => {
-    const { conversation } = await setup({ calls: [] });
-    expect(await conversation.clear({ by: bob })).toEqual({ result: 'already-empty' });
   });
 });

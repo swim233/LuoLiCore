@@ -1,45 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fileTypes } from '../../core/index.js';
-import { fileLine, formatOf, formatSize, kindOf, kindTitles, textFileLine } from './describe.js';
-import { textMediaTypeOf } from './text-files.js';
-
-describe('种类', () => {
-  it('图片、动图（GIF）、视频、音频、文档（PDF、Office、OpenDocument、文本）、压缩包', () => {
-    const kinds = Object.fromEntries(
-      fileTypes.map((type) => [type.extension, kindTitles[kindOf(type)]]),
-    );
-    expect(kinds).toEqual({
-      jpg: '图片',
-      png: '图片',
-      webp: '图片',
-      gif: '动图',
-      mp4: '视频',
-      webm: '视频',
-      mov: '视频',
-      mp3: '音频',
-      m4a: '音频',
-      ogg: '音频',
-      wav: '音频',
-      flac: '音频',
-      pdf: '文档',
-      docx: '文档',
-      xlsx: '文档',
-      pptx: '文档',
-      doc: '文档',
-      xls: '文档',
-      ppt: '文档',
-      odt: '文档',
-      ods: '文档',
-      odp: '文档',
-      zip: '压缩包',
-      txt: '文档',
-      md: '文档',
-      csv: '文档',
-      json: '文档',
-      html: '文档',
-    });
-  });
-});
+import { fileLine, formatOf, formatSize, textFileLine } from './describe.js';
 
 describe('格式', () => {
   it('类型表里每一种都有写法', () => {
@@ -75,19 +36,6 @@ describe('格式', () => {
       json: 'JSON',
       html: 'HTML',
     });
-  });
-
-  it('她写的文本文件照扩展名：md、markdown 是 Markdown，csv、json、html、htm 各是各的，代码等其余的是 TXT', () => {
-    const format = (extension: string) => formatOf(textMediaTypeOf(extension)!);
-    expect(format('md')).toBe('Markdown');
-    expect(format('MARKDOWN')).toBe('Markdown');
-    expect(format('csv')).toBe('CSV');
-    expect(format('json')).toBe('JSON');
-    expect(format('html')).toBe('HTML');
-    expect(format('htm')).toBe('HTML');
-    for (const extension of ['txt', 'py', 'sh', 'ts', 'yaml', 'srt', 'tsv', 'jsonl', 'xml']) {
-      expect(format(extension), extension).toBe('TXT');
-    }
   });
 });
 

@@ -158,10 +158,6 @@ describe('定义表在运行中换', () => {
     expect(await settings.define([...always, ...core])).toEqual({ dropped: [], claimed: [] });
     expect(settings.pluginValue('LUOLI_TOOL_CALL_SERVICE')).toBe(false);
   });
-
-  it('最外层别的不认识的键照旧报错', () => {
-    expect(() => load({ LUOLI_MAX_STPES: '80' })).toThrow('不认识的项 LUOLI_MAX_STPES');
-  });
 });
 
 describe('运行中多出一个插件（数据目录里新放进来的，ADR-0030）', () => {

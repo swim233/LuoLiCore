@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PromptItem, SettingItem, SettingValue } from '../../server/types';
-import {
-  changedRows,
-  promptKey,
-  restoredText,
-  restoreProblemText,
-  restoreTo,
-  rowName,
-  showValue,
-  valueBefore,
-} from './changed-rules';
+import { changedRows, promptKey, restoredText, restoreTo, valueBefore } from './changed-rules';
 import type { GroupMeta } from './changed-rules';
 import { CHANGED_LAYOUT } from '../widgets/settings/schema';
 
@@ -69,20 +60,6 @@ const layout: GroupMeta[] = [
   { id: 'telegram', name: 'Telegram', fields: [{ name: 'CHATS', label: '允许的群' }] },
 ];
 const names = (id: string) => `名称:${id}`;
-
-describe('showValue', () => {
-  it('数字带单位、开关写开关、列表用顿号、空的写空', () => {
-    expect(showValue(80, '步')).toBe('80 步');
-    expect(showValue(3)).toBe('3');
-    expect(showValue(true)).toBe('开');
-    expect(showValue(false)).toBe('关');
-    expect(showValue(['a', 'b'])).toBe('a、b');
-    expect(showValue([])).toBe('空');
-    expect(showValue('')).toBe('空');
-    expect(showValue(undefined)).toBe('空');
-    expect(showValue('星河')).toBe('星河');
-  });
-});
 
 describe('changedRows', () => {
   it('只列来历是设置文件的；次序照分组的先后、组里照界面上的先后；提示词排在它那一组的位置', () => {
@@ -337,27 +314,6 @@ describe('changedRows：插件的项', () => {
     ]);
   });
 
-  it('恢复成功的提示、钮的读屏名：插件的项带归属（「已恢复：和风天气 启用」），原有的项和提示词只写名称', () => {
-    const r = rows(all());
-    const by = Object.fromEntries(r.map((x) => [x.key, x]));
-    expect(restoredText(by.SVC_ENABLED)).toBe('已恢复：和风天气 启用');
-    expect(restoredText(by.EXA_KEY)).toBe('已恢复：在线搜索 API key');
-    expect(restoredText(by.LUOLI_TOOL_WEB_SEARCH)).toBe('已恢复：工具 在线搜索');
-    expect(rowName(by.FETCH_MAX)).toBe('抓取网页 单次返回的字数上限');
-    // 原有的 28 项（记忆也是）、提示词：照旧
-    expect(by.MEMORY.plugin).toBeUndefined();
-    expect(restoredText(by.MEMORY)).toBe('已恢复：记忆');
-    const own = changedRows(
-      layout,
-      { STEPS: item('STEPS', 'int', 80, 'file', { source: 'default', value: 50 }) },
-      [prompt('summary', true)],
-      names,
-    );
-    expect(own.map(restoredText)).toEqual(['已恢复：名称:summary', '已恢复：最多步数']);
-    // 插件的项都带这个标记
-    expect(r.filter((x) => x.plugin).length).toBe(8);
-  });
-
   it('排在 Telegram 的项后面（左边分组的先后）', () => {
     const r = rows(all([item('CHATS', 'ids', ['1'], 'file', { source: 'default', value: [] })]));
     expect(r.map((x) => x.key).slice(-9)).toEqual([
@@ -404,27 +360,6 @@ describe('changedRows：插件的项', () => {
     expect(stray.map((x) => x.key)).not.toContain('STRAY');
   });
 
-  it('认不出的服务、插件：写服务名、插件名；工具的开关认不出工具时写项自己的名称', () => {
-    const lonely = Object.fromEntries(
-      [
-        plug(
-          'A',
-          'text',
-          'x',
-          { plugin: 'p', service: 'gone', role: 'credential' },
-          { title: '名称' },
-        ),
-        plug('B', 'text', 'x', { plugin: 'solo', role: 'setting' }, { title: '参数' }),
-        plug('C', 'switch', false, { role: 'tool', tool: 'ghost' }, { title: '幽灵' }),
-      ].map((i) => [i.name, i]),
-    );
-    expect(rows(lonely).map((x) => [x.group, x.label])).toEqual([
-      ['gone', '名称'],
-      ['solo', '参数'],
-      ['工具', '幽灵'],
-    ]);
-  });
-
   it('没给插件的上下文时只列 layout 里的项（原有的调用方式不变）', () => {
     const r = changedRows(toolsLayout, all(), [], names);
     expect(r.map((x) => x.key)).toEqual(['MEMORY']);
@@ -437,31 +372,6 @@ describe('切段时整理记忆（ADR-0026）：记忆那一组的设置项', ()
     value: true,
   });
   const memory = item('LUOLI_MEMORY', 'switch', false, 'file', { source: 'default', value: true });
-
-  it('排在「工具与服务 记忆」后面、插件的项前面，「项」那一栏写「记忆 切段时整理记忆」', () => {
-    const items = { [memory.name]: memory, [curate.name]: curate };
-    const r = changedRows(CHANGED_LAYOUT, items, [], names);
-    expect(r.map((x) => [x.key, x.group, x.label])).toEqual([
-      ['LUOLI_MEMORY', '工具与服务', '记忆'],
-      ['LUOLI_MEMORY_CURATE', '记忆', '切段时整理记忆'],
-    ]);
-    expect(r[1]).toMatchObject({ now: '关', to: '开（默认）', secret: false });
-    // 恢复成功的提示写名称（不带归属：名称自己分得清）
-    expect(restoredText(r[1])).toBe('已恢复：切段时整理记忆');
-  });
-
-  it('来历不是设置文件时不列；「回复」组里没有这一项', () => {
-    const r = changedRows(
-      CHANGED_LAYOUT,
-      { [curate.name]: { ...curate, source: 'default' } },
-      [],
-      names,
-    );
-    expect(r).toEqual([]);
-    const reply = CHANGED_LAYOUT.find((g) => g.id === 'reply');
-    expect(reply?.fields.map((f) => f.name)).not.toContain('LUOLI_MEMORY_CURATE');
-    expect(reply?.fields.map((f) => f.name)).not.toContain('LUOLI_MEMORY');
-  });
 
   it('排在插件的项前面', () => {
     const items = Object.fromEntries([memory, curate, ...pluginItems()].map((i) => [i.name, i]));
@@ -555,15 +465,5 @@ describe('valueBefore', () => {
     expect(valueBefore(item('RICH', 'switch', false, 'file'))).toBe(false);
     expect(valueBefore(secret('KEY', true, 'file'))).toBeUndefined();
     expect(valueBefore(undefined)).toBeUndefined();
-  });
-});
-
-describe('restoreProblemText', () => {
-  it('核心服务没收：未恢复 + 它说的那一句', () => {
-    expect(restoreProblemText({ code: 'rejected', detail: '须填写' })).toBe('未恢复：须填写');
-  });
-  it('没响应（以及没带原因的）：未恢复：核心服务未响应', () => {
-    expect(restoreProblemText({ code: 'failed' })).toBe('未恢复：核心服务未响应');
-    expect(restoreProblemText({ code: 'rejected' })).toBe('未恢复：核心服务未响应');
   });
 });

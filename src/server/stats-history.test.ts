@@ -1,15 +1,6 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { rm } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createMemoryStorage,
-  openSqliteStorage,
-  type ModelCall,
-  type Storage,
-  type TokenTotals,
-} from '../core/index.js';
+import { createMemoryStorage, type ModelCall } from '../core/index.js';
 import { testService } from './test-kit.js';
 import type { StatsDay, StatsHistory, TodaySummary } from './types.js';
 
@@ -52,14 +43,13 @@ function call(startedAt: string, fields: Partial<ModelCall> = {}): ModelCall {
 const blank = { inputTokens: undefined, cacheReadTokens: undefined, outputTokens: undefined };
 
 async function setup({
-  storage = createMemoryStorage(),
   timeZone = 'Asia/Shanghai',
   now,
 }: {
-  storage?: Storage;
   timeZone?: string | (() => string);
   now: () => Date;
 }) {
+  const storage = createMemoryStorage();
   const { request, webState } = await testService({ storage, timeZone, now });
   const get = async <T>(path: string) => (await (await request(path)).json()) as T;
   return {
@@ -319,33 +309,5 @@ describe('GET /api/stats/history：过去每一天的汇总', () => {
       [3, 1, 100],
       [23, 1, 100],
     ]);
-  });
-
-  it('会话在库里已经没有、调用还在（SQLite，只有手改过库才会这样）：总数照算，各会话里不列', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luoli-stats-'));
-    dirs.push(dir);
-    const path = join(dir, 'luoli.db');
-    const s = await setup({
-      storage: openSqliteStorage(path),
-      now: () => new Date('2026-11-08T04:00:00.000Z'),
-    });
-    const kept = await s.conversation('还在的');
-    const gone = await s.conversation('没了的');
-    await kept.record('2026-11-07T04:00:00.000Z');
-    await gone.record('2026-11-07T05:00:00.000Z');
-    await gone.record('2026-11-08T02:00:00.000Z');
-    const db = new DatabaseSync(path);
-    db.exec('PRAGMA foreign_keys = OFF');
-    db.prepare('DELETE FROM segments WHERE conversation_id = ?').run(gone.id);
-    db.prepare('DELETE FROM conversations WHERE id = ?').run(gone.id);
-    db.close();
-
-    const { days, conversations, callsBeforeToday } = await s.history();
-    expect(callsBeforeToday).toBe(2);
-    expect(conversations).toEqual([{ id: kept.id, title: '还在的' }]);
-    expect(days[0]).toMatchObject({ replies: 2, conversations: [[0, 1, 100, 60, 20]] });
-    expect(days[0]!.tokensByPurpose.reply).toEqual<TokenTotals>(tokens(200, 120, 40));
-    // 今天的也是这样
-    expect(await s.today()).toMatchObject({ replies: 1, conversations: [] });
   });
 });

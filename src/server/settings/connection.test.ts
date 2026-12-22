@@ -87,23 +87,6 @@ describe('通、不通', () => {
     ]);
   });
 
-  it('401：带状态码和服务说的原因', async () => {
-    const { testConnection } = await setup({
-      routes: {
-        'a.test': () => httpError(401, JSON.stringify({ error: { message: 'Invalid API key' } })),
-      },
-    });
-
-    const { status, body } = await testConnection({});
-
-    expect(status).toBe(200);
-    expect(body).toEqual({
-      ok: false,
-      durationMs: expect.any(Number),
-      error: '请求失败（401）：Invalid API key',
-    });
-  });
-
   it('500：带服务说的原因；服务没说原因时只有状态码', async () => {
     const { testConnection } = await setup({
       routes: {

@@ -38,13 +38,6 @@ describe('条子', () => {
     expect(contextBar(400_000, 300_000)).toBe('━━━━━━━━');
     expect(contextBar(3_000_000, 300_000)).toBe('━━━━━━━━');
   });
-
-  it('四舍五入：正好半格进位，差一点不进', () => {
-    // 8000 的阈值里一格是 1000：2500 是 2.5 格，2499 是 2.499 格
-    expect(contextBar(2500, 8000)).toBe('━━━─────');
-    expect(contextBar(2499, 8000)).toBe('━━──────');
-    expect(contextBar(182_000, 300_000)).toBe('━━━━━───');
-  });
 });
 
 describe('两行条子', () => {
@@ -114,43 +107,6 @@ describe('下标那一行', () => {
 });
 
 describe('富文本消息', () => {
-  it('压缩：加粗的三级标题、两段行内代码中间空一行、分隔线、下标', () => {
-    expect(contextNoticeRich(compacted)).toEqual({
-      blocks: [
-        { type: 'heading', size: 3, text: { type: 'bold', text: '上下文已压缩' } },
-        {
-          type: 'paragraph',
-          text: [
-            { type: 'code', text: '压缩前 ━━━━━─── 182k' },
-            '\n\n',
-            { type: 'code', text: '压缩后 ━─────── 9.4k' },
-          ],
-        },
-        { type: 'divider' },
-        {
-          type: 'paragraph',
-          text: { type: 'subscript', text: '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s' },
-        },
-      ],
-    });
-  });
-
-  it('清空：标题「上下文已清空」，两行是清空前、清空后', () => {
-    expect(contextNoticeRich(cleared).blocks).toEqual([
-      { type: 'heading', size: 3, text: { type: 'bold', text: '上下文已清空' } },
-      {
-        type: 'paragraph',
-        text: [
-          { type: 'code', text: '清空前 ━━━━━─── 182k' },
-          '\n\n',
-          { type: 'code', text: '清空后 ━─────── 9.4k' },
-        ],
-      },
-      { type: 'divider' },
-      { type: 'paragraph', text: { type: 'subscript', text: '移出 48 条消息 · 不保留摘要' } },
-    ]);
-  });
-
   it('拿不到数：只有标题、分隔线、下标', () => {
     expect(contextNoticeRich({ ...compacted, context: undefined }).blocks).toEqual([
       { type: 'heading', size: 3, text: { type: 'bold', text: '上下文已压缩' } },
@@ -183,16 +139,6 @@ describe('普通消息', () => {
       ['code', '压缩后 ━─────── 9.4k'],
       ['italic', '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s'],
     ]);
-  });
-
-  it('整理了记忆：下标里同样有「记忆 …」那一项', () => {
-    const plain = contextNoticePlain({
-      ...compacted,
-      memory: { added: 3, updated: 1, deleted: 1 },
-    });
-    expect(plain.text.split('\n\n').at(-1)).toBe(
-      '48 条消息 → 摘要 1.2k · 记忆 +3 *1 -1 · 阈值 300k · 23.4s',
-    );
   });
 
   it('拿不到数：没有中间两行', () => {

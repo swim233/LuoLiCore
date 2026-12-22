@@ -256,7 +256,7 @@ async function openOutputFile(path: string): Promise<Writable> {
  * 写进流后关闭它，等写完。写入出错时抛出，包括最后几段：它们进了缓冲区（write 返回 true）、
  * 之后才写失败的，错误比 writeJsonArray 的最后一次检查晚到，要在关闭时才看得到
  */
-export async function writeAndClose(items: Iterable<unknown>, stream: Writable): Promise<void> {
+async function writeAndClose(items: Iterable<unknown>, stream: Writable): Promise<void> {
   // 从头到尾挂着：任何时候出的错都记下，也不会成为没人接的 error 事件
   let failure: { error: unknown } | undefined;
   const onError = (error: unknown) => {

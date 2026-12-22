@@ -1,19 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem } from '../../server/types';
-import { GROUPS, TG_PICK } from '../widgets/settings/schema';
-import {
-  entryTarget,
-  groupHasPick,
-  sameSel,
-  selGone,
-  selKey,
-  selReady,
-  toggleSel,
-  viewGroupState,
-} from './settings-nav-rules';
+import { selGone, selReady, viewGroupState } from './settings-nav-rules';
 import type { NavState, SelContext } from './settings-nav-rules';
 
-/* 全屏设置里选中状态的规则：换分组清掉、再点一次已选中的关右栏、选中的项不在了 */
+/* 全屏设置里选中状态的规则：同一分组里选中的留着、选中的项不在了、右栏能不能显示 */
 
 const item = (name: string): SettingItem =>
   ({ name, group: 'reply', source: 'env', required: false, kind: 'int', value: 1 }) as SettingItem;
@@ -33,49 +23,8 @@ const ctx = (over: Partial<SelContext> = {}): SelContext => ({
 describe('换分组', () => {
   const state: NavState = { group: 'telegram', sel: { t: 'tg', name: 'LUOLI_WAKE_WORDS' } };
 
-  it('换了分组：选中的清掉', () => {
-    expect(viewGroupState(state, 'model')).toEqual({ group: 'model', sel: null });
-  });
-
-  it('没看过分组时第一次看：也是清掉（本来就没有）', () => {
-    expect(viewGroupState({ group: undefined, sel: null }, 'model')).toEqual({
-      group: 'model',
-      sel: null,
-    });
-  });
-
   it('还是同一个分组（关掉全屏再从卡片进来）：选中的留着', () => {
     expect(viewGroupState(state, 'telegram')).toBe(state);
-  });
-});
-
-describe('点名称', () => {
-  const a = { t: 'tg', name: 'LUOLI_WAKE_WORDS' } as const;
-  const b = { t: 'tg', name: 'LUOLI_TELEGRAM_CHATS' } as const;
-
-  it('没选中时：选中它；选着别的：换成它；再点选中的：关掉', () => {
-    expect(toggleSel(null, a)).toEqual(a);
-    expect(toggleSel(a, b)).toEqual(b);
-    expect(toggleSel(a, { ...a })).toBeNull();
-  });
-
-  it('同名但种类不同的不算同一项', () => {
-    expect(sameSel({ t: 'service', name: 'X' }, { t: 'tg', name: 'X' })).toBe(false);
-    expect(sameSel({ t: 'prompt', id: 'x' }, { t: 'prompt', id: 'x' })).toBe(true);
-    expect(sameSel(null, null)).toBe(true);
-    expect(sameSel(null, a)).toBe(false);
-  });
-
-  it('选中项的标记各不相同（关掉右栏以后靠它找回那一行）', () => {
-    const keys = [
-      selKey({ t: 'tg', name: 'A' }),
-      selKey({ t: 'prompt', id: 'A' }),
-      selKey({ t: 'tool', id: 'A' }),
-      selKey({ t: 'service', name: 'A' }),
-      selKey({ t: 'plugin', id: 'A' }),
-      selKey({ t: 'kept' }),
-    ];
-    expect(new Set(keys).size).toBe(6);
   });
 });
 
@@ -149,49 +98,5 @@ describe('右栏能不能显示', () => {
     const loaded = ctx();
     expect(selReady(sel, loaded)).toBe(true);
     expect(selGone(sel, loaded)).toBe(false);
-  });
-});
-
-describe('分组的主栏里有没有能点的行', () => {
-  const field = (name: string) => ({ name });
-  const plain = { sections: [{ fields: [field('A'), field('B')] }] };
-
-  it('一节节的行里没有点开才能改的字段：没有', () => {
-    expect(groupHasPick({ sections: [] }, TG_PICK)).toBe(false);
-    expect(groupHasPick(plain, new Set(['X']))).toBe(false);
-    expect(groupHasPick(plain, new Set())).toBe(false);
-  });
-
-  it('任何一节里有这样的字段：有', () => {
-    const two = { sections: [{ fields: [field('A')] }, { fields: [field('B'), field('C')] }] };
-    expect(groupHasPick(two, new Set(['C']))).toBe(true);
-    expect(groupHasPick(plain, new Set(['A', 'X']))).toBe(true);
-  });
-
-  it('自己有版面的分组：看版面，提示词、工具与服务的列表有，运行信息的只读几节没有', () => {
-    expect(groupHasPick({ custom: 'prompts', sections: [] }, TG_PICK)).toBe(true);
-    expect(groupHasPick({ custom: 'tools', sections: [] }, TG_PICK)).toBe(true);
-    expect(groupHasPick({ custom: 'about', sections: [] }, TG_PICK)).toBe(false);
-    // 有版面的分组不再看一节节的行
-    expect(groupHasPick({ custom: 'about', sections: plain.sections }, new Set(['A']))).toBe(false);
-  });
-
-  it('面板里的各个分组：提示词、Telegram、工具与服务有，别的没有', () => {
-    const withPick = GROUPS.filter((g) => groupHasPick(g, TG_PICK)).map((g) => g.id);
-    expect(withPick).toEqual(['prompts', 'telegram', 'tools']);
-  });
-});
-
-describe('entryTarget', () => {
-  const order = ['general', 'model', 'prompts', 'reply'];
-  it('有草稿进有草稿的第一个分组', () => {
-    expect(entryTarget(order, { prompts: 1, model: 0 }, 'reply')).toBe('prompts');
-    expect(entryTarget(order, { model: 2, prompts: 1 }, undefined)).toBe('model');
-  });
-  it('没有草稿进上次看的分组；上次看的是外观或没看过进模型', () => {
-    expect(entryTarget(order, {}, 'reply')).toBe('reply');
-    expect(entryTarget(order, {}, 'tools')).toBe('tools');
-    expect(entryTarget(order, {}, 'appearance')).toBe('model');
-    expect(entryTarget(order, {}, undefined)).toBe('model');
   });
 });

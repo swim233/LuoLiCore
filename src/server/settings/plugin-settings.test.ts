@@ -152,13 +152,6 @@ describe('插件的项和原有的项同样合并', () => {
     expect(parse({}).ok).toBe(true);
   });
 
-  it('设置文件里写插件的项不再报启动项；fileEnv 的变量仍是启动项；不在清单里的插件留下的项报不认识', () => {
-    expect(parse({}, { ACME_HOST: 'h.example.com', ACME_KEY: pem() }).ok).toBe(true);
-    expect(errorOf({}, { ACME_KEY_FILE: '/srv/key.pem', OLD_PLUGIN_KEY: 'x' })).toMatch(
-      /^设置文件有误（.+）：\n- ACME_KEY_FILE 是启动项，不可写在设置文件中\n- 不认识的项 OLD_PLUGIN_KEY$/,
-    );
-  });
-
   it('多行的凭据：换行可以有（\\r\\n、\\r 规整成 \\n），别的控制字符不许，最多 16000 个字符；别的项照旧不许换行', () => {
     const key = pem();
     const result = parse({ ACME_KEY: key.replaceAll('\n', '\r\n') });

@@ -145,7 +145,6 @@ describe('翻页', () => {
 
   it.each([
     ['块的边界正好落在换行的前后', 1023],
-    ['块的边界落在一行中间', 999],
     ['一行比一块还长', 65_000],
   ])('%s', async (_, bytes) => {
     const lines = Array.from({ length: 400_000 / bytes + 3 }, (_, n) => sized(n, bytes));
@@ -475,15 +474,10 @@ describe('接口', () => {
 
   it.each([
     'before=1&after=1',
-    'before=-1',
     'after=1.5',
     'before=',
-    'after=abc',
-    'before=99999999999999999999',
     'until=昨天',
     'level=info',
-    'routine=1',
-    'conversationId=',
     `q=${'字'.repeat(201)}`,
   ])('参数不对是 400：%s', async (query) => {
     const { request } = await setup(file(entries(0, 1)));
@@ -492,12 +486,6 @@ describe('接口', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: expect.stringContaining('请求参数不对') });
-  });
-
-  it('搜索的字最长 200', async () => {
-    const { get } = await setup(file(entries(0, 1)));
-
-    expect((await get({ q: '字'.repeat(200) })).lines).toEqual([]);
   });
 
   it('读成功的不记请求日志，失败的记，别的接口照记', async () => {

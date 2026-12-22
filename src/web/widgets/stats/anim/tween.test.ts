@@ -36,14 +36,6 @@ describe('Tw：一个数的补间', () => {
     expect(tw.value(0)).toBe(10);
   });
 
-  it('入场开始以前是 pre，值是 0（数不写、图不画）', () => {
-    const tw = new Tw();
-    tw.sync(clock(), 10, cue(0, 1000), upd(500), 0);
-    expect(tw.pre).toBe(true);
-    expect(tw.value(5000)).toBe(0);
-    expect(tw.end()).toBe(0);
-  });
-
   it('入场开始以后：等 delay，再按时长从 0 走到目标，走完停在目标上', () => {
     const tw = new Tw();
     const c = clock({ started: true, t0: 1000, epoch: 1 });

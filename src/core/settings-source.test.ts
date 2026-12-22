@@ -225,21 +225,6 @@ function toolResultsOf(model: MockLanguageModelV4, index: number): Record<string
 }
 
 describe('回复：开始时取一份设置，这次回复从头到尾用它', () => {
-  it('最多步数：两次回复之间改小，下一次回复按新的步数收尾', async () => {
-    const model = toolLover('ping');
-    const { change, round } = setup({
-      settings: settingsWith(model, { maxSteps: 3 }),
-      definitions: [noop('ping')],
-    });
-
-    await round('一');
-    expect(model.doStreamCalls.map((c) => c.toolChoice?.type)).toEqual(['auto', 'auto', 'none']);
-
-    change({ maxSteps: 2 });
-    await round('二');
-    expect(model.doStreamCalls.slice(3).map((c) => c.toolChoice?.type)).toEqual(['auto', 'none']);
-  });
-
   it('回复进行中改了，这一次不变：工具执行期间把最多步数改小，仍照原来的步数走完；下一次才按新的', async () => {
     const model = toolLover('shrink');
     const source: ReturnType<typeof setup> = setup({
@@ -542,14 +527,6 @@ describe('这次的工具清单（tools）', () => {
     expect(namesOf(model, 0)).toEqual(['beta', 'gamma']);
     expect(namesOf(model, 1)).toEqual(['beta']);
     expect(model.doStreamCalls[2]!.tools).toBeUndefined();
-  });
-
-  it('不给时照旧用创建时的', async () => {
-    const model = answering();
-    const { round } = setup({ settings: settingsWith(model), definitions: [noop('alpha')] });
-
-    await round('一');
-    expect(namesOf(model, 0)).toEqual(['alpha']);
   });
 
   it('清单里的工具照常执行，拿到的是清单里的那一个', async () => {

@@ -244,7 +244,6 @@ export async function testService({
   timeZone = 'Asia/Singapore',
   now,
   status,
-  name = '洛璃',
   telegram,
   delayMs,
   model,
@@ -279,8 +278,6 @@ export async function testService({
   timeZone?: string | (() => string);
   now?: () => Date;
   status?: () => ServiceStatus;
-  /** 助手的显示名 */
-  name?: string;
   /** 启动了 Telegram 时它的唤醒词（给了设置时以设置里的为准）；不给时当作没启动 */
   telegram?: { wakeWords: readonly string[] };
   /** 逐字片段攒多久 */
@@ -318,7 +315,7 @@ export async function testService({
   monitors?: { layer: ServiceLayer; feeds: FeedsDb };
   /**
    * 设置（ADR-0016），照服务的接法：给了时有设置的接口（读、改、测试连接），改了推 settings 事件（名称变了
-   * 另推 status）；助手名称、发言人名称取它当时的值（name、author 不再用）；设置里的 API key 记进要抹掉的
+   * 另推 status）；助手名称、发言人名称取它当时的值（author 不再用）；设置里的 API key 记进要抹掉的
    * 秘密（和 secrets 同一份）。给了 model 或 endpoint 时会话的回复类设置也从它取（经设置来源，maxRetries
    * 不再用）。
    * endpoint 是假的模型服务（fetch）：给了时模型对象照服务的接法按当前的接口四项用 createModel 建（按四样
@@ -581,7 +578,7 @@ export async function testService({
     : () => telegram?.wakeWords ?? [];
   const service = createStatus({
     startedAt: new Date('2026-11-08T00:00:00.000Z'),
-    name: settings ? () => settings.current.values().LUOLI_NAME : () => name,
+    name: settings ? () => settings.current.values().LUOLI_NAME : () => '洛璃',
     webAuthor,
     telegram: telegram && { wakeWords },
     lastReply: () => live.lastReply,

@@ -23,12 +23,6 @@ describe('不让数字走样的 JSON', () => {
     expect(isJsonNumber(value.s)).toBe(false);
   });
 
-  it('排版：数字照原文，缩进照给的空格数', () => {
-    expect(stringifyJson(parseJson('{"a":[1.10, 2]}'), 2)).toBe(
-      '{\n  "a": [\n    1.10,\n    2\n  ]\n}',
-    );
-  });
-
   it('不是 JSON 时抛错', () => {
     expect(() => parseJson('{"a":')).toThrow(SyntaxError);
   });

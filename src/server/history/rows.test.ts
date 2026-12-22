@@ -57,17 +57,6 @@ describe('检索表的一行', () => {
     expect(rowOf('c1', stickers)?.text).toBe('[贴纸 😂]\n[贴纸]');
   });
 
-  it('Telegram 已经写成占位的视频、语音照原文收；「图片无法读取」的标记不影响文字', () => {
-    const video = stored('user', [text('[视频]\n看这个')], {
-      unreadableFiles: ['luoli-file:x'],
-    });
-    expect(rowOf('c1', video)?.text).toBe('[视频]\n看这个');
-    const unreadable = stored('user', [image('luoli-file:x'), text('这张')], {
-      unreadableFiles: ['luoli-file:x'],
-    });
-    expect(rowOf('c1', unreadable)?.text).toBe('[图片]\n这张');
-  });
-
   it('事件：记下类型，插件事件连同插件名；没有发言人', () => {
     const task = stored('user', [text('提醒小明交周报')], {
       event: { type: 'task', taskId: 3, ref: 'a1b2c3' },

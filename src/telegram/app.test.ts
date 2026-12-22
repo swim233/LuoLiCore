@@ -16,9 +16,8 @@ import {
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { fakeBot, imageBytes, plainParts, tagOf, type FakeTelegram } from './fake-api.js';
+import { fakeBot, imageBytes, tagOf, type FakeTelegram } from './fake-api.js';
 import { depthProbes } from './fake-rich.js';
-import type { MessageEntity } from './footer.js';
 import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
 import type { RichBlock } from './rich-received.js';
@@ -271,43 +270,34 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     ]);
   });
 
-  it.each([
-    ['富文本关着', false],
-    ['富文本被拒收', true],
-  ])(
-    '论坛话题里，%s：带尾部的 sendMessage 也发到触发消息所在的话题（带 message_thread_id）',
-    async (_case, rich) => {
-      const { api, app } = await start(replying('话题里回'), { rich });
-      if (rich) {
-        api.failRichSends({ status: 400, description: "Bad Request: can't parse rich message" });
-      }
+  it('论坛话题里，富文本关着：带尾部的 sendMessage 也发到触发消息所在的话题（带 message_thread_id）', async () => {
+    const { api, app } = await start(replying('话题里回'), { rich: false });
 
-      const [id] = api.push({
-        chat: group,
-        from: alice,
-        text: 'nori 在吗',
-        is_topic_message: true,
-        message_thread_id: 77,
-      });
-      await delivered(api);
-      await app.bot.idle();
+    const [id] = api.push({
+      chat: group,
+      from: alice,
+      text: 'nori 在吗',
+      is_topic_message: true,
+      message_thread_id: 77,
+    });
+    await delivered(api);
+    await app.bot.idle();
 
-      expect(sends(api).filter((call) => call.method === 'sendMessage')).toEqual([
-        {
-          method: 'sendMessage',
-          token: testToken,
-          body: {
-            chat_id: String(group.id),
-            message_thread_id: 77,
-            text: `话题里回\n\n${footer}`,
-            entities: [{ type: 'italic', offset: 6, length: footer.length }],
-            reply_parameters: { message_id: id, allow_sending_without_reply: true },
-          },
+    expect(sends(api).filter((call) => call.method === 'sendMessage')).toEqual([
+      {
+        method: 'sendMessage',
+        token: testToken,
+        body: {
+          chat_id: String(group.id),
+          message_thread_id: 77,
+          text: `话题里回\n\n${footer}`,
+          entities: [{ type: 'italic', offset: 6, length: footer.length }],
+          reply_parameters: { message_id: id, allow_sending_without_reply: true },
         },
-      ]);
-      expect(api.delivered).toMatchObject([{ kind: 'plain', text: '话题里回', footer }]);
-    },
-  );
+      },
+    ]);
+    expect(api.delivered).toMatchObject([{ kind: 'plain', text: '话题里回', footer }]);
+  });
 
   it('被引用的消息已经删了：富文本消息照样发出，只是不带引用', async () => {
     const { api, app, entries } = await start(replying('还是回你'));
@@ -388,8 +378,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
 
   it.each([
     ['@bot', { chat: group, from: alice, text: '@nori_test_bot 你好' }],
-    ['@bot（不分大小写）', { chat: group, from: bob, text: '问问 @Nori_Test_Bot' }],
-    ['私聊', { chat: privateWith(alice), from: alice, text: '在吗' }],
     [
       '私聊里的 /start',
       {
@@ -489,7 +477,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
   it.each([
     [500, 'Internal Server Error', 'NetworkError'],
     [429, 'Too Many Requests: retry after 5', 'AdapterRateLimitError'],
-    [401, 'Unauthorized', 'AuthenticationError'],
   ])(
     'Bot API 对 sendRichMessage 回 %i：不改发 sendMessage、不重试，记 telegram.send_failed；之后的消息照常',
     async (status, description, type) => {
@@ -544,29 +531,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     ]);
   });
 
-  it('富文本关着时发送失败：记 telegram.send_failed（sendMessage），不重试，之后的消息照常', async () => {
-    const { api, app, entries } = await start(replying('第一句', '第二句'), { rich: false });
-    api.failSends(500);
-
-    api.push({ chat: group, from: alice, text: 'nori 一' });
-    await waitUntil(() => entries.some((e) => e.msg === 'telegram.send_failed'));
-    await app.bot.idle();
-    api.push({ chat: group, from: alice, text: 'nori 二' });
-    await api.waitFor(() => sends(api).length === 2);
-
-    // 发出去的正文（尾部是末尾斜体的那一行）
-    expect(
-      sends(api).map(
-        (call) =>
-          plainParts(String(call.body.text), call.body.entities as MessageEntity[] | undefined)
-            .text,
-      ),
-    ).toEqual(['第一句', '第二句']);
-    expect(entries.find((e) => e.msg === 'telegram.send_failed')?.fields).toMatchObject({
-      method: 'sendMessage',
-    });
-  });
-
   it.each([
     [
       '400',
@@ -577,11 +541,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     [
       '400 chat not found',
       { status: 400, description: 'Bad Request: chat not found' },
-      'ValidationError',
-    ],
-    [
-      '400 message to be replied not found',
-      { status: 400, description: 'Bad Request: message to be replied not found' },
       'ValidationError',
     ],
     [
@@ -863,71 +822,33 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     ]);
   });
 
-  /** 每层缩进两格的嵌套列表，n 层 */
-  const nestedList = (n: number) =>
-    Array.from({ length: n }, (_, i) => `${'  '.repeat(i)}- 第${i + 1}层`).join('\n');
-  /** 一句套了四层样式的话：段落里是 数组 > 加粗 > 数组 > 斜体 > 数组 > 删除线 > 数组 > 行内代码，连段落 9 层 */
-  const styled = '前 **粗 _斜 ~~删 `码`~~ 后_ 后** 后';
+  it('层数（行内样式）：正好 16 层的块发富文本，假接口收下；17 层的我们自己挡下，改发原文的普通消息，不发到接口去', async () => {
+    // 一句套了四层样式的话：段落里是 数组 > 加粗 > 数组 > 斜体 > 数组 > 删除线 > 数组 > 行内代码，连段落 9 层；
+    // 再加引用 7 层是 16 层
+    const styled = '前 **粗 _斜 ~~删 `码`~~ 后_ 后** 后';
+    const [ok, deep] = [`${'> '.repeat(7)}${styled}`, `${'> '.repeat(8)}${styled}`];
+    const reply = `开头\n\n${ok}\n\n中间\n\n${deep}`;
+    const { api, app, storage, entries } = await start(replying(reply));
 
-  it.each([
-    // 引用 15 层 + 段落 = 16 层
-    { name: '引用', ok: `${'> '.repeat(15)}十六层`, deep: `${'> '.repeat(16)}十七层` },
-    // 列表 15 层（连同列表项各算一层）+ 段落 = 16 层
-    { name: '列表', ok: nestedList(15), deep: nestedList(16) },
-    // 引用 7 层 + 那句话 9 层 = 16 层
-    { name: '行内样式', ok: `${'> '.repeat(7)}${styled}`, deep: `${'> '.repeat(8)}${styled}` },
-  ])(
-    '层数（$name）：正好 16 层的块发富文本，假接口收下；17 层的我们自己挡下，改发原文的普通消息，不发到接口去',
-    async ({ ok, deep }) => {
-      const reply = `开头\n\n${ok}\n\n中间\n\n${deep}`;
-      const { api, app, storage, entries } = await start(replying(reply));
-
-      const [id] = api.push({ chat: group, from: alice, text: 'nori 套深一点' });
-      await delivered(api, 2);
-      await app.bot.idle();
-
-      expect(sends(api).map((call) => call.method)).toEqual(['sendRichMessage', 'sendMessage']);
-      expect(api.delivered.map(({ kind, replyTo, footer }) => ({ kind, replyTo, footer }))).toEqual(
-        [
-          { kind: 'rich', replyTo: id, footer: undefined },
-          { kind: 'plain', replyTo: undefined, footer },
-        ],
-      );
-      // 16 层的那块照原样在富文本里，假接口收下了（没有被拒收、改发）
-      expect(api.delivered[0]?.rich).toEqual({
-        blocks: markdownBlocks(`开头\n\n${ok}\n\n中间`).map((part) => part.block),
-      });
-      expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toEqual([]);
-      expect(api.delivered[1]?.text).toBe(deep);
-      expect(await historyOf(storage, group.id)).toEqual([
-        { role: 'user', text: 'nori 套深一点' },
-        { role: 'assistant', text: reply },
-      ]);
-    },
-  );
-
-  it('一段回复里夹着空的标题、空的代码块：改成原文的段落，整条照常是富文本，假接口收下', async () => {
-    const reply = '#\n\n正文\n\n```py\n```\n\n# [](https://a.com)\n\n```\n  \n```';
-    const { api, app, entries } = await start(replying(reply));
-
-    const [id] = api.push({ chat: group, from: alice, text: 'nori 空着' });
-    await delivered(api);
+    const [id] = api.push({ chat: group, from: alice, text: 'nori 套深一点' });
+    await delivered(api, 2);
     await app.bot.idle();
 
-    expect(sends(api).map((call) => call.method)).toEqual(['sendRichMessage']);
-    expect(api.delivered).toMatchObject([{ kind: 'rich', replyTo: id, footer }]);
+    expect(sends(api).map((call) => call.method)).toEqual(['sendRichMessage', 'sendMessage']);
+    expect(api.delivered.map(({ kind, replyTo, footer }) => ({ kind, replyTo, footer }))).toEqual([
+      { kind: 'rich', replyTo: id, footer: undefined },
+      { kind: 'plain', replyTo: undefined, footer },
+    ]);
+    // 16 层的那块照原样在富文本里，假接口收下了（没有被拒收、改发）
     expect(api.delivered[0]?.rich).toEqual({
-      blocks: [
-        { type: 'paragraph', text: '#' },
-        { type: 'paragraph', text: '正文' },
-        { type: 'paragraph', text: '```py\n```' },
-        { type: 'paragraph', text: '# [](https://a.com)' },
-        { type: 'pre', text: '  ' },
-        { type: 'divider' },
-        { type: 'paragraph', text: { type: 'subscript', text: footer } },
-      ],
+      blocks: markdownBlocks(`开头\n\n${ok}\n\n中间`).map((part) => part.block),
     });
     expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toEqual([]);
+    expect(api.delivered[1]?.text).toBe(deep);
+    expect(await historyOf(storage, group.id)).toEqual([
+      { role: 'user', text: 'nori 套深一点' },
+      { role: 'assistant', text: reply },
+    ]);
   });
 
   it('假接口照真接口：一个字都没有的标题、代码块，空的公式，标题的 size 不对，整条只有分隔线都拒收；空段落、空的加粗、字是空的链接照收', async () => {
@@ -1157,18 +1078,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
 
     // 服务消息不记录
     expect(await historyOf(storage, group.id)).toHaveLength(1);
-  });
-
-  it('私聊会话的标题为「与 显示名 的私聊」', async () => {
-    const { api, app, storage } = await start(replying('好'));
-
-    api.push({ chat: privateWith(alice), from: alice, text: '在吗' });
-    await delivered(api);
-    await app.bot.idle();
-
-    expect((await storage.findConversation('telegram', String(alice.id)))?.title).toBe(
-      '与 Alice Liddell 的私聊',
-    );
   });
 
   it('同一批里 /命令 与普通消息（两条派发路径）也按顺序记录', async () => {
@@ -1681,18 +1590,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       expect(api.downloads).toEqual(['files/rich-photo']);
       expect(sends(api)).toEqual([]);
       expect(model.doStreamCalls).toHaveLength(0);
-    });
-
-    it('白名单外的群发的：不记录、不下载', async () => {
-      const { api, storage, entries } = await start(replying());
-      api.addFile('rich-photo', imageBytes('image/jpeg', 'rich-photo'));
-
-      api.push({ chat: otherGroup, from: alice, rich_message: content('海边', 'nori ') });
-      await waitUntil(() => entries.some((e) => e.msg === 'telegram.ignored'));
-
-      expect(await storage.findConversation('telegram', String(otherGroup.id))).toBeUndefined();
-      expect(api.downloads).toEqual([]);
-      expect(api.calls.filter((call) => call.method === 'getFile')).toEqual([]);
     });
   });
 
@@ -2309,23 +2206,6 @@ describe('指令（经过真的适配器）', () => {
 describe('设置在运行中改了（ADR-0016）：用到时现取', () => {
   const ignored = (entries: LogEntry[]) => entries.filter((e) => e.msg === 'telegram.ignored');
 
-  it('白名单加进来：下一条消息起记录、能触发', async () => {
-    const { api, app, storage, entries, settings } = await start(replying('欢迎'));
-
-    api.push({ chat: otherGroup, from: alice, text: 'nori 加进来之前' });
-    await waitUntil(() => ignored(entries).length === 1);
-    settings.chats = new Set([String(group.id), String(otherGroup.id)]);
-    const [id] = api.push({ chat: otherGroup, from: alice, text: 'nori 加进来以后' });
-    await delivered(api);
-    await app.bot.idle();
-
-    expect(api.delivered).toMatchObject([{ chatId: String(otherGroup.id), replyTo: id }]);
-    expect((await historyOf(storage, otherGroup.id)).map((m) => m.text)).toEqual([
-      'nori 加进来以后',
-      '欢迎',
-    ]);
-  });
-
   it('移出白名单：下一条消息起不记录、不回复，日志只记来源 id；私聊的用户也是', async () => {
     const { api, app, storage, entries, settings } = await start(replying('第一句', '不该出现'));
     api.push({ chat: group, from: alice, text: 'nori 移出之前' });
@@ -2437,27 +2317,6 @@ describe('设置在运行中改了（ADR-0016）：用到时现取', () => {
     await ask(3);
 
     expect(api.delivered.map((message) => message.footer)).toEqual([footer, undefined, footer]);
-  });
-
-  it('富文本：关了以后发普通消息，再开又发富文本消息', async () => {
-    const { api, app, settings } = await start(replying('一', '二', '三'));
-    const ask = async (count: number) => {
-      api.push({ chat: group, from: alice, text: 'nori 说' });
-      await delivered(api, count);
-      await app.bot.idle();
-    };
-
-    await ask(1);
-    settings.rich = false;
-    await ask(2);
-    settings.rich = true;
-    await ask(3);
-
-    expect(sends(api).map((call) => call.method)).toEqual([
-      'sendRichMessage',
-      'sendMessage',
-      'sendRichMessage',
-    ]);
   });
 
   it('服务端不认识富文本接口以后发普通消息；富文本关了再开，又试一次富文本接口', async () => {

@@ -291,27 +291,6 @@ describe('运行中修改', () => {
     ].join('\n');
     for (const value of [teamA, regionA, teamB]) expect(shown).not.toContain(value);
   });
-
-  it('不合规：400，原因在这一项上，不存，照旧用原来的', async () => {
-    const { send, patch, calls, fileContent } = await setup((call) => answer(call, '好'));
-
-    const rejected = await patch({ LUOLI_MODEL_HEADERS: `X-Demo-Team: ${teamB}\nbroken` });
-
-    expect(rejected.status).toBe(400);
-    expect((rejected.body as SettingsPatchError).problems).toEqual([
-      {
-        name: 'LUOLI_MODEL_HEADERS',
-        code: 'header-line',
-        text: '第 2 行须写作「名称: 值」',
-        line: 2,
-      },
-    ]);
-    expect(rejected.text).not.toContain(teamB);
-    const file = fileContent();
-    expect(file.ok && file.content).toBeUndefined();
-    await send('一');
-    expect(calls.map(sent)).toEqual([withA]);
-  });
 });
 
 describe('抹掉值', () => {

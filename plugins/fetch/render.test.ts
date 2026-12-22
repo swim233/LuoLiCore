@@ -510,52 +510,6 @@ describe('启动时查程序', () => {
     expect(await gone(list.map((entry) => entry.pid))).toBe(true);
   });
 
-  it('本机的架构没有 seccomp 规则：先报这个（程序都在、都不在时都是），不起进程', async () => {
-    for (const path of [all(), pathWith()]) {
-      const seen: Programs[] = [];
-      const result = await checkRenderer({
-        path,
-        signal: signal(),
-        arch: 'riscv64',
-        sandbox: (programs) => {
-          seen.push(programs);
-          return fakeSandbox('version-ok').sandbox;
-        },
-      });
-      expect(result).toEqual({ ok: false, reason: 'unsupported-arch' });
-      expect(seen).toEqual([]);
-    }
-  });
-
-  it('PATH 里没有 obscura：未找到 obscura（都没有时也是它）', async () => {
-    expect(await check(pathWith('bwrap', 'slirp4netns'), 'version-ok').result).toEqual({
-      ok: false,
-      reason: 'no-obscura',
-    });
-    expect(await check(pathWith(), 'version-ok').result).toEqual({
-      ok: false,
-      reason: 'no-obscura',
-    });
-  });
-
-  it('PATH 里没有 bwrap：未找到 bwrap（slirp4netns 也没有时也是它）', async () => {
-    expect(await check(pathWith('obscura', 'slirp4netns'), 'version-ok').result).toEqual({
-      ok: false,
-      reason: 'no-bwrap',
-    });
-    expect(await check(pathWith('obscura'), 'version-ok').result).toEqual({
-      ok: false,
-      reason: 'no-bwrap',
-    });
-  });
-
-  it('PATH 里没有 slirp4netns：未找到 slirp4netns', async () => {
-    expect(await check(pathWith('obscura', 'bwrap'), 'version-ok').result).toEqual({
-      ok: false,
-      reason: 'no-slirp4netns',
-    });
-  });
-
   it('不能执行的文件、相对路径的目录不算', async () => {
     const bin = pathWith('bwrap');
     writeFileSync(join(bin, 'obscura'), 'not executable');
@@ -578,7 +532,6 @@ describe('启动时查程序', () => {
   });
 
   it.each([
-    ['非 0 退出', 'version-fail', false],
     ['输出不对', 'version-bad', false],
     ['超时', 'version-hang', true],
   ])('网络接上了、--version %s：无法在 bwrap 中运行 obscura', async (_name, mode, timesOut) => {

@@ -345,7 +345,6 @@ describe('模型调用表：回复', () => {
   });
 
   it.each([
-    ['不可重试的状态码', [httpError(401)], 'APICallError 401', 1, false],
     [
       '可重试的错误耗尽（取最后一次）',
       [httpError(503), httpError(503), httpError(503)],

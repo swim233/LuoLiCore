@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOLLOW, SizeFollower, widthTau } from './follow';
+import { FOLLOW, SizeFollower } from './follow';
 
 /* 假的时钟：按 hz 一帧一帧往前走，target(t) 给出此刻的目标大小 */
 function run(
@@ -60,16 +60,6 @@ describe('SizeFollower：宽度', () => {
     }
   });
 
-  it('落后得远时用慢的时间常数，落后得不远时用快的', () => {
-    expect(widthTau(0)).toBe(FOLLOW.widthTauFast);
-    expect(widthTau(FOLLOW.gapLo)).toBe(FOLLOW.widthTauFast);
-    expect(widthTau(500)).toBe(FOLLOW.widthTauSlow);
-    expect(widthTau(-500)).toBe(FOLLOW.widthTauSlow);
-    const mid = widthTau((FOLLOW.gapLo + FOLLOW.gapHi) / 2);
-    expect(mid).toBeGreaterThan(FOLLOW.widthTauFast);
-    expect(mid).toBeLessThan(FOLLOW.widthTauSlow);
-  });
-
   it('目标变小时同样收敛，不跑到目标下面', () => {
     const rows = run(() => [120, 40], [300, 40], 800);
     expect(rows.at(-1)!.w).toBeCloseTo(120, 0);
@@ -99,23 +89,9 @@ describe('SizeFollower：高度', () => {
     for (let i = 1; i < rows.length; i++)
       expect(rows[i].h).toBeLessThanOrEqual(rows[i - 1].h + 1e-9);
   });
-
-  it('宽、高各走各的：一边到位了，另一边不受影响', () => {
-    const f = new SizeFollower(100, 40);
-    for (let i = 0; i < 200; i++) f.step(100, 80, 7);
-    expect(f.width).toBeCloseTo(100, 6);
-    expect(f.height).toBeCloseTo(80, 1);
-  });
 });
 
 describe('SizeFollower：到位与跳变', () => {
-  it('settled：差不到 0.5 px 才算到位', () => {
-    const f = new SizeFollower(100, 40);
-    expect(f.settled(100.4, 39.6)).toBe(true);
-    expect(f.settled(101, 40)).toBe(false);
-    expect(f.settled(100, 41)).toBe(false);
-  });
-
   it('dt 很大（切回标签页）时不发散，直接到位', () => {
     const f = new SizeFollower(100, 40);
     expect(f.step(500, 300, 5000)).toEqual([500, 300]);

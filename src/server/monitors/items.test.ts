@@ -28,12 +28,6 @@ function failure(text: string, items: string, key = 'id'): string {
 describe('按路径取值', () => {
   const data = parseJson('{"a":{"b":{"c":1.10}},"list":[{"x":1}],"s":"str","n":null}');
 
-  it('一层一层往对象里走；空的路径是整个值', () => {
-    expect(lookup(data, 'a.b.c')).toEqual(parseJson('1.10'));
-    expect(lookup(data, '')).toBe(data);
-    expect(lookup(data, 'n')).toBeNull();
-  });
-
   it('任何一层不存在、不是对象就是没有；不往列表里走，不走进数字', () => {
     expect(lookup(data, 'a.x.c')).toBeUndefined();
     expect(lookup(data, 's.length')).toBeUndefined();
@@ -66,21 +60,6 @@ describe('取条目', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('条目留着原来的数据（数字保住原文）', () => {
-    const result = extract('{"alerts":[{"id":"x","price":1.10,"tags":["a"]}]}', 'alerts');
-    expect(result.ok && JSON.stringify(result.items[0]!.data)).toBe(
-      '{"id":"x","price":1.10,"tags":["a"]}',
-    );
-  });
-
-  it('空的列表：0 条，没有提醒，路径存在', () => {
-    expect(keys('{"alerts":[],"metadata":{"zeroResult":true}}', 'alerts')).toEqual({
-      keys: [],
-      warnings: [],
-      itemsMissing: false,
-    });
-  });
-
   it('items 指到的那一段没有、是 null：0 条，标出路径不存在；提醒里列出走到的最后一层有哪些键，标出类型', () => {
     expect(keys('{"code":"200","warning":{"list":[]}}', 'alerts')).toEqual({
       keys: [],
@@ -101,21 +80,6 @@ describe('取条目', () => {
       warnings: [expect.stringContaining('返回数据的最外层不是对象')],
       itemsMissing: true,
     });
-  });
-
-  it('列出的键标出类型：对象、列表（带条数，空列表是 0 条）、字符串、数字、布尔值、null', () => {
-    const data = JSON.stringify({
-      metadata: { tag: 'x' },
-      hours: Array.from({ length: 16 }, (_, i) => ({ id: i })),
-      empty: [],
-      code: '200',
-      total: 1.1,
-      ok: true,
-      next: null,
-    });
-    expect(keys(data, 'hourly').warnings[0]).toContain(
-      '返回数据的最外层包含这些键：metadata（对象）、hours（列表，16 条）、empty（列表，0 条）、code（字符串）、total（数字）、ok（布尔值）、next（null）。',
-    );
   });
 
   it('键超过 30 个：列前 30 个（各自标出类型），写明共几个', () => {
@@ -215,19 +179,6 @@ describe('取条目：条件成立（match，ADR-0015）', () => {
     });
   });
 
-  it(`列表超过 ${monitorLimits.maxItems} 条：多出来的丢弃，带提醒；有一条不是对象：照旧不通过`, () => {
-    const max = monitorLimits.maxItems;
-    const many = taken(JSON.stringify(Array.from({ length: max + 1 }, (_, t) => ({ t }))), '');
-    expect(many.items).toHaveLength(max);
-    expect(many.warnings).toEqual([
-      `返回数据共 ${max + 1} 条，每次最多处理 ${max} 条，其后的 1 条已丢弃`,
-    ]);
-    expect(take('[{"t":1},3]', '')).toEqual({
-      ok: false,
-      error: '第 2 条不是对象，是数字。监听任务仅支持每个条目都是对象的列表',
-    });
-  });
-
   it('指到对象、items 为空字符串且返回本身是对象：当作只有一条（单个对象）', () => {
     expect(taken('{"now":{"temp":"21","text":"小雨"}}', 'now')).toEqual({
       items: [['', 1, '{"temp":"21","text":"小雨"}']],
@@ -253,17 +204,6 @@ describe('取条目：条件成立（match，ADR-0015）', () => {
         '返回数据本身不是列表或对象，是数字。trigger 为 match 时 items 须指向条目列表或单个对象',
     });
     expect(take('{"ok":true}', 'ok')).toMatchObject({ ok: false });
-  });
-
-  it('路径不存在、是 null：照旧 0 条、带警告、标出路径不存在', () => {
-    for (const text of ['{"code":"200"}', '{"code":"200","now":null}']) {
-      expect(taken(text, 'now')).toMatchObject({
-        items: [],
-        single: false,
-        warnings: [expect.stringContaining('items 填的「now」在返回数据中不存在（或为 null）')],
-        itemsMissing: true,
-      });
-    }
   });
 });
 

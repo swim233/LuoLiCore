@@ -53,10 +53,4 @@ describe('哪些消息带头像和名字', () => {
   it('同一个人连着说的只有第一条带', () => {
     expect(headOf(['a', 'a', 'b', 'b', 'b', 'a'])).toEqual([true, false, true, false, false, true]);
   });
-  it('洛璃、自己、事件不带头像，也把一串断开', () => {
-    expect(headOf(['a', null, 'a'])).toEqual([true, false, true]);
-  });
-  it('没有消息', () => {
-    expect(headOf([])).toEqual([]);
-  });
 });

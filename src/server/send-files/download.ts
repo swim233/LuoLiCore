@@ -33,7 +33,7 @@ const maxReadBytes = maxTotalBytes + maxFileBytes;
 const downloadTimeoutMs = 120_000;
 
 /** 没准备成的原因（发给模型的原文，用户审过） */
-export const downloadReasons = {
+const downloadReasons = {
   invalidUrl: '网址无效',
   blocked: '不能访问内网地址',
   http: (status: number) => `下载失败（HTTP ${status}）`,

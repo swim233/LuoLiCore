@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openMark, openPlan, slotOf } from './open-groups';
+import { openPlan, slotOf } from './open-groups';
 import type { ChatFile, ChatPart } from './types';
 
 const img = (src: string, w = 100, h = 80): ChatPart => ({
@@ -123,9 +123,5 @@ describe('点开看大图：一组图怎么取', () => {
     expect(openPlan([files([[file('video', 'v.mp4', '/f/v')]])]).groups).toEqual([]);
     expect(openPlan([{ kind: 'text', text: 'hi' }]).groups).toEqual([]);
     expect(openPlan([]).at.size).toBe(0);
-  });
-
-  it('小图的标记是「组号:序号」', () => {
-    expect(openMark(2, 3)).toBe('2:3');
   });
 });

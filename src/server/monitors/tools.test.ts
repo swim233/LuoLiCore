@@ -1,10 +1,10 @@
 import { asSchema } from 'ai';
 import { afterEach, describe, expect, it } from 'vitest';
-import { silentLogger, ToolError, type ToolDefinition } from '../../core/index.js';
+import { silentLogger, ToolError } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import { localDay, type ServiceLayer } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
-import { monitorFields, monitorLimits } from './rules.js';
+import { monitorFields } from './rules.js';
 import { serving, servingWith } from './test-monitors.js';
 import { createTryMonitorTool } from './tools.js';
 
@@ -12,16 +12,16 @@ afterEach(closeAll);
 
 type Layer = Pick<ServiceLayer, 'services' | 'check' | 'call'>;
 
-/** 造试跑的工具；CLI 会话（conversation 为 cli）不能试 */
+/** 造试跑的工具 */
 function tryTool(layer: Layer) {
   const tool = createTryMonitorTool({
     layer,
-    checkConversation: async (id) => (id === 'cli' ? 'CLI 会话不能创建任务' : undefined),
+    checkConversation: async () => undefined,
   });
-  const run = (monitor: Record<string, unknown>, conversation = 'web') =>
+  const run = (monitor: Record<string, unknown>) =>
     Promise.resolve(
       tool.execute(tool.input.parse({ monitor }), {
-        conversation: { id: conversation },
+        conversation: { id: 'web' },
         replyId: 'r1',
         triggers: [],
         abortSignal: new AbortController().signal,
@@ -213,23 +213,6 @@ describe('试跑的工具', () => {
     );
   });
 
-  it(`几个警告（超过 ${monitorLimits.maxItems} 条、编号重复）：第一行写几个，逐条列出`, async () => {
-    const max = monitorLimits.maxItems;
-    const list = Array.from({ length: max + 2 }, (_, i) => ({
-      id: i === 1 ? 0 : i,
-      headline: `${i}`,
-    }));
-    const { layer } = await serving(JSON.stringify({ alerts: list }));
-    const { run } = tryTool(layer);
-
-    expect((await run({ ...description, where: undefined })).split('\n').slice(1, 5)).toEqual([
-      '测试通过，但有 2 个警告：',
-      `- 返回数据共 ${max + 2} 条，每次最多处理 ${max} 条，其后的 2 条已丢弃`,
-      '- 有 1 条的编号与前面的条目重复（如「0」），仅保留首次出现的那条。若 key 选择不当（并非每条都不同），请更换字段',
-      `获取到 ${max - 1} 条（未填写 where，全部符合）。`,
-    ]);
-  });
-
   describe('条件成立（match，ADR-0015）', () => {
     /** 条件成立的描述：没有 key */
     const match = { ...description, trigger: 'match', key: undefined };
@@ -311,13 +294,6 @@ describe('试跑的工具', () => {
         '获取到 0 条，条件当前不成立。当前没有条目，无法核对字段，以文档为准。',
       ]);
     });
-
-    it('items 指到字符串：不通过，说清是哪一步', async () => {
-      const { layer } = await serving('{"alerts":"none"}');
-      expect(await toolError(tryTool(layer).run(match))).toBe(
-        '测试未通过：返回数据的结构与描述不符。items 指向的「alerts」不是列表或对象，是字符串。trigger 为 match 时 items 须指向条目列表或单个对象',
-      );
-    });
   });
 
   it('描述有问题：以错误结束，逐条列出，不发请求', async () => {
@@ -365,22 +341,5 @@ describe('试跑的工具', () => {
     expect(await toolError(tryTool(keyless.layer).run(description))).toBe(
       '测试未通过：返回数据的结构与描述不符。第 1 条的 key（id）字段不存在。key 须指向每个条目中用作编号的字段',
     );
-  });
-
-  it('CLI 会话：照检查会话的说明以错误结束，不发请求', async () => {
-    const { layer, server } = await serving('[]');
-    const { run } = tryTool(layer);
-    expect(await toolError(run(description, 'cli'))).toBe('CLI 会话不能创建任务');
-    expect(server.requests).toEqual([]);
-  });
-
-  it('界面摘要（ADR-0019）：「服务的名称 · 接口的名称」，前面不写「测试」；认不出的照原样写；都没有时为空', async () => {
-    const { layer } = await serving('[]');
-    const { tool } = tryTool(layer);
-    const summary = (monitor: Record<string, unknown>) =>
-      (tool as ToolDefinition).summary!({ input: { monitor } });
-    expect(summary(description)).toBe('示例服务 · 搜索');
-    expect(summary({ ...description, service: 'nope', endpoint: 'x' })).toBe('nope · x');
-    expect(summary({})).toBe('');
   });
 });

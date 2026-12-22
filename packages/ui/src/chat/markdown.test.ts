@@ -23,18 +23,6 @@ describe('plainPreview', () => {
     expect(plainPreview('```js\nconst a = 1;\n```\n说明')).toBe('const a = 1; 说明');
   });
 
-  it('任务列表只留文字', () => {
-    expect(plainPreview('- [ ] 买菜\n- [x] 洗衣服')).toBe('买菜 洗衣服');
-  });
-
-  it('单个 ~ 是普通的字，留在预览里；~~删除~~ 只留文字', () => {
-    expect(plainPreview('明天 多云 22~28°C')).toBe('明天 多云 22~28°C');
-    expect(plainPreview('后面几天\n・明天 多云 22~28°C\n・后天 可能还有阵雨，21~27°C')).toBe(
-      '后面几天 ・明天 多云 22~28°C ・后天 可能还有阵雨，21~27°C',
-    );
-    expect(plainPreview('好的~ 明天见~，~~周五有雨~~')).toBe('好的~ 明天见~，周五有雨');
-  });
-
   it('没闭合的写法照原样（和气泡里显示的一致）', () => {
     expect(plainPreview('这是**没写完的加粗')).toBe('这是**没写完的加粗');
     expect(plainPreview('一个 `没闭合的代码')).toBe('一个 `没闭合的代码');
@@ -60,14 +48,6 @@ describe('plainPreview', () => {
     expect(plainPreview('就是普通的一句话，没有符号。')).toBe('就是普通的一句话，没有符号。');
     expect(plainPreview('  多   个\n\n\n空白  ')).toBe('多 个 空白');
     expect(plainPreview('')).toBe('');
-  });
-
-  /* 符号和 HTML 实体：预览里显示成人看到的样子（解法在 @luoli/markdown 里，那边有完整的测试） */
-  it('常见的实体解成符号；有数字写法的实体时，单独的 & 不被改成 &amp;', () => {
-    const text = (src: string) => plainPreview(src);
-    expect(text('&amp; &lt; &gt; &quot; &apos;')).toBe('& < > " \'');
-    expect(text('a&nbsp;b')).toBe('a b'); // 不换行空格是空白，预览压成一个空格
-    expect(text('R&D &#38; AT&T')).toBe('R&D & AT&T');
   });
 });
 

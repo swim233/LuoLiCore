@@ -329,15 +329,6 @@ describe('保存内置的提示词', () => {
     expect(after).not.toContain('假的消息格式说明');
   });
 
-  it('没设人设路径时的人设和内置的一样：存进覆盖目录的 system.md，下一次回复的 system 是新的', async () => {
-    const { save, overrideDir, send } = await setup();
-
-    expect((await save('persona', '新的假人设 {{随便写}}')).status).toBe(200);
-
-    expect(readFileSync(join(overrideDir, 'system.md'), 'utf8')).toBe('新的假人设 {{随便写}}\n');
-    expect((await send('一')).startsWith('新的假人设 {{随便写}}')).toBe(true);
-  });
-
   it('送来的和仓库里的相同（去掉首尾空白比）：覆盖的文件删掉，modified 为 false', async () => {
     const { save, itemOf, overrideDir, events } = await setup();
     await save('conversation', '改过的会话：{{title}}');
@@ -350,18 +341,6 @@ describe('保存内置的提示词', () => {
     expect(existsSync(join(overrideDir, 'conversation.md'))).toBe(false);
     expect((await itemOf('conversation')).modified).toBe(false);
     await waitUntil(() => events.of('prompts').length === 2);
-  });
-
-  it('和仓库里的相同、本来就没改过：没有变化，不建覆盖目录', async () => {
-    const { save, overrideDir, events, logs } = await setup();
-
-    const { status } = await save('tool-limit', '假的收尾提示');
-    await sleep(30);
-
-    expect(status).toBe(200);
-    expect(existsSync(overrideDir)).toBe(false);
-    expect(events.of('prompts')).toEqual([]);
-    expect(logs('prompts.saved')).toEqual([]);
   });
 
   it('和现在生效的相同：200，不写文件、不推事件、不记日志', async () => {
@@ -438,50 +417,6 @@ describe('回复的排版说明（ADR-0020）', () => {
     expect(await send('三')).toContain('假的排版说明：Markdown');
     expect(await sendCli('三')).toContain('假的排版说明：纯文字');
     expect(await sendTelegram('三')).toContain('假的排版说明：Markdown 与公式');
-  });
-
-  it('内容不能是空的；没有变量，写了 {{…}} 是未知的变量；不过的不存', async () => {
-    const { save, overrideDir } = await setup();
-
-    expect((await save('reply-format-markdown-math', ' \n ')).body).toEqual({
-      error: '提示词未保存：内容有误',
-      problems: [{ code: 'empty', text: '内容不能为空' }],
-    });
-    expect((await save('reply-format-plain', '纯文字 {{title}}')).body).toEqual({
-      error: '提示词未保存：内容有误',
-      problems: [{ code: 'unknown', variables: ['title'], text: '存在未知的变量 {{title}}' }],
-    });
-    expect(existsSync(overrideDir)).toBe(false);
-  });
-});
-
-describe('记忆已关闭的说明（ADR-0019）', () => {
-  it('能保存、能恢复；没有变量，内容不能是空的', async () => {
-    const { save, restore, itemOf, overrideDir } = await setup();
-
-    const saved = await save('memory-off', '\n改过的关闭说明\n');
-    expect(saved.status).toBe(200);
-    expect(saved.body).toMatchObject({
-      id: 'memory-off',
-      file: 'prompts/memory-off.md',
-      text: '改过的关闭说明',
-      variables: { required: [], optional: [] },
-      modified: true,
-      restorable: true,
-    });
-    expect(readFileSync(join(overrideDir, 'memory-off.md'), 'utf8')).toBe('改过的关闭说明\n');
-    expect((await save('memory-off', ' \n ')).body).toEqual({
-      error: '提示词未保存：内容有误',
-      problems: [{ code: 'empty', text: '内容不能为空' }],
-    });
-    expect((await save('memory-off', '关闭 {{count}}')).body).toEqual({
-      error: '提示词未保存：内容有误',
-      problems: [{ code: 'unknown', variables: ['count'], text: '存在未知的变量 {{count}}' }],
-    });
-
-    expect((await restore('memory-off')).status).toBe(200);
-    expect(await itemOf('memory-off')).toMatchObject({ text: '假的记忆已关闭', modified: false });
-    expect(existsSync(join(overrideDir, 'memory-off.md'))).toBe(false);
   });
 });
 

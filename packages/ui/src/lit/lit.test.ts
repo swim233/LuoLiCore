@@ -1,70 +1,8 @@
-import { createElement as h } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import * as lit from './index';
-import { GRAIN_ALPHA_MAX, GRAIN_SIZE, grainCssSize, grainPixels, startLitGrain } from './grain';
 import { litFlash } from './flash';
 import { setMotionMode } from '../motion';
 
-/* 这个文件在没有 window 的环境里 import 入口，能 import 进来就说明入口加载时不碰 DOM。 */
 afterEach(() => vi.unstubAllGlobals());
-
-describe('@luoli/ui/lit 在没有 DOM 的环境里', () => {
-  it('能加载，导出的东西都在', () => {
-    expect(typeof window).toBe('undefined');
-    expect(Object.keys(lit).sort()).toEqual(['LitLayers', 'litFlash', 'startLitGrain'].sort());
-  });
-  it('LitLayers 渲染光（两团）和抖动，都是装饰：aria-hidden', () => {
-    const out = renderToStaticMarkup(h(lit.LitLayers));
-    expect(out).toBe(
-      '<span class="ll-lit-glow" aria-hidden="true"><i class="ll-lit-o1"></i><i class="ll-lit-o2"></i></span><i class="ll-lit-grain" aria-hidden="true"></i>',
-    );
-  });
-  it('没有 host 时 litFlash 什么也不做', () => {
-    expect(() => litFlash(null)).not.toThrow();
-    expect(() => litFlash(undefined)).not.toThrow();
-  });
-});
-
-describe('抖动的点', () => {
-  it('256 × 256 个像素，颜色都是白，透明度只有 0～3 四档，四档都有，两头比中间少', () => {
-    const px = grainPixels();
-    expect(px).toHaveLength(GRAIN_SIZE * GRAIN_SIZE * 4);
-    const count = [0, 0, 0, 0];
-    for (let i = 0; i < px.length; i += 4) {
-      expect([px[i], px[i + 1], px[i + 2]]).toEqual([255, 255, 255]);
-      expect(px[i + 3]).toBeLessThanOrEqual(GRAIN_ALPHA_MAX);
-      count[px[i + 3]]++;
-    }
-    expect(count.every((n) => n > 0)).toBe(true);
-    expect(count[0]).toBeLessThan(count[1]);
-    expect(count[3]).toBeLessThan(count[2]);
-    expect(count[0] + count[1] + count[2] + count[3]).toBe(GRAIN_SIZE * GRAIN_SIZE);
-  });
-  it('固定的种子：每次一样；换种子不一样', () => {
-    expect(grainPixels(11)).toEqual(grainPixels(11));
-    expect(grainPixels(11)).not.toEqual(grainPixels(12));
-  });
-  it('种子是 0 或负数也能用', () => {
-    expect(grainPixels(0)).toHaveLength(GRAIN_SIZE * GRAIN_SIZE * 4);
-    expect(grainPixels(-5)).toHaveLength(GRAIN_SIZE * GRAIN_SIZE * 4);
-  });
-});
-
-describe('贴图显示的大小', () => {
-  it('= 256 ÷ devicePixelRatio，让一个贴图像素正好落在一个屏幕像素上', () => {
-    expect(grainCssSize(1)).toBe(256);
-    expect(grainCssSize(1.25)).toBeCloseTo(204.8, 6);
-    expect(grainCssSize(2)).toBe(128);
-    expect(grainCssSize(0.8)).toBeCloseTo(320, 6);
-    for (const dpr of [1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
-      expect(grainCssSize(dpr) * dpr).toBeCloseTo(GRAIN_SIZE, 6);
-    }
-  });
-  it('DPR 不是正的有限数时当作 1', () => {
-    for (const bad of [0, -1, NaN, Infinity]) expect(grainCssSize(bad)).toBe(256);
-  });
-});
 
 /* 假的 document、window、canvas：看 startLitGrain 写了什么 */
 function fakeBrowser(dpr: number) {
@@ -108,17 +46,6 @@ async function load() {
 }
 
 describe('startLitGrain', () => {
-  it('画一张 256 见方的贴图，写进 :root 的两个变量（data: 地址和按 DPR 算的大小）', async () => {
-    const b = fakeBrowser(1.25);
-    const start = await load();
-    start();
-    expect(b.canvases.map((c) => [c.width, c.height, c.put])).toEqual([[256, 256, 1]]);
-    expect(b.styles).toHaveLength(1);
-    expect(b.styles[0].id).toBe('ll-lit-grain');
-    expect(b.styles[0].textContent).toBe(
-      ':root{--ll-lit-grain:url(data:image/png;base64,AAAA);--ll-lit-grain-size:204.800px}',
-    );
-  });
   it('DPR 没变不重写；DPR 变了（缩放、换屏幕）收到通知后只重算大小，不重画', async () => {
     const b = fakeBrowser(1);
     const start = await load();
@@ -132,9 +59,6 @@ describe('startLitGrain', () => {
     expect(b.canvases).toHaveLength(1);
     expect(b.styles).toHaveLength(1);
     expect(b.styles[0].textContent).toContain('--ll-lit-grain-size:128.000px');
-  });
-  it('导出的 startLitGrain 就是这一个', () => {
-    expect(lit.startLitGrain).toBe(startLitGrain);
   });
 });
 

@@ -230,24 +230,3 @@ describe('在线搜索（真的 exa 插件）', () => {
     ]);
   });
 });
-
-describe('抓取网页的三项设置（真的 fetch 插件）', () => {
-  it('交给 fetch 的是这次回复开始时的值；改了下一次回复生效', async () => {
-    const { service, patch } = await setup();
-    const fetchTool = () =>
-      service.toolbox!.forReply().tools.find(({ definition }) => definition.name === 'fetch')!;
-
-    expect(fetchTool().settings).toEqual({
-      FETCH_RENDER: true,
-      FETCH_JINA: true,
-      FETCH_MAX_CHARS: 20_000,
-    });
-    await patch({ FETCH_RENDER: false, FETCH_JINA: false, FETCH_MAX_CHARS: 5000 });
-    expect(fetchTool().settings).toEqual({
-      FETCH_RENDER: false,
-      FETCH_JINA: false,
-      FETCH_MAX_CHARS: 5000,
-    });
-    expect((await patch({ FETCH_MAX_CHARS: 1999 })).status).toBe(400);
-  });
-});

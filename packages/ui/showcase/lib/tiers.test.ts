@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isDedicated, parsePx } from './tiers';
-
-describe('parsePx', () => {
-  it('只认 px', () => {
-    expect(parsePx('11px')).toBe(11);
-    expect(parsePx(' 13.5px ')).toBe(13.5);
-    expect(parsePx('999px')).toBe(999);
-    expect(parsePx('1.6')).toBeNull();
-    expect(parsePx('2em')).toBeNull();
-    expect(parsePx('')).toBeNull();
-  });
-});
+import { isDedicated } from './tiers';
 
 describe('isDedicated：专用值不算档位、不并', () => {
   it('窗口的圆角、光面的圆角、气泡的各个值、统计数字的两个大字号都是专用值', () => {

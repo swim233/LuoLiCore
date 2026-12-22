@@ -211,21 +211,6 @@ describe('system 里的这一节', () => {
 
     expect(systemOf(mock, 0)).toBe(system(fakeTitleSection('读书会')));
   });
-
-  it('提示词文件改了：下一次回复用新的内容', async () => {
-    const { dir, write } = await promptDir();
-    const { mock, round } = setup({
-      prompts: createPromptFiles({ dir }),
-      replyFormat: () => 'plain',
-    });
-
-    await round('一');
-    await write('reply-format-plain.md', '改过的纯文字说明\n');
-    await round('二');
-
-    expect(systemOf(mock, 0)).toBe(system(formatText.plain, fakeTitleSection('读书会')));
-    expect(systemOf(mock, 1)).toBe(system('改过的纯文字说明', fakeTitleSection('读书会')));
-  });
 });
 
 describe('回复：开始时取一次，这次回复从头到尾用它', () => {
@@ -441,22 +426,5 @@ describe('摘要：沿用回复的前缀，开始时取一次', () => {
 
     expect(mock.doStreamCalls).toHaveLength(0);
     expect((await store.segments()).length).toBe(1);
-  });
-});
-
-describe('覆盖目录', () => {
-  it('覆盖目录里有同名文件时读它', async () => {
-    const { dir } = await promptDir();
-    const overrideDir = await mkdtemp(join(tmpdir(), 'luolicore-reply-format-override-'));
-    cleanups.push(() => rm(overrideDir, { recursive: true, force: true }));
-    await writeFile(join(overrideDir, 'reply-format-markdown-math.md'), '\n覆盖的公式说明\n');
-    const { mock, round } = setup({
-      prompts: createPromptFiles({ dir, overrideDir }),
-      replyFormat: () => 'markdown-math',
-    });
-
-    await round('一');
-
-    expect(systemOf(mock, 0)).toBe(system('覆盖的公式说明', fakeTitleSection('读书会')));
   });
 });

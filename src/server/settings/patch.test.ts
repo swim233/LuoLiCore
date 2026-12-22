@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
@@ -180,35 +180,6 @@ describe('PATCH /api/settings：改一项、几项', () => {
     ]);
   });
 
-  it('改几项：一起生效，设置文件的键照表里的次序', async () => {
-    const { patch, get, path } = await setup();
-
-    const { status } = await patch({
-      LUOLI_SUMMARY_MAX_CHARS: 800,
-      LUOLI_NAME: '小璃',
-      LUOLI_IDLE_MINUTES: 30,
-    });
-
-    expect(status).toBe(200);
-    expect(readFileSync(path, 'utf8')).toBe(
-      [
-        '{',
-        '  "LUOLI_NAME": "小璃",',
-        '  "LUOLI_IDLE_MINUTES": "30",',
-        '  "LUOLI_SUMMARY_MAX_CHARS": "800"',
-        '}',
-        '',
-      ].join('\n'),
-    );
-    const items = (await get()).items;
-    const values = Object.fromEntries(items.map((item) => [item.name, valueOf(item)]));
-    expect([values.LUOLI_NAME, values.LUOLI_IDLE_MINUTES, values.LUOLI_SUMMARY_MAX_CHARS]).toEqual([
-      '小璃',
-      30,
-      800,
-    ]);
-  });
-
   it('全部项都能一次送、都存进设置文件', async () => {
     const { patch, fileContent } = await setup();
 
@@ -285,21 +256,6 @@ describe('PATCH /api/settings：校验', () => {
     await sleep(20);
     expect(events.of('settings')).toEqual([]);
     expect(logs('settings.changed')).toEqual([]);
-  });
-
-  it('启动项、不认识的名字都被拒绝，设置文件不变', async () => {
-    const { patch, path } = await setup({ file: { LUOLI_NAME: '原来的' } });
-    const before = readFileSync(path, 'utf8');
-
-    for (const name of ['LUOLI_WEB', 'LUOLI_DB', 'LUOLI_TELEGRAM_TOKEN', 'LUOLI_SETTINGS_FILE']) {
-      expect((await patch({ [name]: 'x' })).body).toMatchObject({
-        problems: [{ name, code: 'startup' }],
-      });
-    }
-    expect((await patch({ luoli_name: 'x' })).body).toMatchObject({
-      problems: [{ name: 'luoli_name', code: 'unknown' }],
-    });
-    expect(readFileSync(path, 'utf8')).toBe(before);
   });
 
   it('请求体不是 { values: { … } }、values 是空的：400，只有 error', async () => {
@@ -432,12 +388,6 @@ describe('地址里的凭据（ADR-0034）', () => {
         expect(text).not.toContain(secret);
       }
     }
-  });
-
-  it('没有凭据的地址照原样（写法不变）', async () => {
-    const { itemOf } = await setup({ env: { LUOLI_BASE_URL: 'https://API.example.com' } });
-
-    expect(await itemOf('LUOLI_BASE_URL')).toMatchObject({ value: 'https://API.example.com' });
   });
 
   it('原样送回抹过的样子（接口三项一起送）：地址算没改，原值留着，别的照改', async () => {

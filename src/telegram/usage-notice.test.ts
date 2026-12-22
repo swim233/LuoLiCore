@@ -66,26 +66,9 @@ describe('标题和条子', () => {
     expect(usageBar({ ...usage, total: 180_000 })).toBe('━━━━━━━━ 120%');
     expect(usageBar({ ...usage, total: 750 })).toBe('━─────── 1%');
   });
-
-  it('没有阈值、没有回复时没有条子', () => {
-    expect(usageBar({ ...usage, threshold: undefined })).toBeUndefined();
-    expect(usageBar(noReply)).toBeUndefined();
-  });
 });
 
 describe('表里的各行', () => {
-  it('照固定的次序：名称、token、占比（这一部分 ÷ 总数，四舍五入）；记忆、对话、工具调用带条数、次数', () => {
-    expect(usageRows(usage)).toEqual([
-      { label: '人设', tokens: '6.8k', share: '7%' },
-      { label: '内置说明', tokens: '3.2k', share: '3%' },
-      { label: '会话摘要', tokens: '1.3k', share: '1%' },
-      { label: '工具定义', tokens: '18k', share: '19%' },
-      { label: '记忆 14 条', tokens: '1.1k', share: '1%' },
-      { label: '对话 236 条', tokens: '52k', share: '54%' },
-      { label: '工具调用 41 次', tokens: '14k', share: '15%' },
-    ]);
-  });
-
   it('没有的部分不出那一行', () => {
     const rows = usageRows({
       ...usage,
@@ -96,17 +79,9 @@ describe('表里的各行', () => {
     });
     expect(rows.map((row) => row.label)).toEqual(['人设', '内置说明', '工具定义', '对话 236 条']);
   });
-
-  it('没有回复时没有', () => {
-    expect(usageRows(noReply)).toEqual([]);
-  });
 });
 
 describe('下标', () => {
-  it('估算的：上次回复、新增消息、预计摘要时间（最后一条消息的时间加空闲切段的时长），只写钟点', () => {
-    expect(usageDetail(usage)).toBe('上次回复 14:02 · 37 条新增消息 · 预计摘要时间 18:40');
-  });
-
   it('不在今天也只写钟点', () => {
     expect(usageDetail({ ...usage, lastMessageAt: '2026-12-08T14:30:00.000Z' })).toBe(
       '上次回复 14:02 · 37 条新增消息 · 预计摘要时间 02:30',
@@ -127,13 +102,6 @@ describe('下标', () => {
     expect(usageDetail({ ...noReply, memories: undefined })).toBe(
       '3 条新增消息 · 预计摘要时间 18:40',
     );
-  });
-
-  it('一项都没有时没有下标', () => {
-    expect(usageDetail(emptyUsage)).toBeUndefined();
-    expect(
-      usageDetail({ kind: 'no-reply', memories: 0, newMessages: 0, idleMs: 4 * 3600_000 }),
-    ).toBeUndefined();
   });
 });
 

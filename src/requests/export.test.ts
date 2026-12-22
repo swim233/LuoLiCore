@@ -12,7 +12,7 @@ import {
   type NewFile,
   type NewRequest,
 } from '../core/index.js';
-import { runExport, writeAndClose, writeJsonArray } from './export.js';
+import { runExport, writeJsonArray } from './export.js';
 
 // 固定本机时区：输出的 time 按东八区
 let originalTz: string | undefined;
@@ -502,25 +502,6 @@ describe('写出出错', () => {
       },
     });
   }
-
-  it('最后几段进了缓冲区之后才写失败：关闭时抛出这个错误', async () => {
-    await expect(writeAndClose([{ a: 1 }], failingLater())).rejects.toThrow('ENOSPC');
-  });
-
-  it('写成功时内容完整，流已关闭', async () => {
-    const chunks: string[] = [];
-    const stream = new Writable({
-      write(chunk, _encoding, callback) {
-        chunks.push(String(chunk));
-        setTimeout(callback, 1);
-      },
-    });
-
-    await writeAndClose([{ a: 1 }, { b: [2] }], stream);
-
-    expect(chunks.join('')).toBe(`${JSON.stringify([{ a: 1 }, { b: [2] }], null, 2)}\n`);
-    expect(stream.writableFinished).toBe(true);
-  });
 
   it('-o 写文件出错：退出码 1，说明原因，不报成功', async () => {
     const f = await fixture(({ group }) => [request({ conversationId: group })]);

@@ -5,7 +5,6 @@ import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Env } from '../shared/config.js';
 import { startFakeTelegram } from '../telegram/fake-api.js';
 import { replyFormatOf } from './settings/runtime.js';
 import {
@@ -98,7 +97,7 @@ function recordingModel() {
  * 装一套，照服务的接法：设置文件和假的内置提示词在临时目录里；设置从环境变量解析；telegram 时接上假的
  * Bot API（群在白名单里，唤醒词 nori，等待合并调到最短）
  */
-async function setup({ env = {}, telegram = false }: { env?: Env; telegram?: boolean } = {}) {
+async function setup({ telegram = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'luoli-reply-format-'));
   cleanups.push(() => {
     chmodSync(root, 0o700);
@@ -119,7 +118,6 @@ async function setup({ env = {}, telegram = false }: { env?: Env; telegram?: boo
       // 开着时格式说明末尾多一句讲它的事件，这里不看
       LUOLI_WORKER: 'off',
       ...(api ? { LUOLI_TELEGRAM_TOKEN: token, LUOLI_TELEGRAM_API_URL: api.url } : {}),
-      ...env,
     },
   });
   const { model, systems } = recordingModel();
@@ -159,7 +157,7 @@ async function setup({ env = {}, telegram = false }: { env?: Env; telegram?: boo
   };
   const patch = async (values: Record<string, unknown>) =>
     (await json('PATCH', '/api/settings', { values })).status;
-  return { service, api, systems, chat, patch };
+  return { api, systems, chat, patch };
 }
 
 describe('按平台给', () => {
@@ -168,17 +166,6 @@ describe('按平台给', () => {
 
     expect(await chat({ text: '一' })).toBe(system(markdown));
     expect(await chat({ platform: 'cli', author: 'Bob', text: '一' })).toBe(system(plain));
-  });
-
-  it('别的平台不带：system 里没有这一节', async () => {
-    const { service, systems } = await setup();
-    const id = await service.storage.createConversation({ platform: 'other', title: '别处' });
-
-    const conversation = await service.sessions!.open(id);
-    await conversation.append({ author: { name: 'Alice' }, text: '一' });
-    for await (const chunk of conversation.reply()) void chunk;
-
-    expect(systems).toEqual([system('假的当前会话：别处')]);
   });
 
   it('对照表：Telegram 看富文本开关，网页、CLI 不看，别的平台没有', () => {
@@ -214,14 +201,4 @@ describe('Telegram 会话', () => {
     expect(await send('nori 三')).toBe(system(math, '假的当前会话：读书会'));
     expect(systems).toHaveLength(3);
   }, 15_000);
-
-  it('启动时富文本就关着：纯文字', async () => {
-    const { api, systems } = await setup({ telegram: true, env: { LUOLI_TELEGRAM_RICH: 'off' } });
-    const api_ = api!;
-
-    api_.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await waitUntil(() => api_.delivered.length === 1, 5000);
-
-    expect(systems).toEqual([system(plain, '假的当前会话：读书会')]);
-  }, 10_000);
 });

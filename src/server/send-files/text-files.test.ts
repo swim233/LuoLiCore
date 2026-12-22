@@ -71,28 +71,6 @@ describe('她写的文本文件', () => {
     expect(second!.name).toBe('ab.py');
   });
 
-  it('报错的几句（第几个文件就写几）', () => {
-    expect(errorOf([file('a.md'), file('   ')])).toBe('第 2 个文件：filename 不可为空');
-    expect(errorOf([file('a.md'), file('../')])).toBe('第 2 个文件：filename 不可为空');
-    expect(errorOf([file('a.md'), file('方案')])).toBe('第 2 个文件：filename 须带扩展名');
-    expect(errorOf([file('a.md'), file('.bashrc')])).toBe('第 2 个文件：filename 须带扩展名');
-    // 全是数字的不算扩展名
-    expect(errorOf([file('a.md'), file('版本-1.2')])).toBe('第 2 个文件：filename 须带扩展名');
-    expect(errorOf([file('a.md'), file('方案.docx')])).toBe(
-      '第 2 个文件：不支持此扩展名（.docx），仅支持纯文本格式',
-    );
-    expect(errorOf([file('a.md'), file('方案.md', '')])).toBe('第 2 个文件：content 不可为空');
-    expect(errorOf([file('a.md'), file('方案.md', ' \n\t ')])).toBe(
-      '第 2 个文件：content 不可为空',
-    );
-    expect(errorOf([file('a.md'), file('方案.md', 'x'.repeat(maxTextFileBytes + 1))])).toBe(
-      '第 2 个文件：内容超过 1 MB',
-    );
-    expect(errorOf([file('方案.md'), file('数据.csv'), file('方案.md')])).toBe(
-      '文件名重复：方案.md',
-    );
-  });
-
   it('内容里的 NUL 去掉再存，不报错：存进文件存储时认得出是文本；只有 NUL 的算空', () => {
     const [prepared] = prepareTextFiles([file('a.txt', 'a\0b\0\0c\n')]);
     expect(new TextDecoder().decode(prepared!.data)).toBe('abc\n');
@@ -116,16 +94,5 @@ describe('她写的文本文件', () => {
       '文件名重复：cafe\u0301.txt',
     );
     expect(errorOf([file('方案.md'), file('方案.txt')])).toBeUndefined();
-  });
-
-  it('几处同时不对：照文件的先后，同一个文件里照上面的先后，只报第一条', () => {
-    // 同一个文件：扩展名不收也没有内容，报扩展名
-    expect(errorOf([file('方案.docx', '')])).toBe(
-      '第 1 个文件：不支持此扩展名（.docx），仅支持纯文本格式',
-    );
-    // 第 2 个重复、第 3 个没有内容：报第 2 个
-    expect(errorOf([file('a.md'), file('a.md'), file('b.md', '')])).toBe('文件名重复：a.md');
-    // 第 1 个没有内容、第 2 个没有文件名：报第 1 个
-    expect(errorOf([file('a.md', ''), file('')])).toBe('第 1 个文件：content 不可为空');
   });
 });

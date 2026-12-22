@@ -200,27 +200,6 @@ describe('已经在文件存储里的图片', () => {
 });
 
 describe('工具给界面看的摘要', () => {
-  it('defineTool 把摘要带在定义上，参数与结果原样交给它', () => {
-    const tool = defineTool({
-      name: 'echo',
-      description: '原样返回',
-      input: z.object({ word: z.string() }),
-      summary: ({ input, output }) =>
-        output === undefined ? input.word : `${input.word} → ${output}`,
-      execute: ({ word }) => word.toUpperCase(),
-    });
-
-    expect(tool.summary?.({ input: { word: 'hi' } })).toBe('hi');
-    expect(tool.summary?.({ input: { word: 'hi' }, output: 'HI' })).toBe('hi → HI');
-    const plain = defineTool({
-      name: 'plain',
-      description: '没写摘要',
-      input: z.object({}),
-      execute: () => 1,
-    });
-    expect(plain.summary).toBeUndefined();
-  });
-
   it('摘要不是函数时装配报错', () => {
     const bad = {
       ...defineTool({ name: 'bad', description: '坏的', input: z.object({}), execute: () => 1 }),

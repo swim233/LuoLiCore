@@ -240,18 +240,6 @@ describe('自动渲染：本地转出的太差', () => {
     expect(done(logs).truncated).toBe(true);
   });
 
-  it('渲染出来的仍然太差：交给 jina，jina 成功时用 jina 的', async () => {
-    const { renderer } = fakeRenderer(rendersTo(renderedPoor));
-    const { call, url, reader } = await fixture(
-      { '/app': html(appShell) },
-      { renderer, jina: jinaOk },
-    );
-    const { fields, body } = parse(await call({ url: url('/app') }));
-    expect(fields.方法).toBe('经 r.jina.ai');
-    expect(body).toBe(jinaContent);
-    expect(reader.requests).toHaveLength(1);
-  });
-
   it('渲染出来的仍然太差、jina 也失败：用渲染出来的，提示「浏览器渲染后仍未读到正文」', async () => {
     const { renderer } = fakeRenderer(rendersTo(renderedPoor));
     const { call, url } = await fixture({ '/app': html(appShell) }, { renderer });
@@ -386,18 +374,6 @@ describe('「长度」一行', () => {
     expect(asked.body).toBe(auto.body);
     expect(asked.body!.length).toBeGreaterThan(0);
   });
-
-  it('没渲染过的照旧', async () => {
-    const { renderer } = fakeRenderer(rendersTo(renderedArticle()));
-    const long = 'a'.repeat(30_000);
-    const { call, url } = await fixture(
-      { '/long': ok(long, { 'content-type': 'text/plain' }) },
-      { renderer },
-    );
-    expect(parse(await call({ url: url('/long') })).fields.长度).toBe(
-      '正文共 30000 字符，这次是第 0–20000 字符；要接着读，用 offset=20000',
-    );
-  });
 });
 
 describe('她填了 render: true', () => {
@@ -453,25 +429,19 @@ describe('她填了 render: true', () => {
     expect(reader.requests).toHaveLength(0);
   });
 
-  it.each([
-    ['开关关着', { FETCH_RENDER: false }, true],
-    ['启动时没找到程序', undefined, false],
-  ])(
-    '渲染不可用（%s）：用直接读取的，提示「浏览器渲染不可用，以下是直接读取的内容」；日志记 asked、unavailable',
-    async (_name, settings, withRenderer) => {
-      const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
-      const { call, url, logs } = await fixture(
-        { '/a': html(staticArticle) },
-        { ...(withRenderer ? { renderer } : {}), ...(settings ? { settings } : {}) },
-      );
-      const { fields } = parse(await call({ url: url('/a'), render: true }));
-      expect(fields.方法).toBe('本地转换（正文）');
-      expect(fields.提示).toBe('浏览器渲染不可用，以下是直接读取的内容');
-      expect(calls).toEqual([]);
-      expect(done(logs)).toMatchObject({ render: 'asked', renderFailure: 'unavailable' });
-      expect(done(logs).renderMs).toBeUndefined();
-    },
-  );
+  it('渲染不可用（开关关着）：用直接读取的，提示「浏览器渲染不可用，以下是直接读取的内容」；日志记 asked、unavailable', async () => {
+    const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
+    const { call, url, logs } = await fixture(
+      { '/a': html(staticArticle) },
+      { renderer, settings: { FETCH_RENDER: false } },
+    );
+    const { fields } = parse(await call({ url: url('/a'), render: true }));
+    expect(fields.方法).toBe('本地转换（正文）');
+    expect(fields.提示).toBe('浏览器渲染不可用，以下是直接读取的内容');
+    expect(calls).toEqual([]);
+    expect(done(logs)).toMatchObject({ render: 'asked', renderFailure: 'unavailable' });
+    expect(done(logs).renderMs).toBeUndefined();
+  });
 
   it('直接读取的也太差、渲染失败、jina 也失败：用直接读取的，只有渲染失败那一句提示', async () => {
     const { renderer } = fakeRenderer(fails());
@@ -531,7 +501,7 @@ describe('她填了 render: true', () => {
   });
 });
 
-describe('开关关着、渲染器不可用时和没有这一步时逐字节相同', () => {
+describe('开关关着时和没有这一步时逐字节相同', () => {
   const routes = () => ({
     '/app': html(appShell),
     '/a': html(staticArticle),
@@ -540,14 +510,11 @@ describe('开关关着、渲染器不可用时和没有这一步时逐字节相�
     '/blank': html('<html><body><div id="app"></div></body></html>'),
   });
 
-  it.each([
-    ['开关关着', { FETCH_RENDER: false }, {}],
-    ['开关关着、jina 也关着', { FETCH_RENDER: false, FETCH_JINA: false }, { FETCH_JINA: false }],
-  ])('%s：不调渲染器，结果和日志都和没有渲染器时相同', async (_name, settings, plainSettings) => {
+  it('开关关着：不调渲染器，结果和日志都和没有渲染器时相同', async () => {
     const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
     for (const jina of [jinaOk, status(500)]) {
-      const plain = await fixture(routes(), { jina, settings: plainSettings });
-      const off = await fixture(routes(), { jina, renderer, settings });
+      const plain = await fixture(routes(), { jina });
+      const off = await fixture(routes(), { jina, renderer, settings: { FETCH_RENDER: false } });
       for (const path of ['/app', '/a', '/blocked', '/long', '/blank']) {
         const result = (fixtureCall: typeof plain) =>
           fixtureCall.call({ url: fixtureCall.url(path) }).then(

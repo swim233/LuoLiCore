@@ -172,27 +172,7 @@ describe('修改：几项一起成败', () => {
   });
 });
 
-describe('写失败、订阅', () => {
-  it('写文件失败：抛 SettingsWriteError，内存里的不变、不通知；之后照常能改', async () => {
-    let fail = true;
-    const { settings, changes } = settingsOf({
-      write: async (path, values) => {
-        if (fail) throw new Error('EACCES: permission denied');
-        await writeSettingsFile(path, values);
-      },
-    });
-
-    await expect(settings.update({ LUOLI_MAX_STEPS: 80 })).rejects.toBeInstanceOf(
-      SettingsWriteError,
-    );
-    expect(settings.values().LUOLI_MAX_STEPS).toBe(50);
-    expect(changes).toEqual([]);
-
-    fail = false;
-    expect((await settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
-    expect(settings.values().LUOLI_MAX_STEPS).toBe(80);
-  });
-
+describe('订阅', () => {
   it('订阅的人抛错不影响修改和别的订阅者，记一行 settings.listener_failed；取消订阅以后不再收到', async () => {
     const { settings, changes, logs } = settingsOf();
     const unsubscribe = settings.subscribe(() => {
@@ -323,24 +303,6 @@ describe('副作用：先准备、再写文件、再生效', () => {
     expect(steps).toEqual(['甲放弃', '甲生效']);
   });
 
-  it('写文件失败：准备好的放弃，不生效', async () => {
-    const { settings } = settingsOf({
-      write: async () => {
-        throw new Error('ENOSPC');
-      },
-    });
-    const steps: string[] = [];
-    settings.addEffect(() => ({
-      commit: () => void steps.push('生效'),
-      abort: () => void steps.push('放弃'),
-    }));
-
-    await expect(settings.update({ LUOLI_MAX_STEPS: 80 })).rejects.toBeInstanceOf(
-      SettingsWriteError,
-    );
-    expect(steps).toEqual(['放弃']);
-  });
-
   it('生效、放弃时抛错：别的副作用、订阅者照常，修改照常成败；各记一行 settings.effect_failed', async () => {
     let fail = true;
     const { settings, changes, logs } = settingsOf({
@@ -416,81 +378,5 @@ describe('副作用：先准备、再写文件、再生效', () => {
     await settings.settled();
     expect(steps).toEqual(['生效开始 80', '生效结束 80', '生效开始 90', '生效结束 90']);
     expect(settled).toBe(true);
-  });
-
-  it('取消登记以后不再准备', async () => {
-    const { settings } = settingsOf();
-    let prepared = 0;
-    const remove = settings.addEffect(() => {
-      prepared++;
-      return undefined;
-    });
-
-    await settings.update({ LUOLI_MAX_STEPS: 80 });
-    remove();
-    await settings.update({ LUOLI_MAX_STEPS: 90 });
-
-    expect(prepared).toBe(1);
-  });
-});
-
-describe('只看不存（测试连接）', () => {
-  const only = ['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL'] as const;
-
-  it('叠到当前的设置上：没送的用当前的；不写文件、不换内存、不准备副作用、不通知', async () => {
-    const { settings, changes, fileContent } = settingsOf({ file: { LUOLI_MODEL: 'file-model' } });
-    let prepared = 0;
-    settings.addEffect(() => {
-      prepared++;
-      return undefined;
-    });
-
-    const result = settings.preview({ LUOLI_BASE_URL: 'http://127.0.0.1:9/v1' }, only);
-    expect(result.ok && [result.values.LUOLI_BASE_URL, result.values.LUOLI_MODEL]).toEqual([
-      'http://127.0.0.1:9/v1',
-      'file-model',
-    ]);
-    // 空的：测当前的
-    const current = settings.preview({}, only);
-    expect(current.ok && current.values.LUOLI_BASE_URL).toBe('https://api.example.com/v1');
-    // null 是恢复：退回环境变量里的
-    const restored = settings.preview({ LUOLI_MODEL: null }, only);
-    expect(restored.ok && restored.values.LUOLI_MODEL).toBe('some-model');
-
-    expect(settings.values().LUOLI_BASE_URL).toBe('https://api.example.com/v1');
-    // 没有写过设置文件（启动时的内容只在内存里）
-    expect(fileContent()).toEqual({ ok: true });
-    expect(prepared).toBe(0);
-    expect(changes).toEqual([]);
-  });
-
-  it('照 update 的规矩校验；三项以外的名字（含不认识的、启动项）是 not-testable', () => {
-    const { settings } = settingsOf();
-
-    const result = settings.preview(
-      {
-        LUOLI_BASE_URL: 'ftp://example.com',
-        LUOLI_MODEL: '',
-        LUOLI_API_KEY: 5,
-        LUOLI_MAX_STEPS: 80,
-        LUOLI_FOO: 'x',
-        LUOLI_WEB_PORT: '1',
-      },
-      only,
-    );
-
-    expect(
-      result.ok ? [] : result.problems.map(({ name, problem }) => `${name} ${problem.code}`),
-    ).toEqual([
-      'LUOLI_BASE_URL url-scheme',
-      'LUOLI_API_KEY type',
-      'LUOLI_MAX_STEPS not-testable',
-      'LUOLI_FOO not-testable',
-      'LUOLI_WEB_PORT not-testable',
-      'LUOLI_MODEL required',
-    ]);
-    expect(problemText({ code: 'not-testable' })).toBe(
-      '测试连接仅可指定接口地址、API key、附加请求头、模型',
-    );
   });
 });

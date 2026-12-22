@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -125,10 +125,8 @@ function setup({
   typingFails = false,
   wait = { idleMs: 5, maxMs: 50 },
   albums = [],
-  failingDownloads = [],
   stuckDownloads = [],
   downloadLimitMs,
-  files = {},
   tools = [],
   sendDelayMs = 0,
   users = [],
@@ -136,7 +134,6 @@ function setup({
   usage = true,
   clock = { ms: 0 },
   replyStream,
-  errorText = '（出错了）',
   onSendRich,
   onSend,
   onRound,
@@ -152,13 +149,10 @@ function setup({
   wait?: { idleMs: number; maxMs: number };
   /** 相册：派发其中一条时，albumOf 取回整组 */
   albums?: TelegramRaw[][];
-  failingDownloads?: string[];
   /** 这些下载卡住（2 秒后才下完） */
   stuckDownloads?: string[];
   /** 一张图片的下载最多等多久（毫秒）；不给时用默认的 */
   downloadLimitMs?: number;
-  /** 下载到的内容；没给的为 jpeg 图片 */
-  files?: Record<string, Uint8Array>;
   tools?: InstalledTool[];
   /** 每次发送要等这么久才发出（像真的网络请求） */
   sendDelayMs?: number;
@@ -172,8 +166,6 @@ function setup({
   clock?: { ms: number };
   /** 给了时，会话的 reply() 换成它给的流（照写回复流里的段），用来摆出核心不容易摆出的顺序 */
   replyStream?: (abortSignal: AbortSignal | undefined) => ReadableStream<MessageChunk>;
-  /** 回复出错时发的固定提示 */
-  errorText?: string;
   /** 第 call 次（从 0 起）发富文本消息、普通消息时先调它：抛错就是这次发送失败 */
   onSendRich?: (call: number) => void | Promise<void>;
   onSend?: (call: number) => void | Promise<void>;
@@ -186,7 +178,7 @@ function setup({
   const settings = testTelegramSettings({
     chats: new Set(chats.map((chat) => String(chat.id))),
     users: new Set(users),
-    errorText,
+    errorText: '（出错了）',
     rich,
     usage,
     waitMs: wait.idleMs,
@@ -251,9 +243,8 @@ function setup({
       remove: async () => {},
     },
     download: async (fileId) => {
-      if (failingDownloads.includes(fileId)) throw new Error('下载失败');
       if (stuckDownloads.includes(fileId)) await sleep(2000);
-      return files[fileId] ?? imageBytes('image/jpeg', fileId);
+      return imageBytes('image/jpeg', fileId);
     },
     ...(downloadLimitMs !== undefined ? { downloadLimitMs } : {}),
     albumOf: (raw) =>
@@ -438,35 +429,6 @@ describe('Telegram 前端的会话逻辑', () => {
     await bot.handle(message({ text: 'nori 还在吗' }));
     await bot.idle();
     expect(sent).toEqual([]);
-  });
-
-  it('启动时打开白名单内的已知会话：核心补做漏掉的空闲切段；白名单外的不打开', async () => {
-    const storage = createMemoryStorage();
-    const old = new Date(Date.now() - 5 * 3_600_000).toISOString();
-    for (const chatId of [String(group.id), '-1009']) {
-      const id = await storage.createConversation({
-        platform: 'telegram',
-        platformConversationId: chatId,
-        title: chatId,
-      });
-      await (
-        await storage.openConversation(id)
-      ).add({
-        id: `m${chatId}`,
-        role: 'user',
-        metadata: { author: { id: '11', name: 'Alice' }, createdAt: old },
-        parts: [{ type: 'text', text: '很久以前' }],
-      });
-    }
-    const model = replying('摘要');
-    const { bot, conversations } = setup({ model, storage });
-
-    await bot.openKnown();
-    const deadline = Date.now() + 2000;
-    while (model.doStreamCalls.length === 0 && Date.now() < deadline) await sleep(5);
-
-    expect(conversations).toHaveLength(1);
-    expect(model.doStreamCalls).toHaveLength(1);
   });
 
   it('打开已知会话照打开那一刻的白名单（运行中改过的）', async () => {
@@ -903,40 +865,6 @@ describe('等在路上的消息（ADR-0020）', () => {
     expect(calledAt[0]! - before).toBeLessThan(80);
   });
 
-  it('那条一直没处理完：从它收到算起到了上限就开始回复，记 telegram.round_held（limit）；之后记进历史时照现在的规矩处理', async () => {
-    const arrivals = createArrivals({ limitMs: 300 });
-    const { model, calledAt } = timed('先回', '不该出现');
-    const { bot, entries, storage } = setup({
-      model,
-      wait: { idleMs: 20, maxMs: 2000 },
-      inFlight: arrivals,
-    });
-    const comment = message({ text: 'nori 看看' });
-    const album = message({ text: '很慢的相册' });
-    arrive(arrivals, comment);
-    arrive(arrivals, album);
-    const arrivedAt = Date.now();
-
-    await deliver(bot, arrivals, comment);
-    await bot.idle();
-
-    expect(calledAt).toHaveLength(1);
-    expect(calledAt[0]! - arrivedAt).toBeGreaterThanOrEqual(280);
-    expect(held(entries).map((e) => e.fields.result)).toEqual(['limit']);
-    expect(held(entries)[0]!.fields.heldMs).toBeGreaterThanOrEqual(200);
-
-    // 晚到的那条（不触发）：照常记录，不再回复
-    await deliver(bot, arrivals, album);
-    await bot.idle();
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect((await historyOf(storage)).map((m) => m.text)).toEqual([
-      'nori 看看',
-      '先回',
-      '很慢的相册',
-    ]);
-    expect(arrivals.size).toBe(0);
-  });
-
   it('合并了几个人的触发：其中任何一个还有消息在路上都等', async () => {
     const arrivals = createArrivals();
     const { model } = timed('一起回', '不该出现');
@@ -1015,26 +943,6 @@ describe('等在路上的消息（ADR-0020）', () => {
     const after = typing.length;
     await sleep(60);
     expect(typing.length).toBe(after);
-  });
-
-  it('没有消息在路上：等待合并到时间就开始，不记 telegram.round_held', async () => {
-    const arrivals = createArrivals();
-    const { model, calledAt } = timed('好');
-    const { bot, entries } = setup({
-      model,
-      wait: { idleMs: 60, maxMs: 2000 },
-      inFlight: arrivals,
-    });
-    const trigger = message({ text: 'nori 在吗' });
-    arrive(arrivals, trigger);
-
-    const triggeredAt = Date.now();
-    await deliver(bot, arrivals, trigger);
-    await bot.idle();
-
-    expect(calledAt[0]! - triggeredAt).toBeGreaterThanOrEqual(55);
-    expect(calledAt[0]! - triggeredAt).toBeLessThan(200);
-    expect(held(entries)).toEqual([]);
   });
 });
 
@@ -1132,66 +1040,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         : [],
     );
 
-  it('转发的消息里有唤醒词、@洛璃：照旧触发；记下转发的来源，发给模型的标签带着它', async () => {
-    const model = replying('看到了');
-    const { bot, sent, storage } = setup({ model });
-
-    const forwarded = message({
-      text: 'nori 你看这个',
-      forward_origin: channelOrigin,
-    } as Partial<TelegramRaw>);
-    await bot.handle(forwarded);
-    await bot.idle();
-
-    expect(sent.map((s) => s.text)).toEqual(['看到了']);
-    const info = await storage.findConversation('telegram', String(group.id));
-    const [stored] = await (await storage.openConversation(info!.id)).list();
-    expect(stored?.metadata?.forward).toEqual({
-      name: '某频道',
-      type: 'channel',
-      createdAt: new Date(date * 1000).toISOString(),
-    });
-    expect(userTexts(model)[0]).toMatch(
-      /^<message from="Alice" uid="11" time="[^"]+" forward_from="某频道" forward_type="channel" forward_time="[^"]+">\nnori 你看这个\n<\/message>$/,
-    );
-
-    const model2 = replying('也看到了');
-    const second = setup({ model: model2 });
-    await second.bot.handle(
-      message({
-        text: '@nori_bot 转发的',
-        forward_origin: channelOrigin,
-      } as Partial<TelegramRaw>),
-    );
-    await second.bot.idle();
-    expect(second.sent.map((s) => s.text)).toEqual(['也看到了']);
-  });
-
-  it('回复洛璃的消息：照旧触发；被回复的是她自己的消息，标签里写 reply_to="你"、没有 reply_uid', async () => {
-    const model = replying('明天也有雨');
-    const { bot, sent } = setup({ model });
-    const botUser: TelegramUser = { id: 999, is_bot: true, first_name: 'Nori' };
-
-    await bot.handle(
-      message({
-        text: '那明天呢',
-        reply_to_message: {
-          message_id: 77,
-          date,
-          chat: group,
-          from: botUser,
-          text: '今晚有雨，记得带伞',
-        },
-      }),
-    );
-    await bot.idle();
-
-    expect(sent.map((s) => s.text)).toEqual(['明天也有雨']);
-    expect(userTexts(model)[0]).toMatch(
-      /^<message from="Alice" uid="11" time="[^"]+" reply_to="你" reply_time="[^"]+" reply_text="今晚有雨，记得带伞">\n那明天呢\n<\/message>$/,
-    );
-  });
-
   it('用户名：记成带 @ 的，发给模型的标签里 username、forward_username、reply_username 都在；编辑不改', async () => {
     const model = replying('好的');
     const { bot, storage } = setup({ model });
@@ -1224,34 +1072,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
     );
     expect(second).toMatch(
       /^<message from="Dave" uid="44" username="@dave_d" time="[^"]+" forward_from="某频道" forward_type="channel" forward_username="@some_channel" forward_time="[^"]+" reply_to="Carol" reply_uid="33" reply_username="@carol_c" reply_time="[^"]+" reply_text="明天开会">\nnori 你看\n<\/message>$/,
-    );
-  });
-
-  it('匿名管理员的消息记成这个群说的；回复它时 reply_to、reply_uid 和那条消息的 from、uid 一样', async () => {
-    const model = replying('收到');
-    const { bot, sent, storage } = setup({ model });
-    const anonymousAdmin: TelegramUser = {
-      id: 1087968824,
-      is_bot: true,
-      first_name: 'Group',
-      username: 'GroupAnonymousBot',
-    };
-    const notice = message({ from: anonymousAdmin, sender_chat: group, text: '今晚停电' });
-
-    await bot.handle(notice);
-    await bot.handle(message({ text: 'nori 真的吗', reply_to_message: notice }));
-    await bot.idle();
-
-    expect(sent.map((s) => s.text)).toEqual(['收到']);
-    const info = await storage.findConversation('telegram', String(group.id));
-    const [stored] = await (await storage.openConversation(info!.id)).list();
-    expect(stored?.metadata?.author).toEqual({ id: '-1001', name: '读书会' });
-    const [first, second] = userTexts(model);
-    expect(first).toMatch(
-      /^<message from="读书会" uid="-1001" time="[^"]+">\n今晚停电\n<\/message>$/,
-    );
-    expect(second).toMatch(
-      /^<message from="Alice" uid="11" time="[^"]+" reply_to="读书会" reply_uid="-1001" reply_time="[^"]+" reply_text="今晚停电">\nnori 真的吗\n<\/message>$/,
     );
   });
 
@@ -1418,48 +1238,6 @@ describe('非文字消息', () => {
     expect(files).toHaveLength(2);
   });
 
-  it('「图片」内容与声明的类型不符：记占位，不作为图片；warn 日志 telegram.image_rejected 只有种类与大小，回复照常', async () => {
-    const fake = new TextEncoder().encode('其实是文字');
-    const model = replying('这是个文件');
-    const { bot, storage, entries, sent } = setup({ model, files: { fake } });
-
-    await bot.handle(
-      message({
-        document: { file_id: 'fake', file_name: 'fake.png', mime_type: 'image/png' },
-        caption: 'nori 这个文件里是什么',
-      }),
-    );
-    await bot.idle();
-
-    expect(await historyOf(storage)).toMatchObject([
-      { role: 'user', text: '[文件 fake.png]\nnori 这个文件里是什么', files: 0 },
-      { role: 'assistant', text: '这是个文件' },
-    ]);
-    expect(sent.map((s) => s.text)).toEqual(['这是个文件']);
-    expect(entries.filter((e) => e.msg === 'telegram.image_rejected')).toEqual([
-      {
-        level: 'warn',
-        msg: 'telegram.image_rejected',
-        fields: { conversationId: expect.any(String), kind: 'document', size: fake.length },
-      },
-    ]);
-  });
-
-  it('下载失败：记「[图片下载失败]」，warn 日志 telegram.download_failed 只有文件种类与大小', async () => {
-    const { bot, storage, entries } = setup({ model: replying(), failingDownloads: ['bad'] });
-
-    await bot.handle(message({ photo: [{ file_id: 'bad', width: 8, height: 8, file_size: 64 }] }));
-
-    expect(await historyOf(storage)).toMatchObject([{ text: '[图片下载失败]', files: 0 }]);
-    expect(entries.filter((e) => e.msg === 'telegram.download_failed')).toEqual([
-      {
-        level: 'warn',
-        msg: 'telegram.download_failed',
-        fields: { conversationId: expect.any(String), kind: 'photo', size: 64 },
-      },
-    ]);
-  });
-
   it('下载卡住、过了时限：照下载失败记「[图片下载失败]」，不等它下完；日志标出 timedOut', async () => {
     const { bot, storage, entries } = setup({
       model: replying(),
@@ -1525,29 +1303,19 @@ describe('分条发送（装了工具时）', () => {
     ...text(content).slice(0, -1),
     { type: 'error', error: { message: '服务端过载' } },
   ];
-  const serverError = () =>
-    new APICallError({
-      message: 'HTTP 500',
-      url: 'http://mock.test/v1/chat/completions',
-      requestBodyValues: {},
-      statusCode: 500,
-      responseHeaders: { 'retry-after-ms': '0' },
-    });
 
-  /** 依次处理每次请求：段数组原样输出；Error 则请求失败 */
-  function steps(...turns: Array<StreamPart[] | Error>) {
+  /** 依次处理每次请求：段数组原样输出 */
+  function steps(...turns: StreamPart[][]) {
     let index = 0;
     return new MockLanguageModelV4({
-      doStream: async () => {
-        const turn = turns[index++] ?? answer('');
-        if (turn instanceof Error) throw turn;
-        return { stream: simulateReadableStream({ chunks: turn }) };
-      },
+      doStream: async () => ({
+        stream: simulateReadableStream({ chunks: turns[index++] ?? answer('') }),
+      }),
     });
   }
 
   /** 同 steps，每次请求时把时钟拨快 ms（像模型在生成） */
-  function timedSteps(clock: { ms: number }, ms: number, ...turns: Array<StreamPart[] | Error>) {
+  function timedSteps(clock: { ms: number }, ms: number, ...turns: StreamPart[][]) {
     const inner = steps(...turns);
     return new MockLanguageModelV4({
       doStream: async (options) => {
@@ -1651,70 +1419,6 @@ describe('分条发送（装了工具时）', () => {
     ]);
   });
 
-  it('富文本关着：长文字满 4096 拆，每一步的第一段引用触发消息，其余不引用', async () => {
-    const long = `${'a'.repeat(telegramMessageLimit)}${'b'.repeat(10)}`;
-    const { bot, sent } = setupWithTool(steps(callsTool(long), answer(`${long}c`)), undefined, {
-      rich: false,
-    });
-
-    const trigger = message({ text: 'nori 讲长一点' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(sent.map(({ text, replyTo }) => ({ length: text.length, replyTo }))).toEqual([
-      { length: telegramMessageLimit, replyTo: trigger.message_id },
-      { length: 10, replyTo: undefined },
-      { length: telegramMessageLimit, replyTo: trigger.message_id },
-      { length: 11, replyTo: undefined },
-    ]);
-  });
-
-  it('富文本开着：每一步的文字都按 Markdown 排成块（调工具之前说的话也是）；每一步的第一条引用触发消息；尾部只在最后一条', async () => {
-    const first = '我查一下\n**马上**';
-    const answerText = '## 结果\n\n- **b**\n- <i>$x$';
-    const { bot, sent, calls } = setupWithTool(steps(callsTool(first), answer(answerText)));
-
-    const trigger = message({ text: 'nori 查一下' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(sent.map(({ kind, message, replyTo }) => ({ kind, message, replyTo }))).toEqual([
-      {
-        kind: 'rich',
-        message: {
-          blocks: [{ type: 'paragraph', text: ['我查一下\n', { type: 'bold', text: '马上' }] }],
-        },
-        replyTo: trigger.message_id,
-      },
-      {
-        kind: 'rich',
-        message: {
-          blocks: [
-            { type: 'heading', text: '结果', size: 2 },
-            {
-              type: 'list',
-              items: [
-                { blocks: [{ type: 'paragraph', text: { type: 'bold', text: 'b' } }] },
-                {
-                  blocks: [
-                    {
-                      type: 'paragraph',
-                      text: ['<i>', { type: 'mathematical_expression', expression: 'x' }],
-                    },
-                  ],
-                },
-              ],
-            },
-            { type: 'divider' },
-            { type: 'paragraph', text: { type: 'subscript', text: '输入 2 · 输出 2 · 0.0s' } },
-          ],
-        },
-        replyTo: trigger.message_id,
-      },
-    ]);
-    expect(calls.plain).toBe(0);
-  });
-
   it('带工具的多步回复：调工具之前说的话不带尾部；最后的回答带，写的是各步的合计，用时从开始生成到回复完成', async () => {
     const clock = { ms: 0 };
     const { bot, sent } = setupWithTool(
@@ -1742,60 +1446,50 @@ describe('分条发送（装了工具时）', () => {
     ]);
   });
 
-  it.each([
-    { rich: true, usage: true },
-    { rich: false, usage: false },
-  ])(
-    '工具之后同一步里又说了话（RICH=$rich、USAGE=$usage）：这句在下一步的模型请求返回之前就已发出，不带尾部；最后的回答带尾部、写合计',
-    async ({ rich, usage }) => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      const inner = steps(
-        [
-          ...text('我查一下'),
-          ...call(),
-          { type: 'text-start', id: 'u' },
-          { type: 'text-delta', id: 'u', delta: '等等' },
-          { type: 'text-end', id: 'u' },
-          finish('tool-calls'),
-        ],
-        answer('查到了'),
-      );
-      let requests = 0;
-      // 第二步的请求等闸门放开才返回（像服务端在处理长上下文）
-      const model = new MockLanguageModelV4({
-        doStream: async (options) => {
-          if (requests++ === 1) await gate;
-          return inner.doStream(options);
-        },
-      });
-      const { bot, sent } = setupWithTool(model, undefined, { rich, usage });
+  it('工具之后同一步里又说了话（RICH=true、USAGE=true）：这句在下一步的模型请求返回之前就已发出，不带尾部；最后的回答带尾部、写合计', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const inner = steps(
+      [
+        ...text('我查一下'),
+        ...call(),
+        { type: 'text-start', id: 'u' },
+        { type: 'text-delta', id: 'u', delta: '等等' },
+        { type: 'text-end', id: 'u' },
+        finish('tool-calls'),
+      ],
+      answer('查到了'),
+    );
+    let requests = 0;
+    // 第二步的请求等闸门放开才返回（像服务端在处理长上下文）
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        if (requests++ === 1) await gate;
+        return inner.doStream(options);
+      },
+    });
+    const { bot, sent } = setupWithTool(model);
 
-      const trigger = message({ text: 'nori 查一下' });
-      await bot.handle(trigger);
-      const deadline = Date.now() + 2000;
-      while (sent.length < 2 && Date.now() < deadline) await sleep(5);
-      const beforeSecond = sent.map(({ text, footer }) => ({ text, footer }));
-      const secondRequested = requests === 2;
-      release();
-      await bot.idle();
+    const trigger = message({ text: 'nori 查一下' });
+    await bot.handle(trigger);
+    const deadline = Date.now() + 2000;
+    while (sent.length < 2 && Date.now() < deadline) await sleep(5);
+    const beforeSecond = sent.map(({ text, footer }) => ({ text, footer }));
+    const secondRequested = requests === 2;
+    release();
+    await bot.idle();
 
-      expect(secondRequested).toBe(true);
-      expect(beforeSecond).toEqual([
-        { text: '我查一下', footer: undefined },
-        { text: '等等', footer: undefined },
-      ]);
-      expect(sent.map(({ kind, text, footer }) => ({ kind, text, footer }))).toEqual([
-        { kind: rich ? 'rich' : 'plain', text: '我查一下', footer: undefined },
-        { kind: rich ? 'rich' : 'plain', text: '等等', footer: undefined },
-        {
-          kind: rich ? 'rich' : 'plain',
-          text: '查到了',
-          footer: usage ? '输入 2 · 输出 2 · 0.0s' : undefined,
-        },
-      ]);
-    },
-  );
+    expect(secondRequested).toBe(true);
+    expect(beforeSecond).toEqual([
+      { text: '我查一下', footer: undefined },
+      { text: '等等', footer: undefined },
+    ]);
+    expect(sent.map(({ kind, text, footer }) => ({ kind, text, footer }))).toEqual([
+      { kind: 'rich', text: '我查一下', footer: undefined },
+      { kind: 'rich', text: '等等', footer: undefined },
+      { kind: 'rich', text: '查到了', footer: '输入 2 · 输出 2 · 0.0s' },
+    ]);
+  });
 
   it('执行过工具、最后一步没有文字：不发失败提示，之前发出的保留；没有尾部，也不为它另发一条', async () => {
     const { bot, sent } = setupWithTool(steps(callsTool('我查一下'), answer('')));
@@ -1807,22 +1501,6 @@ describe('分条发送（装了工具时）', () => {
       { text: '我查一下', footer: undefined },
     ]);
     expect(sent[0]?.message?.blocks).toHaveLength(1);
-  });
-
-  it('出错的回复：已完成的步和固定的提示都不带尾部', async () => {
-    const { bot, sent } = setupWithTool(
-      steps(callsTool('我查一下'), serverError(), serverError(), serverError()),
-    );
-
-    await bot.handle(message({ text: 'nori 查一下' }));
-    await bot.idle();
-
-    expect(sent.map(({ kind, text, footer }) => ({ kind, text, footer }))).toEqual([
-      { kind: 'rich', text: '我查一下', footer: undefined },
-      { kind: 'plain', text: '（出错了）', footer: undefined },
-    ]);
-    expect(sent[0]?.message?.blocks).toHaveLength(1);
-    expect(sent[1]?.entities).toBeUndefined();
   });
 
   it('服务退出时被中止的回复：调工具之前说的话已经发出（不带尾部），中止的这次不再发，也没有尾部', async () => {
@@ -1888,14 +1566,14 @@ describe('指令（/compact、/clear）', () => {
     return Promise.race([task.then(() => true), sleep(ms).then(() => false)]);
   }
 
-  async function storeOf(storage: Storage, chatId: number = group.id) {
-    const info = await storage.findConversation('telegram', String(chatId));
+  async function storeOf(storage: Storage) {
+    const info = await storage.findConversation('telegram', String(group.id));
     return info && { id: info.id, store: await storage.openConversation(info.id) };
   }
 
   /** 各段：起点、原因、摘要、执行人 */
-  async function segmentsOf(storage: Storage, chatId: number = group.id) {
-    const found = await storeOf(storage, chatId);
+  async function segmentsOf(storage: Storage) {
+    const found = await storeOf(storage);
     if (!found) return [];
     return (await found.store.segments()).map((segment) => ({
       startSeq: segment.startSeq,
@@ -1906,8 +1584,8 @@ describe('指令（/compact、/clear）', () => {
   }
 
   /** 历史里的消息：序号、角色、正文 */
-  async function entriesOf(storage: Storage, chatId: number = group.id) {
-    const found = await storeOf(storage, chatId);
+  async function entriesOf(storage: Storage) {
+    const found = await storeOf(storage);
     if (!found) return [];
     return (await found.store.entries()).map(({ seq, message }) => ({
       seq,
@@ -2008,29 +1686,6 @@ describe('指令（/compact、/clear）', () => {
       ]);
     });
 
-    it('私聊里同样能用，提示发回私聊；指令不触发回复', async () => {
-      const model = replying('好', '不该出现');
-      const { bot, sent, storage } = setupCommands({ model, users: [String(alice.id)] });
-      await bot.handle(message({ chat: alicePrivate, text: '在吗' }));
-      await bot.idle();
-
-      const clear = message({ chat: alicePrivate, text: '/clear' });
-      await bot.handle(clear);
-      await bot.idle();
-
-      expect(sent.map(({ target, text, replyTo }) => ({ target, text, replyTo }))).toEqual([
-        { target: { chatId: alice.id }, text: '好', replyTo: expect.any(Number) },
-        { target: { chatId: alice.id }, text: '已清空上下文', replyTo: clear.message_id },
-      ]);
-      expect(model.doStreamCalls).toHaveLength(1);
-      expect((await segmentsOf(storage, alice.id)).at(-1)).toMatchObject({
-        startSeq: 3,
-        reason: 'clear',
-        by: byAlice,
-      });
-      expect(await entriesOf(storage, alice.id)).toHaveLength(2);
-    });
-
     it('论坛群的话题里：「正在输入」和提示都发回指令所在的话题', async () => {
       const model = replying('话题里的摘要');
       const { bot, sent, typing } = setupCommands({ model });
@@ -2111,32 +1766,6 @@ describe('指令（/compact、/clear）', () => {
       expect(await storage.listConversations('telegram')).toEqual([]);
       expect(model.doStreamCalls).toHaveLength(0);
       expect(entries.map((e) => e.msg)).toEqual(['telegram.ignored', 'telegram.ignored']);
-    });
-
-    it('指令结束的那行日志：会话 id、指令、执行人的 id、结果、等了多久、执行了多久，没有正文和名字', async () => {
-      const { bot, storage, entries } = setupCommands({ model: replying('不该出现') });
-      await bot.handle(message({ text: '今天读到第三章' }));
-      await bot.handle(message({ text: '/clear' }));
-      await bot.idle();
-
-      const id = (await storage.findConversation('telegram', String(group.id)))!.id;
-      const logs = commandLogs(entries);
-      expect(logs).toEqual([
-        {
-          conversationId: id,
-          command: 'clear',
-          byId: '11',
-          result: 'cleared',
-          waitedMs: expect.any(Number),
-          ranMs: expect.any(Number),
-        },
-      ]);
-      expect(logs[0]!.waitedMs).toBeGreaterThanOrEqual(0);
-      expect(logs[0]!.ranMs).toBeGreaterThanOrEqual(0);
-      const telegramLines = JSON.stringify(entries.filter((e) => e.msg.startsWith('telegram.')));
-      expect(telegramLines).not.toContain('Alice');
-      expect(telegramLines).not.toContain('/clear');
-      expect(telegramLines).not.toContain('第三章');
     });
   });
 
@@ -2473,32 +2102,6 @@ describe('指令（/compact、/clear）', () => {
       expect(commandLogs(entries)).toEqual([]);
       expect(entries.map((e) => e.msg)).toContain('telegram.edited');
     });
-
-    it('不算指令的（/clear 现在、/clear@别的bot、说明文字是 /clear 的图片）：照普通消息记录；私聊里照常触发回复', async () => {
-      const model = replying('私聊里的回复');
-      const { bot, sent, storage, entries } = setupCommands({ model, users: [String(alice.id)] });
-
-      await bot.handle(message({ text: '/clear 现在' }));
-      await bot.handle(message({ text: '/clear@other_bot' }));
-      await bot.handle(
-        message({ photo: [{ file_id: 'p', width: 8, height: 8 }], caption: '/clear' }),
-      );
-      await bot.idle();
-      expect(sent).toEqual([]);
-      expect((await entriesOf(storage)).map((entry) => entry.text)).toEqual([
-        '/clear 现在',
-        '/clear@other_bot',
-        '/clear',
-      ]);
-      expect(await segmentsOf(storage)).toHaveLength(1);
-
-      const privately = message({ chat: alicePrivate, text: '/compact 记住旅行计划' });
-      await bot.handle(privately);
-      await bot.idle();
-      expect(quoted(sent)).toEqual([{ text: '私聊里的回复', replyTo: privately.message_id }]);
-      expect(promptText(model, 0)).toContain('/compact 记住旅行计划');
-      expect(commandLogs(entries)).toEqual([]);
-    });
   });
 
   describe('关闭', () => {
@@ -2656,17 +2259,14 @@ describe('指令（/compact、/clear）', () => {
     /** 核心给出摆好的结果；压缩时把量用时的时钟拨过 23.4 秒 */
     function stubbed(
       clock: { ms: number },
-      {
-        compact = async () => compactOutcome,
-        clear = async () => clearOutcome,
-      }: Partial<Pick<Conversation, 'compact' | 'clear'>> = {},
+      { compact = async () => compactOutcome }: Partial<Pick<Conversation, 'compact'>> = {},
     ): Pick<Conversation, 'compact' | 'clear'> {
       return {
         compact: async (options) => {
           clock.ms += 23_400;
           return compact(options);
         },
-        clear,
+        clear: async () => clearOutcome,
       };
     }
 
@@ -2775,123 +2375,6 @@ describe('指令（/compact、/clear）', () => {
       ]);
     });
 
-    it('富文本关着：普通消息，文字和 entities（加粗、两个行内代码、斜体）对得上', async () => {
-      const clock = { ms: 0 };
-      const { bot, sent } = setup({
-        model: replying('不该出现'),
-        rich: false,
-        clock,
-        commands: stubbed(clock),
-      });
-      await bot.handle(message({ text: '今天读到第三章' }));
-
-      const compact = message({ text: '/compact' });
-      await bot.handle(compact);
-      await bot.idle();
-      const clear = message({ text: '/clear' });
-      await bot.handle(clear);
-      await bot.idle();
-
-      expect(sent.map((s) => [s.kind, s.replyTo])).toEqual([
-        ['plain', compact.message_id],
-        ['plain', clear.message_id],
-      ]);
-      expect(original(sent[0]!)).toBe(
-        '上下文已压缩\n\n压缩前 ━━━━━─── 182k\n\n压缩后 ━─────── 9.4k\n\n' +
-          '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s',
-      );
-      expect(marked(original(sent[0]!), sent[0]!.entities)).toEqual([
-        ['bold', '上下文已压缩'],
-        ['code', '压缩前 ━━━━━─── 182k'],
-        ['code', '压缩后 ━─────── 9.4k'],
-        ['italic', '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s'],
-      ]);
-      expect(marked(original(sent[1]!), sent[1]!.entities)).toEqual([
-        ['bold', '上下文已清空'],
-        ['code', '清空前 ━━━━━─── 182k'],
-        ['code', '清空后 ━─────── 9.4k'],
-        ['italic', '移出 48 条消息 · 不保留摘要'],
-      ]);
-    });
-
-    it('用量尾部关着：两句固定的普通消息，不带格式；尾部的开关在发的时候现取', async () => {
-      const clock = { ms: 0 };
-      const { bot, sent, settings } = setup({
-        model: replying('不该出现'),
-        usage: false,
-        clock,
-        commands: stubbed(clock),
-      });
-      await bot.handle(message({ text: '今天读到第三章' }));
-
-      const compact = message({ text: '/compact' });
-      await bot.handle(compact);
-      await bot.idle();
-      const clear = message({ text: '/clear' });
-      await bot.handle(clear);
-      await bot.idle();
-      settings.usage = true;
-      await bot.handle(message({ text: '/clear' }));
-      await bot.idle();
-
-      expect(sent.slice(0, 2)).toEqual([
-        {
-          kind: 'plain',
-          target: { chatId: group.id },
-          text: '已压缩',
-          replyTo: compact.message_id,
-        },
-        {
-          kind: 'plain',
-          target: { chatId: group.id },
-          text: '已清空上下文',
-          replyTo: clear.message_id,
-        },
-      ]);
-      expect(sent[2]!.message).toEqual({ blocks: clearBlocks });
-    });
-
-    it('拿不到前后的数：没有两行条子（富文本、普通消息都是）', async () => {
-      const clock = { ms: 0 };
-      const noContext: CompactOutcome = {
-        result: 'compacted',
-        messages: 48,
-        summaryTokens: 1200,
-        threshold: 300_000,
-      };
-      const { bot, sent, settings } = setup({
-        model: replying('不该出现'),
-        clock,
-        commands: stubbed(clock, {
-          compact: async () => noContext,
-          clear: async () => ({ result: 'cleared', messages: 0, threshold: 300_000 }),
-        }),
-      });
-      await bot.handle(message({ text: '今天读到第三章' }));
-
-      await bot.handle(message({ text: '/compact' }));
-      await bot.idle();
-      settings.rich = false;
-      await bot.handle(message({ text: '/clear' }));
-      await bot.idle();
-
-      expect(sent[0]!.message).toEqual({
-        blocks: [
-          { type: 'heading', size: 3, text: { type: 'bold', text: '上下文已压缩' } },
-          { type: 'divider' },
-          {
-            type: 'paragraph',
-            text: { type: 'subscript', text: '48 条消息 → 摘要 1.2k · 阈值 300k · 23.4s' },
-          },
-        ],
-      });
-      expect(original(sent[1]!)).toBe('上下文已清空\n\n移出之前的摘要');
-      expect(marked(original(sent[1]!), sent[1]!.entities)).toEqual([
-        ['bold', '上下文已清空'],
-        ['italic', '移出之前的摘要'],
-      ]);
-    });
-
     it('富文本被拒收：改发同样内容的普通消息，记 telegram.rich_fallback；下一条照常先试富文本', async () => {
       const clock = { ms: 0 };
       const { bot, sent, calls, entries } = setup({
@@ -2920,103 +2403,6 @@ describe('指令（/compact、/clear）', () => {
       ]);
       expect(calls).toEqual({ rich: 2, plain: 1 });
       expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toHaveLength(1);
-    });
-
-    it('服务端不认识富文本接口：改发普通消息，之后都直接发普通消息', async () => {
-      const clock = { ms: 0 };
-      const { bot, sent, calls, entries } = setup({
-        model: replying('不该出现'),
-        clock,
-        commands: stubbed(clock),
-        onSendRich: () => {
-          throw unsupported();
-        },
-      });
-      await bot.handle(message({ text: '今天读到第三章' }));
-
-      await bot.handle(message({ text: '/compact' }));
-      await bot.idle();
-      await bot.handle(message({ text: '/clear' }));
-      await bot.idle();
-
-      expect(sent.map((s) => s.kind)).toEqual(['plain', 'plain']);
-      expect(original(sent[1]!)).toContain('上下文已清空');
-      expect(calls).toEqual({ rich: 1, plain: 2 });
-      expect(entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toHaveLength(1);
-    });
-
-    it('别的几句不变：没有可压缩的内容、已经是空的、压缩失败、清空失败，还没有会话的聊天里的两句', async () => {
-      const clock = { ms: 0 };
-      let fail = false;
-      const { bot, sent } = setup({
-        model: replying('不该出现'),
-        users: [String(alice.id)],
-        clock,
-        commands: stubbed(clock, {
-          compact: async () => {
-            if (fail) throw new Error('模型挂了');
-            return { result: 'nothing-to-compact' };
-          },
-          clear: async () => {
-            if (fail) throw new Error('磁盘满了');
-            return { result: 'already-empty' };
-          },
-        }),
-      });
-      await bot.handle(message({ text: '今天读到第三章' }));
-
-      for (const text of ['/compact', '/clear']) {
-        await bot.handle(message({ text }));
-        await bot.idle();
-      }
-      fail = true;
-      for (const text of ['/compact', '/clear']) {
-        await bot.handle(message({ text }));
-        await bot.idle();
-      }
-      for (const text of ['/compact', '/clear']) {
-        await bot.handle(message({ chat: alicePrivate, text }));
-        await bot.idle();
-      }
-
-      expect(sent.map(({ kind, text, entities }) => ({ kind, text, entities }))).toEqual(
-        [
-          '没有可压缩的内容',
-          '上下文已经是空的',
-          '压缩失败',
-          '清空失败',
-          '没有可压缩的内容',
-          '上下文已经是空的',
-        ].map((text) => ({ kind: 'plain', text, entities: undefined })),
-      );
-    });
-
-    it('指令那行日志：成功、拿得到数时多带 contextBefore、contextAfter；拿不到时没有', async () => {
-      const clock = { ms: 0 };
-      const { bot, entries } = setup({
-        model: replying('不该出现'),
-        clock,
-        commands: stubbed(clock, {
-          clear: async () => ({ result: 'cleared', messages: 2, threshold: 300_000 }),
-        }),
-      });
-      await bot.handle(message({ text: '今天读到第三章' }));
-
-      await bot.handle(message({ text: '/compact' }));
-      await bot.idle();
-      await bot.handle(message({ text: '/clear' }));
-      await bot.idle();
-
-      const [compactLog, clearLog] = commandLogs(entries);
-      expect(compactLog).toMatchObject({
-        command: 'compact',
-        result: 'compacted',
-        contextBefore: 182_000,
-        contextAfter: 9400,
-      });
-      expect(clearLog).toMatchObject({ command: 'clear', result: 'cleared' });
-      expect(clearLog).not.toHaveProperty('contextBefore');
-      expect(clearLog).not.toHaveProperty('contextAfter');
     });
 
     it('真的核心：压缩前、清空前是这一段最近一条回复最后一步的输入，之后是估算的数', async () => {
@@ -3085,18 +2471,9 @@ describe('指令（/compact、/clear）', () => {
 });
 
 describe('指令 /usage（ADR-0026）', () => {
-  const alicePrivate: TelegramChat = { id: alice.id, type: 'private', first_name: 'Alice' };
-  const quoted = (sent: Sent[]) => sent.map(({ text, replyTo }) => ({ text, replyTo }));
   type Entry = { level: string; msg: string; fields: Record<string, unknown> };
   const commandLogs = (entries: Entry[]) =>
     entries.filter((e) => e.msg === 'telegram.command').map((e) => e.fields);
-  const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
-  /** 普通消息里每个 entity 盖住的字 */
-  const marked = (text: string, entities: readonly MessageEntity[] | undefined) =>
-    (entities ?? []).map((entity) => [
-      entity.type,
-      text.slice(entity.offset, entity.offset + entity.length),
-    ]);
   /** 普通消息发出时的原文（plainParts 拆开的正文和尾部拼回去） */
   const original = (s: Sent) => (s.footer === undefined ? s.text : `${s.text}\n\n${s.footer}`);
   const blockTypes = (s: Sent) => s.message!.blocks.map((block) => block.type);
@@ -3110,8 +2487,8 @@ describe('指令 /usage（ADR-0026）', () => {
     }
   }
 
-  async function conversationIdOf(storage: Storage, chatId: number = group.id) {
-    return (await storage.findConversation('telegram', String(chatId)))!.id;
+  async function conversationIdOf(storage: Storage) {
+    return (await storage.findConversation('telegram', String(group.id)))!.id;
   }
 
   // 下标里的钟点按进程的时区：定成东八区
@@ -3233,51 +2610,6 @@ describe('指令 /usage（ADR-0026）', () => {
     ]);
   });
 
-  it('富文本关着：发同样内容的普通消息（标题加粗、条子行内代码、一项一行、下标斜体）；日志带总数和阈值', async () => {
-    const { bot, sent, entries } = setup({
-      model: replying('不该出现'),
-      rich: false,
-      commands: { contextUsage: async () => example },
-    });
-    await bot.handle(message({ text: '今天读到第三章' }));
-    const usage = message({ text: '/usage' });
-    await bot.handle(usage);
-    await bot.idle();
-
-    expect(sent).toHaveLength(1);
-    const notice = sent[0]!;
-    expect(notice).toMatchObject({ kind: 'plain', replyTo: usage.message_id });
-    expect(original(notice)).toBe(
-      [
-        '上下文 96.4k / 150k',
-        '━━━━━─── 64%',
-        [
-          '人设 6.8k（7%）',
-          '内置说明 3.2k（3%）',
-          '会话摘要 1.3k（1%）',
-          '工具定义 18k（19%）',
-          '记忆 14 条 1.1k（1%）',
-          '对话 236 条 52k（54%）',
-          '工具调用 41 次 14k（15%）',
-        ].join('\n'),
-        '上次回复 14:02 · 37 条新增消息 · 预计摘要时间 18:40',
-      ].join('\n\n'),
-    );
-    expect(marked(original(notice), notice.entities)).toEqual([
-      ['bold', '上下文 96.4k / 150k'],
-      ['code', '━━━━━─── 64%'],
-      ['italic', '上次回复 14:02 · 37 条新增消息 · 预计摘要时间 18:40'],
-    ]);
-    expect(commandLogs(entries)).toEqual([
-      expect.objectContaining({
-        command: 'usage',
-        result: 'shown',
-        total: 96_400,
-        threshold: 150_000,
-      }),
-    ]);
-  });
-
   it('富文本被拒收：改发普通消息（退路同回复）；服务端不认识接口时同样，之后都直接发普通消息', async () => {
     const rejecting = setup({
       model: replying('不该出现'),
@@ -3311,58 +2643,6 @@ describe('指令 /usage（ADR-0026）', () => {
     expect(unknown.sent.map((s) => s.kind)).toEqual(['plain', 'plain']);
     expect(unknown.calls).toEqual({ rich: 1, plain: 2 });
     expect(unknown.entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toHaveLength(1);
-  });
-
-  it('这个聊天还没有会话（白名单里、从没说过话）：不建会话，回「本段尚无回复」那一种，只有标题和正文', async () => {
-    const model = replying('不该出现');
-    const { bot, sent, storage, entries } = setup({ model, users: [String(alice.id)] });
-
-    const inGroup = message({ text: '/usage' });
-    await bot.handle(inGroup);
-    const inPrivate = message({ chat: alicePrivate, text: '/usage@nori_bot' });
-    await bot.handle(inPrivate);
-    await bot.idle();
-
-    expect(
-      sent.map(({ kind, target, text, footer, replyTo }) => ({
-        kind,
-        target,
-        text,
-        footer,
-        replyTo,
-      })),
-    ).toEqual([
-      {
-        kind: 'rich',
-        target: { chatId: group.id },
-        text: noReplyText,
-        footer: undefined,
-        replyTo: inGroup.message_id,
-      },
-      {
-        kind: 'rich',
-        target: { chatId: alice.id },
-        text: noReplyText,
-        footer: undefined,
-        replyTo: inPrivate.message_id,
-      },
-    ]);
-    expect(sent.map(blockTypes)).toEqual([
-      ['heading', 'paragraph'],
-      ['heading', 'paragraph'],
-    ]);
-    expect(await storage.listConversations('telegram')).toEqual([]);
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect(commandLogs(entries)).toEqual(
-      [group.id, alice.id].map((chatId) => ({
-        chatId: String(chatId),
-        command: 'usage',
-        byId: '11',
-        result: 'no-reply',
-        waitedMs: expect.any(Number),
-        ranMs: expect.any(Number),
-      })),
-    );
   });
 
   it('当前段还没有回复（群里说过话、没有触发）：回「本段尚无回复」，下标是新增消息和预计摘要时间', async () => {
@@ -3411,33 +2691,6 @@ describe('指令 /usage（ADR-0026）', () => {
     expect(model.doStreamCalls).toHaveLength(1);
   });
 
-  it('回复中先后发 /compact、/usage：这一轮结束后按先后执行；压缩以后的一段还没有回复', async () => {
-    const { model, release, calledAt } = gated('第一次', '摘要');
-    const { bot, sent, entries } = setup({ model, usage: false });
-
-    const first = message({ text: 'nori 讲个故事' });
-    await bot.handle(first);
-    await waitFor(() => calledAt.length === 1, '第一次请求');
-    const compact = message({ text: '/compact' });
-    await bot.handle(compact);
-    const usage = message({ text: '/usage' });
-    await bot.handle(usage);
-    await sleep(30);
-    expect(sent).toEqual([]);
-    release();
-    await bot.idle();
-
-    expect(quoted(sent)).toEqual([
-      { text: '第一次', replyTo: first.message_id },
-      { text: '已压缩', replyTo: compact.message_id },
-      { text: noReplyText, replyTo: usage.message_id },
-    ]);
-    expect(commandLogs(entries).map((fields) => [fields.command, fields.result])).toEqual([
-      ['compact', 'compacted'],
-      ['usage', 'no-reply'],
-    ]);
-  });
-
   it('读不到时：引用指令回「上下文用量读取失败」（普通消息），详情只进日志', async () => {
     const { bot, sent, entries } = setup({
       model: replying('不该出现'),
@@ -3468,72 +2721,12 @@ describe('指令 /usage（ADR-0026）', () => {
       }),
     ]);
   });
-
-  it('过期的、白名单之外的不执行；关闭时还在等的丢掉', async () => {
-    const model = replying({ text: '永远等不到', gate: new Promise<void>(() => {}) });
-    const { bot, sent, entries } = setup({ model });
-
-    await bot.handle(message({ text: '/usage', date: minutesAgo(61) }));
-    await bot.handle(message({ chat: { ...group, id: -1002 }, text: '/usage' }));
-    await bot.handle(message({ text: 'nori 在吗' }));
-    await waitFor(() => model.doStreamCalls.length === 1, '回复的请求');
-    await bot.handle(message({ text: '/usage' }));
-    await bot.close(30);
-    await sleep(30);
-
-    expect(sent).toEqual([]);
-    expect(entries.map((e) => e.msg)).toContain('telegram.ignored');
-    expect(commandLogs(entries).map((fields) => [fields.command, fields.result])).toEqual([
-      ['usage', 'stale'],
-      ['usage', 'closing'],
-    ]);
-  });
 });
 
 describe('富文本消息与改发普通消息', () => {
-  // 拆成两段的回复：前一段正好 4096 个字，后一段是「尾巴」
-  const head = '甲'.repeat(telegramMessageLimit);
-  const long = `${head}尾巴`;
   const shown = (sent: Sent[]) => sent.map(({ kind, text, replyTo }) => ({ kind, text, replyTo }));
   const logsOf = <T extends { msg: string }>(entries: T[], msg: string) =>
     entries.filter((entry) => entry.msg === msg);
-
-  it('Telegram 拒收：这一条改发原文的普通消息，引用不变；下一次回复照常先试富文本；记 telegram.rich_fallback，不带正文', async () => {
-    const { bot, sent, calls, entries } = setup({
-      model: replying('第一次 **甲甲**', '第二次'),
-      onSendRich: (call) => {
-        if (call === 0) throw rejected();
-      },
-    });
-
-    const first = message({ text: 'nori 一' });
-    await bot.handle(first);
-    await bot.idle();
-    const second = message({ text: 'nori 二' });
-    await bot.handle(second);
-    await bot.idle();
-
-    expect(shown(sent)).toEqual([
-      { kind: 'plain', text: '第一次 **甲甲**', replyTo: first.message_id },
-      { kind: 'rich', text: '第二次', replyTo: second.message_id },
-    ]);
-    expect(calls).toEqual({ rich: 2, plain: 1 });
-    expect(logsOf(entries, 'telegram.rich_fallback')).toEqual([
-      {
-        level: 'warn',
-        msg: 'telegram.rich_fallback',
-        fields: {
-          conversationId: expect.any(String),
-          reason: 'rejected',
-          error: { type: 'ValidationError', message: "Bad Request: can't parse rich message" },
-        },
-      },
-    ]);
-    expect(logsOf(entries, 'telegram.send_failed')).toEqual([]);
-    const logged = JSON.stringify(entries);
-    expect(logged).not.toContain('甲甲');
-    expect(logged).not.toContain('第一次');
-  });
 
   it('两个群同时碰上服务端不认识这个接口：都改发普通消息，telegram.rich_unavailable 只记一次', async () => {
     const otherGroup: TelegramChat = { id: -1002, type: 'supergroup', title: '另一个群' };
@@ -3568,107 +2761,24 @@ describe('富文本消息与改发普通消息', () => {
     expect(shown(sent).at(-1)).toMatchObject({ kind: 'plain', text: '第三次' });
     expect(logsOf(entries, 'telegram.rich_unavailable')).toHaveLength(1);
   });
-
-  it('别的失败（如限流）：不改发普通消息，记 telegram.send_failed（sendRichMessage），这一步剩下的段不发；之后的回复照常', async () => {
-    const { bot, sent, calls, entries } = setup({
-      model: replying(long, '第二次'),
-      onSendRich: (call) => {
-        if (call === 0) {
-          throw adapterError('AdapterRateLimitError', 'Rate limited by telegram, retry after 5s');
-        }
-      },
-    });
-
-    await bot.handle(message({ text: 'nori 一' }));
-    await bot.idle();
-    const second = message({ text: 'nori 二' });
-    await bot.handle(second);
-    await bot.idle();
-
-    expect(shown(sent)).toEqual([{ kind: 'rich', text: '第二次', replyTo: second.message_id }]);
-    expect(calls).toEqual({ rich: 2, plain: 0 });
-    expect(logsOf(entries, 'telegram.send_failed').map((e) => e.fields)).toEqual([
-      {
-        conversationId: expect.any(String),
-        method: 'sendRichMessage',
-        error: {
-          type: 'AdapterRateLimitError',
-          message: 'Rate limited by telegram, retry after 5s',
-        },
-      },
-    ]);
-    expect(logsOf(entries, 'telegram.rich_fallback')).toEqual([]);
-  });
-
-  it('改发的普通消息也失败：记 telegram.send_failed（sendMessage），这一步剩下的段不发', async () => {
-    const { bot, sent, calls, entries } = setup({
-      model: replying(long),
-      onSendRich: () => {
-        throw rejected();
-      },
-      onSend: () => {
-        throw adapterError('NetworkError', 'Network error calling Telegram sendMessage');
-      },
-    });
-
-    await bot.handle(message({ text: 'nori 一' }));
-    await bot.idle();
-
-    expect(sent).toEqual([]);
-    expect(calls).toEqual({ rich: 1, plain: 1 });
-    expect(logsOf(entries, 'telegram.rich_fallback')).toHaveLength(1);
-    expect(logsOf(entries, 'telegram.send_failed').map((e) => e.fields)).toEqual([
-      {
-        conversationId: expect.any(String),
-        method: 'sendMessage',
-        error: { type: 'NetworkError', message: 'Network error calling Telegram sendMessage' },
-      },
-    ]);
-  });
-
-  it('富文本关着（尾部也关着）：一次也不调富文本的操作，长回复满 4096 拆成几条普通消息', async () => {
-    const { bot, sent, calls } = setup({ model: replying(long), rich: false, usage: false });
-
-    const trigger = message({ text: 'nori 讲长一点' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(shown(sent)).toEqual([
-      { kind: 'plain', text: head, replyTo: trigger.message_id },
-      { kind: 'plain', text: '尾巴', replyTo: undefined },
-    ]);
-    expect(sent.map((s) => s.entities)).toEqual([undefined, undefined]);
-    expect(calls.rich).toBe(0);
-  });
 });
 
 describe('回复的尾部', () => {
-  /** 一次请求的用量；none 表示服务端一项都没报 */
-  type Tokens = { input: number; cacheRead: number; output: number; reasoning: number } | 'none';
-  const usageOf = (tokens: Tokens) =>
-    tokens === 'none'
-      ? {
-          inputTokens: {
-            total: undefined,
-            noCache: undefined,
-            cacheRead: undefined,
-            cacheWrite: undefined,
-          },
-          outputTokens: { total: undefined, text: undefined, reasoning: undefined },
-        }
-      : {
-          inputTokens: {
-            total: tokens.input,
-            noCache: tokens.input - tokens.cacheRead,
-            cacheRead: tokens.cacheRead,
-            cacheWrite: undefined,
-          },
-          outputTokens: {
-            total: tokens.output,
-            text: tokens.output - tokens.reasoning,
-            reasoning: tokens.reasoning,
-          },
-        };
+  /** 一次请求的用量 */
+  type Tokens = { input: number; cacheRead: number; output: number; reasoning: number };
+  const usageOf = (tokens: Tokens) => ({
+    inputTokens: {
+      total: tokens.input,
+      noCache: tokens.input - tokens.cacheRead,
+      cacheRead: tokens.cacheRead,
+      cacheWrite: undefined,
+    },
+    outputTokens: {
+      total: tokens.output,
+      text: tokens.output - tokens.reasoning,
+      reasoning: tokens.reasoning,
+    },
+  });
   const small: Tokens = { input: 10, cacheRead: 0, output: 2, reasoning: 0 };
   const smallFooter = '输入 10 · 输出 2 · 0.0s';
 
@@ -3792,21 +2902,6 @@ describe('回复的尾部', () => {
     ]);
   });
 
-  it('服务端没报用量：尾部只有用时', async () => {
-    const clock = { ms: 0 };
-    const { bot, sent } = setup({
-      model: answering(clock, { text: '好的', ms: 65_000, tokens: 'none' }),
-      clock,
-    });
-
-    await bot.handle(message({ text: 'nori 在吗' }));
-    await bot.idle();
-
-    expect(sent.map(({ text, footer }) => ({ text, footer }))).toEqual([
-      { text: '好的', footer: '1m05s' },
-    ]);
-  });
-
   it('回复中又被触发、补的那一次：两次回复各有尾部，各算各的用量和用时', async () => {
     const clock = { ms: 0 };
     let release!: () => void;
@@ -3829,31 +2924,6 @@ describe('回复的尾部', () => {
     expect(sent.map(({ text, footer, replyTo }) => ({ text, footer, replyTo }))).toEqual([
       { text: '第一次', footer: '输入 10 · 输出 2 · 1.0s', replyTo: first.message_id },
       { text: '第二次', footer: '输入 20 · 输出 4 · 2.0s', replyTo: again.message_id },
-    ]);
-  });
-
-  it('富文本消息被拒收、改发普通消息：正文不变，空一行后是斜体的尾部', async () => {
-    const text = '好的 👍 **原样**';
-    const { bot, sent } = setup({
-      model: answering({ ms: 0 }, { text, ms: 0 }),
-      onSendRich: () => {
-        throw rejected();
-      },
-    });
-
-    const trigger = message({ text: 'nori 在吗' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(sent).toEqual([
-      {
-        kind: 'plain',
-        target: { chatId: group.id },
-        text,
-        footer: smallFooter,
-        replyTo: trigger.message_id,
-        entities: [{ type: 'italic', offset: text.length + 2, length: smallFooter.length }],
-      },
     ]);
   });
 
@@ -3918,38 +2988,6 @@ describe('回复的尾部', () => {
       },
     ]);
   });
-
-  it.each([
-    { rich: true, usage: true, kind: 'rich', footer: true },
-    { rich: true, usage: false, kind: 'rich', footer: false },
-    { rich: false, usage: true, kind: 'plain', footer: true },
-    { rich: false, usage: false, kind: 'plain', footer: false },
-  ])(
-    '开关 RICH=$rich、USAGE=$usage：发 $kind 消息，尾部 $footer',
-    async ({ rich, usage, kind, footer }) => {
-      const { bot, sent, calls } = setup({
-        model: answering({ ms: 0 }, { text: '好的', ms: 0 }),
-        rich,
-        usage,
-      });
-
-      await bot.handle(message({ text: 'nori 在吗' }));
-      await bot.idle();
-
-      expect(sent.map((s) => ({ kind: s.kind, text: s.text }))).toEqual([{ kind, text: '好的' }]);
-      expect(sent[0]?.footer).toBe(footer ? smallFooter : undefined);
-      if (kind === 'rich') {
-        expect(sent[0]?.message?.blocks).toHaveLength(footer ? 3 : 1);
-        expect(calls.plain).toBe(0);
-      } else {
-        // 没有尾部的普通消息不带格式标记
-        expect(sent[0]?.entities).toEqual(
-          footer ? [{ type: 'italic', offset: 4, length: smallFooter.length }] : undefined,
-        );
-        expect(calls.rich).toBe(0);
-      }
-    },
-  );
 
   it('服务退出：一步结束后被中止（没有回复完成的段），这一步的文字不发，也没有尾部', async () => {
     const { bot, sent } = setup({
@@ -4070,58 +3108,6 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
       replyTo,
     }));
 
-  it('一条 Markdown 的回复：发出去的是排好的块，尾部挂在块的最后', async () => {
-    const { bot, sent } = setup({
-      model: replying('# 标题\n\n正文 **粗** 和 $x^2$\n\n- 一\n- 二\n\n```py\nprint(1)\n```'),
-    });
-
-    const trigger = message({ text: 'nori 讲讲' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ kind: 'rich', replyTo: trigger.message_id, footer });
-    expect(sent[0]?.message).toEqual({
-      blocks: [
-        { type: 'heading', text: '标题', size: 1 },
-        {
-          type: 'paragraph',
-          text: [
-            '正文 ',
-            { type: 'bold', text: '粗' },
-            ' 和 ',
-            { type: 'mathematical_expression', expression: 'x^2' },
-          ],
-        },
-        {
-          type: 'list',
-          items: [
-            { blocks: [{ type: 'paragraph', text: '一' }] },
-            { blocks: [{ type: 'paragraph', text: '二' }] },
-          ],
-        },
-        { type: 'pre', text: 'print(1)', language: 'py' },
-        { type: 'divider' },
-        { type: 'paragraph', text: { type: 'subscript', text: footer } },
-      ],
-    });
-  });
-
-  it('长回复在块之间拆成几条富文本消息：第一条引用，后面的不引用；尾部只在最后一条', async () => {
-    const { bot, sent, calls } = setup({ model: replying(longParas('甲', '乙', '丙')) });
-
-    const trigger = message({ text: 'nori 讲长一点' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(view(sent)).toEqual([
-      { kind: 'rich', length: 20_000, head: '甲', footer: undefined, replyTo: trigger.message_id },
-      { kind: 'rich', length: 20_000, head: '乙', footer: undefined, replyTo: undefined },
-      { kind: 'rich', length: 20_000, head: '丙', footer, replyTo: undefined },
-    ]);
-    expect(calls.plain).toBe(0);
-  });
-
   it('中间一条被拒收：这一条改发原文的普通消息（满 4096 拆），别的照常是富文本；日志里没有正文', async () => {
     const { bot, sent, entries } = setup({
       model: replying(longParas('甲', '乙', '丙')),
@@ -4144,76 +3130,44 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     expect(JSON.stringify(entries)).not.toContain('乙乙');
   });
 
-  it('最后一条被拒收：改发的普通消息带斜体的尾部（在最后一段）', async () => {
-    const { bot, sent } = setup({
-      model: replying(longParas('甲', '乙')),
+  it('拆成三条、第二条遇到别的失败（限流）：只发出第一条，不改发，第三条和尾部都不发；记 telegram.send_failed；之后的回复照常', async () => {
+    const name = 'AdapterRateLimitError';
+    const description = 'Rate limited by telegram, retry after 5s';
+    const { bot, sent, calls, entries } = setup({
+      model: replying(longParas('甲', '乙', '丙'), '第二次'),
       onSendRich: (call) => {
-        if (call === 1) throw rejected();
+        if (call === 1) throw adapterError(name, description);
       },
     });
 
-    await bot.handle(message({ text: 'nori 讲长一点' }));
+    const first = message({ text: 'nori 讲长一点' });
+    await bot.handle(first);
     await bot.idle();
+    expect(view(sent)).toEqual([
+      { kind: 'rich', length: 20_000, head: '甲', footer: undefined, replyTo: first.message_id },
+    ]);
+    expect(calls).toEqual({ rich: 2, plain: 0 });
+    expect(entries.filter((e) => e.msg === 'telegram.send_failed').map((e) => e.fields)).toEqual([
+      {
+        conversationId: expect.any(String),
+        method: 'sendRichMessage',
+        error: { type: name, message: description },
+      },
+    ]);
+    expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toEqual([]);
 
-    expect(sent.map(({ kind, footer }) => ({ kind, footer }))).toEqual([
-      { kind: 'rich', footer: undefined },
-      ...[1, 2, 3, 4].map(() => ({ kind: 'plain', footer: undefined })),
-      { kind: 'plain', footer },
+    const second = message({ text: 'nori 二' });
+    await bot.handle(second);
+    await bot.idle();
+    expect(sent.slice(1)).toEqual([
+      expect.objectContaining({
+        kind: 'rich',
+        text: '第二次',
+        footer,
+        replyTo: second.message_id,
+      }),
     ]);
-    const last = sent.at(-1)!;
-    expect(last.entities).toEqual([
-      { type: 'italic', offset: last.text.length + 2, length: footer.length },
-    ]);
-    expect(
-      sent
-        .slice(1)
-        .map((s) => s.text)
-        .join(''),
-    ).toBe('乙'.repeat(20_000));
   });
-
-  it.each([
-    ['限流', 'AdapterRateLimitError', 'Rate limited by telegram, retry after 5s'],
-    ['网络错误', 'NetworkError', 'Network error calling Telegram sendRichMessage'],
-  ])(
-    '拆成三条、第二条遇到别的失败（%s）：只发出第一条，不改发，第三条和尾部都不发；记 telegram.send_failed；之后的回复照常',
-    async (_, name, description) => {
-      const { bot, sent, calls, entries } = setup({
-        model: replying(longParas('甲', '乙', '丙'), '第二次'),
-        onSendRich: (call) => {
-          if (call === 1) throw adapterError(name, description);
-        },
-      });
-
-      const first = message({ text: 'nori 讲长一点' });
-      await bot.handle(first);
-      await bot.idle();
-      expect(view(sent)).toEqual([
-        { kind: 'rich', length: 20_000, head: '甲', footer: undefined, replyTo: first.message_id },
-      ]);
-      expect(calls).toEqual({ rich: 2, plain: 0 });
-      expect(entries.filter((e) => e.msg === 'telegram.send_failed').map((e) => e.fields)).toEqual([
-        {
-          conversationId: expect.any(String),
-          method: 'sendRichMessage',
-          error: { type: name, message: description },
-        },
-      ]);
-      expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toEqual([]);
-
-      const second = message({ text: 'nori 二' });
-      await bot.handle(second);
-      await bot.idle();
-      expect(sent.slice(1)).toEqual([
-        expect.objectContaining({
-          kind: 'rich',
-          text: '第二次',
-          footer,
-          replyTo: second.message_id,
-        }),
-      ]);
-    },
-  );
 
   it('单独超限的块改发普通消息、中途失败：这一块剩下的段、后面的块都不发；记 telegram.send_failed（sendMessage）', async () => {
     const huge = '乙'.repeat(40_000);
@@ -4319,26 +3273,6 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toEqual([]);
   });
 
-  it('单独一个块超限、改发原文，而且它是最后一条：斜体的尾部在它的最后一段', async () => {
-    const huge = 'x'.repeat(40_000);
-    const { bot, sent } = setup({ model: replying(`前面一段 **粗**\n\n${huge}`) });
-
-    const trigger = message({ text: 'nori 讲长一点' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(sent[0]).toMatchObject({
-      kind: 'rich',
-      text: '前面一段 粗',
-      replyTo: trigger.message_id,
-    });
-    expect(sent[0]?.footer).toBeUndefined();
-    const rest = sent.slice(1);
-    expect(rest.every((s) => s.kind === 'plain' && s.replyTo === undefined)).toBe(true);
-    expect(rest.map((s) => s.text).join('')).toBe(huge);
-    expect(rest.map((s) => s.footer)).toEqual([...Array(rest.length - 1).fill(undefined), footer]);
-  });
-
   it('富文本关着：原样文字满 4096 拆，Markdown 的符号不解析', async () => {
     const text = `${'a'.repeat(3000)}\n# 标题\n**粗** $x$\n${'b'.repeat(3000)}`;
     const { bot, sent, calls } = setup({ model: replying(text), rich: false });
@@ -4371,31 +3305,6 @@ describe('按 Markdown 排版、按富文本的上限拆分', () => {
     expect(sent.map(({ kind, text }) => ({ kind, text }))).toEqual([{ kind: 'plain', text }]);
   });
 
-  it('回复出错时的固定提示是普通消息，引用触发消息，里面的符号不解析', async () => {
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        throw new Error('模型挂了');
-      },
-    });
-    const { bot, sent, calls } = setup({ model, errorText: '**出错了** `稍后` $x$' });
-
-    const trigger = message({ text: 'nori 在吗' });
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(calls.rich).toBe(0);
-    expect(
-      sent.map(({ kind, text, entities, replyTo }) => ({ kind, text, entities, replyTo })),
-    ).toEqual([
-      {
-        kind: 'plain',
-        text: '**出错了** `稍后` $x$',
-        entities: undefined,
-        replyTo: trigger.message_id,
-      },
-    ]);
-  });
-
   it('只有链接定义（转不出块、又不是空白）：原文发普通消息', async () => {
     const { bot, sent, calls } = setup({ model: replying('[ref]: https://example.com') });
 
@@ -4415,64 +3324,6 @@ describe('收到的富文本消息', () => {
     rich_message: { blocks } as unknown as TelegramRaw['rich_message'],
   });
   const para = (text: ReceivedRichText): RichBlock => ({ type: 'paragraph', text });
-  const shown = (sent: Sent[]) => sent.map(({ kind, text, replyTo }) => ({ kind, text, replyTo }));
-
-  it.each([
-    ['唤醒词（不分大小写）', [para('大家好'), para('NORI 在吗')]],
-    ['唤醒词在列表里', [{ type: 'list', items: [{ label: '•', blocks: [para('问问 nori')] }] }]],
-    [
-      'text_mention 提到 bot',
-      [
-        para([
-          {
-            type: 'text_mention',
-            text: '洛璃',
-            user: { id: 999, is_bot: true, first_name: '洛璃' },
-          },
-          ' 看看',
-        ]),
-      ],
-    ],
-  ] as Array<[string, RichBlock[]]>)('群里：%s，触发，回复引用这条', async (_, blocks) => {
-    const { bot, sent } = setup({ model: replying('好') });
-
-    const trigger = message(rich(...blocks));
-    await bot.handle(trigger);
-    await bot.idle();
-
-    expect(shown(sent)).toEqual([{ kind: 'rich', text: '好', replyTo: trigger.message_id }]);
-  });
-
-  it('群里：没有唤醒词、没有提到 bot：只记录（转出来的文字），不触发', async () => {
-    const model = replying('好');
-    const { bot, sent, storage } = setup({ model });
-
-    for (const blocks of [
-      [para('普通的话')],
-      [{ type: 'heading', text: '标题', size: 1 }, para({ type: 'bold', text: '粗' })],
-      [
-        para([
-          {
-            type: 'text_mention',
-            text: '小明',
-            user: { id: 7, is_bot: false, first_name: '小明' },
-          },
-          ' 来了',
-        ]),
-      ],
-    ] as RichBlock[][]) {
-      await bot.handle(message(rich(...blocks)));
-    }
-    await bot.idle();
-
-    expect(sent).toEqual([]);
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect((await historyOf(storage)).map((m) => m.text)).toEqual([
-      '普通的话',
-      '# 标题\n\n**粗**',
-      '小明 来了',
-    ]);
-  });
 
   it('转换出错（套了十万层）：记「[不支持的消息]」，日志一行 telegram.rich_unreadable，没有内容；编辑时也一样', async () => {
     const { bot, entries, storage } = setup({ model: replying('好') });

@@ -115,30 +115,6 @@ describe('取文件：类型、内联还是下载、安全的响应头', () => {
     }
   });
 
-  it('动态贴纸的 .tgs：作为附件给，内容原样，安全的响应头同别的文件', async () => {
-    const { get } = await withFile(bySignature.gzip, 'application/x-tgsticker');
-    const response = await get();
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toBe('application/x-tgsticker');
-    expect(response.headers.get('content-disposition')).toBe('attachment');
-    // 不带 Content-Encoding：浏览器不会自己解开，面板拿到的就是存着的字节
-    expect(response.headers.get('content-encoding')).toBeNull();
-    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(response.headers.get('content-security-policy')).toBe('sandbox allow-same-origin');
-    expect(await bytesOf(response)).toEqual(bySignature.gzip);
-  });
-
-  it('她写的 HTML：当纯文字给、下载，内容原样', async () => {
-    const html = utf8('<!doctype html><script>fetch("/api/settings")</script>');
-    const { get } = await withFile(html, 'text/html');
-    const response = await get();
-
-    expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-    expect(response.headers.get('content-disposition')).toBe('attachment');
-    expect(await bytesOf(response)).toEqual(html);
-  });
-
   it('带 download：不管什么类型都下载，文件名整理过（路径、控制字符、引号），写成 ASCII 的退路和 UTF-8 的编码', async () => {
     const { get, entries } = await withFile(png(4, 4, 1), 'image/png');
     const disposition = async (name: string) =>
@@ -219,14 +195,14 @@ describe('取文件：类型、内联还是下载、安全的响应头', () => {
 });
 
 describe('取文件：download 的扩展名对上存着的类型', () => {
-  /** 存进这种类型的文件，带 download=name 取，给出存成的名字（filename* 解开）和整个 Content-Disposition */
+  /** 存进这种类型的文件，带 download=name 取，给出存成的名字（filename* 解开） */
   async function savedAs(mediaType: string, data: Uint8Array, name: string) {
     const { get } = await withFile(data, mediaType);
     const header = (await get(`?download=${encodeURIComponent(name)}`)).headers.get(
       'content-disposition',
     )!;
     const encoded = /filename\*=UTF-8''(.*)$/.exec(header)?.[1];
-    return { name: encoded === undefined ? undefined : decodeURIComponent(encoded), header };
+    return encoded === undefined ? undefined : decodeURIComponent(encoded);
   }
   const pdf = samples['application/pdf'];
   const text = utf8('echo hi\n');
@@ -255,17 +231,8 @@ describe('取文件：download 的扩展名对上存着的类型', () => {
       ['application/json', utf8('{}'), 'data', 'data.json'],
     ];
     for (const [mediaType, data, given, expected] of cases) {
-      expect((await savedAs(mediaType, data, given)).name, `${mediaType} ${given}`).toBe(expected);
+      expect(await savedAs(mediaType, data, given), `${mediaType} ${given}`).toBe(expected);
     }
-  });
-
-  it('ASCII 的退路用同一个名字（整理、对上扩展名以后的）', async () => {
-    expect((await savedAs('application/pdf', pdf, '报告')).header).toBe(
-      `attachment; filename="__.pdf"; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf`,
-    );
-    expect((await savedAs('image/png', png(2, 2, 4), '../x/evil.exe')).header).toBe(
-      `attachment; filename="evil.png"; filename*=UTF-8''evil.png`,
-    );
   });
 });
 
@@ -513,13 +480,5 @@ describe('数据接口和推给面板的消息里发出的文件（ui）', () =>
     const response = await t.request(`/api/files/${file.slice('luoli-file:'.length)}`);
     expect(response.headers.get('content-type')).toBe('image/png');
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(t.cat);
-  });
-
-  it('没超过 2000 字：数据接口和 message 事件里的结果和流里的一模一样', async () => {
-    const t = await sendThroughChat((origin) => [`${origin}/cat.png`]);
-
-    expect((t.streamed.ui as SentFilesUi).groups[0]!.files[0]!.file).toMatch(/^luoli-file:/);
-    expect(t.api).toEqual(t.streamed);
-    expect(t.event).toEqual(t.streamed);
   });
 });

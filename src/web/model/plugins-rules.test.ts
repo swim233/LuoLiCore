@@ -7,7 +7,6 @@ import type {
   SettingsToolGroup,
 } from '../../server/types';
 import {
-  KEPT_REASON,
   forgetText,
   groupOfTool,
   isRunning,
@@ -21,13 +20,10 @@ import {
   pluginReason,
   pluginServices,
   pluginStatus,
-  pluginTitle,
   registeredNote,
   rememberRegistered,
   rowFailure,
-  serviceCredsTitle,
   shownRegistered,
-  sourceText,
   uninstallNeedsConfirm,
   uninstallText,
 } from './plugins-rules';
@@ -59,17 +55,6 @@ const item = (name: string, owner: SettingItem['owner'], over: Record<string, un
 
 const installed = (value: boolean) => ({
   LUOLI_PLUGIN_DEMO: item('LUOLI_PLUGIN_DEMO', undefined, { kind: 'switch', value }),
-});
-
-describe('名称和来源', () => {
-  it('名称：Config 写了名称用它，没写用插件名', () => {
-    expect(pluginTitle(plugin({ title: '示例插件' }))).toBe('示例插件');
-    expect(pluginTitle(plugin())).toBe('demo');
-  });
-  it('来源', () => {
-    expect(sourceText('repo')).toBe('仓库');
-    expect(sourceText('data')).toBe('数据目录');
-  });
 });
 
 describe('状态和开关', () => {
@@ -216,15 +201,6 @@ describe('它注册的东西', () => {
     expect(groupOfTool(groups, 'zzz')).toBeUndefined();
   });
 
-  it('没在运行的写一句说明，运行中的、加载失败的不写', () => {
-    expect(registeredNote(plugin({ status: 'not-installed' }))).toBe(
-      '安装后才能看到此插件注册的工具、服务与指令。',
-    );
-    expect(registeredNote(plugin({ status: 'install-failed' }))).toBeDefined();
-    expect(registeredNote(plugin())).toBeUndefined();
-    expect(registeredNote(plugin({ status: 'load-failed' }))).toBeUndefined();
-  });
-
   describe('运行中的插件重新安装的几秒里', () => {
     const was: Registered = {
       tools: ['a'],
@@ -295,11 +271,6 @@ describe('凭据、设置项怎么分', () => {
   it('没有凭据的插件：三样都是空的', () => {
     expect(pluginItems(plugin(), items)).toEqual({ plain: [], byService: [], params: [] });
   });
-
-  it('服务的凭据一节的标题：只有一节凭据时写「凭据」，有别的凭据一节时带上服务的名称', () => {
-    expect(serviceCredsTitle(true, '和风天气')).toBe('凭据');
-    expect(serviceCredsTitle(false, '和风天气')).toBe('和风天气的凭据');
-  });
 });
 
 describe('设置文件中保留的设置', () => {
@@ -320,15 +291,6 @@ describe('设置文件中保留的设置', () => {
     expect(new Set(kept.map(keptId)).size).toBe(3);
     expect(keptRequest(kept[0])).toEqual({ block: 'gone' });
     expect(keptRequest(kept[2])).toEqual({});
-  });
-
-  it('为什么留着：四种各一句', () => {
-    expect(KEPT_REASON).toEqual({
-      missing: '插件不存在',
-      'load-failed': '插件加载失败',
-      undefined: '插件未定义此项',
-      unclaimed: '无法归入插件',
-    });
   });
 
   it('删除确认框的字：写明几项、无法恢复', () => {

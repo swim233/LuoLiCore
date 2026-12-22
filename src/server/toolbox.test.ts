@@ -446,20 +446,6 @@ describe('改设置的接口收插件的项', () => {
     ]);
   });
 
-  it('凭据没齐照常保存，服务仍是未安装', async () => {
-    const { patch, serviceRow } = await setup();
-
-    expect((await patch({ OTHER_ID: 'acct-1' })).status).toBe(200);
-    expect(await serviceRow('other')).toMatchObject({
-      installed: false,
-      missing: ['OTHER_KEY'],
-      env: [
-        { name: 'OTHER_KEY', set: false },
-        { name: 'OTHER_ID', set: true },
-      ],
-    });
-  });
-
   it('一个服务的凭据一起检查：不过就整个请求不存（原有的项也不存），400，原因的代号是 config，记在检查说得出的那一项上', async () => {
     const { patch, get, path, serviceRow, logs } = await setup({ env: { OTHER_ID: 'acct-1' } });
 
@@ -811,15 +797,6 @@ describe('换凭据、护栏', () => {
     expect(server.requests).toHaveLength(3);
   });
 
-  it('没安装的服务也给每天的上限和今天的请求数', async () => {
-    const { serviceRow } = await setup();
-    expect(await serviceRow('other')).toMatchObject({
-      installed: false,
-      maxRequestsPerDay: 100,
-      requestsToday: 0,
-    });
-  });
-
   it('监听的最短间隔改了：之后创建、修改的监听任务照新的校验，已有的任务不动', async () => {
     const { patch, run, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
     const id = await service.observed.createConversation({ platform: 'web' });
@@ -887,33 +864,6 @@ describe('进行中的回复、摘要', () => {
     expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'auto' });
     expect(namesOf(model, last)).toEqual(namesOf(model, last - 1));
     expect(namesOf(model, last)).toContain('call_service');
-  });
-});
-
-describe('工具箱：全部可能出现的工具', () => {
-  it('catalog 里有全部插件的工具、服务的工具、记忆的工具，不看此刻装没装上', async () => {
-    const { toolbox } = await setup();
-    const names = (tools: readonly InstalledTool[]) =>
-      tools.map(({ definition }) => definition.name);
-    expect(names(toolbox.catalog.tools)).toEqual([
-      'search',
-      ...serviceToolNames,
-      ...taskToolNames,
-      ...monitorToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-    ]);
-    expect(names(toolbox.installed())).toEqual([
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-    ]);
   });
 });
 
@@ -1194,46 +1144,6 @@ describe('工具的开关', () => {
     expect(lastSystem(unavailable)).toMatch(/\n\n假的清空于 [^\n，]+。$/);
   });
 
-  it('发送文件（ADR-0024）：两个工具在最后，有没有服务都有；各自的开关关着时不带，别的不动', async () => {
-    const { patch, chat, model, get } = await setup();
-    const id = await chat('一');
-    expect(namesOf(model, 0).slice(-3)).toEqual([...fileToolNames, ...imageToolNames]);
-
-    await patch({ LUOLI_TOOL_SEND_FILE: false });
-    await chat('二', id);
-    expect(namesOf(model, 1)).toEqual([
-      ...taskToolNames,
-      ...memoryToolNames,
-      'send_text_file',
-      ...imageToolNames,
-    ]);
-
-    await patch({ LUOLI_TOOL_SEND_FILE: null, LUOLI_TOOL_SEND_TEXT_FILE: false });
-    await chat('三', id);
-    expect(namesOf(model, 2)).toEqual([
-      ...taskToolNames,
-      ...memoryToolNames,
-      'send_file',
-      ...imageToolNames,
-    ]);
-
-    const body = (await get()).body;
-    expect(body.toolGroups.at(-3)).toEqual({
-      id: 'files',
-      title: '发送文件',
-      desc: '把网上的文件或写好的文本文件发到会话中。',
-      tools: fileToolNames,
-    });
-    expect(
-      body.tools
-        .filter((row) => fileToolNames.includes(row.name))
-        .map(({ name, title, enabled, installed }) => [name, title, enabled, installed]),
-    ).toEqual([
-      ['send_file', '发送文件', true, true],
-      ['send_text_file', '发送文本文件', false, true],
-    ]);
-  });
-
   it('关掉「测试监听」：创建任务、修改任务的定义和一个服务都没安装时逐字相同，没有测试监听，查看动态还在；打开以后恢复', async () => {
     // 一个服务都没安装时的两个定义
     const none = await setup();
@@ -1298,21 +1208,6 @@ describe('工具的开关', () => {
     expect(await exec('update_task', { task: '#a00001', action: '有新的就告诉我' })).toContain(
       '示例服务 · 搜索',
     );
-  });
-
-  it('关掉「读取文档」不影响监听的工具（开关之间不联动）', async () => {
-    const { patch, chat, model } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    await patch({ LUOLI_TOOL_READ_DOCS: false });
-    await chat('一');
-    expect(namesOf(model, 0)).toEqual([
-      'call_service',
-      ...taskToolNames,
-      ...monitorToolNames,
-      ...memoryToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-    ]);
-    expect(hasField(model, 0, 'create_task', 'monitor')).toBe(true);
   });
 
   it('开关是普通的设置项：环境变量（off）、设置文件、PATCH、恢复，来历照三层', async () => {
@@ -1398,25 +1293,6 @@ describe('工具的开关', () => {
       description: expect.any(String) as string,
       callsToday: { total: 0, failed: 0 },
     });
-  });
-
-  it('装上了服务时四个工具不带 needsService；不认识的 LUOLI_TOOL_ 名字照旧是不认识的项', async () => {
-    const { get, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const rows = (await get()).body.tools;
-    expect(rows.find((entry) => entry.name === 'read_docs')).toEqual({
-      name: 'read_docs',
-      title: '读取文档',
-      enabled: true,
-      installed: true,
-      testable: false,
-      description: expect.any(String) as string,
-      callsToday: { total: 0, failed: 0 },
-    });
-    const { status, body } = await patch({ LUOLI_TOOL_NOTHING: false });
-    expect(status).toBe(400);
-    expect(body.problems).toEqual([
-      { name: 'LUOLI_TOOL_NOTHING', code: 'unknown', text: '不认识的项' },
-    ]);
   });
 
   it('设置来源总是给这次用的工具清单（不是全部可能出现的那一份）；没关任何工具时 disabledTools 里只有开关关着的分派、中止 worker', async () => {

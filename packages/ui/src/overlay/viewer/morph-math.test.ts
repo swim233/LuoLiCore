@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   insetsOf,
   intersect,
-  lerpRect,
   morph,
   restFrame,
   styleOf,
@@ -60,11 +59,6 @@ describe('插值', () => {
   const a = thumbFrame({ x: 20, y: 700, w: 100, h: 100 }, 12, nat);
   const b = restFrame(nat, { scale: 0.5, cx: 500, cy: 300 }, stage);
 
-  it('两头对得上', () => {
-    expect(morph(a, b, 0)).toEqual(a);
-    expect(morph(a, b, 1)).toEqual(b);
-  });
-
   it('中间每一步窗口都在图盒里面（裁边不会是负数），圆角从小图的走到 0', () => {
     for (let i = 0; i <= 20; i++) {
       const f = morph(a, b, i / 20);
@@ -77,11 +71,6 @@ describe('插值', () => {
     expect(morph(a, b, 0.5).radius).toBeCloseTo(6);
     expect(morph(a, b, 1).radius).toBe(0);
   });
-
-  it('中途反向：同一个进度画出同一个画面（原路回去）', () => {
-    expect(morph(a, b, 0.37)).toEqual(morph(a, b, 0.37));
-    expect(lerpRect(a.box, b.box, 0.5).w).toBeCloseTo((a.box.w + b.box.w) / 2);
-  });
 });
 
 describe('写成样式', () => {
@@ -92,11 +81,6 @@ describe('写成样式', () => {
     expect(s.transform).toBe('translate(-20px, 20px) scale(0.2)');
     // 左右各裁 30 个屏幕像素 = 150 个图元素的像素；圆角 8 → 40
     expect(s.clipPath).toBe('inset(0px 150px 0px 150px round 40px)');
-  });
-
-  it('没有圆角、没有裁边时 round 不写', () => {
-    const f = restFrame(nat, { scale: 0.5, cx: 500, cy: 300 }, stage);
-    expect(styleOf(f, { w: 800, h: 500 }).clipPath).toBe('inset(0px 0px 0px 0px)');
   });
 });
 

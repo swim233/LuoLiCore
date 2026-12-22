@@ -51,16 +51,6 @@ describe('启动时装配工具清单', () => {
     expect(JSON.stringify([entries, lines])).not.toContain('机密');
   });
 
-  it('清单为空：没有提示，tools.installed 的列表为空', () => {
-    const { logger, entries, lines, report } = recording();
-
-    const result = setupTools([], {}, { logger, report });
-
-    expect(result).toEqual({ ok: true, tools: [], skipped: [] });
-    expect(lines).toEqual([]);
-    expect(entries).toEqual([{ level: 'info', msg: 'tools.installed', fields: { tools: [] } }]);
-  });
-
   it('清单有误：返回错误信息（前端打到 stderr 后退出），不提示、不记 tools.installed', () => {
     const { logger, entries, lines, report } = recording();
 

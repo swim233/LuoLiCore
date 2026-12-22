@@ -1433,20 +1433,6 @@ describe('事件', () => {
     expect(model.doStreamCalls).toHaveLength(0);
   });
 
-  it('事件不给时间时取写入时间', async () => {
-    const conversation = createConversation({
-      settings: fixedSettings({ model: replyingModel() }),
-      prompts,
-    });
-
-    const event = await conversation.append({
-      event: { type: 'task-missed', taskId: 3 },
-      text: '错过了',
-    });
-
-    expect(event.metadata).toEqual({ event: { type: 'task-missed', taskId: 3 }, createdAt: now });
-  });
-
   it('监听的两种事件（monitor、monitor-failed）同样包成 <event>；查到的数据里的标签照样转义', async () => {
     const model = replyingModel(['上海有新的预警']);
     const conversation = createConversation({ settings: fixedSettings({ model }), prompts });

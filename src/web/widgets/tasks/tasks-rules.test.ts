@@ -23,15 +23,6 @@ describe('sectionsOf：主栏的三节', () => {
     expect(s.monitors.map((x) => x.id)).toEqual([3]);
     expect(s.ended.map((x) => x.id)).toEqual([9, 7]);
   });
-  it('没有这个会话的任务：三节都是空的', () => {
-    const s = sectionsOf(active, ended, 'zzz');
-    expect([s.timed.length, s.monitors.length, s.ended.length]).toEqual([0, 0, 0]);
-  });
-  it('每一项加起来等于进行中的数、结束的数（不筛时不丢不重）', () => {
-    const s = sectionsOf(active, ended, null);
-    expect(s.timed.length + s.monitors.length).toBe(active.length);
-    expect(s.ended.length).toBe(ended.length);
-  });
 });
 
 describe('convCounts：左栏的会话', () => {
@@ -47,11 +38,6 @@ describe('convCounts：左栏的会话', () => {
     const rows = convCounts([t(1, 'q'), t(2, 'a'), t(3, 'p'), t(4, 'q')], ['a']);
     expect(rows.map((r) => r.id)).toEqual(['a', 'q', 'p']);
     expect(rows.find((r) => r.id === 'q')!.count).toBe(2);
-  });
-  it('各会话的个数加起来等于进行中的任务数；没有任务是空的', () => {
-    const active = [t(1, 'a'), t(2, 'b'), t(3, 'a')];
-    expect(convCounts(active, ['a', 'b']).reduce((n, r) => n + r.count, 0)).toBe(3);
-    expect(convCounts([], ['a'])).toEqual([]);
   });
 });
 

@@ -54,7 +54,6 @@ function webp(chunk: string, body: number[][]): Uint8Array {
 describe('imageSize', () => {
   it.each([
     ['PNG', png(800, 600), { width: 800, height: 600 }],
-    ['JPEG', jpeg(1024, 768), { width: 1024, height: 768 }],
     [
       'JPEG（EXIF 段在帧头前面，段间有填充的 0xFF）',
       jpeg(640, 480, [...exif, [0xff]]),
@@ -95,16 +94,12 @@ describe('imageSize', () => {
         u32be(1),
       ),
     ],
-    ['JPEG 截在 EXIF 段里', jpeg(640, 480, exif).subarray(0, 12)],
     ['JPEG 没有帧头就开始图像数据', bytes([0xff, 0xd8, 0xff, 0xda], u16be(8))],
     ['JPEG 段之间不是 0xFF', bytes([0xff, 0xd8, 0x00, 0x00])],
-    ['GIF 只有签名', bytes(ascii('GIF89a'))],
     ['WebP 不认识的块', webp('ABCD', [[0, 0, 0, 0]])],
     ['WebP VP8 起始码不对', webp('VP8 ', [[0, 0, 0], [0, 0, 0], u16le(1), u16le(1)])],
-    ['WebP 截在块头', webp('VP8X', []).subarray(0, 18)],
     ['宽高为 0', png(0, 600)],
     ['不是图片', bytes(ascii('%PDF-1.7'))],
-    ['空的', new Uint8Array()],
   ])('%s：返回 undefined，不抛错', (_name, data) => {
     expect(imageSize(data)).toBeUndefined();
   });

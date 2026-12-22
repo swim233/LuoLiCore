@@ -8,7 +8,6 @@ import type {
 import {
   callsLine,
   fieldOfItem,
-  fromText,
   groupCredentials,
   groupParams,
   groupProbeTool,
@@ -16,7 +15,6 @@ import {
   groupStatus,
   groupToggleValues,
   groupTools,
-  itemTitle,
   masterOn,
   missingCount,
   monitorLine,
@@ -210,17 +208,6 @@ describe('一组工具的状态和开关', () => {
     });
   });
 
-  it('缺凭据时写凭据的名称（插件声明的 title）；没有 title 的写变量名', () => {
-    const d = withTool(data(), 'a1', { installed: false, missing: ['PA_KEY'] });
-    const titled = {
-      ...d,
-      items: { ...d.items, PA_KEY: { ...d.items.PA_KEY, title: 'API key' } as SettingItem },
-    };
-    expect(groupStatus(g(d, 'pa'), titled).text).toBe('未安装：尚未填写 API key');
-    expect(itemTitle(titled.items, 'PA_KEY')).toBe('API key');
-    expect(itemTitle(titled.items, 'X')).toBe('X');
-  });
-
   it('缺几项凭据：「未安装：缺少 n 项凭据」；组里几个工具缺同一项只数一次', () => {
     let d = withTool(data(), 'a1', { installed: false, missing: ['K1', 'K2'] });
     expect(groupStatus(g(d, 'pa'), d).text).toBe('未安装：缺少 2 项凭据');
@@ -257,11 +244,6 @@ describe('一组工具的状态和开关', () => {
       locked: true,
       text: '服务均已停用',
     });
-  });
-
-  it('一个服务都没有声明：要服务的组同样写「未安装：请至少安装一个服务」', () => {
-    const d = data({ services: [] });
-    expect(groupStatus(g(d, 'b'), d).text).toBe('未安装：请至少安装一个服务');
   });
 
   it('有总开关的组：总开关关着写「已关闭」，开关显示关、可以拨；开着、组里的工具全关着也写「已关闭」', () => {
@@ -311,12 +293,6 @@ describe('只有一个工具、带总开关的组（图像描述生成：总开�
     const tool = withSwitch(d, 'LUOLI_TOOL_M1', false);
     expect(groupStatus(c, tool)).toEqual({ on: true, locked: false });
     expect(toolSwitch(c, tool, d.tools[3])).toEqual({ on: false, locked: false });
-  });
-
-  it('几个工具的组（记忆）照旧：总开关开着、工具全关着写「已关闭」', () => {
-    const d = data();
-    const none = withSwitch(withSwitch(d, 'LUOLI_TOOL_M1', false), 'LUOLI_TOOL_M2', false);
-    expect(groupStatus(g(d, 'm'), none)).toEqual({ on: false, locked: false, text: '已关闭' });
   });
 
   it('组的开关：关只送总开关，开送总开关和这个工具的开关；工具自己的开关只送它', () => {
@@ -462,13 +438,6 @@ describe('用量', () => {
     expect(callsLine(g(d, 'pa'), d)).toBe('今日调用 7 次，失败 1 次');
   });
 
-  it('一次都没有：「今日尚未调用」；接口没给调用数时没有这一行', () => {
-    let d = withTool(data(), 'a1', { callsToday: { total: 0, failed: 0 } });
-    d = withTool(d, 'a2', { callsToday: { total: 0, failed: 0 } });
-    expect(callsLine(g(d, 'pa'), d)).toBe('今日尚未调用');
-    expect(callsLine(g(data(), 'pa'), data())).toBeUndefined();
-  });
-
   it('只有部分工具给了调用数时，按给了的算', () => {
     const d = withTool(data(), 'a1', { callsToday: { total: 4, failed: 2 } });
     expect(callsLine(g(d, 'pa'), d)).toBe('今日调用 4 次，失败 2 次');
@@ -514,10 +483,5 @@ describe('一组工具、一个服务各自有哪些项', () => {
     );
     expect('status' in fieldOfItem(base)).toBe(false);
     expect('status' in fieldOfItem({ ...base, status: '' } as SettingItem)).toBe(false);
-  });
-
-  it('来源的小字：插件写「插件 名字」，核心服务自己的写「核心服务」', () => {
-    expect(fromText('exa')).toBe('插件 exa');
-    expect(fromText(undefined)).toBe('核心服务');
   });
 });

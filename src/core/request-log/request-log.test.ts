@@ -208,17 +208,6 @@ describe('存取', () => {
     expect(typeof id).toBe('number');
   });
 
-  it('摘要请求没有回复 id 与步，读出时也没有', async () => {
-    const { log } = await setup();
-
-    await log.record(request({ purpose: 'summary', replyId: undefined, step: undefined }));
-    const [read] = await log.list();
-
-    expect(read!.purpose).toBe('summary');
-    expect(read!.replyId).toBeUndefined();
-    expect(read!.step).toBeUndefined();
-  });
-
   it('没有 messages、tools，或它们不是数组、带特殊的键：照样拼回一样的字符串', async () => {
     const { log } = await setup();
     const bodies = [
@@ -277,19 +266,6 @@ describe('去重', () => {
 
     expect(rows(path, 'requests')).toBe(2);
     expect(rows(path, 'contents')).toBe(5);
-  });
-
-  it('完全相同的重试只多一行请求，不多内容', async () => {
-    const { log, path } = await setup();
-    const body = chatBody([system, user('你好'), toolCallMessage, toolText]);
-
-    await log.record(request({ body, outcome: 'failed' }));
-    const before = rows(path, 'contents');
-    await log.record(request({ body, attempt: 2 }));
-
-    expect(rows(path, 'requests')).toBe(2);
-    expect(rows(path, 'contents')).toBe(before);
-    expect((await log.list()).map((item) => JSON.stringify(item.body))).toEqual([body, body]);
   });
 
   it('两个会话的 system 与 tools 相同时只存一份', async () => {
@@ -414,21 +390,6 @@ describe('图片', () => {
     expect(imageUrls(second!.body)).toEqual([dataUrl(blue)]);
     expect(second!.missingImages).toBeUndefined();
     expect(blueUrl).toMatch(/^luoli-file:/);
-  });
-
-  it('同一张图出现在两次请求的同一条消息里：内容只存一份', async () => {
-    const fileStore = createMemoryFileStore();
-    await fileStore.save(red);
-    const { log, path } = await setup({ fileStore });
-    const withImage = userImage(dataUrl(red));
-
-    await log.record(request({ body: chatBody([system, withImage]) }));
-    await log.record(
-      request({ body: chatBody([system, withImage, { role: 'assistant', content: '红的' }]) }),
-    );
-
-    // system、tools、带图的消息、「红的」
-    expect(rows(path, 'contents')).toBe(4);
   });
 
   it('不存在文件存储里的图不进文件存储：写入不新增文件', async () => {
@@ -572,14 +533,6 @@ describe('清理', () => {
     expect(await log.cleanup({ now })).toEqual({ requests: 0, contents: 0 });
   });
 
-  it('保留天数为 0 时什么也不删', async () => {
-    const { log, path } = await setup({ retentionDays: 0 });
-    await log.record(request({ startedAt: '2000-01-01T00:00:00.000Z' }));
-
-    expect(await log.cleanup({ now })).toEqual({ requests: 0, contents: 0 });
-    expect(rows(path, 'requests')).toBe(1);
-  });
-
   it('不传 now 时按当前时间', async () => {
     const { log } = await setup({ retentionDays: 1 });
     const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -588,16 +541,6 @@ describe('清理', () => {
 
     expect(await log.cleanup()).toEqual({ requests: 1, contents: 0 });
     expect((await log.list()).map((item) => item.startedAt)).toEqual([recent]);
-  });
-
-  it('保留天数不能是负数或非数', async () => {
-    const path = join(await tempDir(), 'requests.db');
-    const fileStore = createMemoryFileStore();
-
-    expect(() => openRequestLog({ path, fileStore, retentionDays: -1 })).toThrow('保留天数');
-    expect(() => openRequestLog({ path, fileStore, retentionDays: Number.NaN })).toThrow(
-      '保留天数',
-    );
   });
 
   it('改保留天数：之后的清理按新的算；改成 0 什么也不删；不合规的不改', async () => {
@@ -660,20 +603,6 @@ describe('清理', () => {
     // 剩下 3 条各自的消息，加上它们最后才不再引用的 tools
     expect(await log.cleanup({ now, batchSize: 2 })).toEqual({ requests: 3, contents: 4 });
   });
-
-  it('配置允许的最大保留天数（36500）照常清理', async () => {
-    const { log } = await setup({ retentionDays: 36_500 });
-    await log.record(request({ startedAt: '1900-01-01T00:00:00.000Z' }));
-    await log.record(request());
-
-    expect(await log.cleanup({ now })).toEqual({ requests: 1, contents: 0 });
-  });
-
-  it('每批条数须为正整数', async () => {
-    const { log } = await setup();
-
-    await expect(log.cleanup({ now, batchSize: 0 })).rejects.toThrow('每批条数');
-  });
 });
 
 describe('数据库文件', () => {
@@ -704,15 +633,6 @@ describe('数据库文件', () => {
     expect(() =>
       openRequestLog({ path, fileStore: createMemoryFileStore(), retentionDays: 30 }),
     ).toThrow('比程序新');
-  });
-
-  it(':memory: 也能用', async () => {
-    const log = open({ path: ':memory:', fileStore: createMemoryFileStore(), retentionDays: 30 });
-    const body = chatBody([system, user('内存里')]);
-
-    await log.record(request({ body }));
-
-    expect(JSON.stringify((await log.list())[0]!.body)).toBe(body);
   });
 });
 

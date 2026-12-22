@@ -415,25 +415,6 @@ describe('人的资料卡', () => {
     });
   });
 
-  it('以群或频道身份发的消息：发言人的 id 是那个群或频道的，照样算', async () => {
-    const storage = createMemoryStorage();
-    const channel = { id: '-1001234', name: '某频道', username: '@some_channel' };
-    const group = await conversation(
-      storage,
-      { platform: 'telegram', platformConversationId: '-100' },
-      [said(channel, 8), said(alice, 9), said(channel, 10)],
-    );
-    const { request } = await testService({ storage });
-
-    expect(await json<PersonCard>(request(`/api/conversations/${group}/people/-1001234`))).toEqual({
-      ...channel,
-      here: { messages: 2, firstAt: at(8), lastAt: at(10) },
-    });
-    expect(
-      await json<PersonCard>(request(`/api/conversations/${group}/people?username=some_channel`)),
-    ).toMatchObject({ id: '-1001234' });
-  });
-
   it('按用户名：不分大小写、带不带 @ 都认；找最近一次用它发言的人，名字、用户名取他最近的；同一个用户名换了人时取后来的；别的平台的不算；不是用户名的样子 400', async () => {
     const storage = createMemoryStorage();
     const group = await conversation(

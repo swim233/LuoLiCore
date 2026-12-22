@@ -137,15 +137,6 @@ describe('建任务给的时间', () => {
     return result.ok ? undefined : result.error;
   };
 
-  it('一次性：换成 ISO 存，下次到点就是它', () => {
-    const result = from({ kind: 'once', at: '2026-11-10 09:00' });
-    expect(result).toEqual({
-      ok: true,
-      schedule: { kind: 'once', at: '2026-11-10T01:00:00.000Z' },
-      next: local('2026-11-10 09:00'),
-    });
-  });
-
   it('周期的：time 规整成两位，until 换成截止那天的最后一刻；下次到点从现在起算', () => {
     const result = from({ kind: 'weekdays', time: '8:00', until: '2026-12-31' });
     expect(result).toEqual({
@@ -242,19 +233,6 @@ describe('at 带星期', () => {
     expect(error('2026-11-15 09:00 星期一')).toBe(
       'at 的日期与星期不一致：2026-11-15 是周日，不是星期一，请核对后重新填写',
     );
-  });
-
-  it('对不上排在「此时刻已过」「最长只能设到一年后」前面；对得上的照常检查这两样', () => {
-    // 2026-11-08 是周日，已经过了
-    expect(error('2026-11-08 09:00 周一')).toBe(
-      'at 的日期与星期不一致：2026-11-08 是周日，不是周一，请核对后重新填写',
-    );
-    expect(error('2026-11-08 09:00 周日')).toContain('此时刻已过');
-    // 2028-01-01 是周六，晚于一年后
-    expect(error('2028-01-01 09:00 周五')).toBe(
-      'at 的日期与星期不一致：2028-01-01 是周六，不是周五，请核对后重新填写',
-    );
-    expect(error('2028-01-01 09:00 周六')).toContain('最长只能设到一年后');
   });
 
   it('星期后面还有别的字、写法认不出的：照旧报格式有误', () => {

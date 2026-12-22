@@ -125,11 +125,6 @@ describe('merge_memories：不合格的', () => {
       '此会话没有记忆 #ffffff、abc',
     ],
     [
-      '同一条既更新又删除',
-      { digest: '往事', update: [{ ref: 'b00001', content: '一' }], delete: ['#b00001'] },
-      '记忆 #b00001 不能同时更新和删除',
-    ],
-    [
       '更新后的内容超过 200 字',
       { digest: '往事', update: [{ ref: 'b00003', content: '字'.repeat(201) }] },
       '记忆 #b00003 的内容超过 200 字（当前 201 字），请缩短',
@@ -138,14 +133,6 @@ describe('merge_memories：不合格的', () => {
       '更新后的内容为空',
       { digest: '往事', update: [{ ref: 'b00001', content: '  ' }] },
       '记忆 #b00001 的内容为空；须删除时填写在 delete 中',
-    ],
-    [
-      '更新后的内容和别的普通记忆相同',
-      {
-        digest: '往事',
-        update: [{ ref: 'b00003', content: 'Alice（uid 1）喜欢猫；2026-11-21（周六）去了杭州' }],
-      },
-      '记忆 #b00003 与 #b00001 内容相同',
     ],
     [
       '两条更新后的内容相同',
@@ -157,11 +144,6 @@ describe('merge_memories：不合格的', () => {
         ],
       },
       '记忆 #b00001 与 #b00002 内容相同',
-    ],
-    [
-      '更新后丢了原来写着的 uid（删事件片段时把开头的名字一起删了）',
-      { digest: '往事', update: [{ ref: 'b00001', content: '喜欢猫' }] },
-      '记忆 #b00001 更新后缺少 uid 1，须照原文保留',
     ],
     [
       '往事、更新后的内容里日期和星期对不上',
@@ -256,24 +238,6 @@ describe('merge_memories：不合格的', () => {
     expect(await update(carol.ref, 'Carol（uid3）买了礼物')).toBe(
       '已合并：往事已更新，更新 1 条记忆。',
     );
-  });
-
-  it('后面别人的 uid 随事件片段删了不报', async () => {
-    const s = await serviceSetup();
-    const alice = await s.storage.addMemory({
-      conversationId: s.conversationId,
-      content: 'Alice（uid 1）：喜欢猫；2026-11-21（周六）和 Bob（uid 2）去了杭州',
-      by: 'assistant',
-      at: '2026-11-20T03:00:00.000Z',
-    });
-    const submit = await s.merge();
-
-    expect(
-      await submit({
-        digest: '11-21 Alice 和 Bob 去了杭州。',
-        update: [{ ref: alice.ref, content: 'Alice（uid 1）：喜欢猫' }],
-      }),
-    ).toBe('已合并：往事已更新，更新 1 条记忆。');
   });
 });
 

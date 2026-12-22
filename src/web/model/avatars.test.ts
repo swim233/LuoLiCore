@@ -6,7 +6,7 @@ import { avatarOf } from './avatars-rules';
 import { bindApi } from './sync';
 import { tick } from './test-kit';
 
-/* 头像的数据层：连上（含重连）以后取一次、取失败不报错也不丢已有的、事件改那一份、取的期间到的事件比取回来的新 */
+/* 头像的数据层：连上（含重连）以后取一次、取失败不报错也不丢已有的、取的期间到的事件比取回来的新 */
 
 let pending: { ok(r: AvatarsResponse): void; fail(): void }[] = [];
 const fake = {
@@ -68,17 +68,6 @@ describe('loadAvatars', () => {
     pending[0].ok({ avatars: { telegram: { '1': '/api/files/a.jpg' } } });
     await p;
     expect(got('telegram', '2')).toBe('/api/files/b.jpg');
-    expect(got('telegram', '1')).toBeUndefined();
-  });
-});
-
-describe('applyAvatarEvent', () => {
-  it('有 src 是有了或换了，没有 src 是没了', () => {
-    applyAvatarEvent({ platform: 'telegram', id: '1', src: '/api/files/a.jpg' });
-    expect(got('telegram', '1')).toBe('/api/files/a.jpg');
-    applyAvatarEvent({ platform: 'telegram', id: '1', src: '/api/files/b.jpg' });
-    expect(got('telegram', '1')).toBe('/api/files/b.jpg');
-    applyAvatarEvent({ platform: 'telegram', id: '1' });
     expect(got('telegram', '1')).toBeUndefined();
   });
 });

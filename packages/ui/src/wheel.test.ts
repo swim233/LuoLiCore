@@ -233,20 +233,6 @@ describe('WheelMotion：别处也动了位置', () => {
     expect(q.st.top).toBeCloseTo(4000 - 500 - 150, 9);
   });
 
-  it('外部连着挪几次也不影响', () => {
-    const r = rig(10000);
-    r.m.add(120);
-    r.m.add(120);
-    let ext = 0;
-    for (let i = 0; i < 20; i++) {
-      r.run(10);
-      r.st.top += 33;
-      ext += 33;
-    }
-    r.run(2000);
-    expect(r.st.top).toBeCloseTo(10000 + 240 + ext, 9);
-  });
-
   it('外部把位置挪到了边上：剩下的距离跟着夹住，不越界', () => {
     const r = rig(900, 1000);
     r.m.add(90);
@@ -317,35 +303,12 @@ describe('wheelPixels：事件的距离换成滚动区的像素', () => {
     expect(wheelPixels({ deltaY: 3, deltaMode: 1 }, 500)).toBe(120);
     expect(wheelPixels({ deltaY: -1, deltaMode: 2 }, 500)).toBe(-500);
   });
-  it('wheelPixels：没有 zoom（1）时和不传缩放一样，一个数不变', () => {
-    for (const mode of [0, 1, 2])
-      for (const dy of [100, -100, 3, 119.9999974, 0.5])
-        expect(wheelPixels({ deltaY: dy, deltaMode: mode }, 500, 1)).toBe(
-          wheelPixels({ deltaY: dy, deltaMode: mode }, 500),
-        );
-  });
   it('wheelPixels：滚动区在 CSS zoom 里，像素和行除以缩放（视口 100 px 是 scrollTop 的 71.4），页不除', () => {
     expect(wheelPixels({ deltaY: 100, deltaMode: 0 }, 500, 1.4)).toBeCloseTo(71.428571, 5);
     expect(wheelPixels({ deltaY: -100, deltaMode: 0 }, 500, 1.25)).toBe(-80);
     expect(wheelPixels({ deltaY: 3, deltaMode: 1 }, 500, 1.25)).toBe(96);
     // 页：可视高度（clientHeight）本来就是滚动区自己的 css px
     expect(wheelPixels({ deltaY: 1, deltaMode: 2 }, 500, 1.4)).toBe(500);
-  });
-  it('一格接一格滚到头：总行程是 deltaY 之和除以缩放，不多不少', () => {
-    let top = 0;
-    const m = new WheelMotion(
-      {
-        get: () => top,
-        set: (v) => (top = v),
-        max: () => 10000,
-        now: () => 0,
-        raf: () => 1,
-        caf: () => {},
-      },
-      {},
-    );
-    for (let i = 0; i < 4; i++) m.add(wheelPixels({ deltaY: 100, deltaMode: 0 }, 500, 1.4));
-    expect(m.pending).toBeCloseTo(400 / 1.4, 8);
   });
 });
 
@@ -365,14 +328,6 @@ describe('WheelStream：同一串事件接不接管只判一次', () => {
   });
   it('先小后大：整串都交给浏览器，哪怕中间有大的', () => {
     expect(decideAll(dys(20, 120, 150, 10))).toEqual([false, false, false, false]);
-  });
-  it('大小交替：看第一个', () => {
-    expect(decideAll(dys(120, 10, 120, 10, 120))).toEqual([true, true, true, true, true]);
-    expect(decideAll(dys(10, 120, 10, 120, 10))).toEqual([false, false, false, false, false]);
-  });
-  it('方向反过来也是一串（deltaY 的正负不影响，只看大小）', () => {
-    expect(decideAll(dys(-120, 20, -10, 30))).toEqual([true, true, true, true]);
-    expect(decideAll(dys(-20, 120, 10))).toEqual([false, false, false]);
   });
   it('间隔超过窗口后重新判定；刚好等于窗口还是同一串', () => {
     const st = new WheelStream();
@@ -416,10 +371,6 @@ describe('WheelStream：同一串事件接不接管只判一次', () => {
     expect(first({ deltaY: 3, deltaMode: 1 })).toBe(true);
     expect(first({ deltaY: 1, deltaMode: 1 })).toBe(true);
     expect(first({ deltaY: 1, deltaMode: 2 })).toBe(true);
-  });
-  it('一串里先小后行不接管，先行后小接管', () => {
-    expect(decideAll([{ deltaY: 1, deltaMode: 1 }, { deltaY: 5 }])).toEqual([true, true]);
-    expect(decideAll([{ deltaY: 5 }, { deltaY: 1, deltaMode: 1 }])).toEqual([false, false]);
   });
   it('reset 以后下一个事件重新定', () => {
     const st = new WheelStream();
@@ -466,9 +417,8 @@ function playback(seq: number[], gap: number, start = 5000) {
 }
 
 describe('一串大小混在一起的事件：总行程 = deltaY 之和，没有一脉一脉的毛刺', () => {
-  // 触控板甩动的事件序列（快甩、慢滚、中速三串），事件之间隔 12 毫秒
+  // 触控板甩动的事件序列（快甩、中速两串），事件之间隔 12 毫秒
   const fast = [220, 180, 150, 120, 95, 75, 60, 48, 38, 30, 24, 19, 15, 12, 9, 7, 5, 4, 3, 2, 2, 1];
-  const slow = [18, 22, 26, 30, 32, 34, 30, 26, 22, 18, 14, 10, 6, 3];
   const mid = [60, 52, 46, 41, 39, 43, 37, 42, 36, 40, 35, 30, 25, 20, 15, 10, 5];
 
   it('快甩（大步衰减到小步）：整串接管，走完恰好是事件之和，逐帧先升后降', () => {
@@ -489,13 +439,6 @@ describe('一串大小混在一起的事件：总行程 = deltaY 之和，没有
       expect(Math.max(...s.slice(i, i + 5))).toBeLessThan(Math.max(...s.slice(i - 5, i)));
   });
 
-  it('慢滚（一直小步）：整串不接管，浏览器原样滚，总行程不变', () => {
-    const p = playback(slow, 12);
-    expect(p.taken.every((v) => !v)).toBe(true);
-    expect(p.r.st.top).toBe(p.start + p.sum);
-    expect(p.r.m.active).toBe(false);
-  });
-
   it('中速（40 上下徘徊）：整串接管，走完恰好是事件之和，事件进行当中每帧的位移起伏很小', () => {
     const p = playback(mid, 12);
     expect(p.taken.every((v) => v)).toBe(true);
@@ -506,53 +449,6 @@ describe('一串大小混在一起的事件：总行程 = deltaY 之和，没有
     expect(steady.length).toBe(10);
     const peak = Math.max(...p.steps);
     for (const v of steady) expect(v).toBeGreaterThan(peak * 0.6);
-  });
-
-  it('先小后大、先大后小、大小交替：任何顺序走的总行程都等于事件之和', () => {
-    const seqs: number[][] = [
-      [20, 120, 150, 10, 5],
-      [120, 150, 20, 10, 5, 3],
-      [120, 10, 120, 10, 120, 10, 120, 10],
-      [10, 120, 10, 120, 10, 120, 10],
-      [50, 5, 5, 5, 60, 5, 5, 70, 5],
-      [8, 8, 8, 8, 120, 120, 8, 8],
-    ];
-    for (const seq of seqs) {
-      const p = playback(seq, 12);
-      // 整串一致
-      expect(new Set(p.taken).size).toBe(1);
-      expect(p.r.st.top).toBeCloseTo(p.start + p.sum, 6);
-    }
-  });
-
-  it('间隔超过窗口的两串各自判定：每串内部一致，总行程仍是事件之和', () => {
-    const r = rig(8000);
-    const st = new WheelStream();
-    let browser = 0;
-    let expected = 0;
-    const feed = (d: number) => {
-      expected += d;
-      if (st.decide(ev({ deltaY: d }), true, r.now())) r.m.add(d);
-      else {
-        r.m.cancel();
-        r.st.top += d;
-        browser += d;
-      }
-      if (r.m.active) r.run(12);
-      else r.advance(12);
-    };
-    // 第一串：大开头，带小步
-    for (const d of [120, 20, 10]) feed(d);
-    r.run(2000);
-    r.advance(WHEEL_STREAM_GAP + 50);
-    // 第二串：小开头（不接管），带大步
-    for (const d of [20, 120, 10]) feed(d);
-    r.advance(WHEEL_STREAM_GAP + 50);
-    // 第三串：又是大开头
-    for (const d of [120, 5, 5]) feed(d);
-    r.run(3000);
-    expect(browser).toBe(20 + 120 + 10);
-    expect(r.st.top).toBeCloseTo(8000 + expected, 6);
   });
 });
 

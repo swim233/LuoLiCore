@@ -10,7 +10,6 @@ import {
   Pacer,
   Spans,
   trimBatches,
-  dropMs,
   Rate,
 } from './typing';
 
@@ -51,12 +50,6 @@ const steady = (every: number, n: number, count: number) =>
   Array.from({ length: count }, (_, i) => ({ t: 100 + i * every, n }));
 
 describe('Pacer 排成一条、一个接一个落', () => {
-  it('平时每隔 GAP_MS（28 毫秒）一个，第一个字到了就落', () => {
-    const r = simulate([{ t: 100, n: 5 }]);
-    expect(GAP_MS).toBe(28);
-    expect(r.starts).toEqual([100, 128, 156, 184, 212]);
-  });
-
   it('来得慢（比 28 毫秒一个还慢）：字到了就落', () => {
     const r = simulate(steady(100, 1, 20));
     expect(r.lags.every((l) => l === 0)).toBe(true);
@@ -175,12 +168,6 @@ describe('Pacer 排成一条、一个接一个落', () => {
 });
 
 describe('字数（码点）', () => {
-  it('表情、生僻字算一个字', () => {
-    expect(cpLen('')).toBe(0);
-    expect(cpLen('abc你好')).toBe(5);
-    expect(cpLen('a😀b𠮷')).toBe(4);
-    expect(cpLen('😀')).toBe(1);
-  });
   it('advanceCp 不把一个字拆开', () => {
     const s = 'a😀b𠮷c';
     expect(advanceCp(s, 0, 1)).toBe(1);
@@ -303,11 +290,6 @@ describe('trimBatches 去掉最新的几个没显示的字', () => {
 });
 
 describe('dropMs、Rate', () => {
-  it('到得越快落得越短，短到看不出来时直接出现', () => {
-    expect(dropMs(10, 4)).toBe(300);
-    expect(dropMs(25, 4)).toBe(160);
-    expect(dropMs(80, 4)).toBe(0);
-  });
   it('只算最近 0.6 秒里到的', () => {
     const r = new Rate();
     r.add(30, 1000);

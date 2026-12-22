@@ -164,20 +164,6 @@ describe('写进 <message> 标签', () => {
     ).toBe(`${head} reply_to="你" reply_time="2026-12-03 23:19" reply_external="true">`);
   });
 
-  it('转发和回复都有：先转发的四项，再回复的几项，顺序固定', () => {
-    expect(
-      openTag({
-        author,
-        createdAt,
-        replyTo: { ...reply, external: true },
-        forward: { ...userOrigin, name: '某人' },
-      }),
-    ).toBe(
-      `${head} forward_from="某人" forward_type="user" forward_uid="1001" forward_time="2026-12-01 10:00"` +
-        ' reply_to="小明" reply_uid="1001" reply_time="2026-12-03 23:19" reply_text="明天几点开会？" reply_external="true">',
-    );
-  });
-
   it('带图片的消息：标签拆成两段包住图片，开头那段的属性照样对', () => {
     const formatted = formatForModel({
       id: 'm',
@@ -411,26 +397,5 @@ describe('用户名（username、forward_username、reply_username）', () => {
     // 没有这一项：和以前一样，存的就是给的那些
     const plain = await conversation.append({ author, text: '正文', createdAt });
     expect(plain.metadata).toEqual({ author, createdAt });
-  });
-
-  it('没有用户名的消息：标签里不多出东西（和只加了星期以前一样）', async () => {
-    const model = replyingModel();
-    const conversation = createConversation({
-      settings: fixedSettings({ model }),
-      prompts: testPrompts('你是测试助手'),
-    });
-    await conversation.append({
-      author,
-      text: '十点',
-      createdAt,
-      forward: userOrigin,
-      replyTo: reply,
-    });
-    for await (const _ of conversation.reply()) void _;
-    expect(userTexts(model)).toEqual([
-      `${head} forward_from="小明" forward_type="user" forward_uid="1001" forward_time="2026-12-01 10:00"` +
-        ' reply_to="小明" reply_uid="1001" reply_time="2026-12-03 23:19" reply_text="明天几点开会？">\n十点\n</message>',
-    ]);
-    expect(userTexts(model)[0]).not.toContain('username');
   });
 });

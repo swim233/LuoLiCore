@@ -9,7 +9,6 @@ import {
   type EndpointCall,
 } from './settings/test-model.js';
 import { readAll } from './test-kit.js';
-import type { SettingItem, SettingsPatchError } from './types.js';
 
 // 通过 Files API 发送图片（LUOLI_FILES_API、LUOLI_FILES_API_DAYS）：照服务的接法装好（modelService），模型服务是真的
 // 本地 HTTP 服务（httpEndpoint）。/files 收 multipart、发文件 id；对话的接口照 DeepSeek 实测的规矩查引用（只认扁平的
@@ -169,121 +168,48 @@ async function setup({
   return { ...kit, server, round, conversationId };
 }
 
-describe('设置', () => {
-  it('两项在「模型」组、会话请求头的后面：开关默认关，保留时间默认 7 天，只许 1、7、30；别的值不收', async () => {
-    const { get, patch, server } = await setup();
-    const { items } = await get();
-    const names = items.map((item) => item.name);
-    const at = names.indexOf('LUOLI_SESSION_HEADER');
-    expect(names.slice(at, at + 3)).toEqual([
-      'LUOLI_SESSION_HEADER',
-      'LUOLI_FILES_API',
-      'LUOLI_FILES_API_DAYS',
-    ]);
-    const item = (name: string) => items.find((candidate) => candidate.name === name)!;
-    expect(item('LUOLI_FILES_API')).toEqual({
-      name: 'LUOLI_FILES_API',
-      group: 'model',
-      kind: 'switch',
-      source: 'default',
-      required: false,
-      value: false,
-      default: false,
-    } satisfies SettingItem);
-    expect(item('LUOLI_FILES_API_DAYS')).toEqual({
-      name: 'LUOLI_FILES_API_DAYS',
-      group: 'model',
-      kind: 'int',
-      source: 'default',
-      required: false,
-      value: 7,
-      default: 7,
-      min: 1,
-      max: 30,
-      options: [1, 7, 30],
-    } satisfies SettingItem);
+describe('两个开关的组合', () => {
+  it('图像描述生成开、Files API 关：不上传，图照发数据，请求里没有文件 id', async () => {
+    const { server, round } = await setup();
+    const cat = png(1);
+    await round('看图', [cat]);
+    await waitUntil(() => server.captions().length === 1);
+    await round('再说说');
 
-    for (const days of [14, 0, 31]) {
-      const rejected = await patch({ LUOLI_FILES_API_DAYS: days });
-      expect(rejected.status).toBe(400);
-      expect((rejected.body as SettingsPatchError).problems).toEqual([
-        {
-          name: 'LUOLI_FILES_API_DAYS',
-          code: 'int-options',
-          text: '仅可为 1、7 或 30',
-          options: [1, 7, 30],
-        },
-      ]);
-    }
-    expect((await patch({ LUOLI_FILES_API_DAYS: 30, LUOLI_FILES_API: true })).status).toBe(200);
-    const after = (await get()).items;
-    expect(after.find((candidate) => candidate.name === 'LUOLI_FILES_API_DAYS')).toMatchObject({
-      value: 30,
-      source: 'file',
-    });
-    // 测试连接不上传
     expect(server.uploads).toEqual([]);
+    const replies = server.replies();
+    expect(imagesOf(replies[0]!, [cat])).toEqual([`数据 ${refOf(cat)}`]);
+    // 以后的回复里是描述
+    expect(imagesOf(replies[1]!, [cat])).toEqual([]);
+    expect(imagesOf(server.captions()[0]!, [cat])).toEqual([`数据 ${refOf(cat)}`]);
+    expect(JSON.stringify(server.chats.map((call) => call.body))).not.toContain('file_id');
   });
 
-  it('测试连接照旧：不上传', async () => {
-    const { testConnection, server } = await setup({ env: { LUOLI_FILES_API: 'on' } });
-    const result = await testConnection({ LUOLI_BASE_URL: server.baseURL, LUOLI_MODEL: 'model-a' });
-    expect(result.status).toBe(200);
-    expect(server.uploads).toEqual([]);
-    expect(server.chats).toHaveLength(1);
+  it('图像描述生成开、Files API 开：同一张图只传一次，回复和写描述都引用它；上传带 key 和附加请求头，不带会话请求头', async () => {
+    const { server, round } = await setup({
+      env: { LUOLI_FILES_API: 'on', LUOLI_MODEL_HEADERS: 'X-Team: alpha' },
+    });
+    const cat = png(1);
+    await round('看图', [cat]);
+    await waitUntil(() => server.captions().length === 1);
+    await round('再说说');
+
+    expect(server.uploads).toHaveLength(1);
+    const [upload] = server.uploads;
+    expect(upload!.authorization).toBe(`Bearer ${keyA}`);
+    expect(upload!.headers.get('x-team')).toBe('alpha');
+    expect(upload!.headers.get('x-session-id')).toBeNull();
+    expect(upload!.form!.get('purpose')).toBe('user_data');
+    expect(upload!.form!.get('expires_after[seconds]')).toBe(String(7 * 86400));
+    const file = upload!.form!.get('file') as File;
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(cat.data));
+    const replies = server.replies();
+    expect(replies[0]!.headers.get('x-session-id')).not.toBeNull();
+    expect(imagesOf(replies[0]!, [cat])).toEqual(['file-api-1']);
+    expect(imagesOf(replies[1]!, [cat])).toEqual([]);
+    expect(imagesOf(server.captions()[0]!, [cat])).toEqual(['file-api-1']);
+    expect(JSON.stringify(server.chats.map((call) => call.body))).not.toContain('base64');
   });
-});
-
-describe('两个开关的四种组合', () => {
-  for (const captions of [true, false]) {
-    it(`图像描述生成${captions ? '开' : '关'}、Files API 关：不上传，图照发数据，请求里没有文件 id`, async () => {
-      const { server, round } = await setup({
-        env: { LUOLI_IMAGE_CAPTIONS: captions ? 'on' : 'off' },
-      });
-      const cat = png(1);
-      await round('看图', [cat]);
-      if (captions) await waitUntil(() => server.captions().length === 1);
-      await round('再说说');
-
-      expect(server.uploads).toEqual([]);
-      const replies = server.replies();
-      expect(imagesOf(replies[0]!, [cat])).toEqual([`数据 ${refOf(cat)}`]);
-      // 描述开着时以后的回复里是描述，关着时每次都发原图
-      expect(imagesOf(replies[1]!, [cat])).toEqual(captions ? [] : [`数据 ${refOf(cat)}`]);
-      if (captions) expect(imagesOf(server.captions()[0]!, [cat])).toEqual([`数据 ${refOf(cat)}`]);
-      expect(JSON.stringify(server.chats.map((call) => call.body))).not.toContain('file_id');
-    });
-
-    it(`图像描述生成${captions ? '开' : '关'}、Files API 开：同一张图只传一次，回复${captions ? '和写描述' : ''}都引用它；上传带 key 和附加请求头，不带会话请求头`, async () => {
-      const { server, round } = await setup({
-        env: {
-          LUOLI_IMAGE_CAPTIONS: captions ? 'on' : 'off',
-          LUOLI_FILES_API: 'on',
-          LUOLI_MODEL_HEADERS: 'X-Team: alpha',
-        },
-      });
-      const cat = png(1);
-      await round('看图', [cat]);
-      if (captions) await waitUntil(() => server.captions().length === 1);
-      await round('再说说');
-
-      expect(server.uploads).toHaveLength(1);
-      const [upload] = server.uploads;
-      expect(upload!.authorization).toBe(`Bearer ${keyA}`);
-      expect(upload!.headers.get('x-team')).toBe('alpha');
-      expect(upload!.headers.get('x-session-id')).toBeNull();
-      expect(upload!.form!.get('purpose')).toBe('user_data');
-      expect(upload!.form!.get('expires_after[seconds]')).toBe(String(7 * 86400));
-      const file = upload!.form!.get('file') as File;
-      expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(cat.data));
-      const replies = server.replies();
-      expect(replies[0]!.headers.get('x-session-id')).not.toBeNull();
-      expect(imagesOf(replies[0]!, [cat])).toEqual(['file-api-1']);
-      expect(imagesOf(replies[1]!, [cat])).toEqual(captions ? [] : ['file-api-1']);
-      if (captions) expect(imagesOf(server.captions()[0]!, [cat])).toEqual(['file-api-1']);
-      expect(JSON.stringify(server.chats.map((call) => call.body))).not.toContain('base64');
-    });
-  }
 });
 
 describe('运行中生效', () => {

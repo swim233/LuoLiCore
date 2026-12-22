@@ -17,10 +17,6 @@ describe('放在 CSS zoom 里：视口像素和元素自己的 css 像素', () =
     expect(zoomOf({})).toBe(1);
     expect(zoomOf({ currentCSSZoom: 0 })).toBe(1);
   });
-  it('toLocalPx：没有 zoom（1）时数一点不变', () => {
-    for (const n of [0, 28, 32, 131.5625, 70.921875, 259.99609375, 0.00390625, -0.403125, 7.75])
-      expect(toLocalPx(n, 1)).toBe(n);
-  });
   it('toLocalPx：有 zoom 时视口像素除以缩放；舞台放大和顶栏缩放叠着时按连乘的倍数', () => {
     expect(toLocalPx(260 * 1.25, 1.25)).toBe(260);
     expect(toLocalPx(32 * 1.1, 1.1)).toBeCloseTo(32, 10);

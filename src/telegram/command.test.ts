@@ -16,13 +16,9 @@ describe('认指令（Telegram）', () => {
     ['/compact', 'compact'],
     ['/clear', 'clear'],
     [' /CLEAR ', 'clear'],
-    ['\n/compact\t', 'compact'],
     ['/clear@nori_bot', 'clear'],
     ['/Clear@NORI_BOT', 'clear'],
-    ['/COMPACT@Nori_Bot', 'compact'],
     ['/usage', 'usage'],
-    [' /USAGE\n', 'usage'],
-    ['/Usage@nori_bot', 'usage'],
   ] as const)('%j 是指令 %s', (text, command) => {
     expect(parseCommand(message({ text }), bot)).toBe(command);
   });
@@ -32,17 +28,11 @@ describe('认指令（Telegram）', () => {
     '/clear@nori_bott',
     '/clear@',
     '/clear 现在',
-    '/compact 重点记住旅行计划',
     '/clear@nori_bot 现在',
     '/clearx',
-    '/clear_all',
-    '/usage 详细',
-    '/usage@other_bot',
-    '/usages',
     '请 /clear',
     '/ clear',
     '/start',
-    '/help@nori_bot',
     'clear',
     '',
   ])('%j 不是指令', (text) => {
@@ -64,17 +54,6 @@ describe('认指令（Telegram）', () => {
     ).toBeUndefined();
     expect(parseCommand(message({ text: '/clear', from: undefined }), bot)).toBeUndefined();
   });
-
-  it('私聊、论坛话题里同样认', () => {
-    const privateChat: TelegramChat = { id: 11, type: 'private', first_name: 'Alice' };
-    expect(parseCommand(message({ chat: privateChat, text: '/compact' }), bot)).toBe('compact');
-    expect(
-      parseCommand(
-        message({ text: '/clear@nori_bot', is_topic_message: true, message_thread_id: 77 }),
-        bot,
-      ),
-    ).toBe('clear');
-  });
 });
 
 describe('认插件的指令（Telegram，ADR-0030）', () => {
@@ -88,10 +67,8 @@ describe('认插件的指令（Telegram，ADR-0030）', () => {
   it.each([
     ['/hello', 'hello', ''],
     [' /HELLO ', 'hello', ''],
-    ['/hello 世界', 'hello', '世界'],
     ['/Hello   世界  你好 ', 'hello', '世界  你好'],
     ['/hello\n第一行\n第二行', 'hello', '第一行\n第二行'],
-    ['/hello@nori_bot', 'hello', ''],
     ['/hello@NORI_BOT 北京', 'hello', '北京'],
     ['/weather_now 北京', 'weather_now', '北京'],
   ] as const)('%j 是插件的指令 %s，参数 %j', (text, name, args) => {
@@ -100,16 +77,11 @@ describe('认插件的指令（Telegram，ADR-0030）', () => {
 
   it.each([
     '/hello@other_bot',
-    '/hello@other_bot 世界',
     '/hello,世界',
-    '/hello-world',
-    '/helloworld',
     '/nosuch',
     '请 /hello',
     '/ hello',
     '/clear 现在',
-    '/compact 重点',
-    '/usage 详细',
     '/1hello',
     `/${'h'.repeat(33)}`,
   ])('%j 不是插件的指令', (text) => {

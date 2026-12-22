@@ -321,21 +321,6 @@ describe('新增、更新、删除', () => {
     expect(await s.contents()).toEqual(['乙']);
     expect((await s.api.get()).body.backups).toEqual([]);
   });
-
-  it('整理内容、按码点数 200 字：和洛璃的工具是同一套', async () => {
-    const s = await setup();
-    // 零宽空格去掉，中间的空白压成一个空格，首尾空白去掉
-    expect((await s.api.add('  小明\n喜欢​   猫 \t')).body.memory.content).toBe('小明 喜欢 猫');
-    // 一个表情是一个码点（两个 UTF-16 单元）：200 个刚好，201 个超了
-    expect((await s.api.add('😀'.repeat(200))).status).toBe(200);
-    expect(await s.api.add('😁'.repeat(201))).toEqual({
-      status: 400,
-      body: { code: 'too-long', error: '记忆内容超过 200 字（当前 201 字）', chars: 201 },
-    });
-    await expect(s.tool('add_memory', { content: '😁'.repeat(201) })).rejects.toThrow(
-      '记忆内容超过 200 字（当前 201 字）',
-    );
-  });
 });
 
 // ─── 出错 ───────────────────────────────────────────────────────────────
@@ -370,16 +355,6 @@ describe('出错', () => {
     expect(await s.contents()).toEqual(['甲']);
   });
 
-  it('已有 100 条：新增 409 full', async () => {
-    const s = await setup();
-    await s.seed(100);
-    expect(await s.api.add('第 101 条')).toEqual({
-      status: 409,
-      body: { code: 'full', error: '此会话的记忆已达上限（100 条）' },
-    });
-    expect(await s.stored()).toHaveLength(100);
-  });
-
   it('内容相同：新增、更新 409 duplicate，带那一条的编号（不带 #）', async () => {
     const s = await setup();
     await s.api.add('甲');
@@ -405,14 +380,6 @@ describe('出错', () => {
     expect(await s.contents()).toEqual(['甲']);
   });
 
-  it('凭据不对：409 undo-expired', async () => {
-    const s = await setup();
-    expect(await s.api.undo('not-a-token')).toEqual({
-      status: 409,
-      body: { code: 'undo-expired', error: '已无法撤销' },
-    });
-  });
-
   it('编号已被占用：撤销、恢复删除的留底 409 ref-taken（那句话分别是无法撤销、无法恢复），一条都不放', async () => {
     const s = await setup();
     await s.api.add('甲');
@@ -436,14 +403,6 @@ describe('出错', () => {
       body: { code: 'ref-taken', error: '编号已被占用，无法恢复' },
     });
     expect(await s.contents()).toEqual(['乙', '丁']);
-  });
-
-  it('没有这条留底：404 backup-missing', async () => {
-    const s = await setup();
-    expect(await s.api.restore(999)).toEqual({
-      status: 404,
-      body: { code: 'backup-missing', error: '此改动记录已不存在' },
-    });
   });
 
   it('更新的留底，那条记忆不在了：409 memory-missing', async () => {

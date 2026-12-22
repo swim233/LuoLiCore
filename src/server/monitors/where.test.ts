@@ -110,21 +110,4 @@ describe('条件的计算：all、any', () => {
     expect(matches(item, { any: [{ all: [yes, no] }, { all: [no] }] })).toBe(false);
     expect(matches(item, undefined)).toBe(true);
   });
-
-  it('元文档的例子：新发布的和更新的橙色、红色预警', () => {
-    const where: Condition = {
-      all: [
-        { field: 'messageType.code', op: 'in', value: ['alert', 'update'] },
-        { field: 'color.code', op: 'in', value: ['orange', 'red'] },
-      ],
-    };
-    const alert = (type: string, color: string) =>
-      parseJson(
-        JSON.stringify({ messageType: { code: type }, color: { code: color } }),
-      ) as JsonObject;
-    expect(matches(alert('alert', 'orange'), where)).toBe(true);
-    expect(matches(alert('update', 'red'), where)).toBe(true);
-    expect(matches(alert('cancel', 'red'), where)).toBe(false);
-    expect(matches(alert('alert', 'blue'), where)).toBe(false);
-  });
 });

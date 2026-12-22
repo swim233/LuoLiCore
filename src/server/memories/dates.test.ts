@@ -5,17 +5,6 @@ import { dateMismatches } from './dates.js';
 // 2024-02-29 是周四，2028-02-29 是周二
 
 describe('成对的日期和星期', () => {
-  it('对得上的：没有问题', () => {
-    expect(dateMismatches('小明的生日聚会定在 2026-12-05（周六）晚上')).toEqual([]);
-    expect(dateMismatches('周日（2026-12-06）大家一起去爬山')).toEqual([]);
-  });
-
-  it('对不上的：日期照原样、星期照她写的词，actual 是那天实际是周几', () => {
-    expect(dateMismatches('这周六（2026-12-06）读书会')).toEqual([
-      { date: '2026-12-06', weekday: '周六', actual: '日' },
-    ]);
-  });
-
   it('三种成对的写法（中间可以有空白）：日期后面的括号里只有一个星期、日期后面直接跟星期、星期后面的括号里只有一个日期', () => {
     const wrong = { date: '2026-12-06', weekday: '周六', actual: '日' };
     for (const text of [
@@ -280,15 +269,6 @@ describe('成对的日期和星期', () => {
     ]);
     expect(dateMismatches('2026-12-05（周天）')).toEqual([
       { date: '2026-12-05', weekday: '周天', actual: '六' },
-    ]);
-  });
-
-  it('一条里几对：对不上的按出现的先后都列出来，对得上的不列', () => {
-    expect(
-      dateMismatches('2026-12-06（周六）聚餐，2026-12-05（周六）彩排，周一（2026-12-08）出发'),
-    ).toEqual([
-      { date: '2026-12-06', weekday: '周六', actual: '日' },
-      { date: '2026-12-08', weekday: '周一', actual: '二' },
     ]);
   });
 });

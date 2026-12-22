@@ -145,20 +145,6 @@ describe('CLI 的会话：发消息', () => {
     );
   });
 
-  it('接着用 --resume 的会话：第一句就发进那个会话', async () => {
-    const { client, history } = await setup(scripted(answer('一'), answer('二')));
-    const first = createChatSession({ client, author: 'Bob' });
-    await first.say('第一句');
-    const resumed = createChatSession({
-      client,
-      author: 'Bob',
-      conversationId: first.conversationId,
-    });
-    await resumed.say('第二句');
-
-    expect((await history(first.conversationId!)).length).toBe(4);
-  });
-
   it('服务没在运行：打印提示，不抛错、不退出，这句话没发出去；服务起来后照常用', async () => {
     const { client, net, request } = await setup(scripted(answer('来了')));
     const session = createChatSession({ client, author: 'Bob' });

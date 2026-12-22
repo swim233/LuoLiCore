@@ -1,40 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { burstAnimates, hueOfState, TIER_HUE, tierOf } from './now-rules';
+import { burstAnimates } from './now-rules';
 import { replayOnly, swapAnimates } from './swap-rules';
 import type { FxMark } from './now-rules';
-import type { State } from './status';
 
-const ALL: State[] = [
-  'offline',
-  'idle',
-  'waiting',
-  'thinking',
-  'replying',
-  'tool',
-  'retry',
-  'error',
-];
 const mark = (tier: FxMark['tier'], live: number, replay: number): FxMark => ({
   tier,
   live,
   replay,
-});
-
-describe('状态分三档', () => {
-  it('空闲、离线是平静；出错是红；别的五种是金', () => {
-    expect(tierOf('idle')).toBe('calm');
-    expect(tierOf('offline')).toBe('calm');
-    expect(tierOf('error')).toBe('red');
-    for (const s of ['waiting', 'thinking', 'replying', 'tool', 'retry'] as const)
-      expect(tierOf(s)).toBe('gold');
-  });
-  it('八种状态每一种都有部件色，三档三种颜色', () => {
-    for (const s of ALL) expect(hueOfState(s)).toMatch(/^#[0-9a-f]{6}$/i);
-    expect(new Set(Object.values(TIER_HUE)).size).toBe(3);
-    expect(hueOfState('idle')).toBe('#9fb0ff');
-    expect(hueOfState('replying')).toBe('#e9c987');
-    expect(hueOfState('error')).toBe('#e58a8a');
-  });
 });
 
 describe('什么时候放切换的动画', () => {

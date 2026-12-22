@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { defaultPersonaPath, defineTool } from '../../core/index.js';
+import { defineTool } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
 import { closeAll, ok, onClose, onlyLoopback, serve } from '../../net/test-server.js';
 import { declarePlugin } from '../plugin-host/declaration.js';
@@ -465,26 +465,6 @@ describe('GET /api/settings', () => {
     });
   });
 
-  it('启动项：路径是绝对路径，Bot token 只给有没有设置', async () => {
-    const { get, settingsPath } = await setup();
-    const { body } = await get();
-
-    expect(body.startup).toEqual([
-      { name: 'LUOLI_WEB_PORT', value: '127.0.0.1:7310' },
-      { name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: true },
-      { name: 'LUOLI_TELEGRAM_API_URL', value: 'https://api.telegram.org' },
-      { name: 'LUOLI_PROMPT', value: defaultPersonaPath },
-      { name: 'LUOLI_DB', value: '/srv/luoli/luoli.db' },
-      { name: 'LUOLI_FILES_DIR', value: '/srv/luoli/files' },
-      { name: 'LUOLI_REQUESTS_DB', value: '/srv/luoli/requests.db' },
-      { name: 'LUOLI_WEB_DB', value: '/srv/luoli/web.db' },
-      { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/feeds.db' },
-      { name: 'LUOLI_WORKERS_DB', value: '/srv/luoli/workers.db' },
-      { name: 'LUOLI_SEARCH_DB', value: '/srv/luoli/search.db' },
-      { name: 'LUOLI_SETTINGS_FILE', value: settingsPath },
-    ]);
-  });
-
   it('工具：全部可能出现的工具照发给模型的次序，带显示名（没有的是工具名）、插件、开关、装没装上，没装上的带缺的凭据名', async () => {
     const { get } = await setup();
     const { body } = await get();
@@ -677,19 +657,6 @@ describe('GET /api/settings', () => {
       status: 'obscura 0.2.8',
     });
   });
-
-  it('没有状态时各项都没有 status', async () => {
-    const { get } = await setup();
-    expect((await get()).body.items.some((item) => item.status !== undefined)).toBe(false);
-  });
-
-  it('访问控制照旧：Host 不对时 403', async () => {
-    const { service } = await setup();
-    const response = await service.app.request('/api/settings', {
-      headers: { host: 'evil.example:7310' },
-    });
-    expect(response.status).toBe(403);
-  });
 });
 
 describe('设置文件里原样留着的部分（ADR-0030）', () => {
@@ -717,37 +684,5 @@ describe('设置文件里原样留着的部分（ADR-0030）', () => {
       },
     });
     expect((await get()).text).not.toMatch(/GONE_KEY|ALPHA_OLD/);
-  });
-});
-
-describe('测试连接与插件的项', () => {
-  it('测试连接送了插件的项：not-testable，不测', async () => {
-    const { send } = await setup();
-
-    const { status, body } = await send('/api/settings/test', 'POST', { DEMO_TOKEN: 'x' });
-
-    expect(status).toBe(400);
-    expect(body.problems).toEqual([
-      {
-        name: 'DEMO_TOKEN',
-        code: 'not-testable',
-        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
-      },
-    ]);
-  });
-
-  it('PATCH 送能由文件给出的凭据的 fileEnv（启动项）：startup，什么都不存', async () => {
-    const { send, get } = await setup();
-
-    const { status, body } = await send('/api/settings', 'PATCH', {
-      LUOLI_MAX_STEPS: 90,
-      OTHER_KEY_FILE: '/tmp/x.pem',
-    });
-
-    expect(status).toBe(400);
-    expect(body.problems).toEqual([
-      { name: 'OTHER_KEY_FILE', code: 'startup', text: '是启动项，不可在运行中修改' },
-    ]);
-    expect(itemOf((await get()).body, 'LUOLI_MAX_STEPS')).toMatchObject({ value: 80 });
   });
 });

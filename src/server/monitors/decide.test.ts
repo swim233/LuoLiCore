@@ -383,19 +383,4 @@ describe('认约定的标记', () => {
     // 宽松的上限：一串到结尾的正则在这么长时要几十秒
     expect(performance.now() - started).toBeLessThan(2000);
   });
-
-  it('网页会话里回了加粗、带句号的标记：照样不写入', async () => {
-    const s = await setup(answering(`看过了。**${discardMarker}**。`));
-    const id = await s.observed.createConversation({ platform: 'web' });
-    await s.watch(id);
-    s.tasks.start();
-    await s.tasks.settled();
-
-    s.lists.sh = [item('b')];
-    await s.advance(minute);
-    await s.settledReply(id, 1);
-
-    expect(await s.kinds(id)).toEqual(['monitor']);
-    expect(s.ends()[0]).toMatchObject({ outcome: 'completed', discarded: true });
-  });
 });

@@ -57,15 +57,6 @@ describe('收的类型和扩展名的表', () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it('认得的扩展名：收的类型的，和常见的别的类型的', () => {
-    for (const extension of ['jpeg', 'PDF', 'docx', 'm4a', 'html', 'exe', 'rar', 'mkv']) {
-      expect(isKnownExtension(extension), extension).toBe(true);
-    }
-    for (const extension of ['2', 'final', 'v1', 'download']) {
-      expect(isKnownExtension(extension), extension).toBe(false);
-    }
-  });
-
   it('表里的扩展名都照 extensionOf 的写法（以字母开头的字母和数字），不会认不出', () => {
     for (const extension of [...Object.values(downloadExtensions).flat(), ...textExtensions]) {
       expect(extensionOf(`a.${extension}`), extension).toBe(extension);

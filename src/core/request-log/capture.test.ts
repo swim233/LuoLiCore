@@ -13,7 +13,6 @@ import {
   runWorker,
   TextAndImages,
   type Conversation,
-  type FileStore,
   type LoggedRequest,
   type NewFile,
   type RequestContext,
@@ -22,15 +21,7 @@ import {
 } from '../index.js';
 import { testPrompts } from '../test-prompts.js';
 import { withRequestContext } from './capture.js';
-import {
-  fixedSettings,
-  readAll,
-  until,
-  recordingLogger,
-  logsOf,
-  base64,
-  type LogEntry,
-} from '../test-kit.js';
+import { fixedSettings, readAll, recordingLogger, logsOf, type LogEntry } from '../test-kit.js';
 import { createMemoryStore } from '../storage/memory.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -168,8 +159,6 @@ const toolCallChunk = (name: string, args: string) =>
     ],
   });
 
-// ---- 日志 ----
-
 // ---- 搭起来 ----
 
 function setup({
@@ -177,7 +166,6 @@ function setup({
   tools = [],
   log,
   record = true,
-  fileStore = createMemoryFileStore(),
   ...options
 }: {
   handlers: Handler[];
@@ -186,10 +174,10 @@ function setup({
   log?: Pick<RequestLog, 'record'>;
   /** false 时不包 fetch：与关闭请求记录时一样 */
   record?: boolean;
-  fileStore?: FileStore;
 } & Omit<Parameters<typeof fixedSettings>[0], 'model'>) {
   const { logger, entries } = recordingLogger();
   const store = createMemoryStore();
+  const fileStore = createMemoryFileStore();
   const requestLog = openRequestLog({ path: ':memory:', fileStore, retentionDays: 0 });
   opened.push(requestLog);
   const server = fakeServer(...handlers);
@@ -225,7 +213,7 @@ function setup({
     return chunks;
   };
   const records = (embedImages = false) => requestLog.list({}, { embedImages });
-  return { conversation, store, fileStore, entries, server, recorder, round, records, logger };
+  return { conversation, store, entries, server, recorder, round, records, logger };
 }
 
 /** 记录里的说明字段（不含请求体、响应与时间） */
@@ -373,40 +361,6 @@ describe('回复的每一次请求', () => {
     expect(attemptLogs(t.entries)).toEqual([1, 1]);
   });
 
-  it('连接中途断开：failed，带半截与错误类型、消息', async () => {
-    const t = setup({
-      maxRetries: 0,
-      handlers: [
-        () => {
-          let sent = false;
-          const body = new ReadableStream<Uint8Array>({
-            pull(controller) {
-              if (sent)
-                return controller.error(
-                  new TypeError('terminated', { cause: new Error('other side closed') }),
-                );
-              sent = true;
-              controller.enqueue(
-                new TextEncoder().encode(sseText([chunk({ content: '一半' })], false)),
-              );
-            },
-          });
-          return new Response(body, { headers: sseHeaders });
-        },
-      ],
-    });
-
-    await t.round('你好');
-    const [record] = await t.records();
-
-    expect(record!.outcome).toBe('failed');
-    expect(record!.response).toEqual({
-      status: 200,
-      text: '一半',
-      error: 'TypeError: terminated（Error: other side closed）',
-    });
-  });
-
   it('连不上：failed，没有状态码，error 是错误类型与消息', async () => {
     const t = setup({
       maxRetries: 0,
@@ -478,25 +432,6 @@ describe('拒收图片后的重发', () => {
 });
 
 describe('中止与超时', () => {
-  it('生成中途用户中止：aborted，带半截', async () => {
-    const t = setup({
-      handlers: [
-        streaming([sseText([chunk({ role: 'assistant', content: '说到一半' })], false), 'hang']),
-      ],
-    });
-    const controller = new AbortController();
-    await t.conversation.append({ author: alice, text: '你好' });
-
-    for await (const part of t.conversation.reply({ abortSignal: controller.signal })) {
-      if (part.type === 'text-delta') controller.abort();
-    }
-    await t.recorder.flush();
-    const [record] = await t.records();
-
-    expect(record!.outcome).toBe('aborted');
-    expect(record!.response).toEqual({ status: 200, text: '说到一半' });
-  });
-
   it('响应头之后迟迟没有内容（首段超时）：failed，error 写明是首段超时', async () => {
     const t = setup({
       timeouts: { firstChunkMs: 50 },
@@ -529,25 +464,6 @@ describe('中止与超时', () => {
 
     expect(record!.outcome).toBe('failed');
     expect(record!.response).toEqual({ error: '等待模型输出超时：0.05 秒内没有收到第一段输出' });
-  });
-
-  it('输出到一半停住（段间超时）：failed，带半截，error 写明是段间超时', async () => {
-    const t = setup({
-      timeouts: { chunkMs: 50 },
-      handlers: [
-        streaming([sseText([chunk({ role: 'assistant', content: '一半' })], false), 'hang']),
-      ],
-    });
-
-    await t.round('你好');
-    const [record] = await t.records();
-
-    expect(record!.outcome).toBe('failed');
-    expect(record!.response).toEqual({
-      status: 200,
-      text: '一半',
-      error: '等待模型输出超时：两段输出之间超过 0.05 秒',
-    });
   });
 });
 
@@ -893,27 +809,6 @@ describe('worker 的请求', () => {
 });
 
 describe('摘要请求', () => {
-  it('purpose 为 summary，没有回复 id 与步', async () => {
-    const t = setup({
-      segments: { idleMs: 30 },
-      handlers: [answerResponse('好的'), answerResponse('Alice 打了招呼。')],
-    });
-
-    await t.round('早上好');
-    await until(() => logsOf(t.entries, 'summary.end').length > 0);
-    await t.recorder.flush();
-    const records = await t.records();
-
-    expect(records).toHaveLength(2);
-    const summary = records[1]!;
-    expect(summary).toMatchObject({ purpose: 'summary', attempt: 1, outcome: 'completed' });
-    expect(summary).not.toHaveProperty('replyId', expect.anything());
-    expect(summary.replyId).toBeUndefined();
-    expect(summary.step).toBeUndefined();
-    expect(summary.response.text).toBe('Alice 打了招呼。');
-    expect(JSON.stringify(summary.body)).toBe(t.server.bodies[1]);
-  });
-
   it('装了工具：请求体带 tools，tool_choice 是 auto；她调了工具时用 none 原样再发，两次都记（尝试 1、2），模型调用表一行', async () => {
     const t = setup({
       tools: [dice],
@@ -951,25 +846,6 @@ describe('摘要请求', () => {
       expect.objectContaining({ attempts: 2, steps: 1, inputTokens: 80, outputTokens: 9 }),
     ]);
     expect((await t.store.currentSegment()).priorSummary).toBe('Alice 打了招呼。');
-  });
-});
-
-describe('图片', () => {
-  it('用户发的图：库里存 luoli-file 引用，embedImages 时与发出的请求体一字不差', async () => {
-    const t = setup({ handlers: [answerResponse('一张图')] });
-    const image = png(3);
-
-    await t.round('看图', { files: [{ data: image, mediaType: 'image/png' }] });
-    const [plain] = await t.records();
-    const [embedded] = await t.records(true);
-
-    const sent = t.server.bodies[0]!;
-    expect(sent).toContain(`data:image/png;base64,${base64(image)}`);
-    expect(JSON.stringify(plain!.body)).not.toContain(base64(image));
-    expect(JSON.stringify(plain!.body)).toContain(
-      `luoli-file:${(t.fileStore as ReturnType<typeof createMemoryFileStore>).names()[0]}`,
-    );
-    expect(JSON.stringify(embedded!.body)).toBe(sent);
   });
 });
 

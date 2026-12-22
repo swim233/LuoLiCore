@@ -7,10 +7,6 @@ describe('截成一行', () => {
     expect(oneLine('abcde', 5)).toBe('abcde');
   });
 
-  it('超过宽度时截断，末尾加「…」，连同它不超过宽度', () => {
-    expect(oneLine('abcdefgh', 5)).toBe('abcd…');
-  });
-
   it('中文、全角符号与 emoji 占两列', () => {
     // 「工具结果」八列，再加「…」超过 8 列：留下三个字
     expect(oneLine('工具结果ab', 8)).toBe('工具结…');

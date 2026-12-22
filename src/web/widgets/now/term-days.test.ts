@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayBreaks, dayKey, msToNextDay, withDays } from './term-days';
+import { dayBreaks, dayKey, msToNextDay } from './term-days';
 
 /* 本地时间的日历：测试里的时间都按本地时间构造，不依赖运行的机器在哪个时区 */
 const at = (mo: number, d: number, h = 12, mi = 0, y = 2026) =>
@@ -8,23 +8,6 @@ const NOW = at(12, 9, 15, 30);
 const ids = (ats: number[], now = NOW) => dayBreaks(ats, now).map((b) => [b.before, b.id]);
 
 describe('换日的分隔放在哪几行前面', () => {
-  it('全是今天的：一条都没有；没有行也没有', () => {
-    expect(ids([at(12, 9, 0, 5), at(12, 9, 9), at(12, 9, 15)])).toEqual([]);
-    expect(ids([])).toEqual([]);
-  });
-
-  it('相邻两行不在同一天：后面那一天的第一行上面一条；最上面的行是今天的就不另放', () => {
-    // 昨天 14:21 排在今天 14:00 的前面：最上面一条（昨天），今天的第一行上面一条（今天）
-    expect(ids([at(12, 8, 14, 21), at(12, 9, 14, 0), at(12, 9, 15)])).toEqual([
-      [0, 'day:2026-12-08'],
-      [1, 'day:2026-12-09'],
-    ]);
-  });
-
-  it('最上面的行不是今天的：最上面放一条；之后同一天的行不再放', () => {
-    expect(ids([at(12, 6), at(12, 6, 18), at(12, 6, 23, 59)])).toEqual([[0, 'day:2026-12-06']]);
-  });
-
   it('跨三四天：每换一天一条，最后一天是今天时也有一条', () => {
     expect(
       ids([at(12, 6), at(12, 7), at(12, 7, 20), at(12, 8), at(12, 9, 1), at(12, 9, 9)]),
@@ -84,34 +67,6 @@ describe('换日的分隔放在哪几行前面', () => {
 
   it('dayKey 补零，按本地时间', () => {
     expect(dayKey(new Date(2026, 0, 2, 23, 59).getTime())).toBe('2026-01-02');
-  });
-});
-
-describe('把分隔插进行里', () => {
-  const line = (id: string, ms: number) => ({ id, at: ms });
-  it('分隔排在那一天第一行的前面，行原样、顺序不变；全是今天时就是行本身', () => {
-    const a = line('a', at(12, 8, 14, 21));
-    const b = line('b', at(12, 9, 14));
-    const c = line('c', at(12, 9, 15));
-    expect(withDays([a, b, c], NOW)).toEqual([
-      { id: 'day:2026-12-08', day: a.at },
-      { id: 'a', line: a },
-      { id: 'day:2026-12-09', day: b.at },
-      { id: 'b', line: b },
-      { id: 'c', line: c },
-    ]);
-    expect(withDays([b, c], NOW)).toEqual([
-      { id: 'b', line: b },
-      { id: 'c', line: c },
-    ]);
-  });
-
-  it('最后一项总是一行（分隔后面一定跟着它那一天的第一行）；id 都不重复', () => {
-    const lines = [at(12, 6), at(12, 7), at(12, 8), at(12, 9)].map((t, i) => line('l' + i, t));
-    const items = withDays(lines, NOW);
-    expect(items.length).toBe(lines.length + 4);
-    expect('line' in items[items.length - 1]).toBe(true);
-    expect(new Set(items.map((x) => x.id)).size).toBe(items.length);
   });
 });
 

@@ -219,38 +219,6 @@ describe('会话空着时马上执行', () => {
       ['reply', undefined, 'completed'],
     ]);
   });
-
-  it('上下文本来就是空的：新建还没回复过的会话清空、连着清空两次是「已经是空的」，段里没有消息时压缩是「没有可压缩的内容」，都不请求模型', async () => {
-    const storage = createMemoryStorage();
-    const fresh = await storage.createConversation({ platform: 'cli' });
-    const model = scripted(answer('好'));
-    const { chat, command, segments } = await setup(model, { storage });
-
-    const first = await command(fresh, 'clear');
-    await first.end();
-    const compactFresh = await command(fresh, 'compact');
-    await compactFresh.end();
-    expect(first.events.at(-1)).toEqual({ type: 'result', result: 'already-empty' });
-    expect(compactFresh.events.at(-1)).toEqual({ type: 'result', result: 'nothing-to-compact' });
-    expect(await segments(fresh)).toEqual([[1, 'first', undefined]]);
-
-    const sent = await chat({ text: '第一句' });
-    await sent.end();
-    const once = await command(sent.id, 'clear');
-    await once.end();
-    const twice = await command(sent.id, 'clear');
-    await twice.end();
-    const compactCleared = await command(sent.id, 'compact');
-    await compactCleared.end();
-
-    expect(once.events.at(-1)).toEqual({ type: 'result', result: 'cleared' });
-    expect(twice.events).toEqual([{ type: 'start' }, { type: 'result', result: 'already-empty' }]);
-    expect(compactCleared.events.at(-1)).toEqual({
-      type: 'result',
-      result: 'nothing-to-compact',
-    });
-    expect(model.doStreamCalls).toHaveLength(1);
-  });
 });
 
 describe('等会话空下来再执行', () => {

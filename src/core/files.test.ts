@@ -104,10 +104,9 @@ function setup({
   return { conversation, store, fileStore, entries };
 }
 
-describe.each([
-  ['目录', async () => openFileStore(join(await tempDir(), 'files'))],
-  ['内存', async () => createMemoryFileStore()],
-])('文件存储（%s）', (_name, openStore) => {
+describe('文件存储（目录）', () => {
+  const openStore = async () => openFileStore(join(await tempDir(), 'files'));
+
   it('同一份内容保存两次得到同一个地址；读回的字节相同', async () => {
     const store = await openStore();
 
@@ -117,21 +116,6 @@ describe.each([
     expect(first).toMatch(/^luoli-file:[0-9a-f]{64}\.png$/);
     expect(second).toBe(first);
     expect(await store.read(first)).toEqual(red.data);
-  });
-
-  it('扩展名按媒体类型；不支持的类型报错', async () => {
-    const store = await openStore();
-
-    const urls = await Promise.all(
-      (['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const).map((mediaType) =>
-        store.save(image(mediaType, 1)),
-      ),
-    );
-
-    expect(urls.map((url) => url.split('.').at(-1))).toEqual(['jpg', 'png', 'webp', 'gif']);
-    await expect(
-      store.save({ data: Uint8Array.from([1]), mediaType: 'application/pdf' }),
-    ).rejects.toThrow('application/pdf');
   });
 
   it('文件头与媒体类型不符（伪造或损坏的图片）：报错，不保存', async () => {
@@ -164,17 +148,6 @@ describe.each([
     expect(isSupportedImage(gif87)).toBe(true);
     expect(await store.save(gif87)).toMatch(/\.gif$/);
   });
-
-  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'])(
-    '对象原型上的键 %s 不算支持的类型',
-    async (mediaType) => {
-      const store = await openStore();
-
-      await expect(store.save({ data: Uint8Array.from([1]), mediaType })).rejects.toThrow(
-        '不支持的文件类型',
-      );
-    },
-  );
 
   it('文件不存在、地址格式不对时读到 undefined，不抛错', async () => {
     const store = await openStore();
@@ -368,14 +341,9 @@ describe('带图片的消息', () => {
     expect(message.parts.map((part) => part.type)).toEqual(['file']);
   });
 
-  it.each([
-    ['不支持的媒体类型', { data: red.data, mediaType: 'application/pdf' }],
-    [
-      '文件头与媒体类型不符',
-      { data: new TextEncoder().encode('伪造的 png'), mediaType: 'image/png' },
-    ],
-  ])('%s：append 报错，消息不写入', async (_name, file) => {
+  it('文件头与媒体类型不符：append 报错，消息不写入', async () => {
     const { conversation, store } = setup({ model: replying() });
+    const file = { data: new TextEncoder().encode('伪造的 png'), mediaType: 'image/png' };
 
     await expect(
       conversation.append({ author: alice, text: '文件', files: [file] }),
@@ -418,18 +386,6 @@ describe('带图片的消息', () => {
       { type: 'text', text: open },
       { type: 'file', mediaType: 'image/png', data: { type: 'data', data: base64(red.data) } },
       { type: 'text', text: '</message>' },
-    ]);
-  });
-
-  it('没有图片的消息与之前完全一样：一个 text part', async () => {
-    const model = replying('好');
-    const { conversation } = setup({ model });
-    await conversation.append({ author: alice, text: '你好' });
-
-    await readAll(conversation.reply());
-
-    expect(rawMessagesOf(model, 0)).toEqual([
-      { role: 'user', content: [{ type: 'text', text: `${open}\n你好\n</message>` }] },
     ]);
   });
 

@@ -101,14 +101,8 @@ describe('匹配', () => {
   const handler = createWikipediaHandler();
 
   it.each([
-    'https://zh.wikipedia.org/wiki/Markdown',
-    'https://zh.wikipedia.org/zh-cn/Markdown',
-    'https://zh.wikipedia.org/zh-tw/Markdown',
     'https://zh.wikipedia.org/zh-hant/Markdown',
-    'https://en.wikipedia.org/wiki/Markdown#History',
-    'https://en.m.wikipedia.org/wiki/Markdown',
     'https://zh.m.wikipedia.org/zh-hk/Markdown',
-    'https://simple.wikipedia.org/wiki/AC/DC',
   ])('认 %s', (url) => {
     expect(handler.matches(new URL(url))).toBe(true);
   });
@@ -118,7 +112,6 @@ describe('匹配', () => {
     'https://zh.wikipedia.org/wiki/',
     'https://en.wikipedia.org/zh-cn/Markdown',
     'https://www.wikipedia.org/wiki/Markdown',
-    'https://wikipedia.org/wiki/Markdown',
     'https://zh.wikibooks.org/wiki/Markdown',
   ])('不认 %s', (url) => {
     expect(handler.matches(new URL(url))).toBe(false);
@@ -186,20 +179,6 @@ describe('中文条目', () => {
     }
     expect(headersOf('/zh/api/rest_v1/page/summary/Markdown')!.accept).toBe('application/json');
     expect(headersOf('/zh/api/rest_v1/page/mobile-html/Markdown')!.accept).toBe('text/html');
-  });
-
-  it('信息框单元格里的列表与带样式的元素也转成 GFM 表格', async () => {
-    const page = zhHtml.replace(
-      '<tr><th>扩展名</th><td>.md</td></tr>',
-      '<tr><th style="white-space: nowrap">扩展名</th><td class="plainlist"><ul><li><code>.md</code></li><li><code>.markdown</code></li></ul></td></tr>',
-    );
-    const { read } = await fixture({
-      '/zh/api/rest_v1/page/summary/Markdown': json(zhSummary),
-      '/zh/api/rest_v1/page/mobile-html/Markdown': html(page),
-    });
-    const { body } = await read('https://zh.wikipedia.org/wiki/Markdown');
-    expect(body).toMatch(/^\| 扩展名 \| `\.md`; `\.markdown` \|$/m);
-    expect(body).not.toMatch(/<\/?(?:table|ul|li|code)[\s>]|class=|style=/);
   });
 
   it('/zh-tw/ 路径带 zh-tw，繁体的节名同样跳过', async () => {

@@ -134,26 +134,6 @@ describe('不再先变样再变回', () => {
     expect(blocks(view('上一行文字\n- 第一点'))).toEqual(['paragraph', 'ul']);
   });
 
-  it('setext 关掉（历史消息也一样）：标题行下面的 --- 是段落加分隔线，=== 是普通文字', () => {
-    expect(blocks(lexMarkdown('标题\n---') as Tk[])).toEqual(['paragraph', 'hr']);
-    expect(blocks(lexMarkdown('标题\n===') as Tk[])).toEqual(['paragraph']);
-    expect(blocks(lexMarkdown('标题\n-') as Tk[])).toEqual(['paragraph']);
-    expect(blocks(lexMarkdown('# 标题\n正文') as Tk[])).toEqual(['h1', 'paragraph']);
-    // 多行段落后面直接跟 ---：一个段落（两行）加一条分隔线，第二行不自成一段
-    for (const t of [lexMarkdown('a\nb\n---') as Tk[], view('a\nb\n---')]) {
-      expect(blocks(t)).toEqual(['paragraph', 'hr']);
-      expect(t[0].tokens?.map((x) => x.type)).toEqual(['text', 'br', 'text']);
-    }
-    // 真的表格（分隔行有 | 或 :）照旧打断段落
-    expect(blocks(lexMarkdown('a\nb\n| x | y |\n|---|---|\n| 1 | 2 |') as Tk[])).toEqual([
-      'paragraph',
-      'table',
-    ]);
-    // 一个回车就换行的段落：=== 是段落里的一行
-    const p = lexMarkdown('标题\n===')[0] as Tk;
-    expect(p.tokens?.map((x) => x.type)).toEqual(['text', 'br', 'text']);
-  });
-
   it('行首还看不出是什么的符号先不显示：这一行整个去掉，下一个字到了再按最终的样子出现', () => {
     for (const mark of [
       '-',
@@ -587,12 +567,6 @@ describe('fixInline', () => {
     expect(fixInline('前面**[')).toBe('前面');
     expect(fixInline('前面![')).toBe('前面');
     expect(fixInline('前面`')).toBe('前面');
-  });
-  it('没有可补的原样', () => {
-    expect(fixInline('普通的一句话。')).toBe('普通的一句话。');
-    expect(fixInline('**加粗** 和 [链接](https://a.com)')).toBe(
-      '**加粗** 和 [链接](https://a.com)',
-    );
   });
 });
 

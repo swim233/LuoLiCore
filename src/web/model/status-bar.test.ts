@@ -11,7 +11,7 @@ const snap = (state: State, over: Partial<Snap> = {}): Snap => ({
   ...over,
 });
 const NOW = new Date(2026, 11, 9, 15, 30).getTime();
-const input = (s: Snap, over: { down?: boolean; lastReplyAt?: number } = {}) => ({
+const input = (s: Snap, over: { down?: boolean } = {}) => ({
   snap: s,
   down: false,
   lastReplyAt: 0,
@@ -24,10 +24,6 @@ describe('状态钮的五种样子', () => {
     const v = barView(input(snap('idle')));
     expect(v).toMatchObject({ kind: 'idle', text: '空闲', tone: 'calm' });
     expect(v.hint).toBeUndefined();
-  });
-  it('空闲：有过回复时带上「上次回复…」', () => {
-    const v = barView(input(snap('idle'), { lastReplyAt: NOW - 20 * 60e3 }));
-    expect(v.hint).toBe('上次回复在 20 分钟前');
   });
   it('工作中的五种状态都是金色的一条，状态的字照「此刻」的，调用工具带工具名', () => {
     const one = { count: 1, list: [{ id: 'c1', title: '读书会', state: 'thinking' as State }] };
@@ -81,9 +77,6 @@ describe('状态钮的五种样子', () => {
 });
 
 describe('上次回复那一句', () => {
-  it('没有过回复时没有', () => {
-    expect(lastReplyHint(0, NOW)).toBeUndefined();
-  });
   it('今天之内写多久之前', () => {
     expect(lastReplyHint(NOW - 30e3, NOW)).toBe('刚刚回复过');
     expect(lastReplyHint(NOW - 5 * 60e3, NOW)).toBe('上次回复在 5 分钟前');

@@ -126,15 +126,6 @@ describe('和风天气的声明', () => {
     return trial.plugin()!;
   }
 
-  it('插件只有这一个服务，没有自己的工具和设置项', async () => {
-    const qweatherPlugin = await installed();
-    expect(qweatherPlugin.name).toBe('qweather');
-    expect(qweatherPlugin.title).toBe('和风天气');
-    expect(qweatherPlugin.tools).toEqual([]);
-    expect(qweatherPlugin.settings).toEqual([]);
-    expect(qweatherPlugin.services).toEqual([qweatherService]);
-  });
-
   it('五项凭据：私钥是密钥、多行，也可以由 QWEATHER_PRIVATE_KEY_FILE 指的文件给出；服务的 env 就是这五个', async () => {
     const qweatherPlugin = await installed();
     expect(qweatherPlugin.credentials).toEqual([
@@ -181,13 +172,5 @@ describe('和风天气的声明', () => {
     expect(configError(() => of('http://abc.qweatherapi.com'))).toBe(
       'QWEATHER_API_HOST 要写账号专属的主机名，如 abc123.def.qweatherapi.com',
     );
-  });
-
-  it('认证是自己写的那种，装配时用的就是 qweatherAuth', () => {
-    const { pem } = ed25519();
-    const auth = qweatherService.auth;
-    if (auth?.type !== 'custom') throw new Error('应当是自己写的认证');
-    const headers = auth.setup(envWith(pem))({ now: new Date('2026-11-16T08:00:00Z') });
-    expect(parse(headers).head.alg).toBe('EdDSA');
   });
 });

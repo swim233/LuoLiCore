@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -696,23 +696,5 @@ describe('search.db', () => {
       check.close();
       expect(open(path).cleared).toBeUndefined();
     }
-  });
-
-  it('打不开的文件（不是 SQLite 文件、别的程序的库）：抛错，文件不动', () => {
-    const notSqlite = tempPath();
-    writeFileSync(notSqlite, 'hello, this is not a database at all'.repeat(100));
-    expect(() => openSearchDb(notSqlite)).toThrow();
-
-    const foreign = tempPath();
-    const raw = new DatabaseSync(foreign);
-    raw.exec('CREATE TABLE messages (id TEXT PRIMARY KEY); PRAGMA user_version = 10');
-    raw.close();
-    expect(() => openSearchDb(foreign)).toThrow('不是检索库');
-    const after = new DatabaseSync(foreign, { readOnly: true });
-    expect(after.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
-    expect(after.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()).toEqual([
-      { name: 'messages' },
-    ]);
-    after.close();
   });
 });

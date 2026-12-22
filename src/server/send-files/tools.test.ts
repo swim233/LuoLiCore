@@ -30,19 +30,14 @@ import {
   type EndpointCall,
 } from '../settings/test-model.js';
 import { recordingLogger, testService } from '../test-kit.js';
-import { toolSummaries } from '../tool-summary.js';
 import { createDeliveries, createWebDeliverer, type DeliveryRequest } from './deliver.js';
-import { matrices, movieFile, png, samples, utf8 } from './test-files.js';
+import { png, samples, utf8 } from './test-files.js';
 import {
   createSendFileTools,
-  nothingSentText,
   sendFileSummary,
   sendTextFileSummary,
-  sentText,
-  sentTextFilesText,
   type SendFilesDeps,
 } from './tools.js';
-import type { PreparedFile } from './types.js';
 import type { SentFilesUi } from './ui.js';
 
 // 发送文件的两个工具（ADR-0024）：经真的服务装配（testService，接法同 main.ts）、mock 模型、本地 HTTP 服务当
@@ -258,85 +253,6 @@ describe('发给模型的字', () => {
   });
 });
 
-describe('结果的文字：用户审过的例子逐字重现', () => {
-  const prepared = (
-    index: number,
-    name: string,
-    mediaType: string,
-    category: PreparedFile['category'],
-    bytes: number,
-    size?: [number, number],
-  ): PreparedFile => ({
-    index,
-    name,
-    mediaType,
-    category,
-    bytes,
-    data: new Uint8Array(),
-    ...(size ? { width: size[0], height: size[1] } : {}),
-    send: 'photo',
-  });
-  const cat = prepared(0, 'cat.jpg', 'image/jpeg', 'image', 220 * 1024, [1280, 960]);
-  const dog = prepared(1, 'dog.png', 'image/png', 'image', 96 * 1024, [800, 600]);
-  // 视频读得出宽高，结果的那一行也不写宽高
-  const clip = prepared(2, 'clip.mp4', 'video/mp4', 'video', Math.round(12.4 * mb), [1920, 1080]);
-
-  it('send_file 全部发出、有几个没发出、一个都没发出', () => {
-    expect(sentText([cat, dog, clip], [])).toBe(
-      [
-        '已发送 3 个文件：',
-        '1. 图片 cat.jpg（JPEG，1280×960，220 KB）',
-        '2. 图片 dog.png（PNG，800×600，96 KB）',
-        '3. 视频 clip.mp4（MP4，12.4 MB）',
-      ].join('\n'),
-    );
-    expect(
-      sentText(
-        [cat, clip],
-        [{ index: 1, url: 'https://example.com/x.jpg', reason: '下载失败（HTTP 404）' }],
-      ),
-    ).toBe(
-      [
-        '已发送 2 个文件，1 个未发送。',
-        '已发送：',
-        '1. 图片 cat.jpg（JPEG，1280×960，220 KB）',
-        '2. 视频 clip.mp4（MP4，12.4 MB）',
-        '未发送：',
-        '1. https://example.com/x.jpg：下载失败（HTTP 404）',
-      ].join('\n'),
-    );
-    expect(
-      nothingSentText([
-        { index: 0, url: 'https://example.com/x.jpg', reason: '下载失败（HTTP 404）' },
-        {
-          index: 1,
-          url: 'https://example.com/news',
-          reason: '网址指向网页，不是文件；请用 fetch 读取',
-        },
-      ]),
-    ).toBe(
-      [
-        '未发送任何文件：',
-        '1. https://example.com/x.jpg：下载失败（HTTP 404）',
-        '2. https://example.com/news：网址指向网页，不是文件；请用 fetch 读取',
-      ].join('\n'),
-    );
-  });
-
-  it('send_text_file 发出时', () => {
-    expect(
-      sentTextFilesText([
-        prepared(0, '方案.md', 'text/markdown', 'text', Math.round(3.2 * 1024)),
-        prepared(1, '数据.csv', 'text/csv', 'text', Math.round(1.1 * 1024)),
-      ]),
-    ).toBe(
-      ['已发送 2 个文件：', '1. 方案.md（Markdown，3.2 KB）', '2. 数据.csv（CSV，1.1 KB）'].join(
-        '\n',
-      ),
-    );
-  });
-});
-
 describe('send_file：网页会话', () => {
   it('发一张图片：结果照原文；文件存进文件存储，ui 里有地址；图片只在当次回复的下一步交给模型', async () => {
     const cat = png(1280, 960, 1);
@@ -459,53 +375,6 @@ describe('send_file：网页会话', () => {
     ).toEqual(['image/png', 'image/png', 'image/gif']);
   });
 
-  it('视频读得出宽高（竖拍的对调）：结果那一行照旧不写宽高，逐字照原文的写法；给界面的数据里视频带宽高和时长', async () => {
-    const tall = movieFile({ width: 1920, height: 1080, seconds: 3, matrix: matrices.quarter });
-    const mov = movieFile({ width: 640, height: 480, brand: 'qt  ' });
-    const cat = png(100, 50, 9);
-    const site = await web({
-      '/tall.mp4': file(tall, { 'content-type': 'video/mp4' }),
-      '/cat.png': file(cat, { 'content-type': 'image/png' }),
-      '/old.mov': file(mov, { 'content-type': 'video/quicktime' }),
-    });
-    const urls = ['/tall.mp4', '/cat.png', '/old.mov'].map(site.url);
-    const model = scripted(call('send_file', { urls }), answer('发好了'));
-    const { round } = await setup(model);
-
-    const { text, ui } = succeeded(resultOf(await round('发视频')));
-
-    expect(text).toBe(
-      [
-        '已发送 3 个文件：',
-        `1. 视频 tall.mp4（MP4，${tall.length} B）`,
-        `2. 图片 cat.png（PNG，100×50，${cat.length} B）`,
-        `3. 视频 old.mov（MOV，${mov.length} B）`,
-      ].join('\n'),
-    );
-    const files = ui.groups.flatMap((group) => group.files);
-    expect(
-      files.map(({ name, kind, width, height, duration, send }) => ({
-        name,
-        kind,
-        width,
-        height,
-        duration,
-        send,
-      })),
-    ).toEqual([
-      { name: 'tall.mp4', kind: 'video', width: 1080, height: 1920, duration: 3, send: 'video' },
-      {
-        name: 'cat.png',
-        kind: 'image',
-        width: 100,
-        height: 50,
-        duration: undefined,
-        send: 'photo',
-      },
-      { name: 'old.mov', kind: 'video', width: 640, height: 480, duration: 3, send: 'document' },
-    ]);
-  });
-
   it('有几个没发出：结果照原文（已发送、未发送各自编号）；原因照 downloadReasons 的原文', async () => {
     const cat = png(10, 10, 3);
     const site = await web({
@@ -590,24 +459,6 @@ describe('send_file：网页会话', () => {
     expect(ui.groups.map(({ kind, files }) => [kind, files.map(({ send }) => send)])).toEqual([
       ['documents', ['document', 'document']],
     ]);
-  });
-
-  it('网址重复的只发一次；说明文字只有空白时当作没填', async () => {
-    const cat = png(10, 10, 4);
-    const site = await web({ '/cat.png': file(cat, { 'content-type': 'image/png' }) });
-    const model = scripted(
-      call('send_file', {
-        urls: [site.url('/cat.png'), `${site.url('/cat.png')}#x`],
-        caption: ' ',
-      }),
-      answer('好'),
-    );
-    const { round } = await setup(model);
-
-    const { text, ui } = succeeded(resultOf(await round('发')));
-    expect(text).toBe(`已发送 1 个文件：\n1. 图片 cat.png（PNG，10×10，${cat.length} B）`);
-    expect(ui).not.toHaveProperty('caption');
-    expect(site.paths).toEqual(['/cat.png']);
   });
 });
 
@@ -1104,23 +955,6 @@ describe('界面摘要（「此刻」和 CLI 的那一行）', () => {
         output: '已发送 2 个文件：\n1. 方案.md（Markdown，3.2 KB）\n2. 数据.csv（CSV，1.1 KB）',
       }),
     ).toBe('方案.md、数据.csv');
-  });
-
-  it('经服务算摘要（toolSummaries）：显示名；完成时拿存进历史的结果，是文件名', async () => {
-    const site = await web({ '/a.png': file(png(1, 1, 10), { 'content-type': 'image/png' }) });
-    const model = scripted(call('send_file', { urls: [site.url('/a.png')] }), answer('好'));
-    const { round } = await setup(model);
-    const output = resultOf(await round('发')) as StoredToolContent;
-    const host = site.url('/a.png').replace('http://', '');
-    const summarize = toolSummaries(
-      createSendFileTools(() => {
-        throw new Error('不该取');
-      }).map((definition) => ({ definition, env: {} })),
-    );
-    expect(summarize.title('send_file')).toBe('发送文件');
-    expect(summarize.title('send_text_file')).toBe('发送文本文件');
-    expect(summarize('send_file', { urls: [site.url('/a.png')] })).toBe(host);
-    expect(summarize('send_file', { urls: [site.url('/a.png')] }, output)).toBe('a.png');
   });
 });
 

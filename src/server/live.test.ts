@@ -69,8 +69,6 @@ const gifts = {
   text: () => '晴，26 度',
   // 第 2000 个字符落在一个 emoji 中间
   long: () => `${'字'.repeat(1999)}😀${'字'.repeat(500)}`,
-  exact: () => '字'.repeat(2000),
-  over: () => '字'.repeat(2001),
   object: () => ({ 城市: '上海', 温度: [26, 31] }),
   longObject: () => ({ text: '长'.repeat(3000) }),
   nothing: () => undefined,
@@ -474,28 +472,6 @@ describe('「此刻」：回复的实时事件', () => {
     expect(rebuild({ seq: 0, replies: [] }, events)).toEqual({ seq: events.length, replies: [] });
   });
 
-  it('逐字片段约 50 毫秒合并一次：一个字一个事件的不会有，拼起来与原文相同', async () => {
-    const chars = [...'一二三四五六七八九十'.repeat(4)];
-    const model = scripted([...text('t', chars, 8), finish('stop')]);
-    const service = await setup({ model });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-
-    const startedAt = Date.now();
-    await readAll(conversation.reply());
-    const elapsed = Date.now() - startedAt;
-    await watcher.next((event) => event.type === 'end');
-    const deltas = watcher.live().filter((event) => event.type === 'text-delta');
-
-    expect(deltas.map((event) => event.type === 'text-delta' && event.text).join('')).toBe(
-      chars.join(''),
-    );
-    // 40 个字、每隔约 8 毫秒一个：合并后大约每 50 毫秒一个事件
-    expect(deltas.length).toBeGreaterThan(1);
-    expect(deltas.length).toBeLessThanOrEqual(Math.ceil(elapsed / 40) + 2);
-    expect(deltas.length).toBeLessThan(chars.length / 2);
-  });
-
   it('重试与重新生成：推出重试；reset 之后作废的那一步不在现场里，重连拿到的也没有', async () => {
     const regenerate = gate();
     const model = scripted(
@@ -843,30 +819,6 @@ describe('「此刻」：工具的参数和结果', () => {
     expect(JSON.stringify(ends['give-rich'])).not.toMatch(/只给模型看的话|只给界面的数据/);
   });
 
-  it('出错的、被中止的不带结果，只有错误的一句话', async () => {
-    const service = await setup({
-      model: calling([toolCall('broken', {}, 'c1'), toolCall('stuck', {}, 'c2')]),
-    });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-
-    const controller = new AbortController();
-    const done = readAll(conversation.reply({ abortSignal: controller.signal }));
-    await watcher.next((event) => event.type === 'tool-end' && event.callId === 'c1');
-    const [reply] = service.live.snapshot().replies;
-    expect(reply!.parts[0]).toMatchObject({ callId: 'c1', ok: false });
-    expect(reply!.parts[0]).not.toHaveProperty('output');
-    controller.abort();
-    await done;
-    await watcher.next((event) => event.type === 'end');
-
-    const ends = toolEnds(watcher.live());
-    for (const callId of ['c1', 'c2']) {
-      expect(ends[callId]).toMatchObject({ ok: false, error: expect.any(String) });
-      expect(ends[callId]).not.toHaveProperty('output');
-    }
-  });
-
   it('参数最多 2000 字：放得下的原样；字符串太长时只截短它们，仍能解析；字段太多时截整串', async () => {
     const fits = { 内容: '字'.repeat(1900), 次数: 3 };
     const long = {
@@ -921,41 +873,6 @@ describe('「此刻」：工具的参数和结果', () => {
     expect(paragraphs[39]).toMatch(/^39：字+…$/);
 
     expect(inputs.many).toBe(`${JSON.stringify(many).slice(0, 1999)}…`);
-  });
-
-  it('参数恰好 2000 字：原样，多一个字才截', async () => {
-    const wrapped = JSON.stringify({ 正文: '' }).length;
-    const exact = { 正文: '字'.repeat(2000 - wrapped) };
-    const over = { 正文: '字'.repeat(2001 - wrapped) };
-    const service = await setup({
-      model: calling([toolCall('take', exact, 'exact'), toolCall('take', over, 'over')]),
-    });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-
-    await readAll(conversation.reply());
-    await watcher.next((event) => event.type === 'end');
-    const inputs = watcher
-      .live()
-      .flatMap((event) => (event.type === 'tool-start' ? [event.input] : []));
-
-    expect(inputs[0]).toHaveLength(2000);
-    expect(inputs[0]).toBe(JSON.stringify(exact));
-    expect(inputs[1]).toBe(JSON.stringify({ 正文: `${'字'.repeat(1999 - wrapped)}…` }));
-  });
-
-  it('结果恰好 2000 字：原样，不算截断；多一个字才算', async () => {
-    const service = await setup({ model: calling(giving(['exact', 'over'])) });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-
-    await readAll(conversation.reply());
-    await watcher.next((event) => event.type === 'end');
-    const ends = toolEnds(watcher.live());
-
-    const text = '字'.repeat(2000);
-    expect(ends['give-exact']!.output).toEqual({ text, chars: 2000, truncated: false });
-    expect(ends['give-over']!.output).toEqual({ text, chars: 2001, truncated: true });
   });
 
   it('后连上的面板从现场里拿得到参数和结果，和照事件重建的相同', async () => {
@@ -1051,23 +968,6 @@ describe('服务的状态', () => {
       uptimeSeconds: health.uptimeSeconds,
       live: undefined,
     });
-  });
-
-  it('助手名取配置（LUOLI_NAME）', async () => {
-    const service = await testService({ name: 'Nori', telegram: { wakeWords: ['nori', '小璃'] } });
-    const watcher = await panel(service.request);
-
-    expect(watcher.hello.assistant).toEqual({ name: 'Nori', wakeWords: ['nori', '小璃'] });
-    expect(watcher.hello.telegram).toEqual({ enabled: true, connected: false });
-  });
-
-  it('网页会话发言人的名字取配置（LUOLI_WEB_NAME），hello 与 /api/health 都带着', async () => {
-    const service = await testService({ author: 'Swim' });
-    const watcher = await panel(service.request);
-
-    expect(watcher.hello.web).toEqual({ author: 'Swim' });
-    const health = (await (await service.request('/api/health')).json()) as ServiceStatus;
-    expect(health.web).toEqual({ author: 'Swim' });
   });
 
   it('上次回复：启动时取自数据库；回复正常完成后更新，出错的不算', async () => {

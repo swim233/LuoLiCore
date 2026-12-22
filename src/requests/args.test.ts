@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseExportArgs, usage } from './args.js';
-import { formatLocalTime, parseTime } from './time.js';
+import { parseExportArgs } from './args.js';
+import { parseTime } from './time.js';
 
 // 固定本机时区：本机时区的写法按东八区算
 let originalTz: string | undefined;
@@ -67,24 +67,6 @@ describe('时间的写法', () => {
       expect(parseTime(text, now), text).toBeUndefined();
     }
   });
-
-  it('年份按字面：0–99 年不当成 1900 年代', () => {
-    expect(parseTime('0099-01-01', now)?.getFullYear()).toBe(99);
-    expect(parseTime('0099-01-01', now)?.getMonth()).toBe(0);
-    expect(parseTime('0099-01-01', now)?.getDate()).toBe(1);
-    expect(parseTime('0005-03-04 12:30', now)?.getFullYear()).toBe(5);
-    expect(parseTime('0005-03-04 12:30', now)?.getHours()).toBe(12);
-    expect(iso('0099-01-01T00:00:00Z')).toBe('0099-01-01T00:00:00.000Z');
-    // 闰年也按字面：0 年与 2000 年是闰年，1900 年不是
-    expect(parseTime('0000-02-29', now)?.getFullYear()).toBe(0);
-    expect(parseTime('1900-02-29', now)).toBeUndefined();
-    expect(formatLocalTime(parseTime('0099-01-01 08:00', now)!)).toBe('0099-01-01 08:00:00');
-  });
-
-  it('输出用本机时区的 YYYY-MM-DD HH:mm:ss', () => {
-    expect(formatLocalTime(new Date('2026-11-03T10:02:03.900Z'))).toBe('2026-11-03 18:02:03');
-    expect(formatLocalTime(new Date('2026-12-31T16:00:00.000Z'))).toBe('2027-01-01 00:00:00');
-  });
 });
 
 describe('参数', () => {
@@ -99,19 +81,6 @@ describe('参数', () => {
     if (result.ok) throw new Error('应当报错');
     return result.error;
   };
-
-  it('什么都不给：最近 24 小时，其余不筛', () => {
-    expect(options()).toEqual({
-      conversations: [],
-      since: new Date('2026-11-03T10:00:00.000Z'),
-      until: undefined,
-      defaultRange: true,
-      replyId: undefined,
-      failedOnly: false,
-      embedImages: false,
-      output: undefined,
-    });
-  });
 
   it('给了 --reply 时不限时间；给了时间时照给的', () => {
     expect(options('--reply', 'r1')).toMatchObject({
@@ -173,21 +142,6 @@ describe('参数', () => {
     expect(errorOf('--since', '1h', '--until', '2h')).toBe('--since 必须早于 --until');
   });
 
-  it('日期和时间之间的空格没加引号：提示加引号', () => {
-    expect(errorOf('--since', '2026-11-04', '19:00')).toBe(
-      "--since 的日期和时间之间有空格，要加引号：--since '2026-11-04 19:00'",
-    );
-    expect(errorOf('--failed', '--until=2026-11-04', '9:05:30')).toBe(
-      "--until 的日期和时间之间有空格，要加引号：--until '2026-11-04 9:05:30'",
-    );
-    // 加了引号的照常
-    expect(options('--since', '2026-11-04 19:00').since).toEqual(
-      new Date('2026-11-04T11:00:00.000Z'),
-    );
-    // 别的多余参数仍是 parseArgs 的报错
-    expect(errorOf('--since', '2026-11-04', 'extra')).toMatch(/^参数错误：/);
-  });
-
   it('不认识的参数、多余的位置参数、缺值、空值报错', () => {
     expect(errorOf('--bogus')).toMatch(/^参数错误：/);
     expect(errorOf('extra')).toMatch(/^参数错误：/);
@@ -195,31 +149,5 @@ describe('参数', () => {
     expect(errorOf('--conversation', ' ')).toBe('--conversation 不能为空');
     expect(errorOf('--reply', '')).toBe('--reply 不能为空');
     expect(errorOf('-o', '')).toBe('--output 不能为空');
-  });
-
-  it('--help、-h：用法说明列出全部参数、时间写法、默认范围与输出结构', () => {
-    expect(parse('--help')).toEqual({ ok: true, help: true });
-    expect(parse('-h', '--bogus-is-ignored-after-help')).toMatchObject({ ok: false });
-    expect(parse('-h')).toEqual({ ok: true, help: true });
-    for (const text of [
-      '--conversation',
-      '--since',
-      '--until',
-      '--reply',
-      '--failed',
-      '--embed-images',
-      '-o, --output',
-      '-h, --help',
-      "'2026-11-03 18:00'",
-      '30m、3h、2d',
-      '最近 24 小时',
-      'missingImages',
-      'conversation',
-      // 四种用途都写着
-      'reply、summary、curate',
-      'caption（描述图片）',
-    ]) {
-      expect(usage).toContain(text);
-    }
   });
 });

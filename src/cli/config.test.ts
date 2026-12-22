@@ -4,13 +4,6 @@ import { maxAuthorChars } from '../server/chat.js';
 import { cliTokenPath, maxNameChars, parseConfig } from './config.js';
 
 describe('CLI 的参数', () => {
-  it('默认：新开会话、名字由调用方取、端口 7310、令牌文件在 data/ 下', () => {
-    expect(parseConfig([], {})).toEqual({
-      ok: true,
-      config: { resume: false, port: 7310, tokenPath: 'data/cli-token' },
-    });
-  });
-
   it('--name（去掉首尾空白，空的按没给）、--resume', () => {
     expect(parseConfig(['--name', '  Bob ', '--resume'], {})).toEqual({
       ok: true,

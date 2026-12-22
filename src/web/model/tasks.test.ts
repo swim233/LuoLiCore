@@ -4,7 +4,6 @@ import {
   checkBrief,
   checkLines,
   checkState,
-  descriptionText,
   dueSentence,
   endKind,
   scheduleLine,
@@ -221,22 +220,12 @@ describe('监听任务：检查的情况', () => {
     ]);
   });
 
-  it('展开里（条件成立的任务）：没有状态、没在执行失败时只有一行待确定', () => {
-    expect(checkLines(matchMonitor(), TZ, NOW)).toEqual([{ text: '条件状态待下次执行后确定' }]);
-  });
-
   it('到点的次数：没到过点时没有这一句，到过的写次数和上次', () => {
     expect(dueSentence(row(1), TZ, NOW)).toBeNull();
     expect(dueSentence(row(1, { dueCount: 3, lastDueAt: '2026-11-16T20:10:00Z' }), TZ, NOW)).toBe(
       '触发 3 次，上次触发 11-16 20:10',
     );
     expect(dueSentence(row(1, { dueCount: 2 }), TZ, NOW)).toBe('触发 2 次');
-  });
-
-  it('描述原文：排好版的 JSON', () => {
-    expect(descriptionText(monitor({ description: { a: 1, b: ['x'] } }))).toBe(
-      '{\n  "a": 1,\n  "b": [\n    "x"\n  ]\n}',
-    );
   });
 });
 

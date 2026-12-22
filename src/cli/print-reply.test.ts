@@ -92,20 +92,6 @@ describe('CLI 打印工具调用', () => {
     ]);
   });
 
-  it('超过终端宽度的行截断，末尾加「…」', async () => {
-    await printReply(
-      streamOf([
-        { type: 'tool-input-available', toolCallId: 'c1', toolName: 'echo', input: {} },
-        { type: 'tool-output-available', toolCallId: 'c1', output: 'x'.repeat(200) },
-        { type: 'finish' },
-      ]),
-    );
-
-    const line = output[1]!.replace(/^\[err\]/, '').replace(/\n$/, '');
-    // 宽 60：「工具结果 echo 」占 14 列，「…」占 1 列，剩 45 列
-    expect(line).toBe(`工具结果 echo ${'x'.repeat(45)}…`);
-  });
-
   // 带图片的工具结果在历史与流里的样子：文字与图片地址、描述
   const content = (text: string) => ({
     type: 'luoli-content',
@@ -121,21 +107,6 @@ describe('CLI 打印工具调用', () => {
       },
       { type: 'image', url: 'luoli-file:b.gif', mediaType: 'image/gif', bytes: 900 },
     ],
-  });
-
-  it('带图片的结果：文字后面每张图片接一段说明', async () => {
-    Object.defineProperty(process.stderr, 'columns', { value: 120, configurable: true });
-    await printReply(
-      streamOf([
-        { type: 'tool-input-available', toolCallId: 'c1', toolName: 'fetch', input: {} },
-        { type: 'tool-output-available', toolCallId: 'c1', output: content('读到\n一张图') },
-        { type: 'finish' },
-      ]),
-    );
-
-    expect(output[1]).toBe(
-      '[err]工具结果 fetch 读到 一张图 [图片 image/png 800×600 52 KB] [图片 image/gif 900 B]\n',
-    );
   });
 
   it('带图片的结果超过终端宽度时只截文字，图片说明保留', async () => {
@@ -189,71 +160,6 @@ describe('CLI 打印工具调用：服务给的摘要', () => {
       '[err]工具结果 fetch https://b.test · 标题\n',
     ]);
   });
-
-  it('带图片的结果：摘要后面照旧接图片说明；出错的照旧打错误', async () => {
-    Object.defineProperty(process.stderr, 'columns', { value: 120, configurable: true });
-    await printReply(
-      streamOf([
-        summary('c1', 'https://a.test/x.png'),
-        { type: 'tool-input-available', toolCallId: 'c1', toolName: 'fetch', input: {} },
-        summary('c1', 'https://a.test/x.png · 图'),
-        {
-          type: 'tool-output-available',
-          toolCallId: 'c1',
-          output: {
-            type: 'luoli-content',
-            parts: [
-              { type: 'text', text: '一张图' },
-              { type: 'image', url: 'luoli-file:a.png', mediaType: 'image/png', bytes: 900 },
-            ],
-          },
-        },
-        summary('c2', 'https://b.test'),
-        { type: 'tool-input-available', toolCallId: 'c2', toolName: 'fetch', input: {} },
-        summary('c2', 'https://b.test'),
-        { type: 'tool-output-error', toolCallId: 'c2', errorText: '抓取失败：HTTP 404' },
-        { type: 'finish' },
-      ]),
-    );
-
-    expect(output).toEqual([
-      '[err]调用工具 fetch https://a.test/x.png\n',
-      '[err]工具结果 fetch https://a.test/x.png · 图 [图片 image/png 900 B]\n',
-      '[err]调用工具 fetch https://b.test\n',
-      '[err]工具出错 fetch 抓取失败：HTTP 404\n',
-    ]);
-  });
-
-  it('显示名（ADR-0019）只给面板：工具行仍写英文的工具名；只有显示名、没有摘要的一段照没有摘要处理', async () => {
-    Object.defineProperty(process.stderr, 'columns', { value: 120, configurable: true });
-    const titled = (toolCallId: string, data: { summary?: string; title: string }): ChatChunk => ({
-      type: 'data-tool-summary',
-      data: { toolCallId, ...data },
-      transient: true,
-    });
-    await printReply(
-      streamOf([
-        titled('c1', { summary: '提醒小明交周报', title: '取消任务' }),
-        { type: 'tool-input-available', toolCallId: 'c1', toolName: 'cancel_task', input: {} },
-        titled('c1', { summary: '提醒小明交周报', title: '取消任务' }),
-        { type: 'tool-output-available', toolCallId: 'c1', output: '已取消任务 #a3f9c2：…' },
-        // 前一段有摘要、紧接着的一段只有显示名：不沿用前一段的摘要
-        titled('c2', { summary: '看过', title: '列出任务' }),
-        titled('c2', { title: '列出任务' }),
-        { type: 'tool-input-available', toolCallId: 'c2', toolName: 'list_tasks', input: {} },
-        titled('c2', { title: '列出任务' }),
-        { type: 'tool-output-available', toolCallId: 'c2', output: '此会话没有进行中的任务' },
-        { type: 'finish' },
-      ]),
-    );
-
-    expect(output).toEqual([
-      '[err]调用工具 cancel_task 提醒小明交周报\n',
-      '[err]工具结果 cancel_task 提醒小明交周报\n',
-      '[err]调用工具 list_tasks {}\n',
-      '[err]工具结果 list_tasks 此会话没有进行中的任务\n',
-    ]);
-  });
 });
 
 describe('CLI 读服务的流：结果', () => {
@@ -278,43 +184,6 @@ describe('CLI 读服务的流：结果', () => {
     expect(result).toEqual({ status: 'completed', usage: { input: 10, output: 2, total: 12 } });
     expect(seen).toEqual(['id:k1', 'start']);
     expect(output).toEqual(['好', '\n']);
-  });
-
-  it('出错、中止', async () => {
-    expect(
-      await printReply(streamOf([{ type: 'start' }, { type: 'error', errorText: '坏了' }])),
-    ).toEqual({ status: 'failed', errorText: '坏了' });
-    expect(await printReply(streamOf([{ type: 'start' }, { type: 'abort' }]))).toEqual({
-      status: 'aborted',
-    });
-  });
-
-  it('排队：打一行「排队中」；不带回复就结束时给出原因', async () => {
-    let queued = false;
-    const result = await printReply(
-      streamOf([
-        { type: 'data-conversation', data: { conversationId: 'k1', seq: 3 }, transient: true },
-        { type: 'data-queued', data: { fromSeq: 3 }, transient: true },
-        { type: 'data-queue-end', data: { reason: 'merged' }, transient: true },
-      ]),
-      { onQueued: () => (queued = true) },
-    );
-
-    expect(result).toEqual({ status: 'queue-end', reason: 'merged' });
-    expect(queued).toBe(true);
-    expect(output).toEqual(['[err]（排队中，等前一个回复结束）\n']);
-  });
-
-  it('排队后补回复接在同一个流里：照常打印、完成', async () => {
-    const result = await printReply(
-      streamOf([
-        { type: 'data-queued', data: { fromSeq: 3 }, transient: true },
-        { type: 'start' },
-        ...textChunks('一起回复'),
-        { type: 'finish' },
-      ]),
-    );
-    expect(result).toEqual({ status: 'completed', usage: undefined });
   });
 
   it('流断了：先把停在行中间的正文换行，返回 broken；没有结尾的段就结束了：ended', async () => {

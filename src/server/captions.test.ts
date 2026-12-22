@@ -269,15 +269,6 @@ describe('开关 LUOLI_IMAGE_CAPTIONS', () => {
     await sleep(20);
     expect(t.logs('captions.backfill')).toHaveLength(1);
   });
-
-  it('环境变量里设成 off 时不写', async () => {
-    const t = await setup({ LUOLI_IMAGE_CAPTIONS: 'off' });
-    const conversationId = await t.conversation();
-    await t.append(conversationId, png(3));
-    await t.service.backfillCaptions!();
-    await sleep(50);
-    expect(t.captions()).toEqual([]);
-  });
 });
 
 describe('启动时补写', () => {

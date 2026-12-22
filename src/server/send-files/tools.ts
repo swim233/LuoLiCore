@@ -162,7 +162,7 @@ const failedLine = ({ url, reason }: FailedUrl) => `${url}：${reason}`;
  * send_file 的结果的文字（常驻的部分）：全部发出时「已发送 N 个文件：」加各行；有几个没发出时「已发送 N 个文件，
  * M 个未发送。」「已发送：」各行「未发送：」各行
  */
-export function sentText(sent: readonly Sent[], failed: readonly FailedUrl[]): string {
+function sentText(sent: readonly Sent[], failed: readonly FailedUrl[]): string {
   const sentLines = numbered(sent.map(fileLine));
   if (failed.length === 0) return [`已发送 ${sent.length} 个文件：`, ...sentLines].join('\n');
   return [
@@ -175,12 +175,12 @@ export function sentText(sent: readonly Sent[], failed: readonly FailedUrl[]): s
 }
 
 /** 一个都没发出时的报错：「未发送任何文件：」加各行 */
-export function nothingSentText(failed: readonly FailedUrl[]): string {
+function nothingSentText(failed: readonly FailedUrl[]): string {
   return ['未发送任何文件：', ...numbered(failed.map(failedLine))].join('\n');
 }
 
 /** send_text_file 的结果：「已发送 N 个文件：」加各行「文件名（格式，大小）」 */
-export function sentTextFilesText(files: readonly PreparedFile[]): string {
+function sentTextFilesText(files: readonly PreparedFile[]): string {
   return [`已发送 ${files.length} 个文件：`, ...numbered(files.map(textFileLine))].join('\n');
 }
 

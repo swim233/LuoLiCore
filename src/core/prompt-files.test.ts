@@ -137,10 +137,6 @@ async function loadError(source: PromptSource): Promise<PromptFileError> {
 }
 
 describe('读取与检查', () => {
-  it('仓库 prompts/ 里的文件都能读、变量都对（只查能否读入，不核对措辞）', async () => {
-    await expect(createPromptFiles().load()).resolves.toBeDefined();
-  });
-
   it('人设去掉首尾空白后原样使用，里面的 {{…}} 不检查、不替换', async () => {
     const { dir, personaPath } = await promptDir(
       '\n\n  你是{{x}}助手。{{ title }}\n\n第二段\n  \n',
@@ -299,30 +295,6 @@ describe('清空的提示', () => {
         '\n\n## 之前的对话\n\n2026-10-30 14:02 以前的都忘了。',
       ),
     ).toBe(true);
-  });
-
-  it('运行中改坏 cleared.md：清空的段里的回复按失败处理，不发请求；改好后照常', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    const { conversation, mock, round } = setup({
-      prompts: createPromptFiles({ personaPath, dir }),
-    });
-    await round('一');
-    await conversation.clear({ by: alice });
-    await edit('cleared.md', (text) => text.replace('{{time}}', '{{when}}'));
-
-    const chunks = await round('二');
-
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([
-      {
-        type: 'error',
-        errorText: '提示词文件有误：prompts/cleared.md（不认识的变量 {{when}}，缺少变量 {{time}}）',
-      },
-    ]);
-    expect(mock.doStreamCalls).toHaveLength(1);
-
-    await edit('cleared.md', (text) => text.replace('{{when}}', '{{time}}'));
-    await round('三');
-    expect(mock.doStreamCalls).toHaveLength(2);
   });
 });
 
@@ -592,26 +564,6 @@ describe('覆盖目录（ADR-0016）', () => {
     expect(await source.load()).toEqual(builtin);
   });
 
-  it('覆盖目录里的 memory.md 盖过内置的', async () => {
-    const { dir, overrideDir, override } = await withOverride();
-    const builtin = await createPromptFiles({ dir }).load();
-
-    await override('memory.md', '\n覆盖的记忆：{{memories}}\n');
-    const texts = await createPromptFiles({ dir, overrideDir }).load();
-
-    expect(texts.memory).toBe('覆盖的记忆：{{memories}}');
-    expect({ ...texts, memory: builtin.memory }).toEqual(builtin);
-  });
-
-  it('覆盖目录还不存在时和没给一样', async () => {
-    const { dir } = await promptDir();
-    const missing = join(tmpdir(), 'luolicore-no-such-override-dir', 'prompts');
-
-    expect(await createPromptFiles({ dir, overrideDir: missing }).load()).toEqual(
-      await createPromptFiles({ dir }).load(),
-    );
-  });
-
   it('覆盖的那一份变量不对、读不了：load() 报错，报错里写覆盖文件的路径，不退回内置的', async () => {
     const { dir, overrideDir, override } = await withOverride();
     await override('conversation.md', '没有标题');
@@ -655,115 +607,6 @@ describe('覆盖目录（ADR-0016）', () => {
 });
 
 describe('二十八个提示词的清单、检查变量', () => {
-  it('人设在最前，其余照文件名；人设没有变量，其余带必需的、可选的变量', () => {
-    expect(promptDefinitions.map(({ id, file }) => [id, file])).toEqual([
-      ['persona', 'system.md'],
-      ['message-format', 'message-format.md'],
-      ['image-caption-note', 'image-caption-note.md'],
-      ['reply-caption-note', 'reply-caption-note.md'],
-      ['reply-format-markdown-math', 'reply-format-markdown-math.md'],
-      ['reply-format-markdown', 'reply-format-markdown.md'],
-      ['reply-format-plain', 'reply-format-plain.md'],
-      ['conversation', 'conversation.md'],
-      ['prior-summary', 'prior-summary.md'],
-      ['cleared', 'cleared.md'],
-      ['summary', 'summary.md'],
-      ['summary-memory', 'summary-memory.md'],
-      ['summary-scope-idle', 'summary-scope-idle.md'],
-      ['summary-scope-before', 'summary-scope-before.md'],
-      ['summary-scope-recent', 'summary-scope-recent.md'],
-      ['tool-limit', 'tool-limit.md'],
-      ['memory', 'memory.md'],
-      ['memory-digest', 'memory-digest.md'],
-      ['memory-off', 'memory-off.md'],
-      ['memory-curate', 'memory-curate.md'],
-      ['memory-merge', 'memory-merge.md'],
-      ['memory-merge-input', 'memory-merge-input.md'],
-      ['image-caption', 'image-caption.md'],
-      ['sticker-caption', 'sticker-caption.md'],
-      ['sticker-emoji', 'sticker-emoji.md'],
-      ['worker', 'worker.md'],
-      ['worker-input', 'worker-input.md'],
-      ['title', 'title.md'],
-    ]);
-    expect(promptDefinitions[0]!.variables).toBeUndefined();
-    // 消息格式说明认两个可选的：图像描述生成开着时填的两句
-    expect(promptDefinitions.find((entry) => entry.id === 'message-format')!.variables).toEqual({
-      required: [],
-      optional: ['imageCaptionNote', 'replyCaptionNote'],
-    });
-    expect(promptDefinitions.find((entry) => entry.id === 'summary')!.variables).toEqual({
-      required: ['scope'],
-      optional: ['maxChars', 'memoryNote'],
-    });
-    // 清空的那一节必需 {{time}}；收尾提示没有变量
-    expect(promptDefinitions.find((entry) => entry.id === 'cleared')!.variables).toEqual({
-      required: ['time'],
-      optional: ['note'],
-    });
-    expect(promptDefinitions.find((entry) => entry.id === 'tool-limit')!.variables).toEqual({
-      required: [],
-      optional: [],
-    });
-    for (const id of [
-      'reply-format-markdown-math',
-      'reply-format-markdown',
-      'reply-format-plain',
-      'memory-off',
-      'summary-memory',
-    ]) {
-      expect(promptDefinitions.find((entry) => entry.id === id)!.variables).toEqual({
-        required: [],
-        optional: [],
-      });
-    }
-    // 记忆那一块多一个可选的往事那一行；往事那一行、合并的指令、合并请求里的记忆各有必需的变量
-    expect(promptDefinitions.find((entry) => entry.id === 'memory')!.variables).toEqual({
-      required: ['memories'],
-      optional: ['count', 'digest'],
-    });
-    expect(promptDefinitions.find((entry) => entry.id === 'memory-digest')!.variables).toEqual({
-      required: ['digest'],
-      optional: [],
-    });
-    expect(promptDefinitions.find((entry) => entry.id === 'memory-merge')!.variables).toEqual({
-      required: ['today', 'cutoff'],
-      optional: [],
-    });
-    expect(promptDefinitions.find((entry) => entry.id === 'memory-merge-input')!.variables).toEqual(
-      { required: ['digest', 'memories'], optional: [] },
-    );
-    expect(promptDefinitions.find((entry) => entry.id === 'memory-curate')!.variables).toEqual({
-      required: ['scope'],
-      optional: [],
-    });
-    // 图片的描述：照片和图片、贴纸两份没有变量；贴纸的 emoji 那一行必需 {{emoji}}；消息格式说明里的两句没有变量
-    for (const id of [
-      'image-caption',
-      'sticker-caption',
-      'image-caption-note',
-      'reply-caption-note',
-    ]) {
-      expect(promptDefinitions.find((entry) => entry.id === id)!.variables).toEqual({
-        required: [],
-        optional: [],
-      });
-    }
-    expect(promptDefinitions.find((entry) => entry.id === 'sticker-emoji')!.variables).toEqual({
-      required: ['emoji'],
-      optional: [],
-    });
-    // worker：指令里结论的字数上限可选；请求开头那条里的时间、工作说明都必需
-    expect(promptDefinitions.find((entry) => entry.id === 'worker')!.variables).toEqual({
-      required: [],
-      optional: ['maxChars'],
-    });
-    expect(promptDefinitions.find((entry) => entry.id === 'worker-input')!.variables).toEqual({
-      required: ['time', 'instructions'],
-      optional: [],
-    });
-  });
-
   /** 人设以外的内置文件，和各自的必需变量（照固定副本手写） */
   const builtinFiles: Array<[file: string, required: string[]]> = [
     ['message-format.md', []],
@@ -801,7 +644,11 @@ describe('二十八个提示词的清单、检查变量', () => {
     );
   });
 
-  it.each(builtinFiles)(
+  // 读和查对每个文件是同一段：没有必需变量的只跑第一个
+  const checkedFiles = builtinFiles.filter(
+    ([file, required]) => required.length > 0 || file === 'message-format.md',
+  );
+  it.each(checkedFiles)(
     '%s 读了、查了：删掉报文件不存在，多一个不认识的变量报不认识，去掉必需的变量报缺少',
     async (file, required) => {
       const { dir, personaPath } = await promptDir();

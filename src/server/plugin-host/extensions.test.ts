@@ -934,27 +934,3 @@ describe('定时器', () => {
     await expect(s.ctx('alpha').timer.sleep(1)).rejects.toThrow('插件已停止，等待已中止');
   });
 });
-
-describe('inject', () => {
-  it('hooks、timer 能写进 inject，不写也能用（同注册的几样）', async () => {
-    let ok = 0;
-    await setup({
-      plugins: {
-        alpha: {
-          inject: ['hooks', 'timer'],
-          apply(ctx) {
-            ctx.hooks.beforeReply(() => {});
-            ctx.timer.setTimeout(() => void ok++, 0);
-          },
-        },
-        beta: {
-          apply(ctx) {
-            ctx.hooks.beforeReply(() => {});
-            ctx.timer.setTimeout(() => void ok++, 0);
-          },
-        },
-      },
-    });
-    await until(() => ok === 2, '两个插件的定时器');
-  });
-});

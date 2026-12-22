@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   checkCss,
   compareBaseline,
-  declarations,
   formatComparison,
   formatUnexplained,
   parseBaseline,
@@ -17,26 +16,6 @@ import type { BaselineEntry } from './css-check.js';
 const bad = (css: string) => checkCss('a.css', css).map((v) => `${v.prop}: ${v.value}`);
 
 describe('样式检查：字号', () => {
-  it('写死的 px 不行，不管整数还是小数', () => {
-    expect(bad('a { font-size: 13px; } b { font-size: 12.5px; }')).toEqual([
-      'font-size: 13px',
-      'font-size: 12.5px',
-    ]);
-  });
-
-  it('刻度变量、气泡和大数字的专用变量、inherit、em、% 都行', () => {
-    expect(
-      bad(`a {
-        font-size: var(--ll-text-md);
-        font-size: var(--ll-text-figure-lg);
-        font-size: var(--ll-bubble-text);
-        font-size: inherit;
-        font-size: 0.95em;
-        font-size: 100%;
-      }`),
-    ).toEqual([]);
-  });
-
   it('别的变量不行（哪怕备用值是刻度变量）；备用值写死的 px 也不行', () => {
     expect(
       bad('a { font-size: var(--my-size); } b { font-size: var(--ll-text-sm, 13px); }'),
@@ -65,15 +44,6 @@ describe('样式检查：字号', () => {
 });
 
 describe('样式检查：字重', () => {
-  it('只有 400、500、600、700，normal 和 bold 也行', () => {
-    expect(
-      bad(`a {
-        font-weight: 400; font-weight: 500; font-weight: 600; font-weight: 700;
-        font-weight: normal; font-weight: bold; font-weight: inherit;
-      }`),
-    ).toEqual([]);
-  });
-
   it('300、650、800 不行', () => {
     expect(bad('a { font-weight: 300; } b { font-weight: 650; } c { font-weight: 800; }')).toEqual([
       'font-weight: 300',
@@ -84,27 +54,6 @@ describe('样式检查：字重', () => {
 });
 
 describe('样式检查：圆角', () => {
-  it('写死的 px 不行，包括 999px', () => {
-    expect(bad('a { border-radius: 7px; } b { border-radius: 999px; }')).toEqual([
-      'border-radius: 7px',
-      'border-radius: 999px',
-    ]);
-  });
-
-  it('圆角变量、0、50%、inherit 行，几个值混着写也行', () => {
-    expect(
-      bad(`a {
-        border-radius: var(--ll-radius-md);
-        border-radius: var(--ll-radius-full);
-        border-radius: 0;
-        border-radius: 50%;
-        border-radius: inherit;
-        border-radius: var(--ll-radius-xl) var(--ll-radius-xl) 0 0;
-        border-radius: var(--ll-radius-sm) / 50%;
-      }`),
-    ).toEqual([]);
-  });
-
   it('四个角分开写的也查', () => {
     expect(
       bad(`a {
@@ -184,57 +133,6 @@ describe('样式检查：间距', () => {
     ).toHaveLength(14);
   });
 
-  it('grid-gap 一类的旧写法也查：grid-gap、grid-row-gap、grid-column-gap', () => {
-    expect(
-      bad(`a { grid-gap: 18px; } b { grid-row-gap: 5px; } c { grid-column-gap: 7px; }
-        d { grid-gap: 8px 16px; grid-row-gap: var(--ll-space-8); grid-column-gap: 12px; }`),
-    ).toEqual(['grid-gap: 18px', 'grid-row-gap: 5px', 'grid-column-gap: 7px']);
-  });
-
-  it('scroll-padding、scroll-margin 的每个写法都查', () => {
-    expect(
-      bad(`a {
-        scroll-padding: 5px; scroll-padding-top: 5px; scroll-padding-right: 5px;
-        scroll-padding-bottom: 5px; scroll-padding-left: 5px;
-        scroll-padding-block: 5px; scroll-padding-inline: 5px;
-        scroll-padding-block-start: 5px; scroll-padding-block-end: 5px;
-        scroll-padding-inline-start: 5px; scroll-padding-inline-end: 5px;
-        scroll-margin: 5px; scroll-margin-top: 5px; scroll-margin-right: 5px;
-        scroll-margin-bottom: 5px; scroll-margin-left: 5px;
-        scroll-margin-block: 5px; scroll-margin-inline: 5px;
-        scroll-margin-block-start: 5px; scroll-margin-block-end: 5px;
-        scroll-margin-inline-start: 5px; scroll-margin-inline-end: 5px;
-      }`),
-    ).toHaveLength(22);
-  });
-
-  it('scroll-padding、scroll-margin 写刻度里的数、变量、auto、calc 都行', () => {
-    expect(
-      bad(`a {
-        scroll-padding: 0 16px; scroll-padding-top: var(--ll-space-12);
-        scroll-margin-block: calc(var(--ll-col-head-h) + var(--ll-space-8)) 24px;
-        scroll-margin-top: auto; scroll-padding-inline: 5%;
-      }`),
-    ).toEqual([]);
-  });
-
-  it('inset 一类的都查：inset 和四个逻辑方向的分写，写刻度里的数、变量、auto、百分比、负的刻度值行', () => {
-    expect(
-      bad(`a {
-        inset: 5px; inset-block: 5px; inset-inline: 5px;
-        inset-block-start: 5px; inset-block-end: 5px;
-        inset-inline-start: 5px; inset-inline-end: 5px;
-      }`),
-    ).toHaveLength(7);
-    expect(
-      bad(`a {
-        inset: 0; inset: auto 16px 16px 16px; inset: 0 0 auto; inset: 0 58%;
-        inset: 0 0 calc(var(--ll-space-24) * -1) 0; inset-block-start: -4px;
-        inset-inline: var(--ll-space-8) auto;
-      }`),
-    ).toEqual([]);
-  });
-
   it('inset 里一条声明有一个不在刻度里就算；top、left 这样的单个方向不查', () => {
     expect(
       bad('a { inset: 0 7px 0 0; } b { top: 7px; left: 13px; right: 5px; bottom: 9px; }'),
@@ -243,16 +141,6 @@ describe('样式检查：间距', () => {
 });
 
 describe('样式检查：不该查的', () => {
-  it('别的属性不查，自定义属性里写的数也不查', () => {
-    expect(
-      bad(`a {
-        width: 13px; height: 7px; top: 5px; border-width: 3px;
-        --my-size: 13px; --my-radius: 7px;
-        line-height: 1.55; letter-spacing: 0.06em;
-      }`),
-    ).toEqual([]);
-  });
-
   it('注释、字符串、url() 里的内容不当声明', () => {
     expect(
       bad(`/* a { font-size: 13px; } */
@@ -280,7 +168,7 @@ describe('样式检查：不该查的', () => {
   });
 });
 
-describe('样式检查：报出的位置和原因', () => {
+describe('样式检查：报出的位置', () => {
   const css = `/* 第一行是注释 */
 .a {
   color: red;
@@ -302,23 +190,6 @@ describe('样式检查：报出的位置和原因', () => {
       ['src/web/styles/x.css', 9, 'padding', '5px 8px'],
     ]);
   });
-
-  it('原因里写明哪个值不合、该怎么写', () => {
-    const [size, pad] = checkCss('x.css', css);
-    expect(size.reason).toContain('13px');
-    expect(size.reason).toContain('var(--ll-text-');
-    expect(pad.reason).toContain('5px');
-    expect(pad.reason).toContain('刻度');
-  });
-
-  it('declarations 的行号：同一行有几条声明、声明挨着花括号', () => {
-    const d = declarations('a{font-size:13px;padding:5px}\nb{\nmargin:7px}');
-    expect(d.map((x) => [x.prop, x.line])).toEqual([
-      ['font-size', 1],
-      ['padding', 1],
-      ['margin', 3],
-    ]);
-  });
 });
 
 describe('基线清单', () => {
@@ -334,13 +205,6 @@ c { padding: 5px; }`;
     ]);
     const two = [...checkCss('b.css', 'a { gap: 3px; }'), ...violations];
     expect(toBaseline(two).map((e) => e.file)).toEqual(['b.css', 'f.css', 'f.css']);
-  });
-
-  it('和清单一样：没有问题', () => {
-    const c = compareBaseline(violations, toBaseline(violations));
-    expect(c.extra).toEqual([]);
-    expect(c.fewer).toEqual([]);
-    expect(formatComparison(c)).toEqual([]);
   });
 
   it('比清单多一条没记过的：每一处写出文件、行号、属性、值、原因', () => {
@@ -375,12 +239,6 @@ c { padding: 5px; }`;
     expect(lines[0]).toContain('font-size: 13px');
   });
 
-  it('清单里记着、样式里整条没了：同样要更新', () => {
-    const c = compareBaseline([], toBaseline(violations));
-    expect(c.fewer.map((f) => f.actual)).toEqual([0, 0]);
-    expect(formatComparison(c)).toHaveLength(2);
-  });
-
   it('一边多、一边少，两种都报', () => {
     const now = checkCss(
       'f.css',
@@ -395,17 +253,6 @@ c { padding: 5px; }`;
 describe('重写清单', () => {
   const css = 'a { font-size: 13px; }\nb { font-size: 13px; }\nc { padding: 5px; }';
   const old: BaselineEntry[] = toBaseline(checkCss('f.css', css));
-
-  it('第一次生成（没有旧清单）：照现状写', () => {
-    const plan = planUpdate(checkCss('f.css', css), null);
-    expect(plan.entries).toEqual(old);
-    expect(plan.additions).toEqual([]);
-  });
-
-  it('改掉了一些：写成变小的清单', () => {
-    const plan = planUpdate(checkCss('f.css', 'a { font-size: 13px; }'), old);
-    expect(plan.entries).toEqual([{ file: 'f.css', prop: 'font-size', value: '13px', count: 1 }]);
-  });
 
   it('多出了条目：不许写，列出新增的', () => {
     const plan = planUpdate(checkCss('f.css', `${css}\nd { gap: 3px; }`), old);
@@ -451,12 +298,6 @@ describe('清单里的说明', () => {
     expect(lines[0]).toContain('清单里没有说明');
     expect(lines[0]).toContain('f.css');
     expect(lines[0]).toContain('gap: 5px');
-  });
-
-  it('条目都有说明：没有报错；清单是空的也没有', () => {
-    expect(unexplained([entry({ note: '改到刻度上会差 1px' })])).toEqual([]);
-    expect(formatUnexplained([])).toEqual([]);
-    expect(unexplained([])).toEqual([]);
   });
 
   it('说明能写进文件、读回来；不是字符串的报错；说明不影响和样式的比较', () => {

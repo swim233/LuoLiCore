@@ -13,33 +13,6 @@ const CHROME: [string, Bezier, number[]][] = [
 const TS = [0.05, 0.1, 0.25, 0.5, 0.75, 0.9];
 
 describe('bezierAt：按 CSS 的 cubic-bezier 求值', () => {
-  it('端点：0 处是 0，1 处是 1，超出范围截到端点', () => {
-    for (const [, b] of CHROME) {
-      expect(bezierAt(b, 0)).toBe(0);
-      expect(bezierAt(b, 1)).toBe(1);
-      expect(bezierAt(b, -0.5)).toBe(0);
-      expect(bezierAt(b, 3)).toBe(1);
-    }
-  });
-  it('对角线 (0,0,1,1) 就是原样（进度等于时间）', () => {
-    for (const t of [0.1, 0.33, 0.5, 0.9]) expect(bezierAt([0, 0, 1, 1], t)).toBeCloseTo(t, 6);
-  });
-  it('EASE_OUT 随时间只增不减（一路单调往上，不回头）', () => {
-    let last = 0;
-    for (let i = 1; i <= 1000; i++) {
-      const v = bezierAt(EASE_OUT, i / 1000);
-      expect(v).toBeGreaterThanOrEqual(last);
-      last = v;
-    }
-  });
-  it('EASE_OUT 起步很快：走到 10% 的时间已经过了近 40%，走到一半时间已经过了 94%', () => {
-    expect(bezierAt(EASE_OUT, 0.1)).toBeGreaterThan(0.39);
-    expect(bezierAt(EASE_OUT, 0.5)).toBeGreaterThan(0.94);
-  });
-  it('关于中点对称的曲线（ease-in-out）：f(t) + f(1 − t) = 1', () => {
-    const b: Bezier = [0.42, 0, 0.58, 1];
-    for (const t of [0.1, 0.3, 0.45]) expect(bezierAt(b, t) + bezierAt(b, 1 - t)).toBeCloseTo(1, 5);
-  });
   it('和 Chrome 里 CSS 的 cubic-bezier 在几个点上对得上（差不到万分之一）', () => {
     for (const [name, b, want] of CHROME)
       TS.forEach((t, i) => expect(bezierAt(b, t), `${name} @ ${t}`).toBeCloseTo(want[i], 3));

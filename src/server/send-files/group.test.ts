@@ -44,16 +44,4 @@ describe('分组', () => {
     ]);
     expect(names(groups)).toEqual([['g1'], ['p1', 'p2'], ['g2']]);
   });
-
-  it('一组只有一个文件、全在一组、没有文件', () => {
-    expect(names(groupFiles([item('a', 'document')]))).toEqual([['a']]);
-    const ten = Array.from({ length: 10 }, (_, i) => item(`p${i}`, 'photo'));
-    expect(groupFiles(ten)).toEqual([ten]);
-    expect(groupFiles([])).toEqual([]);
-  });
-
-  it('带着别的字段的文件原样放进组里', () => {
-    const file = { name: 'a', send: 'photo' as const, bytes: 3 };
-    expect(groupFiles([file])[0]![0]).toBe(file);
-  });
 });

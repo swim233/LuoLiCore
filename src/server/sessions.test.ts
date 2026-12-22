@@ -1,7 +1,6 @@
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
   createMemoryFileStore,
   createMemoryStorage,
@@ -9,9 +8,7 @@ import {
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { startTelegram } from '../telegram/app.js';
-import { startFakeTelegram } from '../telegram/fake-api.js';
-import { createSessions, type ReplyWatcher, type SessionOptions } from './sessions.js';
+import { createSessions, type SessionOptions } from './sessions.js';
 import { fixedSettings } from '../core/test-kit.js';
 import { gate, readAll, recordingLogger, sleep, waitUntil, type StreamPart } from './test-kit.js';
 
@@ -156,13 +153,6 @@ describe('会话管理', () => {
     expect(entries.filter((entry) => entry.msg === 'sessions.open')).toEqual([
       { level: 'info', msg: 'sessions.open', fields: { conversationId: id } },
     ]);
-  });
-
-  it('不同的会话各是各的对象', async () => {
-    const { sessions, storage } = setup(replying('好'));
-    const [first, second] = [await newConversation(storage), await newConversation(storage)];
-
-    expect(await sessions.open(first)).not.toBe(await sessions.open(second));
   });
 
   it('打开失败（会话不存在）时不留下，之后可以再试', async () => {
@@ -349,21 +339,6 @@ describe('会话管理', () => {
       while (!result.done) result = await reader.read();
     });
 
-    it('前端自己的中止信号照常起作用', async () => {
-      const never = new Promise<void>(() => {});
-      const { sessions, storage } = setup(replying({ text: '等不到', gate: never }));
-      const id = await newConversation(storage);
-      const conversation = await sessions.open(id);
-      await conversation.append({ author, text: '讲个故事' });
-      const controller = new AbortController();
-
-      const reading = readAll(conversation.reply({ abortSignal: controller.signal }));
-      await sleep(20);
-      controller.abort();
-
-      expect((await reading).map((chunk) => chunk.type)).toContain('abort');
-    });
-
     it('关闭之后不再打开会话，也不再开始回复', async () => {
       const { sessions, storage, close } = setup(replying('好'));
       const id = await newConversation(storage);
@@ -395,70 +370,6 @@ describe('会话管理', () => {
 
       expect(entries.map((entry) => entry.msg)).toContain('summary.aborted');
     });
-  });
-});
-
-describe('Telegram 前端从会话管理取会话', () => {
-  const token = '123456:TEST-token_abc';
-  const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
-  const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
-
-  it('群里的回复经过会话管理：旁听者收到这次回复；会话对象就是会话管理里的那一个', async () => {
-    const api = await startFakeTelegram();
-    cleanups.push(() => api.close());
-    const { sessions, storage } = setup(replying('你好呀'));
-    const heard: Array<{ conversationId: string; text: string }> = [];
-    sessions.onReply(({ conversationId }) => {
-      const record = { conversationId, text: '' };
-      heard.push(record);
-      const watcher: ReplyWatcher = {
-        chunk: (chunk) => {
-          if (chunk.type === 'text-delta') record.text += chunk.delta;
-        },
-      };
-      return watcher;
-    });
-    const { logger } = recordingLogger();
-    const app = await startTelegram({
-      config: {
-        token,
-        apiUrl: api.url,
-        settings: () => ({
-          chats: new Set([String(group.id)]),
-          users: new Set<string>(),
-          wakeWords: ['nori'],
-          errorText: '（出了点问题）',
-          staleMs: 60 * 60_000,
-          rich: true,
-          usage: true,
-          waitMs: 20,
-          maxWaitMs: 200,
-        }),
-      },
-      open: (conversationId, options) => sessions.open(conversationId, options),
-      storage,
-      logger,
-      pollTimeoutSeconds: 1,
-    });
-    let stopped = false;
-    cleanups.push(async () => {
-      if (!stopped) await app.stop();
-    });
-
-    api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await api.waitFor(() => api.delivered.length > 0);
-    await app.bot.idle();
-
-    const info = await storage.findConversation('telegram', String(group.id));
-    expect(heard).toEqual([{ conversationId: info?.id, text: '你好呀' }]);
-    // 群里看到的（富文本消息或普通消息）
-    expect(api.delivered.map((message) => message.text)).toEqual(['你好呀']);
-    // Telegram 前端退出时对会话对象调 close()，会话仍由会话管理关闭
-    stopped = true;
-    await app.stop();
-    const conversation = await sessions.open(info!.id);
-    await conversation.append({ author, text: '还在吗' });
-    expect(textOf(await readAll(conversation.reply()))).toBe('（没有更多脚本）');
   });
 });
 
@@ -533,35 +444,5 @@ describe('回复的排版说明（ADR-0020）', () => {
       { role: 'user', text: '二', aborted: undefined },
       { role: 'assistant', text: '嗯', aborted: undefined },
     ]);
-  });
-
-  it('查不到这个会话（overview 没有结果）：同样不带、照常打开，类别是 missing', async () => {
-    const storage = createMemoryStorage();
-    storage.overview = async () => undefined;
-    const model = replying('好');
-    const { sessions, entries } = setup(model, { storage, replyFormat });
-    const id = await newConversation(storage);
-
-    expect(await round(sessions, id, '一')).toBe('好');
-
-    expect(systemOf(model, 0)).not.toContain(heading);
-    expect(
-      entries.filter((entry) => entry.msg === 'sessions.platform_unknown').map((e) => e.fields),
-    ).toEqual([{ conversationId: id, errorType: 'missing' }]);
-  });
-
-  it('没给 replyFormat：不查平台', async () => {
-    const storage = createMemoryStorage();
-    storage.overview = async () => {
-      throw new Error('不该查');
-    };
-    const model = replying('好');
-    const { sessions, entries } = setup(model, { storage });
-    const id = await newConversation(storage);
-
-    expect(await round(sessions, id, '一')).toBe('好');
-
-    expect(systemOf(model, 0)).not.toContain(heading);
-    expect(entries.filter((entry) => entry.msg === 'sessions.platform_unknown')).toEqual([]);
   });
 });

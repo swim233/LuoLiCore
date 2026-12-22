@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
-  createMemoryFileStore,
   createMemoryStorage,
   decideRound,
   defineTool,
@@ -141,7 +140,6 @@ async function start(
 ) {
   const { logger, entries } = recordingLogger();
   const storage: Storage = createMemoryStorage();
-  const fileStore = createMemoryFileStore();
   const settings = testTelegramSettings({
     chats: new Set([String(group.id)]),
     rich: false,
@@ -190,7 +188,6 @@ async function start(
     settings,
     logger,
     storage,
-    fileStore,
     tools: installTools([send], {}).tools,
     wrap: (conversation) => ({
       ...conversation,
@@ -206,7 +203,7 @@ async function start(
     ...(timeouts ? { timeouts } : {}),
   });
   running.push(close);
-  return { api, app, storage, entries, results, errors, fileStore };
+  return { api, app, storage, entries, results, errors };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -393,56 +390,6 @@ describe('发法', () => {
     expect(
       api.delivered.filter((item) => item.kind === 'media').map((item) => item.threadId),
     ).toEqual([7, 7]);
-  });
-
-  it('请求的字段（不经适配器）：单独一条、相册', () => {
-    expect(fileRequest([fixtures.video!], '说明')).toEqual({
-      method: 'sendVideo',
-      fields: {
-        caption: '说明',
-        width: '640',
-        height: '360',
-        duration: '13',
-        supports_streaming: 'true',
-      },
-      files: [
-        {
-          field: 'video',
-          filename: 'clip.mp4',
-          mediaType: 'video/mp4',
-          data: fixtures.video!.data,
-        },
-      ],
-    });
-    expect(fileRequest([fixtures.photo!])).toEqual({
-      method: 'sendPhoto',
-      fields: {},
-      files: [
-        {
-          field: 'photo',
-          filename: 'cat.jpg',
-          mediaType: 'image/jpeg',
-          data: fixtures.photo!.data,
-        },
-      ],
-    });
-    const album = fileRequest([fixtures.photo!, fixtures.video!], '相册');
-    expect(album.method).toBe('sendMediaGroup');
-    expect(JSON.parse(album.fields.media!)).toEqual([
-      { type: 'photo', media: 'attach://file0', caption: '相册' },
-      {
-        type: 'video',
-        media: 'attach://file1',
-        width: 640,
-        height: 360,
-        duration: 13,
-        supports_streaming: true,
-      },
-    ]);
-    expect(album.files.map(({ field, filename }) => [field, filename])).toEqual([
-      ['file0', 'cat.jpg'],
-      ['file1', 'clip.mp4'],
-    ]);
   });
 
   it('视频的时长取整秒；取整以后是 0 的（不到 0.5 秒）不写 duration，单独一条和相册里都是', () => {
@@ -866,20 +813,5 @@ describe('发送的状态', () => {
       'upload_document',
       'typing',
     ]);
-  });
-});
-
-describe('不存', () => {
-  it('Telegram 会话里发的文件不写进文件存储', async () => {
-    const model = scripted(
-      [call({ groups: [['photo'], ['pdf']] }), finish('tool-calls')],
-      answer('好。'),
-    );
-    const { api, fileStore } = await start(model);
-
-    api.push({ chat: group, from: alice, text: 'nori 发' });
-    await waitUntil(() => api.delivered.length === 3);
-
-    expect(fileStore.names()).toEqual([]);
   });
 });

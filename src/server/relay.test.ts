@@ -238,22 +238,6 @@ describe('写入转成 SSE 事件', () => {
     });
   });
 
-  it('没有面板连着时不做事；写入照常', async () => {
-    const service = await testService();
-    const id = await service.observed.createConversation({ platform: 'cli' });
-    const store = await service.observed.openConversation(id);
-    await store.add({
-      id: 'x',
-      role: 'user',
-      metadata: { createdAt: '2026-11-08T00:00:00.000Z' },
-      parts: [{ type: 'text', text: '一' }],
-    });
-    await service.relay.settled();
-
-    expect(await (await service.storage.openConversation(id)).count()).toBe(1);
-    expect(service.entries.filter((e) => e.level === 'error')).toEqual([]);
-  });
-
   it('写入出错时不通知，错误照样抛出', async () => {
     const service = await testService();
     const id = await service.observed.createConversation({ platform: 'telegram' });

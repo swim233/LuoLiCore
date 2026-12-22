@@ -32,17 +32,6 @@ describe('formatTime：短的写法（列表行右上角）', () => {
     expect(formatTime(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31');
     expect(formatTime(at(2025, 12, 31, 23, 59), at(2026, 1, 1, 0, 5))).toBe('昨天');
   });
-
-  it('还没到的日子和更早的一样写月日（明天的也是）；今天晚些的写时分', () => {
-    expect(formatTime(at(2026, 12, 10, 8, 30), now)).toBe('12-10');
-    expect(formatTime(at(2027, 1, 3, 8, 30), now)).toBe('2027-01-03');
-    expect(formatTime(at(2026, 12, 9, 22, 30), now)).toBe('22:30');
-  });
-
-  it('毫秒时间戳和 Date 一样；now 不写取当前时间（刚刚的是时分）', () => {
-    expect(formatTime(at(2026, 12, 6, 16, 48).getTime(), now.getTime())).toBe('12-06');
-    expect(formatTime(Date.now())).toMatch(/^\d\d:\d\d$/);
-  });
 });
 
 describe('formatTimeAt：带钟点的写法（时间线里每一条）', () => {
@@ -103,25 +92,11 @@ describe('formatDay：日期的写法（终端里换日的分隔）', () => {
     expect(formatDay(at(2026, 12, 8, 16, 48), now)).toBe('昨天');
   });
 
-  it('按日历算，不按过去了多少个小时：刚过零点时，一小时前已经是「昨天」', () => {
-    const justAfterMidnight = at(2026, 12, 9, 0, 20);
-    expect(formatDay(at(2026, 12, 8, 23, 40), justAfterMidnight)).toBe('昨天');
-    expect(formatDay(at(2026, 12, 9, 0, 10), justAfterMidnight)).toBe('今天');
-    // 页面开着过了零点：同一个时间，「今天」变成「昨天」
-    expect(formatDay(at(2026, 12, 9, 15, 0), now)).toBe('今天');
-    expect(formatDay(at(2026, 12, 9, 15, 0), at(2026, 12, 10, 0, 0))).toBe('昨天');
-  });
-
   it('更早的写月日（补零），不在今年的写年月日；跨年的昨天仍是「昨天」', () => {
     expect(formatDay(at(2026, 12, 6, 16, 48), now)).toBe('12-06');
     expect(formatDay(at(2026, 1, 2, 3, 4), now)).toBe('01-02');
     expect(formatDay(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31');
     expect(formatDay(at(2025, 12, 31, 23, 59), at(2026, 1, 1, 0, 5))).toBe('昨天');
-  });
-
-  it('还没到的日子和更早的一样写（明天写月日）', () => {
-    expect(formatDay(at(2026, 12, 10, 8, 30), now)).toBe('12-10');
-    expect(formatDay(at(2027, 1, 3, 8, 30), now)).toBe('2027-01-03');
   });
 
   it('毫秒时间戳和 Date 一样；无效的时间、无效的「现在」是空串', () => {

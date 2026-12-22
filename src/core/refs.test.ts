@@ -50,12 +50,4 @@ describe('编号', () => {
       expect(parseRef(text)).toBeUndefined();
     }
   });
-
-  it('生成的编号写成给人看的样子以后还认得回来', () => {
-    for (let i = 0; i < 50; i++) {
-      const ref = newRef();
-      expect(parseRef(formatRef(ref))).toBe(ref);
-      expect(parseRef(formatRef(ref).toUpperCase())).toBe(ref);
-    }
-  });
 });

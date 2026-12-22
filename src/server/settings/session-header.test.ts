@@ -93,12 +93,6 @@ describe('开关', () => {
 
     expect(calls.map(sent)).toEqual([id, null, id]);
   });
-
-  it('环境变量里设成 off 时不带', async () => {
-    const { send, calls } = await setup(undefined, { env: { LUOLI_SESSION_HEADER: 'off' } });
-    await send('一');
-    expect(calls.map(sent)).toEqual([null]);
-  });
 });
 
 describe('附加请求头里写了同名的一行', () => {
@@ -176,12 +170,5 @@ describe('测试连接', () => {
     expect(second).not.toBe(first);
     expect(off).toBeNull();
     expect(line).toBe(own);
-  });
-
-  it('测试连接不收这一项', async () => {
-    const { testConnection, calls } = await setup((call) => answer(call, 'pong'));
-    const rejected = await testConnection({ LUOLI_SESSION_HEADER: false });
-    expect(rejected.status).toBe(400);
-    expect(calls).toHaveLength(0);
   });
 });

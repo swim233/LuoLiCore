@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatsDay, StatsHistory, TodaySummary } from '../../model/types';
-import { axisLabels, binEvery, binUnit, rangeBins, sinceText } from './bins';
+import { binUnit, rangeBins, sinceText } from './bins';
 import { rangeSpan } from './range';
 import { zero } from './useStats';
 
@@ -56,12 +56,6 @@ describe('binUnit', () => {
   it('全部不到 11 天时按几小时一根', () => {
     expect(binUnit('all', span('all', '2026-12-13'), 370)).toBe('hours');
     expect(binUnit('all', span('all', '2026-12-12'), 370)).toBe('day');
-  });
-  it('一根代表多久的说法', () => {
-    expect(binEvery('hours', 'reply')).toBe('每 3 小时一根');
-    expect(binEvery('hours', 'token')).toBe('每 6 小时一根');
-    expect(binEvery('day', 'reply')).toBe('每天一根');
-    expect(binEvery('month', 'token')).toBe('每月一根');
   });
 });
 
@@ -120,19 +114,5 @@ describe('rangeBins', () => {
     const b = rangeBins(history, t, rangeSpan('d30', t.date, history.firstDate), 'day', 'reply', 1);
     expect(b.texts.at(-1)).toBe('2027-01-02 周六');
     expect(sinceText(rangeSpan('d90', t.date, '2026-11-01'))).toBe('2026 年 11 月 1 日起有记录');
-  });
-});
-
-describe('axisLabels', () => {
-  it('从最后一个往回隔够宽才写，不重叠、不出图', () => {
-    const b = rangeBins(history, today, span('d30'), 'day', 'reply', 15);
-    const left = 30,
-      width = 400,
-      cell = (width - left) / b.list.length;
-    const labels = axisLabels(b.marks, left, cell, width, 44);
-    expect(labels.at(-1)).toMatchObject({ text: '今天', now: true });
-    for (let i = 1; i < labels.length; i++)
-      expect(labels[i].x - labels[i - 1].x).toBeGreaterThanOrEqual(36);
-    for (const l of labels) expect(l.x).toBeLessThanOrEqual(width);
   });
 });

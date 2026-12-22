@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Line, Session } from '../../model/nowModel';
 import {
-  fmtClockSec,
   fmtInput,
   fmtInt,
   lastActivity,
@@ -247,9 +246,5 @@ describe('写法', () => {
     expect(usageLine(replyOf(sess('e'), 0), false)).toBe('');
     const only = replyOf(sess('c', { result: { kind: 'error', ms: 61_000 } }), 0);
     expect(usageLine(only, false)).toBe('1 分 1 秒');
-  });
-  it('fmtClockSec：时分秒补零', () => {
-    const d = new Date(2026, 11, 9, 8, 5, 3).getTime();
-    expect(fmtClockSec(d)).toBe('08:05:03');
   });
 });

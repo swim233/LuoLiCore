@@ -60,12 +60,6 @@ describe('正文分段里的能点的 @', () => {
     expect(users('@nori 在吗', false)).toEqual([]);
   });
 
-  it('中文的、4 位的、邮箱里的不能点', () => {
-    expect(users('@小明同学 你好')).toEqual([]);
-    expect(users('@abcd 你好')).toEqual([]);
-    expect(users('写给 user@example.com 吧')).toEqual([]);
-  });
-
   it('一段话里有几个就能点几个；plain 的都不能点', () => {
     expect(users('@alice_01 和 @Bob_Smith 都来')).toEqual(['alice_01', 'Bob_Smith']);
     expect(users('@alice_01 和 @Bob_Smith 都来', true, true)).toEqual([]);

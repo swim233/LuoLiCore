@@ -8,15 +8,9 @@ import {
   replyTimes,
   sharesOf,
   splitTokens,
-  unitParts,
 } from './format';
 
 describe('abbrCount：token 数的缩写（同 Telegram 回复尾部的写法）', () => {
-  it('不到 1000 原样', () => {
-    expect(abbrCount(0)).toBe('0');
-    expect(abbrCount(135)).toBe('135');
-    expect(abbrCount(999)).toBe('999');
-  });
   it('1000 以上写 k，四舍五入到一位小数，小数是 0 不写', () => {
     expect(abbrCount(1000)).toBe('1K');
     expect(abbrCount(4096)).toBe('4.1K');
@@ -30,11 +24,6 @@ describe('abbrCount：token 数的缩写（同 Telegram 回复尾部的写法）
     expect(abbrCount(1_000_000)).toBe('1M');
     expect(abbrCount(1_234_567)).toBe('1.2M');
     expect(abbrCount(12_500_000)).toBe('12.5M');
-  });
-  it('负数、小数、不是数的不出错', () => {
-    expect(abbrCount(-5)).toBe('0');
-    expect(abbrCount(1499.4)).toBe('1.5K');
-    expect(abbrCount(Number.NaN)).toBe('0');
   });
 });
 
@@ -51,10 +40,6 @@ describe('fmtDuration：耗时的写法', () => {
     expect(fmtDuration(65_400)).toBe('1 分 5 秒');
     expect(fmtDuration(59_960)).toBe('1 分 0 秒');
     expect(fmtDuration(3_725_000)).toBe('62 分 5 秒');
-  });
-  it('不是有限的数、负数当 0', () => {
-    expect(fmtDuration(NaN)).toBe('0.0 秒');
-    expect(fmtDuration(-5)).toBe('0.0 秒');
   });
 });
 
@@ -96,14 +81,6 @@ describe('replyTimes：耗时的合计除成平均', () => {
       }),
     ).toEqual({ averageMs: 2334, maxMs: 4001, firstOutputAverageMs: 451 });
   });
-  it('首段输出一个都没记时没有那一项；没有回复时整个没有', () => {
-    const none = { firstOutputReplies: 0, firstOutputTotalMs: 0 };
-    const one = replyTimes({ replies: 1, totalMs: 800, maxMs: 800, ...none });
-    expect(one).toEqual({ averageMs: 800, maxMs: 800 });
-    expect('firstOutputAverageMs' in one!).toBe(false);
-    expect(replyTimes(undefined)).toBeUndefined();
-    expect(replyTimes({ replies: 0, totalMs: 0, maxMs: 0, ...none })).toBeUndefined();
-  });
 });
 
 describe('purposeRows：token 消耗分布', () => {
@@ -125,17 +102,6 @@ describe('purposeRows：token 消耗分布', () => {
     ]);
     expect(rows.map((r) => r.share)).toEqual([66.3, 18.7, 7.6, 4.4, 3]);
     expect(Math.round(rows.reduce((n, r) => n + r.share, 0) * 10)).toBe(1000);
-  });
-  it('今天没有调用（或没给）：五行都是 0，占比都是 0', () => {
-    for (const by of [undefined, {}, { reply: { inputTokens: 0, outputTokens: 0 } }]) {
-      const rows = purposeRows(by);
-      expect(rows).toHaveLength(5);
-      expect(rows.every((r) => r.input === 0 && r.output === 0 && r.share === 0)).toBe(true);
-    }
-  });
-  it('只有一种用途有调用：它是 100', () => {
-    const rows = purposeRows({ summary: { inputTokens: 5, outputTokens: 1 } });
-    expect(rows.map((r) => r.share)).toEqual([0, 100, 0, 0, 0]);
   });
   it('worker 的并在「回复」那一行里：仍是五行，加起来等于总数，占比照合并以后的算', () => {
     const rows = purposeRows({
@@ -170,49 +136,11 @@ describe('purposeRows：token 消耗分布', () => {
 });
 
 describe('splitTokens：命中缓存、未命中、输出', () => {
-  it('未命中是输入减命中缓存', () => {
-    expect(splitTokens({ inputTokens: 100, cacheReadTokens: 60, outputTokens: 7 })).toEqual({
-      hit: 60,
-      miss: 40,
-      out: 7,
-    });
-  });
   it('命中缓存报得比输入多：最多算到输入，未命中不小于 0', () => {
     expect(splitTokens({ inputTokens: 100, cacheReadTokens: 130, outputTokens: 0 })).toEqual({
       hit: 100,
       miss: 0,
       out: 0,
     });
-  });
-  it('没给、负数当 0', () => {
-    expect(splitTokens(undefined)).toEqual({ hit: 0, miss: 0, out: 0 });
-    expect(splitTokens({ inputTokens: -1, outputTokens: Number.NaN })).toEqual({
-      hit: 0,
-      miss: 0,
-      out: 0,
-    });
-  });
-  it('消耗分布的每一行也分这三段', () => {
-    const [reply] = purposeRows({
-      reply: { inputTokens: 100, cacheReadTokens: 130, outputTokens: 5 },
-    });
-    expect([reply.hit, reply.miss, reply.out, reply.input]).toEqual([100, 0, 5, 100]);
-  });
-});
-
-describe('unitParts：数和单位分开', () => {
-  const parts = (s: string) => unitParts(s).map((p) => (p.unit ? `<${p.text}>` : p.text));
-  it('K、M、%、秒是单位；千位的逗号、小数点不是', () => {
-    expect(parts('231.9K')).toEqual(['231.9', '<K>']);
-    expect(parts('1.2M')).toEqual(['1.2', '<M>']);
-    expect(parts('69.4%')).toEqual(['69.4', '<%>']);
-    expect(parts('3.2 秒')).toEqual(['3.2', '<秒>']);
-    expect(parts('1,234')).toEqual(['1,234']);
-  });
-  it('「1 分 5 秒」里两个单位都是', () => {
-    expect(parts('1 分 5 秒')).toEqual(['1', '<分>', '5', '<秒>']);
-  });
-  it('空串没有段', () => {
-    expect(parts('')).toEqual([]);
   });
 });

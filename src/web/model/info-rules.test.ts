@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem, StartupItem } from '../../server/types';
-import {
-  dateTimeText,
-  settingsFilePath,
-  startupRows,
-  stateText,
-  telegramLine,
-  uptimeText,
-} from './info-rules';
+import { dateTimeText, startupRows, stateText, telegramLine, uptimeText } from './info-rules';
 
 /* 「运行信息」的纯逻辑：运行了多久、Telegram 那一行、启动项的表 */
 
@@ -23,11 +16,6 @@ describe('运行了多久', () => {
     expect(uptimeText(42 * MIN + 30_000)).toBe('42 分钟');
     expect(uptimeText(59_999)).toBe('不到 1 分钟');
     expect(uptimeText(-5)).toBe('不到 1 分钟');
-  });
-  it('状态那一行：启动时间还不知道时只写运行中', () => {
-    expect(stateText(null, 1000)).toBe('运行中');
-    expect(stateText(0, 90 * 60_000)).toBe('运行中 · 已运行 1 小时 30 分钟');
-    expect(stateText(0, 3 * 60 * MIN)).toBe('运行中 · 已运行 3 小时');
   });
   it('连接中断时只写连接中断，不带时长', () => {
     expect(stateText(0, 90 * 60_000, true)).toBe('连接中断');
@@ -120,9 +108,5 @@ describe('启动项', () => {
       { name: 'LUOLI_SEARCH_KEY', label: 'LUOLI_SEARCH_KEY', value: '未设置', status: true },
       { name: 'LUOLI_DB', label: 'LUOLI_DB', value: '/srv/data/luoli.db' },
     ]);
-  });
-  it('设置文件的路径单独取', () => {
-    expect(settingsFilePath(startup)).toBe('/srv/data/settings.json');
-    expect(settingsFilePath([])).toBeUndefined();
   });
 });

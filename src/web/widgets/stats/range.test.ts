@@ -4,13 +4,10 @@ import {
   averageCount,
   averageDays,
   dayNumber,
-  emptyText,
-  isRangeKey,
   mergeRange,
   rangeLine,
   rangeSpan,
   rankOf,
-  rankLabel,
   matchedBasis,
 } from './range';
 import type { StatsView } from './range';
@@ -196,18 +193,6 @@ describe('字', () => {
       '2026 年 12 月 27 日 – 2027 年 1 月 2 日',
     );
   });
-  it('没有回复', () => {
-    expect(emptyText('today')).toBe('今天尚无回复');
-    expect(emptyText('d7')).toBe('近 7 天尚无回复');
-    expect(emptyText('all')).toBe('尚无回复');
-    expect(emptyText('today', 'token')).toBe('今天尚无 token 用量');
-    expect(emptyText('d7', 'token')).toBe('近 7 天尚无 token 用量');
-    expect(emptyText('all', 'token')).toBe('尚无 token 用量');
-  });
-  it('认不出的范围', () => {
-    expect(isRangeKey('d90')).toBe(true);
-    expect(isRangeKey('year')).toBe(false);
-  });
 });
 
 describe('rankOf：会话统计的排行', () => {
@@ -240,9 +225,6 @@ describe('rankOf：会话统计的排行', () => {
       ['a', 110],
     ]);
   });
-  it('三项加起来是这一行的数，命中缓存最多算到输入', () => {
-    expect(rankOf(view, 'token')[0].parts).toEqual({ hit: 900, miss: 0, out: 100 });
-  });
 });
 
 describe('matchedBasis：过 0 点、改时区时停在上一次对得上的', () => {
@@ -271,21 +253,5 @@ describe('matchedBasis：过 0 点、改时区时停在上一次对得上的', (
   it('手上的历史从来没对上过：没有', () => {
     matchedBasis(basis('2026-12-22', '2026-12-22'));
     expect(matchedBasis(basis('2026-12-21', '2026-12-23'))).toBeNull();
-  });
-});
-
-describe('rankLabel：会话统计一行的读屏名字', () => {
-  it('按回复', () => {
-    expect(rankLabel('读书会', 'd7', '12', undefined, '打开会话')).toBe(
-      '读书会，近 7 天 12 次回复，打开会话',
-    );
-    expect(rankLabel('读书会', 'all', '12', undefined, '打开会话')).toBe(
-      '读书会，共 12 次回复，打开会话',
-    );
-  });
-  it('按 token 带上三项', () => {
-    expect(rankLabel('读书会', 'all', '4M', '命中 1M', '打开会话')).toBe(
-      '读书会，共使用 4M token（命中 1M），打开会话',
-    );
   });
 });

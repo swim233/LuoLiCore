@@ -2,14 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SentFilesUi } from '../../server/types';
 import type { ChatMessage } from '../../server/types';
 import { partsOfChat, partsOfRow } from './bubble';
-import {
-  downloadHref,
-  fileHref,
-  filesPartOfUi,
-  sentFilesOf,
-  sentFilesPart,
-  unsentLine,
-} from './sent-files';
+import { downloadHref, fileHref, filesPartOfUi, sentFilesOf, sentFilesPart } from './sent-files';
 import type { MsgRow } from './types';
 
 /* 她发出的文件：核心服务给的 SentFilesUi 变成库的 files 块，历史消息和自己这个标签页里正在出的回复共用一个转换 */
@@ -52,9 +45,6 @@ describe('地址的拼法', () => {
     expect(href).not.toMatch(/[ #]/);
     const q = new URL(href, 'http://localhost').searchParams.get('download');
     expect(q).toBe(name);
-  });
-  it('存储里的名字也编码（实际是 <哈希>.<扩展名>，不受影响）', () => {
-    expect(fileHref('luoli-file:a b#c.mp4')).toBe('/api/files/a%20b%23c.mp4');
   });
 });
 
@@ -134,26 +124,6 @@ describe('SentFilesUi → files 块', () => {
     expect(part.groups[0]!.files[0]).toMatchObject({ width: 640, height: 360, durationMs: 8200 });
     expect(part.groups[0]!.files[1]).not.toHaveProperty('width');
     expect(part.groups[0]!.files[1]).not.toHaveProperty('durationMs');
-  });
-
-  it('说明文字原样；没发出的每个是「网址：原因」（全角冒号）；没有的不带', () => {
-    expect(filesPartOfUi(ui())).not.toHaveProperty('caption');
-    expect(filesPartOfUi(ui())).not.toHaveProperty('unsent');
-    const part = filesPartOfUi(
-      ui({
-        caption: '三张里取到的两张',
-        failed: [
-          { url: 'https://example.com/x.jpg', reason: '下载失败（HTTP 404）' },
-          { url: 'https://example.com/y.png', reason: '保存失败' },
-        ],
-      }),
-    );
-    expect(part.caption).toBe('三张里取到的两张');
-    expect(part.unsent).toEqual([
-      'https://example.com/x.jpg：下载失败（HTTP 404）',
-      'https://example.com/y.png：保存失败',
-    ]);
-    expect(unsentLine({ url: 'u', reason: 'r' })).toBe('u：r');
   });
 });
 

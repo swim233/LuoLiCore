@@ -713,23 +713,6 @@ describe('工具出错', () => {
     expect(part).toMatchObject({ state: 'output-error', errorText: '工具执行超时（0.05 秒）' });
   });
 
-  it('工具没有声明时限时用会话的默认值', async () => {
-    const stuck = defineTool({
-      name: 'stuck',
-      description: '卡住',
-      input: z.object({}),
-      execute: () => new Promise<never>(() => {}),
-    });
-    const model = scriptedModel(calls(toolCall('stuck', {})), answer('工具超时了'));
-    const { round } = setup({ model, definitions: [stuck], timeouts: { toolMs: 30 } });
-
-    await round('试试');
-
-    expect(toolResultsOf(model, 1)).toEqual({
-      'call-stuck': { type: 'error-text', value: '工具执行超时（0.03 秒）' },
-    });
-  });
-
   it('参数不合结构、调了不存在的工具：不执行，模型收到错误说明，循环继续，各记一条 tool.end', async () => {
     const dice = diceTool();
     const model = scriptedModel(

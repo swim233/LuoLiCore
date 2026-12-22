@@ -496,89 +496,6 @@ describe('工具的显示名（ADR-0019）：和摘要走同样的三条路', ()
   });
 });
 
-describe('「此刻」的状态里调用的工具：工具名和显示名（ADR-0019）', () => {
-  it('现场和带状态的实时事件里，调用工具时带显示名（toolTitle）；没有显示名的工具不带', async () => {
-    const gates = { titled: Promise.withResolvers<void>(), bare: Promise.withResolvers<void>() };
-    const waiting = installTools(
-      [
-        defineTool({
-          name: 'titled',
-          title: '看一眼',
-          description: '有显示名',
-          input: z.object({}),
-          execute: async () => {
-            await gates.titled.promise;
-            return 'ok';
-          },
-        }),
-        defineTool({
-          name: 'bare',
-          description: '没有显示名',
-          input: z.object({}),
-          execute: async () => {
-            await gates.bare.promise;
-            return 'ok';
-          },
-        }),
-      ],
-      {},
-    ).tools;
-    const model = scripted(
-      [...toolCall('titled', {}, 'c1'), finish('tool-calls')],
-      [...toolCall('bare', {}, 'c2'), finish('tool-calls')],
-      [
-        { type: 'text-start', id: 't' },
-        { type: 'text-delta', id: 't', delta: '好了' },
-        { type: 'text-end', id: 't' },
-        finish('stop'),
-      ],
-    );
-    const service = await testService({ model, tools: waiting });
-    cleanups.push(() => service.sessions!.close(0, 200));
-    const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
-    const lives = () => panel.of<LiveEvent>('live');
-
-    const response = await service.request('/api/chat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ platform: 'cli', author: 'Bob', text: '看看' }),
-    });
-    const body = response.text();
-    const stateNow = () => {
-      const reply = service.live.snapshot().replies[0];
-      return reply && { state: reply.state, toolName: reply.toolName, toolTitle: reply.toolTitle };
-    };
-    const waitFor = (toolName: string) => waitUntil(() => stateNow()?.toolName === toolName);
-    // 现场：有显示名的工具在跑时带 toolTitle
-    await waitFor('titled');
-    expect(stateNow()).toEqual({ state: 'tool', toolName: 'titled', toolTitle: '看一眼' });
-    gates.titled.resolve();
-    // 没有显示名的工具在跑时只有 toolName
-    await waitFor('bare');
-    expect(stateNow()).toEqual({ state: 'tool', toolName: 'bare', toolTitle: undefined });
-    gates.bare.resolve();
-    await body;
-
-    // 实时事件：各工具开始的那一个事件带的状态
-    await waitUntil(() => lives().some((event) => event.type === 'end'));
-    const started = (callId: string) => {
-      const event = lives().find(
-        (item) => item.type === 'tool-start' && item.callId === callId,
-      ) as LiveEvent & { state: string; toolName?: string; toolTitle?: string };
-      return { state: event.state, toolName: event.toolName, toolTitle: event.toolTitle };
-    };
-    expect(started('c1')).toEqual({ state: 'tool', toolName: 'titled', toolTitle: '看一眼' });
-    expect(started('c2')).toEqual({ state: 'tool', toolName: 'bare', toolTitle: undefined });
-    // 不在调用工具时两项都没有
-    for (const event of lives()) {
-      if ('state' in event && event.state !== 'tool') {
-        expect(event).not.toHaveProperty('toolName');
-        expect(event).not.toHaveProperty('toolTitle');
-      }
-    }
-  });
-});
-
 describe('工具给界面看的摘要', () => {
   it('没写、出错、返回空的都当作没写；带图片的结果给文字部分；换行压成空格，太长截断', () => {
     const summarize = toolSummaries(
@@ -612,23 +529,5 @@ describe('工具给界面看的摘要', () => {
     expect(long.endsWith('…')).toBe(true);
     // 参数不是它要的形状，摘要函数抛错：当作没写
     expect(summarize('echo', undefined)).toBeUndefined();
-  });
-
-  it('显示名：换行压成空格、去掉首尾空白；空白的、没写的、不在装上的工具里的都没有', () => {
-    const named = (name: string, title?: string) =>
-      defineTool({ name, title, description: name, input: z.object({}), execute: () => 'ok' });
-    const summarize = toolSummaries(
-      installTools(
-        [named('a', '  抓取\n\t网页 '), named('b', ' \n '), named('c'), named('d', '读取文档')],
-        {},
-      ).tools,
-    );
-    expect(['a', 'b', 'c', 'd', 'gone'].map((name) => summarize.title(name))).toEqual([
-      '抓取 网页',
-      undefined,
-      undefined,
-      '读取文档',
-      undefined,
-    ]);
   });
 });

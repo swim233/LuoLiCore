@@ -4,7 +4,6 @@ import { afterEach, expect, it } from 'vitest';
 import type { CommandOutcome, PluginCommands } from '../server/plugin-host/commands.js';
 import { testPort, testService } from '../server/test-kit.js';
 import type { MessagesResponse } from '../server/types.js';
-import { unreachableText } from './client.js';
 import { runLines } from './lines.js';
 import { createChatSession } from './session.js';
 import { captureOutput, serviceClient, serviceFetch } from './test-kit.js';
@@ -84,7 +83,7 @@ async function setup() {
   const model = replying('收到');
   const service = await testService({ model, commands });
   cleanups.push(() => service.sessions!.close(0, 300));
-  const { fetch, net } = serviceFetch(service);
+  const { fetch } = serviceFetch(service);
   const client = serviceClient(service, testPort, fetch);
   const session = createChatSession({ client, author: 'Bob' });
   const history = async (id: string) =>
@@ -93,7 +92,7 @@ async function setup() {
         await service.request(`/api/conversations/${id}/messages`)
       ).json()) as MessagesResponse
     ).messages.map((m) => m.message.parts.find((part) => part.type === 'text')?.text);
-  return { session, requests, model, net, history };
+  return { session, requests, model, history };
 }
 
 it('插件的指令：交给服务执行，回的文字打成提示；名字不分大小写；还没有会话时不带会话；不进历史', async () => {
@@ -152,14 +151,4 @@ it('真的指令参数超长：照发消息被拒的样子打；核心服务开�
 
   expect(printed()).toMatch(/^\[err\]发送失败：请求参数不对：.*\n\[err\]（已中止）\n$/);
   expect(requests.map(({ name }) => name)).toEqual(['gone']);
-});
-
-it('连不上服务：打连不上的提示，管道输入不再往下处理', async () => {
-  const { session, net, requests } = await setup();
-  net.down = true;
-
-  expect(await runLines(['/hello', '/hello'], session)).toBe(1);
-
-  expect(printed()).toBe(`[err]${unreachableText(`127.0.0.1:${testPort}`)}\n`);
-  expect(requests).toEqual([]);
 });

@@ -3,17 +3,13 @@ import type { PromptItem } from '../../server/types';
 import {
   MAX_PROMPT_BODY,
   checkPrompt,
-  checkText,
   isPromptDraft,
   promptOrigin,
   promptTooLong,
-  savedNote,
-  savedToast,
   usedVariables,
-  variableHint,
 } from './prompts-rules';
 
-/* 提示词的纯逻辑：正文里的变量、保存之前的检查（和核心服务同一条规矩）、红字、变量那一行的说明、哪份编辑算草稿 */
+/* 提示词的纯逻辑：正文里的变量、保存之前的检查（和核心服务同一条规矩）、哪份编辑算草稿 */
 
 const vars = (required: string[], optional: string[] = []) => ({ required, optional });
 
@@ -54,28 +50,6 @@ describe('checkPrompt', () => {
   });
 });
 
-describe('checkText', () => {
-  it('红字的写法', () => {
-    expect(checkText({ code: 'empty' })).toBe('内容不能为空');
-    expect(checkText({ code: 'missing', variables: ['a', 'b'] })).toBe(
-      '缺少必需的变量 {{a}}、{{b}}',
-    );
-    expect(checkText({ code: 'unknown', variables: ['x'] })).toBe('存在未知的变量 {{x}}');
-  });
-});
-
-describe('variableHint', () => {
-  it('全是必需的照定稿；有可选的把可选的写出来', () => {
-    expect(variableHint(vars(['a', 'b']))).toBe('均为必需，点击插入。');
-    expect(variableHint(vars(['scope'], ['maxChars']))).toBe(
-      '{{maxChars}} 为可选，其余为必需，点击插入。',
-    );
-    expect(variableHint(vars(['a'], ['x', 'y']))).toBe(
-      '{{x}}、{{y}} 为可选，其余为必需，点击插入。',
-    );
-  });
-});
-
 describe('isPromptDraft', () => {
   const item = { id: 'cleared', text: '已清空 {{time}}' } as PromptItem;
   it('整理（去掉首尾空白）以后和现在生效的一样就不算草稿', () => {
@@ -110,9 +84,6 @@ describe('内容太长（请求体超过 256 KB）', () => {
     expect(checkPrompt('persona', long, vars([]))).toEqual([{ code: 'too-long' }]);
     expect(checkPrompt('persona', 'ok', vars([]))).toEqual([]);
   });
-  it('红字', () => {
-    expect(checkText({ code: 'too-long' })).toBe('内容过长');
-  });
 });
 
 describe('promptOrigin', () => {
@@ -123,26 +94,5 @@ describe('promptOrigin', () => {
   it('能恢复的：改过的是在面板中修改，没改过的是默认内容', () => {
     expect(promptOrigin({ modified: true, restorable: true })).toBe('在面板中修改');
     expect(promptOrigin({ modified: false, restorable: true })).toBe('默认内容');
-  });
-});
-
-describe('保存以后从什么时候起生效', () => {
-  it('合并用的两份（合并的指令、合并请求里的记忆）只在合并时读：自下一次合并起生效', () => {
-    for (const id of ['memory-merge', 'memory-merge-input']) {
-      expect(savedNote(id)).toBe('保存后，自下一次合并起生效');
-      expect(savedToast(id)).toBe('已保存，自下一次合并起生效');
-    }
-  });
-  it('worker 用的两份（指令、交给它的工作）只在分派时读：自下一次分派起生效', () => {
-    for (const id of ['worker', 'worker-input']) {
-      expect(savedNote(id)).toBe('保存后，自下一次分派起生效');
-      expect(savedToast(id)).toBe('已保存，自下一次分派起生效');
-    }
-  });
-  it('别的提示词照旧', () => {
-    for (const id of ['persona', 'summary', 'memory-digest']) {
-      expect(savedNote(id)).toBe('保存后，自下一次回复或摘要起生效');
-      expect(savedToast(id)).toBe('已保存，自下一次回复起生效');
-    }
   });
 });

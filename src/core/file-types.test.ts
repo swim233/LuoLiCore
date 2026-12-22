@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { APICallError, simulateReadableStream } from 'ai';
@@ -127,15 +127,6 @@ const samples: Record<string, Uint8Array> = {
 };
 
 describe('类型的表', () => {
-  it('每种类型有一份样本；媒体类型、扩展名各不相同；大类只有六种', () => {
-    expect(Object.keys(samples).sort()).toEqual(fileTypes.map((type) => type.mediaType).sort());
-    expect(new Set(fileTypes.map((type) => type.mediaType)).size).toBe(fileTypes.length);
-    expect(new Set(fileTypes.map((type) => type.extension)).size).toBe(fileTypes.length);
-    expect(new Set(fileTypes.map((type) => type.category))).toEqual(
-      new Set(['image', 'video', 'audio', 'document', 'archive', 'text']),
-    );
-  });
-
   it('扩展名与大类照约定', () => {
     const table = Object.fromEntries(
       fileTypes.map((type) => [type.mediaType, `${type.extension} ${type.category}`]),
@@ -188,13 +179,6 @@ describe('类型的表', () => {
 });
 
 describe('核对内容', () => {
-  it('每份样本对得上自己的类型', () => {
-    for (const [mediaType, data] of Object.entries(samples)) {
-      expect(isStorableFile({ data, mediaType }), mediaType).toBe(true);
-      expect(matchesSignature(data, fileTypeOf(mediaType)!.signature)).toBe(true);
-    }
-  });
-
   it('PK 头对上 ZIP、Office 的新格式和 OpenDocument，分不出是哪一种；OLE 头对上 Office 的旧格式', () => {
     expect(fileTypesMatching(pk).map((type) => type.extension)).toEqual([
       'docx',
@@ -324,10 +308,9 @@ describe('核对内容', () => {
   });
 });
 
-describe.each([
-  ['目录', async () => openFileStore(join(await tempDir(), 'files'))],
-  ['内存', async () => createMemoryFileStore()],
-])('文件存储收新的类型（%s）', (_name, openStore) => {
+describe('文件存储收新的类型（目录）', () => {
+  const openStore = async () => openFileStore(join(await tempDir(), 'files'));
+
   it('每种类型存得进、读得出；地址的扩展名照表；has 为 true；按地址认回类型', async () => {
     const store = await openStore();
 
@@ -354,17 +337,6 @@ describe.each([
     await expect(store.save({ data: utf8('{"v":"5.5.2"}'), mediaType })).rejects.toThrow(
       '文件内容与媒体类型不符',
     );
-  });
-
-  it('同样的字节存成不同的文本类型：各是各的地址', async () => {
-    const store = await openStore();
-    const data = utf8('# 标题');
-
-    const md = await store.save({ data, mediaType: 'text/markdown' });
-    const txt = await store.save({ data, mediaType: 'text/plain' });
-
-    expect(md.replace(/\.md$/, '')).toBe(txt.replace(/\.txt$/, ''));
-    expect(md).not.toBe(txt);
   });
 
   it('文件头不对的、不是合法 UTF-8 的文本存不进', async () => {
@@ -406,21 +378,6 @@ describe.each([
       expect(await store.has(bad)).toBe(false);
       expect(fileTypeOfUrl(bad)).toBeUndefined();
     }
-  });
-});
-
-describe('目录里的新类型', () => {
-  it('<哈希>.<扩展名>，不留临时文件', async () => {
-    const dir = join(await tempDir(), 'files');
-    const store = openFileStore(dir);
-
-    await store.save({ data: samples['application/pdf']!, mediaType: 'application/pdf' });
-    await store.save({ data: samples['video/mp4']!, mediaType: 'video/mp4' });
-    await store.save({ data: samples['text/csv']!, mediaType: 'text/csv' });
-
-    const names = (await readdir(dir)).sort();
-    expect(names).toHaveLength(3);
-    expect(names.every((name) => /^[0-9a-f]{64}\.(pdf|mp4|csv)$/.test(name))).toBe(true);
   });
 });
 

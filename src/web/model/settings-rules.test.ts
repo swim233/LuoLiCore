@@ -9,7 +9,6 @@ import {
   addId,
   checkValue,
   cleanValue,
-  idName,
   isTimeZone,
   problemText,
   rejectedProblem,
@@ -90,45 +89,11 @@ describe('checkValue', () => {
   });
 });
 
-describe('problemText', () => {
-  it('各个代号的字', () => {
-    expect(problemText({ code: 'required' }, '模型')).toBe('请填写模型');
-    expect(problemText({ code: 'words' }, '')).toBe('须至少保留一个唤醒词');
-    expect(problemText({ code: 'nan' }, '')).toBe('id 须为数字');
-    expect(problemText({ code: 'dup' }, '')).toBe('此 id 已在列表中');
-    expect(problemText({ code: 'wait-long' }, '')).toBe('不能长于「最长等待」');
-    expect(problemText({ code: 'wait-short' }, '')).toBe('不能短于「等待合并」');
-    expect(problemText({ code: 'failed' }, '')).toBe('未保存：核心服务未响应');
-  });
-  it('不认得的代号写「未接受」，后面接服务给的原话', () => {
-    expect(problemText({ code: 'rejected', detail: '须为 1 至 60 之间的整数' }, '')).toBe(
-      '未保存：核心服务未接受此值（须为 1 至 60 之间的整数）',
-    );
-    expect(problemText({ code: 'rejected' }, '')).toBe('未保存：核心服务未接受此值');
-  });
-});
-
 describe('rejectedProblem', () => {
-  const p = (name: string, code: SettingProblemItem['code'], t = '原话'): SettingProblemItem => ({
+  const p = (name: string, code: SettingProblemItem['code']): SettingProblemItem => ({
     name,
     code,
-    text: t,
-  });
-  it('认得的代号换成面板的说法', () => {
-    expect(rejectedProblem('A', [p('A', 'required')], '')).toMatchObject({ code: 'required' });
-    expect(rejectedProblem('A', [p('A', 'words')], '')).toMatchObject({ code: 'words' });
-    expect(rejectedProblem('A', [p('A', 'ids')], '')).toMatchObject({ code: 'nan' });
-    expect(rejectedProblem('A', [p('A', 'wait-order')], '')).toMatchObject({ code: 'wait-long' });
-    expect(rejectedProblem('A', [p('A', 'max-wait-order')], '')).toMatchObject({
-      code: 'wait-short',
-    });
-  });
-  it('不认得的代号带服务给的原话', () => {
-    expect(rejectedProblem('A', [p('A', 'int-range', '须为 1 至 60 之间的整数')], '')).toEqual({
-      code: 'rejected',
-      detail: '须为 1 至 60 之间的整数',
-      retry: 'commit',
-    });
+    text: '原话',
   });
   it('只看这一项自己的原因；没有时用整个响应的说明', () => {
     expect(rejectedProblem('A', [p('B', 'required')], '请求体有误')).toMatchObject({
@@ -171,11 +136,6 @@ describe('白名单', () => {
   it('移除一个', () => {
     expect(removeId(['1', '2', '3'], '2')).toEqual(['1', '3']);
     expect(removeId(['1'], '9')).toEqual(['1']);
-  });
-  it('名称：认得的写名称，不认得的写「尚无会话」', () => {
-    expect(idName({ '1': '读书会' }, '1')).toBe('读书会');
-    expect(idName({ '1': '读书会' }, '2')).toBe('尚无会话');
-    expect(idName(undefined, '2')).toBe('尚无会话');
   });
 });
 

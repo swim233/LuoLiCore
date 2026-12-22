@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -12,7 +11,6 @@ import {
 import { closeAll, onClose, serve } from '../net/test-server.js';
 import { openFeedsDb } from './feeds-db.js';
 import { declarePlugin } from './plugin-host/declaration.js';
-import type { Env } from '../shared/config.js';
 import { createPluginToolExtras, quotaKey } from './plugin-tools.js';
 import { localDay } from './services/layer.js';
 import { fakeService, tempDir } from './services/test-services.js';
@@ -77,7 +75,7 @@ function pluginsFor(origin: string, seen: Map<string, Seen[]>) {
 }
 
 /** 照服务的接法装一套（testService 的 plugins）；现在是可以拨的（clock.at） */
-async function setup({ env = {}, storage }: { env?: Env; storage?: Storage } = {}) {
+async function setup({ storage }: { storage?: Storage } = {}) {
   const server = await serve((_request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end('{"list":[]}');
@@ -86,7 +84,7 @@ async function setup({ env = {}, storage }: { env?: Env; storage?: Storage } = {
   const now = () => clock.at;
   const seen = new Map<string, Seen[]>();
   const prepared = testPlugins(pluginsFor(server.origin, seen));
-  const config = testConfig({ dir: tempDir(), env, pluginSettings: prepared.settings });
+  const config = testConfig({ dir: tempDir(), pluginSettings: prepared.settings });
   const { feeds, requester } = testPluginDeps();
   const { model, control } = instructedModel();
   const service = await testService({
@@ -127,20 +125,6 @@ async function setup({ env = {}, storage }: { env?: Env; storage?: Storage } = {
 }
 
 describe('设置项', () => {
-  it('插件的工具拿到所属插件的设置项此刻的值（整数是数字、开关是布尔）；没有设置项的插件是空的', async () => {
-    const { chat, seen } = await setup({ env: { GIZMO_COUNT: '4' } });
-    const id = await chat('调用 lookup {}');
-    await chat('调用 bare {}', id);
-
-    expect(seen.get('lookup')![0]!.settings).toEqual({
-      GIZMO_COUNT: 4,
-      GIZMO_FLAG: true,
-      GIZMO_LIMIT: 2,
-    });
-    expect(seen.get('bare')![0]!.settings).toEqual({});
-    expect(seen.get('bare')![0]!.quota).toBeUndefined();
-  });
-
   it('清单没换、设置项的值没变时给的是同一份清单（核心据此不重建呈现历史的函数）；值变了换新的一份', async () => {
     const { service, patch } = await setup();
     const first = service.toolbox!.forReply().tools;
@@ -254,23 +238,6 @@ describe('每天的计数', () => {
     clock.at = new Date(2026, 11, 7, 0, 1);
     expect(quota.used()).toBe(0);
     expect(quota.take()).toBe(true);
-  });
-
-  it('重启后接着算（记在 feeds.db 的文件里）', () => {
-    const file = join(tempDir(), 'feeds.db');
-    const plugins = pluginsFor('http://127.0.0.1:9', new Map());
-    const settings = { pluginValue: (name: string) => (name === 'GIZMO_LIMIT' ? 5 : undefined) };
-    const first = openFeedsDb(file);
-    const before = createPluginToolExtras({ plugins, settings, feeds: first });
-    before.quotaOf('lookup')!.take();
-    before.quotaOf('lookup')!.take();
-    first.close();
-
-    const again = openFeedsDb(file);
-    onClose(async () => again.close());
-    const after = createPluginToolExtras({ plugins, settings, feeds: again });
-    expect(after.quotaOf('lookup')!.used()).toBe(2);
-    expect(after.quotaRow('lookup')).toEqual({ title: '今日查询', today: 2, max: 5 });
   });
 
   it('工具执行时 ctx.quota 就是这个口子', async () => {

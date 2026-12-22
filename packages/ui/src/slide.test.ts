@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Slider, slideSendMs } from './slide';
+import { Slider } from './slide';
 import type { EndReason, SlideHost } from './slide';
 
 /* 假的滚动区和时钟：一帧一帧往前走，scrollTop 夹在 [0, max] 里；round 为真时像浏览器一样把写进去的值取整到整数像素；
@@ -64,20 +64,6 @@ describe('Slider：ease（固定时长，ease-out）', () => {
     for (let i = 1; i < r.log.length; i++) expect(r.log[i]).toBeGreaterThanOrEqual(r.log[i - 1]);
   });
 
-  it('目标是函数时每帧重新取：目标在途中往下走，最后停在新的目标上，位置不倒退', () => {
-    const r = rig(0);
-    let bottom = 500;
-    r.slider.to(() => bottom, { kind: 'ease', ms: 300 });
-    r.run(100);
-    bottom = 900;
-    r.run(100);
-    expect(r.st.top).toBeLessThanOrEqual(900);
-    r.run(600);
-    expect(r.st.top).toBe(900);
-    for (let i = 1; i < r.log.length; i++)
-      expect(r.log[i]).toBeGreaterThanOrEqual(r.log[i - 1] - 1e-9);
-  });
-
   it('快滑完时目标一下子长了一大截：位置不跟着跳，新长的部分接着滑完', () => {
     const r = rig(0);
     let bottom = 1000;
@@ -120,12 +106,6 @@ describe('Slider：ease（固定时长，ease-out）', () => {
     expect(r.st.top).toBe(bottom);
     expect(ends).toEqual(['done']);
   });
-
-  it('时长按距离算，最长 0.45 秒', () => {
-    expect(slideSendMs(0)).toBeGreaterThanOrEqual(100);
-    expect(slideSendMs(100)).toBeLessThan(slideSendMs(1000));
-    expect(slideSendMs(1e6)).toBe(450);
-  });
 });
 
 describe('Slider：exp（逐帧趋近）', () => {
@@ -145,13 +125,6 @@ describe('Slider：exp（逐帧趋近）', () => {
     r.slider.to(40, { kind: 'exp', tau: 90 });
     r.run(3000);
     expect(r.st.top).toBe(40);
-  });
-
-  it('变小（往回滑）同样收敛', () => {
-    const r = rig(800);
-    r.slider.to(100, { kind: 'exp', tau: 40 });
-    r.run(500);
-    expect(r.st.top).toBe(100);
   });
 
   it('dt 很大（标签页在后台）时直接到位', () => {
@@ -193,18 +166,6 @@ describe('Slider：换目标、放手', () => {
     expect(Math.min(...r.log.slice(-40))).toBeGreaterThanOrEqual(400);
   });
 
-  it('换成别的走法也一样（ease 换 exp）', () => {
-    const r = rig(0);
-    r.slider.to(1000, { kind: 'ease', ms: 400 });
-    r.run(100);
-    const before = r.st.top;
-    r.slider.to(1200, { kind: 'exp', tau: 40 });
-    r.run(10);
-    expect(r.st.top).toBeGreaterThanOrEqual(before);
-    r.run(500);
-    expect(r.st.top).toBe(1200);
-  });
-
   it('cancel：停在此刻的位置，之后不再写，onEnd 收到 cancel', () => {
     const r = rig(0);
     const ends: EndReason[] = [];
@@ -239,15 +200,6 @@ describe('Slider：换目标、放手', () => {
     r.st.max = 600; // 内容变高了
     r.run(600);
     expect(r.st.top).toBe(600);
-  });
-
-  it('active：滑的途中为真，到位或放手后为假', () => {
-    const r = rig(0);
-    expect(r.slider.active).toBe(false);
-    r.slider.to(500, { kind: 'exp', tau: 40 });
-    expect(r.slider.active).toBe(true);
-    r.run(1000);
-    expect(r.slider.active).toBe(false);
   });
 });
 

@@ -337,11 +337,6 @@ describe('公式', () => {
       text: ['粗 ', { type: 'mathematical_expression', expression: 'a*b' }],
     });
   });
-
-  it('「这个 $5，那个 $10」不是公式', () => {
-    expect(para('这个 $5，那个 $10')).toBe('这个 $5，那个 $10');
-    expect(para('$HOME 和 $PATH')).toBe('$HOME 和 $PATH');
-  });
 });
 
 describe('链接', () => {

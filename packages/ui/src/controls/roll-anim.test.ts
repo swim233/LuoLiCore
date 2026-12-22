@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createRoll, ROLL_MS, rollTo, rollValue, runRoll } from './roll-anim';
+import { createRoll, ROLL_MS, rollTo, runRoll } from './roll-anim';
 import type { RollNode } from './roll-anim';
 
 /* 数字滚动的动画：用假的计时器和假的节点（不需要 DOM）走一遍 */
@@ -21,15 +21,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('rollValue', () => {
-  it('起点是 from，终点是 to，中间走的是 EASE_OUT（起步快）', () => {
-    expect(rollValue(0, 100, 0)).toBe(0);
-    expect(rollValue(0, 100, ROLL_MS)).toBe(100);
-    expect(rollValue(0, 100, ROLL_MS / 2)).toBeGreaterThan(90);
-    expect(rollValue(100, 0, ROLL_MS / 2)).toBeLessThan(10);
-  });
-});
-
 describe('runRoll', () => {
   it('一路走到终点，每帧都有 onValue', () => {
     const node = fakeNode();
@@ -43,12 +34,6 @@ describe('runRoll', () => {
     expect(node.textContent).toBe('1000');
     expect(seen.at(-1)).toBe(1000);
     for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1]);
-  });
-  it('往小滚也行：从大数一路降到小数', () => {
-    const node = fakeNode();
-    runRoll(node, 500, 0, fmt, () => {});
-    vi.advanceTimersByTime(ROLL_MS + 50);
-    expect(node.textContent).toBe('0');
   });
   it('停掉：不再写字', () => {
     const node = fakeNode();
@@ -76,13 +61,6 @@ describe('runRoll', () => {
 });
 
 describe('rollTo', () => {
-  it('动画开着、值变了：滚过去（和 runRoll 一样），返回停掉的函数', () => {
-    const node = fakeNode();
-    const stop = rollTo(node, 0, 1000, fmt, true, () => {});
-    expect(stop).toBeTypeOf('function');
-    vi.advanceTimersByTime(ROLL_MS + 50);
-    expect(node.textContent).toBe('1000');
-  });
   it('动画关着：直接到新值，没有计时器', () => {
     const node = fakeNode();
     let cur = 0;

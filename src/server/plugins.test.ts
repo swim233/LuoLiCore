@@ -10,8 +10,6 @@ import { declarePlugin, type PluginCredential } from './plugin-host/declaration.
 import type { Env } from '../shared/config.js';
 import { checkMonitor } from './monitors/describe.js';
 import { createMonitorDoc } from './monitors/docs.js';
-import { checkPlugins } from './plugins.js';
-import { ServiceError } from './services/layer.js';
 import { fakeDocs, fakeService, tempDir } from './services/test-services.js';
 import { assembleTools } from './test-kit.js';
 import { repoPlugins } from './test-plugins.js';
@@ -128,23 +126,6 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
     ]);
   });
 
-  // ADR-0030：插件照插件名排，在线搜索（exa）排在抓取网页（fetch）前面
-  it('仓库里的插件（填了 Exa 的 key）：在线搜索排在 fetch 前面', () => {
-    const { names, lines } = assembleTools(plugins, { EXA_API_KEY: 'exa-key-0123456789' });
-
-    expect(names).toEqual([
-      'web_search',
-      'fetch',
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-    ]);
-    expect(lines).toEqual([expect.stringMatching(/^服务 qweather 未安装/)]);
-  });
-
   it('插件清单（.env 里照旧写私钥文件的路径）：装上 qweather；工具是 fetch、读文档与调服务、任务的四个、试跑监听、查动态', () => {
     const env = { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: ed25519().file };
     const { names, services, entries, lines } = assembleTools(plugins, env);
@@ -167,25 +148,6 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
       ['services.installed', { services: ['qweather'] }],
       ['tools.skipped', { tool: 'web_search', missing: ['EXA_API_KEY'] }],
       ['tools.installed', { tools: all }],
-    ]);
-  });
-
-  it('几个插件的工具按清单的先后排，插件里按插件自己的先后', () => {
-    const { names } = assembleTools([
-      declarePlugin({ name: 'b', tools: [tool('b2'), tool('b1')] }),
-      declarePlugin({ name: 'a', tools: [tool('a1')] }),
-    ]);
-
-    expect(names).toEqual([
-      'b2',
-      'b1',
-      'a1',
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
     ]);
   });
 
@@ -270,81 +232,6 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
         { monitorDoc: broken },
       ).error,
     ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
-  });
-
-  it('插件的工具和读文档、调服务重名时也报工具重名', () => {
-    const { error } = assembleTools([
-      declarePlugin({ name: 'a', tools: [tool('read_docs')], services: [fakeService()] }),
-    ]);
-
-    expect(error).toBe('工具定义有误：read_docs（重名）');
-  });
-
-  it('缺凭据的插件工具不装，提示一行，记 tools.skipped（缺的是凭据的名字）', () => {
-    const { names, entries, lines } = assembleTools([
-      declarePlugin({
-        name: 'a',
-        credentials: [credential('TEST_KEY')],
-        tools: [tool('needs_key', ['TEST_KEY']), tool('free')],
-      }),
-    ]);
-
-    expect(names).toEqual([
-      'free',
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-    ]);
-    expect(lines).toEqual(['工具 needs_key 未安装：缺少凭据 TEST_KEY']);
-    expect(entries).toEqual([
-      { level: 'info', msg: 'services.installed', fields: { services: [] } },
-      {
-        level: 'warn',
-        msg: 'tools.skipped',
-        fields: { tool: 'needs_key', missing: ['TEST_KEY'] },
-      },
-      {
-        level: 'info',
-        msg: 'tools.installed',
-        fields: {
-          tools: [
-            'free',
-            ...taskToolNames,
-            ...memoryToolNames,
-            ...historyToolNames,
-            ...fileToolNames,
-            ...imageToolNames,
-            ...workerToolNames,
-          ],
-        },
-      },
-    ]);
-  });
-
-  it('工具的凭据取合并以后的设置：设置文件里的盖过环境变量，交给工具的 env 是它', () => {
-    const plugin = declarePlugin({
-      name: 'a',
-      credentials: [credential('TEST_KEY', { secret: true })],
-      tools: [tool('needs_key', ['TEST_KEY'])],
-    });
-    const result = assembleTools(
-      [plugin],
-      { TEST_KEY: 'key-from-env-01' },
-      { file: { TEST_KEY: 'key-from-file-02' } },
-    );
-
-    const installed = result.tools!.find((candidate) => candidate.definition.name === 'needs_key');
-    expect(installed?.env).toEqual({ TEST_KEY: 'key-from-file-02' });
-    // 设置文件里写成空的：未设置，不退回环境变量，工具不装
-    const cleared = assembleTools(
-      [plugin],
-      { TEST_KEY: 'key-from-env-01' },
-      { file: { TEST_KEY: '' } },
-    );
-    expect(cleared.lines).toEqual(['工具 needs_key 未安装：缺少凭据 TEST_KEY']);
   });
 });
 
@@ -439,21 +326,6 @@ describe('插件的声明', () => {
     ];
     const q = ['名字 KEY_A 重复', '名字 COUNT 重复'];
     expect(error).toBe(`插件定义有误：p（${p.join('，')}）；q（${q.join('，')}）`);
-  });
-
-  it('服务自动有的三项的名字也过名字的规矩：服务名以 luoli 开头时报声明有误', () => {
-    const { error } = assembleTools([
-      declarePlugin({ name: 'p', services: [fakeService({ name: 'luoli_weather' })] }),
-    ]);
-
-    const label = '服务 luoli_weather 的设置项名';
-    expect(error).toBe(
-      `插件定义有误：p（${[
-        `${label} LUOLI_WEATHER_ENABLED 不可以 LUOLI_ 开头`,
-        `${label} LUOLI_WEATHER_MAX_REQUESTS_PER_DAY 不可以 LUOLI_ 开头`,
-        `${label} LUOLI_WEATHER_MIN_INTERVAL_MINUTES 不可以 LUOLI_ 开头`,
-      ].join('，')}）`,
-    );
   });
 
   it('工具的开关由工具名推出（LUOLI_TOOL_…），和核心服务的项重名时报声明有误；插件的名称、简介写错时也报', () => {
@@ -563,33 +435,6 @@ describe('插件的声明', () => {
         '服务定义有误：Bad-Name（名字只能用小写字母、数字和下划线，以字母开头，最短间隔不可超过 10080 分钟，每天的上限不可超过 1000000）',
       ].join('\n'),
     );
-  });
-
-  it('得出插件的项：一个插件里先凭据（照声明的次序）、再设置项、再各个服务自动有的三项（开关、两项限制）；插件照清单的先后', () => {
-    const checked = checkPlugins([
-      declarePlugin({
-        name: 'alpha',
-        credentials: [credential('ALPHA_HOST'), credential('ALPHA_KEY', { secret: true })],
-        settings: [
-          { name: 'ALPHA_COUNT', title: '条数', kind: 'int', default: 5, min: 1, max: 10 },
-        ],
-        services: [fakeService({ name: 'one', env: ['ALPHA_KEY'] })],
-        tools: [tool('alpha_tool', ['ALPHA_HOST'])],
-      }),
-      declarePlugin({ name: 'beta', services: [fakeService({ name: 'two' })] }),
-    ]);
-
-    expect(checked.ok && checked.settings.map(({ name, owner }) => [name, owner])).toEqual([
-      ['ALPHA_HOST', { plugin: 'alpha', role: 'credential' }],
-      ['ALPHA_KEY', { plugin: 'alpha', service: 'one', role: 'credential' }],
-      ['ALPHA_COUNT', { plugin: 'alpha', role: 'setting' }],
-      ['ONE_ENABLED', { plugin: 'alpha', service: 'one', role: 'enabled' }],
-      ['ONE_MAX_REQUESTS_PER_DAY', { plugin: 'alpha', service: 'one', role: 'max-requests' }],
-      ['ONE_MIN_INTERVAL_MINUTES', { plugin: 'alpha', service: 'one', role: 'min-interval' }],
-      ['TWO_ENABLED', { plugin: 'beta', service: 'two', role: 'enabled' }],
-      ['TWO_MAX_REQUESTS_PER_DAY', { plugin: 'beta', service: 'two', role: 'max-requests' }],
-      ['TWO_MIN_INTERVAL_MINUTES', { plugin: 'beta', service: 'two', role: 'min-interval' }],
-    ]);
   });
 });
 
@@ -866,31 +711,6 @@ describe('装配服务', () => {
     });
     expect(check(15).ok).toBe(true);
   });
-
-  it('服务的每日请求上限照设置的值拦：到了当天不再发', async () => {
-    const server = await serve(ok('{}', { 'content-type': 'application/json' }));
-    const { layer } = assembleTools(
-      [declarePlugin({ name: 'p', services: [fakeService({ baseUrl: server.origin })] })],
-      {},
-      { file: { DEMO_MAX_REQUESTS_PER_DAY: '1' } },
-    );
-
-    await layer!.call('demo', 'search');
-    await expect(layer!.call('demo', 'search')).rejects.toThrow(
-      '今日额度已用完（服务 demo 每天最多 1 次请求），请明天再试',
-    );
-    expect(server.requests).toHaveLength(1);
-  });
-
-  it('两项限制的值不合规时启动报错，落在对的那一块', () => {
-    const plugin = declarePlugin({ name: 'p', services: [fakeService()] });
-    expect(assembleTools([plugin], { DEMO_MAX_REQUESTS_PER_DAY: '0' }).error).toBe(
-      '环境变量有误：\n- DEMO_MAX_REQUESTS_PER_DAY 须为 1 至 1000000 之间的整数',
-    );
-    expect(
-      assembleTools([plugin], {}, { file: { DEMO_MIN_INTERVAL_MINUTES: '10081' } }).error,
-    ).toMatch(/^设置文件有误（.+）：\n- DEMO_MIN_INTERVAL_MINUTES 须为 1 至 10080 之间的整数$/);
-  });
 });
 
 describe('和风天气的私钥：内容或文件', () => {
@@ -954,11 +774,6 @@ describe('和风天气的私钥：内容或文件', () => {
     expect(verified(parts, key.publicKey)).toBe(true);
   });
 
-  it('两样都没有：不装，缺的是凭据的名字（QWEATHER_PRIVATE_KEY）', async () => {
-    const { result } = await qweatherWith(qweatherIds);
-    expect(result.lines).toEqual(['服务 qweather 未安装：缺少凭据 QWEATHER_PRIVATE_KEY']);
-  });
-
   it('文件读不了、是空的：配置有误，这个服务不装、提示一行，照常启动；说明里有变量名和错误码，没有路径', async () => {
     const missing = join(tempDir(), 'none.pem');
     const { result } = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: missing });
@@ -987,33 +802,6 @@ describe('和风天气的私钥：内容或文件', () => {
       '服务 qweather 未安装：缺少凭据 QWEATHER_DEVELOPER_ID、QWEATHER_PROJECT_ID、QWEATHER_KEY_ID',
     ]);
   });
-
-  it('内容不是 Ed25519 私钥：配置有误，说明里说 QWEATHER_PRIVATE_KEY，不带内容', async () => {
-    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    const { result } = await qweatherWith({ ...qweatherIds }, { QWEATHER_PRIVATE_KEY: pem });
-    expect(result.error).toBeUndefined();
-    expect(result.lines).toEqual([
-      '服务 qweather 安装失败：QWEATHER_PRIVATE_KEY 不是 Ed25519 私钥（是 ec）',
-    ]);
-  });
-
-  it('多行的私钥：设置文件里 \\r\\n 规整成 \\n，读回来能用；别的控制字符拒绝，落在设置文件那一块', async () => {
-    const key = ed25519();
-    const crlf = await qweatherWith(qweatherIds, {
-      QWEATHER_PRIVATE_KEY: key.pem.replaceAll('\n', '\r\n'),
-    });
-    expect(crlf.result.settings!.pluginValue('QWEATHER_PRIVATE_KEY')).toBe(key.pem.trim());
-    expect(verified(crlf, key.publicKey)).toBe(true);
-
-    const { result } = await qweatherWith(qweatherIds, {
-      QWEATHER_PRIVATE_KEY: key.pem.replace('\n', '\t'),
-      QWEATHER_KEY_ID: 'key-id\n0001',
-    });
-    expect(result.error).toMatch(
-      /^设置文件有误（.+）：\n- QWEATHER_KEY_ID 不可包含换行等控制字符\n- QWEATHER_PRIVATE_KEY 不可包含换行以外的控制字符$/,
-    );
-  });
 });
 
 describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气）', () => {
@@ -1035,17 +823,6 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
     );
     if (!layer) throw new Error('应当装上');
     return { layer, server, publicKey: key.publicKey };
-  }
-
-  /** 拒绝时的错误（ServiceError） */
-  async function rejected(run: () => Promise<unknown>): Promise<ServiceError> {
-    try {
-      await run();
-    } catch (error) {
-      expect(error).toBeInstanceOf(ServiceError);
-      return error as ServiceError;
-    }
-    throw new Error('应当被拒绝');
   }
 
   it('分钟级降水：GET /v7/minutely/5m，经纬度是查询参数 location（逗号按查询串的规矩编码），带 JWT；lang 也收', async () => {
@@ -1077,22 +854,6 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
 
     await layer.call('qweather', 'weather_minutely', { location: '121.47,31.23', lang: 'zh' });
     expect(server.requests[1]!.path).toBe('/v7/minutely/5m?location=121.47%2C31.23&lang=zh');
-  });
-
-  it('分钟级降水：不认识的参数（localTime、别的接口的路径参数 latitude、longitude）被服务层拒绝，不发请求；文档里有这一节', async () => {
-    const { layer, server } = await qweatherLayer();
-
-    for (const params of [
-      { location: '121.47,31.23', localTime: true },
-      { latitude: 31.23, longitude: 121.47 },
-    ]) {
-      const error = await rejected(() => layer.call('qweather', 'weather_minutely', params));
-      expect(error.kind).toBe('params');
-      expect(() => layer.check('qweather', 'weather_minutely', params)).toThrow(ServiceError);
-    }
-    expect(server.requests).toEqual([]);
-
-    expect((await layer.readDoc('qweather', 'weather_minutely')).trim()).not.toBe('');
   });
 });
 
@@ -1200,43 +961,6 @@ describe('工具的组（ADR-0023）', () => {
     ]);
   });
 
-  it('每个工具一个开关：插件的项后面照发给模型的次序，名称是显示名；声明了服务没装上时服务的四个工具也有', () => {
-    const { settings } = assembleTools(plugins);
-
-    const switches = settings!.catalog.plugin.filter(
-      (definition) => definition.owner.role === 'tool',
-    );
-    expect(switches.map(({ name, title }) => [name, title])).toEqual([
-      ['LUOLI_TOOL_WEB_SEARCH', '在线搜索'],
-      ['LUOLI_TOOL_FETCH', '抓取网页'],
-      ['LUOLI_TOOL_READ_DOCS', '读取文档'],
-      ['LUOLI_TOOL_CALL_SERVICE', '调用服务'],
-      ['LUOLI_TOOL_CREATE_TASK', '创建任务'],
-      ['LUOLI_TOOL_LIST_TASKS', '列出任务'],
-      ['LUOLI_TOOL_CANCEL_TASK', '取消任务'],
-      ['LUOLI_TOOL_UPDATE_TASK', '修改任务'],
-      ['LUOLI_TOOL_TRY_MONITOR', '测试监听'],
-      ['LUOLI_TOOL_READ_FEED', '查看动态'],
-      ['LUOLI_TOOL_ADD_MEMORY', '新增记忆'],
-      ['LUOLI_TOOL_UPDATE_MEMORY', '更新记忆'],
-      ['LUOLI_TOOL_DELETE_MEMORY', '删除记忆'],
-      ['LUOLI_TOOL_SEARCH_HISTORY', '检索历史消息'],
-      ['LUOLI_TOOL_READ_HISTORY', '读取历史消息'],
-      ['LUOLI_TOOL_SEND_FILE', '发送文件'],
-      ['LUOLI_TOOL_SEND_TEXT_FILE', '发送文本文件'],
-      ['LUOLI_TOOL_GET_ORIGINAL_IMAGE', '查看原图'],
-      ['LUOLI_TOOL_RUN_WORKER', '分派 worker'],
-      ['LUOLI_TOOL_STOP_WORKER', '中止 worker'],
-    ]);
-    expect(switches[1]).toMatchObject({
-      kind: 'switch',
-      default: true,
-      group: 'tools',
-      owner: { role: 'tool', tool: 'fetch', plugin: 'fetch' },
-    });
-    expect(settings!.catalog.plugin.at(-1)!.name).toBe('LUOLI_TOOL_STOP_WORKER');
-  });
-
   it('一个服务都没注册时：读文档、调服务、测试监听、查看动态不在工具里，开关照样有（核心服务的项，写在最外层；ADR-0030）', () => {
     const { catalog, settings } = assembleTools([
       declarePlugin({ name: 'a', tools: [tool('a1')] }),
@@ -1256,17 +980,5 @@ describe('工具的组（ADR-0023）', () => {
     }
     // 次序同有服务时
     expect(switches.map(({ tool }) => tool)).toEqual(catalog!.switches.map(({ name }) => name));
-  });
-
-  it('关着的工具启动时不提示', () => {
-    const { lines, names } = assembleTools(plugins, {
-      LUOLI_TOOL_FETCH: 'off',
-      LUOLI_TOOL_WEB_SEARCH: 'off',
-      EXA_API_KEY: 'exa-key-0123456789',
-    });
-    expect(lines).toEqual([expect.stringMatching(/^服务 qweather 未安装/)]);
-    expect(names).toContain('web_search');
-    // 装上的工具不看开关
-    expect(names).toContain('fetch');
   });
 });

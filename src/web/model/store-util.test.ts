@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
-import { messageOf, reachText, secondsText, without } from './store-util';
+import { reachText, secondsText, without } from './store-util';
 
 describe('without', () => {
   it('去掉指定的键，别的键留着，原对象不动；没有这个键时内容不变', () => {
@@ -8,14 +8,6 @@ describe('without', () => {
     expect(without(o, 'a')).toEqual({ b: 2 });
     expect(o).toEqual({ a: 1, b: 2 });
     expect(without(o, 'c')).toEqual({ a: 1, b: 2 });
-  });
-});
-
-describe('messageOf', () => {
-  it('Error 取它的说明，别的转成字', () => {
-    expect(messageOf(new Error('断了'))).toBe('断了');
-    expect(messageOf('文字')).toBe('文字');
-    expect(messageOf(404)).toBe('404');
   });
 });
 

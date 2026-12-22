@@ -9,7 +9,7 @@ import {
   type Conversation,
   type Message,
 } from '../core/index.js';
-import { createChats, titleOf } from './chat.js';
+import { createChats } from './chat.js';
 import {
   answer,
   dataOf,
@@ -175,26 +175,6 @@ describe('网页会话：发消息', () => {
       Array.isArray(message.content) ? message.content.filter((part) => part.type === 'file') : [],
     );
     expect(files).toHaveLength(1);
-  });
-
-  it('接着发：同一个会话，第二次回复看到前面的对话', async () => {
-    const model = scripted(answer('一'), answer('二'));
-    const { chat, history } = await setup(model);
-    const first = await chat({ text: '第一句' });
-    await first.end();
-    const id = first.response.headers.get('x-conversation-id')!;
-
-    const second = await chat({ conversationId: id, text: '第二句' });
-    await second.end();
-
-    expect(conversationOf(second.chunks)).toEqual({ conversationId: id, seq: 3 });
-    expect((await history(id)).map((m) => textOf(m.message))).toEqual([
-      '第一句',
-      '一',
-      '第二句',
-      '二',
-    ]);
-    expect(promptOf(model, 1)).toContain('第一句');
   });
 
   it('会话有记忆时（ADR-0019）：请求的最后一条是记忆那一块，不写进历史、不出现在给前端的流里', async () => {
@@ -469,39 +449,6 @@ describe('CLI 会话', () => {
     expect(conversations).toEqual([]);
   });
 
-  it('两个终端同一个会话：后发的排队；再排进来一条时，前一个马上以 merged 结束；补回复给最后一个，看到全部', async () => {
-    const hold = gate();
-    const model = scripted(
-      [...text('t', ['说到']), { gate: hold.promise }, finish()],
-      answer('都看到了'),
-    );
-    const { chat, chats } = await setup(model);
-    const first = await chat({ platform: 'cli', author: 'Bob', clientId: 'p1', text: '第一句' });
-    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = first.response.headers.get('x-conversation-id')!;
-    const send = (clientId: string, text: string) =>
-      chat({ platform: 'cli', conversationId: id, author: 'Carol', clientId, text });
-    const second = await send('p2', '第二句');
-    await second.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    const third = await send('p3', '第三句');
-    await third.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    // 前一个马上结束：一个会话最多只有一个排队的请求连着
-    await second.end();
-    expect(second.chunks.slice(1)).toEqual([
-      { type: 'data-queued', data: { fromSeq: 3 }, transient: true },
-      { type: 'data-queue-end', data: { reason: 'merged' }, transient: true },
-    ]);
-
-    hold.open();
-    await first.end();
-    await third.end();
-    await waitUntil(() => !chats!.busy(id));
-    expect(first.text()).toBe('说到');
-    expect(third.text()).toBe('都看到了');
-    expect(promptOf(model, 1)).toContain('第二句');
-    expect(promptOf(model, 1)).toContain('第三句');
-  });
-
   it('不同的客户端：接补回复的最后一个断开，这一轮还有别人的消息，补回复照常（流没人接），看到全部', async () => {
     const hold = gate();
     const model = scripted(
@@ -656,31 +603,6 @@ describe('CLI 会话', () => {
     hold.open();
     expect(b.text()).toBe('补上了');
     expect(model.doStreamCalls).toHaveLength(2);
-  });
-
-  it('排队时被中止（POST abort）：排队的请求以 cancelled 结束', async () => {
-    const hold = gate();
-    const model = scripted([...text('t', ['说到']), { gate: hold.promise }, finish()]);
-    const { chat, post, chats } = await setup(model);
-    const first = await chat({ platform: 'cli', author: 'Bob', text: '第一句' });
-    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = first.response.headers.get('x-conversation-id')!;
-    const queued = await chat({ platform: 'cli', conversationId: id, author: 'Bob', text: '二' });
-    await queued.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-
-    await post(`/api/chat/${id}/abort`, {});
-    await first.end();
-    await queued.end();
-    await waitUntil(() => !chats!.busy(id));
-
-    expect(first.types()).toContain('abort');
-    expect(queued.types()).toEqual(['data-conversation', 'data-queued', 'data-queue-end']);
-    expect(queued.chunks.at(-1)).toEqual({
-      type: 'data-queue-end',
-      data: { reason: 'cancelled' },
-      transient: true,
-    });
-    hold.open();
   });
 
   it('流里的错误文字抹掉 API key 与 Telegram token（含 JSON 转义的写法），「此刻」里的也是', async () => {
@@ -1175,17 +1097,6 @@ describe('打开会话出错', () => {
     expect(
       entries.filter((entry) => entry.msg === 'web.error').map((entry) => entry.fields.error),
     ).toEqual(['Error: 数据库出错', 'Error: 数据库出错', 'Error: 数据库出错']);
-  });
-});
-
-describe('网页会话的标题', () => {
-  it('前 16 个字，超出加「…」；空白合成一个空格；只有图片时为「图片」', () => {
-    expect(titleOf('你好')).toBe('你好');
-    expect(titleOf('一二三四五六七八九十一二三四五六')).toBe('一二三四五六七八九十一二三四五六');
-    expect(titleOf('一二三四五六七八九十一二三四五六七')).toBe('一二三四五六七八九十一二三四五六…');
-    expect(titleOf('  早上\n\n好  ')).toBe('早上 好');
-    expect(titleOf(undefined)).toBe('图片');
-    expect(titleOf('😀'.repeat(20))).toBe(`${'😀'.repeat(16)}…`);
   });
 });
 

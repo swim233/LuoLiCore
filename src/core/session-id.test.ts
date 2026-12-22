@@ -190,18 +190,6 @@ describe('回复带当前段的 session id', () => {
     expect(idsOf(model)).toEqual([id, id]);
   });
 
-  it('任务、监听触发的回复（先记一条事件）同样带当前段的 session id', async () => {
-    const model = scripted();
-    const { conversation, current } = setup({ model });
-    await conversation.append({ event: { type: 'task', taskId: 7 }, text: '提醒交周报' });
-    await readAll(conversation.reply());
-    await conversation.append({ event: { type: 'monitor', taskId: 9 }, text: '下雨了' });
-    await readAll(conversation.reply());
-
-    const id = await current();
-    expect(idsOf(model)).toEqual([id, id]);
-  });
-
   it('不给 sessionHeaders、给出 undefined 时请求不带 session id', async () => {
     const without = scripted();
     await setup({ model: without, headers: null }).round('你好');

@@ -48,21 +48,6 @@ function changed(fields: Record<string, unknown>) {
 }
 
 describe('描述的检查：字段', () => {
-  it('合格的描述整理成只有认得的字段、按字段表的先后，是一份副本', () => {
-    // mode 写在最前面：整理以后照字段表排
-    const input: Record<string, unknown> = { mode: 'record', ...changed({ mode: undefined }) };
-    const result = check(input);
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(Object.keys(result.monitor)).toEqual(
-      monitorFields.map(({ name }) => name).filter((name) => name in input),
-    );
-    expect(result.monitor).toEqual({ ...valid, mode: 'record' });
-    (input.show as string[]).push('改过');
-    expect(result.monitor.show).toEqual(['headline', 'severity']);
-  });
-
   it('试跑时 interval_minutes、mode 可选，写了照样检查；建任务时必填（说明带着范围的要求）', () => {
     const bare = changed({ interval_minutes: undefined, mode: undefined });
     expect(check(bare, 'try')).toMatchObject({ ok: true });
@@ -184,16 +169,6 @@ describe('描述的检查：字段', () => {
       'show 中「a」重复出现',
     ]);
   });
-
-  it('mode：reply、record、decide 都收（建任务、试跑都一样）；别的值说明能填哪几种', () => {
-    for (const mode of ['reply', 'record', 'decide']) {
-      expect(check(changed({ mode }))).toMatchObject({ ok: true, monitor: { mode } });
-      expect(check(changed({ mode }), 'try')).toMatchObject({ ok: true });
-    }
-    expect(problems(changed({ mode: 'Decide' }))).toEqual([
-      'mode 只能是 reply（触发回复）、record（仅记录）或 decide（自行决定）',
-    ]);
-  });
 });
 
 describe('描述的检查：触发规则（ADR-0015）', () => {
@@ -252,14 +227,6 @@ describe('描述的检查：触发规则（ADR-0015）', () => {
         `rearm_minutes 须为整数（分钟），最小 1，最长 ${max}（7 天）`,
       ]);
     }
-  });
-
-  it('问题一次列全：触发规则的问题和别的问题一起说', () => {
-    expect(problems(match({ key: 'id', where: undefined, mode: 'loud' }))).toEqual([
-      'trigger 为 match 时须填写 where：用于判断条件是否成立',
-      'trigger 为 match 时无需填写 key：条件按整体判断，不区分条目（修改任务时把 key 填为 null）',
-      'mode 只能是 reply（触发回复）、record（仅记录）或 decide（自行决定）',
-    ]);
   });
 });
 

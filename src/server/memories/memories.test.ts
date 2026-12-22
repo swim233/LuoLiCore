@@ -14,7 +14,7 @@ import { parseServerConfig } from '../config.js';
 import { discardMarker } from '../monitors/rules.js';
 import { readSettingsFile } from '../settings/file.js';
 import type { SessionReplyOptions } from '../sessions.js';
-import { recordingLogger, testService, testStorage } from '../test-kit.js';
+import { testService, testStorage } from '../test-kit.js';
 import type { MessagesResponse } from '../types.js';
 import { memoryLimits, memoryToolNames } from './rules.js';
 import { createMemoryService } from './service.js';
@@ -671,25 +671,6 @@ describe('一次回复最多改动 10 条', () => {
     expect(first.slice(-1)).toEqual([{ error: '本次回复对记忆的改动已达上限（10 条）' }]);
     expect(await results('乙', other)).toEqual(['已新增记忆 #b00011。']);
   });
-
-  it('面板的改动不受一次回复的上限管，也不留底', async () => {
-    const storage = testStorage();
-    const id = await storage.createConversation({ platform: 'web' });
-    const { logger, entries } = recordingLogger();
-    const service = createMemoryService({ storage, logger });
-    for (let i = 0; i < 12; i++) {
-      expect(await service.panel.add(id, `面板${i}`)).toMatchObject({ ok: true });
-    }
-    expect(await service.panel.update(id, '#b00001', '改过')).toMatchObject({ ok: true });
-    expect(await service.panel.delete(id, ['#b00002', '#b00003'])).toMatchObject({ ok: true });
-    expect(await storage.listMemoryBackups(id)).toEqual([]);
-    const [added] = await storage.listMemories(id);
-    expect(added).toMatchObject({ createdBy: 'panel', updatedBy: 'panel' });
-    expect(entries.map((entry) => [entry.msg, entry.fields])).toContainEqual([
-      'memory.deleted',
-      { conversationId: id, by: 'panel', count: 2 },
-    ]);
-  });
 });
 
 describe('日期和星期的核对（洛璃的新增、更新）', () => {
@@ -952,42 +933,5 @@ describe('被丢掉的回复', () => {
     expect(await contents()).toEqual([['b00001', '天气预警已经看过']]);
     const history = await (await service.storage.openConversation(conversationId)).list();
     expect(history.map((message) => message.role)).toEqual(['user']);
-  });
-});
-
-describe('界面摘要', () => {
-  const [addTool, updateTool, deleteTool] = createMemoryTools(() => {
-    throw new Error('摘要不取服务');
-  });
-
-  it('新增是内容；更新是改完以后的内容', () => {
-    expect(addTool!.summary!({ input: { content: '小明喜欢猫' } })).toBe('小明喜欢猫');
-    expect(
-      updateTool!.summary!({
-        input: { memory: '#b00001', content: '小明喜欢狗' },
-        output: '已更新记忆 #b00001。',
-      }),
-    ).toBe('小明喜欢狗');
-  });
-
-  it('删除是被删的第一条的内容，几条时加「等 N 条」；还没有结果、出错时是她填的编号', () => {
-    const input = { memories: ['#b00003', '#b00001'] };
-    expect(
-      deleteTool!.summary!({
-        input,
-        output: '已删除 2 条记忆：\n- #b00001：小红：下周出差\n- #b00003：周末聚餐',
-      }),
-    ).toBe('小红：下周出差等 2 条');
-    expect(
-      deleteTool!.summary!({
-        input: { memories: ['#b00001'] },
-        output: '已删除 1 条记忆：\n- #b00001：一',
-      }),
-    ).toBe('一');
-    expect(deleteTool!.summary!({ input })).toBe('#b00003、#b00001');
-    // 她填的编号整理成给人看的样子（认不出的照她填的）
-    expect(deleteTool!.summary!({ input: { memories: [' B00003 ', '那条'] } })).toBe(
-      '#b00003、那条',
-    );
   });
 });

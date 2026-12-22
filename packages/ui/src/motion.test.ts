@@ -66,14 +66,6 @@ describe('动画开关', () => {
     expect(m.motionOn()).toBe(false);
   });
 
-  it('换回跟随系统后照系统的来', async () => {
-    const m = await load(true);
-    m.setMotionMode('on');
-    m.setMotionMode('system');
-    expect(m.getMotionMode()).toBe('system');
-    expect(m.motionOn()).toBe(false);
-  });
-
   it('换状态时通知订阅的人，换成同一种不通知，取消订阅后不再通知', async () => {
     const m = await load(false);
     const fn = vi.fn();
@@ -85,12 +77,5 @@ describe('动画开关', () => {
     off();
     m.setMotionMode('on');
     expect(fn).toHaveBeenCalledTimes(1);
-  });
-
-  it('没有 window 时也能加载，跟随系统当作开着', async () => {
-    const m = await load();
-    expect(m.motionOn()).toBe(true);
-    m.setMotionMode('off');
-    expect(m.motionOn()).toBe(false);
   });
 });

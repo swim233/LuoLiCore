@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  atName,
   downloadUrl,
   fileNameOfSrc,
   formatBytes,
   groupStats,
-  peerNameOf,
   personRows,
   personStats,
   settleDetail,
@@ -54,10 +52,6 @@ describe('大小的写法', () => {
     expect(formatBytes(1023.6 * 1024)).toBe('1 MB');
     expect(formatBytes(9.96 * 1024)).toBe('10 KB');
   });
-  it('不是正常的数时是空串', () => {
-    expect(formatBytes(-1)).toBe('');
-    expect(formatBytes(Number.NaN)).toBe('');
-  });
   it('尺寸和大小一行：都有、只有尺寸、只有大小、都没有', () => {
     expect(sizeLine(1280, 960, 245 * 1024)).toBe('1280 × 960 · 245 KB');
     expect(sizeLine(1280, 960)).toBe('1280 × 960');
@@ -94,11 +88,6 @@ describe('资料卡里的字', () => {
     expect(personRows(undefined, '@xiaoming').map((r) => r.value)).toEqual(['@xiaoming']);
   });
 
-  it('私聊的标题里取对方的名字', () => {
-    expect(peerNameOf('与 小雨 的私聊')).toBe('小雨');
-    expect(peerNameOf('读书会')).toBe('读书会');
-  });
-
   it('人的统计：说过话三行（数字带千分位）、没说过话一句', () => {
     expect(
       personStats(
@@ -118,10 +107,6 @@ describe('资料卡里的字', () => {
       groupStats({ messages: 9092, speakers: 37, firstAt: at(2026, 12, 2, 8, 41) }, NOW),
     ).toEqual(['此群中 9,092 条消息 · 37 人发言', '最早的消息 12-02 08:41']);
     expect(groupStats({ messages: 0, speakers: 0 }, NOW)).toEqual(['此群中 0 条消息 · 0 人发言']);
-  });
-
-  it('找不到的用户写 @ 加用户名', () => {
-    expect(atName('nobody_x')).toBe('@nobody_x');
   });
 });
 

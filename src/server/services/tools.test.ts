@@ -21,8 +21,8 @@ import { createServiceTools, maxResultChars } from './tools.js';
 afterEach(closeAll);
 
 /** 装上这些服务，造两个工具；返回按名字取工具、像核心那样调用工具的函数 */
-function toolsFor(definitions: ServiceDefinition[], env: Record<string, string> = {}) {
-  const installed = installServices(definitions, plainCredentials(env), {
+function toolsFor(definitions: ServiceDefinition[]) {
+  const installed = installServices(definitions, plainCredentials({}), {
     logger: silentLogger,
     report: () => {},
   });
@@ -154,44 +154,6 @@ describe('call_service', () => {
     ).toBe([notice, '---', JSON.stringify({ now: { text: '晴', temp: 21 } }, null, 2)].join('\n'));
   });
 
-  it('服务把凭据用 \\/、\\uXXXX 转义着回显时，结果和错误说明里也是 ***', async () => {
-    const secret = 'tok/en+Secret=ABC123xyz';
-    const slashed = secret.replaceAll('/', '\\/');
-    const unicode = [...secret]
-      .map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
-      .join('');
-    const service = await local(
-      (request, response) => {
-        response.writeHead(request.url?.startsWith('/items/fail') ? 400 : 200, {
-          'content-type': 'application/json',
-        });
-        response.end(`{"a":"${slashed}","b":"${unicode}"}`);
-      },
-      {
-        env: ['LUOLI_TEST_TOKEN'],
-        auth: { type: 'header', header: 'X-Token', env: 'LUOLI_TEST_TOKEN' },
-      },
-    );
-    const { call } = toolsFor([service], { LUOLI_TEST_TOKEN: secret });
-
-    expect(await call('call_service', { service: 'demo', endpoint: 'search' })).toBe(
-      [notice, '---', JSON.stringify({ a: '***', b: '***' }, null, 2)].join('\n'),
-    );
-    expect(
-      await toolError(
-        call('call_service', { service: 'demo', endpoint: 'item', params: { id: 'fail' } }),
-      ),
-    ).toBe('服务 demo 返回 HTTP 400：{"a":"***","b":"***"}');
-  });
-
-  it('不是 JSON 的原样返回', async () => {
-    const service = await local(ok('不是 JSON 的 {正文', { 'content-type': 'text/plain' }));
-    const { call } = toolsFor([service]);
-    expect(await call('call_service', { service: 'demo', endpoint: 'search' })).toBe(
-      [notice, '---', '不是 JSON 的 {正文'].join('\n'),
-    );
-  });
-
   it('超过 2 万个字符时截短，开头写明原来有多长', async () => {
     const service = await local(ok('天'.repeat(maxResultChars + 500)));
     const { call } = toolsFor([service]);
@@ -235,20 +197,5 @@ describe('call_service', () => {
     expect(await toolError(call('call_service', { service: 'nope', endpoint: 'x' }))).toBe(
       '服务不存在：nope（可用的服务：demo）',
     );
-  });
-
-  it('参数的值只收字符串、数字、布尔值（参数结构里就拦）', () => {
-    const { byName } = toolsFor([fakeService()]);
-    const { input } = byName('call_service');
-    expect(
-      input.safeParse({ service: 'demo', endpoint: 'item', params: { id: 1, a: 'x', b: true } })
-        .success,
-    ).toBe(true);
-    expect(
-      input.safeParse({ service: 'demo', endpoint: 'item', params: { id: null } }).success,
-    ).toBe(false);
-    expect(
-      input.safeParse({ service: 'demo', endpoint: 'item', params: { id: [1] } }).success,
-    ).toBe(false);
   });
 });

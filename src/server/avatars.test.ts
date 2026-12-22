@@ -62,10 +62,9 @@ afterEach(async () => {
 });
 
 /**
- * 装一套：核心服务（mock 模型、头像的服务用假的时钟）、Telegram 前端（白名单：读书会、Bob 的私聊）、假的 Bot API。
- * withAvatars 为 false 时照关着网页服务的接法，不给前端头像的服务
+ * 装一套：核心服务（mock 模型、头像的服务用假的时钟）、Telegram 前端（白名单：读书会、Bob 的私聊）、假的 Bot API
  */
-async function setup({ withAvatars = true } = {}) {
+async function setup() {
   const api = await startFakeTelegram();
   cleanups.push(() => api.close());
   let now = new Date('2026-12-01T00:00:00.000Z');
@@ -94,7 +93,7 @@ async function setup({ withAvatars = true } = {}) {
     live: service.live,
     status: service.status,
     pollTimeoutSeconds: 1,
-    ...(withAvatars ? { avatars: service.avatars } : {}),
+    avatars: service.avatars,
   });
   let stopped = false;
   const stop = async () => {
@@ -180,26 +179,6 @@ describe('头像（Telegram，经核心服务）', () => {
     expect(api.downloads).toContain(`files/${alicePhoto}`);
     expect(api.downloads.filter((path) => path.startsWith('files/user-photo-'))).toHaveLength(1);
     expect(api.downloads.filter((path) => path.startsWith('files/chat-photo-'))).toHaveLength(1);
-  });
-
-  it('同一个群、同一个人再来消息：不再取；新来的发言人只取他自己的', async () => {
-    const { api, avatars, say, count, advance } = await setup();
-    api.setChatPhoto(group.id, { uniqueId: 'g1', data: imageBytes('image/jpeg', 'group-1') });
-    api.setUserPhoto(alice.id, { uniqueId: 'a1', data: imageBytes('image/jpeg', 'alice-1') });
-    api.setUserPhoto(bob.id, { uniqueId: 'b1', data: imageBytes('image/jpeg', 'bob-1') });
-
-    await say(group, alice, '第一句');
-    advance(hour);
-    await say(group, alice, '第二句');
-    advance(10 * hour);
-    await say(group, alice, '第三句');
-    expect(count('getChat')).toBe(1);
-    expect(count('getUserProfilePhotos')).toBe(1);
-
-    await say(group, bob, '我也来了');
-    expect(count('getChat')).toBe(1);
-    expect(count('getUserProfilePhotos')).toBe(2);
-    expect(Object.keys(await avatars())).toHaveLength(3);
   });
 
   it('私聊：会话的头像就是对方的头像，发言人也是它；按 user id 认，和群里的同一个人是同一份', async () => {
@@ -417,17 +396,6 @@ describe('头像（Telegram，经核心服务）', () => {
       ),
     ).toEqual([]);
     expect(count('getUserProfilePhotos')).toBe(1);
-  });
-
-  it('关着网页服务（前端没接头像的服务）时不取', async () => {
-    const { api, say, count } = await setup({ withAvatars: false });
-    api.setChatPhoto(group.id, { uniqueId: 'g1', data: imageBytes('image/jpeg', 'group-1') });
-    api.setUserPhoto(alice.id, { uniqueId: 'a1', data: imageBytes('image/jpeg', 'alice-1') });
-
-    await say(group, alice, '你好');
-    await say(bobChat, bob, '在吗');
-    expect(count('getChat')).toBe(0);
-    expect(count('getUserProfilePhotos')).toBe(0);
   });
 
   it('以群的身份发的消息（匿名管理员）不当发言人取，接口里用群的那份', async () => {

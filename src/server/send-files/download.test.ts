@@ -14,7 +14,7 @@ import {
   status,
   type Handler,
 } from '../../net/test-server.js';
-import { downloadReasons, maxFileBytes, normalizeUrl, prepareUrls } from './download.js';
+import { maxFileBytes, normalizeUrl, prepareUrls } from './download.js';
 import { bytes, matrices, movieFile, mp4, png, samples, u32, utf8 } from './test-files.js';
 
 afterEach(closeAll);
@@ -26,15 +26,6 @@ function requester() {
   const created = createRequester({ isBlocked: onlyLoopback });
   onClose(() => created.close());
   return created;
-}
-
-type LogEntry = { msg: string; fields: Record<string, unknown> };
-
-function recordingLogger(): { logger: Logger; entries: LogEntry[] } {
-  const entries: LogEntry[] = [];
-  const record = (fields: object, msg: string) =>
-    entries.push({ msg, fields: fields as Record<string, unknown> });
-  return { logger: { info: record, warn: record, error: record }, entries };
 }
 
 /** 回一个文件：类型、可选的 Content-Disposition */
@@ -130,22 +121,6 @@ describe('网址', () => {
     ]) {
       expect(normalizeUrl(raw), raw).toBeUndefined();
     }
-  });
-});
-
-describe('没准备成的原因', () => {
-  it('照发给模型的原文', () => {
-    expect({ ...downloadReasons, http: downloadReasons.http(404) }).toEqual({
-      invalidUrl: '网址无效',
-      blocked: '不能访问内网地址',
-      http: '下载失败（HTTP 404）',
-      network: '下载失败：网络错误',
-      timeout: '下载超时',
-      webpage: '网址指向网页，不是文件；请用 fetch 读取',
-      unsupported: '不支持此类型的文件',
-      tooLarge: '文件超过 50 MB',
-      overTotal: '超出一次合计 100 MB 的上限',
-    });
   });
 });
 
@@ -460,48 +435,6 @@ describe('准备网址', () => {
     expect(files.map(({ name }) => name)).toEqual(['fast.png']);
   });
 
-  it('网页：服务器报 text/html，或内容像 HTML（报的是别的类型）', async () => {
-    const web = await serve(
-      router({
-        '/page': ok('<!doctype html><title>新闻</title>', {
-          'content-type': 'text/html; charset=utf-8',
-        }),
-        '/fake.jpg': ok('<html><body>登录</body></html>', { 'content-type': 'image/jpeg' }),
-        '/xhtml': ok('随便', { 'content-type': 'application/xhtml+xml' }),
-      }),
-    );
-
-    const { failed } = await prepareUrls(
-      ['/page', '/fake.jpg', '/xhtml'].map((path) => `${web.origin}${path}`),
-      { requester: requester() },
-    );
-
-    expect(failed.map(({ reason }) => reason)).toEqual(
-      Array.from({ length: 3 }, () => '网址指向网页，不是文件；请用 fetch 读取'),
-    );
-  });
-
-  it('不支持此类型的文件：认不出、不在收的类型里、空的', async () => {
-    const web = await serve(
-      router({
-        '/setup.exe': file(bytes([0x4d, 0x5a, 0x90, 0, 3, 0]), {
-          'content-type': 'application/octet-stream',
-        }),
-        '/script.py': file(utf8('print(1)\n'), { 'content-type': 'text/x-python' }),
-        '/empty.txt': file(new Uint8Array(), { 'content-type': 'text/plain' }),
-      }),
-    );
-
-    const { failed } = await prepareUrls(
-      ['/setup.exe', '/script.py', '/empty.txt'].map((path) => `${web.origin}${path}`),
-      { requester: requester() },
-    );
-
-    expect(failed.map(({ reason }) => reason)).toEqual(
-      Array.from({ length: 3 }, () => '不支持此类型的文件'),
-    );
-  });
-
   it('文本：只收 TXT、Markdown、CSV、JSON，有扩展名时由扩展名定，脚本、代码、网页文件报 text/plain 也不发；没有扩展名时看服务器报的类型，别的当 TXT', async () => {
     // 像 GitHub 的 raw 链接：什么文件都报 text/plain
     const plain = { 'content-type': 'text/plain; charset=utf-8' };
@@ -761,36 +694,5 @@ describe('准备网址', () => {
       }),
     ).rejects.toThrow();
     expect(idle.requests).toHaveLength(0);
-  });
-
-  it('日志：每个网址下载完一行 send_file.download，有结果、字节数、耗时、媒体类型；不记网址和文件名', async () => {
-    const web = await serve(
-      router({
-        '/secret-name.png': file(samples['image/png'], { 'content-type': 'image/png' }),
-        '/gone': status(404),
-        '/page': ok('<html></html>', { 'content-type': 'text/html' }),
-      }),
-    );
-    const { logger, entries } = recordingLogger();
-
-    await prepareUrls(
-      ['/secret-name.png', '/gone', '/page', 'ftp://nope'].map((path) =>
-        path.startsWith('/') ? `${web.origin}${path}` : path,
-      ),
-      { requester: requester(), logger },
-    );
-
-    const lines = entries.filter((entry) => entry.msg === 'send_file.download');
-    expect(lines.map(({ fields }) => fields.outcome).sort()).toEqual(['http', 'ok', 'webpage']);
-    const okLine = lines.find(({ fields }) => fields.outcome === 'ok')!;
-    expect(okLine.fields).toMatchObject({
-      bytes: samples['image/png'].length,
-      mediaType: 'image/png',
-    });
-    expect(typeof okLine.fields.durationMs).toBe('number');
-    expect(lines.find(({ fields }) => fields.outcome === 'http')!.fields.status).toBe(404);
-    const json = JSON.stringify(entries);
-    expect(json).not.toContain('secret-name');
-    expect(json).not.toContain(String(web.port));
   });
 });

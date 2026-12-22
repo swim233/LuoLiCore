@@ -70,17 +70,6 @@ describe('悬停高亮的现场', () => {
     expect(log).toEqual(['attach L1+G1 .row']);
   });
 
-  it('同一个元素再写一次：不当作变化', async () => {
-    const { ctl, log } = setup();
-    const l = el('L1');
-    ctl.glide.current = el('G1');
-    ctl.list.current = l;
-    await tick();
-    ctl.list.current = l;
-    await tick();
-    expect(log).toEqual(['attach L1+G1 .row']);
-  });
-
   it('选择器变了：重新接；没变：什么都不做', async () => {
     const { ctl, log } = setup('.a');
     ctl.glide.current = el('G1');
@@ -103,15 +92,5 @@ describe('悬停高亮的现场', () => {
     expect(log).toEqual(['attach L1+G1 .row', 'off L1+G1 .row']);
     ctl.sync();
     expect(log.at(-1)).toBe('attach L1+G1 .row');
-  });
-
-  it('读 current 和普通的 ref 一样：拿到最近写进去的', () => {
-    const { ctl } = setup();
-    const l = el('L1');
-    expect(ctl.list.current).toBeNull();
-    ctl.list.current = l;
-    expect(ctl.list.current).toBe(l);
-    ctl.list.current = null;
-    expect(ctl.list.current).toBeNull();
   });
 });

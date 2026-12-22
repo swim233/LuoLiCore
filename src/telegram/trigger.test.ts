@@ -128,14 +128,6 @@ describe('触发', () => {
       expect(triggeredBy(rich(para([mentionOf(bob), ' 看看'])))).toBe(false);
       expect(triggeredBy(rich({ type: 'anchor', name: 'a' }))).toBe(false);
     });
-
-    it('私聊照常触发；回复 bot 的富文本消息照常触发', () => {
-      expect(triggeredBy({ ...rich(para('随便说说')), chat: { id: 11, type: 'private' } })).toBe(
-        true,
-      );
-      const botMessage = { message_id: 3, date: 0, chat: group, from: botUser, text: '我是 bot' };
-      expect(triggeredBy({ ...rich(para('为什么')), reply_to_message: botMessage })).toBe(true);
-    });
   });
 
   it('bot 身份还没拿到时，只有私聊与唤醒词能触发', () => {

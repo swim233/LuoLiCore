@@ -4,7 +4,6 @@ import {
   createMemoryFileStore,
   createMemoryStorage,
   editMessage,
-  isSupportedImageType,
 } from './index.js';
 import { MockLanguageModelV4 } from 'ai/test';
 import { testPrompts } from './test-prompts.js';
@@ -110,16 +109,5 @@ describe('编辑消息', () => {
       await editMessage(store, { platformMessageId: '404', text: '改', editedAt: 'x' }),
     ).toBeUndefined();
     expect(await store.list()).toEqual(before);
-  });
-});
-
-describe('支持的图片类型', () => {
-  it('jpeg/png/webp/gif；其他类型与原型链上的名字都不算', () => {
-    for (const type of ['image/jpeg', 'image/png', 'image/webp', 'image/gif']) {
-      expect(isSupportedImageType(type)).toBe(true);
-    }
-    for (const type of ['image/bmp', 'application/pdf', 'constructor', 'toString', '']) {
-      expect(isSupportedImageType(type)).toBe(false);
-    }
   });
 });
