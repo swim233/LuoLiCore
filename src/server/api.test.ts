@@ -1040,25 +1040,53 @@ describe('今天的汇总', () => {
     });
   });
 
-  it('每 5 分钟的回复数：夏令时结束那天，重复的那一小时两段并进同一项', async () => {
+  /** 纽约夏令时换时间的那天：这几个时刻（UTC）各一次回复，返回当天的汇总 */
+  async function dstSummary(date: string, starts: readonly string[]): Promise<TodaySummary> {
     const storage = createMemoryStorage();
     const id = await conversation(storage, { platform: 'cli' });
     const store = await storage.openConversation(id);
-    // 纽约 2026-11-01：01:30 夏令时与 01:30 冬令时各一次（1 点，第 18 段），02:30 一次（2 点，第 30 段）
-    await store.recordCall(call({ startedAt: '2026-11-01T05:30:00.000Z' }));
-    await store.recordCall(call({ startedAt: '2026-11-01T06:30:00.000Z' }));
-    await store.recordCall(call({ startedAt: '2026-11-01T07:30:00.000Z' }));
+    for (const time of starts)
+      await store.recordCall(call({ startedAt: `${date}T${time}:00.000Z` }));
     const { request } = await testService({
       storage,
       timeZone: 'America/New_York',
-      now: () => new Date('2026-11-01T20:00:00.000Z'),
+      now: () => new Date(`${date}T20:00:00.000Z`),
     });
+    return json<TodaySummary>(request('/api/today'));
+  }
 
-    const today = await json<TodaySummary>(request('/api/today'));
+  /** n 次默认的调用的 token */
+  const tokensOf = (n: number) => ({
+    inputTokens: 100 * n,
+    cacheReadTokens: 60 * n,
+    outputTokens: 20 * n,
+  });
+
+  it('夏令时结束那天：重复的那一小时，回复数的两段、钟点的 token 都并进同一项', async () => {
+    // 纽约 2026-11-01：01:30 夏令时与 01:30 冬令时各一次（1 点，第 18 段），02:30 一次（2 点，第 30 段）
+    const today = await dstSummary('2026-11-01', ['05:30', '06:30', '07:30']);
     expect(today.slots).toHaveLength(288);
     expect(today.slots[18]).toBe(2);
     expect(today.slots[30]).toBe(1);
     expect(today.slots.reduce((a, b) => a + b, 0)).toBe(3);
+    const expected = noTokens();
+    expected[1] = tokensOf(2);
+    expected[2] = tokensOf(1);
+    expect(today.tokenHours).toEqual(expected);
+  });
+
+  it('夏令时开始那天：被跳过的那一小时，回复数的 12 段和钟点的 token 都是 0', async () => {
+    // 纽约 2026-03-08：01:59 一次（第 23 段），凌晨 2 点跳到 3 点，03:00 一次（第 36 段）
+    const today = await dstSummary('2026-03-08', ['06:59', '07:00']);
+    expect(today.slots).toHaveLength(288);
+    expect(today.slots[23]).toBe(1);
+    expect(today.slots[36]).toBe(1);
+    expect(today.slots.slice(24, 36)).toEqual(Array.from({ length: 12 }, () => 0));
+    expect(today.slots.reduce((a, b) => a + b, 0)).toBe(2);
+    const expected = noTokens();
+    expected[1] = tokensOf(1);
+    expected[3] = tokensOf(1);
+    expect(today.tokenHours).toEqual(expected);
   });
 
   it('每 5 分钟的回复数：288 项，按开始时刻在服务器时区的钟面分段，和等于回复数', async () => {
@@ -1093,27 +1121,6 @@ describe('今天的汇总', () => {
     expect(today.slots[114]).toBe(2);
     expect(today.slots[115]).toBe(1);
     expect(today.slots[287]).toBe(1);
-  });
-
-  it('每 5 分钟的回复数：夏令时开始那天，被跳过的那一小时 12 段都是 0', async () => {
-    const storage = createMemoryStorage();
-    const id = await conversation(storage, { platform: 'cli' });
-    const store = await storage.openConversation(id);
-    // 纽约 2026-03-08：01:59 一次（第 23 段），凌晨 2 点跳到 3 点，03:00 一次（第 36 段）
-    await store.recordCall(call({ startedAt: '2026-03-08T06:59:00.000Z' }));
-    await store.recordCall(call({ startedAt: '2026-03-08T07:00:00.000Z' }));
-    const { request } = await testService({
-      storage,
-      timeZone: 'America/New_York',
-      now: () => new Date('2026-03-08T20:00:00.000Z'),
-    });
-
-    const today = await json<TodaySummary>(request('/api/today'));
-    expect(today.slots).toHaveLength(288);
-    expect(today.slots[23]).toBe(1);
-    expect(today.slots[36]).toBe(1);
-    expect(today.slots.slice(24, 36)).toEqual(Array.from({ length: 12 }, () => 0));
-    expect(today.slots.reduce((a, b) => a + b, 0)).toBe(2);
   });
 
   it('每个钟点的 token：24 项，全部调用按开始时刻在服务器时区的钟点分，和等于三个总数', async () => {
@@ -1186,34 +1193,6 @@ describe('今天的汇总', () => {
     expect(sum('inputTokens')).toBe(today.inputTokens);
     expect(sum('cacheReadTokens')).toBe(today.cacheReadTokens);
     expect(sum('outputTokens')).toBe(today.outputTokens);
-  });
-
-  it.each([
-    // 01:30 夏令时与 01:30 冬令时各一次，02:30 一次：1 点两次，2 点一次
-    ['结束那天，重复的那一小时并进一项', '2026-11-01', ['05:30', '06:30', '07:30'], { 1: 2, 2: 1 }],
-    // 01:59 一次，凌晨 2 点跳到 3 点，03:00 一次：2 点是 0
-    ['开始那天，跳过的那一小时是 0', '2026-03-08', ['06:59', '07:00'], { 1: 1, 3: 1 }],
-  ])('每个钟点的 token：夏令时%s', async (_name, date, starts, calls) => {
-    const storage = createMemoryStorage();
-    const id = await conversation(storage, { platform: 'cli' });
-    const store = await storage.openConversation(id);
-    for (const time of starts)
-      await store.recordCall(call({ startedAt: `${date}T${time}:00.000Z` }));
-    const { request } = await testService({
-      storage,
-      timeZone: 'America/New_York',
-      now: () => new Date(`${date}T20:00:00.000Z`),
-    });
-
-    const expected = noTokens();
-    for (const [hour, n] of Object.entries(calls)) {
-      expected[Number(hour)] = {
-        inputTokens: 100 * n,
-        cacheReadTokens: 60 * n,
-        outputTokens: 20 * n,
-      };
-    }
-    expect((await json<TodaySummary>(request('/api/today'))).tokenHours).toEqual(expected);
   });
 
   it('过了服务器时区的 0 点，昨天的不再算', async () => {

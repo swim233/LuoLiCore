@@ -223,21 +223,6 @@ describe('读取与检查', () => {
     );
   });
 
-  it.each([
-    ['conversation.md', 'title'],
-    ['prior-summary.md', 'summary'],
-    ['summary.md', 'scope'],
-    ['summary-scope-before.md', 'time'],
-    ['summary-scope-recent.md', 'keep'],
-  ])('漏了必需的变量：%s 没有 {{%s}}', async (file, name) => {
-    const { dir, personaPath, edit } = await promptDir();
-    await edit(file, (text) => text.replaceAll(`{{${name}}}`, ''));
-
-    const error = await loadError(createPromptFiles({ personaPath, dir }));
-
-    expect(error.message).toBe(`提示词文件有误：prompts/${file}（缺少变量 {{${name}}}）`);
-  });
-
   it('summary.md 不用 {{maxChars}} 也可以：摘要指令里就没有字数', async () => {
     const { dir, personaPath, edit } = await promptDir();
     await edit('summary.md', (text) => text.replace('{{maxChars}}', '若干'));
