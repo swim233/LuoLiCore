@@ -11,6 +11,8 @@ import { replyInfo } from '../../model/replyInfo';
 import { getSource } from '../../model/source';
 import { ensureConversation } from '../../model/sync';
 import type { ChatChunk, ChatMessage } from '../../../server/types';
+import { editText, moveText } from './composing';
+import { textAfterFailure, textAfterSend } from './draftText';
 import { awaitingOwnReply, busyElsewhere } from './replyWait';
 import { isNewConv, pickConv } from '../sessions/sessionsState';
 import {
@@ -52,7 +54,7 @@ export interface Req {
   draftKey: string;
   /** 发出的文字与图片的预览（新会话还不在历史里时，时间线里先显示它） */
   preview: { text: string; images: string[] };
-  /** 发出去的图片（出错时放回输入框） */
+  /** 发出去的图片（没发成时放回输入框） */
   atts: Att[];
   startedAt: number;
   /** 服务收下了（回了 data-conversation）：消息已经写进历史 */
@@ -167,15 +169,13 @@ function onChunk(req: Req, c: ChatChunk) {
   }
 }
 
-/** 发出第一句以后、服务回应之前，在新对话的输入框里接着打的字（和图片）：切到新会话时带过去，接着打字不丢 */
+/** 发出第一句以后、服务回应之前，在新对话的输入框里接着打的字（和图片）：切到新会话时带过去，接着打字不丢。
+ *  这期间它们发不出去（见 sendChat） */
 function carryNewDraft(convId: string) {
   const from = draftOf(NEW_KEY),
     to = draftOf(convId);
   if (from === to) return;
-  if (from.text) {
-    to.text = to.text ? to.text + from.text : from.text;
-    from.text = '';
-  }
+  moveText(from, to);
   to.atts.push(...from.atts.splice(0));
   draftChanged();
 }
@@ -187,7 +187,7 @@ function finish(req: Req, isError: boolean, isAbort: boolean) {
   req.how = req.sawAbort || isAbort ? 'abort' : isError ? 'error' : 'end';
   req.lingerUntil = Date.now() + (req.how === 'end' ? 2000 : 300);
   if (req.how !== 'end' && !req.accepted) {
-    // 服务没收下（被拒、连不上、还没回应就中止了）：消息没写进历史。发送时清掉的文字和图片放回输入框，出错的提示原因
+    // 服务没收下（被拒、连不上、还没回应就中止了）：消息没写进历史。发出的文字和图片放回输入框，出错的提示原因
     if (req.how === 'error') toast(req.errorText || '请求失败');
     if (req.kind === 'send') restoreDraft(req);
     else if (req.convId && req.how === 'error' && req.errorStatus && req.errorStatus < 500) {
@@ -250,8 +250,9 @@ function forgetFinished(except: Req) {
 function restoreDraft(req: Req) {
   const d = draftOf(req.draftKey);
   d.hold = undefined;
-  if (!d.text) d.text = req.preview.text;
-  for (const a of req.atts) if (d.atts.length < MAX_IMAGES) d.atts.push(a);
+  // 发出以后框里又打了字、贴了图：原来的放在前面，一样都不丢。图片合起来可能超过上限，发送时再拦
+  editText(d, (t) => textAfterFailure(req.preview.text, t));
+  d.atts = [...req.atts, ...d.atts];
   draftChanged();
   flight();
 }
@@ -302,6 +303,8 @@ function newReq(
 
 /* ---------- 图片 ---------- */
 
+const TOO_MANY = `一条消息最多 ${MAX_IMAGES} 张图片`;
+
 /** 往草稿里加图片（粘贴、拖入）：只收几种格式，每张不超过 20 MB，一条消息最多 10 张；不合的不加，在输入框上提示 */
 export function addFiles(key: string, files: File[]) {
   const d = draftOf(key);
@@ -322,7 +325,7 @@ export function addFiles(key: string, files: File[]) {
       continue;
     }
     if (d.atts.length >= MAX_IMAGES) {
-      msgs.push(`一条消息最多 ${MAX_IMAGES} 张图片`);
+      msgs.push(TOO_MANY);
       break;
     }
     d.atts.push({
@@ -376,7 +379,7 @@ async function uploadOne(a: Att) {
 
 /* ---------- 发送、重试、中止 ---------- */
 
-/* 发出以后输入框里的字当场清掉。规矩：发出那一刻时间线里同帧多出新条目的（没有请求在等回复：马上画出「正在回复」的气泡），
+/* 发出以后，发出去的字当场从输入框里清掉。规矩：发出那一刻时间线里同帧多出新条目的（没有请求在等回复：马上画出「正在回复」的气泡），
    输入框当场缩，和它同一帧，时间线把两件事一起算；同帧不会多出新条目的，高度先留着。后一种是这个标签页已经有请求在等回复：
    「正在回复」已经画着（回复还没出第一个字），或者回复已经在出、不画「正在回复」。这时新条目只有发出的那条消息，要等服务收下、推来
    （几十毫秒到几百毫秒）才进时间线；输入框要是当场缩，贴着底的时间线会先跟着往下沉、等新消息来了再顶回去（多行的草稿沉得多）。
@@ -411,19 +414,27 @@ bus.on('conv:messages', releaseHolds);
 
 /**
  * 发送：先把还没传的图片传上去（有一张失败就不发，留着文字和图片，提示哪张怎么了），再发出请求。
- * 生成中也能发：服务把它排队。返回有没有发出去
+ * 发出去的是调用这一刻的文字和图片：上传期间新加的图、接着打的字留在输入框里，这期间移除的图不发。
+ * 生成中也能发：服务把它排队。新对话的第一句还没得到回应时不能再发（还不知道会话 id，再发会另建一个会话）。
+ * 返回有没有发出去
  */
 export async function sendChat(convId: string | null, rawText: string): Promise<boolean> {
   const key = draftKey(convId);
   const d = draftOf(key);
   const text = rawText.trim();
-  if ((!text && !d.atts.length) || d.sending) return false;
+  const picked = [...d.atts];
+  if ((!text && !picked.length) || d.sending || (convId === null && creatingReq())) return false;
+  // 没发成的图片放回来和新贴的合在一起时会超过上限
+  if (picked.length > MAX_IMAGES) {
+    setNote(key, { text: TOO_MANY, err: true });
+    return false;
+  }
   d.sending = true;
   setNote(key, undefined);
   try {
-    const pending = d.atts.filter((a) => a.state !== 'done');
-    await Promise.all(pending.map(uploadOne));
-    const failed = d.atts.filter((a) => a.state === 'failed');
+    await Promise.all(picked.filter((a) => a.state !== 'done').map(uploadOne));
+    const atts = picked.filter((a) => d.atts.includes(a));
+    const failed = atts.filter((a) => a.state === 'failed');
     if (failed.length) {
       setNote(key, {
         text: `「${failed[0].name}」上传失败${failed[0].error ? `：${failed[0].error}` : ''}。移除该图片，或再次发送以重试`,
@@ -431,10 +442,9 @@ export async function sendChat(convId: string | null, rawText: string): Promise<
       });
       return false;
     }
-    // 上传时用户可能又加了图、改了字：以现在草稿里的图片为准
-    const atts = d.atts.splice(0);
     if (!atts.length && !text) return false;
-    d.text = '';
+    d.atts = d.atts.filter((a) => !atts.includes(a));
+    editText(d, (t) => textAfterSend(t, text));
     // 发出那一刻时间线里不会同帧多出新条目的：「正在回复」已经画着（回复还没出第一个字），或不画（有回复在出）。有请求在等回复就是这两种。
     // 别处（别的标签页、任务触发）在回复时没有这个标签页的请求，「正在回复」的气泡会同帧出现，但输入框上面那一行「正在回复…」同时没了，缩得比气泡长出的还多
     if (
