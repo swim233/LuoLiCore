@@ -246,7 +246,7 @@ describe('未读', () => {
     expect(byId[fresh]).toMatchObject({ unread: 2, readSeq: 0 });
   });
 
-  it('只算 Telegram 里用户发的：洛璃的回复不算，CLI、网页会话不算', async () => {
+  it('Telegram 只算用户发的，洛璃的回复不算；网页会话只算洛璃说的，中止、出错的半截也算，自己发的、事件不算；CLI 不算', async () => {
     const storage = createMemoryStorage();
     const { request } = await testService({ storage });
     const group = await conversation(
@@ -263,15 +263,26 @@ describe('未读', () => {
       message('user', '私聊', { author: alice }),
     ]);
     const cli = await conversation(storage, { platform: 'cli' }, [
-      message('user', 'CLI', { author: { name: 'swim' } }),
+      message('user', 'CLI', { author: { name: 'Carol' } }),
     ]);
     const web = await conversation(storage, { platform: 'web' }, [
-      message('user', '网页', { author: { name: 'swim' } }),
+      message('user', '网页', { author: { name: 'Carol' } }),
+      message('assistant', '说完的'),
+      message('user', '再说说', { author: { name: 'Carol' } }),
+      message('assistant', '说到一半', { aborted: true }),
+      message('user', '该喝水了', { event: { type: 'task', taskId: 1 } }),
+      message('assistant', '出错了', { failed: true }),
     ]);
 
     const { conversations } = await json<ConversationsResponse>(request('/api/conversations'));
     const unread = Object.fromEntries(conversations.map((c) => [c.id, c.unread]));
-    expect(unread).toEqual({ [group]: 2, [dm]: 1, [cli]: 0, [web]: 0 });
+    expect(unread).toEqual({ [group]: 2, [dm]: 1, [cli]: 0, [web]: 3 });
+    const read = await request(`/api/conversations/${web}/read`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ seq: 6 }),
+    });
+    expect(await read.json()).toMatchObject({ readSeq: 6, unread: 0 });
   });
 
   it('标记已读：只往前走，超过最后一条按最后一条；返回那一行并推给面板', async () => {

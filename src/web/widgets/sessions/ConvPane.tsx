@@ -81,10 +81,14 @@ export function ConvInput({
   return <ChatInput key={key} convId={cur} id={id} className={className} />;
 }
 
-/** 「到底部」钮的点击：找到容器里的时间线（滚动区），滚到底。离底近的平滑滚过去，远的先跳到离底一屏的地方（components/jump-rules.ts） */
+/** 容器里的时间线（滚动区） */
+export const logOf = (wrap: RefObject<HTMLElement | null>) =>
+  wrap.current?.querySelector<HTMLElement>('.ll-vlog') ?? null;
+
+/** 「到底部」钮的点击：时间线滚到底。离底近的平滑滚过去，远的先跳到离底一屏的地方（components/jump-rules.ts） */
 export function jumpClickOf(wrap: RefObject<HTMLElement | null>) {
   return () => {
-    const el = wrap.current?.querySelector<HTMLElement>('.ll-vlog');
+    const el = logOf(wrap);
     if (el) jumpToBottom(el);
   };
 }

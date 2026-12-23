@@ -65,7 +65,7 @@ import { historyParam, mockHistory, skewHistory, skewParam, skewToday } from './
 /* 模拟的洛璃服务：开发模式里「服务端」的数据都在这里，结构和接口返回的一样（ConversationRow、ApiMessage、ApiSegment、TodaySummary）。
    实现和真实的服务同一个 Api 接口，所以客户端取数据、翻页、标记已读走的是和正式构建同一份代码；
    写入（演示的模拟 bot、种子数据、网页对话）之后，像真实的服务那样把变化推给客户端（hooks）。
-   消息分批取、未读按已读位置算（只算 Telegram 里别人发的）、数据统计按本机今天算，都和服务一致。 */
+   消息分批取、未读按已读位置算（见 countsUnread）、数据统计按本机今天算，都和服务一致。 */
 
 interface MockConv {
   id: string;
@@ -364,7 +364,16 @@ class MockServer implements Api {
     );
     this.fire(() => this.hooks!.today(this.todayNow()));
   }
-  /** 灌完种子数据后调用 settle 时，让这个会话最后 n 条用户消息是未读 */
+  /** 算不算未读（和服务一样）：群、私聊是人发的（事件不算），网页会话是洛璃说的，CLI 没有 */
+  private countsUnread(c: MockConv, m: MockConv['msgs'][number]) {
+    if (c.kind === 'web') return m.role === 'assistant';
+    return (
+      (c.kind === 'group' || c.kind === 'private') &&
+      m.role === 'user' &&
+      !m.message.metadata?.event
+    );
+  }
+  /** 灌完种子数据后调用 settle 时，让这个会话最后 n 条是未读（只数算未读的） */
   setUnread(convId: string, n: number) {
     this.unreadPlan.set(convId, n);
   }
@@ -374,8 +383,7 @@ class MockServer implements Api {
       c.readSeq = c.msgs.at(-1)?.seq ?? 0;
       const n = this.unreadPlan.get(c.id);
       if (n === undefined || n <= 0) continue;
-      const users = c.msgs.filter((m) => m.role === 'user' && !m.message.metadata?.event);
-      const firstUnread = users[users.length - n];
+      const firstUnread = c.msgs.filter((m) => this.countsUnread(c, m)).at(-n);
       if (firstUnread) c.readSeq = firstUnread.seq - 1;
     }
     this.unreadPlan.clear();
@@ -581,11 +589,7 @@ class MockServer implements Api {
   rowOf(id: string): ConversationRow {
     const c = this.convs.get(id)!;
     const last = c.msgs.at(-1);
-    const unread =
-      c.kind === 'group' || c.kind === 'private'
-        ? c.msgs.filter((m) => m.seq > c.readSeq && m.role === 'user' && !m.message.metadata?.event)
-            .length
-        : 0;
+    const unread = c.msgs.filter((m) => m.seq > c.readSeq && this.countsUnread(c, m)).length;
     return {
       id: c.id,
       platform: c.platform,

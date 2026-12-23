@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { anchorOf, dividerSeqOf, openOf, startOf } from './timeline-rules';
 import type { Open, Place } from './timeline-rules';
 
+/** 单数是用户的，双数是洛璃的 */
 const rows = (n: number, from = 1) =>
-  Array.from({ length: n }, (_, i) => ({ id: 'm' + (from + i), seq: from + i }));
+  Array.from({ length: n }, (_, i) => ({
+    id: 'm' + (from + i),
+    seq: from + i,
+    role: (from + i) % 2 ? ('user' as const) : ('assistant' as const),
+  }));
 const open = (o: Partial<Parameters<typeof openOf>[0]> = {}) =>
   openOf({
     conv: 'c',
     token: 1,
+    web: false,
     unread: 0,
     readSeq: 0,
     hasMore: false,
@@ -19,6 +25,10 @@ describe('选中一个会话那一刻定下的', () => {
   it('有未读：停在已读位置之后的第一条', () => {
     const o = open({ unread: 3, readSeq: 7 });
     expect(o).toMatchObject({ hadUnread: true, readSeq: 7, anchorId: 'm8' });
+  });
+  it('网页会话有未读：停在已读位置之后洛璃的第一条，跳过自己发的', () => {
+    expect(open({ web: true, unread: 2, readSeq: 6 }).anchorId).toBe('m8');
+    expect(open({ web: true, unread: 2, readSeq: 7 }).anchorId).toBe('m8');
   });
   it('没有未读：到底（没有要停的那一条）', () => {
     expect(open({ unread: 0, readSeq: 10 })).toMatchObject({ hadUnread: false, anchorId: null });
@@ -34,9 +44,16 @@ describe('选中一个会话那一刻定下的', () => {
 });
 
 describe('「以下是新消息」画在哪', () => {
-  it('打开时有未读：画在已读位置之后的第一条前面，不论谁发的', () => {
-    const o = open({ unread: 3, readSeq: 7 });
-    expect(dividerSeqOf(o, rows(10), false)).toBe(8);
+  it('打开时有未读：画在已读位置之后的第一条前面，不论谁发的；网页会话画在洛璃的第一条前面', () => {
+    for (const [readSeq, any, hers] of [
+      [7, 8, 8],
+      [6, 7, 8],
+    ] as const) {
+      const o = open({ unread: 3, readSeq });
+      expect(dividerSeqOf(o, rows(10), false)).toBe(any);
+      const w = open({ web: true, unread: 2, readSeq });
+      expect(dividerSeqOf(w, rows(10), false)).toBe(hers);
+    }
   });
   it('之后标了已读也不动：看的是打开那一刻的已读位置', () => {
     const o = open({ unread: 3, readSeq: 7 });
@@ -77,7 +94,14 @@ describe('摆好时停在哪', () => {
 });
 
 describe('起点换算成要停的那一条', () => {
-  const op: Open = { conv: 'c', token: 1, hadUnread: true, readSeq: 7, anchorId: 'm8' };
+  const op: Open = {
+    conv: 'c',
+    token: 1,
+    web: false,
+    hadUnread: true,
+    readSeq: 7,
+    anchorId: 'm8',
+  };
   it('停在某一条：那一条和它离顶边的距离', () => {
     expect(anchorOf({ kind: 'at', key: 'm3', top: 41 }, 8, op)).toEqual({ key: 'm3', top: 41 });
   });

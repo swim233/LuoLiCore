@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Empty } from '@luoli/ui/controls';
 import { ChatBubble } from '@luoli/ui/chat';
 import type { ChatRole, ChatSide } from '@luoli/ui/chat';
+import type { LogItem } from '@luoli/ui/scroll';
 import { EventLine } from '../../components/EventLine';
 import { LogLink } from '../../components/LogLink';
 import { PersonAvatar } from '../../components/Profile';
@@ -136,11 +137,13 @@ export function LogNote({
   );
 }
 
-/** 「以下是新消息」：金色的字，两边各一道淡金的线 */
-export function LogNew() {
-  return (
+/** 「以下是新消息」的条目（网页会话和别的会话的时间线共用）：金色的字，两边各一道淡金的线 */
+export const newDivider = (): LogItem => ({
+  key: 'new-divider',
+  est: 40,
+  node: (
     <div className="lm-new">
       <span>以下是新消息</span>
     </div>
-  );
-}
+  ),
+});

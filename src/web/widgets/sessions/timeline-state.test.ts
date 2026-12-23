@@ -12,7 +12,14 @@ import {
 } from './timeline-state';
 
 const at = (conv: string, key: string, top: number): Place => ({ conv, at: { key, top } });
-const OPEN: Open = { conv: 'c1', token: 1, hadUnread: true, readSeq: 4, anchorId: 'm5' };
+const OPEN: Open = {
+  conv: 'c1',
+  token: 1,
+  web: false,
+  hadUnread: true,
+  readSeq: 4,
+  anchorId: 'm5',
+};
 
 beforeEach(() => {
   resetTimelineState();

@@ -77,7 +77,7 @@ function FullView({ params }: ViewProps) {
   const c = db.conv(selected);
   const isNew = st.isNew && !fromParams;
   const def = getDef('sessions');
-  /* 「到底部」的钮：离底够不够远（Timeline 报），点了回到最底下；数字是这个会话的未读数（网页会话没有未读） */
+  /* 「到底部」的钮：离底够不够远（Timeline 报），点了回到最底下；数字是这个会话的未读数 */
   const [far, setFar] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const jump = jumpClickOf(wrap);
@@ -117,8 +117,8 @@ function FullView({ params }: ViewProps) {
           </HeadLine>
         </ColHead>
         <div className="lm-wrap" ref={wrap}>
-          <Timeline convId={isNew ? null : selected} host="full" onFar={setFar} />
-          <JumpDown shown={far} count={c && c.platform !== 'web' ? c.unread : 0} onClick={jump} />
+          <Timeline convId={isNew ? null : selected} host="full" wrap={wrap} onFar={setFar} />
+          <JumpDown shown={far} count={c?.unread} onClick={jump} />
         </div>
         {hasInput(c, isNew) && (
           <div className="cx-bottom">

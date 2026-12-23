@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openWebState, type WebState } from './web-state.js';
+import { createMemoryStorage } from '../core/index.js';
+import { lastSeqs, openWebState, type WebState } from './web-state.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -16,14 +17,24 @@ async function tempPath(): Promise<string> {
   return join(dir, 'web.db');
 }
 
+/** initial 是第一次建立时全部会话的位置；升级时只问网页会话的，这里当作没有 */
 async function open(path: string, initial: Array<[string, number]> = []) {
   let asked = 0;
-  const state = await openWebState(path, async () => {
+  const state = await openWebState(path, async (platform) => {
+    if (platform !== undefined) return [];
     asked++;
     return initial;
   });
   cleanups.push(async () => state.close());
   return { state, asked: () => asked };
+}
+
+/** 把一个新文件改回第六版的样子（还没有白名单外的人和群，网页会话还不算未读） */
+function backToSix(path: string) {
+  const raw = new DatabaseSync(path);
+  raw.exec('DROP TABLE telegram_contacts');
+  raw.exec('PRAGMA user_version = 6');
+  raw.close();
 }
 
 describe('网页状态库（web.db）', () => {
@@ -297,10 +308,7 @@ describe('网页状态库（web.db）', () => {
       failed: false,
     });
     first.state.close();
-    const raw = new DatabaseSync(path);
-    raw.exec('DROP TABLE telegram_contacts');
-    raw.exec('PRAGMA user_version = 6');
-    raw.close();
+    backToSix(path);
 
     const { state, asked } = await open(path, [['a', 100]]);
     expect(asked()).toBe(0);
@@ -318,6 +326,49 @@ describe('网页状态库（web.db）', () => {
     };
     state.contacts.save({ put: [record], remove: [] });
     expect(state.contacts.all()).toEqual([record]);
+  });
+
+  it('网页会话以前不算未读的旧文件：升级时现有的网页会话都算看到最后一条，别的会话的位置不动；只做这一次', async () => {
+    const storage = createMemoryStorage();
+    let messages = 0;
+    const say = async (id: string, count: number) => {
+      const store = await storage.openConversation(id);
+      for (let n = 0; n < count; n++) {
+        await store.add({
+          id: `m${++messages}`,
+          role: 'assistant',
+          metadata: { createdAt: '2026-12-01T00:00:00.000Z' },
+          parts: [{ type: 'text', text: '一句' }],
+        });
+      }
+    };
+    const create = async (platform: string, count: number) => {
+      const id = await storage.createConversation({ platform });
+      await say(id, count);
+      return id;
+    };
+    const behind = await create('web', 4);
+    const never = await create('web', 3);
+    const empty = await create('web', 0);
+    const group = await create('telegram', 5);
+    const cli = await create('cli', 2);
+    const path = await tempPath();
+    const old = await openWebState(path, async () => [
+      [behind, 1],
+      [group, 2],
+    ]);
+    old.close();
+    backToSix(path);
+
+    const reads = async () => {
+      const state = await openWebState(path, (platform) => lastSeqs(storage, platform));
+      const seqs = [behind, never, empty, group, cli].map((id) => state.readSeq(id));
+      state.close();
+      return seqs;
+    };
+    expect(await reads()).toEqual([4, 3, 0, 2, 0]);
+    await say(behind, 2);
+    expect(await reads()).toEqual([4, 3, 0, 2, 0]);
   });
 
   it('通行密钥：按添加的先后列出，凭据 id 不重复，改名、记下使用、删除（连同用它建的登录）；用户句柄生成一次以后不变', async () => {

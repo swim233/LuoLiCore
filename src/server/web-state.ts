@@ -5,6 +5,10 @@ import { createContactStore, type ContactStore } from './contacts/store.js';
 
 // 网页面板自己的状态，存在服务自己的 SQLite 文件（默认 data/web.db，LUOLI_WEB_DB）里，不进核心的表
 // （ADR-0009）。第 i 项把版本 i 的库升到 i + 1
+
+/** 网页会话从这一版起算未读：表不变，只用来认出升级前还没算过的库（见 openWebState） */
+const webUnread = '-- 网页会话开始算未读';
+
 const migrations = [
   `
 CREATE TABLE read_marks (
@@ -83,12 +87,18 @@ CREATE TABLE telegram_contacts (
   gone     INTEGER NOT NULL   -- bot 已经不在这个群里：1
 );
 `,
+  webUnread,
 ];
 
 /** 新的会话生成标题最多试几次：没有主题、生成失败各算一次 */
 const maxTitleTries = 3;
 
 const schemaVersion = migrations.length;
+
+/** 往前推已读位置：已有的位置不比新的小时不改 */
+const advanceSql = `INSERT INTO read_marks (conversation_id, seq, updated_at) VALUES (?, ?, ?)
+  ON CONFLICT (conversation_id) DO UPDATE SET seq = excluded.seq, updated_at = excluded.updated_at
+  WHERE excluded.seq > read_marks.seq`;
 
 /**
  * 一个对象（群、人）的头像的记录（见 avatars.ts）。三种情况：有头像（有 file）；没有头像（没有 file、没失败）；
@@ -138,27 +148,31 @@ export type WebState = {
   close(): void;
 };
 
+/** 会话 id → 最后一条消息的序号；给了 platform 时只要这个平台的会话（见 openWebState） */
+type LastSeqs = (platform?: string) => Promise<Iterable<readonly [string, number]>>;
+
 /**
- * 第一次建 web.db 时的已读位置：现有会话各自最后一条消息的序号（没有消息的会话不算）。核心服务和 pnpm passwd 共用
+ * 现有会话各自最后一条消息的序号（没有消息的会话不算），给 openWebState 定已读位置用。核心服务和 pnpm passwd 共用
  */
 export async function lastSeqs(
   storage: Pick<Storage, 'overviews'>,
+  platform?: string,
 ): Promise<Array<readonly [string, number]>> {
   return (await storage.overviews({ textChars: 0 })).flatMap((overview) =>
-    overview.last ? [[overview.id, overview.last.seq] as const] : [],
+    overview.last && (platform === undefined || overview.platform === platform)
+      ? [[overview.id, overview.last.seq] as const]
+      : [],
   );
 }
 
 /**
  * 打开（不存在时新建）网页面板的状态库。目录须已存在。
- * 文件第一次建立时，用 initialReads() 给出的「会话 id → 序号」初始化已读位置：现有的会话以当时
+ * 文件第一次建立时，用 seqs() 给出的「会话 id → 序号」初始化已读位置：现有的会话以当时
  * 最后一条消息为已读，以前的历史不算未读；之后新建的会话没有已读位置，从头算。
+ * 网页会话以前不算未读，已读位置可能落在后面：从那时的版本升上来时，用 seqs('web') 把它们也推到最后一条，只做这一次。
  * 打不开、版本比程序新时抛错
  */
-export async function openWebState(
-  path: string,
-  initialReads: () => Promise<Iterable<readonly [string, number]>>,
-): Promise<WebState> {
+export async function openWebState(path: string, seqs: LastSeqs): Promise<WebState> {
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA journal_mode = WAL');
@@ -168,14 +182,17 @@ export async function openWebState(
       throw new Error(`网页状态库的版本比程序新（文件为 ${version}，程序支持 ${schemaVersion}）`);
     }
     if (version < schemaVersion) {
-      const initial = version === 0 ? [...(await initialReads())] : [];
+      const read =
+        version === 0
+          ? await seqs()
+          : version <= migrations.indexOf(webUnread)
+            ? await seqs('web')
+            : [];
       const now = new Date().toISOString();
       transaction(db, 'BEGIN', () => {
         for (const migration of migrations.slice(version)) db.exec(migration);
-        const insert = db.prepare(
-          'INSERT INTO read_marks (conversation_id, seq, updated_at) VALUES (?, ?, ?)',
-        );
-        for (const [conversationId, seq] of initial) insert.run(conversationId, seq, now);
+        const mark = db.prepare(advanceSql);
+        for (const [conversationId, seq] of read) mark.run(conversationId, seq, now);
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
       });
     }
@@ -185,12 +202,7 @@ export async function openWebState(
   }
 
   const readMark = db.prepare('SELECT seq FROM read_marks WHERE conversation_id = ?');
-  // 只往前走：已有的位置不比新的小时不改
-  const advance = db.prepare(
-    `INSERT INTO read_marks (conversation_id, seq, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT (conversation_id) DO UPDATE SET seq = excluded.seq, updated_at = excluded.updated_at
-     WHERE excluded.seq > read_marks.seq`,
-  );
+  const advance = db.prepare(advanceSql);
   const readSeq = (conversationId: string) => Number(readMark.get(conversationId)?.seq ?? 0);
   const titleRow = db.prepare('SELECT title, tries FROM titles WHERE conversation_id = ?');
   const writeTitle = db.prepare(

@@ -21,7 +21,7 @@ export const passwdTexts = {
 
 /**
  * 存下新密码：照核心服务的规矩找 web.db（LUOLI_WEB_DB，默认在 LUOLI_DB 所在目录下）；不存在时照核心服务第一次建库的
- * 规矩建（现有会话都算已读；主库还不存在时没有会话，不建主库）。换掉密码、删掉全部登录。打不开 web.db 时抛错，
+ * 规矩建（现有会话都算已读；旧版本的也照它的规矩升级；主库还不存在时没有会话，不建主库）。换掉密码、删掉全部登录。打不开 web.db 时抛错，
  * 消息同核心服务启动时的那一句
  */
 export async function savePassword(env: Env, password: string, now = new Date()): Promise<void> {
@@ -32,11 +32,11 @@ export async function savePassword(env: Env, password: string, now = new Date())
   let state;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    state = await openWebState(path, async () => {
+    state = await openWebState(path, async (platform) => {
       if (!existsSync(dbPath)) return [];
       const storage = openSqliteStorage(dbPath);
       try {
-        return await lastSeqs(storage);
+        return await lastSeqs(storage, platform);
       } finally {
         storage.close();
       }

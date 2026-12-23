@@ -553,12 +553,12 @@ try {
 followRequestLog(settings, requestLogging);
 
 // 网页面板自己的状态（已读位置），只在开网页服务时打开。第一次建立时，现有会话以当时最后一条
-// 消息为已读；打不开时退出
+// 消息为已读，升到网页会话也算未读的那一版时，现有的网页会话也这样；打不开时退出
 if (config.web) {
   const { dbPath } = config.web;
   try {
     mkdirSync(dirname(dbPath), { recursive: true });
-    webState = await openWebState(dbPath, () => lastSeqs(storage));
+    webState = await openWebState(dbPath, (platform) => lastSeqs(storage, platform));
   } catch (error) {
     console.error(`打开网页状态库失败（${dbPath}）：${(error as Error).message}`);
     await requestLogging.close();

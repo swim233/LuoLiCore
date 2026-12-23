@@ -5,15 +5,18 @@
 interface Row {
   id: string;
   seq: number;
+  role: 'user' | 'assistant';
 }
 
 /** 「打开」那一刻定下的：有没有未读、当时的已读位置、停在哪一条。换会话或重新取（token 变了）才重算 */
 export interface Open {
   conv: string;
   token: number;
+  /** 是不是网页会话：它的未读只算洛璃说的 */
+  web: boolean;
   hadUnread: boolean;
   readSeq: number;
-  /** 打开时停在哪一条的 id（已读位置之后的第一条；它还没取到时是取到的最上面一条）；没有未读是 null（到底） */
+  /** 打开时停在哪一条的 id（第一条未读；它还没取到时是取到的最上面一条）；没有未读是 null（到底） */
   anchorId: string | null;
 }
 
@@ -21,10 +24,15 @@ export interface Open {
 const covered = (rows: readonly Row[], hasMore: boolean, readSeq: number) =>
   !hasMore || (rows[0] !== undefined && rows[0].seq <= readSeq);
 
+/** 第一条未读：网页会话是已读位置之后洛璃的第一条（自己发的、事件不算）；别的会话是已读位置之后的第一条，不论谁发的 */
+const firstUnread = (rows: readonly Row[], o: { web: boolean; readSeq: number }) =>
+  rows.find((r) => r.seq > o.readSeq && (!o.web || r.role === 'assistant'));
+
 /** 选中一个会话（或重新取）那一刻的状态。第一条未读还没取到时（未读超过一次能取的 1000 条）停在取到的最上面，往上翻取到它以后再画分隔线 */
 export function openOf(o: {
   conv: string;
   token: number;
+  web: boolean;
   unread: number;
   readSeq: number;
   hasMore: boolean;
@@ -33,26 +41,27 @@ export function openOf(o: {
   const hadUnread = o.unread > 0;
   const stop = hadUnread
     ? covered(o.rows, o.hasMore, o.readSeq)
-      ? o.rows.find((r) => r.seq > o.readSeq)
+      ? firstUnread(o.rows, o)
       : o.rows[0]
     : undefined;
   return {
     conv: o.conv,
     token: o.token,
+    web: o.web,
     hadUnread,
     readSeq: o.readSeq,
     anchorId: stop?.id ?? null,
   };
 }
 
-/** 「以下是新消息」画在哪一条前面（那一条的序号）：打开时有未读、第一条未读已经取到才画；不论谁发的 */
+/** 「以下是新消息」画在哪一条前面（那一条的序号）：打开时有未读、第一条未读已经取到才画 */
 export function dividerSeqOf(
   open: Open | null,
   rows: readonly Row[],
   hasMore: boolean,
 ): number | null {
   if (!open?.hadUnread || !covered(rows, hasMore, open.readSeq)) return null;
-  return rows.find((r) => r.seq > open.readSeq)?.seq ?? null;
+  return firstUnread(rows, open)?.seq ?? null;
 }
 
 /** 时间线上一次停在哪里：会话、停在最底下，或视野里的第一条（它的 key）和它的顶边离滚动区顶边多少 px */

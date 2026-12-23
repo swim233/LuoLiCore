@@ -67,15 +67,29 @@ function isStale(prev: Conversation, row: ConversationRow): boolean {
   return row.readSeq < prev.readSeq || row.messages < prev.messages || row.segments < prev.segments;
 }
 
+/** 正看着某个会话的时间线（Timeline.tsx 挂着时登记）：这一行带来的新消息，是不是一来就算读过了 */
+type Watcher = (row: ConversationRow) => boolean;
+const watchers = new Set<Watcher>();
+export function watchRead(watcher: Watcher): () => void {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+}
+
 /**
  * 会话列表里的一行变了（新建、改名、切段、新消息、已读……）：整行替换。
  * 接口返回的行（标已读的响应、打开会话时的详情）可能比之后经 SSE 推来的行更晚到，所以比已有的旧的不收；
- * force：就是要换成这一行（标已读失败，还原）
+ * force：就是要换成这一行（标已读失败，还原）。
+ * 原来没有未读、正看着的会话来了新消息：直接按读过的放进去，未读数不会先冒出来、等时间线推到底再清掉
  */
 export function applyRow(row: ConversationRow, force = false) {
   const prev = db.conv(row.id);
   if (prev && !force && isStale(prev, row)) return;
-  const conv = toConv(row);
+  const seen =
+    !force && prev?.unread === 0 && row.unread > 0 && [...watchers].some((w) => w(row))
+      ? row.last?.seq
+      : undefined;
+  if (seen !== undefined) saveRead(toConv(row), seen);
+  const conv = toConv(seen === undefined ? row : { ...row, readSeq: seen, unread: 0 });
   db.upsert(conv);
   if (!prev) {
     bus.emit('conv:add', { conv });
@@ -485,23 +499,41 @@ async function refreshSegments(convId: string) {
   }
 }
 
+/** 标已读失败以后隔这么久再试 */
+const READ_RETRY_MS = 3000;
+/** 正在标（或刚失败、还没到再试的时候）的：会话 id → 标到第几条 */
 const marking = new Map<string, number>();
-/** 已经看到了这个会话的第 seq 条：先在本地清零，再告诉服务；服务返回的行是准的。失败就还原 */
+/** 已经看到了这个会话的第 seq 条：先在本地清零，再告诉服务 */
 export function markRead(convId: string, seq: number) {
   const conv = db.conv(convId);
   if (!api || !conv) return;
   if (seq <= conv.readSeq || (marking.get(convId) ?? -1) >= seq) return;
-  marking.set(convId, seq);
+  saveRead(conv, seq);
   if (seq >= (conv.last?.seq ?? 0)) applyRow({ ...conv, readSeq: seq, unread: 0 });
+}
+
+/** 把已读位置告诉服务；服务返回的行是准的。失败就把这一行还原成 before（标已读以前的样子），隔一会儿让时间线再查一次：
+    还原本身就会让时间线重画、再来标，马上放行的话会不停地重发，未读数跟着闪 */
+function saveRead(before: Conversation, seq: number) {
+  if (!api) return;
+  const convId = before.id;
+  marking.set(convId, seq);
+  const release = () => {
+    if (marking.get(convId) === seq) marking.delete(convId);
+  };
   api
     .markRead(convId, seq)
-    .then((row) => applyRow(row))
+    .then((row) => {
+      release();
+      applyRow(row);
+    })
     .catch(() => {
       const now = db.conv(convId);
-      if (now && now.readSeq === seq) applyRow(conv, true);
-    })
-    .finally(() => {
-      if (marking.get(convId) === seq) marking.delete(convId);
+      if (now && now.readSeq === seq) applyRow(before, true);
+      setTimeout(() => {
+        release();
+        bus.emit('conv:messages', { convId });
+      }, READ_RETRY_MS);
     });
 }
 

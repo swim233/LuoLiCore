@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useStore } from '@luoli/ui/store';
 import { VirtualLog } from '@luoli/ui/scroll';
 import type { LogItem, ScrollState } from '@luoli/ui/scroll';
+import { isSliding, maxScrollTop } from '@luoli/ui/slide';
+import { wheelDir } from '@luoli/ui/wheel';
 import { ChatMentionLink } from '@luoli/ui/chat';
 import type { MentionLinkProps } from '@luoli/ui/chat';
 import { Button, Empty, Notice } from '@luoli/ui/controls';
@@ -20,13 +22,16 @@ import { link, useLinkPhase } from '../../model/link';
 import { replyInfo } from '../../model/replyInfo';
 import { getSource } from '../../model/source';
 import { status } from '../../model/status';
+import { watchRead } from '../../model/sync';
 import type { MsgRow, Segment } from '../../model/types';
+import type { ConversationRow } from '../../../server/types';
 import { creatingReq, startedFrom } from '../chat/chatCore';
 import type { Req } from '../chat/chatCore';
 import { chatItems, EMPTY_KEY, EMPTY_WEB, segItem, startedItems } from '../chat/items';
 import { headOf } from './conv-rules';
-import { LogMsg, LogNew, LogNote, peerOf } from './LogParts';
-import { readTarget, settledOf } from './read-rules';
+import { logOf } from './ConvPane';
+import { LogMsg, LogNote, newDivider, peerOf } from './LogParts';
+import { followsNew, readTarget, settledOf } from './read-rules';
 import { TypingView } from './SegView';
 import { chatState } from '../chat/chatState';
 import { anchorOf, dividerSeqOf, openOf, startOf } from './timeline-rules';
@@ -38,9 +43,10 @@ import type { TlHost } from './timeline-state';
    用 @tanstack/react-virtual 排（动态高度，贴底）。数据按需取：打开会话时取最近一批（有未读就一次取到分隔线那条），滚到顶部时取更早的一批。
    两种会话的画法：网页会话自己在右、洛璃在左（chat/items.tsx，这个标签页发出的回复逐字出来，生成中、排队、出错重试都在）；
    别的会话（Telegram、命令行）洛璃在右、别人在左（sessions/LogParts.tsx，带头像，正在回复时是三个点）。写新对话（还没建）时是一块空的。
-   「打开」的规矩只在选中一个会话的那一刻用（timeline-rules.ts）：有未读（未读数大于 0）停在分隔线「以下是新消息」那里，它在已读位置之后的第一条消息前面，不管是谁发的；
+   「打开」的规矩只在选中一个会话的那一刻用（timeline-rules.ts）：有未读（未读数大于 0）停在分隔线「以下是新消息」那里，它在第一条未读前面（网页会话是洛璃的第一条，别的会话是已读位置之后的第一条，不管是谁发的）；
    没有未读就到底，不画分隔线。那一刻定下的几样两边共用（timeline-state.ts）。进全屏、还原时停在原来看的位置：按视野里的第一条消息和它离顶边多远对上，不按像素。
-   已读：滚到最底下、浏览器窗口有焦点才算（判定见 read-rules.ts）：已读位置落后于最后一条消息就标已读，不管未读数是不是 0（只有洛璃新回复的会话，已读位置也要往前走）；
+   已读：滚到最底下、浏览器窗口有焦点才算（判定见 read-rules.ts）：已读位置落后于最后一条消息就标已读，不管未读数是不是 0（只有洛璃新回复的群，已读位置也要往前走）；
+   正看着时来的新消息一来就算读过（followsNew、sync.ts 的 watchRead），未读数不闪一下；
    卡片的时间线在桌面上没有全屏、形变也走完时算，全屏的在窗口停稳时算；形变走完、窗口重新得到焦点时主动再查一次（那一刻没有滚动事件）。
    「到底部」的钮：时间线告诉外面离底够不够远（onFar），钮由外面画（components/JumpDown.tsx）。
    放在主栏里（库的 Col、ColScroll）或卡片的窗格里（Pane）：时间线自己就是滚动区，栏头、卡片里的标题行盖在上面，内容从它下面滚过去（VirtualLog）。 */
@@ -63,8 +69,7 @@ function entriesOf(convId: string, unreadSeq: number | null): Entry[] {
   let si = 0;
   for (const row of list) {
     while (si < segs.length && segs[si].startSeq <= row.seq) segLine(segs[si++]);
-    if (unreadSeq !== null && row.seq === unreadSeq)
-      out.push({ key: 'new-divider', est: 40, node: <LogNew /> });
+    if (row.seq === unreadSeq) out.push(newDivider());
     out.push({ key: row.id, row });
   }
   while (si < segs.length) segLine(segs[si++]);
@@ -168,10 +173,12 @@ function NewTimeline({ host, onFar }: { host: TlHost; onFar: (far: boolean) => v
 function ConvTimeline({
   convId,
   host,
+  wrap,
   onFar,
 }: {
   convId: string;
   host: TlHost;
+  wrap: RefObject<HTMLElement | null>;
   onFar: (far: boolean) => void;
 }) {
   useBusRev([
@@ -210,6 +217,7 @@ function ConvTimeline({
     open = openOf({
       conv: convId,
       token: info.token,
+      web,
       unread: conv.unread,
       readSeq: conv.readSeq,
       hasMore: info.hasMore,
@@ -242,23 +250,56 @@ function ConvTimeline({
   }
   /* 这一处的时间线现在算不算看得见、停稳的那一个（read-rules.ts 的 settledOf） */
   const settled = () => settledOf(host, desk.get().full?.id ?? null, motionBusy());
-  const check = () => {
-    const c = db.conv(convId);
+  /* 消息取到了、连着核心服务，才谈得上读过、取更早的 */
+  const usable = () => {
     const i = db.msgInfo.get(convId);
-    if (!c || i?.state !== 'ready' || link.get().phase !== 'ready') return;
-    const { atBottom, nearTop } = scroll.current;
-    if (nearTop && i.hasMore && i.older === 'idle') getSource().loadOlder(convId);
-    const seq = readTarget({
+    return i?.state === 'ready' && link.get().phase === 'ready' ? i : undefined;
+  };
+  const loadedSeq = () => db.msgs(convId).at(-1)?.seq ?? 0;
+  const targetOf = (c: ConversationRow, atBottom: boolean, loaded = loadedSeq()) =>
+    readTarget({
       atBottom,
       lastSeq: c.last?.seq ?? null,
       readSeq: c.readSeq,
-      loadedSeq: db.msgs(convId).at(-1)?.seq ?? 0,
+      loadedSeq: loaded,
       // 有人在看：标签页在前台，而且浏览器窗口有焦点（切到别的程序时没有）
       active: document.visibilityState === 'visible' && document.hasFocus(),
       settled: settled(),
     });
+  const check = () => {
+    const c = db.conv(convId);
+    const i = usable();
+    if (!c || !i) return;
+    const { atBottom, nearTop } = scroll.current;
+    if (nearTop && i.hasMore && i.older === 'idle') getSource().loadOlder(convId);
+    const seq = targetOf(c, atBottom);
     if (seq !== null) getSource().markRead(convId, seq);
   };
+  /* 正看着时来了新消息：消息先到、会话那一行紧跟着到。消息到的那一刻（还没画出来）记下时间线会不会跟着它到底，那一行到时据此当场算读过 */
+  const followed = useRef(0);
+  const isRead = (row: ConversationRow) => {
+    if (row.id !== convId) return false;
+    const last = row.last?.seq ?? 0;
+    // 新对话的第一句，消息还没取到、还没摆出来：发出的那句和她的回复已经照请求画着（startedLog），贴着底
+    if (startedFrom(convId) && getOpen()?.token !== db.msgInfo.get(convId)?.token)
+      return targetOf(row, true, last) !== null;
+    return !!usable() && targetOf(row, last <= followed.current) !== null;
+  };
+  const isReadRef = useRef(isRead);
+  isReadRef.current = isRead;
+  useEffect(() => {
+    const offs = [
+      bus.on('message', (e) => {
+        const el = e.convId === convId ? logOf(wrap) : null;
+        if (!el || !e.row) return;
+        const fromBottom = maxScrollTop(el) - el.scrollTop;
+        if (followsNew({ sliding: isSliding(el), fromBottom, wheelDir: wheelDir(el) }))
+          followed.current = e.row.seq;
+      }),
+      watchRead((row) => isReadRef.current(row)),
+    ];
+    return () => offs.forEach((off) => off());
+  }, [convId, wrap]);
   /* 形变（打开、切换过来、还原）走完以后主动再查一次：停稳的那一刻没有滚动事件。晚一帧：交接那一帧不挤别的活 */
   const checkRef = useRef(check);
   checkRef.current = check;
@@ -328,11 +369,11 @@ function ConvTimeline({
     );
 
   const rows = db.msgs(convId);
-  // 分隔线：已读位置之后的第一条消息前面；它还没取到（更早的消息没取完）时先不画
+  // 分隔线：第一条未读前面；它还没取到（更早的消息没取完）时先不画
   const dividerSeq = dividerSeqOf(open, rows, info.hasMore);
   let items: LogItem[];
   if (web) {
-    items = chatItems(convId, rows, info.hasMore, resetKey, seen);
+    items = chatItems(convId, rows, info.hasMore, resetKey, seen, dividerSeq);
   } else {
     const raw = entriesOf(convId, dividerSeq);
     /* 群友的头像：同一个人连着说的只有第一条带；段的分隔线、「以下是新消息」、事件、洛璃的消息把一串断开（它们的 who 是 null） */
@@ -421,19 +462,21 @@ function Mentions({ convId, children }: { convId: string; children: ReactNode })
   return <ChatMentionLink value={link}>{children}</ChatMentionLink>;
 }
 
-/** 当前会话的时间线（convId 是 null 时是还没建的新对话）。onFar：离底够不够远（「到底部」的钮出不出现） */
+/** 当前会话的时间线（convId 是 null 时是还没建的新对话）。wrap：外面装着它的容器；onFar：离底够不够远（「到底部」的钮出不出现） */
 export const Timeline = memo(function Timeline({
   convId,
   host,
+  wrap,
   onFar,
 }: {
   convId: string | null;
   host: TlHost;
+  wrap: RefObject<HTMLElement | null>;
   onFar: (far: boolean) => void;
 }) {
   return convId ? (
     <Mentions key={convId} convId={convId}>
-      <ConvTimeline convId={convId} host={host} onFar={onFar} />
+      <ConvTimeline convId={convId} host={host} wrap={wrap} onFar={onFar} />
     </Mentions>
   ) : (
     <NewTimeline key="new" host={host} onFar={onFar} />

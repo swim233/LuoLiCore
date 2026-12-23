@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteStorage, type Message } from '../../core/index.js';
@@ -95,7 +96,7 @@ describe('pnpm passwd', () => {
     expect(existsSync(join(dir, 'web.db'))).toBe(false);
   });
 
-  it('web.db 不存在时照核心服务第一次建库的规矩建：现有会话都算已读；主库不存在时不建主库', async () => {
+  it('web.db 不存在时照核心服务第一次建库的规矩建：现有会话都算已读；旧版本的只把网页会话算已读；主库不存在时不建主库', async () => {
     const dir = tempDir();
     const dbPath = join(dir, 'luoli.db');
     const storage = openSqliteStorage(dbPath);
@@ -103,6 +104,8 @@ describe('pnpm passwd', () => {
     const store = await storage.openConversation(id);
     await store.add(message('m1', '一'));
     await store.add(message('m2', '二'));
+    const web = await storage.createConversation({ platform: 'web' });
+    await (await storage.openConversation(web)).add(message('m3', '三'));
     storage.close();
 
     expect((await run({ LUOLI_DB: dbPath }, 'correct horse battery\n')).code).toBe(0);
@@ -112,6 +115,22 @@ describe('pnpm passwd', () => {
     });
     expect(state.readSeq(id)).toBe(2);
     state.close();
+
+    // 第一版的文件，只有已读位置：CLI 会话看到第 1 条，网页会话没记过
+    const oldPath = join(dir, 'old.db');
+    const raw = new DatabaseSync(oldPath);
+    raw.exec(`
+      CREATE TABLE read_marks (
+        conversation_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, updated_at TEXT NOT NULL
+      );
+      INSERT INTO read_marks VALUES ('${id}', 1, '2026-12-01T10:00:00.000Z');
+      PRAGMA user_version = 1;
+    `);
+    raw.close();
+    await savePassword({ LUOLI_DB: dbPath, LUOLI_WEB_DB: oldPath }, 'correct horse battery');
+    const upgraded = await openWebState(oldPath, async () => []);
+    expect([id, web].map((each) => upgraded.readSeq(each))).toEqual([1, 1]);
+    upgraded.close();
 
     const empty = tempDir();
     expect((await run({ LUOLI_DB: join(empty, 'luoli.db') }, 'correct horse battery\n')).code).toBe(

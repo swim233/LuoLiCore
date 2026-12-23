@@ -23,6 +23,18 @@ export function readTarget(s: ReadState): number | null {
   return s.lastSeq;
 }
 
+/** 离底不到这么多 px 时，长列表（库的 VirtualLog）算贴着底：新来的一条会自己推上来、停到最底下 */
+const STICK_PX = 80;
+
+/** 新消息来的那一刻（还没画出来）问：时间线会不会跟着它到最底下，和 VirtualLog 判断「贴底」的条件一样。
+    推上来要约 0.2 秒，这期间量到的都是「不在最底下」；等推完再标已读的话，未读数会先冒出来再没，所以在这一刻就定下。
+    sliding：程序正在往底下滑（上一条还在推、发出后回到底部）；wheelDir：没走完的滚轮往哪边（-1 往上） */
+export const followsNew = (o: {
+  sliding: boolean;
+  fromBottom: number;
+  wheelDir: -1 | 0 | 1;
+}): boolean => o.sliding || (o.fromBottom < STICK_PX && o.wheelDir >= 0);
+
 /** 这个时间线算不算停稳了。host：卡片还是全屏里的那一个；fullId：现在开着哪个全屏（没有是 null）；busy：形变（打开、还原、切换）还在走 */
 export function settledOf(host: 'card' | 'full', fullId: string | null, busy: boolean): boolean {
   if (busy) return false;

@@ -464,7 +464,7 @@ export async function testService({
     index: history?.index,
     calls: createHistoryCalls(replyActive),
   };
-  const webState = await openWebState(webDbPath, () => lastSeqs(storage));
+  const webState = await openWebState(webDbPath, (platform) => lastSeqs(storage, platform));
   let tasks: TaskService | undefined;
   // 记忆的服务要等包过一层的存储建好才有，工具执行时才取（同 main.ts）
   const memory: { service?: MemoryService } = {};

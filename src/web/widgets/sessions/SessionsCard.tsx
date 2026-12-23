@@ -55,7 +55,7 @@ export function SessionsCard() {
       }),
     [],
   );
-  /* 「到底部」的钮：离底够不够远（Timeline 报），点了回到最底下；数字是这个会话的未读数（网页会话没有未读） */
+  /* 「到底部」的钮：离底够不够远（Timeline 报），点了回到最底下；数字是这个会话的未读数 */
   const [far, setFar] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const jump = jumpClickOf(wrap);
@@ -88,16 +88,12 @@ export function SessionsCard() {
           }
           bottom={
             <div className="dk-pv-bot" data-input={input ? '' : undefined}>
-              <JumpDown
-                shown={far}
-                count={conv && conv.platform !== 'web' ? conv.unread : 0}
-                onClick={jump}
-              />
+              <JumpDown shown={far} count={conv?.unread} onClick={jump} />
               <ConvInput conv={conv} isNew={st.isNew} id="chat-input" className="dk-chat-in" />
             </div>
           }
         >
-          <Timeline convId={cur} host="card" onFar={setFar} />
+          <Timeline convId={cur} host="card" wrap={wrap} onFar={setFar} />
         </Pane>
       </div>
     </div>

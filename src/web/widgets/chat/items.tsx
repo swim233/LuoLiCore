@@ -17,6 +17,7 @@ import { replyInfo } from '../../model/replyInfo';
 import type { MsgRow, Segment } from '../../model/types';
 import { useAssistantName, useWebAuthor } from '../../model/who';
 import type { ChatMessage } from '../../../server/types';
+import { newDivider } from '../sessions/LogParts';
 import { SegView, TypingView } from '../sessions/SegView';
 import { stardustAt } from '../now/stardust';
 import {
@@ -227,6 +228,7 @@ export function startedItems(req: Req): LogItem[] {
 
 /** 一个网页会话里要画的条目：段的分隔线、历史里的消息和这个标签页正在出的回复（placeSlots 排好先后）、「正在回复」、最后一条出错时的「重试」。
     段的分隔线和别的会话的一样（SegView，带「摘要」钮）：开始在已取到的最早一条之前的段，它的分隔线在更上面，不画。
+    dividerSeq 是「以下是新消息」画在哪一条前面（timeline-rules.ts），没有是 null。
     seen 是「刚出现」的账（打开或重新取时换成新的，resetKey 变了就换） */
 export function chatItems(
   convId: string,
@@ -234,6 +236,7 @@ export function chatItems(
   hasMore: boolean,
   resetKey: string | null,
   seen: { current: Fresh },
+  dividerSeq: number | null,
 ): LogItem[] {
   if (seen.current.key !== resetKey)
     seen.current = openFresh(
@@ -292,6 +295,7 @@ export function chatItems(
     }
     const isNew = isFresh(seen.current, e.key, e.row ? e.row.seq > seen.current.minSeq : true, now);
     const row = e.row;
+    if (row && row.seq === dividerSeq) items.push(newDivider());
     const retry = canRetry && i === entries.length - 1;
     // 事件（任务到点）：居中的一行灰字，不是自己发的消息，不带「排队中」
     if (row && eventOf(row))

@@ -151,12 +151,15 @@ export function createViews({
     const kind = kindOf(overview.platform, overview.platformConversationId);
     const readSeq = webState.readSeq(overview.id);
     const last = overview.last;
-    // 未读只算 Telegram 里别人（用户）发的，事件不算；最后一条都没超过已读位置时不用数
+    // 未读算对方说的：Telegram 里是别人（用户），事件不算；网页会话里是洛璃；CLI 没有未读。
+    // 最后一条都没超过已读位置时不用数
+    const role =
+      kind === 'group' || kind === 'private' ? 'user' : kind === 'web' ? 'assistant' : undefined;
     const unread =
-      (kind === 'group' || kind === 'private') && last !== undefined && last.seq > readSeq
+      role !== undefined && last !== undefined && last.seq > readSeq
         ? await (
             await storage.openConversation(overview.id)
-          ).count({ after: readSeq, role: 'user', excludeEvents: true })
+          ).count({ after: readSeq, role, excludeEvents: true })
         : 0;
     return {
       id: overview.id,
