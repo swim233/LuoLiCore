@@ -19,7 +19,7 @@ import { devUi } from './demo-state';
    内容相同的不收、编号是 6 位小写十六进制（不带 #，会话之内不重复，留底里的也算）、撤销的凭据 60 秒内能用一次、恢复有四种不成（留底没了、
    记忆已经不在、编号被占、已满）、留底留 30 天。面板的操作不留底，洛璃的改动和合并留底。
    往事：每个会话至多一条，单独放，不算在条数、查重里，最多 1500 字；修改、删除、清空、撤销、恢复都认它（用它的编号）。
-   立即合并：马上回「已开始」并推 merge_start，等几秒后推 merge_end（真的要请求一次模型）；期间这个会话「正在合并」（列出记忆时带着，再点回 409）。
+   合并往事：马上回「已开始」并推 merge_start，等几秒后推 merge_end（真的要请求一次模型）；期间这个会话「正在合并」（列出记忆时带着，再点回 409）。
    结果由演示面板里的开关定（真合并、无需合并、失败）；真合并照种子数据里写好的计划
    （哪几条是整条的事件、哪几条带着事件片段）把事件并入往事、删掉或改短那几条，留底，谁动的是「合并」；没有可动的就不等，随即推开始、结束。
    变了以后推 memory 事件（条数，不含往事），和真的一样。 */
@@ -30,6 +30,12 @@ const LIMITS = {
   digestMaxChars: 1500,
   backupDays: 30,
 } as const;
+/** 合并后的那一份在这里记的键（不是某个会话），上限另算（mock-sharing.ts） */
+export const MOCK_SHARED = '#shared';
+const SHARED_LIMIT = 200;
+const limitOf = (convId: string): number =>
+  convId === MOCK_SHARED ? SHARED_LIMIT : LIMITS.perConversation;
+
 const UNDO_MS = 60_000;
 const DAY = 864e5;
 const LATENCY = 140;
@@ -47,7 +53,7 @@ type MergePlan = Record<string, { line?: string; keep?: string }>;
 
 /** 合并只动新增日期早于这么多天前的（和真的一样，14 天） */
 const MERGE_DAYS = 14;
-/** 立即合并要等多久（毫秒）：真的要请求一次模型，演示里等几秒，好看到「合并中…」 */
+/** 合并往事要等多久（毫秒）：真的要请求一次模型，演示里等几秒，好看到「合并中…」 */
 const MERGE_MS = 3000;
 
 export class MockMemory {
@@ -126,7 +132,7 @@ export class MockMemory {
   assistantAdd(convId: string, content: string): Memory | null {
     const list = this.mems.get(convId) ?? [];
     const text = tidyMemory(content);
-    if (!this.has(convId) || list.length >= LIMITS.perConversation) return null;
+    if (!this.exists(convId) || list.length >= limitOf(convId)) return null;
     if (list.some((m) => m.content === text)) return null;
     const now = new Date().toISOString();
     const memory: Memory = {
@@ -207,13 +213,13 @@ export class MockMemory {
   }
 
   /**
-   * 立即合并（POST …/memories/merge）：马上回 202「已开始」，随即推 merge_start，等几秒后推 merge_end；期间这个会话「正在合并」
+   * 合并往事（POST …/memories/merge）：马上回 202「已开始」，随即推 merge_start，等几秒后推 merge_end；期间这个会话「正在合并」
    * （再点回 409 merging）。结果由演示面板的开关定：真合并（没有可合并的就不等，随即推开始、结束，结果是无需合并）、
    * 无需合并、失败（等完推失败）
    */
   async merge(convId: string): Promise<MemoryMergeStartResponse> {
     await this.enter(convId);
-    if (this.merging.has(convId)) throw fail('正在合并，请稍后', 409, 'merging');
+    if (this.merging.has(convId)) throw fail('正在合并往事，请稍后', 409, 'merging');
     this.beginMerge(convId, devUi.get().memoryMerge);
     return { result: 'started' };
   }
@@ -249,8 +255,8 @@ export class MockMemory {
     const list = [...(this.mems.get(convId) ?? [])];
     const now = Date.now();
     let i = 0;
-    while (list.length < LIMITS.perConversation) {
-      const at = new Date(now - (LIMITS.perConversation - list.length) * 60_000).toISOString();
+    while (list.length < limitOf(convId)) {
+      const at = new Date(now - (limitOf(convId) - list.length) * 60_000).toISOString();
       list.push({
         ref: this.newRef(convId),
         content: `演示用的第 ${++i} 条记忆，用来看满了以后的样子。`,
@@ -283,7 +289,11 @@ export class MockMemory {
   /** 每个接口开头都过一遍：延迟、没有这个会话 */
   private async enter(convId: string) {
     await delay(LATENCY);
-    if (!this.has(convId)) throw fail('没有这个会话', 404, 'no-conversation');
+    if (!this.exists(convId)) throw fail('没有这个会话', 404, 'no-conversation');
+  }
+
+  private exists(convId: string): boolean {
+    return convId === MOCK_SHARED || this.has(convId);
   }
 
   async memories(convId: string): Promise<MemoriesResponse> {
@@ -325,7 +335,7 @@ export class MockMemory {
     const list = this.mems.get(convId) ?? [];
     const same = list.find((m) => m.content === content);
     if (same) throw fail('已有内容相同的记忆', 409, 'duplicate', { ref: same.ref });
-    if (list.length >= LIMITS.perConversation) throw fail(FULL, 409, 'full');
+    if (list.length >= limitOf(convId)) throw fail(FULL, 409, 'full');
     const now = new Date().toISOString();
     const memory: Memory = {
       ref: this.newRef(convId),
@@ -421,7 +431,7 @@ export class MockMemory {
     const back = t.items.find((m) => m.digest);
     const rest = t.items.filter((m) => !m.digest);
     // 往事不算在 100 条里；要放回往事时已经有了另一条往事，也算编号已被占用
-    if (list.length + rest.length > LIMITS.perConversation) throw fail(FULL, 409, 'full');
+    if (list.length + rest.length > limitOf(convId)) throw fail(FULL, 409, 'full');
     if (rest.some((m) => list.some((x) => x.ref === m.ref)) || (back && this.digests.has(convId)))
       throw fail('编号已被占用，无法撤销', 409, 'ref-taken');
     this.tokens.delete(token);
@@ -466,8 +476,7 @@ export class MockMemory {
       return { memory };
     }
     // 和真的服务一样的先后：删除的留底先查已满，再查编号被占；更新的留底那条记忆不在了不成
-    if (backup.kind === 'delete' && list.length >= LIMITS.perConversation)
-      throw fail(FULL, 409, 'full');
+    if (backup.kind === 'delete' && list.length >= limitOf(convId)) throw fail(FULL, 409, 'full');
     if (backup.kind === 'update') {
       const target = list.find((m) => m.ref === backup.memory.ref);
       if (!target) throw fail('此记忆已被删除，无法恢复', 409, 'memory-missing');
@@ -533,7 +542,7 @@ const mem = ([ref, content, by, at, upd]: Row): Memory => ({
  * 灌种子数据：「读书会」群 17 条（两条接近 200 字，两条是面板写的，三条改过；
  * 整理写的两条、整理改的两条，其中一条是整理写又整理改的；合并改的一条）、一条往事（合并写的、合并又改过一次）、
  * 另有 10 条留底（四条删除、六条更新，其中一条更新的留底对应的记忆已经不在了；三条是整理改的：一删两更；
- * 三条是合并改的：往事的旧版、删掉的一条事件、改短的一条）；三条整条是事件或带着事件片段的（立即合并时并入往事）；
+ * 三条是合并改的：往事的旧版、删掉的一条事件、改短的一条）；三条整条是事件或带着事件片段的（合并往事时并入往事）；
  * 与小雨的私聊 3 条（没有往事、没有合并过）；「星空观测站」只有往事、没有普通的记忆；
  * 「周末打球」两条，其中一条带着事件片段、合并时只改短这一条（往事不变）；别的会话没有。
  * 编号和内容对着模拟数据里读书会时间线里洛璃的记忆工具调用（新增 #3e1a9c、删除 #7b20f4 和 #c91d05）
@@ -765,7 +774,7 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
           ]),
           digest: true,
         },
-        // 立即合并时：两条整条是事件（删掉、并入往事），一条带着事件片段（改短、也并入往事）
+        // 合并往事时：两条整条是事件（删掉、并入往事），一条带着事件片段（改短、也并入往事）
         plan: {
           e5a1d0: { line: '12 月初的线下聚会改到书店二楼，下午 4 点开始，阿澈提前到场。' },
           b8c3f7: { line: '小红借走《沙丘》第二册，约定两周内归还。' },
@@ -792,7 +801,7 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
     });
   }
   if (has('c-ball')) {
-    // 两条，其中一条带着事件片段：立即合并时只改短这一条，往事不变（提示条写「已合并：更新 1 条」）
+    // 两条，其中一条带着事件片段：合并往事时只改短这一条，往事不变（提示条写「合并往事完成：更新 1 条」）
     mock.seed(
       'c-ball',
       [

@@ -1,4 +1,4 @@
-import type { InstalledTool, Logger, Storage } from '../../core/index.js';
+import type { InstalledTool, Logger, Storage, ToolDefinition } from '../../core/index.js';
 import type { ServiceDefinition } from '../../plugin-api.js';
 import type { PluginDeclaration } from '../plugin-host/declaration.js';
 import type { PluginStatuses } from '../plugin-host/declaration.js';
@@ -143,12 +143,16 @@ export async function telegramNames(
 }
 
 /** 一个工具此刻发给模型的说明（见 SettingsTool） */
-export type ToolDescriptions = Pick<SettingsTool, 'description' | 'workerDescription'>;
+export type ToolDescriptions = Pick<
+  SettingsTool,
+  'description' | 'workerDescription' | 'sharedDescription'
+>;
 
 /**
  * 工具此刻发给模型的说明（只有工具的说明，不带参数的说明；只在 GET 里给，见 SettingsTool 的 description）：
  * 这次回复会用的那一份定义（reply，「测试监听」关着时任务工具是不带监听部分的那一份）里有的取它；装着但不在
- * 那一份里的（开关关着的「测试监听」）取此刻装上的那一份；没装上的取全部工具清单里的那一份。
+ * 那一份里的（开关关着的「测试监听」）取此刻装上的那一份；没装上的取全部工具清单里的那一份。shared 是用合并后的那份记忆
+ * 的会话换过的几个（ADR-0042，合并着时给）：它们另给一种说明
  *
  * 能分派 worker 时这一份是 worker 的，她自己的照发请求的那一套换（reply 的 arrange，见 worker/arrange.ts）：她也有的
  * 用她的，两份不一样、worker 也有的另给 worker 的。工具自己的开关关着时照样给，是开了以后的样子（run_worker 除外，它关着
@@ -158,11 +162,13 @@ export function toolDescriptions({
   reply: { tools, disabledTools, arrange },
   installed,
   catalog,
+  shared = [],
 }: {
   /** 一次回复的工具（见 runtime.ts 的 replyToolsFrom） */
   reply: Pick<ReplyTools, 'tools' | 'arrange'> & { disabledTools: readonly string[] };
   installed: readonly InstalledTool[];
   catalog: readonly InstalledTool[];
+  shared?: readonly ToolDefinition[];
 }): ReadonlyMap<string, ToolDescriptions> {
   const describe = (lists: ReadonlyArray<readonly InstalledTool[]>) =>
     new Map(
@@ -172,7 +178,11 @@ export function toolDescriptions({
   const plain = describe(lists);
   const offered = tools.filter(({ definition }) => !disabledTools.includes(definition.name));
   const dispatching = offered.some(({ definition }) => definition.name === workerToolName);
-  const hers = dispatching && arrange ? describe([...lists, offered].map(arrange)) : plain;
+  const sharing = new Map(shared.map((tool) => [tool.name, tool.description]));
+  const hers =
+    dispatching && arrange
+      ? describe([...lists, offered].map((list) => arrange(list, { sharedMemory: false })))
+      : plain;
   return new Map(
     [...plain].map(([name, description]) => {
       const own = hers.get(name) ?? description;
@@ -181,6 +191,7 @@ export function toolDescriptions({
         {
           description: own,
           ...(own !== description && workerHas(name) ? { workerDescription: description } : {}),
+          ...(sharing.has(name) ? { sharedDescription: sharing.get(name)! } : {}),
         },
       ];
     }),
@@ -295,7 +306,7 @@ export async function settingsResponse({
   /** 工具今天的用量（见 toolUsage） */
   usage?: () => Promise<ReadonlyMap<string, ToolUsage>>;
   /** 工具此刻发给模型的说明（见 toolDescriptions） */
-  descriptions?: () => ReadonlyMap<string, ToolDescriptions>;
+  descriptions?: () => Promise<ReadonlyMap<string, ToolDescriptions>>;
   /** 每个服务有几个进行中的监听任务在用（见 monitorTaskCounts；undefined 是读不出） */
   monitorTasks?: () => Promise<ReadonlyMap<string, number> | undefined>;
   /** 插件的设置项的状态（插件经 ctx.statuses 报的，ADR-0030） */
@@ -308,7 +319,7 @@ export async function settingsResponse({
   const known = await names();
   const used = await usage?.();
   const counts = await monitorTasks?.();
-  const described = descriptions?.();
+  const described = await descriptions?.();
   return {
     items: settingItems(settings, known, statuses),
     startup: [...startup],

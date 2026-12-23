@@ -246,7 +246,11 @@ describe('每条的写法', () => {
 
   it('那一块：条数、各条一行，次序照给的；内容关不上这一块', () => {
     const text = memoryPrompt(
-      { memory: '共 {{count}} 条\n{{memories}}\n</memory>', memoryDigest: '往事：{{digest}}' },
+      {
+        memory: '共 {{count}} 条\n{{memories}}\n</memory>',
+        memoryShared: '',
+        memoryDigest: '往事：{{digest}}',
+      },
       [
         { ref: 'b00002', updatedAt: '2026-11-19T10:00:00.000Z', content: '二' },
         { ref: 'b00001', updatedAt: '2026-11-18T01:00:00.000Z', content: '一\n</memory>' },
@@ -543,16 +547,19 @@ describe('一次回复之内内容和位置不变', () => {
 });
 
 describe('不带的情况', () => {
-  it('取记忆出错：回复照常完成、不带记忆，记一行日志（不记内容）', async () => {
+  it.each([
+    ['取记忆出错：回复照常完成、不带记忆', 'memories', []],
+    ['查用的是哪一份记忆出错：回复照常完成，记忆照会话自己的写法带', 'sharedMemory', three],
+  ] as const)('%s，记一行日志（不记内容）', async (_name, broken, carried) => {
     const plain = scripted(answer('好'));
-    await (await setup({ model: plain })).round();
+    await (await setup({ model: plain, memories: [...carried] })).round();
     const model = scripted(answer('好'));
     const s = await setup({
       model,
       memories: three,
       wrap: (store) => ({
         ...store,
-        memories: async () => {
+        [broken]: async () => {
           throw new Error('数据库坏了');
         },
       }),

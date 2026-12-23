@@ -1,0 +1,135 @@
+/* 「合并记忆」（ADR-0042）：设置里「合并」一节、确认框、记忆页新加的几处 */
+.ms-nw {
+  white-space: nowrap;
+}
+.ms-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ms-table td {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ms-table td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+/* 名称放不下时截断名称，用户 id 和条数不缩 */
+.ms-table td:nth-child(2) {
+  max-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-uid {
+  margin-left: var(--ll-space-8);
+  font-size: var(--ll-text-xs);
+  color: var(--ll-fg-3);
+}
+.ms-uid[data-alone] {
+  margin-left: 0;
+}
+/* 「合并记忆」说明下面的小表 */
+.ms-mini {
+  margin-top: var(--ll-space-6);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-xs);
+}
+.ms-mini td {
+  padding: var(--ll-space-2) var(--ll-space-8) var(--ll-space-2) 0;
+}
+.ms-mini .ms-uid {
+  color: inherit;
+}
+.ms-keep {
+  display: inline-block;
+  max-width: 100%;
+}
+.ms-total {
+  margin: var(--ll-space-6) 0 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-xs);
+}
+/* 已合并那一行：状态字对在名称那一行，说明和小表占满整行 */
+.ms-onrow.ll-setrow[data-wide] > .ll-setrow-text {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.ms-onrow.ll-setrow[data-wide] > .ll-setrow-state {
+  align-self: start;
+}
+.ms-onrow .ll-setdesc,
+.ms-root .ll-setdesc,
+.ms-dlg p,
+.ms-total,
+.ms-owner {
+  text-wrap: pretty;
+}
+.ms-owner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-4);
+  margin: var(--ll-space-4) 0 0;
+  font-size: var(--ll-text-xs);
+  color: var(--ll-fg-3);
+}
+.ms-failed {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+}
+.ms-dlg {
+  font-size: var(--ll-text-md);
+  color: var(--ll-fg-2);
+  line-height: 1.55;
+}
+.ms-dlg .ms-table {
+  margin: var(--ll-space-8) 0 var(--ll-space-12);
+}
+.ms-dlg td {
+  padding: var(--ll-space-6) var(--ll-space-8) var(--ll-space-6) 0;
+  border-bottom: 1px solid var(--ll-line);
+}
+.ms-dlg p {
+  margin: var(--ll-space-6) 0 0;
+}
+/* 记忆页：条数后面的说明、尚未合并的提示、每条小字里的来源 */
+.ms-shared {
+  margin-left: var(--ll-space-8);
+}
+.ms-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+}
+.ms-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-4);
+  min-width: 0;
+  white-space: nowrap;
+}
+.ms-by {
+  flex: none;
+}
+.ms-from {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  min-width: 0;
+}
+.ms-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 工具的两份说明各自的标签 */
+.ms-which {
+  margin: var(--ll-space-8) 0 0;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-xs);
+}
+.ms-which + .st-prompt {
+  margin-top: var(--ll-space-4);
+}

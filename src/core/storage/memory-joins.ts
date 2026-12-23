@@ -12,7 +12,7 @@ import type {
   StorageOptions,
 } from './types.js';
 
-// 几个会话的记忆合并成一份、撤销（ADR-0042）。「合并记忆」（memory-merge.ts、mergeMemories）是把久远的记忆并进往事，
+// 几个会话的记忆合并成一份、撤销（ADR-0042）。「合并往事」（memory-merge.ts、mergeMemories）是把久远的记忆并进往事，
 // 和这里不是一回事：合并成的那一份叫 shared，合并这个动作叫 join。
 //
 // 一条记忆属于哪一份看 memories.shared：0 是它那个会话自己的，1 是合并后的那份的；conversation_id 两种都是在哪个会话里

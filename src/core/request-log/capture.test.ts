@@ -636,7 +636,7 @@ describe('流式请求没有正常结束的响应', () => {
   });
 });
 
-describe('合并记忆的请求', () => {
+describe('合并往事的请求', () => {
   it('purpose 为 merge，回复 id 是这次合并的 id，按步数：工具报错后重交，两条（步 1、2）', async () => {
     const { logger } = recordingLogger();
     const fileStore = createMemoryFileStore();

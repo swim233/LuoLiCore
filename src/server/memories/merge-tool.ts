@@ -9,7 +9,7 @@ import { dateMismatchText } from './dates.js';
 import { digestLimits, memoryLimits, mergeToolName } from './rules.js';
 import type { MergeChanges, MergeInput, MergeOutcome, MergeProblem } from './service.js';
 
-// 合并记忆的工具 merge_memories：只在合并的请求里有（核心的 runMemoryMerge），不在回复的工具清单里。规矩（核对快照、
+// 合并往事的工具 merge_memories：只在合并的请求里有（核心的 runMemoryMerge），不在回复的工具清单里。规矩（核对快照、
 // 检查、全有或全无的写入）在记忆的服务里，这里只把结果和原因写成给模型看的字。说明、参数说明、结果、报错的字是用户
 // 逐字审过的（见 docs/behavior/memory.md），里面的数从 rules.ts 的常量填进去
 
@@ -72,7 +72,7 @@ export function createMergeTool(
 ): ToolDefinition {
   return defineTool({
     name: mergeToolName,
-    title: '合并记忆',
+    title: '合并往事',
     description,
     input: z.object({
       digest: z

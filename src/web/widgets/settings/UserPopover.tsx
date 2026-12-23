@@ -2,8 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, ReactNode, SetStateAction } from 'react';
 import { IconCheck } from '@luoli/ui/icons';
 import { ConfirmDialog, Popover, PopoverButton, PopoverContent } from '@luoli/ui/overlay';
+import { KeptNames } from '../../components/Unbroken';
 import { LOGIN_NOTIFY, OWNER } from '../../model/settings-rules';
 import { useLinkPhase } from '../../model/link';
+import { useSharing, watchSharing } from '../../model/memory-sharing';
+import { ownerLeaveNote } from '../../model/memory-sharing-rules';
 import { useSettings, valueOf } from '../../model/settings';
 import { setSingle } from '../../model/users';
 import { isContacted, nameOf, personOf, popRows, shownCount } from '../../model/users-rules';
@@ -39,6 +42,19 @@ function OwnerConfirm({
   // 点了确认以后 current 马上换成新的人，框里的字照打开时的
   const was = useRef(current);
   if (!ask.open) was.current = current;
+  // 合并记忆的状态：小面板一打开就取，确认框出来时多半已经有了
+  const sharing = useSharing((s) => s.status);
+  useEffect(watchSharing, []);
+  // 收起的动画里说明不能变：只在开着时更新
+  const text = useRef({ body: '', names: [] as string[] });
+  if (ask.open) {
+    const body =
+      (ask.id
+        ? `${was.current ? `当前为 ${was.current}。` : ''}更改后，${ask.who} 拥有最高权限，允许执行所有操作。`
+        : '撤销后，群内的 /compact、/clear 与仅限所有者的指令无人可用。') +
+      ownerLeaveNote(sharing, was.current, ask.id ? ask.who : '');
+    text.current = { body, names: [was.current, ask.who] };
+  }
   return (
     <ConfirmDialog
       open={ask.open}
@@ -47,11 +63,7 @@ function OwnerConfirm({
       }}
       hue={settingsHue()}
       title={ask.id ? `将所有者设为 ${ask.who}？` : '撤销所有者？'}
-      description={
-        ask.id
-          ? `${was.current ? `当前为 ${was.current}。` : ''}更改后，${ask.who} 拥有最高权限，允许执行所有操作。`
-          : '撤销后，群内的 /compact、/clear 与仅限所有者的指令无人可用。'
-      }
+      description={<KeptNames text={text.current.body} names={text.current.names} />}
       confirmLabel={ask.id ? '更改' : '撤销'}
       cancelLabel="返回"
       tone={ask.id ? undefined : 'danger'}

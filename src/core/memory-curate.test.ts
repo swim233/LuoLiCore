@@ -116,11 +116,12 @@ function requestLinesOf(call: Call | undefined): string[] {
 }
 
 /** 记忆的编号用可控的来源：第 n 条是 b 加 5 位的 n */
-function storageWithRefs(): Storage {
+function storageWithRefs(shared: boolean): Storage {
   let memories = 0;
   let tasks = 0;
   const pad = (n: number) => String(n).padStart(5, '0');
   return createMemoryStorage({
+    sharesMemory: () => shared,
     newRef: (kind) => (kind === 'memory' ? `b${pad(++memories)}` : `a${pad(++tasks)}`),
   });
 }
@@ -204,9 +205,12 @@ async function setup({
   disabledTools,
   segments,
   timeouts,
+  shared = false,
 }: {
   model: MockLanguageModelV4;
   memories?: string[];
+  /** 用合并后的那份记忆（ADR-0042）；这时 lookup 的说明换一种 */
+  shared?: boolean;
   withId?: boolean;
   memory?: boolean;
   curateTools?: readonly string[];
@@ -214,8 +218,9 @@ async function setup({
   segments?: SegmentOptions;
   timeouts?: { firstChunkMs?: number; chunkMs?: number };
 }) {
-  const storage = storageWithRefs();
+  const storage = storageWithRefs(shared);
   const conversationId = await storage.createConversation({ platform: 'web', title: '读书会' });
+  if (shared) await storage.joinMemories({ owner: undefined, by: 'auto' });
   const store = await storage.openConversation(conversationId);
   for (const [index, content] of memories.entries()) {
     await storage.addMemory({
@@ -236,6 +241,13 @@ async function setup({
       ...(segments === undefined ? {} : { segments }),
       ...(timeouts === undefined ? {} : { timeouts }),
       maxRetries: 0,
+      arrangeTools: (given, { sharedMemory }) =>
+        sharedMemory
+          ? given.map((tool) => ({
+              ...tool,
+              definition: { ...tool.definition, description: '各个会话共用的' },
+            }))
+          : given,
     }),
     prompts,
     store,
@@ -304,6 +316,30 @@ describe('整理的请求', () => {
     ]);
     expect(curate!.toolChoice).toEqual({ type: 'auto' });
     expect(summary!.toolChoice).toEqual({ type: 'auto' });
+  });
+
+  it('用合并后的那份记忆的会话：回复、整理、摘要带的那一块和整理的指令另有写法，群聊的那一行空着时整行不出；三次请求的工具定义相同', async () => {
+    const model = scripted(answer('好的明哥'), answer('完成'), answer('摘要'));
+    const s = await setup({ model, memories: ['回答尽量简短'], shared: true });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+
+    const memory = fixture('memory-shared.md')
+      .replace('{{digest}}\n', '')
+      .replace('{{groups}}\n', '')
+      .replace('{{count}}', '1')
+      .replace('{{memories}}', '#b00001（2026-11-19）回答尽量简短');
+    const [reply, curate, summary] = model.doStreamCalls;
+    expect(requestLinesOf(reply).at(-1)).toBe(`user: ${memory}`);
+    const instruction = fixture('memory-curate-shared.md');
+    expect(requestLinesOf(curate).slice(-2)).toEqual([
+      `user: ${memory}`,
+      `user: ${instruction.replace('{{scope}}', fixture('summary-scope-idle.md'))}`,
+    ]);
+    expect(requestLinesOf(summary).at(-2)).toBe(`user: ${memory}`);
+    expect(reply!.tools?.[0]).toMatchObject({ description: '各个会话共用的' });
+    expect(curate!.tools).toEqual(reply!.tools);
+    expect(summary!.tools).toEqual(reply!.tools);
   });
 
   it('记忆是空的：末尾不带记忆那一块，只有整理的指令', async () => {

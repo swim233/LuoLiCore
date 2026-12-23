@@ -83,7 +83,9 @@ export function applyRow(row: ConversationRow, force = false) {
   }
   bus.emit('conv:update', { id: conv.id });
   if (prev.unread !== conv.unread) bus.emit('unread', { convId: conv.id });
-  if (prev.memories !== conv.memories) bus.emit('memory:update', { convId: conv.id });
+  if (prev.memories !== conv.memories || prev.sharedMemory !== conv.sharedMemory) {
+    bus.emit('memory:update', { convId: conv.id });
+  }
   // 切了新段：段不单独推，打开着的会话重新取一次
   if (prev.segments !== conv.segments && db.msgInfo.has(conv.id)) void refreshSegments(conv.id);
 }
@@ -122,6 +124,32 @@ export function applyMemoryCount(convId: string, count: number) {
   bus.emit('memory:update', { convId });
 }
 
+/**
+ * 哪些会话用合并后的那份记忆变了（ADR-0042）：事件不带内容，也不另推会话行。只换各行的条数和 sharedMemory，
+ * 不走 applyRow（列表不放「会话有变化」的动画）；取不到就算了，下次重连补上
+ */
+export async function refreshMemoryRows() {
+  if (!api) return;
+  const myEpoch = epoch;
+  let rows: ConversationRow[];
+  try {
+    rows = (await api.conversations()).conversations;
+  } catch {
+    return;
+  }
+  if (myEpoch !== epoch) return;
+  for (const row of rows) {
+    const prev = db.conv(row.id);
+    if (!prev) continue;
+    if (prev.memories === row.memories && prev.sharedMemory === row.sharedMemory) continue;
+    const next = { ...prev, memories: row.memories };
+    if (row.sharedMemory) next.sharedMemory = true;
+    else delete next.sharedMemory;
+    db.upsert(next);
+    bus.emit('memory:update', { convId: row.id });
+  }
+}
+
 const sameRow = (a: Conversation, b: ConversationRow) =>
   a.title === (b.title || defaultTitle(b.kind)) &&
   a.kind === b.kind &&
@@ -131,6 +159,7 @@ const sameRow = (a: Conversation, b: ConversationRow) =>
   a.unread === b.unread &&
   a.readSeq === b.readSeq &&
   a.memories === b.memories &&
+  a.sharedMemory === b.sharedMemory &&
   a.last?.seq === b.last?.seq;
 
 /**

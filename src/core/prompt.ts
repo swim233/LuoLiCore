@@ -148,9 +148,14 @@ export function summaryInstruction(
   });
 }
 
-/** 切段时写摘要之前，整理记忆那次请求末尾的指令（ADR-0026）：范围同这次的摘要 */
-export function curateInstruction(texts: PromptTexts, scope: SummaryScope): string {
-  return fill(texts.memoryCurate, { scope: scopeText(texts, scope) });
+/**
+ * 切段时写摘要之前，整理记忆那次请求末尾的指令（ADR-0026）：范围同这次的摘要。shared 是这个会话用的是合并后的那份记忆
+ * （ADR-0042）
+ */
+export function curateInstruction(texts: PromptTexts, scope: SummaryScope, shared = false): string {
+  return fill(shared ? texts.memoryCurateShared : texts.memoryCurate, {
+    scope: scopeText(texts, scope),
+  });
 }
 
 /**
@@ -263,17 +268,19 @@ function replyAttributes(replyTo: ReplyTarget | undefined): Record<string, strin
  * （见 memoryLine），次序照给的（存储列出的次序，新增的先后）。有往事时在各条之前多一行（prompts/memory-digest.md，
  * 往事的内容同各条的写法压成一行、转义）；没有往事时那一行整行去掉，和没有往事这回事时逐字节相同。普通记忆一条都
  * 没有时（只有往事）各条那一行同样去掉。不包 <message>，不写进历史；普通记忆和往事都没有时调用方不带这一块，
- * 不调用它
+ * 不调用它。shared 是这个会话用的是合并后的那份（ADR-0042），用 prompts/memory-shared.md
  */
 export function memoryPrompt(
-  texts: Pick<PromptTexts, 'memory' | 'memoryDigest'>,
+  texts: Pick<PromptTexts, 'memory' | 'memoryShared' | 'memoryDigest'>,
   memories: readonly Memory[],
   digest?: Pick<Memory, 'content'>,
+  shared = false,
 ): string {
-  return fill(texts.memory, {
+  return fill(shared ? texts.memoryShared : texts.memory, {
     count: String(memories.length),
     digest: digest ? fill(texts.memoryDigest, { digest: memoryText(digest.content) }) : '',
     memories: memories.map(memoryLine).join('\n'),
+    groups: '',
   });
 }
 
@@ -305,12 +312,12 @@ export function localDay(iso: string): string {
   return formatTime(iso)?.slice(0, 10) ?? '';
 }
 
-/** 日期加星期：`2026-12-19（周六）`，按本机时区（合并记忆的指令里的今天、cutoff） */
+/** 日期加星期：`2026-12-19（周六）`，按本机时区（合并往事的指令里的今天、cutoff） */
 function dayWithWeekday(date: Date): string {
   return `${localDay(date.toISOString())}（${weekdayNames[date.getDay()]}）`;
 }
 
-/** 合并记忆的指令（prompts/memory-merge.md）：today 是今天，cutoff 是早于它的才合并的那一天，都按本机时区 */
+/** 合并往事的指令（prompts/memory-merge.md）：today 是今天，cutoff 是早于它的才合并的那一天，都按本机时区 */
 export function mergeInstruction(
   texts: Pick<PromptTexts, 'memoryMerge'>,
   today: Date,

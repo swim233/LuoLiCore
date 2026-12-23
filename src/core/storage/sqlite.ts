@@ -276,7 +276,7 @@ CREATE TABLE file_uploads (
   PRIMARY KEY (account, hash)
 );
 `,
-  // 合并记忆（见 memory-merge.ts）：往事是 memories 里 digest 为 1 的一行，每个会话至多一条（唯一索引保证）；留底记下
+  // 合并往事（见 memory-merge.ts）：往事是 memories 里 digest 为 1 的一行，每个会话至多一条（唯一索引保证）；留底记下
   // 动的是不是往事。已有的记忆、留底都是普通的。另记上一次定时合并开始的时间（只有一行）
   `
 ALTER TABLE memories ADD COLUMN digest INTEGER NOT NULL DEFAULT 0;
@@ -695,7 +695,7 @@ function openDatabase(
   );
   const deleteBackup = db.prepare('DELETE FROM memory_backups WHERE id = ?');
   const pruneBackups = db.prepare('DELETE FROM memory_backups WHERE changed_at < ?');
-  // 上一次定时合并记忆的时间：只有一行
+  // 上一次定时合并往事的时间：只有一行
   const lastMerge = db.prepare('SELECT last_run_at FROM memory_merge_schedule WHERE id = 1');
   const setLastMerge = db.prepare(
     `INSERT INTO memory_merge_schedule (id, last_run_at) VALUES (1, ?)
@@ -1052,6 +1052,9 @@ function openDatabase(
     async memoryDigest() {
       return digestOf(conversationId);
     },
+    async sharedMemory() {
+      return usesShared.get(conversationId) !== undefined;
+    },
   });
 
   /** 新建会话，同时写入它的第一段，返回会话 id */
@@ -1369,7 +1372,7 @@ function openDatabase(
       const snapshot = new Map(expected.memories.map((item) => [item.ref, item]));
       const touched = [...updates.map((item) => item.ref), ...deletes];
       for (const ref of touched) {
-        if (!snapshot.has(ref)) throw new Error(`合并记忆：#${ref} 不在快照里`);
+        if (!snapshot.has(ref)) throw new Error(`合并往事：#${ref} 不在快照里`);
       }
       return transaction(db, 'BEGIN', () => {
         // 写之前核对：要动的记忆和往事此刻的样子和快照里的一样

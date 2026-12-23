@@ -131,41 +131,41 @@ describe('合并写的、改的', () => {
   });
 });
 
-describe('立即合并的提示', () => {
+describe('合并往事的提示', () => {
   it('合并了：往事更新了写「往事已更新，」，更新、删除的条数为 0 的省掉', () => {
     expect(mergedToast({ digest: true, updated: 2, deleted: 5 })).toBe(
-      '已合并：往事已更新，更新 2 条、删除 5 条',
+      '合并往事完成：往事已更新，更新 2 条、删除 5 条',
     );
     expect(mergedToast({ digest: true, updated: 0, deleted: 5 })).toBe(
-      '已合并：往事已更新，删除 5 条',
+      '合并往事完成：往事已更新，删除 5 条',
     );
     expect(mergedToast({ digest: true, updated: 3, deleted: 0 })).toBe(
-      '已合并：往事已更新，更新 3 条',
+      '合并往事完成：往事已更新，更新 3 条',
     );
-    expect(mergedToast({ digest: true, updated: 0, deleted: 0 })).toBe('已合并：往事已更新');
+    expect(mergedToast({ digest: true, updated: 0, deleted: 0 })).toBe('合并往事完成：往事已更新');
   });
 
   it('往事没变：去掉「往事已更新，」', () => {
     expect(mergedToast({ digest: false, updated: 2, deleted: 5 })).toBe(
-      '已合并：更新 2 条、删除 5 条',
+      '合并往事完成：更新 2 条、删除 5 条',
     );
-    expect(mergedToast({ digest: false, updated: 0, deleted: 1 })).toBe('已合并：删除 1 条');
+    expect(mergedToast({ digest: false, updated: 0, deleted: 1 })).toBe('合并往事完成：删除 1 条');
   });
 
   it('合并做完的提示条：合并了、不用合并（各种原因同一句）是普通的，失败（各种原因同一句）是红色的', () => {
     expect(mergeEndToast({ result: 'merged', digest: true, updated: 2, deleted: 5 })).toEqual({
-      text: '已合并：往事已更新，更新 2 条、删除 5 条',
+      text: '合并往事完成：往事已更新，更新 2 条、删除 5 条',
       danger: false,
     });
     for (const reason of ['no-candidates', 'declined', 'unchanged'] as const) {
       expect(mergeEndToast({ result: 'nothing', reason })).toEqual({
-        text: '无需合并',
+        text: '无需合并往事',
         danger: false,
       });
     }
     for (const reason of ['error', 'exhausted', 'conflict', 'aborted'] as const) {
       expect(mergeEndToast({ result: 'failed', reason })).toEqual({
-        text: '合并失败',
+        text: '合并往事失败',
         danger: true,
       });
     }
@@ -247,6 +247,10 @@ describe('接口的代号换成面板的字', () => {
     expect(text('add', 'full')).toBe('此会话的记忆已达上限（100 条）');
     expect(text('restore', 'full')).toBe('此会话的记忆已达上限（100 条），请先删除几条');
     expect(text('undo', 'full')).toBe('撤销后将超过上限（100 条），请先删除几条');
+    // 合并后的那份不是「此会话的」
+    expect(problemText('restore', { error: 'x', code: 'full' }, { ...limits, shared: true })).toBe(
+      '记忆已达上限（100 条），请先删除几条',
+    );
     expect(
       problemText('add', { error: 'x', code: 'full' }, { ...limits, perConversation: 20 }),
     ).toBe('此会话的记忆已达上限（20 条）');

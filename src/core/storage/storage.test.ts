@@ -178,7 +178,7 @@ const memoryColumns = [
   'updated_at',
   'created_by',
   'updated_by',
-  // 合并记忆：是不是往事
+  // 合并往事：是不是往事
   'digest',
   // ADR-0042：是不是合并后的那份的；别处动它之前的那一版
   'shared',
@@ -198,7 +198,7 @@ const memoryBackupColumns = [
   'updated_by',
   'changed_at',
   'changed_by',
-  // 合并记忆：动的是不是往事
+  // 合并往事：动的是不是往事
   'digest',
   // ADR-0042：是合并后的那份的时，是哪一次合并；别处动它之前的那一版
   'join_id',
@@ -230,7 +230,7 @@ function downgradeTo(db: DatabaseSync, version: number): void {
       DROP TABLE memory_joins;
     `);
   }
-  // 第 12 版：合并记忆
+  // 第 12 版：合并往事
   if (version < 12) {
     db.exec(`
       DROP INDEX memories_digest;
@@ -1490,7 +1490,7 @@ describe('存储接口', () => {
         }),
       );
 
-      // 合并记忆：记在合并的那个会话下
+      // 合并往事：记在合并的那个会话下
       await a.recordCall(
         call({
           purpose: 'merge',
@@ -4151,7 +4151,7 @@ describe('SQLite 存储', () => {
     expect(await store.reserve()).toBe(2);
   });
 
-  it('新库：WAL 模式、user_version 为 13、十四张表与索引按 ADR-0005、ADR-0019、图片的描述和上传到 Files API 的图、合并记忆、ADR-0042 建好', async () => {
+  it('新库：WAL 模式、user_version 为 13、十四张表与索引按 ADR-0005、ADR-0019、图片的描述和上传到 Files API 的图、合并往事、ADR-0042 建好', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');

@@ -36,7 +36,7 @@ import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
-import { followMemoryOwner, memorySharing } from './memories/shared.js';
+import { followMemoryOwner, joinMemoriesAtStart, memorySharing } from './memories/shared.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
 import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
@@ -383,6 +383,8 @@ const memoryService = createMemoryService({
 });
 // owner 清空、换了人时，原来的私聊不再用合并后的那份记忆；没有运行时改的，现在对一遍（插件、前端都还没有起来）
 await followMemoryOwner({ settings, shared: memoryService.shared, logger });
+// 装上以后第一次启动：几个会话的记忆自动合并成一份（ADR-0042）。这时插件、接口、前端都没有起来，没有别的会动记忆
+await joinMemoriesAtStart({ settings, shared: memoryService.shared, logger });
 
 // 插件经 ctx 用的存储、任务、记忆（ADR-0030）。web.db 里的标题在网页状态打开以后才有
 coreReady({
@@ -754,7 +756,7 @@ const backfill = (reason: 'startup' | 'switch') =>
   backfillCaptions({ storage: observed, captioner, logger, reason });
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
 followCaptionSwitch(settings, () => backfill('switch'));
-// 合并久远的记忆：一个会话同时只有一次（定时的和面板的「立即合并」共用）。用回复所用的模型对象（同一个缓存），
+// 合并往事：一个会话同时只有一次（定时的和面板的「合并往事」共用）。用回复所用的模型对象（同一个缓存），
 // 每次合并开始时取设置、读提示词；模型调用、工具调用记在那个会话下（经包过的存储，推给面板）。开始、结束推
 // merge_start、merge_end（面板据此显示「合并中…」）
 const memoryMerging = createMemoryMerging({
@@ -941,11 +943,14 @@ if (config.web && events && views && webState) {
             }),
           // 工具此刻发给模型的说明（照网页会话的给，那里发得了文件），服务有几个进行中的监听任务在用（只经核心存储的
           // 读取接口）
-          descriptions: () =>
+          descriptions: async () =>
             toolDescriptions({
               reply: replyTools('web'),
               installed: toolkit.toolbox().installed(),
               catalog: toolkit.catalog().tools,
+              ...((await memoryService.shared.state()).joined
+                ? { shared: toolkit.catalog().sharedMemoryTools }
+                : {}),
             }),
           monitorTasks: () => monitorTaskCounts(storage, logger),
           statuses: host.statuses,
@@ -990,6 +995,8 @@ if (config.web && events && views && webState) {
     memories: {
       panel: memoryService.panel,
       merging: memoryMerging,
+      sharing: memoryService.shared,
+      enabled: () => settings.values().LUOLI_MEMORY,
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => stopping,
     },
@@ -1057,7 +1064,7 @@ void history?.reconcile();
 // 记忆的留底满 30 天清掉（ADR-0019）：现在清一次，之后每 24 小时清一次；开关关着时照样清
 const backupPruning = startBackupPruning({ storage, logger });
 
-// 定时合并久远的记忆：每天 04:00 一次；今天的 04:00 已过、今天还没做过时，启动以后补做一次（不挡启动）。到点时看
+// 定时合并往事：每天 04:00 一次；今天的 04:00 已过、今天还没做过时，启动以后补做一次（不挡启动）。到点时看
 // 记忆的总开关和定期合并的开关
 const mergeSchedule = startMemoryMergeSchedule({
   storage: observed,
@@ -1091,7 +1098,7 @@ const stop = async () => {
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db、search.db 在后面关
   await taskService.stop();
-  // 不再清留底（正在清的那一次做完）；不再定时合并记忆，进行中的合并（定时的、立即合并的）中止
+  // 不再清留底（正在清的那一次做完）；不再定时合并往事，进行中的合并（定时的、手动的）中止
   await Promise.all([backupPruning.stop(), mergeSchedule.stop(), memoryMerging.close()]);
   // 不再接新连接；开着的连接留到最后，期间面板还连着
   web?.listener.stopListening();

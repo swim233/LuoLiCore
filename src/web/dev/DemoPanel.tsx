@@ -13,6 +13,7 @@ import { mockStatus } from './mock-live';
 import { addMockErrors } from './mock-logs';
 import { mockServer } from './mock-server';
 import { runOnce, runThree } from './mock-workers';
+import { SharingDemo } from './SharingDemo';
 import { ACTIONS, setConnection, setData, setTelegram, setTodayPreset } from './demo';
 import type { Connection } from './demo';
 import { devUi, toggleDemo, useDevUi } from './demo-state';
@@ -315,7 +316,7 @@ export function DemoPanel() {
               </button>
             </div>
             <div className="demo-row is-stack" style={{ marginTop: 6 }}>
-              <span>立即合并</span>
+              <span>合并往事</span>
               <Seg
                 id="demo-memory-merge"
                 value={memoryMerge}
@@ -323,15 +324,16 @@ export function DemoPanel() {
                   [
                     'real',
                     '真合并',
-                    '马上回「已开始」，3 秒后推结果：照种子里的计划动记忆、写往事；没有可合并的随即推「无需合并」',
+                    '马上回「已开始」，3 秒后推结果：照种子里的计划动记忆、写往事；没有可合并的随即推「无需合并往事」',
                   ],
-                  ['nothing', '无需合并', '马上回「已开始」，3 秒后推「无需合并」'],
-                  ['fail', '失败', '马上回「已开始」，3 秒后推失败：提示条写「合并失败」'],
+                  ['nothing', '无需合并往事', '马上回「已开始」，3 秒后推「无需合并往事」'],
+                  ['fail', '失败', '马上回「已开始」，3 秒后推失败：提示条写「合并往事失败」'],
                 ]}
                 onPick={(v) => devUi.set({ memoryMerge: v })}
               />
             </div>
           </section>
+          <SharingDemo />
           <section>
             <h4>日志</h4>
             <div className="demo-grid">

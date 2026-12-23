@@ -25,6 +25,7 @@ import { devUi } from './demo-state';
 import { mockChatApi } from './mock-chat';
 import { mockLive, mockStatus } from './mock-live';
 import { mockServer as server } from './mock-server';
+import { installMockSharing } from './mock-sharing';
 import { loadData } from './seed';
 
 /* 模拟数据源：开发模式用。数据在模拟服务里（mock-server.ts，结构和洛璃服务的接口一样），
@@ -44,11 +45,12 @@ export const mockSource: DataSource & { resync(): void } = {
       removed: applyRemoved,
       settings: applySettingsEvent,
       prompts: applyPromptEvent,
-      memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count),
+      memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count, ev.shared),
       mergeStart: applyMergeStart,
       mergeEnd: applyMergeEnd,
       avatar: applyAvatarEvent,
     };
+    installMockSharing();
     loadData('normal');
     mockLive.lastReply = server.lastAssistant();
     mockSource.resync();

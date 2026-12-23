@@ -1,6 +1,7 @@
 import {
   installTools,
   ToolDefinitionError,
+  type ConversationSettings,
   type InstalledTool,
   type Logger,
   type ToolDefinition,
@@ -79,7 +80,8 @@ import { createRunWorkerTool, createStopWorkerTool, type WorkerTools } from './w
 // 两个工具（至少一个服务安装着时）、任务的四个工具（这时带上监听的部分）、试跑监听与查动态两个工具（同读文档）、
 // 记忆的三个工具、检索和读取历史消息、发送文件的两个工具（ADR-0024）、查看原图、分派 worker。工具的开关（LUOLI_TOOL_*）
 // 关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，任务工具里监听的部分一并去掉。能分派 worker 时，
-// 她自己的那一份另由 arrange 换过（见 worker/arrange.ts），worker 用的是没换过的
+// 她自己的那一份另由 arrange 换过（见 worker/arrange.ts），worker 用的是没换过的；用合并后的那份记忆的会话（ADR-0042），
+// 记忆的三个工具也在 arrange 里换成另一套说明
 
 /** 任务工具、试跑监听、查动态要的任务服务 */
 type Tasks = Pick<
@@ -134,6 +136,8 @@ export type ToolCatalog = {
    * （说明里讲以文件交付），她这一次发得了文件时才换（见 worker/arrange.ts）
    */
   dispatchedDefinitions(serving: ServingLayer | undefined, monitors: boolean): ToolDefinition[];
+  /** 用合并后的那份记忆的会话（ADR-0042），记忆的三个工具换成这一份：只有说明不同 */
+  readonly sharedMemoryTools: readonly ToolDefinition[];
   /** 这个平台的会话发不发得了文件；不知道平台时算发不了 */
   canSendTo(platform: string | undefined): boolean;
   /** 只有 worker 有的（两个保存文件的）：不在上面的清单里，没有开关；认显示名、摘要用，也不许插件的工具和它们重名 */
@@ -337,6 +341,7 @@ export function createToolCatalog({
         createSendFileTool(sendFiles, { dispatching: true }),
         createRunWorkerTool(workers, serving?.services ?? [], { delivering: true }),
       ],
+      sharedMemoryTools: createMemoryTools(memories, { sharedMemory: true }),
       canSendTo: (platform) => canSendTo(sendFiles().deliveries, platform),
       workerTools: workerTools.map((definition) => ({ definition, env: {} })),
     },
@@ -385,13 +390,14 @@ export type ToolBox = {
   /**
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
    * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），核心把它们去掉。
-   * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 是能分派 worker 时把它换成她自己的那一份
-   * （核心的 arrangeTools，见 worker/arrange.ts）；worker 用 tools。platform 是会话所在的平台，只有 arrange 看它
+   * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 把它换成她自己的那一份（核心的 arrangeTools）：
+   * 用合并后的那份记忆的会话换记忆的三个工具，能分派 worker 时换几个（见 worker/arrange.ts）；worker 用 tools。platform
+   * 是会话所在的平台，只有 arrange 看它
    */
   forReply(platform?: string): {
     tools: readonly InstalledTool[];
     disabled: readonly string[];
-    arrange: (tools: readonly InstalledTool[]) => readonly InstalledTool[];
+    arrange: NonNullable<ConversationSettings['arrangeTools']>;
   };
   /** 此刻装上的工具，照发给模型的次序（不看工具的开关）；安装情况变了以后是新的一份 */
   installed(): readonly InstalledTool[];
@@ -683,6 +689,13 @@ export function createToolBox({
   // 运行中重建：照运行中改了插件的项那一套装一遍
   if (lenient) refresh();
 
+  const sharedMemory = new Map(catalog.sharedMemoryTools.map((tool) => [tool.name, tool]));
+  /** 记忆的三个工具换成用合并后的那份记忆的会话的，别的原样 */
+  const withSharedMemory = (tool: InstalledTool): InstalledTool => {
+    const definition = sharedMemory.get(tool.definition.name);
+    return definition ? { ...tool, definition } : tool;
+  };
+
   function check(next: SettingsNext, touched: readonly string[]): UpdateProblem[] {
     const valueOf = (name: string): PluginValue =>
       next.plugin.find((item) => item.name === name)?.value;
@@ -748,9 +761,11 @@ export function createToolBox({
           // 插件的工具挂上设置项此刻的值：这次回复从头到尾用这一份
           tools: extras ? extras.attach(tools) : tools,
           disabled: catalog.entries.flatMap(({ name }) => (toolEnabled(name) ? [] : [name])),
-          arrange: (offered) =>
-            arrangeForDispatch(offered, dispatched[unmonitored ? 'unmonitored' : 'monitored'], () =>
-              catalog.canSendTo(platform),
+          arrange: (offered, { sharedMemory }) =>
+            arrangeForDispatch(
+              sharedMemory ? offered.map(withSharedMemory) : offered,
+              dispatched[unmonitored ? 'unmonitored' : 'monitored'],
+              () => catalog.canSendTo(platform),
             ),
         };
       },

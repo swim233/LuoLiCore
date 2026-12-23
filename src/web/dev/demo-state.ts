@@ -19,7 +19,7 @@ export const devUi = createStore<{
   historyState: 'ready' | 'computing' | 'failed' | 'disabled' | 'nodb';
   /** 今天的汇总的数据档位（只存内存，刷新回到「实际」） */
   today: TodayPreset;
-  /** 模拟的立即合并怎么回：真合并（照种子里的计划动，没有可动的回无需合并）、无需合并、失败（500） */
+  /** 模拟的合并往事怎么回：真合并（照种子里的计划动，没有可动的回无需合并）、无需合并、失败（500） */
   memoryMerge: 'real' | 'nothing' | 'fail';
   /** 模拟的核心服务在不在：连接中断时点顶栏的「立即重连」，在就连上，不在就还是断着 */
   serverUp: boolean;

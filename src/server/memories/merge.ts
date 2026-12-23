@@ -14,14 +14,14 @@ import type { MemoryMergeResult } from '../types.js';
 import { createMergeTool } from './merge-tool.js';
 import type { MergeChanges, MemoryService } from './service.js';
 
-// 合并久远的记忆：每天 04:00（核心服务的时区）把各会话里 14 天前的事件合并成往事，面板也能对一个会话立即合并一次。
+// 合并往事：每天 04:00（核心服务的时区）把各会话里 14 天前的事件合并成往事，面板也能对一个会话手动合并一次。
 // 请求怎么拼、怎么记账在核心（runMemoryMerge），检查和写在记忆的服务（merge），这里管：哪些会话够格、同一个会话同时
 // 只有一次合并、定时和补做、退出时中止
 
 /** 合并后的那份（ADR-0042）在正在合并的那些里的标识；和会话 id 不会相同 */
 const sharedKey = '(shared)';
 
-/** 谁发起的合并：面板的「立即合并」、每天的定时合并 */
+/** 谁发起的合并：面板的「合并往事」、每天的定时合并 */
 export type MergeTrigger = 'panel' | 'schedule';
 
 /**
@@ -34,7 +34,7 @@ export type MergeNotice = { conversationId: string; by: MergeTrigger; shared?: t
 
 export type MemoryMerging = {
   /**
-   * 开始合并一个会话（会话要存在）：这个会话已经有一次合并在跑（定时的、立即合并的）时返回 undefined，不排队；
+   * 开始合并一个会话（会话要存在）：这个会话已经有一次合并在跑（定时的、手动的）时返回 undefined，不排队；
    * 否则返回做完时兑现的 promise。开始的通知：面板发起的马上发；定时的取过快照、有够格的记忆才发（不够格的会话
    * 不发请求，也不发通知）。发过开始的，做完时发结束的。结果（同 merge_end 事件里的）：
    * - merged：写了，往事变没变、更新几条、删除几条；
@@ -71,9 +71,9 @@ async function sharedHome(storage: Pick<Storage, 'overviews'>): Promise<string |
 }
 
 /**
- * 合并的执行：一个会话同时只有一次（定时的和立即合并的共用，后来的不排队）。每次开始时取快照（排在这个会话的那一串
+ * 合并的执行：一个会话同时只有一次（定时的和手动的共用，后来的不排队）。每次开始时取快照（排在这个会话的那一串
  * 里）、看够不够格，读设置（settings）和提示词（核心读），工具每次现造（交改动时照这次合并当前的快照核对，见
- * MemoryMerger）；同一次合并里交成几次时改动累加。不看记忆的开关（立即合并不看；定时的由调度看）。开始、结束经 notify
+ * MemoryMerger）；同一次合并里交成几次时改动累加。不看记忆的开关（手动合并不看；定时的由调度看）。开始、结束经 notify
  * 告知（见 MemoryMerging.begin）
  */
 export function createMemoryMerging({
@@ -255,7 +255,7 @@ function todaySlot(now: Date): Date {
  * 一次（定时器的第一次检查，不挡启动），今天 04:00 之前启动的等到 04:00（昨天错过的不补）。
  * 做的时候先记下这一次开始的时间（存在库里，重启以后还在；开关关着的那一次也记，当天拨开不补），再看开关
  * （enabled，记忆的总开关和定期合并都开着），关着时不发请求。会话按建立的先后一个一个合并，用合并后的那份的（ADR-0042）
- * 合起来只做一次；一个会话失败（含冲突、正在立即合并）不影响别的，等第二天。stop 时不再到点，进行中的那一轮做完当前的
+ * 合起来只做一次；一个会话失败（含冲突、正在手动合并）不影响别的，等第二天。stop 时不再到点，进行中的那一轮做完当前的
  * 会话（合并由 merging.close 中止）
  */
 export function startMemoryMergeSchedule({

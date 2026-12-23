@@ -33,8 +33,8 @@ import { createMergeTool } from './merge-tool.js';
 import { createMemoryService } from './service.js';
 import { createMemoryTools } from './tools.js';
 
-// 合并久远的记忆：merge_memories 的检查和写入（经真的记忆的服务、内存存储）、三个工具和整理碰不到往事、面板的接口
-// （列出、改往事、删往事、清空和撤销、立即合并）、定时（假时钟）。模型是 mock 的。编号用 testRefs：记忆的第 n 条是
+// 合并往事：merge_memories 的检查和写入（经真的记忆的服务、内存存储）、三个工具和整理碰不到往事、面板的接口
+// （列出、改往事、删往事、清空和撤销、手动合并）、定时（假时钟）。模型是 mock 的。编号用 testRefs：记忆的第 n 条是
 // b 加 5 位的 n
 
 // 固定时区：今天、cutoff、04:00 都按核心服务的时区
@@ -494,7 +494,7 @@ describe('三个工具、整理碰不到往事；普通记忆满 100 条时往�
   });
 });
 
-// ─── 面板的接口、立即合并 ──────────────────────────────────────────────────
+// ─── 面板的接口、手动合并 ──────────────────────────────────────────────────
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
@@ -760,7 +760,7 @@ describe('面板的接口：往事', () => {
   });
 });
 
-describe('立即合并', () => {
+describe('手动合并', () => {
   const started = { status: 202, body: { result: 'started' } };
 
   it('马上回 202 已开始；随即推 merge_start（by panel），做完推 merge_end 带结果；请求里是全部记忆；memory 事件的条数只数普通的', async () => {
@@ -919,7 +919,7 @@ describe('立即合并', () => {
     });
   });
 
-  it('正在合并：列出时带 merging；再点 409「正在合并，请稍后」，不排队、不推事件；结束以后 merging 没了，能再点', async () => {
+  it('正在合并：列出时带 merging；再点 409「正在合并往事，请稍后」，不排队、不推事件；结束以后 merging 没了，能再点', async () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
     const model = scripted({ gate, then: answer('无需合并') }, answer('无需合并'));
@@ -932,7 +932,7 @@ describe('立即合并', () => {
     while (model.doStreamCalls.length === 0) await new Promise((r) => setTimeout(r, 5));
     expect(await s.api.merge()).toEqual({
       status: 409,
-      body: { code: 'merging', error: '正在合并，请稍后' },
+      body: { code: 'merging', error: '正在合并往事，请稍后' },
     });
     open();
     await events.ended();
@@ -1146,7 +1146,7 @@ describe('定时合并', () => {
 });
 
 describe('定时合并经真的合并', () => {
-  it('定时合并在跑时：列出时带 merging，面板点立即合并回 409', async () => {
+  it('定时合并在跑时：列出时带 merging，面板点合并往事回 409', async () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
     const model = scripted({ gate, then: answer('无需合并') });

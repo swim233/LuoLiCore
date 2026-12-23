@@ -30,7 +30,15 @@ export function RelatedCol({
   /** 没有会话可看时（「会话」里还没建的新对话）栏里写什么：现状一句，可以再加一句下一步；不写是「未选择会话」 */
   none?: { title: string; text?: string };
 }) {
-  useBusRev(['conv:update', 'conv:add', 'conv:remove', 'tasks:update', 'data:reset', 'link']);
+  useBusRev([
+    'conv:update',
+    'conv:add',
+    'conv:remove',
+    'memory:update',
+    'tasks:update',
+    'data:reset',
+    'link',
+  ]);
   const tab = useStore(relatedState, (s) => s.tabs[scope] ?? DEFAULT_TAB);
   const conv = db.conv(convId);
   const tasks = convId && tasksReady() ? activeTasks(convId).length : 0;

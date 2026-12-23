@@ -83,6 +83,7 @@ import { toast } from '../../state/ui';
 import { DSection, DetailBar, DetailShell } from './Detail';
 import { FromPlugin } from './FromPlugin';
 import { HistoryDetail } from './History';
+import { MemorySharingSection } from './MemorySharing';
 import { RowShell, SettingRow } from './rows';
 import { HISTORY_GROUP, TOOL_GROUP_FIELDS } from './schema';
 
@@ -487,7 +488,16 @@ function ToolLine({
               </>
             }
           >
-            <Prompt own={tool.description} worker={tool.workerDescription} />
+            {tool.sharedDescription === undefined ? (
+              <Prompt own={tool.description} worker={tool.workerDescription} />
+            ) : (
+              <>
+                <p className="ms-which">已合并的会话</p>
+                <pre className="st-prompt">{tool.sharedDescription}</pre>
+                <p className="ms-which">其他会话</p>
+                <pre className="st-prompt">{tool.description}</pre>
+              </>
+            )}
           </Fold>
         ) : undefined
       }
@@ -554,6 +564,7 @@ export function ToolDetail({ id }: { id: string }) {
           </div>
         </DSection>
       )}
+      {g.id === 'memory' && <MemorySharingSection />}
       {(quotas.length > 0 || calls !== undefined) && (
         <DSection title="用量">
           {quotas.map((q) => (

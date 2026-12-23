@@ -241,7 +241,7 @@ export const settingDefinitions = [
   // 时不整理
   { name: 'LUOLI_MEMORY_CURATE', group: 'reply', kind: 'switch', default: true },
   // 定期合并久远的记忆：每天 04:00 把 14 天前的事件合并成往事（见 memories/merge.ts）。记忆的总开关关着时不合并；
-  // 面板的「立即合并」不看这两个开关
+  // 面板的「合并往事」不看这两个开关
   { name: 'LUOLI_MEMORY_MERGE', group: 'reply', kind: 'switch', default: true },
   // 图像描述生成：开着时图片放进描述的队列，由回复所用的模型另写一段描述（核心的 captions.ts）
   { name: 'LUOLI_IMAGE_CAPTIONS', group: 'reply', kind: 'switch', default: true },

@@ -421,13 +421,16 @@ export type PluginMemory = {
   readonly createdBy: string;
 };
 
-/** ctx.memories：一个会话的记忆。记忆功能关着（LUOLI_MEMORY）时都返回失败 */
+/**
+ * ctx.memories：一个会话的记忆。owner 的私聊、网页、CLI 会话的合并成了一份（ADR-0042），对其中一个列出、新增的就是那
+ * 一份。记忆功能关着（LUOLI_MEMORY）时都返回失败
+ */
 export interface MemoriesModule {
   /** 这个会话的全部记忆，按新增的先后 */
   list(conversationId: string): Promise<ModuleResult<{ memories: PluginMemory[] }>>;
   /**
-   * 新增一条，记作由本插件新增。检查同记忆的工具：内容整理以后不能为空、最多 200 个字，每个会话最多 100 条，内容
-   * 相同的不重复记，成对的日期和星期要对得上
+   * 新增一条，记作由本插件新增。检查同记忆的工具：内容整理以后不能为空、最多 200 个字，每个会话最多 100 条（合并成的那一份
+   * 200 条），内容相同的不重复记，成对的日期和星期要对得上
    */
   add(conversationId: string, content: string): Promise<ModuleResult<{ memory: PluginMemory }>>;
 }

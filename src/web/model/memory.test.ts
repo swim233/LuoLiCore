@@ -11,9 +11,12 @@ import {
   applyMergeEnd,
   applyMergeStart,
   clearMemories,
+  SHARED_KEY,
   deleteMemory,
   failureText,
+  listKey,
   memory,
+  memorySharingChanged,
   mergeMemories,
   opKey,
   resetMemory,
@@ -621,7 +624,7 @@ describe('往事', () => {
   });
 });
 
-describe('立即合并', () => {
+describe('合并往事', () => {
   /** 记下发出来的 memory:merged（本页点的那一次做完了）；每个用例结束时取消 */
   let merged: Array<{ convId: string; result: MemoryMergeResult }> = [];
   let off = () => {};
@@ -706,7 +709,7 @@ describe('立即合并', () => {
     expect(merged).toEqual([]);
   });
 
-  it('别处点的立即合并做完：本页没点过，不发结果', () => {
+  it('别处点的合并往事做完：本页没点过，不发结果', () => {
     started('c1');
     expect(isMerging('c1')).toBe(true);
     ended('c1', { result: 'nothing', reason: 'unchanged' });
@@ -714,11 +717,11 @@ describe('立即合并', () => {
     expect(merged).toEqual([]);
   });
 
-  it('接口回 409（定时的、别处点的在合并）：照服务说的记为在合并，写「正在合并，请稍后」，不是本页点的', async () => {
+  it('接口回 409（定时的、别处点的在合并）：照服务说的记为在合并，写「正在合并往事，请稍后」，不是本页点的', async () => {
     await open([]);
     const p = mergeMemories('c1');
-    take('merge').fail(new ApiError('正在合并，请稍后', 409, undefined, { code: 'merging' }));
-    expect(await p).toEqual({ ok: false, message: '正在合并，请稍后' });
+    take('merge').fail(new ApiError('正在合并往事，请稍后', 409, undefined, { code: 'merging' }));
+    expect(await p).toEqual({ ok: false, message: '正在合并往事，请稍后' });
     expect(isMerging('c1')).toBe(true);
     expect(memory.get().mine).toEqual({});
     expect(memory.get().busy).toEqual({});
@@ -727,11 +730,11 @@ describe('立即合并', () => {
     expect(merged).toEqual([]);
   });
 
-  it('请求没发出去、没回来（连不上、5xx）：写「未合并：核心服务未响应」，不在合并，不记哪一行', async () => {
+  it('请求没发出去、没回来（连不上、5xx）：写「未合并往事：核心服务未响应」，不在合并，不记哪一行', async () => {
     await open([]);
     const cases: Array<[ApiError, string]> = [
-      [new ApiError('与核心服务的连接中断', 0), '未合并：核心服务未响应'],
-      [new ApiError('内部错误', 500), '未合并：核心服务未响应'],
+      [new ApiError('与核心服务的连接中断', 0), '未合并往事：核心服务未响应'],
+      [new ApiError('内部错误', 500), '未合并往事：核心服务未响应'],
     ];
     for (const [err, text] of cases) {
       const p = mergeMemories('c1');
@@ -747,7 +750,7 @@ describe('立即合并', () => {
   it('核心服务连接中断时不发，报没响应', async () => {
     await open([]);
     link.set({ phase: 'down' });
-    expect(await mergeMemories('c1')).toEqual({ ok: false, message: '未合并：核心服务未响应' });
+    expect(await mergeMemories('c1')).toEqual({ ok: false, message: '未合并往事：核心服务未响应' });
     expect(calls).toEqual([]);
     expect(memory.get().busy).toEqual({});
     expect(isMerging('c1')).toBe(false);
@@ -948,5 +951,75 @@ describe('立即合并', () => {
       resyncMemories();
       expect(calls).toEqual([]);
     });
+  });
+});
+
+describe('合并后的那份', () => {
+  const sharedList = (memories: Memory[]): MemoriesResponse => ({
+    ...listOf(memories),
+    shared: true,
+  });
+  const shareBoth = () => {
+    for (const id of ['c1', 'c2']) db.upsert({ ...db.conv(id)!, sharedMemory: true });
+  };
+
+  it('换一个用它的会话直接有，不显示加载中；一个 memory 事件两边的条数都改，列表只取一次', async () => {
+    shareBoth();
+    const off = watchMemories('c1');
+    take('memories').ok(sharedList([mem('a1', '甲')]));
+    await tick();
+    off();
+    watchMemories('c2');
+    expect(memory.get().lists[listKey(memory.get(), 'c2')]!.load).toBe('ready');
+    take('memories').ok(sharedList([mem('a1', '甲')]));
+    await tick();
+
+    applyMemoryEvent('c1', 7, true);
+    expect([db.conv('c1')!.memories, db.conv('c2')!.memories]).toEqual([7, 7]);
+    take('memories').ok(sharedList([mem('a1', '甲'), mem('a2', '乙')]));
+    await tick();
+    expect(calls).toEqual([]);
+    expect(memory.get().lists[SHARED_KEY]!.memories).toHaveLength(2);
+  });
+
+  it('撤销合并以后开着的会话换回自己那一份，取回来之前是加载中，之前在路上的结果不要', async () => {
+    shareBoth();
+    watchMemories('c1');
+    take('memories').ok(sharedList([mem('a1', '甲')]));
+    await tick();
+    applyMemoryEvent('c1', 1, true);
+    const stale = take('memories');
+
+    const own = { ...db.conv('c1')! };
+    delete own.sharedMemory;
+    db.upsert(own);
+    bus.emit('memory:update', { convId: 'c1' });
+    memorySharingChanged();
+    expect(memory.get().lists.c1!.load).toBe('loading');
+    stale.ok(sharedList([mem('a1', '甲')]));
+    await tick();
+    expect(memory.get().lists.c1!.load).toBe('loading');
+    // 换过去那一次取的期间又来了整批变化的通知，回来以后再取一次
+    for (let i = 0; i < 2; i++) {
+      take('memories').ok(listOf([mem('b1', '自己的')]));
+      await tick();
+    }
+    expect(calls).toEqual([]);
+    expect(memory.get().lists.c1!.memories.map((m) => m.ref)).toEqual(['b1']);
+  });
+
+  it('合并往事的开始、结束带 shared 时，用它的会话都算正在合并', () => {
+    shareBoth();
+    bus.emit('data:reset', {});
+    applyMergeStart({ conversationId: 'c1', by: 'panel', shared: true });
+    expect(memory.get().merging[listKey(memory.get(), 'c2')]).toBe(true);
+    applyMergeEnd({
+      conversationId: 'c1',
+      by: 'panel',
+      shared: true,
+      result: 'nothing',
+      reason: 'declined',
+    });
+    expect(memory.get().merging).toEqual({});
   });
 });

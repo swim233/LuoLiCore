@@ -79,7 +79,7 @@ const PURPOSES: ReadonlyArray<readonly [PurposeKey, string]> = [
   ['summary', '摘要'],
   ['curate', '整理记忆'],
   ['caption', '描述图片'],
-  ['merge', '合并记忆'],
+  ['merge', '合并往事'],
   ['title', '生成标题'],
 ];
 interface TokenTotals {
@@ -113,7 +113,7 @@ interface PurposeRow extends TokenParts {
   share: number;
 }
 /**
- * 「token 消耗分布」的六行：回复（含 worker）、摘要、整理记忆、描述图片、合并记忆、生成标题；缺的用途（旧的核心服务没给的）按 0 算
+ * 「token 消耗分布」的六行：回复（含 worker）、摘要、整理记忆、描述图片、合并往事、生成标题；缺的用途（旧的核心服务没给的）按 0 算
  */
 export function purposeRows(
   by: Partial<Record<PurposeKey | 'worker', Partial<TokenTotals>>> | undefined,

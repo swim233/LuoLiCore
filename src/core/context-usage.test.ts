@@ -141,6 +141,9 @@ function formattedChars(message: Message): number {
   );
 }
 
+/** 用合并后的那份记忆时，工具的说明后面多的一截 */
+const longer = '各个会话共用'.repeat(20);
+
 function sumOf(values: Array<number | undefined>): number {
   return values.reduce<number>((total, value) => total + (value ?? 0), 0);
 }
@@ -160,16 +163,20 @@ async function setup({
   calls,
   tools = [],
   memories = [],
+  shared = false,
   wrap,
 }: {
   calls: StreamPart[][];
   tools?: ToolDefinition[];
   memories?: string[];
+  /** 用合并后的那份记忆（ADR-0042）：记忆那一块另有一种写法，工具的说明后面也多一截 */
+  shared?: boolean;
   /** 换掉会话的存储（数调用、出错用） */
   wrap?: (store: ConversationStore) => ConversationStore;
 }) {
-  const storage = createMemoryStorage();
+  const storage = createMemoryStorage({ sharesMemory: () => shared });
   const conversationId = await storage.createConversation({ platform: 'web', title: '读书会' });
+  if (shared) await storage.joinMemories({ owner: undefined, by: 'auto' });
   for (const content of memories) {
     await storage.addMemory({ conversationId, content, by: 'panel' });
   }
@@ -188,6 +195,13 @@ async function setup({
       memory: true,
       disabledTools: [],
       curateTools: [],
+      arrangeTools: (given, { sharedMemory }) =>
+        sharedMemory
+          ? given.map(({ definition, ...rest }) => ({
+              ...rest,
+              definition: { ...definition, description: `${definition.description}${longer}` },
+            }))
+          : given,
     },
   };
   const conversation = createConversation({
@@ -212,42 +226,68 @@ async function setup({
 }
 
 describe('估算的', () => {
-  it('比例是那次回复的 contextTokens ÷ 那次请求的正文字数；下一次回复的前缀里各部分乘它、四舍五入，总数是各部分之和', async () => {
+  it.each([
+    ['自己的记忆', false, '以下是此会话保存的记忆'],
+    ['合并后的那份记忆', true, '由此用户的私聊、网页、命令行会话共用'],
+  ])(
+    '比例是那次回复的 contextTokens ÷ 那次请求的正文字数；下一次回复的前缀里各部分乘它、四舍五入，总数是各部分之和（%s）',
+    async (_name, shared, wording) => {
+      const s = await setup({
+        calls: [answer('好的', 120_000)],
+        tools: [dice],
+        memories: ['回答尽量简短', '小明喜欢科幻'],
+        shared,
+      });
+      await s.round('今天读到第三章');
+
+      const usage = estimated(await s.conversation.contextUsage());
+
+      const body = bodyOf(s.model.doStreamCalls[0]);
+      // 请求末尾是记忆那一块
+      const memory = body.messages.at(-1)!;
+      expect(memory.text).toMatch(/^<memory/);
+      expect(memory.text).toContain(wording);
+      const user = body.messages[0]!;
+      const ratio = 120_000 / body.total;
+      const tokens = (chars: number) => Math.round(chars * ratio);
+      expect(usage.parts).toEqual({
+        persona: tokens(persona.length),
+        builtin: tokens(body.system.length - persona.length),
+        tools: tokens(body.toolChars),
+        memory: tokens(memory.chars),
+        dialogue: tokens(user.chars + '好的'.length),
+      });
+      expect(usage.total).toBe(sumOf(Object.values(usage.parts)));
+
+      const reply = (await s.store.list()).at(-1)!;
+      expect(usage).toMatchObject({
+        threshold: 10_000_000,
+        memories: 2,
+        messages: 2,
+        toolCalls: 0,
+        repliedAt: reply.metadata!.createdAt,
+        newMessages: 0,
+        lastMessageAt: reply.metadata!.createdAt,
+        idleMs: segmentDefaults.idleMs,
+      });
+    },
+  );
+
+  it('用合并后的那份记忆时，压缩前后的大小同样照真发出去的数', async () => {
     const s = await setup({
-      calls: [answer('好的', 120_000)],
+      calls: [answer('好的', 120_000), answer('小明在读第三章。'), answer('嗯')],
       tools: [dice],
-      memories: ['回答尽量简短', '小明喜欢科幻'],
+      memories: ['回答尽量简短'],
+      shared: true,
     });
     await s.round('今天读到第三章');
+    const outcome = await s.conversation.compact({ by: alice });
+    await s.round('继续');
 
-    const usage = estimated(await s.conversation.contextUsage());
-
-    const body = bodyOf(s.model.doStreamCalls[0]);
-    // 请求末尾是记忆那一块
-    const memory = body.messages.at(-1)!;
-    expect(memory.text).toMatch(/^<memory/);
-    const user = body.messages[0]!;
-    const ratio = 120_000 / body.total;
-    const tokens = (chars: number) => Math.round(chars * ratio);
-    expect(usage.parts).toEqual({
-      persona: tokens(persona.length),
-      builtin: tokens(body.system.length - persona.length),
-      tools: tokens(body.toolChars),
-      memory: tokens(memory.chars),
-      dialogue: tokens(user.chars + '好的'.length),
-    });
-    expect(usage.total).toBe(sumOf(Object.values(usage.parts)));
-
-    const reply = (await s.store.list()).at(-1)!;
-    expect(usage).toMatchObject({
-      threshold: 10_000_000,
-      memories: 2,
-      messages: 2,
-      toolCalls: 0,
-      repliedAt: reply.metadata!.createdAt,
-      newMessages: 0,
-      lastMessageAt: reply.metadata!.createdAt,
-      idleMs: segmentDefaults.idleMs,
+    const [before, , next] = s.model.doStreamCalls.map(bodyOf);
+    const prefix = next!.total - next!.messages[0]!.chars;
+    expect(outcome).toMatchObject({
+      context: { before: 120_000, after: Math.round((120_000 * prefix) / before!.total) },
     });
   });
 

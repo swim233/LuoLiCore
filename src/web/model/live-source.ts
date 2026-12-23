@@ -6,6 +6,7 @@ import { httpChatApi } from './chat-api';
 import { db } from './db';
 import { applyHello, applyLive, applyStatus, setGapHandler } from './live-feed';
 import { setLink } from './link';
+import { applySharingEvent, resyncSharing } from './memory-sharing';
 import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from './memory';
 import { applyPromptEvent, loadPrompts } from './prompts';
 import { applySettingsEvent, loadSettings } from './settings';
@@ -133,6 +134,7 @@ export const liveSource: DataSource = {
         void loadPrompts();
         void loadAvatars();
         resyncMemories();
+        resyncSharing();
       });
       on(source, 'status', (st: ServiceStatus) => applyStatus(st));
       on(source, 'live', (ev: LiveEvent) => applyLive(ev));
@@ -143,7 +145,10 @@ export const liveSource: DataSource = {
       on(source, 'worker', (row: WorkerRow) => putWorker(row));
       on(source, 'settings', (ev: SettingsEvent) => applySettingsEvent(ev));
       on(source, 'prompts', (item: PromptItem) => applyPromptEvent(item));
-      on(source, 'memory', (ev: MemoryEvent) => applyMemoryEvent(ev.conversationId, ev.count));
+      on(source, 'memory', (ev: MemoryEvent) =>
+        applyMemoryEvent(ev.conversationId, ev.count, ev.shared),
+      );
+      on(source, 'memory_sharing', () => applySharingEvent());
       on(source, 'merge_start', (ev: MemoryMergeStartEvent) => applyMergeStart(ev));
       on(source, 'merge_end', (ev: MemoryMergeEndEvent) => applyMergeEnd(ev));
       on(source, 'avatar', (ev: AvatarEvent) => applyAvatarEvent(ev));

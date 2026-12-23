@@ -16,9 +16,9 @@ import { toCallTokens } from './model.js';
 import type { MemoryChanges } from './segments.js';
 import type { ConversationStore, Memory, ModelCall } from './storage/types.js';
 
-// 几种模型调用（回复、摘要、整理记忆、合并记忆、描述图片、worker、生成标题）共用的几样：发请求（重试、超时、拒收工具图片
+// 几种模型调用（回复、摘要、整理记忆、合并往事、描述图片、worker、生成标题）共用的几样：发请求（重试、超时、拒收工具图片
 // 和 Files API 的兜底；描述图片、生成标题的另在 ask-once.ts）、多步循环的上限、超时的说明、读完流、按步判断结果、在模型
-// 调用表记一行；整理记忆、合并记忆前后比出改了几条
+// 调用表记一行；整理记忆、合并往事前后比出改了几条
 
 /** 装了工具时传给 streamText 的几项：工具集与多步的控制，做完一步时的回调，流经过的转换 */
 export type ToolLoop = Pick<

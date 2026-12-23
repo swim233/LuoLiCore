@@ -154,7 +154,7 @@ CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
 -- 表结构版本 12 加入：只有一行
 CREATE TABLE memory_merge_schedule (
   id          INTEGER PRIMARY KEY CHECK (id = 1),
-  last_run_at TEXT NOT NULL             -- 上一次定时合并记忆（并进往事）开始的时间（ISO，UTC）
+  last_run_at TEXT NOT NULL             -- 上一次定时合并往事开始的时间（ISO，UTC）
 );
 
 -- 表结构版本 13 加入（ADR-0042）：几个会话的记忆合并成一份，一次一行，撤销了也留着

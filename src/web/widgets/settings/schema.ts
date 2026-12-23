@@ -583,16 +583,24 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     name: '整理记忆指令',
     use: '切段时、生成摘要之前，追加在整理记忆请求的末尾。',
   },
+  'memory-shared': {
+    name: '记忆（已合并的会话）',
+    use: '记忆已合并且存在记忆时，追加在已合并会话每次回复的请求末尾。',
+  },
+  'memory-curate-shared': {
+    name: '整理记忆指令（已合并的会话）',
+    use: '已合并的会话切段时、生成摘要之前，追加在整理记忆请求的末尾。',
+  },
   'memory-digest': {
     name: '记忆 · 往事',
     use: '会话存在往事时，填入记忆的 digest。',
   },
   'memory-merge': {
-    name: '合并记忆指令',
-    use: '定时或立即合并记忆时，作为合并请求的指令。',
+    name: '合并往事指令',
+    use: '定时或手动合并往事时，作为合并请求的指令。',
   },
   'memory-merge-input': {
-    name: '合并记忆 · 记忆列表',
+    name: '合并往事 · 记忆列表',
     use: '合并请求中的 user 消息，列出往事与各条记忆。',
   },
   'image-caption': {

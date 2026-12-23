@@ -84,7 +84,7 @@ type Case = {
 
 const cases: Case[] = [
   {
-    name: '合并记忆（往事、留底、更新、删除）',
+    name: '合并往事（往事、留底、更新、删除）',
     failing: `DELETE ON memories WHEN OLD.ref = 'a00003'`,
     act: async (storage, c) =>
       storage.mergeMemories({

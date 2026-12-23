@@ -346,7 +346,7 @@ export type ConversationSettings = {
   /** 分段：空闲切段、压缩与摘要（ADR-0004） */
   segments: Required<SegmentOptions>;
   /**
-   * 记忆的开关（ADR-0019）：开着、会话有 id、有记忆时，回复的请求末尾带上这个会话的全部记忆（见
+   * 记忆的开关（ADR-0019）：开着、会话有 id、有记忆时，回复的请求末尾带上这个会话用的那份记忆的全部（见
    * memoryPrompt）。关着时不带记忆；会话有 id、有记忆时在同一个位置带上记忆已关闭的说明
    * （prompts/memory-off.md），一条记忆都没有时什么都不带，请求和没有记忆时一样。
    * 摘要请求（ADR-0026）：开着、会话有 id、有记忆时在摘要指令前面带记忆那一块（摘要指令多一句）；关着时什么都
@@ -380,9 +380,13 @@ export type ConversationSettings = {
    * removeTools）去掉的以后剩下的，返回发出去的那一份（能再去掉几个、换成同名的别的定义）。回复在问过要求以后才
    * 调用它，所以它看得到一个工具这一次到底在不在；一次回复只调用一次，返回的那一份从头到尾用它（重试、多步都是），
    * 调用方可以在里面照回复计数。摘要、估算上下文也经过它，工具定义和回复一致。历史的呈现不看它返回的。不给时照剩下
-   * 的发。核心不认识它为什么这样换（洛璃服务在能分派 worker 时去掉只归 worker 的工具）
+   * 的发。核心不认识它为什么这样换（核心服务在能分派 worker 时去掉只归 worker 的工具）。sharedMemory 是这个会话这一次
+   * 用的是不是合并后的那份记忆（ADR-0042），和请求末尾那一块、整理的指令取自同一次读取
    */
-  arrangeTools?: (tools: readonly InstalledTool[]) => readonly InstalledTool[];
+  arrangeTools?: (
+    tools: readonly InstalledTool[],
+    use: { sharedMemory: boolean },
+  ) => readonly InstalledTool[];
   /**
    * 会话请求头（见 SessionHeaders）：不给时请求不附加 session id。和模型对象在同一份设置里给，两者总是一致（调用方
    * 据此决定模型对象自带的请求头里要不要去掉同名的一项）
@@ -576,9 +580,10 @@ export function createConversation({
   /** 发给模型的工具：能用的经设置里的 arrangeTools 定一次（见 ConversationSettings） */
   function toolsFor(
     settings: ConversationSettings,
+    sharedMemory: boolean,
     available: readonly InstalledTool[] = availableTools(settings),
   ): readonly InstalledTool[] {
-    return settings.arrangeTools ? settings.arrangeTools(available) : available;
+    return settings.arrangeTools ? settings.arrangeTools(available, { sharedMemory }) : available;
   }
 
   /**
@@ -697,18 +702,34 @@ export function createConversation({
    * - 开关开着：填好的那一块（见 memoryPrompt）；
    * - 开关关着：记忆已关闭的说明（prompts/memory-off.md，不带记忆的内容）；文件的内容是空的时不带。
    * 别的情况（会话没有 id、一条记忆都没有）没有，请求和没有记忆时逐字相同。
-   * 取记忆出错时记一行日志（不记内容），这次回复不带，照常进行
+   * 取记忆出错时记一行日志（不记内容），这次回复不带，照常进行。
+   * shared 是用的是不是合并后的那份（见 sharesMemory），两样同时读：中间不会夹着一次合并
    */
   async function memoryMessages(
     texts: PromptTexts,
     settings: ConversationSettings,
     logFields: object,
     failedMsg = 'reply.memory_failed',
-  ): Promise<ModelMessage[]> {
-    if (conversationId === undefined) return [];
-    const memories = await readMemories(warnMemoryFailed(logFields, failedMsg));
-    const text = memories && memoryTail(texts, settings, memories);
-    return text === undefined ? [] : [{ role: 'user', content: text }];
+  ): Promise<{ messages: ModelMessage[]; shared: boolean }> {
+    if (conversationId === undefined) return { messages: [], shared: false };
+    const failed = warnMemoryFailed(logFields, failedMsg);
+    const [shared, memories] = await Promise.all([sharesMemory(failed), readMemories(failed)]);
+    const text = memories && memoryTail(texts, settings, memories, shared);
+    return { messages: text === undefined ? [] : [{ role: 'user', content: text }], shared };
+  }
+
+  /**
+   * 这个会话此刻用的是不是合并后的那份记忆（ADR-0042）：记忆那一块、整理的指令、记忆的工具（见 arrangeTools）照它换
+   * 说法。一次回复、一次摘要只看一次。读不出时交给 failed，当作不是
+   */
+  async function sharesMemory(failed: (error: unknown) => void): Promise<boolean> {
+    if (conversationId === undefined) return false;
+    try {
+      return await store.sharedMemory();
+    } catch (error) {
+      failed(error);
+      return false;
+    }
   }
 
   /**
@@ -719,10 +740,11 @@ export function createConversation({
     texts: PromptTexts,
     settings: ConversationSettings,
     set: MemorySet,
+    shared: boolean,
   ): string | undefined {
     if (!hasMemory(set)) return undefined;
     if (!settings.memory) return texts.memoryOff || undefined;
-    return memoryPrompt(texts, set.memories, set.digest);
+    return memoryPrompt(texts, set.memories, set.digest, shared);
   }
 
   /** 这个会话此刻的全部普通记忆和往事；出错时交给 failed（由调用方记日志），为 undefined */
@@ -748,11 +770,10 @@ export function createConversation({
   /**
    * 切段时写摘要之前整理一次记忆（ADR-0026）。请求的前缀和这次摘要请求相同（system、prefix 是这一段的历史、
    * 工具定义是这次发给模型的全部 tools），末尾依次是记忆那一块（同回复的，带着往事；普通记忆和往事都没有时不带）
-   * 和整理的指令
-   * （prompts/memory-curate.md，范围同摘要）。toolChoice 是 auto；只执行 allowed 里的工具（ctx.purpose 是
-   * curate，replyId 是这次整理的 id，没有触发者），调别的以错误结束、不执行、不记工具调用表。最多 3 步（第 3 步
-   * 调的工具照常执行，之后不再请求），整次最多 2 分钟，重试、首段和段间超时同摘要。什么都不写进历史；模型调用表
-   * 记一行（用途 curate）。
+   * 和整理的指令（prompts/memory-curate.md，用合并后的那份记忆的会话是 memory-curate-shared.md；范围同摘要）。toolChoice
+   * 是 auto；只执行 allowed 里的工具（ctx.purpose 是 curate，replyId 是这次整理的 id，没有触发者），调别的以错误结束、
+   * 不执行、不记工具调用表。最多 3 步（第 3 步调的工具照常执行，之后不再请求），整次最多 2 分钟，重试、首段和段间超时
+   * 同摘要。什么都不写进历史；模型调用表记一行（用途 curate）。
    * 成功时给出整理之后的记忆和改了几条（前后各取一次，按编号比；整理动不了往事，不算它），记一行
    * memory_curate.end；失败（取记忆出错、
    * 请求出错、超时）时记一行 memory_curate.failed，为 undefined，摘要照常；被中止时以中止的错误抛出（摘要也不做）。
@@ -764,6 +785,7 @@ export function createConversation({
     sessionId,
     tools: curateTools,
     allowed,
+    shared,
     texts,
     system,
     prefix,
@@ -779,6 +801,8 @@ export function createConversation({
     tools: readonly InstalledTool[];
     /** 允许执行的工具名 */
     allowed: ReadonlySet<string>;
+    /** 这个会话用的是不是合并后的那份记忆（见 sharesMemory） */
+    shared: boolean;
     texts: PromptTexts;
     system: string;
     /** 这一段的历史换成的发给模型的消息（和摘要请求共用一份） */
@@ -843,11 +867,11 @@ export function createConversation({
             ? [
                 {
                   role: 'user' as const,
-                  content: memoryPrompt(texts, before.memories, before.digest),
+                  content: memoryPrompt(texts, before.memories, before.digest, shared),
                 },
               ]
             : []),
-          { role: 'user', content: curateInstruction(texts, scope) },
+          { role: 'user', content: curateInstruction(texts, scope, shared) },
         ],
         {
           tools: toToolSet(
@@ -948,7 +972,7 @@ export function createConversation({
     // 这次摘要用的设置：开始时（第一个 await 之前）取一份，期间再改也不影响这一次。
     // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）。整理记忆也用这一份
     const settings = current();
-    const summaryTools = toolsFor(settings);
+    const available = availableTools(settings);
     started({ modelId: settings.model.modelId });
     // 排版说明同样在开始时取一份：同一时刻的摘要与回复，system 相同
     const format = replyFormat?.();
@@ -964,6 +988,9 @@ export function createConversation({
       reason,
       sessionId: segment.sessionId,
     };
+    // 用的是不是合并后的那份记忆、发给模型的工具：整理和摘要的请求用同一份
+    const shared = await sharesMemory(warnMemoryFailed(logFields, 'summary.memory_failed'));
+    const summaryTools = toolsFor(settings, shared, available);
     // 摘要请求附加的请求头：带被总结的那一段的 session id（沿用那一段的前缀），再发的那次（见下）也用它
     const headers = settings.sessionHeaders?.(segment.sessionId);
     const system = systemPrompt(texts, segment, systemOptions(settings, format, captioner));
@@ -998,6 +1025,7 @@ export function createConversation({
             sessionId: segment.sessionId,
             tools: summaryTools,
             allowed,
+            shared,
             texts,
             system,
             prefix,
@@ -1030,7 +1058,7 @@ export function createConversation({
         ? [
             {
               role: 'user' as const,
-              content: memoryPrompt(texts, memories.memories, memories.digest),
+              content: memoryPrompt(texts, memories.memories, memories.digest, shared),
             },
           ]
         : []),
@@ -1196,10 +1224,16 @@ export function createConversation({
       const format = replyFormat?.();
       const captioner = describing() ? captions : undefined;
       const texts = await prompts.load();
-      const tail = (await memoryMessages(texts, settings, logFields, 'context.memory_failed')).map(
-        (message) => (typeof message.content === 'string' ? message.content : ''),
+      const { messages, shared } = await memoryMessages(
+        texts,
+        settings,
+        logFields,
+        'context.memory_failed',
       );
-      const tools = await toolSpecs(toolsFor(settings));
+      const tail = messages.map((message) =>
+        typeof message.content === 'string' ? message.content : '',
+      );
+      const tools = await toolSpecs(toolsFor(settings, shared));
       const beforeChars = lastStepChars({
         system: systemPrompt(texts, segment, systemOptions(settings, format, captioner)),
         history,
@@ -1289,9 +1323,10 @@ export function createConversation({
             memories: await store.memories(),
             digest: await store.memoryDigest(),
           };
+    const shared = conversationId !== undefined && (await store.sharedMemory());
     const logFields = { conversationId, purpose: 'usage' };
     // 请求末尾那一段：开关开着是记忆那一块，关着是关闭的说明（都只在有记忆、往事时有）
-    const tailText = memoryTail(texts, settings, memories);
+    const tailText = memoryTail(texts, settings, memories, shared);
     const memoryText = settings.memory ? tailText : undefined;
     const offText = settings.memory ? undefined : tailText;
     const tail = [tailText ?? ''].filter((text) => text !== '');
@@ -1310,7 +1345,7 @@ export function createConversation({
     );
     if (index === -1) return noReply;
     const reply = history[index]!;
-    const tools = await toolSpecs(toolsFor(settings));
+    const tools = await toolSpecs(toolsFor(settings, shared));
     const system = systemPrompt(texts, segment, systemOptions(settings, format, captioner));
     // 开着图片的描述时：图按此刻存着的描述数字数（下一次回复里，触发的消息以外的图都是描述）
     const view = captioner ? await storedView(captioner, history) : undefined;
@@ -1905,10 +1940,10 @@ export function createConversation({
           // 这次回复的每一步、每次重试（SDK 的两类、拒收图片后的那次）都用这一份，内容和位置都不变：
           // 之后各步的助手消息和工具结果由 SDK 接在它后面，收尾步的提示加在整个请求的最末尾，
           // 所以前一步请求的消息总是后一步的前缀。不写进历史，不出现在给前端的流里
-          const memory = await memoryMessages(texts, settings, logFields);
+          const { messages: memory, shared } = await memoryMessages(texts, settings, logFields);
           // 回复前问到的要求（ADR-0030）：去掉几个工具，记忆后面另加几块。同记忆那一块，这一次从头到尾不变
           const tail = await prepared();
-          replyTools = toolsFor(settings, available);
+          replyTools = toolsFor(settings, shared, available);
           // 开着图片的描述时，历史里的图怎么给（见 caption-view.ts）：触发的消息和它们回复的那条给原图，别的换成描述，
           // 还没写好的最多等 30 秒。这一次（每一步、每次重试、拒收后的重发）从头到尾用这一份
           let view: ImageView | undefined;

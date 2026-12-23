@@ -6,13 +6,19 @@ import type {
   StorageOptions,
 } from '../../core/index.js';
 import type { Settings } from '../settings/settings.js';
+import type {
+  MemorySharingJoinRequest,
+  MemorySharingPlace,
+  MemorySharingPreview,
+  MemorySharingResponse,
+} from '../types.js';
 import type { MemoryQueue } from './queue.js';
 import { backupDays } from './rules.js';
 import type { UndoTokens } from './undo.js';
 
 // 几个会话的记忆合并成一份（ADR-0042）：owner 的 Telegram 私聊、全部网页会话、全部 CLI 会话。怎么合、怎么撤销在核心的
 // 存储（storage/memory-joins.ts），这里管：哪些会话算（平台的判断只在这里）、和别的操作排队、换成给面板看的数、日志、
-// owner 变了怎么办。「合并记忆」（merge.ts）是把久远的记忆并进往事，和这里不是一回事
+// owner 变了怎么办、启动时自动合并。「合并往事」（merge.ts）是把久远的记忆并进往事，和这里不是一回事
 
 /**
  * 设置里的 owner 认成用户 id：正整数，不然当作没有填写。Telegram 的群和频道的 id 是负的，私聊的 id 就是对方的用户 id：
@@ -37,43 +43,25 @@ export function memorySharing(
   };
 }
 
-/** 合并了哪几处：私聊、网页、CLI。没有会话参加的那一处不列 */
-export type JoinedPlace =
-  | {
-      place: 'private';
-      conversations: number;
-      memories: number;
-      /** 对方的用户 id 和此刻的名称 */
-      userId: string;
-      title?: string;
-    }
-  | { place: 'web' | 'cli'; conversations: number; memories: number };
-
-/** 一次合并的数，都是合并那一刻的，只数普通记忆：各处加上 existing，减去 duplicates，就是 total */
-export type JoinSummary = Omit<MemoryJoinCounts, 'conversations'> & { places: JoinedPlace[] };
-
-export type SharedMemoryState = {
-  /** 从来没有合并过；撤销过的算合并过 */
-  never: boolean;
-  /** 没有撤销的每一次合并，由旧到新；没有合并、都撤销了时是空的 */
-  joins: Array<JoinSummary & Pick<MemoryJoin, 'at' | 'by' | 'owner'>>;
-  /** 最近一次最晚能撤销到什么时候（ISO）；没有能撤销的时没有 */
-  undoUntil?: string;
-  /** 现在合并的话有会话要参加，或者 owner 换成了还没合并过的人 */
-  joinable: boolean;
-};
+type Outcome<Reason> = { ok: true } | { ok: false; reason: Reason };
 
 export type SharedMemories = {
   /** 先算一遍：现在合并会是什么数，不写库；没有要合并的时为 undefined */
-  preview(): Promise<JoinSummary | undefined>;
-  /** 合并一次（一个事务）：照此刻设置里的 owner；没有要合并的时什么都不做，为 undefined。出错时抛出，什么都没变 */
-  join(by: MemoryJoin['by']): Promise<JoinSummary | undefined>;
+  preview(): Promise<MemorySharingPreview | undefined>;
   /**
-   * 撤销最近的、没有撤过的那一次（一个事务）。不成时什么都不做：none 没有能撤的，expired 已满 backupDays 天。出错时
-   * 抛出，什么都没变
+   * 面板上点的合并（一个事务）。owner 是用户在确认框里核对过的，没有填写时为 null。不成时什么都不做：changed 此刻设置里的
+   * 已经不是他，joined 没有要合并的。出错时抛出，什么都没变
    */
-  undo(): Promise<{ ok: true } | { ok: false; reason: 'none' | 'expired' }>;
-  state(): Promise<SharedMemoryState>;
+  join(confirmed: MemorySharingJoinRequest): Promise<Outcome<'joined' | 'changed'>>;
+  /** 从来没有合并过时合并一次，不用核对；合并过的，撤销了也不再合并。出错时同上 */
+  joinFirst(): Promise<void>;
+  /**
+   * 撤销最近的、没有撤过的那一次（一个事务），id 是用户要撤的那一次。不成时什么都不做：none 没有能撤的，changed 最近的
+   * 已经不是它，expired 已满 backupDays 天。出错时抛出，什么都没变
+   */
+  undo(id: number): Promise<Outcome<'none' | 'changed' | 'expired'>>;
+  /** 给面板看的状态。blocked 只看有没有要合并的，总开关由接口看 */
+  state(): Promise<MemorySharingResponse>;
   /** 照此刻设置里的 owner 对一遍：不再是 owner 的人的私聊改用自己的那份 */
   ownerChanged(): Promise<void>;
 };
@@ -90,7 +78,13 @@ export function createSharedMemories({
 }: {
   storage: Pick<
     Storage,
-    'memoryJoins' | 'previewMemoryJoin' | 'joinMemories' | 'undoMemoryJoin' | 'leaveSharedMemory'
+    | 'memoryJoins'
+    | 'previewMemoryJoin'
+    | 'joinMemories'
+    | 'undoMemoryJoin'
+    | 'leaveSharedMemory'
+    | 'findConversation'
+    | 'overview'
   >;
   queue: Pick<MemoryQueue, 'alone'>;
   undoTokens: Pick<UndoTokens, 'revokeShared'>;
@@ -104,41 +98,84 @@ export function createSharedMemories({
     if (left.length > 0) logger.info({ conversations: left.length }, 'memory.sharing_left');
   };
 
+  /** 合并一次，没有要合并的时为 false；要独占着做 */
+  const joinNow = async (by: MemoryJoin['by'], userId: string | undefined) => {
+    await leave();
+    const joined = await storage.joinMemories({ owner: userId, by, at: now().toISOString() });
+    if (!joined) return false;
+    const { places, ...counts } = summaryOf(joined);
+    logger.info(
+      {
+        by,
+        ...Object.fromEntries(
+          places.map(({ place, conversations, memories }) => [place, { conversations, memories }]),
+        ),
+        ...counts,
+      },
+      'memory.joined',
+    );
+    return true;
+  };
+
+  /** 没有撤销的每一次合并，最近的在最后 */
+  const activeJoins = async () =>
+    (await storage.memoryJoins()).filter((join) => join.undoneAt === undefined);
+
+  /** 一个用户的私聊；还没有时为 undefined */
+  const chatOf = async (userId: string) => {
+    const found = await storage.findConversation('telegram', userId);
+    return found && (await storage.overview(found.id, { textChars: 0 }));
+  };
+
+  /** 此刻设置里的 owner，和他的私聊在不在用合并后的那份。joins 是没有撤销的每一次合并 */
+  const ownerState = async (
+    joins: readonly MemoryJoin[],
+  ): Promise<MemorySharingResponse['owner']> => {
+    const userId = ownerId(owner());
+    if (userId === undefined) return undefined;
+    const chat = await chatOf(userId);
+    const joined = chat ? chat.sharedMemory === true : joins.at(-1)?.owner === userId;
+    return {
+      userId,
+      ...(chat?.title === undefined ? {} : { title: chat.title }),
+      joined,
+      ...(!joined && joins.some((join) => join.owner !== undefined) ? { replaced: true } : {}),
+    };
+  };
+
   return {
     async preview() {
-      const counts = await storage.previewMemoryJoin(ownerId(owner()));
-      return counts && summaryOf(counts);
+      const userId = ownerId(owner());
+      const counts = await storage.previewMemoryJoin(userId);
+      if (!counts) return undefined;
+      if (userId === undefined) return summaryOf(counts);
+      const chat = await chatOf(userId);
+      const title = chat?.title;
+      return {
+        ...summaryOf(counts),
+        owner: { userId, ...(title === undefined ? {} : { title }), chat: chat !== undefined },
+      };
     },
 
-    join: (by) =>
+    join: ({ owner: confirmed }) =>
       queue.alone(async () => {
-        await leave();
-        const joined = await storage.joinMemories({
-          owner: ownerId(owner()),
-          by,
-          at: now().toISOString(),
-        });
-        if (!joined) return undefined;
-        const summary = summaryOf(joined);
-        const { places, ...counts } = summary;
-        logger.info(
-          {
-            by,
-            ...Object.fromEntries(
-              places.map(({ place, conversations, memories }) => [
-                place,
-                { conversations, memories },
-              ]),
-            ),
-            ...counts,
-          },
-          'memory.joined',
-        );
-        return summary;
+        // 核对和合并用同一个 owner。核对的是人，不是有没有私聊：还没有私聊的，以后建好了也用这一份
+        const userId = ownerId(owner());
+        if ((userId ?? null) !== confirmed) return { ok: false, reason: 'changed' };
+        return (await joinNow('panel', userId)) ? { ok: true } : { ok: false, reason: 'joined' };
       }),
 
-    undo: () =>
+    joinFirst: () =>
       queue.alone(async () => {
+        if ((await storage.memoryJoins()).length === 0) {
+          await joinNow('auto', ownerId(owner()));
+        }
+      }),
+
+    undo: (id) =>
+      queue.alone(async () => {
+        const latest = (await activeJoins()).at(-1);
+        if (latest && latest.id !== id) return { ok: false, reason: 'changed' };
         const at = now();
         const result = await storage.undoMemoryJoin({
           since: new Date(at.getTime() - backupDays * dayMs + 1).toISOString(),
@@ -151,22 +188,44 @@ export function createSharedMemories({
       }),
 
     async state() {
-      const all = await storage.memoryJoins();
-      const joins = all.filter((join) => join.undoneAt === undefined);
+      const joins = await activeJoins();
+      const current = await ownerState(joins);
+      const joinable = (await storage.previewMemoryJoin(ownerId(owner()))) !== undefined;
       const last = joins.at(-1);
-      const until = last && Date.parse(last.at) + backupDays * dayMs;
+      // 每一处取最近的那一次的；私聊只有还在用的那一个
+      const every = joins
+        .flatMap((join) => summaryOf(join).places)
+        .filter(
+          (at) => at.place !== 'private' || (current?.joined && at.userId === current.userId),
+        );
+      const places = (['private', 'web', 'cli'] as const).flatMap(
+        (place) => every.findLast((at) => at.place === place) ?? [],
+      );
+      const until = last ? Date.parse(last.at) + backupDays * dayMs : 0;
+      // 合并过两次、原来的私聊不再使用时，表里的条数加不出合计，就不给
+      const sum = places.reduce((n, { memories }) => n + memories, 0);
+      const adds = joins.length === 1 && sum === joins[0]!.total + joins[0]!.duplicates;
       return {
-        never: all.length === 0,
-        joins: joins.map(({ at, by, owner: joinedOwner, ...counts }) => ({
-          at,
-          by,
-          ...(joinedOwner === undefined ? {} : { owner: joinedOwner }),
-          ...summaryOf(counts),
-        })),
-        ...(until !== undefined && now().getTime() < until
-          ? { undoUntil: new Date(until).toISOString() }
+        ...(last
+          ? {
+              joined: {
+                at: last.at,
+                places,
+                ...(adds ? { duplicates: last.duplicates, total: last.total } : {}),
+                ...(now().getTime() < until
+                  ? {
+                      undo: {
+                        id: last.id,
+                        until: new Date(until).toISOString(),
+                        ...(joins.length > 1 ? { private: true } : {}),
+                      },
+                    }
+                  : {}),
+              },
+            }
           : {}),
-        joinable: (await storage.previewMemoryJoin(ownerId(owner()))) !== undefined,
+        ...(current ? { owner: current } : {}),
+        ...(joinable ? {} : { blocked: 'joined' }),
       };
     },
 
@@ -175,8 +234,13 @@ export function createSharedMemories({
 }
 
 /** 参加的会话按在哪一处归拢 */
-function summaryOf({ conversations, existing, duplicates, total }: MemoryJoinCounts): JoinSummary {
-  const places = (['private', 'web', 'cli'] as const).flatMap((place): JoinedPlace[] => {
+function summaryOf({
+  conversations,
+  existing,
+  duplicates,
+  total,
+}: MemoryJoinCounts): Omit<MemorySharingPreview, 'owner'> {
+  const places = (['private', 'web', 'cli'] as const).flatMap((place): MemorySharingPlace[] => {
     const here = conversations.filter(
       ({ platform }) => (platform === 'telegram' ? 'private' : platform) === place,
     );
@@ -215,13 +279,34 @@ export async function followMemoryOwner({
 }): Promise<void> {
   const check = () =>
     shared.ownerChanged().catch((error: unknown) => {
-      logger.error(
-        { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) },
-        'memory.owner_check_failed',
-      );
+      logger.error({ error: errorText(error) }, 'memory.owner_check_failed');
     });
   settings.subscribe(({ changed, restored }) => {
     if ([...changed, ...restored].includes('LUOLI_TELEGRAM_OWNER')) void check();
   });
   await check();
 }
+
+/**
+ * 装上以后第一次启动时自动合并（ADR-0042，用户定的：不用点）：从来没有合并过、记忆的总开关开着时，合并一次。出错时什么都
+ * 没变，只记日志，照常启动，下次启动再试
+ */
+export async function joinMemoriesAtStart({
+  settings,
+  shared,
+  logger,
+}: {
+  settings: Pick<Settings, 'values'>;
+  shared: Pick<SharedMemories, 'joinFirst'>;
+  logger: Logger;
+}): Promise<void> {
+  if (!settings.values().LUOLI_MEMORY) return;
+  try {
+    await shared.joinFirst();
+  } catch (error) {
+    logger.error({ error: errorText(error) }, 'memory.join_failed');
+  }
+}
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? `${error.name}: ${error.message}` : String(error);

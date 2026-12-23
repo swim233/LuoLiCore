@@ -330,12 +330,12 @@ export type TodaySummary = {
   replies: number;
   /** 失败的回复数 */
   failedReplies: number;
-  /** 以下三项：全部模型调用（回复、摘要、整理记忆、描述图片、合并记忆、worker、生成标题，不论结果）之和 */
+  /** 以下三项：全部模型调用（回复、摘要、整理记忆、描述图片、合并往事、worker、生成标题，不论结果）之和 */
   inputTokens: number;
   cacheReadTokens: number;
   outputTokens: number;
   /**
-   * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆、caption 描述图片、merge 合并记忆、worker、
+   * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆、caption 描述图片、merge 合并往事、worker、
    * title 生成标题。七种总是都给，没有调用的全是 0；七种加起来等于上面三项。
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
@@ -1209,6 +1209,11 @@ export type SettingsTool = {
   description?: string;
   /** 能分派 worker、worker 也有这个工具、两份说明不一样时才有：worker 用的那一份。只在 GET 里有 */
   workerDescription?: string;
+  /**
+   * 用合并后的那份记忆的会话（ADR-0042），发给模型的是这一份说明，上面的是给其他会话的。只有合并着时，记忆的三个工具有；
+   * 只在 GET 里有
+   */
+  sharedDescription?: string;
 };
 
 /**
@@ -1561,12 +1566,12 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或二十七个内置提示词之一。
+ * 一个提示词：人设或二十九个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、image-caption-note、reply-caption-note、
  * reply-format-markdown-math、reply-format-markdown、reply-format-plain、conversation、prior-summary、cleared、
  * summary、summary-memory、summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory、
- * memory-digest、memory-off、memory-curate、memory-merge、memory-merge-input、image-caption、sticker-caption、
- * sticker-emoji、worker、worker-input、title）。
+ * memory-shared、memory-digest、memory-off、memory-curate、memory-curate-shared、memory-merge、memory-merge-input、
+ * image-caption、sticker-caption、sticker-emoji、worker、worker-input、title）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -1581,7 +1586,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：二十八个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：三十个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**
@@ -1617,7 +1622,7 @@ export type Hello = ServiceStatus & {
 
 /**
  * 一条记忆、一条留底：就是核心的类型（面板从这里引）。是谁写的、谁最后改的、留底的「谁动的」（changedBy）
- * 是 MemoryActor：assistant 洛璃在回复里、curate 切段时的整理（ADR-0026）、merge 合并记忆、panel 面板、
+ * 是 MemoryActor：assistant 洛璃在回复里、curate 切段时的整理（ADR-0026）、merge 合并往事、panel 面板、
  * `plugin:<插件名>` 插件经 ctx.memories 新增的（ADR-0030；插件只能新增，所以不会是留底的 changedBy）。
  * 往事（合并成的较早事件的概要，每个会话至多一条）也是一条 Memory，带 digest: true；留底里往事的旧版同样带着
  */
@@ -1636,7 +1641,7 @@ export type { Memory, MemoryActor, MemoryBackup };
  * - DELETE /conversations/:id/memories  {}                    MemoryClearResponse（清空）
  * - POST   /conversations/:id/memories/undo  MemoryUndoRequest  MemoryUndoResponse
  * - POST   /conversations/:id/memory-backups/:backupId/restore  {}  MemoryResponse（恢复以后的那一条）
- * - POST   /conversations/:id/memories/merge  {}               MemoryMergeStartResponse（立即合并，202）
+ * - POST   /conversations/:id/memories/merge  {}               MemoryMergeStartResponse（手动合并，202）
  * 出错是 MemoryErrorResponse（有代号的那些），或 ErrorResponse（参数不对 400、请求体太大 413、
  * 核心服务正在退出 503：写的那几个）
  */
@@ -1646,7 +1651,7 @@ export type MemoriesResponse = {
   /** 往事（带 digest: true）；没有时没有这一项 */
   digest?: Memory;
   /**
-   * 这个会话此刻正在合并（推过 merge_start、还没推 merge_end；定时的、立即合并的都算）；不在合并时没有这一项。
+   * 这个会话此刻正在合并（推过 merge_start、还没推 merge_end；定时的、手动的都算）；不在合并时没有这一项。
    * 刷新以后的页面靠它知道要等 merge_end
    */
   merging?: true;
@@ -1655,12 +1660,14 @@ export type MemoriesResponse = {
    * 满 backupDays 天的不给
    */
   backups: MemoryBackup[];
-  /** 每个会话最多几条（不算往事）、每条最多几个字（按码点数）、往事最多几个字、留底留几天 */
+  /** 列的是合并后的那份（ADR-0042），这时每一条带 origin：在哪个会话里新增的（会话 id） */
+  shared?: true;
+  /** 这一份最多几条（不算往事；合并后的那份另有上限）、每条最多几个字（按码点数）、往事最多几个字、留底留几天 */
   limits: { perConversation: number; maxChars: number; digestMaxChars: number; backupDays: number };
 };
 
 /**
- * 立即合并（POST /conversations/:id/memories/merge，请求体 {}）：对这个会话合并一次，规矩同定时的那次（同样按
+ * 手动合并（POST /conversations/:id/memories/merge，请求体 {}）：对这个会话合并一次，规矩同定时的那次（同样按
  * 14 天算，没有够格的记忆时不发请求），不看记忆的开关和定期合并的开关。马上回，不等合并做完：
  * - 202 MemoryMergeStartResponse：开始了。随即推 merge_start，做完推 merge_end（带结果）；没有够格的记忆时也是这样，
  *   merge_end 是 nothing、no-candidates；
@@ -1682,7 +1689,7 @@ export type MemoryMergeResult =
   | { result: 'failed'; reason: 'error' | 'exhausted' | 'conflict' | 'aborted' };
 
 /**
- * SSE 的 merge_start 事件：一个会话开始合并记忆。by 是谁发起的：panel 立即合并（接口回 202 的同时推），schedule
+ * SSE 的 merge_start 事件：一个会话开始合并往事。by 是谁发起的：panel 手动合并（接口回 202 的同时推），schedule
  * 每天的定时合并（取过快照、有够格的记忆才推；没有的会话不推）
  */
 export type MemoryMergeStartEvent = {
@@ -1725,7 +1732,7 @@ export type MemoryUndoResponse = { memories: Memory[] };
  *   「…无法撤销」，恢复时是「…无法恢复」）；
  * - backup-missing（404）：没有这条留底（别的会话的、满 backupDays 天的也算）；
  * - memory-missing（409）：更新的留底，那条记忆已经不在了（往事的，往事已经不在了）；
- * - merging（409）：立即合并时这个会话已经有一次合并在跑
+ * - merging（409）：手动合并时这个会话已经有一次合并在跑
  */
 export type MemoryErrorCode =
   | 'no-conversation'
@@ -1755,9 +1762,84 @@ export type MemoryEvent = { conversationId: string; count: number; shared?: true
 
 /**
  * SSE 的 memory_sharing 事件：哪些会话用合并后的那份变了（合并、撤销、owner 换了人，ADR-0042），不带内容。会话列表的
- * sharedMemory、memories 和开着的记忆列表都要重新取
+ * sharedMemory、memories，开着的记忆列表，合并的状态、工具发给模型的说明都要重新取
  */
 export type MemorySharingEvent = Record<string, never>;
+
+/**
+ * 几个会话的记忆合并成一份（ADR-0042）的接口。写的那两个要带上用户看到、核对过的是什么，和此刻的对不上就不做（409
+ * changed）：确认框开着时，别的标签页可能换了 owner、合并或撤销过。做成了推 memory_sharing 事件。
+ * - GET  /memory-sharing           MemorySharingResponse
+ * - GET  /memory-sharing/preview   MemorySharingPreview    现在合并会是什么数，不写库
+ * - POST /memory-sharing/join      MemorySharingResponse   合并一次，回合并以后的状态。请求体 MemorySharingJoinRequest
+ * - POST /memory-sharing/undo      MemorySharingResponse   撤销最近的那一次，回撤销以后的状态。请求体 MemorySharingUndoRequest
+ * 出错是 MemorySharingErrorResponse（有代号的那些），或 ErrorResponse（同记忆的接口）
+ */
+export type MemorySharingResponse = {
+  /** 此刻合并着时有；从来没有合并、都撤销了时没有 */
+  joined?: {
+    /** 最近一次合并的时间（ISO） */
+    at: string;
+    /** 合并了哪几处，各取把它带进来的那一次的数。原来的私聊不再使用时不列（owner 清空、换了人） */
+    places: MemorySharingPlace[];
+    /** 去掉内容相同的几条、合并后是几条，都是合并那一刻的。只合并过一次、places 的条数加得出这两个数时才有 */
+    duplicates?: number;
+    total?: number;
+    /**
+     * 最近的那一次还能撤销时有：id 是哪一次，撤销时带上；until 是最晚到什么时候（ISO）；private 是撤的只是私聊的合并，
+     * 撤完更早的那一次仍合并着
+     */
+    undo?: { id: number; until: string; private?: true };
+  };
+  /**
+   * 设置里填好的 owner，没有填写、不是用户 id 时没有。title 是私聊的名称，还没有私聊时没有。joined 是他的私聊在用合并后的
+   * 那份（还没有私聊时是建好以后就用）；合并着而它是 false 时，replaced 是以前合并时填过别的 owner（或者清空过又填回来），
+   * 没有是合并以后才填的
+   */
+  owner?: { userId: string; title?: string; joined: boolean; replaced?: true };
+  /** 现在不能合并的原因：memory-off 记忆的总开关关着，joined 没有要合并的（都合并了）。能合并时没有 */
+  blocked?: 'memory-off' | 'joined';
+};
+
+/** 合并了的一处，数都是合并那一刻的，只数普通记忆：私聊带对方的用户 id 和此刻的名称。没有会话参加的那一处不列 */
+export type MemorySharingPlace =
+  | {
+      place: 'private';
+      conversations: number;
+      memories: number;
+      userId: string;
+      title?: string;
+    }
+  | { place: 'web' | 'cli'; conversations: number; memories: number };
+
+/**
+ * 先算的结果。数只数普通记忆：各处的加上 existing（合并后的那份里原有的），减去 duplicates（内容相同去掉的），就是 total
+ */
+export type MemorySharingPreview = {
+  /**
+   * 设置里填好的 owner，给用户核对，没有填写时没有。title 是私聊的名称。chat 是有没有私聊：还没有时 places 里没有私聊那一处，
+   * 但合并以后他的私聊一建好就用这一份
+   */
+  owner?: { userId: string; title?: string; chat: boolean };
+  places: MemorySharingPlace[];
+  existing: number;
+  duplicates: number;
+  total: number;
+};
+
+/** 合并：owner 是先算的结果里 owner 的 userId，结果里没有 owner 时写 null。不能不写 */
+export type MemorySharingJoinRequest = { owner: string | null };
+
+/** 撤销：id 是状态里 joined.undo 的。不能不写 */
+export type MemorySharingUndoRequest = { id: number };
+
+/**
+ * 合并、撤销不成的代号（都是 409，什么都没变）：memory-off 总开关关着（先算、合并），joined 没有要合并的（先算、合并），
+ * none 没有能撤销的，changed 请求里带的和此刻的对不上（合并、撤销），expired 最近的那一次已满 backupDays 天
+ */
+export type MemorySharingErrorCode = 'memory-off' | 'joined' | 'none' | 'changed' | 'expired';
+
+export type MemorySharingErrorResponse = ErrorResponse & { code: MemorySharingErrorCode };
 
 // ─── 头像 ───────────────────────────────────────────────────────────────
 
@@ -1919,7 +2001,7 @@ export type ServerEvents = {
   memory: MemoryEvent;
   /** 哪些会话用合并后的那份记忆变了，见 MemorySharingEvent */
   memory_sharing: MemorySharingEvent;
-  /** 一个会话开始合并记忆（立即合并的、定时的），见 MemoryMergeStartEvent */
+  /** 一个会话开始合并往事（手动的、定时的），见 MemoryMergeStartEvent */
   merge_start: MemoryMergeStartEvent;
   /** 推过 merge_start 的那次合并做完了，带结果，见 MemoryMergeEndEvent */
   merge_end: MemoryMergeEndEvent;

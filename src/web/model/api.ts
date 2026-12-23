@@ -111,7 +111,7 @@ export interface Api {
   /** 恢复一条留底：出错代号 backup-missing、memory-missing、ref-taken、full */
   restoreMemory(convId: string, backupId: number): Promise<MemoryResponse>;
   /**
-   * 立即合并：马上回 202「已开始」，不等合并做完（做完由 merge_end 事件告知）；这个会话已经有一次在合并（定时的、别处点的）
+   * 合并往事：马上回 202「已开始」，不等合并做完（做完由 merge_end 事件告知）；这个会话已经有一次在合并（定时的、别处点的）
    * 回 409，出错代号 merging
    */
   mergeMemories(convId: string): Promise<MemoryMergeStartResponse>;

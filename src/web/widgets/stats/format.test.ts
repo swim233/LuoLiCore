@@ -84,7 +84,7 @@ describe('replyTimes：耗时的合计除成平均', () => {
 });
 
 describe('purposeRows：token 消耗分布', () => {
-  it('回复、摘要、整理记忆、描述图片、合并记忆、生成标题六行，占比是各自的输入加输出，加起来正好 100', () => {
+  it('回复、摘要、整理记忆、描述图片、合并往事、生成标题六行，占比是各自的输入加输出，加起来正好 100', () => {
     const rows = purposeRows({
       reply: { inputTokens: 150_201, outputTokens: 8_023 },
       summary: { inputTokens: 42_880, outputTokens: 1_610 },
@@ -98,7 +98,7 @@ describe('purposeRows：token 消耗分布', () => {
       '摘要',
       '整理记忆',
       '描述图片',
-      '合并记忆',
+      '合并往事',
       '生成标题',
     ]);
     expect(rows.map((r) => [r.input, r.output])).toEqual([
@@ -123,12 +123,12 @@ describe('purposeRows：token 消耗分布', () => {
       ['摘要', 90, 10],
       ['整理记忆', 0, 0],
       ['描述图片', 0, 0],
-      ['合并记忆', 0, 0],
+      ['合并往事', 0, 0],
       ['生成标题', 0, 0],
     ]);
     expect(rows[0]).toMatchObject({ hit: 250, miss: 80, out: 70, share: 80 });
   });
-  it('旧的核心服务没给描述图片、合并记忆、生成标题：这三行按 0 算，别的三种照旧', () => {
+  it('旧的核心服务没给描述图片、合并往事、生成标题：这三行按 0 算，别的三种照旧', () => {
     const rows = purposeRows({
       reply: { inputTokens: 90, outputTokens: 10 },
       summary: { inputTokens: 40, outputTokens: 10 },
@@ -139,7 +139,7 @@ describe('purposeRows：token 消耗分布', () => {
       ['摘要', 50],
       ['整理记忆', 50],
       ['描述图片', 0],
-      ['合并记忆', 0],
+      ['合并往事', 0],
       ['生成标题', 0],
     ]);
     expect(rows.map((r) => r.share)).toEqual([50, 25, 25, 0, 0, 0]);

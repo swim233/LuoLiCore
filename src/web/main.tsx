@@ -32,6 +32,7 @@ import './styles/log-parts.css';
 import './styles/jump-down.css';
 import './styles/sessions.css';
 import './styles/related.css';
+import './styles/memory-sharing.css';
 import './styles/error.css';
 import './styles/worker.css';
 import './lib/debug';

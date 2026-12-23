@@ -44,13 +44,21 @@ const builtins = {
   // 会话有记忆时，每次回复的请求末尾那一块（ADR-0019）：memories 是各条，count 是条数（只数普通的），digest 是往事
   // 那一行（填 memory-digest.md；没有往事时是空的，它独占一行时整行去掉）
   memory: { file: 'memory.md', required: ['memories'], optional: ['count', 'digest'] },
+  // 用合并后的那份记忆的会话（ADR-0042）的那一块，变量同上；groups 是群聊的记忆里和这个用户有关的，现在总是空的
+  memoryShared: {
+    file: 'memory-shared.md',
+    required: ['memories'],
+    optional: ['count', 'digest', 'groups'],
+  },
   // 记忆那一块里往事那一行（见 memory-merge.ts）：digest 是往事的内容
   memoryDigest: { file: 'memory-digest.md', required: ['digest'], optional: [] },
   // 记忆的开关关着、会话有记忆时，放在那一块的位置的说明（ADR-0019）
   memoryOff: { file: 'memory-off.md', required: [], optional: [] },
   // 切段时写摘要之前，整理记忆那次请求末尾的指令（ADR-0026）：scope 是和摘要相同的范围说明
   memoryCurate: { file: 'memory-curate.md', required: ['scope'], optional: [] },
-  // 合并记忆（见 memory-merge.ts）：另开的请求的 instructions，today 是今天、cutoff 是今天减 14 天（都写成
+  // 同上，用合并后的那份记忆的会话的（ADR-0042）
+  memoryCurateShared: { file: 'memory-curate-shared.md', required: ['scope'], optional: [] },
+  // 合并往事（见 memory-merge.ts）：另开的请求的 instructions，today 是今天、cutoff 是今天减 14 天（都写成
   // 「2026-12-19（周六）」）；请求里唯一的一条 user 消息，digest 是往事（没有时是「尚无」），memories 是各条
   memoryMerge: { file: 'memory-merge.md', required: ['today', 'cutoff'], optional: [] },
   memoryMergeInput: {
@@ -75,7 +83,7 @@ const builtins = {
 export type PromptVariables = { required: readonly string[]; optional: readonly string[] };
 
 /**
- * 一个提示词（ADR-0016、ADR-0019、ADR-0020、ADR-0026，图片的描述，合并记忆，worker，标题）：人设在最前，其余照上面的次序。id 是
+ * 一个提示词（ADR-0016、ADR-0019、ADR-0020、ADR-0026、ADR-0042，图片的描述，合并往事，worker，标题）：人设在最前，其余照上面的次序。id 是
  * 对外的叫法（人设是 persona，其余是文件名去掉 .md），key 是 PromptTexts 里的键，file 是内置目录（和覆盖目录）里的文件名。
  * 人设没有 variables：原样使用，不检查变量
  */

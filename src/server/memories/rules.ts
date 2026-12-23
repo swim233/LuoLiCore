@@ -24,7 +24,7 @@ export const countLimit = (shared: boolean): number =>
  */
 export const digestLimits = { maxChars: 1500 } as const;
 
-/** 合并记忆的工具：只在合并的请求里有，不在回复的工具清单里 */
+/** 合并往事的工具：只在合并的请求里有，不在回复的工具清单里 */
 export const mergeToolName = 'merge_memories';
 
 /**

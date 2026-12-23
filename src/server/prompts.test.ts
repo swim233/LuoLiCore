@@ -39,10 +39,12 @@ const builtin: Record<string, string> = {
   'summary-scope-recent.md': '假的范围：保留 {{keep}} 条',
   'tool-limit.md': '假的收尾提示',
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
+  'memory-shared.md': '假的合并后的记忆，{{count}} 条：\n{{memories}}',
   'memory-off.md': '假的记忆已关闭',
   'memory-curate.md': '假的整理记忆：{{scope}}',
+  'memory-curate-shared.md': '假的整理合并后的记忆：{{scope}}',
   'memory-digest.md': '假的往事：{{digest}}',
-  'memory-merge.md': '假的合并记忆：今天 {{today}}，早于 {{cutoff}}',
+  'memory-merge.md': '假的合并往事：今天 {{today}}，早于 {{cutoff}}',
   'memory-merge-input.md': '假的合并请求里的记忆：{{digest}}\n{{memories}}',
   'image-caption.md': '假的描述图片',
   'sticker-caption.md': '假的描述贴纸',
@@ -72,9 +74,11 @@ const ids = [
   'summary-scope-recent',
   'tool-limit',
   'memory',
+  'memory-shared',
   'memory-digest',
   'memory-off',
   'memory-curate',
+  'memory-curate-shared',
   'memory-merge',
   'memory-merge-input',
   'image-caption',
@@ -199,7 +203,7 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：二十八项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的六个（往事那一行紧跟记忆那一块，合并的两个在整理之后）之后是图片的描述的三个、worker 的两个，最后是标题的；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：三十项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的八个（用合并后的那份的紧跟在各自的后面，合并往事的两个在最后）之后是图片的描述的三个、worker 的两个，最后是标题的；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -240,7 +244,7 @@ describe('GET /api/prompts', () => {
     expect(prompts.find((item) => item.id === 'memory-merge')).toEqual({
       id: 'memory-merge',
       file: 'prompts/memory-merge.md',
-      text: '假的合并记忆：今天 {{today}}，早于 {{cutoff}}',
+      text: '假的合并往事：今天 {{today}}，早于 {{cutoff}}',
       variables: { required: ['today', 'cutoff'], optional: [] },
       modified: false,
       restorable: true,
@@ -442,7 +446,15 @@ describe('切段时整理记忆的两个提示词（ADR-0026）', () => {
       200,
     );
 
-    for (const id of ['memory-curate', 'summary-memory', 'summary']) {
+    // 用合并后的那份记忆的会话的两个（ADR-0042）
+    expect((await itemOf('memory-shared')).variables).toEqual({
+      required: ['memories'],
+      optional: ['count', 'digest', 'groups'],
+    });
+    expect((await itemOf('memory-curate-shared')).variables.required).toEqual(['scope']);
+    expect((await save('memory-curate-shared', '改过的整理：{{scope}}')).status).toBe(200);
+
+    for (const id of ['memory-curate', 'memory-curate-shared', 'summary-memory', 'summary']) {
       expect((await restore(id)).status).toBe(200);
       expect(await itemOf(id)).toMatchObject({ modified: false });
     }

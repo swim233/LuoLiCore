@@ -800,7 +800,7 @@ export async function testService({
       },
     });
   }
-  // 合并记忆（立即合并的接口用）：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
+  // 合并往事（面板手动合并的接口用）：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
   // 「现在」同记忆的服务。没给模型时合并以失败结束
   const mergeModel = models ?? (model ? () => model : undefined);
   const merging = createMemoryMerging({
@@ -934,7 +934,7 @@ export async function testService({
                     quotaRow: toolExtras!.quotaRow,
                     logger,
                   }),
-                descriptions: () =>
+                descriptions: async () =>
                   toolDescriptions({
                     reply: replyToolsFrom(
                       settings.current,
@@ -943,6 +943,9 @@ export async function testService({
                     )('web'),
                     installed: toolbox!.installed(),
                     catalog: toolbox!.catalog.tools,
+                    ...((await memories.shared.state()).joined
+                      ? { shared: toolbox!.catalog.sharedMemoryTools }
+                      : {}),
                   }),
                 monitorTasks: () => monitorTaskCounts(storage, logger),
               }
@@ -1009,6 +1012,8 @@ export async function testService({
     memories: {
       panel: memories.panel,
       merging,
+      sharing: memories.shared,
+      enabled: () => settings?.current.values().LUOLI_MEMORY ?? true,
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => leaving,
     },
@@ -1047,7 +1052,7 @@ export async function testService({
     tasks,
     /** 记忆的服务（经包过的存储） */
     memories,
-    /** 合并记忆（立即合并的接口用的那一个；测试结束时不用关） */
+    /** 合并往事（面板手动合并的接口用的那一个；测试结束时不用关） */
     merging,
     /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上） */
     avatars,

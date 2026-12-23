@@ -66,6 +66,7 @@ export function observeStorage(
     toolCalls: () => store.toolCalls(),
     memories: () => store.memories(),
     memoryDigest: () => store.memoryDigest(),
+    sharedMemory: () => store.sharedMemory(),
     async add(message, seq) {
       await store.add(message, seq);
       notify({ type: 'message', conversationId, messageId: message.id, edited: false });
@@ -149,7 +150,7 @@ export function observeStorage(
       return result;
     },
     pruneMemoryBackups: (before) => storage.pruneMemoryBackups(before),
-    // 合并记忆：写了才通知（冲突时什么都没写）
+    // 合并往事：写了才通知（冲突时什么都没写）
     async mergeMemories(merge) {
       const result = await storage.mergeMemories(merge);
       if ('merged' in result) {

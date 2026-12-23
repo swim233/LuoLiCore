@@ -40,7 +40,7 @@ import { createUndoTokens } from './undo.js';
  * - full：这个会话的记忆已经满了（新增时）；shared 时满的是合并后的那份，上限是它的（见 countLimit）；
  * - duplicate：已有内容相同的记忆（更新时是别的一条），ref 是它的编号（不带 `#`）；
  * - missing：这个会话没有这几条（认不出的编号也算），refs 是显示用的写法：认得出的是 `#` 加小写，
- *   认不出的是原来填的字（截到 20 个字符），按给的先后、不重复；
+ *   认不出的是原来填的字（截到 20 个字符），按给的先后、不重复；shared 时是合并后的那份里没有；
  * - reply-limit：这次改动会让这次回复改动的条数超过上限（只有洛璃在回复里的改动有）；
  * - date-mismatch：内容里成对的日期和星期对不上，mismatches 是对不上的那几对（洛璃的新增、更新查，整理、插件的新增
  *   也查，面板的不查；见 rules.ts 的 checksDates）
@@ -50,7 +50,7 @@ export type MemoryProblem =
   | { code: 'too-long'; chars: number; limit: number }
   | { code: 'full'; shared?: true }
   | { code: 'duplicate'; ref: string }
-  | { code: 'missing'; refs: string[] }
+  | { code: 'missing'; refs: string[]; shared?: true }
   | { code: 'reply-limit' }
   | { code: 'date-mismatch'; mismatches: DateMismatch[] };
 
@@ -211,7 +211,7 @@ export type MemoryService = {
    */
   plugin(name: string): Pick<MemoryEditor, 'add'>;
   /**
-   * 合并记忆（定时的和立即合并的都是）：replyId 是这次合并的 id（只进日志）。signal 是这次工具调用的中止信号：
+   * 合并往事（定时的和手动的都是）：replyId 是这次合并的 id（只进日志）。signal 是这次工具调用的中止信号：
    * 排队期间已经中止的不再做（抛出中止的原因）
    */
   merge(run: { replyId: string; signal?: AbortSignal }): MemoryMerger;
@@ -299,6 +299,8 @@ export function createMemoryService({
     | 'joinMemories'
     | 'undoMemoryJoin'
     | 'leaveSharedMemory'
+    | 'findConversation'
+    | 'overview'
   >;
   logger: Logger;
   /** 现在（新增、改动、留底的时间，留底满没满 backupDays 天，撤销的凭据过没过期）；测试里换掉 */
@@ -313,6 +315,8 @@ export function createMemoryService({
   const shared = createSharedMemories({ storage, queue, undoTokens, owner, logger, now });
   const full = (share: number | undefined): MemoryProblem =>
     share === undefined ? { code: 'full' } : { code: 'full', shared: true };
+  const missing = (refs: string[], share: number | undefined): MemoryProblem =>
+    share === undefined ? { code: 'missing', refs } : { code: 'missing', refs, shared: true };
 
   // 洛璃一次回复里改动了几条，每次回复各记各的
   const spent = createReplyRecords(() => ({ count: 0 }), active);
@@ -380,7 +384,12 @@ export function createMemoryService({
         return { ok: true as const, memory };
       },
 
-      async update(conversationId: string, refText: string, text: string) {
+      async update(
+        conversationId: string,
+        refText: string,
+        text: string,
+        share: number | undefined,
+      ) {
         const tidy = tidyContent(text);
         if (!tidy.ok) return tidy;
         const wrongDates = datesOf(tidy.content);
@@ -388,8 +397,7 @@ export function createMemoryService({
         const ref = parseRef(refText);
         const memories = await storage.listMemories(conversationId);
         const target = memories.find((memory) => memory.ref === ref);
-        if (ref === undefined || !target)
-          return fail({ code: 'missing', refs: [refLabel(refText)] });
+        if (ref === undefined || !target) return fail(missing([refLabel(refText)], share));
         const same = memories.find(
           (memory) => memory.ref !== ref && memory.content === tidy.content,
         );
@@ -403,12 +411,12 @@ export function createMemoryService({
           backup,
           at: now().toISOString(),
         });
-        if (!memory) return fail({ code: 'missing', refs: [formatRef(ref)] });
+        if (!memory) return fail(missing([formatRef(ref)], share));
         done(conversationId, 'memory.updated', 1);
         return { ok: true as const, memory };
       },
 
-      async delete(conversationId: string, refTexts: readonly string[]) {
+      async delete(conversationId: string, refTexts: readonly string[], share: number | undefined) {
         // 重复的编号算一个（`#A3F9C2` 和 `a3f9c2` 是同一个）；认不出的按显示的写法去重
         const wanted = new Map<string, string | undefined>();
         for (const text of refTexts) {
@@ -419,10 +427,10 @@ export function createMemoryService({
         const present = new Set(
           (await storage.listMemories(conversationId)).map((memory) => memory.ref),
         );
-        const missing = [...wanted]
+        const unknown = [...wanted]
           .filter(([, ref]) => ref === undefined || !present.has(ref))
           .map(([label]) => label);
-        if (missing.length > 0) return fail({ code: 'missing', refs: missing });
+        if (unknown.length > 0) return fail(missing(unknown, share));
         const refs = [...wanted.values()] as string[];
         if (exceeds(conversationId, refs.length)) return fail({ code: 'reply-limit' });
         const result = await storage.deleteMemories({
@@ -433,7 +441,7 @@ export function createMemoryService({
           at: now().toISOString(),
         });
         if ('missing' in result) {
-          return fail({ code: 'missing', refs: result.missing.map(formatRef) });
+          return fail(missing(result.missing.map(formatRef), share));
         }
         done(conversationId, 'memory.deleted', result.deleted.length);
         return { ok: true as const, deleted: result.deleted };
@@ -444,9 +452,9 @@ export function createMemoryService({
       add: (conversationId, text) =>
         queued(conversationId, (share) => now_.add(conversationId, text, share)),
       update: (conversationId, refText, text) =>
-        queued(conversationId, () => now_.update(conversationId, refText, text)),
+        queued(conversationId, (share) => now_.update(conversationId, refText, text, share)),
       delete: (conversationId, refTexts) =>
-        queued(conversationId, () => now_.delete(conversationId, refTexts)),
+        queued(conversationId, (share) => now_.delete(conversationId, refTexts, share)),
     };
     return { edits, now: now_, queued };
   }
@@ -466,9 +474,9 @@ export function createMemoryService({
     add: panelEdits.edits.add,
 
     update: (conversationId, refText, text) =>
-      queue.run(conversationId, async () => {
+      queue.run(conversationId, async (share) => {
         const digest = await digestFor(conversationId, refText);
-        if (!digest) return panelEdits.now.update(conversationId, refText, text);
+        if (!digest) return panelEdits.now.update(conversationId, refText, text, share);
         const tidy = tidyContent(text, digestLimits.maxChars);
         if (!tidy.ok) return tidy;
         const memory = await storage.updateMemory({
@@ -480,10 +488,7 @@ export function createMemoryService({
           at: now().toISOString(),
         });
         if (!memory) {
-          return {
-            ok: false,
-            problem: { code: 'missing', refs: [formatRef(digest.ref)] },
-          } as const;
+          return { ok: false, problem: missing([formatRef(digest.ref)], share) } as const;
         }
         logger.info({ conversationId, by: 'panel', count: 1, digest: true }, 'memory.updated');
         return { ok: true, memory };
@@ -513,7 +518,7 @@ export function createMemoryService({
           logger.info({ conversationId, by: 'panel', count: 1, digest: true }, 'memory.deleted');
           return { ok: true, deleted: result.deleted, undo: await issue(result.deleted) };
         }
-        const deleted = await panelEdits.now.delete(conversationId, refs);
+        const deleted = await panelEdits.now.delete(conversationId, refs, share);
         if (!deleted.ok) return deleted;
         return { ...deleted, undo: await issue(deleted.deleted) };
       }),
@@ -588,7 +593,7 @@ export function createMemoryService({
   };
 
   /**
-   * 合并记忆：快照和交改动都排进这个会话的那一串（同洛璃的工具），交改动时先核对快照、再检查、再写，见
+   * 合并往事：快照和交改动都排进这个会话的那一串（同洛璃的工具），交改动时先核对快照、再检查、再写，见
    * MemoryMerger。写的日志一行 memory.merged（往事变没变、更新、删除几条，合并的 id），不记内容、编号
    */
   function merger(run: { replyId: string; signal?: AbortSignal }): MemoryMerger {

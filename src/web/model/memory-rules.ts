@@ -17,6 +17,8 @@ export interface MemoryLimits {
   maxChars: number;
   digestMaxChars: number;
   backupDays: number;
+  /** 这一份是合并后的那份（ADR-0042） */
+  shared?: true;
 }
 
 /** 还没取到接口给的上限时先用的（和核心服务的 memoryLimits、digestLimits、backupDays 一致；取到以后以接口的为准） */
@@ -166,6 +168,10 @@ export type MemoryOp = 'add' | 'update' | 'delete' | 'clear' | 'undo' | 'restore
 type MemoryFailure = Pick<MemoryErrorResponse, 'error'> &
   Partial<Pick<MemoryErrorResponse, 'code' | 'chars' | 'ref'>>;
 
+/** 已满那句话的开头：合并后的那份不是「此会话的」 */
+export const fullText = (limits: Pick<MemoryLimits, 'shared'>): string =>
+  limits.shared ? '记忆已达上限' : '此会话的记忆已达上限';
+
 /**
  * 接口给的代号换成面板自己的字；不认得的代号显示接口给的那一句。
  * 「已达上限」按操作换字（新增、恢复、撤销各一句）；编号被占用按撤销、恢复各一句
@@ -178,9 +184,9 @@ export function problemText(op: MemoryOp, f: MemoryFailure, limits: MemoryLimits
     case 'too-long':
       return `记忆内容超过 ${limits.maxChars} 字`;
     case 'full':
-      if (op === 'restore') return `此会话的记忆已达上限（${n} 条），请先删除几条`;
+      if (op === 'restore') return `${fullText(limits)}（${n} 条），请先删除几条`;
       if (op === 'undo') return `撤销后将超过上限（${n} 条），请先删除几条`;
-      return `此会话的记忆已达上限（${n} 条）`;
+      return `${fullText(limits)}（${n} 条）`;
     case 'duplicate':
       return f.ref ? `已有内容相同的记忆 ${refText(f.ref)}` : '已有内容相同的记忆';
     case 'missing':
@@ -196,7 +202,7 @@ export function problemText(op: MemoryOp, f: MemoryFailure, limits: MemoryLimits
     case 'no-conversation':
       return '此会话已不存在';
     case 'merging':
-      return '正在合并，请稍后';
+      return '正在合并往事，请稍后';
     default:
       return f.error;
   }
@@ -211,7 +217,7 @@ export function failedText(op: MemoryOp): string {
     clear: '未清空',
     undo: '未撤销',
     restore: '未恢复',
-    merge: '未合并',
+    merge: '未合并往事',
   };
   return `${verb[op]}：核心服务未响应`;
 }
@@ -235,16 +241,16 @@ export const clearDescription = (n: number, digest = false): string =>
       ? `共 ${n} 条记忆和往事。清空后数秒内可以撤销。`
       : '仅有往事。清空后数秒内可以撤销。';
 
-/* ---------- 立即合并 ---------- */
+/* ---------- 合并往事 ---------- */
 
-export const MERGE_LABEL = '立即合并';
+export const MERGE_LABEL = '合并往事';
 export const MERGING_LABEL = '合并中…';
-const NOTHING_TO_MERGE = '无需合并';
-const MERGE_FAILED = '合并失败';
+const NOTHING_TO_MERGE = '无需合并往事';
+const MERGE_FAILED = '合并往事失败';
 
 /**
- * 立即合并做完以后的提示：「已合并：往事已更新，更新 2 条、删除 5 条」。往事没变时去掉「往事已更新，」，为 0 的项省掉；
- * 三样都是 0 的合并不会出现（那是「无需合并」），万一来了也按「无需合并」说
+ * 合并往事做完以后的提示：「合并往事完成：往事已更新，更新 2 条、删除 5 条」。往事没变时去掉「往事已更新，」，为 0 的项省掉；
+ * 三样都是 0 的不会出现（那是「无需合并往事」），万一来了也按「无需合并往事」说
  */
 export function mergedToast(r: { digest: boolean; updated: number; deleted: number }): string {
   const counts = [
@@ -252,7 +258,7 @@ export function mergedToast(r: { digest: boolean; updated: number; deleted: numb
     ...(r.deleted > 0 ? [`删除 ${r.deleted} 条`] : []),
   ].join('、');
   const parts = [...(r.digest ? ['往事已更新'] : []), ...(counts ? [counts] : [])];
-  return parts.length ? `已合并：${parts.join('，')}` : NOTHING_TO_MERGE;
+  return parts.length ? `合并往事完成：${parts.join('，')}` : NOTHING_TO_MERGE;
 }
 
 /**
@@ -268,6 +274,18 @@ export function mergeEndToast(r: MemoryMergeResult): { text: string; danger: boo
     case 'failed':
       return { text: MERGE_FAILED, danger: true };
   }
+}
+
+/* ---------- 合并后的那份（ADR-0042） ---------- */
+
+export const sharedClearTitle = '清空合并后的全部记忆？';
+/** 清空合并后那份的确认框（withPrivate：所有者的私聊在用这一份） */
+export function sharedClearDescription(n: number, digest: boolean, withPrivate: boolean): string {
+  const what = !digest ? `共 ${n} 条。` : n > 0 ? `共 ${n} 条记忆和往事。` : '仅有往事。';
+  const who = withPrivate
+    ? '私聊、网页与 CLI 会话均受影响，群聊的记忆不受影响。'
+    : '网页与 CLI 会话均受影响。';
+  return `${what}${who}清空后数秒内可撤销。`;
 }
 
 /* ---------- 开关、矮的窗口 ---------- */

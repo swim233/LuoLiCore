@@ -196,7 +196,7 @@ describe('全部接口挡在登录后', () => {
     ['GET', '/api/conversations/c1/card'],
     ['GET', '/api/prompts'],
     ['GET', '/api/conversations/c1/memories'],
-    // 立即合并记忆（ADR-0035）
+    // 手动合并往事（ADR-0035）
     ['POST', '/api/conversations/c1/memories/merge', { headers: json, body: '{}' }],
     ['POST', '/api/commands/ping', { headers: json, body: '{}' }],
     ['POST', '/api/conversations/c1/compact', { headers: json, body: '{}' }],

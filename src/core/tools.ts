@@ -37,7 +37,7 @@ export type ToolContext<ENV extends string = string> = {
   toolCallId?: string;
   /**
    * 这次调用在哪种请求里（ADR-0026）：reply 是回复，curate 是切段时写摘要之前的那次整理记忆（replyId 是这次整理
-   * 的 id，triggers 是空的），merge 是合并记忆（replyId 是这次合并的 id，triggers 是空的，会话没有名称），worker 是
+   * 的 id，triggers 是空的），merge 是合并往事（replyId 是这次合并的 id，triggers 是空的，会话没有名称），worker 是
    * 一个 worker（replyId、会话、triggers 都是派它的那次回复的，见 worker.ts）。核心执行工具时总是给；测试里自己拼的
    * 上下文可以没有
    */

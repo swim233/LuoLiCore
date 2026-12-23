@@ -72,7 +72,7 @@ export function memoryFrom(row: Record<string, unknown>): Memory {
 }
 
 /**
- * 合并记忆写之前的核对（见 MemoryMerge 的 expected）：此刻的样子和快照里的是不是同一个版本。编号、内容、两个时间、
+ * 合并往事写之前的核对（见 MemoryMerge 的 expected）：此刻的样子和快照里的是不是同一个版本。编号、内容、两个时间、
  * 是谁写的、谁最后改的、是不是往事都相同才算；两边都没有也算
  */
 export function sameMemory(now: Memory | undefined, then: Memory | undefined): boolean {

@@ -36,7 +36,7 @@ import type {
      conv:remove    会话没了（开发模式的演示里换成无网页对话的数据；断线重连后对账，发现服务里已经没有这个会话）
      unread         一个会话的未读数变了
      memory:update  一个会话的记忆条数变了
-     memory:merged  memory.ts 发：本页点的立即合并做完了（merge_end 到了）；定时的合并、别处点的不发
+     memory:merged  memory.ts 发：本页点的合并往事做完了（merge_end 到了）；定时的合并、别处点的不发
      conv:messages  某个会话已取到的消息、段或加载状态变了
      today:update   数据统计有了新数据
      history:update 过去各天的汇总取到了、取失败了

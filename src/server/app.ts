@@ -20,6 +20,7 @@ import type { Events } from './events.js';
 import { logRoutes } from './logs/api.js';
 import type { LogSource } from './logs/read.js';
 import { memoryRoutes, type MemoriesApi } from './memories/api.js';
+import { memorySharingRoutes } from './memories/sharing-api.js';
 import { webPages } from './pages.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import { commandRoutes } from './plugin-host/routes.js';
@@ -40,7 +41,7 @@ import type { Views } from './views.js';
  * - 会话、消息、已读、数据统计、文件：见 api.ts；
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；worker 的详情、中止：workerRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
- * - 记忆：见 memories/api.ts；
+ * - 记忆：见 memories/api.ts；合并记忆、撤销：见 memories/sharing-api.ts；
  * - 读日志：见 logs/api.ts；
  * - 插件的指令（CLI 用）：见 plugin-host/routes.ts；
  * - /api/ 下其余的路径：404 与 JSON；
@@ -124,7 +125,10 @@ export function createApp({
   if (fileStore) app.route('/api', uploadRoutes({ fileStore, logger }));
   if (settings) app.route('/api', settingsRoutes(settings, logger));
   if (prompts) app.route('/api', promptRoutes(prompts, logger));
-  if (memories) app.route('/api', memoryRoutes(memories));
+  if (memories) {
+    app.route('/api', memoryRoutes(memories));
+    app.route('/api', memorySharingRoutes(memories));
+  }
   if (logs) app.route('/api', logRoutes(logs));
   if (commands) app.route('/api', commandRoutes(commands));
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));

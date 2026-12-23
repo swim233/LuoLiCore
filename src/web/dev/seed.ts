@@ -1423,7 +1423,7 @@ function seedNormal() {
       cache_read_tokens: 0,
       output_tokens: 140 + i * 18,
     });
-  // 合并记忆也是模型调用（每天 04:00 对有久远记忆的会话各发一次请求）：token 按用途里有它，回复数不算
+  // 合并往事也是模型调用（每天 04:00 对有久远记忆的会话各发一次请求）：token 按用途里有它，回复数不算
   for (let i = 0; i < 2; i++)
     server.addCall({
       conversation_id: i === 0 ? book : 'c-long',

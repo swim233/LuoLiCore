@@ -1140,7 +1140,7 @@ describe('今天的汇总', () => {
     await store.recordCall(
       call({ startedAt: '2026-11-08T03:50:00.000Z', outcome: 'aborted', ...tokens(10, 4, 1) }),
     );
-    // 没有回复的钟点也有 token：0 点整合并记忆，23 点整理记忆、描述图片
+    // 没有回复的钟点也有 token：0 点整合并往事，23 点整理记忆、描述图片
     await store.recordCall(
       call({ purpose: 'merge', startedAt: '2026-11-07T18:30:00.000Z', ...tokens(900, 0, 120) }),
     );

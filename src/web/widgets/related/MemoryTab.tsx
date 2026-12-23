@@ -4,10 +4,16 @@ import { Input, Textarea } from '@luoli/ui/forms';
 import { IconEdit, IconTrash } from '@luoli/ui/icons';
 import { ConfirmDialog } from '@luoli/ui/overlay';
 import type { Memory, MemoryBackup } from '../../../server/types';
+import { focusWhenShown } from '../../components/focus-when-shown';
+import { KindTag } from '../../components/ConvName';
+import { Unbroken } from '../../components/Unbroken';
 import { escHooks } from '../../lib/dev-slot';
+import { convNameOf } from '../../model/conv-kind';
+import { db } from '../../model/db';
 import { useLinkPhase } from '../../model/link';
 import {
   addMemory,
+  listKey,
   opKey,
   retryMemories,
   setAddDraft,
@@ -35,13 +41,20 @@ import {
   clearTitle,
   countText,
   currentOf,
+  fullText,
   labelOf,
   maxCharsOf,
   memoryOn,
   refText,
   sameContent,
+  sharedClearDescription,
+  sharedClearTitle,
 } from '../../model/memory-rules';
+import { useSharing, watchSharing } from '../../model/memory-sharing';
+import { placesText } from '../../model/memory-sharing-rules';
 import { useSettings } from '../../model/settings';
+import { openDetail, viewGroup } from '../../model/settings-nav';
+import { openFull } from '../../state/actions';
 import { useAssistantName } from '../../model/who';
 import { GHOST_MS, addGhost, dropGhost, placeGhosts, pruneGhosts } from './ghost-rules';
 import type { Ghost } from './ghost-rules';
@@ -53,7 +66,7 @@ import {
   restoreBackup,
 } from './memory-actions';
 
-/* 右栏「记忆」页的整套（ADR-0019）：条数和「立即合并」「清空」、分段选择（「记忆」「最近的改动」）、能滚的列表、底部的新增，竖着排；样式在 styles/related.css。
+/* 右栏「记忆」页的整套（ADR-0019）：条数和「合并往事」「清空」、分段选择（「记忆」「最近的改动」）、能滚的列表、底部的新增，竖着排；样式在 styles/related.css。
    - 数据和操作在 model/memory.ts：这一页开着时取列表、洛璃改了以后跟着变；这里只管画和把按键交给它；
    - 一条（库的 Row）：编号、内容、小字（谁写的、什么时候、改过的写谁什么时候更新）；右边「修改」「删除」两个淡淡的图标钮一直在；
    - 往事（合并成的较早事件的概要，每个会话至多一条）排在列表最上面，样子同别的条，编号的位置写「往事」，修改、删除、撤销都一样，字数上限另算；「清空」连它一起清；
@@ -61,7 +74,7 @@ import {
      失焦不保存也不放弃；同时只改一条，换到别的条时这一条的草稿留着；
    - 删除：马上删（提示条带「撤销」）；这一行变成同样高的一行淡淡的「已删除 #编号」，留到鼠标移开它或过了 4 秒（ghost-rules.ts），连着删几条手不用挪；
    - 开关关着（设置里的 LUOLI_MEMORY）时顶上一条提示，记忆照常能看、能改；连不上核心服务时按钮不能点，已有的内容留着（连接的状态顶栏说过了，这里不再写）；
-   - 「立即合并」：点了发请求，核心服务马上回「已开始」，之后按钮写「合并中…」（以核心服务说的「正在合并」为准，含定时的合并；按会话记着，关掉再开还在），
+   - 「合并往事」：点了发请求，核心服务马上回「已开始」，之后按钮写「合并中…」（以核心服务说的「正在合并」为准，含定时的合并；按会话记着，关掉再开还在），
      结果由 merge_end 事件告知，本页点的那一次才有底部的提示条；列表靠洛璃服务推的 memory 事件刷新；
    - 清空前的确认框、「撤销」的提示条在页面之上（确认框是模态的，提示条在页面底部）。 */
 
@@ -106,7 +119,9 @@ function Id({ m }: { m: Pick<Memory, 'ref' | 'digest'> }) {
 /* ---------- 一条的修改 ---------- */
 function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boolean }) {
   const draft = useMemory((s) => s.editDrafts[convId]?.[m.ref]);
-  const maxChars = useMemory((s) => maxCharsOf(m, s.lists[convId]?.limits ?? DEFAULT_LIMITS));
+  const maxChars = useMemory((s) =>
+    maxCharsOf(m, s.lists[listKey(s, convId)]?.limits ?? DEFAULT_LIMITS),
+  );
   const failure = useMemory((s) => s.errors[opKey(convId, 'update', m.ref)]);
   const busy = useMemory((s) => !!s.busy[opKey(convId, 'update', m.ref)]);
   const text = draft ?? m.content;
@@ -191,6 +206,25 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
   );
 }
 
+/* ---------- 小字后面接在哪个会话里新增的 ---------- */
+function Origin({ text, origin, convId }: { text: string; origin: string; convId: string }) {
+  if (origin === convId) return <>{`${text} · 此会话`}</>;
+  const conv = db.conv(origin);
+  if (!conv) return <>{text}</>;
+  const name = convNameOf(conv.title, conv.kind);
+  return (
+    <span className="ms-sub">
+      <span className="ms-by">{text} ·</span>
+      <span className="ms-from">
+        <KindTag kind={conv.kind} title={conv.title} />
+        <span className="ms-name" title={name}>
+          {name}
+        </span>
+      </span>
+    </span>
+  );
+}
+
 /* ---------- 一条 ---------- */
 function MemRow({
   convId,
@@ -204,6 +238,8 @@ function MemRow({
   onDelete: (m: Memory, row: HTMLElement) => void;
 }) {
   const assistant = useAssistantName();
+  /* 合并后的那份里，每条写明在哪个会话里新增的（往事不写） */
+  const shared = useMemory((s) => !!s.shared[convId]);
   const busy = useMemory(
     (s) => !!s.busy[opKey(convId, 'delete', m.ref)] || !!s.busy[opKey(convId, 'update', m.ref)],
   );
@@ -221,7 +257,13 @@ function MemRow({
       aria-busy={busy || undefined}
       lead={<Id m={m} />}
       title={m.content}
-      sub={byline(m, assistant)}
+      sub={
+        shared && !m.digest && m.origin ? (
+          <Origin text={byline(m, assistant)} origin={m.origin} convId={convId} />
+        ) : (
+          byline(m, assistant)
+        )
+      }
       actions={
         <>
           <IconButton
@@ -498,7 +540,7 @@ function Add({
           disabled={full}
           readOnly={busy}
           invalid={!!problem}
-          placeholder={full ? '此会话的记忆已达上限' : '手写一条新的记忆'}
+          placeholder={full ? fullText(list.limits) : '手写一条新的记忆'}
           aria-label="新增记忆"
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -528,10 +570,29 @@ function Add({
   );
 }
 
+/** 「前往设置」：设置 → 工具与服务 → 记忆 */
+function goSharing() {
+  viewGroup('tools');
+  openDetail({ t: 'tool', id: 'memory' });
+  openFull('settings');
+  // 落到「合并」一节的钮上；钮不能点或没有时落到这一栏能聚焦的第一处。状态取到以前两样都还没有
+  focusWhenShown(() => {
+    const section = document.querySelector('.ms-root');
+    if (!section?.querySelector('.set-rows, .ms-failed')) return null;
+    const usable = 'button:not(:disabled), input:not(:disabled), [tabindex="0"]';
+    return (
+      section.querySelector<HTMLElement>('.set-rows button:not(:disabled)') ??
+      section.closest('[aria-label="详情"]')?.querySelector<HTMLElement>(usable)
+    );
+  });
+}
+
 /* ---------- 这一页 ---------- */
 export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
-  const list = useMemory((s) => s.lists[convId]);
+  const key = useMemory((s) => listKey(s, convId));
+  const list = useMemory((s) => s.lists[key]);
   const editing = useMemory((s) => s.editing[convId]);
+  const sharingStatus = useSharing((s) => s.status);
   const settings = useSettings();
   const down = useLinkPhase() === 'down';
   const assistant = useAssistantName();
@@ -541,11 +602,24 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
   const count = list?.memories.length ?? 0;
   const hasDigest = !!list?.digest;
   // 在合并：核心服务说的（含定时的合并），或者本页的请求在路上
-  const merging = useMemory((s) => !!s.merging[convId] || !!s.busy[opKey(convId, 'merge')]);
+  const merging = useMemory(
+    (s) => !!s.merging[listKey(s, convId)] || !!s.busy[opKey(convId, 'merge')],
+  );
+  const shared = !!list?.limits.shared;
+  const withPrivate = !!sharingStatus?.owner?.joined;
+  /* 主用户自己的会话（网页、CLI、所有者的私聊）还没合并时提示一句 */
+  const conv = db.conv(convId);
+  const mainUser =
+    !!sharingStatus &&
+    !!conv &&
+    (conv.kind === 'web' ||
+      conv.kind === 'cli' ||
+      (conv.kind === 'private' && conv.platformConversationId === sharingStatus.owner?.userId));
   /* 确认框里的话按问的那一刻的样子写（框收起的动画里别跟着变） */
-  const lastAsk = useRef({ count: 0, digest: false });
-  if (asking) lastAsk.current = { count, digest: hasDigest };
+  const lastAsk = useRef({ count: 0, digest: false, shared: false, withPrivate: false });
+  if (asking) lastAsk.current = { count, digest: hasDigest, shared, withPrivate };
   useEffect(() => watchMemories(convId), [convId]);
+  useEffect(() => watchSharing(), [convId]);
   /* 离开「最近的改动」（切回去、这一页关了）把没成功的恢复的原因清掉 */
   const backupIds = useRef<number[]>([]);
   backupIds.current = list?.backups.map((b) => b.id) ?? [];
@@ -571,7 +645,12 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
       <div className="rl-top">
         {ready && (
           <>
-            <span className="rl-count">{countText(count, list.limits.perConversation)}</span>
+            <span className="rl-count">
+              {countText(count, list.limits.perConversation)}
+              {shared && sharingStatus?.joined && (
+                <span className="ms-shared">{placesText(sharingStatus)} 已合并</span>
+              )}
+            </span>
             <div className="rl-top-acts">
               {/* 合并中和连不上核心服务一样：样子同禁用、焦点留着、点了不起作用（原生 disabled 会让带着焦点的钮丢焦点） */}
               <Button
@@ -616,9 +695,19 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
           {OFF_NOTICE}
         </Notice>
       )}
+      {mainUser && !sharingStatus.joined && (
+        <Notice role="status" className="rl-note">
+          <span className="ms-hint">
+            各会话的记忆尚未合并
+            <Button size="xs" onClick={goSharing}>
+              前往设置
+            </Button>
+          </span>
+        </Notice>
+      )}
       {ready ? (
         <Rows
-          key={'rows-' + convId}
+          key={'rows-' + key}
           convId={convId}
           list={list}
           view={view}
@@ -669,8 +758,20 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
         onOpenChange={(o) => {
           if (!o) setAsking(false);
         }}
-        title={clearTitle}
-        description={clearDescription(lastAsk.current.count, lastAsk.current.digest)}
+        title={lastAsk.current.shared ? sharedClearTitle : clearTitle}
+        description={
+          lastAsk.current.shared ? (
+            <Unbroken
+              text={sharedClearDescription(
+                lastAsk.current.count,
+                lastAsk.current.digest,
+                lastAsk.current.withPrivate,
+              )}
+            />
+          ) : (
+            clearDescription(lastAsk.current.count, lastAsk.current.digest)
+          )
+        }
         confirmLabel="清空"
         cancelLabel="返回"
         tone="danger"

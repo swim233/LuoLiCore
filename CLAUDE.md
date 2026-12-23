@@ -18,7 +18,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `plugins.md`：插件。
   - `monitors.md`：外部服务、监听任务与引擎、「自行决定」。
   - `settings.md`：设置，插件的凭据与设置项，在线搜索，日志页。
-  - `memory.md`：记忆，合并成往事。
+  - `memory.md`：记忆，合并成往事，所有者的几个会话合并成一份。
   - `usage-curate.md`：`/usage`、切段时整理记忆、摘要请求命中缓存。
   - `history.md`：检索历史消息。
   - `send-files.md`：发送文件。

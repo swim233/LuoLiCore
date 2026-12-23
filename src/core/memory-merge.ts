@@ -30,7 +30,7 @@ import {
   type InstalledTool,
 } from './tools.js';
 
-// 合并记忆：把一个会话里久远的事件类记忆合并成一段「往事」（每个会话至多一条，见 Memory 的 digest）。这里只管拼请求、
+// 合并往事：把一个会话里久远的事件类记忆合并成一段「往事」（每个会话至多一条，见 Memory 的 digest）。这里只管拼请求、
 // 调模型、记账；合并什么、怎么检查、怎么写都在调用方给的工具里（核心服务的 merge_memories），核心不认识它。
 //
 // 另开的一次模型调用：instructions 是合并的指令（prompts/memory-merge.md，今天和 cutoff 写成「2026-12-19（周六）」），
@@ -181,7 +181,7 @@ export async function runMemoryMerge({
 
   // 整次的时限：到时中止请求和执行中的工具，按超时算
   const deadline = new AbortController();
-  const deadlineText = `合并记忆超过 ${timeoutMs / 1000} 秒的时限`;
+  const deadlineText = `合并往事超过 ${timeoutMs / 1000} 秒的时限`;
   const timer = setTimeout(() => deadline.abort(), timeoutMs);
   // 等首段超时由这个控制器中止
   const firstChunk = new AbortController();
@@ -276,7 +276,7 @@ export async function runMemoryMerge({
     });
     await drainStream(result.stream.pipeThrough(toolCalls.stream), () =>
       abortSignal?.aborted
-        ? new DOMException('合并记忆被中止', 'AbortError')
+        ? new DOMException('合并往事被中止', 'AbortError')
         : new DOMException(timeoutText(tracker.attemptHasOutput()), 'TimeoutError'),
     );
     const [total, steps] = await Promise.all([result.totalUsage, result.steps]);

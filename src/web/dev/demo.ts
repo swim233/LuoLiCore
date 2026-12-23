@@ -18,6 +18,7 @@ import { mockLive, mockStatus } from './mock-live';
 import { mockServer as server } from './mock-server';
 import { mockSource } from './mock-source';
 import { DEMO_ADDS } from './mock-memory';
+import { sharingKey } from './mock-sharing';
 import { PEOPLE, UIDS, imgPart, loadData } from './seed';
 import { WEB_AUTHOR, devUi } from './demo-state';
 import type { Dataset } from './demo-state';
@@ -249,11 +250,14 @@ export const ACTIONS: Record<string, () => void> = {
   /* 记忆（ADR-0019）：洛璃改了当前会话的记忆，开着的弹出框跟着变（推 memory 事件、重新取）；当前会话是会话部件里选中的那个，没有就读书会 */
   'memory-add'() {
     const id = memoryConv();
-    const m = server.memoryMock.assistantAdd(id, DEMO_ADDS[memoryAdds++ % DEMO_ADDS.length]!);
+    const m = server.memoryMock.assistantAdd(
+      sharingKey(id),
+      DEMO_ADDS[memoryAdds++ % DEMO_ADDS.length]!,
+    );
     toast(m ? `洛璃新增了记忆 #${m.ref}` : '没有新增：已满、内容重复或没有这个会话');
   },
   'memory-fill'() {
-    server.memoryMock.fill(memoryConv());
+    server.memoryMock.fill(sharingKey(memoryConv()));
     toast('已加到满 100 条');
   },
 };
