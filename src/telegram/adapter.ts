@@ -3,7 +3,7 @@ import {
   type TelegramAdapterConfig,
   type TelegramUpdate,
 } from '@chat-adapter/telegram';
-import type { Logger as ChatLogger, WebhookOptions } from 'chat';
+import type { ChatInstance, Logger as ChatLogger, WebhookOptions } from 'chat';
 import type { Logger } from '../core/index.js';
 import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
 import { chatPhotoOf, profilePhotoOf, type AvatarSubject, type FetchedAvatar } from './avatars.js';
@@ -78,6 +78,10 @@ import {
  *   同样接管：getFile 再 GET 文件，最多 25 MB（基类的 TELEGRAM_FILE_LIMIT），出错的说法照基类。
  *   依赖 4.43.0 的 telegramFetch、downloadFile 的写法，apiBaseUrl、staticBotToken、resolveBotToken、
  *   throwTelegramApiError、isAbortError，以及 throwTelegramApiError 对 500、404 抛的类，升级前要核对。
+ * - 启动（initialize）：getMe、deleteWebhook 在基类的 initialize 之前自己发（见 prepare），由 start 决定没连上时
+ *   隔多久再试；响应不是 Bot API 的样子也算没成（见 isStartAnswer）。都成了才交给基类，它不再发请求（longPolling 里关掉 deleteWebhook）。不能让 Chat 再初始化一次：它把失败的
+ *   那次结果留着，之后直接给出同一个失败。基类的 initialize 先把名字改回占位的再取身份，取过了就不再取，所以名字由
+ *   ensureBotIdentity 补回来。依赖 4.43.0 的 initialize、ensureBotIdentity、resetWebhook，升级前要核对。
  * - 连接状态：记下最近一次拉取更新是否成功（connected）与成功的时间，变了时调 onConnectionChange，
  *   洛璃服务据此报告「离线」。断开期间的拉取不长轮询（timeout 0），恢复后第一次拉取就立即返回、
  *   变回连上；之后照旧长轮询。否则恢复后要等一次长轮询返回（默认 30 秒）才知道连上了。
@@ -138,15 +142,26 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   /** 到 Telegram 的请求走的连接池（见 transport.ts） */
   readonly transport: TelegramTransport;
 
+  private readonly start: StartTelegram;
+  // 启动的请求进行中时：中止它们的信号
+  private startSignal?: AbortSignal;
+  // getMe 拿到的用户名（见文件开头）
+  private knownName?: string;
+
   /**
    * arrivals：在路上的更新的账（默认新建一份，上限是 arrivalLimitMs）；transport：到 Telegram 的连接池
-   * （默认新建一份，时限照默认）
+   * （默认新建一份，时限照默认）；start：启动时的请求怎么试（默认只试一次）
    */
   constructor(
     config: TelegramAdapterConfig,
-    { arrivals, transport }: { arrivals?: Arrivals; transport?: TelegramTransport } = {},
+    {
+      arrivals,
+      transport,
+      start = (attempt) => attempt(),
+    }: { arrivals?: Arrivals; transport?: TelegramTransport; start?: StartTelegram } = {},
   ) {
-    super(config);
+    super({ ...config, longPolling: { ...config.longPolling, deleteWebhook: false } });
+    this.start = start;
     // 基类把它声明成字面量 true，只能在构造后改写
     (this as { persistThreadHistory: boolean }).persistThreadHistory = false;
     this.arrivals = arrivals ?? createArrivals();
@@ -154,6 +169,30 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     this.arrivals.onLeave(({ key }) => {
       if (this.backlog.delete(key)) this.checkCaughtUp();
     });
+  }
+
+  /** 启动：两个请求都成了才开始轮询 */
+  override async initialize(chat: ChatInstance): Promise<void> {
+    await this.start((signal) => this.prepare(signal));
+    await super.initialize(chat);
+  }
+
+  /** 启动时的两个请求试一次：先 getMe，成了再 deleteWebhook；取到过身份的不再 getMe */
+  private async prepare(signal?: AbortSignal): Promise<void> {
+    this.startSignal = signal;
+    try {
+      await this.ensureBotIdentity();
+      await this.resetWebhook();
+    } finally {
+      this.startSignal = undefined;
+    }
+  }
+
+  protected override async ensureBotIdentity(): Promise<void> {
+    const known = this.botUserId !== undefined;
+    await super.ensureBotIdentity();
+    if (known) this._userName = this.knownName ?? this._userName;
+    else this.knownName = this._userName;
   }
 
   /** 积压都处理完了：兑现 caughtUp（重复调用不要紧） */
@@ -188,7 +227,9 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
         payload instanceof FormData
           ? encodeMultipart(await formParts(payload))
           : { kind: 'json', text: JSON.stringify(payload ?? {}) };
-      return this.call<TResult>(method, body, { kind: 'plain' }, request?.signal);
+      return startMethods.has(method)
+        ? this.call<TResult>(method, body, { kind: 'start' }, request?.signal ?? this.startSignal)
+        : this.call<TResult>(method, body, { kind: 'plain' }, request?.signal);
     }
     try {
       const updates = await this.fetchUpdates<TResult>(payload, request);
@@ -264,6 +305,12 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
       throw this.networkError(
         `Failed to parse Telegram API response for ${method}`,
         new UnparsableResponseError(response.status),
+      );
+    }
+    if (kind.kind === 'start' && !isStartAnswer(method, response.status, data)) {
+      throw this.networkError(
+        `Unexpected Telegram API response for ${method}`,
+        new UnexpectedResponseError(response.status),
       );
     }
     if (!(response.status >= 200 && response.status < 300 && data.ok)) {
@@ -590,6 +637,36 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   }
 }
 
+/**
+ * 启动时的请求怎么试：attempt 发一次还没成的（signal 中止进行中的），失败时抛出；它返回了才开始轮询，抛错时启动失败
+ */
+export type StartTelegram = (attempt: (signal?: AbortSignal) => Promise<void>) => Promise<void>;
+
+/** 启动时的两个请求 */
+const startMethods: ReadonlySet<string> = new Set(['getMe', 'deleteWebhook']);
+
+/**
+ * 启动时的响应是不是 Bot API 的样子：失败的 ok 是 false、带 error_code；成功的 result 是 bot 的身份（getMe）、true
+ * （deleteWebhook）。代理自己回的 JSON 不是：不能当成 Telegram 说 token 不对，也不能把错的身份记下来
+ */
+function isStartAnswer(method: string, status: number, data: unknown): boolean {
+  if (!isRecord(data)) return false;
+  if (data.ok === false) return typeof data.error_code === 'number';
+  if (data.ok !== true || status < 200 || status >= 300) return false;
+  const { result } = data;
+  if (method !== 'getMe') return result === true;
+  return (
+    isRecord(result) &&
+    Number.isSafeInteger(result.id) &&
+    typeof result.username === 'string' &&
+    result.username !== ''
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 const albumTtlMs = 5 * 60_000;
 
 /** 下载收到的文件最多多少字节（同 4.43.0 的 TELEGRAM_FILE_LIMIT） */
@@ -606,6 +683,16 @@ export class UnparsableResponseError extends Error {
   constructor(status: number) {
     super(`Telegram API response is not JSON (HTTP ${status})`);
     this.name = 'UnparsableResponseError';
+    this.status = status;
+  }
+}
+
+/** 启动时的响应是 JSON，但不是 Bot API 的样子（见 isStartAnswer）：用法同上 */
+class UnexpectedResponseError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`not a Telegram API response (HTTP ${status})`);
+    this.name = 'UnexpectedResponseError';
     this.status = status;
   }
 }
@@ -658,6 +745,14 @@ function richFailure(error: unknown): RichMessageError['kind'] | undefined {
     default:
       return undefined;
   }
+}
+
+/** Telegram 说 token 不对：401，或者 404（token 的写法不对时，认不出是哪个 bot）。错误类的来历见 richFailure */
+export function tokenRefused(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'AuthenticationError' || error.name === 'ResourceNotFoundError')
+  );
 }
 
 /**

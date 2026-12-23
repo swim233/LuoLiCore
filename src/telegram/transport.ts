@@ -18,6 +18,8 @@ export type TelegramTimeouts = {
   pollGraceMs: number;
   /** 别的请求（发字、发送的状态、取文件信息等）：等响应头、读响应体各最多多久；下载文件整个最多多久 */
   requestMs: number;
+  /** 启动时的两个请求（getMe、deleteWebhook）：从头到尾最多多久，连上了不回应的也算 */
+  startMs: number;
   /** 上传文件：这么久没有进展（请求体一块都没再交出去）算停住 */
   uploadStallMs: number;
   /**
@@ -31,6 +33,7 @@ const defaultTelegramTimeouts: Readonly<TelegramTimeouts> = Object.freeze({
   connectMs: 10_000,
   pollGraceMs: 15_000,
   requestMs: 30_000,
+  startMs: 10_000,
   uploadStallMs: 45_000,
   uploadResponseMs: 30_000,
 });
@@ -64,6 +67,8 @@ export type RequestKind =
   | { kind: 'poll'; waitSeconds: number }
   /** 上传文件：看进展 */
   | { kind: 'upload' }
+  /** 启动时的：从头到尾有时限 */
+  | { kind: 'start' }
   /** 别的 */
   | { kind: 'plain' };
 
@@ -75,7 +80,8 @@ const sliceBytes = 64 * 1024;
 /**
  * 给 Telegram 用的连接池和三种请求：
  * - post：POST 一个请求、读完响应（状态码和文字）。时限照种类：长轮询等响应头 waitSeconds 秒加 pollGraceMs；
- *   别的等响应头、读响应体各 requestMs；上传见 upload。超时、出错时 undici 销毁那条连接，下一个请求用新的连接；
+ *   启动时的从头到尾 startMs；别的等响应头、读响应体各 requestMs；上传见 upload。超时、出错时 undici 销毁那条连接，
+ *   下一个请求用新的连接；
  * - get：GET 一个地址（下载收到的文件），整个最多 requestMs，响应体最多读 maxBytes；
  * - close：关掉连接池（进行中的请求以出错结束）。
  * 被 signal 中止时抛出中止的原因（undici 的做法），超时、网络错误抛 undici 的错误，由调用方换成适配器的错误类
@@ -99,13 +105,15 @@ export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}
     if (kind.kind === 'upload' && body.kind === 'multipart') return upload(url, body, signal);
     const headersTimeout =
       kind.kind === 'poll' ? kind.waitSeconds * 1000 + limits.pollGraceMs : limits.requestMs;
+    const deadline = kind.kind === 'start' ? AbortSignal.timeout(limits.startMs) : undefined;
+    const ending = signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline);
     const response = await request(url, {
       dispatcher: agent,
       method: 'POST',
       ...encode(body),
       headersTimeout,
       bodyTimeout: limits.requestMs,
-      ...(signal ? { signal } : {}),
+      ...(ending ? { signal: ending } : {}),
     });
     return { status: response.statusCode, text: await response.body.text() };
   }

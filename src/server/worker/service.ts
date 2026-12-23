@@ -67,7 +67,7 @@ import type { WorkerEnding, WorkerOrigin, WorkerRecord, WorkersDb } from './work
 // 那一刻记「说过了」。没记的就是还没说：重启后拿 id 去主库找，没有就照样写，有就不再写、只补一次触发（见任务服务的
 // workerEvents）。停得久、已经被切出当前段的，她那次的请求里没有，换一个 id 另写一条（见 eventIdOf）
 //
-// 重启以前没做完的、没说的：建好时只记下是哪些，到 start（前端都起来了）才动。又起了一个、因为端口被占用马上退出的，走不到
+// 重启以前没做完的、没说的：建好时只记下是哪些，到 start（网页服务开好了）才动。又起了一个、因为端口被占用马上退出的，走不到
 // 那里，不会动到正在运行的那个的记录；start 里现查又会把这次刚派出的算进去
 
 export const workerToolName = 'run_worker';
@@ -139,10 +139,12 @@ export type Workers = {
   /** 设置改了：会话不收了（移出白名单）的，在后台执行的停掉，不说 */
   settingsChanged(): Promise<void>;
   /**
-   * 前端都起来以后调一次：上次没做完的作废，连同做完了还没说的叫她说一声；清掉很久以前的记录和它们存的文件，之后每天
-   * 清一次
+   * 启动时调一次：上次没做完的作废，连同做完了还没说的叫她说一声；清掉很久以前的记录和它们存的文件，之后每天清一次。
+   * 会话的平台要晚一点才能叫到她的（Telegram 还没连上），等 entranceReady
    */
   start(): Promise<void>;
+  /** 一个平台能叫到她了：等着它的现在说 */
+  entranceReady(): void;
   /** 开始退出：不再写事件；后台的中止，记录里仍是执行中，留给下次启动 */
   close(): void;
   /** 等还没结束的都结束（中止以后还要一小会儿收尾、记账），正在写的事件、过程也写完，正在清的文件也清完 */
@@ -241,6 +243,8 @@ export function createWorkers({
   const noting = new Set<Promise<void>>();
   /** 事件写好、交给前端了，还没说过的（按会话）：编号，和它们的事件在历史里的序号（不知道时没有） */
   const handed = new Map<string, Array<{ refs: string[]; seq: number | undefined }>>();
+  /** 等着会话的平台能叫到她的几批（派它们的回复的 id） */
+  const waiting = new Set<string>();
   /** 每个会话上一次说成了的回复自己的序号：历史里比它小的都读到了 */
   const readTo = new Map<string, number>();
   let closing = false;
@@ -477,6 +481,10 @@ export function createWorkers({
     // 等切段的时候开始退出了：留给下次启动
     if (closing) return;
     const { outcome, seq } = await tasks().workerEvents(conversationId, events);
+    if (outcome === 'waiting') {
+      waiting.add(replyId);
+      return;
+    }
     const fields = { conversationId, parentReplyId: replyId, workers: workers.length };
     if (outcome === 'handed') {
       // 什么时候算说过了见 replyListener；为它回的那次已经开始了的，再记一次也一样
@@ -756,6 +764,15 @@ export function createWorkers({
         tell(replyId);
       }
       await Promise.all(telling.values());
+    },
+
+    entranceReady() {
+      // 正在写的可能在登记入口之前就问过了，等它写完再看
+      for (const replyId of new Set([...waiting, ...telling.keys()])) {
+        void Promise.resolve(telling.get(replyId)).then(() => {
+          if (waiting.delete(replyId)) tell(replyId);
+        });
+      }
     },
 
     close() {

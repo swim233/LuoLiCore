@@ -81,7 +81,8 @@ export function firstSentence(type: EventType, body: string, title?: string): st
     return m ? pluginLine(m[1], head.slice(m[0].length)) : pluginLine(undefined, head);
   }
   let rest = head.replace(BODY_PREFIX, '');
-  // 任务超时的正文在做什么后面跟一句括号里的说明（「（原定 11-15 09:00 触发，当时核心服务未运行）」「（每天 08:00；超时 3 次，……）」），
+  // 任务超时的正文在做什么后面跟一句括号里的说明（「（原定 11-15 09:00 触发，当时核心服务未运行）」「（每天 08:00；超时 3 次，……）」，
+  // 没连上 Telegram 而错过的写「当时未连接到 Telegram」），
   // 预览、一行字只要做什么。预览只有开头一截时括号可能没写完，所以从这一句最后一个「（」起去掉，且只认说明开头的写法
   if (type === 'task-missed') {
     const i = rest.lastIndexOf('（');

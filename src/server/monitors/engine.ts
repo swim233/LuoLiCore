@@ -40,6 +40,10 @@ import { matches } from './where.js';
 //   定时器把每个任务的截止时刻也算进去（过了截止马上醒，平时最多等 waitMs），醒来先结束过了截止的，
 //   再看哪些来源该查；启动时在对账之前结束。过了截止的任务（结束还没做、或没写进去）一律不算在盯：
 //   不为它查、不为它到点，过了截止才回来的检查结果也不为它到点；没写进去的隔 waitMs 再试着结束
+// - 会话的平台要晚一点才能叫到她的（host.waiting，Telegram 还没连上）：照常查，查到的先留着，不写事件、不问前端。
+//   新条目不推进游标；条件成立的状态照「事件没写进去」存（留着待命），另在内存里留着最近一次查到的；连续失败的记着还没
+//   说。能叫到了由 resume 一起说：条件变回不成立的、恢复了的不说。截止前查到、还没说的，说完再结束。留着的只在内存里：
+//   重启以后照停机的规矩走
 // 请求在外面发，处理结果、建、改、取消、结束、对账都排进任务服务的那一串（host.run），不互相踩
 
 /** 连续查不到这么久，在会话里说一次 */
@@ -57,6 +61,8 @@ export type EngineHost = {
   run<T>(work: () => Promise<T>): Promise<T>;
   /** 写一条事件，返回序号；失败时只记日志，返回 false */
   writeEvent(task: Task, input: EventInput): Promise<{ seq: number | undefined } | false>;
+  /** 会话的平台会有到点的入口、还没登记：查到的先留着，登记以后调 resume */
+  waiting(conversationId: string): Promise<boolean>;
   /** 会话所在平台的前端还收不收这个会话的到点 */
   accepts(conversationId: string): Promise<boolean>;
   /** 交给会话所在平台的前端当作一次触发；seqs 是写进去的各条事件的序号，照先后 */
@@ -102,6 +108,12 @@ function expired(task: Task, now: number): boolean {
   const until = monitorUntil(task);
   return until !== undefined && now > Date.parse(until);
 }
+
+/** 一个任务，连同它盯着哪个来源、看到了哪里 */
+type Watching = { watcher: Watcher; task: Task };
+
+/** 条件成立的来源查通一次取到的条目，和是不是单个对象 */
+type MatchResult = { items: MonitorItem[]; single: boolean };
 
 /**
  * 一次检查的结果：取到的条目（和 items 的路径是不是不存在、是不是单个对象），或者失败的类别、状态码、说明
@@ -153,6 +165,10 @@ export function createMonitorEngine({
    * 重启以后没了，照 feeds.db 里的接着走（最多重一次）
    */
   const states = new Map<number, MatchState>();
+  // 留着没说的（见文件开头），都是任务的 id：查到过新条目的；条件成立着的，连同最近一次查到的；连续失败的
+  const waitingNew = new Set<number>();
+  const waitingMatch = new Map<number, MatchResult>();
+  const waitingFailure = new Set<number>();
   const controller = new AbortController();
   let timer: unknown;
   let started = false;
@@ -167,7 +183,7 @@ export function createMonitorEngine({
   }
 
   /** 盯着这个来源的进行中的任务，连同它们的游标 */
-  function watchersOf(sourceId: number): Array<{ watcher: Watcher; task: Task }> {
+  function watchersOf(sourceId: number): Watching[] {
     return feeds.watchers().flatMap((watcher) => {
       const task = live(watcher.taskId);
       return watcher.sourceId === sourceId && task ? [{ watcher, task }] : [];
@@ -205,12 +221,33 @@ export function createMonitorEngine({
     return true;
   }
 
-  /** 结束全部过了截止日期的任务（在那一串里） */
+  /** 结束全部过了截止日期的任务（在那一串里）；有留着没说的先不结束 */
   async function expireDue(): Promise<void> {
     const now = clock.now().getTime();
     for (const task of [...known.values()]) {
-      if (expired(task, now)) await expire(task);
+      if (expired(task, now) && !hasWaiting(task)) await expire(task);
     }
+  }
+
+  /** 有查到了、留着没说的。读不了 feeds.db 时当作有，下一次醒来再看 */
+  function hasWaiting(task: Task): boolean {
+    if (waitingMatch.has(task.id)) return true;
+    if (!waitingNew.has(task.id)) return false;
+    try {
+      return watching([task.id]).some((entry) => newItems(entry, new Map()).items.length > 0);
+    } catch (error) {
+      failed(undefined, 'expire', error);
+      return true;
+    }
+  }
+
+  /** 这几个任务（过了截止、还没结束的也在内），连同各自盯着的来源 */
+  function watching(taskIds: Iterable<number>): Watching[] {
+    return [...taskIds].flatMap((taskId) => {
+      const task = known.get(taskId);
+      const watcher = feeds.watcher(taskId);
+      return task && watcher ? [{ watcher, task }] : [];
+    });
   }
 
   /** 不再盯这个任务：没有任务盯着的来源不再查。出错只记日志 */
@@ -218,6 +255,9 @@ export function createMonitorEngine({
     known.delete(taskId);
     written.delete(taskId);
     states.delete(taskId);
+    waitingNew.delete(taskId);
+    waitingMatch.delete(taskId);
+    waitingFailure.delete(taskId);
     try {
       const watcher = feeds.watcher(taskId);
       if (!watcher) return;
@@ -550,7 +590,7 @@ export function createMonitorEngine({
         feeds.setCursor(task.id, feeds.lastItemId(sourceId));
         return false;
       });
-      await deliverNew(sourceId, ready, latest, now);
+      await deliverNew(ready, latest, now);
       // 到点做完才算成功：中间出错时按查不到记，失败的次数接着上一次的往上加
       feeds.recordSuccess(sourceId, at, { itemsMissing: result.itemsMissing });
     } else {
@@ -580,14 +620,34 @@ export function createMonitorEngine({
   }
 
   /**
+   * 一个任务的游标之后的新条目：符合 where 的几条，和最后一条的 id（一条都没有时没有）。过了截止才查到的不算
+   */
+  function newItems(
+    { watcher, task }: Watching,
+    latest: Map<string, JsonObject>,
+  ): { items: JsonObject[]; last: number | undefined } {
+    const until = monitorUntil(task);
+    const pending = feeds
+      .itemsAfter(watcher.sourceId, Math.max(watcher.cursor ?? 0, written.get(task.id) ?? 0))
+      .filter(
+        ({ firstSeenAt }) => until === undefined || Date.parse(firstSeenAt) <= Date.parse(until),
+      );
+    const items = pending.flatMap((stored) => {
+      const value = latest.get(stored.key) ?? dataOf(stored);
+      return value && matches(value, monitorOf(task)?.where) ? [value] : [];
+    });
+    return { items, last: pending.at(-1)?.id };
+  }
+
+  /**
    * 对盯着这个来源的任务：游标之后的新条目按 where 过滤，有符合的到点（同一个会话的合在一起问、
-   * 合在一次触发里），推进游标。latest 是这一次查到的数据（没有的从动态里读）。
+   * 合在一次触发里），推进游标。latest 是这一次查到的数据（没有的从动态里读）。先留着的不动游标，
+   * 之后照动态里第一次查到时的数据判断。
    * 游标写不进去时：内存里记着写到了哪一条（不再为同一批条目写事件），这一批照常做完（交给前端），
    * 最后抛出，这一次按查不到记；之后每次再试着把游标写进去
    */
   async function deliverNew(
-    sourceId: number,
-    watching: Array<{ watcher: Watcher; task: Task }>,
+    entries: readonly Watching[],
     latest: Map<string, JsonObject>,
     now: Date,
   ): Promise<void> {
@@ -607,19 +667,19 @@ export function createMonitorEngine({
       items: JsonObject[];
       last: number;
     }> = [];
-    for (const { watcher, task } of watching) {
+    for (const entry of entries) {
+      const { watcher, task } = entry;
       const monitor = monitorOf(task);
       if (!monitor) continue;
-      const cursor = Math.max(watcher.cursor ?? 0, written.get(task.id) ?? 0);
+      if (await host.waiting(task.conversationId)) {
+        waitingNew.add(task.id);
+        continue;
+      }
+      const cursor = written.get(task.id) ?? 0;
       // 上次没写进去的游标，这次再试着写
       if (cursor > (watcher.cursor ?? 0)) advance(task.id, cursor);
-      const pending = feeds.itemsAfter(sourceId, cursor);
-      if (pending.length === 0) continue;
-      const last = pending.at(-1)!.id;
-      const items = pending.flatMap((stored) => {
-        const value = latest.get(stored.key) ?? dataOf(stored);
-        return value && matches(value, monitor.where) ? [value] : [];
-      });
+      const { items, last } = newItems(entry, latest);
+      if (last === undefined) continue;
       if (items.length === 0) {
         advance(task.id, last);
         continue;
@@ -643,13 +703,15 @@ export function createMonitorEngine({
    * 条件成立的来源查通了（ADR-0015）：盯着它的每个任务照自己的 where 算成立没有，照 match.ts 走状态；
    * 由不成立变为成立、待命着的到点（同一个会话的合在一起问前端收不收、合在一次触发里）：不收的取消任务；
    * 收的先写事件、再存状态。事件没写进去时状态照存，但留着待命：下一次查通仍成立就再到点。
-   * 状态先记在内存里，再写进 feeds.db；写不进去时接着做完（交给前端），最后抛出，这一次按查不到记
+   * 状态先记在内存里，再写进 feeds.db；写不进去时接着做完（交给前端），最后抛出，这一次按查不到记。
+   * 先留着的同事件没写进去，另把这次的结果记在 waitingMatch 里，能叫到她时拿它再走一遍这里
    */
   async function deliverMatch(
-    watching: Array<{ watcher: Watcher; task: Task }>,
-    { items, single }: { items: MonitorItem[]; single: boolean },
+    entries: readonly Watching[],
+    result: MatchResult,
     now: Date,
   ): Promise<void> {
+    const { items, single } = result;
     const at = now.toISOString();
     let stateError: unknown;
     const save = (taskId: number, state: MatchState) => {
@@ -692,9 +754,16 @@ export function createMonitorEngine({
       previous: MatchState | undefined;
       state: MatchState;
     }> = [];
-    for (const { watcher, task } of watching) {
+    // 没说成：留着待命，下一次查通仍成立就再到点
+    const postpone = ({ task, previous, state }: (typeof due)[number]) => {
+      const pending = { ...state, armed: true };
+      save(task.id, pending);
+      logChange(task, previous, pending, false);
+    };
+    for (const { watcher, task } of entries) {
       const monitor = monitorOf(task);
       if (!monitor || triggerOf(monitor) !== 'match') continue;
+      waitingMatch.delete(task.id);
       const matched = items.flatMap(({ data }) => (matches(data, monitor.where) ? [data] : []));
       const previous = states.get(task.id) ?? watcher.match;
       const { state, triggered } = advanceMatch(
@@ -707,7 +776,13 @@ export function createMonitorEngine({
         logChange(task, previous, state, false);
         continue;
       }
-      due.push({ task, monitor, matched, previous, state });
+      const entry = { task, monitor, matched, previous, state };
+      if (await host.waiting(task.conversationId)) {
+        postpone(entry);
+        waitingMatch.set(task.id, result);
+        continue;
+      }
+      due.push(entry);
     }
 
     await deliverDue(due, 'monitor', {
@@ -722,12 +797,7 @@ export function createMonitorEngine({
         logChange(task, previous, state, true);
         return monitorDue(task, monitor, matched.length, now);
       },
-      // 没写进去：留着待命，下一次查通仍成立就再到点
-      onUnwritten: ({ task, previous, state }) => {
-        const pending = { ...state, armed: true };
-        save(task.id, pending);
-        logChange(task, previous, pending, false);
-      },
+      onUnwritten: postpone,
     });
     if (stateError !== undefined) throw stateError;
   }
@@ -826,12 +896,23 @@ export function createMonitorEngine({
     };
   }
 
-  /** 连续查不到满 6 小时：盯着这个来源的每个任务，在它的会话里说一次（触发回复，不管 mode） */
+  /**
+   * 连续查不到满 6 小时：盯着这个来源的每个任务，在它的会话里说一次（触发回复，不管 mode）。先留着的能叫到她时
+   * 再说；全都留着时不算说过
+   */
   async function reportFailure(sourceId: number, now: Date): Promise<void> {
     const failure = feeds.source(sourceId)?.failure;
-    if (!failure || failure.reported) return;
-    if (now.getTime() - Date.parse(failure.since) < failureReportMs) return;
-    await deliverDue(watchersOf(sourceId), 'monitor-failed', {
+    if (!failure) return;
+    if (!failure.reported && now.getTime() - Date.parse(failure.since) < failureReportMs) return;
+    const telling: Watching[] = [];
+    for (const entry of watchersOf(sourceId)) {
+      const { id, conversationId } = entry.task;
+      if (failure.reported && !waitingFailure.has(id)) continue;
+      if (await host.waiting(conversationId)) waitingFailure.add(id);
+      else telling.push(entry);
+    }
+    if (telling.length === 0) return;
+    await deliverDue(telling, 'monitor-failed', {
       textOf: ({ task }) =>
         monitorFailedText(task.action, { since: new Date(failure.since), text: failure.text }),
       onWritten: ({ task }) => {
@@ -877,7 +958,7 @@ export function createMonitorEngine({
         pullForward(source, now);
         if (source && isMatchSource(source)) continue;
         const ready = watchersOf(sourceId).filter(({ watcher }) => watcher.cursor !== undefined);
-        await deliverNew(sourceId, ready, new Map(), now);
+        await deliverNew(ready, new Map(), now);
       } catch (error) {
         // 补不了的下一次查完再补（游标没动）
         failed(sourceId, 'start', error);
@@ -914,6 +995,40 @@ export function createMonitorEngine({
     },
 
     /**
+     * 一个平台的到点入口登记了：留着的现在说（见文件开头），说完再结束过了截止的。在那一串里调用，和入口登记（host.waiting
+     * 变了）之间不能隔着别的；出错只记日志，没说成的下一次查完再说
+     */
+    async resume(): Promise<void> {
+      if (!started || stopped) return;
+      const now = clock.now();
+      const attempt = async (work: () => Promise<void>) => {
+        try {
+          await work();
+        } catch (error) {
+          failed(undefined, 'resume', error);
+        }
+      };
+      for (const [result, entries] of Map.groupBy(waitingMatch, ([, result]) => result)) {
+        await attempt(() => deliverMatch(watching(entries.map(([taskId]) => taskId)), result, now));
+      }
+      const bySource = (taskIds: Iterable<number>) =>
+        Map.groupBy(watching(taskIds), ({ watcher }) => watcher.sourceId);
+      await attempt(async () => {
+        for (const entries of bySource(waitingNew).values()) {
+          await attempt(() => deliverNew(entries, new Map(), now));
+        }
+      });
+      await attempt(async () => {
+        for (const sourceId of bySource(waitingFailure).keys()) await reportFailure(sourceId, now);
+      });
+      waitingMatch.clear();
+      waitingNew.clear();
+      waitingFailure.clear();
+      await expireDue();
+      rearmSafely();
+    },
+
+    /**
      * 开始盯一个任务（建监听任务；改了来源、触发规则时也是它，条件成立的任务改了条件时也是）：也算这个来源
      * 查过一次（成功，连同 items 的路径是不是不存在）。新条目的任务：这次查到的条目存进动态、算已有的
      * （不到点），游标指到最后一条。条件成立的任务：不存动态，照这次的结果定下状态的起点（不到点）。
@@ -928,6 +1043,7 @@ export function createMonitorEngine({
       known.set(task.id, task);
       written.delete(task.id);
       states.delete(task.id);
+      waitingMatch.delete(task.id);
       // 任务已经存好了：这里出错只记日志（重启时对账补上「谁在盯」）
       try {
         const now = clock.now();

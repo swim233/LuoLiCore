@@ -817,6 +817,61 @@ describe('核心服务退出、重启', () => {
     expect(await again.events()).toHaveLength(1);
   });
 
+  it('启动时会话的平台还叫不到她（Telegram 没连上）：先不写，叫得到了马上说，只说一次', async () => {
+    const slow = held();
+    const { restart } = await twoRuns(
+      { main: [dispatch({ instructions: '查甲' })], workers: { 查甲: [slow.step] } },
+      async (s) => void (await toBackground(s, 1)),
+    );
+
+    const s = await restart([say('没做完，要重来吗')], {
+      before: (next) => next.service.tasks!.expectEntrance('web'),
+    });
+    expectSilent(s);
+    expect(await s.events()).toEqual([]);
+
+    const { tasks, chats } = s.service;
+    tasks!.setEntrance('web', { deliver: (due) => chats!.due(due), accepts: () => true });
+    s.workers.entranceReady();
+    expect(textOf(await s.told())).toBe('没做完，要重来吗');
+    expect((await s.events()).map(({ metadata }) => metadata!.event!.type)).toEqual([
+      'worker-voided',
+    ]);
+    s.workers.entranceReady();
+    await quit(s);
+
+    expectSilent(await restart());
+  });
+
+  it('正要写的时候叫得到她了：等这一次有了结果再说，不漏', async () => {
+    const slow = held();
+    const { restart } = await twoRuns(
+      { main: [dispatch({ instructions: '查甲' })], workers: { 查甲: [slow.step] } },
+      async (s) => void (await toBackground(s, 1)),
+    );
+
+    const s = await restart([say('没做完，要重来吗')], {
+      before: ({ service, workers }) => {
+        const tasks = service.tasks!;
+        tasks.expectEntrance('web');
+        const write = tasks.workerEvents.bind(tasks);
+        // 问的时候还叫不到，结果还没回到 worker 那边就叫得到了
+        vi.spyOn(tasks, 'workerEvents').mockImplementationOnce(async (...args) => {
+          const result = await write(...args);
+          expect(result.outcome).toBe('waiting');
+          tasks.setEntrance('web', {
+            deliver: (due) => service.chats!.due(due),
+            accepts: () => true,
+          });
+          workers.entranceReady();
+          return result;
+        });
+      },
+    });
+    expect(textOf(await s.told())).toBe('没做完，要重来吗');
+    expect(await s.events()).toHaveLength(1);
+  });
+
   it('做完了、她还在回复别的就退出：启动后补说，事件不写第二遍', async () => {
     const [slow, own] = [held(say('甲是乙')), held()];
     const { restart } = await twoRuns(

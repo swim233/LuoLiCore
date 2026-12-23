@@ -12,7 +12,8 @@ import type { Status } from './status.js';
 import { lastSeqOf, type TaskService } from './tasks/service.js';
 
 /**
- * 在洛璃服务里启动 Telegram 前端：会话对象从会话管理取；等待合并、回复中又被触发等通知交给「此刻」；
+ * 在洛璃服务里启动 Telegram 前端，连上了才返回（连不上时一直重试，见 startTelegram；signal 中止）。下面说的都是连上
+ * 以后的事，没连上时什么都没接上。会话对象从会话管理取；等待合并、回复中又被触发等通知交给「此刻」；
  * 连上、断开 Telegram 时推 status 事件。启动好之后状态改从它读连接，并推一次 status
  * （这时已经拿到 bot 的用户名）。启动期间的连接变化不单独推，由启动好后的那一次带上。
  * 给了任务服务时，启动好之后登记 Telegram 的到点入口：交给 bot 当作一次触发，马上返回；
@@ -60,7 +61,7 @@ export async function startTelegramFrontend({
   commands?: Pick<PluginCommands, 'has' | 'run' | 'list'>;
 } & Pick<
   Parameters<typeof startTelegram>[0],
-  'pollTimeoutSeconds' | 'typingIntervalMs' | 'state'
+  'pollTimeoutSeconds' | 'typingIntervalMs' | 'state' | 'signal' | 'onStartRetry'
 >) {
   let started = false;
   const announce = () => events?.broadcast('status', status.status());

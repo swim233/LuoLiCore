@@ -30,6 +30,7 @@ import {
   layerFor,
   minute,
   monitorService,
+  notConnected,
   replying,
   sleep,
   start,
@@ -786,8 +787,12 @@ describe('改监听任务', () => {
 
 // ─── 重启 ───────────────────────────────────────────────────────────────
 
-/** 「重启」：停掉这个服务，用同一个存储、同一个 feeds.db 和外部服务再起一个，时间接着走 */
-async function restart(s: Setup, model = replying()): Promise<Setup> {
+/** 「重启」：停掉这个服务，用同一个存储、同一个 feeds.db 和外部服务再起一个，时间接着走；before 在开始定时之前调 */
+async function restart(
+  s: Setup,
+  model = replying(),
+  before?: (next: Setup) => void,
+): Promise<Setup> {
   await s.tasks.stop();
   const next = await setup({
     model,
@@ -795,6 +800,7 @@ async function restart(s: Setup, model = replying()): Promise<Setup> {
     storage: s.storage,
     at: s.clock.now().toISOString(),
   });
+  before?.(next);
   next.tasks.start();
   await next.tasks.settled();
   return next;
@@ -1366,6 +1372,157 @@ describe('会话不收', () => {
     const stopped = s.requests();
     await s.advance(minute);
     expect(s.requests()).toBe(stopped);
+  });
+});
+
+// ─── 会话的平台还没连上 ─────────────────────────────────────────────────
+
+describe('会话的平台还没连上', () => {
+  /** 一个 Telegram 群的会话，里面有一个监听任务；开始定时，还没连上 */
+  async function inGroup(s: Setup, fields: Record<string, unknown> = {}, until?: string) {
+    const group = await s.observed.createConversation({
+      platform: 'telegram',
+      platformConversationId: '-100',
+    });
+    const add = (more: Record<string, unknown>, day = until) =>
+      s.run(
+        'create_task',
+        {
+          action: '有新的就说一声',
+          kind: 'monitor',
+          monitor: { ...description, ...more },
+          ...(day === undefined ? {} : { until: day }),
+        },
+        group,
+      );
+    s.feed.lists.sh = [item('a')];
+    await add(fields);
+    const telegram = notConnected(s.tasks);
+    return { group, add, telegram };
+  }
+
+  it('新条目：照常查，先留着；同一个来源里网页会话的照常触发；连上以后只说一次，照第一次查到时的数据判断', async () => {
+    const s = await setup();
+    const { group, telegram } = await inGroup(s, {
+      where: { field: 'level', op: 'eq', value: 'red' },
+    });
+    const web = await watching(s, [item('a')], { mode: 'record' });
+
+    s.feed.lists.sh = [item('b'), item('a')];
+    await s.advance(minute);
+    // b 降了级，另来一条不符合的
+    s.feed.lists.sh = [item('c', 'blue'), item('b', 'blue'), item('a')];
+    await s.advance(minute);
+    expect(await s.kinds(web)).toEqual(['monitor', 'monitor']);
+    expect(await s.messages(group)).toEqual([]);
+    expect(s.entries.filter(({ msg }) => msg === 'monitor.due')).toHaveLength(2);
+
+    await telegram.connect();
+    expect((await s.messages(group)).map(textOf)).toEqual([`${header(1)}\n\n标题 b\nlevel: red`]);
+    expect(telegram.delivered.map(({ tasks }) => tasks.map(({ id }) => id))).toEqual([[1]]);
+
+    await s.advance(minute);
+    expect(await s.kinds(group)).toEqual(['monitor']);
+    s.feed.lists.sh = [item('d')];
+    await s.advance(minute);
+    expect(await s.kinds(group)).toEqual(['monitor', 'monitor']);
+    expect(await s.kinds(web)).toEqual(['monitor', 'monitor', 'monitor']);
+  });
+
+  it('没连上时重启一次：照游标接着留，连上以后说一次；连上时白名单不收的取消，不写', async () => {
+    const s = await setup();
+    const { group } = await inGroup(s);
+    s.tasks.start();
+    s.feed.lists.sh = [item('b')];
+    await s.advance(minute);
+
+    let telegram!: ReturnType<typeof notConnected>;
+    const wait = (next: Setup) => void (telegram = notConnected(next.tasks));
+    const again = await restart(s, replying(), wait);
+    s.feed.lists.sh = [item('c')];
+    await again.advance(minute);
+    expect(await again.messages(group)).toEqual([]);
+    await telegram.connect();
+    expect((await again.messages(group)).map(textOf)).toEqual([
+      `${header(2)}\n\n标题 b\nlevel: red\n\n标题 c\nlevel: red`,
+    ]);
+
+    const last = await restart(again, replying(), wait);
+    s.feed.lists.sh = [item('d')];
+    await last.advance(minute);
+    await telegram.connect(false);
+    expect(await last.kinds(group)).toEqual(['monitor']);
+    expect((await last.storage.getTask(1))!.status).toBe('cancelled');
+  });
+
+  it('过了截止日期：截止前查到、留着的，连上以后说完再结束，截止以后的不算；没有留着的直接结束', async () => {
+    const s = await setup();
+    const { group, add, telegram } = await inGroup(s, {}, '2026-11-09');
+    await add({ where: { field: 'level', op: 'eq', value: 'blue' } });
+    const web = await watching(s, [item('a')], { mode: 'record' });
+    s.feed.lists.sh = [item('b')];
+    await s.advance(minute);
+
+    await s.advance(3 * hour); // 11-10 00:31
+    s.feed.lists.sh = [item('c', 'blue'), item('b')];
+    await s.advance(minute);
+    expect((await s.storage.getTask(1))!.status).toBe('active');
+    expect((await s.storage.getTask(2))!.status).toBe('done');
+    expect(await s.kinds(web)).toEqual(['monitor', 'monitor']);
+
+    await telegram.connect();
+    expect((await s.messages(group)).map(textOf)).toEqual([`${header(1)}\n\n标题 b\nlevel: red`]);
+    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 1 });
+    expect(s.feeds.watcher(1)).toBeUndefined();
+  });
+
+  it('连续失败满 6 小时：网页会话的照常说，留着的连上以后说一次；连上之前恢复了的不说', async () => {
+    const s = await setup();
+    const { group, add, telegram } = await inGroup(s);
+    s.feed.lists.bj = [];
+    await add({ params: { q: 'bj' } });
+    const web = await watching(s, [item('a')], { mode: 'record' });
+    s.feed.status = 503;
+    await requestMinutes(s, 370);
+    await settledReply(s, web, 1);
+    expect(await s.kinds(web)).toEqual(['monitor-failed', 'assistant']);
+    expect(await s.messages(group)).toEqual([]);
+
+    await telegram.connect();
+    expect((await s.messages(group)).map((m) => m.metadata?.event)).toEqual([
+      { type: 'monitor-failed', taskId: 1, ref: 'a00001' },
+      { type: 'monitor-failed', taskId: 2, ref: 'a00002' },
+    ]);
+    await requestMinutes(s, 61);
+    expect(await s.kinds(group)).toHaveLength(2);
+    expect(await s.kinds(web)).toHaveLength(2);
+
+    // 只有留着的：期间重启一次，也不算说过
+    const alone = await setup();
+    const quiet = await inGroup(alone);
+    alone.tasks.start();
+    alone.feed.status = 503;
+    await requestMinutes(alone, 370);
+    let later!: ReturnType<typeof notConnected>;
+    const again = await restart(
+      alone,
+      replying(),
+      (next) => void (later = notConnected(next.tasks)),
+    );
+    await requestMinutes(again, 61);
+    await later.connect();
+    await requestMinutes(again, 61);
+    expect(await again.kinds(quiet.group)).toEqual(['monitor-failed']);
+
+    const recovered = await setup();
+    const other = await inGroup(recovered);
+    recovered.tasks.start();
+    recovered.feed.status = 503;
+    await requestMinutes(recovered, 370);
+    recovered.feed.status = 200;
+    await requestMinutes(recovered, 61);
+    await other.telegram.connect();
+    expect(await recovered.messages(other.group)).toEqual([]);
   });
 });
 

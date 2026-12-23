@@ -809,7 +809,7 @@ describe('tasks', () => {
 });
 
 describe('tasks：会话收不收', () => {
-  it('开始盯着到点以后，没有到点入口的平台（没启动的 Telegram）不建；启动过程中前端还没起来，不查', async () => {
+  it('开始盯着到点以后，没有到点入口的平台（没启动的 Telegram）不建；启动过程中前端还没起来、之后还没连上，不查', async () => {
     const { ctx, service } = await setup();
     const group = await service.storage.createConversation({
       platform: 'telegram',
@@ -826,6 +826,8 @@ describe('tasks：会话收不收', () => {
     });
     // 网页会话有到点的入口
     expect((await ctx().tasks.create(web, daily)).ok).toBe(true);
+    service.tasks!.expectEntrance('telegram');
+    expect((await ctx().tasks.create(group, daily)).ok).toBe(true);
   });
 });
 

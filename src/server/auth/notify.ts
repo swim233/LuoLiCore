@@ -48,7 +48,7 @@ export function loginNotifyText(event: AuthEvent, timeZone?: string): string {
 }
 
 /**
- * 登录通知的发送：notify 交给 createAuth。没填登录通知、没启动 Telegram、核心服务正在退出时不发；不等它发完（接口
+ * 登录通知的发送：notify 交给 createAuth。没填登录通知、没启动或还没连上 Telegram、核心服务正在退出时不发；不等它发完（接口
  * 照常回）；发不出（不在白名单里、Telegram 出错）只记日志，不记正文
  */
 export function createLoginNotifier({

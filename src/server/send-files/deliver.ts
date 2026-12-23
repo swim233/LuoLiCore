@@ -2,7 +2,7 @@ import { errorKind, type FileStore, type Logger, type Trigger } from '../../core
 import type { PreparedFile } from './types.js';
 
 // 投递（ADR-0024）：两个工具把分好的组交给会话所在平台的投递方，等它回来（同步的）才写结果。
-// 网页会话的投递方在这里（存进文件存储），由核心服务登记；Telegram 的由核心服务在 Telegram 前端启动以后登记
+// 网页会话的投递方在这里（存进文件存储），由核心服务登记；Telegram 的由核心服务在连上 Telegram 以后登记
 // （src/server/telegram.ts）；CLI 会话没有投递方，工具一开始就报错
 
 /** 投递这一步没发出的原因（发给模型的原文，用户审过） */

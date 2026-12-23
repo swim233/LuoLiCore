@@ -3,7 +3,7 @@ import { Chat, type StateAdapter } from 'chat';
 import { createRedactor, type Logger, type Storage } from '../core/index.js';
 import { LuoliTelegramAdapter, sdkLogger } from './adapter.js';
 import { arrivalLimitMs, createArrivals } from './arrivals.js';
-import type { AvatarHookup } from './avatars.js';
+import type { AvatarHookup, AvatarReport } from './avatars.js';
 import {
   createTelegramBot,
   type ChatTarget,
@@ -16,6 +16,7 @@ import { contactEvents, type ContactReport } from './contacts.js';
 import { fileRequest } from './files.js';
 import { createCommandMenus, type MenuPluginCommand, type MenuTiming } from './menu.js';
 import type { TelegramRaw } from './message.js';
+import { untilConnected, type StartRetry } from './start.js';
 import { createTelegramTransport, type TelegramTimeouts } from './transport.js';
 
 /** 和 Telegram 的连接（洛璃服务的状态里用） */
@@ -31,6 +32,7 @@ export type TelegramLink = {
 /**
  * 启动 Telegram 前端：Chat SDK 轮询收消息（平台状态放内存），每条消息交给 bot 处理。
  * 会话对象由 open 提供（洛璃服务里是会话管理）。
+ * 连不上时在里面一直重试（见 start.ts），连上了才返回；Telegram 说 token 不对、signal 中止了时抛出，什么都不留下。
  * 返回 stop()：停止轮询（排在攒着的相册后面、还没处理的更新先处理完，不再等那些相册）、收尾进行中的
  * 回复，再对各会话对象调 close()。数据库由调用方关闭；
  * link()：此刻和 Telegram 的连接
@@ -52,6 +54,9 @@ export async function startTelegram({
   contacts,
   commands,
   menuTiming,
+  signal,
+  onStartRetry,
+  startPause,
 }: {
   config: TelegramConfig;
   /** 按会话 id 取核心的会话对象，见 createTelegramBot */
@@ -90,6 +95,12 @@ export async function startTelegram({
   commands?: TelegramPluginCommands & { list(): readonly MenuPluginCommand[] };
   /** 登记指令菜单时的几个等待时间（见 menu.ts），没给的照默认；测试里调小 */
   menuTiming?: Partial<MenuTiming>;
+  /** 还没连上时中止：不再重试，进行中的请求马上放弃。连上以后不管它，用返回的 stop() */
+  signal?: AbortSignal;
+  /** 启动时每一次没连上 */
+  onStartRetry?: (retry: StartRetry) => void;
+  /** 重试之前怎么等；测试里换成可控的 */
+  startPause?: (ms: number, signal: AbortSignal | undefined) => Promise<unknown>;
 }) {
   // 在路上的更新（ADR-0020）：适配器照先后处理，bot 等触发者在路上的消息
   const arrivals = createArrivals({
@@ -98,6 +109,10 @@ export async function startTelegram({
     onTimeout: ({ chatId, waitedMs }) =>
       logger.warn({ chatId, waitedMs }, 'telegram.order_timeout'),
   });
+  // 底层错误的说法截短之前先抹掉 token（见 failure.ts）
+  const redact = createRedactor([config.token]);
+  let startAttempts = 0;
+  let reportAvatar: AvatarReport | undefined;
   const adapter = new LuoliTelegramAdapter(
     {
       botToken: config.token,
@@ -109,8 +124,22 @@ export async function startTelegram({
       mentionOnReply: false,
       logger: sdkLogger(logger, 'telegram'),
     },
-    // 到 Telegram 的请求走自己的连接池：只用 HTTP/1.1，按种类给时限（见 transport.ts）
-    { arrivals, transport: createTelegramTransport(timeouts) },
+    {
+      arrivals,
+      // 到 Telegram 的请求走自己的连接池：只用 HTTP/1.1，按种类给时限（见 transport.ts）
+      transport: createTelegramTransport(timeouts),
+      async start(attempt) {
+        startAttempts = await untilConnected(() => attempt(signal), {
+          signal,
+          logger,
+          redact,
+          onRetry: onStartRetry,
+          pause: startPause,
+        });
+        // 连上以后才接：没连上时面板要取的头像都会取失败、记下来
+        reportAvatar = avatars?.((subject) => adapter.fetchAvatar(subject));
+      },
+    },
   );
   adapter.onConnectionChange = onConnectionChange && (() => onConnectionChange());
   adapter.onUpdates =
@@ -176,9 +205,8 @@ export async function startTelegram({
     now,
     typingIntervalMs,
     onRound,
-    // 底层错误的说法截短之前先抹掉 token（见 failure.ts）
-    redact: createRedactor([config.token]),
-    ...(avatars ? { avatars: avatars((subject) => adapter.fetchAvatar(subject)) } : {}),
+    redact,
+    ...(avatars ? { avatars: (subject, change) => reportAvatar?.(subject, change) } : {}),
     ...(commands ? { commands } : {}),
   });
 
@@ -192,7 +220,12 @@ export async function startTelegram({
   chat.onNewMessage((_thread, message) => handle(message.raw));
   chat.onSlashCommand((event) => handle(event.raw));
 
-  await chat.initialize();
+  try {
+    await chat.initialize();
+  } catch (error) {
+    await adapter.transport.close();
+    throw error;
+  }
   const menus = createCommandMenus({
     settings: config.settings,
     plugins: () => commands?.list() ?? [],
@@ -208,7 +241,12 @@ export async function startTelegram({
   });
   const { chats, users } = config.settings();
   logger.info(
-    { botUserId: adapter.botUserId, chats: chats.size, users: users.size },
+    {
+      botUserId: adapter.botUserId,
+      chats: chats.size,
+      users: users.size,
+      attempts: startAttempts,
+    },
     'telegram.start',
   );
   // 登记指令菜单（见 menu.ts）：不拖住启动

@@ -72,8 +72,12 @@ export type Delivered = {
 /** 让发送失败：状态码与 Telegram 的说明文字 */
 export type SendFailure = { status: number; description: string };
 
-/** 让登记、撤掉指令菜单失败；retryAfter 是 429 带的等待时间（秒，测试里可以是小数） */
-export type MenuFailure = SendFailure & { retryAfter?: number };
+/**
+ * 让一个方法的请求失败；retryAfter 是 429 带的等待时间（秒，测试里可以是小数）。给 body 时原样回它，像代理自己回的、
+ * 不是 Bot API 的样子
+ */
+export type CallFailure =
+  (SendFailure & { retryAfter?: number }) | { status: number; body: unknown };
 
 /** getChat 的 photo（ChatPhoto） */
 type ChatPhotoIds = {
@@ -118,7 +122,7 @@ export async function startFakeTelegram() {
   // 为 true 时 getUpdates 一律返回 502（模拟连不上 Telegram）
   let pollsFailing = false;
   // setMyCommands、deleteMyCommands 依次这样失败，按 scope 的 type；空了就成功
-  const menuFailures = new Map<string, MenuFailure[]>();
+  const menuFailures = new Map<string, CallFailure[]>();
   // 有时 setMyCommands 等它放行才回应
   let setCommandsHold: Promise<void> | undefined;
   // 可下载的文件：file_id → 内容；在 failingFiles 里的下载时返回 500
@@ -158,8 +162,8 @@ export async function startFakeTelegram() {
   const chatPhotos = new Map<string, ChatPhotoIds | null>();
   const userPhotos = new Map<string, PhotoSizeIds[] | null>();
   let nextPhoto = 1;
-  // 接下来这个方法的请求依次按这里失败（getChat、getUserProfilePhotos 用）
-  const callFailures = new Map<string, SendFailure[]>();
+  // 接下来这个方法的请求依次按这里失败
+  const callFailures = new Map<string, CallFailure[]>();
 
   const server = createServer((request, response) => {
     void handle(request, response);
@@ -194,7 +198,7 @@ export async function startFakeTelegram() {
       return;
     }
     const failure = callFailures.get(method)?.shift();
-    if (failure) return fail(response, failure.status, failure.description);
+    if (failure) return failCall(response, failure);
     switch (method) {
       case 'getMe':
         return ok(response, fakeBot);
@@ -232,13 +236,7 @@ export async function startFakeTelegram() {
         const { type } = (body.scope ?? { type: 'default' }) as { type: string };
         const failure = menuFailures.get(type)?.shift();
         if (!failure) return ok(response, true);
-        const { status, description, retryAfter } = failure;
-        return reply(response, status, {
-          ok: false,
-          error_code: status,
-          description,
-          ...(retryAfter === undefined ? {} : { parameters: { retry_after: retryAfter } }),
-        });
+        return failCall(response, failure);
       }
       case 'getUpdates':
         polls.push(body);
@@ -535,7 +533,7 @@ export async function startFakeTelegram() {
       hangs.set(method, (hangs.get(method) ?? 0) + count);
     },
     /** 之后给这种 scope（type）登记、撤掉指令菜单的请求依次这样失败。收到的内容记在 calls 里 */
-    failMenus(type: string, ...failures: MenuFailure[]) {
+    failMenus(type: string, ...failures: CallFailure[]) {
       menuFailures.set(type, [...(menuFailures.get(type) ?? []), ...failures]);
     },
     /** 之后的 setMyCommands 先不回应，等调用返回的函数才回应 */
@@ -638,8 +636,8 @@ export async function startFakeTelegram() {
       userPhotos.set(String(userId), sizes);
       return sizes[0]!.file_id;
     },
-    /** 之后这个方法的请求依次这样失败（getChat、getUserProfilePhotos 等） */
-    failCalls(method: string, ...failures: SendFailure[]) {
+    /** 之后这个方法的请求依次这样失败（getMe、getChat、getUserProfilePhotos 等） */
+    failCalls(method: string, ...failures: CallFailure[]) {
       callFailures.set(method, [...(callFailures.get(method) ?? []), ...failures]);
     },
     /** 放行所有先不回应的下载（见 holdFile） */
@@ -764,6 +762,17 @@ function ok(response: ServerResponse, result: unknown): void {
 
 function fail(response: ServerResponse, status: number, description: string): void {
   reply(response, status, { ok: false, error_code: status, description });
+}
+
+function failCall(response: ServerResponse, failure: CallFailure): void {
+  if ('body' in failure) return reply(response, failure.status, failure.body);
+  const { status, description, retryAfter } = failure;
+  reply(response, status, {
+    ok: false,
+    error_code: status,
+    description,
+    ...(retryAfter === undefined ? {} : { parameters: { retry_after: retryAfter } }),
+  });
 }
 
 function notFound(response: ServerResponse): void {

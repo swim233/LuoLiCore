@@ -1323,6 +1323,67 @@ describe('到点时前端不收', () => {
     ]);
   });
 
+  it('入口晚些才登记（Telegram 还没连上）：到点的先放着，不写事件、不空转，网页会话的照常；登记以后马上照停机的规矩处理，这时才问收不收', async () => {
+    const s = await setup(scripted(answer('网页的')));
+    s.tasks.expectEntrance('telegram');
+    const id = await inGroup(
+      s,
+      '-100',
+      { kind: 'once', at: '2026-11-09 21:31' },
+      { kind: 'daily', time: '21:32', action: '说说天气' },
+      { kind: 'once', at: '2026-11-09 21:38', action: '该睡了' },
+      { kind: 'once', at: '2026-11-09 21:50', action: '启动前的' },
+    );
+    await s.storage.updateTask(2, { nextDueAt: '2026-11-07T13:32:00.000Z' });
+    await s.storage.updateTask(4, { nextDueAt: '2026-11-09T13:20:00.000Z' });
+    const removed = await inGroup(s, '-200', { kind: 'once', at: '2026-11-09 21:31' });
+    s.tasks.start();
+    await s.tasks.settled();
+    // 只剩放着的：不等
+    expect(s.clock.pending()).toEqual([]);
+
+    const web = await s.observed.createConversation({ platform: 'web' });
+    await s.run(
+      'create_task',
+      { action: '喝水', kind: 'once', at: '2026-11-09 21:33' },
+      { conversationId: web, triggers: [trigger(alice, 'm-src')] },
+    );
+    await s.tasks.settled();
+    await s.advance(3 * minute);
+    expect((await s.storage.getTask(6))?.lastDueAt).toBe('2026-11-09T13:33:00.000Z');
+    await s.advance(6 * minute);
+    expect(await s.messages(id)).toEqual([]);
+    expect(await s.messages(removed)).toEqual([]);
+    for (const task of [1, 2, 3, 4, 5]) {
+      expect(await s.storage.getTask(task)).toMatchObject({ status: 'active', dueCount: 0 });
+    }
+    expect(s.clock.pending()).toEqual([]);
+    const logged = s.entries.flatMap(({ msg }) => (msg.startsWith('task.') ? [msg] : []));
+    expect(logged.filter((msg) => msg !== 'task.created')).toEqual(['task.due']);
+
+    // 21:39 连上：21:31 的超时了，21:38 的刚过 1 分钟；每天的错过了三次，只说一条。原定的时刻核心服务在运行的，说没连上
+    const { asked, delivered } = fakeEntrance(s, (conversationId) => conversationId === id);
+    await s.tasks.settled();
+    expect((await s.messages(id)).map(textOf)).toEqual([
+      '任务超时：说说天气（每天 21:32；超时 3 次，最近一次原定 11-09 21:32 触发，当时未连接到 Telegram）。下次触发的时间是 2026-11-10 21:32（周二）。',
+      '任务超时：启动前的（原定 11-09 21:20 触发，当时核心服务未运行）。此一次性任务已结束。',
+      '任务超时：提醒一下（原定 11-09 21:31 触发，当时未连接到 Telegram）。此一次性任务已结束。',
+      expect.stringMatching(/^任务触发：该睡了。/),
+    ]);
+    expect(delivered.map(({ tasks }) => tasks.map((task) => task.id))).toEqual([[3]]);
+    expect(asked.sort()).toEqual([id, removed].sort());
+    expect(await s.messages(removed)).toEqual([]);
+    expect((await s.storage.getTask(5))?.status).toBe('cancelled');
+    expect((await s.storage.getTask(2))?.nextDueAt).toBe('2026-11-10T13:32:00.000Z');
+    expect(s.clock.pending()).toEqual([minute]);
+
+    // 连着的时候错过的（如电脑睡过眠）照旧
+    await s.advance(25 * 60 * minute);
+    expect(textOf((await s.messages(id)).at(-1)!)).toContain(
+      '原定 11-10 21:32 触发，当时核心服务未运行',
+    );
+  });
+
   it('问不了（前端出错）：算收，照旧写事件、交给前端，记一行日志', async () => {
     const s = await setup();
     const id = await inGroup(s, '-100', { kind: 'once', at: '2026-11-09 21:31' });

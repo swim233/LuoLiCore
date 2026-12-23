@@ -352,8 +352,8 @@ export interface SessionsModule {
   /**
    * 往会话里写一条事件（同任务触发的事件，正文开头是「来自插件 {插件名}：」），text 去掉首尾空白以后不能为空，
    * 最多 4000 个字。reply 时写完让她回一次（和任务触发走同一条路）。会话所在平台的前端不收（如 Telegram 的群
-   * 已移出白名单）时不写；reply 时会话所在的平台须能触发回复（CLI 会话、未启动的 Telegram 不能）。
-   * 核心服务启动时会话管理在插件装好以后才建：apply 里等它会拖住启动
+   * 已移出白名单）时不写；reply 时会话所在的平台须能触发回复（CLI 会话、未启动或尚未连接的 Telegram 不能，
+   * 返回失败、不写）。核心服务启动时会话管理在插件装好以后才建：apply 里等它会拖住启动
    */
   event(conversationId: string, text: string, options?: { reply?: boolean }): Promise<ModuleResult>;
 }
@@ -399,8 +399,8 @@ export interface TasksModule {
   list(conversationId: string): Promise<ModuleResult<{ tasks: PluginTask[] }>>;
   /**
    * 创建定时任务，记作由本插件创建。检查同创建任务的工具：会话须存在、不是 CLI 会话，每个会话最多 20 个进行中的
-   * 任务，时间的写法。另照触发的规矩问会话所在平台的前端收不收（移出白名单的群、未启动的 Telegram 不建）。不能
-   * 创建监听任务
+   * 任务，时间的写法。另照触发的规矩问会话所在平台的前端收不收（移出白名单的群、未启动的 Telegram 不建；
+   * Telegram 尚未连接时先创建，连接后触发时再问）。不能创建监听任务
    */
   create(
     conversationId: string,
@@ -591,7 +591,7 @@ export type EventTask = {
 export type TaskEvent = {
   readonly conversationId: string;
   readonly task: EventTask;
-  /** 错过了（触发时核心服务没在运行）：写的是任务超时的事件，不会触发回复 */
+  /** 错过了（触发时核心服务没在运行，或没连上 Telegram）：写的是任务超时的事件，不会触发回复 */
   readonly missed: boolean;
 };
 

@@ -13,6 +13,7 @@ import {
   cleanupAfterEach,
   minute,
   monitorService,
+  notConnected,
   replying,
   servingWith,
   start,
@@ -155,12 +156,20 @@ async function setup({
     at,
     cleanups,
   });
-  /** 新建一个网页会话，在里面建条件成立的任务（默认的描述，可以换掉几项），开始定时 */
-  async function watch(fields: Record<string, unknown> = {}) {
-    const id = await service.observed.createConversation({ platform: 'web' });
+  /** 新建一个会话（默认是网页会话），在里面建条件成立的任务（默认的描述，可以换掉几项），开始定时 */
+  async function watch(
+    fields: Record<string, unknown> = {},
+    { platform = 'web', until }: { platform?: string; until?: string } = {},
+  ) {
+    const id = await service.observed.createConversation({ platform });
     const output = await service.run(
       'create_task',
-      { action, kind: 'monitor', monitor: { ...description, ...fields } },
+      {
+        action,
+        kind: 'monitor',
+        monitor: { ...description, ...fields },
+        ...(until === undefined ? {} : { until }),
+      },
       id,
     );
     service.tasks.start();
@@ -184,7 +193,11 @@ async function setup({
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-async function restart(s: Setup, model = replying()): Promise<Setup> {
+async function restart(
+  s: Setup,
+  model = replying(),
+  before?: (next: Setup) => void,
+): Promise<Setup> {
   await s.tasks.stop();
   const next = await setup({
     model,
@@ -192,6 +205,7 @@ async function restart(s: Setup, model = replying()): Promise<Setup> {
     storage: s.storage,
     at: s.clock.now().toISOString(),
   });
+  before?.(next);
   next.tasks.start();
   await next.tasks.settled();
   return next;
@@ -645,6 +659,105 @@ describe('重启', () => {
     await again.advance(minute);
     expect(await again.events(id)).toEqual([]);
     expect(again.feeds.watcher(1)!.match).toMatchObject({ matching: true, armed: false });
+  });
+});
+
+describe('会话的平台还没连上', () => {
+  it('连上时条件仍成立：说一次，用最近一次的数据；连上之前变回不成立的不说', async () => {
+    const s = await setup();
+    const telegram = notConnected(s.tasks);
+    const { id } = await s.watch({}, { platform: 'telegram' });
+    s.feed.bodies.sh = forecast(1, 0, 0);
+    await s.advance(minute);
+    s.feed.bodies.sh = forecast(0, 0, 0);
+    await s.advance(minute);
+    s.feed.bodies.sh = forecast(1, 0, 0);
+    await s.advance(minute);
+    s.feed.bodies.sh = forecast(1, 2, 0);
+    await s.advance(minute);
+    // 查不到的那次不算数
+    s.feed.status = 503;
+    await s.advance(minute);
+    s.feed.status = 200;
+    expect(await s.events(id)).toEqual([]);
+
+    await telegram.connect();
+    expect(await s.events(id)).toEqual([expect.stringContaining(established(3, 2))]);
+    await s.advance(3 * minute);
+    expect(await s.events(id)).toHaveLength(1);
+
+    const gone = await setup();
+    const later = notConnected(gone.tasks);
+    const { id: other } = await gone.watch({}, { platform: 'telegram' });
+    gone.feed.bodies.sh = forecast(1);
+    await gone.advance(minute);
+    gone.feed.bodies.sh = forecast(0);
+    await gone.advance(minute);
+    await later.connect();
+    expect(await gone.events(other)).toEqual([]);
+    gone.feed.bodies.sh = forecast(1);
+    await gone.advance(minute);
+    expect(await gone.events(other)).toHaveLength(1);
+  });
+
+  it('成立着、留着的时候改了条件、来源：原来查到的作废，连上以后不说', async () => {
+    for (const monitor of [
+      { where: { field: 'precip', op: 'gt', value: 0.5 } },
+      { params: { q: 'bj' } },
+    ]) {
+      const s = await setup();
+      const telegram = notConnected(s.tasks);
+      const { id } = await s.watch({}, { platform: 'telegram' });
+      s.feed.bodies.sh = forecast(1);
+      await s.advance(minute);
+      // 改的这一次重新查，不成立
+      s.feed.bodies.sh = forecast(0);
+      s.feed.bodies.bj = forecast(0);
+      await s.run('update_task', { task: '#a00001', monitor }, id);
+
+      await telegram.connect();
+      expect(await s.events(id)).toEqual([]);
+      s.feed.bodies.sh = forecast(1);
+      s.feed.bodies.bj = forecast(1);
+      await s.advance(minute);
+      expect(await s.events(id)).toHaveLength(1);
+    }
+  });
+
+  it('过了截止日期：成立着、留着的，连上以后说完再结束', async () => {
+    const s = await setup();
+    const telegram = notConnected(s.tasks);
+    const { id } = await s.watch({}, { platform: 'telegram', until: '2026-11-09' });
+    s.feed.bodies.sh = forecast(1);
+    await s.advance(minute);
+    await s.advance(3 * 60 * minute); // 11-10 00:31
+    const requests = s.requests();
+    await s.advance(minute);
+    expect(s.requests()).toBe(requests);
+    expect((await s.storage.getTask(1))!.status).toBe('active');
+
+    await telegram.connect();
+    expect(await s.events(id)).toHaveLength(1);
+    expect((await s.storage.getTask(1))!.status).toBe('done');
+  });
+
+  it('没连上时重启一次：仍成立的，下一次执行以后说，只说一次', async () => {
+    const s = await setup();
+    notConnected(s.tasks);
+    const { id } = await s.watch({}, { platform: 'telegram' });
+    s.feed.bodies.sh = forecast(1);
+    await s.advance(minute);
+
+    let telegram!: ReturnType<typeof notConnected>;
+    const again = await restart(
+      s,
+      replying(),
+      (next) => void (telegram = notConnected(next.tasks)),
+    );
+    await telegram.connect();
+    expect(await again.events(id)).toEqual([]);
+    await again.advance(3 * minute);
+    expect(await again.events(id)).toHaveLength(1);
   });
 });
 

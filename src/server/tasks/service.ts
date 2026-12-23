@@ -266,6 +266,11 @@ export function createTaskService({
   };
 }) {
   const entrances = new Map<string, TaskEntrance>();
+  // 会有入口、还没登记的平台（见 expectEntrance），从什么时候起等；登记了的，等的是哪一段
+  const expected = new Map<string, Date>();
+  const absences = new Map<string, { from: Date; to: Date }>();
+  // 查过的会话是哪个平台的（不会变）
+  const platforms = new Map<string, string>();
   let chain: Promise<unknown> = Promise.resolve();
   // 插件写的、worker 的事件（要她回一次的）交给前端时的 id：从 -1 往下数，这次运行里不重复（任务的 id 都是正的）
   let otherEventId = 0;
@@ -307,6 +312,7 @@ export function createTaskService({
       host: {
         run: exclusive,
         writeEvent,
+        waiting,
         accepts,
         deliver,
         cancel: async (task) => {
@@ -323,6 +329,39 @@ export function createTaskService({
       },
     });
 
+  async function platformOf(conversationId: string): Promise<string | undefined> {
+    const known = platforms.get(conversationId);
+    if (known !== undefined) return known;
+    const platform = (await storage.overview(conversationId, { textChars: 0 }))?.platform;
+    if (platform !== undefined) platforms.set(conversationId, platform);
+    return platform;
+  }
+
+  /** 会话的平台会有入口、还没登记：到点的先放着。读不到会话时抛错 */
+  async function waiting(conversationId: string): Promise<boolean> {
+    if (expected.size === 0) return false;
+    const platform = await platformOf(conversationId);
+    return platform !== undefined && expected.has(platform);
+  }
+
+  /** 这一刻核心服务在运行，只是会话的平台还没有入口 */
+  async function absentAt(conversationId: string, at: Date): Promise<boolean> {
+    if (absences.size === 0) return false;
+    const absence = absences.get((await platformOf(conversationId)) ?? '');
+    return absence !== undefined && at >= absence.from && at <= absence.to;
+  }
+
+  /** 最近的下次到点。放着的不算：它们等的是入口，不是时间（算进去会原地空转） */
+  async function soonest(): Promise<string | undefined> {
+    if (expected.size === 0) return storage.nextDueAt();
+    let next: string | undefined;
+    for (const { nextDueAt, conversationId } of await storage.listTasks({ status: 'active' })) {
+      if (nextDueAt === undefined || (next !== undefined && next <= nextDueAt)) continue;
+      if (!(await waiting(conversationId))) next = nextDueAt;
+    }
+    return next;
+  }
+
   /** 重排定时器：等到最近的下次到点（最多 waitMs）。没有要到点的任务时不等 */
   function rearm(): void {
     if (!started || stopped) return;
@@ -331,7 +370,7 @@ export function createTaskService({
       clearTimer();
       let wait: number | undefined;
       try {
-        const next = await storage.nextDueAt();
+        const next = await soonest();
         if (next !== undefined) {
           wait = backOff
             ? waitMs
@@ -412,7 +451,11 @@ export function createTaskService({
     );
     await writeEvent(task, {
       event: { type: 'task-missed', taskId: task.id, ref: task.ref },
-      text: missedText(task, { count, last, next }, now),
+      text: missedText(
+        task,
+        { count, last, next, absent: await absentAt(task.conversationId, last) },
+        now,
+      ),
     });
     // 更新失败时抛出，由 tick 记日志；这一次到点已经记在 handled 里，不会再写一遍
     const updated = await storage.updateTask(
@@ -515,9 +558,12 @@ export function createTaskService({
   async function tick(): Promise<void> {
     if (stopped) return;
     const now = clock.now();
-    let found: Task[];
+    const found: Task[] = [];
     try {
-      found = await storage.dueTasks(now.toISOString());
+      for (const task of await storage.dueTasks(now.toISOString())) {
+        // 入口还没登记的先放着，不算处理过
+        if (!(await waiting(task.conversationId))) found.push(task);
+      }
     } catch (error) {
       backOff = true;
       logger.error({ error: describeError(error) }, 'task.timer_failed');
@@ -610,11 +656,33 @@ export function createTaskService({
 
   return {
     /**
-     * 登记一个平台的到点入口（网页会话的在服务里登记，Telegram 的在它启动时登记）。入口的两个函数
-     * 都在这一串里被 await：要马上返回，不等合并、不等回复
+     * 这个平台会有入口，只是要晚一点才登记（Telegram 连上以后）。在那之前它的会话里到点的先放着：不写事件、不问收不收、
+     * 不算处理过；worker 的事件也先不写（见 workerEvents）
+     */
+    expectEntrance(platform: string): void {
+      expected.set(platform, clock.now());
+    },
+
+    /**
+     * 登记一个平台的到点入口（网页会话的在服务里登记，Telegram 的在它连上时登记）。入口的两个函数
+     * 都在这一串里被 await：要马上返回，不等合并、不等回复。放着的马上处理，次序和规矩同 start 时处理停机期间错过的
      */
     setEntrance(platform: string, entrance: TaskEntrance): void {
       entrances.set(platform, entrance);
+      const from = expected.get(platform);
+      if (from === undefined) return;
+      const ready = () => {
+        expected.delete(platform);
+        absences.set(platform, { from, to: clock.now() });
+      };
+      if (!started) return ready();
+      // 到这里才算登记好了：排在前面的（如监听正要处理的结果）照旧放着，不和下面的各说一遍
+      void exclusive(async () => {
+        ready();
+        await tick();
+        await engine?.resume();
+      });
+      rearm();
     },
 
     /** 现在（定时器的时钟）：工具判断时刻、写结果时用 */
@@ -667,10 +735,10 @@ export function createTaskService({
      * 插件建定时任务（ADR-0030，ctx.tasks）：会话、做什么、时间、限额的检查同 create（CLI 会话不能建），只是没有
      * 触发的人：记作由这个插件创建（plugin；source 的发言人写插件名，消息 id 为空）。不建监听任务；处理方式只有
      * 触发回复（不存 mode，插件给了别的字段也不看）。
-     * 另照到点的规矩先问前端收不收（移出白名单的群不收）；开始盯着到点以后（前端都起来了），这个平台没有到点的入口
+     * 另照到点的规矩先问前端收不收（移出白名单的群不收）；开始盯着到点以后，这个平台没有到点的入口
      * （没启动的 Telegram、没开网页服务时的网页会话）也不建：建了也触发不了。启动过程中（插件的 apply 里）前端还没
-     * 起来，到点入口和白名单都不查：问收不收的那一步本身就回「收」（没登记入口的平台算收）。这样建下的任务到点时照
-     * 到点的规矩再问一次，不收的那时取消
+     * 起来，之后入口还没登记的平台也一样（见 expectEntrance），到点入口和白名单都不查：问收不收的那一步本身就回「收」
+     * （没登记入口的平台算收）。这样建下的任务到点时照到点的规矩再问一次，不收的那时取消
      */
     createByPlugin(
       input: ScheduleInput & { conversationId: string; plugin: string; action: string },
@@ -680,9 +748,9 @@ export function createTaskService({
         if (rejected) return rejected;
         const { conversationId, plugin } = input;
         const platform = (await storage.overview(conversationId))?.platform;
-        if (started && (platform === undefined || !entrances.has(platform))) {
-          return fail('此会话不接收任务');
-        }
+        const reached =
+          platform !== undefined && (entrances.has(platform) || expected.has(platform));
+        if (started && !reached) return fail('此会话不接收任务');
         if (!(await accepts(conversationId))) return fail('此会话不接收任务');
         const action = checkAction(input.action);
         if (!action.ok) return action;
@@ -772,16 +840,21 @@ export function createTaskService({
 
     /**
      * worker 的事件写进会话，合成一次触发交给前端（和任务到点走同一条路）。写之前先问前端收不收，不收的什么都不做
-     * （refused）；这次运行里这个平台没有入口的也不写（unreachable，如没启动的 Telegram），写不进去时是 failed。
+     * （refused）；这次运行里这个平台没有入口的也不写（unreachable，如没启动的 Telegram），入口还没登记的是 waiting，
+     * 写不进去时是 failed。
      * 已经写过的（上次写了、她还没开始回复就退出了）不再写第二遍，只补一次触发；写过、她已经看不到的由调用方先换
      * 一个 id（见 eventLost）。worker-stopped 的只写，不触发。写好了的（handed）带着最后一条的序号，读不到时没有
      */
     async workerEvents(
       conversationId: string,
       events: readonly WorkerEvent[],
-    ): Promise<{ outcome: 'handed' | 'refused' | 'unreachable' | 'failed'; seq?: number }> {
+    ): Promise<{
+      outcome: 'handed' | 'refused' | 'unreachable' | 'waiting' | 'failed';
+      seq?: number;
+    }> {
       await openReady;
       return exclusive(async () => {
+        if (await waiting(conversationId)) return { outcome: 'waiting' };
         const overview = await storage.overview(conversationId, { textChars: 0 });
         if (!overview || !(await accepts(conversationId))) return { outcome: 'refused' };
         if (!entrances.has(overview.platform)) return { outcome: 'unreachable' };
@@ -1541,21 +1614,27 @@ function dueText(task: Task, now: Date): string {
 }
 
 /**
- * 错过的事件：哪个任务、本该几点（周期的超时几次、最近一次），之后怎样。给人看的说法一律叫
- * 「任务超时」，不说「错过了」（用户定的）
+ * 错过的事件：哪个任务、本该几点（周期的超时几次、最近一次），为什么（absent：那一刻还没连上 Telegram），之后怎样。
+ * 给人看的说法一律叫「任务超时」，不说「错过了」（用户定的）
  */
 function missedText(
   task: Task,
-  { count, last, next }: { count: number; last: Date; next: Date | undefined },
+  {
+    count,
+    last,
+    next,
+    absent,
+  }: { count: number; last: Date; next: Date | undefined; absent: boolean },
   now: Date,
 ): string {
   const action = clause(task.action);
+  const reason = absent ? '当时未连接到 Telegram' : '当时核心服务未运行';
   if (task.schedule.kind === 'once') {
-    return `任务超时：${action}（原定 ${formatShort(last)} 触发，当时核心服务未运行）。此一次性任务已结束。`;
+    return `任务超时：${action}（原定 ${formatShort(last)} 触发，${reason}）。此一次性任务已结束。`;
   }
   const times = count > 1 ? `超时 ${count} 次，最近一次` : '';
   const after = next ? `下次触发的时间是 ${formatDue(next)}。` : '已过截止日期，任务已结束。';
-  return `任务超时：${action}（${describeSchedule(task.schedule, now)}；${times}原定 ${formatShort(last)} 触发，当时核心服务未运行）。${after}`;
+  return `任务超时：${action}（${describeSchedule(task.schedule, now)}；${times}原定 ${formatShort(last)} 触发，${reason}）。${after}`;
 }
 
 function describeError(error: unknown): string {

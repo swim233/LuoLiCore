@@ -18,7 +18,6 @@ import { createRequester, type Requester } from '../net/index.js';
 import { dataPluginsDirOf } from '../shared/config.js';
 import { createLogger, logFile } from '../shared/logger.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
-import type { startTelegram } from '../telegram/app.js';
 import { createApp } from './app.js';
 import { newToken, writeCliToken } from './auth/cli-token.js';
 import { createLoginNotifier } from './auth/notify.js';
@@ -186,7 +185,7 @@ const pluginLogger: Logger = {
 };
 
 // 挂到 ctx 上的核心服务模块（ADR-0030）底下的存储、任务、记忆比插件安装晚准备好：准备好时兑现（插件这之前调用的
-// 等它）。Telegram 前端启动以后才有
+// 等它）。Telegram 的连上以后才有
 let coreReady!: (access: CoreAccess) => void;
 const coreAccess = new Promise<CoreAccess>((resolve) => (coreReady = resolve));
 const pluginTelegram: { bot?: TelegramAccess } = {};
@@ -353,8 +352,8 @@ let sessionsReady!: (sessions: Sessions) => void;
 const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolve));
 
 // 任务（ADR-0010）：建、列出、改、取消，定时器。事件写进会话管理里的会话，任务的写入经包过的存储推给面板。
-// 到点交给会话所在平台的前端（网页会话在下面登记，Telegram 在它启动时登记）；定时器在所有前端都起来
-// 之后才开始。监听的引擎（ADR-0014）总是有：来源、动态存在 feeds.db，每次检查以后把监听任务的新样子
+// 到点交给会话所在平台的前端（网页会话在下面登记，Telegram 在它连上以后登记）；定时器在网页服务
+// 开好以后才开始。监听的引擎（ADR-0014）总是有：来源、动态存在 feeds.db，每次检查以后把监听任务的新样子
 // 推给面板；没有监听任务时它什么都不做
 const taskService = createTaskService({
   storage: observed,
@@ -510,7 +509,7 @@ const serviceRows = () =>
 const fileStore = openFileStore(config.filesDir);
 
 // 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），投递按会话所在的平台交给登记的投递方。
-// 网页会话的存进文件存储，在这里登记；Telegram 的在 Telegram 前端启动以后登记（没启动时 Telegram 会话里两个工具
+// 网页会话的存进文件存储，在这里登记；Telegram 的在连上以后登记（没启动时 Telegram 会话里两个工具
 // 以内部错误结束），文件不存；CLI 会话两个工具一开始就报错。worker 存的文件在 worker-files/，凭编号发
 const deliveries = createDeliveries();
 deliveries.register('web', createWebDeliverer({ fileStore }));
@@ -587,7 +586,10 @@ if (config.web) {
   }
 }
 
-let telegram: Awaited<ReturnType<typeof startTelegram>> | undefined;
+// Telegram 前端，连上以后才有（见下面的 connectTelegram）；connecting 中止还没连上的，connected 在有了结果以后兑现
+let telegram: Awaited<ReturnType<typeof startTelegramFrontend>> | undefined;
+const connecting = new AbortController();
+let connected: Promise<void> | undefined;
 
 // 上次回复：启动时从数据库取，之后每次回复正常完成时更新
 let lastReply: RecentReply | undefined;
@@ -814,7 +816,7 @@ const conversationSettings = conversationSource(
 );
 const replyTools = replyToolsFrom(settings, toolsForReply, unavailableTools);
 // 概括（核心的 gist.ts）：会话的标题（下面的 createTitles）、任务的标题、worker 的标题和摘要，合用一个队。只在开着网页服务
-// 时有（存在 web.db 里）；补上次没生成完的在前端都起来以后（见下面的 gists.start）
+// 时有（存在 web.db 里）；补上次没生成完的在网页服务开好以后（见下面的 gists.start）
 const gistQueue = createGistQueue();
 const gists =
   webState && relay
@@ -832,7 +834,7 @@ const gists =
     : undefined;
 if (gists) panel.gists = gists;
 // worker：和会话用同一个设置来源、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
-// 写事件、叫她来说。上次运行没做完的，前端都起来以后才作废、叫她说一声（见下面的 workers.start）
+// 写事件、叫她来说。上次运行没做完的，网页服务开好以后才作废、叫她说一声（见下面的 workers.start）
 const workers = createWorkers({
   storage: observed,
   db: workersDb,
@@ -912,6 +914,8 @@ if (chats) {
   // 网页会话总是收到点
   taskService.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
 }
+// Telegram 的连上以后才登记，在那之前它的会话里到点的先放着
+if (config.telegram) taskService.expectEntrance('telegram');
 
 /** 启动失败时：关掉已经打开的，退出 */
 async function fail(message: string, web?: { events: Events; listener: Listener }): Promise<never> {
@@ -1088,30 +1092,7 @@ if (config.web && events && views && webState) {
   location?.start();
 }
 
-if (config.telegram) {
-  try {
-    telegram = await startTelegramFrontend({
-      config: config.telegram,
-      sessions,
-      storage: observed,
-      logger,
-      live,
-      status,
-      events,
-      tasks: taskService,
-      deliveries,
-      ...(avatars ? { avatars } : {}),
-      ...(contacts ? { contacts } : {}),
-      commands: host.commands,
-    });
-    // 插件经 ctx.telegram 发消息（ADR-0030）
-    pluginTelegram.bot = telegram.bot;
-  } catch (error) {
-    await fail(`Telegram 启动失败：${(error as Error).message}`, web);
-  }
-}
-
-// 前端都起来了：先处理停机期间错过的、正好到点的任务，再盯着最近的下次到点；监听的引擎对账、开始查
+// 先处理停机期间错过的、正好到点的任务，再盯着最近的下次到点；监听的引擎对账、开始查
 taskService.start();
 
 // 上次运行没做完的 worker 作废，连同做完了还没说的，叫她说一声；很久以前的记录清掉，之后每天清一次
@@ -1145,20 +1126,21 @@ const mergeSchedule = startMemoryMergeSchedule({
 logger.info(
   {
     web: web ? { port: web.port } : false,
-    telegram: telegram !== undefined,
+    telegram: config.telegram !== undefined,
     timeZone: serverTimeZone(),
   },
   'service.start',
 );
 if (web) console.log(`网页面板：http://${hostname}:${web.port}/`);
-if (telegram) console.log('Telegram bot 已启动');
 console.log('按 Ctrl+C 退出');
 
-const stop = async () => {
+const stop = async (exitCode = 0) => {
   // 第二次按 Ctrl+C 时直接退出
   if (stopping) process.exit(1);
   stopping = true;
   console.log('正在退出……');
+  // 还没连上 Telegram 的不再试
+  connecting.abort();
   // 正在执行的插件指令中止，之后的不再执行；回复前不再问插件，插件的定时器不再触发、正在 sleep 的中止
   host.commands.close();
   host.extensions.close();
@@ -1178,7 +1160,7 @@ const stop = async () => {
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
   // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止；标题和摘要也是
   await Promise.all([
-    telegram?.stop(),
+    connected?.then(() => telegram?.stop()),
     sessions.close(),
     captioner.close(),
     titles?.close(),
@@ -1206,7 +1188,46 @@ const stop = async () => {
   await requestLogging.close();
   storage.close();
   logger.info({}, 'service.stop');
-  process.exit(0);
+  process.exit(exitCode);
 };
 process.on('SIGINT', () => void stop());
 process.on('SIGTERM', () => void stop());
+
+/**
+ * 在后台连 Telegram，别的都不等它：连不上时一直重试，终端只说一次。连上以后才接上到点的入口、插件的 ctx.telegram，放着的
+ * worker 这时说。Telegram 说 token 不对时照正常退出收尾，退出码 1
+ */
+async function connectTelegram(telegramConfig: NonNullable<typeof config.telegram>): Promise<void> {
+  try {
+    telegram = await startTelegramFrontend({
+      config: telegramConfig,
+      sessions,
+      storage: observed,
+      logger,
+      live,
+      status,
+      events,
+      tasks: taskService,
+      deliveries,
+      ...(avatars ? { avatars } : {}),
+      ...(contacts ? { contacts } : {}),
+      commands: host.commands,
+      signal: connecting.signal,
+      onStartRetry: ({ attempt, reason }) => {
+        if (attempt === 1) console.error(`连不上 Telegram，正在后台重试（${reason}）`);
+      },
+    });
+  } catch (error) {
+    if (stopping) return;
+    console.error(redact(`Telegram 启动失败：${(error as Error).message}`));
+    // 不等它：退出时要等这里先有结果
+    void stop(1);
+    return;
+  }
+  // 插件经 ctx.telegram 发消息（ADR-0030）
+  pluginTelegram.bot = telegram.bot;
+  if (stopping) return;
+  workers.entranceReady();
+  console.log('Telegram bot 已启动');
+}
+if (config.telegram) connected = connectTelegram(config.telegram);

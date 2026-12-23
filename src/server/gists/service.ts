@@ -50,7 +50,7 @@ export type Gists = {
   completed(worker: WorkerRecord): void;
   /** worker 的记录清理过了：它们的标题、摘要跟着去掉 */
   sweep(): void;
-  /** 前端都起来以后调一次：补还在进行的任务的标题，上次没生成完的 worker 的 */
+  /** 网页服务开好以后调一次：补还在进行的任务的标题，上次没生成完的 worker 的 */
   start(): Promise<void>;
   /** 中止进行中的并等它们收尾；之后做完的 worker 只记下要生成，留给下次启动 */
   close(): Promise<void>;
