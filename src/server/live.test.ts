@@ -42,6 +42,7 @@ import type {
   LiveSnapshot,
   LiveText,
   LiveTool,
+  MessageEvent,
   MessagesResponse,
   ServiceStatus,
 } from './types.js';
@@ -1189,6 +1190,66 @@ describe('Telegram：等待合并、再次触发与连接状态', () => {
     // 再等一会儿：恢复后只有那一次立即返回的拉取，接着是长轮询，没有空转
     await sleep(300);
     expect(api.polls.slice(mark).map((poll) => poll.timeout)).toEqual([0, 30]);
+  });
+});
+
+describe('「此刻」：带 detached 的请求', () => {
+  it('另一个客户端收到的事件和网页发起的种类、顺序都相同；收到的消息就是历史接口给的那几条', async () => {
+    const observe = async (detached: boolean) => {
+      const service = await setup({
+        model: scripted(
+          [...reasoning('r', ['想想']), ...toolCall('take', {}, 'c1'), finish('tool-calls')],
+          [...text('t', ['你好', '呀']), finish('stop')],
+        ),
+      });
+      const watcher = await panel(service.request);
+      const response = await service.request('/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: '在吗', ...(detached ? { detached } : {}) }),
+      });
+      const id = response.headers.get('x-conversation-id')!;
+      await response.text();
+      const pushed = () =>
+        watcher.received.flatMap(({ event, data }) =>
+          event === 'message' ? [(data as MessageEvent).message] : [],
+        );
+      await waitUntil(() => pushed().length === 2);
+      await service.relay.settled();
+
+      const seen: string[] = [];
+      for (const { event, data } of watcher.received) {
+        let name: string;
+        if (event === 'message') name = (data as MessageEvent).message.role;
+        else if (event === 'live') name = (data as LiveEvent).type;
+        else continue;
+        // 逐字的片段分几次推由时间定
+        if (!(name.endsWith('-delta') && seen.at(-1) === name)) seen.push(name);
+      }
+      const page = await service.request(`/api/conversations/${id}/messages`);
+      const { messages } = (await page.json()) as MessagesResponse;
+      expect(pushed()).toEqual(messages);
+      return {
+        seen,
+        history: messages.map(({ seq, role, message }) => [seq, role, message.parts]),
+      };
+    };
+
+    const web = await observe(false);
+    const detached = await observe(true);
+    expect(detached).toEqual(web);
+    expect(web.seen).toEqual([
+      'user',
+      'start',
+      'reasoning-start',
+      'reasoning-delta',
+      'reasoning-end',
+      'tool-start',
+      'tool-end',
+      'text-delta',
+      'end',
+      'assistant',
+    ]);
   });
 });
 

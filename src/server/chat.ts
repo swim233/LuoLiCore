@@ -18,6 +18,7 @@ import { lastSeqOf, type TaskDue } from './tasks/service.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import { skippedLookup } from './worker/lookups.js';
 import type {
+  ChatAcceptedResponse,
   ChatChunk,
   ChatData,
   ChatRequest,
@@ -52,9 +53,9 @@ const platformNames: Record<string, string> = { web: '网页', cli: 'CLI', teleg
 /** 平台的叫法（报错里用） */
 export const platformName = (platform: string) => platformNames[platform] ?? platform;
 
-/** 对话接口的结果：回复的流（ChatChunk），或拒绝的原因 */
+/** 对话接口的结果：收下了（带着回复的流；请求带 detached 时这个流没有内容，不用读），或拒绝的原因 */
 export type ChatResult =
-  | { ok: true; conversationId: string; stream: ReadableStream<ChatChunk> }
+  | ({ ok: true; stream: ReadableStream<ChatChunk> } & ChatAcceptedResponse)
   | { ok: false; status: 400 | 404 | 409 | 503; error: string };
 
 /** 指令接口的结果：事件的流，或拒绝的原因 */
@@ -88,8 +89,8 @@ type Running = {
 
 /**
  * 这一轮排队（当前回复结束后补一次回复）：排队的消息从 fromSeq 起，最后一条是 toSeq（不知道序号时是 Infinity）；clients 是发了这一轮消息的
- * 客户端（请求带的 clientId，没带的每个请求算一个）。补回复的流交给 holder：排队的最后一个请求，
- * 一个会话最多只有它一个排队的请求连着（前面的马上以 merged 结束，省浏览器的连接）。
+ * 客户端（请求带的 clientId，没带的、带 detached 的每个请求算一个）。补回复的流交给 holder：排队的最后一个
+ * 请求（带 detached 的不算，它不接流），一个会话最多只有它一个排队的请求连着（前面的马上以 merged 结束，省浏览器的连接）。
  * holder 断开了而这一轮还有别的客户端的消息、或者有任务到点时，holder 为空：补回复照常，流没人接。
  * triggers 是这一轮客户端发来的消息（补回复交给工具的触发者），tasks 是这一轮到点的任务
  * （它们不属于任何客户端，关页面、断开请求都不取消补回复；中止接口照常能取消）
@@ -141,6 +142,8 @@ type ChatState = { running?: Running; pending?: Pending; commands?: Command[] };
  * - running：进行中的回复（它的流交给发起它的那个请求）；
  * - pending：这一轮排队（补回复的流交给排队的最后一个请求；它断开时，这一轮还有别的客户端的消息就
  *   照常补、流没人接，全是它这个客户端的就取消）。
+ * 请求带 detached 时和它断没断开无关：回复照任务到点的办法，没有人接流；它排队的补回复，这一轮有连着的请求时
+ * 由那个请求接流，没有时也没有人接。
  * 回复的流由这里读完（不看对面读没读）：对面断开时中止这次回复，接着读到结尾，核心照常收尾、
  * 把中止的回复写进历史；服务退出时进行中的回复被中止，对面收到的是 abort 段，不是连接断了。
  * 转发时每个工具段之前加上它的界面摘要和显示名（data-tool-summary），错误文字抹掉秘密（redact）
@@ -411,11 +414,12 @@ export function createChats({
   /**
    * 生成中又发了一条：排队。补回复的流交给这个请求，前一个排队的请求马上以 merged 结束（一个会话
    * 最多只有一个排队的请求连着）。这个请求断开时：这一轮里有别的客户端发的消息、或者有任务到点，
-   * 补回复照常、流没人接；全是这个客户端的（比如网页关掉了发这几条的标签页、只有一条），取消补回复
+   * 补回复照常、流没人接；全是这个客户端的（比如网页关掉了发这几条的标签页、只有一条），取消补回复。
+   * 带 detached 的请求没有 out：已经连着的那个接着等，client 须和别的都不同，那个断开时才会照常补
    */
   function queue(
     conversationId: string,
-    out: Sink,
+    out: Sink | undefined,
     seq: number | undefined,
     client: string,
     trigger: Trigger,
@@ -424,6 +428,8 @@ export function createChats({
     const pending = pendingOf(state, seq, seq);
     pending.clients.add(client);
     pending.triggers.push(trigger);
+    live.queue(conversationId, pending.fromSeq);
+    if (!out) return;
     const previous = pending.holder;
     const holder = { client, sink: out };
     pending.holder = holder;
@@ -443,7 +449,6 @@ export function createChats({
       previous.sink.write(queueEnd('merged'));
       previous.sink.close();
     }
-    live.queue(conversationId, pending.fromSeq);
   }
 
   /**
@@ -547,7 +552,7 @@ export function createChats({
   return {
     /**
      * 发一条消息（新会话不带 conversationId），会话的种类看 request.platform（不写时是网页）。
-     * signal 是请求的中止信号
+     * signal 是请求的中止信号，带 detached 时不看
      */
     async send(
       request: Extract<ChatRequest, { retry?: undefined }>,
@@ -555,6 +560,8 @@ export function createChats({
     ): Promise<ChatResult> {
       if (closing) return leaving();
       const platform: ChatPlatform = request.platform ?? 'web';
+      const { detached } = request;
+      if (detached && platform !== 'web') return refuse(400, 'detached 仅用于网页会话');
       let author: string;
       if (platform === 'cli') {
         const name = request.author?.trim();
@@ -613,24 +620,23 @@ export function createChats({
       // 交给工具的触发者：发言人是网页的 LUOLI_WEB_NAME，或 CLI 请求带的名字
       const trigger: Trigger = { author: { name: author }, messageId: message.id };
 
-      const out = sink(signal);
-      out.write({
-        type: 'data-conversation',
-        data: {
-          conversationId,
-          ...(seq === undefined ? {} : { seq }),
-          ...(title === undefined ? {} : { title }),
-        },
-        transient: true,
-      });
+      const accepted: ChatAcceptedResponse = {
+        conversationId,
+        ...(seq === undefined ? {} : { seq }),
+        ...(title === undefined ? {} : { title }),
+      };
+      const out = detached ? detachedSink() : sink(signal);
+      out.write({ type: 'data-conversation', data: accepted, transient: true });
       const state = stateOf(conversationId);
       const queued = state.running !== undefined;
       logger.info({ conversationId, platform, files: files.length, queued }, 'chat.send');
       if (closing) out.close();
-      else if (queued)
-        queue(conversationId, out, seq, request.clientId ?? `request:${randomUUID()}`, trigger);
-      else start(conversationId, conversation, out, { triggers: [trigger] });
-      return { ok: true, conversationId, stream: out.stream };
+      else if (queued) {
+        const own = `request:${randomUUID()}`;
+        if (detached) queue(conversationId, undefined, seq, own, trigger);
+        else queue(conversationId, out, seq, request.clientId ?? own, trigger);
+      } else start(conversationId, conversation, out, { triggers: [trigger] });
+      return { ok: true, ...accepted, stream: out.stream };
     },
 
     /**
@@ -638,8 +644,12 @@ export function createChats({
      * - 最后一条是出错的助手回复（metadata.failed）；
      * - 最后一条是用户消息，而这个会话上一次回复出错、一步都没写进历史，之后也没有新消息
      *   （服务这次运行期间记下的；中止、排队被取消留下的用户消息不算）
+     * signal 是请求的中止信号，带 detached 时不看
      */
-    async retry(conversationId: string, signal?: AbortSignal): Promise<ChatResult> {
+    async retry(
+      { conversationId, detached }: Extract<ChatRequest, { retry: true }>,
+      signal?: AbortSignal,
+    ): Promise<ChatResult> {
       if (closing) return leaving();
       const rejected = await check(conversationId, 'web', () => '只有网页会话能重试');
       if (rejected) return rejected;
@@ -663,7 +673,7 @@ export function createChats({
       // 读历史期间别的请求开始了回复
       if (closing) return leaving();
       if (busy()) return refuse(409, '正在回复，等它结束再重试');
-      const out = sink(signal);
+      const out = detached ? detachedSink() : sink(signal);
       out.write({ type: 'data-conversation', data: { conversationId }, transient: true });
       logger.info({ conversationId }, 'chat.retry');
       start(conversationId, conversation, out, { triggers });
@@ -876,7 +886,7 @@ function endHolder(pending: Pending, reason: ChatData['queue-end']['reason']): v
   pending.holder?.sink.close();
 }
 
-/** 没有请求接的流（接补回复的请求断开了，补回复照常进行）：写进来的段都丢掉 */
+/** 没有请求接的流（任务到点、请求带 detached、接补回复的请求断开了而补回复照常进行）：写进来的段都丢掉 */
 function detachedSink(): Sink {
   let open = true;
   return {

@@ -15,6 +15,7 @@ import type {
   AbortResponse,
   AvatarsResponse,
   CancelTaskResponse,
+  ChatAcceptedResponse,
   CommandEvent,
   CommandRequest,
   ConversationResponse,
@@ -66,7 +67,8 @@ import { defaultMessages, fileScheme, maxMessages, type Views } from './views.js
 
 /**
  * 对话的接口（挂在 /api 下，经过访问控制），网页会话与 CLI 会话共用，见 types.ts 的 ChatRequest：
- * - POST /chat  ChatRequest → 回复的 UI message stream（ChatChunk），响应头 X-Conversation-Id
+ * - POST /chat  ChatRequest → 回复的 UI message stream（ChatChunk），响应头 X-Conversation-Id；
+ *   带 detached 时 → 202 ChatAcceptedResponse，响应头相同
  * - POST /chat/:id/abort  {} → AbortResponse
  * - POST /conversations/:id/compact、/clear  CommandRequest → 指令的事件流（CommandEvent），
  *   见 types.ts 的 CommandRequest；现在只收 CLI 会话
@@ -83,8 +85,9 @@ export function chatRoutes({
   const conversationId = z.string().min(1).max(200);
   // 先上传得到的文件存储地址
   const fileRef = z.string().regex(/^luoli-file:[0-9a-f]{64}\.(jpg|png|webp|gif)$/);
+  const detached = z.literal(true).optional();
   const chatBody = z.union([
-    z.object({ conversationId, retry: z.literal(true) }),
+    z.object({ conversationId, retry: z.literal(true), detached }),
     z.object({
       platform: z.enum(['web', 'cli']).optional(),
       conversationId: conversationId.optional(),
@@ -92,6 +95,7 @@ export function chatRoutes({
       clientId: z.string().min(1).max(100).optional(),
       text: z.string().max(maxTextChars).optional(),
       files: z.array(fileRef).max(maxFiles).optional(),
+      detached,
       retry: z.undefined().optional(),
     }),
   ]);
@@ -110,14 +114,14 @@ export function chatRoutes({
         const body = c.req.valid('json');
         const signal = c.req.raw.signal;
         const result =
-          body.retry === true
-            ? await chats.retry(body.conversationId, signal)
-            : await chats.send(body, signal);
+          body.retry === true ? await chats.retry(body, signal) : await chats.send(body, signal);
         if (!result.ok) return c.json<ErrorResponse>({ error: result.error }, result.status);
-        const response = createUIMessageStreamResponse({
-          stream: result.stream,
-          headers: { 'X-Conversation-Id': result.conversationId },
-        });
+        const headers = { 'X-Conversation-Id': result.conversationId };
+        if (body.detached) {
+          const { conversationId, seq, title } = result;
+          return c.json<ChatAcceptedResponse>({ conversationId, seq, title }, 202, headers);
+        }
+        const response = createUIMessageStreamResponse({ stream: result.stream, headers });
         return new Response(withHeartbeat(response.body!, heartbeat), {
           status: response.status,
           headers: response.headers,

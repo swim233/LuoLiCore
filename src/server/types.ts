@@ -785,7 +785,7 @@ export type WorkerDetail = WorkerRow & {
 /**
  * POST /api/chat 的请求体：在网页会话或 CLI 会话里发一条消息，或重试（只有网页）。返回回复的
  * UI message stream（`createUIMessageStreamResponse`，网页用 `useChat` 接，CLI 自己读），段的类型
- * 是 ChatChunk。
+ * 是 ChatChunk；带 detached 时不返回流，见下。
  * - 发消息：platform（哪种会话：'web' 或 'cli'，不写时是 'web'）、conversationId（新会话不带，服务
  *   按 platform 新建）、text、files（先用 POST /api/files 上传得到的 luoli-file: 地址，最多 10 个）；
  *   text 与 files 至少有一样。消息马上写进历史。
@@ -808,7 +808,11 @@ export type WorkerDetail = WorkerRow & {
  *   标签页、只有一条），取消补回复。发起当前回复的请求断开而回复中止、又有排队时，服务先等 300
  *   毫秒再决定（同一个页面的几个请求是先后几毫秒断开的）。要同时中止当前回复并取消补回复，
  *   用 POST /api/chat/:id/abort。
- * 每个响应的第一段是 data-conversation（会话 id、这条消息的序号、新会话的临时标题）；响应头
+ * - detached: true（安卓 app 用，发完常常马上锁屏、断线）：只给网页会话（platform 是 'cli' 或 CLI 会话 400），
+ *   发消息、重试都能带。消息写进历史、回复开始或排上队以后马上回 202（ChatAcceptedResponse），之后请求断没断开都
+ *   不影响回复，内容从实时事件看。排队时它不接补回复的流，也不顶替已经连着的排队请求；这一轮有它的消息，
+ *   别的请求断开都不取消补回复。中止仍用 POST /api/chat/:id/abort。
+ * 流的第一段是 data-conversation（会话 id、这条消息的序号、新会话的临时标题）；响应头
  * X-Conversation-Id 也是会话 id。流里的错误文字（error 段、工具出错的 errorText）抹掉了 API key 与
  * Telegram token（含它们在 JSON 里转义后的写法），写成 ***。
  * 出错：400 参数不对、图片不在、平台不对，404 会话不存在，409 见上，503 服务正在退出，都是
@@ -822,23 +826,28 @@ export type ChatRequest =
       author?: string;
       /**
        * 客户端 id：每个网页标签页、每个 CLI 进程各一个，随机生成、只在内存里。排队的最后一个请求
-       * 断开时，按它判断这一轮里还有没有别人的消息（见上）；不带时这个请求自己算一个客户端
+       * 断开时，按它判断这一轮里还有没有别人的消息（见上）；不带时这个请求自己算一个客户端。带 detached 时不看它
        */
       clientId?: string;
       text?: string;
       files?: string[];
+      /** 断开以后照常回复完（见上）；只给网页会话 */
+      detached?: true;
       retry?: undefined;
     }
-  | { conversationId: string; retry: true };
+  | { conversationId: string; retry: true; detached?: true };
+
+/** POST /api/chat 带 detached 时的响应（202）：和流的第一段 data-conversation 是同一份 */
+export type ChatAcceptedResponse = ChatData['conversation'];
 
 /** 对话的流里服务自己加的数据段（都是 transient，不进消息）：核心的 retry，加上下面几种 */
 export type ChatData = MessageData & {
-  /** 每个响应的第一段 */
+  /** 流的第一段；带 detached 时没有流，这一份就是响应（ChatAcceptedResponse） */
   conversation: {
     conversationId: string;
     /** 发出的这条消息的序号；重试时没有 */
     seq?: number;
-    /** 新建的会话：临时标题（第一句的前 16 个字，超出加「…」；只有图片时为「图片」） */
+    /** 新建的会话：临时标题（第一句的前 16 个字，超出加「…」；只有图片时为「图片」）；已有的会话、重试时没有 */
     title?: string;
   };
   /** 这条消息在排队：当前回复结束后补一次回复（补回复的流也会接在这个响应里，除非又有新的排进来） */
