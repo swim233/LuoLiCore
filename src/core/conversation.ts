@@ -282,6 +282,11 @@ export type ReplyOptions = {
     tools: readonly string[];
     abortSignal?: AbortSignal;
   }) => Promise<ReplyPreparation | undefined>;
+  /**
+   * 读完历史时调用一次，给这次回复自己的序号（写进历史时就用它）：比它小的消息这次都读到了，比它大的是之后才写进去的。
+   * 还没读历史就被中止时不调用。不要抛错
+   */
+  onHistoryRead?: (seq: number) => void;
 };
 
 /**
@@ -1522,6 +1527,7 @@ export function createConversation({
       discard,
       prepare,
       toolUsage: spentBefore,
+      onHistoryRead,
     }: ReplyOptions = {}) {
       if (replying) throw new Error('上一个回复还没结束');
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
@@ -1889,6 +1895,7 @@ export function createConversation({
           seq = await store.reserve();
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
           const history = await store.list({ from: currentSegment.startSeq, before: seq });
+          onHistoryRead?.(seq);
           const system = systemPrompt(
             texts,
             currentSegment,

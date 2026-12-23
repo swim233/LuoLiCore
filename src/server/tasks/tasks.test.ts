@@ -36,7 +36,7 @@ import type {
   TaskRow,
   TasksResponse,
 } from '../types.js';
-import type { TaskDue } from './service.js';
+import { lastSeqOf, type TaskDue } from './service.js';
 import { createMonitorResultLine, createTaskTools } from './tools.js';
 
 // 任务的工具、定时器、到点进网页会话、接口与 SSE。时间按上海（UTC+8）：结果里的时刻是确定的。
@@ -950,6 +950,7 @@ describe('定时器', () => {
   it('同一时刻同一个会话有几个任务到点：各写各的事件，只回复一次，回复看到全部', async () => {
     const model = scripted(answer('两件事都提醒一下'));
     const s = await setup(model);
+    const delivered = vi.spyOn(s.chats!, 'due');
     const id = await withTask(s, { kind: 'once', at: '2026-11-09 21:31' });
     await withTask(s, { kind: 'daily', time: '21:31', action: '说说天气' }, id);
     s.tasks.start();
@@ -964,6 +965,8 @@ describe('定时器', () => {
       return event && 'taskId' in event ? event.taskId : m.role;
     };
     expect((await s.messages(id)).map(taskOf)).toEqual([1, 2, 'assistant']);
+    // 别的回复要两条都读到了，才不用为它们回
+    expect(delivered.mock.calls.map(([due]) => [due.fromSeq, lastSeqOf(due)])).toEqual([[1, 2]]);
     expect(s.lives().find((event) => event.type === 'start')).toMatchObject({
       tasks: [
         { id: 1, ref: '#a00001' },

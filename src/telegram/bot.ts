@@ -136,7 +136,11 @@ export type RoundTask = {
  */
 export type BotConversation = Omit<Conversation, 'reply'> & {
   reply(
-    options?: ReplyOptions & { tasks?: readonly RoundTask[] },
+    options?: ReplyOptions & {
+      tasks?: readonly RoundTask[];
+      /** 结束时：历史里序号比 seq 小的它都读到了；said 是正常做完、最后一步有文字、没有丢掉。发没发出去不在内 */
+      onEnd?: (reach: { seq: number; said: boolean } | undefined) => void;
+    },
   ): ReturnType<Conversation['reply']>;
 };
 
@@ -151,11 +155,13 @@ export type OpenConversation = (
 
 /**
  * 一次任务到点（ADR-0010）：洛璃服务已经把事件写进会话，交给 bot 当作一次触发。
- * 同时到点的几个任务按先后；platformMessageId 是任务来源消息的 Telegram message_id，回复引用它
+ * 同时到点的几个任务按先后；platformMessageId 是任务来源消息的 Telegram message_id，回复引用它。seq 是最后一条事件在历史里
+ * 的序号，不知道时没有
  */
 export type TelegramDue = {
   conversationId: string;
   tasks: ReadonlyArray<RoundTask & { platformMessageId?: string }>;
+  seq?: number | undefined;
 };
 
 /**
@@ -164,7 +170,13 @@ export type TelegramDue = {
  */
 type Incoming =
   | { kind: 'message'; raw: TelegramRaw; trigger: Trigger }
-  | { kind: 'due'; target: ChatTarget; tasks: RoundTask[]; quote?: number };
+  | {
+      kind: 'due';
+      target: ChatTarget;
+      tasks: RoundTask[];
+      quote?: number;
+      seq: number | undefined;
+    };
 
 /**
  * 一轮回复里只有 Telegram 前端知道的几件事，告诉洛璃服务（「此刻」显示用）：
@@ -189,7 +201,9 @@ type Round = {
    * 补的那次只看回复期间新来的
    */
   triggers: Trigger[];
-  tasks: RoundTask[];
+  tasks: Array<{ task: RoundTask; seq: number | undefined }>;
+  /** 上一次回复说成了、也都发出去了的话，历史里序号比它小的都读到了（见 replyRound） */
+  read?: number | undefined;
   /** 回复中又被触发：这次发出后再回复一次 */
   again: boolean;
   /** 第一条触发的时间，等待的上限从这里算 */
@@ -240,6 +254,8 @@ type ReplyState = {
   kept: Kept[];
   /** 这次回复的流读完了：之后来的投递、还在等的投递都以内部错误结束 */
   ended: boolean;
+  /** 有一条文字或一组文件没发出去 */
+  unsent: boolean;
 };
 
 /** 「自行决定」的回复攒着的一条：文字（连同尾部），或者一次投递的文件 */
@@ -598,7 +614,8 @@ export function createTelegramBot({
       round.target = targetOf(incoming.raw);
       round.quote = incoming.raw.message_id;
     } else {
-      round.tasks.push(...incoming.tasks);
+      const { seq } = incoming;
+      round.tasks.push(...incoming.tasks.map((task) => ({ task, seq })));
       round.quote = incoming.quote;
     }
   }
@@ -666,16 +683,20 @@ export function createTelegramBot({
 
   /**
    * 等待结束：回复；期间又被触发就接着再回一次，引用期间最后一条触发。每次回复取走到这时为止的
-   * 触发者与到点的任务
+   * 触发者与到点的任务。期间只有任务到点、而刚说完的那次读历史时已经读到了的，不再为它回；那次有没发出去的，照常再回
    */
   async function replyRound(session: Session, round: Round): Promise<void> {
     round.state = 'replying';
     try {
       do {
         round.again = false;
-        const { target, quote, triggers, tasks } = round;
+        const { target, quote, triggers, read = 0 } = round;
+        const tasks = round.tasks
+          .filter(({ seq = Infinity }) => triggers.length > 0 || seq >= read)
+          .map(({ task }) => task);
         round.triggers = [];
         round.tasks = [];
+        if (triggers.length === 0 && tasks.length === 0) continue;
         await reply(session, round, { target, quote, triggers, tasks });
         // 开始关闭后不再开始新的生成：宽限期只等进行中的那次
       } while (round.again && !closing);
@@ -750,6 +771,7 @@ export function createTelegramBot({
       waiters: [],
       kept: [],
       ended: false,
+      unsent: false,
     };
     round.current = state;
     // 「自行决定」的回复攒着的几条（文字、尾部、文件），流结束时再决定发不发
@@ -776,7 +798,10 @@ export function createTelegramBot({
           footer: last ? footer : undefined,
           fields,
         });
-        if (!sent) break;
+        if (!sent) {
+          state.unsent = true;
+          break;
+        }
       }
     };
     // 普通回复排进发送队列；「自行决定」的回复先攒着。排队、攒下都在调用的这一刻（同步）做完
@@ -793,6 +818,7 @@ export function createTelegramBot({
         abortSignal: stopping.signal,
         triggers,
         ...(tasks.length > 0 ? { tasks } : {}),
+        onEnd: (reach) => (round.read = reach?.said ? reach.seq : undefined),
       });
       for await (const chunk of stream) {
         // 正常完成：「自行决定」的回复回了约定的标记时 finish 段带着 discarded
@@ -867,6 +893,8 @@ export function createTelegramBot({
       if (failed) await state.enqueue(() => send(target, current().errorText, quote, fields));
     } finally {
       endReply(state);
+      // 群里没看全：不算说过，排着的照常再说
+      if (state.unsent) round.read = undefined;
       if (round.current === state) round.current = undefined;
     }
   }
@@ -954,6 +982,7 @@ export function createTelegramBot({
       } catch (error) {
         if (stopped.aborted) throw stopped.reason ?? error;
         sendFailed(method, error, state.fields);
+        state.unsent = true;
         results.push({
           sent: false,
           failure: error instanceof FileSendError ? error.failure : { kind: 'network' },
@@ -1718,7 +1747,7 @@ export function createTelegramBot({
      * 过期触发的规则只管群里来的消息，这里不看。马上返回，不等合并、不等回复：
      * 任务服务里排着的建任务、取消任务都在等它。从不抛错
      */
-    due({ conversationId, tasks }: TelegramDue): void {
+    due({ conversationId, tasks, seq }: TelegramDue): void {
       const fields = { conversationId, tasks: tasks.map((task) => task.id) };
       const skip = (reason: 'no_chat' | 'not_allowed' | 'closing', extra: object = {}) =>
         logger[reason === 'no_chat' ? 'warn' : 'info'](
@@ -1745,6 +1774,7 @@ export function createTelegramBot({
             ...(plugin !== undefined ? { plugin } : {}),
             ...(decide ? { decide } : {}),
           })),
+          seq,
           quote: source !== undefined && /^\d+$/.test(source) ? Number(source) : undefined,
         });
       })().catch((error: unknown) => {

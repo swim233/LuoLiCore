@@ -57,7 +57,19 @@ export type SessionOptions = {
  * 会话管理里回复的参数：核心的那些，加上 tasks（任务到点触发的回复：是哪几个任务）。tasks 不交给核心，
  * 只交给旁听者
  */
-export type SessionReplyOptions = ReplyOptions & { tasks?: readonly LiveTask[] };
+export type SessionReplyOptions = Omit<ReplyOptions, 'onHistoryRead'> & {
+  tasks?: readonly LiveTask[];
+  /** 这次回复结束时调用一次，在流结束之前（见 ReplyReach）。不要抛错 */
+  onEnd?: (reach: ReplyReach | undefined) => void;
+};
+
+/**
+ * 一次回复读到了哪里，据此看排着的触发还要不要回：历史里序号比 seq 小的，这次的请求里都有。没读历史就结束的没有。
+ * - seq：这次回复自己的序号（没写进历史的空着）；
+ * - said：正常做完、最后一步有文字、没有丢掉（自行决定的回了标记）。出错、被中止、最后一步一个字都没有的不算：调工具之前
+ *   说的（如「我看看」），多半还没说到。只看她说没说，不管前端发没发出去。
+ */
+export type ReplyReach = { seq: number; said: boolean };
 
 /** 这次回复是什么引起的：有人发的消息（含合并回复里夹着任务的）、任务（定时、监听，连同 worker 做完来说的）、插件写的事件 */
 export type ReplyCause = 'message' | 'task' | 'plugin';
@@ -106,7 +118,7 @@ export type SharedConversation = Omit<Conversation, 'reply'> & {
 
 /**
  * 旁听回复：每次回复开始时调用，返回的对象依次收到这次回复的每个段，结束时（读完、出错或被取消）
- * 收到 end。不想听这次回复时返回 undefined。抛错只记日志，不影响回复。
+ * 收到 end（连同这次读到了哪里）。不想听这次回复时返回 undefined。抛错只记日志，不影响回复。
  * tasks：这次回复是任务到点触发的（见 SessionReplyOptions）
  */
 export type ReplyListener = (reply: {
@@ -116,10 +128,30 @@ export type ReplyListener = (reply: {
 
 export type ReplyWatcher = {
   chunk?(chunk: MessageChunk): void;
-  end?(): void;
+  end?(reach?: ReplyReach): void;
 };
 
 export type Sessions = ReturnType<typeof createSessions>;
+
+/** 照收到的各段看这次回复算不算说了（见 ReplyReach 的 said）：返回到这一段为止的结论 */
+function trackSaid(): (chunk: MessageChunk) => boolean {
+  let texts = false;
+  let failed = false;
+  let finished = false;
+  return (chunk) => {
+    if (chunk.type === 'error' || chunk.type === 'abort') failed = true;
+    // 只看最后一步，所以又开始一步、这一步重新生成时都重新算。去调没有的工具也一样：这次一个工具都没有时，回复就此结束
+    else if (
+      chunk.type === 'start-step' ||
+      chunk.type === 'reset-step' ||
+      chunk.type === 'tool-input-error'
+    ) {
+      texts = false;
+    } else if (chunk.type === 'text-delta' && chunk.delta.trim() !== '') texts = true;
+    else if (chunk.type === 'finish') finished = chunk.messageMetadata?.discarded !== true;
+    return finished && texts && !failed;
+  };
+}
 
 /** 退出时等进行中的回复，最多等这么久，之后中止 */
 const defaultGraceMs = 10_000;
@@ -194,7 +226,7 @@ export function createSessions(options: SessionOptions) {
   function reply(
     conversationId: string,
     core: Conversation,
-    { tasks, ...replyOptions }: SessionReplyOptions = {},
+    { tasks, onEnd, ...replyOptions }: SessionReplyOptions = {},
   ): ReadableStream<MessageChunk> {
     if (closing) throw new Error('核心服务正在退出，不再开始新的回复');
     const { abortSignal } = replyOptions;
@@ -217,8 +249,11 @@ export function createSessions(options: SessionOptions) {
                 ...(signal ? { abortSignal: signal } : {}),
               })
       : replyOptions.prepare;
+    let seq: number | undefined;
+    let said = false;
     const source = core.reply({
       ...replyOptions,
+      onHistoryRead: (own) => (seq = own),
       ...(decide ? { discard: endsWithMarker } : {}),
       ...(toolUsage ? { toolUsage } : {}),
       ...(askPlugins || workers
@@ -240,7 +275,9 @@ export function createSessions(options: SessionOptions) {
       abortSignal: abortSignal ? AbortSignal.any([abortSignal, stopping.signal]) : stopping.signal,
     });
     const watchers = watch(conversationId, tasks);
+    const outcome = trackSaid();
     const hear = (chunk: MessageChunk) => {
+      said = outcome(chunk);
       for (const watcher of watchers) safely(conversationId, () => watcher.chunk?.(chunk));
     };
     const reader = source.getReader();
@@ -276,6 +313,7 @@ export function createSessions(options: SessionOptions) {
           }
         } catch {
           // 核心的流出错：照样算结束
+          said = false;
         }
         end();
         closeWrapper();
@@ -287,7 +325,9 @@ export function createSessions(options: SessionOptions) {
       ended = true;
       replies.delete(active);
       finish();
-      for (const watcher of watchers) safely(conversationId, () => watcher.end?.());
+      const reach = seq === undefined ? undefined : { seq, said };
+      safely(conversationId, () => onEnd?.(reach));
+      for (const watcher of watchers) safely(conversationId, () => watcher.end?.(reach));
     };
 
     return new ReadableStream<MessageChunk>({
@@ -300,6 +340,7 @@ export function createSessions(options: SessionOptions) {
         try {
           result = await reader.read();
         } catch (error) {
+          said = false;
           end();
           closeWrapper(error);
           return;

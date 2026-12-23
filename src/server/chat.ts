@@ -13,8 +13,8 @@ import {
 } from '../core/index.js';
 import type { Live } from './live.js';
 import type { StorageChange } from './observed-storage.js';
-import type { Sessions, SharedConversation } from './sessions.js';
-import type { TaskDue } from './tasks/service.js';
+import type { ReplyReach, Sessions, SharedConversation } from './sessions.js';
+import { lastSeqOf, type TaskDue } from './tasks/service.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import type {
   ChatChunk,
@@ -80,10 +80,12 @@ type Running = {
    * 排队消息，这次回复就算出错也不能重试：断开算中止，中止不能重试
    */
   queueCancelled?: boolean;
+  /** 结束以后：它读到了哪里、说没说（见 sessions.ts 的 ReplyReach） */
+  reach?: ReplyReach;
 };
 
 /**
- * 这一轮排队（当前回复结束后补一次回复）：排队的消息从 fromSeq 起；clients 是发了这一轮消息的
+ * 这一轮排队（当前回复结束后补一次回复）：排队的消息从 fromSeq 起，最后一条是 toSeq（不知道序号时是 Infinity）；clients 是发了这一轮消息的
  * 客户端（请求带的 clientId，没带的每个请求算一个）。补回复的流交给 holder：排队的最后一个请求，
  * 一个会话最多只有它一个排队的请求连着（前面的马上以 merged 结束，省浏览器的连接）。
  * holder 断开了而这一轮还有别的客户端的消息、或者有任务到点时，holder 为空：补回复照常，流没人接。
@@ -92,6 +94,7 @@ type Running = {
  */
 type Pending = {
   fromSeq: number;
+  toSeq: number;
   clients: Set<string>;
   holder?: { client: string; sink: Sink };
   triggers: Trigger[];
@@ -202,6 +205,16 @@ export function createChats({
     }
   }
 
+  /** 序号是 seq 的那条写进去了没有。读不到时当没有 */
+  async function stored(conversationId: string, seq: number): Promise<boolean> {
+    try {
+      const store = await storage.openConversation(conversationId);
+      return (await store.list({ from: seq, before: seq + 1 })).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /** 序号最大的那条消息 */
   async function lastMessage(conversationId: string) {
     const page = await (await storage.openConversation(conversationId)).page({ limit: 1 });
@@ -229,12 +242,14 @@ export function createChats({
   ): void {
     const state = stateOf(conversationId);
     const abort = new AbortController();
+    const running: Running = { abort };
     let stream: ReadableStream<MessageChunk>;
     try {
       stream = conversation.reply({
         abortSignal: abort.signal,
         triggers,
         ...(tasks && tasks.length > 0 ? { tasks } : {}),
+        onEnd: (reach) => (running.reach = reach),
       });
     } catch (error) {
       // 服务正在退出，或核心那边上一次回复还没收尾（按约定不会发生）。这个请求以出错结束。
@@ -255,7 +270,6 @@ export function createChats({
       runCommands(conversationId);
       return;
     }
-    const running: Running = { abort };
     state.running = running;
     out.onCancel = () => abort.abort();
     // 对面在排队时就走了（补回复刚要开始）
@@ -341,24 +355,22 @@ export function createChats({
   }
 
   /**
-   * 一次回复结束：有排队的就补一次（看到期间所有新消息）。补之前看一眼历史：最后一条要是这次的
-   * 回复（排队的消息其实在它开始读历史之前就写进去了，已经看到），就不用补了
+   * 一次回复结束：有排队的就补一次（看到期间所有新消息）。排队的其实都在它读历史之前就写进去了、它已经回过时，就不用
+   * 补了。算不算回过：只有人发的消息时，它写进了历史就算，中止、出错留下的半截也算；有任务到点、worker 做完这样的事件时，
+   * 要它正常做完、说了话才算，免得漏说
    */
   async function next(conversationId: string, conversation: SharedConversation, done: Running) {
     const state = states.get(conversationId);
     if (!state || state.running !== done) return;
     if (state.pending && !closing) {
-      let unseen = true;
-      try {
-        unseen = (await lastMessage(conversationId))?.role !== 'assistant';
-      } catch {
-        // 读不到就照补
-      }
+      const { reach } = done;
+      const saved = reach !== undefined && (await stored(conversationId, reach.seq));
       // 读历史期间排队可能又进来了、被取消了
       const pending = state.pending;
       if (pending && !closing) {
         state.pending = undefined;
-        if (unseen) {
+        const seen = reach !== undefined && pending.toSeq < reach.seq;
+        if (!seen || !(pending.tasks.length > 0 ? reach.said : saved)) {
           // 补回复的流交给排队的最后一个请求；它断开了（这一轮还有别人的消息）就没人接，由服务读完
           const sink = pending.holder?.sink.open ? pending.holder.sink : detachedSink();
           logger.info(
@@ -381,9 +393,17 @@ export function createChats({
     runCommands(conversationId);
   }
 
-  /** 这个会话这一轮的排队；还没有时从 seq 起新开一轮 */
-  function pendingOf(state: ChatState, seq: number): Pending {
-    return (state.pending ??= { fromSeq: seq, clients: new Set(), triggers: [], tasks: [] });
+  /** 这个会话这一轮的排队，加上序号从 fromSeq 到 toSeq 的；还没有时新开一轮 */
+  function pendingOf(state: ChatState, fromSeq = 0, toSeq = Infinity): Pending {
+    const pending = (state.pending ??= {
+      fromSeq,
+      toSeq,
+      clients: new Set(),
+      triggers: [],
+      tasks: [],
+    });
+    pending.toSeq = Math.max(pending.toSeq, toSeq);
+    return pending;
   }
 
   /**
@@ -394,12 +414,12 @@ export function createChats({
   function queue(
     conversationId: string,
     out: Sink,
-    seq: number,
+    seq: number | undefined,
     client: string,
     trigger: Trigger,
   ): void {
     const state = stateOf(conversationId);
-    const pending = pendingOf(state, seq);
+    const pending = pendingOf(state, seq, seq);
     pending.clients.add(client);
     pending.triggers.push(trigger);
     const previous = pending.holder;
@@ -606,13 +626,7 @@ export function createChats({
       logger.info({ conversationId, platform, files: files.length, queued }, 'chat.send');
       if (closing) out.close();
       else if (queued)
-        queue(
-          conversationId,
-          out,
-          seq ?? 0,
-          request.clientId ?? `request:${randomUUID()}`,
-          trigger,
-        );
+        queue(conversationId, out, seq, request.clientId ?? `request:${randomUUID()}`, trigger);
       else start(conversationId, conversation, out, { triggers: [trigger] });
       return { ok: true, conversationId, stream: out.stream };
     },
@@ -659,7 +673,8 @@ export function createChats({
      * 规矩走：空闲时开始回复，由服务把流读完；正在回复时排一个补回复，它不属于任何客户端，关页面、
      * 断开请求都不取消它，中止接口照常能取消。正在退出时什么也不做（事件留在历史里）
      */
-    async due({ conversationId, tasks, fromSeq }: TaskDue): Promise<void> {
+    async due(due: TaskDue): Promise<void> {
+      const { conversationId, tasks, fromSeq } = due;
       if (closing) return;
       const refs: LiveTask[] = tasks.map(({ id, ref, action, event, plugin, decide }) => ({
         id,
@@ -674,7 +689,7 @@ export function createChats({
       if (closing) return;
       const state = stateOf(conversationId);
       if (state.running) {
-        const pending = pendingOf(state, fromSeq ?? 0);
+        const pending = pendingOf(state, fromSeq, lastSeqOf(due));
         pending.tasks.push(...refs);
         logger.info({ conversationId, tasks: refs.length, queued: true }, 'chat.task_due');
         live.queue(conversationId, pending.fromSeq);

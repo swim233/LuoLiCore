@@ -59,8 +59,12 @@ export type EngineHost = {
   writeEvent(task: Task, input: EventInput): Promise<{ seq: number | undefined } | false>;
   /** 会话所在平台的前端还收不收这个会话的到点 */
   accepts(conversationId: string): Promise<boolean>;
-  /** 交给会话所在平台的前端当作一次触发 */
-  deliver(conversationId: string, tasks: DueTask[], fromSeq: number | undefined): Promise<void>;
+  /** 交给会话所在平台的前端当作一次触发；seqs 是写进去的各条事件的序号，照先后 */
+  deliver(
+    conversationId: string,
+    tasks: DueTask[],
+    seqs: ReadonlyArray<number | undefined>,
+  ): Promise<void>;
   /** 会话不收了：取消这个任务（会调回 unwatch） */
   cancel(task: Task): Promise<void>;
   /** 改任务（记上次到点、到点次数），返回改过的 */
@@ -757,7 +761,7 @@ export function createMonitorEngine({
         for (const { task } of group) await host.cancel(task);
         continue;
       }
-      let fromSeq: number | undefined;
+      const seqs: Array<number | undefined> = [];
       const replies: DueTask[] = [];
       for (const entry of group) {
         const { task } = entry;
@@ -769,11 +773,11 @@ export function createMonitorEngine({
           onUnwritten(entry);
           continue;
         }
-        fromSeq ??= event.seq;
+        seqs.push(event.seq);
         const reply = await onWritten(entry);
         if (reply) replies.push(reply);
       }
-      if (replies.length > 0) await host.deliver(conversationId, replies, fromSeq);
+      if (replies.length > 0) await host.deliver(conversationId, replies, seqs);
     }
   }
 

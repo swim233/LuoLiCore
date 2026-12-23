@@ -22,6 +22,7 @@ import {
   recordingLogger,
   scripted,
   sleep,
+  stallingStorage,
   testService,
   text,
   waitUntil,
@@ -689,6 +690,65 @@ describe('网页会话：生成中再发', () => {
       ['assistant', '补的回复'],
     ]);
     expect(live.snapshot().replies).toEqual([]);
+  });
+
+  it.each([
+    ['说完了', false],
+    ['说到一半，发起它的请求断开了', true],
+  ])('排着的消息在当前回复读历史之前就写进去了，它%s：不再补', async (_name, leaves) => {
+    const { storage, stall } = stallingStorage();
+    const hold = gate();
+    const model = scripted(
+      [...text('t', ['都看到了']), { gate: hold.promise }, finish()],
+      answer('又说一遍'),
+    );
+    const { chat, chats, history } = await setup(model, { storage });
+    const reading = stall();
+    const first = await chat({ text: '第一句', clientId: 'a' });
+    const id = first.response.headers.get('x-conversation-id')!;
+    await waitUntil(reading.reached);
+    const second = await chat({ conversationId: id, text: '第二句', clientId: 'b' });
+    await second.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
+    reading.open();
+    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-delta'));
+    if (leaves) await first.reader.cancel();
+    hold.open();
+    await second.end();
+    await waitUntil(() => !chats!.busy(id));
+
+    expect(second.chunks.at(-1)).toMatchObject({ data: { reason: 'answered' } });
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect((await history(id)).map((m) => textOf(m.message))).toEqual([
+      '第一句',
+      '第二句',
+      '都看到了',
+    ]);
+  });
+
+  it('排着两条，当前回复只读到前一条：照常补', async () => {
+    const { storage, stall } = stallingStorage();
+    const hold = gate();
+    const model = scripted(
+      [...text('t', ['看到了第二句']), { gate: hold.promise }, finish()],
+      answer('看到了第三句'),
+    );
+    const { chat, chats } = await setup(model, { storage });
+    const reading = stall();
+    const first = await chat({ text: '第一句' });
+    const id = first.response.headers.get('x-conversation-id')!;
+    await waitUntil(reading.reached);
+    const second = await chat({ conversationId: id, text: '第二句' });
+    await second.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
+    reading.open();
+    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-delta'));
+    const third = await chat({ conversationId: id, text: '第三句' });
+    await third.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
+    hold.open();
+    await third.end();
+    await waitUntil(() => !chats!.busy(id));
+
+    expect(third.text()).toBe('看到了第三句');
+    expect(model.doStreamCalls).toHaveLength(2);
   });
 
   it('当前回复出错，照样补一次', async () => {

@@ -176,6 +176,45 @@ export function testStorage(): Storage {
   return createMemoryStorage({ newRef: testRefs() });
 }
 
+/**
+ * 一份存储，另能让下一次回复停在读历史之前：stall 之后开始的那次回复停在预留序号那里，到 open 为止。这期间写进去的它都
+ * 读得到。hideSeqs(true) 之后按 id 取不到历史里的条目，写进去的事件的序号也就读不到
+ */
+export function stallingStorage(storage: Storage = testStorage()) {
+  let waiting: { reached: boolean; opened: Promise<void> } | undefined;
+  let hidden = false;
+  return {
+    storage: {
+      ...storage,
+      async openConversation(id: string) {
+        const store = await storage.openConversation(id);
+        return {
+          ...store,
+          async reserve() {
+            const current = waiting;
+            waiting = undefined;
+            if (current) {
+              current.reached = true;
+              await current.opened;
+            }
+            return store.reserve();
+          },
+          entry: async (messageId: string) => (hidden ? undefined : store.entry(messageId)),
+        };
+      },
+    } satisfies Storage,
+    stall() {
+      const { promise, open } = gate();
+      const current = { reached: false, opened: promise };
+      waiting = current;
+      return { reached: () => current.reached, open };
+    },
+    hideSeqs(hide: boolean) {
+      hidden = hide;
+    },
+  };
+}
+
 /** 没有进行中的回复的现场 */
 export const emptyLive: LiveSnapshot = { seq: 0, replies: [] };
 

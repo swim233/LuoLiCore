@@ -126,7 +126,13 @@ export type TaskDue = {
   tasks: DueTask[];
   /** 这次写进去的第一条事件的序号；读不到时没有 */
   fromSeq?: number;
+  /** 写了不止一条时，最后一条的序号；读不到时没有（见 lastSeqOf） */
+  toSeq?: number;
 };
+
+/** 这次写进去的最后一条事件的序号：比它大的回复读历史时，这几条都读到了。拿不准时没有 */
+export const lastSeqOf = ({ tasks, fromSeq, toSeq }: TaskDue): number | undefined =>
+  toSeq ?? (tasks.length === 1 ? fromSeq : undefined);
 
 /**
  * 前端的到点入口：按会话所在的平台登记。出错只记日志
@@ -423,7 +429,7 @@ export function createTaskService({
    * 一次性的完成，周期的算出下一次，过了截止就完成），再交给前端一次
    */
   async function due(conversationId: string, tasks: Task[], now: Date): Promise<void> {
-    let fromSeq: number | undefined;
+    const seqs: Array<number | undefined> = [];
     const written: DueTask[] = [];
     for (const task of tasks) {
       // 错过之后接着到点的那一次，在这里才记上
@@ -437,7 +443,7 @@ export function createTaskService({
         text: dueText(task, now),
       });
       if (event) {
-        fromSeq ??= event.seq;
+        seqs.push(event.seq);
         const { platformMessageId } = task.source;
         written.push({
           id: task.id,
@@ -468,16 +474,18 @@ export function createTaskService({
     }
     // 只记日志、不用 backOff：事件写了，任务也已经往下走了（改任务失败的上面已经记了），
     // 下一次看一眼时不会再拿出这一次到点
-    await deliver(conversationId, written, fromSeq);
+    await deliver(conversationId, written, seqs);
   }
 
   /** 交给会话所在平台的前端当作一次触发；没登记入口的平台只记日志，入口出错只记日志 */
   async function deliver(
     conversationId: string,
     tasks: DueTask[],
-    fromSeq: number | undefined,
+    seqs: ReadonlyArray<number | undefined>,
   ): Promise<void> {
     if (tasks.length === 0) return;
+    const fromSeq = seqs.find((seq) => seq !== undefined);
+    const toSeq = seqs.length > 1 ? seqs.at(-1) : undefined;
     const platform = (await storage.overview(conversationId))?.platform;
     const entrance = platform === undefined ? undefined : entrances.get(platform);
     if (!entrance) {
@@ -489,6 +497,7 @@ export function createTaskService({
         conversationId,
         tasks,
         ...(fromSeq === undefined ? {} : { fromSeq }),
+        ...(toSeq === undefined ? {} : { toSeq }),
       });
     } catch (error) {
       logger.error(
@@ -753,7 +762,7 @@ export function createTaskService({
           await deliver(
             conversationId,
             [{ id: --otherEventId, ref: '', action: head, event: 'plugin', plugin }],
-            seq,
+            [seq],
           );
         }
         return { ok: true };
@@ -764,21 +773,21 @@ export function createTaskService({
      * worker 的事件写进会话，合成一次触发交给前端（和任务到点走同一条路）。写之前先问前端收不收，不收的什么都不做
      * （refused）；这次运行里这个平台没有入口的也不写（unreachable，如没启动的 Telegram），写不进去时是 failed。
      * 已经写过的（上次写了、她还没开始回复就退出了）不再写第二遍，只补一次触发；写过、她已经看不到的由调用方先换
-     * 一个 id（见 eventLost）。reply 为 false 时只写，不触发
+     * 一个 id（见 eventLost）。reply 为 false 时只写，不触发。写好了的（handed）带着最后一条的序号，读不到时没有
      */
     async workerEvents(
       conversationId: string,
       events: readonly WorkerEvent[],
       { reply = true }: { reply?: boolean } = {},
-    ): Promise<'handed' | 'refused' | 'unreachable' | 'failed'> {
+    ): Promise<{ outcome: 'handed' | 'refused' | 'unreachable' | 'failed'; seq?: number }> {
       await openReady;
       return exclusive(async () => {
         const overview = await storage.overview(conversationId, { textChars: 0 });
-        if (!overview || !(await accepts(conversationId))) return 'refused';
-        if (!entrances.has(overview.platform)) return 'unreachable';
+        if (!overview || !(await accepts(conversationId))) return { outcome: 'refused' };
+        if (!entrances.has(overview.platform)) return { outcome: 'unreachable' };
         const store = await storage.openConversation(conversationId);
         const tasks: DueTask[] = [];
-        let fromSeq: number | undefined;
+        const seqs: Array<number | undefined> = [];
         for (const { id, type, text, ...task } of events) {
           let entry = await store.entry(id);
           if (!entry) {
@@ -789,15 +798,16 @@ export function createTaskService({
                 { conversationId, type, error: describeError(error) },
                 'task.event_failed',
               );
-              return 'failed';
+              return { outcome: 'failed' };
             }
             entry = await store.entry(id);
           }
-          fromSeq ??= entry?.seq;
+          seqs.push(entry?.seq);
           tasks.push({ id: --otherEventId, event: type, ...task });
         }
-        if (reply) await deliver(conversationId, tasks, fromSeq);
-        return 'handed';
+        if (reply) await deliver(conversationId, tasks, seqs);
+        const seq = seqs.at(-1);
+        return { outcome: 'handed', ...(seq === undefined ? {} : { seq }) };
       });
     },
 

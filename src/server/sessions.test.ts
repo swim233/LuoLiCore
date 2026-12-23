@@ -1,16 +1,37 @@
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   createMemoryFileStore,
   createMemoryStorage,
+  defineTool,
+  installTools,
   type MessageChunk,
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { createSessions, type SessionOptions } from './sessions.js';
+import {
+  createSessions,
+  type ReplyReach,
+  type SessionOptions,
+  type SessionReplyOptions,
+} from './sessions.js';
 import { fixedSettings } from '../core/test-kit.js';
-import { gate, readAll, recordingLogger, sleep, waitUntil, type StreamPart } from './test-kit.js';
+import {
+  answer,
+  finish,
+  gate,
+  httpError,
+  readAll,
+  recordingLogger,
+  scripted,
+  sleep,
+  text,
+  waitUntil,
+  type ScriptItem,
+  type StreamPart,
+} from './test-kit.js';
 
 /** 依次回复这些文字；带 gate 的等它放行才输出 */
 function replying(...turns: Array<string | { text: string; gate: Promise<void> }>) {
@@ -90,15 +111,19 @@ function setup(
     storage = createMemoryStorage(),
     replyFormat,
     platforms = [],
+    maxRetries = 0,
+    tools,
   }: {
     storage?: Storage;
     replyFormat?: SessionOptions['replyFormat'];
     /** 每次取设置时给的平台记在这里 */
     platforms?: Array<string | undefined>;
+    maxRetries?: number;
+    tools?: SessionOptions['tools'];
   } = {},
 ) {
   const { logger, entries } = recordingLogger();
-  const settings = fixedSettings({ model, maxRetries: 0 });
+  const settings = fixedSettings({ model, maxRetries });
   const sessions = createSessions({
     settings: (platform) => (platforms.push(platform), settings()),
     prompts: testPrompts('你是测试助手'),
@@ -106,6 +131,7 @@ function setup(
     fileStore: createMemoryFileStore(),
     logger,
     replyFormat,
+    ...(tools ? { tools } : {}),
   });
   let closed = false;
   cleanups.push(async () => {
@@ -203,6 +229,97 @@ describe('会话管理', () => {
       { role: 'user', text: '在吗', aborted: undefined },
       { role: 'assistant', text: '你好呀', aborted: undefined },
     ]);
+  });
+
+  describe('结束时说清这次读到了哪里、说没说', () => {
+    const decide = [{ id: 1, ref: '#a00001', action: '看看', decide: true as const }];
+    const aborted = () => ({ abortSignal: AbortSignal.timeout(50) });
+    const { tools } = installTools(
+      [defineTool({ name: 'noop', description: '无', input: z.object({}), execute: () => 'ok' })],
+      {},
+    );
+    /** 先说半句，再调一次工具 */
+    const looking: ScriptItem[] = [
+      ...text('t', ['我看看']),
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'noop', input: '{}' },
+      finish('tool-calls'),
+    ];
+    const broken: ScriptItem[] = [
+      ...text('t', ['说到']),
+      { type: 'error', error: new Error('坏了一段') },
+      finish(),
+    ];
+    it.each<
+      [
+        name: string,
+        script: Parameters<typeof scripted>,
+        said: boolean,
+        options?: () => SessionReplyOptions,
+        setting?: { maxRetries?: number; tools?: [] },
+      ]
+    >([
+      ['说完了', [answer('好')], true],
+      ['一个字都没说', [[finish()]], false],
+      ['先说半句、调了工具，再说完', [looking, answer('好')], true],
+      ['先说半句、调了工具，最后没有字', [looking, [finish()]], false],
+      ['一个工具都没有，说了半句又去调工具', [looking], false, undefined, { tools: [] }],
+      ['自行决定的，说了', [answer('有新的')], true, () => ({ tasks: decide })],
+      ['自行决定的，丢掉了', [answer('[不回复]')], false, () => ({ tasks: decide })],
+      ['出错了', [httpError(500)], false],
+      ['坏了一段，后面仍正常结束', [broken], false],
+      ['坏了一段，重来以后说完了', [broken, answer('好')], true, undefined, { maxRetries: 1 }],
+      ['坏了一段，重来以后没有字', [broken, [finish()]], false, undefined, { maxRetries: 1 }],
+      [
+        '说到一半被中止',
+        [[...text('t', ['说到']), { gate: new Promise(() => {}) }]],
+        false,
+        aborted,
+      ],
+    ])('%s', async (_name, script, said, options = () => ({}), setting = {}) => {
+      const { sessions, storage } = setup(scripted(...script), { tools, ...setting });
+      const id = await newConversation(storage);
+      const store = await storage.openConversation(id);
+      const heard: Array<ReplyReach | undefined> = [];
+      sessions.onReply(() => ({ end: (reach) => void heard.push(reach) }));
+      const conversation = await sessions.open(id);
+      await conversation.append({ author, text: '在吗' });
+      await readAll(conversation.reply({ ...options(), onEnd: (reach) => heard.push(reach) }));
+
+      expect(heard).toEqual([
+        { seq: 2, said },
+        { seq: 2, said },
+      ]);
+      // 报的就是这次回复自己的序号；之后写进去的都比它大
+      const own = (await store.page({ limit: 1 })).entries[0]!;
+      if (own.message.role === 'assistant') expect(own.seq).toBe(2);
+      const later = await conversation.append({ author, text: '还在吗' });
+      expect((await store.entry(later.id))!.seq).toBeGreaterThan(2);
+    });
+
+    it('写不进历史：不算说了', async () => {
+      const storage = createMemoryStorage();
+      const { sessions } = setup(replying('好'), {
+        storage: {
+          ...storage,
+          openConversation: async (id) => {
+            const store = await storage.openConversation(id);
+            return {
+              ...store,
+              add: (message, seq) =>
+                message.role === 'assistant'
+                  ? Promise.reject(new Error('数据库忙'))
+                  : store.add(message, seq),
+            };
+          },
+        },
+      });
+      const conversation = await sessions.open(await newConversation(storage));
+      await conversation.append({ author, text: '在吗' });
+      let reach: ReplyReach | undefined;
+      await readAll(conversation.reply({ onEnd: (given) => (reach = given) })).catch(() => {});
+
+      expect(reach).toEqual({ seq: 2, said: false });
+    });
   });
 
   it('取消旁听之后的回复不再收到；旁听者出错只记日志，不影响回复', async () => {

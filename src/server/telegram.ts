@@ -8,7 +8,7 @@ import type { Live } from './live.js';
 import { deliveryReasons, type Deliveries, type FileOutcome } from './send-files/deliver.js';
 import type { Sessions } from './sessions.js';
 import type { Status } from './status.js';
-import type { TaskService } from './tasks/service.js';
+import { lastSeqOf, type TaskService } from './tasks/service.js';
 
 /**
  * 在洛璃服务里启动 Telegram 前端：会话对象从会话管理取；等待合并、回复中又被触发等通知交给「此刻」；
@@ -75,7 +75,12 @@ export async function startTelegramFrontend({
   });
   status.attachTelegram(() => telegram.link());
   tasks?.setEntrance('telegram', {
-    deliver: ({ conversationId, tasks: due }) => telegram.bot.due({ conversationId, tasks: due }),
+    deliver: (due) =>
+      telegram.bot.due({
+        conversationId: due.conversationId,
+        tasks: due.tasks,
+        seq: lastSeqOf(due),
+      }),
     accepts: (conversationId) => telegram.bot.accepts(conversationId),
   });
   deliveries?.register(

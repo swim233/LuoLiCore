@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolContext, Trigger } from '../../core/index.js';
 import type { DueTask } from '../tasks/service.js';
-import { fakeClock, readAll, testStorage, waitUntil } from '../test-kit.js';
+import { fakeClock, readAll, stallingStorage, testStorage, waitUntil } from '../test-kit.js';
 import {
   alice,
   background,
@@ -252,6 +252,45 @@ describe('做完叫她来说', () => {
       '说别的',
       expect.stringContaining('worker 已结束') as string,
       '甲是乙',
+    ]);
+  });
+
+  it.each<[string, Step[], { decide?: true; hidden?: true }]>([
+    ['做到一半出错了', [call(['alpha', {}]), refused(500)], {}],
+    ['是自行决定的，回了标记、整次丢掉', [say('[不回复]')], { decide: true }],
+    ['说完时不知道事件的序号，拿不准读到没有', [say('还没好')], { hidden: true }],
+  ])('别的回复读历史时读到了，但那次%s：照常来说', async (_name, own, { decide, hidden }) => {
+    const slow = held(say('甲是乙'));
+    const { storage, stall, hideSeqs } = stallingStorage();
+    const s = await background(
+      {
+        main: [dispatch({ instructions: '查甲' }), say('等等'), ...own, say('做完了，甲是乙')],
+        workers: { 查甲: [slow.step] },
+      },
+      { storage },
+    );
+    await toBackground(s, 1);
+    const reading = stall();
+    if (decide) {
+      await s.service.chats!.due({
+        conversationId: s.id,
+        tasks: [{ id: 1, ref: '#a00001', action: '看看', decide: true }],
+      });
+    } else void Promise.resolve(s.open('好了吗')).then((response) => response.text());
+    await waitUntil(reading.reached);
+    if (hidden) hideSeqs(true);
+    slow.open();
+    await waitUntil(async () => (await s.events()).length === 1);
+    await s.service.tasks!.settled();
+    reading.open();
+
+    await waitUntil(async () => textOf((await s.list()).at(-1)) === '做完了，甲是乙');
+    await waitUntil(s.idle);
+    expect(s.requests().main.map((request) => eventsIn(request).length)).toEqual([
+      0,
+      0,
+      ...own.map(() => 1),
+      1,
     ]);
   });
 
@@ -696,7 +735,7 @@ describe('核心服务退出、重启', () => {
     during: (s: Running, another: () => Promise<Running>) => Promise<void>,
     { options = {} }: { options?: BackgroundOptions } = {},
   ) {
-    const storage = testStorage();
+    const storage = options.storage ?? testStorage();
     const path = `file:${crypto.randomUUID()}?mode=memory&cache=shared`;
     const keep = openWorkersDb(path);
     onCleanup(() => keep.close());
@@ -968,6 +1007,133 @@ describe('核心服务退出、重启', () => {
     const again = await restart();
     expectSilent(again);
     expect(await again.events()).toHaveLength(2);
+  });
+
+  it('别人引起的回复读历史时已经读到、也做完了：不再为它回，再启动也不说', async () => {
+    const slow = held(say('甲是乙'));
+    const { storage, stall } = stallingStorage();
+    const { first, restart } = await twoRuns(
+      {
+        main: [dispatch({ instructions: '查甲' }), say('稍后'), say('做完了，甲是乙')],
+        workers: { 查甲: [slow.step] },
+      },
+      async (s) => {
+        await toBackground(s, 1);
+        const reading = stall();
+        const asking = s.chat('好了吗');
+        await waitUntil(reading.reached);
+        slow.open();
+        await waitUntil(async () => (await s.events()).length === 1);
+        await s.service.tasks!.settled();
+        reading.open();
+        await asking;
+      },
+      { options: { storage } },
+    );
+    expect(first.requests().main).toHaveLength(3);
+    expect(eventsIn(first.requests().main[2]!)).toHaveLength(1);
+
+    expectSilent(await restart());
+  });
+
+  it.each([
+    ['再启动也不说', false],
+    ['不知道事件的序号时，再启动照常说', true],
+  ])('刚写进去、还没交到前端，那次回复就读到了、说完了：%s', async (_name, hidden) => {
+    const slow = held(say('甲是乙'));
+    const { storage, stall, hideSeqs } = stallingStorage();
+    const { restart } = await twoRuns(
+      {
+        main: [dispatch({ instructions: '查甲' }), say('稍后'), say('做完了，甲是乙')],
+        workers: { 查甲: [slow.step] },
+      },
+      async (s) => {
+        await toBackground(s, 1);
+        const reading = stall();
+        const asking = s.chat('好了吗');
+        await waitUntil(reading.reached);
+        s.service.tasks!.setEntrance('web', {
+          async deliver() {
+            reading.open();
+            await asking;
+          },
+          accepts: () => true,
+        });
+        hideSeqs(hidden);
+        slow.open();
+        await asking;
+      },
+      { options: { storage } },
+    );
+
+    hideSeqs(false);
+    const s = await restart([say('甲是乙，刚查到的')]);
+    if (!hidden) return expectSilent(s);
+    await waitUntil(async () => textOf((await s.list()).at(-1)) === '甲是乙，刚查到的');
+  });
+
+  it('读到了，说完之前被中止，排着的也一起取消；下一条消息的回复又出错：启动后照常说', async () => {
+    const [slow, busy] = [held(say('甲是乙')), held()];
+    const { storage, stall } = stallingStorage();
+    const { restart } = await twoRuns(
+      {
+        main: [dispatch({ instructions: '查甲' }), say('稍后'), call(['busy', {}]), refused(500)],
+        workers: { 查甲: [slow.step] },
+      },
+      async (s) => {
+        await toBackground(s, 1);
+        const reading = stall();
+        const asking = s.chat('好了吗');
+        await waitUntil(reading.reached);
+        slow.open();
+        await waitUntil(async () => (await s.events()).length === 1);
+        await s.service.tasks!.settled();
+        reading.open();
+        await waitUntil(busy.reached);
+        expect(eventsIn(s.requests().main.at(-1)!)).toHaveLength(1);
+        expect(s.service.chats!.abort(s.id)).toBe(true);
+        await asking;
+        await waitUntil(s.idle);
+        await s.chat('还在吗');
+        expect(eventsIn(s.requests().main.at(-1)!)).toHaveLength(1);
+      },
+      { options: { storage, tools: [plain('busy', busy.step)] } },
+    );
+
+    const s = await restart([say('做完了，甲是乙')]);
+    await waitUntil(async () => textOf((await s.list()).at(-1)) === '做完了，甲是乙');
+    expect(await s.events()).toHaveLength(1);
+  });
+
+  it('启动时同一个会话有两批要说，一次回复都读到了：只回一次，再启动也不说', async () => {
+    const [a, b] = [held(), held()];
+    const { restart } = await twoRuns(
+      {
+        main: [
+          dispatch({ instructions: '查甲' }),
+          say('稍后'),
+          dispatch({ instructions: '查乙' }),
+          say('稍后'),
+        ],
+        workers: { 查甲: [a.step], 查乙: [b.step] },
+      },
+      async (s) => {
+        await toBackground(s, 1);
+        await toBackground(s, 1);
+        entrance()(s);
+        a.open();
+        b.open();
+        await waitUntil(async () => (await s.events()).length === 2);
+      },
+    );
+
+    const s = await restart([say('都查到了')]);
+    await waitUntil(async () => textOf((await s.list()).at(-1)) === '都查到了');
+    await waitUntil(s.idle);
+    expect(s.requests().main.map((request) => eventsIn(request).length)).toEqual([2]);
+    await quit(s);
+
+    expectSilent(await restart());
   });
 
   it('还在等的 60 秒里退出：跟着回复中止，启动后不说', async () => {

@@ -231,8 +231,10 @@ export function createWorkers({
   const telling = new Map<string, Promise<void>>();
   /** 正在写的「在面板上被中止了」的事件 */
   const noting = new Set<Promise<void>>();
-  /** 事件写好、交给前端了，还没有回复看到的（按会话，编号） */
-  const handed = new Map<string, string[]>();
+  /** 事件写好、交给前端了，还没说过的（按会话）：编号，和它们的事件在历史里的序号（不知道时没有） */
+  const handed = new Map<string, Array<{ refs: string[]; seq: number | undefined }>>();
+  /** 每个会话上一次说成了的回复自己的序号：历史里比它小的都读到了 */
+  const readTo = new Map<string, number>();
   let closing = false;
   let pruneTimer: unknown;
   let sweeping: Promise<void> | undefined;
@@ -464,23 +466,50 @@ export function createWorkers({
     }
     // 等切段的时候开始退出了：留给下次启动
     if (closing) return;
-    const result = await tasks().workerEvents(conversationId, events);
+    const { outcome, seq } = await tasks().workerEvents(conversationId, events);
     const fields = { conversationId, parentReplyId: replyId, workers: workers.length };
-    if (result === 'handed') {
-      // 说过了要等下一次回复开始时才记（见 replyListener）；已经开始了的，再记一次也一样
+    if (outcome === 'handed') {
+      // 什么时候算说过了见 replyListener；为它回的那次已经开始了的，再记一次也一样
       const refs = workers.map(({ ref }) => ref);
-      handed.set(conversationId, [...(handed.get(conversationId) ?? []), ...refs]);
+      handed.set(conversationId, [...(handed.get(conversationId) ?? []), { refs, seq }]);
+      markRead(conversationId);
       logger.info(fields, 'worker.announced');
       return;
     }
     // 不收了的不用说；叫不到她、写不进去的留给下次启动
-    if (result === 'refused') {
+    if (outcome === 'refused') {
       db.setTold(
         workers.map(({ ref }) => ref),
         'refused',
       );
     }
-    logger.warn({ ...fields, reason: result }, 'worker.announce_skipped');
+    logger.warn({ ...fields, reason: outcome }, 'worker.announce_skipped');
+  }
+
+  /**
+   * 交出去的里面，上一次说成了的回复读历史时已经读到的，记成说过了。写进历史和交出去之间有一小段，所以交出去时、回复
+   * 结束时都看一次。不抛错
+   */
+  function markRead(conversationId: string): void {
+    const to = readTo.get(conversationId) ?? 0;
+    const waiting = handed.get(conversationId) ?? [];
+    const read = waiting.filter(({ seq = Infinity }) => seq < to);
+    if (read.length === 0) return;
+    markTold(conversationId, () => read.flatMap(({ refs }) => refs));
+    handed.set(
+      conversationId,
+      waiting.filter((item) => !read.includes(item)),
+    );
+  }
+
+  /** 记成说过了。不抛错：记不进去时最多再说一遍 */
+  function markTold(conversationId: string, refsOf: () => string[]): void {
+    try {
+      const refs = refsOf();
+      if (refs.length > 0) db.setTold(refs, 'said');
+    } catch (error) {
+      logger.error({ conversationId, ...errorFields(error) }, 'worker.told_failed');
+    }
   }
 
   /**
@@ -504,8 +533,10 @@ export function createWorkers({
         ],
         { reply: false },
       )
-      .then((result) => {
-        if (result !== 'handed') logger.warn({ ...fields, reason: result }, 'worker.note_skipped');
+      .then(({ outcome }) => {
+        if (outcome !== 'handed') {
+          logger.warn({ ...fields, reason: outcome }, 'worker.note_skipped');
+        }
       })
       .catch((error: unknown) => {
         logger.error({ ...fields, ...errorFields(error) }, 'worker.note_failed');
@@ -678,23 +709,25 @@ export function createWorkers({
     replyListener({ conversationId, tasks = [] }) {
       const reply: Replying = { startedAt: now(), tasks };
       replies.set(conversationId, reply);
-      // 做完来说的那次回复开始了：说过了。之后这次回复出错、被中止都不重来，同任务到点
-      try {
-        const seen = batchesOf(tasks).flat();
-        const refs = [...seen.map(({ ref }) => ref), ...(handed.get(conversationId) ?? [])];
-        if (refs.length > 0) db.setTold(refs, 'said');
-        handed.delete(conversationId);
-      } catch (error) {
-        logger.error({ conversationId, ...errorFields(error) }, 'worker.told_failed');
-      }
+      // 做完来说的那次回复开始了：说过了。之后这次回复出错、被中止都不重来，同任务到点。别的交出去的，要等哪次回复读历史时
+      // 读到了、也说成了才算（见 markRead）
+      markTold(conversationId, () =>
+        batchesOf(tasks)
+          .flat()
+          .map(({ ref }) => ref),
+      );
       return {
         chunk(chunk) {
           if (chunk.type === 'start' && chunk.messageId !== undefined) {
             reply.replyId = chunk.messageId;
           }
         },
-        end() {
+        end(reach) {
           if (replies.get(conversationId) === reply) replies.delete(conversationId);
+          if (reach?.said) {
+            readTo.set(conversationId, reach.seq);
+            markRead(conversationId);
+          }
           if (reply.replyId !== undefined) tell(reply.replyId);
         },
       };

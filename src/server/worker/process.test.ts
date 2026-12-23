@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TextAndImages, ToolError, type ToolContext } from '../../core/index.js';
-import { openPanel, pngBytes, recordingLogger, waitUntil } from '../test-kit.js';
+import { openPanel, pngBytes, recordingLogger, stallingStorage, waitUntil } from '../test-kit.js';
 import { noSummaries } from '../tool-summary.js';
 import type {
   Hello,
@@ -564,6 +564,39 @@ describe('在面板上中止', () => {
       '稍后',
       '回完了',
     ]);
+  });
+
+  it('别的已经排着、她这次读历史时读到了，回复途中中止一个：写进去的那条不让她再回一次', async () => {
+    const [a, b, busy] = [held(say('甲是乙')), held(), held()];
+    const { storage, stall } = stallingStorage();
+    const main: Step[] = [
+      dispatch({ instructions: '查甲' }),
+      say('稍后'),
+      dispatch({ instructions: '查乙' }),
+      say('稍后'),
+      call(['busy', {}]),
+      say('做完了，甲是乙'),
+    ];
+    const s = await background(
+      { main, workers: { 查甲: [a.step], 查乙: [b.step] } },
+      { storage, tools: [plain('busy', busy.step)] },
+    );
+    await toBackground(s, 1);
+    const { refs } = await toBackground(s, 1);
+    const reading = stall();
+    const asking = s.chat('甲好了吗');
+    await waitUntil(reading.reached);
+    a.open();
+    await waitUntil(async () => (await s.events()).length === 1);
+    await s.service.tasks!.settled();
+    reading.open();
+    await waitUntil(busy.reached);
+    expect((await stop(s, refs[0]!)).status).toBe(200);
+    await waitUntil(async () => (await s.events()).length === 2);
+    busy.open();
+    await asking;
+
+    expect(s.requests().main).toHaveLength(6);
   });
 
   it.each([
