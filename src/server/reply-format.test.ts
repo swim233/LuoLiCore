@@ -41,6 +41,7 @@ const builtin: Record<string, string> = {
   'tool-limit.md': '假的收尾提示',
   'memory.md': '假的记忆，{{count}} 条：\n{{memories}}',
   'memory-shared.md': '假的合并后的记忆，{{count}} 条：\n{{memories}}',
+  'memory-groups.md': '假的来自群聊：\n{{memories}}',
   'memory-off.md': '假的记忆已关闭',
   'memory-curate.md': '假的整理记忆：{{scope}}',
   'memory-curate-shared.md': '假的整理合并后的记忆：{{scope}}',

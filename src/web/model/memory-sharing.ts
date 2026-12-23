@@ -8,7 +8,7 @@ import type {
 } from '../../server/types';
 import { request } from './api';
 import { isDown } from './link';
-import { memorySharingChanged } from './memory';
+import { groupMemoriesChanged, memorySharingChanged } from './memory';
 import { STATE_CHANGED } from './memory-sharing-rules';
 import { loadSettings, settings } from './settings';
 import { messageOf } from './store-util';
@@ -130,8 +130,9 @@ export function applySharingEvent() {
   void refreshMemoryRows().finally(memorySharingChanged);
 }
 
-/* 填写所有者、拨记忆的总开关只推 settings 事件，这时也要重新取合并的状态 */
-let seen: { owner: unknown; on: unknown } | undefined;
+/* 填写所有者、拨记忆的总开关只推 settings 事件，这时也要重新取合并的状态。
+   所有者、「允许的群」变了，「来自群聊」的几条跟着变，也没有别的事件 */
+let seen: { owner: unknown; on: unknown; chats: string } | undefined;
 const valueOfItem = (item: object | undefined) => (item as { value?: unknown } | undefined)?.value;
 settings.subscribe(() => {
   const s = settings.get();
@@ -139,10 +140,13 @@ settings.subscribe(() => {
   const now = {
     owner: valueOfItem(s.items.LUOLI_TELEGRAM_OWNER),
     on: valueOfItem(s.items.LUOLI_MEMORY),
+    chats: JSON.stringify(valueOfItem(s.items.LUOLI_TELEGRAM_CHATS)),
   };
   const before = seen;
   seen = now;
-  if (!before || (before.owner === now.owner && before.on === now.on)) return;
+  if (!before) return;
+  if (before.owner !== now.owner || before.chats !== now.chats) groupMemoriesChanged();
+  if (before.owner === now.owner && before.on === now.on) return;
   gen++;
   if (before.owner !== now.owner) dropDialog();
   if (sharing.get().load !== 'idle') void refreshSharing();

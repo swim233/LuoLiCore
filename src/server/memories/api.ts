@@ -171,11 +171,12 @@ export function memoryRoutes({
     .get('/conversations/:id/memories', zValidator('param', conversation, invalid), async (c) => {
       const { id } = c.req.valid('param');
       if (!(await exists(id))) return noConversation(c);
-      const { memories, digest, backups, shared } = await panel.read(id);
+      const { memories, digest, backups, shared, groups } = await panel.read(id);
       return c.json<MemoriesResponse>({
         memories: memories.map(shown),
         ...(digest ? { digest: shown(digest) } : {}),
         ...(shared ? { shared } : {}),
+        ...(groups.length > 0 ? { groups } : {}),
         ...(merging.merging(id, shared) ? { merging: true as const } : {}),
         backups: backups.map((item) => ({ ...item, memory: shown(item.memory) })),
         limits: {

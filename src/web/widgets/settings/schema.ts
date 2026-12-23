@@ -587,6 +587,10 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     name: '记忆（已合并的会话）',
     use: '记忆已合并且存在记忆时，追加在已合并会话每次回复的请求末尾。',
   },
+  'memory-groups': {
+    name: '记忆 · 来自群聊',
+    use: '群聊的记忆中有与所有者有关的内容时，填入「记忆（已合并的会话）」的 groups。',
+  },
   'memory-curate-shared': {
     name: '整理记忆指令（已合并的会话）',
     use: '已合并的会话切段时、生成摘要之前，追加在整理记忆请求的末尾。',

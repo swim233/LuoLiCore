@@ -92,6 +92,13 @@ export function stamp(iso: string, now: Date = new Date()): string {
   return formatTimeAt(Date.parse(iso), now);
 }
 
+/** 「来自群聊」一条的日期：「12-20 更新」，按浏览器的时区 */
+export function groupUpdatedText(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} 更新`;
+}
+
 /** 插件新增的记忆，谁写的是 `plugin:插件名` */
 const PLUGIN_BY = 'plugin:';
 

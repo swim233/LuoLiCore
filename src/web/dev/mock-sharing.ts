@@ -3,6 +3,7 @@ import { convNameOf } from '../model/conv-kind';
 import { applySharingEvent, bindSharingApi } from '../model/memory-sharing';
 import type { SharingApi } from '../model/memory-sharing';
 import type {
+  GroupMemory,
   Memory,
   MemorySharingPlace,
   MemorySharingPreview,
@@ -112,6 +113,21 @@ function ensureSeed() {
   }
 }
 
+/* 群聊记忆里算作「和所有者（小雨）有关」的几条：[会话, 编号]。在那个群的记忆页删掉、改了，这里跟着 */
+const ABOUT_OWNER: [string, string][] = [
+  ['c-book', '9d3f47'],
+  ['c-ball', '5e2f81'],
+];
+function groupsNow(): GroupMemory[] {
+  return ABOUT_OWNER.flatMap(([conversationId, ref]) => {
+    const m = server.memoryMock.list(conversationId).find((x) => x.ref === ref);
+    const title = server.conv(conversationId)?.title;
+    return m && title
+      ? [{ conversationId, title, content: m.content, updatedAt: m.updatedAt }]
+      : [];
+  }).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
+}
+
 /** 现在合并的话要加进来的会话 */
 function joining(): string[] {
   const owner = ownerNow();
@@ -217,7 +233,16 @@ function previewNow(): MemorySharingPreview {
   const { all, existing, duplicates } = combine(ids);
   const owner = ownerNow();
   const title = owner ? titleOf(owner) : undefined;
+  const groups = owner ? groupsNow() : [];
   return {
+    ...(groups.length
+      ? {
+          fromGroups: {
+            groups: new Set(groups.map((g) => g.conversationId)).size,
+            memories: groups.length,
+          },
+        }
+      : {}),
     ...(owner
       ? { owner: { userId: owner, ...(title ? { title } : {}), chat: !!privateOf(owner) } }
       : {}),
@@ -358,7 +383,14 @@ export function installMockSharing() {
   server.memories = async (c) => {
     const res = await memories(sharingKey(c));
     if (!isShared(c)) return res;
-    return { ...res, shared: true, limits: { ...res.limits, perConversation: 200 } };
+    // 和真的一样：所有者的私聊在用合并后的那份时才附
+    const groups = ownerNow() && ownerNow() === privateOwner ? groupsNow() : [];
+    return {
+      ...res,
+      shared: true,
+      ...(groups.length ? { groups } : {}),
+      limits: { ...res.limits, perConversation: 200 },
+    };
   };
   const add = server.addMemory.bind(server);
   server.addMemory = async (c, content) => {

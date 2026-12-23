@@ -24,6 +24,14 @@ describe('确认框里表下面的话', () => {
     ]);
   });
 
+  it('附带群聊里的几条时多一句，不算进合计', () => {
+    const fromGroups = { groups: 2, memories: 3 };
+    expect(joinNotes(preview({ places: [web], total: 18, fromGroups })).slice(0, 2)).toEqual([
+      '合计 18 条。',
+      '另附 2 个群聊中与你有关的 3 条。',
+    ]);
+  });
+
   it('所有者还没有私聊时写出他的用户 id；一处都没有时不写合计', () => {
     expect(joinNotes(preview({ owner: { userId: '6161', chat: false }, total: 4 }))).toEqual([
       '所有者（用户 id 6161）尚无私聊，建立后将使用合并后的记忆。',

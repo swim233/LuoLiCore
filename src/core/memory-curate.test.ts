@@ -10,6 +10,7 @@ import {
   installTools,
   ToolError,
   type Conversation,
+  type RelatedMemory,
   type SegmentOptions,
   type Storage,
   type ToolContext,
@@ -206,9 +207,12 @@ async function setup({
   segments,
   timeouts,
   shared = false,
+  relatedMemories,
 }: {
   model: MockLanguageModelV4;
   memories?: string[];
+  /** 另附别的会话的几条（ADR-0042） */
+  relatedMemories?: () => Promise<RelatedMemory[]>;
   /** 用合并后的那份记忆（ADR-0042）；这时 lookup 的说明换一种 */
   shared?: boolean;
   withId?: boolean;
@@ -255,6 +259,7 @@ async function setup({
     logger,
     ...(withId ? { conversationId } : {}),
     tools: installTools(tools.definitions, {}).tools,
+    ...(relatedMemories === undefined ? {} : { relatedMemories }),
   });
   opened.push(conversation);
   for (const [index, line] of ['早上好', '我叫小明，以后叫我明哥'].entries()) {
@@ -340,6 +345,39 @@ describe('整理的请求', () => {
     expect(reply!.tools?.[0]).toMatchObject({ description: '各个会话共用的' });
     expect(curate!.tools).toEqual(reply!.tools);
     expect(summary!.tools).toEqual(reply!.tools);
+  });
+
+  it('另附别的会话的几条时：合并后的那份是空的，整理和摘要也带那一块，摘要指令多那一句；整理期间变了，两次请求仍是同样的几条', async () => {
+    const model = scripted(answer('好的明哥'), answer('完成'), answer('摘要'));
+    // 每问一次就变一次
+    let version = 0;
+    const s = await setup({
+      model,
+      shared: true,
+      relatedMemories: async () => [
+        {
+          title: '桌游',
+          updatedAt: '2026-11-19T01:00:00.000Z',
+          content: `小明（uid 42）第 ${++version} 版`,
+        },
+      ],
+    });
+    await s.round();
+    await s.conversation.compact({ by: alice });
+
+    const [reply, curate, summary] = model.doStreamCalls.map(requestLinesOf);
+    const block = `user: ${fixture('memory-shared.md')}`
+      .replace('{{digest}}\n', '')
+      .replace('{{memories}}\n', '')
+      .replace('{{count}}', '0')
+      .replace('{{groups}}', fixture('memory-groups.md'))
+      .replace('{{memories}}', '- 群「桌游」（2026-11-19）小明（uid 42）第 1 版');
+    expect(reply!.at(-1)).toBe(block);
+    // 压缩之前的大小也问过一次，所以不是第 2 版
+    expect(curate!.at(-2)).toMatch(/第 [2-9] 版\n<\/memory>$/);
+    expect(curate!.at(-2)!.replace(/第 \d 版/, '第 1 版')).toBe(block);
+    expect(summary!.at(-2)).toBe(curate!.at(-2));
+    expect(summary!.at(-1)).toContain(memoryNote);
   });
 
   it('记忆是空的：末尾不带记忆那一块，只有整理的指令', async () => {

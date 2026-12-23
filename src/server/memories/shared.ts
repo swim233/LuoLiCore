@@ -7,11 +7,13 @@ import type {
 } from '../../core/index.js';
 import type { Settings } from '../settings/settings.js';
 import type {
+  GroupMemory,
   MemorySharingJoinRequest,
   MemorySharingPlace,
   MemorySharingPreview,
   MemorySharingResponse,
 } from '../types.js';
+import { memoriesFromGroups, type GroupSource } from './from-groups.js';
 import type { MemoryQueue } from './queue.js';
 import { backupDays } from './rules.js';
 import type { UndoTokens } from './undo.js';
@@ -64,6 +66,11 @@ export type SharedMemories = {
   state(): Promise<MemorySharingResponse>;
   /** 照此刻设置里的 owner 对一遍：不再是 owner 的人的私聊改用自己的那份 */
   ownerChanged(): Promise<void>;
+  /**
+   * 群聊的记忆里和 owner 有关的几条（见 from-groups.ts），附在合并后的那份后面，每次现取。他的私聊没有算在合并后的那份里
+   * 时（和 state 里 owner 的 joined 同一个判断）没有。读不出来时抛出，给面板看的经 forPanel 取
+   */
+  fromGroups(): Promise<GroupMemory[]>;
 };
 
 const dayMs = 86_400_000;
@@ -73,22 +80,25 @@ export function createSharedMemories({
   queue,
   undoTokens,
   owner,
+  groups,
   logger,
   now,
 }: {
-  storage: Pick<
-    Storage,
-    | 'memoryJoins'
-    | 'previewMemoryJoin'
-    | 'joinMemories'
-    | 'undoMemoryJoin'
-    | 'leaveSharedMemory'
-    | 'findConversation'
-    | 'overview'
-  >;
+  storage: GroupSource &
+    Pick<
+      Storage,
+      | 'memoryJoins'
+      | 'previewMemoryJoin'
+      | 'joinMemories'
+      | 'undoMemoryJoin'
+      | 'leaveSharedMemory'
+      | 'overview'
+    >;
   queue: Pick<MemoryQueue, 'alone'>;
   undoTokens: Pick<UndoTokens, 'revokeShared'>;
   owner: () => string | undefined;
+  /** 此刻设置里允许的群（chat id） */
+  groups: () => readonly string[];
   logger: Logger;
   now: () => Date;
 }): SharedMemories {
@@ -151,9 +161,20 @@ export function createSharedMemories({
       if (userId === undefined) return summaryOf(counts);
       const chat = await chatOf(userId);
       const title = chat?.title;
+      const related = await forPanel(logger, () =>
+        memoriesFromGroups(storage, groups(), { userId, title }),
+      );
       return {
         ...summaryOf(counts),
         owner: { userId, ...(title === undefined ? {} : { title }), chat: chat !== undefined },
+        ...(related.length > 0
+          ? {
+              fromGroups: {
+                groups: new Set(related.map(({ conversationId }) => conversationId)).size,
+                memories: related.length,
+              },
+            }
+          : {}),
       };
     },
 
@@ -230,7 +251,25 @@ export function createSharedMemories({
     },
 
     ownerChanged: () => queue.alone(leave),
+
+    async fromGroups() {
+      const current = await ownerState(await activeJoins());
+      return current?.joined ? memoriesFromGroups(storage, groups(), current) : [];
+    },
   };
+}
+
+/** 面板的列表、先算的结果里来自群聊的几条：读不出来时当作没有，记一行（不记内容），别的照给 */
+export async function forPanel(
+  logger: Logger,
+  read: () => Promise<GroupMemory[]>,
+): Promise<GroupMemory[]> {
+  try {
+    return await read();
+  } catch (error) {
+    logger.warn({ error: errorText(error) }, 'memory.from_groups_failed');
+    return [];
+  }
 }
 
 /** 参加的会话按在哪一处归拢 */

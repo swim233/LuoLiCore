@@ -44,12 +44,15 @@ const builtins = {
   // 会话有记忆时，每次回复的请求末尾那一块（ADR-0019）：memories 是各条，count 是条数（只数普通的），digest 是往事
   // 那一行（填 memory-digest.md；没有往事时是空的，它独占一行时整行去掉）
   memory: { file: 'memory.md', required: ['memories'], optional: ['count', 'digest'] },
-  // 用合并后的那份记忆的会话（ADR-0042）的那一块，变量同上；groups 是群聊的记忆里和这个用户有关的，现在总是空的
+  // 用合并后的那份记忆的会话（ADR-0042）的那一块，变量同上；groups 是群聊的记忆里和这个用户有关的那一段（填
+  // memory-groups.md；没有时是空的，它独占一行时整行去掉）
   memoryShared: {
     file: 'memory-shared.md',
     required: ['memories'],
     optional: ['count', 'digest', 'groups'],
   },
+  // 上面 groups 的那一段：memories 是各条（见 relatedLine）
+  memoryGroups: { file: 'memory-groups.md', required: ['memories'], optional: [] },
   // 记忆那一块里往事那一行（见 memory-merge.ts）：digest 是往事的内容
   memoryDigest: { file: 'memory-digest.md', required: ['digest'], optional: [] },
   // 记忆的开关关着、会话有记忆时，放在那一块的位置的说明（ADR-0019）

@@ -1,5 +1,6 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import type {
+  GroupMemory,
   MemoriesResponse,
   Memory,
   MemoryBackup,
@@ -50,6 +51,8 @@ export interface MemoryList {
   /** 最近的留底，由新到旧 */
   backups: MemoryBackup[];
   limits: MemoryLimits;
+  /** 群聊记忆里和所有者有关的几条，只有合并后的那份会带；只能看 */
+  groups: GroupMemory[];
   /** 关着时来了 memory 事件：下次打开不显示手上的旧内容，重新取 */
   stale: boolean;
 }
@@ -108,6 +111,7 @@ const emptyList = (): MemoryList => ({
   digest: undefined,
   backups: [],
   limits: DEFAULT_LIMITS,
+  groups: [],
   stale: false,
 });
 
@@ -180,6 +184,7 @@ function applyList(convId: string, res: MemoriesResponse) {
           memories: res.memories,
           digest: res.digest,
           backups: res.backups,
+          groups: res.groups ?? [],
           // 旧的核心服务没给的上限（往事的字数）按默认的算
           limits: {
             ...DEFAULT_LIMITS,
@@ -287,6 +292,19 @@ export function applyMemoryEvent(convId: string, count: number, shared?: boolean
   const watcher = watcherOf(key);
   if (watcher !== undefined) void refresh(watcher);
   else markStale(key);
+  // 合并后的那份后面附着群里的几条，它们变了没有另外的事件
+  if (!shared && db.conv(convId)?.kind === 'group') groupMemoriesChanged();
+}
+
+/**
+ * 合并后那份里「来自群聊」的几条可能变了（群里的记忆改了、群改了名、「允许的群」或所有者改了）：
+ * 有人开着就重新取，没有开着只标过期
+ */
+export function groupMemoriesChanged() {
+  // 关掉以后还在路上的那一次，取回来的可能是旧的：让它再取一遍
+  const convId = watcherOf(SHARED_KEY) ?? fetching.get(SHARED_KEY)?.convId;
+  if (convId !== undefined) void refresh(convId);
+  else markStale(SHARED_KEY);
 }
 
 function markStale(key: string) {
@@ -706,6 +724,9 @@ export function clearOpError(key: string) {
 bus.on('memory:update', ({ convId }) => syncShared(convId));
 bus.on('conv:add', ({ conv }) => syncShared(conv.id));
 bus.on('conv:update', ({ id }) => syncShared(id));
+bus.on('conv:rename', ({ id }) => {
+  if (db.conv(id)?.kind === 'group') groupMemoriesChanged();
+});
 
 /* 整批换了数据（开发模式切换数据档位）：开着的重新取，别的标过期 */
 bus.on('data:reset', resyncMemories);

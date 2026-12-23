@@ -13,6 +13,7 @@ import {
   type ConversationStore,
   type ContextUsage,
   type Message,
+  type RelatedMemory,
   type ToolDefinition,
 } from './index.js';
 import { formatForModel } from './prompt.js';
@@ -164,6 +165,7 @@ async function setup({
   tools = [],
   memories = [],
   shared = false,
+  relatedMemories,
   wrap,
 }: {
   calls: StreamPart[][];
@@ -171,6 +173,8 @@ async function setup({
   memories?: string[];
   /** 用合并后的那份记忆（ADR-0042）：记忆那一块另有一种写法，工具的说明后面也多一截 */
   shared?: boolean;
+  /** 另附别的会话的几条（ADR-0042） */
+  relatedMemories?: () => Promise<RelatedMemory[]>;
   /** 换掉会话的存储（数调用、出错用） */
   wrap?: (store: ConversationStore) => ConversationStore;
 }) {
@@ -211,6 +215,7 @@ async function setup({
     conversationId,
     tools: installTools(tools, {}).tools,
     settings: () => settings.current,
+    ...(relatedMemories === undefined ? {} : { relatedMemories }),
   });
   opened.push(conversation);
   const say = (text: string, author = alice, createdAt?: string) =>
@@ -224,6 +229,10 @@ async function setup({
   };
   return { storage, conversationId, store: raw, model, conversation, entries, say, round, set };
 }
+
+const related = [
+  { title: '桌游', updatedAt: '2026-11-19T01:00:00.000Z', content: '小明（uid 42）周五带桌游' },
+];
 
 describe('估算的', () => {
   it.each([
@@ -273,14 +282,27 @@ describe('估算的', () => {
     },
   );
 
-  it('用合并后的那份记忆时，压缩前后的大小同样照真发出去的数', async () => {
+  it.each([
+    ['', ['回答尽量简短'], []],
+    ['，另附着别的会话的几条', ['回答尽量简短'], related],
+    ['，合并后的那份是空的、只有另附的几条', [], related],
+  ])('用合并后的那份记忆时，压缩前后的大小同样照真发出去的数%s', async (_name, memories, given) => {
     const s = await setup({
       calls: [answer('好的', 120_000), answer('小明在读第三章。'), answer('嗯')],
       tools: [dice],
-      memories: ['回答尽量简短'],
+      memories,
       shared: true,
+      relatedMemories: async () => given,
     });
     await s.round('今天读到第三章');
+    // /usage 的「记忆」算上另附的几条，条数不算
+    const usage = estimated(await s.conversation.contextUsage());
+    const first = bodyOf(s.model.doStreamCalls[0]);
+    expect(first.messages.at(-1)!.text.includes('- 群「桌游」')).toBe(given.length > 0);
+    expect(usage.parts.memory).toBe(
+      Math.round((first.messages.at(-1)!.chars * 120_000) / first.total),
+    );
+    expect(usage.memories).toBe(memories.length);
     const outcome = await s.conversation.compact({ by: alice });
     await s.round('继续');
 
@@ -521,14 +543,19 @@ describe('只读', () => {
     expect(s.model.doStreamCalls).toHaveLength(1);
   });
 
-  it('读不到时抛出', async () => {
+  it.each(['记忆', '另附的几条'])('读不到%s时抛出', async (which) => {
     let broken = false;
     const s = await setup({
       calls: [answer('好的', 50_000)],
+      shared: true,
+      relatedMemories: async () => {
+        if (broken && which === '另附的几条') throw new Error('磁盘坏了');
+        return [];
+      },
       wrap: (store) =>
         new Proxy(store, {
           get(target, key, receiver) {
-            if (key === 'memories' && broken) {
+            if (key === 'memories' && broken && which === '记忆') {
               return () => Promise.reject(new Error('磁盘坏了'));
             }
             const value = Reflect.get(target, key, receiver) as unknown;

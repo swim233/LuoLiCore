@@ -82,6 +82,7 @@ export function applyRow(row: ConversationRow, force = false) {
     return;
   }
   bus.emit('conv:update', { id: conv.id });
+  if (prev.title !== conv.title) bus.emit('conv:rename', { id: conv.id });
   if (prev.unread !== conv.unread) bus.emit('unread', { convId: conv.id });
   if (prev.memories !== conv.memories || prev.sharedMemory !== conv.sharedMemory) {
     bus.emit('memory:update', { convId: conv.id });

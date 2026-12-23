@@ -9,6 +9,7 @@ import {
   type Storage,
 } from '../../core/index.js';
 import { createReplyRecords } from '../reply-records.js';
+import type { GroupMemory } from '../types.js';
 import { dateMismatches, type DateMismatch } from './dates.js';
 import { createMemoryQueue } from './queue.js';
 import {
@@ -21,7 +22,7 @@ import {
   limitsPerReply,
   memoryLimits,
 } from './rules.js';
-import { createSharedMemories, type SharedMemories } from './shared.js';
+import { createSharedMemories, forPanel, type SharedMemories } from './shared.js';
 import { createUndoTokens } from './undo.js';
 
 // 记忆的服务（ADR-0019）：记忆的规矩都在这里，洛璃的三个工具和面板的接口都经过它。它在核心的存储上面
@@ -100,13 +101,15 @@ export type PanelOutcome<T> = ({ ok: true } & T) | { ok: false; problem: PanelPr
 export type PanelMemories = Omit<MemoryEditor, 'delete'> & {
   /**
    * 全部普通记忆（按新增的先后）、往事（没有时为 undefined）和最近 backupDays 天的留底（由新到旧；满 backupDays 天的
-   * 不给；往事的留底带着 memory.digest）。是合并后的那份时带 shared
+   * 不给；往事的留底带着 memory.digest）。是合并后的那份时带 shared，groups 是群聊的记忆里和
+   * owner 有关的几条（见 SharedMemories 的 fromGroups）；不是时、没有时、读不出来时是空的
    */
   read(conversationId: string): Promise<{
     memories: Memory[];
     digest?: Memory;
     backups: MemoryBackup[];
     shared?: true;
+    groups: GroupMemory[];
   }>;
   /** 删除几条（同 MemoryEditor.delete），另给撤销的凭据 */
   delete(
@@ -280,6 +283,7 @@ export function createMemoryService({
   now = () => new Date(),
   active,
   owner = () => undefined,
+  groups = () => [],
 }: {
   storage: Pick<
     Storage,
@@ -300,6 +304,7 @@ export function createMemoryService({
     | 'undoMemoryJoin'
     | 'leaveSharedMemory'
     | 'findConversation'
+    | 'latestSpeaker'
     | 'overview'
   >;
   logger: Logger;
@@ -309,10 +314,12 @@ export function createMemoryService({
   active?: (replyId: string) => boolean;
   /** 此刻设置里的 owner（合并时用，见 shared.ts）；没有填写时为 undefined */
   owner?: () => string | undefined;
+  /** 此刻设置里允许的群（chat id）：owner 的会话附上它们的记忆里和他有关的（见 from-groups.ts） */
+  groups?: () => readonly string[];
 }): MemoryService {
   const undoTokens = createUndoTokens({ now });
   const queue = createMemoryQueue((conversationId) => storage.sharedMemoryJoin(conversationId));
-  const shared = createSharedMemories({ storage, queue, undoTokens, owner, logger, now });
+  const shared = createSharedMemories({ storage, queue, undoTokens, owner, groups, logger, now });
   const full = (share: number | undefined): MemoryProblem =>
     share === undefined ? { code: 'full' } : { code: 'full', shared: true };
   const missing = (refs: string[], share: number | undefined): MemoryProblem =>
@@ -531,6 +538,7 @@ export function createMemoryService({
           ...(digest ? { digest } : {}),
           backups: await storage.listMemoryBackups(conversationId, { since: backupsSince(now()) }),
           ...(share === undefined ? {} : { shared: true }),
+          groups: share === undefined ? [] : await forPanel(logger, shared.fromGroups),
         };
       }),
 

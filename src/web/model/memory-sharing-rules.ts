@@ -36,7 +36,9 @@ export const placesText = (status: Status): string =>
 
 /** 设置里还没合并时「合并记忆」的说明 */
 export const startDesc = (hasOwner: boolean): string =>
-  hasOwner ? '将私聊、网页与 CLI 会话的记忆合并为一份。' : '将网页与 CLI 会话的记忆合并为一份。';
+  hasOwner
+    ? '将私聊、网页与 CLI 会话的记忆合并为一份，并附上群聊中与你有关的内容。'
+    : '将网页与 CLI 会话的记忆合并为一份。';
 
 export const NO_OWNER_NOTE = '尚未填写所有者，不含 Telegram 私聊和群聊的内容。';
 
@@ -79,6 +81,9 @@ export function joinNotes(p: MemorySharingPreview): string[] {
   const hasPrivate = p.places.some((x) => x.place === 'private');
   return [
     ...(p.places.length ? [totalText(p)] : []),
+    ...(p.fromGroups
+      ? [`另附 ${p.fromGroups.groups} 个群聊中与你有关的 ${p.fromGroups.memories} 条。`]
+      : []),
     ...(noChat ? [`所有者（用户 id ${p.owner!.userId}）尚无私聊，建立后将使用合并后的记忆。`] : []),
     `${hasPrivate ? '请确认以上私聊为你本人。' : ''}原有记忆保留 30 天，其间可撤销。`,
   ];

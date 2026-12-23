@@ -133,3 +133,16 @@
 .ms-which + .st-prompt {
   margin-top: var(--ll-space-4);
 }
+
+/* 记忆页列表下面的「来自群聊」 */
+.ms-groups {
+  flex: none;
+  padding-top: var(--ll-space-8);
+}
+.ms-groups-h {
+  margin: 0;
+  padding: var(--ll-space-8) 0 var(--ll-space-4);
+  font-size: var(--ll-text-sm);
+  font-weight: 600;
+  color: var(--ll-fg-3);
+}

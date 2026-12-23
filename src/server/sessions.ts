@@ -10,6 +10,7 @@ import {
   type Message,
   type MessageChunk,
   type PromptSource,
+  type RelatedMemory,
   type ReplyFormat,
   type ReplyOptions,
   type ReplyPreparation,
@@ -51,6 +52,11 @@ export type SessionOptions = {
    * 的请求里的图换成描述（核心的 caption-view.ts）。不给时不写描述
    */
   captions?: Pick<Captioner, 'enabled' | 'request' | 'lookup' | 'wait'>;
+  /**
+   * 群聊的记忆里和 owner 有关的几条（ADR-0042）：核心只在用合并后的那份记忆的会话里问（见 createConversation 的
+   * relatedMemories）。不给时没有
+   */
+  relatedMemories?: () => Promise<readonly RelatedMemory[]>;
 };
 
 /**
@@ -420,6 +426,7 @@ export function createSessions(options: SessionOptions) {
               ? { replyFormat: () => replyFormat(platform) }
               : {}),
             ...(options.captions ? { captions: options.captions } : {}),
+            ...(options.relatedMemories ? { relatedMemories: options.relatedMemories } : {}),
           };
           const core = createConversation({
             ...common,

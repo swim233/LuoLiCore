@@ -1566,12 +1566,12 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或二十九个内置提示词之一。
+ * 一个提示词：人设或三十个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、image-caption-note、reply-caption-note、
  * reply-format-markdown-math、reply-format-markdown、reply-format-plain、conversation、prior-summary、cleared、
  * summary、summary-memory、summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory、
- * memory-shared、memory-digest、memory-off、memory-curate、memory-curate-shared、memory-merge、memory-merge-input、
- * image-caption、sticker-caption、sticker-emoji、worker、worker-input、title）。
+ * memory-shared、memory-groups、memory-digest、memory-off、memory-curate、memory-curate-shared、memory-merge、
+ * memory-merge-input、image-caption、sticker-caption、sticker-emoji、worker、worker-input、title）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -1586,7 +1586,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：三十个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：三十一个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**
@@ -1662,8 +1662,24 @@ export type MemoriesResponse = {
   backups: MemoryBackup[];
   /** 列的是合并后的那份（ADR-0042），这时每一条带 origin：在哪个会话里新增的（会话 id） */
   shared?: true;
+  /**
+   * 群聊的记忆里和 owner 有关的几条，按最后改动的先后，附在合并后的那份后面发给模型。不算在 memories 和上限里，只能在
+   * 那个群的记忆里改、删。只有 shared 时才会有，一条都没有、读不出来时没有这一项。它跟着变的时候没有另外的事件，重新取这个列表：
+   * 收到 memory 事件而 conversationId 是群聊的会话、conversation 事件里群名变了、settings 事件里
+   * LUOLI_TELEGRAM_CHATS 或 LUOLI_TELEGRAM_OWNER 变了、memory_sharing 事件
+   */
+  groups?: GroupMemory[];
   /** 这一份最多几条（不算往事；合并后的那份另有上限）、每条最多几个字（按码点数）、往事最多几个字、留底留几天 */
   limits: { perConversation: number; maxChars: number; digestMaxChars: number; backupDays: number };
+};
+
+/** 群聊的记忆里和 owner 有关的一条：conversationId 是那个群的会话，title 是此刻的群名（没有记过时是群的 chat id） */
+export type GroupMemory = {
+  conversationId: string;
+  title: string;
+  content: string;
+  /** 最后改动的时间（ISO） */
+  updatedAt: string;
 };
 
 /**
@@ -1825,6 +1841,8 @@ export type MemorySharingPreview = {
   existing: number;
   duplicates: number;
   total: number;
+  /** 合并以后另附几个群聊里和 owner 有关的几条（见 MemoriesResponse 的 groups），不算在上面的数里；没有、读不出来时没有这一项 */
+  fromGroups?: { groups: number; memories: number };
 };
 
 /** 合并：owner 是先算的结果里 owner 的 userId，结果里没有 owner 时写 null。不能不写 */

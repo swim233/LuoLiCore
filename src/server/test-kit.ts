@@ -659,6 +659,7 @@ export async function testService({
     now: clock ? () => clock.now() : now,
     active: replyActive,
     owner: () => settings?.current.values().LUOLI_TELEGRAM_OWNER,
+    groups: () => settings?.current.values().LUOLI_TELEGRAM_CHATS ?? [],
   });
   memory.service = memories;
   if (settings) {
@@ -766,6 +767,7 @@ export async function testService({
       ...sharedWithCaptions,
       settings: conversationSettings,
       workers: workers.session,
+      relatedMemories: () => memories.shared.fromGroups(),
     });
     sessions.onReply(live.listener);
     sessions.onReply(workers.replyListener);

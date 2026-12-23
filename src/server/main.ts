@@ -380,6 +380,7 @@ const memoryService = createMemoryService({
   logger,
   active: replyActive,
   owner: memoryOwner,
+  groups: () => settings.values().LUOLI_TELEGRAM_CHATS,
 });
 // owner 清空、换了人时，原来的私聊不再用合并后的那份记忆；没有运行时改的，现在对一遍（插件、前端都还没有起来）
 await followMemoryOwner({ settings, shared: memoryService.shared, logger });
@@ -811,6 +812,8 @@ const sessions = createSessions({
   workers: workers.session,
   // 各会话记下的图、工具结果里的图放进描述的队列
   captions: captioner,
+  // owner 自己的会话附上群聊的记忆里和他有关的几条
+  relatedMemories: () => memoryService.shared.fromGroups(),
 });
 sessions.onReply(live.listener);
 // 一次回复派出的 worker 要等它结束了才来说

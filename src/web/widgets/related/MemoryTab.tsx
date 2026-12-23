@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Empty, IconButton, Notice, Row, RowList, Seg } from '@luoli/ui/controls';
 import { Input, Textarea } from '@luoli/ui/forms';
-import { IconEdit, IconTrash } from '@luoli/ui/icons';
+import { IconChevronRight, IconEdit, IconTrash } from '@luoli/ui/icons';
 import { ConfirmDialog } from '@luoli/ui/overlay';
 import type { Memory, MemoryBackup } from '../../../server/types';
 import { focusWhenShown } from '../../components/focus-when-shown';
@@ -42,6 +42,7 @@ import {
   countText,
   currentOf,
   fullText,
+  groupUpdatedText,
   labelOf,
   maxCharsOf,
   memoryOn,
@@ -55,6 +56,8 @@ import { placesText } from '../../model/memory-sharing-rules';
 import { useSettings } from '../../model/settings';
 import { openDetail, viewGroup } from '../../model/settings-nav';
 import { openFull } from '../../state/actions';
+import { pickConv } from '../sessions/sessionsState';
+import { pickTab } from './related-state';
 import { useAssistantName } from '../../model/who';
 import { GHOST_MS, addGhost, dropGhost, placeGhosts, pruneGhosts } from './ghost-rules';
 import type { Ghost } from './ghost-rules';
@@ -305,6 +308,65 @@ function MemRow({
   );
 }
 
+/* ---------- 来自群聊 ---------- */
+/** 「在群聊中查看」：换到那个群的会话、右栏停在「记忆」，焦点落到它那一页能聚焦的第一处 */
+function goGroup(id: string) {
+  pickConv(id);
+  pickTab('sessions', 'memory');
+  openFull('sessions', { convId: id });
+  focusWhenShown(() => {
+    const page = document.querySelector(`.rl-page[data-memory-of="${CSS.escape(id)}"]`);
+    // 列表读出来以前页面上还没有顶上的按钮
+    if (!page?.querySelector('.rl-top button, .ll-empty button')) return null;
+    return page.querySelector<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), [tabindex="0"]',
+    );
+  });
+}
+
+/* 群名和内容是别人写的，只当普通文字画 */
+function FromGroups({ groups }: { groups: MemoryList['groups'] }) {
+  return (
+    <div className="ms-groups">
+      <h3 className="ms-groups-h">来自群聊</h3>
+      <RowList role="list" aria-label="来自群聊">
+        {groups.map((g, i) => (
+          <Row
+            wrap
+            key={`${i}-${g.conversationId}`}
+            role="listitem"
+            className="rl-row"
+            lead={<span className="rl-id" />}
+            title={g.content}
+            sub={
+              <span className="ms-sub">
+                <span className="ms-from">
+                  <KindTag kind="group" title={g.title} />
+                  <span className="ms-name" title={g.title}>
+                    {g.title}
+                  </span>
+                </span>
+                <span className="ms-by">· {groupUpdatedText(g.updatedAt)}</span>
+              </span>
+            }
+            actions={
+              <IconButton
+                size="sm"
+                edge="end"
+                aria-label="在群聊中查看"
+                title="在群聊中查看"
+                onClick={() => goGroup(g.conversationId)}
+              >
+                <IconChevronRight />
+              </IconButton>
+            }
+          />
+        ))}
+      </RowList>
+    </div>
+  );
+}
+
 /* ---------- 删掉的占位 ---------- */
 function GhostRow({ ghost, onLeave }: { ghost: Ghost; onLeave: () => void }) {
   return (
@@ -495,6 +557,7 @@ function Rows({
             ))}
         </RowList>
       )}
+      {isMem && list.groups.length > 0 && <FromGroups groups={list.groups} />}
     </div>
   );
 }
@@ -641,7 +704,7 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
   const on = memoryOn(settings.items.LUOLI_MEMORY);
   const mem = view === 'memories';
   return (
-    <div className="rl-page">
+    <div className="rl-page" data-memory-of={convId}>
       <div className="rl-top">
         {ready && (
           <>
@@ -744,7 +807,17 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
               if (!sc) return;
               /* 没画过的行高度是估的，照它算出来的底会差一截、看不到新的这一条：先让每一行都画一帧（量到的高浏览器会记住），再滚 */
               sc.dataset.whole = '';
-              sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+              // 新的一条在「记忆」列表末尾；后面还有「来自群聊」时滚到列表的底，不滚到整页的底
+              const rows = sc.querySelector('[role="list"]');
+              const below = sc.querySelector('.ms-groups');
+              const top =
+                rows && below
+                  ? sc.scrollTop +
+                    rows.getBoundingClientRect().bottom -
+                    sc.getBoundingClientRect().bottom +
+                    (parseFloat(getComputedStyle(sc).paddingBottom) || 0)
+                  : sc.scrollHeight;
+              sc.scrollTo({ top, behavior: 'smooth' });
               requestAnimationFrame(() => requestAnimationFrame(() => delete sc.dataset.whole));
             })
           }

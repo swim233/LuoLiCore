@@ -268,20 +268,42 @@ function replyAttributes(replyTo: ReplyTarget | undefined): Record<string, strin
  * （见 memoryLine），次序照给的（存储列出的次序，新增的先后）。有往事时在各条之前多一行（prompts/memory-digest.md，
  * 往事的内容同各条的写法压成一行、转义）；没有往事时那一行整行去掉，和没有往事这回事时逐字节相同。普通记忆一条都
  * 没有时（只有往事）各条那一行同样去掉。不包 <message>，不写进历史；普通记忆和往事都没有时调用方不带这一块，
- * 不调用它。shared 是这个会话用的是合并后的那份（ADR-0042），用 prompts/memory-shared.md
+ * 不调用它。shared 是这个会话用的是合并后的那份（ADR-0042），用 prompts/memory-shared.md；related 是这时在各条之后
+ * 另附的几条（prompts/memory-groups.md，见 RelatedMemory），一条都没有时那一段整段去掉
  */
 export function memoryPrompt(
-  texts: Pick<PromptTexts, 'memory' | 'memoryShared' | 'memoryDigest'>,
+  texts: Pick<PromptTexts, 'memory' | 'memoryShared' | 'memoryDigest' | 'memoryGroups'>,
   memories: readonly Memory[],
   digest?: Pick<Memory, 'content'>,
   shared = false,
+  related: readonly RelatedMemory[] = [],
 ): string {
   return fill(shared ? texts.memoryShared : texts.memory, {
     count: String(memories.length),
     digest: digest ? fill(texts.memoryDigest, { digest: memoryText(digest.content) }) : '',
     memories: memories.map(memoryLine).join('\n'),
-    groups: '',
+    groups:
+      related.length > 0
+        ? fill(texts.memoryGroups, { memories: related.map(relatedLine).join('\n') })
+        : '',
   });
+}
+
+/**
+ * 别的会话的记忆里和这个会话的用户有关的一条（ADR-0042）：title 是那个会话此刻的名称，updatedAt 是最后改动的时间。
+ * 挑哪几条由调用方定（见 createConversation 的 relatedMemories）
+ */
+export type RelatedMemory = { title: string } & Pick<Memory, 'content' | 'updatedAt'>;
+
+/**
+ * 另附的一条的写法，如 `- 群「周五桌游」（2026-12-20）小林（uid 1001）…`，不带编号。名称、内容都是别的会话里的人能左右的：
+ * 写法同自己的各条，另外像消息的正文那样转义（见 escapeBody），冒充不了这个会话的消息和事件。名称里的「」换成『』，关不上
+ * 外面的引号，冒充不了后面的日期和内容
+ */
+function relatedLine({ title, updatedAt, content }: RelatedMemory): string {
+  const outside = (text: string) => escapeBody(memoryText(text));
+  const name = outside(title).replaceAll('「', '『').replaceAll('」', '』');
+  return `- 群「${name}」（${localDay(updatedAt)}）${outside(content)}`;
 }
 
 /**

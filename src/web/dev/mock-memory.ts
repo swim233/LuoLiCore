@@ -566,7 +566,7 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
         ],
         [
           '9d3f47',
-          '小雨不吃辣，聚餐订餐时提醒她；她也不喝咖啡，咖啡馆聚会时她会点茶。',
+          '小雨（uid 50001002）不吃辣，聚餐订餐时提醒她；她也不喝咖啡，咖啡馆聚会时她会点茶。',
           'assistant',
           ago(24, 12, 40),
           { by: 'merge', at: mergedAt },
@@ -756,7 +756,7 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
           changedBy: 'merge',
           memory: mem([
             '9d3f47',
-            '小雨不吃辣，聚餐订餐时提醒她；她也不喝咖啡，咖啡馆聚会时她会点茶。11 月 22 日的聚餐她点了清汤锅。',
+            '小雨（uid 50001002）不吃辣，聚餐订餐时提醒她；她也不喝咖啡，咖啡馆聚会时她会点茶。11 月 22 日的聚餐她点了清汤锅。',
             'assistant',
             ago(24, 12, 40),
           ]),
@@ -816,6 +816,12 @@ export function seedMemories(mock: MockMemory, has: (id: string) => boolean) {
           '阿杰喜欢打后卫，膝盖不好，不要让他连打三场。上周六他崴了脚，这周先休息。',
           'assistant',
           ago(15, 11, 30),
+        ]),
+        mem([
+          '5e2f81',
+          '小雨（uid 50001002）周六上午多半能来打球，叫她记得带自己的球拍。',
+          'assistant',
+          ago(9, 10, 20),
         ]),
       ],
       [],

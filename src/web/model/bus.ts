@@ -156,6 +156,8 @@ export interface BusEvents {
   'conv:add': { conv: Conversation };
   'conv:remove': { id: string };
   'conv:update': { id: string };
+  /** 会话的名字变了（来新消息不算） */
+  'conv:rename': { id: string };
   /** 一个会话的记忆条数变了（会话行里的 memories）；记忆列表的变化在 memory.ts 自己的状态里 */
   'memory:update': { convId: string };
   'memory:merged': { convId: string; result: MemoryMergeResult };

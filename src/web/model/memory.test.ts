@@ -1008,6 +1008,29 @@ describe('合并后的那份', () => {
     expect(memory.get().lists.c1!.memories.map((m) => m.ref)).toEqual(['b1']);
   });
 
+  it('群里的记忆改了、群改了名：合并后那份有人开着就重新取，没开着只标过期', async () => {
+    shareBoth();
+    db.upsert({ ...conv('g1'), title: '读书会' });
+    bus.emit('data:reset', {});
+    const off = watchMemories('c1');
+    take('memories').ok(sharedList([mem('a1', '甲')]));
+    await tick();
+    const group = { conversationId: 'g1', title: '读书会', content: '丙', updatedAt: '' };
+    for (const change of [
+      () => applyMemoryEvent('g1', 1),
+      () => bus.emit('conv:rename', { id: 'g1' }),
+    ]) {
+      change();
+      take('memories').ok({ ...sharedList([mem('a1', '甲')]), groups: [group] });
+      await tick();
+      expect(list(SHARED_KEY).groups).toEqual([group]);
+    }
+    off();
+    applyMemoryEvent('g1', 2);
+    expect(calls).toEqual([]);
+    expect(list(SHARED_KEY).stale).toBe(true);
+  });
+
   it('合并往事的开始、结束带 shared 时，用它的会话都算正在合并', () => {
     shareBoth();
     bus.emit('data:reset', {});
