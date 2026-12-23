@@ -35,6 +35,7 @@ import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
+import { followMemoryOwner, memorySharing } from './memories/shared.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
 import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
@@ -300,11 +301,14 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
   requester,
 };
 
+// 哪些会话该用合并后的那份记忆（ADR-0042）照此刻设置里的 owner
+const memoryOwner = () => settings.values().LUOLI_TELEGRAM_OWNER;
+
 // 数据库、任务、记忆在插件安装之前准备好（ADR-0030）：插件的 apply 里就能经 ctx 读写会话、建任务、记记忆，不用等
 let storage: Storage;
 try {
   mkdirSync(dirname(config.dbPath), { recursive: true });
-  storage = openSqliteStorage(config.dbPath);
+  storage = openSqliteStorage(config.dbPath, { sharesMemory: memorySharing(memoryOwner) });
 } catch (error) {
   console.error(`打开数据库失败（${config.dbPath}）：${(error as Error).message}`);
   process.exit(1);
@@ -369,7 +373,14 @@ const taskService = createTaskService({
 // 写入经包过的存储，记忆变了推 memory 事件
 // 一次回复改动几条、看几张原图、检索几次：连它派的 worker 一起算，都结束了才不再记（下面两处同）
 const replyActive = (replyId: string) => workers.active(replyId);
-const memoryService = createMemoryService({ storage: observed, logger, active: replyActive });
+const memoryService = createMemoryService({
+  storage: observed,
+  logger,
+  active: replyActive,
+  owner: memoryOwner,
+});
+// owner 清空、换了人时，原来的私聊不再用合并后的那份记忆；没有运行时改的，现在对一遍（插件、前端都还没有起来）
+await followMemoryOwner({ settings, shared: memoryService.shared, logger });
 
 // 插件经 ctx 用的存储、任务、记忆（ADR-0030）。web.db 里的标题在网页状态打开以后才有
 coreReady({

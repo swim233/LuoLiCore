@@ -223,6 +223,7 @@ const sampleRows: Record<string, Array<Record<string, SQLInputValue>>> = {
       updated_at: time,
       created_by: 'assistant',
       updated_by: 'panel',
+      digest: 0,
     },
   ],
   memory_backups: [
@@ -238,8 +239,10 @@ const sampleRows: Record<string, Array<Record<string, SQLInputValue>>> = {
       updated_by: 'assistant',
       changed_at: time,
       changed_by: 'curate',
+      digest: 1,
     },
   ],
+  memory_merge_schedule: [{ id: 1, last_run_at: time }],
   image_captions: [
     {
       hash: 'hash-1',
@@ -462,6 +465,17 @@ CREATE TABLE file_uploads (
   PRIMARY KEY (account, hash)
 );
 `,
+  // 12 记忆、留底多「是不是往事」，加上一次定时合并的时间一张表
+  `
+ALTER TABLE memories ADD COLUMN digest INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX memories_digest ON memories(conversation_id) WHERE digest = 1;
+ALTER TABLE memory_backups ADD COLUMN digest INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE memory_merge_schedule (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  last_run_at TEXT NOT NULL
+);
+`,
 ];
 
 describe('旧版本的库升级', () => {
@@ -485,4 +499,28 @@ describe('旧版本的库升级', () => {
       expect(inspect(path, (db) => rowsOf(db, columns))).toEqual(before);
     },
   );
+
+  it('升级到一半出错：整个不算，版本号、表结构、数据都和原来一样；修好以后照常升上来', async () => {
+    const path = join(await tempDir(), 'luoli.db');
+    createOldLibrary(path, versions.length);
+    // 占掉最后一版最后建的那个索引的名字：前面的都做完了，做到它时出错
+    inspect(path, (db) => db.exec('CREATE INDEX memory_join_originals_ref ON memories(content)'));
+    const look = () =>
+      inspect(path, (db) => ({
+        version: versionOf(db),
+        structure: structureOf(db),
+        rows: rowsOf(
+          db,
+          Object.fromEntries(Object.keys(sampleRows).map((table) => [table, columnsOf(db, table)])),
+        ),
+      }));
+    const before = look();
+
+    expect(() => openSqliteStorage(path)).toThrow('memory_join_originals_ref');
+    expect(look()).toEqual(before);
+
+    inspect(path, (db) => db.exec('DROP INDEX memory_join_originals_ref'));
+    openSqliteStorage(path).close();
+    expect(look().version).toBe(versions.length + 1);
+  });
 });

@@ -14,7 +14,15 @@ afterEach(async () => {
 });
 
 /** 这些操作会写的表 */
-const tables = ['conversations', 'segments', 'memories', 'memory_backups'];
+const tables = [
+  'conversations',
+  'segments',
+  'memories',
+  'memory_backups',
+  'memory_joins',
+  'memory_join_conversations',
+  'memory_join_originals',
+];
 
 /**
  * 一个会话：普通记忆 a00001、a00002、a00003，往事 a00005；留底两条，1 是 a00001 更新之前的，2 是删掉的 a00004。
@@ -24,7 +32,10 @@ async function seeded() {
   const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
   const path = join(dir, 'luoli.db');
   let refs = 0;
-  const storage = openSqliteStorage(path, { newRef: () => `a0000${++refs}` });
+  const storage = openSqliteStorage(path, {
+    newRef: () => `a0000${++refs}`,
+    sharesMemory: ({ platform }) => platform === 'web',
+  });
   const raw = new DatabaseSync(path);
   cleanups.push(async () => {
     raw.close();
@@ -66,6 +77,8 @@ type Case = {
   name: string;
   /** 写到哪一行时出错（触发器的时机和条件）：都在这次操作写过别的行以后 */
   failing: string;
+  /** 在这之前先做好的 */
+  prepare?: (storage: Storage) => Promise<unknown>;
   act: (storage: Storage, conversationId: string) => Promise<unknown>;
 };
 
@@ -141,11 +154,44 @@ const cases: Case[] = [
         })),
       ),
   },
+  {
+    // 第二个会话里有内容相同的、往事、留底，编号都和第一个的相同：去重、接往事、换编号都写过了，写到最后一步才出错
+    name: '几个会话的记忆合并成一份',
+    failing: 'UPDATE OF shared_memory ON conversations',
+    prepare: secondConversation,
+    act: (storage) => storage.joinMemories({ owner: undefined, by: 'panel' }),
+  },
+  {
+    name: '撤销几个会话的记忆合并',
+    failing: 'UPDATE OF undone_at ON memory_joins',
+    prepare: async (storage) => {
+      const second = await secondConversation(storage);
+      await storage.joinMemories({ owner: undefined, by: 'panel' });
+      await storage.addMemory({ conversationId: second, content: '合并以后的', by: 'panel' });
+      await storage.clearMemories(second);
+    },
+    act: (storage) => storage.undoMemoryJoin({ since: '2026-01-01T00:00:00.000Z' }),
+  },
 ];
 
+async function secondConversation(storage: Storage): Promise<string> {
+  const id = await storage.createConversation({ platform: 'web' });
+  const at = '2026-12-01T09:00:00.000Z';
+  const by = 'assistant';
+  const about = { createdAt: at, updatedAt: at, createdBy: by, updatedBy: by } as const;
+  await storage.putBackMemories(id, [
+    { ...about, ref: 'a00001', content: '五' },
+    { ...about, ref: 'a00002', content: '二' },
+    { ...about, ref: 'a00005', content: '另一段往事', digest: true },
+  ]);
+  await storage.deleteMemories({ conversationId: id, refs: ['a00001'], by, backup: true });
+  return id;
+}
+
 describe('写到一半出错', () => {
-  it.each(cases)('$name：整次撤销，修好以后照常做成', async ({ failing, act }) => {
+  it.each(cases)('$name：整次撤销，修好以后照常做成', async ({ failing, prepare, act }) => {
     const { storage, c, raw, dump } = await seeded();
+    await prepare?.(storage);
     const before = dump();
     raw.exec(`CREATE TRIGGER broken BEFORE ${failing} BEGIN SELECT RAISE(ABORT, '写不进去'); END`);
 

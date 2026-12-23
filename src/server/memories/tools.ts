@@ -8,7 +8,7 @@ import {
   type ToolDefinition,
 } from '../../core/index.js';
 import { dateMismatchText } from './dates.js';
-import { memoryLimits, memoryToolNames } from './rules.js';
+import { countLimit, memoryLimits, memoryToolNames } from './rules.js';
 import type { MemoryProblem, MemoryService } from './service.js';
 
 // 记忆的三个工具（ADR-0019）：新增、更新、删除。由服务提供，接在任务、监听的工具后面一起装配，所有会话
@@ -60,7 +60,7 @@ export function problemText(problem: MemoryProblem, action: 'add' | 'update' | '
     case 'too-long':
       return `记忆内容超过 ${maxChars} 字（当前 ${problem.chars} 字），请缩短`;
     case 'full':
-      return `此会话的记忆已达上限（${perConversation} 条），请先删除或合并几条`;
+      return `此会话的记忆已达上限（${countLimit(!!problem.shared)} 条），请先删除或合并几条`;
     case 'duplicate':
       return `已有内容相同的记忆 ${formatRef(problem.ref)}`;
     case 'missing': {

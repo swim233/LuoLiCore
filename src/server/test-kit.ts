@@ -34,6 +34,7 @@ import {
 } from './history/tools.js';
 import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
+import { followMemoryOwner } from './memories/shared.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
@@ -647,8 +648,12 @@ export async function testService({
     logger,
     now: clock ? () => clock.now() : now,
     active: replyActive,
+    owner: () => settings?.current.values().LUOLI_TELEGRAM_OWNER,
   });
   memory.service = memories;
+  if (settings) {
+    await followMemoryOwner({ settings: settings.current, shared: memories.shared, logger });
+  }
   let sessions: Sessions | undefined;
   let chats: Chats | undefined;
   let captioner: Captioner | undefined;

@@ -139,6 +139,8 @@ export type ConversationRow = {
   readSeq: number;
   /** 这个会话有几条记忆（ADR-0019） */
   memories: number;
+  /** 这个会话用的是合并后的那份记忆（ADR-0042），memories 是那一份的条数；用自己的时没有 */
+  sharedMemory?: true;
   /**
    * 会话的头像（取文件的地址 /api/files/<文件名>）：Telegram 群是群的头像，私聊是对方的头像。网页、CLI 会话，
    * 还没取到、没设、对 bot 隐藏了、取失败的都没有（面板用首字）。变了时推这一行的 conversation 事件
@@ -1663,7 +1665,12 @@ export type MemoryMergeResult =
  * SSE 的 merge_start 事件：一个会话开始合并记忆。by 是谁发起的：panel 立即合并（接口回 202 的同时推），schedule
  * 每天的定时合并（取过快照、有够格的记忆才推；没有的会话不推）
  */
-export type MemoryMergeStartEvent = { conversationId: string; by: 'panel' | 'schedule' };
+export type MemoryMergeStartEvent = {
+  conversationId: string;
+  by: 'panel' | 'schedule';
+  /** 合并的是合并后的那份（ADR-0042）：用它的每个会话都算正在合并，conversationId 是请求记在谁名下 */
+  shared?: true;
+};
 
 /** SSE 的 merge_end 事件：推过 merge_start 的那次合并做完了，带结果。合并改了记忆时另推 memory 事件 */
 export type MemoryMergeEndEvent = MemoryMergeStartEvent & MemoryMergeResult;
@@ -1720,8 +1727,17 @@ export type MemoryErrorResponse = ErrorResponse & {
   ref?: string;
 };
 
-/** SSE 的 memory 事件：一个会话的记忆变了，count 是它此刻有几条 */
-export type MemoryEvent = { conversationId: string; count: number };
+/**
+ * SSE 的 memory 事件：一个会话的记忆变了，count 是它此刻有几条。shared 时变的是合并后的那份（ADR-0042），不管几个会话在
+ * 用都只推这一个：对 sharedMemory 的每一行都算，conversationId 是在哪个会话里动的
+ */
+export type MemoryEvent = { conversationId: string; count: number; shared?: true };
+
+/**
+ * SSE 的 memory_sharing 事件：哪些会话用合并后的那份变了（合并、撤销、owner 换了人，ADR-0042），不带内容。会话列表的
+ * sharedMemory、memories 和开着的记忆列表都要重新取
+ */
+export type MemorySharingEvent = Record<string, never>;
 
 // ─── 头像 ───────────────────────────────────────────────────────────────
 
@@ -1861,6 +1877,8 @@ export type ServerEvents = {
    * 没改成的、清留底不推。hello 不带记忆，开着记忆列表时收到以后自己再取一次
    */
   memory: MemoryEvent;
+  /** 哪些会话用合并后的那份记忆变了，见 MemorySharingEvent */
+  memory_sharing: MemorySharingEvent;
   /** 一个会话开始合并记忆（立即合并的、定时的），见 MemoryMergeStartEvent */
   merge_start: MemoryMergeStartEvent;
   /** 推过 merge_start 的那次合并做完了，带结果，见 MemoryMergeEndEvent */

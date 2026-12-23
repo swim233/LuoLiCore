@@ -10,15 +10,18 @@ import {
 } from '../../core/index.js';
 import { createReplyRecords } from '../reply-records.js';
 import { dateMismatches, type DateMismatch } from './dates.js';
+import { createMemoryQueue } from './queue.js';
 import {
   actorKind,
   backupCutoff,
   checksDates,
+  countLimit,
   digestLimits,
   keepsBackup,
   limitsPerReply,
   memoryLimits,
 } from './rules.js';
+import { createSharedMemories, type SharedMemories } from './shared.js';
 import { createUndoTokens } from './undo.js';
 
 // 记忆的服务（ADR-0019）：记忆的规矩都在这里，洛璃的三个工具和面板的接口都经过它。它在核心的存储上面
@@ -27,12 +30,14 @@ import { createUndoTokens } from './undo.js';
 // 洛璃一次回复里改动的条数上限（面板、切段时的整理不受限）。洛璃有两个入口：回复里的工具（assistant）、切段时
 // 写摘要之前的整理（curate，ADR-0026）。文件和目录不叫 memory：core 的 storage/memory.ts 是内存里的存储。
 // 往事（合并成的较早事件的概要，每个会话至多一条）不算普通记忆：洛璃的三个工具、整理、插件都看不到它（按编号找不到，
-// 列出的不含它，不占条数），只有合并（merge）和面板能改
+// 列出的不含它，不占条数），只有合并（merge）和面板能改。
+// 几个会话的记忆合并成一份以后（ADR-0042，见 shared.ts），这些会话的操作都落在那一份上：存储按会话取它该用的那份，这里
+// 只管排队（见 queue.ts）和条数的上限不同
 
 /**
  * 一次改动不成的原因（工具、面板各自换成自己的说法）：
  * - empty：整理以后内容是空的；too-long：整理以后超过上限，chars 是整理以后的码点数，limit 是上限（往事的另算）；
- * - full：这个会话的记忆已经满了（新增时）；
+ * - full：这个会话的记忆已经满了（新增时）；shared 时满的是合并后的那份，上限是它的（见 countLimit）；
  * - duplicate：已有内容相同的记忆（更新时是别的一条），ref 是它的编号（不带 `#`）；
  * - missing：这个会话没有这几条（认不出的编号也算），refs 是显示用的写法：认得出的是 `#` 加小写，
  *   认不出的是原来填的字（截到 20 个字符），按给的先后、不重复；
@@ -43,7 +48,7 @@ import { createUndoTokens } from './undo.js';
 export type MemoryProblem =
   | { code: 'empty' }
   | { code: 'too-long'; chars: number; limit: number }
-  | { code: 'full' }
+  | { code: 'full'; shared?: true }
   | { code: 'duplicate'; ref: string }
   | { code: 'missing'; refs: string[] }
   | { code: 'reply-limit' }
@@ -73,7 +78,7 @@ export type MemoryEditor = {
 
 /**
  * 面板的操作不成的原因：除了 MemoryProblem 里的（reply-limit、date-mismatch 面板不会有），还有
- * - undo-expired：撤销的凭据不对、用过了、过期了、不是这个会话的；
+ * - undo-expired：撤销的凭据不对、用过了、过期了、不是这个会话的（从合并后的那份里删的，用它的会话都算）；
  * - ref-taken：放回、恢复删除的留底时，编号已被这个会话的别的记忆占用；
  * - backup-missing：这个会话没有这条留底，或者它已经满 backupDays 天；
  * - memory-missing：更新的留底，那条记忆已经不在了
@@ -95,11 +100,14 @@ export type PanelOutcome<T> = ({ ok: true } & T) | { ok: false; problem: PanelPr
 export type PanelMemories = Omit<MemoryEditor, 'delete'> & {
   /**
    * 全部普通记忆（按新增的先后）、往事（没有时为 undefined）和最近 backupDays 天的留底（由新到旧；满 backupDays 天的
-   * 不给；往事的留底带着 memory.digest）
+   * 不给；往事的留底带着 memory.digest）。是合并后的那份时带 shared
    */
-  read(
-    conversationId: string,
-  ): Promise<{ memories: Memory[]; digest?: Memory; backups: MemoryBackup[] }>;
+  read(conversationId: string): Promise<{
+    memories: Memory[];
+    digest?: Memory;
+    backups: MemoryBackup[];
+    shared?: true;
+  }>;
   /** 删除几条（同 MemoryEditor.delete），另给撤销的凭据 */
   delete(
     conversationId: string,
@@ -109,8 +117,9 @@ export type PanelMemories = Omit<MemoryEditor, 'delete'> & {
   clear(conversationId: string): Promise<{ deleted: Memory[]; undo?: string }>;
   /**
    * 撤销删除、清空：凭据对应的那几条原样放回（编号、内容、时间、是谁写的都照原样，往事放回成往事），全有或全无：
-   * 会超过每个会话的上限（full，只数普通的）、有编号已被占用、要放回往事时已经有了另一条往事（ref-taken）时一条都
-   * 不放。成功以后凭据作废，没成时留着。不查内容相同
+   * 会超过上限（full，只数普通的）、有编号已被占用、要放回往事时已经有了另一条往事（ref-taken）时一条都不放。删之前就
+   * 超过上限的（几个会话的记忆合并、撤销合并以后会有），放回以后不比这几次删除之前多就能放（见 Undoable）。成功以后
+   * 凭据作废，没成时留着。不查内容相同
    */
   undo(conversationId: string, token: string): Promise<PanelOutcome<{ memories: Memory[] }>>;
   /**
@@ -208,6 +217,8 @@ export type MemoryService = {
   merge(run: { replyId: string; signal?: AbortSignal }): MemoryMerger;
   /** 面板的操作：不留底，不受一次回复的上限管 */
   readonly panel: PanelMemories;
+  /** 几个会话的记忆合并成一份、撤销（ADR-0042） */
+  readonly shared: SharedMemories;
 };
 
 /**
@@ -268,6 +279,7 @@ export function createMemoryService({
   logger,
   now = () => new Date(),
   active,
+  owner = () => undefined,
 }: {
   storage: Pick<
     Storage,
@@ -281,30 +293,26 @@ export function createMemoryService({
     | 'listMemoryBackups'
     | 'restoreMemoryBackup'
     | 'mergeMemories'
+    | 'sharedMemoryJoin'
+    | 'memoryJoins'
+    | 'previewMemoryJoin'
+    | 'joinMemories'
+    | 'undoMemoryJoin'
+    | 'leaveSharedMemory'
   >;
   logger: Logger;
   /** 现在（新增、改动、留底的时间，留底满没满 backupDays 天，撤销的凭据过没过期）；测试里换掉 */
   now?: () => Date;
   /** 一次回复是不是还没完（见 reply-records.ts） */
   active?: (replyId: string) => boolean;
+  /** 此刻设置里的 owner（合并时用，见 shared.ts）；没有填写时为 undefined */
+  owner?: () => string | undefined;
 }): MemoryService {
   const undoTokens = createUndoTokens({ now });
-  // 一个会话的操作排成一串：同一步里的几个工具调用是并发执行的，两个新增同时来时不能都以为「还没满」。
-  // 每个会话只留最后一个还没做完的，做完了就去掉；不同会话互不等待
-  const tails = new Map<string, Promise<unknown>>();
-  function serial<T>(conversationId: string, run: () => Promise<T>): Promise<T> {
-    const previous = tails.get(conversationId) ?? Promise.resolve();
-    const result = previous.then(run);
-    const tail = result.then(
-      () => {},
-      () => {},
-    );
-    tails.set(conversationId, tail);
-    void tail.then(() => {
-      if (tails.get(conversationId) === tail) tails.delete(conversationId);
-    });
-    return result;
-  }
+  const queue = createMemoryQueue((conversationId) => storage.sharedMemoryJoin(conversationId));
+  const shared = createSharedMemories({ storage, queue, undoTokens, owner, logger, now });
+  const full = (share: number | undefined): MemoryProblem =>
+    share === undefined ? { code: 'full' } : { code: 'full', shared: true };
 
   // 洛璃一次回复里改动了几条，每次回复各记各的
   const spent = createReplyRecords(() => ({ count: 0 }), active);
@@ -340,16 +348,19 @@ export function createMemoryService({
       logger.info({ conversationId, by, count, ...(run ? { replyId: run.replyId } : {}) }, msg);
     };
     /** 排进这个会话的那一串；轮到时这次工具调用已经中止的不做 */
-    const queued = <T>(conversationId: string, work: () => Promise<T>) =>
-      serial(conversationId, async () => {
+    const queued = <T>(
+      conversationId: string,
+      work: (share: number | undefined) => Promise<T>,
+    ): Promise<T> =>
+      queue.run(conversationId, async (share) => {
         run?.signal?.throwIfAborted();
-        return work();
+        return work(share);
       });
     const fail = (problem: MemoryProblem) => ({ ok: false, problem }) as const;
 
     // 不排队的做法：面板在这个会话的那一串里先看是不是往事，再照普通记忆做
     const now_ = {
-      async add(conversationId: string, text: string) {
+      async add(conversationId: string, text: string, share: number | undefined) {
         const tidy = tidyContent(text);
         if (!tidy.ok) return tidy;
         const wrongDates = datesOf(tidy.content);
@@ -357,7 +368,7 @@ export function createMemoryService({
         const memories = await storage.listMemories(conversationId);
         const same = memories.find((memory) => memory.content === tidy.content);
         if (same) return fail({ code: 'duplicate', ref: same.ref });
-        if (memories.length >= memoryLimits.perConversation) return fail({ code: 'full' });
+        if (memories.length >= countLimit(share !== undefined)) return fail(full(share));
         if (exceeds(conversationId, 1)) return fail({ code: 'reply-limit' });
         const memory = await storage.addMemory({
           conversationId,
@@ -430,7 +441,8 @@ export function createMemoryService({
     };
 
     const edits: MemoryEditor = {
-      add: (conversationId, text) => queued(conversationId, () => now_.add(conversationId, text)),
+      add: (conversationId, text) =>
+        queued(conversationId, (share) => now_.add(conversationId, text, share)),
       update: (conversationId, refText, text) =>
         queued(conversationId, () => now_.update(conversationId, refText, text)),
       delete: (conversationId, refTexts) =>
@@ -454,7 +466,7 @@ export function createMemoryService({
     add: panelEdits.edits.add,
 
     update: (conversationId, refText, text) =>
-      serial(conversationId, async () => {
+      queue.run(conversationId, async () => {
         const digest = await digestFor(conversationId, refText);
         if (!digest) return panelEdits.now.update(conversationId, refText, text);
         const tidy = tidyContent(text, digestLimits.maxChars);
@@ -478,7 +490,14 @@ export function createMemoryService({
       }),
 
     delete: (conversationId, refs) =>
-      serial(conversationId, async () => {
+      queue.run(conversationId, async (share) => {
+        const scope = { conversationId, shared: share !== undefined };
+        /** 给撤销的凭据：删之前有几条，是剩下的加上删掉的普通记忆 */
+        const issue = async (memories: readonly Memory[]) => {
+          const left = await storage.listMemories(conversationId);
+          const count = left.length + memories.filter((memory) => !memory.digest).length;
+          return undoTokens.issue(scope, { memories, count });
+        };
         // 往事只能单独删（面板一次只删一条）
         const digest = refs.length === 1 ? await digestFor(conversationId, refs[0]!) : undefined;
         const result = digest
@@ -492,43 +511,43 @@ export function createMemoryService({
           : undefined;
         if (result && 'deleted' in result) {
           logger.info({ conversationId, by: 'panel', count: 1, digest: true }, 'memory.deleted');
-          return {
-            ok: true,
-            deleted: result.deleted,
-            undo: undoTokens.issue(conversationId, result.deleted),
-          };
+          return { ok: true, deleted: result.deleted, undo: await issue(result.deleted) };
         }
         const deleted = await panelEdits.now.delete(conversationId, refs);
         if (!deleted.ok) return deleted;
-        return { ...deleted, undo: undoTokens.issue(conversationId, deleted.deleted) };
+        return { ...deleted, undo: await issue(deleted.deleted) };
       }),
 
     read: (conversationId) =>
-      serial(conversationId, async () => {
+      queue.run(conversationId, async (share) => {
         const digest = await storage.memoryDigest(conversationId);
         return {
           memories: await storage.listMemories(conversationId),
           ...(digest ? { digest } : {}),
           backups: await storage.listMemoryBackups(conversationId, { since: backupsSince(now()) }),
+          ...(share === undefined ? {} : { shared: true }),
         };
       }),
 
     clear: (conversationId) =>
-      serial(conversationId, async () => {
+      queue.run(conversationId, async (share) => {
         const deleted = await storage.clearMemories(conversationId);
         if (deleted.length === 0) return { deleted };
         logger.info({ conversationId, by: 'panel', count: deleted.length }, 'memory.cleared');
-        return { deleted, undo: undoTokens.issue(conversationId, deleted) };
+        const count = deleted.filter((memory) => !memory.digest).length;
+        const scope = { conversationId, shared: share !== undefined };
+        return { deleted, undo: undoTokens.issue(scope, { memories: deleted, count }) };
       }),
 
     undo: (conversationId, token) =>
-      serial(conversationId, async () => {
-        const memories = undoTokens.find(conversationId, token);
-        if (!memories) return fail({ code: 'undo-expired' });
+      queue.run(conversationId, async (share) => {
+        const found = undoTokens.find({ conversationId, shared: share !== undefined }, token);
+        if (!found) return fail({ code: 'undo-expired' });
+        const { memories, count } = found;
         const present = await storage.listMemories(conversationId);
         const ordinary = memories.filter((memory) => !memory.digest);
-        if (present.length + ordinary.length > memoryLimits.perConversation) {
-          return fail({ code: 'full' });
+        if (present.length + ordinary.length > Math.max(countLimit(share !== undefined), count)) {
+          return fail(full(share));
         }
         const digest = await storage.memoryDigest(conversationId);
         const refs = new Set([...present, ...(digest ? [digest] : [])].map((memory) => memory.ref));
@@ -542,7 +561,7 @@ export function createMemoryService({
       }),
 
     restore: (conversationId, backupId) =>
-      serial(conversationId, async () => {
+      queue.run(conversationId, async (share) => {
         const backups = await storage.listMemoryBackups(conversationId, {
           since: backupsSince(now()),
         });
@@ -550,7 +569,7 @@ export function createMemoryService({
         if (!backup) return fail({ code: 'backup-missing' });
         if (backup.kind === 'delete' && !backup.memory.digest) {
           const present = await storage.listMemories(conversationId);
-          if (present.length >= memoryLimits.perConversation) return fail({ code: 'full' });
+          if (present.length >= countLimit(share !== undefined)) return fail(full(share));
         }
         const result = await storage.restoreMemoryBackup(conversationId, backupId);
         if ('failed' in result) return fail({ code: result.failed });
@@ -573,27 +592,31 @@ export function createMemoryService({
    * MemoryMerger。写的日志一行 memory.merged（往事变没变、更新、删除几条，合并的 id），不记内容、编号
    */
   function merger(run: { replyId: string; signal?: AbortSignal }): MemoryMerger {
-    const queued = <T>(conversationId: string, work: () => Promise<T>) =>
-      serial(conversationId, async () => {
+    const queued = <T>(
+      conversationId: string,
+      work: (share: number | undefined) => Promise<T>,
+    ): Promise<T> =>
+      queue.run(conversationId, async (share) => {
         run.signal?.throwIfAborted();
-        return work();
+        return work(share);
       });
-    // 这次合并当前的快照（按会话）：取快照时记下，交成以后换成写了以后的样子；交改动排到时才读
-    const snapshots = new Map<string, MergeSnapshot>();
+    // 这次合并当前的快照（按会话）：取快照时记下，交成以后换成写了以后的样子；交改动排到时才读。share 是取快照时用的是
+    // 哪一份（见 MemoryQueue）
+    const snapshots = new Map<string, MergeSnapshot & { share: number | undefined }>();
     return {
       snapshot: (conversationId) =>
-        queued(conversationId, async () => {
+        queued(conversationId, async (share) => {
           const digest = await storage.memoryDigest(conversationId);
           const snapshot: MergeSnapshot = {
             ...(digest ? { digest } : {}),
             memories: await storage.listMemories(conversationId),
           };
-          snapshots.set(conversationId, snapshot);
+          snapshots.set(conversationId, { ...snapshot, share });
           return snapshot;
         }),
 
       submit: (conversationId, input) =>
-        queued(conversationId, async (): Promise<MergeOutcome> => {
+        queued(conversationId, async (share): Promise<MergeOutcome> => {
           const snapshot = snapshots.get(conversationId);
           if (!snapshot) throw new Error('合并尚未取快照');
           const known = new Map(snapshot.memories.map((memory) => [memory.ref, memory]));
@@ -613,12 +636,14 @@ export function createMemoryService({
             else deletes.add(ref);
           }
 
-          // 先核对：要动的和往事从取快照以后没被别人改过、删了
+          // 先核对：要动的和往事从取快照以后没被别人改过、删了。期间几个会话的记忆合并过、撤销过，或者这个会话不再用
+          // 合并后的那份，也算冲突：往事是照另一份记忆写的
           const current = await storage.listMemories(conversationId);
           const currentDigest = await storage.memoryDigest(conversationId);
           const byRef = new Map(current.map((memory) => [memory.ref, memory]));
           const touched = new Set([...updates.keys(), ...deletes]);
           if (
+            share !== snapshot.share ||
             !sameMemory(currentDigest, snapshot.digest) ||
             [...touched].some((ref) => !sameMemory(byRef.get(ref), known.get(ref)))
           ) {
@@ -731,6 +756,7 @@ export function createMemoryService({
           const updatedByRef = new Map(merged.updated.map((memory) => [memory.ref, memory]));
           const digestNow = merged.digest ?? snapshot.digest;
           snapshots.set(conversationId, {
+            share,
             ...(digestNow ? { digest: digestNow } : {}),
             memories: snapshot.memories
               .filter((memory) => !deletes.has(memory.ref))
@@ -747,5 +773,6 @@ export function createMemoryService({
     plugin: (name) => ({ add: editor(`plugin:${name}`).edits.add }),
     merge: merger,
     panel,
+    shared,
   };
 }

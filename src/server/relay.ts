@@ -11,7 +11,8 @@ import { fileScheme, type Views } from './views.js';
  *   （预览、条数、未读数变了）；
  * - call → today 事件（今天的新汇总）；
  * - task → task 事件（这个任务此刻的样子）；
- * - memory → memory 事件（这个会话此刻有几条记忆，ADR-0019）。
+ * - memory → memory 事件（这个会话此刻有几条记忆，ADR-0019；合并后的那份变了时也只推一个，带 shared）；
+ * - memory-sharing → 一个 memory_sharing 事件（哪些会话用合并后的那份记忆变了，ADR-0042）。
  * 另有头像变了（onAvatar，见 avatars.ts）→ avatar 事件，对得上某个会话（群自己、私聊的对方）时再推那个会话的
  * conversation 事件（行里的头像变了）。
  * 另有一张图离开了写描述的队列（onDescription，接在核心描述队列的 onSettled 上）→ image-description 事件，带着它
@@ -57,11 +58,16 @@ export function relayChanges({
       return;
     }
     if (change.type === 'memory') {
-      const { conversationId } = change;
+      const { conversationId, shared } = change;
       events.broadcast('memory', {
         conversationId,
         count: await views.memoryCount(conversationId),
+        ...(shared ? { shared } : {}),
       });
+      return;
+    }
+    if (change.type === 'memory-sharing') {
+      events.broadcast('memory_sharing', {});
       return;
     }
     if (change.type === 'message') {
@@ -93,7 +99,8 @@ export function relayChanges({
 
   return {
     onChange(change) {
-      enqueue({ change: change.type, conversationId: change.conversationId }, () => relay(change));
+      const conversationId = 'conversationId' in change ? change.conversationId : undefined;
+      enqueue({ change: change.type, conversationId }, () => relay(change));
     },
     onAvatar(update) {
       enqueue({ change: 'avatar', platform: update.platform }, () => relayAvatar(update));

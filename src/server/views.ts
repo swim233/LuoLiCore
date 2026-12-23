@@ -164,6 +164,7 @@ export function createViews({
       unread,
       readSeq,
       memories: await storage.countMemories(overview.id),
+      ...(overview.sharedMemory ? { sharedMemory: true as const } : {}),
       ...avatarOf(overview),
     };
   }

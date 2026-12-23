@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { generateId } from 'ai';
 import { callTotalsOf, noEnd, sumTokens, type CallGroup } from './call-summary.js';
 import { DuplicateMessageError } from './errors.js';
-import { normalizeMemory, sameMemory } from './memories.js';
+import { memoryFrom, normalizeMemory, ownVersionAfter, sameMemory } from './memories.js';
+import { memoryJoins } from './memory-joins.js';
 import { speakerOf, speakerUsername } from './speakers.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import { transaction } from './transaction.js';
@@ -19,6 +20,7 @@ import type {
   Memory,
   MemoryActor,
   MemoryBackup,
+  MemoryVersion,
   MessageGlance,
   ModelCall,
   NewConversation,
@@ -45,7 +47,7 @@ const defaultTextChars = 200;
 // 最后一条消息只取要点：文字部分用 SQLite 的 JSON 函数取出来连起来，不把整条消息读回 JS
 const overviewSelect = `
 SELECT
-  c.id, c.platform, c.platform_conversation_id, c.title, c.created_at,
+  c.id, c.platform, c.platform_conversation_id, c.title, c.created_at, c.shared_memory,
   (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count,
   MAX(1, (SELECT COUNT(*) FROM segments s WHERE s.conversation_id = c.id)) AS segment_count,
   l.seq AS last_seq,
@@ -286,6 +288,66 @@ CREATE TABLE memory_merge_schedule (
   last_run_at TEXT NOT NULL
 );
 `,
+  // 几个会话的记忆合并成一份（ADR-0042，见 memory-joins.ts）：会话、记忆各记着用不用、是不是合并后的那份，已有的都不是；
+  // 编号、往事至多一条的唯一索引各分成两个，会话自己的和合并后的那份各管各的。memories、memory_backups 的
+  // conversation_id 意思不变：在哪个会话里新增的。
+  // 留底的 join_id 是带它进合并后那份的那一次合并，或者进了以后才记下的留底当时最近的一次；会话自己的为空。原样里不存
+  // 留底，撤销靠它分清哪些要还给会话。
+  // own_version（JSON，见 Memory 的 ownVersion）跟着一条记忆走：在合并后的那份里、在留底里、在原样里都带着
+  // memory_joins 的 tidied_at、tidy_attempts：合并以后整理重复的做完的时间、试过几次
+  `
+ALTER TABLE conversations ADD COLUMN shared_memory INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN own_version TEXT;
+ALTER TABLE memory_backups ADD COLUMN join_id INTEGER;
+ALTER TABLE memory_backups ADD COLUMN own_version TEXT;
+
+DROP INDEX memories_ref;
+DROP INDEX memories_digest;
+CREATE UNIQUE INDEX memories_ref           ON memories(conversation_id, ref) WHERE shared = 0;
+CREATE UNIQUE INDEX memories_digest        ON memories(conversation_id) WHERE digest = 1 AND shared = 0;
+CREATE UNIQUE INDEX memories_shared_ref    ON memories(ref) WHERE shared = 1;
+CREATE UNIQUE INDEX memories_shared_digest ON memories(digest) WHERE digest = 1 AND shared = 1;
+
+CREATE TABLE memory_joins (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  joined_at      TEXT NOT NULL,
+  joined_by      TEXT NOT NULL,
+  owner          TEXT,
+  existing       INTEGER NOT NULL,
+  duplicates     INTEGER NOT NULL,
+  total          INTEGER NOT NULL,
+  has_originals  INTEGER NOT NULL DEFAULT 1,
+  tidied_at      TEXT,
+  tidy_attempts  INTEGER NOT NULL DEFAULT 0,
+  undone_at      TEXT
+);
+
+CREATE TABLE memory_join_conversations (
+  join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  joined          INTEGER NOT NULL,
+  memories        INTEGER NOT NULL,
+  PRIMARY KEY (join_id, conversation_id)
+);
+
+CREATE TABLE memory_join_originals (
+  id              INTEGER PRIMARY KEY,
+  join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  ref             TEXT NOT NULL,
+  content         TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL,
+  digest          INTEGER NOT NULL,
+  shared          INTEGER NOT NULL,
+  own_version     TEXT
+);
+CREATE INDEX memory_join_originals_join ON memory_join_originals(join_id);
+CREATE INDEX memory_join_originals_ref  ON memory_join_originals(ref);
+`,
 ];
 
 const schemaVersion = migrations.length;
@@ -306,7 +368,7 @@ export function openMemoryConversation(conversation: NewConversation): Conversat
 /** 打开库，交回存储，和存储里同步的两步：新建会话、按 id 取会话的存取（不查会话在不在） */
 function openDatabase(
   path: string,
-  { newRef = randomRef }: StorageOptions = {},
+  { newRef = randomRef, sharesMemory = () => false }: StorageOptions = {},
 ): {
   storage: Storage;
   createConversation: (conversation: NewConversation) => string;
@@ -321,8 +383,9 @@ function openDatabase(
   }
 
   const insertConversation = db.prepare(
-    `INSERT INTO conversations (id, platform, platform_conversation_id, title, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO conversations
+       (id, platform, platform_conversation_id, title, created_at, shared_memory)
+     VALUES (?, ?, ?, ?, ?, ?)`,
   );
   const conversationExists = db.prepare('SELECT 1 FROM conversations WHERE id = ?');
   // 单条 UPDATE … RETURNING：读出并加一在同一条语句里完成，多个连接（进程）同时取也不重号
@@ -561,56 +624,74 @@ function openDatabase(
   );
   const nextDueAt = db.prepare("SELECT MIN(next_due_at) AS at FROM tasks WHERE status = 'active'");
 
-  // 记忆与留底：按会话的都走 memories_ref、memory_backups_conversation，清理走 memory_backups_time。
-  // 普通记忆是 digest 为 0 的行，往事是为 1 的那一行（走 memories_digest）
-  const memoryColumns = 'ref, content, created_at, updated_at, created_by, updated_by, digest';
-  const listMemories = db.prepare(
-    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND digest = 0
-     ORDER BY created_at, id`,
-  );
-  const countMemories = db.prepare(
-    'SELECT COUNT(*) AS n FROM memories WHERE conversation_id = ? AND digest = 0',
-  );
-  // 按编号找一条：digest 为 0 只找普通的，为 1 只找往事
-  const memoryByRef = db.prepare(
-    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND ref = ? AND digest = ?`,
-  );
-  // 编号有没有被这个会话的记忆（普通的、往事都算）占着
-  const memoryRefTaken = db.prepare('SELECT 1 FROM memories WHERE conversation_id = ? AND ref = ?');
-  const digestOf = db.prepare(
-    `SELECT ${memoryColumns} FROM memories WHERE conversation_id = ? AND digest = 1`,
-  );
-  // 这个会话的记忆和留底里用过没有
+  // 记忆与留底。一个会话用自己的那份，或者合并后的那份（ADR-0042，conversations.shared_memory）：读写一份的语句两种各
+  // 准备一套，按会话的操作先取它该用的那一套（memorySetOf），写法一样。自己的走 memories_ref、
+  // memory_backups_conversation，合并后的走 memories_shared_ref。普通记忆是 digest 为 0 的行，往事是为 1 的那一行
+  const memorySet = (shared: boolean) => {
+    const own = 'conversation_id = :conversation AND';
+    const memories = shared ? 'shared = 1' : `${own} shared = 0`;
+    const backups = shared ? 'join_id IS NOT NULL' : `${own} join_id IS NULL`;
+    const prepare = (sql: string) => {
+      const statement = db.prepare(sql);
+      // 合并后的那份的语句里没有 :conversation，照样给它
+      statement.setAllowUnknownNamedParameters(true);
+      return statement;
+    };
+    return {
+      shared,
+      list: prepare(
+        `SELECT * FROM memories WHERE ${memories} AND digest = 0 ORDER BY created_at, id`,
+      ),
+      count: prepare(`SELECT COUNT(*) AS n FROM memories WHERE ${memories} AND digest = 0`),
+      // 按编号找一条：digest 为 0 只找普通的，为 1 只找往事
+      byRef: prepare(
+        `SELECT * FROM memories WHERE ${memories} AND ref = :ref AND digest = :digest`,
+      ),
+      // 编号有没有被这一份的记忆（普通的、往事都算）占着
+      refTaken: prepare(`SELECT 1 FROM memories WHERE ${memories} AND ref = :ref`),
+      digest: prepare(`SELECT * FROM memories WHERE ${memories} AND digest = 1`),
+      update: prepare(
+        `UPDATE memories
+         SET content = :content, updated_at = :at, updated_by = :by, own_version = :own
+         WHERE ${memories} AND ref = :ref AND digest = :digest
+         RETURNING *`,
+      ),
+      delete: prepare(`DELETE FROM memories WHERE ${memories} AND ref = :ref`),
+      clear: prepare(`DELETE FROM memories WHERE ${memories}`),
+      backups: prepare(
+        `SELECT * FROM memory_backups
+         WHERE ${backups} AND (:since IS NULL OR changed_at >= :since)
+         ORDER BY changed_at DESC, id DESC`,
+      ),
+      backup: prepare(`SELECT * FROM memory_backups WHERE ${backups} AND id = :id`),
+    };
+  };
+  const ownMemories = memorySet(false);
+  const sharedMemories = memorySet(true);
+  const usesShared = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND shared_memory = 1');
+  const memorySetOf = (conversationId: string) =>
+    usesShared.get(conversationId) ? sharedMemories : ownMemories;
+  // 新编号要避开的：这个会话的记忆和留底里用过的；合并过的话，还有合并后的那份里的，和存着的原样里的（撤销时按编号认
+  // 哪些是合并以后新增的，新增的不能和原样里的撞上）
   const memoryRefUsed = db.prepare(
-    `SELECT EXISTS (SELECT 1 FROM memories WHERE conversation_id = :conversation AND ref = :ref)
-         OR EXISTS (SELECT 1 FROM memory_backups WHERE conversation_id = :conversation AND ref = :ref)
+    `SELECT EXISTS (SELECT 1 FROM memories
+           WHERE ref = :ref AND (conversation_id = :conversation OR shared = 1))
+         OR EXISTS (SELECT 1 FROM memory_backups
+           WHERE ref = :ref AND (conversation_id = :conversation OR join_id IS NOT NULL))
+         OR EXISTS (SELECT 1 FROM memory_join_originals WHERE ref = :ref)
        AS used`,
   );
   const insertMemory = db.prepare(
     `INSERT INTO memories
-       (conversation_id, ref, content, created_at, updated_at, created_by, updated_by, digest)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (conversation_id, ref, content, created_at, updated_at, created_by, updated_by, digest,
+        shared, own_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  const updateMemory = db.prepare(
-    `UPDATE memories SET content = ?, updated_at = ?, updated_by = ?
-     WHERE conversation_id = ? AND ref = ? AND digest = ?
-     RETURNING ${memoryColumns}`,
-  );
-  const deleteMemory = db.prepare('DELETE FROM memories WHERE conversation_id = ? AND ref = ?');
-  const deleteConversationMemories = db.prepare('DELETE FROM memories WHERE conversation_id = ?');
   const insertBackup = db.prepare(
     `INSERT INTO memory_backups
        (conversation_id, kind, ref, content, created_at, updated_at, created_by, updated_by,
-        changed_at, changed_by, digest)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  const listBackups = db.prepare(
-    `SELECT * FROM memory_backups
-     WHERE conversation_id = :conversation AND (:since IS NULL OR changed_at >= :since)
-     ORDER BY changed_at DESC, id DESC`,
-  );
-  const backupById = db.prepare(
-    'SELECT * FROM memory_backups WHERE conversation_id = ? AND id = ?',
+        changed_at, changed_by, digest, join_id, own_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const deleteBackup = db.prepare('DELETE FROM memory_backups WHERE id = ?');
   const pruneBackups = db.prepare('DELETE FROM memory_backups WHERE changed_at < ?');
@@ -649,10 +730,15 @@ function openDatabase(
     if (!conversationExists.get(conversationId)) throw new Error(`会话 ${conversationId} 不存在`);
   };
 
-  /** 写入一条记忆，各项照给的（往事写成往事） */
-  const putMemory = (conversationId: string, memory: Memory): void => {
+  /**
+   * 写入一条记忆，各项照给的（往事写成往事），返回写成的样子。会话用的是合并后的那份时写进那一份，origin 照给的，没给时
+   * 是这个会话；写进会话自己的那份时不带 origin、ownVersion
+   */
+  const putMemory = (conversationId: string, { origin, ownVersion, ...memory }: Memory): Memory => {
+    const { shared } = memorySetOf(conversationId);
+    const from = shared ? (origin ?? conversationId) : conversationId;
     insertMemory.run(
-      conversationId,
+      from,
       memory.ref,
       memory.content,
       memory.createdAt,
@@ -660,10 +746,14 @@ function openDatabase(
       memory.createdBy,
       memory.updatedBy,
       memory.digest ? 1 : 0,
+      shared ? 1 : 0,
+      shared ? jsonOf(ownVersion) : null,
     );
+    if (!shared) return memory;
+    return { ...memory, origin: from, ...(ownVersion ? { ownVersion } : {}) };
   };
 
-  /** 这个会话的记忆和留底里都没用过的新编号（恢复被删的记忆时要拿回原来的编号） */
+  /** 这个会话的记忆和留底里都没用过的新编号（恢复被删的记忆时要拿回原来的编号），另见 memoryRefUsed */
   const freshMemoryRef = (conversationId: string): string =>
     pickRef(
       () => newRef('memory'),
@@ -671,7 +761,7 @@ function openDatabase(
         Number(memoryRefUsed.get({ conversation: conversationId, ref: candidate })?.used) === 1,
     );
 
-  /** 把一条记忆此刻的样子记进留底，连同动的时间、谁动的 */
+  /** 把一条记忆此刻的样子记进留底，连同动的时间、谁动的。合并后的那份里的记在新增它的会话名下 */
   const backUp = (
     conversationId: string,
     kind: MemoryBackup['kind'],
@@ -680,7 +770,7 @@ function openDatabase(
     changedBy: MemoryActor,
   ): void => {
     insertBackup.run(
-      conversationId,
+      memory.origin ?? conversationId,
       kind,
       memory.ref,
       memory.content,
@@ -691,8 +781,12 @@ function openDatabase(
       changedAt,
       changedBy,
       memory.digest ? 1 : 0,
+      memory.origin === undefined ? null : (joins.current()?.id ?? null),
+      jsonOf(memory.ownVersion),
     );
   };
+
+  const joins = memoryJoins(db, { sharesMemory, newRef: () => newRef('memory'), backUp });
 
   const reserve = (conversationId: string): number => {
     const row = reserveSeq.get(conversationId);
@@ -733,6 +827,57 @@ function openDatabase(
       callTotalsOf(callGroups.all(since, until).map(callGroup), titles),
     );
   };
+
+  /** 这个会话该用的那份里的全部普通记忆 */
+  const memoriesOf = (conversationId: string): Memory[] =>
+    memorySetOf(conversationId).list.all({ conversation: conversationId }).map(memoryFrom);
+
+  /** 这个会话该用的那份里的往事 */
+  const digestOf = (conversationId: string): Memory | undefined => {
+    const row = memorySetOf(conversationId).digest.get({ conversation: conversationId });
+    return row && memoryFrom(row);
+  };
+
+  /** 按编号找一条，digest 时只找往事，不然只找普通的 */
+  const memoryOf = (conversationId: string, ref: string, digest: boolean): Memory | undefined => {
+    const row = memorySetOf(conversationId).byRef.get({
+      conversation: conversationId,
+      ref,
+      digest: digest ? 1 : 0,
+    });
+    return row && memoryFrom(row);
+  };
+
+  /**
+   * 把 before 这一条（刚读出来的）换成 next 这一版，返回换了以后的。elsewhere 是 next 不是在新增它的会话里写成的（见
+   * Memory 的 ownVersion）；往事撤销合并时不留，不用记
+   */
+  const changeMemory = (
+    conversationId: string,
+    before: Memory,
+    next: MemoryVersion,
+    elsewhere: boolean,
+  ): Memory =>
+    memoryFrom(
+      memorySetOf(conversationId).update.get({
+        conversation: conversationId,
+        ref: before.ref,
+        digest: before.digest ? 1 : 0,
+        content: next.content,
+        at: next.updatedAt,
+        by: next.updatedBy,
+        own: jsonOf(ownVersionAfter(before, next, elsewhere && !before.digest)),
+      })!,
+    );
+
+  /** 在 conversationId 里动 memory，是不是在别处动的：它在合并后的那份里，是别的会话新增的 */
+  const fromElsewhere = (conversationId: string, { origin }: Memory): boolean =>
+    origin !== undefined && origin !== conversationId;
+
+  /** 能不能放回这一条：编号没被占着；是往事的话，还没有别的往事 */
+  const fits = (conversationId: string, { ref, digest }: Memory): boolean =>
+    !memorySetOf(conversationId).refTaken.get({ conversation: conversationId, ref }) &&
+    !(digest && digestOf(conversationId));
 
   /**
    * 会话一段都没有：建会话时就写进第一段，升到版本 10 时给以前没有段的会话补上了，只在库被手改过时出现。
@@ -902,11 +1047,10 @@ function openDatabase(
       return listToolCalls.all(conversationId).map(toolCall);
     },
     async memories() {
-      return listMemories.all(conversationId).map(memory);
+      return memoriesOf(conversationId);
     },
     async memoryDigest() {
-      const row = digestOf.get(conversationId);
-      return row && memory(row);
+      return digestOf(conversationId);
     },
   });
 
@@ -924,6 +1068,7 @@ function openDatabase(
         platformConversationId ?? null,
         title ?? null,
         new Date().toISOString(),
+        joins.includes({ id, platform, platformConversationId }) ? 1 : 0,
       );
       addSegment(id, { startSeq: 1, startReason: 'first' });
     });
@@ -1095,31 +1240,28 @@ function openDatabase(
     },
     async listMemories(conversationId) {
       ensureConversation(conversationId);
-      return listMemories.all(conversationId).map(memory);
+      return memoriesOf(conversationId);
     },
     async countMemories(conversationId) {
       ensureConversation(conversationId);
-      return Number(countMemories.get(conversationId)?.n ?? 0);
+      const row = memorySetOf(conversationId).count.get({ conversation: conversationId });
+      return Number(row?.n ?? 0);
     },
     async memoryDigest(conversationId) {
       ensureConversation(conversationId);
-      const row = digestOf.get(conversationId);
-      return row && memory(row);
+      return digestOf(conversationId);
     },
     async addMemory({ conversationId, content, by, at }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
-      const ref = freshMemoryRef(conversationId);
-      const added: Memory = {
-        ref,
+      return putMemory(conversationId, {
+        ref: freshMemoryRef(conversationId),
         content,
         createdAt: time,
         updatedAt: time,
         createdBy: by,
         updatedBy: by,
-      };
-      putMemory(conversationId, added);
-      return added;
+      });
     },
     // 从这里起，记忆、留底的几个操作在事务里先读再写（看那一条在不在、写留底、改或删），用的是 BEGIN（开始时不拿
     // 写锁，到写的时候才拿）：只有一个进程写库时没有问题。有第二个写库的进程时要改成 BEGIN IMMEDIATE（一开始就拿
@@ -1127,12 +1269,12 @@ function openDatabase(
     async updateMemory({ conversationId, ref, content, by, digest = false, backup = false, at }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
-      const kind = digest ? 1 : 0;
       return transaction(db, 'BEGIN', () => {
-        const before = memoryByRef.get(conversationId, ref, kind);
+        const before = memoryOf(conversationId, ref, digest);
         if (!before) return undefined;
-        if (backup) backUp(conversationId, 'update', memory(before), time, by);
-        return memory(updateMemory.get(content, time, by, conversationId, ref, kind)!);
+        if (backup) backUp(conversationId, 'update', before, time, by);
+        const next = { content, updatedAt: time, updatedBy: by };
+        return changeMemory(conversationId, before, next, fromElsewhere(conversationId, before));
       });
     },
     async deleteMemories({ conversationId, refs, by, digest = false, backup = false, at }) {
@@ -1140,16 +1282,17 @@ function openDatabase(
       const time = isoTime(at ?? new Date().toISOString());
       const wanted = new Set(refs);
       return transaction(db, 'BEGIN', () => {
-        const digestRow = digest ? digestOf.get(conversationId) : undefined;
-        const pool = digest ? (digestRow ? [digestRow] : []) : listMemories.all(conversationId);
-        const found = pool.map(memory).filter((item) => wanted.has(item.ref));
+        const digestNow = digest ? digestOf(conversationId) : undefined;
+        const pool = digest ? (digestNow ? [digestNow] : []) : memoriesOf(conversationId);
+        const found = pool.filter((item) => wanted.has(item.ref));
         if (found.length < wanted.size) {
           const present = new Set(found.map((item) => item.ref));
           return { missing: [...wanted].filter((ref) => !present.has(ref)) };
         }
+        const set = memorySetOf(conversationId);
         for (const item of found) {
           if (backup) backUp(conversationId, 'delete', item, time, by);
-          deleteMemory.run(conversationId, item.ref);
+          set.delete.run({ conversation: conversationId, ref: item.ref });
         }
         return { deleted: found };
       });
@@ -1157,10 +1300,10 @@ function openDatabase(
     async clearMemories(conversationId) {
       ensureConversation(conversationId);
       return transaction(db, 'BEGIN', () => {
-        const all = listMemories.all(conversationId).map(memory);
-        const digest = digestOf.get(conversationId);
-        if (digest) all.push(memory(digest));
-        deleteConversationMemories.run(conversationId);
+        const all = memoriesOf(conversationId);
+        const digest = digestOf(conversationId);
+        if (digest) all.push(digest);
+        memorySetOf(conversationId).clear.run({ conversation: conversationId });
         return all;
       });
     },
@@ -1172,65 +1315,53 @@ function openDatabase(
         const restored: Memory[] = [];
         const taken: string[] = [];
         for (const item of items) {
-          if (
-            memoryRefTaken.get(conversationId, item.ref) ||
-            (item.digest && digestOf.get(conversationId))
-          ) {
-            taken.push(item.ref);
-            continue;
-          }
-          putMemory(conversationId, item);
-          restored.push(item);
+          if (fits(conversationId, item)) restored.push(putMemory(conversationId, item));
+          else taken.push(item.ref);
         }
         return { restored, taken };
       });
     },
     async listMemoryBackups(conversationId, { since } = {}) {
       ensureConversation(conversationId);
-      return listBackups
-        .all({ conversation: conversationId, since: since === undefined ? null : isoTime(since) })
+      return memorySetOf(conversationId)
+        .backups.all({
+          conversation: conversationId,
+          since: since === undefined ? null : isoTime(since),
+        })
         .map(memoryBackup);
     },
     async restoreMemoryBackup(conversationId, backupId) {
       ensureConversation(conversationId);
       return transaction(db, 'BEGIN', () => {
-        const row = backupById.get(conversationId, backupId);
+        const row = memorySetOf(conversationId).backup.get({
+          conversation: conversationId,
+          id: backupId,
+        });
         if (!row) return { failed: 'backup-missing' } as const;
         const { kind, memory: saved } = memoryBackup(row);
-        const digest = saved.digest ? 1 : 0;
         let restored: Memory;
         if (kind === 'delete') {
-          // 编号被别的记忆占着；往事的留底，这个会话已经有了往事
-          if (
-            memoryRefTaken.get(conversationId, saved.ref) ||
-            (digest && digestOf.get(conversationId))
-          ) {
-            return { failed: 'ref-taken' } as const;
-          }
-          putMemory(conversationId, saved);
-          restored = saved;
+          // 编号被别的记忆占着；往事的留底，已经有了往事
+          if (!fits(conversationId, saved)) return { failed: 'ref-taken' } as const;
+          restored = putMemory(conversationId, saved);
         } else {
-          // 更新的留底：那条记忆（往事的是那一条往事）还在才能放回
-          if (!memoryByRef.get(conversationId, saved.ref, digest)) {
-            return { failed: 'memory-missing' } as const;
-          }
-          restored = memory(
-            updateMemory.get(
-              saved.content,
-              saved.updatedAt,
-              saved.updatedBy,
-              conversationId,
-              saved.ref,
-              digest,
-            )!,
-          );
+          // 更新的留底：那条记忆（往事的是那一条往事）还在才能放回。留底里的那一版带着别处写的话时，在新增它的会话里
+          // 恢复也算别处写的
+          const before = memoryOf(conversationId, saved.ref, !!saved.digest);
+          if (!before) return { failed: 'memory-missing' } as const;
+          const elsewhere = fromElsewhere(conversationId, before) || saved.ownVersion !== undefined;
+          restored = changeMemory(conversationId, before, saved, elsewhere);
         }
         deleteBackup.run(backupId);
         return { restored };
       });
     },
     async pruneMemoryBackups(before) {
-      return Number(pruneBackups.run(isoTime(before)).changes);
+      const time = isoTime(before);
+      return transaction(db, 'BEGIN', () => {
+        joins.prune(time);
+        return Number(pruneBackups.run(time).changes);
+      });
     },
     async mergeMemories({ conversationId, digest, updates, deletes, expected, by, at }) {
       ensureConversation(conversationId);
@@ -1242,26 +1373,21 @@ function openDatabase(
       }
       return transaction(db, 'BEGIN', () => {
         // 写之前核对：要动的记忆和往事此刻的样子和快照里的一样
-        const currentDigest = digestOf.get(conversationId);
-        if (!sameMemory(currentDigest && memory(currentDigest), expected.digest)) {
-          return { conflict: true } as const;
-        }
+        const currentDigest = digestOf(conversationId);
+        if (!sameMemory(currentDigest, expected.digest)) return { conflict: true } as const;
         for (const ref of new Set(touched)) {
-          const row = memoryByRef.get(conversationId, ref, 0);
-          if (!sameMemory(row && memory(row), snapshot.get(ref))) {
+          if (!sameMemory(memoryOf(conversationId, ref, false), snapshot.get(ref))) {
             return { conflict: true } as const;
           }
         }
+        const version = (content: string) => ({ content, updatedAt: time, updatedBy: by });
         let mergedDigest: Memory | undefined;
         if (digest !== undefined) {
           if (currentDigest) {
-            const before = memory(currentDigest);
-            backUp(conversationId, 'update', before, time, by);
-            mergedDigest = memory(
-              updateMemory.get(digest, time, by, conversationId, before.ref, 1)!,
-            );
+            backUp(conversationId, 'update', currentDigest, time, by);
+            mergedDigest = changeMemory(conversationId, currentDigest, version(digest), true);
           } else {
-            mergedDigest = {
+            mergedDigest = putMemory(conversationId, {
               ref: freshMemoryRef(conversationId),
               content: digest,
               createdAt: time,
@@ -1269,30 +1395,52 @@ function openDatabase(
               createdBy: by,
               updatedBy: by,
               digest: true,
-            };
-            putMemory(conversationId, mergedDigest);
+            });
           }
         }
         const updated = updates.map(({ ref, content }) => {
-          backUp(
+          const before = memoryOf(conversationId, ref, false)!;
+          backUp(conversationId, 'update', before, time, by);
+          // 合并后的那份的：是照全部会话的记忆写的，不管请求记在哪个会话名下都算别处写的
+          return changeMemory(
             conversationId,
-            'update',
-            memory(memoryByRef.get(conversationId, ref, 0)!),
-            time,
-            by,
+            before,
+            version(content),
+            before.origin !== undefined,
           );
-          return memory(updateMemory.get(content, time, by, conversationId, ref, 0)!);
         });
+        const set = memorySetOf(conversationId);
         const deleted = [...new Set(deletes)].map((ref) => {
-          const before = memory(memoryByRef.get(conversationId, ref, 0)!);
+          const before = memoryOf(conversationId, ref, false)!;
           backUp(conversationId, 'delete', before, time, by);
-          deleteMemory.run(conversationId, ref);
+          set.delete.run({ conversation: conversationId, ref });
           return before;
         });
         return {
           merged: { ...(mergedDigest ? { digest: mergedDigest } : {}), updated, deleted },
         };
       });
+    },
+    async sharedMemoryJoin(conversationId) {
+      return usesShared.get(conversationId) ? joins.current()?.id : undefined;
+    },
+    async memoryJoins() {
+      return joins.all();
+    },
+    async previewMemoryJoin(owner) {
+      return joins.preview(owner);
+    },
+    async joinMemories({ owner, by, at }) {
+      const time = isoTime(at ?? new Date().toISOString());
+      return transaction(db, 'BEGIN', () => joins.join({ owner, by, at: time }));
+    },
+    async undoMemoryJoin({ since, at }) {
+      const time = isoTime(at ?? new Date().toISOString());
+      const earliest = isoTime(since);
+      return transaction(db, 'BEGIN', () => joins.undo({ since: earliest, at: time }));
+    },
+    async leaveSharedMemory() {
+      return transaction(db, 'BEGIN', () => joins.leave());
     },
     async lastScheduledMerge() {
       return optional(lastMerge.get()?.last_run_at);
@@ -1421,6 +1569,7 @@ function overview(row: Record<string, unknown>): ConversationOverview {
     ...conversationInfo(row),
     platform: String(row.platform),
     createdAt: String(row.created_at),
+    ...(Number(row.shared_memory) === 1 ? { sharedMemory: true as const } : {}),
     messages: Number(row.message_count),
     segments: Number(row.segment_count),
     ...(row.last_seq === null || row.last_seq === undefined
@@ -1530,18 +1679,9 @@ function task(row: Record<string, unknown>): Task {
   };
 }
 
-/** memories 的一行（也是 memory_backups 一行里「动之前的样子」那几列）；往事带 digest */
-function memory(row: Record<string, unknown>): Memory {
-  return {
-    ref: String(row.ref),
-    content: String(row.content),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-    createdBy: String(row.created_by) as MemoryActor,
-    updatedBy: String(row.updated_by) as MemoryActor,
-    ...(Number(row.digest) === 1 ? { digest: true as const } : {}),
-  };
-}
+/** 存成 JSON 的一项；没有时为空 */
+const jsonOf = (value: unknown): string | null =>
+  value === undefined ? null : JSON.stringify(value);
 
 /** image_captions 的一行；为 NULL 的项不写 */
 function imageCaption(row: Record<string, unknown>): ImageCaption {
@@ -1565,7 +1705,8 @@ function memoryBackup(row: Record<string, unknown>): MemoryBackup {
     kind: String(row.kind) as MemoryBackup['kind'],
     changedAt: String(row.changed_at),
     changedBy: String(row.changed_by) as MemoryActor,
-    memory: memory(row),
+    // 留底没有 shared 这一列：有 join_id 的是合并后的那份里的
+    memory: memoryFrom({ ...row, shared: row.join_id === null ? 0 : 1 }),
   };
 }
 

@@ -4,9 +4,19 @@ import type { MemoryActor } from '../../core/index.js';
 // 报错里的数由它填进去，设置的开关按它去掉三个工具
 
 /**
- * 上限：每个会话最多几条、每条最多几个字（按码点数）、一次回复里洛璃最多改动几条（面板、切段时的整理不受限）
+ * 上限：每个会话最多几条、合并后的那份（ADR-0042）最多几条、每条最多几个字（按码点数）、一次回复里洛璃最多改动几条
+ * （面板、切段时的整理不受限）
  */
-export const memoryLimits = { perConversation: 100, maxChars: 200, perReply: 10 } as const;
+export const memoryLimits = {
+  perConversation: 100,
+  shared: 200,
+  maxChars: 200,
+  perReply: 10,
+} as const;
+
+/** 一份记忆最多几条：合并后的那份的，或者会话自己的 */
+export const countLimit = (shared: boolean): number =>
+  shared ? memoryLimits.shared : memoryLimits.perConversation;
 
 /**
  * 往事（合并成的较早事件的概要，每个会话至多一条）最多几个字（按码点数）：合并、面板修改时查。往事不算在每个会话的
@@ -18,7 +28,8 @@ export const digestLimits = { maxChars: 1500 } as const;
 export const mergeToolName = 'merge_memories';
 
 /**
- * 留底留几天：满这么多天的不给面板、不能恢复；洛璃服务启动时和之后每天清掉早于「现在减这么多天」的
+ * 留底留几天：满这么多天的不给面板、不能恢复；洛璃服务启动时和之后每天清掉早于「现在减这么多天」的。几个会话的记忆合并
+ * 之前存的原样同样留这么久，满了不能撤销（ADR-0042）
  */
 export const backupDays = 30;
 

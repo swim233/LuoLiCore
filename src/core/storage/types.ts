@@ -158,6 +158,8 @@ export type MessageGlance = {
 export type ConversationOverview = StoredConversation & {
   /** 会话建立的时间（ISO） */
   createdAt: string;
+  /** 这个会话用的是合并后的那份记忆（ADR-0042）；用自己的时没有 */
+  sharedMemory?: true;
   /** 消息条数 */
   messages: number;
   /** 段数；至少是一段 */
@@ -461,7 +463,8 @@ export type MemoryActor = 'assistant' | 'panel' | 'curate' | 'merge' | `plugin:$
  * 一条记忆，对应 memories 的一行（ADR-0019）。属于一个会话，不带会话 id（存取都按会话）。
  * 时间都是 ISO 的 UTC（toISOString 的写法；写入时换成这种写法）。
  * 往事（digest）也是一行：每个会话至多一条，是合并成的较早事件的概要，不算在普通记忆里（列出、条数、上限、查重、
- * 按编号找都不含它），只有合并和面板能改
+ * 按编号找都不含它），只有合并和面板能改。
+ * 合并后的那份（ADR-0042）是几个会话共用的一份，里面的每一条带 origin；编号、往事至多一条都在这一份之内算
  */
 export type Memory = {
   /** 编号：6 位小写十六进制，不带 `#`；会话之内不重复（留底里的也算） */
@@ -477,7 +480,18 @@ export type Memory = {
   updatedBy: MemoryActor;
   /** 这一条是往事；普通的记忆没有这一项 */
   digest?: true;
+  /** 在合并后的那份里时：在哪个会话里新增的（会话 id）。会话自己的记忆没有这一项 */
+  origin?: string;
+  /**
+   * 在合并后的那份里、在新增它的会话以外动过时：别处动它之前的那一版。撤销合并时放回的是它（ADR-0042），别的地方
+   * 不用。删了又放回时靠它带着，所以删除的结果要原样交给 putBackMemories。跟着这一条记忆、这一条留底走，它们没了才没：
+   * 那一次合并不能再撤销了，以后又合并、又撤销时还用得上
+   */
+  ownVersion?: MemoryVersion;
 };
+
+/** 一条记忆写成的一版 */
+export type MemoryVersion = Pick<Memory, 'content' | 'updatedAt' | 'updatedBy'>;
 
 /** 新增一条记忆；编号由存储生成 */
 export type NewMemory = {
@@ -584,6 +598,44 @@ export type MemoryBackup = {
 export type MemoryBackupRestore =
   { restored: Memory } | { failed: 'backup-missing' | 'memory-missing' | 'ref-taken' };
 
+// 几个会话的记忆合并成一份（ADR-0042）。「合并记忆」在上面、在 memory-merge.ts 里指把久远的记忆并进往事；这里合并成的
+// 那一份叫 shared，合并这个动作叫 join
+
+/** 一次合并里参加的一个会话 */
+export type MemoryJoinConversation = StoredConversation & {
+  /** 合并那一刻它有几条普通记忆 */
+  memories: number;
+};
+
+/** 一次合并的数，都是合并那一刻的，只数普通记忆 */
+export type MemoryJoinCounts = {
+  /** 参加的会话，按建立的先后；那时已经在用合并后的那份的不在里面 */
+  conversations: MemoryJoinConversation[];
+  /** 合并后的那份里原来已有几条（第一次合并时是 0） */
+  existing: number;
+  /** 内容相同、去掉了几条 */
+  duplicates: number;
+  /** 合并以后共几条 */
+  total: number;
+};
+
+/** 一次合并，对应 memory_joins 的一行 */
+export type MemoryJoin = MemoryJoinCounts & {
+  /** 整数，从 1 起，不重用；最近的一次最大 */
+  id: number;
+  /** 合并的时间 */
+  at: string;
+  /** auto 是核心服务自动做的，panel 是在面板上点的 */
+  by: 'auto' | 'panel';
+  /** 当时的 owner（用户 id）；那时没有填写时没有 */
+  owner?: string;
+  /** 撤销的时间；没有撤销过时没有 */
+  undoneAt?: string;
+};
+
+/** 撤销一次合并的结果；不成时什么都没动：none 是没有没撤过的合并，expired 是太久了，原样已经清掉或者早于 since */
+export type MemoryJoinUndo = { undone: MemoryJoin } | { failed: 'none' | 'expired' };
+
 /** 图片的种类（写描述用哪一份提示词）：image 是照片和图片，sticker 是贴纸 */
 export type CaptionKind = 'image' | 'sticker';
 
@@ -634,11 +686,22 @@ export type StorageOptions = {
    * newRef。kind 说明是给什么生成的：测试里可以换成可控的，任务和记忆各数各的，互不影响
    */
   newRef?: (kind: 'task' | 'memory') => string;
+  /**
+   * 一个会话该不该用合并后的那份记忆（ADR-0042），owner 是那一次合并时的 owner（没有填写时为 undefined）。平台的判断在
+   * 核心服务，核心只在这几处问它：合并时哪些会话参加、合并以后新建的会话、撤销以后还剩更早的一次合并时，和
+   * leaveSharedMemory。在写库的事务里调用，须马上返回。不给时哪个会话都不用
+   */
+  sharesMemory?: (
+    conversation: Omit<StoredConversation, 'title'>,
+    owner: string | undefined,
+  ) => boolean;
 };
 
 /** 一个数据库：多个会话 */
 export type Storage = {
-  /** 新建会话，同时写入它的第一段，返回会话 id */
+  /**
+   * 新建会话，同时写入它的第一段，返回会话 id。记忆合并过、sharesMemory 说该用时，建好就用合并后的那份
+   */
   createConversation(conversation: NewConversation): Promise<string>;
   /** 打开已有的会话；会话不存在时抛错 */
   openConversation(id: string): Promise<ConversationStore>;
@@ -702,7 +765,8 @@ export type Storage = {
   // 以下是记忆和留底的存取（ADR-0019）。核心只存取，不检查条数、长度、空的内容、重复的内容，
   // 也不定什么时候留底（那些在洛璃服务里）。读出的都是副本；会话不存在时抛错；
   // 给的时间不合法时抛错，什么都不改。往事（Memory 的 digest）不算普通记忆：列出、条数、按编号更新和删除都不含它，
-  // 另有 memoryDigest 读它，updateMemory、deleteMemories 打开 digest 时才动它
+  // 另有 memoryDigest 读它，updateMemory、deleteMemories 打开 digest 时才动它。
+  // 会话用的是合并后的那份时（ADR-0042），下面按会话的操作读写的都是那一份的全部，不只是在这个会话里新增的几条
   /** 一个会话的全部普通记忆，按新增的先后（同一时刻按写入的先后）；不含往事 */
   listMemories(conversationId: string): Promise<Memory[]>;
   /** 一个会话有几条普通记忆（不含往事） */
@@ -745,10 +809,42 @@ export type Storage = {
    * 往事）。成功以后这一条留底删掉；不成功时什么都不动，结果里写原因。不检查条数的上限
    */
   restoreMemoryBackup(conversationId: string, backupId: number): Promise<MemoryBackupRestore>;
-  /** 清掉早于 before 的留底（所有会话的），返回清了几条 */
+  /**
+   * 清掉早于 before 的留底（所有会话的），返回清了几条。撤销过的、早于 before 的合并存着的原样一起清掉（不计入条数）
+   */
   pruneMemoryBackups(before: string): Promise<number>;
   /** 合并记忆的一次写入（见 MemoryMerge），一个事务，全有或全无 */
   mergeMemories(merge: MemoryMerge): Promise<MemoryMergeWriteResult>;
+  // 以下是几个会话的记忆合并成一份（ADR-0042，做法见 memory-joins.ts）
+  /**
+   * 这个会话用的是合并后的那份时，是最近一次没撤销的合并的 id；用自己的时为 undefined。前后两次一样，说明这期间没有
+   * 合并、撤销过，用的还是同一份
+   */
+  sharedMemoryJoin(conversationId: string): Promise<number | undefined>;
+  /** 每一次合并，由旧到新，撤销过的也在 */
+  memoryJoins(): Promise<MemoryJoin[]>;
+  /** 照这个 owner 现在合并的话会是什么数，不写库；没有要合并的（见 joinMemories）时为 undefined */
+  previewMemoryJoin(owner: string | undefined): Promise<MemoryJoinCounts | undefined>;
+  /**
+   * 合并一次，一个事务：sharesMemory 说该用、还在用自己那份的会话，连同合并后的那份原有的，合成一份，之后都用它。合并
+   * 之前先存原样。已经合并过、没有会话要参加、owner 也没有换成别人时没有要合并的，什么都不写，返回 undefined
+   */
+  joinMemories(join: {
+    owner: string | undefined;
+    by: MemoryJoin['by'];
+    /** 默认为写入时间 */
+    at?: string;
+  }): Promise<MemoryJoin | undefined>;
+  /**
+   * 撤销最近的、没有撤过的那一次合并，一个事务：参加的会话、合并后的那份都恢复成存着的原样，合并以后新增的留在新增它
+   * 的会话，在别处动过的是别处动它之前的那一版。早于 since 的不能撤
+   */
+  undoMemoryJoin(undo: { since: string; at?: string }): Promise<MemoryJoinUndo>;
+  /**
+   * 正在用合并后的那份、按 sharesMemory 不该再用的会话（owner 清空、换了人），改用自己的那份，返回它们的 id。合并后的
+   * 那份不动
+   */
+  leaveSharedMemory(): Promise<string[]>;
   /** 上一次定时合并记忆开始的时间（ISO，UTC）；从没做过时为 undefined */
   lastScheduledMerge(): Promise<string | undefined>;
   /** 记下这一次定时合并记忆开始的时间。时间不合法时抛错 */

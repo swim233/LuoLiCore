@@ -1,4 +1,4 @@
-import type { ConversationStore, Storage } from '../core/index.js';
+import type { ConversationStore, Memory, Storage } from '../core/index.js';
 
 /** 存储里发生的一次写入（只说是什么、在哪，不带内容） */
 export type StorageChange =
@@ -10,8 +10,13 @@ export type StorageChange =
   | { type: 'call'; conversationId: string }
   /** 新建或改了一个任务（到点、完成、取消） */
   | { type: 'task'; conversationId: string; taskId: number }
-  /** 一个会话的记忆变了：新增、更新、删除、清空、放回、恢复（ADR-0019）、合并；清留底不算 */
-  | { type: 'memory'; conversationId: string };
+  /**
+   * 一个会话的记忆变了：新增、更新、删除、清空、放回、恢复（ADR-0019）、合并；清留底不算。shared 时变的是合并后的那份
+   * （ADR-0042），用它的每个会话都跟着变，只通知一次，conversationId 是在哪个会话里动的
+   */
+  | { type: 'memory'; conversationId: string; shared?: true }
+  /** 哪些会话用合并后的那份变了：合并、撤销、owner 换了人（ADR-0042）。许多会话的记忆一起换掉，只通知一次 */
+  | { type: 'memory-sharing' };
 
 /**
  * 给核心的存储包一层：写入成功之后调用 onChange，说明写了什么。读取与写入本身原样转给里面的
@@ -30,6 +35,14 @@ export function observeStorage(
       // 通知出错不影响写入
     }
   };
+
+  /** 记忆变了；动过的那几条里有 origin 的，变的是合并后的那份 */
+  const memoryChanged = (conversationId: string, [first]: readonly Memory[]) =>
+    notify({
+      type: 'memory',
+      conversationId,
+      ...(first?.origin === undefined ? {} : { shared: true }),
+    });
 
   const observe = (conversationId: string, store: ConversationStore): ConversationStore => ({
     list: (range) => store.list(range),
@@ -103,44 +116,66 @@ export function observeStorage(
     memoryDigest: (conversationId) => storage.memoryDigest(conversationId),
     async addMemory(memory) {
       const added = await storage.addMemory(memory);
-      notify({ type: 'memory', conversationId: memory.conversationId });
+      memoryChanged(memory.conversationId, [added]);
       return added;
     },
     async updateMemory(update) {
       const updated = await storage.updateMemory(update);
-      if (updated) notify({ type: 'memory', conversationId: update.conversationId });
+      if (updated) memoryChanged(update.conversationId, [updated]);
       return updated;
     },
     async deleteMemories(deletion) {
       const result = await storage.deleteMemories(deletion);
       if ('deleted' in result && result.deleted.length > 0) {
-        notify({ type: 'memory', conversationId: deletion.conversationId });
+        memoryChanged(deletion.conversationId, result.deleted);
       }
       return result;
     },
     async clearMemories(conversationId) {
       const cleared = await storage.clearMemories(conversationId);
-      if (cleared.length > 0) notify({ type: 'memory', conversationId });
+      if (cleared.length > 0) memoryChanged(conversationId, cleared);
       return cleared;
     },
     async putBackMemories(conversationId, memories) {
       const result = await storage.putBackMemories(conversationId, memories);
-      if (result.restored.length > 0) notify({ type: 'memory', conversationId });
+      if (result.restored.length > 0) memoryChanged(conversationId, result.restored);
       return result;
     },
     listMemoryBackups: (conversationId, options) =>
       storage.listMemoryBackups(conversationId, options),
     async restoreMemoryBackup(conversationId, backupId) {
       const result = await storage.restoreMemoryBackup(conversationId, backupId);
-      if ('restored' in result) notify({ type: 'memory', conversationId });
+      if ('restored' in result) memoryChanged(conversationId, [result.restored]);
       return result;
     },
     pruneMemoryBackups: (before) => storage.pruneMemoryBackups(before),
     // 合并记忆：写了才通知（冲突时什么都没写）
     async mergeMemories(merge) {
       const result = await storage.mergeMemories(merge);
-      if ('merged' in result) notify({ type: 'memory', conversationId: merge.conversationId });
+      if ('merged' in result) {
+        const { digest, updated, deleted } = result.merged;
+        memoryChanged(merge.conversationId, [...(digest ? [digest] : []), ...updated, ...deleted]);
+      }
       return result;
+    },
+    // 几个会话的记忆合并成一份（ADR-0042）：真的换了才通知
+    sharedMemoryJoin: (conversationId) => storage.sharedMemoryJoin(conversationId),
+    memoryJoins: () => storage.memoryJoins(),
+    previewMemoryJoin: (owner) => storage.previewMemoryJoin(owner),
+    async joinMemories(join) {
+      const joined = await storage.joinMemories(join);
+      if (joined) notify({ type: 'memory-sharing' });
+      return joined;
+    },
+    async undoMemoryJoin(undo) {
+      const result = await storage.undoMemoryJoin(undo);
+      if ('undone' in result) notify({ type: 'memory-sharing' });
+      return result;
+    },
+    async leaveSharedMemory() {
+      const left = await storage.leaveSharedMemory();
+      if (left.length > 0) notify({ type: 'memory-sharing' });
+      return left;
     },
     lastScheduledMerge: () => storage.lastScheduledMerge(),
     setLastScheduledMerge: (at) => storage.setLastScheduledMerge(at),

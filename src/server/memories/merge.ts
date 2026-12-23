@@ -18,13 +18,19 @@ import type { MergeChanges, MemoryService } from './service.js';
 // 请求怎么拼、怎么记账在核心（runMemoryMerge），检查和写在记忆的服务（merge），这里管：哪些会话够格、同一个会话同时
 // 只有一次合并、定时和补做、退出时中止
 
+/** 合并后的那份（ADR-0042）在正在合并的那些里的标识；和会话 id 不会相同 */
+const sharedKey = '(shared)';
+
 /** 谁发起的合并：面板的「立即合并」、每天的定时合并 */
 export type MergeTrigger = 'panel' | 'schedule';
 
-/** 合并开始、结束的通知（核心服务推成 merge_start、merge_end 事件，见 mergeNotifier） */
-export type MergeNotice =
-  | { type: 'start'; conversationId: string; by: MergeTrigger }
-  | { type: 'end'; conversationId: string; by: MergeTrigger; run: MemoryMergeResult };
+/**
+ * 合并开始、结束的通知（核心服务推成 merge_start、merge_end 事件，见 mergeNotifier）。shared 时合并的是合并后的那份
+ * （ADR-0042）
+ */
+export type MergeNotice = { conversationId: string; by: MergeTrigger; shared?: true } & (
+  { type: 'start' } | { type: 'end'; run: MemoryMergeResult }
+);
 
 export type MemoryMerging = {
   /**
@@ -35,13 +41,34 @@ export type MemoryMerging = {
    * - nothing：不用合并（no-candidates 没有新增日期早于 cutoff 的普通记忆，不发请求；declined 她回了文字；
    *   unchanged 她交来的和现在一样）；
    * - failed：出错、超时、请求了 3 次都没交成、冲突（conflict）、被中止（aborted）；详情只进日志
+   * shared 时合并的是合并后的那份（ADR-0042），不管记在哪个会话名下，同时只有一次；conversationId、shared 用 target 给的
    */
-  begin(conversationId: string, by: MergeTrigger): Promise<MemoryMergeResult> | undefined;
-  /** 这个会话此刻是不是正在合并：发过开始的通知、还没发结束的 */
-  merging(conversationId: string): boolean;
+  begin(
+    conversationId: string,
+    by: MergeTrigger,
+    shared?: boolean,
+  ): Promise<MemoryMergeResult> | undefined;
+  /** 合并这个会话的记忆时，请求记在哪个会话名下：它自己；用合并后的那份时见 sharedHome */
+  target(conversationId: string): Promise<{ conversationId: string; shared: boolean }>;
+  /** 这个会话此刻是不是正在合并：发过开始的通知、还没发结束的。shared 是它用的是合并后的那份 */
+  merging(conversationId: string, shared?: boolean): boolean;
   /** 中止进行中的合并并等它们结束；之后开始的合并都以 aborted 结束 */
   close(): Promise<void>;
 };
+
+/**
+ * 合并后的那份（ADR-0042）合并时，请求记在哪个会话名下：owner 的私聊；没有私聊时是用这一份的里面最近有消息的那个（都没有
+ * 消息时是最近建的）。没有会话在用时为 undefined
+ */
+async function sharedHome(storage: Pick<Storage, 'overviews'>): Promise<string | undefined> {
+  const sharing = (await storage.overviews({ textChars: 0 })).filter((item) => item.sharedMemory);
+  const spoken = sharing.filter((item) => item.last !== undefined);
+  const timeOf = ({ last, createdAt }: (typeof sharing)[number]) => last?.createdAt ?? createdAt;
+  const latest = (spoken.length > 0 ? spoken : sharing).reduce<
+    (typeof sharing)[number] | undefined
+  >((a, b) => (a && timeOf(a) > timeOf(b) ? a : b), undefined);
+  return (sharing.find((item) => item.platform === 'telegram') ?? latest)?.id;
+}
 
 /**
  * 合并的执行：一个会话同时只有一次（定时的和立即合并的共用，后来的不排队）。每次开始时取快照（排在这个会话的那一串
@@ -59,7 +86,7 @@ export function createMemoryMerging({
   notify = () => {},
   now = () => new Date(),
 }: {
-  storage: Pick<Storage, 'openConversation'>;
+  storage: Pick<Storage, 'openConversation' | 'overviews' | 'sharedMemoryJoin'>;
   service: Pick<MemoryService, 'merge'>;
   prompts: PromptSource;
   /** 每次合并开始时取一份 */
@@ -71,7 +98,9 @@ export function createMemoryMerging({
   /** 现在：够不够格、请求里的今天和 cutoff 都按它（测试里换掉） */
   now?: () => Date;
 }): MemoryMerging {
+  // 正在合并的，按会话 id；合并后的那份不管记在哪个会话名下都是同一个
   const running = new Set<string>();
+  const keyOf = (conversationId: string, shared: boolean) => (shared ? sharedKey : conversationId);
   const tasks = new Set<Promise<MemoryMergeResult>>();
   // 发过开始的通知、还没发结束的
   const announced = new Set<string>();
@@ -147,13 +176,15 @@ export function createMemoryMerging({
   }
 
   return {
-    begin(conversationId, by) {
+    begin(conversationId, by, shared = false) {
       if (closing.signal.aborted) return Promise.resolve({ result: 'failed', reason: 'aborted' });
-      if (running.has(conversationId)) return undefined;
-      running.add(conversationId);
+      const key = keyOf(conversationId, shared);
+      if (running.has(key)) return undefined;
+      running.add(key);
+      const about = { conversationId, by, ...(shared ? { shared } : {}) } as const;
       const announce = () => {
-        announced.add(conversationId);
-        tell({ type: 'start', conversationId, by });
+        announced.add(key);
+        tell({ type: 'start', ...about });
       };
       if (by === 'panel') announce();
       const task = run(conversationId, () => {
@@ -173,17 +204,20 @@ export function createMemoryMerging({
         })
         .then((result) => {
           // 先放开（收到结束的事件马上再点不会撞上「正在合并」），再发结束的通知
-          running.delete(conversationId);
+          running.delete(key);
           tasks.delete(task);
-          if (announced.delete(conversationId)) {
-            tell({ type: 'end', conversationId, by, run: result });
-          }
+          if (announced.delete(key)) tell({ type: 'end', ...about, run: result });
           return result;
         });
       tasks.add(task);
       return task;
     },
-    merging: (conversationId) => announced.has(conversationId),
+    async target(conversationId) {
+      const shared = (await storage.sharedMemoryJoin(conversationId)) !== undefined;
+      const home = shared ? await sharedHome(storage) : undefined;
+      return { conversationId: home ?? conversationId, shared };
+    },
+    merging: (conversationId, shared = false) => announced.has(keyOf(conversationId, shared)),
     async close() {
       closing.abort();
       await Promise.all(tasks);
@@ -197,9 +231,10 @@ export function mergeNotifier(
 ): (notice: MergeNotice) => void {
   return (notice) => {
     if (!events) return;
-    const { conversationId, by } = notice;
-    if (notice.type === 'start') events.broadcast('merge_start', { conversationId, by });
-    else events.broadcast('merge_end', { conversationId, by, ...notice.run });
+    const { conversationId, by, shared } = notice;
+    const about = { conversationId, by, ...(shared ? { shared } : {}) };
+    if (notice.type === 'start') events.broadcast('merge_start', about);
+    else events.broadcast('merge_end', { ...about, ...notice.run });
   };
 }
 
@@ -219,8 +254,9 @@ function todaySlot(now: Date): Date {
  * 的 04:00、上一次定时合并开始在它之前（含从没做过）就做；所以启动时今天的 04:00 已过、今天还没做过，开始以后补做
  * 一次（定时器的第一次检查，不挡启动），今天 04:00 之前启动的等到 04:00（昨天错过的不补）。
  * 做的时候先记下这一次开始的时间（存在库里，重启以后还在；开关关着的那一次也记，当天拨开不补），再看开关
- * （enabled，记忆的总开关和定期合并都开着），关着时不发请求。会话按建立的先后一个一个合并，一个会话失败（含冲突、
- * 正在立即合并）不影响别的，等第二天。stop 时不再到点，进行中的那一轮做完当前的会话（合并由 merging.close 中止）
+ * （enabled，记忆的总开关和定期合并都开着），关着时不发请求。会话按建立的先后一个一个合并，用合并后的那份的（ADR-0042）
+ * 合起来只做一次；一个会话失败（含冲突、正在立即合并）不影响别的，等第二天。stop 时不再到点，进行中的那一轮做完当前的
+ * 会话（合并由 merging.close 中止）
  */
 export function startMemoryMergeSchedule({
   storage,
@@ -229,7 +265,10 @@ export function startMemoryMergeSchedule({
   logger,
   clock = systemClock,
 }: {
-  storage: Pick<Storage, 'overviews' | 'lastScheduledMerge' | 'setLastScheduledMerge'>;
+  storage: Pick<
+    Storage,
+    'overviews' | 'sharedMemoryJoin' | 'lastScheduledMerge' | 'setLastScheduledMerge'
+  >;
   merging: Pick<MemoryMerging, 'begin'>;
   enabled: () => boolean;
   logger: Logger;
@@ -256,9 +295,15 @@ export function startMemoryMergeSchedule({
     const conversations = await storage.overviews({ textChars: 0 });
     const counts = { merged: 0, nothing: 0, busy: 0, failed: 0 };
     logger.info({ conversations: conversations.length }, 'memory_merge.schedule_start');
+    let sharedDone = false;
     for (const { id } of conversations) {
       if (stopped) break;
-      const merge = merging.begin(id, 'schedule');
+      // 轮到时才看用的是哪一份：这一轮可能要做很久，途中合并、撤销过也不会对合并后的那份做两次
+      const shared = (await storage.sharedMemoryJoin(id)) !== undefined;
+      if (shared && sharedDone) continue;
+      sharedDone ||= shared;
+      const home = shared ? ((await sharedHome(storage)) ?? id) : id;
+      const merge = merging.begin(home, 'schedule', shared);
       if (merge) counts[(await merge).result]++;
       else counts.busy++;
     }

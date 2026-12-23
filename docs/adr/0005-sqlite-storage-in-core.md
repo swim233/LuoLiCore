@@ -11,7 +11,8 @@ CREATE TABLE conversations (
   platform_conversation_id TEXT,                       -- 平台里的会话 id（Telegram 的 chat id）；CLI 为空
   title                    TEXT,                       -- 群名；私聊为对方名字
   next_seq                 INTEGER NOT NULL DEFAULT 1, -- 下一条消息的序号；回复开始时预留
-  created_at               TEXT NOT NULL
+  created_at               TEXT NOT NULL,
+  shared_memory            INTEGER NOT NULL DEFAULT 0 -- 表结构版本 13 加入（ADR-0042）：1 是用合并后的那份记忆，0 是用自己的
 );
 CREATE UNIQUE INDEX conversations_platform
   ON conversations(platform, platform_conversation_id) WHERE platform_conversation_id IS NOT NULL;
@@ -113,15 +114,22 @@ CREATE UNIQUE INDEX tasks_ref   ON tasks(ref);                 -- 表结构版�
 -- 表结构版本 7 加入
 CREATE TABLE memories (
   id              INTEGER PRIMARY KEY,  -- 只用来排「同一时刻按写入的先后」，不出现在接口里
-  conversation_id TEXT NOT NULL REFERENCES conversations(id), -- 记忆所属的会话
+  conversation_id TEXT NOT NULL REFERENCES conversations(id), -- 记忆所属的会话；合并后的那份里的，是在哪个会话里新增的
   ref             TEXT NOT NULL,        -- 编号，6 位小写十六进制，会话之内不重复
   content         TEXT NOT NULL,        -- 内容
   created_at      TEXT NOT NULL,        -- 新增的时间（ISO，UTC）
   updated_at      TEXT NOT NULL,        -- 最后改动的时间（ISO，UTC）
   created_by      TEXT NOT NULL,        -- 是谁写的：'assistant'（洛璃）| 'panel'（面板）| 'curate'（切段时的整理，ADR-0026）| 'plugin:插件名'（ADR-0030）
-  updated_by      TEXT NOT NULL         -- 谁最后改的，取值同上
+  updated_by      TEXT NOT NULL,        -- 谁最后改的，取值同上
+  digest          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 12 加入（ADR-0035）：1 是往事，0 是普通的记忆
+  shared          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 13 加入（ADR-0042）：1 是合并后的那份里的，0 是会话自己的
+  own_version     TEXT                  -- 表结构版本 13 加入：合并后的那份里、在新增它的会话以外动过时，别处动它之前的那一版，JSON（内容、改动的时间、谁改的）；别的为空
 );
-CREATE UNIQUE INDEX memories_ref ON memories(conversation_id, ref);
+-- 会话自己的，和合并后的那份，各管各的：编号不重复，往事至多一条。版本 13 起分成两个；之前 memories_ref 管全部
+CREATE UNIQUE INDEX memories_ref           ON memories(conversation_id, ref) WHERE shared = 0;
+CREATE UNIQUE INDEX memories_digest        ON memories(conversation_id) WHERE digest = 1 AND shared = 0;
+CREATE UNIQUE INDEX memories_shared_ref    ON memories(ref) WHERE shared = 1;
+CREATE UNIQUE INDEX memories_shared_digest ON memories(digest) WHERE digest = 1 AND shared = 1;
 
 -- 表结构版本 7 加入
 CREATE TABLE memory_backups (
@@ -135,10 +143,59 @@ CREATE TABLE memory_backups (
   created_by      TEXT NOT NULL,
   updated_by      TEXT NOT NULL,
   changed_at      TEXT NOT NULL,        -- 动的时间（ISO，UTC）；按它清掉满 30 天的
-  changed_by      TEXT NOT NULL DEFAULT 'assistant' -- 表结构版本 8 加入（ADR-0026）：是谁动的，'assistant' | 'curate'；以前的行都是 'assistant'
+  changed_by      TEXT NOT NULL DEFAULT 'assistant', -- 表结构版本 8 加入（ADR-0026）：是谁动的，'assistant' | 'curate'；以前的行都是 'assistant'
+  digest          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 12 加入：1 是往事的
+  join_id         INTEGER,              -- 表结构版本 13 加入（ADR-0042）：合并后的那份的留底，是哪一次合并带进来的，或者记下它时最近的一次；会话自己的为空
+  own_version     TEXT                  -- 表结构版本 13 加入：同 memories 的
 );
 CREATE INDEX memory_backups_conversation ON memory_backups(conversation_id, changed_at);
 CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
+
+-- 表结构版本 12 加入：只有一行
+CREATE TABLE memory_merge_schedule (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  last_run_at TEXT NOT NULL             -- 上一次定时合并记忆（并进往事）开始的时间（ISO，UTC）
+);
+
+-- 表结构版本 13 加入（ADR-0042）：几个会话的记忆合并成一份，一次一行，撤销了也留着
+CREATE TABLE memory_joins (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT, -- 不重用；最近的一次最大
+  joined_at      TEXT NOT NULL,         -- 合并的时间（ISO，UTC）
+  joined_by      TEXT NOT NULL,         -- 'auto'（核心服务自动）| 'panel'（面板上点的）
+  owner          TEXT,                  -- 当时的 owner（用户 id）；没有填写时为空
+  existing       INTEGER NOT NULL,      -- 合并后的那份里原来已有几条；这三个数都是合并那一刻的，只数普通的记忆
+  duplicates     INTEGER NOT NULL,      -- 内容相同、去掉了几条
+  total          INTEGER NOT NULL,      -- 合并以后共几条
+  has_originals  INTEGER NOT NULL DEFAULT 1, -- 原样还在不在；清掉以后是 0，不能再撤销
+  tidied_at      TEXT,                  -- 合并以后整理重复的做完的时间
+  tidy_attempts  INTEGER NOT NULL DEFAULT 0, -- 整理试过几次
+  undone_at      TEXT                   -- 撤销的时间；没有撤销过时为空
+);
+-- 每次合并时在用合并后的那份的会话
+CREATE TABLE memory_join_conversations (
+  join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  joined          INTEGER NOT NULL,     -- 1 是这一次加进来的，0 是之前就在用的
+  memories        INTEGER NOT NULL,     -- 这一次加进来的，那一刻有几条普通的记忆
+  PRIMARY KEY (join_id, conversation_id)
+);
+-- 每次合并之前另存的原样：加进来的会话的、合并后的那份的，一条一行，各列同 memories。撤销照它恢复
+CREATE TABLE memory_join_originals (
+  id              INTEGER PRIMARY KEY,
+  join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  ref             TEXT NOT NULL,
+  content         TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL,
+  digest          INTEGER NOT NULL,
+  shared          INTEGER NOT NULL,
+  own_version     TEXT
+);
+CREATE INDEX memory_join_originals_join ON memory_join_originals(join_id);
+CREATE INDEX memory_join_originals_ref  ON memory_join_originals(ref);
 
 -- 表结构版本 11 加入
 CREATE TABLE image_captions (
@@ -179,6 +236,12 @@ CREATE TABLE file_uploads (
   - 编号在一个会话之内不重复：生成时避开这个会话现有的记忆和留底里的编号（恢复被删的记忆要拿回原来的编号，所以留底里的也占着）。面板里删掉的、留底过期以后的编号以后可能再被用到，一千六百多万分之几的事。
   - 删除是真删。删除几条是全有或全无：有一个编号不存在就什么都不删。
   - 留底：更新、删除时可以要求在同一个事务里把动之前的样子记一行（洛璃服务只在洛璃自己动、切段时的整理动的时候要求，留底记着是哪一种，ADR-0026）。恢复一条留底也是一个事务：被删的照原样放回，被改的把内容换回去，成功以后这一行留底删掉；那条记忆已经不在了、编号被占了时不能恢复，什么都不动。清空和「原样放回」（面板的撤销用）不产生留底。
+  - 几个会话的记忆合并成一份（ADR-0042，版本 13）：合并、撤销各是一个事务。
+    - 哪个会话用哪一份记在 `conversations.shared_memory`，按会话的存取先看它，调用的人不用知道。哪些会话该用由洛璃服务定，核心在事务里问它，核心不判断平台。
+    - 「会话加编号」认是不是同一条，同一条通常只在一份里。撤销时凭它不在原样里认出哪些是合并以后新增的，所以新编号避开原样里的；合并时编号撞上的先换开再存原样，这一条的留底、以前存的原样一起换。
+    - 撤销时新增的那几条，在别处动过的放回别处动它之前的那一版。这一版跟着记忆走（`own_version`），留底、原样、面板撤销删除时放回的都带着，删了又恢复也不丢。不单独清，那条记忆、那条留底没了才没：第一次合并满 30 天以后，再合并、再撤销时还用得上。
+    - 原样里不存留底。留底恢复一次就没了，撤销时只把这一次带进来的还给会话，靠 `join_id` 分清。
+    - 原样和留底一起清：撤销过的，和满 30 天的。
 - 图片的描述（版本 11）一张图一行，按内容哈希，不属于哪个会话：同一张图在哪个会话里出现都是同一份。还没写过的图没有这一行；写的模型调用记在要这张图的会话下（`model_calls` 的 `purpose` 为 `caption`）。核心只存取，什么时候写、写成什么由核心的描述队列定（见 `docs/behavior/core.md`）。消息上哪几张图是贴纸、带什么 emoji、动态和视频贴纸的原文件在哪，记在 `ui_message` 的 metadata 里，不另存列。
 - 上传到 Files API 的图（版本 11，和图片的描述同一次迁移）按账号和内容哈希一行，不属于哪个会话：同一张图在哪里出现都引用同一个文件 id。核心只存取，什么时候上传、失效时删哪几行由核心的上传定（见 `docs/behavior/core.md`「通过 Files API 发送图片」）。
 - 原文永久保留。开 WAL 模式，表结构版本记在 `PRAGMA user_version`。
