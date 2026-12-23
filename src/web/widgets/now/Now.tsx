@@ -21,6 +21,7 @@ import { stardustAtEnd, stardustStart } from './stardust';
 import { NowFull } from './NowFull';
 import { sessionFor, sessKey, useNowSessions } from './hooks';
 import { Terminal } from './Terminal';
+import { WorkerBlock } from '../../components/worker/WorkerList';
 import type { ViewProps, WidgetDef } from '../types';
 import { convNameOf } from '../../model/conv-kind';
 
@@ -166,6 +167,7 @@ export function NowPop() {
   return (
     <>
       {top}
+      <WorkerBlock where="pop" current={curId} />
       <Pane className="pop-host">
         {s ? <Terminal key={sessKey(s)} session={s} /> : <NowEmpty />}
       </Pane>

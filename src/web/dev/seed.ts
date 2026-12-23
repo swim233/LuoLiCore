@@ -1,4 +1,5 @@
 import { hashStr, pick, rand, randi, startOfDay, uid } from '@luoli/ui/util';
+import { seedWorkerShowcase } from './mock-workers';
 import type { NewMessage } from '../model/source';
 import type {
   ImageInfo,
@@ -1667,8 +1668,10 @@ export function loadData(kind: Dataset) {
   devUi.set({ dataset: kind });
   server.silent = true;
   try {
-    if (kind === 'normal') seedNormal();
-    else if (kind === 'big') seedBig();
+    if (kind === 'normal') {
+      seedNormal();
+      seedWorkerShowcase();
+    } else if (kind === 'big') seedBig();
     else if (kind === 'noweb') {
       // 有会话，但一个网页会话都没有：正常的数据去掉网页会话
       seedNormal();

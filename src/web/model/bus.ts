@@ -1,6 +1,12 @@
 import type { Conversation, ImageInfo, MsgRow } from './types';
 import type { Snap } from './status';
-import type { LiveState, LiveTask, LiveToolOutput, MemoryMergeResult } from '../../server/types';
+import type {
+  LiveState,
+  LiveTask,
+  LiveToolOutput,
+  MemoryMergeResult,
+  ToolSkipped,
+} from '../../server/types';
 
 /* 事件总线：数据层（db、status、nowModel）和部件之间的事件。服务端推来的事件由数据源转成这里的事件（live-feed.ts、sync.ts），部件不直接认服务的事件。
    下面每个事件什么时候发、谁发；带哪些字段只在 BusEvents 的类型里写。
@@ -114,6 +120,7 @@ export interface BusEvents {
     images?: ImageInfo[];
     summary?: string;
     output?: LiveToolOutput;
+    skipped?: ToolSkipped;
   };
   'reply:retry': {
     convId: string;

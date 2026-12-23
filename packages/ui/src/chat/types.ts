@@ -75,6 +75,13 @@ export type ChatPart =
       truncated?: boolean;
       images: (ChatImage | null | undefined)[];
       errorText?: string;
+      /** 这次调用没有执行，也不算出错：头上不画打勾打叉、不写耗时（原因写在 label 里） */
+      skipped?: boolean;
+    }
+  | {
+      /** 用的项目自己画的一块（库不认识它是什么），放在这一段该在的位置 */
+      kind: 'node';
+      node: ReactNode;
     }
   | {
       /** 她发出的文件（发送成功时画在她调用工具的那个位置，代替工具那一行） */

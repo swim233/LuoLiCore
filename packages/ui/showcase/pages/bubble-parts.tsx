@@ -312,6 +312,7 @@ export const bubblePartsPage = definePage({
         { name: 'truncated', type: 'boolean' },
         { name: 'images', type: '(ChatImage | null | undefined)[]' },
         { name: 'errorText', type: 'string' },
+        { name: 'skipped', type: 'boolean' },
       ]),
     ),
   ],

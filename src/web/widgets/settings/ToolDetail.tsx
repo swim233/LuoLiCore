@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   Button,
@@ -434,6 +435,23 @@ function ToolCreds({ g }: { g: SettingsToolGroup }) {
 
 /* ---------- 一组工具 ---------- */
 
+/* 发给模型的说明。worker 开着时创建任务、修改任务另有一份给 worker 的：默认看洛璃的，可换看 */
+function Prompt({ own, worker }: { own: string; worker?: string }) {
+  const [other, setOther] = useState(false);
+  if (worker === undefined) return <pre className="st-prompt">{own}</pre>;
+  return (
+    <>
+      <pre className="st-prompt">{other ? worker : own}</pre>
+      <div className="st-prompt-k">
+        {other ? '当前为 worker 使用的说明。' : 'worker 使用的说明与此不同。'}
+        <Button size="xs" variant="ghost" onClick={() => setOther(!other)}>
+          {other ? '查看洛璃的说明' : '查看 worker 的说明'}
+        </Button>
+      </div>
+    </>
+  );
+}
+
 /** 组里的一个工具：显示名、工具名；组里不止一个工具时各有开关；收着的「发给模型的说明」 */
 function ToolLine({
   g,
@@ -469,7 +487,7 @@ function ToolLine({
               </>
             }
           >
-            <pre className="st-prompt">{tool.description}</pre>
+            <Prompt own={tool.description} worker={tool.workerDescription} />
           </Fold>
         ) : undefined
       }

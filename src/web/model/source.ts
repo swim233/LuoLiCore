@@ -1,3 +1,4 @@
+import type { ConversationEvent } from '../../core/message';
 import type { ChatApi } from './chat-api';
 import type { QuoteMeta } from './quote';
 import type { ImageInfo, ModelCall, Part, ToolResultInfo } from './types';
@@ -45,14 +46,10 @@ export interface NewMessage {
   /** 消息时间，默认现在 */
   at?: number;
   /**
-   * 事件（任务触发、任务超时、监听触发、监听失败）：没有发言人的用户消息，说的是哪个任务。ref 是任务的编号
-   * （不带 #），同真实的服务：换成随机编号以后写的事件才有
+   * 事件（任务触发、监听触发、worker 结束等）：没有发言人的用户消息。任务的带任务的 id 和编号
+   * （编号不带 #，同真实的服务：换成随机编号以后写的事件才有）
    */
-  event?: {
-    type: 'task' | 'task-missed' | 'monitor' | 'monitor-failed';
-    taskId: number;
-    ref?: string;
-  };
+  event?: ConversationEvent;
   meta?: {
     aborted?: true;
     failed?: true;

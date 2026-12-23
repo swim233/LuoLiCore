@@ -1,4 +1,5 @@
 import { bus } from './bus';
+import { applyWorkers } from './workers';
 import { nowModel } from './nowModel';
 import { argsLine } from './parts';
 import { replyInfo } from './replyInfo';
@@ -109,6 +110,7 @@ function handle(ev: LiveEvent) {
         images: ev.images,
         summary: ev.summary,
         output: ev.output,
+        skipped: ev.skipped,
       });
       break;
     case 'retry':
@@ -229,6 +231,7 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
         error: part.error,
         images: part.images,
         summary: part.summary,
+        skipped: part.skipped,
         output: part.output,
       });
   }
@@ -310,6 +313,7 @@ export function applyStatus(s: ServiceStatus) {
 
 /** 连上（每次 hello，含重连）：状态，加上现场 */
 export function applyHello(h: Hello) {
+  if (h.workers) applyWorkers(h.workers);
   /* 连上时状态里的变化（上次回复换了、Telegram 连上断开）和现场一起算补发的：「此刻」卡片不为它们放切换的动画（status.asReplay） */
   status.asReplay(() => {
     applyStatus(h);

@@ -20,6 +20,7 @@ import {
   markRead,
   openConversation,
 } from '../model/sync';
+import { putWorker } from '../model/workers';
 import { devUi } from './demo-state';
 import { mockChatApi } from './mock-chat';
 import { mockLive, mockStatus } from './mock-live';
@@ -39,6 +40,7 @@ export const mockSource: DataSource & { resync(): void } = {
       message: applyMessage,
       today: applyToday,
       task: applyTask,
+      worker: putWorker,
       removed: applyRemoved,
       settings: applySettingsEvent,
       prompts: applyPromptEvent,

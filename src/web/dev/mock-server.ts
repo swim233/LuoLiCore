@@ -1,4 +1,5 @@
 import { pad2, startOfDay, uid } from '@luoli/ui/util';
+import { mockWorkers, rowOf } from './mock-worker-store';
 import { ApiError } from '../model/api';
 import type { Api } from '../model/api';
 import { defaultTitle } from '../model/db';
@@ -48,6 +49,7 @@ import type {
   LogsQuery,
   TelegramGroupsResponse,
   TelegramUsersResponse,
+  WorkerRow,
 } from '../../server/types';
 import { devUi } from './demo-state';
 import { MockDetail } from './mock-detail';
@@ -78,6 +80,7 @@ interface MockConv {
   readSeq: number;
 }
 interface MockHooks {
+  worker(row: WorkerRow): void;
   conversation(row: ConversationRow): void;
   message(ev: MessageEvent): void;
   today(t: TodaySummary): void;
@@ -197,6 +200,10 @@ class MockServer implements Api {
   private unreadPlan = new Map<string, number>();
   /** 头像：平台 → 平台里的 id → 地址（演示里是现画的 data: 地址）；会话的头像按它和 platformConversationId 对出来 */
   private avatarMap: Record<string, Record<string, string>> = {};
+
+  constructor() {
+    mockWorkers.onPush = (row) => this.fire(() => this.hooks!.worker(row));
+  }
 
   /* ---------- 推事件 ---------- */
   private fire(fn: () => void) {
@@ -333,7 +340,7 @@ class MockServer implements Api {
       message,
       tools: m.tools ?? {},
       images: m.images ?? {},
-      ...(m.event && this.taskMap.has(m.event.taskId)
+      ...(m.event && 'taskId' in m.event && this.taskMap.has(m.event.taskId)
         ? { task: this.briefOf(this.taskMap.get(m.event.taskId)!) }
         : {}),
     };
@@ -380,6 +387,7 @@ class MockServer implements Api {
     this.calls = [];
     this.unreadPlan.clear();
     this.memoryMock.reset();
+    mockWorkers.clear();
     this.avatarMap = {};
   }
 
@@ -831,6 +839,37 @@ class MockServer implements Api {
     delete row.nextDueAt;
     this.putTask(row);
     return row;
+  }
+
+  /* ---------- worker（mock-worker-store.ts） ---------- */
+  async worker(ref: string) {
+    await delay(120);
+    return mockWorkers.detail(ref);
+  }
+  async stopWorker(ref: string) {
+    await delay(250);
+    const d = mockWorkers.get(ref);
+    if (!d) throw new ApiError('未找到此 worker', 404);
+    if (d.status !== 'running' && d.status !== 'background')
+      throw new ApiError('此 worker 已结束', 409);
+    const background = d.status === 'background';
+    mockWorkers.finish(d, 'aborted');
+    // 在后台做的被中止了：会话里写一条事件，同真实的服务
+    if (background && this.has(d.conversationId))
+      this.addMsg(d.conversationId, {
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: `以下 worker 已在面板上被中止，不会有结论。\n\nworker ${d.ref}\n工作说明：${d.instructions}`,
+          },
+        ],
+        images: {},
+        event: { type: 'worker-stopped' },
+      });
+    // 中止那一刻、收尾完各推一次
+    setTimeout(() => mockWorkers.push(d), 400);
+    return rowOf(d);
   }
 
   /* ---------- 点开看详情（mock-detail.ts） ---------- */

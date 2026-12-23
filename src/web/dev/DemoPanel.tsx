@@ -12,6 +12,7 @@ import { LoginLab } from './DemoLogin';
 import { mockStatus } from './mock-live';
 import { addMockErrors } from './mock-logs';
 import { mockServer } from './mock-server';
+import { runOnce, runThree } from './mock-workers';
 import { ACTIONS, setConnection, setData, setTelegram, setTodayPreset } from './demo';
 import type { Connection } from './demo';
 import { devUi, toggleDemo, useDevUi } from './demo-state';
@@ -63,6 +64,17 @@ export function DemoPanel() {
     >
       {open && (
         <div className="demo-panel" id="demo-panel" ref={panelRef} onClick={act}>
+          <section>
+            <h4>worker</h4>
+            <div className="demo-grid">
+              <button className="dbtn" type="button" onClick={() => void runOnce()}>
+                分派一个 worker
+              </button>
+              <button className="dbtn" type="button" onClick={() => void runThree()}>
+                后台 3 个
+              </button>
+            </div>
+          </section>
           <section>
             <h4>连接</h4>
             <div className="demo-row">

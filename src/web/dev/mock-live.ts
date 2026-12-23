@@ -2,6 +2,7 @@ import { applyLive, applyStatus } from '../model/live-feed';
 import type { ImageInfo } from '../model/types';
 import { WEB_AUTHOR } from './demo-state';
 import { mockTitleOf } from './tool-titles';
+import { mockWorkers } from './mock-worker-store';
 import type {
   Hello,
   LastReply,
@@ -15,6 +16,7 @@ import type {
   LiveTool,
   LiveToolOutput,
   ServiceStatus,
+  ToolSkipped,
 } from '../../server/types';
 
 /* 模拟洛璃服务的「此刻」：开发模式里模拟 bot（bot.ts）通过它发回复的进展。
@@ -219,7 +221,13 @@ class MockLive {
     convId: string,
     callId: string,
     result:
-      | { ok: true; images?: ImageInfo[]; summary?: string; output?: LiveToolOutput }
+      | {
+          ok: true;
+          images?: ImageInfo[];
+          summary?: string;
+          output?: LiveToolOutput;
+          skipped?: ToolSkipped;
+        }
       | { ok: false; error: string; summary?: string },
   ): number {
     const r = this.need(convId)!;
@@ -230,6 +238,7 @@ class MockLive {
     part.endedAt = iso(at);
     part.ok = result.ok;
     if (result.summary) part.summary = result.summary;
+    if (result.ok && result.skipped) part.skipped = result.skipped;
     if (result.ok) {
       if (result.images?.length) part.images = result.images;
       if (result.output) part.output = result.output;
@@ -253,6 +262,7 @@ class MockLive {
         ...(part.output ? { output: part.output } : {}),
         ...(part.title ? { title: part.title } : {}),
         ...(part.summary ? { summary: part.summary } : {}),
+        ...(part.skipped ? { skipped: part.skipped } : {}),
       },
       at,
     );
@@ -399,7 +409,7 @@ class MockStatus {
     };
   }
   hello(): Hello {
-    return { ...this.get(), live: mockLive.snapshot() };
+    return { ...this.get(), live: mockLive.snapshot(), workers: mockWorkers.running() };
   }
   /** Telegram 连上、断开：像服务那样推 status 事件 */
   setConnected(on: boolean) {

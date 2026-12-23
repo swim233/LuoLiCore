@@ -1,4 +1,6 @@
 import { getToolName, isToolUIPart } from 'ai';
+import { createElement } from 'react';
+import { WorkerFold } from '../components/worker/WorkerFold';
 import type { ChatPart } from '@luoli/ui/chat';
 import type { ChatMessage } from '../../server/types';
 import {
@@ -10,6 +12,7 @@ import {
   toolFields,
   toolName,
   toolOutput,
+  withSkipped,
 } from './parts';
 import type { ReplyEntry } from './replyInfo';
 import { sentFilesPart } from './sent-files';
@@ -56,6 +59,20 @@ export function partsOfRow(row: MsgRow): ChatPart[] {
         continue;
       }
       const info = row.tools[p.toolCallId];
+      if (toolName(p) === 'run_worker') {
+        out.push({
+          kind: 'node',
+          node: createElement(WorkerFold, {
+            callId: p.toolCallId,
+            replyId: row.id,
+            info: info?.worker,
+            input: fields.input,
+            output: p.state === 'output-available' ? toolOutput(fields.output).text : undefined,
+            error: p.state === 'output-error' ? fields.errorText : undefined,
+          }),
+        });
+        continue;
+      }
       const done = p.state === 'output-available';
       const err = p.state === 'output-error';
       const out_ = done ? toolOutput(fields.output) : null;
@@ -65,7 +82,8 @@ export function partsOfRow(row: MsgRow): ChatPart[] {
         name: info?.title ?? toolName(p),
         state: err ? 'error' : done ? 'ok' : 'running',
         input: fields.input,
-        label: info?.summary ?? argsLine(fields.input),
+        label: withSkipped(info?.summary ?? argsLine(fields.input), info?.skipped),
+        skipped: !!info?.skipped,
         ms: info?.durationMs,
         outText: out_?.text,
         chars: info ? info.chars : (out_?.text.length ?? errorText?.length),
@@ -102,6 +120,19 @@ export function partsOfChat(m: ChatMessage, info: ReplyEntry | undefined): ChatP
         continue;
       }
       const live = info?.tools.get(t.toolCallId);
+      if (getToolName(p as never) === 'run_worker') {
+        out.push({
+          kind: 'node',
+          node: createElement(WorkerFold, {
+            callId: t.toolCallId,
+            replyId: m.id,
+            input: fields.input,
+            running: t.state !== 'output-available' && t.state !== 'output-error',
+            error: t.state === 'output-error' ? fields.errorText : undefined,
+          }),
+        });
+        continue;
+      }
       const done = t.state === 'output-available';
       const err = t.state === 'output-error';
       const o = done ? toolOutput(fields.output) : null;
@@ -110,7 +141,8 @@ export function partsOfChat(m: ChatMessage, info: ReplyEntry | undefined): ChatP
         name: live?.title ?? getToolName(p as never),
         state: err ? 'error' : done ? 'ok' : 'running',
         input: fields.input,
-        label: live?.summary ?? argsLine(fields.input),
+        label: withSkipped(live?.summary ?? argsLine(fields.input), live?.skipped),
+        skipped: !!live?.skipped,
         ms: live?.ms,
         outText: o ? o.text.slice(0, OUT_CHARS) : undefined,
         chars: o?.text.length ?? fields.errorText?.length,

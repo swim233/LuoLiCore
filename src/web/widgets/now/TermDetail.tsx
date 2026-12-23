@@ -1,3 +1,4 @@
+import { withSkipped } from '../../model/parts';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { DEFAULT_LABELS, FlowText, Pic, TermResult, TermSum, TermTool } from '@luoli/ui/chat';
@@ -168,6 +169,10 @@ export function ToolBody({
           <>
             正在调用 {name} <TermSum>{line.label}…</TermSum>
             <Spinner className="spin" />
+          </>
+        ) : line.skipped ? (
+          <>
+            {name} <TermSum>{withSkipped(line.label ?? '', line.skipped)}</TermSum>
           </>
         ) : (
           <>

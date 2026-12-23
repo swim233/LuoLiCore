@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { LiveEvent } from '../../server/types';
+import type { ChatMessage, LiveEvent } from '../../server/types';
+import { partsOfChat } from './bubble';
+import { bus } from './bus';
 import { applyLive, resetLive } from './live-feed';
 import { failureOfReq, failureOfRow, replyInfo } from './replyInfo';
 
@@ -119,5 +121,33 @@ describe('对得上哪条回复的规则', () => {
     expect(failureOfReq(f, undefined)).toBe('请求失败（429）');
     expect(failureOfReq({ replyId: '', text: '原因' }, 'r2')).toBe('原因');
     expect(failureOfReq(undefined, 'r1')).toBeUndefined();
+  });
+});
+
+describe('没有执行的调用', () => {
+  it('正在流的气泡在摘要后面写原因，不画成败', () => {
+    hello();
+    start('c1', 'r1');
+    bus.emit('tool:end', {
+      convId: 'c1',
+      replyId: 'r1',
+      callId: 't1',
+      ms: 0,
+      ok: true,
+      summary: '烟花',
+      skipped: { limit: 3 },
+    });
+    const call = {
+      type: 'tool-web_search',
+      toolCallId: 't1',
+      state: 'output-available',
+      input: { query: '烟花' },
+      output: '',
+    };
+    const message = { id: 'r1', role: 'assistant', parts: [call] } as unknown as ChatMessage;
+    expect(partsOfChat(message, replyInfo.details('c1'))[0]).toMatchObject({
+      label: '烟花 · 未执行（已达 3 次上限）',
+      skipped: true,
+    });
   });
 });

@@ -26,6 +26,7 @@ import {
   openConversation,
   refreshToday,
 } from './sync';
+import { putWorker } from './workers';
 import { dateInZone } from '../lib/date-in-zone';
 import type {
   AvatarEvent,
@@ -43,6 +44,7 @@ import type {
   SettingsEvent,
   TaskRow,
   TodaySummary,
+  WorkerRow,
 } from '../../server/types';
 
 /* 真实的数据源：连洛璃服务。
@@ -138,6 +140,7 @@ export const liveSource: DataSource = {
       on(source, 'message', (ev: MessageEvent) => applyMessage(ev));
       on(source, 'today', (t: TodaySummary) => applyToday(t));
       on(source, 'task', (row: TaskRow) => applyTask(row));
+      on(source, 'worker', (row: WorkerRow) => putWorker(row));
       on(source, 'settings', (ev: SettingsEvent) => applySettingsEvent(ev));
       on(source, 'prompts', (item: PromptItem) => applyPromptEvent(item));
       on(source, 'memory', (ev: MemoryEvent) => applyMemoryEvent(ev.conversationId, ev.count));

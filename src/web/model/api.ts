@@ -38,6 +38,8 @@ import type {
   TasksResponse,
   StatsHistory,
   TodaySummary,
+  WorkerDetail,
+  WorkerRow,
 } from '../../server/types';
 
 /* 洛璃服务的数据接口（src/server/api.ts）：用普通的 fetch 调，类型来自 src/server/types.ts。
@@ -56,6 +58,10 @@ export interface Api {
   tasks(): Promise<TasksResponse>;
   /** 取消一个任务（任何会话的都行）；已经结束的 409，没有这个任务 404 */
   cancelTask(id: number): Promise<CancelTaskResponse>;
+  /** 一个 worker 的详情；没有这个编号、清理掉了的 404 */
+  worker(ref: string): Promise<WorkerDetail>;
+  /** 中止一个 worker，返回中止以后的那一行；没有的 404，已经结束的 409 */
+  stopWorker(ref: string): Promise<WorkerRow>;
   /** 各项设置的值和来历，加上只读的启动项、工具、服务 */
   settings(): Promise<SettingsResponse>;
   /** 改设置：一次几项，名字（环境变量名）→ 新的值，null 是恢复。几项一起成败；有项不合规时抛 400，problems 里是各项的原因 */
@@ -198,6 +204,14 @@ export const httpApi: Api = {
       body: JSON.stringify({ seq }),
     }),
   today: () => request('/api/today'),
+  // 编号里带 #，要编码
+  worker: (ref) => request(`/api/workers/${seg(ref)}`),
+  stopWorker: (ref) =>
+    request(`/api/workers/${seg(ref)}/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
   logs(q) {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) {

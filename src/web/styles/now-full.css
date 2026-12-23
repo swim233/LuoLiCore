@@ -55,7 +55,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.nf-tool-rest {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+}
+.nf-tool-rest > .nf-tool-sum {
+  flex: 1;
+}
+.nf-tool-rest > .nf-tool-dur {
+  flex: none;
+}
 .nf-tool-dur {
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: var(--ll-space-4);

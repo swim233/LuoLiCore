@@ -68,6 +68,7 @@ interface ToolSpec {
   needsService?: true;
   testable?: true;
   description: string;
+  workerDescription?: string;
   calls: { total: number; failed: number };
 }
 
@@ -114,7 +115,8 @@ const CATALOG: ToolSpec[] = [
   {
     name: 'create_task',
     title: '创建任务',
-    description: '此工具用于创建定时任务或监听任务。结果给出任务的编号和各项设置。',
+    description: '（示意）此工具用于创建定时任务。结果给出任务的编号和各项设置。',
+    workerDescription: '（示意）此工具用于创建定时任务或监听任务。结果给出任务的编号和各项设置。',
     calls: { total: 4, failed: 0 },
   },
   {
@@ -132,7 +134,9 @@ const CATALOG: ToolSpec[] = [
   {
     name: 'update_task',
     title: '修改任务',
-    description: '此工具用于修改此会话中的任务：任务内容、时间，监听任务的描述。',
+    description:
+      '（示意）此工具用于修改此会话中的任务：任务内容、时间，监听任务的间隔、条件、处理方式。',
+    workerDescription: '（示意）此工具用于修改此会话中的任务：任务内容、时间，监听任务的描述。',
     calls: { total: 1, failed: 0 },
   },
   {
@@ -886,6 +890,10 @@ export class MockSettings {
             }
           : {}),
         description: t.description,
+        // worker 开着时创建任务、修改任务另有一份给 worker 的说明
+        ...(t.workerDescription && this.flag('LUOLI_WORKER')
+          ? { workerDescription: t.workerDescription }
+          : {}),
       };
     });
   }

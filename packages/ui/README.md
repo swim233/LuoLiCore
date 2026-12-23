@@ -44,6 +44,7 @@ import { Button } from '@luoli/ui/controls';
 聊天内容：
 
 - 引用行给 `ChatBubble` 传 `quotes`，她发出的文件在 `parts` 里放 `{ kind: 'files', … }`，类型在 `@luoli/ui/chat`。库只画写好的字和给的地址，怎么分组、怎么写由用的项目算好。
+- 库不认识的内容（如派出的 worker）放 `{ kind: 'node', node }`，画在这一段该在的位置。没有执行的工具调用给 `skipped`，原因写进 `label`。
 
 特效：
 

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import {
   Button,
   Code,
@@ -49,6 +49,8 @@ import { nowState, pickNowConv } from './nowState';
 import { Terminal } from './Terminal';
 import { ConvName } from '../../components/ConvName';
 import { spokenName } from '../../model/conv-kind';
+import { skippedText, withSkipped } from '../../model/parts';
+import { WorkerBlock } from '../../components/worker/WorkerList';
 
 /* 「此刻」全屏：三栏（库的 Col）：左边各会话和它们的状态（进行中的排最前，然后是最近结束的），中间选中那个会话的终端，右边「这次回复」和「在会话中打开」。
    - 选中哪个：从小窗点「全屏」带来的先用它；其余是选过的（nowState，切到别的全屏再回来还在）；没选过、选中的已经不在了才选最前面的，有新的回复开始时不换；
@@ -181,28 +183,37 @@ function val(v: string | number | null | undefined) {
   return v === null || v === undefined || v === '' ? dash : v;
 }
 
+/* 没有执行的那一行：右边的字长，摘要和它合占后两列，不把别的行的耗时列撑宽 */
+function Tail({ skipped, children }: { skipped: boolean; children: ReactNode }) {
+  return skipped ? <span className="nf-tool-rest">{children}</span> : <>{children}</>;
+}
+
 function ToolRow({ l }: { l: Line }) {
   const bad = l.ok === false;
   return (
     <div className="nf-tool" role="listitem">
       <Code title={l.toolName}>{l.rawName || l.toolName || '工具'}</Code>
-      <span className="nf-tool-sum" title={l.label}>
-        {l.label}
-      </span>
-      <span className="nf-tool-dur">
-        {l.done ? (
-          <>
-            {l.ms !== undefined && `${(l.ms / 1000).toFixed(1)}s`}
-            {bad ? (
-              <IconX className="nf-tool-mark" data-bad="" aria-label="失败" />
-            ) : (
-              <IconCheck className="nf-tool-mark" aria-label="成功" />
-            )}
-          </>
-        ) : (
-          <Spinner className="nf-tool-spin" />
-        )}
-      </span>
+      <Tail skipped={!!l.skipped}>
+        <span className="nf-tool-sum" title={withSkipped(l.label ?? '', l.skipped)}>
+          {l.label}
+        </span>
+        <span className="nf-tool-dur">
+          {l.skipped ? (
+            skippedText(l.skipped)
+          ) : l.done ? (
+            <>
+              {l.ms !== undefined && `${(l.ms / 1000).toFixed(1)}s`}
+              {bad ? (
+                <IconX className="nf-tool-mark" data-bad="" aria-label="失败" />
+              ) : (
+                <IconCheck className="nf-tool-mark" aria-label="成功" />
+              )}
+            </>
+          ) : (
+            <Spinner className="nf-tool-spin" />
+          )}
+        </span>
+      </Tail>
     </div>
   );
 }
@@ -259,6 +270,7 @@ function NowRight({
           </div>
         )}
       </ColScroll>
+      <WorkerBlock where="side" current={s?.convId ?? null} />
       <div className="nf-foot">
         <Button aria-disabled={!s} onClick={() => s && onOpen()}>
           在会话中打开

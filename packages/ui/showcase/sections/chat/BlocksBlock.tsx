@@ -57,7 +57,7 @@ const ITEMS: Item[] = [
     },
   ],
   [
-    '工具：成功、调用中、出错',
+    '工具：成功、调用中、出错、没有执行',
     {
       role: 'assistant',
       parts: [
@@ -90,6 +90,15 @@ const ITEMS: Item[] = [
           ms: 800,
           errorText: '抓取失败：HTTP 404',
           images: [],
+        },
+        {
+          kind: 'tool',
+          name: 'fetch',
+          label: 'example.com/more · 未执行（已达 3 次上限）',
+          state: 'ok',
+          input: { url: 'https://example.com/more' },
+          images: [],
+          skipped: true,
         },
         { kind: 'text', text: '前两个能看，第三个页面不存在。' },
       ],

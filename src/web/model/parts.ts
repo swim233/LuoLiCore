@@ -1,3 +1,4 @@
+import type { ToolSkipped } from '../../server/types';
 import { getToolName, isToolUIPart } from 'ai';
 import type { MsgRow, Part } from './types';
 
@@ -94,3 +95,8 @@ export function toolOutput(output: unknown): {
   if (output === undefined) return { text: '', images: [] };
   return { text: JSON.stringify(output, null, 2) ?? '', images: [] };
 }
+
+/** 没有执行、也不算出错的调用（搜索、读网页满了次数）：摘要后面接这一句 */
+export const skippedText = (s: ToolSkipped) => `未执行（已达 ${s.limit} 次上限）`;
+export const withSkipped = (summary: string, s: ToolSkipped | undefined) =>
+  s ? [summary, skippedText(s)].filter(Boolean).join(' · ') : summary;

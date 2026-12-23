@@ -1,3 +1,4 @@
+import type { ToolSkipped } from '../../server/types';
 import { bus } from './bus';
 import type { ImageInfo } from './types';
 
@@ -19,6 +20,7 @@ interface ToolLive {
   ok?: boolean;
   error?: string;
   images?: ImageInfo[];
+  skipped?: ToolSkipped;
 }
 export interface ReplyEntry {
   /** 回复进行中（含排队等着补的那次） */
@@ -97,10 +99,10 @@ bus.on('tool:start', ({ convId, callId, title, summary, part }) => {
   e.tools.set(callId, { part, title, summary });
   changed(convId);
 });
-bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary }) => {
+bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary, skipped }) => {
   const e = touch(convId);
   const t = e.tools.get(callId) ?? {};
-  e.tools.set(callId, { ...t, ok, ms, error, images, summary: summary ?? t.summary });
+  e.tools.set(callId, { ...t, ok, ms, error, images, skipped, summary: summary ?? t.summary });
   changed(convId);
 });
 // 流中途出错、重新生成：这一步已有的内容作废，只留前 keep 段

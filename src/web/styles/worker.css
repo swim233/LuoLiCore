@@ -1,0 +1,383 @@
+/* worker：时间线的分派行、过程和结论的排版、详情窗、「此刻」里正在执行的。见 components/worker/ */
+
+/* ---------- 时间线的分派行 ---------- */
+.wk-row {
+  position: relative;
+}
+/* 有「中止」钮时头让出它的位置；钮对着头那一行 */
+.wk-row[data-stop] > .wk-fold > summary {
+  padding-right: calc(var(--ll-space-24) * 3);
+}
+.wk-row > .wk-stop,
+.wk-row > .wk-missed {
+  position: absolute;
+  top: -2px;
+  right: 0;
+}
+.wk-missed {
+  font-size: var(--ll-text-xs);
+  color: var(--ll-fg-3);
+}
+/* 一行放下：工作说明的开头放不下时截断，前后的字不截 */
+.wk-fold > summary {
+  display: flex;
+  min-width: 0;
+}
+.ll-cfold[data-kind='tool'].wk-fold > summary > span.wk-line {
+  flex: 0 1 auto;
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.wk-line-k,
+.wk-line-t {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.wk-line-x {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wk-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-4);
+  color: var(--ll-fg-3);
+}
+.wk-state[data-status='failed'] {
+  color: var(--ll-danger);
+}
+.wk-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-10);
+  width: min(560px, 62vw);
+}
+.wk-open {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+/* 气泡里：长的工作说明、结论各自限高、里面滚 */
+.wk-body .wk-block > .wk-text,
+.wk-body .wk-block > .wk-md {
+  max-height: 180px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+/* ---------- 内容块（气泡里、详情窗里共用） ---------- */
+.wk-h {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-6);
+  margin-bottom: var(--ll-space-4);
+  color: var(--ll-fg);
+  font-size: var(--ll-text-sm);
+  font-weight: 600;
+}
+.wk-dim {
+  color: var(--ll-fg-dim);
+  font-weight: 400;
+}
+.wk-note {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-xs);
+}
+.wk-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  color: var(--ll-fg-2);
+}
+.wk-text[data-kind='reasoning'] {
+  color: var(--ll-fg-3);
+}
+.wk-md {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.wk-md > :first-child {
+  margin-top: 0;
+}
+.wk-md > :last-child {
+  margin-bottom: 0;
+}
+.wk-ok {
+  color: var(--ll-ok);
+}
+.wk-bad,
+.wk-k.wk-bad {
+  color: var(--ll-danger);
+}
+.wk-mark {
+  flex: none;
+  width: var(--ll-chev-size);
+  height: var(--ll-chev-size);
+}
+.wk-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wk-files li {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+}
+.wk-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ll-fg);
+}
+.wk-files li > .wk-dim {
+  flex: none;
+}
+
+.wk-step-body {
+  padding: var(--ll-space-2) 0 var(--ll-space-10);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-14);
+}
+.wk-tool {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-8);
+  color: var(--ll-tool);
+}
+.wk-tool-t {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wk-tool > span:last-child {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.wk-k {
+  margin: var(--ll-space-6) 0 var(--ll-space-2);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-xs);
+}
+.wk-part > .wk-k:first-child {
+  margin-top: 0;
+}
+.wk-pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--ll-text-sm) / 1.55 var(--ll-font-mono-ui);
+  color: var(--ll-fg-2);
+}
+
+/* ---------- 详情窗 ---------- */
+.ll-dialog.wk-dlg {
+  --ll-dialog-w: 1040px;
+  height: min(720px, 100%);
+}
+.wk-dlg-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+  min-height: 24px;
+  margin-top: var(--ll-space-8);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.wk-gone {
+  margin-top: var(--ll-space-16);
+}
+.wk-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  margin-top: var(--ll-space-12);
+  border-top: 1px solid var(--ll-line);
+}
+.wk-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--ll-space-8) var(--ll-space-12) 0 var(--ll-space-10);
+  margin-left: calc(var(--ll-space-10) * -1);
+  border-right: 1px solid var(--ll-line);
+}
+.wk-list .ll-row-list {
+  margin-inline: 0;
+}
+.wk-list .ll-row {
+  flex: none;
+}
+.wk-list .wk-li {
+  min-height: 48px;
+}
+.wk-li-n {
+  width: 2em;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.wk-li .ll-row-side {
+  justify-content: center;
+}
+.wk-view {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--ll-space-14) var(--ll-space-8) var(--ll-space-8) var(--ll-space-20);
+  font-size: var(--ll-text-md);
+}
+.wk-view .wk-h {
+  margin-bottom: var(--ll-space-12);
+  font-size: var(--ll-text-md);
+}
+.wk-view .wk-pre {
+  max-height: 260px;
+}
+
+/* ---------- 「此刻」：单独一块 ---------- */
+.wk-slot,
+.wk-fade {
+  display: grid;
+  grid-template-rows: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  transition:
+    grid-template-rows 0.24s var(--ll-ease-out),
+    opacity 0.24s var(--ll-ease-out);
+}
+.wk-slot > div,
+.wk-fade > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.wk-slot[data-gone],
+.wk-fade[data-gone] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.wk-fade {
+  flex: none;
+}
+.wk-now[data-where='pop'] {
+  margin: var(--ll-space-8) var(--ll-col-inset) 0;
+  padding: var(--ll-space-8) 0 var(--ll-space-4);
+  border-top: 1px solid var(--ll-line);
+  border-bottom: 1px solid var(--ll-line);
+}
+.wk-now[data-where='side'] {
+  padding: var(--ll-space-12) var(--ll-col-inset) var(--ll-space-8);
+  border-top: 1px solid var(--ll-line);
+}
+.wk-now-list {
+  margin-top: var(--ll-space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 下面还有时底部淡出 */
+.wk-now-list[data-more] {
+  mask-image: linear-gradient(to bottom, var(--ll-mask) calc(100% - 1.6lh), transparent);
+}
+/* 小窗里最多露 4 项半，右栏最多占 34% 的高 */
+.wk-now[data-where='pop'] .wk-now-list {
+  max-height: 117px;
+}
+.wk-now[data-where='side'] .wk-now-list {
+  max-height: 34vh;
+}
+.wk-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+}
+.wk-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: var(--ll-space-8);
+  padding: var(--ll-space-4) var(--ll-space-8);
+  margin-left: calc(var(--ll-space-8) * -1);
+  border: 0;
+  border-radius: var(--ll-radius-sm);
+  background: transparent;
+  color: var(--ll-fg-2);
+  font: inherit;
+  font-size: var(--ll-text-sm);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .wk-item-main:hover {
+    background: var(--ll-ctl-bg);
+  }
+}
+.wk-item-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+}
+.wk-item-x {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-item-p {
+  flex: none;
+  color: var(--ll-fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.wk-now[data-where='side'] .wk-item-main {
+  flex-direction: column;
+  gap: 0;
+}
+.wk-now[data-where='side'] .wk-item {
+  padding-block: var(--ll-space-2);
+}
+.wk-conv {
+  flex: none;
+  max-width: 14em;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-xs);
+}
+.wk-end {
+  flex: none;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-xs);
+}
+.wk-end[data-status='failed'] {
+  color: var(--ll-danger);
+}
+.wk-end[data-status='completed'] {
+  color: var(--ll-ok);
+}
+
+/* 「工具与服务」里换看 worker 那份说明的一行 */
+.st-prompt-k {
+  margin: var(--ll-space-8) 0 var(--ll-space-4);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-xs);
+}
+
+/* 盖过全局那条关动画时压成 0.12 秒的：收起这一行直接到位 */
+.still .wk-slot,
+.still .wk-fade {
+  transition: none !important;
+}

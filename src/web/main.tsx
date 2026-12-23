@@ -33,6 +33,7 @@ import './styles/jump-down.css';
 import './styles/sessions.css';
 import './styles/related.css';
 import './styles/error.css';
+import './styles/worker.css';
 import './lib/debug';
 import { App } from './app';
 import { boot } from './boot';

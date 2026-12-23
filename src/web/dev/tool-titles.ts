@@ -3,6 +3,7 @@
 
 const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
   fetch: '抓取网页',
+  web_search: '在线搜索',
   read_docs: '读取文档',
   call_service: '调用服务',
   create_task: '创建任务',

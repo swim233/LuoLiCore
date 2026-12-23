@@ -78,7 +78,7 @@ export function boot() {
     if (e.key !== 'Escape') return;
     if (document.querySelector('.ll-f-theater')) return;
     // 看图层、资料卡开着（含收起的动画还没放完）：这一次 Esc 是它们的，收起它们，不退出全屏、不中止回复
-    if (document.querySelector('.ll-viewer, .ll-profile')) return;
+    if (document.querySelector('.ll-viewer, .ll-profile, .wk-dlg')) return;
     if (chatEscAbort()) {
       e.preventDefault();
       return;

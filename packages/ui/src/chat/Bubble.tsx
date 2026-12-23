@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Chevron, Fold, Spinner, Tag, Time } from '../controls';
 import { motionOn } from '../motion';
@@ -184,7 +184,7 @@ function ToolFold({
       head={
         <>
           <span>{`◇ ${p.name}${p.label ? ' · ' + p.label : ''}`}</span>
-          {running ? (
+          {p.skipped ? null : running ? (
             ended ? (
               <span>…</span>
             ) : (
@@ -306,6 +306,10 @@ function Blocks({
           opener={openAt && ((g, f) => openAt(slotOf(i, g, f)))}
         />,
       );
+      return;
+    }
+    if (p.kind === 'node') {
+      blocks.push(<Fragment key={i}>{p.node}</Fragment>);
       return;
     }
     if (p.kind === 'think') blocks.push(<ThinkFold p={p} ended={ended} L={L} key={i} />);

@@ -1,3 +1,4 @@
+import type { ToolSkipped } from '../../server/types';
 import { uid } from '@luoli/ui/util';
 import { bus } from './bus';
 import { db } from './db';
@@ -60,6 +61,8 @@ export interface Line {
   ok?: boolean;
   /** tool：耗时；think 的秒数在 sec */
   ms?: number;
+  /** tool：没有执行、也不算出错（显示时在 label 后面接上原因，见 parts.ts） */
+  skipped?: ToolSkipped;
   /** tool 出错时：错误的一句话 */
   error?: string;
   sec?: number;
@@ -190,6 +193,7 @@ function linesFromRow(row: MsgRow): Line[] {
         rawName: toolName(p),
         toolName: row.tools[p.toolCallId]?.title ?? toolName(p),
         label: row.tools[p.toolCallId]?.summary ?? argsLine(fields.input),
+        skipped: info?.skipped,
         done: true,
         ok: p.state !== 'output-error',
         ms: row.tools[p.toolCallId]?.durationMs,
@@ -500,7 +504,7 @@ bus.on('tool:start', ({ convId, name, title, label, input, part, at, callId, ste
     }),
   );
 });
-bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary, output }) => {
+bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary, output, skipped }) => {
   const s = get(convId),
     l = s && s.tools.get(callId);
   if (!l) return;
@@ -512,6 +516,7 @@ bus.on('tool:end', ({ convId, callId, ok, ms, error, images, summary, output }) 
     error,
     images,
     output: output && nowOutput(output),
+    skipped,
     ...(summary ? { label: summary } : {}),
   });
   emit('update', convId, l);
