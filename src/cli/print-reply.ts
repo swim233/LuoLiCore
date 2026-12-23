@@ -96,7 +96,7 @@ export async function printReply(
         // 字符串结果原样，其他转成 JSON（与交给模型的文字相同）；带图片的结果是文字加图片说明
         const { output } = chunk;
         if (skipped) {
-          const note = `未执行（已达 ${skipped.limit} 次上限）`;
+          const note = `未执行（超出 ${skipped.limit} 次上限）`;
           toolLine(`工具结果 ${name} ${summary ?? ''}`.trim(), summary ? ` · ${note}` : ` ${note}`);
         } else if (isStoredToolContent(output)) {
           const images = toolContentImages(output).map(describeImage);

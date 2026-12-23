@@ -23,7 +23,13 @@ import type { ConversationStore, Memory, ModelCall } from './storage/types.js';
 /** 装了工具时传给 streamText 的几项：工具集与多步的控制，做完一步时的回调，流经过的转换 */
 export type ToolLoop = Pick<
   Parameters<typeof streamText<ToolSet>>[0],
-  'tools' | 'toolChoice' | 'stopWhen' | 'prepareStep' | 'onStepEnd' | 'experimental_transform'
+  | 'tools'
+  | 'toolChoice'
+  | 'toolApproval'
+  | 'stopWhen'
+  | 'prepareStep'
+  | 'onStepEnd'
+  | 'experimental_transform'
 >;
 
 /** 发请求要的几项设置（ConversationSettings 里的） */
@@ -264,6 +270,33 @@ export function stepLimit({
             ? {}
             : { messages: [...messages, { role: 'user' as const, content: text }] }),
         };
+      },
+    },
+  };
+}
+
+/**
+ * 数出每一步里模型一起发出了哪些调用（ToolContext 的 stepCalls）。loop 是原来的多步设置，返回的那份代替它交给
+ * streamText；calls() 是当前这一步的工具名，每一步换一个新的数组，冻住的：它原样交给工具（插件也拿得到），改不了。
+ * 借 SDK 执行前问要不要批准的地方来数，自己不表态（返回 undefined，照常执行）：它等模型这一步说完才一起执行工具，
+ * 执行之前每个有效的调用各问一次；参数不合结构的、没有这个工具的不问。允许重试时，SDK 攒着工具调用等这一步说完，
+ * 重试就丢掉，所以断掉的那次不会问到这里
+ */
+export function countStepCalls<LOOP extends { prepareStep: NonNullable<ToolLoop['prepareStep']> }>(
+  loop: LOOP,
+): { calls: () => readonly string[]; loop: LOOP & Pick<ToolLoop, 'toolApproval'> } {
+  let calls: readonly string[] = [];
+  return {
+    calls: () => calls,
+    loop: {
+      ...loop,
+      prepareStep: (options) => {
+        calls = Object.freeze([]);
+        return loop.prepareStep(options);
+      },
+      toolApproval: ({ toolCall }) => {
+        calls = Object.freeze([...calls, toolCall.toolName]);
+        return undefined;
       },
     },
   };

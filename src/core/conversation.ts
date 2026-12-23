@@ -54,6 +54,7 @@ import {
   drainStream,
   memoryChanges,
   startModelCall,
+  countStepCalls,
   stepLimit,
   stepsOutcome,
   type ModelCallOptions,
@@ -1828,6 +1829,7 @@ export function createConversation({
           text: toolLimit,
           onLimit: (reason, step) => logger.info({ ...logFields, reason, step }, 'reply.limit'),
         });
+        const counted = countStepCalls(limit.loop);
         return {
           tools: toToolSet(
             replyTools,
@@ -1842,6 +1844,7 @@ export function createConversation({
                 triggers: toolTriggers,
                 ...(removedTools.length > 0 ? { removedTools } : {}),
                 reportUsage: (usage) => (toolUsage = sumUsage(toolUsage, usage)),
+                stepCalls: counted.calls(),
                 logger,
                 logFields,
                 record: recordToolCall,
@@ -1852,7 +1855,7 @@ export function createConversation({
             fileStore,
             transient,
           ),
-          ...limit.loop,
+          ...counted.loop,
         };
       };
 

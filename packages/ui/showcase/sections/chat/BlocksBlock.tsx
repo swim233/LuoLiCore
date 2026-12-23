@@ -94,7 +94,7 @@ const ITEMS: Item[] = [
         {
           kind: 'tool',
           name: 'fetch',
-          label: 'example.com/more · 未执行（已达 3 次上限）',
+          label: 'example.com/more · 未执行（超出 3 次上限）',
           state: 'ok',
           input: { url: 'https://example.com/more' },
           images: [],

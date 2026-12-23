@@ -62,6 +62,12 @@ export type ToolContext<ENV extends string = string> = {
    * metadata（MessageMetadata 的 toolUsage），不算进回复自己的 usage。只有回复里有
    */
   reportUsage?: (usage: Usage) => void;
+  /**
+   * 这一步里模型一起发出的调用的工具名，按先后排，含这一次；这一步的第一个工具开始执行时已经齐了。只有会执行的：参数
+   * 不合结构的、没有这个工具的不在里面，出错重新请求时只有新的那次的。同一步的调用拿到的是同一个数组，可以照它认是不是
+   * 同一步。只读，改它会抛错。只有回复里有
+   */
+  stepCalls?: readonly string[];
   /** 回复被中止、等模型输出超时、或这次调用超时时触发。核心不等工具停下，有副作用的工具要响应它 */
   abortSignal: AbortSignal;
   /** 日志，每条自动带上会话 id、回复 id、工具名与 toolCallId。不要记参数与结果里的对话内容 */
@@ -397,6 +403,7 @@ export async function runTool(
     triggers,
     removedTools,
     reportUsage,
+    stepCalls,
     logger,
     logFields,
     record,
@@ -417,6 +424,7 @@ export async function runTool(
     triggers: ToolContext['triggers'];
     removedTools?: ToolContext['removedTools'];
     reportUsage?: ToolContext['reportUsage'];
+    stepCalls?: ToolContext['stepCalls'];
     logger: Logger;
     logFields: object;
     /** 写工具调用表；出错由它自己处理，不抛出 */
@@ -496,6 +504,7 @@ export async function runTool(
     triggers,
     ...(removedTools ? { removedTools } : {}),
     ...(reportUsage ? { reportUsage } : {}),
+    ...(stepCalls ? { stepCalls } : {}),
     abortSignal: abortSignal ? AbortSignal.any([abortSignal, limit.signal]) : limit.signal,
     logger: withFields(logger, fields),
     env,

@@ -182,9 +182,9 @@ describe('CLI 打印工具调用：服务给的摘要', () => {
     );
 
     expect(output.filter((line) => line.startsWith('[err]工具结果'))).toEqual([
-      '[err]工具结果 fetch https://a.test · 未执行（已达 3 次上限）\n',
-      '[err]工具结果 fetch 未执行（已达 3 次上限）\n',
-      expect.stringMatching(/^\[err\]工具结果 fetch x+… · 未执行（已达 3 次上限）\n$/),
+      '[err]工具结果 fetch https://a.test · 未执行（超出 3 次上限）\n',
+      '[err]工具结果 fetch 未执行（超出 3 次上限）\n',
+      expect.stringMatching(/^\[err\]工具结果 fetch x+… · 未执行（超出 3 次上限）\n$/),
     ]);
   });
 });

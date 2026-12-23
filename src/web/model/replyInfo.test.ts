@@ -146,7 +146,7 @@ describe('没有执行的调用', () => {
     };
     const message = { id: 'r1', role: 'assistant', parts: [call] } as unknown as ChatMessage;
     expect(partsOfChat(message, replyInfo.details('c1'))[0]).toMatchObject({
-      label: '烟花 · 未执行（已达 3 次上限）',
+      label: '烟花 · 未执行（超出 3 次上限）',
       skipped: true,
     });
   });

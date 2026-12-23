@@ -13,7 +13,7 @@ import type {
   MessagesResponse,
   SettingsResponse,
 } from '../types.js';
-import { lookupsPerReply, lookupsSpent, skippedLookup } from './lookups.js';
+import { lookupsOver, lookupsPerReply, lookupsSpent, skippedLookup } from './lookups.js';
 import {
   alice,
   background,
@@ -380,34 +380,66 @@ describe('条件成立的监听：叫她怎么看当前的数据', () => {
 });
 
 describe(`自己搜索、读网页合计 ${lookupsPerReply} 次`, () => {
-  const blocked = expect.stringMatching(/^本次回复自行搜索、读取网页已达 3 次上限/) as string;
+  const spent = lookupsSpent(lookupsPerReply);
+  const over = lookupsOver(lookupsPerReply);
+  const search: [string, unknown] = ['web_search', {}];
+  const read: [string, unknown] = ['fetch', {}];
 
-  it('第一步发 4 个：前 3 个执行，第 4 个不执行，照正常的结果返回；日志看得出，不记参数', async () => {
+  it('第一步就发 4 个：一个都不执行，照正常的结果返回，同一步里别的工具照常；不占次数，接着查 2 个照常', async () => {
     const ran: string[] = [];
     const model = scripted({
-      main: [call(['web_search', {}], ['fetch', {}], ['web_search', {}], ['fetch', {}])],
+      main: [call(search, read, ['alpha', {}], search, read), call(search, read)],
     });
-    const { round, store, service, requests } = await setup({ model, tools: lookup(ran) });
+    const { round, store, service, requests } = await setup({
+      model,
+      tools: [...lookup(ran), plain('alpha')],
+    });
     const reply = await round();
 
-    expect(ran).toEqual(['web_search', 'fetch', 'web_search']);
-    expect(outputsOf(reply)).toEqual(['搜到了', '读到了', '搜到了', blocked]);
+    expect(ran).toEqual(['web_search', 'fetch']);
+    expect(outputsOf(reply)).toEqual([over, over, 'alpha 的结果', over, over, '搜到了', '读到了']);
     expect(reply.parts.filter((part) => 'toolCallId' in part)).toEqual(
-      Array(4).fill(expect.objectContaining({ state: 'output-available' })),
+      Array(7).fill(expect.objectContaining({ state: 'output-available' })),
     );
     expect((await store.toolCalls()).map(({ outcome }) => outcome)).toEqual(
-      Array(4).fill('completed'),
+      Array(7).fill('completed'),
     );
     const logged = service.entries.filter(({ msg }) => msg === 'reply.lookup_limited');
-    expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatchObject({
-      level: 'info',
-      fields: { tool: 'fetch', replyId: reply.id },
-    });
+    expect(logged.map(({ level, fields }) => [level, fields.tool, fields.replyId])).toEqual(
+      ['web_search', 'fetch', 'web_search', 'fetch'].map((tool) => ['info', tool, reply.id]),
+    );
 
     // 下一次回复里照样看得到那句话
     await round();
-    expect(JSON.stringify(requests().main.at(-1)!.prompt)).toContain('已达 3 次上限');
+    expect(JSON.stringify(requests().main.at(-1)!.prompt)).toContain(over);
+  });
+
+  it('查过 2 次再一起发 2 个：都不执行；接着查 1 个（另有别的工具，不数进去）照常，正好查满；再查才说已经满了。日志分得开', async () => {
+    const ran: string[] = [];
+    const model = scripted({
+      main: [call(search, read), call(read, search), call(read, ['alpha', {}]), call(search)],
+    });
+    const { round, service } = await setup({ model, tools: [...lookup(ran), plain('alpha')] });
+
+    expect(outputsOf(await round())).toEqual([
+      '搜到了',
+      '读到了',
+      over,
+      over,
+      '读到了',
+      'alpha 的结果',
+      spent,
+    ]);
+    expect(ran).toEqual(['web_search', 'fetch', 'fetch']);
+    expect(
+      service.entries
+        .filter(({ msg }) => msg === 'reply.lookup_limited')
+        .map(({ fields: { limit, used, asked } }) => ({ limit, used, asked })),
+    ).toEqual([
+      { limit: 3, used: 2, asked: 2 },
+      { limit: 3, used: 2, asked: 2 },
+      { limit: 3, used: 3, asked: 1 },
+    ]);
   });
 
   it('分几步：出错的算一次，参数不合结构的、别的工具不算；下一次回复从 0 数', async () => {
@@ -446,14 +478,13 @@ describe(`自己搜索、读网页合计 ${lookupsPerReply} 次`, () => {
       '搜到了',
       'alpha 的结果',
       '搜到了',
-      blocked,
+      spent,
     ]);
     expect(outputsOf(await round())).toEqual(['搜到了']);
   });
 
   it('worker 不限，也不算进她的次数', async () => {
     const ran: string[] = [];
-    const search: [string, unknown] = ['web_search', {}];
     const model = scripted({
       main: [
         call(search, ['run_worker', { instructions: '查甲' }]),
@@ -466,15 +497,15 @@ describe(`自己搜索、读网页合计 ${lookupsPerReply} 次`, () => {
     const reply = await round();
 
     expect(ran).toHaveLength(8);
-    expect(JSON.stringify(requests().workers.at(-1)!.prompt)).not.toContain('次上限');
+    expect(JSON.stringify(requests().workers.at(-1)!.prompt)).not.toContain('上限');
     expect(outputsOf(reply).filter((output) => output === '搜到了')).toHaveLength(3);
-    expect(outputsOf(reply).at(-1)).toEqual(blocked);
+    expect(outputsOf(reply).at(-1)).toBe(spent);
   });
 });
 
 describe('被拦下的那次给界面看', () => {
   it('历史、刚连上的现场、tool-end、对话的流都写明没有执行，摘要只按参数；正常的、正文里恰好有这句话的不带', async () => {
-    const spent = lookupsSpent(lookupsPerReply);
+    const over = lookupsOver(lookupsPerReply);
     const busy = held();
     const search = defineTool({
       name: 'web_search',
@@ -482,18 +513,19 @@ describe('被拦下的那次给界面看', () => {
       input: z.object({ query: z.string() }),
       summary: ({ input, output }) =>
         output === undefined ? input.query : `${input.query} · ${String(output).length} 个字`,
-      execute: ({ query }) => (query === '像' ? `网页里写着：${spent}` : '搜到了'),
+      execute: ({ query }) => (query === '像' ? `网页里写着：${over}` : '搜到了'),
     });
     const ask = (query: string): [string, unknown] => ['web_search', { query }];
     const s = await background(
       {
         main: [
-          call(ask('一'), ask('像'), ask('三'), ask('四'), ['echo', {}]),
+          call(ask('一'), ask('像')),
+          call(ask('三'), ask('四'), ['echo', {}]),
           call(['busy', {}]),
           say('先这样'),
         ],
       },
-      { tools: [search, plain('echo', () => spent), plain('busy', busy.step)] },
+      { tools: [search, plain('echo', () => over), plain('busy', busy.step)] },
     );
     const panel = await openPanel(s.service.request, onCleanup);
     const response = await s.open();
@@ -512,8 +544,8 @@ describe('被拦下的那次给界面看', () => {
     const view = (items: Shown[]) => items.map(({ summary, skipped }) => [summary, skipped]);
     const expected = [
       ['一 · 3 个字', undefined],
-      [`像 · ${spent.length + 6} 个字`, undefined],
-      ['三 · 3 个字', undefined],
+      [`像 · ${over.length + 6} 个字`, undefined],
+      ['三', { limit: lookupsPerReply }],
       ['四', { limit: lookupsPerReply }],
       // 别的工具的结果恰好是这句话
       [undefined, undefined],
@@ -532,29 +564,35 @@ describe('被拦下的那次给界面看', () => {
       .slice(0, 5);
     expect(view(ended)).toEqual(expected);
     expect(ended[3]).toMatchObject({ ok: true });
-    // 每次调用两段：调用时、完成时；完成时的是后一段
+    // 每次调用两段：调用时、完成时；两步各两次
     const summaries = chunks.flatMap((chunk) =>
       chunk.type === 'data-tool-summary' ? [chunk.data] : [],
     );
-    expect(view(summaries.slice(4))).toEqual(expected.slice(0, 4));
-    expect(view(summaries.slice(0, 4))).toEqual(
-      [['一'], ['像'], ['三'], ['四']].map(([q]) => [q, undefined]),
-    );
+    expect(view(summaries)).toEqual([
+      ['一', undefined],
+      ['像', undefined],
+      ...expected.slice(0, 2),
+      ['三', undefined],
+      ['四', undefined],
+      ...expected.slice(2, 4),
+    ]);
   });
 
   it('次数照存着的那句话；别的工具、多一个字都不算', () => {
     expect(skippedLookup('fetch', lookupsSpent(5))).toEqual({ limit: 5 });
-    // 历史里存着的原文：那句话以后改了字，这一句也要照样认得
-    expect(
-      skippedLookup(
-        'web_search',
-        '本次回复自行搜索、读取网页已达 3 次上限，此次未执行。仍需查询的部分请用 run_worker 分派，并在工作说明中写明已查到的内容。',
-      ),
-    ).toEqual({ limit: 3 });
+    expect(skippedLookup('fetch', lookupsOver(5))).toEqual({ limit: 5 });
+    // 历史里存着的原文：以后改了字，这两句也要照样认得
+    for (const said of [
+      '本次回复自行搜索、读取网页已达 3 次上限，此次未执行。仍需查询的部分请用 run_worker 分派，并在工作说明中写明已查到的内容。',
+      '本次回复最多自行搜索、读取网页 3 次，这一步会超出上限，均未执行。请用 run_worker 分派，并在工作说明中写明已查到的内容。',
+    ]) {
+      expect(skippedLookup('web_search', said)).toEqual({ limit: 3 });
+    }
     for (const [tool, output] of [
       ['run_worker', lookupsSpent(3)],
       ['fetch', `${lookupsSpent(3)}\n`],
-      ['fetch', { text: lookupsSpent(3) }],
+      ['fetch', `网页里写着：${lookupsOver(3)}`],
+      ['fetch', { text: lookupsOver(3) }],
       ['fetch', undefined],
     ] as const) {
       expect(skippedLookup(tool, output)).toBeUndefined();

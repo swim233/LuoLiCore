@@ -533,6 +533,65 @@ describe('多步回复', () => {
       'completed',
     ]);
   });
+
+  it('ctx.stepCalls：这一步里会执行的调用，第一个开始执行时就齐了，工具改不了它；参数不对的、没有的工具、重新请求前的不在里面；每一步各是一份。回复的流和下一次请求里不多出东西', async () => {
+    const seen: Array<{ calls: readonly string[] | undefined; names: string[] }> = [];
+    const noting = (name: string) =>
+      defineTool({
+        name,
+        description: name,
+        input: z.object({ n: z.number() }),
+        execute: (_input, { stepCalls }) => {
+          seen.push({ calls: stepCalls, names: [...(stepCalls ?? [])] });
+          return '好';
+        },
+      });
+    const model = scriptedModel(
+      failsAfter(...toolCall('alpha', { n: 1 }, 'old-1'), ...toolCall('alpha', { n: 1 }, 'old-2')),
+      calls(
+        toolCall('alpha', { n: 1 }, 'a'),
+        toolCall('alpha', { n: '不是数' }, 'bad'),
+        toolCall('none', { n: 1 }, 'none'),
+        toolCall('beta', { n: 1 }, 'b'),
+      ),
+      calls(toolCall('beta', { n: 1 }, 'c')),
+      answer('好了'),
+    );
+    const { round } = setup({
+      model,
+      definitions: [noting('alpha'), noting('beta')],
+      maxRetries: 1,
+    });
+
+    const chunks = await round('查');
+
+    expect(seen.map(({ names }) => names)).toEqual([
+      ['alpha', 'beta'],
+      ['alpha', 'beta'],
+      ['beta'],
+    ]);
+    expect(seen[1]!.calls).toBe(seen[0]!.calls);
+    expect(seen[2]!.calls).not.toBe(seen[1]!.calls);
+    expect(() => (seen[0]!.calls as string[]).push('gamma')).toThrow(TypeError);
+
+    // 数的时候借了 SDK 问要不要批准的地方：不能留下批准的段，也不能带进下一次请求
+    const call = ['tool-input-start', 'tool-input-available'];
+    expect(trace(chunks).slice(-10)).toEqual([
+      'start-step',
+      ...call,
+      'tool-output-available',
+      'finish-step',
+      'start-step',
+      'text-start',
+      'text:好了',
+      'text-end',
+      'finish-step',
+    ]);
+    expect(messageLinesOf(model, 3).slice(-2)).toEqual([
+      'assistant: <call beta {"n":1}>',
+      'tool: <result beta {"type":"text","value":"好"}>',
+    ]);
+  });
 });
 
 describe('上限与收尾', () => {
