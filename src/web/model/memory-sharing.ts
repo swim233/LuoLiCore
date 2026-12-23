@@ -9,15 +9,16 @@ import type {
 import { request } from './api';
 import { isDown } from './link';
 import { groupMemoriesChanged, memorySharingChanged } from './memory';
-import { STATE_CHANGED } from './memory-sharing-rules';
+import { STATE_CHANGED, sharingChanged } from './memory-sharing-rules';
 import { loadSettings, settings } from './settings';
 import { messageOf } from './store-util';
 import { refreshMemoryRows } from './sync';
 
 /* 「合并记忆」的状态和操作（ADR-0042）：设置里「记忆」一组的「合并」一节和记忆页用。
    - 确认框开着的内容是打开那一刻的快照，合并带的 owner、撤销带的 id 取自快照，不在点下去时再取；
-   - 框开着时别处合并、撤销过（memory_sharing），或者所有者变了：关框、重新取状态、提示一句。自己这次操作引起的不算
-     （busy 期间的事件只用来刷新）；
+   - 框开着时别处合并、撤销过，或者所有者、总开关变了：关框、提示一句。memory_sharing 不带内容，整理开始、结束也推它，
+     所以看重新取到的状态和打开框那一刻的有没有真的不同（memory-sharing-rules.ts 的 sharingChanged）；取不到时框留着，
+     点下去由核心服务把关。所有者变了不等取状态，马上关。自己这次操作引起的不算（busy 期间的事件只用来刷新）；
    - 接口默认走核心服务，开发模式换成模拟的（bindSharingApi） */
 
 export interface SharingApi {
@@ -45,9 +46,10 @@ export function bindSharingApi(next: SharingApi) {
   api = next;
 }
 
-export type SharingDialog =
-  | { kind: 'join'; preview: MemorySharingPreview; onlyPrivate: boolean }
-  | { kind: 'undo'; id: number; until: string; onlyPrivate: boolean };
+/** asked：打开框那一刻的状态，之后取到的和它比 */
+export type SharingDialog = { asked: MemorySharingResponse; onlyPrivate: boolean } & (
+  { kind: 'join'; preview: MemorySharingPreview } | { kind: 'undo'; id: number; until: string }
+);
 
 interface SharingState {
   /** idle：没有人看过；error 只在从来没取到时 */
@@ -86,6 +88,9 @@ export async function refreshSharing(): Promise<void> {
       try {
         const status = await api.state();
         sharing.set({ load: 'ready', status });
+        // 后面还要再取一次时这一份可能是旧的，等最后那一份
+        const { dialog } = sharing.get();
+        if (!job.again && dialog && sharingChanged(dialog.asked, status)) dropDialog();
       } catch {
         if (sharing.get().load !== 'ready') sharing.set({ load: 'error' });
       }
@@ -119,10 +124,9 @@ function dropDialog() {
   toast(STATE_CHANGED);
 }
 
-/** SSE 的 memory_sharing：哪些会话用合并后的那份变了 */
+/** SSE 的 memory_sharing：哪些会话用合并后的那份变了，或者整理开始、结束了 */
 export function applySharingEvent() {
   gen++;
-  dropDialog();
   if (sharing.get().load !== 'idle') void refreshSharing();
   // 工具发给模型的说明跟着变
   if (settings.get().load === 'ready') void loadSettings();
@@ -177,7 +181,7 @@ export function openJoin(): Promise<void> {
       sharing.set({
         load: 'ready',
         status,
-        dialog: { kind: 'join', preview, onlyPrivate: !!status.joined },
+        dialog: { kind: 'join', preview, asked: status, onlyPrivate: !!status.joined },
       });
       return;
     }
@@ -188,9 +192,15 @@ export function openJoin(): Promise<void> {
 export function openUndo() {
   const s = sharing.get();
   const undo = s.status?.joined?.undo;
-  if (s.busy || !undo) return;
+  if (s.busy || !s.status || !undo) return;
   sharing.set({
-    dialog: { kind: 'undo', id: undo.id, until: undo.until, onlyPrivate: !!undo.private },
+    dialog: {
+      kind: 'undo',
+      id: undo.id,
+      until: undo.until,
+      asked: s.status,
+      onlyPrivate: !!undo.private,
+    },
   });
 }
 
@@ -198,12 +208,16 @@ export function openUndo() {
 export function confirmSharing(dialog: SharingDialog): Promise<void> {
   sharing.set({ dialog: null });
   return run(async () => {
+    const at = gen;
     const status =
       dialog.kind === 'join'
         ? await api.join({ owner: dialog.preview.owner?.userId ?? null })
         : await api.undo({ id: dialog.id });
+    // 请求期间来过事件（整理结束可能比回应先到）：回应可能比事件取到的旧，写入以后再取一次
+    const missed = at !== gen;
     gen++;
     sharing.set({ load: 'ready', status });
+    if (missed) await refreshSharing();
   });
 }
 

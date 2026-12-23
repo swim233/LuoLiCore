@@ -172,6 +172,25 @@ const cases: Case[] = [
     },
     act: (storage) => storage.undoMemoryJoin({ since: '2026-01-01T00:00:00.000Z' }),
   },
+  {
+    // 最后一步才记做完：记不下来时，写过的往事、更新、删除也都不算
+    name: '合并以后的整理（往事、留底、更新、删除、记做完）',
+    failing: 'UPDATE OF tidied_at ON memory_joins',
+    prepare: (storage) => storage.joinMemories({ owner: undefined, by: 'panel' }),
+    act: async (storage, c) =>
+      storage.mergeMemories({
+        conversationId: c,
+        digest: '合成一段的往事',
+        updates: [{ ref: 'a00001', content: '一和二' }],
+        deletes: ['a00002'],
+        expected: {
+          memories: await storage.listMemories(c),
+          digest: await storage.memoryDigest(c),
+        },
+        by: 'merge',
+        tidy: 1,
+      }),
+  },
 ];
 
 async function secondConversation(storage: Storage): Promise<string> {

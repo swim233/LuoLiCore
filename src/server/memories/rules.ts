@@ -24,6 +24,16 @@ export const countLimit = (shared: boolean): number =>
  */
 export const digestLimits = { maxChars: 1500 } as const;
 
+/**
+ * 几个会话的记忆合并以后整理时，一看就不对的界线（见 TidyStop），越过了整次不写，让她重交。整理只合重复的、往留下的里
+ * 补信息，正常不会越过；没有人看着，宁可不整理：
+ * - 一次最多删 deletes 条，或者不超过普通记忆条数的 1/deletesPart；
+ * - 更新后的内容不短于原来的 1/contentPart；
+ * - 新的往事不短于原来最长那一段的 1/digestPart，那一段最多按往事的上限算。不和几段的总长比：各段大半重复时，合成一段
+ *   短很多是正常的
+ */
+export const tidyLimits = { deletes: 5, deletesPart: 2, contentPart: 2, digestPart: 2 } as const;
+
 /** 合并往事的工具：只在合并的请求里有，不在回复的工具清单里 */
 export const mergeToolName = 'merge_memories';
 

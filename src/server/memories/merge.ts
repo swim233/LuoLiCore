@@ -1,5 +1,6 @@
 import { generateId } from 'ai';
 import {
+  digestParagraphs,
   mergeable,
   runMemoryMerge,
   type FileStore,
@@ -12,25 +13,44 @@ import type { Events } from '../events.js';
 import { systemClock, type Clock } from '../tasks/service.js';
 import type { MemoryMergeResult } from '../types.js';
 import { createMergeTool } from './merge-tool.js';
-import type { MergeChanges, MemoryService } from './service.js';
+import { tidyStops, type MergeChanges, type MemoryService, type TidyStop } from './service.js';
 
 // 合并往事：每天 04:00（核心服务的时区）把各会话里 14 天前的事件合并成往事，面板也能对一个会话手动合并一次。
 // 请求怎么拼、怎么记账在核心（runMemoryMerge），检查和写在记忆的服务（merge），这里管：哪些会话够格、同一个会话同时
-// 只有一次合并、定时和补做、退出时中止
+// 只有一次合并、定时和补做、退出时中止。
+//
+// 几个会话的记忆合并以后整理一次（ADR-0042）也在这里（tidy）：请求、检查、写走同一套，和合并往事不同时做
 
 /** 合并后的那份（ADR-0042）在正在合并的那些里的标识；和会话 id 不会相同 */
 const sharedKey = '(shared)';
+
+/** 合并以后的整理最多试几次，每次启动、每次合并试一次 */
+const maxTidyAttempts = 3;
+
+/** 整理时记忆被别人改过，重取一遍再请求，连第一次最多请求几遍 */
+const tidyRounds = 2;
 
 /** 谁发起的合并：面板的「合并往事」、每天的定时合并 */
 export type MergeTrigger = 'panel' | 'schedule';
 
 /**
  * 合并开始、结束的通知（核心服务推成 merge_start、merge_end 事件，见 mergeNotifier）。shared 时合并的是合并后的那份
- * （ADR-0042）
+ * （ADR-0042）。合并以后的整理开始、结束都是 tidy，不说是哪一样，收到的重新取
  */
-export type MergeNotice = { conversationId: string; by: MergeTrigger; shared?: true } & (
-  { type: 'start' } | { type: 'end'; run: MemoryMergeResult }
-);
+export type MergeNotice =
+  | ({ conversationId: string; by: MergeTrigger; shared?: true } & (
+      { type: 'start' } | { type: 'end'; run: MemoryMergeResult }
+    ))
+  | { conversationId: string; type: 'tidy' };
+
+/**
+ * 一次整理怎么结束的，记进日志：
+ * - submitted：交成了，含交来的和现在一样；declined：她一次都没交，回了文字，没有要整理的；too-few：不到两条记忆、两段往事，没有请求。
+ *   这三种都记下做完，以后不再整理这一次合并；
+ * - failed：出错、超时、3 次都没交成、交过没成就说无需整理，或者记忆连着两遍被别人改过。算试过一次，下次启动再试；
+ * - dropped：整理期间撤销了、又合并了、owner 换了人；aborted：退出时中止。都不算试过
+ */
+type TidyEnd = 'submitted' | 'declined' | 'too-few' | 'failed' | 'dropped' | 'aborted';
 
 export type MemoryMerging = {
   /**
@@ -50,8 +70,20 @@ export type MemoryMerging = {
   ): Promise<MemoryMergeResult> | undefined;
   /** 合并这个会话的记忆时，请求记在哪个会话名下：它自己；用合并后的那份时见 sharedHome */
   target(conversationId: string): Promise<{ conversationId: string; shared: boolean }>;
-  /** 这个会话此刻是不是正在合并：发过开始的通知、还没发结束的。shared 是它用的是合并后的那份 */
+  /**
+   * 这个会话此刻是不是正在合并：发过开始的通知、还没发结束的。shared 是它用的是合并后的那份，正在整理时也算
+   */
   merging(conversationId: string, shared?: boolean): boolean;
+  /**
+   * 合并以后整理一次（ADR-0042），启动时、在面板上合并以后调用：最近一次没撤销的合并还没整理完、试过不到 3 次时做，正在合并、
+   * 整理那一份时等它结束再做；记忆的总开关关着时不做。从不出错，怎么结束的记一行日志。started 是已经开始请求、不用请求，或者
+   * 要等别的做完；done 是全部做完
+   */
+  tidy(): { started: Promise<void>; done: Promise<void> };
+  /** 撤销了、又合并了：正在做的、等着做的整理不用做了，马上中止 */
+  dropTidy(): void;
+  /** 此刻是不是正在整理：开始请求了、还没结束，也没有作废 */
+  tidying(): boolean;
   /** 中止进行中的合并并等它们结束；之后开始的合并都以 aborted 结束 */
   close(): Promise<void>;
 };
@@ -85,9 +117,19 @@ export function createMemoryMerging({
   logger,
   notify = () => {},
   now = () => new Date(),
+  enabled = () => true,
 }: {
-  storage: Pick<Storage, 'openConversation' | 'overviews' | 'sharedMemoryJoin'>;
-  service: Pick<MemoryService, 'merge'>;
+  storage: Pick<
+    Storage,
+    | 'openConversation'
+    | 'overviews'
+    | 'sharedMemoryJoin'
+    | 'pendingMemoryTidy'
+    | 'startMemoryTidy'
+    | 'cancelMemoryTidy'
+    | 'finishMemoryTidy'
+  >;
+  service: Pick<MemoryService, 'merge' | 'tidy'>;
   prompts: PromptSource;
   /** 每次合并开始时取一份 */
   settings: () => MemoryMergeSettings;
@@ -97,14 +139,20 @@ export function createMemoryMerging({
   notify?: (notice: MergeNotice) => void;
   /** 现在：够不够格、请求里的今天和 cutoff 都按它（测试里换掉） */
   now?: () => Date;
+  /** 记忆的总开关开没开，只有整理看 */
+  enabled?: () => boolean;
 }): MemoryMerging {
   // 正在合并的，按会话 id；合并后的那份不管记在哪个会话名下都是同一个
   const running = new Set<string>();
   const keyOf = (conversationId: string, shared: boolean) => (shared ? sharedKey : conversationId);
-  const tasks = new Set<Promise<MemoryMergeResult>>();
+  const tasks = new Set<Promise<unknown>>();
+  // 占着合并后的那份的那一次做完时兑现，等着整理的看它
+  let sharedFree: Promise<unknown> = Promise.resolve();
   // 发过开始的通知、还没发结束的
   const announced = new Set<string>();
   const closing = new AbortController();
+  // 正在做的、等着做的整理：requesting 是开始请求了、还没结束，dropped 中止它
+  const tidies = new Set<{ requesting: boolean; dropped: AbortController }>();
 
   const tell = (notice: MergeNotice) => {
     try {
@@ -113,12 +161,15 @@ export function createMemoryMerging({
       logger.warn(
         {
           conversationId: notice.conversationId,
-          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+          error: errorText(error),
         },
         'memory_merge.notify_failed',
       );
     }
   };
+
+  const errorText = (error: unknown) =>
+    error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
   /** eligible：取过快照、有够格的记忆，要发请求了 */
   async function run(conversationId: string, eligible: () => void): Promise<MemoryMergeResult> {
@@ -134,8 +185,8 @@ export function createMemoryMerging({
     const store = await storage.openConversation(conversationId);
     // 这次合并交成的改动：同一次合并里交了几次（同一步里调了两次）时累加，往事有一次变了就算变了
     const changes: MergeChanges = { digest: false, updated: 0, deleted: 0 };
-    const tool = createMergeTool(async (input) => {
-      const outcome = await editor.submit(conversationId, input);
+    const tool = createMergeTool(async (input, step) => {
+      const outcome = await editor.submit(conversationId, input, step);
       if (outcome.ok) {
         changes.digest ||= outcome.changes.digest;
         changes.updated += outcome.changes.updated;
@@ -175,6 +226,96 @@ export function createMemoryMerging({
     }
   }
 
+  /**
+   * 整理最近的那一次合并，怎么结束的见 TidyEnd。requesting：记好了这一次、要发请求了。次数在请求之前加一，不算试过的减回去：
+   * 做到一半被强行结束的来不及减，算试过
+   */
+  async function tidyLatest(
+    signal: AbortSignal,
+    requesting: (conversationId: string) => void,
+  ): Promise<{ result: TidyEnd; attempts: number; refused?: TidyStop['code'][] } | undefined> {
+    const pending = await storage.pendingMemoryTidy();
+    if (!pending || pending.attempts >= maxTidyAttempts) return undefined;
+    const { join } = pending;
+    const home = await sharedHome(storage);
+    if (home === undefined) {
+      // 没有会话在用这一份。是空的就算做完，不然以后记了几条，下次启动会拿去整理
+      if (pending.memories === 0) await storage.finishMemoryTidy(join, now().toISOString());
+      return undefined;
+    }
+    let attempts = pending.attempts;
+    const stopped = (): TidyEnd => (closing.signal.aborted ? 'aborted' : 'dropped');
+    const uncounted = async (result: TidyEnd) => {
+      if (attempts > pending.attempts) await storage.cancelMemoryTidy(join);
+      return { result, attempts: pending.attempts };
+    };
+    // 写了（含交来的和现在一样），做完也已经记下：之后请求再出错、被中止都算成
+    let submitted = false;
+    // 她最后一次交来的是被哪几道界线拦下的（见 TidyStop）；不是被它们拦下的时候是空的
+    let refused: TidyStop[] = [];
+    const failed = () => ({
+      result: 'failed' as const,
+      attempts,
+      ...(refused.length > 0 ? { refused: [...new Set(refused.map(({ code }) => code))] } : {}),
+    });
+    try {
+      for (let round = 1; ; round++) {
+        const mergeId = generateId();
+        const editor = service.tidy({ replyId: mergeId, signal, join });
+        const snapshot = await editor.snapshot(home);
+        if (snapshot.memories.length < 2 && digestParagraphs(snapshot.digest).length < 2) {
+          return uncounted((await editor.finish(home)) ? 'too-few' : 'dropped');
+        }
+        if (!(await editor.current(home))) return uncounted('dropped');
+        if (round === 1) {
+          if (!(await storage.startMemoryTidy(join))) return uncounted('dropped');
+          attempts++;
+          requesting(home);
+        }
+        const tool = createMergeTool(
+          async (input, step) => {
+            const outcome = await editor.submit(home, input, step);
+            submitted ||= outcome.ok;
+            refused = 'problems' in outcome ? tidyStops(outcome.problems) : [];
+            return outcome;
+          },
+          { tidy: true },
+        );
+        const { outcome } = await runMemoryMerge({
+          conversationId: home,
+          store: await storage.openConversation(home),
+          settings: settings(),
+          prompts,
+          digest: snapshot.digest,
+          memories: snapshot.memories,
+          now: now(),
+          tool: { definition: tool, env: {} },
+          ...(fileStore ? { fileStore } : {}),
+          logger,
+          abortSignal: signal,
+          mergeId,
+          tidy: true,
+        });
+        if (submitted) return { result: 'submitted', attempts };
+        if (outcome === 'aborted') return uncounted(stopped());
+        if (outcome === 'declined') {
+          return (await editor.finish(home))
+            ? { result: 'declined', attempts }
+            : uncounted('dropped');
+        }
+        if (outcome !== 'conflict') return failed();
+        // 有人改了要动的记忆：重取一遍再请求；撤销了、又合并了、owner 换了人的不再做
+        if (!(await editor.current(home))) return uncounted('dropped');
+        if (round === tidyRounds) return failed();
+      }
+    } catch (error) {
+      // 取快照、读设置、打开会话、记做完时出错，或者排队时被中止（核心那一段从不抛错）
+      if (signal.aborted) return uncounted(stopped());
+      logger.warn({ tidy: true, error: errorText(error) }, 'memory_merge.failed');
+      return failed();
+    }
+  }
+
   return {
     begin(conversationId, by, shared = false) {
       if (closing.signal.aborted) return Promise.resolve({ result: 'failed', reason: 'aborted' });
@@ -196,7 +337,7 @@ export function createMemoryMerging({
           logger.warn(
             {
               conversationId,
-              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+              error: errorText(error),
             },
             'memory_merge.failed',
           );
@@ -210,6 +351,7 @@ export function createMemoryMerging({
           return result;
         });
       tasks.add(task);
+      if (shared) sharedFree = task;
       return task;
     },
     async target(conversationId) {
@@ -218,6 +360,66 @@ export function createMemoryMerging({
       return { conversationId: home ?? conversationId, shared };
     },
     merging: (conversationId, shared = false) => announced.has(keyOf(conversationId, shared)),
+    tidy() {
+      const run = { requesting: false, dropped: new AbortController() };
+      tidies.add(run);
+      const signal = AbortSignal.any([closing.signal, run.dropped.signal]);
+      const started = Promise.withResolvers<void>();
+      const work = async () => {
+        while (running.has(sharedKey)) {
+          started.resolve();
+          await sharedFree;
+        }
+        if (signal.aborted || !enabled()) return;
+        const free = Promise.withResolvers<void>();
+        running.add(sharedKey);
+        sharedFree = free.promise;
+        let home: string | undefined;
+        try {
+          const end = await tidyLatest(signal, (conversationId) => {
+            home = conversationId;
+            run.requesting = true;
+            announced.add(sharedKey);
+            tell({ type: 'tidy', conversationId });
+            started.resolve();
+          });
+          if (end) {
+            logger[end.result === 'failed' ? 'warn' : 'info'](
+              {
+                ...end,
+                ...(end.result === 'failed' && end.attempts >= maxTidyAttempts
+                  ? { givenUp: true }
+                  : {}),
+              },
+              'memory.tidy_end',
+            );
+          }
+        } finally {
+          // 先放开，再发结束的通知，同合并往事
+          run.requesting = false;
+          announced.delete(sharedKey);
+          running.delete(sharedKey);
+          free.resolve();
+          if (home !== undefined) tell({ type: 'tidy', conversationId: home });
+        }
+      };
+      const done = work()
+        .catch((error: unknown) => {
+          logger.warn({ error: errorText(error) }, 'memory.tidy_failed');
+        })
+        .finally(() => {
+          started.resolve();
+          tasks.delete(done);
+          tidies.delete(run);
+        });
+      tasks.add(done);
+      return { started: started.promise, done };
+    },
+    dropTidy() {
+      for (const { dropped } of tidies) dropped.abort();
+    },
+    tidying: () =>
+      [...tidies].some(({ requesting, dropped }) => requesting && !dropped.signal.aborted),
     async close() {
       closing.abort();
       await Promise.all(tasks);
@@ -225,12 +427,19 @@ export function createMemoryMerging({
   };
 }
 
-/** 合并的通知推给面板：开始的推 merge_start，结束的推 merge_end（带结果）。没开网页服务时不推 */
+/**
+ * 合并的通知推给面板：开始的推 merge_start，结束的推 merge_end（带结果），整理的开始、结束都推 memory_sharing。没开网页
+ * 服务时不推
+ */
 export function mergeNotifier(
   events: Pick<Events, 'broadcast'> | undefined,
 ): (notice: MergeNotice) => void {
   return (notice) => {
     if (!events) return;
+    if (notice.type === 'tidy') {
+      events.broadcast('memory_sharing', {});
+      return;
+    }
     const { conversationId, by, shared } = notice;
     const about = { conversationId, by, ...(shared ? { shared } : {}) };
     if (notice.type === 'start') events.broadcast('merge_start', about);
@@ -256,7 +465,7 @@ function todaySlot(now: Date): Date {
  * 做的时候先记下这一次开始的时间（存在库里，重启以后还在；开关关着的那一次也记，当天拨开不补），再看开关
  * （enabled，记忆的总开关和定期合并都开着），关着时不发请求。会话按建立的先后一个一个合并，用合并后的那份的（ADR-0042）
  * 合起来只做一次；一个会话失败（含冲突、正在手动合并）不影响别的，等第二天。stop 时不再到点，进行中的那一轮做完当前的
- * 会话（合并由 merging.close 中止）
+ * 会话（合并由 merging.close 中止）。after 是启动时的整理（见 MemoryMerging.tidy）：第一次检查等它做完，成没成都接着做
  */
 export function startMemoryMergeSchedule({
   storage,
@@ -264,6 +473,7 @@ export function startMemoryMergeSchedule({
   enabled,
   logger,
   clock = systemClock,
+  after = Promise.resolve(),
 }: {
   storage: Pick<
     Storage,
@@ -273,6 +483,7 @@ export function startMemoryMergeSchedule({
   enabled: () => boolean;
   logger: Logger;
   clock?: Clock;
+  after?: Promise<void>;
 }): { stop: () => Promise<void>; settled: () => Promise<void> } {
   let stopped = false;
   let timer: unknown;
@@ -336,7 +547,7 @@ export function startMemoryMergeSchedule({
   function tick(): void {
     timer = undefined;
     if (stopped) return;
-    running = check().then(arm);
+    running = after.then(() => (stopped ? undefined : check())).then(arm);
   }
 
   // 第一次检查放到下一轮事件循环：启动的其余事先做完

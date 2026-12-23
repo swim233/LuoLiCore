@@ -29,19 +29,25 @@ const undoBody = z.object({ id: z.number().int() }) satisfies z.ZodType<MemorySh
 
 /**
  * 几个会话的记忆合并成一份的接口（挂在 /api 下，要登录，ADR-0042），路径和类型见 types.ts 的 MemorySharingResponse 一节。
- * 总开关关着时不能合并，看状态、撤销照常。合并、撤销出错时什么都没变，照别的接口回 500
+ * 总开关关着时不能合并，看状态、撤销照常。合并、撤销出错时什么都没变，照别的接口回 500。合并以后马上在后台整理一次，不等它
+ * 做完
  */
 export function memorySharingRoutes({
   sharing,
+  merging,
   enabled,
   closing,
-}: Pick<MemoriesApi, 'sharing' | 'enabled' | 'closing'>) {
+}: Pick<MemoriesApi, 'sharing' | 'merging' | 'enabled' | 'closing'>) {
   const { tooLarge, writable } = writeGuards(closing);
   const fail = (c: Context, code: MemorySharingErrorCode) =>
     c.json<MemorySharingErrorResponse>({ code, error: errors[code] }, 409);
   const state = async (c: Context) => {
     const now = await sharing.state();
-    return c.json<MemorySharingResponse>(enabled() ? now : { ...now, blocked: 'memory-off' });
+    return c.json<MemorySharingResponse>({
+      ...now,
+      ...(enabled() ? {} : { blocked: 'memory-off' }),
+      ...(merging.tidying() ? { tidying: true } : {}),
+    });
   };
 
   return new Hono()
@@ -60,7 +66,11 @@ export function memorySharingRoutes({
         if (closing()) return leaving(c);
         if (!enabled()) return fail(c, 'memory-off');
         const result = await sharing.join(c.req.valid('json'));
-        return result.ok ? state(c) : fail(c, result.reason);
+        if (!result.ok) return fail(c, result.reason);
+        merging.dropTidy();
+        // 等到开始请求，回的状态里就带着「正在整理」
+        await merging.tidy().started;
+        return state(c);
       },
     )
     .post(
@@ -71,7 +81,9 @@ export function memorySharingRoutes({
       async (c) => {
         if (closing()) return leaving(c);
         const result = await sharing.undo(c.req.valid('json').id);
-        return result.ok ? state(c) : fail(c, result.reason);
+        if (!result.ok) return fail(c, result.reason);
+        merging.dropTidy();
+        return state(c);
       },
     );
 }

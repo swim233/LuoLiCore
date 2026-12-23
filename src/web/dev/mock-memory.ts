@@ -270,6 +270,16 @@ export class MockMemory {
     this.mems.set(convId, list);
     this.changed(convId, list.length);
   }
+  /** 合并以后的整理（mock-sharing.ts）：删掉内容是这句的那一条，留底 */
+  dropSame(convId: string, content: string) {
+    const list = this.mems.get(convId) ?? [];
+    const same = list.find((m) => m.content === content);
+    if (!same) return;
+    this.pushBackup(convId, 'delete', same);
+    const next = list.filter((m) => m !== same);
+    this.mems.set(convId, next);
+    this.changed(convId, next.length);
+  }
   /** 合并动过的留底 */
   private pushBackup(convId: string, kind: MemoryBackup['kind'], memory: Memory) {
     const backups = this.backs.get(convId) ?? [];

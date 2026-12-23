@@ -47,6 +47,7 @@ const builtin: Record<string, string> = {
   'memory-digest.md': '假的往事：{{digest}}',
   'memory-merge.md': '假的合并往事：今天 {{today}}，早于 {{cutoff}}',
   'memory-merge-input.md': '假的合并请求里的记忆：{{digest}}\n{{memories}}',
+  'memory-join.md': '假的合并以后的整理',
   'image-caption.md': '假的描述图片',
   'sticker-caption.md': '假的描述贴纸',
   'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',
@@ -83,6 +84,7 @@ const ids = [
   'memory-curate-shared',
   'memory-merge',
   'memory-merge-input',
+  'memory-join',
   'image-caption',
   'sticker-caption',
   'sticker-emoji',
@@ -205,7 +207,7 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：三十一项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的九个（用合并后的那份的紧跟在各自的后面，合并往事的两个在最后）之后是图片的描述的三个、worker 的两个，最后是标题的；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：三十二项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的十个（用合并后的那份的紧跟在各自的后面，合并往事的两个、合并以后整理的一个在最后）之后是图片的描述的三个、worker 的两个，最后是标题的；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();

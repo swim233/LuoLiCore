@@ -787,6 +787,9 @@ function openDatabase(
   };
 
   const joins = memoryJoins(db, { sharesMemory, newRef: () => newRef('memory'), backUp });
+  /** 这个会话用的是哪一次合并的那份；用自己的时为 undefined */
+  const shareOf = (conversationId: string): number | undefined =>
+    usesShared.get(conversationId) ? joins.current()?.id : undefined;
 
   const reserve = (conversationId: string): number => {
     const row = reserveSeq.get(conversationId);
@@ -1366,7 +1369,7 @@ function openDatabase(
         return Number(pruneBackups.run(time).changes);
       });
     },
-    async mergeMemories({ conversationId, digest, updates, deletes, expected, by, at }) {
+    async mergeMemories({ conversationId, digest, updates, deletes, expected, by, at, tidy }) {
       ensureConversation(conversationId);
       const time = isoTime(at ?? new Date().toISOString());
       const snapshot = new Map(expected.memories.map((item) => [item.ref, item]));
@@ -1375,7 +1378,10 @@ function openDatabase(
         if (!snapshot.has(ref)) throw new Error(`合并往事：#${ref} 不在快照里`);
       }
       return transaction(db, 'BEGIN', () => {
-        // 写之前核对：要动的记忆和往事此刻的样子和快照里的一样
+        // 写之前核对：要动的记忆和往事此刻的样子和快照里的一样；整理的，用的还是那一次合并的那份
+        if (tidy !== undefined && shareOf(conversationId) !== tidy) {
+          return { conflict: true } as const;
+        }
         const currentDigest = digestOf(conversationId);
         if (!sameMemory(currentDigest, expected.digest)) return { conflict: true } as const;
         for (const ref of new Set(touched)) {
@@ -1419,13 +1425,14 @@ function openDatabase(
           set.delete.run({ conversation: conversationId, ref });
           return before;
         });
+        if (tidy !== undefined) joins.finishTidy(tidy, time);
         return {
           merged: { ...(mergedDigest ? { digest: mergedDigest } : {}), updated, deleted },
         };
       });
     },
     async sharedMemoryJoin(conversationId) {
-      return usesShared.get(conversationId) ? joins.current()?.id : undefined;
+      return shareOf(conversationId);
     },
     async memoryJoins() {
       return joins.all();
@@ -1444,6 +1451,18 @@ function openDatabase(
     },
     async leaveSharedMemory() {
       return transaction(db, 'BEGIN', () => joins.leave());
+    },
+    async pendingMemoryTidy() {
+      return joins.pendingTidy();
+    },
+    async startMemoryTidy(join) {
+      return joins.startTidy(join);
+    },
+    async cancelMemoryTidy(join) {
+      joins.cancelTidy(join);
+    },
+    async finishMemoryTidy(join, at) {
+      return joins.finishTidy(join, isoTime(at ?? new Date().toISOString()));
     },
     async lastScheduledMerge() {
       return optional(lastMerge.get()?.last_run_at);

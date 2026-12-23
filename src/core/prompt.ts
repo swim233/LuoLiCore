@@ -374,17 +374,24 @@ export function workerInput(
 /** 合并请求里还没有往事时，往事那里写的字 */
 const noDigest = '尚无';
 
+/** 往事有几段：几个会话的记忆合并时各会话的往事一行一段接在一起（ADR-0042），合并往事、整理写的都是一段 */
+export function digestParagraphs(digest: Pick<Memory, 'content'> | undefined): string[] {
+  return digest ? digest.content.split('\n').filter((line) => line.trim() !== '') : [];
+}
+
 /**
  * 合并请求里唯一的一条 user 消息（prompts/memory-merge-input.md）：往事（没有时写「尚无」）和各条（见 mergeLine，
- * 次序照给的）。往事和各条的内容写法同记忆那一块（见 memoryText）
+ * 次序照给的）。往事和各条的内容写法同记忆那一块（见 memoryText）；paragraphs 时往事有几段就写几行，不然压成一行
  */
 export function mergeInput(
   texts: Pick<PromptTexts, 'memoryMergeInput'>,
   digest: Pick<Memory, 'content'> | undefined,
   memories: readonly Memory[],
+  { paragraphs = false }: { paragraphs?: boolean } = {},
 ): string {
+  const parts = paragraphs ? digestParagraphs(digest) : digest ? [digest.content] : [];
   return fill(texts.memoryMergeInput, {
-    digest: digest ? memoryText(digest.content) : noDigest,
+    digest: parts.length > 0 ? parts.map(memoryText).join('\n') : noDigest,
     memories: memories.map(mergeLine).join('\n'),
   });
 }

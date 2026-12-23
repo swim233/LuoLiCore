@@ -606,7 +606,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('三十一个提示词的清单、检查变量', () => {
+describe('三十二个提示词的清单、检查变量', () => {
   /** 人设以外的内置文件，和各自的必需变量（照固定副本手写） */
   const builtinFiles: Array<[file: string, required: string[]]> = [
     ['message-format.md', []],
@@ -633,6 +633,7 @@ describe('三十一个提示词的清单、检查变量', () => {
     ['memory-curate-shared.md', ['scope']],
     ['memory-merge.md', ['today', 'cutoff']],
     ['memory-merge-input.md', ['digest', 'memories']],
+    ['memory-join.md', []],
     ['image-caption.md', []],
     ['sticker-caption.md', []],
     ['sticker-emoji.md', ['emoji']],

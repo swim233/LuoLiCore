@@ -48,6 +48,7 @@ const builtin: Record<string, string> = {
   'memory-digest.md': '假的往事：{{digest}}',
   'memory-merge.md': '假的合并往事：今天 {{today}}，早于 {{cutoff}}',
   'memory-merge-input.md': '假的合并请求里的记忆：{{digest}}\n{{memories}}',
+  'memory-join.md': '假的合并以后的整理',
   'image-caption.md': '假的描述图片',
   'sticker-caption.md': '假的描述贴纸',
   'sticker-emoji.md': '假的贴纸 emoji：{{emoji}}',

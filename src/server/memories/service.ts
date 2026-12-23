@@ -1,4 +1,5 @@
 import {
+  digestParagraphs,
   formatRef,
   parseRef,
   sameMemory,
@@ -21,8 +22,9 @@ import {
   keepsBackup,
   limitsPerReply,
   memoryLimits,
+  tidyLimits,
 } from './rules.js';
-import { createSharedMemories, forPanel, type SharedMemories } from './shared.js';
+import { createSharedMemories, forPanel, ownerId, type SharedMemories } from './shared.js';
 import { createUndoTokens } from './undo.js';
 
 // 记忆的服务（ADR-0019）：记忆的规矩都在这里，洛璃的三个工具和面板的接口都经过它。它在核心的存储上面
@@ -139,8 +141,8 @@ export type MergeSnapshot = { digest?: Memory; memories: Memory[] };
 
 /** merge_memories 交来的改动（编号是模型填的字，照 parseRef 认） */
 export type MergeInput = {
-  /** 合并后的往事全文 */
-  digest: string;
+  /** 合并后的往事全文；只有整理时可以不填，往事不动 */
+  digest?: string;
   update?: ReadonlyArray<{ ref: string; content: string }>;
   delete?: readonly string[];
 };
@@ -148,23 +150,40 @@ export type MergeInput = {
 /**
  * 合并交来的改动不合格的一处（工具换成给模型看的字，全部列出）。编号是显示用的写法（同 MemoryProblem 的 missing）：
  * - digest-empty：往事整理以后是空的；digest-too-long：往事超过上限，chars 是整理以后的码点数；
+ * - digest-none：原来没有往事，却填了（只有合并以后的整理）；
  * - missing：快照里没有这几条（认不出的编号也算；更新的在前，删除的在后，不重复）；
  * - both：同一条既要更新又要删除；
  * - empty、too-long：更新后的内容整理以后是空的、超过上限；
  * - uid-missing：原来的内容里写着的第一个 uid（这条讲的那个人，见 uidsIn），更新后的内容里没有了；
  * - duplicate：更新后的内容和另一条（别的普通记忆此刻的内容、另一条更新后的内容）相同；
- * - date-mismatch：往事和更新后的内容里成对的日期和星期对不上的（全部，按往事、各条更新的先后）
+ * - date-mismatch：往事和更新后的内容里成对的日期和星期对不上的（全部，按往事、各条更新的先后）；
+ * - 另有合并以后的整理才查的几种，见 TidyStop
  */
 export type MergeProblem =
   | { code: 'digest-empty' }
   | { code: 'digest-too-long'; chars: number }
+  | { code: 'digest-none' }
   | { code: 'missing'; refs: string[] }
   | { code: 'both'; ref: string }
   | { code: 'empty'; ref: string }
   | { code: 'too-long'; ref: string; chars: number }
   | { code: 'uid-missing'; ref: string; uid: string }
   | { code: 'duplicate'; ref: string; other: string }
-  | { code: 'date-mismatch'; mismatches: DateMismatch[] };
+  | { code: 'date-mismatch'; mismatches: DateMismatch[] }
+  | TidyStop;
+
+/**
+ * 合并以后的整理一看就不对的一处（界线见 tidyLimits），before、after 是原来和改了以后的条数、字数（码点）：
+ * - too-many-deletes：要删的太多；none-left：取快照时有的删完一条都不剩（不另报删得太多）；
+ * - shortened：有一条更新后短了太多；digest-shortened：往事短了太多，before 是几段合起来的
+ */
+export type TidyStop =
+  | { code: 'too-many-deletes' | 'none-left' | 'digest-shortened'; before: number; after: number }
+  | { code: 'shortened'; ref: string; before: number; after: number };
+
+/** 不合格的里面，被整理的界线拦下的 */
+export const tidyStops = (problems: readonly MergeProblem[]) =>
+  problems.filter((problem): problem is TidyStop => 'before' in problem);
 
 /** 合并的改动：往事变没变、更新了几条、删了几条（都是 0 时是「均未改动」） */
 export type MergeChanges = { digest: boolean; updated: number; deleted: number };
@@ -190,9 +209,25 @@ export type MemoryMerger = {
   /**
    * 交一次改动（merge_memories）：先照这次合并当前的快照核对（冲突时什么都不做），再检查（不合格的全部列出），再写
    * （全有或全无，一个事务；谁改的是 merge，旧版进留底）。和现在一样的不写：往事内容相同、更新后的内容和原来相同的
-   * 不算改动；都没有时什么都不写，changes 全是 0。不受一次回复的上限管。还没取快照时抛错
+   * 不算改动；都没有时什么都不写，changes 全是 0。不受一次回复的上限管。还没取快照时抛错。step 认是不是同一步里一起
+   * 交来的（ToolContext 的 stepCalls），只有整理看它
    */
-  submit(conversationId: string, input: MergeInput): Promise<MergeOutcome>;
+  submit(conversationId: string, input: MergeInput, step: object): Promise<MergeOutcome>;
+};
+
+/**
+ * 几个会话的记忆合并以后整理一次用的（ADR-0042）：取快照、交改动同 MemoryMerger，另外只算在开始时的那一次合并名下。整理
+ * 期间撤销了、又合并了、owner 换了人时，交改动是冲突，什么都不写。交成的（含什么都没变），和记下做完在一个事务里。
+ * 一次整理只写一次。她可能在一步里一起交几次，分开收会绕过 tidyLimits，也会只写一部分，所以：
+ * - 写成以后再交的抛错，冲突以后的都是冲突；
+ * - 被 tidyLimits 拦下以后，同一步里后面的都不看，回的和被拦的那次一样，下一步才能重交；
+ * - 别的不合格，同一步里后面的照常收
+ */
+export type MemoryTidier = MemoryMerger & {
+  /** 这个会话用的还是不是开始时的那一次合并的那份，owner 还是不是那个人 */
+  current(conversationId: string): Promise<boolean>;
+  /** 没有要改的：记下做完。不再是那一次时不记，返回 false。中止了也照记：她已经看过了 */
+  finish(conversationId: string): Promise<boolean>;
 };
 
 export type MemoryService = {
@@ -218,6 +253,8 @@ export type MemoryService = {
    * 排队期间已经中止的不再做（抛出中止的原因）
    */
   merge(run: { replyId: string; signal?: AbortSignal }): MemoryMerger;
+  /** 几个会话的记忆合并以后的整理，join 是哪一次合并。别的同 merge */
+  tidy(run: { replyId: string; signal?: AbortSignal; join: number }): MemoryTidier;
   /** 面板的操作：不留底，不受一次回复的上限管 */
   readonly panel: PanelMemories;
   /** 几个会话的记忆合并成一份、撤销（ADR-0042） */
@@ -263,10 +300,13 @@ export function tidyContent(
 ): { ok: true; content: string } | { ok: false; problem: MemoryProblem } {
   const content = text.replace(invisible, '').replace(/\s+/g, ' ').trim();
   if (content.replace(joiners, '').trim() === '') return { ok: false, problem: { code: 'empty' } };
-  const chars = [...content].length;
+  const chars = charCount(content);
   if (chars > limit) return { ok: false, problem: { code: 'too-long', chars, limit } };
   return { ok: true, content };
 }
+
+/** 字数按码点 */
+const charCount = (text: string) => [...text].length;
 
 /** 认不出的编号在报错里最多写几个字符 */
 const maxLabelChars = 20;
@@ -303,6 +343,7 @@ export function createMemoryService({
     | 'joinMemories'
     | 'undoMemoryJoin'
     | 'leaveSharedMemory'
+    | 'finishMemoryTidy'
     | 'findConversation'
     | 'latestSpeaker'
     | 'overview'
@@ -602,9 +643,19 @@ export function createMemoryService({
 
   /**
    * 合并往事：快照和交改动都排进这个会话的那一串（同洛璃的工具），交改动时先核对快照、再检查、再写，见
-   * MemoryMerger。写的日志一行 memory.merged（往事变没变、更新、删除几条，合并的 id），不记内容、编号
+   * MemoryMerger。写的日志一行 memory.merged（往事变没变、更新、删除几条，合并的 id），不记内容、编号。tidy 时是合并以后的
+   * 整理：join 是哪一次合并，current 是此刻还算不算在它名下
    */
-  function merger(run: { replyId: string; signal?: AbortSignal }): MemoryMerger {
+  function merger(
+    run: { replyId: string; signal?: AbortSignal },
+    tidy?: { join: number; current: (share: number | undefined) => boolean },
+  ): MemoryMerger {
+    const by = 'merge';
+    const logged = { by, replyId: run.replyId, ...(tidy ? { tidy: true } : {}) };
+    const conflict = (conversationId: string): MergeOutcome => {
+      logger.info({ conversationId, ...logged }, 'memory.merge_conflict');
+      return { ok: false, conflict: true };
+    };
     const queued = <T>(
       conversationId: string,
       work: (share: number | undefined) => Promise<T>,
@@ -613,6 +664,8 @@ export function createMemoryService({
         run.signal?.throwIfAborted();
         return work(share);
       });
+    // 整理：上一次交的是哪一步、怎么样了，这一次还收不收照它定（见 MemoryTidier）
+    let last: { step: object; outcome: MergeOutcome } | undefined;
     // 这次合并当前的快照（按会话）：取快照时记下，交成以后换成写了以后的样子；交改动排到时才读。share 是取快照时用的是
     // 哪一份（见 MemoryQueue）
     const snapshots = new Map<string, MergeSnapshot & { share: number | undefined }>();
@@ -628,155 +681,220 @@ export function createMemoryService({
           return snapshot;
         }),
 
-      submit: (conversationId, input) =>
+      submit: (conversationId, input, step) =>
         queued(conversationId, async (share): Promise<MergeOutcome> => {
           const snapshot = snapshots.get(conversationId);
           if (!snapshot) throw new Error('合并尚未取快照');
-          const known = new Map(snapshot.memories.map((memory) => [memory.ref, memory]));
-          // 编号：认得出、快照里有的才算；重复的更新以后一个为准，重复的删除算一个
-          const updates = new Map<string, string>();
-          const updateLabels: string[] = [];
-          for (const item of input.update ?? []) {
-            const ref = parseRef(item.ref);
-            if (ref === undefined || !known.has(ref)) updateLabels.push(refLabel(item.ref));
-            else updates.set(ref, item.content);
+          if (last) {
+            const { outcome } = last;
+            if (outcome.ok) throw new Error('这次整理已经写成');
+            if ('conflict' in outcome) return outcome;
+            if (last.step === step && tidyStops(outcome.problems).length > 0) return outcome;
           }
-          const deletes = new Set<string>();
-          const deleteLabels: string[] = [];
-          for (const text of input.delete ?? []) {
-            const ref = parseRef(text);
-            if (ref === undefined || !known.has(ref)) deleteLabels.push(refLabel(text));
-            else deletes.add(ref);
-          }
-
-          // 先核对：要动的和往事从取快照以后没被别人改过、删了。期间几个会话的记忆合并过、撤销过，或者这个会话不再用
-          // 合并后的那份，也算冲突：往事是照另一份记忆写的
-          const current = await storage.listMemories(conversationId);
-          const currentDigest = await storage.memoryDigest(conversationId);
-          const byRef = new Map(current.map((memory) => [memory.ref, memory]));
-          const touched = new Set([...updates.keys(), ...deletes]);
-          if (
-            share !== snapshot.share ||
-            !sameMemory(currentDigest, snapshot.digest) ||
-            [...touched].some((ref) => !sameMemory(byRef.get(ref), known.get(ref)))
-          ) {
-            logger.info(
-              { conversationId, by: 'merge', replyId: run.replyId },
-              'memory.merge_conflict',
-            );
-            return { ok: false, conflict: true };
-          }
-
-          // 再检查：不合格的全部列出
-          const problems: MergeProblem[] = [];
-          const digest = tidyContent(input.digest, digestLimits.maxChars);
-          if (!digest.ok) {
-            problems.push(
-              digest.problem.code === 'too-long'
-                ? { code: 'digest-too-long', chars: digest.problem.chars }
-                : { code: 'digest-empty' },
-            );
-          }
-          const missing = [...new Set([...updateLabels, ...deleteLabels])];
-          if (missing.length > 0) problems.push({ code: 'missing', refs: missing });
-          for (const ref of updates.keys()) {
-            if (deletes.has(ref)) problems.push({ code: 'both', ref: formatRef(ref) });
-          }
-          const tidied = new Map<string, string>();
-          for (const [ref, text] of updates) {
-            if (deletes.has(ref)) continue;
-            const tidy = tidyContent(text);
-            if (tidy.ok) tidied.set(ref, tidy.content);
-            else if (tidy.problem.code === 'too-long') {
-              problems.push({ code: 'too-long', ref: formatRef(ref), chars: tidy.problem.chars });
-            } else {
-              problems.push({ code: 'empty', ref: formatRef(ref) });
-              continue;
-            }
-            // 原来写着的第一个 uid（这条讲的那个人）更新后要还在：删事件片段时她曾把开头的「名字（uid …）：」一起删掉，
-            // 记忆就不知道是谁的了。后面别人的 uid 不查：事件片段里提到的人（「11-21 和 Bob（uid 2）去了杭州」）删了是对的
-            const [subject] = uidsIn(known.get(ref)!.content);
-            if (subject !== undefined && !uidsIn(text).includes(subject)) {
-              problems.push({ code: 'uid-missing', ref: formatRef(ref), uid: subject });
-            }
-          }
-          // 内容相同：和写完以后还在的别的记忆比（没更新的用此刻的内容，更新的用更新后的），每一对只报一次
-          const after = current
-            .filter((memory) => !deletes.has(memory.ref))
-            .map((memory) => ({
-              ref: memory.ref,
-              content: tidied.get(memory.ref) ?? memory.content,
-            }));
-          const reported = new Set<string>();
-          for (const [ref, content] of tidied) {
-            for (const other of after) {
-              if (other.ref === ref || other.content !== content) continue;
-              const pair = [ref, other.ref].sort().join(' ');
-              if (reported.has(pair)) continue;
-              reported.add(pair);
-              problems.push({
-                code: 'duplicate',
-                ref: formatRef(ref),
-                other: formatRef(other.ref),
-              });
-            }
-          }
-          const mismatches = [
-            ...(digest.ok ? dateMismatches(digest.content) : []),
-            ...[...tidied.values()].flatMap((content) => dateMismatches(content)),
-          ];
-          if (mismatches.length > 0) problems.push({ code: 'date-mismatch', mismatches });
-          if (problems.length > 0 || !digest.ok) return { ok: false, problems };
-
-          // 和现在一样的不算改动
-          const digestChanged = digest.content !== snapshot.digest?.content;
-          const changed = [...tidied].filter(
-            ([ref, content]) => byRef.get(ref)!.content !== content,
-          );
-          if (!digestChanged && changed.length === 0 && deletes.size === 0) {
-            return { ok: true, changes: { digest: false, updated: 0, deleted: 0 } };
-          }
-          const result = await storage.mergeMemories({
-            conversationId,
-            ...(digestChanged ? { digest: digest.content } : {}),
-            updates: changed.map(([ref, content]) => ({ ref, content })),
-            deletes: [...deletes],
-            expected: {
-              memories: [...touched].map((ref) => known.get(ref)!),
-              digest: snapshot.digest,
-            },
-            by: 'merge',
-            at: now().toISOString(),
-          });
-          if ('conflict' in result) {
-            logger.info(
-              { conversationId, by: 'merge', replyId: run.replyId },
-              'memory.merge_conflict',
-            );
-            return { ok: false, conflict: true };
-          }
-          const { merged } = result;
-          const changes = {
-            digest: merged.digest !== undefined,
-            updated: merged.updated.length,
-            deleted: merged.deleted.length,
-          };
-          logger.info(
-            { conversationId, by: 'merge', replyId: run.replyId, ...changes },
-            'memory.merged',
-          );
-          // 换成写了以后的快照：同一次合并里再交时照它核对
-          const updatedByRef = new Map(merged.updated.map((memory) => [memory.ref, memory]));
-          const digestNow = merged.digest ?? snapshot.digest;
-          snapshots.set(conversationId, {
-            share,
-            ...(digestNow ? { digest: digestNow } : {}),
-            memories: snapshot.memories
-              .filter((memory) => !deletes.has(memory.ref))
-              .map((memory) => updatedByRef.get(memory.ref) ?? memory),
-          });
-          return { ok: true, changes };
+          const outcome = await submitOnce(conversationId, input, snapshot, share);
+          if (tidy) last = { step, outcome };
+          return outcome;
         }),
+    };
+
+    /** 交一次改动，排到时做：snapshot 是这次合并当前的快照，写成以后换掉；share 是此刻用的是哪一份 */
+    async function submitOnce(
+      conversationId: string,
+      input: MergeInput,
+      snapshot: MergeSnapshot & { share: number | undefined },
+      share: number | undefined,
+    ): Promise<MergeOutcome> {
+      const known = new Map(snapshot.memories.map((memory) => [memory.ref, memory]));
+      // 编号：认得出、快照里有的才算；重复的更新以后一个为准，重复的删除算一个
+      const updates = new Map<string, string>();
+      const updateLabels: string[] = [];
+      for (const item of input.update ?? []) {
+        const ref = parseRef(item.ref);
+        if (ref === undefined || !known.has(ref)) updateLabels.push(refLabel(item.ref));
+        else updates.set(ref, item.content);
+      }
+      const deletes = new Set<string>();
+      const deleteLabels: string[] = [];
+      for (const text of input.delete ?? []) {
+        const ref = parseRef(text);
+        if (ref === undefined || !known.has(ref)) deleteLabels.push(refLabel(text));
+        else deletes.add(ref);
+      }
+
+      // 先核对：要动的和往事从取快照以后没被别人改过、删了。期间几个会话的记忆合并过、撤销过，或者这个会话不再用
+      // 合并后的那份，也算冲突：往事是照另一份记忆写的
+      const current = await storage.listMemories(conversationId);
+      const currentDigest = await storage.memoryDigest(conversationId);
+      const byRef = new Map(current.map((memory) => [memory.ref, memory]));
+      const touched = new Set([...updates.keys(), ...deletes]);
+      if (
+        share !== snapshot.share ||
+        (tidy && !tidy.current(share)) ||
+        !sameMemory(currentDigest, snapshot.digest) ||
+        [...touched].some((ref) => !sameMemory(byRef.get(ref), known.get(ref)))
+      ) {
+        return conflict(conversationId);
+      }
+
+      // 再检查：不合格的全部列出
+      const problems: MergeProblem[] = [];
+      // 往事的新全文；没有填写时往事不动。原来没有往事时，整理的不能凭空写一段，留空的（有的模型填空字符串）算没有填写
+      let digest: string | undefined;
+      if (!tidy || input.digest !== undefined) {
+        const written = tidyContent(input.digest ?? '', digestLimits.maxChars);
+        const tooLong = !written.ok && written.problem.code === 'too-long';
+        if (tidy && !snapshot.digest) {
+          if (written.ok || tooLong) problems.push({ code: 'digest-none' });
+        } else if (written.ok) {
+          digest = written.content;
+          const after = charCount(digest);
+          const parts = digestParagraphs(snapshot.digest).map(charCount);
+          const before = parts.reduce((total, chars) => total + chars, 0);
+          const longest = Math.min(Math.max(...parts), digestLimits.maxChars);
+          if (tidy && after * tidyLimits.digestPart < longest) {
+            problems.push({ code: 'digest-shortened', before, after });
+          }
+        } else if (written.problem.code === 'too-long') {
+          problems.push({ code: 'digest-too-long', chars: written.problem.chars });
+        } else problems.push({ code: 'digest-empty' });
+      }
+      const missing = [...new Set([...updateLabels, ...deleteLabels])];
+      if (missing.length > 0) problems.push({ code: 'missing', refs: missing });
+      if (tidy && deletes.size > 0) {
+        const counts = { before: current.length, after: current.length - deletes.size };
+        // 整理期间别处新增的不算剩下的：她看到的全删了，一样不对
+        if (!current.some(({ ref }) => known.has(ref) && !deletes.has(ref))) {
+          problems.push({ code: 'none-left', ...counts });
+        } else if (
+          deletes.size > tidyLimits.deletes &&
+          deletes.size * tidyLimits.deletesPart > current.length
+        ) {
+          problems.push({ code: 'too-many-deletes', ...counts });
+        }
+      }
+      for (const ref of updates.keys()) {
+        if (deletes.has(ref)) problems.push({ code: 'both', ref: formatRef(ref) });
+      }
+      const tidied = new Map<string, string>();
+      for (const [ref, text] of updates) {
+        if (deletes.has(ref)) continue;
+        const written = tidyContent(text);
+        if (written.ok) {
+          tidied.set(ref, written.content);
+          const after = charCount(written.content);
+          const before = charCount(known.get(ref)!.content);
+          if (tidy && after * tidyLimits.contentPart < before) {
+            problems.push({ code: 'shortened', ref: formatRef(ref), before, after });
+          }
+        } else if (written.problem.code === 'too-long') {
+          problems.push({
+            code: 'too-long',
+            ref: formatRef(ref),
+            chars: written.problem.chars,
+          });
+        } else {
+          problems.push({ code: 'empty', ref: formatRef(ref) });
+          continue;
+        }
+        // 原来写着的第一个 uid（这条讲的那个人）更新后要还在：删事件片段时她曾把开头的「名字（uid …）：」一起删掉，
+        // 记忆就不知道是谁的了。后面别人的 uid 不查：事件片段里提到的人（「11-21 和 Bob（uid 2）去了杭州」）删了是对的
+        const [subject] = uidsIn(known.get(ref)!.content);
+        if (subject !== undefined && !uidsIn(text).includes(subject)) {
+          problems.push({ code: 'uid-missing', ref: formatRef(ref), uid: subject });
+        }
+      }
+      // 内容相同：和写完以后还在的别的记忆比（没更新的用此刻的内容，更新的用更新后的），每一对只报一次
+      const after = current
+        .filter((memory) => !deletes.has(memory.ref))
+        .map((memory) => ({
+          ref: memory.ref,
+          content: tidied.get(memory.ref) ?? memory.content,
+        }));
+      const reported = new Set<string>();
+      for (const [ref, content] of tidied) {
+        for (const other of after) {
+          if (other.ref === ref || other.content !== content) continue;
+          const pair = [ref, other.ref].sort().join(' ');
+          if (reported.has(pair)) continue;
+          reported.add(pair);
+          problems.push({
+            code: 'duplicate',
+            ref: formatRef(ref),
+            other: formatRef(other.ref),
+          });
+        }
+      }
+      const mismatches = [
+        ...(digest === undefined ? [] : dateMismatches(digest)),
+        ...[...tidied.values()].flatMap((content) => dateMismatches(content)),
+      ];
+      if (mismatches.length > 0) problems.push({ code: 'date-mismatch', mismatches });
+      if (problems.length > 0) {
+        for (const { code, before, after } of tidyStops(problems)) {
+          logger.warn(
+            { conversationId, ...logged, reason: code, before, after },
+            'memory.merge_refused',
+          );
+        }
+        return { ok: false, problems };
+      }
+
+      // 和现在一样的不算改动
+      const digestChanged = digest !== undefined && digest !== snapshot.digest?.content;
+      const changed = [...tidied].filter(([ref, content]) => byRef.get(ref)!.content !== content);
+      if (!digestChanged && changed.length === 0 && deletes.size === 0) {
+        if (tidy && !(await storage.finishMemoryTidy(tidy.join, now().toISOString()))) {
+          return conflict(conversationId);
+        }
+        return { ok: true, changes: { digest: false, updated: 0, deleted: 0 } };
+      }
+      const result = await storage.mergeMemories({
+        conversationId,
+        ...(digestChanged ? { digest } : {}),
+        updates: changed.map(([ref, content]) => ({ ref, content })),
+        deletes: [...deletes],
+        expected: {
+          memories: [...touched].map((ref) => known.get(ref)!),
+          digest: snapshot.digest,
+        },
+        by,
+        at: now().toISOString(),
+        ...(tidy ? { tidy: tidy.join } : {}),
+      });
+      if ('conflict' in result) return conflict(conversationId);
+      const { merged } = result;
+      const changes = {
+        digest: merged.digest !== undefined,
+        updated: merged.updated.length,
+        deleted: merged.deleted.length,
+      };
+      logger.info({ conversationId, ...logged, ...changes }, 'memory.merged');
+      // 换成写了以后的快照：同一次合并里再交时照它核对
+      const updatedByRef = new Map(merged.updated.map((memory) => [memory.ref, memory]));
+      const digestNow = merged.digest ?? snapshot.digest;
+      snapshots.set(conversationId, {
+        share,
+        ...(digestNow ? { digest: digestNow } : {}),
+        memories: snapshot.memories
+          .filter((memory) => !deletes.has(memory.ref))
+          .map((memory) => updatedByRef.get(memory.ref) ?? memory),
+      });
+      return { ok: true, changes };
+    }
+  }
+
+  function tidier({ join, ...run }: Parameters<MemoryService['tidy']>[0]): MemoryTidier {
+    const before = ownerId(owner());
+    const current = (share: number | undefined) => share === join && ownerId(owner()) === before;
+    return {
+      ...merger(run, { join, current }),
+      current: (conversationId) => queue.run(conversationId, async (share) => current(share)),
+      finish: (conversationId) =>
+        queue.run(
+          conversationId,
+          async (share) =>
+            current(share) && (await storage.finishMemoryTidy(join, now().toISOString())),
+        ),
     };
   }
 
@@ -784,7 +902,8 @@ export function createMemoryService({
     assistant: (reply) => editor('assistant', reply).edits,
     curate: (run) => editor('curate', run).edits,
     plugin: (name) => ({ add: editor(`plugin:${name}`).edits.add }),
-    merge: merger,
+    merge: (run) => merger(run),
+    tidy: tidier,
     panel,
     shared,
   };

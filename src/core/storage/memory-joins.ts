@@ -9,6 +9,7 @@ import type {
   MemoryJoinConversation,
   MemoryJoinCounts,
   MemoryJoinUndo,
+  MemoryTidy,
   StorageOptions,
 } from './types.js';
 
@@ -177,6 +178,24 @@ export function memoryJoins(
      WHERE join_id IN (SELECT id FROM memory_joins WHERE ${outdated})`,
   );
   const forgetOriginals = db.prepare(`UPDATE memory_joins SET has_originals = 0 WHERE ${outdated}`);
+
+  // 合并以后的整理（见 MemoryTidy），记在那一次合并名下：开始、做完都要它仍是最近一次没撤销的
+  const isLatest = 'id = (SELECT MAX(id) FROM memory_joins WHERE undone_at IS NULL)';
+  const untidied = db.prepare(
+    `SELECT id, tidy_attempts, (SELECT COUNT(*) FROM memories WHERE shared = 1) AS memories
+     FROM memory_joins WHERE ${isLatest} AND tidied_at IS NULL`,
+  );
+  const startTidy = db.prepare(
+    `UPDATE memory_joins SET tidy_attempts = tidy_attempts + 1
+     WHERE id = ? AND ${isLatest} AND tidied_at IS NULL`,
+  );
+  const cancelTidy = db.prepare(
+    `UPDATE memory_joins SET tidy_attempts = tidy_attempts - 1
+     WHERE id = ? AND tidy_attempts > 0`,
+  );
+  const finishTidy = db.prepare(
+    `UPDATE memory_joins SET tidied_at = :at WHERE id = :join AND ${isLatest}`,
+  );
 
   const conversationOf = (row: Row) => ({
     id: String(row.id),
@@ -439,5 +458,25 @@ export function memoryJoins(
       deleteOriginals.run({ before });
       forgetOriginals.run({ before });
     },
+
+    pendingTidy(): MemoryTidy | undefined {
+      const row = untidied.get();
+      return (
+        row && {
+          join: Number(row.id),
+          attempts: Number(row.tidy_attempts),
+          memories: Number(row.memories),
+        }
+      );
+    },
+
+    startTidy: (join: number): boolean => Number(startTidy.run(join).changes) === 1,
+
+    cancelTidy(join: number): void {
+      cancelTidy.run(join);
+    },
+
+    finishTidy: (join: number, at: string): boolean =>
+      Number(finishTidy.run({ join, at }).changes) === 1,
   };
 }

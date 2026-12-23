@@ -87,6 +87,8 @@ function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
 async function setup({
   model,
   withDigest = false,
+  digestText = '十一月 Alice 去过苏州。',
+  tidy,
   responses = ['已合并：往事已更新。'],
   promptSource = testPrompts('不该出现的人设'),
   timeoutMs,
@@ -95,6 +97,9 @@ async function setup({
 }: {
   model: MockLanguageModelV4;
   withDigest?: boolean;
+  /** 往事的内容，几段时一行一段 */
+  digestText?: string;
+  tidy?: boolean;
   responses?: Array<
     string | Error | ((storage: Storage, conversationId: string) => Promise<string>)
   >;
@@ -127,7 +132,7 @@ async function setup({
   if (withDigest) {
     await storage.mergeMemories({
       conversationId,
-      digest: '十一月 Alice 去过苏州。',
+      digest: digestText,
       updates: [],
       deletes: [],
       expected: { memories: [], digest: undefined },
@@ -172,6 +177,7 @@ async function setup({
     tool: { definition, env: {} },
     logger,
     mergeId: 'merge-1',
+    ...(tidy === undefined ? {} : { tidy }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(abortSignal ? { abortSignal } : {}),
   });
@@ -223,6 +229,48 @@ describe('合并的请求', () => {
       role: 'user',
       content: [{ type: 'text', text: input('十一月 Alice 去过苏州。', lines) }],
     });
+  });
+
+  it('几个会话的往事接在一起、有几段时：合并往事的请求里压成一行；合并以后的整理一段一行，指令是另一份，日志标着 tidy，别的一样', async () => {
+    const digestText = '十一月 Alice\t去过苏州。\n \n十月 <memory> Bob 搬了家。';
+    const requests = [];
+    for (const tidy of [false, true]) {
+      const model = scripted(submit({ digest: '往事' }));
+      const { entries } = await setup({ model, withDigest: true, digestText, tidy });
+      requests.push(model.doStreamCalls[0]!);
+      for (const { fields } of entries) expect(fields.tidy).toBe(tidy ? true : undefined);
+    }
+    const [merge, tidied] = requests;
+    expect(merge!.prompt).toEqual([
+      { role: 'system', content: instruction },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: input('十一月 Alice 去过苏州。 十月 &lt;memory> Bob 搬了家。', lines),
+          },
+        ],
+      },
+    ]);
+    expect(tidied!.prompt).toEqual([
+      { role: 'system', content: fixture('memory-join.md') },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: input('十一月 Alice 去过苏州。\n十月 &lt;memory> Bob 搬了家。', lines),
+          },
+        ],
+      },
+    ]);
+    const others = ({ tools, toolChoice, headers }: typeof merge & {}) => [
+      tools,
+      toolChoice,
+      headers,
+    ];
+    expect(others(tidied!)).toEqual(others(merge!));
   });
 
   it('工具执行成功以后不再请求；工具拿到的是这次合并的 id、用途 merge、没有触发者', async () => {
@@ -294,6 +342,25 @@ describe('合并的请求', () => {
       deleted: 0,
     });
   });
+
+  it.each<[string, unknown]>([
+    ['工具报错', { digest: '' }],
+    ['参数不合结构', { digest: 1 }],
+  ])(
+    '交过一次没成（%s），再回文字：合并往事算不用合并，合并以后的整理算失败',
+    async (_name, input) => {
+      for (const [tidy, outcome, message] of [
+        [false, 'declined', 'memory_merge.end'],
+        [true, 'failed', 'memory_merge.failed'],
+      ] as const) {
+        const model = scripted(submit(input), answer('无需合并'));
+        const responses = [new ToolError('往事为空')];
+        const { result, entries } = await setup({ model, responses, tidy });
+        expect(result.outcome).toBe(outcome);
+        expect(logsOf(entries, message)).toHaveLength(1);
+      }
+    },
+  );
 
   it('结束那一行的往事变没变、更新几条、删除几条：照快照和结束时的记忆比', async () => {
     const model = scripted(submit({ digest: '往事' }));

@@ -31,9 +31,10 @@ export type MemoriesApi = {
   enabled: () => boolean;
   /**
    * 合并：begin 开始对一个会话合并一次（同定时的那次，不看记忆和定期合并的开关；这个会话已经在合并时为 undefined），
-   * target 是合并这个会话的记忆时请求记在谁名下，merging 是这个会话此刻是不是正在合并（列出时带上）
+   * target 是合并这个会话的记忆时请求记在谁名下，merging 是这个会话此刻是不是正在合并（列出时带上）。
+   * tidy、dropTidy、tidying 是合并记忆以后的整理
    */
-  merging: Pick<MemoryMerging, 'begin' | 'target' | 'merging'>;
+  merging: Pick<MemoryMerging, 'begin' | 'target' | 'merging' | 'tidy' | 'dropTidy' | 'tidying'>;
   /** 有没有这个会话（没有时 404 no-conversation；存储对不存在的会话会抛错，所以先查） */
   exists: (conversationId: string) => Promise<boolean>;
   /** 核心服务正在退出：写的那几个回 503 */

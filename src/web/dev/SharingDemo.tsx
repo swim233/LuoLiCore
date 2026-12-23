@@ -1,6 +1,6 @@
 import { showSharing } from './mock-sharing';
 
-/* 演示控制里「合并记忆」的三个状态（ADR-0042）。别的状态在模拟设置里改所有者、再点合并走得到 */
+/* 演示控制里「合并记忆」的四个状态（ADR-0042）。别的状态在模拟设置里改所有者、再点合并走得到 */
 export function SharingDemo() {
   return (
     <section>
@@ -14,6 +14,15 @@ export function SharingDemo() {
           onClick={() => void showSharing('joined')}
         >
           已合并
+        </button>
+        <button
+          className="dbtn"
+          type="button"
+          data-act="sharing-tidying"
+          title="合并了，正在整理重复的记忆：停在这里不自己结束"
+          onClick={() => void showSharing('tidying')}
+        >
+          正在整理
         </button>
         <button
           className="dbtn"

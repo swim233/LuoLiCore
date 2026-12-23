@@ -802,7 +802,7 @@ export async function testService({
       },
     });
   }
-  // 合并往事（面板手动合并的接口用）：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
+  // 合并往事（面板手动合并的接口用）、合并记忆以后的整理：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
   // 「现在」同记忆的服务。没给模型时合并以失败结束
   const mergeModel = models ?? (model ? () => model : undefined);
   const merging = createMemoryMerging({
@@ -824,6 +824,7 @@ export async function testService({
     logger,
     notify: mergeNotifier(events),
     now: clock ? () => clock.now() : (now ?? (() => new Date())),
+    enabled: () => settings?.current.values().LUOLI_MEMORY ?? true,
   });
   // 核心服务正在退出（PATCH /api/settings 回 503）：测试里用 closing() 拨
   let leaving = false;

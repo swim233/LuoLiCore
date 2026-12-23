@@ -178,6 +178,11 @@ export function observeStorage(
       if (left.length > 0) notify({ type: 'memory-sharing' });
       return left;
     },
+    // 合并以后的整理：改了记忆的由 mergeMemories 通知，开始、结束由做的那边另推（见 memories/merge.ts）
+    pendingMemoryTidy: () => storage.pendingMemoryTidy(),
+    startMemoryTidy: (join) => storage.startMemoryTidy(join),
+    cancelMemoryTidy: (join) => storage.cancelMemoryTidy(join),
+    finishMemoryTidy: (join, at) => storage.finishMemoryTidy(join, at),
     lastScheduledMerge: () => storage.lastScheduledMerge(),
     setLastScheduledMerge: (at) => storage.setLastScheduledMerge(at),
     // 图片的描述：所有会话共用，不属于哪个会话，不通知（面板要看时再加）

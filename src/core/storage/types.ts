@@ -562,6 +562,11 @@ export type MemoryMerge = {
   expected: { memories: readonly Memory[]; digest: Memory | undefined };
   by: MemoryActor;
   at?: string;
+  /**
+   * 合并以后的整理（见 MemoryTidy）写的时带上，是整理哪一次合并。这个会话用的已经不是那一次的那份时算对不上；写成时在同一个
+   * 事务里记下整理做完了
+   */
+  tidy?: number;
 };
 
 /**
@@ -633,6 +638,19 @@ export type MemoryJoin = MemoryJoinCounts & {
   owner?: string;
   /** 撤销的时间；没有撤销过时没有 */
   undoneAt?: string;
+};
+
+/**
+ * 几个会话的记忆合并以后，请求一次模型整理重复的（ADR-0042），每一次合并各整理一次，记在那一次名下。这里是最近一次
+ * 没撤销的合并还没整理完的样子
+ */
+export type MemoryTidy = {
+  /** 哪一次合并，见 MemoryJoin 的 id */
+  join: number;
+  /** 试过几次，正在试的也算 */
+  attempts: number;
+  /** 合并后的那份此刻有几条，往事也算 */
+  memories: number;
 };
 
 /** 撤销一次合并的结果；不成时什么都没动：none 是没有没撤过的合并，expired 是太久了，原样已经清掉或者早于 since */
@@ -847,6 +865,17 @@ export type Storage = {
    * 那份不动
    */
   leaveSharedMemory(): Promise<string[]>;
+  /** 最近一次没撤销的合并还没整理完时（见 MemoryTidy）；整理完了、没有合并着时为 undefined */
+  pendingMemoryTidy(): Promise<MemoryTidy | undefined>;
+  /**
+   * 开始整理这一次合并，请求模型之前记：试过的次数加一。先记，做到一半被强行结束的也算试过一次，不会一启动就崩、没完没了地
+   * 请求。已经整理完、撤销了、又合并过时不记，返回 false
+   */
+  startMemoryTidy(join: number): Promise<boolean>;
+  /** 这一次不算试过（被退出中止、整理期间撤销了等）：次数减回去 */
+  cancelMemoryTidy(join: number): Promise<void>;
+  /** 这一次合并整理完了，没有要改的（有改动时由 mergeMemories 一起记）。撤销了、又合并过时不记，返回 false */
+  finishMemoryTidy(join: number, at?: string): Promise<boolean>;
   /** 上一次定时合并往事开始的时间（ISO，UTC）；从没做过时为 undefined */
   lastScheduledMerge(): Promise<string | undefined>;
   /** 记下这一次定时合并往事开始的时间。时间不合法时抛错 */

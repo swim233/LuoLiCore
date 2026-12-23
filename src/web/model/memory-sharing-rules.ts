@@ -47,6 +47,19 @@ export const mergedDesc = (status: Status): string =>
     ? `${placesText(status)} 会话使用同一份记忆，合并于 ${mergedAtText(status.joined.at)}。`
     : '';
 
+/** 合并以后正在整理重复的时，「合并记忆」那一行的说明换成这一句 */
+export const TIDYING_DESC = '正在整理重复的记忆，其间可照常使用。';
+
+/**
+ * 确认框是照 before 问的，现在是 after：要不要关框、请用户重新确认。看合并的是哪一次、能撤哪一次、所有者和他的私聊
+ * 在不在其中、能不能合并；只是整理开始、结束了，或者名称变了，不算
+ */
+export function sharingChanged(before: Status, after: Status): boolean {
+  const key = (s: Status) =>
+    JSON.stringify([s.joined?.at, s.joined?.undo?.id, s.owner?.userId, s.owner?.joined, s.blocked]);
+  return key(before) !== key(after);
+}
+
 /** 「合并私聊的记忆」这一行要不要出：合并着，填了 owner，而他的私聊不在用合并后的那份 */
 export const needsPrivate = (status: Status): boolean =>
   !!status.joined && !!status.owner && !status.owner.joined;
@@ -85,7 +98,7 @@ export function joinNotes(p: MemorySharingPreview): string[] {
       ? [`另附 ${p.fromGroups.groups} 个群聊中与你有关的 ${p.fromGroups.memories} 条。`]
       : []),
     ...(noChat ? [`所有者（用户 id ${p.owner!.userId}）尚无私聊，建立后将使用合并后的记忆。`] : []),
-    `${hasPrivate ? '请确认以上私聊为你本人。' : ''}原有记忆保留 30 天，其间可撤销。`,
+    `${hasPrivate ? '请确认以上私聊为你本人。' : ''}合并后将整理一次意思重复的内容；原有记忆保留 30 天，其间可撤销。`,
   ];
 }
 

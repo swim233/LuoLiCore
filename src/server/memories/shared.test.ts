@@ -584,7 +584,12 @@ describe('并往事', () => {
     const editor = s.service.merge({ replyId: 'm1' });
     const { memories } = await editor.snapshot(own);
     const { ref } = memories.find((memory) => memory.content === content)!;
-    return { ...s, a, own, submit: () => editor.submit(own, { digest: '往事', delete: [ref] }) };
+    return {
+      ...s,
+      a,
+      own,
+      submit: () => editor.submit(own, { digest: '往事', delete: [ref] }, []),
+    };
   }
 
   it('请求期间撤销了合并：算冲突，整次不写，照全部会话写的往事不会落进私聊', async () => {
@@ -614,7 +619,7 @@ describe('并往事', () => {
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
-/** 每次请求都回「无需合并」；gate 时先等它放行 */
+/** 每次请求都回「无需合并」；gate 时先等它放行，或者被中止 */
 function decliningModel(gate?: Promise<void>): MockLanguageModelV4 {
   const chunks: StreamPart[] = [
     { type: 'text-start', id: 't' },
@@ -630,8 +635,13 @@ function decliningModel(gate?: Promise<void>): MockLanguageModelV4 {
     },
   ];
   return new MockLanguageModelV4({
-    doStream: async () => {
-      await gate;
+    doStream: async ({ abortSignal }) => {
+      if (gate) {
+        await new Promise<void>((resolve, reject) => {
+          void gate.then(resolve);
+          abortSignal?.addEventListener('abort', () => reject(abortSignal.reason as Error));
+        });
+      }
       return { stream: simulateReadableStream({ chunks }) };
     },
   });
@@ -770,8 +780,9 @@ describe('推给面板', () => {
 describe('接口', () => {
   const url = '/memory-sharing';
 
-  it('看状态、先算、合并、撤销；别的标签页各收到一个事件；没有要合并的、没有能撤销的、对不上的给代号', async () => {
-    const s = await serviceSetup();
+  it('看状态、先算、合并、撤销；别的标签页各收到一个事件，合并以后的整理开始、结束也是；没有要合并的、没有能撤销的、对不上的给代号', async () => {
+    // 整理一直没有结束，撤销时才中止
+    const s = await serviceSetup(decliningModel(new Promise(() => {})));
     const own = await s.chat(alice);
     await s.seed(s.a, '网页上说的');
     await s.seed(own, '私聊里说的');
@@ -801,7 +812,12 @@ describe('接口', () => {
     const joined = await s.call<MemorySharingResponse>('POST', `${url}/join`, confirmed);
     expect(joined).toMatchObject({
       status: 200,
-      body: { joined: { at: t0 }, owner: { ...owner, joined: true }, blocked: 'joined' },
+      body: {
+        joined: { at: t0 },
+        owner: { ...owner, joined: true },
+        blocked: 'joined',
+        tidying: true,
+      },
     });
     expect((await s.call('GET', url)).body).toEqual(joined.body);
     const listed = await s.call<MemoriesResponse>('GET', `/conversations/${s.b}/memories`);
@@ -832,10 +848,31 @@ describe('接口', () => {
       status: 409,
       body: { code: 'none' },
     });
-    expect(await s.events()).toEqual([
-      ['memory_sharing', {}],
-      ['memory_sharing', {}],
-    ]);
+    expect(await s.events()).toEqual(Array(4).fill(['memory_sharing', {}]));
+  });
+
+  it('合并以后马上整理：做完以前状态里标着，用同一份的会话都在合并、不能再开始；做完推一个事件', async () => {
+    let open!: () => void;
+    const s = await serviceSetup(decliningModel(new Promise<void>((resolve) => (open = resolve))));
+    await s.seed(s.a, '网页上说的');
+    await s.seed(s.b, 'CLI 里说的');
+    await s.events();
+    const list = `/conversations/${s.b}/memories`;
+
+    await s.call('POST', `${url}/join`, { owner: alice });
+    expect((await s.call<MemoriesResponse>('GET', list)).body.merging).toBe(true);
+    expect(await s.call('POST', `${list}/merge`, {})).toMatchObject({
+      status: 409,
+      body: { code: 'merging' },
+    });
+    expect(await s.events()).toHaveLength(2);
+
+    open();
+    while (s.service.merging.tidying()) await new Promise((r) => setTimeout(r, 5));
+    expect((await s.call('GET', url)).body).not.toHaveProperty('tidying');
+    expect((await s.call('GET', list)).body).not.toHaveProperty('merging');
+    expect(await s.events()).toEqual([['memory_sharing', {}]]);
+    expect(await s.storage.pendingMemoryTidy()).toBeUndefined();
   });
 
   it('总开关关着时不能合并，合并过的照常看、照常撤销；正在退出时合并、撤销都是 503，看照常', async () => {

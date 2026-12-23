@@ -704,6 +704,82 @@ describe('撤销', () => {
   });
 });
 
+describe('合并以后的整理', () => {
+  it('试过几次、做没做完各记在自己那一次合并名下：不是最近一次没撤销的，开始、做完、写都不成，什么都不变', async () => {
+    const s = setup();
+    const a = await s.web();
+    const [first, second] = await s.add(a, '一', '二');
+    const write = async (tidy: number) =>
+      s.storage.mergeMemories({
+        conversationId: a,
+        updates: [],
+        deletes: [second!.ref],
+        expected: { memories: await s.storage.listMemories(a), digest: undefined },
+        by: 'merge',
+        tidy,
+      });
+    const pending = () => s.storage.pendingMemoryTidy();
+    expect(await pending()).toBeUndefined();
+    await s.join();
+    expect(await pending()).toEqual({ join: 1, attempts: 0, memories: 2 });
+
+    // 第 1 次：试了两次，一次不算
+    expect(await s.storage.startMemoryTidy(1)).toBe(true);
+    expect(await s.storage.startMemoryTidy(1)).toBe(true);
+    await s.storage.cancelMemoryTidy(1);
+    await s.undo();
+    expect(await pending()).toBeUndefined();
+    await s.join();
+
+    const before = await s.all(a);
+    expect(await write(1)).toEqual({ conflict: true });
+    expect(await s.storage.startMemoryTidy(1)).toBe(false);
+    expect(await s.storage.finishMemoryTidy(1)).toBe(false);
+    await s.storage.cancelMemoryTidy(1);
+    expect(await s.all(a)).toEqual(before);
+    expect(await pending()).toEqual({ join: 2, attempts: 0, memories: 2 });
+
+    // 第 2 次：写成了，一起记下做完；之后的次数不再动
+    await s.storage.startMemoryTidy(2);
+    expect(await write(2)).toMatchObject({ merged: { deleted: [{ content: '二' }] } });
+    expect((await s.all(a)).memories.map(({ ref }) => ref)).toEqual([first!.ref]);
+    expect(await pending()).toBeUndefined();
+    expect(await s.storage.startMemoryTidy(2)).toBe(false);
+
+    // 又合并了一次（加上私聊）：第 3 次重新算；撤掉它，第 2 次仍是做完的
+    await s.chat('alice');
+    s.owner.now = 'bob';
+    await s.storage.leaveSharedMemory();
+    await s.join();
+    expect(await pending()).toMatchObject({ join: 3, attempts: 0 });
+    await s.undo();
+    expect(await pending()).toBeUndefined();
+  });
+
+  it('不再用合并后的那份的会话，写不进去', async () => {
+    const s = setup();
+    const own = await s.chat('alice');
+    await s.add(own, '一');
+    await s.join();
+    s.owner.now = 'bob';
+    await s.storage.leaveSharedMemory();
+    await s.add(own, '自己的');
+    const merge = {
+      conversationId: own,
+      digest: '写错地方的往事',
+      updates: [],
+      deletes: [],
+      expected: { memories: [], digest: undefined },
+      by: 'merge',
+    } as const;
+    expect(await s.storage.mergeMemories({ ...merge, tidy: 1 })).toEqual({ conflict: true });
+    expect(await s.all(own)).toMatchObject({
+      memories: [{ content: '自己的' }],
+      digest: undefined,
+    });
+  });
+});
+
 describe('owner 变了', () => {
   it('原来的私聊改用自己的，从空的开始，合并后的不动；换回来不自动加入；撤销以后原来的记忆回来，这期间自己新增的也在', async () => {
     const s = setup();

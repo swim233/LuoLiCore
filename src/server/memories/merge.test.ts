@@ -4,17 +4,20 @@ import { dirname, join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
+  createMemoryStorage,
   MemoryMergeConflict,
   silentLogger,
   ToolError,
   type Storage,
   type ToolContext,
+  type ToolDefinition,
 } from '../../core/index.js';
 import { parseServerConfig } from '../config.js';
 import { readSettingsFile } from '../settings/file.js';
 import type { Settings } from '../settings/settings.js';
-import { fakeClock, recordingLogger, testService, testStorage } from '../test-kit.js';
+import { fakeClock, recordingLogger, testRefs, testService, testStorage } from '../test-kit.js';
 import type {
   ConversationResponse,
   MemoriesResponse,
@@ -29,7 +32,7 @@ import type {
   MemoryUndoResponse,
 } from '../types.js';
 import { startMemoryMergeSchedule, type MemoryMerging } from './merge.js';
-import { createMergeTool } from './merge-tool.js';
+import { createMergeTool, mergeDescriptions, tidyDescriptions } from './merge-tool.js';
 import { createMemoryService } from './service.js';
 import { createMemoryTools } from './tools.js';
 
@@ -65,7 +68,7 @@ const hour = 60 * minute;
  * 回结果的文字或 { error }（不合格），冲突时回 'conflict'
  */
 async function serviceSetup() {
-  const storage = testStorage();
+  const storage = createMemoryStorage({ newRef: testRefs(), sharesMemory: () => true });
   const { logger, entries } = recordingLogger();
   const clock = fakeClock(t0);
   const service = createMemoryService({ storage, logger, now: () => clock.now() });
@@ -89,8 +92,12 @@ async function serviceSetup() {
   async function merge() {
     const editor = service.merge({ replyId: 'm1' });
     await editor.snapshot(conversationId);
-    const tool = createMergeTool((input) => editor.submit(conversationId, input));
-    return async (input: unknown): Promise<string | { error: string } | 'conflict'> => {
+    const tool = createMergeTool((input, step) => editor.submit(conversationId, input, step));
+    return submitting(tool);
+  }
+  const submitting =
+    (tool: ToolDefinition) =>
+    async (input: unknown): Promise<string | { error: string } | 'conflict'> => {
       try {
         return (await tool.execute(tool.input.parse(input), ctx)) as string;
       } catch (error) {
@@ -99,6 +106,14 @@ async function serviceSetup() {
         throw error;
       }
     };
+  /** 开始一次合并以后的整理，同 merge；会话要在用合并后的那份 */
+  async function tidy() {
+    const join = (await storage.sharedMemoryJoin(conversationId))!;
+    const editor = service.tidy({ replyId: 'm1', join });
+    await editor.snapshot(conversationId);
+    return submitting(
+      createMergeTool((input, step) => editor.submit(conversationId, input, step), { tidy: true }),
+    );
   }
   /** 存储里此刻的样子：普通记忆、往事、留底 */
   const state = async () => ({
@@ -106,7 +121,7 @@ async function serviceSetup() {
     digest: await storage.memoryDigest(conversationId),
     backups: await storage.listMemoryBackups(conversationId),
   });
-  return { storage, service, conversationId, merge, state, clock, entries, ctx };
+  return { storage, service, conversationId, merge, tidy, state, clock, entries, ctx };
 }
 
 const head = '未执行任何改动：';
@@ -241,6 +256,74 @@ describe('merge_memories：不合格的', () => {
   });
 });
 
+describe('merge_memories：合并以后的整理', () => {
+  it('工具和三个参数的说明各用各的：合并往事一套，整理一套，没有一句相同', () => {
+    const texts = (options?: { tidy: boolean }) => {
+      const tool = createMergeTool(() => Promise.reject(new Error('不该执行')), options);
+      const { properties } = z.toJSONSchema(tool.input) as {
+        properties: Record<string, { description: string }>;
+      };
+      return {
+        tool: tool.description,
+        ...Object.fromEntries(
+          Object.entries(properties).map(([name, { description }]) => [name, description]),
+        ),
+      };
+    };
+    expect(texts()).toEqual(mergeDescriptions);
+    expect(texts({ tidy: true })).toEqual(tidyDescriptions);
+    for (const [name, text] of Object.entries(tidyDescriptions)) {
+      expect(text).not.toBe(mergeDescriptions[name as keyof typeof mergeDescriptions]);
+    }
+  });
+
+  it('没有往事时须留空，填了算不合格；编号不在时不说「此会话」；别的检查一样', async () => {
+    const s = await serviceSetup();
+    await s.service.shared.joinFirst();
+    const before = await s.state();
+    const submit = await s.tidy();
+    for (const digest of ['凭空写的往事', '字'.repeat(1501)]) {
+      expect(
+        await submit({
+          digest,
+          update: [{ ref: 'b00001', content: 'Alice 喜欢猫；2026-11-21（周六）去了杭州' }],
+          delete: ['ffffff'],
+        }),
+      ).toEqual({
+        error: [
+          head,
+          '- 没有往事，digest 须留空',
+          '- 没有记忆 #ffffff',
+          '- 记忆 #b00001 更新后缺少 uid 1，须照原文保留',
+        ].join('\n'),
+      });
+    }
+    expect(await s.state()).toEqual(before);
+    expect(await submit({ digest: ' ', delete: ['b00002'] })).toBe('已合并：删除 1 条记忆。');
+    expect((await s.state()).digest).toBeUndefined();
+  });
+
+  it('有往事时可以不填，往事不动；填了的不能是空的、不能超过 1500 字，整段换成新的', async () => {
+    const s = await serviceSetup();
+    await (
+      await s.merge()
+    )({ digest: '原来的往事' });
+    await s.service.shared.joinFirst();
+    const submit = await s.tidy();
+    expect(await submit({ digest: ' ' })).toEqual({ error: `${head}\n- 往事为空` });
+    expect(await submit({ digest: '字'.repeat(1501) })).toEqual({
+      error: `${head}\n- 往事超过 1500 字（当前 1501 字），请缩短`,
+    });
+    expect(await submit({ delete: ['b00002'] })).toBe('已合并：删除 1 条记忆。');
+    expect((await s.state()).digest).toMatchObject({ content: '原来的往事' });
+    // 一次整理只写一次
+    await expect(submit({ digest: '新的往事' })).rejects.toThrow('已经写成');
+    expect((await s.state()).digest).toMatchObject({ content: '原来的往事' });
+    expect(await (await s.tidy())({ digest: '新的往事' })).toBe('已合并：往事已更新。');
+    expect((await s.state()).digest).toMatchObject({ content: '新的往事' });
+  });
+});
+
 describe('merge_memories：写入', () => {
   it('往事新增、更新、删除一次写完：谁写的、谁改的是 merge；被改的、被删的进留底（merge）；推 memory 事件经包过的存储', async () => {
     const s = await serviceSetup();
@@ -344,7 +427,7 @@ describe('merge_memories：写入', () => {
     expect(await s.state()).toEqual(before);
   });
 
-  it('不受一次回复 10 条的限制', async () => {
+  it('不受一次回复 10 条的限制，也不受整理的那几道界线管：能删一大半，往事能写得短很多', async () => {
     const s = await serviceSetup();
     for (let index = 0; index < 12; index++) {
       await s.storage.addMemory({
@@ -355,9 +438,11 @@ describe('merge_memories：写入', () => {
       });
     }
     const refs = (await s.state()).memories.map((memory) => memory.ref).slice(3);
-    expect(await (await s.merge())({ digest: '往事', delete: refs })).toBe(
+    const submit = await s.merge();
+    expect(await submit({ digest: '字'.repeat(300), delete: refs })).toBe(
       '已合并：往事已更新，删除 12 条记忆。',
     );
+    expect(await submit({ digest: '往事' })).toBe('已合并：往事已更新。');
   });
 
   it('同一次合并里再交（先后、同时）：照前一次写完的样子核对，不算冲突', async () => {

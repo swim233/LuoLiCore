@@ -759,7 +759,7 @@ const backfill = (reason: 'startup' | 'switch') =>
 followCaptionSwitch(settings, () => backfill('switch'));
 // 合并往事：一个会话同时只有一次（定时的和面板的「合并往事」共用）。用回复所用的模型对象（同一个缓存），
 // 每次合并开始时取设置、读提示词；模型调用、工具调用记在那个会话下（经包过的存储，推给面板）。开始、结束推
-// merge_start、merge_end（面板据此显示「合并中…」）
+// merge_start、merge_end（面板据此显示「合并中…」）。合并后的那份的整理（ADR-0042）也在这里，开始、结束推 memory_sharing
 const memoryMerging = createMemoryMerging({
   storage: observed,
   service: memoryService,
@@ -768,6 +768,7 @@ const memoryMerging = createMemoryMerging({
   fileStore,
   logger,
   notify: mergeNotifier(events),
+  enabled: () => settings.values().LUOLI_MEMORY,
 });
 const toolsForReply = (platform?: string) => toolkit.toolbox().forReply(platform);
 const unavailableTools = history ? [] : historyToolNames;
@@ -1067,13 +1068,17 @@ void history?.reconcile();
 // 记忆的留底满 30 天清掉（ADR-0019）：现在清一次，之后每 24 小时清一次；开关关着时照样清
 const backupPruning = startBackupPruning({ storage, logger });
 
-// 定时合并往事：每天 04:00 一次；今天的 04:00 已过、今天还没做过时，启动以后补做一次（不挡启动）。到点时看
+// 几个会话的记忆合并以后还没整理过的，请求一次模型整理重复的（ADR-0042），在后台做，不等
+const tidied = memoryMerging.tidy().done;
+
+// 定时合并往事：每天 04:00 一次；今天的 04:00 已过、今天还没做过时，启动以后补做一次（不挡启动），排在上面的整理后面。到点时看
 // 记忆的总开关和定期合并的开关
 const mergeSchedule = startMemoryMergeSchedule({
   storage: observed,
   merging: memoryMerging,
   enabled: mergeEnabled(settings),
   logger,
+  after: tidied,
 });
 
 logger.info(

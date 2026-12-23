@@ -21,6 +21,7 @@ import {
 import type { SharingDialog } from '../../model/memory-sharing';
 import {
   NO_OWNER_NOTE,
+  TIDYING_DESC,
   joinNotes,
   joinTitle,
   joinedTotal,
@@ -138,7 +139,13 @@ function Rows({
         state={<span className="st-mark">已合并</span>}
         desc={
           <>
-            <Unbroken text={mergedDesc(status)} />
+            {/* 两句叠在一起只露一句：高按长的那句算，整理开始、结束时下面不跳动 */}
+            <span className="ms-swap">
+              <span data-off={status.tidying ? '' : undefined}>
+                <Unbroken text={mergedDesc(status)} />
+              </span>
+              <span data-off={status.tidying ? undefined : ''}>{TIDYING_DESC}</span>
+            </span>
             {joined.places.length > 0 && (
               <div className="ms-mini">
                 <PlacesTable places={joined.places} />

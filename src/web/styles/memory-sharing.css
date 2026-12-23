@@ -50,6 +50,15 @@
   color: var(--ll-fg-dim);
   font-size: var(--ll-text-xs);
 }
+.ms-swap {
+  display: grid;
+}
+.ms-swap > span {
+  grid-area: 1 / 1;
+}
+.ms-swap > [data-off] {
+  visibility: hidden;
+}
 /* 已合并那一行：状态字对在名称那一行，说明和小表占满整行 */
 .ms-onrow.ll-setrow[data-wide] > .ll-setrow-text {
   grid-column: 1 / -1;

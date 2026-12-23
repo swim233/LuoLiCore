@@ -1567,12 +1567,12 @@ export type SettingsKeptDeleteResponse = { kept: SettingsKept[] };
 // ─── 提示词（ADR-0016）────────────────────────────────────────────────────
 
 /**
- * 一个提示词：人设或三十个内置提示词之一。
+ * 一个提示词：人设或三十一个内置提示词之一。
  * id：人设是 persona，其余是文件名去掉 .md（message-format、image-caption-note、reply-caption-note、
  * reply-format-markdown-math、reply-format-markdown、reply-format-plain、conversation、prior-summary、cleared、
  * summary、summary-memory、summary-scope-idle、summary-scope-before、summary-scope-recent、tool-limit、memory、
  * memory-shared、memory-groups、memory-digest、memory-off、memory-curate、memory-curate-shared、memory-merge、
- * memory-merge-input、image-caption、sticker-caption、sticker-emoji、worker、worker-input、title）。
+ * memory-merge-input、memory-join、image-caption、sticker-caption、sticker-emoji、worker、worker-input、title）。
  * file：显示用的路径，内置的（含没设 LUOLI_PROMPT 时的人设）写 prompts/文件名，设了 LUOLI_PROMPT 的人设
  * 写绝对路径。text：现在生效的内容（去掉了首尾空白）。variables：必需的、可选的变量名（人设都是空的，
  * 不查变量）。modified：在面板中改过（数据目录的 prompts/ 里有覆盖的文件）。restorable：能不能恢复默认
@@ -1587,7 +1587,7 @@ export type PromptItem = {
   restorable: boolean;
 };
 
-/** GET /api/prompts：三十一个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
+/** GET /api/prompts：三十二个提示词，人设在最前。某一个读不了时 500，error 写明是哪个文件、什么原因 */
 export type PromptsResponse = { prompts: PromptItem[] };
 
 /**
@@ -1652,8 +1652,8 @@ export type MemoriesResponse = {
   /** 往事（带 digest: true）；没有时没有这一项 */
   digest?: Memory;
   /**
-   * 这个会话此刻正在合并（推过 merge_start、还没推 merge_end；定时的、手动的都算）；不在合并时没有这一项。
-   * 刷新以后的页面靠它知道要等 merge_end
+   * 这个会话此刻正在合并（推过 merge_start、还没推 merge_end；定时的、手动的都算），或者用的是合并后的那份、它正在整理；
+   * 都不是时没有这一项。刷新以后的页面靠它知道要等 merge_end，整理的等 memory_sharing
    */
   merging?: true;
   /**
@@ -1778,8 +1778,8 @@ export type MemoryErrorResponse = ErrorResponse & {
 export type MemoryEvent = { conversationId: string; count: number; shared?: true };
 
 /**
- * SSE 的 memory_sharing 事件：哪些会话用合并后的那份变了（合并、撤销、owner 换了人，ADR-0042），不带内容。会话列表的
- * sharedMemory、memories，开着的记忆列表，合并的状态、工具发给模型的说明都要重新取
+ * SSE 的 memory_sharing 事件：哪些会话用合并后的那份变了（合并、撤销、owner 换了人，ADR-0042），或者合并以后的整理开始、
+ * 结束了，不带内容。会话列表的 sharedMemory、memories，开着的记忆列表，合并的状态、工具发给模型的说明都要重新取
  */
 export type MemorySharingEvent = Record<string, never>;
 
@@ -1816,6 +1816,8 @@ export type MemorySharingResponse = {
   owner?: { userId: string; title?: string; joined: boolean; replaced?: true };
   /** 现在不能合并的原因：memory-off 记忆的总开关关着，joined 没有要合并的（都合并了）。能合并时没有 */
   blocked?: 'memory-off' | 'joined';
+  /** 合并以后正在请求模型整理重复的；不在整理时没有。这期间合并后的那份的记忆列表里 merging 也是 true */
+  tidying?: true;
 };
 
 /** 合并了的一处，数都是合并那一刻的，只数普通记忆：私聊带对方的用户 id 和此刻的名称。没有会话参加的那一处不列 */
@@ -2018,7 +2020,7 @@ export type ServerEvents = {
    * 没改成的、清留底不推。hello 不带记忆，开着记忆列表时收到以后自己再取一次
    */
   memory: MemoryEvent;
-  /** 哪些会话用合并后的那份记忆变了，见 MemorySharingEvent */
+  /** 哪些会话用合并后的那份记忆变了，或者整理开始、结束了，见 MemorySharingEvent */
   memory_sharing: MemorySharingEvent;
   /** 一个会话开始合并往事（手动的、定时的），见 MemoryMergeStartEvent */
   merge_start: MemoryMergeStartEvent;

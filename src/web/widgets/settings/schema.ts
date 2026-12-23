@@ -607,6 +607,10 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
     name: '合并往事 · 记忆列表',
     use: '合并请求中的 user 消息，列出往事与各条记忆。',
   },
+  'memory-join': {
+    name: '合并记忆后的整理指令',
+    use: '合并记忆后整理重复的内容时，作为整理请求的指令。',
+  },
   'image-caption': {
     name: '图片描述指令',
     use: '另行请求为照片和图片生成描述时使用。',

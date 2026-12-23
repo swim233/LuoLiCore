@@ -15,13 +15,16 @@ import { mockServer as server } from './mock-server';
 
 /* 模拟的「合并记忆」（开发模式，ADR-0042）：四个接口照 src/server/types.ts 的 MemorySharingResponse 一节。
    合并着时网页、CLI、所有者的私聊用同一份（记在 mock-memory.ts 的 MOCK_SHARED 下），模拟服务的会话行、记忆接口、
-   工具说明和事件在 installMockSharing 里接上。比真的简单：撤销就是回到合并前的样子，合并以后的改动不留。 */
+   工具说明和事件在 installMockSharing 里接上。在面板上点了合并以后「整理」几秒。比真的简单：撤销就是回到合并前的样子，合并以后的改动不留。 */
 
 const LATENCY = 200;
 const DAY = 864e5;
 const BACKUP_DAYS = 30;
 const DEMO_OWNER = '50001002';
 const ORDER = ['private', 'web', 'cli'] as const;
+const TIDY_MS = 6000;
+/** 和下面种子里「小雨不喝咖啡。」意思相同、字不同的一条：内容相同的合并时就去掉了，这一条整理时才删 */
+const SAME_AS = '小雨喝不了咖啡。';
 
 interface Join {
   id: number;
@@ -41,6 +44,24 @@ let privateOwner: string | undefined;
 /** 合并时填过的所有者：分得出「换了人」和「才填上」 */
 let joinedOwner: string | undefined;
 let lastOwner: string | undefined;
+/** 正在整理；timer 为空时停着不结束（演示控制里的「正在整理」） */
+let tidying: { timer?: ReturnType<typeof setTimeout> } | undefined;
+
+function stopTidy() {
+  clearTimeout(tidying?.timer);
+  tidying = undefined;
+}
+function startTidy(end: boolean) {
+  stopTidy();
+  const job: NonNullable<typeof tidying> = {};
+  tidying = job;
+  if (!end) return;
+  job.timer = setTimeout(() => {
+    tidying = undefined;
+    server.memoryMock.dropSame(MOCK_SHARED, SAME_AS);
+    applySharingEvent();
+  }, TIDY_MS);
+}
 
 const itemValue = (name: string): unknown => {
   const item = server.settingsMock.items().find((x) => x.name === name);
@@ -80,7 +101,7 @@ const SEEDS: Record<string, string[]> = {
   'c-cli': ['备份脚本放在 ~/scripts/backup.sh，改完须重新添加执行权限。', '小雨不喝咖啡。'],
   'c-cli-titled': ['日志按天切分，保留 7 天。'],
   'c-web1': ['喜欢硬科幻，已经读过《三体》和《火星救援》。'],
-  'c-web2': ['周报每周五下班前发，里面要附上周的遗留问题。'],
+  'c-web2': ['周报每周五下班前发，里面要附上周的遗留问题。', SAME_AS],
 };
 function ensureSeed() {
   if (joins.length) return;
@@ -213,6 +234,7 @@ function statusNow(): MemorySharingResponse {
         }
       : {}),
     ...(blocked ? { blocked } : {}),
+    ...(tidying ? { tidying: true as const } : {}),
   };
 }
 
@@ -300,6 +322,7 @@ const api: SharingApi = {
   async join({ owner }) {
     await delay(LATENCY);
     joinNow(owner);
+    startTidy(true);
     applySharingEvent();
     return statusNow();
   },
@@ -307,14 +330,16 @@ const api: SharingApi = {
     await delay(LATENCY);
     if (!joins.length) throw refuse('none');
     if (joins.at(-1)!.id !== id) throw refuse('changed');
+    stopTidy();
     undoNow();
     applySharingEvent();
     return statusNow();
   },
 };
 
-/** 演示控制里的三个状态 */
-export async function showSharing(state: 'joined' | 'undone' | 'noowner') {
+/** 演示控制里的四个状态 */
+export async function showSharing(state: 'joined' | 'tidying' | 'undone' | 'noowner') {
+  stopTidy();
   while (joins.length) undoNow();
   privateOwner = joinedOwner = undefined;
   await server.patchSettings({
@@ -323,6 +348,7 @@ export async function showSharing(state: 'joined' | 'undone' | 'noowner') {
   if (state !== 'noowner') {
     joinNow(ownerNow() ?? null);
     if (state === 'undone') undoNow();
+    if (state === 'tidying') startTidy(false);
   }
   applySharingEvent();
 }
@@ -369,6 +395,7 @@ export function installMockSharing() {
 
   const reset = server.reset.bind(server);
   server.reset = () => {
+    stopTidy();
     joins = [];
     privateOwner = joinedOwner = undefined;
     reset();
@@ -388,6 +415,7 @@ export function installMockSharing() {
     return {
       ...res,
       shared: true,
+      ...(tidying ? { merging: true as const } : {}),
       ...(groups.length ? { groups } : {}),
       limits: { ...res.limits, perConversation: 200 },
     };

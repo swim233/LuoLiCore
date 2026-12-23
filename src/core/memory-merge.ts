@@ -13,6 +13,7 @@ import { silentLogger, type Logger } from './logger.js';
 import { combineSteps, toUsage } from './model.js';
 import {
   chunkTimeoutText,
+  countStepCalls,
   drainStream,
   memoryChanges,
   recordModelCall,
@@ -39,6 +40,9 @@ import {
 // 最多请求 3 次，工具执行成功（含什么都没改）以后不再请求；她不调工具、只回文字，算不用合并。整次最多 10 分钟（开着
 // 思考时一步就要两三分钟），重试、首段和段间超时同回复。记账：模型调用表一行、请求记录、工具调用表照常（用途都是
 // merge）。
+//
+// 几个会话的记忆合并以后整理一次（ADR-0042）也走这里（tidy）：指令换成 prompts/memory-join.md，往事一段一行，日志多一个
+// tidy，别的都一样。
 
 /** 几个定死的数：早于今天减几天的才合并、最多请求几次、整次最多多久（毫秒） */
 const memoryMergeDefaults = { days: 14, maxSteps: 3, timeoutMs: 600_000 } as const;
@@ -85,10 +89,10 @@ export type MemoryMergeSettings = {
 /**
  * 一次合并怎么结束的：
  * - submitted：工具执行成功（含什么都没改），之后不再请求；
- * - declined：她没调工具，回了文字（不用合并）；
+ * - declined：她没调工具，回了文字（不用合并）。合并往事时，交过、没成功以后再回文字的也算；
  * - conflict：工具发现快照以后记忆被别人改过（MemoryMergeConflict），这次请求到此结束；
  * - exhausted：请求了 3 次，工具都没执行成功；
- * - failed：出错、超时、什么都没回、提示词有误；
+ * - failed：出错、超时、什么都没回、提示词有误；整理时另有交过、一次都没成功，再回文字的：该整理的还在，不能当作不用整理；
  * - aborted：被中止（退出）
  */
 export type MemoryMergeOutcome =
@@ -120,6 +124,7 @@ export async function runMemoryMerge({
   abortSignal,
   timeoutMs = memoryMergeDefaults.timeoutMs,
   mergeId = generateId(),
+  tidy = false,
 }: {
   conversationId: string;
   /** 这个会话的存储：记模型调用、工具调用，结束时读记忆数改了几条 */
@@ -144,10 +149,18 @@ export async function runMemoryMerge({
   timeoutMs?: number;
   /** 这次合并的 id，默认现生成 */
   mergeId?: string;
+  /** 不是合并往事，是几个会话的记忆合并以后的整理，见文件开头 */
+  tidy?: boolean;
 }): Promise<MemoryMergeResult> {
   const { model, maxRetries, timeouts } = settings;
   const { firstChunkMs, chunkMs, toolMs } = timeouts;
-  const logFields = { conversationId, replyId: mergeId, modelId: model.modelId, purpose: 'merge' };
+  const logFields = {
+    conversationId,
+    replyId: mergeId,
+    modelId: model.modelId,
+    purpose: 'merge',
+    ...(tidy ? { tidy } : {}),
+  };
   const createdAt = Date.now();
   const done = (outcome: MemoryMergeOutcome): MemoryMergeResult => ({ outcome, mergeId });
 
@@ -211,6 +224,12 @@ export async function runMemoryMerge({
   let conflict = false;
   // 当前是第几步（从 0 数），工具执行时记进日志和工具调用表
   let step = 0;
+  const counted = countStepCalls({
+    prepareStep: ({ stepNumber }: { stepNumber: number }) => {
+      step = stepNumber;
+      return undefined;
+    },
+  });
   // 工具报冲突时记下，再照常抛出（runTool 换成工具的错误，这一步结束后不再请求）
   const watched: InstalledTool = {
     ...tool,
@@ -235,8 +254,10 @@ export async function runMemoryMerge({
   try {
     const result = streamText({
       model: wrapLanguageModel({ model, middleware: [tracker.middleware] }),
-      instructions: mergeInstruction(texts, today, cutoff),
-      messages: [{ role: 'user', content: mergeInput(texts, digest, memories) }],
+      instructions: tidy ? texts.memoryJoin : mergeInstruction(texts, today, cutoff),
+      messages: [
+        { role: 'user', content: mergeInput(texts, digest, memories, { paragraphs: tidy }) },
+      ],
       tools: toToolSet(
         [watched],
         async (installed, input, { toolCallId, abortSignal: toolAbort }) => {
@@ -254,6 +275,7 @@ export async function runMemoryMerge({
             files: fileStore,
             transient,
             purpose: 'merge',
+            stepCalls: counted.calls(),
           });
           submitted = true;
           return output;
@@ -263,10 +285,7 @@ export async function runMemoryMerge({
       ),
       toolChoice: 'auto',
       stopWhen: [isStepCount(memoryMergeDefaults.maxSteps), () => submitted || conflict],
-      prepareStep: ({ stepNumber }) => {
-        step = stepNumber;
-        return undefined;
-      },
+      ...counted.loop,
       maxRetries,
       streamRetries: maxRetries,
       timeout: { firstChunkMs, chunkMs },
@@ -286,6 +305,9 @@ export async function runMemoryMerge({
       steps.map((item) => item.usage),
     );
     const last = steps.at(-1);
+    const tried = steps.some((item) =>
+      item.toolCalls.some(({ toolName }) => toolName === tool.definition.name),
+    );
     callOutcome = stepsOutcome(steps);
     outcome = conflict
       ? 'conflict'
@@ -293,7 +315,7 @@ export async function runMemoryMerge({
         ? 'submitted'
         : last && last.toolCalls.length > 0
           ? 'exhausted'
-          : last && last.text.trim() !== ''
+          : last && last.text.trim() !== '' && !(tidy && tried)
             ? 'declined'
             : 'failed';
   } catch (error) {

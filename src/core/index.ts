@@ -83,6 +83,7 @@ export { createModel, sumUsage, type ModelOptions } from './model.js';
 export { withUserAgent } from './user-agent.js';
 export { createFileUploads, type FileUploads, type UploadImage } from './file-refs.js';
 export {
+  digestParagraphs,
   localDay,
   type PriorNotes,
   type RelatedMemory,
@@ -185,6 +186,7 @@ export type {
   MemoryJoinConversation,
   MemoryJoinCounts,
   MemoryJoinUndo,
+  MemoryTidy,
   MemoryVersion,
   MemoryMerge,
   MemoryMergeWriteResult,

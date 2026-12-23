@@ -14,8 +14,11 @@ export function usedVariables(text: string): string[] {
   return [...new Set([...text.matchAll(VARIABLE)].map((m) => m[1]!))];
 }
 
-/** 只在合并记忆时读的两份：合并的指令、合并请求里的记忆；保存以后自下一次合并起生效（别的提示词自下一次回复或摘要起） */
-const MERGE_PROMPTS = new Set(['memory-merge', 'memory-merge-input']);
+/**
+ * 只在合并记忆时读的三份：合并的指令、合并请求里的记忆、几个会话的记忆合并以后的整理指令；保存以后自下一次合并起生效（别的
+ * 提示词自下一次回复或摘要起）
+ */
+const MERGE_PROMPTS = new Set(['memory-merge', 'memory-merge-input', 'memory-join']);
 
 /** 只在分派 worker 时读的两份：worker 的指令、交给它的工作；保存以后自下一次分派起生效 */
 const WORKER_PROMPTS = new Set(['worker', 'worker-input']);

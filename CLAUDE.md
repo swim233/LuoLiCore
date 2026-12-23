@@ -84,6 +84,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 精简设置里的来历信息：`.handoff/settings-facts/`
 - 在设置里选用户和群，收集白名单外的人和群（ADR-0043）：`.handoff/user-admin/`
 - worker（ADR-0044）：`worker/`
+- 合并所有者几个会话的记忆，合并后整理重复的（ADR-0042）：`main-user-memory/`
 
 ## 结构
 

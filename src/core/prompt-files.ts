@@ -69,6 +69,8 @@ const builtins = {
     required: ['digest', 'memories'],
     optional: [],
   },
+  // 几个会话的记忆合并以后整理一次（ADR-0042，见 memory-merge.ts）的 instructions，user 消息用上面那一份
+  memoryJoin: { file: 'memory-join.md', required: [], optional: [] },
   // 图片的描述（见 captions.ts）：另开的请求的 instructions。照片和图片一份，贴纸一份；贴纸带着 emoji 时贴纸那一份
   // 后面另起一行接 sticker-emoji.md（emoji 是贴纸自带的 emoji），没有 emoji 时不接
   imageCaption: { file: 'image-caption.md', required: [], optional: [] },
