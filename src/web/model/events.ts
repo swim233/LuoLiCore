@@ -15,14 +15,16 @@ const LABEL: Record<EventType, string> = {
   plugin: '插件事件',
   worker: 'worker 已结束',
   'worker-voided': 'worker 已作废',
+  'worker-stopped': 'worker 已中止',
 };
 
 /** 这条消息是事件的话，它的类型 */
 export const eventOf = (row: ApiMessage): EventType | undefined =>
   row.message.metadata?.event?.type;
 
-const isWorker = (type: EventType | undefined): type is 'worker' | 'worker-voided' =>
-  type === 'worker' || type === 'worker-voided';
+type WorkerEvent = 'worker' | 'worker-voided' | 'worker-stopped';
+const isWorker = (type: EventType | undefined): type is WorkerEvent =>
+  type === 'worker' || type === 'worker-voided' || type === 'worker-stopped';
 
 /** 点一下能展开正文的事件：监听查到的东西、查不到的原因，worker 的工作说明和结论（正文可能有几千个字，不放进悬停的说明）。
     任务触发、任务超时的正文只有一两句，照旧悬停看 */
@@ -40,7 +42,7 @@ function pluginLine(plugin: string | undefined, what: string): string {
 
 /** worker 的事件的一行字：「worker 已结束 · 工作说明的第一句」，一批几个时是第一个的；没有工作说明（预览的开头一截里
     还没写到）时只写前面那一段 */
-function workerLine(type: 'worker' | 'worker-voided', instructions: string | undefined): string {
+function workerLine(type: WorkerEvent, instructions: string | undefined): string {
   const what = instructions === undefined ? '' : firstOf(instructions);
   return what ? `${LABEL[type]} · ${what}` : LABEL[type];
 }

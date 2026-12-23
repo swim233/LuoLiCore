@@ -89,6 +89,9 @@ const withheld: ReadonlySet<string> = new Set([
   ...sendFileToolNames,
 ]);
 
+/** 她的这个工具，worker 有没有（她这一次有的话） */
+export const workerHas = (tool: string) => !withheld.has(tool);
+
 /** 派一个 worker：谁派的（会话、回复、那次回复不带的工具）照工具上下文里的给，谁要求的照 originOf 给 */
 export type WorkerRequest = Pick<ToolContext, 'replyId' | 'toolCallId' | 'removedTools'> & {
   conversation: ToolContext['conversation'] & { id: string };
@@ -281,7 +284,7 @@ export function createWorkers({
       names.has(sendFileName) && canSendTo(deliveries, await platformOf(conversation.id));
     const savesText = sends && names.has(sendTextFileName);
     const tools: InstalledTool[] = [
-      ...hers.filter(({ definition }) => !withheld.has(definition.name)),
+      ...hers.filter(({ definition }) => workerHas(definition.name)),
       ...[...(sends ? [saveFile] : []), ...(savesText ? [saveTextFile] : [])].map((definition) => ({
         definition,
         env: {},
@@ -520,19 +523,15 @@ export function createWorkers({
     const { conversationId, ref, instructions } = worker;
     const fields = fieldsOf(worker);
     const task = tasks()
-      .workerEvents(
-        conversationId,
-        [
-          {
-            id: generateId(),
-            type: 'worker',
-            text: stoppedEventText(worker),
-            ref: formatRef(ref),
-            action: excerptOf(instructions),
-          },
-        ],
-        { reply: false },
-      )
+      .workerEvents(conversationId, [
+        {
+          id: generateId(),
+          type: 'worker-stopped',
+          text: stoppedEventText(worker),
+          ref: formatRef(ref),
+          action: excerptOf(instructions),
+        },
+      ])
       .then(({ outcome }) => {
         if (outcome !== 'handed') {
           logger.warn({ ...fields, reason: outcome }, 'worker.note_skipped');

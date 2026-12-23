@@ -46,6 +46,21 @@ function disabledOf(
 }
 
 /**
+ * 一次回复的工具：toolsOf 给的清单，disabledTools 是这一次不给的（开关关着的，连同 unavailable：这次运行用不了的）。
+ * 交给核心的设置来源和设置页的工具说明都从这里取
+ */
+export function replyToolsFrom(
+  settings: Pick<Settings, 'values'>,
+  toolsOf: (platform?: string) => ReplyTools,
+  unavailable: readonly string[] = [],
+): (platform?: string) => ReplyTools & { disabledTools: readonly string[] } {
+  return (platform) => {
+    const reply = toolsOf(platform);
+    return { ...reply, disabledTools: disabledOf(settings.values(), reply.disabled, unavailable) };
+  };
+}
+
+/**
  * 此刻她能不能分派 worker：总开关、它自己的开关都开着。只看设置，回复前的钩子会不会去掉它不知道（写事件的时候还没有
  * 那次回复）
  */
@@ -184,12 +199,12 @@ export function conversationSource(
   uploadsOf: (values: SettingValues) => FileUploads | undefined = () => undefined,
   unavailable: readonly string[] = [],
 ): (platform?: string) => ConversationSettings {
+  const replyTools = replyToolsFrom(settings, toolsOf, unavailable);
   return (platform) => {
     const values = settings.values();
-    const { tools, disabled, arrange } = toolsOf(platform);
+    const { tools, disabled, disabledTools, arrange } = replyTools(platform);
     const sessionHeaders = sessionHeadersOf(values);
     const fileUploads = uploadsOf(values);
-    const disabledTools = disabledOf(values, disabled, unavailable);
     const priorNotes = historyNotesFor(tools, disabledTools);
     return {
       model: modelOf(values),

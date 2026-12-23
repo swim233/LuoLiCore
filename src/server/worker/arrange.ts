@@ -1,5 +1,6 @@
 import type { InstalledTool, ToolDefinition } from '../../core/index.js';
 import { sendFileToolNames } from '../send-files/tools.js';
+import { lookups, lookupsPerReply, lookupsSpent } from './lookups.js';
 import { stopWorkerToolName, workerToolName } from './service.js';
 
 // 能分派 worker 时她自己的工具（交给核心的 arrangeTools）：这一次回复里真有 run_worker 才换——总开关、它自己的开关都
@@ -7,15 +8,6 @@ import { stopWorkerToolName, workerToolName } from './service.js';
 
 /** 只归 worker 的工具：读文档、调服务、测试监听。它们的开关照旧，管的是 worker 有没有 */
 const workerOnly: ReadonlySet<string> = new Set(['read_docs', 'call_service', 'try_monitor']);
-
-/** 她自己查的工具：在线搜索、抓取网页（插件注册的，照名字认） */
-const lookups: ReadonlySet<string> = new Set(['web_search', 'fetch']);
-
-/** 一次回复里她自己合计最多查几次 */
-export const lookupsPerReply = 3;
-
-/** 超过时代替结果交给她的（用户审过的字，.grill/worker/final.md） */
-const lookupsSpent = `本次回复自行搜索、读取网页已达 ${lookupsPerReply} 次上限，此次未执行。仍需查询的部分请用 run_worker 分派，并在工作说明中写明已查到的内容。`;
 
 /**
  * 不能分派时中止的工具也去掉（关掉开关以前派出的可能还在做，她这时看不到、也中止不了）。能分派时：去掉只归 worker 的；
@@ -45,7 +37,7 @@ export function arrangeForDispatch(
     execute(input, ctx) {
       if (used >= lookupsPerReply) {
         ctx.logger.info({ limit: lookupsPerReply }, 'reply.lookup_limited');
-        return lookupsSpent;
+        return lookupsSpent(lookupsPerReply);
       }
       used++;
       return definition.execute(input, ctx);

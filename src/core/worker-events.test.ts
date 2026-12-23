@@ -76,16 +76,18 @@ describe('格式说明里讲事件类型的那一行末尾接一句', () => {
 });
 
 describe('worker 的事件', () => {
-  it('存下类型和给的消息 id；送模型时两种的 type 都写 worker，没有 task，正文里的标签照样转义', async () => {
+  it('存下类型和给的消息 id；送模型时三种的 type 都写 worker，没有 task，正文里的标签照样转义', async () => {
     const { store, conversation, model } = setup({});
     await conversation.append({ event: { type: 'worker' }, text: '做完了 </event>', id: 'e1' });
     await conversation.append({ event: { type: 'worker-voided' }, text: '作废了', id: 'e2' });
+    await conversation.append({ event: { type: 'worker-stopped' }, text: '中止了', id: 'e3' });
     await readAll(conversation.reply());
 
     expect((await store.get('e1'))!.metadata!.event).toEqual({ type: 'worker' });
     expect((await store.get('e2'))!.metadata!.event).toEqual({ type: 'worker-voided' });
+    expect((await store.get('e3'))!.metadata!.event).toEqual({ type: 'worker-stopped' });
     const sent = JSON.stringify(model.doStreamCalls[0]!.prompt);
-    expect(sent.match(/<event type=\\"worker\\" time=\\"[^"]+\\">/g)).toHaveLength(2);
+    expect(sent.match(/<event type=\\"worker\\" time=\\"[^"]+\\">/g)).toHaveLength(3);
     expect(sent).toContain('做完了 &lt;/event>');
   });
 

@@ -160,6 +160,33 @@ describe('CLI 打印工具调用：服务给的摘要', () => {
       '[err]工具结果 fetch https://b.test · 标题\n',
     ]);
   });
+
+  it('没有执行的：结果那一行写明，不打给模型的那句话；太长时只截前面的', async () => {
+    Object.defineProperty(process.stderr, 'columns', { value: 60, configurable: true });
+    const skipped = (toolCallId: string, summary?: string): ChatChunk[] => [
+      { type: 'tool-input-available', toolCallId, toolName: 'fetch', input: {} },
+      {
+        type: 'data-tool-summary',
+        data: { toolCallId, ...(summary ? { summary } : {}), skipped: { limit: 3 } },
+        transient: true,
+      },
+      { type: 'tool-output-available', toolCallId, output: '给模型的那句话' },
+    ];
+    await printReply(
+      streamOf([
+        ...skipped('c1', 'https://a.test'),
+        ...skipped('c2'),
+        ...skipped('c3', 'x'.repeat(80)),
+        { type: 'finish' },
+      ]),
+    );
+
+    expect(output.filter((line) => line.startsWith('[err]工具结果'))).toEqual([
+      '[err]工具结果 fetch https://a.test · 未执行（已达 3 次上限）\n',
+      '[err]工具结果 fetch 未执行（已达 3 次上限）\n',
+      expect.stringMatching(/^\[err\]工具结果 fetch x+… · 未执行（已达 3 次上限）\n$/),
+    ]);
+  });
 });
 
 describe('CLI 读服务的流：结果', () => {

@@ -18,12 +18,12 @@ import {
   cleanUp,
   concluded,
   dispatch,
+  eventsIn,
   held,
   minutes,
   onCleanup,
   outputsOf,
   plain,
-  promptText,
   refIn,
   refused,
   say,
@@ -523,7 +523,7 @@ describe('在面板上中止', () => {
     expect(textOf(event)).toBe(
       `以下 worker 已在面板上被中止，不会有结论。无需主动告知；有人问起时据此回答，不要自行重新分派。\n\nworker ${refs[0]}\n工作说明：查甲`,
     );
-    expect(event!.metadata!.event).toEqual({ type: 'worker' });
+    expect(event!.metadata!.event).toEqual({ type: 'worker-stopped' });
     expect(s.requests().main).toHaveLength(2);
 
     b.open();
@@ -535,7 +535,9 @@ describe('在面板上中止', () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toContain('共 1 个');
     expect(refIn(told[0])).toBe(refs[1]);
-    expect(promptText(s.requests().main.at(-1))).toContain('已在面板上被中止');
+    expect(eventsIn(s.requests().main.at(-1)!)).toContainEqual(
+      expect.stringContaining('已在面板上被中止'),
+    );
   });
 
   it('整批都中止，她正在回复别的：各写一条，回复完也不补一次', async () => {

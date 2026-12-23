@@ -28,8 +28,8 @@ export type Trigger = {
  * monitor-failed：监听任务连续很久查不到。taskId 是任务的 id（Task.id）；ref 是任务的编号（Task.ref，
  * 6 位小写十六进制，不带 `#`，ADR-0019），换成随机编号以后写的事件才有，以前写的只有 taskId。
  * plugin：插件经 ctx.sessions 写进来的（plugin 是插件名，正文开头也写明了）。
- * worker：她派出的 worker 转到后台以后做完了；worker-voided：核心服务重启，没做完的作废了。送模型时两种的 type 都写
- * worker（正文第一行说得清）
+ * worker：她派出的 worker 转到后台以后做完了；worker-stopped：在后台做的被用户在面板上中止了；worker-voided：核心服务
+ * 重启，没做完的作废了。送模型时三种的 type 都写 worker（正文第一行说得清）
  */
 export type ConversationEvent =
   | {
@@ -38,7 +38,7 @@ export type ConversationEvent =
       ref?: string;
     }
   | { type: 'plugin'; plugin: string }
-  | { type: 'worker' | 'worker-voided' };
+  | { type: 'worker' | 'worker-stopped' | 'worker-voided' };
 
 /**
  * 转发的消息：原消息的来源（ADR-0020）。平台给的数据，核心不认识平台，只存下、写进送模型的

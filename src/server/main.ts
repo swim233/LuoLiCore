@@ -79,6 +79,7 @@ import {
   mergeSource,
   modelCache,
   replyFormats,
+  replyToolsFrom,
   titleSource,
   trackModelSecrets,
 } from './settings/runtime.js';
@@ -765,13 +766,16 @@ const memoryMerging = createMemoryMerging({
   logger,
   notify: mergeNotifier(events),
 });
+const toolsForReply = (platform?: string) => toolkit.toolbox().forReply(platform);
+const unavailableTools = history ? [] : historyToolNames;
 const conversationSettings = conversationSource(
   settings,
   modelOf,
-  (platform) => toolkit.toolbox().forReply(platform),
+  toolsForReply,
   uploadsOf,
-  history ? [] : historyToolNames,
+  unavailableTools,
 );
+const replyTools = replyToolsFrom(settings, toolsForReply, unavailableTools);
 // worker：和会话用同一个设置来源、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
 // 写事件、叫她来说。上次运行没做完的，前端都起来以后才作废、叫她说一声（见下面的 workers.start）
 const workers = createWorkers({
@@ -935,10 +939,11 @@ if (config.web && events && views && webState) {
               quotaRow: toolkit.extras().quotaRow,
               logger,
             }),
-          // 工具此刻发给模型的说明，服务有几个进行中的监听任务在用（只经核心存储的读取接口）
+          // 工具此刻发给模型的说明（照网页会话的给，那里发得了文件），服务有几个进行中的监听任务在用（只经核心存储的
+          // 读取接口）
           descriptions: () =>
             toolDescriptions({
-              forReply: toolkit.toolbox().forReply().tools,
+              reply: replyTools('web'),
               installed: toolkit.toolbox().installed(),
               catalog: toolkit.catalog().tools,
             }),

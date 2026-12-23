@@ -159,7 +159,7 @@ export function curateInstruction(texts: PromptTexts, scope: SummaryScope): stri
  * 有用户名时 uid 后面多一个 username），带图片时图片在标签之间；
  * 事件（metadata 有 event 的用户消息）包成 `<event type="task" task="#a3f9c2" time="时间">…</event>`
  * （task 是任务的编号；换成随机编号之前写的事件没有编号，照旧写 `task="t7"`，见 oldTaskRef；插件写的事件
- * 没有 task，`<event type="plugin" time="时间">`；worker 做完、作废的也没有，两种的 type 都写 worker）；
+ * 没有 task，`<event type="plugin" time="时间">`；worker 做完、中止、作废的也没有，三种的 type 都写 worker）；
  * 被中止的助手回复末尾加「（回复被中止）」，出错中断的加「（回复出错中断）」；其他消息原样返回。
  */
 export function formatForModel(message: Message): Message {
@@ -176,7 +176,8 @@ export function formatForModel(message: Message): Message {
   const tag = event ? 'event' : 'message';
   const attributes: Record<string, string | undefined> = event
     ? {
-        type: event.type === 'worker-voided' ? 'worker' : event.type,
+        type:
+          event.type === 'worker-stopped' || event.type === 'worker-voided' ? 'worker' : event.type,
         task:
           'taskId' in event
             ? event.ref === undefined

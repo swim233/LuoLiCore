@@ -271,7 +271,15 @@ export type ToolResultInfo = {
   durationMs?: number;
   /** 这次调用派出的 worker 此刻的样子；不是分派 worker、没派成、记录已经清理掉的没有。之后的变化见 worker 事件 */
   worker?: WorkerRow;
+  /** 这次没有执行，也不算出错，见 ToolSkipped */
+  skipped?: ToolSkipped;
 };
+
+/**
+ * 没有执行、也不算出错的工具调用：她在一次回复里自己搜索、读网页满了 limit 次以后再调，只换回一句话让她分派。带着它的，
+ * summary 只按参数给（没有结果可说），界面在后面写「未执行（已达 limit 次上限）」，不画成功、失败的标记，不写耗时
+ */
+export type ToolSkipped = { limit: number };
 
 export type ImageInfo = {
   /** 取图片的地址：/api/files/<文件名> */
@@ -546,6 +554,8 @@ export type LiveTool = {
   summary?: string;
   /** 成功结束后才有：结果的文字，与历史消息里这次调用的相同（见 ToolResultInfo）。图片在 images 里 */
   output?: LiveToolOutput;
+  /** 这次没有执行（ok 照样是 true），见 ToolSkipped */
+  skipped?: ToolSkipped;
 };
 
 /** 一次重试（核心的 data-retry 段） */
@@ -655,6 +665,8 @@ export type LiveEvent =
       title?: string;
       /** 给界面看的一句话（按参数和结果）；没写摘要的工具没有 */
       summary?: string;
+      /** 这次没有执行（ok 照样是 true），见 ToolSkipped */
+      skipped?: ToolSkipped;
     })
   /** 要重试了 */
   | (LiveProgress & { type: 'retry'; retry: LiveRetry })
@@ -842,9 +854,14 @@ export type ChatData = MessageData & {
    * 工具调用给人看的两样（算法同「此刻」）：写在这个调用的 tool-input-available、tool-output-available、
    * tool-output-error 各段之前，紧挨着它，只管紧接着的那一段。summary 是工具定义里的摘要（调用时按参数，
    * 完成时按参数与结果，出错时按参数），没有摘要时没有；title 是工具的显示名（ADR-0019），没写显示名的
-   * 工具没有。两样都没有时不写这一段
+   * 工具没有。skipped 是这次没有执行（见 ToolSkipped），只在 tool-output-available 之前的那一段里。都没有时不写这一段
    */
-  'tool-summary': { toolCallId: string; summary?: string; title?: string };
+  'tool-summary': {
+    toolCallId: string;
+    summary?: string;
+    title?: string;
+    skipped?: ToolSkipped;
+  };
 };
 
 /** 对话的流里的消息与段（网页的 useChat 用这个类型） */
@@ -1186,9 +1203,12 @@ export type SettingsTool = {
   quota?: { title: string; today: number; max: number };
   /**
    * 此刻发给模型的那一份工具说明的原文（只有工具的说明，不带参数的说明）。装着的取这次回复会用的那一份定义
-   * （「测试监听」关着时任务工具是不带监听部分的那一份），没装上的取全部工具清单里的那一份。只在 GET 里有
+   * （「测试监听」关着时任务工具是不带监听部分的那一份），没装上的取全部工具清单里的那一份。能分派 worker 时是她自己
+   * 用的那一份；只归 worker 的工具是 worker 的那一份。只在 GET 里有
    */
   description?: string;
+  /** 能分派 worker、worker 也有这个工具、两份说明不一样时才有：worker 用的那一份。只在 GET 里有 */
+  workerDescription?: string;
 };
 
 /**

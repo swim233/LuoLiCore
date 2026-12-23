@@ -93,6 +93,7 @@ import {
   modelCache,
   replyFormatOf,
   replyFormats,
+  replyToolsFrom,
   trackModelSecrets,
   type Model,
   type ModelOptions,
@@ -935,7 +936,11 @@ export async function testService({
                   }),
                 descriptions: () =>
                   toolDescriptions({
-                    forReply: toolbox!.forReply().tools,
+                    reply: replyToolsFrom(
+                      settings.current,
+                      toolbox!.forReply,
+                      historyDeps.index ? [] : historyToolNames,
+                    )('web'),
                     installed: toolbox!.installed(),
                     catalog: toolbox!.catalog.tools,
                   }),

@@ -259,6 +259,7 @@ export function createLive({
             ...(part.output ? { output: part.output } : {}),
             ...(part.title !== undefined ? { title: part.title } : {}),
             ...(part.summary !== undefined ? { summary: part.summary } : {}),
+            ...(part.skipped ? { skipped: part.skipped } : {}),
           });
           return;
         }

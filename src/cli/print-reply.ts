@@ -32,7 +32,8 @@ export type ReplyProgress = {
  * 读一次回复的流并打印：文本增量写 stdout；两类重试提示、排队、工具调用的摘要（或参数、结果）与
  * 出错写 stderr，工具的每次调用、结果各截成一行；结果带图片时，每张图片在末尾接一段说明，截断时
  * 只截文字。打这些行之前 stdout 停在行中间时先换行，之后的正文从新的一行开始。
- * 工具行优先用服务给的摘要（data-tool-summary，只管紧接着的那一段），没有时用参数、结果的前一截；
+ * 工具行优先用服务给的摘要（data-tool-summary，只管紧接着的那一段），没有时用参数、结果的前一截；没有执行的（ToolSkipped）
+ * 在末尾写明，结果那句话是给模型的，不打；
  * 工具名总是英文的工具名，不用那一段里的显示名。
  * 结束时保证 stdout 停在行首，调用方可以直接接着打印提示符、失败行或中止提示。
  * 完成时一并返回 finish 段带来的用量。读流出错（StreamBroken：连接断了）时返回 broken，不抛出；别的错照常抛出
@@ -51,11 +52,11 @@ export async function printReply(
   // 工具名按 toolCallId：结果、出错的段只带 toolCallId
   const toolNames = new Map<string, string>();
   // 服务给的摘要，只用于紧接着的那一段工具段
-  const summaries = new Map<string, string>();
+  const summaries = new Map<string, ChatData['tool-summary']>();
   const takeSummary = (toolCallId: string) => {
     const summary = summaries.get(toolCallId);
     summaries.delete(toolCallId);
-    return summary;
+    return { summary: summary?.summary, skipped: summary?.skipped };
   };
   // 参数不合结构、调了不存在的工具时，先后有 tool-input-error 与 tool-output-error，只打一行
   const failedCalls = new Set<string>();
@@ -83,20 +84,21 @@ export async function printReply(
         progress.onStart?.();
       } else if (chunk.type === 'data-tool-summary') {
         // 只用摘要；显示名（title）是给面板的，CLI 照旧写英文的工具名。只有显示名、没有摘要的一段照没有摘要处理
-        const { toolCallId, summary } = chunk.data;
-        if (summary === undefined) summaries.delete(toolCallId);
-        else summaries.set(toolCallId, summary);
+        summaries.set(chunk.data.toolCallId, chunk.data);
       } else if (chunk.type === 'tool-input-available') {
         toolNames.set(chunk.toolCallId, chunk.toolName);
-        const summary = takeSummary(chunk.toolCallId);
+        const { summary } = takeSummary(chunk.toolCallId);
         toolLine(`调用工具 ${chunk.toolName} ${summary ?? json(chunk.input)}`);
       } else if (chunk.type === 'tool-output-available') {
         if (chunk.preliminary) continue;
         const name = toolNames.get(chunk.toolCallId) ?? '?';
-        const summary = takeSummary(chunk.toolCallId);
+        const { summary, skipped } = takeSummary(chunk.toolCallId);
         // 字符串结果原样，其他转成 JSON（与交给模型的文字相同）；带图片的结果是文字加图片说明
         const { output } = chunk;
-        if (isStoredToolContent(output)) {
+        if (skipped) {
+          const note = `未执行（已达 ${skipped.limit} 次上限）`;
+          toolLine(`工具结果 ${name} ${summary ?? ''}`.trim(), summary ? ` · ${note}` : ` ${note}`);
+        } else if (isStoredToolContent(output)) {
           const images = toolContentImages(output).map(describeImage);
           toolLine(
             `工具结果 ${name} ${summary ?? toolContentText(output)}`,

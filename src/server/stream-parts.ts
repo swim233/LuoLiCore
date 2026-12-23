@@ -4,6 +4,7 @@ import { contentImages, trimToolOutput } from './parts.js';
 import type { Summarize } from './tool-summary.js';
 import { definedSize, fileScheme, fileSrc } from './views.js';
 import type { ImageInfo, LivePart, LiveReasoning, LiveText, LiveTool } from './types.js';
+import { skippedLookup } from './worker/lookups.js';
 
 // 把模型的流转成一段一段的思考、文字、工具调用（LivePart）。「此刻」的现场（live.ts）和 worker 的过程（worker/process.ts）
 // 共用：截短、抹密钥、图片、摘要都在这里，两处看到的样子相同
@@ -120,6 +121,8 @@ export function createStreamParts({
       const images = outputImages(result.output);
       if (images.length > 0) part.images = images;
       part.output = trimToolOutput(result.output);
+      const skipped = skippedLookup(part.name, result.output);
+      if (skipped) part.skipped = skipped;
     } else {
       part.error = clip(firstLine(redact(result.error)), errorChars);
     }

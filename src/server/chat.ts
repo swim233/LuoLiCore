@@ -16,6 +16,7 @@ import type { StorageChange } from './observed-storage.js';
 import type { ReplyReach, Sessions, SharedConversation } from './sessions.js';
 import { lastSeqOf, type TaskDue } from './tasks/service.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
+import { skippedLookup } from './worker/lookups.js';
 import type {
   ChatChunk,
   ChatData,
@@ -24,6 +25,7 @@ import type {
   CommandKind,
   CommandResult,
   LiveTask,
+  ToolSkipped,
 } from './types.js';
 import type { WebState } from './web-state.js';
 
@@ -898,8 +900,8 @@ function queueEnd(reason: ChatData['queue-end']['reason']): ChatChunk {
 /**
  * 转发一次回复的流时逐段加工（一次回复一份，记着这次的工具调用）：
  * - 工具的 tool-input-available、tool-output-available、tool-output-error 之前，先写一段
- *   data-tool-summary：摘要（调用时按参数，完成时按参数与结果，出错时按参数）和显示名（ADR-0019）；
- *   两样都没有时不写，只有显示名、没有摘要时也写；
+ *   data-tool-summary：摘要（调用时按参数，完成时按参数与结果，出错时按参数）、显示名（ADR-0019）
+ *   和是不是没有执行（ToolSkipped）；都没有时不写，有一样就写；
  * - error 段与工具出错的 errorText 抹掉秘密
  */
 function relayChunks(
@@ -909,9 +911,9 @@ function relayChunks(
   const calls = new Map<string, { name: string; input?: unknown }>();
   const summary = (
     toolCallId: string,
-    { text, title }: { text?: string; title?: string } = {},
+    { text, title, skipped }: { text?: string; title?: string; skipped?: ToolSkipped } = {},
   ): ChatChunk[] =>
-    text === undefined && title === undefined
+    text === undefined && title === undefined && !skipped
       ? []
       : [
           {
@@ -920,6 +922,7 @@ function relayChunks(
               toolCallId,
               ...(text === undefined ? {} : { summary: text }),
               ...(title === undefined ? {} : { title }),
+              ...(skipped ? { skipped } : {}),
             },
             transient: true,
           },
@@ -930,6 +933,7 @@ function relayChunks(
       call && {
         text: summarize(call.name, call.input, output),
         title: summarize.title(call.name),
+        skipped: skippedLookup(call.name, output),
       }
     );
   };

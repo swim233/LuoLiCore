@@ -498,6 +498,10 @@ describe('GET /api/settings', () => {
         installed: true,
         testable: false,
         description: expect.any(String) as string,
+        // 默认能分派 worker：建任务、改任务两边不一样（哪一份给谁见 worker/arrange.test.ts）
+        ...(['create_task', 'update_task'].includes(name)
+          ? { workerDescription: expect.any(String) as string }
+          : {}),
         callsToday: { total: 0, failed: 0 },
       })),
     ]);

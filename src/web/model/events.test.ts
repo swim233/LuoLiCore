@@ -51,6 +51,7 @@ describe('事件的正文', () => {
     expect(hasFoldedBody('monitor')).toBe(true);
     expect(hasFoldedBody('monitor-failed')).toBe(true);
     expect(hasFoldedBody('worker')).toBe(true);
+    expect(hasFoldedBody('worker-stopped')).toBe(true);
     expect(hasFoldedBody('worker-voided')).toBe(true);
     expect(hasFoldedBody('task')).toBe(false);
     expect(hasFoldedBody('task-missed')).toBe(false);
@@ -190,5 +191,6 @@ describe('事件的正文', () => {
     expect(firstSentence('worker-voided', '核心服务重启……\n\nworker #a3f9c2\n工作说明：查甲')).toBe(
       'worker 已作废 · 查甲',
     );
+    expect(eventLine('worker-stopped', undefined, body)).toBe('worker 已中止 · 整理这几个网页');
   });
 });

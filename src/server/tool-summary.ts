@@ -1,6 +1,7 @@
 import { isStoredToolContent, type InstalledTool } from '../core/index.js';
 import { clip } from './clip.js';
 import { contentText } from './parts.js';
+import { skippedLookup } from './worker/lookups.js';
 
 /** 摘要最多这么多个字符 */
 const summaryChars = 200;
@@ -8,7 +9,7 @@ const summaryChars = 200;
 /**
  * 工具调用给人看的两样（ADR-0019）。
  * - 调用本身是一句话的摘要：按工具名找到定义里的摘要函数（defineTool 的 summary），交给它参数与结果
- *   （还没有结果、出错时不给；带图片的结果只给文字部分，与 history 一样）。没写摘要、摘要函数出错、返回的
+ *   （还没有结果、出错、没有执行时不给，见 ToolSkipped；带图片的结果只给文字部分，与 history 一样）。没写摘要、摘要函数出错、返回的
  *   不是非空的字符串，都当作没写（undefined）：界面显示参数的前一截。换行压成空格，最多 summaryChars 个字符。
  * - title 是显示名（defineTool 的 title）：面板显示工具调用时用它代替工具名。换行压成空格、去掉首尾空白，
  *   是空的、不在装上的工具里（以前有过、现在删了）都是 undefined，界面照旧显示工具名。
@@ -44,7 +45,7 @@ export function toolSummaries(tools: readonly InstalledTool[]): Summarize {
     try {
       text = summary({
         input,
-        ...(output === undefined
+        ...(output === undefined || skippedLookup(name, output)
           ? {}
           : { output: isStoredToolContent(output) ? contentText(output) : output }),
       });

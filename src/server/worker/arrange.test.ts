@@ -4,15 +4,26 @@ import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js'
 import { ok, serve } from '../../net/test-server.js';
 import { fakeService } from '../services/test-services.js';
 import { canDispatch } from '../settings/runtime.js';
-import { fakeClock } from '../test-kit.js';
-import { lookupsPerReply } from './arrange.js';
+import { fakeClock, openPanel, waitUntil } from '../test-kit.js';
+import type {
+  ChatChunk,
+  Hello,
+  LiveEvent,
+  LiveTool,
+  MessagesResponse,
+  SettingsResponse,
+} from '../types.js';
+import { lookupsPerReply, lookupsSpent, skippedLookup } from './lookups.js';
 import {
   alice,
+  background,
   bob,
   call,
   cleanUp,
   dispatch,
+  held,
   namesOf,
+  onCleanup,
   outputsOf,
   plain,
   say,
@@ -147,6 +158,64 @@ describe('服务的工具归 worker', () => {
     expect(namesOf(main)).not.toContain('call_service');
     expect(namesOf(worker)).toContain('read_docs');
     expect(namesOf(worker)).not.toContain('call_service');
+  });
+
+  it.each([
+    ['都开着', {}, ['create_task', 'update_task', 'send_file', 'run_worker']],
+    ['一个服务都没安装', { services: [] }, ['send_file', 'run_worker']],
+    ['「测试监听」关着', { env: { LUOLI_TOOL_TRY_MONITOR: 'off' } }, ['send_file', 'run_worker']],
+    [
+      '不能发文本文件：分派的说明不讲交付文件',
+      { env: { LUOLI_TOOL_SEND_TEXT_FILE: 'off' } },
+      ['create_task', 'update_task', 'send_file'],
+    ],
+    ['不能分派', { env: off }, []],
+  ])('设置接口给的说明和真的发出去的逐字相同（%s）', async (_name, options, swapped) => {
+    const described = async (s: Pick<Awaited<ReturnType<typeof setup>>, 'service'>) => {
+      const response = await s.service.request('/api/settings');
+      return new Map(
+        ((await response.json()) as SettingsResponse).tools.map((row) => [row.name, row]),
+      );
+    };
+    const s = await first(options);
+    const rows = await described(s);
+    const sent = (request: CallOptions | undefined) =>
+      new Map(
+        (request?.tools ?? [])
+          .filter(({ name }) => !saving.includes(name))
+          .map(({ name }) => [name, toolOf(request, name).description]),
+      );
+    const [hers, workers] = [sent(s.main), sent(s.worker)];
+    for (const name of new Set([...hers.keys(), ...workers.keys()])) {
+      const [own, other] = [hers.get(name), workers.get(name)];
+      expect([name, rows.get(name)!.description, rows.get(name)!.workerDescription]).toEqual([
+        name,
+        own ?? other,
+        own === undefined || own === other ? undefined : other,
+      ]);
+    }
+
+    // 换成了她自己那一份的正好是这几个
+    const { service, patch } = await setup({
+      model: scripted({ main: [] }),
+      tools: lookup(),
+      services: [fakeService()],
+      ...options,
+    });
+    await patch({ LUOLI_WORKER: false });
+    const before = await described({ service });
+    expect([...before.values()].filter((row) => row.workerDescription)).toEqual([]);
+    expect(
+      [...hers.keys()].filter(
+        (name) => rows.get(name)!.description !== before.get(name)!.description,
+      ),
+    ).toEqual(swapped);
+    // 自己的开关关着的照样给，是开了以后的样子
+    await patch({ LUOLI_WORKER: null, LUOLI_TOOL_CREATE_TASK: false });
+    expect((await described({ service })).get('create_task')).toMatchObject({
+      enabled: false,
+      description: rows.get('create_task')!.description,
+    });
   });
 
   it('历史里以前的服务调用照旧呈现', async () => {
@@ -400,6 +469,96 @@ describe(`自己搜索、读网页合计 ${lookupsPerReply} 次`, () => {
     expect(JSON.stringify(requests().workers.at(-1)!.prompt)).not.toContain('次上限');
     expect(outputsOf(reply).filter((output) => output === '搜到了')).toHaveLength(3);
     expect(outputsOf(reply).at(-1)).toEqual(blocked);
+  });
+});
+
+describe('被拦下的那次给界面看', () => {
+  it('历史、刚连上的现场、tool-end、对话的流都写明没有执行，摘要只按参数；正常的、正文里恰好有这句话的不带', async () => {
+    const spent = lookupsSpent(lookupsPerReply);
+    const busy = held();
+    const search = defineTool({
+      name: 'web_search',
+      description: '搜索',
+      input: z.object({ query: z.string() }),
+      summary: ({ input, output }) =>
+        output === undefined ? input.query : `${input.query} · ${String(output).length} 个字`,
+      execute: ({ query }) => (query === '像' ? `网页里写着：${spent}` : '搜到了'),
+    });
+    const ask = (query: string): [string, unknown] => ['web_search', { query }];
+    const s = await background(
+      {
+        main: [
+          call(ask('一'), ask('像'), ask('三'), ask('四'), ['echo', {}]),
+          call(['busy', {}]),
+          say('先这样'),
+        ],
+      },
+      { tools: [search, plain('echo', () => spent), plain('busy', busy.step)] },
+    );
+    const panel = await openPanel(s.service.request, onCleanup);
+    const response = await s.open();
+    const body = response.text();
+    await waitUntil(busy.reached);
+    const late = await openPanel(s.service.request, onCleanup);
+    busy.open();
+    const chunks = (await body)
+      .split('\n\n')
+      .flatMap((line) =>
+        line.startsWith('data: {') ? [JSON.parse(line.slice(6)) as ChatChunk] : [],
+      );
+    await waitUntil(s.idle);
+
+    type Shown = { summary?: string; skipped?: unknown };
+    const view = (items: Shown[]) => items.map(({ summary, skipped }) => [summary, skipped]);
+    const expected = [
+      ['一 · 3 个字', undefined],
+      [`像 · ${spent.length + 6} 个字`, undefined],
+      ['三 · 3 个字', undefined],
+      ['四', { limit: lookupsPerReply }],
+      // 别的工具的结果恰好是这句话
+      [undefined, undefined],
+    ];
+    const { messages } = (await (
+      await s.service.request(`/api/conversations/${s.id}/messages`)
+    ).json()) as MessagesResponse;
+    expect(view(Object.values(messages.at(-1)!.tools).slice(0, 5))).toEqual(expected);
+    const live = (late.received[0]!.data as Hello).live.replies[0]!.parts;
+    expect(view(live.filter((part): part is LiveTool => part.type === 'tool').slice(0, 5))).toEqual(
+      expected,
+    );
+    const ended = panel
+      .of<LiveEvent>('live')
+      .filter((event) => event.type === 'tool-end')
+      .slice(0, 5);
+    expect(view(ended)).toEqual(expected);
+    expect(ended[3]).toMatchObject({ ok: true });
+    // 每次调用两段：调用时、完成时；完成时的是后一段
+    const summaries = chunks.flatMap((chunk) =>
+      chunk.type === 'data-tool-summary' ? [chunk.data] : [],
+    );
+    expect(view(summaries.slice(4))).toEqual(expected.slice(0, 4));
+    expect(view(summaries.slice(0, 4))).toEqual(
+      [['一'], ['像'], ['三'], ['四']].map(([q]) => [q, undefined]),
+    );
+  });
+
+  it('次数照存着的那句话；别的工具、多一个字都不算', () => {
+    expect(skippedLookup('fetch', lookupsSpent(5))).toEqual({ limit: 5 });
+    // 历史里存着的原文：那句话以后改了字，这一句也要照样认得
+    expect(
+      skippedLookup(
+        'web_search',
+        '本次回复自行搜索、读取网页已达 3 次上限，此次未执行。仍需查询的部分请用 run_worker 分派，并在工作说明中写明已查到的内容。',
+      ),
+    ).toEqual({ limit: 3 });
+    for (const [tool, output] of [
+      ['run_worker', lookupsSpent(3)],
+      ['fetch', `${lookupsSpent(3)}\n`],
+      ['fetch', { text: lookupsSpent(3) }],
+      ['fetch', undefined],
+    ] as const) {
+      expect(skippedLookup(tool, output)).toBeUndefined();
+    }
   });
 });
 

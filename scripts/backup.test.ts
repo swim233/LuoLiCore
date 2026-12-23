@@ -57,7 +57,8 @@ describe('备份', () => {
     const data = tempDir();
     const elsewhere = tempDir();
     const to = join(tempDir(), 'backups');
-    for (const name of ['luoli', 'web', 'feeds', 'workers']) liveDatabase(join(data, `${name}.db`), name);
+    for (const name of ['luoli', 'web', 'feeds', 'workers'])
+      liveDatabase(join(data, `${name}.db`), name);
     writeFileSync(join(data, 'settings.json'), '{"LUOLI_NAME":"小璃"}');
     mkdirSync(join(data, 'prompts'));
     writeFileSync(join(data, 'prompts', 'summary.md'), '改过的摘要提示词');

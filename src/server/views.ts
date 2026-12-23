@@ -39,6 +39,7 @@ import { serverTimeZone } from './time-zone.js';
 import { statsHistory } from './stats-history.js';
 import { startOfDay, wallHour, wallSlot } from './today.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
+import { skippedLookup } from './worker/lookups.js';
 import type {
   ApiMessage,
   ApiSegment,
@@ -689,7 +690,7 @@ function preview(last: NonNullable<ConversationOverview['last']>): MessagePrevie
 
 /**
  * 工具结果的文字太长时截短；记下每个结果原来的长度、显示名、给界面看的一句话（用截短之前的结果）、
- * 耗时（durations，按调用 id）、派出的 worker（workers，同样按调用 id）。错误说明先抹掉秘密（redact），长度是抹过以后的。
+ * 耗时（durations，按调用 id）、派出的 worker（workers，同样按调用 id）、是不是没有执行。错误说明先抹掉秘密（redact），长度是抹过以后的。
  * 不是对象的段、形状不对的字段原样放过
  */
 function trimTools(
@@ -719,11 +720,13 @@ function trimTools(
       const title = summarize.title(name);
       const durationMs = durations.get(id);
       const worker = workers.get(id);
+      const skipped = skippedLookup(name, output);
       return {
         ...(title !== undefined ? { title } : {}),
         ...(summary !== undefined ? { summary } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
         ...(worker ? { worker } : {}),
+        ...(skipped ? { skipped } : {}),
       };
     };
     if (part.state === 'output-error') {

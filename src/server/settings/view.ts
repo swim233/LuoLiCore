@@ -7,6 +7,7 @@ import type { CredentialSource } from '../credentials.js';
 import type { ServiceLimits } from '../services/install.js';
 import { monitorOf } from '../monitors/engine.js';
 import type { ServiceInfo } from '../services/layer.js';
+import { workerHas, workerToolName } from '../worker/service.js';
 import type {
   SettingItem,
   SettingValue,
@@ -19,6 +20,7 @@ import type {
 import { defaultFor, definitionOf, isMultiline, type SettingDefinition } from './definitions.js';
 import { maskUrl } from './mask-url.js';
 import type { PluginRows } from './plugins-view.js';
+import type { ReplyTools } from './runtime.js';
 import type { PluginSettingState, Settings, SettingState } from './settings.js';
 
 // GET /api/settings 的内容（ADR-0016）：各项设置的值和来历（密钥只给有没有设置），只读的启动项，
@@ -140,25 +142,49 @@ export async function telegramNames(
   }
 }
 
+/** 一个工具此刻发给模型的说明（见 SettingsTool） */
+export type ToolDescriptions = Pick<SettingsTool, 'description' | 'workerDescription'>;
+
 /**
  * 工具此刻发给模型的说明（只有工具的说明，不带参数的说明；只在 GET 里给，见 SettingsTool 的 description）：
- * 这次回复会用的那一份定义（forReply，「测试监听」关着时任务工具是不带监听部分的那一份）里有的取它；装着但不在
- * 那一份里的（开关关着的「测试监听」）取此刻装上的那一份；没装上的取全部工具清单里的那一份
+ * 这次回复会用的那一份定义（reply，「测试监听」关着时任务工具是不带监听部分的那一份）里有的取它；装着但不在
+ * 那一份里的（开关关着的「测试监听」）取此刻装上的那一份；没装上的取全部工具清单里的那一份。
+ *
+ * 能分派 worker 时这一份是 worker 的，她自己的照发请求的那一套换（reply 的 arrange，见 worker/arrange.ts）：她也有的
+ * 用她的，两份不一样、worker 也有的另给 worker 的。工具自己的开关关着时照样给，是开了以后的样子（run_worker 除外，它关着
+ * 时没有换，是不讲交付文件的那一份）；分派 worker 的那一份要看别的工具开没开，所以最后再照真的会发出去的那几个换一次
  */
 export function toolDescriptions({
-  forReply,
+  reply: { tools, disabledTools, arrange },
   installed,
   catalog,
 }: {
-  forReply: readonly InstalledTool[];
+  /** 一次回复的工具（见 runtime.ts 的 replyToolsFrom） */
+  reply: Pick<ReplyTools, 'tools' | 'arrange'> & { disabledTools: readonly string[] };
   installed: readonly InstalledTool[];
   catalog: readonly InstalledTool[];
-}): ReadonlyMap<string, string> {
-  const descriptions = new Map<string, string>();
-  for (const list of [catalog, installed, forReply]) {
-    for (const { definition } of list) descriptions.set(definition.name, definition.description);
-  }
-  return descriptions;
+}): ReadonlyMap<string, ToolDescriptions> {
+  const describe = (lists: ReadonlyArray<readonly InstalledTool[]>) =>
+    new Map(
+      lists.flat().map(({ definition }) => [definition.name, definition.description] as const),
+    );
+  const lists = [catalog, installed, tools];
+  const plain = describe(lists);
+  const offered = tools.filter(({ definition }) => !disabledTools.includes(definition.name));
+  const dispatching = offered.some(({ definition }) => definition.name === workerToolName);
+  const hers = dispatching && arrange ? describe([...lists, offered].map(arrange)) : plain;
+  return new Map(
+    [...plain].map(([name, description]) => {
+      const own = hers.get(name) ?? description;
+      return [
+        name,
+        {
+          description: own,
+          ...(own !== description && workerHas(name) ? { workerDescription: description } : {}),
+        },
+      ];
+    }),
+  );
 }
 
 /**
@@ -269,7 +295,7 @@ export async function settingsResponse({
   /** 工具今天的用量（见 toolUsage） */
   usage?: () => Promise<ReadonlyMap<string, ToolUsage>>;
   /** 工具此刻发给模型的说明（见 toolDescriptions） */
-  descriptions?: () => ReadonlyMap<string, string>;
+  descriptions?: () => ReadonlyMap<string, ToolDescriptions>;
   /** 每个服务有几个进行中的监听任务在用（见 monitorTaskCounts；undefined 是读不出） */
   monitorTasks?: () => Promise<ReadonlyMap<string, number> | undefined>;
   /** 插件的设置项的状态（插件经 ctx.statuses 报的，ADR-0030） */
@@ -286,14 +312,11 @@ export async function settingsResponse({
   return {
     items: settingItems(settings, known, statuses),
     startup: [...startup],
-    tools: tools().map((row) => {
-      const description = described?.get(row.name);
-      return {
-        ...row,
-        ...(description !== undefined ? { description } : {}),
-        ...used?.get(row.name),
-      };
-    }),
+    tools: tools().map((row) => ({
+      ...row,
+      ...described?.get(row.name),
+      ...used?.get(row.name),
+    })),
     toolGroups: toolGroups.map((group) => ({ ...group, tools: [...group.tools] })),
     services: services().map((row) =>
       counts ? { ...row, monitorTasks: counts.get(row.name) ?? 0 } : row,
