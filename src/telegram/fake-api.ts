@@ -570,6 +570,11 @@ export async function startFakeTelegram() {
       });
       for (const wake of [...waiting]) wake();
     },
+    /** 推送一条别的种类的更新（如 my_chat_member），内容原样 */
+    pushUpdate(fields: Record<string, unknown>) {
+      updates.push({ update_id: nextUpdateId++, ...fields });
+      for (const wake of [...waiting]) wake();
+    },
     /** 群里删掉一条消息（Bot 收不到删除的通知）：之后引用它就引用不上 */
     deleteMessage(chatId: number, messageId: number) {
       existing.get(String(chatId))?.delete(messageId);

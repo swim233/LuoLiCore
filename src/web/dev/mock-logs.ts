@@ -323,7 +323,6 @@ function routine(time: number, fail = false): Draft {
     return ev(time, 'telegram.ignored', {
       chatType: 'supergroup',
       chatId: '-100' + int(1000000000, 1999999999),
-      userId: String(int(5000000000, 5999999999)),
     });
   }
   if (kind === 'web') {

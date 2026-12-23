@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { transaction, type Storage } from '../core/index.js';
 import { createAuthStore, type AuthStore } from './auth/store.js';
+import { createContactStore, type ContactStore } from './contacts/store.js';
 
 // 网页面板自己的状态，存在服务自己的 SQLite 文件（默认 data/web.db，LUOLI_WEB_DB）里，不进核心的表
 // （ADR-0009）。第 i 项把版本 i 的库升到 i + 1
@@ -70,6 +71,18 @@ ALTER TABLE logins ADD COLUMN passkey_id TEXT;
   `
 ALTER TABLE titles ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
 `,
+  // 白名单外私聊过 bot 的人，和 bot 在里面、不在白名单里的群（ADR-0043）：不记消息的内容和种类
+  `
+CREATE TABLE telegram_contacts (
+  id       TEXT PRIMARY KEY,  -- 人的 user id、群的 chat id（负数）
+  kind     TEXT NOT NULL,     -- person 人 | group 群
+  name     TEXT NOT NULL,     -- 人的显示名、群名
+  username TEXT,              -- 人的用户名（带 @）；没有时、群为 NULL
+  first_at TEXT NOT NULL,     -- 第一次的时间（ISO，照消息上的）
+  last_at  TEXT NOT NULL,     -- 最近一次的时间
+  gone     INTEGER NOT NULL   -- bot 已经不在这个群里：1
+);
+`,
 ];
 
 /** 新的会话生成标题最多试几次：没有主题、生成失败各算一次 */
@@ -116,8 +129,12 @@ export type WebState = {
   avatars(): AvatarRecord[];
   /** 记下一个对象的头像（已有的整行覆盖） */
   putAvatar(record: AvatarRecord): void;
+  /** 去掉这一种对象里 id 不在 keep 里的头像的记录（文件不动） */
+  forgetAvatars(platform: string, kind: AvatarRecord['kind'], keep: Iterable<string>): void;
   /** 登录用的密码和登录（ADR-0034） */
   auth: AuthStore;
+  /** 白名单外的人和群（ADR-0043） */
+  contacts: ContactStore;
   close(): void;
 };
 
@@ -200,6 +217,10 @@ export async function openWebState(
        kind = excluded.kind, file = excluded.file, file_key = excluded.file_key,
        checked_at = excluded.checked_at, failed = excluded.failed`,
   );
+  const forgetAvatars = db.prepare(
+    `DELETE FROM avatars WHERE platform = ? AND kind = ?
+       AND subject_id NOT IN (SELECT value FROM json_each(?))`,
+  );
 
   return {
     readSeq,
@@ -231,7 +252,11 @@ export async function openWebState(
     putAvatar({ platform, id, kind, file, key, checkedAt, failed }) {
       writeAvatar.run(platform, id, kind, file ?? null, key ?? null, checkedAt, failed ? 1 : 0);
     },
+    forgetAvatars(platform, kind, keep) {
+      forgetAvatars.run(platform, kind, JSON.stringify([...keep]));
+    },
     auth: createAuthStore(db),
+    contacts: createContactStore(db),
     close() {
       if (db.isOpen) db.close();
     },

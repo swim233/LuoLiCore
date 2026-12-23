@@ -12,6 +12,7 @@ import {
   type TelegramPluginCommands,
 } from './bot.js';
 import type { TelegramConfig } from './config.js';
+import { contactEvents, type ContactReport } from './contacts.js';
 import { fileRequest } from './files.js';
 import { createCommandMenus, type MenuPluginCommand, type MenuTiming } from './menu.js';
 import type { TelegramRaw } from './message.js';
@@ -48,6 +49,7 @@ export async function startTelegram({
   arrivalLimit = arrivalLimitMs,
   timeouts,
   avatars,
+  contacts,
   commands,
   menuTiming,
 }: {
@@ -78,6 +80,10 @@ export async function startTelegram({
    */
   avatars?: AvatarHookup;
   /**
+   * 白名单外的人和群（面板用，见 contacts.ts）：收到更新时报告给核心服务。没有时（关着网页服务）不报告
+   */
+  contacts?: ContactReport;
+  /**
    * 插件的指令（ADR-0030）：bot 认它们（见 parsePluginCommand），指令菜单里接在内置的后面；变了以后调返回的
    * commandsChanged() 重新登记菜单
    */
@@ -107,6 +113,10 @@ export async function startTelegram({
     { arrivals, transport: createTelegramTransport(timeouts) },
   );
   adapter.onConnectionChange = onConnectionChange && (() => onConnectionChange());
+  adapter.onUpdates =
+    contacts &&
+    ((updates) =>
+      contacts(contactEvents(updates, { ...config.settings(), botId: adapter.botUserId })));
   const chat = new Chat({
     // 只是占位：适配器启动时用 getMe 拿到真正的用户名
     userName: 'bot',

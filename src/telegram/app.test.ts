@@ -436,7 +436,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(api.delivered[1]).toMatchObject({ text: '第二句', replyTo: id });
   });
 
-  it('白名单外的群与私聊：不记录、不回复，日志只有聊天类型、chat id 与发送者 id', async () => {
+  it('白名单外的群与私聊：不记录、不回复，日志只有聊天类型与 chat id，私聊另有发送者 id', async () => {
     const { api, storage, entries } = await start(replying('不该出现'));
 
     api.push(
@@ -447,7 +447,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(entries.filter((e) => e.msg === 'telegram.ignored').map((e) => e.fields)).toEqual([
-      { chatType: 'supergroup', chatId: String(otherGroup.id), userId: String(alice.id) },
+      { chatType: 'supergroup', chatId: String(otherGroup.id) },
       { chatType: 'private', chatId: String(stranger.id), userId: String(stranger.id) },
     ]);
     expect(api.calls.filter((call) => call.method.startsWith('send'))).toEqual([]);
@@ -2172,7 +2172,7 @@ describe('设置在运行中改了（ADR-0016）：用到时现取', () => {
     ]);
     expect(await storage.findConversation('telegram', String(alice.id))).toBeUndefined();
     expect(ignored(entries).map((e) => e.fields)).toEqual([
-      { chatType: 'supergroup', chatId: String(group.id), userId: String(alice.id) },
+      { chatType: 'supergroup', chatId: String(group.id) },
       { chatType: 'private', chatId: String(alice.id), userId: String(alice.id) },
     ]);
   });

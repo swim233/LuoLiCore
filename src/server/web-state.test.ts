@@ -283,6 +283,43 @@ describe('网页状态库（web.db）', () => {
     expect(state.auth.login('h2')).toMatchObject({ method: 'passkey', passkeyId: 'cred-1' });
   });
 
+  it('第六版的旧文件（加了标题的次数）：升级加上白名单外的人和群的表，原来的照旧', async () => {
+    const path = await tempPath();
+    const first = await open(path, [['a', 7]]);
+    first.state.setTitle('w', '标题');
+    first.state.putAvatar({
+      platform: 'telegram',
+      id: '11',
+      kind: 'person',
+      file: 'luoli-file:a.jpg',
+      key: 'u1',
+      checkedAt: '2026-12-01T00:00:00.000Z',
+      failed: false,
+    });
+    first.state.close();
+    const raw = new DatabaseSync(path);
+    raw.exec('DROP TABLE telegram_contacts');
+    raw.exec('PRAGMA user_version = 6');
+    raw.close();
+
+    const { state, asked } = await open(path, [['a', 100]]);
+    expect(asked()).toBe(0);
+    expect(state.readSeq('a')).toBe(7);
+    expect([state.title('w'), state.titleTries('w')]).toEqual(['标题', 3]);
+    expect(state.avatar('telegram', '11')?.file).toBe('luoli-file:a.jpg');
+    expect(state.contacts.all()).toEqual([]);
+    const record = {
+      kind: 'person' as const,
+      id: '21',
+      name: '小明',
+      firstAt: '2026-12-01T00:00:00.000Z',
+      lastAt: '2026-12-02T00:00:00.000Z',
+      gone: false,
+    };
+    state.contacts.save({ put: [record], remove: [] });
+    expect(state.contacts.all()).toEqual([record]);
+  });
+
   it('通行密钥：按添加的先后列出，凭据 id 不重复，改名、记下使用、删除（连同用它建的登录）；用户句柄生成一次以后不变', async () => {
     const path = await tempPath();
     const { state } = await open(path);

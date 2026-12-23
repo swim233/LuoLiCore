@@ -66,7 +66,7 @@ export function createAvatars({
   now = () => new Date(),
   timings = defaultAvatarTimings,
 }: {
-  webState: Pick<WebState, 'avatar' | 'avatars' | 'putAvatar'>;
+  webState: Pick<WebState, 'avatar' | 'avatars' | 'putAvatar' | 'forgetAvatars'>;
   fileStore: Pick<FileStore, 'save'>;
   logger: Logger;
   /** 显示的头像变了；出错只记日志 */
@@ -221,6 +221,30 @@ export function createAvatars({
     connect(platform: string, fetch: AvatarFetch): AvatarReport {
       fetchers.set(platform, fetch);
       return (subject, change) => report(platform, subject, change);
+    },
+
+    /**
+     * 要列出这些对象了（面板取名单，照给的先后）：当作见到了，但只取前 limit 个该取的，别的等下一次。
+     * 出错只记日志
+     */
+    request(platform: string, subjects: readonly AvatarSubject[], limit: number): void {
+      try {
+        subjects
+          .filter(({ kind, id }) => due(webState.avatar(platform, id), kind))
+          .slice(0, limit)
+          .forEach(({ kind, id }) => report(platform, { kind, id }, 'seen'));
+      } catch (error) {
+        logger.error({ platform, error: describe(error) }, 'avatar.request_failed');
+      }
+    },
+
+    /** 去掉这一种对象里 id 不在 keep 里的记录；图片文件留着：按内容去重，不知道别处用没用。出错只记日志 */
+    forget(platform: string, kind: AvatarSubject['kind'], keep: Iterable<string>): void {
+      try {
+        webState.forgetAvatars(platform, kind, keep);
+      } catch (error) {
+        logger.error({ platform, kind, error: describe(error) }, 'avatar.forget_failed');
+      }
     },
 
     /** 一个对象此刻显示的头像（取文件的地址）；没有时为 undefined */

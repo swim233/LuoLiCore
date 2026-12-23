@@ -39,6 +39,7 @@ import type {
   SettingsTestResponse,
   StatsHistory,
   TasksResponse,
+  TelegramGroupsResponse,
   TelegramUsersResponse,
   TodaySummary,
   WorkerDetail,
@@ -185,7 +186,8 @@ function eventStream(events: ReadableStream<CommandEvent>): ReadableStream<Uint8
  * - GET  /today                                TodaySummary
  * - GET  /stats/history                        StatsHistory（今天以前每一天的汇总）
  * - GET  /avatars                              AvatarsResponse
- * - GET  /telegram/users                       TelegramUsersResponse（发过言的用户）
+ * - GET  /telegram/users                       TelegramUsersResponse（发过言、私聊过的用户）
+ * - GET  /telegram/groups                      TelegramGroupsResponse（bot 在里面的群）
  * - GET  /tasks                                TasksResponse
  * - GET  /files/:name?download=                文件存储里的文件本身（各种类型；见下面路由前的说明）
  * - GET  /images/:name                         ImageDetail（看图层：大小、宽高、描述）；不是图片、文件不存在 404
@@ -257,6 +259,9 @@ export function apiRoutes({ views, events }: { views: Views; events: Events }) {
     .get('/avatars', (c) => c.json<AvatarsResponse>(views.avatars()))
     .get('/telegram/users', async (c) =>
       c.json<TelegramUsersResponse>({ users: await views.telegramUsers() }),
+    )
+    .get('/telegram/groups', async (c) =>
+      c.json<TelegramGroupsResponse>({ groups: await views.telegramGroups() }),
     )
     .get('/tasks', async (c) => c.json<TasksResponse>({ tasks: await views.tasks() }))
     .get('/files/:name', zValidator('param', fileName, invalid), (c) =>

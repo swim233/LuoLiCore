@@ -1798,20 +1798,40 @@ export type PersonCard = {
 };
 
 /**
- * GET /api/telegram/users：在 Telegram 里发过言的全部用户，一次给全部，最近发言的在前。以群、频道的身份发的不在里面。
- * 头像按 id 从 GET /api/avatars 找
+ * GET /api/telegram/users：在 Telegram 里发过言的全部用户，和白名单外私聊过 bot 的（ADR-0043），一次给全部，最近的在前。
+ * 以群、频道的身份发的不在里面。头像按 id 从 GET /api/avatars 找；私聊过的，头像取了这份名单以后才去取，取到一个推一个
+ * avatar 事件
  */
 export type TelegramUsersResponse = { users: TelegramUser[] };
 
-/** 一个在 Telegram 里发过言的用户；id、name、username 同 PersonCard */
+/** 一个在 Telegram 里发过言、或私聊过 bot 的用户；id、name、username 同 PersonCard */
 export type TelegramUser = {
   id: string;
   name: string;
   username?: string;
-  /** 最近一次发言的时间（ISO），全部会话里的 */
+  /** 最近一次发言的时间（ISO），全部会话里的，私聊过的含没有记录的私聊 */
   lastAt: string;
-  /** 发过言的会话（ConversationRow 的 id），最近写入的在前 */
+  /** 发过言的会话（ConversationRow 的 id），最近写入的在前；只私聊过、消息没有记录的为空 */
   conversationIds: string[];
+  /** 不在白名单里时私聊过 bot。后来加进了白名单的也有 */
+  contacted?: true;
+};
+
+/**
+ * GET /api/telegram/groups：bot 在里面的 Telegram 群，一次给全部，最近有动静的在前（ADR-0043）：有会话的，和收集到的
+ * 白名单外的。在不在白名单里都给；已经知道 bot 被移出的不给。头像同 GET /api/telegram/users
+ */
+export type TelegramGroupsResponse = { groups: TelegramGroup[] };
+
+export type TelegramGroup = {
+  /** 群的 chat id */
+  id: string;
+  /** 群名；没有记过时是 id */
+  name: string;
+  /** 最近一次有动静的时间（ISO）：来了消息，或 bot 被拉进去 */
+  lastAt: string;
+  /** 有会话时，会话（ConversationRow）的 id */
+  conversationId?: string;
 };
 
 /** 群的资料卡：GET /api/conversations/:id/card（只有群，别的种类 404） */

@@ -106,6 +106,12 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   onConnectionChange?: (connected: boolean) => void;
 
   /**
+   * 收到一批更新时调用，在处理它们之前，照收到的先后，每条只经过一次（处理失败重试的不再来）。含基类不处理的
+   * 种类（如 my_chat_member）。抛错只记日志，这一批照常处理
+   */
+  onUpdates?: (updates: readonly TelegramUpdate[]) => void;
+
+  /**
    * 连得上 Telegram：最近一次拉取更新（getUpdates）成功。拉取失败（网络不通、token 失效等）时为 false，
    * 下一次成功时恢复；被中止的拉取（等相册攒齐、退出）不算。还没拉取过时为 false
    */
@@ -163,6 +169,11 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
       if (!arrival) continue;
       this.arrivals.receive(arrival.key, arrival.info, arrival.part);
       keys.push(arrival.key);
+    }
+    try {
+      this.onUpdates?.(updates);
+    } catch (error) {
+      this.logger.warn('Telegram update observer failed', { error: String(error) });
     }
     return keys;
   }

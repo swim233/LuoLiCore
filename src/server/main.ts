@@ -24,6 +24,7 @@ import { newToken, writeCliToken } from './auth/cli-token.js';
 import { createLoginNotifier } from './auth/notify.js';
 import { createAuth } from './auth/service.js';
 import { createAvatars } from './avatars.js';
+import { createContacts } from './contacts/service.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { loadServerConfig, migrateSettingsFile } from './config.js';
@@ -693,6 +694,9 @@ const avatars =
     logger,
     onUpdate: (update) => relay?.onAvatar(update),
   });
+// Telegram 白名单外的人和群（ADR-0043）：同样只在开着网页服务时记，没开时没有地方看
+const contacts =
+  webState && avatars && createContacts({ store: webState.contacts, avatars, logger });
 const views =
   webState &&
   createViews({
@@ -703,6 +707,7 @@ const views =
     // 监听任务的描述、检查的状态（任务服务建好以后才用到）
     monitorView: (task) => taskService.monitorView(task),
     ...(avatars ? { avatars } : {}),
+    ...(contacts ? { contacts } : {}),
     // 看图层的描述：描述的队列在下面建好，用到时才取
     captions: { lookup: (urls) => captioner.lookup(urls) },
     // 历史里分派 worker 的调用带着它派出的那个（worker 那一层在下面建好，用到时才取）
@@ -1022,6 +1027,7 @@ if (config.telegram) {
       tasks: taskService,
       deliveries,
       ...(avatars ? { avatars } : {}),
+      ...(contacts ? { contacts } : {}),
       commands: host.commands,
     });
     // 插件经 ctx.telegram 发消息（ADR-0030）

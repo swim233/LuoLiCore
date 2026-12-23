@@ -20,6 +20,7 @@ import { createApp } from './app.js';
 import { newToken } from './auth/cli-token.js';
 import { createAuth, type AuthEvent } from './auth/service.js';
 import { createAvatars } from './avatars.js';
+import { createContacts } from './contacts/service.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { createEvents } from './events.js';
@@ -373,7 +374,7 @@ export async function testService({
    * 人设是「你是测试助手」，没有提示词的接口
    */
   prompts?: { dir: string; overrideDir: string; personaPath?: string };
-  /** 头像的服务的「现在」（测试里用假的）；不给时是真的时间 */
+  /** 头像的服务、白名单外的人和群的「现在」（测试里用假的）；不给时是真的时间 */
   avatarClock?: () => Date;
   /** 插件的指令（ADR-0030）：给了时有指令的接口（CLI 用），和别的接口一样看「正在退出」 */
   commands?: PluginCommands;
@@ -591,6 +592,13 @@ export async function testService({
     onUpdate: (update) => relay.onAvatar(update),
     ...(avatarClock ? { now: avatarClock } : {}),
   });
+  // 白名单外的人和群：照服务的接法，时钟同头像
+  const contacts = createContacts({
+    store: webState.contacts,
+    avatars,
+    logger,
+    ...(avatarClock ? { now: avatarClock } : {}),
+  });
   const zone = typeof timeZone === 'string' ? () => timeZone : timeZone;
   const views = createViews({
     storage,
@@ -601,6 +609,7 @@ export async function testService({
     summarize,
     monitorView: (task) => tasks?.monitorView(task),
     avatars,
+    contacts,
     // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
     captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
     workersOf: (replyId) => workers?.panel.ofReply(replyId) ?? new Map(),
@@ -1037,6 +1046,8 @@ export async function testService({
     merging,
     /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上） */
     avatars,
+    /** 白名单外的人和群（Telegram 前端经 startTelegramFrontend 的 contacts 接上） */
+    contacts,
     /** 发送文件的投递方（登记了网页会话的；测试可以再登记别的平台的） */
     deliveries,
     /** 给了 plugins 时的工具箱和服务层 */

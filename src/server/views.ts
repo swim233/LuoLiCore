@@ -57,12 +57,14 @@ import type {
   TaskBrief,
   TaskMonitor,
   TaskRow,
+  TelegramGroup,
   TelegramUser,
   TodaySummary,
   ToolResultInfo,
   WorkerRow,
 } from './types.js';
 import type { Avatars } from './avatars.js';
+import type { Contacts } from './contacts/service.js';
 import type { WebState } from './web-state.js';
 
 /** 一次最多取多少条消息；默认取多少条 */
@@ -96,15 +98,21 @@ export function createViews({
   summarize = noSummaries,
   monitorView = () => undefined,
   avatars,
+  contacts,
   captions,
   workersOf = () => new Map(),
   redact,
 }: {
   storage: Storage;
   fileStore: FileStore;
-  webState: Omit<WebState, 'auth' | 'titleTries' | 'finishTitle' | 'missTitle'>;
+  webState: Omit<
+    WebState,
+    'auth' | 'titleTries' | 'finishTitle' | 'missTitle' | 'contacts' | 'forgetAvatars'
+  >;
   /** 头像（见 avatars.ts）：会话行的头像、GET /api/avatars；不给时都没有 */
   avatars?: Pick<Avatars, 'src' | 'all'>;
+  /** Telegram 白名单外的人和群；不给时名单里只有发过言的、有会话的 */
+  contacts?: Pick<Contacts, 'list'>;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
   summarize?: Summarize;
   /** 「今天」按它给的时区算（每次现取），默认核心服务此刻的时区（进程的时区，ADR-0034） */
@@ -552,14 +560,57 @@ export function createViews({
     },
 
     /**
-     * 在 Telegram 里发过言的用户，最近发言的在前。id 当成 chat id 是私聊的才是人，以群、频道的身份发的不是，
-     * 早先记成假用户的也不是（telegramFakeUsers）
+     * 在 Telegram 里发过言的用户，和白名单外私聊过 bot 的，最近的在前。id 当成 chat id 是私聊的才是人，以群、频道的
+     * 身份发的不是，早先记成假用户的也不是（telegramFakeUsers）。两样都是的，名字、用户名、时间取新的那一份
      */
     async telegramUsers(): Promise<TelegramUser[]> {
       const speakers = await storage.speakers('telegram');
-      return speakers.filter(
-        ({ id }) => kindOf('telegram', id) === 'private' && !telegramFakeUsers.has(id),
-      );
+      const conversations = await storage.listConversations('telegram');
+      const users = new Map<string, TelegramUser>();
+      for (const speaker of speakers) {
+        const { id } = speaker;
+        if (kindOf('telegram', id) === 'private' && !telegramFakeUsers.has(id)) {
+          users.set(id, speaker);
+        }
+      }
+      const elsewhere = [
+        ...speakers.map(({ id }) => id),
+        ...conversations.flatMap(({ platformConversationId: id }) => id ?? []),
+      ];
+      for (const { id, name, username, lastAt } of contacts?.list('person', elsewhere) ?? []) {
+        const speaker = users.get(id);
+        const contact = { id, name, ...(username === undefined ? {} : { username }), lastAt };
+        users.set(id, {
+          ...(speaker && speaker.lastAt >= lastAt ? speaker : contact),
+          conversationIds: speaker?.conversationIds ?? [],
+          contacted: true,
+        });
+      }
+      return newestFirst([...users.values()]);
+    },
+
+    /**
+     * bot 在里面的 Telegram 群：有会话的，和收集到的（白名单外、有过动静的），最近有动静的在前。两样都有的，名字和时间
+     * 取新的那一份。已经知道 bot 不在里面的不给，有会话的也一样
+     */
+    async telegramGroups(): Promise<TelegramGroup[]> {
+      const groups = new Map<string, TelegramGroup>();
+      for (const overview of await storage.overviews({ textChars: 0 })) {
+        const id = overview.platformConversationId;
+        if (id === undefined || kindOf(overview.platform, id) !== 'group') continue;
+        groups.set(id, {
+          id,
+          name: overview.title ?? id,
+          lastAt: overview.last?.createdAt ?? overview.createdAt,
+          conversationId: overview.id,
+        });
+      }
+      for (const { id, name, lastAt, gone } of contacts?.list('group', groups.keys()) ?? []) {
+        const known = groups.get(id);
+        if (gone) groups.delete(id);
+        else if (!known || known.lastAt < lastAt) groups.set(id, { ...known, id, name, lastAt });
+      }
+      return newestFirst([...groups.values()]);
     },
 
     /**
@@ -596,6 +647,11 @@ export function imageDescription({ caption, queued }: CaptionLookup): ImageDescr
   }
   if (caption?.status === 'failed' || caption?.status === 'unreadable') return { state: 'failed' };
   return queued ? { state: 'pending' } : undefined;
+}
+
+/** 按最近的时间从新到旧排，时间一样的照原来的先后 */
+function newestFirst<T extends { lastAt: string }>(items: T[]): T[] {
+  return items.sort((a, b) => (a.lastAt > b.lastAt ? -1 : a.lastAt < b.lastAt ? 1 : 0));
 }
 
 /** 种类：Telegram 的群的 chat id 是负数，私聊的是对方的用户 id（正数） */

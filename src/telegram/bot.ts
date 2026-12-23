@@ -1595,7 +1595,8 @@ export function createTelegramBot({
             {
               chatType: raw.chat.type,
               chatId: String(raw.chat.id),
-              userId: raw.from && String(raw.from.id),
+              // 群里是谁发的不记：那些人没有私聊过 bot
+              ...(raw.chat.type === 'private' && { userId: raw.from && String(raw.from.id) }),
             },
             'telegram.ignored',
           );
