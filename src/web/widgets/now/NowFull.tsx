@@ -47,6 +47,8 @@ import {
 import type { ReplyView } from './now-list';
 import { nowState, pickNowConv } from './nowState';
 import { Terminal } from './Terminal';
+import { ConvName } from '../../components/ConvName';
+import { spokenName } from '../../model/conv-kind';
 
 /* 「此刻」全屏：三栏（库的 Col）：左边各会话和它们的状态（进行中的排最前，然后是最近结束的），中间选中那个会话的终端，右边「这次回复」和「在会话中打开」。
    - 选中哪个：从小窗点「全屏」带来的先用它；其余是选过的（nowState，切到别的全屏再回来还在）；没选过、选中的已经不在了才选最前面的，有新的回复开始时不换；
@@ -94,10 +96,10 @@ function NowLeft({
                     className="nf-row"
                     data-conv={s.convId}
                     selected={s.convId === selected}
-                    aria-label={`${s.title}，${st.text}`}
+                    aria-label={`${spokenName(s.title, db.conv(s.convId)?.kind)}，${st.text}`}
                     onClick={() => onPick(s.convId)}
                     lead={<SessAvatar s={s} />}
-                    title={s.title}
+                    title={<ConvName title={s.title} kind={db.conv(s.convId)?.kind} />}
                     sub={
                       <span className="nf-sub" data-tone={st.tone}>
                         {st.text}
@@ -147,7 +149,7 @@ function NowMain({
       <ColHead>
         <HeadLine>
           <Title level="page" className="lm-title">
-            <span title={s?.title}>{s ? s.title : '未选择会话'}</span>
+            {s ? <ConvName title={s.title} kind={db.conv(s.convId)?.kind} hover /> : '未选择会话'}
           </Title>
           {tag && <Tag tone={tag.tone}>{tag.text}</Tag>}
           {usage && <Count>{usage}</Count>}

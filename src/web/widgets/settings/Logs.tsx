@@ -43,6 +43,7 @@ import {
 import { useBusRev } from '../../model/rev';
 import { pickDetail, useSel } from '../../model/settings-nav';
 import type { LogLine } from '../../../server/types';
+import { convNameOf } from '../../model/conv-kind';
 
 /* 「日志」分组的主栏：栏头里是标题和筛选，下面是日志列表（库的长列表，从栏头下面滚过去），最新的在最下面。
    数据在 model/logs.ts，一行写成什么样、怎么合并在 model/log-rules.ts，样式在 styles/logs.css。
@@ -58,7 +59,10 @@ const entryOf = (l: LogLine) => {
   return e;
 };
 
-const convName = (id: string) => db.conv(id)?.title ?? id;
+const convName = (id: string) => {
+  const c = db.conv(id);
+  return c ? convNameOf(c.title, c.kind) : id;
+};
 
 /* ---------- 筛选 ---------- */
 
@@ -109,7 +113,7 @@ function Filters({ f, replyId, first }: { f: LogFilters; replyId: string | null;
   useBusRev(['conv:add', 'conv:update', 'conv:remove', 'data:reset']);
   const convs = [
     { value: 'all', label: '全部会话' },
-    ...db.conversations.map((c) => ({ value: c.id, label: c.title })),
+    ...db.conversations.map((c) => ({ value: c.id, label: convNameOf(c.title, c.kind) })),
   ];
   const days = [{ value: 'latest', label: '最新' }, ...dayOptions(first, Date.now())];
   return (

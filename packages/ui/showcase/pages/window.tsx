@@ -38,7 +38,7 @@ const SESSIONS = [
   ['读', '读书会', '洛璃：周六下午 3 点老地方咖啡馆', 1, 'var(--ll-who-1)'],
   ['星', '星空观测站', '小雨：我可以！', 2, 'var(--ll-who-0)'],
   ['周', '周末打球', '胖虎：那就先按不下雨准备', 3, 'var(--ll-who-2)'],
-  ['与', '与小雨的私聊', '洛璃：早呀！今天最高只有 9 度', 5, 'var(--ll-who-3)'],
+  ['小', '小雨', '洛璃：早呀！今天最高只有 9 度', 5, 'var(--ll-who-3)'],
   ['推', '推荐几部科幻小说', '监听触发 · 记下杭州发布的天气预警', 26, 'var(--ll-who-4)'],
   ['帮', '帮我起个群名', '洛璃：到点啦～ 该喝水了', 27, 'var(--ll-who-5)'],
   ['写', '写法测试', '洛璃：只有一个网址的回复', 50, 'var(--ll-who-6)'],
@@ -150,7 +150,7 @@ export function WindowDemo({ v }: { v: WindowValues }) {
             <ColHead>
               <HeadLine>
                 <Title level="page">读书会</Title>
-                <Tag>Telegram 群</Tag>
+                <Tag>群聊</Tag>
                 <Count>18 条消息 · 5 段</Count>
               </HeadLine>
             </ColHead>
@@ -180,7 +180,7 @@ export function WindowDemo({ v }: { v: WindowValues }) {
               </Tabs>
               <ColScroll>
                 <Kv>
-                  <KvItem label="类型">Telegram 群</KvItem>
+                  <KvItem label="类型">群聊</KvItem>
                   <KvItem label="成员">5 人</KvItem>
                   <KvItem label="最近发言">今天 02:58</KvItem>
                   <KvItem label="会话编号" mono>

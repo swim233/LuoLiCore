@@ -8,6 +8,8 @@ import { checkBrief, descriptionText, scheduleLine, serverZone } from '../../mod
 import type { TaskRow } from '../../model/types';
 import { lastRunLines } from './last-run';
 import { convTitleOf } from './where';
+import { ConvName } from '../../components/ConvName';
+import { convNameOf } from '../../model/conv-kind';
 
 /* 任务的零件：「任务」全屏右栏的详情和会话全屏右栏里任务的展开用的是同一套，同一件事只有一种画法。
    - TaskKv：名称和值（库的 Kv）。定时任务写周期、下次触发，自行决定的再写处理方式（字由服务给）；监听任务写服务写成人话的几项（面板不自己拼）；然后是由谁创建、创建于；
@@ -54,14 +56,16 @@ export function TaskKv({
       <KvItem label="由谁创建">{task.requestedBy.name}</KvItem>
       {scope === 'all' && (
         <KvItem label="所在会话">
-          <button
-            type="button"
-            className="ll-link tp-conv"
-            title="在「会话」中打开"
-            onClick={() => onOpenConv?.(task.conversation.id)}
-          >
-            {convTitleOf(task.conversation)}
-          </button>
+          <ConvName title={convTitleOf(task.conversation)} kind={task.conversation.kind}>
+            <button
+              type="button"
+              className="ll-link tp-conv"
+              title={`在「会话」中打开 ${convNameOf(convTitleOf(task.conversation), task.conversation.kind)}`}
+              onClick={() => onOpenConv?.(task.conversation.id)}
+            >
+              {convNameOf(convTitleOf(task.conversation), task.conversation.kind)}
+            </button>
+          </ConvName>
         </KvItem>
       )}
       <KvItem label="创建于">{fmtDateTime(Date.parse(task.createdAt), tz, now)}</KvItem>

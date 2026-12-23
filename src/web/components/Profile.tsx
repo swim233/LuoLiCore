@@ -15,6 +15,7 @@ import {
   personRows,
   personStats,
 } from '../model/detail-rules';
+import { KIND_TEXT, convNameOf } from '../model/conv-kind';
 import { profile, useRemote } from '../model/profile';
 import type { Remote } from '../model/profile';
 import { boundApi } from '../model/sync';
@@ -187,7 +188,7 @@ function GroupCardInner({
         />
       }
       name={conv.title}
-      tag={DETAIL_TEXT.groupTag}
+      tag={KIND_TEXT.group}
       rows={pid ? personRows(pid).filter((x) => x.name) : []}
       stats={r.status === 'ok' ? groupStats(r.data) : undefined}
       status={statusOf(r)}
@@ -212,7 +213,7 @@ export function ConvProfileAvatar({
   const plain = (cls?: string) => (
     <Avatar
       size={size}
-      name={conv.title}
+      name={convNameOf(conv.title, conv.kind)}
       src={conv.avatar}
       mark={conv.kind === 'cli' ? '>_' : undefined}
       color={colorOf(conv.id)}

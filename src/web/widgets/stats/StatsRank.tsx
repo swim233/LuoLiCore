@@ -7,6 +7,8 @@ import { usePrefs } from '../../lib/prefs';
 import type { StatsChartKind } from '../../lib/prefs';
 import { db } from '../../model/db';
 import { showConvOnDesk } from '../../state/actions';
+import { ConvName } from '../../components/ConvName';
+import { spokenName } from '../../model/conv-kind';
 import { ConvIdAvatar } from '../sessions/ConvList';
 import type { WidgetHandle } from '../types';
 import { AnimNum } from './anim/AnimNum';
@@ -53,7 +55,19 @@ const tokenText = (text: string) =>
     ),
   );
 
-/** 行、名字、数字（连同「次」）的宽；量不到（还藏着）时是上一次的值，从没量到过是 0 */
+/** 名字连标识自然的宽：名字被截断时也量得到全长。宁可量大不能量小，少零点几像素就会多出省略号：
+    多加的 2 补名字、数字、行宽取整的误差。不用 getBoundingClientRect，全屏形变里它量到的是缩放过的 */
+function nameWidth(row: HTMLElement) {
+  const name = row.querySelector<HTMLElement>('.tr-name .conv-name')!;
+  const text = name.querySelector<HTMLElement>('.conv-name-t')!;
+  const tag = name.querySelector<HTMLElement>('.conv-tag');
+  const after = tag
+    ? parseFloat(getComputedStyle(name).columnGap) + parseFloat(getComputedStyle(tag).width)
+    : 0;
+  return Math.ceil(text.scrollWidth + after) + 2;
+}
+
+/** 行、名字（连同标识）、数字（连同「次」）的宽；量不到（还藏着）时是上一次的值，从没量到过是 0 */
 function useRowSize(ref: RefObject<HTMLElement | null>, name: string, num: string) {
   const [size, setSize] = useState({ row: 0, name: 0, num: 0 });
   const measure = useCallback(() => {
@@ -62,7 +76,7 @@ function useRowSize(ref: RefObject<HTMLElement | null>, name: string, num: strin
     /* offsetWidth 不受形变缩放的影响 */
     const next = {
       row: el.offsetWidth,
-      name: el.querySelector<HTMLElement>('.tr-name > span')!.offsetWidth,
+      name: nameWidth(el),
       num: el.querySelector<HTMLElement>('.tr-num')!.offsetWidth,
     };
     setSize((s) => (s.row === next.row && s.name === next.name && s.num === next.num ? s : next));
@@ -141,7 +155,9 @@ function Row({
   const ref = useRef<HTMLButtonElement>(null);
   const token = kind === 'token';
   const written = token ? abbrCount(c.value) : String(c.value);
-  const measured = useRowSize(ref, name, `${kind} ${written}`);
+  /* 种类取会话列表里的，列表里没有时不出标识 */
+  const convKind = db.conv(c.id)?.kind;
+  const measured = useRowSize(ref, `${convKind} ${name}`, `${kind} ${written}`);
   const size = full ? RANK_SIZE.full : RANK_SIZE.card;
   const f = c.value / max;
   const [jump] = useState(appeared);
@@ -157,7 +173,13 @@ function Row({
   const left = useNameAt(clock, bar, behind, size, measured.row, f);
   const open = full ? '打开会话' : '在会话中打开';
   const parts = token ? threeParts(c.parts) : undefined;
-  const label = rankLabel(name, range, written, parts && plainText(parts), open);
+  const label = rankLabel(
+    spokenName(name, convKind),
+    range,
+    written,
+    parts && plainText(parts),
+    open,
+  );
   return (
     <Tooltip content={parts && <PartsText parts={parts} />} disabled={!token} side="left">
       <button
@@ -195,7 +217,7 @@ function Row({
         <span className="tr-face">
           <ConvIdAvatar convId={c.id} name={name} size={28} />
           <span className="tr-name" style={{ paddingLeft: left - nameAt(size) }}>
-            <span>{name}</span>
+            <ConvName title={name} kind={convKind} />
           </span>
           <span className="tr-num">
             <AnimNum

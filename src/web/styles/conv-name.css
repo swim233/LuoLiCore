@@ -1,0 +1,20 @@
+/* ---------- 会话的名字加种类标识（components/ConvName.tsx） ----------
+   各处自己的调整（任务的行、会话统计的条上）写在各自的样式里。 */
+.conv-name {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  min-width: 0;
+  max-width: 100%;
+}
+.conv-name-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conv-tag {
+  flex: none;
+  height: 16px;
+  padding: 0 var(--ll-space-6);
+}

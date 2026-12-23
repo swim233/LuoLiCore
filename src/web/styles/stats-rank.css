@@ -96,6 +96,10 @@
   font-weight: 500;
   line-height: 1.3;
 }
+/* 条上的标识：底下垫 55% 的深色再盖自己的 14%，不然最亮的条上字看不清；条外看不出差别 */
+.tr-face .conv-tag {
+  background: color-mix(in srgb, var(--ll-tag-c) 14%, color-mix(in srgb, #0a0d18 55%, transparent));
+}
 .tr-num {
   flex: none;
   font-size: var(--ll-text-md);

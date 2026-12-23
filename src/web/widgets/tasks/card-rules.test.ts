@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chipEdges, splitTasks, titleCount, untilOf, untilText } from './card-rules';
+import { chipEdges, scheduleParts, splitTasks, titleCount, untilOf, untilText } from './card-rules';
 import type { TaskLike } from './card-rules';
 
 const MIN = 60_000;
@@ -84,5 +84,16 @@ describe('chipEdges：一排小标签两头还有没有被滚走的', () => {
     expect(chipEdges(499.4, 400, 900).end).toBe(false);
     expect(chipEdges(1.5, 400, 900).start).toBe(true);
     expect(chipEdges(498.5, 400, 900).end).toBe(true);
+  });
+});
+
+describe('周期那句的分段', () => {
+  it('在「 · 」和「，」前面切，分隔的符号跟着后一段，拼起来是原句；没有分隔的是一整段', () => {
+    expect(scheduleParts('一次性 · 12-23 02:00')).toEqual(['一次性', ' · 12-23 02:00']);
+    expect(scheduleParts('每周一 10:00，到 2027-03-01 为止')).toEqual([
+      '每周一 10:00',
+      '，到 2027-03-01 为止',
+    ]);
+    expect(scheduleParts('每天 08:30')).toEqual(['每天 08:30']);
   });
 });

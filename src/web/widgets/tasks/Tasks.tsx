@@ -1,5 +1,6 @@
 import { Empty } from '@luoli/ui/controls';
 import { useStore } from '@luoli/ui/store';
+import { ConvName } from '../../components/ConvName';
 import { IconTasks } from '../../components/icons';
 import { useNow } from '../../lib/now';
 import { db } from '../../model/db';
@@ -49,7 +50,7 @@ function TasksView({ handle }: ViewProps) {
   const selTask = resolveTask(st.sel, [...active, ...ended]);
 
   const titles = new Map(active.map((t) => [t.conversation.id, t.conversation]));
-  const convTitle = conv !== null && titles.get(conv) ? convTitleOf(titles.get(conv)!) : null;
+  const picked = conv !== null ? titles.get(conv) : undefined;
   const notice = tasksNotice(phase);
   return (
     <>
@@ -62,7 +63,9 @@ function TasksView({ handle }: ViewProps) {
         idle={!ready}
       />
       <TaskMain
-        title={convTitle ?? '全部任务'}
+        title={
+          picked ? <ConvName title={convTitleOf(picked)} kind={picked.kind} hover /> : '全部任务'
+        }
         activeCount={ready ? sections.timed.length + sections.monitors.length : null}
         sections={sections}
         notice={notice}

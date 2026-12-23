@@ -22,6 +22,7 @@ import { NowFull } from './NowFull';
 import { sessionFor, sessKey, useNowSessions } from './hooks';
 import { Terminal } from './Terminal';
 import type { ViewProps, WidgetDef } from '../types';
+import { convNameOf } from '../../model/conv-kind';
 
 /* 「此刻」有两处：全屏（NowFull.tsx，三栏）和顶栏状态钮点开的小窗（NowPop，桌面上浮出来；样式在 styles/now-pop.css）。「此刻」不是桌面上的部件，没有卡片。
    小窗里上面一块（大徽记、状态名、一行说明）是一块平的，终端（Terminal.tsx，全屏的主栏也用它）在它下面，是窗格 */
@@ -47,7 +48,8 @@ function whereOf(snap: Snap): string {
   if (snap.count === 1) return snap.list[0].title;
   if (status.lastReplyAt) {
     // 上次回复由服务告诉面板（启动时从数据库取，之后每次回复结束时更新）
-    const title = db.conv(status.lastReplyConv)?.title;
+    const last = db.conv(status.lastReplyConv);
+    const title = last && convNameOf(last.title, last.kind);
     return !title
       ? lastReplyText(status.lastReplyAt)
       : recentReply(status.lastReplyAt)
@@ -151,7 +153,7 @@ export function NowPop() {
                 return (
                   <Tab key={ss.convId} value={ss.convId} size="sm">
                     <Dot tone={STATE_TONE[st ? st.state : 'idle']} />
-                    {ss.title}
+                    {convNameOf(ss.title, db.conv(ss.convId)?.kind)}
                   </Tab>
                 );
               })}

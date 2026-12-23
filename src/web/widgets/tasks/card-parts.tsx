@@ -4,8 +4,9 @@ import { RowButton, Tag } from '@luoli/ui/controls';
 import { scheduleLine } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
 import { showConvOnDesk } from '../../state/actions';
+import { ConvName } from '../../components/ConvName';
 import { ConvIdAvatar } from '../sessions/ConvList';
-import { untilText } from './card-rules';
+import { scheduleParts, untilText } from './card-rules';
 import { CancelTask, CheckBrief, TaskDescription, TaskKv, TaskLastRun } from './TaskParts';
 import type { ConvCount } from './tasks-rules';
 import { convTitleOf } from './where';
@@ -42,10 +43,21 @@ export function TaskSub({ task, tz }: { task: TaskRow; tz: string | undefined })
   return (
     <span className="tt-sub">
       <span className="tt-sub-c">
-        <ConvIdAvatar convId={task.conversation.id} name={title} size={22} />
-        <span className="tt-sub-t">{title}</span>
+        <ConvIdAvatar
+          convId={task.conversation.id}
+          name={title}
+          kind={task.conversation.kind}
+          size={22}
+        />
+        <span className="tt-sub-t">
+          <ConvName title={title} kind={task.conversation.kind} />
+        </span>
       </span>
-      <span className="tt-sub-s">{scheduleLine(task, tz)}</span>
+      <span className="tt-sub-s">
+        {scheduleParts(scheduleLine(task, tz)).map((part, i) => (
+          <span key={i}>{part}</span>
+        ))}
+      </span>
     </span>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { IconSessions } from '../../components/icons';
+import { KindTag } from '../../components/ConvName';
 import { ConvProfileAvatar } from '../../components/Profile';
 import { Button, Count, Roll, Tag, Title } from '@luoli/ui/controls';
 import { IconPlus } from '@luoli/ui/icons';
@@ -17,9 +18,8 @@ import { ConvList, convsOf, emptyOf, lightUp } from './ConvList';
 import { SessionsCard } from './SessionsCard';
 import {
   ConvInput,
-  convKindOf,
-  convTitleOf,
   hasInput,
+  headNameOf,
   jumpClickOf,
   NewChatButton,
   startNewChat,
@@ -110,9 +110,9 @@ function FullView({ params }: ViewProps) {
           <HeadLine>
             {c && <ConvProfileAvatar conv={c} size={28} className="lm-head-av" />}
             <Title level="page" className="lm-title">
-              <span title={c?.title}>{c ? c.title : isNew ? convTitleOf(c) : '未选择会话'}</span>
+              <span title={c && headNameOf(c)}>{c || isNew ? headNameOf(c) : '未选择会话'}</span>
             </Title>
-            {(c || isNew) && <Tag>{convKindOf(c)}</Tag>}
+            {(c || isNew) && <KindTag kind={c?.kind ?? 'web'} title={c?.title} />}
             {c && <Count>{`${c.messages} 条消息 · ${c.segments} 段`}</Count>}
           </HeadLine>
         </ColHead>

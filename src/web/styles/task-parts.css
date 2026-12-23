@@ -2,12 +2,21 @@
 
 /* 「所在会话」：点了去「会话」的全屏。字的样子是库的链接，这是个按钮：不是手型之外的东西都不带 */
 .tp-conv {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 0;
   border: 0;
   background: none;
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+/* 链接自己截断；外面那一格不裁，不然焦点框缺一圈 */
+.conv-name-t:has(> .tp-conv) {
+  overflow: visible;
 }
 /* 上次执行：一到两行，再加触发了几次（最淡）；执行失败是出错色 */
 .tp-last {

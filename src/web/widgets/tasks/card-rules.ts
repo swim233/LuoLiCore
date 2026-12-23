@@ -54,6 +54,9 @@ export function untilText(dueMs: number, nowMs: number): string {
   return `${u.n} ${UNTIL_UNIT[u.kind]}`;
 }
 
+/** 周期那句分成能整段省掉的几段：在「 · 」和「，」前面切，分隔的符号跟着后面那一段走，拼起来还是原句 */
+export const scheduleParts = (line: string): string[] => line.split(/(?= · |，)/);
+
 /** 标题后面的小字「7 个」里的数：进行中的任务数。卡片和全屏都写；没有任务时没有（null） */
 export function titleCount(active: readonly TaskLike[]): number | null {
   return active.length ? active.length : null;

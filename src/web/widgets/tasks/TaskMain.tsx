@@ -5,6 +5,7 @@ import { fmtWhen } from '../../lib/zone';
 import { END_TEXT, endKind, scheduleLine, serverZone } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
 import { CheckBrief } from './TaskParts';
+import { ConvName } from '../../components/ConvName';
 import { convTitleOf } from './where';
 import type { Sections } from './tasks-rules';
 
@@ -29,7 +30,6 @@ function TaskRowItem({
   const tz = serverZone();
   const end = endKind(task);
   const meta = [scheduleLine(task, tz), `由 ${task.requestedBy.name} 创建`];
-  if (withConv) meta.push(convTitleOf(task.conversation));
   let side: ReactNode;
   if (end)
     side = (
@@ -53,7 +53,21 @@ function TaskRowItem({
         selected={selected}
         onClick={() => onPick(task.id)}
         title={task.action}
-        sub={meta.join(' · ')}
+        sub={
+          <>
+            {meta.join(' · ')}
+            {withConv && (
+              <>
+                {' '}
+                {/* 「·」和名字是一项：名字换到下一行时跟着走 */}
+                <span className="tk-where">
+                  {'·\u00a0'}
+                  <ConvName title={convTitleOf(task.conversation)} kind={task.conversation.kind} />
+                </span>
+              </>
+            )}
+          </>
+        }
         side={side}
       />
     </div>
@@ -110,7 +124,7 @@ export function TaskMain({
   onToggleEnded,
   onPick,
 }: {
-  title: string;
+  title: ReactNode;
   /** 现在列着的进行中的任务数；还没取到时是 null（栏头不写） */
   activeCount: number | null;
   sections: Sections<TaskRow>;
@@ -131,7 +145,9 @@ export function TaskMain({
     <Col side="main" aria-label="任务列表">
       <ColHead>
         <HeadLine>
-          <Title level="page">{title}</Title>
+          <Title level="page" className="lm-title">
+            {title}
+          </Title>
           {activeCount !== null && <Count>{`${activeCount} 个进行中`}</Count>}
         </HeadLine>
       </ColHead>

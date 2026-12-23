@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { RefObject } from 'react';
-import { Avatar, IconButton, Tag } from '@luoli/ui/controls';
+import { Avatar, IconButton } from '@luoli/ui/controls';
 import { colorOf } from '@luoli/ui/chat';
 import { IconPlus } from '@luoli/ui/icons';
 import { jumpToBottom } from '../../components/JumpDown';
@@ -8,7 +8,8 @@ import type { Conversation } from '../../model/types';
 import { ChatInput } from '../chat/ChatInput';
 import { startedFrom } from '../chat/chatCore';
 import { ConvProfileAvatar } from '../../components/Profile';
-import { KIND_LABEL } from './ConvList';
+import { KindTag } from '../../components/ConvName';
+import { convNameOf } from '../../model/conv-kind';
 import { newConv } from './sessionsState';
 
 /* 当前会话那一块里卡片和全屏共用的几样：「新对话」钮、标题行（头像、标题、种类）、输入区、「到底部」钮的点击。 */
@@ -28,9 +29,9 @@ export function NewChatButton({ id }: { id: string }) {
   );
 }
 
-/** 标题行里的标题、种类的标签：写新对话时（conv 是 null）是「新对话」加「网页」 */
-export const convTitleOf = (conv: Conversation | undefined) => (conv ? conv.title : '新对话');
-export const convKindOf = (conv: Conversation | undefined) => KIND_LABEL[conv?.kind ?? 'web'];
+/** 标题行里的名字；写新对话时（conv 是 null）是「新对话」，旁边的标识是「网页」 */
+export const headNameOf = (conv: Conversation | undefined) =>
+  conv ? convNameOf(conv.title, conv.kind) : '新对话';
 export function ConvHeadTitle({ conv, isNew }: { conv: Conversation | undefined; isNew: boolean }) {
   return (
     <>
@@ -39,10 +40,10 @@ export function ConvHeadTitle({ conv, isNew }: { conv: Conversation | undefined;
       ) : (
         isNew && <Avatar size={22} name="新对话" color={colorOf('new-conv')} aria-hidden="true" />
       )}
-      <h3 className="dk-pv-name" title={conv?.title}>
-        {convTitleOf(conv)}
+      <h3 className="dk-pv-name" title={conv && headNameOf(conv)}>
+        {headNameOf(conv)}
       </h3>
-      {(conv || isNew) && <Tag>{convKindOf(conv)}</Tag>}
+      {(conv || isNew) && <KindTag kind={conv?.kind ?? 'web'} title={conv?.title} />}
     </>
   );
 }

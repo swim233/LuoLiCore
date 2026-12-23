@@ -53,7 +53,7 @@ function profileCardUsage(v: ProfileCardValues): string {
     v.status === 'missing'
       ? '  name="@ghost_user"'
       : `  name="${v.kind === 'group' ? '星空观测站' : '阿远'}"`,
-    v.kind === 'group' && v.status !== 'missing' ? '  tag="群"' : null,
+    v.kind === 'group' && v.status !== 'missing' ? '  tag="群聊"' : null,
     v.status === 'missing' ? null : '  rows={rows}',
     v.status === 'missing' ? null : '  stats={stats}',
     v.status === 'ready' ? null : `  status="${v.status}"`,
@@ -92,7 +92,7 @@ export function profileOf(v: Pick<ProfileCardValues, 'kind' | 'username'>) {
   const stats = group
     ? ['此群中 9,092 条消息 · 37 人发言', '最早的消息 12-02 08:41']
     : ['此会话中 1,284 条消息', '首次发言 2025-11-02 20:13', '最近发言 今天 19:24'];
-  return { name: group ? '星空观测站' : '阿远', tag: group ? '群' : undefined, rows, stats };
+  return { name: group ? '星空观测站' : '阿远', tag: group ? '群聊' : undefined, rows, stats };
 }
 
 export const profileCardPage = definePage({

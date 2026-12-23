@@ -6,6 +6,7 @@ import { db } from './db';
 import { tierOf } from './now-rules';
 import type { FxMark } from './now-rules';
 import { ReplayCounter } from './replay';
+import { convNameOf } from './conv-kind';
 
 /* 状态汇总：八种状态。几个会话同时在回复时显示最忙的状态，并给出会话数（数字只由事件推出来，UI 不自己猜）。
    每个会话的状态以服务给的为准（reply:state，数据源按 live 事件里的 state 发）；wait、think、delta 这些事件里也各自带着，
@@ -106,7 +107,7 @@ class Status {
     if (!this.online) return { state: 'offline', count: 0, list: [], tgEnabled, ended };
     const list = [...this.conv].map(([id, s]) => ({
       id,
-      title: db.conv(id)?.title || '会话',
+      title: convNameOf(db.conv(id)?.title || '会话', db.conv(id)?.kind),
       state: s.state,
       tool: s.tool,
     }));

@@ -7,6 +7,7 @@ import '@luoli/ui/styles.css';
 import '@luoli/ui/chat.css';
 import '@luoli/ui/fx.css';
 import './styles/app.css';
+import './styles/conv-name.css';
 import './styles/settings.css';
 import './styles/logs.css';
 import './styles/swap.css';

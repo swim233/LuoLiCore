@@ -2,6 +2,7 @@ import { Count, RowButton, RowList, Title } from '@luoli/ui/controls';
 import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import type { CSSProperties } from 'react';
 import type { TaskRow } from '../../model/types';
+import { ConvName } from '../../components/ConvName';
 import { ConvIdAvatar } from '../sessions/ConvList';
 import { convLabel } from './where';
 import type { ConvCount } from './tasks-rules';
@@ -42,14 +43,15 @@ export function TaskLeft({
             />
             {rows.map((r) => {
               const title = convLabel(titles, r.id);
+              const kind = titles.get(r.id)?.kind;
               return (
                 <RowButton
                   key={r.id}
                   lines={1}
                   selected={selected === r.id}
                   onClick={() => onPick(r.id)}
-                  lead={<ConvIdAvatar convId={r.id} name={title} size={22} />}
-                  title={title}
+                  lead={<ConvIdAvatar convId={r.id} name={title} kind={kind} size={22} />}
+                  title={<ConvName title={title} kind={kind} />}
                   side={<Count>{r.count}</Count>}
                 />
               );

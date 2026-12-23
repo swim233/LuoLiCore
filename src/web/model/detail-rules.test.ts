@@ -11,6 +11,7 @@ import {
   sizeLine,
   stampOf,
 } from './detail-rules';
+import { convNameOf, spokenName, tagKindOf } from './conv-kind';
 import type { ImageDetail } from '../../server/types';
 
 describe('文件名', () => {
@@ -183,5 +184,24 @@ describe('看图层里一张图的详情状态收到描述事件', () => {
       state: 'loading',
       detail: { bytes: 0, description },
     });
+  });
+});
+
+describe('会话的名字和种类标识', () => {
+  it('只有私聊去掉「与 … 的私聊」，群名恰好是这个写法的不动', () => {
+    expect(convNameOf('与 小雨 的私聊', 'private')).toBe('小雨');
+    expect(convNameOf('与 小雨 的私聊', 'group')).toBe('与 小雨 的私聊');
+    expect(convNameOf('与 小雨 的私聊', undefined)).toBe('与 小雨 的私聊');
+    expect(spokenName('与 小雨 的私聊', 'private')).toBe('小雨，私聊');
+  });
+  it('种类不知道时不出标识', () => {
+    expect(tagKindOf('读书会', undefined)).toBeUndefined();
+    expect(spokenName('读书会', undefined)).toBe('读书会');
+  });
+  it('名字和标识是同一个词时不重复出，别的退回说法照出', () => {
+    expect(tagKindOf('私聊', 'private')).toBeUndefined();
+    expect(spokenName('群聊', 'group')).toBe('群聊');
+    expect(tagKindOf('CLI 会话', 'cli')).toBe('cli');
+    expect(spokenName('网页会话', 'web')).toBe('网页会话，网页');
   });
 });

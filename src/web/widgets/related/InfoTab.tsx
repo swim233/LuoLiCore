@@ -1,6 +1,6 @@
-import { Tag, formatTimeAt } from '@luoli/ui/controls';
+import { formatTimeAt } from '@luoli/ui/controls';
 import { ColScroll, Kv, KvItem } from '@luoli/ui/layout';
-import { KIND_LABEL } from '../sessions/ConvList';
+import { KindTag } from '../../components/ConvName';
 import { db } from '../../model/db';
 import { eventOf } from '../../model/events';
 import { useBusRev } from '../../model/rev';
@@ -8,7 +8,7 @@ import { status } from '../../model/status';
 import { lastReplyAt } from './related-rules';
 
 /* 右栏「信息」页：这个会话的几项资料（库的名称和值 Kv）。样式在 styles/related.css。
-   - 平台（标签）、会话编号（等宽，Telegram 的会话写平台里的编号，别的是面板里的编号）、消息条数、段数；
+   - 类型（会话种类的标识）、会话编号（等宽，Telegram 的会话写平台里的编号，别的是面板里的编号）、消息条数、段数；
    - 今天的回复：数据统计里这个会话的回复数（数据统计还没取到时写「—」，没回复过是 0）；
    - 最近一次回复：服务没有单独给这一项，从手上有的里取最晚的（related-rules.ts 的 lastReplyAt），没有时写「—」。 */
 const NONE = '—';
@@ -33,8 +33,8 @@ export function InfoTab({ convId }: { convId: string }) {
   return (
     <ColScroll className="rl-scroll">
       <Kv>
-        <KvItem label="平台">
-          <Tag>{KIND_LABEL[conv.kind]}</Tag>
+        <KvItem label="类型">
+          <KindTag kind={conv.kind} />
         </KvItem>
         <KvItem label="会话编号" mono>
           {conv.platformConversationId ?? conv.id}

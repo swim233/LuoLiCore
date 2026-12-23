@@ -9,8 +9,6 @@ import type { GroupCard, ImageDescriptionEvent, ImageDetail, PersonCard } from '
 export const DETAIL_TEXT = {
   /** 能点的头像的读屏名字：「查看 小明 的资料」 */
   openProfile: (name: string) => `查看 ${name} 的资料`,
-  /** 群的种类标签 */
-  groupTag: '群',
   /** 资料卡里「ID」那一行的名称、两个复制钮的悬停说明 */
   idName: 'ID',
   copyId: '复制 ID',

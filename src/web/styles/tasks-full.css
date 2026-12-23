@@ -38,6 +38,17 @@
 .tk-row.is-ended .ll-row-sub {
   color: var(--ll-fg-dim);
 }
+/* 第二行里的会话名加标识（连前面的「·」）：跟着字排成一项，长了截断名字；标识矮 1，免得撑高这一行 */
+.tk-where {
+  display: inline-flex;
+  /* 「·」那一截不许折行：不写的话名字长到要截时它被压窄、折成两行 */
+  white-space: nowrap;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+.tk-row .conv-tag {
+  height: 15px;
+}
 /* 滚到看得见时不钻到浮着的栏头下面、不贴着底边 */
 .tk-row {
   scroll-margin-block: calc(var(--ll-col-head-h) + var(--ll-space-8)) var(--ll-space-24);

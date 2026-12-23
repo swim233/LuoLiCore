@@ -13,17 +13,11 @@ import { status } from '../../model/status';
 import { convsLoaded } from './conv-rules';
 import { useAssistantName } from '../../model/who';
 import type { Conversation, ConvKind } from '../../model/types';
+import { ConvName } from '../../components/ConvName';
+import { convNameOf, spokenName } from '../../model/conv-kind';
 
 /* 会话的列表：全屏「会话」的左栏、桌面上「会话」卡片的左边用同一种行（库的两行的行：头像 34、标题、最后一条的预览、右边时间和未读数）。
    一行的写法在 ConvRowButton；全屏里的列表（ConvList，全屏左栏用）另外带新条目进入、删除收起、顺序变了位移的动画。 */
-export const KIND_LABEL: Record<ConvKind, string> = {
-  group: 'Telegram 群',
-  private: 'Telegram 私聊',
-  cli: 'CLI',
-  web: '网页',
-  other: '其他',
-};
-
 /** 列表里显示的会话：取到过就是手上的（连不上时也是，顶栏说过了，这里不另写），没取到过是空的。
     取到过没有看数据统计在不在（数据层整批换进来时它和会话一起到，见 sync.ts 的 applyReset） */
 const loaded = (phase: LinkPhase): boolean => convsLoaded(phase, db.today !== null);
@@ -55,7 +49,7 @@ function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
   return (
     <Avatar
       size={size}
-      name={conv.title}
+      name={convNameOf(conv.title, conv.kind)}
       src={conv.avatar}
       mark={conv.kind === 'cli' ? '>_' : undefined}
       color={colorOf(conv.id)}
@@ -68,10 +62,13 @@ function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
 export function ConvIdAvatar({
   convId,
   name,
+  kind,
   size,
 }: {
   convId: string;
   name: string;
+  /** 会话列表里没有这个会话时按它算（任务带着的种类） */
+  kind?: ConvKind;
   size: 22 | 28 | 34;
 }) {
   useBusRev(['conv:update', 'conv:add', 'data:reset']);
@@ -79,7 +76,7 @@ export function ConvIdAvatar({
   return (
     <Avatar
       size={size}
-      name={name}
+      name={convNameOf(name, conv?.kind ?? kind)}
       src={conv?.avatar}
       mark={conv?.kind === 'cli' ? '>_' : undefined}
       color={colorOf(convId)}
@@ -111,11 +108,11 @@ export function ConvRowButton({
       className={'conv-row' + (className ? ' ' + className : '')}
       data-conv={conv.id}
       selected={selected}
-      aria-label={`${conv.title}，${n ? n + ' 条新消息，' : ''}${last}`}
+      aria-label={`${spokenName(conv.title, conv.kind)}，${n ? n + ' 条新消息，' : ''}${last}`}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       lead={<ConvAvatar conv={conv} size={34} />}
-      title={conv.title}
+      title={<ConvName title={conv.title} kind={conv.kind} />}
       sub={conv.last?.event ? <span className="conv-event">{last}</span> : last}
       side={
         <>

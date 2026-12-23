@@ -8,6 +8,7 @@ import type { AgendaProps } from './card-parts';
 import { chipEdges } from './card-rules';
 import { ConvIdAvatar } from '../sessions/ConvList';
 import { convLabel } from './where';
+import { convNameOf } from '../../model/conv-kind';
 
 /* 任务卡片：日程。按日子分组（小节标题「今天」「明天」「12-17 周三」…，个数靠右）；每组里一行的左边是钟点（定宽的一列），右边是内容（任务内容、所在会话和周期）。
    监听任务放在最后一组「监听」，没有钟点，右边是检查的情况。下一个要触发的定时任务那一行用选中行那种部件色的底，右边是小标签「23 分钟后」。
@@ -72,6 +73,7 @@ function Chips({ p }: { p: AgendaProps }) {
       </button>
       {p.counts.map((r) => {
         const name = convLabel(p.titles, r.id);
+        const kind = p.titles.get(r.id)?.kind;
         return (
           <button
             key={r.id}
@@ -82,8 +84,9 @@ function Chips({ p }: { p: AgendaProps }) {
             onClick={(e) => pick(e, r.id)}
             onFocus={onFocus}
           >
-            <ConvIdAvatar convId={r.id} name={name} size={22} />
-            <span className="tt-chip-t">{name}</span>
+            <ConvIdAvatar convId={r.id} name={name} kind={kind} size={22} />
+            {/* 筛选钮只写名字，不带标识 */}
+            <span className="tt-chip-t">{convNameOf(name, kind)}</span>
             <span className="tt-chip-n">{r.count}</span>
           </button>
         );

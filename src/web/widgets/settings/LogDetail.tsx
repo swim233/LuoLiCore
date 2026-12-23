@@ -8,6 +8,7 @@ import { useBusRev } from '../../model/rev';
 import { openFull } from '../../state/actions';
 import { toast } from '../../state/ui';
 import { DetailShell, DSection } from './Detail';
+import { convNameOf } from '../../model/conv-kind';
 
 /* 右栏：日志里一行的详情。标题是事件名；上面是级别、时间、会话，有错误时一节全文，再一节其余的字段 */
 
@@ -39,7 +40,7 @@ export function LogDetail({ at, line }: { at: number; line: string }) {
                 title="打开会话"
                 onClick={() => openFull('sessions', { convId: conv.id })}
               >
-                {conv.title}
+                {convNameOf(conv.title, conv.kind)}
               </Button>
             ) : (
               <span className="lg-dtime">{e.conversationId}</span>
