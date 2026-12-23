@@ -1,63 +1,55 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
 import { SLOW } from '../../lib/debug';
 import { NOW } from './anim/cues';
 import { useAnim, useTw, useTws } from './anim/engine';
 import { roundTopPath } from './chart';
-import {
-  Axes,
-  ChartTip,
-  DaySeps,
-  HourLabels,
-  RangeLabels,
-  Since,
-  TokenKeys,
-  useBoxSize,
-} from './chart-parts';
+import { ChartTip, TokenKeys } from './chart-parts';
 import type { RangeChart } from './chart-parts';
 import { abbrCount } from './format';
 import type { TokenParts } from './format';
-import { TICK_SHAPE, TOKEN_GRID_CLEAR_Y, liftFactor, waveDelay } from './ticks';
+import { liftScale, waveDelay } from './ticks';
 import type { Surface } from './ticks';
-import { CHART_TITLES, axisLabels } from './bins';
-import { EMPTY_H, hourSpan, tokenBar, tokenBarTop, tokenGeometry, tokenReadouts } from './tokens';
+import { CHART_TITLES } from './bins';
+import type { Bins } from './bins';
+import { EMPTY_H, hourSpan, tokenBar, tokenGeometry, tokenReadouts } from './tokens';
 
-/* 「token 消耗趋势」（桌面卡片和全屏是同一个组件）。坐标和高度在 tokens.ts。
+/* 「token 消耗趋势」里跟着这张图换的部分（柱子、白点、悬停的底和小标签、窄卡片的图例），桌面卡片和全屏是同一个组件。坐标和高度在 tokens.ts；
+   横线、纵轴的数、时间轴在 chart-parts.tsx 的 Backdrop，两张图共用、切换时不重新挂载。
    - 图例放得下时在标题行，由外面放（StatsChart.tsx）；卡片窄了放在图里左上（悬停的小标签那一条），悬停时让开；两处都画着，按卡片宽度藏掉一处（stats-chart.css）；
    - 鼠标移上去：这一小时那一格有一层淡的底，顶上一枚小标签写时段和三项；只到现在这一小时；
    - 卡片里鼠标移进卡片时柱子和横线照回复的图长高（同一个算法），没有 token 的小时不长；
    - 入场：每小时的两根一起从底线长起来、从左到右一小时接一小时，白点在现在这一根长完时淡入；新数据来了从旧值走到新值。 */
+/** token 图的坐标，和含现在的那一根（今天就是现在这一小时）、第一根有记录的 */
+export function tokenFrame(
+  surface: Surface,
+  /** 每小时（跨天时是各根）的命中缓存、未命中、输出 */
+  parts: readonly TokenParts[],
+  hour: number,
+  bins: Bins | undefined,
+  width: number,
+  height: number,
+) {
+  const last = bins ? bins.now : hour;
+  const first = bins ? bins.first : 0;
+  const g = tokenGeometry(parts, last, width, height, surface, bins ? { first } : undefined);
+  return { last, first, g };
+}
+
 interface Props {
   surface: Surface;
+  frame: ReturnType<typeof tokenFrame>;
   /** 每小时的命中缓存、未命中、输出（24 项） */
   parts: readonly TokenParts[];
   /** 现在是几点（0～23） */
   hour: number;
   /** 点切换换过来的 */
   enter: boolean;
-  /** 跨天的范围：parts 是各根的三项，时间轴照它画。没有是今天 */
+  /** 跨天的范围：parts 是各根的三项。没有是今天 */
   range?: RangeChart;
 }
 
-export function TokenChart(props: Props) {
-  const box = useRef<HTMLDivElement>(null);
-  const size = useBoxSize(box);
-  return (
-    <div className={props.surface === 'card' ? 'tc-chart' : 'tf-chart'} ref={box}>
-      {size.w >= 120 && size.h >= 90 && <Plot {...props} width={size.w} height={size.h} />}
-    </div>
-  );
-}
-
-function Plot({
-  surface,
-  parts,
-  hour,
-  enter,
-  range,
-  width,
-  height,
-}: Props & { width: number; height: number }) {
+export function TokenChart({ surface, frame, parts, hour, enter, range }: Props) {
   const clock = useAnim();
   const { tl } = clock;
   const [hover, setHover] = useState<number | null>(null);
@@ -65,14 +57,8 @@ function Plot({
   const card = surface === 'card';
   const bins = range?.bins;
   const m = parts.length;
-  /* 含现在的那一根（今天就是现在这一小时）、第一根有记录的 */
-  const last = bins ? bins.now : hour;
-  const first = bins ? bins.first : 0;
+  const { last, first, g } = frame;
   const key = bins ? `${bins.unit}:${m}` : 0;
-  const g = useMemo(
-    () => tokenGeometry(parts, last, width, height, surface, bins ? { first } : undefined),
-    [parts, last, first, bins, width, height, surface],
-  );
   const span = g.base - g.top;
   const cueOf = (h: number) => (swapped ? tl.swap(h, m) : tl.tick(h, m));
   const drawn = (h: number) => h >= first && h <= last;
@@ -101,21 +87,7 @@ function Plot({
     .map((_, h) =>
       tokenBar({ hit: hit.vs[h], miss: miss.vs[h], out: out.vs[h] }, span, surface, grow.vs[h]),
     );
-  /* 悬停长高的倍数按走完以后的高算 */
-  const lift = card
-    ? liftFactor(
-        Math.max(
-          0,
-          ...parts.slice(first, last + 1).map((p) => {
-            const q = { hit: p.hit / g.axisMax, miss: p.miss / g.axisMax, out: p.out / g.axisMax };
-            return tokenBarTop(tokenBar(q, span, surface, 1));
-          }),
-        ),
-        g.base,
-        g.top,
-        TOKEN_GRID_CLEAR_Y,
-      )
-    : 1;
+  const lift = card ? liftScale(g.base, g.top) : 1;
 
   /* 鼠标停着不动时过了 0 点，停着的位置夹在「现在」以内 */
   const hv = hover !== null ? Math.max(first, Math.min(hover, last)) : null;
@@ -156,11 +128,9 @@ function Plot({
             x={g.left + g.cell * hv}
             y={g.top}
             width={g.cell}
-            height={height - TICK_SHAPE[surface].bottom - g.top}
+            height={g.base - g.top}
           />
         )}
-        {bins && <DaySeps g={g} seps={bins.seps} />}
-        <Axes g={g} gap={TICK_SHAPE[surface].labelGap} fmt={abbrCount} lift={card} />
         {bars.map((bar, h) => {
           if (!drawn(h) || grow.vs[h] <= 0.001) return null;
           const x = g.left + g.cell * (h + 0.5) - size.all / 2;
@@ -199,19 +169,10 @@ function Plot({
             </g>
           );
         })}
-        {bins ? (
-          <RangeLabels
-            labels={axisLabels(bins.marks, g.left, g.cell, g.width, card ? 44 : 60)}
-            y={g.height - 6}
-          />
-        ) : (
-          <>
-            <circle className="tk-dot" cx={g.dot.x} cy={g.dot.y} r={g.dot.r} opacity={dotOpacity} />
-            <HourLabels ticks={g.ticks} y={g.height - 6} />
-          </>
+        {!bins && (
+          <circle className="tk-dot" cx={g.dot.x} cy={g.dot.y} r={g.dot.r} opacity={dotOpacity} />
         )}
       </svg>
-      {range && <Since g={g} first={first} text={range.since} />}
       {card && (
         <div className="tk-in" style={{ left: g.left }}>
           <TokenKeys />

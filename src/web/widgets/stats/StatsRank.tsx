@@ -268,7 +268,14 @@ export function StatsRank({
   );
 }
 
-/** 卡片里的排行：最多列 max 个，放不下的由 fitHide 从最后一名起整行藏掉（见 card-parts.tsx） */
+/** 占位的行：看不见、读屏不念，只占一行的高 */
+const blankRows = (n: number) =>
+  Array.from({ length: n }, (_, i) => (
+    <div key={`blank-${i}`} aria-hidden="true" style={{ height: RANK_SIZE.card.h }} />
+  ));
+
+/** 卡片里的排行：最多列 max 个，放不下的由 fitHide 从最后一名起整行藏掉（见 card-parts.tsx）。
+    图占卡片里剩下的高：「回复」「token」两边的行数不同时（token 还列没有回复、只用过 token 的），少的那边补占位的行，切换时图不变高矮 */
 export function CardRank({
   view,
   range,
@@ -298,16 +305,23 @@ export function CardRank({
       <section className="tc-rank tc-rank-wait" data-rank="" aria-hidden="true">
         <Title level="sec">会话统计</Title>
         <div className="tc-rank-rows" ref={list}>
-          {Array.from({ length: Math.max(1, Math.min(max, db.sorted().length)) }, (_, i) => (
-            <div key={i} style={{ height: RANK_SIZE.card.h }} />
-          ))}
+          {blankRows(Math.max(1, Math.min(max, db.sorted().length)))}
         </div>
       </section>
     );
-  if (!all.length) return null;
-  const top = all[0].value;
+  const other = rankOf(view, kind === 'reply' ? 'token' : 'reply').length;
+  const rows = Math.min(max, Math.max(all.length, other));
+  if (!rows) return null;
+  /* 这一边一行都没有：整块连标题看不见，只占位置 */
+  const none = !all.length;
+  const top = all[0]?.value ?? 1;
   return (
-    <section className="tc-rank" data-rank="" aria-label="会话统计">
+    <section
+      className={none ? 'tc-rank tc-rank-wait' : 'tc-rank'}
+      data-rank=""
+      aria-label="会话统计"
+      aria-hidden={none || undefined}
+    >
       <Title level="sec" count={`${all.length} 个`}>
         会话统计
       </Title>
@@ -323,6 +337,7 @@ export function CardRank({
             appeared={appeared(c.id)}
           />
         ))}
+        {blankRows(rows - Math.min(all.length, max))}
       </div>
     </section>
   );

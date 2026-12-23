@@ -4,17 +4,20 @@ import { setPrefs, usePrefs } from '../../lib/prefs';
 import type { StatsChartKind } from '../../lib/prefs';
 import type { TodaySummary } from '../../model/types';
 import { CHART_TITLES, binEvery, binUnit, rangeBins, sinceText } from './bins';
-import { TokenKeys, useBoxSize } from './chart-parts';
+import { Backdrop, TokenKeys, useBoxSize } from './chart-parts';
+import type { RangeChart } from './chart-parts';
 import { splitTokens } from './format';
 import { RANGE_HEADS } from './range';
-import { ReplyChart } from './ReplyChart';
+import { ReplyChart, replyFrame } from './ReplyChart';
 import type { Surface } from './ticks';
-import { TokenChart } from './TokenChart';
+import { TokenChart, tokenFrame } from './TokenChart';
 import { tokenHourParts } from './tokens';
+import type { TokenParts } from './format';
 import type { Stats } from './useStats';
 
 /* 数据统计里图的那一块（卡片和全屏）：标题、「回复 | token」的切换、图。选的是哪张两处共用、记在浏览器里（lib/prefs.ts）。
-   标题只跟着看哪张图换，不随范围变。切换图、换范围以后刻度马上换，新的图从底线长起来（比入场快），旧的直接没有。
+   标题只跟着看哪张图换，不随范围变。切换图、换范围以后刻度马上换，新的柱子从底线长起来（比入场快），旧的直接没有；
+   量大小的容器和背景不重新挂载。
    跨天的范围一根代表多久看图有多宽（bins.ts 的 binUnit），所以在这里量。 */
 const ITEMS: readonly (readonly [StatsChartKind, string])[] = [
   ['reply', '回复'],
@@ -82,27 +85,101 @@ export function StatsChart({
 
   function chart() {
     /* 过去的数还没到：图的地方空着 */
-    if (range !== 'today' && (state !== 'ready' || !extra))
-      return <div className={full ? 'tf-chart' : 'tc-chart'} />;
-    return kind === 'reply' ? (
-      <ReplyChart
-        key={which}
+    const ready = range === 'today' || (state === 'ready' && !!extra);
+    return (
+      <Figure
         surface={surface}
+        kind={kind}
+        which={which}
+        ready={ready}
         slots={t.slots ?? []}
+        parts={rangeParts ?? parts}
         hour={hour}
         minute={minute}
         enter={swapped.current}
         range={extra ?? undefined}
       />
-    ) : (
-      <TokenChart
-        key={which}
-        surface={surface}
-        parts={rangeParts ?? parts}
-        hour={hour}
-        enter={swapped.current}
-        range={extra ?? undefined}
-      />
+    );
+  }
+}
+
+/** 图：量大小的容器、背景、柱子。容器和背景一直留着（大小沿用量到的，切换的那一下不重新量：
+    卡片里重新量会赶在会话统计藏行之前，量到压矮的高）；柱子按看哪张图、哪个范围（which）重新挂载 */
+function Figure({
+  surface,
+  kind,
+  which,
+  ready,
+  slots,
+  parts,
+  hour,
+  minute,
+  enter,
+  range,
+}: {
+  surface: Surface;
+  kind: StatsChartKind;
+  which: string;
+  ready: boolean;
+  slots: readonly number[];
+  parts: readonly TokenParts[];
+  hour: number;
+  minute: number;
+  enter: boolean;
+  range?: RangeChart;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const { w, h } = useBoxSize(box);
+  return (
+    <div className={surface === 'card' ? 'tc-chart' : 'tf-chart'} ref={box}>
+      {ready && w >= 120 && h >= 90 && plot()}
+    </div>
+  );
+
+  function plot() {
+    const bins = range?.bins;
+    if (kind === 'reply') {
+      const frame = replyFrame(surface, slots, hour, minute, bins, w, h);
+      return (
+        <>
+          <Backdrop
+            surface={surface}
+            g={frame.g}
+            ticks={frame.g.ticks}
+            range={range}
+            first={frame.first}
+          />
+          <ReplyChart
+            key={which}
+            surface={surface}
+            frame={frame}
+            hour={hour}
+            enter={enter}
+            range={range}
+          />
+        </>
+      );
+    }
+    const frame = tokenFrame(surface, parts, hour, bins, w, h);
+    return (
+      <>
+        <Backdrop
+          surface={surface}
+          g={frame.g}
+          ticks={frame.g.ticks}
+          range={range}
+          first={frame.first}
+        />
+        <TokenChart
+          key={which}
+          surface={surface}
+          frame={frame}
+          parts={parts}
+          hour={hour}
+          enter={enter}
+          range={range}
+        />
+      </>
     );
   }
 }

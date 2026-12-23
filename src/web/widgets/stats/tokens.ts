@@ -1,8 +1,8 @@
-import { clockLabel, hourTicks, maxUpTo, niceTop } from './chart';
+import { axisGutter, clockLabel, hourTicks, maxUpTo, niceTop } from './chart';
 import type { HourTick } from './chart';
 import { abbrCount, splitTokens } from './format';
 import type { TokenParts } from './format';
-import { TICK_SHAPE, TOKEN_CARD_TOP } from './ticks';
+import { TICK_SHAPE } from './ticks';
 import type { Surface } from './ticks';
 
 /* 「token 消耗趋势」（桌面卡片和全屏，今天）：每小时一根，只画到现在这一小时。命中缓存在下、未命中在上叠成一根，输出另起一根细柱紧挨在右边，
@@ -26,10 +26,6 @@ const PAIR_GAP = 1.5;
 const MIN_SEG = 1.2;
 /** 没有 token 的小时画的那一道 */
 export const EMPTY_H = 2;
-/** 纵轴数字里一个字符的宽（估计） */
-const CHAR_W = 6.3;
-/** 钟点离「现在」的白点这么近（横向）就不写 */
-const DOT_CLEAR = 19;
 
 export interface TokenBarSize {
   /** 叠起来那一根的宽、输出柱的宽、两根之间的缝；all 是三者之和 */
@@ -64,7 +60,7 @@ export interface TokenGeo {
   cell: number;
   nowHour: number;
   size: TokenBarSize;
-  /** 时间轴的钟点（和白点撞上的那一个不在里面） */
+  /** 时间轴的钟点 */
   ticks: HourTick[];
   /** 「现在」这一小时下面的白点 */
   dot: { x: number; y: number; r: number };
@@ -89,14 +85,14 @@ export function tokenGeometry(
       nowIdx,
     ),
   );
-  const chars = Math.max(...[axisMax, axisMax / 2].map((v) => abbrCount(v).length));
-  const l = shape.labelGap + Math.ceil(chars * CHAR_W);
-  const t = surface === 'card' ? TOKEN_CARD_TOP : shape.top;
+  const l = axisGutter(axisMax, shape.labelGap);
+  const t = shape.top;
   const base = Math.max(t + 8, height - shape.bottom);
   const cell = Math.max(1, width - l) / parts.length;
   const dot = {
     x: l + cell * (nowIdx + 0.5),
-    y: base + (surface === 'full' ? 10 : 8),
+    /* 在底线和钟点的字中间，上下都不碰 */
+    y: base + (surface === 'full' ? 6 : 4.5),
     r: surface === 'full' ? 3 : 2.2,
   };
   const edge = l + cell * (nowIdx + 1);
@@ -112,12 +108,7 @@ export function tokenGeometry(
     cell,
     nowHour: nowIdx,
     size: tokenBarSize(cell, surface, range ? (surface === 'full' ? 1.3 : 1.5) : 1),
-    /* 24:00 靠右对齐，它的中心往左偏约 15 */
-    ticks: range
-      ? []
-      : hourTicks(shape.hourStep, l, width).filter(
-          (k) => Math.abs((k.anchor === 'end' ? width - 15 : k.x) - dot.x) > DOT_CLEAR,
-        ),
+    ticks: range ? [] : hourTicks(shape.hourStep, l, width),
     dot,
     baseSolid: { from: l + cell * (range?.first ?? 0), to: edge },
     baseFuture: { from: edge, to: width },
@@ -154,12 +145,6 @@ export function tokenBar(q: TokenParts, span: number, surface: Surface, grow: nu
       : null;
   return { main, out, radius: s.radius };
 }
-/** 这一小时两根里高的那根有多高 */
-export function tokenBarTop(bar: TokenBar): number {
-  const last = bar.main[bar.main.length - 1];
-  return Math.max(last ? last.from + last.h : 0, bar.out?.h ?? 0);
-}
-
 /** 悬停的字里的一段：三项里某一项的写上分类（颜色由分类定），日子、「输入」、中间的点这些不写 */
 export interface TextPart {
   text: string;

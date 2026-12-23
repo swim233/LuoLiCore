@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GRID_CLEAR_Y,
-  LIFT_MAX_PX,
-  TAG_CLEAR_Y,
   TICK_MIN_H,
   ZERO_H,
-  liftFactor,
   mergeSlots,
   normalizeSlots,
   nowTick,
@@ -106,21 +102,5 @@ describe('一根竖条的高度', () => {
     expect(tickHeight(4, 8, 130)).toBe(65);
     expect(tickHeight(1, 100, 130)).toBe(TICK_MIN_H);
     expect(TICK_MIN_H).toBeGreaterThan(ZERO_H);
-  });
-});
-
-describe('悬停长高', () => {
-  it('最高的那一根最多长 LIFT_MAX_PX；它长高后的顶不碰小标签', () => {
-    const base = 178;
-    const top = 38;
-    for (const hMax of [10, 40, 90, 130, 140]) {
-      const k = liftFactor(hMax, base, top);
-      expect(k).toBeGreaterThanOrEqual(1);
-      expect(hMax * (k - 1)).toBeLessThanOrEqual(LIFT_MAX_PX + 1e-9);
-      // 顶（底线上方 hMax × k）不越过 TAG_CLEAR_Y
-      expect(base - hMax * k).toBeGreaterThanOrEqual(Math.min(TAG_CLEAR_Y, base - hMax) - 1e-9);
-      // 最上面那条横线长高后不越过 GRID_CLEAR_Y
-      expect(base - (base - top) * k).toBeGreaterThanOrEqual(GRID_CLEAR_Y - 1e-9);
-    }
   });
 });

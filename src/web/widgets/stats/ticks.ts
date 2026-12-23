@@ -6,7 +6,7 @@ import type { HourTick } from './chart';
    - 全屏固定每小时 3 根（FULL_PER）；卡片每小时几根按图的宽度定（ticksPerHour），2、3、4 里取放得下的最大那个；
    - 高度按回复数（纵轴的顶是各根里最大的数向上取到偶数，至少 2），亮度也按回复数（越大越亮），数是 0 的画一点点出头、最暗；还没到的时段不画；
    - 「现在」那一根是浅一档的窗口色，落在现在的分钟上；
-   - 鼠标移进卡片时（只在卡片有）过去的竖条一根接一根长高（WAVE_*、liftFactor）。 */
+   - 鼠标移进卡片时（只在卡片有）过去的竖条一根接一根长高（WAVE_*、liftScale）。 */
 
 /** 5 分钟段补齐到 288 项、取整成非负数（长度不对、有 NaN 时不出错） */
 export function normalizeSlots(slots: readonly number[]): number[] {
@@ -24,7 +24,7 @@ export const FULL_PER: PerHour = 3;
 /** 一根竖条（含它旁边的空）至少这么宽（CSS 像素）：再窄了粗细对不齐设备像素，亮度的差也看不清。
     用户平时 125% 缩放下卡片的行宽约 448，算下来每小时 3 根；100% 下约 560，4 根；最窄的卡片行宽 236，2 根 */
 export const MIN_CELL = 5.2;
-/** 图左边留的空的估计（纵轴的数字一位数时 14，右边不留）：画竖条的宽是行宽减去它。行宽是量得到的，纵轴的数字多宽要等数据算出来，而数据又要看每小时几根，所以这里用估计的 */
+/** 定每小时几根时从行宽里扣的数。比图左边实际留的（chart.ts 的 axisGutter）窄：按它定出来的根数是用户认可的，左边加宽以后不跟着改 */
 const SIDE_ALLOW = 14;
 /** 每小时画几根：行宽（卡片里这一行的宽，CSS 像素）放得下的最大那个（4、3、2 依次试，每一根占的宽不小于 MIN_CELL），都放不下是 2 */
 export function ticksPerHour(rowWidth: number): PerHour {
@@ -61,15 +61,11 @@ export const tickReadout = (j: number, per: number, count: number): string =>
   `${tickSpan(j, per)} · ${count}`;
 
 /* ---------- 图的坐标 ---------- */
-/** 图里四周留的空（CSS 像素）：左边按纵轴数字的位数留（axisGutter，全屏的数字离纵轴再远 2），右边不留；
-    卡片上面 24 放悬停的小标签、再加 14 给悬停时往上长高；下面放钟点 */
-const TAG_ROOM = 24;
-export const HEADROOM = 14;
-
-/** 两个地方画法不一样的数：上下留的空、纵轴数字和纵轴隔多远、钟点几小时一个、竖条上端的圆角 */
+/** 两个地方画法不一样的数：上下留的空（CSS 像素）、时间轴的字的基线离图的下沿多高（labelUp）、纵轴数字和纵轴隔多远、钟点几小时一个、竖条上端的圆角。回复和 token 两张图共用。
+    左边留的宽见 chart.ts 的 axisGutter，右边不留；卡片上面 46 放悬停的小标签（下沿约在 24）、窄卡片里 token 图的图例，和悬停时往上长高的地方；下面放钟点 */
 export const TICK_SHAPE = {
-  card: { top: TAG_ROOM + HEADROOM, bottom: 22, labelGap: 8, hourStep: 6, radius: 2 },
-  full: { top: 36, bottom: 26, labelGap: 10, hourStep: 3, radius: 3 },
+  card: { top: 46, bottom: 22, labelUp: 5, labelGap: 8, hourStep: 6, radius: 2 },
+  full: { top: 36, bottom: 26, labelUp: 6, labelGap: 10, hourStep: 3, radius: 3 },
 } as const;
 
 export interface TickGeo {
@@ -90,7 +86,7 @@ export interface TickGeo {
   m: number;
   cell: number;
   nowIdx: number;
-  /** 底线的实线画到「现在」那一根的右边，往后是虚线 */
+  /** 底线的实线画到含现在的那一段时间的右边（今天是现在这一小时，7 天是现在这 6 小时），往后是虚线 */
   baseSolid: { from: number; to: number };
   baseFuture: { from: number; to: number };
 }
@@ -108,14 +104,15 @@ export function tickGeometry(
 ): TickGeo {
   const shape = TICK_SHAPE[surface];
   const axisMax = axisTop(maxUpTo(values, nowIdx));
-  const l = axisGutter(axisMax) + shape.labelGap - 8;
+  const l = axisGutter(axisMax, shape.labelGap);
   return {
-    ...barFrame(24 * per, nowIdx, 0, axisMax, l, width, height, surface),
+    ...barFrame(24 * per, nowIdx, 0, axisMax, l, width, height, surface, per),
     ticks: hourTicks(shape.hourStep, l, width),
   };
 }
 
-/** 回复图除了时间轴以外的坐标：纵轴右边（从 l 起）的宽分给 m 根，纵轴的顶是 axisMax；底线从第 first 根到「现在」那一根是实的，别处是虚的 */
+/** 回复图除了时间轴以外的坐标：纵轴右边（从 l 起）的宽分给 m 根，纵轴的顶是 axisMax；底线从第 first 根起是实的。
+    group：token 图的一根顶这里的几根（今天是 per，7 天是 2，更长是 1）。实线画到含现在的那一组的右边，两张图的终点对齐 */
 export function barFrame(
   m: number,
   nowIdx: number,
@@ -125,6 +122,7 @@ export function barFrame(
   width: number,
   height: number,
   surface: Surface,
+  group = 1,
 ): Omit<TickGeo, 'ticks'> {
   const shape = TICK_SHAPE[surface];
   const t = shape.top;
@@ -133,7 +131,7 @@ export function barFrame(
   const y = (v: number) => base - (v / axisMax) * (base - t);
   const cell = inner / m;
   const from = l + cell * first;
-  const edge = l + cell * (nowIdx + 1);
+  const edge = l + cell * group * (Math.floor(nowIdx / group) + 1);
   return {
     width,
     height,
@@ -249,40 +247,17 @@ export function rangeWidths(cell: number, d: number, surface: Surface) {
 /* ---------- 悬停长高 ----------
    鼠标移进卡片（卡片入场，.w-card[data-lit-in]）时过去的竖条一根接一根长高，带一点回弹（照以前任务卡片刻度的悬停）：
    - 整排扫过去的总时长 WAVE_SWEEP_MS（以前 60 格 × 9 毫秒），每根错开 WAVE_SWEEP_MS ÷ 根数，前面整体晚 0.08 秒（styles/stats-anim.css 里写的），每根 0.6 秒，曲线是库的 --ll-lit-ease-out（会冲过头再回来）；移走一起缩回，0.5 秒，不错开；
-   - 每一根按同一个倍数（liftFactor）从底线往上长，数越大长得越多；纵轴的横线和数跟着按同一个倍数挪（不错开，0.6 秒、同一条曲线），读起来仍然对得上；底线、横轴的钟点不动；
+   - 每一根按同一个倍数（liftScale）从底线往上长，数越大长得越多；纵轴的横线和数跟着按同一个倍数挪（不错开，0.6 秒、同一条曲线），读起来仍然对得上；底线、横轴的钟点不动；
    - 过去的、有回复的竖条长（含「现在」那一根）；数是 0 的和还没到的不长；
    - 用 CSS 的 transform（竖条是 scaleY、原点在底，横线和数是 translateY）做，不动版面；样式在 styles/stats-anim.css。
      transform 的好处：形变的副本（shell/faceUtil.ts 的 cloneFace）复制时本来就带着正在走的 transform 的当前值，波浪走到一半时副本和真卡片对得上；动画关掉、.no-tr、.is-frozen 的规矩都是现成的。 */
 export const WAVE_SWEEP_MS = 540;
-/** 最高的那一根最多往上长这么多像素 */
-export const LIFT_MAX_PX = 15;
-/** 悬停的小标签（顶上、高 21.75）下沿再留 2.25 像素：长高后的竖条的顶不许比这条线更靠上（图上面的 24 像素就是给这个小标签留的） */
-export const TAG_CLEAR_Y = TAG_ROOM;
-/** 长高后最上面那条横线的 y 不许小于这个数（它的数字在线的上下，再往上会被图的上沿裁掉） */
-export const GRID_CLEAR_Y = 6;
-/* 卡片的 token 图上面还有一条（窄卡片的图例在那里，下沿在 y ≈ 18；放得下在标题行时空着，留给悬停的小标签），长高后最上面那条横线会贴上去，所以这一张单独多留、单独限一条线；回复图不用 */
-/** 卡片 token 图最上面那条横线平时的 y：比回复图多留 8，和图例隔得开 */
-export const TOKEN_CARD_TOP = 46;
-/** 卡片 token 图长高后最上面那条横线的 y 不许小于这个数（离图例下沿约 18 像素） */
-export const TOKEN_GRID_CLEAR_Y = 36;
+/** 最上面那条横线长高时往上挪这么多像素（正好是纵轴顶上那一根长出来的高） */
+const LIFT_PX = 10;
 /** 第 j 根（共 m 根）起长的延迟，毫秒（不含前面整体晚的 0.08 秒） */
 export const waveDelay = (j: number, m: number) => (j * WAVE_SWEEP_MS) / m;
 
-/** 悬停时各根（以及横线、数）共用的倍数（竖条的高和横线离底线的距离都乘它）。
-    hMax：会长高的竖条里最高的那根平时的高（像素）；base：底线的 y；top：平时最上面那条横线的 y。三个限制取最小：
-    ① 最高的那根最多长 LIFT_MAX_PX；② 长高后它的顶不越过 TAG_CLEAR_Y（不碰悬停的小标签）；③ 最上面那条横线长高后不越过 gridClear（默认 GRID_CLEAR_Y：它的数字不被图的上沿裁掉；token 图给 TOKEN_GRID_CLEAR_Y）。
-    没有会长高的竖条时是 1（不长）；最高的那根本来就顶到 TAG_CLEAR_Y 时也是 1。 */
-export function liftFactor(
-  hMax: number,
-  base: number,
-  top: number,
-  gridClear = GRID_CLEAR_Y,
-): number {
-  if (hMax <= 0 || base <= top) return 1;
-  const k = Math.min(
-    1 + LIFT_MAX_PX / hMax,
-    (base - TAG_CLEAR_Y) / hMax,
-    (base - gridClear) / (base - top),
-  );
-  return Math.max(1, k);
-}
+/** 悬停时各根（以及横线、数）共用的倍数（竖条的高和横线离底线的距离都乘它）。base 是底线的 y，top 是平时最上面那条横线的 y。
+    只由图的高决定，和数据无关：回复、token 两张图同一个大小下挪得一样多，切换时横线不动。
+    竖条不高过纵轴，长高后它的顶不过 top - LIFT_PX，碰不到悬停的小标签 */
+export const liftScale = (base: number, top: number) => 1 + LIFT_PX / (base - top);

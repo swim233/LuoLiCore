@@ -1,4 +1,5 @@
 import { pad2 } from '@luoli/ui/util';
+import { abbrCount } from './format';
 
 /* 数据统计两张图（回复、token）和卡片都要的小算法：现在这一小时、纵轴、虚线、钟点。全是纯函数，不碰 DOM。
    回复图的坐标在 ticks.ts，token 图的在 tokens.ts。 */
@@ -14,9 +15,16 @@ export function maxUpTo(values: readonly number[], now: number): number {
   return m;
 }
 
-/** 回复图的纵轴数字右对齐在纵轴左边 8 的地方，最宽的那个数（纵轴的顶）的左边缘正好落在图的左边，所以左边留的空随位数变：位数 × 数字宽加 8（11 的字，一位数字宽 6.11，四舍五入取整）。 */
-export const axisGutter = (axisMax: number) =>
-  Math.round(String(Math.max(0, Math.round(axisMax))).length * 6.11) + 8;
+/** 纵轴数字里一个字符的宽（估计，11 号字） */
+const CHAR_W = 7;
+/** 纵轴左边按几个字符留：缩写最长四个字符（2.5M、600K、100M），到 1000M 才是五个 */
+const AXIS_CHARS = 4;
+/** 图左边留给纵轴数字的宽。gap 是数字和纵轴隔多远。回复和 token 两张图、各个范围、各种大小都是同一个值（切换时横线和时间轴不动），
+    只有纵轴的顶到了五个字符才加宽 */
+export function axisGutter(axisMax: number, gap: number): number {
+  const chars = Math.max(AXIS_CHARS, ...[axisMax, axisMax / 2].map((v) => abbrCount(v).length));
+  return gap + Math.ceil(chars * CHAR_W);
+}
 
 /** 纵轴的顶：回复图里最多的那一根向上取到偶数（至少 2），纵轴标 0、一半、顶，三个都是整数 */
 export const axisTop = (max: number) => Math.max(2, Math.ceil(max / 2) * 2);

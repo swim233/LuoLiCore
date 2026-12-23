@@ -137,6 +137,13 @@
   position: absolute;
   inset: 0;
 }
+/* 背景（横线、纵轴的数、时间轴）是单独的一张，垫在柱子那一层下面 */
+.tk-back {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.tk-back,
 .tk-plot svg {
   display: block;
   overflow: visible;

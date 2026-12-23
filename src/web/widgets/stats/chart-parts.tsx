@@ -1,14 +1,18 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { Tag } from '@luoli/ui/controls';
-import { labelWidth } from './bins';
+import { SLOW } from '../../lib/debug';
+import { axisLabels, labelWidth } from './bins';
 import type { AxisLabel, Bins } from './bins';
 import { dashFit } from './chart';
 import type { HourTick } from './chart';
+import { abbrCount } from './format';
+import { TICK_SHAPE, liftScale } from './ticks';
+import type { Surface } from './ticks';
 import { plainText } from './tokens';
 import type { TextPart } from './tokens';
 
-/* 数据统计两张图（ReplyChart.tsx、TokenChart.tsx）共用的零件：量图的大小、纵轴和时间轴、悬停的小标签、图例。样式在 styles/stats-chart.css。 */
+/* 数据统计两张图（ReplyChart.tsx、TokenChart.tsx）共用的零件：量图的大小、背景（纵轴和时间轴）、悬停的小标签、图例。样式在 styles/stats-chart.css。 */
 
 /** 跨天的图要的东西 */
 export interface RangeChart {
@@ -58,7 +62,7 @@ const dashed = (x1: number, x2: number, y: number) =>
     />
   );
 /** 横着的两道虚线和纵轴的数、0、底线（实的画到「现在」，往后是虚线）。lift：卡片里悬停时横线和数跟着竖条往上挪（styles/stats-anim.css） */
-export function Axes({
+function Axes({
   g,
   gap,
   fmt = String,
@@ -71,9 +75,9 @@ export function Axes({
 }) {
   return (
     <>
-      {g.grid.map((l) => (
+      {g.grid.map((l, i) => (
         <g
-          key={l.y}
+          key={i}
           data-lift={lift ? '' : undefined}
           style={lift ? ({ '--tk-dy': `${(l.y - g.base).toFixed(2)}px` } as CSSProperties) : {}}
         >
@@ -101,16 +105,16 @@ export function Axes({
 }
 
 /** 跨天的图：两天之间的竖线 */
-export function DaySeps({
+function DaySeps({
   g,
   seps,
 }: {
   g: { left: number; cell: number; top: number; base: number };
   seps: readonly number[];
 }) {
-  return seps.map((j) => (
+  return seps.map((j, i) => (
     <line
-      key={j}
+      key={i}
       className="tk-sep"
       x1={g.left + g.cell * j}
       x2={g.left + g.cell * j}
@@ -121,7 +125,7 @@ export function DaySeps({
 }
 
 /** 跨天的图的时间轴（放哪几个字见 bins.ts 的 axisLabels） */
-export function RangeLabels({ labels, y }: { labels: readonly AxisLabel[]; y: number }) {
+function RangeLabels({ labels, y }: { labels: readonly AxisLabel[]; y: number }) {
   return labels.map((l) => (
     <text
       key={l.key}
@@ -137,7 +141,7 @@ export function RangeLabels({ labels, y }: { labels: readonly AxisLabel[]; y: nu
 }
 
 /** 有记录以前空着的地方写一句；放不下不写 */
-export function Since({
+function Since({
   g,
   first,
   text,
@@ -149,18 +153,69 @@ export function Since({
   const room = g.cell * first;
   if (room < labelWidth(text) + 20) return null;
   return (
-    <span className="tk-since" style={{ left: g.left + room / 2, top: (g.top + g.base) / 2 }}>
+    <span
+      className="tk-since"
+      aria-hidden="true"
+      style={{ left: g.left + room / 2, top: (g.top + g.base) / 2 }}
+    >
       {text}
     </span>
   );
 }
 
-export function HourLabels({ ticks, y }: { ticks: readonly HourTick[]; y: number }) {
+function HourLabels({ ticks, y }: { ticks: readonly HourTick[]; y: number }) {
   return ticks.map((t) => (
     <text key={t.hour} className="tf-label" x={t.x} y={y} textAnchor={t.anchor}>
       {t.label}
     </text>
   ));
+}
+
+/** 图的背景：两天之间的竖线、横线、底线、纵轴的数、时间轴、「自哪天起有记录」。两张图共用、一直挂着，切换和换范围时元素留在原处、只换字和线的条数：
+    背景不闪，卡片里长高走到一半时切换，横线接着走。柱子那一层叠在它上面。读屏的图名在柱子那一层 */
+export function Backdrop({
+  surface,
+  g,
+  ticks,
+  range,
+  first,
+}: {
+  surface: Surface;
+  g: Frame & { width: number; height: number; top: number; cell: number };
+  /** 今天的钟点 */
+  ticks: readonly HourTick[];
+  range?: RangeChart;
+  /** 第一根有记录的 */
+  first: number;
+}) {
+  const card = surface === 'card';
+  const shape = TICK_SHAPE[surface];
+  const y = g.height - shape.labelUp;
+  const lift = card ? liftScale(g.base, g.top) : 1;
+  return (
+    <>
+      <svg
+        className="tk-back"
+        width={g.width}
+        height={g.height}
+        viewBox={`0 0 ${g.width} ${g.height}`}
+        style={{ '--tk-slow': SLOW, '--tk-k': lift.toFixed(4) } as CSSProperties}
+        aria-hidden="true"
+      >
+        {range && <DaySeps g={g} seps={range.bins.seps} />}
+        <Axes g={g} gap={shape.labelGap} fmt={abbrCount} lift={card} />
+        {range ? (
+          <RangeLabels
+            labels={axisLabels(range.bins.marks, g.left, g.cell, g.width, card ? 44 : 60)}
+            y={y}
+          />
+        ) : (
+          <HourLabels ticks={ticks} y={y} />
+        )}
+      </svg>
+      {range && <Since g={g} first={first} text={range.since} />}
+    </>
+  );
 }
 
 /** 分好段的字：有分类的段用那一类写字的颜色（styles/stats-chart.css 的 .tk-parts） */

@@ -2,14 +2,13 @@ import { niceTop } from './chart';
 import { describe, expect, it } from 'vitest';
 import {
   tokenBar,
-  tokenBarTop,
   tokenGeometry,
   tokenHourParts,
   tokenReadouts,
   hourSpan,
   plainText,
 } from './tokens';
-import { TOKEN_CARD_TOP, TOKEN_GRID_CLEAR_Y, liftFactor } from './ticks';
+import { TICK_SHAPE, barFrame, liftScale, tickGeometry } from './ticks';
 
 const hours = (pairs: Record<number, [number, number, number]>) =>
   tokenHourParts(
@@ -34,19 +33,19 @@ describe('niceTop：纵轴的顶', () => {
 describe('tokenGeometry：图的坐标', () => {
   const parts = hours({ 3: [20_000, 15_000, 900], 15: [59_000, 30_000, 2000], 20: [9e6, 0, 0] });
   const card = tokenGeometry(parts, 15, 400, 160, 'card');
-  it('和 demo 一样：纵轴看到现在为止最大的输入，左边按数字的宽度留，右边不留', () => {
+  it('纵轴看到现在为止最大的输入，左边留纵轴数字的宽，右边不留', () => {
     expect(card.axisMax).toBe(60_000);
-    expect(card.left).toBe(8 + 19);
+    expect(card.left).toBe(36);
     expect(card.right).toBe(400);
-    expect(card.top).toBe(TOKEN_CARD_TOP);
+    expect(card.top).toBe(46);
     expect(card.base).toBe(138);
-    expect(card.cell).toBeCloseTo((400 - 27) / 24, 6);
+    expect(card.cell).toBeCloseTo((400 - 36) / 24, 6);
     expect(card.grid.map((l) => [l.v, l.y])).toEqual([
       [30_000, 92],
       [60_000, 46],
     ]);
     const full = tokenGeometry(parts, 15, 1331, 260, 'full');
-    expect([full.left, full.top, full.base]).toEqual([29, 36, 234]);
+    expect([full.left, full.top, full.base]).toEqual([38, 36, 234]);
   });
   it('输出比输入还多时纵轴按输出定（三项同一把刻度）', () => {
     expect(tokenGeometry(hours({ 1: [100, 0, 5000] }), 2, 400, 160, 'card').axisMax).toBe(5000);
@@ -61,7 +60,6 @@ describe('一小时的两根', () => {
       { kind: 'miss', from: 51.2, h: 23.8, round: true },
     ]);
     expect(b.out).toEqual({ kind: 'out', from: 0, h: 10, round: true });
-    expect(tokenBarTop(b)).toBeCloseTo(75, 6);
   });
   it('是 0 的那一项不画；再小也看得见', () => {
     const b = tokenBar({ hit: 0, miss: 0.0001, out: 0.0001 }, 100, 'card', 1);
@@ -83,14 +81,44 @@ describe('悬停的小标签', () => {
   });
 });
 
-describe('卡片里悬停长高：最上面那条线不贴到图例', () => {
-  const { base, top } = tokenGeometry(hours({ 1: [60_000, 0, 0] }), 2, 400, 160, 'card');
-  const lineAfter = (hMax: number) =>
-    base - (base - top) * liftFactor(hMax, base, top, TOKEN_GRID_CLEAR_Y);
-  it('最高的柱子顶到纵轴顶、离顶还远，长高后最上面那条线都不越过限制，柱子仍长高', () => {
-    for (const hMax of [base - top, (base - top) / 4]) {
-      expect(lineAfter(hMax)).toBeGreaterThanOrEqual(TOKEN_GRID_CLEAR_Y - 1e-9);
-      expect(liftFactor(hMax, base, top, TOKEN_GRID_CLEAR_Y)).toBeGreaterThan(1.05);
+describe('回复和 token 两张图的坐标', () => {
+  /* 切换「回复 / token」、换范围时背景不动（用户定的） */
+  const tokens = [hours({}), hours({ 1: [60_000, 0, 0] }), hours({ 9: [90_000_000, 0, 5] })];
+  const replies = [new Array(72).fill(0), new Array(72).fill(1), new Array(72).fill(4000)];
+  const frame = (g: ReturnType<typeof tickGeometry> | ReturnType<typeof tokenGeometry>) => ({
+    left: g.left,
+    top: g.top,
+    base: g.base,
+    lines: g.grid.map((l) => l.y),
+    solid: g.baseSolid,
+    future: g.baseFuture,
+    ticks: g.ticks,
+  });
+  it('同一个大小下左边、横线、底线和钟点都相同，和数据无关；长高的倍数只看图的高', () => {
+    for (const surface of ['card', 'full'] as const) {
+      const all = [
+        ...replies.map((v) => tickGeometry(v, 43, 3, 400, 160, surface)),
+        ...tokens.map((v) => tokenGeometry(v, 14, 400, 160, surface)),
+      ].map(frame);
+      for (const f of all) expect(f).toEqual(all[0]);
+      expect(all[0].ticks).toHaveLength(24 / TICK_SHAPE[surface].hourStep + 1);
     }
+    /* 卡片里最上面那条横线往上挪 10 像素 */
+    for (const height of [146, 160]) {
+      const { top, base } = tokenGeometry(tokens[0], 14, 400, height, 'card');
+      expect((base - top) * (liftScale(base, top) - 1)).toBeCloseTo(10, 6);
+    }
+  });
+  it('7 天：回复 3 小时一根、token 6 小时一根，底线的实线起止相同', () => {
+    /* 两天，现在在第二天的第 3 个 3 小时里 */
+    const reply = barFrame(16, 10, 0, 8, 36, 400, 160, 'card', 2);
+    const token = tokenGeometry(tokens[1].slice(0, 8), 5, 400, 160, 'card', { first: 0 });
+    expect(reply.baseSolid).toEqual(token.baseSolid);
+    expect(reply.baseFuture).toEqual(token.baseFuture);
+  });
+  it('纵轴的数到了五个字符，左边才加宽', () => {
+    const left = (n: number) => tokenGeometry(hours({ 1: [n, 0, 0] }), 2, 400, 160, 'card').left;
+    expect(left(100_000_000)).toBe(36);
+    expect(left(1_000_000_000)).toBeGreaterThan(36);
   });
 });

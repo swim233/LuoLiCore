@@ -1,11 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import { SLOW } from '../../lib/debug';
 import { NOW } from './anim/cues';
 import { useAnim, useTws } from './anim/engine';
-import { CHART_TITLES, axisLabels } from './bins';
-import { axisTop, maxUpTo, niceTop, roundTopPath } from './chart';
-import { Axes, ChartTip, DaySeps, HourLabels, RangeLabels, Since, useBoxSize } from './chart-parts';
+import { BIN_HOURS, CHART_TITLES } from './bins';
+import type { Bins } from './bins';
+import { axisGutter, axisTop, maxUpTo, niceTop, roundTopPath } from './chart';
+import { ChartTip } from './chart-parts';
 import type { RangeChart } from './chart-parts';
 import { abbrCount } from './format';
 import {
@@ -18,7 +19,7 @@ import {
   fullNowWidth,
   fullWidth,
   levelOf,
-  liftFactor,
+  liftScale,
   lookOf,
   mergeSlots,
   mixLook,
@@ -30,85 +31,76 @@ import {
   tickAtX,
   tickColor,
   tickGeometry,
-  tickHeight,
   tickHeightAt,
   tickReadout,
   ticksPerHour,
   waveDelay,
 } from './ticks';
-import type { Surface } from './ticks';
+import type { Surface, TickGeo } from './ticks';
 
-/** 纵轴数字里一个字符的宽（估计） */
-const CHAR_W = 6.11;
-
-/* 回复的图。今天的；跨天的范围一根是几小时、一天、一周或一月，画法相同。
+/* 回复的图里跟着这张图换的部分（柱子、悬停的底和小标签）。横线、纵轴的数、时间轴在 chart-parts.tsx 的 Backdrop，两张图共用、切换时不重新挂载。
+   今天的；跨天的范围一根是几小时、一天、一周或一月，画法相同。
    「回复趋势」（桌面卡片和全屏是同一个组件）：细竖条，一根是一个时段真的回复数，只画到「现在」那一根。
    - 全屏固定 20 分钟一根；卡片每小时几根按图的宽度定（ticks.ts 的 ticksPerHour），窗口大小变了、根数换了，直接换，不走动画；
    - 高度、亮度都按回复数：数越大越高、越亮；数是 0 的画一点点出头、最暗；还没到的时段不画；「现在」那一根浅一档的窗口色、宽一些，落在现在的分钟上；
    - 鼠标移上去：这一根那一格有一层淡的底，这一根换成掺白的窗口色，顶上一枚小标签「14:20–14:40 · 3」，只到「现在」那一根；
-   - 卡片里鼠标移进卡片（或键盘焦点进卡片）：过去的竖条一根接一根长高，纵轴的横线和数跟着挪（样式在 styles/stats-anim.css，数在 ticks.ts 的 liftFactor、WAVE_*）；
+   - 卡片里鼠标移进卡片（或键盘焦点进卡片）：过去的竖条一根接一根长高，纵轴的横线和数跟着挪（样式在 styles/stats-anim.css，数在 ticks.ts 的 liftScale、WAVE_*）；
    - 入场、更新：每一根的高度、亮度、「现在」那一根的样子是补间（引擎见 anim/engine.ts），入场时从底线长起来、从左到右一根接一根；新数据来了从当前值走到新值，纵轴的顶变了各根一起平滑地缩放；
-     点切换换过来的（enter）按更快的一套长。入场以前（形变期间）没有竖条，刻度、横线、底线在；悬停读数入场期间也能用，小标签里写真的数。
-   图跟着容器的实际大小画（1 个单位 = 1 个 CSS 像素）。样式在 styles/stats-chart.css。 */
-interface Props {
-  surface: Surface;
+     点切换换过来的（enter）按更快的一套长。入场以前（形变期间）没有竖条；悬停读数入场期间也能用，小标签里写真的数。
+   图跟着容器的实际大小画（1 个单位 = 1 个 CSS 像素），大小由 StatsChart.tsx 量。样式在 styles/stats-chart.css。 */
+/** 回复图的数和坐标 */
+export function replyFrame(
+  surface: Surface,
   /** 服务给的每 5 分钟的回复数（288 项） */
-  slots: readonly number[];
-  /** 现在的钟面时间（按核心服务的时区） */
-  hour: number;
-  minute: number;
-  /** 点切换换过来的 */
-  enter: boolean;
-  /** 跨天的范围：各根、时间轴照它画，slots 不用。没有是今天 */
-  range?: RangeChart;
-}
-
-export function ReplyChart(props: Props) {
-  const box = useRef<HTMLDivElement>(null);
-  const size = useBoxSize(box);
-  return (
-    <div className={props.surface === 'card' ? 'tc-chart' : 'tf-chart'} ref={box}>
-      {size.w >= 120 && size.h >= 90 && <Plot {...props} width={size.w} height={size.h} />}
-    </div>
-  );
-}
-
-function Plot({
-  surface,
-  slots,
-  hour,
-  minute,
-  enter,
-  range,
-  width,
-  height,
-}: Props & { width: number; height: number }) {
-  const clock = useAnim();
-  const [hover, setHover] = useState<number | null>(null);
-  const card = surface === 'card';
-  const bins = range?.bins;
-  const per = card ? ticksPerHour(width) : FULL_PER;
+  slots: readonly number[],
+  hour: number,
+  minute: number,
+  /** 跨天的范围：各根照它分，slots 不用。没有是今天 */
+  bins: Bins | undefined,
+  width: number,
+  height: number,
+) {
+  const per = surface === 'card' ? ticksPerHour(width) : FULL_PER;
   const m = bins ? bins.list.length : 24 * per;
-  const values = useMemo(
-    () => (bins ? bins.list.map((b) => b.replies) : mergeSlots(slots, per)),
-    [bins, slots, per],
-  );
+  const values = bins ? bins.list.map((b) => b.replies) : mergeSlots(slots, per);
   const nowIdx = bins ? bins.now : nowTick(hour, minute, per);
   /* 有记录以前的几根不画 */
   const first = bins ? bins.first : 0;
   const max = maxUpTo(values, nowIdx);
   const axisMax = !bins || max <= 10 ? axisTop(max) : niceTop(max, 10);
-  /* 每一项的意思变了（根数、一根代表多久）就直接到位 */
-  const key = bins ? `${bins.unit}:${m}` : per;
-  const g = useMemo(() => {
-    if (!bins) return tickGeometry(values, nowIdx, per, width, height, surface);
-    const chars = Math.max(...[axisMax, axisMax / 2].map((v) => abbrCount(v).length));
-    const left = Math.round(chars * CHAR_W) + TICK_SHAPE[surface].labelGap;
-    return {
-      ...barFrame(m, nowIdx, first, axisMax, left, width, height, surface),
+  let g: TickGeo;
+  if (!bins) g = tickGeometry(values, nowIdx, per, width, height, surface);
+  else {
+    const left = axisGutter(axisMax, TICK_SHAPE[surface].labelGap);
+    /* 按几小时一根时，token 图的一根顶这里的两根 */
+    const group = bins.unit === 'hours' ? BIN_HOURS.token / BIN_HOURS.reply : 1;
+    g = {
+      ...barFrame(m, nowIdx, first, axisMax, left, width, height, surface, group),
       ticks: [],
     };
-  }, [bins, values, nowIdx, per, width, height, surface, axisMax, m, first]);
+  }
+  return { per, m, values, nowIdx, first, max, axisMax, g };
+}
+
+interface Props {
+  surface: Surface;
+  frame: ReturnType<typeof replyFrame>;
+  /** 现在是几点 */
+  hour: number;
+  /** 点切换换过来的 */
+  enter: boolean;
+  /** 跨天的范围。没有是今天 */
+  range?: RangeChart;
+}
+
+export function ReplyChart({ surface, frame, hour, enter, range }: Props) {
+  const clock = useAnim();
+  const [hover, setHover] = useState<number | null>(null);
+  const card = surface === 'card';
+  const bins = range?.bins;
+  const { per, m, values, nowIdx, first, max, axisMax, g } = frame;
+  /* 每一项的意思变了（根数、一根代表多久）就直接到位 */
+  const key = bins ? `${bins.unit}:${m}` : per;
   const drawn = (j: number) => j >= first && j <= nowIdx;
 
   /* 每一根的高度（占纵轴的比例）、亮度档、「现在」的样子：都是补间，同一个次序走（从左到右各错开）。
@@ -147,15 +139,8 @@ function Plot({
     key,
   );
 
-  /* 悬停长高时各根竖条、横线、数共用的倍数（ticks.ts 的 liftFactor）：会长高的是有回复的那几根（含「现在」） */
-  const lift = useMemo(() => {
-    if (!card) return 1;
-    const span = g.base - g.top;
-    let hMax = 0;
-    for (let j = first; j <= nowIdx; j++)
-      if (values[j] > 0) hMax = Math.max(hMax, tickHeight(values[j], axisMax, span));
-    return liftFactor(hMax, g.base, g.top);
-  }, [card, g, values, first, nowIdx, axisMax]);
+  /* 悬停长高时各根竖条、横线、数共用的倍数 */
+  const lift = card ? liftScale(g.base, g.top) : 1;
 
   const hv = hover !== null ? Math.min(hover, nowIdx) : null;
   const total = values.reduce((a, b) => a + b, 0);
@@ -222,8 +207,6 @@ function Plot({
         viewBox={`0 0 ${g.width} ${g.height}`}
         style={{ '--tk-slow': SLOW, '--tk-k': lift.toFixed(4) } as CSSProperties}
       >
-        {bins && <DaySeps g={g} seps={bins.seps} />}
-        <Axes g={g} gap={TICK_SHAPE[surface].labelGap} fmt={abbrCount} lift={card} />
         {hv !== null && (
           <rect
             className="tc-slot"
@@ -234,16 +217,7 @@ function Plot({
           />
         )}
         {ticks}
-        {bins ? (
-          <RangeLabels
-            labels={axisLabels(bins.marks, g.left, g.cell, g.width, card ? 44 : 60)}
-            y={g.height - 6}
-          />
-        ) : (
-          <HourLabels ticks={g.ticks} y={g.height - 6} />
-        )}
       </svg>
-      {range && <Since g={g} first={first} text={range.since} />}
       {hv !== null && (
         <ChartTip
           x={g.left + g.cell * (hv + 0.5)}
